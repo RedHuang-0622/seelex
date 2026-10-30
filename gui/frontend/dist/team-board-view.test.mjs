@@ -348,19 +348,42 @@ test("① 里程碑行读得到 id / 名字 / 状态 / 进度 / 跨度 / 内容�
   assert.deepEqual([...build.matchAll(/<button type="button" class="team-dag-wi-open is-openable" data-team-page-open="item:([^"]+)"/g)].map(m => m[1]),
     ["wi-req", "wi-impl", "wi-test"]);
   assert.match(build, /team-dag-wi-name" title="实现">实现</, "行里读得到工作项名字");
-  assert.match(build, /title="依赖槽 1"/, "行内读得到依赖槽位");
+  assert.match(build, /依赖槽 1/, "行内读得到依赖槽位（任务条 title：位置是几何事实，不占左列）");
   assert.doesNotMatch(build, /team-dag-ms-wis/, "抬头行的编号串已退场");
-  // 内容摘要是里程碑自己的 content（截断也留全文在 title 里）。
-  assert.match(html, /title="构建通过：四件工作项全部落地">构建通过：四件工作项全部落地</);
+  // 里程碑内容是**整句正文**：左列一行只够十来个汉字，所以它不进左列（不再占第二行），
+  // 而是挂在里程碑入口的悬停说明里，正文归详情页。
+  assert.match(html, /class="team-dag-ms-open[^>]*data-tip="[^"]*· 内容：构建通过：四件工作项全部落地"/);
+  assert.doesNotMatch(html, /team-dag-ms-summary/, "内容摘要不再占左列的第二行");
+});
+
+test("① 左列只读「这是什么」：编号 + 名字 + 状态图标 + 归属，长的都让给别处", () => {
+  // 用户口径（2026-10-30）：甘特图左侧文字太多。左列 236px（窄栏 188px）要回答的只有一个
+  // 问题——"这一行是什么"。状态词与依赖槽位置不在这里：状态由任务条写，位置在任务条 title
+  // 与详情页里。
+  const html = renderTeamGantt(MS_PLAN);
+  const labelStart = html.indexOf('<div class="team-gantt-item-label">');
+  const label = html.slice(labelStart, html.indexOf('<div class="team-gantt-item-plot', labelStart));
+  assert.match(label, /data-team-page-open="item:wi-req"/, "左列读得到编号（可点开详情页）");
+  assert.match(label, /team-dag-wi-name" title="需求澄清">需求澄清</, "左列读得到名字");
+  assert.doesNotMatch(label, /team-gantt-item-position/, "依赖槽位置不再占左列");
+  assert.doesNotMatch(label, /依赖槽 /, "左列不写依赖槽文案");
+  assert.doesNotMatch(label, /team-gantt-bar-state/, "状态词不重复到左列（任务条里已经有一份）");
+  // 状态在左列只剩图标：语义必须仍在（role=img + aria-label + title），不是"删掉了事"。
+  assert.match(label, /class="team-gantt-item-state" data-eff="done" role="img" aria-label="已完成" title="工作项状态：done"/);
+  assert.match(label, /class="team-gantt-item-role" title="归属：@pm"/, "左列仍读得到归属");
+  // 被移走的两项信息仍在原处可读：任务条 title（悬停全文）+ 详情页。
+  assert.match(html, /title="wi-req · 需求澄清 · 已完成 · 100% · @pm · 依赖槽 0"/);
 });
 
 test("① 屏障：Material 锁图标 + 等谁；没声明屏障的那一块不写「等」", () => {
   const html = renderTeamGantt(MS_PLAN);
   const build = html.slice(html.indexOf('data-milestone-id="m-build"'), html.indexOf('data-milestone-id="m-ship"'));
   const ship = html.slice(html.indexOf('data-milestone-id="m-ship"'));
-  assert.match(build, /class="team-dag-lock is-open">.*?<span>已解锁<\/span>/);
+  // 屏障标记只画图标：词在 aria-label / title 里（236px 的左列放不下「图标 + 三个字的词」，
+  // 而那一排词正是读名字之前要跨过的第一道噪音）。
+  assert.match(build, /class="team-dag-lock is-open" role="img" aria-label="屏障已放行"/);
   assert.doesNotMatch(build, /等 /, "没有屏障的那一块不写「等」");
-  assert.match(ship, /class="team-dag-lock"[^>]*>.*?<span>待解锁<\/span>/);
+  assert.match(ship, /class="team-dag-lock" role="img" aria-label="屏障未放行"/);
   assert.match(ship, /等 m-build/);
   assert.match(ship, /屏障：这些里程碑全完成才放行/);
 });
@@ -518,7 +541,7 @@ test("(f2) 同槽并行 = 两行同一列（工作项不被切开，也不会互
   assert.match(bar("z1")[1], /--start:0;--span:0\.5/);
   assert.match(bar("z2")[1], /--start:0\.5;--span:0\.5/);
   assert.match(bar("z3")[1], /--start:0\.5;--span:0\.5/);
-  assert.match(html, /title="依赖槽 1 · 同槽 2 件并行"/, "同槽只报在提示里，不横切任务");
+  assert.match(html, /依赖槽 1 · 同槽 2 件并行/, "同槽只报在提示里，不横切任务");
   assert.doesNotMatch(html, /--k:|--n:/);
 });
 
@@ -1170,7 +1193,10 @@ test("进度层与文字层分离：条体不透明、文字压在进度之上�
   // 状态词 + 图标在左表（有空间），任务条里只放状态词与百分数。
   const html = renderTeamGantt(MS_PLAN);
   assert.match(html, /class="team-gantt-item-state" data-eff="(done|pending|running|review|failed)"/);
-  const barHtml = html.slice(html.indexOf('<span class="team-gantt-bar"'), html.indexOf("</span></span>"));
+  // 取"这一条任务条"的范围按它自己的闭合取：拿后面的 `</span></span>` 当终点会随左列
+  // 形状漂移（左列一改，切片就吃到下一行的图标，断言变成假红/假绿）。
+  const barStart = html.indexOf('<span class="team-gantt-bar"');
+  const barHtml = html.slice(barStart, html.indexOf("</div>", barStart));
   assert.doesNotMatch(barHtml, /material-icon/, "任务条里不再塞图标（会把文字挤掉）");
 });
 

@@ -592,12 +592,18 @@ export function renderTeamGantt(plan) {
 //
 // 里程碑**不再有自己的一套淡色**（上一版 --team-dag-ms-tone-0..4 是 10 个手写 hex 外加一套
 // 深色 hex）：块与块的区分由抬头行本身承担，"这块好不好"由状态色承担，装饰性底色退场。
+// lockChip 画屏障标记：**只画图标**，字留在 aria-label / title 里。
+//
+// 左列只有 236px（窄栏 188px）。原来「图标 + 待解锁/已解锁」两个词各占 40px，跟里程碑名、
+// 进度和依赖挤在同一行——读的人先被这排词绊一下才看得到名字。屏障状态用图标 + 颜色
+// （is-open）+ 悬停说明表达就够读，全文在详情页。
 function lockChip(frame) {
   if (frame.locked) {
-    return `<span class="team-dag-lock" title="屏障未放行：depends_on 里还有没完成的里程碑">${materialIcon("lock", 13)}<span>待解锁</span></span>`;
+    return `<span class="team-dag-lock" role="img" aria-label="屏障未放行" title="屏障未放行：depends_on 里还有没完成的里程碑">${materialIcon("lock", 13)}</span>`;
   }
   const done = milestoneStatus(frame) === "done";
-  return `<span class="team-dag-lock is-open">${materialIcon(done ? "task_alt" : "lock_open", 13)}<span>${done ? "已完成" : "已解锁"}</span></span>`;
+  const label = done ? "已完成" : "屏障已放行";
+  return `<span class="team-dag-lock is-open" role="img" aria-label="${label}" title="${label}：依赖的里程碑都已放行">${materialIcon(done ? "task_alt" : "lock_open", 13)}</span>`;
 }
 
 function renderMilestoneRow(frame) {
@@ -612,9 +618,9 @@ function renderMilestoneRow(frame) {
   const cyclic = frame.cyclic
     ? '<span class="team-dag-warn" title="depends_on 成环，层号归 0 并接在末尾">依赖成环</span>'
     : "";
-  const content = frame.content
-    ? `<span class="team-dag-ms-summary" title="${escapeHtml(frame.content)}">${escapeHtml(truncate(frame.content, CONTENT_LIMIT))}</span>`
-    : "";
+  // 里程碑内容是**一整句正文**：左列一行只够十来个汉字，放进来就是第二行流水账。
+  // 它挂到里程碑入口的悬停说明（data-tip），正文归详情页。
+  const contentTip = frame.content ? ` · 内容：${escapeHtml(frame.content)}` : "";
   const label = `${escapeHtml(frame.id)}${frame.name ? ` · ${escapeHtml(frame.name)}` : ""}`;
   const ratio = frame.total > 0 ? frame.done / frame.total : 0;
   const progress = Math.round(ratio * 100);
@@ -631,11 +637,11 @@ function renderMilestoneRow(frame) {
         <div class="team-gantt-group-label">
           <span class="team-gantt-group-title">
             <span class="team-gantt-group-icon">${materialIcon("account_tree", 15)}</span>
-            <button type="button" class="team-dag-ms-open is-openable" data-team-ms-open="${escapeHtml(frame.id)}" data-tip="打开里程碑详情页（基本信息 / Work Item / 成员 / 依赖 / 动态）">${label}</button>
+            <button type="button" class="team-dag-ms-open is-openable" data-team-ms-open="${escapeHtml(frame.id)}" data-tip="打开里程碑详情页（基本信息 / Work Item / 成员 / 依赖 / 动态）${contentTip}">${label}</button>
             <span class="team-dag-ms-count" title="名下工作项：${frame.done} 已完成 / 共 ${frame.total}">${frame.done}/${frame.total}</span>
             ${lockChip(frame)}
           </span>
-          <span class="team-dag-ms-meta">${deps}${missing}${cyclic}${content}${frame.rows.length ? "" : '<span class="muted">尚未排活</span>'}</span>
+          <span class="team-dag-ms-meta">${deps}${missing}${cyclic}${frame.rows.length ? "" : '<span class="muted">尚未排活</span>'}</span>
         </div>
         <div class="team-gantt-group-plot">${summaryBar}</div>
       </div>
@@ -746,9 +752,8 @@ function renderWorkItemRow(frame, row) {
           ${name ? `<span class="team-dag-wi-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span>` : ""}
         </span>
         <span class="team-gantt-item-meta">
-          <span class="team-gantt-item-state" data-eff="${escapeHtml(eff)}" title="工作项状态：${escapeHtml(status)}">${stateIcon(eff)}<span>${escapeHtml(stateText(status))}</span></span>
+          <span class="team-gantt-item-state" data-eff="${escapeHtml(eff)}" role="img" aria-label="${escapeHtml(stateText(status))}" title="工作项状态：${escapeHtml(status)}">${stateIcon(eff)}</span>
           ${role ? `<span class="team-gantt-item-role" title="归属：@${escapeHtml(role)}">${dot}${escapeHtml(role)}</span>` : ""}
-          <span class="team-gantt-item-position" title="${escapeHtml(position)}">${materialIcon("account_tree", 12)}<span>${escapeHtml(position)}</span></span>
         </span>
       </div>
       <div class="team-gantt-item-plot is-openable" ${attrs} data-team-page-open="${escapeHtml(teamPageRef("item", id))}" data-tip="打开 ${escapeHtml(id)} 的详情页（基本信息 / 依赖 / 执行会话 / 作业与回执 / 动态）">
@@ -1817,8 +1822,7 @@ export const TEAM_BOARD_CSS = `
 .team-gantt-item-label { position: sticky; left: 0; z-index: 5; display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; padding: 5px 8px; border-right: 1px solid var(--border); background: var(--panel-solid); }
 .team-gantt-item-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .team-gantt-item-meta { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
-.team-gantt-item-role, .team-gantt-item-position { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-family: var(--font-mono); font-size: var(--text-xs); }
-.team-gantt-item-position { flex: 1 1 auto; }
+.team-gantt-item-role { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-family: var(--font-mono); font-size: var(--text-xs); }
 .team-gantt-item-plot { min-height: 40px; cursor: pointer; }
 .team-gantt-item-plot:hover { background-color: color-mix(in srgb, var(--text-strong) 4%, transparent); }
 /* 任务条 = 底层不透明条 + 上层进度覆盖。
@@ -1859,7 +1863,6 @@ export const TEAM_BOARD_CSS = `
 .team-execution-stage-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .team-dag-ms-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; font-size: var(--text-xs); color: var(--faint); }
 .team-dag-ms-deps { flex: none; font-family: var(--font-mono); color: var(--text-dim); }
-.team-dag-ms-summary { min-width: 0; max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; }
 .team-dag-lock { flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: var(--text-xs); color: var(--text-dim); }
 /* 屏障状态是文字 + 图标，不是胶囊：已解锁不染绿、待解锁只留 fail 色提示还卡着。 */
 .team-dag-lock.is-open { color: var(--text-mid); }
@@ -2004,7 +2007,7 @@ export const TEAM_BOARD_CSS = `
    缩）；折叠的只是次级信息（屏障 deps 与内容摘要的第二行），全文仍在 title 与详情页里。 */
 @container (max-width: 520px) {
   .team-gantt-content { --team-gantt-label-w: 188px; min-width: calc(var(--team-gantt-label-w) + 440px); }
-  .team-dag-ms-deps, .team-dag-ms-summary, .team-section-hint, .team-member-percent { display: none; }
+  .team-dag-ms-deps, .team-section-hint, .team-member-percent { display: none; }
   .team-gantt-item-role { display: none; }
   .team-roster-row { gap: 6px; padding: 5px 4px; }
   .team-roster-line-meta { gap: 6px; }
