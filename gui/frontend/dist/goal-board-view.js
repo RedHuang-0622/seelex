@@ -15,6 +15,9 @@ import { renderGoalInFlight, renderGoalStack } from "./goal-stack-view.js";
 //  2. renderGoalBoard：面板里的看板——**上面**是大的 active seq
 //     （当前目标在本会话 goal 序列里的序号），**下面**是最近一次用户输入的小字。
 //     栈上没有 active 帧（目标结束 / 收口）时返回 ""：结束就是没有了，不留空壳。
+//     看板卡片之后是同板块内的续跑操作条（renderGoalContinuation：⏸ 暂停 / ⟳ 继续），
+//     契约见 contract/goal_continuation.go；续跑能力未装配（frame.continuation 为
+//     nil）时整条不渲染。
 //  3. renderGoalDetail：点开看板的弹窗内容，像资源管理器的「内容详情」——一张属性表
 //     逐项列出这一帧的全部内容（序号/状态/标题/正文/完成条件/非目标范围/打点流水/
 //     时间戳），嵌套压栈时逐帧一节（栈顶 = 当前目标）。
@@ -104,6 +107,7 @@ export function renderGoalBoard(governance, goalText = "") {
     ? '<span class="chip goal-recovered" title="这一帧来自会话存档快照（活体栈给不出时才兜底）；活体一恢复就会覆盖回活体结果">自快照恢复</span>'
     : "";
   const task = String(goalText || "").trim();
+  const continuation = renderGoalContinuation(frame);
   return `<div class="goal-board" data-goal-board data-goal-seq="${escapeHtml(String(seq))}">
       <button type="button" class="goal-board-card" data-goal-board-open title="点开查看目标详情">
         ${renderSeqBadge({ seq, unit: "active seq", title: "active seq：当前目标在本会话 goal 序列里的序号", tone: "goal-board" })}
@@ -115,7 +119,40 @@ export function renderGoalBoard(governance, goalText = "") {
         <span class="goal-board-hint" aria-hidden="true">详情</span>
       </button>
       ${task ? `<div class="goal-board-task" title="${escapeHtml(task)}">${escapeHtml(truncate(task, BOARD_TASK_LIMIT))}</div>` : ""}
+      ${continuation}
     </div>`;
+}
+
+// renderGoalContinuation 渲染**目标面板内部**的续跑操作条（⏸ 暂停 / ⟳ 继续）。
+//
+// 契约：contract/goal_continuation.go 的 GoalPauseButtonAttr / GoalContinueButtonAttr
+// （= `data-goal-pause` / `data-goal-continue`），判据视图是 GoalFrameView.Continuation
+// （contract/dto/goal_continuation.go 的 GoalContinuationControlView）。
+//
+// 三条口径，缺一条就出过错：
+//  1. **位置**：操作条在看板块内、看板卡片这个 `<button>` **之后**，是它的兄弟节点。
+//     HTML 不允许 button 嵌 button——嵌进去点击会先命中外层卡片的 data-goal-board-open，
+//     按 ⏸ 变成弹详情。
+//  2. **可点性只读投影**：disabled 分别取 `!can_pause` / `!can_continue`。前端不自己
+//     推断状态（"paused 了就不能暂停"这种二次判断是把合并规则抄了第二遍），后端视图
+//     已经把「能力开 + 未收口 + 当前位」合并完。
+//  3. **nil = 不渲染**：`frame.continuation` 缺失（续跑能力未装配 / 关闭档）时整条不
+//     出现，不是渲染成两个永远禁用的按钮——那种按钮只会让人以为是 bug。
+export function renderGoalContinuation(frame) {
+  const continuation = frame?.continuation;
+  if (!continuation || typeof continuation !== "object") return "";
+  const paused = continuation.paused === true;
+  // 只有明确的 true 才算可点：视图字段缺省（老后端 / 未装配的一半）按"不可点"处理，
+  // 不把 undefined 当成可点去发一条注定失败的 RPC。
+  const canPause = continuation.can_pause === true;
+  const canContinue = continuation.can_continue === true;
+  const attempts = Number.isFinite(Number(continuation.attempts)) ? Number(continuation.attempts) : 0;
+  const maxAttempts = Number.isFinite(Number(continuation.max_attempts)) ? Number(continuation.max_attempts) : 0;
+  return `<div class="goal-continuation" data-goal-continuation data-goal-continuation-paused="${paused ? "true" : "false"}">
+        <button type="button" class="goal-continuation-btn" data-goal-pause${canPause ? "" : " disabled"} title="暂停：这张目标不再自己续跑（只写暂停位，不打断正在跑的回合）">暂停</button>
+        <button type="button" class="goal-continuation-btn" data-goal-continue${canContinue ? "" : " disabled"} title="继续：清回 continue 位，真正的续跑由下一次轮边界决定">继续</button>
+        <span class="goal-continuation-meta" title="这张目标已发出的自动续跑次数 / 生效的次数上限（均已由后端解算）">续跑 ${escapeHtml(String(attempts))}/${escapeHtml(String(maxAttempts))}${paused ? " · 已暂停" : ""}</span>
+      </div>`;
 }
 
 // renderGoalHistory 渲染「历史目标」一节：本会话**已收口/中止**目标的只读账本。

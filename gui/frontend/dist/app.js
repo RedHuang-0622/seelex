@@ -3678,8 +3678,33 @@ function refreshGoalDetail() {
 }
 
 // 看板点击 → 详情弹窗；弹窗内点遮罩 / ✕ / Esc 关闭。
-elements["goal-view"]?.addEventListener("click", event => {
-  if (event.target.closest?.("[data-goal-board-open]")) openGoalDetail();
+//
+// 续跑操作条（⏸ 暂停 / ⟳ 继续）也在这里接线：它是看板卡片的**兄弟节点**
+// （HTML 不允许 button 嵌 button，见 goal-board-view.js renderGoalContinuation），
+// 所以两条分支必须先自己认领点击、再 preventDefault + stopPropagation——否则同一次
+// 点击会继续在委托链上命中外层卡片的 data-goal-board-open，按 ⏸ 变成弹详情。
+//
+// 调用的两条 RPC 只写"暂停位 / continue 位"（pull 通道，见
+// contract/goal_continuation.go 的 RPCGoalPause / RPCGoalContinue）：不打断正在跑
+// 的回合、不立刻起一轮。失败**不能静默**——按了没反应比报错更糟，所以一律走
+// showToast（全应用同一套报错口）。
+elements["goal-view"]?.addEventListener("click", async event => {
+  const pause = event.target.closest?.("[data-goal-pause]");
+  const resume = pause ? null : event.target.closest?.("[data-goal-continue]");
+  if (!pause && !resume) {
+    if (event.target.closest?.("[data-goal-board-open]")) openGoalDetail();
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  try {
+    await invoke(pause ? "GoalPause" : "GoalContinue");
+    // 写位之后重拉快照：按钮可点性由后端投影（frame.continuation）决定，前端不自己
+    // 改 disabled——自己改就是把合并规则抄了第二遍。
+    renderGoal(await invoke("Snapshot"));
+  } catch (error) {
+    showToast(error);
+  }
 });
 elements["goal-detail-close"]?.addEventListener("click", closeGoalDetail);
 elements["goal-detail-modal"]?.addEventListener("click", event => {

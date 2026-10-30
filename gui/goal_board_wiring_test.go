@@ -78,3 +78,64 @@ func TestEmbeddedGoalBoardWiring(t *testing.T) {
 		t.Fatal("「目标」面板的标签必须由 goal 状态机（治理视图的 active 帧）驱动，不得由 skill 激活态驱动")
 	}
 }
+
+// TestEmbeddedGoalContinuationWiring：目标面板**内部**的 ⏸ 暂停 / ⟳ 继续 按钮
+// 必须真的接在嵌入前端里（契约 contract/goal_continuation.go）。
+//
+// 四处缺一，用户看到的就分别是：没有这两个按钮（渲染件没产出）/ 按了弹详情弹窗
+// （选择器接错，冒泡到看板卡片）/ 按了没反应（RPC 名没接）/ 永远灰着（判据没读投影）。
+// 这里逐条钉住，DOM 级细节（disabled 判据、nil 不渲染、按钮不在卡片 button 里）
+// 由同目录的 goal-board-view.test.mjs 与 goal-continuation-wiring.test.mjs 真跑。
+func TestEmbeddedGoalContinuationWiring(t *testing.T) {
+	t.Parallel()
+	script, err := embeddedFrontend.ReadFile("frontend/dist/app.js")
+	if err != nil {
+		t.Fatalf("embedded frontend app.js: %v", err)
+	}
+	board, err := embeddedFrontend.ReadFile("frontend/dist/goal-board-view.js")
+	if err != nil {
+		t.Fatalf("embedded frontend goal-board-view.js: %v", err)
+	}
+	styles, err := embeddedFrontend.ReadFile("frontend/dist/styles.css")
+	if err != nil {
+		t.Fatalf("embedded frontend styles.css: %v", err)
+	}
+	app := string(script)
+	boardSource := string(board)
+
+	// 1. 渲染：操作条容器 + 两个按钮的属性名（= 契约常量 GoalPauseButtonAttr /
+	//    GoalContinueButtonAttr 的值），判据只读投影字段。
+	for _, want := range []string{
+		"data-goal-continuation",
+		"data-goal-pause",
+		"data-goal-continue",
+		"can_pause",
+		"can_continue",
+		"export function renderGoalContinuation",
+	} {
+		if !strings.Contains(boardSource, want) {
+			t.Fatalf("续跑操作条的渲染件缺少 %q（契约见 contract/goal_continuation.go）", want)
+		}
+	}
+
+	// 2. 接线：两个选择器 + 两条 RPC 都在这一个点击委托里（app.js 只做接线）。
+	for _, want := range []string{`[data-goal-pause]`, `[data-goal-continue]`, `"GoalPause"`, `"GoalContinue"`} {
+		if !strings.Contains(app, want) {
+			t.Fatalf("app.js 缺少续跑按钮的接线 %q（点了没反应）", want)
+		}
+	}
+	// 3. 不冒泡：拦默认行为与冒泡必须都在，否则点击落到外层看板卡片上会弹详情。
+	if !strings.Contains(app, "event.stopPropagation()") || !strings.Contains(app, "event.preventDefault()") {
+		t.Fatal("续跑按钮的点击必须 preventDefault + stopPropagation，否则会触发 data-goal-board-open 的详情弹窗")
+	}
+	// 4. 失败不静默：走全应用同一套 showToast。
+	if !strings.Contains(app, "showToast(error)") {
+		t.Fatal("续跑 RPC 失败必须用 showToast 报出来，不能静默")
+	}
+	// 5. 样式跟着现有 goal 看板走，不留没有规则的 DOM。
+	for _, want := range []string{".goal-continuation {", ".goal-continuation-btn {", ".goal-continuation-btn:disabled"} {
+		if !strings.Contains(string(styles), want) {
+			t.Fatalf("styles.css 缺少续跑操作条的样式 %q", want)
+		}
+	}
+}

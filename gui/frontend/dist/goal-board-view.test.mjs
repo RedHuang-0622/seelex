@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { activeGoalFrame, goalActiveSeq, renderGoalBoard, renderGoalDetail, renderGoalFrameDetail, renderGoalHistory, renderGoalPanel } from "./goal-board-view.js";
+import { activeGoalFrame, goalActiveSeq, renderGoalBoard, renderGoalContinuation, renderGoalDetail, renderGoalFrameDetail, renderGoalHistory, renderGoalPanel } from "./goal-board-view.js";
 
 // goal-board-view.test.mjs 钉住五件事：
 //   0. 面板（标签的状态机）：栈上还有 active 帧（目标在跑）→ 面板可见 + GOAL 徽标
@@ -13,6 +13,9 @@ import { activeGoalFrame, goalActiveSeq, renderGoalBoard, renderGoalDetail, rend
 //   3. 详情：属性表逐项列出全部字段（正文/完成条件/非目标范围/**完整**打点流水/
 //      时间戳），多帧逐节，栈顶标"当前目标"；
 //   4. 纯渲染：内容一律转义，不把目标文本当结构。
+//   5. 续跑操作条（契约 contract/goal_continuation.go）：看板块内、看板卡片**之后**
+//      的一行按钮；disabled 分别只读 frame.continuation 的 can_pause / can_continue；
+//      视图缺失（nil = 未装配）时整条不渲染——不是渲染成两个永远禁用的按钮。
 // 纯渲染函数：不碰 DOM，也不需要后端。
 
 const GOVERNANCE = {
@@ -226,4 +229,106 @@ test("renderGoalBoard / renderGoalDetail 转义目标内容，不把文本当结
   assert.ok(!detail.includes("<script>"), "正文必须被转义");
   assert.ok(!detail.includes("<b>验收</b>"), "完成条件必须被转义");
   assert.ok(!detail.includes("<i>打点</i>"), "打点内容必须被转义");
+});
+
+// ── 续跑操作条（契约 contract/goal_continuation.go）────────────────────
+// 这一组用例管住三件事：位置（面板内、卡片之后、不在卡片这个 button 里）、
+// 可点性（只读 can_pause / can_continue）、缺失即不渲染（nil = 未装配）。
+function frameWithContinuation(continuation) {
+  const frame = { id: "g-3", title: "目标", status: "active", active: true };
+  if (continuation !== undefined) frame.continuation = continuation;
+  return { active: true, goal_id: "g-3", status: "active", stack: [frame] };
+}
+
+function strip(html) {
+  const match = /<div class="goal-continuation"[^>]*>([\s\S]*?)<\/div>/.exec(html);
+  return match ? match[0] : "";
+}
+
+// boardDivEnd 找出 `<div class="goal-board">` 的**配对**闭合位置（按 div 深度走），
+// 用来证明操作条真的在这个 div 里面，而不是只"看起来在附近"。
+function boardDivEnd(html) {
+  const start = html.indexOf('<div class="goal-board"');
+  if (start < 0) return -1;
+  const tag = /<div\b|<\/div>/g;
+  tag.lastIndex = start;
+  let depth = 0;
+  let match;
+  while ((match = tag.exec(html))) {
+    if (match[0] === "</div>") {
+      depth -= 1;
+      if (depth === 0) return match.index;
+    } else {
+      depth += 1;
+    }
+  }
+  return -1;
+}
+
+test("renderGoalContinuation：can_pause / can_continue 分别决定两个按钮的 disabled", () => {
+  const canPause = strip(renderGoalBoard(frameWithContinuation({ enabled: true, paused: false, can_pause: true, can_continue: false, attempts: 1, max_attempts: 3 }), ""));
+  assert.match(canPause, /data-goal-continuation/);
+  assert.match(canPause, /data-goal-pause title=/, "can_pause=true → ⏸ 可点");
+  assert.match(canPause, /data-goal-continue disabled title=/, "can_continue=false → ⟳ 禁用");
+  assert.match(canPause, /续跑 1\/3/);
+  assert.match(canPause, /data-goal-continuation-paused="false"/);
+
+  const canContinue = strip(renderGoalBoard(frameWithContinuation({ enabled: true, paused: true, can_pause: false, can_continue: true, attempts: 3, max_attempts: 3 }), ""));
+  assert.match(canContinue, /data-goal-pause disabled title=/, "can_pause=false → ⏸ 禁用");
+  assert.match(canContinue, /data-goal-continue title=/, "can_continue=true → ⟳ 可点");
+  assert.match(canContinue, /data-goal-continuation-paused="true"/);
+
+  // 两个都不可点（能力整块关掉 / 已收口）也必须照视图渲染，不做"没得按就不画"。
+  const neither = strip(renderGoalBoard(frameWithContinuation({ enabled: false, paused: false, can_pause: false, can_continue: false, attempts: 0, max_attempts: 3 }), ""));
+  assert.match(neither, /data-goal-pause disabled title=/);
+  assert.match(neither, /data-goal-continue disabled title=/);
+});
+
+test("renderGoalContinuation：disabled 只读投影，不自己推断（can_pause=true 时 paused 也不拦）", () => {
+  // 前端若自己写一句 "paused 了就不能暂停"，这里就会红：判据只有视图字段。
+  const html = strip(renderGoalContinuation({
+    continuation: { enabled: true, paused: true, can_pause: true, can_continue: true, attempts: 0, max_attempts: 3 }
+  }));
+  assert.match(html, /data-goal-pause title=/);
+  assert.match(html, /data-goal-continue title=/);
+  assert.ok(!/disabled/.test(html), "两个按钮都不该带 disabled");
+});
+
+test("renderGoalContinuation：continuation 为 null / 缺失 → 整条不渲染（不留死按钮）", () => {
+  for (const governance of [frameWithContinuation(undefined), frameWithContinuation(null)]) {
+    const html = renderGoalBoard(governance, "我发出的最近一次任务");
+    assert.ok(!html.includes("data-goal-continuation"), "未装配续跑能力时不渲染操作条");
+    assert.ok(!html.includes("data-goal-pause"));
+    assert.ok(!html.includes("data-goal-continue"));
+  }
+  assert.equal(renderGoalContinuation(null), "");
+  assert.equal(renderGoalContinuation({}), "");
+  assert.equal(renderGoalContinuation({ continuation: "enabled" }), "", "非对象也不当成视图");
+  // 面板层同样：操作条不得绕过 renderGoalBoard 从别处冒出来。
+  assert.ok(!renderGoalPanel({ governance: frameWithContinuation(undefined), goalText: "" }).html.includes("data-goal-continuation"));
+});
+
+test("操作条在目标面板内部：看板块里、看板卡片之后、card 这个 button 之外", () => {
+  const html = renderGoalPanel({
+    governance: frameWithContinuation({ enabled: true, paused: true, can_pause: false, can_continue: true, attempts: 0, max_attempts: 3 }),
+    goalText: "任务",
+    activeSkills: ["goal"]
+  }).html;
+  const boardStart = html.indexOf('<div class="goal-board"');
+  const boardEnd = boardDivEnd(html);
+  const cardEnd = html.indexOf("</button>");
+  const stripAt = html.indexOf("data-goal-continuation");
+  assert.ok(boardStart >= 0 && boardEnd > boardStart, "看板块必须闭合在面板内");
+  assert.ok(cardEnd > boardStart, "看板卡片（data-goal-board-open）必须在看板块内");
+  // 卡片这个 button 先闭合、操作条才出现 → 它是卡片的**兄弟节点**，不是子节点。
+  // （HTML 不允许 button 嵌 button：嵌进去按 ⏸ 会先冒泡到卡片，变成点开详情。）
+  assert.ok(stripAt > cardEnd, "操作条必须在 data-goal-board-open 这个 button 之外、之后");
+  assert.ok(stripAt < boardEnd, "操作条必须在看板块里面（不是挂在面板另一处）");
+});
+
+test("操作条内容一律转义（attempts 之类也走 escapeHtml）", () => {
+  const html = renderGoalContinuation({
+    continuation: { enabled: true, paused: false, can_pause: true, can_continue: false, attempts: "<b>1</b>", max_attempts: 3 }
+  });
+  assert.ok(!html.includes("<b>1</b>"), "数字字段被塞字符串时也不能当结构");
 });

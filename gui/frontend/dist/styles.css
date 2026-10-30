@@ -6380,6 +6380,28 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   white-space: nowrap;
 }
 
+/* 续跑操作条（⏸ 暂停 / ⟳ 继续）：看板块内的**一行按钮**，与看板卡片同级。
+   契约见 contract/goal_continuation.go：按钮本身不判状态，disabled 只跟后端投影
+   （can_pause / can_continue）；能力未装配时整条不渲染（这里也就没有它的 DOM）。
+   视觉沿用小操作按钮那一档（.work-status-btn / .plan-detail-btn 的边框 + 圆角 +
+   mono 小字），不引入新的按钮语言。 */
+.goal-continuation { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.goal-continuation-btn {
+  padding: 2px 9px;
+  color: var(--text-mid);
+  cursor: pointer;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  font: 10px var(--font-mono);
+}
+.goal-continuation-btn:hover:not(:disabled) { color: var(--text-strong); border-color: var(--border-strong); background: var(--surface-3); }
+.goal-continuation-btn:focus-visible { outline: 1px solid var(--focus-ring); box-shadow: var(--focus-glow); }
+.goal-continuation-btn:disabled { opacity: .45; cursor: default; }
+.goal-continuation-meta { color: var(--text-dim); font: 10px var(--font-mono); }
+/* 已暂停：整条换成"待人工继续"的口吻（只换色调，不改任何可点性判据）。 */
+.goal-continuation[data-goal-continuation-paused="true"] .goal-continuation-meta { color: var(--status-info); }
+
 /* 目标详情弹窗（点开看板）：属性表逐项列全，多帧逐节。 */
 .goal-detail-card { width: min(760px, 100%); max-height: min(80vh, 720px); overflow: auto; }
 .goal-detail-view { min-height: 0; overflow: auto; padding: 2px 2px 8px; }

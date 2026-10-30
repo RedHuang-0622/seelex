@@ -2,6 +2,25 @@
 
 本文件记录会改变模块边界、跨模块契约、兼容性、持久化或运行流程的重要设计。纯文字修正不记录。
 
+## 2026-10-30
+
+### Added
+
+- **目标面板内的续跑操作条（⏸ 暂停 / ⟳ 继续）**：照契约
+  `contract/goal_continuation.go` 落地。渲染件是 `goal-board-view.js` 的
+  `renderGoalContinuation(frame)`，挂在看板块里、**看板卡片这个 `<button>` 之后**
+  （HTML 不允许 button 嵌 button：嵌进去按 ⏸ 会先冒泡到 `data-goal-board-open`
+  变成点开详情）。可点性只读投影 `frame.continuation` 的
+  `can_pause` / `can_continue`，前端不做任何状态推断；`continuation` 缺失
+  （能力未装配）时整条不渲染，而不是画两个永远禁用的按钮。
+  接线在 `app.js` 的 `#goal-view` 点击委托里：`data-goal-pause` /
+  `data-goal-continue` 分支先 `preventDefault` + `stopPropagation` 再
+  `invoke("GoalPause")` / `invoke("GoalContinue")`（pull 通道：只写位，不打断
+  回合、不立即起一轮），写完重拉快照让按钮回到后端说的状态，失败走 `showToast`。
+  接线断言见 `gui/goal_board_wiring_test.go`（Go）与
+  `gui/frontend/dist/goal-continuation-wiring.test.mjs`（node），判据/位置的渲染
+  用例在 `goal-board-view.test.mjs`。
+
 ## 2026-10-29
 
 ### Changed
