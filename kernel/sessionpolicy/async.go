@@ -64,3 +64,24 @@ func TeamworkJobEvents(runtime any) <-chan struct{} {
 	}
 	return completion.TeamworkJobEvents()
 }
+
+// teamworkBoardPort 是**团队看板变化**的窄可选能力面。
+//
+// 与 teamworkJobPort 是两个问题、两条链：那条是"谁跑完了"（终态触发回合），
+// 这条是"看板该重算了"（重算运行时投影 + 下发 runtime.changed）。团队写路径里
+// settle（teammate 跑完 → review）没有回合边界可以搭车，所以它必须有自己的唤醒。
+type teamworkBoardPort interface {
+	TeamworkBoardEvents() <-chan struct{}
+}
+
+// TeamworkBoardEvents 取团队看板的唤醒信号口（未装配 = nil；nil 通道在 select 里等于"这条链不存在"）。
+func TeamworkBoardEvents(runtime any) <-chan struct{} {
+	if runtime == nil {
+		return nil
+	}
+	port, ok := runtime.(teamworkBoardPort)
+	if !ok {
+		return nil
+	}
+	return port.TeamworkBoardEvents()
+}

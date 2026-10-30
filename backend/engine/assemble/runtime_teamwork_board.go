@@ -170,6 +170,10 @@ func (r *Runtime) TeamworkBoardSnapshot(sessionID string) *dto.TeamworkBoardView
 // 整表丢弃而不是按 key 删：看板缓存只省文件读，重建成本是"每次 team_* 之后
 // 一次计划读 + 一次审计读"，而按 key 精确失效要在 5 个 handler 里各传一遍作用域，
 // 漏一处就是**静默陈旧**（面板永远显示旧计划）。宁可多读一次。
+//
+// 失效之后**立刻通告**订阅者（notifyTeamworkBoardChanged）：失效只解决"读得到新事实"，
+// 不解决"前端重新来读"。团队写路径里 settle（teammate 跑完 → review）根本不经过
+// 工具调用，没有回合边界可以搭车；少了这次唤醒，看板就会停在"还在跑"。
 func (r *Runtime) invalidateTeamworkBoard() {
 	if r == nil {
 		return
@@ -177,4 +181,49 @@ func (r *Runtime) invalidateTeamworkBoard() {
 	r.teamworkMu.Lock()
 	r.teamworkBoardCache = nil
 	r.teamworkMu.Unlock()
+	r.notifyTeamworkBoardChanged()
+}
+
+// teamworkBoardEventsCap 是唤醒信号的缓冲深度：1 = **合并**投递。
+//
+// 消费方被唤醒后重算的是"最新那一份"投影（渲染是快照的纯函数），排队第二、第三条
+// 唤醒不带来任何新信息；缓冲 1 同时让写路径永不阻塞（满了就丢，不 select 阻塞）。
+const teamworkBoardEventsCap = 1
+
+// TeamworkBoardEvents 返回「团队看板事实变了」的唤醒信号口。
+//
+// 懒建：只有真被订阅时才分配通道（绝大多数会话没有团队计划，这条信号一辈子不发）。
+// 未订阅的宿主拿到的是 nil —— 没人消费时投递侧照旧非阻塞丢弃，写路径不受影响。
+func (r *Runtime) TeamworkBoardEvents() <-chan struct{} {
+	if r == nil {
+		return nil
+	}
+	r.teamworkMu.Lock()
+	defer r.teamworkMu.Unlock()
+	if r.teamworkBoardEvents == nil {
+		r.teamworkBoardEvents = make(chan struct{}, teamworkBoardEventsCap)
+	}
+	return r.teamworkBoardEvents
+}
+
+// notifyTeamworkBoardChanged 通告"看板该重算了"（非阻塞；缓冲满即合并丢弃）。
+//
+// 投递的是**信号**不是载荷：重算与发布都是消费方的事（application 侧要走
+// viewstate.CollectRuntimeProjection + runtime.changed），引擎层不认识事件总线。
+func (r *Runtime) notifyTeamworkBoardChanged() {
+	if r == nil {
+		return
+	}
+	// 写侧要的是**可发送**的那一格：TeamworkBoardEvents 对外只给只读面。
+	r.teamworkMu.Lock()
+	events := r.teamworkBoardEvents
+	if events == nil {
+		events = make(chan struct{}, teamworkBoardEventsCap)
+		r.teamworkBoardEvents = events
+	}
+	r.teamworkMu.Unlock()
+	select {
+	case events <- struct{}{}:
+	default: // 已有一次待消费的唤醒：合并，不排队
+	}
 }

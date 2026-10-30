@@ -273,6 +273,15 @@ type Runtime struct {
 	// 会话快照是高频采集路径，不允许每次都做 O(events) 的文件读；team_* 工具成功
 	// 返回后失效（作业行不进缓存——jobs.Manager.Snapshot 是内存读，随取随新）。
 	teamworkBoardCache map[dto.SessionKey]teamworkBoardSnapshotCache
+	// teamworkBoardEvents 是「团队看板事实变了」的**唤醒信号口**（缓冲 1，合并投递）。
+	//
+	// 它补的是"缓存失效 ≠ 前端看得见"这一格：失效点（invalidateTeamworkBoard）只
+	// 丢掉进程内的文件读缓存，而**运行时投影的重算**是 application 侧显式动作
+	// （viewstate.CollectRuntimeProjection 才把 board 填进 Runtime.TeamworkBoard）。
+	// 少了这条信号，team_* 与 teammate 尾插（settle → review）之后看板要等下一次
+	// 回合边界才重算，界面就停在"里程碑在、工作项空/还 running"的旧帧上。
+	// 未装配 teamwork 时无人读它，缓冲 1 满即丢（写路径永不阻塞）。
+	teamworkBoardEvents chan struct{}
 
 	// 上下文控制接线（seelebridge/context_components.go）：
 	// 窗口策略（RuntimeConfig.WindowConfig 构造）、会话上下文存储与
@@ -624,7 +633,9 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	// worktree 现场适配器：项目根经 deps 注入；重试与收尾分类在 workunit.Host，
 	// 组件不反向依赖 Runtime（构造放在 r 就绪后，因为 deps 引用 r 的方法值）。
 	r.worktreeMgr = worktree.NewWorktreeManager(worktree.WorktreeManagerDeps{
-		Root: r.projectScope.Root,
+		Root:       r.projectScope.Root,
+		RootFor:    func(sessionKey string) string { return r.projectScope.RootFor(sessionKey) },
+		KnownRoots: func() []string { return r.projectScope.Roots() },
 	})
 	r.forkTool = fork.NewTool(r.forkDeps())
 	// telemetry 钩子链统一由 Chain 组装（最外层→最内层，见
@@ -916,7 +927,13 @@ func (r *Runtime) UnbindProjectRootFor(sessionID string) { r.projectScope.Unbind
 // 的 Root 闭包），因此这里仍返回 false：core 继续走全局项目根绑定 + 视图 key
 // 过渡锁语义（bindProjectRootIfSafe 保证后台运行中不重绑）。等 worktree/
 // PathGuard 每会话根落地后再改回 true。
-func (r *Runtime) PerSessionExecution() bool { return false }
+// PerSessionExecution 报告宿主是否具备"逐会话执行"能力：**每个会话有自己的过渡锁
+// 与执行面**，一个会话在跑不再挡住另一个会话的提交/切换/恢复。
+//
+// 已开启（真值）：视图只有一块，所以"并行"只到执行面为止——视图归属由
+// `Resume` 领全局视图序号 + `Attach` 提交段/发布段的 CAS 收敛（最后请求者获胜，
+// 见 application/session/resume.go 与 attach.go）。两个问题、两套机制，互不顶替。
+func (r *Runtime) PerSessionExecution() bool { return true }
 
 // ForkBegin 标记某会话进入 fork_subagents 执行（可嵌套，计数 +1）。
 func (r *Runtime) ForkBegin(sessionID string) {

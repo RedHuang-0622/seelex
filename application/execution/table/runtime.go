@@ -345,9 +345,11 @@ func (runtime *Runtime) StartLifecycleConsumers() {
 		PublishTaskChange: runtime.PublishTaskChanged,
 		SafeCall:          runtime.SafeLifecycleCall,
 		Async: AsyncConsumerDeps{
-			AsyncEvents:    hostRuntime.AsyncRunEvents(),
-			TeamworkEvents: switching.TeamworkJobEvents(hostRuntime),
-			Refresh:        runtime.RefreshFromSources,
+			AsyncEvents:          hostRuntime.AsyncRunEvents(),
+			TeamworkEvents:       switching.TeamworkJobEvents(hostRuntime),
+			TeamworkBoardEvents:  switching.TeamworkBoardEvents(hostRuntime),
+			Refresh:              runtime.RefreshFromSources,
+			RefreshTeamworkBoard: runtime.RefreshRuntimeProjection,
 			TriggerAsync: func(triggered map[string]struct{}) int {
 				if runtime.deps.AsyncTriggerEnabled != nil && !runtime.deps.AsyncTriggerEnabled() {
 					return 0
@@ -395,9 +397,13 @@ func (runtime *Runtime) SafeLifecycleCall(call func()) {
 	call()
 }
 
-// RefreshAfterTodoChange reruns the runtime projection and publishes runtime,
+// RefreshRuntimeProjection reruns the runtime projection and publishes runtime,
 // WorkTable and task increments.
-func (runtime *Runtime) RefreshAfterTodoChange() {
+//
+// 它是**运行时事实变了就重算一次并下发**的那一份实现（名字不带 Todo）：团队看板
+// （runtime_teamwork_board 的唤醒）与 todo 变更走的是同一条路——两份实现晚早会不一致，
+// 而"看板停在旧帧"正是漏走这条路的样子。
+func (runtime *Runtime) RefreshRuntimeProjection() {
 	if runtime == nil || runtime.deps.Core == nil || runtime.deps.View == nil {
 		return
 	}
@@ -415,6 +421,9 @@ func (runtime *Runtime) RefreshAfterTodoChange() {
 	}
 	runtime.Publish(revision, requestID, items, batches)
 }
+
+// RefreshAfterTodoChange 是 todo 变更后的同名入口（委托给上面那一份实现）。
+func (runtime *Runtime) RefreshAfterTodoChange() { runtime.RefreshRuntimeProjection() }
 
 // AsyncRuns returns the host async execution projection.
 func (runtime *Runtime) AsyncRuns() []dto.AsyncRunRecord {

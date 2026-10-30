@@ -237,6 +237,19 @@ func (port RuntimePort) TeamworkJobEvents() <-chan struct{} {
 	return port.Runtime.TeamworkJobEvents()
 }
 
+// TeamworkBoardEvents 实现「团队看板事实变了」的唤醒信号口（窄可选，结构满足
+// kernel/sessionpolicy 的 teamworkBoardPort 断言）。
+//
+// 它与上面那张作业表信号口**不是一件事**：作业表信号回答"谁跑完了"（触发回合），
+// 这一条回答"看板该重算了"（重算投影 + 下发 runtime.changed）。少了它，teammate 尾插把
+// 工作项落成 review 之后，界面要等下一次回合边界才看见——缓存已经失效了，但没有人来读。
+func (port RuntimePort) TeamworkBoardEvents() <-chan struct{} {
+	if port.Runtime == nil {
+		return nil
+	}
+	return port.Runtime.TeamworkBoardEvents()
+}
+
 // WithPluginAssembly 实现 application/assembly 的「按轮插件装配」探测点（定时任务：
 // 任务声明的插件集合带进这一轮执行 ctx）。漏了它**不会报错**：core 侧的断言失败
 // ⇒ 定时任务的插件装配整块消失（任务照跑，但用的是宿主全局激活的那个插件），
