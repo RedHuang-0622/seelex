@@ -8,6 +8,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/application/assembly/continuation"
 	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
+	applicationgoal "github.com/RedHuang-0622/seelex/application/goal"
 	goaldomain "github.com/RedHuang-0622/seelex/kernel/goal"
 )
 
@@ -28,6 +29,50 @@ func (service *Service) sessionIdleForAsyncTrigger(sessionID string) bool {
 		return false
 	}
 	return !unit.ChatState().Running
+}
+
+// goalContinuationGate 返回**缓存的**续跑 gate 实例（Service 上只有一份）。
+//
+// 为什么要缓存：⏸/⟳ 的写入口按一次键就要用一次 gate，每次现拼一遍 deps 只是白造
+// 闭包；workTableRuntime 那一条接线不受影响（它在装配时拿的是自己那份实例，两者都
+// 只读同一份事实源——gate 自身无状态）。
+func (service *Service) goalContinuationGate() *applicationexecution.ContinuationApplication {
+	service.goalContinuationMu.Lock()
+	defer service.goalContinuationMu.Unlock()
+	if service.goalContinuation == nil {
+		service.goalContinuation = service.continuationGate()
+	}
+	return service.goalContinuation
+}
+
+// pauseGoalContinuation / continueGoalContinuation 是 **pull 通道**的写入口
+// （goal 域把用户按下的 ⏸/⟳ 转到这里）：Pause 只写暂停位、Continue 只清位，
+// 两者都**不**打断正在跑的回合、也**不**立即起回合（那是 push 通道的
+// PauseAndInterrupt / Resume，本契约明确不用）。
+func (service *Service) pauseGoalContinuation(sessionID string) error {
+	return service.writeGoalContinuation(sessionID, true)
+}
+
+// continueGoalContinuation 见 pauseGoalContinuation。
+func (service *Service) continueGoalContinuation(sessionID string) error {
+	return service.writeGoalContinuation(sessionID, false)
+}
+
+func (service *Service) writeGoalContinuation(sessionID string, pause bool) error {
+	if strings.TrimSpace(sessionID) == "" {
+		return applicationgoal.ErrContinuationUnavailable
+	}
+	gate := service.goalContinuationGate()
+	if gate == nil {
+		return applicationgoal.ErrContinuationUnavailable
+	}
+	// 写位：只落层二状态（绑定当前 goal），不碰任何在飞回合。
+	if pause {
+		gate.Pause(sessionID)
+		return nil
+	}
+	gate.Continue(sessionID)
+	return nil
 }
 
 // continuationGate 组装续跑 gate。

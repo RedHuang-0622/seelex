@@ -655,6 +655,22 @@ func (bridge *Bridge) SetLoopLimit(limit int) error {
 	return bridge.deps.Switches.SetLoopLimit(limit)
 }
 
+// GoalPause 下发目标面板的 ⏸（`data-goal-pause`）：**pull 通道**，只写暂停位。
+//
+// 与"打断这一轮"是两件事：当前正在跑的回合照常跑完，只是轮边界不再自动续
+// （要停主会话这一轮是 composer 的停止键，走 CancelChat）。返回 error = 没写成功
+// （无 active goal / 续跑能力未装配 / 该目标自己关掉了续跑），前端据此提示，
+// 状态刷新由既有 Snapshot 事件做——桥面不回视图。
+func (bridge *Bridge) GoalPause() error {
+	return bridge.deps.Goals.GoalPause(bridge.requestContext())
+}
+
+// GoalContinue 下发 ⟳（`data-goal-continue`）：只把层二清回 continue 位，
+// **不**立即起一轮；真正的续跑由下一次轮边界决定（退避/上限照旧生效）。
+func (bridge *Bridge) GoalContinue() error {
+	return bridge.deps.Goals.GoalContinue(bridge.requestContext())
+}
+
 // SetSessionReleaseWindow 改「受保护集之外最多保留几个已加载会话」（设置弹窗 →
 // 会话驻留），返回**真正生效**的窗口。
 //

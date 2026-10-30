@@ -55,6 +55,19 @@ type Switches interface {
 	SwitchPlugin(ctx context.Context, name string) error
 }
 
+// Goals 是目标面板 ⏸/⟳ 的写面（唯一 owner：`application/goal` 的 Application）。
+//
+// 两个动作都走 **pull 通道**（写位 → 下一次轮边界读位）：按 ⏸ 不打断用户自己正在跑的
+// 回合，按 ⟳ 也不立即起一轮（真正的续跑由下一次轮边界决定，退避/上限照旧生效）。
+// push 通道的 PauseAndInterrupt / Resume 语义不同（见 docs/arch/goal-auto-continue.md §2.8）。
+//
+// 只返回 error（没有视图回执）：按钮的可点性由快照里每一帧的 `continuation`
+// 判据决定（`can_pause` / `can_continue`），状态刷新走既有 Snapshot 事件。
+type Goals interface {
+	GoalPause(ctx context.Context) error
+	GoalContinue(ctx context.Context) error
+}
+
 // RoleSettings 是"设置 → 角色设置"的写读面（唯一 owner：`application/policy` 的
 // RoleApplication）。
 //
@@ -358,6 +371,8 @@ type Dependencies struct {
 	Accounts Accounts
 	// Switches：权限档位（S1）+ composer 旋钮（S2）。
 	Switches Switches
+	// Goals：目标面板 ⏸/⟳ 写面（pull 通道，只写位/清位）。
+	Goals Goals
 	// RoleSettings：S2 角色设置读写面。
 	RoleSettings RoleSettings
 	// Completion：S2 输入补全。

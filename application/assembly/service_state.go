@@ -1,12 +1,14 @@
 package assembly
 
 import (
+	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
 	applicationtoolrecord "github.com/RedHuang-0622/seelex/application/execution/toolrecord"
 	limit "github.com/RedHuang-0622/seelex/application/policy"
 	"github.com/RedHuang-0622/seelex/application/prompt"
 	session "github.com/RedHuang-0622/seelex/application/session/state"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/kernel/state"
+	"sync"
 )
 
 // serviceState is assembled from cohesive state groups. Components share the
@@ -34,6 +36,12 @@ type serviceState struct {
 	// （HasSession=false，不建引擎 bundle）持有真实会话 ID 与工作区绑定；
 	// 首次提交（materializeDraftSession）时消费并清空。
 	draft *session.DraftSlot
+
+	// goalContinuation 是**缓存的续跑 gate 实例**（⏸/⟳ 的写入口用它；workTableRuntime
+	// 另有自己那份接线，两者都只读同一份事实源，因此行为一致）。
+	// 缓存原因：写入口每次按键都现拼一遍 deps 只是白造闭包，且"同一实例"更好排查。
+	goalContinuation   *applicationexecution.ContinuationApplication
+	goalContinuationMu sync.Mutex
 
 	// knobs 是 composer 底部两条**独立**拉条（推理强度 / 循环次数）的状态与判据：
 	// 读数、按会话说强度租约与全部守卫都已随 M5-R-limitb 归位 `kernel/limit.Knobs`（plan §2.8）。

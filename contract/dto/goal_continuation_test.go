@@ -75,6 +75,7 @@ func TestParseGoalSeq(t *testing.T) {
 		{id: "", ok: false},
 		{id: "g-", ok: false},
 		{id: "g-1a", ok: false},
+		{id: "g-1x", ok: false, note: "数字部分必须是纯 ASCII 数字，trailing 字符一律不认"},
 		{id: "goal-1", ok: false},
 		{id: "G-1", ok: false, note: "大小写敏感：真前缀只有小写 g-"},
 		{id: "g-+1", ok: false},

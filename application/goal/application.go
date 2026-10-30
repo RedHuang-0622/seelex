@@ -36,6 +36,22 @@ type Deps struct {
 	// Continuation 是自动续跑的两层状态读面（不属于 goal 域状态机：层二由用户意图写、
 	// 由会话活状态持有）。缺省 = 未装配续跑能力，治理视图不带 Continuation 字段。
 	Continuation func(sessionID string) *dto.GoalContinuationView
+	// ContinuationLimits 是全局续跑块（limits.continuation）的**两格生效值**：策略合并的
+	// 第二步（per-goal 字段没写时取同名字段）与"关闭档"判据都读它。缺省 = 零值 = 关。
+	//
+	// 为什么这里再定义一个最小形状、而不是直接收 kernel/limit.ContinuationLimits：
+	// 装配根不许直接 import limit 基础包（application/limit_facade_boundary_test.go），
+	// 而合并只用得上这两格——把整块类型递进来会把那条边界撬开。
+	ContinuationLimits func() ContinuationLimits
+	// PauseContinuation / ContinueContinuation 是 **pull 通道**的写入口（层二位的唯一
+	// 写点住在 execution 的续跑 gate）。缺省 = 未装配：⏸/⟳ 报错，不假装成功。
+	//
+	// 刻意不是 push 通道的 PauseAndInterrupt / Resume：按 ⏸ 不该切断用户自己正在跑的
+	// 回合（docs/arch/goal-auto-continue.md §2.8）。
+	PauseContinuation    func(sessionID string) error
+	ContinueContinuation func(sessionID string) error
+	// CurrentSessionID 返回"用户此刻看着的会话"（桥面 ⏸/⟳ 的路由目标；空 = 没有会话）。
+	CurrentSessionID func() string
 }
 
 // Application owns goal use-case routing without owning the goal state machine.
@@ -72,12 +88,19 @@ func (application *Application) GovernanceViewFor(sessionID string) *dto.GoalGov
 		return nil
 	}
 	view := coordinator.GoalGovernanceViewFor(sessionID)
-	if view == nil || application.deps.Continuation == nil {
-		return view
+	if view == nil {
+		return nil
 	}
-	// 续跑两层状态随治理视图一起发布：读的人不必再去问第二个入口（§2.8.1 横条只读一份）。
+	var continuation *dto.GoalContinuationView
+	if application.deps.Continuation != nil {
+		// 续跑两层状态随治理视图一起发布：读的人不必再去问第二个入口（§2.8.1 横条只读一份）。
+		continuation = application.deps.Continuation(sessionID)
+	}
 	copied := *view
-	copied.Continuation = application.deps.Continuation(sessionID)
+	copied.Continuation = continuation
+	// 逐帧按钮判据（⏸ `data-goal-pause` / ⟳ `data-goal-continue`）：每一帧各说各话，
+	// 判据口径见 contract/dto/goal_continuation.go。未装配 / 关闭档 / 已收口时帧上留 nil。
+	application.fillFrameContinuationControls(&copied, sessionID, continuation)
 	return &copied
 }
 

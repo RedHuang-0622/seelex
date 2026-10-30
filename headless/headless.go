@@ -502,6 +502,20 @@ func (server *Server) dispatchGoal(method string, args []json.RawMessage) (any, 
 			return nil, fmt.Errorf("%s 参数解码失败: %w", method, err)
 		}
 		return goal.DoneFor(ctx, sessionID, request, false)
+	case "goal.pause":
+		// pull 通道的 ⏸：只写暂停位（不打断在飞的回合），返回写位之后的生效判据视图。
+		// 失败（无 active goal / 能力未装配 / 该目标自己关掉了续跑）一律上抛，
+		// 不返回"看起来成功"的视图（contract.RPCGoalPause 的失败口径）。
+		if err := goal.GoalPauseFor(ctx, sessionID); err != nil {
+			return nil, err
+		}
+		return goalContinuationControl(goal.GovernanceViewFor(sessionID)), nil
+	case "goal.continue":
+		// pull 通道的清位：只把层二清回 continue（不立即起回合）。
+		if err := goal.GoalContinueFor(ctx, sessionID); err != nil {
+			return nil, err
+		}
+		return goalContinuationControl(goal.GovernanceViewFor(sessionID)), nil
 	case "goal.status":
 		return goal.StatusFor(sessionID)
 	case "goal.gov_snapshot":
@@ -517,6 +531,18 @@ func (server *Server) dispatchGoal(method string, args []json.RawMessage) (any, 
 	default:
 		return nil, fmt.Errorf("未知 goal headless 方法: %s", method)
 	}
+}
+
+// goalContinuationControl 取治理视图里**栈顶那一帧**的按钮判据（写位之后的生效视图）。
+//
+// 为什么是栈顶帧：`goal.pause` / `goal.continue` 路由到当前会话的 active goal（入参
+// 不接受 goal_id，见 contract.RPCGoalPause），栈顶帧就是它。取不到就返回 nil ——
+// 与"这一帧没有可算的按钮"（frame.continuation 为 nil）同一口径，不编一个假视图。
+func goalContinuationControl(view *dto.GoalGovernanceView) *dto.GoalContinuationControlView {
+	if view == nil || len(view.Stack) == 0 {
+		return nil
+	}
+	return view.Stack[len(view.Stack)-1].Continuation
 }
 
 // waitContext 为异步等待类 RPC 构造带护栏的 context：显式 timeoutSeconds

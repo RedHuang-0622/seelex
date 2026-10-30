@@ -83,6 +83,23 @@ func (fake *fakeGoal) GovernanceViewFor(sessionID string) *dto.GoalGovernanceVie
 	return &copyView
 }
 
+// GoalPauseFor / GoalContinueFor 是 pull 通道写入口的替身：只记"谁按的"，判据不在
+// 这一层（判断在 application/goal，这一层只是 headless 的分派面）。
+func (fake *fakeGoal) GoalPauseFor(_ context.Context, sessionID string) error {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	fake.lastSID = sessionID
+	return nil
+}
+
+// GoalContinueFor 见 GoalPauseFor。
+func (fake *fakeGoal) GoalContinueFor(_ context.Context, sessionID string) error {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	fake.lastSID = sessionID
+	return nil
+}
+
 // TestHeadlessGoalChainReplication 复刻验收 goal 治理的 gui headless 链路：
 // goal.begin → 视图 active；goal.update/status/gov_snapshot 与当前视图会话
 // 路由一致；goal.done 收口后视图复位；gov_next / gov_break 已随

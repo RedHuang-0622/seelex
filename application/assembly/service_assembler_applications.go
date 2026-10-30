@@ -405,6 +405,20 @@ func (service *Service) assembleGoalApplication(hostSessionForToolCall func(cont
 			}
 			return nil
 		},
+		// 合并策略的全局那一层（limits.continuation 的两格生效值；零值 = 关）。
+		// 只递两格、不把 kernel/limit 整块类型带进装配根（limit 基础包只走 policy 门面）。
+		ContinuationLimits: func() applicationgoal.ContinuationLimits {
+			limits := applicationpolicy.Get().Continuation
+			return applicationgoal.ContinuationLimits{
+				Enabled:     limits.Enabled,
+				MaxAttempts: limits.MaxAttemptsPerGoal,
+			}
+		},
+		// ⏸/⟳ 的写入口：只走 pull 通道（写位 → 下一次轮边界读位）。
+		PauseContinuation:    service.pauseGoalContinuation,
+		ContinueContinuation: service.continueGoalContinuation,
+		// 用户此刻看着的会话（桥面 ⏸/⟳ 的路由目标）。
+		CurrentSessionID: service.currentViewSessionID,
 	})
 }
 

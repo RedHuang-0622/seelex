@@ -74,6 +74,7 @@ func (fake *fakeApplication) deps() Dependencies {
 	return Dependencies{
 		Accounts:         fake,
 		Switches:         fake,
+		Goals:            fake,
 		RoleSettings:     &fakeRoleSettings{},
 		Completion:       fake,
 		History:          fake,

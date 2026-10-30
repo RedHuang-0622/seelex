@@ -42,6 +42,10 @@ type fakeApplication struct {
 	// 两条独立拉条的落点（composer 底部「推理强度」/「循环次数」）。
 	selectedReasoningEffort string
 	selectedLoopLimit       int
+	// 目标面板 ⏸/⟳（pull 通道）的落点：只记"按过"与注入的错误。
+	goalPaused    bool
+	goalContinued bool
+	goalErr       error
 	// 会话驻留窗口（设置弹窗 → 会话驻留）：写路径记请求值，读路径给一份权威读数。
 	selectedReleaseWindow int
 	releaseWindowReading  int
@@ -187,6 +191,18 @@ func (fake *fakeApplication) SetReasoningEffort(effort string) error {
 func (fake *fakeApplication) SetLoopLimit(limit int) error {
 	fake.selectedLoopLimit = limit
 	return nil
+}
+
+// GoalPause / GoalContinue 是目标面板 ⏸/⟳（pull 通道）的替身：只记"按过"与注入的
+// 错误，判据不在桥面（判据在 application/goal）。
+func (fake *fakeApplication) GoalPause(context.Context) error {
+	fake.goalPaused = true
+	return fake.goalErr
+}
+
+func (fake *fakeApplication) GoalContinue(context.Context) error {
+	fake.goalContinued = true
+	return fake.goalErr
 }
 func (fake *fakeApplication) SetSessionReleaseWindow(window int) (int, error) {
 	fake.selectedReleaseWindow = window
@@ -2840,5 +2856,36 @@ func TestBridgeForwardsPermissionTier(t *testing.T) {
 	}
 	if effective != "auto" || fake.selectedTier != "auto" {
 		t.Fatalf("tier not forwarded: effective=%q selected=%q", effective, fake.selectedTier)
+	}
+}
+
+// TestBridgeGoalPauseContinueForwardToPullChannel 钉住目标面板 ⏸/⟳ 的桥面：
+// 只透传到 owner（pull 通道写入口）、只返回 error、后端错误原样冒出来。
+//
+// 为什么只断言透传：按钮可点性由快照里每一帧的 continuation.can_pause/can_continue
+// 决定（dto.GoalContinuationControlView），桥面不重算判据，也不回视图。
+func TestBridgeGoalPauseContinueForwardToPullChannel(t *testing.T) {
+	fake := newFakeApplication()
+	bridge, err := NewBridge(fake.deps(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.GoalPause(); err != nil {
+		t.Fatalf("GoalPause: %v", err)
+	}
+	if !fake.goalPaused {
+		t.Fatal("GoalPause 没转发到 owner")
+	}
+	if err := bridge.GoalContinue(); err != nil {
+		t.Fatalf("GoalContinue: %v", err)
+	}
+	if !fake.goalContinued {
+		t.Fatal("GoalContinue 没转发到 owner")
+	}
+	// 后端拒绝（无 active goal / 能力未装配 / 该目标自己关掉了续跑）必须原样冒出来，
+	// 不能变成"看起来成功"。
+	fake.goalErr = errors.New("goal: 该目标的自动续跑未启用")
+	if err := bridge.GoalPause(); err == nil {
+		t.Fatal("后端报错必须原样冒出来")
 	}
 }

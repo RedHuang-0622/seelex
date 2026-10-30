@@ -24,6 +24,7 @@ func guiDependencies(components assembly.Components, runtime *assemble.Runtime) 
 	return gui.Dependencies{
 		Accounts:         components.Admin.Account,
 		Switches:         components.Policy.Switch,
+		Goals:            components.Admin.Goal,
 		RoleSettings:     components.Policy.Role,
 		Completion:       components.Conversation.Completion,
 		History:          components.Conversation.History,

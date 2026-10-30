@@ -132,6 +132,10 @@ type GoalController interface {
 	DoneFor(ctx context.Context, sessionID string, request goaldomain.FinishRequest, abort bool) (*goaldomain.GoalRecord, error)
 	StatusFor(sessionID string) (goaldomain.StatusView, error)
 	GovernanceViewFor(sessionID string) *dto.GoalGovernanceView
+	// GoalPauseFor / GoalContinueFor 是目标面板 ⏸/⟳ 的 pull 通道写入口
+	// （`goal.pause` / `goal.continue`；只写位/清位，不打断在飞的回合）。
+	GoalPauseFor(ctx context.Context, sessionID string) error
+	GoalContinueFor(ctx context.Context, sessionID string) error
 }
 
 // SubagentRecovery 是子代理恢复面（owner：application/execution 的子代理用例）。
