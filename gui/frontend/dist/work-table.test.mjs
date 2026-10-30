@@ -584,3 +584,49 @@ test("sheet 栏的插入锚点从表格下沿改到表头批次行（ensureSheet
   assert.ok(source.includes('[data-work-batch-filters]'), "ensureSheetsBar 必须锚在表头批次行");
   assert.ok(!source.includes('anchor.insertAdjacentHTML("afterend"'), "不得再插到表格下沿");
 });
+
+// ── 同一子代理的多个状态只产出一条（按稳定标识归并，状态取最新）──
+// 症状回归：fork 工具按 goal 派生幂等键建行、执行侧按 subagent:<节点ID> 建/更新
+// 行，两条身份的台账行都到了前端，右栏「后台子代理」就列了两条（一条 queued
+// 一条 running）。归并只认 source_id（后端子代理节点 ID），不认标题文本。
+test("同一 subagent 的两个状态归并成一条，状态取最新一次事件", () => {
+  const rows = workTableView([
+    {
+      id: "subagent:s1", phase: "subagent", kind: "subagent", source_id: "s1",
+      task: "调研 A", status: "queued", retry_count: 1,
+      created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:00Z",
+      dependencies: ["subagent:main"],
+      trace: [{ at: "2026-01-01T00:00:00Z", status: "queued", operation: "subagent.lifecycle" }]
+    },
+    {
+      id: "task:7", phase: "subagent", kind: "subagent", source_id: "s1",
+      task: "调研 A", status: "running", retry_count: 3,
+      created_at: "2026-01-01T00:00:02Z", started_at: "2026-01-01T00:00:02Z",
+      dependencies: ["subagent:main", "subagent:s2"], attachments: ["a.md"],
+      trace: [
+        { at: "2026-01-01T00:00:02Z", status: "running", operation: "subagent.lifecycle" },
+        { at: "2026-01-01T00:00:01Z", status: "queued", operation: "subagent.lifecycle" }
+      ]
+    }
+  ]);
+  assert.equal(rows.length, 1, "同一 subagent 只留一条");
+  assert.equal(rows[0].id, "subagent:s1", "位置与 id 取首次出现的那一行");
+  assert.equal(rows[0].status, "running", "状态取最新一次事件");
+  assert.equal(rows[0].retry_count, 3, "重试计数取最大，不丢");
+  assert.deepEqual(rows[0].dependencies, ["subagent:main", "subagent:s2"], "依赖取并集");
+  assert.deepEqual(rows[0].attachments, ["a.md"], "附件取并集");
+  // 打点取并集（两条身份各自的轨迹合一，一条不丢），并按时间升序：
+  // 00:00:00 queued（原行）→ 00:00:01 queued（并入行）→ 00:00:02 running。
+  assert.deepEqual(rows[0].trace.map(point => point.status), ["queued", "queued", "running"], "打点并集按时间升序");
+  assert.equal(rows[0].started_at, "2026-01-01T00:00:00Z", "开始时间取更早的一侧");
+});
+
+test("归并只按子代理稳定标识：同标题不同子代理、非子代理行都不合并", () => {
+  const rows = workTableView([
+    { id: "subagent:s1", phase: "subagent", kind: "subagent", source_id: "s1", task: "同一句 goal", status: "running" },
+    { id: "subagent:s2", phase: "subagent", kind: "subagent", source_id: "s2", task: "同一句 goal", status: "queued" },
+    { id: "todo:1", phase: "tasklist", kind: "todo", task: "同一句 goal", status: "pending" },
+    { id: "todo:2", phase: "tasklist", kind: "todo", task: "同一句 goal", status: "pending" }
+  ]);
+  assert.deepEqual(rows.map(row => row.id), ["subagent:s1", "subagent:s2", "todo:1", "todo:2"]);
+});

@@ -5,6 +5,11 @@ import { markEntering, rollNumber, syncScrollEdges } from "./motion.js";
 // 数据源：snapshot.runtime.work_table（权威投影，plan 节点 / todolist 项 /
 // fork 子代理归一为 WorkItem 行）与 worktable.changed 增量。
 //
+// 归一化只做两件事：逐字段防畸形（workTableView），以及**按稳定标识归并同一
+// 子代理的多个台账身份**（mergeSubagentRows：source_id 认人，状态取最新事件，
+// 其余取并集）。后者是「同一个 subagent 被列了两次」的根因修复，不靠 CSS
+// 隐藏。
+//
 // Excel 化交互：
 //  - 工具栏：展开/折叠 + 类型筛选 chips（全部/Plan/Task/Todo/Subagent，
 //    按权威 kind 筛选）+ 会话筛选 chips（全部会话/仅本会话，按行归属会话
@@ -51,7 +56,7 @@ const GRID_COLUMNS = 10;
 // workTableView 归一化工作表格行（防畸形载荷：非数组 → []，非法行丢弃）。
 export function workTableView(items) {
   if (!Array.isArray(items)) return [];
-  return items.filter(isWorkItem).map(row => ({
+  const rows = items.filter(isWorkItem).map(row => ({
     id: textValue(row.id),
     phase: textValue(row.phase, "plan"),
     task: textValue(row.task),
@@ -64,6 +69,8 @@ export function workTableView(items) {
     batch_id: textValue(row.batch_id),
     batch_label: textValue(row.batch_label),
     created_at: textValue(row.created_at),
+    started_at: textValue(row.started_at),
+    ended_at: textValue(row.ended_at),
     retry_count: finiteNumber(row.retry_count) ?? 0,
     dependencies: Array.isArray(row.dependencies) ? row.dependencies.map(textValue) : [],
     attachments: Array.isArray(row.attachments) ? row.attachments.map(textValue) : [],
@@ -78,7 +85,179 @@ export function workTableView(items) {
       }))
       : []
   })).filter(row => row.id);
+  return mergeSubagentRows(rows);
 }
+
+// ── 子代理行归并（同一子代理的多个状态 → 一条）──────────────────────
+//
+// 症状：同一个子代理在表格 / 右栏「后台子代理」里被列成两条，一条 queued
+// 一条 running（或 running + done）。它不是两个子代理，而是**同一个子代理
+// 以两个台账身份到了前端**：fork 工具按 goal 派生幂等键（goal:<hash>）建行，
+// 执行侧 syncSubagentTask 按 subagent:<节点ID> 建/更新行；跨会话冷读再按
+// Key 去重（kernel/task.LedgerIdentity，Key 优先）——两次写入的 Key 不同时
+// 就是两条，各自带着自己那一刻的状态。
+//
+// 渲染层不能改后端的 Key，也不能只把重复行 CSS 藏起来（藏起来会连带打点 /
+// 依赖 / 会话归属一起丢）。所以这里按**稳定标识**归并：子代理行的身份只认
+// source_id（后端子代理节点 ID），缺失时才退到行 id 的 subagent: 前缀；
+// 标题文本（task/goal）**绝不**参与认人 —— 两个不同子代理可以有同一句 goal。
+//
+// 归并语义：位置取首次出现的那一行（顺序稳定，不因状态事件跳动），状态取
+// 「最新一次事件」（时间优先，无时间时按状态推进度），其余字段取并集 ——
+// 一条也不丢。
+
+const SUBAGENT_ID_PREFIX = "subagent:";
+
+// STATUS_MERGE_RANK 是状态推进度：只在两条候选行都没有可用时间戳时用来定
+// 谁更新。终态一律高于在途；同为终态时失败/中断比成功更值得保留（现场更
+// 有信息量）。
+const STATUS_MERGE_RANK = {
+  pending: 0, queued: 1,
+  doing: 2, running: 2, active: 2, retry: 2, worktree_creating: 2, rebasing: 2, merging: 2,
+  skipped: 3, canceled: 3, aborted: 3,
+  completed: 4, done: 4, success: 4,
+  interrupted: 5, failed: 5, error: 5, panicked: 5
+};
+
+// subagentRowIdentity 返回子代理行的稳定标识（不是标题文本）；非子代理行
+// 返回空串 —— 只有子代理行参与归并。
+export function subagentRowIdentity(row) {
+  const kind = textValue(row?.kind).toLowerCase();
+  const id = textValue(row?.id);
+  const prefixed = id.startsWith(SUBAGENT_ID_PREFIX) ? id.slice(SUBAGENT_ID_PREFIX.length) : "";
+  if (kind !== "subagent" && !prefixed) return "";
+  const source = textValue(row?.source_id) || prefixed || id;
+  return source ? SUBAGENT_ID_PREFIX + source : "";
+}
+
+// mergeSubagentRows 按稳定标识归并子代理行（纯函数：不改入参，返回新数组）。
+export function mergeSubagentRows(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const merged = [];
+  const indexByKey = new Map();
+  for (const row of list) {
+    const key = subagentRowIdentity(row);
+    if (!key) {
+      merged.push(row);
+      continue;
+    }
+    const at = indexByKey.get(key);
+    if (at === undefined) {
+      indexByKey.set(key, merged.length);
+      merged.push(row);
+      continue;
+    }
+    merged[at] = mergeWorkRow(merged[at], row);
+  }
+  return merged;
+}
+
+// mergeWorkRow 把同一身份的两行并成一行：状态取最新，其余取并集。
+function mergeWorkRow(target, source) {
+  const newestIsSource = compareRecency(rowRecency(source), rowRecency(target)) >= 0;
+  const newer = newestIsSource ? source : target;
+  const older = newestIsSource ? target : source;
+  return {
+    ...older,
+    // 状态字段按最新一次事件覆写（queued → running 合一的那一步）。
+    status: newer.status || older.status,
+    // 证据面取并集 / 最大值，不因为这一行来自另一个身份而丢信息。
+    retry_count: Math.max(older.retry_count || 0, newer.retry_count || 0),
+    trace: mergeTrace(older.trace, newer.trace),
+    dependencies: mergeUnique(older.dependencies, newer.dependencies),
+    attachments: mergeUnique(older.attachments, newer.attachments),
+    started_at: earlierStamp(older.started_at, newer.started_at),
+    ended_at: laterStamp(older.ended_at, newer.ended_at),
+    created_at: earlierStamp(older.created_at, newer.created_at),
+    elapsed: newer.elapsed || older.elapsed,
+    source_id: older.source_id || newer.source_id,
+    session_id: older.session_id || newer.session_id,
+    task: older.task || newer.task,
+    description: older.description || newer.description,
+    assignee: older.assignee || newer.assignee,
+    batch_id: older.batch_id || newer.batch_id,
+    batch_label: older.batch_label || newer.batch_label
+  };
+}
+
+// rowRecency 给出可比的新旧判据：[事件时间（ms，缺省 -Infinity）, 状态推进度]。
+// 事件时间取该行所有已知时间戳的最大值（started_at / ended_at / created_at /
+// 打点 at）—— 状态更新一定伴随至少一个更晚的时间戳，所以"最新一次事件"可比。
+function rowRecency(row) {
+  return [rowEventTime(row), STATUS_MERGE_RANK[textValue(row?.status).toLowerCase()] ?? -1];
+}
+
+function compareRecency(left, right) {
+  if (left[0] !== right[0]) return left[0] - right[0];
+  return left[1] - right[1];
+}
+
+function rowEventTime(row) {
+  const stamps = [row?.started_at, row?.ended_at, row?.created_at];
+  for (const point of Array.isArray(row?.trace) ? row.trace : []) stamps.push(point?.at);
+  let latest = -Infinity;
+  for (const stamp of stamps) {
+    const parsed = Date.parse(String(stamp || ""));
+    if (Number.isFinite(parsed) && parsed > latest) latest = parsed;
+  }
+  return latest;
+}
+
+function earlierStamp(left, right) {
+  if (!left) return right || "";
+  if (!right) return left;
+  const leftTime = Date.parse(left);
+  const rightTime = Date.parse(right);
+  if (!Number.isFinite(leftTime) || !Number.isFinite(rightTime)) return left;
+  return rightTime < leftTime ? right : left;
+}
+
+function laterStamp(left, right) {
+  if (!left) return right || "";
+  if (!right) return left;
+  const leftTime = Date.parse(left);
+  const rightTime = Date.parse(right);
+  if (!Number.isFinite(leftTime) || !Number.isFinite(rightTime)) return right;
+  return rightTime > leftTime ? right : left;
+}
+
+function mergeUnique(left, right) {
+  const merged = [];
+  const seen = new Set();
+  for (const source of [left, right]) {
+    for (const value of Array.isArray(source) ? source : []) {
+      if (!value || seen.has(value)) continue;
+      seen.add(value);
+      merged.push(value);
+    }
+  }
+  return merged;
+}
+
+// mergeTrace 并集打点：同一条打点（时间 + 状态 + 操作）只留一份，按时间升序
+// （无时间的按原序稳定靠后）—— 展开行看到的是两条身份合起来的完整轨迹。
+function mergeTrace(left, right) {
+  const points = [];
+  const seen = new Set();
+  for (const source of [left, right]) {
+    for (const point of Array.isArray(source) ? source : []) {
+      const signature = String(point.at) + "|" + point.status + "|" + point.operation;
+      if (seen.has(signature)) continue;
+      seen.add(signature);
+      points.push(point);
+    }
+  }
+  return points
+    .map((point, order) => ({ point, order, at: Date.parse(String(point.at || "")) }))
+    .sort((a, b) => {
+      const leftAt = Number.isFinite(a.at) ? a.at : Infinity;
+      const rightAt = Number.isFinite(b.at) ? b.at : Infinity;
+      if (leftAt !== rightAt) return leftAt - rightAt;
+      return a.order - b.order;
+    })
+    .map(entry => entry.point);
+}
+
 
 // workTableBatches 归一化批次分片头（防畸形载荷：非数组 → []；计数缺失
 // 的键补 0）。批次 ID 为空串表示「早期任务」伪批次。
