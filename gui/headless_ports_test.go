@@ -41,7 +41,7 @@ func (fake *fakeDraft) Begin() error {
 }
 
 // fakeResume 是 SessionResumer 端口（owner：session 的恢复用例）；
-// ResumeSession 与 ActivateSession 两条 RPC 落到同一个 Resume。
+// ResumeSession 是无头面唯一的会话切换 RPC，落到 Resume。
 type fakeResume struct{ resumed string }
 
 func (fake *fakeResume) Resume(sessionID string) error {

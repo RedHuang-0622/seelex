@@ -64,7 +64,7 @@ type Bridge struct {
 	info AppInfo
 	mu   sync.Mutex
 	// switchMu 串行化“视图会话切换类”命令（BeginNewSession/ResumeSession/
-	// ActivateSession/ForkSessionLatest/EditUserMessageAndFork）：忙时会话产生高频事件时，并发点击
+	// ForkSessionLatest/EditUserMessageAndFork）：忙时会话产生高频事件时，并发点击
 	// 多个会话会导致多次 resubscribe 交错；串行后一次只处理一次切换。
 	switchMu sync.Mutex
 	ctx      context.Context
@@ -589,14 +589,6 @@ func (bridge *Bridge) ReorderQueuedInput(sessionID string, from, to int) error {
 // 不存在由 application 层给出明确错误，Bridge 只做透传。
 func (bridge *Bridge) RecallQueuedInput(sessionID string, index int) (string, error) {
 	return bridge.deps.Queue.RecallQueuedInput(sessionID, index)
-}
-
-// ActivateSession 切换指定会话为当前会话（M1：切换即恢复，运行中拒绝）。
-//
-// 它是 ResumeSession 的显式会话别名：两条 RPC 名（前端各自照名调用）落到同一个
-// owner 方法，语义不在桥面分叉。
-func (bridge *Bridge) ActivateSession(sessionID string) error {
-	return bridge.ResumeSession(sessionID)
 }
 
 // SnapshotOf 返回指定会话的权威会话快照（G3：SessionSnapshot，进程级目录

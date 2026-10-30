@@ -53,7 +53,7 @@ type DraftStarter interface {
 }
 
 // SessionResumer 把视图切到某个已存在会话（owner：session 的驻留/恢复用例）。
-// `ResumeSession` 与 `ActivateSession` 两条 RPC 是同一用例的两个入口。
+// 会话切换只有一个入口：`ResumeSession`（旧的 `ActivateSession` 别名已删除）。
 type SessionResumer interface {
 	Resume(sessionID string) error
 }

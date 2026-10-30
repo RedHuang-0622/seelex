@@ -118,11 +118,11 @@ func TestBridgeSessionAwareAPIsRouteToApplication(t *testing.T) {
 	if app.submitted != "s1:hi" {
 		t.Fatalf("SubmitToSession routed text = %q, want %q", app.submitted, "s1:hi")
 	}
-	if err := bridge.ActivateSession("s2"); err != nil {
-		t.Fatalf("ActivateSession: %v", err)
+	if err := bridge.ResumeSession("s2"); err != nil {
+		t.Fatalf("ResumeSession: %v", err)
 	}
 	if app.resumedSession != "s2" {
-		t.Fatalf("ActivateSession routed id = %q, want s2", app.resumedSession)
+		t.Fatalf("ResumeSession routed id = %q, want s2", app.resumedSession)
 	}
 	if _, err := bridge.SnapshotOf("s3"); err != nil {
 		t.Fatalf("SnapshotOf: %v", err)
@@ -194,11 +194,11 @@ func TestBridgeRelaySubscribesToViewOnce(t *testing.T) {
 	if keys := app.subscriptionKeys(); len(keys) != 1 {
 		t.Fatalf("resume to the same view must not rebuild the subscription: keys=%v", keys)
 	}
-	if err := bridge.ActivateSession("session-c"); err != nil {
-		t.Fatalf("ActivateSession: %v", err)
+	if err := bridge.ResumeSession("session-c"); err != nil {
+		t.Fatalf("ResumeSession: %v", err)
 	}
 	if keys := app.subscriptionKeys(); len(keys) != 2 || keys[1] != "session-c" {
-		t.Fatalf("subscription keys after ActivateSession = %v, want rebuilt for session-c", keys)
+		t.Fatalf("subscription keys after ResumeSession = %v, want rebuilt for session-c", keys)
 	}
 	child, err := bridge.ForkSessionLatest("session-c")
 	if err != nil {

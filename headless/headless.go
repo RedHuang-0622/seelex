@@ -281,7 +281,7 @@ func (server *Server) dispatch(method string, args []json.RawMessage) (any, erro
 		}
 		return map[string]any{"ok": true}, nil
 	case "WaitCatalogRefresh":
-		// 命令（BeginNewSession/ResumeSession/ActivateSession）后等待会话
+		// 命令（BeginNewSession/ResumeSession/ForkSessionLatest）后等待会话
 		// 目录 worker 覆盖本次变更再读 ListSessions，避免读到旧目录。
 		timeoutSeconds, err := intArg(0, "timeoutSeconds")
 		if err != nil {
@@ -317,12 +317,6 @@ func (server *Server) dispatch(method string, args []json.RawMessage) (any, erro
 			return nil, err
 		}
 		return server.deps.Catalog.SnapshotOf(sessionID)
-	case "ActivateSession":
-		sessionID, err := stringArg(0, "sessionID")
-		if err != nil {
-			return nil, err
-		}
-		return nil, server.deps.Resume.Resume(sessionID)
 	}
 	return nil, fmt.Errorf("未知 headless 方法: %s", method)
 }

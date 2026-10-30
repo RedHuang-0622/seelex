@@ -24,7 +24,7 @@ func TestHeadlessSubagentRouteSmoke(t *testing.T) {
 	owners := newHeadlessTestOwners()
 	base := newHeadlessTestServer(t, owners.deps)
 
-	// 模拟前端按当前视图会话订阅（Bridge 在 ActivateSession/ResumeSession
+	// 模拟前端按当前视图会话订阅（Bridge 在 ResumeSession
 	// 后重建订阅，过滤在投递端完成）。
 	viewSubscription := owners.hub.SubscribeSession("main-session", 64)
 	defer viewSubscription.Close()
