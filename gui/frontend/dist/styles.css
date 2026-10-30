@@ -5129,41 +5129,68 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 }
 
 /* ---------- 对话导航刻度轨（右侧问答索引） ----------
-   一条刻度 = 一条用户输入。轨道只在内容侧保留短刻线，指针靠近时按距离形成
-   连续波浪，刻度通过 transform 伸长/回缩，不改变位置和布局。
-   摘要卡分两层：用户问题用主文本色，该轮最后 LLM 回复开头用弱文本色。 */
+   一条刻度 = 一条用户输入。导轨是对话列的**兄弟列**（.conversation-body 这个水平
+   flex 容器的第二列）：它占固定宽度、在流内排布，不再用 position:absolute 盖住
+   消息。刻度按固定步长等距排布（第 i 条 y = i * WHEEL_STEP），刻度总高超过列高时
+   轨道自己是滑动窗口，当前刻度变化时把它滚到窗口中央。
+   指针靠近时按**可视距离**形成连续波浪，刻度通过 transform 伸长/回缩，不改变
+   位置和布局。摘要卡分两层：用户问题用主文本色，该轮最后 LLM 回复开头用次要文本
+   色——它是导轨列内的卡片，宽度受列宽约束，不再向左盖住消息。
+   没有刻度时（.is-empty）不整体隐藏，只留一条极淡的基线：让用户知道这里有能力。 */
+.conversation-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: row;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 0;
+}
 .conversation-shell .conversation-wheel {
-  position: absolute;
-  top: 30px;
-  bottom: 52px;
-  right: max(8px, calc((100% - 860px) / 2 - 96px));
-  z-index: 6;
+  position: relative;
+  flex: 0 0 60px;
   width: 60px;
+  margin: 28px 0 calc(20px + var(--composer-h, 56px) + var(--queue-h, 0px) + 12px);
   opacity: .94;
   transition: opacity var(--dur-fast) var(--ease-out);
 }
 .conversation-shell .conversation-wheel:hover,
 .conversation-shell .conversation-wheel:focus-within { opacity: 1; }
-.conversation-shell .conversation-wheel.is-empty { opacity: 0; pointer-events: none; }
-.wheel-track {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  border-radius: var(--r-md);
-  cursor: pointer;
-  touch-action: none;
-  user-select: none;
-  outline: none;
-}
-.wheel-track::before {
+/* 基线画在导轨列上（不在滚动窗口里）：窗口滚动时基线不动，空态也照样可见。 */
+.conversation-shell .conversation-wheel::before {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
   right: 6px;
   width: 1px;
-  background: linear-gradient(to bottom, transparent 0%, var(--text) 7%, var(--text) 93%, transparent 100%);
-  opacity: .42;
+  background: linear-gradient(to bottom, transparent 0%, var(--muted) 7%, var(--muted) 93%, transparent 100%);
+  opacity: .5;
+  pointer-events: none;
+}
+/* 空态：导轨本身保持可见，只把基线压淡——「这里有能力，只是还没有刻度」。 */
+.conversation-shell .conversation-wheel.is-empty { opacity: 1; }
+.conversation-shell .conversation-wheel.is-empty::before { opacity: .2; }
+.wheel-track {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--r-md);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+  scrollbar-width: none;
+}
+/* 窗口的滚动条是内部机制（由"当前刻度居中"驱动），不该再抢一条视觉。 */
+.wheel-track::-webkit-scrollbar { width: 0; height: 0; }
+/* lane 是等距刻度量尺：高度由 JS 写成 (n-1) * WHEEL_STEP + 刻线粗细。 */
+.wheel-lane {
+  position: relative;
+  width: 100%;
+  min-height: 100%;
 }
 .wheel-track:focus-visible { box-shadow: 0 0 0 1px var(--border-info); border-radius: var(--r-md); }
 /* 刻度是贴着基线向左伸出的细线；波浪只通过 transform 改变长度与横向位移。 */
@@ -5185,64 +5212,67 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
     opacity var(--dur-fast) var(--ease-out);
   will-change: transform;
 }
-.wheel-dash::after { content: ""; position: absolute; inset: -7px -10px; }
-.wheel-dash.is-pending { opacity: .48; }
+.wheel-dash::after { content: ""; position: absolute; inset: -6px -10px; }
+/* 未加载刻度走次要文字色（而不是整条压暗）：波浪的 opacity 仍然管用。 */
+.wheel-dash.is-pending { background: var(--muted); }
 .wheel-dash:hover { background: var(--text); opacity: 1; }
 .wheel-dash.is-active {
   width: 34px;
   background: var(--tick-hot);
   opacity: 1;
 }
+/* 摘要卡在导轨列内：宽度受列宽约束、文字换行/截断，不再向左盖住消息卡片。 */
 .wheel-tip {
   position: absolute;
-  right: calc(100% + 10px);
-  width: 288px;
-  max-width: min(288px, calc(100vw - 150px));
-  padding: 12px 14px 11px;
+  left: 0;
+  right: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: 6px 6px 5px;
   display: grid;
-  gap: 4px;
+  gap: 3px;
   text-align: left;
   border: 1px solid var(--border-strong);
-  border-radius: var(--r-lg);
-  background: var(--panel);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
   box-shadow: var(--shadow-sm);
   opacity: 0;
   pointer-events: none;
-  transform: translate(5px, -50%) scale(.985);
-  transform-origin: 100% 50%;
+  transform: translateY(-50%) scale(.985);
+  transform-origin: 50% 50%;
   transition:
     opacity var(--dur-fast) var(--ease-out),
     transform var(--dur-fast) var(--ease-out);
 }
-.wheel-tip.is-visible { opacity: 1; transform: translate(0, -50%) scale(1); }
+.wheel-tip.is-visible { opacity: 1; transform: translateY(-50%) scale(1); }
 .wheel-tip-meta {
-  color: var(--faint);
+  color: var(--muted);
   font: 700 9px/1.2 var(--font-mono);
-  letter-spacing: .08em;
+  letter-spacing: .04em;
 }
 .wheel-tip-question {
   min-width: 0;
   color: var(--text);
-  font: 650 12.5px/1.45 var(--font-ui);
+  font: 650 11px/1.35 var(--font-ui);
   overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   overflow: hidden;
 }
 .wheel-tip-reply {
   min-width: 0;
-  padding-top: 7px;
+  padding-top: 5px;
   border-top: 1px solid var(--border);
   color: var(--muted);
-  font: 11px/1.45 var(--font-ui);
+  font: 10px/1.35 var(--font-ui);
   overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   overflow: hidden;
 }
-.wheel-tip-reply.is-empty { color: var(--faint); }
+.wheel-tip-reply.is-empty { color: var(--muted); }
 .conversation .is-wheel-target { box-shadow: 0 0 0 2px var(--accent); }
 
 /* ============================================================
@@ -6742,7 +6772,7 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
     transition: none;
   }
   .wheel-tip {
-    transform: translate(0, -50%);
+    transform: translateY(-50%);
     transition: none;
   }
 }

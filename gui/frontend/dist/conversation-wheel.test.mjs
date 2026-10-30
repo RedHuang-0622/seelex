@@ -14,7 +14,8 @@ import {
   planInputLocate,
   scrollTopForFraction,
   wheelWaveStrength,
-  wheelSignature
+  wheelSignature,
+  WHEEL_STEP
 } from "./conversation-wheel.js";
 
 // indexItems 构造后端 SessionInputIndex 载荷（只含用户输入刻度）。
@@ -100,14 +101,19 @@ test("wheel index: the full index yields one dash per user input, early rounds i
   assert.equal(result.rounds[3].loaded, true);
   assert.equal(result.rounds[3].key, "message:m4");
   assert.equal(result.rounds[3].replySummary, "回答 4");
-  // 已加载刻度 = 真实几何：100/1000 与 900/1000 的内容比例 × 497 可用高度。
-  assert.equal(result.rounds[3].top, 49.7);
-  assert.equal(result.rounds[4].top, 447.3);
-  // 未加载的早期轮次按确定性比例落在窗口之上，且顺序不变。
+  // 位置与真实几何无关：第 i 条恒在 i * WHEEL_STEP，已加载与否一律等距。
+  assert.equal(result.step, WHEEL_STEP);
+  assert.deepEqual(result.rounds.map(round => round.top), [0, 1, 2, 3, 4].map(index => index * WHEEL_STEP));
+  // 刻度尺总高 = (n-1) * STEP；轨道内容高再多一条刻线（最后一条刻线自己也有厚度）。
+  assert.equal(result.span, (result.rounds.length - 1) * WHEEL_STEP);
+  assert.equal(result.contentHeight, result.span + result.dashHeight);
+  // 真实几何没有丢：它留在 anchorTop（内容坐标）上，供"读到第几条"判定。
+  assert.equal(result.rounds[3].anchorTop, 100);
+  assert.equal(result.rounds[4].anchorTop, 900);
+  // 未加载的早期轮次同样成刻度（不再因为没测量到几何就没有位置）。
   assert.deepEqual(result.rounds.slice(0, 3).map(round => round.loaded), [false, false, false]);
-  assert.deepEqual(result.rounds.slice(0, 3).map(round => round.top), [12.43, 24.85, 37.28]);
   for (let index = 1; index < result.rounds.length; index += 1) {
-    assert.ok(result.rounds[index].top > result.rounds[index - 1].top, `dash ${index} not ordered`);
+    assert.equal(result.rounds[index].top - result.rounds[index - 1].top, WHEEL_STEP, `dash ${index} not evenly spaced`);
   }
 });
 
@@ -151,30 +157,31 @@ test("wheel index: linking prefers message id, then falls back to ordered pairin
   assert.equal(partial.size, 0);
 });
 
-test("wheel index: minimum gap keeps short rounds clickable without overflowing", () => {
+test("wheel index: fixed step makes short and long rounds equidistant and never overlaps", () => {
   const rounds = indexItems(Array.from({ length: 20 }, (_, index) => index + 1), { total: 40 }).items;
-  const { rounds: dashes } = inputDashes(normalizeInputIndex({ items: rounds }).items, [], {
-    scrollHeight: 10000, trackHeight: 300, minGap: 11
+  const { rounds: dashes, step, span, contentHeight } = inputDashes(normalizeInputIndex({ items: rounds }).items, [], {
+    scrollHeight: 10000, trackHeight: 300
   });
   assert.equal(dashes.length, 20);
-  for (let index = 1; index < dashes.length; index += 1) {
-    assert.ok(dashes[index].top - dashes[index - 1].top >= 11,
-      `dash ${index} overlaps: ${dashes[index - 1].top} -> ${dashes[index].top}`);
-  }
-  assert.ok(dashes[dashes.length - 1].top + dashes[dashes.length - 1].height <= 300);
-  for (const dash of dashes) assert.ok(dash.top >= 0);
+  assert.equal(step, WHEEL_STEP);
+  // 第 i 条 = i * STEP：间距恒等（旧实现按 offsetTop 比例布点，间距不等）。
+  for (const [index, dash] of dashes.entries()) assert.equal(dash.top, index * WHEEL_STEP, `dash ${index} off the step`);
+  assert.equal(span, (dashes.length - 1) * WHEEL_STEP);
+  assert.equal(contentHeight, span + dashes[0].height);
 });
 
-test("wheel index: crowded rails compress the gap instead of overflowing", () => {
+test("wheel index: a crowded rail scrolls its window instead of compressing the gap", () => {
   const payload = normalizeInputIndex({
     items: Array.from({ length: 60 }, (_, index) => ({ round: index + 1, offset: index, summary: `q${index}` }))
   });
-  const { rounds } = inputDashes(payload.items, [], { scrollHeight: 6000, trackHeight: 200, minGap: 11 });
+  const { rounds, span, contentHeight } = inputDashes(payload.items, [], { scrollHeight: 6000, trackHeight: 200 });
   assert.equal(rounds.length, 60);
-  for (const round of rounds) assert.ok(round.top + round.height <= 200);
-  // 第一条输入在 (0,0) 锚点之后：位置为正但贴近轨道顶端。
-  assert.ok(rounds[0].top > 0 && rounds[0].top < 10);
-  assert.ok(rounds[59].top > rounds[0].top);
+  for (const [index, round] of rounds.entries()) assert.equal(round.top, index * WHEEL_STEP);
+  // 60 条刻度放不进 200px 的窗口：内容比窗口高，轨道内部滚动（等价于滑动窗口），
+  // 不再把间距压小挤在窗口里。
+  assert.equal(span, 59 * WHEEL_STEP);
+  assert.equal(contentHeight, span + rounds[0].height);
+  assert.ok(contentHeight > 200, "刻度尺总高必须能超过窗口高度（窗口才需要滚）");
 });
 
 test("wheel index: empty geometry or an empty index hides the rail", () => {
@@ -193,9 +200,9 @@ test("wheel index: hover hit-tests the dash then the nearest one", () => {
   });
   assert.equal(inputAtOffset(rounds, rounds[0].top).round, 1);
   assert.equal(inputAtOffset(rounds, rounds[0].top + rounds[0].height).round, 1);
-  // 紧贴刻度下方的空白仍算第一条（3px 的线要点击得中）。
+  // 紧贴刻度下方的空白仍算第一条（2px 的线要点击得中）。
   assert.equal(inputAtOffset(rounds, rounds[0].top + rounds[0].height + 1).round, 1);
-  assert.equal(inputAtOffset(rounds, rounds[1].top - 30).round, 2);
+  assert.equal(inputAtOffset(rounds, rounds[1].top + 30).round, 2);
   assert.equal(inputAtOffset([], 10), null);
 });
 

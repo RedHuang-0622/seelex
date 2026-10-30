@@ -115,7 +115,10 @@ test("F-1 对话轴默认可见：基础规则 opacity ≥ .8 且不依赖 :hove
 
   const empty = rules.find(rule => rule.selector.includes(".conversation-wheel.is-empty"));
   assert.ok(empty, "要找得到 .conversation-wheel.is-empty 空态规则");
-  assert.match(empty.body, /opacity\s*:\s*0/, ".is-empty 仍以 opacity 隐藏");
+  // 空态（后端还没有任何用户输入刻度）**不再整体隐藏**：只剩一条极淡的基线，
+  // 让用户知道"这里有能力，只是还没有刻度"。所以禁止"收缩到不可见"的写法。
+  assert.doesNotMatch(empty.body, /opacity\s*:\s*0(?:[^.\d]|$)/, ".is-empty 不得把导轨整体隐去（要留基线）");
+  assert.doesNotMatch(empty.body, /visibility\s*:\s*hidden/, ".is-empty 不得把导轨整体隐去（要留基线）");
   assert.ok(!/display\s*:\s*none/.test(empty.body), ".is-empty 不得改成 display:none（会让轨道高度量成 0）");
 });
 // ── F-3「资源管理器」子页：页签同族 / 行密度口径 / 唯一滚动源 ──────────────

@@ -5,25 +5,33 @@
 //   1. **刻度 = 用户输入**：一条刻度 = 会话里的一条用户输入。助手步骤 /
 //      思考 / 工具 / 系统行都不再产生刻度；窗口里没有 user 轮时也不退回
 //      助手步骤——没有用户输入就没有刻度（轨道隐藏）。
-//   2. **全量**：刻度集合来自后端全量索引（SessionInputIndex，含尚未加载
-//      到前端的早期轮次）。已加载轮次用真实几何（offsetTop 占内容高度的
-//      比例）布点；未加载轮次在相邻已加载刻度（含 (0,0) / (N+1,1) 两端
-//      锚点）之间按确定性比例线性插值——整条轨道因此代表整个会话，而不是
-//      当前窗口里碰巧有几条输入。
-//   3. **点击即定位**：目标在已加载窗口 → 滚动 + 高亮；不在窗口 → 先按页
+//   2. **全量 + 等距**：刻度集合来自后端全量索引（SessionInputIndex，含尚未
+//      加载到前端的早期轮次）。轨道上的位置**不再按真实几何比例换算**：第 i
+//      条刻度的 y 恒为 i * WHEEL_STEP，轨道内容高 = (n-1) * WHEEL_STEP——等距
+//      才是"尺子"的读法，也才能做滑动窗口。真实几何（offsetTop 占内容高度的
+//      比例）只保留在 anchorTop/progress 上，用来判断"当前读到第几条"以及给
+//      未加载轮次一个可点击的确定性位置。
+//   3. **滑动窗口**：刻度总高超过轨道可视高度时，轨道自己是滚动窗口（内容
+//      在 .wheel-lane 里按固定步长排布），当前刻度变化时把它滚到窗口中央；
+//      波浪动效按**可视坐标**（滚动后的 y）算距离，滚出窗口的刻度不会误触发。
+//   4. **点击即定位**：目标在已加载窗口 → 滚动 + 高亮；不在窗口 → 先按页
 //      回读（宿主注入的 locateInput）再滚动 + 高亮。定位路径由纯函数
 //      planInputLocate 决策，locateInput 执行（两者都可脱离 DOM 单测）。
-//   4. 视觉沿用既有轮轴语言：短线 + 1px 基线，当前输入用主信号色加长；未
-//      加载刻度降低不透明度（内联 style，自带样式表里没有该态）。悬停显示
-//      问题摘要；键盘 ↑/↓ 在输入刻度间移动、PgUp/PgDn 跨 5 条、Home/End 到
-//      首/末条、Enter/Space 跳到当前条（只作用于用户输入刻度）。
+//   5. 视觉沿用既有轮轴语言：短线 + 1px 基线，当前输入用主信号色加长；未
+//      加载刻度走次要文字色。悬停显示问题摘要；键盘 ↑/↓ 在输入刻度间移动、
+//      PgUp/PgDn 跨 5 条、Home/End 到首/末条、Enter/Space 跳到当前条（只作用
+//      于用户输入刻度）。
 //
 // 纯函数（normalizeInputIndex / inWindowInput / linkInputRows / inputDashes /
 // inputAtOffset / activeInputIndex / planInputLocate / scrollTopForFraction /
-// wheelSignature）可脱离 DOM 单测，见 conversation-wheel.test.mjs。
+// wheelSignature / wheelWaveStrength）可脱离 DOM 单测，
+// 见 conversation-wheel.test.mjs。
 
-const DASH = 3;
-const MIN_GAP = 11;
+const DASH = 2;
+// WHEEL_STEP 是相邻刻度的固定步长：第 i 条刻度的 y = i * WHEEL_STEP，内容总高
+// = (n-1) * WHEEL_STEP。旧实现按 offsetTop/内容高度比例布点，间距不等（短消息
+// 挤在一起、长回复拉得很开），既读不出"尺子"也不好在窗口里滚。
+export const WHEEL_STEP = 12;
 const ACTIVE_LINE = 0.4;
 // PAGE_JUMP 是键盘 PgUp/PgDn 一次跨过的输入刻度数。
 const PAGE_JUMP = 5;
@@ -132,42 +140,26 @@ export function linkInputRows(inputs, rows, window) {
 }
 
 // inputDashes 生成刻度表（纯函数）：
-//   - 已加载刻度 = 真实几何（offsetTop / scrollHeight）；
-//   - 未加载刻度 = 相邻已加载刻度之间的确定性线性插值；
-//   - 之后做最小间距收敛，保证密集刻度仍可点击、且不溢出轨道。
+//   - 位置 = 固定步长：第 i 条 y = i * step，内容总高 span = (n-1) * step。
+//     位置与真实几何无关，因此密集会话不会互相重叠，也不需要收敛夹挤；
+//   - anchorTop/progress 仍是内容坐标（已加载取真实 offsetTop，未加载取确定性
+//     插值），只服务于"读到第几条"与回读决策。
 export function inputDashes(inputs, rows, geometry = {}) {
   const list = Array.isArray(inputs) ? inputs : [];
   const scrollHeight = Math.max(toNumber(geometry.scrollHeight, 0), 0);
   const trackHeight = Math.max(toNumber(geometry.trackHeight, 0), 0);
   const dash = Math.max(toNumber(geometry.dashHeight, DASH), 1);
-  const minGap = Math.max(toNumber(geometry.minGap, MIN_GAP), 0);
-  const empty = { empty: true, rounds: [], scrollHeight, trackHeight, dashHeight: dash, loaded: 0, total: list.length };
+  const step = Math.max(toNumber(geometry.step, WHEEL_STEP), dash);
+  const empty = {
+    empty: true, rounds: [], scrollHeight, trackHeight,
+    dashHeight: dash, step, span: 0, contentHeight: 0, loaded: 0, total: list.length
+  };
   if (list.length === 0 || scrollHeight <= 0 || trackHeight <= 0) return empty;
 
   const domRows = normalizeDomUserRows(rows);
   const window = geometry.window || null;
   const links = linkInputRows(list, domRows, window);
   const progress = progressKnots(list, links, scrollHeight);
-  const available = Math.max(trackHeight - dash, 0);
-  const gap = list.length > 1 ? Math.min(minGap, available / (list.length - 1)) : 0;
-  const tops = [];
-  let previous = Number.NEGATIVE_INFINITY;
-  for (const input of list) {
-    const proportional = clamp01(progress.get(input.round) ?? 0) * available;
-    const top = Math.max(proportional, previous + gap);
-    tops.push(top);
-    previous = top;
-  }
-  // 顶到轨道底时整体回拉（自后向前收），保持相对顺序与间距。
-  let next = Number.POSITIVE_INFINITY;
-  for (let index = tops.length - 1; index >= 0; index -= 1) {
-    tops[index] = Math.min(tops[index], next - gap);
-    next = tops[index];
-  }
-  if (tops.length > 0 && tops[0] < 0) {
-    const shift = -tops[0];
-    for (let index = 0; index < tops.length; index += 1) tops[index] += shift;
-  }
 
   const rounds = list.map((input, index) => {
     const row = links.get(input.round) || null;
@@ -180,7 +172,7 @@ export function inputDashes(inputs, rows, geometry = {}) {
       summary: input.summary || (row && row.label) || `第 ${input.round} 条输入`,
       replySummary: input.replySummary || "",
       offset: input.offset,
-      top: round2(clamp(tops[index], 0, available)),
+      top: round2(index * step),
       height: round2(dash),
       // anchorTop 是「高亮当前输入」用的内容坐标：已加载取真实 offsetTop，
       // 未加载取插值比例换算的估算位置（比 0 更接近真实阅读位置）。
@@ -188,12 +180,16 @@ export function inputDashes(inputs, rows, geometry = {}) {
       progress: value
     };
   });
+  const span = rounds.length > 1 ? (rounds.length - 1) * step : 0;
   return {
     empty: rounds.length === 0,
     rounds,
     scrollHeight,
     trackHeight,
     dashHeight: dash,
+    step,
+    span: round2(span),
+    contentHeight: round2(span + dash),
     window,
     loaded: rounds.filter(item => item.loaded).length,
     total: rounds.length
@@ -229,8 +225,8 @@ function progressKnots(inputs, links, scrollHeight) {
   return result;
 }
 
-// inputAtOffset 返回轨道 y 处命中的刻度：优先命中，其次最近的一条（3px 的线
-// 也要点得中）。
+// inputAtOffset 返回轨道 y 处命中的刻度：优先命中，其次最近的一条（2px 的线
+// 也要点得中）。y 是**刻度内容坐标**（= 可视 y + 轨道滚动偏移），由调用方换算。
 export function inputAtOffset(rounds, y) {
   const list = Array.isArray(rounds) ? rounds : [];
   if (list.length === 0) return null;
@@ -363,12 +359,6 @@ function clamp01(value) {
   return Math.min(Math.max(number, 0), 1);
 }
 
-function clamp(value, min, max) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return min;
-  return Math.min(Math.max(number, min), max);
-}
-
 function toNumber(value, fallback) {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
@@ -384,8 +374,10 @@ function escapeKey(key) {
   return text.replace(/["\\]/g, "\\$&");
 }
 
-// createConversationWheel 绑定到滚动容器：轨道挂在容器的父元素（对话外壳）上，
-// 刻度位置来自容器当前子项的真实测量——加载更早历史后无需显式刷新调用。
+// createConversationWheel 绑定到滚动容器：导轨作为对话列的**兄弟列**挂在容器
+// 的父元素（.conversation-body 这个水平 flex 容器）上——它是流内的一列，不再
+// 是覆盖对话内容的浮层；刻度位置与真实几何无关（固定步长），当前刻度变化时
+// 轨道自己滚动，把当前刻度留在窗口中央。
 //
 // options.locateInput(item, decision) 是宿主的「回读那一页」通道（返回是否已
 // 把目标拉进窗口）；未装配时点击未加载刻度只做提示，不静默空转。
@@ -395,6 +387,8 @@ export function createConversationWheel(container, options = {}) {
   const rail = document.createElement("section");
   rail.className = "conversation-wheel is-empty";
   rail.setAttribute("aria-label", "会话内用户输入索引：点击刻度跳到对应输入");
+  // track 是**可视窗口**（overflow:auto 的滚动口），lane 是等距排布的刻度量尺：
+  // 窗口高 = 轨道可视高，lane 高 = (n-1) * WHEEL_STEP + 刻线粗细。
   const track = document.createElement("div");
   track.className = "wheel-track";
   track.setAttribute("role", "scrollbar");
@@ -402,6 +396,10 @@ export function createConversationWheel(container, options = {}) {
   track.setAttribute("aria-valuemin", "0");
   track.setAttribute("aria-valuemax", "100");
   track.tabIndex = 0;
+  const lane = document.createElement("div");
+  lane.className = "wheel-lane";
+  lane.setAttribute("aria-hidden", "true");
+  track.appendChild(lane);
   const tip = document.createElement("div");
   tip.className = "wheel-tip";
   tip.setAttribute("aria-hidden", "true");
@@ -412,8 +410,8 @@ export function createConversationWheel(container, options = {}) {
   const tipReply = document.createElement("span");
   tipReply.className = "wheel-tip-reply";
   tip.append(tipMeta, tipQuestion, tipReply);
-  track.appendChild(tip);
-  rail.appendChild(track);
+  // tip 挂在导轨列上（不在滚动窗口里），所以它既不随窗口滚走，也不会盖到对话列。
+  rail.append(track, tip);
   parent.appendChild(rail);
 
   const dashNodes = new Map();
@@ -435,8 +433,14 @@ export function createConversationWheel(container, options = {}) {
       scrollHeight: container.scrollHeight,
       clientHeight: container.clientHeight,
       scrollTop: container.scrollTop,
-      trackHeight: track.getBoundingClientRect().height
+      trackHeight: track.clientHeight
     };
+  }
+
+  // hitAt 把「可视窗口里的指针 y」换算成刻度内容坐标（滚动后要加上窗口偏移），
+  // 命中判定与波浪动效都用这把尺子。
+  function hitAt(y) {
+    return inputAtOffset(rounds, (Number(y) || 0) + track.scrollTop);
   }
 
   // rowsFromDOM 从容器直接子项测量几何：样式/内容/换行任何变化都以实际
@@ -523,15 +527,16 @@ export function createConversationWheel(container, options = {}) {
     }
     for (const round of nextRounds) {
       const node = dashNodes.get(`input:${round.round}`);
-      if (node) track.appendChild(node);
+      if (node) lane.appendChild(node);
     }
-    // tip 始终在最后，避免被刻度覆盖。
-    track.appendChild(tip);
   }
 
   // paintWave 只写 transform 相关自定义属性：靠近指针的刻度伸长，离开后回落。
+  // 距离必须按**可视坐标**算（减去窗口滚动偏移）：滚出窗口的刻度不能因为
+  // 内容坐标还挨着指针就误触发波浪。
   function paintWave(y) {
     const activeWave = Number.isFinite(y);
+    const offset = track.scrollTop;
     track.classList.toggle("is-waving", activeWave);
     for (const round of rounds) {
       const node = dashNodes.get(`input:${round.round}`);
@@ -542,7 +547,7 @@ export function createConversationWheel(container, options = {}) {
         node.style.removeProperty("--wheel-wave-opacity");
         continue;
       }
-      const center = round.top + round.height / 2;
+      const center = round.top + round.height / 2 - offset;
       const strength = wheelWaveStrength(center - y, WAVE_RADIUS);
       node.style.setProperty("--wheel-wave-scale", String(round2(1 + strength * 1.35)));
       node.style.setProperty("--wheel-wave-shift", `${round2(-strength * 4)}px`);
@@ -563,6 +568,24 @@ export function createConversationWheel(container, options = {}) {
     });
   }
 
+  // revealActive 把当前刻度滚进可视窗口：只在它离开舒适区时才滚到窗口中央，
+  // 既保证"当前条目永远看得见"，又不会把窗口抖得停不下来（窗口高 < 内容高时
+  // 才有得滚）。
+  function revealActive() {
+    if (active < 0 || rounds.length === 0) return;
+    const view = track.clientHeight;
+    if (view <= 0) return;
+    const round = rounds[active];
+    const center = round.top + round.height / 2;
+    const top = track.scrollTop;
+    const margin = Math.min(WHEEL_STEP * 2, view / 4);
+    if (center >= top + margin && center <= top + view - margin) return;
+    const max = Math.max(track.scrollHeight - view, 0);
+    const next = Math.min(Math.max(center - view / 2, 0), max);
+    if (Math.abs(next - top) < 0.5) return;
+    track.scrollTop = next;
+  }
+
   // updateViewport 只更新「当前输入」高亮：滚动路径（每帧触发）不重建刻度。
   function updateViewport() {
     const box = geometry();
@@ -574,6 +597,7 @@ export function createConversationWheel(container, options = {}) {
       const node = active >= 0 ? dashNodes.get(`input:${rounds[active]?.round}`) : null;
       if (node) node.classList.add("is-active");
     }
+    revealActive();
     const percent = box.scrollHeight > box.clientHeight
       ? Math.round((box.scrollTop / (box.scrollHeight - box.clientHeight)) * 100)
       : 100;
@@ -593,6 +617,8 @@ export function createConversationWheel(container, options = {}) {
     rounds = result.rounds;
     active = -1;
     rail.classList.toggle("is-empty", result.empty);
+    // 窗口内容的实际高度 = 刻度尺总高：轨道只在这里滚，不改变对话区布局。
+    lane.style.height = `${result.contentHeight}px`;
     renderRounds(rounds);
     paintWave(waveY);
     updateViewport();
@@ -680,9 +706,11 @@ export function createConversationWheel(container, options = {}) {
     tipQuestion.textContent = round.summary || `第 ${round.round} 条输入`;
     tipReply.textContent = round.replySummary || "这一轮还没有 LLM 回复";
     tipReply.classList.toggle("is-empty", !round.replySummary);
-    const trackHeight = track.getBoundingClientRect().height;
+    // tip 是导轨列内的卡片（不再向左盖住消息）：y 与轨道同一坐标原点，
+    // 只做内边距夹紧，宽度由列宽约束。
+    const railHeight = track.clientHeight || rail.clientHeight;
     const halfTip = Math.max(tip.offsetHeight, 0) / 2;
-    tip.style.top = `${Math.max(halfTip + 6, Math.min(trackHeight - halfTip - 6, y))}px`;
+    tip.style.top = `${Math.max(halfTip + 6, Math.min(railHeight - halfTip - 6, y))}px`;
     tip.classList.add("is-visible");
   }
 
@@ -724,7 +752,7 @@ export function createConversationWheel(container, options = {}) {
     const y = localY(event);
     setWave(y);
     if (!dragging) {
-      showTip(inputAtOffset(rounds, y), y);
+      showTip(hitAt(y), y);
       return;
     }
     if (dragging && dragging.id === event.pointerId) {
@@ -736,7 +764,7 @@ export function createConversationWheel(container, options = {}) {
       scrollInstantly(dragging.scrollTop + ratio * maxScroll);
       updateViewport();
     }
-    showTip(inputAtOffset(rounds, y), y);
+    showTip(hitAt(y), y);
   });
 
   function endDrag(event) {
@@ -744,7 +772,7 @@ export function createConversationWheel(container, options = {}) {
     if (event && dragging.id !== event.pointerId) return;
     dragging = null;
     if (!moved && event) {
-      const round = inputAtOffset(rounds, localY(event));
+      const round = hitAt(localY(event));
       if (round) void jumpToRound(round.round);
     }
   }
@@ -784,9 +812,13 @@ export function createConversationWheel(container, options = {}) {
     event.preventDefault();
   });
 
+  // 导轨窗口自己滚：滚动后波浪必须按新的可视坐标重算（不重建刻度）。
+  track.addEventListener("scroll", () => { paintWave(waveY); }, { passive: true });
+
   if (typeof ResizeObserver === "function") {
     const observer = new ResizeObserver(() => refresh());
     observer.observe(container);
+    observer.observe(track);
   }
 
   return {
