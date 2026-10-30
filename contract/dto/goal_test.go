@@ -15,7 +15,10 @@ func TestGoalWireShapeStable(t *testing.T) {
 		Status:     GoalActive,
 		Progress:   []Progress{{At: 1, Kind: ProgressFinding, Content: "found"}},
 		Directives: []string{"keep"},
-		CreatedAt:  2, UpdatedAt: 3, FinishedAt: 4,
+		// per-goal 续跑策略必须在 wire 上有一格（nil 省略、显式值保留），
+		// 否则存档/恢复/fork 会静默丢掉"这张目标自己关过续跑"这件事。
+		Continuation: &GoalContinuationPolicy{Enabled: boolPtr(false), MaxAttempts: intPtr(1)},
+		CreatedAt:    2, UpdatedAt: 3, FinishedAt: 4,
 		Meta: map[string]string{"k": "v"},
 	}
 	raw, err := json.Marshal(record)
@@ -28,8 +31,8 @@ func TestGoalWireShapeStable(t *testing.T) {
 	}
 	want := []string{
 		"id", "title", "statement", "acceptance", "out_of_scope", "budget",
-		"status", "progress", "tl_directives", "created_at", "updated_at",
-		"finished_at", "meta",
+		"status", "continuation", "progress", "tl_directives", "created_at",
+		"updated_at", "finished_at", "meta",
 	}
 	for _, key := range want {
 		if _, ok := fields[key]; !ok {

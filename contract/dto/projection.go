@@ -44,6 +44,12 @@ type GoalGovernanceView struct {
 }
 
 // GoalContinuationView 是 stalled 横条的读面投影：两层状态 + 续跑进度 + 挂了多久。
+//
+// 命名分工（2026-10 契约补充）：**会话级横条**是本类型（哪个会话在跑、挂了多久、
+// 退避到几点）；**per-frame 的暂停/继续按钮判据**是 GoalContinuationControlView
+// （见 goal_continuation.go），挂在 GoalFrameView.Continuation 上。两者不合并：
+// 横条跟着会话的活状态走，按钮跟着栈上每一帧走，合起来就得给帧编一套"会话上才有"
+// 的假值（或反过来）。读的人按"要看横条还是看按钮"选类型，不要互相顶替。
 type GoalContinuationView struct {
 	GoalID   string          `json:"goal_id,omitempty"`
 	Status   GoalRunStatus   `json:"status"`
@@ -93,8 +99,16 @@ type GoalFrameView struct {
 	// （goal.MaxProgressItems = 32）就是它的上界，因此不需要再截一刀——
 	// 截了详情面就只能看到最后几条，等于没有详情。
 	ProgressAll []GoalProgressView `json:"progress_all,omitempty"`
-	CreatedAt   int64              `json:"created_at,omitempty"`
-	UpdatedAt   int64              `json:"updated_at,omitempty"`
+	// Continuation 是这一帧的**续跑按钮判据**（⏸ `data-goal-pause` /
+	// ⟳ `data-goal-continue`），渲染在目标面板内部，不新开二级页。
+	//
+	// nil = 这一帧没有可算的续跑视图（续跑能力未装配 / 关闭档 / 该帧已收口）：
+	// 前端据此**不渲染**这两个按钮，而不是渲染成禁用态。
+	// 非 nil 时字段全是合并后的生效值（见 dto.GoalContinuationControlView），
+	// 前端不再自己判断"这张 goal 有没有开续跑"。
+	Continuation *GoalContinuationControlView `json:"continuation,omitempty"`
+	CreatedAt    int64                        `json:"created_at,omitempty"`
+	UpdatedAt    int64                        `json:"updated_at,omitempty"`
 }
 
 // GoalProgressView 是逐帧进度条目的只读投影。

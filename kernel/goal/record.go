@@ -92,6 +92,22 @@ var validProgressKinds = map[ProgressKind]bool{
 type Progress = dto.Progress
 type GoalRecord = dto.GoalRecord
 
+// GoalRecord 是目标记录的**唯一形状**（住在契约 `dto.GoalRecord`，本包以别名保持读法）。
+//
+// 2026-10 追加一格 `Continuation *dto.GoalContinuationPolicy`：单张 goal 自己的
+// 续跑策略覆盖（nil = 继承全局 `limits.continuation`；形状与合并规则见
+// contract/dto/goal_continuation.go）。
+//
+// 为什么写在 record 上，而不是 config yaml 里按 `g-<n>` 排一张静态表：
+//   - goal 是**运行时动态创建**的（会话里 begin 几次就有几个），配置写下的那一刻
+//     这些 goal 都还不存在，按 seq 静态索引没有意义；静态表还得额外回答"goal 收口
+//     后那一行怎么清"，那等于在配置里养一份影子状态。
+//   - 策略跟着记录走，就自动跟随**存档 / 恢复 / fork**：落盘是把 record 整条序列化，
+//     恢复与 fork 复制的是同一条记录，策略不需要第二条同步通路；写在别处就会出现
+//     "goal 搬走了、策略留在原地"——fork 出来的目标忽然又开始自动续跑。
+//
+// 字段是**指针**：nil = 继承，显式 false = 这张目标自己关掉（见 dto 侧注释）。
+
 // CloneGoalRecord 深拷贝记录（返回副本，避免锁外读到栈内可变引用）。
 func CloneGoalRecord(r *GoalRecord) *GoalRecord {
 	if r == nil {
@@ -105,6 +121,20 @@ func CloneGoalRecord(r *GoalRecord) *GoalRecord {
 		copyRecord.Progress[index] = r.Progress[index]
 	}
 	copyRecord.Directives = append([]string(nil), r.Directives...)
+	// Continuation 是指针字段：不复制就等于栈内外共用一个可变策略，
+	// 锁外改一次（例如 GUI 关掉某张目标的续跑）会顺着所有副本生效。
+	if r.Continuation != nil {
+		policy := *r.Continuation
+		if r.Continuation.Enabled != nil {
+			enabled := *r.Continuation.Enabled
+			policy.Enabled = &enabled
+		}
+		if r.Continuation.MaxAttempts != nil {
+			maxAttempts := *r.Continuation.MaxAttempts
+			policy.MaxAttempts = &maxAttempts
+		}
+		copyRecord.Continuation = &policy
+	}
 	if r.Meta != nil {
 		copyRecord.Meta = make(map[string]string, len(r.Meta))
 		for key, value := range r.Meta {
