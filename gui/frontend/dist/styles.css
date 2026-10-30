@@ -82,6 +82,17 @@
   --border-info: rgba(46, 107, 230, .38);
   --axis-bar-neutral: color-mix(in srgb, var(--text-mid) 84%, var(--code-bg));
 
+  /* 身份色族（identity channel）：甘特条归属左沿 / 成员头像点缀 / 成员色点共用一档。
+     它不是"状态色"，也不属于任何单个模块——任务条目按实体 ID 稳定分配，深浅两轴各自
+     映射（深色基座里改写同名 token，不另写一套选择器）。低饱和是硬约束：6 色同屏只用来
+     区分"这是谁"，不承担"好不好"。 */
+  --role-0: #5b6b8c;
+  --role-1: #8a5f7a;
+  --role-2: #3f7378;
+  --role-3: #6b7539;
+  --role-4: #5a5fa0;
+  --role-5: #6b6a66;
+
   /* code & deep panels */
   --code-bg: #f5f4f0;
   /* translucent surfaces（皮肤包按同一组名字覆盖，浅色皮肤才成立） */
@@ -282,6 +293,14 @@
   --fork-lane-3: #c98fc3;
   --fork-lane-4: #a08bf0;
   --fork-lane-5: #f0716a;
+
+  /* 身份色族在深色基座上的映射（同一档 6 色，只提亮降饱和；看板侧不写第二套 hex）。 */
+  --role-0: #93a3c4;
+  --role-1: #c08fa8;
+  --role-2: #6fb3b4;
+  --role-3: #a8b573;
+  --role-4: #9a9ede;
+  --role-5: #a3a29c;
 
   --shadow: 0 10px 28px rgba(0, 0, 0, .46);
   --shadow-sm: 0 3px 12px rgba(0, 0, 0, .34);

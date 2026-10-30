@@ -49,13 +49,10 @@
     <span class="sw"><i style="border: 1px solid var(--status-failed); background: transparent"></i>failed / interrupted（可重派）</span>
     <span class="sw"><i style="border: 1px dashed var(--status-idle); background: transparent"></i>pending</span>
     <span>|</span>
-    <span><b>格子填充 + 色点 = teammate</b></span>
-    <span class="sw"><i style="background: var(--team-dag-role-0)"></i>第 1 位</span>
-    <span class="sw"><i style="background: var(--team-dag-role-1)"></i>第 2 位</span>
-    <span class="sw"><i style="background: var(--team-dag-role-2)"></i>第 3 位</span>
-    <span>超过 6 位色板回绕，格子叠斜纹（防撞色）</span>
-    <span>|</span>
-    <span><b>里程碑淡色</b> = 第几块（逐块轮换，不吃状态色）</span>
+    <span><b>3px 左沿 + 色点 = 归属</b>（身份色族，颜色由 role 名哈希决定）</span>
+    <span class="sw"><i style="background: var(--role-0)"></i>第 1 位</span>
+    <span class="sw"><i style="background: var(--role-1)"></i>第 2 位</span>
+    <span class="sw"><i style="background: var(--role-2)"></i>第 3 位</span>
   </div>
 </header>
 
@@ -355,7 +352,7 @@
     const boardScope = getComputedStyle(document.querySelector(".team-board"));
     out.tokens = Object.fromEntries([
       ...["status-running", "status-done", "status-info", "status-failed", "status-idle"].map(name => [name, root.getPropertyValue(`--${name}`).trim()]),
-      ...["team-dag-role-0", "team-dag-role-1", "team-dag-role-2"].map(name => [name, boardScope.getPropertyValue(`--${name}`).trim()]),
+      ...["role-0", "role-1", "role-2"].map(name => [name, root.getPropertyValue(`--${name}`).trim()]),
     ]);
     document.getElementById("team-dag-probe").textContent = JSON.stringify(out);
   })();

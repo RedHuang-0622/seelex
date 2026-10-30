@@ -4,6 +4,37 @@
 
 ## 2026-10-30
 
+### Changed
+
+- **团队看板视觉重塑（甘特条不透明化 + 身份头像 + 紧凑成员行 + 动态时间线）**：
+  1. **任务条整改（核心验收项）**：删除 `.team-gantt-bar-fill`（`inset:0` + `opacity:.1`，
+     恒满宽、不承载进度也不承载状态，只把条再洗淡一层）。任务条改为**底层不透明条
+     + 上层 `--progress` 覆盖**，`opacity` 显式为 `1`；形状由 1px 状态描边
+     （`--bar-edge` = 状态色 82% + 文字色 18% 压暗，实测 light 4.2:1 / dark 8.5:1）
+     + 3px 身份左沿 + 层叠填充共同承载。文字从 9.5px 提到 `--text-xs`（11px），
+     实测对比度 light 9.3–13.6:1 / dark 4.8–10.0:1。
+  2. **进度只吃真实数据**：新增 `itemProgress(item)`——工作项 DTO 无 progress 字段，
+     因此只有 done=100% / pending=0% 填进度层与百分数；running / review / failed
+     返回 `kind="none"`，**不填假进度**（真实分数仍在里程碑 `done/total` 与成员
+     `done/owned` 上照实显示）。
+  3. **身份色族进 token**：`styles.css` 新增 `--role-0..5`（浅/深两处映射），
+     看板自己的 22 个自造 hex（12 个 teammate + 10 个里程碑，浅深各一套）整条删除；
+     色槽由 `identicon` 的 SHA-256 决定（`roleSlotOf` 不再按"登记序"分配），
+     头像与任务条左沿因此跨刷新、跨增减成员都稳定。
+  4. **新增 `dist/identicon.js`**：同步 SHA-256 + 5×5 中心对称网格 + 5 种几何 + 有界缓存，
+     内联 SVG，颜色走 `--role-N`（深浅由 token 映射）。成员行头像由通用 `person` 图标
+     换成身份图（实测 5 位成员 5 张不同图案；改造前全站唯一 1 张 person 图标）。
+  5. **团队面板与动态**：成员从"一位一张卡"（行高 69–73px）改为紧凑行（40–41px），
+     Agent / Human 同一套行、类型只由 `role === "user"` 判定；动态从"每行一枚彩色 chip"
+     改为时间线（图标表事件类型、谁/动作/对象一行、时间/详情一行），工作项与里程碑
+     对象可点进既有详情页。`AUDIT_LIMIT` 4 → 6。
+  6. **顺手修掉的判据缺陷**：`stateIcon("review")` 用的 `materialIcon("fact_check")`
+     **未注册**（`MATERIAL_ICONS` 只有 49 个键，未知名回退 `account_tree`），
+     "待验收"一直在显示组织树图标；改用已注册的 `check`，`failed` 同时从
+     `pending_actions` 改为语义正确的 `error`。
+  - 边界：**零后端改动**（`contract/` / `store/` / `backend/` 未触碰），
+    `app.js` 只做搬运，`runtime.teamwork_board` 契约与事件词表逐字不变。
+
 ### Added
 
 - **目标面板内的续跑操作条（⏸ 暂停 / ⟳ 继续）**：照契约

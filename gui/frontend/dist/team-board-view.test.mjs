@@ -7,9 +7,12 @@ import {
   formatEventTime,
   ganttModel,
   itemDepsOf,
+  itemProgress,
   itemStatus,
   itemsOfMilestone,
   memberCurrentSessionOf,
+  memberAvatar,
+  memberKindOf,
   memberMessagesOf,
   memberOf,
   memberQueueOf,
@@ -287,14 +290,19 @@ test("(timeline) 依赖槽位甘特轴：一格一层，不把执行时间读成
   assert.match(html, /class="icon material-icon"/, "锁 / 状态 / 成员入口使用 Material 图标");
 });
 
-test("(members) teammate 条目升级为信息卡：成员身份、状态、工作量与会话入口分层", () => {
+test("(members) teammate 一行一位：身份头像 + 名字 + 状态在同一行，不套卡片", () => {
   const html = renderTeamQueue(TIME_PLAN);
-  assert.match(html, /class="team-member team-member-card is-running"/);
-  assert.match(html, /class="team-member-avatar"/);
-  assert.match(html, /class="team-member-main"/);
-  assert.match(html, /class="team-member-progress"/);
+  assert.match(html, /class="team-roster-row is-running"/);
+  assert.match(html, /class="team-roster-avatar"/);
+  assert.match(html, /class="team-roster-body"/);
+  assert.match(html, /class="team-roster-work"/);
   assert.match(html, /class="icon material-icon"/);
-  assert.match(html, /team-member-wt[^>]*>[\s\S]*?class="icon material-icon"[\s\S]*?<\/svg><span>seelex\/exec<\/span>/);
+  assert.match(html, /team-roster-wt[^>]*>[\s\S]*?class="icon material-icon"[\s\S]*?<\/svg><span>seelex\/exec<\/span>/);
+  // 没有卡片外壳：行本身不带 border/radius 以外的"卡片"类名。
+  assert.doesNotMatch(html, /team-member-card|team-member-main|team-member-workload/);
+  // 头像必须是生成的 SVG 身份图，而不是通用 person 图标。
+  assert.match(html, /class="identicon"/);
+  assert.doesNotMatch(html, /class="team-roster-avatar"><svg class="icon material-icon"/, "头像不许再用通用 person 图标");
 });
 
 // ── 侧边栏 ①：里程碑格栅（只画里程碑；WI 编号 / 内容摘要 / 一格一层）────────────
@@ -458,22 +466,33 @@ test("(e) 同一位 teammate 的颜色跨格一致、跨重渲染不变；不同
   assert.notEqual(skin("x1"), skin("x2"), "不同位不同色");
 });
 
-test("(f) role 超过 6 个 → 色板回绕，slot≥6 的格子叠斜纹第二通道（防撞色）", () => {
-  // 夹具刻意混两族 role：`pm` 是本文件**最先**登记的那一位（slot 0，见上面的 ① 用例先渲染
-  // MS_PLAN），后面 8 位是全新 role（必然落到色板尾部）——这样"回绕"与"未回绕"两支都被覆盖。
-  // 颜色登记的次序是进程内的既有事实（口径 3），所以这里直接读 roleSlotOf 判期望，不写死数字。
-  assert.ok(roleSlotOf("pm") < 6, "pm 必须是色板里靠前的一位，否则这条用例覆盖不到未回绕那一支");
-  const items = [{ id: "c0", milestone: "m", role: "pm", name: "第一位" }]
-    .concat(Array.from({ length: 8 }, (_, index) => ({ id: `c${index + 1}`, milestone: "m", role: `colour-wrap-${index}`, name: `第 ${index + 2} 位` })));
-  const html = renderTeamGantt({ milestones: [{ id: "m", name: "M" }], work_items: items });
-  const wrapped = [...html.matchAll(/team-gantt-bar is-wrapped"[^>]*data-item="([^"]+)"/g)].map(match => match[1]);
-  const plain = [...html.matchAll(/<span class="team-gantt-bar" data-eff="[^"]*" data-item="([^"]+)"/g)].map(match => match[1]);
-  const expectWrapped = items.filter(item => roleSlotOf(item.role) >= 6).map(item => item.id);
-  const expectPlain = items.filter(item => roleSlotOf(item.role) < 6).map(item => item.id);
-  assert.deepEqual(wrapped, expectWrapped, "叠斜纹的正好是色板回绕之后的那些");
-  assert.deepEqual(plain, expectPlain, "没回绕的格子不带斜纹");
-  assert.ok(expectWrapped.length > 0 && expectPlain.length > 0, "夹具必须同时覆盖回绕与未回绕");
-  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\.is-wrapped\s*\{[^}]*repeating-linear-gradient/);
+test("(f) 身份色槽由 role 名哈希决定：跨刷新/跨顺序稳定，不再按登记序漂移", () => {
+  // 上一版用"首次进入渲染的次序"登记色槽，于是计划里增减一位就把后面所有人的颜色整体挤一位。
+  // 现在色槽只吃 role 名（identicon 的 SHA-256 摘要），与调用顺序、列表长度、会话号都无关。
+  const first = renderTeamGantt({
+    milestones: [{ id: "m", name: "M" }],
+    work_items: [{ id: "w1", milestone: "m", role: "alpha", name: "甲" }],
+  });
+  const afterOther = renderTeamGantt({
+    milestones: [{ id: "m", name: "M" }],
+    work_items: [
+      { id: "w0", milestone: "m", role: "beta", name: "乙" },
+      { id: "w1", milestone: "m", role: "alpha", name: "甲" },
+    ],
+  });
+  const skin = (html) => html.match(/data-item="w1"[^>]*style="([^"]*)"/)[1];
+  assert.equal(skin(first), skin(afterOther), "前面多了一位，alpha 的颜色不许变");
+  // 同一 role 的色点与任务条左沿引同一个令牌。
+  const html = renderTeamGantt({
+    milestones: [{ id: "m", name: "M" }],
+    work_items: [{ id: "w1", milestone: "m", role: "alpha", name: "甲" }],
+  });
+  assert.match(html, /--team-dag-role-color:var\(--role-\d\)/);
+  assert.equal(roleSlotOf("alpha"), roleSlotOf("alpha"));
+  assert.ok(roleSlotOf("alpha") >= 0 && roleSlotOf("alpha") < 6);
+  assert.equal(roleSlotOf(""), 0, "空 role 有确定的落点，不是随机的");
+  // 斜纹那条防撞色通道随"登记序"一起退场：识别冗余改由头像几何承担。
+  assert.equal(TEAM_BOARD_CSS.includes("is-wrapped"), false);
 });
 
 test("(f2) 同槽并行 = 两行同一列（工作项不被切开，也不会互相盖住）", () => {
@@ -505,14 +524,16 @@ test("(f2) 同槽并行 = 两行同一列（工作项不被切开，也不会互
 
 // ── 侧边栏 ②：teammate 条目（一行一位）+ 会话入口 ─────────────────────────
 
-test("③ teammate 卡片：名字 / 状态 / 负责几件事 / 工作区 / 权责", () => {
+test("③ teammate 行：名字 / 状态 / 负责几件事 / 工作区 / 权责", () => {
   const html = renderTeamQueue(MS_PLAN);
-  assert.equal((html.match(/class="team-member team-member-card/g) || []).length, 3, "一位一张卡");
+  assert.equal((html.match(/class="team-roster-row/g) || []).length, 3, "一位一行");
   assert.match(html, /data-team-member-open="exec"[^>]*data-tip="打开 exec 的详情页/);
-  assert.match(html, /title="负责 2 件事：已完成 0 件 · 1 件在跑"[\s\S]*?<span class="team-member-count">2 件事<\/span>/);
-  assert.match(html, /title="负责 1 件事：已完成 1 件"[\s\S]*?<span class="team-member-count">1 件事 · 1 完成<\/span>/);
-  assert.match(html, /class="team-member-wt" title="seelex\/exec">[\s\S]*?<span>seelex\/exec<\/span>/);
-  assert.match(html, /<span class="chip team-policy is-readonly"[^>]*>[\s\S]*?<span>只读<\/span><\/span>/);
+  assert.match(html, /title="负责 2 件事：已完成 0 件 · 1 件在跑"[\s\S]*?<span class="team-roster-count">2 件<\/span>/);
+  assert.match(html, /title="负责 1 件事：已完成 1 件"[\s\S]*?<span class="team-roster-count">1 件 · 1 完成<\/span>/);
+  assert.match(html, /class="team-roster-wt" title="seelex\/exec">[\s\S]*?<span>seelex\/exec<\/span>/);
+  // 权责不再是一枚彩色 chip：等宽次级文字 + shield 图标。
+  assert.match(html, /<span class="team-roster-policy" title="工具权责：readonly">[\s\S]*?<span>只读<\/span><\/span>/);
+  assert.doesNotMatch(html, /class="chip team-policy/);
   assert.match(html, /在编 3 位/);
   // 侧边栏不再铺开装配 / 队列明细 / 回执：那些都在详情页里。
   assert.doesNotMatch(html, /team-member-assembly|team-queue-item|team-member-message/);
@@ -520,11 +541,34 @@ test("③ teammate 卡片：名字 / 状态 / 负责几件事 / 工作区 / 权�
   assert.equal(renderTeamQueue({ plan: MS_PLAN }), "", "没有在编成员 = 这一节退场");
 });
 
+test("③ 每位成员的头像由稳定身份生成：同一位跨渲染一致，不同位不同图", () => {
+  const html = renderTeamQueue(MS_PLAN);
+  const avatars = [...html.matchAll(/data-identicon="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(avatars, ["agent:pm", "agent:exec", "agent:test_case"], "头像绑定 role 身份，不绑会话");
+  assert.equal(new Set(avatars).size, avatars.length, "不同成员不许同图");
+  assert.equal(renderTeamQueue(MS_PLAN), html, "同一份输入连渲两次逐字节相同");
+  // 会话号绝不出现在头像身份里（否则每次启动换头像）。
+  assert.doesNotMatch(avatars.join(","), /s-v-model/);
+  assert.equal(memberAvatar("exec", 28), memberAvatar("exec", 28));
+  assert.notEqual(memberAvatar("exec", 28), memberAvatar("pm", 28));
+});
+
+test("③ 成员类型只有一个判据：role=user 是 Human，其余在编 teammate 都是 Agent", () => {
+  assert.equal(memberKindOf("user"), "human", "契约常量 TeamworkRoleUser 是唯一 Human 判据");
+  assert.equal(memberKindOf("backend"), "agent");
+  assert.equal(memberKindOf("Human Reviewer"), "agent", "名字里有 Human 也不算——计划里它仍是 teammate");
+  const plan = { members: [{ role: "user", status: "free" }, { role: "backend", status: "free" }], milestones: [], work_items: [] };
+  const html = renderTeamQueue(plan);
+  assert.match(html, /data-role="user" data-status="free" data-kind="human"/);
+  assert.match(html, /data-role="backend" data-status="free" data-kind="agent"/);
+  assert.match(html, /Agent 1 · Human 1/, "同一列表里报出两类编制，不拆成两个组件体系");
+});
+
 test("③ teammate 会话入口只指向「这件事自己的会话」，绝不回退到员工的历史角色会话", () => {
   const html = renderTeamQueue(MS_PLAN);
   // exec 有在跑的工作项（带 session_id）→ 挂入口；pm / test_case 没有 → 不挂。
   assert.match(html, /data-team-role-open="exec" data-team-role-session="s-v-model-exec-wi-wi-impl" data-team-item="wi-impl"/);
-  assert.match(html, /<span>当前会话<\/span><\/button>/);
+  assert.match(html, /class="team-roster-session is-openable"[\s\S]*?<span>会话<\/span><\/button>/);
   assert.doesNotMatch(html, /data-team-role-open="pm"/);
   assert.doesNotMatch(html, /s-v-model-pm/, "没有自己的会话时连长期角色会话号都不写进去");
   assert.doesNotMatch(html, /s-v-model-exec"/, "入口不是长期角色会话号");
@@ -626,17 +670,46 @@ test("句柄投影过期 / 自快照恢复都显形，且与 stale 同屏而不�
   assert.match(both, /句柄投影可能过期/);
 });
 
-test("审计只显示最近 4 条且最新在最上面，时间取 HH:MM", () => {
-  const events = Array.from({ length: 8 }, (_, index) => ({ at: `2026-10-03T13:0${index}:00`, kind: "dispatch", work_item: `wi-${index}` }));
+test("动态只显示最近 6 条且最新在最上面，时间取 HH:MM 且带 datetime", () => {
+  const events = Array.from({ length: 10 }, (_, index) => ({ at: `2026-10-03T13:0${index}:00`, kind: "dispatch", work_item: `wi-${index}` }));
   const html = renderTeamAudit(events);
   const shown = [...html.matchAll(/data-kind="dispatch"/g)].length;
-  assert.equal(shown, 4, "侧边栏是尾巴，不是台账");
-  assert.doesNotMatch(html, /wi-0</);
-  assert.match(html, /wi-7/);
-  assert.match(html, /<time class="team-event-at">13:07<\/time>/);
+  assert.equal(shown, 6, "侧边栏是尾巴，不是台账");
+  assert.doesNotMatch(html, /wi-3</);
+  assert.match(html, /wi-9/);
+  assert.match(html, /<time class="team-event-at" datetime="2026-10-03T13:09:00">13:09<\/time>/);
   assert.equal(formatEventTime("not-a-time"), "not-a-time");
   assert.equal(formatEventTime(""), "—");
   assert.equal(formatEventTime("2026-10-03T09:05:00Z"), "09:05");
+});
+
+test("动态是紧凑时间线：图标表事件类型、一行零 chip、对象可点进详情", () => {
+  const events = [
+    { at: "2026-10-03T09:00", kind: "plan", detail: "全量计划" },
+    { at: "2026-10-03T09:30", kind: "dispatch", role: "exec", work_item: "wi-impl", detail: "派给 exec" },
+    { at: "2026-10-03T09:40", kind: "fail", role: "exec", work_item: "wi-ship", detail: "用例红" },
+    { at: "2026-10-03T09:50", kind: "milestone", milestone: "m-build", detail: "里程碑完成" },
+    { at: "2026-10-03T09:55", kind: "weird-kind", detail: "未知事件" },
+  ];
+  const html = renderTeamAudit(events);
+  // 结构与语义：一条竖轨 + 每行一枚图标，没有逐条彩色 chip。
+  assert.equal((html.match(/class="team-activity-item/g) || []).length, 5);
+  assert.equal((html.match(/team-activity-icon/g) || []).length, 5);
+  assert.equal((html.match(/class="chip/g) || []).length, 0, "事件不再套 chip");
+  assert.doesNotMatch(html, /team-event-kind/);
+  // 谁 · 做了什么 · 对象，三段各就各位。
+  assert.match(html, /<span class="team-activity-actor" title="操作者">exec<\/span>/);
+  assert.match(html, /<span class="team-activity-verb">派活<\/span>/);
+  assert.match(html, /class="team-activity-target is-openable" data-team-page-open="item:wi-impl"/);
+  assert.match(html, /data-team-page-open="milestone:m-build"/);
+  // 异常类才强调；普通事件不染色。
+  assert.match(html, /class="team-activity-item is-emphasis" data-kind="fail"/);
+  assert.doesNotMatch(html, /class="team-activity-item is-emphasis" data-kind="dispatch"/);
+  // 未知 kind 不猜语义：原样显示词、图标退到 dot。
+  assert.match(html, /<span class="team-activity-verb">weird-kind<\/span>/);
+  // 没有对象的行不造假链接。
+  const planRow = html.slice(html.indexOf('data-kind="plan"'), html.indexOf('data-kind="dispatch"'));
+  assert.doesNotMatch(planRow, /team-activity-target/);
 });
 
 test("转义所有外部文本（team_id / 里程碑名 / 工作项名 / 描述都不能注入）", () => {
@@ -1049,6 +1122,82 @@ test("(r2) teammate 详情整合 prompt / 插件能力 / limit / 权限，并复
   assert.match(loadingHTML, /conversation-switch-loading/, "加载时复用主会话骨架");
 });
 
+// ── 任务条：不透明 / 进度层 / 文字层（本次改造的核心验收项）────────────────────
+
+test("任务条恒为不透明：opacity 不承担任何状态语义", () => {
+  const html = renderTeamGantt(MS_PLAN);
+  // 五态的状态色仍然只有一处判据（--row-line），样式里不许再出现第二套状态色算术。
+  for (const eff of ["done", "running", "review", "failed", "pending"]) {
+    assert.ok(
+      TEAM_BOARD_CSS.includes(`.team-board [data-eff="${eff}"] { --row-line: var(--status-`),
+      `${eff} 的状态色必须仍只由 --row-line 一处映射`,
+    );
+  }
+  // 组件级 opacity 只允许是 1（显式声明"不许用透明度表达状态"）。
+  const opacityDecls = [...TEAM_BOARD_CSS.matchAll(/opacity:\s*([^;}]+)/g)].map((match) => match[1].trim());
+  assert.deepEqual(opacityDecls, ["1", "1"], "任务条与汇总条各自只有一条 opacity: 1");
+  assert.equal(/\.team-gantt-bar-fill\s*\{/.test(TEAM_BOARD_CSS), false, "上一版那条 opacity: .1 的恒宽填充层已删除（注释里保留出处，不算规则）");
+  assert.equal(html.includes("team-gantt-bar-label"), false);
+});
+
+test("itemProgress：只有 done/pending 是真实分数，其余状态不编造百分比", () => {
+  assert.deepEqual(itemProgress({ status: "done" }), { kind: "exact", value: 1 });
+  assert.deepEqual(itemProgress({ status: "pending" }), { kind: "exact", value: 0 });
+  assert.deepEqual(itemProgress({ status: "" }), { kind: "exact", value: 0 }, "空状态读成 pending");
+  for (const status of ["running", "review", "failed", "killed"]) {
+    assert.deepEqual(itemProgress({ status }), { kind: "none", value: 0 }, `${status} 没有进度事实`);
+  }
+  const html = renderTeamGantt(MS_PLAN);
+  // done → 进度层满宽；pending → 进度层 0 宽。宽度只由 --progress 一处给值。
+  assert.match(html, /data-progress="exact"[^>]*>\s*<span class="team-gantt-bar-progress" style="--progress:1">/);
+  assert.match(html, /data-progress="exact"[^>]*>\s*<span class="team-gantt-bar-progress" style="--progress:0">/);
+  // 无分数的状态：连进度层节点都不出现（不留 0 宽空壳），也不写百分数。
+  const running = html.slice(html.indexOf('data-item="wi-impl"'), html.indexOf('data-item="wi-test"'));
+  assert.match(running, /data-progress="none"/);
+  assert.doesNotMatch(running, /team-gantt-bar-progress/);
+  assert.doesNotMatch(running, /team-gantt-bar-percent/);
+});
+
+test("进度层与文字层分离：条体不透明、文字压在进度之上、状态由描边与状态词表达", () => {
+  assert.ok(TEAM_BOARD_CSS.includes("opacity: 1; border: 1px solid var(--bar-edge"), "条体不透明且形状由状态描边给出");
+  assert.ok(TEAM_BOARD_CSS.includes("border-radius: var(--r-sm)"), "任务条圆角走 token（4–6px 档）");
+  assert.ok(TEAM_BOARD_CSS.includes("height: 24px"), "五个状态同一几何高度");
+  assert.ok(TEAM_BOARD_CSS.includes(".team-gantt-bar-progress { position: absolute; inset: 0 auto 0 0; width: calc(var(--progress, 0) * 100%)"));
+  assert.ok(TEAM_BOARD_CSS.includes(".team-gantt-bar-content { position: relative; z-index: 1;"));
+  assert.ok(TEAM_BOARD_CSS.includes("font-size: var(--text-xs)"), "任务条文字走 11px token，不再写 9.5px");
+  // 整个看板 CSS 里不再有裸像素字号：四档自造小字（9 / 9.5 / 10 / 10.5px）已收口到 token。
+  assert.equal(/font-size:\s*[0-9.]+px/.test(TEAM_BOARD_CSS), false, "看板 CSS 不许再写裸像素字号");
+  // 状态词 + 图标在左表（有空间），任务条里只放状态词与百分数。
+  const html = renderTeamGantt(MS_PLAN);
+  assert.match(html, /class="team-gantt-item-state" data-eff="(done|pending|running|review|failed)"/);
+  const barHtml = html.slice(html.indexOf('<span class="team-gantt-bar"'), html.indexOf("</span></span>"));
+  assert.doesNotMatch(barHtml, /material-icon/, "任务条里不再塞图标（会把文字挤掉）");
+});
+
+test("没有归属的任务条左沿是中性色：不借用任何 member 的身份色", () => {
+  const html = renderTeamGantt({
+    milestones: [{ id: "m", name: "M" }],
+    work_items: [{ id: "u1", milestone: "m", name: "还没人接活", status: "pending" }],
+  });
+  assert.match(html, /data-item="u1" style="[^"]*--team-dag-role-color:var\(--border-strong\)/);
+  assert.doesNotMatch(html, /data-item="u1"[^>]*--team-dag-role-color:var\(--role-/, "未指派不许落到某个身份色槽");
+  // 有归属时仍然是身份色族。
+  const owned = renderTeamGantt({
+    milestones: [{ id: "m", name: "M" }],
+    work_items: [{ id: "u2", milestone: "m", role: "backend", name: "有主", status: "pending" }],
+  });
+  assert.match(owned, /data-item="u2" style="[^"]*--team-dag-role-color:var\(--role-\d\)/);
+});
+
+test("任务条带悬停全文：编号 / 名字 / 状态 / 归属 / 位置都在 title 里", () => {
+  const html = renderTeamGantt(MS_PLAN);
+  const bar = html.match(/<span class="team-gantt-bar" data-eff="[^"]+" data-item="wi-impl"[^>]*title="([^"]*)"/);
+  assert.ok(bar, "任务条必须有 title");
+  assert.match(bar[1], /wi-impl/);
+  assert.match(bar[1], /@exec/);
+  assert.match(bar[1], /依赖槽/);
+});
+
 // ── 样式与接线 ───────────────────────────────────────────────────
 
 test("(s) TEAM_BOARD_CSS：定值滚动上限 + 刻度尺 sticky + 窄栏容器查询 + 可调整详情页", () => {
@@ -1076,10 +1225,16 @@ test("(t) 几何只有一份：CSS 定义甘特尺寸，渲染件只写槽位比
   assert.equal(code.includes("calc("), false, "渲染件里不再有任何几何算式（只有槽位比例变量）");
 });
 
-test("(u) TEAM_BOARD_CSS 只吃仓库既有令牌：自造色值只许出现在作用域内的归属色 / 里程碑色板里", () => {
-  const offenders = TEAM_BOARD_CSS.split("\n").filter(line => /#[0-9a-fA-F]{3,8}\b/.test(line)).filter(line => !/--team-dag-(role|ms-tone)-\d:/.test(line));
-  assert.deepEqual(offenders, [], "自造 hex 只许出现在 --team-dag-role-* / --team-dag-ms-tone-* 两族里");
-  assert.match(TEAM_BOARD_CSS, /\[data-theme="dark"\] \.team-board, \[data-theme="dark"\] \.team-page/);
+test("(u) TEAM_BOARD_CSS 一个自造色值都不许有：身份色走 styles.css 的 --role-*，深色走 token 映射", () => {
+  const offenders = TEAM_BOARD_CSS.split("\n").filter(line => /#[0-9a-fA-F]{3,8}\b/.test(line));
+  assert.deepEqual(offenders, [], "看板 CSS 不许再出现 hex（上一版是 22 个自造色，浅深各一套）");
+  const styles = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+  for (let slot = 0; slot < 6; slot += 1) {
+    const token = `--role-${slot}:`;
+    assert.equal(styles.split(token).length - 1, 2, `${token} 必须恰好在浅色 :root 与深色基座各定义一次`);
+  }
+  assert.equal(TEAM_BOARD_CSS.includes("--team-dag-ms-tone"), false, "里程碑私有淡色整条退场");
+  assert.doesNotMatch(TEAM_BOARD_CSS, /\[data-theme="dark"\]/, "看板不再手写第二套深色样式");
 });
 
 test("(v) styles.css 里没有第二份看板 CSS（唯一来源是 TEAM_BOARD_CSS）", () => {

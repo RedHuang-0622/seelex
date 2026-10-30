@@ -1,4 +1,5 @@
 import { escapeHtml, materialIcon } from "./components.js";
+import { ROLE_SLOT_COUNT, identiconModel, renderAvatar } from "./identicon.js";
 import { renderAgentConversationPanel } from "./agent-conversation-view.js";
 
 // team-board-view.js 是「团队（Teamwork）」看板的**纯渲染件**（不碰 DOM，便于 node:test）。
@@ -48,44 +49,47 @@ const TEXT_LIMIT = 160;
 const CONTENT_LIMIT = 240;
 // AUDIT_LIMIT 是侧边栏审计节的行数：审计是"最近发生了什么"的尾巴，不是台账——全量在
 // 详情页的「动态」页签里（按里程碑 / 工作项 / teammate 各自过滤过）。
-const AUDIT_LIMIT = 4;
+const AUDIT_LIMIT = 6;
 
-// ROLE_PALETTE_SIZE 是 teammate 色板的格数（--team-dag-role-0..5）。
-const ROLE_PALETTE_SIZE = 6;
-
-// ROLE_SLOT 是 teammate 配色的**登记处**：按 role 首次出现的次序分配，append-only。
+// 身份色槽的唯一判据在本文件之外：identicon.js 把 role 名折成 6 个色槽之一
+// （SHA-256 摘要，见那里的算法说明）。这里只做一次转发，不另算一套。
 //
-// 为什么是模块级的登记处、而不是每次从 plan 现算：同一位 teammate 的颜色不许因为
-// 「重渲染 / 推进一轮 / 换主题」而变（口径 3）。现算的话，计划里新增一位 teammate 就会把
-// 后面所有人的 slot 挤一位，颜色跟着漂——那是"颜色在描述轮次"，不是"颜色在描述是谁"。
-// 登记的唯一输入是 role 名（不是时间戳、不是随机数、也不是任何自增 id 写进行里），
-// 所以同一份输入连渲两次，结果字符串逐字相同（幂等，口径 8）。
-const ROLE_SLOT = new Map();
-
-// roleSlotOf 返回 role 的登记序号（append-only，从 0 起）。slot >= ROLE_PALETTE_SIZE 表示
-// 色板已经回绕（第 7 位 teammate 起会与前面某位同色）——渲染时给色点 / 格子叠一层**斜纹
-// 第二通道**，免得两位撞色的 teammate 只靠色块分不出来（口径 11：保留 6 色，斜纹是防撞色，
-// 不是装饰）。
-//
-// 口径校正（2026-10-07 · 独立验证 F4）：登记次序是「**首次进入渲染的次序**」，不是
-// `plan.members[]` 的声明序 —— 本函数只有一个调用点（renderMilestoneRow 的 WI chip / 格子），
-// 所以设计稿 README §2 那句「先扫 members[]，再补 work_items[].role」只对**稿子**成立，
-// 对产品实现不成立。这里的取舍是**进程内稳定**（同一份计划重渲染 / 跨轮 / 换主题都不变色），
-// 代价是与声明序无关。
+// 为什么**不再是**"按首次出现的次序登记"（上一版口径）：
+//   · 头像必须**绑定稳定身份**——登记序会把颜色绑到"进入渲染的次序"上，计划里增减一位，
+//     后面所有人换色，头像跟着变（任务书明确禁止）；
+//   · 唯一的输入只剩 role 名本身，因此同一 role 跨刷新、跨会话、跨进程都同一色槽。
+// 代价（明确接受）：6 个色槽装不下任意多个 role，撞槽时不再有"第 7 位起叠斜纹"这条
+// 第二通道——识别冗余改由**头像几何**承担（图案取 15 位网格 + 5 种形状，区分度远高于斜纹）。
 export function roleSlotOf(role) {
   const name = String(role ?? "");
-  if (!ROLE_SLOT.has(name)) ROLE_SLOT.set(name, ROLE_SLOT.size);
-  return ROLE_SLOT.get(name);
+  if (!name) return 0;
+  return identiconModel("agent", name).roleSlot;
 }
 
-// roleColorVar 把 role 折成色板里的令牌名（超出 6 个就回绕复用）。
+// roleColorVar 把 role 折成身份色族里的令牌名（--role-0..5，深浅两轴由 styles.css 映射）。
 export function roleColorVar(role) {
-  return `--team-dag-role-${roleSlotOf(role) % ROLE_PALETTE_SIZE}`;
+  return `--role-${roleSlotOf(role) % ROLE_SLOT_COUNT}`;
 }
 
-// roleWrapped 判这一位是否落在色板回绕之后再叠斜纹（防撞色）。
-function roleWrapped(role) {
-  return Boolean(role) && roleSlotOf(role) >= ROLE_PALETTE_SIZE;
+// memberKindOf 是「这位是人还是 Agent」的**唯一判据**。
+//
+// 数据侧没有 kind 字段（contract/dto/teamwork_board.go 的 TeamworkMemberView 只有 role），
+// 但契约里有两个内建角色常量：TeamworkRoleMain = "main"、TeamworkRoleUser = "user"
+// （contract/dto/teamwork_plan.go）。`team_plan` 拒绝把内建角色编进 members[]，所以
+// 在编 teammate 一定是 Agent；只有 role 恰好是 "user" 时才是人类成员。
+// 不认识的 role 一律按 Agent 处理（队友都是 Agent），不猜第三种类型。
+const TEAMWORK_ROLE_USER = "user";
+
+export function memberKindOf(role) {
+  return String(role ?? "").trim() === TEAMWORK_ROLE_USER ? "human" : "agent";
+}
+
+// memberAvatar 给出这一位的稳定头像：人类走 user 命名空间，Agent 走 agent 命名空间。
+// 同一 role 在列表、详情页、任务条色点上永远同一图案（seed 只吃命名空间 + role）。
+export function memberAvatar(role, size = 28) {
+  const name = String(role ?? "").trim();
+  if (!name) return "";
+  return renderAvatar(memberKindOf(name), name, size, { decorative: true });
 }
 
 // ── 里程碑（屏障）与工作项（格栅节点）：纯函数 ────────────────────────
@@ -478,7 +482,6 @@ export function ganttModel(plan) {
   const frames = ordered.map((frame, layer) => ({
     ...frame,
     layer,
-    tone: layer % 5,
     locked: hasUndoneDep(ordered, frame.depends_on),
     rows: [],
     sum: { s: 0, e: 0, empty: true },
@@ -556,7 +559,7 @@ export function renderTeamGantt(plan) {
   ).join("");
   const basis = "横轴 = 依赖槽位（非时间）· 1 格 = 1 层依赖";
   return `<section class="team-section" data-team-gantt data-axis-mode="${model.axis.mode}">
-      <div class="team-section-title"><span class="team-section-icon">${materialIcon("timeline", 15)}</span><span>依赖槽位甘特图</span><span class="chip team-count" title="共 ${model.frames.length} 个里程碑">${model.frames.length}</span><span class="team-section-hint">${basis}</span></div>
+      <div class="team-section-title"><span class="team-section-icon">${materialIcon("timeline", 15)}</span><span>依赖槽位甘特图</span><span class="team-section-count" title="共 ${model.frames.length} 个里程碑">${model.frames.length}</span><span class="team-section-hint">${basis}</span></div>
       <div class="team-gantt-scroll">
         <div class="team-gantt-content" style="--team-gantt-columns:${model.slots}">
           <div class="team-gantt-ruler" data-role="ruler">
@@ -584,10 +587,11 @@ export function renderTeamGantt(plan) {
 // 随之消失）。格子宽度恒等于一层，任何形状都不切、不叠、不挤。
 //
 // 两条颜色通道逐行正交（口径 3/13）：**描边 / 格线上沿 = 状态**（data-eff，pending 另加虚线），
-// **格子填充 + 色点 = 归属（teammate）**；行文字一律中性色，不拿状态色染整行。
+// **3px 左沿 + 色点 = 归属（teammate，来自身份色族 --role-0..5）**；行文字一律中性色，
+// 不拿状态色染整行。
 //
-// 里程碑自己的颜色是**逐框轮换的淡色**（--team-dag-ms-tone-0..4），不吃状态色、不吃 teammate
-// 色——它是"这是第几块"的读法，不是"这块好不好"的读法。
+// 里程碑**不再有自己的一套淡色**（上一版 --team-dag-ms-tone-0..4 是 10 个手写 hex 外加一套
+// 深色 hex）：块与块的区分由抬头行本身承担，"这块好不好"由状态色承担，装饰性底色退场。
 function lockChip(frame) {
   if (frame.locked) {
     return `<span class="team-dag-lock" title="屏障未放行：depends_on 里还有没完成的里程碑">${materialIcon("lock", 13)}<span>待解锁</span></span>`;
@@ -612,15 +616,17 @@ function renderMilestoneRow(frame) {
     ? `<span class="team-dag-ms-summary" title="${escapeHtml(frame.content)}">${escapeHtml(truncate(frame.content, CONTENT_LIMIT))}</span>`
     : "";
   const label = `${escapeHtml(frame.id)}${frame.name ? ` · ${escapeHtml(frame.name)}` : ""}`;
-  const progress = frame.total > 0 ? Math.round((frame.done / frame.total) * 100) : 0;
+  const ratio = frame.total > 0 ? frame.done / frame.total : 0;
+  const progress = Math.round(ratio * 100);
+  // 里程碑汇总条：进度是**真实**的 done/total（不是估算），所以填充层宽度与数字同源。
   const summaryBar = frame.window
-    ? `<span class="team-gantt-summary-bar" data-eff="${escapeHtml(eff)}" style="--start:${frame.window.offset};--span:${frame.window.span};--progress:${progress / 100}">
-          <span class="team-gantt-summary-fill"></span>
+    ? `<span class="team-gantt-summary-bar" data-eff="${escapeHtml(eff)}" style="--start:${frame.window.offset};--span:${frame.window.span};--progress:${ratio}" title="里程碑进度：名下 ${frame.total} 件工作项已完成 ${frame.done} 件（${progress}%）">
+          <span class="team-gantt-summary-progress"></span>
           <span class="team-gantt-summary-label">${frame.done}/${frame.total} · ${progress}%</span>
         </span>`
     : '<span class="team-gantt-empty-plot">尚未排活</span>';
   const wiRows = frame.rows.map(row => renderWorkItemRow(frame, row)).join("");
-  return `<section class="team-gantt-group" data-milestone-id="${escapeHtml(frame.id)}" data-status="${escapeHtml(status)}" data-eff="${escapeHtml(eff)}" data-locked="${frame.locked ? "true" : "false"}" data-layer="${escapeHtml(String(frame.layer))}" data-sum-start="${frame.sum.s}" data-sum-end="${frame.sum.e}" data-empty="${frame.sum.empty ? "true" : "false"}" data-items="${frame.rows.length}" style="--team-dag-ms-tone:var(--team-dag-ms-tone-${frame.tone})">
+  return `<section class="team-gantt-group" data-milestone-id="${escapeHtml(frame.id)}" data-status="${escapeHtml(status)}" data-eff="${escapeHtml(eff)}" data-locked="${frame.locked ? "true" : "false"}" data-layer="${escapeHtml(String(frame.layer))}" data-sum-start="${frame.sum.s}" data-sum-end="${frame.sum.e}" data-empty="${frame.sum.empty ? "true" : "false"}" data-items="${frame.rows.length}">
       <div class="team-gantt-group-row">
         <div class="team-gantt-group-label">
           <span class="team-gantt-group-title">
@@ -652,11 +658,42 @@ function stateText(status) {
 }
 
 function stateIcon(eff) {
-  if (eff === "done") return materialIcon("task_alt", 14);
-  if (eff === "running") return materialIcon("play_circle", 14);
-  if (eff === "failed") return materialIcon("pending_actions", 14);
-  if (eff === "review") return materialIcon("fact_check", 14);
-  return materialIcon("schedule", 14);
+  // 图标名必须来自 components.js 的 MATERIAL_ICONS 注册表（49 个键）。上一版这里用的是
+  // `fact_check`——**没注册**，materialIcon 对未知名会回退成 account_tree，于是"待验收"显示成
+  // 组织树图标（语义错，且没人会发现）。现在 review 用已注册的 check。
+  if (eff === "done") return materialIcon("task_alt", 13);
+  if (eff === "running") return materialIcon("play_circle", 13);
+  if (eff === "failed") return materialIcon("error", 13);
+  if (eff === "review") return materialIcon("check", 13);
+  return materialIcon("schedule", 13);
+}
+
+// itemProgress 是任务条填充的**唯一判据**。
+//
+// 事实边界（重要）：`TeamworkWorkItemView` **没有 progress 字段**（见
+// contract/dto/teamwork_board.go）。真实可得的分数只有两个**端点**：
+//   · done    → 已完成 = 100%（终态事实）
+//   · pending → 未开始 = 0%（未开工事实）
+// running / review / failed 的"做到几成"在数据里不存在——任务书要求"进度数据必须来自真实
+// 任务数据、不要为了视觉效果随意设置进度"，所以这三种状态返回 kind="none"，任务条**不填**
+// 进度层、也不显示百分数；状态本身由描边色 + 状态词 + 行首图标表达。
+//
+// 真实分数在别处仍然照实显示：里程碑抬头行 `done/total · %`、成员行 `done/owned · %`。
+export function itemProgress(item) {
+  const status = itemStatus(item);
+  if (status === "done") return { kind: "exact", value: 1 };
+  if (status === "pending" || status === "") return { kind: "exact", value: 0 };
+  return { kind: "none", value: 0 };
+}
+
+// barTooltip 是任务条的悬停全文：编号 / 名字 / 状态 / 归属 / 位置 / 进度口径。
+// 窄条被省略号截断时，读的人靠它拿到没被截掉的信息（任务书"Hover 显示完整信息"）。
+function barTooltip({ id, name, status, role, position, progress }) {
+  const parts = [id, name || "（未命名）", stateText(status)];
+  if (progress.kind === "exact") parts.push(`${Math.round(progress.value * 100)}%`);
+  if (role) parts.push(`@${role}`);
+  parts.push(position);
+  return parts.join(" · ");
 }
 
 function policyText(policy) {
@@ -670,6 +707,12 @@ function rowPositionText(frame, row) {
   return `依赖槽 ${row.slot}${parallel > 1 ? ` · 同槽 ${parallel} 件并行` : ""}`;
 }
 
+// renderWorkItemRow 画**一件事一行**：左列（可点）读"这是什么"，右列（可点）画任务条。
+//
+// 任务条的两条颜色通道逐行正交，谁也不兼职：
+//   · **状态** → 1px 描边（--row-line，由 [data-eff] 单一映射）+ 行首状态词与图标；
+//   · **归属** → 3px 左沿 + 色点（--team-dag-role-color，身份色族）。
+// 条体本身恒定不透明（opacity: 1），**不再用透明度表达任何状态**。
 function renderWorkItemRow(frame, row) {
   const item = row.item;
   const id = String(item.id || "");
@@ -677,14 +720,24 @@ function renderWorkItemRow(frame, row) {
   const role = String(item.role || "").trim();
   const status = itemStatus(item);
   const eff = effStatus(item);
+  const progress = itemProgress(item);
   const position = rowPositionText(frame, row);
-  const tip = `${id}${name ? ` ${name}` : ""} · ${status}${role ? ` · @${role}` : ""} · ${position}`;
+  const tip = barTooltip({ id, name, status, role, position, progress });
   const dot = role ? `<i class="team-dag-dot" style="--team-dag-role-color:var(${roleColorVar(role)})"></i>` : "";
-  const wrapped = roleWrapped(role) ? " is-wrapped" : "";
+  // 进度层：只有真实分数才渲染；kind="none" 时整层不出现（不留 0 宽度空壳）。
+  const progressLayer = progress.kind === "exact"
+    ? `<span class="team-gantt-bar-progress" style="--progress:${progress.value}"></span>`
+    : "";
+  const percent = progress.kind === "exact" ? `<span class="team-gantt-bar-percent">${Math.round(progress.value * 100)}%</span>` : "";
   const attrs = `data-item="${escapeHtml(id)}" data-slot="${row.slot}"`;
-  const bar = `<span class="team-gantt-bar${wrapped}" data-eff="${escapeHtml(eff)}" data-item="${escapeHtml(id)}" style="--start:${row.offset};--span:${row.span};--team-dag-role-color:var(${roleColorVar(role || "unassigned")})">
-        <span class="team-gantt-bar-fill"></span>
-        <span class="team-gantt-bar-label">${escapeHtml(stateText(status))}${status === "done" ? " · 100%" : ""}</span>
+  // 左沿只表达**归属**：没有 role 时它必须是中性色，不能借某个 member 的身份色
+  // （否则"未指派"会被读成"属于那位"）。身份通道在无主体时退场，而不是随便挑一个槽。
+  const identity = role ? `var(${roleColorVar(role)})` : "var(--border-strong)";
+  const bar = `<span class="team-gantt-bar" data-eff="${escapeHtml(eff)}" data-item="${escapeHtml(id)}" style="--start:${row.offset};--span:${row.span};--team-dag-role-color:${identity}" data-progress="${progress.kind}" title="${escapeHtml(tip)}">
+        ${progressLayer}
+        <span class="team-gantt-bar-content">
+          <span class="team-gantt-bar-state">${escapeHtml(stateText(status))}</span>${percent}
+        </span>
       </span>`;
   return `<div class="team-gantt-item-row" ${attrs} data-eff="${escapeHtml(eff)}">
       <div class="team-gantt-item-label">
@@ -693,7 +746,7 @@ function renderWorkItemRow(frame, row) {
           ${name ? `<span class="team-dag-wi-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span>` : ""}
         </span>
         <span class="team-gantt-item-meta">
-          <span class="team-status is-${escapeHtml(eff)}" data-eff="${escapeHtml(eff)}" title="工作项状态：${escapeHtml(status)}">${stateIcon(eff)}${escapeHtml(stateText(status))}</span>
+          <span class="team-gantt-item-state" data-eff="${escapeHtml(eff)}" title="工作项状态：${escapeHtml(status)}">${stateIcon(eff)}<span>${escapeHtml(stateText(status))}</span></span>
           ${role ? `<span class="team-gantt-item-role" title="归属：@${escapeHtml(role)}">${dot}${escapeHtml(role)}</span>` : ""}
           <span class="team-gantt-item-position" title="${escapeHtml(position)}">${materialIcon("account_tree", 12)}<span>${escapeHtml(position)}</span></span>
         </span>
@@ -939,7 +992,7 @@ function auditRows(events, match, empty = "还没有与这一页相关的审计�
     const target = [event.milestone, event.work_item, event.role, event.handle].filter(Boolean).map(String).join(" · ");
     const detail = String(event.detail || "").replace(/\s+/g, " ").trim();
     return `<li class="team-event" data-kind="${escapeHtml(String(event.kind || ""))}">
-        <span class="chip team-event-kind is-${escapeHtml(String(event.kind || ""))}">${escapeHtml(String(event.kind || ""))}</span>
+        <span class="chip is-event">${escapeHtml(String(event.kind || ""))}</span>
         <span class="team-event-target">${escapeHtml(target || "—")}</span>
         <time class="team-event-at">${escapeHtml(formatEventTime(event.at))}</time>
         ${detail ? `<span class="team-event-detail" title="${escapeHtml(detail)}">${escapeHtml(detail)}</span>` : ""}
@@ -1201,7 +1254,7 @@ export function renderTeammateDetail(input = {}) {
   const policy = String(member?.tools_policy || "").trim();
   const worktree = String(member?.worktree || "").trim();
   const live = entry.kind === "live"
-    ? `<button type="button" class="chip team-member-session is-openable" data-team-role-open="${escapeHtml(role)}" data-team-role-session="${escapeHtml(entry.session_id)}" data-team-item="${escapeHtml(entry.work_item || "")}" data-tip="打开 ${escapeHtml(role)} 此刻那件事的会话（工作项 ${escapeHtml(entry.work_item || "—")}）">当前会话</button>`
+    ? `<button type="button" class="chip team-roster-session is-openable" data-team-role-open="${escapeHtml(role)}" data-team-role-session="${escapeHtml(entry.session_id)}" data-team-item="${escapeHtml(entry.work_item || "")}" data-tip="打开 ${escapeHtml(role)} 此刻那件事的会话（工作项 ${escapeHtml(entry.work_item || "—")}）">当前会话</button>`
     : `<span class="team-page-note">${escapeHtml(String(entry.reason || "这一位此刻没有自己的会话"))}</span>`;
   const head = teamPageHead({
     kind: "teammate",
@@ -1550,31 +1603,38 @@ export function renderTeamQueue(plan) {
     const countTip = `负责 ${owned.length} 件事：已完成 ${done} 件${running ? ` · ${running} 件在跑` : ""}`;
     const progress = owned.length ? Math.round((done / owned.length) * 100) : 0;
     const sessionChip = entry.kind === "live"
-      ? `<button type="button" class="team-member-session is-openable" data-team-role-open="${escapeHtml(role)}" data-team-role-session="${escapeHtml(entry.session_id)}" data-team-item="${escapeHtml(entry.work_item || "")}" data-tip="打开 ${escapeHtml(role)} 此刻那件事的会话（工作项 ${escapeHtml(entry.work_item || "—")}）">${materialIcon("open_in_new", 13)}<span>当前会话</span></button>`
+      ? `<button type="button" class="team-roster-session is-openable" data-team-role-open="${escapeHtml(role)}" data-team-role-session="${escapeHtml(entry.session_id)}" data-team-item="${escapeHtml(entry.work_item || "")}" data-tip="打开 ${escapeHtml(role)} 此刻那件事的会话（工作项 ${escapeHtml(entry.work_item || "—")}）">${materialIcon("open_in_new", 12)}<span>会话</span></button>`
       : "";
-    return `<li class="team-member team-member-card is-${escapeHtml(status)}" data-role="${escapeHtml(role)}" data-status="${escapeHtml(status)}" style="--team-dag-role-color:var(${roleColorVar(role)});--team-member-progress:${progress / 100}">
-        <span class="team-member-avatar" aria-hidden="true">${materialIcon("person", 16)}</span>
-        <div class="team-member-main">
-          <div class="team-member-title">
-            <button type="button" class="team-member-name is-openable" data-team-member-open="${escapeHtml(role)}" data-tip="打开 ${escapeHtml(role)} 的详情页（基本信息 / 负责的 Work Item / 插件装配 / 动态）">${escapeHtml(role)}</button>
-            ${teamStatusChip(status, stateText(status), "这位此刻在不在干活（只有 running / free 两个值）")}
-          </div>
-          <div class="team-member-workload" title="${escapeHtml(countTip)}">
-            <span class="team-member-count">${owned.length} 件事${done ? ` · ${done} 完成` : ""}</span>
-            <span class="team-member-progress" aria-hidden="true"><i></i></span>
-            <span class="team-member-percent">${progress}%</span>
-          </div>
-          <div class="team-member-meta">
-            <span class="team-member-wt" title="${escapeHtml(worktree || "未指派工作区（回退主工作区）")}">${materialIcon("folder", 12)}<span>${escapeHtml(worktree || "主工作区")}</span></span>
-            ${policy ? `<span class="chip team-policy is-${escapeHtml(policy)}" title="工具权责：${escapeHtml(policy)}">${materialIcon("shield", 12)}<span>${escapeHtml(policyText(policy))}</span></span>` : ""}
-          </div>
-        </div>
-        <div class="team-member-session-slot">${sessionChip}</div>
+    const kind = memberKindOf(role);
+    const meta = [
+      `<span class="team-roster-kind" title="成员类型：${kind === "human" ? "人类成员（role=user）" : "Agent teammate"}">${kind === "human" ? "Human" : "Agent"}</span>`,
+      `<span class="team-roster-wt" title="${escapeHtml(worktree || "未指派工作区（回退主工作区）")}">${materialIcon("folder", 11)}<span>${escapeHtml(worktree || "主工作区")}</span></span>`,
+      policy ? `<span class="team-roster-policy" title="工具权责：${escapeHtml(policy)}">${materialIcon("shield", 11)}<span>${escapeHtml(policyText(policy))}</span></span>` : "",
+    ].filter(Boolean).join("");
+    return `<li class="team-roster-row is-${escapeHtml(status)}" data-role="${escapeHtml(role)}" data-status="${escapeHtml(status)}" data-kind="${kind}" style="--team-dag-role-color:var(${roleColorVar(role)});--team-member-progress:${progress / 100}">
+        <span class="team-roster-avatar">${memberAvatar(role, 28)}</span>
+        <span class="team-roster-body">
+          <span class="team-roster-line">
+            <button type="button" class="team-roster-name is-openable" data-team-member-open="${escapeHtml(role)}" data-tip="打开 ${escapeHtml(role)} 的详情页（基本信息 / 负责的 Work Item / 插件装配 / 动态）">${escapeHtml(role)}</button>
+            <span class="team-roster-state" data-status="${escapeHtml(status)}" title="这位此刻在不在干活（只有 running / free 两个值）"><i aria-hidden="true"></i>${escapeHtml(stateText(status))}</span>
+          </span>
+          <span class="team-roster-line team-roster-line-meta">
+            ${meta}
+            <span class="team-roster-work" title="${escapeHtml(countTip)}">
+              <span class="team-roster-count">${owned.length} 件${done ? ` · ${done} 完成` : ""}</span>
+              <span class="team-roster-bar" aria-hidden="true"><i></i></span>
+              <span class="team-roster-pct">${progress}%</span>
+            </span>
+          </span>
+        </span>
+        <span class="team-roster-slot">${sessionChip}</span>
       </li>`;
   }).join("");
+  const humans = members.filter(member => memberKindOf(String(member.role || "")) === "human").length;
+  const agents = members.length - humans;
   return `<section class="team-section" data-team-queue>
-      <div class="team-section-title"><span class="team-section-icon">${materialIcon("group", 15)}</span><span>团队成员</span><span class="chip team-count" title="在编 ${members.length} 位">${members.length}</span><span class="team-section-hint">点名字看详情</span></div>
-      <ul class="team-members">${rows}</ul>
+      <div class="team-section-title"><span class="team-section-icon">${materialIcon("group", 14)}</span><span>团队成员</span><span class="team-section-count" title="在编 ${members.length} 位：Agent ${agents} 位${humans ? ` · Human ${humans} 位` : ""}">${members.length}</span><span class="team-section-hint">Agent ${agents}${humans ? ` · Human ${humans}` : ""} · 点名字看详情</span></div>
+      <ul class="team-roster">${rows}</ul>
     </section>`;
 }
 
@@ -1584,24 +1644,83 @@ export const TEAMMATE_LIVE_PAGE_SIZE = 40;
 
 // renderTeamAudit 是审计流水的**尾巴**（只追加、不重写；倒序 = 最新的在最上面）。
 // 全量不在侧边栏：详情页的「动态」页签按里程碑 / 工作项 / teammate 各自过滤后再读。
+// EVENT_KIND 是审计事件的**唯一**读法表：动作词 + 图标 + 是否强调。
+//
+// 键集合 = store/teamwork/model.go 的 12 个权威 Event* 常量（plan / dispatch / join /
+// milestone / retire / close / item / accept / fail / settle / recover / message）。图标名
+// 只能取 components.js 已注册的键（未注册会静默回退成 account_tree，那是"看起来有图标其实
+// 语义错"）。不认识的 kind 原样显示、图标退到 dot——**不猜**第三种词。
+const EVENT_KIND = Object.freeze({
+  plan: { verb: "制定计划", icon: "layer", emphasis: false },
+  dispatch: { verb: "派活", icon: "arrow_forward", emphasis: false },
+  join: { verb: "入编", icon: "plus", emphasis: false },
+  milestone: { verb: "里程碑", icon: "account_tree", emphasis: false },
+  retire: { verb: "退场", icon: "stop", emphasis: true },
+  close: { verb: "收口", icon: "check", emphasis: false },
+  item: { verb: "工作项", icon: "circle", emphasis: false },
+  accept: { verb: "验收通过", icon: "task_alt", emphasis: false },
+  fail: { verb: "判失败", icon: "error", emphasis: true },
+  settle: { verb: "回执", icon: "recall", emphasis: false },
+  recover: { verb: "恢复", icon: "refresh", emphasis: false },
+  message: { verb: "留言", icon: "message", emphasis: false },
+});
+
+// auditTarget 把事件的归属折成一个**可点对象**：工作项优先，其次里程碑。
+// 两者都没有时返回纯文本（句柄 / 角色），不造链接——点进去空白的入口比没有入口更坏。
+function auditTarget(event) {
+  const workItem = String(event.work_item || "").trim();
+  const milestone = String(event.milestone || "").trim();
+  const handle = String(event.handle || "").trim();
+  if (workItem) {
+    return `<button type="button" class="team-activity-target is-openable" data-team-page-open="${escapeHtml(teamPageRef("item", workItem))}" data-tip="打开工作项 ${escapeHtml(workItem)} 的详情页">${escapeHtml(workItem)}</button>`;
+  }
+  if (milestone) {
+    return `<button type="button" class="team-activity-target is-openable" data-team-page-open="${escapeHtml(teamPageRef("milestone", milestone))}" data-tip="打开里程碑 ${escapeHtml(milestone)} 的详情页">${escapeHtml(milestone)}</button>`;
+  }
+  if (handle) return `<span class="team-activity-target is-plain">${escapeHtml(handle)}</span>`;
+  return "";
+}
+
+// renderTeamAudit 是右栏的**活动时间线**（Activity Log）：谁 · 做了什么 · 对象 · 什么时候，
+// 四件事各占固定位置，一行一条，没有卡片、没有逐条彩色 Badge。
+//
+// 读法（列宽固定，扫读才成立）：
+//   左侧一条竖轨 + 每行一枚 14px 事件图标（图标即事件类型，不再额外套 chip）；
+//   正文第一行 = 角色（等宽）+ 动作词 + 可点对象；第二行 = 时间 + detail（次级层级）。
+//
+// 事实边界：事件只有 `detail` 一个字符串字段（无结构化 before/after），所以不生成
+// "- progress: 52% / + progress: 68%" 这种对比——那需要后端提供 diff，前端编不出来。
+// detail 原样显示（等宽、可悬停读全文），异常类事件（fail / retire）才用强调色。
 export function renderTeamAudit(events) {
   const list = (Array.isArray(events) ? events : []).filter(item => item && item.kind);
   if (list.length === 0) return "";
   const recent = list.slice(-AUDIT_LIMIT).reverse();
   const rows = recent.map(event => {
     const kind = String(event.kind || "");
-    const target = [event.milestone, event.work_item, event.role, event.handle].filter(Boolean).map(String).join(" · ");
+    const known = EVENT_KIND[kind] || { verb: kind || "事件", icon: "dot", emphasis: false };
+    const role = String(event.role || "").trim();
     const detail = String(event.detail || "").replace(/\s+/g, " ").trim();
-    return `<li class="team-event" data-kind="${escapeHtml(kind)}">
-        <span class="chip team-event-kind is-${escapeHtml(kind)}">${escapeHtml(kind)}</span>
-        <span class="team-event-target">${escapeHtml(target || "—")}</span>
-        <time class="team-event-at">${escapeHtml(formatEventTime(event.at))}</time>
-        ${detail ? `<span class="team-event-detail" title="${escapeHtml(detail)}">${escapeHtml(truncate(detail, TEXT_LIMIT))}</span>` : ""}
+    const at = String(event.at || "").trim();
+    const stamp = formatEventTime(at);
+    const target = auditTarget(event);
+    return `<li class="team-activity-item${known.emphasis ? " is-emphasis" : ""}" data-kind="${escapeHtml(kind)}">
+        <span class="team-activity-icon">${materialIcon(known.icon, 14)}</span>
+        <span class="team-activity-body">
+          <span class="team-activity-head">
+            ${role ? `<span class="team-activity-actor" title="操作者">${escapeHtml(role)}</span>` : ""}
+            <span class="team-activity-verb">${escapeHtml(known.verb)}</span>
+            ${target}
+          </span>
+          <span class="team-activity-foot">
+            <time class="team-event-at"${at ? ` datetime="${escapeHtml(at)}"` : ""}>${escapeHtml(stamp)}</time>
+            ${detail ? `<span class="team-activity-detail" title="${escapeHtml(detail)}">${escapeHtml(truncate(detail, TEXT_LIMIT))}</span>` : ""}
+          </span>
+        </span>
       </li>`;
   }).join("");
   return `<section class="team-section" data-team-audit>
-      <div class="team-section-title"><span class="team-section-icon">${materialIcon("history", 15)}</span><span>审计</span><span class="chip team-count" title="共 ${list.length} 条，这里显示最近 ${recent.length} 条；全量看各详情页的「动态」页签">${list.length}</span></div>
-      <ul class="team-events">${rows}</ul>
+      <div class="team-section-title"><span class="team-section-icon">${materialIcon("history", 14)}</span><span>动态</span><span class="team-section-count" title="共 ${list.length} 条，这里显示最近 ${recent.length} 条；全量看各详情页的「动态」页签">${list.length}</span></div>
+      <ol class="team-activity">${rows}</ol>
     </section>`;
 }
 
@@ -1629,37 +1748,13 @@ function truncate(text, limit) {
 export const TEAM_BOARD_CSS = `
 /* 作用域：看板的令牌定义在 .team-board 上，**详情页**的令牌定义在 .team-page 上——两处共用
    同一个选择器列表里的同一份色板（详情页活在弹窗里，不在 .team-board 的子树下）。
-   - 几何（--team-dag-*）：与渲染件的槽位算式逐字对应（x = 槽 × slot-w）；
-   - teammate 色板（--team-dag-role-0..5）：本件自造（既有令牌里没有"归属色"这一族）；
-   - 里程碑淡色（--team-dag-ms-tone-0..4）：同上，低饱和、刻意避开四状态色。
-   状态色/淡色底一律引用既有 --status-* / --tint-* / --border-*，不另造 hex。
+   - 几何（--team-gantt-*）：与渲染件的槽位算式逐字对应（x = 槽 × slot-w）；
+   - **本件不定义任何色值**：状态色走 --status-*，身份色走 styles.css 的 --role-0..5，
+     两者都由 <html data-theme> 的深浅基座映射，因此这里没有第二套深色 hex；
+     上一版自造的 12 个 teammate hex + 10 个里程碑 hex 已整条删除。
    container-type 让窄栏（产品右栏 ~360px）能用 @container 收缩，不用另加一套裁剪口径。 */
 .team-board, .team-page {
   --team-gantt-label-w: 236px;
-  --team-dag-role-0: #6f5bd6;
-  --team-dag-role-1: #a4538f;
-  --team-dag-role-2: #0f8f9e;
-  --team-dag-role-3: #6b7f2e;
-  --team-dag-role-4: #4b4fa8;
-  --team-dag-role-5: #5a5f68;
-  --team-dag-ms-tone-0: #6a7fa8;
-  --team-dag-ms-tone-1: #8a7fa8;
-  --team-dag-ms-tone-2: #6f8f7f;
-  --team-dag-ms-tone-3: #a08a6a;
-  --team-dag-ms-tone-4: #8f6f7f;
-}
-[data-theme="dark"] .team-board, [data-theme="dark"] .team-page {
-  --team-dag-role-0: #a08bf0;
-  --team-dag-role-1: #c98fc3;
-  --team-dag-role-2: #45c2bd;
-  --team-dag-role-3: #a9c46a;
-  --team-dag-role-4: #8f93e0;
-  --team-dag-role-5: #9aa0aa;
-  --team-dag-ms-tone-0: #8fa6c8;
-  --team-dag-ms-tone-1: #a89ac4;
-  --team-dag-ms-tone-2: #8fb09a;
-  --team-dag-ms-tone-3: #c4ab84;
-  --team-dag-ms-tone-4: #b894a4;
 }
 .team-board { display: flex; flex-direction: column; gap: 10px; min-width: 0; font-size: var(--text-sm); color: var(--text-strong); container-type: inline-size; }
 .team-board-head { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding-bottom: 7px; border-bottom: 1px solid var(--border-hairline); font-size: var(--text-xs); color: var(--text-dim); }
@@ -1669,7 +1764,7 @@ export const TEAM_BOARD_CSS = `
 .team-counts { flex: 1 1 100%; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.45; }
 .team-recovered { border-color: var(--border-strong); color: var(--text-mid); }
 .team-stale { border-color: var(--border-running); color: var(--status-running); }
-.team-status { flex: none; padding: 0 5px; border: 1px solid var(--border); border-radius: 999px; font-size: 10px; letter-spacing: .04em; text-transform: uppercase; }
+.team-status { flex: none; padding: 0 5px; border: 1px solid var(--border); border-radius: 999px; font-size: var(--text-xs); letter-spacing: .04em; text-transform: uppercase; }
 .team-status.is-running { color: var(--status-running); border-color: var(--border-running); background: var(--tint-running); }
 .team-status.is-active { color: var(--status-running); border-color: var(--border-running); background: var(--tint-running); }
 .team-status.is-done { color: var(--status-done); border-color: var(--border-done); background: var(--tint-done); }
@@ -1680,80 +1775,94 @@ export const TEAM_BOARD_CSS = `
 .team-label { color: var(--faint); font-size: var(--text-xs); }
 .team-role { color: var(--text-mid); border: 1px solid var(--border-hairline); }
 .team-dep { color: var(--text-dim); border: 1px dashed var(--border-strong); }
-.team-count { padding: 0 5px; border: 1px solid var(--border-hairline); border-radius: 4px; font-size: 10px; }
+.team-count { padding: 0 5px; border: 1px solid var(--border-hairline); border-radius: 4px; font-size: var(--text-xs); }
 .team-caption { color: var(--faint); font-size: var(--text-xs); }
-.team-dag-id { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; color: var(--text-strong); }
+.team-dag-id { font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 700; color: var(--text-strong); }
 .team-dag-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--team-dag-role-color, transparent); }
 .team-section-icon { display: inline-flex; align-items: center; color: var(--text-mid); }
 .material-icon { flex: none; }
 /* ── 依赖槽位甘特图：左表 + 右图共用一张网格 ─────────────────────────────── */
-.team-gantt-scroll { max-height: 380px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border-hairline); border-radius: 7px; background: var(--panel-solid); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.team-gantt-scroll { max-height: 380px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border-hairline); border-radius: var(--r-md); background: var(--panel-solid); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 .team-gantt-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
 .team-gantt-scroll::-webkit-scrollbar-track { background: transparent; }
-.team-gantt-scroll::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+.team-gantt-scroll::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--r-sm); border: 2px solid transparent; background-clip: padding-box; }
 .team-gantt-content { min-width: calc(var(--team-gantt-label-w, 236px) + 520px); }
 .team-gantt-ruler, .team-gantt-group-row, .team-gantt-item-row { display: grid; grid-template-columns: var(--team-gantt-label-w, 236px) minmax(520px, 1fr); }
-.team-gantt-ruler { position: sticky; top: 0; z-index: 8; height: 44px; border-bottom: 1px solid var(--border-strong); background: var(--panel-solid); }
+.team-gantt-ruler { position: sticky; top: 0; z-index: 8; height: 44px; border-bottom: 1px solid var(--border); background: var(--panel-solid); }
 .team-gantt-ruler-label { position: sticky; left: 0; z-index: 10; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; padding: 0 10px; border-right: 1px solid var(--border); background: var(--panel-solid); }
 .team-gantt-ruler-label b { font-size: var(--text-xs); color: var(--text-strong); }
-.team-gantt-ruler-label small { color: var(--faint); font-size: 9.5px; }
+.team-gantt-ruler-label small { color: var(--faint); font-size: var(--text-xs); }
 .team-gantt-ruler-plot { position: relative; overflow: hidden; }
 .team-gantt-tick { position: absolute; inset-block: 0; left: calc(var(--tick) * 100%); width: 1px; background: var(--border-hairline); }
-.team-gantt-tick b { position: absolute; left: 5px; bottom: 5px; font-family: var(--font-mono); font-size: 9.5px; font-weight: 600; color: var(--faint); }
+.team-gantt-tick b { position: absolute; left: 5px; bottom: 5px; font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 600; color: var(--faint); }
 .team-gantt-tick[data-tick="1"] b { right: 5px; left: auto; }
-.team-gantt-ruler-basis { position: absolute; left: 6px; top: 5px; color: var(--text-dim); font-family: var(--font-mono); font-size: 9.5px; }
+.team-gantt-ruler-basis { position: absolute; left: 6px; top: 5px; color: var(--text-dim); font-family: var(--font-mono); font-size: var(--text-xs); }
 .team-gantt-rows { display: flex; flex-direction: column; }
 .team-gantt-group { border-top: 1px solid var(--border); }
 .team-gantt-group:first-child { border-top: 0; }
-.team-gantt-group-row { min-height: 48px; background: color-mix(in srgb, var(--team-dag-ms-tone, var(--border)) 7%, transparent); }
-.team-gantt-group-label { position: sticky; left: 0; z-index: 5; display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; padding: 7px 9px 7px 7px; border-left: 3px solid var(--team-dag-ms-tone, var(--border-strong)); border-right: 1px solid var(--border); background: var(--panel-solid); }
+.team-gantt-group-row { min-height: 44px; }
+.team-gantt-group-label { position: sticky; left: 0; z-index: 5; display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; padding: 6px 8px; border-right: 1px solid var(--border); background: var(--panel-solid); }
 .team-gantt-group[data-locked="true"] .team-gantt-group-label { border-left-style: dashed; }
 .team-gantt-group-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.team-gantt-group-icon { display: inline-flex; color: var(--team-dag-ms-tone, var(--text-dim)); }
+.team-gantt-group-icon { display: inline-flex; color: var(--text-dim); }
 .team-gantt-group-plot, .team-gantt-item-plot { position: relative; min-width: 0; background-image: linear-gradient(to right, var(--border-hairline) 1px, transparent 1px); background-size: calc(100% / var(--team-gantt-columns, 1)) 100%; }
-.team-gantt-group-plot { min-height: 48px; }
-.team-gantt-summary-bar { position: absolute; top: 50%; left: calc(var(--start) * 100%); width: calc(var(--span) * 100%); height: 24px; overflow: hidden; transform: translateY(-50%); border: 1px solid color-mix(in srgb, var(--team-dag-ms-tone, var(--faint)) 75%, var(--border)); border-radius: 5px; background: color-mix(in srgb, var(--team-dag-ms-tone, var(--faint)) 11%, var(--panel-solid)); }
-.team-gantt-summary-fill { position: absolute; inset: 0 auto 0 0; width: calc(var(--progress) * 100%); background: color-mix(in srgb, var(--team-dag-ms-tone, var(--faint)) 28%, transparent); }
-.team-gantt-summary-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; color: var(--text-strong); white-space: nowrap; }
-.team-gantt-empty-plot { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--faint); font-size: 10px; }
-.team-gantt-item-row { min-height: 58px; border-top: 1px solid var(--border-hairline); }
+.team-gantt-group-plot { min-height: 44px; }
+.team-gantt-summary-bar { position: absolute; top: 50%; left: calc(var(--start) * 100%); width: calc(var(--span) * 100%); height: 22px; overflow: hidden; transform: translateY(-50%); border: 1px solid var(--bar-edge, var(--border-strong)); border-radius: var(--r-sm); background: var(--bar-surface, var(--surface-2)); opacity: 1; }
+/* 进度层：宽度 = 真实 done/total。它不是「装饰淡色」，是唯一表达「这块做到几成」的东西。 */
+.team-gantt-summary-progress { position: absolute; inset: 0 auto 0 0; width: calc(var(--progress, 0) * 100%); background: var(--bar-progress, var(--surface-3)); }
+.team-gantt-summary-label { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; height: 100%; font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 700; color: var(--text-strong); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.team-gantt-empty-plot { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--faint); font-size: var(--text-xs); }
+.team-gantt-item-row { min-height: 40px; border-top: 1px solid var(--border-hairline); }
 .team-gantt-item-row:hover { background: color-mix(in srgb, var(--text-strong) 3%, transparent); }
-.team-gantt-item-label { position: sticky; left: 0; z-index: 5; display: flex; flex-direction: column; justify-content: center; gap: 5px; min-width: 0; padding: 7px 9px 7px 17px; border-left: 3px solid color-mix(in srgb, var(--team-dag-ms-tone, transparent) 38%, transparent); border-right: 1px solid var(--border); background: var(--panel-solid); }
+.team-gantt-item-label { position: sticky; left: 0; z-index: 5; display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; padding: 5px 8px; border-right: 1px solid var(--border); background: var(--panel-solid); }
 .team-gantt-item-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .team-gantt-item-meta { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
-.team-gantt-item-role, .team-gantt-item-position { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-family: var(--font-mono); font-size: 9.5px; }
+.team-gantt-item-role, .team-gantt-item-position { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-family: var(--font-mono); font-size: var(--text-xs); }
 .team-gantt-item-position { flex: 1 1 auto; }
-.team-gantt-item-plot { min-height: 58px; cursor: pointer; }
+.team-gantt-item-plot { min-height: 40px; cursor: pointer; }
 .team-gantt-item-plot:hover { background-color: color-mix(in srgb, var(--text-strong) 4%, transparent); }
-.team-gantt-bar { position: absolute; top: 50%; left: calc(var(--start) * 100%); display: flex; align-items: center; box-sizing: border-box; width: calc(var(--span) * 100%); min-width: 34px; height: 24px; overflow: hidden; transform: translateY(-50%); border: 1px solid var(--row-line, var(--border-strong)); border-left: 3px solid var(--team-dag-role-color, var(--row-line, var(--border-strong))); border-radius: 5px; background: color-mix(in srgb, var(--row-line, var(--border-strong)) 14%, var(--panel-solid)); }
-.team-gantt-bar-fill { position: absolute; inset: 0; background: var(--row-line, transparent); opacity: .1; }
-.team-gantt-bar-label { position: relative; z-index: 1; display: block; min-width: 0; overflow: hidden; padding: 0 7px; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; color: var(--text-strong); }
-.team-gantt-bar.is-wrapped { background-image: repeating-linear-gradient(45deg, color-mix(in srgb, var(--team-dag-role-color) 18%, transparent) 0 3px, transparent 3px 7px); }
+/* 任务条 = 底层不透明条 + 上层进度覆盖。
+   · opacity 恒为 1：状态**不再**借透明度表达（上一版唯一的 opacity 是 .team-gantt-bar-fill 的 .1）；
+   · 形状由 1px 状态描边 + 3px 身份左沿 + 层叠填充共同承载，三者语义互不兼职；
+   · 高 24px、圆角 var(--r-sm)，五个状态**同一几何**，行高不因状态变化。 */
+.team-gantt-bar { position: absolute; top: 50%; left: calc(var(--start) * 100%); display: flex; align-items: center; box-sizing: border-box; width: calc(var(--span) * 100%); min-width: 34px; height: 24px; overflow: hidden; transform: translateY(-50%); opacity: 1; border: 1px solid var(--bar-edge, var(--row-line, var(--border-strong))); border-left: 3px solid var(--team-dag-role-color, var(--text-dim)); border-radius: var(--r-sm); background: var(--bar-surface, var(--surface-2)); transition: box-shadow var(--duration-fast) var(--ease-out); }
+/* 进度覆盖层：从左侧起、宽度 = --progress（只由 itemProgress 的真实分数给值）。
+   它**不改变文字底色**——文字在它上面一层，且两层都保证 --text-strong 的对比度。 */
+.team-gantt-bar-progress { position: absolute; inset: 0 auto 0 0; width: calc(var(--progress, 0) * 100%); background: var(--bar-progress); }
+/* 文字层：z-index 高于进度层，永远压在填充之上；11px（--text-xs）而不是 9.5px。 */
+.team-gantt-bar-content { position: relative; z-index: 1; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 6px; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1; }
+.team-gantt-bar-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text-strong); }
+.team-gantt-bar-percent { flex: none; font-weight: 700; color: var(--text-mid); font-variant-numeric: tabular-nums; }
+/* 撞色第二通道改由头像几何承担：同一色槽的两位 teammate 仍有不同图案。 */
+.team-gantt-item-plot:hover .team-gantt-bar { box-shadow: 0 0 0 1px color-mix(in srgb, var(--row-line, var(--border-strong)) 40%, transparent); }
 .team-gantt-bar[data-eff="pending"] { border-style: dashed; }
+/* 无真实分数的状态（running / review / failed）不画进度层：样式上也不需要留白占位，
+   因为 DOM 里那一层根本不存在（itemProgress 给 kind="none"）。 */
 /* 左表的里程碑 / 工作项入口与槽位文案样式；几何由上方 .team-gantt-* 统一负责。 */
 .team-dag-ms-open { flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 700; color: var(--text-strong); cursor: pointer; }
-.team-dag-ms-count { flex: none; font-family: var(--font-mono); font-size: 10px; color: var(--text-mid); }
-.team-dag-wi-open { flex: none; padding: 0; border: 0; background: none; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; color: var(--text-strong); cursor: pointer; }
+.team-dag-ms-count { flex: none; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-mid); }
+.team-dag-wi-open { flex: none; padding: 0; border: 0; background: none; font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 700; color: var(--text-strong); cursor: pointer; }
 .team-dag-wi-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--text-mid); }
-.team-wi { display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; border: 1px solid var(--row-line, var(--border-hairline)); border-radius: 3px; font-family: var(--font-mono); font-size: 9.5px; color: var(--text-mid); }
+.team-wi { display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; border: 1px solid var(--row-line, var(--border-hairline)); border-radius: 3px; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-mid); }
 .team-wi-entries { display: flex; flex-direction: column; gap: 7px; margin-top: 6px; }
 .team-wi-entry { display: flex; flex-direction: column; gap: 7px; min-width: 0; padding: 8px; border: 1px solid var(--border-hairline); border-left: 3px solid var(--row-line, var(--border-strong)); border-radius: 6px; background: var(--panel); }
 .team-wi-entry-head { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
 .team-wi-entry-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text-strong); }
 .team-wi-entry-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 8px 10px; }
 .team-wi-entry-content, .team-wi-entry-state { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--text-mid); }
-.team-wi-entry-goal { color: var(--faint); font-family: var(--font-mono); font-size: 10px; }
+.team-wi-entry-goal { color: var(--faint); font-family: var(--font-mono); font-size: var(--text-xs); }
 .team-wi-entry-hint { color: var(--text-dim); white-space: normal; }
 .team-workitem-execution, .team-plugin-capability, .team-prompt { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px; border: 1px solid var(--border-hairline); border-radius: 6px; background: var(--panel); }
 .team-prompts, .team-plugin-capabilities { display: flex; flex-direction: column; gap: 7px; margin-top: 6px; }
-.team-prompt summary { cursor: pointer; color: var(--text-mid); font-family: var(--font-mono); font-size: 10px; }
-.team-prompt pre { max-height: 240px; overflow: auto; margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 10px; color: var(--text-mid); }
+.team-prompt summary { cursor: pointer; color: var(--text-mid); font-family: var(--font-mono); font-size: var(--text-xs); }
+.team-prompt pre { max-height: 240px; overflow: auto; margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-mid); }
 .team-execution-stage-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.team-dag-ms-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; font-size: 9.5px; color: var(--faint); }
+.team-dag-ms-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; font-size: var(--text-xs); color: var(--faint); }
 .team-dag-ms-deps { flex: none; font-family: var(--font-mono); color: var(--text-dim); }
 .team-dag-ms-summary { min-width: 0; max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; }
-.team-dag-lock { flex: none; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 10px; color: var(--status-idle); }
-.team-dag-lock.is-open { color: var(--status-done); border-color: var(--border-done); background: var(--tint-done); }
+.team-dag-lock { flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: var(--text-xs); color: var(--text-dim); }
+/* 屏障状态是文字 + 图标，不是胶囊：已解锁不染绿、待解锁只留 fail 色提示还卡着。 */
+.team-dag-lock.is-open { color: var(--text-mid); }
 .team-dag-warn { color: var(--status-failed); }
 /* 状态色只有一处判据（渲染件的 effStatus / milestoneEff），这里只做映射，不重算。
    作用域收在 .team-board 里：data-eff 是看板自己的属性，别把它变成全局选择器。 */
@@ -1762,44 +1871,75 @@ export const TEAM_BOARD_CSS = `
 .team-board [data-eff="review"] { --row-line: var(--status-info); }
 .team-board [data-eff="failed"] { --row-line: var(--status-failed); }
 .team-board [data-eff="pending"] { --row-line: var(--status-idle); }
+/* 任务条的派生色只由 --row-line 推一次：五个状态共用这一条算式，不各写一套。
+   --bar-edge 向 --text-strong 压暗 18%：状态色单用（如 --status-done）在暖白纸上只有
+   2.9:1，压暗后 ≥4:1，任务条的"形状"因此不再依赖透明度或阴影。
+   --bar-surface / --bar-progress 是同一色相的 12% / 45% 两档：填充与底之间 1.7:1 的台阶
+   足够读出"填了多少"，而 --text-strong 压在两档上都还有 ≥7:1。 */
+.team-board [data-eff] {
+  --bar-surface: color-mix(in srgb, var(--row-line, var(--border-strong)) 12%, var(--surface));
+  --bar-progress: color-mix(in srgb, var(--row-line, var(--border-strong)) 45%, var(--surface));
+  --bar-edge: color-mix(in srgb, var(--row-line, var(--border-strong)) 82%, var(--text-strong));
+}
 .team-wi[data-eff="pending"] { border-style: dashed; }
 /* ── teammate 条目（一行一位）────────────────────────────────────────────────── */
 .team-section { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-top: 2px; }
 .team-section-title { display: flex; align-items: center; gap: 5px; font-size: var(--text-xs); color: var(--text-dim); }
-.team-section-hint { color: var(--faint); font-size: 10px; }
-.team-members { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 7px; margin: 0; padding: 0; list-style: none; min-width: 0; }
-.team-member { min-width: 0; }
-.team-member-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 9px; border: 1px solid var(--border-hairline); border-radius: 8px; background: var(--panel-solid); }
-.team-member-card.is-running { border-color: var(--border-running); }
-.team-member-avatar { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; background: color-mix(in srgb, var(--team-dag-role-color, var(--faint)) 14%, transparent); color: var(--team-dag-role-color, var(--text-mid)); }
-.team-member-main { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.team-member-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.team-member-name { display: inline-flex; align-items: center; min-width: 0; padding: 0; border: 0; background: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 700; color: var(--text-strong); cursor: pointer; }
-.team-status { display: inline-flex; align-items: center; gap: 3px; }
-.team-member-workload { display: grid; grid-template-columns: auto minmax(36px, 1fr) auto; align-items: center; gap: 6px; min-width: 0; }
-.team-member-count { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 9.5px; color: var(--text-dim); }
-.team-member-progress { height: 4px; overflow: hidden; border-radius: 999px; background: var(--border-hairline); }
-.team-member-progress i { display: block; width: calc(var(--team-member-progress) * 100%); height: 100%; border-radius: inherit; background: var(--team-dag-role-color, var(--text-dim)); }
-.team-member-percent { font-family: var(--font-mono); font-size: 9px; color: var(--faint); }
-.team-member-meta { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.team-member-wt { display: inline-flex; align-items: center; gap: 3px; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 9.5px; color: var(--faint); }
-.team-member-wt span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.team-member-session { display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px; border: 1px solid var(--border-info); border-radius: 6px; background: var(--tint-info); font-size: 10px; color: var(--status-info); cursor: pointer; }
-.team-member-session-slot { align-self: stretch; display: flex; align-items: center; }
-.team-policy { display: inline-flex; align-items: center; gap: 3px; flex: none; padding: 1px 5px; border: 1px solid var(--border-hairline); border-radius: 5px; font-size: 9.5px; color: var(--text-mid); }
-.team-policy.is-readonly { color: var(--status-info); border-color: var(--border-info); background: var(--tint-info); }
-.team-queue-item { padding: 0 5px; border: 1px solid var(--border-hairline); border-radius: 4px; font-size: var(--text-xs); color: var(--text-mid); }
-.team-member-chip { display: inline-flex; align-items: center; gap: 4px; }
+.team-section-hint { color: var(--faint); font-size: var(--text-xs); }
+.team-section-count { padding: 0 5px; border: 1px solid var(--border-hairline); border-radius: var(--r-sm); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-mid); }
+/* ── 团队成员：一行一位，**没有卡片壳** ─────────────────────────────────────
+   上一版每位一张卡（1px 描边 + 8px 圆角 + 9px 内边距，实测行高 69–73px）：右栏只有
+   ~360px 宽，六位成员就是 440px 的卡片堆。这里改成行：行间一条发丝分隔，靠头像 / 角色 /
+   状态区分成员，Agent 与 Human 同一套行（不做两套组件体系）。 */
+.team-roster { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.team-roster-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-width: 0; padding: 5px 6px; border-radius: var(--r-sm); transition: background-color var(--duration-fast) var(--ease-out); }
+.team-roster-row + .team-roster-row { border-top: 1px solid var(--border-hairline); }
+.team-roster-row:hover { background: color-mix(in srgb, var(--text-strong) 4%, transparent); }
+.team-roster-avatar { display: inline-flex; flex: none; width: 28px; height: 28px; }
+.team-roster-avatar .identicon { display: block; }
+.team-roster-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.team-roster-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.team-roster-line-meta { gap: 8px; color: var(--faint); font-family: var(--font-mono); font-size: var(--text-xs); }
+.team-roster-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: 0; background: none; text-align: left; font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 600; color: var(--text-strong); cursor: pointer; }
+.team-roster-name:hover { text-decoration: underline; text-underline-offset: 2px; }
+.team-roster-state { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: auto; font-size: var(--text-xs); color: var(--text-dim); }
+.team-roster-state i { width: 6px; height: 6px; border-radius: var(--r-sm); background: var(--status-idle); }
+.team-roster-row.is-running .team-roster-state { color: var(--status-running); }
+.team-roster-row.is-running .team-roster-state i { background: var(--status-running); }
+.team-roster-kind, .team-roster-wt, .team-roster-policy { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-roster-wt span, .team-roster-policy span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-roster-work { display: inline-flex; align-items: center; gap: 5px; flex: none; margin-left: auto; font-family: var(--font-mono); color: var(--text-dim); }
+.team-roster-bar { width: 32px; height: 3px; overflow: hidden; border-radius: var(--r-sm); background: var(--border-hairline); }
+.team-roster-bar i { display: block; width: calc(var(--team-member-progress, 0) * 100%); height: 100%; background: var(--team-dag-role-color, var(--text-dim)); }
+.team-roster-pct { font-variant-numeric: tabular-nums; }
+.team-roster-slot { display: flex; align-items: center; }
+.team-roster-session { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); font-size: var(--text-xs); color: var(--text-mid); cursor: pointer; }
+.team-roster-session:hover { border-color: var(--border-strong); color: var(--text-strong); }
+/* 详情页仍用状态 chip（.team-status / .team-policy 只在团队详情页与工序表里出现）。 */
 /* ── 审计尾巴（侧边栏）─────────────────────────────────────────────────────── */
-.team-events, .team-item-messages { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; min-width: 0; }
-.team-event { display: flex; align-items: baseline; gap: 5px; flex-wrap: wrap; min-width: 0; font-size: var(--text-xs); }
-.team-event-kind { padding: 0 5px; border: 1px solid var(--border-hairline); border-radius: 4px; font-size: 10px; color: var(--text-mid); }
-.team-event-kind.is-dispatch { color: var(--status-info); border-color: var(--border-info); }
-.team-event-kind.is-milestone { color: var(--status-done); border-color: var(--border-done); }
-.team-event-kind.is-retire { color: var(--text-dim); }
-.team-event-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); color: var(--text-mid); }
-.team-event-at { flex: none; color: var(--faint); }
-.team-event-detail { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+/* ── 动态（活动时间线）───────────────────────────────────────────────────
+   一条竖轨 + 每行一枚事件图标：图标即"哪类事件"，不再给每行套彩色 chip。
+   第一行读"谁 · 做了什么 · 对象"，第二行读"什么时候 · 补充说明"——两行固定层级，
+   扫读时眼睛只需要在两个列位上找东西。异常类（fail / retire）才用强调色。 */
+.team-item-messages { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.team-activity { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.team-activity-item { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 7px; min-width: 0; padding: 4px 0; }
+.team-activity-item + .team-activity-item { border-top: 1px solid var(--border-hairline); }
+.team-activity-item::before { content: ""; position: absolute; left: 7px; top: 0; bottom: 0; width: 1px; background: var(--border-hairline); }
+.team-activity-item:first-child::before { top: 11px; }
+.team-activity-item:last-child::before { bottom: auto; height: 11px; }
+.team-activity-icon { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-top: 1px; background: var(--panel-solid); color: var(--text-dim); }
+.team-activity-item.is-emphasis .team-activity-icon { color: var(--status-failed); }
+.team-activity-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.team-activity-head { display: flex; align-items: baseline; gap: 5px; min-width: 0; font-size: var(--text-xs); }
+.team-activity-actor { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-weight: 600; color: var(--text-strong); }
+.team-activity-verb { flex: none; color: var(--text-mid); }
+.team-activity-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: 0; background: none; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-mid); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2px; cursor: pointer; }
+.team-activity-target:hover { color: var(--text-strong); text-decoration-color: currentColor; }
+.team-activity-target.is-plain { text-decoration: none; cursor: default; color: var(--text-dim); }
+.team-activity-foot { display: flex; align-items: baseline; gap: 6px; min-width: 0; color: var(--faint); font-size: var(--text-xs); }
+.team-activity-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); color: var(--text-dim); }
+.team-activity-item.is-emphasis .team-activity-detail { color: var(--status-failed); }
 .team-item-message { display: flex; gap: 5px; min-width: 0; font-size: var(--text-xs); color: var(--text-mid); }
 /* ── 详情页（里程碑 / Work Item / teammate 共用一套壳）────────────────────────── */
 .team-page-card { display: flex; flex-direction: column; width: min(1120px, calc(100vw - 48px)); height: min(86dvh, 900px); max-height: min(86dvh, 900px); overflow: hidden; }
@@ -1812,7 +1952,7 @@ export const TEAM_BOARD_CSS = `
 .team-page-head { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .team-page-head-line { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .team-page-head-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
-.team-page-kind { flex: none; padding: 1px 6px; border: 1px solid var(--border-strong); border-radius: 4px; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-mid); }
+.team-page-kind { flex: none; padding: 1px 6px; border: 1px solid var(--border-strong); border-radius: 4px; font-size: var(--text-xs); letter-spacing: .06em; text-transform: uppercase; color: var(--text-mid); }
 .team-page-name { margin: 0; min-width: 0; display: flex; align-items: center; gap: 5px; font-size: var(--text-md); font-weight: 600; color: var(--text-bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .team-page-name .team-dag-id { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* 切换行：返回占左边一小截（长了截断，title 里有全文），页签一行**横向滚动、不换行**
@@ -1826,7 +1966,7 @@ export const TEAM_BOARD_CSS = `
 .team-page-tab { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--text-mid); font-size: var(--text-xs); cursor: pointer; }
 .team-page-tab:hover { color: var(--text-bright); border-color: var(--border-hairline); }
 .team-page-tab.is-active { color: var(--text-strong); border-color: var(--border-strong); background: var(--panel); }
-.team-page-tab-count { padding: 0 5px; border: 1px solid var(--border-hairline); border-radius: 999px; font-family: var(--font-mono); font-size: 9.5px; color: var(--text-mid); }
+.team-page-tab-count { padding: 0 5px; border: 1px solid var(--border-hairline); border-radius: 999px; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-mid); }
 .team-page-tab.is-active .team-page-tab-count { border-color: var(--border-strong); color: var(--text-strong); }
 .team-page-panels { flex: 1 1 auto; min-width: 0; min-height: 0; padding-top: 10px; overflow: auto; }
 /* 面板**全部渲染出来**，切页签只是 DOM 上加一个类（见渲染件的 teamPageShell）：不切数据、
@@ -1866,7 +2006,8 @@ export const TEAM_BOARD_CSS = `
   .team-gantt-content { --team-gantt-label-w: 188px; min-width: calc(var(--team-gantt-label-w) + 440px); }
   .team-dag-ms-deps, .team-dag-ms-summary, .team-section-hint, .team-member-percent { display: none; }
   .team-gantt-item-role { display: none; }
-  .team-member-card { gap: 7px; padding: 8px; }
+  .team-roster-row { gap: 6px; padding: 5px 4px; }
+  .team-roster-line-meta { gap: 6px; }
   .team-board-head { gap: 4px; }
 }
 `;
