@@ -73,6 +73,7 @@ stateDiagram-v2
 | `worktree_manager.go` | `WorktreeManager`、`WorktreeManagerDeps`、`NodeWorktree`/`NodeWorktreeInfo`、`GitRunner`/`CleanupWorktree`/`ConflictFilesIn` |
 | `worktree_manager_test.go` | fakeGit 驱动的机械动作单元测试（建 / 单次收尾 / 释放） |
 | `worktree_prune_test.go` | 残留回收（`Prune`）与幽灵现场（`Restore`）判据 |
+| `worktree_prune_schedule_test.go` | 残留回收**不上热路径**（`SchedulePrune` 立刻返回 / 节流 / 创建窗口护栏） |
 | `worktree_failure_smoke_test.go` | B1/B2/B4 收尾失败现场保留冒烟 |
 
 ## 核心实现
@@ -99,12 +100,15 @@ stateDiagram-v2
 登记失败。现场一律保留（绝不静默删除子代理产出）。**这些错误怎么分类、要不要降级**由
 `workunit.ClassifyFinish` 与调用方决定，本包不写第二张表。
 
-**残留回收（`Prune`）**：成功收尾才 `git worktree remove`，失败/中断的现场按设计保留，因此必须有兜底清理器，否则每个残留 = 一份完整检出 + 一个 `seelex/<id>` 分支，磁盘随历史失败数无界增长。`Prune` 走本仓库自己的 `git worktree list`，只回收**同时满足**两条的现场：
+**残留回收（`Prune`）**：成功收尾才 `git worktree remove`，失败/中断的现场按设计保留，因此必须有兜底清理器，否则每个残留 = 一份完整检出 + 一个 `seelex/<id>` 分支，磁盘随历史失败数无界增长。`Prune` 走本仓库自己的 `git worktree list`，只回收**同时满足**三条的现场：
 
 - **不在册**：注册表里没有它（发/收现场锚点）。恢复得到的现场由 `Restore` 先登记，因此不会被当残留删掉；
+- **不在创建窗口**：`claimSceneCreation` 登记过的路径跳过。窗口内的现场「干净且不在册」，与孤儿的两条判据完全重合——`beginNamedStrict` 在 `worktree add` 与 `register` 之间、`Adopt` 在 `worktreeEntryAt` 与 `register` 之间都要登记，否则并发跑起来的后台回收会删掉一个刚建好的现场；
 - **干净**：没有未提交改动。有改动的现场一律保留（`PruneResult.Kept`），与 `ErrUncommittedChanges` 同一口径——框架不替人决定产出「丢还是留」。
 
 命名不属于本管理器（`<repoBase>-seelex-<nodeID>`）的 worktree 一律不碰；顺手跑一次 `git worktree prune` 清掉手工删目录留下的 prunable 元数据。**调用顺序是判据的一部分**：先 `Restore`、后 `Prune`（根包 `RestoreSubagentAnchors` 即按此顺序）。
+
+**`Prune` 不上热路径（`SchedulePrune`）**：`Prune` 要起两个 git 子进程（`worktree list --porcelain` + `worktree prune`，各自还带 60s 超时），本机实测空闲 216ms、与并发 git 活动撞车时 263-547ms。它原来同步挂在会话热挂载链路里（`RestoreSubagentAnchors` → `Prune`），**实测一次热切换 95%+ 的时间就花在这一步**（热切均值 656.8ms、最大 1.862s；同期会话内容装载是亚毫秒级）。因此生产路径只调 `SchedulePrune`：排到后台线程、立刻返回；通道容量 1 = 合并（已有待办就丢弃后来的请求），距上次回收不足 `pruneInterval`（30s）也不排队——切十次会话只产生一次回收。`Prune` 本身仍是同步原语（测试要直接观察判定顺序与回收结论），**只有"什么时候跑"变了，"跑之前谁必须在册"没变**。
 
 **三个生命周期修正**：
 
@@ -235,6 +239,8 @@ go test ./backend/workunit/ ./backend/engine/assemble/ -count=1
 - `func (w *WorktreeManager) Info(nodeID string) (NodeWorktreeInfo, bool)` — Info 返回节点 worktree 现场信息（无现场 → false）。
 - `func (w *WorktreeManager) sceneRegistered(path string) bool` — sceneRegistered 报告某个 worktree 路径是否是本管理器**在册**的现场
 - `func (w *WorktreeManager) Prune() (PruneResult, error)` — Prune 回收**孤儿 worktree**：磁盘上仍是本仓库的 worktree（路径符合本管理器的
+- `func (w *WorktreeManager) SchedulePrune()` — SchedulePrune 把一次残留回收**排到后台**，立即返回（合并 + `pruneInterval` 节流）。生产路径（会话热挂载）只走它，绝不直接调 `Prune`——那会把两个 git 子进程塞进用户的切换等待里。
+- `func (w *WorktreeManager) claimSceneCreation(path string) func()` — claimSceneCreation 登记一个「正在创建」的现场路径，返回释放函数；创建窗口内 Prune 跳过它。
 - `func (w *WorktreeManager) listWorktrees(root string) ([]worktreeEntry, error)` — listWorktrees 列出本仓库的全部 worktree（main + 各现场）。
 - `func parseWorktreeList(out string) []worktreeEntry` — parseWorktreeList 解析 `git worktree list --porcelain` 的读数——**worktree 清单
 - `func (w *WorktreeManager) isManagedPath(root, path string) bool` — isManagedPath 判定一个 worktree 路径是否由本管理器命名（`<repoBase>-seelex-<nodeID>`，
@@ -325,6 +331,14 @@ go test ./backend/workunit/ ./backend/engine/assemble/ -count=1
 - `func TestPruneRemovesOrphanWorktreesAndKeepsDirtyOnes(t *testing.T)` — TestPruneRemovesOrphanWorktreesAndKeepsDirtyOnes 钉住「残留兜底清理器」的两条判据：
 - `func TestPruneRunsGitWorktreePrune(t *testing.T)` — TestPruneRunsGitWorktreePrune 钉住「顺手清掉 prunable 元数据」：手工删目录会在
 - `func TestRestoreSkipsWorktreesThatNoLongerExist(t *testing.T)` — TestRestoreSkipsWorktreesThatNoLongerExist 钉住「幽灵条目」修复：锚点还在、目录
+
+### worktree_prune_schedule_test.go
+
+钉住「残留回收不占切换线程」的三个必要条件（会话热挂载曾经同步跑 `Prune`，实测热切均值 656.8ms → 修复后 14~16ms）：
+
+- `func TestSchedulePruneRunsOffTheCallerPath(t *testing.T)` — ① `SchedulePrune` 立刻返回：后台卡在 git 上时调用方也不等（把 git 换成阻塞的 fake 才抓得住）；
+- `func TestSchedulePruneThrottlesWithinInterval(t *testing.T)` — ② 节流窗口内既不排队也不碰 git（切十次会话只产生一次回收）；
+- `func TestPruneSkipsSceneBeingCreated(t *testing.T)` — ③ 正在创建、又干净又不在册的现场不是孤儿；窗口一结束（仍不在册）照旧被回收——护栏不是"永远跳过"。
 
 ### worktree_registration_bench_test.go
 

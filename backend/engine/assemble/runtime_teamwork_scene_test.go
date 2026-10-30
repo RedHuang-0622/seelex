@@ -122,7 +122,12 @@ func TestRestoreAnchorsAdoptsTeamScenesBeforePrune(t *testing.T) {
 			t.Fatalf("现场 %q 路径漂了：got %q want %q", nodeID, info.Path, path)
 		}
 	}
-	// ② 目录与分支都保留（Prune 已经在这一趟里跑过，就在认领之后）。
+	// ② 目录与分支都保留。判据的必要条件 = 「认领先于回收」：回收已排到后台
+	// （`SchedulePrune`），所以这里显式跑一次同步 Prune 来把那一趟**真跑出来**——
+	// 否则「后台还没来得及跑」会让这条断言空转，判定顺序也就没被证明。
+	if _, err := restarted.worktreeMgr.Prune(); err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
 	if _, err := os.Stat(scenes["exec-wi-clean"]); err != nil {
 		t.Fatalf("`干净但还没合并` 的现场被 Prune 当孤儿删了：%v", err)
 	}

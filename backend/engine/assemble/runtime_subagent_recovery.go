@@ -116,15 +116,14 @@ func (r *Runtime) RestoreSubagentAnchors(sessionID string) error {
 		if adopted := r.adoptTeamworkScenes(sessionID); adopted > 0 {
 			log.Printf("seelex: 认领团队现场 %d 个（来源：团队计划 + 绑定账本）", adopted)
 		}
-		// 现场登记之后再清残留：恢复得到的现场不在册就会被误删（顺序是判据的一部分，
+		// 现场登记之后再清残留：恢复得到的现场不在册就会被误判成孤儿（顺序是判据的一部分，
 		// 见 WorktreeManager.Prune）。
-		pruned, pruneErr := r.worktreeMgr.Prune()
-		if pruneErr != nil {
-			log.Printf("seelex: 回收 worktree 残留失败：%v", pruneErr)
-		} else if len(pruned.Removed) > 0 || len(pruned.Kept) > 0 {
-			log.Printf("seelex: worktree 残留回收：删除 %d（孤儿），保留 %d（有未提交改动）",
-				len(pruned.Removed), len(pruned.Kept))
-		}
+		//
+		// **回收排到后台**：Prune 要起两个 git 子进程（实测空闲 216ms、并发 git 活动下
+		// 263-547ms），而这里正处在会话热挂载路径上——实测一次热切换 95%+ 的时间就花在
+		// 它身上，会话内容装载本身是亚毫秒级。它是一次 GC、产物只有一行日志，没有理由让
+		// 用户等（见 WorktreeManager.SchedulePrune）。
+		r.worktreeMgr.SchedulePrune()
 	}
 	conclusions, err := loadSubagentConclusions(context.Background(), router, projectID, sessionID)
 	if err != nil {

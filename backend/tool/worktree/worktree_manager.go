@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -259,6 +260,14 @@ const (
 	finishSubmitTimeout = 2 * time.Second
 )
 
+// pruneInterval 是残留回收（Prune）的最小间隔。
+//
+// Prune 的代价不是一个函数调用，而是**两个 git 子进程**（`worktree list --porcelain`
+// + `worktree prune`，每个还带 60s 超时与进程创建开销）。Windows 上实测：空闲 216ms，
+// 与并发 git 活动撞车时可到 547ms 以上。它是一次 GC，产物只有一行日志——不该出现在
+// 任何人等待的路径上（见 SchedulePrune）。
+const pruneInterval = 30 * time.Second
+
 // gitFn 是 worktree 包内的 git 注入点：组件走 w.git（测试可替换为 fake），包级入口
 // 走 GitRunner。同一份实现同时服务"收尾自动释放"与"验收释放"两条入口，靠的就是把
 // git 当参数传下去，而不是各写一份。
@@ -267,6 +276,10 @@ type gitFn func(root string, args ...string) (string, error)
 type WorktreeManager struct {
 	mu        sync.Mutex
 	worktrees map[string]*NodeWorktree // nodeID → worktree（仅 RoleSubAgent 节点）
+	// beginning 是**正在创建**的现场路径（`worktree add` 已发起、尚未在册）。Prune 跳过
+	// 它们：创建窗口里现场「干净且不在册」，正好命中孤儿判据——后台回收与并发建现场
+	// 撞上时，这个集合是唯一的护栏（见 Prune 的跳过条件）。
+	beginning map[string]struct{}
 	git       gitFn
 	deps      WorktreeManagerDeps
 	// finishActor 是收尾段的**单写者**：rebase / merge / cleanup 都要动主工作区的
@@ -274,6 +287,16 @@ type WorktreeManager struct {
 	// index.lock、交错合并、cleanup 撞车。唯一消费者 = 同一时刻只有一个收尾在跑。
 	// （nil = 未装配 actor，直接执行；测试用它做"无串行化"对照。）
 	finishActor *actor.Actor[finishCommand]
+
+	// 残留回收的后台面（见 SchedulePrune）：pruneCh 容量 1 = 合并（已有待办就丢弃
+	// 后来的请求），pruneStop/pruneDone 是关闭握手，pruneLast 是节流锚点。
+	pruneCh   chan struct{}
+	pruneStop chan struct{}
+	pruneDone chan struct{}
+	pruneMu   sync.Mutex
+	pruneLast time.Time
+
+	closeOnce sync.Once
 }
 
 // finishCommand 是投给 finishActor 的一条收尾命令。
@@ -287,10 +310,15 @@ type finishCommand struct {
 func NewWorktreeManager(deps WorktreeManagerDeps) *WorktreeManager {
 	manager := &WorktreeManager{
 		worktrees: make(map[string]*NodeWorktree),
+		beginning: make(map[string]struct{}),
 		git:       GitRunner,
 		deps:      deps,
+		pruneCh:   make(chan struct{}, 1),
+		pruneStop: make(chan struct{}),
+		pruneDone: make(chan struct{}),
 	}
 	manager.finishActor = actor.New(manager.handleFinish, actor.WithCap(finishMailboxCap))
+	go manager.pruneLoop()
 	return manager
 }
 
@@ -324,13 +352,74 @@ func (w *WorktreeManager) submitFinish(ctx context.Context, nodeID string, wt *N
 	}
 }
 
-// Close 幂等关闭：停收尾单写者（处理完当前命令即退出）并等它收工。
-func (w *WorktreeManager) Close() {
-	if w == nil || w.finishActor == nil {
+// SchedulePrune 把一次残留回收**排到后台**，立即返回。
+//
+// 为什么要异步：Prune 曾经直接挂在会话热挂载的 `RestoreSubagentAnchors` 里，于是每次
+// 切会话都要等两个 git 子进程（实测空闲 216ms、嵌套会话并发跑工具时 263-547ms），
+// 而它唯一的产出是一行日志。用户点一下切会话不该等一个 GC——实测归因：一次热切换
+// 95%+ 的时间就花在这里，会话本身的内容装载是亚毫秒级。
+//
+// **顺序不变**：调用方仍须在「认领现场」之后再排回收。Prune 的判据是「不在册 + 干净」
+// （见 Runtime.RestoreSubagentAnchors 与 runtime_teamwork_scene.go），认领晚了现场
+// 就已经被当孤儿删掉了——异步只改变"什么时候跑"，不改变"跑之前谁必须在册"。
+//
+// 合并 + 节流：已有待办就丢弃本次（通道容量 1），距上次回收不足 pruneInterval 也不排队。
+// 切十次会话只产生一次回收，且一次也不占切换线程。
+func (w *WorktreeManager) SchedulePrune() {
+	if w == nil {
 		return
 	}
-	w.finishActor.Close()
-	w.finishActor.Wait()
+	w.pruneMu.Lock()
+	if !w.pruneLast.IsZero() && time.Since(w.pruneLast) < pruneInterval {
+		w.pruneMu.Unlock()
+		return
+	}
+	w.pruneMu.Unlock()
+	select {
+	case w.pruneCh <- struct{}{}: // 排上
+	default: // 已有待办：合并掉本次
+	}
+}
+
+// pruneLoop 是后台回收的唯一消费者：串行执行 Prune 并把结果记成日志。
+// Prune 的结论（删了哪些孤儿、留了哪些脏现场）原本由调用方打印；改动只把等待挪走，
+// 读数照旧留痕，只是落在 GC 自己的线程上。
+func (w *WorktreeManager) pruneLoop() {
+	defer close(w.pruneDone)
+	for {
+		select {
+		case <-w.pruneStop:
+			return
+		case <-w.pruneCh:
+			w.pruneMu.Lock()
+			w.pruneLast = time.Now()
+			w.pruneMu.Unlock()
+			pruned, err := w.Prune()
+			if err != nil {
+				log.Printf("seelex: 回收 worktree 残留失败：%v", err)
+				continue
+			}
+			if len(pruned.Removed) > 0 || len(pruned.Kept) > 0 {
+				log.Printf("seelex: worktree 残留回收：删除 %d（孤儿），保留 %d（有未提交改动）",
+					len(pruned.Removed), len(pruned.Kept))
+			}
+		}
+	}
+}
+
+// Close 幂等关闭：先停后台回收（跑完手上那一次就退出），再停收尾单写者并等它收工。
+func (w *WorktreeManager) Close() {
+	if w == nil {
+		return
+	}
+	w.closeOnce.Do(func() {
+		close(w.pruneStop)
+		<-w.pruneDone
+		if w.finishActor != nil {
+			w.finishActor.Close()
+			w.finishActor.Wait()
+		}
+	})
 }
 
 // worktreeFor 返回节点的 worktree（无 → nil）。
@@ -426,6 +515,9 @@ func (w *WorktreeManager) beginNamedStrict(nodeID string) (*NodeWorktree, error)
 	if adopted := w.Adopt(nodeID); adopted != nil {
 		return adopted, nil
 	}
+	// 从这里往下会**新建现场目录**：先登记「正在创建」，让后台 Prune 在创建窗口里别把
+	// 它当孤儿——此刻它既不在册、也没有未提交改动，正好命中孤儿的两条判据（见 Prune）。
+	defer w.claimSceneCreation(wtPath)()
 	// ② 目录在、却不在 `git worktree list` 里：那不是本管理器的资产（别人放的目录、
 	//    或不是工作树的残留）。删它等于替人决定丢东西——不碰，显式失败。
 	if _, statErr := os.Stat(wtPath); statErr == nil {
@@ -482,6 +574,9 @@ func (w *WorktreeManager) Adopt(nodeID string) *NodeWorktree {
 	if !w.isManagedPath(root, wtPath) {
 		return nil
 	}
+	// 认领也是「从磁盘认一条既有现场」：在 `worktreeEntryAt` 到 `register` 之间它同样
+	// 干净且不在册，后台 Prune 若此刻跑就会把它当孤儿删掉。
+	defer w.claimSceneCreation(wtPath)()
 	entry, ok := w.worktreeEntryAt(root, wtPath)
 	if !ok {
 		return nil
@@ -515,6 +610,32 @@ func sceneDirPrefix(repoBase string) string {
 // scenePath 返回 nodeID 的现场路径（与 beginNamed 同一条命名）。
 func (w *WorktreeManager) scenePath(root, nodeID string) string {
 	return filepath.Join(filepath.Dir(root), sceneDirName(filepath.Base(root), nodeID))
+}
+
+// claimSceneCreation 登记一个「正在创建」的现场路径，返回释放函数——释放即视为
+// 创建窗口结束（此后该路径要么已 register 在册，要么创建失败）。用法：
+//
+//	defer w.claimSceneCreation(wtPath)()
+//
+// 作用域只有一件事：让 Prune 在创建窗口里跳过这条路径。窗口内的现场**干净且不在册**，
+// 与孤儿的两条判据完全重合，后台回收若恰好此刻跑就会被误删。
+func (w *WorktreeManager) claimSceneCreation(path string) func() {
+	w.mu.Lock()
+	w.beginning[path] = struct{}{}
+	w.mu.Unlock()
+	return func() {
+		w.mu.Lock()
+		delete(w.beginning, path)
+		w.mu.Unlock()
+	}
+}
+
+// sceneBeingCreated 报告某路径是否正处在创建窗口（`worktree add` 已发起、尚未在册）。
+func (w *WorktreeManager) sceneBeingCreated(path string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, ok := w.beginning[path]
+	return ok
 }
 
 // register 把一份现场登记进注册表并返回它。
@@ -797,8 +918,13 @@ type PruneResult struct {
 //     登记，否则恢复出来的现场会被这里当残留删掉——调用方务必先恢复、后清理。
 //     （"在册"按 `sceneRegistered` 规范化后比较：git 输出的分隔符/盘符大小写与本地拼出的
 //     路径可能不同，逐字符比会把在册现场误判成孤儿。）
+//   - **不在创建窗口**：`claimSceneCreation` 登记过的路径跳过（见该函数）。
 //   - **干净**：没有未提交改动。现场的未提交产出是人的资产，框架不替人做
 //     「丢还是留」的决定（与 `ErrUncommittedChanges` 同一口径）。
+//
+// 本函数是**同步原语**（调用方等它跑完）：它要起 git 子进程，代价是百毫秒级，因此生产
+// 路径**不该直接调它**——会话热挂载走 `SchedulePrune`（后台、合并、节流）。
+// 这里保留同步形态，是因为「判定顺序」与「回收结论」需要能被测试直接观察。
 //
 // 未列在本仓库 worktree 清单里的路径一律不碰；`.git/worktrees` 里已经 prunable 的
 // 元数据（手工删过目录）顺手用 `git worktree prune` 清掉。
@@ -819,6 +945,11 @@ func (w *WorktreeManager) Prune() (PruneResult, error) {
 		// 主工作区（root 自己）不是现场：这一条比较同样走 worktreePathEqual——
 		// git 输出的分隔符/盘符大小写与本地拼出的 root 可能不同，逐字符比会漏判。
 		if worktreePathEqual(entry.path, root) || !w.isManagedPath(root, entry.path) || w.sceneRegistered(entry.path) {
+			continue
+		}
+		// 正在创建（`worktree add` 已发起、尚未在册）的现场不是孤儿：它既不在册、
+		// 也没有未提交改动，两条判据都会命中——这一段跳过必须留在 pathDirty 之前。
+		if w.sceneBeingCreated(entry.path) {
 			continue
 		}
 		dirty, dirtyErr := w.pathDirty(entry.path)

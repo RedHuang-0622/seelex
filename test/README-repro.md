@@ -52,6 +52,14 @@
 - `func visibleAssistantTexts(conversation []application.Message) []string`
 - `func TestMultiRoundLLMPreservedAfterHotAndColdResume(t *testing.T)`
 
+### repro_nested_session_switch_latency_test.go
+
+会话切换耗时的**真实测量**（一条用例同时是复现件与回归判据）：主会话空闲、**嵌套会话**（teammate 的 Work Item 会话 `<main>-<team>-<role>-wi-<item>`）连着跑 24 次真工具调用（`write_file` + `git add` + `git commit`），在此期间反复把「已卸载的历史会话」与主会话互相切进切出并逐次计时（`Resume` + GUI 那一枪 `Snapshot`）。
+
+- `func nestedWorkerToolCalls(rounds int) []scriptedResponse` — 造一串**真的会执行**的工具调用（每一轮 写文件 → `git add` → `git commit`）。
+- `const nestedSwitchBudget` — 单次切换预算，**阻塞判据**（不是性能目标）：修复态热切均值 14~16ms / 最大 98ms，预算 500ms；缺陷态均值就到了 656.8ms（最大 1.862s），必红。
+- `func TestNestedTeammateToolCallDoesNotBlockHistorySwitch(t *testing.T)` — 缺陷形态：热切换慢到秒级。**根因不是"嵌套会话持锁"**，而是会话热挂载链路里的残留回收 `WorktreeManager.Prune`（两个 git 子进程）同步跑在 `RestoreSubagentAnchors` 里——实测占一次热切换 95%+ 的时间。修复 = 回收走 `SchedulePrune`（后台 + 合并 + 节流）；判定顺序不变（先认领、后回收）。切换阈值 1s 时还会抓一次 goroutine 现场，供下次定位。
+
 ### repro_queued_input_switch_promotion_test.go
 
 - `func TestReproQueuedInputThenSwitchSessions(t *testing.T)`
