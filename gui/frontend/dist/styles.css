@@ -5176,21 +5176,11 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 }
 .conversation-shell .conversation-wheel:hover,
 .conversation-shell .conversation-wheel:focus-within { opacity: 1; }
-/* 基线画在导轨列上（不在滚动窗口里）：窗口滚动时基线不动，空态也照样可见。 */
-.conversation-shell .conversation-wheel::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: 6px;
-  width: 1px;
-  background: linear-gradient(to bottom, transparent 0%, var(--muted) 7%, var(--muted) 93%, transparent 100%);
-  opacity: .7;
-  pointer-events: none;
-}
-/* 空态：导轨本身保持可见，只把基线压淡——「这里有能力，只是还没有刻度」。 */
+/* 基线曾是画在导轨列上的 1px 竖线（top:0;bottom:0）。用户明确要求删掉：
+   它是一条与内容无关的悬空细线，而且在空态下几乎是唯一可见物，容易被读成
+   "分隔线/蒙版边缘"而不是导航。轨道现在只由刻度本身构成，没有刻度就什么都不画。 */
+/* 空态：导轨容器保持存在（opacity 不为 0、不 display:none），但不再画基线。 */
 .conversation-shell .conversation-wheel.is-empty { opacity: 1; }
-.conversation-shell .conversation-wheel.is-empty::before { opacity: .2; }
 .wheel-track {
   position: relative;
   width: 100%;
