@@ -660,6 +660,10 @@ export function createConversationWheel(container, options = {}) {
     rounds = result.rounds;
     active = -1;
     rail.classList.toggle("is-empty", result.empty);
+    // TEMP PROBE（诊断轮次用，确认轨道几何后删除）：把实测值留在导轨列上，
+    // 便于截图直接读"数据来源 / 刻度数 / 轨道高 / 列高 / 量尺高"。
+    rail.setAttribute("data-wheel-probe",
+      `${source.source} n${rounds.length} th${result.trackHeight} rh${rail.clientHeight} ln${result.contentHeight}`);
     // 窗口内容的实际高度 = 刻度尺总高：轨道只在这里滚，不改变对话区布局。
     lane.style.height = `${result.contentHeight}px`;
     renderRounds(rounds);

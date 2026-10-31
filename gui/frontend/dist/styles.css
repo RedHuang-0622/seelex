@@ -5172,14 +5172,20 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   min-height: 0;
 }
 .conversation-shell .conversation-wheel {
-  /* 导览轨改流内固定宽列（不再是覆盖在对话之上的浮层）：位置交给 flex 兄弟列，
-     因此不再需要 z-index / top / bottom / right。旧的 absolute 版本（含
-     z-index: var(--layer-hint)）是历史浮层口径，已废弃；--layer-* 阶梯仍用于
-     其它真正的浮层与提示层。 */
+  /* 导轨列：流内固定宽度的兄弟列（不再覆盖对话内容）。
+     高度口径在这里是"活的痛点"：旧写法只靠父级 align-items:stretch + height:100%
+     的子树，一旦底部让位 margin 超过可用高度（--composer-h 偏大、窗口变矮），
+     轨道就被压成 0 高，刻度被 overflow 裁掉而提示卡（absolute）仍可见——表现为
+     "刻度一个都看不见"。所以这里改成：自己就是 flex 列、显式 align-self:stretch、
+     底部让位 clamp 到 30vh，轨道用 flex 撑满并带 min-height 兜底。 */
   position: relative;
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
   flex: 0 0 60px;
   width: 60px;
-  margin: 28px 0 calc(20px + var(--composer-h, 56px) + var(--queue-h, 0px) + 12px);
+  min-height: 0;
+  margin: 28px 0 clamp(0px, calc(20px + var(--composer-h, 56px) + var(--queue-h, 0px) + 12px), 30vh);
   opacity: .94;
   transition: opacity var(--dur-fast) var(--ease-out);
 }
@@ -5192,8 +5198,12 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .conversation-shell .conversation-wheel.is-empty { opacity: 1; }
 .wheel-track {
   position: relative;
+  /* 撑满导轨列：flex 代替 height:100%（后者在父级高度不确定时退化成 0），
+     min-height 是兜底——宁可溢出被看见，也不要静默裁掉全部刻度。 */
+  flex: 1 1 auto;
+  min-height: 96px;
+  height: auto;
   width: 100%;
-  height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -5211,6 +5221,18 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   position: relative;
   width: 100%;
   min-height: 100%;
+}
+/* TEMP PROBE（诊断用）：把导轨列的实测几何写在列顶，确认后删除这条规则与
+   conversation-wheel.js 里的 data-wheel-probe。 */
+.conversation-shell .conversation-wheel::after {
+  content: attr(data-wheel-probe);
+  position: absolute;
+  top: 0;
+  left: 0;
+  font: 9px/1.2 var(--font-mono);
+  color: var(--status-info);
+  white-space: nowrap;
+  pointer-events: none;
 }
 .wheel-track:focus-visible { box-shadow: 0 0 0 1px var(--border-info); border-radius: var(--r-md); }
 /* 刻度是贴着基线向左伸出的细线；波浪只通过 transform 改变长度与横向位移。 */
