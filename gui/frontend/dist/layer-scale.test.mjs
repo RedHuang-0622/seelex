@@ -227,3 +227,17 @@ test("ç¦»å±æŒ‚è½½å°æ°¸è¿œåœ¨å†…å®¹ä¹‹åï¼ˆ-1ï¼‰ï¼Œä¸é  DOM é¡ºåº", () => {
   assert.equal(token, "--layer-behind");
   assert.ok(layerOf(token) < layerOf("--layer-base"));
 });
+
+test("¶Ô»°ÄÚÈİ²ã×Ô³ÉÒ»²ã£ºÉ³Ïä iframe µÄ z-index Ô½²»³ö¶Ô»°Çø¡¢Ñ¹²»µ½ÊäÈëÇø", () => {
+  // ÊÂ¹ÊÏÖ³¡£ºseelex-html µÄÉ³Ïä¿¨Æ¬£¨iframe ¾ø¶Ô¶¨Î»¡¢z-index:auto£©¸Çµ½ÁË
+  // ¾ø¶Ô¶¨Î»µÄ .composer ÉÏ¡£¸ùÒò²»ÊÇÊıÖµµ÷´í£¬ÊÇ**¶Ô»°Çø¸ù±¾Ã»ÓĞ²ã**¡ª¡ª
+  // .conversation Ö®Ç°¼ÈÃ»ÓĞ position Ò²Ã»ÓĞ z-index£¬ÄÚ²¿ÈÎºÎ²ã¼¶¶¼Ö±½ÓÓë
+  // ÊäÈëÇøÔÚÍ¬Ò»¸öÉÏÏÂÎÄÀï°´ DOM Ë³ĞòÅöÔËÆø¡£
+  assert.equal(tokenOfDeclaration(zIndexOf(STYLES, ".conversation")), "--layer-base");
+  assert.match(STYLES, /\.conversation\s*\{[^}]*isolation:\s*isolate/s, "¶Ô»°ÇøÒª¸ôÀë³É¶ÀÁ¢µş·ÅÉÏÏÂÎÄ");
+  assert.equal(tokenOfDeclaration(zIndexOf(STYLES, ".composer")), "--layer-inflow");
+  assert.ok(
+    layerOf("--layer-inflow") > layerOf("--layer-base"),
+    "ÊäÈëÇø±ØĞë¸ßÓÚ¶Ô»°ÄÚÈİ²ã"
+  );
+});

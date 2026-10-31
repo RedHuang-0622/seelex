@@ -729,6 +729,12 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .conversation {
   flex: 1;
   min-width: 0;
+  /* 自成一个层（--layer-base）：对话内容——尤其 seelex-html 的沙箱 iframe——
+     再大的 z-index 也被关在对话区里，不会盖到下面绝对定位的输入区/队列叠上。
+     isolation 让这里的上下文不参与外部竞争（沙箱卡片曾压到 composer 上）。 */
+  position: relative;
+  z-index: var(--layer-base);
+  isolation: isolate;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-gutter: stable both-edges;
@@ -1845,6 +1851,9 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   left: max(26px, calc((100% - 860px) / 2));
   right: max(26px, calc((100% - 860px) / 2));
   bottom: 20px;
+  /* 输入区显式抬到 --layer-inflow：比对话内容层（--layer-base）高，比悬停提示
+     （--layer-hint）低。之前这里是 z-index:auto，靠 DOM 顺序碰运气。 */
+  z-index: var(--layer-inflow);
   padding: 10px 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-2xl);
