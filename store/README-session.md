@@ -193,6 +193,13 @@
 - `func parseRecordTitle(raw json.RawMessage) string` — parseRecordTitle 兼容 title 的两种形态：字符串（薄封装 Record）与
 - `func (store *SessionGranularStore) Bind(projectID, sessionID string, binding Binding) error` — Bind 写会话绑定（session:<id>:binding；幂等合并进 record）。
 
+### session_granular_derived_test.go
+
+- `func newDerivedFixture(t *testing.T) (*Router, *SessionGranularStore, string)`
+- `func TestResolveDerivedProjectFollowsWorkItemParent(t *testing.T)` — TestResolveDerivedProjectFollowsWorkItemParent 钉住派生会话的目录归属：
+- `func TestResolveDerivedProjectKeepsUnrelatedSessionsEmpty(t *testing.T)` — TestResolveDerivedProjectKeepsUnrelatedSessionsEmpty 是反向判据：不误伤。
+- `func TestResolveProjectForSessionIgnoresDerivedParent(t *testing.T)` — TestResolveProjectForSessionIgnoresDerivedParent 钉住两条判据的边界：读写键
+
 ### session_granular_drift_test.go
 
 - `func TestDefaultProjectSessionPersistDoesNotFollowActiveScope(t *testing.T)` — TestDefaultProjectSessionPersistDoesNotFollowActiveScope 复现「未关联

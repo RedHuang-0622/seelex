@@ -33,7 +33,11 @@ It is an agent for **one person**, not a team-collaboration workbench: teamwork 
 - context-window policy, reversible compaction (compaction-as-DAG), prompt stacks and externalized tool results;
 - layered memory: related-memory blocks, history read-back indexed by the compaction stack, and
   user/project `MEMORY.md` indexes, plus project-level module semantics rebuilt by `project_refresh`
-  (hash-reused until the sources change);
+  (hash-reused until the sources change); plus **long-term memory** through four tools
+  (`memory_write` / `memory_read` / `memory_search` / `memory_delete`) over an append-only ledger —
+  project scope at `<project_root>/.seelex/memory/project/`, global scope at the agent data root's
+  `memory/global/` — with a deterministic `MEMORY.md` render (no timestamps, sorted by id, so the
+  same state always yields the same bytes);
 - OpenAI-compatible endpoints, including DeepSeek deployments that satisfy the streaming and
   tool-calling contract (the provider name is a free-form string, but only OpenAI-compatible
   endpoints are exercised);

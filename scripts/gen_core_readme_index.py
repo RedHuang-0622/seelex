@@ -158,10 +158,20 @@ ROOT_GROUPS = (
 TEST_VOLUMES = (
     VolumeSpec("harness", "用例基座：包说明、TestMain 的 CWD 口径与 launchFlags 摆现场句柄。", (), ("doc.go", "main_test.go")),
     VolumeSpec("live", "真 API / 手工冒烟族：由 build tag 与环境变量双开关，缺凭证即 skip（默认集合不红）。", ("async_", "compact_live", "computer_use", "context_long", "job_backfill", "job_live", "manual_smoke", "prefix_chain", "real_api_", "scheduled_task", "smoke_")),
-    VolumeSpec("repro", "会话/工具链回归复现：用户现象 → 会红的断言（含多会话并发与热切场景）。", ("repro_",), ("prefix_invariant_fullchain_test.go",)),
+    VolumeSpec("repro", "会话/工具链回归复现：用户现象 → 会红的断言（含多会话并发与热切场景）。"
+                        "嵌套会话热切换的判据在 repro_nested_session_switch_latency_test.go："
+                        "主会话空闲、teammate 的 Work Item 会话连跑 24 次真工具调用，期间反复与"
+                        "已卸载的历史会话互切并计时（Resume + GUI 那一枪 Snapshot），单次切换预算 "
+                        "`nestedSwitchBudget`（阻塞判据，非性能目标）——修复态热切均值 14~16ms / "
+                        "最大 98ms，预算 500ms；缺陷态均值 656.8ms（最大 1.862s）必红。"
+                        "缺陷根因（2026-10-30 定位）不是「嵌套会话持锁」，而是热挂载链路的残留回收 "
+                        "`WorktreeManager.Prune`（两个 git 子进程）同步跑在 `RestoreSubagentAnchors` 里，"
+                        "占一次热切换 95%+ 的时间；修复 = 回收走 `SchedulePrune`（后台 + 合并 + 节流），"
+                        "判定顺序不变（先认领、后回收）。", ("repro_",), ("prefix_invariant_fullchain_test.go",)),
     VolumeSpec("session", "会话生命周期与切换成本：链路基准与切换剖面。", ("session_",)),
     VolumeSpec("plugin", "插件与精选目录契约：目录登记、根解析、自省工具、技能激活、工具声明分封。", ("plugin_", "dev_plugin_", "curated_", "skill_activate_tool", "tool_meta_declaration", "tool_face_prompt")),
     VolumeSpec("project-board", "项目看板：读/写/刷新工具与装配接线。", ("project_board_",)),
+    VolumeSpec("memory", "长期记忆：项目/全局作用域的追加式账本、确定性渲染件、四把记忆工具与端到端落点。", ("memory_",)),
     VolumeSpec("teamwork", "teamwork / 子代理装配：headless 冒烟、插件装配与 worktree 生命周期。", ("teamwork_",)),
     VolumeSpec("tool", "工具面全链：装配基座与上下文读工具、工具记录写路径。", ("tool_full_chain",)),
     VolumeSpec("permission", "权限门与审批桥：配置叠加、员工面板、真 API 权限冒烟。", ("permission_",)),

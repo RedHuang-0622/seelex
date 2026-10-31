@@ -48,6 +48,7 @@ stateDiagram-v2
 | `$review` | 代码审查：正确性 / 安全性 / 性能 / 可维护性 / 一致性 |
 | `$test` | 测试编写：单元 / 集成 / 边界，table-driven |
 | `$cli-design` | CLI / TUI 交互设计：组件选型、配色、键盘映射 |
+| `$cli-anything-wps` | 下载件（上游 MIT，sha256 记在目录 README）：WPS Office COM 自动化的 CLI，主力用法是 JSON 数据驱动 PPT 自动生成（模板背景 → matplotlib 图表 → `data.json` → PPTX+PDF），含元素编排、版式硬约束与 5 维质量阈值 |
 
 ## 非职责
 

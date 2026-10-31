@@ -46,6 +46,15 @@ go test ./store/session ./store -run 'Pending|Draft|Event|Message' -count=1
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。
 > 刷新方式：`python scripts/gen_core_readme_index.py`。
 
+### derived_owner.go
+
+- `func DerivedOwner(sessionID string, owner func(string) string) string` — DerivedOwner 返回**派生会话**（`<父会话>-<后缀>` 形态，例如 teamwork 的
+
+### derived_owner_test.go
+
+- `func TestDerivedOwnerWalksToParentSession(t *testing.T)` — TestDerivedOwnerWalksToParentSession 钉住派生会话的目录归属判据：
+- `func TestDerivedOwnerWithoutResolver(t *testing.T)` — TestDerivedOwnerWithoutResolver 无解析器时不得凭空造归属。
+
 ### event_identity.go
 
 - `func SessionIDFromEvent(event frameworkevent.Event) string` — SessionIDFromEvent returns the session identity carried by the framework

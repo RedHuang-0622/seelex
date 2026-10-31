@@ -13,7 +13,60 @@ and will take its own version when it lands.
 
 ## [Unreleased]
 
+### Added
+
+- **长期记忆有了工具面：`memory_write` / `memory_read` / `memory_search` / `memory_delete`**
+  （2026-10-30）。两块落点由 `scope` 决定，形状完全同构：`project` →
+  `<项目根>/.seelex/memory/project/`，`global` → `<agent 数据根>/memory/global/`
+  （数据根本身就是 agent 自己的 `.seelex`）。存储是**追加式账本** `memory.jsonl`
+  （`add` / `update` / `remove` 都追加一行、旧行永远留着；`remove` 只让条目在折叠时消失，
+  不物理删除），旁边一份**确定性渲染件** `MEMORY.md`——不含时间戳、不含绝对路径、条目按
+  ID 升序，同一个折叠状态必得逐字节相同的输出。
+  - **为什么再按作用域分一层目录**：dev 布局下项目根与 agent 数据根可能就是同一个
+    `.seelex`（从仓库根直接跑 seelex 时就是这样），不分目录会让两个作用域写同一份账本、
+    互相覆盖渲染件。`store/memory/store_test.go` 的
+    `TestScopesDoNotCollideInSharedSeelexDir` 钉住这条。
+  - **边界全部显式报错、不静默截断**：单条正文 8 KiB、最多 200 条、检索最多 20 条；
+    同 ID 重复 `add` 报错并要求显式 `update`；`update`/`remove` 目标不存在返回「不存在」；
+    账本**中间行**被改坏直接拒绝折叠，只有**最后一行**解析失败才按崩溃残尾丢弃
+    （下一次写入先 `TruncateCrashTail`）。
+  - **与上下文「相关记忆」的 `memory_update` 纪元表是两条独立的路**：纪元表管压缩帧选取
+    结果的逐字节重放（设计 `docs/arch/context-prefix-stability-l1.md` §5，代码
+    `kernel/task/context_epochs.go`），本次**未改它一行**；长期记忆不参与它的 fold，也
+    **不注入 prompt**——读面就是工具按需读（工作区读面把 `.seelex` 整个列为忽略目录，
+    所以读法与写法都另给一把有界入口）。
+  - 落点：`store/memory`（账本 + 折叠 + 确定性渲染 + 词法检索）、
+    `backend/tool/memory`（四把工具的形状与注册 helper）、
+    `boot/tools.go` 的 `RegisterMemoryTools`（scope + 会话 → `.seelex` 的适配器）。
+    权限面：`memory_read` / `memory_search` 归 `ro`，`memory_write` / `memory_delete`
+    归 `rw`（项目簇）。
+  - 回归：`store/memory`（折叠语义、崩溃残尾、渲染确定性、上限、作用域不串味）、
+    `backend/tool/memory`（注册顺序、scope enum、参数校验先于落点、索引截断标注）、
+    `test/memory_e2e_test.go`（真链路：两次工具调用分别落两个作用域；且第一个 provider
+    请求里**没有**记忆正文——证明它是工具面而不是装配注入）。
+
 ### Fixed
+
+- **「未关联会话」里那批「别的会话下的子代理」不再出现：角色会话的落盘键在开会话那一刻就钉成主会话的项目**
+  （2026-10-30 用户报告：左栏「未关联会话」里攒了一大批会话，名字一看就是别的会话派出来的员工）。
+  两处同源根因：
+  其一，角色（teammate）会话是「一个 Work Item 一个 Session」的独立会话号
+  （`<main>-<team>-<role>-wi-<item>`），而它的历史适配器（`newPreparedHistory`）**没接**
+  workspace 解析器，`DurableHistory.workspace()` 于是回退到 Router 的**活跃写作用域**——也就是
+  用户此刻在看的那个项目；teammate 回合跑在别的视图/草稿下时活跃作用域是空项目，它的历史就被
+  写进默认项目格（现场：`project-e3b0c44298fc1c14` = hash(无项目) 下十几条会话目录，每条只有
+  一个空会话头），目录枚举随后把默认格里的它们当**顶层会话**列出来，左栏只好归进「未关联会话」。
+  现在 `roleSessionFor` 打开角色会话时把键钉成主会话的项目，历史构造器换成 `newRoleHistory`
+  （与主会话同一条"显式 workspace 键"口径，绝不回退活跃作用域）；释放角色会话时连带清键。
+  其二，已经落在默认格的历史数据不会自己搬走（按既有决定不做跨项目搬迁）：目录投影对默认格的行
+  补一层**派生归属**——`store/session.DerivedOwner` 沿会话号的连字符逐段收缩，第一个能解析到
+  归属的前缀就是父会话，派生会话归它那一组（适配层只做绑定快查，目录刷新因此不增加目录读）。
+  它**只改分组、不改读写键**：这些会话的数据就在默认格，让 `ResolveProjectForSession` 跟随父项目
+  会让 Load/Save/Delete 打在一个没有这份数据的键上（R3 键漂移的同一族错误），这条边界由用例钉住。
+  回归：`backend/engine/assemble/runtime_role_workspace_key_test.go`（键随主会话、主会话未绑定时保持空）、
+  `store/session/derived_owner_test.go` + `store/session_granular_derived_test.go`（派生归属 / 不误伤 /
+  读写键不跟随）、`kernel/session/catalog_derived_project_test.go`（目录投影归位、项目格内不受影响）、
+  `internal/host/session_derived_project_test.go`（适配层绑定快查）。
 
 - **后台作业行（工作表格 `async:<句柄>`）的详情不再是一句永远转圈的「加载会话记录…」**
   （2026-10-29 用户报告：后台测试跑起来后点开那一行的详情，面板只有空文）。两段根因：
@@ -32,6 +85,30 @@ and will take its own version when it lands.
   `backend/tool/registry/async_output_tail_test.go`、`gui/frontend/dist/plan-dsl.test.mjs`。
 
 ### Changed
+- **goal 自动续跑的检查点从「被硬中断」改为「走到轮边界」**（2026-11 用户裁决：
+  "会话结束之后判断 goal 是否 active、且没被 pause，没被暂停就继承上下文发继续，开下一轮"）。
+  旧判据要求上一回合终态是 `TurnInterrupted`，于是"goal 还在、模型只是把这一轮说完了"一次
+  都不续——实测就是目标没做完却再没人推它。现在只要轮到边界（`completed` / `interrupted` /
+  `failed`）、goal 还在 `doing`、没被 ⏸ 也没被用户停止，就合成一条"继续"输入在同一上下文里
+  开下一轮；`needs_user_decision` / `blocked` 仍按"等人"排除。
+  - **续跑分成两类**：`TurnCompleted` 之后的是**推进型**（不计数、不退避——退避套上去会把
+    正常工作拖成十分钟一轮）；`TurnInterrupted` / `TurnFailed` 之后的是**重试型**（计入
+    `max_attempts_per_goal` + 退避，触顶记 truncated 止步痕等 ⟳ 清零）。记录里新增
+    `ContinuationAttempt.Retry` 作为这个区分的落盘事实（旧档缺位 = 推进型 = 不计入上限）。
+  - 判据落点：`application/execution/continuation.go` 新增 `turnEnded` / `retryEnding`，
+    `continuable` 改读它们；`ContinuationFacts.InterruptedAt` 改名 `EndedAt`（任何轮终态都
+    记时刻，横条才有"等了多久"可算）。回归：`application/execution/continuation_test.go`
+    的 `TestContinuationFiresOnEveryTurnEndButNotOnWaitingForUser` 与
+    `TestProgressionContinuationDoesNotConsumeRetryBudgetOrBackoff`。
+- **提示词与工具描述：装配、记忆、goal 循环、前端宪法四件事写进该在的位置**
+  （2026-11）。`team_plan` 的 `members[].plugins` 从"可选覆盖"改成**鼓励显式装配**：
+  留空 = 继承宿主 = 工具面按宿主当时那个插件收窄 + **技能目录不注入**，teammate 只剩裸角色
+  框架；描述里点明"teammate 没有自由文本 system prompt 字段，写插件提示词/技能描述再点名
+  插件，才是给它装常驻指令"。`memory_write` 描述补上**写什么 / 不写什么 / 作用域怎么选**与
+  两条实样。系统提示词新增 `Assemble Every Teammate`、`Long-Term Memory`、
+  `Frontend Work: Semantics Before Motion`、`An Open Goal Means Another Round` 四节；前端宪法
+  的可执行正文同时落进 `plugins/impeccable/plugin.md`（动效语义、加载态、流式 cadence、
+  时长/缓动/弹簧、作用域、无障碍、层叠表、间距圆角），**不再要求"去读那份文档"**。
 - **一段连续工具调用不再把对话流顶走：整段收进固定高度的可滚动窗口**
   （2026-10-29 用户报告：屏幕上「本段 42 次工具调用」把整段条目摊成一堵墙）。
   工具域抽屉改为一个**有界高度的滚动窗口**（`.tool-domain-list`，约 7 行高 + 右侧细

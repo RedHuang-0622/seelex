@@ -197,6 +197,10 @@ go build -tags "gui,desktop,production" ./...
 - `func RegisterContextReadTools(runtime *assemble.Runtime, app *application.Service)`
 - `func RegisterProjectBoardReadTool(runtime *assemble.Runtime, st board.ProjectBoardReader, app *application.Service)` — RegisterProjectRefreshTool 注册 project_refresh 产品工具：扫描模块文档目录 +
 - `func RegisterProjectRefreshTool(runtime *assemble.Runtime, st *store.Router, app *application.Service)`
+- `func RegisterMemoryTools(runtime *assemble.Runtime, app *application.Service, dataRoot string)` — RegisterMemoryTools 注册长期记忆工具面（memory_write / memory_read / memory_search / memory_delete）：项目记忆与全局记忆同一套形状、两条落点（project 取会话绑定的项目根 + `.seelex`，global 取 agent 数据根）。
+- `func (port memoryToolPort) baseDirFor(ctx context.Context, scope string) (string, error)` — baseDirFor 解析 scope 对应的 `.seelex` 这一层目录（未绑定工作区的 project 作用域退回进程工作目录，回执里的 ledger 会写明落点）。
+- `func (port memoryToolPort) Apply(ctx context.Context, change storememory.Change) (storememory.Receipt, error)`
+- `func (port memoryToolPort) Load(ctx context.Context, scope string) (storememory.State, error)`
 - `func ScheduledPromptExecutor(app *application.Service) assemble.ScheduledPromptExecutor` — ScheduledPromptExecutor 是定时提示词任务的执行器。落点与装配都从任务定义读
 - `func RegisterScheduledTaskCapability(runtime *assemble.Runtime)` — RegisterScheduledTaskCapability 装配定时周期任务白名单命令：
 - `func RegisterTaskTerminalTools(runtime *assemble.Runtime, app *application.Service)` — RegisterTaskTerminalTools 把 task_complete/task_failed/task_needs_user_decision

@@ -6,6 +6,8 @@
 - 结论一句话：**不新建调度器，把"终态 → 会话空闲 → 起一个回合 → 每个键只触发一次"这条既有链路
   （`application/execution/completion.go` 的 `CompletionApplication`）扩一个入口，判据换成
   "goal 栈还有 active 帧"，输入形态沿用"合成一条用户输入"**。
+- 2026-11 口径变更：触发点从"**真被中断**"改为"**走到轮边界**"（§2.1），并把续跑分成
+  「推进型（上一轮正常收尾）」与「重试型（上一轮中断/失败）」两类，上限与退避只作用于重试型。
 - 相关：`kernel/goal/README.md`、`kernel/sessionpolicy/README.md`、`docs/arch/session-board-metadata-lifecycle.md`、
   `docs/2026-09-24-async-tool-deferred-ack/README.md` §10.5（同族缺口的先例）。
 
@@ -133,13 +135,19 @@ func (a *CompletionApplication) TriggerTeamworkJobCompletions(triggered map[stri
 
 ## 2. 设计
 
-### 2.1 ① 触发条件：什么叫"goal 未收口且真的被中断"
+### 2.1 ① 触发条件：什么叫"goal 未收口且走到轮边界"
+
+> **2026-11 用户裁决（口径变更）**：C2 从此前的"**真被中断**"改为"**上一回合走到了
+> 轮边界**"。旧口径下，"goal 还在、模型只是把这一轮说完了"这种情况一次都不续——实测
+> 表现就是"目标明明没做完，却再也没人来推它"。现在的语义是：**只要轮到边界、goal 还没
+> 收口、用户没按停，就发下一轮**；`TurnNeedsUserDecision` / `TurnBlocked` 仍是"等人"，
+> 不续。判据落在 `application/execution/continuation.go` 的 `continuable` + `turnEnded`。
 
 四个**与**条件同时成立才续，缺一不续：
 
 ```
 C1 goal 未收口      goal.Application.StatusFor(sessionID).Active != nil && !IsTerminal(Active.Status)
-C2 真被中断        上一回合终态 == TurnInterrupted（且不是用户停止，见 C3）
+C2 走到轮边界       上一回合终态 ∈ {TurnCompleted, TurnInterrupted, TurnFailed}（且 requestID 非空）
 C3 用户没喊停       !record.Execution.StoppedByUser（跨重启有效）
 C4 现在空闲且不忙   sessionIdleForAsyncTrigger(sessionID) && !switching.Busy(BusyState{...})
 ```
@@ -148,10 +156,19 @@ C4 现在空闲且不忙   sessionIdleForAsyncTrigger(sessionID) && !switching.B
 
 | 类别 | 判定 | 依据 |
 |---|---|---|
-| **正常收尾**（不续） | `TurnCompleted` / `TurnFailed` | 不在 `IsContinuableStatus` 表内；`TurnFailed` 是"已验证的失败"，重试属于模型自己的责任，不是宿主的 |
-| | `TurnNeedsUserDecision` / `TurnBlocked`（**也归此类**） | 虽在 `IsContinuableStatus` 表内（那是给 checkpoint 继承用的），语义是"等用户/等外部"，`kernel/task/task_service.go` 在 plan 待执行等处写入；自动续跑会变成自问自答 |
-| **用户主动停止**（不续） | `record.Execution.StoppedByUser == true` | **现在区分不出来**：`CancelChat` 与 provider 失败的落点都是 `TurnInterrupted`，只能比 `TaskState.Summary` 文案（"The task was canceled before completion."），字符串比对不可靠且不跨重启。因此本设计**新增一个显式位**（见 §2.3 防呆 1） |
-| **硬中断**（续） | `TurnInterrupted` 且 `StoppedByUser == false` | 三个来源统一收口到 `TurnInterrupted`：`turn_error.go`（provider/canceled）、`conversation/context/recovery.go`（上下文/额度耗尽）、`MainRecovery` 判 `RecoveryInterrupted`（进程重启） |
+| **轮边界 → 续** | `TurnCompleted` / `TurnInterrupted` / `TurnFailed` | 三者的共同事实是"这一轮已经没有在跑了"；goal 又没收口，下一轮该由 goal 推起来，而不是等人来敲一句"继续" |
+| **轮边界但等人 → 不续** | `TurnNeedsUserDecision` / `TurnBlocked` | 收到了终态，但结论是"必须由人/外部推进"，自动续跑会变成自问自答（`kernel/task/task_service.go` 在 plan 待执行等处写入） |
+| **用户主动停止 → 不续** | `record.Execution.StoppedByUser == true` | **现在区分不出来**：`CancelChat` 与 provider 失败的落点都是 `TurnInterrupted`，只能比 `TaskState.Summary` 文案（"The task was canceled before completion."），字符串比对不可靠且不跨重启。因此本设计**新增一个显式位**（见 §2.3 防呆 1） |
+
+**两类续跑的刹车不同**（`retryEnding`）：
+
+| 类别 | 上一轮终态 | 记账 | 退避 | 上限 |
+|---|---|---|---|---|
+| **推进型** | `TurnCompleted` | 记一条 `Retry=false` 的 `ContinuationAttempt` | **不退避**（立刻开下一轮） | **不计入重试上限**（刹车是 ⏸ 与 goal_done） |
+| **重试型** | `TurnInterrupted` / `TurnFailed` | 记一条 `Retry=true` | 第 2 次起重试退避 | 计入 `max_attempts_per_goal`，触顶截断等 ⟳ |
+
+为什么必须分开：退避与上限是为"**重试打转**"设计的；把它们套到正常收尾的推进上，实际
+表现是"干活越来越慢，几分钟才走一轮，然后干脆停了"——那不叫防呆，叫自废。
 
 补充两条排除项（都是踩过的坑）：
 
@@ -203,10 +220,16 @@ goal 未收口，上一轮被中断（request=…，原因=<interrupted|provider
 
 - 新配置块 `kernel/limit/limits.go` `ContinuationLimits{Enabled, MaxAttemptsPerGoal, BackoffSec, MaxBackoffSec}`，
   形状与纪律照抄 `AsyncExecLimits`：**零值 = 关**，出厂档显式打开，`WithDefaults` / 校验同步。
-- 计数口径：**同一 goalID 的连续 attempt**；成功续跑（`ChatState().RequestID` 变化且新回合终态 `TurnCompleted`）后归零。
-- 退避：`BackoffSec × 2^(attempt-1)`，封顶 `MaxBackoffSec`；退避期间不扫（复用 `AsyncConsumer` 的
+- 计数口径（2026-11 改）：**同一 goalID 的连续「重试型」续跑**次数——上一轮终态是
+  `TurnInterrupted` / `TurnFailed` 才计入；**推进型**（上一轮 `TurnCompleted`）不进这个数，
+  也不退避：它不是重试。人工恢复（⟳）写一条 `Manual=true, Attempt=0` 的记录把计数清零。
+- 退避：`BackoffSec × 2^(n-2)`，封顶 `MaxBackoffSec`，**只作用于重试型**；退避期间不扫（复用 `AsyncConsumer` 的
   `RetryDelay` 定时器语义，不新增定时器）。
 - 触顶：记一条 `truncated = true` 的审计（§2.4）后**停**，不静默重试，不降级为"再试一次"。
+  `truncated` 只在重试型下成立——正常收尾的循环不会显示"已触顶"。
+- **已知取舍**：推进型续跑没有次数上限，**唯一刹车是 ⏸ 与 `goal_done`**。这是"goal 驱动
+  多轮"这条语义的直接代价（否则长目标必然被一个拍脑袋的数字砍断）。将来要加保险，正确形状
+  是"**按进展**刹车"（goal progress 没增长的那几轮才计数），不是拍一个轮数上限。
 
 **3) 幂等（重启 / 重复触发不重复续）**
 
@@ -279,6 +302,10 @@ goal 未收口，上一轮被中断（request=…，原因=<interrupted|provider
 ### 2.7 验收（红→绿）
 
 - 单测 `application/execution`：同一中断 requestID 只触发一次；触顶后 `Truncated`；退避期内不扫；开关关 = 一次都不扫。
+  **2026-11 追加**：`TestContinuationFiresOnEveryTurnEndButNotOnWaitingForUser`（completed /
+  interrupted / failed 都续；blocked / needs_user_decision / progressing / idle / unknown 不续）与
+  `TestProgressionContinuationDoesNotConsumeRetryBudgetOrBackoff`（连做 5 轮正常收尾：不触顶、
+  不退避、不消耗重试预算，随后的中断仍能立刻续）。
 - 单测 `application/conversation`：`TurnRunner.Run` 每次收尾只 emit 一个信号；`BeginLocked` 清 stop 标记。
 - 单测 `kernel/limit`：`ContinuationLimits` 零值 = 关（照 `TestAsyncExecZeroValueStaysOff` 的写法）。
 - 集成 `application/assembly/integration`（新增文件 `goal_continuation_trigger_test.go`）：
@@ -335,7 +362,8 @@ goal 未收口，上一轮被中断（request=…，原因=<interrupted|provider
 
 - 读面 `execution.ContinuationStatus`（`application/execution/continuation.go`）：
   `{GoalID, GoalTitle, GoalStatus, Substate, RequestID, Stalled, Paused, Truncated, Attempts, MaxAttempts, NextAttemptAt, Interrupted}`。
-  `Stalled = 未收口 && 被硬中断 && 没被停止 && AutoContinue()`；`Truncated = 已达上限或该中断点已有止步痕`；
+  `Stalled = 未收口 && 走到轮边界 && 没被停止 && AutoContinue()`（2026-11 起"被硬中断"改为
+  "走到轮边界"：正常收尾的 goal 也在等下一轮，横条同样要出现，⏸ 才有地方按）；`Truncated = 重试型已触顶`；
   `Interrupted` 是最近一次 push 停掉的子会话 ID（横条显示"已停掉 N 个子会话"）。横条只读这一份。
 - 落盘位（跨重启）：`contract/protocol/state.go` `SessionExecutionRecord` 里的
   `Paused` / `PausedAt` / `PausedGoalID`（层二，与 `StoppedByUser` / `StoppedAt` 并列、互不复用）。

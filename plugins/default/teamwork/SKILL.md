@@ -41,6 +41,30 @@ Teammate（在编）
   由你按 **Work Item** 派发；**一个 teammate 可以并发持有多件**（每件一套 Session + worktree）。
   **编制原则 = 尽量少但关键**：按**职责边界**定人，不按任务条数定人。
 
+## 1.5 成员装配：`plugins` 是写计划的标配，不是可选项
+
+`team_plan` 的每个 `members[]` 都有 `plugins` 字段。**默认就写**，别留空：
+
+- 写了 = **替换**宿主那一份装配。这个 teammate 的**工具面**变成「权限面 ∩ 该插件集」，
+  且该集合的技能 name+description **每轮追加进它的 system prompt**。
+- 留空 = **继承宿主**：工具面被宿主**当时**激活的那个插件收窄，**技能目录不注入**——
+  teammate 只剩默认角色框架，你以为它懂的领域纪律它一条都不知道（这类故障在回执里
+  看不出来，只在产出里体现）。
+
+**teammate 没有自由文本 system prompt 字段**。想让它按某套规矩干活，唯一的落点是：
+
+1. 把纪律写进**插件提示词**（plugin.md 正文 = 该插件的 base 层）或**技能描述**
+   （SKILL.md 的 `description` 每轮进目录、正文在 `skill_activate` 后才进上下文）；
+2. 在 `members[].plugins` 里**点名那个插件**。
+
+派活时 `goal` / `description` 里的文字只是**这一轮的任务正文**，不是常驻指令——
+"你要遵守 X 纪律"写在派活里，下一轮就忘了；写进插件/技能，才是每轮都在。
+
+口径：一角色一个**小**集合（上限 `limits.plugins.per_teammate`，缺省 3；`#` 切插件是宿主
+主代理的事，teammate 不切插件）。按职责挑：实现拿实现面（bash/写文件/测试），评审拿
+只读面（跑 test/lint，不改代码），前端拿设计纪律面。未知名 / 重复 / 超限**显式拒绝**——
+照回执改计划，不要重试等位。
+
 ## 2. 工具面
 
 | 工具 | 关键参数 | 你用它做什么 |
@@ -88,14 +112,15 @@ Teammate（在编）
 
 ```jsonc
 // 1) 先写成员 + 里程碑屏障（工作项**不在这里**：分里程碑、用 team_work 排）
+//    每个成员都带 plugins：它是能力面 + 该成员 system prompt 的来源（留空 = 继承宿主）。
 {
   "team_id": "v-model", "version": 1,
   "members": [
-    { "role": "pm",              "tools_policy": "readwrite" },
-    { "role": "arch",            "tools_policy": "readwrite" },
-    { "role": "contract_review", "tools_policy": "readonly" },
-    { "role": "exec",            "tools_policy": "readwrite" },
-    { "role": "test_case",       "tools_policy": "readwrite" }
+    { "role": "pm",              "tools_policy": "readwrite", "plugins": ["default"] },
+    { "role": "arch",            "tools_policy": "readwrite", "plugins": ["default"] },
+    { "role": "contract_review", "tools_policy": "readonly",  "plugins": ["default"] },
+    { "role": "exec",            "tools_policy": "readwrite", "plugins": ["default"] },
+    { "role": "test_case",       "tools_policy": "readwrite", "plugins": ["default"] }
   ],
   "milestones": [
     { "id": "m-design",   "name": "设计",   "depends_on": [] },
@@ -130,6 +155,8 @@ Teammate（在编）
    一片活就不要拆成多个 teammate；role 上限是 `limits.team.max_roles`，旧名 `max_teammates`，默认 6）；Work Item 之间
    **优先彼此无依赖**（无依赖才可并发），只有**真实强依赖**才写 `depends_on`。不要为了"看起来有流程"
    把一批活串成长链——里程碑内长链越多，并发度越低，一个人卡住就全线卡住。
+6. **成员必须显式装配**：`members[].plugins` 不留空（见 §1.5）。空集不是"跟随宿主就好"，
+   而是"技能目录不注入、按宿主当时那个插件收窄"——人还是那个人，能力面和常驻纪律都不对了。
 
 ## 5. 铁律
 

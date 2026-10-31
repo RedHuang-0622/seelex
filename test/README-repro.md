@@ -2,7 +2,7 @@
 
 ## 生态位
 
-会话/工具链回归复现：用户现象 → 会红的断言（含多会话并发与热切场景）。
+会话/工具链回归复现：用户现象 → 会红的断言（含多会话并发与热切场景）。嵌套会话热切换的判据在 repro_nested_session_switch_latency_test.go：主会话空闲、teammate 的 Work Item 会话连跑 24 次真工具调用，期间反复与已卸载的历史会话互切并计时（Resume + GUI 那一枪 Snapshot），单次切换预算 `nestedSwitchBudget`（阻塞判据，非性能目标）——修复态热切均值 14~16ms / 最大 98ms，预算 500ms；缺陷态均值 656.8ms（最大 1.862s）必红。缺陷根因（2026-10-30 定位）不是「嵌套会话持锁」，而是热挂载链路的残留回收 `WorktreeManager.Prune`（两个 git 子进程）同步跑在 `RestoreSubagentAnchors` 里，占一次热切换 95%+ 的时间；修复 = 回收走 `SchedulePrune`（后台 + 合并 + 节流），判定顺序不变（先认领、后回收）。
 
 覆盖：`repro_*.go` + 显式名单（见生成器 `TEST_VOLUMES`）；未归属文件由覆盖自检拦下。
 
@@ -54,11 +54,9 @@
 
 ### repro_nested_session_switch_latency_test.go
 
-会话切换耗时的**真实测量**（一条用例同时是复现件与回归判据）：主会话空闲、**嵌套会话**（teammate 的 Work Item 会话 `<main>-<team>-<role>-wi-<item>`）连着跑 24 次真工具调用（`write_file` + `git add` + `git commit`），在此期间反复把「已卸载的历史会话」与主会话互相切进切出并逐次计时（`Resume` + GUI 那一枪 `Snapshot`）。
-
-- `func nestedWorkerToolCalls(rounds int) []scriptedResponse` — 造一串**真的会执行**的工具调用（每一轮 写文件 → `git add` → `git commit`）。
-- `const nestedSwitchBudget` — 单次切换预算，**阻塞判据**（不是性能目标）：修复态热切均值 14~16ms / 最大 98ms，预算 500ms；缺陷态均值就到了 656.8ms（最大 1.862s），必红。
-- `func TestNestedTeammateToolCallDoesNotBlockHistorySwitch(t *testing.T)` — 缺陷形态：热切换慢到秒级。**根因不是"嵌套会话持锁"**，而是会话热挂载链路里的残留回收 `WorktreeManager.Prune`（两个 git 子进程）同步跑在 `RestoreSubagentAnchors` 里——实测占一次热切换 95%+ 的时间。修复 = 回收走 `SchedulePrune`（后台 + 合并 + 节流）；判定顺序不变（先认领、后回收）。切换阈值 1s 时还会抓一次 goroutine 现场，供下次定位。
+- `func nestedWorkerToolCalls(rounds int) []scriptedResponse` — nestedWorkerToolCalls 造一串**真的会执行**的工具调用：写文件 → git add → git commit，
+- `func TestNestedTeammateToolCallDoesNotBlockHistorySwitch(t *testing.T)` — TestNestedTeammateToolCallDoesNotBlockHistorySwitch 是本文档开头那个现场的真实测量。
+- `func dispatchHandle(t *testing.T, receipt string) string` — dispatchHandle 从派发受理回执里取作业句柄（回执形状见 team_dispatch）。
 
 ### repro_queued_input_switch_promotion_test.go
 
@@ -85,7 +83,7 @@
 - `func newBlockingProvider(blockedNumbers ...int) *blockingProvider`
 - `func (p *blockingProvider) serve(t *testing.T, writer http.ResponseWriter, request *http.Request)`
 - `func TestBackgroundCompletionKeepsActiveSessionQueue(t *testing.T)` — TC-A1-03：A 后台完成收尾不得影响活跃会话 B 的队列与运行态。
-- `func TestBackgroundCompletionWhileSwitchingToC(t *testing.T)` — TC-A2-01：A 收尾与 C 运行并发（真实交错）；A 的 ReleaseWorkingHistoryFor
+- `func TestBackgroundCompletionWhileSwitchingToC(t *testing.T)` — TC-A2-01：A 收尾与 C 运行并发（真实交错）；A 的收尾不得清 C 的引擎工作
 - `func dumpBackgroundTurnStall(t *testing.T, harness fullChainHarness, reason string)` — dumpBackgroundTurnStall 在"C 的第二轮没到 provider"时留一份现场：快照读数 +
 
 ### repro_session_disappear_test.go
