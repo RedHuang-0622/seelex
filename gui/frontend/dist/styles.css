@@ -140,6 +140,32 @@
   --r-lg: 10px;
   --r-xl: 14px;
   --r-2xl: 16px;
+  /* ── 层叠阶梯（z-index 的唯一事实）────────────────────────────────────────
+     跨组件的「谁压谁」只认这一张表：语义层从下往上严格递增，一层一个数字。
+     为什么要有它：之前 43 处 z-index 是随手写的数字（0/1/2/3/4/6/8/10/20/30/
+     40/90/96/100/120/130/140），于是真的判反了三处——光标提示(90)在模态(100)
+     之下、toast(30)被下拉菜单(40/96)与提示层压住、轮盘摘要卡(6)输给就地浮层(8)。
+     写成一张表之后，这类问题不再是"调参"，而是**选错层**，一眼可见。
+     组件内部兄弟之间的叠放**不进**这张表（那是 --layer-local-*，只在同一个容器里
+     有意义）；加新浮层时先挑层，不许再写裸数字（layer-scale.test.mjs 会拦）。 */
+  --layer-behind: -1;         /* 离屏挂载台：视觉上必须永远在内容之后 */
+  --layer-base: 0;            /* 静态内容之上的一层：轨迹轨、装饰底纹 */
+  --layer-local-1: 1;         /* 同容器内的轻抬升：焦点行、悬停项、帧淡出 */
+  --layer-local-2: 2;         /* 同容器内的叠放：交叉淡入的新帧、拖放标记、行内输入 */
+  --layer-local-3: 3;         /* 同容器内的把手 / 装饰轨 */
+  --layer-local-4: 4;         /* 同容器内的最高把手（终端缩放、选择器） */
+  --layer-sticky: 10;         /* 面板内的 sticky 表头 / 列头 / 轴头 */
+  --layer-nav: 20;            /* 顶栏、页签（压在内容与粘性表头之上） */
+  --layer-panel-seam: 24;     /* 可拖拽的面板接缝：必须高于顶栏，否则上半截把手被顶栏吃掉 */
+  --layer-inflow: 40;         /* 就地展开的浮层：权限菜单、composer 选择器、输入建议、队列面板 */
+  --layer-hint: 60;           /* 只有悬停才出现的提示（会话轮盘的摘要卡） */
+  --layer-menu: 90;           /* 挂 body 的下拉菜单（会话条目菜单）：在模态之下 */
+  --layer-modal: 100;         /* 模态 */
+  --layer-modal-nested: 120;  /* 模态里的模态 */
+  --layer-modal-deep: 130;    /* 三层：节点 / 工作项详情弹窗 */
+  --layer-tooltip: 140;       /* 光标提示：任何模态之上（模态里的 title 也必须看得见） */
+  --layer-toast: 150;         /* 一次性反馈：应用内最高，任何浮层都不许盖住它 */
+  --layer-window: 160;        /* 窗口缩放把手 */
 
   /* spacing */
   --sp-1: 4px;
@@ -356,7 +382,7 @@ html[data-left-nav-collapsed="true"] { --nav-w: 52px; }
    实心黄铜并向外发散光晕，读起来就是"抓住这条边在拖动"。 */
 .panel-divider {
   position: relative;
-  z-index: 20;
+  z-index: var(--layer-panel-seam);
   cursor: col-resize;
   background: transparent;
   touch-action: none;
@@ -404,7 +430,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 
 .topbar {
   position: relative;
-  z-index: 10;
+  z-index: var(--layer-nav);
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
@@ -664,7 +690,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 /* Tracebench 签名：中栏时间基线，事件挂线打点 */
 .trace-rail {
   position: absolute;
-  z-index: 0;
+  z-index: var(--layer-base);
   top: 0;
   bottom: 0;
   left: 32px;
@@ -901,7 +927,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .message.user .message-head { justify-content: flex-end; }
 .branch-origin {
   position: relative;
-  z-index: 3;
+  z-index: var(--layer-local-3);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1140,7 +1166,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .message-queue .queued-message:first-child { border-radius: var(--r-lg) var(--r-lg) 0 0; }
 /* 被指到/键盘进入的那条浮到最上面，且底色抬一档（一行高的条抬阴影读不出来）。 */
 .message-queue .queued-message:hover,
-.message-queue .queued-message:focus-within { z-index: 2; background: var(--surface-2); }
+.message-queue .queued-message:focus-within { z-index: var(--layer-local-2); background: var(--surface-2); }
 /* 队列作为文件拖放目标（从档案夹拖文件过来排队）：卡片语言 + 一圈强调边。 */
 .message-queue.is-drop-target .queued-message,
 .composer.is-drop-target {
@@ -1194,7 +1220,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   left: max(26px, calc((100% - 860px) / 2));
   right: max(26px, calc((100% - 860px) / 2));
   bottom: calc(20px + var(--composer-h, 56px));
-  z-index: 8;
+  z-index: var(--layer-inflow);
   display: flex;
   flex-direction: column;
   max-height: min(42vh, 320px);
@@ -1220,7 +1246,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
    而且 ::after 不参与布局，不会让一行在拖动经过时抖一下。 */
 .queued-message.is-dragging { opacity: .45; }
 .queued-message.is-drop-before::after,
-.queued-message.is-drop-after::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: var(--accent); z-index: 3; }
+.queued-message.is-drop-after::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: var(--accent); z-index: var(--layer-local-3); }
 .queued-message.is-drop-before::after { top: -1px; }
 .queued-message.is-drop-after::after { bottom: -1px; }
 
@@ -1533,7 +1559,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 /* 对话区子页 tab（对话 / 轨迹）：固定于 workspace 顶部，不随内容滚动 */
 .conversation-tabs {
   position: relative;
-  z-index: 4;
+  z-index: var(--layer-nav);
   flex: none;
   display: flex;
   align-items: center;
@@ -1596,7 +1622,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 }
 .trajectory-splitter.is-axis {
   position: relative;
-  z-index: 3;
+  z-index: var(--layer-local-3);
   height: 7px;
   margin: 1px 0 2px;
   cursor: row-resize;
@@ -1617,7 +1643,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .trajectory-filters {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: var(--layer-sticky);
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -1659,7 +1685,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 }
 .trajectory-splitter.is-main {
   position: relative;
-  z-index: 3;
+  z-index: var(--layer-local-3);
   cursor: col-resize;
 }
 .trajectory-splitter.is-main::after {
@@ -1699,7 +1725,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 }
 .trajectory-row:hover { background: var(--surface-2); }
 .trajectory-row.is-selected { background: var(--surface-2); box-shadow: inset 2px 0 0 var(--accent); }
-.trajectory-row:focus-visible { position: relative; z-index: 1; outline: 1px solid var(--focus-ring); outline-offset: -1px; }
+.trajectory-row:focus-visible { position: relative; z-index: var(--layer-local-1); outline: 1px solid var(--focus-ring); outline-offset: -1px; }
 .trajectory-row.is-error { border-left-color: var(--status-failed); }
 .trajectory-row-main {
   display: grid;
@@ -1714,7 +1740,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .trajectory-row.is-head {
   position: sticky;
   top: 0;
-  z-index: 3;
+  z-index: var(--layer-sticky);
   display: grid;
   grid-template-columns: 72px 56px minmax(0, 1fr) 52px 72px 68px;
   gap: 8px;
@@ -1757,7 +1783,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .trajectory-inspector-head {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: var(--layer-sticky);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 6px 10px;
@@ -1967,7 +1993,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   left: 12px;
   right: 12px;
   bottom: calc(100% - 4px);
-  z-index: 4;
+  z-index: var(--layer-inflow);
   padding: 8px 9px 9px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-lg);
@@ -1986,7 +2012,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .primary-button:hover { color: var(--on-accent); background: var(--accent-strong); }
 .primary-button:disabled { opacity: .35; cursor: default; }
 .danger-button { color: var(--status-failed); border-color: var(--border-failed); background: var(--tint-failed); }
-.history-bar { position: absolute; z-index: 3; top: 10px; left: 50%; display: flex; gap: 6px; transform: translateX(-50%); }
+.history-bar { position: absolute; z-index: var(--layer-inflow); top: 10px; left: 50%; display: flex; gap: 6px; transform: translateX(-50%); }
 .history-button { border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-sm); }
 .history-button.is-latest { color: var(--accent); border: 1px solid var(--border-running); }
 
@@ -2053,7 +2079,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .effort-control[data-effort="max"] .syringe-barrel { border-color: color-mix(in srgb, var(--fork-lane-4) 55%, transparent); }
 .syringe-input {
   position: absolute;
-  z-index: 2;
+  z-index: var(--layer-local-2);
   inset: 0;
   width: 100%;
   height: 100%;
@@ -2644,7 +2670,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .file-preview-banner {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: var(--layer-sticky);
   padding: 4px 8px;
   border-bottom: 1px solid var(--border-failed);
   color: var(--status-failed);
@@ -2846,7 +2872,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   gap: 8px;
   position: sticky;
   top: 0;
-  z-index: 3;
+  z-index: var(--layer-sticky);
   padding: 6px 8px;
   border-bottom: 1px solid var(--border);
   background: var(--panel);
@@ -3519,7 +3545,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .work-table-scroll { max-height: min(56vh, 560px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .work-grid { display: grid; grid-template-columns: 56px minmax(90px, 1.4fr) minmax(90px, 1.6fr) 66px 72px minmax(70px, .9fr) minmax(60px, .8fr) auto; gap: 6px 8px; align-items: center; }
 .work-grid-head { padding: 6px 10px; color: var(--faint); background: var(--surface); font: 700 10px var(--font-mono); text-transform: uppercase; letter-spacing: .04em; }
-.work-grid-head { position: sticky; top: 0; z-index: 1; }
+.work-grid-head { position: sticky; top: 0; z-index: var(--layer-sticky); }
 .work-rows { display: grid; gap: 3px; padding: 6px 8px 8px; }
 .work-row { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--code-bg); }
 .work-row-grid { padding: 5px 9px; }
@@ -3628,17 +3654,8 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .workbench-run-meta { display: flex; flex-wrap: wrap; gap: 3px 8px; color: var(--faint); font: 9.5px var(--font-mono); }
 .workbench-run-meta b { color: var(--text-mid); font-weight: 700; text-transform: uppercase; }
 .workbench-run-note { overflow: hidden; color: var(--text-dim); font-size: 10.5px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
-.workbench-run-trace { margin-top: 1px; }
-.workbench-trace-dots { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; }
-.workbench-trace-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--status-idle); }
-.workbench-trace-dots i.is-running { background: var(--status-running); }
-.workbench-trace-dots i.is-completed,
-.workbench-trace-dots i.is-done,
-.workbench-trace-dots i.is-success { background: var(--status-done); }
-.workbench-trace-dots i.is-failed,
-.workbench-trace-dots i.is-error { background: var(--status-failed); }
-.workbench-trace-dots small { margin-left: 2px; color: var(--faint); font: 9px var(--font-mono); }
 .workbench-no-traces { color: var(--faint); font: 10px var(--font-mono); }
+.workbench-trace-count { color: var(--text-mid); font: 10px var(--font-mono); }
 
 .work-table-modal-card { width: min(1120px, 94vw); max-height: 86vh; }
 /* 多重滚轮（用户报告：工作表格弹窗「滚一下跳三层」）：这个弹窗纵向原本有三个
@@ -3715,7 +3732,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 /* 弹窗遮罩不做背景模糊：它是全窗 fixed 层，backdrop-filter 会让每次合成都要把身后
    内容渲进纹理再跑一遍全窗模糊（弹窗开着而身后在流式刷新＝每帧一次）。--overlay 本身
    已经够暗（浅 .34 / 深 .62），去模糊后视觉差异很小。 */
-.modal { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; padding: 24px; background: var(--overlay); }
+.modal { position: fixed; z-index: var(--layer-modal); inset: 0; display: grid; place-items: center; padding: 24px; background: var(--overlay); }
 .modal-card { width: min(620px, 100%); padding: 22px; border: 1px solid var(--border-strong); border-radius: var(--r-2xl); background: var(--surface); box-shadow: var(--shadow); }
 .modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .modal-header h2, .modal-card h2 { margin: 2px 0 0; color: var(--text-bright); font-size: 17px; font-weight: 600; }
@@ -3757,7 +3774,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .ssh-userspace-card > .modal-header {
   position: sticky;
   top: 0;
-  z-index: 4;
+  z-index: var(--layer-sticky);
   margin: -22px -22px 18px;
   padding: 22px 22px 14px;
   background: var(--surface);
@@ -4044,8 +4061,8 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .command-description { min-width: 0; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .command-kind { padding: 2px 5px; border: 1px solid var(--border); border-radius: var(--r-sm); color: var(--faint); font: 10px var(--font-mono); text-transform: uppercase; }
 .command-hint { margin-top: 10px; color: var(--faint); font-size: 10px; text-align: center; }
-.inline-suggestions { position: absolute; z-index: 8; left: 0; right: 0; bottom: calc(100% + 7px); max-height: 290px; overflow-y: auto; padding: 6px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface-opaque); box-shadow: var(--shadow); }
-.toast { position: fixed; z-index: 30; right: 18px; bottom: 18px; max-width: 380px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); color: var(--text-strong); background: var(--surface-2); box-shadow: var(--shadow); font-size: var(--text-sm); }
+.inline-suggestions { position: absolute; z-index: var(--layer-inflow); left: 0; right: 0; bottom: calc(100% + 7px); max-height: 290px; overflow-y: auto; padding: 6px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface-opaque); box-shadow: var(--shadow); }
+.toast { position: fixed; z-index: var(--layer-toast); right: 18px; bottom: 18px; max-width: 380px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); color: var(--text-strong); background: var(--surface-2); box-shadow: var(--shadow); font-size: var(--text-sm); }
 
 /* ---------- 13. Plan DSL / node detail / subagent tree ---------- */
 .plan-view { min-width: 0; font-size: var(--text-sm); }
@@ -4075,7 +4092,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .plan-dsl-node { display: grid; grid-template-columns: 15px minmax(0, 1fr); gap: 7px; align-items: start; min-width: 0; cursor: pointer; }
 .plan-dsl-node:focus-visible .plan-node-card { outline: 2px solid var(--accent); outline-offset: 2px; }
 .plan-dsl-node > .plan-dot { margin-top: 8px; }
-.plan-dot { position: relative; z-index: 1; display: grid; place-items: center; width: 15px; height: 15px; flex: none; border: 1px solid var(--border-strong); border-radius: 50%; color: var(--faint); background: var(--surface); font: 750 10px/1 var(--font-mono); transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
+.plan-dot { position: relative; z-index: var(--layer-local-1); display: grid; place-items: center; width: 15px; height: 15px; flex: none; border: 1px solid var(--border-strong); border-radius: 50%; color: var(--faint); background: var(--surface); font: 750 10px/1 var(--font-mono); transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
 .plan-dsl-node.is-queued .plan-dot, .plan-dsl-node.is-running .plan-dot, .plan-dsl-node.is-worktree_creating .plan-dot, .plan-dsl-node.is-rebasing .plan-dot, .plan-dsl-node.is-merging .plan-dot { border-color: var(--border-running); color: var(--status-running); background: var(--tint-running); }
 .plan-dsl-node.is-completed .plan-dot, .plan-dsl-node.is-skipped .plan-dot { border-color: var(--border-done); color: var(--status-done); background: var(--tint-done); }
 .plan-dsl-node.is-failed .plan-dot, .plan-dsl-node.is-aborted .plan-dot, .plan-dsl-node.is-canceled .plan-dot, .plan-dsl-node.is-panicked .plan-dot { border-color: var(--border-failed); color: var(--status-failed); background: var(--tint-failed); }
@@ -4143,7 +4160,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .instrumentation-row > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .instrumentation-row strong { color: var(--text-strong); font: inherit; font-weight: 700; }
 .instrumentation-row small { color: var(--faint); font: inherit; }
-.instrumentation-row.is-head { position: sticky; top: 0; z-index: 1; color: var(--faint); background: var(--surface-2); font-size: 10px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; }
+.instrumentation-row.is-head { position: sticky; top: 0; z-index: var(--layer-sticky); color: var(--faint); background: var(--surface-2); font-size: 10px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; }
 .instrumentation-row.is-completed, .instrumentation-row.is-success { background: var(--tint-done); }
 .instrumentation-row.is-running, .instrumentation-row.is-queued { background: var(--tint-running); }
 .instrumentation-row.is-failed, .instrumentation-row.is-error { background: var(--tint-failed); }
@@ -4378,7 +4395,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
    最左端，而 .workspace 是 overflow: hidden 的裁切容器——右对齐会让 210px 宽的
    弹层向左伸出工作区左沿，被整段裁掉（现场：前 3 个字与整枚档位名消失，只剩
    后半句描述）。左对齐时弹层向右铺开，永远落在工作区内。 */
-.perm-menu { position: absolute; bottom: calc(100% + 6px); left: 0; right: auto; z-index: 40; display: grid; gap: 2px; min-width: 210px; padding: 5px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-sm); }
+.perm-menu { position: absolute; bottom: calc(100% + 6px); left: 0; right: auto; z-index: var(--layer-inflow); display: grid; gap: 2px; min-width: 210px; padding: 5px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-sm); }
 .perm-menu[hidden] { display: none; }
 .perm-menu-item { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1px 8px; padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text); text-align: left; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
 .perm-menu-item:hover, .perm-menu-item:focus-visible { border-color: var(--border-done); background: var(--surface-2); outline: none; }
@@ -4477,7 +4494,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 /* __R_STYLES__ */
 /* Excel 网格（工作表格 / 定时任务表格共用）：低圆角、扁平、表头吸顶 */
 .excel-grid { width: 100%; border-collapse: collapse; background: var(--surface); }
-.excel-grid thead th { position: sticky; top: 0; z-index: 1; padding: 7px 10px; border: 1px solid var(--border); border-top: 0; background: var(--surface-2); color: var(--faint); font: 700 10px var(--font-mono); letter-spacing: .04em; text-align: left; text-transform: uppercase; white-space: nowrap; }
+.excel-grid thead th { position: sticky; top: 0; z-index: var(--layer-sticky); padding: 7px 10px; border: 1px solid var(--border); border-top: 0; background: var(--surface-2); color: var(--faint); font: 700 10px var(--font-mono); letter-spacing: .04em; text-align: left; text-transform: uppercase; white-space: nowrap; }
 .excel-grid tbody td { padding: 6px 10px; border: 1px solid var(--border); color: var(--text-mid); font-size: 11px; line-height: 1.4; vertical-align: middle; }
 .excel-grid tbody tr:nth-child(even) td { background: var(--code-bg); }
 .excel-grid .work-row { border: 0; border-radius: 0; background: transparent; }
@@ -4527,7 +4544,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 
 /* 弹窗拉伸（右下角手柄，仅尺寸调整） */
 .modal-card[data-resizable] { position: relative; overflow: auto; min-width: 420px; min-height: 260px; }
-.modal-resize-handle { position: absolute; right: 3px; bottom: 3px; z-index: 2; width: 16px; height: 16px; cursor: nwse-resize; opacity: .5; touch-action: none; }
+.modal-resize-handle { position: absolute; right: 3px; bottom: 3px; z-index: var(--layer-local-2); width: 16px; height: 16px; cursor: nwse-resize; opacity: .5; touch-action: none; }
 .modal-resize-handle::before { content: ""; position: absolute; right: 3px; bottom: 3px; width: 8px; height: 8px; border-right: 2px solid var(--border-strong); border-bottom: 2px solid var(--border-strong); }
 .modal-resize-handle:hover { opacity: 1; }
 
@@ -4654,14 +4671,14 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .axis-segment.is-system,
 .axis-segment.is-notice { background: var(--axis-bar-neutral); }
 .axis-segment.is-error { background: var(--status-failed); }
-.axis-segment:hover { z-index: 1; color: var(--text); outline: 1px solid var(--accent); outline-offset: -1px; }
+.axis-segment:hover { z-index: var(--layer-local-1); color: var(--text); outline: 1px solid var(--accent); outline-offset: -1px; }
 .axis-segment:hover span { color: var(--text-soft); }
 .axis-segment span { display: none; overflow: hidden; text-overflow: ellipsis; }
 .axis-range-selection {
   --range-left: 0;
   --range-width: 0;
   position: absolute;
-  z-index: 2;
+  z-index: var(--layer-local-2);
   top: 3px;
   bottom: 4px;
   left: calc(50px + (100% - 54px) * var(--range-left));
@@ -5018,17 +5035,17 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
    符合宪法 §4.2 的口径；两层都只动 opacity，不碰布局。 */
 .html-embed-stage > .html-embed-frame[data-embed-fade="in"] {
   opacity: 0;
-  z-index: 2;
+  z-index: var(--layer-local-2);
 }
 .html-embed-stage > .html-embed-frame[data-embed-fade="settled"] {
   opacity: 1;
   transition: opacity var(--duration-normal) var(--ease-out);
-  z-index: 2;
+  z-index: var(--layer-local-2);
 }
 .html-embed-stage > .html-embed-frame[data-embed-fade="out"] {
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-in);
-  z-index: 1;
+  z-index: var(--layer-local-1);
   pointer-events: none;
 }
 /* seelex-motion:
@@ -5103,7 +5120,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   visibility: hidden;
   pointer-events: none;
   contain: strict;
-  z-index: -1;
+  z-index: var(--layer-behind);
 }
 .html-embed-source { border-top: 1px solid var(--border); }
 .html-embed-source > summary {
@@ -5146,6 +5163,10 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   min-height: 0;
 }
 .conversation-shell .conversation-wheel {
+  /* 导览轨改流内固定宽列（不再是覆盖在对话之上的浮层）：位置交给 flex 兄弟列，
+     因此不再需要 z-index / top / bottom / right。旧的 absolute 版本（含
+     z-index: var(--layer-hint)）是历史浮层口径，已废弃；--layer-* 阶梯仍用于
+     其它真正的浮层与提示层。 */
   position: relative;
   flex: 0 0 60px;
   width: 60px;
@@ -5375,6 +5396,16 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
    Pico 文件在前、styles.css 在后，类选择器特异性也更高。 */
 .app-shell .text-button { border: 0; background: transparent; }
 .app-shell summary::after { display: none; } /* Pico 给 details summary 加装饰箭头，本产品用自己的 caret */
+/* 上面这条只在 `.app-shell` 作用域内生效。但工具卡（.tool-call-row = details > summary）
+   现在也会长在弹层里（teammate / subagent 会话面板长在 .modal > .role-session-card 内），
+   而 .tool-call-summary 是 **grid 容器**：Pico 那个 ::after 装饰箭头一旦没被压掉，会作为
+   一个网格项被挤到左侧另起一行，读成"工具行前面多出来一个箭头"（主会话里看不到，
+   因为主会话在外壳内）。这里把压制补到所有会承载同一套组件的容器上；只压 ::after，
+   不碰 ::before——.io-collapse / .side-more-summary 的 caret 走的正是 ::before。 */
+.modal summary::after,
+.modal-card summary::after,
+.agent-conversation-panel summary::after,
+.role-session-view summary::after { display: none; }
 
 /* ---------- 12.3 外壳层次 ---------- */
 /* 外壳不再渲染背景渐晕（用户口径：取消背景色渲染）：整面用 --bg 单一底色，层次靠
@@ -6105,7 +6136,7 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 
 .ui-tooltip {
   position: fixed;
-  z-index: 90;
+  z-index: var(--layer-tooltip);
   max-width: min(340px, 62vw);
   padding: 6px 9px;
   border: 1px solid var(--border-strong);
@@ -6265,7 +6296,7 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 
 .session-menu {
   position: fixed;
-  z-index: 96;
+  z-index: var(--layer-menu);
   display: grid;
   gap: 1px;
   min-width: 148px;
@@ -6502,7 +6533,7 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
    ============================================================ */
 .terminal-panel {
   position: relative;
-  z-index: 3;
+  z-index: var(--layer-local-3);
   display: flex;
   flex: none;
   flex-direction: column;
@@ -6522,7 +6553,7 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   top: -4px;
   left: 0;
   right: 0;
-  z-index: 4;
+  z-index: var(--layer-local-4);
   height: 8px;
   cursor: row-resize;
   touch-action: none;
@@ -6660,8 +6691,8 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 
 /* 详情浮层永远压在工作表格之上：从表格里点"详情"时表格留在下层不退场，
    关掉详情即回到表格——不必先关表格才能看详情。 */
-#node-detail-modal { z-index: 130; }
-#role-session-modal { z-index: 120; }
+#node-detail-modal { z-index: var(--layer-modal-deep); }
+#role-session-modal { z-index: var(--layer-modal-nested); }
 
 /* 工作表页签：选中的那片微抬一点（不阴影、不描边——统一口径见第 27 节 o）。 */
 .excel-sheet {
@@ -6677,7 +6708,7 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 /* 拖拽时贴在拖动处的实时尺寸读条（黄铜边 + 等宽数字）。 */
 .resize-pill {
   position: fixed;
-  z-index: 140;
+  z-index: var(--layer-window);
   transform: translate(-50%, -50%);
   padding: 2px 8px;
   border: 1px solid var(--border-running);
@@ -6969,9 +7000,14 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   padding: 10px 14px 18px;
   background: var(--surface);
 }
+/* 列宽与主会话对齐：主会话的对话列是 `max-width: 860px; margin: 0 auto`
+   （见 .message-queue / .composer 的 left/right 计算），这里不再是面板私定的
+   760px——同一份 message / tool-run 组件在两处必须落在同一列宽上，否则从主会话
+   点进某个 teammate 会话，正文会明显"缩一号"并向左贴边。 */
 .agent-conversation-stream .message,
 .agent-conversation-stream .tool-run {
-  width: min(760px, 100%);
+  width: min(860px, 100%);
+  margin-inline: auto;
 }
 .agent-conversation-empty {
   display: grid;
@@ -6997,6 +7033,8 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  width: min(860px, 100%);
+  margin-inline: auto;
   min-width: 0;
   color: var(--faint);
   font-size: 10px;
@@ -7008,14 +7046,19 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 输入框与主会话对齐：主会话 #composer 的几何是三件事——居中 860px 列、
+   `--r-2xl` 圆角、`--shadow` 投影。面板先前把它压成 `width:100%` + `--r-lg` +
+   无阴影，于是同一份模板在这里读成"另一个输入框"。这里只覆盖"定位"（面板内不再
+   绝对定位），几何量回主会话那一套。 */
 .agent-conversation-composer {
   position: static;
   inset: auto;
-  width: 100%;
+  width: min(860px, 100%);
+  margin-inline: auto;
   min-width: 0;
-  padding: 9px 10px 8px;
-  border-radius: var(--r-lg);
-  box-shadow: none;
+  padding: 10px 12px;
+  border-radius: var(--r-2xl);
+  box-shadow: var(--shadow);
 }
 .agent-conversation-composer [data-main-only][hidden] { display: none !important; }
 .agent-conversation-composer .composer-actions { margin-top: 3px; }

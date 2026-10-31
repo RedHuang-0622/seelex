@@ -7,7 +7,23 @@ const TODO_NEXT = { pending: "doing", doing: "done", done: "pending" };
 // Todo 是纯打点表；Task 与 Subagent 是后台长任务，共用一套“状态轨 + 目标 + 打点”语言。
 // 三块的数据都来自 workTableView，不另造归一化或状态词表。
 export function renderWorkbenchSummary(items, options = {}) {
-  const rows = workTableView(items);
+  // 同一行 id 只画一次（2026-10-31，用户口径「红色方框里出现了重复组件，把下面那个多余的删了」）。
+  //
+  // 根因：工作台的三块都是 **keyed 列表**——每一行在 DOM 上的身份就是
+  // `data-workbench-row="${row.id}"`（Todo 表 / 长任务卡 / 详情解析
+  // `workbenchSummaryView.current()` 三处共用这一列）。可身份只被用来打标记，
+  // 没有任何去重：权威投影一旦把同一个条目投影成两行（同一个 subagent 的
+  // 「上一个状态」与「这一个状态」各成一行，或 plan 节点与它自己的作业行同时到场），
+  // 摘要就把同一张卡上下画两遍——那是**一个事实的两个快照**，不是两条。
+  // 归一化点只有一个（`workTableView`），但去重放在这里：`workTableView` 是
+  // 表格/树两个渲染面共用的行投影（另有 agent 在改那几处 id 归并），摘要只对
+  // 自己这一张画布的重复负责，所以只在这一层收口。留第一条（投影顺序 = 权威顺序）。
+  const seen = new Set();
+  const rows = workTableView(items).filter(row => {
+    if (seen.has(row.id)) return false;
+    seen.add(row.id);
+    return true;
+  });
   const viewSessionID = String(options.viewSessionID || "");
   const scoped = viewSessionID
     ? rows.filter(row => !row.session_id || row.session_id === viewSessionID)
@@ -35,7 +51,7 @@ function renderTodoSection(rows) {
           </button>
         </td>
         <td class="workbench-todo-title" title="${escapeHtml(row.task)}">${escapeHtml(shorten(row.task, 100))}</td>
-        <td class="workbench-todo-traces">${renderTraceDots(traces)}</td>
+        <td class="workbench-todo-traces">${renderTraceCount(traces)}</td>
       </tr>`;
     }).join("")
     : '<tr class="workbench-todo-empty-row"><td colspan="3">暂时没有 todo 项</td></tr>';
@@ -66,18 +82,21 @@ function renderLongRunRow(row) {
       <span class="workbench-run-head"><strong>${escapeHtml(shorten(row.task || row.description || row.id, 110))}</strong><em>${escapeHtml(workItemStatusLabel(status))}</em></span>
       <span class="workbench-run-meta"><b>${escapeHtml(row.kind)}</b>${assignee}${elapsed}${traces.length ? `<span>${traces.length} 打点</span>` : ""}</span>
       ${row.description ? `<span class="workbench-run-note">${escapeHtml(shorten(row.description, 160))}</span>` : ""}
-      ${traces.length ? `<span class="workbench-run-trace">${renderTraceDots(traces)}</span>` : ""}
     </button>
   </li>`;
 }
 
-function renderTraceDots(traces) {
-  const points = (Array.isArray(traces) ? traces : []).slice(-5);
+// renderTraceCount 把打点写成**条数文字**（不再画一排状态圆点）。
+//
+// 为什么删掉那排圆点（2026-10-31，用户口径「子代理会话子页的圆圈部分删掉」）：
+// 它是一行纯装饰——颜色重复的是同一行已经写着的状态词与「N 打点」，形状不承载任何
+// 点击、读数或无障碍语义（aria-label 与状态文字重复），却把窄栏里的视觉重量压在了
+// 一处没有信息的位置。条数是这个格子真正的读数，所以要留的是数字，不是圆。
+function renderTraceCount(traces) {
+  const points = Array.isArray(traces) ? traces : [];
   if (!points.length) return '<span class="workbench-no-traces">—</span>';
-  return `<span class="workbench-trace-dots" title="${escapeHtml(points.map(point => `${point.operation || point.status || "打点"}${point.at ? ` · ${point.at}` : ""}`).join("\n"))}">${points.map(point => {
-    const status = workItemStatusToken(point.status);
-    return `<i class="is-${escapeHtml(status)}" aria-label="${escapeHtml(workItemStatusLabel(status))}"></i>`;
-  }).join("")}<small>${traces.length}</small></span>`;
+  const tip = points.map(point => `${point.operation || point.status || "打点"}${point.at ? ` · ${point.at}` : ""}`).join("\n");
+  return `<span class="workbench-trace-count" title="${escapeHtml(tip)}">${points.length}</span>`;
 }
 
 export function createWorkbenchSummaryView(container, options = {}) {
