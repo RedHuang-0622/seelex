@@ -14,6 +14,7 @@ import {
   planInputLocate,
   scrollTopForFraction,
   wheelWaveStrength,
+  tickBaseScale,
   wheelSignature,
   WHEEL_STEP
 } from "./conversation-wheel.js";
@@ -347,11 +348,31 @@ test("wheel index: pointer wave peaks under the cursor and fades to zero", () =>
   assert.equal(wheelWaveStrength(10, 0), 0);
 });
 
+test("wheel guide: resting scale undulates along the ruler instead of equal dashes", () => {
+  // 静止基线：等距刻度的长度必须沿尺身起伏（Codex 线性刻度的形状口径）。
+  // 周期 7，整数条上实际取样为 1.00 / .92 / .72 / .57 / .57 / .72 / .92。
+  const lengths = Array.from({ length: 7 }, (_, i) => tickBaseScale(i, 20));
+  assert.equal(lengths[0], 1, "波峰顶格");
+  assert.equal(Math.min(...lengths), 0.57, "波谷落在半周期附近，且不低于 0.55 下限");
+  assert.equal(lengths[6], tickBaseScale(1, 20), "相邻周期的同一相位长度一致");
+  assert.ok(new Set(lengths).size >= 4, `同一屏内要有多个不同长度，实际 ${[...new Set(lengths)]}`);
+  // 条数少于一个周期时整体压低，避免 3~4 条像柱子。
+  assert.ok(tickBaseScale(0, 3) < tickBaseScale(0, 20));
+  // 边界：负序号/非数字不炸，始终落在 0.55..1。
+  for (const [i, total] of [[-3, 20], [0, 0], [Number.NaN, Number.NaN], [99, 1]]) {
+    const value = tickBaseScale(i, total);
+    assert.ok(value >= 0.55 && value <= 1, `tickBaseScale(${i}, ${total}) = ${value} 越界`);
+  }
+});
+
 test("wheel guide: question and final LLM summary have distinct contrast layers", async () => {
   const css = await readFile(new URL("./styles.css", import.meta.url), "utf8");
   assert.match(css, /\.wheel-tip-question\s*\{[^}]*color:\s*var\(--text\)/s);
   assert.match(css, /\.wheel-tip-reply\s*\{[^}]*color:\s*var\(--muted\)/s);
   assert.match(css, /\.wheel-dash\s*\{[^}]*background:\s*var\(--text\)/s);
-  assert.match(css, /\.wheel-dash\s*\{[^}]*transform:\s*translateX\(var\(--wheel-wave-shift[^}]*scaleX\(var\(--wheel-wave-scale/s);
+  // 静止基线 × 悬停波：两者相乘，静止也有起伏，悬停在其上叠加。
+  assert.match(css, /\.wheel-dash\s*\{[^}]*transform:\s*translateX\(var\(--wheel-wave-shift[^}]*scaleX\(calc\(var\(--wheel-base-scale[^}]*var\(--wheel-wave-scale/s);
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.wheel-dash\s*\{[^}]*transform:\s*none/s);
+  // 基线竖线已删除：导轨只由刻度构成。
+  assert.doesNotMatch(css, /\.conversation-wheel::before/);
 });

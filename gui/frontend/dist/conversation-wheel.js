@@ -41,6 +41,9 @@ const MAX_READ_BACK_PAGES = 40;
 const HIGHLIGHT_MS = 1400;
 // WAVE_RADIUS 是鼠标波浪的影响半径：刻度越接近指针，向内容侧伸得越长。
 const WAVE_RADIUS = 78;
+// WHEEL_BASE_PERIOD：静止基线波的周期（以刻度条数计）。7 条一循环——尺身上
+// 同时能看到一整个"波峰—波谷"，又不会让密集刻度看起来像规则条纹。
+const WHEEL_BASE_PERIOD = 7;
 // KEY_PREFIX 与 components.js 的 data-conversation-key 约定同源。
 const KEY_PREFIX = "message:";
 
@@ -341,6 +344,20 @@ export function wheelWaveStrength(distance, radius = WAVE_RADIUS) {
   return round2(0.5 + 0.5 * Math.cos(ratio * Math.PI));
 }
 
+// tickBaseScale 是刻度的**静止基线长度**（Codex 那条轨的形状口径）：等距排布，
+// 但每条的长度沿尺身按余弦起伏，所以静止时读成"波浪形线性刻度"，而不是一列
+// 等长短横线（后者会被读成"点/破折号"）。返回 0.55..1.00，最终 scaleX 由
+// CSS 用 calc(--wheel-base-scale * --wheel-wave-scale) 合成：悬停波叠加在其上。
+export function tickBaseScale(index, total, period = WHEEL_BASE_PERIOD) {
+  const span = Math.max(Math.round(Number(period) || WHEEL_BASE_PERIOD), 2);
+  const i = Math.max(Math.round(Number(index) || 0), 0);
+  const wave = 0.5 + 0.5 * Math.cos((2 * Math.PI * i) / span);
+  // 条数很少时不要每条都顶格：按总数把基线压一点，避免 3~4 条看起来像柱子。
+  const count = Math.max(Math.round(Number(total) || 0), 0);
+  const taper = count > 0 && count < span ? 0.55 + 0.45 * (count / span) : 1;
+  return round2((0.55 + 0.45 * wave) * taper);
+}
+
 // wheelSignature 是刻度表的几何指纹：内容没变就不重建 DOM（避免滚动/流式
 // 期间反复 reflow）。
 export function wheelSignature(rounds) {
@@ -514,6 +531,9 @@ export function createConversationWheel(container, options = {}) {
       }
       node.className = round.loaded ? "wheel-dash is-user" : "wheel-dash is-user is-pending";
       node.style.top = `${round.top}px`;
+      // 静止基线：等距刻度的长度沿尺身起伏（见 tickBaseScale）。悬停波由
+      // --wheel-wave-scale 在 CSS 里与之相乘，所以静止与悬停共用一套 transform。
+      node.style.setProperty("--wheel-base-scale", String(tickBaseScale(round.round - 1, nextRounds.length)));
       node.title = round.summary;
       const replyLabel = round.replySummary ? `；最后回复开头：${round.replySummary}` : "";
       node.setAttribute("aria-label", round.loaded

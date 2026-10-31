@@ -5208,11 +5208,11 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .wheel-dash {
   position: absolute;
   right: 6px;
-  /* 刻度要"看得见"才有导航意义：2px 细线在浅底上几乎读不到（实测用户反馈
-     「没看到刻度」），加粗到 3px、加长到 26px，并提高静止不透明度。
-     波浪仍是 hover 态：paintWave 用 --wheel-wave-* 逐刻度改写 transform。 */
-  width: 26px;
-  height: 3px;
+  /* Codex 那种线性刻度量尺：细（2px）、等距、长度沿尺身起伏。
+     静止长度 = --wheel-base-scale（tickBaseScale 写出，0.55..1）；悬停波
+     --wheel-wave-scale 与之相乘，所以"跟着鼠标起伏"叠在同一条基线上。 */
+  width: 22px;
+  height: 2px;
   padding: 0;
   border: 0;
   border-radius: 1px;
@@ -5220,7 +5220,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   opacity: var(--wheel-wave-opacity, .9);
   cursor: pointer;
   transform-origin: 100% 50%;
-  transform: translateX(var(--wheel-wave-shift, 0px)) scaleX(var(--wheel-wave-scale, 1));
+  transform: translateX(var(--wheel-wave-shift, 0px)) scaleX(calc(var(--wheel-base-scale, 1) * var(--wheel-wave-scale, 1)));
   transition:
     transform var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out),
@@ -5232,7 +5232,9 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .wheel-dash.is-pending { background: var(--muted); }
 .wheel-dash:hover { background: var(--text); opacity: 1; }
 .wheel-dash.is-active {
-  width: 34px;
+  /* 当前刻度固定顶格（不受基线起伏压短），才是"我在这儿"的锚点。 */
+  --wheel-base-scale: 1;
+  width: 30px;
   background: var(--tick-hot);
   opacity: 1;
 }
