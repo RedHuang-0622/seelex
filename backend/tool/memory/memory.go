@@ -1,0 +1,389 @@
+// Package memory 是**长期记忆工具面**的落点：项目记忆与全局记忆的读写形状
+// （工具名 / 描述 / JSON schema / 参数校验 / 返回值形状）都在这里。
+//
+// 分工与 backend/tool 的其它包一致：
+//
+//   - **工具形状**（模型看得见的那一层）住本包。它只认两个动词：
+//     `Port.Apply`（落一次改动）与 `Port.Load`（读一个作用域并折叠）；
+//     检索、列表、单条读取都是在本包根据 Load 的结果算出来的——形状就一处；
+//   - **落点**（`<项目根>/.seelex/memory/` 与 `<agent 数据根>/memory/` 这两条
+//     路径怎么来的、scope 怎么映射成目录）由宿主实现 `Port` 注入（`boot` 里
+//     的适配器：项目作用域取会话绑定的项目根，全局作用域取 agent 数据根）；
+//   - **存储**（追加式账本 + 确定性渲染件）在 `store/memory`，本包不碰磁盘。
+//
+// 为什么这四把工具存在（而不是让人/模型直接 read_file 那些文件）：
+// 记忆落在 `.seelex` 下，而工作区读面把 `.seelex` 整个列为忽略目录（默认数据根
+// 恰好也叫 `.seelex`，整体放开会把锁文件、会话正文、媒体一起放给模型）。
+// 所以读法另给：只读、有界、按作用域聚合的 `memory_read` / `memory_search`；
+// 写法同理给 `memory_write` / `memory_delete`，让改动**只能**经过这条追加式账本。
+package memory
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	storememory "github.com/RedHuang-0622/seelex/store/memory"
+)
+
+// 工具名（模型面上的名字）。
+const (
+	ToolWrite  = "memory_write"
+	ToolRead   = "memory_read"
+	ToolSearch = "memory_search"
+	ToolDelete = "memory_delete"
+)
+
+// 列表/检索的默认与硬上限。
+const (
+	// DefaultReadLimit 是 memory_read 不带 id 时默认返回的条目数。
+	DefaultReadLimit = 50
+	// MaxReadLimit 是列表返回的上限（= 账本条目上限，再多说明该整理了）。
+	MaxReadLimit = storememory.MaxEntries
+	// SnippetBytes 是检索命中里正文摘要的字节上限。
+	SnippetBytes = 240
+)
+
+// Port 是记忆落点端口（宿主实现：boot 的适配器 → store/memory）。
+//
+// 只有两个动词：留在这里的判断（是否命中、要不要摘要、列表怎么截）都是**形状**，
+// 一旦下沉到宿主，同一份语义就会在"工具输出"和"别的调用方"之间各写一遍。
+type Port interface {
+	// Apply 落一次改动（add / update / remove），返回改动后的回执。
+	Apply(ctx context.Context, change storememory.Change) (storememory.Receipt, error)
+	// Load 读一个作用域并折叠成条目表（账本不存在 → 空 State，不是错误）。
+	Load(ctx context.Context, scope string) (storememory.State, error)
+}
+
+// ToolRegistrar 是注册动作需要的最小工具面（*assemble.Runtime 结构满足它）。
+type ToolRegistrar interface {
+	RegisterTool(
+		name, description string,
+		inputSchema map[string]interface{},
+		handler func(context.Context, string) (string, error),
+	)
+}
+
+// RegisterMemoryTools 把四把记忆工具登记进工具面。
+//
+// 顺序是对外行为（工具表的呈现顺序），保持 write → read → search → delete。
+func RegisterMemoryTools(registrar ToolRegistrar, port Port) {
+	registrar.RegisterTool(ToolWrite, writeDescription(), writeSchema(), WriteHandler(port))
+	registrar.RegisterTool(ToolRead, readDescription(), readSchema(), ReadHandler(port))
+	registrar.RegisterTool(ToolSearch, searchDescription(), searchSchema(), SearchHandler(port))
+	registrar.RegisterTool(ToolDelete, deleteDescription(), deleteSchema(), DeleteHandler(port))
+}
+
+func scopeSchema() map[string]interface{} {
+	return map[string]interface{}{
+		"type": "string",
+		"enum": []string{storememory.ScopeProject, storememory.ScopeGlobal},
+		"description": "记忆作用域：project = <项目根>/.seelex/memory/（跟着项目走）；" +
+			"global = <agent 数据根>/memory/（跨项目、跟着这个 agent 走）",
+	}
+}
+
+func writeSchema() map[string]interface{} {
+	return map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"scope": scopeSchema(),
+			"id": map[string]interface{}{
+				"type":        "string",
+				"description": "稳定锚点（小写字母/数字/-/_/.，首字符字母或数字，≤64 字节）；同一个 id = 同一条记忆",
+			},
+			"title":  map[string]interface{}{"type": "string", "description": fmt.Sprintf("一句话标题（≤%d 字节）", storememory.MaxTitleBytes)},
+			"body":   map[string]interface{}{"type": "string", "description": fmt.Sprintf("正文（≤%d 字节）；写清结论、理由与影响面，超限显式报错而不是截断", storememory.MaxBodyBytes)},
+			"tags":   map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": fmt.Sprintf("检索用标签（最多 %d 个，每个 ≤%d 字节）", storememory.MaxTags, storememory.MaxTagBytes)},
+			"source": map[string]interface{}{"type": "string", "description": fmt.Sprintf("为什么记、从哪来（≤%d 字节，可省）", storememory.MaxSourceBytes)},
+			"action": map[string]interface{}{
+				"type": "string",
+				"enum": []string{storememory.ActionAdd, storememory.ActionUpdate},
+				"description": fmt.Sprintf("缺省 %s（id 已存在时会报错，要求显式改成 update）；%s 覆盖同 id 的内容，旧行保留",
+					storememory.ActionAdd, storememory.ActionUpdate),
+			},
+		},
+		"required": []string{"scope", "id", "title", "body"},
+	}
+}
+
+func readSchema() map[string]interface{} {
+	return map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"scope": scopeSchema(),
+			"id":    map[string]interface{}{"type": "string", "description": "给了就读这一条的全文；不给就回一份有界索引（id/标题/标签/字节数）"},
+			"limit": map[string]interface{}{
+				"type": "integer", "minimum": 1, "maximum": MaxReadLimit,
+				"description": fmt.Sprintf("索引条数上限（缺省 %d，硬上限 %d）", DefaultReadLimit, MaxReadLimit),
+			},
+		},
+		"required": []string{"scope"},
+	}
+}
+
+func searchSchema() map[string]interface{} {
+	return map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"scope": scopeSchema(),
+			"query": map[string]interface{}{"type": "string", "description": "检索词（ASCII 词 + 中文 2-gram，与上下文里的相关记忆同一套词法口径）"},
+			"limit": map[string]interface{}{
+				"type": "integer", "minimum": 1, "maximum": storememory.MaxSearchHits,
+				"description": fmt.Sprintf("返回条数上限（缺省 %d，硬上限 %d）", storememory.DefaultSearchHits, storememory.MaxSearchHits),
+			},
+		},
+		"required": []string{"scope", "query"},
+	}
+}
+
+func deleteSchema() map[string]interface{} {
+	return map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"scope":  scopeSchema(),
+			"id":     map[string]interface{}{"type": "string", "description": "要失效的记忆 id"},
+			"source": map[string]interface{}{"type": "string", "description": "为什么下线（≤200 字节，可省；写进账本供审计）"},
+		},
+		"required": []string{"scope", "id"},
+	}
+}
+
+func writeDescription() string {
+	return "Write one long-term memory entry into the project scope (<project_root>/.seelex/memory/) or the " +
+		"global scope (the agent's own data root). Entries are an append-only ledger: add refuses a duplicate id, " +
+		"update supersedes the same id while keeping the old row, and MEMORY.md is re-rendered deterministically " +
+		"(no timestamps, sorted by id) so the bytes stay stable.\n\n" +
+		"WRITE WHEN the fact would cost a future session real work to re-derive, and it is not already readable " +
+		"from the code: (1) a decision plus its reason (\"we keep X separate because Y\"), (2) a non-obvious " +
+		"constraint or invariant, (3) a fact established by experiment (command that works, port, quota, " +
+		"toolchain quirk, path that must not be touched), (4) an approach already rejected and why (stops the " +
+		"next session from re-trying it).\n\n" +
+		"CHOOSE THE SCOPE BY SUBJECT, NOT BY CONVENIENCE: project = the fact is about this repository (build/test " +
+		"commands, layering rule, module ownership, known trap); global = the fact belongs to this agent/machine " +
+		"across projects (how this toolchain behaves here, where a credential file lives — never the secret). " +
+		"When in doubt, project: a wrong-scoped global entry follows every unrelated project.\n\n" +
+		"DO NOT WRITE what the code or a doc already states, current task state / TODO lists (that is the board, " +
+		"not memory), transient command output, or anything secret (tokens, passwords, private keys).\n\n" +
+		"EXAMPLES: {\"scope\":\"project\",\"id\":\"layer-rule-kernel-no-app\",\"title\":\"kernel 不得 import application\", " +
+		"\"body\":\"kernel/* 只依赖 contract 与自身；需要应用层能力时在装配层注入端口。越界会被 test/architecture_test.go 拦住。\", " +
+		"\"tags\":[\"layering\",\"kernel\"],\"source\":\"架构审计 2026-10 时确认\"} — " +
+		"{\"scope\":\"global\",\"id\":\"windows-shell-powershell5\",\"title\":\"本机 bash 工具跑的是 Windows PowerShell 5.x\", " +
+		"\"body\":\"没有 ls/head/grep；用 Get-ChildItem/Get-Content/Select-String，并优先 rg 做搜索。\", " +
+		"\"tags\":[\"shell\",\"windows\"]}. " +
+		"Reuse the same id with action=update when a recorded fact evolves; use memory_delete when it becomes wrong."
+}
+
+func readDescription() string {
+	return "Read long-term memory. With an id: the full entry. Without: a bounded index of every entry " +
+		"(id, title, tags, byte size) for that scope. Call the no-id form at the START of work on a project " +
+		"(one bounded call, cheap) and after memory_search to open one hit; skip it only when the task is a " +
+		"single self-contained question. Read-only; `.seelex` is excluded from the workspace read tools, so this " +
+		"is the bounded reader for it."
+}
+
+func searchDescription() string {
+	return "Search long-term memory lexically (ASCII words + CJK bigrams — the same tokenizer the related-memory " +
+		"block uses) and return the top hits with a short snippet. Use it when you need to recall a past decision, " +
+		"constraint or fact but do not know the entry id; then call memory_read with the hit's id for the full text."
+}
+
+func deleteDescription() string {
+	return "Retire one long-term memory entry by appending a remove row (the ledger keeps the history; nothing is " +
+		"physically deleted). Use it when a recorded fact became wrong or obsolete — e.g. a path moved, a rule was " +
+		"lifted, a decision was reversed — instead of writing a contradicting entry: two entries disagreeing with " +
+		"each other is how a memory store starts lying. The retired row stays auditable."
+}
+
+// auditFields 把回执填成模型面 JSON 的公共部分。
+func applyReceiptJSON(receipt storememory.Receipt) map[string]interface{} {
+	return map[string]interface{}{
+		"scope":    receipt.Scope,
+		"id":       receipt.ID,
+		"action":   receipt.Action,
+		"seq":      receipt.Seq,
+		"entries":  receipt.Entries,
+		"bytes":    receipt.Bytes,
+		"ledger":   receipt.Ledger,
+		"markdown": receipt.Markdown,
+	}
+}
+
+// WriteHandler 返回 memory_write 的 handler。
+func WriteHandler(port Port) func(context.Context, string) (string, error) {
+	return func(ctx context.Context, argsJSON string) (string, error) {
+		var input struct {
+			Scope  string   `json:"scope"`
+			ID     string   `json:"id"`
+			Title  string   `json:"title"`
+			Body   string   `json:"body"`
+			Tags   []string `json:"tags"`
+			Source string   `json:"source"`
+			Action string   `json:"action"`
+		}
+		if err := decodeArgs(ToolWrite, argsJSON, &input); err != nil {
+			return "", err
+		}
+		action := strings.TrimSpace(input.Action)
+		if action == "" {
+			action = storememory.ActionAdd
+		}
+		receipt, err := port.Apply(ctx, storememory.Change{
+			Scope: input.Scope, ID: input.ID, Action: action,
+			Title: input.Title, Body: input.Body, Tags: input.Tags, Source: input.Source,
+		})
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", ToolWrite, err)
+		}
+		return encodeResult(applyReceiptJSON(receipt))
+	}
+}
+
+// DeleteHandler 返回 memory_delete 的 handler。
+func DeleteHandler(port Port) func(context.Context, string) (string, error) {
+	return func(ctx context.Context, argsJSON string) (string, error) {
+		var input struct {
+			Scope  string `json:"scope"`
+			ID     string `json:"id"`
+			Source string `json:"source"`
+		}
+		if err := decodeArgs(ToolDelete, argsJSON, &input); err != nil {
+			return "", err
+		}
+		receipt, err := port.Apply(ctx, storememory.Change{
+			Scope: input.Scope, ID: input.ID, Action: storememory.ActionRemove, Source: input.Source,
+		})
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", ToolDelete, err)
+		}
+		return encodeResult(applyReceiptJSON(receipt))
+	}
+}
+
+// ReadHandler 返回 memory_read 的 handler（有 id 读单条全文，无 id 回有界索引）。
+func ReadHandler(port Port) func(context.Context, string) (string, error) {
+	return func(ctx context.Context, argsJSON string) (string, error) {
+		var input struct {
+			Scope string `json:"scope"`
+			ID    string `json:"id"`
+			Limit int    `json:"limit"`
+		}
+		if err := decodeArgs(ToolRead, argsJSON, &input); err != nil {
+			return "", err
+		}
+		state, err := port.Load(ctx, input.Scope)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", ToolRead, err)
+		}
+		if id := strings.TrimSpace(input.ID); id != "" {
+			normalized, err := storememory.NormalizeID(id)
+			if err != nil {
+				return "", fmt.Errorf("%s: %w", ToolRead, err)
+			}
+			for _, entry := range state.Entries {
+				if entry.ID != normalized {
+					continue
+				}
+				return encodeResult(map[string]interface{}{
+					"scope":  state.Scope,
+					"id":     entry.ID,
+					"title":  entry.Title,
+					"tags":   entry.Tags,
+					"body":   entry.Body,
+					"source": entry.Source,
+					"seq":    entry.Seq,
+					"bytes":  len(entry.Body),
+				})
+			}
+			return "", fmt.Errorf("%s: %w: %s（%s 作用域，共 %d 条）",
+				ToolRead, storememory.ErrNotFound, id, state.Scope, len(state.Entries))
+		}
+		limit := input.Limit
+		if limit <= 0 {
+			limit = DefaultReadLimit
+		}
+		if limit > MaxReadLimit {
+			limit = MaxReadLimit
+		}
+		rows := make([]map[string]interface{}, 0, len(state.Entries))
+		for index, entry := range state.Entries {
+			if index >= limit {
+				break
+			}
+			rows = append(rows, map[string]interface{}{
+				"id":    entry.ID,
+				"title": entry.Title,
+				"tags":  entry.Tags,
+				"bytes": len(entry.Body),
+			})
+		}
+		return encodeResult(map[string]interface{}{
+			"scope":     state.Scope,
+			"count":     len(state.Entries),
+			"returned":  len(rows),
+			"truncated": len(rows) < len(state.Entries),
+			"entries":   rows,
+		})
+	}
+}
+
+// SearchHandler 返回 memory_search 的 handler。
+func SearchHandler(port Port) func(context.Context, string) (string, error) {
+	return func(ctx context.Context, argsJSON string) (string, error) {
+		var input struct {
+			Scope string `json:"scope"`
+			Query string `json:"query"`
+			Limit int    `json:"limit"`
+		}
+		if err := decodeArgs(ToolSearch, argsJSON, &input); err != nil {
+			return "", err
+		}
+		state, err := port.Load(ctx, input.Scope)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", ToolSearch, err)
+		}
+		hits, err := storememory.Search(state, input.Query, input.Limit)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", ToolSearch, err)
+		}
+		rows := make([]map[string]interface{}, 0, len(hits))
+		for _, hit := range hits {
+			rows = append(rows, map[string]interface{}{
+				"id":      hit.ID,
+				"title":   hit.Title,
+				"tags":    hit.Tags,
+				"score":   hit.Score,
+				"snippet": storememory.Snippet(hit.Body, SnippetBytes),
+			})
+		}
+		return encodeResult(map[string]interface{}{
+			"scope":   state.Scope,
+			"query":   strings.TrimSpace(input.Query),
+			"count":   len(rows),
+			"entries": len(state.Entries),
+			"hits":    rows,
+		})
+	}
+}
+
+// decodeArgs 解析工具入参（空串显式报错，不做"当空对象"的宽容——
+// 记忆写入缺参数时静默当成空改动，比报错更糟）。
+func decodeArgs(tool, argsJSON string, target any) error {
+	if strings.TrimSpace(argsJSON) == "" {
+		return fmt.Errorf("%s: 参数不能为空", tool)
+	}
+	if err := json.Unmarshal([]byte(argsJSON), target); err != nil {
+		return fmt.Errorf("%s: 参数不是合法 JSON: %w", tool, err)
+	}
+	return nil
+}
+
+// encodeResult 把回执编成工具结果正文。
+func encodeResult(payload map[string]interface{}) (string, error) {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
