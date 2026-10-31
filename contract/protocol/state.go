@@ -489,10 +489,13 @@ type ContextDraftState struct {
 // provider / restarted），不参与判据；Truncated=true 表示这次不是"发了一次
 // 续跑"，而是"到这里被上限截断"——它是可核对的止步痕，不是重试。
 //
-// 一条记录有三种含义，读面按 (Attempt, Truncated, Manual) 三元区分——派生口径
-// 只有这一处，不要在别处再造一份计数：
-//   - **真续跑**：Attempt ≥ 1 且 Truncated=false。它是幂等判据的权威事实：
-//     同一 (GoalID, RequestID) 不再续第二次（Manual=true 表示这次是 ⟳ 触发的）。
+// 一条记录有四种含义，读面按 (Attempt, Truncated, Manual, Retry) 四元区分——派生
+// 口径只有这一处，不要在别处再造一份计数：
+//   - **推进型续跑**：Attempt ≥ 1 且 Truncated=false、Retry=false。上一轮**正常收尾**
+//     （TurnCompleted）而 goal 还没收口，所以接着开下一轮——它是"推进"，不是"重试"：
+//     **不计数、不退避**（计数与退避只管重试，见 Retry）。
+//   - **重试型续跑**：同上但 Retry=true。上一轮是硬中断 / 有界失败，这一次是重试：
+//     **计入重试上限与退避**（重试打转才是要踩刹车的那种）。
 //   - **止步痕**：Truncated=true。没发出任何续跑，只挡住"同一中断点反复打
 //     截断点"这种刷屏；它**不**阻止人工恢复后再试一次——否则 ⟳ 在触顶之后就废了。
 //   - **清零标记**：Manual=true 且 Attempt=0。Resume 写的，"连续次数从这里
@@ -505,6 +508,13 @@ type ContinuationAttempt struct {
 	Attempt   int       `json:"attempt,omitempty"`
 	Truncated bool      `json:"truncated,omitempty"`
 	Manual    bool      `json:"manual,omitempty"`
+	// Retry 标记这一条是"上一轮非正常收尾（中断/失败）之后的重试"。
+	//
+	// 为什么必须落盘：重试上限与退避只该对重试生效，推进型续跑不该被它们拖慢。
+	// 若把这个判断留到读侧现算，就得重新读"当时那一轮的终态"，而终态会被下一轮
+	// 覆盖——只有记录里这一位是跨重启可核对的。
+	// 旧档缺这一位 = 读成 false = 不计入重试上限（上限只管重试，不管理推进）。
+	Retry bool `json:"retry,omitempty"`
 }
 
 // SessionRecord is the durable backend record addressed by

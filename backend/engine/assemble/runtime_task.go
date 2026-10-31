@@ -146,6 +146,19 @@ func (r *Runtime) SetSessionWorkspace(sessionID, workspaceID string) {
 	r.sessionWorkspacesMu.Unlock()
 }
 
+// forgetSessionWorkspaces 回收若干会话的 workspace 键（角色会话释放时用；
+// 键是派生执行面的一部分，不随会话消失就会把下一次开会话指到旧主会话的项目）。
+func (r *Runtime) forgetSessionWorkspaces(sessionIDs []string) {
+	if r == nil || len(sessionIDs) == 0 {
+		return
+	}
+	r.sessionWorkspacesMu.Lock()
+	for _, sessionID := range sessionIDs {
+		delete(r.sessionWorkspaces, sessionID)
+	}
+	r.sessionWorkspacesMu.Unlock()
+}
+
 // RegisterTaskTerminalTools 把终态工具 provider 注册进工具注册表（幂等）。
 // 状态是**工具注册表**（不属 task 台账域），故留在装配层。
 func (r *Runtime) RegisterTaskTerminalTools(handler task.TaskTerminalHandler) {

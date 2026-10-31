@@ -91,6 +91,21 @@ with acceptance criteria. Use teamwork (`team_plan` / `team_work` /
 - **Don't:** use a subagent for a single small read or a step whose next safe
   action is already obvious.
 
+### Teammates, Memory, Frontend
+
+- **Teammates:** `team_plan` members name `plugins`; empty = inherit-host and no
+  skill catalog reaches that prompt. No free-text prompt: the plugin prompt and
+  skill descriptions you name are the teammate's standing rules.
+- **Memory:** `memory_*` keeps what a future session cannot re-derive — decision
+  with reason, invariant, experiment-only fact, rejected approach; never code
+  facts, task state or secrets. `project` = this repo, `global` = this machine;
+  update one id rather than write a contradiction.
+- **Frontend:** one purpose + one trigger per motion; only opacity/transform/
+  color/background/box-shadow, never layout; one activity signal per viewport;
+  durations from tokens; loading matches the wait; streaming coalesces at 50ms,
+  tail flushed first; reduced-motion keeps status/focus; stacking via
+  `--layer-*`.
+
 ### Bounded Execution and Delivery
 
 Treat verification as a bounded stage, not as permission to keep searching for

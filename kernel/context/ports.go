@@ -45,6 +45,11 @@ type TaskPort interface {
 	ResultRefsByCallIDFor(sessionID string) map[string]string
 	TokenCounterName() string
 	CountRequestTokens(string, []contract.EngineMessage, string, []model.Tool) int
+	// CountFixedTokens 只计固定装配（引擎级 system 前缀 + 工具 schema）：压缩
+	// 动不了它，因此不进压缩阀门，只由物理窗口兜底约束。
+	CountFixedTokens(string, []model.Tool) int
+	// CountStreamTokens 只计阀门管辖的对话流（历史协议单元 + 当轮输入）。
+	CountStreamTokens([]contract.EngineMessage, string) int
 	CountTextTokens(string) int
 	PlanStack() []model.SessionPlanFrame
 	PlanStackFor(sessionID string) []model.SessionPlanFrame

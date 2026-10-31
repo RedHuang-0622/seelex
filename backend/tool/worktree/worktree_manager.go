@@ -47,6 +47,19 @@ type NodeWorktree struct {
 	Branch     string // seelex/<nodeID>
 	BaseCommit string // 创建时 HEAD（合并提交判定基线）
 	MainBranch string // 主工作区当前分支（rebase/merge 目标）
+	// SessionKey 是这块现场**归属的会话**（现场落在它自己的项目根下）。
+	// 空串 = 进程默认根（旧口径，兼容既有调用点与用例）。
+	SessionKey string
+	// Root 是建现场时用的项目根。回收（Prune）按它分组逐根跑 `git worktree list`，
+	// 不能拿进程根去扫别的会话的现场。
+	Root string
+	// MergeTargetRoot / MergeTargetBranch 是**产出最终要合回到哪**（merge back 的落点）。
+	//
+	// 现场现在长在自己会话的根下，而"产出该回到哪儿"通常是另一个根（例如 teammate
+	// 的 Work Item 现场合回主会话的项目）——两者不再能从同一个 repository 推出来，
+	// 所以必须显式记录。空串 = 与 Root/MainBranch 同根（同仓库收尾的老语义）。
+	MergeTargetRoot   string
+	MergeTargetBranch string
 }
 
 // NodeWorktreeInfo 是节点 worktree 现场的只读摘要（恢复数据面）：
@@ -246,7 +259,16 @@ func isMergeBlockedEvidence(stderr string, callErr error) bool {
 }
 
 type WorktreeManagerDeps struct {
-	Root func() string // 项目根（原 r.projectScope.Root）
+	Root func() string // 进程默认项目根（原 r.projectScope.Root）
+	// RootFor 按**会话键**解析项目根：现场落在它自己会话的根下（一个会话一套工作台）。
+	// 该键未绑定 / 未装配时回落 Root()。必须非空实现才能启用逐会话现场。
+	RootFor func(sessionKey string) string
+	// KnownRoots 返回本进程当前认得的全部会话根（去重由调用方/本包负责）。
+	//
+	// Prune 必须逐根回收：现场不再只长在一个进程根下，一个进程里会有**多份**
+	// `git worktree list`（每个会话根一份）。只扫单一根 → 别的根下的孤儿永不回收；
+	// 拿错根去判 → 删掉别的会话的现场。
+	KnownRoots func() []string
 	// Phase 是机械阶段的诊断观察者（可选）。生产装配不注入；留着供测试与本地诊断观察
 	// rebase/merge 的进行位置。生命周期阶段（如 awaiting_merge）归 workunit.Host。
 	Phase func(ctx context.Context, nodeID, status string)
@@ -447,6 +469,31 @@ func (w *WorktreeManager) Begin(scope dto.SceneScope, nodeID string) *NodeWorktr
 	return w.beginNamed(nodeID)
 }
 
+// SceneRequest 是建一块现场的完整请求（逐会话工作台的入口）。
+//
+// NodeID 决定路径与分支命名（`<repoBase>-seelex-<nodeID>` / `seelex/<nodeID>`）；
+// SessionKey 决定**落在哪个项目根下**（现场归它自己的会话）；MergeTargetRoot /
+// MergeTargetBranch 记"产出最终合回哪儿"，缺省回落 Root / MainBranch（同仓库收尾）。
+type SceneRequest struct {
+	NodeID            string
+	SessionKey        string
+	MergeTargetRoot   string
+	MergeTargetBranch string
+}
+
+// BeginScene 按请求开一块现场（严格：任何失败都返回 typed error）。
+//
+// 这是**逐会话**入口：同一进程里不同会话各有自己的项目根，现场互不串根。
+// 既有 `BeginNamed*` 系列保留为"进程默认根"的兼容 wrapper。
+func (w *WorktreeManager) BeginScene(req SceneRequest) (*NodeWorktree, error) {
+	req.NodeID = strings.TrimSpace(req.NodeID)
+	if w == nil || req.NodeID == "" {
+		return nil, strictWorktreeError(req.NodeID, WorktreeErrorUnavailable,
+			errors.New("worktree manager or node id is empty"))
+	}
+	return w.beginScene(req)
+}
+
 // BeginNamed 为非子代理的**编排节点**创建 worktree：teammate 的每一个 Work Item 都是
 // 这样一个节点（一 Work Item 一个 worktree）。它与 Begin 走同一条实现、同一套命名与
 // 幂等规则，只是不要求调用方先构造一个 SceneScope——编排面只认"这件事的 id"。
@@ -485,6 +532,70 @@ func (w *WorktreeManager) beginNamed(nodeID string) *NodeWorktree {
 }
 
 func (w *WorktreeManager) beginNamedStrict(nodeID string) (*NodeWorktree, error) {
+	return w.beginScene(SceneRequest{NodeID: strings.TrimSpace(nodeID)})
+}
+
+// rootFor 解析会话键对应的项目根：优先按会话，未绑定/未装配回落进程默认根。
+func (w *WorktreeManager) rootFor(sessionKey string) string {
+	if w == nil || w.deps.RootFor == nil {
+		return w.deps.Root()
+	}
+	if root := strings.TrimSpace(w.deps.RootFor(strings.TrimSpace(sessionKey))); root != "" {
+		return root
+	}
+	return w.deps.Root()
+}
+
+// knownRoots 返回 Prune 要逐根扫的全部会话根：deps 报的根 ∪ 在册现场的根 ∪ 进程根。
+//
+// 去重后保序（先进程根，再各会话根），保证"漏扫某个根"不可能发生——漏扫 = 那个根下的
+// 孤儿永不回收。
+func (w *WorktreeManager) knownRoots() []string {
+	seen := map[string]struct{}{}
+	roots := make([]string, 0, 4)
+	add := func(root string) {
+		root = strings.TrimSpace(root)
+		if root == "" {
+			return
+		}
+		key := filepath.Clean(root)
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		roots = append(roots, root)
+	}
+	if w.deps.Root != nil {
+		add(w.deps.Root())
+	}
+	if w.deps.KnownRoots != nil {
+		for _, root := range w.deps.KnownRoots() {
+			add(root)
+		}
+	}
+	w.mu.Lock()
+	for _, wt := range w.worktrees {
+		if wt != nil {
+			add(wt.Root)
+		}
+	}
+	w.mu.Unlock()
+	return roots
+}
+
+// beginScene 是建现场的唯一实现。四种情况**分清楚**，任何一条路径都
+// 不得对已存在的现场执行 `git worktree remove --force`：
+//
+//	① 目录已在本 repo 的 worktree 清单里 → 认领（重启后重派同一 nodeID 走这一条）；
+//	② 目录在、却不是本管理器认得的工作树 → 不碰它，降级共享工作区；
+//	③ 目录不在而 `seelex/<nodeID>` 分支已在 → 用**既有分支**建现场（不加 `-b`）；
+//	④ 目录与分支都不在 → 新建（`-b`）。
+//
+// 修复前的第 ①/③ 两条都不存在：第 ① 条被当成"残留"（`worktree remove --force` 丢掉
+// 未提交产出 + `branch -D`），第 ③ 条因 `add -b` 撞上已存在的分支而必然失败——两条合在
+// 一起就是"重启后现场被当孤儿删掉 / 重派丢未提交产出"（F4/F5）。
+func (w *WorktreeManager) beginScene(req SceneRequest) (*NodeWorktree, error) {
+	nodeID := req.NodeID
 	// 幂等：同一 nodeID 已有在册现场就直接复用，绝不重建。路径/分支只按 nodeID
 	// 命名（`<repo>-seelex-<nodeID>` / `seelex/<nodeID>`），所以跨会话、跨批次同名
 	// 的第二次 Begin 会指向**同一个目录**——重建前那句 `worktree remove --force`
@@ -492,7 +603,7 @@ func (w *WorktreeManager) beginNamedStrict(nodeID string) (*NodeWorktree, error)
 	if existing := w.worktreeFor(nodeID); existing != nil {
 		return existing, nil
 	}
-	root := w.deps.Root()
+	root := w.rootFor(req.SessionKey)
 	if root == "" {
 		return nil, strictWorktreeError(nodeID, WorktreeErrorUnavailable, errors.New("project root is not configured"))
 	}
@@ -512,7 +623,7 @@ func (w *WorktreeManager) beginNamedStrict(nodeID string) (*NodeWorktree, error)
 
 	// ① 既有现场：认领而不是重建。重启（新管理器、空注册表）之后重派同一个 nodeID
 	//    走的就是这一条——旧目录与它里面的未提交产出原样留下。
-	if adopted := w.Adopt(nodeID); adopted != nil {
+	if adopted := w.adoptFor(req); adopted != nil {
 		return adopted, nil
 	}
 	// 从这里往下会**新建现场目录**：先登记「正在创建」，让后台 Prune 在创建窗口里别把
@@ -530,18 +641,38 @@ func (w *WorktreeManager) beginNamedStrict(nodeID string) (*NodeWorktree, error)
 		if _, err := w.git(root, "worktree", "add", wtPath, branch); err != nil {
 			return nil, strictWorktreeError(nodeID, WorktreeErrorBranch, err)
 		}
-		return w.register(nodeID, &NodeWorktree{
-			Path: wtPath, Branch: branch,
-			BaseCommit: w.baselineFor(branch, mainBranch), MainBranch: mainBranch,
-		}), nil
+		return w.register(nodeID, w.sceneRecord(req, root, wtPath, branch,
+			w.baselineFor(branch, mainBranch), mainBranch)), nil
 	}
 	// ④ 目录与分支都不在：新建。
 	if _, err := w.git(root, "worktree", "add", "-b", branch, wtPath, "HEAD"); err != nil {
 		return nil, strictWorktreeError(nodeID, WorktreeErrorCreateFailed, err)
 	}
-	return w.register(nodeID, &NodeWorktree{
-		Path: wtPath, Branch: branch, BaseCommit: baseCommit, MainBranch: mainBranch,
-	}), nil
+	return w.register(nodeID, w.sceneRecord(req, root, wtPath, branch, baseCommit, mainBranch)), nil
+}
+
+// sceneRecord 造一条现场登记：归属会话、所在根、以及**产出最终合回哪儿**。
+//
+// 合回目标缺省回落"同根 + 同分支"（老的同仓库收尾语义）；一旦现场长在别的会话根下，
+// 调用方必须显式给 MergeTargetRoot——两条根不同，推不出同一个 repository。
+func (w *WorktreeManager) sceneRecord(
+	req SceneRequest, root, path, branch, baseCommit, mainBranch string,
+) *NodeWorktree {
+	targetRoot := strings.TrimSpace(req.MergeTargetRoot)
+	if targetRoot == "" {
+		targetRoot = root
+	}
+	targetBranch := strings.TrimSpace(req.MergeTargetBranch)
+	if targetBranch == "" {
+		targetBranch = mainBranch
+	}
+	return &NodeWorktree{
+		Path: path, Branch: branch, BaseCommit: baseCommit, MainBranch: mainBranch,
+		SessionKey:        strings.TrimSpace(req.SessionKey),
+		Root:              root,
+		MergeTargetRoot:   targetRoot,
+		MergeTargetBranch: targetBranch,
+	}
 }
 
 // Adopt 认领一个**既有的**现场（按 nodeID）：把磁盘上已经建好、且确实是本 repo 的
@@ -560,13 +691,25 @@ func (w *WorktreeManager) beginNamedStrict(nodeID string) (*NodeWorktree, error)
 //
 // 已在册 → 直接返回既有登记（幂等）。
 func (w *WorktreeManager) Adopt(nodeID string) *NodeWorktree {
-	if w == nil || strings.TrimSpace(nodeID) == "" {
+	return w.adoptFor(SceneRequest{NodeID: strings.TrimSpace(nodeID)})
+}
+
+// AdoptScene 按请求认领一块既有现场（逐会话版）：根按 req.SessionKey 解析，
+// 归属与合回目标一并记进登记。恢复链（认领团队现场）走这一条。
+func (w *WorktreeManager) AdoptScene(req SceneRequest) *NodeWorktree {
+	req.NodeID = strings.TrimSpace(req.NodeID)
+	return w.adoptFor(req)
+}
+
+func (w *WorktreeManager) adoptFor(req SceneRequest) *NodeWorktree {
+	nodeID := req.NodeID
+	if w == nil || nodeID == "" {
 		return nil
 	}
 	if existing := w.worktreeFor(nodeID); existing != nil {
 		return existing
 	}
-	root := w.deps.Root()
+	root := w.rootFor(req.SessionKey)
 	if root == "" || !w.isGitRepository(root) {
 		return nil
 	}
@@ -586,10 +729,8 @@ func (w *WorktreeManager) Adopt(nodeID string) *NodeWorktree {
 		branch = "seelex/" + nodeID
 	}
 	mainBranch, _ := w.git(root, "rev-parse", "--abbrev-ref", "HEAD")
-	return w.register(nodeID, &NodeWorktree{
-		Path: wtPath, Branch: branch,
-		BaseCommit: w.baselineFor(branch, mainBranch), MainBranch: mainBranch,
-	})
+	return w.register(nodeID, w.sceneRecord(req, root, wtPath, branch,
+		w.baselineFor(branch, mainBranch), mainBranch))
 }
 
 // sceneNameInfix 是现场目录名的**唯一拼法**：`<repoBase>-seelex-<nodeID>`（分支同源，
@@ -933,13 +1074,26 @@ func (w *WorktreeManager) Prune() (PruneResult, error) {
 	if w == nil {
 		return result, nil
 	}
-	root := w.deps.Root()
-	if root == "" || !w.isGitRepository(root) {
-		return result, nil
+	// 逐根回收：现场不再只长在一个进程根下。一个进程里有多少个会话根，就有多少份
+	// `git worktree list` —— 漏扫 = 那个根下的孤儿永不回收；拿错根去判 = 删掉别的
+	// 会话的现场。roots 来自 knownRoots()（进程根 ∪ deps 报的根 ∪ 在册现场的根）。
+	var firstErr error
+	for _, root := range w.knownRoots() {
+		if root == "" || !w.isGitRepository(root) {
+			continue
+		}
+		if err := w.pruneRoot(root, &result); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
+	return result, firstErr
+}
+
+// pruneRoot 回收**某一个项目根**下的孤儿现场（Prune 的单根实现）。
+func (w *WorktreeManager) pruneRoot(root string, result *PruneResult) error {
 	entries, err := w.listWorktrees(root)
 	if err != nil {
-		return result, err
+		return err
 	}
 	for _, entry := range entries {
 		// 主工作区（root 自己）不是现场：这一条比较同样走 worktreePathEqual——
@@ -968,7 +1122,7 @@ func (w *WorktreeManager) Prune() (PruneResult, error) {
 	}
 	// 手删目录会留下 .git/worktrees 下的 prunable 元数据，且没有任何别的路径会清它。
 	_, _ = w.git(root, "worktree", "prune")
-	return result, nil
+	return nil
 }
 
 // worktreeEntry 是 `git worktree list --porcelain` 的一条读数。

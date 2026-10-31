@@ -212,6 +212,29 @@ func (host attachHost) TouchContent(sessionID string) {
 	host.runtime.components.residencyRuntime.TouchContent(sessionID)
 }
 
+// ViewIsLatestLocked 是**提交段**的视图归属 CAS：调用方已持有视图锁，这里只比全局
+// 视图序号（`viewEpoch` 单调），不能再自己取锁（会自锁）。
+//
+// 未装配视图协调器（旧装配 / 细粒度用例）→ 恒真，保持既有行为不变。
+func (host attachHost) ViewIsLatestLocked(epoch uint64) bool {
+	coordinator := host.runtime.components.view
+	if coordinator == nil {
+		return true
+	}
+	return coordinator.LatestViewIntentLocked(epoch)
+}
+
+// ViewIsLatest 是**发布段**的同一判据（自己取视图锁）：CAS 通过之后、发布之前仍可能
+// 有更新的请求落笔，那时不该再把属于旧请求的快照推给前端。
+func (host attachHost) ViewIsLatest(epoch uint64) bool {
+	if host.runtime.Core == nil {
+		return true
+	}
+	host.runtime.Core.ViewMu.RLock()
+	defer host.runtime.Core.ViewMu.RUnlock()
+	return host.ViewIsLatestLocked(epoch)
+}
+
 var _ appsession.AttachPreparationPort = attachHost{}
 var _ appsession.AttachCommitPort = attachHost{}
 var _ appsession.AttachPublishPort = attachHost{}

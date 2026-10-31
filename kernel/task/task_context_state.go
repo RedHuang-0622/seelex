@@ -1795,6 +1795,22 @@ func (c *Coordinator) _CountRequestTokens(systemPrompt string, history []contrac
 	return c.tokenCounter.CountRequest(systemPrompt, history, currentInput, tools)
 }
 
+// CountFixedTokens 估算固定装配（引擎级 system 前缀 + 工具 schema 信封）。
+// 它不进压缩阀门：压缩动不了这部分，把它算进阀门会让判据随插件/工具面变长
+// 而变成不可满足（见 RequestTokenCounter.CountFixed）。
+func (c *Coordinator) CountFixedTokens(systemPrompt string, tools []model.Tool) int {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	return c.tokenCounter.CountFixed(systemPrompt, tools)
+}
+
+// CountStreamTokens 估算压缩阀门真正管辖的对话流（历史协议单元 + 当轮输入）。
+func (c *Coordinator) CountStreamTokens(history []contract.EngineMessage, currentInput string) int {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	return c.tokenCounter.CountStream(history, currentInput)
+}
+
 func (c *Coordinator) CountTextTokens(value string) int {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()

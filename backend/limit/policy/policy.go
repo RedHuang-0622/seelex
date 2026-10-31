@@ -205,6 +205,18 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// 归 ro：它只读、有界，不改任何共享状态，也不写任何文件；工具本身是否
 				// 存在由装配门决定（limits.project_board.enabled）。
 				"project_board_read",
+				// memory_read / memory_search（2026-10-30）：长期记忆的只读面。
+				// 归 ro：只读本会话项目根 / agent 数据根下的记忆账本，不改共享状态、
+				// 不写任何文件；写入面（memory_write / memory_delete）在 rw 簇。
+				"memory_read", "memory_search",
+				// skill_activate（2026-10-31 改档）：把当前插件的**一个技能**注入本会话的
+				// skill 层，等价于"按目录翻开一页说明"——读的是技能目录，改的只有本会话
+				// 的 ActiveSkills，不碰项目文件、不扩工具面、不改任何跨会话共享状态。
+				// 原先与 switch_plugin / plugins_reload 同放在 adm（默认 ask）是过度定级：
+				// 模型每命中一次技能就要人点一次确认，把"读一页文档"变成了提权动作。
+				// 能力面收窄由 policy.go 的子代理可见性（sceneScopeExcludedTool）与员工的
+				// 插件装配各自负责，不再靠"每次问人"兜。
+				"skill_activate",
 				"computer_screenshot", "computer_windows", "computer_scroll_targets", "computer_wait",
 			},
 		},
@@ -223,6 +235,11 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				"todolist_init", "todolist_add", "todolist_done",
 				"task_add", "taskadd",
 				"project_refresh", "plugin_create", "skill_create",
+				// memory_write / memory_delete（2026-10-30）：长期记忆的写入面。
+				// 归 rw 项目簇：它们往 `<项目根>/.seelex/memory/` 或 agent 数据根
+				// `<数据根>/memory/` 追加账本行——写的是持久事实，不是会话工作台
+				// （后者是 rw_session），也不是外设（rw_desktop）。
+				"memory_write", "memory_delete",
 			},
 		},
 		{
@@ -267,7 +284,9 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 			Mode:    BitAll,
 			Default: toolspermission.ActionAsk,
 			Match: []string{
-				"switch_plugin", "switch_mode", "skill_activate",
+				// skill_activate 已改档到 ro（见上）：它只读技能目录、只改本会话的
+				// ActiveSkills，不扩工具面，不该按"每次问人"的属主级动作处理。
+				"switch_plugin", "switch_mode",
 				"plugins_reload", "mcp_create", "mcp_load",
 			},
 		},

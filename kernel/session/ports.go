@@ -144,6 +144,18 @@ type SessionTitlePort interface {
 	SessionTitle(projectID, sessionID string) (string, bool, error)
 }
 
+// 关于"派生会话"的口径（2026-10-30 收敛）：这里**不再有** SessionDerivedProjectPort。
+//
+// 前身是"派生会话在目录里跟随父会话的项目"（把 teammate / Work Item 会话归到父会话
+// 所在的项目格，而不是让它们落进「未关联会话」）。用户裁决否掉了这条折中：子代理
+// 会话根本不该出现在左侧会话列表里——它们只在工作台的 Work Item 执行会话子页 /
+// 成员入口按会话号读。判据也从"父会话的绑定"改成"会话号形态"
+// （session_runtime.IsDerivedSessionID），因为绑定答不上"父会话自己没绑定"的情形，
+// 而那正是未关联格攒行的来源。
+//
+// 读写键判据**没有变**，也不许变：派生会话的数据可能就落在默认项目格
+// （见 store 的 ResolveProjectForSession 回归）。
+
 // FirstUserInputPort 是"会话最早用户输入"的有界读面（可选能力断言）：只打开
 // 首个消息分片，取会话最前面的若干条用户输入正文。标题回填用——标题写穿是
 // 后加的持久化面，早于它的会话（会话头里没有标题）需要从存储里重建

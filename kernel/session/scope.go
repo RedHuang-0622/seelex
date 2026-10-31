@@ -5,6 +5,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
+	switching "github.com/RedHuang-0622/seelex/kernel/sessionpolicy"
 )
 
 // FirstUserInputProbeRows 是标题回填一次取几条候选用户输入（首个分片内的
@@ -41,6 +42,17 @@ func (c *Coordinator) sessionCatalogProject(granular SessionGranularPort, projec
 		if info.Status == model.SessionStatusArchived {
 			continue
 		}
+		// 派生会话（子代理 / teammate）**不进常规目录行**（2026-10-30 用户口径）：
+		// 它们不是一个"用户要打开的会话"，而是某个会话的执行面——只在工作台的
+		// Work Item 执行会话子页 / 成员入口里按会话号读（ConversationView、
+		// WorkItemExecution、TeammateSessionLive 都不走目录）。
+		//
+		// 判据是会话号形态（sessionpolicy.IsDerivedSessionID，与活体补行同一个判据），
+		// 不查绑定：父会话没绑定时也必须挡住，否则「未关联会话」格里会继续攒派生会话
+		// （修复前正是这样）。目录行是投影不是事实源：行不在了，按 ID 冷读/删除/归档照旧。
+		if switching.IsDerivedSessionID(info.ID) {
+			continue
+		}
 		if projectID != "" {
 			discovered[info.ID] = projectID
 		}
@@ -57,6 +69,25 @@ func (c *Coordinator) sessionCatalogProject(granular SessionGranularPort, projec
 		sessions = append(sessions, info)
 	}
 	return sessions, discovered
+}
+
+// catalogRootRows 滤掉派生会话行（legacy 单列表端口的目录投影用）。
+//
+// granular 路径的过滤在 sessionCatalogProject 里（逐格、与归档过滤同处）；这里是
+// 同一条判据在旧端口上的落点——两条路径分叉出两种可见性，就等于同一台机器上
+// 「换个宿主实现」能看到不同的会话列表。
+func catalogRootRows(rows []model.SessionInfo) []model.SessionInfo {
+	if len(rows) == 0 {
+		return rows
+	}
+	kept := make([]model.SessionInfo, 0, len(rows))
+	for _, info := range rows {
+		if switching.IsDerivedSessionID(info.ID) {
+			continue
+		}
+		kept = append(kept, info)
+	}
+	return kept
 }
 
 // resetTitleBackfillBudgetLocked 重置本轮目录刷新的标题回填预算（调用方持有

@@ -47,7 +47,8 @@ type GoalContinuationPolicy struct {
 	// Enabled 是这张目标自己的自动续跑开关。
 	// nil = 继承 limits.continuation.enabled（零值块 = 关）。
 	Enabled *bool `json:"enabled,omitempty"`
-	// MaxAttempts 是这张目标自己的"连续续跑次数上限"。
+	// MaxAttempts 是这张目标自己的"**重试型**续跑次数上限"（上一轮硬中断/有界失败才
+	// 计入；正常收尾的推进型续跑不受它约束）。
 	// nil = 继承 limits.continuation.max_attempts_per_goal，其零值再兜底
 	// DefaultContinuationMaxAttempts（见上面的合并规则第 3 步）。
 	MaxAttempts *int `json:"max_attempts,omitempty"`
@@ -94,9 +95,10 @@ type GoalContinuationControlView struct {
 	// （或已达上限等人工续）。它**不表示**按下就立刻起一轮——RPC 只清回 continue
 	// 位，真正的回合由下一次轮边界决定。
 	CanContinue bool `json:"can_continue"`
-	// Attempts 是这张目标已发出的自动续跑次数（人工清零后重新数）。
+	// Attempts 是这张目标已发出的**重试型**自动续跑次数（人工清零后重新数；
+	// 正常收尾后的推进型续跑不计入，所以它不会因为"干了很多轮"而涨）。
 	Attempts int `json:"attempts"`
-	// MaxAttempts 是这张目标的**生效**次数上限（已按合并规则解算，恒 > 0）。
+	// MaxAttempts 是这张目标的**生效**重试次数上限（已按合并规则解算，恒 > 0）。
 	MaxAttempts int `json:"max_attempts"`
 }
 

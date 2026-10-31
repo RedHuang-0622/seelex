@@ -65,7 +65,13 @@ func (r *Runtime) BindWorkspace(_ context.Context, binding teamwork.WorkspaceBin
 		return binding, strictTeamWorkspaceError(binding, "worktree_unavailable",
 			errors.New("worktree 指派名为空"))
 	}
-	wt, err := r.worktreeMgr.BeginNamedStrict(nodeID)
+	wt, err := r.worktreeMgr.BeginScene(worktree.SceneRequest{
+		NodeID:     nodeID,
+		SessionKey: binding.SessionID,
+		// 现场落在这件 Work Item **自己的会话根**下，而产出最终要合回**主会话**的
+		// 项目——两条根不同，只能显式记下来（merge back 的落点）。
+		MergeTargetRoot: r.workspaceRootFor(binding.MainSessionID),
+	})
 	if err != nil {
 		var typed *worktree.WorktreeCreateError
 		code := "worktree_create_failed"

@@ -69,6 +69,24 @@ func (r *Runtime) newPreparedHistory(sessionID string) agentsession.PreparedHist
 	return store.NewDurableHistory(router, sessionID)
 }
 
+// newRoleHistory 构造角色（teammate）会话的历史适配器：与主会话同一条
+// "显式 workspace 键"口径，**绝不回退 Router 活跃写作用域**。
+//
+// 角色会话号（<main>-<team>-<role>-wi-<item>）是独立会话，落盘键由
+// SetSessionWorkspace 在开会话时钉成主会话的项目；这里把 resolver 接上，
+// 才会真的读到那个键。不接 resolver 时 DurableHistory.workspace() 回退到
+// router.Workspace()——用户切到别的项目/草稿，teammate 的历史就写进默认项目
+// 格，左栏随即多出一行「未关联会话」，而且删不掉（它的数据确实在那儿）。
+func (r *Runtime) newRoleHistory(sessionID string) agentsession.PreparedHistory {
+	history := r.newPreparedHistory(sessionID)
+	durable, ok := history.(*store.DurableHistory)
+	if !ok {
+		return history
+	}
+	durable.SetWorkspaceResolver(r.sessionWorkspaceFor(sessionID))
+	return durable
+}
+
 func (r *Runtime) newConfiguredMainHistory(sessionID string) agentsession.PreparedHistory {
 	router := r.HistoryRouter()
 	if router == nil {

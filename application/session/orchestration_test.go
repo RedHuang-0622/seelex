@@ -14,8 +14,11 @@ func TestResumeApplicationBranches(t *testing.T) {
 		Snapshot: func(string) ResumeState {
 			return ResumeState{Hot: true, Previous: "old"}
 		},
-		MarkViewIntent: func(string) {},
-		HotAttach: func(string) error {
+		MarkViewIntent: func(string) uint64 { return 1 },
+		HotAttach: func(_ string, epoch uint64) error {
+			if epoch == 0 {
+				t.Fatal("HotAttach 必须收到非零的全局视图序号（0 会被 CAS 判成已被接管）")
+			}
 			hotAttach = true
 			return nil
 		},

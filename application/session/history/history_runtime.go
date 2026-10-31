@@ -36,21 +36,30 @@ func (service *Runtime) beginAsyncRestore(sessionID string) (uint64, error) {
 	epoch := service.components.view.MarkSessionViewIntentLocked(sessionID)
 	service.components.view.SetRestoringLocked(sessionID)
 	unit := service.sessionUnitLocked(sessionID)
-	service.ResetTurnState(unit)
-	unit.SetCancel(nil)
-	unit.SetRequests(nil)
+	// **只搭空壳**：目标会话自己在跑时，绝不碰它的回合状态 / 取消面 / 请求集合。
+	// 冷加载的职责是"把内容读进来"，不是"把这个会话停掉"——过去这里无条件
+	// ResetTurnState + SetRequests(nil)，等于"切走再切回来，正在跑的那条被清空"。
+	running := unit != nil && unit.ChatState().Running
+	if !running {
+		service.ResetTurnState(unit)
+		unit.SetCancel(nil)
+		unit.SetRequests(nil)
+	}
 	// 空壳：清空该会话单元的可见区（新建单元默认空，此处幂等），避免把
-	// 上一视图会话 A 的内容留在 B 的投影里。
-	service.components.view.SessionViewMutateLocked(sessionID, func(view *session.View) {
-		view.Conversation = nil
-		view.Chat = model.ChatState{}
-		view.ReadFiles = nil
-		view.TotalMessages = 0
-		view.HistoryOffset = 0
-		view.HasMoreHistory = false
-		view.ConversationWindow = 0
-	})
-	service.Core.Snapshot.Conversation = nil
+	// 上一视图会话 A 的内容留在 B 的投影里。同理——在跑的会话，可见区正被这轮
+	// 产出写，清掉就是把正在说的话抹掉。
+	if !running {
+		service.components.view.SessionViewMutateLocked(sessionID, func(view *session.View) {
+			view.Conversation = nil
+			view.Chat = model.ChatState{}
+			view.ReadFiles = nil
+			view.TotalMessages = 0
+			view.HistoryOffset = 0
+			view.HasMoreHistory = false
+			view.ConversationWindow = 0
+		})
+		service.Core.Snapshot.Conversation = nil
+	}
 	revision := service.components.sessionRestoringShell.PointLocked(sessionID, unit, &service.Core.Snapshot)
 	service.ViewMu.Unlock()
 	service.publishSessionEvent(EventSnapshotChanged, revision, "", sessionID, nil)

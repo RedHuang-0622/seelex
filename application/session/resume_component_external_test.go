@@ -30,7 +30,7 @@ func TestSessionResumeRestoringShellKeepsExistingLoad(t *testing.T) {
 			return applicationsession.ResumeState{Restoring: true}
 		},
 		PointViewAtRestoringShell: func(string) bool { return true },
-		HotAttach: func(string) error {
+		HotAttach: func(string, uint64) error {
 			hotCalled = true
 			return nil
 		},
@@ -56,7 +56,7 @@ func TestSessionResumeRestoringSettledFallsBackToHotAttach(t *testing.T) {
 			return applicationsession.ResumeState{Restoring: true}
 		},
 		PointViewAtRestoringShell: func(string) bool { return false },
-		HotAttach: func(sessionID string) error {
+		HotAttach: func(sessionID string, _ uint64) error {
 			hotCalled = sessionID == "session-b"
 			return nil
 		},
@@ -78,10 +78,11 @@ func TestSessionResumeHotTargetMarksIntentBeforeAttach(t *testing.T) {
 		Snapshot: func(string) applicationsession.ResumeState {
 			return applicationsession.ResumeState{Hot: true}
 		},
-		MarkViewIntent: func(sessionID string) {
+		MarkViewIntent: func(sessionID string) uint64 {
 			calls = append(calls, "intent:"+sessionID)
+			return 1
 		},
-		HotAttach: func(sessionID string) error {
+		HotAttach: func(sessionID string, _ uint64) error {
 			calls = append(calls, "hot:"+sessionID)
 			return nil
 		},
@@ -104,7 +105,7 @@ func TestSessionResumeColdTargetRunsBackgroundWhileChatBusy(t *testing.T) {
 	component := applicationsession.NewResume(applicationsession.ResumeDeps{
 		TransitionForSession: func(string) sync.Locker { return locker },
 		Snapshot: func(string) applicationsession.ResumeState {
-			return applicationsession.ResumeState{Running: true, Previous: "session-a"}
+			return applicationsession.ResumeState{AsyncLoad: true, Previous: "session-a"}
 		},
 		BeginAsyncRestore: func(sessionID string) (uint64, error) {
 			calls = append(calls, "begin:"+sessionID)

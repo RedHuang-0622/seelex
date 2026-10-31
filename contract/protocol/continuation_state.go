@@ -31,11 +31,15 @@ type SessionContinuationState struct {
 // ContinuationLedger 是续跑账（append-only 记录）的派生读面。
 //
 // 派生口径**只有这一处**（ContinuationAttempt 的注释是规格，这里是实现）：
-//   - Attempts 是"最后一次人工清零之后真发出去的续跑条数"（上限 + 退避用它）；
-//   - LastAttemptAt 是这些真续跑里最近一条的时刻（退避起点）；
-//   - Continued / Truncated 是按 (GoalID, RequestID) 的**幂等/止步痕**判据表。
+//   - RetryAttempts 是"最后一次人工清零之后，因上一轮非正常收尾而发出的续跑条数"
+//     （**重试上限与退避只认它**；推进型续跑不进这个数）；
+//   - LastRetryAt 是这些重试里最近一条的时刻（退避起点）；
+//   - LastAttemptAt 是最近一条**任意**续跑的时刻（横条"等了多久"的起点）；
+//   - Continued / Truncated 是按 (GoalID, RequestID) 的**幂等/止步痕**判据表
+//     （两类续跑都写 Continued：同一轮只续一次与它是不是重试无关）。
 type ContinuationLedger struct {
-	Attempts      int
+	RetryAttempts int
+	LastRetryAt   time.Time
 	LastAttemptAt time.Time
 	Continued     map[string]bool
 	Truncated     map[string]bool
@@ -60,15 +64,18 @@ func DeriveContinuationLedger(goalID string, records []ContinuationAttempt) Cont
 			ledger.Truncated[key] = true
 		case record.Manual && record.Attempt <= 0:
 			// 人工恢复的清零标记（Attempt=0）：计数从这里重新数。
-			ledger.Attempts = 0
-			ledger.LastAttemptAt = time.Time{}
+			ledger.RetryAttempts = 0
+			ledger.LastRetryAt = time.Time{}
 		case record.Attempt <= 0:
 			// 既不是续跑也不是清零：不计数。
 		default:
 			// 真发过一次续跑（Manual=true 表示这一次是 ⟳ 触发的）。
 			ledger.Continued[key] = true
-			ledger.Attempts++
 			ledger.LastAttemptAt = record.At
+			if record.Retry {
+				ledger.RetryAttempts++
+				ledger.LastRetryAt = record.At
+			}
 		}
 	}
 	return ledger

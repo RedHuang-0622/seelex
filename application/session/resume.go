@@ -8,8 +8,13 @@ import (
 
 // ResumeState describes the current session-selection branch.
 type ResumeState struct {
-	Hot       bool
-	Running   bool
+	Hot bool
+	// AsyncLoad 报告目标的**装载**能不能丢后台：能 → 立刻回视图、内容随后到；
+	// 不能 → 同步装载，返回时内容已就绪。
+	//
+	// 判据（装配层给）：目标自己在跑，或它仍在内容 LRU 窗口里。真冷（已出窗口）
+	// 走同步——这一步本来就要等磁盘，等是诚实的。
+	AsyncLoad bool
 	Restoring bool
 	Previous  string
 }
@@ -19,8 +24,8 @@ type ResumeDeps struct {
 	TransitionForSession      func(sessionID string) sync.Locker
 	Snapshot                  func(sessionID string) ResumeState
 	PointViewAtRestoringShell func(sessionID string) bool
-	HotAttach                 func(sessionID string) error
-	MarkViewIntent            func(sessionID string)
+	HotAttach                 func(sessionID string, epoch uint64) error
+	MarkViewIntent            func(sessionID string) uint64
 	BeginAsyncRestore         func(sessionID string) (uint64, error)
 	ResumeColdInBackground    func(sessionID, previousID string, epoch uint64)
 	ResumeCold                func(sessionID string, epoch uint64) error
@@ -52,19 +57,27 @@ func (application *ResumeApplication) Resume(sessionID string) error {
 		if application.deps.PointViewAtRestoringShell(sessionID) {
 			return nil
 		}
-		return application.deps.HotAttach(sessionID)
+		// 装载已收口 → 改走热挂载：同样领一个序号参与 CAS（未装配时按 0 交回，
+		// 由挂载段决定；生产装配恒非 nil）。
+		var epoch uint64
+		if application.deps.MarkViewIntent != nil {
+			epoch = application.deps.MarkViewIntent(sessionID)
+		}
+		return application.deps.HotAttach(sessionID, epoch)
 	}
 	if state.Hot {
-		application.deps.MarkViewIntent(sessionID)
+		// 领一个**全局**视图序号再放锁：之后若有人请求切到别处，这个号就不再是最新的，
+		// 挂载段的 CAS 会拒绝把视图指过来（视图归属只有"最后一次请求"算数）。
+		epoch := application.deps.MarkViewIntent(sessionID)
 		transition.Unlock()
-		return application.deps.HotAttach(sessionID)
+		return application.deps.HotAttach(sessionID, epoch)
 	}
 	epoch, err := application.deps.BeginAsyncRestore(sessionID)
 	transition.Unlock()
 	if err != nil {
 		return err
 	}
-	if state.Running {
+	if state.AsyncLoad {
 		application.deps.ResumeColdInBackground(sessionID, state.Previous, epoch)
 		return nil
 	}

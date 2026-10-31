@@ -70,6 +70,16 @@ func TeamPlanDescription() string {
 		"one Session + one git worktree). There are no stages: the stage-era shape is retired, and every order fact " +
 		"lives in milestones[].depends_on plus work_items[].depends_on. " +
 		"One role per teammate; built-in roles (main/user) are refused; the member ceiling is enforced. " +
+		"ASSEMBLE EVERY MEMBER EXPLICITLY: give each member its own plugins[] instead of leaving it empty. " +
+		"Empty plugins means inherit-host — the teammate is narrowed by whatever plugin the host happens to have " +
+		"active AND gets no skill catalog injected into its system prompt, so it starts from the bare role frame " +
+		"with no domain knowledge. Declaring plugins is what actually assembles that teammate's capability face and " +
+		"its system prompt: the tool face becomes the intersection of its permission face and that plugin set, and " +
+		"the set's skills (name + description) are appended to its system prompt every round. A teammate has no " +
+		"free-form system prompt field: writing the discipline into a plugin's prompt / a skill description and " +
+		"naming that plugin here IS how you assemble the teammate's standing instructions — declare it, don't " +
+		"describe it in the dispatch text. Keep the set minimal (ceiling limits.plugins.per_teammate, default 3); " +
+		"unknown names, duplicates and over-ceiling sets are refused explicitly (never silently trimmed). " +
 		"A member may carry per-member execution params: max_turns caps that teammate's own role rounds " +
 		"(omitted = the assembly default, 12). It rides the whole dispatch chain (member entry -> " +
 		"WorkerRequest.MaxTurns -> role round session config); it is per-teammate, so tightening one does " +
@@ -94,7 +104,7 @@ func TeamPlanSchema() map[string]interface{} {
 						"worktree":        map[string]interface{}{"type": "string", "description": "git worktree 指派名（缺省回退共享主工作区）"},
 						"plugins": map[string]interface{}{
 							"type": "array", "items": map[string]interface{}{"type": "string"},
-							"description": "按会话插件装配（能力轴）：这个 teammate 用哪些插件，上限 limits.plugins.per_teammate（缺省 3），超限 / 未知名 / 重复**显式拒绝**（不静默忽略、不静默截断、不静默去重）；空/缺失 = 不覆盖（工具面继承宿主当前装配 + 技能目录不注入）。**只收窄权限面、不相对宿主装配**：装配集合替换宿主那一份收窄，可以比它更宽（声明一个 include/exclude 皆空的插件就等于拿到全工具面），也可以比它更窄；权限面与它相交后只会更小。对已开着的角色会话自下一轮生效",
+							"description": "这个 teammate 的能力装配（**默认就写，别留空**）。写了的集合**替换**宿主那一份：工具面 = 权限面 ∩ 该插件集，且该集合的技能目录（name+description）每轮追加进它的 system prompt。**留空/缺失 = 继承宿主**：工具面按宿主当时激活的那个插件收窄，且**技能目录不注入**——teammate 只剩默认角色框架，领域纪律与做法一律不知道。teammate 没有自由文本 system prompt 字段，所以「让它按某套规矩干」的落点就是：把纪律写进插件提示词 / 技能描述，然后在这里点名该插件。上限 limits.plugins.per_teammate（缺省 3）；未知名 / 重复 / 超限一律**显式拒绝**（不静默忽略、不截断、不去重）。只收窄**权限面**、不相对宿主装配收窄：声明一个 include/exclude 皆空的插件 = 拿到全工具面。对已开着的角色会话自下一轮生效",
 						},
 						"max_turns": map[string]interface{}{
 							"type": "integer", "minimum": 1,

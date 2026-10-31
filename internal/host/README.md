@@ -345,6 +345,10 @@ go test ./e2e/ -run 'Boundary|Store|Facade|Session' -count=1
 - `func (port RuntimePort) VisibleTools(ctx context.Context) []model.Tool`
 - `func (port RuntimePort) Accounts() []model.AccountInfo`
 
+### session_derived_project_test.go
+
+- `func TestSessionPortResolveDerivedProjectFollowsParentBinding(t *testing.T)` — TestSessionPortResolveDerivedProjectFollowsParentBinding 钉住目录投影用的
+
 ### session_manager.go
 
 - `func NewSessionManager() *SessionManager` — NewSessionManager 构造空装配薄壳（Router 经 WithRouter 装配）。
@@ -429,6 +433,7 @@ go test ./e2e/ -run 'Boundary|Store|Facade|Session' -count=1
 - `func (port SessionPort) LoadHistory(id string) ([]contract.EngineMessage, error)`
 - `func (port SessionPort) LoadHistoryRange(id string, offset, limit int) ([]contract.EngineMessage, int, error)`
 - `func (port SessionPort) MessageCount(id string) (int, error)`
+- `func (port SessionPort) ResolveDerivedProject(sessionID string) string` — ResolveDerivedProject 实现 session_runtime.SessionDerivedProjectPort：派生
 - `func (port SessionPort) SaveSessionTitle(sessionID, title string) error` — SaveSessionTitle / SessionTitle 实现会话标题的持久化读写面
 - `func (port SessionPort) SessionTitle(projectID, sessionID string) (string, bool, error)` — SessionTitle 按调用方给出的项目（目录枚举格）只读会话标题；projectID 为空
 - `func (port SessionPort) FirstUserInputs(projectID, sessionID string, limit int) ([]string, bool, error)` — FirstUserInputs 实现 session_runtime.FirstUserInputPort：会话最早的若干条

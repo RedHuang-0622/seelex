@@ -5,6 +5,7 @@ package residency
 import (
 	"fmt"
 	"log"
+	"strings"
 
 	applicationsession "github.com/RedHuang-0622/seelex/application/session"
 	sessionstate "github.com/RedHuang-0622/seelex/application/session/state"
@@ -188,6 +189,23 @@ func (runtime *Runtime) ReconcileContent(protect string) {
 			log.Printf("[content-lru] evict %q: %v", sessionID, err)
 		},
 	})
+}
+
+// ContentInLRUWindowLocked 报告某会话是否**仍在内容 LRU 窗口里**——即它还留在
+// `loadedContentOrder` 中（最近用过，重读代价小）。不在表里 = 真冷。
+//
+// 调用方须持有 Core.ViewMu（只读切片，RLock 足够）。
+func (runtime *Runtime) ContentInLRUWindowLocked(sessionID string) bool {
+	sessionID = strings.TrimSpace(sessionID)
+	if runtime == nil || sessionID == "" {
+		return false
+	}
+	for _, id := range runtime.loadedContentOrder {
+		if id == sessionID {
+			return true
+		}
+	}
+	return false
 }
 
 // ContentSnapshotLocked returns one coherent loaded-content eviction reading.

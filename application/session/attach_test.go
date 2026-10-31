@@ -83,6 +83,13 @@ type attachTestCommit struct {
 	prompt   string
 	routed   bool
 	revision uint64
+	// supersededEpoch 非零时，该序号被视为"已被更新的请求接管"（CAS 失败）。
+	supersededEpoch uint64
+}
+
+// ViewIsLatestLocked 模拟视图归属 CAS：默认通过，除非用例显式指定被顶掉的序号。
+func (port *attachTestCommit) ViewIsLatestLocked(epoch uint64) bool {
+	return epoch == 0 || epoch != port.supersededEpoch
 }
 
 func (port *attachTestCommit) SessionTitle(string) string {
@@ -152,6 +159,9 @@ type attachTestPublish struct {
 	calls *[]string
 }
 
+// ViewIsLatest 模拟发布段 CAS：默认通过（发布段的时序由真机用例覆盖）。
+func (port *attachTestPublish) ViewIsLatest(uint64) bool { return true }
+
 func (port *attachTestPublish) WriteSessionPrompt(string) {
 	*port.calls = append(*port.calls, "prompt-before")
 }
@@ -204,7 +214,7 @@ func TestSessionAttachCommitsOneCurrentSessionProjection(t *testing.T) {
 		Publish:     publish,
 	})
 
-	revision, err := application.Attach("session-a", snapshot)
+	revision, err := application.Attach("session-a", 1, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +254,7 @@ func TestSessionAttachSkipsPromptWritesForRunningTarget(t *testing.T) {
 		Publish:     &attachTestPublish{calls: &calls},
 	})
 
-	if _, err := application.Attach("session-a", &model.Snapshot{}); err != nil {
+	if _, err := application.Attach("session-a", 1, &model.Snapshot{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range calls {

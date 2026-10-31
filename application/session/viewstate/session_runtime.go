@@ -9,6 +9,7 @@ import (
 
 	session "github.com/RedHuang-0622/seelex/application/session/state"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/kernel/sessionpolicy"
 )
 
 // ProjectDraftWorkspaceLocked injects the active draft's workspace binding
@@ -60,6 +61,16 @@ func (c *Coordinator) WithLiveSessionRowsLocked(rows []protocol.SessionInfo) []p
 	live := make([]protocol.SessionInfo, 0, len(ids))
 	for _, sessionID := range ids {
 		if sessionID == "" || sessionID == draftID {
+			continue
+		}
+		// 子代理 / teammate 的执行会话**不补行**（2026-10-30 用户口径）。
+		//
+		// 这条补行本是给"首轮在跑、还没落盘"的**用户会话**用的（否则新建会话要等
+		// 回合收尾才出现在列表里）。但子代理会话也跑在本进程、状态同样是 running，
+		// 于是派活之后左侧列表立刻多出一条**读不出正文**的条目——用户看到的就是
+		// 「显示了条目却也看不到内容」。判据与目录投影同一份
+		// （sessionpolicy.IsDerivedSessionID），两处不许各自认一遍形态。
+		if switching.IsDerivedSessionID(sessionID) {
 			continue
 		}
 		if _, ok := listed[sessionID]; ok {
@@ -197,15 +208,30 @@ func (c *Coordinator) MarkSessionViewIntentLocked(sessionID string) uint64 {
 }
 
 // MarkSessionViewIntent records activation intent while taking the view lock.
-func (c *Coordinator) MarkSessionViewIntent(sessionID string) {
+// 返回本次领到的**全局视图序号**（视图归属 CAS 的令牌）。
+func (c *Coordinator) MarkSessionViewIntent(sessionID string) uint64 {
 	c.ViewMu.Lock()
-	c.MarkSessionViewIntentLocked(sessionID)
+	epoch := c.MarkSessionViewIntentLocked(sessionID)
 	c.ViewMu.Unlock()
+	return epoch
 }
 
 // SessionViewIntentLocked returns the latest activation intent for a session.
 func (c *Coordinator) SessionViewIntentLocked(sessionID string) uint64 {
 	return c.sessionViewIntent[sessionID]
+}
+
+// LatestViewIntentLocked 报告 epoch 是否仍是**全局最新**的视图请求（视图归属的 CAS 判据）。
+//
+// 为什么必须比全局而不是比按会话的那一份：视图只有一块。两个会话被同时请求切换时，
+// 按会话的意图各自都"没被顶掉"，但屏幕上只能有一个——谁最后落笔就是谁。`viewEpoch`
+// 是**全局单调时钟**（`nextViewEpochLocked` 每次 ++），所以"你领到的号仍是当前最大值"
+// 恰好等价于"之后没有人再请求过切换"。
+//
+// 调用方必须持有 `ViewMu`（与提交 `Snapshot.Session` 同一临界区），否则判据与落笔之间
+// 会再开一次窗口。
+func (c *Coordinator) LatestViewIntentLocked(epoch uint64) bool {
+	return epoch != 0 && epoch == c.viewEpoch
 }
 
 // RefreshRuntimeProjectionForSession samples outside the lock and applies the

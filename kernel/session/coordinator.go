@@ -460,7 +460,8 @@ func (c *Coordinator) refreshCatalogProjects(scope map[string]struct{}) {
 		}
 	} else {
 		// legacy 单列表端口没有项目维度：整体归入默认项目格（全量刷新语义）。
-		grid[""] = c.Core.Deps.Sessions.List()
+		// 派生会话同样不进目录（与 granular 路径同一条判据，不因端口新旧分叉）。
+		grid[""] = catalogRootRows(c.Core.Deps.Sessions.List())
 	}
 
 	// 标题表由枚举行回填（枚举行 = 存储层会话头的目录枚举面）：与目录缓存同一

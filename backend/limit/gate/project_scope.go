@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -96,6 +97,54 @@ func (scope *ProjectScope) RootFor(sessionKey string) string {
 		return ""
 	}
 	return root
+}
+
+// Roots 返回当前绑定的全部项目根（进程默认根在前，其余按会话键排序；已去重）。
+//
+// 它回答的是"本进程认得哪些根"——worktree 的残留回收必须逐根跑
+// （一个进程里有几份 `git worktree list` 就有几个根），漏掉一个根，那个根下的孤儿
+// 就永远没人回收。排序只为读数稳定（诊断与用例据此断言）。
+func (scope *ProjectScope) Roots() []string {
+	if scope == nil {
+		return nil
+	}
+	scope.mu.RLock()
+	keys := make([]string, 0, len(scope.roots))
+	for key := range scope.roots {
+		keys = append(keys, key)
+	}
+	snapshot := make(map[string]scopeRoot, len(scope.roots))
+	for key, root := range scope.roots {
+		snapshot[key] = root
+	}
+	scope.mu.RUnlock()
+
+	sort.Strings(keys)
+	seen := make(map[string]struct{}, len(keys))
+	roots := make([]string, 0, len(keys))
+	add := func(root string) {
+		root = strings.TrimSpace(root)
+		if root == "" {
+			return
+		}
+		clean := filepath.Clean(root)
+		if _, ok := seen[clean]; ok {
+			return
+		}
+		seen[clean] = struct{}{}
+		roots = append(roots, root)
+	}
+	// 进程默认根在前（它是"没声明会话键"的回落目标，读起来有确定的主语）。
+	if def, ok := snapshot[DefaultScopeKey]; ok {
+		add(def.root)
+	}
+	for _, key := range keys {
+		if key == DefaultScopeKey {
+			continue
+		}
+		add(snapshot[key].root)
+	}
+	return roots
 }
 
 func (scope *ProjectScope) ResolveRead(path string) (string, error) {

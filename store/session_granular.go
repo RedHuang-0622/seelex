@@ -303,6 +303,10 @@ func (store *SessionGranularStore) ResolveProjectForSession(sessionID string) st
 	if store == nil || store.router == nil {
 		return ""
 	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return ""
+	}
 	if resolver := store.resolver(); resolver != nil {
 		if projectID := resolver(sessionID); projectID != "" {
 			// 绑定项目缺数据而默认项目有：按数据实际所在回退（迁移中/旧布局）。

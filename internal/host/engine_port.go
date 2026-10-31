@@ -59,6 +59,9 @@ type EnginePort struct {
 	// ——端口对已卸载的会话不留任何状态，重开的会话按进程默认值跑。
 	sessionMaxLoops map[string]int
 	sessionBacked   bool
+	// sessionPrompts 按会话存放 system prompt（逐会话工作台：一个会话的提示词不许
+	// 串到别的会话）。缺这一格的会话回落 systemPrompt（进程默认值）。
+	sessionPrompts map[string]string
 	// roleUserSpaces 按主会话 + 账号角色读取 SSH 路径范围。
 	// 主代理走 ChatStream/ChatStreamFor，不经过 role-turn 的上下文包装，因此必须
 	// 在这里给主会话补同一份范围；角色回合随后用自己的 role 覆盖这一格。
@@ -405,15 +408,31 @@ func (port *EnginePort) ClearHistoryFor(sessionID string) {
 	}
 }
 
-// SetSystemPromptFor 设置指定会话引擎的 system prompt。
+// SetSystemPromptFor 设置**指定会话**引擎的 system prompt。
+//
+// 只落这一格，不碰进程默认值：过去它同时写 `port.systemPrompt`，于是"给 A 设提示词"
+// 会顺带改掉**所有**后续新建会话的提示词（B 冷加载时拿到 A 的提示词）。逐会话工作台
+// 的第一条要求就是这一格不许串。
 func (port *EnginePort) SetSystemPromptFor(sessionID, prompt string) {
 	port.mu.Lock()
-	port.systemPrompt = prompt
+	if port.sessionPrompts == nil {
+		port.sessionPrompts = make(map[string]string)
+	}
+	port.sessionPrompts[strings.TrimSpace(sessionID)] = prompt
 	engine := port.engineForSessionLocked(sessionID)
 	port.mu.Unlock()
 	if engine != nil {
 		engine.SetSystemPrompt(prompt)
 	}
+}
+
+// promptForSessionLocked 取某会话该用的 system prompt：**会话自己的那一格优先**，
+// 没设过才回落进程默认值。调用方须持有 port.mu。
+func (port *EnginePort) promptForSessionLocked(sessionID string) string {
+	if prompt, ok := port.sessionPrompts[strings.TrimSpace(sessionID)]; ok {
+		return prompt
+	}
+	return port.systemPrompt
 }
 
 // HasSession 报告目标会话引擎是否已实例化。
@@ -775,8 +794,8 @@ func (port *EnginePort) installSessionEngineLocked(sessionID string, history []t
 		port.engine = fresh
 		_, port.sessionBacked = fresh.(*frameworkSession.Session)
 	}
-	if port.systemPrompt != "" {
-		fresh.SetSystemPrompt(port.systemPrompt)
+	if prompt := port.promptForSessionLocked(sessionID); prompt != "" {
+		fresh.SetSystemPrompt(prompt)
 	}
 	if loops := port.loopsForLocked(sessionID); loops > 0 {
 		fresh.SetMaxLoops(loops)
@@ -813,8 +832,8 @@ func (port *EnginePort) StartSession() string {
 	port.engine = fresh
 	port.sessionID = fresh.SessionID()
 	_, port.sessionBacked = fresh.(*frameworkSession.Session)
-	if port.systemPrompt != "" {
-		fresh.SetSystemPrompt(port.systemPrompt)
+	if prompt := port.promptForSessionLocked(fresh.SessionID()); prompt != "" {
+		fresh.SetSystemPrompt(prompt)
 	}
 	if loops := port.loopsForLocked(port.sessionID); loops > 0 {
 		fresh.SetMaxLoops(loops)
@@ -842,8 +861,8 @@ func (port *EnginePort) ActivateSession(sessionID string) error {
 		}
 		port.engines[sessionID] = engine
 		port.engineCalls[sessionID] = 0
-		if port.systemPrompt != "" {
-			engine.SetSystemPrompt(port.systemPrompt)
+		if prompt := port.promptForSessionLocked(sessionID); prompt != "" {
+			engine.SetSystemPrompt(prompt)
 		}
 		if loops := port.loopsForLocked(sessionID); loops > 0 {
 			engine.SetMaxLoops(loops)
@@ -923,8 +942,8 @@ func (port *EnginePort) resumeRawSessionLocked(sessionID string, desired []types
 	port.engine = engine
 	port.sessionID = sessionID
 	_, port.sessionBacked = engine.(*frameworkSession.Session)
-	if port.systemPrompt != "" {
-		engine.SetSystemPrompt(port.systemPrompt)
+	if prompt := port.promptForSessionLocked(sessionID); prompt != "" {
+		engine.SetSystemPrompt(prompt)
 	}
 	if loops := port.loopsForLocked(sessionID); loops > 0 {
 		engine.SetMaxLoops(loops)
@@ -961,7 +980,16 @@ func (port *EnginePort) SessionID() string {
 }
 func (port *EnginePort) SetSystemPrompt(prompt string) {
 	port.mu.Lock()
+	// 进程默认值照旧更新（未单独设过提示词的会话回落到它）；同时写给**当前会话**
+	// 自己那一格——调用方（切项目/切工作区）的语义是"现在这条会话用这个提示词"，
+	// 不能因为该会话早前有一格旧值就静默失效。
 	port.systemPrompt = prompt
+	if port.sessionPrompts == nil {
+		port.sessionPrompts = make(map[string]string)
+	}
+	if sessionID := strings.TrimSpace(port.sessionID); sessionID != "" {
+		port.sessionPrompts[sessionID] = prompt
+	}
 	engine := port.engine
 	port.mu.Unlock()
 	if engine != nil {

@@ -171,8 +171,12 @@ func (runtime *Runtime) ResetTurnState(unit *sessionstate.SessionUnit) {
 }
 
 // AttachSession points the shared snapshot at one resident session.
-func (runtime *Runtime) AttachSession(sessionID string, snapshot *protocol.Snapshot) (uint64, error) {
-	return runtime.attach.Attach(sessionID, snapshot)
+//
+// epoch 是本次切换领到的全局视图序号；提交段会用它做视图归属的 CAS（见
+// AttachApplication.Attach）。返回值 revision 为 0 表示「已被更新的请求接管」——
+// 视图没动，内容留在驻留层由 LRU/运行态规则决定去留。
+func (runtime *Runtime) AttachSession(sessionID string, epoch uint64, snapshot *protocol.Snapshot) (uint64, error) {
+	return runtime.attach.Attach(sessionID, epoch, snapshot)
 }
 
 // PlanLocked returns the Plan projection selected by the snapshot owner.

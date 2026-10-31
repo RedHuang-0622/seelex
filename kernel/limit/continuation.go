@@ -1,6 +1,10 @@
 package limit
 
-// continuation.go — goal 未收口 + 被硬中断时的自动续跑开关块。
+// continuation.go — goal 未收口时**在轮边界**的自动续跑开关块。
+//
+// 触发点是轮边界（正常收尾 / 硬中断 / 有界失败都算），不是"只认被中断"；
+// 上限与退避只作用于**重试型**续跑（上一轮中断/失败），推进型不计数不退避。
+// 口径见 application/execution/continuation.go 的 turnEnded / retryEnding。
 //
 // 纪律照抄 AsyncExecLimits（见 limits.go 同名字段注释）：
 //   - **零值 / 整块缺失 = 关**，关就是关（一次都不扫、一个回合都不起，
@@ -19,18 +23,20 @@ import (
 type ContinuationLimits struct {
 	// Enabled 是整块能力的开关（缺省 false）。
 	Enabled bool `yaml:"enabled"`
-	// MaxAttemptsPerGoal 是**同一 goal 连续续跑**的次数上限。触顶后记一条
-	// `truncated` 打点就停（不静默重试、不降级成"再试一次"）。
+	// MaxAttemptsPerGoal 是**同一 goal 连续「重试型」续跑**的次数上限（上一轮是硬中断
+	// 或有界失败才算；正常收尾的推进型续跑不计数——它是"接着干"不是"重试"）。
+	// 触顶后记一条 `truncated` 打点就停（不静默重试、不降级成"再试一次"）。
 	//
 	// 0/负值 = 用 DefaultContinuationMaxAttempts（**不是**"无限"）：上限是
 	// 硬不变量，漏写这个数不能让宿主无限烧钱。
 	// 人工恢复（GUI 的 ⟳ / Resume）会把计数清零，但必须同时记一条
 	// `goal.resume`（manual=true）打点——重置是有痕的动作。
 	MaxAttemptsPerGoal int `yaml:"max_attempts_per_goal"`
-	// BackoffSec 是**第 2 次及以后**续跑前的退避基数（秒）：
+	// BackoffSec 是**第 2 次及以后重试型续跑**前的退避基数（秒）：
 	// 第 n 次（n≥2）等待 BackoffSec × 2^(n-2)，封顶 MaxBackoffSec。
 	// **第 1 次不退避**（0 延迟立即续），这是设计 §4.1 的产品拍板：
 	// 用户刚被中断，先给一次"接着干"，失败后才拉开间隔。
+	// 推进型续跑（上一轮正常收尾）从不退避——它不是在重试。
 	BackoffSec int `yaml:"backoff_sec"`
 	// MaxBackoffSec 是退避封顶（秒）。0/负值 = DefaultContinuationMaxBackoffSec。
 	MaxBackoffSec int `yaml:"max_backoff_sec"`

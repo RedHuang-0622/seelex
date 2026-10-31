@@ -39,6 +39,10 @@ type AttachCommitPort interface {
 	SystemPrompt() string
 	PromptRoutesBySession() bool
 	BumpRevision() uint64
+	// ViewIsLatestLocked 是视图归属的 CAS 判据（调用方持有视图锁）：epoch 仍是当前
+	// 最新的视图请求。放在 Commit 端口是因为它必须与 `SetActive`/`MirrorActiveView`
+	// 落在同一临界区。
+	ViewIsLatestLocked(epoch uint64) bool
 }
 
 // AttachPublishPort performs the post-lock publication and residency tail.
@@ -51,6 +55,9 @@ type AttachPublishPort interface {
 	RefreshCatalog()
 	TouchResident(sessionID string)
 	TouchContent(sessionID string)
+	// ViewIsLatest 是发布段的 CAS 判据（自己取视图锁）：CAS 通过之后、发布之前仍可能
+	// 有更新的请求落笔，那时不该再把属于旧请求的快照推给前端。
+	ViewIsLatest(epoch uint64) bool
 }
 
 // AttachDeps supplies the lock and consumer-owned ports for one hot attach.
@@ -74,7 +81,12 @@ func NewAttach(deps AttachDeps) *AttachApplication {
 
 // Attach points the current snapshot at one resident session. The caller does
 // not hold the view lock.
-func (application *AttachApplication) Attach(sessionID string, snapshot *model.Snapshot) (uint64, error) {
+//
+// epoch 是本次切换领到的**全局视图序号**（`Resume` 在放掉过渡锁之前领）。提交段在视图锁
+// 内做一次 CAS：若之后已经有人请求切到别处，本次挂载**不许动视图**——执行面的装载成果
+// 照常留在驻留层，由 LRU/运行态规则决定去留，但屏幕归最后一次请求。返回值 0 表示
+// 「已被更新的请求接管」，这不是失败。
+func (application *AttachApplication) Attach(sessionID string, epoch uint64, snapshot *model.Snapshot) (uint64, error) {
 	if err := application.deps.Preparation.EnsureContent(sessionID); err != nil {
 		return 0, err
 	}
@@ -95,12 +107,24 @@ func (application *AttachApplication) Attach(sessionID string, snapshot *model.S
 	storedTier := application.deps.Preparation.StoredPermissionTier(sessionID)
 
 	application.deps.Lock.Lock()
+	// 视图归属的 CAS：领号之后若已经有人请求切到别处，本次不许落笔。判据与落笔在
+	// **同一临界区**——分开做就再开一次窗口（真正的倒灌就是从这里进来的）。
+	if !application.deps.Commit.ViewIsLatestLocked(epoch) {
+		application.deps.Lock.Unlock()
+		return 0, nil
+	}
 	application.commitLocked(sessionID, storedTier, workspace, hasWorkspace, workspaceProjection, hasWorkspaceProjection, snapshot)
 	systemPrompt := application.deps.Commit.SystemPrompt()
 	routedPrompt := application.deps.Commit.PromptRoutesBySession()
 	revision := application.deps.Commit.BumpRevision()
 	snapshot.Revision = revision
 	application.deps.Lock.Unlock()
+
+	// 发布段在锁外（会碰存储与磁盘），必须再判一次：CAS 通过之后、发布之前仍可能
+	// 有更新的请求落笔，那时再推一张属于旧请求的快照，就是"视图对、推给前端的错"。
+	if !application.deps.Publish.ViewIsLatest(epoch) {
+		return revision, nil
+	}
 
 	if !targetRunning && !routedPrompt {
 		application.deps.Publish.WriteGlobalPrompt(systemPrompt)

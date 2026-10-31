@@ -2431,8 +2431,9 @@ func TestEmbeddedKnobSliderHitAreaOverlayOnRail(t *testing.T) {
 	}
 
 	// 覆盖层的几何仍由控件自己声明；几何一旦只写在归位规则里，换个挂载点就会失效。
+	// 层叠走 styles.css 的阶梯 token（2026-10-30 起 z-index 不再写裸数字，见 layer-scale.test.mjs）。
 	if !strings.Contains(source, ".syringe-input {\n  position: absolute;") ||
-		!strings.Contains(source, ".syringe-input {\n  position: absolute;\n  z-index: 2;\n  inset: 0;\n  width: 100%;\n  height: 100%;") {
+		!strings.Contains(source, ".syringe-input {\n  position: absolute;\n  z-index: var(--layer-local-2);\n  inset: 0;\n  width: 100%;\n  height: 100%;") {
 		t.Fatal("`.syringe-input` 自己必须仍是 position: absolute + inset: 0 + 100% 铺满滑轨")
 	}
 

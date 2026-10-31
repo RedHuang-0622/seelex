@@ -27,6 +27,8 @@ var permissionToolNames = []string{
 	"grep_search", "glob", "get_time", "web_search",
 	"todo_status", "todolist_status", "goal_status",
 	"plugins_list", "skills_list", "mcp_list",
+	// skill_activate：2026-10-31 从 adm 改档到 ro（读技能目录 + 只改本会话 ActiveSkills）
+	"skill_activate",
 	// show_files：J-2 agent 请求 GUI 打开待审阅文件（只读浏览档，归 ro 组）
 	"show_files",
 	"computer_screenshot", "computer_windows", "computer_scroll_targets", "computer_wait",
@@ -34,6 +36,8 @@ var permissionToolNames = []string{
 	"write_file", "edit_file", "bash",
 	"todo_init", "todo_add", "todo_done", "todolist_init", "todolist_add", "todolist_done",
 	"task_add", "taskadd", "project_refresh", "plugin_create", "skill_create",
+	// 长期记忆：读面（ro）与写入面（rw 项目簇）；2026-10-30 新增
+	"memory_read", "memory_search", "memory_write", "memory_delete",
 	// jobs_manage：Seele jobs 通用管理工具（与 bash_bg/bg_manage 同组）
 	"jobs_manage",
 	// rw 写簇（会话工作台）
@@ -48,7 +52,7 @@ var permissionToolNames = []string{
 	// teamwork leader 编排面（ctl 簇）
 	"team_plan", "team_dispatch", "team_join", "team_milestone", "team_message",
 	// adm 属主簇
-	"switch_plugin", "switch_mode", "skill_activate", "plugins_reload", "mcp_create", "mcp_load",
+	"switch_plugin", "switch_mode", "plugins_reload", "mcp_create", "mcp_load",
 }
 
 // mergedPermissionConfig 复刻组合根的装配：默认权责配置 + config/seele.yaml 覆盖。
@@ -105,11 +109,17 @@ func TestMainAgentToolDecisions(t *testing.T) {
 		"todo_init":  true, "todo_add": true, "todo_done": true,
 		"todolist_init": true, "todolist_add": true, "todolist_done": true,
 		"task_add": true, "taskadd": true, "project_refresh": true,
+		// 长期记忆四把：记忆落点只写 `<…>/.seelex/memory/` 下的追加式账本，
+		// 与 write_file 同属项目写簇，root 默认 allow。
+		"memory_write": true, "memory_delete": true, "memory_read": true, "memory_search": true,
 		"task_complete": true, "task_failed": true, "task_needs_user_decision": true,
 		"task_check_node": true, "ask_approve": true, "fork_subagents": true,
 		"goal_begin": true, "goal_update": true,
 		"jobs_manage": true,
-		"team_plan":   true, "team_dispatch": true, "team_join": true, "team_milestone": true,
+		// skill_activate（2026-10-31 改档）：读技能目录 + 只改本会话 ActiveSkills →
+		// ro 簇默认 allow，不再每次弹确认。
+		"skill_activate": true,
+		"team_plan":     true, "team_dispatch": true, "team_join": true, "team_milestone": true,
 		"team_message": true,
 	}
 	ask := map[string]bool{
@@ -117,7 +127,7 @@ func TestMainAgentToolDecisions(t *testing.T) {
 		"computer_screenshot": true, "computer_windows": true, "computer_scroll_targets": true,
 		"computer_click": true, "computer_move": true, "computer_drag": true,
 		"computer_scroll": true, "computer_type": true, "computer_keys": true, "computer_focus": true,
-		"switch_plugin": true, "switch_mode": true, "skill_activate": true,
+		"switch_plugin": true, "switch_mode": true,
 		"plugins_reload": true, "mcp_create": true, "mcp_load": true,
 	}
 

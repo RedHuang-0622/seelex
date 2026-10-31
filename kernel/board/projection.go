@@ -351,9 +351,20 @@ var projectBoardTriggerTable = map[string]struct {
 }{
 	// off：投影关掉（一行都不落）。
 	ProjectBoardHookModeOff: {},
-	// todo_list（**默认档**）：只看"活"变了没有——todolist 四个动作与 task 的两个端点。
+	// todo_list（**默认档**）：只看"活"变了没有——todolist 四个动作与 task 的两个端点，
+	// 加上 team_* 里**会改看板**的那几个动作。
+	//
+	// 为什么 team_* 必须在这里（2026-10-30 现场实测）：投影的**唯一**写入口是
+	// `OnToolComplete`，而它对不在本表里的工具名直接返回——于是
+	// `team_plan` / `team_work` / `team_dispatch` 改变了活（计划、工作项、作业行），
+	// 默认档下 teamwork.jsonl 却**一行都不会追加**（等 5 秒也不会，不是抖动）：
+	// 实测同一会话里 teamWork 之后 mtime 不动、行数不变，直到下一次 todo_* 才被撞醒。
+	// 只收**变更面**：team_context / team_items / team_join / team_message 是读面，
+	// 收进来只会制造无谓唤醒（虽然指纹去重会挡掉写盘，但那等于用去重掩盖错配）。
 	ProjectBoardHookModeTodoList: {names: []string{
 		"todo_init", "todo_add", "todo_done", "todo_status", "task_add", "task_complete",
+		"team_plan", "team_work", "team_item", "team_milestone", "team_dispatch",
+		"team_accept", "team_fail", "team_recover", "team_close",
 	}},
 	// task_complete：只在一次活收尾时投影（省流档；代价是进行中的状态要等收尾才上板）。
 	ProjectBoardHookModeTaskComplete: {names: []string{"task_complete"}},

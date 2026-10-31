@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -330,6 +331,9 @@ func Run(opts Options) (*App, error) {
 	// J-2：agent 请求 GUI 打开待审阅文件（一次批处理召唤，上限 10 份）。
 	RegisterReviewFilesTool(runtime, app)
 	RegisterProjectRefreshTool(runtime, st.Router, app)
+	// 长期记忆（项目记忆 / 全局记忆）：落点由 scope 决定，project 侧取会话绑定的
+	// 项目根 + `.seelex`，global 侧取 agent 数据根（`-store` 的父目录，默认 `.seelex`）。
+	RegisterMemoryTools(runtime, app, filepath.Dir(flags.StorePath))
 	RegisterScheduledTaskCapability(runtime)
 	toolHooks.Bind(app)
 	// 项目看板（可选能力，M3 装配门）：装配期**一次**交接——开关关 ⇒ 不注入订阅口

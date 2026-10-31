@@ -410,6 +410,15 @@ func (r *Runtime) roleSessionFor(spec roleRoundSpec) (*roleSessionHandle, error)
 		return nil, fmt.Errorf("角色回合：分配角色权限失败: %w", err)
 	}
 
+	// 角色会话的落盘键在开会话这一刻钉成主会话的项目：角色回合跑在哪个视图
+	// 之上，与它自己的数据落在哪个项目，是两件事。DurableHistory 若按 Router
+	// 活跃写作用域取值，teammate 的历史就随用户切视图漂进默认项目格——左栏
+	// 「未关联会话」里那些 <main>-<team>-<role>-wi-<item> 正是这么来的。
+	// 主会话 ID 缺失（部分装配/测试基座）时不写键：不拿""覆盖掉已有绑定。
+	if mainSessionID := strings.TrimSpace(spec.MainSessionID); mainSessionID != "" {
+		r.SetSessionWorkspace(roleSessionID, r.sessionWorkspaceID(mainSessionID))
+	}
+
 	engine, err := r.newRoleEngineWithHistory(roleSessionID, spec.SystemPrompt, spec.ResumeHistory)
 	if err != nil {
 		return nil, err
@@ -480,7 +489,7 @@ func (r *Runtime) newRoleEngineWithHistory(sessionID, systemPrompt string, resum
 			}
 		},
 		ModelName:         func() string { return r.model },
-		NewHistory:        r.newPreparedHistory,
+		NewHistory:        r.newRoleHistory,
 		WorkspaceResolver: r.sessionWorkspaceFor,
 		InitialHistory: func(string) []types.Message {
 			return append([]types.Message(nil), resumeHistory...)
@@ -700,8 +709,16 @@ func (r *Runtime) ReleaseRoleSessions() {
 		return
 	}
 	state.mu.Lock()
+	released := make([]string, 0, len(state.sessions))
+	for sessionID := range state.sessions {
+		released = append(released, sessionID)
+	}
 	state.sessions = nil
 	state.mu.Unlock()
+	// 角色会话的 workspace 键随会话一起回收：键是派生执行面的一部分
+	// （开会话时钉成主会话项目），留着会让下一次同名开会话读到上一个主会话
+	// 的项目。
+	r.forgetSessionWorkspaces(released)
 }
 
 // RoleSessionIDs 返回当前已打开的角色会话号（排序无关，巡检/诊断面）。

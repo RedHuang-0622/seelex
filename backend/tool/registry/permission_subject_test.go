@@ -361,6 +361,7 @@ func TestSubagentVisibleToolsAreAuthorized(t *testing.T) {
 		"write_file", "edit_file", "bash",
 		"todo_init", "todo_add", "todo_done", "todolist_init", "todolist_add", "todolist_done",
 		"task_add", "taskadd", "project_refresh", "plugin_create", "skill_create",
+		"memory_write", "memory_delete", "memory_read", "memory_search",
 	}
 	for _, tool := range visible {
 		ctx := subagentCtx()

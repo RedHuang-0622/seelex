@@ -64,3 +64,31 @@ func TestProjectBoardHookModeVocabularyMatchesTable(t *testing.T) {
 		t.Fatal("缺省档不该命中普通读工具（否则等于 tool_complete 档）")
 	}
 }
+
+// 团队看板的变更面必须在默认档里（2026-10-30 现场实测的必然事件）。
+//
+// 投影的唯一写入口是 `ProjectBoardSyncer.OnToolComplete`，它对不在触发面里的工具名
+// **直接返回、不标脏**。默认档此前只收 todo/task 族，于是 `team_work` / `team_dispatch`
+// 改了活之后 teamwork.jsonl 一行都不追加——实测 mtime 不动、行数不变，等 5 秒也不会，
+// 直到下一次 todo_* 把它撞醒。用户看到的就是"派出活之后面板没更新"。
+//
+// 这条用例钉两头：
+//  1. **变更面**（team_* 里会改看板的那些）必须命中；
+//  2. **读面**（team_context / team_items / team_join / team_message）不得命中——
+//     收进来只会制造无谓唤醒，靠指纹去重兜住等于用去重掩盖错配。
+func TestDefaultTriggerCoversTeamworkMutations(t *testing.T) {
+	defaultTrigger := TriggerFor("")
+	for _, name := range []string{
+		"team_plan", "team_work", "team_item", "team_milestone", "team_dispatch",
+		"team_accept", "team_fail", "team_recover", "team_close",
+	} {
+		if !defaultTrigger.Matches(name) {
+			t.Fatalf("默认档漏掉团队变更动作 %q：看板会静默停在旧状态（必然事件，不是抖动）", name)
+		}
+	}
+	for _, name := range []string{"team_context", "team_items", "team_join", "team_message"} {
+		if defaultTrigger.Matches(name) {
+			t.Fatalf("%q 是团队读面，不该进触发面（无谓唤醒）", name)
+		}
+	}
+}

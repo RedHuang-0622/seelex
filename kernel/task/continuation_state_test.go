@@ -48,7 +48,7 @@ func TestClearContinuationGatesDropsPauseButKeepsLedger(t *testing.T) {
 	coordinator.SetContinuationPausedFor("session-a", "goal-1", true, at)
 	coordinator.MarkStoppedByUserFor("session-a", at)
 	coordinator.AppendContinuationAttemptFor("session-a", model.ContinuationAttempt{
-		At: at, GoalID: "goal-1", RequestID: "req-1", Attempt: 1,
+		At: at, GoalID: "goal-1", RequestID: "req-1", Attempt: 1, Retry: true,
 	})
 
 	// 开新回合（turn_process.BeginLocked 调的就是这一条）：闸位清零。
@@ -67,7 +67,7 @@ func TestClearContinuationGatesDropsPauseButKeepsLedger(t *testing.T) {
 	}
 
 	ledger := model.DeriveContinuationLedger("goal-1", state.Continuations)
-	if ledger.Attempts != 1 || !ledger.Continued[model.ContinuationKey("goal-1", "req-1")] {
+	if ledger.RetryAttempts != 1 || !ledger.Continued[model.ContinuationKey("goal-1", "req-1")] {
 		t.Fatalf("续跑账派生口径不对：%+v", ledger)
 	}
 }

@@ -481,6 +481,10 @@ func (port SessionPort) MessageCount(id string) (int, error) {
 	return total, err
 }
 
+// 派生会话的目录口径见 kernel/session/derived.go（IsDerivedSessionID）：这类会话
+// 不进左侧列表，因此这里不再有 ResolveDerivedProject（2026-10-30 整条退场）。
+// 读写键判据不变——仍走 ResolveProjectForSession，且不跟随父会话。
+
 // SaveSessionTitle / SessionTitle 实现会话标题的持久化读写面
 // （session_runtime.SessionTitlePort，运行时按能力断言取用）：标题写穿会话头
 // （目录枚举面），读回只打开会话头、不读消息分片。写路径的项目归属按会话

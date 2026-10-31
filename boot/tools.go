@@ -9,9 +9,11 @@ package boot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	mcpconfig "github.com/RedHuang-0622/seelex/backend/engine/mcp/mcpstack/config"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
+	toolmemory "github.com/RedHuang-0622/seelex/backend/tool/memory"
 	"github.com/RedHuang-0622/seelex/backend/tool/review"
 	"github.com/RedHuang-0622/seelex/backend/tool/websearch"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -34,6 +37,7 @@ import (
 	coretask "github.com/RedHuang-0622/seelex/kernel/task"
 	"github.com/RedHuang-0622/seelex/middle/protocol/model"
 	"github.com/RedHuang-0622/seelex/store"
+	storememory "github.com/RedHuang-0622/seelex/store/memory"
 	storeproject "github.com/RedHuang-0622/seelex/store/project"
 	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 )
@@ -272,6 +276,87 @@ func RegisterProjectRefreshTool(runtime *assemble.Runtime, st *store.Router, app
 		return string(encoded), err
 	}
 	runtime.RegisterTool("project_refresh", "扫描项目模块文档与元数据，重建项目级模块语义知识；来源未变化时直接复用", schema, handler)
+}
+
+// RegisterMemoryTools 注册**长期记忆**工具面（memory_write / memory_read /
+// memory_search / memory_delete）：项目记忆与全局记忆同一套形状、两条落点。
+//
+// 落点口径（工具层完全不认识路径，只认识 scope）：
+//
+//	global  → <agent 数据根>/memory/<scope>/…（数据根本身就是 agent 自己的 `.seelex`，
+//	          由 `-store` 参数的父目录给出：默认 `.seelex/sessions` ⇒ `.seelex`）
+//	project → <会话绑定的项目根>/.seelex/memory/<scope>/…；会话未绑定工作区时退回
+//	          进程工作目录（与 project_refresh 的 `builder.Root()` 同一口径），
+//	          回执里的 `ledger` 路径会写明到底落到哪，不做静默猜测。
+//
+// 为什么要有这一族工具（而不是让模型直接 read_file `.seelex`）：工作区读面把
+// `.seelex` 整个列为忽略目录（它常常就是数据根，整体放开会把锁文件、会话正文、
+// 媒体一起放给模型）。读法另给一把只读、有界、按作用域聚合的入口；写法同理，
+// 让改动**只能**经过 store/memory 的追加式账本。
+func RegisterMemoryTools(runtime *assemble.Runtime, app *application.Service, dataRoot string) {
+	components := appassembly.ComponentsFor(app)
+	toolmemory.RegisterMemoryTools(runtime, memoryToolPort{components: components, dataRoot: dataRoot})
+}
+
+// memoryToolPort 是记忆工具的落点适配器（把 scope + 会话解析成 `.seelex` 目录）。
+type memoryToolPort struct {
+	components appassembly.Components
+	dataRoot   string
+}
+
+// baseDirFor 解析 scope 对应的 `.seelex` 这一层目录。
+func (port memoryToolPort) baseDirFor(ctx context.Context, scope string) (string, error) {
+	switch scope {
+	case storememory.ScopeGlobal:
+		root := strings.TrimSpace(port.dataRoot)
+		if root == "" {
+			return "", errors.New("global 记忆落点未装配（agent 数据根为空）")
+		}
+		return root, nil
+	case storememory.ScopeProject:
+		sessionID := strings.TrimSpace(coretask.SessionIDFromContext(ctx))
+		if sessionID == "" {
+			sessionID = port.components.Session.Snapshot.Snapshot().Session.ID
+		}
+		if root := strings.TrimSpace(port.components.Execution.ProjectBoard.ProjectRootFor(sessionID)); root != "" {
+			return filepath.Join(root, ".seelex"), nil
+		}
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", fmt.Errorf("project 记忆落点：会话 %q 未绑定工作区，且取不到当前目录: %w", sessionID, err)
+		}
+		return filepath.Join(cwd, ".seelex"), nil
+	default:
+		return "", fmt.Errorf("未知记忆作用域 %q（只接受 %s / %s）",
+			scope, storememory.ScopeProject, storememory.ScopeGlobal)
+	}
+}
+
+// Apply 落一次改动（端口实现：解析落点 → store/memory）。
+func (port memoryToolPort) Apply(ctx context.Context, change storememory.Change) (storememory.Receipt, error) {
+	scope, err := storememory.NormalizeScope(change.Scope)
+	if err != nil {
+		return storememory.Receipt{}, err
+	}
+	base, err := port.baseDirFor(ctx, scope)
+	if err != nil {
+		return storememory.Receipt{}, err
+	}
+	change.Scope = scope
+	return storememory.Apply(base, change)
+}
+
+// Load 读一个作用域并折叠（端口实现：解析落点 → store/memory）。
+func (port memoryToolPort) Load(ctx context.Context, scope string) (storememory.State, error) {
+	normalized, err := storememory.NormalizeScope(scope)
+	if err != nil {
+		return storememory.State{}, err
+	}
+	base, err := port.baseDirFor(ctx, normalized)
+	if err != nil {
+		return storememory.State{}, err
+	}
+	return storememory.Load(base, normalized)
 }
 
 // ScheduledPromptExecutor 是定时提示词任务的执行器。落点与装配都从任务定义读
