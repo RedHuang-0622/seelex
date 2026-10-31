@@ -5185,7 +5185,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   right: 6px;
   width: 1px;
   background: linear-gradient(to bottom, transparent 0%, var(--muted) 7%, var(--muted) 93%, transparent 100%);
-  opacity: .5;
+  opacity: .7;
   pointer-events: none;
 }
 /* 空态：导轨本身保持可见，只把基线压淡——「这里有能力，只是还没有刻度」。 */
@@ -5218,12 +5218,16 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .wheel-dash {
   position: absolute;
   right: 6px;
-  width: 22px;
-  height: 2px;
+  /* 刻度要"看得见"才有导航意义：2px 细线在浅底上几乎读不到（实测用户反馈
+     「没看到刻度」），加粗到 3px、加长到 26px，并提高静止不透明度。
+     波浪仍是 hover 态：paintWave 用 --wheel-wave-* 逐刻度改写 transform。 */
+  width: 26px;
+  height: 3px;
   padding: 0;
   border: 0;
+  border-radius: 1px;
   background: var(--text);
-  opacity: var(--wheel-wave-opacity, .72);
+  opacity: var(--wheel-wave-opacity, .9);
   cursor: pointer;
   transform-origin: 100% 50%;
   transform: translateX(var(--wheel-wave-shift, 0px)) scaleX(var(--wheel-wave-scale, 1));
