@@ -660,6 +660,16 @@ export function createConversationWheel(container, options = {}) {
     rounds = result.rounds;
     active = -1;
     rail.classList.toggle("is-empty", result.empty);
+    // 窗口内容的实际高度 = 刻度尺总高：轨道只在这里滚，不改变对话区布局。
+    lane.style.height = `${result.contentHeight}px`;
+    renderRounds(rounds);
+    // 自愈护栏：renderRounds 用 signature 做早退，一旦 signature 与 lane 的实际
+    // 子节点脱钩（被清空/替换/半途异常），后续 refresh 会永久跳过重建，表现为
+    // "刻度数在、DOM 里一个都没有"。这里按结果对账，不符就强制重渲一次。
+    if (lane.childElementCount !== rounds.length) {
+      signature = null;
+      renderRounds(rounds);
+    }
     // TEMP PROBE（诊断轮次用，确认轨道几何后删除）：把实测值留在导轨列上，
     // 便于截图直接读"数据来源 / 刻度数 / 轨道高 / 列高 / 量尺高"，以及第一个
     // 刻度的真实盒与计算样式（判断"没画"到底是没节点、零尺寸还是被隐藏）。
@@ -676,16 +686,6 @@ export function createConversationWheel(container, options = {}) {
         ? `d0[${boxOf(dash0)}] bg=${css0.backgroundColor} op=${css0.opacity} vis=${css0.visibility} dsp=${css0.display}`
         : "d0=missing"
     ].join("\n"));
-    // 窗口内容的实际高度 = 刻度尺总高：轨道只在这里滚，不改变对话区布局。
-    lane.style.height = `${result.contentHeight}px`;
-    renderRounds(rounds);
-    // 自愈护栏：renderRounds 用 signature 做早退，一旦 signature 与 lane 的实际
-    // 子节点脱钩（被清空/替换/半途异常），后续 refresh 会永久跳过重建，表现为
-    // "刻度数在、DOM 里一个都没有"。这里按结果对账，不符就强制重渲一次。
-    if (lane.childElementCount !== rounds.length) {
-      signature = null;
-      renderRounds(rounds);
-    }
     paintWave(waveY);
     updateViewport();
     return result;
