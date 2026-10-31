@@ -275,6 +275,35 @@ func (service *Service) anyChatRunningLocked() bool {
 	return false
 }
 
+// chatRunningForSessionLocked 报告**目标会话自己**是否在跑。
+//
+// 与 anyChatRunningLocked 的区别是主语：那个问的是"进程里有没有人干活"，这个问的是
+// "这条会话自己在不在干活"。会话切换要的是后者——A 在跑不该让切到空闲 B 这件事变成
+// 异步（那会把"切过去时内容已就绪"的契约悄悄改掉），而 B 自己在跑时又确实不能阻塞。
+func (service *Service) chatRunningForSessionLocked(sessionID string) bool {
+	unit := service.sessions.Unit(strings.TrimSpace(sessionID))
+	return unit != nil && unit.ChatState().Running
+}
+
+// resumeLoadsInBackgroundLocked 报告目标会话的**冷加载能不能丢后台**（前端先看到
+// 骨架、"恢复中"动效，内容随后发布）。三条判据，缺一不可：
+//
+//	① 目标自己在跑 → 不能阻塞：它随时可能产出，同步装载会把这条会话的入口堵住；
+//	② 目标仍在**内容 LRU 窗口**里 → 重读很便宜，而且马上会被再次用到，丢后台、
+//	   立刻回视图更划算；
+//	③ 真冷（已出窗口）→ **同步**装载。这一步本来就要等磁盘，等是诚实的——假装
+//	   秒回只会让用户对着骨架干等，还不如让他等一个确定的加载。
+func (service *Service) resumeLoadsInBackgroundLocked(sessionID string) bool {
+	if service.chatRunningForSessionLocked(sessionID) {
+		return true
+	}
+	residency := service.components.residencyRuntime
+	if residency == nil {
+		return false
+	}
+	return residency.ContentInLRUWindowLocked(sessionID)
+}
+
 // mirrorActiveChatLocked 把当前活跃会话的聊天运行态写入会话 view（阶段 1：
 // Snapshot.Chat 由 view 统一镜像；切换会话后调用保证前端读到活跃会话状态）。
 func (service *Service) mirrorActiveChatLocked() {

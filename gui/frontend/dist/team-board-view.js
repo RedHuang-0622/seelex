@@ -1793,8 +1793,8 @@ export const TEAM_BOARD_CSS = `
 .team-gantt-scroll::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--r-sm); border: 2px solid transparent; background-clip: padding-box; }
 .team-gantt-content { min-width: calc(var(--team-gantt-label-w, 236px) + 520px); }
 .team-gantt-ruler, .team-gantt-group-row, .team-gantt-item-row { display: grid; grid-template-columns: var(--team-gantt-label-w, 236px) minmax(520px, 1fr); }
-.team-gantt-ruler { position: sticky; top: 0; z-index: 8; height: 44px; border-bottom: 1px solid var(--border); background: var(--panel-solid); }
-.team-gantt-ruler-label { position: sticky; left: 0; z-index: 10; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; padding: 0 10px; border-right: 1px solid var(--border); background: var(--panel-solid); }
+.team-gantt-ruler { position: sticky; top: 0; z-index: var(--layer-local-2, 2); height: 44px; border-bottom: 1px solid var(--border); background: var(--panel-solid); }
+.team-gantt-ruler-label { position: sticky; left: 0; z-index: var(--layer-local-4, 4); display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; padding: 0 10px; border-right: 1px solid var(--border); background: var(--panel-solid); }
 .team-gantt-ruler-label b { font-size: var(--text-xs); color: var(--text-strong); }
 .team-gantt-ruler-label small { color: var(--faint); font-size: var(--text-xs); }
 .team-gantt-ruler-plot { position: relative; overflow: hidden; }
@@ -1806,7 +1806,7 @@ export const TEAM_BOARD_CSS = `
 .team-gantt-group { border-top: 1px solid var(--border); }
 .team-gantt-group:first-child { border-top: 0; }
 .team-gantt-group-row { min-height: 44px; }
-.team-gantt-group-label { position: sticky; left: 0; z-index: 5; display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; padding: 6px 8px; border-right: 1px solid var(--border); background: var(--panel-solid); }
+.team-gantt-group-label { position: sticky; left: 0; z-index: var(--layer-local-3, 3); display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; padding: 6px 8px; border-right: 1px solid var(--border); background: var(--panel-solid); }
 .team-gantt-group[data-locked="true"] .team-gantt-group-label { border-left-style: dashed; }
 .team-gantt-group-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .team-gantt-group-icon { display: inline-flex; color: var(--text-dim); }
@@ -1815,11 +1815,11 @@ export const TEAM_BOARD_CSS = `
 .team-gantt-summary-bar { position: absolute; top: 50%; left: calc(var(--start) * 100%); width: calc(var(--span) * 100%); height: 22px; overflow: hidden; transform: translateY(-50%); border: 1px solid var(--bar-edge, var(--border-strong)); border-radius: var(--r-sm); background: var(--bar-surface, var(--surface-2)); opacity: 1; }
 /* 进度层：宽度 = 真实 done/total。它不是「装饰淡色」，是唯一表达「这块做到几成」的东西。 */
 .team-gantt-summary-progress { position: absolute; inset: 0 auto 0 0; width: calc(var(--progress, 0) * 100%); background: var(--bar-progress, var(--surface-3)); }
-.team-gantt-summary-label { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; height: 100%; font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 700; color: var(--text-strong); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.team-gantt-summary-label { position: relative; z-index: var(--layer-local-1, 1); display: flex; align-items: center; justify-content: center; height: 100%; font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 700; color: var(--text-bright); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .team-gantt-empty-plot { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--faint); font-size: var(--text-xs); }
 .team-gantt-item-row { min-height: 40px; border-top: 1px solid var(--border-hairline); }
 .team-gantt-item-row:hover { background: color-mix(in srgb, var(--text-strong) 3%, transparent); }
-.team-gantt-item-label { position: sticky; left: 0; z-index: 5; display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; padding: 5px 8px; border-right: 1px solid var(--border); background: var(--panel-solid); }
+.team-gantt-item-label { position: sticky; left: 0; z-index: var(--layer-local-3, 3); display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; padding: 5px 8px; border-right: 1px solid var(--border); background: var(--panel-solid); }
 .team-gantt-item-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .team-gantt-item-meta { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 .team-gantt-item-role { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-family: var(--font-mono); font-size: var(--text-xs); }
@@ -1834,9 +1834,9 @@ export const TEAM_BOARD_CSS = `
    它**不改变文字底色**——文字在它上面一层，且两层都保证 --text-strong 的对比度。 */
 .team-gantt-bar-progress { position: absolute; inset: 0 auto 0 0; width: calc(var(--progress, 0) * 100%); background: var(--bar-progress); }
 /* 文字层：z-index 高于进度层，永远压在填充之上；11px（--text-xs）而不是 9.5px。 */
-.team-gantt-bar-content { position: relative; z-index: 1; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 6px; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1; }
-.team-gantt-bar-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text-strong); }
-.team-gantt-bar-percent { flex: none; font-weight: 700; color: var(--text-mid); font-variant-numeric: tabular-nums; }
+.team-gantt-bar-content { position: relative; z-index: var(--layer-local-1, 1); display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 6px; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1; }
+.team-gantt-bar-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text-bright); }
+.team-gantt-bar-percent { flex: none; font-weight: 700; color: var(--text-bright); font-variant-numeric: tabular-nums; }
 /* 撞色第二通道改由头像几何承担：同一色槽的两位 teammate 仍有不同图案。 */
 .team-gantt-item-plot:hover .team-gantt-bar { box-shadow: 0 0 0 1px color-mix(in srgb, var(--row-line, var(--border-strong)) 40%, transparent); }
 .team-gantt-bar[data-eff="pending"] { border-style: dashed; }
@@ -1875,14 +1875,22 @@ export const TEAM_BOARD_CSS = `
 .team-board [data-eff="failed"] { --row-line: var(--status-failed); }
 .team-board [data-eff="pending"] { --row-line: var(--status-idle); }
 /* 任务条的派生色只由 --row-line 推一次：五个状态共用这一条算式，不各写一套。
-   --bar-edge 向 --text-strong 压暗 18%：状态色单用（如 --status-done）在暖白纸上只有
-   2.9:1，压暗后 ≥4:1，任务条的"形状"因此不再依赖透明度或阴影。
-   --bar-surface / --bar-progress 是同一色相的 12% / 45% 两档：填充与底之间 1.7:1 的台阶
-   足够读出"填了多少"，而 --text-strong 压在两档上都还有 ≥7:1。 */
+   --bar-edge 向 --text-strong 压暗 10%：状态色单用（如 --status-done）在暖白纸上只有
+   2.9:1，90% 档后 ≥3.9:1（深色 ≥5.7:1），任务条的"形状"因此不依赖透明度或阴影。
+   --bar-surface / --bar-progress 是同一色相的 30% / 64% 两档：底与纸面之间
+   1.36–1.46:1（深色 1.72–2.01:1，比旧 12% 档清楚一倍），填充与底之间 1.38–1.72:1 的
+   台阶读得出"填了多少"；文字改用 --text-bright（浅色近黑 / 深色纯白，随深浅基座各给一档），压在两档上
+   最差 4.75:1（深色 running）、浅色 ≥7.2:1 —— 数值由 team-board-view.test.mjs 的
+   对比度用例按 token 现算，不靠注释当承诺。 */
 .team-board [data-eff] {
-  --bar-surface: color-mix(in srgb, var(--row-line, var(--border-strong)) 12%, var(--surface));
-  --bar-progress: color-mix(in srgb, var(--row-line, var(--border-strong)) 45%, var(--surface));
-  --bar-edge: color-mix(in srgb, var(--row-line, var(--border-strong)) 82%, var(--text-strong));
+  --bar-surface: color-mix(in srgb, var(--row-line, var(--border-strong)) 30%, var(--surface));
+  --bar-progress: color-mix(in srgb, var(--row-line, var(--border-strong)) 64%, var(--surface));
+  --bar-edge: color-mix(in srgb, var(--row-line, var(--border-strong)) 90%, var(--text-strong));
+}
+/* 深色基座把填充收一档：深色状态色本身更亮，56% 是"白字仍 ≥4.5:1"的上限（64% 时
+   running 只剩 3.9:1）。底色不收：深色纸面更暗，30% 档的底反而更清楚。 */
+[data-theme="dark"] .team-board [data-eff] {
+  --bar-progress: color-mix(in srgb, var(--row-line, var(--border-strong)) 56%, var(--surface));
 }
 .team-wi[data-eff="pending"] { border-style: dashed; }
 /* ── teammate 条目（一行一位）────────────────────────────────────────────────── */
@@ -1931,7 +1939,7 @@ export const TEAM_BOARD_CSS = `
 .team-activity-item::before { content: ""; position: absolute; left: 7px; top: 0; bottom: 0; width: 1px; background: var(--border-hairline); }
 .team-activity-item:first-child::before { top: 11px; }
 .team-activity-item:last-child::before { bottom: auto; height: 11px; }
-.team-activity-icon { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-top: 1px; background: var(--panel-solid); color: var(--text-dim); }
+.team-activity-icon { position: relative; z-index: var(--layer-local-1, 1); display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-top: 1px; background: var(--panel-solid); color: var(--text-dim); }
 .team-activity-item.is-emphasis .team-activity-icon { color: var(--status-failed); }
 .team-activity-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .team-activity-head { display: flex; align-items: baseline; gap: 5px; min-width: 0; font-size: var(--text-xs); }
@@ -1951,7 +1959,7 @@ export const TEAM_BOARD_CSS = `
 .team-page.is-empty { color: var(--text-dim); }
 /* 上栏 = 抬头 + 切换行，三种页逐字同形，并且**钉在弹窗顶部**：滚到页中段、来回切子页时
    "这是哪一页、有哪几个页签"始终在眼前。粘住的行必须给实色背景，否则正文会从底下透出来。 */
-.team-page-top { position: sticky; top: 0; z-index: 3; display: flex; flex-direction: column; gap: 8px; padding-bottom: 6px; background: var(--panel-solid); }
+.team-page-top { position: sticky; top: 0; z-index: var(--layer-sticky, 10); display: flex; flex-direction: column; gap: 8px; padding-bottom: 6px; background: var(--panel-solid); }
 .team-page-head { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .team-page-head-line { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .team-page-head-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }

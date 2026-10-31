@@ -244,7 +244,7 @@ func (service *Service) assembleSessionUseCaseApplications(restore sessionRestor
 			defer service.ViewMu.RUnlock()
 			return applicationsession.ResumeState{
 				Hot:       service.sessionLoaded(sessionID),
-				Running:   service.anyChatRunningLocked(),
+				AsyncLoad: service.resumeLoadsInBackgroundLocked(sessionID),
 				Restoring: service.components.view.IsRestoringLocked(sessionID),
 				Previous:  service.Core.Snapshot.Session.ID,
 			}
@@ -252,8 +252,10 @@ func (service *Service) assembleSessionUseCaseApplications(restore sessionRestor
 		PointViewAtRestoringShell: func(sessionID string) bool {
 			return service.components.sessionHistoryRuntime.PointViewAtRestoringShell(sessionID)
 		},
-		HotAttach:      service.hotAttachSession,
-		MarkViewIntent: func(sessionID string) { service.components.view.MarkSessionViewIntent(sessionID) },
+		HotAttach: service.hotAttachSession,
+		MarkViewIntent: func(sessionID string) uint64 {
+			return service.components.view.MarkSessionViewIntent(sessionID)
+		},
 		BeginAsyncRestore: func(sessionID string) (uint64, error) {
 			return service.components.sessionHistoryRuntime.BeginAsyncRestore(sessionID)
 		},
@@ -312,7 +314,11 @@ func (service *Service) assembleSessionRestoreComponents() sessionRestoreCompone
 				Latest:      service.components.view.SessionViewIntentLocked(sessionID) == epoch,
 			}
 		},
-		HotAttach:                 service.hotAttachSession,
+		HotAttach: func(previousID string) error {
+			// 恢复失败回退到上一个会话：同样领一个新的全局视图序号，让这次回退
+			// 参与视图归属的 CAS（否则会被别处的旧请求倒灌）。
+			return service.hotAttachSession(previousID, service.components.view.MarkSessionViewIntent(previousID))
+		},
 		ResetDraft:                draftReset.Reset,
 		PublishViewSessionChanged: service.publishViewSessionChanged,
 	})

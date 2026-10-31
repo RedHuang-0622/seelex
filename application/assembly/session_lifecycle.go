@@ -7,8 +7,8 @@ package assembly
 // hotAttachSession 热加载：目标会话已驻留（引擎实例在内存，含运行中），
 // 只换视图指针 + 投影会话 scope；不重建历史、不触碰 X/M/R（不变量 Ⅱ）。
 // 运行中会话也允许回看（design-model 第 5 节决策：热加载支持运行中查看）。
-func (service *Service) hotAttachSession(sessionID string) error {
-	_, err := service.components.sessionHistoryRuntime.AttachSession(sessionID, &service.Core.Snapshot)
+func (service *Service) hotAttachSession(sessionID string, epoch uint64) error {
+	_, err := service.components.sessionHistoryRuntime.AttachSession(sessionID, epoch, &service.Core.Snapshot)
 	return err
 }
 

@@ -94,9 +94,10 @@ func (h *continuationAdapter) facts(sessionID string) ContinuationFacts {
 		if task := h.deps.Turns.TaskStateFor(sessionID); task != nil {
 			facts.TurnStatus = task.Status
 			facts.RequestID = strings.TrimSpace(task.RequestID)
-			// 中断时刻只在"上一回合确实是硬中断"时当作 stalled 起点。
-			if task.Status == dto.TurnInterrupted {
-				facts.InterruptedAt = task.UpdatedAt
+			// 轮边界时刻：只要上一回合走到了终态（正常收尾或硬中断），就记下它落盘的
+			// 时刻，供横条算"这一轮等待已经多久"。不属于轮终态的状态不记。
+			if turnEnded(task.Status) && !task.UpdatedAt.IsZero() {
+				facts.EndedAt = task.UpdatedAt
 			}
 		}
 		if facts.RequestID == "" {
@@ -115,7 +116,8 @@ func (h *continuationAdapter) facts(sessionID string) ContinuationFacts {
 		}
 	}
 	ledger := model.DeriveContinuationLedger(facts.GoalID, state.Continuations)
-	facts.Attempts = ledger.Attempts
+	facts.Attempts = ledger.RetryAttempts
+	facts.LastRetryAt = ledger.LastRetryAt
 	facts.LastAttemptAt = ledger.LastAttemptAt
 	facts.Continued = ledger.Continued
 	facts.Truncated = ledger.Truncated

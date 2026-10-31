@@ -1186,7 +1186,7 @@ test("进度层与文字层分离：条体不透明、文字压在进度之上�
   assert.ok(TEAM_BOARD_CSS.includes("border-radius: var(--r-sm)"), "任务条圆角走 token（4–6px 档）");
   assert.ok(TEAM_BOARD_CSS.includes("height: 24px"), "五个状态同一几何高度");
   assert.ok(TEAM_BOARD_CSS.includes(".team-gantt-bar-progress { position: absolute; inset: 0 auto 0 0; width: calc(var(--progress, 0) * 100%)"));
-  assert.ok(TEAM_BOARD_CSS.includes(".team-gantt-bar-content { position: relative; z-index: 1;"));
+  assert.ok(TEAM_BOARD_CSS.includes(".team-gantt-bar-content { position: relative; z-index: var(--layer-local-1, 1);"));
   assert.ok(TEAM_BOARD_CSS.includes("font-size: var(--text-xs)"), "任务条文字走 11px token，不再写 9.5px");
   // 整个看板 CSS 里不再有裸像素字号：四档自造小字（9 / 9.5 / 10 / 10.5px）已收口到 token。
   assert.equal(/font-size:\s*[0-9.]+px/.test(TEAM_BOARD_CSS), false, "看板 CSS 不许再写裸像素字号");
@@ -1260,7 +1260,13 @@ test("(u) TEAM_BOARD_CSS 一个自造色值都不许有：身份色走 styles.cs
     assert.equal(styles.split(token).length - 1, 2, `${token} 必须恰好在浅色 :root 与深色基座各定义一次`);
   }
   assert.equal(TEAM_BOARD_CSS.includes("--team-dag-ms-tone"), false, "里程碑私有淡色整条退场");
-  assert.doesNotMatch(TEAM_BOARD_CSS, /\[data-theme="dark"\]/, "看板不再手写第二套深色样式");
+  // 深色不写第二套色值：唯一允许的 [data-theme="dark"] 块只能调**混色比例**
+  // （--bar-progress 的百分比），因为深色基座里的状态色更亮，白字的上限更低；
+  // 一旦有人在这里写 hex / rgb() / 新状态色，就是又长回了第二套色板。
+  const darkBlocks = [...TEAM_BOARD_CSS.matchAll(/\[data-theme="dark"\][^{]*\{([^}]*)\}/g)].map((m) => m[1]);
+  assert.deepEqual(darkBlocks.length, 1, "看板只允许一处深色覆盖");
+  assert.match(darkBlocks[0], /--bar-progress:\s*color-mix\(in srgb, var\(--row-line[^)]*\)[^;]*\);/, "深色只调填充比例");
+  assert.doesNotMatch(darkBlocks[0], /#[0-9a-fA-F]{3,8}|rgba?\(|--status-/, "深色覆盖里不许出现色值或新状态色");
 });
 
 test("(v) styles.css 里没有第二份看板 CSS（唯一来源是 TEAM_BOARD_CSS）", () => {
@@ -1468,4 +1474,142 @@ test("(y) 恶意名字/依赖名零注入（格子、机读属性、title、详�
   assert.doesNotMatch(teamPage, /<img/);
   assert.doesNotMatch(teamPage, /<script/);
   assert.match(teamPage, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/);
+});
+
+// ── 任务条的鲜明度：三档混色的对比度按 token 现算 ────────────────────────────
+//
+// 上一版把条体底色压到 12% 混色，验收读数如实写着"条体 vs 纸面只有 1.02–1.09:1"——
+// 也就是**形状几乎看不见**，只剩一条 1px 描边在撑。这次的判据不再是"某个数看着行"，
+// 而是把 styles.css 的 token 与 TEAM_BOARD_CSS 的混色比例读出来现算对比度：
+//   · 文字 < 4.5:1 就红：白/黑字压在两档填充上都必须读得出状态词与百分数；
+//   · 描边 vs 纸面 < 2.9:1 就红：形状靠这条线，它不许退到看不见；
+//   · 底色 vs 纸面 < 1.18:1 就红："有个条在那儿"这件事必须有底色的功劳；
+//   · 底色 ↔ 填充的台阶落在 1.3–2.2:1：读得出"填了多少"，又不把两档染成一色。
+// 数值全部来自 token，换肤/换色只需重跑，不会出现注释里写着 4.2、实际只有 1.2 的情况。
+function boardCssBlock(css, selector) {
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const index = bare.indexOf(selector);
+  assert.notEqual(index, -1, `找不到规则 ${selector}`);
+  const open = bare.indexOf("{", index);
+  return bare.slice(open + 1, bare.indexOf("}", open));
+}
+
+function boardToken(block, name) {
+  const match = block.match(new RegExp(`${name}\\s*:\\s*([^;]+);`));
+  assert.ok(match, `缺 token ${name}`);
+  return match[1].trim();
+}
+
+function parseColorValue(value) {
+  const text = String(value).trim();
+  const hex = text.match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
+  if (hex) {
+    const raw = hex[1].length === 3 ? hex[1].split("").map((ch) => ch + ch).join("") : hex[1];
+    return [0, 2, 4].map((offset) => parseInt(raw.slice(offset, offset + 2), 16)).concat([1]);
+  }
+  const rgba = text.match(/^rgba\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)$/);
+  assert.ok(rgba, `认不出色值 ${text}`);
+  return [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), Number(rgba[4])];
+}
+
+function compositeOver(background, foreground) {
+  const alpha = foreground[3];
+  return [0, 1, 2].map((index) => Math.round(foreground[index] * alpha + background[index] * (1 - alpha)));
+}
+
+function mixWith(foreground, background, ratio) {
+  return [0, 1, 2].map((index) => Math.round(foreground[index] * ratio + background[index] * (1 - ratio)));
+}
+
+function channelLuminance(value) {
+  const channel = value / 255;
+  return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminance(rgb) {
+  return 0.2126 * channelLuminance(rgb[0]) + 0.7152 * channelLuminance(rgb[1]) + 0.0722 * channelLuminance(rgb[2]);
+}
+
+function contrastRatio(a, b) {
+  const high = Math.max(relativeLuminance(a), relativeLuminance(b));
+  const low = Math.min(relativeLuminance(a), relativeLuminance(b));
+  return (high + 0.05) / (low + 0.05);
+}
+
+// barMix 读"状态色 X% + 混进哪个 token"两件事：底色/填充混进 --surface，描边混进
+// --text-strong（压暗一档）。比例与去向都由 CSS 说了算，用例只负责现算对比度。
+function barMix(block, name) {
+  const value = boardToken(block, name);
+  const match = value.match(/(\d+(?:\.\d+)?)%\s*,\s*var\((--[a-z-]+)\)/);
+  assert.ok(match, `${name} 应当是"状态色 X% + 某个 token"的混色，实际 ${value}`);
+  return { percent: Number(match[1]) / 100, into: match[2] };
+}
+
+test("任务条鲜明度：底色 / 填充 / 描边三档的对比度由 token 现算，两轴都过线", () => {
+  const lightRoot = STYLES.match(/:root\s*\{([\s\S]*?)\n\}/)[1];
+  const darkRoot = STYLES.match(/:root\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/)[1];
+  const boardBase = boardCssBlock(TEAM_BOARD_CSS, ".team-board [data-eff] {");
+  const boardDark = boardCssBlock(TEAM_BOARD_CSS, '[data-theme="dark"] .team-board [data-eff]');
+
+  const surfaceMix = barMix(boardBase, "--bar-surface");
+  const progressMixBase = barMix(boardBase, "--bar-progress");
+  const edgeMix = barMix(boardBase, "--bar-edge");
+  const darkProgressMix = barMix(boardDark, "--bar-progress");
+
+  assert.equal(surfaceMix.into, "--surface", "底色混进纸面侧 → 用 --surface");
+  assert.equal(progressMixBase.into, "--surface", "填充混进纸面侧 → 用 --surface");
+  assert.equal(edgeMix.into, "--text-strong", "描边向文字色压暗 → 用 --text-strong");
+  const surfacePercent = surfaceMix.percent;
+  const progressPercent = progressMixBase.percent;
+  const edgePercent = edgeMix.percent;
+  const darkProgressPercent = darkProgressMix.percent;
+
+  // 不许悄悄退回洗淡档（上一版是 12% / 45%）。
+  assert.ok(surfacePercent >= 0.28, `底色档位 ${surfacePercent} 太低：条体在纸上又会看不见`);
+  assert.ok(progressPercent >= 0.5, `填充档位 ${progressPercent} 太低：填了多少读不出来`);
+
+  const modes = [
+    ["light", lightRoot, progressPercent],
+    ["dark", darkRoot, darkProgressPercent],
+  ];
+  const statuses = ["--status-running", "--status-done", "--status-failed", "--status-info", "--status-idle"];
+
+  for (const [mode, root, progressMix] of modes) {
+    const surface = parseColorValue(boardToken(root, "--surface"));
+    const panel = parseColorValue(boardToken(root, "--panel"));
+    const panelSolid = parseColorValue(boardToken(root, "--panel-solid"));
+    const ink = parseColorValue(boardToken(root, "--text-bright"));
+    // 纸面 = 看板滚动容器的真实底色（--panel-solid 以 .97 盖在 --panel 上，要合成）
+    const paper = compositeOver(panel, panelSolid);
+
+    for (const status of statuses) {
+      const line = parseColorValue(boardToken(root, status));
+      const body = mixWith(line, surface, surfacePercent);
+      const fill = mixWith(line, surface, progressMix);
+      const edge = mixWith(line, parseColorValue(boardToken(root, "--text-strong")), edgePercent);
+
+      assert.ok(
+        contrastRatio(ink, body) >= 4.5,
+        `${mode} ${status}：条上文字压在底色上只有 ${contrastRatio(ink, body).toFixed(2)}:1（要 ≥4.5）`
+      );
+      assert.ok(
+        contrastRatio(ink, fill) >= 4.5,
+        `${mode} ${status}：条上文字压在填充上只有 ${contrastRatio(ink, fill).toFixed(2)}:1（要 ≥4.5；深色基座靠把填充收到 ${darkProgressPercent} 才过得去）`
+      );
+      assert.ok(
+        contrastRatio(edge, paper) >= 2.9,
+        `${mode} ${status}：描边对纸面只有 ${contrastRatio(edge, paper).toFixed(2)}:1（形状全靠它，要 ≥2.9）`
+      );
+      assert.ok(
+        contrastRatio(body, paper) >= 1.18,
+        `${mode} ${status}：条体底色对纸面只有 ${contrastRatio(body, paper).toFixed(2)}:1（要 ≥1.18，上一版只有 1.02）`
+      );
+      assert.ok(
+        contrastRatio(fill, paper) >= 1.6,
+        `${mode} ${status}：填充对纸面只有 ${contrastRatio(fill, paper).toFixed(2)}:1（要 ≥1.6）`
+      );
+      const step = contrastRatio(body, fill);
+      assert.ok(step >= 1.3 && step <= 2.2, `${mode} ${status}：底色↔填充的台阶 ${step.toFixed(2)}:1 不在 1.3–2.2`);
+    }
+  }
 });

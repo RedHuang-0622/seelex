@@ -109,7 +109,8 @@ func (h *continuationHost) factsFor(string) ContinuationFacts {
 	return h.factsLocked()
 }
 
-// factsLocked 的派生口径与真实存档适配器一致（见 model.ContinuationAttempt 注释）。
+// factsLocked 的派生口径与真实存档适配器一致：直接走 model.DeriveContinuationLedger
+// （唯一派生点），不在用例里另抄一份计数逻辑——抄一份就等于把"被测口径"复制到测试里。
 func (h *continuationHost) factsLocked() ContinuationFacts {
 	facts := ContinuationFacts{
 		GoalID:        h.goalID,
@@ -120,35 +121,14 @@ func (h *continuationHost) factsLocked() ContinuationFacts {
 		StoppedByUser: h.stoppedByUser,
 		Paused:        h.paused,
 		PausedGoalID:  h.pausedGoalID,
-		Continued:     map[string]bool{},
-		Truncated:     map[string]bool{},
+		EndedAt:       h.clock,
 	}
-	attempts := 0
-	var lastAttempt time.Time
-	for _, record := range h.records {
-		if record.GoalID != h.goalID {
-			continue
-		}
-		key := continuationKey(record.GoalID, record.RequestID)
-		switch {
-		case record.Truncated:
-			// 截断没发出续跑：只记止步痕，不挡人工恢复。
-			facts.Truncated[key] = true
-		case record.Manual && record.Attempt <= 0:
-			// 人工恢复的**清零标记**（Attempt=0）：计数从这里重新数。
-			attempts = 0
-			lastAttempt = time.Time{}
-		case record.Attempt <= 0:
-			// 没有任何意义的记录（不计数、不挡续跑）。
-		default:
-			// 真发过一次续跑（Manual=true 表示这一次是 ⟳ 触发的）。
-			facts.Continued[key] = true
-			attempts++
-			lastAttempt = record.At
-		}
-	}
-	facts.Attempts = attempts
-	facts.LastAttemptAt = lastAttempt
+	ledger := model.DeriveContinuationLedger(h.goalID, h.records)
+	facts.Attempts = ledger.RetryAttempts
+	facts.LastRetryAt = ledger.LastRetryAt
+	facts.LastAttemptAt = ledger.LastAttemptAt
+	facts.Continued = ledger.Continued
+	facts.Truncated = ledger.Truncated
 	return facts
 }
 
@@ -310,17 +290,72 @@ func TestContinuationSkipsUserStoppedTurn(t *testing.T) {
 	}
 }
 
-// ① 防呆：TurnBlocked / TurnNeedsUserDecision 是"等人"，不是"被中断"。
-func TestContinuationSkipsWaitingForUserOrExternal(t *testing.T) {
-	for _, status := range []dto.TurnStatus{dto.TurnBlocked, dto.TurnNeedsUserDecision, dto.TurnCompleted, dto.TurnFailed} {
+// ② C2 的口径（2026-11 用户裁决）：**跑到轮边界就判**，不是只认"被硬中断"。
+//
+//	正常收尾（completed）/ 有界失败（failed）/ 硬中断（interrupted）都算"上一回合结束了"，
+//	goal 还没收口就要接着开下一轮；`blocked` 与 `needs_user_decision` 是"等人"，不续。
+func TestContinuationFiresOnEveryTurnEndButNotOnWaitingForUser(t *testing.T) {
+	// 结束即续：三档都要发出去。
+	for _, status := range []dto.TurnStatus{dto.TurnCompleted, dto.TurnInterrupted, dto.TurnFailed} {
+		host := newContinuationHost()
+		host.mu.Lock()
+		host.turnStatus = status
+		host.mu.Unlock()
+		host.application().TriggerGoalContinuations(continuationTestSession, map[string]struct{}{})
+		if got := host.submitCount(); got != 1 {
+			t.Fatalf("终态 %v 是轮边界，该续 1 次，实得 %d", status, got)
+		}
+	}
+	// 等人不续：这是"自问自答"的边界。未结束（progressing/idle/unknown）同样不续。
+	for _, status := range []dto.TurnStatus{
+		dto.TurnBlocked, dto.TurnNeedsUserDecision,
+		dto.TurnProgressing, dto.TurnIdle, dto.TurnUnknown,
+	} {
 		host := newContinuationHost()
 		host.mu.Lock()
 		host.turnStatus = status
 		host.mu.Unlock()
 		host.application().TriggerGoalContinuations(continuationTestSession, map[string]struct{}{})
 		if got := host.submitCount(); got != 0 {
-			t.Fatalf("终态 %v 被当成「被中断」续跑了 %d 次", status, got)
+			t.Fatalf("终态 %v 不该被自动续跑，实得 %d 次", status, got)
 		}
+	}
+}
+
+// ②-b 两类续跑的刹车口径不同：正常收尾的续跑是**推进**，不占重试预算、不退避。
+func TestProgressionContinuationDoesNotConsumeRetryBudgetOrBackoff(t *testing.T) {
+	host := newContinuationHost()
+	host.mu.Lock()
+	host.limits = limit.ContinuationLimits{
+		Enabled: true, MaxAttemptsPerGoal: 1, BackoffSec: 300, MaxBackoffSec: 600,
+	}
+	host.mu.Unlock()
+	application := host.application()
+	// 连做 5 轮"正常收尾"：每一轮都要立刻发出下一轮（上限 1 与 300s 退避都不该生效），
+	// 因为推进型续跑不进重试账。
+	for round := 1; round <= 5; round++ {
+		host.mu.Lock()
+		host.turnStatus = dto.TurnCompleted
+		host.requestID = fmt.Sprintf("req-done-%d", round)
+		host.running = false
+		host.mu.Unlock()
+		if pending := application.TriggerGoalContinuations(continuationTestSession, map[string]struct{}{}); pending != 0 {
+			t.Fatalf("第 %d 轮 pending = %d, want 0（推进型不该退避）", round, pending)
+		}
+		if got := host.submitCount(); got != round {
+			t.Fatalf("第 %d 轮提交数 = %d, want %d", round, got, round)
+		}
+	}
+	if got := host.countTruncated(); got != 0 {
+		t.Fatalf("推进型续跑被重试上限截断了 %d 次", got)
+	}
+	// 重试预算一点没被消耗：现在来一次硬中断，仍然立刻能续。
+	host.interrupt("req-interrupted", ContinuationReasonProvider)
+	if pending := application.TriggerGoalContinuations(continuationTestSession, map[string]struct{}{}); pending != 0 {
+		t.Fatalf("重试 pending = %d, want 0（推进型没消耗重试预算）", pending)
+	}
+	if got := host.submitCount(); got != 6 {
+		t.Fatalf("重试后的提交数 = %d, want 6", got)
 	}
 }
 
@@ -495,7 +530,7 @@ func TestContinuationBackoffDelaysNextAttempt(t *testing.T) {
 	}
 	// 已经续过一次（req-1，就在此刻），现在又断在 req-2。
 	host.records = append(host.records, model.ContinuationAttempt{
-		At: host.clock, GoalID: host.goalID, RequestID: "req-1", Attempt: 1,
+		At: host.clock, GoalID: host.goalID, RequestID: "req-1", Attempt: 1, Retry: true,
 	})
 	host.mu.Unlock()
 	host.interrupt("req-2", ContinuationReasonProvider)

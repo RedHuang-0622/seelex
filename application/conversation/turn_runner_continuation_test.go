@@ -47,14 +47,14 @@ func (h *continuationSignalHarness) gate() *execution.ContinuationApplication {
 	return execution.NewContinuation(execution.ContinuationDeps{
 		Facts: func(string) execution.ContinuationFacts {
 			return execution.ContinuationFacts{
-				GoalID:        "goal-1",
-				GoalStatus:    dto.GoalRunDoing,
-				GoalTitle:     "回合休止点只判一次",
-				TurnStatus:    dto.TurnInterrupted,
-				RequestID:     "req-1",
-				Continued:     map[string]bool{},
-				Truncated:     map[string]bool{},
-				InterruptedAt: time.Unix(1_700_000_000, 0),
+				GoalID:     "goal-1",
+				GoalStatus: dto.GoalRunDoing,
+				GoalTitle:  "回合休止点只判一次",
+				TurnStatus: dto.TurnInterrupted,
+				RequestID:  "req-1",
+				Continued:  map[string]bool{},
+				Truncated:  map[string]bool{},
+				EndedAt:    time.Unix(1_700_000_000, 0),
 			}
 		},
 		SessionIdle: func(string) bool { return true },

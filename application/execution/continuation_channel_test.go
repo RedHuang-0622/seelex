@@ -150,7 +150,8 @@ func (h *channelHost) sessionLocked(sessionID string) *channelSession {
 	return session
 }
 
-// factsFor 的派生口径与真实存档适配器一致（见 model.ContinuationAttempt 注释）。
+// factsFor 的派生口径与真实存档适配器一致：走 model.DeriveContinuationLedger
+// （唯一派生点），用例不另抄一份计数。
 func (h *channelHost) factsFor(sessionID string) ContinuationFacts {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -165,30 +166,14 @@ func (h *channelHost) factsFor(sessionID string) ContinuationFacts {
 		StoppedByUser: session.stoppedByUser,
 		Paused:        session.paused,
 		PausedGoalID:  session.pausedGoalID,
-		Continued:     map[string]bool{},
-		Truncated:     map[string]bool{},
+		EndedAt:       h.clock,
 	}
-	attempts := 0
-	var lastAttempt time.Time
-	for _, record := range session.records {
-		if record.GoalID != session.goalID {
-			continue
-		}
-		key := continuationKey(record.GoalID, record.RequestID)
-		switch {
-		case record.Truncated:
-			facts.Truncated[key] = true
-		case record.Manual && record.Attempt <= 0:
-			attempts, lastAttempt = 0, time.Time{}
-		case record.Attempt <= 0:
-		default:
-			facts.Continued[key] = true
-			attempts++
-			lastAttempt = record.At
-		}
-	}
-	facts.Attempts = attempts
-	facts.LastAttemptAt = lastAttempt
+	ledger := model.DeriveContinuationLedger(session.goalID, session.records)
+	facts.Attempts = ledger.RetryAttempts
+	facts.LastRetryAt = ledger.LastRetryAt
+	facts.LastAttemptAt = ledger.LastAttemptAt
+	facts.Continued = ledger.Continued
+	facts.Truncated = ledger.Truncated
 	return facts
 }
 

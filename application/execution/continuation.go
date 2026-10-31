@@ -1,10 +1,22 @@
 package execution
 
-// continuation.go — goal 未收口 + 被硬中断时的**自动续跑**，以及它的两个人工
+// continuation.go — goal 未收口时在**轮边界**的**自动续跑**，以及它的两个人工
 // 控制位：⏸ 暂停 / ⟳ 继续。
 //
 // 设计：docs/arch/goal-auto-continue.md（§2 触发/输入/防呆/可观测，§2.8 两层状态机
 // 与两条通道）。
+//
+// **触发点是轮边界，不是"被中断"**（§2.1 C2，2026-11 用户裁决）：一轮结束了
+// （正常收尾 / 硬中断 / 有界失败——见 turnEnded）就问一次"goal 还在做吗、用户按停了吗"，
+// 还在做且没按停 ⇒ 合成一条"继续"输入，继承本轮上下文开下一轮。**普通收尾也会续**，
+// 这正是"goal 驱动多轮"的本体；`TurnNeedsUserDecision` / `TurnBlocked` 是"等人"，
+// 不在此列（自动续跑会变成自问自答）。
+//
+// **续跑分两类，刹车口径不同**（§2.3 防呆 2）：
+//   - 推进型（上一轮 TurnCompleted）：goal 还没收口就接着干，**不计数、不退避**——
+//     它是推进不是重试，退避只会把正常工作拖成 10 分钟一轮；
+//   - 重试型（上一轮 TurnInterrupted / TurnFailed）：**计入重试上限 + 退避**，
+//     触顶就停（记一条 truncated 止步痕），等人工 ⟳ 清零重来。
 //
 // **两条通道，不是一个 bool**（§2.8.0 / §2.8.2 / §2.8.3）：
 //
@@ -79,14 +91,16 @@ type ContinuationFacts struct {
 	// PausedGoalID 是暂停**绑定在哪张 goal 上**：只有它等于 GoalID 时层二才算 paused，
 	// 否则读成 continue（换 goal 不残留，旧档没绑定同样不继承）。见 dto.DeriveGoalRunState。
 	PausedGoalID string
-	// Attempts 是同一 goal 的连续续跑次数（人工恢复后归零）。
+	// Attempts 是同一 goal 的**重试型**续跑连续次数（推进型不计入；人工恢复后归零）。
 	Attempts int
-	// LastAttemptAt 是最近一次续跑的发起时刻（退避判据）。
+	// LastRetryAt 是最近一次**重试型**续跑的发起时刻（退避判据）。
+	LastRetryAt time.Time
+	// LastAttemptAt 是最近一次**任意**续跑的发起时刻（横条计时用，不参与回滚判据）。
 	LastAttemptAt time.Time
-	// InterruptedAt 是上一回合被硬中断的时刻（存档里那个回合终态的写入时间）。
-	// 它只喂横条的"stalled 多久"（ContinuationStatus.StalledFor），不参与放行判据：
+	// EndedAt 是上一回合终态落盘的时刻（硬中断**或**正常收尾都算）。
+	// 它只喂横条的"这一轮等待已经多久"（ContinuationStatus.StalledFor），不参与放行判据：
 	// 判据只看 TurnStatus，不看时刻。
-	InterruptedAt time.Time
+	EndedAt time.Time
 	// Continued 是"真的发过一次续跑"的 (GoalID, RequestID) 集合（⑤ 幂等权威判据）。
 	// **截断记录不在这个集合里**：截断没发出任何续跑，所以人工恢复（⟳）之后
 	// 同一中断点还能再试一次——这是"继续"按钮在触顶之后仍然有用的原因。
@@ -129,14 +143,16 @@ type ContinuationStatus struct {
 	GoalStatus    dto.GoalRunStatus
 	Substate      dto.GoalRunSubstate
 	RequestID     string
-	Stalled       bool // 未收口 + 被硬中断 + 没停 + AutoContinue()（横条该出现）
-	Paused        bool // ⏸ 已按下（层二 = paused；横条显示"已暂停"）
-	Truncated     bool // 已达上限，自动续跑停了（等人工 ⟳）
+	Stalled bool // 未收口 + 走到轮边界 + 没停 + AutoContinue()（横条该出现，给 ⏸ 用）
+	Paused  bool // ⏸ 已按下（层二 = paused；横条显示"已暂停"）
+	// Truncated 只对**重试型**成立：重试次数已触顶，自动重试停了（等人工 ⟳ 清零）。
+	// 推进型续跑不受这个上限约束，所以正常收尾的循环不会显示"已触顶"。
+	Truncated     bool
 	Attempts      int
 	MaxAttempts   int
 	NextAttemptAt time.Time // 退避期的下次尝试时刻（零值 = 无退避在等）
 	// StalledSince / StalledFor 是"这条横条已经挂了多久"（只读展示）：起点是
-	// 中断时刻与最近一次续跑时刻里**较晚**的那个，终点由 Now 给。Stalled=false
+	// 回合终态时刻与最近一次续跑时刻里**较晚**的那个，终点由 Now 给。Stalled=false
 	// 时两者为零值（没在等，就没有时长可言）。
 	StalledSince time.Time
 	StalledFor   time.Duration
@@ -332,13 +348,14 @@ func (application *ContinuationApplication) Status(sessionID string) Continuatio
 	status.RequestID = facts.RequestID
 	status.Paused = state.Paused()
 	status.Attempts = facts.Attempts
-	status.Truncated = facts.Attempts >= limits.Attempts() ||
-		facts.Truncated[continuationKey(state.GoalID, facts.RequestID)]
+	status.Truncated = retryEnding(facts.TurnStatus) &&
+		(facts.Attempts >= limits.Attempts() ||
+			facts.Truncated[continuationKey(state.GoalID, facts.RequestID)])
 	status.Stalled = continuable(facts)
 	if status.Stalled {
-		// stalled 起点 = 中断时刻与最近一次续跑里较晚的那个（续过就从续的那一刻重算：
+		// stalled 起点 = 回合终态时刻与最近一次续跑里较晚的那个（续过就从续的那一刻重算：
 		// 横条说的是"这一轮等待已经多久了"，不是"第一次中断到现在多久"）。
-		since := facts.InterruptedAt
+		since := facts.EndedAt
 		if facts.LastAttemptAt.After(since) {
 			since = facts.LastAttemptAt
 		}
@@ -350,8 +367,8 @@ func (application *ContinuationApplication) Status(sessionID string) Continuatio
 			}
 		}
 	}
-	if delay := limits.Backoff(facts.Attempts); delay > 0 {
-		status.NextAttemptAt = facts.LastAttemptAt.Add(delay)
+	if delay := limits.Backoff(facts.Attempts); delay > 0 && retryEnding(facts.TurnStatus) {
+		status.NextAttemptAt = facts.LastRetryAt.Add(delay)
 	}
 	return status
 }
@@ -377,9 +394,9 @@ func (status ContinuationStatus) View() *dto.GoalContinuationView {
 }
 
 // evaluate 是唯一的判据实现：定时/信号驱动的扫描与人工恢复共用它，
-// 两条路径不可能漂成两套语义。manual=true 只跳过"上限 + 退避"两问
+// 两条路径不可能漂成两套语义。manual=true 只跳过"重试上限 + 重试退避"两问
 // （人工刚把计数清零，且是"现在就续"的明确意思），**不跳过任何安全门**
-// （未收口 / 真被中断 / 没被停止 / 没被暂停 / 空闲 / 幂等）。
+// （未收口 / 走到轮边界 / 没被停止 / 没被暂停 / 空闲 / 幂等）。
 func (application *ContinuationApplication) evaluate(sessionID string, triggered map[string]struct{}, manual bool) int {
 	limits := application.continuationLimits()
 	if !limits.On() { // 开关关 = 一次都不扫，也不写任何账
@@ -397,7 +414,7 @@ func (application *ContinuationApplication) evaluate(sessionID string, triggered
 		return 0
 	}
 	key := continuationKey(facts.GoalID, facts.RequestID)
-	// ⑤ 幂等：同一中断点只续一次（跨重启的唯一权威判据 = 落盘记录）。
+	// ⑤ 幂等：同一轮（同一 requestID）只续一次（跨重启的唯一权威判据 = 落盘记录）。
 	if facts.Continued[key] {
 		return 0
 	}
@@ -405,17 +422,19 @@ func (application *ContinuationApplication) evaluate(sessionID string, triggered
 		return 0
 	}
 	now := application.now()
-	if !manual {
-		// ④ 上限：触顶就停（记一条 truncated 打点，不静默重试）。
+	if !manual && retryEnding(facts.TurnStatus) {
+		// ④ 上限：重试触顶就停（记一条 truncated 打点，不静默重试）。
 		// 同一次中断的止步痕只记一次：Truncated[key] 已存在就直接短路。
+		// **只有重试受这两道闸约束**：推进型续跑（上一轮正常收尾）是"接着干"，
+		// 计数与退避套上去会把正常工作拖成十分钟一轮（见文件头两类的分工）。
 		if facts.Attempts >= limits.Attempts() {
 			if !facts.Truncated[key] {
 				application.recordTruncation(sessionID, facts, triggered, now, limits)
 			}
 			return 0
 		}
-		// ④ 退避：第 2 次起按 BackoffSec × 2^(n-2) 拉开间隔，封顶。
-		if delay := limits.Backoff(facts.Attempts); delay > 0 && now.Before(facts.LastAttemptAt.Add(delay)) {
+		// ④ 退避：第 2 次重试起按 BackoffSec × 2^(n-2) 拉开间隔，封顶。
+		if delay := limits.Backoff(facts.Attempts); delay > 0 && now.Before(facts.LastRetryAt.Add(delay)) {
 			return 1
 		}
 	}
@@ -466,8 +485,12 @@ func (application *ContinuationApplication) fire(
 		GoalID:    facts.GoalID,
 		RequestID: facts.RequestID,
 		Reason:    facts.reason(),
-		Attempt:   facts.Attempts + 1,
-		Manual:    manual,
+		// Attempt 是"这条记录在续跑账上的序号"，**任何真续跑都必须 ≥ 1**
+		// （读面用 Attempt<=0 区分"清零标记/无意义记录"，0 会让幂等判据失效）。
+		// 序号的底座是重试次数：推进型不涨重试账，但仍要落一条 ≥1 的记录。
+		Attempt: facts.Attempts + 1,
+		Manual:  manual,
+		Retry:   retryEnding(facts.TurnStatus),
 	}
 	application.recordAttempt(sessionID, attempt)
 	application.audit(sessionID, ContinuationAudit{
@@ -494,7 +517,7 @@ func (application *ContinuationApplication) recordTruncation(
 	key := continuationKey(facts.GoalID, facts.RequestID)
 	triggered[continuationTriggeredPrefix+key] = struct{}{}
 	detail := fmt.Sprintf(
-		"截断：同一 goal 已连续自动续跑 %d 次（上限 %d），停止自动续跑；人工恢复（⟳）可清零重来",
+		"截断：同一 goal 已连续重试续跑 %d 次（上限 %d），停止自动重试；人工恢复（⟳）可清零重来",
 		facts.Attempts, limits.Attempts(),
 	)
 	application.recordAttempt(sessionID, model.ContinuationAttempt{
@@ -504,6 +527,7 @@ func (application *ContinuationApplication) recordTruncation(
 		Reason:    facts.reason(),
 		Attempt:   facts.Attempts + 1,
 		Truncated: true,
+		Retry:     true,
 	})
 	application.audit(sessionID, ContinuationAudit{
 		Kind:      string(goal.EventContinue),
@@ -521,25 +545,59 @@ func (application *ContinuationApplication) recordTruncation(
 // continuable 是 C1/C2/C3 的合判：
 //
 //	C1 goal 未收口     层一 = doing（GoalID 非空且未收口）
-//	C2 真的被硬中断    上一回合终态 == TurnInterrupted 且有 requestID
+//	C2 上一回合已结束  turnEnded(终态)：正常收尾 / 硬中断 / 有界失败都算（要有 requestID）
 //	C3 人工意图优先    没被用户显式停止；层二 = continue（没被暂停，且暂停不是别的 goal 的）
 //
 // 前两条的层一/层二部分一次交给 `dto.DeriveGoalRunState`（唯一判定点，含 I1/I2），
 // 本函数只补 C2 与"C3 的停止那一半"。
 //
-// TurnBlocked / TurnNeedsUserDecision 一律不在 C2 里——那两种是"等人"，
-// 自动续跑会变成自问自答（设计 §2.1）。
+// **C2 的口径是 2026-11 用户裁决改的**：从前只认 TurnInterrupted，于是"goal 还在、
+// 模型只是把这一轮说完了"这种情况一次都不续——实测就是"goal 明明没做完却再没人推它"。
+// 现在的语义是：**只要轮到边界、goal 还没收口、用户没按停，就发下一轮**。
+//
+// TurnBlocked / TurnNeedsUserDecision 一律不在 C2 里——那两种是"等人"，自动续跑会
+// 变成自问自答（设计 §2.1）。
 func continuable(facts ContinuationFacts) bool {
 	if !facts.State().AutoContinue() {
 		return false
 	}
-	if facts.TurnStatus != dto.TurnInterrupted || strings.TrimSpace(facts.RequestID) == "" {
+	if !turnEnded(facts.TurnStatus) || strings.TrimSpace(facts.RequestID) == "" {
 		return false
 	}
 	if facts.StoppedByUser {
 		return false
 	}
 	return true
+}
+
+// turnEnded 报告"上一回合已经走到终态"——这是轮边界的判据（C2）。
+//
+// 三档，缺一不可：
+//   - 结束且**要续**：TurnCompleted（正常收尾）/ TurnInterrupted（硬中断）/
+//     TurnFailed（有界失败）。三者的共同事实是"这一轮已经没有在跑了"，goal 又没
+//     收口，所以下一轮该由 goal 推起来，而不是等人来敲一句"继续"。
+//   - 结束但**在等人**：TurnNeedsUserDecision / TurnBlocked —— 收尾了，但结论是
+//     "必须由人/外部推进"，自动续跑会变成自问自答。
+//   - **没结束**：TurnUnknown / TurnIdle / TurnProgressing —— 没有轮边界可问
+//     （Progressing 是回合还没收；Idle 是会话根本没有在跑回合）。
+func turnEnded(status dto.TurnStatus) bool {
+	switch status {
+	case dto.TurnCompleted, dto.TurnInterrupted, dto.TurnFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// retryEnding 报告"这一轮终态属于重试型"——只有它吃重试上限与退避。
+//
+// 分工（见文件头两类的说明）：
+//   - TurnInterrupted / TurnFailed = 硬中断或有界失败：再续一次是**重试**，
+//     要计数、要退避、触顶要停（重试打转才是烧钱的那种）；
+//   - TurnCompleted = 正常收尾：再续一次是**推进**，不计数、不退避（它的刹车是
+//     ⏸ 与 goal_done 本身，不是重试预算）。
+func retryEnding(status dto.TurnStatus) bool {
+	return status == dto.TurnInterrupted || status == dto.TurnFailed
 }
 
 func continuationKey(goalID, requestID string) string {
@@ -554,13 +612,23 @@ func (facts ContinuationFacts) reason() string {
 }
 
 // continuationPrompt 是合成"继续"输入的正文（模板只此一处）。
+//
+// 两类的措辞分开写：**推进型**不许说"被中断"（那会让模型去复盘一个其实正常结束的
+// 回合）；**重试型**才提示先复核已完成部分。两条都以"goal 还没收口"开头，并给出
+// 唯一的收口出口（goal_done）。
 func continuationPrompt(facts ContinuationFacts, manual bool) string {
 	var body strings.Builder
 	if manual {
 		body.WriteString("用户按了继续（人工恢复）。")
 	}
-	fmt.Fprintf(&body, "goal 还没有收口，上一轮被中断（request=%s，原因=%s）。\n",
-		facts.RequestID, facts.reason())
+	endState := facts.TurnStatus.String()
+	if retryEnding(facts.TurnStatus) {
+		fmt.Fprintf(&body, "goal 还没有收口，上一轮被中断或失败（request=%s，终态=%s，原因=%s）。\n",
+			facts.RequestID, endState, facts.reason())
+	} else {
+		fmt.Fprintf(&body, "goal 还没有收口，上一轮已经收尾（request=%s，终态=%s）。\n",
+			facts.RequestID, endState)
+	}
 	title := strings.TrimSpace(facts.GoalTitle)
 	if title == "" {
 		title = "（未命名）"
@@ -569,8 +637,13 @@ func continuationPrompt(facts ContinuationFacts, manual bool) string {
 	if checkpoint := strings.TrimSpace(facts.Checkpoint); checkpoint != "" {
 		fmt.Fprintf(&body, "- 上次进度：%s\n", checkpoint)
 	}
-	body.WriteString("请接着推进；先把已完成部分复核一遍再动手。")
-	body.WriteString("若目标其实已经达成，用 goal_done 收口并只报告结论。")
+	if retryEnding(facts.TurnStatus) {
+		body.WriteString("请接着推进；先把已完成部分复核一遍再动手。")
+	} else {
+		body.WriteString("请接着推进下一件该做的事（这是同一个目标的下一轮，上下文都在）。")
+	}
+	body.WriteString("若目标其实已经达成，用 goal_done 收口并只报告结论；")
+	body.WriteString("若确实需要人拍板，用 task_needs_user_decision 说明选项。")
 	return body.String()
 }
 
