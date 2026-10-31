@@ -372,7 +372,14 @@ test("wheel guide: question and final LLM summary have distinct contrast layers"
   assert.match(css, /\.wheel-tip-reply\s*\{[^}]*color:\s*var\(--muted\)/s);
   assert.match(css, /\.wheel-dash\s*\{[^}]*background:\s*var\(--text\)/s);
   // 静止基线 × 悬停波：两者相乘，静止也有起伏，悬停在其上叠加。
-  assert.match(css, /\.wheel-dash\s*\{[^}]*transform:\s*translateX\(var\(--wheel-wave-shift[^}]*scaleX\(calc\(var\(--wheel-base-scale[^}]*var\(--wheel-wave-scale/s);
+  // One-layer scale: the resting length and the hover wave are both folded into
+  // --wheel-scale by JS, so CSS performs a single multiplication.
+  // scaleX(calc(var(--a) * var(--b))) is forbidden: nested var multiplication
+  // resolves to scaleX(0) in some WebViews, collapsing every tick to zero width.
+  assert.match(css, /\.wheel-dash\s*\{[^}]*transform:\s*translateX\(var\(--wheel-wave-shift[^}]*scaleX\(var\(--wheel-scale/s);
+  assert.doesNotMatch(css, /scaleX\(calc\(/);
+  const wheelJS = await readFile(new URL("./conversation-wheel.js", import.meta.url), "utf8");
+  assert.match(wheelJS, /setProperty\("--wheel-scale"/);
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.wheel-dash\s*\{[^}]*transform:\s*none/s);
   // 基线竖线已删除：导轨只由刻度构成。
   assert.doesNotMatch(css, /\.conversation-wheel::before/);

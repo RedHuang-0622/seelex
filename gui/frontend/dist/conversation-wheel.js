@@ -553,7 +553,15 @@ export function createConversationWheel(container, options = {}) {
       node.style.top = `${round.top}px`;
       // 静止基线：等距刻度的长度沿尺身起伏（见 tickBaseScale）。悬停波由
       // --wheel-wave-scale 在 CSS 里与之相乘，所以静止与悬停共用一套 transform。
-      node.style.setProperty("--wheel-base-scale", String(tickBaseScale(round.round - 1, nextRounds.length)));
+      // 静态长度直接写成一个可用的 scale（CSS 只做 translateX * scaleX 的单层乘法）。
+      // 旧写法是 scaleX(calc(var(--wheel-base-scale) * var(--wheel-wave-scale)))：两层
+      // 变量相乘在部分 WebView 上会把整条 transform 求成 scaleX(0)，刻度宽度变 0，再
+      // 叠加 transform-origin: 100% 50% 就从右缘缩成一条线——表现是"刻度一个都看不见"。
+      // 实测证据：探针读到 d0 盒为 0x2，而 bg / opacity / visibility 全部正常。
+      const baseScale = tickBaseScale(round.round - 1, nextRounds.length);
+      node.style.setProperty("--wheel-base-scale", String(baseScale));
+      node.style.setProperty("--wheel-scale", String(baseScale));
+      node.dataset.baseScale = String(baseScale);
       node.title = round.summary;
       const replyLabel = round.replySummary ? `；最后回复开头：${round.replySummary}` : "";
       node.setAttribute("aria-label", round.loaded
@@ -582,14 +590,15 @@ export function createConversationWheel(container, options = {}) {
       const node = dashNodes.get(`input:${round.round}`);
       if (!node) continue;
       if (!activeWave) {
-        node.style.removeProperty("--wheel-wave-scale");
         node.style.removeProperty("--wheel-wave-shift");
         node.style.removeProperty("--wheel-wave-opacity");
+        node.style.setProperty("--wheel-scale", node.dataset.baseScale || "1");
         continue;
       }
       const center = round.top + round.height / 2 - offset;
       const strength = wheelWaveStrength(center - y, WAVE_RADIUS);
-      node.style.setProperty("--wheel-wave-scale", String(round2(1 + strength * 1.35)));
+      const base = Number(node.dataset.baseScale) || 1;
+      node.style.setProperty("--wheel-scale", String(round2(base * (1 + strength * 1.35))));
       node.style.setProperty("--wheel-wave-shift", `${round2(-strength * 4)}px`);
       node.style.setProperty("--wheel-wave-opacity", String(round2(0.72 + strength * 0.28)));
     }
@@ -683,7 +692,7 @@ export function createConversationWheel(container, options = {}) {
       `src=${source.source} n=${rounds.length} dom=${lane.childElementCount} th=${result.trackHeight} rh=${rail.clientHeight} ln=${result.contentHeight}`,
       `rail[${boxOf(rail)}] trk[${boxOf(track)}] lane[${boxOf(lane)}]`,
       dash0
-        ? `d0[${boxOf(dash0)}] bg=${css0.backgroundColor} op=${css0.opacity} vis=${css0.visibility} dsp=${css0.display}`
+        ? `d0[${boxOf(dash0)}] op=${css0.opacity} vs=${css0.visibility} sc=${(css0.getPropertyValue("--wheel-scale")||"").trim()||"unset"} tf=${css0.transform}`
         : "d0=missing"
     ].join("\n"));
     paintWave(waveY);

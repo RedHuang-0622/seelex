@@ -5251,7 +5251,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   opacity: var(--wheel-wave-opacity, .9);
   cursor: pointer;
   transform-origin: 100% 50%;
-  transform: translateX(var(--wheel-wave-shift, 0px)) scaleX(calc(var(--wheel-base-scale, 1) * var(--wheel-wave-scale, 1)));
+  transform: translateX(var(--wheel-wave-shift, 0px)) scaleX(var(--wheel-scale, 1));
   transition:
     transform var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out),
