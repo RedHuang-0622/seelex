@@ -5154,15 +5154,15 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   overflow-wrap: anywhere;
 }
 
-/* ---------- 对话导航刻度轨（对话列左侧的问答索引） ----------
+/* ---------- 对话导航刻度轨（对话列右侧的问答索引） ----------
    一条刻度 = 一条用户输入。导轨是对话列的**兄弟列**（.conversation-body 这个水平
-   flex 容器的前一个子项，因此排在对话列左侧）：它占固定宽度、在流内排布，不用
+   flex 容器的后一个子项，因此排在对话列右侧）：它占固定宽度、在流内排布，不用
    position:absolute 盖住消息。刻度按固定步长等距排布（第 i 条 y = i * WHEEL_STEP），
    刻度总高超过列高时轨道自己是滑动窗口，当前刻度变化时把它滚到窗口中央。
    指针靠近时按**可视距离**形成连续波浪，刻度通过 transform 伸长/回缩，不改变
    位置和布局。摘要卡分两层：用户问题用主文本色，该轮最后 LLM 回复开头用次要文本
-   色——它是导轨列内的卡片，宽度受列宽约束，不再向左盖住消息。
-   没有刻度时（.is-empty）不整体隐藏，只留一条极淡的基线：让用户知道这里有能力。 */
+   色——卡片从导轨左侧向对话区展开，不覆盖轨道本身。
+   静止时全部刻度等长；只有指针进入轨道才按距离形成波浪。 */
 .conversation-body {
   display: flex;
   flex: 1 1 auto;
@@ -5227,15 +5227,16 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .wheel-dash {
   position: absolute;
   right: 6px;
-  /* Codex 那种线性刻度量尺：细（2px）、等距、长度沿尺身起伏。
-     静止长度 = --wheel-base-scale（tickBaseScale 写出，0.55..1）；悬停波
-     --wheel-wave-scale 与之相乘，所以"跟着鼠标起伏"叠在同一条基线上。 */
+  /* Codex 那种线性刻度量尺：细（2px）、等距、静止等长。
+     --wheel-scale 只在指针进入后由 paintWave 改写，离开即回到 1。 */
   height: 2px;
   padding: 0;
   border: 0;
   border-radius: 1px;
   background: var(--text);
-  opacity: var(--wheel-wave-opacity, .9);
+  /* 静止时安静：等长短线压到 .5，指针靠近才由 paintWave 提到 .72..1。
+     过去这里是 .9，配着余弦基线一起读成"装饰性波浪"。 */
+  opacity: var(--wheel-wave-opacity, .5);
   cursor: pointer;
   transform-origin: 100% 50%;
   transform: translateX(var(--wheel-wave-shift, 0px)) scaleX(var(--wheel-scale, 1));
@@ -5254,18 +5255,20 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .wheel-dash.is-pending { background: var(--muted); }
 .wheel-dash:hover { background: var(--text); opacity: 1; }
 .wheel-dash.is-active {
-  /* 当前刻度固定顶格（不受基线起伏压短），才是"我在这儿"的锚点。 */
-  --wheel-base-scale: 1;
+  /* 当前刻度固定顶格，才是"我在这儿"的锚点。 */
   background: var(--tick-hot);
   opacity: 1;
 }
-/* 摘要卡在导轨列内：宽度受列宽约束、文字换行/截断，不再向左盖住消息卡片。 */
+/* 摘要卡向对话列一侧展开（导轨在右侧），不覆盖正在起波的刻度。 */
 .wheel-tip {
   position: absolute;
-  left: 0;
-  right: 0;
-  width: 100%;
-  max-width: 100%;
+  /* 导轨在对话列右侧，所以提示卡贴在导轨列左侧外沿向对话区展开。
+     旧写法 left:0;right:0;width:100% 把它画在 60px 的导轨列里面，悬停时正好
+     盖住正在起波的那几条刻度——刻度是这列唯一的视觉，被盖就等于没了。 */
+  left: auto;
+  right: calc(100% + 8px);
+  width: 236px;
+  max-width: none;
   padding: 6px 6px 5px;
   display: grid;
   gap: 3px;

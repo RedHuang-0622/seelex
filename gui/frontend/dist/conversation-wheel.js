@@ -17,8 +17,8 @@
 //   4. **点击即定位**：目标在已加载窗口 → 滚动 + 高亮；不在窗口 → 先按页
 //      回读（宿主注入的 locateInput）再滚动 + 高亮。定位路径由纯函数
 //      planInputLocate 决策，locateInput 执行（两者都可脱离 DOM 单测）。
-//   5. 视觉沿用既有轮轴语言：短线 + 1px 基线，当前输入用主信号色加长；未
-//      加载刻度走次要文字色。悬停显示问题摘要；键盘 ↑/↓ 在输入刻度间移动、
+//   5. 视觉沿用既有轮轴语言：静止时全列等长短线，当前输入用主信号色加长；
+//      未加载刻度走次要文字色。只有指针进入时才产生波浪。键盘 ↑/↓ 在输入刻度间移动、
 //      PgUp/PgDn 跨 5 条、Home/End 到首/末条、Enter/Space 跳到当前条（只作用
 //      于用户输入刻度）。
 //
@@ -41,9 +41,6 @@ const MAX_READ_BACK_PAGES = 40;
 const HIGHLIGHT_MS = 1400;
 // WAVE_RADIUS 是鼠标波浪的影响半径：刻度越接近指针，向内容侧伸得越长。
 const WAVE_RADIUS = 78;
-// WHEEL_BASE_PERIOD：静止基线波的周期（以刻度条数计）。7 条一循环——尺身上
-// 同时能看到一整个"波峰—波谷"，又不会让密集刻度看起来像规则条纹。
-const WHEEL_BASE_PERIOD = 7;
 // KEY_PREFIX 与 components.js 的 data-conversation-key 约定同源。
 const KEY_PREFIX = "message:";
 
@@ -357,18 +354,16 @@ export function wheelWaveStrength(distance, radius = WAVE_RADIUS) {
   return round2(0.5 + 0.5 * Math.cos(ratio * Math.PI));
 }
 
-// tickBaseScale 是刻度的**静止基线长度**（Codex 那条轨的形状口径）：等距排布，
-// 但每条的长度沿尺身按余弦起伏，所以静止时读成"波浪形线性刻度"，而不是一列
-// 等长短横线（后者会被读成"点/破折号"）。返回 0.55..1.00，最终 scaleX 由
-// CSS 用 calc(--wheel-base-scale * --wheel-wave-scale) 合成：悬停波叠加在其上。
-export function tickBaseScale(index, total, period = WHEEL_BASE_PERIOD) {
-  const span = Math.max(Math.round(Number(period) || WHEEL_BASE_PERIOD), 2);
-  const i = Math.max(Math.round(Number(index) || 0), 0);
-  const wave = 0.5 + 0.5 * Math.cos((2 * Math.PI * i) / span);
-  // 条数很少时不要每条都顶格：按总数把基线压一点，避免 3~4 条看起来像柱子。
-  const count = Math.max(Math.round(Number(total) || 0), 0);
-  const taper = count > 0 && count < span ? 0.55 + 0.45 * (count / span) : 1;
-  return round2((0.55 + 0.45 * wave) * taper);
+// tickBaseScale 是刻度的**静止基线长度**：**恒为 1（全列等长）**。
+//
+// 这里曾经按余弦起伏算出 0.55..1 的"波形基线"，于是静止时就自己摆出一条
+// 波浪——那是画死的装饰，不是动效。波浪必须由**指针位置**产生：鼠标不在这
+// 条尺上时，它就是安静的一列等长短线；指针靠近哪一段，哪一段才伸长、提亮、
+// 左移（见 paintWave）。基线恒定后，波浪才是长度变化的唯一来源。
+//
+// 保持原导出名，调用方无需同时改测试。
+export function tickBaseScale() {
+  return 1;
 }
 
 // wheelSignature 是刻度表的几何指纹：内容没变就不重建 DOM（避免滚动/流式
@@ -442,11 +437,9 @@ export function createConversationWheel(container, options = {}) {
   tip.append(tipMeta, tipQuestion, tipReply);
   // tip 挂在导轨列上（不在滚动窗口里），所以它既不随窗口滚走，也不会盖到对话列。
   rail.append(track, tip);
-  // 导轨插在对话列**之前**（左列）：`.conversation-body` 是水平 flex，插入顺序
-  // 就是视觉顺序。之前是 appendChild（挂在对话列之后 = 最右侧），用户按"左侧这条
-  // 轨"找刻度，右侧那条自然是"看不到"。
-  if (container.parentElement) parent.insertBefore(rail, container);
-  else parent.appendChild(rail);
+  // 导轨挂在对话列之后（右列）：`.conversation-body` 是水平 flex，插入顺序就是
+  // 视觉顺序。它是对话阅读位置的滚动索引，贴着消息列右侧才符合 Codex 的操作手势。
+  parent.appendChild(rail);
 
   const dashNodes = new Map();
   let signature = "";
@@ -551,17 +544,13 @@ export function createConversationWheel(container, options = {}) {
       }
       node.className = round.loaded ? "wheel-dash is-user" : "wheel-dash is-user is-pending";
       node.style.top = `${round.top}px`;
-      // 静止基线：等距刻度的长度沿尺身起伏（见 tickBaseScale）。悬停波由
-      // --wheel-wave-scale 在 CSS 里与之相乘，所以静止与悬停共用一套 transform。
-      // 静态长度直接写成一个可用的 scale（CSS 只做 translateX * scaleX 的单层乘法）。
+      // 静止基线恒为等长；--wheel-scale 只在指针进入时由 paintWave 改写。
+      // 单层 scale 也避开 WebView 对多层 var 相乘求值成 0 的问题。
       // 旧写法是 scaleX(calc(var(--wheel-base-scale) * var(--wheel-wave-scale)))：两层
       // 变量相乘在部分 WebView 上会把整条 transform 求成 scaleX(0)，刻度宽度变 0，再
       // 叠加 transform-origin: 100% 50% 就从右缘缩成一条线——表现是"刻度一个都看不见"。
       // 实测证据：探针读到 d0 盒为 0x2，而 bg / opacity / visibility 全部正常。
-      const baseScale = tickBaseScale(round.round - 1, nextRounds.length);
-      node.style.setProperty("--wheel-base-scale", String(baseScale));
-      node.style.setProperty("--wheel-scale", String(baseScale));
-      node.dataset.baseScale = String(baseScale);
+      node.style.setProperty("--wheel-scale", String(tickBaseScale()));
       node.title = round.summary;
       const replyLabel = round.replySummary ? `；最后回复开头：${round.replySummary}` : "";
       node.setAttribute("aria-label", round.loaded
@@ -592,13 +581,12 @@ export function createConversationWheel(container, options = {}) {
       if (!activeWave) {
         node.style.removeProperty("--wheel-wave-shift");
         node.style.removeProperty("--wheel-wave-opacity");
-        node.style.setProperty("--wheel-scale", node.dataset.baseScale || "1");
+        node.style.setProperty("--wheel-scale", "1");
         continue;
       }
       const center = round.top + round.height / 2 - offset;
       const strength = wheelWaveStrength(center - y, WAVE_RADIUS);
-      const base = Number(node.dataset.baseScale) || 1;
-      node.style.setProperty("--wheel-scale", String(round2(base * (1 + strength * 1.35))));
+      node.style.setProperty("--wheel-scale", String(round2(1 + strength * 1.35)));
       node.style.setProperty("--wheel-wave-shift", `${round2(-strength * 4)}px`);
       node.style.setProperty("--wheel-wave-opacity", String(round2(0.72 + strength * 0.28)));
     }

@@ -233,8 +233,8 @@ subagent 与 teammate 的输入永远对齐它们各自的会话，不会落到�
 会话内用户输入索引：`Bridge.SessionInputIndex(sessionID)` 返回该会话**全量**
 用户输入索引（seq/round 序号 + 有界问题摘要 + 该轮最后一条非空 assistant 回复
 开头 + 是否在当前已加载窗口），轻量零正文（不依赖已加载视图，未驻留会话也可用）；
-前端右侧波浪刻度轨据此铺满整个会话，点击未加载的刻度先经 `LoadMoreHistory`
-回读那一页再定位。
+前端右侧等距刻度轨据此铺满整个会话；静止时刻线等长，指针进入后才产生局部
+波浪。点击未加载的刻度先经 `LoadMoreHistory` 回读那一页再定位。
 
 relay 只订阅一次 `SubscribeSession("")`（跟随当前视图会话）：会话归属由
 application 在事件投递端判定，Bridge 不保存 `currentSessionID` 副本，渲染层收不到

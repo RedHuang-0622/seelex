@@ -80,7 +80,7 @@ flowchart TB
 | `dist/composer-shell.js` | 输入框 DOM 的唯一模板装配器：主会话把 `#composer-template` 挂到 `#composer`，子代理会话按稳定前缀克隆同一份模板并重写 id/ARIA 引用。前缀只隔离 DOM 身份，不复制输入规则或业务状态。 |
 | `dist/embed-buffering.js` | 会话内 HTML 渲染块的**帧缓冲**（治闪屏）：纯决策 `shouldDeferMount`（流式 / settle 窗口内不挂）与 `planEmbedMounts(prev, next, opts)`（按 `(key, srcdoc)` 分成 adopt / mount / defer / unmount 四类）+ DOM 适配 `createEmbedFrameBuffer`（领养、离屏挂载等 `load`、流式静态占位、**加载态状态机**、**交叉淡入淡出**、token 防串、并发 4 上限排队、行移除清理）。加载态按宪法 §2.2 走 `idle → pending（前 100ms 不显示）→ active（状态文字 + 只动 transform 的活动条 + aria-busy）→ settled`，换帧恒定"旧帧 `--duration-fast` 淡出 + 新帧 `--duration-normal` 淡入"，**没有 doubleBuffer 开关**（2026-10-29 删除：它把加载过程本身缓冲没了）。零 import、可离线单测（`embed-buffering.test.mjs`）。**不改沙箱口径**：帧属性原样克隆，唯一改动是离屏副本的 `loading`（lazy 在离屏容器里可能永不加载）。 |
 | `dist/embed-theme.js` | 会话内 HTML 渲染块的**换肤通道**（宿主 → 块内，单向）：帧是 opaque origin，读不到宿主 CSS 变量，所以由宿主推。两张映射表——`EMBED_THEME_VARS`（`--sx-*` ← 皮肤/明暗驱动的 `--surface*` / `--text*` / `--accent*` / `--code-bg` / 字体 / 圆角 / 时长）与 `EMBED_SEMANTIC_VARS`（`--sx-warn/danger/ok/info` + tint/border ← 宿主的 `--status-*` / `--tint-*` / `--border-*`，**只随明暗、不随皮肤**），两表必须不相交（测试钉住）。`createEmbedThemeRelay` 在帧 `load` 时补发一次、换肤时 `broadcast()`；`readEmbedTheme` 读不到就回落到沙箱同一份缺省，`sanitizeTokenValue` 丢弃能改变声明的值。载荷只写 `--sx-*`，**不授予任何能力**。接线在 `app.js`（`themeController.onApplied`）。 |
-| `dist/conversation-wheel.js` | 右侧「会话内用户输入索引」：一条刻度 = 一条用户输入，且**覆盖整会话**（刻度表来自后端全量索引 `Bridge.SessionInputIndex`，含尚未加载到窗口的早期轮次；`app.js` 推入 + 宿主回读通道 `locateInput`）。位置：已加载轮次用问题节点在内容里的真实高度比例，未加载轮次按确定性比例布点；只索引用户输入（不再退回助手步骤/多类别刻度）。**波浪刻度轨（2026-10-29）**：刻度贴内容基线向左伸出，刻线取当前主题的 `--text` 形成背景反色，指针进入后按距离用 `transform` 伸长/回缩成连续波浪，`requestAnimationFrame` 合并指针更新，reduced-motion 下静止；当前刻度保持 `--tick-hot`。摘要卡第一层以主文本色显示用户问题，第二层以弱文本色显示该轮最后一条非空 assistant 回复开头（`reply_summary`），无回复时写「这一轮还没有 LLM 回复」。当前输入高亮、点击跳到对应输入——未加载的目标先按页回读（`planInputLocate`/`locateInput`）再定位；键盘 ↑↓/PgUp/PgDn/Home/End 只作用于用户输入刻度。纯函数（`normalizeInputIndex`/`planInputLocate`/`inputAtOffset`/`activeInputIndex`/`scrollTopForFraction`/`wheelWaveStrength`）可离线单测。空态只做视觉隐藏（`display:none` 会让轨道高度量成 0，轮轴再也出不来）。 |
+| `dist/conversation-wheel.js` | 右侧「会话内用户输入索引」：一条刻度 = 一条用户输入，且**覆盖整会话**（刻度表来自后端全量索引 `Bridge.SessionInputIndex`，含尚未加载到窗口的早期轮次；`app.js` 推入 + 宿主回读通道 `locateInput`）。轨道是对话列右侧的固定宽度兄弟列，刻度按固定步长等距铺开；只索引用户输入（不再退回助手步骤/多类别刻度）。静止态全列等长，刻线取当前主题的 `--text` 形成背景反色；只有指针进入轨道后才按距离用 `transform` 伸长/回缩成波浪，离开即回正，`requestAnimationFrame` 合并指针更新，reduced-motion 下静止；当前刻度保持 `--tick-hot`。摘要卡向对话列一侧展开，第一层以主文本色显示用户问题，第二层以弱文本色显示该轮最后一条非空 assistant 回复开头（`reply_summary`），无回复时写「这一轮还没有 LLM 回复」。当前输入高亮、点击跳到对应输入——未加载的目标先按页回读（`planInputLocate`/`locateInput`）再定位；键盘 ↑↓/PgUp/PgDn/Home/End 只作用于用户输入刻度。纯函数（`normalizeInputIndex`/`planInputLocate`/`inputAtOffset`/`activeInputIndex`/`scrollTopForFraction`/`wheelWaveStrength`）可离线单测。空态不渲染刻线，但导轨容器保留几何，避免 `display:none` 让轨道高度量成 0。 |
 | `dist/trajectory.js` | 轨迹（DevTools Network 风格请求/响应检查器）纯函数：响应类型分类（input/llm/tool/error/system/notice；`role=system`/`kind=system` 独立成「系统」轨，`message.kind` 显式类别优先，无 kind 的旧数据回退 role 判定）、tool 请求/响应配对、过滤、统计、左表渲染、右侧 `renderTrajectoryInspector` 抽屉式入参/出参/THINK 详情与紧凑分轨上下文轴。`AXIS_LANES` 是轨定义与顺序的单一事实源；六条轨各占 9px、可见条 4px。记录轨按本页槽数建立 CSS Grid，每块用 `--slot` 占据自己的完整列，因此所有块天然是横向短条；不再依赖百分比 `width` 或 `max()` 计算，避免 WebView 把横条压成刻度点。`axisRangeForDrag` / `trajectoryRecordsInRange` 支持在轴上拖拽闭区间并只查看该范围。轴还内联前缀注入、压缩刻度与分界虚线，并由 `renderAxisDetail` 展示分页读回的压缩帧正文。 |
 | `dist/compaction-format.js` | 压缩记录的展示口径（纯函数、零依赖）：原因/来源标签、被压区间（`compactionRangeText`）、分界标注（`compactionCutLabel`）——右栏「上下文压缩」条目与轨迹压缩轨/详情共用同一份，避免同一条记录两种读法。区间只取记录里已有的边界字段，绝不用 `messages_before`（装配前的引擎历史条数）冒充消息条数。还有门禁进度的累计与耗时文案：`mergeCompactionProgress`（把一帧 `compaction.progress` 并进本轮，判轮次边界、累加逐关耗时、终局沿用最后一条 running 的序号，见 `dist/compaction-format.test.mjs`）与 `compactionGateDurationText`（不足 1ms 写 `<1ms`，不写 `0ms` 也不凑成 1ms）。 |
 | `dist/context-summary.js` | 右栏「状态」子页的「上下文压缩」条目：**一行元数据摘要**——**seq 徽标**（= 压缩版本号，复用 `components.js renderSeqBadge`：goal 看板 active seq 与压缩条目共用同一件）+ 「栈顶」标记 + 原因；时间/来源/被压区间/估算进 hover `title`（右栏实测量级 ~280px，摊进行里必然堆叠换行）。右侧**一枚**动作按钮「查看帧正文」→ 打开可调大小的帧正文弹框（`#compaction-frame-modal`，正文按 `frame_ref` 分页读回，与轨迹详情同一容器与分页组件 `data-compact-frame-load`）——**不做行内展开**（行内 `compaction-stack-detail` 路径已下线）。「栈顶」是唯一标明"谁在前沿"的标记（非栈顶行压暗）。**压缩失败**在同一张表里排一条痕（`failed=true`：失败色 + 「失败」标记 + 原因跨整行 + 动作列写「上下文原样」，无区间/无帧），因为它不是一次压缩——但它必须查得到（此前只活在 6 秒的瞬态进度条里）。条目上方还有一轮压缩的门禁过程：**逐关耗时清单是唯一展现**（不再借 Plan 面板的轨道）——整轮只有几十毫秒，条只会瞬时满格，能看见串行工作的只有这份清单（每关一行 + 该关实测毫秒；起手帧那一关还没有数字，写「进行中」而不编耗时）。静态原型见 `dist/compaction-preview.html`（真渲染件 + 真样式，六格夹具）。 |
@@ -653,14 +653,13 @@ Pico 给"包着 checkbox 的 label"写了 `width: fit-content`、又给 `[type=c
 对话流因此不会被一堵墙顶走。增量重绘会把滚动位置还回去（贴底就继续跟最新，翻到上面看
 历史就不打扰）。再点单条才看到圆角容器内上下排列的 IN/OUT 滚动区。消息 ID / seq ID、
 EXEC/ADVISOR、轮次/时间和 agent/model 路由行都不再出现在正文。抽屉内可直接跳到轨迹页并定位记录；聊天区右侧的对话导航轮轴是一条
-**问答刻度**（对齐 DeepSeek 网页版右侧导航）：**一条刻度 = 一问一答**，刻度挂在
-每个 user 轮上，位置来自问题节点在内容里的**真实高度比例**（不是按条目权重
-均分），当前问答用主信号色加长、其余压暗；点击刻度即跳到该问题（回答正好在
-它下面铺开）并闪烁定位、悬停出问题摘要、键盘支持上下/翻页/首尾，拖动或点击
-轨道空白处按内容比例滚动。相邻刻度保持最小间距，短问答不会叠在一起。窗口里
-没有 user 轮时（长会话翻到中段）退回按助手步骤分段，右侧不会空着。刻度表随
-DOM 重新测量：加载更早历史、增量新消息、容器缩放后自动重建，不需要任何
-「刻度加载」状态。类型与摘要来自渲染层写入的 `data-wheel-kind`/`data-wheel-label`。
+**问答刻度**（对齐 Codex 右侧滚动导航）：**一条刻度 = 一条用户输入**，全量索引
+按固定步长等距铺开，当前输入用主信号色加长、其余压暗；点击刻度即跳到该问题
+（回答正好在它下面铺开）并闪烁定位、悬停出问题摘要、键盘支持上下/翻页/首尾，
+拖动或点击轨道空白处按内容比例滚动。静止时所有刻线等长，只有指针进入轨道时
+才产生局部波浪；指针离开后立即回到静态尺身。没有用户输入时不渲染刻线，但保留
+导轨几何，避免容器高度塌成 0。类型与摘要来自渲染层写入的
+`data-wheel-kind`/`data-wheel-label`。
 轨迹子页仍保留全部工具 IN/OUT 与思考全文，不做压缩。
 
 块与块之间的**邻接圆角**（F-6）：对话列里的块就是 llm 正文块（`.message`）与工具调用

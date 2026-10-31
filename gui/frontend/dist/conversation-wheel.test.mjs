@@ -349,21 +349,22 @@ test("wheel index: pointer wave peaks under the cursor and fades to zero", () =>
   assert.equal(wheelWaveStrength(10, 0), 0);
 });
 
-test("wheel guide: resting scale undulates along the ruler instead of equal dashes", () => {
-  // 静止基线：等距刻度的长度必须沿尺身起伏（Codex 线性刻度的形状口径）。
-  // 周期 7，整数条上实际取样为 1.00 / .92 / .72 / .57 / .57 / .72 / .92。
+test("wheel guide: rest is equal-length dashes, the wave comes from the pointer", () => {
+  // 静止基线必须**平**：过去按余弦起伏算出 0.55..1，静止就摆出一条假波浪，
+  // 那是画死的装饰而不是动效。现在基线恒为 1，长度变化只能来自 paintWave
+  // 依据指针距离写入的悬停波。
   const lengths = Array.from({ length: 7 }, (_, i) => tickBaseScale(i, 20));
-  assert.equal(lengths[0], 1, "波峰顶格");
-  assert.equal(Math.min(...lengths), 0.57, "波谷落在半周期附近，且不低于 0.55 下限");
-  assert.equal(lengths[6], tickBaseScale(1, 20), "相邻周期的同一相位长度一致");
-  assert.ok(new Set(lengths).size >= 4, `同一屏内要有多个不同长度，实际 ${[...new Set(lengths)]}`);
-  // 条数少于一个周期时整体压低，避免 3~4 条像柱子。
-  assert.ok(tickBaseScale(0, 3) < tickBaseScale(0, 20));
-  // 边界：负序号/非数字不炸，始终落在 0.55..1。
+  assert.deepEqual(new Set(lengths), new Set([1]), `静止必须等长，实际 ${[...new Set(lengths)]}`);
+  // 条数多少不再影响基线（旧的 taper 压柱子逻辑一并退场）。
+  assert.equal(tickBaseScale(0, 3), 1);
+  assert.equal(tickBaseScale(0, 20), 1);
+  // 边界：乱序/非数字入参也不改变静止长度。
   for (const [i, total] of [[-3, 20], [0, 0], [Number.NaN, Number.NaN], [99, 1]]) {
-    const value = tickBaseScale(i, total);
-    assert.ok(value >= 0.55 && value <= 1, `tickBaseScale(${i}, ${total}) = ${value} 越界`);
+    assert.equal(tickBaseScale(i, total), 1);
   }
+  // 波浪的唯一来源是指针距离：正下方最强，到影响半径处归零。
+  assert.equal(wheelWaveStrength(0, 80), 1);
+  assert.equal(wheelWaveStrength(80, 80), 0);
 });
 
 test("wheel guide: question and final LLM summary have distinct contrast layers", async () => {
@@ -402,10 +403,10 @@ test("wheel index: �������Ϊ��ʱ�����˻� DOM �û��У������ǹص�����", () => {
   assert.equal(wheelInputSource(undefined, []).inputs.length, 0);
 });
 
-test("wheel guide: ������ڶԻ���֮ǰ�����У��������Ҳ�", async () => {
+test("wheel guide: the rail is the conversation column right sibling", async () => {
   const src = await readFile(new URL("./conversation-wheel.js", import.meta.url), "utf8");
-  assert.match(src, /insertBefore\(rail, container\)/, "��������ǶԻ��е�ǰһ���ֵܣ����У�");
-  assert.doesNotMatch(src, /^\s*parent\.appendChild\(rail\);\s*$/m, "�����˻� appendChild�����ܵ����Ҳࣩ");
-  // ������Ӹ����㶵�ף�track �� rail �� container������ trackHeight=0 �пա�
+  assert.match(src, /parent\.appendChild\(rail\)/, "导轨必须挂在对话列之后（右列）");
+  assert.doesNotMatch(src, /insertBefore\(rail, container\)/, "不得留在左列");
+  // 轨道可视高三层兜底：track → rail → container，避免 trackHeight=0 判空。
   assert.match(src, /trackHeight:\s*track\.clientHeight \|\| rail\.clientHeight \|\| container\.clientHeight/);
 });
