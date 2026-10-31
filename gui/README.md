@@ -406,6 +406,29 @@ Wails `BeforeClose` 首次触发时调用 `BeginGracefulShutdown`，后台等待
 引擎与持久化通道），随后再等一个短预算让每个 runChat 走正常收尾（逐会话
 flush 完成才标记 idle），到点仍未收敛才按最佳努力退出。
 
+## 窗口外观与标题栏（Frameless，2026-10-31）
+
+`run_wails.Run` 里 `Frameless: true`：系统标题栏整条去掉，窗口顶条由前端自己画
+——`index.html` 的 `.topbar` 就是标题栏（品牌 + 拖动区 + 终端/设置 + 最小化/最大化-
+还原/关闭三键）。用户口径：把 exe 自带的顶栏删掉，换成与 UI 融为一体的顶栏；同时删掉
+原来挂在顶栏右边的那串读数（连接点 / provider · model / 用量 / 两个诊断徽标）。
+
+三条实现约束，改动前先读：
+
+1. **只关标题栏，不关窗口装饰**。Windows 侧 `DisableFramelessWindowDecorations` 保持
+   缺省 `false`，所以 Aero 投影与 Win11 圆角照旧；关掉装饰会得到一块既没有投影也没有
+   圆角的矩形。
+2. **拖动与缩放的接力在两边**。拖动走 Wails 运行时的 CSS 契约（`.topbar` 上写
+   `--wails-draggable: drag`，按钮块写 `no-drag`，自定义属性会继承，见
+   `frontend/dist/styles.css` 第 3 / 13.1b 节）；缩放走 Wails 关掉 `WM_NCCALCSIZE`
+   之后的前端 resize 边框（`DisableResize` 保持 false 才启用）。
+3. **关闭必须走 `runtime.Quit`**（`frontend/dist/window-controls.js`）。上面「关闭
+   语义」那一节的优雅关闭挂在 `OnBeforeClose` 上，另起一条退出路径等于绕过它。
+
+窗口三键只在真桌面出现：没有 Wails 窗口运行时（浏览器预览、单测）时整块保持
+`hidden`，不留"点了没反应"的假按钮。行为判据见
+`frontend/dist/window-controls.test.mjs` 与 `brand-and-topbar.test.mjs`。
+
 ## Build tags
 
 - 普通构建：GUI stub，默认 TUI 不依赖 WebView。

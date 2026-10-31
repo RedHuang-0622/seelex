@@ -72,6 +72,7 @@ flowchart TB
 | `dist/app.js` | DOM 绑定、Bridge 调用、工作区/session/runtime/settings 编排；一级导航（聊天 / 定时任务 / 插件管理）、任务列表列、中栏定时编辑器与项目 temp list 的视图状态也在这一层，不复制后端业务状态。 |
 | `dist/client-state.js` | Snapshot/Event reducer、delivery_seq gap 和 resync；`acceptBaseline` 是**订阅换代基线**入口（`seelex:ready` 才走它：新订阅 `delivery_seq` 从 1 重计，已应用水位必须归零——不看会话 id 变没变）；保留桌面进程段（`processContext`）——会话粒度基线到达时与进程段合并渲染，session-only 的 `runtime.changed` 不抖动账户/插件/技能/模型等进程面板（G3 收口）。 |
 | `dist/runtime-events.js` | Wails `EventsOn` 就绪探测、幂等绑定与 ready/event 转发（ready 走 `acceptBaseline`）。 |
+| `dist/window-controls.js` | **窗口三键**（最小化 / 最大化-还原 / 关闭）的接线与状态：exe 走 Wails `Frameless` 之后系统标题栏整条不存在，这三个能力只能由 UI 自己提供。判据一句话——只有真桌面（`window.runtime` 同时具备 `WindowMinimise` / `WindowToggleMaximise` / `WindowIsMaximised` / `Quit`）才接线，浏览器预览与单测里三键整块保持 `hidden`，不留点了没反应的假按钮；关闭走 `Quit`（Go 侧 `OnBeforeClose` 的优雅关闭挂在那条路径上，另起退出路径等于绕过它）。最大化↔还原的图形切换只改按钮的 `data-state`（两个图标都在 DOM 里，由 CSS 决定显示哪个），双击标题栏空白处等价于切换，按钮上的双击不算。契约测试见 `window-controls.test.mjs`，顶栏结构面见 `brand-and-topbar.test.mjs`。 |
 | `dist/motion.js` | 呈现层动效工具：唯一的 `prefersReducedMotion()`、数字滚动、滚动边缘、增量入场，以及 CSS token 对应的命名 JS 兜底时长；不改业务状态。 |
 | `dist/spring-motion.js` | 交互弹簧的唯一物理事实源：`press/state/enter/exit/settle` 五个 `stiffness/damping/mass` preset、阻尼比与阶跃响应、CSS `linear()` easing 生成和 Web Animations 入口。`enter` 为 `ζ≈0.83` 的轻欠阻尼，`exit` 为 `ζ=1.2` 的过阻尼；不在组件里复制物理参数或手写关键帧时长。 |
 | `dist/stream-cadence.js` | 流式输出节奏调度：`STREAM_TICK_MS=50`、进入滞回 100ms、退出滞回 150ms、首包下一帧、最多 50ms 合并、terminal 先 flush 尾包。只决定何时渲染，不改变 Snapshot/Event/revision。 |

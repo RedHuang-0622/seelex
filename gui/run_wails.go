@@ -39,6 +39,16 @@ func Run(deps Dependencies, config Options) error {
 		Height:    height,
 		MinWidth:  980,
 		MinHeight: 640,
+		// Frameless：把系统标题栏整条去掉，窗口顶条改由 UI 自己画（index.html 的
+		// `.topbar` 就是标题栏，含品牌、拖动区与最小化/最大化-还原/关闭三键，
+		// 接线见 dist/window-controls.js）。
+		//
+		// 只关标题栏，不关窗口装饰：Windows 侧 `DisableFramelessWindowDecorations`
+		// 保持缺省 false，于是 Aero 投影、Win11 圆角照旧，用户仍然能从四边/四角
+		// 拉伸窗口（Wails 关掉 WM_NCCALCSIZE 之后靠前端 resize 边框接管，见
+		// wails v2.13 frameless 实现）。真把装饰也关掉会得到一个既没有投影也没有
+		// 圆角、还看不出边界的矩形——那不是"融为一体"，那是"没做完"。
+		Frameless: true,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

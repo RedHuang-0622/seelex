@@ -1823,11 +1823,26 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 	if !strings.Contains(string(script), `from "./perf-hooks.js"`) || !strings.Contains(string(script), `createPerfHooks`) || !strings.Contains(string(script), `invoke("PerfStats")`) || !strings.Contains(string(script), `invoke("ToolResultContent"`) {
 		t.Fatal("embedded frontend must wire performance hooks and result_ref loading")
 	}
-	if !strings.Contains(string(index), `id="perf-badge-host"`) {
-		t.Fatal("embedded frontend must include the perf badge host")
+	// 2026-10-31 用户口径：顶栏那串读数（连接点 / provider·model / 用量 / 两个诊断徽标）
+	// 整批删掉，顶栏改成 exe 的标题栏。徽标宿主因此不该再出现在 index.html 里，而诊断
+	// 数据面仍在（window.__seelexPerf / window.__seelexLiveDiag，见 app.js）。
+	if strings.Contains(string(index), `id="perf-badge-host"`) || strings.Contains(string(index), `id="live-diag-host"`) {
+		t.Fatal("topbar readouts are gone: badge hosts must not be in index.html")
 	}
-	if !strings.Contains(string(index), `id="live-diag-host"`) {
-		t.Fatal("embedded frontend must include the live freshness diagnostic host")
+	if !strings.Contains(string(script), `window.__seelexPerf = perfHooks`) ||
+		!strings.Contains(string(script), `window.__seelexLiveDiag = liveDiag`) {
+		t.Fatal("diagnostics must stay reachable on window even though the badges are gone")
+	}
+	// 顶栏 = 窗口标题栏：系统标题栏由 Wails Frameless 去掉，键帽三件套与拖窗契约在
+	// index.html（按钮）与 window-controls.js（接线）里。
+	if !strings.Contains(string(index), `id="window-controls"`) ||
+		!strings.Contains(string(index), `class="titlebar-drag"`) ||
+		!strings.Contains(string(index), `id="window-close"`) {
+		t.Fatal("embedded frontend must ship the frameless titlebar (drag area + window controls)")
+	}
+	if !strings.Contains(string(script), `from "./window-controls.js"`) ||
+		!strings.Contains(string(script), `createWindowControls(`) {
+		t.Fatal("window controls must be wired through ./window-controls.js")
 	}
 	components, err := embeddedFrontend.ReadFile("frontend/dist/components.js")
 	if err != nil {

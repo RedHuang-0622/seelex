@@ -1,41 +1,82 @@
-// 顶栏两条本地约定 + 品牌位资产的静态护栏：
-//   ① 运行状态（provider · model / 用量）是用户要看的，诊断徽标是开发诊断——宽度不够时
-//      徽标先让位（封顶 + 按视口分级收起），不许把运行信息挤成省略号；
-//   ② 品牌位是图片而不是字母占位，且前端用的就是脚本裁过的同一张图。
-// 行为面（徽标渲染、点击明细）在 perf-hooks.test.mjs / live-diag 相关用例里。
+// 顶栏 = 窗口标题栏的契约，外加品牌位资产的静态护栏。
+//
+// 用户口径（2026-10-31）：把 exe 自带的系统标题栏删掉（Wails `Frameless`），顶栏自己
+// 就是标题栏；原来挂在顶栏右边的那一串读数（连接点、provider · model、用量、性能与
+// 会话新鲜度两个诊断徽标）一并删掉。于是这里有四条约定要钉住：
+//   ① 读数与徽标宿主真的不在了（只从 CSS 藏起来不算删）；
+//   ② 顶栏整体是拖动区（`--wails-draggable: drag`），按钮块必须 no-drag，否则
+//      "点设置"会变成"拖窗口"；
+//   ③ 窗口三键存在、贴边、且没桌面运行时时整块 hidden；
+//   ④ 品牌位是图片而不是字母占位，且前端用的就是脚本裁过的同一张图。
+// 行为面（原生窗口调用、最大化↔还原的图形切换）在 window-controls.test.mjs 里。
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import test from "node:test";
 
 const read = (name) => readFile(new URL(`./${name}`, import.meta.url), "utf8");
 
-test("顶栏宽度预算：徽标封顶 + 分级收起，运行状态不被挤掉", async () => {
-  const css = await read("styles.css");
+// ruleOf 取出某条顶层规则的声明块（注释已剥离），找不到就返回空串——
+// "规则不存在"和"规则里没写那条声明"是两类失败，断言信息要分得开。
+function ruleOf(css, selector) {
   const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return bare.match(new RegExp(`^${escaped} \\{[^}]*\\}`, "m"))?.[0] || "";
+}
 
-  // 运行状态行的上限必须容纳两个封顶后的徽标（原来 32vw 装不下 22vw + 26vw 的徽标，
-  // 结果 provider 被截成 "openai · deep…"）。
-  const summary = bare.match(/^\.runtime-summary \{[^}]*\}/m);
-  assert.ok(summary, "要找得到 .runtime-summary 规则");
-  assert.doesNotMatch(summary[0], /max-width:\s*32vw/, "32vw 的预算装不下徽标");
-  assert.match(summary[0], /max-width:\s*min\(64vw,\s*1040px\)/);
+test("顶栏不再挂运行状态与诊断读数（删掉，不是藏起来）", async () => {
+  const html = await read("index.html");
+  for (const id of ["connection-dot", "provider-label", "token-label", "perf-badge-host", "live-diag-host"]) {
+    assert.doesNotMatch(html, new RegExp(`id="${id}"`), `#${id} 应已从顶栏删除`);
+  }
+  // 删的是 DOM，不是采集：数据仍从这两个把手取，谁也挡不住开发诊断。
+  const app = await read("app.js");
+  assert.match(app, /window\.__seelexPerf = perfHooks/);
+  assert.match(app, /window\.__seelexLiveDiag = liveDiag/);
 
-  // 徽标各自封顶到固定像素（vw 会随窗口放大，正是溢出成灾的原因）。
-  for (const selector of [".perf-badge", ".live-diag-badge"]) {
-    const rule = bare.match(new RegExp(`^\\${selector} \\{[^}]*\\}`, "m"));
-    assert.ok(rule, `要找得到 ${selector} 规则`);
-    const maxWidth = Number(rule[0].match(/max-width:\s*(\d+)px/)?.[1] || 0);
-    assert.ok(maxWidth > 0 && maxWidth <= 240, `${selector} 的 max-width 要是 ≤240px 的固定值，实际 ${maxWidth}`);
-    assert.doesNotMatch(rule[0], /max-width:\s*\d+vw/, `${selector} 不该用 vw 封顶`);
+  // 死规则要跟着走：读数行与徽标宿主的选择器留在 CSS 里就是下一轮的误读源。
+  const css = await read("styles.css");
+  for (const selector of [".runtime-summary", ".status-dot", ".perf-badge-host"]) {
+    assert.equal(ruleOf(css, selector), "", `${selector} 规则应随 DOM 一起删除`);
+  }
+  assert.doesNotMatch(css, /#perf-badge-host|#live-diag-host/, "徽标宿主的媒体查询也要删");
+});
+
+test("顶栏即标题栏：整体可拖动，按钮块不拖", async () => {
+  const css = await read("styles.css");
+  const topbar = ruleOf(css, ".topbar");
+  assert.ok(topbar, "要找得到 .topbar 规则");
+  assert.match(topbar, /--wails-draggable:\s*drag/, "顶栏必须是 Wails 的拖动区");
+  assert.match(topbar, /grid-column:\s*1 \/ -1/, "标题栏要横跨整窗");
+
+  // 自定义属性会继承，所以按钮块必须显式写回 no-drag。
+  for (const selector of [".topbar-actions", ".app-shell .window-control", ".app-shell .window-controls"]) {
+    assert.match(ruleOf(css, selector), /--wails-draggable:\s*no-drag/, `${selector} 必须 no-drag`);
   }
 
-  // 让位顺序：徽标宿主先缩（flex-shrink 更大），窄窗分级直接收起。
-  const host = bare.match(/^\.perf-badge-host \{[^}]*\}/m);
-  assert.ok(host, "要找得到 .perf-badge-host 规则");
-  assert.match(host[0], /min-width:\s*0/, "徽标宿主必须可缩（否则撑破整行）");
-  assert.match(host[0], /flex:\s*0 6 auto/, "徽标要让得比运行状态快（shrink 6 vs 1）");
-  assert.match(bare, /@media \(max-width: 1500px\) \{ #live-diag-host \{ display: none; \} \}/);
-  assert.match(bare, /@media \(max-width: 1180px\) \{ #perf-badge-host \{ display: none; \} \}/);
+  const html = await read("index.html");
+  assert.match(html, /<div class="titlebar-drag" aria-hidden="true"><\/div>/, "要有一条撑开拖动区的空白");
+});
+
+test("窗口三键：贴右上角、无桌面运行时整块 hidden", async () => {
+  const html = await read("index.html");
+  for (const id of ["window-controls", "window-min", "window-max", "window-close"]) {
+    assert.match(html, new RegExp(`id="${id}"`), `#${id} 必须在 index.html 里`);
+  }
+  // 缺省必须 hidden：浏览器预览里没有 Wails 窗口运行时，留着就是三个假按钮。
+  assert.match(html, /<div id="window-controls" class="window-controls" hidden>/, "窗口三键缺省隐藏");
+
+  const css = await read("styles.css");
+  for (const selector of [".app-shell .window-control", ".app-shell .window-controls[hidden]"]) {
+    assert.ok(ruleOf(css, selector), `要找得到 ${selector} 规则`);
+  }
+  // `[hidden]` 的 UA 样式特异性低于 display:flex，这条显式规则不能省。
+  assert.match(ruleOf(css, ".app-shell .window-controls[hidden]"), /display:\s*none/);
+  assert.match(ruleOf(css, ".app-shell .window-control"), /width:\s*44px/, "窗口键宽度按系统标题栏取 44px");
+
+  // 最大化 ↔ 还原：两个图形共存在 DOM 里，由按钮的 data-state 决定显示哪一个。
+  assert.match(html, /class="window-glyph window-glyph-maximise"/);
+  assert.match(html, /class="window-glyph window-glyph-restore"/);
+  assert.match(css, /\.app-shell #window-max\[data-state="restore"\] \.window-glyph-restore \{ display: block; \}/);
 });
 
 test("品牌位换成品牌图，不再是字母占位", async () => {
@@ -43,7 +84,7 @@ test("品牌位换成品牌图，不再是字母占位", async () => {
   assert.match(
     html,
     /<img class="brand-mark" src="\.\/assets\/seelex-logo\.png" alt="" draggable="false">/,
-    "顶栏品牌位要是图片（alt 留空：装饰图，旁边就是 Seelex 字样）"
+    "顶栏品牌位要是图片（alt 留空：装饰图，旁边就有 Seelex 字样）"
   );
   assert.doesNotMatch(html, /class="brand-mark"[^>]*>S</, "字母占位应已移除");
   assert.match(html, /<link rel="icon" type="image\/png" href="\.\/assets\/seelex-logo\.png">/, "页面图标指向同一资产");
@@ -59,7 +100,7 @@ test("品牌位换成品牌图，不再是字母占位", async () => {
   const css = (await read("styles.css")).replace(/\/\*[\s\S]*?\*\//g, "");
   const mark = css.match(/^\.brand-mark \{[^}]*\}/m);
   assert.ok(mark, "要找得到 .brand-mark 规则");
-  assert.match(mark[0], /object-fit:\s*contain/, "图片式品牌位不拉伸");
+  assert.match(mark[0], /object-fit:\s*contain/, "图片式品牌位不拉变形");
   assert.match(mark[0], /border-radius:\s*var\(--r-lg\)/, "保留原圆角");
   assert.doesNotMatch(mark[0], /place-items:\s*center/, "字母盒的居中排版已不再适用");
 });

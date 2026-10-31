@@ -8,6 +8,11 @@ const ICONS = {
   stop: '<rect x="7" y="7" width="10" height="10" rx="1"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  // 窗口三键的图形（顶栏即标题栏时用）：最小化一条横线、最大化一个方框、
+  // 还原是两个错开的方框。线条宽度与系统标题栏一致走 1.8，尺寸由调用方压到 12。
+  minimise: '<path d="M5 12h14"/>',
+  maximise: '<rect x="5.5" y="5.5" width="13" height="13" rx="1.4"/>',
+  restore: '<rect x="4" y="8.5" width="11.5" height="11.5" rx="1.4"/><path d="M8.5 8.5V6a2 2 0 0 1 2-2h7.5a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-2.5"/>',
   terminal: '<path d="m5 7 4 4-4 4M11 17h8"/>',
   copy: '<rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',

@@ -57,6 +57,7 @@ import { escapePluginSourceText, pluginSourceBadge } from "./plugin-source.js";
 import { renderHistorySearchResults } from "./history-search.js";
 import { createThemeController, loadThemeManifest } from "./theme.js";
 import { resolveWindowTreatment } from "./window-treatment.js";
+import { bindTitlebarDoubleClick, createWindowControls } from "./window-controls.js";
 import { normalizeReleaseWindow, releaseWindowLabel, releaseWindowOptions } from "./release-window.js";
 import { ACCOUNT_WINDOW_CUSTOM, accountWindowLabel, normalizeAccountWindowInput } from "./account-window.js";
 // 角色卡下账户的增删改查与查余额：判据是纯函数，DOM 与 invoke 接线在本文件。
@@ -154,15 +155,14 @@ const state = {
 };
 
 const elements = Object.fromEntries([
-  "app-title", "app-version", "connection-dot", "provider-label", "token-label",
-  // 顶栏两个诊断徽标宿主：缺了它们，下面 `if (elements["perf-badge-host"])` 永远为假，
-  // 徽标会静默不渲染（性能/事件诊断数据照采，但用户看不到，见 element-registry.test.mjs）。
-  "perf-badge-host", "live-diag-host",
+  "app-title", "app-version",
+  // 顶栏即标题栏：窗口三键与它们的宿主（无 Wails 运行时时整块保持 hidden）。
+  "window-controls", "window-min", "window-max", "window-close",
   "session-list", "session-count", "new-session",
-  "plugin-list", "plugin-count", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-skill-count", "account-list", "account-count", "conversation", "conversation-tabs", "trajectory",
+  "plugin-list", "plugin-count", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-skill-count", "account-list", "account-count", "conversation", "trajectory",
   "empty-state", "composer", "prompt", "composer-status", "stop-button", "send-button", "branch-origin",
   "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "work-section", "work-count", "workbench-summary-view", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "history-search-section", "history-search-form", "history-search-input", "history-search-view", "history-search-count", "skill-list", "history-bar",
-  "left-nav", "toggle-left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins",
+  "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins",
   "project-name", "project-root", "project-status", "project-settings-button", "project-settings-modal", "project-settings-close", "project-settings-name", "session-environment-summary", "session-environment-select", "session-environment-confirm", "session-environment-status", "worktree-view", "file-count", "context-compactions",
   "compaction-frame-modal", "compaction-frame-modal-close", "compaction-frame-modal-title", "compaction-frame-modal-meta", "compaction-frame-modal-view",
   "role-session-modal", "role-session-close", "role-session-modal-title", "role-session-view",
@@ -197,7 +197,6 @@ const elements = Object.fromEntries([
 const LEFT_PAGE_IDS = { tasks: "left-page-tasks", scheduled: "left-page-scheduled", plugins: "left-page-plugins" };
 const LEFT_PAGE_LABELS = { tasks: "聊天", scheduled: "定时任务", plugins: "插件 Skill" };
 const LEFT_PAGE_STORAGE_KEY = "seelex.left-page";
-const LEFT_NAV_COLLAPSED_KEY = "seelex.left-nav.collapsed";
 
 function normalizeLeftPage(page) {
   const value = String(page || "");
@@ -239,31 +238,14 @@ function showLeftPage(page, persist = true) {
   if (persist) storageSet(LEFT_PAGE_STORAGE_KEY, active);
 }
 
-function setLeftNavCollapsed(collapsed, persist = true) {
-  const next = Boolean(collapsed);
-  document.documentElement.dataset.leftNavCollapsed = next ? "true" : "false";
-  elements["toggle-left-nav"]?.setAttribute("aria-expanded", String(!next));
-  const toggle = elements["toggle-left-nav"];
-  if (toggle) {
-    const name = next ? "chevron-right" : "chevron-left";
-    toggle.dataset.icon = name;
-    toggle.innerHTML = icon(name, 14);
-  }
-  if (persist) storageSet(LEFT_NAV_COLLAPSED_KEY, next ? "1" : "0");
-}
-
 elements["left-nav"]?.addEventListener("click", event => {
   const button = event.target?.closest?.("[data-left-page]");
   if (button?.dataset.leftPage) showLeftPage(button.dataset.leftPage);
 });
-elements["toggle-left-nav"]?.addEventListener("click", event => {
-  event.stopPropagation();
-  setLeftNavCollapsed(document.documentElement.dataset.leftNavCollapsed !== "true");
-  applyPanelWidths();
-});
-setLeftNavCollapsed(storageGet(LEFT_NAV_COLLAPSED_KEY) === "1", false);
+// 一级导航的收起/展开开关已删（用户口径 2026-10-31：「左侧的图标栏不需要展开」）：
+// 导航栏固定成只放图标的窄轨（--nav-w 恒为 52px，见 styles.css 第 3 节），
+// 只有一个状态，也就不再需要折叠状态与它的 localStorage 键。
 showLeftPage(storageGet(LEFT_PAGE_STORAGE_KEY) || "tasks", false);
-
 // ── 子页停靠布局（主视图 / 右栏）────────────────────────────
 // 五个子页（conversation/trajectory/status/workbench/code）按 dockState
 // 分区到主视图与右栏：点击切换激活页，拖拽可在栏内换序、跨栏置换。
@@ -310,6 +292,9 @@ function readDockState() {
 }
 
 let dockState = readDockState();
+// 主视图页签条已删：主视图只剩「对话」。旧 localStorage 里若存过 main=trajectory，
+// 页签没了就再也切不回来（对话区还被隐藏着），所以入口处强制归位到对话。
+dockState.active.main = "conversation";
 
 function persistDockState() {
   try {
@@ -319,12 +304,18 @@ function persistDockState() {
   }
 }
 
+// dockTabBar 取某一栏的页签宿主。主视图的页签条已删（用户口径 2026-10-31：
+// 「对话 / 轨迹」那一排不要了），所以 main 没有宿主——调用方一律按"可能没有"
+// 处理（renderTabBar / bindDockTabs 都在缺宿主时整块跳过）。
 function dockTabBar(region) {
-  return region === "main" ? elements["conversation-tabs"] : elements["right-tabs"];
+  return region === "main" ? null : elements["right-tabs"];
 }
 
 function renderTabBar(region) {
   const bar = dockTabBar(region);
+  // 主视图页签条已删（用户口径 2026-10-31：那一排「对话 / 轨迹」不要了），
+  // main 区域因此没有页签宿主；缺宿主就整块跳过，不建空壳也不报错。
+  if (!bar) return;
   const className = region === "main" ? "conversation-tab" : "right-tab";
   bar.innerHTML = dockState.layout[region].map(view => {
     const active = view === dockState.active[region];
@@ -521,6 +512,7 @@ document.addEventListener("dragend", clearDockDragState);
 
 function bindDockTabs(region) {
   const bar = dockTabBar(region);
+  if (!bar) return;
   bar.addEventListener("click", event => {
     const tab = event.target.closest?.("[data-view]");
     if (tab) setDockTab(region, tab.dataset.view);
@@ -619,25 +611,42 @@ const trajectoryView = createTrajectoryView(elements.trajectory, {
   loadMore: () => loadOlderHistory()
 });
 // 性能追踪钩子：渲染进程可观测指标（DOM/JS heap/渲染耗时）与后端快照
-// 载荷对照，10s 轮询；徽标挂在顶部状态区。
+// 载荷对照，10s 轮询。用户口径（2026-10-31）删掉了顶栏那一串读数，所以徽标
+// 不再落 DOM——数据照采，改从 window.__seelexPerf 取（控制台里 :badge 仍在）。
 const perfHooks = createPerfHooks({
   getStats: async () => {
     try { return await invoke("PerfStats"); } catch { return null; }
   },
   onError: showToast
 });
-if (elements["perf-badge-host"]) {
-  elements["perf-badge-host"].appendChild(perfHooks.badge);
-}
 perfHooks.start();
 window.__seelexPerf = perfHooks;
 // 会话新鲜度诊断角标：事件/增量/刷新/缺口/补取/缓冲计数（定位同视图内容
-// 不及时；纯诊断，不参与业务状态）。
+// 不及时；纯诊断，不参与业务状态）。同上，只在 window.__seelexLiveDiag 里取。
 const liveDiag = createLiveDiag();
-if (elements["live-diag-host"]) {
-  elements["live-diag-host"].appendChild(liveDiag.badge);
-}
 window.__seelexLiveDiag = liveDiag;
+
+// 顶栏即标题栏（exe 走 Wails `Frameless`，系统标题栏已经整条不存在）：
+// 最小化 / 最大化-还原 / 关闭三个键由 UI 自己提供，接线与"最大化↔还原"的
+// 图形状态都在 window-controls.js 里。没有 Wails 窗口运行时（浏览器预览）时
+// 三个键保持 hidden，不出现点了没反应的假按钮。
+function bindWindowControls() {
+  const controls = createWindowControls({
+    controls: elements["window-controls"],
+    min: elements["window-min"],
+    max: elements["window-max"],
+    close: elements["window-close"],
+    desktop: window.runtime
+  });
+  controls.bind();
+  // 系统标题栏的老习惯：双击标题栏空白处 = 最大化 / 还原。
+  bindTitlebarDoubleClick(
+    document.querySelector(".titlebar-drag"),
+    controls.toggleMaximise,
+    document.querySelector(".brand")
+  );
+  return controls;
+}
 const client = createGUIClient({
   loadSnapshot: () => invoke("Snapshot"),
   onSnapshot: (snapshot, options) => {
@@ -2673,8 +2682,8 @@ function shortSessionID(id) {
 }
 
 function renderRuntime(runtime) {
-  elements["provider-label"].textContent = [runtime.provider, runtime.model].filter(Boolean).join(" · ") || "ready";
-  elements["token-label"].textContent = runtime.tokens || "";
+  // 顶栏不再显示 provider · model / 用量（用户口径 2026-10-31）：同样的事实仍在
+  // 「运行时详情」弹窗的 #runtime-details 里，这里只负责那一块与两条拉条的读数。
   elements["runtime-details"].innerHTML = [
     ["Model", runtime.model || "—"],
     ["Provider", runtime.provider || "—"],
@@ -6196,7 +6205,7 @@ function viewportWidth() {
 function navPanelWidth() {
   const value = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--nav-w"));
   if (Number.isFinite(value) && value > 0) return value;
-  return document.documentElement.dataset.leftNavCollapsed === "true" ? 52 : 112;
+  return 52;
 }
 // sidePaneWidthBudget 两栏**共用**的可用宽度预算。
 function sidePaneWidthBudget() {
@@ -7550,6 +7559,7 @@ async function initialise() {
     // 终端输出走独立事件名（seelex:terminal），与 seelex:event 的 delivery_seq
     // 水位无关，因此单独绑定。
     terminalPanel.bindRuntime(window.runtime);
+    bindWindowControls();
     const info = await invoke("Info");
     state.info = info;
     elements["app-title"].textContent = info.title || "Seelex";

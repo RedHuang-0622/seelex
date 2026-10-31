@@ -44,7 +44,10 @@ test("left navigation is a standalone rail beside the task list", () => {
   assert.match(nav, />聊天</);
   assert.match(nav, />定时任务</);
   assert.match(nav, />插件 Skill</);
-  assert.match(html, /id="toggle-left-nav"/, "主导航必须可收缩");
+  // 收起/展开开关已删（用户口径 2026-10-31：「左侧的图标栏不需要展开」）：
+  // 导航栏固定成只放图标的窄轨，没有第二个状态，也就不该再有那个开关。
+  assert.doesNotMatch(html, /id="toggle-left-nav"/, "主导航不再有收起/展开开关");
+  assert.doesNotMatch(html, /nav-panel-head/, "导航列顶部那条开关带已删");
   assert.match(html, /<aside class="nav-panel"/, "一级导航必须独立成一列");
   assert.match(html, /<aside class="left-panel task-panel panel"/, "任务列表必须是第二列");
   const navStart = html.indexOf('<aside class="nav-panel"');
@@ -55,7 +58,9 @@ test("left navigation is a standalone rail beside the task list", () => {
   assert.match(html, /id="left-page-plugins"/);
   assert.doesNotMatch(html, /id="left-page-skills"/, "Skill 不再占第四个一级页面");
   assert.match(app, /function showLeftPage\(/);
-  assert.match(app, /seelex\.left-nav\.collapsed/);
+  // 折叠状态与它的 localStorage 键随开关一起退场：导航栏只有一个状态（图标窄轨），
+  // 没有可记忆的展开/收起。
+  assert.doesNotMatch(app, /seelex\.left-nav\.collapsed/, "导航已固定为图标窄轨，不再记忆折叠状态");
 });
 
 test("left navigation stays mode-owned black or white, not skin-owned", () => {

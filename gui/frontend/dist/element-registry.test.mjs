@@ -26,10 +26,14 @@ test("elements 注册表：用到的 key 必须都注册，注册的 id 必须�
   assert.deepEqual(dangling, [], `注册表里的这些 id 在 index.html 里不存在：${dangling.join(", ")}`);
 });
 
-test("顶栏诊断徽标宿主必须在注册表里（否则徽标静默不落 DOM）", async () => {
+test("窗口三键必须在注册表里且在 index.html 里（顶栏即标题栏后唯一的窗口控制面）", async () => {
   const app = await read("app.js");
-  for (const id of ["perf-badge-host", "live-diag-host"]) {
+  for (const id of ["window-controls", "window-min", "window-max", "window-close"]) {
     assert.match(app, new RegExp(`"${id}"`), `${id} 必须注册进 elements`);
-    assert.match(app, new RegExp(`elements\\["${id}"\\]\\.appendChild`), `${id} 必须被挂载`);
+  }
+  // 顶栏那串读数与两个诊断徽标宿主已经删除（2026-10-31）：注册表里若还留着它们，
+  // getElementById 只会拿到 null，注册表就成了"看起来有、其实没有"的假面。
+  for (const id of ["connection-dot", "provider-label", "token-label", "perf-badge-host", "live-diag-host"]) {
+    assert.doesNotMatch(app, new RegExp(`elements\\["${id}"\\]`), `#${id} 已删除，不许再被引用`);
   }
 });

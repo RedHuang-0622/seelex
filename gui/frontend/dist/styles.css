@@ -173,7 +173,7 @@
   --sp-3: 12px;
   --sp-4: 16px;
   --sp-5: 24px;
-  --nav-w: 112px;
+  --nav-w: 52px;
 
   --shadow: 0 14px 34px rgba(24, 28, 36, .14), 0 2px 6px rgba(24, 28, 36, .06);
   --shadow-sm: 0 1px 2px rgba(24, 28, 36, .05), 0 8px 20px rgba(24, 28, 36, .07);
@@ -362,10 +362,15 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 .icon { display: block; flex: none; }
 
 /* ---------- 3. App shell / topbar / panels ---------- */
+/* 顶栏 = 窗口标题栏（exe 无边框）：grid 第一行横跨整窗，左边品牌、中间拖动区、
+   右边工具按钮与窗口三键。`--wails-draggable` 是 Wails 运行时的拖窗契约——鼠标
+   按下时它在命中元素的计算样式上取这个自定义属性，值等于 `drag` 才开始拖窗；
+   自定义属性会继承，所以写在 `.topbar` 上，中间那块空白天然是拖动区；按钮上写
+   `no-drag` 才不会把"点按钮"变成"拖窗口"。 */
 .app-shell {
   display: grid;
   grid-template-columns: var(--nav-w, 112px) var(--left-w, 268px) minmax(0, 1fr) var(--right-w, 300px);
-  grid-template-rows: 52px minmax(0, 1fr);
+  grid-template-rows: 44px minmax(0, 1fr);
   height: 100vh;
   background: var(--bg);
 }
@@ -375,7 +380,6 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 .workspace { grid-column: 3; grid-row: 2; }
 #right-divider { grid-column: 4; grid-row: 2; justify-self: start; width: 6px; }
 .right-panel { grid-column: 4; grid-row: 2; }
-html[data-left-nav-collapsed="true"] { --nav-w: 52px; }
 
 /* 侧栏分隔条：命中区 6px，视觉反馈是一条居中的实体竖带——
    悬停点亮成黄铜描边并浮出"抓取把手"（居中一排小圆点），拖拽时整条变成
@@ -434,14 +438,29 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 var(--sp-4);
+  gap: 10px;
+  /* 右侧 0 padding：窗口三键要贴住窗口右上角（读起来才像系统标题栏），
+     间距由 .topbar-actions 自己给。 */
+  padding: 0 0 0 var(--sp-4);
   border-bottom: 1px solid var(--border);
   background: var(--surface-blur);
   backdrop-filter: blur(14px);
+  user-select: none;
+  -webkit-user-select: none;
+  --wails-draggable: drag;
 }
 
-.brand, .runtime-summary { display: flex; align-items: center; gap: 10px; }
+/* 拖动区：只负责"把顶栏的空白撑开"。它必须可缩（min-width 兜一个小值），
+   否则窄窗下品牌与按钮会被它挤出去。 */
+.titlebar-drag { flex: 1 1 auto; min-width: 16px; height: 100%; }
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  min-width: 0;
+}
 /* 品牌位：品牌图（assets/seelex-logo.png，26px 显示、128px 原图给 HiDPI）。图自带白底
    方块，所以这里不再铺 accent 实心块；保留原尺寸与圆角，object-fit 防拉伸。 */
 .brand-mark {
@@ -457,22 +476,16 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .brand strong, .brand small { display: block; }
 .brand strong { font-size: 13px; font-weight: 650; letter-spacing: -.01em; }
 .brand small { margin-top: 1px; color: var(--muted); font: 10px var(--font-mono); }
-/* 右侧运行状态的宽度预算：provider · model 与用量是用户要看的，诊断徽标（性能 / 会话
-   新鲜度）是开发诊断。徽标各自有 max-width，但两者相加仍可能吃满预算，所以上限放到
-   64vw，并在下面按视口宽度分级收起徽标（先收新鲜度，再收性能），运行信息永远留得下。 */
-.runtime-summary { justify-content: flex-end; max-width: min(64vw, 1040px); overflow: hidden; color: var(--muted); font: 11px var(--font-mono); }
-.runtime-summary > span:not(.status-dot) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.status-dot {
+/* 顶栏右侧：工具按钮 + 窗口三键。整块不是拖动区，否则点击会被拖窗吃掉。
+   align-self: stretch 是为了让里面的窗口三键能长到标题栏满高（贴边读起来像系统标题栏）。 */
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 6px;
   flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--status-idle);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-idle) 16%, transparent);
-}
-.status-dot.online {
-  background: var(--status-done);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-done) 18%, transparent);
+  padding-right: 8px;
+  --wails-draggable: no-drag;
 }
 
 .panel { min-width: 0; padding: 16px 14px; overflow-y: auto; background: var(--panel); }
@@ -487,13 +500,13 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 8px 6px;
+  /* 图标窄轨：左右只留 4px，图标居中（6px 是原来带文字标签的宽轨留的）。 */
+  padding: 8px 4px;
   overflow: hidden;
   border-right: 1px solid var(--left-nav-line);
   color: var(--left-nav-ink);
   background: var(--left-nav-bg);
 }
-.nav-panel-head { display: flex; justify-content: flex-end; flex: none; min-height: 24px; padding: 0 2px 7px; }
 .left-panel { display: flex; flex-direction: column; overflow: hidden; border-right: 1px solid var(--border); }
 .right-panel {
   display: flex;
@@ -525,19 +538,19 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .task-list-eyebrow { color: var(--faint); font: 700 9.5px var(--font-mono); letter-spacing: .09em; text-transform: uppercase; }
 .task-list-heading strong { color: var(--text-strong); font-size: 16px; font-weight: 650; letter-spacing: -.015em; }
 
-/* 一级导航独立成列：深浅轴独占的纯黑/纯白块，不做毛玻璃。 */
+/* 一级导航独立成列：深浅轴独占的纯黑/纯白块，不做毛玻璃。
+   形态固定为**只放图标的窄轨**（用户口径 2026-10-31：「左侧的图标栏不需要展开」）：
+   标签只留给读屏软件（视觉隐藏），图标居中，一个状态、没有折叠开关。 */
 .left-nav { display: flex; flex: 1 1 auto; flex-direction: column; justify-content: flex-start; align-items: stretch; gap: 4px; min-height: 0; }
-.left-nav-toggle { color: var(--left-nav-muted); }
-.left-nav-toggle:hover { color: var(--left-nav-ink); background: var(--left-nav-hover); }
 .left-nav-item {
   display: flex;
   flex-direction: row;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   gap: 8px;
   width: 100%;
-  min-height: 44px;
-  padding: 7px 8px;
+  min-height: 40px;
+  padding: 5px;
   border: 0;
   border-radius: var(--r-md);
   color: var(--left-nav-ink);
@@ -548,11 +561,15 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .left-nav-item:hover { background: var(--left-nav-hover); }
 .left-nav-item.is-active { color: var(--left-nav-active-ink); background: var(--left-nav-active-bg); }
 .left-nav-icon { display: grid; place-items: center; flex: none; width: 20px; height: 20px; }
-.left-nav-copy { display: block; min-width: 0; overflow: hidden; font-size: 12px; font-weight: 600; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
-html[data-left-nav-collapsed="true"] .nav-panel { padding-inline: 4px; }
-html[data-left-nav-collapsed="true"] .nav-panel-head { justify-content: center; padding-bottom: 4px; }
-html[data-left-nav-collapsed="true"] .left-nav-copy { display: none; }
-html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; min-height: 40px; padding: 5px; }
+/* 视觉隐藏但保留无障碍名：删掉这行文字会让图标按钮对读屏软件变成无名按钮。 */
+.left-nav-copy {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 .left-page { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
 .task-list-heading + .left-page { padding-top: 10px; }
@@ -963,6 +980,10 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .message-actions {
   display: flex;
   justify-content: flex-end;
+  /* 动作条收到内容宽再靠右（用户口径 2026-10-31「紧凑贴右」）：只写 flex-end 的话，
+     条子还是吃满气泡宽度，两个键被气泡宽度拉开，读起来像一条空荡的工具条。 */
+  width: fit-content;
+  margin-left: auto;
   gap: 2px;
   min-width: 0;
   margin-top: 2px;
@@ -1550,16 +1571,14 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .io-collapse > summary:hover { color: var(--text); background: var(--surface-2); }
 .io-collapse .io-collapse-meta { opacity: 0.7; }
 .io-collapse + .io-note { padding-top: 0; }
-/* 性能追踪徽标（顶部状态区）：渲染进程可观测指标；点击看最近样本 */
-.perf-badge-host { display: inline-flex; align-items: center; flex: 0 6 auto; min-width: 0; }
+/* 性能追踪徽标（perf-hooks.js）与会话新鲜度角标（live-diag.js）的皮：顶栏不再挂它们
+   ——用户口径（2026-10-31）删掉了顶栏那一串读数，徽标元素因此不再落 DOM。样式留在这里
+   是因为两个诊断模块仍然存在（window.__seelexPerf / window.__seelexLiveDiag），需要时
+   挂到别处仍有皮可穿，不用顺手重写一份。 */
 .perf-badge { max-width: 240px; overflow: hidden; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); background: var(--surface); font: 10px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .perf-badge:hover { color: var(--text); border-color: var(--accent); }
 .live-diag-badge { max-width: 240px; overflow: hidden; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); background: var(--surface); font: 10px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .live-diag-badge:hover { color: var(--text); border-color: var(--accent); }
-/* 诊断徽标按宽度分级收起：先收会话新鲜度，再收性能徽标。它们是开发诊断，绝不占用
-   provider · model / 用量那一行文字的空间（780px 以下整行只留状态点，见下方窄屏规则）。 */
-@media (max-width: 1500px) { #live-diag-host { display: none; } }
-@media (max-width: 1180px) { #perf-badge-host { display: none; } }
 
 /* ---------- 5b. Conversation tabs / Trajectory ---------- */
 /* 对话区子页 tab（对话 / 轨迹）：固定于 workspace 顶部，不随内容滚动 */
@@ -1954,14 +1973,24 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .composer-attachment-remove:hover { background: var(--status-failed); }
 /* 用户消息随行图片（发送后的样子）：挂在正文下面，尺寸按内容但不越过一个上限。
    与输入框里的 chip 同一条语言——「不打开的预览」：缩略图只在这里显示，点开才
-   交给系统默认图片查看器。 */
+   交给系统默认图片查看器。
+   贴右：用户行整体右对齐，图片必须贴着气泡右沿站队。左对齐会在图右侧留出一大片
+   空挡（用户口径 2026-10-31「不要出现空挡 / 图片的展示不应该还有大面积的遗割」）。 */
 .message-images {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   margin: 8px 0 0;
 }
 .message-image {
+  /* 不拉伸、不吃满可用宽度：图卡只包住图片本身（用户口径 2026-10-31「图片的展示不应该
+     还有大面积的遗留」——卡比图宽出一大截，右侧就是一片空挡）。
+     flex: none 挡住 flex 主轴上的拉伸，width: fit-content 让卡随图收，
+     margin: 0 清掉 Pico 给 figure 的块间距（那是卡片下方多出来的一条空白）。 */
+  flex: none;
+  width: fit-content;
+  max-width: 100%;
   margin: 0;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-md);
@@ -1972,6 +2001,7 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .message-image:hover { border-color: var(--border-info); }
 .message-image-open {
   display: block;
+  width: auto;
   padding: 0;
   border: 0;
   background: none;
@@ -1979,14 +2009,18 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 }
 .message-image-thumb {
   display: block;
-  /* 原生尺寸之外的软上限：截图常见 1280~2560 宽，等比缩到最长边 260px，
-     再大的图在对话区只会把消息行撑成一屏。 */
-  max-width: 260px;
+  /* 宽度只由图片自己的比例决定（width/max-width 都显式给，别让上游的 100% 规则改宽），
+     原生尺寸之外的软上限：截图常见 1280~2560 宽，等比缩到最长边 260px。 */
+  width: auto;
+  height: auto;
+  max-width: min(260px, 100%);
   max-height: 260px;
   min-width: 44px;
   min-height: 44px;
   object-fit: contain;
-  background: repeating-linear-gradient(45deg, var(--panel) 0 4px, var(--panel-solid) 4px 8px);
+  /* 底不再铺斜纹：斜纹是"透明占位"的通用记号，围着图露出半圈条纹读起来就是"遗留"。
+     图片没解码完时用一档安静的面色，不制造第二个图形元素。 */
+  background: var(--surface-2);
 }
 /* 读不回来（图被回收 / 会话已切换）：不画破图，留一块可辨认的占位，并停掉
    cursor 的"可点开"暗示——点它只会得到一句"打开图片失败"。 */
@@ -4452,7 +4486,6 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   .runtime-skills { grid-column: auto; }
   .runtime-card { min-width: 0; resize: none; }
   .effort-control.effort-inline { width: 116px; gap: 5px; }
-  .runtime-summary span:not(.status-dot) { display: none; }
 }
 
 /* ── L 区域样式：新建会话弹窗 / 会话分组 / 置顶 ── */
@@ -5728,6 +5761,47 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 /* ---------- 13.1 图标按钮 / 徽标 / 文字按钮 ---------- */
 .app-shell .icon-button { width: var(--control-h); height: var(--control-h); border-radius: var(--control-radius); }
 .app-shell .icon-button.subtle { width: var(--control-h-sm); height: var(--control-h-sm); }
+
+/* ---------- 13.1b 窗口三键（顶栏即标题栏时的最小化 / 最大化-还原 / 关闭） ----------
+   选择器一律带 `.app-shell` 前缀：本文件后面那几段 `.app-shell button`（margin/width/
+   transition/按下位移）特异性更高，不加前缀就会被它们改回成"普通圆角按钮"。
+   形态照系统标题栏：贴住右上角、无圆角无描边、整格是命中区，关闭键只在悬停时变红。 */
+.app-shell .window-controls {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  margin-left: 2px;
+  /* 吃掉 .topbar-actions 的右内边距：关闭键要贴住窗口右上角。 */
+  margin-right: -8px;
+  --wails-draggable: no-drag;
+}
+/* `.window-controls` 的 display:flex 会盖掉 `[hidden]` 的 display:none（UA 样式特异性更低），
+   所以这条不能省——桌面运行时不存在时，三个按钮必须真的不占位。 */
+.app-shell .window-controls[hidden] { display: none; }
+.app-shell .window-control {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
+  --wails-draggable: no-drag;
+}
+.app-shell .window-control:hover { color: var(--text); background: color-mix(in srgb, var(--text) 9%, transparent); }
+/* 按下不走"按钮被压下去"的位移/投影：系统标题栏的键是按上去变色，不是弹一下。 */
+.app-shell .window-control:active:not(:disabled) { transform: none; box-shadow: none; background: color-mix(in srgb, var(--text) 15%, transparent); }
+.app-shell .window-control.window-close:hover { color: #fff; background: var(--status-failed); }
+.app-shell .window-control.window-close:active:not(:disabled) { color: #fff; background: color-mix(in srgb, var(--status-failed) 84%, #000); }
+/* 最大化↔还原的图形切换：两个图标都在 DOM 里，由按钮的 data-state 决定显示哪一个
+   （和左栏收起/展开那条 toggle 同一套做法），不做 DOM 重建。 */
+.window-glyph { display: block; }
+.window-glyph-restore { display: none; }
+.app-shell #window-max[data-state="restore"] .window-glyph-maximise { display: none; }
+.app-shell #window-max[data-state="restore"] .window-glyph-restore { display: block; }
 .app-shell .badge {
   display: inline-flex;
   align-items: center;

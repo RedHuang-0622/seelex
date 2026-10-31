@@ -75,7 +75,6 @@ export function createChatView(elements, conversationView) {
       elements.prompt.placeholder = "会话内容恢复中…";
       elements.composer.classList.remove("is-running");
       elements["stop-button"].classList.add("hidden");
-      elements["connection-dot"].classList.add("online");
       elements["history-bar"].classList.toggle("hidden", true);
       return;
     }
@@ -93,7 +92,6 @@ export function createChatView(elements, conversationView) {
       : running ? "继续输入，Enter 加入队列" : "描述任务，输入 / 查看命令，# 切换插件，$ 召回 Skill";
     elements.composer.classList.toggle("is-running", running);
     elements["stop-button"].classList.toggle("hidden", !running);
-    elements["connection-dot"].classList.add("online");
     // 历史栏：还有更早历史 / 正在回看更早历史（下方有更新的内容）时都常驻，
     // 用户因此既能继续向上翻，也能一键回到最新。
     const windowed = historyWindowed(snapshot);

@@ -36,25 +36,44 @@
 </head>
 <body>
   <div class="app-shell">
+    <!-- 顶栏即标题栏（exe 无边框）：Wails 的 `Frameless` 把系统标题栏整条去掉之后，
+         这一行就是窗口顶条——左边是身份（品牌图 + 名字 + 版本），中间那块空白是拖动区
+         （`--wails-draggable: drag` 是 Wails 运行时的拖窗契约），右边是工具按钮与
+         最小化 / 最大化-还原 / 关闭三键。
+         用户口径（2026-10-31）：原来挂在顶栏的那一串读数（连接点、provider · model、
+         用量、性能与会话新鲜度两个诊断徽标）全部删掉——同一批事实仍在「运行时详情」
+         弹窗（#runtime-details）里，诊断数据仍可从 window.__seelexPerf /
+          window.__seelexLiveDiag 取，只是不再占顶栏的位置。 -->
     <header class="topbar">
       <div class="brand"><img class="brand-mark" src="./assets/seelex-logo.png" alt="" draggable="false"><div><strong id="app-title">Seelex</strong><small id="app-version">alpha</small></div></div>
-      <div class="runtime-summary"><span id="connection-dot" class="status-dot"></span><span id="provider-label">connecting</span><span id="token-label"></span><span id="perf-badge-host" class="perf-badge-host"></span><span id="live-diag-host" class="perf-badge-host"></span><button id="terminal-button" class="icon-button subtle" type="button" title="终端 (Ctrl+`)" aria-label="终端" aria-pressed="false" data-icon="terminal"></button><button id="settings-button" class="icon-button subtle" type="button" title="设置" aria-label="设置" data-icon="settings"></button></div>
+      <div class="titlebar-drag" aria-hidden="true"></div>
+      <div class="topbar-actions">
+        <button id="terminal-button" class="icon-button subtle" type="button" title="终端 (Ctrl+`)" aria-label="终端" aria-pressed="false" data-icon="terminal"></button>
+        <button id="settings-button" class="icon-button subtle" type="button" title="设置" aria-label="设置" data-icon="settings"></button>
+        <!-- 三个窗口按钮默认隐藏：只有确实有 Wails 窗口运行时（桌面 exe）时才由
+             window-controls.js 摘掉 hidden，浏览器里预览不会出现"点了没反应"的假按钮。 -->
+        <div id="window-controls" class="window-controls" hidden>
+          <button id="window-min" class="window-control" type="button" title="最小化" aria-label="最小化" data-icon="minimise" data-icon-size="12"></button>
+          <button id="window-max" class="window-control" type="button" title="最大化" aria-label="最大化" data-state="maximise"><span class="window-glyph window-glyph-maximise" data-icon="maximise" data-icon-size="12"></span><span class="window-glyph window-glyph-restore" data-icon="restore" data-icon-size="12"></span></button>
+          <button id="window-close" class="window-control window-close" type="button" title="关闭" aria-label="关闭" data-icon="close" data-icon-size="12"></button>
+        </div>
+      </div>
     </header>
 
+    <!-- 一级导航固定成只放图标的窄轨（用户口径 2026-10-31：图标栏不需要展开），
+         所以这里既没有收起/展开开关，也没有可见的文字标签——标签仍留在 DOM 里
+         给读屏软件做无障碍名，视觉上由 CSS 隐藏。 -->
     <aside class="nav-panel" aria-label="主导航">
-      <div class="nav-panel-head">
-        <button id="toggle-left-nav" class="icon-button subtle left-nav-toggle" type="button" title="收起/展开主导航" aria-label="收起/展开主导航" aria-expanded="true" data-icon="chevron-left"></button>
-      </div>
       <nav id="left-nav" class="left-nav" aria-label="主导航">
-        <button class="left-nav-item is-active" type="button" data-left-page="tasks" aria-current="page">
+        <button class="left-nav-item is-active" type="button" data-left-page="tasks" aria-current="page" title="聊天">
           <span class="left-nav-icon" data-icon="message" data-icon-size="16"></span>
           <span class="left-nav-copy">聊天</span>
         </button>
-        <button class="left-nav-item" type="button" data-left-page="scheduled">
+        <button class="left-nav-item" type="button" data-left-page="scheduled" title="定时任务">
           <span class="left-nav-icon" data-icon="table" data-icon-size="16"></span>
           <span class="left-nav-copy">定时任务</span>
         </button>
-        <button class="left-nav-item" type="button" data-left-page="plugins">
+        <button class="left-nav-item" type="button" data-left-page="plugins" title="插件 Skill">
           <span class="left-nav-icon" data-icon="plugin" data-icon-size="16"></span>
           <span class="left-nav-copy">插件 Skill</span>
         </button>
@@ -98,7 +117,6 @@
 
     <main class="workspace">
       <div id="trace-rail" class="trace-rail" aria-hidden="true"></div>
-      <div class="conversation-tabs scroll-edges-x" id="conversation-tabs" role="tablist" aria-label="对话区视图"></div>
       <div id="main-host" class="dock-host main-host">
         <div id="conversation-shell" class="conversation-shell">
           <div id="branch-origin" class="branch-origin hidden" role="status"></div>
