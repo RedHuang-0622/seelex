@@ -132,3 +132,19 @@ node --test gui/frontend/dist/*.test.mjs     # 227 tests / 227 pass / 0 fail
 - 本机未跑 `-race`（Windows 本地 `CGO_ENABLED=0`），并发语义仅由既有测试覆盖。
 - 未做真机 GUI 目视验证（Wails WebView 未在本环境启动）：轮轴的交互（拖拽手感、
   标签位置、空态隐藏）只经过单元测试与几何演算，建议在真机过一遍。
+
+## 7. 后续修正（2026-11-01）：自动翻页改走增量步长
+
+- 现象：对话区往上滚一点就「跳到很早的会话记录」，阅读位置不连贯。
+- 真因：「一页 = 一整窗」时新旧窗口**零重叠**（`middle/switch/history.Prepend`
+  用 `BoundConversationHead(earlier+memoryRows, window)`，而 `earlier` 恰好是一整窗，
+  旧窗口每一行都被丢掉）。前端 `captureScrollAnchor` 记的锚点行因此必然找不到，
+  只能退回「按 scrollHeight 增量」的补偿；整窗后退时新旧高度几乎相等、增量≈0，
+  视口被留在新窗口**顶部**——整整一页之前的内容。
+- 修法：滚到顶的 sentinel **自动**翻页改传 `limit = window/4`
+  （`conversation-view.incrementalHistoryLimit`）：窗口只后退 1/4、重叠 3/4，锚点行
+  留在 DOM 里，`restoreScrollAnchor` 把视口精确还原（内容在头顶长出来，视图不动）。
+  锚点真的失效时（显式按钮 / 轮轴回读仍走整窗）退路改成落到新窗口**末尾**——那正是
+  紧挨旧窗口首行的前一行，接着往上滚读到的就是紧接的前文，不再是「整页之外」。
+- 判据：`application/assembly/integration/session_history_incremental_prepend_test.go`
+  （增量步长保留锚点行 / 整窗零重叠两条）与 `conversation-view.test.mjs`。

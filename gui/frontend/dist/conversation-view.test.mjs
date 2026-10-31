@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import {
   canPatchMessageBody,
   conversationRenderProbe,
+  incrementalHistoryLimit,
   settleConversationTailAtSessionBoundary,
   shouldRepaintConversationBoundary,
   shouldAutoLoadOlder,
@@ -46,6 +47,53 @@ test("没有更早历史 / 正在翻页 / 未武装 / 无加载器时都不翻",
 test("缺省/畸形状态按不翻处理（绝不因为状态缺失就去翻页）", () => {
   assert.equal(shouldAutoLoadOlder(undefined), false);
   assert.equal(shouldAutoLoadOlder({}), false);
+});
+
+// 背景（2026-10-31）：可见窗口是"固定条数的连续区间"，装更早一页时会丢掉尾部
+// 同样多的行。整窗翻页（limit=0）与旧窗口零重叠 → 用户正在读的那一段整批消失、
+// captureScrollAnchor 记下的锚点行也一起没了 → 只剩"按 scrollHeight 增量"的
+// 补偿，而整窗后退时新旧高度几乎相等、增量≈0 → 视口被留在新窗口顶部，即整整
+// 一页之前的内容（现象："往上滚一点就跳到很早的会话记录"）。
+// 自动翻页因此必须走**增量步长**（小于窗口），留出重叠让锚点存活。
+test("自动翻页的步长必须小于窗口（留出重叠，锚点行才不会整批消失）", () => {
+  const limit = incrementalHistoryLimit({ windowSize: 200, visible: 200 });
+  assert.equal(limit, 50);
+  assert.ok(limit < 200, "步长必须小于窗口，否则新旧窗口零重叠");
+  // 拿不到 conversation_window 时退回可见条数（生产里两者是同一个数）。
+  assert.equal(incrementalHistoryLimit({ windowSize: 0, visible: 100 }), 25);
+  // 极短窗口没有重叠可言；0 = 交回后端按整窗处理。
+  assert.equal(incrementalHistoryLimit({ windowSize: 1, visible: 1 }), 0);
+  assert.equal(incrementalHistoryLimit({}), 0);
+  assert.equal(incrementalHistoryLimit(), 0);
+  assert.equal(incrementalHistoryLimit({ windowSize: Number.NaN, visible: 8 }), 2);
+});
+
+test("自动翻页走增量步长，显式回读仍按整窗（页数估算与整窗对齐）", async () => {
+  const source = await readFile(new URL("./conversation-view.js", import.meta.url), "utf8");
+  assert.match(source, /await options\.loadMore\(\{ incremental: true \}\)/, "sentinel 自动翻页必须请求增量步长");
+  const app = await readFile(new URL("./app.js", import.meta.url), "utf8");
+  assert.match(app, /loadMore: options => loadOlderHistory\(options\)/);
+  assert.match(app, /invoke\("LoadMoreHistory", limit\)/);
+  // 轮轴回读按整窗估算页数，必须仍传 0（整窗），否则一次回读读不到目标轮次。
+  assert.match(app, /async function locateInputByReadBack\(\)[\s\S]{0,200}loadOlderHistory\(\)/);
+});
+
+test("锚点行整批离开窗口时不得退回高度增量（会留在新窗口顶部）", async () => {
+  const source = await readFile(new URL("./conversation-view.js", import.meta.url), "utf8");
+  const body = source.slice(source.indexOf("function restoreScroll("), source.indexOf("function settleConversationTailAtSessionBoundary"));
+  assert.doesNotMatch(
+    body,
+    /before\.top \+ Math\.max\(container\.scrollHeight - before\.height, 0\)/,
+    "整窗后退时高度增量≈0，会把视口留在新窗口顶部（整整一页之前）"
+  );
+  assert.match(body, /if \(restoreScrollAnchor\(container, anchor\)\) return;[\s\S]{0,600}setScrollInstantly\(container, container\.scrollHeight\)/,
+    "锚点失效时必须落到与新阅读位置相邻的地方（新窗口末尾）");
+});
+
+test("翻更早页后轮轴索引指纹要跟着窗口位置变（条数不变但偏移在动）", async () => {
+  const app = await readFile(new URL("./app.js", import.meta.url), "utf8");
+  const signature = app.slice(app.indexOf("const signature = `${sessionID}:"), app.indexOf("if (signature === inputIndexSignature"));
+  assert.match(signature, /history_offset/, "翻页后条数不变，指纹必须带 history_offset");
 });
 
 test("流式正文只允许 patch 稳定消息的 body；外壳变化仍走 keyed 替换", () => {

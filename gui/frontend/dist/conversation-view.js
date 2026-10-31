@@ -5,6 +5,25 @@ import { markEntering, prefersReducedMotion } from "./motion.js";
 import { animateSpring } from "./spring-motion.js";
 
 const BOTTOM_THRESHOLD = 72;
+// AUTO_HISTORY_STEP_DIVISOR 决定「滚到顶自动翻更早」一次读回多少行：窗口的
+// 1/4。**必须小于整窗**——可见窗口是固定条数的连续区间，装新页时会丢掉尾部
+// 同样多的行；只有留出重叠，旧窗口的行（以及 captureScrollAnchor 记下的锚点
+// 行）才还在 DOM 里，视口位置才能被精确还原。走整窗（limit=0）时新旧窗口零
+// 重叠，锚点行整批消失，只剩「按 scrollHeight 增量」的补偿可用，而整窗后退时
+// 新旧高度几乎相等、增量≈0 —— 用户被留在新窗口**顶部**，也就是整整一页之前
+// 的内容（"往上滚一点就跳到很早的会话记录"）。
+const AUTO_HISTORY_STEP_DIVISOR = 4;
+
+// incrementalHistoryLimit 给出自动翻页的步长（行数）。
+//
+// windowSize 取宿主快照的 conversation_window（后端 limits.history_window），
+// 拿不到时退回可见窗口条数：两者在生产里是同一个数。返回 0 表示"让后端按整窗
+// 处理"，只用于极短窗口（没有重叠可言，翻一次就到最早一页）。
+export function incrementalHistoryLimit({ windowSize = 0, visible = 0 } = {}) {
+  const size = Number(windowSize) > 0 ? Number(windowSize) : Number(visible);
+  if (!Number.isFinite(size) || size <= 1) return 0;
+  return Math.max(1, Math.round(size / AUTO_HISTORY_STEP_DIVISOR));
+}
 
 // shouldAutoLoadOlder 判定"顶部 sentinel 的自动触发"是否真的应当翻更早一页。
 //
@@ -100,6 +119,9 @@ export function createConversationView(container, options = {}) {
   // display:none 后重新显示、布局变化把 sentinel 带进 rootMargin、侧栏压缩改变可用
   // 高度）都会把最新消息静默移出窗口——这正是"看不到最新消息"最容易复现的一条。
   // 显式的「加载更早」按钮走宿主命令（invoke LoadMoreHistory），不受这里限制。
+  //
+  // 自动翻页一律按**增量步长**请求（incremental），不是整窗：整窗零重叠会让用户
+  // 正在读的那一页整批消失，滚动位置只能靠高度增量猜（见 AUTO_HISTORY_STEP_DIVISOR）。
   async function loadOlder() {
     if (!shouldAutoLoadOlder({
       canLoadMore,
@@ -110,7 +132,7 @@ export function createConversationView(container, options = {}) {
     })) return;
     sentinelArmed = false;
     loadingOlder = true;
-    try { await options.loadMore(); }
+    try { await options.loadMore({ incremental: true }); }
     finally { loadingOlder = false; }
   }
 
@@ -669,8 +691,9 @@ export function captureScrollAnchor(container) {
   return null;
 }
 
-// restoreScrollAnchor 把锚点消息放回原来的视口位置；锚点已不在窗口内（被
-// 截掉的尾页/会话切换）时返回 false，调用方退回粗略的 scrollHeight 增量。
+// restoreScrollAnchor 把锚点消息放回原来的视口位置；锚点已不在窗口内（整窗
+// 翻页把旧窗口整批换掉、会话切换）时返回 false，调用方改落到「与新阅读位置
+// 相邻」的地方（见 restoreScroll），不再用 scrollHeight 增量去猜。
 export function restoreScrollAnchor(container, anchor) {
   if (!anchor || !anchor.key) return false;
   const node = container.querySelector(`[data-conversation-key="${CSS.escape(anchor.key)}"]`);
@@ -698,7 +721,14 @@ function setScrollInstantly(container, top) {
 function restoreScroll(container, before, mode, anchor) {
   if (mode === "anchor") {
     if (restoreScrollAnchor(container, anchor)) return;
-    setScrollInstantly(container, before.top + Math.max(container.scrollHeight - before.height, 0));
+    // 锚点行整批离开了窗口（整窗后退：更早一页进、尾部一页出）时，绝不能退回
+    // 「按 scrollHeight 增量」：新旧窗口条数一样，高度几乎相等，增量≈0，scrollTop
+    // 原地不动就被留在新窗口的**顶部**——那是整整一页之前的内容（实测表现就是
+    // "往上滚一点就跳到很早的会话记录"）。
+    // 与新阅读位置相邻的是新窗口的**末尾**（紧挨旧窗口首行的前一行）：落到那里，
+    // 用户接着往上滚读到的正是紧接着的前文。自动翻页已改走增量步长（锚点存活），
+    // 这条退路只服务整窗翻页（显式按钮 / 轮轴回读）与窗口形状变化。
+    setScrollInstantly(container, container.scrollHeight);
     return;
   }
   if (shouldFollowTail(mode, before.followsTail)) {

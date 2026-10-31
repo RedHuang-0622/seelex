@@ -24,7 +24,7 @@ import { createChatView } from "./chat-view.js";
 import { createGUIClient } from "./client-state.js";
 import { registerMessageImageLoader } from "./message-images.js";
 import { clearSubmittedText, composerSubmitPlan, composerViewSwitch, isComposingEnter, shouldRestoreDraft } from "./composer-input.js";
-import { createConversationView } from "./conversation-view.js";
+import { createConversationView, incrementalHistoryLimit } from "./conversation-view.js";
 import { branchOriginModel } from "./branch-origin.js";
 import { createEmbedActionGate, resolveEmbedAction } from "./embed-bridge.js";
 import { createEmbedThemeRelay } from "./embed-theme.js";
@@ -576,7 +576,9 @@ const conversationView = createConversationView(elements.conversation, {
     await refresh({ scroll: "bottom" });
     return result;
   },
-  loadMore: loadOlderHistory,
+  // 自动翻页（滚到顶的 sentinel）走**增量步长**，见 conversation-view.js 的
+  // incrementalHistoryLimit：整窗翻页与旧窗口零重叠，用户读到的整页会消失。
+  loadMore: options => loadOlderHistory(options),
   // 右侧全量用户输入索引：刻度数据面由 refreshInputIndex 推入，点击尚未加载
   // 的刻度时经本通道按页回读再定位（见 locateInputByReadBack；未装配时轮轴
   // 只提示，不静默空转）。
@@ -5389,7 +5391,10 @@ async function refreshInputIndex(snapshot) {
     conversationView.inputIndex(null);
     return;
   }
-  const signature = `${sessionID}:${(snapshot.conversation || []).length}:${snapshot.has_more_history ? 1 : 0}`;
+  // 指纹必须带窗口**位置**：翻更早页时对话条数不变（固定窗口），只有
+  // history_offset 在动；只按条数去重会让轮轴一直握着旧的窗口区间，把已加载的
+  // 轮次标成未加载（点刻度反而去回读）、回读页数也按旧偏移估算。
+  const signature = `${sessionID}:${(snapshot.conversation || []).length}:${snapshot.history_offset || 0}:${snapshot.conversation_window || 0}:${snapshot.has_more_history ? 1 : 0}`;
   if (signature === inputIndexSignature || inputIndexInFlight) return;
   inputIndexInFlight = true;
   try {
@@ -5418,11 +5423,26 @@ async function locateInputByReadBack() {
 }
 
 // loadOlderHistory 取更早一页（sentinel 自动触发与「加载更早」按钮共用）。
-// limit=0 表示「一整窗」：半页会把窗口与页两个尺寸混在一起（翻一次只多出
-// 半屏又丢掉半屏），页大小由后端 limits.history_window 单点决定。
-async function loadOlderHistory() {
-  try { await invoke("LoadMoreHistory", 0); await refresh({ scroll: "anchor" }); }
-  catch (error) { showToast(error); }
+//
+// limit 语义（后端 application/history.LoadMoreHistory）：
+//   - 0 = 一整窗：窗口整体后退一页，与旧窗口**零重叠**。显式「加载更早」按钮与
+//     轮轴按页回读走这条（回读页数按整窗估算，见 planInputLocate）；
+//   - 0<limit<window = 增量步长：窗口只后退 limit 行，重叠 window-limit 行。滚到顶
+//     的自动翻页走这条——重叠让 captureScrollAnchor 记下的锚点行还留在 DOM 里，
+//     视口位置能精确还原；否则锚点行整批消失，只能靠高度增量猜，而整窗后退时
+//     新旧高度几乎相等、增量≈0，用户会被甩到新窗口顶部（整整一页之前）。
+async function loadOlderHistory({ incremental = false } = {}) {
+  try {
+    const snapshot = client.current();
+    const limit = incremental
+      ? incrementalHistoryLimit({
+        windowSize: Number(snapshot?.conversation_window || 0),
+        visible: (snapshot?.conversation || []).length
+      })
+      : 0;
+    await invoke("LoadMoreHistory", limit);
+    await refresh({ scroll: "anchor" });
+  } catch (error) { showToast(error); }
 }
 
 // returnToLatest 从历史浏览回到最新一页（窗口重新贴尾，回看期间的新消息
@@ -5432,7 +5452,7 @@ async function returnToLatest() {
   catch (error) { showToast(error); }
 }
 
-elements["load-history"].addEventListener("click", loadOlderHistory);
+elements["load-history"].addEventListener("click", () => loadOlderHistory());
 elements["latest-history"].addEventListener("click", returnToLatest);
 
 elements["new-session"].addEventListener("click", openNewSessionModal);
