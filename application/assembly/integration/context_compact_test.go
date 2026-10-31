@@ -265,15 +265,20 @@ func TestCompactionFrameBodyIsReadableByRef(t *testing.T) {
 // 误标成"该回合压缩过"。
 func TestAutoCompactionAfterTurnKeepsRecordGate(t *testing.T) {
 	service, _, sessionID := compactTestService(t, "task-auto-finished")
+	// 夹具强度按生效预算现算（口径 2026-10-31）：阀门只判对话流
+	// （CountRequest − CountFixed），固定装配不再帮着顶线，所以这批对话材料必须
+	// 自己越过硬线。总量取「硬线与全量预算的中点」（必压、仍在预算内），折算成
+	// ASCII 正文（4 字符 ≈ 1 token）平摊到 4 轮。这批进展尚未被自动压过
+	// （CompactedEpoch != ProgressEpoch）→ 自动路径会压缩。
+	budget := effectiveContextBudget(t, service, sessionID)
+	charsPerRound := 4 * ((budget.HardThreshold + budget.Budget) / 2) / 4
 	service.ViewMu.Lock()
-	// 夹具：判据量过软阈值（4 轮 × 16 万字符 ≈ 16 万 tokens），且这批进展尚未被
-	// 自动压过（CompactedEpoch != ProgressEpoch）→ 自动路径会压缩。
 	for index := 0; index < 4; index++ {
 		service.components.tasks.AppendTranscriptEventLocked(model.TranscriptEvent{
 			TaskID: "task-auto-finished", Role: "user", Content: "question-" + string(rune('a'+index)),
 		})
 		service.components.tasks.AppendTranscriptEventLocked(model.TranscriptEvent{
-			TaskID: "task-auto-finished", Role: "assistant", Content: strings.Repeat("E", 160_000),
+			TaskID: "task-auto-finished", Role: "assistant", Content: strings.Repeat("E", charsPerRound),
 		})
 	}
 	state := service.components.tasks.CurrentTaskExecution()

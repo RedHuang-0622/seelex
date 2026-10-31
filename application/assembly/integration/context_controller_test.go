@@ -76,8 +76,17 @@ func TestPrepareExecutionContextUsesRuntimeContextLimits(t *testing.T) {
 	service.ViewMu.RLock()
 	audit := service.components.tasks.CurrentTaskExecution().TokenAudit
 	service.ViewMu.RUnlock()
-	if audit.Budget != 166_808 {
-		t.Fatalf("token audit budget = %d, want 166808", audit.Budget)
+	// 断言的是"用了配置窗口而不是默认窗口"，不是某个写死的预算数：口径自 2026-10-31
+	// 起改成「(上下文预算 − 非上下文 token) × 占比」，预算随固定装配浮动，写死数字
+	// 只会把旧公式钉进测试里。这里改为校验关系：
+	//   ① 明显大于默认窗口推导出的预算（→ 确实采用了 runtime 的 window/output）；
+	//   ② 不超过「窗口 − 输出预留」（→ 没有把输出预留也吃掉）。
+	defaultBudget := legacyBudget.Budget
+	if audit.Budget <= defaultBudget {
+		t.Fatalf("token audit budget = %d, must exceed default-window budget %d (配置窗口未生效)", audit.Budget, defaultBudget)
+	}
+	if ceiling := 200_000 - 8_192; audit.Budget > ceiling {
+		t.Fatalf("token audit budget = %d, must not exceed window-output ceiling %d", audit.Budget, ceiling)
 	}
 }
 

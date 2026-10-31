@@ -173,11 +173,14 @@ func TestProjectSwitchWorkTableBlockStaysCleanAcrossCompaction(t *testing.T) {
 	harness.enterProjectA(t)
 	harness.switchToProjectB(t)
 
-	// 压缩轮：给新会话攒够越线材料（20 轮 × 约 8k token），并建立执行纪元。
+	// 压缩轮：给新会话攒够越线材料（轮数按生效硬线现算：每轮约 8k token，
+	// 口径 2026-10-31 下阀门只判对话流，固定装配不再帮着顶线），并建立执行纪元。
 	// 材料与纪元都按**显式的会话**落（For 变体）：这条用例问的是"切换项目后新
 	// 会话的上下文干净不干净"，不拿"材料/回合登记落在哪个会话"当自变量——后者
 	// 由 TestProjectSwitchRebindsTaskRegistryToNewSession 单独盯。
-	appendProjectRoundsFor(t, harness.service, harness.sessionB, 20, 32_000)
+	foldBudget := effectiveContextBudget(t, harness.service, harness.sessionB)
+	appendProjectRoundsFor(t, harness.service, harness.sessionB,
+		foldTriggeringRounds(foldBudget, 32_000), 32_000)
 	harness.service.ViewMu.Lock()
 	harness.service.Core.Snapshot.Chat = model.ChatState{Running: true, RequestID: "task-b-fold"}
 	harness.service.components.tasks.BeginTaskFor(harness.sessionB, "task-b-fold", "切换项目后的第一轮", "high", nil, model.TaskCheckpoint{})

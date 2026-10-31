@@ -1,10 +1,12 @@
 package integration
 
 import (
+	"context"
 	"fmt"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/kernel/context"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
+	"github.com/RedHuang-0622/seelex/kernel/task"
 	"strings"
 	"testing"
 )
@@ -25,6 +27,39 @@ func pinMechanismCompactionRatios(t *testing.T) {
 		ContextSingleItemPercent:    50,
 	})
 	t.Cleanup(func() { limit.Apply(previous) })
+}
+
+// effectiveContextBudget 用**同源口径**现算生效预算（用户口径 2026-10-31）：
+//
+//	可用   = Window − OutputReserve − fixedTokens（引擎级 system 前缀 + 工具 schema）
+//	Budget = 可用；Hard = 可用 × context_hard_percent；Target = 可用 × context_target_percent
+//
+// 固定装配走生产同一把尺子（CountFixedTokens × 装配面 system prompt × 可见工具）。
+// 判据线、压缩目标、装配 target 全部从这一份预算现算，不在用例里钉旧公式的常数
+// ——口径重定标（或 system 提示词变厚）时用例跟着同源数字走，而不是各说各话。
+func effectiveContextBudget(t *testing.T, service *legacyTestService, sessionID string) task_context.ContextBudget {
+	t.Helper()
+	budget := task_context.ContextBudgetFor(service.Deps.Runtime)
+	fixed := service.components.tasks.CountFixedTokens(
+		service.components.prompts.SystemPromptForActiveTaskLockedFor(sessionID),
+		service.Deps.Runtime.VisibleTools(context.Background()),
+	)
+	effective := budget.ForFixed(fixed)
+	if effective.Budget <= 0 || effective.HardThreshold <= 0 || effective.TargetAfterCompaction <= 0 {
+		t.Fatalf("生效预算不成立（口径：可用 = 窗口 − 输出预留 − 固定装配）：%+v", effective)
+	}
+	return effective
+}
+
+// foldTriggeringRounds 给出「每轮 charsPerRound 个 ASCII 字符的种子、够压过生效
+// 硬线」的最小轮数（+2 轮余量，避免估算尾差把夹具留在硬线下面）。ASCII 正文
+// 约 4 字符/token——与 seelexctx 的脚本感知估算一致。
+func foldTriggeringRounds(budget task_context.ContextBudget, charsPerRound int) int {
+	perRound := charsPerRound / 4
+	if perRound <= 0 {
+		perRound = 1
+	}
+	return budget.HardThreshold/perRound + 2
 }
 
 // TestContextBudgetOvershootKeepsNewestSettledRound：达峰装配时单个已定稿
@@ -76,9 +111,14 @@ func TestContextBudgetOvershootKeepsNewestSettledRound(t *testing.T) {
 }
 
 // TestContextBudgetProactivelyCompactsAtHardThreshold：装配结果落在硬阈值
-// （预算 90% = 150127）与全量预算（166808）之间时，必须**探测即主动压缩**——
-// 压缩为有界 checkpoint 帧，而不是把贴着上限的历史发出去、等超过全量预算
-// 再被动兜底（旧行为：这种请求会照发，下一次超限才报错）。
+// （生效预算 × context_hard_percent）与全量预算（生效预算）之间时，必须
+// **探测即主动压缩**——压缩为有界 checkpoint 帧，而不是把贴着上限的历史发出去、
+// 等超过全量预算再被动兜底（旧行为：这种请求会照发，下一次超限才报错）。
+//
+// 强度标定（口径 2026-10-31）：阀门只判**对话流**，固定装配（system 前缀 +
+// 工具 schema）不再帮着顶线，所以这一轮必须靠自己的内容越过硬线——夹具因此
+// 塞约 176k tokens 的单一已定稿轮（硬线现算：≈167k）。数字从生效预算推导，
+// 不写死在用例里。
 func TestContextBudgetProactivelyCompactsAtHardThreshold(t *testing.T) {
 	pinMechanismCompactionRatios(t)
 	runtime := runtimeWithContextLimits{
@@ -91,8 +131,18 @@ func TestContextBudgetProactivelyCompactsAtHardThreshold(t *testing.T) {
 	service.ViewMu.Lock()
 	service.Core.Snapshot.Chat = model.ChatState{Running: true, RequestID: "task-budget-3"}
 	service.components.tasks.BeginTask("task-budget-3", "inspect", "high", nil, model.TaskCheckpoint{})
-	// 约 61 万 ASCII 字符 ≈152.5k tokens：高于硬阈值、低于全量预算。
-	huge := strings.Repeat("A", 610_000)
+	service.ViewMu.Unlock()
+	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	if sessionID == "" {
+		sessionID = service.components.tasks.SessionIDForRequest("task-budget-3")
+	}
+	budget := effectiveContextBudget(t, service, sessionID)
+	// 对话流目标取「硬线与全量预算的中点」：既越过硬线（必压），又不超全量预算
+	// （仍是主动压缩那条带，而不是"装不下"）。按 4 字符 ≈ 1 token 折算成正文。
+	streamTarget := (budget.HardThreshold + budget.Budget) / 2
+	huge := strings.Repeat("A", 4*streamTarget)
+
+	service.ViewMu.Lock()
 	service.components.tasks.AppendTranscriptEventLocked(model.TranscriptEvent{
 		TaskID: "task-budget", Role: "user", Content: "last request",
 	})

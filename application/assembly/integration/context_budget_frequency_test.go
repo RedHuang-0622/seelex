@@ -3,7 +3,6 @@ package integration
 import (
 	"github.com/RedHuang-0622/seelex/contract/protocol"
 	cc "github.com/RedHuang-0622/seelex/kernel/contextcontrol"
-	"github.com/RedHuang-0622/seelex/kernel/task"
 	"testing"
 )
 
@@ -22,11 +21,14 @@ func TestContextBudgetDoesNotRecompactWithoutNewContent(t *testing.T) {
 	pinMechanismCompactionRatios(t)
 	applyWindowConfig(t, cc.WindowConfig{})
 	service, engine, sessionID := compactTestService(t, "task-frequency-1")
-	// 20 轮 × 约 8k token ≈ 160k token：高于生效软阈值、低于生效预算 ——
-	// 首轮必须压缩，且压缩落点必须从"占比保留"（ratio × all）再
-	// 收口到生效配置的压缩目标（context_target_percent × 预算），给下一轮留出
-	// 确定余量。两个数字都从生效预算读取，不在用例里写死。
-	appendWindowRounds(t, service, "task-frequency-1", 20, 32_000)
+	budget := effectiveContextBudget(t, service, sessionID)
+	// 种子强度按**生效预算**现算（口径 2026-10-31）：阀门只判对话流，固定装配
+	// （system 前缀 + 工具 schema）不再帮着顶线，所以会话自己的 transcript 必须
+	// 真正越过硬线。轮数与每轮体量都从生效硬线推导，落点仍在全量预算之内
+	// （主动压缩那条带，不是"装不下"）。
+	const charsPerRound = 32_000
+	rounds := foldTriggeringRounds(budget, charsPerRound)
+	appendWindowRounds(t, service, "task-frequency-1", rounds, charsPerRound)
 
 	if _, err := service.components.context.PrepareExecutionContextFor(sessionID, "task-frequency-1", "next"); err != nil {
 		t.Fatalf("首个回合装配: %v", err)
@@ -35,11 +37,8 @@ func TestContextBudgetDoesNotRecompactWithoutNewContent(t *testing.T) {
 		t.Fatalf("首轮压缩记录 = %d 条, want 1（用例前提：首轮达峰压缩一次）", len(records))
 	}
 	// 压缩后的历史（判据/装配同款估算器）必须收口到**配置的压缩目标**，而不是
-	// 停在占比保留窗口。目标从生效预算读取，不在用例里写死百分比。
-	budget := task_context.ContextBudgetFor(service.Deps.Runtime)
-	if budget.TargetAfterCompaction <= 0 {
-		t.Fatalf("生效预算没有压缩目标：%+v", budget)
-	}
+	// 停在占比保留窗口。目标从生效预算读取（可用 × context_target_percent），
+	// 不在用例里写死百分比或旧公式的常数。
 	if historyTokens := service.components.tasks.CountRequestTokens("", engine.History(), "", nil); historyTokens > budget.TargetAfterCompaction {
 		t.Fatalf("压缩后历史 = %d tokens, want ≤ %d（context_target_percent 应决定落点）",
 			historyTokens, budget.TargetAfterCompaction)
@@ -58,8 +57,8 @@ func TestContextBudgetDoesNotRecompactWithoutNewContent(t *testing.T) {
 		t.Fatalf("无新增内容却再次压缩：压缩记录 = %d 条, want 1", len(records))
 	}
 
-	// 第三个回合：只追加一轮约 4k token 的新内容。保留窗口（约 0.7 × 144k）
-	// 加上新增量仍应低于软阈值 125,106 —— 新增内容本身不等于“立刻再压一次”。
+	// 第三个回合：只追加一轮约 4k token 的新内容。压缩落点（≈ context_target_percent
+	// × 可用）加上这点新增量仍应低于硬线——新增内容本身不等于"立刻再压一次"。
 	appendWindowRounds(t, service, "task-frequency-2", 1, 16_000)
 	service.ViewMu.Lock()
 	previous = service.components.tasks.CurrentTaskExecutionFor(sessionID)

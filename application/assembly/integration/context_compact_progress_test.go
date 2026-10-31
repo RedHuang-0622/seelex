@@ -253,17 +253,24 @@ func TestExplicitCompactEmitsOrderedProgressGates(t *testing.T) {
 	}
 }
 
-// TestAutoCompactionEmitsProgressGates：自动路径（软阈值）在回合执行中压缩时
+// TestAutoCompactionEmitsProgressGates：自动路径（硬线）在回合执行中压缩时
 // 同样逐关报告——进度条不是显式命令的专属装饰，逼近上限那一轮最需要它。
+//
+// 强度标定（口径 2026-10-31）：阀门只判对话流（CountRequest − CountFixed），
+// 固定装配不再帮着顶线，所以夹具必须自己越过硬线。这里**不钉**机制阈值
+// （这条用例跑的是出厂默认档），因此种子量按生效预算现算：4 轮总量取「硬线与
+// 全量预算的中点」，折算成 ASCII 正文（4 字符 ≈ 1 token）平摊到每轮。
 func TestAutoCompactionEmitsProgressGates(t *testing.T) {
 	service, _, sessionID := compactTestService(t, "task-progress-auto")
+	budget := effectiveContextBudget(t, service, sessionID)
+	charsPerRound := 4 * ((budget.HardThreshold + budget.Budget) / 2) / 4
 	service.ViewMu.Lock()
 	for index := 0; index < 4; index++ {
 		service.components.tasks.AppendTranscriptEventLocked(model.TranscriptEvent{
 			TaskID: "task-progress-auto", Role: "user", Content: "question",
 		})
 		service.components.tasks.AppendTranscriptEventLocked(model.TranscriptEvent{
-			TaskID: "task-progress-auto", Role: "assistant", Content: strings.Repeat("B", 160_000),
+			TaskID: "task-progress-auto", Role: "assistant", Content: strings.Repeat("B", charsPerRound),
 		})
 	}
 	service.ViewMu.Unlock()

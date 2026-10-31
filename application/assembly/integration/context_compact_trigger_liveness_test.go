@@ -27,6 +27,7 @@ import (
 	//   - 推帧桩内部读一次视图快照，与生产归档器同形：若某条入口把 pushLock 与 ViewMu
 	//     按相反次序取（持 ViewMu 等 pushLock，而推帧持 pushLock 等 ViewMu.RLock），
 	//     这里就是死锁的观测点。
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -68,7 +69,8 @@ func (runtime *reentrantGateIndexRuntime) PushCompactionFrame(
 }
 
 // triggerLivenessFixture 是一个"已越过硬阈值、必折出非空溢出区"的会话：
-// 4 个已定稿轮（每轮约 4 万 tokens）足以让自动路径与显式路径都真的走到推帧。
+// 一个足够大的已定稿轮让它自己越过硬线（口径 2026-10-31：阀门只判对话流，
+// 固定装配不再帮着顶线），于是自动路径与显式路径都真的走到推帧。
 func triggerLivenessFixture(t *testing.T, requestID string) (*legacyTestService, *reentrantGateIndexRuntime, string) {
 	t.Helper()
 	runtime := &reentrantGateIndexRuntime{
@@ -84,12 +86,34 @@ func triggerLivenessFixture(t *testing.T, requestID string) (*legacyTestService,
 	service.Core.Snapshot.Chat = model.ChatState{Running: true, RequestID: requestID}
 	service.components.tasks.BeginTask(requestID, "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
-	appendIndexRounds(t, service, requestID)
 	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
 	if sessionID == "" {
 		sessionID = service.components.tasks.SessionIDForRequest(requestID)
 	}
+	appendFoldTriggeringRound(t, service, requestID, sessionID)
 	return service, runtime, sessionID
+}
+
+// appendFoldTriggeringRound 攒一段**自己越过硬线**的对话材料（口径 2026-10-31）。
+//
+// 判据量从生效预算现算：对话流 = CountRequest − CountFixed，目标取「硬线与全量
+// 预算的中点」（必压，但仍在主动压缩那条带里），按 4 字符 ≈ 1 token 折算正文。
+//
+// 形态上刻意落成**一个不可拆的已定稿轮**：总量超预算时装配先按尾窗裁剪，
+// 多条中等大小的轮次（例如 5 × 160k 字符 = 200k tokens）会被裁到只剩最后几条、
+// 判据量反而掉回硬线以下——夹具于是"看着很大、其实没越线"。
+func appendFoldTriggeringRound(t *testing.T, service *legacyTestService, taskID, sessionID string) {
+	t.Helper()
+	budget := effectiveContextBudget(t, service, sessionID)
+	streamTarget := (budget.HardThreshold + budget.Budget) / 2
+	service.ViewMu.Lock()
+	defer service.ViewMu.Unlock()
+	service.components.tasks.AppendTranscriptEventLocked(model.TranscriptEvent{
+		TaskID: taskID, MessageID: "message-fold-1", Role: "user", Content: "question-fold",
+	})
+	service.components.tasks.AppendTranscriptEventLocked(model.TranscriptEvent{
+		TaskID: taskID, MessageID: "message-fold-2", Role: "assistant", Content: strings.Repeat("A", 4*streamTarget),
+	})
 }
 
 // releaseGate 造一个**幂等**放行器：返回的函数可以反复调用（含 defer + 显式调用），
