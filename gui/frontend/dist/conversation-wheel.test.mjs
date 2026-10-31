@@ -14,6 +14,7 @@ import {
   planInputLocate,
   scrollTopForFraction,
   wheelWaveStrength,
+  wheelInputSource,
   tickBaseScale,
   wheelSignature,
   WHEEL_STEP
@@ -375,4 +376,29 @@ test("wheel guide: question and final LLM summary have distinct contrast layers"
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.wheel-dash\s*\{[^}]*transform:\s*none/s);
   // åŸºçº¿ç«–çº¿å·²åˆ é™¤ï¼šå¯¼è½¨åªç”±åˆ»åº¦æ„æˆã€‚
   assert.doesNotMatch(css, /\.conversation-wheel::before/);
+});
+
+test("wheel index: ºó¶ËË÷ÒıÎª¿ÕÊ±±ØĞëÍË»Ø DOM ÓÃ»§ĞĞ£¬¶ø²»ÊÇ¹Øµô»ØÍË", () => {
+  const dom = [{ round: 1, messageID: "m1", summary: "a" }, { round: 2, messageID: "m2", summary: "b" }];
+  // ÊÂ¹Ê¿Ú¾¶£ºindexReady=true µ«Ë÷Òı·µ»Ø 0 Ìõ ¡ú ¹ıÈ¥×ßË÷Òı·ÖÖ§ = ¿Ì¶È±íºã¿Õ¡£
+  const empty = wheelInputSource({ items: [], window: { offset: 0, count: 0 } }, dom);
+  assert.equal(empty.source, "dom");
+  assert.equal(empty.inputs.length, 2);
+  assert.equal(empty.window, null);
+  // Ë÷ÒıÓĞÌõÄ¿ ¡ú ÓÃË÷Òı£¨Ëü¸²¸ÇÎ´¼ÓÔØµÄÔçÆÚÂÖ´Î£©¡£
+  const indexed = wheelInputSource({ items: [{ round: 1, messageID: "m1" }], window: { offset: 0, count: 5 } }, dom);
+  assert.equal(indexed.source, "index");
+  assert.equal(indexed.inputs.length, 1);
+  assert.deepEqual(indexed.window, { offset: 0, count: 5 });
+  // Ë÷ÒıÃæÃ»×°Åä£¨null£©¡ú ÍË»Ø DOM¡£
+  assert.equal(wheelInputSource(null, dom).source, "dom");
+  assert.equal(wheelInputSource(undefined, []).inputs.length, 0);
+});
+
+test("wheel guide: µ¼¹ì²åÔÚ¶Ô»°ÁĞÖ®Ç°£¨×óÁĞ£©£¬²»ÊÇÓÒ²à", async () => {
+  const src = await readFile(new URL("./conversation-wheel.js", import.meta.url), "utf8");
+  assert.match(src, /insertBefore\(rail, container\)/, "µ¼¹ì±ØĞëÊÇ¶Ô»°ÁĞµÄÇ°Ò»¸öĞÖµÜ£¨×óÁĞ£©");
+  assert.doesNotMatch(src, /^\s*parent\.appendChild\(rail\);\s*$/m, "²»µÃÍË»Ø appendChild£¨»áÅÜµ½×îÓÒ²à£©");
+  // ¹ìµÀ¿ÉÊÓ¸ßÈı²ã¶µµ×£ºtrack ¡ú rail ¡ú container£¬±ÜÃâ trackHeight=0 ÅĞ¿Õ¡£
+  assert.match(src, /trackHeight:\s*track\.clientHeight \|\| rail\.clientHeight \|\| container\.clientHeight/);
 });

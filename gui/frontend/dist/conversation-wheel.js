@@ -142,6 +142,19 @@ export function linkInputRows(inputs, rows, window) {
   return links;
 }
 
+// wheelInputSource 决定刻度的**取数来源**：
+//   后端全量索引只有在**真有条目**时才用它；索引为空（旧数据未标注 user_text、
+//   会话刚建、后端索引面未装配）时一律退回 DOM 用户行。
+// 为什么必须回退：refresh() 之前写成 `indexReady ? items : domFallback()`，
+// 一旦索引返回空数组而 indexReady 已为 true，DOM 回退就被永久关掉，刻度表恒为空，
+// 轨道停在 .is-empty —— 表现为"一条刻度都看不见"（实测事故）。
+export function wheelInputSource(indexed, domInputs) {
+  const items = Array.isArray(indexed?.items) ? indexed.items : [];
+  if (items.length > 0) return { inputs: items, window: indexed?.window ?? null, source: "index" };
+  const fallback = Array.isArray(domInputs) ? domInputs : [];
+  return { inputs: fallback, window: null, source: "dom" };
+}
+
 // inputDashes 生成刻度表（纯函数）：
 //   - 位置 = 固定步长：第 i 条 y = i * step，内容总高 span = (n-1) * step。
 //     位置与真实几何无关，因此密集会话不会互相重叠，也不需要收敛夹挤；
@@ -429,7 +442,11 @@ export function createConversationWheel(container, options = {}) {
   tip.append(tipMeta, tipQuestion, tipReply);
   // tip 挂在导轨列上（不在滚动窗口里），所以它既不随窗口滚走，也不会盖到对话列。
   rail.append(track, tip);
-  parent.appendChild(rail);
+  // 导轨插在对话列**之前**（左列）：`.conversation-body` 是水平 flex，插入顺序
+  // 就是视觉顺序。之前是 appendChild（挂在对话列之后 = 最右侧），用户按"左侧这条
+  // 轨"找刻度，右侧那条自然是"看不到"。
+  if (container.parentElement) parent.insertBefore(rail, container);
+  else parent.appendChild(rail);
 
   const dashNodes = new Map();
   let signature = "";
@@ -450,7 +467,10 @@ export function createConversationWheel(container, options = {}) {
       scrollHeight: container.scrollHeight,
       clientHeight: container.clientHeight,
       scrollTop: container.scrollTop,
-      trackHeight: track.clientHeight
+      // 轨道可视高：先量 .wheel-track；它若还没排到版（首帧/容器隐藏/被折叠），
+      // 退到导轨列、再退到对话列——三层兜底，否则 trackHeight=0 会让刻度表
+      // 整体判空（"一条都看不见"的另一种成因）。
+      trackHeight: track.clientHeight || rail.clientHeight || container.clientHeight
     };
   }
 
@@ -629,10 +649,13 @@ export function createConversationWheel(container, options = {}) {
 
   function refresh() {
     const box = geometry();
-    const inputs = indexReady ? wheelIndex.items : domFallbackInputs();
-    const result = inputDashes(inputs, rowsFromDOM(), {
+    const source = wheelInputSource(
+      indexReady ? wheelIndex : null,
+      domFallbackInputs()
+    );
+    const result = inputDashes(source.inputs, rowsFromDOM(), {
       ...box,
-      window: indexReady ? wheelIndex.window : null
+      window: source.window
     });
     rounds = result.rounds;
     active = -1;
