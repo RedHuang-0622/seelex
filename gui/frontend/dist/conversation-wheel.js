@@ -661,12 +661,31 @@ export function createConversationWheel(container, options = {}) {
     active = -1;
     rail.classList.toggle("is-empty", result.empty);
     // TEMP PROBE（诊断轮次用，确认轨道几何后删除）：把实测值留在导轨列上，
-    // 便于截图直接读"数据来源 / 刻度数 / 轨道高 / 列高 / 量尺高"。
-    rail.setAttribute("data-wheel-probe",
-      `${source.source} n${rounds.length} th${result.trackHeight} rh${rail.clientHeight} ln${result.contentHeight}`);
+    // 便于截图直接读"数据来源 / 刻度数 / 轨道高 / 列高 / 量尺高"，以及第一个
+    // 刻度的真实盒与计算样式（判断"没画"到底是没节点、零尺寸还是被隐藏）。
+    const dash0 = lane.querySelector(".wheel-dash");
+    const css0 = dash0 ? getComputedStyle(dash0) : null;
+    const boxOf = el => {
+      const box = el.getBoundingClientRect();
+      return `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)}x${Math.round(box.height)}`;
+    };
+    rail.setAttribute("data-wheel-probe", [
+      `src=${source.source} n=${rounds.length} dom=${lane.childElementCount} th=${result.trackHeight} rh=${rail.clientHeight} ln=${result.contentHeight}`,
+      `rail[${boxOf(rail)}] trk[${boxOf(track)}] lane[${boxOf(lane)}]`,
+      dash0
+        ? `d0[${boxOf(dash0)}] bg=${css0.backgroundColor} op=${css0.opacity} vis=${css0.visibility} dsp=${css0.display}`
+        : "d0=missing"
+    ].join("\n"));
     // 窗口内容的实际高度 = 刻度尺总高：轨道只在这里滚，不改变对话区布局。
     lane.style.height = `${result.contentHeight}px`;
     renderRounds(rounds);
+    // 自愈护栏：renderRounds 用 signature 做早退，一旦 signature 与 lane 的实际
+    // 子节点脱钩（被清空/替换/半途异常），后续 refresh 会永久跳过重建，表现为
+    // "刻度数在、DOM 里一个都没有"。这里按结果对账，不符就强制重渲一次。
+    if (lane.childElementCount !== rounds.length) {
+      signature = null;
+      renderRounds(rounds);
+    }
     paintWave(waveY);
     updateViewport();
     return result;

@@ -5229,9 +5229,9 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   position: absolute;
   top: 0;
   left: 0;
-  font: 9px/1.2 var(--font-mono);
+  font: 9px/1.25 var(--font-mono);
   color: var(--status-info);
-  white-space: nowrap;
+  white-space: pre;
   pointer-events: none;
 }
 .wheel-track:focus-visible { box-shadow: 0 0 0 1px var(--border-info); border-radius: var(--r-md); }
