@@ -121,6 +121,24 @@ test("F-1 对话轴默认可见：基础规则 opacity ≥ .8 且不依赖 :hove
   assert.doesNotMatch(empty.body, /visibility\s*:\s*hidden/, ".is-empty 不得把导轨整体隐去（要留基线）");
   assert.ok(!/display\s*:\s*none/.test(empty.body), ".is-empty 不得改成 display:none（会让轨道高度量成 0）");
 });
+
+test("F-1 对话轴刻度宽度不被 app-shell 按钮归零规则覆盖", async () => {
+  const rules = cssRules(await read("styles.css"));
+
+  // 基础按钮归零规则对 [type=button] 的 width:auto 会命中 wheel-dash；后者是
+  // 无文字、零 padding/border 的绝对定位按钮，被命中后实际盒宽会退化成 0。
+  const reset = rules.find(rule => rule.selector.split(",").map(part => part.trim()).includes('.app-shell [type="button"]'));
+  assert.ok(reset, "要保留 app-shell 的基础按钮归零规则作为回归语境");
+  assert.match(reset.body, /width\s*:\s*auto/);
+
+  const base = rules.find(rule => rule.selector === ".conversation-shell .conversation-wheel .wheel-dash[type=\"button\"]");
+  assert.ok(base, "wheel-dash 必须有高于基础按钮归零规则的特异性宽度");
+  assert.match(base.body, /width\s*:\s*22px/);
+
+  const active = rules.find(rule => rule.selector === ".conversation-shell .conversation-wheel .wheel-dash.is-active[type=\"button\"]");
+  assert.ok(active, "当前刻度必须有同等级的特异性宽度覆盖");
+  assert.match(active.body, /width\s*:\s*30px/);
+});
 // ── F-3「资源管理器」子页：页签同族 / 行密度口径 / 唯一滚动源 ──────────────
 // 三页的行壳必须走 --row-min-h（B0 规则 3「行密度走 --row-min-h」），`.code-pane-body`
 // 是内容区的唯一滚动源（行容器不许再开一条 overflow：两处滚动会互相抢滚轮）。

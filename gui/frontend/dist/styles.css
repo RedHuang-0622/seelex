@@ -5222,18 +5222,6 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   width: 100%;
   min-height: 100%;
 }
-/* TEMP PROBE（诊断用）：把导轨列的实测几何写在列顶，确认后删除这条规则与
-   conversation-wheel.js 里的 data-wheel-probe。 */
-.conversation-shell .conversation-wheel::after {
-  content: attr(data-wheel-probe);
-  position: absolute;
-  top: 0;
-  left: 0;
-  font: 9px/1.25 var(--font-mono);
-  color: var(--status-info);
-  white-space: pre;
-  pointer-events: none;
-}
 .wheel-track:focus-visible { box-shadow: 0 0 0 1px var(--border-info); border-radius: var(--r-md); }
 /* 刻度是贴着基线向左伸出的细线；波浪只通过 transform 改变长度与横向位移。 */
 .wheel-dash {
@@ -5242,7 +5230,6 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
   /* Codex 那种线性刻度量尺：细（2px）、等距、长度沿尺身起伏。
      静止长度 = --wheel-base-scale（tickBaseScale 写出，0.55..1）；悬停波
      --wheel-wave-scale 与之相乘，所以"跟着鼠标起伏"叠在同一条基线上。 */
-  width: 22px;
   height: 2px;
   padding: 0;
   border: 0;
@@ -5258,6 +5245,10 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
     opacity var(--dur-fast) var(--ease-out);
   will-change: transform;
 }
+/* .app-shell [type="button"] 的 width:auto 会把无文字按钮缩成 0 宽；
+   刻度必须用更高特异性的显式宽度，不能依赖基础类规则。 */
+.conversation-shell .conversation-wheel .wheel-dash[type="button"] { width: 22px; }
+.conversation-shell .conversation-wheel .wheel-dash.is-active[type="button"] { width: 30px; }
 .wheel-dash::after { content: ""; position: absolute; inset: -6px -10px; }
 /* 未加载刻度走次要文字色（而不是整条压暗）：波浪的 opacity 仍然管用。 */
 .wheel-dash.is-pending { background: var(--muted); }
@@ -5265,7 +5256,6 @@ html[data-left-nav-collapsed="true"] .left-nav-item { justify-content: center; m
 .wheel-dash.is-active {
   /* 当前刻度固定顶格（不受基线起伏压短），才是"我在这儿"的锚点。 */
   --wheel-base-scale: 1;
-  width: 30px;
   background: var(--tick-hot);
   opacity: 1;
 }

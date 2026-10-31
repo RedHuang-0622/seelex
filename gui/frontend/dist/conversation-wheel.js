@@ -679,22 +679,6 @@ export function createConversationWheel(container, options = {}) {
       signature = null;
       renderRounds(rounds);
     }
-    // TEMP PROBE（诊断轮次用，确认轨道几何后删除）：把实测值留在导轨列上，
-    // 便于截图直接读"数据来源 / 刻度数 / 轨道高 / 列高 / 量尺高"，以及第一个
-    // 刻度的真实盒与计算样式（判断"没画"到底是没节点、零尺寸还是被隐藏）。
-    const dash0 = lane.querySelector(".wheel-dash");
-    const css0 = dash0 ? getComputedStyle(dash0) : null;
-    const boxOf = el => {
-      const box = el.getBoundingClientRect();
-      return `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)}x${Math.round(box.height)}`;
-    };
-    rail.setAttribute("data-wheel-probe", [
-      `src=${source.source} n=${rounds.length} dom=${lane.childElementCount} th=${result.trackHeight} rh=${rail.clientHeight} ln=${result.contentHeight}`,
-      `rail[${boxOf(rail)}] trk[${boxOf(track)}] lane[${boxOf(lane)}]`,
-      dash0
-        ? `d0[${boxOf(dash0)}] op=${css0.opacity} vs=${css0.visibility} sc=${(css0.getPropertyValue("--wheel-scale")||"").trim()||"unset"} tf=${css0.transform}`
-        : "d0=missing"
-    ].join("\n"));
     paintWave(waveY);
     updateViewport();
     return result;
