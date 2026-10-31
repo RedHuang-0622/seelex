@@ -22,7 +22,9 @@ func TestContextBudgetUsesRuntimeLimits(t *testing.T) {
 	if budget.Window != 200_000 || budget.OutputReserve != 8_192 || budget.SafetyReserve != 25_000 {
 		t.Fatalf("runtime budget reserves = %+v", budget)
 	}
-	if budget.Budget != 166_808 || budget.TargetAfterCompaction != 133_446 {
+	// 口径 2026-10-31：(Window − fixed) × (1 − 1/除数)，fixed 未知按 0。
+	// 200,000 − 25,000(200,000/8) = 175,000；target = 80% → 140,000。
+	if budget.Budget != 175_000 || budget.TargetAfterCompaction != 140_000 {
 		t.Fatalf("runtime budget = %+v", budget)
 	}
 }
@@ -47,13 +49,13 @@ func TestContextBudgetRatiosComeFromLimits(t *testing.T) {
 	limit.Apply(limit.DefaultLimits())
 
 	base := ContextBudgetFor(runtimeWithContextLimits{window: 200_000, output: 8_192})
-	if base.SafetyReserve != 25_000 || base.Budget != 166_808 {
+	if base.SafetyReserve != 25_000 || base.Budget != 175_000 {
 		t.Fatalf("默认预算基数 = %+v", base)
 	}
-	if base.SoftThreshold != 163_471 || base.HardThreshold != 163_471 {
+	if base.SoftThreshold != 171_500 || base.HardThreshold != 171_500 {
 		t.Fatalf("默认阈值（软并入硬，两条线同值）= %+v", base)
 	}
-	if base.TargetAfterCompaction != 133_446 || base.SingleItemInputLimit != 83_404 {
+	if base.TargetAfterCompaction != 140_000 || base.SingleItemInputLimit != 87_500 {
 		t.Fatalf("默认目标/单条外置阈值 = %+v", base)
 	}
 
@@ -68,7 +70,8 @@ func TestContextBudgetRatiosComeFromLimits(t *testing.T) {
 	if configured.SafetyReserve != 50_000 {
 		t.Fatalf("安全预留未按 context_safety_reserve_divisor 生效: %+v", configured)
 	}
-	budget := 200_000 - 8_192 - 50_000
+	// 除数 4 → 保留 50,000；输出预留不再单独扣（由保留比率承担）。
+	budget := 200_000 - 50_000
 	if configured.Budget != budget ||
 		configured.SoftThreshold != budget*80/100 ||
 		configured.HardThreshold != budget*80/100 ||
@@ -80,7 +83,7 @@ func TestContextBudgetRatiosComeFromLimits(t *testing.T) {
 	// 非法比例（0/负/超 100）回退默认，不得把预算算成 0（那会让每轮都压缩）。
 	limit.Apply(limit.Limits{ContextSoftPercent: 0, ContextHardPercent: 200})
 	fallback := ContextBudgetFor(runtimeWithContextLimits{window: 200_000, output: 8_192})
-	if fallback.SoftThreshold != 163_471 || fallback.HardThreshold != 163_471 {
+	if fallback.SoftThreshold != 171_500 || fallback.HardThreshold != 171_500 {
 		t.Fatalf("非法比例未回退默认: %+v", fallback)
 	}
 }

@@ -36,6 +36,14 @@ type RequestTokenCounter interface {
 	CountText(string) int
 	CountMessage(contract.EngineMessage) int
 	CountRequest(string, []contract.EngineMessage, string, []model.Tool) int
+	// CountFixed 只计**与对话无关的固定装配**：引擎级 system 前缀 + 工具
+	// schema 信封开销。它随插件/工具面变化、不随会话内容变化，压缩根本动不了
+	// 它——因此它不进压缩阀门（进阀门等于让不可压缩的部分去挤可压缩的部分，
+	// 阀门会在 system 变长时变成不可满足的判据），只由物理窗口兜底约束。
+	CountFixed(string, []model.Tool) int
+	// CountStream 只计压缩阀门真正管辖的**对话流**：历史协议单元 + 当轮输入。
+	// 这才是"压缩能改变的那部分"，阀门判据与保留窗口都只看它。
+	CountStream([]contract.EngineMessage, string) int
 }
 
 type contextLimitProvider interface {
@@ -92,24 +100,40 @@ func (c *CalibratedTokenCounter) CountMessage(message contract.EngineMessage) in
 	return count
 }
 
+// requestBaseTokens 是一条请求的协议底噪（role/分隔等固定结构）。拆分口径时
+// 它只算一次：CountRequest = 底噪 + CountFixed + CountStream。
+const requestBaseTokens = 3
+
 // CountRequest 估算一次完整请求的 token 数（system + history + input +
-// tool schema 开销）。
+// tool schema 开销）。这是**真发出去多少**的观测口径；阀门不用它——阀门只判
+// CountStream（见 RequestTokenCounter 的注释）。
 func (c *CalibratedTokenCounter) CountRequest(systemPrompt string, history []contract.EngineMessage, currentInput string, tools []model.Tool) int {
-	count := 3
+	return requestBaseTokens + c.CountFixed(systemPrompt, tools) + c.CountStream(history, currentInput)
+}
+
+// CountFixed 估算固定装配：引擎级 system 前缀 + 工具 schema 信封开销。
+func (c *CalibratedTokenCounter) CountFixed(systemPrompt string, tools []model.Tool) int {
+	count := 0
 	if strings.TrimSpace(systemPrompt) != "" {
 		count += c.CountMessage(contract.EngineMessage{Role: "system", Content: systemPrompt, ContentSet: true})
-	}
-	for _, message := range history {
-		count += c.CountMessage(message)
-	}
-	if strings.TrimSpace(currentInput) != "" {
-		count += c.CountMessage(contract.EngineMessage{Role: "user", Content: currentInput, ContentSet: true})
 	}
 	for _, tool := range tools {
 		// Runtime exposes the stable name and description, while provider
 		// adapters add a function-schema envelope. Reserve enough protocol
 		// space for that schema even when its exact tokenizer is unavailable.
 		count += limit.Get().ToolTokenOverhead + c.CountText(tool.Name) + c.CountText(tool.Description) // limits.tool_token_overhead（默认 64）
+	}
+	return count
+}
+
+// CountStream 估算对话流：历史协议单元 + 当轮输入。
+func (c *CalibratedTokenCounter) CountStream(history []contract.EngineMessage, currentInput string) int {
+	count := 0
+	for _, message := range history {
+		count += c.CountMessage(message)
+	}
+	if strings.TrimSpace(currentInput) != "" {
+		count += c.CountMessage(contract.EngineMessage{Role: "user", Content: currentInput, ContentSet: true})
 	}
 	return count
 }
@@ -188,26 +212,63 @@ func newContextBudget(window, outputReserve int) ContextBudget {
 	if window <= 0 {
 		return ContextBudget{}
 	}
+	// 固定装配未知时 fixedTokens 按 0：算式与 ForFixed 完全同一套，预算口径只此一处。
+	return ContextBudget{Window: window, OutputReserve: outputReserve}.ForFixed(0)
+}
+
+// ForFixed 按「(上下文预算 − 非上下文 token) × 占比」重算各条阈值（用户口径
+// 2026-10-31）：
+//
+//	base   = Window − fixedTokens                    // 总上下文 − 不参与窗口判定的上下文
+//	预算   = base × (1 − 1/context_safety_reserve_divisor)   // ×（1 − 窗口保留比率）
+//	各阈值 = 预算 × 占比（hard/target/single_item）
+//
+// fixedTokens 是压缩动不了的**非上下文**部分（引擎级 system 前缀 + 工具 schema），
+// 必须先把它从窗口里扣掉，占比才对"对话真正可用的那段空间"生效。旧口径把占比取在
+// "窗口 − 输出预留 − 安全预留"这个**含固定装配**的常数上：system 一变厚，判据线就被
+// 顶穿（实测 system+工具约 6031、判据线 6021，等于还没开口就贴线），压缩怎么折都回
+// 不到线下。安全余量由占比本身（<100%）承担，不再叠一层 SafetyReserve——两层预留叠
+// 在一起会让可用空间被扣两遍。
+//
+// 比例全部来自配置（limits.context_hard_percent / context_target_percent /
+// context_single_item_percent），改配置即改行为，不改代码。
+// fixedTokens <= 0（未装配固定层/手写字面量/默认兜底）时按 0 处理：算式不变，只是基数
+// 等于整窗。输出预留不再单独扣——1/10 的窗口保留比率在真实窗口下（786k）是 78k 量级，
+// 已覆盖账号档 max_tokens（16k），再扣一次等于扣两遍；OutputReserve 字段保留用于报表。
+//
+// 注意：这里只重定标尺，不改"更狠的那个策略胜出"的防呆口径——保留窗口与目标线之间
+// 仍由 retainWindowDecision 的 min(token1, token2) 取更严格的一侧。
+func (b ContextBudget) ForFixed(fixedTokens int) ContextBudget {
+	if b.Window <= 0 {
+		return b
+	}
+	if fixedTokens < 0 {
+		fixedTokens = 0
+	}
+	// 总上下文减去"不参与窗口判定"的那部分，得到对话真正可用的基数。
+	base := b.Window - fixedTokens
+	if base < 0 {
+		base = 0
+	}
 	settings := limit.Get()
 	defaults := limit.DefaultLimits()
 	divisor := settings.ContextSafetyReserveDivisor
 	if divisor <= 0 {
 		divisor = defaults.ContextSafetyReserveDivisor
 	}
-	safetyReserve := window / divisor
-	budget := window - outputReserve - safetyReserve
-	return ContextBudget{
-		Window: window, OutputReserve: outputReserve, SafetyReserve: safetyReserve,
-		Budget: budget,
-		// 2026-09-30 起自动压缩只剩一条线（取消软线提前量，见 context_runtime 的
-		// 压缩判据）：这里按**硬线**比例产出 SoftThreshold，报告面/进度面因此与判据
-		// 同源（软 == 硬 = 唯一那条线），不再出现"报表说已过软线、系统却没折"的
-		// 口径分裂。limits.context_soft_percent 自此不再被消费（保留键兼容旧配置）。
-		SoftThreshold:         percentOf(budget, settings.ContextHardPercent, defaults.ContextHardPercent),
-		HardThreshold:         percentOf(budget, settings.ContextHardPercent, defaults.ContextHardPercent),
-		TargetAfterCompaction: percentOf(budget, settings.ContextTargetPercent, defaults.ContextTargetPercent),
-		SingleItemInputLimit:  percentOf(budget, settings.ContextSingleItemPercent, defaults.ContextSingleItemPercent),
+	// ×（1 − 窗口保留比率）：保留比率乘在**扣完 fixed 之后**的基数上。
+	b.SafetyReserve = base / divisor
+	budget := base - b.SafetyReserve
+	if budget < 0 {
+		budget = 0
 	}
+	b.Budget = budget
+	// 2026-09-30 起自动压缩只剩一条线：Soft 与 Hard 同源，报告面与判据面同源。
+	b.SoftThreshold = percentOf(budget, settings.ContextHardPercent, defaults.ContextHardPercent)
+	b.HardThreshold = percentOf(budget, settings.ContextHardPercent, defaults.ContextHardPercent)
+	b.TargetAfterCompaction = percentOf(budget, settings.ContextTargetPercent, defaults.ContextTargetPercent)
+	b.SingleItemInputLimit = percentOf(budget, settings.ContextSingleItemPercent, defaults.ContextSingleItemPercent)
+	return b
 }
 
 // percentOf 取预算的百分比；配置缺失/非法（<=0 或 >100）时回退默认比例，

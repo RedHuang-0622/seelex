@@ -614,6 +614,13 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	c.ViewMu.RUnlock()
 	systemPrompt = withToolsSentinelRule(systemPrompt)
 	c.setSessionSystemPrompt(sessionID, systemPrompt)
+	// 阀门口径（用户口径 2026-10-31）：先把压缩动不了的固定装配（引擎级 system
+	// 前缀 + 工具 schema）量出来，预算按「(上下文预算 − 非上下文 token) × 占比」重算。
+	// 占比是**非保护窗口**的占比，所以先扣 fixed 再乘比例——不是先算死一个含固定
+	// 装配的常数再取百分比（那样 system 越厚，判据线被顶得越穿，能对话的空间是假的）。
+	// 之后的 retain 决策、软/硬线、目标线、单条限额与阀门全部读这一份 budget。
+	fixedTokens := c.tasks.CountFixedTokens(systemPrompt, tools)
+	budget = budget.ForFixed(fixedTokens)
 
 	runtimeModel := c.Deps.Runtime.Model()
 	c.ViewMu.Lock()
@@ -735,6 +742,28 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	if requestOverhead < 0 {
 		requestOverhead = 0
 	}
+	// 阀门口径（用户口径 2026-10-31）：阀门只判**对话流**——历史协议单元 + 当轮输入。
+	// 固定装配（引擎级 system 前缀 + 工具 schema）压缩根本动不了它，把它算进阀门
+	// 等于让不可压缩的部分去挤可压缩的部分：system 一旦变长，判据就变成不可满足
+	// （现场：instructions.md 多 15 行让 estimated 落在 6168~6282、预算 6144，
+	// 压缩怎么折都回不到线下，11 条集成用例被判死轮）。
+	// CountRequest 依旧是"真发出去多少"的观测口径（报表 + 物理窗口兜底用）。
+	// 固定装配（system 前缀 + 工具 schema）已在函数入口量过，budget 也按它重算过；
+	// 这里直接用入口那份 fixedTokens，不再重复计数。
+	// valve 把"整条请求估算"换算成阀门口径（扣掉固定装配）。用完即算，
+	// 不缓存：estimated 在压缩分支里会被替换，缓存值会变成压缩前的旧数。
+	valve := func(total int) int {
+		if value := total - fixedTokens; value > 0 {
+			return value
+		}
+		return 0
+	}
+	// 对话流里 transcript 之外的那部分（当轮输入等）：保留窗口只覆盖 transcript
+	// 一侧，落点校验要把这部分加回来才与阀门同口径。
+	streamInput := valve(rawTokens) - allContextTokens
+	if streamInput < 0 {
+		streamInput = 0
+	}
 	// 压缩判据（三条，命中任一条即压缩）：
 	//	① 自动路径的唯一阈值：rawTokens ≥ budget.HardThreshold（2026-09-30 起取消
 	//	   软线提前量：压缩会改写请求前缀，provider 的前缀缓存整段作废，折回来的
@@ -742,7 +771,9 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	//	② 硬阈值：all_context ≥ window.force_compact_tokens（必须压，不等比例）；
 	//	③ 显式路径：options.forceCompact（/compact、compact_context）——用户/模型
 	//	   明确要求现在就压缩时**不设阈值前提**（"还没到线"不是拒绝理由）。
-	fold := rawTokens >= budget.HardThreshold || hardCompact || options.forceCompact
+	// 触发线与阀门同口径：只有**对话流**逼近硬线才折。用全量请求当触发线，固定
+	// 装配会把线顶过去（新口径下硬线是"可用空间 × 98%"，量全量等于每轮都越线）。
+	fold := valve(rawTokens) >= budget.HardThreshold || hardCompact || options.forceCompact
 	// ── 幂等/有效性校验（自动路径压缩）────────────────────────────────────
 	//
 	// 压缩只裁 transcript 一侧，装配又把**整条请求**收口到保留窗口决策的落点上
@@ -765,7 +796,7 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	// 它们分别是"用户/模型现在就要求压"、"必须压"与"这次调用就是要折出 checkpoint"
 	// 的语义，跳过即违约。
 	ineffectiveCompact := fold && !options.forceCompact && !options.maintenanceCompact && !hardCompact &&
-		retain.Retained+requestOverhead >= softLine
+		retain.Retained+streamInput >= softLine
 	// ── 没有模型读后感就不折 ──────────────────────────────────────────────
 	//
 	// 一帧的价值分配是「元数据 + 模型读后感」（见 compaction_frame.go 的文件头）：
@@ -920,8 +951,11 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 		// 的旧轮次悄悄丢掉——用户口径（2026-10-02）：压缩失败时原始上下文继续存在，
 		// 模型仍然直接看到原来的上下文，不需要 search_history 也能知道之前的会话历史。
 		// 安全线以下的那点余量本来就是"留给下一轮压缩"的，这次压不成，余量也就没有意义。
-		if budget.Window > target {
-			target = budget.Window
+		// 阀门口径下 target 是**对话流**的上限：物理窗口扣掉固定装配与输出预留，
+		// 才是对话真正还能占的空间。直接把 budget.Window 当流上限会让
+		// fixed + stream 一起越过 provider 窗口。
+		if ceiling := budget.Window - budget.OutputReserve - fixedTokens; ceiling > target {
+			target = ceiling
 		}
 	}
 	// transcript 压缩区间的记事基准：累积模式可能丢掉已覆盖前缀，记录边界
@@ -983,7 +1017,7 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	// （system/plan/工具）贴着硬线：折掉少量 transcript 既换不来余量、又丢掉
 	// 完整前缀——不是兜底，是误伤（运行中/冷恢复只剩最后一轮的现场）。
 	autonomous := false
-	if !noSummary && (estimated > budget.Budget || (compacting && estimated > budget.HardThreshold)) {
+	if !noSummary && (valve(estimated) > budget.Budget || (compacting && valve(estimated) > budget.HardThreshold)) {
 		if compressed, compressedTokens, ok := c.compressExecutionHistory(systemPrompt, systems, summary, planMessage, currentInput, tools, budget); ok && compressedTokens < estimated {
 			assembled, estimated, autonomous = compressed, compressedTokens, true
 		}
@@ -1005,9 +1039,15 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	layout.SoftThreshold = budget.SoftThreshold
 	layout.HardThreshold = budget.HardThreshold
 	layout.Compacting = compacting
-	progress.gate(CompactionGateAssemble, fmt.Sprintf("assembled=%d target=%d autonomous=%t %s",
-		estimated, target, autonomous, layout.ZonesTerse()))
-	if estimated > budget.Budget {
+	progress.gate(CompactionGateAssemble, fmt.Sprintf("assembled=%d stream=%d fixed=%d target=%d autonomous=%t %s",
+		estimated, valve(estimated), fixedTokens, target, autonomous, layout.ZonesTerse()))
+	// 物理窗口兜底：固定装配不进阀门，但整条请求仍不能超过 provider 真能收下的量
+	// （窗口 − 输出预留）。这条只兜"真的发不出去"，不参与压缩有效性判断。
+	if ceiling := budget.Window - budget.OutputReserve; ceiling > 0 && estimated > ceiling {
+		return "", fmt.Errorf("%w: estimated=%d window_ceiling=%d fixed=%d stream=%d",
+			ErrProviderContextBudgetExceeded, estimated, ceiling, fixedTokens, valve(estimated))
+	}
+	if valve(estimated) > budget.Budget {
 		// ── 压缩失败不再把会话锁死（用户口径 2026-10-02）─────────────────────
 		//
 		// 现场：压缩失败（拿不到模型读后感）→ 上下文按口径原样留着 → 下一轮装配仍超
@@ -1025,13 +1065,23 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 		//   ② 其余情形（不可压缩部分自己就超预算，或这次压缩没有失败）→ 照旧拒绝：
 		//      那时任何压缩都救不了（例如 system 指令自身就超出窗口），发出去必然被
 		//      provider 拒，拒绝优于把注定失败的请求送出去。
-		if compactionFailure == "" || requestOverhead > budget.Budget {
-			return "", fmt.Errorf("%w: estimated=%d budget=%d", ErrProviderContextBudgetExceeded, estimated, budget.Budget)
+		if compactionFailure == "" {
+			return "", fmt.Errorf("%w: stream=%d budget=%d fixed=%d estimated=%d",
+				ErrProviderContextBudgetExceeded, valve(estimated), budget.Budget, fixedTokens, estimated)
 		}
-		// 失败痕带上真实数字：这一次是"带着超安全线的上下文发出去的"，读者据此
-		// 判断该不该去调窗口/预留，而不是只看到一句"压缩失败"。
-		compactionFailure += fmt.Sprintf(" estimated=%d budget=%d window=%d overhead=%d",
-			estimated, budget.Budget, budget.Window, requestOverhead)
+	}
+	// 失败痕带上真实数字：读者据此判断该不该去调窗口/预留，而不是只看到一句
+	// "压缩失败"。
+	//
+	// 位置说明（口径同步 2026-10-31）：这段原先是挂在上面 `valve(estimated) >
+	// budget.Budget` 分支里的。新口径下 Budget = 窗口 − 输出预留 − 固定装配，
+	// 于是「对话流超预算」与「整条请求超物理窗口」是同一个不等式——上面那条
+	// 物理窗口兜底已经先一步返回，分支里的追加点永远不会被执行，失败痕因此
+	// 只剩一句 no_model_summary。数字事实是失败痕**自身**的口径要求，不该
+	// 依赖某条分支可达，所以提到这一层：只要这次留下失败痕就带数字。
+	if compactionFailure != "" {
+		compactionFailure += fmt.Sprintf(" estimated=%d budget=%d window=%d stream=%d fixed=%d",
+			estimated, budget.Budget, budget.Window, valve(estimated), fixedTokens)
 	}
 	// err 也写进 note（用户口径 2026-10-04）：读数闸这次留下的报错证据接在**末尾**
 	// ——失败痕是"这次为什么压不成"的唯一持久证据，而"读数闸报了什么错"无法从记录的
@@ -1433,7 +1483,7 @@ func (c *Coordinator) fitExecutionHistory(
 	if windowed {
 		base = RetainedSystemOnly(systems)
 	}
-	if history, retainedFrom, estimated := c.tryFitExecutionHistory(systemPrompt, base, planMessage, events, currentInput, tools, target, maxUnits); estimated <= target {
+	if history, retainedFrom, estimated, stream := c.tryFitExecutionHistory(systemPrompt, base, planMessage, events, currentInput, tools, target, maxUnits); stream <= target {
 		return history, retainedFrom, estimated
 	}
 	// 达峰回退：全量累积超预算 → 折为有界窗口；窗口仍超 → 逐级收缩。
@@ -1442,11 +1492,12 @@ func (c *Coordinator) fitExecutionHistory(
 	// 空历史分支；估算仍超出全量预算时由调用方以 ErrProviderContextBudgetExceeded
 	// 拒绝发送（拒绝优于“模型失忆”，正常路径不用 checkpoint 兜底）。
 	for shrink := limit.Get().ContextMaxUnits; shrink > 0; shrink-- {
-		if history, retainedFrom, estimated := c.tryFitExecutionHistory(systemPrompt, base, planMessage, events, currentInput, tools, target, shrink); estimated <= target {
+		if history, retainedFrom, estimated, stream := c.tryFitExecutionHistory(systemPrompt, base, planMessage, events, currentInput, tools, target, shrink); stream <= target {
 			return history, retainedFrom, estimated
 		}
 	}
-	return c.tryFitExecutionHistory(systemPrompt, RetainedSystemOnly(systems), planMessage, events, currentInput, tools, target, 1)
+	history, retainedFrom, estimated, _ := c.tryFitExecutionHistory(systemPrompt, RetainedSystemOnly(systems), planMessage, events, currentInput, tools, target, 1)
+	return history, retainedFrom, estimated
 }
 
 // tryFitExecutionHistory 装配一次 system → context → plan 历史并估算 token，
@@ -1460,7 +1511,7 @@ func (c *Coordinator) tryFitExecutionHistory(
 	tools []model.Tool,
 	target int,
 	maxUnits int,
-) ([]contract.EngineMessage, int, int) {
+) ([]contract.EngineMessage, int, int, int) {
 	history := append([]contract.EngineMessage(nil), systems...)
 	tail, retainedFrom := task_context.TranscriptTailWindowBy(events, target, maxUnits, c.transcriptUnitTokens)
 	history = append(history, tail...)
@@ -1470,7 +1521,9 @@ func (c *Coordinator) tryFitExecutionHistory(
 	// 每轮现插会让帧的位置随历史变长而后移——上一轮帧占的那一格被新历史占住，
 	// 从该格起到请求尾整段重算（实测 hit=16767/17520=95.7%，见
 	// docs/arch/context-prefix-stability-l1.md §6.3.2）。
-	return history, retainedFrom, c.tasks.CountRequestTokens(systemPrompt, history, currentInput, tools)
+	estimated := c.tasks.CountRequestTokens(systemPrompt, history, currentInput, tools)
+	// 同时回报阀门量（对话流）：装配上限 target 是**流**预算，判据必须同口径。
+	return history, retainedFrom, estimated, estimated - c.tasks.CountFixedTokens(systemPrompt, tools)
 }
 
 // transcriptUnitTokens 按请求装配同款估算器给一个协议单元计价。保留窗口
@@ -1505,7 +1558,8 @@ func (c *Coordinator) compressExecutionHistory(
 		history = append(history, contract.EngineMessage{Role: "system", Content: planMessage, ContentSet: true})
 	}
 	estimated := c.tasks.CountRequestTokens(systemPrompt, history, currentInput, tools)
-	if estimated > budget.Budget {
+	// 阀门只判对话流：固定装配（system + 工具 schema）压缩动不了，不计入。
+	if stream := estimated - c.tasks.CountFixedTokens(systemPrompt, tools); stream > budget.Budget {
 		return nil, estimated, false
 	}
 	return history, estimated, true
