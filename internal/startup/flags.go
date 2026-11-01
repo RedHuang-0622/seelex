@@ -24,6 +24,9 @@ type Flags struct {
 	BackendLogPath string
 	BackendProject string
 	ShowVersion    bool
+	// Tray 是 `-tray`：GUI 形态下启动不显窗口，只留托盘图标（wi-p4-gui-tray）。
+	// 关窗语义随之变成"隐藏到托盘"，只有托盘"退出"才真的退出。
+	Tray bool
 }
 
 // BindFlags 把启动参数注册到 fs 并返回读写句柄；flag 名、默认值与说明文案是
@@ -39,5 +42,6 @@ func BindFlags(fs *flag.FlagSet) *Flags {
 	fs.StringVar(&flags.BackendLogPath, "backend-log", "", "后端诊断日志文件（仅 -frontend backend；仍同步输出到标准输出）")
 	fs.StringVar(&flags.BackendProject, "backend-project", "", "后端诊断绑定的项目根目录（仅 -frontend backend；显式提供才会绑定）")
 	fs.BoolVar(&flags.ShowVersion, "version", false, "显示版本号并退出")
+	fs.BoolVar(&flags.Tray, "tray", false, `启动后不显窗口，只留托盘图标（仅 gui 形态；关窗=隐藏到托盘，托盘"退出"才退出）`)
 	return flags
 }

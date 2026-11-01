@@ -82,6 +82,11 @@ type Options struct {
 	// 没有上界的写会让一个不读的驱动把 hub 的推送协程按在系统调用里，
 	// 只能靠关连接收场（P1 的遗留形态，见 write_timeout.go）。
 	WriteTimeout time.Duration
+	// SweepInterval 是空闲收敛定时扫描的间隔（wi-p4-gui-tray 补的 P3 缺口）。
+	// 0 = DefaultSweepInterval（30s）；**<0 = 不启定时器**（装配方自己驱动 sweep，
+	// 例如测试）。它只决定"多久看一次"，判据仍然是 LastActiveAt + Busy + Limits，
+	// 定时器自己不写 LastActiveAt——所以轮询 session.list 依然不算活动。
+	SweepInterval time.Duration
 	// Out 是服务端日志去处（连接建立/拒绝一行）；nil 表示不输出。
 	Out io.Writer
 }
@@ -136,6 +141,10 @@ type Server struct {
 	evictMu   sync.Mutex
 	evictions []EvictionRecord
 	wakes     []WakeRecord
+
+	// sweepTimerState 是定时收敛的运行态（wi-p4-gui-tray）：周期、停止信号与
+	// 已扫描轮数。它与判定无关，所以与 evictMu 分开。
+	sweepTimerState
 }
 
 // hostBinding 是"这条连接被告知持有这一版租约"的路由项（来源只有 store 的授予结果）。
@@ -168,15 +177,24 @@ func New(opts Options) (*Server, error) {
 	if opts.WriteTimeout <= 0 {
 		opts.WriteTimeout = DefaultWriteTimeout
 	}
+	sweepCtx, sweepCancel := context.WithCancel(context.Background())
 	return &Server{
 		opts:  opts,
 		conns: make(map[io.Closer]struct{}),
 		hosts: make(map[string]map[*connState]hostBinding),
+		sweepTimerState: sweepTimerState{
+			sweepStop:   make(chan struct{}),
+			sweepCtx:    sweepCtx,
+			sweepCancel: sweepCancel,
+		},
 	}, nil
 }
 
 // Serve 是 accept 循环，阻塞到 Close。正常关闭返回 nil（不是错误）。
 func (s *Server) Serve() error {
+	// 空闲收敛的定时触发（wi-p4-gui-tray 补的 P3 缺口）：零请求时也要有决策点。
+	// 起在 accept 之前——不然"板子起来了但没人连"的那段时间正好是不收敛的。
+	s.startSweepTimer(s.opts.SweepInterval)
 	for {
 		conn, err := s.opts.Listener.Accept()
 		if err != nil {
@@ -211,6 +229,9 @@ func (s *Server) Serve() error {
 func (s *Server) Close() error {
 	var closeErr error
 	s.closeOne.Do(func() {
+		// 先停定时扫描：Shutdown 之后不该再有"该淘汰谁"的判定去 drain 宿主。
+		// 它必须在等连接之前停——sweep 里的 drain/kill 会往连接上写帧。
+		s.stopSweepTimer()
 		s.mu.Lock()
 		s.closed = true
 		pending := make([]io.Closer, 0, len(s.conns))

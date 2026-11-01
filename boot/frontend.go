@@ -24,7 +24,7 @@ func StartFrontend(flags *startup.Flags, app *application.Service, runtime *asse
 	components := assembly.ComponentsFor(app)
 	switch flags.FrontendMode {
 	case "gui":
-		if err := startGUI(app, runtime, startupWarning, version); err != nil {
+		if err := startGUI(app, runtime, startupWarning, version, flags.Tray); err != nil {
 			return fmt.Errorf("GUI 错误: %w", err)
 		}
 		return nil

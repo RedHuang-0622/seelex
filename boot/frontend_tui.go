@@ -15,7 +15,7 @@ import (
 
 func guiAvailable() bool { return false }
 
-func startGUI(*application.Service, *assemble.Runtime, string, string) error {
+func startGUI(*application.Service, *assemble.Runtime, string, string, bool) error {
 	return fmt.Errorf(`当前二进制未包含 GUI；请使用 go run -tags "gui,desktop,production" . -frontend gui`)
 }
 

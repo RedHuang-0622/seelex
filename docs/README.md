@@ -120,3 +120,4 @@
 | [`2026-10-21-deepseek-output-boundary-cache/README.md`](2026-10-21-deepseek-output-boundary-cache/README.md) | DeepSeek 模型输出缓存边界修复：工具轮 assistant content 与 reasoning/tool_calls 一起原样回放，消除每次工具调用只命中 user-input unit 的缺口；含红绿验证、删除清单与 Seele 发版要求 |
 | [`2026-10-15-product-direction-doc-review/README.md`](2026-10-15-product-direction-doc-review/README.md) | 产品方向文档梳理（仅文档证据）：Seelex/SeelexDot/SeelexBoss 定位、能力→模块→文件追踪表、冲突与待裁决问题、方向建议与文档治理清单 |
 | [`2026-10-28-service-split-performance-dot/README.md`](2026-10-28-service-split-performance-dot/README.md) | 当前服务边界与性能热点快照、S0–S5 开发规划、Exec Node 与 SeelexDot 的窄端口/MCP 契约（**规划，未实施**） |
+| [`2026-11-02-gui-tray/README.md`](2026-11-02-gui-tray/README.md) | `wi-p4-gui-tray` 交付说明与验收手册：关窗=隐藏到托盘（D23）、托盘`退出`作唯一真退出口、`SingleInstanceLock` 二次启动唤回首实例、`--tray` 无窗口启动，并补上 P3 实报的"空闲收敛无定时器"缺口（`Options.SweepInterval`，判据不变） |

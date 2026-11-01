@@ -68,6 +68,7 @@
 
 1. **`background_jobs` 只有宿主能报**：`RunHost` 侧还没有真正的作业登记（`bash_bg` 收口属于引擎/工具面）。现在提供 `HostOptions.BusyReasons` 这个注入点，接的是**心跳**，所以某个作业如果短于一个心跳周期（10s）就结束，板上可能一次都没看见它忙——留 `busy` 期间被淘汰就会杀作业。要彻底闭合，需要在 P5/P6 把作业生命周期接到同一个上报口（而不是另开一条通道）。
 2. **空闲扫描的触发点是"决策点"（驱动请求 / 宿主注册），不是一个定时器**。好处：不需要睡眠轮询、判定完全由时间戳算出。代价：如果一个 hub 长时间零请求，空闲会话要等到下一次请求才退场。若 P4 托盘需要"无人时也收敛内存"，应加的是**基于最小空闲期限的定时器**（触发点，不是判据），判据不变。
+   **2026-11-02 由 `wi-p4-gui-tray` 补齐**：`application/hub/server.Options.SweepInterval`（出厂 `DefaultSweepInterval=30s`，`<0` 显式关闭）在 `Serve` 里起一条定时循环，到点走**同一个** `sweep`——判据仍是 `LastActiveAt + Busy + Limits`，定时器不写 `LastActiveAt`，`session.list` 轮询照旧不算活动。判据：`application/hub/server/sweep_timer_test.go`（零请求收敛 / 轮询期间 `LastActiveAt` 不变 / `<0` 关闭），见 `docs/2026-11-02-gui-tray/README.md`。
 3. **淘汰时若宿主在 drain 窗口内仍不退**，走 `host.kill`：此时该宿主的在途写入**只能靠 append 的同步语义保证**（每次 `host.append` 都是同步落盘后才回执）。若将来把 append 改成批量异步，必段先把"kill 前 flush 的确认"补上，否则判据 5 会静默失效。
 4. **唤醒的生产启动器按"同目录探测 + `SEELEX_SESSIOND_BIN`"**：`dist/bin/` 的四产物布局属于 `wi-p4-build`，届时由构建脚本保证路径；现在缺二进制只会打一行说明并让 `turn.on` 显式回 `HOST_UNREACHABLE`（不会静默）。
 5. **`session.evict` 的 idle 原因**：显式淘汰记录 `cause=requested`（不是 `idle_timeout`），这样运维能分清"人让它走"与"策略让它走"。

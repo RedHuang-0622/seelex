@@ -4,6 +4,8 @@ package gui
 
 import (
 	"context"
+	"fmt"
+	"os"
 
 	"github.com/wailsapp/wails/v2"
 	wailsoptions "github.com/wailsapp/wails/v2/pkg/options"
@@ -13,6 +15,36 @@ import (
 )
 
 func Available() bool { return true }
+
+// defaultInstanceID 是单实例锁的名字（wi-p4-gui-tray）。
+//
+// 作用域是当前登录会话（Wails 的 Windows 实现用 `wails-app-<id>sim` 命名互斥体 +
+// 一个隐藏的事件窗口），所以同一台机器上不同用户各有一个 Seelex 不算冲突。
+// 名字必须**跨启动稳定**：改了它，旧进程就拦不住新进程了。
+const defaultInstanceID = "seelex-gui"
+
+// wailsWindow 是 windowPort 的 Wails 实现（关窗→隐藏、托盘→唤回）。
+//
+// 只做"窗口可见性"这一件事：会话收尾归 closeCoordinator，托盘图标归 systrayTray。
+type wailsWindow struct {
+	ctx  func() context.Context
+	tray *systrayTray
+}
+
+func (window *wailsWindow) Hide() {
+	runtime.WindowHide(window.ctx())
+}
+
+func (window *wailsWindow) Show() {
+	ctx := window.ctx()
+	// 先还原再显示：最小化状态下只 Show 不会把人带到前台。
+	runtime.WindowUnminimise(ctx)
+	runtime.WindowShow(ctx)
+}
+
+func (window *wailsWindow) TrayActive() bool { return window.tray.Active() }
+
+func (window *wailsWindow) SetStatus(status string) { window.tray.SetStatus(status) }
 
 func Run(deps Dependencies, config Options) error {
 	bridge, err := NewBridge(deps, config)
@@ -31,7 +63,23 @@ func Run(deps Dependencies, config Options) error {
 	if height <= 0 {
 		height = 900
 	}
+
+	// 关闭/退出协同（wi-p4-gui-tray，D23）：
+	//   关窗 = 藏到托盘，进程不退；只有托盘"退出"（或托盘根本没起来时的关窗）
+	//   才走真退出。两条路共用同一个 closeCoordinator，收尾语义只有一处实现。
 	closer := newCloseCoordinator(deps.Turn, func() { runtime.Quit(bridge.requestContext()) })
+	window := &wailsWindow{ctx: bridge.requestContext}
+	tray := newSystrayTray(newTrayMenu(window, closer))
+	window.tray = tray
+	closer.attachWindow(window)
+	// 托盘独立 goroutine：Wails 占主线程，systray 自己也要一套消息循环。
+	tray.Start()
+	defer tray.Stop()
+
+	instanceID := config.InstanceID
+	if instanceID == "" {
+		instanceID = defaultInstanceID
+	}
 
 	appOptions := &wailsoptions.App{
 		Title:     bridge.info.Title,
@@ -39,6 +87,19 @@ func Run(deps Dependencies, config Options) error {
 		Height:    height,
 		MinWidth:  980,
 		MinHeight: 640,
+		// StartHidden = `--tray` 启动：没有窗口，只有托盘图标（P6 常驻形态的
+		// 前身）。窗口仍然被创建（WebView 与 Bridge 要活着），只是不显示。
+		StartHidden: config.StartHidden,
+		// 单实例锁：第二个进程被命名互斥体挡住后自行退出（Wails 内部 os.Exit(0)），
+		// 并把参数发给首实例；首实例只做一件事——把窗口叫回前台。
+		// 没有它的话第二个进程会去抢同一份 store / 管道，两个窗口各写一份状态。
+		SingleInstanceLock: &wailsoptions.SingleInstanceLock{
+			UniqueId: instanceID,
+			OnSecondInstanceLaunch: func(wailsoptions.SecondInstanceData) {
+				window.Show()
+				fmt.Fprintln(os.Stderr, "seelex：检测到第二次启动（单实例锁拦下），已把正在运行的窗口唤到前台")
+			},
+		},
 		// Frameless：把系统标题栏整条去掉，窗口顶条改由 UI 自己画（index.html 的
 		// `.topbar` 就是标题栏，含品牌、拖动区与最小化/最大化-还原/关闭三键，
 		// 接线见 dist/window-controls.js）。
@@ -63,8 +124,11 @@ func Run(deps Dependencies, config Options) error {
 		// 原生对话框：它会形成阻塞模态框，配置异常时旧会话看起来“打不开”。
 		OnDomReady:    func(context.Context) {},
 		OnBeforeClose: func(context.Context) bool { return closer.BeforeClose() },
-		OnShutdown:    func(context.Context) { bridge.Stop() },
-		Bind:          []interface{}{bridge},
+		OnShutdown: func(context.Context) {
+			tray.Stop()
+			bridge.Stop()
+		},
+		Bind: []interface{}{bridge},
 	}
 
 	// 毛玻璃皮肤（window-treatment.js 的责任链确认、Bridge.SetWindowAppearance 落盘）：
