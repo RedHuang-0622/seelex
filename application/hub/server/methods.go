@@ -180,6 +180,22 @@ type boardStateResult struct {
 	GeneratedAt  string                  `json:"generated_at"`
 	IndexErrors  []apphub.ReindexFailure `json:"index_errors,omitempty"`
 	Reindex      *reindexSummary         `json:"reindex,omitempty"`
+	// BusyRestore 是**冷启动 busy 重建**的读数（wi-p4-busy-durable）：
+	// "这次重启从盘上把几笔未结案审批/几个未收口作业捡了回来"。
+	// 它必须出现在 board.state：一份"看起来没有待批"的板子，与一份"根本没接事件库、
+	// 重建无从谈起"的板子，对读的人意义完全不同（journal:false 说的就是后者）。
+	BusyRestore *busyRestoreSummary `json:"busy_restore,omitempty"`
+}
+
+// busyRestoreSummary 是 busy 重建的线上形状（时长用毫秒整数，不给 Duration 的字符串）。
+type busyRestoreSummary struct {
+	Ran       bool     `json:"ran"`
+	Journal   bool     `json:"journal"`
+	Sessions  int      `json:"sessions"`
+	Approvals int      `json:"approvals"`
+	Jobs      int      `json:"jobs"`
+	Failures  []string `json:"failures,omitempty"`
+	At        string   `json:"at,omitempty"`
 }
 
 // reindexSummary 是重建结果的线上形状（时长用毫秒整数，不给 Duration 的字符串）。
@@ -232,6 +248,16 @@ func handleBoardState(ctx context.Context, s *Server, _ *connState, frame contra
 				result.Reindex.At = report.At.UTC().Format(time.RFC3339Nano)
 			}
 		}
+	}
+	if restore := s.BusyRestore(); restore.Ran {
+		summary := &busyRestoreSummary{
+			Ran: restore.Ran, Journal: restore.Journal, Sessions: restore.Sessions,
+			Approvals: restore.Approvals, Jobs: restore.Jobs, Failures: restore.Failures,
+		}
+		if !restore.At.IsZero() {
+			summary.At = restore.At.UTC().Format(time.RFC3339Nano)
+		}
+		result.BusyRestore = summary
 	}
 	return result, nil
 }

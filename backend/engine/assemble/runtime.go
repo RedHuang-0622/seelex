@@ -211,10 +211,15 @@ type Runtime struct {
 	// subagentTree 是 fork 子代理树注册表（内存态，不落盘）：fork 创建子代理
 	// 时记录 parent/child 链与节点状态/goal/会话摘要，GUI 树视图经
 	// Runtime.SubAgentTree() 读取（subagent_tree.go）。
-	subagentTree        *subagentsession.SubagentTree
-	toolCallTimeout     time.Duration
-	bashObserverMu      sync.RWMutex
-	bashObserver        toolreg.BashDiagnosticObserver
+	subagentTree    *subagentsession.SubagentTree
+	toolCallTimeout time.Duration
+	bashObserverMu  sync.RWMutex
+	bashObserver    toolreg.BashDiagnosticObserver
+	// jobObserver 是作业生命周期观察者（wi-p4-busy-durable）：装配层把它接到宿主
+	// 上报口（job.started / job.finished）。scopedTools 还没建时先存这里，
+	// registerProjectScopedTools 建表时再挂上去（否则观察口会静默丢掉）。
+	jobObserverMu       sync.RWMutex
+	jobObserver         func(toolreg.JobEvent)
 	planDecisionTimeout time.Duration
 	approvalTimeout     time.Duration
 	heartbeatInterval   time.Duration

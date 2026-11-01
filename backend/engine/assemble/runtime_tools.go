@@ -176,6 +176,37 @@ func (r *Runtime) registerProjectScopedTools() {
 	// 后台命令的输出目录是进程级资源：登记进逆序关停链，否则每个进程都在临时目录
 	// 里留一份无人回收的日志（规格 §8.3 指标 5 实测）。
 	r.lifecycle = append(r.lifecycle, router.CloseAsync)
+	// 早于建表注册的作业观察者在这里挂上（装配顺序不保证谁先来）。
+	r.jobObserverMu.RLock()
+	observer := r.jobObserver
+	r.jobObserverMu.RUnlock()
+	if observer != nil {
+		router.SetJobObserver(observer)
+	}
+}
+
+// SetJobObserver 注册作业生命周期观察者（起/止），nil = 注销。
+//
+// 它把"后台作业在跑"变成板子上**立刻可见、且可落盘重建**的事实：心跳里的
+// busy_reasons 是 10s 一次的快照，短作业等不到它（见 registry/job_lifecycle.go）。
+func (r *Runtime) SetJobObserver(observer func(toolreg.JobEvent)) {
+	if r == nil {
+		return
+	}
+	r.jobObserverMu.Lock()
+	r.jobObserver = observer
+	r.jobObserverMu.Unlock()
+	if r.scopedTools != nil {
+		r.scopedTools.SetJobObserver(observer)
+	}
+}
+
+// RunningJobsFor 返回某会话当前在跑的作业（宿主注册后补报用）。
+func (r *Runtime) RunningJobsFor(sessionID string) []toolreg.JobEvent {
+	if r == nil || r.scopedTools == nil {
+		return nil
+	}
+	return r.scopedTools.RunningJobsFor(sessionID)
 }
 
 // ReleaseSessionAsync 杀掉某会话名下所有在途后台命令（会话删除/归档时由 core 调用）。

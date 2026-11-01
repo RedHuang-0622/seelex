@@ -136,3 +136,110 @@ func decodeTurnID(payload json.RawMessage) string {
 	_ = json.Unmarshal(payload, &shape)
 	return shape.TurnID
 }
+
+// BusyFacts 是一次时间线扫描得到的"**未结案**的 busy 事实"（wi-p4-busy-durable）。
+//
+// 它只装两类：等人拍板的决策点、还没收口的后台作业。为什么只有这两类：
+//   - turn_active 不在这里：没有结局的回合由**崩溃接管**补 interrupted 结案
+//     （见 OpenTurns），把它当 busy 重建会让"上一任留下的死回合"永远钉住会话；
+//   - subsession_alive 不在这里：子会话是那一任宿主的进程，宿主没了它就没有
+//     "在跑"这回事，重启后重建出一条 subsession_alive 是纯粹的谎话；
+//   - user_pinned 属于人（写在索引行上），不是运行事实。
+//
+// 两个列表都按**首次出现**的顺序（open 的落盘 seq 升序），确定性：读面的输出
+// 不该随 map 遍历顺序抖动。
+type BusyFacts struct {
+	// Approvals 是还在等答复的 decision_id。
+	Approvals []string
+	// Jobs 是还没报收口的作业句柄。
+	Jobs []string
+}
+
+// Empty 报告这次扫描是否没有留下任何未结案事实。
+func (f BusyFacts) Empty() bool { return len(f.Approvals) == 0 && len(f.Jobs) == 0 }
+
+// OpenBusyFacts 从会话时间线重建"未结案的 busy 事实"。
+//
+// 判据（与 OpenTurns 同一套口径：按 Seq 排序后再扫，顺序无关）：
+//   - approval.opened ⇒ 记下这笔 decision_id（同一 ID 重复 opened 只留最早一条）；
+//   - approval.closed ⇒ 该 decision_id 结案；
+//   - job.started ⇒ 记下句柄；job.finished ⇒ 结案；
+//   - 其它 kind（回合事件 / notice / 运行时执行事实）一律不影响结果：
+//     解释它们不是本函数的职责。
+func OpenBusyFacts(events []JournalEvent) BusyFacts {
+	ordered := make([]JournalEvent, len(events))
+	copy(ordered, events)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Seq < ordered[j].Seq })
+
+	approvals := make(map[string]struct{})
+	var approvalOrder []string
+	jobs := make(map[string]struct{})
+	var jobOrder []string
+
+	for _, event := range ordered {
+		switch event.Kind {
+		case HostEventApprovalOpened:
+			id := decodeDecisionID(event.Payload)
+			if id == "" {
+				continue
+			}
+			if _, seen := approvals[id]; seen {
+				continue
+			}
+			approvals[id] = struct{}{}
+			approvalOrder = append(approvalOrder, id)
+		case HostEventApprovalClosed:
+			delete(approvals, decodeDecisionID(event.Payload))
+		case HostEventJobStarted:
+			handle := decodeHandle(event.Payload)
+			if handle == "" {
+				continue
+			}
+			if _, seen := jobs[handle]; seen {
+				continue
+			}
+			jobs[handle] = struct{}{}
+			jobOrder = append(jobOrder, handle)
+		case HostEventJobFinished:
+			delete(jobs, decodeHandle(event.Payload))
+		}
+	}
+
+	facts := BusyFacts{}
+	for _, id := range approvalOrder {
+		if _, open := approvals[id]; open {
+			facts.Approvals = append(facts.Approvals, id)
+		}
+	}
+	for _, handle := range jobOrder {
+		if _, open := jobs[handle]; open {
+			facts.Jobs = append(facts.Jobs, handle)
+		}
+	}
+	return facts
+}
+
+// decodeDecisionID 取审批载荷里的 decision_id（解不出来返回空串 = 这条事实没有身份，
+// 不猜它属于哪一笔）。
+func decodeDecisionID(payload json.RawMessage) string {
+	if len(payload) == 0 {
+		return ""
+	}
+	var shape ApprovalEventPayload
+	if err := json.Unmarshal(payload, &shape); err != nil {
+		return ""
+	}
+	return shape.DecisionID
+}
+
+// decodeHandle 取作业载荷里的句柄。
+func decodeHandle(payload json.RawMessage) string {
+	if len(payload) == 0 {
+		return ""
+	}
+	var shape JobEventPayload
+	if err := json.Unmarshal(payload, &shape); err != nil {
+		return ""
+	}
+	return shape.Handle
+}
