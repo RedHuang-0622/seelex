@@ -27,3 +27,46 @@ epoch 持久化——那些分别属于 `wi-p3-lru`、`wi-p1-push`、`wi-p0-leas
 
 **不是**生产实现：进程重启即丢，且 epoch 不落盘——双写防护依赖 store 的 `lease_epoch`
 （D9/D12）。判据见 `memory_test.go`（`go test ./application/hub/...`）。
+
+## 推送面：`Fanout`（`wi-p1-push`，决策 D15）
+
+`push.go` 在登记表之上实现**观察者模型**（不是轮询、没有扫描循环、没有后台协程）：
+
+```go
+fanout := hub.NewFanout(hub.FanoutOptions{ReplayCap: 1024})
+sub, _ := fanout.Register(ctx, contracthub.Observation{ /* ... */ QueueCap: 64, FromCursor: 5 })
+event, _ := fanout.Publish(ctx, hub.Event{SessionID: "s-1", Kind: hub.PushKindEvent, Payload: raw})
+frame, err := sub.Next(ctx) // 阻塞等待（事件驱动），断线时 sub.Close()
+```
+
+三条承诺，与实施规格 §1 D15 逐字对应：
+
+| 承诺 | 实现要点 | 判据（`push_test.go`） |
+|---|---|---|
+| 按会话保序 | 每会话单调 `seq`（从 1 起）；**分配 seq 与入队在同一临界区**，并发 `Publish` 也是同一顺序 | `TestFanoutTwoObserversSameSessionContiguousSeq`、`TestFanoutConcurrentPublishKeepsPerSessionOrder` |
+| 背压丢最新 | 队列满丢**当前**事件（绝不丢最旧：会在观察者那里造中间空洞），推 `gap`；连续第二轮超限 → `terminal=true` 并自动注销，要求重注册 | `TestFanoutSlowObserverGetsQueueFullGap`、`TestFanoutSecondOverflowClosesStream` |
+| 重连 replay→synced | `from_cursor` 之后从重播环补播，再 `synced`；环已滚过的段先发 `gap(replay_truncated)`，不假装补全 | `TestFanoutReconnectFromCursorReplaysThenSynced`、`TestFanoutReplayTruncatedEmitsGap` |
+
+断开即注销：`Subscription.Close()` 摘运行态 + 注销登记（幂等），观察者表长度归零；
+判据 `TestFanoutUnregisterClearsTableAndGoroutines`（含 goroutine 数前后对比）。
+
+`gap` 帧的字段形状（对驱动的承诺，`GapParams`）：
+
+```json
+{"session_id":"s-1","from_seq":7,"to_seq":9,"dropped":3,"cursor":6,
+ "reason":"queue_full","resync":"reconnect","terminal":false}
+```
+
+- `from_seq..to_seq`：**被丢弃**的 seq 闭区间（丢最新，所以恒为队尾之后那一段）；
+- `cursor`：观察者最后确认的 seq（发出 gap 时读，驱动带 `from_cursor=cursor` 重连即可拿不重复的补播）；
+- `reason`：`queue_full`（队列满）/ `replay_truncated`（重播环已滚过）；`resync`：`reconnect` / `replay`；
+- `terminal=true`：实时流已关闭，这条 gap 之后不会再有帧，必须重注册（`omitempty`，false 不上线）。
+
+`event` / `session_state` / `board_event` 帧的 params 是 `EventParams`
+（`{session_id, seq, kind, at, payload}`）；`replay` 是 `ReplayParams`（一次一个会话，
+带 `from_seq/to_seq/count/truncated/events`）；`synced` 是 `SyncedParams`（`cursors` 给出
+每会话已投递到哪）。
+
+**尚未接线**：`application/hub/server` 仍对 `observer.register/ack/unregister` 回
+`METHOD_NOT_IMPLEMENTED`——驱动面的 RPC 适配（逐连接推送循环 + 回执）是下一个增量；
+在此之前不得声称"驱动已经能收到推送"。
