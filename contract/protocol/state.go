@@ -1067,6 +1067,7 @@ type Interaction struct {
 	Options   []InteractionOption `json:"options"`
 	OpenedAt  time.Time           `json:"opened_at"`
 	Timeout   time.Duration       `json:"timeout,omitempty"`
+	Proposal  *Proposal           `json:"proposal,omitempty"` // HITL 十字段（见 proposal.go）：nil = 老调用方没带，读面必须显式显示"提案缺失"，不许自己编一张卡。
 }
 type InteractionOption struct {
 	ID          string `json:"id"`

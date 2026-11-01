@@ -175,7 +175,7 @@ func (broker *ApprovalBroker) Request(ctx context.Context, request ApprovalReque
 	if request.ID == "" {
 		request.ID = fmt.Sprintf("approval-%d", time.Now().UnixNano())
 	}
-	interaction := Interaction{ID: request.ID, SessionID: request.SessionID, Kind: "approval", Title: "操作审批", Question: request.Question, Risk: request.Risk, ToolName: request.ToolName, Preview: request.Preview, Options: append([]InteractionOption(nil), request.Options...), OpenedAt: time.Now(), Timeout: request.Timeout}
+	interaction := Interaction{ID: request.ID, SessionID: request.SessionID, Kind: "approval", Title: "操作审批", Question: request.Question, Risk: request.Risk, ToolName: request.ToolName, Preview: request.Preview, Options: append([]InteractionOption(nil), request.Options...), OpenedAt: time.Now(), Timeout: request.Timeout, Proposal: request.Proposal}
 	pending := &approvalPending{interaction: interaction, sessionID: request.SessionID, result: make(chan ApprovalDecision, 1)}
 	broker.mu.Lock()
 	if request.PermissionRequest && broker.permissionAutoApprovedLocked(request.SessionID) {
@@ -309,6 +309,8 @@ func (broker *ApprovalBroker) PendingBySession(sessionID string) []model.Interac
 
 func cloneInteraction(interaction model.Interaction) model.Interaction {
 	interaction.Options = append([]model.InteractionOption(nil), interaction.Options...)
+	// Proposal 按**不可变值**对待（填好即冻结、读面只读）：这里只沿用指针，
+	// 不为每份快照各拷一份切片——两份副本一改一不改，正是"两张卡说两套话"的入口。
 	return interaction
 }
 

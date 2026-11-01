@@ -32,6 +32,7 @@ import { createTrajectoryView } from "./trajectory-view.js";
 import { buildTrajectory } from "./trajectory.js";
 import { createComposerKnobs, REASONING_EFFORT_LEVELS, REASONING_EFFORT_LABELS } from "./composer-knobs.js";
 import { approvalRiskLabel } from "./interaction-risk.js";
+import { approvalCardHtml, approvalCardMissingHtml } from "./interaction-card.js";
 import { nextTierIndex } from "./permission-tier.js";
 import {
   planToDSL, renderNodeDetail, setNodeDetailConversation, bindNodeDetailTabs, subagentTreeNodeToDSL, workItemToDetailNode
@@ -182,7 +183,7 @@ const elements = Object.fromEntries([
   "composer-attachments",
   "load-history", "latest-history", "interaction-modal", "perm-toggle", "perm-menu", "interaction-risk", "interaction-title", "permission-tier-list",
   "new-session-modal", "new-session-close", "new-session-task", "new-session-workspace", "new-session-back", "new-session-workspace-list", "new-session-pick-folder", "new-session-step-1", "new-session-step-2", "new-project-drafts", "new-project-create",
-  "interaction-question", "interaction-preview", "interaction-options",
+  "interaction-question", "interaction-preview", "interaction-options", "interaction-card",
   "node-detail-modal", "node-detail-close", "node-detail-title", "node-detail-content", "toast", "ui-tooltip",
   "toggle-left-panel", "toggle-right-panel",
   "message-queue",
@@ -4544,6 +4545,14 @@ function renderInteraction(interaction) {
   elements["interaction-question"].textContent = interaction.question || interaction.tool_name || "是否继续？";
   elements["interaction-preview"].textContent = interaction.preview || "";
   elements["interaction-preview"].classList.toggle("hidden", !interaction.preview);
+  // 十字段卡片（HITL §5 H0 / wi-p5-proposal）：四问与证据面摆在选项**上面**——
+  // 人先看"凭什么、最坏如何、怎么撤"，再点同意。提案缺席时显式写"本卡没有提案"，
+  // 绝不拿 question/preview 凑一张看起来完整的卡（那是橡皮章审批的入口）。
+  if (elements["interaction-card"]) {
+    elements["interaction-card"].innerHTML = interaction.proposal
+      ? approvalCardHtml(interaction.proposal)
+      : approvalCardMissingHtml();
+  }
   elements["interaction-options"].innerHTML = (interaction.options || []).map(option =>
     `<button data-option="${escapeHtml(option.id)}" class="${escapeHtml(option.style || "")}">${escapeHtml(option.label)}</button>`
   ).join("");
