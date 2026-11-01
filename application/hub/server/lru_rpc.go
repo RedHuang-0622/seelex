@@ -219,7 +219,11 @@ type hostApprovalParams struct {
 }
 
 // handleHostApprovalOpen 把会话钉成 awaiting_approval（淘汰会让决策点消失）。
-func handleHostApprovalOpen(_ context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+//
+// 同一笔事实还会**补写一条 approval.opened 进会话事件库**（wi-p4-busy-durable）：
+// 只在内存里记一下，hub/宿主重启后这笔待批就凭空消失，LRU 会把其实还在等人的会话
+// 当空闲淘汰。回执里的 `durable` 位如实说"这次有没有真的落盘"。
+func handleHostApprovalOpen(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params hostApprovalParams
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "host.approval.open 参数无法解析: "+err.Error(),
@@ -230,13 +234,21 @@ func handleHostApprovalOpen(_ context.Context, s *Server, _ *connState, frame co
 		return nil, protocolError(LocalCodeBadFrame, "host.approval.open 的 upid 非法: "+err.Error(),
 			"审批必须带完整 UPID（板要把它记到那一任宿主名下）")
 	}
+	durable := s.appendBusyFact(ctx, upid.SessionID, contracthub.HostEventApprovalOpened,
+		contracthub.ApprovalEventPayload{DecisionID: params.DecisionID, Epoch: upid.Epoch})
 	s.noteApproval(upid.SessionID, params.DecisionID, true)
-	s.logf("approval.open: session=%s decision=%s", upid.SessionID, params.DecisionID)
-	return map[string]any{"pinned": true, "reason": string(contracthub.BusyReasonAwaitingApproval)}, nil
+	s.logf("approval.open: session=%s decision=%s durable=%v",
+		upid.SessionID, params.DecisionID, durable)
+	return map[string]any{
+		"pinned": true, "reason": string(contracthub.BusyReasonAwaitingApproval), "durable": durable,
+	}, nil
 }
 
 // handleHostApprovalClosed 结案（解 pin）。
-func handleHostApprovalClosed(_ context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+//
+// 先落"结案"事实再解内存记账：顺序反过来（先解后落）时，落盘失败会让盘上留下一笔
+// 永远开着的审批，而人已经答过了。
+func handleHostApprovalClosed(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params hostApprovalParams
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "host.approval.closed 参数无法解析: "+err.Error(),
@@ -247,10 +259,12 @@ func handleHostApprovalClosed(_ context.Context, s *Server, _ *connState, frame 
 		return nil, protocolError(LocalCodeBadFrame, "host.approval.closed 的 upid 非法: "+err.Error(),
 			"审批结案也要带完整 UPID（分不清是哪一任宿主开的这个决策点）")
 	}
+	durable := s.appendBusyFact(ctx, upid.SessionID, contracthub.HostEventApprovalClosed,
+		contracthub.ApprovalEventPayload{DecisionID: params.DecisionID, OptionID: params.OptionID, Epoch: upid.Epoch})
 	s.noteApproval(upid.SessionID, params.DecisionID, false)
-	s.logf("approval.closed: session=%s decision=%s option=%s",
-		upid.SessionID, params.DecisionID, params.OptionID)
-	return map[string]any{"pinned": false}, nil
+	s.logf("approval.closed: session=%s decision=%s option=%s durable=%v",
+		upid.SessionID, params.DecisionID, params.OptionID, durable)
+	return map[string]any{"pinned": false, "durable": durable}, nil
 }
 
 // hostSubsessionParams 是 host.subsession.spawned / exited 的参数。

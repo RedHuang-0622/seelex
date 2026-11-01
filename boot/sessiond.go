@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -176,6 +177,20 @@ func (a *SessiondApp) Serve() error {
 		StartedAt:  a.opts.StartedAt,
 		Out:        a.opts.Out,
 		ErrOut:     a.opts.ErrOut,
+		// 心跳里的 busy 快照：后台作业在跑就声明 background_jobs（D14）。
+		// 它是**兜底**而不是主路：作业的起/止走 job.started / job.finished 事件
+		// （3 秒的短作业等不到 10s 一次的心跳，wi-p4-busy-durable）。
+		BusyReasons: func() []string {
+			if assembly.Runtime != nil && assembly.Runtime.AsyncPendingFor(a.opts.SessionID) > 0 {
+				return []string{string(contracthub.BusyReasonBackgroundJobs)}
+			}
+			return nil
+		},
+		// 注册后接线作业上报口：作业起/止立刻变成板上的 busy 事实（先落盘，再推），
+		// 并把"注册前就在跑的作业"补报一遍（宿主重连时板子不会漏掉它们）。
+		AfterRegister: func(host *SessiondHost) error {
+			return a.wireJobReporter(host, assembly)
+		},
 	})
 	if err != nil {
 		_ = a.Shutdown()
@@ -196,6 +211,47 @@ func (a *SessiondApp) Serve() error {
 		return nil
 	}
 	return serveErr
+}
+
+// wireJobReporter 把作业生命周期接到宿主的**唯一上报口**（host.append → job.started /
+// job.finished），并补报注册前就在跑的作业。
+//
+// 两条纪律：
+//  1. 串行：起/止两条事实必须按发生顺序落到时间线上，所以上报走同一把锁；
+//  2. 失败不追认成功：上报失败只记一行，内存里的作业状态照旧（绝不让"上报失败"
+//     变成"作业不存在"）。补报走同一口径。
+func (a *SessiondApp) wireJobReporter(host *SessiondHost, assembly *SessionAssembly) error {
+	if host == nil || assembly == nil || assembly.Runtime == nil {
+		return nil
+	}
+	sessionID := a.opts.SessionID
+	var mu sync.Mutex
+	report := func(handle, kind, title string, running bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		var err error
+		if running {
+			err = host.ReportJobStarted(handle, kind, title)
+		} else {
+			err = host.ReportJobFinished(handle)
+		}
+		if err != nil {
+			fmt.Fprintf(a.opts.ErrOut,
+				"[sessiond] 作业生命周期上报失败（handle=%s running=%v）：%v（板子这一刻看不到它）\n",
+				handle, running, err)
+		}
+	}
+	assembly.Runtime.SetJobObserver(func(event toolreg.JobEvent) {
+		if event.SessionID != sessionID {
+			// 别的会话的作业（subagent/teammate 在自己的会话里跑）：本宿主只报自己的。
+			return
+		}
+		report(event.Handle, event.Kind, event.Title, event.Running)
+	})
+	for _, event := range assembly.Runtime.RunningJobsFor(sessionID) {
+		report(event.Handle, event.Kind, event.Title, true)
+	}
+	return nil
 }
 
 // Shutdown 释放装配期资源（幂等）：宿主先收尾（drained/deregister），再关装配。

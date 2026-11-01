@@ -172,6 +172,10 @@ type asyncRegistry struct {
 	retired       map[string]string
 	retiredRing   []string
 	retiredMaxLen int
+	// jobObserver 是作业生命周期观察者（起/止）：装配层据此把事实送上板
+	// （job.started / job.finished）。只在 g.mu 内读写，调用在锁外
+	// （见 job_lifecycle.go）。
+	jobObserver func(JobEvent)
 }
 
 func newAsyncRegistry() *asyncRegistry {
@@ -281,11 +285,17 @@ func (g *asyncRegistry) beginJob(spec JobSpec) (asyncRun, bool, error) {
 	// 被驱逐记录的日志文件在**锁外**删（evictLocked 只摘表）：文件 I/O 不进临界区，
 	// 否则一条疯狂写日志的命令会让"回收"把派发与探针一起按住（同 killTarget 的纪律）。
 	var evicted []string
+	// started 是本次登记的**生命周期事实**（起跑）：在锁外通知观察者。
+	// 放在 defer 里是因为它必须发生在 g.mu 释放之后（观察者会走网络）。
+	var started *JobEvent
 	g.mu.Lock()
 	defer func() {
 		g.mu.Unlock()
 		for _, path := range evicted {
 			_ = os.Remove(path)
+		}
+		if started != nil {
+			g.notifyJob(*started)
 		}
 	}()
 
@@ -339,6 +349,12 @@ func (g *asyncRegistry) beginJob(spec JobSpec) (asyncRun, bool, error) {
 		g.byKey[key] = handle
 	}
 	g.notifyLocked()
+	// 起跑事实（在 defer 里、锁外通知）：把 `handle`/`kind`/`title` 一并带上，
+	// 读面才能说清"这条会话为什么忙"。
+	started = &JobEvent{
+		Handle: handle, Kind: kind, SessionID: spec.SessionID,
+		Title: spec.Title, Running: true, At: run.startedAt,
+	}
 	return *run, true, nil
 }
 
@@ -537,11 +553,16 @@ func (g *asyncRegistry) finish(handle string, exitCode int) {
 
 	g.mu.Lock()
 	reapDir := false
+	// finished 是本次收尾的生命周期事实（在锁外通知观察者，见 job_lifecycle.go）。
+	var finished *JobEvent
 	defer func() {
 		g.mu.Unlock()
 		if reapDir {
 			// 删目录在锁外（os.RemoveAll 是文件 I/O）。
 			g.removeDir()
+		}
+		if finished != nil {
+			g.notifyJob(*finished)
 		}
 	}()
 	run, ok := g.runs[handle]
@@ -558,6 +579,11 @@ func (g *asyncRegistry) finish(handle string, exitCode int) {
 	run.notified = true
 	close(run.done)
 	g.notifyLocked()
+	// 收口事实（在 defer 里、锁外通知）：终态只由执行体判定，这里不猜。
+	finished = &JobEvent{
+		Handle: handle, Kind: run.kind, SessionID: run.sessionID,
+		Title: run.description, Running: false, At: run.endedAt,
+	}
 	// 关停时若还有句柄没关，close 删不掉；这里是补删点（文件已由 awaitAsync 关闭，
 	// 且没有人再读这个句柄）。别的执行体还在写的话这次删除照样失败，交给它自己的
 	// 收尾再试一次——不需要定时器，也不用判断"多久算陈旧"。

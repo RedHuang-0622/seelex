@@ -32,9 +32,27 @@ const (
 	HostEventTurnFailed = "turn.failed"
 	// HostEventNotice：宿主的一条给人看的说明（不进回合时间线）。
 	HostEventNotice = "notice"
+	// HostEventApprovalOpened：一个决策点开始等人（板侧的 awaiting_approval）。
+	//
+	// 为什么要进事件库：待批审批是**未结案的事实**，只记在 hub 内存里，重启后
+	// 那笔待批就凭空消失——人会以为自己错过了什么，或者更糟：板子把仍在等人的
+	// 会话当成空闲，LRU 一淘汰就把决策点连同宿主一起收掉。
+	HostEventApprovalOpened = "approval.opened"
+	// HostEventApprovalClosed：那个决策点结案了（选了哪个选项）。
+	HostEventApprovalClosed = "approval.closed"
+	// HostEventJobStarted：一个后台作业起跑（板侧的 background_jobs）。
+	//
+	// 心跳里的 busy_reasons 是**快照**，10s 一次：短于一个心跳周期的作业在控制板上
+	// 完全看不见。作业的起/止走事件（先落盘、再推），于是它既立刻可见，也能从盘上重建。
+	HostEventJobStarted = "job.started"
+	// HostEventJobFinished：那个后台作业收口（终态由执行体判定，不按墙钟猜）。
+	HostEventJobFinished = "job.finished"
 )
 
 // HostEventKinds 返回宿主事件词表。
+//
+// 前六种是回合时间线；后四种是 **busy 事实**（决策点与后台作业的起止）。
+// 它们的共同点：都是"盘上必须留下、重启后要能重建"的事实，而不是易失读数。
 func HostEventKinds() []string {
 	return []string{
 		HostEventTurnStarted,
@@ -43,7 +61,34 @@ func HostEventKinds() []string {
 		HostEventTurnInterrupted,
 		HostEventTurnFailed,
 		HostEventNotice,
+		HostEventApprovalOpened,
+		HostEventApprovalClosed,
+		HostEventJobStarted,
+		HostEventJobFinished,
 	}
+}
+
+// ApprovalEventPayload 是 approval.opened / approval.closed 的载荷。
+//
+// DecisionID 是这笔审批的身份（与 host.approval.open 的 decision_id 同一字面量）：
+// 重建靠它把 open 与 close 折成"这一笔还开着 / 已结案"。
+type ApprovalEventPayload struct {
+	DecisionID string `json:"decision_id"`
+	// OptionID 只在结案时出现（板不解释业务，只说"选了哪个"）。
+	OptionID string `json:"option_id,omitempty"`
+	// Epoch 是上报这件事的那一任宿主（0 = 老数据没记）。
+	Epoch uint64 `json:"epoch,omitempty"`
+}
+
+// JobEventPayload 是 job.started / job.finished 的载荷。
+//
+// Handle 是作业句柄（与 bg_manage 的 handle 同一字面量）；Kind/Title 只给读面用
+// （"t3 秒的短作业在干什么"），不参与 busy 判定。
+type JobEventPayload struct {
+	Handle string `json:"handle"`
+	Kind   string `json:"kind,omitempty"`
+	Title  string `json:"title,omitempty"`
+	Epoch  uint64 `json:"epoch,omitempty"`
 }
 
 // IsHostEventKind 判断种类是否在词表内。

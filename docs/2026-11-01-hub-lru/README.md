@@ -71,3 +71,16 @@
 3. **淘汰时若宿主在 drain 窗口内仍不退**，走 `host.kill`：此时该宿主的在途写入**只能靠 append 的同步语义保证**（每次 `host.append` 都是同步落盘后才回执）。若将来把 append 改成批量异步，必段先把"kill 前 flush 的确认"补上，否则判据 5 会静默失效。
 4. **唤醒的生产启动器按"同目录探测 + `SEELEX_SESSIOND_BIN`"**：`dist/bin/` 的四产物布局属于 `wi-p4-build`，届时由构建脚本保证路径；现在缺二进制只会打一行说明并让 `turn.on` 显式回 `HOST_UNREACHABLE`（不会静默）。
 5. **`session.evict` 的 idle 原因**：显式淘汰记录 `cause=requested`（不是 `idle_timeout`），这样运维能分清"人让它走"与"策略让它走"。
+
+## 6. 后续修正记录（wi-p4-busy-durable，2026-11-02）
+
+§3 的来源表有两行在本轮被替换，§5.1 的边界也被闭合，见
+[`docs/2026-11-02-busy-durable/README.md`](../2026-11-02-busy-durable/README.md)：
+
+| 理由 | P3 时的来源 | 现在 |
+|---|---|---|
+| `awaiting_approval` | `host.approval.open/closed` → **内存**记账 | 同两条方法，但板会**补写** `approval.opened` / `approval.closed` 进会话事件库；冷启动按 `contract/hub.OpenBusyFacts` 折回（重启后仍在，LRU 不再淘汰它） |
+| `background_jobs` | 心跳 `busy_reasons[]`（10s 快照） | 作业起/止走 `job.started` / `job.finished` 事件（先落盘、再推）：3 秒的短作业在板上立刻可见，重启后也能从盘重建。心跳保留为**兜底**，不再是唯一上报口 |
+
+`turn_active` 与 `subsession_alive` 仍是**运行态**（刻意不落盘）：前者由崩溃接管补 `turn.interrupted` 结案，
+后者是那一任宿主的进程。理由写在 `application/hub/server/busy_restore.go` 的头注里。

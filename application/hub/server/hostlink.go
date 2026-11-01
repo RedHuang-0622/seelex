@@ -281,8 +281,11 @@ func (s *Server) appendHostEvents(ctx context.Context, upid contracthub.UPID, ev
 		upid.SessionID, upid.Epoch, len(entries), stored[len(stored)-1])
 	// 事件真的落了盘 = 这个会话真的在动：这是 LastActiveAt 的主来源。
 	// 先记回合状态再记活动（顺序只影响日志可读性，两者都在锁外各自原子）。
+	// 作业的起/止也在这里折进 busy 记账：事实已经落盘，所以它**既立刻可见**
+	// （3 秒的短作业不必等 10s 心跳）又能重启后从盘重建（wi-p4-busy-durable）。
 	for _, entry := range entries {
 		s.noteTurnEvent(upid.SessionID, entry.Kind, entry.Payload)
+		s.noteJobEvent(upid.SessionID, entry.Kind, entry.Payload)
 	}
 	s.noteActivity(ctx, upid.SessionID)
 	return &contracthub.HostAppendResult{Accepted: len(entries), StoredSeq: stored}, nil

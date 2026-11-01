@@ -126,10 +126,15 @@ type Server struct {
 	// 判据 1/2 从它取"两个 epoch 与时间差"的证据。
 	takeovers []takeoverRecord
 
-	// busyMu 保护 busy：板侧对"不可淘汰理由"的记账（wi-p3-lru）。它是**派生**
-	// 数据：重启即空，且绝不被当成写权/存活依据。
-	busyMu sync.Mutex
-	busy   map[string]*sessionBusyState
+	// busyMu 保护 busy / busyDurable / busyRestore：板侧对"不可淘汰理由"的记账
+	// （wi-p3-lru + wi-p4-busy-durable）。
+	//
+	// busy 是**派生**运行态（回合一跑、宿主一退就没了）；busyDurable 是**从盘上重建**
+	// 的未结案事实（审批 + 作业），它不随宿主退场清空；busyRestore 是冷启动重建读数。
+	busyMu      sync.Mutex
+	busy        map[string]*sessionBusyState
+	busyDurable map[string]map[contracthub.BusyReason]map[string]struct{}
+	busyRestore BusyRestoreReport
 
 	// evictMu 串行化"判定 + 淘汰 + 唤醒记录"。它保证同一时刻只有一个 sweep
 	// 在选受害者（两个请求同时选同一个会话会得到两次 drain）。
@@ -168,11 +173,17 @@ func New(opts Options) (*Server, error) {
 	if opts.WriteTimeout <= 0 {
 		opts.WriteTimeout = DefaultWriteTimeout
 	}
-	return &Server{
-		opts:  opts,
-		conns: make(map[io.Closer]struct{}),
-		hosts: make(map[string]map[*connState]hostBinding),
-	}, nil
+	s := &Server{
+		opts:        opts,
+		conns:       make(map[io.Closer]struct{}),
+		hosts:       make(map[string]map[*connState]hostBinding),
+		busyDurable: make(map[string]map[contracthub.BusyReason]map[string]struct{}),
+	}
+	// busy 事实重建（wi-p4-busy-durable）：必须在服务端开始收帧**之前**做完，
+	// 否则第一条 board.state 会看到"这个会话闲着"——而它其实还在等一笔审批。
+	// 盘是真相：未结案的审批与作业从会话事件库里折回来（见 busy_restore.go）。
+	s.restoreBusyFacts(context.Background())
+	return s, nil
 }
 
 // Serve 是 accept 循环，阻塞到 Close。正常关闭返回 nil（不是错误）。

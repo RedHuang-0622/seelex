@@ -471,6 +471,28 @@ func (h *SessiondHost) ReportSubsessionExited(subID string) error {
 		map[string]any{"upid": h.upid, "sub": map[string]any{"sub_id": subID}}, nil)
 }
 
+// ReportJobStarted 上报一个后台作业起跑（`job.started`，经 host.append 落盘）。
+//
+// 为什么走事件而不走心跳的 busy_reasons：心跳是 10 秒一次的快照，短于一个心跳周期的
+// 作业在控制板上**完全看不见**；而且它只是"忙/不忙"一个位，说不清是哪个作业。
+// 走 host.append 还有两个附带好处：先落盘后推（事实不会只存在于一次推送里），
+// 并且板重启后能从时间线把"没收口的作业"折回来。
+func (h *SessiondHost) ReportJobStarted(handle, kind, title string) error {
+	return h.emit(contracthub.HostEventJobStarted, contracthub.JobEventPayload{
+		Handle: handle, Kind: kind, Title: title, Epoch: h.Upid().Epoch,
+	})
+}
+
+// ReportJobFinished 上报一个后台作业收口（`job.finished`）。
+//
+// 只报**执行体判定的终态**（finish 之后），不按墙钟猜：报早了等于把还在跑的作业
+// 从板上抹掉，板子随后就会把它当空闲淘汰——而作业的进程还活着。
+func (h *SessiondHost) ReportJobFinished(handle string) error {
+	return h.emit(contracthub.HostEventJobFinished, contracthub.JobEventPayload{
+		Handle: handle, Epoch: h.Upid().Epoch,
+	})
+}
+
 // interrupt 中断当前回合（只中断，不杀进程）。
 func (h *SessiondHost) interrupt(turnID string) {
 	h.mu.Lock()
