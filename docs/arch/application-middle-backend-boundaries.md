@@ -69,6 +69,30 @@
 `application/session`。
 整个 Application 的具体依赖包预算另行统计，不能再用 assembly 数字替代全局结论。
 
+### 3.3 装配结果声明面的落点：`application/assembly/componentgraph`
+
+2026-11（P6 预算收口，`9b692e27`）起，**「装配完成后对外可见的组件图长什么样」**这一
+声明面不再住在 `application/assembly` 母包，而在子包
+`application/assembly/componentgraph`：
+
+- 内容：`Components` 及其七个分域子结构（Admin / Conversation / Session / Execution /
+  Workspace / Policy / Runtime）、`ProjectBoardSinkPort`；
+- 边界：每个字段的类型都是别的 application 子域对象或 contract/kernel 端口；**不持有
+  `Service`**、不参与装配、无副作用；
+- 导入方向单向：`application/assembly` → `componentgraph`，**不反向**（无环）；
+- 唯一的胶水仍是母包的 `ComponentsFor(*Service) Components`——装配根把 Service 字段映射成
+  这张图，声明面只描述目标形状。
+
+**为什么拆**：这些类型只声明形状，却让母包生产代码顶在行数预算上（`components.go`
+220 → 95 行）。搬的是落点不是语义，字段名与类型名逐一未改。
+
+**守在哪**：`application/architecture_budget_test.go` 的
+`TestApplicationArchitectureBudget` / `TestApplicationWideConcreteDependencyBudget`；
+门面闭包侧登记在 `e2e/facade_boundary_test.go` 的 `facadeClosureAllowList`（该包自身
+闭包不引入新边，只多自己一格）。
+
+详见该包 `README.md`。
+
 ## 4. Session 聚合归属
 
 ### 4.1 裁决
