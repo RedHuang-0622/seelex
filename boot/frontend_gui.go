@@ -67,7 +67,9 @@ func guiDependencies(components assembly.Components, runtime *assemble.Runtime) 
 // SEELEX_HEADLESS_PORT 设置时启动）随 GUI 一起起、一起停，窗口生命周期
 // 由 gui.Run 持有。这条顺序此前写在 gui/run_wails.go 里，等于让前端包
 // 决定装配次序；组合根是唯一允许做这件事的位置。
-func startGUI(service *application.Service, runtime *assemble.Runtime, startupWarning, version string) error {
+//
+// startHidden 来自 `-tray`（wi-p4-gui-tray）：不显窗口、只留托盘图标。
+func startGUI(service *application.Service, runtime *assemble.Runtime, startupWarning, version string, startHidden bool) error {
 	components := assembly.ComponentsFor(service)
 	stopHeadless, err := headless.StartIfRequested(headlessDependencies(components))
 	if err != nil {
@@ -77,6 +79,7 @@ func startGUI(service *application.Service, runtime *assemble.Runtime, startupWa
 	return gui.Run(guiDependencies(components, runtime), gui.Options{
 		Title: "Seelex", Version: version, StartupWarning: startupWarning,
 		AppearancePath: startup.GUIAppearancePath(),
+		StartHidden:    startHidden,
 	})
 }
 

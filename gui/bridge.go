@@ -37,6 +37,12 @@ type Options struct {
 	// 是否走透明/亚克力；换肤期由 Bridge.SetWindowAppearance 写它。
 	// 空串 = 不落盘：窗口保持不透明，换肤照常。
 	AppearancePath string
+	// StartHidden 是 `--tray` 启动（wi-p4-gui-tray）：不显窗口，只留托盘图标。
+	// 窗口仍被创建（WebView/Bridge 要活着），所以"藏起来"与"没启动"是两回事。
+	StartHidden bool
+	// InstanceID 是单实例锁的名字（Wails SingleInstanceLock.UniqueId）。
+	// 空 = `seelex-gui`；测试与多安装联调可覆盖。
+	InstanceID string
 }
 
 type AppInfo struct {
