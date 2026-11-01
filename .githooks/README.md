@@ -33,6 +33,14 @@ git config core.hooksPath .githooks
 - **`dist/` 里有用户数据**（dev GUI 的配置副本、可能的 `.seelex/` 会话——见根 `MEMORY.md` 的 2026-08-12
   事故记录）。触发脚本不该在每次提交时都去碰它，所以 `post-commit` 改成"动了构建相关路径才重建"，
   且**linked worktree 里一律跳过**（`scripts/build-dev.sh` 自带这条判断，给子代理用的工作树不构建）。
+  这条跳过在 2026-11-02 之前是**失效**的：判据写的是 `[[ -d .git ]]`，而 worktree 里 `.git` 是**文件**
+  （`gitdir: <主仓>/.git/worktrees/<名>`）→ 判断只在主工作区成立，子代理每轮提交都白建四个 30MB+
+  产物。现判据改为 `git rev-parse --git-dir` 与 `--git-common-dir` 是否指向同一目录；要强制在
+  worktree 里构建用 `SEELEX_BUILD_IN_WORKTREE=1`（post-commit 永远不设它）。
+- **旧路径不是副本，是转发壳**（D18，2026-11-02）：`dist/dev/seelex.exe`、
+  `dist/seelex-gui-dev/seelex-gui.exe` 现在由 `infra/legacy-launcher` 编出，打印一行迁移提示后把
+  argv/环境/工作目录/退出码原样转发给 `dist/bin` 里的新产物。原因：字节复制出来的旧二进制"看着
+  完全合法"（能跑、版本号一样），没人会发现自己还在打旧路径，过渡期一删就集体爆。
 - **长任务分支提交密度高**（架构重排动辄几十个 commit/天）：默认策略必须便宜；重活按需触发。
   2026-11-02（`wi-p4-build`）起进一步分组：`infra/hub`、`infra/sessiond` 的提交只重建两个服务端
   产物，`gui/` 的提交只打 GUI——**只有共享代码（kernel/application/contract/boot/store/middle 等）
@@ -57,5 +65,6 @@ git config core.hooksPath .githooks
 - 改钩子先跑自测：`bash scripts/hooks-selftest.sh`（hermetic：临时仓库 + 假构建命令，
   不碰本仓库、不构建 30MB 二进制；19 条用例覆盖 BOM/CRLF/未格式化/禁入路径/真实配置
   与 post-commit 的跳过 + 分组决策）。改 `scripts/build-dev.sh` 另跑
-  `bash scripts/build-dev-selftest.sh`（13 条用例：四产物齐、分组只动自己那组、
-  失败注入后旧产物不变、无 Go 工具链必须非 0）。
+  `bash scripts/build-dev-selftest.sh`（17 条用例：四产物齐、旧路径是 D18 转发壳、
+  分组只动自己那组、失败注入后旧产物不变、无 Go 工具链必须非 0，以及 linked worktree
+  的跳过 / 主工作区照常构建 / `SEELEX_BUILD_IN_WORKTREE=1` 强制构建三态）。

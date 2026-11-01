@@ -45,6 +45,26 @@ func TestFourArtifactBuildScript(t *testing.T) {
 			t.Errorf("scripts/build-dev.sh 缺少失败保护/版本注入令牌 %q", token)
 		}
 	}
+
+	// D18 薄启动器：旧路径是**转发壳**，不是产物的字节副本（复制出来的旧二进制
+	// "看着完全合法"，过渡期一删就集体爆）。
+	for _, token := range []string{`./infra/legacy-launcher`, `main.targetName`, `install_launcher`} {
+		if !strings.Contains(script, token) {
+			t.Errorf("scripts/build-dev.sh 缺少 D18 薄启动器令牌 %q", token)
+		}
+	}
+
+	// linked worktree 判据：`[[ -d .git ]]` 在 worktree 里恒为假（.git 是**文件**），
+	// 于是跳过从没生效、子代理每次提交都重打四个 30MB+ 产物（2026-11-02 修正）。
+	// 判据必须落在 git 的目录事实上，并且保留一个能强制构建的旋钮。
+	for _, token := range []string{`--git-common-dir`, `--git-dir`, `is_linked_worktree`, `SEELEX_BUILD_IN_WORKTREE`} {
+		if !strings.Contains(script, token) {
+			t.Errorf("scripts/build-dev.sh 缺少 linked worktree 判据令牌 %q", token)
+		}
+	}
+	if strings.Contains(script, "if [[ -d .git ]]") {
+		t.Error("scripts/build-dev.sh 又用回了 `if [[ -d .git ]]` 判 linked worktree：worktree 里 .git 是文件，这条判断永远不成立")
+	}
 }
 
 func TestPostCommitBuildGroups(t *testing.T) {

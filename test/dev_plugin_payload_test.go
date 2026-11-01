@@ -36,10 +36,12 @@ func nonCommentLines(text string) string {
 func TestDevPluginPayloadRefreshIsWired(t *testing.T) {
 	t.Parallel()
 
-	// ① 判据不得再依赖管道退出码。
+	// ① 判据不得再依赖管道退出码：脚本必须开着 pipefail。
+	//    旧写法查字面量 `set -o pipefail`，而脚本用的是 `set -euo pipefail`（同一件事）——
+	//    字面量比对只会让这条守卫永远红，红着的守卫等于没有守卫。
 	dev := readRepoFile(t, "scripts/build-dev.sh")
-	if !strings.Contains(dev, "set -o pipefail") {
-		t.Fatal("build-dev.sh 不再 `set -o pipefail`：这条守卫的前提变了，请重读插件同步那一段")
+	if !strings.Contains(dev, "set -euo pipefail") {
+		t.Fatal("build-dev.sh 不再 `set -euo pipefail`（pipefail 必须生效）：这条守卫的前提变了，请重读插件同步那一段")
 	}
 	code := nonCommentLines(dev)
 	for _, banned := range []string{`grep -qv "Only in`, "! diff -rq"} {
