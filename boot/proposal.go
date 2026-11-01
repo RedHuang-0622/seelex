@@ -156,6 +156,21 @@ func permissionTouches(tool, args, preview string) model.Touches {
 		}
 	}
 	touches.Paths = argumentPaths(args)
+	// 档位（§3.4）：带值的格是从**这次调用的参数/预览**里读出来的，属事实；
+	// 空着的格申报的是"我说不清"，如实标 fog（不是给影响面判"推测"，而是
+	// 承认这一格没有论断）。契约侧只对**带值**的格拒绝 fog。
+	touches.Grades = map[string]string{
+		model.TouchCommands:    evidenceGradeFog,
+		model.TouchPaths:       evidenceGradeFog,
+		model.TouchHosts:       evidenceGradeFog,
+		model.TouchPermissions: evidenceGradeFog,
+	}
+	if len(touches.Commands) > 0 {
+		touches.Grades[model.TouchCommands] = evidenceGradeFact
+	}
+	if len(touches.Paths) > 0 {
+		touches.Grades[model.TouchPaths] = evidenceGradeFact
+	}
 	// 主机面与权限面在权限门手里没有客观来源（调用参数里没有"连哪台机"，
 	// 权限位也不在这个结构上）。宁可如实说不知道，也不猜一个看着像的。
 	if len(touches.Commands) == 0 {

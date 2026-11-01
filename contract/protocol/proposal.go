@@ -42,6 +42,18 @@ const (
 	ReversibilityUnknown      = Unknown
 )
 
+// 信息三档（§3.4）：影响面上每一条论断都必须自带档位，人一眼能分出
+// "这是模型猜的（Fog）"与"这是可重跑的读数（Proof）"。
+//
+// 为什么档位放契约而不是渲染层：档位不是显示样式，是**论断的置信度声明**。
+// 只在卡面上染色而契约不认，那么"影响面是 Fog"仍能一路走到人眼前，
+// 人只能凭语气判断哪句是猜的——§3.4 要求的正是把这一步变成机器可拒的。
+const (
+	GradeFog   = "fog"
+	GradeFact  = "fact"
+	GradeProof = "proof"
+)
+
 // 触面四类（touches 的分格）；顺序即报错与卡片渲染的顺序。
 const (
 	TouchPaths       = "paths"
@@ -68,6 +80,13 @@ type Touches struct {
 	Permissions []string `json:"permissions,omitempty"`
 	// Unknown 列出"显式说不清"的格名（paths/commands/hosts/permissions）。
 	Unknown []string `json:"unknown,omitempty"`
+	// Grades 给**带值**的影响面格标档（§3.4）：键是格名，值是 fog/fact/proof。
+	//
+	// 口径：带值的格必须标 `fact` 或 `proof`——把影响面标成 Fog 等于"拿推测
+	// 当影响面"，而人正是靠影响面决定放不放行，所以契约在入口拒绝，不留给
+	// 读面提示（提示会被忽略，拒绝不会）。空着的格可以标 fog：那一格申报的
+	// 本来就是"我说不清"，如实标出来比留白诚实。
+	Grades map[string]string `json:"grades,omitempty"`
 }
 
 // Proposal 是审批卡片的十字段正文。
@@ -198,6 +217,22 @@ func (p Proposal) validateTouches(invalid *ProposalInvalidError) {
 		}
 		unknown[cleaned] = true
 	}
+	grades := make(map[string]string, len(p.Touches.Grades))
+	for name, grade := range p.Touches.Grades {
+		cleaned := strings.ToLower(strings.TrimSpace(name))
+		if !isTouchCategory(cleaned) {
+			invalid.Invalid = append(invalid.Invalid, fmt.Sprintf("touches.grades 里 %q 不是四格之一（%s）",
+				name, strings.Join(touchCategories, "/")))
+			continue
+		}
+		level := strings.ToLower(strings.TrimSpace(grade))
+		if !isGrade(level) {
+			invalid.Invalid = append(invalid.Invalid, fmt.Sprintf("touches.grades.%s=%q（只认 %s/%s/%s）",
+				cleaned, grade, GradeFog, GradeFact, GradeProof))
+			continue
+		}
+		grades[cleaned] = level
+	}
 	for _, category := range touchCategories {
 		values := p.Touches.category(category)
 		if len(values) == 0 {
@@ -213,6 +248,27 @@ func (p Proposal) validateTouches(invalid *ProposalInvalidError) {
 				break
 			}
 		}
+		// 带值的格是**论断**，论断必须标档（§3.4 每条都要标档）。
+		level, graded := grades[category]
+		if !graded {
+			invalid.Missing = append(invalid.Missing, "touches."+category+".grade")
+			continue
+		}
+		// 影响面不能是 Fog（§3.4 明文）：人靠这一格决定放不放行。
+		if level == GradeFog {
+			invalid.Invalid = append(invalid.Invalid, fmt.Sprintf(
+				"touches.%s 标成了 %s（§3.4：影响面必须是 %s 或 %s，不能是推测）",
+				category, GradeFog, GradeFact, GradeProof))
+		}
+	}
+}
+
+func isGrade(name string) bool {
+	switch name {
+	case GradeFog, GradeFact, GradeProof:
+		return true
+	default:
+		return false
 	}
 }
 

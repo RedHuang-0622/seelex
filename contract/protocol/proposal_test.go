@@ -158,6 +158,12 @@ func completeProposal() model.Proposal {
 			Commands:    []string{"go test ./contract/..."},
 			Hosts:       []string{"proxy.golang.org"},
 			Permissions: []string{"perm:process.exec"},
+			Grades: map[string]string{
+				model.TouchPaths:       model.GradeFact,
+				model.TouchCommands:    model.GradeFact,
+				model.TouchHosts:       model.GradeProof,
+				model.TouchPermissions: model.GradeProof,
+			},
 		},
 		BlastRadius:    "只读：不改工作区。",
 		Reversibility:  model.ReversibilityReversible,
@@ -176,4 +182,57 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// 判据（wi-p5b-proposal / §3.4）：影响面是**论断**，必须标档；带值的格标成
+// Fog 就是"拿推测当影响面"，契约在入口拒绝——人靠这一格决定放不放行，
+// 让它以"大概是……"的口气走到眼前，等于把黑盒搬进了审批卡。
+func TestProposalRejectsFogOnDeclaredImpact(t *testing.T) {
+	proposal := completeProposal()
+	proposal.Touches.Grades[model.TouchCommands] = model.GradeFog
+	err := proposal.Validate()
+	if err == nil {
+		t.Fatal("影响面带值却标成 Fog，仍通过校验：§3.4 要求影响面必须是 Fact 或 Proof")
+	}
+	if !errors.Is(err, model.ErrProposalIncomplete) {
+		t.Fatalf("错误未包住 ErrProposalIncomplete：%v", err)
+	}
+	if !strings.Contains(err.Error(), "touches.commands") || !strings.Contains(err.Error(), "fog") {
+		t.Fatalf("错误没点出哪一格影响面标了 fog：%v", err)
+	}
+	t.Logf("拒绝读数：%v", err)
+}
+
+// 带值的影响面格**没有档位**同样拒绝：不标档等于让人自己猜这句话靠不靠谱。
+func TestProposalRequiresGradeOnDeclaredImpact(t *testing.T) {
+	proposal := completeProposal()
+	delete(proposal.Touches.Grades, model.TouchPaths)
+	err := proposal.Validate()
+	if err == nil || !strings.Contains(err.Error(), "touches.paths.grade") {
+		t.Fatalf("带值的 touches.paths 缺档位没被拒绝：%v", err)
+	}
+	t.Logf("拒绝读数：%v", err)
+}
+
+// 档位只认三档；自造字面量（"大概"、"high"）一律拒绝，不许拿风险档冒充档位。
+func TestProposalRejectsGradeOutsideVocabulary(t *testing.T) {
+	proposal := completeProposal()
+	proposal.Touches.Grades[model.TouchHosts] = "high"
+	err := proposal.Validate()
+	if err == nil || !strings.Contains(err.Error(), "touches.grades.hosts") {
+		t.Fatalf("词表外的档位没被拒绝：%v", err)
+	}
+	t.Logf("拒绝读数：%v", err)
+}
+
+// 空着并申报 unknown 的格可以标 fog：那一格没有论断，"说不清"就是它的档位。
+func TestProposalAllowsFogOnUnknownImpactGrid(t *testing.T) {
+	proposal := completeProposal()
+	proposal.Touches.Hosts = nil
+	delete(proposal.Touches.Grades, model.TouchHosts)
+	proposal.Touches.Unknown = append(proposal.Touches.Unknown, model.TouchHosts)
+	proposal.Touches.Grades[model.TouchHosts] = model.GradeFog
+	if err := proposal.Validate(); err != nil {
+		t.Fatalf("显式 unknown 的格标 fog 被拒绝（承认说不清应当允许）：%v", err)
+	}
 }

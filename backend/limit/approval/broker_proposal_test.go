@@ -143,6 +143,7 @@ func completeProposal() contract.Proposal {
 		Touches: contract.Touches{
 			Commands: []string{"go build ./..."},
 			Unknown:  []string{model.TouchPaths, model.TouchHosts},
+			Grades:   map[string]string{model.TouchCommands: model.GradeFact},
 		},
 		BlastRadius:    "未申报具体影响面；Risk=high 只是工具簇上界近似（Fog）。",
 		Reversibility:  model.ReversibilityUnknown,

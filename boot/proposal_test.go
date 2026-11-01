@@ -183,7 +183,23 @@ func renderCard(proposal model.Proposal) string {
 	if unknown := proposal.UnknownFields(); len(unknown) > 0 {
 		builder.WriteString(fmt.Sprintf("  [unknown 格]：%s\n", strings.Join(unknown, " / ")))
 	}
+	if grades := proposal.Touches.Grades; len(grades) > 0 {
+		builder.WriteString(fmt.Sprintf("  [影响面档位]：%s\n", formatGrades(grades)))
+	}
 	return builder.String()
+}
+
+// formatGrades 按四格固定顺序输出档位（与卡面顺序一致，不靠 map 迭代顺序）。
+func formatGrades(grades map[string]string) string {
+	parts := make([]string, 0, 4)
+	for _, category := range []string{model.TouchCommands, model.TouchPaths, model.TouchHosts, model.TouchPermissions} {
+		level := grades[category]
+		if level == "" {
+			level = "未标档"
+		}
+		parts = append(parts, category+"="+level)
+	}
+	return strings.Join(parts, " / ")
 }
 
 func containsString(values []string, want string) bool {
@@ -193,4 +209,34 @@ func containsString(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// 影响面必须标档（§3.4）：权限门手里的**带值**格只能标 fact（值来自这次调用的
+// 参数/预览），空格标 fog（承认这一格没有论断）。这条用例钉住的是
+// "生产侧填的档位不违反契约"——否则 BuildPermissionProposal 会在门内直接报
+// 自己是缺陷（它跑 Validate()），用户的权限门就再也开不出卡。
+func TestBuildPermissionProposalGradesImpactSurface(t *testing.T) {
+	at := time.Date(2026, 11, 5, 9, 30, 0, 0, time.UTC)
+	request := toolspermission.ApprovalRequest{
+		ID:        "approval-grades",
+		ToolName:  "bash",
+		Arguments: `{"command":"go build ./..."}`,
+		Preview:   "go build ./...",
+		Risk:      "high",
+		Timeout:   time.Minute,
+	}
+	proposal, err := boot.BuildPermissionProposal(request, at)
+	if err != nil {
+		t.Fatalf("权限门生成的提案违反契约（档位填错）：%v", err)
+	}
+	if got := proposal.Touches.Grades[model.TouchCommands]; got != model.GradeFact {
+		t.Fatalf("带值的 touches.commands 档位 = %q，期望 %q（值来自预览/参数，属事实）", got, model.GradeFact)
+	}
+	if got := proposal.Touches.Grades[model.TouchPaths]; got != model.GradeFog {
+		t.Fatalf("空着的 touches.paths 档位 = %q，期望 %q（那一格申报的是说不清）", got, model.GradeFog)
+	}
+	if err := proposal.Validate(); err != nil {
+		t.Fatalf("提案校验失败：%v", err)
+	}
+	t.Logf("影响面档位读数：%s", formatGrades(proposal.Touches.Grades))
 }
