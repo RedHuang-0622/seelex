@@ -323,6 +323,70 @@ type RuntimeLimits struct {
 	//   - true：放行。第二个进程不再被数据根锁拒绝，代价是失去跨进程写者
 	//     串行化——一致性由使用者负责（配置注释里写清了代价）。
 	AllowMultiProcess bool `yaml:"allow_multi_process"`
+
+	// MaxLiveHosts 是**同时存活的会话宿主数**（LRU 的触发线，规格 D13）。
+	// 0 = 未配置 → 出厂 4；负值或超出 [1,64] 在 LoadLimits 显式报错（不静默截断）。
+	//
+	// 为什么是"取舍"而不是算术限制：每个存活宿主 = 一份完整 Service 装配
+	// （P2 实测冷启动 ≤3s / RSS ≤350MB），4 即 4 份常驻；"永不淘汰"等于把内存
+	// 治理整块关掉。
+	MaxLiveHosts int `yaml:"max_live_hosts"`
+
+	// MaxIdleMinutes 是空闲宿主被淘汰前的闲置分钟数（规格 D13）。
+	// 0 = 未配置 → 出厂 15；负值或超出 [1,1440] 显式报错。
+	//
+	// `LastActiveAt` 只在**真实活动**（回合、审批、后台作业、subsession）时更新，
+	// 轮询/`session.list` 不算活动（D13 末句）——否则"一直在看板里列着"的会话
+	// 永远不会被回收。
+	MaxIdleMinutes int `yaml:"max_idle_minutes"`
+}
+
+// 会话宿主 LRU 的出厂值（规格 §1 D13：4 / 15）。
+const (
+	DefaultMaxLiveHosts   = 4
+	DefaultMaxIdleMinutes = 15
+
+	// MaxLiveHostsMin/Max、MaxIdleMinutesMin/Max 是取值面：0 留给"未配置"，
+	// 越界显式报错。上界同样是取舍（64 个宿主 = 64 份 Service），下界 1 而非 0
+	// （0 的语义已被"未配置"占用，且"一个都不许活"不是可运行状态）。
+	MaxLiveHostsMin   = 1
+	MaxLiveHostsMax   = 64
+	MaxIdleMinutesMin = 1
+	MaxIdleMinutesMax = 1440
+)
+
+// MaxLiveHostsOrDefault / MaxIdleMinutesOrDefault 是**唯一读法**（与
+// ReleaseWindow 同一口径）：消费方不得直接读字段，否则零值会退化成"0 个宿主"
+// 或"立刻淘汰"。0 = 未配置 → 出厂值。
+func (l RuntimeLimits) MaxLiveHostsOrDefault() int {
+	if l.MaxLiveHosts > 0 {
+		return l.MaxLiveHosts
+	}
+	return DefaultMaxLiveHosts
+}
+
+func (l RuntimeLimits) MaxIdleMinutesOrDefault() int {
+	if l.MaxIdleMinutes > 0 {
+		return l.MaxIdleMinutes
+	}
+	return DefaultMaxIdleMinutes
+}
+
+// ValidateRuntimeLimits 是 runtime 块取值的**唯一**判据（启动期与测试共用）。
+// 0 = 未配置（交给默认值），其余越界一律报错——静默夹取会让"我写了 999"变成
+// "看起来生效、实际是 64"。
+func ValidateRuntimeLimits(limits RuntimeLimits) error {
+	if limits.MaxLiveHosts != 0 &&
+		(limits.MaxLiveHosts < MaxLiveHostsMin || limits.MaxLiveHosts > MaxLiveHostsMax) {
+		return fmt.Errorf("limits: runtime.max_live_hosts must be within [%d,%d], got %d",
+			MaxLiveHostsMin, MaxLiveHostsMax, limits.MaxLiveHosts)
+	}
+	if limits.MaxIdleMinutes != 0 &&
+		(limits.MaxIdleMinutes < MaxIdleMinutesMin || limits.MaxIdleMinutes > MaxIdleMinutesMax) {
+		return fmt.Errorf("limits: runtime.max_idle_minutes must be within [%d,%d], got %d",
+			MaxIdleMinutesMin, MaxIdleMinutesMax, limits.MaxIdleMinutes)
+	}
+	return nil
 }
 
 // DefaultTeamMaxTeammates 是 role 数上限的出厂默认值（兼容旧名）。
@@ -418,6 +482,12 @@ func DefaultLimits() Limits {
 		},
 		// 按会话插件装配：每会话上限默认 3（能力包的常驻代价见 PluginLimits）。
 		Plugins: PluginLimits{PerTeammate: DefaultPluginsPerTeammate},
+		// 进程级启动行为：多进程默认关（单实例），宿主 LRU 参数给出厂值
+		// （4 个存活宿主 / 15 分钟闲置，见 RuntimeLimits 与规格 D13）。
+		Runtime: RuntimeLimits{
+			MaxLiveHosts:   DefaultMaxLiveHosts,
+			MaxIdleMinutes: DefaultMaxIdleMinutes,
+		},
 		// 压缩处厚摘要（前缀重放 LLM 章节化摘要）：**缺省即开**（2026-10-04 起，
 		// 与出厂档 config/seelex.yaml 一致）。这里声明的是缺省值，不是强制值：
 		// 显式 `enabled: false` 仍然关（LoadLimits 里显式值优先），直接构造
@@ -607,6 +677,14 @@ func (l Limits) WithDefaults() Limits {
 	if l.Plugins.PerTeammate == 0 {
 		l.Plugins.PerTeammate = def.Plugins.PerTeammate
 	}
+	// runtime 块：只有两个数值键要补默认。allow_multi_process 是 bool，零值 false
+	// 就是它自己的语义（单实例），**不得**被默认值抬成 true（多进程是知情选择）。
+	if l.Runtime.MaxLiveHosts == 0 {
+		l.Runtime.MaxLiveHosts = def.Runtime.MaxLiveHosts
+	}
+	if l.Runtime.MaxIdleMinutes == 0 {
+		l.Runtime.MaxIdleMinutes = def.Runtime.MaxIdleMinutes
+	}
 	return l
 }
 
@@ -654,6 +732,10 @@ func LoadLimits(path string) (Limits, error) {
 	// 续跑块里的显式数字先校验（拼错/负数显式失败，不静默降级成"从不续跑"）。
 	if err := check.Continuation.Validate(); err != nil {
 		return Limits{}, fmt.Errorf("limits: %w", err)
+	}
+	// runtime 块的取值面（D13 的两个 LRU 键）：0 = 未配置，越界一律显式报错。
+	if err := ValidateRuntimeLimits(check.Runtime); err != nil {
+		return Limits{}, err
 	}
 	teamContent := documentContent(limitsContent["team"])
 	_, legacyRolesWritten := teamContent["max_teammates"]
