@@ -46,10 +46,20 @@ HITL 控制面的**可逆点**（checkpoint）用例层：批准高风险写操�
 
 **回退的顺序不能换**：`reset --hard <base>`（HEAD 与索引回批准前）→
 `checkout <ref> -- .`（把批准前的工作树内容放回来，含当时未跟踪的文件）→
-`clean -fdq`（删掉批准之后新冒出来的文件；`clean` 必须在 `reset` 之前，否则恢复点里
-的未跟踪文件会被当成"批准后新增"删掉）→ `reset`（索引退回 base，工作树保持批准前
-内容）。判据是"回退后状态 **等于** 批准前状态"，不是"一定干净"——批准前本来就脏时
-回退也应该一样脏，`sameStatus` 就是这个判据。
+**逐个删掉"立点之后新增"的未跟踪路径**（必须在 `reset` 之前，否则恢复点里的未跟踪
+文件会被当成"批准后新增"删掉）→ `reset`（索引退回 base，工作树保持批准前内容）。
+判据是"回退后状态 **等于** 批准前状态"，不是"一定干净"——批准前本来就脏时回退也
+应该一样脏，`sameStatus` 就是这个判据。
+
+**未跟踪文件只能按清单删，不许整树 `clean`**。`git clean -fdq` 删的是"所有未跟踪
+文件"，其中包含**批准之前就已经在那里**的草稿（用户 `git add` 到一半的文件、
+`_probe/` 之类）——它们不在任何 tree/ref 里，删掉等于不可恢复的净损失。因此
+`Git.Capture` 用 `git ls-files --others --exclude-standard` 把**立点那一刻的未跟踪
+清单**钉进 `WorktreePoint.Untracked`（并置 `UntrackedKnown`），`Git.Restore` 先算出
+"现在有、立点时没有"的差集，回退后只删这一份，并把两个去向都记进
+`RestoreReport`（`RemovedUntracked` / `PreservedUntracked`，账本一并留痕）。
+没有这份清单的旧记录一律拒绝回退（`ErrUntrackedUnknown`）——猜错的代价是删掉别人
+的草稿且不可恢复，宁可拒绝。
 
 **会话回退只回退到行仍在盘上的坐标**：`store.SessionRewinder` 在目标低于 LRU
 水位时显式报错（`ErrRewindBelowWatermark`），回退后按保留行重建分片并发布 head，
@@ -97,7 +107,11 @@ HITL 控制面的**可逆点**（checkpoint）用例层：批准高风险写操�
 
 ## Review 指南
 
-- `Restore` 的四步 git 顺序与 `clean`/`reset` 的先后是最容易改错的地方。
+- `Restore` 的 git 顺序（`reset --hard` → `checkout <ref>` → 删新增未跟踪 → `reset -q`）
+  是最容易改错的地方。
+- **`Restore` 里不许出现整树 `clean`**：无跟踪文件只能按"立点清单的补集"逐个删。
+  有人想简化成 `clean -fdq` 时，请他把 `TestRollbackKeepsPreExistingUntrackedFiles`
+  的现场读一遍（批准前就存在的草稿不在任何 tree/ref 里，删了不可恢复）。
 - 回退判据必须是"等于批准前状态"，不要改成"必须干净"。
 - 新代码里若出现"回退后又补一段清理/再删一次文件"，先问：是不是把 `reap`/`clean`
   的职责搬到了第二处。
@@ -107,6 +121,8 @@ HITL 控制面的**可逆点**（checkpoint）用例层：批准高风险写操�
 
 ```text
 go test ./application/hitl/... -count=1 -v     # 误批 → 执行 → 回退现场（含 10s 判据、git status、会话坐标、账本行）
+                                               # + 批准前未跟踪文件必须保住（TestRollbackKeepsPreExistingUntrackedFiles）
+                                               # + 无未跟踪清单的旧记录必须拒退回（TestRollbackRefusesWithoutUntrackedSnapshot）
 go test ./store/ -run TestSessionRewind -count=1 -v
 go build ./... && go build -tags gui ./...
 ```

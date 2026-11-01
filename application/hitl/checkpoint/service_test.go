@@ -3,10 +3,12 @@ package checkpoint_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -208,6 +210,136 @@ func TestLatestPointIsTheRollbackTarget(t *testing.T) {
 	if latest.Session.SessionID != "" {
 		t.Fatalf("没绑定会话的恢复点不应带会话坐标：%+v", latest.Session)
 	}
+}
+
+// TestRollbackKeepsPreExistingUntrackedFiles 是本项最容易被漏掉的判据：
+// **批准前就存在的未跟踪文件不许被回退删掉**。
+//
+// 现场：立点之前工作树里已经有两个未跟踪文件（`pre-existing.txt` 与
+// `drafts/note.md`，模拟"用户自己没提交的草稿"）。误批之后 agent 又新建了
+// `oops.txt`、往草稿目录里塞了 `drafts/agent.md`、还改了 `drafts/note.md` 的内容。
+// 回退后要求：新增的被清掉，批准前就有的**仍在**且内容回到批准前（它们不在任何
+// tree/ref 之外可再来一次，整树 `git clean -fdq` 会直接把它们删成不可恢复）。
+func TestRollbackKeepsPreExistingUntrackedFiles(t *testing.T) {
+	root := worktreeFixture(t)
+	rewinder, _, _, _ := sessionFixture(t, 2)
+	service, _ := newService(t, root, rewinder)
+
+	// ——— 批准之前：用户自己没提交的草稿（未跟踪）———
+	writeUntracked(t, root, "pre-existing.txt", "用户的草稿，谁都别删\n")
+	writeUntracked(t, root, "drafts/note.md", "批准前的草稿内容\n")
+
+	point, err := service.Create(context.Background(), checkpoint.CreateRequest{
+		Root: root, Reason: "立点前工作树里已有未跟踪草稿",
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Logf("恢复点 %s 的未跟踪清单 = %v", point.ID, point.Worktree.Untracked)
+	if !point.Worktree.UntrackedKnown {
+		t.Fatalf("恢复点没有标记未跟踪清单为真读数：%+v", point.Worktree)
+	}
+	if got := sortedCopy(point.Worktree.Untracked); strings.Join(got, ",") != "drafts/note.md,pre-existing.txt" {
+		t.Fatalf("恢复点的未跟踪清单 = %v，期望 [drafts/note.md pre-existing.txt]", got)
+	}
+
+	// ——— "误批"之后：新建未跟踪文件、往草稿目录塞文件、改草稿内容 ———
+	writeUntracked(t, root, "oops.txt", "误批新增的文件\n")
+	writeUntracked(t, root, "drafts/agent.md", "执行期新建的草稿\n")
+	writeUntracked(t, root, "pre-existing.txt", "被 agent 覆盖过的内容\n")
+
+	result, err := service.Rollback(context.Background(), point, "误批后回滚，草稿必须保住")
+	if err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	t.Logf("回退读数：删掉的新增未跟踪=%v 保住的批准前未跟踪=%v",
+		result.Worktree.RemovedUntracked, result.Worktree.PreservedUntracked)
+
+	// 判据一：批准前就存在的未跟踪文件仍在，且内容回到批准前。
+	if content := normalizeNewlines(readFile(t, filepath.Join(root, "pre-existing.txt"))); content != "用户的草稿，谁都别删\n" {
+		t.Fatalf("pre-existing.txt 内容 = %q，期望回到批准前内容", content)
+	}
+	if content := normalizeNewlines(readFile(t, filepath.Join(root, "drafts", "note.md"))); content != "批准前的草稿内容\n" {
+		t.Fatalf("drafts/note.md 内容 = %q，期望回到批准前内容", content)
+	}
+
+	// 判据二：执行期新建的未跟踪文件被清掉。
+	if _, err := os.Stat(filepath.Join(root, "oops.txt")); !os.IsNotExist(err) {
+		t.Fatalf("执行期新增的 oops.txt 仍存在（err=%v）", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "drafts", "agent.md")); !os.IsNotExist(err) {
+		t.Fatalf("执行期新增的 drafts/agent.md 仍存在（err=%v）", err)
+	}
+	if got := sortedCopy(result.Worktree.RemovedUntracked); strings.Join(got, ",") != "drafts/agent.md,oops.txt" {
+		t.Fatalf("删掉的清单 = %v，期望 [drafts/agent.md oops.txt]", got)
+	}
+
+	// 判据三：回退后状态等于批准前状态（就是那两条 `??`，不多不少）。
+	status := readStatus(t, root)
+	t.Logf("回退后 git status = %s（批准前 = %s）", describe(status), describe(point.Worktree.Status))
+	if !sameStatusLines(status, point.Worktree.Status) {
+		t.Fatalf("回退后 git status = %s，与批准前 %s 不一致", describe(status), describe(point.Worktree.Status))
+	}
+}
+
+// TestRollbackRefusesWithoutUntrackedSnapshot 没有"批准前未跟踪清单"的旧恢复点
+// 不许回退：猜错的代价是删掉别人的草稿且不可恢复，宁可拒绝。
+func TestRollbackRefusesWithoutUntrackedSnapshot(t *testing.T) {
+	root := worktreeFixture(t)
+	rewinder, _, _, _ := sessionFixture(t, 2)
+	service, _ := newService(t, root, rewinder)
+
+	writeUntracked(t, root, "pre-existing.txt", "用户的草稿，谁都别删\n")
+	point, err := service.Create(context.Background(), checkpoint.CreateRequest{Root: root})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	// 模拟升级前落盘的旧记录：有 ref/base，但没有未跟踪清单。
+	legacy := point
+	legacy.Worktree.Untracked = nil
+	legacy.Worktree.UntrackedKnown = false
+	writeUntracked(t, root, "oops.txt", "误批新增的文件\n")
+
+	_, err = service.Rollback(context.Background(), legacy, "旧记录试图回退")
+	if !errors.Is(err, checkpoint.ErrUntrackedUnknown) {
+		t.Fatalf("期望 ErrUntrackedUnknown，实际 err = %v", err)
+	}
+	t.Logf("拒绝回退的原因：%v", err)
+	if _, statErr := os.Stat(filepath.Join(root, "pre-existing.txt")); statErr != nil {
+		t.Fatalf("被拒绝的回退不该动工作树：pre-existing.txt stat err = %v", statErr)
+	}
+}
+
+func writeUntracked(t *testing.T, root, rel, content string) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("建目录 %s: %v", rel, err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("写 %s: %v", rel, err)
+	}
+}
+
+func sortedCopy(values []string) []string {
+	out := append([]string(nil), values...)
+	sort.Strings(out)
+	return out
+}
+
+// sameStatusLines 比较两份 git status 读数（顺序无关，逐行相等）。
+func sameStatusLines(a, b []string) bool {
+	left := sortedCopy(a)
+	right := sortedCopy(b)
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func runGit(t *testing.T, dir string, args ...string) {

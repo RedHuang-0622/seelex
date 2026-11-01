@@ -45,6 +45,10 @@ var (
 	ErrSessionRevisionMismatch = errors.New("checkpoint: session revision does not match the checkpoint")
 	// ErrLedgerRequired 表示没有配置账本：回退**不许**不留账。
 	ErrLedgerRequired = errors.New("checkpoint: rollback requires a ledger recorder")
+	// ErrUntrackedUnknown 表示恢复点里没有"批准前已存在的未跟踪文件清单"（旧记录）。
+	// 没有这份清单就分不清"执行期新建"和"人本来就放着的草稿"，而后者删了不可
+	// 恢复，所以回退只能拒绝，不许按整树 `clean` 猜一把。
+	ErrUntrackedUnknown = errors.New("checkpoint: point has no pre-approval untracked snapshot")
 )
 
 // Revision 是会话侧的恢复坐标（存储侧真相在 `store.SessionRevision`）。
@@ -64,6 +68,14 @@ type WorktreePoint struct {
 	Commit string   `json:"commit"`
 	Base   string   `json:"base_head"`
 	Status []string `json:"status,omitempty"`
+	// Untracked 是**立恢复点那一刻**工作树里已存在的未跟踪文件（相对工作树根，
+	// 即 `git ls-files --others --exclude-standard` 的读数）。回退时只有它的补集
+	// 才会被删：批准前就在那儿的草稿不在任何 tree/ref 里，删掉不可恢复。
+	Untracked []string `json:"untracked,omitempty"`
+	// UntrackedKnown 标记 Untracked 是**真读数**。旧记录没有这个字段 = 未知，
+	// 回退必须拒绝（`ErrUntrackedUnknown`）：把"没记录"当成"当时没有未跟踪文件"，
+	// 就会拿整树删除去删别人的草稿。
+	UntrackedKnown bool `json:"untracked_known,omitempty"`
 }
 
 // Point 是一次恢复点的完整记录（落盘在 `<git-dir>/seelex/checkpoints/<id>.json`）。
@@ -76,13 +88,19 @@ type Point struct {
 	Session   Revision      `json:"session"`
 }
 
-// RestoreReport 是工作树侧回退的读数（回退前后 HEAD、状态、被丢弃的提交数）。
+// RestoreReport 是工作树侧回退的读数（回退前后 HEAD、状态、被丢弃的提交数、
+// 以及未跟踪文件的两个去向：删掉了哪些"新增"、原样留下了哪些"批准前就有"）。
 type RestoreReport struct {
 	HeadBefore       string   `json:"head_before"`
 	HeadAfter        string   `json:"head_after"`
 	StatusBefore     []string `json:"status_before,omitempty"`
 	StatusAfter      []string `json:"status_after,omitempty"`
 	DiscardedCommits int      `json:"discarded_commits"`
+	// RemovedUntracked 是回退时删掉的未跟踪路径（立点之后才出现的）。
+	RemovedUntracked []string `json:"removed_untracked,omitempty"`
+	// PreservedUntracked 是批准前就存在、被原样留下的未跟踪路径（回执要贴给
+	// 人看：哪些草稿没被动过）。
+	PreservedUntracked []string `json:"preserved_untracked,omitempty"`
 }
 
 // RollbackResult 是一次回退的完整读数（贴给用户/账本的就是它）。

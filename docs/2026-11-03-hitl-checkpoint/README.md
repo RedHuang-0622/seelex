@@ -57,6 +57,42 @@
 | `go build ./...=0` | 0 |
 | `go build -tags gui ./...=0` | 0 |
 
+## 3.1 验收补修：未跟踪文件只能按清单删（2026-11-03 打回项）
+
+**缺陷**：`git.go` 的回退里原来是 `git clean -fdq` —— 删的是"工作树里所有未跟踪
+文件"，其中包含**批准之前就已经在那里**的草稿（用户没提交的文件、`_probe/` 之类）。
+那些文件不在任何 tree/ref 里，删掉不可恢复；验收判据"不许碰用户既有未提交改动"
+拦的正是这一条。
+
+**修法**（验收方给的三个选项里选第 1 个）：
+
+- `Git.Capture` 增读 `git ls-files --others --exclude-standard -z`（`-z` 是为了含空格/
+  中文的路径不被引号转义），把**立点那一刻的未跟踪清单**钉进
+  `WorktreePoint.Untracked`，并置 `UntrackedKnown=true`；
+- `Git.Restore` 在 `reset/checkout` **之前**算出差集「现在有 − 立点时就有」，回退后
+  **逐个删**这份差集（`removeAddedPaths`：只接受工作树根内的相对路径、已不存在不算错、
+  删空的目录顺手收掉）；不再有整树 `clean`；
+- 两个去向都进回执与账本：`RestoreReport.RemovedUntracked` / `PreservedUntracked`；
+- 没有清单的旧记录（`UntrackedKnown=false`）**拒绝回退**（`ErrUntrackedUnknown`）：
+  猜错的代价是删掉别人的草稿且不可恢复，宁可拒绝。
+
+**现场读数**（`go test ./application/hitl/checkpoint/ -count=1 -v`）：
+
+```text
+=== RUN   TestRollbackKeepsPreExistingUntrackedFiles
+    恢复点 cp-20261101T184257.398917500Z 的未跟踪清单 = [drafts/note.md pre-existing.txt]
+    回退读数：删掉的新增未跟踪=[drafts/agent.md oops.txt] 保住的批准前未跟踪=[drafts/note.md pre-existing.txt]
+    回退后 git status = ?? drafts/ | ?? pre-existing.txt（批准前 = ?? drafts/ | ?? pre-existing.txt）
+--- PASS: TestRollbackKeepsPreExistingUntrackedFiles (2.54s)
+=== RUN   TestRollbackRefusesWithoutUntrackedSnapshot
+    拒绝回退的原因：checkpoint: point has no pre-approval untracked snapshot：refs/seelex/checkpoints/cp-…（重立一个恢复点再回退）
+--- PASS: TestRollbackRefusesWithoutUntrackedSnapshot (1.62s)
+```
+
+另一条取证：`pre-existing.txt` 与 `drafts/note.md` 在"误批"期间被 agent 改过，回退后
+内容回到批准前原文（`checkout <ref> -- .` 负责内容、清单负责"不删"），执行期新建的
+`oops.txt`/`drafts/agent.md` 被清掉，`git status` 与立点时刻逐行相等。
+
 ## 4. 刻意不做 / 已知边界
 
 1. **未接进审批路径**：`Service.Create` 已可用，但 broker 尚未调用它——那属于
@@ -69,6 +105,9 @@
 5. **账本落点必须在忽略面上**：默认 `.seelex/decisions/ledger.jsonl` 依赖项目
    `.gitignore` 里的 `.seelex/`（本仓库已配）；否则"回退后 git status 干净"会被账本
    自己弄脏。
+6. **空目录不受保护**：git 不记录空目录，所以"立点时存在、里面什么都没有"的目录
+   没法进清单；回退时它若被删掉，丢的是零内容（这也是 `git clean -fd` 原本的语义）。
+   有文件的目录一律受保护（清空判据是 `os.Remove` 只在目录空时成功）。
 
 ## 5. 验证命令
 
