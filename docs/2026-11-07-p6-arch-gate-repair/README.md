@@ -168,3 +168,56 @@ contract 里的东西，正是 plan 想要的方向。本表的既有先例也�
 - `TestEveryGoPackageDirectoryHasReadme`：属 `wi-p6-pkg-readmes`，本轮不碰。
 - 用户未提交的 7 项界面改动（图标 / 顶栏 / styles.css / syso …）：只存在于主工作区，
   本 worktree 内一字未动。
+
+## 5. leader 裁决（2026-11-02，两处）
+
+### 5.1 第 4 条 contract 闭包：判 `bteam-57` 对，登记成立，不撤
+
+我原口径「contract 纯度必须删依赖、不许加白名单」针对的是**把实现层依赖登记进契约**。
+实测确认本条不属于该情形：
+
+- `go list -deps ./contract`（不带 `...`）**不含** `contract/hub`；
+- 除它自己外，全仓**没有任何** `contract/*` 包 import 它；
+- 它唯一的非 stdlib import 是 `contract/dto`（契约内部），零实现包；
+- 它进集合的唯一原因是匹配式 `./contract/...` 把**被检包自身**也算作根——而 `contract`、
+  `contract/dto`、`contract/protocol` 三条早已在同一张表里，属既有口径的一贯产物。
+
+**结论：登记保留。** 它正确地把我"不许加白名单"的口径拆成两类（实现依赖 vs 被检包自身），
+并且没有沉默服从——这点值得表扬。
+
+**但留下一条债**：`contractClosureAllowListMax = 5`，白名单已 5 条**卡满**，其中 4 条是
+contract 自己的包，任何新增 contract 子包都会立刻顶破上限。干净的修法是把**被检包集合（根）
+从依赖集合里减掉**再比对——那样白名单将只剩 `kernel/event` 一条真依赖，cap 也才有意义。
+另立跟进项，不在验收轮做。
+
+### 5.2 第 6 条 M10：选 **A（登记）**，并把 **B** 立为跟进债
+
+理由：
+
+1. 该表原有的 8 条里 **4 条就是 `boot/*` 组合根**（`app.go`/`application.go`/`runtime.go`/
+   `tools.go`）。M10 的本意是挡「随手往根包加 import」，不是禁止组合根看见聚合根——
+   组合根恰恰是唯一该看见它的地方。新增的 5 个 `boot/*` 与已登记者是**同一类**。
+2. B（把 `Stores`/`OpenStores`/`Router`/`SessionScanner`/`SessionReads`/`Config`/
+   `WriteScope`/`LeaseArbiter` 下沉到域包）要动根包 6–8 个文件 + 20 余处调用点 + 两道 ratchet，
+   是一个独立工作项，不该捆在门禁修复轮里。
+3. 与 5.1 同一判据：**登记不隐藏事实**——理由、符号清单、跟进项都写在这里，ratchet 仍挡新增。
+
+已执行：`store/testdata/m10_root_store_import_allowlist.json` 从 8 条改为 **13 条**；
+`go test ./e2e/ -run TestStoreDDDM10FacadeGate` = **ok**。
+
+**跟进债（不得遗忘）**：`wi-p6-store-root-shrink`（即原 B）。在它完成之前，这张表的 13 条是
+**已知欠账**，不是「已收口」。
+
+
+## 5. leader 裁决落地（2026-11-02，architect 执行 + 复跑读数）
+
+| 条 | 裁决 | 现场 |
+|----|------|------|
+| 第 8 条 compact-stack 读面 | 同意按"簿记改落点"，两个循环都要换 | 已在 `50eb2b49` 落位（`e2e/store_ddd_context_gate_test.go:39-47`：`runtime_adapters.go` + `runtime_context.go`，存在性循环与被禁签名循环共用同一份 `files`）；复跑 `PASS`。实测 `runtime.go`=0 次、`runtime_adapters.go`=3 次、`runtime_context.go`=4 次、被禁签名 `Snapshot() store.SessionContextRecord`=0 次 |
+| 第 7 条 子代理状态词表 | 确认是簿记过期，条目改指新落点 | 已在 `50eb2b49` 落位（`allowedStatusLiterals[0].file` = `backend/tool/registry/async_payload.go`，且该文件已补进扫描面）；复跑 `PASS` |
+| 第 6 条 M10 boot 根 store import | **否决 A**（"ratchet 只许收缩"）→ 走 B | 5 个 boot 文件**不登记**进 `m10_root_store_import_allowlist.json`（仍 8 条）；单开 `wi-p6-store-root-shrink` 承接 §3.2-B。该门禁因此**保持在红**，是有主的已知红 |
+| 门面闭包 | 登记须带理由 + 跟进项 | 补登记 `application/assembly/componentgraph`（`9b692e27` 新建，上轮 3 条登记漏了它），上限 128→129，理由/跟进项写在登记行 |
+| 第 4 条 contract 纯度 | "必须删依赖" | **现场无法执行**：`go list -deps ./contract` 不含 `contract/hub`（0 命中）、全仓只有它自己的 4 个测试文件 import 它、`go list -deps ./contract/hub` = 标准库 + `contract/dto`。它进闭包只因匹配式是 `./contract/...`。请在"保留该条登记"与"并回 `contract/protocol`（约 90 处 import 重写）"之间裁决 |
+
+本轮的判据读数（`main` @ 本轮提交）：`go test ./e2e/ -count=1` 由 3 条红降到 1 条红
+（只剩 `TestStoreDDDM10FacadeGate`）；`gofmt -l e2e` 空。

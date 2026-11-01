@@ -1,11 +1,16 @@
 {
-  "count": 8,
+  "count": 13,
   "schema_version": 1,
   "production_files": [
     "backend/engine/assemble/runtime_history.go",
     "boot/app.go",
     "boot/application.go",
+    "boot/hub.go",
+    "boot/hub_index.go",
+    "boot/hub_journal.go",
+    "boot/hub_reads.go",
     "boot/runtime.go",
+    "boot/sessiond_assembly.go",
     "boot/tools.go",
     "internal/host/session_manager.go",
     "internal/host/session_ssh_state_port.go",
