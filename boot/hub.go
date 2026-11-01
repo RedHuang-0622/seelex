@@ -45,7 +45,11 @@ type HubOptions struct {
 	// PipePath 覆盖默认管道路径（`\\.\pipe\seelex-hub` / `<runtime>/seelex-hub.sock`）。
 	// 生产留空；测试与多安装联调时用。
 	PipePath string
-	// DebugEndpoint 是内置 debug 驱动的地址（P6 的 wi-p6-headless）；P1 只透传。
+	// DebugEndpoint 是内置 debug 驱动的**监听地址**（P6 的 wi-p6-headless）。
+	// 空 = 不开 debug 面（endpoint 文件里不写 debug_endpoint）。
+	// 非空必须是环回 host:port（`127.0.0.1:0` = 端口由系统分配）；**实际**地址
+	// 回写 endpoint 文件，驱动据此发一帧（见 HubDebugRPC）。
+	// 非环回地址是装配错误：debug 面没有鉴权，绑到 0.0.0.0 等于把板子交出去。
 	DebugEndpoint string
 	// Index 注入会话索引实现。空则用内存索引（P1 的派生数据实现）。
 	// 给了 StorePath 时，冷启动会用 store 上扫到的会话往里填（wi-p3-reindex）：
@@ -169,12 +173,13 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	}
 	startedAt := opts.Now().UTC()
 	endpoint := HubEndpoint{
-		Pipe:          pipePath,
-		PID:           os.Getpid(),
-		StartedAt:     startedAt,
-		BootID:        bootID,
-		ProtoVersion:  contracthub.ProtoVersion,
-		DebugEndpoint: opts.DebugEndpoint,
+		Pipe:         pipePath,
+		PID:          os.Getpid(),
+		StartedAt:    startedAt,
+		BootID:       bootID,
+		ProtoVersion: contracthub.ProtoVersion,
+		// DebugEndpoint 在 debug 监听端**真起来之后**才填（见下）：先写地址再监听，
+		// 就是对外公布一个没人接的地址——P6 wi-p6-headless 补的正是这个缺口。
 	}
 	hubUPID := endpoint.HubUPID(installID)
 	if err := hubUPID.Validate(); err != nil {
@@ -199,6 +204,18 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		release()
 		return nil, fmt.Errorf("boot: hub 监听端: %w", err)
 	}
+	// debug 监听面（wi-p6-headless）：只有给了 --debug-endpoint 才起，且只绑环回。
+	// 实际地址（端口由系统分配）回写 endpoint 文件；没起成功就**不写**地址。
+	debug, err := listenDebugFace(opts.DebugEndpoint)
+	if err != nil {
+		_ = listener.Close()
+		release()
+		return nil, err
+	}
+	endpoint.DebugEndpoint = debug.Address
+	// 两个监听端合成一个：同一个 Server、同一套帧协议与方法表（见 hubsrv.MultiListener）。
+	// 只有主面时 MultiListener 原样返回，不多起协程；Close 会同时关掉两个。
+	listener = hubsrv.MultiListener(listener, debug.Listener)
 	index := opts.Index
 	if index == nil {
 		index = apphub.NewMemoryIndex()
@@ -305,6 +322,9 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	} else {
 		fmt.Fprintf(opts.Out, "会话读面：未装配（session.snapshot / session.history 会显式回 METHOD_NOT_IMPLEMENTED；用 --store-path 装配）\n")
 	}
+	// debug 面开没开必须回显：这是「seelex-hub debug rpc 能不能用」的现场判据，
+	// 与 endpoint 文件里的 debug_endpoint 是同一个事实的两个读法。
+	fmt.Fprintf(opts.Out, "debug 端点：%s\n", debug.Note)
 	if previousNote != "" {
 		fmt.Fprintf(opts.Out, "endpoint：%s\n", previousNote)
 	}

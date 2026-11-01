@@ -1,0 +1,116 @@
+package boot
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"time"
+
+	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/driver/hubclient"
+)
+
+// 本文件是 debug 面的**拨号点**（P6 的 wi-p6-headless）：`seelex-hub debug rpc`
+// 经 endpoint 文件里的 `debug_endpoint` 连上板子，发一帧，把原始回执交回去。
+//
+// 三条纪律：
+//  1. **只走线协议**：连上之后照样是 hello 握手 + 一行一帧 JSONL。绕过环回直接
+//     调 `application/hub` 的函数不叫 RPC（证明不了线协议通），本文件不做那种事。
+//  2. 拨号/拆双工/install_id 这类平台与安装知识留在这里（与 tui_dial.go 同一取向），
+//     `driver/hubclient` 只吃一条已连上的流。
+//  3. 地址只认 endpoint 文件里写下的**实际**地址；文件里没有 debug_endpoint =
+//     板子没开这个面 → 报「未开启」，不许退化去连主管道（那会让「开没开」这件事
+//     再没人验证）。
+
+// ErrDebugEndpointOff 表示板子没有开 debug 面（启动时没给 --debug-endpoint）。
+//
+// 它必须是**可判定**的错误而不是超时：把「没开」报成「连不上」，运维会去查防火墙。
+var ErrDebugEndpointOff = errors.New("boot: 板子未开启 debug 端点")
+
+// DebugRPCOptions 是一次 debug 调用的全部输入。
+type DebugRPCOptions struct {
+	// StateDir 是 install_id 与 endpoint 的派生根（与 hub 的 `--state-dir` 同口径）。
+	StateDir string
+	// Method 是契约方法名（合法性由 contract/hub 判，这里不再抄一张表）。
+	Method string
+	// Params 是参数原文（空 = `{}`）。
+	Params json.RawMessage
+	// ConnectTimeout 是 TCP 拨号 + hello 握手的墙钟上限（缺省 10s）。
+	ConnectTimeout time.Duration
+	// CallTimeout 是单条命令等回执的上限（缺省交给 hubclient 的 15s）。
+	CallTimeout time.Duration
+	// Out 是驱动侧诊断输出（缺省丢弃）。
+	Out io.Writer
+}
+
+// IsUnknownDebugMethod 判断错误链是不是「方法名不在契约方法表内」。
+//
+// 为什么在 boot 里转一手：`infra/` 有一条既有的依赖禁令——入口不许 import
+// `contract/hub`（判据见 `test/infra_imports_test.go` 的 TestInfraDoesNotImportContractHub）。
+// 入口只需要一个布尔判断，把它折在这里，入口就仍然只认 boot。
+func IsUnknownDebugMethod(err error) bool {
+	var unknown *contracthub.UnknownMethodError
+	if errors.As(err, &unknown) {
+		return true
+	}
+	return contracthub.IsUnknownMethod(err)
+}
+
+// HubDebugRPC 连到本机板子的 debug 端点并执行一条命令。
+//
+// 错误分三类，调用方据此给退出码：ErrDebugEndpointOff / 方法名非法
+// （`*contracthub.UnknownMethodError`）/ 传输错误。板子**拒绝**命令不算错误，
+// 而是 Reply.Error（见 hubclient.Reply）。
+func HubDebugRPC(ctx context.Context, options DebugRPCOptions) (hubclient.Reply, error) {
+	stateDir := strings.TrimSpace(options.StateDir)
+	if stateDir == "" {
+		stateDir = DefaultHubStateDir()
+	}
+	endpoint, err := ReadHubEndpoint(stateDir)
+	if err != nil {
+		return hubclient.Reply{}, fmt.Errorf("找不到板子（state_dir=%s）：%w；先启动 seelex-hub", stateDir, err)
+	}
+	address := strings.TrimSpace(endpoint.DebugEndpoint)
+	if address == "" {
+		return hubclient.Reply{}, fmt.Errorf("%w（%s 里没有 debug_endpoint）：启动 seelex-hub 时加 --debug-endpoint 127.0.0.1:0",
+			ErrDebugEndpointOff, HubEndpointPath(stateDir))
+	}
+	connectTimeout := options.ConnectTimeout
+	if connectTimeout <= 0 {
+		connectTimeout = 10 * time.Second
+	}
+	dialer := &net.Dialer{Timeout: connectTimeout}
+	conn, err := dialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return hubclient.Reply{}, fmt.Errorf("连 debug 端点失败（%s）：%w", address, err)
+	}
+	readSide, writeSide, writeExtra, splitErr := hubsrv.SplitDuplex(conn)
+	if splitErr != nil {
+		_ = conn.Close()
+		return hubclient.Reply{}, fmt.Errorf("拆双工失败（%s）：%w", address, splitErr)
+	}
+	client, err := hubclient.Dial(hubclient.Options{
+		Link: hubclient.Link{Read: readSide, Write: writeSide, Close: func() error {
+			if writeExtra != nil {
+				_ = writeExtra.Close()
+			}
+			return conn.Close()
+		}},
+		InstallID:   DeriveInstallID(stateDir),
+		DriverID:    "seelex-hub-debug",
+		Kind:        "debug",
+		CallTimeout: options.CallTimeout,
+		Out:         options.Out,
+	})
+	if err != nil {
+		_ = conn.Close()
+		return hubclient.Reply{}, fmt.Errorf("握手失败（%s）：%w", address, err)
+	}
+	defer func() { _ = client.Close() }()
+	return client.Call(ctx, options.Method, options.Params)
+}

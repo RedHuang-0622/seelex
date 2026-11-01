@@ -29,6 +29,12 @@ const (
 )
 
 func main() {
+	// 子命令必须在**主 flag 解析之前**分流（P6 wi-p6-headless）：否则 `debug` / `rpc`
+	// 会被当成位置参数吃掉，进程直接进常驻服务循环——实测挂住 30 分钟被超时杀掉。
+	if len(os.Args) >= 2 && os.Args[1] == "debug" {
+		os.Exit(runDebug(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	fs := flag.NewFlagSet("seelex-hub", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	showVersion := fs.Bool("version", false, "打印 Version 与 ProtoVersion 后退出")
@@ -36,7 +42,7 @@ func main() {
 	stateDir := fs.String("state-dir", "", "hub 状态目录（endpoint 与锁文件）；缺省见 boot.DefaultHubStateDir")
 	pipePath := fs.String("pipe-path", "", "覆盖默认管道路径（测试/多安装联调用）")
 	storePath := fs.String("store-path", "", "数据根里的会话目录（与主程序 -store 同口径）；给定后 hub 才仲裁写权租约")
-	debugEndpoint := fs.String("debug-endpoint", "", "内置 debug 驱动地址（P6 的 wi-p6-headless，P1 只透传）")
+	debugEndpoint := fs.String("debug-endpoint", "", "debug 监听地址（只环回，如 127.0.0.1:0）；缺省不开 debug 面")
 	fs.Usage = usage(fs)
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
@@ -108,6 +114,7 @@ func usage(fs *flag.FlagSet) func() {
 
 用法:
   seelex-hub [flags]
+  seelex-hub debug rpc --method <name> [--params <json>]   对运行中的板子做一次线协议调用
 
 自检:
   --version        打印两行：Version（与 seelex_tui/seelex_gui 同源）与协议版本
@@ -117,7 +124,8 @@ func usage(fs *flag.FlagSet) func() {
 运行:
   --state-dir       hub 状态目录（hub.endpoint.json / hub.lock）；缺省 %AppData%\seelex\hub
   --pipe-path       覆盖默认管道（Windows \\.\pipe\seelex-hub / Unix $XDG_RUNTIME_DIR/seelex-hub.sock）
-  --debug-endpoint  内置 debug 驱动地址（P1 只写进 endpoint，不启用）
+  --debug-endpoint  debug 监听地址（只环回，如 127.0.0.1:0）；缺省**不开** debug 面，
+                    endpoint 文件里也就没有 debug_endpoint
 
 退出码:
   0 正常 / 2 参数或装配错误 / 3 运行时未接线 / 4 本机已有另一个 hub（未改动 endpoint）
