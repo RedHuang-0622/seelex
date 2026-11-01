@@ -6,8 +6,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // goalteam_test.go — 目标/团队只读面板（Alt+G / Alt+T）的验收：
@@ -19,8 +19,8 @@ import (
 //   - 面板高度与渲染行数一致（convHeight 依赖它，错一行就撑破 viewport）；
 //   - 面板只读：不提交输入、不改后端状态；有待批选择时不打开（键义不打架）。
 
-func goalSnapshot() application.Snapshot {
-	snapshot := application.Snapshot{Runtime: application.RuntimeState{Model: "model"}}
+func goalSnapshot() protocol.Snapshot {
+	snapshot := protocol.Snapshot{Runtime: protocol.RuntimeState{Model: "model"}}
 	snapshot.Session.ID = "sess-main-1"
 	snapshot.Runtime.GoalGovernance = &dto.GoalGovernanceView{
 		Active: true,
@@ -162,7 +162,7 @@ func TestGoalPanelShowsRecoveredFrameAndHistoryLedger(t *testing.T) {
 // TestTeamPanelFetchesServiceViewOnce / TestTeamPanelRefetchesOnTeamChanged /
 // TestTeamPanelReportsMissingReaderAndUnconfiguredTeam 已随 Agent Team 只读面退场
 // （2026-10-12 J-1a）删除：它们钉的是 Alt+T 面板上半段（成员表 + 发言调度运行态）的
-// 异步读面（*application.Service.AgentTeamView）与 team.changed 重取。那个读面与它的
+// 异步读面（*protocol.Service.AgentTeamView）与 team.changed 重取。那个读面与它的
 // 发布点都已整条退场，面板现在只渲染团队看板（数据在会话快照里，不需要异步取数）。
 //
 // 面板本身仍在，且有一条仍然成立的断言：打开面板**不排任何异步命令**
@@ -212,10 +212,10 @@ func TestPanelHeightMatchesRenderedLines(t *testing.T) {
 func TestPanelKeysDoNotHijackInteractionOrInput(t *testing.T) {
 	app := newFakeApp()
 	app.snapshot = goalSnapshot()
-	app.snapshot.Interaction = &application.Interaction{
+	app.snapshot.Interaction = &protocol.Interaction{
 		ID:      "ix-1",
 		Title:   "需要批准",
-		Options: []application.InteractionOption{{Label: "允许"}, {Label: "拒绝"}},
+		Options: []protocol.InteractionOption{{Label: "允许"}, {Label: "拒绝"}},
 	}
 	model := NewModel(app.deps())
 	model.showLogo = false

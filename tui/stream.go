@@ -6,15 +6,15 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/RedHuang-0622/seelex/application"
+	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
-type applicationEventMsg struct{ event application.Event }
+type applicationEventMsg struct{ event event.Event }
 type submitResultMsg struct{ err error }
 type loadMoreMsg struct{ err error }
 type tickMsg time.Time
 
-func waitApplicationEvent(subscription application.Subscription) tea.Cmd {
+func waitApplicationEvent(subscription event.Subscription) tea.Cmd {
 	return func() tea.Msg {
 		event, ok := <-subscription.Events
 		if !ok {

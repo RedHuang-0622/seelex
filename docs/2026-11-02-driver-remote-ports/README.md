@@ -171,3 +171,7 @@ leader 裁决：同意为驱动读面扩协议（只加不删，D25）。本轮�
    违反判据 1 的"可见行为不变"取向。
 3. `Completion`（补全）/ `Effort`（档位）/ `Queue`（排队编辑）/ `ToolRecord`（工具看板）
    四项仍无线上方法：各自是"旋钮"或"看板"，缺它们 TUI 仍可用（灰置提示）。
+
+## 8. 后继：TUI 已切到契约层（wi-p4-tui-wire）
+
+§7.3 第 2 条（TUI 仍拖实现包）已由 `wi-p4-tui-wire` 解决：`tui` 的十个端口改成契约类型（`contract/protocol` / `contract/dto` / `kernel/event`），`go list -deps ./tui` 的实现包计数 54 → 0；十个绑定仍在 `boot/frontend_tui.go`，换成 `hubclient` 是同一个函数里的六行替换。**线上帧那一步仍未做**：`SessionReads` 还没接到 store（§7.3 第 1 条），四个端口也没有线上方法。判据与读数见 `docs/2026-11-03-tui-driver-ports/README.md`。

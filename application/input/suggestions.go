@@ -6,28 +6,26 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
+)
+
+// sigil 词表与候选形状的唯一事实源是 contract/dto：驱动（TUI/GUI 输入框）要渲染
+// 补全列表，但它们不允许依赖 application/* 实现包。这里只做别名与转发，不另存一份。
+const (
+	SigilCommand = dto.SigilCommand
+	SigilPlugin  = dto.SigilPlugin
+	SigilSkill   = dto.SigilSkill
 )
 
 const (
-	SigilCommand = "/"
-	SigilPlugin  = "#"
-	SigilSkill   = "$"
-)
-
-var sigils = []string{SigilCommand, SigilPlugin, SigilSkill}
-
-const (
-	SuggestionKindCommand = "command"
-	SuggestionKindSkill   = "skill"
-	SuggestionKindPlugin  = "plugin"
+	SuggestionKindCommand = dto.SuggestionKindCommand
+	SuggestionKindSkill   = dto.SuggestionKindSkill
+	SuggestionKindPlugin  = dto.SuggestionKindPlugin
 )
 
 // Suggestion is a directly executable input candidate.
-type Suggestion struct {
-	Text        string `json:"text"`
-	Description string `json:"description,omitempty"`
-	Kind        string `json:"kind"`
-}
+type Suggestion = dto.Suggestion
 
 // Deps supplies the authoritative command, Skill and Plugin directories.
 type Deps struct {
@@ -51,32 +49,22 @@ func New(deps Deps) *Application {
 
 // Sigils returns a copy of the authoritative sigil order.
 func Sigils() []string {
-	return append([]string(nil), sigils...)
+	return dto.Sigils()
 }
 
 // Parse splits an input sigil from its candidate prefix.
 func Parse(value string) (trigger, prefix string, ok bool) {
-	for _, sigil := range sigils {
-		if strings.HasPrefix(value, sigil) {
-			return sigil, strings.TrimPrefix(value, sigil), true
-		}
-	}
-	return "", "", false
+	return dto.Parse(value)
 }
 
 // HasSigilPrefix reports whether input starts with an authoritative sigil.
 func HasSigilPrefix(value string) bool {
-	_, _, ok := Parse(value)
-	return ok
+	return dto.HasSigilPrefix(value)
 }
 
 // SigilOf returns the leading sigil, or an empty string for ordinary input.
 func SigilOf(value string) string {
-	trigger, _, ok := Parse(value)
-	if !ok {
-		return ""
-	}
-	return trigger
+	return dto.SigilOf(value)
 }
 
 // Suggestions combines candidates from the domain directories, filters by the

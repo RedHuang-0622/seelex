@@ -7,8 +7,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // goalteam.go — 目标治理与 AgentTeam 的 TUI 只读面（Alt+G / Alt+T）。
@@ -16,7 +16,7 @@ import (
 // 口径（tui/README.md 的边界）：
 //   - 面板是**纯投影**：目标面板只读 Snapshot.Runtime.GoalGovernance（application
 //     已经在状态迁移后投好影），团队面板走一次 tea.Cmd 异步读
-//     AppController 的可选团队读面（*application.Service.AgentTeamView，与 GUI 经
+//     AppController 的可选团队读面（*protocol.Service.AgentTeamView，与 GUI 经
 //     Bridge 读的是同一个面）；
 //   - 面板**只读**：不提交输入、不改后端状态、不新增只对终端生效的业务事实；
 //   - 面板高度由 panelLines() 一处给出，View 渲染的行数必须与它一致（测试钉住），
@@ -37,7 +37,7 @@ const (
 
 // errTeamViewUnsupported / teamViewReader / teamViewMsg / fetchTeamView /
 // applyTeamView 已随 Agent Team 只读面退场（2026-10-12 J-1a）整段删除：Alt+T 面板
-// 上半段读的是 `*application.Service.AgentTeamView`（成员表 + 发言调度运行态），
+// 上半段读的是 `*protocol.Service.AgentTeamView`（成员表 + 发言调度运行态），
 // 那个读面随 Agent Team 用户面退场，因此这一段没有读面可等。
 //
 // 面板本身**保留**：它下半段的团队看板（数据源 = Snapshot.Runtime.TeamworkBoard）
@@ -374,7 +374,7 @@ func fallback(value, placeholder string) string {
 
 // goalBadge 是状态行的 goal 短标记（与 GUI 的 GOAL badge 同口径：有活跃治理
 // 或 skill 激活都显示 goal）。
-func goalBadge(snapshot application.Snapshot) string {
+func goalBadge(snapshot protocol.Snapshot) string {
 	if goal := snapshot.Runtime.GoalGovernance; goal != nil && goal.Active {
 		return "goal"
 	}

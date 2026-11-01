@@ -4,20 +4,20 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/RedHuang-0622/seelex/application"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 const suggWindowSize = 8
 
-func renderSuggestions(suggestions []application.Suggestion, selected, offset, width int, input string) string {
+func renderSuggestions(suggestions []dto.Suggestion, selected, offset, width int, input string) string {
 	count := len(suggestions)
 	if count == 0 {
 		return ""
 	}
 	// 前缀来自输入本身（与 acceptSuggestion 同一条口径：sigil 契约在 application）。
-	trigger := application.SigilOf(input)
+	trigger := dto.SigilOf(input)
 	if trigger == "" {
-		trigger = application.SigilCommand
+		trigger = dto.SigilCommand
 	}
 	if selected < offset {
 		offset = selected

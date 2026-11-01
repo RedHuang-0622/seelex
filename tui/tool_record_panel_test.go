@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/application"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // tool_record_panel_test.go — 工具记录的 TUI 只读面（2026-10-15）。
@@ -17,10 +17,10 @@ import (
 // toolRecordFakeApp 在 fakeApp 之上补工具记录读面。
 type toolRecordFakeApp struct {
 	*fakeApp
-	board application.ToolRecordBoard
+	board protocol.ToolRecordBoard
 }
 
-func (app *toolRecordFakeApp) Board() application.ToolRecordBoard { return app.board }
+func (app *toolRecordFakeApp) Board() protocol.ToolRecordBoard { return app.board }
 
 // deps 在 fakeApp 的端口上再绑定工具记录读面。
 func (app *toolRecordFakeApp) deps() Dependencies {
@@ -32,16 +32,16 @@ func (app *toolRecordFakeApp) deps() Dependencies {
 func TestToolRecordPanelRendersSuccessFailureAndTopReason(t *testing.T) {
 	app := &toolRecordFakeApp{
 		fakeApp: newFakeApp(),
-		board: application.ToolRecordBoard{
+		board: protocol.ToolRecordBoard{
 			Enabled: true, Total: 12, Success: 9, Failure: 3,
-			Tools: []application.ToolRecordStat{
+			Tools: []protocol.ToolRecordStat{
 				{
 					Tool: "bash", Success: 8, Failure: 2, Total: 10,
 					LastAt:  time.Date(2026, 10, 15, 21, 10, 0, 0, time.UTC),
-					Reasons: []application.ToolRecordReason{{Reason: "timeout", Count: 2}},
+					Reasons: []protocol.ToolRecordReason{{Reason: "timeout", Count: 2}},
 				},
 				{Tool: "read_file", Success: 1, Failure: 1, Total: 2,
-					Reasons: []application.ToolRecordReason{{Reason: "not-found", Count: 1}}},
+					Reasons: []protocol.ToolRecordReason{{Reason: "not-found", Count: 1}}},
 			},
 		},
 	}
@@ -58,11 +58,11 @@ func TestToolRecordPanelRendersSuccessFailureAndTopReason(t *testing.T) {
 
 // 关着计数 / 没记过 / 未装配读面 → 整块不出现。
 func TestToolRecordPanelStaysSilentWhenDisabledOrUnwired(t *testing.T) {
-	disabled := &toolRecordFakeApp{fakeApp: newFakeApp(), board: application.ToolRecordBoard{Total: 3, Success: 3}}
+	disabled := &toolRecordFakeApp{fakeApp: newFakeApp(), board: protocol.ToolRecordBoard{Total: 3, Success: 3}}
 	if lines := NewModel(disabled.deps()).toolRecordLines(); len(lines) != 0 {
 		t.Fatalf("计数关着时不该出现看板：%v", lines)
 	}
-	empty := &toolRecordFakeApp{fakeApp: newFakeApp(), board: application.ToolRecordBoard{Enabled: true}}
+	empty := &toolRecordFakeApp{fakeApp: newFakeApp(), board: protocol.ToolRecordBoard{Enabled: true}}
 	if lines := NewModel(empty.deps()).toolRecordLines(); len(lines) != 0 {
 		t.Fatalf("没记过时不该出现空看板：%v", lines)
 	}
@@ -75,9 +75,9 @@ func TestToolRecordPanelStaysSilentWhenDisabledOrUnwired(t *testing.T) {
 func TestToolRecordPanelSurfacesLedgerError(t *testing.T) {
 	app := &toolRecordFakeApp{
 		fakeApp: newFakeApp(),
-		board: application.ToolRecordBoard{
+		board: protocol.ToolRecordBoard{
 			Enabled: true, Total: 1, Success: 1,
-			Tools:       []application.ToolRecordStat{{Tool: "bash", Success: 1, Total: 1}},
+			Tools:       []protocol.ToolRecordStat{{Tool: "bash", Success: 1, Total: 1}},
 			LedgerError: "open tool-record.jsonl: access denied",
 		},
 	}

@@ -10,15 +10,17 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/RedHuang-0622/seelex/application"
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
 const maxPasteChars = 200 // 超过此字符数视为粘贴
 
 type Model struct {
 	deps           Dependencies
-	snapshot       application.Snapshot
-	subscription   application.Subscription
+	snapshot       protocol.Snapshot
+	subscription   event.Subscription
 	textarea       textarea.Model
 	viewport       viewport.Model
 	suggMode       bool
@@ -45,6 +47,9 @@ type Model struct {
 	// 面板内容全来自会话快照（团队看板在 Snapshot.Runtime.TeamworkBoard），不再有
 	// "异步取回的团队视图"与它的 loading/err 三态。
 	panel string
+	// historyAnchor 是自动翻页的视口守恒锚点（history.go）：请求发出时记下，
+	// 下一页回来后按它平移视口。nil = 没有待守恒的翻页。
+	historyAnchor *historyAnchor
 }
 
 func NewModel(deps Dependencies) Model {
@@ -92,7 +97,7 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		model.uiError = ""
 		model.syncInteractionSelection()
 		model.syncView()
-		if message.event.Kind == application.EventExitRequested {
+		if message.event.Kind == event.EventExitRequested {
 			model.quitting = true
 			return model, tea.Quit
 		}
@@ -113,6 +118,22 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		model.queueFocus = false
 		return model, nil
+	case loadMoreMsg:
+		if message.err != nil {
+			model.uiError = message.err.Error()
+			model.historyAnchor = nil
+			model.syncView()
+			return model, nil
+		}
+		// 翻页已完成（owner 侧同步执行）：重取快照后按锚点守恒视口。
+		// 随后 owner 推的 snapshot_changed 事件会再刷一次，两次读到的是同一份内容。
+		model.snapshot = model.deps.Snapshot.Snapshot()
+		model.syncView()
+		if model.historyAnchor != nil {
+			model.applyHistoryAnchor(*model.historyAnchor)
+			model.historyAnchor = nil
+		}
+		return model, waitApplicationEvent(model.subscription)
 	case submitResultMsg:
 		if message.err != nil {
 			model.uiError = message.err.Error()
@@ -126,7 +147,6 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 
 // windowed 报告可见窗口是否已离开尾部（用户在回看更早历史）：口径与前端
 // historyWindowed 一致——durable 条数不计 system 引导消息。
-
 func (model Model) windowed() bool {
 	total := model.snapshot.TotalMessages
 	if total <= 0 {
@@ -256,7 +276,7 @@ func (model Model) handleKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if model.ready {
 			model.viewport.HalfPageUp()
 			if model.viewport.AtTop() && model.snapshot.HasMoreHistory {
-				return model, loadMoreHistory(model.deps.History, 0)
+				return model.loadOlder()
 			}
 		}
 		return model, nil
@@ -269,7 +289,7 @@ func (model Model) handleKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if model.ready {
 			model.viewport.GotoTop()
 			if model.snapshot.HasMoreHistory {
-				return model, loadMoreHistory(model.deps.History, 0)
+				return model.loadOlder()
 			}
 		}
 		return model, nil
@@ -499,7 +519,7 @@ func (model *Model) foldPaste(old, newVal string) {
 func (model *Model) afterInput() {
 	value := model.textarea.Value()
 	wasSuggestion := model.suggMode
-	model.suggMode = application.HasSigilPrefix(value) && !strings.Contains(value, " ")
+	model.suggMode = dto.HasSigilPrefix(value) && !strings.Contains(value, " ")
 	if model.suggMode && !wasSuggestion {
 		model.suggIdx, model.suggOffset = 0, 0
 	}
@@ -528,12 +548,12 @@ func (model Model) autoResizeTextarea() Model {
 	return model
 }
 
-func (model Model) acceptSuggestion(suggestion application.Suggestion) Model {
+func (model Model) acceptSuggestion(suggestion dto.Suggestion) Model {
 	// 前缀取自输入本身（sigil 契约是 application 的事实源，TUI 不再自持一份字符表）；
 	// 输入前缀不可解析时退回 `/`（与面板默认一致）。
-	trigger := application.SigilOf(model.textarea.Value())
+	trigger := dto.SigilOf(model.textarea.Value())
 	if trigger == "" {
-		trigger = application.SigilCommand
+		trigger = dto.SigilCommand
 	}
 	model.textarea.SetValue(trigger + suggestion.Text + " ")
 	model.textarea.CursorEnd()
