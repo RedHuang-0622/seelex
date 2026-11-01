@@ -280,7 +280,7 @@ func TestHelloRejectsWrongProtoVersion(t *testing.T) {
 func TestUnknownMethodIsRejectedWithoutKillingConnection(t *testing.T) {
 	h := newHarness(t)
 	c := h.dial()
-	c.writeRaw(`{"v":1,"id":"c9","method":"nope.do","params":{}}`)
+	c.writeRaw(`{"v":2,"id":"c9","method":"nope.do","params":{}}`)
 	reply := c.read()
 	expectCode(t, reply, contracthub.LocalCodeUnknownMethod)
 
@@ -301,8 +301,8 @@ func TestNotImplementedMethodsAreExplicit(t *testing.T) {
 	// SESSION_NOT_FOUND（显式拒绝），所以它们不再属于"未实现"。
 	// 仍然未实现的是：交互答复（P5）与板→宿主的下行（驱动不该发）。
 	for _, method := range []string{
-		contracthub.MethodInteractionAnswer,
 		contracthub.MethodHostDeliver,
+		contracthub.MethodHostInterrupt,
 	} {
 		reply := c.request(method, map[string]any{})
 		expectCode(t, reply, LocalCodeMethodNotImplemented)
@@ -345,14 +345,17 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"host.register",
 		"host.subsession.exited",
 		"host.subsession.spawned",
+		"interaction.answer",
 		"observer.ack",
 		"observer.register",
 		"observer.unregister",
 		"session.create",
 		"session.evict",
+		"session.history",
 		"session.list",
 		"session.pin",
 		"session.resume",
+		"session.snapshot",
 		"session.unpin",
 		"turn.off",
 		"turn.on",

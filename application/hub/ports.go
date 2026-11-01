@@ -108,3 +108,41 @@ type HostDirectory interface {
 	Lookup(ctx context.Context, sessionID string) (contracthub.UPID, error)
 	List(ctx context.Context) ([]contracthub.UPID, error)
 }
+
+// ErrSessionReadsNotWired 表示板子没有装配会话只读端口：此时
+// `session.snapshot` / `session.history` 一律显式回 METHOD_NOT_IMPLEMENTED，
+// **不得**回一条空页——空页会让驱动显示"这个会话没有历史"，而那是假事实。
+var ErrSessionReadsNotWired = errors.New("hub: session reads port not wired")
+
+// SessionContent 是一次会话只读的结果（板的读面事实）。
+//
+// 这里的字段是**线上形状需要的最小集**：驱动要渲染行、要翻页坐标、要知道是否
+// 到头。进程内视图状态（选中项、草稿、锁、取消函数）不上线。
+type SessionContent struct {
+	SessionID string
+	// Title / State 来自索引行（派生数据）；与存储冲突时以 store 为准，
+	// 但那是读端的事——板子报告它索引里的事实。
+	Title string
+	// WindowSize 是这块板的窗口口径（limits.history_window）。
+	WindowSize int
+	// Limit 是这次实际取的条数（<= WindowSize）。
+	Limit int
+	// Rows 按 RowSeq 升序。
+	Rows []contracthub.ConversationRow
+	// HasMore 表示最老一行之前还有行；SeamFound 表示请求的 before_seq 存在。
+	HasMore   bool
+	SeamFound bool
+}
+
+// SessionReads 是会话内容的只读端口（owner：数据根的存储读面）。
+//
+// 语义要求（判据在 server 侧测试里）：
+//   - Snapshot 取**最新** limit 行，按 RowSeq 升序；
+//   - History 取"以 before_seq 为最后一行"的一页（**含接缝行**），
+//     before_seq=0 表示最新一页；相邻两页因此必然重叠 >=1 行；
+//   - 会话不存在返回 ErrSessionNotFound（映射 SESSION_NOT_FOUND）；
+//   - 不许在端口里改窗口语义：limit 已由调用方按 NormalizeReadLimit 收敛。
+type SessionReads interface {
+	Snapshot(ctx context.Context, sessionID string, limit int) (SessionContent, error)
+	History(ctx context.Context, sessionID string, beforeSeq uint64, limit int) (SessionContent, error)
+}

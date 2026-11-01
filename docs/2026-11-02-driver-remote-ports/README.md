@@ -98,3 +98,76 @@ go test ./driver/... ./test/ -run 'TestDriverPortsOverHubPipe|TestDriverPackages
 go list -deps github.com/RedHuang-0622/seelex/driver/... | Select-String 'seelex/'
 go list -deps ./tui | Select-String 'seelex/(application|store|backend)'   # 判据 2 的"改之前"
 ```
+
+## 7. 本轮落地（wi-p4-driver-read）：三个线上方法 + ProtoVersion=2
+
+leader 裁决：同意为驱动读面扩协议（只加不删，D25）。本轮把缺口补到**协议 + 客户端 +
+板侧处理器**三层；TUI 绑定切换见 §7.3（未完成，原因写在那一节）。
+
+| 层 | 文件 | 内容 |
+|---|---|---|
+| 契约 | `contract/hub/read.go` | `session.snapshot` / `session.history` 帧形状、`ReadWindow`、`ConversationRow`（行身份）、`InteractionView`（待决项投影）、`NormalizeReadLimit` |
+| 契约 | `contract/hub/version.go` | `ProtoVersion` 1 → 2（版本史写明"只因新增方法名"） |
+| 契约 | `contract/hub/resolve.go` | `HostResolveParams`（`host.resolve` 下行，含幂等键） |
+| 端口 | `driver/port/read.go` | `Reads`（`Snapshot`/`History`）+ `Answers`（`AnswerInteraction`）+ 投影 DTO（只 import 标准库） |
+| 客户端 | `driver/hubclient/read.go` | 三个方法的线上实现 + `CodeOf(err)` 取协议错误码 |
+| 板 | `application/hub/server/read_rpc.go` | 三个方法的处理器；`Reads` 未装配时显式 `METHOD_NOT_IMPLEMENTED` |
+| 板 | `application/hub/ports.go` | `SessionReads` 端口 + `SessionContent` + `ErrSessionReadsNotWired` |
+| 板 | `application/hub/server/lru*.go` | `sessionBusyState.prompts`：待决项的可读投影（`host.approval.open` 带来，结案时清掉） |
+| 装配 | `boot/hub.go`、`infra/hub/main.go` | `HistoryWindow` 从 `kernel/limit.Get().HistoryWindow` 进服务端（窗口口径只有这一处） |
+| 宿主 | `boot/sessiond_host.go` | `ReportApprovalOpenWithPrompt`（带 question/options/risk/tool/preview/timeout） |
+
+### 7.1 `driver/port` 投影 ↔ `application.Snapshot` 字段对齐表
+
+`application.Snapshot` 是 `contract/protocol.Snapshot` 的别名（`application/application.go:37`），
+里面混着**进程内视图状态**。驱动投影只放"渲染这一屏 + 翻页 + 裁决"需要的字段，
+其余明确**不上线**。
+
+| `application.Snapshot` 字段 | `driver/port` 对应 | 口径 |
+|---|---|---|
+| `Session.ID` / `State` | `Snapshot.SessionID` / `State` | 索引行是派生数据；板子报告它索引里的事实 |
+| `Session.Title` | `Snapshot.Title` | 同上；`content.Title` 优先于索引行 |
+| `Conversation []Message` | `Snapshot.Rows` / `HistoryPage.Rows` | 线上只带 `row_seq`/`row_id`/`role`/`content`/`at`；**行身份必须上线**（锚点靠行，不靠 `scrollHeight`） |
+| `ConversationWindow`（= `limits.history_window`） | `Window.WindowSize` | 同一个数；`Window.Limit` 是本次实际取的条数（`NormalizeReadLimit` 收敛） |
+| `HistoryOffset` / `TotalMessages` | `Window.NextBeforeSeq` | 线上给**坐标**不给偏移量：偏移量在并发写入下会漂 |
+| `HasMoreHistory` / `HasMore` | `Window.HasMore` | 同义 |
+| `Interaction *Interaction` | `Snapshot.Interaction *Interaction` | 与 `contract/approval.go` 的 `ApprovalRequest` 同形；`TimeoutMS` → `Timeout time.Duration` |
+| `Chat.Running` / `RequestID` / `InputQueue` / `QueuedCount` | **未上线** | 回合真实起止只认 `event{turn.*}`（D16）；队列编辑属 `session.queue.*`（P5） |
+| `Task` / `Runtime` / `Capabilities` / `Plan*` / `Sessions[]` 目录 | **未上线**（目录走 `session.list`） | 要就按方法一个个扩，不塞进 snapshot |
+| `ReadFiles` / `ReviewRequest` / `Workspaces` / `SessionWorkspaces` | **未上线** | GUI 侧的面，P5 之后再定 |
+| `Revision` / `ConversationRevision` | **未上线** | 进程内 CAS 令牌；线上用 `row_seq` / 推送 `seq` |
+
+"未上线"不是遗漏，是为了**不造第二份真相**：这些字段一旦拷进驱动投影就会各自演化，
+两份不一致时没人能说出哪份是真的。
+
+### 7.2 判据对照（本轮）
+
+| 判据 | 状态 | 证据 |
+|---|---|---|
+| 3) snapshot 条数 = `limits.history_window`；history 连续 3 页有重叠无空洞 | **已达**（注入只读端口的端到端） | `test/driver_read_ports_test.go`（真 hub + 真 hubclient）：`rows=200 window_size=200 limit=200 has_more=true`（`limits.history_window=200`）；三页 `p1=[216..255] p2=[177..216] p3=[138..177]`，相邻页末/首同一行 |
+| 4) `interaction.answer` 真能裁决，错误码与既有语义一致 | **已达** | 同上：`accepted=true`，宿主收到 `host.resolve{decision=dec-read-1 option=approve client_msg=m-read-1}`；未知待决项 → `SESSION_NOT_FOUND`，非法选项 → `BAD_FRAME` |
+| 5) ProtoVersion=2，旧客户端握手得 `VERSION_UNSUPPORTED` | **已达** | `contract/hub/read_test.go`（v1 帧解码被拒 + 编码侧拦 + 旧 `HubUPID.Validate` 失败）；`application/hub/server/server_test.go:TestHelloRejectsWrongProtoVersion` |
+| 2) `go list -deps ./tui` 不再有实现包 | **未达** | 见 §7.3：`tui/dependencies.go` 仍引用 `application.Snapshot` 等共享类型 |
+| 1) TUI 全流程经驱动端口 | **未达** | 同上；接口面已就绪（`driver/port.Reads`/`Answers` + `hubclient` 实现），但 `boot/frontend_tui.go` 仍走进程内装配 |
+| 6) `go build ./...` + 指定包 `-race` | 见提交说明 | — |
+
+### 7.3 仍未做（如实说明）
+
+1. **store 侧的 `SessionReads` 适配器**。板子的会话内容读面还没落到 `store`：
+   `store/session` 的读是 message shard + head 那一套（`ReadMessageRowsAt` /
+   `MessageShardName` / `ParseMessageShardName`），要按 `row_seq` 反向取"以某行为
+   末行的一页"，需要一层分片路由 + head 读取。**没有它，真实 hub 上
+   `session.snapshot` / `session.history` 仍回 `METHOD_NOT_IMPLEMENTED`**
+   （`hello.features.read_api = not_wired`）；判据 3 的证据目前来自注入端口的端到端
+   测试，而不是盘上真实数据。
+2. **TUI 切管道**。`tui.Dependencies` 的十个端口仍引用 `application.Snapshot` /
+   `application.Subscription` / `application.Suggestion` / `application.ToolRecordBoard`，
+   这四个类型是 `go list -deps ./tui` 拖进 `application/assembly`、`store/session`、
+   `backend/engine/*` 的唯一入口。切开必须：把 `tui` 的视图结构改成本地投影（或直接用
+   `driver/port` DTO），并把 `boot/frontend_tui.go` 的十个绑定改成 `hubclient` + 适配器；
+   同时 `tui` 的 5 个测试文件（`tui_test.go`、`goalteam_test.go`、`queue_edit_test.go`、
+   `team_board_panel_test.go`、`tool_record_panel_test.go`）要跟着换。这是一次"改视图层
+   类型"的重构，不是改一行绑定——本轮没有动它，因为半切的 TUI（历史与快照变空）会直接
+   违反判据 1 的"可见行为不变"取向。
+3. `Completion`（补全）/ `Effort`（档位）/ `Queue`（排队编辑）/ `ToolRecord`（工具看板）
+   四项仍无线上方法：各自是"旋钮"或"看板"，缺它们 TUI 仍可用（灰置提示）。

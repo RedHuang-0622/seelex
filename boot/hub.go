@@ -72,6 +72,13 @@ type HubOptions struct {
 	// Launcher 是"把已淘汰会话拉起来"的端口（wi-p3-lru 的唤醒）。空 = 不能唤醒：
 	// turn.on 指向没有宿主的会话时会显式回 HOST_UNREACHABLE，绝不假装受理。
 	Launcher apphub.HostLauncher
+	// Reads 是驱动读面的会话内容端口（wi-p4-driver-read）。空 = 未装配：
+	// session.snapshot / session.history 显式回 METHOD_NOT_IMPLEMENTED。
+	// **store 侧适配器尚未落地**，见 docs/2026-11-02-driver-remote-ports/README.md §7。
+	Reads apphub.SessionReads
+	// HistoryWindow 是驱动读面的窗口口径（`limits.history_window`，出厂 200），
+	// 由入口从 kernel/limit 读进来；零值 = 服务端用契约出厂值。
+	HistoryWindow int
 	// SessiondBinary 是唤醒时要拉起的宿主可执行文件（P3）。空 = 探测
 	// SEELEX_SESSIOND_BIN 或 hub 同目录下的 seelex-sessiond；见 HubHostLauncher。
 	SessiondBinary string
@@ -218,9 +225,13 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		Journal:  journal,
 		Limits:   opts.Limits,
 		Launcher: opts.Launcher,
-		Listener: listener,
-		Now:      opts.Now,
-		Out:      opts.Out,
+		Reads:    opts.Reads,
+		// 读面的窗口口径从这里进服务端：入口（infra/hub）把它从 kernel/limit 的
+		// limits.history_window 读进来，服务端只认这一个数。
+		HistoryWindow: opts.HistoryWindow,
+		Listener:      listener,
+		Now:           opts.Now,
+		Out:           opts.Out,
 	})
 	if err != nil {
 		_ = listener.Close()

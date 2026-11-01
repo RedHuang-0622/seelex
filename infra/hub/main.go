@@ -14,6 +14,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/boot"
 	"github.com/RedHuang-0622/seelex/internal/buildinfo"
+	"github.com/RedHuang-0622/seelex/kernel/limit"
 )
 
 // 退出码是脚本可依赖的契约：
@@ -54,6 +55,9 @@ func main() {
 		PipePath:      *pipePath,
 		StorePath:     *storePath,
 		DebugEndpoint: *debugEndpoint,
+		// 驱动读面的窗口口径唯一来源：kernel/limit 的 limits.history_window（出厂 200）。
+		// 不在 hub 里另写一个数字——两边各写一份，第一次改配置就会漂。
+		HistoryWindow: limit.Get().HistoryWindow,
 	}
 
 	switch {

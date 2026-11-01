@@ -26,9 +26,9 @@ var (
 
 // Frame 是线协议的一行（实施规格 §3「帧」）：
 //
-//	{"v":1,"id":"c7","method":"turn.on","params":{...}}
-//	{"v":1,"id":"c7","result":{...}}
-//	{"v":1,"id":"c7","error":{"code":"LEASE_HELD","message":"...","remedy":"..."}}
+//	{"v":2,"id":"c7","method":"turn.on","params":{...}}
+//	{"v":2,"id":"c7","result":{...}}
+//	{"v":2,"id":"c7","error":{"code":"LEASE_HELD","message":"...","remedy":"..."}}
 //
 // 约束：一行一条 JSON；未知字段**忽略**（向前兼容）；未知方法**显式拒绝**。
 type Frame struct {

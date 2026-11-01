@@ -453,6 +453,21 @@ func (h *SessiondHost) ReportApprovalOpen(decisionID string) error {
 		map[string]any{"upid": h.upid, "decision_id": decisionID}, nil)
 }
 
+// ReportApprovalOpenWithPrompt 上报决策点**并带上它的可读投影**
+// （question / options / risk / tool / preview / timeout）。
+//
+// 为什么必须带：板子只记 decision_id 时，驱动只能显示"等你审批"四个字，
+// 人要么盲批要么去翻日志——这两种都不是"最小成本掌控最全面信息"。
+// 带投影后 `session.snapshot` 就能直接渲染成一张可拍板的卡，
+// `interaction.answer` 也有了合法选项表可校验。
+func (h *SessiondHost) ReportApprovalOpenWithPrompt(decisionID string, prompt *contracthub.InteractionView) error {
+	params := map[string]any{"upid": h.upid, "decision_id": decisionID}
+	if prompt != nil {
+		params["interaction"] = prompt
+	}
+	return h.client.call(contracthub.MethodHostApprovalOpen, params, nil)
+}
+
 // ReportApprovalClosed 上报决策点结案（host.approval.closed）。
 func (h *SessiondHost) ReportApprovalClosed(decisionID, optionID string) error {
 	return h.client.call(contracthub.MethodHostApprovalClosed,

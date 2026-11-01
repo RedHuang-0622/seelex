@@ -102,7 +102,7 @@ func TestHubUPIDValidateRejectsMissingBootID(t *testing.T) {
 
 // 判据 3 前半：反序列化未知字段被忽略且不失败。
 func TestDecodeFrameIgnoresUnknownFields(t *testing.T) {
-	line := []byte(`{"v":1,"id":"c1","method":"turn.on","params":{"session_id":"s1"},"future_field":{"x":1},"trace_id":"t-9"}`)
+	line := []byte(`{"v":2,"id":"c1","method":"turn.on","params":{"session_id":"s1"},"future_field":{"x":1},"trace_id":"t-9"}`)
 	frame, err := hub.DecodeFrame(line)
 	if err != nil {
 		t.Fatalf("未知字段导致解码失败：%v", err)
@@ -125,7 +125,7 @@ func TestDecodeFrameIgnoresUnknownFields(t *testing.T) {
 
 // 判据 3 后半：未知 method 返回显式错误，不得静默成功。
 func TestDecodeFrameRejectsUnknownMethod(t *testing.T) {
-	line := []byte(`{"v":1,"id":"c2","method":"turn.explode","params":{}}`)
+	line := []byte(`{"v":2,"id":"c2","method":"turn.explode","params":{}}`)
 	frame, err := hub.DecodeFrame(line)
 	if err == nil {
 		t.Fatalf("未知方法被静默接受：%+v", frame)
@@ -140,13 +140,13 @@ func TestDecodeFrameRejectsUnknownMethod(t *testing.T) {
 	if code := unknown.ProtocolError().Code; code != hub.LocalCodeUnknownMethod {
 		t.Fatalf("未知方法回执 code = %q，期望 %q", code, hub.LocalCodeUnknownMethod)
 	}
-	if _, err := hub.EncodeFrame(hub.Frame{V: 1, Method: "turn.explode"}); !hub.IsUnknownMethod(err) {
+	if _, err := hub.EncodeFrame(hub.Frame{V: hub.ProtoVersion, Method: "turn.explode"}); !hub.IsUnknownMethod(err) {
 		t.Fatalf("编码未知方法未被拒绝：%v", err)
 	}
 	if _, err := hub.NewRequestFrame("c3", "board.state", nil); err != nil {
 		t.Fatalf("已知方法构造失败：%v", err)
 	}
-	if _, err := hub.DecodeFrame([]byte(`{"v":2,"id":"c4","method":"hello"}`)); !errors.Is(err, hub.ErrVersionMismatch) {
+	if _, err := hub.DecodeFrame([]byte(`{"v":1,"id":"c4","method":"hello"}`)); !errors.Is(err, hub.ErrVersionMismatch) {
 		t.Fatalf("协议版本不匹配未被拒绝：%v", err)
 	}
 	if _, err := hub.DecodeFrame([]byte("   ")); !errors.Is(err, hub.ErrEmptyFrame) {
@@ -315,6 +315,7 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			"hello", "turn.on", "turn.off", "interaction.answer",
 			"session.create", "session.resume", "session.evict", "session.pin", "session.unpin", "session.list",
 			"observer.register", "observer.ack", "observer.unregister", "board.state",
+			"session.snapshot", "session.history",
 		},
 		hub.DirectionBoardToDriver: {
 			"event", "session_state", "board_event", "gap", "replay", "synced", "error",
@@ -351,8 +352,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 36 {
-		t.Fatalf("方法总数 = %d，期望 36", len(seen))
+	if len(seen) != 38 {
+		t.Fatalf("方法总数 = %d，期望 38", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")

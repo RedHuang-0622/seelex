@@ -214,6 +214,10 @@ func wakeFailure(err error, sessionID string) *contracthub.ProtocolError {
 type hostApprovalParams struct {
 	UPID       contracthub.UPID `json:"upid"`
 	DecisionID string           `json:"decision_id"`
+	// Interaction 是待决项的线上投影（question/options/risk/tool/preview/timeout）。
+	// 可选：旧宿主只带 decision_id 时板子仍记"决策点开着"，但驱动渲染不出选项表，
+	// 于是无法裁决——所以新宿主必须带（见 boot/sessiond_host.go 的 ReportApprovalOpen）。
+	Interaction *contracthub.InteractionView `json:"interaction,omitempty"`
 	// 关闭时带选了哪个选项（板不解释业务，只记"这个决策点结案了"）。
 	OptionID string `json:"option_id,omitempty"`
 }
@@ -237,6 +241,9 @@ func handleHostApprovalOpen(ctx context.Context, s *Server, _ *connState, frame 
 	durable := s.appendBusyFact(ctx, upid.SessionID, contracthub.HostEventApprovalOpened,
 		contracthub.ApprovalEventPayload{DecisionID: params.DecisionID, Epoch: upid.Epoch})
 	s.noteApproval(upid.SessionID, params.DecisionID, true)
+	// 待决项的可读投影：没有它，驱动只能显示"等你审批"四个字，
+	// interaction.answer 也就没有合法选项可传（人拍不了板）。
+	s.noteInteractionPrompt(upid.SessionID, params.DecisionID, params.Interaction)
 	s.logf("approval.open: session=%s decision=%s durable=%v",
 		upid.SessionID, params.DecisionID, durable)
 	return map[string]any{
@@ -262,6 +269,8 @@ func handleHostApprovalClosed(ctx context.Context, s *Server, _ *connState, fram
 	durable := s.appendBusyFact(ctx, upid.SessionID, contracthub.HostEventApprovalClosed,
 		contracthub.ApprovalEventPayload{DecisionID: params.DecisionID, OptionID: params.OptionID, Epoch: upid.Epoch})
 	s.noteApproval(upid.SessionID, params.DecisionID, false)
+	// 结案：待决项的投影必须一起消失，否则驱动会拿到一条已经无效的决策点。
+	s.clearInteractionPrompt(upid.SessionID, params.DecisionID)
 	s.logf("approval.closed: session=%s decision=%s option=%s durable=%v",
 		upid.SessionID, params.DecisionID, params.OptionID, durable)
 	return map[string]any{"pinned": false, "durable": durable}, nil
