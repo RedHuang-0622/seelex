@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -84,6 +85,14 @@ type Options struct {
 	WriteTimeout time.Duration
 	// Out 是服务端日志去处（连接建立/拒绝一行）；nil 表示不输出。
 	Out io.Writer
+	// Reads 是会话内容的只读端口（wi-p4-driver-read，wire 方法 session.snapshot /
+	// session.history）。**nil = 未装配**：这两个方法一律显式回
+	// METHOD_NOT_IMPLEMENTED——绝不回空页（空页会被驱动显示成"这个会话没有历史"）。
+	Reads apphub.SessionReads
+	// HistoryWindow 是驱动读面的窗口口径（`limits.history_window`，出厂 200）。
+	// 零值 = contracthub.DefaultReadLimit。**只此一处**：limit 收敛一律走
+	// contracthub.NormalizeReadLimit，别处不再写第二个 200。
+	HistoryWindow int
 }
 
 // Server 是一个监听端 + 若干连接的集合。
@@ -167,6 +176,11 @@ func New(opts Options) (*Server, error) {
 	}
 	if opts.WriteTimeout <= 0 {
 		opts.WriteTimeout = DefaultWriteTimeout
+	}
+	if opts.HistoryWindow <= 0 {
+		// 装配没给窗口时用契约里的出厂值（与 limits.history_window 出厂一致），
+		// 不在 server 里另写一个数字。
+		opts.HistoryWindow = contracthub.DefaultReadLimit
 	}
 	return &Server{
 		opts:  opts,
@@ -576,6 +590,16 @@ func (s *Server) handleHello(state *connState, frame contracthub.Frame) (*helloR
 		// backpressure 同理：写超时上界值（"0" 表示没上界，属装配缺陷）。
 		"backpressure":  "wi-p3-backpressure",
 		"write_timeout": s.opts.WriteTimeout.String(),
+		// read_api（wi-p4-driver-read，ProtoVersion=2）：驱动读面是否接线。
+		// "not_wired" 时 session.snapshot / session.history 会显式回
+		// METHOD_NOT_IMPLEMENTED——驱动据此在 UI 上灰掉历史面板，而不是显示"没有历史"。
+		"read_api": func() string {
+			if s.opts.Reads == nil {
+				return "not_wired"
+			}
+			return "wi-p4-driver-read"
+		}(),
+		"history_window": strconv.Itoa(s.opts.HistoryWindow),
 	}
 	// push_assembled 让运维一眼分清"这块板不会推"与"这块板没装配扇出器"：
 	// 两者在线上都表现为 observer.register 失败，但成因完全不同。

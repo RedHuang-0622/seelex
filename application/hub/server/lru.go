@@ -100,9 +100,13 @@ type WakeRecord struct {
 //   - Subessions：host.subsession.spawned / exited 的计数；
 //   - 用户 pin 在索引行（PinReasons），不属于本结构（它要跨重启保留）。
 type sessionBusyState struct {
-	turns       map[string]struct{}
-	declared    map[contracthub.BusyReason]struct{}
-	approvals   map[string]struct{}
+	turns     map[string]struct{}
+	declared  map[contracthub.BusyReason]struct{}
+	approvals map[string]struct{}
+	// prompts 是待决项的**线上投影**（question/options/risk…），来源 host.approval.open。
+	// 没有它，板子只记着"有个决策点开着"，驱动却渲染不出一张能拍板的卡——人只能
+	// 看到"等你审批"四个字，那就还是黑盒。
+	prompts     map[string]contracthub.InteractionView
 	subsessions int
 }
 
@@ -111,6 +115,7 @@ func newSessionBusyState() *sessionBusyState {
 		turns:     make(map[string]struct{}),
 		declared:  make(map[contracthub.BusyReason]struct{}),
 		approvals: make(map[string]struct{}),
+		prompts:   make(map[string]contracthub.InteractionView),
 	}
 }
 

@@ -100,6 +100,8 @@ var (
 	_ port.Catalog      = (*Client)(nil)
 	_ port.Turns        = (*Client)(nil)
 	_ port.Observations = (*Client)(nil)
+	_ port.Reads        = (*Client)(nil)
+	_ port.Answers      = (*Client)(nil)
 )
 
 // Dial 在已连上的 Link 上完成 hello 握手，交回可用的驱动连接。

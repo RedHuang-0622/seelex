@@ -22,6 +22,11 @@ const (
 	MethodObserverUnreg     = "observer.unregister"
 	MethodBoardState        = "board.state"
 
+	// 驱动 → 板：只读面（v2 新增，见 read.go）。窗口口径 = limits.history_window，
+	// 翻页必须含接缝行（相邻页重叠 ≥1 行），否则驱动没有行身份可钉视口。
+	MethodSessionSnapshot = "session.snapshot"
+	MethodSessionHistory  = "session.history"
+
 	// 板 → 驱动（推送面）
 	MethodEvent        = "event"
 	MethodSessionState = "session_state"
@@ -79,6 +84,8 @@ func DriverToBoardMethods() []string {
 		MethodObserverAck,
 		MethodObserverUnreg,
 		MethodBoardState,
+		MethodSessionSnapshot,
+		MethodSessionHistory,
 	}
 }
 

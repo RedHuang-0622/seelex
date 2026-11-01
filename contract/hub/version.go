@@ -14,4 +14,14 @@ package hub
 // 四产物共享 internal/buildinfo.Version，但**协议版本只此一处**：帧头 v、
 // HubUPID.ProtoVersion、endpoint 文件的 proto_version 全用这个值。
 // 不匹配时的唯一处置是显式拒绝（VERSION_UNSUPPORTED），不猜、不降级。
-const ProtoVersion = 1
+//
+// 版本史（每次只记"为什么升"，不记流水）：
+//   - v1：P1/P2/P3 的四张方法表（36 个方法名）+ 帧 v1。
+//   - v2：**新增两个只读方法** `session.snapshot` / `session.history`
+//     （P4 `wi-p4-driver-read`，形状见 `read.go`）。升版理由只有"新增方法名"
+//     一条：旧板子认不出这两个名字，必须让它显式回错（VERSION_UNSUPPORTED /
+//     UNKNOWN_METHOD），而不是让驱动把空回执当成"看到了内容"。
+//     已上线的 36 个方法名、帧字段与 13 个错误码**零改动**（只加不删，D25）；
+//     `interaction.answer` 早就在 v1 的方法表里，本轮只是把它从"声明未实现"
+//     接到真的裁决，**不构成**升版理由。
+const ProtoVersion = 2

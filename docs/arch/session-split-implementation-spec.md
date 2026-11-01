@@ -192,6 +192,33 @@ flowchart TB
 10. go test ./... 与 node --test gui/frontend/dist/*.test.mjs 全绿
 ```
 
+## 8. §3 增补：`ProtoVersion` 1 → 2（wi-p4-driver-read，2026-11-02）
+
+**为什么升**：新增两个方法名 `session.snapshot` / `session.history`（驱动只读面）。
+方法名是身份：旧板子认不出这两个名字，只能显式回错；让旧板子回一条空页等于让驱动
+把"没读到"显示成"这个会话没有历史"。已上线的 36 个方法名、帧字段、13 个错误码
+**零改动**（只加不删，D25）。
+
+**`interaction.answer` 不是升版理由**：它从 v1 起就在方法表里，本轮只是把
+"声明未实现"接到真的裁决路由（板 → `host.resolve` → 宿主审批 broker）。
+
+**形状**（`contract/hub/read.go`）：
+
+| 方法 | 参数 | 回执要点 |
+|---|---|---|
+| `session.snapshot` | `{session_id, limit?}` | `rows[]`（`row_seq`/`row_id`/`role`/`content`）、`window{limit,window_size,has_more,seam_found,next_before_seq}`、`interaction?`（待决项投影）、`state`/`title`/`generated_at` |
+| `session.history` | `{session_id, before_seq?, limit?}` | 同上 `rows[]` + `window` |
+| `interaction.answer` | `{session_id, interaction_id, option_id, client_msg_id?}` | `{accepted, interaction_id, option_id}`；受理 ≠ 生效（生效看 `host.approval.closed`） |
+
+**两条窗口纪律**（写死在契约注释与 `NormalizeReadLimit` 里）：
+
+1. limit 的上限与缺省**只有一处**：`limits.history_window`（出厂 200）。板子在回执里
+   报 `window_size`，驱动不写死数字。
+2. `before_seq` **含接缝行**：一页 = `(before_seq-limit, before_seq]`，下一页的最后一行
+   就是上一页的第一行 → 相邻页必然重叠 ≥1 行，驱动永远有真实行可以钉视口
+   （`docs/2026-09-11-session-history-paging-wheel` 那次整窗翻页丢锚点就是零重叠造成的）。
+
+
 ---
 
 ## 5.1 既有债的边界（影响第 10 条的口径）

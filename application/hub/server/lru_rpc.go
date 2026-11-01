@@ -214,6 +214,10 @@ func wakeFailure(err error, sessionID string) *contracthub.ProtocolError {
 type hostApprovalParams struct {
 	UPID       contracthub.UPID `json:"upid"`
 	DecisionID string           `json:"decision_id"`
+	// Interaction 是待决项的线上投影（question/options/risk/tool/preview/timeout）。
+	// 可选：旧宿主只带 decision_id 时板子仍记"决策点开着"，但驱动渲染不出选项表，
+	// 于是无法裁决——所以新宿主必须带（见 boot/sessiond_host.go 的 ReportApprovalOpen）。
+	Interaction *contracthub.InteractionView `json:"interaction,omitempty"`
 	// 关闭时带选了哪个选项（板不解释业务，只记"这个决策点结案了"）。
 	OptionID string `json:"option_id,omitempty"`
 }
@@ -231,6 +235,9 @@ func handleHostApprovalOpen(_ context.Context, s *Server, _ *connState, frame co
 			"审批必须带完整 UPID（板要把它记到那一任宿主名下）")
 	}
 	s.noteApproval(upid.SessionID, params.DecisionID, true)
+	// 待决项的可读投影：没有它，驱动只能显示"等你审批"四个字，
+	// interaction.answer 也就没有合法选项可传（人拍不了板）。
+	s.noteInteractionPrompt(upid.SessionID, params.DecisionID, params.Interaction)
 	s.logf("approval.open: session=%s decision=%s", upid.SessionID, params.DecisionID)
 	return map[string]any{"pinned": true, "reason": string(contracthub.BusyReasonAwaitingApproval)}, nil
 }
@@ -248,6 +255,8 @@ func handleHostApprovalClosed(_ context.Context, s *Server, _ *connState, frame 
 			"审批结案也要带完整 UPID（分不清是哪一任宿主开的这个决策点）")
 	}
 	s.noteApproval(upid.SessionID, params.DecisionID, false)
+	// 结案：待决项的投影必须一起消失，否则驱动会拿到一条已经无效的决策点。
+	s.clearInteractionPrompt(upid.SessionID, params.DecisionID)
 	s.logf("approval.closed: session=%s decision=%s option=%s",
 		upid.SessionID, params.DecisionID, params.OptionID)
 	return map[string]any{"pinned": false}, nil
