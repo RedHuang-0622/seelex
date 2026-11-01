@@ -37,10 +37,11 @@ func tuiDependencies(components assembly.Components, hub *TUIHub) tui.Dependenci
 
 用例：`test/tui_hub_wire_test.go` / `TestTUIHubSixPortsEndToEnd`。
 真 `boot.RunHub`（`--store` 指向真实数据根、索引冷启动重建）+ 真 store 里 400 行
-消息 + 一条真协议宿主（`host.register` / `host.approval.open`），驱动侧走
-`boot.DialTUIHub`（endpoint 发现 → `hubsrv.Dial` → 拆双工 → `hello`）。
+消息 + 一条真协议宿主（`host.register` / `host.approval.open` / `host.append`），
+驱动侧走 `boot.TUIDriverModel`（= `InitTUI` 在 `SEELEX_TUI_HUB=1` 下走的那个函数：
+endpoint 发现 → `hubsrv.Dial` → 拆双工 → `hello`）。
 
-实测帧日志（`TUIHub.FrameLog()`，一次运行 30 行，节选全量交互序）：
+实测帧日志（`TUIHub.FrameLog()`，一次运行 39 行，全量）：
 
 ```
 → observer.register observer=seelex-tui kind=tui
@@ -50,7 +51,6 @@ func tuiDependencies(components assembly.Components, hub *TUIHub) tui.Dependenci
 ← session.list 1 行 → 进会话 session=sess-tui title="TUI 盘上会话" state=active（最近活跃）
 ← session.snapshot session=sess-tui rows=[201..400] window=200 has_more=true interaction=false
   窗口 older=0 tail=200 行 → 投影 200 行
-← session.snapshot session=sess-tui rows=[201..400] window=200 has_more=true interaction=false
 → turn.on session=sess-tui chars=15
 ← turn.on accepted=true turn_id=turn-sess-tui-1 seq=1
 → session.history session=sess-tui before_seq=201 limit=50
@@ -59,14 +59,19 @@ func tuiDependencies(components assembly.Components, hub *TUIHub) tui.Dependenci
 ← session.snapshot session=sess-tui rows=[201..400] window=200 has_more=true interaction=false
   窗口 older=49 tail=200 行 → 投影 249 行
 ← event session=sess-tui seq=1
-  窗口 older=49 tail=200 行 → 投影 249 行
+  回合运行态 ← turn.started turn_id="turn-1"（ctrl+c 因此可中止）
+← session.snapshot session=sess-tui rows=[201..400] window=200 has_more=true interaction=false
+→ turn.off session=sess-tui turn="turn-1" mode=interrupt
+← turn.off accepted=true seq=1
 ← event session=sess-tui seq=2
+  回合运行态 ← turn.interrupted（回合已结束）
+← event session=sess-tui seq=3
 ← session.snapshot session=sess-tui rows=[201..400] window=200 has_more=true interaction=true
 → interaction.answer session=sess-tui decision=dec-tui-1 option=approve
 ← interaction.answer accepted=true decision=dec-tui-1 seq=0
-→ turn.off session=sess-tui turn="turn-1" mode=interrupt
-← turn.off accepted=true seq=1
 ```
+
+（节选时省掉了重复的 `session.snapshot` 重取行；全量见用例 `t.Logf`。）
 
 交互 → 帧的对应关系：
 
@@ -76,9 +81,23 @@ func tuiDependencies(components assembly.Components, hub *TUIHub) tui.Dependenci
 | 进会话 + 首屏 | `session.snapshot` | `rows=[201..400]`，末行 seq=400（盘上最后一行） |
 | 发一条消息（回车） | `turn.on` | `accepted=true`；宿主收到 `host.deliver{text="你好，板子"}` |
 | 翻历史（Home） | `session.history` | `rows=[152..201]`，`seam_found=true` |
-| 板推一条事件 | `event` | TUI 因此重取 `session.snapshot` |
+| 板推 `turn.started` | `event` → 重取 `session.snapshot` | `Chat.Running=true`、`RequestID="turn-1"` |
+| 中止（ctrl+c） | `turn.off` | `accepted=true`；宿主收到 `host.interrupt` |
+| 板推 `turn.interrupted` | `event` | `Chat.Running` 落回 false |
 | 批一张卡（按 1） | `interaction.answer` | 宿主收到 `host.resolve{decision=dec-tui-1 option=approve}`，broker 收到同一裁决 |
-| 中止（CancelChat） | `turn.off` | 宿主收到 `host.interrupt` |
+
+### 本轮修正：`turn.off` 原本在界面上按不到
+
+第一版把 `Lifecycle` 绑到了 `hub`，但帧是**用例直接调 `driver.CancelChat("turn-1")`
+造出来的**——TUI 自己的 `ctrl+c` 走不到那儿：`tui.Model.handleKey` 只在
+`snapshot.Chat.Running` 为真时进运行态分支，而驱动形态的快照只回**会话进程级**状态
+（`dormant/active/idle`），`Chat` 一直是零值。端口接了、用户按不到，等于没接。
+
+修法（`boot/tui_hub_events.go` 的 `trackTurn`）：回合起止**只**由 `turn.*` 事件折出来
+（`turn.started` → running + `turn_id`；`turn.completed/failed/interrupted` → running
+落回 false），不把 `active` 猜成 running（D16 的原话就是"起止以事件为准"）。用例因此
+改成**按 ctrl+c**、断言宿主收到 `host.interrupt`，判据里那一行 `→ turn.off` 才是
+用户真按得出来的帧。
 
 ## 判据 3：相邻页重叠 ≥1 行（TUI 窗口内实测）
 
@@ -94,17 +113,47 @@ func tuiDependencies(components assembly.Components, hub *TUIHub) tui.Dependenci
 tail（最新一页）"：快照刷新只换 tail，older 保留——否则每按一次键就跳回最新，翻页
 等于没做（这是本轮第一版实现被自己用例抓到的真问题）。
 
-## 判据 4：构建与测试
+## 判据 4：构建与测试（本轮复跑读数）
 
 ```
-go build ./...            = 0
-go build -tags gui ./...  = 0
-go list -deps ./tui | grep -c 'seelex/\(application\|store\|backend\)'  = 0
-go test ./tui/... ./boot/... ./driver/... = ok（tui 2.4s / boot 4.9s）
-go test ./test -run TestTUIHubSixPortsEndToEnd = ok 0.88s
+go build ./...                                  = 0
+go build -tags gui ./...                        = 0
+go vet ./boot/ ./tui/ ./driver/...              = 0
+go test ./tui/... ./boot/...                    = ok（tui 1.958s / boot 6.312s）
+go test ./test -run TestTUI                     = ok（tui_imports + 端到端）
+go list -deps ./tui | seelex/ 前缀的包          = 5（contract/dto、contract/protocol、
+                                                   kernel/event、tui、tui/splash）
+go list -deps ./tui | seelex/(application|store|backend)/ 前缀 = 0
+go test ./test -run TestTUIHubSixPortsEndToEnd -v -count=1 = ok 0.811s（用例 0.37s）
 ```
 
-## 判据 5：剩下四个端口要补的线上方法（交 wi-p4-remote-knobs）
+架构预算（`contract/architecture_test.go`）：`boot/frontend_tui.go` 117 行、
+`boot/tui_hub_ports.go` 472 行、`boot/tui_hub_events.go` 111 行——三条都在预算内，
+`TestBM001FileSizeBudget` 的红仍是那 6 个既有超预算文件（本轮未新增，未改预算表）。
+
+## 判据 5：剩下四个端口要补的线上方法（P6 待补协议）
+
+**缺席是事实约束，不是设计偏好。** 查证方式：`contract/hub/methods.go` 里驱动的
+方法常量逐个列出（`Select-String -Path contract/hub/methods.go -Pattern 'Method[A-Za-z]+\s*=\s*"'`），
+驱动→板一共 16 条：
+
+```
+hello, turn.on, turn.off, interaction.answer,
+session.create, session.resume, session.evict, session.pin, session.unpin, session.list,
+observer.register, observer.ack, observer.unregister, board.state,
+session.snapshot, session.history
+```
+
+四个端口的 owner 方法在这张表里**找不到对应项**：
+
+| 端口 | owner 方法 | 表里对应的方法 | 结论 |
+|---|---|---|---|
+| Completion | `Suggestions(input)` | 无（无 suggest / completion 前缀的任何常量） | 缺 |
+| Effort | `SwitchEffort(level)` | 无（`policy.*` / `effort` 一条都没有） | 缺 |
+| Queue | `ReorderQueuedInput` / `RecallQueuedInput` | 无（`queue.*` 一条都没有） | 缺 |
+| ToolRecord | `Board()` | 无（`toolrecord.*` / `board.*` 只有 `board.state`，那是板自身状态、不是工具记录看板） | 缺 |
+
+所以本轮把四行留在进程内 owner 上：切过去只能拿到 nil，四块界面会同时整块退场。
 
 | 端口 | 需要补的线上方法 | 备注 |
 |---|---|---|

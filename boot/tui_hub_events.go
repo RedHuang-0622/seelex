@@ -13,7 +13,9 @@ package boot
 
 import (
 	"context"
+	"encoding/json"
 
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/driver/port"
 	"github.com/RedHuang-0622/seelex/kernel/event"
 )
@@ -66,6 +68,7 @@ func (h *TUIHub) pump(pushes <-chan port.Push, out chan<- event.Event) {
 		if push.Method == port.PushLocalGap || push.Method == port.PushGap {
 			h.logf("  推送缺口：按快照重取补齐（不做本地增量续传）")
 		}
+		h.trackTurn(push)
 		select {
 		case out <- h.eventOf(push):
 		default:
@@ -86,4 +89,42 @@ func (h *TUIHub) eventOf(push port.Push) event.Event {
 	envelope.Kind = event.EventKind("hub." + push.Method)
 	envelope.Payload = push.Params
 	return envelope
+}
+
+// trackTurn 把 `turn.*` 事件折成回合运行态（D16：起止以事件为准，回执只表示受理）。
+//
+// 为什么非记不可：TUI 的 `ctrl+c` 只在 `Chat.Running` 为真时走 `Lifecycle`
+// （`tui.Model.handleKey` 的运行态分支），而驱动形态的 `session.snapshot` 只回
+// 会话**进程级**状态（dormant/active/idle），没有回合级 running（板上也不该猜）。
+// 不记这两个字段，`turn.off` 端口在界面上就永不可达——接了等于没接。
+//
+// 只认本会话的帧：别的会话的回合不该改当前视图的运行态（`push.SessionID` 由板的
+// 扇出器打上，空串表示板没给归属，按当前会话算）。
+func (h *TUIHub) trackTurn(push port.Push) {
+	view, ok := push.HostEvent()
+	if !ok {
+		return
+	}
+	h.mu.Lock()
+	current := h.sessionID
+	h.mu.Unlock()
+	if current != "" && push.SessionID != "" && push.SessionID != current {
+		return
+	}
+	switch {
+	case view.Kind == contracthub.HostEventTurnStarted:
+		var payload contracthub.TurnStartedPayload
+		if len(view.Payload) > 0 {
+			_ = json.Unmarshal(view.Payload, &payload)
+		}
+		h.mu.Lock()
+		h.running, h.turnID = true, payload.TurnID
+		h.mu.Unlock()
+		h.logf("  回合运行态 ← %s turn_id=%q（ctrl+c 因此可中止）", view.Kind, payload.TurnID)
+	case contracthub.IsTerminalTurnEvent(view.Kind):
+		h.mu.Lock()
+		h.running, h.turnID = false, ""
+		h.mu.Unlock()
+		h.logf("  回合运行态 ← %s（回合已结束）", view.Kind)
+	}
 }

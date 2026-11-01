@@ -70,23 +70,16 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 	upid := host.register(sessionID)
 
 	// ---- 驱动：生产拨号路径（endpoint 发现 + 拆双工 + hello）----
+	//
+	// `boot.TUIDriverModel` 就是 `InitTUI` 在 `SEELEX_TUI_HUB=1` 下走的那个函数：
+	// 判据里的帧与用户按键落到的帧出自同一条装配。
 	var frames bytes.Buffer
-	client, err := boot.DialTUIHub(context.Background(), boot.TUIHubDialOptions{
-		StateDir: stateDir, DriverID: "seelex-tui", Kind: "tui", Out: &frames,
-	})
+	model, driver, err := boot.TUIDriverModel(assembly.Components{}, stateDir, &frames)
 	if err != nil {
-		t.Fatalf("DialTUIHub: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	driver, err := boot.NewTUIHub(boot.TUIHubPortsFromClient(client), boot.TUIHubOptions{
-		DriverID: "seelex-tui", Out: &frames,
-	})
-	if err != nil {
-		t.Fatalf("NewTUIHub: %v", err)
+		t.Fatalf("TUIDriverModel（驱动形态装配）: %v", err)
 	}
 
 	// ---- 判据 1：启动即"列会话 → 进会话 → 读快照"（三次帧都在日志里）----
-	model := boot.TUIHubModel(assembly.Components{}, driver)
 	if got := driver.SessionID(); got != sessionID {
 		t.Fatalf("进会话选中的是 %q，期望 %q（板上唯一的会话）", got, sessionID)
 	}
@@ -147,14 +140,35 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 			page.HistoryOffset, page.HasMoreHistory)
 	}
 
-	// ---- 判据 2b：推送 → 事件 → 重取快照（observer.register 的帧 → 事件 → 快照）----
+	// ---- 判据 2b：推送 → 事件 → 回合运行态 → 重取快照 ----
+	// `turn.started` 是**唯一**让 TUI 进入运行态的事实来源（D16）；板的快照只给
+	// 会话进程级状态。这一步也把 `turn.off` 从"接了但按不到"变成可按下。
 	host.appendEvents(upid, contracthub.HostEvent{
 		Kind: contracthub.HostEventTurnStarted, At: time.Now().UTC(),
 		Payload: []byte(`{"turn_id":"turn-1"}`),
 	})
 	model = awaitEvent(t, model)
+	if running := driver.Snapshot().Chat; !running.Running || running.RequestID != "turn-1" {
+		t.Fatalf("回合运行态投影 = %+v，期望 running=true request_id=turn-1（turn.started 之后）", running)
+	}
 
-	// ---- 判据 2c：板上的待批卡 → TUI 看到它 → 按键裁决（interaction.answer）----
+	// ---- 判据 2c：中止（ctrl+c → Lifecycle → turn.off），宿主收到 host.interrupt ----
+	model, _ = send(t, model, tea.KeyMsg{Type: tea.KeyCtrlC})
+	interrupted, ok := host.nextInbound(5 * time.Second)
+	if !ok || interrupted.Method != contracthub.MethodHostInterrupt {
+		t.Fatalf("宿主没有收到 host.interrupt（got %q ok=%v）", interrupted.Method, ok)
+	}
+	// 回合结束也以事件为准：`turn.interrupted` 之后运行态必须落回 false。
+	host.appendEvents(upid, contracthub.HostEvent{
+		Kind: contracthub.HostEventTurnInterrupted, At: time.Now().UTC(),
+		Payload: []byte(`{"turn_id":"turn-1","reason":"interrupt"}`),
+	})
+	model = awaitEvent(t, model)
+	if running := driver.Snapshot().Chat; running.Running {
+		t.Fatalf("回合运行态 = %+v，期望 running=false（turn.interrupted 之后）", running)
+	}
+
+	// ---- 判据 2d：板上的待批卡 → TUI 看到它 → 按键裁决（interaction.answer）----
 	broker := approval.NewApprovalBroker(nil)
 	decided := make(chan approval.ApprovalDecision, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -212,15 +226,6 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 	}
 	_ = model
 
-	// ---- 判据 2d：中止（turn.off）也有线上帧 ----
-	if !driver.CancelChat("turn-1") {
-		t.Fatalf("turn.off 没有受理（CancelChat=false）")
-	}
-	interrupted, ok := host.nextInbound(5 * time.Second)
-	if !ok || interrupted.Method != contracthub.MethodHostInterrupt {
-		t.Fatalf("宿主没有收到 host.interrupt（got %q ok=%v）", interrupted.Method, ok)
-	}
-
 	// ---- 判据 2 的帧级证据：每次交互一条 method 帧 ----
 	log := strings.Join(driver.FrameLog(), "\n")
 	t.Logf("驱动帧日志（%d 行）：\n%s", len(driver.FrameLog()), log)
@@ -232,6 +237,8 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 		"← synced", "← event",
 		"→ interaction.answer", "← interaction.answer",
 		"→ turn.off", "← turn.off",
+		"回合运行态 ← turn.started",
+		"回合运行态 ← turn.interrupted",
 		"合并后窗口=",
 	} {
 		if !strings.Contains(log, want) {

@@ -20,6 +20,9 @@ package boot
 //     older 原样保留——否则每按一次键就跳回最新，翻页等于没做。
 //  4. **不猜回合运行态**：`Chat.Running` 由 `turn.*` 事件决定（D16），线上快照只给
 //     会话进程级状态（dormant/active/idle…），这里不把 active 翻译成 running。
+//     事件到达时由 `trackTurn`（`tui_hub_events.go`）记下回合起止：不记的话
+//     TUI 的运行态分支永不进入，`turn.off` 端口在界面上**按不到**——接了却不可达，
+//     等于没接。
 
 import (
 	"context"
@@ -78,6 +81,10 @@ type TUIHub struct {
 	lastErr     error
 	last        protocol.Snapshot
 	msgSeq      uint64
+	// running / turnID 是**回合**运行态，只由 `turn.*` 事件驱动（D16：起止以事件
+	// 为准，`turn.on` 的回执只表示受理）。见 `tui_hub_events.go` 的 `trackTurn`。
+	running bool
+	turnID  string
 
 	subMu        sync.Mutex
 	subscription event.Subscription
@@ -303,6 +310,7 @@ func (h *TUIHub) project() protocol.Snapshot {
 	snapshot := protocol.Snapshot{
 		Session:            protocol.SessionState{ID: h.sessionID, Name: h.title, Status: sessionStatusOf(h.state)},
 		Conversation:       messages,
+		Chat:               protocol.ChatState{Running: h.running, RequestID: h.turnID},
 		HistoryOffset:      olderVisible,
 		TotalMessages:      total,
 		HasMoreHistory:     h.hasMore(),
