@@ -60,6 +60,10 @@ type Options struct {
 	Push *apphub.Fanout
 	// Listener 由 boot 装配（Windows 命名管道 / Unix 域套接字）。
 	Listener Listener
+	// Journal 是宿主事件的持久化端口（wi-p2-host）。**nil = 未装配**：此时
+	// host.append 的写权校验通过后仍显式回 METHOD_NOT_IMPLEMENTED——
+	// 不落盘就推等于让驱动看到盘上不存在的事实（判据 4 拦的就是这条）。
+	Journal apphub.EventJournal
 	// Now 可注入，便于测试 hello 与 board.state 的时间戳；nil 用 time.Now。
 	Now func() time.Time
 	// Out 是服务端日志去处（连接建立/拒绝一行）；nil 表示不输出。
@@ -87,6 +91,15 @@ type Server struct {
 	// 撤销推送需要一个收件人，所以必须记住"谁在这条管子上"；写权判定则一律问 store。
 	hostMu sync.Mutex
 	hosts  map[string]map[*connState]hostBinding
+
+	// turnMu 保护 turn.on 的受理面：幂等表（client_msg_id → 回执）、受理序号、
+	// 回合号与 drained 记录。它们都是**派生观察面**，不是权威状态。
+	turnMu     sync.Mutex
+	turns      map[string]turnEntry
+	commandSeq uint64
+	turnSeq    uint64
+	drained    []drainedRecord
+	lifecycle  []string
 }
 
 // hostBinding 是"这条连接被告知持有这一版租约"的路由项（来源只有 store 的授予结果）。

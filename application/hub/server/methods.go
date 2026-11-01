@@ -36,6 +36,14 @@ var methodHandlers = map[string]methodHandler{
 	contracthub.MethodObserverRegister: handleObserverRegister,
 	contracthub.MethodObserverAck:      handleObserverAck,
 	contracthub.MethodObserverUnreg:    handleObserverUnregister,
+
+	// 驱动命令面（wi-p2-host）：turn.on/turn.off 只受理 + 翻译成宿主下行，
+	// 真实起止由宿主 append 的 turn.* 事件决定（D16）。
+	contracthub.MethodTurnOn:  handleTurnOn,
+	contracthub.MethodTurnOff: handleTurnOff,
+
+	// 宿主收尾语义：先 drained 再 deregister（判据 6 的顺序证据）。
+	contracthub.MethodHostDrained: handleHostDrained,
 }
 
 // ImplementedMethods 返回真会执行的方法名（升序）。

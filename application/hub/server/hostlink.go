@@ -1,0 +1,385 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+)
+
+// 本文件是 P2（`wi-p2-host`）的宿主连接面：
+//   - 板 → 宿主的三个下行语义（host.deliver / host.interrupt / host.drain、host.kill）；
+//   - 驱动 `turn.on` / `turn.off` 翻译成上面两条（板上不做业务，只路由）；
+//   - `host.append` 的真落盘：**先落盘、再 Publish**，落盘失败一条都不推。
+//
+// 依赖方向：application/hub/server → application/hub（端口）→ contract/hub。
+
+// LocalCodeJournalFailed 表示事件落盘失败（不是协议错误，不进 13 个码）。
+//
+// 为什么不复用 BAD_FRAME：落盘失败是**存储侧**的事实，和"驱动发来了坏帧"是
+// 两件事；给驱动一个"重试可能有救"的码（LOCAL），比给一个"你写错了"的码有用。
+const LocalCodeJournalFailed = "JOURNAL_FAILED"
+
+// hostConn 返回某会话当前该往哪条连接写。
+//
+// 它读的是路由表（哪条连接被告知持有租约），**不是** epoch 真相：
+// 写权判定一律走 fenceWrite 问 store（D9）。路由表为空 = 板不知道该往哪发，
+// 这时回 HOST_UNREACHABLE 而不是"假装已投递"。
+func (s *Server) hostConn(sessionID string) (*connState, contracthub.UPID, bool) {
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	for conn, binding := range s.hosts[sessionID] {
+		if conn != nil {
+			return conn, binding.upid, true
+		}
+	}
+	return nil, contracthub.UPID{}, false
+}
+
+// sendHostFrame 往会话宿主的连接上写一条命令帧。
+//
+// FrameWriter 自带互斥，所以在别的 goroutine 里写（turn.on 的调用方、
+// lease_revoked 的推送）不会把回执帧劈开。
+func (s *Server) sendHostFrame(sessionID, method string, params any) *contracthub.ProtocolError {
+	conn, _, ok := s.hostConn(sessionID)
+	if !ok || conn == nil || conn.writer == nil {
+		return protocolError(contracthub.ErrCodeHostUnreachable,
+			fmt.Sprintf("会话 %q 当前没有已注册的宿主连接", sessionID),
+			"先 host.register（宿主进程可能已经退出；租约到期后由 P2 接管流程重新拉起）")
+	}
+	frame, err := contracthub.NewRequestFrame("", method, params)
+	if err != nil {
+		return protocolError(LocalCodeBadFrame, method+" 编码失败: "+err.Error(),
+			"参数形状是本进程拼的，编码失败属于本进程 bug，请上报")
+	}
+	if err := conn.writer.WriteFrame(frame); err != nil {
+		// 写不进去的连接不能再当宿主：摘掉路由，让下一次调用立刻得到
+		// HOST_UNREACHABLE（而不是一条条帧写进虚空）。
+		s.dropHost(conn)
+		return protocolError(contracthub.ErrCodeHostUnreachable,
+			fmt.Sprintf("往会话 %q 的宿主写 %s 失败: %v", sessionID, method, err),
+			"宿主连接已断；等它重新 register（崩溃后由租约 TTL 兜底）")
+	}
+	return nil
+}
+
+// DeliverTurn 把一次回合投给宿主（`host.deliver`）。
+//
+// 幂等键是 client_msg_id：同一个键重复投递由**板**去重（下面的 turn 表），
+// 宿主不需要自己记住上一轮的键——它一重启就什么都不记得了。
+func (s *Server) DeliverTurn(sessionID, turnID, clientMsgID string, input contracthub.HostInput) error {
+	conn, upid, ok := s.hostConn(sessionID)
+	if !ok {
+		return apphub.ErrHostNotBound
+	}
+	params := contracthub.HostDeliverParams{UPID: upid, TurnID: turnID, ClientMsgID: clientMsgID, Input: input}
+	frame, err := contracthub.NewRequestFrame("", contracthub.MethodHostDeliver, params)
+	if err != nil {
+		return err
+	}
+	if err := conn.writer.WriteFrame(frame); err != nil {
+		s.dropHost(conn)
+		return fmt.Errorf("hub: deliver 写帧失败: %w", err)
+	}
+	return nil
+}
+
+// InterruptHost 中断会话当前回合（`host.interrupt`）。
+func (s *Server) InterruptHost(sessionID, turnID string, clearQueue bool) error {
+	return s.hostMethodError(s.sendHostFrame(sessionID, contracthub.MethodHostInterrupt,
+		contracthub.HostInterruptParams{TurnID: turnID, ClearQueue: clearQueue}))
+}
+
+// DrainHost 让宿主优雅收尾（`host.drain`）：不再接新活、把尾刷盘、回 host.drained。
+func (s *Server) DrainHost(sessionID string, deadlineMS int64) error {
+	return s.hostMethodError(s.sendHostFrame(sessionID, contracthub.MethodHostDrain,
+		contracthub.HostDrainParams{DeadlineMS: deadlineMS}))
+}
+
+// KillHost 是最后手段（`host.kill`）：宿主收到后立刻退出，不再刷盘。
+func (s *Server) KillHost(sessionID, reason string) error {
+	return s.hostMethodError(s.sendHostFrame(sessionID, contracthub.MethodHostKill,
+		contracthub.HostKillParams{Reason: reason}))
+}
+
+func (s *Server) hostMethodError(protocol *contracthub.ProtocolError) error {
+	if protocol == nil {
+		return nil
+	}
+	return protocol
+}
+
+// handleTurnOn 是驱动 `turn.on`（§4.2）：只受理与转发，不解释业务。
+//
+// 回执的 accepted 只表示"板受理了"，真实起止以推送的 turn.started /
+// turn.completed|interrupted|failed 事件为准（D16）。同 client_msg_id 重复投递
+// 返回**同一个** turn_id，不重复下发。
+func handleTurnOn(_ context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	var params contracthub.TurnOnParams
+	if err := frame.DecodeParams(&params); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "turn.on 参数无法解析: "+err.Error(),
+			`参数形如 {"session_id","client_msg_id?","input":{"text"}}`)
+	}
+	sessionID := strings.TrimSpace(params.SessionID)
+	if sessionID == "" {
+		return nil, protocolError(contracthub.ErrCodeSessionNotFound, "turn.on 缺少 session_id",
+			"turn.on 必须指名会话：板不会替你猜一个")
+	}
+	if strings.TrimSpace(params.Input.Text) == "" && len(params.Input.Attachments) == 0 {
+		return nil, protocolError(LocalCodeBadFrame, "turn.on 的 input 为空",
+			"一次回合至少要有 text 或 attachments；空回合是驱动侧的 bug")
+	}
+	key := sessionID + "\x00" + strings.TrimSpace(params.ClientMsgID)
+	if result, ok := s.lookupTurn(key, params.ClientMsgID != ""); ok {
+		return &result, nil
+	}
+	turnID := s.nextTurnID(sessionID)
+	if err := s.DeliverTurn(sessionID, turnID, params.ClientMsgID, params.Input); err != nil {
+		return nil, protocolError(contracthub.ErrCodeHostUnreachable,
+			fmt.Sprintf("会话 %q 的宿主不可达: %v", sessionID, err),
+			"宿主进程可能已退出：等它重新 register（崩溃后由租约 TTL 兜底）")
+	}
+	result := s.rememberTurn(key, params.ClientMsgID != "", contracthub.TurnOnResult{
+		Accepted: true, TurnID: turnID, Seq: s.commandSeq,
+	})
+	return &result, nil
+}
+
+// handleTurnOff 是驱动 `turn.off`（§4.2）：翻译成 host.interrupt。
+//
+// 同样只做受理语义。mode 只认词表内的三种，未知模式显式拒绝
+// （静默按 interrupt 处理会让驱动以为队列被清空了）。
+func handleTurnOff(_ context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	var params contracthub.TurnOffParams
+	if err := frame.DecodeParams(&params); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "turn.off 参数无法解析: "+err.Error(),
+			`参数形如 {"session_id","client_msg_id?","turn_id?","mode?":"interrupt|cancel_queued|interrupt_and_clear"}`)
+	}
+	sessionID := strings.TrimSpace(params.SessionID)
+	if sessionID == "" {
+		return nil, protocolError(contracthub.ErrCodeSessionNotFound, "turn.off 缺少 session_id",
+			"turn.off 必须指名会话")
+	}
+	mode := strings.TrimSpace(params.Mode)
+	switch mode {
+	case "", contracthub.TurnOffModeInterrupt, contracthub.TurnOffModeCancelQueued, contracthub.TurnOffModeInterruptAndClear:
+	default:
+		return nil, protocolError(LocalCodeBadFrame, fmt.Sprintf("turn.off mode=%q 不在词表内", mode),
+			"只接受 interrupt|cancel_queued|interrupt_and_clear")
+	}
+	if err := s.InterruptHost(sessionID, params.TurnID, mode == contracthub.TurnOffModeInterruptAndClear); err != nil {
+		return nil, protocolError(contracthub.ErrCodeHostUnreachable,
+			fmt.Sprintf("会话 %q 的宿主不可达: %v", sessionID, err),
+			"回合已经不在跑（宿主退出/会话被淘汰），不需要再中断")
+	}
+	return map[string]any{"accepted": true, "seq": s.commandSeq}, nil
+}
+
+// handleHostDrained 是 `host.drained`：宿主声明"不再接新活、尾已刷盘"。
+//
+// 板把它记进 drained 记录（运维面与验收判据 6 的证据）：顺序必须是
+// drained → deregister，反过来说明宿主没等尾刷完就交了写权。
+func handleHostDrained(_ context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	var params contracthub.HostDrainedParams
+	if err := frame.DecodeParams(&params); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "host.drained 参数无法解析: "+err.Error(),
+			`参数形如 {"upid":{...},"acked_seq":N,"reason?"}`)
+	}
+	upid := params.UPID.Normalize()
+	if err := upid.Validate(); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "host.drained 的 upid 非法: "+err.Error(),
+			"drained 必须带完整 UPID（板要把它记到那一任宿主名下）")
+	}
+	s.recordDrained(drainedRecord{UPID: upid, AckedSeq: params.AckedSeq, Reason: params.Reason, At: s.opts.Now().UTC()})
+	s.recordLifecycle("host.drained")
+	s.logf("host.drained: session=%s epoch=%d acked_seq=%d", upid.SessionID, upid.Epoch, params.AckedSeq)
+	return map[string]any{"drained": true, "acked_seq": params.AckedSeq}, nil
+}
+
+// appendHostEvents 是 `host.append` 的实现：先落盘，再扇出。
+//
+// 三条硬约束（判据 4 直接测它们）：
+//  1. 未装配事件库（Journal=nil）→ 显式拒绝，不推不落；
+//  2. 落盘失败 → 整批都不推（不做"推一部分"）；
+//  3. 顺序 = 落盘成功之后才 Publish。
+func (s *Server) appendHostEvents(ctx context.Context, upid contracthub.UPID, events []contracthub.HostEvent) (any, *contracthub.ProtocolError) {
+	if len(events) == 0 {
+		return nil, protocolError(LocalCodeBadFrame, "host.append 的 events 为空",
+			"空 append 不产生任何事实；驱动侧要刷心跳请用 host.heartbeat")
+	}
+	if s.opts.Journal == nil {
+		return nil, protocolError(LocalCodeMethodNotImplemented,
+			"host.append 的写权校验已通过，但本板未装配事件库（Options.Journal 为空）",
+			"hub 启动时用 --store-path 指向数据根：不落盘就不许推（先落盘后推是硬约束）")
+	}
+	if s.opts.Push == nil {
+		return nil, protocolError(LocalCodeMethodNotImplemented,
+			"host.append 需要推送扇出器（Options.Push 为空）",
+			"hub 未装配 Fanout：事件无处可推，落盘后也无法送达观察者")
+	}
+	entries := make([]apphub.JournalEntry, 0, len(events))
+	for _, event := range events {
+		if err := event.Validate(); err != nil {
+			return nil, protocolError(LocalCodeBadFrame, "host.append 的事件不合法: "+err.Error(),
+				"事件形状见 contract/hub.HostEvent（kind 必须在词表内）")
+		}
+		at := event.At
+		if at.IsZero() {
+			at = s.opts.Now().UTC()
+		}
+		entries = append(entries, apphub.JournalEntry{
+			SessionID: upid.SessionID, Kind: event.Kind, At: at.UTC(), Payload: event.Payload,
+		})
+	}
+	stored, err := s.opts.Journal.Append(ctx, entries)
+	if err != nil {
+		return nil, protocolError(LocalCodeJournalFailed,
+			fmt.Sprintf("会话 %q 的事件落盘失败（%d 条，一条都没推）: %v", upid.SessionID, len(entries), err),
+			"落盘失败时不许推：先修存储（磁盘/权限/数据根），驱动侧会看到这条失败并重试")
+	}
+	if len(stored) != len(entries) {
+		return nil, protocolError(LocalCodeJournalFailed,
+			fmt.Sprintf("事件库返回的落盘序号数量不符（%d != %d）", len(stored), len(entries)),
+			"落盘序号与事件一一对应是事件库的契约；数量不符说明实现有 bug")
+	}
+	for index, entry := range entries {
+		payload, encodeErr := json.Marshal(contracthub.HostEvent{
+			Kind: entry.Kind, At: entry.At, Payload: entry.Payload,
+		})
+		if encodeErr != nil {
+			return nil, protocolError(LocalCodeBadFrame, "事件编码失败: "+encodeErr.Error(),
+				"事件已落盘，但无法编码推送；这是本进程 bug")
+		}
+		if _, publishErr := s.opts.Push.Publish(ctx, apphub.Event{
+			SessionID: entry.SessionID,
+			Kind:      apphub.PushKindEvent,
+			At:        entry.At,
+			Payload:   payload,
+		}); publishErr != nil {
+			return nil, protocolError(LocalCodeJournalFailed,
+				fmt.Sprintf("第 %d 条事件已落盘（seq=%d），但扇出失败: %v", index+1, stored[index], publishErr),
+				"落盘是真相：重连的观察者会经 replay 补齐；不要重发同一条（会造成重复）")
+		}
+	}
+	s.logf("host.append ok: session=%s epoch=%d events=%d last_stored=%d",
+		upid.SessionID, upid.Epoch, len(entries), stored[len(stored)-1])
+	return &contracthub.HostAppendResult{Accepted: len(entries), StoredSeq: stored}, nil
+}
+
+// turnEntry 是 board 侧的 turn.on 幂等表项。
+type turnEntry struct {
+	sessionID string
+	result    contracthub.TurnOnResult
+	at        time.Time
+}
+
+// drainRecord 是一条 host.drained 记录（验收判据 6 的观察面）。
+type drainedRecord struct {
+	UPID     contracthub.UPID
+	AckedSeq uint64
+	Reason   string
+	At       time.Time
+}
+
+// lookupTurn 命中幂等表（clientMsgID 为空时不做幂等，直接未命中）。
+func (s *Server) lookupTurn(key string, withKey bool) (contracthub.TurnOnResult, bool) {
+	if !withKey {
+		return contracthub.TurnOnResult{}, false
+	}
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	entry, ok := s.turns[key]
+	if !ok {
+		return contracthub.TurnOnResult{}, false
+	}
+	return entry.result, true
+}
+
+// rememberTurn 写入幂等表并分配受理序号。
+func (s *Server) rememberTurn(key string, withKey bool, result contracthub.TurnOnResult) contracthub.TurnOnResult {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	s.commandSeq++
+	result.Seq = s.commandSeq
+	if withKey {
+		if s.turns == nil {
+			s.turns = make(map[string]turnEntry)
+		}
+		s.turns[key] = turnEntry{sessionID: "", result: result, at: s.opts.Now().UTC()}
+	}
+	return result
+}
+
+// nextTurnID 生成回合标识（人可读 + 进程内唯一，不冒充全局唯一）。
+func (s *Server) nextTurnID(sessionID string) string {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	s.turnSeq++
+	return fmt.Sprintf("turn-%s-%d", contracthub.ShortSessionID(sessionID), s.turnSeq)
+}
+
+// recordDrained 追加一条 drained 记录。
+func (s *Server) recordDrained(record drainedRecord) {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	s.drained = append(s.drained, record)
+}
+
+// DrainedRecords 返回 drained 记录副本（测试与运维读面）。
+func (s *Server) DrainedRecords() []drainedRecord {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	out := make([]drainedRecord, len(s.drained))
+	copy(out, s.drained)
+	return out
+}
+
+// recordLifecycle 记一条宿主生命周期事实（drained / deregister 的**顺序**证据）。
+//
+// 为什么要有它：判据 6 要的是"先 drained、再 deregister"，而这两个方法各自成功
+// 并不能证明顺序——只有一条按发生顺序追加的记录能。
+func (s *Server) recordLifecycle(method string) {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	s.lifecycle = append(s.lifecycle, method+"@"+s.opts.Now().UTC().Format(time.RFC3339Nano))
+}
+
+// Lifecycle 返回宿主生命周期事实的追加顺序（测试与运维读面）。
+func (s *Server) Lifecycle() []string {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	out := make([]string, len(s.lifecycle))
+	copy(out, s.lifecycle)
+	return out
+}
+
+// ErrJournalNotAssembled 是"板没有事件库"的显式判据（测试与装配诊断用）。
+var ErrJournalNotAssembled = errors.New("hub/server: 事件库未装配")
+
+// noteHostRegistered 把"这个会话现在有宿主了"写进索引（派生数据）。
+//
+// 索引是派生读数，写失败只记日志、不影响 register：真写权已经在 store 里授予，
+// 因为索引写不进去就把 register 报错，等于让宿主以为自己没拿到写权。
+// State 只在原来不是 active 时上抬，Title 等人工字段一律保留（不覆盖）。
+func (s *Server) noteHostRegistered(ctx context.Context, lease contracthub.Lease) {
+	if s.opts.Index == nil {
+		return
+	}
+	now := s.opts.Now().UTC()
+	entry, err := s.opts.Index.Get(ctx, lease.SessionID)
+	if err != nil {
+		entry = contracthub.SessionEntry{SessionID: lease.SessionID}
+	}
+	entry.State = contracthub.SessionStateActive
+	entry.UPID = lease.UPID
+	entry.UpdatedAt = now
+	entry.LastActiveAt = now
+	if err := s.opts.Index.Put(ctx, entry); err != nil {
+		s.logf("索引更新失败（session=%s）：%v", lease.SessionID, err)
+	}
+}

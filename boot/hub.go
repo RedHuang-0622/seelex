@@ -57,6 +57,10 @@ type HubOptions struct {
 	StorePath string
 	// Leases 直接注入仲裁实现（测试/装配方用）；非空时优先于 StorePath。
 	Leases apphub.LeaseArbiter
+	// Journal 是宿主事件库（wi-p2-host 的落盘点）。非空时优先于 StorePath；
+	// 空 + StorePath 非空 → 由 buildHostEventJournal 装配（store 事件库）。
+	// 两者都空 = 不落盘：host.append 一律显式拒绝（先落盘后推是硬约束）。
+	Journal apphub.EventJournal
 	// Push 直接注入推送扇出器（测试/装配方用）；空则装配一个默认的
 	// `application/hub.Fanout`（P1 的推送状态只在本进程内存里，重启即空）。
 	Push *apphub.Fanout
@@ -80,7 +84,11 @@ type HubApp struct {
 	index     apphub.SessionIndex
 	leases    apphub.LeaseArbiter
 	push      *apphub.Fanout
-	server    *hubsrv.Server
+	journal   apphub.EventJournal
+	// journalStores 是本进程打开的事件库句柄（Shutdown 要关它）；
+	// 注入式 Journal 时为空（句柄归注入方）。
+	journalStores *store.Stores
+	server        *hubsrv.Server
 
 	shutdownOnce sync.Once
 	shutdownErr  error
@@ -177,11 +185,18 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	if push == nil {
 		push = apphub.NewFanout(apphub.FanoutOptions{Now: opts.Now})
 	}
+	journal, journalStores, err := resolveJournal(opts)
+	if err != nil {
+		_ = listener.Close()
+		release()
+		return nil, err
+	}
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:      hubUPID,
 		Index:    index,
 		Leases:   leases,
 		Push:     push,
+		Journal:  journal,
 		Listener: listener,
 		Now:      opts.Now,
 		Out:      opts.Out,
@@ -199,11 +214,17 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	}
 	app := &HubApp{
 		opts: opts, stateDir: stateDir, installID: installID, hub: hubUPID,
-		lock: lock, endpoint: endpoint, index: index, leases: leases, push: push, server: serving,
+		lock: lock, endpoint: endpoint, index: index, leases: leases, push: push,
+		journal: journal, journalStores: journalStores, server: serving,
 	}
 	fmt.Fprintf(opts.Out, "seelex-hub 就绪：pipe=%s pid=%d proto=v%d install=%s\n",
 		pipePath, endpoint.PID, endpoint.ProtoVersion, installID)
 	fmt.Fprintf(opts.Out, "单实例锁：%s；发现文件：%s\n", lock.Describe(), HubEndpointPath(stateDir))
+	if journal != nil {
+		fmt.Fprintf(opts.Out, "事件库：store 会话事件库（host.append 落盘后才推）\n")
+	} else {
+		fmt.Fprintf(opts.Out, "事件库：未装配（host.append 会显式回 METHOD_NOT_IMPLEMENTED；用 --store-path 装配）\n")
+	}
 	if previousNote != "" {
 		fmt.Fprintf(opts.Out, "endpoint：%s\n", previousNote)
 	}
@@ -266,6 +287,9 @@ func (a *HubApp) Shutdown() error {
 		if a.stateDir != "" {
 			failures = append(failures, RemoveHubEndpoint(a.stateDir))
 		}
+		if a.journalStores != nil {
+			failures = append(failures, a.journalStores.Close())
+		}
 		if a.lock != nil {
 			failures = append(failures, a.lock.Release())
 		}
@@ -279,6 +303,12 @@ func (a *HubApp) Endpoint() HubEndpoint { return a.endpoint }
 
 // HubUPID 返回本进程的板身份。
 func (a *HubApp) HubUPID() contracthub.HubUPID { return a.hub }
+
+// Server 交出服务端句柄（运维与测试读面：宿主生命周期顺序、drained 记录）。
+//
+// 只用于读取派生观察面（Lifecycle / DrainedRecords），不用于驱动业务方法——
+// 方法面一律走协议（否则会绕开 fencing 与协议语义）。
+func (a *HubApp) Server() *hubsrv.Server { return a.server }
 
 // Index 返回装配进来的会话索引（P2 起宿主注册要往里写行）。
 func (a *HubApp) Index() apphub.SessionIndex { return a.index }

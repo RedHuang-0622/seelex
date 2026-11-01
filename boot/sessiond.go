@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
@@ -48,6 +51,18 @@ type SessiondOptions struct {
 	ModelPolicy      string
 	SpecPath         string
 
+	// 运行时输入（P2 起宿主真的需要它们）：
+	//   StorePath —— 数据根下的 sessions 目录（与主程序 `-store` 同口径）；
+	//   SessionID —— 本进程承载的会话（一会话一进程）；
+	//   PipePath  —— 板的管道（空则用默认管道）；
+	//   StateDir  —— install_id 的派生根（必须与 hub 同一个）。
+	//   StartedAt —— 进程启动时刻（冷启动读数的起点，由入口给）。
+	StorePath string
+	SessionID string
+	PipePath  string
+	StateDir  string
+	StartedAt time.Time
+
 	Out    io.Writer // 装配回显（stdout）
 	ErrOut io.Writer // 警告（stderr）
 }
@@ -58,6 +73,12 @@ type SessiondOptions struct {
 // （wi-p2-host）、subsession 装配生效随 P2（wi-p2-sub）交付。
 type SessiondApp struct {
 	opts SessiondOptions
+
+	assembly *SessionAssembly
+	host     *SessiondHost
+
+	shutdownOnce sync.Once
+	shutdownErr  error
 }
 
 // RunSessiond 校验并装配一个会话宿主。
@@ -73,14 +94,73 @@ func RunSessiond(opts SessiondOptions) (*SessiondApp, error) {
 	return &SessiondApp{opts: normalized}, nil
 }
 
-// Serve 是宿主主循环。P0 显式失败，不空转。
+// Serve 是宿主主循环：装配一个会话 → 连板注册 → 收 host.deliver 跑回合。
+//
+// 无窗口：这里不起任何前端（`boot.Run` 的 TUI/GUI 装配不参与）。
 func (a *SessiondApp) Serve() error {
 	a.opts.echo()
-	return fmt.Errorf("%w（宿主主循环随 P2 交付）", ErrRuntimeNotWired)
+	if a.opts.Role != SessiondRoleSession {
+		// subsession 装配随 wi-p2-sub（复用同一二进制，但不是本工作项）。
+		return fmt.Errorf("%w（subsession 装配随 wi-p2-sub）", ErrRuntimeNotWired)
+	}
+	if strings.TrimSpace(a.opts.SessionID) == "" {
+		return errors.New("boot: 宿主缺少 --session-id（一会话一进程：必须指名承载哪个会话）")
+	}
+	if strings.TrimSpace(a.opts.StorePath) == "" {
+		return errors.New("boot: 宿主缺少 -store（数据根）：不落盘的宿主等于把会话做成一次性的")
+	}
+	assembly, err := RunSessionAssembly(a.opts.StorePath)
+	if err != nil {
+		return err
+	}
+	a.assembly = assembly
+	dataRoot := filepath.Dir(a.opts.StorePath)
+	host, err := RunHost(HostOptions{
+		PipePath: a.opts.PipePath, StateDir: a.opts.StateDir,
+		SessionID: a.opts.SessionID, DataRoot: dataRoot,
+		Turn:      &EngineTurnRunner{Engine: assembly.Engine},
+		Inflight:  FileInflightStore{DataRoot: dataRoot},
+		StartedAt: a.opts.StartedAt,
+		Out:       a.opts.Out,
+		ErrOut:    a.opts.ErrOut,
+	})
+	if err != nil {
+		_ = a.Shutdown()
+		return err
+	}
+	a.host = host
+	if rss, rssErr := readRSSBytes(); rssErr == nil {
+		fmt.Fprintf(a.opts.Out, "常驻 RSS：%.1fMB（装完一个 Service + 空会话）\n", float64(rss)/(1<<20))
+	} else {
+		fmt.Fprintf(a.opts.ErrOut, "[sessiond] RSS 读数失败: %v\n", rssErr)
+	}
+	serveErr := host.Serve()
+	// 收尾顺序：先 drained → deregister（Shutdown 内部），再释放装配。
+	if shutdownErr := a.Shutdown(); shutdownErr != nil && serveErr == nil {
+		serveErr = shutdownErr
+	}
+	if errors.Is(serveErr, ErrHostStopped) {
+		return nil
+	}
+	return serveErr
 }
 
-// Shutdown 释放装配期资源（P2 起：lease 释放、事件尾刷盘）。
-func (a *SessiondApp) Shutdown() error { return nil }
+// Shutdown 释放装配期资源（幂等）：宿主先收尾（drained/deregister），再关装配。
+func (a *SessiondApp) Shutdown() error {
+	a.shutdownOnce.Do(func() {
+		var failures []error
+		if a.host != nil {
+			failures = append(failures, a.host.Shutdown("宿主进程退出"))
+			a.host = nil
+		}
+		if a.assembly != nil {
+			a.assembly.Close()
+			a.assembly = nil
+		}
+		a.shutdownErr = errors.Join(failures...)
+	})
+	return a.shutdownErr
+}
 
 // Health 返回本进程自检读数。
 func (a *SessiondApp) Health() Health {

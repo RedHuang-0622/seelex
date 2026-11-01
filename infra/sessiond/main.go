@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/RedHuang-0622/seelex/boot"
 	"github.com/RedHuang-0622/seelex/internal/buildinfo"
@@ -41,6 +42,13 @@ func main() {
 	modelPolicy := fs.String("model-policy", "", "模型档位")
 	specPath := fs.String("spec", "", "上述全部的打包形式（JSON）；与单参数同时出现时以它为准")
 
+	// 宿主运行参数（P2）：数据根、承载的会话、板的管道与状态目录。
+	storePath := fs.String("store", "", "数据根下的 sessions 目录（与主程序 -store 同口径）；宿主必填")
+	sessionID := fs.String("session-id", "", "本进程承载的会话 ID（一会话一进程）")
+	pipePath := fs.String("pipe-path", "", "板的管道（缺省用 boot/hubsrv.DefaultPipePath）")
+	stateDir := fs.String("state-dir", "", "install_id 派生根（必须与 hub 的 --state-dir 一致）")
+	startedAt := time.Now()
+
 	fs.Usage = usage(fs)
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -61,6 +69,11 @@ func main() {
 		PermissionGroups: groups,
 		ModelPolicy:      *modelPolicy,
 		SpecPath:         *specPath,
+		StorePath:        *storePath,
+		SessionID:        *sessionID,
+		PipePath:         *pipePath,
+		StateDir:         *stateDir,
+		StartedAt:        startedAt,
 		Out:              os.Stdout,
 		ErrOut:           os.Stderr,
 	})
@@ -128,6 +141,12 @@ func usage(fs *flag.FlagSet) func() {
   --role=session|subsession  缺省 session；subsession 才接受父与装配参数
   --parent-upid=<upid>       --role=subsession 必填（subsession 不许无父）
   --kind=subagent|teammate   缺省 subagent；只有 teammate 接受 --plugin
+
+宿主运行（--role=session）:
+  -store=<path>              数据根下的 sessions 目录（与主程序 -store 同口径）；必填
+  --session-id=<id>          本进程承载的会话；必填
+  --pipe-path=<path>         板的管道（缺省 <runtime>/seelex-hub.sock 或 \\.\pipe\seelex-hub）
+  --state-dir=<dir>          install_id 派生根（必须与 hub 的 --state-dir 一致）
 
 装配（仅 --role=subsession）:
   --plugin=<name>            可重复；工具面 = 权限面 ∩ 插件面，插件只收窄不放宽

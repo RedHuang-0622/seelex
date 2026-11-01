@@ -281,13 +281,15 @@ func TestUnknownMethodIsRejectedWithoutKillingConnection(t *testing.T) {
 
 // TestNotImplementedMethodsAreExplicit —— 未实现必须回显式错误码，不得静默成功。
 //
-// 观察者面（observer.*）已随 wi-p1-push-rpc 接线，因此不在这张表里；
-// 它在"未装配扇出器"时的拒绝见 TestObserverPushUnassembledStillRefusesExplicitly。
+// 观察者面（observer.*）已随 wi-p1-push-rpc 接线、驱动命令面（turn.*）与
+// host.drained 随 wi-p2-host 接线，因此不在这张表里；它们各自的拒绝语义见
+// TestTurnOnWithoutHostIsExplicit 与 TestObserverPushUnassembledStillRefusesExplicitly。
 func TestNotImplementedMethodsAreExplicit(t *testing.T) {
 	h := newHarness(t)
 	c := h.dialAndHello()
 	for _, method := range []string{
-		contracthub.MethodTurnOn,
+		contracthub.MethodSessionResume,
+		contracthub.MethodSessionEvict,
 		contracthub.MethodHostDeliver,
 	} {
 		reply := c.request(method, map[string]any{})
@@ -324,6 +326,7 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"hello",
 		"host.append",
 		"host.deregister",
+		"host.drained",
 		"host.heartbeat",
 		"host.register",
 		"observer.ack",
@@ -331,6 +334,8 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"observer.unregister",
 		"session.create",
 		"session.list",
+		"turn.off",
+		"turn.on",
 	}
 	if len(result.Implemented) != len(want) {
 		t.Fatalf("implemented=%v want %v", result.Implemented, want)

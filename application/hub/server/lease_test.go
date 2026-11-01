@@ -87,7 +87,7 @@ func appendEvents(t *testing.T, c *client, upid contracthub.UPID) contracthub.Fr
 	t.Helper()
 	return c.request(contracthub.MethodHostAppend, map[string]any{
 		"upid":   upid,
-		"events": []map[string]any{{"kind": "user_input", "text": "hello"}},
+		"events": []map[string]any{{"kind": "turn.started", "payload": map[string]any{}}},
 	})
 }
 
@@ -148,7 +148,9 @@ func TestLeaseStaleEpochIsRejectedOnAppendAndHeartbeat(t *testing.T) {
 	if granted.Lease.Epoch != 1 {
 		t.Fatalf("首次注册 epoch=%d want 1", granted.Lease.Epoch)
 	}
-	// 合法持有者先确认闸门是通的（不能把「谁来都拒」当成 fencing 通过）。
+	// 写权校验通过后才轮到**落盘**：本用例的板没装配事件库（Options.Journal 为空），
+	// 所以合法持有者也只能拿到 METHOD_NOT_IMPLEMENTED——这正好证明"先 fence、再谈落盘"，
+	// 而不是"先落盘再看写者对不对"。
 	if refusal := appendEvents(t, old, granted.Lease.UPID); refusal.Error == nil ||
 		refusal.Error.Code != LocalCodeMethodNotImplemented {
 		t.Fatalf("持有者的 append 应通过写权校验后才回未实现，实得 %s", mustJSON(refusal))

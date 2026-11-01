@@ -1,0 +1,548 @@
+package boot
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+)
+
+// 本文件是 `seelex-sessiond` 的宿主主循环（wi-p2-host）：
+// 起进程 → 连板 → host.register（带 upid + epoch）→ heartbeat（10s，兼续租）
+// → 收 host.deliver 跑既有 EnginePort 回合、事件经 host.append 上行
+// → 退出时 host.drained + host.deregister。
+//
+// 三个不变式（验收判据直接测它们）：
+//  1. **先落盘后推**由板侧保证（宿主只负责把事件交给 append，并在失败时停写）；
+//  2. **写权只认 store**：任何 EPOCH_STALE / lease_revoked 一律立刻停写（不做"我猜我还行"）；
+//  3. **退出顺序**：drained（不再接新活 + 尾刷盘）→ deregister（交还写权）→ 关连接。
+
+// ErrHostStopped 表示宿主被要求退出（kill / drain 完成 / 板断链）。
+var ErrHostStopped = errors.New("boot: 宿主已停止")
+
+// ErrLeaseRevoked 表示写权被更高 epoch 拿走（旧宿主必须停写并重新注册）。
+var ErrLeaseRevoked = errors.New("boot: 写权已被撤销")
+
+// TurnRunner 是"跑一个回合"的端口。
+//
+// 生产实现是 EnginePort（见 sessiond_assembly.go）；测试实现是脚本引擎。
+// emit 由宿主注入：回合内的每条事实都经它 append 上行（宿主不直接写盘、不直接推）。
+type TurnRunner interface {
+	RunTurn(ctx context.Context, sessionID, turnID, input string, emit func(contracthub.HostEvent)) error
+}
+
+// InflightStore 记录"有一个回合正在跑"（供 wi-p2-recover 判定未完成项）。
+//
+// 崩溃恢复读它：进程被杀时 marker 还在 ⇒ 那一轮要标 interrupted，
+// 而不是"回到最后一个 completed"（后者会把半截输出当成完整回合发布）。
+type InflightStore interface {
+	// RecordStart 在回合真正开始前落盘标记。
+	RecordStart(ctx context.Context, mark InflightMark) error
+	// Clear 在回合终止事件落盘后删掉标记。
+	Clear(ctx context.Context, sessionID, turnID string) error
+}
+
+// InflightMark 是一条在途回合标记。
+type InflightMark struct {
+	SessionID string    `json:"session_id"`
+	TurnID    string    `json:"turn_id"`
+	Epoch     uint64    `json:"epoch"`
+	PID       int       `json:"pid"`
+	StartedAt time.Time `json:"started_at"`
+	At        time.Time `json:"at"`
+}
+
+// HostOptions 是一次宿主装配的输入。
+type HostOptions struct {
+	// PipePath 是板的管道（空则用 hubsrv.DefaultPipePath）。
+	PipePath string
+	// StateDir 是 install_id 的派生根（必须与 hub 同一个，否则 hello 会被拒）。
+	StateDir string
+	// SessionID 是本进程承载的会话（一会话一进程）。
+	SessionID string
+	// DataRoot 是 in-flight 标记的落点（`<dataRoot>/sessiond/inflight/`）。
+	DataRoot string
+	// Turn 是回合执行器（必填）。
+	Turn TurnRunner
+	// Inflight 记录在途回合；nil 表示不落标记（仅测试/自检）。
+	Inflight InflightStore
+	// HeartbeatInterval 缺省取 hub 一侧的常量（HeartbeatInterval = TTL/3 = 10s）。
+	HeartbeatInterval time.Duration
+	// DrainDeadline 是优雅退出等待在途回合的上限（缺省 30s）。
+	DrainDeadline time.Duration
+	// StartedAt 是**进程启动时刻**（冷启动读数的起点）；零值表示从现在算。
+	StartedAt time.Time
+	// PID 可注入（测试用）；0 表示 os.Getpid()。
+	PID    int
+	Out    io.Writer
+	ErrOut io.Writer
+	Now    func() time.Time
+}
+
+// SessiondHost 是一个已注册的会话宿主。
+type SessiondHost struct {
+	opts   HostOptions
+	client *hostConn
+	upid   contracthub.UPID
+	lease  contracthub.Lease
+
+	mu       sync.Mutex
+	running  string
+	cancel   context.CancelFunc
+	draining bool
+	stopped  bool
+	stale    bool
+	ackedSeq uint64
+
+	hbStop chan struct{}
+	hbDone chan struct{}
+
+	shutdownOnce sync.Once
+	shutdownErr  error
+}
+
+// RunHost 装配宿主并完成注册（返回即已拿到写权）。
+func RunHost(opts HostOptions) (*SessiondHost, error) {
+	if opts.Turn == nil {
+		return nil, errors.New("boot: 宿主缺少 TurnRunner（回合执行器）")
+	}
+	if strings.TrimSpace(opts.SessionID) == "" {
+		return nil, errors.New("boot: 宿主缺少 SessionID")
+	}
+	if opts.Out == nil {
+		opts.Out = os.Stdout
+	}
+	if opts.ErrOut == nil {
+		opts.ErrOut = os.Stderr
+	}
+	if opts.Now == nil {
+		opts.Now = func() time.Time { return time.Now().UTC() }
+	}
+	if opts.StartedAt.IsZero() {
+		opts.StartedAt = opts.Now()
+	}
+	if opts.PID <= 0 {
+		opts.PID = os.Getpid()
+	}
+	if opts.HeartbeatInterval <= 0 {
+		// 心跳与租约的常量只有一处声明（application/hub/server），宿主不抄一份。
+		opts.HeartbeatInterval = hubsrv.HeartbeatInterval
+	}
+	if opts.DrainDeadline <= 0 {
+		opts.DrainDeadline = hubsrv.LeaseTTL
+	}
+	pipePath := opts.PipePath
+	if pipePath == "" {
+		pipePath = hubsrv.DefaultPipePath()
+	}
+	client, err := dialHub(hostConnOptions{
+		PipePath: pipePath, StateDir: opts.StateDir,
+		DriverID: "seelex-sessiond:" + opts.SessionID, Out: opts.ErrOut,
+	})
+	if err != nil {
+		return nil, err
+	}
+	host := &SessiondHost{
+		opts: opts, client: client,
+		upid: contracthub.UPID{
+			SessionID: opts.SessionID, Epoch: 0, PID: opts.PID,
+			StartedAt: opts.StartedAt.UTC(),
+		}.Normalize(),
+		hbStop: make(chan struct{}), hbDone: make(chan struct{}),
+	}
+	registerStart := opts.Now()
+	lease, err := host.register()
+	if err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	host.lease = lease
+	host.upid = lease.UPID.Normalize()
+	fmt.Fprintf(opts.Out, "sessiond 已注册：session=%s epoch=%d pid=%d\n",
+		host.upid.SessionID, host.upid.Epoch, host.upid.PID)
+	// 冷启动读数：进程启动 → host.register 已发出并拿到租约。
+	// 判据 2 要的是"到 register 发出"，这里取回执返回时刻（略宽），不让读数好看。
+	fmt.Fprintf(opts.Out, "冷启动：进程启动 → host.register 完成 %dms（register RTT %dms）\n",
+		time.Since(opts.StartedAt).Milliseconds(),
+		opts.Now().Sub(registerStart).Milliseconds())
+	go host.heartbeatLoop()
+	return host, nil
+}
+
+// Upid 返回本宿主的身份（拿到 epoch 之后的值；心跳会更新 epoch，故加锁）。
+func (h *SessiondHost) Upid() contracthub.UPID {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.upid
+}
+
+// Lease 返回当前租约（诊断用；心跳续租会更新它，故加锁）。
+func (h *SessiondHost) Lease() contracthub.Lease {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.lease
+}
+
+// register 申请写权（epoch=0 = 让 store 分配）。
+func (h *SessiondHost) register() (contracthub.Lease, error) {
+	var result hostRegisterReply
+	if err := h.client.call(contracthub.MethodHostRegister,
+		map[string]any{"upid": h.upid}, &result); err != nil {
+		return contracthub.Lease{}, fmt.Errorf("boot: host.register 失败: %w", err)
+	}
+	if !result.Registered {
+		return contracthub.Lease{}, errors.New("boot: host.register 未授予写权（registered=false）")
+	}
+	return result.Lease, nil
+}
+
+// hostRegisterReply 只取宿主关心的几格（其余是运维读数）。
+type hostRegisterReply struct {
+	Lease               contracthub.Lease `json:"lease"`
+	Registered          bool              `json:"registered"`
+	EpochAssigned       bool              `json:"epoch_assigned"`
+	LeaseTTLMS          int64             `json:"lease_ttl_ms"`
+	HeartbeatIntervalMS int64             `json:"heartbeat_interval_ms"`
+	ServerTime          string            `json:"server_time"`
+}
+
+// heartbeatLoop 每 10s 续租一次（兼报活）。
+//
+// 停心跳 = 放弃写权（30s 后租约过期，新宿主 epoch+1 接管）；这是**唯一的**崩溃判据，
+// 不看 PID、不看连接是否还在（见 D10）。
+func (h *SessiondHost) heartbeatLoop() {
+	defer close(h.hbDone)
+	ticker := time.NewTicker(h.opts.HeartbeatInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-h.hbStop:
+			return
+		case <-h.client.Done():
+			return
+		case <-ticker.C:
+			if err := h.heartbeat(); err != nil {
+				fmt.Fprintf(h.opts.ErrOut, "[sessiond] 心跳失败（停心跳＝放弃写权）: %v\n", err)
+				h.markStale()
+				return
+			}
+		}
+	}
+}
+
+// heartbeat 续租一次。
+func (h *SessiondHost) heartbeat() error {
+	var result hostRegisterReply
+	if err := h.client.call(contracthub.MethodHostHeartbeat,
+		map[string]any{"upid": h.upid}, &result); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	h.lease = result.Lease
+	h.upid = result.Lease.UPID.Normalize()
+	h.mu.Unlock()
+	return nil
+}
+
+// Serve 是宿主的收件循环：处理板推来的四条下行命令，直到被停止或断链。
+func (h *SessiondHost) Serve() error {
+	for {
+		select {
+		case <-h.client.Done():
+			return h.client.closedErr()
+		case frame := <-h.client.Inbound():
+			if err := h.handleInbound(frame); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// handleInbound 分发一条下行命令。返回非 nil 表示宿主应当退出。
+func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
+	switch frame.Method {
+	case contracthub.MethodHostDeliver:
+		var params contracthub.HostDeliverParams
+		if err := frame.DecodeParams(&params); err != nil {
+			fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.deliver 参数无法解析: %v\n", err)
+			return nil
+		}
+		h.startTurn(params)
+		return nil
+	case contracthub.MethodHostInterrupt:
+		var params contracthub.HostInterruptParams
+		if err := frame.DecodeParams(&params); err != nil {
+			fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.interrupt 参数无法解析: %v\n", err)
+			return nil
+		}
+		h.interrupt(params.TurnID)
+		return nil
+	case contracthub.MethodHostDrain:
+		var params contracthub.HostDrainParams
+		_ = frame.DecodeParams(&params)
+		deadline := h.opts.DrainDeadline
+		if params.DeadlineMS > 0 {
+			deadline = time.Duration(params.DeadlineMS) * time.Millisecond
+		}
+		if err := h.drain(deadline, "hub 要求 drain"); err != nil {
+			fmt.Fprintf(h.opts.ErrOut, "[sessiond] drain: %v\n", err)
+		}
+		return ErrHostStopped
+	case contracthub.MethodHostKill:
+		var params contracthub.HostKillParams
+		_ = frame.DecodeParams(&params)
+		reason := params.Reason
+		if reason == "" {
+			reason = "hub 要求 kill"
+		}
+		// kill 语义是"立刻死"：不 drained、不 deregister（租约交给 TTL 过期）。
+		// 这里走 Kill 而不是 Shutdown，否则等于把"最后手段"做成一次优雅退出。
+		_ = h.Kill(reason)
+		return ErrHostStopped
+	case contracthub.MethodHostLeaseRevoked:
+		// 写权已被更高 epoch 拿走：立刻停写（再写一定 EPOCH_STALE，且会污染别人的时间线）。
+		h.markStale()
+		fmt.Fprintln(h.opts.ErrOut, "[sessiond] 写权被撤销：停止写入并退出（重新注册是新进程的事）")
+		return ErrLeaseRevoked
+	default:
+		fmt.Fprintf(h.opts.ErrOut, "[sessiond] 未知下行方法 %q（显式忽略，不猜语义）\n", frame.Method)
+		return nil
+	}
+}
+
+// startTurn 起一个回合（同一时刻只跑一个；忙则显式拒绝，不排队假装受理）。
+func (h *SessiondHost) startTurn(params contracthub.HostDeliverParams) {
+	h.mu.Lock()
+	if h.draining || h.stopped {
+		h.mu.Unlock()
+		_ = h.emit(contracthub.HostEventNotice, map[string]any{
+			"reason": "draining", "turn_id": params.TurnID,
+			"message": "宿主正在收尾，不再接新回合",
+		})
+		return
+	}
+	if h.running != "" {
+		running := h.running
+		h.mu.Unlock()
+		_ = h.emit(contracthub.HostEventNotice, map[string]any{
+			"reason": "busy", "turn_id": params.TurnID, "running_turn": running,
+		})
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	h.running = params.TurnID
+	h.cancel = cancel
+	h.mu.Unlock()
+
+	go h.runTurn(ctx, params, cancel)
+}
+
+// runTurn 跑一个回合并把结局变成终止事件（不假装成功）。
+func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliverParams, cancel context.CancelFunc) {
+	defer cancel()
+	turnID := params.TurnID
+	if h.opts.Inflight != nil {
+		mark := InflightMark{
+			SessionID: h.upid.SessionID, TurnID: turnID, Epoch: h.upid.Epoch,
+			PID: h.opts.PID, StartedAt: h.opts.StartedAt.UTC(), At: h.opts.Now(),
+		}
+		if err := h.opts.Inflight.RecordStart(context.Background(), mark); err != nil {
+			fmt.Fprintf(h.opts.ErrOut, "[sessiond] in-flight 标记落盘失败（继续跑，但崩溃后无法判定这一轮）: %v\n", err)
+		}
+	}
+	_ = h.emit(contracthub.HostEventTurnStarted, map[string]any{"turn_id": turnID})
+	err := h.opts.Turn.RunTurn(ctx, h.upid.SessionID, turnID, params.Input.Text,
+		func(event contracthub.HostEvent) {
+			if event.At.IsZero() {
+				event.At = h.opts.Now()
+			}
+			_ = h.emit(event.Kind, json.RawMessage(event.Payload))
+		})
+	switch {
+	case h.isStale():
+		_ = h.emit(contracthub.HostEventTurnInterrupted, map[string]any{
+			"turn_id": turnID, "reason": "lease_revoked",
+		})
+	case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
+		_ = h.emit(contracthub.HostEventTurnInterrupted, map[string]any{
+			"turn_id": turnID, "reason": "interrupted",
+		})
+	case err != nil:
+		_ = h.emit(contracthub.HostEventTurnFailed, map[string]any{
+			"turn_id": turnID, "error": err.Error(),
+		})
+	default:
+		_ = h.emit(contracthub.HostEventTurnCompleted, map[string]any{"turn_id": turnID})
+	}
+	if h.opts.Inflight != nil {
+		if clearErr := h.opts.Inflight.Clear(context.Background(), h.upid.SessionID, turnID); clearErr != nil {
+			fmt.Fprintf(h.opts.ErrOut, "[sessiond] in-flight 标记清理失败: %v\n", clearErr)
+		}
+	}
+	h.mu.Lock()
+	if h.running == turnID {
+		h.running = ""
+		h.cancel = nil
+	}
+	h.mu.Unlock()
+}
+
+// interrupt 中断当前回合（只中断，不杀进程）。
+func (h *SessiondHost) interrupt(turnID string) {
+	h.mu.Lock()
+	running, cancel := h.running, h.cancel
+	h.mu.Unlock()
+	if running == "" {
+		return
+	}
+	if turnID != "" && turnID != running {
+		// 指名中断别的回合：显式忽略（不猜"是不是想停当前这个"）。
+		fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.interrupt 指向 turn_id=%s，当前是 %s：忽略\n", turnID, running)
+		return
+	}
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// emit 把一条事实交给板（append → 落盘 → 扇出）。
+//
+// 失败时只记日志并（对写权类错误）标记 stale：本进程不会自己重试写盘——
+// 重试会把"顺序"变成"尽力而为"，而时间线的顺序正是判据要的东西。
+func (h *SessiondHost) emit(kind string, payload any) error {
+	if h.isStale() {
+		return ErrLeaseRevoked
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	event := contracthub.HostEvent{Kind: kind, At: h.opts.Now(), Payload: raw}
+	var result contracthub.HostAppendResult
+	if err := h.client.call(contracthub.MethodHostAppend,
+		contracthub.HostAppendParams{UPID: h.upid, Events: []contracthub.HostEvent{event}}, &result); err != nil {
+		if isProtocolCode(err, contracthub.ErrCodeEpochStale) || isProtocolCode(err, contracthub.ErrCodeLeaseHeld) {
+			h.markStale()
+			return ErrLeaseRevoked
+		}
+		fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.append(%s) 失败: %v\n", kind, err)
+		return err
+	}
+	if len(result.StoredSeq) > 0 {
+		h.mu.Lock()
+		h.ackedSeq = result.StoredSeq[len(result.StoredSeq)-1]
+		h.mu.Unlock()
+	}
+	return nil
+}
+
+// drain 优雅收尾：不再接新活 → 等在途回合（或到点中断）→ drained → deregister。
+//
+// 退出顺序是**行为面**：drained 先于 deregister。反过来的话，板会在写权已交还之后
+// 才收到"我收完了"，那段时间里接管者已经可能开始写——尾就没刷完。
+func (h *SessiondHost) drain(deadline time.Duration, reason string) error {
+	h.shutdownOnce.Do(func() {
+		h.shutdownErr = h.drainLocked(deadline, reason)
+	})
+	return h.shutdownErr
+}
+
+func (h *SessiondHost) drainLocked(deadline time.Duration, reason string) error {
+	close(h.hbStop)
+	<-h.hbDone
+	h.mu.Lock()
+	h.draining = true
+	running, cancel := h.running, h.cancel
+	h.mu.Unlock()
+	if running != "" {
+		waitUntil := time.Now().Add(deadline)
+		for time.Now().Before(waitUntil) {
+			h.mu.Lock()
+			still := h.running
+			h.mu.Unlock()
+			if still == "" {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		h.mu.Lock()
+		still := h.running
+		h.mu.Unlock()
+		if still != "" && cancel != nil {
+			// 到点还在跑：中断并如实上报（不假装"已收尾"）。
+			cancel()
+			fmt.Fprintf(h.opts.ErrOut, "[sessiond] drain 到点（%s），已中断在途回合 %s\n", deadline, still)
+		}
+	}
+	var failures []error
+	failures = append(failures, h.sendDrained(reason))
+	if err := h.client.call(contracthub.MethodHostDeregister,
+		contracthub.HostDeregisterParams{UPID: h.upid, Reason: reason}, nil); err != nil &&
+		!errors.Is(err, ErrHubClosed) {
+		failures = append(failures, fmt.Errorf("boot: host.deregister 失败: %w", err))
+	}
+	h.mu.Lock()
+	h.stopped = true
+	h.mu.Unlock()
+	failures = append(failures, h.client.Close())
+	return errors.Join(failures...)
+}
+
+// sendDrained 上报 drained（**必须先于 deregister**）。
+func (h *SessiondHost) sendDrained(reason string) error {
+	h.mu.Lock()
+	acked := h.ackedSeq
+	h.mu.Unlock()
+	if err := h.client.call(contracthub.MethodHostDrained, contracthub.HostDrainedParams{
+		UPID: h.upid, AckedSeq: acked, Reason: reason,
+	}, nil); err != nil && !errors.Is(err, ErrHubClosed) {
+		return fmt.Errorf("boot: host.drained 失败: %w", err)
+	}
+	return nil
+}
+
+// Shutdown 是宿主的优雅退出入口（信号 / drain 完成 / 正常退出都走它，幂等）。
+func (h *SessiondHost) Shutdown(reason string) error {
+	return h.drain(h.opts.DrainDeadline, reason)
+}
+
+// Kill 是最后手段：立刻停（不 drained、不 deregister），租约靠 TTL 过期。
+func (h *SessiondHost) Kill(reason string) error {
+	h.shutdownOnce.Do(func() {
+		h.mu.Lock()
+		h.stopped = true
+		cancel := h.cancel
+		h.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		close(h.hbStop)
+		fmt.Fprintf(h.opts.ErrOut, "[sessiond] kill：%s（租约将由 TTL 过期释放）\n", reason)
+		h.shutdownErr = h.client.Close()
+	})
+	return h.shutdownErr
+}
+
+func (h *SessiondHost) isStale() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.stale
+}
+
+func (h *SessiondHost) markStale() {
+	h.mu.Lock()
+	h.stale = true
+	cancel := h.cancel
+	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}

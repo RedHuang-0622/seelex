@@ -222,6 +222,7 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	// 顺序不能反：撤销推送要基于"新租约已落盘"这个事实，而不是基于"我打算授予"。
 	revoked := s.bindHost(conn, lease, now)
 	s.pushLeaseRevoked(revoked, lease)
+	s.noteHostRegistered(ctx, lease)
 	s.logf("host.register ok: session=%s epoch=%d pid=%d",
 		lease.SessionID, lease.Epoch, lease.UPID.PID)
 	return &hostRegisterResult{
@@ -280,19 +281,15 @@ func handleHostHeartbeat(ctx context.Context, s *Server, conn *connState, frame 
 	}, nil
 }
 
-// hostAppendParams 是宿主要落的事件（P1 只做写权校验，落盘随 P2）。
-type hostAppendParams struct {
-	UPID   contracthub.UPID  `json:"upid"`
-	Events []json.RawMessage `json:"events,omitempty"`
-}
+// hostAppendParams 是宿主要落的事件（形状与 contract/hub.HostAppendParams 同一份）。
+type hostAppendParams = contracthub.HostAppendParams
 
-// handleHostAppend 是**写权闸门**：先 fencing（旧 epoch / 非持有者一律先拒），
-// 通过之后才轮到"事件怎么落盘"——而落盘属于 P2（`wi-p2-host`）。
+// handleHostAppend 是**写权闸门 + 落盘**：先 fencing（旧 epoch / 非持有者一律先拒），
+// 通过之后交给 appendHostEvents 做"先落盘、再 Publish"。
 //
-// 为什么校验通过后仍然显式拒绝：P1 的 hub 没有事件存储，返回"已追加"就是让驱动
-// 把没发生的事当发生了（静默成功）。顺序上"先 fence 再谈实现"是刻意的：
-// 判据 2 要的就是"旧 epoch 发 append → EPOCH_STALE"，而不是"未实现"。
-func handleHostAppend(ctx context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+// 顺序不可换：先 fence 再谈落盘，判据要的就是"旧 epoch 发 append → EPOCH_STALE"，
+// 而不是"未实现"或"已落盘才发现写者不对"。
+func handleHostAppend(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	arbiter, refused := s.leaseArbiter()
 	if refused != nil {
 		return nil, refused
@@ -300,7 +297,7 @@ func handleHostAppend(ctx context.Context, s *Server, conn *connState, frame con
 	var params hostAppendParams
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "host.append 参数无法解析: "+err.Error(),
-			`参数形如 {"upid":{...},"events":[...]}`)
+			`参数形如 {"upid":{...},"events":[{"kind":"turn.started","payload":{}}]}`)
 	}
 	upid := params.UPID.Normalize()
 	if err := upid.Validate(); err != nil {
@@ -310,10 +307,7 @@ func handleHostAppend(ctx context.Context, s *Server, conn *connState, frame con
 	if refusal := s.fenceWrite(ctx, arbiter, upid); refusal != nil {
 		return nil, refusal
 	}
-	return nil, protocolError(LocalCodeMethodNotImplemented,
-		fmt.Sprintf("host.append 的写权校验已通过（session=%s epoch=%d），但事件落盘随 P2（wi-p2-host）",
-			upid.SessionID, upid.Epoch),
-		"不要重试：本里程碑的板不持有事件存储；P2 接线后同一个请求才会被真正接收")
+	return s.appendHostEvents(ctx, upid, params.Events)
 }
 
 // fenceWrite 判定"这次写入是否由当前写者发起"。
@@ -382,6 +376,7 @@ func handleHostDeregister(ctx context.Context, s *Server, conn *connState, frame
 	if err := arbiter.Release(ctx, upid); err != nil {
 		return nil, leaseFailureError(err, contracthub.Lease{}, upid)
 	}
+	s.recordLifecycle("host.deregister")
 	s.dropHost(conn)
 	return &hostDeregisterResult{SessionID: upid.SessionID, Epoch: upid.Epoch, Released: true}, nil
 }
