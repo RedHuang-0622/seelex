@@ -1,0 +1,172 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+)
+
+// methodHandler 是一个方法的处理器。第二个返回值非 nil 即显式拒绝——
+// 「没有副作用地返回空 result」在这个类型里写不出来，这样才谈得上「不得静默成功」。
+type methodHandler func(ctx context.Context, s *Server, frame contracthub.Frame) (any, *contracthub.ProtocolError)
+
+// methodHandlers 是本里程碑真正接了线的方法。这个表是**白名单**：
+// 不在这里的契约方法一律回 METHOD_NOT_IMPLEMENTED（见 dispatch）。
+var methodHandlers = map[string]methodHandler{
+	contracthub.MethodSessionList:   handleSessionList,
+	contracthub.MethodSessionCreate: handleSessionCreate,
+	contracthub.MethodBoardState:    handleBoardState,
+}
+
+// ImplementedMethods 返回真会执行的方法名（升序）。
+//
+// 它同时是 hello 的回执字段与测试判据：表变了，握手回执就跟着变，
+// 驱动不必靠「试一下会不会报未实现」来探测能力。
+func ImplementedMethods() []string {
+	methods := make([]string, 0, len(methodHandlers)+1)
+	methods = append(methods, contracthub.MethodHello)
+	for method := range methodHandlers {
+		methods = append(methods, method)
+	}
+	sort.Strings(methods)
+	return methods
+}
+
+// sessionListResult 是 session.list 的回执。
+type sessionListResult struct {
+	Sessions []contracthub.SessionEntry `json:"sessions"`
+	Count    int                        `json:"count"`
+}
+
+func handleSessionList(ctx context.Context, s *Server, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	entries, err := s.opts.Index.List(ctx)
+	if err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "读索引失败: "+err.Error(),
+			"索引是本进程的派生数据；读不出来说明装配坏了，重启 hub")
+	}
+	if entries == nil {
+		entries = []contracthub.SessionEntry{}
+	}
+	return &sessionListResult{Sessions: entries, Count: len(entries)}, nil
+}
+
+// sessionCreateParams 是 session.create 的参数。
+//
+// P1 的 create 只落索引行（state=dormant）：真起宿主进程属于 P2（wi-p2-host）。
+// 因此回执里带 created=true + 完整索引行，驱动能立刻在 UI 上看到它。
+type sessionCreateParams struct {
+	SessionID string `json:"session_id,omitempty"`
+	Title     string `json:"title,omitempty"`
+	State     string `json:"state,omitempty"`
+}
+
+type sessionCreateResult struct {
+	Session contracthub.SessionEntry `json:"session"`
+	Created bool                     `json:"created"`
+}
+
+func handleSessionCreate(ctx context.Context, s *Server, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	var params sessionCreateParams
+	if err := json.Unmarshal(paramsOrEmpty(frame), &params); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "session.create 参数无法解析: "+err.Error(),
+			"参数形如 {session_id?, title?, state?}")
+	}
+	sessionID := strings.TrimSpace(params.SessionID)
+	if sessionID == "" {
+		generated, genErr := newSessionID()
+		if genErr != nil {
+			return nil, protocolError(LocalCodeBadFrame, "生成 session_id 失败: "+genErr.Error(),
+				"这台机器的 crypto/rand 不可用；这不是可重试的错误")
+		}
+		sessionID = generated
+	}
+	state := contracthub.SessionStateDormant
+	if trimmed := strings.TrimSpace(params.State); trimmed != "" {
+		state = contracthub.SessionState(trimmed)
+	}
+	if !state.IsKnown() {
+		return nil, protocolError(LocalCodeBadFrame, fmt.Sprintf("state=%q 不在状态机词表内", params.State),
+			"合法取值见 contract/hub.SessionStates()（dormant/starting/active/idle/crashed/stopping）")
+	}
+	if _, err := s.opts.Index.Get(ctx, sessionID); err == nil {
+		// 不做 upsert：静默覆盖会抹掉别人（或上一个里程碑）写的行。
+		return nil, protocolError(contracthub.ErrCodeSessionBusy,
+			fmt.Sprintf("会话 %q 已存在于索引", sessionID),
+			"session.create 不做覆盖；先用 session.list 查现有行，或换一个 session_id")
+	}
+	now := s.opts.Now().UTC()
+	entry := contracthub.SessionEntry{
+		SessionID:    sessionID,
+		State:        state,
+		Title:        strings.TrimSpace(params.Title),
+		UpdatedAt:    now,
+		LastActiveAt: now,
+	}
+	if err := s.opts.Index.Put(ctx, entry); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "写索引失败: "+err.Error(),
+			"索引实现拒绝了这一行；看错误里的校验项（state/busy 理由/subsession 计数）")
+	}
+	return &sessionCreateResult{Session: entry, Created: true}, nil
+}
+
+// boardStateResult 是 board.state 的回执：板自己的身份 + 会话行 + 汇总。
+//
+// 为什么把 hub 身份放进每个 board.state：调试时最常见的一句是「你看的是哪个板」。
+// 带着身份，抓一份 board.state 就能自证。
+type boardStateResult struct {
+	Hub          contracthub.HubUPID        `json:"hub"`
+	ProtoVersion int                        `json:"proto_version"`
+	Sessions     []contracthub.SessionEntry `json:"sessions"`
+	BusyCount    int                        `json:"busy_count"`
+	GeneratedAt  string                     `json:"generated_at"`
+}
+
+func handleBoardState(ctx context.Context, s *Server, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	entries, err := s.opts.Index.List(ctx)
+	if err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "读索引失败: "+err.Error(),
+			"索引是本进程的派生数据；读不出来说明装配坏了，重启 hub")
+	}
+	if entries == nil {
+		entries = []contracthub.SessionEntry{}
+	}
+	busy := 0
+	for _, entry := range entries {
+		if entry.Busy() {
+			busy++
+		}
+	}
+	return &boardStateResult{
+		Hub:          s.opts.Hub,
+		ProtoVersion: s.opts.Hub.ProtoVersion,
+		Sessions:     entries,
+		BusyCount:    busy,
+		GeneratedAt:  s.opts.Now().UTC().Format(time.RFC3339Nano),
+	}, nil
+}
+
+// paramsOrEmpty 解参数的统一入口：没有 params 时给一个空对象，
+// 让「缺参数」与「字段为零值」在处理器里是同一条路径。
+func paramsOrEmpty(frame contracthub.Frame) json.RawMessage {
+	if len(strings.TrimSpace(string(frame.Params))) == 0 {
+		return json.RawMessage("{}")
+	}
+	return frame.Params
+}
+
+// newSessionID 生成 16 字节随机 hex 的会话 ID（不需要全局唯一性证明：
+// 索引是派生数据，重复了 session.create 会显式拒绝）。
+func newSessionID() (string, error) {
+	buffer := make([]byte, 16)
+	if _, err := rand.Read(buffer); err != nil {
+		return "", err
+	}
+	return "s-" + hex.EncodeToString(buffer), nil
+}

@@ -5,61 +5,270 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
+	"time"
+
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
 // ErrRuntimeNotWired 表示「入口、参数、装配都在位，但运行时还没接线」。
 //
-// 为什么需要这个哨兵：骨架期（P0）最坏的做法是让入口静默 succeed——脚本会以为
-// hub 已经在跑，然后在 P1 接线前把"没人应答"当成网络问题排查。入口拿到它时以
-// 专用退出码（3）退出并打印下一里程碑，见 infra/hub/main.go。
+// 为什么需要这个哨兵：最坏的做法是让入口静默 succeed——脚本会以为部件已经在跑，
+// 然后把"没人应答"当成网络问题排查。入口拿到它时以专用退出码退出并打印下一里程碑。
+// P1 起 hub 的运行时已接线（本文件），这条哨兵仍由 sessiond 使用（宿主主循环随 P2）。
 var ErrRuntimeNotWired = errors.New("运行时尚未接线")
+
+// ErrHubAlreadyRunning 是「本机已经有一个 hub」的显式判据。
+//
+// 第二个 hub 必须**立刻失败**而不是抢锁等待：它一旦启动就会覆盖
+// hub.endpoint.json，把已经连着的驱动指向一根没人听的管道。
+var ErrHubAlreadyRunning = errors.New("boot: 本机已有另一个 hub 在运行")
 
 // HubOptions 是 seelex-hub 一次装配的全部输入。
 //
 // 入口只把「参数 + 构建期版本」装进来，其余判断都在这里——这样第二个入口（或
 // 测试）不必各自复述一遍启动顺序（与 boot.Options 同一取向）。
 type HubOptions struct {
-	// Version 是构建期版本（internal/buildinfo.Version，可被 ldflags 注入）。
+	// Version 是构建期版本（internal/buildinfo.Version，可经 ldflags 注入）。
 	Version string
 	// Out 是装配回显与自检输出的去处；nil 表示 os.Stdout。
 	Out io.Writer
+	// StateDir 是 hub 的进程级状态目录（endpoint / 锁文件）；空表示
+	// DefaultHubStateDir()。install_id 由它派生，所以同一个目录 = 同一个安装。
+	StateDir string
+	// PipePath 覆盖默认管道路径（`\\.\pipe\seelex-hub` / `<runtime>/seelex-hub.sock`）。
+	// 生产留空；测试与多安装联调时用。
+	PipePath string
+	// DebugEndpoint 是内置 debug 驱动的地址（P6 的 wi-p6-headless）；P1 只透传。
+	DebugEndpoint string
+	// Index 注入会话索引实现。空则用内存索引（P1 的派生数据实现）。
+	Index apphub.SessionIndex
+	// Now 可注入时钟；nil 用 time.Now。
+	Now func() time.Time
+	// BootID 可注入启动标识；空则探测（Windows 用开机时长，Linux 用 boot_id）。
+	BootID string
 }
 
 // HubApp 是一次 hub 装配的产物。
 //
-// P0 只有自检能力：控制板的会话索引 / 路由 / 租约 / 观察者扇出随 P1 交付
-// （wi-p1-index、wi-p1-push、wi-p1-lease），因此 Serve 显式返回未接线。
+// P1 的能力边界写在 Health().Notes 与 hello 回执里：索引 + 握手 + 路由已接线，
+// 观察者推送（wi-p1-push）、租约 RPC（wi-p1-lease）、会话宿主（P2）还没有。
 type HubApp struct {
-	opts HubOptions
+	opts      HubOptions
+	stateDir  string
+	installID string
+	hub       contracthub.HubUPID
+	lock      *instanceLock
+	endpoint  HubEndpoint
+	index     apphub.SessionIndex
+	server    *hubsrv.Server
+
+	shutdownOnce sync.Once
+	shutdownErr  error
 }
 
-// RunHub 装配控制板。返回 nil,err 时入口只负责打印并退出。
+// RunHub 装配控制板：抢单实例锁 → 起监听端 → 原子发布 endpoint → 交回可 Serve 的 App。
+//
+// 顺序不能换：**先锁再碰 endpoint**。反过来的话，第二个 hub 会在发现已被占用的
+// 同一刻覆盖掉第一个 hub 的 endpoint，第一个 hub 从此在文件上"不存在"。
 func RunHub(opts HubOptions) (*HubApp, error) {
 	if opts.Out == nil {
 		opts.Out = os.Stdout
 	}
 	if opts.Version == "" {
-		return nil, errors.New("boot: hub 缺少 Version（应由入口传入 internal/buildinfo.Version）")
+		return nil, errors.New("boot: hub 缺少 Version（应由入口传 internal/buildinfo.Version）")
 	}
-	// 协议版本是握手的唯一判据（P0 由 boot.protoVersion 占位声明，见
-	// TODO(P1)）；P1 起改为与 contract/hub.ProtoVersion 逐字比对，不一致一律拒绝。
 	if protoVersion <= 0 {
 		return nil, errors.New("boot: protoVersion 未声明（D25 要求唯一协议版本常量）")
 	}
-	return &HubApp{opts: opts}, nil
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	stateDir := opts.StateDir
+	if stateDir == "" {
+		stateDir = DefaultHubStateDir()
+	}
+	installID := DeriveInstallID(stateDir)
+
+	lock, err := acquireInstanceLock(stateDir, installID)
+	if err != nil {
+		return nil, err
+	}
+	// 从这里往下任何一步失败都必须放锁：否则"启动失败"会变成"永远起不来"。
+	release := func() { _ = lock.Release() }
+
+	bootID := opts.BootID
+	if bootID == "" {
+		bootID = currentBootID()
+	}
+	if bootID == "" {
+		release()
+		return nil, errors.New("boot: 无法确定本机 boot_id：拒绝启动（否则陈旧 endpoint 判定会退化成只看 pid）")
+	}
+	pipePath := opts.PipePath
+	if pipePath == "" {
+		pipePath = hubsrv.DefaultPipePath()
+	}
+	startedAt := opts.Now().UTC()
+	endpoint := HubEndpoint{
+		Pipe:          pipePath,
+		PID:           os.Getpid(),
+		StartedAt:     startedAt,
+		BootID:        bootID,
+		ProtoVersion:  contracthub.ProtoVersion,
+		DebugEndpoint: opts.DebugEndpoint,
+	}
+	hubUPID := endpoint.HubUPID(installID)
+	if err := hubUPID.Validate(); err != nil {
+		release()
+		return nil, fmt.Errorf("boot: hub 身份非法: %w", err)
+	}
+
+	// 上一份 endpoint 是陈旧的就报一行原因：这是"接管被强杀的上一个 hub"的唯一证据。
+	previousNote := ""
+	if previous, readErr := ReadHubEndpoint(stateDir); readErr == nil {
+		status := previous.Status(opts.Now())
+		if status.Alive {
+			// 锁在自己手里却说它还活着：要么判活口径漏了，要么上一实例刚死在这一瞬。
+			previousNote = fmt.Sprintf("覆盖了一份自称存活的 endpoint（pid=%d）：%s", previous.PID, status.Reason)
+		} else {
+			previousNote = fmt.Sprintf("接管陈旧 endpoint（pid=%d）：%s", previous.PID, status.Reason)
+		}
+	}
+
+	listener, err := hubsrv.Listen(pipePath)
+	if err != nil {
+		release()
+		return nil, fmt.Errorf("boot: hub 监听端: %w", err)
+	}
+	index := opts.Index
+	if index == nil {
+		index = apphub.NewMemoryIndex()
+	}
+	serving, err := hubsrv.New(hubsrv.Options{
+		Hub:      hubUPID,
+		Index:    index,
+		Listener: listener,
+		Now:      opts.Now,
+		Out:      opts.Out,
+	})
+	if err != nil {
+		_ = listener.Close()
+		release()
+		return nil, fmt.Errorf("boot: hub 服务端装配: %w", err)
+	}
+	// endpoint 在监听端就绪之后才发布：驱动只要看见它，就一定连得上。
+	if err := WriteHubEndpoint(stateDir, endpoint); err != nil {
+		_ = serving.Close()
+		release()
+		return nil, err
+	}
+	app := &HubApp{
+		opts: opts, stateDir: stateDir, installID: installID, hub: hubUPID,
+		lock: lock, endpoint: endpoint, index: index, server: serving,
+	}
+	fmt.Fprintf(opts.Out, "seelex-hub 就绪：pipe=%s pid=%d proto=v%d install=%s\n",
+		pipePath, endpoint.PID, endpoint.ProtoVersion, installID)
+	fmt.Fprintf(opts.Out, "单实例锁：%s；发现文件：%s\n", lock.Describe(), HubEndpointPath(stateDir))
+	if previousNote != "" {
+		fmt.Fprintf(opts.Out, "endpoint：%s\n", previousNote)
+	}
+	return app, nil
 }
 
-// Serve 是 hub 的常驻循环。P0 显式失败而不是空转。
+// Serve 是 hub 的常驻循环（accept + 每连接一个 goroutine），阻塞到 Shutdown。
 func (a *HubApp) Serve() error {
-	return fmt.Errorf("%w（控制板运行时随 P1 交付）", ErrRuntimeNotWired)
+	if a == nil || a.server == nil {
+		return fmt.Errorf("%w（hub 未完成装配）", ErrRuntimeNotWired)
+	}
+	return a.server.Serve()
 }
 
-// Shutdown 释放装配期资源。P0 无可释放；P1 起是 endpoint 文件与单实例锁。
-func (a *HubApp) Shutdown() error { return nil }
+// Shutdown 按「先断流、再销名、最后放锁」的顺序释放资源，幂等。
+//
+// 顺序理由：endpoint 是给外人看的承诺，锁是给下一个自己看的门槛。
+// 先删 endpoint 再停监听端，会有一小段「文件没了但管道还活着」的错位；
+// 先停监听端再删文件，最坏只是有人连到一个正在关闭的管道并收到 EOF——可重试。
+func (a *HubApp) Shutdown() error {
+	if a == nil {
+		return nil
+	}
+	a.shutdownOnce.Do(func() {
+		var failures []error
+		if a.server != nil {
+			failures = append(failures, a.server.Close())
+		}
+		if a.stateDir != "" {
+			failures = append(failures, RemoveHubEndpoint(a.stateDir))
+		}
+		if a.lock != nil {
+			failures = append(failures, a.lock.Release())
+		}
+		a.shutdownErr = errors.Join(failures...)
+	})
+	return a.shutdownErr
+}
+
+// Endpoint 返回本进程发布的发现文件内容（调试与测试用）。
+func (a *HubApp) Endpoint() HubEndpoint { return a.endpoint }
+
+// HubUPID 返回本进程的板身份。
+func (a *HubApp) HubUPID() contracthub.HubUPID { return a.hub }
+
+// Index 返回装配进来的会话索引（P2 起宿主注册要往里写行）。
+func (a *HubApp) Index() apphub.SessionIndex { return a.index }
+
+// HubSelfCheck 只做参数与身份校验：不抢单实例锁、不发布 endpoint、不起监听端。
+//
+// 存在的理由：`--version` / `--health` 必须能在「另一个 hub 正跑着」的时候照常返回。
+// 让自检路径去抢锁，会得出「另一个实例有害」的假结论（自检把正常状态报成冲突）。
+func HubSelfCheck(opts HubOptions) (Health, error) {
+	if opts.Version == "" {
+		return Health{}, errors.New("boot: hub 缺少 Version（应由入口传 internal/buildinfo.Version）")
+	}
+	if opts.Out == nil {
+		opts.Out = os.Stdout
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	stateDir := opts.StateDir
+	if stateDir == "" {
+		stateDir = DefaultHubStateDir()
+	}
+	bootID := opts.BootID
+	if bootID == "" {
+		bootID = currentBootID()
+	}
+	if bootID == "" {
+		return Health{}, errors.New("boot: 无法确定本机 boot_id")
+	}
+	pipePath := opts.PipePath
+	if pipePath == "" {
+		pipePath = hubsrv.DefaultPipePath()
+	}
+	endpoint := HubEndpoint{
+		Pipe:          pipePath,
+		PID:           os.Getpid(),
+		StartedAt:     opts.Now().UTC(),
+		BootID:        bootID,
+		ProtoVersion:  contracthub.ProtoVersion,
+		DebugEndpoint: opts.DebugEndpoint,
+	}
+	app := &HubApp{
+		opts: opts, stateDir: stateDir, installID: DeriveInstallID(stateDir),
+		hub: endpoint.HubUPID(DeriveInstallID(stateDir)), endpoint: endpoint,
+	}
+	return app.Health(), nil
+}
 
 // Health 返回本进程自检读数：不依赖外部服务，只描述自己。
 func (a *HubApp) Health() Health {
 	return NewHealth("seelex-hub", a.opts.Version, false,
-		"控制板运行时不在此版本内：会话索引/路由随 P1（wi-p1-index），观察者推送随 P1（wi-p1-push）",
-		"本产物当前只提供 --version / --help / --health 三个自检")
+		"P1（wi-p1-index）已接线：单实例锁 / endpoint 发现 / hello 握手 / session.list·session.create·board.state",
+		"未接线：观察者推送 wi-p1-push、租约 RPC wi-p1-lease、会话宿主 P2——这些方法会显式回 METHOD_NOT_IMPLEMENTED",
+		"--health 只做自检，不抢单实例锁、不发布 endpoint",
+		"pipe="+a.endpoint.Pipe+" pid="+fmt.Sprint(a.endpoint.PID)+" boot_id="+a.endpoint.BootID)
 }

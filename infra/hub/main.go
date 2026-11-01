@@ -1,6 +1,6 @@
-// seelex-hub 是 Seelex 控制板（supervisor + 会话索引 + 租约）的入口。
+// seelex-hub —— Seelex 控制板（supervisor + 会话索引 + 租约）的入口。
 //
-// 这个文件只做三件事：解析参数、装配（boot/hub.go）、跑起来。任何"如果是 X 就 Y"
+// 这个文件只做三件事：解析参数、装配（boot/hub.go）、跑起来。任何「如果 X 则 Y」
 // 的业务判定都不许出现在 infra/ 下——那属于 application（见
 // docs/arch/infra-binaries-and-entries.md §2 铁律 2）。文件上限 200 行，超了就是
 // 业务在往里长，必须打回。
@@ -18,37 +18,41 @@ import (
 
 // 退出码是脚本可依赖的契约：
 //
-//	0 = 正常结束；2 = 参数/装配错误；3 = 运行时未接线（P0 骨架期）
+//	0 = 正常结束
+//	2 = 参数/装配错误
+//	3 = 运行时未接线（P0 骨架期留下的判据，sessiond 仍在用）
+//	4 = 本机已有另一个 hub（单实例锁被占用；**不改动** endpoint）
 const (
-	exitUsage    = 2
-	exitNotWired = 3
+	exitUsage     = 2
+	exitNotWired  = 3
+	exitContended = 4
 )
 
 func main() {
 	fs := flag.NewFlagSet("seelex-hub", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	showVersion := fs.Bool("version", false, "打印 Version 与 ProtoVersion 后退出")
-	showHealth := fs.Bool("health", false, "打印本进程自检 JSON 后退出（不依赖外部服务）")
+	showHealth := fs.Bool("health", false, "打印本进程自检 JSON 后退出（不抢锁、不写 endpoint）")
+	stateDir := fs.String("state-dir", "", "hub 状态目录（endpoint 与锁文件）；缺省见 boot.DefaultHubStateDir")
+	pipePath := fs.String("pipe-path", "", "覆盖默认管道路径（测试/多安装联调用）")
+	debugEndpoint := fs.String("debug-endpoint", "", "内置 debug 驱动地址（P6 的 wi-p6-headless，P1 只透传）")
 	fs.Usage = usage(fs)
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
-		// flag 已经把错误与帮助文案打到 stderr；-h/--help 是"用户要的"，退 0。
+		// flag 已经把错误与帮助文案打到 stderr；-h/--help 是用户要的，退 0。
 		if errors.Is(err, flag.ErrHelp) {
 			os.Exit(0)
 		}
 		os.Exit(exitUsage)
 	}
 
-	app, err := boot.RunHub(boot.HubOptions{Version: buildinfo.Version, Out: os.Stdout})
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "seelex-hub: %v\n", err)
-		os.Exit(exitUsage)
+	opts := boot.HubOptions{
+		Version:       buildinfo.Version,
+		Out:           os.Stdout,
+		StateDir:      *stateDir,
+		PipePath:      *pipePath,
+		DebugEndpoint: *debugEndpoint,
 	}
-	defer func() {
-		if err := app.Shutdown(); err != nil {
-			fmt.Fprintf(os.Stderr, "seelex-hub: shutdown: %v\n", err)
-		}
-	}()
 
 	switch {
 	case *showVersion:
@@ -57,12 +61,34 @@ func main() {
 		}
 		return
 	case *showHealth:
-		if err := app.Health().WriteJSON(os.Stdout); err != nil {
+		health, err := boot.HubSelfCheck(opts)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "seelex-hub: health: %v\n", err)
+			os.Exit(exitUsage)
+		}
+		if err := health.WriteJSON(os.Stdout); err != nil {
 			fmt.Fprintf(os.Stderr, "seelex-hub: health: %v\n", err)
 			os.Exit(1)
 		}
 		return
 	}
+
+	app, err := boot.RunHub(opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "seelex-hub: %v\n", err)
+		switch {
+		case errors.Is(err, boot.ErrHubAlreadyRunning):
+			os.Exit(exitContended)
+		case errors.Is(err, boot.ErrRuntimeNotWired):
+			os.Exit(exitNotWired)
+		}
+		os.Exit(exitUsage)
+	}
+	defer func() {
+		if err := app.Shutdown(); err != nil {
+			fmt.Fprintf(os.Stderr, "seelex-hub: shutdown: %v\n", err)
+		}
+	}()
 
 	if err := app.Serve(); err != nil {
 		fmt.Fprintf(os.Stderr, "seelex-hub: %v\n", err)
@@ -76,21 +102,27 @@ func main() {
 func usage(fs *flag.FlagSet) func() {
 	return func() {
 		out := os.Stdout
-		fmt.Fprint(out, `seelex-hub — Seelex 控制板（单实例常驻：会话索引 / 路由 / 租约 / 观察者扇出）
+		fmt.Fprint(out, `seelex-hub —— Seelex 控制板（单实例常驻：会话索引 / 路由 / 租约 / 观察者扇出）
 
 用法:
   seelex-hub [flags]
 
 自检:
-  --version     打印两行：Version（与 seelex_tui/seelex_gui 同源）与协议版本
-  --health      打印本进程自检 JSON（不依赖外部服务；P0 为 status=degraded, ready=false）
-  --help        打印本帮助后退出
+  --version        打印两行：Version（与 seelex_tui/seelex_gui 同源）与协议版本
+  --health         打印本进程自检 JSON（不抢锁、不写 endpoint；P1 仍 status=degraded）
+  --help           打印本帮助后退出
+
+运行:
+  --state-dir       hub 状态目录（hub.endpoint.json / hub.lock）；缺省 %AppData%\seelex\hub
+  --pipe-path       覆盖默认管道（Windows \\.\pipe\seelex-hub / Unix $XDG_RUNTIME_DIR/seelex-hub.sock）
+  --debug-endpoint  内置 debug 驱动地址（P1 只写进 endpoint，不启用）
 
 退出码:
-  0 正常 / 2 参数或装配错误 / 3 运行时未接线（P0 骨架期）
+  0 正常 / 2 参数或装配错误 / 3 运行时未接线 / 4 本机已有另一个 hub（未改动 endpoint）
 
 说明:
-  P0 只交付入口骨架；控制板运行时随 P1（wi-p1-index / wi-p1-push / wi-p1-lease）接线。
+  P1（wi-p1-index）已接线：单实例锁、endpoint 发现、hello 握手、
+  session.list / session.create / board.state。其余契约方法显式回 METHOD_NOT_IMPLEMENTED。
 `)
 	}
 }

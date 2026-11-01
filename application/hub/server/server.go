@@ -1,0 +1,418 @@
+// Package server 是控制板的 RPC 服务端（P1：会话索引 + 路由 + hello 握手）。
+//
+// 边界（实施规格 §1 D8/§4 P1）：
+//   - 只做「驱动 → 板」的方法面，且只接到 application/hub.SessionIndex；
+//   - 观察者推送（wi-p1-push）与租约 RPC（wi-p1-lease）不在这里，调用它们必须
+//     得到明确的「未实现」错误，不得静默成功（静默成功＝驱动把没执行当已执行）；
+//   - 不做权限判定（P1 的边界）：但连接必须携带 install_id 且与 endpoint 一致，
+//     这是身份，不是权限——认错 hub 会让驱动把命令发给别人的板子。
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+)
+
+// 本地拒绝码：不在 §3 的 13 个协议错误码内，与 contract/hub.LocalCodeUnknownMethod
+// 同一取向——「13 个码」是与驱动约定的拒绝语义，本地流程性错误不许去污染它。
+const (
+	// LocalCodeMethodNotImplemented 表示方法在契约方法表内、但本里程碑还没接线。
+	LocalCodeMethodNotImplemented = "METHOD_NOT_IMPLEMENTED"
+	// LocalCodeBadFrame 表示一行既不是合法 JSON、也不是可识别的帧。
+	LocalCodeBadFrame = "BAD_FRAME"
+	// LocalCodeFrameTooLarge 表示一帧超过 contract/hub.MaxFrameBytes。
+	LocalCodeFrameTooLarge = "FRAME_TOO_LARGE"
+)
+
+// ErrNilIndex / ErrNilListener 是装配期的显式失败：没有索引就没有可回答的方法，
+// 没有监听端就没有服务；两者都不该被「空实现」掩盖。
+var (
+	ErrNilIndex    = errors.New("hub/server: SessionIndex 为空")
+	ErrNilListener = errors.New("hub/server: Listener 为空")
+)
+
+// Options 是一次服务端装配的全部输入。
+type Options struct {
+	// Hub 是本板自己的身份（InstallID/PID/StartedAt/BootID/ProtoVersion）。
+	// hello 的 expected_hub 逐段与它比对；它是 endpoint 文件的同一份数据。
+	Hub contracthub.HubUPID
+	// Index 是会话索引（派生数据）。P1 只读 + 索引类方法落在这里。
+	Index apphub.SessionIndex
+	// Listener 由 boot 装配（Windows 命名管道 / Unix 域套接字）。
+	Listener Listener
+	// Now 可注入，便于测试 hello 与 board.state 的时间戳；nil 用 time.Now。
+	Now func() time.Time
+	// Out 是服务端日志去处（连接建立/拒绝一行）；nil 表示不输出。
+	Out io.Writer
+}
+
+// Server 是一个监听端 + 若干连接的集合。
+type Server struct {
+	opts Options
+
+	mu       sync.Mutex
+	closed   bool
+	closeOne sync.Once
+	conns    map[io.Closer]struct{}
+	wg       sync.WaitGroup
+}
+
+// New 校验并装配服务端。调用方拿到后必须起 Serve（或直接丢弃并 Close）。
+func New(opts Options) (*Server, error) {
+	if opts.Index == nil {
+		return nil, ErrNilIndex
+	}
+	if opts.Listener == nil {
+		return nil, ErrNilListener
+	}
+	if err := opts.Hub.Validate(); err != nil {
+		return nil, fmt.Errorf("hub/server: hub 身份非法: %w", err)
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	return &Server{opts: opts, conns: make(map[io.Closer]struct{})}, nil
+}
+
+// Serve 是 accept 循环，阻塞到 Close。正常关闭返回 nil（不是错误）。
+func (s *Server) Serve() error {
+	for {
+		conn, err := s.opts.Listener.Accept()
+		if err != nil {
+			if errors.Is(err, ErrListenerClosed) || s.isClosed() {
+				s.wg.Wait()
+				return nil
+			}
+			return fmt.Errorf("hub/server: accept: %w", err)
+		}
+		if !s.track(conn) {
+			_ = conn.Close()
+			continue
+		}
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			defer s.untrack(conn)
+			s.serveConn(conn)
+		}()
+	}
+}
+
+// Close 停止监听、关掉在途连接并等它们退出。幂等。
+func (s *Server) Close() error {
+	var closeErr error
+	s.closeOne.Do(func() {
+		s.mu.Lock()
+		s.closed = true
+		pending := make([]io.Closer, 0, len(s.conns))
+		for conn := range s.conns {
+			pending = append(pending, conn)
+		}
+		s.mu.Unlock()
+		if err := s.opts.Listener.Close(); err != nil {
+			closeErr = err
+		}
+		for _, conn := range pending {
+			_ = conn.Close()
+		}
+		s.wg.Wait()
+	})
+	return closeErr
+}
+
+func (s *Server) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+func (s *Server) track(conn io.ReadWriteCloser) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.conns[conn] = struct{}{}
+	return true
+}
+
+func (s *Server) untrack(conn io.ReadWriteCloser) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.conns, conn)
+}
+
+// connState 是一条连接上的握手状态。P1 只有「hello 过没有」一位，
+// 但放在单独结构里，P3 的背压/游标才有地方落。
+type connState struct {
+	hello *helloParams
+}
+
+func (s *Server) serveConn(conn io.ReadWriteCloser) {
+	defer conn.Close()
+	reader := contracthub.NewFrameReader(conn)
+	writer := contracthub.NewFrameWriter(conn)
+	state := &connState{}
+	for {
+		frame, err := reader.ReadFrame()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return
+			}
+			if !isDecodeError(err) {
+				// 连接级错误（对端断开、句柄被取消、管道坏掉）：这条连接到此为止。
+				// 不回帧——把「连接没了」当成「帧不合法」会让循环原地打转，永远退不出去。
+				s.logf("connection ended: %v", err)
+				return
+			}
+			protocol, fatal := decodeFailure(err)
+			if writeErr := writer.WriteFrame(contracthub.NewErrorFrame("", protocol)); writeErr != nil {
+				return
+			}
+			s.logf("reject frame: %s", protocol.Error())
+			if fatal {
+				return
+			}
+			continue
+		}
+		if !frame.IsRequest() {
+			// 板不吃回执：收到 result/error 帧说明对端把我们当服务端用混了。
+			_ = writer.WriteFrame(contracthub.NewErrorFrame(frame.ID,
+				protocolError(LocalCodeBadFrame, "板只接受命令帧（有 method 的帧）",
+					"检查驱动侧的帧构造；回执方向只有 板 → 驱动")))
+			continue
+		}
+		result, protocol, fatal := s.dispatch(state, frame)
+		if protocol != nil {
+			if err := writer.WriteFrame(contracthub.NewErrorFrame(frame.ID, protocol)); err != nil {
+				return
+			}
+			if fatal {
+				return
+			}
+			continue
+		}
+		reply, err := contracthub.NewResultFrame(frame.ID, result)
+		if err != nil {
+			_ = writer.WriteFrame(contracthub.NewErrorFrame(frame.ID,
+				protocolError(LocalCodeBadFrame, err.Error(), "回执编码失败是本进程 bug，请上报")))
+			return
+		}
+		if err := writer.WriteFrame(reply); err != nil {
+			s.logf("write reply %s: %v", frame.Method, err)
+			return
+		}
+	}
+}
+
+// dispatch 是「方法名 → 处理器」的唯一入口。三个出口互斥：
+// result 成功、protocol 显式拒绝、fatal 要求关连接。
+func (s *Server) dispatch(state *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError, bool) {
+	if frame.Method == contracthub.MethodHello {
+		result, err := s.handleHello(state, frame)
+		if err != nil {
+			// 身份/版本不符是致命：后面的帧不该再被这条连接解释。
+			return nil, err, true
+		}
+		return result, nil, false
+	}
+	if state.hello == nil {
+		// 「先 hello」不是形式主义：没有 install_id 就分不清这是谁的驱动。
+		return nil, protocolError(contracthub.ErrCodeHubMismatch,
+			"第一条帧必须是 hello（缺少 install_id 与 expected_hub）",
+			"按实施规格 §3 的握手顺序：先 hello，再发命令"), true
+	}
+	handler, ok := methodHandlers[frame.Method]
+	if !ok {
+		return nil, protocolError(LocalCodeMethodNotImplemented,
+			fmt.Sprintf("方法 %q 在本里程碑未实现", frame.Method),
+			notImplementedRemedy(frame.Method)), false
+	}
+	result, err := handler(context.Background(), s, frame)
+	if err != nil {
+		return nil, err, false
+	}
+	return result, nil, false
+}
+
+func (s *Server) logf(format string, args ...any) {
+	if s.opts.Out == nil {
+		return
+	}
+	fmt.Fprintf(s.opts.Out, "[hub] "+format+"\n", args...)
+}
+
+// protocolError 构造一个协议错误对象；code 允许是本地拒绝码（不走 NewProtocolError
+// 的 13 码断言，因为那不是协议码）。
+func protocolError(code, message, remedy string) *contracthub.ProtocolError {
+	if contracthub.IsKnownErrorCode(code) {
+		return contracthub.NewProtocolError(code, message).WithRemedy(remedy)
+	}
+	return &contracthub.ProtocolError{Code: code, Message: message, Remedy: remedy}
+}
+
+// isDecodeError 判断错误是「这一行不是合法帧」还是「这条连接没了」。
+//
+// 这条分界决定连接是回错后继续、还是悄悄结束。分错的两种后果都很糟：
+// 把断线当坏帧 → 循环里原地回错（本机实测过，Close 之后永不退出）；
+// 把坏帧当断线 → 驱动只看到 EOF，查不出自己发错了什么。
+func isDecodeError(err error) bool {
+	var unknown *contracthub.UnknownMethodError
+	if errors.As(err, &unknown) {
+		return true
+	}
+	for _, sentinel := range []error{
+		contracthub.ErrEmptyFrame,
+		contracthub.ErrVersionMismatch,
+		contracthub.ErrFrameTooLarge,
+		contracthub.ErrMissingMethod,
+	} {
+		if errors.Is(err, sentinel) {
+			return true
+		}
+	}
+	var syntax *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	return errors.As(err, &syntax) || errors.As(err, &typeErr)
+}
+
+// decodeFailure 把「这一行不是合法帧」映射成「回给对端什么」+「要不要关连接」。
+//
+// 关连接的标准只有一条：**这一行之后还能不能继续按 JSONL 分帧**。版本不符与帧
+// 超限会把两边对「一行是多少」的理解拉歪，继续读下去只会产生误判。
+func decodeFailure(err error) (*contracthub.ProtocolError, bool) {
+	var unknown *contracthub.UnknownMethodError
+	switch {
+	case errors.As(err, &unknown):
+		return unknown.ProtocolError(), false
+	case errors.Is(err, contracthub.ErrVersionMismatch):
+		return protocolError(contracthub.ErrCodeVersionUnsupported, err.Error(),
+			"两端协议版本必须逐字相等（contract/hub.ProtoVersion）；升级驱动而不是降级板"), true
+	case errors.Is(err, contracthub.ErrFrameTooLarge):
+		return protocolError(LocalCodeFrameTooLarge, err.Error(),
+			"一帧上限 4MiB；大对象请走 artifact，不要塞进帧"), true
+	case errors.Is(err, contracthub.ErrEmptyFrame):
+		return protocolError(LocalCodeBadFrame, "空行不是帧", "JSONL：一行一帧，不要发空行"), false
+	default:
+		return protocolError(LocalCodeBadFrame, err.Error(),
+			"一行必须是一个 JSON 对象；检查编码与换行"), false
+	}
+}
+
+func notImplementedRemedy(method string) string {
+	switch {
+	case strings.HasPrefix(method, "host."):
+		return "宿主面随 P2（wi-p2-host）接线；当前板只回答索引类方法"
+	case method == contracthub.MethodObserverRegister || method == contracthub.MethodObserverAck ||
+		method == contracthub.MethodObserverUnreg:
+		return "观察者推送随 P1 的 wi-p1-push 接线"
+	case method == contracthub.MethodTurnOn || method == contracthub.MethodTurnOff ||
+		method == contracthub.MethodInteractionAnswer:
+		return "回合驱动需要宿主与租约：随 P2（wi-p2-host）接线"
+	case method == contracthub.MethodSessionResume || method == contracthub.MethodSessionEvict ||
+		method == contracthub.MethodSessionPin || method == contracthub.MethodSessionUnpin:
+		return "唤醒/淘汰/固定需要 LRU 与租约：随 P3（wi-p3-lru）/ wi-p1-lease 接线"
+	}
+	return "该方法在契约方法表内但本里程碑未实现；不要重试，按 remedy 找对应工作项"
+}
+
+// helloParams 是驱动第一条帧的参数。
+//
+// ExpectedHub 是「我以为我连的是谁」：五段逐一比对，任何一段不符都显式拒绝——
+// 认错板子比连不上更危险（命令会落到别人的会话上）。
+type helloParams struct {
+	InstallID   string               `json:"install_id"`
+	ExpectedHub *contracthub.HubUPID `json:"expected_hub,omitempty"`
+	DriverID    string               `json:"driver_id,omitempty"`
+	Kind        string               `json:"kind,omitempty"`
+	PID         int                  `json:"pid,omitempty"`
+}
+
+// 握手失败判据（Go 侧）。
+var (
+	ErrMissingInstallID = errors.New("hub/server: hello 缺少 install_id")
+	ErrInstallMismatch  = errors.New("hub/server: hello 的 install_id 与本板不一致")
+)
+
+// helloResult 是握手回执：让驱动不必再猜板子的身份与方法面。
+type helloResult struct {
+	Hub          contracthub.HubUPID `json:"hub"`
+	ProtoVersion int                 `json:"proto_version"`
+	ServerTime   string              `json:"server_time"`
+	// Implemented 是本里程碑真的会执行的方法名（其余契约方法都回
+	// METHOD_NOT_IMPLEMENTED，驱动可以据此在 UI 上提前灰掉）。
+	Implemented []string `json:"implemented"`
+	// Features 是里程碑坐标，便于运维一眼看出这是哪一版的板子。
+	Features map[string]string `json:"features"`
+}
+
+func (s *Server) handleHello(state *connState, frame contracthub.Frame) (*helloResult, *contracthub.ProtocolError) {
+	var params helloParams
+	if err := frame.DecodeParams(&params); err != nil {
+		return nil, protocolError(contracthub.ErrCodeHubMismatch, "hello 参数无法解析: "+err.Error(),
+			"hello 需要 {install_id, expected_hub?}；先查驱动侧的帧编码")
+	}
+	installID := strings.TrimSpace(params.InstallID)
+	if installID == "" {
+		return nil, protocolError(contracthub.ErrCodeHubMismatch, ErrMissingInstallID.Error(),
+			"install_id 由 stateDir 派生（boot.DeriveInstallID）；驱动必须带同一个值")
+	}
+	if installID != s.opts.Hub.InstallID {
+		return nil, protocolError(contracthub.ErrCodeHubMismatch,
+			fmt.Sprintf("install_id=%q 与本板 %q 不一致（%v）", installID, s.opts.Hub.InstallID, ErrInstallMismatch),
+			"你连到了别的安装的 hub；重读 <stateDir>/hub.endpoint.json 再连")
+	}
+	if expected := params.ExpectedHub; expected != nil {
+		if expected.ProtoVersion != 0 && expected.ProtoVersion != s.opts.Hub.ProtoVersion {
+			return nil, protocolError(contracthub.ErrCodeVersionUnsupported,
+				fmt.Sprintf("expected_hub.proto_version=%d，本板=%d",
+					expected.ProtoVersion, s.opts.Hub.ProtoVersion),
+				"协议版本只升不降：升级驱动，或换用匹配版本的板子")
+		}
+		if mismatch := hubMismatch(*expected, s.opts.Hub); mismatch != "" {
+			return nil, protocolError(contracthub.ErrCodeHubMismatch, mismatch,
+				"重读 <stateDir>/hub.endpoint.json（板子可能已经重启，pid/started_at 会变）")
+		}
+	}
+	state.hello = &params
+	return &helloResult{
+		Hub:          s.opts.Hub,
+		ProtoVersion: s.opts.Hub.ProtoVersion,
+		ServerTime:   s.opts.Now().UTC().Format(time.RFC3339Nano),
+		Implemented:  ImplementedMethods(),
+		Features: map[string]string{
+			"milestone": "P1",
+			"workitem":  "wi-p1-index",
+			"push":      "wi-p1-push",
+			"lease_rpc": "wi-p1-lease",
+		},
+	}, nil
+}
+
+// hubMismatch 逐段比较「我以为的板子」与「真实的板子」，返回第一处不符的人话描述。
+// 空串 = 一致。故意逐段报，而不是只说「不一致」：运维要能一眼看出是重启过还是
+// 连错安装。
+func hubMismatch(expected, actual contracthub.HubUPID) string {
+	switch {
+	case expected.InstallID != "" && expected.InstallID != actual.InstallID:
+		return fmt.Sprintf("install_id 不符：expected=%q actual=%q", expected.InstallID, actual.InstallID)
+	case expected.PID != 0 && expected.PID != actual.PID:
+		return fmt.Sprintf("pid 不符：expected=%d actual=%d", expected.PID, actual.PID)
+	case !expected.StartedAt.IsZero() && !expected.StartedAt.Equal(actual.StartedAt):
+		return fmt.Sprintf("started_at 不符：expected=%s actual=%s",
+			expected.StartedAt.UTC().Format(time.RFC3339Nano),
+			actual.StartedAt.UTC().Format(time.RFC3339Nano))
+	case expected.BootID != "" && expected.BootID != actual.BootID:
+		return fmt.Sprintf("boot_id 不符：expected=%q actual=%q", expected.BootID, actual.BootID)
+	}
+	return ""
+}
