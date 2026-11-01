@@ -26,6 +26,8 @@ func tuiDependencies(components assembly.Components, hub *TUIHub) tui.Dependenci
 }
 ```
 
+代码落点：`boot/tui_hub_ports.go`（读面/命令面/翻页合并/帧日志）、`boot/tui_hub_events.go`（`observer.register` → 事件）、`boot/tui_dial.go`（拨号）、`test/tui_hub_wire_test.go`（端到端）。
+
 `hub` 是 `boot/tui_hub_ports.go` 的 `*TUIHub`，右值是 `driver/port` 的五个接口
 （`Catalog` / `Reads` / `Answers` / `Turns` / `Observations`），由生产拨号点
 `boot.DialTUIHub` 交出的 `*hubclient.Client` 填充。`driver/hubclient` 的依赖闭环没有
