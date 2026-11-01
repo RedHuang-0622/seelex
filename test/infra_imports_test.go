@@ -11,15 +11,15 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
 // infra/ 是"薄 main + 装配"层（docs/arch/infra-binaries-and-entries.md §2）。
 // 这三条护栏把纪律变成可执行断言：
 //  1. infra 源码不得直接 import 业务实现包（application/kernel/backend/store/gui/tui…）；
 //  2. infra 每个文件 ≤200 行——超了就是业务在往里长；
-//  3. 协议版本只有 contract/hub.ProtoVersion 一处定义（D25），且构建脚本确实产出四个产物。
+//  3. 协议版本只有一个声明点（P0 是 boot.protoVersion 占位，留 TODO(P1) 换
+//     contract/hub.ProtoVersion），infra 不 import contract/hub，且构建脚本确实
+//     产出四个产物。
 
 // infraMaxFileLines 是单个 infra 源文件的行数上限（含注释与空行）。
 const infraMaxFileLines = 200
@@ -88,15 +88,19 @@ func TestInfraFilesStayThin(t *testing.T) {
 	}
 }
 
-// TestProtoVersionSingleSource 断言协议版本只有一份，且构建脚本产出四个产物。
-func TestProtoVersionSingleSource(t *testing.T) {
+// TestProtoVersionPlaceholderIsSingleSource 断言协议版本只有一个声明点，且该声明点
+// 带着 P1 换引用的 TODO。
+//
+// 口径（leader 纠偏后）：contract/hub 属并行工作项 wi-p0-contract，P0 阶段 boot 里
+// 放同值占位同样守纪律——判据从"必须引用 contract/hub"改为"占位只有一个、位置固定、
+// 留了 TODO(P1) 指明改为 contract/hub.ProtoVersion"。
+func TestProtoVersionPlaceholderIsSingleSource(t *testing.T) {
 	t.Parallel()
 
-	if strings.TrimSpace(contracthub.ProtoVersion) == "" {
-		t.Fatal("contract/hub.ProtoVersion 为空：D25 要求四产物共享同一协议版本")
-	}
+	// placeholderFile 是 P0 唯一允许声明协议版本的地方（同值占位）。
+	const placeholderFile = "boot/sessiond.go"
 
-	// 除 contract/hub 外，任何地方再定义 ProtoVersion 常量都算版本漂移的源头。
+	var declSites []string
 	for _, dir := range []string{"infra", "boot"} {
 		files, _ := goFilesUnder(t, dir)
 		for _, rel := range files {
@@ -106,12 +110,62 @@ func TestProtoVersionSingleSource(t *testing.T) {
 			}
 			for _, line := range strings.Split(string(data), "\n") {
 				trimmed := strings.TrimSpace(line)
-				if strings.HasPrefix(trimmed, "ProtoVersion =") || strings.HasPrefix(trimmed, "const ProtoVersion") {
-					t.Errorf("%s 自己定义了 ProtoVersion：唯一常量在 contract/hub（D25）", rel)
+				for _, prefix := range []string{"const protoVersion", "const ProtoVersion", "protoVersion =", "ProtoVersion ="} {
+					if strings.HasPrefix(trimmed, prefix) {
+						declSites = append(declSites, rel)
+						break
+					}
 				}
 			}
 		}
 	}
+	if len(declSites) != 1 || declSites[0] != placeholderFile {
+		t.Fatalf("协议版本声明点应为唯一的 %s，实际 %v：权威定义属 contract/hub（D25），"+
+			"P0 占位只许放这一处，别处再声明就是版本漂移的源头", placeholderFile, declSites)
+	}
+
+	src, err := os.ReadFile(placeholderFile)
+	if err != nil {
+		t.Fatalf("读 %s: %v", placeholderFile, err)
+	}
+	if !strings.Contains(string(src), "TODO(P1)") || !strings.Contains(string(src), "contract/hub.ProtoVersion") {
+		t.Errorf("%s 的占位必须留 TODO(P1) 注释指明改为 contract/hub.ProtoVersion，"+
+			"否则 P1 会忘了换引用，占位就永久化了", placeholderFile)
+	}
+}
+
+// TestInfraDoesNotImportContractHub 断言 infra/ 不 import contract/hub。
+//
+// 理由：该包由并行工作项 wi-p0-contract（architect）交付，infra 侧一旦自己引用，
+// 合并时就是重复定义/字段错位的冲突面；infra 只经 boot 拿协议版本。
+func TestInfraDoesNotImportContractHub(t *testing.T) {
+	t.Parallel()
+
+	const forbidden = "github.com/RedHuang-0622/seelex/contract/hub"
+
+	files, _ := infraGoFiles(t)
+	fset := token.NewFileSet()
+	for _, rel := range files {
+		file, err := parser.ParseFile(fset, rel, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatalf("解析 %s: %v", rel, err)
+		}
+		for _, spec := range file.Imports {
+			imported, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				t.Fatalf("%s: import 路径 %s 不可解: %v", rel, spec.Path.Value, err)
+			}
+			if imported == forbidden || strings.HasPrefix(imported, forbidden+"/") {
+				t.Errorf("%s import 了 %q：该包属并行工作项 wi-p0-contract，"+
+					"协议版本请经 boot 的声明点获取", rel, imported)
+			}
+		}
+	}
+}
+
+// TestBuildScriptBuildsFourProducts 断言构建脚本确实产出四个产物。
+func TestBuildScriptBuildsFourProducts(t *testing.T) {
+	t.Parallel()
 
 	script := readRepoFile(t, "scripts/build-dev.sh")
 	for _, token := range []string{

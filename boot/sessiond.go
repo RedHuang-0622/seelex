@@ -20,6 +20,15 @@ const (
 	ToolsPolicyReadWrite = "readwrite"
 )
 
+// protoVersion 是本进程对外声明的线协议版本（P0 占位）。
+//
+// 为什么不直接 import：协议版本的唯一常量属 contract/hub.ProtoVersion（决策 D25），
+// 而 contract/hub 由并行工作项 wi-p0-contract 交付；在它合并前从 boot 里引用同一份
+// 定义，会在两个工作项之间制造重复定义/合并冲突。所以这里先放同值占位，
+// 四个产物仍只认这一个声明点（--version 的 proto 行与 --health 的 proto_version）。
+// TODO(P1): 改为 contract/hub.ProtoVersion（等 wi-p0-contract 合并后删除本占位）。
+const protoVersion = 1
+
 // SessiondOptions 是 seelex-sessiond 一次装配的全部输入。
 //
 // 逐项对应既有 TeamMember 字段（contract/dto/agentteam.go），不新造语义：

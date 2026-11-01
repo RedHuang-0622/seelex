@@ -57,7 +57,7 @@ func main() {
 		}
 		return
 	case *showHealth:
-		if err := app.Health().WriteTo(os.Stdout); err != nil {
+		if err := app.Health().WriteJSON(os.Stdout); err != nil {
 			fmt.Fprintf(os.Stderr, "seelex-hub: health: %v\n", err)
 			os.Exit(1)
 		}

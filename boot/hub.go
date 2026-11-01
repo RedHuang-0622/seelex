@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-
-	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
 // ErrRuntimeNotWired 表示「入口、参数、装配都在位，但运行时还没接线」。
@@ -43,9 +41,10 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	if opts.Version == "" {
 		return nil, errors.New("boot: hub 缺少 Version（应由入口传入 internal/buildinfo.Version）")
 	}
-	// 协议版本是握手的唯一判据，空值意味着构建链坏了——在装配期就拦住。
-	if contracthub.ProtoVersion == "" {
-		return nil, errors.New("boot: contract/hub.ProtoVersion 为空（D25 要求唯一常量）")
+	// 协议版本是握手的唯一判据（P0 由 boot.protoVersion 占位声明，见
+	// TODO(P1)）；P1 起改为与 contract/hub.ProtoVersion 逐字比对，不一致一律拒绝。
+	if protoVersion <= 0 {
+		return nil, errors.New("boot: protoVersion 未声明（D25 要求唯一协议版本常量）")
 	}
 	return &HubApp{opts: opts}, nil
 }
