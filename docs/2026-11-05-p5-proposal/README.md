@@ -102,13 +102,32 @@ $ go build ./...                        # 0
 $ go build -tags gui ./...              # 0
 $ go vet ./contract/... ./boot/... ./backend/limit/approval/...   # 0
 $ go test ./contract/... ./boot/... ./backend/limit/... \
-         ./application/hub/... ./application/decision/... ./test/  # 见下
+         ./application/hub/... ./application/decision/...        # 除下列基线红外全绿
 ok  contract/hub · contract/protocol · contract/dto
 ok  boot · backend/limit/{approval,gate,policy,overlay,accountwindow}
 ok  application/hub · application/hub/server · application/decision
+ok  gui（4.6s）· application/assembly/integration -run 'Approval|Interaction'
 ```
 
+`./test/` 整包**不是全绿**，但四个失败逐一在基线 `47dceb9b`（本轮提交的父提交）上
+复现过——不是本轮引入的：
+
+| 失败用例 | 基线复现 | 性质 |
+|---|---|---|
+| `TestInfraImportsStayOutOfBusinessLayers` | 是 | `infra/hub/main.go` import 了 `kernel/limit`（`d4c2238a` 引入），本轮未触碰 infra |
+| `TestEnsureConfigFileSeedsDefaultThenReadsIt` | 是 | 内嵌默认档与仓库 `config/seelex.yaml` 不是逐字节相同，本轮未触碰 config |
+| `TestTwoRunningViewThirdThenSwitchedFinishesCold` | 是 | 冷恢复状态机（cold C status=idle want restoring），本轮未触碰会话生命周期 |
+| `TestSessiondHostRunsTurnAndPushesContinuousTimeline` | 否（**flaky**） | Windows 上 `data/sessiond/inflight/*.json` 句柄竞争（"being used by another process"），单跑即过 |
+
+（基线核对方式：`git worktree add --detach tmp/baseline-check 47dceb9b` 后在那边跑同一批用例，
+三个 `--- FAIL` 原样复现；核对完 worktree 已删除。）
+
+
 ## 6. 已知边界（如实标注）
+
+0. 提交号：`0f98326c`（本工作包的全部代码与文档）；本 worktree 的 `post-commit` 按
+   `scripts/build-dev.sh` 的联动口径**跳过了产物重建**（linked worktree 不重建 `dist/bin`），
+   所以四产物要在合并回 main 后由那边的 post-commit 重建，本轮不假装"产物已更新"。
 
 1. **`contract/protocol/state.go` 1353 > 1233**：本轮为承载提案加了 **1 行**（字段 + 尾注），
    该文件在基线就已是红灯（1352），未改预算表。真正的解法是把 `state.go`（1353 行）拆开，
