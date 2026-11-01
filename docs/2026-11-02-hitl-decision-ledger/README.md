@@ -16,16 +16,44 @@
 | `store/decision/README.md`、`application/decision/README.md` | 包口径（`e2e/layout_test.go` 有 README 门禁） |
 | `test/decision_ledger_approval_test.go` | 真审批 + 真账本的逐字段对账 |
 
-落点：事实流 `<项目>/.seelex/decisions/decisions.jsonl`（只追加）；派生件
+落点：事实流 `<项目>/.seelex/decisions/ledger.jsonl`（只追加）；派生件
 `<项目>/.seelex/decisions/audit.md` 与 `<项目>/.seelex/board/decisions-pending.md`
 （后者复用 `store/board.Dir`，与 `BOARD.md` 同目录——它是看板的一列）。
+
+### 1.1 字段口径：逐字对齐 §3.2（本轮按文档修正过一次）
+
+文档 `docs/arch/hitl-control-plane.md` §3.2 给的行形状是
+`{decisionID, at, actor, proposalDigest, option, reason, outcome, rollbackOf?}`。
+落盘侧曾经用过另一套键名（`id` / `chosen` / `effect` / `proposal_digest`）和另一个
+文件名（`decisions.jsonl`）——那是照 `checkpoint/ledger.go` 的过渡形状抄的，属偏差，
+本轮改回来了：
+
+| §3.2 字段 | JSON 键 | 由谁产生 / 含义 |
+|---|---|---|
+| `decisionID` | `decisionID` | 落盘侧锚点；重复 ID 直接拒收（`ErrDuplicateID`） |
+| `at` | `at` | 入账时刻（Unix 毫秒）；渲染时转 RFC3339 |
+| `actor` | `actor` | 谁拍的板 / 谁立的事（user/agent/driver/system + surface） |
+| `proposalDigest` | `proposalDigest` | **开点时刻**的信息面指纹，由 `Append` 侧用 `dto.DecisionProposalDigest` 盖章（不信任调用方）；结案行必须与账本当前提案一致，否则 `ErrDigestMismatch` |
+| `option` | `option` | 选了哪个选项（必须在提案给出的选项里） |
+| `reason` | `reason` | 为什么这么拍 |
+| `outcome` | `outcome` | 结果：回滚后现场 / 处置后现场 / 立点捕获了什么 |
+| `rollbackOf?` | `rollbackOf` | 仅回滚行；**由落盘侧从 `ref` 派生**，磁盘上两键恒等（`ref` 是五种条目共用的通用链接） |
+
+文档之外**多加**的列（只加不删）：`schema`、`kind`（分类列，与 `proposalDigest`
+并存而非替代）、`ref`、`session`、`project`、`question`、`options`、`evidence`
+（带 fog/fact/proof 三档）、`worst`（最坏影响面）、`reversibility`（可逆性）。
+
+读面同时收紧了一道门（`store/decision.checkRowOnRead`）：文件里每一行必须是本词表
+的条目，`kind` 不在词表或没有 `decisionID` 就在**报出行号**的前提下拒绝——这条
+路径在 checkpoint 阶段被过渡账本用过，混进来的外来行不许悄悄折进「当前视图」，
+也不许再往上追加，得先由人处置干净。
 
 ## 2. 判据 1：能导出可读审计清单（真实渲染，8 条事实的账本）
 
 ```markdown
 # 决策账本（可读审计清单）
 
-> 事实流 `.seelex/decisions/decisions.jsonl`：共 **8** 条（append-only）。本文件是**派生视图**，由账本重写，手改会被覆盖。
+> 事实流 `.seelex/decisions/ledger.jsonl`：共 **8** 条（append-only）。本文件是**派生视图**，由账本重写，手改会被覆盖。
 > 「待你拍板」按 **最坏影响 × 不可逆** 降序；已结案按入账时间序。
 
 ## 待你拍板（3 条）
@@ -251,7 +279,10 @@ decision.Append(root, []dto.DecisionEntry{{
    侧的适配器已就绪（§7.1），但装配那一行同样还没插进生产路径。所以今天账本只在
    用例与调用方手里被写，用户跑 GUI 不会自动产生条目。
 2. **过渡账本退役**：`checkpoint.LedgerFile`（`.seelex/decisions/ledger.jsonl`）还在。
-   它不该活过接线——接上 §7.1 的那一行后必须删掉，否则同一件事有两个流。
+   它不该活过接线——接上 §7.1 的那一行后必须删掉，否则同一件事有两个流。本轮把它
+   的**危害**关在门外：事实流文件名已按 §3.2/§8 定为 `ledger.jsonl`（与过渡件同一个
+   路径），所以读面加了 `checkRowOnRead`（`kind` 不在词表 / 没有 `decisionID` 的行按
+   行号报错，且拒绝再追加）——真接错了会在第一次读就炸，不会静默混账。
 3. **`BOARD.md` 尚未并入「待你拍板」段**：那一列目前是看板目录下的独立文件
    `decisions-pending.md`（零新存储，纯派生）。要不要并进 `BOARD.md` 主体，属
    `store/board` 的渲染 owner 决定，本轮不擅自改它的渲染契约。

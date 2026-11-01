@@ -13,7 +13,7 @@ import (
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
-// 本文件是账本的两份**派生件**（事实流在 decisions.jsonl，这里只读它）：
+// 本文件是账本的两份**派生件**（事实流在 ledger.jsonl，这里只读它）：
 //
 //	audit.md                 → 可读审计清单（导出给审计/复盘用；含逐条字段对账）
 //	<board>/decisions-pending.md → 看板「待你拍板」列（按 最坏影响 × 不可逆 降序）

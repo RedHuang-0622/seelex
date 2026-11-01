@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -309,6 +311,20 @@ func TestEntryValidationRejectsBareRequests(t *testing.T) {
 			row:  proposal("dec-9", baseAt, "catastrophic", dto.DecisionReversible, "要不要？"),
 			want: "影响档位",
 		},
+		{
+			name: "rollbackOf 与 ref 指的不是同一个目标",
+			row: dto.DecisionEntry{
+				Schema:     dto.DecisionSchema,
+				ID:         "rb-x",
+				At:         baseAt,
+				Kind:       dto.DecisionKindRollback,
+				Ref:        "cp-1",
+				RollbackOf: "cp-2",
+				Actor:      dto.DecisionActor{Kind: dto.DecisionActorUser},
+				Effect:     "指了两个点",
+			},
+			want: "rollbackOf",
+		},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -432,4 +448,178 @@ func mustRows(t *testing.T, root string) []dto.DecisionEntry {
 		t.Fatalf("读事实流: %v", err)
 	}
 	return rows
+}
+
+// ── 用例 9：落点与字段名以 §3.2 为准 ──────────────────────────────────────────
+
+// TestLedgerLandsAtTheSpecPathWithSpecFieldNames 钉住"文档口径"这件事本身：
+// 落点必须是 `<项目根>/.seelex/decisions/ledger.jsonl`，行的 JSON 键必须逐字
+// 对得上 `docs/arch/hitl-control-plane.md` §3.2 的
+// `{decisionID, at, actor, proposalDigest, option, reason, outcome, rollbackOf?}`。
+//
+// 为什么值钱：审计的人拿文档核账本时，字段名不一致就得靠猜；改个名字只要一条
+// 注释就能"看着合理"，所以把它写成断言。
+func TestLedgerLandsAtTheSpecPathWithSpecFieldNames(t *testing.T) {
+	root := t.TempDir()
+	if got := filepath.ToSlash(Path(root)); !strings.HasSuffix(got, "/.seelex/decisions/ledger.jsonl") {
+		t.Fatalf("事实流落点应是 <项目根>/.seelex/decisions/ledger.jsonl，实际 %s", got)
+	}
+	entry := proposal("dec-1", baseAt, dto.DecisionImpactHigh, dto.DecisionIrreversible, "允许写主工作区？")
+	mustAppend(t, root, entry, dto.DecisionEntry{
+		Schema: dto.DecisionSchema,
+		ID:     "cp-1",
+		At:     baseAt,
+		Kind:   dto.DecisionKindCheckpoint,
+		Actor:  dto.DecisionActor{Kind: dto.DecisionActorSystem},
+		Effect: "worktree ref refs/seelex/cp-1 + 会话 revision 42",
+	})
+	mustAppend(t, root,
+		decisionRow("dec-1-done", baseAt+10, "dec-1", "stop", dto.DecisionProposalDigest(entry)),
+		dto.DecisionEntry{
+			Schema: dto.DecisionSchema,
+			ID:     "rb-1",
+			At:     baseAt + 20,
+			Kind:   dto.DecisionKindRollback,
+			Ref:    "cp-1",
+			Actor:  dto.DecisionActor{Kind: dto.DecisionActorUser, Surface: "gui"},
+			Effect: "工作树已回到 refs/seelex/cp-1，git status 干净",
+		},
+	)
+
+	rows := rawLedgerRows(t, root)
+	if len(rows) != 4 {
+		t.Fatalf("应有 4 行事实（提案 / 立点 / 结案 / 回滚），实际 %d", len(rows))
+	}
+	for index, row := range rows {
+		for _, key := range []string{"decisionID", "at", "actor", "kind"} {
+			if _, ok := row[key]; !ok {
+				t.Fatalf("第 %d 行缺 §3.2 要求的键 %q：%v", index+1, key, rowKeys(row))
+			}
+		}
+		// 旧键名不许复活：它们是另一个口径的痕迹，一旦并存就没人知道哪份算数。
+		for _, legacy := range []string{"id", "chosen", "proposal_digest", "effect"} {
+			if _, ok := row[legacy]; ok {
+				t.Fatalf("第 %d 行用了文档之外的旧键 %q：%v", index+1, legacy, rowKeys(row))
+			}
+		}
+	}
+
+	if _, ok := rows[0]["proposalDigest"]; !ok {
+		t.Fatalf("提案行缺 proposalDigest（开点时刻的信息面）：%v", rowKeys(rows[0]))
+	}
+	if _, ok := rows[2]["option"]; !ok {
+		t.Fatalf("结案行缺 option（选了哪个）：%v", rowKeys(rows[2]))
+	}
+	if _, ok := rows[3]["outcome"]; !ok {
+		t.Fatalf("回滚行缺 outcome（回滚后现场）：%v", rowKeys(rows[3]))
+	}
+	if _, ok := rows[2]["rollbackOf"]; ok {
+		t.Fatalf("非回滚行不该带 rollbackOf：%v", rowKeys(rows[2]))
+	}
+	if got, want := string(rows[3]["rollbackOf"]), string(rows[3]["ref"]); got != want {
+		t.Fatalf("回滚行的 rollbackOf 应等于 ref（落盘侧派生），实际 rollbackOf=%s ref=%s", got, want)
+	}
+}
+
+// ── 用例 10：读面拒绝外来形状（同一路径被过渡账本用过） ─────────────────────────
+
+// TestReadFaceRejectsForeignRows 钉住"混过的账本不算账本"：`.seelex/decisions/`
+// 这个目录在 checkpoint 阶段被另一种形状的 JSONL 用过（没有 decisionID、kind 是
+// `checkpoint.rollback`、at 是 RFC3339 字符串）。只要那种行混进来，读面必须在
+// 报出**行号**的前提下拒绝，而不是把它折进「当前视图」，也**不许**再往里追加
+// （先把事实流处置干净）。
+func TestReadFaceRejectsForeignRows(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+		want []string
+	}{
+		{
+			name: "过渡账本的真实形状（at 是 RFC3339 字符串）",
+			line: `{"decision_id":"cp-1","at":"2026-11-02T02:00:00Z","actor":"driver",` +
+				`"kind":"checkpoint.rollback","option":"rollback","outcome":"restored"}`,
+			want: []string{"第 2 行", "JSON"},
+		},
+		{
+			name: "字段类型都合法但 kind 不在词表里",
+			line: `{"decisionID":"cp-1","at":1700000000000,"actor":{"kind":"system"},` +
+				`"kind":"checkpoint.rollback","outcome":"restored"}`,
+			want: []string{"第 2 行", "checkpoint.rollback"},
+		},
+		{
+			name: "缺 decisionID",
+			line: `{"at":1700000000000,"actor":{"kind":"system"},"kind":"rollback","outcome":"restored"}`,
+			want: []string{"第 2 行", "decisionID"},
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			mustAppend(t, root, proposal("dec-1", baseAt, dto.DecisionImpactLow, dto.DecisionReversible, "要不要？"))
+			handle, err := os.OpenFile(Path(root), os.O_WRONLY|os.O_APPEND, 0o600)
+			if err != nil {
+				t.Fatalf("打开事实流: %v", err)
+			}
+			if _, err := handle.WriteString(test.line + "\n"); err != nil {
+				t.Fatalf("写外来行: %v", err)
+			}
+			handle.Close()
+
+			_, err = ReadAll(root)
+			if err == nil {
+				t.Fatal("读面应拒绝外来形状的行，实际读成功了")
+			}
+			for _, want := range test.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("拒绝理由应包含 %q，实际 %q", want, err.Error())
+				}
+			}
+
+			before, err := os.ReadFile(Path(root))
+			if err != nil {
+				t.Fatalf("读事实流: %v", err)
+			}
+			if _, err := Append(root, []dto.DecisionEntry{
+				proposal("dec-2", baseAt+1, dto.DecisionImpactLow, dto.DecisionReversible, "第二件？"),
+			}); err == nil {
+				t.Fatal("混过外来行的账本不该再接受追加（事实已不可信，先由人处置）")
+			}
+			after, err := os.ReadFile(Path(root))
+			if err != nil {
+				t.Fatalf("读事实流: %v", err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("被拒的追加不该动磁盘上的一个字节")
+			}
+		})
+	}
+}
+
+func rawLedgerRows(t *testing.T, root string) []map[string]json.RawMessage {
+	t.Helper()
+	data, err := os.ReadFile(Path(root))
+	if err != nil {
+		t.Fatalf("读事实流: %v", err)
+	}
+	rows := make([]map[string]json.RawMessage, 0, 8)
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var row map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatalf("行不是合法 JSON：%q（%v）", line, err)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func rowKeys(row map[string]json.RawMessage) []string {
+	keys := make([]string, 0, len(row))
+	for key := range row {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }

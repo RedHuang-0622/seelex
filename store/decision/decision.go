@@ -4,7 +4,7 @@
 //
 // 口径（与 `docs/arch/hitl-control-plane.md` §3.2 Ledger / §5 H3 对齐）：
 //
-//  1. **它是事实，不是视图**：`<项目根>/.seelex/decisions/decisions.jsonl`
+//  1. **它是事实，不是视图**：`<项目根>/.seelex/decisions/ledger.jsonl`
 //     只追加，永不改写既有行。改错只能追加 `correction` 条目（形状见
 //     `contract/dto/decision.go`）。故本包**没有** Update/Delete 实现，
 //     只有两个显式拒绝（Rewrite/Delete），把「改/删被拒」变成可测事实。
@@ -127,6 +127,12 @@ func Append(projectRoot string, entries []dto.DecisionEntry) (int, error) {
 			// 开点这一刻的信息面指纹就是原件：后来的更正会让「现算值」与它不同，
 			// 审计据此指出「这张卡片开点后被改过」。所以它由落盘侧盖章，不信任调用方。
 			entry.ProposalDigest = dto.DecisionProposalDigest(entry)
+		}
+		if entry.Kind == dto.DecisionKindRollback && strings.TrimSpace(entry.RollbackOf) == "" {
+			// §3.2 的 `rollbackOf` 由落盘侧从通用链接 `ref` 派生：调用方只写一处，
+			// 磁盘上两个键恒等——审计既可以直接 grep `rollbackOf`，也不会出现
+			// 「ref 指 cp-1、rollbackOf 指 cp-2」这种自相矛盾的行。
+			entry.RollbackOf = entry.Ref
 		}
 		if _, exists := state.lookup(entry.ID); exists {
 			return 0, fmt.Errorf("%w: 条目 %q 已在账本里（改错请追加 correction，不要重写同一条）",
@@ -350,7 +356,34 @@ func decodeRows(data []byte) ([]dto.DecisionEntry, error) {
 		if err := json.Unmarshal(segment, &row); err != nil {
 			return nil, fmt.Errorf("决策账本: 第 %d 行不是合法 JSON（不静默跳过脏行）: %w", line, err)
 		}
+		if err := checkRowOnRead(row, line); err != nil {
+			return nil, err
+		}
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+// checkRowOnRead 是**读面**的门：这个文件里只许有本词表的条目。
+//
+// 为什么读也要校验：落点只有一个文件（`.seelex/decisions/ledger.jsonl`），而这个
+// 路径在 `wi-p5-checkpoint` 阶段被 `application/hitl/checkpoint` 的过渡账本用过，
+// 它写的是另一种形状（`{decision_id, kind:"checkpoint.rollback", …}`，没有
+// `decisionID`，kind 也不在词表里）。只要有人再把它接上，两种形状就会混进同一条
+// 事实流——而混过的账本再也回答不了"谁在什么信息下拍了什么板"。
+//
+// 所以读面必须在第一行就报错，而不是把外来行悄悄折进「当前视图」。
+func checkRowOnRead(row dto.DecisionEntry, line int) error {
+	if row.Schema != 0 && row.Schema != dto.DecisionSchema {
+		return fmt.Errorf("决策账本: 第 %d 行 schema=%d，本版本只读得动 %d（旧账本不许写进新落点）",
+			line, row.Schema, dto.DecisionSchema)
+	}
+	if strings.TrimSpace(row.ID) == "" {
+		return fmt.Errorf("决策账本: 第 %d 行没有 decisionID（这不是决策账本条目：有第二个写入者往同一路径写？）", line)
+	}
+	if !dto.IsDecisionKind(row.Kind) {
+		return fmt.Errorf("决策账本: 第 %d 行 kind=%q 不在词表里（%s）：外来形状不许混进事实流",
+			line, row.Kind, strings.Join(dto.DecisionKinds(), "/"))
+	}
+	return nil
 }

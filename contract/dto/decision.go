@@ -27,14 +27,24 @@ import (
 //  3. **排序不按时间**：看板「待你拍板」列按 `DecisionScore` = 最坏影响权重 ×
 //     不可逆系数降序。时间只在同分时当次序键（等得久的先处理），免得高分新项
 //     无限插队。
+//  4. **字段名以 §3.2 为准，不自创第二套**：文档给的行形状是
+//     `{decisionID, at, actor, proposalDigest, option, reason, outcome, rollbackOf?}`。
+//     本文件的 JSON 键与之逐字对齐（Go 字段 `ID` → `decisionID`、`Chosen` →
+//     `option`、`Effect` → `outcome`、`Ref` → `ref`；回滚行额外写一份
+//     `rollbackOf`，值恒等于 `ref`，因为 `ref` 是五种条目共用的链接列）。
+//     `kind` 是文档之外**多加**的分类列——文档明确允许它与 `proposalDigest`
+//     并存，不是替代关系（`proposalDigest` 才是"当时看到什么"的证明）。
 const (
 	// DecisionSchema 是账本行信封的版本号。
 	DecisionSchema = 1
 
 	// DecisionDirName / DecisionFileName 是事实流落点
-	// （`<项目根>/.seelex/decisions/decisions.jsonl`）。
+	// （`<项目根>/.seelex/decisions/ledger.jsonl`）。
+	//
+	// 文件名就叫 `ledger.jsonl`：审计的人会直接在这个目录里 `Select-String`，
+	// 名字里不该再嵌一层 `decisions/decisions`。
 	DecisionDirName  = "decisions"
-	DecisionFileName = "decisions.jsonl"
+	DecisionFileName = "ledger.jsonl"
 
 	// DecisionAuditFile 是**派生**的可读审计清单（整份原子重写，与事实流同目录）。
 	DecisionAuditFile = "audit.md"
@@ -139,9 +149,24 @@ type DecisionImpact struct {
 }
 
 // DecisionEntry 是账本里的一行（append-only 事实）。At 是 Unix 毫秒。
+//
+// JSON 键逐字对照 `docs/arch/hitl-control-plane.md` §3.2：
+//
+//	decisionID  ← ID                谁的这一行（稳定锚点，重复 ID 拒绝入账）
+//	at          ← At                入账时刻（Unix 毫秒；渲染时转 RFC3339）
+//	actor       ← Actor             谁拍的板 / 谁立的事
+//	proposalDigest ← ProposalDigest 「当时看到的信息面」指纹（结案行必填）
+//	option      ← Chosen            选了哪个选项
+//	reason      ← Reason            为什么这么拍
+//	outcome     ← Effect            结果（回滚后现场 / 处置后现场 / 立点捕获了什么）
+//	rollbackOf  ← RollbackOf        仅回滚行：被回滚的 checkpoint（恒等于 Ref）
+//
+// 文档之外**多加**的列（只加不删）：`schema` / `kind`（分类）/ `ref`（通用链接）/
+// `session` / `project` / `question` / `options` / `evidence`（带三档信息档位）/
+// `worst`（最坏影响面）/ `reversibility`（可逆性，一等属性）。
 type DecisionEntry struct {
 	Schema  int           `json:"schema"`
-	ID      string        `json:"id"`
+	ID      string        `json:"decisionID"`
 	At      int64         `json:"at"`
 	Kind    string        `json:"kind"`
 	Ref     string        `json:"ref,omitempty"`
@@ -151,16 +176,19 @@ type DecisionEntry struct {
 
 	Question      string             `json:"question,omitempty"`
 	Options       []DecisionOption   `json:"options,omitempty"`
-	Chosen        string             `json:"chosen,omitempty"`
+	Chosen        string             `json:"option,omitempty"`
 	Reason        string             `json:"reason,omitempty"`
 	Evidence      []DecisionEvidence `json:"evidence,omitempty"`
 	Worst         DecisionImpact     `json:"worst,omitempty"`
 	Reversibility string             `json:"reversibility,omitempty"`
 
 	// ProposalDigest 是「当时看到的信息状态」的指纹（decision 条目必填）。
-	ProposalDigest string `json:"proposal_digest,omitempty"`
+	ProposalDigest string `json:"proposalDigest,omitempty"`
+	// RollbackOf 是回滚行的专用列（§3.2 的 `rollbackOf`）：被回滚的 checkpoint。
+	// 落盘侧对 `kind=rollback` 的行自动填成 `Ref`，两者不一致直接拒收。
+	RollbackOf string `json:"rollbackOf,omitempty"`
 	// Effect 是结果（回滚结果 / 处置结果 / checkpoint 捕获了什么）。
-	Effect string `json:"effect,omitempty"`
+	Effect string `json:"outcome,omitempty"`
 }
 
 // Validate 判定一行能不能进账本（缺字段直接拒绝，不许留空糊过去）。
@@ -174,7 +202,7 @@ func (entry DecisionEntry) Validate() error {
 	if entry.At <= 0 {
 		return fmt.Errorf("决策账本: 条目 %q 缺 At（Unix 毫秒时间戳，入账时间）", entry.ID)
 	}
-	if !isDecisionKind(entry.Kind) {
+	if !IsDecisionKind(entry.Kind) {
 		return fmt.Errorf("决策账本: 条目 %q 的 kind %q 不在词表里（%s）",
 			entry.ID, entry.Kind, strings.Join(DecisionKinds(), "/"))
 	}
@@ -241,6 +269,17 @@ func (entry DecisionEntry) Validate() error {
 		}
 		if strings.TrimSpace(entry.Effect) == "" {
 			return fmt.Errorf("决策账本: 孤儿处置条目 %q 必须写 Effect（处置后的现场）", entry.ID)
+		}
+	}
+	if strings.TrimSpace(entry.RollbackOf) != "" {
+		// rollbackOf 是 §3.2 的专用列；它和通用链接 ref 必须指同一个目标，
+		// 否则同一行里会有两个回退目标，审计无法判断退到了哪儿。
+		if err := validateDecisionToken("rollbackOf", entry.RollbackOf); err != nil {
+			return err
+		}
+		if target := strings.TrimSpace(entry.Ref); target != "" && target != strings.TrimSpace(entry.RollbackOf) {
+			return fmt.Errorf("决策账本: 条目 %q 的 rollbackOf=%q 与 ref=%q 不一致（一行里回退目标只能有一个）",
+				entry.ID, entry.RollbackOf, entry.Ref)
 		}
 	}
 	if entry.Worst.Level != "" {
@@ -327,7 +366,11 @@ func validateDecisionToken(label, value string) error {
 	return nil
 }
 
-func isDecisionKind(kind string) bool {
+// IsDecisionKind 判定一个 kind 是否在本词表里。
+//
+// 导出是为了让**读面**也能校验：账本落点只有一个文件，读的人必须先确认每一行
+// 都是本词表的条目（外来形状的行不许悄悄折进「当前视图」）。
+func IsDecisionKind(kind string) bool {
 	for _, candidate := range DecisionKinds() {
 		if kind == candidate {
 			return true

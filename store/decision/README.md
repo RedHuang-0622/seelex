@@ -2,7 +2,7 @@
 
 ## 定位
 
-HITL **决策账本**的落盘与派生视图：`<项目根>/.seelex/decisions/decisions.jsonl`
+HITL **决策账本**的落盘与派生视图：`<项目根>/.seelex/decisions/ledger.jsonl`
 只追加的事实流，折叠成的当前视图，以及两份**派生件**（可读审计清单 + 看板
 「待你拍板」列）。设计口径见 `docs/arch/hitl-control-plane.md` §3.2 Ledger / §5 H3。
 
@@ -33,12 +33,27 @@ HITL **决策账本**的落盘与派生视图：`<项目根>/.seelex/decisions/d
 
 | 件 | 路径 | 性质 |
 |---|---|---|
-| 事实流 | `<项目根>/.seelex/decisions/decisions.jsonl` | append-only，永不改写 |
+| 事实流 | `<项目根>/.seelex/decisions/ledger.jsonl` | append-only，永不改写 |
 | 审计清单 | `<项目根>/.seelex/decisions/audit.md` | 派生，可删可重建 |
 | 待拍板列 | `<项目根>/.seelex/board/decisions-pending.md` | 派生；与 `BOARD.md` 同目录（它是看板的一列） |
 
 派生件落点复用 `store/board.Dir` 与 `store/board.Mutex`：看板目录只有一个事实源，
 同一物理文件只有一把锁。
+
+## 行的字段（对齐 §3.2，改之前先看这张表）
+
+JSON 键逐字对照 `docs/arch/hitl-control-plane.md` §3.2：
+`decisionID` / `at` / `actor` / `proposalDigest` / `option` / `reason` / `outcome` /
+`rollbackOf?`（Go 字段分别是 `ID` / `At` / `Actor` / `ProposalDigest` / `Chosen` /
+`Reason` / `Effect` / `RollbackOf`）。文档之外**多加**的列：`schema`、`kind`、
+`ref`、`session`、`project`、`question`、`options`、`evidence`、`worst`、
+`reversibility`（只加不删）。
+
+- `proposalDigest` 由 `Append` 侧盖章（提案行 = 开点时刻的信息面；结案行必须与账本
+  当前提案一致，否则 `ErrDigestMismatch`）——它是「当时看到什么」的机械证明。
+- `rollbackOf` 只出现在回滚行，值由落盘侧从 `ref` 派生（磁盘上两键恒等）。
+- 读面也校验：`kind` 不在词表或没有 `decisionID` 的行按行号报错，且拒绝再追加
+  （同一路径被过渡账本用过，混账必须炸出来，不能静默折进视图）。
 
 ## 关键事实
 
