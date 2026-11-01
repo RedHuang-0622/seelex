@@ -43,7 +43,7 @@ import { createGitLogView } from "./git-log-view.js";
 import { buildRepoTabs, renderRepoTabs, resolveSelectedRepo } from "./git-repos.js";
 import { createWorkspaceChangesView } from "./workspace-changes.js";
 // H1 证据面：只读 unified diff 通道的**唯一**渲染实现（审批卡与 review chip 共用）。
-import { diffSummaryText, normalizeDiffResult, renderDiffHTML } from "./diff-view.js";
+import { diffSummaryText, diffTargetsFromInteraction, normalizeDiffResult, renderDiffHTML } from "./diff-view.js";
 import { createFilePreviewController } from "./file-preview.js";
 import { decideReviewApply, reviewRequestEntries } from "./review-request.js";
 import { renderCompactionFrameModal, renderContextCompactions } from "./context-summary.js";
@@ -4571,9 +4571,7 @@ let interactionDiffToken = "";
 // 文件"。卡片只拿到路径（interaction.diff_paths，来源见 boot/approval_diffpaths.go）。
 function renderInteractionDiff(interaction) {
   const host = elements["interaction-diff"];
-  const targets = (Array.isArray(interaction?.diff_paths) ? interaction.diff_paths : [])
-    .filter(Boolean)
-    .map(path => ({ path }));
+  const targets = diffTargetsFromInteraction(interaction);
   interactionDiffToken = `${interaction?.id || ""}:${targets.map(item => item.path).join(",")}`;
   if (!host) return;
   if (!targets.length) {

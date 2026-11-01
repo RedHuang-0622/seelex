@@ -175,14 +175,16 @@ func gitDiffOne(rootAbs, path, oldPath string, hasHead bool, base string, limitB
 	case untracked:
 		file.Origin = dto.DiffOriginUntracked
 		allowExitOne = true // --no-index 有差异时退出码 1，那是"有差异"不是失败
+		// 未跟踪文件没有旧侧：调用方即便带了 OldPath 也不能拼进 argv——`--no-index`
+		// 正好吃两个路径，第三条会被当成 pathspec 限制并以 usage 错误退出（exit 129），
+		// 那条错误会把这个文件变成整批失败、卡片直接渲染成错误态。基准既然是空文件，
+		// 旧路径在这里本来就没有意义（回显也一并清掉，免得"← 旧路径"说了句没发生的事）。
+		file.OldPath = ""
 		argv = append([]string{
 			"-C", rootAbs, "--no-pager", "-c", "core.quotepath=false",
 			"diff", "--no-index", "--no-color", "--unified=" + gitDiffContextLines,
 			"--", gitDiffNullDevice,
 		}, path)
-		if oldPath != "" {
-			argv = append(argv, oldPath)
-		}
 	case hasHead:
 		argv = append([]string{
 			"-C", rootAbs, "--no-pager", "-c", "core.quotepath=false",

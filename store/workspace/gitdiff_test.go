@@ -102,6 +102,44 @@ func TestRepoGitDiffUntrackedFileHasEmptyBaseline(t *testing.T) {
 	}
 }
 
+// TestRepoGitDiffUntrackedWithOldPathKeepsTheCardAlive 钉住一条会整批翻车的形状：
+// 未跟踪文件被调用方同时带上 OldPath（例如重命名条目在两份元数据之间对不齐）。
+// `--no-index` 只吃两个路径，第三条会被当成 pathspec 限制 → git 以 usage 错误
+// （exit 129）退出 → 这条错误升级成 Result.Error → 整张审批卡渲染成错误态。
+// 未跟踪文件的基准是空文件，旧路径在这里没有意义，必须丢掉而不是拼进 argv。
+func TestRepoGitDiffUntrackedWithOldPathKeepsTheCardAlive(t *testing.T) {
+	root := newChangesTestRepo(t)
+	writeFile(t, root, "fresh.txt", "only-new-side")
+
+	query := dto.WorkspaceDiffQuery{Targets: []dto.WorkspaceDiffTarget{{
+		Path:    "fresh.txt",
+		OldPath: "gone.txt",
+	}}}
+	result, err := NewRepo().GitDiff(root, query)
+	if err != nil {
+		t.Fatalf("GitDiff: %v", err)
+	}
+	if result.Error != "" {
+		t.Fatalf("untracked+old_path must not fail the whole batch: %s", result.Error)
+	}
+	if len(result.Diffs) != 1 {
+		t.Fatalf("want 1 diff, got %+v", result.Diffs)
+	}
+	diff := result.Diffs[0]
+	if diff.Origin != dto.DiffOriginUntracked {
+		t.Fatalf("origin = %q, want untracked", diff.Origin)
+	}
+	// 旧路径没参与比较，就不能回显（"← gone.txt"会让人以为这次是改名）。
+	if diff.OldPath != "" {
+		t.Fatalf("untracked diff must not echo an uncompared old path: %+v", diff)
+	}
+	if !strings.Contains(diff.Text, "+only-new-side") {
+		t.Fatalf("untracked body missing:\n%s", diff.Text)
+	}
+	t.Logf("readout: 未跟踪文件 + old_path → error=%q、展示 %d 条、正文含 %q",
+		result.Error, len(result.Diffs), "+only-new-side")
+}
+
 func TestRepoGitDiffRenameUsesBothPaths(t *testing.T) {
 	root := newChangesTestRepo(t)
 	runGitChanges(t, root, "mv", "sub/inner.txt", "sub/renamed.txt")

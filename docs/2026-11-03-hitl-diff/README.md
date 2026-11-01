@@ -92,3 +92,32 @@ node --test gui/frontend/dist/*.test.mjs → pass 1067+3 = 1070, fail 0
 - **不预热、不缓存**：每次打开都重拉（工作区随时在变，"上次看到的 diff"是最容易过期的缓存）。
 - **截断是逐条的**（`WorkspaceDiffFile.Truncated`）与批量目标上限（`Result.Truncated`）分开表达：
   一个是"这段补丁没看全"，一个是"这次请求没带全"。
+
+## 5. 复核（`wi-p5-diff` 口径）
+
+本项在 P5b 阶段已按 `wi-p5b-diff` 落地并合入 main（`1a3b9521`，合并 `bcc254c4`）。
+本轮按 `wi-p5-diff` 的口径**独立复跑五条判据**，并补了两处「此前没有钉子、以及确实有洞」的地方。
+
+### 5.1 五条判据的现场读数
+
+| 判据 | 读数（本轮复跑） |
+|---|---|
+| 1 审批卡内直接看 diff，不用先同意 | `TestRepoGitDiffModifiedFile`：`path=a.txt origin=head lines=9 bytes=161`，正文含 `-a` / `+changed`；卡片落点 `gui/frontend/dist/app.js` 的 `renderInteractionDiff` → `loadDiffInto`（`invoke("WorkspaceDiff")` 的唯一调用点），不经过任何审批动作 |
+| 2 凭据/密钥类被既有过滤拦住 | `TestRepoGitDiffFiltersSensitivePathAndCountsIt`：请求 `["visible.txt","accounts.yaml"]` → 展示 1 条（`visible.txt`）、`filtered=1`，正文里搜不到 `secret-v2` |
+| 3 超限截断且显式标注 | `TestRepoGitDiffClipsAtLineLimitOnLineBoundary`：`line budget=5 → lines=5 bytes=103 truncated=true`，正文末尾落在行边界（`…+++ b/big.txt\n`）；渲染侧断言「已截断」「另有 N 条未展示」两条措辞都在 |
+| 4 与 review chip 共用同一实现 | `diff-channel-wiring.test.mjs`：`invoke("WorkspaceDiff")` 全仓 1 处、`renderDiffHTML(` 1 处；`file-preview.js` 不引 `diff-view.js`；本轮新增 `diff-card-payload.test.mjs` 再钉三维形状（`[]string` → `{path}` → `dto.WorkspaceDiffTarget`） |
+| 5 构建与测试 | `go build ./...` → 0；`ok` 七包：`store/workspace`、`application/workspace`、`boot`、`contract/dto`、`contract/protocol`、`gui`、`backend/limit/approval`（均 `-count=1`）；`node --test gui/frontend/dist/*.test.mjs` → `tests 1073 / pass 1073 / fail 0` |
+
+### 5.2 本轮补的两处
+
+1. **未跟踪文件 + `OldPath` 会把整张卡变成错误态**（`store/workspace/gitdiff.go`）：
+   `git diff --no-index` 只吃两个路径，第三条会被当成 pathspec 限制，git 以 usage 错误退出
+   （实测 `exit 129`）→ 升级成 `Result.Error` → 卡片整块渲染成 `diff-error`（把本来能看的
+   补丁一起吞掉）。未跟踪文件的基准是空文件，旧路径在这里没有意义：丢掉它、也不回显。
+   钉子：`TestRepoGitDiffUntrackedWithOldPathKeepsTheCardAlive`（`error=""`、展示 1 条）。
+2. **卡片载荷的形状归一化提成纯函数**（`diff-view.js` 的 `diffTargetsFromInteraction`）：
+   原先这段 `map` 内联在 `app.js` 里、没有任何用例；现在只有一处实现（`app.js` 调它），
+   并由新增的 `diff-card-payload.test.mjs` 把「后端 `[]string` → targets → 渲染出 `+`/`-`」
+   整条接缝连两侧类型声明一起钉住——形状漂移原本是无声的（卡片有 diff 区、里面永远空白）。
+
+> 复核口径未变：`filtered` 与 `truncated` 都是显式读数；不放宽任何上限，不为大 diff 开旁路。

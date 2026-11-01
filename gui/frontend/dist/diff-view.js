@@ -58,6 +58,19 @@ function normalizeDiffFile(item) {
   };
 }
 
+// diffTargetsFromInteraction 把审批卡载荷里的 diff_paths 掰成拉取目标（{ path }）。
+// 形状的唯一出处就是这一处：后端是 []string（contract/protocol/interaction.go 的
+// json 标签 diff_paths，来源 boot/approval_diffpaths.go），前端把它掰成
+// dto.WorkspaceDiffTarget 的形状（path）。两边各掰一次就会漂移成「卡片有 diff 区、
+// 里面永远空白」，而漂移不产生任何编译期信号——所以这里把噪声一起挡住：非字符串、
+// 空串、全空白都不变成目标（那种目标到了后端只会把整批变成一条错误）。
+export function diffTargetsFromInteraction(interaction) {
+  const paths = Array.isArray(interaction?.diff_paths) ? interaction.diff_paths : [];
+  return paths
+    .filter(path => typeof path === "string" && path.trim() !== "")
+    .map(path => ({ path }));
+}
+
 // diffOriginLabel 把基准枚举翻成人话（未知值原样标注，不猜）。
 export function diffOriginLabel(origin) {
   const value = textValue(origin);
