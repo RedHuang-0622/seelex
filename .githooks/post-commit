@@ -1,9 +1,25 @@
 #!/usr/bin/env bash
-# 按需重建 dev 二进制：只有本次提交动了"构建相关路径"才重建（纯文档/记录提交直接跳过）。
-#   SEELEX_POST_COMMIT_BUILD=0 → 强制跳过（长任务分支的默认心智）
-#   SEELEX_POST_COMMIT_BUILD=1 → 强制总是构建
-#   SKIP_BUILD=1               → 等价于跳过（向后兼容旧用法；CLI-only: SKIP_BUILD_GUI=1）
-# 跳过构建时不去动 dist/：那里有 dev GUI 的配置副本与可能的会话数据（见根 MEMORY.md 的事故记录）。
+# 按需重建 dev 产物：只看本次提交**触及了哪些路径**，决定建哪一组（wi-p4-build）。
+#   SEELEX_POST_COMMIT_BUILD=0  强制跳过（长任务分支的默认心智）
+#   SEELEX_POST_COMMIT_BUILD=1  强制构建全部产物组（all）
+#   SKIP_BUILD=1                等价于跳过（向后兼容旧用法）
+#   SEELEX_BUILD_PARTS=...      本钩子传给 scripts/build-dev.sh 的产物组（tui|services|gui|all）
+#   SEELEX_BUILD_COMMAND=…      只给自测替换构建命令（scripts/hooks-selftest.sh）
+#
+# 分组规则（判据只有一条：**产物会不会变**）：
+#   只有 infra/hub/、infra/sessiond/ 下的非用例改动 -> services（hub + sessiond）
+#   只有 gui/ 下的改动                             -> gui
+#   两者都有                                      -> services,gui
+#   其余会进二进制的改动（别处的非用例 .go、go.mod/go.sum、config/*.yaml、
+#   scripts/*、Makefile、plugins/**）              -> all（共享代码，四产物都会变）
+# 直接跳过：纯文档、纯用例（test/、e2e/、*_test.go）——用例不进二进制，
+# 也就不用去动 dist/（那里有 dev GUI 的配置副本与可能的会话数据，见根 MEMORY.md
+# 的 2026-08-12 事故记录）。
+#
+# 构建失败时**提交本身已经成功**，钩子不返回非 0（那只会让外层脚本误判提交失败）；
+# 但必须把"失败、旧产物仍在"说清楚——scripts/build-dev.sh 自己会非 0 退出并保留
+# dist/bin 里的上一次成功产物。
+#
 # 触发安排与理由见同目录 README.md；启用方式：git config core.hooksPath .githooks
 set -euo pipefail
 
@@ -18,25 +34,56 @@ if [[ -z "$ROOT" ]]; then
   exit 0
 fi
 
+parts="all"
 if [[ "$force" != "1" ]]; then
-  # 构建相关路径：**产物会变**的那些改动。
-  #
-  # 判据（M5 之后可以写得更准）：`.go` 里排除纯用例（`test/`、`e2e/`、`*_test.go`）——
-  # 它们不进二进制，改用例不需要重建；另加依赖清单、配置样板与脚本、插件包、Makefile。
-  # 搬迁前 test 文件散在仓库根，与入口源码混在同一层，所以旧口径只能"见到 .go 就建"。
+  # 构建相关路径 = **产物会变**的那些改动。
+  # 用例不进二进制（test/、e2e/、*_test.go），所以不计入。
   changed="$(git diff-tree --no-commit-id --name-only -r HEAD)"
-  source_changed="$(printf '%s\n' "$changed" | grep -E '\.go$' | grep -vE '(_test\.go$|^test/|^e2e/)' || true)"
-  other_changed="$(printf '%s\n' "$changed" | grep -E '^(go\.mod|go\.sum|config/.*\.ya?ml|scripts/[^/]*|plugins/.*|gui/frontend/dist/.*|Makefile)$' || true)"
-  if [[ -z "$source_changed" && -z "$other_changed" ]]; then
+  relevant="$(printf '%s\n' "$changed" \
+    | grep -vE '^$' \
+    | grep -E '\.go$|^go\.mod$|^go\.sum$|^Makefile$|^scripts/[^/]+$|^config/.*\.ya?ml$|^plugins/|^gui/' \
+    | grep -vE '(_test\.go$|^test/|^e2e/)' || true)"
+  if [[ -z "$relevant" ]]; then
     echo "[post-commit] 本次提交未触及构建相关路径，跳过 dev 构建（要强制：SEELEX_POST_COMMIT_BUILD=1）"
     exit 0
   fi
+
+  has_services=0
+  has_gui=0
+  has_shared=0
+  while IFS= read -r f; do
+    if [[ -z "$f" ]]; then
+      continue
+    fi
+    case "$f" in
+      infra/hub/* | infra/sessiond/*) has_services=1 ;;
+      gui/*) has_gui=1 ;;
+      *) has_shared=1 ;;
+    esac
+  done <<<"$relevant"
+
+  if ((has_shared)); then
+    # 共享代码（kernel/application/contract/boot/store/middle…）四产物都编译它，
+    # 只重建一组会造出"同一版本号、不同代码"的产物。
+    parts="all"
+  else
+    parts=""
+    if ((has_services)); then
+      parts="services"
+    fi
+    if ((has_gui)); then
+      parts="${parts:+$parts,}gui"
+    fi
+    if [[ -z "$parts" ]]; then
+      echo "[post-commit] 未能判定产物组（改动：$(printf '%s ' $relevant)），按全部处理"
+      parts="all"
+    fi
+  fi
 fi
 
-echo "[post-commit] rebuilding dev binaries (SKIP_BUILD=1 to skip)..."
-# SEELEX_BUILD_COMMAND 只给钩子自测用（scripts/hooks-selftest.sh 拿它把"决定要构建"
-# 与"真的构建 30MB 二进制"分开，这样自测能断言决策本身）。
-"${SEELEX_BUILD_COMMAND:-$ROOT/scripts/build-dev.sh}" || {
-  echo "[post-commit] build failed (commit itself succeeded; fix and rebuild manually)" >&2
+echo "[post-commit] 重建产物组：$parts（scripts/build-dev.sh；SKIP_BUILD=1 跳过）"
+if ! SEELEX_BUILD_PARTS="$parts" "${SEELEX_BUILD_COMMAND:-$ROOT/scripts/build-dev.sh}"; then
+  echo "[post-commit] 构建失败（提交本身已成功）：dist/bin 里保留的是上一次成功产物。" \
+    "修好后手动跑 scripts/build-dev.sh，或用 SEELEX_POST_COMMIT_BUILD=1 重试。" >&2
   exit 0
-}
+fi

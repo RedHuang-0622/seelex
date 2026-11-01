@@ -4,9 +4,12 @@
 # 为什么要有它：钩子是"人看不见的红线"——写坏了不会有人发现，直到某次提交把坏文件
 # 放进去、或某次纯文档提交莫名其妙重建了两个二进制。这里把每条判据都跑一遍：
 #   pre-commit：CRLF / BOM / 未格式化 / 禁入路径（tmp/）/ 真实配置；纯文档改动能过。
-#   post-commit：**决策**本身——纯文档与纯用例提交必须跳过构建，源码/依赖改动必须构建。
+#   post-commit：**决策**本身——纯文档与纯用例提交必须跳过构建，源码/依赖改动必须构建；
+#               2026-11-02 起还要判**建哪一组**（wi-p4-build）：只动 infra/hub|sessiond →
+#               parts=services，只动 gui/ → parts=gui，共享代码 → parts=all。
 #               构建命令用 SEELEX_BUILD_COMMAND 换成"写一行标记"的假脚本，因此自测
-#               断言的是"钩子决定要构建"，不是"构建真的成功"（那是 pre-push 的职责）。
+#               断言的是"钩子决定要构建（并用正确的产物组）"，不是"构建真的成功"
+#               （真构建的两条判据在 scripts/build-dev-selftest.sh 与 pre-push）。
 #
 # 用法：bash scripts/hooks-selftest.sh          （退出码 0 = 全部通过）
 set -uo pipefail
@@ -35,7 +38,8 @@ marker="$WORK/build-invoked"
 fake_build="$WORK/fake-build.sh"
 cat > "$fake_build" <<'FAKE'
 #!/usr/bin/env bash
-echo "built" >> "$MARKER_FILE"
+# 钩子把产物组经 SEELEX_BUILD_PARTS 传给构建脚本 —— 记下来，判据才验得到"建哪一组"。
+echo "${SEELEX_BUILD_PARTS:-<unset>}" >> "$MARKER_FILE"
 FAKE
 chmod +x "$fake_build"
 
@@ -127,6 +131,22 @@ expect_post_commit() {  # expect_post_commit <名称> <skip|build>
   rm -f "$marker"
 }
 
+# expect_post_commit_parts <名称> <all|services|gui|services,gui>：断言的不只是
+# "要不要建"，还有**建哪一组**（wi-p4-build：hub/sessiond 与 GUI 分开触发）。
+expect_post_commit_parts() {
+  local name="$1" expect="$2" got=""
+  if [[ -f "$marker" ]]; then
+    got="$(tr -d '\r\n' < "$marker")"
+  fi
+  if [[ "$got" == "$expect" ]]; then
+    note "CASE post-commit/$name: ok (parts=$got)"
+    pass=$((pass + 1))
+  else
+    note "CASE post-commit/$name: FAIL (期望 parts=$expect，实际 '${got:-<skip>}')"; fail=$((fail + 1))
+  fi
+  rm -f "$marker"
+}
+
 # 1) 纯文档提交 → 跳过
 printf 'note\n' > docs.md
 git add -f docs.md >/dev/null 2>&1
@@ -146,25 +166,59 @@ expect_post_commit test-only skip
 printf 'package probe\n' > source.go
 git add -f source.go >/dev/null 2>&1
 commit_and_hook "feat: self-test source"
-expect_post_commit source build
+expect_post_commit_parts source all
 
 # 4) 依赖清单改动 → 构建
 printf 'module probe\n' > go.mod
 git add -f go.mod >/dev/null 2>&1
 commit_and_hook "chore: self-test go.mod"
-expect_post_commit go-mod build
+expect_post_commit_parts go-mod all
 
 # 5) 目录改名：从 test/ 挪到别处仍然算源码改动
 git mv test/sample_test.go sample_live.go >/dev/null 2>&1
 commit_and_hook "refactor: self-test rename"
-expect_post_commit rename-to-source build
+expect_post_commit_parts rename-to-source all
 
-# 6) 内嵌前端改动 → 构建（前端资源 embed 在 Go 二进制里，产物会变）
+# 6) 内嵌前端改动 → 只打 GUI（前端资源只 embed 在 gui 包里，控制台产物不变）
 mkdir -p gui/frontend/dist
 printf 'console.log("probe")\n' > gui/frontend/dist/probe.js
 git add -f gui/frontend/dist/probe.js >/dev/null 2>&1
 commit_and_hook "feat: self-test embedded frontend"
-expect_post_commit frontend build
+expect_post_commit_parts frontend gui
+
+# 7) 只动服务端（infra/hub、infra/sessiond 下的非用例改动）→ 只重建 services
+mkdir -p infra/hub
+printf 'package hub\n' > infra/hub/server.go
+git add -f infra/hub/server.go >/dev/null 2>&1
+commit_and_hook "feat(hub): self-test hub-only"
+expect_post_commit_parts hub-only services
+
+# 8) 只动 sessiond → 同样归 services（hub 与 sessiond 是一个版本单元）
+mkdir -p infra/sessiond
+printf 'package sessiond\n' > infra/sessiond/main.go
+git add -f infra/sessiond/main.go >/dev/null 2>&1
+commit_and_hook "feat(sessiond): self-test sessiond-only"
+expect_post_commit_parts sessiond-only services
+
+# 9) 共享代码（application/ 这类四产物都编译的包）→ 必须建全部，不能只建一组
+mkdir -p application/hub
+printf 'package hub\n' > application/hub/index.go
+git add -f application/hub/index.go >/dev/null 2>&1
+commit_and_hook "feat: self-test shared package"
+expect_post_commit_parts shared-code all
+
+# 10) hub 与 gui 同时改动 → 两组都要建（顺序固定：services 在前）
+printf 'package hub\n\n// touched\n' > infra/hub/server.go
+printf 'console.log("probe2")\n' > gui/frontend/dist/probe.js
+git add -f infra/hub/server.go gui/frontend/dist/probe.js >/dev/null 2>&1
+commit_and_hook "feat: self-test hub+gui"
+expect_post_commit_parts hub-and-gui services,gui
+
+# 11) 服务端目录里的**纯用例**改动 → 跳过（用例不进二进制）
+printf 'package hub\n' > infra/hub/server_test.go
+git add -f infra/hub/server_test.go >/dev/null 2>&1
+commit_and_hook "test(hub): self-test hub test only"
+expect_post_commit hub-test-only skip
 
 note "---- hooks self-test: pass=$pass fail=$fail"
 [[ $fail -eq 0 ]]

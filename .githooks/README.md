@@ -11,7 +11,7 @@ git config core.hooksPath .githooks
 | 钩子 | 何时触发 | 做什么 | 怎么跳过 |
 |---|---|---|---|
 | `pre-commit` | 每次 `git commit`（写对象之前） | **快速护栏**：暂存区里的 `.go` 文件必须 `gofmt` 干净、不得带 UTF-8 BOM 或 CRLF；不得暂存 `tmp/`、`_tmp/`、`_scratch/`、`_logs/`、`dist/`；不得暂存真实配置（`config/accounts.yaml`、`config/*.local.yaml`、`config/mcp.yaml`、`config/search_engine.yaml`）。空白错误只提示、不拦 | `SEELEX_SKIP_HOOKS=1`（会打印原因） |
-| `post-commit` | 每次 `git commit` 之后 | **按需重建 dev 二进制**：只有本次提交动了"构建相关路径"才跑 `scripts/build-dev.sh`——判据是"产物会变"：非用例的 `.go`（**排除** `test/`、`e2e/`、`*_test.go`）、`go.mod`/`go.sum`、`config/*.yaml`、`scripts/*`、`plugins/*`、内嵌前端 `gui/frontend/dist/**`、`Makefile`。纯文档提交与**纯用例提交**直接跳过（省下两个 30MB 二进制的构建，也不去动 `dist/` 里的数据） | `SEELEX_POST_COMMIT_BUILD=0` 强制跳过；`=1` 强制总是构建；`SKIP_BUILD=1` 仍然等价于跳过（向后兼容）；`SEELEX_BUILD_COMMAND=…` 只给自测替换构建命令 |
+| `post-commit` | 每次 `git commit` 之后 | **按需重建 dev 产物，并按路径分组**：先判"本次提交是否动了构建相关路径"（非用例的 `.go`——**排除** `test/`、`e2e/`、`*_test.go`；`go.mod`/`go.sum`、`config/*.yaml`、`scripts/*`、`plugins/**`、`gui/**`、`Makefile`），再判**建哪一组**：只有 `infra/hub/`、`infra/sessiond/` → `services`（hub + sessiond）；只有 `gui/` → `gui`；两者都有 → `services,gui`；其余共享代码 → `all`（`tui,services,gui`）。组名经 `SEELEX_BUILD_PARTS` 传给 `scripts/build-dev.sh`。纯文档提交与**纯用例提交**直接跳过（省下四个 30MB 产物的构建，也不去动 `dist/` 里的数据） | `SEELEX_POST_COMMIT_BUILD=0` 强制跳过；`=1` 强制建全部组；`SKIP_BUILD=1` 仍然等价于跳过（向后兼容）；`SEELEX_BUILD_PARTS=…` 手工指定组；`SEELEX_BUILD_COMMAND=…` 只给自测替换构建命令 |
 | `pre-push` | 每次 `git push`（发数据之前） | `go build ./...` + `go vet ./...` 必须过；不过就拒绝推送（防止把红的树推上去）。**找不到 Go 工具链时显式拒绝**并给出去向（把 Go 加进 PATH），而不是打一句 `command not found` 的糊涂红 | `SEELEX_SKIP_HOOKS=1` |
 
 ## 工具链解析（2026-10-16 补）
@@ -33,7 +33,10 @@ git config core.hooksPath .githooks
 - **`dist/` 里有用户数据**（dev GUI 的配置副本、可能的 `.seelex/` 会话——见根 `MEMORY.md` 的 2026-08-12
   事故记录）。触发脚本不该在每次提交时都去碰它，所以 `post-commit` 改成"动了构建相关路径才重建"，
   且**linked worktree 里一律跳过**（`scripts/build-dev.sh` 自带这条判断，给子代理用的工作树不构建）。
-- **长任务分支提交密度高**（架构重排动辄几十个 commit/天）：默认策略必须便宜；重活（两个二进制）按需触发。
+- **长任务分支提交密度高**（架构重排动辄几十个 commit/天）：默认策略必须便宜；重活按需触发。
+  2026-11-02（`wi-p4-build`）起进一步分组：`infra/hub`、`infra/sessiond` 的提交只重建两个服务端
+  产物，`gui/` 的提交只打 GUI——**只有共享代码（kernel/application/contract/boot/store/middle 等）
+  才四产物全建**，因为那时代码真的都变了，只建一组会造出"同一版本号、不同代码"的产物。
 - **纯用例提交不重建**（2026-10-16，M5-S4 之后可以这么判）：仓库根的 57 个集成用例搬进
   `test/` 包，"改了用例"与"改了产物"在路径上已经能分开——`test/`、`e2e/`、`*_test.go`
   都不进二进制。旧口径（见到 `.go` 就建）在搬迁前是必要的，因为用例与入口源码同层。
@@ -52,5 +55,7 @@ git config core.hooksPath .githooks
 - 钩子只读暂存区与工作树，除 `post-commit` 的构建（写 `dist/`）外不产生副作用。
 - 跳过钩子必须写清理由（`SEELEX_SKIP_HOOKS=1 git commit ...`），别默默绕。
 - 改钩子先跑自测：`bash scripts/hooks-selftest.sh`（hermetic：临时仓库 + 假构建命令，
-  不碰本仓库、不构建 30MB 二进制；13 条用例覆盖 BOM/CRLF/未格式化/禁入路径/真实配置
-  与 post-commit 的四类决策）。
+  不碰本仓库、不构建 30MB 二进制；19 条用例覆盖 BOM/CRLF/未格式化/禁入路径/真实配置
+  与 post-commit 的跳过 + 分组决策）。改 `scripts/build-dev.sh` 另跑
+  `bash scripts/build-dev-selftest.sh`（13 条用例：四产物齐、分组只动自己那组、
+  失败注入后旧产物不变、无 Go 工具链必须非 0）。

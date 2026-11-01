@@ -1,16 +1,38 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Build dev binaries after each commit (post-commit hook entry).
-# Canonical output partitions (see scripts/build-layout.ps1 /
-# .claude/build-convention.md):
-#   CLI -> dist/dev/seelex.exe                (P4 local quick builds)
-#   GUI -> dist/seelex-gui-dev/seelex-gui.exe (P2 dev GUI baseline)
-# Skip with: SKIP_BUILD=1 (e.g. quick commits) or SKIP_BUILD_GUI=1 (CLI only).
-# Linked worktrees (subagent forks) are skipped: they share core.hooksPath and
-# must not rebuild two 30MB+ binaries on every commit.
+# 四产物构建（wi-p4-build，实施规格 D6 / D18）
+# ----------------------------------------------------------------------------
+# 产物真身一律落 dist/bin/（scripts/build-layout.ps1 的 P0 "bin" 分区）：
+#   seelex_tui.exe       TUI 控制台（默认 build tag，`!gui`）
+#   seelex_gui.exe       GUI（-tags gui,desktop,production + -H windowsgui）
+#   seelex-hub.exe       常驻 hub
+#   seelex-sessiond.exe  会话执行体
+# 旧路径 dist/dev/seelex.exe、dist/seelex-gui-dev/seelex-gui.exe 仍按原路径产出
+# （过渡期两个版本周期）：同一份字节**复制**，不是二次编译 —— 版本不可能漂移。
 #
-# 除二进制外还同步**包内配置**（见下方 sync_package_config）：dev GUI 包自带
-# 一份 config/，不同步就会冻结在最后一次 build-gui.ps1 的那天。
+# 产物组（post-commit 按本次提交触及的路径只建受影响的那组，见 .githooks/post-commit）：
+#   tui       -> seelex_tui（+ 旧路径 dist/dev/seelex.exe）
+#   services  -> seelex-hub + seelex-sessiond
+#   gui       -> seelex_gui（+ 旧路径 dist/seelex-gui-dev/seelex-gui.exe，
+#                以及包内 config/ 与 plugins/ 同步）
+#
+# 用法：scripts/build-dev.sh [all|tui|services|gui ...]
+#       环境变量 SEELEX_BUILD_PARTS="services,gui" 等价；不传 = all。
+#       未知组直接非 0 退出（静默忽略会把"只建服务端"变成"什么都没建"）。
+#
+# 两条纪律（2026-11-02 补，都是"半成品"事故的防线）：
+#   1) 先编译到 `<产物>.new.<pid>` 暂存，**全部成功后才一起 mv 到位**：一次调用里
+#      不会出现"hub 已换、sessiond 还是旧的、两者却印同一个 Version" —— 那正是
+#      D25 要防的版本漂移，只是从跨次改成了同次。
+#   2) 任一产物失败 → 打印失败产物名、非 0 退出、删掉全部暂存文件，dist/bin 里的
+#      上一次成功产物**原样保留**。绝不静默留半成品。
+#
+# 跳过：SKIP_BUILD=1（post-commit 用）、SKIP_BUILD_GUI=1（旧旋钮，等价于不带 gui）、
+#       SEELEX_GO=<path>（自测替换 Go 工具链）、SEELEX_DEV_VERSION=<ver>（版本号）、
+#       SEELEX_BUILD_IN_WORKTREE=1（允许在 linked worktree 里构建：手工验收/自测用，
+#       post-commit 永远不设它）。
+# linked worktree（子代理工作树）一律跳过：它们共享 core.hooksPath，
+# 不该在每次提交时重建四个 30MB+ 产物。
 # ============================================================================
 set -euo pipefail
 
@@ -18,7 +40,81 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 VERSION="${SEELEX_DEV_VERSION:-dev}"
 
-if [[ -d .git ]] && command -v git >/dev/null 2>&1; then
+die() {
+  echo "[build-dev] $*" >&2
+  exit 2
+}
+
+# ── 产物组选择 ──────────────────────────────────────────────────────────────
+PARTS=()
+parse_parts() {
+  local raw="$1" p p2 seen
+  raw="${raw//,/ }"
+  for p in $raw; do
+    case "$p" in
+      all)
+        PARTS=(tui services gui)
+        return 0
+        ;;
+      tui | services | gui) ;;
+      *) die "未知产物组：$p（可用：all|tui|services|gui）" ;;
+    esac
+    seen=0
+    if ((${#PARTS[@]})); then
+      for p2 in "${PARTS[@]}"; do
+        if [[ "$p2" == "$p" ]]; then
+          seen=1
+        fi
+      done
+    fi
+    if ((seen == 0)); then
+      PARTS+=("$p")
+    fi
+  done
+}
+
+if (($#)); then
+  parse_parts "$*"
+elif [[ -n "${SEELEX_BUILD_PARTS:-}" ]]; then
+  parse_parts "$SEELEX_BUILD_PARTS"
+else
+  parse_parts all
+fi
+
+# 旧旋钮：SKIP_BUILD_GUI=1 等价于"不带 gui 组"。
+if [[ "${SKIP_BUILD_GUI:-0}" == "1" ]]; then
+  keep=()
+  for p in "${PARTS[@]:-}"; do
+    if [[ "$p" != "gui" ]]; then
+      keep+=("$p")
+    fi
+  done
+  if ((${#keep[@]})); then
+    PARTS=("${keep[@]}")
+  else
+    PARTS=()
+  fi
+fi
+
+if ((${#PARTS[@]} == 0)); then
+  echo "[build-dev] 没有需要重建的产物组（SKIP_BUILD_GUI=1）"
+  exit 0
+fi
+
+want() {
+  local p
+  if ((${#PARTS[@]})); then
+    for p in "${PARTS[@]}"; do
+      if [[ "$p" == "$1" ]]; then
+        return 0
+      fi
+    done
+  fi
+  return 1
+}
+
+# ── linked worktree 跳过 ────────────────────────────────────────────────────
+if [[ -d .git ]] && command -v git >/dev/null 2>&1 && [[ "${SEELEX_BUILD_IN_WORKTREE:-0}" != "1" ]]; then
   MAIN_ROOT="$(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{print $2; exit}')"
   if [[ -n "$MAIN_ROOT" && "$(git rev-parse --show-toplevel 2>/dev/null)" != "$MAIN_ROOT" ]]; then
     echo "[build-dev] skipping: commit is inside a linked worktree ($(git rev-parse --show-toplevel))"
@@ -26,17 +122,29 @@ if [[ -d .git ]] && command -v git >/dev/null 2>&1; then
   fi
 fi
 
-# ── 包内配置同步 ────────────────────────────────────────────────────────────
+# ── Go 工具链 ──────────────────────────────────────────────────────────────
+# SEELEX_GO 只给自测替换（scripts/build-dev-selftest.sh），日常不要设。
+GO_BIN=""
+if [[ -n "${SEELEX_GO:-}" ]]; then
+  GO_BIN="${SEELEX_GO}"
+elif command -v go >/dev/null 2>&1; then
+  GO_BIN="$(command -v go)"
+fi
+if [[ -z "$GO_BIN" ]]; then
+  echo "[build-dev] 找不到 Go 工具链（PATH 里没有 go，也没有 SEELEX_GO）：本次未构建，dist/bin 保持原样" >&2
+  exit 3
+fi
+
+# ── 包内配置同步（只属于 gui 组）────────────────────────────────────────────
 # 为什么要有这一步：GUI/CLI 都按 **CWD 相对路径** 读 config/seelex.yaml（main.go
-# 的 firstExisting("config/seelex.yaml", "seelex.yaml")），而 dev 包自带一份
+# 的 firstExisting("config/seelex.yaml", "seelex.yaml")），dev GUI 包自带一份
 # config/。只重建 exe、不同步配置，包内那份就冻结在"上一次跑 build-gui.ps1 的
 # 那天"：仓库里改的 limits 与权限规则在运行中的 GUI 上看起来"完全没生效"。
-# 2026-09-29 的折叠厚摘要开关就是这么被吞掉的——仓库 config/seelex.yaml 17:23
+# 2026-09-29 的折叠厚摘要开关就是这么被吞掉的——仓内 config/seelex.yaml 17:23
 # 改成 enabled: true，包内那份还是 09-26 的 7067 字节旧档，连这个键都没有，
-# 于是折叠照旧走本地确定性摘要（排查记录见
+# 于是折叠照旧走本地确定性摘要（排查记录：
 # docs/devlog/2026-09-29-dev-package-config-drift.md）。
-#
-# 只同步这两个文件。accounts.yaml 是本地凭据（构建时由 -LocalConfigPath 指定，
+# 只同步这四个文件。accounts.yaml 是本地凭据（构建时由 -LocalConfigPath 指定，
 # 包内那份可能已被用户在界面上改过），脚本一律不碰。
 sync_package_config() {
   local dest="$ROOT/dist/seelex-gui-dev/config" name src
@@ -53,39 +161,25 @@ sync_package_config() {
     echo "[build-dev] config: $name -> dist/seelex-gui-dev/config/"
   done
 }
-sync_package_config
 
-# ── 包内插件同步 ────────────────────────────────────────────────────────────
+# ── 包内插件同步（只属于 gui 组）────────────────────────────────────────────
 # 与 config/ 同一条口径（2026-10-03 补齐）：运行中的 dev GUI 按 **CWD 相对路径**
 # 读 plugins/，只重建 exe、不同步 plugins/，包内那份就冻结在"上一次跑
-# build-gui.ps1 的那天"——仓库里改的 skill / plugin.md 口径在运行中的 app 上
+# build-gui.ps1 的那天"——仓库里改的 skill / plugin.md 口径在运行中的 app 里
 # 看起来"完全没生效"。
-#
 # 实例（2026-10-03）：teamwork 的 SKILL.md 改成「里程碑 + Work Item」口径之后，
 # `$teamwork` 召回的仍是阶段制纪律——包内副本停在 21:07，注入的是旧文本。
-# 与 2026-09-29 那次 config 漂移是同一个坑，只是换了个目录。
-#
-# 整树镜像（rm -rf + cp -r，与 build-linux-gui.sh 同口径）：plugins/ 是**构建
-# 产物**，仓库才是唯一事实；只 cp 不删会让仓库里已删掉的插件在包里阴魂不散。
-# 只在整树确有差异时才动（diff -rq 兜底：没有 diff 就老实镜像）。
+# 2026-09-29 那次 config 漂移是同一个坑，只是换了个目录。
+# **只覆盖、不删除**（2026-10-03 修正）：plugins/ 里除了入库的插件，还可能
+# 躺着**本机自加、不入库**的试验插件（它们不在 git 里，仓库也就无从声明它们）。
+# 整树镜像（rm -rf）会把这类插件一并抹掉——那是替使用者销毁现场。
+# 代价是仓库里已删除的插件可能在包里残留（包是构建产物，残留可接受）。
+# 判据只看"仓库里有的，包里是不是一致的"：包里**多出来**的目录不算差异。
 sync_package_plugins() {
   local src="$ROOT/plugins" dest="$ROOT/dist/seelex-gui-dev/plugins"
   if [[ ! -d "$src" ]]; then
     return
   fi
-  # 判据只看"仓库里有的，包里是不是一致的"：包内**多出来**的目录不算差异
-  # （那可能是本机自加、不入库的插件，见下面的"只覆盖不删除"）。
-  #
-  # 2026-10-05 修：这里原来是
-  #   ! diff -rq "$src" "$dest" | grep -qv "Only in $dest"
-  # 本脚本第 15 行是 `set -o pipefail`，管道退出码取**最右非零成员**，于是这句取反
-  # 读到的是 diff 的 1（"有差异"），恒为真 ⇒ 每次都 early return，同步**从未真正执行过**。
-  # 后果（证据链）：运行树 dist/seelex-gui-dev/plugins/ 里的文件带着仓库侧源文件的 mtime
-  # （bash `cp -r` 不保 mtime，实测；PowerShell `Copy-Item` 保），说明那份载荷是别的
-  # 途径写进去的、此后一直冻结；仓库 10-05 02:23 的提交（94f7ae4，正是把 curated.yaml
-  # 加进仓库的那次）跑过本脚本（dist/dev 与 dist/seelex-gui-dev 两个 exe 的 mtime 可证），
-  # 但包内那份 curated.yaml 至今缺席，启动期因此报"精选目录读不到"。
-  # 现在改成不依赖管道退出码的逐文件比对（有差异才覆盖，语义与原来一致）。
   local stale=1 file rel
   if [[ -d "$dest" ]]; then
     stale=0
@@ -100,32 +194,60 @@ sync_package_plugins() {
   if [[ "$stale" == "0" ]]; then
     return
   fi
-  # **只覆盖、不删除**（2026-10-03 修正）：plugins/ 里除了入库的插件，还可能放
-  # 着**本机自加、不入库**的试验插件（它们不在 git 里，仓库也就无从声明它们）。
-  # 整树镜像（rm -rf）会把这类插件一并抹掉——那是替使用者销毁现场。
-  # 代价是仓库里已删除的插件可能在包里残留（包是构建产物，残留可接受）。
   mkdir -p "$dest"
   cp -r "$src/." "$dest/"
   echo "[build-dev] plugins: plugins/ -> dist/seelex-gui-dev/plugins/（只覆盖，不删包内自加目录）"
 }
-sync_package_plugins
 
+# ── 编译：先暂存，全部成功后才发布 ──────────────────────────────────────────
 BIN_DIR="$ROOT/dist/bin"
-mkdir -p "$BIN_DIR" "$ROOT/dist/dev"
-LDFLAGS="-s -w -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$VERSION"
+mkdir -p "$BIN_DIR"
+LDFLAGS_BASE="-s -w -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$VERSION"
+LDFLAGS_GUI="$LDFLAGS_BASE -H windowsgui -X github.com/RedHuang-0622/seelex/internal/buildinfo.DefaultFrontend=gui"
 
-# 四产物（实施规格 D6/D18）：根 package 两次构建 = seelex_tui / seelex_gui；
-# infra 两个薄 main = seelex-hub / seelex-sessiond。dist/bin 是产物真身；
-# 旧的 dist/dev/seelex.exe 与 dist/seelex-gui-dev/seelex-gui.exe 仍按原路径产出
-# （过渡期两个版本周期，P4 才改成指向新产物的薄启动器）。
-echo "[build-dev] TUI -> dist/bin/seelex_tui.exe"
-go build -trimpath -ldflags "$LDFLAGS" -o "$BIN_DIR/seelex_tui.exe" .
+declare -A STAGED=()
+PUBLISH_ORDER=()
+BUILT=()
 
-echo "[build-dev] HUB -> dist/bin/seelex-hub.exe"
-go build -trimpath -ldflags "$LDFLAGS" -o "$BIN_DIR/seelex-hub.exe" ./infra/hub
+cleanup_stage() {
+  local out
+  if ((${#STAGED[@]})); then
+    for out in "${!STAGED[@]}"; do
+      rm -f "${STAGED[$out]}" 2>/dev/null || true
+    done
+  fi
+}
+trap cleanup_stage EXIT
 
-echo "[build-dev] SESSIOND -> dist/bin/seelex-sessiond.exe"
-go build -trimpath -ldflags "$LDFLAGS" -o "$BIN_DIR/seelex-sessiond.exe" ./infra/sessiond
+build_stage() { # build_stage <产物名> <最终路径> <ldflags> <go build 参数...>
+  local name="$1" out="$2" flags="$3"
+  shift 3
+  local stage="$out.new.$$"
+  echo "[build-dev] $name -> ${out#"$ROOT"/}"
+  STAGED["$out"]="$stage"
+  PUBLISH_ORDER+=("$out")
+  if ! "$GO_BIN" build -trimpath -ldflags "$flags" -o "$stage" "$@"; then
+    echo "[build-dev] 构建失败：$name（${out#"$ROOT"/} 保留上一次产物；本次调用不发布任何产物）" >&2
+    exit 1
+  fi
+  if [[ ! -s "$stage" ]]; then
+    echo "[build-dev] 构建失败：$name 没有产出文件（${out#"$ROOT"/} 保留上一次产物）" >&2
+    exit 1
+  fi
+}
+
+publish_all() {
+  local out stage
+  for out in "${PUBLISH_ORDER[@]}"; do
+    stage="${STAGED[$out]}"
+    if ! mv -f "$stage" "$out"; then
+      echo "[build-dev] 发布失败：${out#"$ROOT"/}（目标可能正在运行——Windows 不允许覆盖运行中的 exe）。" \
+        "该文件仍是上一次成功产物；本次其余产物已按顺序发布，请关闭后重跑。" >&2
+      exit 4
+    fi
+    rm -f "$stage" 2>/dev/null || true
+  done
+}
 
 # 旧路径用复制而不是二次编译：同一份字节 = 不可能版本漂移。目标可能正在运行
 # （Windows 会拒绝覆盖），此时只警告不中断——dist/bin 里已经是权威产物。
@@ -139,14 +261,32 @@ copy_legacy() {
     echo "[build-dev] 警告：$dest 无法覆盖（可能在运行）；dist/bin 里的产物已是最新" >&2
   fi
 }
-copy_legacy "$BIN_DIR/seelex_tui.exe" "$ROOT/dist/dev/seelex.exe"
 
-if [[ "${SKIP_BUILD_GUI:-0}" != "1" ]]; then
-  echo "[build-dev] GUI -> dist/bin/seelex_gui.exe"
-  go build -tags "gui,desktop,production" -trimpath \
-    -ldflags "$LDFLAGS -H windowsgui -X github.com/RedHuang-0622/seelex/internal/buildinfo.DefaultFrontend=gui" \
-    -o "$BIN_DIR/seelex_gui.exe" .
+if want tui; then
+  build_stage "seelex_tui" "$BIN_DIR/seelex_tui.exe" "$LDFLAGS_BASE" .
+  BUILT+=("seelex_tui")
+fi
+
+if want services; then
+  build_stage "seelex-hub" "$BIN_DIR/seelex-hub.exe" "$LDFLAGS_BASE" ./infra/hub
+  build_stage "seelex-sessiond" "$BIN_DIR/seelex-sessiond.exe" "$LDFLAGS_BASE" ./infra/sessiond
+  BUILT+=("seelex-hub" "seelex-sessiond")
+fi
+
+if want gui; then
+  build_stage "seelex_gui" "$BIN_DIR/seelex_gui.exe" "$LDFLAGS_GUI" -tags "gui,desktop,production" .
+  BUILT+=("seelex_gui")
+fi
+
+publish_all
+
+if want tui; then
+  copy_legacy "$BIN_DIR/seelex_tui.exe" "$ROOT/dist/dev/seelex.exe"
+fi
+if want gui; then
+  sync_package_config
+  sync_package_plugins
   copy_legacy "$BIN_DIR/seelex_gui.exe" "$ROOT/dist/seelex-gui-dev/seelex-gui.exe"
 fi
 
-echo "[build-dev] done: dist/bin/{seelex_tui,seelex_gui,seelex-hub,seelex-sessiond}.exe（旧路径 dist/dev/seelex.exe、dist/seelex-gui-dev/seelex-gui.exe 同步保留）"
+echo "[build-dev] done: ${BUILT[*]} -> dist/bin/（旧路径 dist/dev/seelex.exe、dist/seelex-gui-dev/seelex-gui.exe 按组同步）"
