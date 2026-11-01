@@ -72,6 +72,12 @@ func Run(deps Dependencies, config Options) error {
 	tray := newSystrayTray(newTrayMenu(window, closer))
 	window.tray = tray
 	closer.attachWindow(window)
+	// 托盘状态行的 N 从会话目录的 running 行来（TurnControl 只给布尔
+	// AnyChatRunning，给不出"几个"）：关窗只隐藏以后，这行是"窗口藏起来但还在
+	// 干活"的唯一可见证据。目录没接上就不报数，状态行退化成"有回合在跑"。
+	if deps.SessionCatalog != nil {
+		closer.setRunningCounter(func() int { return countRunningSessions(deps.SessionCatalog.ListSessions()) })
+	}
 	// 托盘独立 goroutine：Wails 占主线程，systray 自己也要一套消息循环。
 	tray.Start()
 	defer tray.Stop()

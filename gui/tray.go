@@ -8,8 +8,10 @@ package gui
 // 纪律（判据直接测它们）：
 //  1. 托盘"退出"= closeCoordinator.QuitFromTray，**不是** runtime.Quit：
 //     收尾（拒新活 → 等 idle → 超时才取消）只能有一处实现。
-//  2. 托盘"显示窗口"= windowPort.Show，不重建窗口、不重启会话。
-//  3. 状态行由 closeCoordinator 写（它是唯一知道"在收尾/在退出"的地方），
+//  2. 关窗（BeforeClose）在托盘可用时**只隐藏**：不拒新活、不启动收尾，
+//     有活会话也一样——"跑完就退"不是关窗的默认行为。
+//  3. 托盘"显示窗口"= windowPort.Show，不重建窗口、不重启会话。
+//  4. 状态行由 closeCoordinator 写（它是唯一知道"在跑/在退出"的地方），
 //     托盘只读。
 
 // trayPort 是托盘图标本身的生命周期（真实实现：energye/systray）。
@@ -49,7 +51,7 @@ func (menu *trayMenu) Quit() {
 	menu.closer.QuitFromTray()
 }
 
-// Status 是菜单里给用户看的那一行状态（隐藏 / 收尾 / 退出中）。
+// Status 是菜单里给用户看的那一行状态（后台运行中 / N 个回合在跑 / 退出中）。
 func (menu *trayMenu) Status() string {
 	if menu == nil || menu.closer == nil {
 		return ""

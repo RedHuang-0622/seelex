@@ -2,8 +2,11 @@ package gui
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
+
+	"github.com/RedHuang-0622/seelex/application"
 )
 
 const (
@@ -13,13 +16,36 @@ const (
 	// 仍未收敛则按最佳努力退出（运行中会话由后续 app.Shutdown 兜底）。
 	cancelDrainTimeout = 2 * time.Second
 
-	// 托盘上的三句状态文案（wi-p4-gui-tray）。人只看这一行就能回答
-	// "窗口去哪了 / 现在能不能退 / 退了会不会丢活"，所以文案里必须出现
-	// "后台运行" 与 "正在收尾" 这两个不同的事实——它们是不可逆性不同的两态。
+	// 托盘上的状态文案（wi-p4-gui-tray）。人只看这一行就能回答
+	// "窗口去哪了 / 现在能不能退 / 退了会不会丢活"，所以文案里必须区分
+	// "藏起来了但还在干活" 与 "正在退出" 这两态——它们的不可逆性不同。
 	trayStatusHidden   = "后台运行中（点击显示窗口）"
-	trayStatusDraining = "正在收尾：等待会话结束，暂不退出"
 	trayStatusQuitting = "正在退出：等会话收尾后关闭进程"
 )
+
+// trayStatusRunning 是"窗口藏起来了，但还有回合在跑"的那一行。
+//
+// 为什么必须带 N：托盘在时关窗**不再**触发收尾（见 BeforeClose），进程会一直活着
+// 把这一轮跑完，而窗口已经藏起来了——不把"还在干活"写出来，用户会以为它只是挂着。
+// N 来自会话目录的 running 行数（countRunningSessions）：TurnControl 只给布尔
+// AnyChatRunning，"几个"要读目录。两者不一致时以"有活"为准，所以 N<=0 也有话说。
+func trayStatusRunning(running int) string {
+	if running <= 0 {
+		return "后台有回合在跑（点击显示窗口看进度）"
+	}
+	return fmt.Sprintf("%d 个回合在跑（点击显示窗口看进度）", running)
+}
+
+// countRunningSessions 数会话目录里处于 running 的行数（托盘状态行的 N）。
+func countRunningSessions(sessions []application.SessionInfo) int {
+	running := 0
+	for _, session := range sessions {
+		if session.Status == application.SessionStatusRunning {
+			running++
+		}
+	}
+	return running
+}
 
 // windowPort 是窗口形态的宿主能力（wi-p4-gui-tray）。
 //
@@ -38,24 +64,24 @@ type windowPort interface {
 	SetStatus(string)
 }
 
-// closeCoordinator turns a window-close request into a bounded graceful
-// application shutdown. Once closing starts it rejects new input through the
-// application, waits briefly for accepted work, and cancels a stalled chat
-// before invoking quit exactly once.
+// closeCoordinator 把"关窗/托盘退出"收敛成一件事：**收尾只发生在真退出路径上**。
 //
-// wi-p4-gui-tray 的语义变更（D23）：**关窗 ≠ 退服**。托盘在的时候，
-// 关窗只是把窗口藏起来；只有托盘的"退出"（QuitFromTray）才走真退出。
-// 有活会话时两条件都一样：先等 idle，超时才取消（不硬杀），再退出。
+// wi-p4-gui-tray 的语义（D23）：**关窗 ≠ 退服，也不等于"跑完就退"**。
+// 托盘在的时候，关窗（BeforeClose）只把窗口藏起来——不管有没有活会话，都不拒新活、
+// 不启动收尾。真正的收尾只有一条路：托盘"退出"（QuitFromTray），它拒新活 →
+// 等 idle → 超时才取消全部运行中会话 → quit，全程不硬杀。
 type closeCoordinator struct {
 	turn   TurnControl
 	quit   func()
 	window windowPort
+	// running 是"现在几个回合在跑"的读面（托盘状态行用；nil = 不报数）。
+	running func() int
 
 	mu      sync.Mutex
 	waiting bool
 	ready   bool
-	// begun 记录 BeginGracefulShutdown 是否已经发出：托盘退出与关窗可能
-	// 先后到达，拒新活只该发一次（重复发等于让"关窗后能不能继续打字"取决于竞态）。
+	// begun 记录 BeginGracefulShutdown 是否已经发出：托盘"退出"可能被点好几次，
+	// 拒新活只该发一次（重复发等于让"退出中途还能不能继续打字"取决于点了几个）。
 	begun   bool
 	status  string
 	timeout time.Duration
@@ -80,6 +106,24 @@ func (coordinator *closeCoordinator) attachWindow(window windowPort) {
 	coordinator.mu.Unlock()
 }
 
+// setRunningCounter 接上"几个回合在跑"的读面（托盘状态行的 N）；nil 时不报数。
+func (coordinator *closeCoordinator) setRunningCounter(running func() int) {
+	coordinator.mu.Lock()
+	coordinator.running = running
+	coordinator.mu.Unlock()
+}
+
+// runningChats 读"几个回合在跑"；没有读面就返回 0（状态行退化成"有回合在跑"）。
+func (coordinator *closeCoordinator) runningChats() int {
+	coordinator.mu.Lock()
+	running := coordinator.running
+	coordinator.mu.Unlock()
+	if running == nil {
+		return 0
+	}
+	return running()
+}
+
 // windowPort 返回当前接上的窗口宿主（nil = 没有）。
 func (coordinator *closeCoordinator) windowPort() windowPort {
 	coordinator.mu.Lock()
@@ -87,7 +131,7 @@ func (coordinator *closeCoordinator) windowPort() windowPort {
 	return coordinator.window
 }
 
-// Status 返回当前给托盘看的状态文案（空 = 还没进过收尾/隐藏）。
+// Status 返回当前给托盘看的状态文案（空 = 还没进过隐藏/收尾）。
 func (coordinator *closeCoordinator) Status() string {
 	coordinator.mu.Lock()
 	defer coordinator.mu.Unlock()
@@ -108,9 +152,13 @@ func (coordinator *closeCoordinator) setStatus(status string) {
 //
 // 三条分支（wi-p4-gui-tray 判据）：
 //   - 已经在真退出（ready）：放行，让 Wails 收尾；
-//   - 正在收尾（waiting）：继续阻止（窗口藏起来等会话）；
-//   - 否则：**托盘在 = 藏窗口**。有活会话时同时进入既有的"等 idle → 退出"路径，
-//     没有活会话就只是藏起来（进程存活、可从托盘/二次启动唤回）。
+//   - 正在退出（waiting）：继续阻止（托盘的"退出"已经在等会话收尾）；
+//   - 托盘在：**只藏窗口**——有活会话也一样，不调 BeginGracefulShutdown、
+//     不起 finishWhenIdle。没有活会话就只是藏起来（进程存活、可从托盘/二次启动唤回）。
+//
+// 为什么"有活会话关窗"也不收尾：人点 X 的意思是"收起来"，不是"等这一轮跑完就退出"；
+// 而且窗口已经藏了，用户看不见"正在收尾"，会以为它还常驻。收尾是显式动作，
+// 只发生在托盘"退出"（QuitFromTray）这条路上。
 //
 // 没有托盘（托盘没起来 / 非 GUI 宿主）时保持旧语义：关窗即退出。
 func (coordinator *closeCoordinator) BeforeClose() bool {
@@ -127,16 +175,11 @@ func (coordinator *closeCoordinator) BeforeClose() bool {
 	coordinator.mu.Unlock()
 
 	if window != nil && window.TrayActive() {
+		// 关窗 = 藏到托盘。**不**调 BeginGracefulShutdown（窗口还能再唤出来，
+		// 把输入面永久拒掉等于"藏起来的那扇窗变成了只读"），**不**起
+		// finishWhenIdle（那会让进程在这一轮跑完后自己消失，托盘就没有意义了）。
 		window.Hide()
-		if !coordinator.hasActiveChat() {
-			// 关窗 = 藏到托盘。**不**调 BeginGracefulShutdown：窗口还能再唤出来，
-			// 把输入面永久拒掉等于"藏起来的那扇窗变成了只读"。
-			coordinator.setStatus(trayStatusHidden)
-			return true
-		}
-		// 有活会话：不硬杀，也不让窗口卡在原地。等 idle 的语义一字不改
-		// （超时 → 取消全部运行中会话 → 2s drain），只是把等待摆到托盘上。
-		coordinator.drain(trayStatusDraining)
+		coordinator.setStatus(coordinator.hiddenStatus())
 		return true
 	}
 
@@ -146,9 +189,18 @@ func (coordinator *closeCoordinator) BeforeClose() bool {
 	return true
 }
 
+// hiddenStatus 是"窗口藏起来了"的那一行：有活会话必须把"还在干活"写出来，
+// 否则用户会以为进程只是常驻挂着、没在跑东西。
+func (coordinator *closeCoordinator) hiddenStatus() string {
+	if !coordinator.hasActiveChat() {
+		return trayStatusHidden
+	}
+	return trayStatusRunning(coordinator.runningChats())
+}
+
 // QuitFromTray 是托盘"退出"菜单：唯一的真退出入口。
 //
-// 与关窗收尾走**同一条**路径（拒新活 → 等 idle → 超时才取消 → quit），
+// 与关窗共用同一段收尾（drain：拒新活 → 等 idle → 超时才取消 → quit），
 // 差别只有一处：不看窗口是否隐藏、也不问有没有活会话——人已经明确要退出了。
 func (coordinator *closeCoordinator) QuitFromTray() {
 	coordinator.mu.Lock()
@@ -200,7 +252,7 @@ func (coordinator *closeCoordinator) drain(status string) bool {
 }
 
 // hasActiveChat 报告是否存在任一会话的运行中回合。AnyChatRunning 读取每个
-// 会话单元的权威状态；视图空闲但后台在跑同样要等待。
+// 会话单元的权威状态；视图空闲但后台在跑同样算有活。
 func (coordinator *closeCoordinator) hasActiveChat() bool {
 	return coordinator.turn.AnyChatRunning()
 }
