@@ -49,7 +49,6 @@ import (
 	context_runtime "github.com/RedHuang-0622/seelex/kernel/context"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 	"github.com/RedHuang-0622/seelex/kernel/task"
-	storecontext "github.com/RedHuang-0622/seelex/store/context"
 	storeproject "github.com/RedHuang-0622/seelex/store/project"
 	storeschedule "github.com/RedHuang-0622/seelex/store/schedule"
 	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
@@ -1004,33 +1003,3 @@ func summarizeTools(tools []types.Tool) []Tool {
 }
 
 type runtimeBudgetProvider struct{ runtime *Runtime }
-
-func (p runtimeBudgetProvider) ContextTokens() int   { return p.runtime.ContextWindow() }
-func (p runtimeBudgetProvider) MaxOutputTokens() int { return p.runtime.MaxOutputTokens() }
-
-type runtimeCompactStacks struct {
-	runtime *Runtime
-	memory  seelexctx.CompactStackStore
-}
-
-func (s runtimeCompactStacks) CompactStackSnapshot() []storecontext.CompactFrame {
-	if st := s.runtime.sessionContextStore(); st != nil {
-		return st.CompactStackSnapshot()
-	}
-	return s.memory.CompactStackSnapshot()
-}
-func (s runtimeCompactStacks) PushCompact(frame storecontext.CompactFrame) error {
-	if st := s.runtime.sessionContextStore(); st != nil {
-		return st.PushCompact(frame)
-	}
-	return s.memory.PushCompact(frame)
-}
-
-var (
-	_ seelexctx.BudgetProvider  = runtimeBudgetProvider{}
-	_ session.ContextComponents = session.ContextComponents{}
-)
-
-type dockerProbe = docker.Prober
-type ()
-type NodeWorktree = worktree.NodeWorktree
