@@ -29,6 +29,15 @@ if [[ "${SKIP_BUILD:-0}" == "1" || "$force" == "0" ]]; then
   exit 0
 fi
 
+# 变更范围：缺省 `HEAD`（post-commit 的单提交口径）。
+# `--range A..B` 给 .githooks/post-merge 复用：**fast-forward 合并不产生提交事件**，
+# post-commit 不会跑，但产物照样该重建——那条路把 ORIG_HEAD..HEAD 交进来，
+# 判定规则只有这一份，不另立第二套。
+range="HEAD"
+if [[ "${1:-}" == "--range" ]]; then
+  range="${2:-HEAD}"
+fi
+
 ROOT="$(git rev-parse --show-toplevel)"
 if [[ -z "$ROOT" ]]; then
   exit 0

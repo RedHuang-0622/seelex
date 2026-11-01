@@ -120,29 +120,29 @@ commit_and_hook() {  # commit_and_hook <提交信息> ；跑钩子，打印是�
   [[ -f "$marker" ]]
 }
 
-expect_post_commit() {  # expect_post_commit <名称> <skip|build>
-  local name="$1" expect="$2"
+expect_post_commit() {  # expect_post_commit <名称> <skip|build> [标签前缀=post-commit]
+  local name="$1" expect="$2" prefix="${3:-post-commit}"
   if { [[ "$expect" == build && -f "$marker" ]] || [[ "$expect" == skip && ! -f "$marker" ]]; }; then
-    note "CASE post-commit/$name: ok ($expect)"
+    note "CASE $prefix/$name: ok ($expect)"
     pass=$((pass + 1))
   else
-    note "CASE post-commit/$name: FAIL (期望 $expect)"; fail=$((fail + 1))
+    note "CASE $prefix/$name: FAIL (期望 $expect)"; fail=$((fail + 1))
   fi
   rm -f "$marker"
 }
 
-# expect_post_commit_parts <名称> <all|services|gui|services,gui>：断言的不只是
-# "要不要建"，还有**建哪一组**（wi-p4-build：hub/sessiond 与 GUI 分开触发）。
+# expect_post_commit_parts <名称> <all|services|gui|services,gui> [标签前缀=post-commit]：
+# 断言的不只是"要不要建"，还有**建哪一组**（wi-p4-build：hub/sessiond 与 GUI 分开触发）。
 expect_post_commit_parts() {
-  local name="$1" expect="$2" got=""
+  local name="$1" expect="$2" prefix="${3:-post-commit}" got=""
   if [[ -f "$marker" ]]; then
     got="$(tr -d '\r\n' < "$marker")"
   fi
   if [[ "$got" == "$expect" ]]; then
-    note "CASE post-commit/$name: ok (parts=$got)"
+    note "CASE $prefix/$name: ok (parts=$got)"
     pass=$((pass + 1))
   else
-    note "CASE post-commit/$name: FAIL (期望 parts=$expect，实际 '${got:-<skip>}')"; fail=$((fail + 1))
+    note "CASE $prefix/$name: FAIL (期望 parts=$expect，实际 '${got:-<skip>}')"; fail=$((fail + 1))
   fi
   rm -f "$marker"
 }
@@ -253,6 +253,50 @@ printf 'probe prompt\n' > kernel/prompt/assets/system/probe.md
 git add -f kernel/prompt/assets/system/probe.md >/dev/null 2>&1
 commit_and_hook "fix: self-test embedded prompt asset"
 expect_post_commit_parts embedded-prompt-asset all
+
+# ── post-merge 决策（fast-forward 落盘）─────────────────────────────────────
+# ff 合并**不产生提交事件**，post-commit 不会跑，产物却该重建。
+# 2026-11-02 实测根因：teammate 的改动经 ff/rebase 落进 main → 钩子从未触发 →
+# dist/bin 停在 `proto v4` 而源码已是 `ProtoVersion = 5`。post-merge 把
+# ORIG_HEAD..HEAD 交给 post-commit 的同一套分组判定（判定规则只有一份）。
+
+# expect_ff_merge <分支> <用例名>：ff 合并**失败**时用例前提不成立（会静默退化成
+# "没合并所以跳过"的假绿），必须显式判红，不能靠后面的断言兜。
+expect_ff_merge() {
+  if SEELEX_POST_COMMIT_BUILD=0 git merge -q --ff-only "$1" >/dev/null 2>&1; then
+    return 0
+  fi
+  note "CASE post-merge/$2: FAIL (前提不成立：ff 合并未成功，后续断言会退化成假绿)"
+  fail=$((fail + 1))
+  return 1
+}
+
+# 14) ff 合并里有源码 → 重建全部（共享代码四产物都会变）
+# 顺序要求：**先在主分支把 docs 提交做完，再开分支**。反过来的话主分支领先于
+# 分叉点，`--ff-only` 直接失败，用例会假装"跳过"——本用例第一版就是这么写错的。
+printf 'note3\n' > docs3.md
+git add -f docs3.md >/dev/null 2>&1
+SEELEX_POST_COMMIT_BUILD=0 git commit -q -m "docs: self-test ff base" >/dev/null 2>&1
+git checkout -q -b selftest-ff-side
+printf 'package probe\n\n// ff\n' > ff_source.go
+git add -f ff_source.go >/dev/null 2>&1
+SEELEX_POST_COMMIT_BUILD=0 git commit -q -m "feat: self-test ff side" >/dev/null 2>&1
+git checkout -q -
+expect_ff_merge selftest-ff-side ff-merge-source || true
+rm -f "$marker"
+MARKER_FILE="$marker" SEELEX_BUILD_COMMAND="$fake_build" bash "$HOOKS/post-merge" >/dev/null 2>&1 || true
+expect_post_commit_parts ff-merge-source all post-merge
+
+# 15) ff 合并里只有文档 → 跳过（不能退化成"只要合并就重建"）
+git checkout -q -b selftest-ff-docs
+printf 'note4\n' > docs4.md
+git add -f docs4.md >/dev/null 2>&1
+SEELEX_POST_COMMIT_BUILD=0 git commit -q -m "docs: self-test ff docs side" >/dev/null 2>&1
+git checkout -q -
+expect_ff_merge selftest-ff-docs ff-merge-docs-only || true
+rm -f "$marker"
+MARKER_FILE="$marker" SEELEX_BUILD_COMMAND="$fake_build" bash "$HOOKS/post-merge" >/dev/null 2>&1 || true
+expect_post_commit ff-merge-docs-only skip post-merge
 
 note "---- hooks self-test: pass=$pass fail=$fail"
 [[ $fail -eq 0 ]]

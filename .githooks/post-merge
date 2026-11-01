@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# post-merge：`git merge` **落盘之后**触发（含 fast-forward）。
+#
+# 为什么需要它（2026-11-02 实测踩到）：
+#   fast-forward 合并不产生提交事件，`post-commit` 不会跑；而 teammate 的改动
+#   通常正是经 ff/rebase 落进 main 的。于是钩子看起来"装好了、规则也写对了"，
+#   但**该跑的时候从来没跑** —— `dist/bin` 一路停在旧产物上（实测停在 `proto v4`，
+#   源码已是 `ProtoVersion = 5`，拿旧产物连新 hub 会被版本门禁直接拒掉）。
+#
+# 职责只有一条：把 **ORIG_HEAD..HEAD** 这段范围交给 `post-commit` 的同一套
+# 分组判定。不在这里另立第二份"哪些路径算构建相关"的规则——两份规则迟早会分叉。
+#
+# 覆盖不到的场景：以 `git rebase` / `git reset` 落盘的 settle 不会触发本钩子
+# （那些走 post-rewrite / 无钩子）。遇到时由 leader 显式跑一次
+# `SEELEX_BUILD_PARTS=all scripts/build-dev.sh`。
+set -euo pipefail
+
+# 兄弟脚本按**本文件所在目录**找，不要用 `git rev-parse --show-toplevel`：
+# 钩子是"这个文件调旁边那个文件"，与它此刻在哪个仓库里执行无关。
+# （自测会在一个临时仓库里跑本钩子，那时 toplevel 指向那个临时仓库，
+#  按 toplevel 找就会 exec 到一个不存在的路径——实测踩到，exit=127。）
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+before="$(git rev-parse -q --verify ORIG_HEAD 2>/dev/null || true)"
+after="$(git rev-parse -q --verify HEAD 2>/dev/null || true)"
+if [[ -z "$before" || -z "$after" || "$before" == "$after" ]]; then
+  # 没有 ORIG_HEAD（不是合并落盘）或 HEAD 未动：没有需要判定的范围。
+  exit 0
+fi
+
+exec bash "$HOOK_DIR/post-commit" --range "$before..$after"
