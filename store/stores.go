@@ -32,6 +32,11 @@ type Stores struct {
 	WorkUnits       *storeworkunit.SessionStore
 	Media           *storeartifact.SessionStore
 	RoleSessions    *RoleSessionAdapter
+	// LeaseEpochs 是每会话写权 epoch 的持久行；Leases 是它的仲裁面
+	// （application/hub.LeaseArbiter 的存储侧实现，见 store/lease_epoch_arbiter.go）。
+	// 两者与 Sessions 共用**同一个** sessions-json 根：epoch 不另开数据根。
+	LeaseEpochs *LeaseEpochStore
+	Leases      *LeaseArbiter
 }
 
 // OpenStores opens the single JSON data root once and returns the shared owner
@@ -58,6 +63,9 @@ func OpenStores(defaultPath string, limits ...storeroot.Settings) (*Stores, erro
 	rolePermissions := storerole.NewPermissionStore(rolePermissionLayout{router: router})
 	media := storeartifact.NewSessionStore(layout.artifacts, artifactScopeResolver{router: router})
 	roleSessions := NewRoleSessionAdapter(router)
+	// epoch 行落在 sessions-json 根内的 lease/session-<hash>（per-session 目录，
+	// 与 project-* 平级）。根取自 jsonRepository，不新增可配置路径。
+	leaseEpochs := NewLeaseEpochStore(jsonRepository.root)
 	return &Stores{
 		Router:          router,
 		Artifacts:       layout.artifacts,
@@ -70,6 +78,8 @@ func OpenStores(defaultPath string, limits ...storeroot.Settings) (*Stores, erro
 		WorkUnits:       router.workUnits,
 		Media:           media,
 		RoleSessions:    roleSessions,
+		LeaseEpochs:     leaseEpochs,
+		Leases:          NewLeaseArbiter(leaseEpochs),
 	}, nil
 }
 
