@@ -130,6 +130,13 @@ flowchart TB
 | `wi-p2-sub` | host | `--role=subsession` + teammate 装配（`--plugin`/`--system-prompt-file`/`--spec`，读完即删 + `spec_hash` 入首事件） | teammate 装配生效（技能目录注入）；`--plugin` 无法放宽权限；缺失 `--parent-upid` 拒绝启动 |
 | `wi-p2-recover` | host | 崩溃接管（epoch+1）+ 未完成 item 标 `interrupted` | `kill -9` 宿主后 30s 内接管；时间线无空洞；不假装成功 |
 
+**P2 的隐藏成本（必须在 P2 里量出来，不许背着走）**：`boot.InitApplication` 现在要 **12 个依赖**（engine/runtime/plugins/sessions/skills/workspaces/events/approval/boards/rolePermissions/roleSessions/storePath），档 B 意味着**每个活跃会话进程各装一份完整 Service**，`MaxLiveHosts=4` 就是 4 份。所以 `wi-p2-host` 增加两条硬判据：
+
+1. **冷启动装配耗时 ≤ 3s**（从进程启动到 `host.register` 发出），实测三组取中位数，贴数字；
+2. **单宿主常驻内存 ≤ 350MB**（RSS，装完一个 Service + 空会话），实测并贴数字。
+
+任一超限就**在 P2 里如实报告并给方案**（优先：把只读组件做成共享/懒加载，或把 `MaxLiveHosts` 降到 2），不得静默接受——否则 P3 的 LRU 参数（4 个宿主）会变成一句空话。
+
 ### P3 — 存储多进程与 LRU（前置 P2）
 
 | id | 角色 | 内容 | 判据 |
