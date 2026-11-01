@@ -183,12 +183,36 @@ flowchart TB
 
 ---
 
+## 5.1 既有债的边界（影响第 10 条的口径）
+
+`main` 在本次开工前**就不是全绿**：`go test ./contract/ -count=1` 有两条长期失败，与本次改动无关，**本轮不修**：
+
+| 失败项 | 内容 |
+|---|---|
+| `TestBM001FileSizeBudget` | `backend/engine/assemble/runtime.go` 1031>1024、`runtime_role_turn.go` 800>783、`backend/limit/policy/policy.go` 564>545、`backend/tool/worktree/worktree_manager.go` 1438>1153、`contract/ports.go` 633>629、`contract/protocol/state.go` 1352>1233 |
+| `TestBM005RuntimeAssemblyProductionFilesAreClassified` | `runtime_tool_epoch.go` 未登记迁移归属 |
+
+处理口径（已定，D27）：
+
+1. **不许调高 budget**——那条测试的意义就是"不许继续长胖"，改预算等于把架构闸门变成橡皮章（与 HITL 要防的"橡皮章审批"是同一类错）。
+2. **不把六处重构塞进本规格**：`worktree_manager.go` 差 285 行是长期债，塞进来会把 P0–P6 的验收拖成不可交付。
+3. **总验收第 10 条改判**：`go test ./...` 只要求**本次改动引入或触及的包**全绿（`contract/hub`、`application/hub`、`infra/...`、`boot/...`、`store/...`、`test/...` 与 P4/P5 触及的驱动包），上述两处既有失败**按原样记录在案**并单列跟踪。
+4. **棘轮**：本次任何改动**不得让上述六个文件的行数增加**（`git diff --numstat` 逐条断言 ≤0），新增文件同样受现有 budget 约束。
+
+
+
+- 对外 Thread/Turn/Item 协议、ACP 接入、插件市场（D8）。
+- `bot` / `dot` 驱动实现（只留契约位）。
+- OS 级沙箱、token/金额硬预算（是 HITL/A 轮的前置，但不属于本规格；**在 P5 之前不得开启任何自动执行档**）。
+- 跨机部署、多租户、远端 hub。
+
 ## 6. 非目标（本轮明确不做）
 
 - 对外 Thread/Turn/Item 协议、ACP 接入、插件市场（D8）。
 - `bot` / `dot` 驱动实现（只留契约位）。
 - OS 级沙箱、token/金额硬预算（是 HITL/A 轮的前置，但不属于本规格；**在 P5 之前不得开启任何自动执行档**）。
 - 跨机部署、多租户、远端 hub。
+- 既有债的六处文件瘦身与 `runtime_tool_epoch.go` 登记（见 §5.1，单列跟踪）。
 
 ## 7. 风险与回退
 
