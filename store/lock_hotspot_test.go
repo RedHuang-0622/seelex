@@ -91,6 +91,20 @@ func TestProbeNoHistoryCacheWritten(t *testing.T) {
 //
 // 判据用"相对同轮无竞争基线的增量"，不用绝对耗时：绝对提交耗时由分片数量
 // 决定（读侧修好后依然存在的写侧成本），只有增量才是读者独占造成的等待。
+//
+// 2026-11-05 口径修正（阈值不动，仍 30ms）——原实现是"3 次基线取中位 vs 1 次
+// 并发提交"的单次对比，实测该口径不可信：`-race` 下同一测量连跑 20 次得到
+// baseline 中位 36.0ms / p90 78.0ms / max 108.3ms（抖动 5 倍），单次 extra 从
+// −65.8ms 摆到 +84.7ms、中位 −12.4ms（负值 = 并发提交反而更快）、p90 35.4ms
+// ——信噪比 < 1，"一次对比"的结论由噪声决定。现在改为：
+//  1. warmup（提交成本随 head/分片体积单调增长，前几次读数天然偏慢，不计入）；
+//  2. 每轮"读前基线 + 并发提交 + 读后基线"，基线取两者**较小值**（抵消 head
+//     增长带来的漂移，且宁可低估基线——判据偏严不偏松）；
+//  3. 连跑 5 轮，判据落在**中位数**上：单轮的 GC/IO 毛刺不能左右结论，而
+//     "读者持锁"这类真回归每轮都中，中位数照样越线。
+//
+// 结构性判据（写者不得排在锁内解码的读者后面）在 message_read_lock_test.go，
+// 不依赖任何耗时；本条只管"额外等待的量级"。
 func TestCommitNotBlockedByFullHistoryRead(t *testing.T) {
 	const (
 		projectID   = "lock-project"
@@ -100,6 +114,8 @@ func TestCommitNotBlockedByFullHistoryRead(t *testing.T) {
 		payload     = 8 * 1024
 		extraBudget = 30 * time.Millisecond
 		absoluteCap = 500 * time.Millisecond
+		warmupRuns  = 3
+		rounds      = 5
 	)
 	root := t.TempDir()
 	router := newLockProfileRouter(t, root)
@@ -130,43 +146,63 @@ func TestCommitNotBlockedByFullHistoryRead(t *testing.T) {
 		}
 	}
 
-	// 同轮基线：3 次无竞争提交取中位数，抵消机器/磁盘漂移。
+	// warmup：前几次提交要走冷页缓存/冷 race 运行时，读数天然偏慢，不计入。
 	seq := uint64(rows)
-	samples := make([]time.Duration, 3)
-	for index := range samples {
+	for index := 0; index < warmupRuns; index++ {
 		seq++
-		samples[index] = commit(seq, "baseline")
-	}
-	slices.Sort(samples)
-	baseline := samples[len(samples)/2]
-
-	// 读者已在解码（钩子事件），此时发起提交：读者若还占着 messageMu，
-	// 提交就必须等它把全量历史解码完。
-	entered := signalFirstPublishedRead(t)
-	readerDone := make(chan error, 1)
-	go func() {
-		_, _, err := router.LoadRangeWorkspace(projectID, sessionID, 0, 0)
-		readerDone <- err
-	}()
-	select {
-	case <-entered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("读者未进入解码：publishedReadHook 未被调用")
+		_ = commit(seq, "warmup")
 	}
 
-	seq++
-	latency := commit(seq, "contended")
-	if err := <-readerDone; err != nil {
-		t.Fatal(err)
+	extras := make([]time.Duration, 0, rounds)
+	latencies := make([]time.Duration, 0, rounds)
+	for round := 0; round < rounds; round++ {
+		// 读前基线（无竞争）。
+		seq++
+		baselineBefore := commit(seq, "baseline")
+
+		// 读者已在解码（钩子事件），此时发起提交：读者若还占着 messageMu，
+		// 提交就必须等它把全量历史解码完。
+		entered := signalFirstPublishedRead(t)
+		readerDone := make(chan error, 1)
+		go func() {
+			_, _, err := router.LoadRangeWorkspace(projectID, sessionID, 0, 0)
+			readerDone <- err
+		}()
+		select {
+		case <-entered:
+		case <-time.After(30 * time.Second):
+			t.Fatal("读者未进入解码：publishedReadHook 未被调用")
+		}
+
+		seq++
+		latency := commit(seq, "contended")
+		if err := <-readerDone; err != nil {
+			t.Fatal(err)
+		}
+
+		// 读后基线（无竞争）：与并发提交同一时刻的缓存温度，用来抵消
+		// "head 随提交单调长大"的漂移。取两者较小值 = 宁可低估基线。
+		seq++
+		baselineAfter := commit(seq, "baseline")
+		baseline := min(baselineBefore, baselineAfter)
+
+		extra := latency - baseline
+		extras = append(extras, extra)
+		latencies = append(latencies, latency)
+		t.Logf("第 %d 轮：裸基线 %v / 并发提交 %v / 额外等待 %v", round+1, baseline, latency, extra)
 	}
 
-	extra := latency - baseline
-	t.Logf("无竞争中位=%v，全量读并发下提交=%v，读者造成的额外等待=%v（预算 %v）",
-		baseline, latency, extra, extraBudget)
-	if latency > absoluteCap {
-		t.Fatalf("提交绝对耗时 %v 超过兜底上限 %v", latency, absoluteCap)
+	sorted := slices.Clone(extras)
+	slices.Sort(sorted)
+	median := sorted[len(sorted)/2]
+	t.Logf("逐轮额外等待 %v；中位=%v（预算 %v）", extras, median, extraBudget)
+	for _, latency := range latencies {
+		if latency > absoluteCap {
+			t.Fatalf("提交绝对耗时 %v 超过兜底上限 %v（逐轮 %v）", latency, absoluteCap, latencies)
+		}
 	}
-	if extra > extraBudget {
-		t.Fatalf("RED: 一次全量历史读让提交多等了 %v（基线 %v），超过预算 %v", extra, baseline, extraBudget)
+	if median > extraBudget {
+		t.Fatalf("RED: 全量历史读让提交多等（中位）%v，超过预算 %v；逐轮增量 %v",
+			median, extraBudget, extras)
 	}
 }
