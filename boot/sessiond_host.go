@@ -72,6 +72,12 @@ type HostOptions struct {
 	DataRoot string
 	// Turn 是回合执行器（必填）。
 	Turn TurnRunner
+	// FirstEvent 是**注册成功后立刻上行**的一条事件（会话首个事件）。
+	//
+	// 存在的唯一理由：`--spec` 读完即删（D21），删掉之后"这次到底装了什么"的
+	// 可核对事实只剩 `spec_hash`——它必须落在会话时间线的第一格里（写进 argv 不行、
+	// 写日志也不行：日志不是会话事实，replay 时看不到）。
+	FirstEvent map[string]any
 	// Inflight 记录在途回合；nil 表示不落标记（仅测试/自检）。
 	Inflight InflightStore
 	// HeartbeatInterval 缺省取 hub 一侧的常量（HeartbeatInterval = TTL/3 = 10s）。
@@ -173,6 +179,13 @@ func RunHost(opts HostOptions) (*SessiondHost, error) {
 	fmt.Fprintf(opts.Out, "冷启动：进程启动 → host.register 完成 %dms（register RTT %dms）\n",
 		time.Since(opts.StartedAt).Milliseconds(),
 		opts.Now().Sub(registerStart).Milliseconds())
+	// 会话首个事件：装配回执（含 --spec 的 spec_hash）。失败不阻断启动，但要出声：
+	// 首事件是审计面的起点，静默丢掉等于"这次装配没有凭证"。
+	if len(opts.FirstEvent) > 0 {
+		if err := host.emit(contracthub.HostEventNotice, opts.FirstEvent); err != nil {
+			fmt.Fprintf(opts.ErrOut, "[sessiond] 装配回执（会话首事件）写入失败: %v\n", err)
+		}
+	}
 	go host.heartbeatLoop()
 	return host, nil
 }

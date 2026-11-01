@@ -39,6 +39,7 @@ package assemble
 import (
 	"strings"
 
+	"github.com/RedHuang-0622/seelex/backend/engine/plugin/visibility"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	teamdomain "github.com/RedHuang-0622/seelex/backend/multiagent/team"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -179,18 +180,31 @@ func (r *Runtime) pluginFaceJudgement(names []string) pluginFaceJudgement {
 	if r == nil || r.plugins == nil {
 		return pluginFaceJudgement{}
 	}
+	return PluginFaceJudgementFor(r.plugins, names)
+}
+
+// PluginFaceJudgementFor 是"装配集合 → 装配面裁决"的**唯一实现**（Runtime 那份
+// pluginFaceJudgement 只是把 r.plugins 递进来）。
+//
+// 拿可见性管理器当参数而不是当接收者，是为了让**没有 Runtime 的装配面**（sessiond
+// 的子会话自检与验收读数）也能用同一判据：判据一旦有两份，读数与运行面就会相反
+// （"回执报满面、运行面为空"那个缺陷就是这样长出来的）。
+func PluginFaceJudgementFor(manager *visibility.Manager, names []string) pluginFaceJudgement {
+	if manager == nil {
+		return pluginFaceJudgement{}
+	}
 	if len(names) == 0 {
-		active := strings.TrimSpace(r.plugins.Active())
+		active := strings.TrimSpace(manager.Active())
 		if active == "" {
 			return pluginFaceJudgement{}
 		}
-		defs, missing := r.plugins.DefsFor([]string{active})
+		defs, missing := manager.DefsFor([]string{active})
 		if len(missing) > 0 || len(defs) == 0 {
 			return pluginFaceJudgement{}
 		}
 		return pluginFaceJudgement{Defs: defs}
 	}
-	defs, missing := r.plugins.DefsFor(names)
+	defs, missing := manager.DefsFor(names)
 	if len(missing) > 0 || len(defs) == 0 {
 		return pluginFaceJudgement{Missing: missing, Faulted: true}
 	}
@@ -212,7 +226,19 @@ func (r *Runtime) skillRegistryFor() *skill.Registry {
 // 复用 prompt_layer.RenderSkillCatalog：主代理侧的目录与员工侧是**同一份口径**
 // （排序、每行形状、头尾文案），读数才对得上；另写一份渲染就是第二套字节口径。
 func (r *Runtime) roleSkillCatalog(plugins []string) string {
-	registry := r.skillRegistryFor()
+	return TeammateSkillCatalog(r.skillRegistryFor(), plugins)
+}
+
+// TeammateSkillCatalog 是"装配集合 → 技能目录段"的**唯一实现**（Runtime 那份
+// roleSkillCatalog 只是把已装配的 skill 目录递进来）。
+//
+// 与 PluginFaceJudgementFor 同一条理由：sessiond 的子会话（一会话一进程，手里
+// 没有完整的 Runtime）要注入同一段目录字节，就必须能拿到**同一个函数**——
+// 另写一份渲染就是第二套字节口径（排序、头尾文案、纠正那一行都会漂），
+// 而"员工看到的目录"与"回执里报的目录"必须是同一段文本。
+//
+// 空集/未装配目录/这几份目录一条技能都没有 → 返回 ""（system 字节逐字不变）。
+func TeammateSkillCatalog(registry *skill.Registry, plugins []string) string {
 	if registry == nil || len(plugins) == 0 {
 		return ""
 	}
@@ -221,6 +247,14 @@ func (r *Runtime) roleSkillCatalog(plugins []string) string {
 		return ""
 	}
 	return catalog + "\n" + roleSkillAssemblyNote
+}
+
+// TeammateSystemPrompt 把装配集合的技能目录接到基座提示词末尾。
+//
+// 空目录段 = **原样返回**（逐字不变，与"没有这个特性"时同字节）；非空才追加，
+// 且只追加——不改写已登记的员工提示词。
+func TeammateSystemPrompt(base string, registry *skill.Registry, plugins []string) string {
+	return appendSkillCatalog(base, TeammateSkillCatalog(registry, plugins))
 }
 
 // skillInfosOf 把 skill 包的类型投影成目录段消费的只读模型（Name/Description 是
