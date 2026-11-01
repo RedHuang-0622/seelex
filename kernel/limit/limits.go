@@ -323,7 +323,29 @@ type RuntimeLimits struct {
 	//   - true：放行。第二个进程不再被数据根锁拒绝，代价是失去跨进程写者
 	//     串行化——一致性由使用者负责（配置注释里写清了代价）。
 	AllowMultiProcess bool `yaml:"allow_multi_process"`
+
+	// MaxLiveHosts 是同时常驻的会话宿主进程上限（实施规格 D13，出厂 4）。
+	// 超过时 hub 按 LastActiveAt 淘汰最久未活动的**空闲**宿主；busy 的一律不动
+	// （宁可超上限，也不杀正在跑的活）。
+	//
+	// 0 = 未配置 → 出厂值 4；负数在 LoadLimits 显式报错（既不是"无限制"也不是
+	// "禁用"，两种读法都会让配置看不出来）。
+	MaxLiveHosts int `yaml:"max_live_hosts"`
+
+	// MaxIdleMinutes 是"空闲多久可以单独被淘汰"（D13，出厂 15）。
+	// **空闲**只按 LastActiveAt 算：它只在真实活动（回合开始、事件追加）时更新，
+	// 心跳与 session.list 轮询都不算（轮询不得污染淘汰策略）。
+	//
+	// 0 = 未配置 → 出厂值 15；负数同样显式报错。
+	MaxIdleMinutes int `yaml:"max_idle_minutes"`
 }
+
+// DefaultMaxLiveHosts / DefaultMaxIdleMinutes 是会话宿主 LRU 的出厂默认值
+// （实施规格 D13：同时常驻 4 个宿主，空闲 15 分钟可单独淘汰）。
+const (
+	DefaultMaxLiveHosts   = 4
+	DefaultMaxIdleMinutes = 15
+)
 
 // DefaultTeamMaxTeammates 是 role 数上限的出厂默认值（兼容旧名）。
 const DefaultTeamMaxTeammates = 6
@@ -368,6 +390,11 @@ func DefaultLimits() Limits {
 		MaxReplansPerWindow:    6,
 		MaxReplanProviderReqs:  6,
 		MaxReplansPerPlanChain: 2,
+		// 宿主 LRU（实施规格 D13）：出厂 4 个常驻宿主 / 15 分钟空闲可淘汰。
+		Runtime: RuntimeLimits{
+			MaxLiveHosts:   DefaultMaxLiveHosts,
+			MaxIdleMinutes: DefaultMaxIdleMinutes,
+		},
 		// 会话释放面（2026-10-14）：统一窗口默认 1 = 受保护集之外只保留上一个。
 		// 分层覆盖键不在这里补默认——0 的语义是"交给统一窗口管辖"。
 		SessionReleaseWindow: 1,
@@ -501,6 +528,14 @@ func (l Limits) WithDefaults() Limits {
 	}
 	if l.SessionReleaseWindow == 0 {
 		l.SessionReleaseWindow = def.SessionReleaseWindow
+	}
+	// LRU 的两个数（D13）：0 = 未配置 → 出厂值。负数不在这里兜底——
+	// 由 ValidateRuntimeLimits 显式报错（负数两种读法都危险）。
+	if l.Runtime.MaxLiveHosts == 0 {
+		l.Runtime.MaxLiveHosts = def.Runtime.MaxLiveHosts
+	}
+	if l.Runtime.MaxIdleMinutes == 0 {
+		l.Runtime.MaxIdleMinutes = def.Runtime.MaxIdleMinutes
 	}
 	if l.HistoryWindow == 0 {
 		l.HistoryWindow = def.HistoryWindow
@@ -694,6 +729,7 @@ func LoadLimits(path string) (Limits, error) {
 		check.ForkTimeoutSec < 0 || check.ContextRetainFloorPercent < 0 || check.ContextFrameCarryTokens < 0 ||
 		check.ContextCompactionSummary.InputTokens < 0 || check.ContextCompactionSummary.Chapter2Tokens < 0 ||
 		check.Plugins.PerTeammate < 0 ||
+		check.Runtime.MaxLiveHosts < 0 || check.Runtime.MaxIdleMinutes < 0 ||
 		check.ProjectBoard.FlushIdleMS < 0 ||
 		check.Team.MaxTeammates < 0 || check.Team.MaxRoles < 0 ||
 		check.Team.MaxJobs < 0 || check.Team.WorkItemToolFailure.Threshold < 0 {

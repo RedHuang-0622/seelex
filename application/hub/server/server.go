@@ -64,6 +64,17 @@ type Options struct {
 	// host.append 的写权校验通过后仍显式回 METHOD_NOT_IMPLEMENTED——
 	// 不落盘就推等于让驱动看到盘上不存在的事实（判据 4 拦的就是这条）。
 	Journal apphub.EventJournal
+	// Limits 是 LRU 淘汰的两个数（D13：MaxLiveHosts / MaxIdleMinutes）。
+	// 零值取出厂值 4 / 15（由 apphub.LRULimits.Normalized 兜底）。
+	Limits apphub.LRULimits
+	// Launcher 把"已淘汰的会话"拉回一个有宿主的会话（wi-p3-lru 的唤醒）。
+	// **nil = 不能唤醒**：turn.on 指向没有宿主的会话时显式回 HOST_UNREACHABLE，
+	// 绝不"先受理、指望它以后自己起来"。
+	Launcher apphub.HostLauncher
+	// DrainTimeout 是淘汰时等宿主优雅收尾的上限（缺省 = LeaseTTL，30s）。
+	DrainTimeout time.Duration
+	// WakeTimeout 是唤醒后等 host.register 的上限（缺省 20s：进程启动 + 装配 + 注册）。
+	WakeTimeout time.Duration
 	// Now 可注入，便于测试 hello 与 board.state 的时间戳；nil 用 time.Now。
 	Now func() time.Time
 	// Out 是服务端日志去处（连接建立/拒绝一行）；nil 表示不输出。
@@ -104,6 +115,17 @@ type Server struct {
 	// 时由 recoverAfterTakeover 写一条。它是**派生观察面**（不进任何判定），
 	// 判据 1/2 从它取"两个 epoch 与时间差"的证据。
 	takeovers []takeoverRecord
+
+	// busyMu 保护 busy：板侧对"不可淘汰理由"的记账（wi-p3-lru）。它是**派生**
+	// 数据：重启即空，且绝不被当成写权/存活依据。
+	busyMu sync.Mutex
+	busy   map[string]*sessionBusyState
+
+	// evictMu 串行化"判定 + 淘汰 + 唤醒记录"。它保证同一时刻只有一个 sweep
+	// 在选受害者（两个请求同时选同一个会话会得到两次 drain）。
+	evictMu   sync.Mutex
+	evictions []EvictionRecord
+	wakes     []WakeRecord
 }
 
 // hostBinding 是"这条连接被告知持有这一版租约"的路由项（来源只有 store 的授予结果）。
@@ -125,6 +147,13 @@ func New(opts Options) (*Server, error) {
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
+	}
+	opts.Limits = opts.Limits.Normalized()
+	if opts.DrainTimeout <= 0 {
+		opts.DrainTimeout = LeaseTTL
+	}
+	if opts.WakeTimeout <= 0 {
+		opts.WakeTimeout = 20 * time.Second
 	}
 	return &Server{
 		opts:  opts,
@@ -365,6 +394,12 @@ func (s *Server) dispatch(state *connState, frame contracthub.Frame) (any, *cont
 		return nil, protocolError(LocalCodeMethodNotImplemented,
 			fmt.Sprintf("方法 %q 在本里程碑未实现", frame.Method),
 			notImplementedRemedy(frame.Method)), false
+	}
+	// LRU 收尾（wi-p3-lru）：驱动每次开口都是一个**决策点**，顺手把该退场的空闲
+	// 宿主收掉。注意它只读 LastActiveAt 做判定、不写它——所以"每秒轮询 session.list"
+	// 不会救回一个空闲会话（判据 2 测的就是这条）。
+	if sweepTrigger(frame.Method) {
+		s.sweep(context.Background())
 	}
 	result, err := handler(context.Background(), s, hostConnState(state), frame)
 	if err != nil {

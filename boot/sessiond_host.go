@@ -80,6 +80,18 @@ type HostOptions struct {
 	FirstEvent map[string]any
 	// Inflight 记录在途回合；nil 表示不落标记（仅测试/自检）。
 	Inflight InflightStore
+	// BusyReasons 提供"宿主侧现在不可淘汰的理由"（心跳随心跳上报，wi-p3-lru）。
+	//
+	// 只有宿主知道这些事实：例如后台作业（bash_bg）还没收口。返回 nil = 没有。
+	// 板子把它当**最新快照**（每次心跳覆盖），所以实现方必须给"当前全集"，
+	// 不要做增量——丢一次心跳就会永远忙。
+	BusyReasons func() []string
+	// AfterRegister 在注册成功、首事件上报之后调用一次（装配面扩展点）。
+	//
+	// 用途：把"进程启动前就存在的事实"补报给板——已在等待的审批决策点、已在跑的
+	// 子会话。这些事实只有宿主能报（host.approval.open / host.subsession.spawned
+	// 是宿主面方法），板子无法从 store 推出它们。
+	AfterRegister func(host *SessiondHost) error
 	// HeartbeatInterval 缺省取 hub 一侧的常量（HeartbeatInterval = TTL/3 = 10s）。
 	HeartbeatInterval time.Duration
 	// DrainDeadline 是优雅退出等待在途回合的上限（缺省 30s）。
@@ -191,6 +203,11 @@ func RunHost(opts HostOptions) (*SessiondHost, error) {
 			fmt.Fprintf(opts.ErrOut, "[sessiond] 装配回执（会话首事件）写入失败: %v\n", err)
 		}
 	}
+	if opts.AfterRegister != nil {
+		if err := opts.AfterRegister(host); err != nil {
+			fmt.Fprintf(opts.ErrOut, "[sessiond] 注册后的补报失败（板子的 busy 判定会缺这一格）: %v\n", err)
+		}
+	}
 	go host.heartbeatLoop()
 	return host, nil
 }
@@ -259,11 +276,16 @@ func (h *SessiondHost) heartbeatLoop() {
 	}
 }
 
-// heartbeat 续租一次。
+// heartbeat 续租一次，并顺带上报宿主侧的 busy 快照（wi-p3-lru）。
 func (h *SessiondHost) heartbeat() error {
+	params := map[string]any{"upid": h.upid}
+	if h.opts.BusyReasons != nil {
+		if reasons := h.opts.BusyReasons(); len(reasons) > 0 {
+			params["busy_reasons"] = reasons
+		}
+	}
 	var result hostRegisterReply
-	if err := h.client.call(contracthub.MethodHostHeartbeat,
-		map[string]any{"upid": h.upid}, &result); err != nil {
+	if err := h.client.call(contracthub.MethodHostHeartbeat, params, &result); err != nil {
 		return err
 	}
 	h.mu.Lock()
@@ -420,6 +442,33 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 		h.cancel = nil
 	}
 	h.mu.Unlock()
+}
+
+// ReportApprovalOpen 上报"有一个决策点在等人"（host.approval.open）。
+//
+// 板子据此把会话钉成 awaiting_approval：淘汰会让这个决策点从界面上消失，
+// 而人根本不知道自己错过了一个要拍板的事。
+func (h *SessiondHost) ReportApprovalOpen(decisionID string) error {
+	return h.client.call(contracthub.MethodHostApprovalOpen,
+		map[string]any{"upid": h.upid, "decision_id": decisionID}, nil)
+}
+
+// ReportApprovalClosed 上报决策点结案（host.approval.closed）。
+func (h *SessiondHost) ReportApprovalClosed(decisionID, optionID string) error {
+	return h.client.call(contracthub.MethodHostApprovalClosed,
+		map[string]any{"upid": h.upid, "decision_id": decisionID, "option_id": optionID}, nil)
+}
+
+// ReportSubsessionSpawned 上报"我名下起了一个子会话"（host.subsession.spawned）。
+func (h *SessiondHost) ReportSubsessionSpawned(subID string) error {
+	return h.client.call(contracthub.MethodHostSubsessionSpawn,
+		map[string]any{"upid": h.upid, "sub": map[string]any{"sub_id": subID}}, nil)
+}
+
+// ReportSubsessionExited 上报子会话退出（host.subsession.exited）。
+func (h *SessiondHost) ReportSubsessionExited(subID string) error {
+	return h.client.call(contracthub.MethodHostSubsessionExit,
+		map[string]any{"upid": h.upid, "sub": map[string]any{"sub_id": subID}}, nil)
 }
 
 // interrupt 中断当前回合（只中断，不杀进程）。
