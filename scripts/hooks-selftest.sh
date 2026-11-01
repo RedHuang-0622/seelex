@@ -220,5 +220,23 @@ git add -f infra/hub/server_test.go >/dev/null 2>&1
 commit_and_hook "test(hub): self-test hub test only"
 expect_post_commit hub-test-only skip
 
+# 12) **合并提交**同样要判：leader 用 `git merge --no-ff` 把工作项合进主线是常态，
+#     而 `git diff-tree` 在合并提交上默认**不列路径**（要 `-m`）。漏了这条，
+#     合并进来的源码改动会让钩子永远判"未触及构建路径"，产物常年不自更新
+#     （2026-11-02 实测：wi-p4-build-legacy 的合并提交改了 scripts/ 与 infra/**/*.go，
+#     钩子却报 skip，dist/bin 时间戳没动）。这里造一个真合并提交来钉住它。
+git checkout -q -b selftest-merge-side
+printf 'package probe\n\n// side\n' > merged_source.go
+git add -f merged_source.go >/dev/null 2>&1
+SEELEX_POST_COMMIT_BUILD=0 git commit -q -m "feat: self-test merge side" >/dev/null 2>&1
+git checkout -q -
+printf 'note2\n' > docs2.md
+git add -f docs2.md >/dev/null 2>&1
+SEELEX_POST_COMMIT_BUILD=0 git commit -q -m "docs: self-test merge base" >/dev/null 2>&1
+SEELEX_POST_COMMIT_BUILD=0 git merge -q --no-ff selftest-merge-side -m "merge: self-test merge commit" >/dev/null 2>&1 || true
+rm -f "$marker"
+MARKER_FILE="$marker" SEELEX_BUILD_COMMAND="$fake_build" bash "$HOOKS/post-commit" >/dev/null 2>&1 || true
+expect_post_commit_parts merge-commit all
+
 note "---- hooks self-test: pass=$pass fail=$fail"
 [[ $fail -eq 0 ]]

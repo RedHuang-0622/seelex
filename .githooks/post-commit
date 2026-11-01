@@ -38,7 +38,10 @@ parts="all"
 if [[ "$force" != "1" ]]; then
   # 构建相关路径 = **产物会变**的那些改动。
   # 用例不进二进制（test/、e2e/、*_test.go），所以不计入。
-  changed="$(git diff-tree --no-commit-id --name-only -r HEAD)"
+  # `-m` 不能省：**合并提交上 `git diff-tree` 默认不列路径**（它只对单亲提交给 diff）。
+  # 少了它，leader 用 `git merge --no-ff` 合进来的源码改动会让本钩子永远判
+  # "未触及构建路径"，产物常年停在旧版本——2026-11-02 实测踩到过。
+  changed="$(git diff-tree --no-commit-id --name-only -r -m HEAD | sort -u)"
   relevant="$(printf '%s\n' "$changed" \
     | grep -vE '^$' \
     | grep -E '\.go$|^go\.mod$|^go\.sum$|^Makefile$|^scripts/[^/]+$|^config/.*\.ya?ml$|^plugins/|^gui/' \
