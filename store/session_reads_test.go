@@ -1,0 +1,202 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	storeroot "github.com/RedHuang-0622/seelex/store/root"
+)
+
+// 本文件是 `store/session_reads.go` 的判据（wi-p4-store-reads）：
+//
+//   - `(before_seq-limit, before_seq]` 的取法**含接缝行**，相邻页必然重叠 >=1 行
+//     （滚动修复的锚点前提，见 docs/2026-09-11-session-history-paging-wheel）；
+//   - 页内**无空洞**（LRU 淘汰的前缀以摘要行承接，行号连续）；
+//   - limit 缺省**不在本层**：limit<=0 显式报错，不写第二个窗口口径；
+//   - 会话落在别的项目目录时**显式报错**，绝不返回空页（空页 = 假事实）。
+
+// sessionReadsFixture 用真实写入路径（CommitWriter）造一个有 rows 行的会话。
+func sessionReadsFixture(t *testing.T, rows int, projectID, sessionID string) (*SessionReads, *Stores) {
+	t.Helper()
+	allowMultiProcess := true
+	stores, err := OpenStores(t.TempDir(), storeroot.Settings{AllowMultiProcess: &allowMultiProcess})
+	if err != nil {
+		t.Fatalf("OpenStores: %v", err)
+	}
+	t.Cleanup(func() { _ = stores.Close() })
+	events := make([]Event, 0, rows)
+	for index := 0; index < rows; index++ {
+		role := "user"
+		kind := EventKindUserInput
+		if index%2 == 1 {
+			role = "assistant"
+			kind = ""
+		}
+		events = append(events, Event{
+			Seq:  uint64(index + 1),
+			Kind: kind, Role: role,
+			MessageID: fmt.Sprintf("msg-%d", index+1),
+			Content:   fmt.Sprintf("第 %d 行", index+1), CreatedAt: time.Now().UTC(),
+		})
+	}
+	if err := NewCommitWriter(stores.Router).WriteMessages(context.Background(), projectID, sessionID, events); err != nil {
+		t.Fatalf("写消息行: %v", err)
+	}
+	return NewSessionReads(stores.Router, nil), stores
+}
+
+// TestSessionReadsHistoryPagesShareSeamRow 是滚动修复那条协议保证的存储侧判据：
+// 相邻两页的"上一页首行"就是"下一页末行"（重叠恰好是接缝行，不是零重叠）。
+func TestSessionReadsHistoryPagesShareSeamRow(t *testing.T) {
+	const total = 255
+	reads, _ := sessionReadsFixture(t, total, "", "sess-seam")
+
+	snapshot, err := reads.Snapshot(context.Background(), "sess-seam", 200)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if len(snapshot.Rows) != 200 {
+		t.Fatalf("快照 %d 行，期望 200", len(snapshot.Rows))
+	}
+	if snapshot.Rows[0].Seq != 56 || snapshot.Rows[199].Seq != total {
+		t.Fatalf("快照区间 [%d..%d]，期望 [56..255]（尾部 limit 行）",
+			snapshot.Rows[0].Seq, snapshot.Rows[199].Seq)
+	}
+	if !snapshot.HasMore {
+		t.Fatalf("总 %d 行取尾部 200 行，has_more 必须为 true", total)
+	}
+	if snapshot.Total != total {
+		t.Fatalf("Total=%d，期望 %d", snapshot.Total, total)
+	}
+
+	const pageSize = 40
+	first, err := reads.History(context.Background(), "sess-seam", 0, pageSize)
+	if err != nil {
+		t.Fatalf("History(tail): %v", err)
+	}
+	pages := []SessionPage{first}
+	for page := 2; page <= 3; page++ {
+		before := pages[len(pages)-1].Rows[0].Seq
+		next, err := reads.History(context.Background(), "sess-seam", before, pageSize)
+		if err != nil {
+			t.Fatalf("History(第 %d 页): %v", page, err)
+		}
+		if !next.SeamFound {
+			t.Fatalf("第 %d 页的接缝行 %d 不存在（seam_found=false）", page, before)
+		}
+		pages = append(pages, next)
+	}
+	for index := 1; index < len(pages); index++ {
+		previous, current := pages[index-1], pages[index]
+		// 接缝行：上一页首行 == 下一页末行。零重叠 = 锚点必然失效。
+		if current.Rows[len(current.Rows)-1].Seq != previous.Rows[0].Seq {
+			t.Fatalf("第 %d/%d 页没有重叠：上一页首行=%d 本页末行=%d",
+				index, index+1, previous.Rows[0].Seq, current.Rows[len(current.Rows)-1].Seq)
+		}
+		for position := 1; position < len(current.Rows); position++ {
+			if current.Rows[position].Seq != current.Rows[position-1].Seq+1 {
+				t.Fatalf("第 %d 页内部有空洞：%d → %d",
+					index+1, current.Rows[position-1].Seq, current.Rows[position].Seq)
+			}
+		}
+	}
+	t.Logf("store 侧三页 → p1=[%d..%d] p2=[%d..%d] p3=[%d..%d]，重叠行 = 接缝行 %d",
+		pages[0].Rows[0].Seq, pages[0].Rows[len(pages[0].Rows)-1].Seq,
+		pages[1].Rows[0].Seq, pages[1].Rows[len(pages[1].Rows)-1].Seq,
+		pages[2].Rows[0].Seq, pages[2].Rows[len(pages[2].Rows)-1].Seq,
+		pages[1].Rows[len(pages[1].Rows)-1].Seq)
+}
+
+// TestSessionReadsRejectsImplicitLimit 钉住"窗口口径只有一处"：本层不补默认值。
+func TestSessionReadsRejectsImplicitLimit(t *testing.T) {
+	reads, _ := sessionReadsFixture(t, 5, "", "sess-limit")
+	for _, limit := range []int{0, -1} {
+		if _, err := reads.Snapshot(context.Background(), "sess-limit", limit); !errors.Is(err, ErrSessionReadLimitRequired) {
+			t.Fatalf("Snapshot(limit=%d) 错误 = %v，期望 ErrSessionReadLimitRequired", limit, err)
+		}
+		if _, err := reads.History(context.Background(), "sess-limit", 0, limit); !errors.Is(err, ErrSessionReadLimitRequired) {
+			t.Fatalf("History(limit=%d) 错误 = %v，期望 ErrSessionReadLimitRequired", limit, err)
+		}
+	}
+}
+
+// TestSessionReadsSeamFoundIsAFact 钉住 seam_found 的语义：只有真实存在的
+// before_seq 才算"接缝在"，越界按最新一页返回并如实报 false。
+func TestSessionReadsSeamFoundIsAFact(t *testing.T) {
+	reads, _ := sessionReadsFixture(t, 30, "", "sess-fact")
+
+	found, err := reads.History(context.Background(), "sess-fact", 20, 10)
+	if err != nil {
+		t.Fatalf("History(接缝=20): %v", err)
+	}
+	if !found.SeamFound || found.Rows[len(found.Rows)-1].Seq != 20 || found.Rows[0].Seq != 11 {
+		t.Fatalf("接缝页 = %+v（区间应 [11..20] 且 seam_found=true）", found)
+	}
+	beyond, err := reads.History(context.Background(), "sess-fact", 999, 10)
+	if err != nil {
+		t.Fatalf("History(接缝=999): %v", err)
+	}
+	if beyond.SeamFound {
+		t.Fatalf("越界接缝 seam_found 必须为 false（不许假设调用方上传的接缝一定在）")
+	}
+	if beyond.Rows[len(beyond.Rows)-1].Seq != 30 {
+		t.Fatalf("越界接缝应退回最新一页，末行 = %d，期望 30", beyond.Rows[len(beyond.Rows)-1].Seq)
+	}
+}
+
+// TestReadsTreatMissingSessionDirectoryAsEmpty 钉住"空会话 vs 不存在"的口径：
+// 会话是否存在由板子的索引判（`server.sessionEntry`），store 只回答盘上有什么。
+// 盘上一处都没有 = 空页（刚建、还没有任何提交），不冒充 SESSION_NOT_FOUND。
+func TestReadsTreatMissingSessionDirectoryAsEmpty(t *testing.T) {
+	reads, _ := sessionReadsFixture(t, 3, "", "sess-real")
+	page, err := reads.Snapshot(context.Background(), "sess-fresh", 10)
+	if err != nil {
+		t.Fatalf("空会话 Snapshot: %v", err)
+	}
+	if len(page.Rows) != 0 || page.HasMore || page.Total != 0 || page.SeamFound {
+		t.Fatalf("空会话页 = %+v，期望 0 行/has_more=false/total=0（不许编造行）", page)
+	}
+}
+
+// TestSessionReadsRefusesToGuessProject 是"不返回假空页"的判据：会话在
+// project-a 里，而绑定表说它在默认项目 → 显式报 ErrSessionReadProjectMismatch。
+func TestSessionReadsRefusesToGuessProject(t *testing.T) {
+	const sessionID = "sess-project"
+	reads, stores := sessionReadsFixture(t, 7, "project-a", sessionID)
+	if _, err := reads.Snapshot(context.Background(), sessionID, 5); !errors.Is(err, ErrSessionReadProjectMismatch) {
+		t.Fatalf("绑定表与盘上目录不一致时错误 = %v，期望 ErrSessionReadProjectMismatch", err)
+	}
+	// 真的按 project-a 去读时读得到（证明前面的错是因为"说不清在哪"，不是读不出来）。
+	bound := NewSessionReads(stores.Router, func(string) (string, bool) { return "project-a", true })
+	page, err := bound.Snapshot(context.Background(), sessionID, 5)
+	if err != nil {
+		t.Fatalf("按绑定 project-a 读: %v", err)
+	}
+	if len(page.Rows) != 5 || page.Rows[len(page.Rows)-1].Seq != 7 {
+		t.Fatalf("按绑定读到的页 = %d 行，末行 seq=%d（期望 5 行、末行 7）", len(page.Rows), page.Rows[len(page.Rows)-1].Seq)
+	}
+	if page.ProjectID != "project-a" {
+		t.Fatalf("page.ProjectID = %q，期望 project-a", page.ProjectID)
+	}
+}
+
+// TestSessionReadsTitleComesFromDisk 钉住标题的事实源：message head 的目录枚举面。
+func TestSessionReadsTitleComesFromDisk(t *testing.T) {
+	reads, stores := sessionReadsFixture(t, 4, "", "sess-title")
+	if _, err := stores.Router.SetSessionTitleWorkspace("", "sess-title", "盘上标题"); err != nil {
+		t.Fatalf("写标题: %v", err)
+	}
+	page, err := reads.Snapshot(context.Background(), "sess-title", 10)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if page.Title != "盘上标题" {
+		t.Fatalf("标题 = %q，期望 盘上标题", page.Title)
+	}
+	if page.ProjectID != "" {
+		t.Fatalf("默认项目 ProjectID 应为空串，实际 %q", page.ProjectID)
+	}
+}

@@ -153,13 +153,9 @@ leader 裁决：同意为驱动读面扩协议（只加不删，D25）。本轮�
 
 ### 7.3 仍未做（如实说明）
 
-1. **store 侧的 `SessionReads` 适配器**。板子的会话内容读面还没落到 `store`：
-   `store/session` 的读是 message shard + head 那一套（`ReadMessageRowsAt` /
-   `MessageShardName` / `ParseMessageShardName`），要按 `row_seq` 反向取"以某行为
-   末行的一页"，需要一层分片路由 + head 读取。**没有它，真实 hub 上
-   `session.snapshot` / `session.history` 仍回 `METHOD_NOT_IMPLEMENTED`**
-   （`hello.features.read_api = not_wired`）；判据 3 的证据目前来自注入端口的端到端
-   测试，而不是盘上真实数据。
+1. ~~**store 侧的 `SessionReads` 适配器**~~：**已落地（wi-p4-store-reads，见 §7.4）**。
+   真 hub + 真 store 上 `session.snapshot` / `session.history` 已经读盘上真实行，
+   `hello.features.read_api` 不再是 `not_wired`。
 2. **TUI 切管道**。`tui.Dependencies` 的十个端口仍引用 `application.Snapshot` /
    `application.Subscription` / `application.Suggestion` / `application.ToolRecordBoard`，
    这四个类型是 `go list -deps ./tui` 拖进 `application/assembly`、`store/session`、
@@ -175,3 +171,54 @@ leader 裁决：同意为驱动读面扩协议（只加不删，D25）。本轮�
 ## 8. 后继：TUI 已切到契约层（wi-p4-tui-wire）
 
 §7.3 第 2 条（TUI 仍拖实现包）已由 `wi-p4-tui-wire` 解决：`tui` 的十个端口改成契约类型（`contract/protocol` / `contract/dto` / `kernel/event`），`go list -deps ./tui` 的实现包计数 54 → 0；十个绑定仍在 `boot/frontend_tui.go`，换成 `hubclient` 是同一个函数里的六行替换。**线上帧那一步仍未做**：`SessionReads` 还没接到 store（§7.3 第 1 条），四个端口也没有线上方法。判据与读数见 `docs/2026-11-03-tui-driver-ports/README.md`。
+## 9. 本轮落地（wi-p4-store-reads）：store 侧 `SessionReads` 适配器
+
+把 §7.3 第 1 条接上：板子的读面不再依赖注入夹具，`session.snapshot` /
+`session.history` 读的是**盘上已发布行**。
+
+| 层 | 文件 | 内容 |
+|---|---|---|
+| store | `store/session_reads.go` | `SessionReads`（`Snapshot`/`History`）+ `SessionPage`；复用 `pageHistoryRows` 的"按行坐标取一页 + LRU 摘要承接"，页内无空洞 |
+| store | `store/session_reads_test.go` | 6 条判据：接缝行重叠、limit 不外补、seam_found 是事实、缺失会话、拒绝猜项目、标题来自 head |
+| 装配 | `boot/hub_reads.go` | `storeSessionReads`：行投影（带 `row_seq`/`row_id`）+ 错误翻译（`fs.ErrNotExist` → `apphub.ErrSessionNotFound`）+ 会话→项目绑定查询；`RunHub` 里与事件库**复用同一个 store 句柄** |
+| 装配 | `boot/hub_approval.go` | `ApprovalInteractionView`：待决项上线的**唯一投影点**（事实源 = broker 的 `model.Interaction`） |
+| 判据 | `test/driver_read_store_test.go` | 真 hub（**不注入 Index / 不注入 Reads**）+ 真 store + 真 hubclient 的端到端 |
+
+三条设计决定（不是实现细节）：
+
+1. **接缝行含在页里**：`History(before_seq)` 返回 `(before_seq-limit, before_seq]`。
+   相邻页重叠 >= 1 行是**协议保证**，不是"通常能对上"——`docs/2026-09-11-session-history-paging-wheel`
+   的滚动修复（锚点行还原视口）依赖它。
+2. **limit 不在 store 层补缺省**：`limit<=0` 显式报 `ErrSessionReadLimitRequired`。
+   窗口口径只有一处（`limits.history_window` → `NormalizeReadLimit`），store 写一个
+   200 就是第二份口径。
+3. **不猜项目作用域**：会话→项目由 workspace 绑定表回答（每次读盘，不缓存——hub 与
+   GUI 是两个进程，缓存住一份绑定表会让新会话在板子上"没有历史"）。绑定与盘上目录
+   不一致时**显式报错**（`ErrSessionReadProjectMismatch`），绝不回空页。
+
+### 8.1 判据读数（`go test ./test/ -run TestDriverReadsRealStoreOverHub -v`）
+
+```text
+hello → proto_version=2 features.read_api=wi-p4-driver-read history_window=200 implemented=25 个方法
+session.snapshot(盘上) → rows=200 limit=200 window_size=200 has_more=true 区间=[56..255] title="盘上会话"
+session.history(盘上) 三页 → p1=[216..255] p2=[177..216] p3=[138..177]，相邻页末/首 = 同一行 216/177
+session.snapshot → interaction{id=dec-disk-1 question="允许写主工作区吗？" risk=high options=[approve,deny] tool=bash}
+interaction.answer → accepted=true；宿主收到 host.resolve{decision=dec-disk-1 option=approve}；broker 收到同一裁决；结案后 interaction=nil
+```
+
+盘上是 255 行（`window + 55`）：快照取尾部 200 行且 `has_more=true`；三页每页 40 行，
+`p2` 的末行就是 `p1` 的首行（216），`p3` 的末行就是 `p2` 的首行（177）——重叠恰好是
+接缝行，页内 seq 连续无空洞。
+
+### 8.2 仍未做
+
+1. **宿主侧 `host.approval.open` 的生产接线**：`ReportApprovalOpenWithPrompt` 与
+   `boot.ApprovalInteractionView` 都已就位，但 `sessiond` 还没有把它们挂在 broker 上。
+   障碍是单观察者：`ApprovalBroker.SetObserver` 只有一个槽位，装配层已用它接
+   `InteractionObserverApplication`（GUI 的待批记账）。接线上线需要把 broker 的观察面
+   扩成可叠加（或让装配层组合两个回调），属独立工作项，不在本轮。
+2. 盘上待批在 hub 重启后的**投影重建**：`approval.opened` 落盘的是
+   `ApprovalEventPayload{DecisionID}`（含 epoch，不含 `InteractionView`），所以重启后
+   会话仍是 `awaiting_approval`，但快照里的 `interaction` 会为空（选项表丢失，驱动渲染
+   不出可拍板的卡）。修法是在该 payload 里加可选的 `interaction` 字段（只加不删，需升
+   protocol 版本），与 `docs/arch/hitl-control-plane.md` 的 H0 同批做。

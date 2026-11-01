@@ -34,6 +34,7 @@
 | `engine_plugins.go` | Skill/Plugin 系统初始化与默认插件激活。 |
 | `permission.go` | 权限档位、规则合并、配置装载与审批桥。 |
 | `tools.go` | 产品工具与宿主能力注册。 |
+| `hub_reads.go` / `hub_approval.go` | hub 驱动只读面的装配接缝：store 行读数 → 板侧 `SessionReads` 端口；待决项上线的**唯一**投影点。 |
 | `frontend*.go` | 前端模式分派及各宿主依赖装配。 |
 
 编译标签只决定某个前端实现是否可用；启动语义仍以本包唯一装配流程为准。
