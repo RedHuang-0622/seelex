@@ -3,7 +3,11 @@
 package boot
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"os"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -21,27 +25,49 @@ func startGUI(*application.Service, *assemble.Runtime, string, string, bool) err
 
 // tuiDependencies 是 TUI 的**驱动装配表**：十个端口，一行一个 owner。
 //
-// 为什么现在还不是 hubclient：`tui` 的端口类型全部来自契约层（`contract/protocol`
-// 的 `Snapshot`、`contract/dto` 的 `Suggestion`、`kernel/event` 的 `Subscription`），
-// 已经不再引用 `application.Snapshot` 这类进程内共享类型的**包**，所以
-// `go list -deps ./tui` 的实现包计数为 0（判据 1，见 `test/tui_imports_test.go`）。
+// 六个主端口已经切到线上实现（wi-p4-tui-swap）：Snapshot / History /
+// Interaction / Submission / Lifecycle / Events 的右值是 `*TUIHub`，它背后是
+// `driver/port` + `driver/hubclient`，一条命令一行帧、一次事件一次重取快照。
+// 因此这六行不再认识 `application.*` 的任何 owner。
 //
-// 但**驱动进程真正连板子**还缺两块，缺任何一块都会留下"编译得过、跑起来是空的"
-// 中间态，所以本轮不切：
+// 剩下四行（Completion / Effort / Queue / ToolRecord）**本轮刻意不动**：这四个
+// 端口还没有任何线上方法，切到远端只能给 nil，补全列表 / 档位旋钮 / 队列编辑 /
+// 工具记录看板会同时整块退场——那是可见行为变化，该由 `wi-p4-remote-knobs`
+// 先补协议再切（缺口清单见该件的回执与 `docs/2026-11-02-driver-remote-ports/README.md` §5）。
+func tuiDependencies(components assembly.Components, hub *TUIHub) tui.Dependencies {
+	return tui.Dependencies{
+		Snapshot:    hub, // session.snapshot      → protocol.Snapshot 投影
+		Events:      hub, // observer.register     → event.Subscription
+		Submission:  hub, // turn.on               → turn.on 回执
+		Completion:  components.Conversation.Completion,
+		Interaction: hub, // interaction.answer    → interaction.answer 回执
+		Lifecycle:   hub, // turn.off              → turn.off 回执
+		Effort:      components.Policy.Switch,
+		History:     hub, // session.history       → 接缝去重后的窗口
+		Queue:       components.Conversation.Queue,
+		ToolRecord:  components.Execution.ToolRecords,
+	}
+}
+
+// tuiLocalDependencies 是**P4 过渡态**的进程内装配表：板子不可达时的退路。
 //
-//  1. 板子的只读面还没接到 store（`application/hub.SessionReads` 未装配，
-//     `boot/hub.go` 的 `Reads` 为 nil）：`session.snapshot` / `session.history`
-//     在真 hub 上仍回 `METHOD_NOT_IMPLEMENTED`。此时把 Snapshot/History 换成
-//     `driver/port.Reads` 的 hubclient 实现，TUI 的历史与快照必然为空。
-//  2. 四个端口（Completion / Effort / Queue / ToolRecord）**没有任何线上方法**；
-//     切到远端它们只能为 nil，补全列表、档位旋钮、队列编辑、工具记录看板会同时
-//     整块退场——这是可见行为变化，不是分层重构该顺手改的东西。
+// 为什么这一轮还留着它：驱动形态要能回答"发一条消息"就必须有宿主正在承载该会话
+// （`turn.on` 只路由给宿主），而"一会话一进程"的宿主注册（sessiond）与 TUI 的
+// 从属关系要到 P5/P6 才收口。此时若把 TUI 直接钉死在驱动形态上，没有板子/没有
+// 宿主时 TUI 会整块不可用——那是把里程碑判据"TUI 全程可用"当场打红。
 //
-// 因此切换点是**这一个函数**：`wi-p4-store-reads` 落地后，把 Snapshot/History/
-// Interaction/Submission/Lifecycle/Events 六项换成 `drvHub.PortReads/PortTurns/
-// PortObservations/PortAnswers`（形状已在 `driver/port` 里定好），其余四项保持显式
-// nil（界面按既有判据退场），`tui` 包不需要再改一行。
-func tuiDependencies(components assembly.Components) tui.Dependencies {
+// 因此本轮的开关是**显式**的：`SEELEX_TUI_HUB=1` 才走驱动形态（板子必须已在跑），
+// 缺省仍是进程内装配（与 P4 之前逐字相同）。P6 收口时删掉本函数与开关，
+// 让 `tuiDependencies` 成为唯一装配表。
+// TUIHubModel 是驱动形态的构造点：把线上六个端口装成 TUI 的依赖并建模型。
+//
+// components 允许为空值（四个尚未上线的端口为 nil，界面按既有判据退场）——
+// 驱动形态正是"没有引擎"的那条路，构造时不该要求一份 application 装配。
+func TUIHubModel(components assembly.Components, hub *TUIHub) tui.Model {
+	return tui.NewModel(tuiDependencies(components, hub))
+}
+
+func tuiLocalDependencies(components assembly.Components) tui.Dependencies {
 	return tui.Dependencies{
 		Snapshot:    components.Session.Snapshot,
 		Events:      components.Session.View,
@@ -56,8 +82,47 @@ func tuiDependencies(components assembly.Components) tui.Dependencies {
 	}
 }
 
+// tuiDriverMode 报告这次启动要不要走驱动形态（连板子）。
+//
+// 只认显式开关：板子缺席时按下回车不该变成一句 `turn.on 失败`。
+func tuiDriverMode() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("SEELEX_TUI_HUB"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// connectTUIHub 连上板子并把六个端口装好。失败时把原因原样交回调用方——
+// "板子没起"与"连错安装"必须能分开，不能合并成一句"驱动不可用"。
+func connectTUIHub(out io.Writer) (*TUIHub, error) {
+	client, err := DialTUIHub(context.Background(), TUIHubDialOptions{
+		DriverID: "seelex-tui", Kind: "tui", Out: out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	hub, err := NewTUIHub(TUIHubPortsFromClient(client), TUIHubOptions{DriverID: "seelex-tui", Out: out})
+	if err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	return hub, nil
+}
+
 func InitTUI(service *application.Service) tui.Model {
-	return tui.NewModel(tuiDependencies(assembly.ComponentsFor(service)))
+	components := assembly.ComponentsFor(service)
+	if !tuiDriverMode() {
+		return tui.NewModel(tuiLocalDependencies(components))
+	}
+	hub, err := connectTUIHub(os.Stderr)
+	if err != nil {
+		// 显式要求了驱动形态却没连上：不静默退回进程内——那会让"我明明开了驱动
+		// 形态"变成一句无从核对的错觉。退路与原因都打在人看得见的地方。
+		fmt.Fprintf(os.Stderr, "SEELEX_TUI_HUB=1 但连不上控制板（%v）；退回进程内装配\n", err)
+		return tui.NewModel(tuiLocalDependencies(components))
+	}
+	return tui.NewModel(tuiDependencies(components, hub))
 }
 
 func startTUI(service *application.Service) error {
