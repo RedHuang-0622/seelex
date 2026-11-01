@@ -135,6 +135,7 @@ flowchart TB
 | id | 角色 | 内容 | 判据 |
 |---|---|---|---|
 | `wi-p3-store` | host | 强制 `allow_multi_process=true` + 只写自己 + 跨会话操作走 hub | 两 sessiond 并发写不同会话各 1000 条无污染；删别人会话被显式拒绝 |
+| `wi-p3-reindex` | infra | **索引重建**：从 store 数据根扫描出会话目录与元数据，重建 `SessionIndex`（P1 只做了「create/register 填内存索引」，重启后索引为空） | 造 3 个会话目录 → hub 冷启动 → `session.list` 立即返回 3 条；目录损坏的一项进 `BusyReasons`/状态而不让整个重建失败；重建耗时可测（100 会话 < 1s） |
 | `wi-p3-lru` | infra | LRU 淘汰/唤醒 + 5 条 busy 判定 | 5 条各一条"不被淘汰"测试；只轮询 `session.list` 的空闲会话**仍被淘汰** |
 | `wi-p3-backpressure` | infra | 慢驱动隔离 + `QUEUE_FULL` + 二轮超限关闭实时流要求重注册 | 卡死驱动不拖垮 hub；恢复后 `replay` 补齐 |
 
