@@ -24,6 +24,17 @@ ToolRecord、WorkUnits、Media）。组合根只把具体 owner 或消费方窄�
 仍直接 import 根 `store` 的生产文件按 allowlist ratchet 管理，已从 19 收紧到 8；
 由 `e2e/TestStoreDDDM10FacadeGate` 的 allowlist ratchet 钉住，只许收缩。
 
+**写权租约的 epoch 行（wi-p0-lease）**：`LeaseEpochStore`（[`lease_epoch.go`](lease_epoch.go)）
+把"每会话一个单调 epoch + 当前持有者"持久在 `<sessions-json 根>/lease/session-<hash>/lease_epoch.json`，
+与 `project-*` 平级、复用既有 `session-<hash>` 命名 —— 同一个 data root，不新增可配置路径。
+读-改-写在每会话一把 OS 独占文件锁的临界区里完成（Windows `LockFileEx` / unix `flock`，
+见 `lease_epoch_lock_windows.go`、`lease_epoch_lock_unix.go`），锁随句柄关闭自动释放，
+因此**不需要、也不允许**用 PID 判活（D10）；行发布是 temp+`Sync`+`rename`，掉电不丢自增。
+仲裁面 `LeaseArbiter`（[`lease_epoch_arbiter.go`](lease_epoch_arbiter.go)）是
+`application/hub.LeaseArbiter` 的存储侧实现：有效租约冲突回 `LEASE_HELD`（并交出当前持有者），
+旧 epoch 复活回 `EPOCH_STALE`，过期即视为无持有者、下一次授予 `epoch+1`（D9/D12）。
+装配处是 `OpenStores` → `Stores.LeaseEpochs` / `Stores.Leases`。
+
 可见投影规则只存在于 `kernel/session`：正文/reasoning、多 tool call、tool result、
 群聊归属、路由字段与消息 ID 共用一份实现。Store 不再派生 conversation，避免
 冷恢复、fork 与实时视图出现字段保真度不同的第二套规则。

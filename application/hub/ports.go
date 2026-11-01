@@ -52,6 +52,11 @@ type SessionIndex interface {
 //   - 旧 epoch 申请（含过期后复活）一律 ErrLeaseStale，绝不覆盖；
 //   - 同一 UPID 重复 Acquire 视为幂等续约，不报冲突；
 //   - epoch 的持久化与单调上浮由 store 侧实现（wi-p0-lease），本端口不代管。
+//
+// 存储侧实现是 `store.LeaseArbiter`（`store/lease_epoch_arbiter.go`，epoch 行在
+// `store/lease_epoch.go`）；端口与实现的形状一致性由 `store/lease_epoch_test.go`
+// 里的编译期断言反钉（`var _ hub.LeaseArbiter = (*store.LeaseArbiter)(nil)`），
+// 本包因此不需要 import store（依赖方向仍是 application → contract）。
 type LeaseArbiter interface {
 	Acquire(ctx context.Context, candidate contracthub.Lease) (contracthub.Lease, error)
 	Renew(ctx context.Context, upid contracthub.UPID, expiresAt time.Time) (contracthub.Lease, error)
