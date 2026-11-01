@@ -1,0 +1,81 @@
+// Package hub 是控制板（seelex-hub）的应用层端口面：会话索引、写权仲裁、
+// 观察者登记、会话→宿主路由。
+//
+// 本包在 P0 只交付**端口接口 + 内存实现骨架**：不做业务逻辑（淘汰策略、
+// 事件扇出、epoch 持久化分别在 P1/P3 与 wi-p0-lease 落地）。骨架的用途是
+// 让驱动/宿主侧的用例先能对着接口写，且内存实现的语义与将来的持久实现一致：
+//   - 冲突显式失败并交出当前持有者，不静默排队；
+//   - 旧 epoch 一律拒绝（fencing）；
+//   - 索引与观察者表是派生数据，可从 store 重建。
+//
+// 依赖方向：application/hub → contract/hub（只依赖契约，不依赖 backend/）。
+package hub
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+)
+
+// 端口级失败判据。它们与 contract/hub 的协议错误码是两套东西：
+// 端口回答"这次调用为什么失败"，协议码回答"回给对端的 error.code 是什么"；
+// P1 的 RPC 层负责把前者映射到后者（LEASE_HELD / EPOCH_STALE / SESSION_NOT_FOUND …）。
+var (
+	ErrSessionNotFound  = errors.New("hub: session not found")
+	ErrLeaseHeld        = errors.New("hub: lease held by another upid")
+	ErrLeaseStale       = errors.New("hub: lease epoch is stale")
+	ErrLeaseNotFound    = errors.New("hub: no lease for session")
+	ErrObserverNotFound = errors.New("hub: observer not found")
+	ErrObserverExists   = errors.New("hub: observer already registered")
+	ErrHostNotBound     = errors.New("hub: session has no bound host")
+	ErrHostConflict     = errors.New("hub: session already bound to another upid")
+)
+
+// SessionIndex 是控制板里的会话索引（派生数据：与 store 不一致时以 store 为准）。
+//
+// 实现方必须：Put 前跑 SessionEntry.Validate；返回副本（不得把内部切片交出去）；
+// List 给出稳定顺序（按 SessionID）。
+type SessionIndex interface {
+	Put(ctx context.Context, entry contracthub.SessionEntry) error
+	Get(ctx context.Context, sessionID string) (contracthub.SessionEntry, error)
+	Remove(ctx context.Context, sessionID string) error
+	List(ctx context.Context) ([]contracthub.SessionEntry, error)
+}
+
+// LeaseArbiter 是每会话写权的仲裁端口（决策 D9/D12）。
+//
+// 语义要求：
+//   - Acquire 成功 = 该 UPID 是唯一写者；冲突时**返回当前持有者**并报 ErrLeaseHeld，
+//     因为驱动要能告诉用户"谁在写"；
+//   - 旧 epoch 申请（含过期后复活）一律 ErrLeaseStale，绝不覆盖；
+//   - 同一 UPID 重复 Acquire 视为幂等续约，不报冲突；
+//   - epoch 的持久化与单调上浮由 store 侧实现（wi-p0-lease），本端口不代管。
+type LeaseArbiter interface {
+	Acquire(ctx context.Context, candidate contracthub.Lease) (contracthub.Lease, error)
+	Renew(ctx context.Context, upid contracthub.UPID, expiresAt time.Time) (contracthub.Lease, error)
+	Release(ctx context.Context, upid contracthub.UPID) error
+	Current(ctx context.Context, sessionID string) (contracthub.Lease, error)
+}
+
+// ObserverRegistry 是驱动观察者登记表（决策 D15：观察者模式，禁止轮询）。
+//
+// Ack 的语义是"推进游标"，因此只允许前进：乱序到达的旧 seq 不得把游标退回去。
+type ObserverRegistry interface {
+	Register(ctx context.Context, observation contracthub.Observation) error
+	Get(ctx context.Context, observerID string) (contracthub.Observation, error)
+	Ack(ctx context.Context, observerID string, cursors map[string]uint64) (contracthub.Observation, error)
+	Unregister(ctx context.Context, observerID string) error
+	List(ctx context.Context) ([]contracthub.Observation, error)
+}
+
+// HostDirectory 是"会话 → 当前宿主 UPID"的路由表。
+//
+// 同一会话只能绑一个 UPID；换宿主必须先 Unbind（接管在 P2 由 epoch+1 完成）。
+type HostDirectory interface {
+	Bind(ctx context.Context, upid contracthub.UPID) error
+	Unbind(ctx context.Context, upid contracthub.UPID) error
+	Lookup(ctx context.Context, sessionID string) (contracthub.UPID, error)
+	List(ctx context.Context) ([]contracthub.UPID, error)
+}

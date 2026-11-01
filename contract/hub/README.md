@@ -1,0 +1,36 @@
+# contract/hub
+
+## 生态位
+
+控制板（`seelex-hub`）、驱动（GUI/TUI/bot/debug）与会话宿主（`seelex-sessiond`）之间的**线协议契约**：
+身份、写权、观察者、会话索引项、错误码、方法名，以及 JSONL 帧编解码。
+
+依赖方向：只依赖 Go 标准库，**不得 import `backend/` 或 `application/`**（契约不反向依赖实现）。
+实施依据：`../../docs/arch/session-split-implementation-spec.md` §1（D9/D10/D15/D16/D25）与 §3；
+背景理由见 `../../docs/arch/control-board-and-driver-api.md`。
+
+## 形状（§3 冻结项，逐字实现）
+
+| 文件 | 内容 |
+|---|---|
+| `version.go` | `ProtoVersion = 1`：帧头 `v`、`HubUPID.ProtoVersion`、endpoint 文件的 `proto_version` 只用这一个常量（D25） |
+| `identity.go` | `UPID{SessionID,Epoch,PID,StartedAt}`、`HubUPID{InstallID,PID,StartedAt,BootID,ProtoVersion}`、`Lease{SessionID,Epoch,UPID,ExpiresAt}` + 校验（D9/D10） |
+| `board.go` | `SessionState` 六态、`BusyReason` / `PinReason` 五条不可淘汰理由（D14）、`ObservationFilter`、`Observation`、`SessionEntry` |
+| `errors.go` | 13 个协议错误码 + `ProtocolError{code,message,remedy,data}`；本地拒绝码 `UNKNOWN_METHOD` 不在 13 个之内 |
+| `methods.go` | §3 四张表的方法常量与方向查询（驱动↔板、宿主↔板），未知方法一律拒绝 |
+| `frame.go` | 一行一条 JSON：`v/id/method/params/result/error`；未知字段忽略、未知方法显式拒绝、`MaxFrameBytes = 4MiB` |
+
+## 判据（`go test ./contract/hub/...`）
+
+- `TestUPIDUniquenessIsFourSegment`：四段联合唯一（同 PID 不同 `StartedAt` 是两个身份）；
+- `TestHubUPIDValidateRejectsMissingBootID`：缺 `boot_id` 返回 `ErrMissingBootID`；
+- `TestDecodeFrameIgnoresUnknownFields` / `TestDecodeFrameRejectsUnknownMethod`：未知字段忽略、未知方法拒绝；
+- `TestErrorCodesMatchSpecTable`：13 个错误码与 §3 逐字一致（表驱动，顺序也一致）；
+- `TestFrameJSONLRoundTrip`：中文与 64KB 长字段往返一致；
+- `TestMethodTablesMatchSpec` / `TestSessionEntryVocabularyAndValidation` / `TestLeaseValidation`：词表与自身一致性。
+
+## 不做什么
+
+- 不做线程/队列/重放（P1 `wi-p1-push`）；不做 lease 持久化与 epoch 上浮（`wi-p0-lease` 的 store 侧）。
+- 不定义对外 Thread/Turn/Item 抽象（D8：本轮只做内部协议）。
+- 不发放权限：权限判定仍在宿主侧（`contract/approval.go` 那条链），本包只描述"谁有权写"。

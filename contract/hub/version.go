@@ -1,0 +1,17 @@
+// Package hub 是控制板（hub）与驱动（driver）、会话宿主（session host）之间的
+// 线协议契约：身份（UPID / HubUPID）、写权（Lease）、观察者（Observation）、
+// 会话索引项（SessionEntry）、错误码、方法名，以及 JSONL 帧编解码。
+//
+// 依赖方向：本包只依赖 Go 标准库。它是 contract 层的纯形状定义，
+// 不得 import backend/ 或 application/ 下的任何实现包（契约不得反向依赖实现）。
+//
+// 实施依据：docs/arch/session-split-implementation-spec.md §1（D9/D10/D15/D16/D25）
+// 与 §3「终态契约冻结项」；背景见 docs/arch/control-board-and-driver-api.md。
+package hub
+
+// ProtoVersion 是控制板 / 驱动 / 宿主之间唯一的协议版本常量（决策 D25）。
+//
+// 四产物共享 internal/buildinfo.Version，但**协议版本只此一处**：帧头 v、
+// HubUPID.ProtoVersion、endpoint 文件的 proto_version 全用这个值。
+// 不匹配时的唯一处置是显式拒绝（VERSION_UNSUPPORTED），不猜、不降级。
+const ProtoVersion = 1
