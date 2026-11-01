@@ -240,6 +240,10 @@ flowchart TB
 
 **建议**：作为一件 `wi-p6-budget` 排进 P6——两处真拆（`worktree_manager.go`、`state.go`）+ 四件小口抽离；每处改完以 `go test ./contract/ -run TestBM001 -count=1` 转绿、并 `-count=1` 复跑被拆包的测试，不得靠调预算或加 skip 过关。
 
+> 进度（2026-11-02）：`state.go` 的 `Clone*` 一族已整块搬到 `contract/protocol/state_clone.go`（提交 `4e35faec`，1352 → 1178 行，git diff 为 174 deletions / 0 insertions 的纯搬移），红灯由 6 个文件降为 **5 个，剩余需减 337 行**。
+
+**计划缺陷（2026-11-02 记录）**：`p6-accept` 的屏障目前只写了 `depends_on: ["p5b-hitl-rest"]`，**没有 `p5-hitl`**。后果是 P5 首批（`wi-p5-proposal` / `wi-p5-orphan`）尚未完成时，P6 的闸门也可能被放行。当时团队有 4 件在跑、在编成员表无法可靠重建，整体 `replan` 的风险大于收益，因此**没有改计划**，改为 leader 手工守门：**P6 必须等 `p5-hitl` 与 `p5b-hitl-rest` 双双 done**。将来若重排计划，应把 `p6-accept.depends_on` 补成 `["p5-hitl", "p5b-hitl-rest"]`。
+
 ---
 
 ## 5. 总验收（P6 完成后一次性执行）
