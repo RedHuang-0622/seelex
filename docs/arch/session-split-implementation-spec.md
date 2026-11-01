@@ -147,7 +147,7 @@ flowchart TB
 | `wi-p3-store` | host | 强制 `allow_multi_process=true` + 只写自己 + 跨会话操作走 hub | 两 sessiond 并发写不同会话各 1000 条无污染；删别人会话被显式拒绝 |
 | `wi-p3-reindex` | infra | **索引重建**：从 store 数据根扫描出会话目录与元数据，重建 `SessionIndex`（P1 只做了「create/register 填内存索引」，重启后索引为空）。**还必须把每会话的最大已落盘 seq 读回来作为新 seq 起点**——P2 实测发现推送 seq 与落盘 seq 是两套编号，hub 重启后同会话 seq 会从头重复，观察者按 `(session_id,seq)` 去重会把新事件当旧的丢掉 | 造 3 个会话目录（含已落盘事件）→ hub 冷启动 → `session.list` 立即返回 3 条且 `last_seq` 与盘上一致；重启后新事件 seq **严格大于**重启前最大值（逐条断言）；按 `from_cursor=重启前最大值` 重连只收新事件；单条损坏不让整体失败；100 会话重建 < 1s |
 | `wi-p3-lru` | infra | LRU 淘汰/唤醒 + 5 条 busy 判定 | 5 条各一条"不被淘汰"测试；只轮询 `session.list` 的空闲会话**仍被淘汰** |
-| `wi-p3-backpressure` | infra | 慢驱动隔离 + `QUEUE_FULL` + 二轮超限关闭实时流要求重注册 | 卡死驱动不拖垮 hub；恢复后 `replay` 补齐 |
+| `wi-p3-backpressure` | infra | 慢驱动隔离 + `QUEUE_FULL` + 二轮超限关闭实时流要求重注册。**2026-11-02 由 `wi-p3-backpressure` 落地**：连接写超时（`Options.WriteTimeout`，默认 5s，写侧 `boundedWriter` 给每次写系统调用设界）+ 超时即判「对端不读」（`PushWriteFailure` 记录 + 日志 → 摘订阅 → 断连，不再靠关连接兜底） | 卡死驱动不拖垮 hub；恢复后 `replay` 补齐。实测：5.045s 断开（上界 5s）、邻居 20 条 `max=2.19ms` 同期被堵 2.8s、`from_cursor` 重连 `replay{4..6}`、Shutdown 12ms 收完且无协程泄漏；见 `docs/2026-11-02-hub-backpressure/README.md` |
 
 ### P4 — 驱动接入 + 根入口 + 托盘批次一（前置 P3）
 

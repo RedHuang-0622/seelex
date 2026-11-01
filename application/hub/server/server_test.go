@@ -38,6 +38,9 @@ type harness struct {
 	push   *apphub.Fanout
 	server *Server
 	done   chan error
+	// logs 是这条板上服务端日志的去处（只有给了 Options.Out 的装配才非 nil）：
+	// 背压判据要断言"超时留了日志"，光有内存记录不算"没静默吞掉"。
+	logs *syncBuffer
 }
 
 // newHarness 是 P1 索引类判据的装配：固定时钟 + 内存租约（与持久实现同端口）。
@@ -59,19 +62,26 @@ func newHarnessWith(t *testing.T, index apphub.SessionIndex, leases apphub.Lease
 // METHOD_NOT_IMPLEMENTED）。观察者判据必须打在真管道的帧上，所以扇出器也要能注入。
 func newHarnessWithPush(t *testing.T, index apphub.SessionIndex, leases apphub.LeaseArbiter, now func() time.Time, push *apphub.Fanout) *harness {
 	t.Helper()
+	return newHarnessWithOptions(t, Options{Index: index, Leases: leases, Push: push, Now: now})
+}
+
+// newHarnessWithOptions 是底层装配：Options 逐字段透传，只补身份/监听端/时钟。
+//
+// 需要非默认装配项（例如 `WriteTimeout`）的判据走这里——把参数硬编码在
+// 上层 helper 里，背压判据就只能测到默认值，测不到"上界真的生效"。
+func newHarnessWithOptions(t *testing.T, opts Options) *harness {
+	t.Helper()
 	path := uniqueTestPipePath(t)
 	listener, err := Listen(path)
 	if err != nil {
 		t.Fatalf("Listen(%q): %v", path, err)
 	}
-	srv, err := New(Options{
-		Hub:      testHubUPID(),
-		Index:    index,
-		Leases:   leases,
-		Push:     push,
-		Listener: listener,
-		Now:      now,
-	})
+	opts.Hub = testHubUPID()
+	opts.Listener = listener
+	if opts.Now == nil {
+		opts.Now = func() time.Time { return fixedNow }
+	}
+	srv, err := New(opts)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -90,7 +100,7 @@ func newHarnessWithPush(t *testing.T, index apphub.SessionIndex, leases apphub.L
 			t.Errorf("Serve 未在 Close 后退出（accept 循环或连接泄漏）")
 		}
 	})
-	return &harness{t: t, path: path, index: index, push: push, server: srv, done: done}
+	return &harness{t: t, path: path, index: opts.Index, push: opts.Push, server: srv, done: done}
 }
 
 // client 是驱动侧的最小实现：一个帧读写器 + 超时读。

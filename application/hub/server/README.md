@@ -131,3 +131,21 @@ epoch 的真相**只在 store**（`<dataRoot>/sessions-json/lease/session-<hash>
 | 判据5 `observer.*` 不再是 `METHOD_NOT_IMPLEMENTED`（含未装配的对照） | `server.TestObserverPushMethodsAreImplemented` |
 | ack 只前进 / 不许推进别人的观察者 / 注销幂等 | `server.TestObserverAckOnlyMovesForwardAndStaysOwned` |
 | 真装配下"驱动拿到第一条推送" | `boot.TestHubPushesEventsOverPipe` |
+
+## 背压硬化：连接写超时（`wi-p3-backpressure`）
+
+P1 遗留：`runPushLoop` 的 `WriteFrame` 在管道缓冲写满时**无上界阻塞**，收场只能靠关连接。
+
+- **上界**：`Options.WriteTimeout`（默认 `DefaultWriteTimeout`=5s，**没有"无上界"选项**）。
+  `serveConn` 把写侧包成 `boundedWriter`：每次底层写前 `SetWriteDeadline(now+timeout)`、
+  写后清界。回执、`host.*` 下行命令、观察者推送共用这一份写口，所以上界只有一处。
+- **超时的处置**：`isWriteTimeout`（只认 `os.ErrDeadlineExceeded` / `Timeout()==true`）→
+  `notePushWriteTimeout` 落一条 `PushWriteFailure`（观察者 / 方法 / 会话 / seq / 上界 / 实测耗时）
+  + 一行日志 → 关订阅 → 断连接。**写失败 ≠ 写超时**：关连接打断的 `ERROR_OPERATION_ABORTED`
+  与断管道走原来的日志，不记成"对端不读"。
+- **不重试写 `gap`**：写超时意味着这条管道送不进任何东西；补齐靠驱动带 `from_cursor`
+  重注册 → `replay`（补不回来时 `gap(replay_truncated)`）。
+- `hello.features` 增 `backpressure=wi-p3-backpressure` 与 `write_timeout`（如 `5s`），
+  运维一眼看出这块板有没有上界。
+
+判据见 `docs/2026-11-02-hub-backpressure/README.md`；测试见 `backpressure_test.go`。
