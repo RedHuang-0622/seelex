@@ -328,3 +328,24 @@ node --test (Get-ChildItem gui/frontend/dist/*.test.mjs | ForEach-Object FullNam
 - 我没有做 `-race` 口径的全量复跑（单次 `-race` 全量在本机远超 5 分钟串行预算）；`store/lock_hotspot_test.go` 的 30ms 护栏本包在本次全量里是 **pass**，但**未在 `-race` 下确认**，请以 leader 的 `-race` 复跑为准。
 - 失败原文里的中文在多字节截断处有个别乱码字符（`�`），是 PowerShell 采集编码所致，不是测试输出本身有问题；数值与英文原文未受影响。
 - 如果 leader 复跑的数字与本文不一致：**以各自的原始输出为准，别抹平**。我这边最可能的分歧点是 #11/#12/#14 —— 它们是“全量并发下红、单跑绿”的三条。
+
+## 6. 补记（2026-11-02 06:32，leader）：`dist/bin` 曾落后一整版，已重建
+
+**发现**：§5.3 已诚实交代本文用的是主工作区 `dist/bin` 里 04:43–04:52 构建的产物。我核了那些产物的 `--version`：**三个控制台产物全报 `proto v4`**，而源码 `contract/hub/version.go` 已是 `const ProtoVersion = 5`（`00a374bf`，05:58:24 落地）。产物时间戳停在 **05:21**。
+
+**后果**（这不是美观问题）：`dist/bin` 正是 §1「四产物 `--version` 逐字一致」这条判据的对象。产物停在 v4、源码是 v5 时，拿旧产物去连新 hub，会被版本门禁回 `VERSION_UNSUPPORTED` **直接拒掉**——P0/P6 这条判据在当时的 HEAD 上是**不成立**的。
+
+**根因（三环相扣，缺一环不成立）**：
+
+1. teammate 的提交是在**自己的 worktree** 里产生的，post-commit 在**那里**触发；
+2. `scripts/build-dev.sh` 的 `is_linked_worktree()`（比较 `git rev-parse --git-dir` 与 `--git-common-dir`）默认**在 linked worktree 里跳过构建**，需 `SEELEX_BUILD_IN_WORKTREE=1` 才建；
+3. settle 到 main 走 rebase / fast-forward，**不产生新提交事件** → main 侧 post-commit 永不触发。
+
+→ **任何 teammate 交付的改动都不会重建 `dist/bin`**；只有 leader 在 main 工作区亲手 `git commit` 的改动才会（`5bab9ede` 05:20:19 → 产物 05:21，正是如此）。
+
+**已做**：在 main 强制重建（`SEELEX_BUILD_PARTS=all scripts/build-dev.sh`，`exit=0`，四产物 06:32:19–06:32:54）。复核 `seelex-hub` / `seelex-sessiond` / `seelex_tui` 三条 `--version` 均为 `dev` + **`proto v5`**，与源码一致。
+
+**`seelex_gui.exe` 我没有执行**——按桌面纪律不代跑 GUI 进程、避免在用户桌面上弹窗；它的版本面交由 `scripts/version-surface-check.sh` 与人工清单核。
+
+**跟进项（未做）**：根治要看 settle 路径——要么用 `git merge --no-ff` 产生提交事件，要么 settle 之后由 leader 显式触发一次重建。仅靠 post-commit 在 ff 落地场景下**不可靠**。在根治之前，每次 teammate 交付落地后都必须手动重建一次，否则 `dist/bin` 会静默变旧。
+
