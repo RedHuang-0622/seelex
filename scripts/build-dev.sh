@@ -110,17 +110,43 @@ sync_package_plugins() {
 }
 sync_package_plugins
 
-mkdir -p dist/dev
+BIN_DIR="$ROOT/dist/bin"
+mkdir -p "$BIN_DIR" "$ROOT/dist/dev"
+LDFLAGS="-s -w -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$VERSION"
 
-echo "[build-dev] CLI -> dist/dev/seelex.exe"
-go build -trimpath -ldflags "-s -w -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$VERSION" -o dist/dev/seelex.exe .
+# 四产物（实施规格 D6/D18）：根 package 两次构建 = seelex_tui / seelex_gui；
+# infra 两个薄 main = seelex-hub / seelex-sessiond。dist/bin 是产物真身；
+# 旧的 dist/dev/seelex.exe 与 dist/seelex-gui-dev/seelex-gui.exe 仍按原路径产出
+# （过渡期两个版本周期，P4 才改成指向新产物的薄启动器）。
+echo "[build-dev] TUI -> dist/bin/seelex_tui.exe"
+go build -trimpath -ldflags "$LDFLAGS" -o "$BIN_DIR/seelex_tui.exe" .
+
+echo "[build-dev] HUB -> dist/bin/seelex-hub.exe"
+go build -trimpath -ldflags "$LDFLAGS" -o "$BIN_DIR/seelex-hub.exe" ./infra/hub
+
+echo "[build-dev] SESSIOND -> dist/bin/seelex-sessiond.exe"
+go build -trimpath -ldflags "$LDFLAGS" -o "$BIN_DIR/seelex-sessiond.exe" ./infra/sessiond
+
+# 旧路径用复制而不是二次编译：同一份字节 = 不可能版本漂移。目标可能正在运行
+# （Windows 会拒绝覆盖），此时只警告不中断——dist/bin 里已经是权威产物。
+copy_legacy() {
+  local src="$1" dest="$2"
+  mkdir -p "$(dirname "$dest")"
+  if cmp -s "$src" "$dest"; then
+    return
+  fi
+  if ! cp -f "$src" "$dest" 2>/dev/null; then
+    echo "[build-dev] 警告：$dest 无法覆盖（可能在运行）；dist/bin 里的产物已是最新" >&2
+  fi
+}
+copy_legacy "$BIN_DIR/seelex_tui.exe" "$ROOT/dist/dev/seelex.exe"
 
 if [[ "${SKIP_BUILD_GUI:-0}" != "1" ]]; then
-  echo "[build-dev] GUI -> dist/seelex-gui-dev/seelex-gui.exe"
-  mkdir -p dist/seelex-gui-dev
+  echo "[build-dev] GUI -> dist/bin/seelex_gui.exe"
   go build -tags "gui,desktop,production" -trimpath \
-    -ldflags "-s -w -H windowsgui -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$VERSION -X github.com/RedHuang-0622/seelex/internal/buildinfo.DefaultFrontend=gui" \
-    -o dist/seelex-gui-dev/seelex-gui.exe .
+    -ldflags "$LDFLAGS -H windowsgui -X github.com/RedHuang-0622/seelex/internal/buildinfo.DefaultFrontend=gui" \
+    -o "$BIN_DIR/seelex_gui.exe" .
+  copy_legacy "$BIN_DIR/seelex_gui.exe" "$ROOT/dist/seelex-gui-dev/seelex-gui.exe"
 fi
 
-echo "[build-dev] done: dist/dev/seelex.exe + dist/seelex-gui-dev/seelex-gui.exe"
+echo "[build-dev] done: dist/bin/{seelex_tui,seelex_gui,seelex-hub,seelex-sessiond}.exe（旧路径 dist/dev/seelex.exe、dist/seelex-gui-dev/seelex-gui.exe 同步保留）"

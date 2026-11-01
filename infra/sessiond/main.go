@@ -1,0 +1,148 @@
+// seelex-sessiond 是 Seelex 会话宿主的入口：一会话一进程，--role=subsession 时
+// 复用同一二进制承载 subagent / teammate（实施规格 D2）。
+//
+// 本文件只解析参数、装配（boot/sessiond.go）、跑起来；角色语义、装配校验与
+// "插件只收窄不放宽"之类判定都在 boot/，不在 infra/。
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/RedHuang-0622/seelex/boot"
+	"github.com/RedHuang-0622/seelex/internal/buildinfo"
+)
+
+const (
+	exitUsage    = 2
+	exitNotWired = 3
+)
+
+func main() {
+	fs := flag.NewFlagSet("seelex-sessiond", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+
+	showVersion := fs.Bool("version", false, "打印 Version 与 ProtoVersion 后退出")
+	showHealth := fs.Bool("health", false, "打印本进程自检 JSON 后退出（不依赖外部服务）")
+
+	role := fs.String("role", boot.SessiondRoleSession, "session|subsession（缺省 session）")
+	parentUPID := fs.String("parent-upid", "", "父会话 UPID；--role=subsession 必填")
+	kind := fs.String("kind", boot.SessiondKindSubagent, "subagent|teammate（缺省 subagent）")
+	var plugins listFlag
+	fs.Var(&plugins, "plugin", "按会话插件装配，可重复；只收窄权限，绝不放宽")
+	systemPromptFile := fs.String("system-prompt-file", "", "员工提示词文件（0600，读完即删；生产推荐）")
+	systemPrompt := fs.String("system-prompt", "", "内联提示词；仅供调试，启动会打警告")
+	toolsPolicy := fs.String("tools-policy", boot.ToolsPolicyReadOnly, "readonly|readwrite（缺省 readonly）")
+	var groups listFlag
+	fs.Var(&groups, "permission-group", "逐格权限，可重复，形如 <group>:<rwx>")
+	modelPolicy := fs.String("model-policy", "", "模型档位")
+	specPath := fs.String("spec", "", "上述全部的打包形式（JSON）；与单参数同时出现时以它为准")
+
+	fs.Usage = usage(fs)
+	if err := fs.Parse(os.Args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		}
+		os.Exit(exitUsage)
+	}
+
+	app, err := boot.RunSessiond(boot.SessiondOptions{
+		Version:          buildinfo.Version,
+		Role:             *role,
+		ParentUPID:       *parentUPID,
+		Kind:             *kind,
+		Plugins:          plugins,
+		SystemPromptFile: *systemPromptFile,
+		SystemPrompt:     *systemPrompt,
+		ToolsPolicy:      *toolsPolicy,
+		PermissionGroups: groups,
+		ModelPolicy:      *modelPolicy,
+		SpecPath:         *specPath,
+		Out:              os.Stdout,
+		ErrOut:           os.Stderr,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "seelex-sessiond: %v\n", err)
+		os.Exit(exitUsage)
+	}
+	defer func() {
+		if err := app.Shutdown(); err != nil {
+			fmt.Fprintf(os.Stderr, "seelex-sessiond: shutdown: %v\n", err)
+		}
+	}()
+
+	switch {
+	case *showVersion:
+		if err := boot.WriteVersion(os.Stdout, buildinfo.Version); err != nil {
+			os.Exit(1)
+		}
+		return
+	case *showHealth:
+		if err := app.Health().WriteTo(os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "seelex-sessiond: health: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if err := app.Serve(); err != nil {
+		fmt.Fprintf(os.Stderr, "seelex-sessiond: %v\n", err)
+		if errors.Is(err, boot.ErrRuntimeNotWired) {
+			os.Exit(exitNotWired)
+		}
+		os.Exit(1)
+	}
+}
+
+// listFlag 是可重复的字符串参数（--plugin a --plugin b）。
+type listFlag []string
+
+func (l *listFlag) String() string { return strings.Join(*l, ",") }
+
+func (l *listFlag) Set(value string) error {
+	if strings.TrimSpace(value) == "" {
+		return errors.New("值不得为空")
+	}
+	*l = append(*l, value)
+	return nil
+}
+
+func usage(fs *flag.FlagSet) func() {
+	return func() {
+		out := os.Stdout
+		fmt.Fprint(out, `seelex-sessiond — Seelex 会话宿主（一会话一进程；subagent / teammate 复用同一二进制）
+
+用法:
+  seelex-sessiond [flags]                      # --role=session（缺省）
+  seelex-sessiond --role=subsession --parent-upid=<upid> --kind=teammate [装配参数...]
+
+自检:
+  --version                  打印两行：Version（与 seelex_tui/seelex_gui 同源）与协议版本
+  --health                   打印本进程自检 JSON（不依赖外部服务）
+  --help                     打印本帮助后退出
+
+角色:
+  --role=session|subsession  缺省 session；subsession 才接受父与装配参数
+  --parent-upid=<upid>       --role=subsession 必填（subsession 不许无父）
+  --kind=subagent|teammate   缺省 subagent；只有 teammate 接受 --plugin
+
+装配（仅 --role=subsession）:
+  --plugin=<name>            可重复；工具面 = 权限面 ∩ 插件面，插件只收窄不放宽
+  --system-prompt-file=<p>   0600 文件，读完即删（生产推荐）
+  --system-prompt=<text>     仅调试：会暴露在进程列表，启动必打警告
+  --tools-policy=readonly|readwrite   缺省 readonly
+  --permission-group=<group>:<rwx>    可重复；权限位只接受 r/w/x
+  --model-policy=<name>      模型档位
+  --spec=<path>              以上全部的打包形式（JSON）；与单参数同时出现时以它为准
+
+退出码:
+  0 正常 / 2 参数或装配错误 / 3 运行时未接线（P0 骨架期）
+
+说明:
+  P0 只交付入口骨架；宿主主循环与 subsession 装配随 P2（wi-p2-host / wi-p2-sub）接线。
+`)
+	}
+}
