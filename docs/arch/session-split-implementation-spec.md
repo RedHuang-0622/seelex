@@ -100,6 +100,9 @@ flowchart TB
 | `contract/hub`、`application/hub`、`infra/` 三处**都还不存在** | `Test-Path` 全 False | 无命名冲突；P0 可放心建目录 |
 | `store/` 现有子目录（artifact/board/context/internal/memory/project/record/role/root/schedule/session/teamwork/workspace/workunit）**没有 lease 相关目录** | 目录列举 | epoch 落点由 `wi-p0-lease` 决定（倾向 `store/session` 内嵌 per-session 行，或新增 `store/lease`）；不论哪个，**不得新增第三个数据根** |
 | 仓内**没有**单实例锁实现（`SingleInstance|CreateMutex|Global\` 全无命中） | grep 空结果 | hub 单实例锁（P1）与 GUI 单实例锁（P4）都要新写，没有既有件可复用；两条判据各自独立 |
+| 数据根锁**已有一套成熟的存活判定**：`OwnerRecord{pid, owner_token, renewed_at,…}` + 心跳续租 + 陈旧判定（"pid 不存在 **或** 超期未续租"两条都成立才算活）+ `auto_recover=false` 默认不静默接管；Windows 用 `WaitForSingleObject`、unix 用 signal 0 | `store/root/data_root_lock.go:1-55`、`store/root/process_alive_windows.go` | **不要另造判活方案**：`wi-p0-lease` 与 P3 的租约沿用同一口径（owner_token + 续租年龄 > PID 单独判定，封死 PID 复用窗口）；`Lease` 里因此要加 `OwnerToken` 与 `RenewedAt` 两字段，`UPID` 只作人可读坐标 |
+| `allow_multi_process=true` 时数据根锁**退化为诊断**：放行本进程、不持锁、不续租、Close 不删别人的锁 | `store/root/data_root_lock.go:11-13` | 这正是"失去跨进程写者串行化"的代价，**由 per-session lease + epoch 补上**（D11/D12）；P3 的判据必须验证"退化诊断态下同会话双写仍被 `EPOCH_STALE` 拦住"，否则等于没有防护 |
+| 陈旧锁的接管由 `session_storage.lock.auto_recover` 控制，默认 false | `store/root/data_root_lock.go:41-43` | hub 常驻场景下不要默认打开 auto_recover（那是人做决定的事）；P6 的四级退出与拖盘退出判据不要依赖它 |
 
 ## 4. 里程碑与工作项（P0–P6）
 
