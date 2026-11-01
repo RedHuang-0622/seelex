@@ -24,6 +24,7 @@ import (
 	storeproject "github.com/RedHuang-0622/seelex/store/project"
 	storerecord "github.com/RedHuang-0622/seelex/store/record"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"github.com/RedHuang-0622/seelex/store/workspace"
 )
 
@@ -119,7 +120,7 @@ func InitStore(storePath string) (*Store, error) {
 // InitStoreScoped 是带**写权边界**（D11）的 InitStore：scope 非 nil 时，本次打开的
 // 存储只许写 scope.SessionID 那一个会话（会话宿主用；越界写在 store 层显式拒绝，
 // 见 store/writescope.go）。scope 为 nil = 全权（hub / 单进程主程序 / 测试）。
-func InitStoreScoped(storePath string, scope *store.WriteScope) (*Store, error) {
+func InitStoreScoped(storePath string, scope *storesession.WriteScope) (*Store, error) {
 	// NestedSessionStore 的 baseDir 与 workspace_index.json 同级
 	baseDir := filepath.Dir(storePath)
 	storeproject.ApplyLimits(runtimeLimits.SummaryChars)

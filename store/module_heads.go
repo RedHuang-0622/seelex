@@ -22,6 +22,7 @@ import (
 	storerecord "github.com/RedHuang-0622/seelex/store/record"
 	storerole "github.com/RedHuang-0622/seelex/store/role"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 	"io/fs"
 	"os"
@@ -110,7 +111,7 @@ type storeEngine struct {
 	// 单进程主程序 / 测试）；非 nil 时只允许写 scope.SessionID 那一个会话。
 	// 子引擎（subagent / 角色子树）不继承它：它们的根就是从主会话目录里派生出来的
 	// 子树，物理上不可能写到别人的会话里去。
-	scope *WriteScope
+	scope *storesession.WriteScope
 	// teamwork / roles 是共享同一个 layout 的领域持久化面：组合根只装配它们，
 	// 具体读写与判据留在各自领域包（M8 起根包不再持有这两份实现）。
 	teamwork *storeteamwork.Store

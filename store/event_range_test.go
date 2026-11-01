@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"io/fs"
 	"path/filepath"
 	"testing"
@@ -21,7 +22,7 @@ func rangeEvents(count int) []Event {
 // TestEventRangeFromMessageRows 契约测试：EventSeq 范围读取（含端点）
 // 在 JSON v8 布局中跨 shard 边界连续、倒置范围显式报错。
 func TestEventRangeFromMessageRows(t *testing.T) {
-	for _, config := range []Config{
+	for _, config := range []storesession.Config{
 		{Path: filepath.Join(t.TempDir(), "json")},
 	} {
 		t.Run(string(storageLayoutName), func(t *testing.T) {

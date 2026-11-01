@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"io/fs"
 	"path/filepath"
 	"sync"
@@ -12,7 +13,7 @@ import (
 )
 
 func TestListToolResultsAndCurrentGenerationAcrossBackends(t *testing.T) {
-	for _, config := range []Config{
+	for _, config := range []storesession.Config{
 		{Path: filepath.Join(t.TempDir(), "json")},
 	} {
 		t.Run(string(storageLayoutName), func(t *testing.T) {
@@ -60,7 +61,7 @@ func TestListToolResultsAndCurrentGenerationAcrossBackends(t *testing.T) {
 // 不变量：子会话提交携带父通道全量 tool-results（含压缩原文）物理复制；
 // 删父后子会话的 state/events/tool-results 全部可读（删父安全前提）。
 func TestForkCommitDeepCopiesToolResultsAfterParentDelete(t *testing.T) {
-	for _, config := range []Config{
+	for _, config := range []storesession.Config{
 		{Path: filepath.Join(t.TempDir(), "json")},
 	} {
 		t.Run(string(storageLayoutName), func(t *testing.T) {

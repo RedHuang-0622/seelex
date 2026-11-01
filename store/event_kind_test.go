@@ -2,13 +2,14 @@ package store
 
 import (
 	"context"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestEventKindRoundTrip(t *testing.T) {
-	configs := []Config{
+	configs := []storesession.Config{
 		{Path: filepath.Join(t.TempDir(), "json")},
 	}
 	for _, config := range configs {

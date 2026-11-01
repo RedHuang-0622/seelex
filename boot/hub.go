@@ -15,6 +15,7 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 	"github.com/RedHuang-0622/seelex/store"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
 // ErrRuntimeNotWired 表示「入口、参数、装配都在位，但运行时还没接线」。
@@ -346,7 +347,7 @@ func resolveLeases(opts HubOptions) (apphub.LeaseArbiter, error) {
 	// 与 boot.InitStore 同一口径：epoch 根 = `<filepath.Dir(StorePath)>/sessions-json`，
 	// 即 jsonRepository.root。用 Config.Normalize 求它而不是自己拼字符串：
 	// 拼错了就是一个"看起来对"的第二个数据根。
-	config, err := store.Config{}.Normalize(filepath.Dir(storePath))
+	config, err := storesession.Config{}.Normalize(filepath.Dir(storePath))
 	if err != nil {
 		return nil, fmt.Errorf("boot: hub 租约数据根: %w", err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"path/filepath"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ const sessionRecordStateV3 = `{"version":3,"id":"session","title":{"value":"t"},
 // 与 SessionRecord state blob 物理隔离，互不覆盖（阶段 3 关键场景：此前
 // SessionContextStore 与 SessionRecord 共用 state.json 会互相破坏）。
 func TestContextStateIsolatedFromSessionState(t *testing.T) {
-	for _, config := range []Config{
+	for _, config := range []storesession.Config{
 		{Path: filepath.Join(t.TempDir(), "json")},
 	} {
 		t.Run(string(storageLayoutName), func(t *testing.T) {
@@ -69,7 +70,7 @@ func TestContextStateIsolatedFromSessionState(t *testing.T) {
 // 经独立通道持久化：Commit 写 SessionRecord 后，PushCompact + Persist 不
 // 破坏 state 通道；新实例 Load 读回 compact 帧。
 func TestSessionContextStorePersistsToIsolatedChannel(t *testing.T) {
-	for _, config := range []Config{
+	for _, config := range []storesession.Config{
 		{Path: filepath.Join(t.TempDir(), "json")},
 	} {
 		t.Run(string(storageLayoutName), func(t *testing.T) {

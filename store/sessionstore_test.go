@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"path/filepath"
 	"testing"
 
@@ -40,11 +41,11 @@ func TestRouterPersistsSingleStorageForm(t *testing.T) {
 	}
 }
 
-// TestConfigNormalizeFillsDefaultPath：零值 Config 补默认落点，参数覆盖链自洽
+// TestConfigNormalizeFillsDefaultPath：零值 storesession.Config 补默认落点，参数覆盖链自洽
 // （默认值 ← limits ← 本配置）。这里不再有后端选择可断言。
 func TestConfigNormalizeFillsDefaultPath(t *testing.T) {
 	root := t.TempDir()
-	normalized, err := Config{}.Normalize(root)
+	normalized, err := storesession.Config{}.Normalize(root)
 	if err != nil {
 		t.Fatalf("Normalize: %v", err)
 	}

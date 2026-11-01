@@ -13,6 +13,7 @@ import (
 	"github.com/RedHuang-0622/seelex/boot"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/store"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
 // 本文件是 wi-p2-host 的测试支架：一个**真的**驱动（走命名管道、走 JSONL 帧），
@@ -219,7 +220,7 @@ func (d *testDriver) collectEvents(timeout time.Duration, stop func(kinds []stri
 // leaseArbiterOn 打开数据根上的持久 epoch 仲裁器（测试与 hub 同源）。
 func leaseArbiterOn(t *testing.T, dataRoot string) *store.LeaseArbiter {
 	t.Helper()
-	config, err := store.Config{}.Normalize(dataRoot)
+	config, err := storesession.Config{}.Normalize(dataRoot)
 	if err != nil {
 		t.Fatalf("规范化数据根失败: %v", err)
 	}

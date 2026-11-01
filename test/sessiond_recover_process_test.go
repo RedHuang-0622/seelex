@@ -20,6 +20,7 @@ import (
 	"github.com/RedHuang-0622/seelex/boot"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/store"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
 // 本文件是 wi-p2-recover 的**真进程**判据：宿主是独立的操作系统进程，
@@ -428,7 +429,7 @@ func TestSessiondHostRecoverAfterRealKill(t *testing.T) {
 // 接管前置条件（不看 PID、不看连接，D10/D28）。
 func fixtureLeaseArbiter(t *testing.T, fixture *sessionFixture) *store.LeaseArbiter {
 	t.Helper()
-	config, err := store.Config{}.Normalize(fixture.dataRoot)
+	config, err := storesession.Config{}.Normalize(fixture.dataRoot)
 	if err != nil {
 		t.Fatalf("规范化数据根失败: %v", err)
 	}

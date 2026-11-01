@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	storeproject "github.com/RedHuang-0622/seelex/store/project"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ import (
 const projectRecordTestProjectID = "ws-0000000000000000001"
 
 func TestProjectRecordRoundTripAcrossLocalBackends(t *testing.T) {
-	for _, config := range []Config{
+	for _, config := range []storesession.Config{
 		{Path: filepath.Join(t.TempDir(), "json")},
 	} {
 		t.Run(string(storageLayoutName), func(t *testing.T) {
@@ -57,7 +58,7 @@ func TestProjectRecordRoundTripAcrossLocalBackends(t *testing.T) {
 }
 
 func TestProjectRecordEmptyProjectIDRejected(t *testing.T) {
-	for _, config := range []Config{
+	for _, config := range []storesession.Config{
 		{Path: filepath.Join(t.TempDir(), "json")},
 	} {
 		repository, err := Open(context.Background(), config)

@@ -45,8 +45,12 @@ func TestStoreDDDM10FacadeGate(t *testing.T) {
 	assertFileAbsent(t, filepath.Join(repo, "store", "tool_record.go"))
 
 	productionImports := directRootStoreImports(t, repo, false)
-	if len(productionImports) > 80 {
-		t.Errorf("生产代码直接 import 根 store 的文件数 %d 超过 M10 上限 80：\n%s",
+	// 上限跟着 allowlist 走（只许收缩）：`wi-p6-store-root-shrink` 把
+	// `boot/sessiond_assembly.go` 的最后一个根 store 依赖换成域包后，13 → 12。
+	// 这里刻意不写成 80：精确成员比对已经钉住集合，再留一个松上限就只是给
+	// "多一个文件顺手 import 根 store" 留余量。
+	if len(productionImports) > 12 {
+		t.Errorf("生产代码直接 import 根 store 的文件数 %d 超过 M10 上限 12：\n%s",
 			len(productionImports), strings.Join(productionImports, "\n"))
 	}
 	allowed, declaredCount := readRootImportAllowlist(t, filepath.Join(repo, "store", "testdata", "m10_root_store_import_allowlist.json"))

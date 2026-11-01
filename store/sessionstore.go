@@ -54,30 +54,9 @@ const (
 	eventLogTailChunk = 64 * 1024
 )
 
-// Config 是打开会话存储所需的全部输入：落点 + §11 参数覆盖。
-// 没有「后端选择」字段——jsonl + json 是唯一形态，落点之外无第二份判据。
-type Config struct {
-	Path string `json:"path,omitempty"`
-	// SessionStorage 是 §11 存储运行参数覆盖（零值 = 用默认/limits 层）。
-	SessionStorage storeroot.Settings `json:"session_storage,omitempty"`
-	// WriteScope 是本进程的写权边界（D11，见 writescope.go）：nil = 全权
-	// （hub / 单进程主程序）；非 nil = 只许写它承载的那一个会话。不进配置文件的
-	// JSON——它是进程身份，不是可持久化参数（写进配置就会变成"谁都能自称 hub"）。
-	WriteScope *WriteScope `json:"-"`
-}
-
-// Normalize 补齐默认落点并解析/校验参数覆盖链（默认值 ← limits ← 本配置）。
-func (config Config) Normalize(defaultPath string) (Config, error) {
-	if strings.TrimSpace(config.Path) == "" {
-		config.Path = filepath.Join(defaultPath, "sessions-json")
-	}
-	// 覆盖链的最后一层：默认值 ← limits（由 NewRouter 注入）← 本配置。
-	config.SessionStorage = storeroot.ResolveSettings(config.SessionStorage)
-	if err := storeroot.ValidateSettings(config.SessionStorage); err != nil {
-		return Config{}, err
-	}
-	return config, nil
-}
+// Config 与 Config.Normalize 已归位会话域包 `store/session`（P6
+// `wi-p6-store-root-shrink`）：打开输入是会话域的形状（落点 + 参数覆盖 + 写权边界），
+// 引擎内部一个字段都没有，所以由领域包拥有，根包只在自己的打开路径上消费它。
 
 type Key = dto.SessionKey
 
@@ -930,7 +909,9 @@ func (router *Router) waitOpsIdleLocked() {
 	router.opsMu.Unlock()
 }
 
-func Open(_ context.Context, config Config) (Repository, error) {
+// Open 在给定的打开输入上装配唯一的存储形态（jsonl + json）。
+// config 的类型住在会话域包（`storesession.Config`）：落点与参数口径只有一份。
+func Open(_ context.Context, config storesession.Config) (Repository, error) {
 	// 唯一形态：jsonl + json。没有后端分派，也没有退役枚举的错误分支。
 	return newJSONRepositoryWithScope(config.Path, config.SessionStorage, config.WriteScope)
 }

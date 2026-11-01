@@ -10,6 +10,7 @@ import (
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/store"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
 // 本文件是 hub 冷启动的**索引重建**装配（wi-p3-reindex）：
@@ -63,7 +64,7 @@ func reindexIndexFromStore(storePath string, index apphub.SessionIndex, seeder a
 	}
 	// 与 resolveLeases/buildHostEventJournal 同一口径：repository.root =
 	// `<dataRoot>/sessions-json`（用 Config.Normalize 求，不自己拼）。
-	config, err := store.Config{}.Normalize(filepath.Dir(storePath))
+	config, err := storesession.Config{}.Normalize(filepath.Dir(storePath))
 	if err != nil {
 		return apphub.ReindexReport{}, fmt.Errorf("boot: 索引重建数据根: %w", err)
 	}

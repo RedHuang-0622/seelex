@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"os"
 	"path/filepath"
 	"strings"
@@ -462,7 +463,7 @@ func TestMessageRowsChecksumCorruptionSelfHeals(t *testing.T) {
 // internal 行（§2.7 检查点渲染正文）只要被公开读接口过一次就永久进不了 wire。
 func TestMessageRowsPublicReadersKeepCommitIDAndWireMaterial(t *testing.T) {
 	ctx := context.Background()
-	repository, err := Open(ctx, Config{Path: t.TempDir()})
+	repository, err := Open(ctx, storesession.Config{Path: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

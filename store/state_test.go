@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"io/fs"
 	"path/filepath"
 	"reflect"
@@ -13,7 +14,7 @@ import (
 )
 
 func TestStateRoundTripAcrossLocalBackends(t *testing.T) {
-	for _, config := range []Config{
+	for _, config := range []storesession.Config{
 		{Path: filepath.Join(t.TempDir(), "json")},
 	} {
 		t.Run(string(storageLayoutName), func(t *testing.T) {
@@ -54,7 +55,7 @@ func TestStateRoundTripAcrossLocalBackends(t *testing.T) {
 }
 
 func TestCommitRoundTripIsAtomicAcrossLocalBackends(t *testing.T) {
-	for _, config := range []Config{
+	for _, config := range []storesession.Config{
 		{Path: filepath.Join(t.TempDir(), "json")},
 	} {
 		t.Run(string(storageLayoutName), func(t *testing.T) {
@@ -126,7 +127,7 @@ func TestCommitRoundTripIsAtomicAcrossLocalBackends(t *testing.T) {
 }
 
 func TestWriteStateAfterCommitReturnsLatestState(t *testing.T) {
-	for _, config := range []Config{
+	for _, config := range []storesession.Config{
 		{Path: filepath.Join(t.TempDir(), "json")},
 	} {
 		t.Run(string(storageLayoutName), func(t *testing.T) {

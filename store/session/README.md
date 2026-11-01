@@ -17,12 +17,19 @@ pending-tail 可恢复性判定；根 `store` 在迁移期保留 head 发布与�
 - `event_identity.go`：从 Seele framework event 的 `agent.runtime` 定位读取会话归属；
   事件持久化与观测查询共用这一份判据。
 - `session_not_found.go`：`IsSessionNotFound` 的唯一实现；根 `store` 只保留同身份变量 alias。
+- `writescope.go`：写权边界（D11）——`HostRole` / `WriteScope` / `ErrCrossSessionWrite` /
+  `SessionScope` / `HubScope`。P6 `wi-p6-store-root-shrink` 从根 `store/writescope.go` 归位；
+  根包只剩 `guardWriteScope`（写前判据入口，签名带 `*storeEngine`）。
+- `config.go`：打开会话存储的输入形状（`Config` / `Config.Normalize`）。落点口径
+  `<defaultPath>/sessions-json` 只有这一处；P6 `wi-p6-store-root-shrink` 从
+  `store/sessionstore.go` 归位，根 `store.Open` 收这个类型。
 - `session_test.go`：分类和文件名兼容回归。
 
 ## 依赖方向
 
-只依赖标准库、Seele event、`contract/protocol` 与 `store/internal/layout`；
-禁止 import 根 `store`、上层或其它 store 领域包。
+只依赖标准库、Seele event、`contract/protocol`、`store/internal/layout` 与 `store/root`（设置/
+共享读这两件基座机制）；禁止 import 根 `store`、上层或其它 store 领域包。`Config.Normalize` 是落点与
+参数覆盖链的唯一口径，装配层与索引重建都从这里取，不得自己拼 `sessions-json`。
 
 ## 并发与兼容
 

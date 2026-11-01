@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"strings"
 	"sync"
 	"testing"
@@ -16,7 +17,7 @@ import (
 // writescope_test.go — P3 `wi-p3-store` 的判据（规格 §4 P3 + §3.5 的存储锚点）。
 //
 //  1) 两个宿主（各自只写自己的会话）并发写**不同**会话各 1000 条：无错误、无交叉污染；
-//  2) 宿主删/淘汰别人的会话 → 显式拒绝（`ErrCrossSessionWrite`，不是静默失败/成功）；
+//  2) 宿主删/淘汰别人的会话 → 显式拒绝（`storesession.ErrCrossSessionWrite`，不是静默失败/成功）；
 //  3) 多进程降级为诊断态（D11）后，同会话双写仍被 lease + epoch 拦住（D12）。
 //
 // 注意这里的"两个进程"用**同一进程内的两个 Stores 句柄**模拟：数据根锁在同一进程内
@@ -67,12 +68,12 @@ func runScopedHostsConcurrentWrite(t *testing.T, rows int) {
 	t.Helper()
 	root := t.TempDir()
 	settings := multiProcessSettings()
-	hostA, err := OpenStoresScoped(root, SessionScope("sess-a"), settings)
+	hostA, err := OpenStoresScoped(root, storesession.SessionScope("sess-a"), settings)
 	if err != nil {
 		t.Fatalf("open sess-a host: %v", err)
 	}
 	defer func() { _ = hostA.Router.Close() }()
-	hostB, err := OpenStoresScoped(root, SessionScope("sess-b"), settings)
+	hostB, err := OpenStoresScoped(root, storesession.SessionScope("sess-b"), settings)
 	if err != nil {
 		t.Fatalf("open sess-b host: %v", err)
 	}
@@ -148,12 +149,12 @@ func readSessionMessagesForTest(stores *Stores, projectID, sessionID string) (st
 func TestScopedHostRefusesForeignDestructiveOps(t *testing.T) {
 	root := t.TempDir()
 	settings := multiProcessSettings()
-	hostA, err := OpenStoresScoped(root, SessionScope("sess-a"), settings)
+	hostA, err := OpenStoresScoped(root, storesession.SessionScope("sess-a"), settings)
 	if err != nil {
 		t.Fatalf("open sess-a host: %v", err)
 	}
 	defer func() { _ = hostA.Router.Close() }()
-	hostB, err := OpenStoresScoped(root, SessionScope("sess-b"), settings)
+	hostB, err := OpenStoresScoped(root, storesession.SessionScope("sess-b"), settings)
 	if err != nil {
 		t.Fatalf("open sess-b host: %v", err)
 	}
@@ -173,8 +174,8 @@ func TestScopedHostRefusesForeignDestructiveOps(t *testing.T) {
 
 	// ① 删别人的会话：显式拒绝，且原会话仍在盘上。
 	err = hostA.Router.DeleteWorkspace(projectID, "sess-b")
-	if !errors.Is(err, ErrCrossSessionWrite) {
-		t.Fatalf("宿主删别人的会话 err = %v, want ErrCrossSessionWrite（不得静默成功）", err)
+	if !errors.Is(err, storesession.ErrCrossSessionWrite) {
+		t.Fatalf("宿主删别人的会话 err = %v, want storesession.ErrCrossSessionWrite（不得静默成功）", err)
 	}
 	if !strings.Contains(err.Error(), "sess-b") || !strings.Contains(err.Error(), "hub") {
 		t.Fatalf("拒绝文案必须点出目标会话与该由谁做：%v", err)
@@ -188,15 +189,15 @@ func TestScopedHostRefusesForeignDestructiveOps(t *testing.T) {
 	if !ok {
 		t.Fatal("no json repository")
 	}
-	if _, err := repository.layout.lRUDelete(Key{ProjectID: projectID, SessionID: "sess-b"}, 1, true); !errors.Is(err, ErrCrossSessionWrite) {
-		t.Fatalf("宿主淘汰别人的会话 err = %v, want ErrCrossSessionWrite", err)
+	if _, err := repository.layout.lRUDelete(Key{ProjectID: projectID, SessionID: "sess-b"}, 1, true); !errors.Is(err, storesession.ErrCrossSessionWrite) {
+		t.Fatalf("宿主淘汰别人的会话 err = %v, want storesession.ErrCrossSessionWrite", err)
 	}
 	// ③ 写别人的会话：也越界（"只写自己那一个会话"）。
 	err = hostA.Router.SaveCommitWorkspace(projectID, "sess-b", Commit{
 		Events: []Event{{Seq: 2, Role: "user", Content: "intrude", MessageID: "intrude"}},
 	})
-	if !errors.Is(err, ErrCrossSessionWrite) {
-		t.Fatalf("宿主写别人的会话 err = %v, want ErrCrossSessionWrite", err)
+	if !errors.Is(err, storesession.ErrCrossSessionWrite) {
+		t.Fatalf("宿主写别人的会话 err = %v, want storesession.ErrCrossSessionWrite", err)
 	}
 
 	// ④ 自己的会话照常：写、保留策略、删除都成功。
@@ -213,7 +214,7 @@ func TestScopedHostRefusesForeignDestructiveOps(t *testing.T) {
 	}
 
 	// ⑤ hub（全权）能删任意会话——拒绝只针对越界的宿主，不是把删除能力关掉。
-	hub := HubScope()
+	hub := storesession.HubScope()
 	if err := hub.Allows("sess-b", "删除"); err != nil {
 		t.Fatalf("hub 全权被拒: %v", err)
 	}
@@ -226,12 +227,12 @@ func TestMultiProcessDegradedKeepsEpochFencing(t *testing.T) {
 	root := t.TempDir()
 	settings := multiProcessSettings()
 	// 两个句柄 = 两个宿主共用同一数据根，锁已退化为诊断（不持锁、不串行化）。
-	first, err := OpenStoresScoped(root, SessionScope("sess-shared"), settings)
+	first, err := OpenStoresScoped(root, storesession.SessionScope("sess-shared"), settings)
 	if err != nil {
 		t.Fatalf("open first host: %v", err)
 	}
 	defer func() { _ = first.Router.Close() }()
-	second, err := OpenStoresScoped(root, SessionScope("sess-shared"), settings)
+	second, err := OpenStoresScoped(root, storesession.SessionScope("sess-shared"), settings)
 	if err != nil {
 		t.Fatalf("open second host: %v", err)
 	}
@@ -283,20 +284,20 @@ func TestMultiProcessDegradedKeepsEpochFencing(t *testing.T) {
 // TestWriteScopeAllowsMatrix 钉住边界判据本身的三臂（全权 / 自己的 / 别人的），
 // 免得以后有人把"nil = 全权"改成"nil = 全拒"而先崩在别处。
 func TestWriteScopeAllowsMatrix(t *testing.T) {
-	var unrestricted *WriteScope
+	var unrestricted *storesession.WriteScope
 	if err := unrestricted.Allows("any", "写"); err != nil {
 		t.Fatalf("nil scope 必须全权: %v", err)
 	}
-	if err := HubScope().Allows("any", "删除"); err != nil {
+	if err := storesession.HubScope().Allows("any", "删除"); err != nil {
 		t.Fatalf("hub scope 必须全权: %v", err)
 	}
-	scoped := SessionScope("sess-a")
+	scoped := storesession.SessionScope("sess-a")
 	if err := scoped.Allows("sess-a", "写"); err != nil {
 		t.Fatalf("自己的会话必须允许: %v", err)
 	}
 	err := scoped.Allows("sess-b", "删除")
-	if !errors.Is(err, ErrCrossSessionWrite) {
-		t.Fatalf("别人的会话 err = %v, want ErrCrossSessionWrite", err)
+	if !errors.Is(err, storesession.ErrCrossSessionWrite) {
+		t.Fatalf("别人的会话 err = %v, want storesession.ErrCrossSessionWrite", err)
 	}
 	for _, want := range []string{"sessiond", "sess-a", "sess-b", "hub"} {
 		if !strings.Contains(err.Error(), want) {

@@ -20,7 +20,7 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/event"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 	promptassets "github.com/RedHuang-0622/seelex/kernel/prompt/assets"
-	"github.com/RedHuang-0622/seelex/store"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
 // 本文件是"一个会话宿主"的真装配（wi-p2-host）：与 `boot.Run` 同一数据根、
@@ -133,7 +133,7 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	if err != nil {
 		return fail(err)
 	}
-	st, err := InitStoreScoped(storePath, store.SessionScope(sessionID))
+	st, err := InitStoreScoped(storePath, storesession.SessionScope(sessionID))
 	if err != nil {
 		return fail(err)
 	}

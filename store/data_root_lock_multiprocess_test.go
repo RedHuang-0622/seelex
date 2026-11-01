@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,13 +35,13 @@ func TestJSONDataRootLockMultiProcessTwoArms(t *testing.T) {
 	}
 
 	// 臂一：默认单实例——被拒绝。
-	if _, err := Open(context.Background(), Config{Path: root}); !errors.Is(err, storeroot.ErrDataRootLocked) {
+	if _, err := Open(context.Background(), storesession.Config{Path: root}); !errors.Is(err, storeroot.ErrDataRootLocked) {
 		t.Fatalf("default open under foreign live lock err = %v, want storeroot.ErrDataRootLocked", err)
 	}
 
 	// 臂二：允许多进程——放行。
 	allow := true
-	repository, err := Open(context.Background(), Config{
+	repository, err := Open(context.Background(), storesession.Config{
 		Path:           root,
 		SessionStorage: storeroot.Settings{AllowMultiProcess: &allow},
 	})
@@ -74,7 +75,7 @@ func TestJSONDataRootLockMultiProcessStaleBypass(t *testing.T) {
 	}
 
 	allow := true
-	repository, err := Open(context.Background(), Config{
+	repository, err := Open(context.Background(), storesession.Config{
 		Path:           root,
 		SessionStorage: storeroot.Settings{AllowMultiProcess: &allow},
 	})
