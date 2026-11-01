@@ -43,7 +43,7 @@ package hub
 //     这正是 HITL §3.1 I2 要禁止的半懂状态，所以显式拒绝而不是降级。
 //     依旧**只加不删**：方法名一张未动，帧头、身份、13 个错误码零改动；
 //     `proposal` 缺席（老宿主 / 老数据）照旧能被接受，读面如实显示"提案没带上来"。
-//   - v4：**孤儿审批的人工处置口**（P5 `wi-p5-orphan`）。新增两个驱动→板方法
+//   - v5：**孤儿审批的人工处置口**（P5 `wi-p5-orphan`）。新增两个驱动→板方法
 //     `orphan.list` / `orphan.dispose`（形状见 `orphan.go`），并对
 //     `ApprovalEventPayload` 追加**可选**字段 `host_upid`（开这张卡的那一任宿主
 //     身份：孤儿判定要能指名"谁的卡"，老数据没有它就按 epoch 判）。
@@ -51,4 +51,4 @@ package hub
 //     让它显式回错，而不是让驱动把"没人管"误当成"没有孤儿"。
 //     同时新增两条宿主动作事实 `approval.voided` / `approval.reattached`
 //     （处置结果必须落盘，否则重启后作废过的卡会复活）。**只加不删**。
-const ProtoVersion = 4
+const ProtoVersion = 5

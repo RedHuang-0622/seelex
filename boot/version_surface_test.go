@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -33,7 +34,9 @@ func TestWriteVersionPrintsVersionAndProtocolVersion(t *testing.T) {
 		t.Fatalf("WriteVersion: %v", err)
 	}
 	got := buf.String()
-	want := "1.2.3\nproto v4\n"
+	// 格式逐字钉死；**版本号不在这里重写一遍**——它必须来自 contract/hub.ProtoVersion
+	// 这个唯一声明点（D25），否则协议号一升版这里就变成第二个"版本事实"。
+	want := "1.2.3\nproto v" + strconv.Itoa(contracthub.ProtoVersion) + "\n"
 	if got != want {
 		t.Fatalf("WriteVersion 输出 = %q；期望 %q（四产物逐字比对靠它，改格式等于改判据）", got, want)
 	}
@@ -48,8 +51,8 @@ func TestWriteVersionPrintsVersionAndProtocolVersion(t *testing.T) {
 	if proto == nil {
 		t.Fatalf("第二行必须是 `proto vN`，实际 %q", lines[1])
 	}
-	if proto[1] != "4" {
-		t.Errorf("第二行的协议版本 = %s；期望 4", proto[1])
+	if proto[1] != strconv.Itoa(contracthub.ProtoVersion) {
+		t.Errorf("第二行的协议版本 = %s；期望 %d（contract/hub.ProtoVersion）", proto[1], contracthub.ProtoVersion)
 	}
 }
 

@@ -13,7 +13,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `version.go` | `ProtoVersion = 1`：帧头 `v`、`HubUPID.ProtoVersion`、endpoint 文件的 `proto_version` 只用这一个常量（D25） |
+| `version.go` | `ProtoVersion`（值不在这里重写：唯一版本事实是同文件末尾常量 + 版本史）：帧头 `v`、`HubUPID.ProtoVersion`、endpoint 文件的 `proto_version` 只用这一个常量（D25） |
 | `identity.go` | `UPID{SessionID,Epoch,PID,StartedAt}`、`HubUPID{InstallID,PID,StartedAt,BootID,ProtoVersion}`、`Lease{SessionID,Epoch,UPID,ExpiresAt}` + 校验（D9/D10） |
 | `board.go` | `SessionState` 六态、`BusyReason` / `PinReason` 五条不可淘汰理由（D14）、`ObservationFilter`、`Observation`、`SessionEntry` |
 | `errors.go` | 13 个协议错误码 + `ProtocolError{code,message,remedy,data}`；本地拒绝码 `UNKNOWN_METHOD` 不在 13 个之内 |
@@ -26,6 +26,7 @@
 - `TestHubUPIDValidateRejectsMissingBootID`：缺 `boot_id` 返回 `ErrMissingBootID`；
 - `TestDecodeFrameIgnoresUnknownFields` / `TestDecodeFrameRejectsUnknownMethod`：未知字段忽略、未知方法拒绝；
 - `TestErrorCodesMatchSpecTable`：13 个错误码与 §3 逐字一致（表驱动，顺序也一致）；
+- `TestVersionHistoryIsSingleTruth`：版本史的每个版本号只一条、`ProtoVersion` 等于最大版本号、版本号从 1 起连续无跳号（两个 Work Item 并发各自把上一版升到同一个号时立刻红）。
 - `TestFrameJSONLRoundTrip`：中文与 64KB 长字段往返一致；
 - `TestMethodTablesMatchSpec` / `TestSessionEntryVocabularyAndValidation` / `TestLeaseValidation`：词表与自身一致性。
 

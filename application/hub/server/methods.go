@@ -64,7 +64,7 @@ var methodHandlers = map[string]methodHandler{
 	contracthub.MethodSessionHistory:    handleSessionHistory,
 	contracthub.MethodInteractionAnswer: handleInteractionAnswer,
 
-	// 孤儿审批的人工处置口（wi-p5-orphan，ProtoVersion=4）：列出 + 处置。
+	// 孤儿审批的人工处置口（wi-p5-orphan，ProtoVersion=5）：列出 + 处置。
 	// list 只读盘面事实与活宿主表（不写任何东西）；dispose 必须**先入账再改状态**
 	// ——没账本的处置等于替人拍板（见 orphan_rpc.go 的顺序说明）。
 	contracthub.MethodOrphanList:    handleOrphanList,
