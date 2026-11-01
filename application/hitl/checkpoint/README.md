@@ -122,6 +122,9 @@ HITL 控制面的**可逆点**（checkpoint）用例层：批准高风险写操�
 ```text
 go test ./application/hitl/... -count=1 -v     # 误批 → 执行 → 回退现场（含 10s 判据、git status、会话坐标、账本行）
                                                # + 批准前未跟踪文件必须保住（TestRollbackKeepsPreExistingUntrackedFiles）
+                                               # + 单个草稿 draft.md 走完 add -A + commit 后仍要被 checkout 放回，
+                                               #   回退后 status 口径 = **除 draft.md 外为空**（不是"干净"）
+                                               #   （TestRollbackKeepsPreExistingUntrackedFile）
                                                # + 无未跟踪清单的旧记录必须拒退回（TestRollbackRefusesWithoutUntrackedSnapshot）
 go test ./store/ -run TestSessionRewind -count=1 -v
 go build ./... && go build -tags gui ./...

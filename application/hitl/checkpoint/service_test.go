@@ -282,6 +282,93 @@ func TestRollbackKeepsPreExistingUntrackedFiles(t *testing.T) {
 	}
 }
 
+// TestRollbackKeepsPreExistingUntrackedFile 是验收回执里点名要的那一条：**单个**
+// 批准前就存在、既没 add 也没 commit 的草稿（`draft.md`），回退后必须仍在、内容不变。
+//
+// 与上面 `...UntrackedFiles` 的分工不是"重复"，而是补它的两个盲点：
+//   - 那条把期望值取自 `point.Worktree.Status`（立点自己的读数），属于**自指比较**：
+//     立点读数错了两边一起错，用例照样绿。这条把期望值钉成字面量 `?? draft.md`。
+//   - 那条的"误批"只新建文件、不提交；这条照真实误批流程走一遍 `add -A` + `commit`，
+//     让 `draft.md` 一度进入被丢弃的提交——`reset --hard base` 会把它连内容删掉，
+//     只有 `checkout <ref> -- .` 能把草稿原样放回来（这条路径没有别的用例盯着）。
+//
+// 判据口径（跟包 README 一致）：回退后的状态 = **除 `draft.md` 外为空**，不是
+// "一定干净"——`draft.md` 是批准前就存在的未跟踪文件，回退到批准前它本就该在。
+func TestRollbackKeepsPreExistingUntrackedFile(t *testing.T) {
+	root := worktreeFixture(t)
+	rewinder, stores, projectID, sessionID := sessionFixture(t, 2)
+	service, _ := newService(t, root, rewinder)
+
+	// ——— 1. Create 之前：用户没 add、没 commit 的草稿 ———
+	const draftBody = "我的草稿：这一段还没提交，别删。\n"
+	writeUntracked(t, root, "draft.md", draftBody)
+	statusBefore := readStatus(t, root)
+	t.Logf("批准前 git status = %s", describe(statusBefore))
+	if want := "?? draft.md"; strings.Join(statusBefore, " ") != want {
+		t.Fatalf("批准前 git status = %s，期望只有 %q", describe(statusBefore), want)
+	}
+	headBefore := mustHead(t, root)
+
+	point, err := service.Create(context.Background(), checkpoint.CreateRequest{
+		ProjectID: projectID, SessionID: sessionID, Root: root,
+		Reason: "批准前立点：工作树里已有一个未跟踪草稿 draft.md",
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Logf("恢复点 %s 的未跟踪清单 = %v（known=%t）",
+		point.ID, point.Worktree.Untracked, point.Worktree.UntrackedKnown)
+
+	// ——— 2. "误批"：改跟踪文件、加新文件、提交（草稿被顺手 add -A 进提交）、写会话行 ———
+	if err := os.WriteFile(filepath.Join(root, "app.txt"), []byte("误批之后被改坏的内容\n"), 0o600); err != nil {
+		t.Fatalf("改 app.txt: %v", err)
+	}
+	writeUntracked(t, root, "oops.txt", "误批新增的文件\n")
+	runGit(t, root, "add", "-A")
+	runGit(t, root, "commit", "-q", "-m", "误批的执行结果")
+	writeRows(t, stores, projectID, sessionID, 3, 2)
+	t.Logf("误批后：HEAD=%s git status=%s 会话 last_seq=%d",
+		mustHead(t, root), describe(readStatus(t, root)), readRevision(t, rewinder, projectID, sessionID).LastSeq)
+
+	// ——— 3. 一键回退 ———
+	result, err := service.Rollback(context.Background(), point, "误批后回滚，draft.md 必须保住")
+	if err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	t.Logf("回退读数：删掉的新增未跟踪=%v 保住的批准前未跟踪=%v HEAD %s → %s",
+		result.Worktree.RemovedUntracked, result.Worktree.PreservedUntracked,
+		result.Worktree.HeadBefore, result.Worktree.HeadAfter)
+
+	// 判据一：draft.md 仍在，且内容不变（审批前写了什么，回退后就还是什么）。
+	if content := normalizeNewlines(readFile(t, filepath.Join(root, "draft.md"))); content != draftBody {
+		t.Fatalf("draft.md 内容 = %q，期望与批准前一致 %q", content, draftBody)
+	}
+	if got := sortedCopy(result.Worktree.PreservedUntracked); strings.Join(got, ",") != "draft.md" {
+		t.Fatalf("保住的批准前未跟踪清单 = %v，期望 [draft.md]", got)
+	}
+
+	// 判据二：批准之后新增的 oops.txt 已消失，跟踪文件回到批准前内容。
+	if _, err := os.Stat(filepath.Join(root, "oops.txt")); !os.IsNotExist(err) {
+		t.Fatalf("误批新增的 oops.txt 仍存在（err=%v）", err)
+	}
+	if content := normalizeNewlines(readFile(t, filepath.Join(root, "app.txt"))); content != "批准前的内容\n" {
+		t.Fatalf("回退后 app.txt = %q，期望批准前内容", content)
+	}
+
+	// 判据三：剩余项**只有** draft.md（字面量，不跟立点读数比）。
+	statusAfter := readStatus(t, root)
+	t.Logf("回退后 git status = %s（批准前 = %s）", describe(statusAfter), describe(statusBefore))
+	if want := "?? draft.md"; strings.Join(sortedCopy(statusAfter), " ") != want {
+		t.Fatalf("回退后 git status = %s，期望除 draft.md 外为空（%q）", describe(statusAfter), want)
+	}
+
+	// 判据四：会话坐标回到恢复点（这条用例把"写会话行"也一起验了）。
+	if after := readRevision(t, rewinder, projectID, sessionID); after != point.Session {
+		t.Fatalf("回退后会话坐标 = %+v，期望 %+v", after, point.Session)
+	}
+	t.Logf("回退后 HEAD=%s（批准前 %s）耗时 %s", result.Worktree.HeadAfter, headBefore, result.Duration)
+}
+
 // TestRollbackRefusesWithoutUntrackedSnapshot 没有"批准前未跟踪清单"的旧恢复点
 // 不许回退：猜错的代价是删掉别人的草稿且不可恢复，宁可拒绝。
 func TestRollbackRefusesWithoutUntrackedSnapshot(t *testing.T) {
