@@ -1,0 +1,187 @@
+# 实施规格：Session 拆分 · 控制板 · 驱动 API · Infra 二进制（decision-complete）
+
+> 状态：**唯一实施依据**。五份设计文档（`session-process-split.md`、`control-board-and-driver-api.md`、`infra-binaries-and-entries.md`、`hitl-control-plane.md`、`../research/2026-11-01-codex-residency-and-tray.md`）降为**背景与理由**；凡本文与它们冲突，以本文为准。
+> 本文**没有待决问题**：所有分叉已在 §1 决策表定死。执行期遇到的实现细节按 §1 的取向就近裁决，不再回到"要不要"。
+
+---
+
+## 0. 怎么用这份规格
+
+- **里程碑 P0–P6 串行**（屏障），里程碑内的工作项按 `depends_on` 并行。
+- 每个工作项都有**判据**；判据不可满足就不要标完成（不写"基本完成"）。
+- **红灯先行**：判据里的每一条，先写成会失败的测试/脚本，再实现。
+- 每个工作项的交付 = 代码 + 判据证据（测试输出 / 脚本输出 / `git diff` 摘要）。
+
+---
+
+## 1. 决策表（已定，不再讨论）
+
+| # | 决策 | 取值 | 理由（一句话） |
+|---|---|---|---|
+| D1 | 进程粒度 | **档 B**：`hub` 一进程兼任 supervisor + 控制板；会话 = 子进程 | 同时满足"写权唯一 + 客户端无状态"，内存与启动可控 |
+| D2 | subsession | **复用 `seelex-sessiond` + `--role=subsession`** | 代码 99% 相同；独立二进制让构建/版本一致性成本翻倍 |
+| D3 | teammate 装配参数 | `--plugin`（可重复）/ `--system-prompt-file` / `--tools-policy` / `--permission-group` / `--model-policy` / `--spec` | 逐一对应既有 `TeamMember` 字段，不新造语义 |
+| D4 | 提示词传递 | **生产只走 `--spec` 或 `--system-prompt-file`（0600 文件，读完即删）**；`--system-prompt` 内联仅供调试且必须打警告 | argv 对同机进程可见、有 ~32KB 上限、引号/编码易坏 |
+| D5 | 插件与权限 | `--plugin` **只收窄不放宽**（工具面 = 权限面 ∩ 插件面） | 仓库既有硬规则（`contract/dto/agentteam.go:113`） |
+| D6 | 根目录入口 | **同一根 package 两次构建**：默认标签 → `seelex_tui`；`gui,desktop,production` → `seelex_gui`；产物名由 `go build -o` 决定 | Go 一目录一 `package main` 一 `main()` |
+| D7 | 传输 | Windows 命名管道 `\\.\pipe\seelex-hub` / Unix `$XDG_RUNTIME_DIR/seelex-hub.sock`；**JSONL 帧**，`v=1` | 无需开放端口；可换成 stdio 而不改协议 |
+| D8 | 事件流协议 | **本轮只做内部协议**，不做对外 Thread/Turn/Item 抽象 | 对外协议一旦发布就是长期负担 |
+| D9 | 写权 | `Lease{SessionID, Epoch, UPID, ExpiresAt}`；**epoch 持久在 store**（每会话一行原子自增）；hub 启动时 `max(store, 内存)` 上浮 | 板子重启丢了 epoch 就会双写 |
+| D10 | UPID | `{SessionID, Epoch, PID, StartedAt}`；HubUPID 加 `{InstallID, BootID, ProtoVersion}` | PID 会复用；机器重启后 PID 可能相同 |
+| D11 | 存储多进程 | 强制 `limits.runtime.allow_multi_process=true`；**sessiond 只写自己那一个会话**；跨会话破坏性操作（淘汰/退役/保留/索引重建）**只由 hub 执行** | 存储已有双臂开关，纪律写在 `store/data_root_lock_multiprocess_test.go` |
+| D12 | 同会话双写防护 | **只靠 lease + epoch（`EPOCH_STALE`）**，不靠文件锁 | 文件锁只管数据根级互斥 |
+| D13 | LRU 参数 | `MaxLiveHosts=4`、`MaxIdleMinutes=15`；`LastActiveAt` 只在真实活动时更新 | 轮询不得算活动 |
+| D14 | 不可淘汰的 5 条 | `turn_active` / `background_jobs` / `awaiting_approval` / `subsession_alive` / `user_pinned` | 淘汰会杀掉正在跑的活或让决策点消失 |
+| D15 | 推送语义 | **观察者模式**：按会话保序、至少一次 + 客户端按 `(session_id,seq)` 去重、队满**丢最新**并推 `gap`、重连 `replay→synced`；**禁止轮询** | 丢最旧会造中间空洞；轮询会摸活 LRU |
+| D16 | `turn.on/turn.off` 语义 | `accepted` 仅表示受理；真实起止以 `turn.started` / `turn.completed|interrupted` 事件为准；同 `client_msg_id` 幂等 | 否则驱动会把"受理"当"已停" |
+| D17 | headless | 并入 hub 作 `driver_kind=debug`；旧 `SEELEX_HEADLESS_PORT` 默认关闭、**过渡两个版本周期后删除**；定向参数 `--provider/--worker/--surface/--record/--replay` | 消除"绕过 GUI 直连 Bridge"的第二真相 |
+| D18 | 过渡启动器 | `dist/dev/seelex.exe`、`dist/seelex-gui-dev/seelex-gui.exe` 改为薄启动器（打印一行后 exec 新产物），**保留两个版本周期** | 不让脚本与快捷方式立刻断 |
+| D19 | `Site` 策略 | 一会话一 worktree；会话结束**保留 7 天**（`limits.site.retain_days=7`），可读共享（`readonly`）允许多会话指向同一树 | 回看/回滚窗口与磁盘的折中 |
+| D20 | `Surface` 迁移 | **禁止原地切换**；要换 = 新建会话 + 事件流交接 | 半途切执行面会让路径与凭据语义崩坏 |
+| D21 | `--spec` 生命周期 | 读完即删，**`spec_hash` 写入会话首个事件** | 安全与可审计兼顾 |
+| D22 | 孤儿治理 | Windows：hub 持有 **Job Object**（`KILL_ON_JOB_CLOSE`）；Linux `PR_SET_PDEATHSIG`；macOS kqueue。**P0–P5 只保证 Windows**，其他平台打警告不阻断 | 先保证主线平台确实不产僵尸 |
+| D23 | 托盘 | 批次一（壳 + 单实例 + `--tray` 自启）随 **P4**；批次二（作 supervisor 客户端）随 **P6**；关窗时**有运行中会话必须二次确认** | 假驻留比不驻留更坏 |
+| D24 | HITL | `Proposal` 扩字段 + 卡片（H0）→ diff 只读面（H1）→ checkpoint（H2）→ 账本（H3）→ 分级（H4）；**H2 必须先于任何"自动/主动"能力** | 先能撤，再放权 |
+| D25 | 版本 | 四产物共享 `internal/buildinfo.Version`；协议版本唯一常量 `contract/hub.ProtoVersion`；不匹配 → `VERSION_UNSUPPORTED` | 版本漂移是最难查的一类故障 |
+| D26 | `console/` | 保留独立入口，本轮不改 | 控制变更面 |
+
+---
+
+## 2. 目标架构（终态）
+
+```mermaid
+flowchart TB
+  subgraph Drv["驱动（命令 + 观察者推送）"]
+    GUI["seelex_gui<br/>Wails + 托盘"]
+    TUI["seelex_tui"]
+    DBG["hub 内置 debug 驱动"]
+    BOT["bot / dot（后续）"]
+  end
+  HUB["seelex-hub（pid+HupUPID）<br/>索引 · 路由 · 租约 · LRU · 观察者扇出 · 跨会话操作唯一 owner"]
+  subgraph S["每会话一进程"]
+    SH1["seelex-sessiond --role=session"]
+    SS1["seelex-sessiond --role=subsession --spec …"]
+  end
+  ST[("store：事件/快照 + lease_epoch")]
+  GUI & TUI & DBG & BOT -->|"pipe JSONL v1"| HUB
+  HUB --> SH1
+  SH1 --> SS1
+  HUB --- ST
+```
+
+端到端验收链（P6 的总判据）：双击 `seelex_gui` → hub 自启 → `turn.on` 开一个会话 → 关掉 GUI → `turn` 继续跑完 → 重开 GUI 从游标续看 → `--tray` 自启只驻留托盘 → `kill -9` hub → 重启后会话 `resume` 且时间线无空洞。
+
+---
+
+## 3. 终态契约冻结项
+
+只列**必须逐字实现**的形状（其余细节见 `control-board-and-driver-api.md`）：
+
+| 项 | 冻结内容 |
+|---|---|
+| 帧 | 一行一条 JSON；字段 `v`/`id`/`method`/`params`/`result`/`error`；未知字段忽略、未知方法显式拒绝 |
+| 驱动→板 | `hello` · `turn.on` · `turn.off` · `interaction.answer` · `session.create/resume/evict/pin/unpin/list` · `observer.register/ack/unregister` · `board.state` |
+| 板→驱动 | `event` · `session_state` · `board_event` · `gap` · `replay` · `synced` · `error` |
+| 宿主→板 | `host.register/heartbeat/append/approval.open/approval.closed/subsession.spawned/subsession.exited/drained/deregister` |
+| 板→宿主 | `host.deliver/interrupt/resolve/drain/kill/lease_revoked` |
+| 错误码 | `VERSION_UNSUPPORTED` `HUB_MISMATCH` `HUB_UNREACHABLE` `SESSION_NOT_FOUND` `SESSION_BUSY` `LEASE_HELD` `EPOCH_STALE` `SURFACE_MISMATCH` `SITE_CONFLICT` `SUBSESSION_LIMIT` `CAPABILITY_MISSING` `QUEUE_FULL` `HOST_UNREACHABLE` |
+| 发现文件 | `<stateDir>/hub.endpoint.json` = `{pipe, pid, started_at, boot_id, proto_version, debug_endpoint?}`；原子写；hub 退出即删 |
+| HITL 卡片字段 | `intent` `lineage` `touches{paths,commands,hosts,permissions}` `blast_radius` `reversibility` `rollback_plan` `evidence_refs` `cost` `idempotency_key` `expires_at`；缺项拒绝渲染"裸问题" |
+
+---
+
+## 4. 里程碑与工作项（P0–P6）
+
+### P0 — 契约与骨架（无前置）
+
+| id | 角色 | 内容 | 判据 |
+|---|---|---|---|
+| `wi-p0-contract` | architect | `contract/hub/`：UPID/HubUPID/Lease/Observation/SessionEntry + 错误码 + `ProtoVersion` + JSONL 编解码；`application/hub/` 接口 + 内存实现 | 单测：UPID 四段唯一、HubUPID 缺 `boot_id` 失败、未知字段忽略/未知方法拒绝、错误码齐全 |
+| `wi-p0-infra` | infra | `infra/hub/main.go`、`infra/sessiond/main.go` 薄 main + `boot/hub`/`boot/sessiond` 装配；`--version/--help/--health`；构建脚本加 4 产物 | `go build ./...` 绿；四产物 `--version` 一致；`infra/` 下无业务 import（脚本断言） |
+| `wi-p0-lease` | host | `store` 的 `lease_epoch` 原子自增端口 + 查询；`application/hub` 的 LeasePort 实现骨架 | 并发 100 次 `Acquire` 只成功一个；重启后 epoch 继续单调 |
+
+### P1 — 控制板核心（前置 P0）
+
+| id | 角色 | 内容 | 判据 |
+|---|---|---|---|
+| `wi-p1-index` | infra | hub 会话索引 + 路由 + endpoint 发现 + 单实例锁 | 第二个 hub 启动即退出且不覆盖 endpoint；`expected_hub` 不符 → `HUB_MISMATCH`；hub 退出后 endpoint 删除 |
+| `wi-p1-push` | infra | 观察者注册 + 分会话保序推送 + 背压丢最新 + `gap`/`replay`/`synced` | 两驱动同观察同一会话 `seq` 连续；慢驱动触发 `queue_full` 后收 `gap`；`from_cursor` 重连得 `replay→synced` 无重复副作用 |
+| `wi-p1-lease` | host | lease 仲裁：`LEASE_HELD`/`EPOCH_STALE`，`lease_revoked` 下发 | 旧 epoch `append` 被拒；同一会话第二宿主注册被拒并报当前 holder |
+
+### P2 — 会话宿主（前置 P1）
+
+| id | 角色 | 内容 | 判据 |
+|---|---|---|---|
+| `wi-p2-host` | host | `sessiond` 主循环：`register/heartbeat/append/deliver/interrupt`，接既有 `EnginePort` | 无窗口下跑完一个完整回合；事件经 hub 推给观察者 |
+| `wi-p2-sub` | host | `--role=subsession` + teammate 装配（`--plugin`/`--system-prompt-file`/`--spec`，读完即删 + `spec_hash` 入首事件） | teammate 装配生效（技能目录注入）；`--plugin` 无法放宽权限；缺失 `--parent-upid` 拒绝启动 |
+| `wi-p2-recover` | host | 崩溃接管（epoch+1）+ 未完成 item 标 `interrupted` | `kill -9` 宿主后 30s 内接管；时间线无空洞；不假装成功 |
+
+### P3 — 存储多进程与 LRU（前置 P2）
+
+| id | 角色 | 内容 | 判据 |
+|---|---|---|---|
+| `wi-p3-store` | host | 强制 `allow_multi_process=true` + 只写自己 + 跨会话操作走 hub | 两 sessiond 并发写不同会话各 1000 条无污染；删别人会话被显式拒绝 |
+| `wi-p3-lru` | infra | LRU 淘汰/唤醒 + 5 条 busy 判定 | 5 条各一条"不被淘汰"测试；只轮询 `session.list` 的空闲会话**仍被淘汰** |
+| `wi-p3-backpressure` | infra | 慢驱动隔离 + `QUEUE_FULL` + 二轮超限关闭实时流要求重注册 | 卡死驱动不拖垮 hub；恢复后 `replay` 补齐 |
+
+### P4 — 驱动接入 + 根入口 + 托盘批次一（前置 P3）
+
+| id | 角色 | 内容 | 判据 |
+|---|---|---|---|
+| `wi-p4-remote-ports` | driver | 远端端口实现：`boot/frontend_tui.go` 的 `tuiDependencies` 换成经 hub 的实现（切分不变） | TUI 全程可用；`go list -deps` 断言不再 import 引擎装配 |
+| `wi-p4-gui-tray` | driver | GUI 接入 + 托盘壳（`energye/systray` 独立 goroutine）+ `SingleInstanceLock` + `StartHidden`/`--tray` + 关窗二次确认 | 二次启动唤出首实例；`--tray` 无窗口；关窗有会话时出现确认；托盘"退出"走 `closeCoordinator` |
+| `wi-p4-build` | infra | 4 产物到 `dist/bin/` + 过渡薄启动器 + post-commit 策略（hub/sessiond 每次重建，GUI 按需） | 干净检出跑脚本 → 4 文件齐；旧路径仍可启动并打印迁移提示 |
+
+### P5 — HITL 控制面（前置 P4）
+
+| id | 角色 | 内容 | 判据 |
+|---|---|---|---|
+| `wi-p5-proposal` | hitl | `contract.ApprovalRequest` 扩 §3 的十字段（必填或显式 `unknown`）+ 卡片式弹层（证据 / 选项 / 来由 / 超时默认不执行） | 缺字段契约拒绝；卡片可回答"做什么/凭什么/最坏如何/怎么撤" |
+| `wi-p5-diff` | hitl | 只读 unified diff 通道（走既有 containment/敏感过滤/上限），审批卡与 review chip 共用 | 审批卡内直接看到 diff，无需先同意 |
+| `wi-p5-checkpoint` | hitl | checkpoint：worktree ref + 会话 revision；一键回滚 | 误批后 10s 内退回批准前，`git status` 干净，回滚本身入账 |
+| `wi-p5-ledger` | hitl | 决策账本（append-only）+ 看板"待你拍板"列（按最坏影响×不可逆排序） | 可导出审计清单；能回答"谁在什么信息下拍了什么板" |
+
+### P6 — 常驻收口（前置 P5）
+
+| id | 角色 | 内容 | 判据 |
+|---|---|---|---|
+| `wi-p6-headless` | infra | headless 并入 hub 作 debug 驱动 + `--provider/--worker/--surface/--record/--replay`；旧端口默认关 | §D17 三条判据；现有冒烟脚本改一行可跑 |
+| `wi-p6-jobobject` | infra | Job Object（Windows）+ 四级退出语义 + 崩溃矩阵 | `kill -9` hub 后无孤儿；托盘退出先 drain；`seelex-hub stop` 幂等 |
+| `wi-p6-tray2` | driver | 托盘作 supervisor 客户端（待拍板计数、运行会话数、日志入口） | 关窗后 webview 消失而 supervisor/host 仍在；托盘点击 300ms 内出窗 |
+| `wi-p6-accept` | verifier | 总验收脚本（§2 端到端链）+ 文档索引收尾 + 已知风险登记 | 脚本一键跑通；五份设计文档标注"实施规格见本文" |
+
+---
+
+## 5. 总验收（P6 完成后一次性执行）
+
+```text
+1. scripts/build-dev.sh → dist/bin 四个产物，--version 全部一致
+2. seelex_gui 首启 → hub 自启 → 会话创建 → turn.on 跑完一个回合
+3. 关窗（有运行中会话）→ 确认框 → 会话继续 → 重开 GUI 续看无空洞
+4. kill -9 hub → ps 无孤儿 sessiond → 重启 → 会话 resume，时间线连续
+5. 开 6 个会话 → 超出 MaxLiveHosts 的空闲会话被淘汰 → resume 恢复成功
+6. 待拍板会话在 15 分钟后仍不被淘汰（busy 判定）
+7. 审批卡：证据 + 影响面 + 回滚方案齐全；一键回滚生效
+8. 驱动断开 5 分钟再连 → replay 补齐且无重复副作用
+9. `seelex-hub debug rpc --method board.state` 可用；127.0.0.1 无 headless 端口
+10. go test ./... 与 node --test gui/frontend/dist/*.test.mjs 全绿
+```
+
+---
+
+## 6. 非目标（本轮明确不做）
+
+- 对外 Thread/Turn/Item 协议、ACP 接入、插件市场（D8）。
+- `bot` / `dot` 驱动实现（只留契约位）。
+- OS 级沙箱、token/金额硬预算（是 HITL/A 轮的前置，但不属于本规格；**在 P5 之前不得开启任何自动执行档**）。
+- 跨机部署、多租户、远端 hub。
+
+## 7. 风险与回退
+
+| 风险 | 触发信号 | 回退 |
+|---|---|---|
+| 单实例锁在 Windows 上失效 | 出现两个 hub | 加安装级命名 mutex 兜底；endpoint 保留 `pid+started_at` 双校验 |
+| systray 与 Wails 抢主线程 | GUI 启动卡死 | 托盘降级为"仅菜单栏无图标"或延迟 500ms 再起；探针先行 |
+| 多进程写 store 出新竞态 | 出现 `EPOCH_STALE` 之外的不一致 | 立刻回到 `allow_multi_process=false`（单进程模式），并把该会话的写入收归 hub 代理 |
+| 事件流 schema 反复 | 契约单测频繁改 | 冻结 §3，先加字段不删字段；版本号 +1 即可 |
+| 托盘驻留被误认为"会话安全" | 用户在运行中直接退出 | 二次确认 + 托盘菜单显示"运行中 N 个"；这一条不可省 |
