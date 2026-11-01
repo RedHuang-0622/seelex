@@ -218,6 +218,7 @@ flowchart TB
 | `wi-p6-headless` | infra | headless 并入 hub 作 debug 驱动 + `--provider/--worker/--surface/--record/--replay`；旧端口默认关 | §D17 三条判据；现有冒烟脚本改一行可跑 |
 | `wi-p6-jobobject` | infra | Job Object（Windows）+ 四级退出语义 + 崩溃矩阵 | `kill -9` hub 后无孤儿；托盘退出先 drain；`seelex-hub stop` 幂等 |
 | `wi-p6-tray2` | driver | 托盘作 supervisor 客户端（待拍板计数、运行会话数、日志入口） | 关窗后 webview 消失而 supervisor/host 仍在；托盘点击 300ms 内出窗 |
+| `wi-p6-tui-knobs` | driver | **承 `wi-p4-tui-swap` 留下的四端口**：Completion / Effort / Queue / ToolRecord 至今**没有任何线上方法**（`contract/hub` 里找不到对应项），所以 TUI 切换时这四块刻意留进程内，并用 `SEELEX_TUI_HUB` 开关保留退路。本项先补协议（补全列表、档位切换、队列编辑、工具记录看板四条线上方法 + 必要的 `ProtoVersion` 递增），再把四端口切到 `driver/hubclient`，最后**删掉 `SEELEX_TUI_HUB` 开关与 `tuiLocalDependencies`**，让 `tuiDependencies` 成为唯一装配表 | 四条线上方法在 `contract/hub` 有定义且 `driver/port` + `hubclient` 各自实现（贴方法常量与实现点）；切完后 TUI 在**驱动形态**下补全列表能出、档位能切、队列能编、工具记录能看（贴帧日志四类各一条）；`SEELEX_TUI_HUB` 与 `tuiLocalDependencies` **已删除**（`rg` 结果为空，贴出来）；`go list -deps ./tui` 引擎包数保持 0；`go build -tags gui ./... = 0` |
 | `wi-p6-accept` | verifier | 总验收脚本（§2 端到端链）+ 文档索引收尾 + 已知风险登记 | 脚本一键跑通；五份设计文档标注"实施规格见本文" |
 
 ---
