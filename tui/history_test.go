@@ -2,11 +2,10 @@ package tui
 
 import (
 	"fmt"
+	"github.com/RedHuang-0622/seelex/application"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
-
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // history_test.go — 判据 3（TUI 翻页与 GUI 同一口径）的两条纪律：
@@ -44,16 +43,16 @@ type historyPagingApp struct {
 
 func newHistoryPagingApp(rows, window, prepend int) *historyPagingApp {
 	app := &historyPagingApp{fakeApp: newFakeApp(), window: window, prepend: prepend}
-	conversation := make([]protocol.Message, 0, rows)
+	conversation := make([]application.Message, 0, rows)
 	for index := 0; index < rows; index++ {
-		conversation = append(conversation, protocol.Message{
+		conversation = append(conversation, application.Message{
 			ID:      fmt.Sprintf("row-%03d", index),
 			Role:    "assistant",
 			Content: fmt.Sprintf("body-%03d", index),
 		})
 	}
-	app.snapshot = protocol.Snapshot{
-		Session:            protocol.SessionState{ID: "sess-history"},
+	app.snapshot = application.Snapshot{
+		Session:            application.SessionState{ID: "sess-history"},
 		Conversation:       conversation,
 		ConversationWindow: window,
 		TotalMessages:      rows * 4,
@@ -72,9 +71,9 @@ func (app *historyPagingApp) LoadMoreHistory(limit int) error {
 	if step > app.prepend {
 		step = app.prepend
 	}
-	earlier := make([]protocol.Message, 0, step)
+	earlier := make([]application.Message, 0, step)
 	for index := 0; index < step; index++ {
-		earlier = append(earlier, protocol.Message{
+		earlier = append(earlier, application.Message{
 			ID:      fmt.Sprintf("earlier-%03d", index),
 			Role:    "assistant",
 			Content: fmt.Sprintf("older-%03d", index),
@@ -152,7 +151,7 @@ func TestAutoPagingRequestsIncrementalStepAndKeepsSeamRow(t *testing.T) {
 // 可渲染行时，请求照发（能不能看到更早的历史优先于滚动手感）。
 func TestAutoPagingWithoutAnchorStillPages(t *testing.T) {
 	app := newHistoryPagingApp(4, 200, 4)
-	app.snapshot.Conversation = []protocol.Message{{Role: "unknown-role", Content: ""}}
+	app.snapshot.Conversation = []application.Message{{Role: "unknown-role", Content: ""}}
 	model := NewModel(app.deps())
 	ready, _ := model.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	_, command := ready.(Model).Update(tea.KeyMsg{Type: tea.KeyHome})

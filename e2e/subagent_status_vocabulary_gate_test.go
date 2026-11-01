@@ -94,6 +94,7 @@ var statusVocabularyScopes = []statusVocabularyScope{
 		files: map[string]string{
 			"backend/tool/fork/tool.go":                "写：子代理作业化派发的受理回执（jobs[].state 那一栏）与整批终态",
 			"backend/tool/registry/async_exec.go":      "写：登记表的状态词表（本层常量）与状态迁移",
+			"backend/tool/registry/async_payload.go":   "写：回执状态的渲染/编码（4ebcac8f 从 async_exec.go 拆分出来的同一张回执词表）",
 			"backend/tool/registry/async_probe.go":     "读：探针把状态折进工作表格/观察行",
 			"backend/tool/registry/async_run.go":       "写：执行体落终态",
 			"backend/tool/registry/job_contract.go":    "读：作业面把执行域状态映射成契约状态",
@@ -266,10 +267,13 @@ type statusAllowedLiteral struct {
 // ——白名单不是藏东西的地毯。
 var allowedStatusLiterals = []statusAllowedLiteral{
 	{
-		scope: "后台作业状态", file: "backend/tool/registry/async_exec.go", word: "killed",
+		scope: "后台作业状态", file: "backend/tool/registry/async_payload.go", word: "killed",
 		reason: "这是**回执状态**（asyncPayload.Status：observed|killed|already_finished|finished…），" +
 			"不是执行域状态机那一格（同一结构里的 State 才是，值是 asyncState*）；" +
-			"回执词表的收口要连 bg_manage 的四种 op 一起做，登记为下一批",
+			"回执词表的收口要连 bg_manage 的四种 op 一起做，登记为下一批。" +
+			"落点说明（簿记，不是放宽）：4ebcac8f 把 payload 的渲染/编码整块拆到 " +
+			"async_payload.go，`Status: \"killed\"` 这一处字面量跟着走了，原文件已不再命中——" +
+			"同一条字面量、同一个理由，只改指向。",
 	},
 }
 

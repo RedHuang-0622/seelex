@@ -10,17 +10,16 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
-	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
 const maxPasteChars = 200 // 超过此字符数视为粘贴
 
 type Model struct {
 	deps           Dependencies
-	snapshot       protocol.Snapshot
-	subscription   event.Subscription
+	snapshot       application.Snapshot
+	subscription   application.Subscription
 	textarea       textarea.Model
 	viewport       viewport.Model
 	suggMode       bool
@@ -97,7 +96,7 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		model.uiError = ""
 		model.syncInteractionSelection()
 		model.syncView()
-		if message.event.Kind == event.EventExitRequested {
+		if message.event.Kind == application.EventExitRequested {
 			model.quitting = true
 			return model, tea.Quit
 		}

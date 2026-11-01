@@ -7,8 +7,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // goalteam.go — 目标治理与 AgentTeam 的 TUI 只读面（Alt+G / Alt+T）。
@@ -374,7 +374,7 @@ func fallback(value, placeholder string) string {
 
 // goalBadge 是状态行的 goal 短标记（与 GUI 的 GOAL badge 同口径：有活跃治理
 // 或 skill 激活都显示 goal）。
-func goalBadge(snapshot protocol.Snapshot) string {
+func goalBadge(snapshot application.Snapshot) string {
 	if goal := snapshot.Runtime.GoalGovernance; goal != nil && goal.Active {
 		return "goal"
 	}

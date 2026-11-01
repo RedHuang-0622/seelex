@@ -25,7 +25,13 @@ func TestStoreDDDMCompactStackReadFaceGate(t *testing.T) {
 		"store/session_context.go",
 		"backend/engine/context/seelectx/controller.go",
 		"backend/engine/context/seelectx/search/search.go",
-		"backend/engine/assemble/runtime.go",
+		// 落点说明（簿记，不是放宽）：7dfc615d「再拆两处超预算文件」把 assemble 包尾部
+		// 的适配方法（runtimeCompactStacks 的 CompactStackSnapshot/PushCompact）搬到
+		// runtime_adapters.go、把消费它的读取面留在 runtime_context.go，原 runtime.go
+		// 已不再出现这个符号。判据本身一字未改（仍要求这一层的紧凑栈消费者只碰
+		// CompactStackSnapshot，不见通用记录），只把清单指向现在的两个落点。
+		"backend/engine/assemble/runtime_context.go",
+		"backend/engine/assemble/runtime_adapters.go",
 		"kernel/context/wiring.go",
 	}
 	for _, name := range files {

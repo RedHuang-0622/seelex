@@ -180,7 +180,11 @@ const (
 // Store root shrink（2026-10-28）：`store/project` 承接原根包的 ProjectRecord
 // 构建、刷新与 project-known 渲染。它自身只依赖 contract/DTO、store/board、
 // textsanitize、store/root 与标准库，是按“新领域落点可 +1”登记的干净 owner。
-const facadeClosureAllowListMax = 125
+// P6（wi-p6-arch-gate-repair）：登记三个闭包新增包，上限按"一条进、一条理由"抬到 128：
+// `application/assembly/continuation`（da373609，装配条目的落点搬迁，直接依赖全在表内）、
+// `kernel/context/draft` 与 `kernel/context/prefixprobe`（6a118560，两个闭包=纯标准库的
+// 判据叶子）。三条都在清单里写了理由与跟进项；除这三条外清单未增删。
+const facadeClosureAllowListMax = 128
 
 var facadeClosureAllowList = []string{
 	"github.com/RedHuang-0622/seelex/application",
@@ -227,12 +231,29 @@ var facadeClosureAllowList = []string{
 	"github.com/RedHuang-0622/seelex/application/window",
 	"github.com/RedHuang-0622/seelex/application/workspace",
 	"github.com/RedHuang-0622/seelex/application/assembly",
+	// P6 登记（wi-p6-arch-gate-repair）：`application/assembly/continuation` 是
+	// da373609「goal 自动续跑生产接线」从 assembly 根文件里抽出的 Application owner
+	// （休止点信号 → 续跑派发的编排）。**理由**：它不是新能力层，而是把原本写在
+	// `application/assembly` 根文件里的编排整块搬进自己的包；直接依赖
+	// = application/{execution,execution/taskcontext,policy,session/state} + contract
+	// + kernel/limit，**全部已在本清单里**，闭包方向上不引入任何新边，只多它自己一格。
+	// 跟进项：它的 README 由 `wi-p6-pkg-readmes` 补（本条只登记闭包）。
+	"github.com/RedHuang-0622/seelex/application/assembly/continuation",
 	"github.com/RedHuang-0622/seelex/backend/multiagent/team",
 	"github.com/RedHuang-0622/seelex/kernel/rolesessions",
 	"github.com/RedHuang-0622/seelex/backend/multiagent/agentsession",
 	"github.com/RedHuang-0622/seelex/kernel/react",
 	"github.com/RedHuang-0622/seelex/kernel/contextcontrol",
 	"github.com/RedHuang-0622/seelex/kernel/context",
+	// P6 登记（wi-p6-arch-gate-repair）：`kernel/context/{draft,prefixprobe}` 是
+	// 6a118560「完成前缀 L1 与纪元持久化」从 kernel/context 里抽出的两个**纯判据叶子**
+	// （draft：草稿帧的哈希/排序；prefixprobe：前缀探针的指纹与匹配）。
+	// **理由**：两者自身闭包 = 纯标准库（draft：bytes/context/crypto/sha256/encoding/hex/
+	// errors/fmt/sort/sync；prefixprobe：crypto/sha256/encoding/hex/fmt/sort/strings/
+	// unicode/utf8），比 `kernel/limit` 更干净，符合本表"新模块可 +1（自身闭包是干净叶子）"
+	// 的既有规则。跟进项：两者的 README 由 `wi-p6-pkg-readmes` 补。
+	"github.com/RedHuang-0622/seelex/kernel/context/draft",
+	"github.com/RedHuang-0622/seelex/kernel/context/prefixprobe",
 	"github.com/RedHuang-0622/seelex/kernel/goal",
 	"github.com/RedHuang-0622/seelex/kernel/state",
 	"github.com/RedHuang-0622/seelex/kernel/prompt",
@@ -400,12 +421,30 @@ var facadeClosureAllowList = []string{
 // 依赖都必须先删条旧条目（即先做减法），不允许直接顶到上限以上。
 // BM-002 后新增 `contract/protocol` 自身这一格；它是 contract 的模式子包，
 // 依赖仍只有标准库与 contract/dto。上限由 4 调整为 5。
-const contractClosureAllowListMax = 4
+//
+// P6（wi-p6-arch-gate-repair）：登记 `contract/hub` 自身这一格（880dba08 建立，
+// P1–P5 期间长成 17 个文件）。**先定性再登记**，实测口径如下：
+//   - 它不对应"契约引入了实现依赖"：`go list -deps ./contract`（不含 `...`）**没有**
+//     contract/hub，全仓没有任何 contract 包 import 它（只有它自己的用例）；
+//   - 它出现在闭包里，唯一原因是判据的匹配式是 `./contract/...`——枚举结果包含
+//     contract 自己的子包，而清单是"全体包"口径；
+//   - 它自己的闭包 = 标准库 + `contract/dto`（已在表内），零第三方、零实现包；
+//     包注释写的"只依赖标准库"对传递闭包而言成立。
+//
+// 因此这条不是"往契约里引实现"，而是**契约层新增了一个协议词汇包**（本来该在
+// contract 里的东西），按本表既有规则（BM-002 给 contract/protocol 开的那一格）
+// 等量登记：上限 4 → 5，条目写清它是什么。**这条需要 leader 复核**——若坚持
+// "字面意义的删依赖"，唯一路径是把 contract/hub 并回 contract/protocol（约 90 处
+// import 重写 + 包名冲突），我判断不该在门禁修复轮里做（见本轮报告）。
+const contractClosureAllowListMax = 5
 
 var contractClosureAllowList = []string{
 	"github.com/RedHuang-0622/seelex/contract",
 	"github.com/RedHuang-0622/seelex/contract/dto",
 	"github.com/RedHuang-0622/seelex/contract/protocol",
+	// 控制板/驱动/宿主的线协议词汇（UPID、方法名、帧、读面、孤儿处置）：
+	// 纯形状包，闭包 = 标准库 + contract/dto，不 import 任何实现包。
+	"github.com/RedHuang-0622/seelex/contract/hub",
 	"github.com/RedHuang-0622/seelex/kernel/event",
 }
 

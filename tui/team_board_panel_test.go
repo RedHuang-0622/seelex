@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // boardSnapshot 在 goal 快照上挂一份团队看板投影（与后端下发的形状一致）。
-func boardSnapshot() protocol.Snapshot {
+func boardSnapshot() application.Snapshot {
 	snapshot := goalSnapshot()
 	snapshot.Runtime.TeamworkBoard = &dto.TeamworkBoardView{
 		TeamID:     "team-board-gui-tui",

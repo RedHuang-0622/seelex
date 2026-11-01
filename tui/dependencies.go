@@ -3,9 +3,8 @@ package tui
 import (
 	"context"
 
+	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
-	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
 // dependencies.go — TUI 自己的窄端口与装配面（M2，兼容门面退场）。
@@ -20,14 +19,14 @@ import (
 
 // SnapshotReader 是当前视图会话的快照读数（唯一 owner：session/viewstate 的快照用例）。
 type SnapshotReader interface {
-	Snapshot() protocol.Snapshot
+	Snapshot() application.Snapshot
 }
 
 // EventReader 是视图事件订阅（唯一 owner：session/viewstate 的视图协调器）。
 type EventReader interface {
-	Subscribe(buffer int) event.Subscription
+	Subscribe(buffer int) application.Subscription
 	// SubscribeSession 订阅指定会话；空 sessionID = 跟随当前视图会话。
-	SubscribeSession(sessionID string, buffer int) (event.Subscription, error)
+	SubscribeSession(sessionID string, buffer int) (application.Subscription, error)
 }
 
 // Submitter 把一条输入提交给当前视图会话。
@@ -71,7 +70,7 @@ type QueueEditor interface {
 
 // ToolRecordReader 是工具记录看板读数（与 GUI「状态 → 工具记录」同源）。
 type ToolRecordReader interface {
-	Board() protocol.ToolRecordBoard
+	Board() application.ToolRecordBoard
 }
 
 // Dependencies 是 TUI 需要的全部应用面：每个字段一个 owner，由 wiring/bootstrap 装配。

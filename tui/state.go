@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 const CellSoftLimit = 500
@@ -14,7 +14,7 @@ const CellSoftLimit = 500
 type Cell struct {
 	Role    string
 	Content string
-	Tool    *protocol.ToolCall
+	Tool    *application.ToolCall
 }
 
 func (cell Cell) Render(_ int) string {
@@ -70,7 +70,7 @@ func (cell Cell) Render(_ int) string {
 	}
 }
 
-func renderConversation(messages []protocol.Message, width int) string {
+func renderConversation(messages []application.Message, width int) string {
 	if len(messages) > CellSoftLimit {
 		messages = append(messages[:1:1], messages[len(messages)-CellSoftLimit+1:]...)
 	}

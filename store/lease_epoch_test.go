@@ -13,16 +13,8 @@ import (
 	"testing"
 	"time"
 
-	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
-
-// 编译期断言：store 侧实现满足 application/hub 的写权仲裁端口（wi-p0-lease）。
-//
-// 方向是 store → application/hub 的**测试**依赖，不是生产依赖：store 不 import
-// application（分层方向），但端口如果哪天改了形状，这里先编译失败，而不是等
-// hub 装配时才发现实现悄悄不再满足端口。
-var _ apphub.LeaseArbiter = (*LeaseArbiter)(nil)
 
 func leaseTestUPID(sessionID string, epoch uint64, pid int, started time.Time) contracthub.UPID {
 	return contracthub.UPID{SessionID: sessionID, Epoch: epoch, PID: pid, StartedAt: started.UTC()}

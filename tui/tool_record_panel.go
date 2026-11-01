@@ -2,10 +2,9 @@ package tui
 
 import (
 	"fmt"
+	"github.com/RedHuang-0622/seelex/application"
 	"strings"
 	"time"
-
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // tool_record_panel.go — **工具记录**的 TUI 只读面（2026-10-15）。
@@ -57,7 +56,7 @@ func (model Model) toolRecordLines() []string {
 }
 
 // topReason 取失败最多的原因（并列取词表序在前的那一个，读数确定）。
-func topReason(reasons []protocol.ToolRecordReason) (string, int) {
+func topReason(reasons []application.ToolRecordReason) (string, int) {
 	best, bestCount := "", 0
 	for _, reason := range reasons {
 		if reason.Count > bestCount {
@@ -104,7 +103,7 @@ func shortToolRecordTime(at time.Time) string {
 
 // toolRecordReasonSummary 把原因表折成一行（导出给将来的终端详表用；现在只在
 // toolRecordLines 之外没有第二个调用方——留着是为了"原因明细"有唯一落点时直接复用）。
-func toolRecordReasonSummary(reasons []protocol.ToolRecordReason) string {
+func toolRecordReasonSummary(reasons []application.ToolRecordReason) string {
 	parts := make([]string, 0, len(reasons))
 	for _, reason := range reasons {
 		parts = append(parts, fmt.Sprintf("%s×%d", toolRecordReasonLabel(reason.Reason), reason.Count))
