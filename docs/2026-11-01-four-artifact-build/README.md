@@ -79,6 +79,31 @@ proto v1
 
 （三个都是同一次 `SEELEX_DEV_VERSION=p4-build-check` 构建；hub/sessiond 额外印协议版本 `proto v1`。）
 
+> **2026-11-02 修正（P6 复验）**：上面这份快照暴露了当时没被当回事的缺口——P0 判据说的是
+> **四个**产物，而这里只验了三份控制台产物：`seelex_tui`/`seelex_gui` 由仓库根 main 包
+> 自己 `fmt.Println(buildinfo.Version)`，只印一行、报不出 ProtoVersion，于是"版本面"分成
+> 两套。现在根 main 包改成走 `boot.WriteVersion`（加 `-tags gui` 就是 `seelex_gui`，改一处
+> 两产物同时生效），四条输出逐字相同：
+>
+> ```text
+> $ ./dist/bin/seelex_tui.exe --version      # 重定向到文件才读得到 GUI 那条
+> dev
+> proto v4
+> $ ./dist/bin/seelex_gui.exe --version
+> dev
+> proto v4
+> $ ./dist/bin/seelex-hub.exe --version
+> dev
+> proto v4
+> $ ./dist/bin/seelex-sessiond.exe --version
+> dev
+> proto v4
+> ```
+>
+> 机械守卫两道：`boot/version_surface_test.go`（四产物共用同一个格式 + 不许自己格式化
+> `buildinfo.Version`）与 `scripts/version-surface-check.sh`（拿四个真 exe 逐字比对，CI 里
+> `bash scripts/version-surface-check.sh --build`）。
+
 ### 判据 3：按路径分组触发（真实钩子 + 真实构建）
 
 在一个临时 worktree 里做两次真实提交，钩子与构建脚本都是提交后的 HEAD 版本：

@@ -48,6 +48,11 @@ jobs:
         if: runner.os == 'Windows'
         run: go build -tags "gui,desktop,production" ./...
 
+      - name: 四产物 --version 一致（P0 判据）
+        if: runner.os == 'Windows'
+        run: bash scripts/version-surface-check.sh --build
+        shell: bash
+
       - name: 代码检查
         run: go vet ./...
 

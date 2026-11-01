@@ -41,7 +41,7 @@ func BindFlags(fs *flag.FlagSet) *Flags {
 	fs.DurationVar(&flags.BackendTimeout, "backend-timeout", 2*time.Minute, "后端单次诊断请求的最大等待时间")
 	fs.StringVar(&flags.BackendLogPath, "backend-log", "", "后端诊断日志文件（仅 -frontend backend；仍同步输出到标准输出）")
 	fs.StringVar(&flags.BackendProject, "backend-project", "", "后端诊断绑定的项目根目录（仅 -frontend backend；显式提供才会绑定）")
-	fs.BoolVar(&flags.ShowVersion, "version", false, "显示版本号并退出")
+	fs.BoolVar(&flags.ShowVersion, "version", false, "打印 Version 与 ProtoVersion 两行后退（与 seelex-hub/seelex-sessiond 同格式）")
 	fs.BoolVar(&flags.Tray, "tray", false, `启动后不显窗口，只留托盘图标（仅 gui 形态；关窗=隐藏到托盘，托盘"退出"才退出）`)
 	return flags
 }

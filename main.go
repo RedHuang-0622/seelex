@@ -35,8 +35,11 @@ func run() error {
 	// 与 GUI 前端性能钩子（window.__seelexPerf / PerfStats）配合做内存对照。
 	startPprofHook()
 	if launchFlags.ShowVersion {
-		fmt.Println(buildinfo.Version)
-		return nil
+		// 与 seelex-hub / seelex-sessiond 走同一个 helper（boot.WriteVersion）：
+		// 四产物 --version 都是「Version 一行 + proto vN 一行」，脚本可以直接逐字比对。
+		// TUI/GUI 是协议参与方，不报 ProtoVersion 会让现场版本排查只回答一半问题
+		// （见 docs/arch/session-split-implementation-spec.md 的 P0 判据）。
+		return boot.WriteVersion(os.Stdout, buildinfo.Version)
 	}
 	app, err := boot.Run(boot.Options{Flags: launchFlags, Version: buildinfo.Version})
 	if err != nil {

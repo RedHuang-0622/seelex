@@ -58,12 +58,16 @@ func (h Health) WriteJSON(w io.Writer) error {
 // WriteVersion 打印 `--version` 的两行输出：
 //
 //	dev
-//	proto v1
+//	proto vN
 //
-// 第一行与 seelex_tui / seelex_gui 的 `--version`（只打印 buildinfo.Version）逐字
-// 相同，因此四个产物的构建版本可以用 head -1 直接比对；第二行是本进程参与的协议
-// 版本，声明点是 boot.protoVersion 占位（D25 的权威实现属 contract/hub，
-// TODO(P1) 换引用），不一致就是构建事故。
+// 四个产物（seelex_tui / seelex_gui / seelex-hub / seelex-sessiond）的 `--version`
+// 都走这一个 helper，所以四份输出逐字相同（P0 判据）：第一行是构建版本
+// buildinfo.Version，第二行是本进程参与的协议版本。谁再自己拼一份格式，四产物
+// 就会重新分裂成"只回答版本"和"连协议一起回答"两类——boot/version_surface_test.go
+// 与 scripts/version-surface-check.sh 就是守这件事的两道闸。
+//
+// 第二行的唯一声明点是 contract/hub.ProtoVersion（D25），boot.protoVersion 只是
+// 它在本包的引用，不一致就是构建事故。
 func WriteVersion(w io.Writer, version string) error {
 	if w == nil {
 		w = os.Stdout
