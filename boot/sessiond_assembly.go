@@ -39,8 +39,12 @@ type SessionAssembly struct {
 	// Plugins / Skills 是**装配面的两个读面**（subsession 装 teammate 要用）：
 	// 插件清单要按"本进程定义过"校验（未知名显式拒绝），技能目录要按装配集合
 	// 渲染进提示词。它们本来就在本函数里建出来，只是此前没挂在产物上。
-	Plugins    *plugin.Manager
-	Skills     *skill.Registry
+	Plugins *plugin.Manager
+	Skills  *skill.Registry
+	// Approval 是本会话的审批 broker（**同一个实例**也挂在 Application 上，
+	// 由 GUI 记账占着主观察槽位）。宿主上报口用它 AddObserver 追加自己的
+	// 观察面（wi-p5-approval-truth）：审批事实必须同时进 GUI 记账与 hub 记账。
+	Approval   *limitapproval.ApprovalBroker
 	closeStack []func()
 }
 
@@ -170,5 +174,9 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	}
 	out.Application = app
 	out.Engine = engine
+	// 审批 broker 挂在装配产物上：宿主上报口（wireApprovalReporter）要用它
+	// 追加一个**叠加**观察面（GUI 记账占着主槽位）。这里只是把既有的那一个
+	// 引用交出去，不重建、不换实现。
+	out.Approval = approval
 	return out, nil
 }

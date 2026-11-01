@@ -44,11 +44,18 @@ type approvalPending struct {
 	result      chan ApprovalDecision
 }
 
+// approvalObserver 是一次待批变化的观察面（主槽位与叠加面同一形状）。
+type approvalObserver func(sessionID, requestID string, interaction *model.Interaction)
+
 type ApprovalBroker struct {
 	mu       sync.Mutex
 	pending  map[string]*approvalPending
 	events   event.Hub
-	observer func(sessionID, requestID string, interaction *model.Interaction)
+	observer approvalObserver
+	// observers 是**叠加**观察面（wi-p5-approval-truth 缺口 ②）：主槽位
+	// （observer，GUI 记账占用）之外，后来的读者（宿主上报口 → hub 记账）
+	// 追加到这里。层序固定：主槽位先，追加的按注册顺序。
+	observers []approvalObserver
 	// autoApprovePermission 是**进程级**自动放行（无会话归属/legacy 面）。
 	autoApprovePermission bool
 	// autoApproveBySession 是会话级自动放行（GUI 全权按钮写入）：只放行该
@@ -72,6 +79,56 @@ func (broker *ApprovalBroker) SetObserver(observer func(sessionID, requestID str
 	broker.mu.Lock()
 	broker.observer = observer
 	broker.mu.Unlock()
+}
+
+// AddObserver 追加一个**可叠加**观察面。
+//
+// 为什么需要它（wi-p5-approval-truth 缺口 ②）：`SetObserver` 是**单槽位**，
+// 早已被 GUI 记账（进程内的待批卡镜像，application/assembly）占用。审批事实
+// 还有第二个合法读者——宿主上报口（`host.approval.open/closed`，把事实送进
+// hub 的推送流与时间线）。让后来者 `SetObserver` 覆盖前者，等于后来者一接线
+// 就把 GUI 的卡抹掉；让 GUI 改用 AddObserver 又会改动既有语义。
+//
+// 所以槽位语义不变（主槽位仍由 SetObserver 设置/清空），叠加面只追加。
+// 两者拿到**同一次通知**：open 时 interaction 非 nil，close 时 nil——
+// 与主槽位完全一致，不新增第二套回调形状。
+//
+// 不提供撤销：观察面与 broker 同生命周期（装配期注册，进程退出一起消失）。
+// 真需要摘的时候，正确的做法是让被摘的一方自己在回调里判断（见 boot 的
+// 会话归属过滤），而不是维护一张可变回调表。
+func (broker *ApprovalBroker) AddObserver(observer func(sessionID, requestID string, interaction *model.Interaction)) {
+	if broker == nil || observer == nil {
+		return
+	}
+	broker.mu.Lock()
+	broker.observers = append(broker.observers, observer)
+	broker.mu.Unlock()
+}
+
+// fanoutApproval 把一次待批变化交给**全部**观察面（主槽位 → 叠加面），
+// 返回是否有人接走（false = 没有观察面，调用方可以退回 events 广播）。
+//
+// 必须在锁外调用：观察面可能落盘/发帧（宿主上报口要过管道），
+// 在 broker 的锁里做 I/O 会把审批开单连同别的会话一起卡住。
+func (broker *ApprovalBroker) fanoutApproval(sessionID, requestID string, interaction *model.Interaction) bool {
+	broker.mu.Lock()
+	primary := broker.observer
+	extra := make([]approvalObserver, len(broker.observers))
+	copy(extra, broker.observers)
+	broker.mu.Unlock()
+	delivered := false
+	if primary != nil {
+		primary(sessionID, requestID, interaction)
+		delivered = true
+	}
+	for _, observer := range extra {
+		if observer == nil {
+			continue
+		}
+		observer(sessionID, requestID, interaction)
+		delivered = true
+	}
+	return delivered
 }
 
 // SetPermissionAutoApproval makes future permission-gate requests resolve
@@ -134,11 +191,8 @@ func (broker *ApprovalBroker) Request(ctx context.Context, request ApprovalReque
 		return ApprovalDecision{}, fmt.Errorf("approval %q already pending", request.ID)
 	}
 	broker.pending[request.ID] = pending
-	observer := broker.observer
 	broker.mu.Unlock()
-	if observer != nil {
-		observer(request.SessionID, request.ID, &interaction)
-	} else if broker.events != nil {
+	if !broker.fanoutApproval(request.SessionID, request.ID, &interaction) && broker.events != nil {
 		broker.events.Publish(EventInteractionOpened, 0, request.ID, interaction)
 	}
 	waitContext := ctx
@@ -164,7 +218,6 @@ func (broker *ApprovalBroker) Resolve(id string, decision ApprovalDecision) erro
 		sessionID = pending.sessionID
 		delete(broker.pending, id)
 	}
-	observer := broker.observer
 	broker.mu.Unlock()
 	if !ok {
 		return ErrInteractionNotFound
@@ -174,9 +227,7 @@ func (broker *ApprovalBroker) Resolve(id string, decision ApprovalDecision) erro
 	default:
 		return ErrInteractionResolved
 	}
-	if observer != nil {
-		observer(sessionID, id, nil)
-	} else if broker.events != nil {
+	if !broker.fanoutApproval(sessionID, id, nil) && broker.events != nil {
 		broker.events.Publish(EventInteractionClosed, 0, id, decision)
 	}
 	return nil
@@ -204,7 +255,6 @@ func (broker *ApprovalBroker) ResolveAllFor(sessionID string, decision ApprovalD
 		matched[id] = request
 		delete(broker.pending, id)
 	}
-	observer := broker.observer
 	broker.mu.Unlock()
 	for id, request := range matched {
 		select {
@@ -212,9 +262,7 @@ func (broker *ApprovalBroker) ResolveAllFor(sessionID string, decision ApprovalD
 		default:
 			continue
 		}
-		if observer != nil {
-			observer(request.sessionID, id, nil)
-		} else if broker.events != nil {
+		if !broker.fanoutApproval(request.sessionID, id, nil) && broker.events != nil {
 			broker.events.Publish(EventInteractionClosed, 0, id, decision)
 		}
 	}
@@ -268,16 +316,13 @@ func (broker *ApprovalBroker) Shutdown() {
 	broker.mu.Lock()
 	pending := broker.pending
 	broker.pending = make(map[string]*approvalPending)
-	observer := broker.observer
 	broker.mu.Unlock()
 	for _, request := range pending {
 		select {
 		case request.result <- ApprovalDecision{OptionID: "__CANCEL__"}:
 		default:
 		}
-		if observer != nil {
-			observer(request.sessionID, request.interaction.ID, nil)
-		}
+		broker.fanoutApproval(request.sessionID, request.interaction.ID, nil)
 	}
 }
 
@@ -289,9 +334,8 @@ func (broker *ApprovalBroker) remove(id string) {
 		sessionID = pending.sessionID
 		delete(broker.pending, id)
 	}
-	observer := broker.observer
 	broker.mu.Unlock()
-	if ok && observer != nil {
-		observer(sessionID, id, nil)
+	if ok {
+		broker.fanoutApproval(sessionID, id, nil)
 	}
 }

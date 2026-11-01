@@ -195,13 +195,16 @@ type boardStateResult struct {
 
 // busyRestoreSummary 是 busy 重建的线上形状（时长用毫秒整数，不给 Duration 的字符串）。
 type busyRestoreSummary struct {
-	Ran       bool     `json:"ran"`
-	Journal   bool     `json:"journal"`
-	Sessions  int      `json:"sessions"`
-	Approvals int      `json:"approvals"`
-	Jobs      int      `json:"jobs"`
-	Failures  []string `json:"failures,omitempty"`
-	At        string   `json:"at,omitempty"`
+	Ran       bool `json:"ran"`
+	Journal   bool `json:"journal"`
+	Sessions  int  `json:"sessions"`
+	Approvals int  `json:"approvals"`
+	Jobs      int  `json:"jobs"`
+	// Prompts 是其中**连待批卡投影（question/options）一起重建**的笔数。
+	// 它小于 approvals 说明盘上有 v3 之前的老数据：那些卡重启后可见但渲染不出选项。
+	Prompts  int      `json:"prompts,omitempty"`
+	Failures []string `json:"failures,omitempty"`
+	At       string   `json:"at,omitempty"`
 }
 
 // reindexSummary 是重建结果的线上形状（时长用毫秒整数，不给 Duration 的字符串）。
@@ -258,7 +261,8 @@ func handleBoardState(ctx context.Context, s *Server, _ *connState, frame contra
 	if restore := s.BusyRestore(); restore.Ran {
 		summary := &busyRestoreSummary{
 			Ran: restore.Ran, Journal: restore.Journal, Sessions: restore.Sessions,
-			Approvals: restore.Approvals, Jobs: restore.Jobs, Failures: restore.Failures,
+			Approvals: restore.Approvals, Jobs: restore.Jobs, Prompts: restore.Prompts,
+			Failures: restore.Failures,
 		}
 		if !restore.At.IsZero() {
 			summary.At = restore.At.UTC().Format(time.RFC3339Nano)

@@ -270,6 +270,17 @@ func TestHelloRejectsWrongProtoVersion(t *testing.T) {
 	expectCode(t, reply, contracthub.ErrCodeVersionUnsupported)
 	c.expectClosed()
 
+	// 旧版本客户端（v2，wi-p5-approval-truth 之前的版本）：同样是
+	// VERSION_UNSUPPORTED，**不许**因为"新字段可选"就放它进来（那会变成
+	// "卡在但没选项"的半懂状态，比直接拒绝更难查）。
+	old := h.dial()
+	old.writeRaw(fmt.Sprintf(`{"v":2,"id":"c-old","method":"hello","params":{"install_id":%q,"driver_id":"old-driver","kind":"driver"}}`,
+		testInstallID))
+	oldReply := old.read()
+	expectCode(t, oldReply, contracthub.ErrCodeVersionUnsupported)
+	old.expectClosed()
+	t.Logf("旧客户端(v2) hello → %s；当前协议 v%d", oldReply.Error.Code, contracthub.ProtoVersion)
+
 	// 判据 2 的「连接不泄漏」：拒绝一条连接之后，新连接必须照常握手。
 	fresh := h.dialAndHello()
 	fresh.mustRequest(contracthub.MethodSessionList, map[string]any{})
@@ -280,7 +291,7 @@ func TestHelloRejectsWrongProtoVersion(t *testing.T) {
 func TestUnknownMethodIsRejectedWithoutKillingConnection(t *testing.T) {
 	h := newHarness(t)
 	c := h.dial()
-	c.writeRaw(`{"v":2,"id":"c9","method":"nope.do","params":{}}`)
+	c.writeRaw(fmt.Sprintf(`{"v":%d,"id":"c9","method":"nope.do","params":{}}`, contracthub.ProtoVersion))
 	reply := c.read()
 	expectCode(t, reply, contracthub.LocalCodeUnknownMethod)
 

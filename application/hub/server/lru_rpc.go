@@ -238,14 +238,18 @@ func handleHostApprovalOpen(ctx context.Context, s *Server, _ *connState, frame 
 		return nil, protocolError(LocalCodeBadFrame, "host.approval.open 的 upid 非法: "+err.Error(),
 			"审批必须带完整 UPID（板要把它记到那一任宿主名下）")
 	}
-	durable := s.appendBusyFact(ctx, upid.SessionID, contracthub.HostEventApprovalOpened,
-		contracthub.ApprovalEventPayload{DecisionID: params.DecisionID, Epoch: upid.Epoch})
+	durable := s.emitApprovalFact(ctx, upid.SessionID, contracthub.HostEventApprovalOpened,
+		contracthub.ApprovalEventPayload{
+			DecisionID: params.DecisionID, Epoch: upid.Epoch,
+			// 投影随事实一起落盘：没有它，重启后只剩"有一笔审批在等人"，
+			// 问题和选项都丢了（v3 新增字段，老宿主留空）。
+			Interaction: params.Interaction,
+		})
 	s.noteApproval(upid.SessionID, params.DecisionID, true)
 	// 待决项的可读投影：没有它，驱动只能显示"等你审批"四个字，
 	// interaction.answer 也就没有合法选项可传（人拍不了板）。
 	s.noteInteractionPrompt(upid.SessionID, params.DecisionID, params.Interaction)
-	s.logf("approval.open: session=%s decision=%s durable=%v",
-		upid.SessionID, params.DecisionID, durable)
+	s.logf("approval.open: session=%s decision=%s durable=%v", upid.SessionID, params.DecisionID, durable)
 	return map[string]any{
 		"pinned": true, "reason": string(contracthub.BusyReasonAwaitingApproval), "durable": durable,
 	}, nil
@@ -266,8 +270,10 @@ func handleHostApprovalClosed(ctx context.Context, s *Server, _ *connState, fram
 		return nil, protocolError(LocalCodeBadFrame, "host.approval.closed 的 upid 非法: "+err.Error(),
 			"审批结案也要带完整 UPID（分不清是哪一任宿主开的这个决策点）")
 	}
-	durable := s.appendBusyFact(ctx, upid.SessionID, contracthub.HostEventApprovalClosed,
-		contracthub.ApprovalEventPayload{DecisionID: params.DecisionID, OptionID: params.OptionID, Epoch: upid.Epoch})
+	durable := s.emitApprovalFact(ctx, upid.SessionID, contracthub.HostEventApprovalClosed,
+		contracthub.ApprovalEventPayload{
+			DecisionID: params.DecisionID, OptionID: params.OptionID, Epoch: upid.Epoch,
+		})
 	s.noteApproval(upid.SessionID, params.DecisionID, false)
 	// 结案：待决项的投影必须一起消失，否则驱动会拿到一条已经无效的决策点。
 	s.clearInteractionPrompt(upid.SessionID, params.DecisionID)

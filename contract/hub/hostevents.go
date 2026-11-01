@@ -78,6 +78,18 @@ type ApprovalEventPayload struct {
 	OptionID string `json:"option_id,omitempty"`
 	// Epoch 是上报这件事的那一任宿主（0 = 老数据没记）。
 	Epoch uint64 `json:"epoch,omitempty"`
+	// Interaction 是这笔决策点的**可读投影**（question/options/risk/tool/preview/
+	// timeout），由宿主随 `host.approval.open` 一起报上来（v3 新增，可选）。
+	//
+	// 为什么要进载荷、而不是只留在板的内存里：待批事实属于"重启后仍要重建"的
+	// 事实（wi-p4-busy-durable 已经把它落了盘）。只记 decision_id 时，重放后板上
+	// 知道"有一笔审批开着"，却不知道它在问什么、有哪些选项——`session.snapshot`
+	// 的 `interaction` 只能为空，人根本拍不了板。带上投影，重启就等于把那张卡
+	// 原样放回来。
+	//
+	// 缺席（老宿主的旧数据）**不是错误**：那时板上只剩"这笔在等人"这个事实，
+	// 读面必须如实显示投影缺失，不许自己编一张卡。
+	Interaction *InteractionView `json:"interaction,omitempty"`
 }
 
 // JobEventPayload 是 job.started / job.finished 的载荷。

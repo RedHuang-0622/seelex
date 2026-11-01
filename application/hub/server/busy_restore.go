@@ -43,6 +43,10 @@ type BusyRestoreReport struct {
 	// Approvals / Jobs 是重建回来的**未结案**事实条数。
 	Approvals int `json:"approvals"`
 	Jobs      int `json:"jobs"`
+	// Prompts 是其中**连可读投影一起重建出来**的审批笔数（v3 起
+	// approval.opened 载荷带 interaction）。Prompts < Approvals 说明盘上有
+	// 老数据：那些待批卡重启后能看见"在等人"，但渲染不出 question/options。
+	Prompts int `json:"prompts"`
 	// Failures 是逐会话的读失败（单条损坏不影响其余，也不阻断启动）。
 	Failures []string  `json:"failures,omitempty"`
 	At       time.Time `json:"at"`
@@ -108,15 +112,27 @@ func (s *Server) restoreBusyFacts(ctx context.Context) {
 			report.Jobs++
 		}
 		s.busyMu.Unlock()
+		// 待批卡的**可读投影**也要一起重建：只恢复 busy 位的话，重启后
+		// `session.snapshot.interaction` 是空的——板子说"有一笔审批在等人"，
+		// 却拿不出问题和选项，人和驱动都无从下手。
+		//
+		// 顺序：先 busy 记账、再投影。两者不在同一把锁里（投影自己的锁在
+		// noteInteractionPrompt 里），而重建发生在装配期（还没有宿主连上来），
+		// 不存在与实时上报抢同一格。
+		for _, prompt := range facts.Prompts {
+			view := prompt.Interaction
+			s.noteInteractionPrompt(entry.SessionID, prompt.DecisionID, &view)
+			report.Prompts++
+		}
 		if !facts.Empty() {
-			s.logf("busy 重建：session=%s approvals=%v jobs=%v（盘面未结案事实）",
-				entry.SessionID, facts.Approvals, facts.Jobs)
+			s.logf("busy 重建：session=%s approvals=%v jobs=%v prompts=%d（盘面未结案事实）",
+				entry.SessionID, facts.Approvals, facts.Jobs, len(facts.Prompts))
 		}
 	}
 	s.storeBusyRestore(report)
 	if report.Approvals > 0 || report.Jobs > 0 || len(report.Failures) > 0 {
-		s.logf("busy 重建完成：扫 %d 条时间线，审批 %d 笔、作业 %d 个，失败 %d 条",
-			report.Sessions, report.Approvals, report.Jobs, len(report.Failures))
+		s.logf("busy 重建完成：扫 %d 条时间线，审批 %d 笔（其中 %d 笔带投影）、作业 %d 个，失败 %d 条",
+			report.Sessions, report.Approvals, report.Prompts, report.Jobs, len(report.Failures))
 	}
 }
 
@@ -149,6 +165,52 @@ func (s *Server) appendBusyFact(ctx context.Context, sessionID, kind string, pay
 		s.logf("busy 事实落盘失败（session=%s kind=%s）：%v（重启后这一格会失真）",
 			sessionID, kind, err)
 		return false
+	}
+	return true
+}
+
+// emitApprovalFact 是审批事实的**落盘 + 推送**（wi-p5-approval-truth 缺口 ①）。
+//
+// 此前的形状是"只落盘、不推"：驱动侧的待批卡只能靠 `session.snapshot` 轮询，
+// 人在等一个已经开着的决策点时，界面毫无变化。审批事实与 job.started 一样是
+// 会话时间线上的**事实**，必须两条腿走：
+//
+//  1. 先落盘（`approval.opened/closed` 进事件库，重启可重建）；
+//  2. 再扇出（`event` 推送给所有观察者，method=event、payload.kind=approval.opened）。
+//
+// 顺序不能反：只推送没落盘的话，一次崩溃就把这张卡抹掉，驱动却已经把它画在
+// 人眼底下。落盘失败 → 不推（如实返回 false），调用方把 `durable:false` 报回去。
+func (s *Server) emitApprovalFact(ctx context.Context, sessionID, kind string, payload contracthub.ApprovalEventPayload) bool {
+	if !s.appendBusyFact(ctx, sessionID, kind, payload) {
+		return false
+	}
+	if s.opts.Push == nil {
+		// 没有扇出器的板子只能靠 pull：事实已落盘，读面和重启重建都还在。
+		return true
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		s.logf("审批事实推送编码失败（session=%s kind=%s）：%v", sessionID, kind, err)
+		return true
+	}
+	at := s.opts.Now().UTC()
+	// 推送载荷与 `host.append` 完全同形（HostEvent{kind,at,payload}）：
+	// 驱动侧对 approval.opened 与其它事件用同一套解析，不造第二种信封。
+	wire, err := json.Marshal(contracthub.HostEvent{Kind: kind, At: at, Payload: body})
+	if err != nil {
+		s.logf("审批事实信封编码失败（session=%s kind=%s）：%v", sessionID, kind, err)
+		return true
+	}
+	if _, err := s.opts.Push.Publish(ctx, apphub.Event{
+		SessionID: sessionID,
+		Kind:      apphub.PushKindEvent,
+		At:        at,
+		Payload:   wire,
+	}); err != nil {
+		// 落盘是真相：推不出去的观察者会经 replay / from_cursor 补齐，
+		// 所以这里只记一行，不改回执（回执里的 durable 说的是盘面）。
+		s.logf("审批事实推送失败（session=%s kind=%s）：%v（盘面已落，观察者下次 replay 补齐）",
+			sessionID, kind, err)
 	}
 	return true
 }

@@ -1,7 +1,9 @@
 package hub_test
 
 import (
+	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -9,31 +11,84 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-// 判据 5（契约侧）：ProtoVersion 升到 2，且**旧版本客户端握手得到
-// VERSION_UNSUPPORTED**——不是静默降级、不是"先试试看"。
-func TestProtoVersionTwoRejectsOldClientWithVersionUnsupported(t *testing.T) {
-	if hub.ProtoVersion != 2 {
-		t.Fatalf("ProtoVersion = %d，期望 2（新增 session.snapshot/session.history 必须升版）", hub.ProtoVersion)
+// 判据 4（契约侧，wi-p5-approval-truth）：ProtoVersion 升到 3，且**任何旧版本
+// 客户端握手都得到 VERSION_UNSUPPORTED**——不是静默降级、不是"先试试看"。
+//
+// 为什么 v2 也必须被拒：v3 给 ApprovalEventPayload 加了可选的 `interaction`
+// 投影。v2 的板子读不懂这个字段 → 待批卡"在但没选项"，人拍不了板；这种
+// 半懂状态比直接拒绝更难查，所以版本必须逐字相等。
+func TestProtoVersionThreeRejectsOldClientsWithVersionUnsupported(t *testing.T) {
+	if hub.ProtoVersion != 3 {
+		t.Fatalf("ProtoVersion = %d，期望 3（审批事实带投影、进推送流必须升版）", hub.ProtoVersion)
 	}
-	// 旧驱动（v1）发来的任何一条帧：帧层就拒绝，错误链带 VERSION_UNSUPPORTED 语义。
-	oldHello := []byte(`{"v":1,"id":"c1","method":"hello","params":{"install_id":"i-1"}}`)
-	if _, err := hub.DecodeFrame(oldHello); !errors.Is(err, hub.ErrVersionMismatch) {
-		t.Fatalf("旧版本帧未被拒绝：err = %v", err)
-	} else if !strings.Contains(err.Error(), hub.ErrCodeVersionUnsupported) {
-		t.Fatalf("版本拒绝的错误里没有 %s 语义：%v", hub.ErrCodeVersionUnsupported, err)
+	for _, version := range []int{1, 2} {
+		frame := []byte(`{"v":` + strconv.Itoa(version) + `,"id":"c1","method":"hello","params":{"install_id":"i-1"}}`)
+		if _, err := hub.DecodeFrame(frame); !errors.Is(err, hub.ErrVersionMismatch) {
+			t.Fatalf("v%d 帧未被拒绝：err = %v", version, err)
+		} else if !strings.Contains(err.Error(), hub.ErrCodeVersionUnsupported) {
+			t.Fatalf("v%d 的版本拒绝错误里没有 %s 语义：%v", version, hub.ErrCodeVersionUnsupported, err)
+		}
+		// 反向：编码侧同样不许把旧版本帧写出去。
+		if _, err := hub.EncodeFrame(hub.Frame{V: version, Method: hub.MethodHello}); !errors.Is(err, hub.ErrVersionMismatch) {
+			t.Fatalf("编码 v%d 帧未被拒绝：%v", version, err)
+		}
 	}
-	// 反向：新驱动写 v1 帧同样不该出线（编码侧拦）。
-	if _, err := hub.EncodeFrame(hub.Frame{V: 1, Method: hub.MethodHello}); !errors.Is(err, hub.ErrVersionMismatch) {
-		t.Fatalf("编码旧版本帧未被拒绝：%v", err)
+	// 本版本帧正常（含本轮新增/沿用的两个只读方法）。
+	if _, err := hub.DecodeFrame([]byte(`{"v":3,"id":"c2","method":"session.snapshot","params":{"session_id":"s1"}}`)); err != nil {
+		t.Fatalf("v3 帧被拒绝：%v", err)
 	}
-	// 新版本帧正常。
-	if _, err := hub.DecodeFrame([]byte(`{"v":2,"id":"c2","method":"session.snapshot","params":{"session_id":"s1"}}`)); err != nil {
-		t.Fatalf("v2 帧被拒绝：%v", err)
-	}
-	// 旧板子的身份（proto_version=1）与当前二进制不兼容：HubUPID.Validate 显式拒绝。
-	stale := hub.HubUPID{InstallID: "i-1", PID: 1, StartedAt: time.Now(), BootID: "b-1", ProtoVersion: 1}
+	// 旧板子的身份（proto_version=2）与当前二进制不兼容：HubUPID.Validate 显式拒绝。
+	stale := hub.HubUPID{InstallID: "i-1", PID: 1, StartedAt: time.Now(), BootID: "b-1", ProtoVersion: 2}
 	if err := stale.Validate(); err == nil {
-		t.Fatal("proto_version=1 的 HubUPID 通过校验：版本漂移必须显式失败")
+		t.Fatal("proto_version=2 的 HubUPID 通过校验：版本漂移必须显式失败")
+	}
+}
+
+// 判据 3（契约侧）：审批事实的载荷能带**可读投影**，并且重放扫描能把它折回来。
+//
+// 这是"hub 重启后待批投影重建不出来"（缺口 ③）在契约层的判据：只有
+// ApprovalEventPayload 带上 interaction，OpenBusyFacts 才拿得到 question/options。
+func TestApprovalPayloadCarriesProjectionThroughReplay(t *testing.T) {
+	payload, err := json.Marshal(hub.ApprovalEventPayload{
+		DecisionID: "dec-1",
+		Interaction: &hub.InteractionView{
+			ID: "dec-1", Question: "允许写主工作区吗？", Risk: "high", ToolName: "bash",
+			Options: []hub.InteractionOption{{ID: "approve", Label: "同意"}, {ID: "deny", Label: "拒绝"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("编码载荷: %v", err)
+	}
+	facts := hub.OpenBusyFacts([]hub.JournalEvent{
+		{Seq: 1, Kind: hub.HostEventApprovalOpened, Payload: payload},
+	})
+	if len(facts.Approvals) != 1 || facts.Approvals[0] != "dec-1" {
+		t.Fatalf("未结案审批 = %v，期望 [dec-1]", facts.Approvals)
+	}
+	if len(facts.Prompts) != 1 {
+		t.Fatalf("带投影的审批 = %d 条，期望 1（投影没随载荷回来）", len(facts.Prompts))
+	}
+	prompt := facts.Prompts[0]
+	if prompt.DecisionID != "dec-1" || prompt.Interaction.Question != "允许写主工作区吗？" {
+		t.Fatalf("重建出的投影 = %+v", prompt)
+	}
+	if len(prompt.Interaction.Options) != 2 || prompt.Interaction.Options[0].ID != "approve" {
+		t.Fatalf("重建出的选项表 = %+v（顺序即界面顺序）", prompt.Interaction.Options)
+	}
+	// 老数据（只有 decision_id）：仍在 Approvals 里，但**不许**伪造投影。
+	legacy := hub.OpenBusyFacts([]hub.JournalEvent{
+		{Seq: 1, Kind: hub.HostEventApprovalOpened, Payload: []byte(`{"decision_id":"dec-old"}`)},
+	})
+	if len(legacy.Approvals) != 1 || len(legacy.Prompts) != 0 {
+		t.Fatalf("老数据重建 = %+v，期望只有身份、没有投影", legacy)
+	}
+	// 结案后两样都消失（不能留下一条"结案了但卡还在"的记录）。
+	closed := hub.OpenBusyFacts([]hub.JournalEvent{
+		{Seq: 1, Kind: hub.HostEventApprovalOpened, Payload: payload},
+		{Seq: 2, Kind: hub.HostEventApprovalClosed, Payload: []byte(`{"decision_id":"dec-1","option_id":"approve"}`)},
+	})
+	if len(closed.Approvals) != 0 || len(closed.Prompts) != 0 {
+		t.Fatalf("结案后仍留 = %+v", closed)
 	}
 }
 

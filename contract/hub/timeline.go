@@ -153,6 +153,20 @@ type BusyFacts struct {
 	Approvals []string
 	// Jobs 是还没报收口的作业句柄。
 	Jobs []string
+	// Prompts 是那些**载荷里带了可读投影**的未结案审批（v3 起 approval.opened
+	// 会带 `interaction`）。与 Approvals 是同一次扫描的两面：Approvals 说"这笔在
+	// 等人"（busy 判定用），Prompts 说"它在问什么、有哪些选项"（读面用）。
+	//
+	// 为什么不是一一对应：老数据只有 decision_id。那种审批重启后仍然可见
+	// （Approvals 里还在），但重建不出选项表——这个差别必须留在类型里，
+	// 不能让读面拿一个零值 `InteractionView` 假装投影还在。
+	Prompts []BusyPrompt
+}
+
+// BusyPrompt 是一笔未结案审批的可读投影（重建 `session.snapshot.interaction` 用）。
+type BusyPrompt struct {
+	DecisionID  string
+	Interaction InteractionView
 }
 
 // Empty 报告这次扫描是否没有留下任何未结案事实。
@@ -173,13 +187,15 @@ func OpenBusyFacts(events []JournalEvent) BusyFacts {
 
 	approvals := make(map[string]struct{})
 	var approvalOrder []string
+	prompts := make(map[string]InteractionView)
 	jobs := make(map[string]struct{})
 	var jobOrder []string
 
 	for _, event := range ordered {
 		switch event.Kind {
 		case HostEventApprovalOpened:
-			id := decodeDecisionID(event.Payload)
+			payload := decodeApprovalPayload(event.Payload)
+			id := payload.DecisionID
 			if id == "" {
 				continue
 			}
@@ -188,8 +204,15 @@ func OpenBusyFacts(events []JournalEvent) BusyFacts {
 			}
 			approvals[id] = struct{}{}
 			approvalOrder = append(approvalOrder, id)
+			if payload.Interaction != nil {
+				// 只留**首次** open 带来的投影：同一笔后来再开（重报）不改写它，
+				// 与"重复 opened 只留最早一条"同一口径。
+				prompts[id] = *payload.Interaction
+			}
 		case HostEventApprovalClosed:
-			delete(approvals, decodeDecisionID(event.Payload))
+			id := decodeDecisionID(event.Payload)
+			delete(approvals, id)
+			delete(prompts, id)
 		case HostEventJobStarted:
 			handle := decodeHandle(event.Payload)
 			if handle == "" {
@@ -209,6 +232,9 @@ func OpenBusyFacts(events []JournalEvent) BusyFacts {
 	for _, id := range approvalOrder {
 		if _, open := approvals[id]; open {
 			facts.Approvals = append(facts.Approvals, id)
+			if interaction, hasProjection := prompts[id]; hasProjection {
+				facts.Prompts = append(facts.Prompts, BusyPrompt{DecisionID: id, Interaction: interaction})
+			}
 		}
 	}
 	for _, handle := range jobOrder {
@@ -219,17 +245,23 @@ func OpenBusyFacts(events []JournalEvent) BusyFacts {
 	return facts
 }
 
-// decodeDecisionID 取审批载荷里的 decision_id（解不出来返回空串 = 这条事实没有身份，
+// decodeApprovalPayload 解一条审批载荷（解不出来返回零值 = 这条事实没有身份，
 // 不猜它属于哪一笔）。
-func decodeDecisionID(payload json.RawMessage) string {
+func decodeApprovalPayload(payload json.RawMessage) ApprovalEventPayload {
 	if len(payload) == 0 {
-		return ""
+		return ApprovalEventPayload{}
 	}
 	var shape ApprovalEventPayload
 	if err := json.Unmarshal(payload, &shape); err != nil {
-		return ""
+		return ApprovalEventPayload{}
 	}
-	return shape.DecisionID
+	return shape
+}
+
+// decodeDecisionID 取审批载荷里的 decision_id（解不出来返回空串 = 这条事实没有身份，
+// 不猜它属于哪一笔）。
+func decodeDecisionID(payload json.RawMessage) string {
+	return decodeApprovalPayload(payload).DecisionID
 }
 
 // decodeHandle 取作业载荷里的句柄。

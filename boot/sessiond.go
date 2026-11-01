@@ -189,7 +189,12 @@ func (a *SessiondApp) Serve() error {
 		// 注册后接线作业上报口：作业起/止立刻变成板上的 busy 事实（先落盘，再推），
 		// 并把"注册前就在跑的作业"补报一遍（宿主重连时板子不会漏掉它们）。
 		AfterRegister: func(host *SessiondHost) error {
-			return a.wireJobReporter(host, assembly)
+			if err := a.wireJobReporter(host, assembly); err != nil {
+				return err
+			}
+			// 审批事实的上报口：与作业同一时机接线（注册后 = 管道已就绪），
+			// 但它走的是 broker 的**叠加**观察面，不占 GUI 记账的槽位。
+			return a.wireApprovalReporter(host, assembly)
 		},
 	})
 	if err != nil {

@@ -24,4 +24,13 @@ package hub
 //     已上线的 36 个方法名、帧字段与 13 个错误码**零改动**（只加不删，D25）；
 //     `interaction.answer` 早就在 v1 的方法表里，本轮只是把它从"声明未实现"
 //     接到真的裁决，**不构成**升版理由。
-const ProtoVersion = 2
+//   - v3：**审批事实成为单一真相面**（P5 `wi-p5-approval-truth`）。
+//     `ApprovalEventPayload`（`hostevents.go`）新增**可选**字段 `interaction`
+//     （`InteractionView` 的可读投影：question/options/risk/tool/preview/timeout），
+//     `approval.opened/closed` 也由此进入推送流。升版理由：这个字段是**跨进程
+//     事实的一部分**——板子重启后要靠它把待批卡重建出来（只带 decision_id 时
+//     `session.snapshot` 的 `interaction` 只能为空，人拍不了板）；旧板子读不懂
+//     它就会静默丢投影，变成"卡在但没选项"，所以必须显式拒绝而不是降级。
+//     依旧是**只加不删**：方法名一张未动，帧头、身份、13 个错误码零改动，
+//     `interaction` 缺席的老宿主照旧能被接受（重建不出选项表，但事实在）。
+const ProtoVersion = 3

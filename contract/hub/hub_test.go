@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -102,7 +103,7 @@ func TestHubUPIDValidateRejectsMissingBootID(t *testing.T) {
 
 // 判据 3 前半：反序列化未知字段被忽略且不失败。
 func TestDecodeFrameIgnoresUnknownFields(t *testing.T) {
-	line := []byte(`{"v":2,"id":"c1","method":"turn.on","params":{"session_id":"s1"},"future_field":{"x":1},"trace_id":"t-9"}`)
+	line := []byte(fmt.Sprintf(`{"v":%d,"id":"c1","method":"turn.on","params":{"session_id":"s1"},"future_field":{"x":1},"trace_id":"t-9"}`, hub.ProtoVersion))
 	frame, err := hub.DecodeFrame(line)
 	if err != nil {
 		t.Fatalf("未知字段导致解码失败：%v", err)
@@ -125,7 +126,7 @@ func TestDecodeFrameIgnoresUnknownFields(t *testing.T) {
 
 // 判据 3 后半：未知 method 返回显式错误，不得静默成功。
 func TestDecodeFrameRejectsUnknownMethod(t *testing.T) {
-	line := []byte(`{"v":2,"id":"c2","method":"turn.explode","params":{}}`)
+	line := []byte(fmt.Sprintf(`{"v":%d,"id":"c2","method":"turn.explode","params":{}}`, hub.ProtoVersion))
 	frame, err := hub.DecodeFrame(line)
 	if err == nil {
 		t.Fatalf("未知方法被静默接受：%+v", frame)

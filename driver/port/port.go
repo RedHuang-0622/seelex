@@ -129,9 +129,15 @@ func (p Push) IsEvent() bool { return p.Method == PushEvent }
 
 // HostEventView 是 `event` 推送里那条宿主事件（板的载荷套了一层）。
 type HostEventView struct {
-	// Kind 取值见 `contract/hub.HostEventKinds()`：
+	// Kind 取值见 `contract/hub.HostEventKinds()`：回合事件
 	// turn.started / item.delta / turn.completed / turn.interrupted /
-	// turn.failed / notice。
+	// turn.failed / notice，以及**事实类**事件
+	// approval.opened / approval.closed / job.started / job.finished。
+	//
+	// 后两种（wi-p5-approval-truth 起）是驱动侧**不经 pull** 也能拿到待批卡的
+	// 通道：`approval.opened` 的 payload 是 `contract/hub.ApprovalEventPayload`，
+	// 带 decision_id 与可选的 interaction 投影（question/options/risk/…）。
+	// 投影缺席 = 老宿主/老数据，驱动必须如实显示"投影缺失"，不许自己编一张卡。
 	Kind    string
 	At      string
 	Payload json.RawMessage
