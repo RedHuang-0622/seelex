@@ -34,14 +34,23 @@ func testHubUPID() contracthub.HubUPID {
 type harness struct {
 	t      *testing.T
 	path   string
-	index  *apphub.MemoryIndex
+	index  apphub.SessionIndex
 	server *Server
 	done   chan error
 }
 
+// newHarness 是 P1 索引类判据的装配：固定时钟 + 内存租约（与持久实现同端口）。
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	index := apphub.NewMemoryIndex()
+	leases := apphub.NewMemoryLeases()
+	leases.Now = func() time.Time { return fixedNow }
+	return newHarnessWith(t, apphub.NewMemoryIndex(), leases, func() time.Time { return fixedNow })
+}
+
+// newHarnessWith 允许换索引/租约实现与时钟：租约判据要能打在**真实持久 epoch** 上，
+// 也要能把时间推过 TTL 看接管。
+func newHarnessWith(t *testing.T, index apphub.SessionIndex, leases apphub.LeaseArbiter, now func() time.Time) *harness {
+	t.Helper()
 	path := uniqueTestPipePath(t)
 	listener, err := Listen(path)
 	if err != nil {
@@ -50,8 +59,9 @@ func newHarness(t *testing.T) *harness {
 	srv, err := New(Options{
 		Hub:      testHubUPID(),
 		Index:    index,
+		Leases:   leases,
 		Listener: listener,
-		Now:      func() time.Time { return fixedNow },
+		Now:      now,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -267,7 +277,7 @@ func TestNotImplementedMethodsAreExplicit(t *testing.T) {
 	for _, method := range []string{
 		contracthub.MethodTurnOn,
 		contracthub.MethodObserverRegister,
-		contracthub.MethodHostRegister,
+		contracthub.MethodHostDeliver,
 	} {
 		reply := c.request(method, map[string]any{})
 		expectCode(t, reply, LocalCodeMethodNotImplemented)
@@ -298,7 +308,16 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 	if !result.Hub.Equal(testHubUPID()) {
 		t.Errorf("hello.hub=%+v want %+v", result.Hub, testHubUPID())
 	}
-	want := []string{"board.state", "hello", "session.create", "session.list"}
+	want := []string{
+		"board.state",
+		"hello",
+		"host.append",
+		"host.deregister",
+		"host.heartbeat",
+		"host.register",
+		"session.create",
+		"session.list",
+	}
 	if len(result.Implemented) != len(want) {
 		t.Fatalf("implemented=%v want %v", result.Implemented, want)
 	}

@@ -15,7 +15,7 @@ import (
 
 // methodHandler 是一个方法的处理器。第二个返回值非 nil 即显式拒绝——
 // 「没有副作用地返回空 result」在这个类型里写不出来，这样才谈得上「不得静默成功」。
-type methodHandler func(ctx context.Context, s *Server, frame contracthub.Frame) (any, *contracthub.ProtocolError)
+type methodHandler func(ctx context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError)
 
 // methodHandlers 是本里程碑真正接了线的方法。这个表是**白名单**：
 // 不在这里的契约方法一律回 METHOD_NOT_IMPLEMENTED（见 dispatch）。
@@ -23,6 +23,13 @@ var methodHandlers = map[string]methodHandler{
 	contracthub.MethodSessionList:   handleSessionList,
 	contracthub.MethodSessionCreate: handleSessionCreate,
 	contracthub.MethodBoardState:    handleBoardState,
+
+	// 宿主面（wi-p1-lease）：写权申请 / 续租 / 写闸门 / 交还。
+	// 接的是 application/hub.LeaseArbiter，epoch 真相仍在 store（D9）。
+	contracthub.MethodHostRegister:   handleHostRegister,
+	contracthub.MethodHostHeartbeat:  handleHostHeartbeat,
+	contracthub.MethodHostAppend:     handleHostAppend,
+	contracthub.MethodHostDeregister: handleHostDeregister,
 }
 
 // ImplementedMethods 返回真会执行的方法名（升序）。
@@ -45,7 +52,7 @@ type sessionListResult struct {
 	Count    int                        `json:"count"`
 }
 
-func handleSessionList(ctx context.Context, s *Server, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+func handleSessionList(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	entries, err := s.opts.Index.List(ctx)
 	if err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "读索引失败: "+err.Error(),
@@ -72,7 +79,7 @@ type sessionCreateResult struct {
 	Created bool                     `json:"created"`
 }
 
-func handleSessionCreate(ctx context.Context, s *Server, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params sessionCreateParams
 	if err := json.Unmarshal(paramsOrEmpty(frame), &params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "session.create 参数无法解析: "+err.Error(),
@@ -128,7 +135,7 @@ type boardStateResult struct {
 	GeneratedAt  string                     `json:"generated_at"`
 }
 
-func handleBoardState(ctx context.Context, s *Server, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+func handleBoardState(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	entries, err := s.opts.Index.List(ctx)
 	if err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "读索引失败: "+err.Error(),

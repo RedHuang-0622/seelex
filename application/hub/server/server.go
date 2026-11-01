@@ -47,6 +47,11 @@ type Options struct {
 	Hub contracthub.HubUPID
 	// Index 是会话索引（派生数据）。P1 只读 + 索引类方法落在这里。
 	Index apphub.SessionIndex
+	// Leases 是每会话写权的仲裁端口（wi-p1-lease）。P1 的约定：
+	// **nil = 未装配**（hub 不知道数据根），此时 host.register/heartbeat/append/
+	// deregister 一律显式回 METHOD_NOT_IMPLEMENTED 并说明缺 `--store-path`——
+	// 绝不退化成"内存里记一个 epoch 先跑起来"（D9：epoch 只能在 store）。
+	Leases apphub.LeaseArbiter
 	// Listener 由 boot 装配（Windows 命名管道 / Unix 域套接字）。
 	Listener Listener
 	// Now 可注入，便于测试 hello 与 board.state 的时间戳；nil 用 time.Now。
@@ -64,6 +69,17 @@ type Server struct {
 	closeOne sync.Once
 	conns    map[io.Closer]struct{}
 	wg       sync.WaitGroup
+
+	// hostMu 保护 hosts：**路由表**（哪条连接被告知持有哪一版租约），不是 epoch 真相。
+	// 撤销推送需要一个收件人，所以必须记住"谁在这条管子上"；写权判定则一律问 store。
+	hostMu sync.Mutex
+	hosts  map[string]map[*connState]hostBinding
+}
+
+// hostBinding 是"这条连接被告知持有这一版租约"的路由项（来源只有 store 的授予结果）。
+type hostBinding struct {
+	upid       contracthub.UPID
+	lastSeenAt time.Time
 }
 
 // New 校验并装配服务端。调用方拿到后必须起 Serve（或直接丢弃并 Close）。
@@ -80,7 +96,11 @@ func New(opts Options) (*Server, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &Server{opts: opts, conns: make(map[io.Closer]struct{})}, nil
+	return &Server{
+		opts:  opts,
+		conns: make(map[io.Closer]struct{}),
+		hosts: make(map[string]map[*connState]hostBinding),
+	}, nil
 }
 
 // Serve 是 accept 循环，阻塞到 Close。正常关闭返回 nil（不是错误）。
@@ -155,13 +175,22 @@ func (s *Server) untrack(conn io.ReadWriteCloser) {
 // 但放在单独结构里，P3 的背压/游标才有地方落。
 type connState struct {
 	hello *helloParams
+	// writer 是本连接的写口（回执 + 板 → 宿主的主动推送；FrameWriter 自带互斥，
+	// 所以在别的 goroutine 里推 lease_revoked 不会把回执帧劈开）。
+	writer *contracthub.FrameWriter
 }
+
+// hostConnState 返回 nil 安全的连接身份（处理器拿不到连接时按"无路由"处理）。
+func hostConnState(conn *connState) *connState { return conn }
 
 func (s *Server) serveConn(conn io.ReadWriteCloser) {
 	defer conn.Close()
 	reader := contracthub.NewFrameReader(conn)
 	writer := contracthub.NewFrameWriter(conn)
-	state := &connState{}
+	state := &connState{writer: writer}
+	// 连接结束：只摘路由，**不释放租约**。断线可能只是管道坏了，静默放权会让
+	// 两个宿主都以为自己能写；租约到期由 TTL 负责（D10）。
+	defer s.dropHost(state)
 	for {
 		frame, err := reader.ReadFrame()
 		if err != nil {
@@ -237,7 +266,7 @@ func (s *Server) dispatch(state *connState, frame contracthub.Frame) (any, *cont
 			fmt.Sprintf("方法 %q 在本里程碑未实现", frame.Method),
 			notImplementedRemedy(frame.Method)), false
 	}
-	result, err := handler(context.Background(), s, frame)
+	result, err := handler(context.Background(), s, hostConnState(state), frame)
 	if err != nil {
 		return nil, err, false
 	}

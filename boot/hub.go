@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/store"
 )
 
 // ErrRuntimeNotWired 表示「入口、参数、装配都在位，但运行时还没接线」。
@@ -45,6 +48,15 @@ type HubOptions struct {
 	DebugEndpoint string
 	// Index 注入会话索引实现。空则用内存索引（P1 的派生数据实现）。
 	Index apphub.SessionIndex
+	// StorePath 是数据根里的会话目录（与主程序 `-store` 同一口径：
+	// `<dataRoot>/sessions`）。给定后 hub 用 **store 的持久 epoch 行** 仲裁写权
+	// （`<dataRoot>/sessions-json/lease/…`，与 sessiond 同一个根）。
+	// 留空 = 不装配租约仲裁：`host.register/heartbeat/append/deregister` 会显式回
+	// METHOD_NOT_IMPLEMENTED。**不猜默认路径**是刻意的：猜错就是在错的根上发 epoch，
+	// 两个宿主会拿到同一个期号（D9/D12）。
+	StorePath string
+	// Leases 直接注入仲裁实现（测试/装配方用）；非空时优先于 StorePath。
+	Leases apphub.LeaseArbiter
 	// Now 可注入时钟；nil 用 time.Now。
 	Now func() time.Time
 	// BootID 可注入启动标识；空则探测（Windows 用开机时长，Linux 用 boot_id）。
@@ -63,6 +75,7 @@ type HubApp struct {
 	lock      *instanceLock
 	endpoint  HubEndpoint
 	index     apphub.SessionIndex
+	leases    apphub.LeaseArbiter
 	server    *hubsrv.Server
 
 	shutdownOnce sync.Once
@@ -147,9 +160,16 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	if index == nil {
 		index = apphub.NewMemoryIndex()
 	}
+	leases, err := resolveLeases(opts)
+	if err != nil {
+		_ = listener.Close()
+		release()
+		return nil, err
+	}
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:      hubUPID,
 		Index:    index,
+		Leases:   leases,
 		Listener: listener,
 		Now:      opts.Now,
 		Out:      opts.Out,
@@ -167,7 +187,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	}
 	app := &HubApp{
 		opts: opts, stateDir: stateDir, installID: installID, hub: hubUPID,
-		lock: lock, endpoint: endpoint, index: index, server: serving,
+		lock: lock, endpoint: endpoint, index: index, leases: leases, server: serving,
 	}
 	fmt.Fprintf(opts.Out, "seelex-hub 就绪：pipe=%s pid=%d proto=v%d install=%s\n",
 		pipePath, endpoint.PID, endpoint.ProtoVersion, installID)
@@ -177,6 +197,31 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	}
 	return app, nil
 }
+
+// resolveLeases 选租约仲裁实现：显式注入 > StorePath 指向的持久 epoch > 未装配。
+//
+// 第三种情况是**有意的拒绝**而不是降级：hub 内存里存一份 epoch 会让"重启丢了
+// epoch 就双写"（D9 的原话），所以宁可不仲裁，也不假装仲裁。
+func resolveLeases(opts HubOptions) (apphub.LeaseArbiter, error) {
+	if opts.Leases != nil {
+		return opts.Leases, nil
+	}
+	storePath := strings.TrimSpace(opts.StorePath)
+	if storePath == "" {
+		return nil, nil
+	}
+	// 与 boot.InitStore 同一口径：epoch 根 = `<filepath.Dir(StorePath)>/sessions-json`，
+	// 即 jsonRepository.root。用 Config.Normalize 求它而不是自己拼字符串：
+	// 拼错了就是一个"看起来对"的第二个数据根。
+	config, err := store.Config{}.Normalize(filepath.Dir(storePath))
+	if err != nil {
+		return nil, fmt.Errorf("boot: hub 租约数据根: %w", err)
+	}
+	return store.NewLeaseArbiter(store.NewLeaseEpochStore(config.Path)), nil
+}
+
+// Leases 返回装配的租约仲裁端口（nil = 未装配；测试与诊断用）。
+func (a *HubApp) Leases() apphub.LeaseArbiter { return a.leases }
 
 // Serve 是 hub 的常驻循环（accept + 每连接一个 goroutine），阻塞到 Shutdown。
 func (a *HubApp) Serve() error {
@@ -267,8 +312,8 @@ func HubSelfCheck(opts HubOptions) (Health, error) {
 // Health 返回本进程自检读数：不依赖外部服务，只描述自己。
 func (a *HubApp) Health() Health {
 	return NewHealth("seelex-hub", a.opts.Version, false,
-		"P1（wi-p1-index）已接线：单实例锁 / endpoint 发现 / hello 握手 / session.list·session.create·board.state",
-		"未接线：观察者推送 wi-p1-push、租约 RPC wi-p1-lease、会话宿主 P2——这些方法会显式回 METHOD_NOT_IMPLEMENTED",
+		"P1 已接线：单实例锁 / endpoint 发现 / hello 握手 / session.list·session.create·board.state / host.register·heartbeat·append·deregister（写权租约）",
+		"未接线：观察者推送 wi-p1-push、会话宿主 P2——这些方法会显式回 METHOD_NOT_IMPLEMENTED；hub 未给 --store-path 时租约也不仲裁",
 		"--health 只做自检，不抢单实例锁、不发布 endpoint",
 		"pipe="+a.endpoint.Pipe+" pid="+fmt.Sprint(a.endpoint.PID)+" boot_id="+a.endpoint.BootID)
 }

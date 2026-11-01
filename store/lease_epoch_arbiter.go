@@ -27,12 +27,13 @@ import (
 // 不 import application/hub；端口一致性靠编译期断言反钉（见 lease_epoch_test.go），
 // 这样 application 层换接口时先崩测试，而不是运行期悄悄不再满足端口。
 
-// 端口级失败判据（store 侧身份）。它们回答"为什么失败"；其中两个有线上身份的
+// 端口级失败判据（store 侧身份）。它们回答"为什么失败"；其中三个有线上身份的
 // （`LEASE_HELD` / `EPOCH_STALE`）额外用 contract/hub 的协议码包一层，让 P1 的 RPC 层
 // 直接 `contracthub.ErrorCodeOf(err)` 就能拿到 code，不需要再维护一张
 // "store 错误 → 协议码"的映射表（多一张表就是多一处会漂移的口径）。
-// `ErrLeaseNotFound` 故意**不带**协议码：它是"本会话现有无有效租约"的本地判断，
-// 不是"会话不存在"（SESSION_NOT_FOUND）这个事实，映射留给 RPC 层按上下文决定。
+// `ErrLeaseNotFound` 是"本会话现有无有效租约"的本地判断，不是"会话不存在"
+// （SESSION_NOT_FOUND）这个事实；它在**要求写权**的路径上一律包成 `EPOCH_STALE`
+// （见 leaseNoLiveLease），只有 `errors.Is` 还能把它从 cause 里分出来。
 var (
 	// ErrLeaseHeld 表示该会话已有有效租约，且持有者不是本次申请者。
 	ErrLeaseHeld = errors.New("session storage: lease held by another upid")
@@ -47,6 +48,19 @@ var (
 // leaseFailure 把 store 判据包装成带协议码的错误（errors.Is 仍能穿透到 cause）。
 func leaseFailure(code, message string, cause error) error {
 	return contracthub.WrapProtocolError(code, message, cause)
+}
+
+// leaseNoLiveLease 把"本会话当前没有有效租约"包成线上身份 `EPOCH_STALE`。
+//
+// 口径（wi-p1-lease 定的）：对**任何要求写权的调用**（续租 / 交还 / 写权查询），
+// "没有有效租约（从未授予、已释放、已过期）"与"epoch 落后"在对端是同一句话——
+// 你手上这份写权已失效，**用 epoch=0 重新 Acquire 拿 旧+1**。分成两个线上码只会让
+// 每个宿主各写一套处理，且驱动无从知道"要不要重新注册"。
+//
+// cause 仍是 `ErrLeaseNotFound`：本地诊断照样能用 `errors.Is` 区分"过期/释放"与
+// "真的落后"，RPC 层也不需要在文案上做猜测（§4 wi-p1-lease：不得把端口错误直接吐给对端）。
+func leaseNoLiveLease(format string, args ...any) error {
+	return contracthub.WrapProtocolError(contracthub.ErrCodeEpochStale, fmt.Sprintf(format, args...), ErrLeaseNotFound)
 }
 
 // LeaseArbiter 是 `application/hub.LeaseArbiter` 的存储侧实现（持久 epoch + 仲裁）。
@@ -171,15 +185,15 @@ func (arbiter *LeaseArbiter) Renew(_ context.Context, upid contracthub.UPID, exp
 				fmt.Sprintf("renew epoch %d, current epoch %d", upid.Epoch, current.Epoch), ErrLeaseStale)
 		}
 		if current.Holder == nil {
-			return current, ErrLeaseNotFound
+			return current, leaseNoLiveLease("session %q has no lease holder; re-acquire with epoch 0", upid.SessionID)
 		}
 		if !current.HeldByRun(leaseRunKey(upid)) {
 			return current, leaseFailure(contracthub.ErrCodeLeaseHeld,
 				"session is held by "+current.Holder.Key, ErrLeaseHeld)
 		}
 		if current.Expired(now) {
-			return current, fmt.Errorf("%w: expired at %s", ErrLeaseNotFound,
-				current.ExpiresAt.Format(time.RFC3339Nano))
+			return current, leaseNoLiveLease("lease of session %q expired at %s; re-acquire with epoch 0",
+				upid.SessionID, current.ExpiresAt.Format(time.RFC3339Nano))
 		}
 		current.RenewedAt = now
 		// 到期时间只前进不后退：调用方给的 TTL 变短不该让人提前失去写权。
@@ -208,7 +222,7 @@ func (arbiter *LeaseArbiter) Release(_ context.Context, upid contracthub.UPID) e
 				fmt.Sprintf("release epoch %d, current epoch %d", upid.Epoch, current.Epoch), ErrLeaseStale)
 		}
 		if current.Holder == nil {
-			return current, ErrLeaseNotFound
+			return current, leaseNoLiveLease("session %q has no lease holder; re-acquire with epoch 0", upid.SessionID)
 		}
 		if !current.HeldByRun(leaseRunKey(upid)) {
 			return current, leaseFailure(contracthub.ErrCodeLeaseHeld,
@@ -233,16 +247,16 @@ func (arbiter *LeaseArbiter) Current(_ context.Context, sessionID string) (contr
 	row, err := arbiter.epochs.Read(sessionID)
 	if err != nil {
 		if errors.Is(err, ErrLeaseEpochNotFound) {
-			return contracthub.Lease{}, ErrLeaseNotFound
+			return contracthub.Lease{}, leaseNoLiveLease("session %q has no lease epoch row", sessionID)
 		}
 		return contracthub.Lease{}, err
 	}
 	if row.Holder == nil {
-		return contracthub.Lease{}, ErrLeaseNotFound
+		return contracthub.Lease{}, leaseNoLiveLease("session %q has no lease holder", sessionID)
 	}
 	lease := leaseEpochLeaseOf(row)
 	if row.Expired(arbiter.now()) {
-		return lease, fmt.Errorf("%w: expired at %s", ErrLeaseNotFound,
+		return lease, leaseNoLiveLease("lease of session %q expired at %s", sessionID,
 			row.ExpiresAt.Format(time.RFC3339Nano))
 	}
 	return lease, nil

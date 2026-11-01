@@ -1,0 +1,536 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+)
+
+// lease.go — 租约仲裁的 RPC 面（实施规格 §1 D9/D12/D15、§4 wi-p1-lease）。
+//
+// 这一层只做三件事，**不做**第四件：
+//  1. 把 `host.register/heartbeat/append/deregister` 接到 `application/hub.LeaseArbiter`；
+//  2. 把仲裁判据翻成线上 13 码之一（`LEASE_HELD` / `EPOCH_STALE` / `SESSION_NOT_FOUND`），
+//     不把端口错误的措辞直接吐给对端；
+//  3. 在**授予新 epoch 的那一刻**向旧持有者推 `host.lease_revoked`。
+//
+// 不做的是：**在 hub 内存里存一份 epoch 真相**（D9）。本文件的 `hosts` 表只是
+// "哪条连接被告知持有哪一版租约"的路由表（撤销推送要有个收件人），它从不参与
+// "谁是写者"的判定——每一次判定都问 store（`Acquire`/`Renew`/`Current`），
+// 内存里没有任何可以领先或落后于盘的 epoch 值。
+
+// 租约定参（实施规格 §1 D28，wi-p1-lease 定的两个常量）。
+//
+// 依据（为什么是这两个数）：
+//   - **`LeaseTTL = 30s`**：它同时是"崩溃到可接管"的最坏等待上界。P2 的判据是
+//     "`kill -9` 宿主后 30s 内接管"（§4 `wi-p2-recover`），把 TTL 定成 30s 之后，
+//     "租约到期即可接管"与那条判据是同一个数字，不需要再引入"判活"这条捷径
+//     （D10 禁止用 PID 判活：PID 会复用，判活判错就是双写）。
+//   - **`HeartbeatInterval = LeaseTTL / 3 = 10s`**：三次机会——单次心跳丢包/调度
+//     抖动不至于失权，而连续两次失约仍留一次。这个"TTL/3"不是新发明的口径：
+//     `store/root/data_root_lock.go` 的数据根锁心跳就是 `stale_after/3` 并夹在
+//     10s–120s（文件头第 2 条），10s 恰好落在它的下限。两套租约用同一个续租
+//     节奏，运维只需要记一个数。
+//
+// 定参的**边界**：TTL 不接受对端指定（`host.register` 的参数里没有 ttl 字段）。
+// 允许宿主报 TTL 等于让"我不想被接管"变成一个可以自己声明的权利。
+const (
+	// LeaseTTL 是一版写权租约的有效期；过期即无持有者，接管方以 epoch=0 拿 旧+1。
+	LeaseTTL = 30 * time.Second
+	// HeartbeatInterval 是宿主应发的续租间隔（= LeaseTTL/3）。
+	HeartbeatInterval = LeaseTTL / 3
+)
+
+// LeaseRevokeReasonTakenOver 是 `host.lease_revoked` 的唯一理由（P1）：
+// 另一份申请拿到了更大的 epoch，被撤销的一方从现在起写任何东西都会是 EPOCH_STALE。
+const LeaseRevokeReasonTakenOver = "taken_over"
+
+// LocalCodeLeaseInternal 是**本地**拒绝码（不在 13 个协议码内）：仲裁器返回了
+// 一个既不是协议错误、也不是端口 sentinel 的失败。这种失败不允许被冒充成
+// `LEASE_HELD`/`EPOCH_STALE`——错报会让驱动重试或放弃一个其实没结论的请求。
+const LocalCodeLeaseInternal = "LEASE_INTERNAL"
+
+// leaseErrorRule 是"端口判据 → 线上错误码"映射表的一行。
+//
+// 判等**只用 errors.Is**（判据是 sentinel 的身份），匹配文案是被明令禁止的做法：
+// 措辞会漂移，sentinel 不会。
+type leaseErrorRule struct {
+	cause error
+	code  string
+}
+
+// leaseErrorRules 是端口 sentinel 的映射表（逐条有测试：lease_test.go 的
+// `TestLeaseErrorCodeMappingTable` 遍历这张表本身，不挑选子集）。
+//
+// 为什么 `ErrLeaseNotFound` 也映成 `EPOCH_STALE`：对着**要求写权**的对端，
+// "没有有效租约（从未授予/已释放/已过期）"与"epoch 落后"是同一句话——你手上这份
+// 写权已失效，用 epoch=0 重新 register 拿 旧+1。store 侧实现已经把这两种情况一并
+// 包成 `EPOCH_STALE`（见 `store.leaseNoLiveLease`），这张表保证内存实现与持久实现
+// 在线上是同一种答复。
+var leaseErrorRules = []leaseErrorRule{
+	{cause: apphub.ErrLeaseHeld, code: contracthub.ErrCodeLeaseHeld},
+	{cause: apphub.ErrLeaseStale, code: contracthub.ErrCodeEpochStale},
+	{cause: apphub.ErrLeaseNotFound, code: contracthub.ErrCodeEpochStale},
+	{cause: apphub.ErrSessionNotFound, code: contracthub.ErrCodeSessionNotFound},
+}
+
+// leaseErrorMapping 把仲裁器的失败翻成 (线上码, 处置建议)。
+//
+// 顺序即语义：
+//  1. 错误链上已经有协议码（`store.LeaseArbiter` 用 `WrapProtocolError` 包的）→ 以它为准，
+//     不在 server 再猜一次；
+//  2. 端口 sentinel → 查 `leaseErrorRules`；
+//  3. 其余 → `LEASE_INTERNAL`（本地码）：装配/存储故障不该伪装成租约冲突。
+func leaseErrorMapping(err error) (code, remedy string) {
+	if err != nil {
+		if existing := contracthub.ErrorCodeOf(err); existing != "" {
+			return existing, leaseRemedy(existing)
+		}
+		for _, rule := range leaseErrorRules {
+			if errors.Is(err, rule.cause) {
+				return rule.code, leaseRemedy(rule.code)
+			}
+		}
+	}
+	return LocalCodeLeaseInternal, leaseRemedy(LocalCodeLeaseInternal)
+}
+
+// leaseRemedy 给每个码一句"下一步怎么办"（驱动不必靠猜把用户卡在死路上）。
+func leaseRemedy(code string) string {
+	switch code {
+	case contracthub.ErrCodeLeaseHeld:
+		return "同一会话同一时刻只有一个写者：等当前持有者的心跳停超过 lease_ttl（30s）后，用 epoch=0 重新 " +
+			contracthub.MethodHostRegister + "（store 会给 旧+1）；不要强抢，也不要用 PID 判活"
+	case contracthub.ErrCodeEpochStale:
+		return "你手上的写权已失效（epoch 落后，或租约已过期/已释放）：用 epoch=0 重新 " +
+			contracthub.MethodHostRegister + "，拿到的 epoch 一定大于旧值；不要带着旧 epoch 重试"
+	case contracthub.ErrCodeSessionNotFound:
+		return "该会话不在索引里：先 session.create（或用 session.list 确认 session_id）"
+	case LocalCodeLeaseInternal:
+		return "hub 侧租约仲裁不可用（装配缺失或存储故障）：看 hub 日志；这不是可以靠重试解决的错误"
+	}
+	return "按 error.code 与 hub 日志排查；不要盲目重试"
+}
+
+// leaseHeldPayload 是 `LEASE_HELD` 的 error.data：当前持有者。
+//
+// 为什么把它放在结构化字段里而不是 message 里：驱动面板要显示"谁在写"
+// （pid / started_at / 到期时间），从文案里抠数据是等着坏的做法。
+type leaseHeldPayload struct {
+	Holder contracthub.Lease `json:"holder"`
+	Hint   string            `json:"hint,omitempty"`
+}
+
+// leaseFailureError 把仲裁器失败翻成回给对端的协议错误（消息是对端视角的人话）。
+func leaseFailureError(err error, current contracthub.Lease, upid contracthub.UPID) *contracthub.ProtocolError {
+	code, remedy := leaseErrorMapping(err)
+	switch code {
+	case contracthub.ErrCodeLeaseHeld:
+		holder := current
+		message := fmt.Sprintf("会话 %q 的写权已被另一个宿主持有", upid.SessionID)
+		if !holder.IsZero() {
+			message = fmt.Sprintf("会话 %q 的写权已被另一任宿主持有：epoch=%d pid=%d started_at=%s 到期=%s",
+				upid.SessionID, holder.Epoch, holder.UPID.PID,
+				holder.UPID.StartedAt.UTC().Format(time.RFC3339Nano),
+				holder.ExpiresAt.UTC().Format(time.RFC3339Nano))
+		}
+		protocol := protocolError(code, message, remedy)
+		if data, marshalErr := json.Marshal(leaseHeldPayload{
+			Holder: holder,
+			Hint:   "接管只能等租约到期（心跳停止超过 lease_ttl）后用 epoch=0 申请",
+		}); marshalErr == nil {
+			protocol.Data = data
+		}
+		return protocol
+	case contracthub.ErrCodeEpochStale:
+		return protocolError(code, fmt.Sprintf("会话 %q 的写权已失效：%s", upid.SessionID, staleReason(err)), remedy)
+	case contracthub.ErrCodeSessionNotFound:
+		return protocolError(code, fmt.Sprintf("会话 %q 不存在", upid.SessionID), remedy)
+	}
+	// 本地码（LEASE_INTERNAL）：这里必须带上底下的原因，否则存储故障无从查起。
+	return protocolError(code, "租约仲裁失败: "+err.Error(), remedy)
+}
+
+// staleReason 给 EPOCH_STALE 挑一句对端能行动的原因（过期 / 落后 / 已释放）。
+func staleReason(err error) string {
+	if errors.Is(err, apphub.ErrLeaseNotFound) {
+		return "租约已过期或已释放"
+	}
+	if errors.Is(err, apphub.ErrLeaseStale) {
+		return "epoch 不是当前值"
+	}
+	if message := err.Error(); message != "" {
+		return message
+	}
+	return "epoch 不是当前值"
+}
+
+// hostRegisterParams 是 host.register 的参数：宿主报告"我是谁"（UPID 四段）。
+//
+// 首次注册 / 崩溃后接管都传 `epoch = 0`（"我不知道自己是第几任"），由 store 分配
+// `当前+1`；带着旧的非零 epoch 来只能在**自己还是当前持有者**时续上，否则 EPOCH_STALE。
+type hostRegisterParams struct {
+	UPID contracthub.UPID `json:"upid"`
+}
+
+type hostRegisterResult struct {
+	Lease contracthub.Lease `json:"lease"`
+	// Registered 为 true 表示这一版租约已授予本 UPID（不是"排队中"）。
+	Registered bool `json:"registered"`
+	// EpochAssigned 为 true 表示 epoch 由 store 新分配（请求里带的是 0）。
+	EpochAssigned bool `json:"epoch_assigned"`
+	// LeaseTTLMS / HeartbeatIntervalMS 让宿主不必把 TTL 常量抄一份（抄一份就会漂移）。
+	LeaseTTLMS          int64  `json:"lease_ttl_ms"`
+	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
+	ServerTime          string `json:"server_time"`
+}
+
+// handleHostRegister 申请写权：冲突 → LEASE_HELD（错误体带当前持有者），
+// 旧 epoch → EPOCH_STALE；授予成功则向同会话的旧持有者推 lease_revoked。
+func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	arbiter, refused := s.leaseArbiter()
+	if refused != nil {
+		return nil, refused
+	}
+	var params hostRegisterParams
+	if err := frame.DecodeParams(&params); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "host.register 参数无法解析: "+err.Error(),
+			`参数形如 {"upid":{"session_id","epoch","pid","started_at"}}；首次注册 epoch=0`)
+	}
+	upid := params.UPID.Normalize()
+	if err := upid.Validate(); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "host.register 的 upid 非法: "+err.Error(),
+			"upid 四段缺一不可（session_id / pid / started_at；epoch 可由 store 分配，传 0）")
+	}
+	now := s.opts.Now().UTC()
+	candidate := contracthub.Lease{
+		SessionID: upid.SessionID,
+		Epoch:     upid.Epoch,
+		UPID:      upid,
+		ExpiresAt: now.Add(LeaseTTL),
+	}
+	lease, err := arbiter.Acquire(ctx, candidate)
+	if err != nil {
+		return nil, leaseFailureError(err, lease, upid)
+	}
+	// 授予成功：先记路由（这条连接被告知持有这一版），再通知被顶掉的旧连接。
+	// 顺序不能反：撤销推送要基于"新租约已落盘"这个事实，而不是基于"我打算授予"。
+	revoked := s.bindHost(conn, lease, now)
+	s.pushLeaseRevoked(revoked, lease)
+	s.logf("host.register ok: session=%s epoch=%d pid=%d",
+		lease.SessionID, lease.Epoch, lease.UPID.PID)
+	return &hostRegisterResult{
+		Lease:               lease,
+		Registered:          true,
+		EpochAssigned:       upid.Epoch == 0,
+		LeaseTTLMS:          LeaseTTL.Milliseconds(),
+		HeartbeatIntervalMS: HeartbeatInterval.Milliseconds(),
+		ServerTime:          now.Format(time.RFC3339Nano),
+	}, nil
+}
+
+// hostHeartbeatParams 是宿主心跳：upid 里带着它以为的 epoch（用于 fencing）。
+type hostHeartbeatParams struct {
+	UPID contracthub.UPID `json:"upid"`
+}
+
+type hostHeartbeatResult struct {
+	Lease               contracthub.Lease `json:"lease"`
+	LeaseTTLMS          int64             `json:"lease_ttl_ms"`
+	HeartbeatIntervalMS int64             `json:"heartbeat_interval_ms"`
+	ServerTime          string            `json:"server_time"`
+}
+
+// handleHostHeartbeat 同时做两件事：**续租**（store 续 `ExpiresAt`）与
+// **更新宿主活性**（hub 侧路由表里的 last_seen）。
+//
+// 两者不可分：只续租不记活性，Hub 就不知道"这条连接还活着"；只记活性不续租，
+// 则会退化成"用连接活跃度判活"——那正是 D10 禁止的那条路。
+func handleHostHeartbeat(ctx context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	arbiter, refused := s.leaseArbiter()
+	if refused != nil {
+		return nil, refused
+	}
+	var params hostHeartbeatParams
+	if err := frame.DecodeParams(&params); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "host.heartbeat 参数无法解析: "+err.Error(),
+			`参数形如 {"upid":{"session_id","epoch","pid","started_at"}}`)
+	}
+	upid := params.UPID.Normalize()
+	if err := upid.Validate(); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "host.heartbeat 的 upid 非法: "+err.Error(),
+			"心跳必须带完整 UPID（只带 session_id 无法 fencing：同会话可能有另一任宿主）")
+	}
+	now := s.opts.Now().UTC()
+	lease, err := arbiter.Renew(ctx, upid, now.Add(LeaseTTL))
+	if err != nil {
+		return nil, leaseFailureError(err, lease, upid)
+	}
+	s.touchHost(conn, lease, now)
+	return &hostHeartbeatResult{
+		Lease:               lease,
+		LeaseTTLMS:          LeaseTTL.Milliseconds(),
+		HeartbeatIntervalMS: HeartbeatInterval.Milliseconds(),
+		ServerTime:          now.Format(time.RFC3339Nano),
+	}, nil
+}
+
+// hostAppendParams 是宿主要落的事件（P1 只做写权校验，落盘随 P2）。
+type hostAppendParams struct {
+	UPID   contracthub.UPID  `json:"upid"`
+	Events []json.RawMessage `json:"events,omitempty"`
+}
+
+// handleHostAppend 是**写权闸门**：先 fencing（旧 epoch / 非持有者一律先拒），
+// 通过之后才轮到"事件怎么落盘"——而落盘属于 P2（`wi-p2-host`）。
+//
+// 为什么校验通过后仍然显式拒绝：P1 的 hub 没有事件存储，返回"已追加"就是让驱动
+// 把没发生的事当发生了（静默成功）。顺序上"先 fence 再谈实现"是刻意的：
+// 判据 2 要的就是"旧 epoch 发 append → EPOCH_STALE"，而不是"未实现"。
+func handleHostAppend(ctx context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	arbiter, refused := s.leaseArbiter()
+	if refused != nil {
+		return nil, refused
+	}
+	var params hostAppendParams
+	if err := frame.DecodeParams(&params); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "host.append 参数无法解析: "+err.Error(),
+			`参数形如 {"upid":{...},"events":[...]}`)
+	}
+	upid := params.UPID.Normalize()
+	if err := upid.Validate(); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "host.append 的 upid 非法: "+err.Error(),
+			"append 必须带完整 UPID：只带 session_id 分不清是哪一任宿主在写")
+	}
+	if refusal := s.fenceWrite(ctx, arbiter, upid); refusal != nil {
+		return nil, refusal
+	}
+	return nil, protocolError(LocalCodeMethodNotImplemented,
+		fmt.Sprintf("host.append 的写权校验已通过（session=%s epoch=%d），但事件落盘随 P2（wi-p2-host）",
+			upid.SessionID, upid.Epoch),
+		"不要重试：本里程碑的板不持有事件存储；P2 接线后同一个请求才会被真正接收")
+}
+
+// fenceWrite 判定"这次写入是否由当前写者发起"。
+//
+// 判据全部来自 store（`Current`），不看连接上记的 epoch（那是路由信息，不是真相）：
+//   - 读不到有效租约 → 拒绝（fail-closed），并把"过期/释放"与"换过宿主"分开说明；
+//   - epoch 不符 → EPOCH_STALE（旧宿主复活）；
+//   - epoch 相符但 pid/started_at 不同 → LEASE_HELD（同 epoch 的另一段运行，不可能合法）。
+func (s *Server) fenceWrite(ctx context.Context, arbiter apphub.LeaseArbiter, upid contracthub.UPID) *contracthub.ProtocolError {
+	current, err := arbiter.Current(ctx, upid.SessionID)
+	if err != nil {
+		if contracthub.ErrorCodeOf(err) == contracthub.ErrCodeLeaseHeld {
+			return leaseFailureError(err, current, upid)
+		}
+		s.logf("fence: session=%s epoch=%d 读不到有效租约: %v", upid.SessionID, upid.Epoch, err)
+		_, remedy := leaseErrorMapping(err)
+		return protocolError(contracthub.ErrCodeEpochStale,
+			fmt.Sprintf("会话 %q 当前没有有效写权（租约已过期/已释放，或 epoch 落后）", upid.SessionID), remedy)
+	}
+	if current.Epoch != upid.Epoch {
+		_, remedy := leaseErrorMapping(apphub.ErrLeaseStale)
+		return protocolError(contracthub.ErrCodeEpochStale,
+			fmt.Sprintf("会话 %q 的 epoch=%d 不是当前值（当前 %d）", upid.SessionID, upid.Epoch, current.Epoch), remedy)
+	}
+	if !current.UPID.Equal(upid) {
+		// 同一个 epoch 却换了 pid/started_at：只可能是"另一段运行拿着同一个期号"，
+		// 这正是 PID 复用/状态复制会造出来的双写形态，必须按冲突拒绝。
+		return leaseFailureError(
+			fmt.Errorf("%w: same epoch %d but different run", apphub.ErrLeaseHeld, upid.Epoch),
+			current, upid)
+	}
+	return nil
+}
+
+// hostDeregisterParams 是宿主主动交还写权（正常退出）。
+type hostDeregisterParams struct {
+	UPID contracthub.UPID `json:"upid"`
+}
+
+type hostDeregisterResult struct {
+	SessionID string `json:"session_id"`
+	Epoch     uint64 `json:"epoch"`
+	Released  bool   `json:"released"`
+}
+
+// handleHostDeregister 交还写权（保留 epoch，下一次授予继续 +1）。
+//
+// 进程**崩溃**不走这里：崩溃由租约到期接管（D10），不靠 PID 判活、也不靠
+// "连接断了就放权"——连接断掉可能只是网络/管道故障，静默放权会让两个宿主都
+// 以为自己能写。所以断连时本文件只摘掉路由，不释放租约。
+func handleHostDeregister(ctx context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	arbiter, refused := s.leaseArbiter()
+	if refused != nil {
+		return nil, refused
+	}
+	var params hostDeregisterParams
+	if err := frame.DecodeParams(&params); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "host.deregister 参数无法解析: "+err.Error(),
+			`参数形如 {"upid":{"session_id","epoch","pid","started_at"}}`)
+	}
+	upid := params.UPID.Normalize()
+	if err := upid.Validate(); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "host.deregister 的 upid 非法: "+err.Error(),
+			"交还写权必须带完整 UPID（旧 epoch 交还 = EPOCH_STALE）")
+	}
+	if err := arbiter.Release(ctx, upid); err != nil {
+		return nil, leaseFailureError(err, contracthub.Lease{}, upid)
+	}
+	s.dropHost(conn)
+	return &hostDeregisterResult{SessionID: upid.SessionID, Epoch: upid.Epoch, Released: true}, nil
+}
+
+// leaseArbiter 取装配进来的仲裁端口；没有装配时**显式拒绝**，绝不假装授予。
+//
+// 为什么可能没装配：hub 只有知道数据根（`--store-path`）才能仲裁持久 epoch。
+// 不知道数据根还去仲裁，就会在错的根上分配期号——那等于给两个宿主发同一个 epoch。
+func (s *Server) leaseArbiter() (apphub.LeaseArbiter, *contracthub.ProtocolError) {
+	if s.opts.Leases == nil {
+		return nil, protocolError(LocalCodeMethodNotImplemented,
+			"租约仲裁未装配（Options.Leases 为空）",
+			"hub 启动时用 --store-path 指向数据根（sessions-json 的上层目录）：没有持久 epoch 就不该仲裁写权")
+	}
+	return s.opts.Leases, nil
+}
+
+// leaseRevokedNotice 是推给旧持有者的 `host.lease_revoked` 载荷。
+//
+// 它不是"命令"而是"事实通报"：旧宿主要据此停止写入并重新注册（它的写入从现在起
+// 一定 EPOCH_STALE）。RevokedEpoch / CurrentEpoch 同时给出，是因为"被推翻了"与
+// "被推到第几任"是两件事，驱动面板需要后者。
+type leaseRevokedNotice struct {
+	SessionID    string            `json:"session_id"`
+	RevokedUPID  contracthub.UPID  `json:"revoked_upid"`
+	RevokedEpoch uint64            `json:"revoked_epoch"`
+	CurrentUPID  contracthub.UPID  `json:"current_upid"`
+	CurrentEpoch uint64            `json:"current_epoch"`
+	ExpiresAt    time.Time         `json:"expires_at"`
+	Reason       string            `json:"reason"`
+	RevokedAt    string            `json:"revoked_at"`
+	Remedy       string            `json:"remedy"`
+	Holder       contracthub.Lease `json:"holder"`
+}
+
+// revokedHost 是"需要被撤销的一条连接"：连接句柄 + 它被告知持有的那一版租约。
+type revokedHost struct {
+	conn *connState
+	upid contracthub.UPID
+}
+
+// bindHost 记录"这条连接被告知持有这一版租约"，并返回需要撤销的其它连接。
+//
+// 这张表是**路由表，不是 epoch 真相**（D9）：值的来源只有一处——store 在
+// `Acquire` 里刚返回的 `lease`。表里没有"我认为当前 epoch 是几"这种字段，
+// 任何判定都要再去问 store，所以它不可能领先/落后于盘。
+//
+// 同会话的两条连接分三种情况：
+//   - 同一段运行（UPID 四段相同）：只是换了连接——摘掉旧路由，**不推撤销**
+//     （写权没变，推撤销会让一个健康的宿主停写）；
+//   - 不同运行：旧的那条被推翻 → 收 `lease_revoked`；
+//   - 同一连接重复 register（幂等续约）：自己不算"其它连接"。
+func (s *Server) bindHost(conn *connState, lease contracthub.Lease, now time.Time) []revokedHost {
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	if s.hosts == nil {
+		s.hosts = make(map[string]map[*connState]hostBinding)
+	}
+	entries := s.hosts[lease.SessionID]
+	if entries == nil {
+		entries = make(map[*connState]hostBinding)
+		s.hosts[lease.SessionID] = entries
+	}
+	var revoked []revokedHost
+	for other, binding := range entries {
+		if other == conn {
+			continue
+		}
+		delete(entries, other)
+		if binding.upid.Equal(lease.UPID) {
+			continue
+		}
+		revoked = append(revoked, revokedHost{conn: other, upid: binding.upid})
+	}
+	entries[conn] = hostBinding{upid: lease.UPID, lastSeenAt: now}
+	return revoked
+}
+
+// touchHost 更新"这条连接还活着"的时间戳（心跳的成功回执已经说明它活着）。
+//
+// 它不改变任何写权结论：活性是给人看的（撤销/诊断），不是授权依据。
+func (s *Server) touchHost(conn *connState, lease contracthub.Lease, now time.Time) {
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	entries := s.hosts[lease.SessionID]
+	if entries == nil {
+		entries = make(map[*connState]hostBinding)
+		s.hosts[lease.SessionID] = entries
+	}
+	entries[conn] = hostBinding{upid: lease.UPID, lastSeenAt: now}
+}
+
+// dropHost 摘掉一条连接的全部路由（连接结束 / 主动 deregister）。
+func (s *Server) dropHost(conn *connState) {
+	if conn == nil {
+		return
+	}
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	for sessionID, entries := range s.hosts {
+		delete(entries, conn)
+		if len(entries) == 0 {
+			delete(s.hosts, sessionID)
+		}
+	}
+}
+
+// hostBindingOf 读某会话当前的宿主绑定（测试与诊断用；返回副本）。
+func (s *Server) hostBindingOf(sessionID string) (contracthub.UPID, time.Time, bool) {
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	entries := s.hosts[sessionID]
+	for _, binding := range entries {
+		return binding.upid, binding.lastSeenAt, true
+	}
+	return contracthub.UPID{}, time.Time{}, false
+}
+
+// pushLeaseRevoked 向被推翻的连接推 `host.lease_revoked`。
+//
+// 推送失败只记日志、不影响本次 register：**授予已经在 store 里生效了**，这时候
+// 回错误给新宿主，只会让它以为自己没拿到写权（于是不敢写），而旧宿主也不会因此
+// 恢复写权。真正兜底的是 fencing：旧宿主下一次写一定 EPOCH_STALE。
+func (s *Server) pushLeaseRevoked(revoked []revokedHost, granted contracthub.Lease) {
+	for _, entry := range revoked {
+		if entry.conn == nil || entry.conn.writer == nil {
+			continue
+		}
+		notice := leaseRevokedNotice{
+			SessionID:    granted.SessionID,
+			RevokedUPID:  entry.upid,
+			RevokedEpoch: entry.upid.Epoch,
+			CurrentUPID:  granted.UPID,
+			CurrentEpoch: granted.Epoch,
+			ExpiresAt:    granted.ExpiresAt,
+			Reason:       LeaseRevokeReasonTakenOver,
+			RevokedAt:    s.opts.Now().UTC().Format(time.RFC3339Nano),
+			Remedy:       "停止写入并重新 " + contracthub.MethodHostRegister + "（epoch=0）；带旧 epoch 的任何调用都会被 EPOCH_STALE 拒绝",
+			Holder:       granted,
+		}
+		frame, err := contracthub.NewRequestFrame("", contracthub.MethodHostLeaseRevoked, notice)
+		if err != nil {
+			s.logf("push lease_revoked: 编码失败（session=%s revoked_epoch=%d）: %v",
+				granted.SessionID, notice.RevokedEpoch, err)
+			continue
+		}
+		if err := entry.conn.writer.WriteFrame(frame); err != nil {
+			s.logf("push lease_revoked: 写帧失败（session=%s revoked_epoch=%d）: %v",
+				granted.SessionID, notice.RevokedEpoch, err)
+		}
+	}
+}

@@ -44,6 +44,7 @@
 | D24 | HITL | `Proposal` 扩字段 + 卡片（H0）→ diff 只读面（H1）→ checkpoint（H2）→ 账本（H3）→ 分级（H4）；**H2 必须先于任何"自动/主动"能力** | 先能撤，再放权 |
 | D25 | 版本 | 四产物共享 `internal/buildinfo.Version`；协议版本唯一常量 `contract/hub.ProtoVersion`；不匹配 → `VERSION_UNSUPPORTED` | 版本漂移是最难查的一类故障 |
 | D26 | `console/` | 保留独立入口，本轮不改 | 控制变更面 |
+| D28 | 租约 TTL 与心跳 | `lease_ttl = 30s`、`heartbeat_interval = 10s`（= TTL/3），**不接受对端指定**；常量落在 `application/hub/server`（`LeaseTTL` / `HeartbeatInterval`） | 30s 同时是「崩溃→可接管」的最坏等待上界，与 `wi-p2-recover` 的「30s 内接管」判据是同一个数（于是接管不需要判活，D10 不必破例）；TTL/3 沿用 `store/root/data_root_lock.go` 的续租口径（`stale_after/3`，夹 10s–120s，10s 正落下限） |
 
 ---
 

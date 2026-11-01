@@ -35,6 +35,7 @@ func main() {
 	showHealth := fs.Bool("health", false, "打印本进程自检 JSON 后退出（不抢锁、不写 endpoint）")
 	stateDir := fs.String("state-dir", "", "hub 状态目录（endpoint 与锁文件）；缺省见 boot.DefaultHubStateDir")
 	pipePath := fs.String("pipe-path", "", "覆盖默认管道路径（测试/多安装联调用）")
+	storePath := fs.String("store-path", "", "数据根里的会话目录（与主程序 -store 同口径）；给定后 hub 才仲裁写权租约")
 	debugEndpoint := fs.String("debug-endpoint", "", "内置 debug 驱动地址（P6 的 wi-p6-headless，P1 只透传）")
 	fs.Usage = usage(fs)
 
@@ -51,6 +52,7 @@ func main() {
 		Out:           os.Stdout,
 		StateDir:      *stateDir,
 		PipePath:      *pipePath,
+		StorePath:     *storePath,
 		DebugEndpoint: *debugEndpoint,
 	}
 
@@ -121,8 +123,10 @@ func usage(fs *flag.FlagSet) func() {
   0 正常 / 2 参数或装配错误 / 3 运行时未接线 / 4 本机已有另一个 hub（未改动 endpoint）
 
 说明:
-  P1（wi-p1-index）已接线：单实例锁、endpoint 发现、hello 握手、
-  session.list / session.create / board.state。其余契约方法显式回 METHOD_NOT_IMPLEMENTED。
+  P1 已接线：单实例锁、endpoint 发现、hello 握手、session.list / session.create /
+  board.state，以及 host.register / host.heartbeat / host.append / host.deregister
+  （写权租约：LEASE_HELD / EPOCH_STALE / host.lease_revoked）。
+  其余契约方法显式回 METHOD_NOT_IMPLEMENTED。
 `)
 	}
 }
