@@ -1,0 +1,265 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	storeroot "github.com/RedHuang-0622/seelex/store/root"
+)
+
+// 本文件是**会话目录扫描**（wi-p3-reindex 的盘面读法）：从 store 数据根枚举
+// `project-*/session-*/`，把每个会话的「身份 / 标题 / 更新时间 / 最大已落盘 seq」
+// 读成一行事实，供 hub 冷启动重建索引。
+//
+// 三条硬纪律（都在判据里）：
+//  1. **身份与 seq 必须从内容读**，不许由目录名或 mtime 推断。目录名是 hash，
+//     本身不含会话 ID；last_seq 只能从事件库文件里读出来（"为了快只扫目录名"
+//     是明令禁止的形态——那会让推送 seq 从 1 重来，观察者按 (session_id,seq)
+//     去重会把新事件当旧的丢掉）。
+//  2. **单条目录损坏不得让整体失败**：逐目录收集成 SessionScan.Failures 继续扫。
+//  3. seq 读不出来时**不索引该会话**（fail-closed）：给一个 0 当起点比不给更危险，
+//     它会让重启后的新事件号与盘上旧号相撞。
+//
+// 数据根不存在（全新安装）按空目录处理，不算错误。
+
+// ScannedSession 是一个会话目录扫出来的一行事实。
+type ScannedSession struct {
+	SessionID string
+	Title     string
+	UpdatedAt time.Time
+	// LastSeq 是事件库里最大的已落盘 seq（0 = 该会话还没有事件）。
+	LastSeq uint64
+}
+
+// SessionScanFailure 是一条扫不动的目录（数据根相对路径 + 人话原因）。
+type SessionScanFailure struct {
+	Path   string
+	Reason string
+}
+
+// SessionScan 是一次扫描的结果。
+type SessionScan struct {
+	Sessions []ScannedSession
+	Failures []SessionScanFailure
+}
+
+// SessionScanner 扫描一个 store 数据根（json 布局：`<root>/project-*/session-*/`）。
+//
+// root 是 jsonRepository.root（即 `<dataRoot>/sessions-json`），不是 `-store`
+// 参数值；两者差一层，拼错了就是一个"看起来对"的第二个数据根。
+type SessionScanner struct {
+	root string
+}
+
+// NewSessionScanner 构造一个扫描器。
+func NewSessionScanner(root string) *SessionScanner {
+	return &SessionScanner{root: filepath.Clean(root)}
+}
+
+// Root 返回扫描的数据根。
+func (s *SessionScanner) Root() string {
+	if s == nil {
+		return ""
+	}
+	return s.root
+}
+
+// ScanSessions 枚举数据根下的全部会话目录。
+//
+// 返回 error 只表示"数据根整体读不出来"（不存在 → 空结果，不算错误）。
+func (s *SessionScanner) ScanSessions(ctx context.Context) (SessionScan, error) {
+	if s == nil || strings.TrimSpace(s.root) == "" {
+		return SessionScan{}, errors.New("store: 会话扫描缺少数据根")
+	}
+	projects, err := os.ReadDir(s.root)
+	if errors.Is(err, os.ErrNotExist) {
+		return SessionScan{}, nil // 全新安装：还没有任何会话目录
+	}
+	if err != nil {
+		return SessionScan{}, fmt.Errorf("store: 读数据根 %q: %w", s.root, err)
+	}
+	scan := SessionScan{}
+	sort.Slice(projects, func(i, j int) bool { return projects[i].Name() < projects[j].Name() })
+	for _, project := range projects {
+		if !project.IsDir() || !strings.HasPrefix(project.Name(), "project-") {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return SessionScan{}, err
+		}
+		projectDir := filepath.Join(s.root, project.Name())
+		sessions, readErr := os.ReadDir(projectDir)
+		if readErr != nil {
+			scan.Failures = append(scan.Failures, SessionScanFailure{
+				Path: project.Name(), Reason: fmt.Sprintf("读项目目录失败：%v", readErr),
+			})
+			continue
+		}
+		sort.Slice(sessions, func(i, j int) bool { return sessions[i].Name() < sessions[j].Name() })
+		for _, session := range sessions {
+			if !session.IsDir() || !strings.HasPrefix(session.Name(), "session-") {
+				continue
+			}
+			relative := project.Name() + "/" + session.Name()
+			scanned, reason := scanSessionDir(filepath.Join(projectDir, session.Name()))
+			if reason != "" {
+				scan.Failures = append(scan.Failures, SessionScanFailure{Path: relative, Reason: reason})
+				continue
+			}
+			scan.Sessions = append(scan.Sessions, scanned)
+		}
+	}
+	return scan, nil
+}
+
+// scanSessionDir 读一个会话目录；返回 reason 非空即"这条目录不能用"（不影响其余）。
+func scanSessionDir(dir string) (ScannedSession, string) {
+	sessionID, guideUpdatedAt, reason := readSessionGuide(dir)
+	if reason != "" {
+		return ScannedSession{}, reason
+	}
+	title, updatedAt := readSessionTitle(dir)
+	if updatedAt.IsZero() {
+		updatedAt = guideUpdatedAt
+	}
+	lastSeq, reason := readSessionLastSeq(dir)
+	if reason != "" {
+		return ScannedSession{}, reason
+	}
+	return ScannedSession{
+		SessionID: sessionID, Title: title, UpdatedAt: updatedAt, LastSeq: lastSeq,
+	}, ""
+}
+
+// readSessionGuide 从 metadata/guide.json 读会话身份（目录名只是 hash，不含身份）。
+//
+// 额外校验目录名 == "session-"+Hash(session_id)：目录被改名/错拷时，身份与
+// 落点就不一致了——这种目录宁可报坏，也不能拿它当另一个会话的落点。
+func readSessionGuide(dir string) (sessionID string, updatedAt time.Time, reason string) {
+	path := filepath.Join(dir, "metadata", "guide.json")
+	data, err := storeroot.ReadSharedFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", time.Time{}, "缺少 metadata/guide.json（无法从内容确定会话身份）"
+	}
+	if err != nil {
+		return "", time.Time{}, fmt.Sprintf("读 metadata/guide.json 失败：%v", err)
+	}
+	var guide struct {
+		SessionID string    `json:"session_id"`
+		CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+	}
+	if err := json.Unmarshal(data, &guide); err != nil {
+		return "", time.Time{}, fmt.Sprintf("metadata/guide.json 不是合法 JSON：%v", err)
+	}
+	if strings.TrimSpace(guide.SessionID) == "" {
+		return "", time.Time{}, "metadata/guide.json 里 session_id 为空（无法确定会话身份）"
+	}
+	if want := "session-" + storeroot.Hash(guide.SessionID); want != filepath.Base(dir) {
+		return "", time.Time{}, fmt.Sprintf(
+			"目录名与内容不一致：guide.session_id=%q 应对应 %q，实际目录 %q",
+			guide.SessionID, want, filepath.Base(dir))
+	}
+	updatedAt = guide.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = guide.CreatedAt
+	}
+	return guide.SessionID, updatedAt.UTC(), ""
+}
+
+// readSessionTitle 读目录枚举面（metadata/message.json 的 head.Meta）。
+//
+// 标题/更新时间是**装饰**：读不出来只影响排序与显示，不影响 seq 安全，
+// 所以这里一律宽容（返回零值），不把会话判坏。
+func readSessionTitle(dir string) (title string, updatedAt time.Time) {
+	data, err := storeroot.ReadSharedFile(filepath.Join(dir, "metadata", "message.json"))
+	if err != nil {
+		return "", time.Time{}
+	}
+	var envelope moduleHeadFile
+	if json.Unmarshal(data, &envelope) != nil {
+		return "", time.Time{}
+	}
+	head, err := decodeHeadPayload[messageHead](envelope)
+	if err != nil {
+		return "", time.Time{}
+	}
+	updatedAt = head.Meta.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = envelope.UpdatedAt
+	}
+	return head.Meta.Summary, updatedAt.UTC()
+}
+
+// readSessionLastSeq 从事件库内容读该会话最大的已落盘 seq。
+//
+// 读整份文件而不是只看尾行，是**刻意的**：同一份 `framework-events.json` 里
+// 有两个写者（宿主事件按 max+1 落盘，运行时执行事实按自己的 Sequence 落盘），
+// 尾行不保证是最大号。取全局最大值才能保证"新 seq 严格大于重启前最大值"。
+// 代价是每会话一次 O(字节) 读；重建只在 hub 启动时发生一次。
+//
+// 回退口径与 `ReadFrameworkEvents` 逐字一致：现布局文件存在时不碰 v1 遗留
+// `events.json`（迁移在首次追加时已完成），只有文件缺失时才去 generation-* 找。
+func readSessionLastSeq(dir string) (uint64, string) {
+	entries, present, err := readEventLogFilePresent(filepath.Join(dir, frameworkEventLogFile))
+	if err != nil {
+		return 0, fmt.Sprintf("事件库损坏（无法确定 last_seq，按 fail-closed 不索引该会话）：%v", err)
+	}
+	last := maxEventSeq(entries)
+	if present {
+		return last, ""
+	}
+	// v1 遗留布局（未迁移的 events.json）：并进来取最大，别让老会话的 seq 从头开始。
+	legacy, legacyErr := legacyEventLogEntries(dir)
+	if legacyErr != nil {
+		return 0, fmt.Sprintf("遗留事件库损坏（无法确定 last_seq）：%v", legacyErr)
+	}
+	if seq := maxEventSeq(legacy); seq > last {
+		last = seq
+	}
+	return last, ""
+}
+
+// maxEventSeq 返回事件库里的最大 seq（空库 = 0）。
+func maxEventSeq(entries []EventLogEntry) uint64 {
+	var last uint64
+	for _, entry := range entries {
+		if entry.Seq > last {
+			last = entry.Seq
+		}
+	}
+	return last
+}
+
+// legacyEventLogEntries 读 v1 布局遗留的 events.json（session 根 + 各 generation 目录）。
+func legacyEventLogEntries(dir string) ([]EventLogEntry, error) {
+	merged, err := readEventLogFile(filepath.Join(dir, frameworkEventLegacyFile))
+	if err != nil {
+		return nil, err
+	}
+	children, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		if errors.Is(readErr, os.ErrNotExist) {
+			return merged, nil
+		}
+		return nil, readErr
+	}
+	for _, child := range children {
+		if !child.IsDir() || !strings.HasPrefix(child.Name(), "generation-") {
+			continue
+		}
+		legacy, legacyErr := readEventLogFile(filepath.Join(dir, child.Name(), frameworkEventLegacyFile))
+		if legacyErr != nil {
+			return nil, legacyErr
+		}
+		merged = mergeEventLogEntries(merged, legacy)
+	}
+	return merged, nil
+}

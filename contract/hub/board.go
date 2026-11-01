@@ -196,6 +196,10 @@ func (o Observation) Clone() Observation {
 
 // SessionEntry 是控制板索引里的一行（索引是**派生**数据：与 store 不一致时以
 // store 为准并自愈，因此这里只放可从 store 重建的字段）。
+//
+// LastSeq 是**已落盘**的最后一条事件序号（store 事件库里的 seq，不是推送 seq）。
+// 它必须进索引：hub 冷启动后从盘上把它读回来当推送 seq 的起点，否则推送 seq
+// 会从头重复，观察者按 (session_id,seq) 去重会把新事件当旧的丢掉（P2 实测）。
 type SessionEntry struct {
 	SessionID       string       `json:"session_id"`
 	UPID            UPID         `json:"upid"`
@@ -203,6 +207,7 @@ type SessionEntry struct {
 	Title           string       `json:"title"`
 	UpdatedAt       time.Time    `json:"updated_at"`
 	LastActiveAt    time.Time    `json:"last_active_at"`
+	LastSeq         uint64       `json:"last_seq"`
 	BusyReasons     []BusyReason `json:"busy_reasons,omitempty"`
 	PinReasons      []PinReason  `json:"pin_reasons,omitempty"`
 	SubsessionCount int          `json:"subsession_count"`

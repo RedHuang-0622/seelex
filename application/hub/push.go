@@ -269,6 +269,34 @@ func (f *Fanout) LastSeq(sessionID string) uint64 {
 	return 0
 }
 
+// SeedSeq 把某会话的推送 seq 起点抬到盘上事实（冷启动索引重建时调用）。
+//
+// 为什么需要它：seq 只活在本进程内存里，hub 重启就从 1 重新开始，而观察者
+// 手里的游标仍停在上一次的最大 seq——按 (session_id,seq) 去重会把重启后的
+// **新**事件当成旧事件丢掉。把起点抬到已落盘最大值，新事件才严格更大。
+//
+// 纪律：只抬不降（lastSeq <= 当前值 = 无操作）。降序会让已经发出去的号被
+// 第二次使用，那比不灌更糟。重播环不在这里伪造：重启后没有可补的历史，
+// 补播能力由 replay_truncated 明说（见 buildBacklogLocked）。
+func (f *Fanout) SeedSeq(sessionID string, lastSeq uint64) {
+	if f == nil || sessionID == "" || lastSeq == 0 {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sessions == nil {
+		f.sessions = make(map[string]*sessionStream)
+	}
+	stream, ok := f.sessions[sessionID]
+	if !ok {
+		stream = &sessionStream{}
+		f.sessions[sessionID] = stream
+	}
+	if lastSeq > stream.next {
+		stream.next = lastSeq
+	}
+}
+
 // Subscription 是一条观察者订阅（驱动侧句柄）。
 //
 // 交付是**拉**：Publish 直接把帧推进有界队列，Next 取走；没有后台 goroutine，

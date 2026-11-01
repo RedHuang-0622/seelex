@@ -47,6 +47,8 @@ type HubOptions struct {
 	// DebugEndpoint 是内置 debug 驱动的地址（P6 的 wi-p6-headless）；P1 只透传。
 	DebugEndpoint string
 	// Index 注入会话索引实现。空则用内存索引（P1 的派生数据实现）。
+	// 给了 StorePath 时，冷启动会用 store 上扫到的会话往里填（wi-p3-reindex）：
+	// 注入实现与盘上事实会被合并，索引行本身仍是派生数据。
 	Index apphub.SessionIndex
 	// StorePath 是数据根里的会话目录（与主程序 `-store` 同一口径：
 	// `<dataRoot>/sessions`）。给定后 hub 用 **store 的持久 epoch 行** 仲裁写权
@@ -186,6 +188,14 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		push = apphub.NewFanout(apphub.FanoutOptions{Now: opts.Now})
 	}
 	journal, journalStores, err := resolveJournal(opts)
+	if err != nil {
+		_ = listener.Close()
+		release()
+		return nil, err
+	}
+	// 索引重建（wi-p3-reindex）：必须在服务端装配**之前**，否则第一条 session.list
+	// 会看到空索引、第一条推送会从 seq=1 重来。顺带把扇出器的 seq 起点抬到盘上事实。
+	index, err = prepareIndex(opts, index, push)
 	if err != nil {
 		_ = listener.Close()
 		release()

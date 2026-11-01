@@ -515,6 +515,8 @@ func (s *Server) handleHello(state *connState, frame contracthub.Frame) (*helloR
 		"workitem":  "wi-p1-index",
 		"push":      "wi-p1-push-rpc",
 		"lease_rpc": "wi-p1-lease",
+		// reindex 是运维面的一眼判据：这块板的会话列表是不是从盘上重建来的。
+		"reindex": "wi-p3-reindex",
 	}
 	// push_assembled 让运维一眼分清"这块板不会推"与"这块板没装配扇出器"：
 	// 两者在线上都表现为 observer.register 失败，但成因完全不同。

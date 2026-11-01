@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -141,12 +142,29 @@ func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame con
 //
 // 为什么把 hub 身份放进每个 board.state：调试时最常见的一句是「你看的是哪个板」。
 // 带着身份，抓一份 board.state 就能自证。
+//
+// IndexErrors/Reindex 是**索引重建**的读面（wi-p3-reindex）：一条目录读不出来时
+// 会话列表会少一行，光看列表分不清"没有这个会话"与"这条没索引上"。所以坏目录
+// 必须在此处可见（含原因），重建摘要也一并给出。
 type boardStateResult struct {
 	Hub          contracthub.HubUPID        `json:"hub"`
 	ProtoVersion int                        `json:"proto_version"`
 	Sessions     []contracthub.SessionEntry `json:"sessions"`
 	BusyCount    int                        `json:"busy_count"`
 	GeneratedAt  string                     `json:"generated_at"`
+	IndexErrors  []apphub.ReindexFailure    `json:"index_errors,omitempty"`
+	Reindex      *reindexSummary            `json:"reindex,omitempty"`
+}
+
+// reindexSummary 是重建结果的线上形状（时长用毫秒整数，不给 Duration 的字符串）。
+type reindexSummary struct {
+	Scanned   int    `json:"scanned"`
+	Indexed   int    `json:"indexed"`
+	Seeded    int    `json:"seeded"`
+	Failed    int    `json:"failed"`
+	Root      string `json:"root,omitempty"`
+	ElapsedMS int64  `json:"elapsed_ms"`
+	At        string `json:"at,omitempty"`
 }
 
 func handleBoardState(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
@@ -164,13 +182,27 @@ func handleBoardState(ctx context.Context, s *Server, _ *connState, frame contra
 			busy++
 		}
 	}
-	return &boardStateResult{
+	result := &boardStateResult{
 		Hub:          s.opts.Hub,
 		ProtoVersion: s.opts.Hub.ProtoVersion,
 		Sessions:     entries,
 		BusyCount:    busy,
 		GeneratedAt:  s.opts.Now().UTC().Format(time.RFC3339Nano),
-	}, nil
+	}
+	if status, ok := s.opts.Index.(apphub.IndexStatus); ok {
+		if report, ran := status.ReindexReport(); ran {
+			result.IndexErrors = report.Failures
+			result.Reindex = &reindexSummary{
+				Scanned: report.Scanned, Indexed: report.Indexed, Seeded: report.Seeded,
+				Failed: len(report.Failures), Root: report.Root,
+				ElapsedMS: report.Elapsed.Milliseconds(),
+			}
+			if !report.At.IsZero() {
+				result.Reindex.At = report.At.UTC().Format(time.RFC3339Nano)
+			}
+		}
+	}
+	return result, nil
 }
 
 // paramsOrEmpty 解参数的统一入口：没有 params 时给一个空对象，

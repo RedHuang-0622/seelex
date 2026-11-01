@@ -1434,19 +1434,36 @@ func mergeEventLogEntries(primary, extra []EventLogEntry) []EventLogEntry {
 // 升序返回，同 Seq 只留最后追加的那条（幂等，与旧「读整份 → merge」口径一致）。
 // 调用方必须持有 jsonRepository.mu（读锁或写锁）。
 func (repository *jsonRepository) readEventLogLocked(path string) ([]EventLogEntry, error) {
+	return readEventLogFile(path)
+}
+
+// readEventLogFile 是事件库读法的**唯一实现**（无锁、无 repository 依赖）：
+// 供持锁读（readEventLogLocked）与冷启动扫描（store/session_scan.go）共用，
+// 避免两处各写一份"什么算损坏"的判据而漂移。
+func readEventLogFile(path string) ([]EventLogEntry, error) {
+	entries, _, err := readEventLogFilePresent(path)
+	return entries, err
+}
+
+// readEventLogFilePresent 与 readEventLogFile 同语义，额外回答"文件在不在"。
+//
+// 第三项存在的理由只有一个：冷启动扫描要按 `ReadFrameworkEvents` 的同一口径
+// 决定是否回退到 v1 遗留 events.json —— 现布局文件存在时**不碰遗留文件**，
+// 否则每个会话都多一次目录枚举（100 会话的启动代价里它占得出来）。
+func readEventLogFilePresent(path string) ([]EventLogEntry, bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return []EventLogEntry{}, nil
+		return []EventLogEntry{}, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	entries, err := decodeEventLog(data)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Seq < entries[j].Seq })
-	return dedupeEventLogEntries(entries), nil
+	return dedupeEventLogEntries(entries), true, nil
 }
 
 func (repository *jsonRepository) ReadProjectRecord(_ context.Context, projectID string) (storeproject.ProjectRecord, error) {

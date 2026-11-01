@@ -105,6 +105,7 @@ flowchart TB
 | `allow_multi_process=true` 时数据根锁**退化为诊断**：放行本进程、不持锁、不续租、Close 不删别人的锁 | `store/root/data_root_lock.go:11-13` | 这正是"失去跨进程写者串行化"的代价，**由 per-session lease + epoch 补上**（D11/D12）；P3 的判据必须验证"退化诊断态下同会话双写仍被 `EPOCH_STALE` 拦住"，否则等于没有防护 |
 | 陈旧锁的接管由 `session_storage.lock.auto_recover` 控制，默认 false | `store/root/data_root_lock.go:41-43` | hub 常驻场景下不要默认打开 auto_recover（那是人做决定的事）；P6 的四级退出与拖盘退出判据不要依赖它 |
 | **崩溃接管的判据已在仓内落地（2026-11-01，`wi-p2-recover`）** | `contract/hub/timeline.go`（`JournalEvent` / `OpenTurns`）+ `application/hub/server/recover.go`（`recoverAfterTakeover`）+ `application/hub/journal.go`（`EventJournal.Tail`） | 「未完成回合」只认**时间线**：`turn.started` 载荷带起跑期号、终止事件结案，接管方只补 `epoch < 本次授予` 的回合；不读 PID、不读 in-flight 文件。读面见 `docs/2026-11-01-session-crash-recovery/README.md` |
+| **索引重建 + last_seq 回读已落地（2026-11-01，`wi-p3-reindex`）** | `application/hub/reindex.go`（`Reindex` / `StoreScanner` / `ReportedIndex`）+ `store/session_scan.go`（`SessionScanner`）+ `application/hub/push.go`（`Fanout.SeedSeq`）+ `boot/hub_index.go` | 冷启动扫数据根重建 `SessionIndex`，并把每会话**内容里的最大已落盘 seq** 灌成推送 seq 起点（只抬不降）；`last_seq` 读不出来的会话**不索引**（fail-closed），坏目录进 `board.state.index_errors` 且不拖垮其余。`SessionEntry` 因此增 `last_seq`。读面见 `docs/2026-11-01-hub-index-reindex/README.md` |
 
 ## 4. 里程碑与工作项（P0–P6）
 
