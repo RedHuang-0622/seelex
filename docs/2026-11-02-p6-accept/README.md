@@ -349,3 +349,23 @@ node --test (Get-ChildItem gui/frontend/dist/*.test.mjs | ForEach-Object FullNam
 
 **跟进项（未做）**：根治要看 settle 路径——要么用 `git merge --no-ff` 产生提交事件，要么 settle 之后由 leader 显式触发一次重建。仅靠 post-commit 在 ff 落地场景下**不可靠**。在根治之前，每次 teammate 交付落地后都必须手动重建一次，否则 `dist/bin` 会静默变旧。
 
+> **2026-11-02 06:45 更新**：已根治。`git merge`（含 fast-forward）会触发 `post-merge`，而 ff 正是缺的那一环。新增 `.githooks/post-merge` 把 `ORIG_HEAD..HEAD` 交给 `post-commit --range`，**复用同一套产物组判定**（不另立第二份规则）；钩子自测 20/22 → **24/24 全绿**；并用真 `git merge`（`--ff-only` 与 `--no-ff`）实测确认 git **确实会调用**它。仍未覆盖：`git rebase` / `reset` 落盘不触发本钩子，那类落地仍需手动重建。详见 `0f84a276`。
+
+## 7. `wi-p6-store-root-shrink` 的验收限度与留债（2026-11-02 06:52）
+
+**已验收**（`b9555d68`，leader 独立复跑）：`build=0`、`build -tags gui=0`、`vet=0`、`go test ./store/` ok 105.2s、`go test ./boot/` ok 4.7s、`TestStoreDDDM10FacadeGate` **PASS**；`m10_root_store_import_allowlist.json` `count: 13→12`，diff 差集**只有** `boot/sessiond_assembly.go`；e2e 松上限 80→12（收紧方向）；测试改动抽查为纯包前缀替换，**无断言削弱、无 skip**。
+
+**但它没有完成点名的 6 个符号里的 5 个**，这条必须写在明面上，不能算作已完成：
+
+| 符号 | 状态 | 卡在哪（可复核的行号） | 前置工作项 |
+|---|---|---|---|
+| `Config` | **已下沉**到 `store/session/config.go` | — | — |
+| `Router` | 未下沉 | `store/god_type_ratchet_test.go:41` 的 `godTypeNames` 第一条即 `"Router"`；搬它 = 必须改基线 = 放宽门禁（明令禁止） | **god_type 拆分**：先让 `Router` 可被外部构造 |
+| `Stores` / `OpenStores` | 未下沉 | `store/stores.go:62/67/69/76` 断言未导出 `jsonRepository`、填未导出字段 `Router{repository:}`、读未导出 `layout` | 同上（先拆 `Router` / `jsonRepository`） |
+| `SessionScanner` | 未下沉 | `store/session_scan.go:186/190/211/243/262` 依赖 9 个根包未导出机制（`moduleHeadFile`、`decodeHeadPayload`、`readEventLogFile`、`frameworkEventLogFile`…） | **事件库读取下沉 `store/journal`**（scanner 与 `Router` 共用） |
+| `SessionReads` / `SessionPage` | 未下沉 | `store/session_reads.go:136-187` 打穿 `Router` 内部（`withRepositoryAt`、`(*jsonRepository)`、`sessionDir`、`readMessageHead`、`pageHistoryRows`） | 同 `Router` 拆分 |
+
+**为什么按"交付可达子集"验收而不是打回重派**：这 5 个符号各自卡在**另一个前置工作项**上（god_type 拆分、`store/journal` 事件库下沉），本件重派也推不动；打回只会消耗一次迭代并丢掉已成立的 13→12 收缩。副产品：`Config` 归位后 `boot/hub_index.go` 只剩 `store.NewSessionScanner` 一处根 store 依赖，**离清零只差这一个符号**——这也说明再往下走必须先做 `SessionScanner` 的前置项。
+
+**结论**：M10 表从 13 收到 12，是**真实但有限**的收缩；"store 根包实质收缩"这一目标**未达成**，债已在此登记，不随本件验收而消失。
+
