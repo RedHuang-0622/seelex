@@ -24,6 +24,8 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // ErrRewindBelowWatermark 表示回退目标已经被 LRU 淘汰，盘上没有这些行了。
@@ -38,22 +40,11 @@ var ErrRewindTargetMissing = errors.New("session storage: rewind target row is m
 // SessionRevision 是一次会话内容快照的坐标（checkpoint 里"会话 revision"的
 // 存储侧真相）。`LastSeq` 是已发布末行坐标，`TotalRows` 是盘上物理行数
 // （LRU 淘汰后不含前缀空洞），`WatermarkSeq` 是淘汰水位。
-type SessionRevision struct {
-	ProjectID     string `json:"project_id"`
-	SessionID     string `json:"session_id"`
-	LastSeq       uint64 `json:"last_seq"`
-	TotalRows     uint64 `json:"total_rows"`
-	WatermarkSeq  uint64 `json:"watermark_seq"`
-	LastMessageID string `json:"last_message_id,omitempty"`
-}
+type SessionRevision = dto.SessionRevision
 
-// RewindReport 如实交代这次回退做了什么（回退前/后坐标 + 被丢弃的行数与分片）。
-type RewindReport struct {
-	Before        SessionRevision `json:"before"`
-	After         SessionRevision `json:"after"`
-	DiscardedRows uint64          `json:"discarded_rows"`
-	DroppedShards []string        `json:"dropped_shards,omitempty"`
-}
+// RewindReport 是一次回退实际发生了什么（前后读数 + 丢掉的行数/分片）；别名指向 dto，
+// 这样应用层的端口可以直接被 *SessionRewinder 满足，不需要中间转换。
+type RewindReport = dto.RewindReport
 
 // SessionRewinder 是会话内容可逆点的存储侧 owner。
 type SessionRewinder struct {

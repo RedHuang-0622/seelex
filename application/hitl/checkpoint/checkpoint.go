@@ -24,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/store"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // RefPrefix 是恢复点在工作树仓库里的 ref 命名空间。
@@ -51,7 +51,7 @@ var (
 	ErrUntrackedUnknown = errors.New("checkpoint: point has no pre-approval untracked snapshot")
 )
 
-// Revision 是会话侧的恢复坐标（存储侧真相在 `store.SessionRevision`）。
+// Revision 是会话侧的恢复坐标（存储侧真相在 `dto.SessionRevision`）。
 type Revision struct {
 	ProjectID     string `json:"project_id"`
 	SessionID     string `json:"session_id"`
@@ -105,22 +105,22 @@ type RestoreReport struct {
 
 // RollbackResult 是一次回退的完整读数（贴给用户/账本的就是它）。
 type RollbackResult struct {
-	Point          Point              `json:"point"`
-	At             time.Time          `json:"at"`
-	Duration       time.Duration      `json:"duration_ns"`
-	Worktree       RestoreReport      `json:"worktree"`
-	SessionBefore  Revision           `json:"session_before"`
-	SessionAfter   Revision           `json:"session_after"`
-	DiscardedRows  uint64             `json:"discarded_rows"`
-	DroppedShards  []string           `json:"dropped_shards,omitempty"`
-	LedgerID       string             `json:"ledger_id"`
-	SessionAgainst store.RewindReport `json:"-"`
+	Point          Point            `json:"point"`
+	At             time.Time        `json:"at"`
+	Duration       time.Duration    `json:"duration_ns"`
+	Worktree       RestoreReport    `json:"worktree"`
+	SessionBefore  Revision         `json:"session_before"`
+	SessionAfter   Revision         `json:"session_after"`
+	DiscardedRows  uint64           `json:"discarded_rows"`
+	DroppedShards  []string         `json:"dropped_shards,omitempty"`
+	LedgerID       string           `json:"ledger_id"`
+	SessionAgainst dto.RewindReport `json:"-"`
 }
 
 // SessionStore 是会话侧的窄依赖（`*store.SessionRewinder` 结构满足，无需适配器）。
 type SessionStore interface {
-	Capture(projectID, sessionID string) (store.SessionRevision, error)
-	Rewind(projectID, sessionID string, lastSeq uint64) (store.RewindReport, error)
+	Capture(projectID, sessionID string) (dto.SessionRevision, error)
+	Rewind(projectID, sessionID string, lastSeq uint64) (dto.RewindReport, error)
 }
 
 // Workspace 是工作树侧的窄依赖（`*Git` 结构满足；测试可用假实现钉死读法）。
@@ -160,7 +160,7 @@ type Recorder interface {
 }
 
 // revisionOf 把存储侧 revision 折算成契约侧形状（只搬字段，不添语义）。
-func revisionOf(source store.SessionRevision) Revision {
+func revisionOf(source dto.SessionRevision) Revision {
 	return Revision{
 		ProjectID:     source.ProjectID,
 		SessionID:     source.SessionID,
