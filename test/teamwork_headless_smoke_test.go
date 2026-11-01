@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	applicationassembly "github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	applicationpolicy "github.com/RedHuang-0622/seelex/application/policy"
 
 	// teamwork_headless_smoke_test.go — **headless 冒烟**：把团队作业面（leader 派活 → teammate
@@ -370,7 +370,7 @@ func truncateBodyForLog(body string) string {
 // teamworkSmoke 是一次冒烟的现场：真实装配 + 报告。
 type teamworkSmoke struct {
 	harness    fullChainHarness
-	components applicationassembly.Components
+	components componentgraph.Components
 	provider   *teamworkSmokeProvider
 	report     *smokeReport
 	// planStore / keyFor 是**取证面**：探针要能把"落盘的计划事实"与"看板投影"分开读，

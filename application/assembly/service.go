@@ -61,7 +61,7 @@ func (service *Service) projectBoardSink() board.ProjectBoardSink {
 	if service == nil {
 		return nil
 	}
-	return service.components.projectBoard.load()
+	return service.components.projectBoard.Load()
 }
 
 type ExternalPorts struct {

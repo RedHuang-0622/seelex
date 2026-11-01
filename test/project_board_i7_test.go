@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	boot "github.com/RedHuang-0622/seelex/boot"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 
@@ -41,7 +42,7 @@ const projectBoardMarkerSession = "session-marker"
 // 为什么渲染而不是直接比较切片：这条判据问的是"发给 provider 的前缀字节一样不一样"，
 // 而 PromptStack.Render 的拼接规则（kind 顺序、分隔）正是那串字节的生成规则——按同样
 // 的字段顺序拼出来即可，不需要知道分隔符细节。
-func promptLayerBytes(t *testing.T, components assembly.Components) string {
+func promptLayerBytes(t *testing.T, components componentgraph.Components) string {
 	t.Helper()
 	layers := components.Conversation.PromptStack.Layers()
 	if len(layers) == 0 {

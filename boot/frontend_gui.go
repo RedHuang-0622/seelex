@@ -7,6 +7,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/gui"
 	"github.com/RedHuang-0622/seelex/headless"
@@ -20,7 +21,7 @@ func guiAvailable() bool { return gui.Available() }
 // 绑定语句本身就是编译期结构断言（左端字段类型是 gui 自己的 consumer 接口、右端是
 // 具体 owner 指针），所以这里不写适配器，也不再需要 `_ gui.X = (*owner)(nil)` 一行。
 // 每一行右值都是拥有该用例的 owner，前端因此不需要兼容门面或适配器。
-func guiDependencies(components assembly.Components, runtime *assemble.Runtime) gui.Dependencies {
+func guiDependencies(components componentgraph.Components, runtime *assemble.Runtime) gui.Dependencies {
 	return gui.Dependencies{
 		Accounts:         components.Admin.Account,
 		Switches:         components.Policy.Switch,

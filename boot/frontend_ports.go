@@ -11,12 +11,12 @@ package boot
 // owner 切分；禁止为了复用把三份接口合并回一个 application 级宽接口。
 
 import (
-	"github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	"github.com/RedHuang-0622/seelex/console"
 	"github.com/RedHuang-0622/seelex/headless"
 )
 
-func headlessDependencies(components assembly.Components) headless.Dependencies {
+func headlessDependencies(components componentgraph.Components) headless.Dependencies {
 	return headless.Dependencies{
 		Events:      components.Session.View,
 		Snapshot:    components.Session.Snapshot,
@@ -38,7 +38,7 @@ func headlessDependencies(components assembly.Components) headless.Dependencies 
 	}
 }
 
-func consoleDependencies(components assembly.Components) console.Dependencies {
+func consoleDependencies(components componentgraph.Components) console.Dependencies {
 	return console.Dependencies{
 		Submission: components.Conversation.Submission,
 		Turn:       components.Runtime.Lifecycle,

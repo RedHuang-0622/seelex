@@ -3,6 +3,7 @@ package assembly
 import (
 	"context"
 	"fmt"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	applicationconversation "github.com/RedHuang-0622/seelex/application/conversation"
 	context_runtime "github.com/RedHuang-0622/seelex/application/conversation/context"
 	"github.com/RedHuang-0622/seelex/application/event"
@@ -165,7 +166,7 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 	service.assemblePolicySwitchApplication(assembler.ports.SkillActivation)
 	// 项目看板订阅口槽位在装配期建好（M3）：写路径"判 nil 才是漏锁的老毛病"，
 	// 槽位自己持有锁，注入方（wiring/bootstrap / 测试）随时可 Store。
-	service.components.projectBoard = &ProjectBoardSinkPort{}
+	service.components.projectBoard = &componentgraph.ProjectBoardSinkPort{}
 	// Tool-record state and its optional ports are one extracted application
 	// object. Host callbacks keep draft/view policy inside core assembly.
 	service.toolRecords = applicationtoolrecord.New(applicationtoolrecord.Deps{

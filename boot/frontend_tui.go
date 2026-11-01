@@ -13,6 +13,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/tui"
 )
@@ -35,7 +36,7 @@ func startGUI(*application.Service, *assemble.Runtime, string, string, bool) err
 // 对照，没有补全 / 档位 / 队列 / 工具记录的任何一条），切到远端只能给 nil，补全列表 /
 // 档位旋钮 / 队列编辑 / 工具记录看板会同时整块退场——那是可见行为变化，属于
 // **P6 待补协议**（缺口清单见 `docs/2026-11-02-tui-hub-driver/README.md` §5）。
-func tuiDependencies(components assembly.Components, hub *TUIHub) tui.Dependencies {
+func tuiDependencies(components componentgraph.Components, hub *TUIHub) tui.Dependencies {
 	return tui.Dependencies{
 		Snapshot:    hub, // session.snapshot      → protocol.Snapshot 投影
 		Events:      hub, // observer.register     → event.Subscription
@@ -68,7 +69,7 @@ func tuiDependencies(components assembly.Components, hub *TUIHub) tui.Dependenci
 //
 // components 允许为空值（四个尚未上线的端口为 nil，界面按既有判据退场）——
 // 驱动形态正是"没有引擎"的那条路，构造时不该要求一份 application 装配。
-func TUIDriverModel(components assembly.Components, stateDir string, out io.Writer) (tui.Model, *TUIHub, error) {
+func TUIDriverModel(components componentgraph.Components, stateDir string, out io.Writer) (tui.Model, *TUIHub, error) {
 	client, err := DialTUIHub(context.Background(), TUIHubDialOptions{
 		StateDir: stateDir, DriverID: "seelex-tui", Kind: "tui", Out: out,
 	})
@@ -83,7 +84,7 @@ func TUIDriverModel(components assembly.Components, stateDir string, out io.Writ
 	return tui.NewModel(tuiDependencies(components, hub)), hub, nil
 }
 
-func tuiLocalDependencies(components assembly.Components) tui.Dependencies {
+func tuiLocalDependencies(components componentgraph.Components) tui.Dependencies {
 	return tui.Dependencies{
 		Snapshot:    components.Session.Snapshot,
 		Events:      components.Session.View,

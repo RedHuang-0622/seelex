@@ -19,6 +19,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/application"
 	appassembly "github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	applicationpolicy "github.com/RedHuang-0622/seelex/application/policy"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	seelexctxsearch "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/search"
@@ -300,7 +301,7 @@ func RegisterMemoryTools(runtime *assemble.Runtime, app *application.Service, da
 
 // memoryToolPort 是记忆工具的落点适配器（把 scope + 会话解析成 `.seelex` 目录）。
 type memoryToolPort struct {
-	components appassembly.Components
+	components componentgraph.Components
 	dataRoot   string
 }
 

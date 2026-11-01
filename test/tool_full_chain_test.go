@@ -8,6 +8,7 @@ import (
 	"github.com/RedHuang-0622/seelex/application"
 	applicationassembly "github.com/RedHuang-0622/seelex/application/assembly"
 	assembly "github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	event "github.com/RedHuang-0622/seelex/application/event"
 	"github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
@@ -175,7 +176,7 @@ func TestFullAccessUnboundBashFailureReachesApplication(t *testing.T) {
 
 type fullChainHarness struct {
 	app        *application.Service
-	components applicationassembly.Components
+	components componentgraph.Components
 	events     *application.EventHub
 	// store / workspaces 是组合根的存储面与工作区仓库：**teamwork 编排面**的装配
 	// （SetTeamworkBackend 的 PlanStore + KeyFor）要用它们。只读交出，不改 harness 的

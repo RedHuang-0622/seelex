@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	assembly "github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
 	"github.com/RedHuang-0622/seelex/application/execution/taskcontext"
 	applicationpolicy "github.com/RedHuang-0622/seelex/application/policy"
@@ -175,14 +176,14 @@ func mustNew(t testing.TB, deps contract.Dependencies) *assembly.Service {
 	return service
 }
 
-func componentsOf(service any) assembly.Components {
+func componentsOf(service any) componentgraph.Components {
 	switch value := service.(type) {
 	case *assembly.Service:
 		return assembly.ComponentsFor(value)
 	case *legacyTestService:
 		return assembly.ComponentsFor(value.Service)
 	default:
-		return assembly.Components{}
+		return componentgraph.Components{}
 	}
 }
 

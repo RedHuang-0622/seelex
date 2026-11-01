@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	applicationassembly "github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	"github.com/RedHuang-0622/seelex/contract"
 )
 
@@ -15,7 +16,7 @@ func TestPublicConstructorRejectsMissingDependencies(t *testing.T) {
 }
 
 func TestComponentsForNilReturnsEmptyGraph(t *testing.T) {
-	if got := applicationassembly.ComponentsFor(nil); !reflect.DeepEqual(got, applicationassembly.Components{}) {
+	if got := applicationassembly.ComponentsFor(nil); !reflect.DeepEqual(got, componentgraph.Components{}) {
 		t.Fatalf("ComponentsFor(nil) = %+v, want zero graph", got)
 	}
 }

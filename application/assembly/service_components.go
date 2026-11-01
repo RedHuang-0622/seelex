@@ -3,6 +3,7 @@ package assembly
 import (
 	applicationadmin "github.com/RedHuang-0622/seelex/application/admin"
 	applicationscheduler "github.com/RedHuang-0622/seelex/application/admin/scheduler"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	applicationconversation "github.com/RedHuang-0622/seelex/application/conversation"
 	conversationcontext "github.com/RedHuang-0622/seelex/application/conversation/context"
 	conversationsearch "github.com/RedHuang-0622/seelex/application/conversation/search"
@@ -29,8 +30,6 @@ import (
 	applicationworkspace "github.com/RedHuang-0622/seelex/application/workspace"
 	switchworkspace "github.com/RedHuang-0622/seelex/application/workspace/switch"
 	"github.com/RedHuang-0622/seelex/contract"
-	"github.com/RedHuang-0622/seelex/kernel/board"
-	"sync"
 )
 
 // serviceComponents is the application composition graph. Service coordinates
@@ -117,7 +116,12 @@ type serviceComponents struct {
 	// 为什么是**指针**槽位：serviceComponents 是可复制/可 `%+v` 的纯装配图
 	// （既有用例与 `go vet` 都这么用它）；内联 mutex 会让整张图变成不可复制
 	// （vet: "copies lock value"），指针让"可变性"只留在槽位自己身上。
-	projectBoard *ProjectBoardSinkPort
+	//
+	// 槽位本体（ProjectBoardSinkPort）与组件图的声明面一起住
+	// `application/assembly/componentgraph`：它和 `Execution.ProjectBoardSink`
+	// 同寿命、同所有权。装配根只在这里声明指针槽位（装配期 new 一个空槽位、
+	// 此后每回合读一次），不再自带一份类型声明。
+	projectBoard *componentgraph.ProjectBoardSinkPort
 
 	// workspace 是工作区用例的装配载体（application/workspace/switch）：创建/绑定/
 	// 解绑、当前工作区读面与投影收集。视图锁与发布面经 workspaceHost 注入。
@@ -129,24 +133,4 @@ type chatTurnStartOptions = applicationconversation.StartOptions
 type sessionInteractionComponents struct {
 	resolve *applicationsession.InteractionApplication
 	observe *applicationsession.InteractionObserverApplication
-}
-
-// ProjectBoardSinkPort 是项目看板订阅口（board.ProjectBoardSink）的**可变槽位**：
-// 装配期交接一次、此后每回合读一份（读多写一，单独一把锁，不碰 Core.ViewMu）。
-// 注入走组件自己的 Store 方法，不再由装配快照携带一份闭包。
-type ProjectBoardSinkPort struct {
-	mu   sync.RWMutex
-	sink board.ProjectBoardSink
-}
-
-func (port *ProjectBoardSinkPort) Store(sink board.ProjectBoardSink) {
-	port.mu.Lock()
-	port.sink = sink
-	port.mu.Unlock()
-}
-
-func (port *ProjectBoardSinkPort) load() board.ProjectBoardSink {
-	port.mu.RLock()
-	defer port.mu.RUnlock()
-	return port.sink
 }

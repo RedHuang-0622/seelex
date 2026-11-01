@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	assembly "github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
 	"github.com/RedHuang-0622/seelex/contract"
 
@@ -35,11 +36,11 @@ func TestProjectBoardReadFacadeUsesPorts(t *testing.T) {
 	}
 	// Components 是**分组**只读快照：读面 owner 挂在执行组里，快照必须先暴露这一组，
 	// 再在这一组里带出看板应用指针（两条都钉住，才等于迁移前那条断言的强度）。
-	group, ok := reflect.TypeOf(assembly.Components{}).FieldByName("Execution")
-	if !ok || group.Type != reflect.TypeOf(assembly.ExecutionComponents{}) {
+	group, ok := reflect.TypeOf(componentgraph.Components{}).FieldByName("Execution")
+	if !ok || group.Type != reflect.TypeOf(componentgraph.ExecutionComponents{}) {
 		t.Fatalf("Components.Execution = %v，希望执行组分片", group.Type)
 	}
-	field, ok := reflect.TypeOf(assembly.ExecutionComponents{}).FieldByName("ProjectBoard")
+	field, ok := reflect.TypeOf(componentgraph.ExecutionComponents{}).FieldByName("ProjectBoard")
 	if !ok || field.Type != reflect.TypeOf((*applicationexecution.ProjectBoardApplication)(nil)) {
 		t.Fatalf("Components.Execution.ProjectBoard = %v", field.Type)
 	}

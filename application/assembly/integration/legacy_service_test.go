@@ -12,6 +12,7 @@ import (
 	applicationadmin "github.com/RedHuang-0622/seelex/application/admin"
 	applicationscheduler "github.com/RedHuang-0622/seelex/application/admin/scheduler"
 	assembly "github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	applicationconversation "github.com/RedHuang-0622/seelex/application/conversation"
 	conversationcontext "github.com/RedHuang-0622/seelex/application/conversation/context"
 	applicationedit "github.com/RedHuang-0622/seelex/application/conversation/edit"
@@ -99,7 +100,7 @@ type legacyComponents struct {
 	interactions                 legacyInteractionComponents
 	lifecycleApplication         *applicationlifecycle.Application
 	policyApplication            *applicationpolicy.SwitchApplication
-	projectBoard                 *assembly.ProjectBoardSinkPort
+	projectBoard                 *componentgraph.ProjectBoardSinkPort
 	prompts                      *applicationprompt.Coordinator
 	promptStack                  *applicationprompt.PromptStack
 	projectBoardQuery            *applicationexecution.ProjectBoardApplication

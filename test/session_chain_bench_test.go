@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/RedHuang-0622/seelex/application"
-	"github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 
 	// 新链路会话冒烟与基准（2026-09-09，旧链路已删除后）。
 	//
@@ -109,7 +109,7 @@ func TestSessionChainSmokeAndMetricsNew(t *testing.T) {
 	if err := harnessRestarted.components.Session.Resume.Resume(sessionID); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
-	waitColdContent := func(components assembly.Components, sid string) {
+	waitColdContent := func(components componentgraph.Components, sid string) {
 		t.Helper()
 		deadline := time.Now().Add(8 * time.Second)
 		for {

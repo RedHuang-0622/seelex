@@ -20,7 +20,7 @@ import (
 	//	go test . -run TestHeadlessRestorePrefixProbe -count=1 -v -timeout 5m
 	//
 	// 说明：旧会话记录无真实价值，探针全部使用 t.TempDir() 独立 store。
-	"github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -236,7 +236,7 @@ func TestHeadlessRestorePrefixProbe(t *testing.T) {
 	t.Logf("恢复前缀一致：重启后首请求与未重启继续运行的第13轮请求逐条相同（消息数=%d）", len(afterRestart))
 }
 
-func runSettledRounds(t *testing.T, ctx context.Context, components assembly.Components, rounds int) {
+func runSettledRounds(t *testing.T, ctx context.Context, components componentgraph.Components, rounds int) {
 	t.Helper()
 	for round := 0; round < rounds; round++ {
 		prompt := fmt.Sprintf("round-%02d", round)
