@@ -150,6 +150,11 @@ func TestTrayCloseWithRunningChatDoesNotBeginGracefulShutdown(t *testing.T) {
 	if got, want := window.lastStatus(), trayStatusRunning(2); got != want {
 		t.Fatalf("托盘状态 = %q，want %q（藏起来以后要让人看见还在干活）", got, want)
 	}
+	fake.mu.Lock()
+	hiddenNow, _ := window.counts()
+	t.Logf("关窗后：hidden=%d beginCalls=%d waitCalls=%d finishWhenIdle=未启动 status=%q",
+		hiddenNow, fake.beginCalls, fake.waitCalls, window.lastStatus())
+	fake.mu.Unlock()
 
 	// 再关一次窗仍只隐藏，不会因为"关过两次"而开始收尾。
 	if !coordinator.BeforeClose() {
