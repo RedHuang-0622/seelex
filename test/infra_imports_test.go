@@ -17,9 +17,9 @@ import (
 // 这三条护栏把纪律变成可执行断言：
 //  1. infra 源码不得直接 import 业务实现包（application/kernel/backend/store/gui/tui…）；
 //  2. infra 每个文件 ≤200 行——超了就是业务在往里长；
-//  3. 协议版本只有一个声明点（P0 是 boot.protoVersion 占位，留 TODO(P1) 换
-//     contract/hub.ProtoVersion），infra 不 import contract/hub，且构建脚本确实
-//     产出四个产物。
+//  3. 协议版本在 boot/infra 只有一个声明点（boot/sessiond.go：合并后别名
+//     contract/hub.ProtoVersion，合并前是同值占位 + TODO(P1)），infra 不 import
+//     contract/hub，且构建脚本确实产出四个产物。
 
 // infraMaxFileLines 是单个 infra 源文件的行数上限（含注释与空行）。
 const infraMaxFileLines = 200
@@ -88,19 +88,24 @@ func TestInfraFilesStayThin(t *testing.T) {
 	}
 }
 
-// TestProtoVersionPlaceholderIsSingleSource 断言协议版本只有一个声明点，且该声明点
-// 带着 P1 换引用的 TODO。
+// TestProtoVersionSingleDeclarationSite 断言协议版本在 boot/infra 里只有一个声明点，
+// 且该声明点的取值来源合法。
 //
-// 口径（leader 纠偏后）：contract/hub 属并行工作项 wi-p0-contract，P0 阶段 boot 里
-// 放同值占位同样守纪律——判据从"必须引用 contract/hub"改为"占位只有一个、位置固定、
-// 留了 TODO(P1) 指明改为 contract/hub.ProtoVersion"。
-func TestProtoVersionPlaceholderIsSingleSource(t *testing.T) {
+// 口径（leader 纠偏后）：contract/hub 属并行工作项 wi-p0-contract，本工作项不在其包内
+// 新增文件；协议版本允许两种合法形态，但都必须"只有一个位置"：
+//   - 合并前的 P0 占位：`const protoVersion = 1`，且带 TODO(P1) 指明改为
+//     contract/hub.ProtoVersion；
+//   - wi-p0-contract 合并后：`const protoVersion = contracthub.ProtoVersion`，即别名
+//     契约常量，不再自带字面量。
+//
+// 两种形态都不许在第二处再声明——那才是协议版本漂移的源头。
+func TestProtoVersionSingleDeclarationSite(t *testing.T) {
 	t.Parallel()
 
-	// placeholderFile 是 P0 唯一允许声明协议版本的地方（同值占位）。
-	const placeholderFile = "boot/sessiond.go"
+	// declFile 是唯一允许声明协议版本的地方（boot 内三个读者的同包名）。
+	const declFile = "boot/sessiond.go"
 
-	var declSites []string
+	var declSites, declLines []string
 	for _, dir := range []string{"infra", "boot"} {
 		files, _ := goFilesUnder(t, dir)
 		for _, rel := range files {
@@ -113,24 +118,38 @@ func TestProtoVersionPlaceholderIsSingleSource(t *testing.T) {
 				for _, prefix := range []string{"const protoVersion", "const ProtoVersion", "protoVersion =", "ProtoVersion ="} {
 					if strings.HasPrefix(trimmed, prefix) {
 						declSites = append(declSites, rel)
+						declLines = append(declLines, trimmed)
 						break
 					}
 				}
 			}
 		}
 	}
-	if len(declSites) != 1 || declSites[0] != placeholderFile {
+	if len(declSites) != 1 || declSites[0] != declFile {
 		t.Fatalf("协议版本声明点应为唯一的 %s，实际 %v：权威定义属 contract/hub（D25），"+
-			"P0 占位只许放这一处，别处再声明就是版本漂移的源头", placeholderFile, declSites)
+			"别处再声明就是版本漂移的源头", declFile, declSites)
 	}
 
-	src, err := os.ReadFile(placeholderFile)
+	src, err := os.ReadFile(declFile)
 	if err != nil {
-		t.Fatalf("读 %s: %v", placeholderFile, err)
+		t.Fatalf("读 %s: %v", declFile, err)
 	}
-	if !strings.Contains(string(src), "TODO(P1)") || !strings.Contains(string(src), "contract/hub.ProtoVersion") {
-		t.Errorf("%s 的占位必须留 TODO(P1) 注释指明改为 contract/hub.ProtoVersion，"+
-			"否则 P1 会忘了换引用，占位就永久化了", placeholderFile)
+	text := string(src)
+	decl := declLines[0]
+
+	switch {
+	case strings.Contains(decl, "contracthub.ProtoVersion"):
+		// 合并后形态：别名契约常量。要求确实 import 了契约包，否则只是重名巧合。
+		if !strings.Contains(text, `contracthub "github.com/RedHuang-0622/seelex/contract/hub"`) {
+			t.Errorf("%s 把协议版本别名为 contracthub.ProtoVersion，却没有 import 契约包：%q", declFile, decl)
+		}
+	case strings.Contains(decl, "= 1"):
+		// P0 占位形态：必须留换引用的 TODO，否则占位会永久化。
+		if !strings.Contains(text, "TODO(P1)") || !strings.Contains(text, "contract/hub.ProtoVersion") {
+			t.Errorf("%s 的 P0 占位必须带 TODO(P1) 注释指明改为 contract/hub.ProtoVersion：%q", declFile, decl)
+		}
+	default:
+		t.Errorf("%s 的协议版本声明既不是 contracthub.ProtoVersion 别名、也不是 P0 占位 1：%q", declFile, decl)
 	}
 }
 

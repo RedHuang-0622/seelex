@@ -214,7 +214,7 @@ sequenceDiagram
 | `seelex-sessiond` | （默认） | `Version` | `dist/bin/seelex-sessiond(.exe)` |
 
 - **版本一致性**：四个产物共享 `internal/buildinfo.Version`；`contract/hub.ProtoVersion` 是协议版本，`hub` 与 `sessiond` 必须同源编译，不匹配时 hub 拒绝注册（`VERSION_UNSUPPORTED`）；
-  P0 施工口径（leader 纠偏）：`contract/hub` 由并行工作项 `wi-p0-contract` 交付，本工作项**不在其包内新增文件**；`--version` 的 proto 行与 `--health` 的 `proto_version` 先读 `boot/sessiond.go` 的占位 `const protoVersion = 1`（带 `TODO(P1)`，合并后改为 `contract/hub.ProtoVersion`）。判据因此只要求「四个产物 `--version` 的 `Version` 一致」，协议版本允许来自占位；`infra/` 不得 import `contract/hub`（`test/infra_imports_test.go` 断言）；
+  P0 施工口径（leader 纠偏）：`contract/hub` 由并行工作项 `wi-p0-contract` 交付，本工作项**不在其包内新增文件**（曾误加 `contract/hub/proto_version.go` 导致该包重复声明 `ProtoVersion`、编译失败，已删除）。`--version` 的 proto 行与 `--health` 的 `proto_version` 只读 `boot/sessiond.go` 的那一个同包名 `protoVersion`：`wi-p0-contract` 未合并时是同值占位 `const protoVersion = 1`（带 `TODO(P1)`），合并后改为 `const protoVersion = contracthub.ProtoVersion`，两种形态都不自带第二处字面量。判据因此只要求「四个产物 `--version` 的 `Version` 一致」，协议版本允许来自该声明点；`infra/` 不得 import `contract/hub`（`test/infra_imports_test.go` 断言）；
 - 兼容（已定：留过渡）：`dist/dev/seelex.exe`、`dist/seelex-gui-dev/seelex-gui.exe` 保留，改为**指向新产物的薄启动器**（打印一行"已改由 dist/bin/seelex_tui 提供"后 exec），避免用户脚本与快捷方式立刻断；过渡期定为两个版本周期，之后删除。
 - 体积：4 × ~30MB；继续用 `-s -w -trimpath`，并在发布包里只带 4 个二进制 + `config/` + `plugins/`；
 - **post-commit 钩子**：仍按"改了非测试 `.go` / `gui/frontend/dist/**` 就重建"判定，但产物从 2 个变 4 个——建议 hub/sessiond 永远重建（小），GUI 仍按需（大）。
