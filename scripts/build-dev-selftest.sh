@@ -6,11 +6,14 @@
 # 设了 FAKE_GO_FAIL=<子串> 时**先写半成品再失败**——这正是"半成品覆盖旧产物"
 # 事故的现场复现，用来证明我们的暂存+发布顺序真的挡住了它。
 #
-# 判据（wi-p4-build 验收里能自动化的四条）：
-#   1) all 组一次建出 dist/bin 四产物，且两条旧路径是同一份字节；
+# 判据（wi-p4-build 验收里能自动化的几条）：
+#   1) all 组一次建出 dist/bin 四产物；两条旧路径拿到的是 **D18 转发壳**
+#      （infra/legacy-launcher），不是产物的字节副本；
 #   2) services / gui 分组**只动自己那组**，别的产物字节不变；
 #   3) 任一产物失败 -> 非 0 退出、四产物字节全不变、不留 *.new.* 暂存；
-#   4) 未知组 / 没有 Go 工具链 -> 非 0 退出且把原因说清楚（不许静默成功）。
+#   4) 未知组 / 没有 Go 工具链 -> 非 0 退出且把原因说清楚（不许静默成功）；
+#   5) linked worktree（`.git` 是**文件**）里默认跳过构建、dist/bin 不动；
+#      主工作区照常构建；`SEELEX_BUILD_IN_WORKTREE=1` 在 worktree 里仍能构建。
 #
 # 用法：bash scripts/build-dev-selftest.sh        （退出码 0 = 全部通过）
 set -uo pipefail
@@ -134,12 +137,21 @@ else
   sed 's/^/  /' "$BUILD_LOG"
 fi
 
-# 2) 旧路径是同一份字节（复制而非二次编译 = 不会版本漂移）
-if cmp -s "$BIN/seelex_tui.exe" "$FAKE_REPO/dist/dev/seelex.exe" &&
-  cmp -s "$BIN/seelex_gui.exe" "$FAKE_REPO/dist/seelex-gui-dev/seelex-gui.exe"; then
-  ok "all/legacy-paths"
+# 2) 旧路径是 D18 转发壳（打印迁移提示后转发），不是产物的字节副本。
+#    假 Go 把包路径写进了 "-o 目标"，所以这里能核对"壳是从 legacy-launcher 编
+#    出来的"，而不是"某个产物的复制"。
+launcher_ok() { # launcher_ok <旧路径> <对应产物基名>
+  local dest="$1" artifact="$2"
+  [[ -s "$dest" ]] || return 1
+  grep -q 'infra/legacy-launcher' "$dest" || return 1
+  ! cmp -s "$dest" "$BIN/$artifact.exe" || return 1
+}
+
+if launcher_ok "$FAKE_REPO/dist/dev/seelex.exe" seelex_tui &&
+  launcher_ok "$FAKE_REPO/dist/seelex-gui-dev/seelex-gui.exe" seelex_gui; then
+  ok "all/legacy-forwarder"
 else
-  bad "all/legacy-paths" "dist/dev/seelex.exe 或 dist/seelex-gui-dev/seelex-gui.exe 与 dist/bin 不一致"
+  bad "all/legacy-forwarder" "旧路径不是 D18 转发壳（缺 legacy-launcher 令牌，或仍是产物副本）"
 fi
 
 # 3) gui 组带上了包内 config/ 与 plugins/ 同步
@@ -229,6 +241,74 @@ if [[ $rc -ne 0 ]] && grep -q '找不到 Go 工具链' "$BUILD_LOG"; then
   ok "toolchain/missing-go-is-loud"
 else
   bad "toolchain/missing-go-is-loud" "rc=$rc（没有 Go 必须非 0 且说明）"
+  sed 's/^/  /' "$BUILD_LOG"
+fi
+
+# ── 9~12) linked worktree：判据不能是 `[[ -d .git ]]` ────────────────────────
+# 这是 2026-11-02 的遗留修正：worktree 里 `.git` 是**文件**（gitdir 指针），
+# 所以旧判据只在主工作区成立，子代理的工作树里每次提交都去重打四个 30MB+ 产物。
+# 这里造一个真 git 仓 + 一个真 linked worktree（hermetic，都在 $WORK 里）。
+run_build_in() { # run_build_in <目录> <parts> [额外 ENV=VAL...]
+  local dir="$1"
+  local parts="$2"
+  shift 2
+  (
+    cd "$dir" || exit 1
+    env SEELEX_GO="$WORK/fake-go" SEELEX_BUILD_PARTS="$parts" "$@" bash scripts/build-dev.sh
+  ) >"$BUILD_LOG" 2>&1
+}
+
+WT_MAIN="$WORK/wt-main"
+WT_LINKED="$WORK/wt-linked"
+mkdir -p "$WT_MAIN/scripts" "$WT_MAIN/dist/bin" "$WT_MAIN/config" "$WT_MAIN/plugins/probe"
+cp "$REPO_ROOT/scripts/build-dev.sh" "$WT_MAIN/scripts/build-dev.sh"
+printf 'limits: {}\n' >"$WT_MAIN/config/seelex.yaml"
+printf 'probe\n' >"$WT_MAIN/plugins/probe/plugin.md"
+git -C "$WT_MAIN" init -q .
+git -C "$WT_MAIN" config user.email "build-dev-selftest@example.invalid"
+git -C "$WT_MAIN" config user.name "build dev selftest"
+git -C "$WT_MAIN" add -A >/dev/null 2>&1
+git -C "$WT_MAIN" commit -qm seed >/dev/null 2>&1
+git -C "$WT_MAIN" worktree add -q --detach "$WT_LINKED" HEAD >/dev/null 2>&1 || true
+mkdir -p "$WT_LINKED/dist/bin"
+
+# 前提判据：linked worktree 里 .git 必须是**文件**（否则下面的用例什么都没测到）。
+if [[ -f "$WT_LINKED/.git" && ! -d "$WT_LINKED/.git" ]]; then
+  ok "worktree/git-is-a-file"
+else
+  bad "worktree/git-is-a-file" "没能造出 linked worktree（$WT_LINKED/.git 不是文件）：用例失效"
+fi
+
+# 9) linked worktree 里默认跳过：打印明确原因，dist/bin 一个字节都不动
+run_build_in "$WT_LINKED" all
+rc=$?
+if [[ $rc -eq 0 ]] && grep -q '跳过构建（linked worktree）' "$BUILD_LOG" &&
+  [[ -z "$(ls -A "$WT_LINKED/dist/bin" 2>/dev/null)" ]]; then
+  ok "worktree/linked-skips-build"
+else
+  bad "worktree/linked-skips-build" "rc=$rc（worktree 里应跳过且不动 dist/bin）"
+  sed 's/^/  /' "$BUILD_LOG"
+fi
+
+# 10) 主工作区（.git 是目录）照常构建：证明判据不是"一律跳过"
+run_build_in "$WT_MAIN" all
+rc=$?
+if [[ $rc -eq 0 ]] && [[ -s "$WT_MAIN/dist/bin/seelex_tui.exe" ]] &&
+  [[ -s "$WT_MAIN/dist/bin/seelex-hub.exe" ]]; then
+  ok "worktree/main-worktree-still-builds"
+else
+  bad "worktree/main-worktree-still-builds" "rc=$rc（主工作区必须照常构建）"
+  sed 's/^/  /' "$BUILD_LOG"
+fi
+
+# 11) 强制旋钮：worktree 里带 SEELEX_BUILD_IN_WORKTREE=1 仍然会构建
+run_build_in "$WT_LINKED" all SEELEX_BUILD_IN_WORKTREE=1
+rc=$?
+if [[ $rc -eq 0 ]] && [[ -s "$WT_LINKED/dist/bin/seelex_tui.exe" ]] &&
+  ! grep -q '跳过构建（linked worktree）' "$BUILD_LOG"; then
+  ok "worktree/force-knob-builds"
+else
+  bad "worktree/force-knob-builds" "rc=$rc（SEELEX_BUILD_IN_WORKTREE=1 必须强制构建）"
   sed 's/^/  /' "$BUILD_LOG"
 fi
 

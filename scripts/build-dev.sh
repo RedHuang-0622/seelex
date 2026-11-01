@@ -8,7 +8,11 @@
 #   seelex-hub.exe       常驻 hub
 #   seelex-sessiond.exe  会话执行体
 # 旧路径 dist/dev/seelex.exe、dist/seelex-gui-dev/seelex-gui.exe 仍按原路径产出
-# （过渡期两个版本周期）：同一份字节**复制**，不是二次编译 —— 版本不可能漂移。
+# （过渡期两个版本周期），但**不再是同一份字节的复制**：它们是 D18 的薄启动器
+# （infra/legacy-launcher），打印一行迁移提示后把 argv/环境/工作目录/退出码原样
+# 转发给 dist/bin 里的新产物。复制出来的旧二进制"看着完全合法"（能跑、版本号也
+# 一样），没人会发现自己还在打旧路径，过渡期一删就集体爆；转发壳则每次都在提醒。
+# 壳里没有任何业务逻辑，因此**不存在版本漂移**，也不需要重新编译四个产物。
 #
 # 产物组（post-commit 按本次提交触及的路径只建受影响的那组，见 .githooks/post-commit）：
 #   tui       -> seelex_tui（+ 旧路径 dist/dev/seelex.exe）
@@ -32,7 +36,7 @@
 #       SEELEX_BUILD_IN_WORKTREE=1（允许在 linked worktree 里构建：手工验收/自测用，
 #       post-commit 永远不设它）。
 # linked worktree（子代理工作树）一律跳过：它们共享 core.hooksPath，
-# 不该在每次提交时重建四个 30MB+ 产物。
+# 不该在每次提交时重建四个 30MB+ 产物。判据见下面的 is_linked_worktree。`
 # ============================================================================
 set -euo pipefail
 
@@ -114,12 +118,30 @@ want() {
 }
 
 # ── linked worktree 跳过 ────────────────────────────────────────────────────
-if [[ -d .git ]] && command -v git >/dev/null 2>&1 && [[ "${SEELEX_BUILD_IN_WORKTREE:-0}" != "1" ]]; then
-  MAIN_ROOT="$(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{print $2; exit}')"
-  if [[ -n "$MAIN_ROOT" && "$(git rev-parse --show-toplevel 2>/dev/null)" != "$MAIN_ROOT" ]]; then
-    echo "[build-dev] skipping: commit is inside a linked worktree ($(git rev-parse --show-toplevel))"
-    exit 0
-  fi
+# 判据**不能**是 `[[ -d .git ]]`：linked worktree 里 `.git` 是**文件**
+# （内容 `gitdir: <主仓>/.git/worktrees/<名>`），那样写的判断只在主工作区成立，
+# 于是子代理的工作树里每次提交都会去重打四个 30MB+ 产物——跳过"看起来有"，
+# 实际从没生效（2026-11-02 修正）。
+# 现判据：`--git-common-dir`（所有工作树共享）与 `--git-dir`（本工作树私有）
+# 指向不同目录 = linked worktree。两条路径先归一成绝对路径再比（git 可能给相对
+# 路径，逐字比较会把同一个位置判成两处）。合并不使用 core.hooksPath 的仓库不受
+# 影响：拿不到 git 上下文就照常构建。
+is_linked_worktree() {
+  command -v git >/dev/null 2>&1 || return 1
+  local own common
+  own="$(git rev-parse --git-dir 2>/dev/null)" || return 1
+  common="$(git rev-parse --git-common-dir 2>/dev/null)" || return 1
+  [[ -n "$own" && -n "$common" ]] || return 1
+  own="$(cd "$own" 2>/dev/null && pwd -P)" || return 1
+  common="$(cd "$common" 2>/dev/null && pwd -P)" || return 1
+  [[ "$own" != "$common" ]]
+}
+
+if [[ "${SEELEX_BUILD_IN_WORKTREE:-0}" != "1" ]] && is_linked_worktree; then
+  echo "[build-dev] 跳过构建（linked worktree）：$(git rev-parse --show-toplevel) 是子代理的工作树，" \
+    "产物应留在共享的 dist/bin 里——在这里重建只会白抢磁盘与时间。"
+  echo "[build-dev] 确实要在这里构建（手工验收/自测）：SEELEX_BUILD_IN_WORKTREE=1 scripts/build-dev.sh ${PARTS[*]}"
+  exit 0
 fi
 
 # ── Go 工具链 ──────────────────────────────────────────────────────────────
@@ -217,7 +239,7 @@ cleanup_stage() {
     done
   fi
 }
-trap cleanup_stage EXIT
+trap 'cleanup_stage; cleanup_launcher' EXIT
 
 build_stage() { # build_stage <产物名> <最终路径> <ldflags> <go build 参数...>
   local name="$1" out="$2" flags="$3"
@@ -249,21 +271,58 @@ publish_all() {
   done
 }
 
-# 旧路径用复制而不是二次编译：同一份字节 = 不可能版本漂移。目标可能正在运行
-# （Windows 会拒绝覆盖），此时只警告不中断——dist/bin 里已经是权威产物。
-copy_legacy() {
-  local src="$1" dest="$2"
+# 旧路径 = D18 薄启动器（infra/legacy-launcher）：先编译到临时目录，全部构建
+# 成功后才连同产物一起安装。目标可能正在运行（Windows 会拒绝覆盖），此时只警告
+# 不中断——dist/bin 里已经是权威产物，旧路径下个周期会被删掉。
+LAUNCHER_PKG="./infra/legacy-launcher"
+LAUNCHER_TMP=""
+
+cleanup_launcher() {
+  if [[ -n "$LAUNCHER_TMP" ]]; then
+    rm -rf "$LAUNCHER_TMP" 2>/dev/null || true
+  fi
+}
+
+# stage_launcher <目标产物名>：把转发壳编到临时目录，等 publish_all 之后再安装。
+stage_launcher() {
+  local name="$1" out flags
+  if [[ -z "$LAUNCHER_TMP" ]]; then
+    LAUNCHER_TMP="$(mktemp -d)"
+  fi
+  out="$LAUNCHER_TMP/$name.exe"
+  echo "[build-dev] legacy-launcher($name) -> 旧路径转发壳"
+  flags="-s -w -X main.targetName=$name"
+  # GUI 那份必须同样是 GUI 子系统：控制台子系统的壳双击时会多开一个陪着整个
+  # 会话的控制台窗口，那是功能降级，不是迁移提示。
+  if [[ "$name" == "seelex_gui" ]]; then
+    flags="$flags -H windowsgui"
+  fi
+  if ! "$GO_BIN" build -trimpath -ldflags "$flags" -o "$out" "$LAUNCHER_PKG"; then
+    echo "[build-dev] 构建失败：legacy-launcher($name)（旧路径保持原样；本次调用不发布任何产物）" >&2
+    exit 1
+  fi
+  if [[ ! -s "$out" ]]; then
+    echo "[build-dev] 构建失败：legacy-launcher($name) 没有产出文件（旧路径保持原样）" >&2
+    exit 1
+  fi
+}
+
+install_launcher() { # install_launcher <目标产物名> <旧路径>
+  local name="$1"
+  local dest="$2"
+  local stage="$LAUNCHER_TMP/$name.exe"
   mkdir -p "$(dirname "$dest")"
-  if cmp -s "$src" "$dest"; then
+  if [[ -f "$dest" ]] && cmp -s "$stage" "$dest"; then
     return
   fi
-  if ! cp -f "$src" "$dest" 2>/dev/null; then
-    echo "[build-dev] 警告：$dest 无法覆盖（可能在运行）；dist/bin 里的产物已是最新" >&2
+  if ! cp -f "$stage" "$dest" 2>/dev/null; then
+    echo "[build-dev] 警告：${dest#"$ROOT"/} 无法覆盖（旧路径的 exe 可能正在运行）；dist/bin 里的产物已是最新" >&2
   fi
 }
 
 if want tui; then
   build_stage "seelex_tui" "$BIN_DIR/seelex_tui.exe" "$LDFLAGS_BASE" .
+  stage_launcher seelex_tui
   BUILT+=("seelex_tui")
 fi
 
@@ -275,18 +334,19 @@ fi
 
 if want gui; then
   build_stage "seelex_gui" "$BIN_DIR/seelex_gui.exe" "$LDFLAGS_GUI" -tags "gui,desktop,production" .
+  stage_launcher seelex_gui
   BUILT+=("seelex_gui")
 fi
 
 publish_all
 
 if want tui; then
-  copy_legacy "$BIN_DIR/seelex_tui.exe" "$ROOT/dist/dev/seelex.exe"
+  install_launcher seelex_tui "$ROOT/dist/dev/seelex.exe"
 fi
 if want gui; then
   sync_package_config
   sync_package_plugins
-  copy_legacy "$BIN_DIR/seelex_gui.exe" "$ROOT/dist/seelex-gui-dev/seelex-gui.exe"
+  install_launcher seelex_gui "$ROOT/dist/seelex-gui-dev/seelex-gui.exe"
 fi
 
-echo "[build-dev] done: ${BUILT[*]} -> dist/bin/（旧路径 dist/dev/seelex.exe、dist/seelex-gui-dev/seelex-gui.exe 按组同步）"
+echo "[build-dev] done: ${BUILT[*]} -> dist/bin/（旧路径 dist/dev/seelex.exe、dist/seelex-gui-dev/seelex-gui.exe 已换成 D18 转发壳）"

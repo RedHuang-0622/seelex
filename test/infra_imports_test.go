@@ -183,13 +183,18 @@ func TestInfraDoesNotImportContractHub(t *testing.T) {
 }
 
 // TestBuildScriptBuildsFourProducts 断言构建脚本确实产出四个产物。
+//
+// 令牌按脚本的**真实写法**取：产物路径是 `"$BIN_DIR/seelex_tui.exe"`，而
+// `BIN_DIR="$ROOT/dist/bin"` 在别处成立。旧令牌写的是字面量 `dist/bin/seelex_tui`，
+// 脚本改成分组构建之后这个拼接串就不存在了——守卫跟着失真成"永远红"，反而没人看。
 func TestBuildScriptBuildsFourProducts(t *testing.T) {
 	t.Parallel()
 
 	script := readRepoFile(t, "scripts/build-dev.sh")
 	for _, token := range []string{
-		"dist/bin/seelex_tui", "dist/bin/seelex_gui",
-		"dist/bin/seelex-hub", "dist/bin/seelex-sessiond",
+		`BIN_DIR="$ROOT/dist/bin"`,
+		`"$BIN_DIR/seelex_tui.exe"`, `"$BIN_DIR/seelex_gui.exe"`,
+		`"$BIN_DIR/seelex-hub.exe"`, `"$BIN_DIR/seelex-sessiond.exe"`,
 		"./infra/hub", "./infra/sessiond",
 	} {
 		if !strings.Contains(script, token) {
