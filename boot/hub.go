@@ -13,6 +13,7 @@ import (
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/kernel/limit"
 	"github.com/RedHuang-0622/seelex/store"
 )
 
@@ -77,8 +78,8 @@ type HubOptions struct {
 	// 给了 StorePath 而没注入时，本函数用 **store 侧适配器**
 	// （`boot/hub_reads.go` 的 storeSessionReads，读 `store.SessionReads`）自动接线。
 	Reads apphub.SessionReads
-	// HistoryWindow 是驱动读面的窗口口径（`limits.history_window`，出厂 200），
-	// 由入口从 kernel/limit 读进来；零值 = 服务端用契约出厂值。
+	// HistoryWindow 是驱动读面的窗口口径（`limits.history_window`，出厂 200）。
+	// 零值 = 由本函数从 kernel/limit 取（见下方装配），入口不必自己读。
 	HistoryWindow int
 	// SessiondBinary 是唤醒时要拉起的宿主可执行文件（P3）。空 = 探测
 	// SEELEX_SESSIOND_BIN 或 hub 同目录下的 seelex-sessiond；见 HubHostLauncher。
@@ -231,6 +232,12 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		_ = listener.Close()
 		release()
 		return nil, err
+	}
+	// 读面窗口口径的默认值在这里兜底：入口（infra/hub）只做解析/装配/Run，
+	// 不该为了一个配置项去 import kernel/limit（边界见
+	// docs/arch/infra-binaries-and-entries.md §2）。零值 = 取 limits.history_window。
+	if opts.HistoryWindow == 0 {
+		opts.HistoryWindow = limit.Get().HistoryWindow
 	}
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:      hubUPID,
