@@ -90,6 +90,17 @@ flowchart TB
 
 ---
 
+## 3.5 实现锚点（已在仓内核实，2026-11-01）
+
+| 事实 | 证据 | 对实现的影响 |
+|---|---|---|
+| 多进程开关的真实配置键是 **`runtime.allow_multi_process`** | `kernel/limit/limits.go:210`（`Runtime RuntimeLimits \`yaml:"runtime"\``），注释明写"打开需在配置里显式写 runtime.allow_multi_process: true" | P3 的判决与错误提示都用这个键名，不要写成 `limits.runtime`（那是 YAML 里的父级） |
+| 根 package 双入口**已经在用 build tag**：`boot/frontend_tui.go` 首行是 `//go:build !gui` | `boot/frontend_tui.go:1` | D6 不是新做法，是既有做法的延续；`seelex_tui` 产物 = 默认标签构建 |
+| 驱动端口表**按 owner 切分**且是编译期结构断言：TUI **10** 个端口、headless **17** 个端口、console 沿用同表 | `boot/frontend_tui.go:27`、`boot/frontend_ports.go:19` | P4 的远程化工作量 = **10 个**端口；P6 把 headless 搬进 hub = **17 个**端口。判据按端口数逐条计，不接受"整体等价"这种模糊结论 |
+| `contract/hub`、`application/hub`、`infra/` 三处**都还不存在** | `Test-Path` 全 False | 无命名冲突；P0 可放心建目录 |
+| `store/` 现有子目录（artifact/board/context/internal/memory/project/record/role/root/schedule/session/teamwork/workspace/workunit）**没有 lease 相关目录** | 目录列举 | epoch 落点由 `wi-p0-lease` 决定（倾向 `store/session` 内嵌 per-session 行，或新增 `store/lease`）；不论哪个，**不得新增第三个数据根** |
+| 仓内**没有**单实例锁实现（`SingleInstance|CreateMutex|Global\` 全无命中） | grep 空结果 | hub 单实例锁（P1）与 GUI 单实例锁（P4）都要新写，没有既有件可复用；两条判据各自独立 |
+
 ## 4. 里程碑与工作项（P0–P6）
 
 ### P0 — 契约与骨架（无前置）
