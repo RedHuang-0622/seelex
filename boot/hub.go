@@ -57,6 +57,9 @@ type HubOptions struct {
 	StorePath string
 	// Leases 直接注入仲裁实现（测试/装配方用）；非空时优先于 StorePath。
 	Leases apphub.LeaseArbiter
+	// Push 直接注入推送扇出器（测试/装配方用）；空则装配一个默认的
+	// `application/hub.Fanout`（P1 的推送状态只在本进程内存里，重启即空）。
+	Push *apphub.Fanout
 	// Now 可注入时钟；nil 用 time.Now。
 	Now func() time.Time
 	// BootID 可注入启动标识；空则探测（Windows 用开机时长，Linux 用 boot_id）。
@@ -65,8 +68,8 @@ type HubOptions struct {
 
 // HubApp 是一次 hub 装配的产物。
 //
-// P1 的能力边界写在 Health().Notes 与 hello 回执里：索引 + 握手 + 路由已接线，
-// 观察者推送（wi-p1-push）、租约 RPC（wi-p1-lease）、会话宿主（P2）还没有。
+// P1 的能力边界写在 Health().Notes 与 hello 回执里：索引 + 握手 + 路由 + 观察者推送
+// （wi-p1-push-rpc）+ 写权租约已接线，会话宿主（P2）还没有。
 type HubApp struct {
 	opts      HubOptions
 	stateDir  string
@@ -76,6 +79,7 @@ type HubApp struct {
 	endpoint  HubEndpoint
 	index     apphub.SessionIndex
 	leases    apphub.LeaseArbiter
+	push      *apphub.Fanout
 	server    *hubsrv.Server
 
 	shutdownOnce sync.Once
@@ -166,10 +170,18 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		release()
 		return nil, err
 	}
+	// 推送扇出器：P1 的推送状态（seq / 重播环 / 观察者队列）只在本进程内存里。
+	// 这里默认装配而不是留给调用方：一块"会握手、会回索引、却不会推"的板子
+	// 对驱动来说只是半块板，装配缺失不该靠运行期才发现。
+	push := opts.Push
+	if push == nil {
+		push = apphub.NewFanout(apphub.FanoutOptions{Now: opts.Now})
+	}
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:      hubUPID,
 		Index:    index,
 		Leases:   leases,
+		Push:     push,
 		Listener: listener,
 		Now:      opts.Now,
 		Out:      opts.Out,
@@ -187,7 +199,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	}
 	app := &HubApp{
 		opts: opts, stateDir: stateDir, installID: installID, hub: hubUPID,
-		lock: lock, endpoint: endpoint, index: index, leases: leases, server: serving,
+		lock: lock, endpoint: endpoint, index: index, leases: leases, push: push, server: serving,
 	}
 	fmt.Fprintf(opts.Out, "seelex-hub 就绪：pipe=%s pid=%d proto=v%d install=%s\n",
 		pipePath, endpoint.PID, endpoint.ProtoVersion, installID)
@@ -222,6 +234,12 @@ func resolveLeases(opts HubOptions) (apphub.LeaseArbiter, error) {
 
 // Leases 返回装配的租约仲裁端口（nil = 未装配；测试与诊断用）。
 func (a *HubApp) Leases() apphub.LeaseArbiter { return a.leases }
+
+// Push 返回装配的推送扇出器（观察者注册与时序判据用）。
+//
+// 它也是宿主侧唯一的"发布事件"入口：P1 还没有事件存储，宿主 append 的事件
+// 由装配方经它扇出；P2 接线后仍走同一处（扇出不重造）。
+func (a *HubApp) Push() *apphub.Fanout { return a.push }
 
 // Serve 是 hub 的常驻循环（accept + 每连接一个 goroutine），阻塞到 Shutdown。
 func (a *HubApp) Serve() error {
@@ -312,8 +330,8 @@ func HubSelfCheck(opts HubOptions) (Health, error) {
 // Health 返回本进程自检读数：不依赖外部服务，只描述自己。
 func (a *HubApp) Health() Health {
 	return NewHealth("seelex-hub", a.opts.Version, false,
-		"P1 已接线：单实例锁 / endpoint 发现 / hello 握手 / session.list·session.create·board.state / host.register·heartbeat·append·deregister（写权租约）",
-		"未接线：观察者推送 wi-p1-push、会话宿主 P2——这些方法会显式回 METHOD_NOT_IMPLEMENTED；hub 未给 --store-path 时租约也不仲裁",
+		"P1 已接线：单实例锁 / endpoint 发现 / hello 握手 / session.list·session.create·board.state / host.register·heartbeat·append·deregister（写权租约） / observer.register·ack·unregister + 逐连接推送（event·gap·replay·synced）",
+		"未接线：会话宿主 P2——宿主面事件落盘与 turn.* 会显式回 METHOD_NOT_IMPLEMENTED；hub 未给 --store-path 时租约也不仲裁",
 		"--health 只做自检，不抢单实例锁、不发布 endpoint",
 		"pipe="+a.endpoint.Pipe+" pid="+fmt.Sprint(a.endpoint.PID)+" boot_id="+a.endpoint.BootID)
 }

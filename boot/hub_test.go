@@ -239,6 +239,99 @@ func TestHubServesSessionIndexOverPipe(t *testing.T) {
 	t.Logf("board.state -> hub=%s sessions=%d", state.Hub.Key(), len(state.Sessions))
 }
 
+// TestHubPushesEventsOverPipe —— 判据 5 的端到端形态（wi-p1-push-rpc）：
+// RunHub 真装配（默认扇出器）→ 走真实发现路径连管道 → observer.register →
+// 宿主侧 Publish 一条事件 → 驱动在 wire 上收到 event 帧。
+//
+// 它盖住的是"最后一公里"：扇出器（wi-p1-push）只把帧放进观察者队列，
+// 没有人把队列搬上线；这条判据证明搬上线的循环在**真装配**下也接上了。
+func TestHubPushesEventsOverPipe(t *testing.T) {
+	stateDir := t.TempDir()
+	var log bytes.Buffer
+	options := testHubOptions(t, stateDir, nil)
+	options.Out = &log
+	app, err := RunHub(options)
+	if err != nil {
+		t.Fatalf("RunHub: %v", err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- app.Serve() }()
+	defer func() {
+		if err := app.Shutdown(); err != nil {
+			t.Errorf("Shutdown: %v", err)
+		}
+		if err := <-served; err != nil {
+			t.Errorf("Serve 返回错误: %v", err)
+		}
+	}()
+	if app.Push() == nil {
+		t.Fatalf("RunHub 没有装配推送扇出器：驱动连上也只能收索引，收不到事件")
+	}
+
+	endpoint, err := ReadHubEndpoint(stateDir)
+	if err != nil {
+		t.Fatalf("读 endpoint（发现路径）: %v", err)
+	}
+	installID := DeriveInstallID(stateDir)
+	conn, err := hubsrv.Dial(context.Background(), endpoint.Pipe, 5*time.Second)
+	if err != nil {
+		t.Fatalf("Dial(%q): %v", endpoint.Pipe, err)
+	}
+	defer conn.Close()
+	writer := contracthub.NewFrameWriter(conn)
+	reader := contracthub.NewFrameReader(conn)
+
+	hello, err := contracthub.NewRequestFrame("c1", contracthub.MethodHello, map[string]any{
+		"install_id":   installID,
+		"expected_hub": endpoint.HubUPID(installID),
+		"driver_id":    "boot-push-test",
+		"kind":         "tui",
+	})
+	if err != nil {
+		t.Fatalf("构造 hello: %v", err)
+	}
+	writeAndRead(t, writer, reader, hello)
+
+	register, err := contracthub.NewRequestFrame("c2", contracthub.MethodObserverRegister, map[string]any{
+		"observer_id": "obs-boot",
+		"driver_id":   "boot-push-test",
+		"kind":        "tui",
+		"filter":      map[string]any{"session_ids": []string{"session-push"}},
+		"queue_cap":   8,
+	})
+	if err != nil {
+		t.Fatalf("构造 observer.register: %v", err)
+	}
+	// 回执先于第一帧推送（推送循环在回执写成功之后才起）。
+	writeAndRead(t, writer, reader, register)
+	if synced := readFrameWithin(t, reader, 5*time.Second); synced.Method != contracthub.MethodSynced {
+		t.Fatalf("注册后首帧=%q want synced", synced.Method)
+	}
+
+	payload := []byte(`{"text":"第一帧推送"}`)
+	if _, err := app.Push().Publish(context.Background(), apphub.Event{
+		SessionID: "session-push", Kind: apphub.PushKindEvent, Payload: payload,
+	}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	event := readFrameWithin(t, reader, 5*time.Second)
+	if event.Method != contracthub.MethodEvent {
+		t.Fatalf("驱动收到的帧=%q want event", event.Method)
+	}
+	var params apphub.EventParams
+	if err := event.DecodeParams(&params); err != nil {
+		t.Fatalf("解 event: %v", err)
+	}
+	if params.SessionID != "session-push" || params.Seq != 1 {
+		t.Fatalf("event=%+v want (session-push, seq=1)", params)
+	}
+	if string(params.Payload) != string(payload) {
+		t.Fatalf("event.payload=%s want %s", params.Payload, payload)
+	}
+	t.Logf("驱动收到第一条推送: session=%s seq=%d payload=%s", params.SessionID, params.Seq, params.Payload)
+}
+
 func mustIndexPut(t *testing.T, index apphub.SessionIndex, entry contracthub.SessionEntry) {
 	t.Helper()
 	if err := index.Put(context.Background(), entry); err != nil {

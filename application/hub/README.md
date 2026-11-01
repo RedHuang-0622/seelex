@@ -67,6 +67,7 @@ frame, err := sub.Next(ctx) // 阻塞等待（事件驱动），断线时 sub.Cl
 带 `from_seq/to_seq/count/truncated/events`）；`synced` 是 `SyncedParams`（`cursors` 给出
 每会话已投递到哪）。
 
-**尚未接线**：`application/hub/server` 仍对 `observer.register/ack/unregister` 回
-`METHOD_NOT_IMPLEMENTED`——驱动面的 RPC 适配（逐连接推送循环 + 回执）是下一个增量；
-在此之前不得声称"驱动已经能收到推送"。
+**已接线**（`wi-p1-push-rpc`）：`application/hub/server` 把 `Fanout` 接到了管道面上——
+`observer.register` 登记后该连接起**逐连接推送循环**（`Subscription.Next` → 帧写线上），
+`observer.ack` 推进游标，`observer.unregister` 幂等注销；连接断开/写失败一律关订阅。
+那条链路的实现与判据见 `server/README.md` 的「观察者推送」一节。

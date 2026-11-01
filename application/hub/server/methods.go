@@ -30,6 +30,12 @@ var methodHandlers = map[string]methodHandler{
 	contracthub.MethodHostHeartbeat:  handleHostHeartbeat,
 	contracthub.MethodHostAppend:     handleHostAppend,
 	contracthub.MethodHostDeregister: handleHostDeregister,
+
+	// 观察者面（wi-p1-push-rpc）：注册 + 逐连接推送循环 / 推进游标 / 幂等注销。
+	// 接的是 application/hub.Fanout（扇出器），推送帧由连接自己的循环写出去。
+	contracthub.MethodObserverRegister: handleObserverRegister,
+	contracthub.MethodObserverAck:      handleObserverAck,
+	contracthub.MethodObserverUnreg:    handleObserverUnregister,
 }
 
 // ImplementedMethods 返回真会执行的方法名（升序）。

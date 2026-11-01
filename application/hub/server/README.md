@@ -8,8 +8,9 @@
 依赖方向：`application/hub/server → application/hub → contract/hub`，只依赖 Go 标准库 +
 `golang.org/x/sys`（Windows 系统调用）。不 import `backend/`，不做业务判定。
 
-本里程碑**不做**：观察者推送（`wi-p1-push`）、会话宿主主循环（P2）、事件落盘（P2）、权限判定。
-写权租约的 RPC 面（`wi-p1-lease`）已在这里接线，见下文「租约仲裁」。
+本里程碑**不做**：会话宿主主循环（P2）、事件落盘（P2）、权限判定。
+写权租约的 RPC 面（`wi-p1-lease`）与观察者推送面（`wi-p1-push-rpc`）已在这里接线，
+见下文「租约仲裁」与「观察者推送」。
 
 ## 传输：为什么是命名管道 + overlapped
 
@@ -32,7 +33,50 @@
 - 身份/版本不符是致命错误（回错后关连接）；帧结构没坏的拒绝不关连接。
 
 已接线：`hello` · `session.list` · `session.create` · `board.state` · `host.register` ·
-`host.heartbeat` · `host.append` · `host.deregister`（`ImplementedMethods()` 是对外声明）。
+`host.heartbeat` · `host.append` · `host.deregister` · `observer.register` · `observer.ack` ·
+`observer.unregister`（`ImplementedMethods()` 是对外声明，hello 回执逐字给出）。
+
+## 观察者推送（`wi-p1-push-rpc`，决策 D15）
+
+`application/hub.Fanout` 只把帧放进观察者的**有界队列**，没有人把队列搬上线。
+本包补的是最后一公里：**一条连接一个观察者一个循环**（`push.go`）。
+
+| 方法 | 做什么 | 线上拒绝 |
+|---|---|---|
+| `observer.register` | `Fanout.Register`（backlog: `replay`→`synced`）→ 回执出线 → **起推送循环** | 参数不合法 `BAD_FRAME`；`observer_id` 已占用 / 本连接已有观察者 `OBSERVER_CONFLICT` |
+| `observer.ack` | `Fanout.Ack` 推进游标（**只前进**，钳制在登记表实现里），回执带钳制后的 `cursors` | 不是自己名下的观察者 / 已注销 `OBSERVER_CONFLICT` |
+| `observer.unregister` | 先停循环（关订阅 → `Next` 立刻返回）再摘登记；**幂等**（回执区分 `unregistered` 与 `already`） | 别人的观察者 `OBSERVER_CONFLICT` |
+
+「驱动拿到第一条推送」的完整链路（判据 6 要回答的那条）：
+
+1. `observer.register` 进 `handleObserverRegister`（`push.go`）→ `Fanout.Register` 生成
+   `synced` backlog，订阅**挂起**在 `connState.pendingSubscription`；
+2. 回执 `result` 由 `serveConn` 写出；**写成功后**才 `startPendingPush`（`push.go`）起循环——
+   顺序反了会让 `synced` 抢在 `observer_id` 之前到达，驱动只能当未知来源丢掉；
+3. 宿主侧 `Publish` 在 `Fanout` 的同一临界区里分配 `seq`、落重播环、入队并 `signal`；
+4. 循环里 `Subscription.Next(ctx)` 被唤醒取帧；`PushFrame.ContractFrame("")` 编码
+   （推送帧 **id 留空**：它是通知不是命令，相关性靠 `(session_id, seq)`）；
+5. `FrameWriter.WriteFrame` 写一行并**立即 Flush**——这一行就是驱动收到的第一帧；
+6. 写失败 → `subscription.Close()`（不泄漏队列）+ `closeConn`（写不进去的连接不能继续当观察者）；
+   `Next` 返回 `ErrObserverClosed`（注销 / terminal gap）→ 循环静默退出。
+
+生命周期与顺序：
+
+- **一条连接一个观察者**：两个观察者共用一条管道会让回执流与推送流互相串味，注销/ack 的
+  归属也就没有唯一答案；
+- 连接结束（EOF / 写错 / Shutdown 打断）在 `serveConn` 的 defer 里 `signalPushStop`：
+  残留观察者会让板一直往没人读的队列里丢事件，观察者表也永远不归零；
+- `Close()` 的顺序是「置 closed（不再接新连接/新循环）→ **先停所有推送循环** → 关监听端 →
+  关在途连接 → 等推送协程退出 → 等在途连接退出」，返回时订阅表必须已经归零；
+- **没有定时器、没有扫描、没有业务调用**：循环里只有"取一帧、写一帧"；慢观察者的背压由
+  `Fanout` 的有界队列承担（队满 → `gap{reason=queue_full}` 照原样送上线，驱动必须能看见
+  "丢了哪一段"，而不是"什么也没发生"）；
+- `observer.*` 在没装配 `Options.Push` 时回 `METHOD_NOT_IMPLEMENTED` + remedy（装配缺陷，
+  不可重试）；`hello.features.push_assembled` 把"不会推"与"没装配"分开。
+
+Windows 细节：`splitDuplex`（`duplex_windows.go`）给写方向复制一份句柄。`os.NewFile` 把命名
+管道也当"文件"，`internal/poll` 为同一个 poll.FD 维护一个偏移字段而 Read/Write 互不排斥——
+"边读命令边写推送"会踩到它（`-race` 实测）。复制句柄后两个方向各有自己的 poll.FD。
 
 ## 租约仲裁（`wi-p1-lease`，决策 D9/D12/D28）
 
@@ -80,3 +124,10 @@ epoch 的真相**只在 store**（`<dataRoot>/sessions-json/lease/session-<hash>
 | 判据4 错误码映射表逐条 | `server.TestLeaseErrorCodeMappingTable` |
 | 管道返回真索引内容 | `server.TestSessionListReturnsIndexContent`、`TestBoardStateReturnsIndexContentAndIdentity`、`boot.TestHubServesSessionIndexOverPipe` |
 | 退出删 endpoint / 陈旧接管 | `boot.TestHubShutdownRemovesEndpointAndReleasesLock`、`TestHubTakesOverStaleEndpoint`、`TestEndpointStatusIsLiveOnlyWhenAllThreeAgree` |
+| 判据1 两连接同会话都收到 seq 1..5（逐条） | `server.TestObserverPushTwoConnectionsSameSessionContiguousSeq` |
+| 判据2 不读的连接收 `gap(queue_full)`，另一连接不受影响 | `server.TestObserverPushSlowObserverSeesQueueFullGapOnly` |
+| 判据3 断开后 `from_cursor=5` 重连 → `replay`→`synced`→实时 7，1–5 不重复 | `server.TestObserverReconnectFromCursorReplaysThenSynced` |
+| 判据4 连接关闭/Shutdown 后订阅表归零、推送协程退出 | `server.TestObserverPushConnectionCloseAndShutdownLeaveNothing` |
+| 判据5 `observer.*` 不再是 `METHOD_NOT_IMPLEMENTED`（含未装配的对照） | `server.TestObserverPushMethodsAreImplemented` |
+| ack 只前进 / 不许推进别人的观察者 / 注销幂等 | `server.TestObserverAckOnlyMovesForwardAndStaysOwned` |
+| 真装配下"驱动拿到第一条推送" | `boot.TestHubPushesEventsOverPipe` |

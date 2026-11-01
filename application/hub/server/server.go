@@ -1,9 +1,10 @@
-// Package server 是控制板的 RPC 服务端（P1：会话索引 + 路由 + hello 握手）。
+// Package server 是控制板的 RPC 服务端（P1：会话索引 + 路由 + hello 握手 + 推送面）。
 //
 // 边界（实施规格 §1 D8/§4 P1）：
-//   - 只做「驱动 → 板」的方法面，且只接到 application/hub.SessionIndex；
-//   - 观察者推送（wi-p1-push）与租约 RPC（wi-p1-lease）不在这里，调用它们必须
-//     得到明确的「未实现」错误，不得静默成功（静默成功＝驱动把没执行当已执行）；
+//   - 只做「驱动 → 板」的方法面：索引类方法接 `application/hub.SessionIndex`，
+//     租约类接 `application/hub.LeaseArbiter`，观察者推送接 `application/hub.Fanout`；
+//   - 没接线/没装配的方法必须得到明确的「未实现」错误，不得静默成功
+//     （静默成功＝驱动把没执行当已执行）；
 //   - 不做权限判定（P1 的边界）：但连接必须携带 install_id 且与 endpoint 一致，
 //     这是身份，不是权限——认错 hub 会让驱动把命令发给别人的板子。
 package server
@@ -52,6 +53,11 @@ type Options struct {
 	// deregister 一律显式回 METHOD_NOT_IMPLEMENTED 并说明缺 `--store-path`——
 	// 绝不退化成"内存里记一个 epoch 先跑起来"（D9：epoch 只能在 store）。
 	Leases apphub.LeaseArbiter
+	// Push 是观察者推送面（wi-p1-push-rpc）。**nil = 未装配**：此时
+	// observer.register/ack/unregister 一律显式回 METHOD_NOT_IMPLEMENTED——
+	// 没有扇出器就没有队列、seq 与 gap，回"已登记"等于让驱动永远等一次不会来的推送。
+	// 由 boot.RunHub 默认装配（application/hub.Fanout）。
+	Push *apphub.Fanout
 	// Listener 由 boot 装配（Windows 命名管道 / Unix 域套接字）。
 	Listener Listener
 	// Now 可注入，便于测试 hello 与 board.state 的时间戳；nil 用 time.Now。
@@ -69,6 +75,13 @@ type Server struct {
 	closeOne sync.Once
 	conns    map[io.Closer]struct{}
 	wg       sync.WaitGroup
+
+	// pushWG 数的是"逐连接推送循环"（与 wg 分开：Shutdown 要能先停推送、再等在途连接）。
+	pushWG sync.WaitGroup
+	// loops 是当前在跑的推送循环（按连接登记）。只用于 Shutdown 的"先停推送"，
+	// 不参与任何推送语义（谁收哪条事件只看 Fanout 的观察者表）。
+	loopsMu sync.Mutex
+	loops   map[*connState]struct{}
 
 	// hostMu 保护 hosts：**路由表**（哪条连接被告知持有哪一版租约），不是 epoch 真相。
 	// 撤销推送需要一个收件人，所以必须记住"谁在这条管子上"；写权判定则一律问 store。
@@ -128,6 +141,14 @@ func (s *Server) Serve() error {
 }
 
 // Close 停止监听、关掉在途连接并等它们退出。幂等。
+//
+// 顺序（每一段都有前提）：
+//  1. 置 closed：新的 Accept 与新的推送循环都不再开始（两者在同一把锁下判定）；
+//  2. **先停所有推送循环**（只发信号：关订阅 + 取消）——监听端一关就不该再有帧
+//     从一条"板子已经声明关闭"的连接上出去；
+//  3. 关监听端；
+//  4. 关在途连接（也兜底卡在写帧上的推送循环）；
+//  5. 等推送循环退出，再等在途连接退出——`Shutdown` 返回时订阅表必须已经归零。
 func (s *Server) Close() error {
 	var closeErr error
 	s.closeOne.Do(func() {
@@ -138,12 +159,14 @@ func (s *Server) Close() error {
 			pending = append(pending, conn)
 		}
 		s.mu.Unlock()
+		s.stopAllPushes()
 		if err := s.opts.Listener.Close(); err != nil {
 			closeErr = err
 		}
 		for _, conn := range pending {
 			_ = conn.Close()
 		}
+		s.pushWG.Wait()
 		s.wg.Wait()
 	})
 	return closeErr
@@ -171,13 +194,57 @@ func (s *Server) untrack(conn io.ReadWriteCloser) {
 	delete(s.conns, conn)
 }
 
-// connState 是一条连接上的握手状态。P1 只有「hello 过没有」一位，
-// 但放在单独结构里，P3 的背压/游标才有地方落。
+// connState 是一条连接上的握手状态与推送状态。
+//
+// hello 一位决定"这条连接是谁"，推送三项决定"这条连接上有没有观察者"。
+// 推送字段由两条协程读写（连接读循环处理 register/unregister，推送循环取帧），
+// 所以统一由 pushMu 保护。
 type connState struct {
 	hello *helloParams
 	// writer 是本连接的写口（回执 + 板 → 宿主的主动推送；FrameWriter 自带互斥，
-	// 所以在别的 goroutine 里推 lease_revoked 不会把回执帧劈开）。
+	// 所以在别的 goroutine 里推 lease_revoked / event 不会把回执帧劈开）。
 	writer *contracthub.FrameWriter
+	// conn 是底层句柄：推送写失败要靠它断开连接（写不进去的连接不能继续当观察者）。
+	conn io.Closer
+
+	pushMu sync.Mutex
+	// pendingSubscription 是"回执还没写成功"的订阅（见 startPendingPush）。
+	pendingSubscription *apphub.Subscription
+	// pushSubscription / pushObserverID / pushCancel / pushDone 是正在喂这条连接的订阅。
+	pushSubscription *apphub.Subscription
+	pushObserverID   string
+	pushCancel       context.CancelFunc
+	pushDone         chan struct{}
+}
+
+// observerState 返回这条连接上的观察者（"" = 没有）以及"是否有挂起的注册"。
+func (c *connState) observerState() (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	c.pushMu.Lock()
+	defer c.pushMu.Unlock()
+	return c.pushObserverID, c.pendingSubscription != nil
+}
+
+// setPendingSubscription 挂起一个刚登记好的订阅（回执出线后才起循环）。
+func (c *connState) setPendingSubscription(subscription *apphub.Subscription) {
+	c.pushMu.Lock()
+	c.pendingSubscription = subscription
+	c.pushMu.Unlock()
+}
+
+// clearPush 清掉推送运行态（推送循环自退场时调用）。
+func (c *connState) clearPush() {
+	if c == nil {
+		return
+	}
+	c.pushMu.Lock()
+	c.pushSubscription = nil
+	c.pushObserverID = ""
+	c.pushCancel = nil
+	c.pushDone = nil
+	c.pushMu.Unlock()
 }
 
 // hostConnState 返回 nil 安全的连接身份（处理器拿不到连接时按"无路由"处理）。
@@ -185,12 +252,25 @@ func hostConnState(conn *connState) *connState { return conn }
 
 func (s *Server) serveConn(conn io.ReadWriteCloser) {
 	defer conn.Close()
-	reader := contracthub.NewFrameReader(conn)
-	writer := contracthub.NewFrameWriter(conn)
-	state := &connState{writer: writer}
+	// 读写分用两份句柄：推送循环与回执会在两条协程上写同一侧，
+	// Windows 上"同一 poll.FD 上并发读+写"是数据竞争（见 duplex_windows.go）。
+	readSide, writeSide, writeExtra, splitErr := splitDuplex(conn)
+	if splitErr != nil {
+		s.logf("connection: 读写句柄拆分失败（回执与推送共用同一份句柄）: %v", splitErr)
+		readSide, writeSide, writeExtra = conn, conn, nil
+	}
+	if writeExtra != nil {
+		defer func() { _ = writeExtra.Close() }()
+	}
+	reader := contracthub.NewFrameReader(readSide)
+	writer := contracthub.NewFrameWriter(writeSide)
+	state := &connState{writer: writer, conn: conn}
 	// 连接结束：只摘路由，**不释放租约**。断线可能只是管道坏了，静默放权会让
 	// 两个宿主都以为自己能写；租约到期由 TTL 负责（D10）。
 	defer s.dropHost(state)
+	// 连接结束（EOF / 写错 / 被 Shutdown 打断）必须关掉订阅：残留观察者会让板
+	// 一直往一个没人读的队列里丢事件，而且观察者表会永远不归零。
+	defer s.signalPushStop(state)
 	for {
 		frame, err := reader.ReadFrame()
 		if err != nil {
@@ -240,6 +320,9 @@ func (s *Server) serveConn(conn io.ReadWriteCloser) {
 			s.logf("write reply %s: %v", frame.Method, err)
 			return
 		}
+		// 回执已经出线，才轮到推送循环开工（observer.register 的挂起订阅在这里起）。
+		// 顺序反了就会让 synced 抢在 register 回执前面到达驱动。
+		s.startPendingPush(state)
 	}
 }
 
@@ -341,9 +424,6 @@ func notImplementedRemedy(method string) string {
 	switch {
 	case strings.HasPrefix(method, "host."):
 		return "宿主面随 P2（wi-p2-host）接线；当前板只回答索引类方法"
-	case method == contracthub.MethodObserverRegister || method == contracthub.MethodObserverAck ||
-		method == contracthub.MethodObserverUnreg:
-		return "观察者推送随 P1 的 wi-p1-push 接线"
 	case method == contracthub.MethodTurnOn || method == contracthub.MethodTurnOff ||
 		method == contracthub.MethodInteractionAnswer:
 		return "回合驱动需要宿主与租约：随 P2（wi-p2-host）接线"
@@ -413,17 +493,25 @@ func (s *Server) handleHello(state *connState, frame contracthub.Frame) (*helloR
 		}
 	}
 	state.hello = &params
+	features := map[string]string{
+		"milestone": "P1",
+		"workitem":  "wi-p1-index",
+		"push":      "wi-p1-push-rpc",
+		"lease_rpc": "wi-p1-lease",
+	}
+	// push_assembled 让运维一眼分清"这块板不会推"与"这块板没装配扇出器"：
+	// 两者在线上都表现为 observer.register 失败，但成因完全不同。
+	if s.opts.Push != nil {
+		features["push_assembled"] = "yes"
+	} else {
+		features["push_assembled"] = "no"
+	}
 	return &helloResult{
 		Hub:          s.opts.Hub,
 		ProtoVersion: s.opts.Hub.ProtoVersion,
 		ServerTime:   s.opts.Now().UTC().Format(time.RFC3339Nano),
 		Implemented:  ImplementedMethods(),
-		Features: map[string]string{
-			"milestone": "P1",
-			"workitem":  "wi-p1-index",
-			"push":      "wi-p1-push",
-			"lease_rpc": "wi-p1-lease",
-		},
+		Features:     features,
 	}, nil
 }
 

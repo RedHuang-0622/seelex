@@ -35,6 +35,7 @@ type harness struct {
 	t      *testing.T
 	path   string
 	index  apphub.SessionIndex
+	push   *apphub.Fanout
 	server *Server
 	done   chan error
 }
@@ -51,6 +52,13 @@ func newHarness(t *testing.T) *harness {
 // 也要能把时间推过 TTL 看接管。
 func newHarnessWith(t *testing.T, index apphub.SessionIndex, leases apphub.LeaseArbiter, now func() time.Time) *harness {
 	t.Helper()
+	return newHarnessWithPush(t, index, leases, now, nil)
+}
+
+// newHarnessWithPush 额外装配推送面（nil = 未装配，observer.* 会显式回
+// METHOD_NOT_IMPLEMENTED）。观察者判据必须打在真管道的帧上，所以扇出器也要能注入。
+func newHarnessWithPush(t *testing.T, index apphub.SessionIndex, leases apphub.LeaseArbiter, now func() time.Time, push *apphub.Fanout) *harness {
+	t.Helper()
 	path := uniqueTestPipePath(t)
 	listener, err := Listen(path)
 	if err != nil {
@@ -60,6 +68,7 @@ func newHarnessWith(t *testing.T, index apphub.SessionIndex, leases apphub.Lease
 		Hub:      testHubUPID(),
 		Index:    index,
 		Leases:   leases,
+		Push:     push,
 		Listener: listener,
 		Now:      now,
 	})
@@ -81,7 +90,7 @@ func newHarnessWith(t *testing.T, index apphub.SessionIndex, leases apphub.Lease
 			t.Errorf("Serve 未在 Close 后退出（accept 循环或连接泄漏）")
 		}
 	})
-	return &harness{t: t, path: path, index: index, server: srv, done: done}
+	return &harness{t: t, path: path, index: index, push: push, server: srv, done: done}
 }
 
 // client 是驱动侧的最小实现：一个帧读写器 + 超时读。
@@ -271,12 +280,14 @@ func TestUnknownMethodIsRejectedWithoutKillingConnection(t *testing.T) {
 }
 
 // TestNotImplementedMethodsAreExplicit —— 未实现必须回显式错误码，不得静默成功。
+//
+// 观察者面（observer.*）已随 wi-p1-push-rpc 接线，因此不在这张表里；
+// 它在"未装配扇出器"时的拒绝见 TestObserverPushUnassembledStillRefusesExplicitly。
 func TestNotImplementedMethodsAreExplicit(t *testing.T) {
 	h := newHarness(t)
 	c := h.dialAndHello()
 	for _, method := range []string{
 		contracthub.MethodTurnOn,
-		contracthub.MethodObserverRegister,
 		contracthub.MethodHostDeliver,
 	} {
 		reply := c.request(method, map[string]any{})
@@ -315,6 +326,9 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"host.deregister",
 		"host.heartbeat",
 		"host.register",
+		"observer.ack",
+		"observer.register",
+		"observer.unregister",
 		"session.create",
 		"session.list",
 	}
