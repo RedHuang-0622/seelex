@@ -236,6 +236,8 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	revoked := s.bindHost(conn, lease, now)
 	s.pushLeaseRevoked(revoked, lease)
 	s.noteHostRegistered(ctx, lease)
+	// 宿主起来 = 这个会话真的被使用了（真实活动，写 LastActiveAt）。
+	s.noteActivity(ctx, lease.SessionID)
 	result := &hostRegisterResult{
 		Lease:               lease,
 		Registered:          true,
@@ -255,12 +257,21 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	}
 	s.logf("host.register ok: session=%s epoch=%d pid=%d takeover=%v interrupted=%v",
 		lease.SessionID, lease.Epoch, lease.UPID.PID, result.Takeover, result.InterruptedTurns)
+	// 容量闸门（D13）：新宿主注册是最自然的一个"决策点"——活宿主数刚变过。
+	// 收敛在 sweep 里（TryLock），所以并发注册不会各自淘汰一遍。
+	s.sweep(ctx)
 	return result, nil
 }
 
 // hostHeartbeatParams 是宿主心跳：upid 里带着它以为的 epoch（用于 fencing）。
 type hostHeartbeatParams struct {
 	UPID contracthub.UPID `json:"upid"`
+	// BusyReasons 是宿主侧声明"我现在不可淘汰"的理由（设计 §4.4）。
+	//
+	// 它存在的唯一理由是：**有些忙只在宿主进程里看得见**（后台作业 bash_bg 未收口）。
+	// 板子看不到那些作业，只能由宿主上报。语义是"最新快照"（每次心跳覆盖），
+	// 不是增量——增量一旦丢一次心跳就会永远忙。
+	BusyReasons []string `json:"busy_reasons,omitempty"`
 }
 
 type hostHeartbeatResult struct {
@@ -296,6 +307,9 @@ func handleHostHeartbeat(ctx context.Context, s *Server, conn *connState, frame 
 		return nil, leaseFailureError(err, lease, upid)
 	}
 	s.touchHost(conn, lease, now)
+	// 心跳**只**更新"这条连接还活着"与宿主声明的 busy 快照；它不写 LastActiveAt：
+	// 心跳是 10 秒一次的机械行为，把它算成活动，空闲会话就永远不会被淘汰。
+	s.setDeclaredBusy(upid.SessionID, params.BusyReasons)
 	return &hostHeartbeatResult{
 		Lease:               lease,
 		LeaseTTLMS:          LeaseTTL.Milliseconds(),
@@ -401,6 +415,10 @@ func handleHostDeregister(ctx context.Context, s *Server, conn *connState, frame
 	}
 	s.recordLifecycle("host.deregister")
 	s.dropHost(conn)
+	// 宿主退场：易失记账（回合/审批/子会话）随之失效，索引收敛成 dormant。
+	// 不清就会留下"这个会话还在跑"的谎话，让它永远躲过 LRU。
+	s.clearBusy(upid.SessionID)
+	s.markDormant(ctx, upid.SessionID)
 	return &hostDeregisterResult{SessionID: upid.SessionID, Epoch: upid.Epoch, Released: true}, nil
 }
 

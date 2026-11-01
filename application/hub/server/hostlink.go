@@ -119,7 +119,7 @@ func (s *Server) hostMethodError(protocol *contracthub.ProtocolError) error {
 // 回执的 accepted 只表示"板受理了"，真实起止以推送的 turn.started /
 // turn.completed|interrupted|failed 事件为准（D16）。同 client_msg_id 重复投递
 // 返回**同一个** turn_id，不重复下发。
-func handleTurnOn(_ context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+func handleTurnOn(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params contracthub.TurnOnParams
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "turn.on 参数无法解析: "+err.Error(),
@@ -138,6 +138,17 @@ func handleTurnOn(_ context.Context, s *Server, _ *connState, frame contracthub.
 	if result, ok := s.lookupTurn(key, params.ClientMsgID != ""); ok {
 		return &result, nil
 	}
+	// 没有活宿主 = 这个会话被淘汰过（或者从没起过）：先唤醒（拉起新宿主、等它
+	// host.register 拿到 epoch+1），再谈投递。唤醒失败就显式拒绝——"受理了但
+	// 没人跑"比拒绝更坏（驱动会一直等一个不会来的 turn.started）。
+	if _, _, bound := s.hostConn(sessionID); !bound {
+		if _, wakeErr := s.Wake(ctx, sessionID, "turn.on"); wakeErr != nil {
+			// 会话不存在时回 SESSION_NOT_FOUND，其余按唤醒失败处理。
+			return nil, wakeFailure(wakeErr, sessionID)
+		}
+	}
+	// 驱动发起回合 = 真实活动（用户在真的用这个会话）。
+	s.noteActivity(ctx, sessionID)
 	turnID := s.nextTurnID(sessionID)
 	if err := s.DeliverTurn(sessionID, turnID, params.ClientMsgID, params.Input); err != nil {
 		return nil, protocolError(contracthub.ErrCodeHostUnreachable,
@@ -268,6 +279,12 @@ func (s *Server) appendHostEvents(ctx context.Context, upid contracthub.UPID, ev
 	}
 	s.logf("host.append ok: session=%s epoch=%d events=%d last_stored=%d",
 		upid.SessionID, upid.Epoch, len(entries), stored[len(stored)-1])
+	// 事件真的落了盘 = 这个会话真的在动：这是 LastActiveAt 的主来源。
+	// 先记回合状态再记活动（顺序只影响日志可读性，两者都在锁外各自原子）。
+	for _, entry := range entries {
+		s.noteTurnEvent(upid.SessionID, entry.Kind, entry.Payload)
+	}
+	s.noteActivity(ctx, upid.SessionID)
 	return &contracthub.HostAppendResult{Accepted: len(entries), StoredSeq: stored}, nil
 }
 

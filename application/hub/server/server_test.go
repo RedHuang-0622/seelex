@@ -287,9 +287,11 @@ func TestUnknownMethodIsRejectedWithoutKillingConnection(t *testing.T) {
 func TestNotImplementedMethodsAreExplicit(t *testing.T) {
 	h := newHarness(t)
 	c := h.dialAndHello()
+	// wi-p3-lru 之后 session.resume / session.evict 已接线：给空参数会得到
+	// SESSION_NOT_FOUND（显式拒绝），所以它们不再属于"未实现"。
+	// 仍然未实现的是：交互答复（P5）与板→宿主的下行（驱动不该发）。
 	for _, method := range []string{
-		contracthub.MethodSessionResume,
-		contracthub.MethodSessionEvict,
+		contracthub.MethodInteractionAnswer,
 		contracthub.MethodHostDeliver,
 	} {
 		reply := c.request(method, map[string]any{})
@@ -325,15 +327,23 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"board.state",
 		"hello",
 		"host.append",
+		"host.approval.closed",
+		"host.approval.open",
 		"host.deregister",
 		"host.drained",
 		"host.heartbeat",
 		"host.register",
+		"host.subsession.exited",
+		"host.subsession.spawned",
 		"observer.ack",
 		"observer.register",
 		"observer.unregister",
 		"session.create",
+		"session.evict",
 		"session.list",
+		"session.pin",
+		"session.resume",
+		"session.unpin",
 		"turn.off",
 		"turn.on",
 	}

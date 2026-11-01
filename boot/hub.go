@@ -66,6 +66,15 @@ type HubOptions struct {
 	// Push 直接注入推送扇出器（测试/装配方用）；空则装配一个默认的
 	// `application/hub.Fanout`（P1 的推送状态只在本进程内存里，重启即空）。
 	Push *apphub.Fanout
+	// Limits 是 LRU 淘汰的两个数（D13：runtime.max_live_hosts / runtime.max_idle_minutes）。
+	// 零值 = 出厂值 4 / 15；由 kernel/limit 的配置值经入口传进来。
+	Limits apphub.LRULimits
+	// Launcher 是"把已淘汰会话拉起来"的端口（wi-p3-lru 的唤醒）。空 = 不能唤醒：
+	// turn.on 指向没有宿主的会话时会显式回 HOST_UNREACHABLE，绝不假装受理。
+	Launcher apphub.HostLauncher
+	// SessiondBinary 是唤醒时要拉起的宿主可执行文件（P3）。空 = 探测
+	// SEELEX_SESSIOND_BIN 或 hub 同目录下的 seelex-sessiond；见 HubHostLauncher。
+	SessiondBinary string
 	// Now 可注入时钟；nil 用 time.Now。
 	Now func() time.Time
 	// BootID 可注入启动标识；空则探测（Windows 用开机时长，Linux 用 boot_id）。
@@ -207,6 +216,8 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		Leases:   leases,
 		Push:     push,
 		Journal:  journal,
+		Limits:   opts.Limits,
+		Launcher: opts.Launcher,
 		Listener: listener,
 		Now:      opts.Now,
 		Out:      opts.Out,

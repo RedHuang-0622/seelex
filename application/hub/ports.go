@@ -75,6 +75,30 @@ type ObserverRegistry interface {
 	List(ctx context.Context) ([]contracthub.Observation, error)
 }
 
+// LaunchRequest 是"拉起一个会话宿主"的请求（P3 唤醒，D13/§5）。
+//
+// 只带会话坐标：数据根、管道、stateDir 由装配方（启动器）自己持有——
+// 板子每唤醒一次就重述一遍路径，迟早会出现"两个地方各写半个路径"的漂移。
+type LaunchRequest struct {
+	// SessionID 是这次要拉起宿主的会话。
+	SessionID string `json:"session_id"`
+	// Reason 是人读的来由（turn_on / session_resume / 崩溃接管…），进日志与回执。
+	Reason string `json:"reason,omitempty"`
+}
+
+// HostLauncher 是"把 seelex-sessiond 拉起来"的端口。
+//
+// 语义要求：**Launch 返回只表示进程已经起（或已被提交给操作系统）**，不表示
+// 宿主已经注册成功——注册是宿主自己的事（host.register 拿租约），板子据
+// 路由表判断"真的活了吗"。因此唤醒方必须再看一次 HostDirectory，绝不能把
+// Launch 成功当成"会话已可用"（那正是把"受理"当"已开始"的老毛病）。
+//
+// nil = 不能唤醒（本进程不知道 sessiond 在哪）：此时对已淘汰会话的 turn.on
+// 必须显式回 HOST_UNREACHABLE 并给"怎么拉起"的下一步，不许静默受理。
+type HostLauncher interface {
+	Launch(ctx context.Context, request LaunchRequest) error
+}
+
 // HostDirectory 是"会话 → 当前宿主 UPID"的路由表。
 //
 // 同一会话只能绑一个 UPID；换宿主必须先 Unbind（接管在 P2 由 epoch+1 完成）。

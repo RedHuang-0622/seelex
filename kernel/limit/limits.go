@@ -387,6 +387,7 @@ func ValidateRuntimeLimits(limits RuntimeLimits) error {
 			MaxIdleMinutesMin, MaxIdleMinutesMax, limits.MaxIdleMinutes)
 	}
 	return nil
+
 }
 
 // DefaultTeamMaxTeammates 是 role 数上限的出厂默认值（兼容旧名）。
@@ -571,6 +572,14 @@ func (l Limits) WithDefaults() Limits {
 	}
 	if l.SessionReleaseWindow == 0 {
 		l.SessionReleaseWindow = def.SessionReleaseWindow
+	}
+	// LRU 的两个数（D13）：0 = 未配置 → 出厂值。负数不在这里兜底——
+	// 由 ValidateRuntimeLimits 显式报错（负数两种读法都危险）。
+	if l.Runtime.MaxLiveHosts == 0 {
+		l.Runtime.MaxLiveHosts = def.Runtime.MaxLiveHosts
+	}
+	if l.Runtime.MaxIdleMinutes == 0 {
+		l.Runtime.MaxIdleMinutes = def.Runtime.MaxIdleMinutes
 	}
 	if l.HistoryWindow == 0 {
 		l.HistoryWindow = def.HistoryWindow
@@ -776,6 +785,7 @@ func LoadLimits(path string) (Limits, error) {
 		check.ForkTimeoutSec < 0 || check.ContextRetainFloorPercent < 0 || check.ContextFrameCarryTokens < 0 ||
 		check.ContextCompactionSummary.InputTokens < 0 || check.ContextCompactionSummary.Chapter2Tokens < 0 ||
 		check.Plugins.PerTeammate < 0 ||
+		check.Runtime.MaxLiveHosts < 0 || check.Runtime.MaxIdleMinutes < 0 ||
 		check.ProjectBoard.FlushIdleMS < 0 ||
 		check.Team.MaxTeammates < 0 || check.Team.MaxRoles < 0 ||
 		check.Team.MaxJobs < 0 || check.Team.WorkItemToolFailure.Threshold < 0 {

@@ -43,6 +43,18 @@ var methodHandlers = map[string]methodHandler{
 	contracthub.MethodTurnOn:  handleTurnOn,
 	contracthub.MethodTurnOff: handleTurnOff,
 
+	// LRU 淘汰 / 唤醒 / pin（wi-p3-lru）：判定在 application/hub，执行在这里。
+	contracthub.MethodSessionEvict:  handleSessionEvict,
+	contracthub.MethodSessionPin:    handleSessionPin,
+	contracthub.MethodSessionUnpin:  handleSessionUnpin,
+	contracthub.MethodSessionResume: handleSessionResume,
+
+	// 五条"不可淘汰"理由的上报口（宿主面）。
+	contracthub.MethodHostApprovalOpen:    handleHostApprovalOpen,
+	contracthub.MethodHostApprovalClosed:  handleHostApprovalClosed,
+	contracthub.MethodHostSubsessionSpawn: handleHostSubsessionSpawned,
+	contracthub.MethodHostSubsessionExit:  handleHostSubsessionExited,
+
 	// 宿主收尾语义：先 drained 再 deregister（判据 6 的顺序证据）。
 	contracthub.MethodHostDrained: handleHostDrained,
 }
@@ -76,6 +88,9 @@ func handleSessionList(ctx context.Context, s *Server, _ *connState, frame contr
 	if entries == nil {
 		entries = []contracthub.SessionEntry{}
 	}
+	// 这里**不写** LastActiveAt：session.list 是轮询口，摸新活动时间会让空闲会话
+	// 永远不被 LRU 淘汰（D13/§4.5 第 5 条，判据 2 测的就是这条）。
+	entries = s.enrich(entries)
 	return &sessionListResult{Sessions: entries, Count: len(entries)}, nil
 }
 
@@ -135,6 +150,12 @@ func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame con
 		return nil, protocolError(LocalCodeBadFrame, "写索引失败: "+err.Error(),
 			"索引实现拒绝了这一行；看错误里的校验项（state/busy 理由/subsession 计数）")
 	}
+	// 新建会话是**真实活动**（有人真的开了它）：LastActiveAt 从这里起算。
+	// 这是"活动时间只在真实活动时更新"的白名单里唯一一个非回合来源。
+	s.noteActivity(ctx, sessionID)
+	if created, getErr := s.opts.Index.Get(ctx, sessionID); getErr == nil {
+		entry = created
+	}
 	return &sessionCreateResult{Session: entry, Created: true}, nil
 }
 
@@ -151,9 +172,14 @@ type boardStateResult struct {
 	ProtoVersion int                        `json:"proto_version"`
 	Sessions     []contracthub.SessionEntry `json:"sessions"`
 	BusyCount    int                        `json:"busy_count"`
-	GeneratedAt  string                     `json:"generated_at"`
-	IndexErrors  []apphub.ReindexFailure    `json:"index_errors,omitempty"`
-	Reindex      *reindexSummary            `json:"reindex,omitempty"`
+	// LiveHosts / MaxLiveHosts / Evictable 是 LRU 的三个读数（§4.2 board.state）：
+	// 一眼看出"还塞得下吗"。它们不参与判定，只解释判定。
+	LiveHosts    int                     `json:"live_hosts"`
+	MaxLiveHosts int                     `json:"max_live_hosts"`
+	Evictable    int                     `json:"evictable"`
+	GeneratedAt  string                  `json:"generated_at"`
+	IndexErrors  []apphub.ReindexFailure `json:"index_errors,omitempty"`
+	Reindex      *reindexSummary         `json:"reindex,omitempty"`
 }
 
 // reindexSummary 是重建结果的线上形状（时长用毫秒整数，不给 Duration 的字符串）。
@@ -176,6 +202,8 @@ func handleBoardState(ctx context.Context, s *Server, _ *connState, frame contra
 	if entries == nil {
 		entries = []contracthub.SessionEntry{}
 	}
+	// 与 session.list 同一纪律：读面不写 LastActiveAt（轮询不得算活动）。
+	entries = s.enrich(entries)
 	busy := 0
 	for _, entry := range entries {
 		if entry.Busy() {
@@ -187,6 +215,9 @@ func handleBoardState(ctx context.Context, s *Server, _ *connState, frame contra
 		ProtoVersion: s.opts.Hub.ProtoVersion,
 		Sessions:     entries,
 		BusyCount:    busy,
+		LiveHosts:    len(s.liveSessionIDs()),
+		MaxLiveHosts: s.limits().MaxLiveHosts,
+		Evictable:    s.evictableCount(entries),
 		GeneratedAt:  s.opts.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if status, ok := s.opts.Index.(apphub.IndexStatus); ok {
