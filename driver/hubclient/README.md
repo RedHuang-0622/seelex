@@ -1,0 +1,69 @@
+## 生态位
+
+`hubclient` 是 [`driver/port`](../port/README.md) 在 hub 协议（JSONL over 命名管道 / 域套接字）上的实现：驱动只持有一条与板的连接，全部数据来自帧，进程内不再有引擎。调用方是装配层 `boot/tui_dial.go`（`DialTUIHub` 拨号 + 拆双工，`TUIHubPortsFromClient` 把同一个 `*Client` 按五个接口交出去），消费者是前端。
+
+## 职责
+
+- 在一条**已连上**的双工字节流上完成 `hello` 握手，并比对 `proto_version` 与 `expected_hub`（认错板子比连不上更危险）。
+- 命令面同步调用：命令-回执按 `id` 配对，超时抛错（缺省 15s）。
+- 推送面异步投递：单读循环、`(session_id, seq)` 去重（D15 允许至少一次）、队满丢**最新**并合成一条 `local.gap`。
+- 形状转换：`contract/hub` → `driver/port` 全部在本包做，端口包不认识线上类型。
+
+## 非职责
+
+- 不拨号、不拆双工、不算 `install_id`：这些都是装配层的平台/安装知识，本包只吃 `Link{Read, Write, Close}`。
+- **不 import** `application/*`、`store/*`、`backend/*`（包括 `application/hub/server` 的 Dial）——判据在 [`test/driver_imports_test.go`](../../test/driver_imports_test.go)。
+- 不缓存会话内容、不维护待决项表：两份待决表一定会漂，第二份迟早给出「已经同意过」的错觉。
+- 不判断孤儿审批：是不是孤儿由板子拿盘面事实与活宿主表算，客户端只画 `Basis`。
+
+## 文件
+
+| 文件 | 职责 |
+|---|---|
+| `client.go` | `Options` / `Link` / `Client`：握手、命令-回执配对、读循环、去重、队满丢最新 + `local.gap`、`ListSessions` / `StartTurn` / `StopTurn` / `Observe` / `Ack` / `Close` |
+| `read.go` | 只读面 `Snapshot` / `History` / `AnswerInteraction` + `CodeOf(err)` 取线上错误码 |
+| `orphan.go` | `orphan.list` / `orphan.dispose` 的客户端 |
+
+## 核心实现
+
+- 编译期断言 `_ port.Catalog = (*Client)(nil)` 等五条：这份实现就是驱动端口的实现，不是另一套形状。
+- `handshake` 先于任何命令：没握过手的连接会被板子按坏帧拒绝并断链；`ErrProtoMismatch` 让版本漂移显式失败（D25）而不是靠字段缺失间接崩。
+- `deliverPush` 先按 `(session_id, seq)` 去重，再「满则丢最新」——丢最旧会在流中间挖洞，而洞是驱动无法察觉的。
+- `fail` / `sendPush` 用 `sendMu` 保护「往通道写」与「关通道」这对操作，避免 `send on closed channel`。
+- `Snapshot` / `History` / `AnswerInteraction` / `DisposeOrphan` 先跑契约的 `Validate()`：本地就能判死的参数不发给板子，否则「驱动写错了」会看起来像「板子坏了」。
+- `Reads.History` 的 `beforeSeq` 含接缝行，翻页把当前页第一行的 `Seq` 传回去即可。
+- `CodeOf` 按线上错误码分支（`SESSION_NOT_FOUND` 重读列表、`HOST_UNREACHABLE` 等宿主重连、`VERSION_UNSUPPORTED` 换二进制）；靠消息文本分支一定会被措辞漂移打穿。
+
+## 数据流
+
+```text
+boot.DialTUIHub: 拨号 + 拆双工 ─> Link ─> hubclient.Dial
+  Dial ─> hello ─> readLoop（唯一读者：响应按 id 配对，其余当推送）─> pushes(chan port.Push)
+  驱动操作 ─> call(method, params) ─> 帧 ─> 等回执(id) / 超时 / ErrClosed
+```
+
+## 并发与错误语义
+
+- 一条连接只允许注册一个观察者（`ErrObserverTaken`）；需要多个观察者就开多条连接。
+- 推送队列满时**不阻塞读循环**：读循环一堵，板子那边会因为写超时判「对端不读」而摘订阅（P3 的背压判据）。丢弃条数由 `Dropped()` 暴露。
+- 连接级错误经 `Err()` 暴露，读循环退出后一律非空；`Close` 幂等，先尽力 `observer.unregister`。
+
+## 扩展方式
+
+新增一个线上方法：先在 `contract/hub` 定义帧与 `Method*` 常量（必要时递增 `ProtoVersion`），再在 `driver/port` 声明端口，最后在本包写「Validate → call → DecodeResult → 形状转换」。顺序反过来会造出没有契约支撑的接口。
+
+## Review 指南
+
+- 出现 seelex 实现包的 import 就是越界，哪怕只是「顺手用一下 `contract` 之外的类型」。
+- 新命令必须走 `call`：自己 `WriteFrame` 会绕过 id 配对与超时。
+- 任何「客户端替板子判一次」的代码（去重以外的判定、本地算孤儿、本地裁超时）都该打回。
+- 把 `Accepted=true` 画成「已生效」是最典型的误判（D16）：证据是随后的推送帧。
+
+## 测试与验证
+
+```text
+go build ./...
+go test ./test/ -run 'TestDriverPortsOverHubPipe|TestDriverReadPortsOverHubPipe|TestDriverReadsRealStoreOverHub' -count=1
+```
+
+`test/driver_read_ports_test.go` 用真 hub + 真 hubclient 验三页重叠；`test/driver_read_store_test.go` 再加真 store。协议与判据背景见 [`docs/2026-11-02-driver-remote-ports/README.md`](../../docs/2026-11-02-driver-remote-ports/README.md)。
