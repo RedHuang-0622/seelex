@@ -1,6 +1,8 @@
 package boot
 
 import (
+	"encoding/json"
+
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
 )
@@ -26,10 +28,15 @@ import (
 //     `Style` 是进程内渲染细节，不上线（判据：不造第二份真相）；
 //   - `Risk` 原样 `low|medium|high`（线上不重新判定风险等级）；
 //   - `TimeoutMS` = 超时后**默认不执行**的剩余毫秒；broker 的 `Timeout<=0` = 无超时。
+//   - `Proposal` 是 HITL 十字段（intent/lineage/touches/blast_radius/reversibility/
+//     rollback_plan/evidence_refs/cost/idempotency_key/expires_at）的**原样 JSON**：
+//     事实源是 `model.Proposal`（`contract/protocol/proposal.go`），这里只 `json.Marshal`
+//     一次就交出去，不挑字段、不改字段名、不补默认值。板子因此不需要认识十字段，
+//     也照样不会造第二份真相。
 //
-// 这里不新增 HITL 十字段（intent/impact/reversibility…）：那批字段属
-// `docs/arch/hitl-control-plane.md` 的 H0，扩进审批面时必须同步升协议版本并
-// 同时改三处（`contract/approval.go`、broker、`contract/hub/read.go`）。
+// 十字段已于 `wi-p5-proposal` 扩进审批面，并按 `contract/hub/version.go` 的版本史
+// 同步升了 ProtoVersion（旧板子读不懂 `proposal` 只会静默丢投影 → 卡片看起来"能拍板"
+// 却没有证据，这正是 §3.1 I2 要禁止的半懂状态，所以必须显式拒绝而不是降级）。
 func ApprovalInteractionView(interaction model.Interaction) contracthub.InteractionView {
 	view := contracthub.InteractionView{
 		ID:       interaction.ID,
@@ -47,6 +54,13 @@ func ApprovalInteractionView(interaction model.Interaction) contracthub.Interact
 			options = append(options, contracthub.InteractionOption{ID: option.ID, Label: option.Label})
 		}
 		view.Options = options
+	}
+	// 提案透传：marshal 失败也不补一份空的十字段（空十字段 = 假证据），
+	// 只让 `proposal` 缺席，读面如实显示"提案没带上来"。
+	if interaction.Proposal != nil {
+		if payload, err := json.Marshal(interaction.Proposal); err == nil {
+			view.Proposal = payload
+		}
 	}
 	return view
 }

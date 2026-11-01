@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -93,6 +94,16 @@ type InteractionView struct {
 	ToolName  string              `json:"tool_name,omitempty"`
 	Preview   string              `json:"preview,omitempty"`
 	TimeoutMS int64               `json:"timeout_ms,omitempty"`
+	// Proposal 是 HITL 十字段的**原样透传**（`contract/protocol.Proposal` 的
+	// JSON 字节），板子不解析它、也不重新组织它：它只负责把"宿主在什么信息下
+	// 开的这张卡"原封不动带到读面（驱动/看板），让卡片能回答
+	// 「做什么/凭什么/最坏如何/怎么撤」。
+	//
+	// 为什么不在这里再定义一份十字段结构：`contract/hub` 的口径是**只依赖标准库**
+	// （见包注释），而形状的事实源在 `contract/protocol`。复制一份等于给"同一张卡
+	// 两套字段名"开口子；`json.RawMessage` 让板子保持"只搬运、不解释"的角色。
+	// 缺席（老宿主/老数据）不是错误：读面必须如实显示"这张卡没有提案"。
+	Proposal json.RawMessage `json:"proposal,omitempty"`
 }
 
 // SessionSnapshotParams 是 `session.snapshot` 的参数。

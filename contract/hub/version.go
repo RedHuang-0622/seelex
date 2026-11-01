@@ -33,4 +33,14 @@ package hub
 //     它就会静默丢投影，变成"卡在但没选项"，所以必须显式拒绝而不是降级。
 //     依旧是**只加不删**：方法名一张未动，帧头、身份、13 个错误码零改动，
 //     `interaction` 缺席的老宿主照旧能被接受（重建不出选项表，但事实在）。
-const ProtoVersion = 3
+//   - v4：**审批卡片带十字段提案**（P5 `wi-p5-proposal`）。
+//     `InteractionView`（`read.go`）新增**可选**字段 `proposal`：HITL 十字段
+//     （intent/lineage/touches/blast_radius/reversibility/rollback_plan/
+//     evidence_refs/cost/idempotency_key/expires_at）的原样 JSON，事实源是
+//     `contract/protocol.Proposal`。升版理由与 v3 同一把尺：这个字段是
+//     "这张卡凭什么让人拍板"的一部分——旧板子读不懂它就只会渲染出
+//     question/options 一堆按钮而没有证据面，人会照着语气点头（rubber-stamp），
+//     这正是 HITL §3.1 I2 要禁止的半懂状态，所以显式拒绝而不是降级。
+//     依旧**只加不删**：方法名一张未动，帧头、身份、13 个错误码零改动；
+//     `proposal` 缺席（老宿主 / 老数据）照旧能被接受，读面如实显示"提案没带上来"。
+const ProtoVersion = 4

@@ -32,6 +32,7 @@ import { createTrajectoryView } from "./trajectory-view.js";
 import { buildTrajectory } from "./trajectory.js";
 import { createComposerKnobs, REASONING_EFFORT_LEVELS, REASONING_EFFORT_LABELS } from "./composer-knobs.js";
 import { approvalRiskLabel } from "./interaction-risk.js";
+import { approvalCardHtml, approvalCardMissingHtml } from "./interaction-card.js";
 import { nextTierIndex } from "./permission-tier.js";
 import {
   planToDSL, renderNodeDetail, setNodeDetailConversation, bindNodeDetailTabs, subagentTreeNodeToDSL, workItemToDetailNode
@@ -188,6 +189,7 @@ const elements = Object.fromEntries([
   // 改动弹层（H1）：review chip 与审批卡共用的 diff 落点之一（另一个是卡片内联的
   // #interaction-diff）。两个落点、**一个**渲染器（diff-view.js）。
   "diff-modal", "diff-modal-title", "diff-modal-body", "diff-modal-close",
+  "interaction-question", "interaction-preview", "interaction-options", "interaction-card",
   "node-detail-modal", "node-detail-close", "node-detail-title", "node-detail-content", "toast", "ui-tooltip",
   "toggle-left-panel", "toggle-right-panel",
   "message-queue",
@@ -4647,6 +4649,14 @@ function renderInteraction(interaction) {
   // H1：审批卡上的改动可以直接看到 diff（不用先同意再去看文件）。证据是**异步**
   // 拉回来的一段只读补丁，卡片本身不等待它——等不及也不是阻塞审批的理由。
   renderInteractionDiff(interaction);
+  // 十字段卡片（HITL §5 H0 / wi-p5-proposal）：四问与证据面摆在选项**上面**——
+  // 人先看"凭什么、最坏如何、怎么撤"，再点同意。提案缺席时显式写"本卡没有提案"，
+  // 绝不拿 question/preview 凑一张看起来完整的卡（那是橡皮章审批的入口）。
+  if (elements["interaction-card"]) {
+    elements["interaction-card"].innerHTML = interaction.proposal
+      ? approvalCardHtml(interaction.proposal)
+      : approvalCardMissingHtml();
+  }
   elements["interaction-options"].innerHTML = (interaction.options || []).map(option =>
     `<button data-option="${escapeHtml(option.id)}" class="${escapeHtml(option.style || "")}">${escapeHtml(option.label)}</button>`
   ).join("");

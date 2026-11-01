@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 	"gopkg.in/yaml.v3"
@@ -127,6 +128,15 @@ func LoadPermissionConfig(path string) (toolspermission.PermissionConfig, error)
 func NewPermissionBridge(broker application.ApprovalBroker) toolspermission.ApprovalHandler {
 	return func(ctx *toolspermission.ApprovalContext) (*toolspermission.ApprovalResponse, error) {
 		req := ctx.Request
+		// HITL 十字段（wi-p5-proposal）：卡片必须自带「做什么 / 凭什么 / 最坏如何 /
+		// 怎么撤」。提案在这里由**权限门手里的真实请求**填出来（参数 JSON 就是
+		// "这次调用会碰什么"的第一手证据），随后立刻过契约校验——填不齐就**不开
+		// 卡**：从这里返回错误等于这次调用被拒、工具不会执行。宁可少放行一次，
+		// 也不给人一张只能凭语气点头的裸卡（hitl-control-plane §3.1 I2）。
+		proposal, err := BuildPermissionProposal(req, time.Now())
+		if err != nil {
+			return nil, err
+		}
 		appReq := application.ApprovalRequest{
 			ID: req.ID,
 			// 波 4 approval 会话级归属：权限审批的会话 ID 由 seelebridge
@@ -141,6 +151,10 @@ func NewPermissionBridge(broker application.ApprovalBroker) toolspermission.Appr
 			DiffPaths:         approvalDiffPaths(req.Arguments),
 			Timeout:           req.Timeout,
 			PermissionRequest: true,
+			Proposal:          &proposal,
+		}
+		if err := appReq.Validate(); err != nil {
+			return nil, fmt.Errorf("权限门拒绝开卡：%w", err)
 		}
 		decision, err := broker.Request(context.Background(), appReq)
 		if err != nil {

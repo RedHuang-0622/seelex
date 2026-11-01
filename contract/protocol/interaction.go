@@ -32,6 +32,8 @@ type Interaction struct {
 	Options   []InteractionOption `json:"options"`
 	OpenedAt  time.Time           `json:"opened_at"`
 	Timeout   time.Duration       `json:"timeout,omitempty"`
+	// Proposal is the ten-field HITL proposal captured when the card was opened.
+	Proposal *Proposal `json:"proposal,omitempty"`
 }
 type InteractionOption struct {
 	ID          string `json:"id"`

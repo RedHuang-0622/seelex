@@ -42,7 +42,36 @@ type ApprovalRequest struct {
 	DiffPaths         []string
 	Timeout           time.Duration
 	PermissionRequest bool
+	// Proposal 是 HITL 十字段提案（见 contract/protocol/proposal.go 与
+	// docs/arch/hitl-control-plane.md §3.2）。nil = 这笔请求来自老调用方
+	// （TUI 夹具/进程内旧面），读面必须显式显示"提案缺失"，不许自己编一张卡；
+	// 新路径（权限门）由 boot.BuildPermissionProposal 填满并通过 Validate。
+	Proposal *Proposal
 }
+
+// ErrProposalMissing 是"这张卡没带提案"的显式拒绝（HITL §3.1 I2：无证据不请求）。
+//
+// 为什么是拒绝而不是补默认值：缺格的卡片正是"橡皮章审批"的入口——人看不到
+// 影响面与可逆性，只能凭语气点头。契约在入口处拒绝，比让读面渲染一张裸卡更难绕过。
+var ErrProposalMissing = errors.New("contract: 审批请求缺少十字段提案（intent/lineage/touches/blast_radius/reversibility/rollback_plan/evidence_refs/cost/idempotency_key/expires_at 必填或显式 unknown）")
+
+// Validate 校验"这张审批卡能不能开"：提案必须存在，且十字段齐备或显式 unknown。
+//
+// 返回 *model.ProposalInvalidError 时可用 errors.Is(err, model.ErrProposalIncomplete)
+// 判定，并逐项读出 Missing / Invalid 回报给人。
+func (r ApprovalRequest) Validate() error {
+	if r.Proposal == nil {
+		return ErrProposalMissing
+	}
+	return r.Proposal.Validate()
+}
+
+// Proposal / Touches 的导出别名：形状事实源在 contract/protocol（`proposal.go`），
+// 本包只做再导出，不复制第二份定义（判据：一处定义、两处可见）。
+type (
+	Proposal = model.Proposal
+	Touches  = model.Touches
+)
 
 // ApprovalDecision 是用户对一次待批请求的决议（选项 ID）。
 type ApprovalDecision struct {

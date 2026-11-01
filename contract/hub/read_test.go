@@ -11,17 +11,18 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-// 判据 4（契约侧，wi-p5-approval-truth）：ProtoVersion 升到 3，且**任何旧版本
-// 客户端握手都得到 VERSION_UNSUPPORTED**——不是静默降级、不是"先试试看"。
+// 判据 4（契约侧，wi-p5-approval-truth + wi-p5-proposal）：ProtoVersion 升到 4，
+// 且**任何旧版本客户端握手都得到 VERSION_UNSUPPORTED**——不是静默降级、不是"先试试看"。
 //
-// 为什么 v2 也必须被拒：v3 给 ApprovalEventPayload 加了可选的 `interaction`
-// 投影。v2 的板子读不懂这个字段 → 待批卡"在但没选项"，人拍不了板；这种
-// 半懂状态比直接拒绝更难查，所以版本必须逐字相等。
-func TestProtoVersionThreeRejectsOldClientsWithVersionUnsupported(t *testing.T) {
-	if hub.ProtoVersion != 3 {
-		t.Fatalf("ProtoVersion = %d，期望 3（审批事实带投影、进推送流必须升版）", hub.ProtoVersion)
+// 为什么 v2/v3 也必须被拒：v3 给 ApprovalEventPayload 加了可选的 `interaction`
+// 投影（v2 板子读不懂 → 待批卡"在但没选项"，人拍不了板）；v4 给 `InteractionView`
+// 加了可选的 `proposal` 十字段（v3 板子读不懂 → 卡片有按钮没有证据面，人会照语气
+// 点头）。这两种半懂状态比直接拒绝更难查，所以版本必须逐字相等。
+func TestProtoVersionFourRejectsOldClientsWithVersionUnsupported(t *testing.T) {
+	if hub.ProtoVersion != 4 {
+		t.Fatalf("ProtoVersion = %d，期望 4（审批卡片带十字段提案必须升版）", hub.ProtoVersion)
 	}
-	for _, version := range []int{1, 2} {
+	for _, version := range []int{1, 2, 3} {
 		frame := []byte(`{"v":` + strconv.Itoa(version) + `,"id":"c1","method":"hello","params":{"install_id":"i-1"}}`)
 		if _, err := hub.DecodeFrame(frame); !errors.Is(err, hub.ErrVersionMismatch) {
 			t.Fatalf("v%d 帧未被拒绝：err = %v", version, err)
@@ -34,14 +35,54 @@ func TestProtoVersionThreeRejectsOldClientsWithVersionUnsupported(t *testing.T) 
 		}
 	}
 	// 本版本帧正常（含本轮新增/沿用的两个只读方法）。
-	if _, err := hub.DecodeFrame([]byte(`{"v":3,"id":"c2","method":"session.snapshot","params":{"session_id":"s1"}}`)); err != nil {
-		t.Fatalf("v3 帧被拒绝：%v", err)
+	if _, err := hub.DecodeFrame([]byte(`{"v":4,"id":"c2","method":"session.snapshot","params":{"session_id":"s1"}}`)); err != nil {
+		t.Fatalf("v4 帧被拒绝：%v", err)
 	}
-	// 旧板子的身份（proto_version=2）与当前二进制不兼容：HubUPID.Validate 显式拒绝。
-	stale := hub.HubUPID{InstallID: "i-1", PID: 1, StartedAt: time.Now(), BootID: "b-1", ProtoVersion: 2}
+	// 旧板子的身份（proto_version=3）与当前二进制不兼容：HubUPID.Validate 显式拒绝。
+	stale := hub.HubUPID{InstallID: "i-1", PID: 1, StartedAt: time.Now(), BootID: "b-1", ProtoVersion: 3}
 	if err := stale.Validate(); err == nil {
-		t.Fatal("proto_version=2 的 HubUPID 通过校验：版本漂移必须显式失败")
+		t.Fatal("proto_version=3 的 HubUPID 通过校验：版本漂移必须显式失败")
 	}
+}
+
+// 判据（wi-p5-proposal）：`InteractionView.proposal` 是**原样透传**——板子不解析、
+// 不重排、不补默认值。这里用一份十字段 JSON 走一遍 payload 编解码 + 重放折叠，
+// 要求字节与重放后的视图逐字相等（少一个字段就是"卡片上少了证据"）。
+func TestApprovalPayloadCarriesProposalVerbatim(t *testing.T) {
+	proposal := []byte(`{"intent":"调用工具 bash：go build ./...","lineage":["fact:tool:bash"],` +
+		`"touches":{"commands":["go build ./..."],"unknown":["paths","hosts"]},` +
+		`"blast_radius":"未申报；Risk=high 只是上界近似（Fog）。","reversibility":"unknown",` +
+		`"rollback_plan":"未申报：放行前先立 checkpoint。","evidence_refs":["fact:tool-preview:go build ./..."],` +
+		`"cost":"1 次工具调用；窗口 2m0s，超时后默认不执行。",` +
+		`"idempotency_key":"tool:bash|session:s1|args:1122334455667788","expires_at":"2026-11-05T09:32:00Z"}`)
+	payload, err := json.Marshal(hub.ApprovalEventPayload{
+		DecisionID: "dec-proposal-1",
+		Interaction: &hub.InteractionView{
+			ID: "dec-proposal-1", Question: "允许执行 bash 吗", Risk: "high", ToolName: "bash",
+			Options:  []hub.InteractionOption{{ID: "allow", Label: "同意"}},
+			Proposal: proposal,
+		},
+	})
+	if err != nil {
+		t.Fatalf("编码载荷: %v", err)
+	}
+	facts := hub.OpenBusyFacts([]hub.JournalEvent{
+		{Seq: 1, Kind: hub.HostEventApprovalOpened, Payload: payload},
+	})
+	if len(facts.Prompts) != 1 {
+		t.Fatalf("带提案的审批投影 = %d 条，期望 1", len(facts.Prompts))
+	}
+	restored := facts.Prompts[0].Interaction
+	if len(restored.Proposal) == 0 {
+		t.Fatal("重放后 proposal 丢了：板子重启会渲染出有按钮没证据的卡（v4 升版要防的就是这个）")
+	}
+	if string(restored.Proposal) != string(proposal) {
+		t.Fatalf("重放前后提案字节不等：\n前 %s\n后 %s", proposal, restored.Proposal)
+	}
+	if len(restored.Options) != 1 || restored.Options[0].ID != "allow" {
+		t.Fatalf("重放后选项表 = %v", restored.Options)
+	}
+	t.Logf("透传读数：提案 %d 字节，重放后逐字相等；选项 %d 个", len(restored.Proposal), len(restored.Options))
 }
 
 // 判据 3（契约侧）：审批事实的载荷能带**可读投影**，并且重放扫描能把它折回来。
