@@ -27,6 +27,15 @@ const (
 	MethodSessionSnapshot = "session.snapshot"
 	MethodSessionHistory  = "session.history"
 
+	// 驱动 → 板：孤儿审批的人工处置（v4 新增，见 orphan.go）。
+	//
+	// 为什么必须是两个方法而不是一个"清理"命令：孤儿审批的两条路后果相反
+	// （作废 / 重新挂上），合成一条就只能靠参数里的字符串区分——那正是
+	// "人到底选了哪条"最容易丢失的地方。而且 list 与 dispose 分开，驱动才能
+	// 先给人看清楚"判定依据"再让人点。
+	MethodOrphanList    = "orphan.list"
+	MethodOrphanDispose = "orphan.dispose"
+
 	// 板 → 驱动（推送面）
 	MethodEvent        = "event"
 	MethodSessionState = "session_state"
@@ -86,6 +95,8 @@ func DriverToBoardMethods() []string {
 		MethodBoardState,
 		MethodSessionSnapshot,
 		MethodSessionHistory,
+		MethodOrphanList,
+		MethodOrphanDispose,
 	}
 }
 

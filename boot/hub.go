@@ -80,6 +80,15 @@ type HubOptions struct {
 	// HistoryWindow 是驱动读面的窗口口径（`limits.history_window`，出厂 200），
 	// 由入口从 kernel/limit 读进来；零值 = 服务端用契约出厂值。
 	HistoryWindow int
+	// OrphanLedger 是孤儿审批处置的入账口（wi-p5-orphan）。空 = 未装配：
+	// orphan.dispose 显式回 METHOD_NOT_IMPLEMENTED（处置必须入账，不改半截状态）。
+	// 给了 StorePath 而没注入时，本函数用 `boot/hub_decision.go` 的
+	// store 适配器自动接线（落点 `<账本根>/.seelex/decisions/ledger.jsonl`）。
+	OrphanLedger apphub.OrphanLedger
+	// LedgerRoot 是决策账本的根（`<LedgerRoot>/.seelex/decisions/ledger.jsonl`）。
+	// 空 = 取 StorePath 的父目录（数据根）。**不在别处再拼一个数据根**：
+	// 账本落点猜错会出现"人处置过、账本里查不到"的账，而 append-only 补不回来。
+	LedgerRoot string
 	// SessiondBinary 是唤醒时要拉起的宿主可执行文件（P3）。空 = 探测
 	// SEELEX_SESSIOND_BIN 或 hub 同目录下的 seelex-sessiond；见 HubHostLauncher。
 	SessiondBinary string
@@ -244,9 +253,12 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		// 读面的窗口口径从这里进服务端：入口（infra/hub）把它从 kernel/limit 的
 		// limits.history_window 读进来，服务端只认这一个数。
 		HistoryWindow: opts.HistoryWindow,
-		Listener:      listener,
-		Now:           opts.Now,
-		Out:           opts.Out,
+		// 孤儿审批处置的账本落点（wi-p5-orphan）：没装配时服务端显式拒绝处置，
+		// 不会"只改内存状态"。
+		OrphanLedger: resolveOrphanLedger(opts),
+		Listener:     listener,
+		Now:          opts.Now,
+		Out:          opts.Out,
 	})
 	if err != nil {
 		_ = listener.Close()

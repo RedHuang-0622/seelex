@@ -146,3 +146,42 @@ type SessionReads interface {
 	Snapshot(ctx context.Context, sessionID string, limit int) (SessionContent, error)
 	History(ctx context.Context, sessionID string, beforeSeq uint64, limit int) (SessionContent, error)
 }
+
+// ErrOrphanLedgerNotWired 表示板子没有装配决策账本：此时 `orphan.dispose` 一律
+// 显式回错，**不得**只改内存状态——"处置没入账"等于没处置（重启即复活，
+// 而人会以为自己处理过了）。
+var ErrOrphanLedgerNotWired = errors.New("hub: orphan ledger port not wired")
+
+// OrphanDisposeRequest 是一次"人对孤儿审批的处置"的入账事实。
+//
+// 它带的东西是账本必须回答的问题：谁拍的板（Actor/Surface）、拍的是哪张卡
+// （Session/Decision）、当时看到的是什么（OpenedAt/OpenedSeq/HostUPID/
+// Interaction —— 提案行的信息面从盘面事实重建，而不是从人的记忆里填）、
+// 拍成了什么（Action）、为什么（Reason）。
+type OrphanDisposeRequest struct {
+	SessionID  string
+	DecisionID string
+	// Action 走 dto.DecisionDispositions() 的词表（void / reattach）。
+	Action string
+	Reason string
+	// Actor / Surface 是处置人与处置面（审计要能区分 gui / tui / cli）。
+	Actor   string
+	Surface string
+	// OpenedAt / OpenedSeq / HostUPID / Interaction 是盘上 approval.opened
+	// 那一行的事实（提案行的来源）；老数据没有 Interaction 时为空。
+	OpenedAt    time.Time
+	OpenedSeq   uint64
+	HostUPID    string
+	Interaction *contracthub.InteractionView
+	// At 是处置时刻（零值必须被拒：账本不许"现在"这种隐式时间）。
+	At time.Time
+}
+
+// OrphanLedger 是孤儿审批处置的入账口（append-only 决策账本）。
+//
+// 只给一个方法：本次处置要么整批进账（提案行 + orphan_dispose 行），要么一条
+// 都不进。返回的 ID 是 orphan_dispose 那一行的 ID —— 盘面事实（approval.voided
+// 载荷里的 ledger_id）与账本靠它对上号。
+type OrphanLedger interface {
+	RecordOrphanDispose(ctx context.Context, request OrphanDisposeRequest) (string, error)
+}

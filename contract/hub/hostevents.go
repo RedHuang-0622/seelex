@@ -40,6 +40,21 @@ const (
 	HostEventApprovalOpened = "approval.opened"
 	// HostEventApprovalClosed：那个决策点结案了（选了哪个选项）。
 	HostEventApprovalClosed = "approval.closed"
+	// HostEventApprovalVoided：**人**把一笔开着的决策点作废了（孤儿处置，v4 新增）。
+	//
+	// 为什么不能复用 approval.closed：closed 说的是"人对着选项拍了板"。作废没有
+	// 选项——它说的是"这张卡不再算数"。把它记成 closed 就等于替人写了一票
+	// （账本上会显示有人同意/拒绝过），这是本仓库最不能犯的错。
+	//
+	// 为什么必须落盘：作废是**事实**。只清内存的话，hub 一重启，`OpenBusyFacts`
+	// 会把这张卡从盘上折回来，作废过的决策点复活——人以为自己处理过，实际没有。
+	HostEventApprovalVoided = "approval.voided"
+	// HostEventApprovalReattached：**人**把一笔孤儿审批重新挂上了（v4 新增）。
+	//
+	// 语义是"它仍有效、继续等人拍板"，与 voided 相反：卡片留在板上、会话继续被
+	// awaiting_approval 挡住。记这条的作用是让"人已经认领过这张卡"成为跨重启的
+	// 事实——否则重启后它又会被当成无主的孤儿，等于让同一个人重复处置同一张卡。
+	HostEventApprovalReattached = "approval.reattached"
 	// HostEventJobStarted：一个后台作业起跑（板侧的 background_jobs）。
 	//
 	// 心跳里的 busy_reasons 是**快照**，10s 一次：短于一个心跳周期的作业在控制板上
@@ -51,8 +66,9 @@ const (
 
 // HostEventKinds 返回宿主事件词表。
 //
-// 前六种是回合时间线；后四种是 **busy 事实**（决策点与后台作业的起止）。
-// 它们的共同点：都是"盘上必须留下、重启后要能重建"的事实，而不是易失读数。
+// 前六种是回合时间线；后六种是 **busy 事实**（决策点与后台作业的起止、以及
+// 人对孤儿决策点的处置）。它们的共同点：都是"盘上必须留下、重启后要能重建"的
+// 事实，而不是易失读数。
 func HostEventKinds() []string {
 	return []string{
 		HostEventTurnStarted,
@@ -63,6 +79,8 @@ func HostEventKinds() []string {
 		HostEventNotice,
 		HostEventApprovalOpened,
 		HostEventApprovalClosed,
+		HostEventApprovalVoided,
+		HostEventApprovalReattached,
 		HostEventJobStarted,
 		HostEventJobFinished,
 	}
@@ -90,6 +108,31 @@ type ApprovalEventPayload struct {
 	// 缺席（老宿主的旧数据）**不是错误**：那时板上只剩"这笔在等人"这个事实，
 	// 读面必须如实显示投影缺失，不许自己编一张卡。
 	Interaction *InteractionView `json:"interaction,omitempty"`
+	// HostUPID 是**开这张卡的那一任宿主**身份（v4 新增，可选；老数据没有）。
+	//
+	// 孤儿判定必须能指名"谁的卡"：只有 epoch 时，判断"那一任宿主还在不在"
+	// 要拿会话当期号去比，而会话可能已经被新宿主接管（epoch+1）——此时
+	// "epoch 不等"是推断，不是事实。带上完整 UPID（含 pid + started_at），
+	// 才能机械地比对"开卡时那个进程还在不在注册表里"。
+	HostUPID *UPID `json:"host_upid,omitempty"`
+}
+
+// ApprovalDispositionPayload 是 approval.voided / approval.reattached 的载荷
+// （v4 新增：人对孤儿审批的处置事实）。
+//
+// 为什么不复用 ApprovalEventPayload：那是"宿主上报的一件事"，主体是宿主；这里
+// 是"人做出的一个处置"，主体是人。混在一个形状里，审计就得靠 kind 猜谁写的。
+type ApprovalDispositionPayload struct {
+	DecisionID string `json:"decision_id"`
+	// Action 取值见 dto.DecisionDispositions()（void / reattach）。
+	Action string `json:"action"`
+	// Actor 是拍板处置的人（surface/名字），处置必须记名。
+	Actor string `json:"actor,omitempty"`
+	// Reason 是人给的处置理由（可空：允许"我已知悉"式处置，但理由列存在）。
+	Reason string `json:"reason,omitempty"`
+	// LedgerID 是决策账本里那条 orphan_dispose 条目的 ID。
+	// 填它是为了让盘面事实与账本**对得上号**：审计能从时间线一步跳到账本行。
+	LedgerID string `json:"ledger_id,omitempty"`
 }
 
 // JobEventPayload 是 job.started / job.finished 的载荷。

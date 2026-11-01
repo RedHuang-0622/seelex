@@ -360,6 +360,8 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"observer.ack",
 		"observer.register",
 		"observer.unregister",
+		"orphan.dispose",
+		"orphan.list",
 		"session.create",
 		"session.evict",
 		"session.history",

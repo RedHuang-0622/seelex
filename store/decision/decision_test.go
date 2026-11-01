@@ -372,7 +372,7 @@ func TestCheckpointRollbackAndOrphanDisposeShareOneLedger(t *testing.T) {
 			Kind:   dto.DecisionKindOrphanDispose,
 			Ref:    "dec-1",
 			Actor:  dto.DecisionActor{Kind: dto.DecisionActorUser, Surface: "tui"},
-			Chosen: "invalidate",
+			Chosen: dto.DecisionDisposeVoid,
 			Effect: "孤儿审批已作废，awaiting_approval 清空",
 		},
 	)

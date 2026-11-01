@@ -180,7 +180,7 @@ func (s *Server) appendBusyFact(ctx context.Context, sessionID, kind string, pay
 //
 // 顺序不能反：只推送没落盘的话，一次崩溃就把这张卡抹掉，驱动却已经把它画在
 // 人眼底下。落盘失败 → 不推（如实返回 false），调用方把 `durable:false` 报回去。
-func (s *Server) emitApprovalFact(ctx context.Context, sessionID, kind string, payload contracthub.ApprovalEventPayload) bool {
+func (s *Server) emitApprovalFact(ctx context.Context, sessionID, kind string, payload any) bool {
 	if !s.appendBusyFact(ctx, sessionID, kind, payload) {
 		return false
 	}

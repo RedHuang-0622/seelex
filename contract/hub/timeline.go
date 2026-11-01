@@ -161,6 +161,33 @@ type BusyFacts struct {
 	// （Approvals 里还在），但重建不出选项表——这个差别必须留在类型里，
 	// 不能让读面拿一个零值 `InteractionView` 假装投影还在。
 	Prompts []BusyPrompt
+	// OpenApprovals 是同一次扫描的**完整**读数（v4）：每一笔还开着的决策点带上
+	// 它的开点时刻、落盘序号、开卡宿主身份，以及人是否已经认领过它。
+	//
+	// 为什么要有它而不是让读面再从事件流里捞一遍：孤儿判定要的正是这几格
+	// （"谁开的、什么时候开的、盘面序号是多少"），让每个读面各捞一遍必然漂开。
+	// Approvals / Prompts 保持原样不动（它们的语义是 busy 判定与投影重建）。
+	OpenApprovals []OpenApproval
+}
+
+// OpenApproval 是"一笔还没结案的审批"的完整事实面（v4）。
+//
+// 它只放**从盘上读得出来**的东西：没有"现在几点"、没有"宿主死没死"——
+// 后者是板侧的事实（活宿主表），判定在 `OrphanApprovals` 里做。
+type OpenApproval struct {
+	DecisionID string
+	// OpenedAt / OpenedSeq 是 approval.opened 这条事实的时刻与落盘序号
+	// （判据引用它，审计能直接定位到那一行）。
+	OpenedAt  time.Time
+	OpenedSeq uint64
+	// HostUPID 是开卡的那一任宿主（老数据为空，此时只能看 HostEpoch）。
+	HostUPID *UPID
+	// HostEpoch 是上报 open 时的期号（0 = 老数据没记）。
+	HostEpoch uint64
+	// Interaction 是这笔决策点的可读投影（nil = 老数据只记了 decision_id）。
+	Interaction *InteractionView
+	// Reattached 表示有人已经对它做过"重新挂上"的处置（仍待拍板，但已归人管）。
+	Reattached bool
 }
 
 // BusyPrompt 是一笔未结案审批的可读投影（重建 `session.snapshot.interaction` 用）。
@@ -177,6 +204,9 @@ func (f BusyFacts) Empty() bool { return len(f.Approvals) == 0 && len(f.Jobs) ==
 // 判据（与 OpenTurns 同一套口径：按 Seq 排序后再扫，顺序无关）：
 //   - approval.opened ⇒ 记下这笔 decision_id（同一 ID 重复 opened 只留最早一条）；
 //   - approval.closed ⇒ 该 decision_id 结案；
+//   - approval.voided ⇒ 该 decision_id 也被结案：人已作废的卡**不再算数**
+//     （但它不是"有人拍了板"，结论只记在账本的 orphan_dispose 行里）；
+//   - approval.reattached ⇒ 这笔仍开着，只把"人已认领"标上（不结案）；
 //   - job.started ⇒ 记下句柄；job.finished ⇒ 结案；
 //   - 其它 kind（回合事件 / notice / 运行时执行事实）一律不影响结果：
 //     解释它们不是本函数的职责。
@@ -185,7 +215,7 @@ func OpenBusyFacts(events []JournalEvent) BusyFacts {
 	copy(ordered, events)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Seq < ordered[j].Seq })
 
-	approvals := make(map[string]struct{})
+	approvals := make(map[string]OpenApproval)
 	var approvalOrder []string
 	prompts := make(map[string]InteractionView)
 	jobs := make(map[string]struct{})
@@ -202,7 +232,15 @@ func OpenBusyFacts(events []JournalEvent) BusyFacts {
 			if _, seen := approvals[id]; seen {
 				continue
 			}
-			approvals[id] = struct{}{}
+			opened := OpenApproval{
+				DecisionID:  id,
+				OpenedAt:    event.At,
+				OpenedSeq:   event.Seq,
+				HostUPID:    payload.HostUPID,
+				HostEpoch:   payload.Epoch,
+				Interaction: payload.Interaction,
+			}
+			approvals[id] = opened
 			approvalOrder = append(approvalOrder, id)
 			if payload.Interaction != nil {
 				// 只留**首次** open 带来的投影：同一笔后来再开（重报）不改写它，
@@ -213,6 +251,16 @@ func OpenBusyFacts(events []JournalEvent) BusyFacts {
 			id := decodeDecisionID(event.Payload)
 			delete(approvals, id)
 			delete(prompts, id)
+		case HostEventApprovalVoided:
+			id := decodeDecisionID(event.Payload)
+			delete(approvals, id)
+			delete(prompts, id)
+		case HostEventApprovalReattached:
+			id := decodeDecisionID(event.Payload)
+			if opened, ok := approvals[id]; ok {
+				opened.Reattached = true
+				approvals[id] = opened
+			}
 		case HostEventJobStarted:
 			handle := decodeHandle(event.Payload)
 			if handle == "" {
@@ -230,11 +278,14 @@ func OpenBusyFacts(events []JournalEvent) BusyFacts {
 
 	facts := BusyFacts{}
 	for _, id := range approvalOrder {
-		if _, open := approvals[id]; open {
-			facts.Approvals = append(facts.Approvals, id)
-			if interaction, hasProjection := prompts[id]; hasProjection {
-				facts.Prompts = append(facts.Prompts, BusyPrompt{DecisionID: id, Interaction: interaction})
-			}
+		opened, open := approvals[id]
+		if !open {
+			continue
+		}
+		facts.Approvals = append(facts.Approvals, id)
+		facts.OpenApprovals = append(facts.OpenApprovals, opened)
+		if interaction, hasProjection := prompts[id]; hasProjection {
+			facts.Prompts = append(facts.Prompts, BusyPrompt{DecisionID: id, Interaction: interaction})
 		}
 	}
 	for _, handle := range jobOrder {
