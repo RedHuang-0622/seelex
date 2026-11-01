@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
 // sessiond 的角色与档位常量。取值与实施规格 §1 D2/D3 一致，不接受其它拼写。
@@ -20,14 +22,12 @@ const (
 	ToolsPolicyReadWrite = "readwrite"
 )
 
-// protoVersion 是本进程对外声明的线协议版本（P0 占位）。
+// protoVersion 是本进程对外声明的线协议版本，唯一声明点在 contract/hub（决策 D25）。
 //
-// 为什么不直接 import：协议版本的唯一常量属 contract/hub.ProtoVersion（决策 D25），
-// 而 contract/hub 由并行工作项 wi-p0-contract 交付；在它合并前从 boot 里引用同一份
-// 定义，会在两个工作项之间制造重复定义/合并冲突。所以这里先放同值占位，
-// 四个产物仍只认这一个声明点（--version 的 proto 行与 --health 的 proto_version）。
-// TODO(P1): 改为 contract/hub.ProtoVersion（等 wi-p0-contract 合并后删除本占位）。
-const protoVersion = 1
+// 这里只是给 boot 内部三个读者（--version 的 proto 行、--health 的 proto_version、
+// hub 装配的握手前置校验）一个同包名字，不再自带字面量——P0 期间为避开与并行工作项
+// wi-p0-contract 的重复定义曾放同值占位，合并后已改回引用契约常量。
+const protoVersion = contracthub.ProtoVersion
 
 // SessiondOptions 是 seelex-sessiond 一次装配的全部输入。
 //
