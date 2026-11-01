@@ -10,6 +10,8 @@ import (
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/application/assembly"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
+	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
@@ -32,7 +34,12 @@ type SessionAssembly struct {
 	Engine      *host.EnginePort
 	Store       *Store
 	Runtime     *assemble.Runtime
-	closeStack  []func()
+	// Plugins / Skills 是**装配面的两个读面**（subsession 装 teammate 要用）：
+	// 插件清单要按"本进程定义过"校验（未知名显式拒绝），技能目录要按装配集合
+	// 渲染进提示词。它们本来就在本函数里建出来，只是此前没挂在产物上。
+	Plugins    *plugin.Manager
+	Skills     *skill.Registry
+	closeStack []func()
 }
 
 // Close 按装配逆序释放（后装的先关）。
@@ -110,6 +117,8 @@ func RunSessionAssembly(storePath string) (*SessionAssembly, error) {
 		return fail(err)
 	}
 	out.Store = st
+	out.Plugins = pluginManager
+	out.Skills = skillRegistry
 	out.closeStack = append(out.closeStack, func() { _ = st.Close() })
 	runtime.AttachHistoryRouter(st.Router)
 	runtime.AttachMediaStore(st.Media)

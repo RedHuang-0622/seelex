@@ -1,0 +1,419 @@
+package boot
+
+// sessiond_teammate.go — subsession 的装配面（D3/D5/D21，wi-p2-sub）。
+//
+// 这个文件只做三件事，每一件都要求"用既有口径，不新造第二套"：
+//
+//  1. **解析**（resolveTeammateWiring）：`--spec` 与单体 flag 折成一份生效装配；
+//     `--spec` 在时以它为准，且**显式告警**被忽略的单参数（不静默合并）。
+//  2. **落进 ctx**（TeammateWiring.turnContext）：权限轴 = 既有
+//     `toolreg.WithEmployeeGrant`（与 `runRoleRound` 同一原语）；能力轴 = 既有
+//     `Runtime.WithPluginAssembly`（就是 `toolreg.WithRolePlugins`）。
+//     顺序即语义：权限面先算完，插件面只在最后做减法——**插件永不放宽权限**。
+//  3. **落进提示词**（TeammateWiring.systemPrompt）：技能目录段用
+//     `assemble.TeammateSystemPrompt`（与角色回合同一个渲染函数），空集合时字节不变。
+//
+// 明确不做的事：不另造权限模型、不把提示词当权限、不在句柄上缓存"当前装配"
+// （并发回合会被后写的那份覆盖）。
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
+	"github.com/RedHuang-0622/seelex/backend/engine/skill"
+	policy "github.com/RedHuang-0622/seelex/backend/limit/policy"
+	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/kernel/limit"
+)
+
+// subsessionDepthEnv 是"这个进程已经是第几层 subsession"的环境变量。
+//
+// 为什么是环境变量：子进程由父宿主 spawn，环境天然被继承——不需要为了判嵌套而在
+// 管道上再开一次往返，也不需要相信 argv 里的自称（自称可以不带）。跨进程的计数
+// 因此与"谁 spawn 了谁"这条事实同源。
+const subsessionDepthEnv = "SEELEX_SUBSESSION_DEPTH"
+
+// subsessionDepth 读当前进程的嵌套层数（读不懂 = 0 = 顶层）。
+func subsessionDepth() int {
+	raw := strings.TrimSpace(os.Getenv(subsessionDepthEnv))
+	if raw == "" {
+		return 0
+	}
+	depth, err := strconv.Atoi(raw)
+	if err != nil || depth < 0 {
+		return 0
+	}
+	return depth
+}
+
+// TeammateWiring 是一次 subsession 装配的**生效面**（解析完的、唯一的真相）。
+type TeammateWiring struct {
+	RoleName         string
+	ToolsPolicy      string
+	PermissionGroups map[string]uint8
+	Plugins          []string
+	SystemPrompt     string
+	ModelPolicy      string
+	Site             TeammateSite
+	Execution        TeammateExecution
+	Lease            TeammateLease
+	// SpecHash 是 `--spec` 的 sha256（"读过的那一份"的唯一凭证，写进会话首事件）。
+	SpecHash string
+	// FromSpec 表示这份生效面来自 `--spec`（不是单体 flag）。
+	FromSpec bool
+	// IgnoredFlags 是"给了但因为 --spec 在而被忽略"的单参数（告警用，不静默合并）。
+	IgnoredFlags []string
+}
+
+// IsZero 报告这份装配是否为空（非 teammate 的宿主没有装配面）。
+func (w TeammateWiring) IsZero() bool {
+	return w.RoleName == "" && w.ToolsPolicy == "" && len(w.Plugins) == 0 &&
+		w.SpecHash == "" && w.SystemPrompt == ""
+}
+
+// pluginAssembler 是"按会话装配插件"的最小依赖面（`*assemble.Runtime` 满足它）。
+//
+// 用接口而不是 `*assemble.Runtime`：TurnRunner 只需要这一个方法，装配面本身的
+// 实现（工具可见性每轮从 ctx 现算）不该被"能不能造出一个完整 Runtime"绑住。
+type pluginAssembler interface {
+	WithPluginAssembly(ctx context.Context, plugins []string) context.Context
+}
+
+// turnContext 把"这一轮是谁"（权限轴）与"这一轮装哪些能力包"（能力轴）放进 ctx。
+//
+// 与 `Runtime.runRoleRound` 的顺序逐字一致：先主体（WithEmployeeGrant），再装配
+// （WithPluginAssembly）。顺序不是风格问题——`toolreg.Policy.Filter` 就是按这个顺序
+// 收窄的（先权限面，最后才是插件面），反过来的话插件面就不再是"只做减法"。
+func (w TeammateWiring) turnContext(ctx context.Context, runtime pluginAssembler) context.Context {
+	if w.IsZero() {
+		return ctx
+	}
+	ctx = toolreg.WithEmployeeGrant(ctx, w.RoleName, w.ToolsPolicy, w.PermissionGroups)
+	if runtime == nil {
+		// 没有 Runtime 时**不猜**装配面：插件集合需要插件定义才能收窄，凭空
+		// WithRolePlugins 会让"名字不存在"从显式失灵变成静默放宽。
+		return ctx
+	}
+	return runtime.WithPluginAssembly(ctx, w.Plugins)
+}
+
+// systemPrompt 把装配集合的技能目录接到基座提示词末尾（空集合 = 字节逐字不变）。
+func (w TeammateWiring) systemPrompt(registry *skill.Registry) string {
+	return assemble.TeammateSystemPrompt(w.SystemPrompt, registry, w.Plugins)
+}
+
+// firstEventPayload 是写进会话**首个事件**的装配回执（D21）。
+//
+// 它只放**可核对的事实**：谁、什么档、装了什么、spec 的哈希。提示词正文与权限
+// 明细不进事件——首事件是给审计看的一条事实，不是 spec 的第二份副本。
+func (w TeammateWiring) firstEventPayload() map[string]any {
+	payload := map[string]any{
+		"kind":          "assembly",
+		"role":          SessiondRoleSubsession,
+		"member_kind":   SessiondKindTeammate,
+		"role_name":     w.RoleName,
+		"tools_policy":  w.ToolsPolicy,
+		"plugins":       append([]string(nil), w.Plugins...),
+		"assembly_mode": assemblyMode(w.Plugins),
+		"from_spec":     w.FromSpec,
+		"at":            time.Now().UTC().Format(time.RFC3339),
+	}
+	if w.SpecHash != "" {
+		payload["spec_hash"] = w.SpecHash
+	}
+	if len(w.PermissionGroups) > 0 {
+		groups := make(map[string]uint8, len(w.PermissionGroups))
+		for name, bits := range w.PermissionGroups {
+			groups[name] = bits
+		}
+		payload["permission_groups"] = groups
+	}
+	if w.Execution.SessionID != "" {
+		payload["session_id"] = w.Execution.SessionID
+	}
+	if w.Execution.ParentUPID != "" {
+		payload["parent_upid"] = w.Execution.ParentUPID
+	}
+	if w.Site.Worktree != "" {
+		payload["site"] = map[string]any{"worktree": w.Site.Worktree, "retain_days": w.Site.RetainDays}
+	}
+	if !w.Lease.ExpiresAt.IsZero() {
+		payload["lease"] = map[string]any{
+			"upid": w.Lease.UPID, "epoch": w.Lease.Epoch,
+			"expires_at": w.Lease.ExpiresAt.UTC().Format(time.RFC3339),
+		}
+	}
+	return payload
+}
+
+// applyTeammateWiring 把装配面落到**本进程**上（不是 ctx）：
+//
+//	① 插件名必须在本进程定义过（未知名字显式拒绝，不静默当空集——静默当空集
+//	   等于"装配没生效但开机成功"，最难查的一种失灵）；
+//	② 清单规整（重复/超限显式拒绝，用 dto.NormalizePlugins 那一份口径）；
+//	③ 技能目录段接进本会话的 system prompt（空集合时字节逐字不变）；
+//	④ 回显一行装配读数（人不用去猜 spec 里到底装了哪些插件）。
+func (a *SessiondApp) applyTeammateWiring(assembly *SessionAssembly) error {
+	plugins, err := normalizeTeammatePlugins(a.wiring.Plugins)
+	if err != nil {
+		return fmt.Errorf("boot: teammate 插件清单非法: %w", err)
+	}
+	for _, name := range plugins {
+		if _, err := PluginByName(assembly.Plugins.All(), name); err != nil {
+			return fmt.Errorf("boot: --plugin=%s 在本进程未定义（未定义名字显式拒绝，不静默当空集）：已装 %v",
+				name, pluginNames(assembly.Plugins.All()))
+		}
+	}
+	a.wiring.Plugins = plugins
+	prompt := a.wiring.systemPrompt(assembly.Skills)
+	if prompt != "" {
+		// 提示词是会话级事实（不是每轮事实）：钉一次，回合内不再重算。
+		assembly.Engine.SetSystemPromptFor(a.opts.SessionID, prompt)
+	}
+	fmt.Fprintf(a.opts.Out,
+		"teammate 装配生效：role_name=%s tools=%s plugins=[%s] prompt_bytes=%d spec_hash=%s\n",
+		a.wiring.RoleName, a.wiring.ToolsPolicy, strings.Join(plugins, ","),
+		len([]rune(prompt)), orDash(a.wiring.SpecHash))
+	return nil
+}
+
+// pluginNames 把已装插件折成一行（拒绝文案里要点名"这边有什么"）。
+func pluginNames(installed []plugin.Plugin) []string {
+	names := make([]string, 0, len(installed))
+	for _, item := range installed {
+		names = append(names, item.Name)
+	}
+	return names
+}
+
+// TeammateTurnRunner 是 subsession 回合的执行器：**每回合**把装配面放进 ctx。
+//
+// 为什么不把装配面缓存在引擎/句柄上：工具可见性每轮从 ctx 现算（`toolreg.Policy`
+// 的口径），缓存会被并发回合里后写的那份覆盖——两个 teammate 同时跑时，谁先写
+// 谁的那个面就"借"给了另一个（并发丢失更新的另一面）。
+type TeammateTurnRunner struct {
+	Inner   TurnRunner
+	Wiring  TeammateWiring
+	Runtime pluginAssembler
+}
+
+// RunTurn 跑一轮：ctx 上带权限轴（员工主体）与能力轴（本轮装配的插件集合）。
+func (r *TeammateTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input string, emit func(contracthub.HostEvent)) error {
+	if r == nil || r.Inner == nil {
+		return errors.New("boot: teammate 回合缺少执行器")
+	}
+	if r.Wiring.IsZero() {
+		return r.Inner.RunTurn(ctx, sessionID, turnID, input, emit)
+	}
+	return r.Inner.RunTurn(r.Wiring.turnContext(ctx, r.Runtime), sessionID, turnID, input, emit)
+}
+
+// assemblyMode 与团队域回执同一套字面量：空集 = inherit-host（不覆盖），非空 = replace。
+func assemblyMode(plugins []string) string {
+	if len(plugins) == 0 {
+		return "inherit-host"
+	}
+	return "replace"
+}
+
+// resolveTeammateWiring 把参数折成生效装配，并在需要时**显式拒绝**。
+//
+// 拒绝口径（与规格 D3/D4/D5 一致）：
+//   - 装配参数只对 `--role=subsession --kind=teammate` 有意义（session 走
+//     normalizeSessiond 的既有拒绝）；
+//   - `--spec` 在时以它为准；单体参数被忽略但**逐个列名告警**；
+//   - `--tools-policy` 只接受 readonly/readwrite（`full` 不是可分配口径，
+//     dto.ToolPolicyFull 属于"继承宿主"，不是这里能要的东西）；
+//   - 插件清单走 `dto.NormalizePlugins`（重复/超限显式拒绝），上限取
+//     `limits.plugins.per_teammate` 的出厂值；
+//   - subsession **不得再嵌套**（本进程已是 subsession，或 spec 要求派生）。
+func resolveTeammateWiring(opts SessiondOptions) (TeammateWiring, error) {
+	var wiring TeammateWiring
+	if opts.Role != SessiondRoleSubsession || opts.Kind != SessiondKindTeammate {
+		return wiring, nil
+	}
+	// 嵌套闸门（跨进程）在 normalizeSessiond 里判——那里不分 kind，是唯一一处。
+	//
+	// 子会话**数**的上限（`SUBSESSION_LIMIT`）不在这里：那是"允许派生几个"的预算，
+	// 只有 spawn 侧（hub 的 session.create / 父宿主的派生路径）手里才有计数事实；
+	// 本包没有 spawn 路径，凭空在此处判一个数就是自造一份计数。本包能判、也判了的
+	// 是"不许再嵌套"这一条（上面那句），它不依赖任何计数，只依赖"我在第几层"。
+
+	explicit := listExplicitWiring(opts)
+	if opts.SpecPath != "" {
+		spec, hash, err := LoadTeammateSpec(opts.SpecPath)
+		if err != nil {
+			return wiring, err
+		}
+		wiring = wiringFromSpec(spec)
+		wiring.SpecHash = hash
+		wiring.FromSpec = true
+		wiring.IgnoredFlags = explicit
+		if err := validateTeammateWiring(&wiring); err != nil {
+			return wiring, err
+		}
+		return wiring, nil
+	}
+
+	wiring = TeammateWiring{
+		RoleName:     strings.TrimSpace(opts.RoleName),
+		ToolsPolicy:  opts.ToolsPolicy,
+		Plugins:      opts.Plugins,
+		SystemPrompt: opts.SystemPrompt,
+		ModelPolicy:  opts.ModelPolicy,
+		Execution: TeammateExecution{
+			SessionID:  opts.SessionID,
+			ParentUPID: opts.ParentUPID,
+		},
+	}
+	groups, err := parsePermissionGroups(opts.PermissionGroups)
+	if err != nil {
+		return wiring, err
+	}
+	wiring.PermissionGroups = groups
+	if opts.SystemPromptFile != "" {
+		prompt, err := ReadSystemPromptFile(opts.SystemPromptFile)
+		if err != nil {
+			return wiring, err
+		}
+		wiring.SystemPrompt = prompt
+	}
+	if err := validateTeammateWiring(&wiring); err != nil {
+		return wiring, err
+	}
+	return wiring, nil
+}
+
+// wiringFromSpec 把一份 spec 投影成生效装配（TeamMember 形状逐字段对应，不新造语义）。
+func wiringFromSpec(spec TeammateSpec) TeammateWiring {
+	wiring := TeammateWiring{
+		RoleName:         strings.TrimSpace(spec.RoleName),
+		ToolsPolicy:      strings.TrimSpace(spec.ToolsPolicy),
+		PermissionGroups: spec.PermissionGroups,
+		Plugins:          spec.Plugins,
+		SystemPrompt:     spec.SystemPrompt,
+		ModelPolicy:      spec.ModelPolicy,
+		Site:             spec.Site,
+		Execution: TeammateExecution{
+			Surface:        strings.TrimSpace(spec.Execution.Surface),
+			SessionID:      strings.TrimSpace(spec.Execution.SessionID),
+			ParentUPID:     strings.TrimSpace(spec.Execution.ParentUPID),
+			MaxSubsessions: spec.Execution.MaxSubsessions,
+		},
+		Lease: spec.Lease,
+	}
+	if wiring.Execution.ParentUPID == "" {
+		wiring.Execution.ParentUPID = strings.TrimSpace(spec.Execution.ParentUPID)
+	}
+	return wiring
+}
+
+// validateTeammateWiring 是装配面的全部语义校验（错误文案指出"哪一项、为什么不许"）。
+func validateTeammateWiring(wiring *TeammateWiring) error {
+	if wiring.RoleName == "" {
+		return fmt.Errorf("boot: teammate 缺少角色名（--spec 的 role_name / 宿主默认角色名）：权限与提示词都按角色名落地")
+	}
+	if wiring.ToolsPolicy == "" {
+		wiring.ToolsPolicy = ToolsPolicyReadOnly
+	}
+	switch wiring.ToolsPolicy {
+	case ToolsPolicyReadOnly, ToolsPolicyReadWrite:
+	default:
+		return fmt.Errorf("--tools-policy=%q 非法：teammate 只接受 readonly|readwrite（full 属于继承宿主，不是可分配口径）",
+			wiring.ToolsPolicy)
+	}
+	groups, err := dto.NormalizePermissionGroups(wiring.PermissionGroups)
+	if err != nil {
+		return fmt.Errorf("--permission-group 非法: %w", err)
+	}
+	wiring.PermissionGroups = groups
+	plugins, err := normalizeTeammatePlugins(wiring.Plugins)
+	if err != nil {
+		return fmt.Errorf("插件清单非法: %w", err)
+	}
+	wiring.Plugins = plugins
+	if wiring.Execution.MaxSubsessions != 0 {
+		return fmt.Errorf(
+			"boot: subsession 不得再嵌套：spec 的 execution.max_subsessions=%d（单层分工是这套模型的边界，不是缺省值）",
+			wiring.Execution.MaxSubsessions)
+	}
+	if wiring.Site.Worktree != "" && !filepath.IsAbs(wiring.Site.Worktree) {
+		return fmt.Errorf("boot: spec 的 site.worktree=%q 必须是绝对路径（相对路径会随 CWD 漂）", wiring.Site.Worktree)
+	}
+	return nil
+}
+
+// normalizeTeammatePlugins 规整插件清单（去空白/重复拒绝/超限拒绝），上限取出厂值。
+//
+// 单独一层是为了让"插件清单的规整只有一套"：`dto.NormalizePlugins` 是写入侧与
+// 编排侧共用的那一份，这里只补上"本进程的档位上限"。
+func normalizeTeammatePlugins(names []string) ([]string, error) {
+	return dto.NormalizePlugins(names, limit.DefaultPluginsPerTeammate)
+}
+
+// parsePermissionGroups 把 `<group>:<rwx>` 的重复参数折成"路由组 → 位"的格子。
+//
+// 位的编码不在这里另立一份：`policy.BitRead/BitWrite/BitExec` 才是唯一的位定义
+// （dto.NormalizePermissionGroups 之后仍用同一份）。
+func parsePermissionGroups(raw []string) (map[string]uint8, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	groups := make(map[string]uint8, len(raw))
+	for _, item := range raw {
+		if err := validatePermissionGroup(item); err != nil {
+			return nil, err
+		}
+		name, bits, _ := strings.Cut(strings.TrimSpace(item), ":")
+		var value uint8
+		for _, b := range bits {
+			switch b {
+			case 'r':
+				value |= policy.BitRead
+			case 'w':
+				value |= policy.BitWrite
+			case 'x':
+				value |= policy.BitExecute
+			}
+		}
+		if existing, ok := groups[name]; ok {
+			value |= existing
+		}
+		groups[name] = value
+	}
+	return groups, nil
+}
+
+// listExplicitWiring 列出"人显式给了哪些单体装配参数"（用于 --spec 并存时的告警）。
+func listExplicitWiring(opts SessiondOptions) []string {
+	var given []string
+	if len(opts.Plugins) > 0 {
+		given = append(given, "--plugin")
+	}
+	if opts.SystemPromptFile != "" {
+		given = append(given, "--system-prompt-file")
+	}
+	if opts.SystemPrompt != "" {
+		given = append(given, "--system-prompt")
+	}
+	if len(opts.PermissionGroups) > 0 {
+		given = append(given, "--permission-group")
+	}
+	if opts.ModelPolicy != "" {
+		given = append(given, "--model-policy")
+	}
+	if opts.ToolsPolicy != "" {
+		given = append(given, "--tools-policy")
+	}
+	return given
+}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,7 @@ type SessiondOptions struct {
 	Role             string // session|subsession，缺省 session
 	ParentUPID       string // subsession 必填
 	Kind             string // subagent|teammate，缺省 subagent
+	RoleName         string // teammate 的角色名（权限与提示词都按它落地；spec 里有则以 spec 为准）
 	Plugins          []string
 	SystemPromptFile string
 	SystemPrompt     string // 仅调试
@@ -74,6 +76,10 @@ type SessiondOptions struct {
 type SessiondApp struct {
 	opts SessiondOptions
 
+	// wiring 是 subsession 的装配生效面（session 宿主为零值）。它在 RunSessiond
+	// 里就定下来，而不是 Serve 里现读：`--spec` 必须**尽早**读完即删。
+	wiring TeammateWiring
+
 	assembly *SessionAssembly
 	host     *SessiondHost
 
@@ -85,23 +91,50 @@ type SessiondApp struct {
 func RunSessiond(opts SessiondOptions) (*SessiondApp, error) {
 	// 先记下"人显式给了哪些装配参数"：填缺省值之后 ToolsPolicy 之类的恒非空，
 	// 用它判断 --spec 是否与单参数并存就会永远为真。
-	explicitWiring := opts.hasSubsessionWiring()
-	normalized, err := normalizeSessiond(opts)
+	given := listExplicitWiring(opts)
+	// `--spec` 先读（读完即删）：它可能带来 --parent-upid / --session-id / 角色名，
+	// 合并进 opts 之后才做那一次统一校验（校验只有一处，不按来源分叉）。
+	wiring, err := resolveTeammateWiring(opts)
 	if err != nil {
 		return nil, err
 	}
-	normalized.warn(explicitWiring)
-	return &SessiondApp{opts: normalized}, nil
+	normalized, err := normalizeSessiond(mergeTeammateWiring(opts, wiring))
+	if err != nil {
+		return nil, err
+	}
+	normalized.warn(given)
+	return &SessiondApp{opts: normalized, wiring: wiring}, nil
+}
+
+// mergeTeammateWiring 把 spec 带下来的事实补进参数（**只补空**：单体 flag 的出现
+// 已经由 resolveTeammateWiring 记成"被忽略"，这里不做第二套优先级）。
+func mergeTeammateWiring(opts SessiondOptions, wiring TeammateWiring) SessiondOptions {
+	if !wiring.FromSpec {
+		return opts
+	}
+	if strings.TrimSpace(opts.ParentUPID) == "" {
+		opts.ParentUPID = wiring.Execution.ParentUPID
+	}
+	if strings.TrimSpace(opts.SessionID) == "" {
+		opts.SessionID = wiring.Execution.SessionID
+	}
+	if strings.TrimSpace(opts.RoleName) == "" {
+		opts.RoleName = wiring.RoleName
+	}
+	return opts
 }
 
 // Serve 是宿主主循环：装配一个会话 → 连板注册 → 收 host.deliver 跑回合。
 //
 // 无窗口：这里不起任何前端（`boot.Run` 的 TUI/GUI 装配不参与）。
 func (a *SessiondApp) Serve() error {
-	a.opts.echo()
-	if a.opts.Role != SessiondRoleSession {
-		// subsession 装配随 wi-p2-sub（复用同一二进制，但不是本工作项）。
-		return fmt.Errorf("%w（subsession 装配随 wi-p2-sub）", ErrRuntimeNotWired)
+	a.echo()
+	if a.opts.Role == SessiondRoleSubsession {
+		// 把"第几层"写进本进程环境，供它将来的孩子继承：嵌套闸门靠这条事实，
+		// 不靠子进程 argv 里的自称（自称可以不带，环境是 spawn 时给的）。
+		if err := os.Setenv(subsessionDepthEnv, strconv.Itoa(subsessionDepth()+1)); err != nil {
+			return fmt.Errorf("boot: 写 %s 失败（嵌套闸门会失效）: %w", subsessionDepthEnv, err)
+		}
 	}
 	if strings.TrimSpace(a.opts.SessionID) == "" {
 		return errors.New("boot: 宿主缺少 --session-id（一会话一进程：必须指名承载哪个会话）")
@@ -115,14 +148,34 @@ func (a *SessiondApp) Serve() error {
 	}
 	a.assembly = assembly
 	dataRoot := filepath.Dir(a.opts.StorePath)
+
+	// subsession 的装配面在这里**真的生效**（wi-p2-sub）：插件必须在本进程
+	// 定义过（未知名字显式拒绝，不静默当空集），技能目录接进会话提示词，
+	// 每回合的权限轴与能力轴由 TeammateTurnRunner 按构造放进 ctx。
+	turn := TurnRunner(&EngineTurnRunner{Engine: assembly.Engine})
+	var firstEvent map[string]any
+	if a.opts.Role == SessiondRoleSubsession && !a.wiring.IsZero() {
+		if err := a.applyTeammateWiring(assembly); err != nil {
+			_ = a.Shutdown()
+			return err
+		}
+		turn = &TeammateTurnRunner{
+			Inner:   &EngineTurnRunner{Engine: assembly.Engine},
+			Wiring:  a.wiring,
+			Runtime: assembly.Runtime,
+		}
+		firstEvent = a.wiring.firstEventPayload()
+	}
+
 	host, err := RunHost(HostOptions{
 		PipePath: a.opts.PipePath, StateDir: a.opts.StateDir,
 		SessionID: a.opts.SessionID, DataRoot: dataRoot,
-		Turn:      &EngineTurnRunner{Engine: assembly.Engine},
-		Inflight:  FileInflightStore{DataRoot: dataRoot},
-		StartedAt: a.opts.StartedAt,
-		Out:       a.opts.Out,
-		ErrOut:    a.opts.ErrOut,
+		Turn:       turn,
+		FirstEvent: firstEvent,
+		Inflight:   FileInflightStore{DataRoot: dataRoot},
+		StartedAt:  a.opts.StartedAt,
+		Out:        a.opts.Out,
+		ErrOut:     a.opts.ErrOut,
 	})
 	if err != nil {
 		_ = a.Shutdown()
@@ -164,9 +217,14 @@ func (a *SessiondApp) Shutdown() error {
 
 // Health 返回本进程自检读数。
 func (a *SessiondApp) Health() Health {
+	detail := "role=" + a.opts.Role + " kind=" + a.opts.Kind
+	if !a.wiring.IsZero() {
+		detail += " role_name=" + a.wiring.RoleName + " tools=" + a.wiring.ToolsPolicy +
+			" plugins=" + strings.Join(a.wiring.Plugins, ",")
+	}
 	return NewHealth("seelex-sessiond", a.opts.Version, false,
-		"宿主主循环不在此版本内：register/append/deliver 随 P2（wi-p2-host），subsession 装配随 P2（wi-p2-sub）",
-		"role="+a.opts.Role+" kind="+a.opts.Kind)
+		"宿主主循环已接线（register/heartbeat/append/deliver）；subsession 装配面（--plugin/--spec/权限只收窄）随 wi-p2-sub",
+		detail)
 }
 
 // normalizeSessiond 填缺省值并做全部校验。错误文案一律指出"哪个参数、为什么不许"。
@@ -197,6 +255,15 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 	if opts.Role == SessiondRoleSubsession && opts.ParentUPID == "" {
 		return opts, errors.New("--role=subsession 必须带 --parent-upid（subsession 不许无父）")
 	}
+	if opts.Role == SessiondRoleSubsession {
+		// 嵌套闸门（不分 kind）：已经在 subsession 里的进程不许再装一个 subsession。
+		// 判据是环境里的层数，不是自称——层数由 spawn 那一刻继承下去。
+		if depth := subsessionDepth(); depth >= 1 {
+			return opts, fmt.Errorf(
+				"boot: subsession 不得再嵌套（本进程已是第 %d 层；%s=%d）：需要更深的分工请回父会话派生",
+				depth+1, subsessionDepthEnv, depth)
+		}
+	}
 	if opts.Role == SessiondRoleSession {
 		if opts.ParentUPID != "" {
 			return opts, errors.New("--parent-upid 只用于 --role=subsession")
@@ -224,26 +291,48 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 
 func (o SessiondOptions) hasSubsessionWiring() bool {
 	return len(o.Plugins) > 0 || o.SystemPromptFile != "" || o.SystemPrompt != "" ||
-		o.SpecPath != "" || len(o.PermissionGroups) > 0 || o.ModelPolicy != ""
+		o.SpecPath != "" || len(o.PermissionGroups) > 0 || o.ModelPolicy != "" || o.RoleName != ""
 }
 
 // warn 打印那些"能用但不该在生产用"的选择（不阻断启动）。
-// explicitWiring 是"人显式给了单参数"（填缺省值之前算出来的），用于判断 --spec 是否被单参数包围。
-func (o SessiondOptions) warn(explicitWiring bool) {
+//
+// given 是"人显式给了哪些单参数"（填缺省值之前算出来的）：`--spec` 与单参数并存时
+// 以 spec 为准，但**不静默合并**——把被忽略的那几个名字逐个报出来，人才知道
+// 自己写的那份 flag 没生效。
+func (o SessiondOptions) warn(given []string) {
 	if o.SystemPrompt != "" {
 		fmt.Fprintln(o.ErrOut, "[sessiond] 警告：--system-prompt 内联提示词会暴露在进程列表（任务管理器/WMI 可读），仅供调试；生产请用 --system-prompt-file 或 --spec")
 	}
-	if o.SpecPath != "" && explicitWiring {
-		fmt.Fprintf(o.ErrOut, "[sessiond] 警告：--spec=%s 与单参数同时出现，以 --spec 为准，单参数被忽略（不做静默合并）\n", o.SpecPath)
+	if o.SpecPath != "" && len(given) > 0 {
+		fmt.Fprintf(o.ErrOut,
+			"[sessiond] 警告：--spec=%s 与单参数（%s）同时出现，以 --spec 为准，单参数被忽略（不做静默合并）\n",
+			o.SpecPath, strings.Join(given, ", "))
+	}
+	if o.SpecPath != "" || o.SystemPromptFile != "" {
+		if !OwnerOnlyEnforced() {
+			fmt.Fprintln(o.ErrOut, "[sessiond] 提示：本平台没有 POSIX 权限位（Go 的 FileMode 是合成的），--spec / --system-prompt-file 的 0600 校验在此平台不可执行——请用目录 ACL 收紧")
+		}
 	}
 }
 
-// echo 打印一份装配回显：P0 没有运行时，这是"参数确实被读懂"的唯一证据。
-func (o SessiondOptions) echo() {
+// echo 打印一份装配回显：这是"参数确实被读懂"的证据。
+//
+// **生效面优先**：`--spec` 在时打印的是 spec 那一份（否则回显与运行事实相反——
+// 人看到 plugins=[hardware]，实际装的是 spec 里的那一个）。
+func (a *SessiondApp) echo() {
+	o := a.opts
+	plugins, tools, roleName := o.Plugins, o.ToolsPolicy, o.RoleName
+	prompt, specPath := o.promptSource(), orDash(o.SpecPath)
+	if !a.wiring.IsZero() {
+		plugins, tools, roleName = a.wiring.Plugins, a.wiring.ToolsPolicy, a.wiring.RoleName
+		if a.wiring.FromSpec {
+			prompt, specPath = "spec", orDash(o.SpecPath)
+		}
+	}
 	fmt.Fprintf(o.Out,
-		"sessiond 装配：role=%s kind=%s parent=%s tools=%s model=%s prompt=%s spec=%s plugins=[%s] permission_groups=[%s]\n",
-		o.Role, o.Kind, orDash(o.ParentUPID), o.ToolsPolicy, orDash(o.ModelPolicy),
-		o.promptSource(), orDash(o.SpecPath), strings.Join(o.Plugins, ","), strings.Join(o.PermissionGroups, ","))
+		"sessiond 装配：role=%s kind=%s parent=%s tools=%s model=%s role_name=%s prompt=%s spec=%s plugins=[%s] permission_groups=[%s]\n",
+		o.Role, o.Kind, orDash(o.ParentUPID), tools, orDash(o.ModelPolicy),
+		orDash(roleName), prompt, specPath, strings.Join(plugins, ","), strings.Join(o.PermissionGroups, ","))
 }
 
 func (o SessiondOptions) promptSource() string {

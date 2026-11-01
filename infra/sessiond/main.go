@@ -32,11 +32,12 @@ func main() {
 	role := fs.String("role", boot.SessiondRoleSession, "session|subsession（缺省 session）")
 	parentUPID := fs.String("parent-upid", "", "父会话 UPID；--role=subsession 必填")
 	kind := fs.String("kind", boot.SessiondKindSubagent, "subagent|teammate（缺省 subagent）")
+	roleName := fs.String("role-name", "", "teammate 角色名（权限与提示词都按它落地；--spec 里有则以 spec 为准）")
 	var plugins listFlag
 	fs.Var(&plugins, "plugin", "按会话插件装配，可重复；只收窄权限，绝不放宽")
 	systemPromptFile := fs.String("system-prompt-file", "", "员工提示词文件（0600，读完即删；生产推荐）")
 	systemPrompt := fs.String("system-prompt", "", "内联提示词；仅供调试，启动会打警告")
-	toolsPolicy := fs.String("tools-policy", boot.ToolsPolicyReadOnly, "readonly|readwrite（缺省 readonly）")
+	toolsPolicy := fs.String("tools-policy", "", "readonly|readwrite（缺省 readonly；留空才能分辨\"没给\"与\"给了默认值\"）")
 	var groups listFlag
 	fs.Var(&groups, "permission-group", "逐格权限，可重复，形如 <group>:<rwx>")
 	modelPolicy := fs.String("model-policy", "", "模型档位")
@@ -62,6 +63,7 @@ func main() {
 		Role:             *role,
 		ParentUPID:       *parentUPID,
 		Kind:             *kind,
+		RoleName:         *roleName,
 		Plugins:          plugins,
 		SystemPromptFile: *systemPromptFile,
 		SystemPrompt:     *systemPrompt,
