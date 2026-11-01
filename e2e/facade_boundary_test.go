@@ -184,7 +184,11 @@ const (
 // `application/assembly/continuation`（da373609，装配条目的落点搬迁，直接依赖全在表内）、
 // `kernel/context/draft` 与 `kernel/context/prefixprobe`（6a118560，两个闭包=纯标准库的
 // 判据叶子）。三条都在清单里写了理由与跟进项；除这三条外清单未增删。
-const facadeClosureAllowListMax = 128
+// 2026-11-02（同轮补漏）：9b692e27「组件图声明面迁出母包」新建
+// `application/assembly/componentgraph`，它进了门面闭包却没被上面三条覆盖（改名前后各算
+// 一次会漏）。按本表"新模块可 +1（自身闭包不引入新边）"的既有规则登记并抬到 129，
+// 理由与跟进项写在那一条登记行里。
+const facadeClosureAllowListMax = 129
 
 var facadeClosureAllowList = []string{
 	"github.com/RedHuang-0622/seelex/application",
@@ -239,6 +243,14 @@ var facadeClosureAllowList = []string{
 	// + kernel/limit，**全部已在本清单里**，闭包方向上不引入任何新边，只多它自己一格。
 	// 跟进项：它的 README 由 `wi-p6-pkg-readmes` 补（本条只登记闭包）。
 	"github.com/RedHuang-0622/seelex/application/assembly/continuation",
+	// 2026-11-02 登记（wi-p6-arch-gate-repair 收尾）：`application/assembly/componentgraph`
+	// 是 9b692e27「组件图声明面迁出母包」从 `application/assembly/components.go` 抽出的
+	// 声明面（`Components` 七域 + `ProjectBoardSinkPort`）。**理由**：搬的是落点不是语义，
+	// 母包从 220 行回到 95 行预算内；它自身闭包的 Seelex 成员全部已在本清单里（母包本来就
+	// 依赖它们），闭包方向上不引入新边、也不反向依赖母包，只多它自己一格。
+	// 跟进项：`docs/arch/application-middle-backend-boundaries.md` 的组件图一节尚未提到这个
+	// 落点，随下一个碰装配面的工作项补；若将来母包预算有余，评估把声明面并回母包。
+	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph",
 	"github.com/RedHuang-0622/seelex/backend/multiagent/team",
 	"github.com/RedHuang-0622/seelex/kernel/rolesessions",
 	"github.com/RedHuang-0622/seelex/backend/multiagent/agentsession",

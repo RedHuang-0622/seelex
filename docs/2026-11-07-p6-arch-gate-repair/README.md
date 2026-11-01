@@ -209,15 +209,36 @@ contract 自己的包，任何新增 contract 子包都会立刻顶破上限。�
 **已知欠账**，不是「已收口」。
 
 
-## 5. leader 裁决落地（2026-11-02，architect 执行 + 复跑读数）
+## 6. architect 复跑与补漏（2026-11-02）
 
-| 条 | 裁决 | 现场 |
-|----|------|------|
-| 第 8 条 compact-stack 读面 | 同意按"簿记改落点"，两个循环都要换 | 已在 `50eb2b49` 落位（`e2e/store_ddd_context_gate_test.go:39-47`：`runtime_adapters.go` + `runtime_context.go`，存在性循环与被禁签名循环共用同一份 `files`）；复跑 `PASS`。实测 `runtime.go`=0 次、`runtime_adapters.go`=3 次、`runtime_context.go`=4 次、被禁签名 `Snapshot() store.SessionContextRecord`=0 次 |
-| 第 7 条 子代理状态词表 | 确认是簿记过期，条目改指新落点 | 已在 `50eb2b49` 落位（`allowedStatusLiterals[0].file` = `backend/tool/registry/async_payload.go`，且该文件已补进扫描面）；复跑 `PASS` |
-| 第 6 条 M10 boot 根 store import | **否决 A**（"ratchet 只许收缩"）→ 走 B | 5 个 boot 文件**不登记**进 `m10_root_store_import_allowlist.json`（仍 8 条）；单开 `wi-p6-store-root-shrink` 承接 §3.2-B。该门禁因此**保持在红**，是有主的已知红 |
-| 门面闭包 | 登记须带理由 + 跟进项 | 补登记 `application/assembly/componentgraph`（`9b692e27` 新建，上轮 3 条登记漏了它），上限 128→129，理由/跟进项写在登记行 |
-| 第 4 条 contract 纯度 | "必须删依赖" | **现场无法执行**：`go list -deps ./contract` 不含 `contract/hub`（0 命中）、全仓只有它自己的 4 个测试文件 import 它、`go list -deps ./contract/hub` = 标准库 + `contract/dto`。它进闭包只因匹配式是 `./contract/...`。请在"保留该条登记"与"并回 `contract/protocol`（约 90 处 import 重写）"之间裁决 |
+口径提醒：本节早前草拟时按 leader 给 architect 的条文「M10 只许收缩」写过一段「否决 A、
+走 B」，那一段在本文件 5.2 裁定 A 之后**已作废**，此处只留复跑读数与本节自己动手的那一处
+补漏——**M10 以 5.2 为准（A 已落地，8→13），B 为跟进债**。
 
-本轮的判据读数（`main` @ 本轮提交）：`go test ./e2e/ -count=1` 由 3 条红降到 1 条红
-（只剩 `TestStoreDDDM10FacadeGate`）；`gofmt -l e2e` 空。
+### 6.1 两条裁定落位复核（判据一字未改，只核实现场）
+
+| 条 | 现场 |
+|----|------|
+| 第 8 条 compact-stack 读面 | 已在 `50eb2b49` 落位：`e2e/store_ddd_context_gate_test.go:39-47` 同时列 `runtime_adapters.go` 与 `runtime_context.go`，且两个循环（存在性检查 / 被禁签名检查）共用同一份 `files`，`files[1:]` 覆盖两个新落点。实测 `runtime.go`=0 次、`runtime_adapters.go`=3 次、`runtime_context.go`=4 次、被禁签名 `Snapshot() store.SessionContextRecord`=0 次。复跑 `PASS` |
+| 第 7 条 子代理状态词表 | 已在 `50eb2b49` 落位：`allowedStatusLiterals[0].file` = `backend/tool/registry/async_payload.go`，且该文件已补进「后台作业状态」扫描面（补扫，不是放过）。复跑 `PASS` |
+
+两条都是"簿记改落点"，断言语义与白名单理由均未动。
+
+### 6.2 补漏：门面闭包漏登 `application/assembly/componentgraph`
+
+`50eb2b49` 抬到 128 时登记了三条（`assembly/continuation`、`kernel/context/draft`、
+`kernel/context/prefixprobe`），但 `9b692e27`（06:00，早于该提交）新建的
+`application/assembly/componentgraph` 进了闭包却没人登记，`TestFacadeDependencyClosureRatchet`
+因此仍红。按本表既有规则（"新模块可 +1，前提是不引入新边"）补登记：
+
+- 它是 `application/assembly/components.go` 的声明面（`Components` 七域 + `ProjectBoardSinkPort`），
+  搬的是落点不是语义，母包 220 → 95 行回到预算内；
+- 自身闭包的 Seelex 成员全部已在本清单里（母包本来就依赖它们），不反向依赖母包，零新边；
+- `facadeClosureAllowListMax` 128 → **129**，理由与跟进项写在登记行（跟进项：
+  `docs/arch/application-middle-backend-boundaries.md` 的组件图一节还没有这个落点，随下一个
+  碰装配面的工作项补）。
+
+### 6.3 本轮读数
+
+`main` 上（含本节改动）：`go test ./e2e/ -count=1` = **ok**（25.5s，`e2e` 全绿）；
+`gofmt -l e2e` 空。
