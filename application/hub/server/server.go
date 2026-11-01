@@ -66,6 +66,11 @@ type Options struct {
 	Journal apphub.EventJournal
 	// Now 可注入，便于测试 hello 与 board.state 的时间戳；nil 用 time.Now。
 	Now func() time.Time
+	// WriteTimeout 是**连接写超时**（wi-p3-backpressure）：一条连接上任何一次写
+	// 系统调用的上界。0 取 DefaultWriteTimeout（5s）；**不提供"无上界"选项**——
+	// 没有上界的写会让一个不读的驱动把 hub 的推送协程按在系统调用里，
+	// 只能靠关连接收场（P1 的遗留形态，见 write_timeout.go）。
+	WriteTimeout time.Duration
 	// Out 是服务端日志去处（连接建立/拒绝一行）；nil 表示不输出。
 	Out io.Writer
 }
@@ -86,6 +91,11 @@ type Server struct {
 	// 不参与任何推送语义（谁收哪条事件只看 Fanout 的观察者表）。
 	loopsMu sync.Mutex
 	loops   map[*connState]struct{}
+
+	// pushFailMu 保护 pushFailures：写帧超时（对端不读）的现场记录
+	// （wi-p3-backpressure）。只追加、不清理——它是判据与运维的读面。
+	pushFailMu   sync.Mutex
+	pushFailures []PushWriteFailure
 
 	// hostMu 保护 hosts：**路由表**（哪条连接被告知持有哪一版租约），不是 epoch 真相。
 	// 撤销推送需要一个收件人，所以必须记住"谁在这条管子上"；写权判定则一律问 store。
@@ -125,6 +135,9 @@ func New(opts Options) (*Server, error) {
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
+	}
+	if opts.WriteTimeout <= 0 {
+		opts.WriteTimeout = DefaultWriteTimeout
 	}
 	return &Server{
 		opts:  opts,
@@ -280,7 +293,15 @@ func (s *Server) serveConn(conn io.ReadWriteCloser) {
 		defer func() { _ = writeExtra.Close() }()
 	}
 	reader := contracthub.NewFrameReader(readSide)
-	writer := contracthub.NewFrameWriter(writeSide)
+	// 写侧统一套上"每次写都有上界"（wi-p3-backpressure）：回执、host.* 下行命令与
+	// 观察者推送共用这一份写口，所以上界只有一处、也只可能漏一处。
+	if !SupportsWriteDeadline(writeSide) {
+		s.logf("connection: 写侧 %T 不支持写截止时间——这条连接上的写没有上界", writeSide)
+	}
+	writer := contracthub.NewFrameWriter(newBoundedWriter(writeSide, s.opts.WriteTimeout,
+		func(err error) {
+			s.logf("connection: 设写截止时间失败（%v）——这条连接上的写暂时没有上界", err)
+		}))
 	state := &connState{writer: writer, conn: conn}
 	// 连接结束：只摘路由，**不释放租约**。断线可能只是管道坏了，静默放权会让
 	// 两个宿主都以为自己能写；租约到期由 TTL 负责（D10）。
@@ -517,6 +538,9 @@ func (s *Server) handleHello(state *connState, frame contracthub.Frame) (*helloR
 		"lease_rpc": "wi-p1-lease",
 		// reindex 是运维面的一眼判据：这块板的会话列表是不是从盘上重建来的。
 		"reindex": "wi-p3-reindex",
+		// backpressure 同理：写超时上界值（"0" 表示没上界，属装配缺陷）。
+		"backpressure":  "wi-p3-backpressure",
+		"write_timeout": s.opts.WriteTimeout.String(),
 	}
 	// push_assembled 让运维一眼分清"这块板不会推"与"这块板没装配扇出器"：
 	// 两者在线上都表现为 observer.register 失败，但成因完全不同。
