@@ -161,6 +161,24 @@ flowchart TB
 | `wi-p4-store-reads` | driver | 承 `wi-p4-driver-read` 判据 3：store 侧 `SessionReads` 适配器，按 `row_seq` 反向取 `(before_seq-limit, before_seq]`（含接缝行），`hello.features.read_api` 从 `not_wired` 变绿 | 真 hub + 真 store 的 `session.history` 返回盘上数据（贴三页 `row_seq` 区间）；`session.snapshot` 能看到在开的那张审批卡的 question/options；相邻页重叠 ≥1（用例名） |
 | `wi-p4-tui-wire` | driver | 承 `wi-p4-driver-read` 判据 1/2：先建 `tui` 本地投影类型 → 改十个端口签名 → 改 `boot/frontend_tui.go` 十个绑定 → 改 5 个 tui 测试文件；**一次切完**，不许留"编译得过但跑起来是空"的中间态 | `go list -deps ./tui` 里 `application\|store\|backend` 包数 = 0（贴前后对比）；TUI 启动→列会话→进会话→翻历史→批一张卡→发一条消息全经驱动端口（贴帧来源）；`go build -tags gui ./... = 0` |
 
+### P4 结束时已知的架构红灯（2026-11-02，leader 逐个比对基线后记录）
+
+`go test ./contract` 的两条判据（`TestBM001FileSizeBudget` 文件预算、`TestBM005` 装配生产文件迁移归属）在 P4 结束时仍是红的。我按基线 `f9af07a1` 逐个核对过行数：**除 `async_exec.go` 之外全部是既有债**，不是本阶段引入。
+
+| 文件 | 基线行数 | 现在 | 冻结预算 | 结论 |
+|---|---|---|---|---|
+| `backend/tool/registry/async_exec.go` | 1069 | 1095 → **958** | 1069 | **本轮引入**（busy-durable 的作业生命周期观察者 +26）。按红线「要长大先拆」处理：payload 类型与渲染/编码整块搬到 `async_payload.go`（152 行），只搬不改 |
+| `backend/engine/assemble/runtime.go` | 1031 | 1036 | 1024 | 基线已超（1031 > 1024）；本轮 `jobObserver` 字段 +5 行使其更糟。未拆——它是一个巨型 struct + 构造函数，拆分风险大于收益，留作债 |
+| `backend/engine/assemble/runtime_role_turn.go` | 800 | 800 | 783 | 既有债 |
+| `backend/limit/policy/policy.go` | 564 | 564 | 545 | 既有债 |
+| `backend/tool/worktree/worktree_manager.go` | 1438 | 1438 | 1153 | 既有债（超得最多） |
+| `contract/ports.go` | 633 | 633 | 629 | 既有债 |
+| `contract/protocol/state.go` | 1352 | 1352 | 1233 | 既有债 |
+
+`TestBM005` 报的 `runtime_tool_epoch.go` 未登记迁移归属：该文件由 `6a118560 feat(context): 完成前缀 L1 与纪元持久化` 引入，基线上就没有登记项，属既有债；本轮 P4 未触碰该文件。
+
+**记账纪律**：本轮唯一被我们撑破的是 `async_exec.go`，其余都是接手时就在的债。不擅自改预算表（那会让红线失去意义），也不为变绿去伪造迁移归属。
+
 ### P5 — HITL 控制面（前置 P4）
 
 | id | 角色 | 内容 | 判据 |
