@@ -278,23 +278,34 @@ func (service *Service) anyChatRunningLocked() bool {
 // chatRunningForSessionLocked 报告**目标会话自己**是否在跑。
 //
 // 与 anyChatRunningLocked 的区别是主语：那个问的是"进程里有没有人干活"，这个问的是
-// "这条会话自己在不在干活"。会话切换要的是后者——A 在跑不该让切到空闲 B 这件事变成
-// 异步（那会把"切过去时内容已就绪"的契约悄悄改掉），而 B 自己在跑时又确实不能阻塞。
+// "这条会话自己在不在干活"。两个主语在冷装载判据里都要看（见
+// resumeLoadsInBackgroundLocked ①②）：目标自己在跑时**不能**同步装载——那会把它的
+// 入口堵在自己的产出后面；别的会话在跑时同样不能同步装载——那会把这次切换排在别人的
+// 流后面。热目标是另一回事：它走 hot_attach，根本不问这条判据，所以"A 在跑"不会把
+// "切到驻留的空闲 B"变成异步（"切过去时内容已就绪"的契约仍然成立）。
 func (service *Service) chatRunningForSessionLocked(sessionID string) bool {
 	unit := service.sessions.Unit(strings.TrimSpace(sessionID))
 	return unit != nil && unit.ChatState().Running
 }
 
 // resumeLoadsInBackgroundLocked 报告目标会话的**冷加载能不能丢后台**（前端先看到
-// 骨架、"恢复中"动效，内容随后发布）。三条判据，缺一不可：
+// 骨架、"恢复中"动效，内容随后发布）。命中任一即丢后台：
 //
 //	① 目标自己在跑 → 不能阻塞：它随时可能产出，同步装载会把这条会话的入口堵住；
-//	② 目标仍在**内容 LRU 窗口**里 → 重读很便宜，而且马上会被再次用到，丢后台、
+//	② **进程里还有别的会话在跑** → 也不能阻塞。这条判据的主语是"这台进程忙不忙"，
+//	   而不是"目标忙不忙"：同步冷装载是**前台**调用，它会把这次切换（以及等待切换的
+//	   RPC）排在别人正在产出的流、以及被切走的会话收尾之后——用户看到的就是
+//	   "切换要等那个会话跑完才开始"。只有进程安静时，"同步等 = 返回即内容就绪"这份
+//	   确定性才买得起（见 ③）。
+//	③ 目标仍在**内容 LRU 窗口**里 → 重读很便宜，而且马上会被再次用到，丢后台、
 //	   立刻回视图更划算；
-//	③ 真冷（已出窗口）→ **同步**装载。这一步本来就要等磁盘，等是诚实的——假装
-//	   秒回只会让用户对着骨架干等，还不如让他等一个确定的加载。
+//	④ 其余（进程空闲 + 真冷，已出窗口）→ **同步**装载。这一步本来就要等磁盘，等是
+//	   诚实的——假装秒回只会让用户对着骨架干等，还不如让他等一个确定的加载。
 func (service *Service) resumeLoadsInBackgroundLocked(sessionID string) bool {
 	if service.chatRunningForSessionLocked(sessionID) {
+		return true
+	}
+	if service.anyChatRunningLocked() {
 		return true
 	}
 	residency := service.components.residencyRuntime
