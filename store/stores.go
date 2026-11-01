@@ -42,7 +42,14 @@ type Stores struct {
 // OpenStores opens the single JSON data root once and returns the shared owner
 // bundle. Opening twice against the same root is rejected by the data-root lock.
 func OpenStores(defaultPath string, limits ...storeroot.Settings) (*Stores, error) {
-	config := Config{SessionStorage: storeroot.ResolveSettings(limits...)}
+	return OpenStoresScoped(defaultPath, nil, limits...)
+}
+
+// OpenStoresScoped 是带写权边界（D11）的 OpenStores：scope 非 nil 时，本次打开
+// 出来的存储只许写 scope.SessionID 那一个会话（会话宿主用）。
+// 与 OpenStores 共用**同一个**数据根与同一套装配——不新增第二套存储。
+func OpenStoresScoped(defaultPath string, scope *WriteScope, limits ...storeroot.Settings) (*Stores, error) {
+	config := Config{SessionStorage: storeroot.ResolveSettings(limits...), WriteScope: scope}
 	config, err := config.Normalize(defaultPath)
 	if err != nil {
 		return nil, err

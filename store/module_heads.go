@@ -106,6 +106,11 @@ type storeEngine struct {
 	contexts  *storecontext.Store
 	boards    *storeboard.SessionStore
 	records   *storerecord.Store
+	// scope 是本引擎的写权边界（D11，见 writescope.go）。nil = 全权（hub /
+	// 单进程主程序 / 测试）；非 nil 时只允许写 scope.SessionID 那一个会话。
+	// 子引擎（subagent / 角色子树）不继承它：它们的根就是从主会话目录里派生出来的
+	// 子树，物理上不可能写到别人的会话里去。
+	scope *WriteScope
 	// teamwork / roles 是共享同一个 layout 的领域持久化面：组合根只装配它们，
 	// 具体读写与判据留在各自领域包（M8 起根包不再持有这两份实现）。
 	teamwork *storeteamwork.Store
@@ -252,7 +257,14 @@ func layoutScope(key Key) storelayout.Scope {
 
 // ensureLayoutGuide 创建会话 会话存储布局目录并写入 guide.json（幂等：已存在直接
 // 读取返回）。guide 是唯一由本方法创建的模块注册点。
+//
+// 所有写路径都会先经过这里（message/event/lifecycle/stack/compact 都走
+// ensureLayoutGuide 再提交），所以**写权边界就判在这里**：会话宿主写别人的会话时
+// 得到的是一条显式拒绝，而不是在自己的进程里悄悄把别人的目录建出来。
 func (store *storeEngine) ensureLayoutGuide(key Key) (layoutGuide, error) {
+	if err := guardWriteScope(store, key, "写"); err != nil {
+		return layoutGuide{}, err
+	}
 	return store.layout.EnsureGuide(layoutScope(key))
 }
 

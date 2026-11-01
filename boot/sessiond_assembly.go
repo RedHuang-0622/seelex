@@ -18,7 +18,9 @@ import (
 	"github.com/RedHuang-0622/seelex/internal/host"
 	"github.com/RedHuang-0622/seelex/internal/startup"
 	"github.com/RedHuang-0622/seelex/kernel/event"
+	"github.com/RedHuang-0622/seelex/kernel/limit"
 	promptassets "github.com/RedHuang-0622/seelex/kernel/prompt/assets"
+	"github.com/RedHuang-0622/seelex/store"
 )
 
 // 本文件是"一个会话宿主"的真装配（wi-p2-host）：与 `boot.Run` 同一数据根、
@@ -82,10 +84,25 @@ func (r *EngineTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input
 	return nil
 }
 
+// sessionHostRuntimeLimits 返回会话宿主生效的 runtime 块：**强制**打开
+// allow_multi_process（D11）。
+//
+// 为什么是"强制"而不是"读配置"：会话宿主天生就与 hub 共用一个数据根（一会话一
+// 进程），关掉这个键的唯一后果是宿主自己被数据根锁挡在门外——那不是更安全，是
+// 跑不起来。同会话双写的防护不在这里，而在 lease + epoch（D12）。
+// 两个 LRU 键（max_live_hosts / max_idle_minutes）原样带过来：它们是 hub 的决策
+// 参数，宿主只是不覆盖配置。
+func sessionHostRuntimeLimits(base limit.RuntimeLimits) limit.RuntimeLimits {
+	base.AllowMultiProcess = true
+	return base
+}
+
 // RunSessionAssembly 装配一个会话宿主的全部依赖（与主程序同一数据根）。
 //
 // storePath 是**数据根下的 sessions 目录**（`-store` 解析后的值，与 boot.Run 同口径）。
-func RunSessionAssembly(storePath string) (*SessionAssembly, error) {
+// sessionID 是本进程承载的会话：写权边界（D11）由它定——宿主只写自己那个会话，
+// 跨会话破坏性操作（删/淘汰/退役/保留策略）一律交给 hub（见 store/writescope.go）。
+func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	if _, err := os.Stat(filepath.Dir(storePath)); err != nil {
 		return nil, fmt.Errorf("boot: 会话数据根不可用: %w", err)
 	}
@@ -105,14 +122,14 @@ func RunSessionAssembly(storePath string) (*SessionAssembly, error) {
 	// 强制打开多进程开关（D11）：档 B 的前提就是"每会话一进程共写同一数据根"，
 	// 一致性由 per-session lease + epoch 补上（D12），不靠数据根文件锁。
 	// 关着它的话，hub 先起就会把宿主锁在门外——那不是"更安全"，是"跑不起来"。
-	runtimeLimits.Runtime.AllowMultiProcess = true
+	runtimeLimits.Runtime = sessionHostRuntimeLimits(runtimeLimits.Runtime)
 	runtime.RegisterBuiltins()
 	skillRegistry := InitSkillSystem()
 	pluginManager, _, err := InitPluginSystem(runtime, skillRegistry, "")
 	if err != nil {
 		return fail(err)
 	}
-	st, err := InitStore(storePath)
+	st, err := InitStoreScoped(storePath, store.SessionScope(sessionID))
 	if err != nil {
 		return fail(err)
 	}

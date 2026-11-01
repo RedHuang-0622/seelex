@@ -247,7 +247,11 @@ func newSubagentSession(store *storeEngine, parentKey Key, subagentID string, fr
 
 // deleteSession 删除整个会话目录（Reset/归档语义；显式键路径）。目录删除后
 // 会话级内存读投影必须作废，否则读者会继续看到已删除会话的栈投影。
+// 写权边界（D11）：sessiond 不得删别人的会话（显式拒绝，见 writescope.go）。
 func (store *storeEngine) deleteSession(key Key) error {
+	if err := guardWriteScope(store, key, "删除"); err != nil {
+		return err
+	}
 	root := store.sessionRoot(key)
 	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
 		return nil

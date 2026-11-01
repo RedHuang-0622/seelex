@@ -28,6 +28,12 @@ import (
 )
 
 func newJSONRepositoryWithLayout(root string, settings storeroot.Settings) (*jsonRepository, error) {
+	return newJSONRepositoryWithScope(root, settings, nil)
+}
+
+// newJSONRepositoryWithScope 是带写权边界（D11）的打开路径：scope 非 nil 时，
+// 这次打开出来的引擎只许写 scope.SessionID 那一个会话（见 writescope.go）。
+func newJSONRepositoryWithScope(root string, settings storeroot.Settings, scope *WriteScope) (*jsonRepository, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, fmt.Errorf("session storage: create JSON root: %w", err)
 	}
@@ -41,6 +47,7 @@ func newJSONRepositoryWithLayout(root string, settings storeroot.Settings) (*jso
 		root: filepath.Clean(root), settings: resolved,
 	}
 	repository.layout = newStoreEngine(root, resolved)
+	repository.layout.scope = scope
 	repository.attempts = NewAttemptCache(resolved.RetryCacheMaxItems, resolved.RetryCacheMaxChars)
 	return repository, nil
 }

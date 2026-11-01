@@ -60,6 +60,10 @@ type Config struct {
 	Path string `json:"path,omitempty"`
 	// SessionStorage 是 §11 存储运行参数覆盖（零值 = 用默认/limits 层）。
 	SessionStorage storeroot.Settings `json:"session_storage,omitempty"`
+	// WriteScope 是本进程的写权边界（D11，见 writescope.go）：nil = 全权
+	// （hub / 单进程主程序）；非 nil = 只许写它承载的那一个会话。不进配置文件的
+	// JSON——它是进程身份，不是可持久化参数（写进配置就会变成"谁都能自称 hub"）。
+	WriteScope *WriteScope `json:"-"`
 }
 
 // Normalize 补齐默认落点并解析/校验参数覆盖链（默认值 ← limits ← 本配置）。
@@ -928,7 +932,7 @@ func (router *Router) waitOpsIdleLocked() {
 
 func Open(_ context.Context, config Config) (Repository, error) {
 	// 唯一形态：jsonl + json。没有后端分派，也没有退役枚举的错误分支。
-	return newJSONRepository(config.Path, config.SessionStorage)
+	return newJSONRepositoryWithScope(config.Path, config.SessionStorage, config.WriteScope)
 }
 
 type jsonRepository struct {
@@ -1510,6 +1514,11 @@ func (repository *jsonRepository) List(_ context.Context, projectID string) ([]f
 
 func (repository *jsonRepository) Delete(_ context.Context, key Key) error {
 	if err := key.Validate(); err != nil {
+		return err
+	}
+	// 会话删除是跨会话破坏性操作（D11）：只有 hub 能做。sessiond 删别人的会话
+	// 必须在这里显式拒绝——静默成功比失败更坏。
+	if err := guardWriteScope(repository.layout, key, "删除"); err != nil {
 		return err
 	}
 	repository.mu.Lock()
