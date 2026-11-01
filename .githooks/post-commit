@@ -44,7 +44,7 @@ if [[ "$force" != "1" ]]; then
   changed="$(git diff-tree --no-commit-id --name-only -r -m HEAD | sort -u)"
   relevant="$(printf '%s\n' "$changed" \
     | grep -vE '^$' \
-    | grep -E '\.go$|^go\.mod$|^go\.sum$|^Makefile$|^scripts/[^/]+$|^config/.*\.ya?ml$|^plugins/|^gui/' \
+    | grep -E '\.go$|^go\.mod$|^go\.sum$|^Makefile$|^scripts/[^/]+$|^config/.*\.ya?ml$|^internal/bootseed/assets/|^kernel/prompt/assets/|^plugins/|^gui/' \
     | grep -vE '(_test\.go$|^test/|^e2e/)' || true)"
   if [[ -z "$relevant" ]]; then
     echo "[post-commit] 本次提交未触及构建相关路径，跳过 dev 构建（要强制：SEELEX_POST_COMMIT_BUILD=1）"

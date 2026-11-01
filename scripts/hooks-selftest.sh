@@ -238,5 +238,21 @@ rm -f "$marker"
 MARKER_FILE="$marker" SEELEX_BUILD_COMMAND="$fake_build" bash "$HOOKS/post-commit" >/dev/null 2>&1 || true
 expect_post_commit_parts merge-commit all
 
+# 13) 内嵌资源（//go:embed）改动 → 必须重建。它不以 .go 结尾，但会**进二进制**：
+#     internal/bootseed/assets/ 是首启默认档的来源，kernel/prompt/assets/ 是提示词资源。
+#     2026-11-02 实测踩到：改了 assets 里的默认 config 却被判"未触及构建路径"，
+#     dist/bin 里跑的还是旧的默认档——与 12) 的合并提交属同一类"静默漏建"。
+mkdir -p internal/bootseed/assets/config
+printf 'continuation:\n  enabled: true\n' > internal/bootseed/assets/config/probe.yaml
+git add -f internal/bootseed/assets/config/probe.yaml >/dev/null 2>&1
+commit_and_hook "fix: self-test embedded bootseed asset"
+expect_post_commit_parts embedded-bootseed-asset all
+
+mkdir -p kernel/prompt/assets/system
+printf 'probe prompt\n' > kernel/prompt/assets/system/probe.md
+git add -f kernel/prompt/assets/system/probe.md >/dev/null 2>&1
+commit_and_hook "fix: self-test embedded prompt asset"
+expect_post_commit_parts embedded-prompt-asset all
+
 note "---- hooks self-test: pass=$pass fail=$fail"
 [[ $fail -eq 0 ]]
