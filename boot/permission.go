@@ -131,12 +131,14 @@ func NewPermissionBridge(broker application.ApprovalBroker) toolspermission.Appr
 			ID: req.ID,
 			// 波 4 approval 会话级归属：权限审批的会话 ID 由 seelebridge
 			// 权限中间件随调度 ctx 填充（registry_state.go）。
-			SessionID:         req.SessionID,
-			Question:          req.Preview,
-			Options:           host.ConvertPermissionOptions(req.Options),
-			Risk:              req.Risk,
-			ToolName:          req.ToolName,
-			Preview:           req.Preview,
+			SessionID: req.SessionID,
+			Question:  req.Preview,
+			Options:   host.ConvertPermissionOptions(req.Options),
+			Risk:      req.Risk,
+			ToolName:  req.ToolName,
+			Preview:   req.Preview,
+			// H1：审批卡能直接看 diff 的候选路径（只带路径，不带补丁）。
+			DiffPaths:         approvalDiffPaths(req.Arguments),
 			Timeout:           req.Timeout,
 			PermissionRequest: true,
 		}

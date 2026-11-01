@@ -28,12 +28,18 @@ type ApprovalRequest struct {
 	ID string
 	// SessionID 是审批的会话级归属（波 4：awaiting_approval/待批列表按
 	// sid 分格；空 = 进程级/无会话路径——权限门与旧测试夹具的 legacy 面）。
-	SessionID         string
-	Question          string
-	Options           []model.InteractionOption
-	Risk              string
-	ToolName          string
-	Preview           string
+	SessionID string
+	Question  string
+	Options   []model.InteractionOption
+	Risk      string
+	ToolName  string
+	Preview   string
+	// DiffPaths 是这张卡可以**直接看 diff** 的候选路径（工作区相对，来自待批调用
+	// 参数里能识别出的文件路径；上限 dto.DiffMaxTargets，空 = 这次调用不指向具体
+	// 文件）。它只是路径，**不含补丁**：正文由 GUI 按路径走只读 diff 通道
+	// （Bridge.WorkspaceDiff）按需拉取，可见性边界与预算在那条通道统一裁决
+	// （HITL 证据面 H1：「审批卡上的改动可以直接看到 diff，不需要先同意再去看文件」）。
+	DiffPaths         []string
 	Timeout           time.Duration
 	PermissionRequest bool
 }

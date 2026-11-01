@@ -276,6 +276,8 @@ type WorkspaceCatalog interface {
 	WorkspaceGitRepos() (dto.GitReposResult, error)
 	GitLog(repo string, limit int) (dto.GitLogResult, error)
 	Changes(repo string, limit int) (dto.WorkspaceChangesResult, error)
+	// Diff 按路径拉只读 unified diff（证据面；元数据面 Changes 永远不带补丁）。
+	Diff(repo string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error)
 	CommitDetail(repo, hash string, limit int) (dto.GitCommitDetail, error)
 	CommitFileContent(repo, hash, relPath string, limit int64) (dto.FileContent, error)
 	CreateWorkspaces(requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error)

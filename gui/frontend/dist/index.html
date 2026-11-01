@@ -705,7 +705,20 @@
       <h2 id="interaction-title">需要确认</h2>
       <p id="interaction-question"></p>
       <pre id="interaction-preview" class="preview hidden"></pre>
+      <div id="interaction-diff" class="interaction-diff hidden"></div>
       <div id="interaction-options" class="interaction-options"></div>
+    </div>
+  </div>
+
+  <!-- 改动弹层（H1 证据面）：审批卡内联 diff 之外的第二个落点，与 review chip 的
+       「看 diff」入口共用同一个渲染器（diff-view.js）。只读，不提供任何写操作。 -->
+  <div id="diff-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="diff-modal-title">
+    <div class="modal-card diff-modal-card">
+      <div class="modal-header">
+        <div><span class="eyebrow">证据</span><h2 id="diff-modal-title">改动详情</h2></div>
+        <button id="diff-modal-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button>
+      </div>
+      <div id="diff-modal-body" class="diff-modal-body"></div>
     </div>
   </div>
 

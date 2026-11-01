@@ -1053,27 +1053,6 @@ type SessionMeta struct {
 	Alias     string `json:"alias,omitempty"`
 	SortOrder int    `json:"sort_order,omitempty"`
 }
-type Interaction struct {
-	ID string `json:"id"`
-	// SessionID 是审批类交互的会话级归属（波 4：awaiting_approval/待批
-	// 列表按 sid 分格；session/account/plan_retry 等视图单格交互不填）。
-	SessionID string              `json:"session_id,omitempty"`
-	Kind      string              `json:"kind"`
-	Title     string              `json:"title"`
-	Question  string              `json:"question,omitempty"`
-	Risk      string              `json:"risk,omitempty"`
-	ToolName  string              `json:"tool_name,omitempty"`
-	Preview   string              `json:"preview,omitempty"`
-	Options   []InteractionOption `json:"options"`
-	OpenedAt  time.Time           `json:"opened_at"`
-	Timeout   time.Duration       `json:"timeout,omitempty"`
-}
-type InteractionOption struct {
-	ID          string `json:"id"`
-	Label       string `json:"label"`
-	Description string `json:"description,omitempty"`
-	Style       string `json:"style,omitempty"`
-}
 type Capabilities struct {
 	SessionResume       bool   `json:"session_resume"`
 	SessionResumeReason string `json:"session_resume_reason,omitempty"`

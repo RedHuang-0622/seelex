@@ -97,6 +97,8 @@ type fakeApplication struct {
 	commitLimit        int64
 	changes            dto.WorkspaceChangesResult
 	changesLimit       int
+	diff               dto.WorkspaceDiffResult
+	diffQuery          dto.WorkspaceDiffQuery
 	fileContent        dto.FileContent
 	fileRel            string
 	fileLimit          int64
@@ -545,6 +547,12 @@ func (fake *fakeApplication) Changes(repo string, limit int) (dto.WorkspaceChang
 	return fake.changes, nil
 }
 
+// Diff 是只读 diff 通道的转发面（H1）：记录 repo 与请求形状，返回预置结果。
+func (fake *fakeApplication) Diff(repo string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error) {
+	fake.gitRepo, fake.diffQuery = repo, query
+	return fake.diff, nil
+}
+
 func (fake *fakeApplication) CommitDetail(repo, hash string, limit int) (dto.GitCommitDetail, error) {
 	fake.gitRepo, fake.gitCommitHash, fake.gitLimit = repo, hash, limit
 	return fake.gitCommit, nil
@@ -915,6 +923,7 @@ func TestBridgeWorkspaceGitLogForwardsRepoAndLimit(t *testing.T) {
 
 func TestBridgeWorkspaceChangesForwardsLimit(t *testing.T) {
 	t.Parallel()
+
 	fake := newFakeApplication()
 	fake.changes = dto.WorkspaceChangesResult{
 		Branch: "main",
@@ -943,6 +952,49 @@ func TestBridgeWorkspaceChangesForwardsLimit(t *testing.T) {
 	}
 	if result.Entries[0].Status != " M" || result.Entries[1].Kind != dto.ChangeUntracked {
 		t.Fatalf("unexpected entries: %+v", result.Entries)
+	}
+}
+
+// TestBridgeWorkspaceDiffForwardsQueryAndTargets 验证只读 diff 通道的转发面（H1）：
+// repo 与请求目标原样到应用层，结果原样回前端——桥接层不解释 diff（解释只有 workspace
+// 域一处），也不缓存正文（按需拉取的意义就在这里）。
+func TestBridgeWorkspaceDiffForwardsQueryAndTargets(t *testing.T) {
+	t.Parallel()
+	fake := newFakeApplication()
+	fake.diff = dto.WorkspaceDiffResult{
+		Diffs: []dto.WorkspaceDiffFile{{
+			Path:   "src/main.go",
+			Origin: dto.DiffOriginHead,
+			Text:   "diff --git a/src/main.go b/src/main.go\n",
+			Lines:  1,
+			Bytes:  3,
+		}},
+		Filtered: 1,
+	}
+	bridge, err := NewBridge(fake.deps(), Options{Title: "Seelex Test", Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	query := dto.WorkspaceDiffQuery{
+		Targets:    []dto.WorkspaceDiffTarget{{Path: "src/main.go", OldPath: "src/old.go"}},
+		LimitLines: 200,
+	}
+	result, err := bridge.WorkspaceDiff("vendor/lib", query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.gitRepo != "vendor/lib" {
+		t.Fatalf("forwarded repo=%q", fake.gitRepo)
+	}
+	if len(fake.diffQuery.Targets) != 1 || fake.diffQuery.Targets[0].Path != "src/main.go" || fake.diffQuery.Targets[0].OldPath != "src/old.go" {
+		t.Fatalf("forwarded targets=%+v", fake.diffQuery.Targets)
+	}
+	if fake.diffQuery.LimitLines != 200 {
+		t.Fatalf("forwarded limit lines=%d", fake.diffQuery.LimitLines)
+	}
+	if len(result.Diffs) != 1 || result.Diffs[0].Path != "src/main.go" || result.Filtered != 1 {
+		t.Fatalf("unexpected diff result: %+v", result)
 	}
 }
 

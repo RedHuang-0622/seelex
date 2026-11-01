@@ -41,6 +41,8 @@ import { createWorkTreeView } from "./worktree-view.js";
 import { createGitLogView } from "./git-log-view.js";
 import { buildRepoTabs, renderRepoTabs, resolveSelectedRepo } from "./git-repos.js";
 import { createWorkspaceChangesView } from "./workspace-changes.js";
+// H1 证据面：只读 unified diff 通道的**唯一**渲染实现（审批卡与 review chip 共用）。
+import { diffSummaryText, normalizeDiffResult, renderDiffHTML } from "./diff-view.js";
 import { createFilePreviewController } from "./file-preview.js";
 import { decideReviewApply, reviewRequestEntries } from "./review-request.js";
 import { renderCompactionFrameModal, renderContextCompactions } from "./context-summary.js";
@@ -182,7 +184,10 @@ const elements = Object.fromEntries([
   "composer-attachments",
   "load-history", "latest-history", "interaction-modal", "perm-toggle", "perm-menu", "interaction-risk", "interaction-title", "permission-tier-list",
   "new-session-modal", "new-session-close", "new-session-task", "new-session-workspace", "new-session-back", "new-session-workspace-list", "new-session-pick-folder", "new-session-step-1", "new-session-step-2", "new-project-drafts", "new-project-create",
-  "interaction-question", "interaction-preview", "interaction-options",
+  "interaction-question", "interaction-preview", "interaction-diff", "interaction-options",
+  // 改动弹层（H1）：review chip 与审批卡共用的 diff 落点之一（另一个是卡片内联的
+  // #interaction-diff）。两个落点、**一个**渲染器（diff-view.js）。
+  "diff-modal", "diff-modal-title", "diff-modal-body", "diff-modal-close",
   "node-detail-modal", "node-detail-close", "node-detail-title", "node-detail-content", "toast", "ui-tooltip",
   "toggle-left-panel", "toggle-right-panel",
   "message-queue",
@@ -769,6 +774,11 @@ const filePreviewController = createFilePreviewController({
   onSaved: () => { refreshExplorerPages(["changes"]); },
   onNotice: message => showToast(message),
   onError: showToast,
+  // H1 证据面：chip 上有未提交改动时给出「看 diff」入口，点开落在**共用的**改动
+  // 弹层（openDiffModal → Bridge.WorkspaceDiff → diff-view.js 同一个渲染器）。
+  // 这里只提供"哪条路径有改动"与"点了做什么"，不复制任何 diff 渲染逻辑。
+  diffPaths: () => changedPaths,
+  onDiff: path => openDiffModal([{ path }], `改动：${path}`),
   onEmpty: () => closeFilePreview()
 });
 let previewPaneOpen = false;
@@ -776,6 +786,10 @@ let previewPanesHidden = false;
 // previewCollapsed = 详情抽屉收成竖轨、内容页（工作树/提交记录）独占子页。
 let previewCollapsed = false;
 let previewRoot = "";
+// changedPaths = 当前工作区里"有未提交改动"的路径集合（工作区相对）。它是 H1 的
+// 一个**标记**而不是数据面：review chip 据此显示「看 diff」入口，补丁本身在用户
+// 点开时按路径走 Bridge.WorkspaceDiff 拉取（不预热、不缓存正文）。
+let changedPaths = new Set();
 // reviewAppliedKey 是最近一次**已应用**的「请 GUI 打开这些待审阅文件」召唤（会话 ID +
 // request_id，见 review-request.js）。同一个 key 再次到达 = 同一份快照的补放：不再开
 // tab、不抢当前文件（契约 dto.ReviewRequest 的"补放"口径）。用户关掉抽屉后它保持不动，
@@ -1600,6 +1614,9 @@ function commitExplorerPages(entries) {
       workspaceChangesView.renderRoot(data);
       // badge 用后端的总数（过滤后全部条目）：截断时列表短、数字仍是真的。
       elements["changes-count"].textContent = String(data?.total ?? data?.entries?.length ?? 0);
+      // 有未提交改动的路径集合：review chip 据此显示「看 diff」入口（H1）。它只是
+      // 一个"这条路径有改动"的标记，补丁仍在用户点开时按需拉取。
+      changedPaths = new Set((data?.entries || []).map(entry => entry.path).filter(Boolean));
     }
     explorerLoadedPages.add(page);
   }
@@ -4534,9 +4551,92 @@ function mountActiveNodeAgentConversationPanel() {
   });
 }
 
+// ── 只读 diff 通道（H1 证据面）─────────────────────────────────
+// 两个落点、**一个**渲染器：审批卡内联（#interaction-diff）与改动弹层（#diff-modal），
+// 都走 Bridge.WorkspaceDiff → diff-view.js 的 renderDiffHTML。数据面规则也同一套：
+// 只拿路径、按需拉补丁、可见性边界与预算在后端统一裁决（被拦下的条目后端计入
+// filtered，渲染器显式写「另有 N 条未展示」；超预算的条目逐条标「已截断」）。
+
+// DIFF_APPROVAL_LINES 是审批卡内联 diff 的行数预算：卡片是"一眼扫过"的位置，看得
+// 出改动形状即可（要看全量在弹层里看）。后端另有自己的硬上限与默认值。
+const DIFF_APPROVAL_LINES = 400;
+
+// interactionDiffToken 是"卡片已换人"的判据：审批卡里的 diff 是异步拉回来的，回来
+// 时用户可能已经处理完上一张、开了下一张——旧补丁不能写进新卡。
+let interactionDiffToken = "";
+
+// renderInteractionDiff 把这张审批卡的**改动证据**放进卡片：判据是"不用先同意再去看
+// 文件"。卡片只拿到路径（interaction.diff_paths，来源见 boot/approval_diffpaths.go）。
+function renderInteractionDiff(interaction) {
+  const host = elements["interaction-diff"];
+  const targets = (Array.isArray(interaction?.diff_paths) ? interaction.diff_paths : [])
+    .filter(Boolean)
+    .map(path => ({ path }));
+  interactionDiffToken = `${interaction?.id || ""}:${targets.map(item => item.path).join(",")}`;
+  if (!host) return;
+  if (!targets.length) {
+    // 这次调用不指向具体文件（例如命令类工具）：不显示空白的 diff 区。
+    host.classList.add("hidden");
+    host.innerHTML = "";
+    return;
+  }
+  host.classList.remove("hidden");
+  host.innerHTML = '<div class="diff-note">正在读取这次调用的改动…</div>';
+  void loadDiffInto(host, targets, { limitLines: DIFF_APPROVAL_LINES, token: interactionDiffToken });
+}
+
+// clearInteractionDiff 收掉卡片上的 diff（审批结案/关闭时）：避免把上一张卡的证据
+// 留在下一张卡的位置上。
+function clearInteractionDiff() {
+  interactionDiffToken = "";
+  const host = elements["interaction-diff"];
+  if (!host) return;
+  host.classList.add("hidden");
+  host.innerHTML = "";
+}
+
+// loadDiffInto 是**唯一**的拉取 + 渲染入口：两个落点共用它，渲染只有 renderDiffHTML
+// 一条路（不出现第二套 diff 渲染）。
+async function loadDiffInto(host, targets, { limitLines = 0, token = "" } = {}) {
+  try {
+    const query = { targets };
+    if (limitLines > 0) query.limit_lines = limitLines;
+    const result = await invoke("WorkspaceDiff", selectedGitRepo(), query);
+    if (token && token !== interactionDiffToken) return;
+    const view = normalizeDiffResult(result);
+    // 多条目标时先说清"这次一共动了什么"，再逐段看正文（一行读数由 diff-view 产出，
+    // 与 chip 的悬停提示同一个口径）。
+    const summary = targets.length > 1
+      ? `<div class="diff-summary">${escapeHtml(diffSummaryText(view))}</div>`
+      : "";
+    host.innerHTML = summary + renderDiffHTML(view);
+  } catch (error) {
+    if (token && token !== interactionDiffToken) return;
+    host.innerHTML = `<div class="diff-error">${escapeHtml(error?.message || String(error))}</div>`;
+  }
+}
+
+// openDiffModal 打开改动弹层（review chip 的落点）：与审批卡同一通道、同一渲染器。
+function openDiffModal(targets, title = "改动详情") {
+  const body = elements["diff-modal-body"];
+  const list = (Array.isArray(targets) ? targets : []).filter(item => item && item.path);
+  if (!body || !list.length) return;
+  if (elements["diff-modal-title"]) elements["diff-modal-title"].textContent = title;
+  body.innerHTML = '<div class="diff-note">正在读取改动…</div>';
+  setModal("diff-modal", true);
+  void loadDiffInto(body, list, { limitLines: 0 });
+}
+
+function closeDiffModal() {
+  setModal("diff-modal", false);
+}
+
 function renderInteraction(interaction) {
   elements["interaction-modal"].classList.toggle("hidden", !interaction);
-  if (!interaction) return;
+  if (!interaction) {
+    clearInteractionDiff();
+    return;
+  }
   // 诊断日志（权限弹窗排查用；正常运行时无副作用）。
   console.log("[interaction] opened:", interaction.id, interaction.tool_name || interaction.kind);
   elements["interaction-risk"].textContent = approvalRiskLabel(interaction.risk);
@@ -4544,6 +4644,9 @@ function renderInteraction(interaction) {
   elements["interaction-question"].textContent = interaction.question || interaction.tool_name || "是否继续？";
   elements["interaction-preview"].textContent = interaction.preview || "";
   elements["interaction-preview"].classList.toggle("hidden", !interaction.preview);
+  // H1：审批卡上的改动可以直接看到 diff（不用先同意再去看文件）。证据是**异步**
+  // 拉回来的一段只读补丁，卡片本身不等待它——等不及也不是阻塞审批的理由。
+  renderInteractionDiff(interaction);
   elements["interaction-options"].innerHTML = (interaction.options || []).map(option =>
     `<button data-option="${escapeHtml(option.id)}" class="${escapeHtml(option.style || "")}">${escapeHtml(option.label)}</button>`
   ).join("");
@@ -5638,6 +5741,8 @@ elements["new-session-pick-folder"].addEventListener("click", async () => {
 
 elements["runtime-button"].addEventListener("click", openRuntime);
 elements["runtime-close"].addEventListener("click", closeRuntime);
+// 改动弹层（H1）：与审批卡共用同一个渲染器，只是落点不同。
+elements["diff-modal-close"]?.addEventListener("click", closeDiffModal);
 elements["settings-button"].addEventListener("click", openSettings);
 elements["settings-close"].addEventListener("click", closeSettings);
 elements["settings-nav"]?.addEventListener("click", event => {

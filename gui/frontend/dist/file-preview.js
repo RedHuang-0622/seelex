@@ -320,11 +320,14 @@ export const PREVIEW_CHIP_VISIBLE_LIMIT = 5;
 export function renderPreviewTabsHTML(tabs, activePath = "", dirtyPaths = [], options = {}) {
   const list = Array.isArray(tabs) ? tabs : [];
   const dirty = new Set(Array.isArray(dirtyPaths) ? dirtyPaths : []);
+  // diffable = "这条路径当前有未提交改动"（H1）：只决定 chip 上出不出「看 diff」入口，
+  // 不是补丁本身——点开才按路径走只读 diff 通道（见 app.js 的 openDiffModal）。
+  const diffable = options?.diffPaths instanceof Set ? options.diffPaths : new Set(options?.diffPaths || []);
   const limit = PREVIEW_CHIP_VISIBLE_LIMIT;
   const expanded = options?.expanded === true;
   const collapsedCount = Math.max(0, list.length - limit);
   const visible = (!expanded && collapsedCount > 0) ? visibleChips(list, activePath, limit) : list;
-  const html = visible.map(tab => chipHTML(tab, activePath, dirty));
+  const html = visible.map(tab => chipHTML(tab, activePath, dirty, diffable.has(tab.path)));
   if (!expanded && collapsedCount > 0) {
     const hidden = list.length - visible.length;
     html.push(`<span class="file-preview-chip file-preview-chip-overflow" role="button" tabindex="0" aria-expanded="false" data-preview-overflow="expand" title="还有 ${hidden} 个已打开的文件详情（共 ${list.length} 个）">还有 ${hidden} 个</span>`);
@@ -342,15 +345,21 @@ function visibleChips(list, activePath, limit) {
   return [...list.slice(0, limit - 1), list[activeIndex]];
 }
 
-// chipHTML 渲染单枚 chip（标签 / 关闭按钮 / 脏标记 / 悬停提示 = 路径 [+ note]）。
-function chipHTML(tab, activePath, dirty) {
+// chipHTML 渲染单枚 chip（标签 / 关闭按钮 / 脏标记 / 改动入口 / 悬停提示 = 路径 [+ note]）。
+// diffable 为真时缀一枚「看 diff」入口：chip 只提供入口，补丁由 app.js 的共用改动弹层
+// 按路径拉取并渲染（diff-view.js），chip 自己不做任何 diff 渲染。
+function chipHTML(tab, activePath, dirty, diffable = false) {
   const active = tab.path === activePath;
   const label = tab.name || previewTabLabel(tab.path);
   const isDirty = dirty.has(tab.path);
   const title = [tab.path, tab.note].filter(Boolean).join(" — ");
+  const diffButton = diffable
+    ? `<button type="button" class="file-preview-chip-diff" data-preview-tab-diff="${escapeHtml(tab.path)}" title="查看 ${escapeHtml(tab.path)} 的未提交改动（只读 diff）" aria-label="查看 ${escapeHtml(tab.path)} 的未提交改动">Δ</button>`
+    : "";
   return `<span class="file-preview-chip${active ? " is-active" : ""}${isDirty ? " is-dirty" : ""}" role="tab" aria-selected="${String(active)}" data-preview-tab="${escapeHtml(tab.path)}" title="${escapeHtml(isDirty ? `${title}（未保存）` : title)}" tabindex="${active ? "0" : "-1"}">
         <span class="file-preview-chip-label">${escapeHtml(label)}</span>
         ${isDirty ? `<span class="file-preview-chip-dirty" title="有未保存的修改" aria-label="有未保存的修改">${icon("dot", 10)}</span>` : ""}
+        ${diffButton}
         <button type="button" class="file-preview-chip-close" data-preview-tab-close="${escapeHtml(tab.path)}" title="关闭 ${escapeHtml(tab.path)}" aria-label="关闭 ${escapeHtml(tab.path)}">${icon("close", 11)}</button>
       </span>`;
 }
@@ -372,7 +381,7 @@ function chipHTML(tab, activePath, dirty) {
 // 关闭抽屉 / 退出编辑时若有未保存内容，先弹窗让用户选保存 / 不保存 / 取消。保存成功
 // 后**读回实际文件**并把基线换成读回的那一份——基线只认磁盘，不认"我刚写进去的"。
 export function createFilePreviewController({
-  view, tabsHost, loader, writer, confirmSave, onSaved, onNotice, onError, onEmpty
+  view, tabsHost, loader, writer, confirmSave, onSaved, onNotice, onError, onEmpty, diffPaths, onDiff
 }) {
   const tabs = [];
   const panels = new Map(); // path -> record
@@ -406,6 +415,16 @@ export function createFilePreviewController({
         event.preventDefault();
         // 关 chip 前先过脏守卫（有未保存内容就弹窗问）。
         void requestClose(closeButton.dataset.previewTabClose || "");
+        return;
+      }
+      // 「看 diff」入口（H1）：chip 只转交路径，补丁与渲染由 app.js 的共用改动弹层
+      // （Bridge.WorkspaceDiff + diff-view.js）负责——这里不做任何 diff 渲染。
+      const diffButton = event.target?.closest?.("[data-preview-tab-diff]");
+      if (diffButton) {
+        event.preventDefault();
+        event.stopPropagation();
+        const path = diffButton.dataset.previewTabDiff || "";
+        if (path && typeof onDiff === "function") onDiff(path);
         return;
       }
       const chip = event.target?.closest?.("[data-preview-tab]");
@@ -475,7 +494,12 @@ export function createFilePreviewController({
 
   function syncChips() {
     if (!tabsHost) return;
-    tabsHost.innerHTML = renderPreviewTabsHTML(tabs, activePath, dirtyPathList(), { expanded: chipsExpanded });
+    tabsHost.innerHTML = renderPreviewTabsHTML(tabs, activePath, dirtyPathList(), {
+      expanded: chipsExpanded,
+      // "有未提交改动"的路径集合由 app.js 提供（源自 WorkspaceChanges 元数据面）；
+      // 未接线时为空集 → 不出「看 diff」入口，而不是出一个点了没反应的按钮。
+      diffPaths: typeof diffPaths === "function" ? diffPaths() : null
+    });
     tabsHost.classList.toggle("hidden", tabs.length === 0);
   }
 

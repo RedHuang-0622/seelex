@@ -28,6 +28,10 @@ type fakeWorkspace struct {
 	changes        dto.WorkspaceChangesResult
 	commitDetail   dto.GitCommitDetail
 	commitFileRoot string
+
+	diffRoot  string
+	diffQuery dto.WorkspaceDiffQuery
+	diff      dto.WorkspaceDiffResult
 }
 
 func (workspace *fakeWorkspace) Create(string, string, string) (model.WorkspaceInfo, error) {
@@ -100,6 +104,14 @@ func (workspace *fakeWorkspace) ReadFile(string, string, int64) (dto.FileContent
 func (workspace *fakeWorkspace) GitCommitFileContent(root, hash, relPath string, limit int64) (dto.FileContent, error) {
 	workspace.commitFileRoot = root
 	return dto.FileContent{Path: relPath}, nil
+}
+
+// GitDiff 让测试替身具备只读 diff 面（contract.WorkspaceDiffPort）：记录 root 与
+// 请求形状，返回预置结果。测试替换身的**能力边界**也要像生产一样可选——
+// 另一个用例用 workspaceBasePort（无 diff 面）验证"宿主不支持 diff"的显式文案。
+func (workspace *fakeWorkspace) GitDiff(root string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error) {
+	workspace.diffRoot, workspace.diffQuery = root, query
+	return workspace.diff, nil
 }
 
 type workspaceBasePort struct{}
@@ -228,6 +240,53 @@ func TestGitQueriesResolveRepoInsideWorkspace(t *testing.T) {
 	if _, err := application.CommitFileContent("vendor/lib", "abc", "main.go", 10); err != nil ||
 		fake.commitFileRoot != repo {
 		t.Fatalf("CommitFileContent = %v, root=%q want %q", err, fake.commitFileRoot, repo)
+	}
+}
+
+// TestDiffForwardsRootAndQuery（H1）：只读 diff 通道按仓库根下发请求，请求形状原样
+// 到端口；宿主没有 diff 面时给出**显式**文案而不是空结果——"点了看不到"比"这个宿主
+// 不支持看 diff"更让人以为功能坏了。
+func TestDiffForwardsRootAndQuery(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "vendor", "lib")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeWorkspace{
+		diff: dto.WorkspaceDiffResult{Diffs: []dto.WorkspaceDiffFile{{Path: "main.go"}}, Filtered: 1},
+	}
+	application := New(Deps{
+		WorkspaceRoot: func() (contract.WorkspacePort, string, error) {
+			return fake, root, nil
+		},
+	})
+	query := dto.WorkspaceDiffQuery{Targets: []dto.WorkspaceDiffTarget{{Path: "main.go"}}}
+	result, err := application.Diff("vendor/lib", query)
+	if err != nil {
+		t.Fatalf("Diff: %v", err)
+	}
+	if fake.diffRoot != repo {
+		t.Fatalf("root = %q, want %q", fake.diffRoot, repo)
+	}
+	if len(fake.diffQuery.Targets) != 1 || fake.diffQuery.Targets[0].Path != "main.go" {
+		t.Fatalf("forwarded targets = %+v", fake.diffQuery.Targets)
+	}
+	if len(result.Diffs) != 1 || result.Filtered != 1 {
+		t.Fatalf("unexpected diff result: %+v", result)
+	}
+
+	// 没有 diff 面的宿主（只有基础端口）：显式文案，不是 Empty。
+	withoutDiff := New(Deps{
+		WorkspaceRoot: func() (contract.WorkspacePort, string, error) {
+			return workspaceBasePort{}, root, nil
+		},
+	})
+	degraded, err := withoutDiff.Diff(".", query)
+	if err != nil {
+		t.Fatalf("Diff without port must not be a Go error: %v", err)
+	}
+	if degraded.Error == "" || len(degraded.Diffs) != 0 {
+		t.Fatalf("missing diff capability must be reported explicitly: %+v", degraded)
 	}
 }
 

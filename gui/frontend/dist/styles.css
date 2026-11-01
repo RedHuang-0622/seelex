@@ -1,4 +1,4 @@
-/* ============================================================
+﻿/* ============================================================
    Seelex GUI — design system
    ------------------------------------------------------------
   视觉原则：本地 Agent 工程工作台，克制、精密仪器气质。
@@ -7274,3 +7274,32 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 .ssh-env-row:hover { border-color: var(--accent); }
 .ssh-env-row em { color: var(--faint); font-style: normal; white-space: nowrap; }
 .ssh-env-default { display: inline-flex; gap: 4px; align-items: center; }
+
+/* ── 只读 unified diff（HITL 证据面 H1）────────────────────────
+   审批卡内联与改动弹层共用同一套类：渲染只有一个出处（diff-view.js），样式也只有
+   这一处。三件事必须一眼可见：基准（这条 diff 在跟谁比）、截断、过滤——所以
+   .diff-badge / .diff-limit 都不能靠颜色分辨，文字本身要说明白。 */
+.interaction-diff { margin: 10px 0 4px; max-height: 40vh; overflow: auto; }
+.diff-modal-body { max-height: 70vh; overflow: auto; }
+.diff-modal-card { width: min(880px, 92vw); }
+.diff-file { margin: 10px 0; border: 1px solid var(--line, rgba(128,128,128,.25)); border-radius: var(--r-lg); overflow: hidden; }
+.diff-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; padding: 6px 10px; background: var(--hl-fill, rgba(128,128,128,.08)); }
+.diff-path { font: 12px var(--font-mono); color: var(--text); }
+.diff-old { font: 12px var(--font-mono); color: var(--faint); }
+.diff-badge { font-size: 11px; color: var(--faint); border: 1px solid var(--line, rgba(128,128,128,.25)); border-radius: var(--r-lg); padding: 1px 8px; }
+.diff-badge.is-warn { color: var(--warn, #c98a00); border-color: currentColor; }
+.diff-body { margin: 0; padding: 6px 0; overflow-x: auto; font: 12px/1.5 var(--font-mono); background: transparent; }
+.diff-body.is-binary { padding: 8px 10px; color: var(--faint); }
+.diff-line { display: block; padding: 0 10px; white-space: pre; }
+.diff-line.is-add { color: var(--success, #2e7d32); background: color-mix(in srgb, currentColor 10%, transparent); }
+.diff-line.is-del { color: var(--danger, #c62828); background: color-mix(in srgb, currentColor 10%, transparent); }
+.diff-line.is-hunk { color: var(--accent); }
+.diff-line.is-meta { color: var(--faint); }
+.diff-line.is-context { color: var(--text); }
+.diff-summary { padding: 4px 2px 8px; font-size: 12px; color: var(--faint); }
+.diff-note { padding: 8px 2px; font-size: 12px; color: var(--faint); }
+.diff-empty { padding: 10px; font-size: 12px; color: var(--faint); }
+.diff-limit { padding: 6px 8px; font-size: 11px; color: var(--warn, #c98a00); }
+.diff-error { padding: 8px; font-size: 12px; color: var(--danger, #c62828); }
+.file-preview-chip-diff { border: 0; background: transparent; color: var(--faint); font: 11px var(--font-mono); cursor: pointer; padding: 0 2px; }
+.file-preview-chip-diff:hover { color: var(--accent); }

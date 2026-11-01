@@ -138,6 +138,15 @@
 ### H1 — 证据面（diff 只读面）
 - `WorkspaceChanges` 只给元数据（现状自述"不含 diff"）。新增**只读** diff 通道（按路径拉 unified diff，走既有 containment/敏感过滤/上限），审批卡片与 review chip 共用。
 - **判据**：审批卡上的改动可以直接看到 diff，不需要先同意再去看文件。
+- **落地（2026-11）**：`store/workspace/gitdiff.go` 的 `GitDiff(root, query)`（端口
+  `contract/workspace_diff.go` 的 `WorkspaceDiffPort`，optional）+ `contract/dto/gitdiff.go`
+  的 `WorkspaceDiffQuery/Result`（`Diffs[]/Filtered/Truncated/Origin`）；Bridge 一条
+  `WorkspaceDiff`，前端一个渲染器 `gui/frontend/dist/diff-view.js`，两个落点：审批卡内联
+  （`#interaction-diff`，路径来自 `boot/approval_diffpaths.go` 从工具参数认出、
+  经 `Interaction.DiffPaths` 下发）与改动弹层（`#diff-modal`，review chip 的 Δ 入口）。
+  `WorkspaceChangesResult` 字段**一个没改**（`contract/dto/gitchanges_metadata_test.go` 钉住
+  字段表）。被既有过滤拦下的目标计入 `Filtered`（面板写"另有 N 条未展示"）；撞字节/行数
+  上限置 `Truncated` 且裁剪点落行边界。
 
 ### H2 — 可逆点（先能撤，再放权）
 - 批准前自动 `checkpoint`：worktree 落到一个 ref（或 stash 条目）+ 记住会话 revision；一键回滚 = 恢复工作树 + 会话标脏重放该轮。
