@@ -223,6 +223,25 @@ flowchart TB
 
 ---
 
+### P6 前置：架构行数预算债（2026-11-02 在 `74c19c8b` 实测）
+
+`contract/architecture_test.go` 的 `TestBM001FileSizeBudget` 在 HEAD 上仍红：6 个文件，合计需减 **456 行**。纪律不变——**不改预算表、不为变绿伪造迁移归属**，只能按"长大先拆"处理。
+
+| 文件 | 行数 | 预算 | 超出 | 拆分落点（已探明，非猜测） |
+|---|---|---|---|---|
+| `backend/tool/worktree/worktree_manager.go` | 1438 | 1153 | **285** | 按关切分文件：场景（`beginScene` 56 / `knownRoots` 32 / `adoptFor` 31 行）、收尾（`finishOnce` 43）、清理与恢复（`pruneRoot` 34 / `Restore` 26）、查询（`IsUncommittedChanges` 30） |
+| `contract/protocol/state.go` | 1352 | 1233 | **119** | `Clone*` 一族（行 1181–1352：`CloneSnapshot` 40 / `CloneTeamworkBoardView` 36 / `CloneRuntimeState` 32 / `CloneWorkTableBatches` 16 / `clonePlanNodes` 16 / `CloneWorkItems` 13）约 171 行，整块搬到 `state_clone.go` 即覆盖超额 |
+| `backend/limit/policy/policy.go` | 564 | 545 | 19 | 小口：抽出规则表 / 常量块 |
+| `backend/engine/assemble/runtime_role_turn.go` | 800 | 783 | 17 | 小口：抽出角色回合辅助函数 |
+| `backend/engine/assemble/runtime.go` | 1036 | 1024 | 12 | 小口：抽出装配辅助；注意它本轮被改动推高，须**先止住再拆** |
+| `contract/ports.go` | 633 | 629 | 4 | 小口：抽出一个类型块 |
+
+同类债务还有一项：`runtime_tool_epoch.go` 的**迁移归属未在预算表登记**（`TestBM005*` 相关），需补登记而不是改预算。
+
+**建议**：作为一件 `wi-p6-budget` 排进 P6——两处真拆（`worktree_manager.go`、`state.go`）+ 四件小口抽离；每处改完以 `go test ./contract/ -run TestBM001 -count=1` 转绿、并 `-count=1` 复跑被拆包的测试，不得靠调预算或加 skip 过关。
+
+---
+
 ## 5. 总验收（P6 完成后一次性执行）
 
 ```text
