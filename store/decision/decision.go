@@ -87,7 +87,14 @@ func PendingPath(projectRoot string) string {
 // Append 追加一批条目并重建派生件，返回真正入账的条数。
 //
 // 整批要么全进、要么全不进：任何一条校验不过都不写盘（写了就是一笔残缺的账）。
+//
+// 旧账本（`decisions.jsonl`）在盘上时这里**硬失败**：见 `checkLegacy`。唯一的例外
+// 是 `MigrateLegacy` 自己——它要搬的源就是那份老文件，守卫若不让路，迁移永远做不成。
 func Append(projectRoot string, entries []dto.DecisionEntry) (int, error) {
+	return appendEntries(projectRoot, entries, false)
+}
+
+func appendEntries(projectRoot string, entries []dto.DecisionEntry, migrating bool) (int, error) {
 	if err := storeboard.ValidateProjectRoot(projectRoot); err != nil {
 		return 0, err
 	}
@@ -98,6 +105,12 @@ func Append(projectRoot string, entries []dto.DecisionEntry) (int, error) {
 		return 0, fmt.Errorf("决策账本: 本次追加 %d 条越界（上限 %d）", len(entries), MaxBatch)
 	}
 	path := Path(projectRoot)
+	if !migrating {
+		// 旧账本守卫放在拿锁之前：这是"事实流是否完整"的判断，凑不出答案时不该先排队。
+		if err := checkLegacy(projectRoot); err != nil {
+			return 0, err
+		}
+	}
 	// 复用看板的按路径分片锁：同一物理文件只能有一把锁，两套锁等于没锁。
 	lock := storeboard.Mutex(path)
 	lock.Lock()
@@ -106,7 +119,7 @@ func Append(projectRoot string, entries []dto.DecisionEntry) (int, error) {
 	if err := os.MkdirAll(Dir(projectRoot), 0o700); err != nil {
 		return 0, fmt.Errorf("决策账本: 建目录 %s: %w", Dir(projectRoot), err)
 	}
-	raw, err := readForAppend(path)
+	raw, err := readForAppend(projectRoot, path, migrating)
 	if err != nil {
 		return 0, err
 	}
@@ -147,7 +160,7 @@ func Append(projectRoot string, entries []dto.DecisionEntry) (int, error) {
 	if err := appendRows(path, prepared); err != nil {
 		return 0, err
 	}
-	if err := WriteDerived(projectRoot); err != nil {
+	if err := writeDerived(projectRoot, migrating); err != nil {
 		// 事实已经落盘。派生件写不出来只是视图过期，不回滚事实、也不让调用方
 		// 以为没记上：下一次 Append / WriteDerived 会重建。
 		log.Printf("决策账本: 派生件重写失败（事实已追加，视图待重建）：%v", err)
@@ -225,9 +238,24 @@ func optionIDs(entry dto.DecisionEntry) string {
 // ReadAll 返回事实流里的**全部行**（文件序、不折叠）。
 //
 // 这是审计唯一的入口：任何"当前视图"都是它的派生物，不许反过来当事实读。
+//
+// 进来之前先过 `checkLegacy`：目录里有非空 `decisions.jsonl`（换名前的落点）时
+// 硬失败，而不是把"只看得到 ledger.jsonl"当成"账本就这么多"——那正是
+// 复核报告判据 6① 查到的静默丢弃（`ReadAll` 曾返回 0 行 + err=nil）。
 func ReadAll(projectRoot string) ([]dto.DecisionEntry, error) {
+	return readAll(projectRoot, false)
+}
+
+// readAll 是 ReadAll 的实体。migrating=true 只由迁移路径传入：那一刻老文件还在，
+// 而它的行已经全在 ledger.jsonl 里了（迁移是"先入账、后改名"）。
+func readAll(projectRoot string, migrating bool) ([]dto.DecisionEntry, error) {
 	if err := storeboard.ValidateProjectRoot(projectRoot); err != nil {
 		return nil, err
+	}
+	if !migrating {
+		if err := checkLegacy(projectRoot); err != nil {
+			return nil, err
+		}
 	}
 	data, err := os.ReadFile(Path(projectRoot))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -292,7 +320,19 @@ func Delete(string, string) error {
 	return ErrAppendOnly
 }
 
-func readForAppend(path string) ([]dto.DecisionEntry, error) {
+// readForAppend 读"追加前"的全量事实（并在打开追加口之前过旧账本守卫）。
+//
+// 守卫必须在这里而不是只在 ReadAll：Append 是唯一会**写**事实的入口，若它只读
+// ledger.jsonl 就往里追加，老文件里的行会永远停在老文件里，而新账本从半截开始
+// ——既读不到、也迁不了、更没人被告知。
+//
+// migrating=true 只由 `MigrateLegacy` 传入：那一刻老文件正是被搬的源。
+func readForAppend(projectRoot, path string, migrating bool) ([]dto.DecisionEntry, error) {
+	if !migrating {
+		if err := checkLegacy(projectRoot); err != nil {
+			return nil, err
+		}
+	}
 	handle, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("决策账本: 打开 %s: %w", path, err)

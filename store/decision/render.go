@@ -203,7 +203,11 @@ func PendingMarkdown(rows []dto.DecisionEntry) []byte {
 
 // WriteDerived 从事实流重建两份派生件（原子整份重写；事实为空时删掉派生物）。
 func WriteDerived(projectRoot string) error {
-	rows, err := ReadAll(projectRoot)
+	return writeDerived(projectRoot, false)
+}
+
+func writeDerived(projectRoot string, migrating bool) error {
+	rows, err := readAll(projectRoot, migrating)
 	if err != nil {
 		return err
 	}

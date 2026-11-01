@@ -22,9 +22,11 @@ HITL **决策账本**的落盘与派生视图：`<项目根>/.seelex/decisions/l
 
 - `decision.go`：落点、追加（整批全进或全不进）、拒写理由、JSONL 编解码，
   以及 `Ledger` 句柄（`NewLedger(root)`：给上层按窄接口注入，省得它们 import 本包）。
+- `legacy.go`：换名前的老账本 `decisions.jsonl` 的守卫（`checkLegacy`）与显式迁移口
+  `MigrateLegacy`。
 - `fold.go`：折叠规则（结案 / 处置 / 更正）、「待你拍板」排序。
 - `render.go`：`audit.md` 与 `decisions-pending.md` 的确定性渲染 + 原子重写。
-- `decision_test.go` / `fold_test.go` / `render_test.go`：判据都在里面。
+- `decision_test.go` / `fold_test.go` / `render_test.go` / `legacy_test.go`：判据都在里面。
 
 回滚入账的适配器在 `application/decision`（`CheckpointRecorder` 实现
 `checkpoint.Recorder`）：本包不认 checkpoint、不认审批，只认条目。
@@ -39,6 +41,23 @@ HITL **决策账本**的落盘与派生视图：`<项目根>/.seelex/decisions/l
 
 派生件落点复用 `store/board.Dir` 与 `store/board.Mutex`：看板目录只有一个事实源，
 同一物理文件只有一把锁。
+
+## 换名前的老账本（`decisions.jsonl`）
+
+`47dceb9b` 把落点从 `decisions.jsonl` 改成 `ledger.jsonl` 时没留兼容口：老文件里的行
+既不被读、也不被迁、也不报错（`ReadAll` 曾返回 0 行 + `err=nil`），已拍过的板从审计里
+静默消失。现在的口径：
+
+- **不再静默**：`ReadAll` / `PendingOf` / `Append` 进入前都过 `checkLegacy`——目录里有
+  **非空** `decisions.jsonl` 就硬失败，错误里带两个路径、行数与迁移指引。空老文件不拦
+  （没有事实会消失，否则一次 `New-Item` 就能把账本锁死）。
+- **显式迁移**：`MigrateLegacy(projectRoot) (int, error)` 把老行按文件序搬进 `ledger.jsonl`
+  （走 `Append`，享受同一套词表/引用/指纹/去重校验，脏行与外来行**整次拒绝**），然后把
+  老文件改名为 `decisions.jsonl.migrated` **保留原件**（审计要能追到迁移前的字节）。
+  不做隐式自动迁移：迁移是一次有人签字的事实变更。顺序是「先入账、后改名」（见
+  `legacy.go` 的注释）——中途失败时事实不会两头都没有。
+- 用例：`TestLegacyFileNameIsNotSilentlyIgnored`、`TestMigrateLegacyMovesRowsAndArchivesOldFile`、
+  `TestMigrateLegacyRejectsForeignRows`、`TestLegacyPathsShareTheLedgerDirectory`。
 
 ## 行的字段（对齐 §3.2，改之前先看这张表）
 
