@@ -267,6 +267,10 @@ func (entry DecisionEntry) Validate() error {
 		if err := validateDecisionToken("Chosen", entry.Chosen); err != nil {
 			return fmt.Errorf("决策账本: 孤儿处置条目 %q 必须写处置结论: %w", entry.ID, err)
 		}
+		if !IsDecisionDisposition(entry.Chosen) {
+			return fmt.Errorf("决策账本: 孤儿处置条目 %q 的处置结论 %q 不在词表里（%s）",
+				entry.ID, entry.Chosen, strings.Join(DecisionDispositions(), "/"))
+		}
 		if strings.TrimSpace(entry.Effect) == "" {
 			return fmt.Errorf("决策账本: 孤儿处置条目 %q 必须写 Effect（处置后的现场）", entry.ID)
 		}

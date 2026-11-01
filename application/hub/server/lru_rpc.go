@@ -244,6 +244,10 @@ func handleHostApprovalOpen(ctx context.Context, s *Server, _ *connState, frame 
 			// 投影随事实一起落盘：没有它，重启后只剩"有一笔审批在等人"，
 			// 问题和选项都丢了（v3 新增字段，老宿主留空）。
 			Interaction: params.Interaction,
+			// v4：把**开这张卡的那一任宿主**身份也记上。孤儿判定要能指名
+			// "谁的卡"：只有 epoch 时，判断"那一任宿主还在不在"得拿会话当期号
+			// 去推；带上完整 UPID（含 pid + started_at）就是机械比对。
+			HostUPID: &upid,
 		})
 	s.noteApproval(upid.SessionID, params.DecisionID, true)
 	// 待决项的可读投影：没有它，驱动只能显示"等你审批"四个字，

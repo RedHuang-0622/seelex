@@ -98,6 +98,11 @@ type Options struct {
 	// 零值 = contracthub.DefaultReadLimit。**只此一处**：limit 收敛一律走
 	// contracthub.NormalizeReadLimit，别处不再写第二个 200。
 	HistoryWindow int
+	// OrphanLedger 是孤儿审批处置的入账口（wi-p5-orphan，wire 方法 orphan.list /
+	// orphan.dispose）。**nil = 未装配**：orphan.dispose 一律显式回
+	// METHOD_NOT_IMPLEMENTED，绝不"只改内存状态、不入账"——处置没入账等于没处置
+	// （重启即复活，而人会以为自己处理过了）。
+	OrphanLedger apphub.OrphanLedger
 }
 
 // Server 是一个监听端 + 若干连接的集合。

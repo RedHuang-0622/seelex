@@ -14,6 +14,13 @@ type Live struct {
 	// Closed 表示这个决策点已被某条结案/处置条目处理过。
 	Closed   bool
 	ClosedBy string
+	// Claimed 表示有人对这条提案做过"重新挂上"的处置：它**仍然待拍板**，
+	// 但已经不是无主的了（孤儿处置口不该再把它列出来）。
+	//
+	// 为什么不复用 Closed：把人已认领读成已结案，看板会凭空少一张待拍板的卡，
+	// 而那正是最需要人看见的一张。
+	Claimed   bool
+	ClaimedBy string
 	// CorrectedBy 是被哪条更正覆盖（空 = 从未更正）。
 	CorrectedBy string
 }
@@ -32,8 +39,11 @@ func newFoldState() *foldState {
 // apply 折进一行。折叠规则（改之前先想清楚"谁算数"）：
 //
 //   - 重复 ID：先到先算（Append 侧已拒绝重复，这里只兜住被外力改过的文件）；
-//   - decision / orphan_dispose：把 Ref 指向的 proposal 标结案，并把结论抄到
-//     提案上（看板/审计读一处就够）；
+//   - decision：把 Ref 指向的 proposal 标结案，并把结论抄到提案上
+//     （看板/审计读一处就够）；
+//   - orphan_dispose：**两条路后果相反**，不能混着折：
+//     `void` 才标结案（这张卡不再算数）；`reattach` 只记"人已认领"
+//     （它仍然在等人拍板，把它标成 Closed 会让看板「待你拍板」列凭空少一张卡）；
 //   - correction：把非空字段覆盖到 Ref 指向的条目上，并记 CorrectedBy。
 func (state *foldState) apply(row dto.DecisionEntry) {
 	id := strings.TrimSpace(row.ID)
@@ -53,6 +63,11 @@ func (state *foldState) apply(row dto.DecisionEntry) {
 			return
 		}
 		if state.live[target].Entry.Kind != dto.DecisionKindProposal {
+			return
+		}
+		if row.Kind == dto.DecisionKindOrphanDispose && row.Chosen == dto.DecisionDisposeReattach {
+			state.live[target].Claimed = true
+			state.live[target].ClaimedBy = id
 			return
 		}
 		state.live[target].Closed = true

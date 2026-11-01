@@ -11,17 +11,22 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-// 判据 4（契约侧，wi-p5-approval-truth + wi-p5-proposal）：ProtoVersion 升到 4，
-// 且**任何旧版本客户端握手都得到 VERSION_UNSUPPORTED**——不是静默降级、不是"先试试看"。
+// 判据 4（契约侧，wi-p5-approval-truth → wi-p5-orphan）：ProtoVersion 升到 4，
+// 且**任何旧版本**客户端握手都得到 VERSION_UNSUPPORTED**——不是静默降级、
+// 不是"先试试看"。
 //
-// 为什么 v2/v3 也必须被拒：v3 给 ApprovalEventPayload 加了可选的 `interaction`
-// 投影（v2 板子读不懂 → 待批卡"在但没选项"，人拍不了板）；v4 给 `InteractionView`
-// 加了可选的 `proposal` 十字段（v3 板子读不懂 → 卡片有按钮没有证据面，人会照语气
-// 点头）。这两种半懂状态比直接拒绝更难查，所以版本必须逐字相等。
+// 为什么 v1/v2/v3 都必须被拒：v3 给 ApprovalEventPayload 加了可选 `interaction`
+// 投影（v2 板子读不懂 → 待批卡"在但没选项"）；v4 又加了 `host_upid` 与两个
+// 新方法名 `orphan.list` / `orphan.dispose`（旧板子只认得出方法表里的名字，
+// 会把孤儿卡当成"没有孤儿"）。半懂状态比直接拒绝更难查，所以版本必须逐字相等。
 func TestProtoVersionFourRejectsOldClientsWithVersionUnsupported(t *testing.T) {
 	if hub.ProtoVersion != 4 {
-		t.Fatalf("ProtoVersion = %d，期望 4（审批卡片带十字段提案必须升版）", hub.ProtoVersion)
+		t.Fatalf("ProtoVersion = %d，期望 4（孤儿处置口新增两个方法名 + 审批载荷带开卡宿主）", hub.ProtoVersion)
 	}
+	// v4 是**两处**扩展合起来的版本：`wi-p5-approval-truth` 的审批事实、
+	// `wi-p5-proposal` 的十字段提案（`InteractionView.proposal`）、以及
+	// `wi-p5-orphan` 的孤儿处置口（`host_upid` + `orphan.list` / `orphan.dispose`）。
+	// 旧板子读不懂其中任何一项，都会退化成"有按钮没证据"或"看不见谁能处置"，所以统一拒。
 	for _, version := range []int{1, 2, 3} {
 		frame := []byte(`{"v":` + strconv.Itoa(version) + `,"id":"c1","method":"hello","params":{"install_id":"i-1"}}`)
 		if _, err := hub.DecodeFrame(frame); !errors.Is(err, hub.ErrVersionMismatch) {
@@ -34,9 +39,12 @@ func TestProtoVersionFourRejectsOldClientsWithVersionUnsupported(t *testing.T) {
 			t.Fatalf("编码 v%d 帧未被拒绝：%v", version, err)
 		}
 	}
-	// 本版本帧正常（含本轮新增/沿用的两个只读方法）。
+	// 本版本帧正常（含本轮新增/沿用的两个只读方法与两个孤儿处置方法）。
 	if _, err := hub.DecodeFrame([]byte(`{"v":4,"id":"c2","method":"session.snapshot","params":{"session_id":"s1"}}`)); err != nil {
 		t.Fatalf("v4 帧被拒绝：%v", err)
+	}
+	if _, err := hub.DecodeFrame([]byte(`{"v":4,"id":"c3","method":"orphan.list","params":{}}`)); err != nil {
+		t.Fatalf("v4 的 orphan.list 帧被拒绝：%v", err)
 	}
 	// 旧板子的身份（proto_version=3）与当前二进制不兼容：HubUPID.Validate 显式拒绝。
 	stale := hub.HubUPID{InstallID: "i-1", PID: 1, StartedAt: time.Now(), BootID: "b-1", ProtoVersion: 3}

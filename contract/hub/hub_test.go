@@ -317,6 +317,7 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			"session.create", "session.resume", "session.evict", "session.pin", "session.unpin", "session.list",
 			"observer.register", "observer.ack", "observer.unregister", "board.state",
 			"session.snapshot", "session.history",
+			"orphan.list", "orphan.dispose",
 		},
 		hub.DirectionBoardToDriver: {
 			"event", "session_state", "board_event", "gap", "replay", "synced", "error",
@@ -353,8 +354,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 38 {
-		t.Fatalf("方法总数 = %d，期望 38", len(seen))
+	if len(seen) != 40 {
+		t.Fatalf("方法总数 = %d，期望 40（v4 新增 orphan.list / orphan.dispose）", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")

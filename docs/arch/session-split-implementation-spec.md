@@ -211,6 +211,9 @@ flowchart TB
 | `wi-p5-approval-truth` | hitl | **承 P4 实报的三个缺口，把"审批事实"做成单一真相面**：① 审批事实当前**只落盘、不进推送流**（驱动侧待批卡只能 pull）；② 宿主侧 `host.approval.open` 尚无生产接线——`ApprovalBroker.SetObserver` 只有**单槽位**（已被 GUI 记账占用），需要**可叠加观察面**；③ hub 重启后待批投影**重建不出来**：`ApprovalEventPayload` 只带 `DecisionID`，重放后 `session.snapshot` 的 `interaction` 为空 → 需加可选字段并**升协议版本**（`ProtoVersion 2→3`，只加不删） | 待批卡**不用 pull 也能到驱动侧**（贴推送帧与订阅者读数）；GUI 与 hub 记账**同时**拿到 observer 通知（多槽位用例，贴两条各自收到的断言）；**杀掉 hub 重启后** `session.snapshot` 的 `interaction` 字段能重建出 question/options（贴重启前后的快照对比）；旧版本客户端握手得到 `VERSION_UNSUPPORTED`（有测试） |
 | `wi-p5-orphan` | hitl | **孤儿审批的人工处置口**：盘上有未结案审批、而创建它的那一任宿主已死（`busy-durable` 只做到"重启后仍可见"，**刻意没做自动结案**——这是对的，不能把人的裁决替人做了）。需要一个人**看得见、点得动**的处置面：列出孤儿审批（带宿主 UPID / 创建时间 / 孤儿判定依据），提供"我已知悉、作废"与"这条仍有效、重新挂上"两条路，**处置本身进决策账本** | 造一份"宿主已死 + 盘上未结案"的现场可被**列出**（贴列表读数，含判定依据不是猜的）；作废后 `awaiting_approval` 消失且会话不再被它挡住；重新挂上后 `session.snapshot` 能看见这张卡；**两种处置都落账本**（贴账本行）；孤儿判定**不得**靠"时间到了就作废"这种静默过期 |
 
+> 已落地（`wi-p5-orphan`）：协议 v4 新增 `orphan.list` / `orphan.dispose`，处置结论写入决策账本
+> （`orphan_dispose` 条目，`void` / `reattach`）。实现与判据读数见
+> `docs/2026-11-03-orphan-approval/README.md`。
 ### P6 — 常驻收口（前置 P5）
 
 | id | 角色 | 内容 | 判据 |

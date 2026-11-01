@@ -66,7 +66,7 @@ func TestPendingDropsClosedButFactsRemain(t *testing.T) {
 			Kind:   dto.DecisionKindOrphanDispose,
 			Ref:    "dec-3",
 			Actor:  dto.DecisionActor{Kind: dto.DecisionActorUser},
-			Chosen: "invalidate",
+			Chosen: dto.DecisionDisposeVoid,
 			Effect: "孤儿作废",
 		},
 	})
@@ -99,5 +99,92 @@ func TestFoldKeepsFirstRowForDuplicateID(t *testing.T) {
 	live := Fold([]dto.DecisionEntry{first, second})
 	if len(live) != 1 || live[0].Entry.Question != "原问题" {
 		t.Fatalf("重复 ID 应保留先到的行，实际 %+v", live)
+	}
+}
+
+// ── 用例：孤儿处置的两条路后果相反 ────────────────────────────────────────────
+
+// TestFoldOrphanReattachDoesNotClose —— "重新挂上"不算结案：卡片仍在「待你拍板」列。
+//
+// 为什么单独钉这条：`void` 与 `reattach` 都是 orphan_dispose 条目，折叠时若一律
+// 标结案，人刚说"它仍有效"那张卡就从看板上消失了——最该被看见的一张卡被自己的
+// 处置动作藏起来，这比不处置更糟。
+func TestFoldOrphanReattachDoesNotClose(t *testing.T) {
+	live := Fold([]dto.DecisionEntry{
+		proposal("dec-1", baseAt, dto.DecisionImpactHigh, dto.DecisionReversible, "允许删缓存？"),
+		{
+			Schema: dto.DecisionSchema,
+			ID:     "dec-1-orphan-reattach",
+			At:     baseAt + 1000,
+			Kind:   dto.DecisionKindOrphanDispose,
+			Ref:    "dec-1",
+			Actor:  dto.DecisionActor{Kind: dto.DecisionActorUser, Surface: "tui"},
+			Chosen: dto.DecisionDisposeReattach,
+			Reason: "仍然有效",
+			Effect: "重新挂上：继续等人拍板",
+		},
+	})
+	if len(live) != 2 {
+		t.Fatalf("折后应保留两条事实，实际 %d", len(live))
+	}
+	if live[0].Closed {
+		t.Fatalf("重新挂上把提案标成了结案：%+v", live[0])
+	}
+	if !live[0].Claimed || live[0].ClaimedBy != "dec-1-orphan-reattach" {
+		t.Fatalf("重新挂上应留下“人已认领”的痕迹：%+v", live[0])
+	}
+	pending := Pending(live)
+	if len(pending) != 1 || pending[0].ID != "dec-1" {
+		t.Fatalf("重新挂上之后提案仍应出现在「待你拍板」列，实际 %+v", pending)
+	}
+
+	// 认领之后仍可作废（人要能改主意）：作废才是结案。
+	live = Fold([]dto.DecisionEntry{
+		proposal("dec-1", baseAt, dto.DecisionImpactHigh, dto.DecisionReversible, "允许删缓存？"),
+		{
+			Schema: dto.DecisionSchema,
+			ID:     "dec-1-orphan-reattach",
+			At:     baseAt + 1000,
+			Kind:   dto.DecisionKindOrphanDispose,
+			Ref:    "dec-1",
+			Actor:  dto.DecisionActor{Kind: dto.DecisionActorUser, Surface: "tui"},
+			Chosen: dto.DecisionDisposeReattach,
+			Effect: "重新挂上：继续等人拍板",
+		},
+		{
+			Schema: dto.DecisionSchema,
+			ID:     "dec-1-orphan-void",
+			At:     baseAt + 2000,
+			Kind:   dto.DecisionKindOrphanDispose,
+			Ref:    "dec-1",
+			Actor:  dto.DecisionActor{Kind: dto.DecisionActorUser},
+			Chosen: dto.DecisionDisposeVoid,
+			Effect: "作废：这张卡不再算数",
+		},
+	})
+	if !live[0].Closed || live[0].ClosedBy != "dec-1-orphan-void" {
+		t.Fatalf("作废之后提案应结案（由 void 那行）：%+v", live[0])
+	}
+	if got := Pending(live); len(got) != 0 {
+		t.Fatalf("作废之后「待你拍板」应变空，实际 %+v", got)
+	}
+}
+
+// TestAppendRejectsUnknownDisposition —— 处置结论词表封闭：外来词当场拒绝。
+func TestAppendRejectsUnknownDisposition(t *testing.T) {
+	root := t.TempDir()
+	mustAppend(t, root, proposal("dec-1", baseAt, dto.DecisionImpactHigh, dto.DecisionReversible, "允许删缓存？"))
+	_, err := Append(root, []dto.DecisionEntry{{
+		Schema: dto.DecisionSchema,
+		ID:     "dec-1-orphan-invalidate",
+		At:     baseAt + 1000,
+		Kind:   dto.DecisionKindOrphanDispose,
+		Ref:    "dec-1",
+		Actor:  dto.DecisionActor{Kind: dto.DecisionActorUser},
+		Chosen: "invalidate",
+		Effect: "随手写的结论",
+	}})
+	if err == nil {
+		t.Fatal("词表外的处置结论被收进账本了：append-only 写错就改不回来，必须当场拒绝")
 	}
 }
