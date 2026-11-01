@@ -30,7 +30,7 @@
 | D10 | UPID | `{SessionID, Epoch, PID, StartedAt}`；HubUPID 加 `{InstallID, BootID, ProtoVersion}` | PID 会复用；机器重启后 PID 可能相同 |
 | D11 | 存储多进程 | 强制 `limits.runtime.allow_multi_process=true`；**sessiond 只写自己那一个会话**；跨会话破坏性操作（淘汰/退役/保留/索引重建）**只由 hub 执行** | 存储已有双臂开关，纪律写在 `store/data_root_lock_multiprocess_test.go` |
 | D12 | 同会话双写防护 | **只靠 lease + epoch（`EPOCH_STALE`）**，不靠文件锁 | 文件锁只管数据根级互斥 |
-| D13 | LRU 参数 | `MaxLiveHosts=4`、`MaxIdleMinutes=15`；`LastActiveAt` 只在真实活动时更新 | 轮询不得算活动 |
+| D13 | LRU 参数 | `MaxLiveHosts=4`、`MaxIdleMinutes=15`；`LastActiveAt` 只在真实活动时更新；配置键用 **`runtime.max_live_hosts` / `runtime.max_idle_minutes`**（出厂值即上两数，落 `kernel/limit.RuntimeLimits`；**2026-11-01 核实：仓内还没有这两个键，P3 需新增并写 defaults**） | 轮询不得算活动 |
 | D14 | 不可淘汰的 5 条 | `turn_active` / `background_jobs` / `awaiting_approval` / `subsession_alive` / `user_pinned` | 淘汰会杀掉正在跑的活或让决策点消失 |
 | D15 | 推送语义 | **观察者模式**：按会话保序、至少一次 + 客户端按 `(session_id,seq)` 去重、队满**丢最新**并推 `gap`、重连 `replay→synced`；**禁止轮询** | 丢最旧会造中间空洞；轮询会摸活 LRU |
 | D16 | `turn.on/turn.off` 语义 | `accepted` 仅表示受理；真实起止以 `turn.started` / `turn.completed|interrupted` 事件为准；同 `client_msg_id` 幂等 | 否则驱动会把"受理"当"已停" |
