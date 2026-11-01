@@ -208,9 +208,23 @@ func TestReadTailBudgetFollowsRetainedWindowRule(t *testing.T) {
 		})
 	}
 
+	// 空配置时读尾预算必须跟着**保留窗口规则**走（min(token1, token2)；token1 未配置时
+	// 回退账号上下文窗口），而不是某个写死的常量。这里直接对着公式算期望值。
+	//
+	// 不要拿 TargetAfterCompaction 当“旧 60% 口径”对照：它的默认值现在是 70% 窗口，
+	// 与 ratio=0.7 的默认口径数值相同（探针读数 Window=8192 → 两者都是 5734），
+	// 拿它当对照会永远相等，把这条断言变成假失败。
 	applyWindowConfig(t, cc.WindowConfig{})
-	if got, old := RetainedReadTailBudget(nil), task_context.DefaultContextBudget().TargetAfterCompaction; got == old {
-		t.Fatalf("读尾预算仍是旧的 60%% 预算口径（%d）", old)
+	defaultWindow := task_context.DefaultContextBudget().Window
+	defaultRatio := cc.DefaultWindowConfig().Ratio
+	if got, want := RetainedReadTailBudget(nil), int(float64(defaultWindow)*defaultRatio); got != want {
+		t.Fatalf("空配置下的读尾预算 = %d, want %d（窗口 %d × 默认 ratio %v）", got, want, defaultWindow, defaultRatio)
+	}
+
+	// 再证明它不是固定常量：把 ratio 改小，预算必须跟着变小。
+	applyWindowConfig(t, cc.WindowConfig{Ratio: 0.5})
+	if got, want := RetainedReadTailBudget(nil), int(float64(defaultWindow)*0.5); got != want {
+		t.Fatalf("ratio=0.5 时读尾预算 = %d, want %d（窗口 %d）", got, want, defaultWindow)
 	}
 }
 

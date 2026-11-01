@@ -11,6 +11,10 @@
 //  3. **提案缺席不许编**：`proposal` 为空时渲染一句"本卡没有提案"，绝不拿
 //     question/preview 凑出一张看起来完整的卡（那正是橡皮章审批的入口）。
 //  4. **超时默认不执行**必须写在卡上：人要知道"不说话 = 不发生"。
+//  5. **每个论断标档**（§3.4）：影响面四格直接显示 fog/fact/proof，依据与证据
+//     行按各自前缀（`fact:`/`proof:`/`fog:`）汇总成一句可数的"依据档位"。
+//     影响面标成 Fog 的卡在契约侧就会被拒绝；读面遇到老数据仍要把它标成违规，
+//     不许装作读不到。
 
 const UNKNOWN = "unknown";
 
@@ -20,9 +24,11 @@ export function approvalCardHtml(proposal) {
   if (!proposal || typeof proposal !== "object") return "";
   const rows = approvalCardRows(proposal);
   const body = rows.map(row => `
-    <div class="approval-card-row" data-field="${escapeHtml(row.field)}">
+    <div class="approval-card-row" data-field="${escapeHtml(row.field)}"${row.grade ? ` data-grade="${escapeHtml(row.grade)}"` : ""}>
       <div class="approval-card-label" style="color:var(--text-muted,#8a8a8a);font-size:11.5px;white-space:nowrap;">${escapeHtml(row.label)}</div>
-      <div class="approval-card-value${row.unknown ? " is-unknown" : ""}" style="font-size:13px;line-height:1.5;${row.unknown ? "opacity:.72;font-style:italic;" : ""}">${escapeHtml(row.value)}</div>
+      <div class="approval-card-value${row.unknown ? " is-unknown" : ""}" style="font-size:13px;line-height:1.5;${row.unknown ? "opacity:.72;font-style:italic;" : ""}">${escapeHtml(row.value)}${
+        row.grade ? ` <span class="approval-card-grade" data-grade="${escapeHtml(row.grade)}" style="font-size:10.5px;padding:1px 5px;border-radius:5px;border:1px solid rgba(255,255,255,.22);opacity:.85;">${escapeHtml(gradeLabel(row.grade))}</span>` : ""}${
+        row.gradeViolation ? ` <span class="approval-card-grade-violation" style="font-size:10.5px;color:#d98c5f;">影响面标成 Fog（§3.4 要求 Fact 或 Proof）</span>` : ""}</div>
     </div>`).join("");
   return `
   <section class="approval-card" style="margin:12px 0 4px;">
@@ -51,10 +57,10 @@ export function approvalCardRows(proposal) {
     row("blast_radius", "最坏如何", proposal.blast_radius),
     row("reversibility", "能不能退", proposal.reversibility),
     row("rollback_plan", "怎么撤", proposal.rollback_plan),
-    row("touches.commands", "会跑命令", joinList(touches.commands), emptyTouches(touches, "commands")),
-    row("touches.paths", "会碰路径", joinList(touches.paths), emptyTouches(touches, "paths")),
-    row("touches.hosts", "会连主机", joinList(touches.hosts), emptyTouches(touches, "hosts")),
-    row("touches.permissions", "会用权限", joinList(touches.permissions), emptyTouches(touches, "permissions")),
+    row("touches.commands", "会跑命令", joinList(touches.commands), emptyTouches(touches, "commands"), touchGrade(touches, "commands")),
+    row("touches.paths", "会碰路径", joinList(touches.paths), emptyTouches(touches, "paths"), touchGrade(touches, "paths")),
+    row("touches.hosts", "会连主机", joinList(touches.hosts), emptyTouches(touches, "hosts"), touchGrade(touches, "hosts")),
+    row("touches.permissions", "会用权限", joinList(touches.permissions), emptyTouches(touches, "permissions"), touchGrade(touches, "permissions")),
     row("evidence_refs", "证据", joinList(proposal.evidence_refs)),
     row("cost", "代价", proposal.cost),
     row("expires_at", "到期", proposal.expires_at),
@@ -71,21 +77,93 @@ export function approvalCardFooter(proposal) {
   if (expires && !isUnknown(expires)) parts.push(`本卡到期 ${expires}`);
   else parts.push("本卡未申报到期时刻");
   if (isUnknown(text(proposal.reversibility))) parts.push("可逆性未申报——放行前建议先立可逆点");
+  const grades = impactGradeSummary(proposal);
+  if (grades) parts.push(grades);
+  const evidence = evidenceGradeSummary(proposal);
+  if (evidence) parts.push(evidence);
   return parts.join("；") + "。";
+}
+
+// impactGradeSummary 把影响面四格的档位摆到底部来由里（§3.4：每个论断都要标档）。
+// 没有档位就如实说"未标档"——留白会被读成"没问题"。
+export function impactGradeSummary(proposal) {
+  const touches = proposal.touches || {};
+  const grades = touches.grades;
+  if (!grades || typeof grades !== "object") return "";
+  const labels = { commands: "命令", paths: "路径", hosts: "主机", permissions: "权限" };
+  const parts = [];
+  for (const [category, label] of Object.entries(labels)) {
+    const level = text(grades[category]);
+    if (level === "") continue;
+    parts.push(`${label}=${gradeLabel(level)}`);
+  }
+  if (parts.length === 0) return "";
+  return `影响面档位：${parts.join(" · ")}`;
+}
+
+// evidenceGradeSummary 统计依据/证据里自带的档位前缀（fact:/proof:/fog:），
+// 让"这张卡上有几句是推测"变成一个可数的数字，而不是靠人逐条读。
+export function evidenceGradeSummary(proposal) {
+  const buckets = { fog: 0, fact: 0, proof: 0 };
+  const collect = values => {
+    if (!Array.isArray(values)) return;
+    for (const value of values) {
+      const grade = evidenceGradeOf(text(value));
+      if (grade) buckets[grade] += 1;
+    }
+  };
+  collect(proposal.lineage);
+  collect(proposal.evidence_refs);
+  const total = buckets.fog + buckets.fact + buckets.proof;
+  if (total === 0) return "";
+  return `依据档位：Fact ${buckets.fact} · Proof ${buckets.proof} · Fog ${buckets.fog}`;
+}
+
+function evidenceGradeOf(value) {
+  const head = value.toLowerCase();
+  for (const grade of ["fog", "fact", "proof"]) {
+    if (head.startsWith(grade + ":")) return grade;
+  }
+  return "";
+}
+
+function gradeLabel(grade) {
+  switch (text(grade).toLowerCase()) {
+    case "fog": return "Fog";
+    case "fact": return "Fact";
+    case "proof": return "Proof";
+    default: return text(grade);
+  }
 }
 
 // approvalCardLines 是给日志/测试用的纯文本版（同一批字段、同一个顺序）。
 export function approvalCardLines(proposal) {
   if (!proposal || typeof proposal !== "object") return ["（本卡没有提案）"];
-  const lines = approvalCardRows(proposal).map(item => `${item.label}：${item.value}${item.unknown ? "  ← unknown" : ""}`);
+  const lines = approvalCardRows(proposal).map(item => `${item.label}：${item.value}${item.unknown ? "  ← unknown" : ""}${item.grade ? `  ← 档位 ${gradeLabel(item.grade)}` : ""}`);
   lines.push(`来由：${approvalCardFooter(proposal)}`);
   return lines;
 }
 
-function row(field, label, value, unknownOverride) {
+function row(field, label, value, unknownOverride, grade) {
   const raw = text(value);
   const unknown = unknownOverride === undefined ? isUnknown(raw) : unknownOverride;
-  return { field, label, value: raw === "" ? UNKNOWN : raw, unknown };
+  const level = text(grade).toLowerCase();
+  return {
+    field,
+    label,
+    value: raw === "" ? UNKNOWN : raw,
+    unknown,
+    grade: level,
+    // 带值的影响面标成 Fog = 违反 §3.4；契约会拒绝，读面仍要如实标出来
+    // （老宿主/盘上旧卡可能带着这种档位进来）。
+    gradeViolation: level === "fog" && !unknown,
+  };
+}
+
+function touchGrade(touches, category) {
+  const grades = touches.grades;
+  if (!grades || typeof grades !== "object") return "";
+  return text(grades[category]);
 }
 
 function emptyTouches(touches, category) {
