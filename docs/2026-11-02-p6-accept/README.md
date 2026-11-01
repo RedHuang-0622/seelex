@@ -303,6 +303,16 @@ node --test (Get-ChildItem gui/frontend/dist/*.test.mjs | ForEach-Object FullNam
 
 ## 5. 一页结论
 
+> **⚠ 本节写于 2026-11-02 05:44，已过期，不要照它下结论。**
+>
+> 之后 land 的改动让其中多条事实失效：
+> - `arch-gate-repair`（`50eb2b49`）修掉了 7 条被 P0–P5 顶破的 e2e 门禁，"5 包红"的读数不再是当前状态；
+> - `store-root-shrink`（`b9555d68`）把 M10 根 store 允许清单从 13 收到 12；
+> - `ProtoVersion` 已从 4 升到 **5**，§5.1 里"四条逐字 `dev` / `proto v4`"**已不成立**（现为 `dev` / `proto v5`，4/4 实测见 §6）；
+> - §5.1 末行"`debug rpc --method board.state` 子命令与 loopback 端点都不存在（未实现）"**也已不成立**：2026-11-02 06:50 用 `seelex-hub --help` 实测到 `seelex-hub debug rpc --method <name> [--params <json>]` 与 `--debug-endpoint`（只环回）都已存在。
+>
+> **当前有效结论**见 §6（产物重建与 4/4 版本面）、§7（store 收缩的验收限度与留债）以及 leader 的收口说明。本节原文保留不改写——那是当时那一刻的真实证据来源，改它等于伪造审计。
+
 ### 5.1 已经可以机械验证通过的（我这轮亲手跑过）
 
 | §5 判据 | 结论 | 证据 |
