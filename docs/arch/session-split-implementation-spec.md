@@ -153,7 +153,7 @@ flowchart TB
 
 | id | 角色 | 内容 | 判据 |
 |---|---|---|---|
-| `wi-p4-remote-ports` | driver | 远端端口实现：`boot/frontend_tui.go` 的 `tuiDependencies` 换成经 hub 的实现（切分不变） | TUI 全程可用；`go list -deps` 断言不再 import 引擎装配 |
+| `wi-p4-remote-ports` | driver | 远端端口实现：`boot/frontend_tui.go` 的 `tuiDependencies` 换成经 hub 的实现（切分不变）。**2026-11-02 第一阶段由 `wi-p4-remote-ports` 落地**：新增 `driver/port`（只 import 标准库的端口 + 只读投影 DTO）与 `driver/hubclient`（`contract/hub` JSONL 上的实现，拨号/拆双工留在装配层），覆盖 3 个已有线上方法的端口（事件订阅 / `turn.on` / `turn.off`）+ `session.list`；`go list -deps ./driver/...` 传递闭包内无任何实现包。**未完成部分**：`tuiDependencies` 的切换被协议挡住——十个端口里 7 项没有线上方法（快照 / 历史翻页 / 补全 / 审批裁决 / 档位 / 队列 / 工具记录），其中 `interaction.answer` 只在契约表里、server 未实现；补法需扩协议并升 `contract/hub.ProtoVersion`，见 `docs/2026-11-02-driver-remote-ports/README.md` §3/§5 | TUI 全程可用；`go list -deps` 断言不再 import 引擎装配 |
 | `wi-p4-gui-tray` | driver | GUI 接入 + 托盘壳（`energye/systray` 独立 goroutine）+ `SingleInstanceLock` + `StartHidden`/`--tray` + 关窗二次确认 | 二次启动唤出首实例；`--tray` 无窗口；关窗有会话时出现确认；托盘"退出"走 `closeCoordinator` |
 | `wi-p4-build` | infra | 4 产物到 `dist/bin/` + 过渡薄启动器 + post-commit 策略（hub/sessiond 每次重建，GUI 按需） | 干净检出跑脚本 → 4 文件齐；旧路径仍可启动并打印迁移提示 |
 

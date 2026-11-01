@@ -1,0 +1,484 @@
+// Package hubclient 是 `driver/port` 在 hub 协议（JSONL over 命名管道 / 域套接字）
+// 上的实现：驱动只持有一条与板子的连接，全部数据来自帧，进程内不再有引擎。
+//
+// 依赖方向是这条包的全部意义：`driver/hubclient` 只 import 标准库 +
+// `contract/hub` + `driver/port`。**禁止** import `application/*`、`store/*`、
+// `backend/*`（包括 `application/hub/server` 那个 Dial）：传输与拆双工由装配层
+// （`boot/`）做好，用 `Link` 交进来。判据见 `test/driver_imports_test.go`。
+//
+// 为什么拆双工不在本包做：那是 Windows 命名管道的句柄复制细节（同一 poll.FD
+// 读写会踩共享偏移），属于装配层的平台知识，混进来就会把 `application/hub/server`
+// 拖进驱动二进制。
+package hubclient
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/driver/port"
+)
+
+// Link 是一条**已连上**的双工字节流。Read / Write 必须是各自独立的句柄
+// （Windows 上由装配层拆双工），本包不做拆分也不做拨号。
+type Link struct {
+	Read  io.Reader
+	Write io.Writer
+	// Close 关闭整条连接（含拆双工时复制的写句柄）；幂等由调用方保证。
+	Close func() error
+}
+
+// Options 是一次驱动连接的全部输入。
+type Options struct {
+	Link Link
+	// InstallID 由数据/状态目录派生（装配层算好传进来）；板子用它认安装。
+	InstallID string
+	// DriverID / Kind 写进 hello：板子据此决定这个驱动能收哪些帧。
+	DriverID string
+	Kind     string
+	// ExpectedHub 非空时板子先比对自身身份，不符回 HUB_MISMATCH（认错板子比
+	// 连不上更危险）。
+	ExpectedHub *contracthub.HubUPID
+	// CallTimeout 是一次命令等回执的上限（缺省 15s）。
+	CallTimeout time.Duration
+	// PushCap 是驱动侧推送队列容量（缺省 256）。满了丢最新并合成一条
+	// `local.gap`，绝不阻塞读循环——读循环一堵，板子那边的连接就会因为写超时
+	// 被判「对端不读」而摘订阅（P3 的背压判据）。
+	PushCap int
+	// Out 是诊断输出（缺省 io.Discard）。
+	Out io.Writer
+}
+
+// ErrClosed 表示连接已被任一端关闭。
+var ErrClosed = errors.New("hubclient: 连接已关闭")
+
+// ErrProtoMismatch 表示板子的协议版本与本二进制不同（D25：版本漂移显式失败）。
+var ErrProtoMismatch = errors.New("hubclient: 协议版本不匹配")
+
+// ErrObserverTaken 表示这条连接已经注册过观察者。
+var ErrObserverTaken = errors.New("hubclient: 本连接已注册过观察者")
+
+// Client 是一条驱动连接：命令面同步调用，推送面异步投递。
+type Client struct {
+	opts   Options
+	reader *contracthub.FrameReader
+	writer *contracthub.FrameWriter
+
+	mu      sync.Mutex
+	nextID  uint64
+	pending map[string]chan contracthub.Frame
+
+	pushes chan port.Push
+	done   chan struct{}
+
+	errMu sync.Mutex
+	err   error
+
+	// seen 是 (session_id → 已见过的最大推送 seq)：驱动按 D15 自己去重，
+	// 板子允许「至少一次」投递。
+	seenMu  sync.Mutex
+	seen    map[string]uint64
+	dropped uint64
+
+	// sendMu 保护「往 pushes 写」与「关 pushes」这对操作：两个 goroutine
+	// （读循环、Close 的调用方）同时动会踩到 send on closed channel。
+	sendMu     sync.Mutex
+	pushClosed bool
+
+	hub        contracthub.HubUPID
+	observerID string
+	obsMu      sync.Mutex
+}
+
+// 编译期断言：这个实现就是驱动端口的实现，不是另一套形状。
+var (
+	_ port.Catalog      = (*Client)(nil)
+	_ port.Turns        = (*Client)(nil)
+	_ port.Observations = (*Client)(nil)
+)
+
+// Dial 在已连上的 Link 上完成 hello 握手，交回可用的驱动连接。
+func Dial(opts Options) (*Client, error) {
+	if opts.Link.Read == nil || opts.Link.Write == nil {
+		return nil, errors.New("hubclient: Link 缺读或写侧（拆双工由装配层做）")
+	}
+	if opts.CallTimeout <= 0 {
+		opts.CallTimeout = 15 * time.Second
+	}
+	if opts.PushCap <= 0 {
+		opts.PushCap = 256
+	}
+	if opts.Out == nil {
+		opts.Out = io.Discard
+	}
+	if opts.Kind == "" {
+		opts.Kind = "tui"
+	}
+	client := &Client{
+		opts:    opts,
+		reader:  contracthub.NewFrameReader(opts.Link.Read),
+		writer:  contracthub.NewFrameWriter(opts.Link.Write),
+		pending: make(map[string]chan contracthub.Frame),
+		pushes:  make(chan port.Push, opts.PushCap),
+		done:    make(chan struct{}),
+		seen:    make(map[string]uint64),
+	}
+	go client.readLoop()
+	if err := client.handshake(); err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	return client, nil
+}
+
+// handshake 发 hello：**先握手再发任何命令**（板子对没握过手的连接一律按坏帧
+// 拒绝并断链）。
+func (c *Client) handshake() error {
+	params := struct {
+		InstallID   string               `json:"install_id"`
+		DriverID    string               `json:"driver_id,omitempty"`
+		Kind        string               `json:"kind,omitempty"`
+		ExpectedHub *contracthub.HubUPID `json:"expected_hub,omitempty"`
+	}{InstallID: c.opts.InstallID, DriverID: c.opts.DriverID, Kind: c.opts.Kind, ExpectedHub: c.opts.ExpectedHub}
+	reply, err := c.call(contracthub.MethodHello, params)
+	if err != nil {
+		return fmt.Errorf("hubclient: hello 失败: %w", err)
+	}
+	var welcome struct {
+		Hub   contracthub.HubUPID `json:"hub"`
+		Proto int                 `json:"proto_version"`
+		Time  string              `json:"server_time"`
+	}
+	if err := reply.DecodeResult(&welcome); err != nil {
+		return fmt.Errorf("hubclient: hello 回执无法解析: %w", err)
+	}
+	if welcome.Proto != contracthub.ProtoVersion {
+		return fmt.Errorf("%w: 板子 proto=%d，本驱动 proto=%d",
+			ErrProtoMismatch, welcome.Proto, contracthub.ProtoVersion)
+	}
+	c.hub = welcome.Hub
+	return nil
+}
+
+// Hub 返回握手时板子自报的身份。
+func (c *Client) Hub() contracthub.HubUPID { return c.hub }
+
+// Dropped 返回因本地队列满而丢掉的推送条数（0 = 流没有本地缺口）。
+func (c *Client) Dropped() uint64 {
+	c.seenMu.Lock()
+	defer c.seenMu.Unlock()
+	return c.dropped
+}
+
+// Err 返回连接级错误（读循环退出后一律非空）。
+func (c *Client) Err() error {
+	c.errMu.Lock()
+	defer c.errMu.Unlock()
+	return c.err
+}
+
+func (c *Client) setErr(err error) {
+	c.errMu.Lock()
+	if c.err == nil {
+		c.err = err
+	}
+	c.errMu.Unlock()
+}
+
+// call 发一条命令并等回执。
+func (c *Client) call(method string, params any) (contracthub.Frame, error) {
+	c.mu.Lock()
+	c.nextID++
+	id := fmt.Sprintf("d%d", c.nextID)
+	waiter := make(chan contracthub.Frame, 1)
+	c.pending[id] = waiter
+	c.mu.Unlock()
+
+	frame, err := contracthub.NewRequestFrame(id, method, params)
+	if err != nil {
+		c.forget(id)
+		return contracthub.Frame{}, err
+	}
+	if err := c.writer.WriteFrame(frame); err != nil {
+		c.forget(id)
+		return contracthub.Frame{}, fmt.Errorf("写 %s 失败: %w", method, err)
+	}
+	select {
+	case reply := <-waiter:
+		if reply.Error != nil {
+			return reply, reply.Error
+		}
+		return reply, nil
+	case <-c.done:
+		return contracthub.Frame{}, ErrClosed
+	case <-time.After(c.opts.CallTimeout):
+		c.forget(id)
+		return contracthub.Frame{}, fmt.Errorf("%s 等回执超时（%s）", method, c.opts.CallTimeout)
+	}
+}
+
+func (c *Client) forget(id string) {
+	c.mu.Lock()
+	delete(c.pending, id)
+	c.mu.Unlock()
+}
+
+// readLoop 是唯一的读者：响应按 id 配对，其余帧一律当推送。
+func (c *Client) readLoop() {
+	for {
+		frame, err := c.reader.ReadFrame()
+		if err != nil {
+			c.fail(err)
+			return
+		}
+		if frame.IsRequest() {
+			c.deliverPush(frame)
+			continue
+		}
+		c.mu.Lock()
+		waiter := c.pending[frame.ID]
+		delete(c.pending, frame.ID)
+		c.mu.Unlock()
+		if waiter != nil {
+			select {
+			case waiter <- frame:
+			default:
+			}
+		}
+	}
+}
+
+// fail 收尾：关 done 与推送通道，唤醒所有等待者。
+//
+// 关通道必须在 sendMu 里做：读循环可能正在 deliverPush 里往同一个通道写，
+// 直接 close 会 panic（send on closed channel）。
+func (c *Client) fail(err error) {
+	c.setErr(err)
+	c.sendMu.Lock()
+	alreadyClosed := c.pushClosed
+	if !alreadyClosed {
+		c.pushClosed = true
+	}
+	select {
+	case <-c.done:
+	default:
+		close(c.done)
+	}
+	if !alreadyClosed {
+		close(c.pushes)
+	}
+	c.sendMu.Unlock()
+}
+
+// sendPush 在「通道还活着」的前提下投递一条推送（非阻塞）。
+func (c *Client) sendPush(push port.Push) bool {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if c.pushClosed {
+		return false
+	}
+	select {
+	case c.pushes <- push:
+		return true
+	default:
+		return false
+	}
+}
+
+// deliverPush 把一条推送帧投进驱动队列：先去重（D15 至少一次），再按
+// 「满则丢最新」处理——丢最旧会在流中间挖洞，而洞是驱动无法察觉的。
+func (c *Client) deliverPush(frame contracthub.Frame) {
+	push := port.Push{Method: frame.Method, Params: append(json.RawMessage(nil), frame.Params...)}
+	var meta struct {
+		SessionID string `json:"session_id"`
+		Seq       uint64 `json:"seq"`
+	}
+	if len(frame.Params) > 0 {
+		_ = json.Unmarshal(frame.Params, &meta)
+	}
+	push.SessionID, push.Seq = meta.SessionID, meta.Seq
+
+	if push.Seq > 0 && push.SessionID != "" {
+		c.seenMu.Lock()
+		if last, ok := c.seen[push.SessionID]; ok && push.Seq <= last {
+			c.seenMu.Unlock()
+			return
+		}
+		c.seen[push.SessionID] = push.Seq
+		c.seenMu.Unlock()
+	}
+
+	if c.sendPush(push) {
+		return
+	}
+	// 队满（或通道已关）：丢这条，塞一条本地缺口标记（尽力而为）。
+	c.seenMu.Lock()
+	c.dropped++
+	dropped := c.dropped
+	c.seenMu.Unlock()
+	marker := port.Push{
+		Method: port.PushLocalGap,
+		Params: json.RawMessage(fmt.Sprintf(`{"dropped":%d,"lost_method":%q,"session_id":%q}`,
+			dropped, push.Method, push.SessionID)),
+	}
+	c.sendPush(marker)
+}
+
+// ListSessions 读会话列表（`session.list`）。
+func (c *Client) ListSessions(_ context.Context) ([]port.SessionSummary, error) {
+	reply, err := c.call(contracthub.MethodSessionList, struct{}{})
+	if err != nil {
+		return nil, err
+	}
+	var listed struct {
+		Sessions []contracthub.SessionEntry `json:"sessions"`
+		Count    int                        `json:"count"`
+	}
+	if err := reply.DecodeResult(&listed); err != nil {
+		return nil, fmt.Errorf("session.list 回执无法解析: %w", err)
+	}
+	summaries := make([]port.SessionSummary, 0, len(listed.Sessions))
+	for _, entry := range listed.Sessions {
+		busy := make([]string, 0, len(entry.BusyReasons)+len(entry.PinReasons))
+		for _, reason := range entry.BusyReasons {
+			busy = append(busy, string(reason))
+		}
+		for _, reason := range entry.PinReasons {
+			busy = append(busy, string(reason))
+		}
+		summaries = append(summaries, port.SessionSummary{
+			SessionID:    entry.SessionID,
+			Title:        entry.Title,
+			State:        string(entry.State),
+			LastSeq:      entry.LastSeq,
+			UpdatedAt:    entry.UpdatedAt,
+			LastActiveAt: entry.LastActiveAt,
+			BusyReasons:  busy,
+		})
+	}
+	return summaries, nil
+}
+
+// StartTurn 投一条输入（`turn.on`）；回执只表示受理（D16）。
+func (c *Client) StartTurn(_ context.Context, request port.TurnRequest) (port.TurnReceipt, error) {
+	params := struct {
+		SessionID   string `json:"session_id"`
+		ClientMsgID string `json:"client_msg_id,omitempty"`
+		Input       struct {
+			Text        string   `json:"text"`
+			Attachments []string `json:"attachments,omitempty"`
+		} `json:"input"`
+	}{SessionID: request.SessionID, ClientMsgID: request.ClientMsgID}
+	params.Input.Text = request.Text
+	params.Input.Attachments = request.Attachments
+	reply, err := c.call(contracthub.MethodTurnOn, params)
+	if err != nil {
+		return port.TurnReceipt{}, err
+	}
+	var result contracthub.TurnOnResult
+	if err := reply.DecodeResult(&result); err != nil {
+		return port.TurnReceipt{}, fmt.Errorf("turn.on 回执无法解析: %w", err)
+	}
+	return port.TurnReceipt{Accepted: result.Accepted, TurnID: result.TurnID, Seq: result.Seq}, nil
+}
+
+// StopTurn 中止一次回合（`turn.off`）；同样只表示受理。
+func (c *Client) StopTurn(_ context.Context, request port.StopRequest) (port.StopReceipt, error) {
+	params := struct {
+		SessionID   string `json:"session_id"`
+		ClientMsgID string `json:"client_msg_id,omitempty"`
+		TurnID      string `json:"turn_id,omitempty"`
+		Mode        string `json:"mode,omitempty"`
+	}{SessionID: request.SessionID, ClientMsgID: request.ClientMsgID, TurnID: request.TurnID, Mode: request.Mode}
+	reply, err := c.call(contracthub.MethodTurnOff, params)
+	if err != nil {
+		return port.StopReceipt{}, err
+	}
+	var result struct {
+		Accepted bool   `json:"accepted"`
+		Seq      uint64 `json:"seq"`
+	}
+	if err := reply.DecodeResult(&result); err != nil {
+		return port.StopReceipt{}, fmt.Errorf("turn.off 回执无法解析: %w", err)
+	}
+	return port.StopReceipt{Accepted: result.Accepted, Seq: result.Seq}, nil
+}
+
+// Observe 注册观察者（`observer.register`）并交回推送通道。
+//
+// 注册成功的**第一帧**由板子推 `synced`（可能夹着 `replay`），驱动应先看到它
+// 再认为流已就绪；本实现不替调用方吞掉这一帧。
+func (c *Client) Observe(_ context.Context, options port.ObservationOptions) (<-chan port.Push, error) {
+	if options.ObserverID == "" || options.DriverID == "" || options.Kind == "" {
+		return nil, errors.New("hubclient: observer_id / driver_id / kind 都是必填（板子会拒绝空值）")
+	}
+	c.obsMu.Lock()
+	if c.observerID != "" {
+		c.obsMu.Unlock()
+		return nil, ErrObserverTaken
+	}
+	c.obsMu.Unlock()
+
+	params := struct {
+		ObserverID  string   `json:"observer_id"`
+		DriverID    string   `json:"driver_id"`
+		Kind        string   `json:"kind"`
+		SessionIDs  []string `json:"session_ids,omitempty"`
+		ProjectRoot string   `json:"project_root,omitempty"`
+		Kinds       []string `json:"kinds,omitempty"`
+		QueueCap    int      `json:"queue_cap,omitempty"`
+		FromCursor  uint64   `json:"from_cursor,omitempty"`
+	}{
+		ObserverID: options.ObserverID, DriverID: options.DriverID, Kind: options.Kind,
+		QueueCap: options.QueueCap, FromCursor: options.FromCursor,
+	}
+	if len(options.SessionIDs) > 0 {
+		params.SessionIDs = options.SessionIDs
+	}
+	params.ProjectRoot = options.ProjectRoot
+	if _, err := c.call(contracthub.MethodObserverRegister, params); err != nil {
+		return nil, err
+	}
+	c.obsMu.Lock()
+	c.observerID = options.ObserverID
+	c.obsMu.Unlock()
+	return c.pushes, nil
+}
+
+// Ack 回报已消费到的 cursor（`observer.ack`）。
+func (c *Client) Ack(_ context.Context, cursors map[string]uint64) error {
+	c.obsMu.Lock()
+	observerID := c.observerID
+	c.obsMu.Unlock()
+	if observerID == "" {
+		return errors.New("hubclient: 还没注册观察者就 ack")
+	}
+	_, err := c.call(contracthub.MethodObserverAck, struct {
+		ObserverID string            `json:"observer_id"`
+		Cursors    map[string]uint64 `json:"cursors"`
+	}{ObserverID: observerID, Cursors: cursors})
+	return err
+}
+
+// Close 注销观察者（尽力而为）并关闭连接；幂等。
+func (c *Client) Close() error {
+	c.obsMu.Lock()
+	observerID := c.observerID
+	c.observerID = ""
+	c.obsMu.Unlock()
+	if observerID != "" {
+		_, _ = c.call(contracthub.MethodObserverUnreg, struct {
+			ObserverID string `json:"observer_id"`
+		}{ObserverID: observerID})
+	}
+	c.fail(ErrClosed)
+	if c.opts.Link.Close != nil {
+		return c.opts.Link.Close()
+	}
+	return nil
+}
