@@ -1,0 +1,257 @@
+package hub
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// 索引项校验判据（Go 侧 sentinel，不属于线上 13 个协议错误码）。
+var (
+	ErrMissingObserverID      = errors.New("hub: missing observer_id")
+	ErrMissingDriverID        = errors.New("hub: missing driver_id")
+	ErrMissingObserverKind    = errors.New("hub: missing observer kind")
+	ErrInvalidQueueCap        = errors.New("hub: observer queue_cap must be positive")
+	ErrUnknownSessionState    = errors.New("hub: unknown session state")
+	ErrUnknownBusyReason      = errors.New("hub: unknown busy/pin reason")
+	ErrInvalidSubsessionCount = errors.New("hub: subsession_count must not be negative")
+)
+
+// SessionState 是会话宿主的状态机取值（docs/arch/session-process-split.md §2.2）。
+//
+//	Dormant → Starting → Active ⇄ Idle → Stopping → Dormant
+//	Starting/Active 失败 → Crashed（非终态，接管即 epoch+1）
+//
+// 状态只影响调度，不影响写权；写权只由 Lease 决定。
+type SessionState string
+
+// 会话状态取值。与设计文档逐字一致。
+const (
+	SessionStateDormant  SessionState = "dormant"
+	SessionStateStarting SessionState = "starting"
+	SessionStateActive   SessionState = "active"
+	SessionStateIdle     SessionState = "idle"
+	SessionStateCrashed  SessionState = "crashed"
+	SessionStateStopping SessionState = "stopping"
+)
+
+// SessionStates 返回全部合法状态（按状态机顺序）。
+func SessionStates() []SessionState {
+	return []SessionState{
+		SessionStateDormant,
+		SessionStateStarting,
+		SessionStateActive,
+		SessionStateIdle,
+		SessionStateCrashed,
+		SessionStateStopping,
+	}
+}
+
+// IsKnown 判断状态是否是契约内的取值（未知状态必须显式拒绝，不得当"空闲"）。
+func (s SessionState) IsKnown() bool {
+	for _, known := range SessionStates() {
+		if s == known {
+			return true
+		}
+	}
+	return false
+}
+
+// BusyReason 是"不可淘汰"的理由（决策 D14 / 设计 §3.1 的 PinReason 词表）。
+//
+// 任一存在即不可被 LRU 淘汰：淘汰会杀掉正在跑的活，或让决策点消失。
+type BusyReason string
+
+// 五条 busy 理由，与决策 D14 逐字一致。
+const (
+	BusyReasonTurnActive       BusyReason = "turn_active"
+	BusyReasonBackgroundJobs   BusyReason = "background_jobs"
+	BusyReasonAwaitingApproval BusyReason = "awaiting_approval"
+	BusyReasonSubsessionAlive  BusyReason = "subsession_alive"
+	BusyReasonUserPinned       BusyReason = "user_pinned"
+)
+
+// BusyReasons 返回全部五条 busy 理由（按决策 D14 顺序）。
+//
+// 注意 user_pinned 同时是 busy 理由与 pin 来源：语义上"用户钉住"即不可淘汰。
+func BusyReasons() []BusyReason {
+	return []BusyReason{
+		BusyReasonTurnActive,
+		BusyReasonBackgroundJobs,
+		BusyReasonAwaitingApproval,
+		BusyReasonSubsessionAlive,
+		BusyReasonUserPinned,
+	}
+}
+
+// IsKnown 判断理由是否是契约词表内的取值。
+func (b BusyReason) IsKnown() bool {
+	for _, known := range BusyReasons() {
+		if b == known {
+			return true
+		}
+	}
+	return false
+}
+
+// PinReason 是"会话被固定（pin）"的来源。当前与 busy 词表同源：
+// 审批挂起（awaiting_approval）与用户手钉（user_pinned）也会 pin 住会话。
+type PinReason = BusyReason
+
+// PinReason 词表别名常量。
+const (
+	PinReasonAwaitingApproval = BusyReasonAwaitingApproval
+	PinReasonUserPinned       = BusyReasonUserPinned
+)
+
+// ObservationFilter 是观察者的订阅范围：给定 session_ids 或 project_root，
+// 两者都为空表示"全部会话"。空 session_ids 与 nil 语义相同。
+type ObservationFilter struct {
+	SessionIDs  []string `json:"session_ids,omitempty"`
+	ProjectRoot string   `json:"project_root,omitempty"`
+}
+
+// Matches 判断某会话是否落在订阅范围内（纯谓词，不做排序/缓存）。
+func (f ObservationFilter) Matches(sessionID, projectRoot string) bool {
+	if f.ProjectRoot != "" && f.ProjectRoot != projectRoot {
+		return false
+	}
+	if len(f.SessionIDs) == 0 {
+		return true
+	}
+	for _, candidate := range f.SessionIDs {
+		if candidate == sessionID {
+			return true
+		}
+	}
+	return false
+}
+
+// Observation 是一条观察者注册（决策 D15：观察者模式，禁止轮询）。
+//
+// 字段语义：
+//   - Kind：驱动种类（gui/tui/bot/dot/debug），决定它能收哪些帧；
+//   - Kinds：订阅的推送种类（event/session_state/board_event/...），空表示全部；
+//   - QueueCap：有界队列容量，队满丢最新并推 gap；
+//   - Cursors：每会话已确认的 seq（至少一次 + 客户端按 (session_id,seq) 去重）；
+//   - FromCursor：重连时的补播起点（replay → synced）。
+type Observation struct {
+	ObserverID string            `json:"observer_id"`
+	DriverID   string            `json:"driver_id"`
+	Kind       string            `json:"kind"`
+	Kinds      []string          `json:"kinds,omitempty"`
+	Filter     ObservationFilter `json:"filter"`
+	QueueCap   int               `json:"queue_cap"`
+	Cursors    map[string]uint64 `json:"cursors,omitempty"`
+	FromCursor uint64            `json:"from_cursor,omitempty"`
+}
+
+// Validate 校验注册形状：id/driver/kind 必填，QueueCap 必须为正（0 会被读成"无界"）。
+func (o Observation) Validate() error {
+	if strings.TrimSpace(o.ObserverID) == "" {
+		return fmt.Errorf("hub: observation: %w", ErrMissingObserverID)
+	}
+	if strings.TrimSpace(o.DriverID) == "" {
+		return fmt.Errorf("hub: observation: %w", ErrMissingDriverID)
+	}
+	if strings.TrimSpace(o.Kind) == "" {
+		return fmt.Errorf("hub: observation: %w", ErrMissingObserverKind)
+	}
+	if o.QueueCap <= 0 {
+		return fmt.Errorf("hub: observation queue_cap=%d: %w", o.QueueCap, ErrInvalidQueueCap)
+	}
+	return nil
+}
+
+// Subscribes 判断观察者是否订阅了某种推送。
+func (o Observation) Subscribes(kind string) bool {
+	if len(o.Kinds) == 0 {
+		return true
+	}
+	for _, candidate := range o.Kinds {
+		if candidate == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// Clone 深拷贝观察者（切片与游标表），避免实现方与调用方共享可变状态。
+func (o Observation) Clone() Observation {
+	clone := o
+	clone.Kinds = append([]string(nil), o.Kinds...)
+	clone.Filter = ObservationFilter{
+		SessionIDs:  append([]string(nil), o.Filter.SessionIDs...),
+		ProjectRoot: o.Filter.ProjectRoot,
+	}
+	if o.Cursors != nil {
+		clone.Cursors = make(map[string]uint64, len(o.Cursors))
+		for sessionID, seq := range o.Cursors {
+			clone.Cursors[sessionID] = seq
+		}
+	}
+	return clone
+}
+
+// SessionEntry 是控制板索引里的一行（索引是**派生**数据：与 store 不一致时以
+// store 为准并自愈，因此这里只放可从 store 重建的字段）。
+type SessionEntry struct {
+	SessionID       string       `json:"session_id"`
+	UPID            UPID         `json:"upid"`
+	State           SessionState `json:"state"`
+	Title           string       `json:"title"`
+	UpdatedAt       time.Time    `json:"updated_at"`
+	LastActiveAt    time.Time    `json:"last_active_at"`
+	BusyReasons     []BusyReason `json:"busy_reasons,omitempty"`
+	PinReasons      []PinReason  `json:"pin_reasons,omitempty"`
+	SubsessionCount int          `json:"subsession_count"`
+}
+
+// Validate 校验索引行的形状：会话 ID 必须与 UPID 同源，状态必须在词表内，
+// busy/pin 理由不得出现词表外的取值（否则淘汰判定会静默放行）。
+func (e SessionEntry) Validate() error {
+	if strings.TrimSpace(e.SessionID) == "" {
+		return fmt.Errorf("hub: session entry: %w", ErrMissingSessionID)
+	}
+	if !e.UPID.IsZero() {
+		if err := e.UPID.Validate(); err != nil {
+			return fmt.Errorf("hub: session entry: %w", err)
+		}
+		if e.UPID.SessionID != e.SessionID {
+			return fmt.Errorf("hub: session entry session=%q upid.session_id=%q: %w",
+				e.SessionID, e.UPID.SessionID, ErrLeaseSessionMismatch)
+		}
+	}
+	if !e.State.IsKnown() {
+		return fmt.Errorf("hub: session entry state=%q: %w", e.State, ErrUnknownSessionState)
+	}
+	for _, reason := range e.BusyReasons {
+		if !reason.IsKnown() {
+			return fmt.Errorf("hub: session entry busy reason=%q: %w", reason, ErrUnknownBusyReason)
+		}
+	}
+	for _, reason := range e.PinReasons {
+		if !reason.IsKnown() {
+			return fmt.Errorf("hub: session entry pin reason=%q: %w", reason, ErrUnknownBusyReason)
+		}
+	}
+	if e.SubsessionCount < 0 {
+		return fmt.Errorf("hub: session entry subsession_count=%d: %w",
+			e.SubsessionCount, ErrInvalidSubsessionCount)
+	}
+	return nil
+}
+
+// Busy 判断索引行当前是否不可淘汰（任一 busy 理由或任一 pin 理由）。
+func (e SessionEntry) Busy() bool {
+	return len(e.BusyReasons) > 0 || len(e.PinReasons) > 0
+}
+
+// Clone 深拷贝索引行（切片），供实现方在锁外返回。
+func (e SessionEntry) Clone() SessionEntry {
+	clone := e
+	clone.BusyReasons = append([]BusyReason(nil), e.BusyReasons...)
+	clone.PinReasons = append([]PinReason(nil), e.PinReasons...)
+	return clone
+}
