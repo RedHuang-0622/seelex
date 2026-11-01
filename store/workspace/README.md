@@ -123,6 +123,33 @@ flowchart LR
   `WorkspaceTree`/`WorkspaceFileCount`/`WorkspaceGitLog`/`WorkspaceChanges`/
   `WorkspaceGitCommitDetail`/`WorkspaceFileContent`/`WorkspaceGitCommitFileContent`。
 
+## 只读 unified diff 通道（gitdiff.go）—— HITL 证据面 H1
+
+元数据面（`GitChanges`）不下发补丁，这是刻意的：它被反复调用，一次列改动不该变成拖一遍
+全文。人要**看** diff 时走这条按需通道（`docs/arch/hitl-control-plane.md` §H1）：审批卡
+「改动可以直接看到 diff，不用先同意再去看文件」，review chip 的「看 diff」入口也是它——
+两个落点、一条通道、一个渲染器（前端 `gui/frontend/dist/diff-view.js`）。
+
+- `GitDiff(root, query)`：`query.Targets` 是工作区相对路径（+ 可选 `OldPath`，重命名两侧
+  都在 pathspec 里才配得上对，否则一次改名会读成"新增"）；单次最多
+  `dto.DiffMaxTargets`(10) 条，超出截到上限并置 `Truncated`。
+- 基准说清（`Origin`）：有提交时 `git --no-pager -c core.quotepath=false diff HEAD
+  --no-color --unified=3 -M -- <path>`（暂存与未暂存合成一条"相对上次提交改了什么"；
+  `core.quotepath=false` 让中文路径不被转成八进制）；仓库还没有提交时退回
+  `git diff --cached`（`index`）；未跟踪文件用 `git diff --no-index -- /dev/null <path>`
+  （`untracked`，基准是空文件；退出码 1 表示"有差异"，不是失败）。
+- 可见性边界与读取通道**同一条**（`sanitizeWorkspaceRelPath`：相对路径 + containment、忽略
+  目录、敏感文件名）：被拦下的目标不展示、计入 `Result.Filtered`，面板显式写"另有 N 条未
+  展示"，不静默省略。原路径同样要过边界——只拦一半会让旧路径从补丁头漏出去。
+- 截断显式：每条 diff 有字节上限（默认 256 KiB / 硬 1 MiB，读端有界，大补丁不进内存）与
+  行数上限（默认 2000 / 硬 20000）。撞上限置 `WorkspaceDiffFile.Truncated`，裁剪点永远落
+  在**行边界**上（半行补丁比没有补丁更误导人）。
+- 二进制：git 只给一行 `Binary files ... differ`，`Binary=true`（这一行是纯 ASCII，二进制
+  探测看不出来，必须按标记认）。
+- Repo 实现 `contract.WorkspaceDiffPort`（**optional** 端口：只读宿主没有 diff 面时应用层给出
+  「后端不支持 diff」的显式文案，而不是让元数据端口被动升级成带正文的通道）；GUI Bridge 暴露
+  `WorkspaceDiff(repo, query)`。
+
 ## 仓库发现（gitrepos.go）——多仓库 git 的发现端
 
 一个工作区根下可能有多棵互不相干的仓库（根本身是仓库 / 若干子目录各自是仓库 /
@@ -327,6 +354,13 @@ limit 截断，并有真实 git 仓库的集成用例（改动/暂存/删除/重
 - `func decodeBase64(t *testing.T, encoded string) string`
 - `func decodeBase64Bytes(t *testing.T, encoded string) []byte`
 
+### gitdiff.go
+
+只读 unified diff 通道（HITL 证据面 H1）：按路径拉 git 原样补丁，与元数据面
+（`gitchanges.go`）分工——后者永不带正文。可见性边界复用 `sanitizeWorkspaceRelPath`，
+被拦下的目标计入 `Filtered`；字节/行数上限置 `Truncated`。实现
+`contract.WorkspaceDiffPort`（optional）。
+
 ### gitlog.go
 
 - `func (r *Repo) GitLog(root string, limit int) (dto.GitLogResult, error)` — GitLog 返回 workspace root 内最近 limit 条提交（含父提交拓扑）。
@@ -487,3 +521,4 @@ limit 截断，并有真实 git 仓库的集成用例（改动/暂存/删除/重
 - `func TestWriteFileRejectsBinaryTargets(t *testing.T)`
 - `func TestWriteFileRejectsOversizeContent(t *testing.T)`
 - `func TestWriteFileMissingRoot(t *testing.T)`
+

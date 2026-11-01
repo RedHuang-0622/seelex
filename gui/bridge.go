@@ -1336,6 +1336,16 @@ func (bridge *Bridge) WorkspaceChanges(repo string, limit int) (dto.WorkspaceCha
 	return bridge.deps.WorkspaceCatalog.Changes(repo, limit)
 }
 
+// WorkspaceDiff 转发指定仓库的**只读 unified diff** 拉取（HITL 证据面 H1）：
+// 审批卡与 review chip 共用这一条通道。repo 口径同 WorkspaceChanges；targets 是
+// 工作区相对路径（+ 可选原路径，重命名两侧都要给才配得上对）。可见性边界
+// （containment / 忽略目录 / 敏感文件名）与字节·行数预算在 workspace 层统一裁决：
+// 被拦下的条目计入 Result.Filtered（面板显式说"另有 N 条未展示"），超预算的条目
+// 置 Truncated（不静默截半截）。**diff 正文不进快照**，只有按需拉取这一条路。
+func (bridge *Bridge) WorkspaceDiff(repo string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error) {
+	return bridge.deps.WorkspaceCatalog.Diff(repo, query)
+}
+
 // WorkspaceGitCommitDetail 转发指定仓库某个提交的改动文件清单（提交记录「点开
 // 某一条」数据源；只读元数据——状态/路径/重命名原路径/±行数，不含 diff 或文件
 // 内容；非 git 仓库返回 Result.Error 供面板显示错误态）。

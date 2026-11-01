@@ -175,7 +175,7 @@ func (broker *ApprovalBroker) Request(ctx context.Context, request ApprovalReque
 	if request.ID == "" {
 		request.ID = fmt.Sprintf("approval-%d", time.Now().UnixNano())
 	}
-	interaction := Interaction{ID: request.ID, SessionID: request.SessionID, Kind: "approval", Title: "操作审批", Question: request.Question, Risk: request.Risk, ToolName: request.ToolName, Preview: request.Preview, Options: append([]InteractionOption(nil), request.Options...), OpenedAt: time.Now(), Timeout: request.Timeout}
+	interaction := Interaction{ID: request.ID, SessionID: request.SessionID, Kind: "approval", Title: "操作审批", Question: request.Question, Risk: request.Risk, ToolName: request.ToolName, Preview: request.Preview, DiffPaths: append([]string(nil), request.DiffPaths...), Options: append([]InteractionOption(nil), request.Options...), OpenedAt: time.Now(), Timeout: request.Timeout}
 	pending := &approvalPending{interaction: interaction, sessionID: request.SessionID, result: make(chan ApprovalDecision, 1)}
 	broker.mu.Lock()
 	if request.PermissionRequest && broker.permissionAutoApprovedLocked(request.SessionID) {
@@ -309,6 +309,9 @@ func (broker *ApprovalBroker) PendingBySession(sessionID string) []model.Interac
 
 func cloneInteraction(interaction model.Interaction) model.Interaction {
 	interaction.Options = append([]model.InteractionOption(nil), interaction.Options...)
+	// DiffPaths 是指针以外唯一被多方共享的切片：待批快照读者与事件载荷不能共享
+	// 同一份底层数组（谁顺手 append 一下，另一个读者就看到半条数据）。
+	interaction.DiffPaths = append([]string(nil), interaction.DiffPaths...)
 	return interaction
 }
 

@@ -146,6 +146,27 @@ func (application *Application) CommitDetail(repo, hash string, limit int) (dto.
 	return treePort.GitCommitDetail(root, hash, limit)
 }
 
+// Diff pulls read-only unified diffs for the requested paths in one repository.
+// It is the on-demand evidence channel (HITL H1): the metadata surface
+// (Changes) never carries patch bytes, so whoever wants to *see* a diff asks
+// here. Visibility (containment, sensitive names) and the byte/line budgets are
+// enforced by the port; a host without the diff capability says so explicitly
+// instead of silently returning empty bodies.
+func (application *Application) Diff(repo string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error) {
+	port, root, err := application.workspaceRepoPort(repo)
+	if err != nil {
+		return dto.WorkspaceDiffResult{}, err
+	}
+	diffPort, ok := port.(contract.WorkspaceDiffPort)
+	if !ok {
+		return dto.WorkspaceDiffResult{
+			Diffs: []dto.WorkspaceDiffFile{},
+			Error: "worktree: workspace backend does not support diff",
+		}, nil
+	}
+	return diffPort.GitDiff(root, query)
+}
+
 // CommitFileContent reads one file from a commit's git object data.
 func (application *Application) CommitFileContent(repo, hash, relPath string, limit int64) (dto.FileContent, error) {
 	port, root, err := application.workspaceRepoPort(repo)
