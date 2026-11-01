@@ -313,6 +313,12 @@ func (a *HubApp) Server() *hubsrv.Server { return a.server }
 // Index 返回装配进来的会话索引（P2 起宿主注册要往里写行）。
 func (a *HubApp) Index() apphub.SessionIndex { return a.index }
 
+// Journal 返回装配的事件库（nil = 未装配）。
+//
+// 读面用途仅限诊断与判据：崩溃接管的"时间线无空洞"要能从盘上复核（`Tail`），
+// 而不是只看推送过什么。写面仍然只走协议（host.append），不从装配层直插。
+func (a *HubApp) Journal() apphub.EventJournal { return a.journal }
+
 // HubSelfCheck 只做参数与身份校验：不抢单实例锁、不发布 endpoint、不起监听端。
 //
 // 存在的理由：`--version` / `--health` 必须能在「另一个 hub 正跑着」的时候照常返回。

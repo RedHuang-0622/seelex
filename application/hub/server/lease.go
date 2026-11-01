@@ -184,6 +184,13 @@ type hostRegisterResult struct {
 	Registered bool `json:"registered"`
 	// EpochAssigned 为 true 表示 epoch 由 store 新分配（请求里带的是 0）。
 	EpochAssigned bool `json:"epoch_assigned"`
+	// PreviousEpoch 是上一任占用的期号（0 = 这个会话还没有过写者）。
+	PreviousEpoch uint64 `json:"previous_epoch,omitempty"`
+	// Takeover 为 true 表示这一次是**接管**（上一任期号 +1），而不是首次注册/幂等续约。
+	Takeover bool `json:"takeover,omitempty"`
+	// InterruptedTurns 是板在本次接管里补写成 `turn.interrupted` 的回合（wi-p2-recover）。
+	// 宿主把它打进日志：崩溃现场与时间线补写是两件不同的事实，运维要能对上。
+	InterruptedTurns []string `json:"interrupted_turns,omitempty"`
 	// LeaseTTLMS / HeartbeatIntervalMS 让宿主不必把 TTL 常量抄一份（抄一份就会漂移）。
 	LeaseTTLMS          int64  `json:"lease_ttl_ms"`
 	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
@@ -191,7 +198,8 @@ type hostRegisterResult struct {
 }
 
 // handleHostRegister 申请写权：冲突 → LEASE_HELD（错误体带当前持有者），
-// 旧 epoch → EPOCH_STALE；授予成功则向同会话的旧持有者推 lease_revoked。
+// 旧 epoch → EPOCH_STALE；授予成功则向同会话的旧持有者推 lease_revoked，
+// 并在本次授予是"接管"时补写上一任留下的未完成回合（wi-p2-recover）。
 func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	arbiter, refused := s.leaseArbiter()
 	if refused != nil {
@@ -208,6 +216,11 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 			"upid 四段缺一不可（session_id / pid / started_at；epoch 可由 store 分配，传 0）")
 	}
 	now := s.opts.Now().UTC()
+	// 上一任是谁、什么时候到期的：这两个读数只用于**解释**（日志/回执）与
+	// "这一版是不是接管"的判定，不参与授予。授予的唯一依据仍是 Acquire。
+	// `Current` 的契约是过期也把旧行交回来（配 ErrLeaseNotFound），所以这里既能
+	// 拿到 PreviousEpoch，也能拿到"它已经过期了"这件事。
+	previous, _ := arbiter.Current(ctx, upid.SessionID)
 	candidate := contracthub.Lease{
 		SessionID: upid.SessionID,
 		Epoch:     upid.Epoch,
@@ -223,16 +236,26 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	revoked := s.bindHost(conn, lease, now)
 	s.pushLeaseRevoked(revoked, lease)
 	s.noteHostRegistered(ctx, lease)
-	s.logf("host.register ok: session=%s epoch=%d pid=%d",
-		lease.SessionID, lease.Epoch, lease.UPID.PID)
-	return &hostRegisterResult{
+	result := &hostRegisterResult{
 		Lease:               lease,
 		Registered:          true,
 		EpochAssigned:       upid.Epoch == 0,
+		PreviousEpoch:       previous.Epoch,
+		Takeover:            takeoverWasTakenOver(previous, lease),
 		LeaseTTLMS:          LeaseTTL.Milliseconds(),
 		HeartbeatIntervalMS: HeartbeatInterval.Milliseconds(),
 		ServerTime:          now.Format(time.RFC3339Nano),
-	}, nil
+	}
+	// 崩溃接管：只有"新的一届"（请求带 0，store 分配了新期号）才可能换了写者。
+	// 同一段运行的幂等续约会走到这里但找不到未完成回合（补写是幂等的：
+	// interrupted 一旦落盘，那一轮就结案了），所以不需要额外的去重状态。
+	if upid.Epoch == 0 {
+		record := s.recoverAfterTakeover(ctx, lease, previous, len(revoked))
+		result.InterruptedTurns = record.Interrupted
+	}
+	s.logf("host.register ok: session=%s epoch=%d pid=%d takeover=%v interrupted=%v",
+		lease.SessionID, lease.Epoch, lease.UPID.PID, result.Takeover, result.InterruptedTurns)
+	return result, nil
 }
 
 // hostHeartbeatParams 是宿主心跳：upid 里带着它以为的 epoch（用于 fencing）。

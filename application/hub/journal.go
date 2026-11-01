@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
 // JournalEntry 是一条要落盘的宿主事件。
@@ -51,6 +53,16 @@ type EventJournal interface {
 	Append(ctx context.Context, entries []JournalEntry) ([]uint64, error)
 	// LastSeq 返回某会话最后一条落盘序号（0 = 还没有）。
 	LastSeq(ctx context.Context, sessionID string) (uint64, error)
+	// Tail 返回某会话已落盘的全部宿主事件（按落盘 seq 升序）。
+	//
+	// 存在的理由只有一个：**崩溃接管要知道哪些回合没有结局**（wi-p2-recover）。
+	// 判定必须有读面，否则接管方只能"猜上一任跑没跑完"，而猜错的两种方向
+	// 一次是不可逆的（把半截输出当成功 / 把完整回合抹成中断）。
+	//
+	// 实现纪律：只返回**本端口写进去的**行（同一份日志里其它子系统的执行事实
+	// 不属于回合时间线，跳过即可）；读不出来必须返回错误，不得返回空切片冒充
+	// "这个会话没有事件"——后者会让接管方以为"不用标 interrupted"。
+	Tail(ctx context.Context, sessionID string) ([]contracthub.JournalEvent, error)
 }
 
 // MemoryJournal 是 EventJournal 的内存实现。
@@ -104,6 +116,23 @@ func (m *MemoryJournal) LastSeq(_ context.Context, sessionID string) (uint64, er
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.seqs[sessionID], nil
+}
+
+// Tail 实现 EventJournal：按落盘顺序交出该会话的宿主事件。
+//
+// seq 由 `Append` 按"每会话从 1 起、逐条 +1"分配，所以行下标 +1 就是它的 seq；
+// 不额外存一份 seq 切片，也就不会出现"切片与行不对齐"这种自造故障。
+func (m *MemoryJournal) Tail(_ context.Context, sessionID string) ([]contracthub.JournalEvent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := m.rows[sessionID]
+	out := make([]contracthub.JournalEvent, 0, len(rows))
+	for index, row := range rows {
+		out = append(out, contracthub.JournalEvent{
+			Seq: uint64(index + 1), Kind: row.Kind, At: row.At, Payload: row.Payload,
+		})
+	}
+	return out, nil
 }
 
 // LastSeqOf 返回某会话最后一条落盘序号（测试断言的便捷读法）。

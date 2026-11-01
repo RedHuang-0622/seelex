@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -78,6 +79,45 @@ func (j *hostEventJournal) LastSeq(ctx context.Context, sessionID string) (uint6
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.lastLocked(ctx, sessionID)
+}
+
+// Tail 实现 apphub.EventJournal：从盘上读回该会话的回合时间线（按 seq 升序）。
+//
+// 过滤纪律（判据是"时间线无空洞"，不是"文件里每一行都算"）：
+//   - 同一份 `framework-events.json` 里也有**运行时执行事实**（宿主进程自己写的），
+//     它们解不成 HostEvent；解不出或 kind 不在词表内的一律跳过，不冒充回合事件；
+//   - 读失败要如实返回错误：空切片会被接管方读成"这个会话没有事件，不用标
+//     interrupted"，而真相可能是盘读不出来。
+func (j *hostEventJournal) Tail(ctx context.Context, sessionID string) ([]contracthub.JournalEvent, error) {
+	entries, err := j.router.ReadFrameworkEventsWorkspace(ctx, "", sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("boot: 读会话 %q 事件时间线失败: %w", sessionID, err)
+	}
+	events := make([]contracthub.JournalEvent, 0, len(entries))
+	var last uint64
+	for _, entry := range entries {
+		var event contracthub.HostEvent
+		if err := json.Unmarshal(entry.Payload, &event); err != nil {
+			continue // 不是宿主事件（运行时执行事实），不属于回合时间线
+		}
+		if !contracthub.IsHostEventKind(event.Kind) {
+			continue
+		}
+		events = append(events, contracthub.JournalEvent{
+			Seq: entry.Seq, Kind: event.Kind, At: event.At, Payload: event.Payload,
+		})
+		if entry.Seq > last {
+			last = entry.Seq
+		}
+	}
+	sort.SliceStable(events, func(i, k int) bool { return events[i].Seq < events[k].Seq })
+	// 顺手把 seq 尾对齐到盘上事实：`last` 是缓存，盘是真相，这里只允许往上抬。
+	j.mu.Lock()
+	if last > j.last[sessionID] {
+		j.last[sessionID] = last
+	}
+	j.mu.Unlock()
+	return events, nil
 }
 
 // lastLocked 取（并缓存）某会话最后一条落盘序号。调用方必须持有 j.mu。
