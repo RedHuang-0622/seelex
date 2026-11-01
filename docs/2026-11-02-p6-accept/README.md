@@ -53,6 +53,34 @@ Start-Process -FilePath 'G:\Program\go\seelex\dist\bin\<artifact>' -ArgumentList
 
 因此：§5 第 9 条要等 `wi-p6-headless` 的 `debug rpc` 子命令 + loopback 端点落地后才能机械复核。**我没有用“起一个 hub 再用别的客户端打管道”来冒充这条判据**。
 
+### 2.1 leader 补记（2026-11-02 06:50）：这条判据**现已成立**
+
+`wi-p6-headless` 落地后，子命令与环回端点都存在了。我用**隔离实例**验证——独立 `--state-dir` 与独立 `--pipe-path`，不碰任何在用 hub，也不与 teammate 的测试抢管道：
+
+```powershell
+$sd = "$env:TEMP\hub-selfcheck-<rand>"
+seelex-hub.exe --state-dir $sd --pipe-path \\.\pipe\seelex-hub-selfcheck-<rand> --debug-endpoint 127.0.0.1:0
+```
+
+`hub.endpoint.json` 随即出现 `debug_endpoint`（`--debug-endpoint` 缺省不开时该字段不存在，与 `--help` 一致）：
+
+```json
+{ "pipe": "\\\\.\\pipe\\seelex-hub-selfcheck-a3b1cd6f", "pid": 16048,
+  "boot_id": "boot-2026-10-31T11:19:00Z", "proto_version": 5,
+  "debug_endpoint": "127.0.0.1:55823" }
+```
+
+```powershell
+& .\seelex-hub.exe debug rpc --method board.state --state-dir $sd     # exit=0
+& .\seelex-hub.exe debug rpc --method session.list --state-dir $sd    # exit=0
+```
+
+`board.state` 返回（节选）：`{"hub":{"install_id":"seelex-…","pid":16048,"boot_id":"…","proto_version":5},"proto_version":5,"sessions":[]}`；`session.list` 返回 `{"sessions":[],"count":0}`。验证完 `Kill()` 掉该实例，无遗留进程。
+
+顺带确认两条 CLI 行为：`debug rpc` **不接受** `--pipe-path`（它从 `--state-dir` 的 `hub.endpoint.json` 读 `debug_endpoint`），传了会 `exit=2` 并打印用法；非法 flag 有显式报错，不是静默忽略（这正是 §2 原文里旧二进制"不报错直接挂住"的反面）。
+
+**因此 §5.1 第 9 条应从"⛔ 无法验证（未实现）"改判为 ✅ 通过。** §2 原文保留，那是当时的真实读数。
+
 ---
 
 ## 3. 测试矩阵
