@@ -345,7 +345,16 @@ node --test (Get-ChildItem gui/frontend/dist/*.test.mjs | ForEach-Object FullNam
 
 **已做**：在 main 强制重建（`SEELEX_BUILD_PARTS=all scripts/build-dev.sh`，`exit=0`，四产物 06:32:19–06:32:54）。复核 `seelex-hub` / `seelex-sessiond` / `seelex_tui` 三条 `--version` 均为 `dev` + **`proto v5`**，与源码一致。
 
-**`seelex_gui.exe` 我没有执行**——按桌面纪律不代跑 GUI 进程、避免在用户桌面上弹窗；它的版本面交由 `scripts/version-surface-check.sh` 与人工清单核。
+**`seelex_gui.exe` 的版本面**：06:52 用仓库自带的机械守卫 `scripts/version-surface-check.sh` 跑过（该脚本对 GUI 专门做了**重定向到文件 + `timeout` 兜底**，见其头部注释的「两个坑」：`-H windowsgui` 子系统下 stdout 不在控制台、CRLF 需按 LF 归一），**exit=0，四个产物逐字相同**：
+
+```text
+seelex_tui       dev / proto v5
+seelex_gui       dev / proto v5
+seelex-hub       dev / proto v5
+seelex-sessiond  dev / proto v5
+```
+
+（此前记录的"GUI 只印一行 Version"的缺口已不存在——四个产物都印两行。）**因此 P0 判据「四产物 `--version` 与 `ProtoVersion` 完全一致」在 HEAD 上是实测成立的**，不再是 3/4 的待验状态。
 
 **跟进项（未做）**：根治要看 settle 路径——要么用 `git merge --no-ff` 产生提交事件，要么 settle 之后由 leader 显式触发一次重建。仅靠 post-commit 在 ff 落地场景下**不可靠**。在根治之前，每次 teammate 交付落地后都必须手动重建一次，否则 `dist/bin` 会静默变旧。
 
