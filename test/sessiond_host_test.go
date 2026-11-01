@@ -1,6 +1,7 @@
 package test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,6 +53,26 @@ type sessionFixture struct {
 	stateDir string
 	pipe     string
 	hub      *boot.HubApp
+	// logs 是 hub 自己的日志（判据要能读到"为什么没推 lease_revoked"这类解释）。
+	logs *syncLog
+}
+
+// syncLog 是并发安全的日志缓冲（hub 的多个 goroutine 都会写，测试会读）。
+type syncLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *syncLog) Write(data []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(data)
+}
+
+func (l *syncLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
 }
 
 // newSessionFixture 起一个真 hub（带数据根与租约）。
@@ -65,10 +87,11 @@ func newSessionFixture(t *testing.T, journal apphub.EventJournal, leases apphub.
 		}
 	}
 	pipe := fmt.Sprintf(`\\.\pipe\seelex-test-p2-%d-%d`, os.Getpid(), time.Now().UnixNano())
+	logs := &syncLog{}
 	hub, err := boot.RunHub(boot.HubOptions{
 		Version: "test", StateDir: stateDir, PipePath: pipe,
 		StorePath: filepath.Join(dataRoot, "sessions"),
-		Journal:   journal, Leases: leases, Now: now, Out: io.Discard,
+		Journal:   journal, Leases: leases, Now: now, Out: logs,
 	})
 	if err != nil {
 		t.Fatalf("起 hub 失败: %v", err)
@@ -79,7 +102,7 @@ func newSessionFixture(t *testing.T, journal apphub.EventJournal, leases apphub.
 			t.Logf("hub shutdown: %v", err)
 		}
 	})
-	return &sessionFixture{t: t, dataRoot: dataRoot, stateDir: stateDir, pipe: pipe, hub: hub}
+	return &sessionFixture{t: t, dataRoot: dataRoot, stateDir: stateDir, pipe: pipe, hub: hub, logs: logs}
 }
 
 // startHost 起一个真宿主（连真管道）。

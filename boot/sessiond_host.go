@@ -165,7 +165,7 @@ func RunHost(opts HostOptions) (*SessiondHost, error) {
 		hbStop: make(chan struct{}), hbDone: make(chan struct{}),
 	}
 	registerStart := opts.Now()
-	lease, err := host.register()
+	lease, reply, err := host.register()
 	if err != nil {
 		_ = client.Close()
 		return nil, err
@@ -174,6 +174,11 @@ func RunHost(opts HostOptions) (*SessiondHost, error) {
 	host.upid = lease.UPID.Normalize()
 	fmt.Fprintf(opts.Out, "sessiond 已注册：session=%s epoch=%d pid=%d\n",
 		host.upid.SessionID, host.upid.Epoch, host.upid.PID)
+	// 接管读数是判据 1 的证据：两个 epoch 值由宿主自己打出来，运维不必去翻板子的日志。
+	if reply.Takeover {
+		fmt.Fprintf(opts.Out, "接管：session=%s epoch %d → %d（上一任已失联，租约到期后被接管）；上一轮未完成回合=%v\n",
+			host.upid.SessionID, reply.PreviousEpoch, host.upid.Epoch, reply.InterruptedTurns)
+	}
 	// 冷启动读数：进程启动 → host.register 已发出并拿到租约。
 	// 判据 2 要的是"到 register 发出"，这里取回执返回时刻（略宽），不让读数好看。
 	fmt.Fprintf(opts.Out, "冷启动：进程启动 → host.register 完成 %dms（register RTT %dms）\n",
@@ -205,16 +210,16 @@ func (h *SessiondHost) Lease() contracthub.Lease {
 }
 
 // register 申请写权（epoch=0 = 让 store 分配）。
-func (h *SessiondHost) register() (contracthub.Lease, error) {
+func (h *SessiondHost) register() (contracthub.Lease, hostRegisterReply, error) {
 	var result hostRegisterReply
 	if err := h.client.call(contracthub.MethodHostRegister,
 		map[string]any{"upid": h.upid}, &result); err != nil {
-		return contracthub.Lease{}, fmt.Errorf("boot: host.register 失败: %w", err)
+		return contracthub.Lease{}, result, fmt.Errorf("boot: host.register 失败: %w", err)
 	}
 	if !result.Registered {
-		return contracthub.Lease{}, errors.New("boot: host.register 未授予写权（registered=false）")
+		return contracthub.Lease{}, result, errors.New("boot: host.register 未授予写权（registered=false）")
 	}
-	return result.Lease, nil
+	return result.Lease, result, nil
 }
 
 // hostRegisterReply 只取宿主关心的几格（其余是运维读数）。
@@ -222,6 +227,9 @@ type hostRegisterReply struct {
 	Lease               contracthub.Lease `json:"lease"`
 	Registered          bool              `json:"registered"`
 	EpochAssigned       bool              `json:"epoch_assigned"`
+	PreviousEpoch       uint64            `json:"previous_epoch,omitempty"`
+	Takeover            bool              `json:"takeover,omitempty"`
+	InterruptedTurns    []string          `json:"interrupted_turns,omitempty"`
 	LeaseTTLMS          int64             `json:"lease_ttl_ms"`
 	HeartbeatIntervalMS int64             `json:"heartbeat_interval_ms"`
 	ServerTime          string            `json:"server_time"`
@@ -371,7 +379,11 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 			fmt.Fprintf(h.opts.ErrOut, "[sessiond] in-flight 标记落盘失败（继续跑，但崩溃后无法判定这一轮）: %v\n", err)
 		}
 	}
-	_ = h.emit(contracthub.HostEventTurnStarted, map[string]any{"turn_id": turnID})
+	// 起跑时把**期号**打进 turn.started：崩溃接管靠它区分"上一任留下的没结局回合"
+	// 与"接管方自己刚起的回合"（见 contract/hub.OpenTurns）。
+	_ = h.emit(contracthub.HostEventTurnStarted, contracthub.TurnStartedPayload{
+		TurnID: turnID, Epoch: h.Upid().Epoch,
+	})
 	err := h.opts.Turn.RunTurn(ctx, h.upid.SessionID, turnID, params.Input.Text,
 		func(event contracthub.HostEvent) {
 			if event.At.IsZero() {
@@ -381,12 +393,14 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 		})
 	switch {
 	case h.isStale():
-		_ = h.emit(contracthub.HostEventTurnInterrupted, map[string]any{
-			"turn_id": turnID, "reason": "lease_revoked",
+		_ = h.emit(contracthub.HostEventTurnInterrupted, contracthub.TurnInterruptedPayload{
+			TurnID: turnID, Epoch: h.Upid().Epoch,
+			Reason: contracthub.TurnInterruptedReasonLeaseRevoked,
 		})
 	case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
-		_ = h.emit(contracthub.HostEventTurnInterrupted, map[string]any{
-			"turn_id": turnID, "reason": "interrupted",
+		_ = h.emit(contracthub.HostEventTurnInterrupted, contracthub.TurnInterruptedPayload{
+			TurnID: turnID, Epoch: h.Upid().Epoch,
+			Reason: contracthub.TurnInterruptedReasonInterrupted,
 		})
 	case err != nil:
 		_ = h.emit(contracthub.HostEventTurnFailed, map[string]any{

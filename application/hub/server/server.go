@@ -100,6 +100,10 @@ type Server struct {
 	turnSeq    uint64
 	drained    []drainedRecord
 	lifecycle  []string
+	// takeovers 是"崩溃接管"的追加记录（wi-p2-recover）：每次授予新一届租约
+	// 时由 recoverAfterTakeover 写一条。它是**派生观察面**（不进任何判定），
+	// 判据 1/2 从它取"两个 epoch 与时间差"的证据。
+	takeovers []takeoverRecord
 }
 
 // hostBinding 是"这条连接被告知持有这一版租约"的路由项（来源只有 store 的授予结果）。

@@ -104,6 +104,7 @@ flowchart TB
 | 数据根锁**已有一套成熟的存活判定**：`OwnerRecord{pid, owner_token, renewed_at,…}` + 心跳续租 + 陈旧判定（"pid 不存在 **或** 超期未续租"两条都成立才算活）+ `auto_recover=false` 默认不静默接管；Windows 用 `WaitForSingleObject`、unix 用 signal 0 | `store/root/data_root_lock.go:1-55`、`store/root/process_alive_windows.go` | **不要另造判活方案**：`wi-p0-lease` 与 P3 的租约沿用同一口径（owner_token + 续租年龄 > PID 单独判定，封死 PID 复用窗口）；`Lease` 里因此要加 `OwnerToken` 与 `RenewedAt` 两字段，`UPID` 只作人可读坐标 |
 | `allow_multi_process=true` 时数据根锁**退化为诊断**：放行本进程、不持锁、不续租、Close 不删别人的锁 | `store/root/data_root_lock.go:11-13` | 这正是"失去跨进程写者串行化"的代价，**由 per-session lease + epoch 补上**（D11/D12）；P3 的判据必须验证"退化诊断态下同会话双写仍被 `EPOCH_STALE` 拦住"，否则等于没有防护 |
 | 陈旧锁的接管由 `session_storage.lock.auto_recover` 控制，默认 false | `store/root/data_root_lock.go:41-43` | hub 常驻场景下不要默认打开 auto_recover（那是人做决定的事）；P6 的四级退出与拖盘退出判据不要依赖它 |
+| **崩溃接管的判据已在仓内落地（2026-11-01，`wi-p2-recover`）** | `contract/hub/timeline.go`（`JournalEvent` / `OpenTurns`）+ `application/hub/server/recover.go`（`recoverAfterTakeover`）+ `application/hub/journal.go`（`EventJournal.Tail`） | 「未完成回合」只认**时间线**：`turn.started` 载荷带起跑期号、终止事件结案，接管方只补 `epoch < 本次授予` 的回合；不读 PID、不读 in-flight 文件。读面见 `docs/2026-11-01-session-crash-recovery/README.md` |
 
 ## 4. 里程碑与工作项（P0–P6）
 
