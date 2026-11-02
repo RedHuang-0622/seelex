@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"time"
 
@@ -41,6 +42,12 @@ type Options struct {
 	// DriverID / Kind 写进 hello：板子据此决定这个驱动能收哪些帧。
 	DriverID string
 	Kind     string
+	// BuildID 是这个驱动二进制的构建标识（装配层传 internal/buildinfo.Version）。
+	//
+	// 它随 `observer.register` 报给板子（`build_id`，另带本进程 `pid`），喂
+	// `board.state.frontends[]`：混跑两代产物时，"哪个窗口跑的是哪一次构建"是
+	// 现场唯一的证据。空 = 老装配没给，如实留空（不编一个看起来像样的值）。
+	BuildID string
 	// ExpectedHub 非空时板子先比对自身身份，不符回 HUB_MISMATCH（认错板子比
 	// 连不上更危险）。
 	ExpectedHub *contracthub.HubUPID
@@ -436,9 +443,14 @@ func (c *Client) Observe(_ context.Context, options port.ObservationOptions) (<-
 		Kinds       []string `json:"kinds,omitempty"`
 		QueueCap    int      `json:"queue_cap,omitempty"`
 		FromCursor  uint64   `json:"from_cursor,omitempty"`
+		// PID / BuildID 是前端实例身份（P0）：只加两格，板子投影到
+		// `board.state.frontends[]`。老板子忽略它们（向前兼容只允许加字段）。
+		PID     int    `json:"pid,omitempty"`
+		BuildID string `json:"build_id,omitempty"`
 	}{
 		ObserverID: options.ObserverID, DriverID: options.DriverID, Kind: options.Kind,
 		QueueCap: options.QueueCap, FromCursor: options.FromCursor,
+		PID: os.Getpid(), BuildID: c.buildID(),
 	}
 	if len(options.SessionIDs) > 0 {
 		params.SessionIDs = options.SessionIDs
@@ -466,6 +478,23 @@ func (c *Client) Ack(_ context.Context, cursors map[string]uint64) error {
 		Cursors    map[string]uint64 `json:"cursors"`
 	}{ObserverID: observerID, Cursors: cursors})
 	return err
+}
+
+// buildID 是报给板子的前端实例标识：`<kind>@<version>+proto<N>`。
+//
+// 三个成分缺一不可：kind 说"这是哪个前端"，version 说"哪一次构建"，
+// proto 说"它按哪版协议说话"——混跑现场最常见的两个问题（该升哪个产物 /
+// 协议对不上）都靠这一格分开。Options.BuildID 为空时只知道 kind 与 proto。
+func (c *Client) buildID() string {
+	kind := c.opts.Kind
+	if kind == "" {
+		kind = "driver"
+	}
+	version := c.opts.BuildID
+	if version == "" {
+		version = "unknown"
+	}
+	return fmt.Sprintf("%s@%s+proto%d", kind, version, contracthub.ProtoVersion)
 }
 
 // Close 注销观察者（尽力而为）并关闭连接；幂等。

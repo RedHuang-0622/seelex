@@ -320,6 +320,10 @@ func (h *SessiondHost) heartbeat() error {
 			params["busy_reasons"] = reasons
 		}
 	}
+	// 承载阶段（P0）：只加一格载荷，**不新增方法名**（升版是 P2 的事）。
+	// 板子把它投影到 board.state 的 hosts[].phase：人只读一份回执就能回答
+	// "这个会话现在到底在干什么、能不能安全退出"。
+	params["phase"] = h.currentPhase()
 	var result hostRegisterReply
 	if err := h.client.call(contracthub.MethodHostHeartbeat, params, &result); err != nil {
 		return err
@@ -329,6 +333,32 @@ func (h *SessiondHost) heartbeat() error {
 	h.upid = result.Lease.UPID.Normalize()
 	h.mu.Unlock()
 	return nil
+}
+
+// currentPhase 是本宿主此刻的自报阶段（`idle|busy|draining|drained`）。
+//
+// 三条判定顺序刻意如此：
+//   - 已停（stopped）→ drained：收尾已经落定，任何在途回合都不再属于它；
+//   - 正在收尾（draining）→ draining：这一态必须能在板上看见，否则"卡在退出里"
+//     与人看到的"还在 idle"无法区分；
+//   - 有在途回合或宿主声明的 busy 理由（后台作业等只在进程内可见的忙）→ busy；
+//   - 其余 → idle。
+func (h *SessiondHost) currentPhase() string {
+	h.mu.Lock()
+	draining, stopped, running := h.draining, h.stopped, h.running
+	h.mu.Unlock()
+	switch {
+	case stopped:
+		return contracthub.HostPhaseDrained
+	case draining:
+		return contracthub.HostPhaseDraining
+	case running != "":
+		return contracthub.HostPhaseBusy
+	}
+	if h.opts.BusyReasons != nil && len(h.opts.BusyReasons()) > 0 {
+		return contracthub.HostPhaseBusy
+	}
+	return contracthub.HostPhaseIdle
 }
 
 // Serve 是宿主的收件循环：处理板推来的四条下行命令，直到被停止或断链。
@@ -785,6 +815,15 @@ func (h *SessiondHost) drain(deadline time.Duration, reason string) error {
 }
 
 func (h *SessiondHost) drainLocked(deadline time.Duration, reason string) error {
+	// 收尾开始先报一帧 draining（P0 可观测）：drain 第一件事就是停心跳（下面
+	// close(hbStop)），不发这一帧，板上永远看不到"正在收尾"这个中间态——
+	// 人只会看到它从 busy 直接消失，然后怀疑"它是不是被谁杀了"。
+	h.mu.Lock()
+	h.draining = true
+	h.mu.Unlock()
+	if err := h.heartbeat(); err != nil {
+		fmt.Fprintf(h.opts.ErrOut, "[sessiond] draining 心跳上报失败（板上这一态会缺失）: %v\n", err)
+	}
 	close(h.hbStop)
 	<-h.hbDone
 	var failures []error

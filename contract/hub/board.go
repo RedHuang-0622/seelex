@@ -194,6 +194,67 @@ func (o Observation) Clone() Observation {
 	return clone
 }
 
+// 承载阶段（`host.heartbeat` 的 phase 格，**不新增方法名**）。
+//
+// 为什么要有它：`board.state` 必须能回答"这个会话现在到底在干什么"——一个
+// 只报"我活着"的宿主，和"我正忙 / 我正在收尾 / 我已经收完"的宿主，对
+// "现在能不能安全退出"是两个完全不同的答案。四个取值刻意只覆盖收尾链路：
+// idle/busy 是稳态，draining/drained 是级联过程中的两帧。
+const (
+	HostPhaseIdle     = "idle"
+	HostPhaseBusy     = "busy"
+	HostPhaseDraining = "draining"
+	HostPhaseDrained  = "drained"
+)
+
+// HostPhases 返回全部合法阶段（顺序 = 生命周期顺序）。
+func HostPhases() []string {
+	return []string{HostPhaseIdle, HostPhaseBusy, HostPhaseDraining, HostPhaseDrained}
+}
+
+// IsKnownHostPhase 判断阶段是否在词表内。空串**不合法**：心跳要么报一个真实
+// 阶段，要么不报这一格（缺格 = 未知，与"报了 idle"不是同一句话）。
+func IsKnownHostPhase(phase string) bool {
+	for _, known := range HostPhases() {
+		if phase == known {
+			return true
+		}
+	}
+	return false
+}
+
+// HostEntry 是 `board.state` 的 `hosts[]` 一行：**哪个会话由哪个 pid 承载、什么阶段**。
+//
+// 来源只有两处事实：宿主 `host.register` 交出的 lease（session/epoch/pid/started_at）
+// 与 `host.heartbeat` 的 phase 格。它不是第二份真相——写权仍只由 store 的 epoch 判，
+// 这里只是那份事实的**可读投影**（判据 R2/R5 的观察面）。
+//
+// 全部字段 omitempty：P0 的回滚承诺是"老读侧零影响"，新读侧看到缺格就当作未知。
+type HostEntry struct {
+	SessionID  string    `json:"session_id"`
+	PID        int       `json:"pid,omitempty"`
+	Role       string    `json:"role,omitempty"`
+	Phase      string    `json:"phase,omitempty"`
+	StartedAt  time.Time `json:"started_at,omitempty"`
+	LeaseEpoch uint64    `json:"lease_epoch,omitempty"`
+}
+
+// FrontendEntry 是 `board.state` 的 `frontends[]` 一行：**哪些前端在线、各自 ack 到哪个 seq**。
+//
+// 前端不在 liveness 面里（它可随时生灭），但"现在有几个窗口连着、它们各自看到哪"
+// 是排查"人看不到东西"的第一句话。Cursors 是 observer.ack 的投影：缺某个会话的键
+// = 那个前端还没确认过它的任何一条推送。
+type FrontendEntry struct {
+	ObserverID string            `json:"observer_id"`
+	DriverID   string            `json:"driver_id,omitempty"`
+	Kind       string            `json:"kind,omitempty"`
+	PID        int               `json:"pid,omitempty"`
+	BuildID    string            `json:"build_id,omitempty"`
+	AttachedAt time.Time         `json:"attached_at,omitempty"`
+	SessionIDs []string          `json:"session_ids,omitempty"`
+	Cursors    map[string]uint64 `json:"cursors,omitempty"`
+}
+
 // SessionEntry 是控制板索引里的一行（索引是**派生**数据：与 store 不一致时以
 // store 为准并自愈，因此这里只放可从 store 重建的字段）。
 //

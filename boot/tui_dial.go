@@ -27,7 +27,10 @@ type TUIHubDialOptions struct {
 	PipePath string
 	DriverID string
 	Kind     string
-	Out      io.Writer
+	// BuildID 是这次拨号所在二进制的构建标识（装配层传 internal/buildinfo.Version）。
+	// 它随 observer.register 报给板子，喂 board.state.frontends[].build_id（P0）。
+	BuildID string
+	Out     io.Writer
 	// ConnectTimeout 是一次拨号的墙钟上限（缺省 10s）。
 	ConnectTimeout time.Duration
 	// CallTimeout 是单条命令等回执的上限（缺省交给 hubclient 的 15s）。
@@ -77,6 +80,7 @@ func DialTUIHub(ctx context.Context, options TUIHubDialOptions) (*hubclient.Clie
 		InstallID:   DeriveInstallID(stateDir),
 		DriverID:    options.DriverID,
 		Kind:        options.Kind,
+		BuildID:     options.BuildID,
 		CallTimeout: options.CallTimeout,
 		Out:         options.Out,
 	})

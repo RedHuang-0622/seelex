@@ -206,6 +206,14 @@ type boardStateResult struct {
 	// 它必须出现在 board.state：一份"看起来没有待批"的板子，与一份"根本没接事件库、
 	// 重建无从谈起"的板子，对读的人意义完全不同（journal:false 说的就是后者）。
 	BusyRestore *busyRestoreSummary `json:"busy_restore,omitempty"`
+	// Hosts / Frontends 是**承载可观测**（P0）：哪个会话由哪个 pid 承载、什么阶段；
+	// 哪些前端在线、各自 ack 到哪个 seq。
+	//
+	// 两块都 omitempty：P0 的回滚承诺是"老读侧零影响"——一个只认识旧回执的驱动，
+	// 看到的就是原来那份 JSON（多出来的键被忽略，缺的键不会被当成零值语义）。
+	// 它们的来源见 presence.go（不新增方法名，也不新增第二份真相）。
+	Hosts     []contracthub.HostEntry     `json:"hosts,omitempty"`
+	Frontends []contracthub.FrontendEntry `json:"frontends,omitempty"`
 }
 
 // busyRestoreSummary 是 busy 重建的线上形状（时长用毫秒整数，不给 Duration 的字符串）。
@@ -259,6 +267,8 @@ func handleBoardState(ctx context.Context, s *Server, _ *connState, frame contra
 		MaxLiveHosts: s.limits().MaxLiveHosts,
 		Evictable:    s.evictableCount(entries),
 		GeneratedAt:  s.opts.Now().UTC().Format(time.RFC3339Nano),
+		Hosts:        s.hostEntries(),
+		Frontends:    s.frontendEntries(),
 	}
 	if status, ok := s.opts.Index.(apphub.IndexStatus); ok {
 		if report, ran := status.ReindexReport(); ran {

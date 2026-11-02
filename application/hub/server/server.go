@@ -132,6 +132,13 @@ type Server struct {
 	hostMu sync.Mutex
 	hosts  map[string]map[*connState]hostBinding
 
+	// presenceMu 保护 hostPresence / frontends：**承载可观测**的两张登记表（P0）。
+	// 它们只喂 `board.state` 的 hosts[]/frontends[]，不参与任何判定——
+	// 读面坏掉不该影响写权、路由或推送（判据见 presence.go 顶部三条纪律）。
+	presenceMu   sync.Mutex
+	hostPresence map[string]hostPresence
+	frontends    map[string]contracthub.FrontendEntry
+
 	// turnMu 保护 turn.on 的受理面：幂等表（client_msg_id → 回执）、受理序号、
 	// 回合号与 drained 记录。它们都是**派生观察面**，不是权威状态。
 	turnMu     sync.Mutex

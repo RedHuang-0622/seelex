@@ -380,6 +380,9 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	}
 	s.logf("host.register ok: session=%s epoch=%d pid=%d takeover=%v interrupted=%v",
 		lease.SessionID, lease.Epoch, lease.UPID.PID, result.Takeover, result.InterruptedTurns)
+	// 承载可观测（P0）：登记的来源是 store 刚授予的那版 lease（pid/started_at/epoch）。
+	// 它不改变任何授权结论——写权早已在上面 fence 过。
+	s.noteHostBound(lease, now)
 	// 容量闸门（D13）：新宿主注册是最自然的一个"决策点"——活宿主数刚变过。
 	// 收敛在 sweep 里（TryLock），所以并发注册不会各自淘汰一遍。
 	s.sweep(ctx)
@@ -395,6 +398,13 @@ type hostHeartbeatParams struct {
 	// 板子看不到那些作业，只能由宿主上报。语义是"最新快照"（每次心跳覆盖），
 	// 不是增量——增量一旦丢一次心跳就会永远忙。
 	BusyReasons []string `json:"busy_reasons,omitempty"`
+	// Phase 是宿主自报的承载阶段（P0：`idle|busy|draining|drained`）。
+	//
+	// 为什么挂在心跳里而不是新增方法：`host.heartbeat` 本来就是"我还活着 + 我现在
+	// 什么状态"这条 10s 的既有事实面，多一格字段是**只加不删**；新开一个
+	// `host.phase` 方法则要升协议版本，而 P0 的承诺是"不改行为"。
+	// 缺省（空串）= 宿主没报，登记表保持上一次观测，不猜。
+	Phase string `json:"phase,omitempty"`
 }
 
 type hostHeartbeatResult struct {
@@ -430,6 +440,9 @@ func handleHostHeartbeat(ctx context.Context, s *Server, conn *connState, frame 
 		return nil, leaseFailureError(err, lease, upid)
 	}
 	s.touchHost(conn, lease, now)
+	// 承载阶段（P0）：心跳是唯一带"我现在什么阶段"的既有事实面。空串 = 宿主没报，
+	// 登记表保持上一次观测（不把"没报"写成 idle）。
+	s.noteHostPhase(upid.SessionID, strings.TrimSpace(params.Phase), upid.PID)
 	// 心跳**只**更新"这条连接还活着"与宿主声明的 busy 快照；它不写 LastActiveAt：
 	// 心跳是 10 秒一次的机械行为，把它算成活动，空闲会话就永远不会被淘汰。
 	s.setDeclaredBusy(upid.SessionID, params.BusyReasons)
@@ -649,12 +662,21 @@ func (s *Server) dropHost(conn *connState) {
 		return
 	}
 	s.hostMu.Lock()
-	defer s.hostMu.Unlock()
+	emptied := make([]string, 0, 2)
 	for sessionID, entries := range s.hosts {
-		delete(entries, conn)
-		if len(entries) == 0 {
-			delete(s.hosts, sessionID)
+		if _, tracked := entries[conn]; tracked {
+			delete(entries, conn)
+			if len(entries) == 0 {
+				delete(s.hosts, sessionID)
+				emptied = append(emptied, sessionID)
+			}
 		}
+	}
+	s.hostMu.Unlock()
+	// 承载可观测（P0）：这条连接走了、而且这个会话不再有别的连接 → 登记行也走。
+	// 留一行"看起来还在承载"的幽灵比没有这一行更坏（读的人会去找一个不存在的 pid）。
+	for _, sessionID := range emptied {
+		s.forgetHost(sessionID)
 	}
 }
 

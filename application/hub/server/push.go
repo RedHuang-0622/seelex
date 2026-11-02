@@ -50,6 +50,13 @@ type observerRegisterParams struct {
 	QueueCap   int                           `json:"queue_cap,omitempty"`
 	Cursors    map[string]uint64             `json:"cursors,omitempty"`
 	FromCursor uint64                        `json:"from_cursor,omitempty"`
+	// PID / BuildID 是**前端实例身份**（P0，只加两格，不加方法名）。
+	//
+	// 为什么板子要知道：`board.state.frontends[]` 必须能回答"现在几个窗口连着、
+	// 各自跑的是哪一次构建"。混跑两代产物时，这一格是唯一的现场证据（谁该升）。
+	// 缺省 = 老驱动没报，如实留空，不猜 pid 也不编 build_id。
+	PID     int    `json:"pid,omitempty"`
+	BuildID string `json:"build_id,omitempty"`
 }
 
 // observation 组装注册形状，并给 queue_cap 一个**有界**缺省值。
@@ -123,6 +130,9 @@ func handleObserverRegister(ctx context.Context, s *Server, conn *connState, fra
 	}
 	// 只挂起、不起循环：回执必须先出线（见 startPendingPush 的注释）。
 	conn.setPendingSubscription(subscription)
+	// 承载可观测（P0）：前端实例身份进登记表（pid/build_id 来自驱动自己报的两格）。
+	// 与 liveness 无关——它只喂 board.state.frontends[]，删掉这条调用不影响任何判定。
+	s.attachFrontend(observation, params.PID, params.BuildID, s.opts.Now().UTC())
 	return &observerRegisterResult{
 		ObserverID:  subscription.ObserverID(),
 		Registered:  true,
@@ -200,6 +210,8 @@ func handleObserverAck(ctx context.Context, s *Server, conn *connState, frame co
 		return nil, protocolError(LocalCodeBadFrame, "observer.ack 失败: "+err.Error(),
 			"这是登记表的装配/存储问题；看 hub 日志")
 	}
+	// 承载可观测（P0）：落的是**钳制之后**的游标（板子接受了哪个值，不是驱动报了哪个值）。
+	s.ackFrontend(observerID, updated.Cursors)
 	return &observerAckResult{ObserverID: observerID, Cursors: updated.Cursors, Acked: true}, nil
 }
 
@@ -251,6 +263,7 @@ func handleObserverUnregister(ctx context.Context, s *Server, conn *connState, f
 	// 先停循环：关订阅会让阻塞在 Next 上的循环立刻返回 ErrObserverClosed，
 	// 之后不会再有帧写进这条连接（避免"注销后又来一帧"的错序）。
 	s.signalPushStop(conn)
+	s.forgetFrontend(observerID)
 	if err := push.Unregister(ctx, observerID); err != nil && !errors.Is(err, apphub.ErrObserverNotFound) {
 		return nil, protocolError(LocalCodeBadFrame, "observer.unregister 失败: "+err.Error(),
 			"这是登记表的装配/存储问题；看 hub 日志")
@@ -330,6 +343,9 @@ func (s *Server) runPushLoop(ctx context.Context, state *connState, subscription
 	defer close(done)
 	defer s.forgetLoop(state)
 	observerID := subscription.ObserverID()
+	// 连接消失 / 流结束 = 这个前端实例不在了：登记行随之消失（P0）。
+	// 与 liveness 无关：前端本来就可以随时死，死的表现就是"这一行不在了"。
+	defer s.forgetFrontend(observerID)
 	for {
 		pushFrame, err := subscription.Next(ctx)
 		if err != nil {

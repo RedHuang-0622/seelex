@@ -348,6 +348,9 @@ func handleHostDrained(_ context.Context, s *Server, _ *connState, frame contrac
 			"drained 必须带完整 UPID（板要把它记到那一任宿主名下）")
 	}
 	s.recordDrained(drainedRecord{UPID: upid, AckedSeq: params.AckedSeq, Reason: params.Reason, At: s.opts.Now().UTC()})
+	// 承载可观测（P0）：drain 一开始宿主就停心跳了，所以"已收完"这一帧只能由
+	// host.drained 自己交代，不能等下一次心跳。
+	s.noteHostDrained(upid)
 	s.recordLifecycle("host.drained")
 	s.logf("host.drained: session=%s epoch=%d acked_seq=%d", upid.SessionID, upid.Epoch, params.AckedSeq)
 	return map[string]any{"drained": true, "acked_seq": params.AckedSeq}, nil
