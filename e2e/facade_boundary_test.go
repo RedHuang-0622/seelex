@@ -487,6 +487,11 @@ var frontendDirectImportAllowList = map[string][]string{
 	"./tui": {
 		"github.com/RedHuang-0622/seelex/contract/dto",
 		"github.com/RedHuang-0622/seelex/contract/protocol",
+		// contract/hub 是**契约层**（类型/方法名/错误码），不是实现层：子代理读面
+		// （Alt+S 面板，wi-m3-front/wi-m3-wire）的行内字段逐字取 `hub.SubsessionSummary`，
+		// 与 `test/TestTUIDependsOnlyOnContractLayers` 允许的闭包一致
+		// （contract/{dto,hub,protocol} + kernel/event）。实现层仍然 0。
+		"github.com/RedHuang-0622/seelex/contract/hub",
 		"github.com/RedHuang-0622/seelex/kernel/event",
 		"github.com/RedHuang-0622/seelex/tui/splash",
 	},
