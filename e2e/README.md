@@ -85,7 +85,7 @@ go test . -run '^TestGUI' -count=1
 
 ### application_boundary_test.go
 
-- `func TestTUIStaysOnApplicationBoundary(t *testing.T)` — TestTUIStaysOnApplicationBoundary keeps the TUI on its consumer-owned
+- `func TestTUIImportsStayOnContractLayers(t *testing.T)` — TestTUIImportsStayOnContractLayers 钉住 TUI 的**直接**依赖面：只许碰契约层
 
 ### bootstrap_test.go
 

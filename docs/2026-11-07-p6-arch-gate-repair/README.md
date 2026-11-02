@@ -1,5 +1,27 @@
 # P6 · 架构门禁修复（e2e 8 条红 → 7 绿）
 
+> **⚠ 2026-11-07 架构裁决 —— 本文件 §1/§2 的 TUI 处置已被推翻，勿照此再改**
+>
+> 本文件把 `TestTUIStaysOnApplicationBoundary` 与 `TestFrontendDirectImportsStayInsideFacade`
+> 的修法定为「TUI 回到 `application` 门面」（15 处 `protocol.X`/`event.X` → `application.X`）。
+> 该方向**已由架构裁决否定**：驱动层只认契约，不回门面。理由与执行细节见
+> `docs/2026-11-03-tui-driver-ports/README.md` §7。
+>
+> 推翻后的落地结果：
+> - `tui/` 的 15 个文件已切回契约层（`contract/protocol`、`kernel/event`），
+>   `go list -deps ./tui` 的 `application|backend|store` 依赖数 = **0**（判据 1 达成）；
+> - `TestTUIStaysOnApplicationBoundary` **退役**，替换为 `TestTUIImportsStayOnContractLayers`
+>   （同文件 `e2e/application_boundary_test.go`，规则方向翻转：允许
+>   `contract*` / `kernel/event` / `tui*`，禁止 `application` / `backend` / `store`）；
+> - `frontendDirectImportAllowList["./tui"]` 改为
+>   `contract/dto` + `contract/protocol` + `kernel/event` + `tui/splash`。
+>
+> 留下的教训：当时只跑 `go test ./e2e/` 判定这 7 条转绿，没跑全量，于是
+> `test/tui_imports_test.go` 的判据 1 一直红着，直到补全量基线才暴露。
+> **验收要跑全量，不是只跑本件自己的门禁。**
+>
+> 本文件其余 5 条处置（闭包带理由登记、store 门禁、簿记改指）不受影响，仍然有效。
+
 工作项：`wi-p6-arch-gate-repair`。判据命令：`go test ./e2e/ -count=1`。
 
 ## 1. 改前 / 改后（同一条命令）

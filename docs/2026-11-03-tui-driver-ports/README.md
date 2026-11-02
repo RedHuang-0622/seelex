@@ -125,3 +125,32 @@ go test ./tui/... ./boot/...
 go test ./test/ -run TestTUIDependsOnlyOnContractLayers -v
 go test ./tui/ -run 'History|Paging' -v
 ```
+
+## 7. 裁决落地（2026-11-07）：走契约方向，门禁已对齐
+
+§1–§4 记录的「TUI 依赖面 54→0」在 P6 期间被 `wi-p6-arch-gate-repair`（`50eb2b49`）
+整体回退成 `application` 门面——因为它当时要修的两条 e2e 门禁
+（`TestTUIStaysOnApplicationBoundary`、`TestFrontendDirectImportsStayInsideFacade`）
+要求 TUI 只能 import `application`，与本文件的「驱动只能认契约」正好相反。
+
+**那是两条互斥的门禁同时存在**：`e2e/` 要求走门面，`test/tui_imports_test.go`
+（本文件 P4 建成）要求只认契约，不可能同时绿。两边都是类型别名
+（`application.Snapshot = model.Snapshot`），所以语义没变、只翻了 import 面，
+各自验收时都能自圆其说——矛盾只在 `go test ./...` 全量里才现形。
+
+**裁决：走契约方向。** 落地内容：
+
+| 动作 | 对象 | 结果 |
+|---|---|---|
+| 回退门面化 | `tui/` 15 个文件 | 恢复到 `contract/protocol` + `kernel/event` + `contract/dto` + `tui/splash` |
+| 门禁换向 | `e2e/application_boundary_test.go` | `TestTUIStaysOnApplicationBoundary` 退役 → `TestTUIImportsStayOnContractLayers`（允许 `contract*`/`kernel/event`/`tui*`，禁止 `application`/`backend`/`store`） |
+| 允许清单对齐 | `e2e/facade_boundary_test.go` | `frontendDirectImportAllowList["./tui"]` 改为上述 4 条 |
+| 保留 | `test/tui_imports_test.go` | 判据 1 = 0（传递闭包）从此不再与 e2e 冲突 |
+
+判据复跑：`go build ./...` = 0、`go vet ./...` = 0、
+`go test ./test/ -run TestTUIDependsOnlyOnContractLayers` PASS 1.38s、
+`go test ./e2e/` ok 44.4s、`go test ./...` 全量无 FAIL。
+
+**两条门禁的分工**（都是必要的，不是重复）：
+`test/tui_imports_test.go` 用 `go list -deps` 看**传递闭包**，防间接漏；
+`e2e` 那条用 AST 看**直接 import**，报错能点名是哪个文件越的界。

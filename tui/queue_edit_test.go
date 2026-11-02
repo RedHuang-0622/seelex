@@ -7,16 +7,16 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/RedHuang-0622/seelex/application"
-	appevent "github.com/RedHuang-0622/seelex/application/event"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
 // queueFakeApp 是队列编辑面的 TUI 假实现：装配 fakeApp 同款端口，外加
 // QueueEditor（顺序事实源在应用层，假实现只记录调用）。
 type queueFakeApp struct {
-	snapshot   application.Snapshot
-	hub        *application.EventHub
+	snapshot   protocol.Snapshot
+	hub        *event.EventHub
 	reorders   [][2]int
 	recalled   int
 	recallText string
@@ -27,19 +27,19 @@ type queueFakeApp struct {
 
 func newQueueFakeApp(queue []string) *queueFakeApp {
 	return &queueFakeApp{
-		snapshot: application.Snapshot{
-			Runtime: application.RuntimeState{Model: "model"},
-			Chat:    application.ChatState{Running: true, RequestID: "chat-1", InputQueue: queue, QueuedCount: len(queue)},
+		snapshot: protocol.Snapshot{
+			Runtime: protocol.RuntimeState{Model: "model"},
+			Chat:    protocol.ChatState{Running: true, RequestID: "chat-1", InputQueue: queue, QueuedCount: len(queue)},
 		},
-		hub: appevent.NewEventHub(),
+		hub: event.NewEventHub(),
 	}
 }
 
-func (app *queueFakeApp) Snapshot() application.Snapshot { return app.snapshot }
-func (app *queueFakeApp) Subscribe(buffer int) application.Subscription {
+func (app *queueFakeApp) Snapshot() protocol.Snapshot { return app.snapshot }
+func (app *queueFakeApp) Subscribe(buffer int) event.Subscription {
 	return app.hub.Subscribe(buffer)
 }
-func (app *queueFakeApp) SubscribeSession(sessionID string, buffer int) (application.Subscription, error) {
+func (app *queueFakeApp) SubscribeSession(sessionID string, buffer int) (event.Subscription, error) {
 	return app.hub.SubscribeSession(sessionID, buffer), nil
 }
 func (*queueFakeApp) Submit(context.Context, string) error { return nil }

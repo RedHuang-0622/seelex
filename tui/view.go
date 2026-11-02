@@ -7,7 +7,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/RedHuang-0622/seelex/application"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/tui/splash"
 )
 
@@ -15,7 +15,7 @@ const shortcutsBarH = 1
 
 // awaitingApprovalStatus 是会话级待批状态的词（**引契约**，不写字面量：这一格只有
 // 一份词表，TUI 只消费展示口径、不参与归属判定）。
-const awaitingApprovalStatus = application.SessionStatusAwaitingApproval
+const awaitingApprovalStatus = protocol.SessionStatusAwaitingApproval
 
 func (model Model) convHeight() int {
 	return max(model.height-model.topPanelH()-model.planPanelH()-model.panelHeight()-model.midPanelH()-model.bottomPanelH(), 4)
@@ -105,11 +105,11 @@ func (model Model) View() string {
 
 // pendingSessions 返回目录中处于 awaiting_approval 的会话行（跨会话待批
 // 计数的目录面；Snapshot.Sessions 是后端目录联合镜像，非视图单格神谕）。
-func (model Model) pendingSessions() []application.SessionInfo {
+func (model Model) pendingSessions() []protocol.SessionInfo {
 	if len(model.snapshot.Sessions) == 0 {
 		return nil
 	}
-	var pending []application.SessionInfo
+	var pending []protocol.SessionInfo
 	for _, item := range model.snapshot.Sessions {
 		if item.Status == awaitingApprovalStatus {
 			pending = append(pending, item)

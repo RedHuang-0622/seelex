@@ -6,8 +6,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // goalteam_test.go — 目标/团队只读面板（Alt+G / Alt+T）的验收：
@@ -19,8 +19,8 @@ import (
 //   - 面板高度与渲染行数一致（convHeight 依赖它，错一行就撑破 viewport）；
 //   - 面板只读：不提交输入、不改后端状态；有待批选择时不打开（键义不打架）。
 
-func goalSnapshot() application.Snapshot {
-	snapshot := application.Snapshot{Runtime: application.RuntimeState{Model: "model"}}
+func goalSnapshot() protocol.Snapshot {
+	snapshot := protocol.Snapshot{Runtime: protocol.RuntimeState{Model: "model"}}
 	snapshot.Session.ID = "sess-main-1"
 	snapshot.Runtime.GoalGovernance = &dto.GoalGovernanceView{
 		Active: true,
@@ -212,10 +212,10 @@ func TestPanelHeightMatchesRenderedLines(t *testing.T) {
 func TestPanelKeysDoNotHijackInteractionOrInput(t *testing.T) {
 	app := newFakeApp()
 	app.snapshot = goalSnapshot()
-	app.snapshot.Interaction = &application.Interaction{
+	app.snapshot.Interaction = &protocol.Interaction{
 		ID:      "ix-1",
 		Title:   "需要批准",
-		Options: []application.InteractionOption{{Label: "允许"}, {Label: "拒绝"}},
+		Options: []protocol.InteractionOption{{Label: "允许"}, {Label: "拒绝"}},
 	}
 	model := NewModel(app.deps())
 	model.showLogo = false

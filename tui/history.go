@@ -1,8 +1,9 @@
 package tui
 
 import (
-	"github.com/RedHuang-0622/seelex/application"
 	"strings"
+
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // history.go — 历史翻页的两条纪律（与 GUI 同一判据）。
@@ -38,7 +39,7 @@ type historyAnchor struct {
 
 // rowIdentity 是一条可见消息在锚点里的身份：有 ID 用 ID，旧数据缺 ID 时退回
 // (role, content) 的指纹——同一窗口里两行完全相同的消息极罕见，退路够用。
-func rowIdentity(message application.Message) string {
+func rowIdentity(message protocol.Message) string {
 	if id := strings.TrimSpace(message.ID); id != "" {
 		return "id:" + id
 	}
@@ -48,7 +49,7 @@ func rowIdentity(message application.Message) string {
 // linesBeforeRow 统计锚点行之前渲染出来的行数；锚点不在窗口里返回 false。
 //
 // 渲染口径必须与对话区一致（同一个 Cell.Render），否则守恒量本身是错的。
-func linesBeforeRow(messages []application.Message, identity string, width int) (int, bool) {
+func linesBeforeRow(messages []protocol.Message, identity string, width int) (int, bool) {
 	lines := 0
 	for _, message := range messages {
 		if rowIdentity(message) == identity {
@@ -64,7 +65,7 @@ func linesBeforeRow(messages []application.Message, identity string, width int) 
 }
 
 // captureHistoryAnchor 取当前窗口**第一条能渲染出来的消息**当锚点。
-func captureHistoryAnchor(messages []application.Message, width int, offset int) (historyAnchor, bool) {
+func captureHistoryAnchor(messages []protocol.Message, width int, offset int) (historyAnchor, bool) {
 	lines := 0
 	for _, message := range messages {
 		rendered := (Cell{Role: message.Role, Content: message.Content, Tool: message.Tool}).Render(width)

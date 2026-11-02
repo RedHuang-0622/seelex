@@ -9,14 +9,14 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/RedHuang-0622/seelex/application"
-	appevent "github.com/RedHuang-0622/seelex/application/event"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
 type fakeApp struct {
-	snapshot     application.Snapshot
-	hub          *application.EventHub
+	snapshot     protocol.Snapshot
+	hub          *event.EventHub
 	submitted    string
 	resolved     string
 	cancelled    string
@@ -26,11 +26,11 @@ type fakeApp struct {
 }
 
 func newFakeApp() *fakeApp {
-	return &fakeApp{snapshot: application.Snapshot{Runtime: application.RuntimeState{Model: "model"}}, hub: appevent.NewEventHub()}
+	return &fakeApp{snapshot: protocol.Snapshot{Runtime: protocol.RuntimeState{Model: "model"}}, hub: event.NewEventHub()}
 }
-func (app *fakeApp) Snapshot() application.Snapshot                { return app.snapshot }
-func (app *fakeApp) Subscribe(buffer int) application.Subscription { return app.hub.Subscribe(buffer) }
-func (app *fakeApp) SubscribeSession(sessionID string, buffer int) (application.Subscription, error) {
+func (app *fakeApp) Snapshot() protocol.Snapshot             { return app.snapshot }
+func (app *fakeApp) Subscribe(buffer int) event.Subscription { return app.hub.Subscribe(buffer) }
+func (app *fakeApp) SubscribeSession(sessionID string, buffer int) (event.Subscription, error) {
 	return app.hub.SubscribeSession(sessionID, buffer), nil
 }
 func (app *fakeApp) Submit(_ context.Context, input string) error {
@@ -74,9 +74,9 @@ func (app *fakeApp) deps() Dependencies {
 // 状态行跨会话待批计数 + 待批会话提示行（目录行数据源，非单格神谕）。
 func TestStatusBarShowsCrossSessionPendingApprovalCount(t *testing.T) {
 	app := newFakeApp()
-	app.snapshot.Sessions = []application.SessionInfo{
-		{ID: "sess-awaiting-long-1", Status: application.SessionStatusAwaitingApproval, ApprovalCount: 2},
-		{ID: "sess-idle", Status: application.SessionStatusIdle},
+	app.snapshot.Sessions = []protocol.SessionInfo{
+		{ID: "sess-awaiting-long-1", Status: protocol.SessionStatusAwaitingApproval, ApprovalCount: 2},
+		{ID: "sess-idle", Status: protocol.SessionStatusIdle},
 	}
 	model := NewModel(app.deps())
 	model.showLogo = false
@@ -97,7 +97,7 @@ func TestStatusBarShowsCrossSessionPendingApprovalCount(t *testing.T) {
 		t.Fatalf("pending panel missing short id %q: %q", shortID, panel)
 	}
 	// idle 会话不进入计数面。
-	model.snapshot.Sessions = []application.SessionInfo{{ID: "sess-idle", Status: application.SessionStatusIdle}}
+	model.snapshot.Sessions = []protocol.SessionInfo{{ID: "sess-idle", Status: protocol.SessionStatusIdle}}
 	if got := model.pendingApprovalCount(); got != 0 {
 		t.Fatalf("pending count for idle-only directory = %d, want 0", got)
 	}
@@ -125,7 +125,7 @@ func TestEnterSubmitsRawInput(t *testing.T) {
 
 func TestInteractionKeyResolvesThroughApplication(t *testing.T) {
 	app := newFakeApp()
-	app.snapshot.Interaction = &application.Interaction{ID: "account-1", Options: []application.InteractionOption{{ID: "primary", Label: "Primary"}}}
+	app.snapshot.Interaction = &protocol.Interaction{ID: "account-1", Options: []protocol.InteractionOption{{ID: "primary", Label: "Primary"}}}
 	model := NewModel(app.deps())
 	model.snapshot = app.snapshot
 	_, command := model.handleInteractionKey(tea.KeyMsg{Type: tea.KeyEnter})
@@ -140,7 +140,7 @@ func TestInteractionKeyResolvesThroughApplication(t *testing.T) {
 
 func TestCtrlCCancelsActiveChat(t *testing.T) {
 	app := newFakeApp()
-	app.snapshot.Chat = application.ChatState{Running: true, RequestID: "chat-1"}
+	app.snapshot.Chat = protocol.ChatState{Running: true, RequestID: "chat-1"}
 	model := NewModel(app.deps())
 	model.snapshot = app.snapshot
 	model.handleKey(tea.KeyMsg{Type: tea.KeyCtrlC})
@@ -150,10 +150,10 @@ func TestCtrlCCancelsActiveChat(t *testing.T) {
 }
 
 func TestPlanNodeLifecycleIconsAreDefined(t *testing.T) {
-	for _, status := range []application.NodeStatus{
-		application.NodeQueued,
-		application.NodeCanceled,
-		application.NodePanicked,
+	for _, status := range []protocol.NodeStatus{
+		protocol.NodeQueued,
+		protocol.NodeCanceled,
+		protocol.NodePanicked,
 	} {
 		if planNodeIcon(status) == "?" {
 			t.Fatalf("missing icon for %q", status)
@@ -275,7 +275,7 @@ func TestApplicationEventRefreshesSnapshot(t *testing.T) {
 	app := newFakeApp()
 	model := NewModel(app.deps())
 	app.snapshot.Runtime.Model = "updated"
-	updated, command := model.Update(applicationEventMsg{event: application.Event{Kind: application.EventRuntimeChanged}})
+	updated, command := model.Update(applicationEventMsg{event: event.Event{Kind: event.EventRuntimeChanged}})
 	model = updated.(Model)
 	if model.snapshot.Runtime.Model != "updated" || command == nil {
 		t.Fatalf("event refresh model=%q command=%v", model.snapshot.Runtime.Model, command)
@@ -284,7 +284,7 @@ func TestApplicationEventRefreshesSnapshot(t *testing.T) {
 
 func TestExitEventQuits(t *testing.T) {
 	model := NewModel(newFakeApp().deps())
-	updated, command := model.Update(applicationEventMsg{event: application.Event{Kind: application.EventExitRequested}})
+	updated, command := model.Update(applicationEventMsg{event: event.Event{Kind: event.EventExitRequested}})
 	if !updated.(Model).quitting || command == nil {
 		t.Fatal("exit event did not request quit")
 	}
@@ -317,7 +317,7 @@ func TestLoadMoreHistoryCommandUsesRequestedLimit(t *testing.T) {
 
 func TestTickRefreshesRunningSnapshot(t *testing.T) {
 	app := newFakeApp()
-	app.snapshot.Chat = application.ChatState{Running: true}
+	app.snapshot.Chat = protocol.ChatState{Running: true}
 	model := NewModel(app.deps())
 	updated, command := model.Update(tickMsg(time.Now()))
 	if !updated.(Model).snapshot.Chat.Running || command == nil {
@@ -330,8 +330,8 @@ func TestTickRefreshesRunningSnapshot(t *testing.T) {
 // 不再把窗口拽回尾部，这是 TUI 的显式出口。
 func TestEndKeyReturnsToLatestWhileBrowsingEarlierHistory(t *testing.T) {
 	app := newFakeApp()
-	app.snapshot = application.Snapshot{
-		Conversation:   []application.Message{{Role: "assistant", Content: "old"}},
+	app.snapshot = protocol.Snapshot{
+		Conversation:   []protocol.Message{{Role: "assistant", Content: "old"}},
 		TotalMessages:  20,
 		HistoryOffset:  5,
 		HasMoreHistory: true,
@@ -351,8 +351,8 @@ func TestEndKeyReturnsToLatestWhileBrowsingEarlierHistory(t *testing.T) {
 
 	// 窗口贴尾时 end 只做 viewport 到底，不再触发窗口重载。
 	app.loadedLatest = false
-	app.snapshot = application.Snapshot{
-		Conversation:   []application.Message{{Role: "assistant", Content: "new"}},
+	app.snapshot = protocol.Snapshot{
+		Conversation:   []protocol.Message{{Role: "assistant", Content: "new"}},
 		TotalMessages:  10,
 		HistoryOffset:  0,
 		HasMoreHistory: true,

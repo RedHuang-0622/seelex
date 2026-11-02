@@ -481,9 +481,13 @@ var frontendDirectImportAllowList = map[string][]string{
 		"github.com/RedHuang-0622/seelex/kernel/goal",
 		"github.com/RedHuang-0622/seelex/contract/dto",
 	},
+	// P6 架构裁决（2026-11-07，走契约方向）：TUI 直接消费契约层，不再经 `application`
+	// 门面。依据 docs/2026-11-03-tui-driver-ports/README.md「驱动只能认契约」；
+	// 传递闭包由 test/tui_imports_test.go 的判据 1 = 0 另把一道。
 	"./tui": {
-		"github.com/RedHuang-0622/seelex/application",
 		"github.com/RedHuang-0622/seelex/contract/dto",
+		"github.com/RedHuang-0622/seelex/contract/protocol",
+		"github.com/RedHuang-0622/seelex/kernel/event",
 		"github.com/RedHuang-0622/seelex/tui/splash",
 	},
 	"./console": {

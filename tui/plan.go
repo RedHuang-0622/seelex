@@ -2,61 +2,62 @@ package tui
 
 import (
 	"fmt"
-	"github.com/RedHuang-0622/seelex/application"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // ── Plan 面板图标 ────────────────────────────────────────────
 
-var planNodeIcons = map[application.NodeStatus]string{
-	application.NodePending:   "○",
-	application.NodeQueued:    "◌",
-	application.NodeRunning:   "▶",
-	application.NodeCompleted: "✓",
-	application.NodeFailed:    "✗",
-	application.NodeAborted:   "⊘",
-	application.NodeSkipped:   "–",
-	application.NodeCanceled:  "⊘",
-	application.NodePanicked:  "⚠",
+var planNodeIcons = map[protocol.NodeStatus]string{
+	protocol.NodePending:   "○",
+	protocol.NodeQueued:    "◌",
+	protocol.NodeRunning:   "▶",
+	protocol.NodeCompleted: "✓",
+	protocol.NodeFailed:    "✗",
+	protocol.NodeAborted:   "⊘",
+	protocol.NodeSkipped:   "–",
+	protocol.NodeCanceled:  "⊘",
+	protocol.NodePanicked:  "⚠",
 }
 
-var planNodeColors = map[application.NodeStatus]lipgloss.Color{
-	application.NodePending:   lipgloss.Color("240"), // 灰
-	application.NodeQueued:    lipgloss.Color("69"),  // 蓝
-	application.NodeRunning:   lipgloss.Color("220"), // 金
-	application.NodeCompleted: lipgloss.Color("76"),  // 绿
-	application.NodeFailed:    lipgloss.Color("196"), // 红
-	application.NodeAborted:   lipgloss.Color("124"), // 暗红
-	application.NodeSkipped:   lipgloss.Color("242"), // 浅灰
-	application.NodeCanceled:  lipgloss.Color("124"), // 暗红
-	application.NodePanicked:  lipgloss.Color("201"), // 紫红
+var planNodeColors = map[protocol.NodeStatus]lipgloss.Color{
+	protocol.NodePending:   lipgloss.Color("240"), // 灰
+	protocol.NodeQueued:    lipgloss.Color("69"),  // 蓝
+	protocol.NodeRunning:   lipgloss.Color("220"), // 金
+	protocol.NodeCompleted: lipgloss.Color("76"),  // 绿
+	protocol.NodeFailed:    lipgloss.Color("196"), // 红
+	protocol.NodeAborted:   lipgloss.Color("124"), // 暗红
+	protocol.NodeSkipped:   lipgloss.Color("242"), // 浅灰
+	protocol.NodeCanceled:  lipgloss.Color("124"), // 暗红
+	protocol.NodePanicked:  lipgloss.Color("201"), // 紫红
 }
 
-var planStatusIcons = map[application.PlanStatus]string{
-	application.PlanPending:   "○",
-	application.PlanRunning:   "◉",
-	application.PlanCompleted: "●",
-	application.PlanFailed:    "●",
-	application.PlanAborted:   "●",
+var planStatusIcons = map[protocol.PlanStatus]string{
+	protocol.PlanPending:   "○",
+	protocol.PlanRunning:   "◉",
+	protocol.PlanCompleted: "●",
+	protocol.PlanFailed:    "●",
+	protocol.PlanAborted:   "●",
 }
 
-func planNodeIcon(status application.NodeStatus) string {
+func planNodeIcon(status protocol.NodeStatus) string {
 	if icon, ok := planNodeIcons[status]; ok {
 		return icon
 	}
 	return "?"
 }
 
-func planNodeColor(status application.NodeStatus) lipgloss.Color {
+func planNodeColor(status protocol.NodeStatus) lipgloss.Color {
 	if c, ok := planNodeColors[status]; ok {
 		return c
 	}
 	return lipgloss.Color("240")
 }
 
-func planStatusIcon(status application.PlanStatus) string {
+func planStatusIcon(status protocol.PlanStatus) string {
 	if icon, ok := planStatusIcons[status]; ok {
 		return icon
 	}
@@ -66,8 +67,8 @@ func planStatusIcon(status application.PlanStatus) string {
 // planModeLabel 区分 tasklist 门禁与 plan_run 执行：PlanRunning 时是 plan 模式
 // （节点打勾来自执行事件投影），其余状态是 tasklist 模式（节点打勾来自
 // task_check_node 在途打点）。
-func planModeLabel(plan *application.PlanState) string {
-	if plan.Status == application.PlanRunning {
+func planModeLabel(plan *protocol.PlanState) string {
+	if plan.Status == protocol.PlanRunning {
 		return "Plan"
 	}
 	return "Tasklist"
@@ -89,7 +90,7 @@ func progressBar(fraction float64, width int) string {
 }
 
 // PlanPanel 根据 effort 渲染 Plan 面板。无活跃 Plan 时返回空字符串。
-func PlanPanel(plan *application.PlanState, effort string, termWidth int) string {
+func PlanPanel(plan *protocol.PlanState, effort string, termWidth int) string {
 	if plan == nil {
 		return ""
 	}
@@ -108,7 +109,7 @@ func PlanPanel(plan *application.PlanState, effort string, termWidth int) string
 }
 
 // PlanPanelHeight 返回 plan 面板占用的行数（用于 convHeight 计算）。
-func PlanPanelHeight(plan *application.PlanState, effort string) int {
+func PlanPanelHeight(plan *protocol.PlanState, effort string) int {
 	if plan == nil {
 		return 0
 	}
@@ -134,10 +135,10 @@ func PlanPanelHeight(plan *application.PlanState, effort string) int {
 
 // ── Lite ─────────────────────────────────────────────────────
 // 单行：◉ plan: step-name  [████░░░░  40%]  5.2s
-func renderPlanLite(p *application.PlanState, _ int) string {
+func renderPlanLite(p *protocol.PlanState, _ int) string {
 	var running string
 	for _, n := range p.Nodes {
-		if n.Status == application.NodeRunning {
+		if n.Status == protocol.NodeRunning {
 			running = n.Label
 			break
 		}
@@ -158,7 +159,7 @@ func renderPlanLite(p *application.PlanState, _ int) string {
 
 // ── Medium ───────────────────────────────────────────────────
 // 标题 + 节点列表（紧凑打点表）
-func renderPlanMedium(p *application.PlanState, width int) string {
+func renderPlanMedium(p *protocol.PlanState, width int) string {
 	done := completedCount(p.Nodes)
 	total := len(p.Nodes)
 	var b strings.Builder
@@ -197,7 +198,7 @@ func renderPlanMedium(p *application.PlanState, width int) string {
 
 // ── High ─────────────────────────────────────────────────────
 // 带缩进的节点树 + 状态列
-func renderPlanHigh(p *application.PlanState, width int) string {
+func renderPlanHigh(p *protocol.PlanState, width int) string {
 	done := completedCount(p.Nodes)
 	total := len(p.Nodes)
 	var b strings.Builder
@@ -260,7 +261,7 @@ func renderPlanHigh(p *application.PlanState, width int) string {
 
 // ── Max ──────────────────────────────────────────────────────
 // 全宽表格风格，带边框、token、重试统计
-func renderPlanMax(p *application.PlanState, width int) string {
+func renderPlanMax(p *protocol.PlanState, width int) string {
 	done := completedCount(p.Nodes)
 	total := len(p.Nodes)
 	var b strings.Builder
@@ -325,27 +326,27 @@ func renderPlanMax(p *application.PlanState, width int) string {
 
 // styleStatusText 给节点状态上色（参数是**契约枚举**：读状态词的地方只许引常量，
 // 不许再写一份字面量）。
-func styleStatusText(status application.NodeStatus) lipgloss.Style {
+func styleStatusText(status protocol.NodeStatus) lipgloss.Style {
 	switch status {
-	case application.NodeRunning, application.NodeWorktreeCreating, application.NodeRebasing, application.NodeMerging:
+	case protocol.NodeRunning, protocol.NodeWorktreeCreating, protocol.NodeRebasing, protocol.NodeMerging:
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("220"))
-	case application.NodeCompleted, application.NodeSkipped:
+	case protocol.NodeCompleted, protocol.NodeSkipped:
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("76"))
-	case application.NodeFailed:
+	case protocol.NodeFailed:
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
-	case application.NodePanicked:
+	case protocol.NodePanicked:
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("201"))
-	case application.NodeCanceled, application.NodeAborted:
+	case protocol.NodeCanceled, protocol.NodeAborted:
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("124"))
 	default:
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
 	}
 }
 
-func completedCount(nodes []application.PlanNode) int {
+func completedCount(nodes []protocol.PlanNode) int {
 	n := 0
 	for _, node := range nodes {
-		if node.Status == application.NodeCompleted || node.Status == application.NodeSkipped {
+		if node.Status == protocol.NodeCompleted || node.Status == protocol.NodeSkipped {
 			n++
 		}
 	}
