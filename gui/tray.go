@@ -8,8 +8,8 @@ package gui
 // 纪律（判据直接测它们）：
 //  1. 托盘"退出"= closeCoordinator.QuitFromTray，**不是** runtime.Quit：
 //     收尾（拒新活 → 等 idle → 超时才取消）只能有一处实现。
-//  2. 关窗（BeforeClose）在托盘可用时**只隐藏**：不拒新活、不启动收尾，
-//     有活会话也一样——"跑完就退"不是关窗的默认行为。
+//  2. 关窗（BeforeClose）**恒只隐藏**（P2 起不看托盘在不在）：不拒新活、不启动
+//     收尾，有活会话也一样——"跑完就退"不是关窗的默认行为。
 //  3. 托盘"显示窗口"= windowPort.Show，不重建窗口、不重启会话。
 //  4. 状态行由 closeCoordinator 写（它是唯一知道"在跑/在退出"的地方），
 //     托盘只读。
@@ -43,7 +43,14 @@ func (menu *trayMenu) Show() {
 	menu.window.Show()
 }
 
-// Quit 是"退出"：走与关窗同一条收尾路径，超时才取消会话（不硬杀）。
+// Quit 是"退出"：**唯一的真退出入口**（P2）。
+//
+// 它做两件事，顺序固定：级联（板子把在册宿主收干净）→ 本进程收尾（拒新活 →
+// 等 idle → quit）。两步都在 `closeCoordinator.QuitFromTray` 里，托盘菜单只是
+// 触发点——"收尾只允许一处实现"，这条纪律从 wi-p4-gui-tray 起没变。
+//
+// 无托盘形态（托盘起不来）时，窗口内的"退出 Seelex"按钮走的是**同一个方法**
+// （gui/bridge.go 的 QuitSeelex），所以两条入口不可能长出两套语义。
 func (menu *trayMenu) Quit() {
 	if menu == nil || menu.closer == nil {
 		return

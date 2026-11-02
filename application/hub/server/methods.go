@@ -25,6 +25,10 @@ var methodHandlers = map[string]methodHandler{
 	contracthub.MethodSessionCreate: handleSessionCreate,
 	contracthub.MethodBoardState:    handleBoardState,
 
+	// 板级收工（v7，P2 residency-cascade）：驱动 → 板，回执**不等**收尾，
+	// 收完事实由推送面 + `--exit-when-drained` 的进程退出告知。
+	contracthub.MethodBoardShutdown: handleBoardShutdown,
+
 	// 宿主面（wi-p1-lease）：写权申请 / 续租 / 写闸门 / 交还。
 	// 接的是 application/hub.LeaseArbiter，epoch 真相仍在 store（D9）。
 	contracthub.MethodHostRegister:   handleHostRegister,

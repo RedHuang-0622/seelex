@@ -166,6 +166,43 @@ func (p Push) HostEvent() (HostEventView, bool) {
 	return event, event.Kind != ""
 }
 
+// ShutdownMode 是收尾口径（与线上 `board.shutdown` 的 mode 同词表）。
+type ShutdownMode string
+
+// 收尾口径。
+const (
+	// ShutdownDrain：先让宿主自己收尾（等在途回合落盘），超时才强杀。
+	ShutdownDrain ShutdownMode = "drain"
+	// ShutdownForce：直接强杀。
+	ShutdownForce ShutdownMode = "force"
+)
+
+// ShutdownRequest 是一次"整台机器收工"的请求（`board.shutdown`，v7）。
+//
+// Timeout 是**板的兜底预算**（不是驱动的等待时长）：到点还没收完的宿主会被
+// `host.kill` 掉并留下 `failed` 记录。零值 = 板侧缺省（8s）。
+type ShutdownRequest struct {
+	Mode    ShutdownMode
+	Timeout time.Duration
+}
+
+// ShutdownReceipt 是受理回执：Accepted 只表示"板认领了这批收尾"，
+// Hosts 是**受理那一刻**在册的会话，不是"已经收完的"（真实收尾看推送/进程退出）。
+type ShutdownReceipt struct {
+	Accepted bool
+	Hosts    []string
+	Mode     ShutdownMode
+}
+
+// Residency 是驱动面的**收工口**（owner：板子）。
+//
+// 纪律：**级联不在这里做**。驱动只发一条命令，逐宿主的 drain/kill、超时兜底、
+// 板自退全在板与 supervisor 侧（前端不是 owner，也做不到跨安装收尾）。
+// 因此实现方只允许"把这条命令发出去并把回执翻译回来"，不得自己循环宿主。
+type Residency interface {
+	Shutdown(ctx context.Context, request ShutdownRequest) (ShutdownReceipt, error)
+}
+
 // Catalog 是会话列表的读面（owner：板子的会话索引）。
 type Catalog interface {
 	ListSessions(ctx context.Context) ([]SessionSummary, error)

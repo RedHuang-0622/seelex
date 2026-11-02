@@ -21,6 +21,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	"github.com/RedHuang-0622/seelex/driver/port"
 	"github.com/RedHuang-0622/seelex/middle/protocol/model"
 )
 
@@ -440,4 +441,10 @@ type Dependencies struct {
 	ToolRecords ToolRecords
 	// SessionSSH：会话固定环境与放权。
 	SessionSSH SessionSSH
+	// Residency 是"整台机器收工"的口（v7 `board.shutdown`）。nil = 没有板子
+	// （mono 形态 / 板子没起）：退出只断连接，不级联。
+	//
+	// 它是**唯一**从驱动面接进 GUI 的端口（P2 只接这一格）：窗口内其它面仍走本地
+	// owner，逐面迁移是后续工作。接这一格不为渲染，只为"托盘退出 = 唯一真退出"。
+	Residency port.Residency
 }

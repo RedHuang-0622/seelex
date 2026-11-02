@@ -6,7 +6,7 @@ package gui
 //  2. 托盘在 + 有活会话：关窗 → **也只隐藏**，且**不**启动收尾（不调
 //     BeginGracefulShutdown、不起 finishWhenIdle）；托盘状态行写出"N 个回合在跑"；
 //  3. 托盘"退出"：唯一的真退出口，收尾（等 idle → 超时才取消 → quit）只在这里发生；
-//  4. 托盘没起来：关窗回到旧语义（关窗即退出），不会出现"藏起来叫不出"的进程；
+//  4. 托盘没起来（P2 起）：关窗**仍然只隐藏**——"藏死"由二次启动唤回 +\n//     窗口内"退出 Seelex"按钮兜底（后者走同一个 trayMenu.Quit）；
 //  5. 菜单动作只有两个：显示窗口、退出。
 
 import (
@@ -255,25 +255,52 @@ func TestTrayQuitWhileChatRunningStillWaits(t *testing.T) {
 	}
 }
 
-// TestCloseWithoutTrayFallsBackToQuit —— 判据 4：
-// 托盘没起来时关窗必须回到"关窗即退出"，不能留下一个藏起来叫不出的进程。
-func TestCloseWithoutTrayFallsBackToQuit(t *testing.T) {
+// TestCloseWithoutTrayStillHidesNeverQuits —— 判据 4（P2 口径改写）：
+// **托盘没起来时关窗也只隐藏**，不再"关窗即退出"。
+//
+// 旧口径（关窗即退出）是拿"关窗会丢会话"换"关窗不会藏死"；拆分之后这个交换不成立
+// （会话在 sessiond 里，藏窗口什么都不影响）。"藏死"的风险改由两件事兜底，两条都
+// 有判据：二次启动唤回（单实例锁，run_wails.go）+ 窗口内"退出 Seelex"按钮
+// （Bridge.QuitSeelex → 同一个 trayMenu.Quit，见 TestBridgeQuitSeelexUsesTrayEntry）。
+func TestCloseWithoutTrayStillHidesNeverQuits(t *testing.T) {
 	t.Parallel()
 	fake := newCloseFakeApplication(false)
 	window := newFakeWindow(false) // 托盘没起来
-	coordinator := newCloseCoordinator(fake, nil)
+	quit := make(chan struct{}, 1)
+	coordinator := newCloseCoordinator(fake, func() { quit <- struct{}{} })
 	coordinator.attachWindow(window)
 
-	if coordinator.BeforeClose() {
-		t.Fatal("托盘不可用时关窗必须被放行（否则窗口藏了、托盘又没有，进程叫不出来）")
+	if !coordinator.BeforeClose() {
+		t.Fatal("托盘不可用时关窗也必须被拦下（只隐藏）：关窗 ≠ 退出，不看托盘在不在")
 	}
-	if hidden, _ := window.counts(); hidden != 0 {
-		t.Fatalf("托盘不可用时不该隐藏窗口（hide=%d）", hidden)
+	if hidden, _ := window.counts(); hidden != 1 {
+		t.Fatalf("关窗必须把窗口藏起来（hide=%d）", hidden)
+	}
+	select {
+	case <-quit:
+		t.Fatal("关窗把进程退了：拆分之后关窗只影响前端，不许碰任何收尾")
+	default:
 	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if fake.beginCalls != 1 {
-		t.Fatalf("无托盘关窗仍是旧语义：拒新活一次（begin=%d）", fake.beginCalls)
+	if fake.beginCalls != 0 || fake.waitCalls != 0 {
+		t.Fatalf("关窗不许启动收尾（begin=%d wait=%d）", fake.beginCalls, fake.waitCalls)
+	}
+}
+
+// TestCloseHidesEvenWithoutWindowPort —— 没有窗口宿主（单元测试/旧形态）时
+// 关窗同样"不休"：宁可不关窗，也不在无人值守的情况下走收尾。
+func TestCloseHidesEvenWithoutWindowPort(t *testing.T) {
+	t.Parallel()
+	fake := newCloseFakeApplication(true)
+	coordinator := newCloseCoordinator(fake, nil)
+	if !coordinator.BeforeClose() {
+		t.Fatal("没有 windowPort 时关窗也必须被拦下")
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if fake.beginCalls != 0 {
+		t.Fatalf("关窗不许拒新活（begin=%d）", fake.beginCalls)
 	}
 }
 

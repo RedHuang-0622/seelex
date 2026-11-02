@@ -318,17 +318,16 @@ func TestFrameJSONLRoundTrip(t *testing.T) {
 
 // 判据 6 的契约侧：方法表逐字对应 §3 的四张表。
 //
-// 总数 43 = v4 的 40 + 阶段 1 的三个（`host.subsession.spawn` /
-// `host.subsession.progress` / `execution.subagent_list`，见 subsession.go）。
-// 这三个名字是**阶段 1 就登记**的，ProtoVersion 当时压着不动；阶段 5 的版本面
-// （`wi-m5-version`）把它们连同子会话投影一起作为一次 5→6 上线（见 version.go 的
-// v6 段）——**名字一张未增**，所以这里的 43 不变，改的只有版本常量。
+// 总数 44 = v6 的 43 + v7 新增的 `board.shutdown`（P2 residency-cascade）。
+// 这是**只加不删**的一格：既有 43 个名字一个都没动，13 个错误码也没动；
+// 升版（6→7）与方法名是同一次提交里的同一件事——旧板子认不出这个名字，必须
+// 显式回 UNKNOWN_METHOD，而不是让托盘"退出"看起来点过了、实际一台机器都没收。
 func TestMethodTablesMatchSpec(t *testing.T) {
 	want := map[hub.MethodDirection][]string{
 		hub.DirectionDriverToBoard: {
 			"hello", "turn.on", "turn.off", "interaction.answer",
 			"session.create", "session.resume", "session.evict", "session.pin", "session.unpin", "session.list",
-			"observer.register", "observer.ack", "observer.unregister", "board.state",
+			"observer.register", "observer.ack", "observer.unregister", "board.state", "board.shutdown",
 			"session.snapshot", "session.history",
 			"orphan.list", "orphan.dispose",
 			"execution.subagent_list",
@@ -370,8 +369,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 43 {
-		t.Fatalf("方法总数 = %d，期望 43（v4 orphan.list/dispose 共 40 + 阶段 1 三个：host.subsession.spawn / host.subsession.progress / execution.subagent_list）", len(seen))
+	if len(seen) != 44 {
+		t.Fatalf("方法总数 = %d，期望 44（v6 的 43 + v7 的 board.shutdown）", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")

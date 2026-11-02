@@ -271,6 +271,13 @@ func handleTurnOn(ctx context.Context, s *Server, _ *connState, frame contracthu
 		return nil, protocolError(contracthub.ErrCodeSessionNotFound, "turn.on 缺少 session_id",
 			"turn.on 必须指名会话：板不会替你猜一个")
 	}
+	// 收尾中（board.shutdown 已受理）：**显式**回"正在退出"，不排队、不静默吞。
+	// 静默受理会让驱动以为这一轮会跑，而板正在把宿主一个个收掉（§6 K5）。
+	if s.Draining() {
+		return nil, protocolError(contracthub.ErrCodeCapabilityMissing,
+			"板正在收尾（board.shutdown 已受理），不再受理新回合",
+			"正在退出：等这次收尾完成后再启动；已受理的回合会先收尾落盘")
+	}
 	if strings.TrimSpace(params.Input.Text) == "" && len(params.Input.Attachments) == 0 {
 		return nil, protocolError(LocalCodeBadFrame, "turn.on 的 input 为空",
 			"一次回合至少要有 text 或 attachments；空回合是驱动侧的 bug")

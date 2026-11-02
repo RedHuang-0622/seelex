@@ -205,6 +205,8 @@ func (s *Supervisor) EnsureHub(ctx context.Context) error {
 	if strings.TrimSpace(s.opts.PipePath) != "" {
 		args = append(args, "--pipe-path="+s.opts.PipePath)
 	}
+	// P2：板要能"收完自己退"，否则级联的最后一步永远缺（编排面只能强杀它）。
+	args = append(args, "--exit-when-drained")
 	command := exec.Command(binary, args...)
 	command.Env = s.opts.Environment
 	command.Stdout = s.out
@@ -348,10 +350,9 @@ func (s *Supervisor) HostPresence(ctx context.Context, sessionID string) (contra
 // 顺序的理由（主文档 §8.6）：先让宿主自己把尾刷完（drain → drained → 进程退），
 // 再收板子。反过来会得到"板子已经声明关了，宿主还在往它写"——那正是"退了一半"。
 //
-// P1 的边界：板子这一侧还没有 `board.shutdown`（P2 才有），所以本编排对**自己拉起来的**
-// 板子只能给它一个退出信号（关进程）。P2 会把这一步换成
-// `board.shutdown(drain)` + `--exit-when-drained` + 8s 兜底 `host.kill`，
-// 并把"兜底杀过几个宿主"写进留痕。
+// P2 起收尾走**正路**：先请板子 `board.shutdown(mode)`（板逐宿主 drain/kill，超时兜底
+// 并留痕），再等板子自己退（它带着 `--exit-when-drained` 启动）。超时才由编排面强杀，
+// 且这一条会写进留痕——"被兜底杀掉"必须可查。
 func (s *Supervisor) ShutdownCascade(ctx context.Context, mode ShutdownMode, timeout time.Duration) error {
 	if timeout <= 0 {
 		timeout = DefaultCascadeTimeout
@@ -367,14 +368,12 @@ func (s *Supervisor) ShutdownCascade(ctx context.Context, mode ShutdownMode, tim
 
 // drainHost 让宿主收尾；到点还没退就强杀，并**留痕**。
 func (s *Supervisor) drainHost(ctx context.Context, mode ShutdownMode, timeout time.Duration) error {
-	sessionID := strings.TrimSpace(s.opts.SessionID)
-	// 先发指令（drain / kill）：这一步失败不算致命——宿主可能已经不在了，
+	// 板子不在（没拉起也没复用）时没有可收的宿主：直接看自己的子进程。
+	// 先请板子收（一条命令表达"整台机器收工"）：mode=force 时板直接 kill 宿主，
+	// drain 时板逐宿主 drain 并在超时后兜底 kill。失败不算致命——宿主可能已经不在了，
 	// 后面的"等进程退出"会如实给出结论。
-	if sessionID != "" && mode == ShutdownDrain {
-		// force 不发指令：force 的意思就是"不等它自己收尾"。
-		if err := s.requestBoardDrain(ctx, sessionID, timeout); err != nil {
-			s.logf("收尾：请板子 drain session=%s 失败（%v）；继续等进程退出", sessionID, err)
-		}
+	if err := s.requestBoardShutdown(ctx, mode, timeout); err != nil {
+		s.logf("收尾：board.shutdown(mode=%s) 没能发出（%v）；继续等进程退出", mode, err)
 	}
 	if s.host == nil || s.host.Process == nil {
 		return nil
@@ -390,16 +389,13 @@ func (s *Supervisor) drainHost(ctx context.Context, mode ShutdownMode, timeout t
 	return nil
 }
 
-// requestBoardDrain 请**板子**按既有的 drain 语义收这个会话的宿主。
+// requestBoardShutdown 请**板子**把整台机器收干净（`board.shutdown`，v7）。
 //
-// 为什么走 session.evict 而不是自己发 host.drain：`host.drain` 是**板 → 宿主**的命令，
-// 编排面/驱动不是它的合法发送方（板要先 fence 写权再下发）。P1 里唯一可用的
-// "让宿主自己收尾"的驱动侧入口就是 `session.evict`：板移除在册 → 发 host.drain →
-// 等宿主回 drained（超时按它自己的 DrainTimeout 强杀）。
-//
-// P2 会把这一步换成 `board.shutdown(drain)`（整台机器一次表达），并在收尾记录里
-// 写清"兜底杀过几个宿主"。P1 先用既有方法，是为了**不提前升协议版本**。
-func (s *Supervisor) requestBoardDrain(ctx context.Context, sessionID string, timeout time.Duration) error {
+// 为什么由板做而不是编排面自己逐个宿主发 host.drain：`host.drain` 是**板 → 宿主**
+// 的命令，编排面不是它的合法发送方（板要先 fence 写权再下发）；而且"板上有哪些
+// 宿主"的全集 owner 是板（它的路由表 + lease），编排面不该自己算一份。
+// 板收到之后逐宿主 drain（或 force 时直接 kill），超时由它兜底 kill 并留痕。
+func (s *Supervisor) requestBoardShutdown(ctx context.Context, mode ShutdownMode, timeout time.Duration) error {
 	conn, err := dialHub(hostConnOptions{
 		PipePath: s.hubPipeOrDefault(), StateDir: s.opts.StateDir,
 		DriverID: "seelex-supervisor", DialTimeout: s.opts.ProbeTimeout,
@@ -409,9 +405,8 @@ func (s *Supervisor) requestBoardDrain(ctx context.Context, sessionID string, ti
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	return conn.call(contracthub.MethodSessionEvict, map[string]any{
-		"session_id": sessionID,
-		"reason":     "supervisor: cascade drain",
+	return conn.call(contracthub.MethodBoardShutdown, contracthub.BoardShutdownParams{
+		Mode: string(mode), TimeoutMS: int(timeout.Milliseconds()),
 	}, nil)
 }
 
@@ -425,7 +420,7 @@ func (s *Supervisor) stopHub(timeout time.Duration) error {
 		s.logf("收尾：板子已自行退出（pid=%d）", pid)
 		return nil
 	}
-	s.logf("收尾：板子 pid=%d 在 %s 内没有退出 → 强杀（P2 起改由 board.shutdown + --exit-when-drained 收）", pid, timeout)
+	s.logf("收尾：板子 pid=%d 在 %s 内没有退出 → 强杀（board.shutdown 之后本不该走到这里：它是兜底证据）", pid, timeout)
 	if err := s.hub.Process.Kill(); err != nil {
 		return fmt.Errorf("boot: 强杀板子 pid=%d 失败: %w", pid, err)
 	}

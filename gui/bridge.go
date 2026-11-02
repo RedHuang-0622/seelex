@@ -72,6 +72,13 @@ type Bridge struct {
 	// switchMu 串行化“视图会话切换类”命令（BeginNewSession/ResumeSession/
 	// ForkSessionLatest/EditUserMessageAndFork）：忙时会话产生高频事件时，并发点击
 	// 多个会话会导致多次 resubscribe 交错；串行后一次只处理一次切换。
+	// quit 是"退出"的**唯一**入口注入点（P2）：窗口内没有托盘时的"退出 Seelex"
+	// 按钮走它，落到与托盘菜单同一个 `trayMenu.Quit`。
+	//
+	// 为什么不在这里自己调 runtime.Quit：收尾只能有一处实现（拒新活 → 等 idle →
+	// 级联 → quit）。前端方法体再写一遍，就有了第二条"退出"语义。
+	quitMu   sync.Mutex
+	quit     func()
 	switchMu sync.Mutex
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -132,6 +139,38 @@ func NewBridge(deps Dependencies, options Options) (*Bridge, error) {
 		title = "Seelex"
 	}
 	return &Bridge{deps: deps, info: AppInfo{Title: title, Version: options.Version, Project: discoverProject(options.ProjectRoot)}, appearancePath: strings.TrimSpace(options.AppearancePath)}, nil
+}
+
+// SetQuitHandler 接上"退出"的唯一入口（`trayMenu.Quit`）。
+//
+// 它给**无托盘形态**留一条等价的出口：托盘起不来时，窗口内的"退出 Seelex"按钮
+// 调 `Bridge.QuitSeelex`，落到与托盘菜单完全相同的那一条路径（R6）。
+func (b *Bridge) SetQuitHandler(quit func()) {
+	if b == nil {
+		return
+	}
+	b.quitMu.Lock()
+	b.quit = quit
+	b.quitMu.Unlock()
+}
+
+// QuitSeelex 是窗口内"退出 Seelex"按钮的入口：与托盘"退出"**同一个**收尾。
+//
+// 前端只需要调这一个方法，不必知道托盘在不在、也不必自己判断"现在能不能退"。
+// 返回的错误只有一种：本进程都没接上退出口（装配缺陷），如实说出来而不是静默吞。
+func (b *Bridge) QuitSeelex() error {
+	if b == nil {
+		return errors.New("gui: bridge 未装配")
+	}
+	b.quitMu.Lock()
+	quit := b.quit
+	b.quitMu.Unlock()
+	if quit == nil {
+		return errors.New("gui: 退出口未接上（SetQuitHandler 没有在 wails.Run 之前调用）")
+	}
+	// 异步：收尾要等会话落盘（可能几秒），不能把前端的一次点击卡在一条 RPC 上。
+	go quit()
+	return nil
 }
 
 func discoverProject(root string) ProjectInfo {

@@ -3,10 +3,13 @@ package gui
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"sync"
 	"time"
 
 	"github.com/RedHuang-0622/seelex/application"
+	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
 const (
@@ -21,6 +24,16 @@ const (
 	// "藏起来了但还在干活" 与 "正在退出" 这两态——它们的不可逆性不同。
 	trayStatusHidden   = "后台运行中（点击显示窗口）"
 	trayStatusQuitting = "正在退出：等会话收尾后关闭进程"
+
+	// cascadeTimeout 是级联收尾的墙钟上限（与板侧 board.shutdown 的缺省 8s 同源）。
+	// 它是**上限**而不是等待时长：回执不等收尾，这里只约束"发命令 + 拿到受理"。
+	cascadeTimeout = 8 * time.Second
+
+	// trayStatusSessionHosted 是"会话在后台宿主里跑着，本窗口可以关"的那一行（P2）。
+	//
+	// 它必须与"本进程还在跑"分开表述：拆分之后关掉窗口**不等于**会话停了——人看
+	// 到"后台运行中"时最容易误以为"程序还活着所以我不能关电脑"，而事实相反。
+	trayStatusSessionHosted = "会话在后台宿主里运行（本窗口可随时关闭，托盘退出才收尾）"
 )
 
 // trayStatusRunning 是"窗口藏起来了，但还有回合在跑"的那一行。
@@ -57,8 +70,11 @@ type windowPort interface {
 	Hide()
 	// Show 把窗口叫回前台（托盘点击 / 第二次启动 / 托盘菜单）。
 	Show()
-	// TrayActive 报告托盘图标**是否真的在**。托盘起不来时关窗必须仍能退出：
-	// 否则窗口一藏，用户再也叫不出程序。
+	// TrayActive 报告托盘图标**是否真的在**。
+	//
+	// ⚠ P2 起它**不再参与关窗判定**（关窗恒隐藏）：托盘起不来也不能"把程序藏死"，
+	// 所以兜底改成了两件别的东西——二次启动唤回（单实例锁）+ 窗口内"退出 Seelex"
+	// 走同一个 QuitFromTray。这里的读数只用于状态文案与自检。
 	TrayActive() bool
 	// SetStatus 更新托盘可见状态（tooltip + 菜单里的状态行）。
 	SetStatus(string)
@@ -77,9 +93,17 @@ type closeCoordinator struct {
 	// running 是"现在几个回合在跑"的读面（托盘状态行用；nil = 不报数）。
 	running func() int
 
+	// residency 是**驱动面的收工口**（v7 `board.shutdown`）。nil = 没有板子
+	// （mono 形态 / 板子没起来）：此时退出只断连接，不级联。
+	//
+	// 级联只在 QuitFromTray 里发生一次（收尾只允许一处实现）；关窗永远不看它。
+	residency port.Residency
+
 	mu      sync.Mutex
 	waiting bool
 	ready   bool
+	// cascaded 记录级联是否已经发出（托盘"退出"被连点时只发一次）。
+	cascaded bool
 	// begun 记录 BeginGracefulShutdown 是否已经发出：托盘"退出"可能被点好几次，
 	// 拒新活只该发一次（重复发等于让"退出中途还能不能继续打字"取决于点了几个）。
 	begun   bool
@@ -150,17 +174,22 @@ func (coordinator *closeCoordinator) setStatus(status string) {
 
 // BeforeClose returns true when the native window close must be prevented.
 //
-// 三条分支（wi-p4-gui-tray 判据）：
-//   - 已经在真退出（ready）：放行，让 Wails 收尾；
+// **P2 定死：关窗恒隐藏（返回 true），永远不触发收尾。**
+//
+// 三条分支（判据 R1/R3/R6）：
+//   - 已经在真退出（ready）：放行，让 Wails 收尾（这是唯一会返回 false 的情形，
+//     而它只可能出现在 QuitFromTray 已经把级联走完之后）；
 //   - 正在退出（waiting）：继续阻止（托盘的"退出"已经在等会话收尾）；
-//   - 托盘在：**只藏窗口**——有活会话也一样，不调 BeginGracefulShutdown、
-//     不起 finishWhenIdle。没有活会话就只是藏起来（进程存活、可从托盘/二次启动唤回）。
+//   - 其余一切情况：`window.Hide()` 并继续阻止。
 //
-// 为什么"有活会话关窗"也不收尾：人点 X 的意思是"收起来"，不是"等这一轮跑完就退出"；
-// 而且窗口已经藏了，用户看不见"正在收尾"，会以为它还常驻。收尾是显式动作，
-// 只发生在托盘"退出"（QuitFromTray）这条路上。
+// 为什么**不再看** `TrayActive()`：托盘在不在，都不改变"关窗 ≠ 退出"这条契约。
+// 托盘起不来时"藏死"的风险由两件事兜底——二次启动唤回（单实例锁把窗口叫回来）
+// 与窗口内"退出 Seelex"按钮（走同一个 QuitFromTray）。用"托盘不在就关窗即退出"
+// 来兜底是拿"关窗会丢会话"换"关窗不会藏死"，在拆分之后这个交换彻底不成立：
+// 会话在 sessiond 里，本窗口藏起来什么都不影响，退出的表达权归托盘与那个按钮。
 //
-// 没有托盘（托盘没起来 / 非 GUI 宿主）时保持旧语义：关窗即退出。
+// 没有窗口宿主（nil）时什么都不做并返回 true：这是**单元测试与旧形态**的路径，
+// 宁可不关窗，也不在无人值守的情况下走收尾。
 func (coordinator *closeCoordinator) BeforeClose() bool {
 	coordinator.mu.Lock()
 	if coordinator.ready {
@@ -174,19 +203,69 @@ func (coordinator *closeCoordinator) BeforeClose() bool {
 	window := coordinator.window
 	coordinator.mu.Unlock()
 
-	if window != nil && window.TrayActive() {
-		// 关窗 = 藏到托盘。**不**调 BeginGracefulShutdown（窗口还能再唤出来，
-		// 把输入面永久拒掉等于"藏起来的那扇窗变成了只读"），**不**起
-		// finishWhenIdle（那会让进程在这一轮跑完后自己消失，托盘就没有意义了）。
-		window.Hide()
-		coordinator.setStatus(coordinator.hiddenStatus())
+	if window == nil {
 		return true
 	}
-
-	if !coordinator.drain("") {
-		return false
-	}
+	// 关窗 = 藏起来。**不**调 BeginGracefulShutdown（窗口还能再唤出来，把输入面
+	// 永久拒掉等于"藏起来的那扇窗变成了只读"），**不**起 finishWhenIdle
+	// （那会让进程在这一轮跑完后自己消失——收尾是显式动作）。
+	window.Hide()
+	coordinator.setStatus(coordinator.hiddenStatus())
 	return true
+}
+
+// Quitting 报告本进程是否正在真退出（级联已开始）。
+//
+// 二次启动的唤回要用它：正在退出时把窗口叫回来，只会让人对着一扇马上消失的窗。
+func (coordinator *closeCoordinator) Quitting() bool {
+	coordinator.mu.Lock()
+	defer coordinator.mu.Unlock()
+	return coordinator.waiting || coordinator.ready
+}
+
+// attachResidency 接上驱动面的收工口（nil = 没有板子：退出只断连接）。
+//
+// 它在 wails.Run 之前接上：托盘回调可能在窗口建好之后随时被点到。
+func (coordinator *closeCoordinator) attachResidency(residency port.Residency) {
+	coordinator.mu.Lock()
+	coordinator.residency = residency
+	coordinator.mu.Unlock()
+}
+
+// shutdownCascade 是"整台机器收工"的**唯一**调用点（R3）。
+//
+// 顺序不可换：先请板子把宿主收干净（`board.shutdown`，回执不等收尾），再走本进程
+// 自己的收尾（拒新活 → 等 idle → quit）。反过来会让本进程先死，板子那侧的收尾
+// 就没人等——而托盘"退出"承诺的是"三样东西都收掉"。
+//
+// 失败**不阻断**退出：板子可能已经不在了（那时也没有要收的宿主），本进程仍要退；
+// 但失败必须留痕（状态行 + stderr），不能让人以为"点了就都收了"。
+func (coordinator *closeCoordinator) shutdownCascade() {
+	coordinator.mu.Lock()
+	residency := coordinator.residency
+	cascaded := coordinator.cascaded
+	// 只发一次：托盘"退出"可能被点好几次（人急了会连点），而"整台机器收工"发两遍
+	// 会让同一批宿主收到两套指令。板侧也幂等，但驱动侧不该指望别人兜底。
+	coordinator.cascaded = true
+	coordinator.mu.Unlock()
+	if residency == nil || cascaded {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cascadeTimeout)
+	defer cancel()
+	receipt, err := residency.Shutdown(ctx, port.ShutdownRequest{
+		Mode: port.ShutdownDrain, Timeout: cascadeTimeout,
+	})
+	if err != nil {
+		// 板子收不到命令：宿主会随着它的进程退出被租约 TTL 兜底收走（D10），
+		// 但这次"退出"就不是干净的一次——如实写出来。
+		fmt.Fprintf(ioStderr, "seelex: 级联收尾没发出去（%v）；宿主将由租约 TTL 兜底\n", err)
+		return
+	}
+	if !receipt.Accepted || len(receipt.Hosts) > 0 {
+		fmt.Fprintf(ioStderr, "seelex: 级联收尾已受理（mode=%s，在册宿主 %d 个）\n",
+			receipt.Mode, len(receipt.Hosts))
+	}
 }
 
 // hiddenStatus 是"窗口藏起来了"的那一行：有活会话必须把"还在干活"写出来，
@@ -197,6 +276,9 @@ func (coordinator *closeCoordinator) hiddenStatus() string {
 	}
 	return trayStatusRunning(coordinator.runningChats())
 }
+
+// ioStderr 是级联诊断的落点（测试里可换成缓冲）。
+var ioStderr io.Writer = os.Stderr
 
 // QuitFromTray 是托盘"退出"菜单：唯一的真退出入口。
 //
@@ -210,6 +292,9 @@ func (coordinator *closeCoordinator) QuitFromTray() {
 		return
 	}
 	coordinator.setStatus(trayStatusQuitting)
+	// 第一步永远是级联：请板子把在册宿主收干净（board.shutdown）。
+	// 幂等性由板侧保证（收尾中再收到一次只回执），所以点两次"退出"不会收两遍。
+	coordinator.shutdownCascade()
 	if coordinator.drain(trayStatusQuitting) {
 		// finishWhenIdle 会在会话收敛（或超时取消）之后 completeClose。
 		return

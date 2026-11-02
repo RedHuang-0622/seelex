@@ -74,4 +74,18 @@ package hub
 //     "从没更新过"渲染成一个具体时刻。改指针后 nil **不落键**，缺失就是缺失。
 //     依旧**只加不删**：帧头 `v`、`HubUPID` 四段、13 个错误码零改动；老宿主不发
 //     `subsessions` / 身份段的，照旧被接受（投影为空，`SubsessionCount` 照旧）。
-const ProtoVersion = 6
+//   - v7：**整台机器收工**（P2 `residency-cascade`）。新增一个驱动 → 板方法
+//     `board.shutdown`（请求 `{mode: drain|force, timeout_ms}`，回执
+//     `{accepted, hosts[], mode}`，形状见 `shutdown.go`）。
+//     升版理由与 v2/v5 同源：旧板子认不出这个名字，只能回 UNKNOWN_METHOD ——
+//     让它**显式回错**，而不是让托盘"退出"看起来点过了、实际上一台机器都没收。
+//     为什么必须是新方法而不是复用 `host.drain`：后者是**逐宿主**且由板发给宿主的
+//     命令，驱动手里没有"板上有哪些宿主"的全集（也不该自己算一个）；板级自退需要
+//     驱动能表达"这次是整台机器收工"，并把收尾顺序交给板（它才是宿主集合的 owner）。
+//     同一版把 P0 的两块承载可观测（`hosts[]` / `frontends[]`）与 `host.heartbeat`
+//     的 `phase` 格写进线上形状：v6 的板子认得出这些帧、版本校验也过得去，但它没有
+//     这两块，会把"3 个会话在跑、2 个前端连着"静默渲染成"什么都没有"。
+//     **只加不删**：既有 43 个方法名、帧头 `v`、`HubUPID` 四段、13 个错误码零改动；
+//     `board.shutdown` 的失败复用 `CAPABILITY_MISSING` + remedy，不新增错误码
+//     （`errors.go` 仍是 13 个）。
+const ProtoVersion = 7

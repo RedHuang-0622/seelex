@@ -103,6 +103,12 @@ type Options struct {
 	// METHOD_NOT_IMPLEMENTED，绝不"只改内存状态、不入账"——处置没入账等于没处置
 	// （重启即复活，而人会以为自己处理过了）。
 	OrphanLedger apphub.OrphanLedger
+	// ExitWhenDrained 让板在**一次 board.shutdown 收尾完成**之后自己退（P2）。
+	//
+	// 注意它等的信号是 board.shutdown 的"在册清零"，不是"现在没有宿主"——
+	// 一块空板子常驻着是正常态（前端随时可能回来）。缺省 false = 只收宿主不退出
+	// （P2 的回滚口径：方法保留、开关关掉即回到"只断连接"）。
+	ExitWhenDrained bool
 }
 
 // Server 是一个监听端 + 若干连接的集合。
@@ -138,6 +144,14 @@ type Server struct {
 	presenceMu   sync.Mutex
 	hostPresence map[string]hostPresence
 	frontends    map[string]contracthub.FrontendEntry
+
+	// shutdownMu 保护板级收工的状态（P2）：是否已在收尾、清零信号、兜底强杀记录。
+	// 它们只决定"要不要再发一遍 drain"与"板该不该自己退出"，不参与写权判定。
+	shutdownMu    sync.Mutex
+	draining      bool
+	drainedAll    chan struct{}
+	drainedOnce   sync.Once
+	shutdownKills []shutdownKill
 
 	// turnMu 保护 turn.on 的受理面：幂等表（client_msg_id → 回执）、受理序号、
 	// 回合号与 drained 记录。它们都是**派生观察面**，不是权威状态。
@@ -236,6 +250,9 @@ func New(opts Options) (*Server, error) {
 			sweepCancel: sweepCancel,
 		},
 	}
+	// 板级收工的清零信号（P2）：`--exit-when-drained` 等它，awaitDrained 宣布它。
+	// 只有真正走过一次 board.shutdown 才会被关闭——空板子常驻是正常态。
+	s.drainedAll = make(chan struct{})
 	// busy 事实重建（wi-p4-busy-durable）：必须在服务端开始收帧**之前**做完，
 	// 否则第一条 board.state 会看到"这个会话闲着"——而它其实还在等一笔审批。
 	// 盘是真相：未结案的审批与作业从会话事件库里折回来（见 busy_restore.go）。

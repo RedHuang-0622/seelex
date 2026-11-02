@@ -12,7 +12,7 @@ import (
 )
 
 // 判据 4（契约侧，wi-p5-approval-truth → wi-p5-orphan → wi-m5-version）：
-// ProtoVersion 升到 6，且**任何旧版本**客户端握手都得到 VERSION_UNSUPPORTED
+// ProtoVersion 升到 7，且**任何旧版本**客户端握手都得到 VERSION_UNSUPPORTED
 // ——不是静默降级、不是"先试试看"。
 //
 // 为什么 v1..v5 都必须被拒：v3 给 ApprovalEventPayload 加了可选 `interaction`
@@ -20,21 +20,21 @@ import (
 // `InteractionView.proposal`（旧板子只渲染按钮、不渲染证据面）；v5 加了
 // `host_upid` 与两个新方法名 `orphan.list` / `orphan.dispose`；v6 把子会话面变成
 // 线上形状（`SessionEntry.subsessions` / `SubsessionIdentity` /
-// `host.subsession.progress`）。半懂状态比直接拒绝更难查，所以版本必须逐字相等。
+// `host.subsession.progress`）；v7 加了 `board.shutdown` 与承载可观测两块投影。\n// 半懂状态比直接拒绝更难查，所以版本必须逐字相等。
 func TestProtoVersionRejectsOldClientsWithVersionUnsupported(t *testing.T) {
 	// 这条断言的**语义**不是"常量读数是某个数"，而是：当前这一档必须正好是上一档
 	// 之后的一次升版，而**上一档必须落在被拒的一侧**。v5 是本次最容易漏的一格——
 	// 它认得所有帧、只缺 `subsessions` 这一格投影，正是"半懂也放行"的典型：
 	// 放行的话，v5 板子会把"三个在跑的子代理"渲染成"没有子代理"，比直接报版本错
 	// 更难查。所以这里同时钉住"上一档被拒"与"当前档可用"两侧。
-	const previous = 5
+	const previous = 6
 	if hub.ProtoVersion != previous+1 {
-		t.Fatalf("ProtoVersion = %d，期望 %d（v6 = v5 之后的一次升版：子会话隔离面 + "+
-			"SubsessionSummary.UpdatedAt 改指针；升版要同时改 version.go 版本史与本测试的两侧断言）",
+		t.Fatalf("ProtoVersion = %d，期望 %d（v7 = v6 之后的一次升版：board.shutdown + "+
+			"hosts[]/frontends[] 两块承载投影；升版要同时改 version.go 版本史与本测试的两侧断言）",
 			hub.ProtoVersion, previous+1)
 	}
 	if _, err := hub.DecodeFrame([]byte(`{"v":` + strconv.Itoa(previous) +
-		`,"id":"c0","method":"execution.subagent_list","params":{"session_id":"s1"}}`)); !errors.Is(err, hub.ErrVersionMismatch) {
+		`,"id":"c0","method":"board.shutdown","params":{"mode":"drain"}}`)); !errors.Is(err, hub.ErrVersionMismatch) {
 		t.Fatalf("上一档（v%d）的帧没有被拒：err = %v —— 半懂放行正是升版要关掉的门", previous, err)
 	}
 	// 旧板子被拒的判据按"全部历史版本"走，**不写死列表**：下一次升版只要常量上去，

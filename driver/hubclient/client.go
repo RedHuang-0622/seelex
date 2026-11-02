@@ -110,6 +110,8 @@ var (
 	_ port.Reads        = (*Client)(nil)
 	_ port.Answers      = (*Client)(nil)
 	_ port.Subagents    = (*Client)(nil)
+	// v7 起：整台机器收工（board.shutdown）。Close 仍然只断连接、**不**级联。
+	_ port.Residency = (*Client)(nil)
 )
 
 // Dial 在已连上的 Link 上完成 hello 握手，交回可用的驱动连接。
@@ -478,6 +480,40 @@ func (c *Client) Ack(_ context.Context, cursors map[string]uint64) error {
 		Cursors    map[string]uint64 `json:"cursors"`
 	}{ObserverID: observerID, Cursors: cursors})
 	return err
+}
+
+// Shutdown 请板子把整台机器收干净（`board.shutdown`，v7）。
+//
+// **回执不等收尾**：板受理即回 `{accepted, hosts[], mode}`，逐宿主的 drain/kill 与
+// 板自退在板侧进行。所以这里不做任何循环、不自己算宿主全集，也不在失败时"重试
+// 几次"——重试一条"整台机器收工"的命令只会把已受理的那次变成两套收尾。
+func (c *Client) Shutdown(_ context.Context, request port.ShutdownRequest) (port.ShutdownReceipt, error) {
+	mode := request.Mode
+	if mode == "" {
+		mode = port.ShutdownDrain
+	}
+	params := struct {
+		Mode      string `json:"mode,omitempty"`
+		TimeoutMS int64  `json:"timeout_ms,omitempty"`
+	}{Mode: string(mode)}
+	if request.Timeout > 0 {
+		params.TimeoutMS = request.Timeout.Milliseconds()
+	}
+	reply, err := c.call(contracthub.MethodBoardShutdown, params)
+	if err != nil {
+		return port.ShutdownReceipt{}, err
+	}
+	var result struct {
+		Accepted bool     `json:"accepted"`
+		Hosts    []string `json:"hosts"`
+		Mode     string   `json:"mode"`
+	}
+	if err := reply.DecodeResult(&result); err != nil {
+		return port.ShutdownReceipt{}, fmt.Errorf("board.shutdown 回执无法解析: %w", err)
+	}
+	return port.ShutdownReceipt{
+		Accepted: result.Accepted, Hosts: result.Hosts, Mode: port.ShutdownMode(result.Mode),
+	}, nil
 }
 
 // buildID 是报给板子的前端实例标识：`<kind>@<version>+proto<N>`。

@@ -22,6 +22,14 @@ const (
 	MethodObserverUnreg     = "observer.unregister"
 	MethodBoardState        = "board.state"
 
+	// 驱动 → 板：**整台机器收工**（v7 新增，P2 `residency-cascade`）。
+	//
+	// 为什么不能复用 `host.drain`：那是**逐宿主**、且由板发给宿主的命令；驱动没有
+	// "板上有哪些宿主"的全集，也不该自己算出全集再逐个发。板级自退需要驱动能表达
+	// 一句话："这台机器要收了"。回执**不等**收尾完成（否则驱动会卡在一条 RPC 上），
+	// 收尾事实由推送面告知（`host.drained` 逐条 + 退出）。
+	MethodBoardShutdown = "board.shutdown"
+
 	// 驱动 → 板：只读面（v2 新增，见 read.go）。窗口口径 = limits.history_window，
 	// 翻页必须含接缝行（相邻页重叠 ≥1 行），否则驱动没有行身份可钉视口。
 	MethodSessionSnapshot = "session.snapshot"
@@ -118,6 +126,7 @@ func DriverToBoardMethods() []string {
 		MethodObserverAck,
 		MethodObserverUnreg,
 		MethodBoardState,
+		MethodBoardShutdown,
 		MethodSessionSnapshot,
 		MethodSessionHistory,
 		MethodOrphanList,

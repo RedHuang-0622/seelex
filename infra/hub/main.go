@@ -43,6 +43,7 @@ func main() {
 	pipePath := fs.String("pipe-path", "", "覆盖默认管道路径（测试/多安装联调用）")
 	storePath := fs.String("store-path", "", "数据根里的会话目录（与主程序 -store 同口径）；给定后 hub 才仲裁写权租约")
 	debugEndpoint := fs.String("debug-endpoint", "", "debug 监听地址（只环回，如 127.0.0.1:0）；缺省不开 debug 面")
+	exitWhenDrained := fs.Bool("exit-when-drained", false, "一次 board.shutdown 收尾完成（在册宿主清零）后本进程自退（P2 级联的最后一步）")
 	fs.Usage = usage(fs)
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
@@ -54,12 +55,13 @@ func main() {
 	}
 
 	opts := boot.HubOptions{
-		Version:       buildinfo.Version,
-		Out:           os.Stdout,
-		StateDir:      *stateDir,
-		PipePath:      *pipePath,
-		StorePath:     *storePath,
-		DebugEndpoint: *debugEndpoint,
+		Version:         buildinfo.Version,
+		Out:             os.Stdout,
+		StateDir:        *stateDir,
+		PipePath:        *pipePath,
+		StorePath:       *storePath,
+		DebugEndpoint:   *debugEndpoint,
+		ExitWhenDrained: *exitWhenDrained,
 	}
 
 	switch {
@@ -126,6 +128,9 @@ func usage(fs *flag.FlagSet) func() {
   --pipe-path       覆盖默认管道（Windows \\.\pipe\seelex-hub / Unix $XDG_RUNTIME_DIR/seelex-hub.sock）
   --debug-endpoint  debug 监听地址（只环回，如 127.0.0.1:0）；缺省**不开** debug 面，
                     endpoint 文件里也就没有 debug_endpoint
+  --exit-when-drained
+                    一次 board.shutdown 把在册宿主收干净之后，本进程自退（托盘"退出"的
+                    级联最后一步）。关掉它 = 只收宿主、板继续常驻（本阶段的回滚口径）
 
 退出码:
   0 正常 / 2 参数或装配错误 / 3 运行时未接线 / 4 本机已有另一个 hub（未改动 endpoint）

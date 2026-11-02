@@ -1,7 +1,8 @@
 # 三域常驻与启动编排（Residency & Startup）开发文档
 
-> 状态：**P0 已收口 / P1 部分收口**（P1 落了 DialDriver + DriverPorts + Supervisor 与
-> 进程级判据；GUI 本体仍是 mono，R1/R2 的 GUI 版本未通过——见 §5 P1 的"未收口的一块"）。
+> 状态：**P0 已收口 / P1 部分收口 / P2 已收口**（P1 落了 DialDriver + DriverPorts +
+> Supervisor 与进程级判据；GUI 本体仍是 mono，R1/R2 的 GUI 版本未通过——见 §5 P1。
+> P2 落了 board.shutdown(v7) + 级联收尾 + 关窗恒隐藏 + --exit-when-drained，判据原文见 §5）。
 > 本文只写口径、改动面与判据，不含实现细节。
 > 目标读者：接手的开发者 / teammate。任何一行与代码不符时，**以代码为准并回来改本文**。
 > 上游文档：`docs/2026-11-08-subsession-isolation/HANDOFF.md`（目标拓扑）、
@@ -298,9 +299,68 @@ seelex（启动器 / supervisor，仅编排，不含业务）
   而不是假装切了形态）。P3 的三处删除（`SEELEX_TUI_HUB`、`tuiLocalDependencies`、
   `-topology=mono`）因此**不具备前置条件**，本轮未做。
 
-- [ ] **P2 · 真退出级联**
+- [x] **P2 · 真退出级联**
   `board.shutdown` + `Supervisor.ShutdownCascade` + 托盘"退出"改入口；无托盘时窗口内退出按钮。
   判据：R3/R4/R6 —— 托盘退出后 3 类 pid 全消失；宿主不响应时 8s 兜底并留痕。
+
+  **已落地的锚点**：
+  - `contract/hub/methods.go`：`MethodBoardShutdown = "board.shutdown"`（进
+    `DriverToBoardMethods`）；`version.go` `ProtoVersion 6 → 7`（版本史写清"为什么必须是
+    新方法而不是复用 host.drain"）；`shutdown.go`[新增] 定死帧形状与 `Normalized()`
+    （词表外 mode 显式失败）；`hub_test.go` 方法计数 **43 → 44**、`read_test.go` 的
+    上一档断言 **5 → 6**、被拒样本换成 `board.shutdown`。**13 个错误码零改动**。
+  - `application/hub/server/board_shutdown.go`[新增]：`handleBoardShutdown`（幂等、
+    回执不等收尾、逐宿主下发只走 `DrainHost`/`KillHost` → `sendHostFrame`）、
+    `awaitDrained`（50ms tick，到点 `host.kill` + 板级事件 `shutdown.killed` +
+    `ShutdownKills` 记录）、`signalDrainedAll`（`--exit-when-drained` 等它）。
+    `turn.on` 在收尾中回 `CAPABILITY_MISSING` + remedy（§6 K5）。
+  - `driver/port/port.go`：`Residency` 端口 + `ShutdownRequest/Receipt/Mode`；
+    `driver/hubclient`：`Shutdown` 实现与编译期断言（`Close` 仍只断连接）。
+  - `gui/shutdown.go`：`BeforeClose` **恒隐藏**（不再看 `TrayActive()`）；`QuitFromTray`
+    第一步 `shutdownCascade()`（只发一次），失败不阻断但留痕；`windowPort.TrayActive()`
+    注释改为"只用于状态文案与自检"；新增 `trayStatusSessionHosted` 文案。
+  - `gui/tray.go` / `gui/run_wails.go` / `gui/bridge.go`：托盘"退出"仍只有一个实现；
+    `attachResidency(deps.Residency)`；`Bridge.SetQuitHandler` + `Bridge.QuitSeelex`
+    给**无托盘形态**的窗口内退出按钮（走同一个 `trayMenu.Quit`）；二次启动唤回在
+    `closer.Quitting()` 时明确拒绝并说明"正在退出"。
+  - `boot/frontend_gui.go`：`guiResidency()` 拨号接 `port.Residency`，接不上则 nil
+    并在 stderr 说明"本次退出只断连接"（mono 回滚口径）。
+  - `infra/hub/main.go`：`--exit-when-drained`；`boot.HubOptions.ExitWhenDrained`；
+    `HubApp.Serve()` 在 `Drained()` 关闭后自行收尾返回。
+  - `boot/residency.go`：`ShutdownCascade` 改走 `board.shutdown`（板逐宿主收），
+    `EnsureHub` 起板时带 `--exit-when-drained`。
+
+  **判据原文**：
+
+  ```text
+  > go test ./application/hub/server/ -run 'BoardShutdown|TurnOnDuringDraining' -count=1
+  ok  	github.com/RedHuang-0622/seelex/application/hub/server
+
+  > go test ./gui/ -count=1
+  ok  	github.com/RedHuang-0622/seelex/gui
+
+  > $env:SEELEX_PROCESS_TEST=1; go test ./test/ -run BoardShutdown -count=1 -v
+  采样 ①（级联前）：hub pid=22536，会话宿主 pid=24752
+  [hub] board.shutdown：mode=drain timeout=8000ms 在册宿主=[s-board-shutdown]
+  采样 ②（board.shutdown 回执）：accepted=true hosts=[s-board-shutdown] mode=drain
+  [hub] host.drained: session=s-board-shutdown epoch=1 acked_seq=0
+  [hub] board.shutdown：全部宿主已收尾（1 个）
+  收尾完成：在册宿主清零，板退出（--exit-when-drained）
+  采样 ③：会话宿主 pid=24752 已退出
+  采样 ④：hub pid=22536 已自退（--exit-when-drained）
+  --- PASS: TestBoardShutdownProcessDrainsHostAndExitsHub (60.38s)
+  ```
+
+  R3/R4/R6 各自的落点：`TestCloseNeverCascades`（关窗不级联）、
+  `TestTrayQuitCascadesBeforeLocalQuit`（先级联再本地收尾，且 drain/8s）、
+  `TestTrayQuitCascadesOnlyOnce`（连点只发一次）、`TestTrayQuitSurvivesResidencyFailure`
+  （失败留痕）、`TestBridgeQuitSeelexUsesTrayEntry`（无托盘走同一入口）、
+  `TestBoardShutdownKillsUnresponsiveHostAndLeavesTrace`（超时强杀 + 记录写明兜底）。
+
+  **未收口的一格（如实说）**：`gui/frontend/dist/*` 里**没有**加上那个"退出 Seelex"
+  按钮的可见控件 —— 本轮不许改 `dist/` 资源（其中三个文件是用户未提交的改动）。
+  接口这一侧已经齐了：`Bridge.QuitSeelex` 存在、有判据、走同一入口，缺的只是前端
+  一次 `QuitSeelex()` 的绑定与样式。
 
 - [ ] **P3 · 收口与模块化更新**
   删 `SEELEX_TUI_HUB`、`tuiLocalDependencies`、`-topology=mono`；`hello` 回执补 `build_id`，supervisor 启动做兼容矩阵校验（不兼容显式拒绝）。

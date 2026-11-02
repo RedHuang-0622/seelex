@@ -1531,18 +1531,26 @@ func (fake *activityCloseFakeApplication) CancelAllChats() {
 	}
 }
 
-func TestCloseCoordinatorWaitsForRunningChat(t *testing.T) {
+// TestTrayQuitWaitsForRunningChat —— P2 口径：**托盘"退出"**才等会话收尾。
+//
+// （关窗不再进入这条路径：关窗恒隐藏，见 tray_test.go 的判据 1/2/4。）
+func TestTrayQuitWaitsForRunningChat(t *testing.T) {
 	t.Parallel()
 	fake := newCloseFakeApplication(true)
 	quit := make(chan struct{}, 1)
 	coordinator := newCloseCoordinator(fake, func() { quit <- struct{}{} })
 
+	// 先关窗：只隐藏，绝不进入收尾——这是"关窗恒隐藏"的钉子。
 	if !coordinator.BeforeClose() {
 		t.Fatal("running chat must prevent native window close")
 	}
-	if !coordinator.BeforeClose() {
-		t.Fatal("repeated close must remain prevented while waiting")
+	fake.mu.Lock()
+	begun := fake.beginCalls
+	fake.mu.Unlock()
+	if begun != 0 {
+		t.Fatalf("关窗不许拒新活（begin=%d）：关窗 ≠ 退出", begun)
 	}
+	go coordinator.QuitFromTray()
 	select {
 	case <-fake.waitStarted:
 	case <-time.After(time.Second):
@@ -1570,18 +1578,16 @@ func TestCloseCoordinatorWaitsForRunningChat(t *testing.T) {
 	}
 }
 
-// TestCloseCoordinatorWaitsForBackgroundRunningChat G0c 回归：视图会话空闲
-// （Snapshot.Chat.Running=false）而后台会话在跑时，窗口关闭必须被阻止并
-// 进入 graceful drain——旧实现只看视图快照会直接关窗。
-func TestCloseCoordinatorWaitsForBackgroundRunningChat(t *testing.T) {
+// TestTrayQuitWaitsForBackgroundRunningChat G0c 回归（P2 口径）：视图会话空闲
+// （Snapshot.Chat.Running=false）而后台会话在跑时，**托盘"退出"**仍要等后台会话
+// 收尾——只等视图快照会让后台那一轮在进程退出时被硬切。
+func TestTrayQuitWaitsForBackgroundRunningChat(t *testing.T) {
 	t.Parallel()
 	fake := newActivityCloseFakeApplication(false, true)
 	quit := make(chan struct{}, 1)
 	coordinator := newCloseCoordinator(fake, func() { quit <- struct{}{} })
 
-	if !coordinator.BeforeClose() {
-		t.Fatal("background running chat must prevent native window close")
-	}
+	go coordinator.QuitFromTray()
 	select {
 	case <-fake.waitStarted:
 	case <-time.After(time.Second):
@@ -1607,29 +1613,33 @@ func TestCloseCoordinatorWaitsForBackgroundRunningChat(t *testing.T) {
 	}
 }
 
-func TestCloseCoordinatorAllowsIdleClose(t *testing.T) {
+// TestTrayQuitOnIdleQuitsImmediately —— 空闲时托盘"退出"仍走同一段收尾
+// （拒新活一次后立刻退）。关窗在空闲时也只是隐藏（断言在 tray_test.go 判据 1）。
+func TestTrayQuitOnIdleQuitsImmediately(t *testing.T) {
 	t.Parallel()
 	fake := newCloseFakeApplication(false)
-	coordinator := newCloseCoordinator(fake, nil)
-	if coordinator.BeforeClose() {
-		t.Fatal("idle application must close immediately")
+	quit := make(chan struct{}, 1)
+	coordinator := newCloseCoordinator(fake, func() { quit <- struct{}{} })
+	coordinator.QuitFromTray()
+	select {
+	case <-quit:
+	case <-time.After(time.Second):
+		t.Fatal("空闲时托盘退出必须立刻收尾")
 	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	if fake.beginCalls != 1 || fake.waitCalls != 0 {
-		t.Fatalf("unexpected idle close calls: begin=%d wait=%d", fake.beginCalls, fake.waitCalls)
+		t.Fatalf("unexpected idle quit calls: begin=%d wait=%d", fake.beginCalls, fake.waitCalls)
 	}
 }
 
-func TestCloseCoordinatorCancelsStalledChatAndQuits(t *testing.T) {
+func TestTrayQuitCancelsStalledChatAndQuits(t *testing.T) {
 	t.Parallel()
 	fake := newCloseFakeApplication(true)
 	quit := make(chan struct{}, 1)
 	coordinator := newCloseCoordinatorWithTimeout(fake, func() { quit <- struct{}{} }, 10*time.Millisecond)
 
-	if !coordinator.BeforeClose() {
-		t.Fatal("running chat must initially prevent native window close")
-	}
+	go coordinator.QuitFromTray()
 	select {
 	case <-fake.waitStarted:
 	case <-time.After(time.Second):
@@ -1654,15 +1664,13 @@ func TestCloseCoordinatorCancelsStalledChatAndQuits(t *testing.T) {
 
 // TestCloseCoordinatorCancelsAllRunningSessionsAfterTimeout G0c 超时路径：
 // 生产宿主取消全部运行中会话（不只视图），并等待其收尾（逐会话 flush）。
-func TestCloseCoordinatorCancelsAllRunningSessionsAfterTimeout(t *testing.T) {
+func TestTrayQuitCancelsAllRunningSessionsAfterTimeout(t *testing.T) {
 	t.Parallel()
 	fake := newActivityCloseFakeApplication(false, true)
 	quit := make(chan struct{}, 1)
 	coordinator := newCloseCoordinatorWithTimeout(fake, func() { quit <- struct{}{} }, 10*time.Millisecond)
 
-	if !coordinator.BeforeClose() {
-		t.Fatal("background running chat must initially prevent native window close")
-	}
+	go coordinator.QuitFromTray()
 	select {
 	case <-fake.waitStarted:
 	case <-time.After(time.Second):

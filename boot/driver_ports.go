@@ -36,6 +36,9 @@ type DriverPorts struct {
 	Turns        port.Turns
 	Observations port.Observations
 	Subagents    port.Subagents
+	// Residency 是"整台机器收工"的口（v7 起）：托盘"退出"用它，别处不用。
+	// nil = 板子还没实现 board.shutdown（老板子）——此时收尾退回"只断连接"。
+	Residency port.Residency
 }
 
 // Complete 报告端口是否交齐（缺项按名字列出来，交给装配方显式失败）。
@@ -76,5 +79,6 @@ func DriverPortsFromClient(client *hubclient.Client) DriverPorts {
 		Turns:        client,
 		Observations: client,
 		Subagents:    client,
+		Residency:    client,
 	}
 }

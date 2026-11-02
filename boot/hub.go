@@ -102,6 +102,13 @@ type HubOptions struct {
 	Now func() time.Time
 	// BootID 可注入启动标识；空则探测（Windows 用开机时长，Linux 用 boot_id）。
 	BootID string
+	// ExitWhenDrained 让板在**一次 `board.shutdown` 收尾完成**之后自己退出（P2）。
+	//
+	// 为什么必须有这个开关：托盘"退出"要的是"整台机器收干净"，而收尾顺序是
+	// 宿主先退、板后退。没有它，板会在宿主全没了之后继续常驻，级联就永远差最后一步
+	// （supervisor 只能强杀板子——那正是"退了一半"）。关掉它就回到 P1 的形状
+	// （收宿主、板继续常驻），这是本阶段的回滚口径。
+	ExitWhenDrained bool
 }
 
 // HubApp 是一次 hub 装配的产物。
@@ -281,9 +288,11 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		// 孤儿审批处置的账本落点（wi-p5-orphan）：没装配时服务端显式拒绝处置，
 		// 不会"只改内存状态"。
 		OrphanLedger: resolveOrphanLedger(opts),
-		Listener:     listener,
-		Now:          opts.Now,
-		Out:          opts.Out,
+		// 板级收工的收尾口径（P2）：开关开 = 收完自己退；关 = 只收宿主、板常驻。
+		ExitWhenDrained: opts.ExitWhenDrained,
+		Listener:        listener,
+		Now:             opts.Now,
+		Out:             opts.Out,
 	})
 	if err != nil {
 		_ = listener.Close()
@@ -364,11 +373,26 @@ func (a *HubApp) Leases() apphub.LeaseArbiter { return a.leases }
 func (a *HubApp) Push() *apphub.Fanout { return a.push }
 
 // Serve 是 hub 的常驻循环（accept + 每连接一个 goroutine），阻塞到 Shutdown。
+//
+// `--exit-when-drained`（P2）：多一条退出路径——一次 `board.shutdown` 把在册宿主
+// 收干净之后，板自己退。这不是"没有人连就退"（前端随时可以走，板必须常驻），
+// 而是"整台机器收工"这唯一一件事的收尾。
 func (a *HubApp) Serve() error {
 	if a == nil || a.server == nil {
 		return fmt.Errorf("%w（hub 未完成装配）", ErrRuntimeNotWired)
 	}
-	return a.server.Serve()
+	if !a.opts.ExitWhenDrained {
+		return a.server.Serve()
+	}
+	served := make(chan error, 1)
+	go func() { served <- a.server.Serve() }()
+	select {
+	case err := <-served:
+		return err
+	case <-a.server.Drained():
+		fmt.Fprintf(orStdout(a.opts.Out), "收尾完成：在册宿主清零，板退出（--exit-when-drained）\n")
+		return a.server.Close()
+	}
 }
 
 // Shutdown 按「先断流、再销名、最后放锁」的顺序释放资源，幂等。

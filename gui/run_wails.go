@@ -69,9 +69,17 @@ func Run(deps Dependencies, config Options) error {
 	//   才走真退出。两条路共用同一个 closeCoordinator，收尾语义只有一处实现。
 	closer := newCloseCoordinator(deps.Turn, func() { runtime.Quit(bridge.requestContext()) })
 	window := &wailsWindow{ctx: bridge.requestContext}
-	tray := newSystrayTray(newTrayMenu(window, closer))
+	menu := newTrayMenu(window, closer)
+	tray := newSystrayTray(menu)
 	window.tray = tray
 	closer.attachWindow(window)
+	// 驱动面的收工口（P2）：nil = 没有板子，退出只断连接（mono / 板子没起）。
+	// 有它时"托盘退出"才是一次真级联（板把宿主收干净 → 本进程再退）。
+	closer.attachResidency(deps.Residency)
+	// 无托盘形态的唯一出口：窗口内"退出 Seelex"按钮 → Bridge.QuitSeelex → 同一个
+	// `trayMenu.Quit`。接在这里（wails.Run 之前），因为托盘回调与前端调用都可能
+	// 在建窗之后立刻发生。
+	bridge.SetQuitHandler(menu.Quit)
 	// 托盘状态行的 N 从会话目录的 running 行来（TurnControl 只给布尔
 	// AnyChatRunning，给不出"几个"）：关窗只隐藏以后，这行是"窗口藏起来但还在
 	// 干活"的唯一可见证据。目录没接上就不报数，状态行退化成"有回合在跑"。
@@ -102,6 +110,11 @@ func Run(deps Dependencies, config Options) error {
 		SingleInstanceLock: &wailsoptions.SingleInstanceLock{
 			UniqueId: instanceID,
 			OnSecondInstanceLaunch: func(wailsoptions.SecondInstanceData) {
+				// 正在收尾：把窗口叫回来只会让人对着一扇马上消失的窗。
+				if closer.Quitting() {
+					fmt.Fprintln(os.Stderr, "seelex：正在退出（级联收尾中），不再唤回窗口")
+					return
+				}
 				window.Show()
 				fmt.Fprintln(os.Stderr, "seelex：检测到第二次启动（单实例锁拦下），已把正在运行的窗口唤到前台")
 			},
