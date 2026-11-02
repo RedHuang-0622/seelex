@@ -72,6 +72,35 @@ func (r *Runtime) currentSubsessionSpawner() workunit.SubsessionSpawner {
 	return r.subsessionSpawner
 }
 
+// delegateWorkerRound 是 `RunWorker` 入口上那条**要不要委派**的判断（本文件自述的第二件事）。
+//
+// 判据只有两条：注入了端口（`spawner != nil`）且这一轮不是对话轮次（`DialogueOnly`）。
+// 返回 delegated=false 时这一层什么都不做：`RunWorker` 继续走那条**逐字节不变**的
+// 进程内路径，判据仍是 `go test ./backend/... ./boot/... -count=1` 全绿。
+//
+// 对话轮次（team_message 的 DialogueOnly）**不委派**：它的返回值就是这一轮对 leader
+// 的答复，必须在同一次调用里交回来；而子进程那条路只在**作业收口**时把子写的结果折回来
+// （正文落在记录/输出文件里），答复型回合没有那个落点，委派出去等于把"员工没回话"
+// 当成答复（静默回空）。
+func (r *Runtime) delegateWorkerRound(ctx context.Context, request teamwork.WorkerRequest, mainSessionID string, sink jobs.Sink) (bool, error) {
+	spawner := r.currentSubsessionSpawner()
+	if spawner == nil || request.DialogueOnly {
+		return false, nil
+	}
+	return true, r.runDelegatedWorker(ctx, spawner, request, mainSessionID, sink)
+}
+
+// writeWorkerFailureOutput 是"这一轮失败"的正文落点，进程内与委派两条路**共用一处**。
+//
+// 产品自有输出文件时，失败正文也得落进这个文件：框架在这种形态下**不写**外部输出
+// （externalOutput.write 是空操作），不写就等于"这一轮出过错"这件事在正文里没有痕迹
+// ——而正文正是收口时被读的那份证据。写失败不上抛：原文由调用方上抛，这里只留痕。
+func (r *Runtime) writeWorkerFailureOutput(request teamwork.WorkerRequest, err error) {
+	if path := strings.TrimSpace(request.OutputPath); path != "" {
+		_ = r.writeWorkerOutput(path, "worker 回合失败："+err.Error()+"\n")
+	}
+}
+
 // runDelegatedWorker 是委派分支的**执行面**：委派 → 拿到子进程写的那份结果 →
 // 按结果落到父回合的三个出口上（产品输出文件 / sink 回显 / 失败上抛）。
 //
@@ -84,9 +113,7 @@ func (r *Runtime) currentSubsessionSpawner() workunit.SubsessionSpawner {
 func (r *Runtime) runDelegatedWorker(ctx context.Context, spawner workunit.SubsessionSpawner, request teamwork.WorkerRequest, mainSessionID string, sink jobs.Sink) error {
 	result, err := r.delegateWorkerSubsession(ctx, spawner, request, mainSessionID)
 	if err != nil {
-		if path := strings.TrimSpace(request.OutputPath); path != "" {
-			_ = r.writeWorkerOutput(path, "worker 回合失败："+err.Error()+"\n")
-		}
+		r.writeWorkerFailureOutput(request, err)
 		return err
 	}
 	if path := strings.TrimSpace(request.OutputPath); path != "" {

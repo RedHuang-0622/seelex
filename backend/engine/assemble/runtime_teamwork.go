@@ -641,15 +641,9 @@ func (r *Runtime) RunWorker(ctx context.Context, request teamwork.WorkerRequest,
 	if mainSessionID == "" {
 		mainSessionID = seeletelemetry.SessionIDFromContext(ctx)
 	}
-	// **起子进程端口的第一条分支**（M1 端口，见 runtime_subsession_spawner.go）：
-	// 装了 spawner 就把这一轮委派给子进程，没装就走下面那条**逐字节不变**的进程内路径。
-	//
-	// 对话轮次（team_message 的 DialogueOnly）**不委派**：它的返回值就是这一轮对 leader
-	// 的答复，必须在同一次调用里交回来；而子进程那条路只在**作业收口**时把子写的结果折回来
-	// （正文落在记录/输出文件里），答复型回合没有那个落点，委派出去等于把"员工没回话"
-	// 当成答复（静默回空）。
-	if spawner := r.currentSubsessionSpawner(); spawner != nil && !request.DialogueOnly {
-		return r.runDelegatedWorker(ctx, spawner, request, mainSessionID, sink)
+	// 要不要委派、三个出口怎么落，都在端口专属文件里（见 runtime_subsession_spawner.go）。
+	if delegated, err := r.delegateWorkerRound(ctx, request, mainSessionID, sink); delegated {
+		return err
 	}
 	r.bindWorkerProjectRoot(mainSessionID, request.RoleSessionID, request.Worktree)
 	spec := r.workerRoleRoundSpec(request, mainSessionID, workerTurnLimit(request.MaxTurns))
@@ -666,12 +660,7 @@ func (r *Runtime) RunWorker(ctx context.Context, request teamwork.WorkerRequest,
 		r.saveTeamUnitTranscript(mainSessionID, teamKey)
 	}
 	if err != nil {
-		// 产品自有输出文件时，失败正文也得落进这个文件：框架在这种形态下**不写**
-		// （externalOutput.write 是空操作），不写就等于"这一轮出过错"这件事在正文里
-		// 没有痕迹——而正文正是收口时被读的那份证据。
-		if path := strings.TrimSpace(request.OutputPath); path != "" {
-			_ = r.writeWorkerOutput(path, "worker 回合失败："+err.Error()+"\n")
-		}
+		r.writeWorkerFailureOutput(request, err)
 		if !request.DialogueOnly {
 			r.recordTeamUnitRoundOutput(mainSessionID, teamKey, err.Error())
 		}
