@@ -489,16 +489,39 @@ func (h *SessiondHost) ReportApprovalClosed(decisionID, optionID string) error {
 		map[string]any{"upid": h.upid, "decision_id": decisionID, "option_id": optionID}, nil)
 }
 
-// ReportSubsessionSpawned 上报"我名下起了一个子会话"（host.subsession.spawned）。
-func (h *SessiondHost) ReportSubsessionSpawned(subID string) error {
-	return h.client.call(contracthub.MethodHostSubsessionSpawn,
-		map[string]any{"upid": h.upid, "sub": map[string]any{"sub_id": subID}}, nil)
+// ReportSubsessionSpawned 上报"我名下起了一个子会话"（host.subsession.spawned），
+// 载荷带**子进程身份**（pid / role / kind / parent_upid / work_item_id）。
+//
+// 为什么载荷用契约里的 `HostSubsessionParams` 而不是自由 map：这个形状在宿主与板子
+// 两端各写一遍，就是字段最典型的漂移源（docs/2026-11-09-subsession-dataflow §3.1）。
+// 现在 encode 只有这一处，decode 只有 hub 那一处，同一个 Go 类型。
+func (h *SessiondHost) ReportSubsessionSpawned(identity contracthub.SubsessionIdentity) error {
+	return h.reportSubsession(contracthub.MethodHostSubsessionSpawn, identity)
 }
 
 // ReportSubsessionExited 上报子会话退出（host.subsession.exited）。
-func (h *SessiondHost) ReportSubsessionExited(subID string) error {
-	return h.client.call(contracthub.MethodHostSubsessionExit,
-		map[string]any{"upid": h.upid, "sub": map[string]any{"sub_id": subID}}, nil)
+//
+// 也带身份（§3.4："exited 不带身份也合法，但新宿主该带"）：hub 按 sub_id 对账移除
+// 索引里那条投影，pid/role/kind 让运维读面在同一行就能认出是谁退了，不必回头翻
+// 那次 spawned。身份缺失（老宿主）仍然合法——那一侧的口径不变。
+func (h *SessiondHost) ReportSubsessionExited(identity contracthub.SubsessionIdentity) error {
+	return h.reportSubsession(contracthub.MethodHostSubsessionExit, identity)
+}
+
+// reportSubsession 是两个上报点的**唯一 encode 处**（方法名不同，载荷同一份）。
+//
+// 身份段形状非法时**不让整条事实消失**：降级成"未上报身份"照旧发（hub 侧对同一情形
+// 也是这个取向，§3.2），但必须留一行——身份是我们自己拼的，拼错了得看得见。
+// 反过来（就地报错不发）会把会话级计数一起丢掉，比丢几格身份更坏。
+func (h *SessiondHost) reportSubsession(method string, identity contracthub.SubsessionIdentity) error {
+	params := contracthub.HostSubsessionParams{UPID: h.upid, Sub: identity}
+	if err := params.Validate(); err != nil {
+		fmt.Fprintf(h.opts.ErrOut,
+			"[sessiond] %s 身份段形状非法，按未上报身份发送（计数照旧，身份段丢弃）：%v\n",
+			method, err)
+		params.Sub = contracthub.SubsessionIdentity{}
+	}
+	return h.client.call(method, params, nil)
 }
 
 // attachSubsessions 把**子进程面**接到宿主（nil = 不接 = 本进程不委派）。

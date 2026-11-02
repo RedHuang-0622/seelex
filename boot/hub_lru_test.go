@@ -110,7 +110,9 @@ func TestHubLruHostProcess(t *testing.T) {
 				}
 			}
 			if spec.SubID != "" {
-				if err := host.ReportSubsessionSpawned(spec.SubID); err != nil {
+				// 只带 sub_id 的**老形状**（wi-m2-identity 之后仍必须合法：§3.2 兼容表
+				// 第一行）。本用例判的是 busy 记账，不判身份投影。
+				if err := host.ReportSubsessionSpawned(contracthub.SubsessionIdentity{SubID: spec.SubID}); err != nil {
 					return fmt.Errorf("补报子会话失败: %w", err)
 				}
 			}

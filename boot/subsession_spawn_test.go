@@ -690,23 +690,26 @@ func newTestSpawner(t *testing.T, opts SubsessionSpawnerOptions) *SubsessionSpaw
 }
 
 // recordingSubsessionReports 记下两个上报点的调用（"同一个点"的判据）。
+//
+// wi-m2-identity 起它记的是**整段身份**：不上身份就没法证明 pid/role/kind 等逐格
+// 真的有来源（只有 sub_id 的版本正是这次要修的那半绿）。
 type recordingSubsessionReports struct {
 	mu      sync.Mutex
-	spawned []string
-	exited  []string
+	spawned []contracthub.SubsessionIdentity
+	exited  []contracthub.SubsessionIdentity
 }
 
-func (r *recordingSubsessionReports) ReportSubsessionSpawned(subID string) error {
+func (r *recordingSubsessionReports) ReportSubsessionSpawned(identity contracthub.SubsessionIdentity) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.spawned = append(r.spawned, subID)
+	r.spawned = append(r.spawned, identity)
 	return nil
 }
 
-func (r *recordingSubsessionReports) ReportSubsessionExited(subID string) error {
+func (r *recordingSubsessionReports) ReportSubsessionExited(identity contracthub.SubsessionIdentity) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.exited = append(r.exited, subID)
+	r.exited = append(r.exited, identity)
 	return nil
 }
 
@@ -716,14 +719,40 @@ func (r *recordingSubsessionReports) require(t *testing.T, subID string, spawned
 	defer r.mu.Unlock()
 	if countOf(r.spawned, subID) != spawned || countOf(r.exited, subID) != exited {
 		t.Fatalf("上报点调用次数不对：spawned=%v exited=%v（want spawned %d / exited %d）",
-			r.spawned, r.exited, spawned, exited)
+			subIDsOf(r.spawned), subIDsOf(r.exited), spawned, exited)
 	}
 }
 
-func countOf(items []string, want string) int {
+// identityOf 取某个 sub_id 在某个上报点上的身份段（找不到即失败）。
+func (r *recordingSubsessionReports) identityOf(t *testing.T, point string, subID string) contracthub.SubsessionIdentity {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	items := r.spawned
+	if point == "exited" {
+		items = r.exited
+	}
+	for _, identity := range items {
+		if identity.SubID == subID {
+			return identity
+		}
+	}
+	t.Fatalf("%s 上报里没有 sub=%s 的身份段（现有 %v）", point, subID, subIDsOf(items))
+	return contracthub.SubsessionIdentity{}
+}
+
+func subIDsOf(items []contracthub.SubsessionIdentity) []string {
+	ids := make([]string, 0, len(items))
+	for _, identity := range items {
+		ids = append(ids, identity.SubID)
+	}
+	return ids
+}
+
+func countOf(items []contracthub.SubsessionIdentity, want string) int {
 	count := 0
-	for _, item := range items {
-		if item == want {
+	for _, identity := range items {
+		if identity.SubID == want {
 			count++
 		}
 	}

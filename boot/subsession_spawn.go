@@ -83,9 +83,49 @@ const subsessionReapDeadline = 5 * time.Second
 // 导出（wi-m1c-reap）：它出现在 `SubsessionSpawnerOptions.Reports` 上，装配面能从这里
 // 给上报口——否则 test 包只能构造一个"接不上父身份与上报口"的半成品 spawner，
 // 那正好是"生产入口不可驱动"这件事的一半。
+//
+// **两个入口都带身份**（wi-m2-identity）：载荷是 `contracthub.SubsessionIdentity` 而不是
+// 一个裸 sub_id。带上它，板子的索引投影才有 pid/role/kind/parent_upid/work_item_id
+// 这几格可读（§3.4：`exited` 不带身份也合法，但新宿主该带——hub 按 sub_id 对账移除）。
+// 身份的来源逐格见 subsessionWho。
 type SubsessionReports interface {
-	ReportSubsessionSpawned(subID string) error
-	ReportSubsessionExited(subID string) error
+	ReportSubsessionSpawned(identity contracthub.SubsessionIdentity) error
+	ReportSubsessionExited(identity contracthub.SubsessionIdentity) error
+}
+
+// subsessionWho 是一次派工的**装配身份**：除 pid 之外的每一格（pid 只能等
+// `cmd.Start()` 成功之后才有）。
+//
+// 每格的来源（不许猜、不许占位）：
+//   - Role：Spawn 取 `teammateSpecFor` 写进 spec 的那一格（= req.RoleName，缺了它
+//     直接报错，所以这里必然非空）；SpawnCommand 取板子下发的 `params.RoleName`
+//     （spec 的解释权在子进程，父不多解释一遍，也不从 spec 里抠第二遍）；
+//   - Kind：Spawn 走 `kindOf(req.Kind)`、SpawnCommand 走 `params.Kind`，与
+//     `backend/workunit.Kind`、`contract/hub.SubsessionKinds()` 同词（subagent|teammate）；
+//   - WorkItemID：req.WorkItemID / params.WorkItemID（这件活是谁）。
+//
+// 空字符串 = **没有来源**（派工现场没给）：宁可不报也不填占位值，
+// `SubsessionIdentity.Validate()` 对空值放行正是为这一种情形留的口子。
+type subsessionWho struct {
+	Role       string
+	Kind       string
+	WorkItemID string
+}
+
+// identity 把装配身份 + 已起的 pid + 父宿主身份拼成上报载荷里的那一格。
+//
+// Epoch 取父宿主的 epoch（`parent.Epoch`）：它就是"这一任宿主"的那一期，
+// 与子进程 register 时板子记下的 epoch 同源，旧连接复活时靠它分辨。
+func (w subsessionWho) identity(subID string, pid int, parent contracthub.UPID) contracthub.SubsessionIdentity {
+	return contracthub.SubsessionIdentity{
+		SubID:      strings.TrimSpace(subID),
+		PID:        pid,
+		Epoch:      parent.Epoch,
+		Role:       strings.TrimSpace(w.Role),
+		Kind:       strings.TrimSpace(w.Kind),
+		ParentUPID: parent.Key(),
+		WorkItemID: strings.TrimSpace(w.WorkItemID),
+	}
 }
 
 // SubsessionSpawnerOptions 是一次 spawner 装配的输入（全部由宿主进程给）。
@@ -292,7 +332,9 @@ func (s *SubsessionSpawner) Spawn(ctx context.Context, req workunit.SubsessionSp
 	if err != nil {
 		return nil, fmt.Errorf("boot: subsession spec 序列化失败（sub=%s）: %w", subID, err)
 	}
-	return s.start(subID, kindOf(req.Kind), raw, parent, reports)
+	return s.start(subID, subsessionWho{
+		Role: spec.RoleName, Kind: kindOf(req.Kind), WorkItemID: req.WorkItemID,
+	}, raw, parent, reports)
 }
 
 // SpawnCommand 处理板下发的 `host.subsession.spawn`（板 → 宿主命令，§4.1）。
@@ -318,7 +360,9 @@ func (s *SubsessionSpawner) SpawnCommand(ctx context.Context, params contracthub
 		return result, errors.New("boot: 起 subsession 前必须先接上父身份与上报口（attach）")
 	}
 	subID := strings.TrimSpace(params.SubSessionID)
-	process, err := s.start(subID, params.Kind, params.Spec, parent, reports)
+	process, err := s.start(subID, subsessionWho{
+		Role: params.RoleName, Kind: params.Kind, WorkItemID: params.WorkItemID,
+	}, params.Spec, parent, reports)
 	if err != nil {
 		return result, err
 	}
@@ -332,7 +376,10 @@ func (s *SubsessionSpawner) SpawnCommand(ctx context.Context, params contracthub
 }
 
 // start 是两条入口的公共底：写 spec 临时文件 → exec → 登记 → 上报 spawned。
-func (s *SubsessionSpawner) start(subID, kind string, spec []byte, parent contracthub.UPID, reports SubsessionReports) (*subsessionProcess, error) {
+//
+// `who` 是一次派工的装配身份（role/kind/work_item_id）；pid 由这里 `cmd.Start()` 拿到后
+// 补进身份段——**这是 pid 的唯一来源**，不去猜、不从 argv/spec 反解。
+func (s *SubsessionSpawner) start(subID string, who subsessionWho, spec []byte, parent contracthub.UPID, reports SubsessionReports) (*subsessionProcess, error) {
 	// **早拒（belt and braces，wi-m1d-depth）**：本进程已是 subsession 就不再派生。
 	//
 	// 环境闸（normalizeSessiond）也会拒，但它的报错发生在**孩子进程里**——父只看得到
@@ -348,7 +395,7 @@ func (s *SubsessionSpawner) start(subID, kind string, spec []byte, parent contra
 	if err != nil {
 		return nil, err
 	}
-	command := exec.Command(s.opts.Binary, s.argv(subID, kind, specPath)...)
+	command := exec.Command(s.opts.Binary, s.argv(subID, who.Kind, specPath)...)
 	command.Env = childEnv(s.opts.Env, s.opts.SelfIsSubsession)
 	// 子进程的正常回显（一行装配读数）不进父的控制台，但**错误必须看得见**：
 	// 起不来的原因（深度闸拒、spec 非法、插件未定义）只在 stderr 上。
@@ -373,13 +420,24 @@ func (s *SubsessionSpawner) start(subID, kind string, spec []byte, parent contra
 				"（只剩子侧父存活监控与 drain/Shutdown）: %s\n",
 			command.Process.Pid, subID, detail)
 	}
+	// 身份段在这里成型：pid 是上面 `cmd.Start()` 交回的那个进程号，其余几格来自
+	// 装配身份 `who` 与父宿主身份 `parent`。同一份身份同时交给句柄（`exited` 沿用）
+	// 与 `spawned` 上报——两处用同一个值，就不会出现"起了报一个 pid、退了报另一个"。
+	identity := who.identity(subID, command.Process.Pid, parent)
 	process := &subsessionProcess{
-		cmd: command, pid: command.Process.Pid, subID: subID, specPath: specPath,
+		cmd: command, pid: command.Process.Pid, subID: subID, specPath: specPath, identity: identity,
 		report: reports, done: make(chan struct{}), spawner: s, out: s.opts.Out, errOut: s.opts.ErrOut,
 	}
 	s.track(process)
+	// 身份不全时**如实说一句**：空着的那几格是"派工现场没给"，不是"报了 0"。
+	// 不说这一句，读回显的人会把空 role 当成 bug 去查一个不存在的编码错误。
+	if identity.Role == "" || identity.Kind == "" || identity.WorkItemID == "" {
+		fmt.Fprintf(s.opts.Out,
+			"子进程身份不全：sub=%s role=%q kind=%q work_item_id=%q（空 = 派工现场没给，不当占位值报）\n",
+			subID, identity.Role, identity.Kind, identity.WorkItemID)
+	}
 	if reports != nil {
-		if reportErr := reports.ReportSubsessionSpawned(subID); reportErr != nil {
+		if reportErr := reports.ReportSubsessionSpawned(identity); reportErr != nil {
 			// 上报失败不等于进程不存在：如实记一行，进程照旧活着（由 Wait 收尸）。
 			fmt.Fprintf(s.opts.ErrOut,
 				"[sessiond] host.subsession.spawned 上报失败（sub=%s pid=%d）：%v（板子这一刻看不到它）\n",
@@ -387,7 +445,7 @@ func (s *SubsessionSpawner) start(subID, kind string, spec []byte, parent contra
 		}
 	}
 	fmt.Fprintf(s.opts.Out, "子进程已起：sub=%s kind=%s pid=%d spec=%s\n",
-		subID, kind, process.pid, specPath)
+		subID, who.Kind, process.pid, specPath)
 	return process, nil
 }
 
@@ -656,6 +714,10 @@ type subsessionProcess struct {
 	pid      int
 	subID    string
 	specPath string
+	// identity 是**起进程那一刻**就定下来的身份段（pid 来自 cmd.Start）：
+	// `spawned` 与 `exited` 两个上报点共用它，所以退出时能带着同一份身份上报
+	// （hub 按 sub_id 对账移除那条投影，pid/role/kind 让读面不必回头翻上一次上报）。
+	identity contracthub.SubsessionIdentity
 	spawner  *SubsessionSpawner
 	report   SubsessionReports
 	out      io.Writer
@@ -712,7 +774,9 @@ func (p *subsessionProcess) Wait() workunit.SubsessionExit {
 			}
 		}
 		if p.report != nil {
-			if reportErr := p.report.ReportSubsessionExited(p.subID); reportErr != nil {
+			// 带身份上报（§3.4）：`exited` 与 `spawned` 用同一份身份段，
+			// hub 侧按 sub_id 对账移除，pid/role/kind 在同一行就能认出是谁退了。
+			if reportErr := p.report.ReportSubsessionExited(p.identity); reportErr != nil {
 				fmt.Fprintf(p.errOut,
 					"[sessiond] host.subsession.exited 上报失败（sub=%s pid=%d）：%v\n", p.subID, p.pid, reportErr)
 			}
