@@ -437,14 +437,21 @@ func (c *Client) Observe(_ context.Context, options port.ObservationOptions) (<-
 	c.obsMu.Unlock()
 
 	params := struct {
-		ObserverID  string   `json:"observer_id"`
-		DriverID    string   `json:"driver_id"`
-		Kind        string   `json:"kind"`
-		SessionIDs  []string `json:"session_ids,omitempty"`
-		ProjectRoot string   `json:"project_root,omitempty"`
-		Kinds       []string `json:"kinds,omitempty"`
-		QueueCap    int      `json:"queue_cap,omitempty"`
-		FromCursor  uint64   `json:"from_cursor,omitempty"`
+		ObserverID string `json:"observer_id"`
+		DriverID   string `json:"driver_id"`
+		Kind       string `json:"kind"`
+		// Filter 是订阅范围的**唯一**落点（`observer.register` 的参数逐字段对应
+		// `contracthub.Observation`，板侧只读 `filter.session_ids` /
+		// `filter.project_root`）。
+		//
+		// W9 修的正是这里：此前这两个值发在**顶层**，板子解不到（它没有顶层
+		// session_ids 字段），于是两件事一起坏了——`board.state.frontends[].session_ids`
+		// 恒空（运维看不到"这个窗口订了哪些会话"），且驱动侧的会话过滤**从未生效**
+		// （板子按空 filter 判"全部会话"，什么帧都推）。
+		Filter     contracthub.ObservationFilter `json:"filter,omitempty"`
+		Kinds      []string                      `json:"kinds,omitempty"`
+		QueueCap   int                           `json:"queue_cap,omitempty"`
+		FromCursor uint64                        `json:"from_cursor,omitempty"`
 		// PID / BuildID 是前端实例身份（P0）：只加两格，板子投影到
 		// `board.state.frontends[]`。老板子忽略它们（向前兼容只允许加字段）。
 		PID     int    `json:"pid,omitempty"`
@@ -455,9 +462,9 @@ func (c *Client) Observe(_ context.Context, options port.ObservationOptions) (<-
 		PID: os.Getpid(), BuildID: c.buildID(),
 	}
 	if len(options.SessionIDs) > 0 {
-		params.SessionIDs = options.SessionIDs
+		params.Filter.SessionIDs = append([]string(nil), options.SessionIDs...)
 	}
-	params.ProjectRoot = options.ProjectRoot
+	params.Filter.ProjectRoot = options.ProjectRoot
 	if _, err := c.call(contracthub.MethodObserverRegister, params); err != nil {
 		return nil, err
 	}
