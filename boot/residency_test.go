@@ -10,6 +10,7 @@ package boot
 
 import (
 	"errors"
+	"github.com/RedHuang-0622/seelex/driver/hubclient"
 	"strings"
 	"testing"
 
@@ -91,14 +92,28 @@ func TestCheckHubCompatNamesTheArtifactToUpgrade(t *testing.T) {
 	}
 }
 
-// TestDriverPortsReportsMissingOwners —— 端口缺项必须被点名（不是静默降级）。
+// TestDriverPortsReportsMissingOwners —— 端口缺项必须被点名（不是静默降级），
+// 而且**关键与边缘必须分开报**（D7）。
 func TestDriverPortsReportsMissingOwners(t *testing.T) {
 	t.Parallel()
-	if missing := (DriverPorts{}).Complete(); len(missing) != 6 {
-		t.Fatalf("空端口表应报 6 个缺项，实得 %v", missing)
+	if missing := (DriverPorts{}).Critical(); len(missing) != 5 {
+		t.Fatalf("空端口表应报 5 个关键缺项，实得 %v", missing)
+	}
+	if missing := (DriverPorts{}).Optional(); len(missing) != 2 {
+		t.Fatalf("空端口表应报 2 个边缘缺项（subagents / residency），实得 %v", missing)
 	}
 	ports := DriverPortsFromClient(nil)
-	if missing := ports.Complete(); len(missing) != 6 {
-		t.Fatalf("nil 客户端折出来的端口表应报 6 个缺项，实得 %v", missing)
+	if missing := ports.Critical(); len(missing) != 5 {
+		t.Fatalf("nil 客户端折出来的端口表应报 5 个关键缺项，实得 %v", missing)
+	}
+	// 真实客户端折出来的表：关键全齐，边缘也全齐（hubclient 两个面都实现了）。
+	full := DriverPortsFromClient(&hubclient.Client{})
+	if missing := full.Critical(); len(missing) != 0 {
+		t.Fatalf("真实客户端折出来的关键端口不该有缺项：%v", missing)
+	}
+	// 混在一张清单里时调用方只能二选一（对边缘也拒绝启动 / 对关键也继续跑），
+	// 两种都是 D7 禁止的失效方向——这条断言钉住"两份报告不是同一份"。
+	if critical, optional := (DriverPorts{}).Critical(), (DriverPorts{}).Optional(); len(critical)+len(optional) != 7 {
+		t.Fatalf("关键 %v + 边缘 %v 应覆盖全部 7 格", critical, optional)
 	}
 }

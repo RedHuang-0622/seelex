@@ -26,6 +26,7 @@ package boot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -117,7 +118,12 @@ var _ tuiHubPorts = (*TUIHub)(nil)
 // NewTUIHub 装配一块板上的各个端口。ports 里缺项不是"降级"而是装配错误：
 // 缺一格的端口只会在用户按到那个键时才炸，那时错误已经离装配现场很远了。
 func NewTUIHub(ports TUIHubPorts, options TUIHubOptions) (*TUIHub, error) {
-	missing := make([]string, 0, 6)
+	// 关键端口缺失 = 装配错误，点名缺什么（D7：关键模块失败不许"继续跑"）。
+	//
+	// **边缘端口不在这里拦**：`Subagents` 缺失只让 Alt+S 子代理面板退场（面板自述
+	// "未装配：<原因>"），其余功能照常——把它算成关键就是 D7 明令禁止的"把边缘当关键"。
+	// 这里只管关键的那五条；边缘的缺失由 `TUIHub.SubagentList` 在真的被按到时如实报错。
+	missing := make([]string, 0, 5)
 	if ports.Catalog == nil {
 		missing = append(missing, "Catalog(session.list)")
 	}
@@ -132,9 +138,6 @@ func NewTUIHub(ports TUIHubPorts, options TUIHubOptions) (*TUIHub, error) {
 	}
 	if ports.Observations == nil {
 		missing = append(missing, "Observations(observer.register)")
-	}
-	if ports.Subagents == nil {
-		missing = append(missing, "Subagents(execution.subagent_list)")
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("boot: TUI 驱动端口缺装配: %s", strings.Join(missing, ", "))
@@ -465,6 +468,13 @@ func mergeRows(page, older, tail []port.Row) ([]port.Row, int) {
 //   - **错误原样交回**：TUI 要把"板子不在了"与"这个会话没有子代理"画成两种文案
 //     （`tui/subagents.go` 的三态），在这里包一层就会把两个分支压成一个。
 func (h *TUIHub) SubagentList(ctx context.Context, sessionID string) (contracthub.SubagentListResult, error) {
+	// 边缘端口缺失：如实报一句"未装配"，不当成空列表（空列表 = 这个会话没有子代理，
+	// 是合法常态；两者在面板上是两种文案）。这就是 D7 对边缘模块的要求——
+	// 兜底顶着，但必须说出原因。
+	if h.ports.Subagents == nil {
+		return contracthub.SubagentListResult{}, errors.New(
+			"boot: 子代理面板未装配（这块板子/这次装配没有 execution.subagent_list 端口）")
+	}
 	if strings.TrimSpace(sessionID) == "" {
 		resolved, err := h.enterSession(ctx)
 		if err != nil {

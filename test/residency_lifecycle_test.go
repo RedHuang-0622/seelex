@@ -114,8 +114,13 @@ func TestResidencyLifecycleSessionSurvivesDriverDeath(t *testing.T) {
 		t.Fatalf("DialDriver: %v", err)
 	}
 	ports := boot.DriverPortsFromClient(driver)
-	if missing := ports.Complete(); len(missing) > 0 {
-		t.Fatalf("驱动端口没交齐：%v", missing)
+	// 关键端口缺一格 = 前端不能用（D7 的关键面）：必须红。
+	if missing := ports.Critical(); len(missing) > 0 {
+		t.Fatalf("驱动关键端口没交齐（缺一格 = 前端不能用）：%v", missing)
+	}
+	// 边缘端口缺失只该让对应面板退场，不许当关键失败：只记一行，不红。
+	if missing := ports.Optional(); len(missing) > 0 {
+		t.Logf("边缘端口未装配（对应面板退场，其余照常）：%v", missing)
 	}
 	if _, listErr := ports.Catalog.ListSessions(ctx); listErr != nil {
 		t.Fatalf("前端读会话列表失败: %v", listErr)

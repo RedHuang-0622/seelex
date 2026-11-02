@@ -41,8 +41,16 @@ type DriverPorts struct {
 	Residency port.Residency
 }
 
-// Complete 报告端口是否交齐（缺项按名字列出来，交给装配方显式失败）。
-func (p DriverPorts) Complete() (missing []string) {
+// Critical 报告**关键端口**缺失（D7：关键模块失败 = 明确"不能运行"，不许静默降级）。
+//
+// 判据（plan §4 的表）：`Catalog` / `Reads` / `Turns` / `Answers` / `Observations`
+// 是驱动的"能不能用"底线——缺任一条，这个前端连"看会话、发一句、批一下"都做不了。
+// 调用方必须把它当成装配错误：报错原文点名缺什么、并指出该升哪个产物（产物与协议的
+// 对应关系见 `boot/residency.go` 的兼容矩阵），不要"看起来跑起来了"。
+//
+// 措辞与 `Optional` 分开是这一格的全部意义：把两类混在一张清单里时，调用方只能
+// 二选一——要么对边缘缺失也拒绝启动（过度），要么对关键缺失也继续跑（危险）。
+func (p DriverPorts) Critical() (missing []string) {
 	if p.Catalog == nil {
 		missing = append(missing, "catalog")
 	}
@@ -58,8 +66,24 @@ func (p DriverPorts) Complete() (missing []string) {
 	if p.Observations == nil {
 		missing = append(missing, "observations")
 	}
+	return missing
+}
+
+// Optional 报告**边缘端口**缺失（D7：边缘模块失败 = 兜底顶着，但**必须上报原因**）。
+//
+// 两格都属于边缘：
+//   - `Subagents`：子代理面板退场，其余照常（面板自述"未装配：<原因>"）；
+//   - `Residency`：`board.shutdown` 是较新板子才有的口，nil = 老板子/没有板子，
+//     收尾退回"只断连接"——这正是 P2 立的既有口径。
+//
+// 调用方拿到非空结果**不许静默**：界面一行 + stderr 一行，把原因说出来（C10）。
+// 反过来也**不许**因为这两格缺失而拒绝启动（那是把边缘当关键）。
+func (p DriverPorts) Optional() (missing []string) {
 	if p.Subagents == nil {
 		missing = append(missing, "subagents")
+	}
+	if p.Residency == nil {
+		missing = append(missing, "residency")
 	}
 	return missing
 }
