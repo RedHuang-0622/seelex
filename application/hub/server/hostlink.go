@@ -31,17 +31,44 @@ const LocalCodeJournalFailed = "JOURNAL_FAILED"
 // 它读的是路由表（哪条连接被告知持有租约），**不是** epoch 真相：
 // 写权判定一律走 fenceWrite 问 store（D9）。路由表为空 = 板不知道该往哪发，
 // 这时回 HOST_UNREACHABLE 而不是"假装已投递"。
+//
+// "这条连接能不能当这个会话键的宿主"这一格由 hostsSession 判（见其注释）：
+// 子进程可以为**自己**的 session 键当宿主，不得为**父会话**的键当宿主。
 func (s *Server) hostConn(sessionID string) (*connState, contracthub.UPID, bool) {
 	s.hostMu.Lock()
 	defer s.hostMu.Unlock()
 	for conn, binding := range s.hosts[sessionID] {
-		// 子进程连接不冒充这个会话的主宿主：父会话的命令不许被投到一个子进程上
-		// （它的 session 是自己的；投错 = 命令写进别人的会话）。
-		if conn != nil && binding.parent == nil {
+		if conn != nil && binding.hostsSession(sessionID) {
 			return conn, binding.upid, true
 		}
 	}
 	return nil, contracthub.UPID{}, false
+}
+
+// hostsSession 判定"这条连接能不能当 sessionID 这个会话键的宿主"。
+//
+// 规则的本意只有一条：**子进程连接不得冒充它父会话的主宿主**——否则板上发给
+// 父会话的 `host.deliver` 会被孩子吃掉（写进别人的会话）。但"子进程当**自己**
+// 那个 session 键的宿主"是合法且必需的：板要能把一轮投给子会话自己
+// （wi-m2-deliver-self；此前的实现一刀切排除所有带 parent 的连接，于是子会话
+// 永远收不到投给自己的那一轮，turn.on → HOST_UNREACHABLE）。
+//
+// 所以这里按"键是不是我自己的"判，不按"我是不是子进程"判：
+//   - 主宿主连接（parent == nil）：它就是自己那条会话的宿主；
+//   - 子进程连接：**自己**的键（`upid.SessionID`）可以，**父会话**的键
+//     （`parent.sessionID`）一律拒绝。
+//
+// 父会话键上没有父活宿主时，仍然回 HOST_UNREACHABLE，**不许**回落到子连接：
+// 那正是本规则要挡住的"冒充"。归属解析入口仍然只有 hostConn / sendHostFrame
+// 这一族，本方法不新建任何会话→进程查找。
+func (b hostBinding) hostsSession(sessionID string) bool {
+	if b.parent == nil {
+		return true
+	}
+	if sessionID == b.parent.sessionID {
+		return false
+	}
+	return sessionID == b.upid.SessionID
 }
 
 // hostConnFor 按"父会话 + 子进程 sub_id"找那条子进程连接（m0 §6.5 的唯一解析链）。
