@@ -120,6 +120,11 @@ type SessiondHost struct {
 	stale    bool
 	ackedSeq uint64
 
+	// subsessions 是**子进程面**（nil = 本进程不委派）：由 Serve 按装配开关接上
+	// （见 attachSubsessions）。它是"谁还没收尸"的唯一登记簿——Shutdown 路径靠它
+	// 先 Kill 再等（绝不留孤儿）。
+	subsessions *SubsessionSpawner
+
 	hbStop chan struct{}
 	hbDone chan struct{}
 
@@ -350,6 +355,16 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 		// 这里走 Kill 而不是 Shutdown，否则等于把"最后手段"做成一次优雅退出。
 		_ = h.Kill(reason)
 		return ErrHostStopped
+	case contracthub.MethodHostSubsessionSpawnCmd:
+		// 板 → 宿主：起一个 subsession 进程（§4.1）。与 `host.subsession.spawned`
+		// 只差一个字母、方向相反——那个是本宿主上报的事实，这个是要本宿主干的事。
+		var params contracthub.HostSubsessionSpawnParams
+		if err := frame.DecodeParams(&params); err != nil {
+			fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.subsession.spawn 参数无法解析: %v\n", err)
+			return nil
+		}
+		h.spawnSubsession(params)
+		return nil
 	case contracthub.MethodHostLeaseRevoked:
 		// 写权已被更高 epoch 拿走：立刻停写（再写一定 EPOCH_STALE，且会污染别人的时间线）。
 		h.markStale()
@@ -486,6 +501,77 @@ func (h *SessiondHost) ReportSubsessionExited(subID string) error {
 		map[string]any{"upid": h.upid, "sub": map[string]any{"sub_id": subID}}, nil)
 }
 
+// attachSubsessions 把**子进程面**接到宿主（nil = 不接 = 本进程不委派）。
+//
+// 接的是两件事，一起接是因为它们同源：
+//   - 父身份：子进程 argv 的 `--parent-upid` 要用本宿主**注册之后**的完整 UPID
+//     （epoch 是 register 才拿到的），所以只能在 RunHost 返回之后接；
+//   - 上报口：`host.subsession.spawned|exited`（本宿主的两个方法，同一个点）。
+func (h *SessiondHost) attachSubsessions(spawner *SubsessionSpawner) {
+	if h == nil || spawner == nil {
+		return
+	}
+	h.mu.Lock()
+	h.subsessions = spawner
+	h.mu.Unlock()
+	spawner.attach(h.Upid(), h)
+}
+
+// subsessionSpawner 取当前接上的子进程面（nil = 不委派）。
+func (h *SessiondHost) subsessionSpawner() *SubsessionSpawner {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.subsessions
+}
+
+// spawnSubsession 处理一条 `host.subsession.spawn` 命令。
+//
+// 判据三条：
+//  1. 本进程没接子进程面 = 不委派（默认关）：**显式记一行**，不假装受理；
+//  2. `session_id` 必须是本进程承载的那个会话（一会话一进程：别人的活不许在这个进程里起）；
+//  3. 起进程失败 = 如实记原文（板子的 SUBSESSION_LIMIT 只是预算，"起不来"是另一回事）。
+//
+// 进程起来之后就交给句柄自己收尸：SpawnCommand 在后台 Wait，`exited` 由 Wait 里的
+// 同一个上报点发出（§2.3 的唯一触发点）。
+func (h *SessiondHost) spawnSubsession(params contracthub.HostSubsessionSpawnParams) {
+	subID := params.SubSessionID
+	spawner := h.subsessionSpawner()
+	if spawner == nil {
+		fmt.Fprintf(h.opts.ErrOut,
+			"[sessiond] host.subsession.spawn(sub=%s) 未受理：本进程没有接子进程面（%s=1 才委派）\n",
+			subID, subsessionProcessEnv)
+		return
+	}
+	if sessionID := params.SessionID; sessionID != "" && sessionID != h.opts.SessionID {
+		fmt.Fprintf(h.opts.ErrOut,
+			"[sessiond] host.subsession.spawn(sub=%s) 指向会话 %s，本进程承载的是 %s：拒绝（一会话一进程）\n",
+			subID, sessionID, h.opts.SessionID)
+		return
+	}
+	result, err := spawner.SpawnCommand(context.Background(), params)
+	if err != nil {
+		fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.subsession.spawn(sub=%s) 失败: %v\n", subID, err)
+		return
+	}
+	fmt.Fprintf(h.opts.Out, "[sessiond] host.subsession.spawn：sub=%s pid=%d\n", result.SubSessionID, result.PID)
+}
+
+// reapSubsessions 是父 Shutdown 路径上的**收尸**：先 Kill 全部子进程，再等它们回来。
+//
+// 为什么先 Kill：一个正在跑的回合可能就卡在子进程的 `Wait()` 上（委派分支），
+// 不先 Kill 就得等一个永远不会结束的东西——那正是"父退出留孤儿"的前半段。
+// 等不到也只是如实返回一行失败，不假装收干净了。
+func (h *SessiondHost) reapSubsessions(reason string, deadline time.Duration) error {
+	spawner := h.subsessionSpawner()
+	if spawner == nil {
+		return nil
+	}
+	if err := spawner.Shutdown(reason, deadline); err != nil {
+		return fmt.Errorf("boot: 子进程收尸未完成: %w", err)
+	}
+	return nil
+}
+
 // ReportJobStarted 上报一个后台作业起跑（`job.started`，经 host.append 落盘）。
 //
 // 为什么走事件而不走心跳的 busy_reasons：心跳是 10 秒一次的快照，短于一个心跳周期的
@@ -571,6 +657,10 @@ func (h *SessiondHost) drain(deadline time.Duration, reason string) error {
 func (h *SessiondHost) drainLocked(deadline time.Duration, reason string) error {
 	close(h.hbStop)
 	<-h.hbDone
+	var failures []error
+	// **先收子进程，再等在途回合**：一个回合可能正卡在子进程的 Wait 上（委派分支），
+	// 不先 Kill 就得等一个永远不会结束的东西。收尸是有限的（deadline 内没回来就如实记一行）。
+	failures = append(failures, h.reapSubsessions(reason, deadline))
 	h.mu.Lock()
 	h.draining = true
 	running, cancel := h.running, h.cancel
@@ -595,7 +685,6 @@ func (h *SessiondHost) drainLocked(deadline time.Duration, reason string) error 
 			fmt.Fprintf(h.opts.ErrOut, "[sessiond] drain 到点（%s），已中断在途回合 %s\n", deadline, still)
 		}
 	}
-	var failures []error
 	failures = append(failures, h.sendDrained(reason))
 	if err := h.client.call(contracthub.MethodHostDeregister,
 		contracthub.HostDeregisterParams{UPID: h.upid, Reason: reason}, nil); err != nil &&
@@ -633,7 +722,13 @@ func (h *SessiondHost) Kill(reason string) error {
 		h.mu.Lock()
 		h.stopped = true
 		cancel := h.cancel
+		subsessions := h.subsessions
 		h.mu.Unlock()
+		// 先杀子进程：父立刻死，子进程没有别的收尸人（留孤儿是这条路径上最坏的后果）。
+		// 不收尸等待（Wait 在后台继续），但也绝不把进程继续留着。
+		if subsessions != nil {
+			subsessions.KillAll(reason)
+		}
 		if cancel != nil {
 			cancel()
 		}

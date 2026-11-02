@@ -41,19 +41,55 @@ import (
 // 为什么是环境变量：子进程由父宿主 spawn，环境天然被继承——不需要为了判嵌套而在
 // 管道上再开一次往返，也不需要相信 argv 里的自称（自称可以不带）。跨进程的计数
 // 因此与"谁 spawn 了谁"这条事实同源。
+//
+// **唯一累加点在 spawn 侧**（`subsession_spawn.go` 的 childEnv）：父剔除继承来的同名项
+// 再显式写 `本进程层数+1`。本文件只**读**这一项，绝不写它——写在这里就是第二个累加点，
+// 会让"子进程在启动前后对'我是第几层'有两个答案"（m0 文档 §5.3）。
+//
+// 也**禁止** `defer os.Unsetenv(subsessionDepthEnv)`（m0 文档 §5.4）：环境变量是进程私有的，
+// 随进程消亡；父 unset 不影响任何已启动的子进程，只会在父下一次 spawn 时把层数算低
+// ——那正是"绕过闸"的写法。清理责任在操作系统进程生命周期，不需要任何回落动作。
 const subsessionDepthEnv = "SEELEX_SUBSESSION_DEPTH"
 
-// subsessionDepth 读当前进程的嵌套层数（读不懂 = 0 = 顶层）。
+// subsessionDepthUnreadable 是"环境里有这一项、但读不懂"时**保守取用的层数**。
+//
+// 取 1（= 已是第 1 层）而不是 0：失效方向必须朝"少起进程"（fail-closed）。
+// 旧实现"读不懂 = 0 = 顶层"等于手工把环境改成脏串就能绕过闸（m0 文档 §5.5.4）。
+const subsessionDepthUnreadable = 1
+
+// subsessionDepth 读当前进程的嵌套层数（没这一项 = 0 = 顶层）。
+//
+// **fail-closed**：非空但解析失败 / 为负 → 按 `subsessionDepthUnreadable`（>= 1）算，
+// 由 `normalizeSessiond` 拒掉 subsession 启动。原值由 `subsessionDepthRaw` 带进错误文案
+// ——拒了却说不清"你写的那个值是什么"，人只能靠猜。
 func subsessionDepth() int {
-	raw := strings.TrimSpace(os.Getenv(subsessionDepthEnv))
+	raw := subsessionDepthRaw()
 	if raw == "" {
 		return 0
 	}
 	depth, err := strconv.Atoi(raw)
 	if err != nil || depth < 0 {
-		return 0
+		return subsessionDepthUnreadable
 	}
 	return depth
+}
+
+// subsessionDepthRaw 是环境里那一项的原始值（未解析，仅去空白）。
+func subsessionDepthRaw() string {
+	return strings.TrimSpace(os.Getenv(subsessionDepthEnv))
+}
+
+// subsessionDepthNote 给拒绕文案补一句"为什么这个值被当成 >= 1 层"（干净值 = 空串）。
+func subsessionDepthNote() string {
+	raw := subsessionDepthRaw()
+	value, err := strconv.Atoi(raw)
+	if err != nil || raw == "" {
+		return "（层数读不懂：按 >= 1 保守拒绝，失效方向不朝多起进程）"
+	}
+	if value < 0 {
+		return "（层数是负数：按 >= 1 保守拒绝，失效方向不朝多起进程）"
+	}
+	return ""
 }
 
 // TeammateWiring 是一次 subsession 装配的**生效面**（解析完的、唯一的真相）。

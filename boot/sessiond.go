@@ -6,12 +6,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
+	"github.com/RedHuang-0622/seelex/backend/workunit"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -130,13 +130,10 @@ func mergeTeammateWiring(opts SessiondOptions, wiring TeammateWiring) SessiondOp
 // 无窗口：这里不起任何前端（`boot.Run` 的 TUI/GUI 装配不参与）。
 func (a *SessiondApp) Serve() error {
 	a.echo()
-	if a.opts.Role == SessiondRoleSubsession {
-		// 把"第几层"写进本进程环境，供它将来的孩子继承：嵌套闸门靠这条事实，
-		// 不靠子进程 argv 里的自称（自称可以不带，环境是 spawn 时给的）。
-		if err := os.Setenv(subsessionDepthEnv, strconv.Itoa(subsessionDepth()+1)); err != nil {
-			return fmt.Errorf("boot: 写 %s 失败（嵌套闸门会失效）: %w", subsessionDepthEnv, err)
-		}
-	}
+	// 这里**曾经**有一次 `os.Setenv(SEELEX_SUBSESSION_DEPTH, 本进程层数+1)`：
+	// 跨进程之后它会与 spawn 侧双加（父 1 → 子继承 1 → 子 Serve 又写 2），
+	// 于是同一进程在启动前后对"我是第几层"有两个答案（m0 文档 §5.3）。
+	// 层数的唯一累加点在 spawn 侧（subsession_spawn.go 的 childEnv），本进程只读不写。
 	if strings.TrimSpace(a.opts.SessionID) == "" {
 		return errors.New("boot: 宿主缺少 --session-id（一会话一进程：必须指名承载哪个会话）")
 	}
@@ -149,6 +146,15 @@ func (a *SessiondApp) Serve() error {
 	}
 	a.assembly = assembly
 	dataRoot := filepath.Dir(a.opts.StorePath)
+
+	// 子进程委派（wi-m1-spawn）：**默认关**，只有 `SEELEX_SUBSESSION_PROCESS=1` 才把
+	// 真进程 spawner 注入 Runtime——结果回读属阶段 4，提前打开会把 teammate 派活从
+	// "进程内跑完拿到正文"降级成"起了进程但正文没人读"。
+	// 注入点是**装配层**（这里），不是 backend：起进程是装配知识，执行面只认端口。
+	// 不按 role 分叉：spawn 侧已经把开关从子进程环境里剔除（见 childEnv），所以
+	// subsession 进程拿不到这一项；就算人手给它设上 =1，它起出来的孙进程也会被
+	// 深度闸拒（=2 层）。再在这里加一道 role 判据就是第二道闸。
+	spawner := a.attachSubsessionSpawner(subsessionPortOf(assembly))
 
 	// subsession 的装配面在这里**真的生效**（wi-p2-sub）：插件必须在本进程
 	// 定义过（未知名字显式拒绝，不静默当空集），技能目录接进会话提示词，
@@ -202,6 +208,11 @@ func (a *SessiondApp) Serve() error {
 		return err
 	}
 	a.host = host
+	if spawner != nil {
+		// 父身份（argv 的 --parent-upid）要等 register 拿到 epoch 之后才有，所以接在这里；
+		// 两个上报点（host.subsession.spawned / exited）也在同一次 attach 里接上。
+		host.attachSubsessions(spawner)
+	}
 	if rss, rssErr := readRSSBytes(); rssErr == nil {
 		fmt.Fprintf(a.opts.Out, "常驻 RSS：%.1fMB（装完一个 Service + 空会话）\n", float64(rss)/(1<<20))
 	} else {
@@ -216,6 +227,61 @@ func (a *SessiondApp) Serve() error {
 		return nil
 	}
 	return serveErr
+}
+
+// subsessionPortInstallable 是"把子进程面装进执行面"的那一格（`*assemble.Runtime` 满足它）。
+//
+// 用窄接口而不是 `*assemble.Runtime`：装配开关只需要"能装上"这一个动作，
+// 为了它去构造一个完整 Runtime 才能测，等于让开关本身无法单测。
+type subsessionPortInstallable interface {
+	SetSubsessionSpawner(spawner workunit.SubsessionSpawner)
+}
+
+// subsessionPortOf 把装配产物折成那一格（Runtime 缺席 = nil = 开关会如实报"开启失败"）。
+func subsessionPortOf(assembly *SessionAssembly) subsessionPortInstallable {
+	if assembly == nil || assembly.Runtime == nil {
+		return nil
+	}
+	return assembly.Runtime
+}
+
+// subsessionProcessEnabled 判委派开关（**唯一读点**）：只有字面量 "1" 算开。
+//
+// 不认 "true"/"yes"/"on"：开关是装配事实，多一种拼法就多一种"看起来开了其实没开"
+// （而这一条的后果是派活悄悄退回进程内，人只会觉得"隔离怎么没生效"）。
+func subsessionProcessEnabled() bool {
+	return strings.TrimSpace(os.Getenv(subsessionProcessEnv)) == "1"
+}
+
+// attachSubsessionSpawner 按环境开关装配"真进程"委派面（nil = 不委派 = 走进程内原路）。
+//
+// 开关只读一次环境，装配回显一行——"这次到底开没开"必须是一条人能看见的事实，
+// 而不是要人去翻代码或猜默认值。
+func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable) *SubsessionSpawner {
+	if !subsessionProcessEnabled() {
+		fmt.Fprintf(a.opts.Out,
+			"子进程委派：关闭（%s 未设或不为 1）——teammate 派活仍走进程内原路\n", subsessionProcessEnv)
+		return nil
+	}
+	if install == nil {
+		fmt.Fprintf(a.opts.ErrOut, "子进程委派：开启失败（本进程没有装配 Runtime），仍走进程内原路\n")
+		return nil
+	}
+	spawner, err := NewSubsessionSpawner(SubsessionSpawnerOptions{
+		StorePath: a.opts.StorePath, StateDir: a.opts.StateDir, PipePath: a.opts.PipePath,
+		Out: a.opts.Out, ErrOut: a.opts.ErrOut,
+	})
+	if err != nil {
+		// 不静默降级成"进程内"：开了开关却起不了进程，"以为已委派"的人必须看得见。
+		fmt.Fprintf(a.opts.ErrOut,
+			"子进程委派：开启失败（%s=1 但 %v），仍走进程内原路\n", subsessionProcessEnv, err)
+		return nil
+	}
+	install.SetSubsessionSpawner(spawner)
+	fmt.Fprintf(a.opts.Out,
+		"子进程委派：开启（%s=1）——teammate 派活起真进程（结果回读阶段 4 未接线，零退出会如实报未接线）\n",
+		subsessionProcessEnv)
+	return spawner
 }
 
 // wireJobReporter 把作业生命周期接到宿主的**唯一上报口**（host.append → job.started /
@@ -318,11 +384,13 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 	}
 	if opts.Role == SessiondRoleSubsession {
 		// 嵌套闸门（不分 kind）：已经在 subsession 里的进程不许再装一个 subsession。
-		// 判据是环境里的层数，不是自称——层数由 spawn 那一刻继承下去。
+		// 判据是继承来的层数，不是自称——层数由 spawn 那一刻显式写进环境（唯一累加点）。
+		// 脏值 fail-closed：读不懂/负数按 >= 1 算（失效方向朝"少起进程"），
+		// 原值原样打进错误文案，人不至于拿着一个"拒了但不知道值是什么"的结论去猜。
 		if depth := subsessionDepth(); depth >= 1 {
 			return opts, fmt.Errorf(
-				"boot: subsession 不得再嵌套（本进程已是第 %d 层；%s=%d）：需要更深的分工请回父会话派生",
-				depth+1, subsessionDepthEnv, depth)
+				"boot: subsession 不得再嵌套（%s=%q%s；本进程已是第 %d 层）：需要更深的分工请回父会话派生",
+				subsessionDepthEnv, subsessionDepthRaw(), subsessionDepthNote(), depth+1)
 		}
 	}
 	if opts.Role == SessiondRoleSession {

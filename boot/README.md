@@ -87,6 +87,26 @@ main.go
 - 装配失败要先回收已获得资源，错误返回入口，不能 `os.Exit`。
 - 后台 goroutine、MCP、数据库或文件句柄必须在 `App` 关闭路径中可终止。
 
+## 子进程委派（`subsession_spawn.go`，m1-spawn）
+
+`seelex-sessiond` 除了承载一个会话，还能**真起子进程**（`--role=subsession`）：
+`SubsessionSpawner` 实现 `workunit.SubsessionSpawner` 端口，执行面（`assemble.RunWorker`）
+只"要求"起进程，不知道进程怎么起。
+
+- **默认关**：只有 `SEELEX_SUBSESSION_PROCESS=1` 才注入 Runtime（装配点在 `sessiond.go`
+  的 `attachSubsessionSpawner`，回显一行）。结果回读属阶段 4，提前打开会把 teammate
+  派活降级成"起了进程但正文没人读"。
+- **层数只有一个累加点**：`childEnv` 先剔除继承来的 `SEELEX_SUBSESSION_DEPTH`，再显式写
+  `本进程层数+1`。`Serve` 里不再 `Setenv`，也**禁止** `defer os.Unsetenv`（父 unset 只会让
+  自己下一次 spawn 算低层数 = 绕闸）。`subsessionDepth()` 是 fail-closed：读不懂/负数按 ≥1 拒。
+- **`--spec` 落在 `--state-dir/subsession-spec/`（0600）**，子进程读完即删；subagent 那条
+  子进程不读 spec，父在 `Wait` 返回后兜底删掉（提示词不许留盘）。
+- **不留孤儿**：`SessiondHost.Shutdown` 先 `Kill` 全部子进程、再等全部 `Wait` 返回（有限
+  deadline），之后才等在途回合；`Kill`（最后手段）同样先杀子进程。`host.subsession.spawned`
+  与 `exited` 仍是**同一个上报点**（起在 `Spawn`、退在 `Wait` 返回处），载荷未改。
+- 判据（进程级，贴实测）：`go test ./boot -run 'TestSubsessionSpawn|TestHostReap' -v`
+  —— spawn 后 `tasklist` 查得到 pid，父 Shutdown 后查不到；深度闸脏值另有用例。
+
 ## 扩展方式
 
 1. 新启动参数放 `internal/startup.Flags` 和 `BindFlags`。

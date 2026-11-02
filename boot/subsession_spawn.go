@@ -1,0 +1,621 @@
+package boot
+
+// subsession_spawn.go — **真把 subsession 拉成一个进程**（wi-m1-spawn，阶段 1 的核心）。
+//
+// 本文件是 `workunit.SubsessionSpawner` 的实现。端口留在 backend/workunit/ports.go
+// （执行面只"要求"起一个进程，不知道进程怎么起），实现只能落在装配层——只有这里
+// 知道可执行文件在哪、`--spec` 临时文件怎么写、`SEELEX_SUBSESSION_DEPTH` 怎么累加、
+// `host.subsession.spawned|exited` 往哪发。
+//
+// 四条纪律写在这里，因为它们是这个文件存在的理由：
+//
+//  1. **层数只有一个累加点**（`childEnv`）：父先剔除继承来的同名项，再**显式**写
+//     `本进程层数+1`。绝不"子进程自己 Setenv 再靠默认继承"（m0 文档 §5.2/§5.3）：
+//     累加散在两处时，只要有一次实现用 `cmd.Env = []string{...}` 显式构造就漏继承，
+//     而漏继承的表现是"永远第 1 层"——闸静默失效，最坏的失效方向。
+//  2. **禁止 `defer os.Unsetenv(SEELEX_SUBSESSION_DEPTH)`**（m0 文档 §5.4）：环境变量
+//     是进程私有的，随进程消亡；父 unset 不影响任何**已启动**的子进程，只会在父自己
+//     下一次 spawn 时把层数算低——那正是"绕过闸"的写法。清理责任在操作系统进程生命周期。
+//  3. **不留孤儿**：每个句柄的 `Wait()` 一定被调（显式调用，或由 Shutdown 代劳）；
+//     父 Shutdown 先 Kill 全部活着的子进程，再用**有限 deadline** 等收尸。只 Kill 不
+//     Wait 会留僵尸进程，只 Wait 不 Kill 则收不了尸（子在等一个永远不会来的结束）。
+//  4. **默认不委派**：只有 `SEELEX_SUBSESSION_PROCESS=1` 才把本实现注入 Runtime
+//     （装配点见 `sessiond.go` 的 attachSubsessionSpawner）。结果回读属阶段 4，
+//     提前打开会把 teammate 派活降级成"起了进程但读不到结果"。
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/RedHuang-0622/seelex/backend/workunit"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+)
+
+// subsessionProcessEnv 是"委派要不要真起进程"的开关（默认关）。
+//
+// 为什么默认关而不是默认开：委派分支在 assemble 侧跑到零退出时会显式返回
+// `ErrSubsessionReadbackUnwired`（结果回读是阶段 4 的事）。默认打开等于把今天
+// "进程内跑完拿到正文"的 teammate 派活降级成"起了进程、正文还没人读"——
+// 那是功能倒退，不是进步。
+const subsessionProcessEnv = "SEELEX_SUBSESSION_PROCESS"
+
+// subsessionSpecDirName 是 `--spec` 临时文件在 `--state-dir` 下的落点目录。
+//
+// 为什么落在 state-dir 而不是系统临时目录：spec 里有提示词与权限（D4），
+// 落点必须与"谁有权读它"同一个治理面（state-dir 的 ACL 由人收紧），
+// 系统临时目录是全机可写的。
+const subsessionSpecDirName = "subsession-spec"
+
+// subsessionReapDeadline 是父等子进程收尸的上限（不许无限等：父也可能被要求立刻死）。
+const subsessionReapDeadline = 5 * time.Second
+
+// subsessionReportFace 是**唯一上报点**的两个入口：宿主既有的
+// `ReportSubsessionSpawned` / `ReportSubsessionExited`（boot/sessiond_host.go）。
+//
+// 用接口而不是 `*SessiondHost`：本文件的进程句柄只需要"报一声起来了/报一声没了"，
+// 不该为了这一件事把整个宿主拖进来（测试也不必先连上一个板）。
+type subsessionReportFace interface {
+	ReportSubsessionSpawned(subID string) error
+	ReportSubsessionExited(subID string) error
+}
+
+// SubsessionSpawnerOptions 是一次 spawner 装配的输入（全部由宿主进程给）。
+type SubsessionSpawnerOptions struct {
+	// Binary 是 seelex-sessiond 的可执行文件路径（空则按 SEELEX_SESSIOND_BIN /
+	// 同目录 seelex-sessiond(.exe) 探测，与 hub_launch.go 同一范式）。
+	Binary string
+	// StorePath 是数据根下的 sessions 目录（与父宿主 `--store` 同一口径）：
+	// 子进程必须写**同一份** store，否则父按 §2.3 读结果时读到的是另一棵树。
+	StorePath string
+	// StateDir 是 install_id 派生根（与板子同一个），`--spec` 临时文件落在它下面。
+	StateDir string
+	// PipePath 覆盖默认管道（空则交给子进程自己解析默认值）。
+	PipePath string
+	// Env 是子进程环境的**基准**（nil = os.Environ()）。层数由本文件唯一累加。
+	Env []string
+	// Out / ErrOut 是父侧回显（子进程的 stderr 也接在 ErrOut：起不来的原因必须看得见）。
+	Out    io.Writer
+	ErrOut io.Writer
+	// Now 可注入（测试用），零值 = time.Now。
+	Now func() time.Time
+}
+
+// SubsessionSpawner 是 `workunit.SubsessionSpawner` 的真进程实现。
+//
+// 一个进程一份（挂在会话宿主上）：它同时是**活着的子进程登记簿**——父 Shutdown 时
+// 靠它就是"谁还没收尸"的全部事实，不需要另建一张表。
+type SubsessionSpawner struct {
+	opts SubsessionSpawnerOptions
+
+	mu      sync.Mutex
+	parent  contracthub.UPID
+	reports subsessionReportFace
+	live    map[int]*subsessionProcess
+	seq     int
+}
+
+var _ workunit.SubsessionSpawner = (*SubsessionSpawner)(nil)
+
+// NewSubsessionSpawner 装配 spawner。
+//
+// 二进制探测与 hub_launch.go 同一范式（`SEELEX_SESSIOND_BIN` → 同目录
+// `seelex-sessiond(.exe)`）；两条都不成立就显式失败——一个永远拉不起子进程的
+// spawner 比没有 spawner 更难查。
+func NewSubsessionSpawner(opts SubsessionSpawnerOptions) (*SubsessionSpawner, error) {
+	binary, err := resolveSessiondBinary(opts.Binary)
+	if err != nil {
+		return nil, err
+	}
+	opts.Binary = binary
+	if opts.Out == nil {
+		opts.Out = os.Stdout
+	}
+	if opts.ErrOut == nil {
+		opts.ErrOut = os.Stderr
+	}
+	if opts.Env == nil {
+		opts.Env = os.Environ()
+	}
+	if opts.Now == nil {
+		opts.Now = func() time.Time { return time.Now().UTC() }
+	}
+	return &SubsessionSpawner{opts: opts, live: make(map[int]*subsessionProcess)}, nil
+}
+
+// resolveSessiondBinary 按"显式 → 环境变量 → 同目录"探测会话宿主的可执行文件。
+//
+// 探测只有这一份：hub 的启动器（hub_launch.go）与子进程 spawner 必须指向**同一个
+// 二进制**——两份探测迟早指向两代产物，表现是"板能唤醒会话，但会话起的子进程是旧版"。
+func resolveSessiondBinary(explicit string) (string, error) {
+	binary := strings.TrimSpace(explicit)
+	if binary == "" {
+		binary = strings.TrimSpace(os.Getenv("SEELEX_SESSIOND_BIN"))
+	}
+	if binary == "" {
+		if self, err := os.Executable(); err == nil {
+			candidate := filepath.Join(filepath.Dir(self), "seelex-sessiond"+exeSuffix())
+			if _, statErr := os.Stat(candidate); statErr == nil {
+				binary = candidate
+			}
+		}
+	}
+	if binary == "" {
+		return "", errors.New("boot: 找不到 seelex-sessiond（设 SEELEX_SESSIOND_BIN 或放到 hub 同目录）")
+	}
+	if _, err := os.Stat(binary); err != nil {
+		return "", fmt.Errorf("boot: seelex-sessiond 不可用（%s）: %w", binary, err)
+	}
+	return binary, nil
+}
+
+// attach 把父身份与上报口接上（父 register 拿到 epoch 之后才能调：UPID 里有 epoch）。
+func (s *SubsessionSpawner) attach(parent contracthub.UPID, reports subsessionReportFace) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.parent = parent.Normalize()
+	s.reports = reports
+	s.mu.Unlock()
+}
+
+// parentIdentity 取已接上的父身份（未接上 = 零值）。
+func (s *SubsessionSpawner) parentIdentity() (contracthub.UPID, subsessionReportFace) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.parent, s.reports
+}
+
+// Spawn 是端口实现：把一个 `SubsessionSpawnRequest` 折成 spec 文件 + argv + env，
+// 真的 exec 一个子进程，交回句柄。
+func (s *SubsessionSpawner) Spawn(ctx context.Context, req workunit.SubsessionSpawnRequest) (workunit.SubsessionProcess, error) {
+	if s == nil {
+		return nil, errors.New("boot: 未装配 subsession spawner")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("boot: 起 subsession 前父已取消: %w", err)
+		}
+	}
+	parent, reports := s.parentIdentity()
+	if parent.IsZero() {
+		return nil, errors.New("boot: 起 subsession 前必须先接上父身份与上报口（attach）")
+	}
+	subID := strings.TrimSpace(req.SubSessionID)
+	if subID == "" {
+		return nil, errors.New("boot: 起 subsession 缺少 SubSessionID（记录/看板/进程命名三处必须同一个键）")
+	}
+	spec, err := teammateSpecFor(req, parent)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		return nil, fmt.Errorf("boot: subsession spec 序列化失败（sub=%s）: %w", subID, err)
+	}
+	return s.start(subID, kindOf(req.Kind), raw, parent, reports)
+}
+
+// SpawnCommand 处理板下发的 `host.subsession.spawn`（板 → 宿主命令，§4.1）。
+//
+// 与 Spawn 的差别只有 spec 的来源：这里板子给的 `params.Spec` **原样**落盘
+// （不在父侧再解释一遍——解释权在子进程的 `LoadTeammateSpec`，父多解释一次
+// 就是第二份 spec 语义）。
+func (s *SubsessionSpawner) SpawnCommand(ctx context.Context, params contracthub.HostSubsessionSpawnParams) (contracthub.HostSubsessionSpawnResult, error) {
+	var result contracthub.HostSubsessionSpawnResult
+	if s == nil {
+		return result, errors.New("boot: 未装配 subsession spawner")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return result, fmt.Errorf("boot: 起 subsession 前父已取消: %w", err)
+		}
+	}
+	if err := params.Validate(); err != nil {
+		return result, err
+	}
+	parent, reports := s.parentIdentity()
+	if parent.IsZero() {
+		return result, errors.New("boot: 起 subsession 前必须先接上父身份与上报口（attach）")
+	}
+	subID := strings.TrimSpace(params.SubSessionID)
+	process, err := s.start(subID, params.Kind, params.Spec, parent, reports)
+	if err != nil {
+		return result, err
+	}
+	// 板子这条命令没有回执通道（下行帧是 fire-and-forget）：进程在后台收尸，
+	// `exited` 由 Wait 里的同一个上报点发出去（§2.3 的唯一触发点是 Wait 返回）。
+	go process.Wait()
+	result.SessionID = params.SessionID
+	result.SubSessionID = subID
+	result.PID = process.PID()
+	return result, nil
+}
+
+// start 是两条入口的公共底：写 spec 临时文件 → exec → 登记 → 上报 spawned。
+func (s *SubsessionSpawner) start(subID, kind string, spec []byte, parent contracthub.UPID, reports subsessionReportFace) (*subsessionProcess, error) {
+	specPath, err := s.writeSpecFile(subID, spec)
+	if err != nil {
+		return nil, err
+	}
+	command := exec.Command(s.opts.Binary, s.argv(subID, kind, specPath)...)
+	command.Env = childEnv(s.opts.Env)
+	// 子进程的正常回显（一行装配读数）不进父的控制台，但**错误必须看得见**：
+	// 起不来的原因（深度闸拒、spec 非法、插件未定义）只在 stderr 上。
+	command.Stdout = nil
+	command.Stderr = s.opts.ErrOut
+	if err := command.Start(); err != nil {
+		// 进程没起来：临时文件是垃圾（子进程根本没读它），立刻删掉再说。
+		_ = os.Remove(specPath)
+		return nil, fmt.Errorf("boot: 启动 subsession 进程失败（sub=%s, %s）: %w", subID, s.opts.Binary, err)
+	}
+	process := &subsessionProcess{
+		cmd: command, pid: command.Process.Pid, subID: subID, specPath: specPath,
+		report: reports, done: make(chan struct{}), spawner: s, out: s.opts.Out, errOut: s.opts.ErrOut,
+	}
+	s.track(process)
+	if reports != nil {
+		if reportErr := reports.ReportSubsessionSpawned(subID); reportErr != nil {
+			// 上报失败不等于进程不存在：如实记一行，进程照旧活着（由 Wait 收尸）。
+			fmt.Fprintf(s.opts.ErrOut,
+				"[sessiond] host.subsession.spawned 上报失败（sub=%s pid=%d）：%v（板子这一刻看不到它）\n",
+				subID, process.pid, reportErr)
+		}
+	}
+	fmt.Fprintf(s.opts.Out, "子进程已起：sub=%s kind=%s pid=%d spec=%s\n",
+		subID, kind, process.pid, specPath)
+	return process, nil
+}
+
+// argv 拼子进程的参数。逐项对应 m0 文档 §2.3 与 §5.7，不多带一个"自称"：
+// 层数走环境（argv 里的自称可以不带），角色名走 spec（spec 是那一份唯一的装配）。
+func (s *SubsessionSpawner) argv(subID, kind, specPath string) []string {
+	parent, _ := s.parentIdentity()
+	args := []string{
+		"--role=" + SessiondRoleSubsession,
+		"--kind=" + kind,
+		"--session-id=" + subID,
+		// `--parent-upid` 用 UPID.Key()：唯一**无损**的字符串形态。
+		// UPID.String() 会把会话 ID 截成 8 位（只能给人看），拿它当身份就是造一个假 UPID。
+		"--parent-upid=" + parent.Key(),
+		"--spec=" + specPath,
+	}
+	if s.opts.StorePath != "" {
+		args = append(args, "--store="+s.opts.StorePath)
+	}
+	if s.opts.StateDir != "" {
+		args = append(args, "--state-dir="+s.opts.StateDir)
+	}
+	if s.opts.PipePath != "" {
+		args = append(args, "--pipe-path="+s.opts.PipePath)
+	}
+	return args
+}
+
+// writeSpecFile 把 spec 落成 0600 临时文件，返回路径（子进程读完即删，父不缓存）。
+func (s *SubsessionSpawner) writeSpecFile(subID string, raw []byte) (string, error) {
+	stateDir := strings.TrimSpace(s.opts.StateDir)
+	if stateDir == "" {
+		return "", errors.New("boot: 起 subsession 需要 --state-dir（spec 临时文件落在它下面，不落系统临时目录）")
+	}
+	dir := filepath.Join(stateDir, subsessionSpecDirName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("boot: spec 临时目录不可用（%s）: %w", dir, err)
+	}
+	s.mu.Lock()
+	s.seq++
+	seq := s.seq
+	s.mu.Unlock()
+	name := fmt.Sprintf("spec-%s-%d-%d.json", safeFileToken(subID), os.Getpid(), seq)
+	path := filepath.Join(dir, name)
+	// O_EXCL：同名文件存在时**不覆盖**（覆盖别人的 spec = 把一次装配换成另一次）。
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("boot: spec 临时文件写不了（%s）: %w", path, err)
+	}
+	if _, err := file.Write(raw); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return "", fmt.Errorf("boot: spec 临时文件写入失败（%s）: %w", path, err)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", fmt.Errorf("boot: spec 临时文件关闭失败（%s）: %w", path, err)
+	}
+	return path, nil
+}
+
+// track / forget 维护活着的子进程登记簿（Shutdown 的全部事实来源）。
+func (s *SubsessionSpawner) track(process *subsessionProcess) {
+	s.mu.Lock()
+	s.live[process.pid] = process
+	s.mu.Unlock()
+}
+
+func (s *SubsessionSpawner) forget(pid int) {
+	s.mu.Lock()
+	delete(s.live, pid)
+	s.mu.Unlock()
+}
+
+// Live 返回当前还活着的子进程数（诊断与用例用）。
+func (s *SubsessionSpawner) Live() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.live)
+}
+
+// snapshot 取一份活着的子进程清单（复制：等待期间登记簿还会变）。
+func (s *SubsessionSpawner) snapshot() []*subsessionProcess {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]*subsessionProcess, 0, len(s.live))
+	for _, process := range s.live {
+		out = append(out, process)
+	}
+	return out
+}
+
+// KillAll 立刻终止全部子进程（不等收尸）：Kill 是"最后手段"，父自己都要立刻死了。
+func (s *SubsessionSpawner) KillAll(reason string) {
+	if s == nil {
+		return
+	}
+	for _, process := range s.snapshot() {
+		_ = process.Kill(reason)
+		// 收尸继续在后台做：Kill 只让进程停下来，句柄仍要 Wait 才还给操作系统。
+		go process.Wait()
+	}
+}
+
+// Shutdown 是父 Shutdown 路径上的收尸：Kill 全部 → 等全部 Wait 返回（有限 deadline）。
+//
+// 顺序不能反：先 Kill 才能让卡在 Wait 上的回合立刻回来（一个回合可能正等着子进程）；
+// 等不到也只是**如实记一行**，不假装收干净了。
+func (s *SubsessionSpawner) Shutdown(reason string, deadline time.Duration) error {
+	if s == nil {
+		return nil
+	}
+	processes := s.snapshot()
+	if len(processes) == 0 {
+		return nil
+	}
+	if deadline <= 0 {
+		deadline = subsessionReapDeadline
+	}
+	for _, process := range processes {
+		_ = process.Kill(reason)
+	}
+	var failures []error
+	for _, process := range processes {
+		// Wait 幂等：这里调一次，保证"有人收尸"（哪怕调用方从没 Wait 过）。
+		go process.Wait()
+		select {
+		case <-process.done:
+			exit := process.Exit()
+			fmt.Fprintf(s.opts.Out, "子进程已收尸：sub=%s pid=%d exit=%d\n", process.subID, exit.PID, exit.ExitCode)
+		case <-time.After(deadline):
+			failures = append(failures, fmt.Errorf(
+				"boot: 子进程 pid=%d（sub=%s）在 %s 内没有收尸（Kill 已发，仍在等系统回收）",
+				process.pid, process.subID, deadline))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// teammateSpecFor 把一次派工的请求折成 `--spec` 文件的内容。
+//
+// 逐项都是**搬运**，不新造语义：成员表那一行（`dto.TeamMember`，契约层已有）平铺成
+// `TeammateSpec` 的内嵌段，场地/执行面两段只填"派工现场已经有读数"的那几格。
+func teammateSpecFor(req workunit.SubsessionSpawnRequest, parent contracthub.UPID) (TeammateSpec, error) {
+	if req.Kind != workunit.KindSubagent && req.Kind != workunit.KindTeammate {
+		return TeammateSpec{}, fmt.Errorf("boot: 起 subsession 的 kind=%q 非法（只接受 subagent|teammate）", req.Kind)
+	}
+	spec := TeammateSpec{TeamMember: req.Member}
+	if roleName := strings.TrimSpace(req.RoleName); roleName != "" {
+		spec.RoleName = roleName
+	}
+	if strings.TrimSpace(spec.RoleName) == "" {
+		return TeammateSpec{}, errors.New("boot: 起 subsession 缺少角色名（权限与提示词都按角色名落地）")
+	}
+	// 档位与子进程的缺省值同一个（teammate 只接受 readonly|readwrite）：
+	// 写进 spec 是让"父以为给的"与"子认定的"逐字相同，不是替子进程做决定。
+	if strings.TrimSpace(spec.ToolsPolicy) == "" {
+		spec.ToolsPolicy = ToolsPolicyReadOnly
+	}
+	spec.Site.Worktree = strings.TrimSpace(req.Worktree)
+	spec.Execution = TeammateExecution{
+		SessionID: req.SubSessionID,
+		// 与 argv 的 `--parent-upid` 同一个无损形态（见 argv 的注释）：
+		// spec 里这一格是"派工的人以为交给了谁"的存档，两份不能写两个形状。
+		ParentUPID: parent.Key(),
+		// subsession **必须为 0**：单层分工是这套模型的边界（D2）。
+		MaxSubsessions: 0,
+	}
+	return spec, nil
+}
+
+// kindOf 把 workunit.Kind 折成 sessiond 的 --kind 字面量（两个包同词，不换算）。
+func kindOf(kind workunit.Kind) string {
+	switch kind {
+	case workunit.KindTeammate:
+		return SessiondKindTeammate
+	default:
+		return SessiondKindSubagent
+	}
+}
+
+// childEnv 构造子进程环境：**层数的唯一累加点**（m0 文档 §5.2）。
+//
+// 先剔除继承来的同名项，再显式写 `本进程层数+1`：
+//   - 不剔除会让环境里出现两个同名键，哪个生效取决于平台与顺序（Windows 上先写优先，
+//     Linux 上后写优先）——"同一个父在不同平台起出不同层数"是最难查的一种不一致；
+//   - 不显式写就没有累加点（见文件头第 2 条）。
+//
+// 同时剔除委派开关：开关是**顶层装配的选择**，子进程是 subsession，
+// 深度闸（normalizeSessiond）已经拒掉它的任何派生；让它继承只会多一条"看起来能派"的路。
+func childEnv(base []string) []string {
+	env := dropEnvKey(base, subsessionDepthEnv)
+	env = dropEnvKey(env, subsessionProcessEnv)
+	depth := subsessionDepth() + 1
+	return append(env, subsessionDepthEnv+"="+strconv.Itoa(depth))
+}
+
+// dropEnvKey 删掉 env 里所有 `key=` 项（不改动入参切片；键名大小写不敏感：
+// Windows 的环境变量名是大小写无关的）。
+func dropEnvKey(env []string, key string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env))
+	for _, item := range env {
+		if len(item) >= len(prefix) && strings.EqualFold(item[:len(prefix)], prefix) {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// safeFileToken 把子会话 ID 折成文件名可用的一段（ID 里的 \/:* 不能进文件名）。
+func safeFileToken(value string) string {
+	token := strings.Map(func(r rune) rune {
+		switch r {
+		case '<', '>', ':', '"', '/', '\\', '|', '?', '*', ' ':
+			return '_'
+		}
+		return r
+	}, value)
+	if token == "" {
+		return "sub"
+	}
+	return token
+}
+
+// subsessionProcess 是一个**已起来**的子进程句柄（父侧视角）。
+type subsessionProcess struct {
+	cmd      *exec.Cmd
+	pid      int
+	subID    string
+	specPath string
+	spawner  *SubsessionSpawner
+	report   subsessionReportFace
+	out      io.Writer
+	errOut   io.Writer
+
+	waitOnce sync.Once
+	killOnce sync.Once
+	mu       sync.Mutex
+	exit     workunit.SubsessionExit
+	killWhy  string
+	done     chan struct{}
+}
+
+var _ workunit.SubsessionProcess = (*subsessionProcess)(nil)
+
+// PID 返回子进程号（>0：能拿到句柄就说明 Start 成功了）。
+func (p *subsessionProcess) PID() int { return p.pid }
+
+// Wait 阻塞到子进程退出，**并把"子已死"这条事实交给唯一的上报点**
+// （§2.3：唯一触发点是 Wait 返回之后）。
+//
+// 幂等（`sync.Once`）：同一个句柄被多个读者等（回合线程 + Shutdown）时，
+// 收尸与上报都只发生一次——重复 Wait 会让同一次退出被报成两次。
+func (p *subsessionProcess) Wait() workunit.SubsessionExit {
+	p.waitOnce.Do(func() {
+		exit := workunit.SubsessionExit{PID: p.pid, ExitCode: -1}
+		err := p.cmd.Wait()
+		if state := p.cmd.ProcessState; state != nil {
+			exit.ExitCode = state.ExitCode()
+		}
+		var exitErr *exec.ExitError
+		switch {
+		case errors.As(err, &exitErr):
+			// 子进程**自己退出**（含非零码）：这是退出码，不是"没跑完"。
+			exit.ExitCode = exitErr.ExitCode()
+		case err != nil:
+			// Wait 自身失败（句柄坏了）：这一格是"没跑完就当没有结果"。
+			exit.Err = err
+		}
+		if reason := p.killReason(); reason != "" {
+			// 被父杀掉：终态**必须**带原因，否则父回合读到的是一个无解的非零退出码。
+			exit.Err = fmt.Errorf("subsession 被父进程终止：%s", reason)
+		}
+		p.mu.Lock()
+		p.exit = exit
+		p.mu.Unlock()
+
+		// spec 的清理：teammate 由子进程"读完即删"，但 subagent 那条路不读 spec
+		// （resolveTeammateWiring 只对 teammate 生效）——不在这儿兜一把，
+		// 提示词与权限就会留在盘上。删不掉不算失败（子是零退出还是崩了都要删）。
+		if p.specPath != "" {
+			if removeErr := os.Remove(p.specPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				fmt.Fprintf(p.errOut, "[sessiond] subsession spec 残留（%s）：%v\n", p.specPath, removeErr)
+			}
+		}
+		if p.report != nil {
+			if reportErr := p.report.ReportSubsessionExited(p.subID); reportErr != nil {
+				fmt.Fprintf(p.errOut,
+					"[sessiond] host.subsession.exited 上报失败（sub=%s pid=%d）：%v\n", p.subID, p.pid, reportErr)
+			}
+		}
+		if p.spawner != nil {
+			p.spawner.forget(p.pid)
+		}
+		close(p.done)
+	})
+	<-p.done
+	return p.Exit()
+}
+
+// Exit 读已经落下的终态（Wait 没跑完时是零值：pid 有、exit=-1 表示"还在跑"）。
+func (p *subsessionProcess) Exit() workunit.SubsessionExit {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	exit := p.exit
+	if exit.PID == 0 {
+		exit.PID = p.pid
+		exit.ExitCode = -1
+	}
+	return exit
+}
+
+// Kill 终止子进程（幂等；已退出 = 无可终止，返回 nil）。
+//
+// `reason` 只记**第一次**那一句：真实原因比"后来又被叫了一次"更有价值。
+func (p *subsessionProcess) Kill(reason string) error {
+	if p == nil {
+		return nil
+	}
+	var killErr error
+	p.killOnce.Do(func() {
+		p.mu.Lock()
+		p.killWhy = strings.TrimSpace(reason)
+		p.mu.Unlock()
+		if p.cmd == nil || p.cmd.Process == nil {
+			return
+		}
+		if err := p.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			killErr = fmt.Errorf("boot: 终止子进程 pid=%d 失败: %w", p.pid, err)
+		}
+	})
+	return killErr
+}
+
+// killReason 取"为什么被杀"（空 = 没被杀过）。
+func (p *subsessionProcess) killReason() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.killWhy
+}

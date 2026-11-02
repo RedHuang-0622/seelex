@@ -47,24 +47,13 @@ var _ apphub.HostLauncher = (*SessiondLauncher)(nil)
 // 再按"同目录下的 seelex-sessiond(.exe)"探测；两条都不成立就显式失败——
 // 一个永远拉不起宿主的启动器，比"没有启动器"更难查。
 func NewSessiondLauncher(opts SessiondLauncherOptions) (*SessiondLauncher, error) {
-	opts.Binary = strings.TrimSpace(opts.Binary)
-	if opts.Binary == "" {
-		opts.Binary = strings.TrimSpace(os.Getenv("SEELEX_SESSIOND_BIN"))
+	// 探测只有一份（subsession_spawn.go 的 resolveSessiondBinary）：板唤醒的宿主与
+	// 宿主起的子进程必须指向同一个二进制，两份探测迟早指向两代产物。
+	binary, err := resolveSessiondBinary(opts.Binary)
+	if err != nil {
+		return nil, err
 	}
-	if opts.Binary == "" {
-		if self, err := os.Executable(); err == nil {
-			candidate := filepath.Join(filepath.Dir(self), "seelex-sessiond"+exeSuffix())
-			if _, statErr := os.Stat(candidate); statErr == nil {
-				opts.Binary = candidate
-			}
-		}
-	}
-	if opts.Binary == "" {
-		return nil, errors.New("boot: 找不到 seelex-sessiond（设 SEELEX_SESSIOND_BIN 或放到 hub 同目录）")
-	}
-	if _, err := os.Stat(opts.Binary); err != nil {
-		return nil, fmt.Errorf("boot: seelex-sessiond 不可用（%s）: %w", opts.Binary, err)
-	}
+	opts.Binary = binary
 	return &SessiondLauncher{opts: opts}, nil
 }
 
