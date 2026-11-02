@@ -43,6 +43,14 @@ type TeammateExecution struct {
 	SessionID string `json:"session_id,omitempty"`
 	// ParentUPID 是父宿主身份（`--parent-upid` 的 spec 形态）。
 	ParentUPID string `json:"parent_upid,omitempty"`
+	// WorkItemID 是这一轮属于甘特图的哪个节点（派工方写下的事实）。
+	//
+	// 为什么它要随 spec 走：阶段 4 的子进程要**自己**把自己的记录写全（一文件一写者），
+	// 而 `Record.Subsession.WorkItemID` 是"这件活是谁"的编制身份——这一格只有派工方
+	// （父宿主的 `SubsessionSpawnRequest.WorkItemID`）知道。子进程从 argv 拿不到它，
+	// 从派生的 sub session id 反推（`<role>-<itemID>` 拆前缀）在角色名含 `-` 时会算错，
+	// 所以按"派工的人写下的那一份"原样搬过来。空 = 派工现场没给（非 Work Item 口径）。
+	WorkItemID string `json:"work_item_id,omitempty"`
 	// MaxSubsessions 是本员工允许派生的子会话数。**subsession 必须为 0**：
 	// 嵌套两层之后"谁在替谁干活"就没有单一归属了（D2 的显式拒绝）。
 	MaxSubsessions int `json:"max_subsessions,omitempty"`

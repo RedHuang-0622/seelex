@@ -344,6 +344,7 @@ func wiringFromSpec(spec TeammateSpec) TeammateWiring {
 			Surface:        strings.TrimSpace(spec.Execution.Surface),
 			SessionID:      strings.TrimSpace(spec.Execution.SessionID),
 			ParentUPID:     strings.TrimSpace(spec.Execution.ParentUPID),
+			WorkItemID:     strings.TrimSpace(spec.Execution.WorkItemID),
 			MaxSubsessions: spec.Execution.MaxSubsessions,
 		},
 		Lease: spec.Lease,

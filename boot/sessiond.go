@@ -204,6 +204,15 @@ func (a *SessiondApp) Serve() error {
 	a.assembly = assembly
 	dataRoot := filepath.Dir(a.opts.StorePath)
 
+	// 阶段 4 子侧（wi-m4-child-write）：**本进程自己那条记录**（一文件一写者，
+	// 父只读）。用的是装配刚打开的那一份会话存储（`assembly.Store.WorkUnits`），
+	// 不另开一份。坐标/身份不全 = nil = 不写（并留一行原因，见 attachSubsessionRecord）。
+	record := a.attachSubsessionRecord(assembly)
+	// 开跑前先写一条：Status=running + 身份栏。放在注册**之前**——子进程若崩在
+	// register 或第一个回合里，盘上那条 running 就是"它来过"的唯一事实（父侧按
+	// §2.4 的判据补终态；不写的话父那边只能看到 ErrNotFound）。
+	record.begin()
+
 	// 子进程委派（wi-m1-spawn）：**默认关**，只有 `SEELEX_SUBSESSION_PROCESS=1` 才把
 	// 真进程 spawner 注入 Runtime——结果回读属阶段 4，提前打开会把 teammate 派活从
 	// "进程内跑完拿到正文"降级成"起了进程但正文没人读"。
@@ -222,6 +231,7 @@ func (a *SessiondApp) Serve() error {
 	var firstEvent map[string]any
 	if a.opts.Role == SessiondRoleSubsession && !a.wiring.IsZero() {
 		if err := a.applyTeammateWiring(assembly); err != nil {
+			record.finish(err)
 			_ = a.Shutdown()
 			return err
 		}
@@ -239,6 +249,9 @@ func (a *SessiondApp) Serve() error {
 	if a.opts.Role == SessiondRoleSubsession {
 		turn = &subsessionSceneTurnRunner{Inner: turn}
 	}
+	// 记录装饰层包在**最外层**：每回合的产出与结论落进"本进程那条记录"
+	// （身份栏不在这里、也不在这之后被改写——见 sessiond_record.go 的纪律 3）。
+	turn = record.wrapTurn(turn)
 
 	host, err := RunHost(HostOptions{
 		PipePath: a.opts.PipePath, StateDir: a.opts.StateDir,
@@ -279,6 +292,7 @@ func (a *SessiondApp) Serve() error {
 		},
 	})
 	if err != nil {
+		record.finish(err)
 		_ = a.Shutdown()
 		return err
 	}
@@ -301,6 +315,10 @@ func (a *SessiondApp) Serve() error {
 		fmt.Fprintf(a.opts.ErrOut, "[sessiond] RSS 读数失败: %v\n", rssErr)
 	}
 	serveErr := host.Serve()
+	// 收口：先把终态写进本进程那条记录（done/failed + Summary/ResultJSON/Error/
+	// ExitCode/EndedAt），再释放装配——顺序不能反：`a.Shutdown()` 会关掉 store，
+	// 关掉之后就没有写者了（记录就成了永远 running 的半条证据）。
+	record.finish(serveErr)
 	// 收尾顺序：先 drained → deregister（Shutdown 内部），再释放装配。
 	if shutdownErr := a.Shutdown(); shutdownErr != nil && serveErr == nil {
 		serveErr = shutdownErr

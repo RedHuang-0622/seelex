@@ -632,7 +632,12 @@ func teammateSpecFor(req workunit.SubsessionSpawnRequest, parent contracthub.UPI
 		// 与 argv 的 `--parent-upid` 同一个无损形态（见 argv 的注释）：
 		// spec 里这一格是"派工的人以为交给了谁"的存档，两份不能写两个形状。
 		ParentUPID: parent.Key(),
-		// subsession **必须为 0**：单层分工是这套模型的边界（D2）。
+		// 这件活是谁：派工方**此刻手上**的那一格（`SubsessionSpawnRequest.WorkItemID`），
+		// 原样搬进 spec——阶段 4 的子进程要自己写 `Record.Subsession.WorkItemID`，
+		// 而它手上没有这一格（反推 `<role>-<itemID>` 在角色名含 `-` 时会算错）。
+		// 空 = 非 Work Item 口径（子进程那边就空着，不占位）。
+		WorkItemID: strings.TrimSpace(req.WorkItemID),
+		// subsession **必须显式 0**：单层分工是这套模型的边界（D2）。
 		MaxSubsessions: 0,
 	}
 	return spec, nil
