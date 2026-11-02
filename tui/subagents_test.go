@@ -65,12 +65,14 @@ func (app *subagentApp) deps() Dependencies {
 }
 
 // subsession 造一条摘要：身份六格 + state/seq/updated_at 都给具体值。
+// `updatedAt` 走 `*time.Time`（nil = 键不落），所以这里显式取址——夹具不许用
+// 零值冒充"没有更新过"，那正是这次改指针要消掉的那种混同。
 func subsession(subID, role, kind string, pid int, workItem, state string, seq uint64, updatedAt time.Time) contracthub.SubsessionSummary {
 	return contracthub.SubsessionSummary{
 		SubsessionIdentity: contracthub.SubsessionIdentity{
 			SubID: subID, PID: pid, Role: role, Kind: kind, WorkItemID: workItem,
 		},
-		State: state, Seq: seq, UpdatedAt: updatedAt,
+		State: state, Seq: seq, UpdatedAt: &updatedAt,
 	}
 }
 

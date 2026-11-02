@@ -11,24 +11,35 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-// 判据 4（契约侧，wi-p5-approval-truth → wi-p5-orphan）：ProtoVersion 升到 5，
-// 且**任何旧版本**客户端握手都得到 VERSION_UNSUPPORTED**——不是静默降级、
-// 不是"先试试看"。
+// 判据 4（契约侧，wi-p5-approval-truth → wi-p5-orphan → wi-m5-version）：
+// ProtoVersion 升到 6，且**任何旧版本**客户端握手都得到 VERSION_UNSUPPORTED
+// ——不是静默降级、不是"先试试看"。
 //
-// 为什么 v1..v4 都必须被拒：v3 给 ApprovalEventPayload 加了可选 `interaction`
+// 为什么 v1..v5 都必须被拒：v3 给 ApprovalEventPayload 加了可选 `interaction`
 // 投影（v2 板子读不懂 → 待批卡"在但没选项"）；v4 加了十字段提案
-// `InteractionView.proposal`（旧板子只渲染按钮、不渲染证据面）；v5 又加了
-// `host_upid` 与两个新方法名 `orphan.list` / `orphan.dispose`（旧板子只认得出
-// 方法表里的名字，会把孤儿卡当成"没有孤儿"）。半懂状态比直接拒绝更难查，
-// 所以版本必须逐字相等。
+// `InteractionView.proposal`（旧板子只渲染按钮、不渲染证据面）；v5 加了
+// `host_upid` 与两个新方法名 `orphan.list` / `orphan.dispose`；v6 把子会话面变成
+// 线上形状（`SessionEntry.subsessions` / `SubsessionIdentity` /
+// `host.subsession.progress`）。半懂状态比直接拒绝更难查，所以版本必须逐字相等。
 func TestProtoVersionRejectsOldClientsWithVersionUnsupported(t *testing.T) {
-	if hub.ProtoVersion != 5 {
-		t.Fatalf("ProtoVersion = %d，期望 5（孤儿处置口新增两个方法名 + 审批载荷带开卡宿主）", hub.ProtoVersion)
+	// 这条断言的**语义**不是"常量读数是某个数"，而是：当前这一档必须正好是上一档
+	// 之后的一次升版，而**上一档必须落在被拒的一侧**。v5 是本次最容易漏的一格——
+	// 它认得所有帧、只缺 `subsessions` 这一格投影，正是"半懂也放行"的典型：
+	// 放行的话，v5 板子会把"三个在跑的子代理"渲染成"没有子代理"，比直接报版本错
+	// 更难查。所以这里同时钉住"上一档被拒"与"当前档可用"两侧。
+	const previous = 5
+	if hub.ProtoVersion != previous+1 {
+		t.Fatalf("ProtoVersion = %d，期望 %d（v6 = v5 之后的一次升版：子会话隔离面 + "+
+			"SubsessionSummary.UpdatedAt 改指针；升版要同时改 version.go 版本史与本测试的两侧断言）",
+			hub.ProtoVersion, previous+1)
 	}
-	// 当前版本是三次扩展叠起来的链条：`wi-p5-approval-truth` 的审批事实（v3）、
-	// `wi-p5-proposal` 的十字段提案（v4）、`wi-p5-orphan` 的孤儿处置口（v5）。
-	// 旧板子读不懂其中任何一项，都会退化成"有按钮没证据"或"看不见谁能处置"，所以统一拒。
-	for _, version := range []int{1, 2, 3, 4} {
+	if _, err := hub.DecodeFrame([]byte(`{"v":` + strconv.Itoa(previous) +
+		`,"id":"c0","method":"execution.subagent_list","params":{"session_id":"s1"}}`)); !errors.Is(err, hub.ErrVersionMismatch) {
+		t.Fatalf("上一档（v%d）的帧没有被拒：err = %v —— 半懂放行正是升版要关掉的门", previous, err)
+	}
+	// 旧板子被拒的判据按"全部历史版本"走，**不写死列表**：下一次升版只要常量上去，
+	// v1..v(当前-1) 自动全部落在断言里，不必回来补数字。
+	for _, version := range oldProtoVersions(hub.ProtoVersion) {
 		frame := []byte(`{"v":` + strconv.Itoa(version) + `,"id":"c1","method":"hello","params":{"install_id":"i-1"}}`)
 		if _, err := hub.DecodeFrame(frame); !errors.Is(err, hub.ErrVersionMismatch) {
 			t.Fatalf("v%d 帧未被拒绝：err = %v", version, err)
@@ -40,18 +51,44 @@ func TestProtoVersionRejectsOldClientsWithVersionUnsupported(t *testing.T) {
 			t.Fatalf("编码 v%d 帧未被拒绝：%v", version, err)
 		}
 	}
-	// 本版本帧正常（含沿用/新增的两个只读方法与两个孤儿处置方法）。
-	if _, err := hub.DecodeFrame([]byte(`{"v":5,"id":"c2","method":"session.snapshot","params":{"session_id":"s1"}}`)); err != nil {
-		t.Fatalf("v5 帧被拒绝：%v", err)
+	// 本版本帧正常：沿用项（快照 / 孤儿处置）与**本版新上线的那一面**都要能过。
+	currentVersion := strconv.Itoa(hub.ProtoVersion)
+	for _, method := range []string{
+		hub.MethodSessionSnapshot,       // v2 起就有的读面
+		hub.MethodOrphanList,            // v5
+		hub.MethodExecutionSubagentList, // v6：子代理读列表
+	} {
+		if _, err := hub.DecodeFrame([]byte(`{"v":` + currentVersion + `,"id":"c2","method":"` +
+			method + `","params":{"session_id":"s1"}}`)); err != nil {
+			t.Fatalf("v%d 的 %s 帧被拒绝：%v", hub.ProtoVersion, method, err)
+		}
 	}
-	if _, err := hub.DecodeFrame([]byte(`{"v":5,"id":"c3","method":"orphan.list","params":{}}`)); err != nil {
-		t.Fatalf("v5 的 orphan.list 帧被拒绝：%v", err)
+	// 子会话投影是**这一档**的形状：当前版本必须解得开（解不开说明形状没上线）。
+	var entry hub.SessionEntry
+	if err := json.Unmarshal([]byte(`{"session_id":"s1","state":"active","subsession_count":1,`+
+		`"subsessions":[{"sub_id":"sub-1","pid":4242,"state":"running","seq":2}]}`), &entry); err != nil {
+		t.Fatalf("v%d 的索引行（带子会话投影）解不开：%v", hub.ProtoVersion, err)
 	}
-	// 旧板子的身份（proto_version=3）与当前二进制不兼容：HubUPID.Validate 显式拒绝。
-	stale := hub.HubUPID{InstallID: "i-1", PID: 1, StartedAt: time.Now(), BootID: "b-1", ProtoVersion: 3}
+	if len(entry.Subsessions) != 1 || entry.Subsessions[0].SubID != "sub-1" {
+		t.Fatalf("v%d 的索引行没解出子会话投影：%+v", hub.ProtoVersion, entry.Subsessions)
+	}
+	// 旧板子的身份（proto_version = 上一档）与当前二进制不兼容：HubUPID.Validate 显式拒绝。
+	stale := hub.HubUPID{InstallID: "i-1", PID: 1, StartedAt: time.Now(), BootID: "b-1", ProtoVersion: previous}
 	if err := stale.Validate(); err == nil {
-		t.Fatal("proto_version=3 的 HubUPID 通过校验：版本漂移必须显式失败")
+		t.Fatalf("proto_version=%d 的 HubUPID 通过校验：版本漂移必须显式失败", previous)
 	}
+}
+
+// oldProtoVersions 给出"必须被拒"的全部历史版本（1..current-1，升序）。
+//
+// 单独抽出来是为了让"旧版本一律被拒"这条判据跟着常量走：升版时只需改常量与版本史，
+// 不必回来把 1,2,3,4 补成 1,2,3,4,5（那种补法最容易漏掉紧邻的上一档）。
+func oldProtoVersions(current int) []int {
+	versions := make([]int, 0, current-1)
+	for version := 1; version < current; version++ {
+		versions = append(versions, version)
+	}
+	return versions
 }
 
 // 判据（wi-p5-proposal）：`InteractionView.proposal` 是**原样透传**——板子不解析、

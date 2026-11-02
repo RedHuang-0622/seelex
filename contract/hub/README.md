@@ -29,6 +29,9 @@
 - `TestVersionHistoryIsSingleTruth`：版本史的每个版本号只一条、`ProtoVersion` 等于最大版本号、版本号从 1 起连续无跳号（两个 Work Item 并发各自把上一版升到同一个号时立刻红）。
 - `TestFrameJSONLRoundTrip`：中文与 64KB 长字段往返一致；
 - `TestMethodTablesMatchSpec` / `TestSessionEntryVocabularyAndValidation` / `TestLeaseValidation`：词表与自身一致性。
+- `TestProtoVersionRejectsOldClientsWithVersionUnsupported`：当前帧可用、**上一档也必须被拒**（按常量推导历史版本，不写死列表）；
+- `TestSubsessionSummaryUpdatedAtOmitsNilKey`：`SubsessionSummary.UpdatedAt`（`*time.Time`）nil 时不落键——零值时刻不许出现在回执里；
+- `TestSessionEntryCloneCopiesSubsessionUpdatedAt`：`SessionEntry.Clone` 连指针字段一起深拷贝（锁外返回的副本不许与索引共用时刻）。
 
 ## 不做什么
 

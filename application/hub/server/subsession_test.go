@@ -120,8 +120,8 @@ func TestSubsessionSpawnedProjectsIdentityIntoIndex(t *testing.T) {
 	if got.SubsessionIdentity != want {
 		t.Fatalf("索引投影身份不符\n got=%+v\nwant=%+v", got.SubsessionIdentity, want)
 	}
-	if got.UpdatedAt.IsZero() {
-		t.Errorf("投影必须带 UpdatedAt（读面靠它说「这条有多新」）")
+	if got.UpdatedAt == nil || got.UpdatedAt.IsZero() {
+		t.Errorf("投影必须带 UpdatedAt（读面靠它说「这条有多新」；nil 会整键不落）")
 	}
 	// 索引行整体仍然合法（投影是"可选摘要"，但它自己必须是一行能用的摘要）。
 	if err := entry.Validate(); err != nil {

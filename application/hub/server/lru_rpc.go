@@ -420,7 +420,7 @@ func (s *Server) upsertSubsessionWith(ctx context.Context, sessionID string,
 			// **不写盘**——投影与计数逐字不变，才谈得上幂等。
 			return false
 		}
-		summary.UpdatedAt = now
+		summary.UpdatedAt = &now
 		if putErr := s.opts.Index.Put(ctx, entry); putErr != nil {
 			s.logf("子进程身份写入失败（session=%s sub=%s）：%v", sessionID, incoming.SubID, putErr)
 		}
@@ -429,7 +429,7 @@ func (s *Server) upsertSubsessionWith(ctx context.Context, sessionID string,
 	if !createIfMissing {
 		return false
 	}
-	created := contracthub.SubsessionSummary{SubsessionIdentity: incoming, UpdatedAt: now}
+	created := contracthub.SubsessionSummary{SubsessionIdentity: incoming, UpdatedAt: &now}
 	if apply != nil {
 		apply(&created)
 	}

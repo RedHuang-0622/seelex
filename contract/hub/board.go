@@ -268,10 +268,25 @@ func (e SessionEntry) Busy() bool {
 }
 
 // Clone 深拷贝索引行（切片），供实现方在锁外返回。
+//
+// `SubsessionSummary.UpdatedAt` 是**指针**（nil = 没上报，不落键），所以"深拷贝"这一条
+// 对它也成立：逐条把所指的那一格复制成新值，不让 clone 与原行共用同一个 `*time.Time`
+// ——否则拿到 clone 的一方（`application/hub/server` 的读改写）一旦就地改时刻，
+// 索引里那份也会跟着变，"锁外返回的副本"就不再是副本。
 func (e SessionEntry) Clone() SessionEntry {
 	clone := e
 	clone.BusyReasons = append([]BusyReason(nil), e.BusyReasons...)
 	clone.PinReasons = append([]PinReason(nil), e.PinReasons...)
-	clone.Subsessions = append([]SubsessionSummary(nil), e.Subsessions...)
+	clone.Subsessions = nil
+	if len(e.Subsessions) > 0 {
+		clone.Subsessions = make([]SubsessionSummary, len(e.Subsessions))
+		for index, summary := range e.Subsessions {
+			if summary.UpdatedAt != nil {
+				at := *summary.UpdatedAt
+				summary.UpdatedAt = &at
+			}
+			clone.Subsessions[index] = summary
+		}
+	}
 	return clone
 }

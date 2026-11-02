@@ -17,6 +17,13 @@ func startedAt(second int) time.Time {
 	return time.Date(2026, 11, 1, 9, 0, second, 0, time.UTC)
 }
 
+// startedAtPtr 是 `SubsessionSummary.UpdatedAt`（`*time.Time`）的测试夹具：
+// 那个字段用指针正是为了"nil 不落键"，所以夹具必须能同时造出非 nil 与 nil 两种。
+func startedAtPtr(second int) *time.Time {
+	at := startedAt(second)
+	return &at
+}
+
 func validUPID() hub.UPID {
 	return hub.UPID{SessionID: "sess-0123456789", Epoch: 3, PID: 4242, StartedAt: startedAt(0)}
 }
@@ -313,7 +320,9 @@ func TestFrameJSONLRoundTrip(t *testing.T) {
 //
 // 总数 43 = v4 的 40 + 阶段 1 的三个（`host.subsession.spawn` /
 // `host.subsession.progress` / `execution.subagent_list`，见 subsession.go）。
-// ProtoVersion 本轮**不动**（仍为 5）：三个名字与 §3 的可选字段合并成阶段 5 的一次 5→6。
+// 这三个名字是**阶段 1 就登记**的，ProtoVersion 当时压着不动；阶段 5 的版本面
+// （`wi-m5-version`）把它们连同子会话投影一起作为一次 5→6 上线（见 version.go 的
+// v6 段）——**名字一张未增**，所以这里的 43 不变，改的只有版本常量。
 func TestMethodTablesMatchSpec(t *testing.T) {
 	want := map[hub.MethodDirection][]string{
 		hub.DirectionDriverToBoard: {
@@ -821,7 +830,7 @@ func TestSubagentListShapes(t *testing.T) {
 			},
 			State:     hub.SubsessionStateRunning,
 			Seq:       7,
-			UpdatedAt: startedAt(20),
+			UpdatedAt: startedAtPtr(20),
 		}},
 	}
 	if err := result.Validate(); err != nil {
@@ -877,7 +886,7 @@ func TestSessionEntrySubsessionProjection(t *testing.T) {
 		SubsessionIdentity: hub.SubsessionIdentity{SubID: "sub-1", PID: 4242, Kind: hub.SubsessionKindTeammate},
 		State:              hub.SubsessionStateRunning,
 		Seq:                3,
-		UpdatedAt:          startedAt(25),
+		UpdatedAt:          startedAtPtr(25),
 	}}
 	if err := entry.Validate(); err != nil {
 		t.Fatalf("带摘要投影的索引行校验失败：%v", err)
@@ -908,5 +917,91 @@ func TestSessionEntrySubsessionProjection(t *testing.T) {
 	}}
 	if err := unknownState.Validate(); !errors.Is(err, hub.ErrUnknownSubsessionState) {
 		t.Fatalf("摘要里的词表外 state 未被拒绝：%v", err)
+	}
+}
+
+// 判据 I（v6，`wi-m5-version`）：`SubsessionSummary.UpdatedAt` 是 `*time.Time`——
+// nil **不落键**，非 nil 照常落 RFC3339。
+//
+// 这是阶段 3 实测出来的 API 瑕疵的回归门：老形状是 `time.Time` + `omitempty`，
+// 而 `omitempty` 对结构体不生效，零值会序列化成 `"0001-01-01T00:00:00Z"`——读面
+// 只能把"从没更新过"画成一个具体时刻（凭空造事实）。改成指针后两条 JSON 必须
+// 长得不一样：一条没有 `updated_at` 键，一条有真时刻。
+func TestSubsessionSummaryUpdatedAtOmitsNilKey(t *testing.T) {
+	summary := hub.SubsessionSummary{
+		SubsessionIdentity: hub.SubsessionIdentity{SubID: "sub-1", PID: 4242},
+		State:              hub.SubsessionStateRunning,
+		Seq:                2,
+	}
+	absent, err := json.Marshal(summary)
+	if err != nil {
+		t.Fatalf("nil UpdatedAt 编码失败：%v", err)
+	}
+	t.Logf("UpdatedAt = nil 的 JSON：%s", absent)
+	if strings.Contains(string(absent), "updated_at") {
+		t.Fatalf("UpdatedAt = nil 却落了键（nil 必须整键缺席）：%s", absent)
+	}
+	if strings.Contains(string(absent), "0001-01-01") {
+		t.Fatalf("UpdatedAt = nil 编码出了零值时刻（老瑕疵回来了）：%s", absent)
+	}
+
+	at := startedAt(20)
+	summary.UpdatedAt = &at
+	present, err := json.Marshal(summary)
+	if err != nil {
+		t.Fatalf("非 nil UpdatedAt 编码失败：%v", err)
+	}
+	t.Logf("UpdatedAt = %s 的 JSON：%s", at.Format(time.RFC3339), present)
+	if !strings.Contains(string(present), `"updated_at":"2026-11-01T09:00:20Z"`) {
+		t.Fatalf("非 nil UpdatedAt 没落成 RFC3339：%s", present)
+	}
+
+	// 解回来两种状态必须可区分：键不在 = nil（没上报），键在 = 那一刻。
+	var missing hub.SubsessionSummary
+	if err := json.Unmarshal([]byte(`{"sub_id":"sub-1"}`), &missing); err != nil {
+		t.Fatalf("缺 updated_at 的摘要解码失败：%v", err)
+	}
+	if missing.UpdatedAt != nil {
+		t.Fatalf("缺 updated_at 解出 %v，期望 nil（「键不在」与「零值时刻」不许混同）", *missing.UpdatedAt)
+	}
+	var round hub.SubsessionSummary
+	if err := json.Unmarshal(present, &round); err != nil {
+		t.Fatalf("带 updated_at 的摘要解码失败：%v", err)
+	}
+	if round.UpdatedAt == nil || !round.UpdatedAt.Equal(at) {
+		t.Fatalf("updated_at 往返不一致：%v → %v", at, round.UpdatedAt)
+	}
+}
+
+// 判据 J（v6）：`SessionEntry.Clone` 对指针字段也必须是深拷贝——clone 与原行不许
+// 共用同一个 `*time.Time`，否则"锁外返回的副本"被就地改时刻时，索引里那份会跟着变。
+func TestSessionEntryCloneCopiesSubsessionUpdatedAt(t *testing.T) {
+	entry := hub.SessionEntry{
+		SessionID: "sess-1",
+		UPID:      validUPID(),
+		State:     hub.SessionStateActive,
+		UpdatedAt: startedAt(30),
+	}
+	entry.UPID.SessionID = "sess-1"
+	entry.Subsessions = []hub.SubsessionSummary{{
+		SubsessionIdentity: hub.SubsessionIdentity{SubID: "sub-1"},
+		State:              hub.SubsessionStateRunning,
+		UpdatedAt:          startedAtPtr(25),
+	}}
+
+	clone := entry.Clone()
+	if clone.Subsessions[0].UpdatedAt == entry.Subsessions[0].UpdatedAt {
+		t.Fatal("Clone 让 clone 与原行共用同一个 *time.Time（指针字段没深拷贝）")
+	}
+	later := startedAt(40)
+	*clone.Subsessions[0].UpdatedAt = later
+	if entry.Subsessions[0].UpdatedAt.Equal(later) {
+		t.Fatalf("改 clone 的时刻污染了原行：%v", *entry.Subsessions[0].UpdatedAt)
+	}
+	// 空投影仍是 nil（不是"零长非 nil"）：老索引行 `omitempty` 后的字节不许变。
+	empty := hub.SessionEntry{SessionID: "sess-2", UPID: validUPID(), State: hub.SessionStateActive}
+	empty.UPID.SessionID = "sess-2"
+	if got := empty.Clone().Subsessions; got != nil {
+		t.Fatalf("空投影 Clone 出 %#v，期望 nil（老数据形状不许被改）", got)
 	}
 }

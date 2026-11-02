@@ -35,7 +35,7 @@ func TestSubagentListReturnsProjectionIdentityAndProgress(t *testing.T) {
 				},
 				State:     contracthub.SubsessionStateRunning,
 				Seq:       7,
-				UpdatedAt: fixedNow.Add(-time.Minute),
+				UpdatedAt: atPtr(fixedNow.Add(-time.Minute)),
 			},
 			{
 				SubsessionIdentity: contracthub.SubsessionIdentity{
@@ -136,7 +136,7 @@ func TestSubagentListIsPureReadIdempotent(t *testing.T) {
 			SubsessionIdentity: contracthub.SubsessionIdentity{SubID: "arch-1", PID: 99, Kind: contracthub.SubsessionKindSubagent},
 			State:              contracthub.SubsessionStateRunning,
 			Seq:                4,
-			UpdatedAt:          fixedNow.Add(-time.Hour),
+			UpdatedAt:          atPtr(fixedNow.Add(-time.Hour)),
 		}},
 	}
 	mustPut(t, h.index, entry)

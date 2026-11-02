@@ -289,7 +289,7 @@ func TestSubagentListDriverReceipt(t *testing.T) {
 	if impl.State != contracthub.SubsessionStateRunning || impl.Seq != 2 {
 		t.Fatalf("进度格 = %s/seq %d，期望 running/2", impl.State, impl.Seq)
 	}
-	if impl.UpdatedAt.IsZero() {
+	if impl.UpdatedAt == nil || impl.UpdatedAt.IsZero() {
 		t.Fatalf("摘要必须带 updated_at（前端详情那一行靠它）：%s", raw)
 	}
 
@@ -304,8 +304,8 @@ func TestSubagentListDriverReceipt(t *testing.T) {
 	if done.State != contracthub.SubsessionStateDone || done.Seq != 7 {
 		t.Fatalf("重读的进度格 = %s/seq %d，期望 done/7（读面是拉，板上摘要已前进）", done.State, done.Seq)
 	}
-	if !done.UpdatedAt.After(impl.UpdatedAt) && !done.UpdatedAt.Equal(impl.UpdatedAt) {
-		t.Fatalf("updated_at 回退了：旧 %s 新 %s", impl.UpdatedAt, done.UpdatedAt)
+	if done.UpdatedAt == nil || done.UpdatedAt.Before(*impl.UpdatedAt) {
+		t.Fatalf("updated_at 回退了：旧 %v 新 %v", impl.UpdatedAt, done.UpdatedAt)
 	}
 	// 另一条没被推进度的那一行逐字不变（进度只改自己那一格）。
 	archBefore, _ := subagentBySubID(first.Subsessions, "arch-1")

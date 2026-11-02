@@ -293,9 +293,15 @@ func TestSubsessionProgressLandsOnParentSession(t *testing.T) {
 			len(subsessions), entry.SubsessionCount, subsessions)
 	}
 	summary := subsessions[0]
+	// `UpdatedAt` 是 `*time.Time`（nil = 键不落）：日志分两种说法，别把"没上报"
+	// 打印成一个具体时刻，也别在 nil 上调用 Format 直接炸。
+	updatedAtText := "(未上报)"
+	if summary.UpdatedAt != nil {
+		updatedAtText = summary.UpdatedAt.Format(time.RFC3339Nano)
+	}
 	t.Logf("判据 2 摘要原文：session=%s sub=%s state=%q seq=%d count=%d updated_at=%s",
 		parentBlockParentSession, summary.SubID, summary.State, summary.Seq,
-		entry.SubsessionCount, summary.UpdatedAt.Format(time.RFC3339Nano))
+		entry.SubsessionCount, updatedAtText)
 	if summary.Seq != 4 || summary.State != contracthub.SubsessionStateDone {
 		t.Fatalf("父会话摘要没跟上最新一帧：seq=%d state=%q want seq=4 state=done",
 			summary.Seq, summary.State)

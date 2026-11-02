@@ -326,9 +326,15 @@ func (r SubagentListResult) Validate() error {
 // `host.subsession.progress` 的推送，**不进** `host.append` 事件库（§6.3：高频小事件会撑爆时间线）。
 type SubsessionSummary struct {
 	SubsessionIdentity
-	State     string    `json:"state,omitempty"`      // SubsessionStates 词表；空 = 尚未上报
-	Seq       uint64    `json:"seq,omitempty"`        // 最后一条 progress 的 seq（去重与"新不新"都看它）
-	UpdatedAt time.Time `json:"updated_at,omitempty"` // 最后一次进度/状态更新的时刻
+	State string `json:"state,omitempty"` // SubsessionStates 词表；空 = 尚未上报
+	Seq   uint64 `json:"seq,omitempty"`   // 最后一条 progress 的 seq（去重与"新不新"都看它）
+	// UpdatedAt 是最后一次进度/状态更新的时刻，**指针**：nil = 从没更新过，不落键。
+	//
+	// 为什么不是 `time.Time`（阶段 3 实测过的 API 瑕疵）：`omitempty` 对 `time.Time`
+	// 不生效（它是结构体，不是"空值"），零值会序列化成 `"0001-01-01T00:00:00Z"`，
+	// 读面只能把"没有更新时间"渲染成一个具体时刻——那是凭空造事实。改指针后
+	// nil 直接不落键，读侧见到"键不在"就知道是"没上报"。
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
 
 // Validate 校验摘要：`sub_id` 必填（没有它就无法去重、无法按 id 移除），

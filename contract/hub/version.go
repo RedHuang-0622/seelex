@@ -51,4 +51,27 @@ package hub
 //     让它显式回错，而不是让驱动把"没人管"误当成"没有孤儿"。
 //     同时新增两条宿主动作事实 `approval.voided` / `approval.reattached`
 //     （处置结果必须落盘，否则重启后作废过的卡会复活）。**只加不删**。
-const ProtoVersion = 5
+//   - v6：**子会话隔离上线**（阶段 5 版本面，`wi-m5-version` 收口）。
+//     这一版把阶段 1–4 已经在方法表里登记、也已经在实现里跑通的那一面**变成线上
+//     可观察的形状**：`execution.subagent_list`（驱动读子代理列表，纯读、幂等、
+//     只按会话过滤）、`host.subsession.progress`（宿主 → 板的增量进度帧，幂等键
+//     是 (sub_id, seq)，不建 pending、不进事件库）、`host.subsession.spawn`
+//     （板 → 宿主的派生命令；与既有的 `host.subsession.spawned` 事实**只差一个
+//     字母、方向相反**，`subsession.go` 开头点名过这一格最容易写错）；
+//     `SessionEntry` 新增可选投影 `subsessions[]`（每行 `SubsessionSummary`，身份段
+//     `SubsessionIdentity` 平铺，与 `spawned` 上报同一份形状）；驱动侧的四个会话
+//     控制口（enter / input / cancel / evict）走的是**既有**名字
+//     （`session.resume` / `turn.on` / `turn.off` / `session.evict`），不新增方法名。
+//     升版理由因此**不再是"新增方法名"**——方法总数仍是 43（`hub_test.go` 逐张表
+//     钉着，一张未增），而是**字段与投影的语义**：v5 的板子认得出这些帧、版本校验
+//     也过得去，但它没有 `subsessions` 这一格，会把"这个会话有 3 个在跑的子代理"
+//     静默渲染成"没有子代理"；读不到 `SubsessionIdentity` 的老宿主则让归属栏整段
+//     空着。半懂状态比直接拒绝更难查（与 v3/v4 同一把尺），所以宁可让它显式回
+//     VERSION_UNSUPPORTED，也不要让它"看起来对"。
+//     同一版顺手修掉一个已知 API 瑕疵（阶段 3 实测）：`SubsessionSummary.UpdatedAt`
+//     从 `time.Time` 改成 `*time.Time`——零值过去会被序列化成
+//     `"0001-01-01T00:00:00Z"`（`omitempty` 对 `time.Time` 不生效），读面只能把
+//     "从没更新过"渲染成一个具体时刻。改指针后 nil **不落键**，缺失就是缺失。
+//     依旧**只加不删**：帧头 `v`、`HubUPID` 四段、13 个错误码零改动；老宿主不发
+//     `subsessions` / 身份段的，照旧被接受（投影为空，`SubsessionCount` 照旧）。
+const ProtoVersion = 6

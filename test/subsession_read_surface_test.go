@@ -222,8 +222,9 @@ func TestSubsessionReadSurfaceInDriverForm(t *testing.T) {
 		t.Fatalf("摘要 state=%q，期望 %q（跟着最后一帧走）；回执=%s",
 			secondSummary.State, contracthub.SubsessionStateDone, mustJSON(t, secondRead))
 	}
-	if secondSummary.UpdatedAt.IsZero() {
-		t.Fatalf("摘要 updated_at 是零值（详情那一行没有「更新于」可显示）；回执=%s", mustJSON(t, secondRead))
+	if secondSummary.UpdatedAt == nil || secondSummary.UpdatedAt.IsZero() {
+		t.Fatalf("摘要 updated_at 缺失（nil = 键不落，详情那一行没有「更新于」可显示）；回执=%s",
+			mustJSON(t, secondRead))
 	}
 	// 身份段不许被进度改花（进度只带 sub_id）。
 	if secondSummary.PID != spawned.PID || secondSummary.Role != "impl" {

@@ -64,6 +64,22 @@ test("detail is the selected row's progress summary (state/seq/updated_at)", () 
   assert.match(clamped, /data-subagent-detail="arch-1"/);
 });
 
+test("updated_at 缺席（v6 起 nil 不落键）就写 —，不把零值时刻画出来", () => {
+  // `SubsessionSummary.UpdatedAt` 从 v6 起是 `*time.Time`：nil → 整个 `updated_at`
+  // 键不出现在回执里。渲染层必须把"键不在"说成"没上报"，而不是显示
+  // `0001-01-01 00:00`（那是过去 `time.Time` + omitempty 的老毛病）。
+  const noUpdatedAt = {
+    session_id: "sess-parent",
+    subsessions: [{ sub_id: "impl-1", pid: 4242, role: "impl", kind: "subagent", state: "running", seq: 2 }],
+  };
+  const rows = subagentRows(noUpdatedAt);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].updatedAt, "");
+  const html = renderSubagentPanel(noUpdatedAt);
+  assert.match(html, /class="subagent-detail-updated">更新 —</);
+  assert.doesNotMatch(html, /0001-01-01/);
+});
+
 test("empty subsessions gets an explicit empty state, not a blank panel", () => {
   const html = renderSubagentPanel({ session_id: "sess-empty", subsessions: [] });
   assert.match(html, /data-subagent-empty/);

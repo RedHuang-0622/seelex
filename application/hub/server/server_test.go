@@ -17,6 +17,10 @@ import (
 // fixedNow 让回执里的时间戳可断言（board.state 的 generated_at）。
 var fixedNow = time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 
+// atPtr 把时刻包成指针：`SubsessionSummary.UpdatedAt` 是 `*time.Time`（nil = 从没更新过，
+// 不落键），所以夹具要能显式造出"有"与"没有"两种，不能靠零值冒充"没有"。
+func atPtr(at time.Time) *time.Time { return &at }
+
 // testInstallID 是测试用的安装标识：hello 必须带同一个值。
 const testInstallID = "seelex-test-install"
 

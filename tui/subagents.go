@@ -280,10 +280,10 @@ func subagentStateCounts(subsessions []contracthub.SubsessionSummary) (running, 
 	return running, done, failed, queued
 }
 
-// shortSubsessionTime 只保留日期与分钟（终端一行放不下秒）；零值 → "—"，
-// 不把"没有更新时间"渲染成一个具体时刻。
-func shortSubsessionTime(at time.Time) string {
-	if at.IsZero() {
+// shortSubsessionTime 只保留日期与分钟（终端一行放不下秒）；nil 或零值 → "—"，
+// 不把"没有更新时间"渲染成一个具体时刻（`UpdatedAt` 是指针，nil = 键都没落下来）。
+func shortSubsessionTime(at *time.Time) string {
+	if at == nil || at.IsZero() {
 		return "—"
 	}
 	return at.Local().Format("01-02 15:04")

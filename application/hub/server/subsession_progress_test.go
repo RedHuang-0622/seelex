@@ -100,8 +100,11 @@ func TestSubsessionProgressLandsInProjection(t *testing.T) {
 	if summary.State != contracthub.SubsessionStateRunning || summary.Seq != 7 {
 		t.Fatalf("进度没落到摘要上：state=%q seq=%d", summary.State, summary.Seq)
 	}
+	if summary.UpdatedAt == nil {
+		t.Fatalf("投影必须带 UpdatedAt（nil = 不落键，读面只能显示「没上报」）")
+	}
 	if !summary.UpdatedAt.Equal(fixedNow) {
-		t.Fatalf("摘要 UpdatedAt 应是板子收到时刻（%v），实得 %v", fixedNow, summary.UpdatedAt)
+		t.Fatalf("摘要 UpdatedAt 应是板子收到时刻（%v），实得 %v", fixedNow, *summary.UpdatedAt)
 	}
 	// 身份来自 spawned，进度不许动它一格（载荷里本来也没有身份）。
 	if summary.SubID != "arch-1" || summary.PID != 4242 || summary.Role != "arch" ||
