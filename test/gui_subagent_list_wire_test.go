@@ -1,6 +1,6 @@
-package gui
+package test
 
-// subagent_list_wire_test.go — 子代理读面的**驱动回执**取证（wi-m3-front，前端侧）。
+// gui_subagent_list_wire_test.go — 子代理读面的**驱动回执**取证（wi-m3-front，前端侧）。
 //
 // 本用例不测 GUI 的渲染（那是 `gui/frontend/dist/subagent-panel.test.mjs` 的事），
 // 它测的是"前端要画的那份数据在驱动通道上到底长什么样"：
@@ -18,9 +18,12 @@ package gui
 //  3. **空态**：没有子代理的会话回 `"subsessions":[]`（不是 null、不是错误），
 //     前端因此有一条确定的空态分支可断言。
 //
-// 为什么放在 gui 包：GUI/TUI 两侧的渲染件吃的是同一条回执（同源同形），
-// 这一份取证就是两侧共同的数据来源；而 `driver/hubclient` 的装配知识只在这里可用
-// （`tui` 包按门禁只能依赖 `contract/*`）。
+// 为什么放在 `test` 包（原先是 gui 包）：GUI/TUI 两侧的渲染件吃的是同一条回执
+// （同源同形），这一份取证就是两侧共同的数据来源；而 `driver/hubclient` 的装配知识
+// 只在这里可用（`tui` 包按门禁只能依赖 `contract/*`）。
+// 搬出 gui 包的原因：gui 包的测试二进制里 import boot 会成环（boot → gui），
+// `go vet -tags "gui desktop production" ./gui/` 报 import cycle not allowed in test；
+// `test` 包是既能 import gui 又能 import boot 的那一侧，用例与断言一条未改。
 
 import (
 	"context"
