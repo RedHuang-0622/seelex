@@ -55,6 +55,10 @@ var methodHandlers = map[string]methodHandler{
 	contracthub.MethodHostSubsessionSpawn: handleHostSubsessionSpawned,
 	contracthub.MethodHostSubsessionExit:  handleHostSubsessionExited,
 
+	// 子进程进度上行（wi-m2-progress-hub）：单向 push、按 (sub_id, seq) 幂等，
+	// 不进 pending 表、不参与计数（§6.2/§6.3）。落点是索引行里的可选 subsessions 摘要。
+	contracthub.MethodHostSubsessionProgress: handleHostSubsessionProgress,
+
 	// 宿主收尾语义：先 drained 再 deregister（判据 6 的顺序证据）。
 	contracthub.MethodHostDrained: handleHostDrained,
 

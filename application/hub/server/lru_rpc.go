@@ -383,6 +383,22 @@ func decodeSubsessionParams(frame contracthub.Frame, method string) (contracthub
 // 一次 Get/Put 里同时办三件事：身份更新、`SubsessionCount` +1（仅新增）、摘要追加。
 // 拆成两次读写会留下"计数已加、身份没落"这个可观察的中间态。
 func (s *Server) upsertSubsession(ctx context.Context, sessionID string, incoming contracthub.SubsessionIdentity) bool {
+	return s.upsertSubsessionWith(ctx, sessionID, incoming, true, nil)
+}
+
+// upsertSubsessionWith 是 upsertSubsession 的**同一份**读改写骨架，多两格开关：
+//   - createIfMissing：找不到那条摘要时要不要新建一条。`spawned` / 子进程 register
+//     建（它们是"这个子进程存在"的第一手事实）；`host.subsession.progress` **不建**
+//     ——进度只是既有子进程的一格状态，凭空造一行会让 `SubsessionCount` 与投影对不上
+//     （新建那一支按口径要 +1，而进度**不许参与计数**）；
+//   - apply：写盘前对目标摘要再做一次就地修改，返回 false 表示"这一帧没有新事实"，
+//     此时**一个字节都不写**（progress 的 (sub_id, seq) 去重就落在这里）。
+//
+// 为什么不让调用方各写一遍 Get/改/Put：那样就有第二条"往投影里写子进程"的路径，
+// 而一致的那个不变量（身份只并、计数只由 ±delta 走）会分散在两处维护。
+func (s *Server) upsertSubsessionWith(ctx context.Context, sessionID string,
+	incoming contracthub.SubsessionIdentity, createIfMissing bool,
+	apply func(*contracthub.SubsessionSummary) bool) bool {
 	if s.opts.Index == nil || strings.TrimSpace(incoming.SubID) == "" {
 		return false
 	}
@@ -397,18 +413,27 @@ func (s *Server) upsertSubsession(ctx context.Context, sessionID string, incomin
 		if entry.Subsessions[index].SubID != incoming.SubID {
 			continue
 		}
-		entry.Subsessions[index].SubsessionIdentity =
-			mergeSubsessionIdentity(entry.Subsessions[index].SubsessionIdentity, incoming)
-		entry.Subsessions[index].UpdatedAt = now
+		summary := &entry.Subsessions[index]
+		summary.SubsessionIdentity = mergeSubsessionIdentity(summary.SubsessionIdentity, incoming)
+		if apply != nil && !apply(summary) {
+			// 重投的同一份事实（progress 的 (sub_id, seq) 重复 / seq 倒退）：
+			// **不写盘**——投影与计数逐字不变，才谈得上幂等。
+			return false
+		}
+		summary.UpdatedAt = now
 		if putErr := s.opts.Index.Put(ctx, entry); putErr != nil {
 			s.logf("子进程身份写入失败（session=%s sub=%s）：%v", sessionID, incoming.SubID, putErr)
 		}
 		return false
 	}
-	entry.Subsessions = append(entry.Subsessions, contracthub.SubsessionSummary{
-		SubsessionIdentity: incoming,
-		UpdatedAt:          now,
-	})
+	if !createIfMissing {
+		return false
+	}
+	created := contracthub.SubsessionSummary{SubsessionIdentity: incoming, UpdatedAt: now}
+	if apply != nil {
+		apply(&created)
+	}
+	entry.Subsessions = append(entry.Subsessions, created)
 	entry.SubsessionCount++
 	if putErr := s.opts.Index.Put(ctx, entry); putErr != nil {
 		s.logf("子进程身份写入失败（session=%s sub=%s）：%v", sessionID, incoming.SubID, putErr)

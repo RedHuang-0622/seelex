@@ -71,6 +71,33 @@ func (s *Server) hostConnFor(sessionID, subID string) (*connState, contracthub.U
 	return nil, contracthub.UPID{}, false
 }
 
+// hostOrigin 反查"这条连接在自己那张路由表里是谁"，是归属解析链的第三跳：
+// 连接 → 路由项 → （父会话, sub_id）。
+//
+// 它**不新建任何查找表**：progress 这类载荷里没有 `session_id` 的上行帧，只能按
+// 发送连接的身份定归属，而连接的身份本来就只登记在 `s.hosts` 里。两种来源：
+//   - 主宿主连接（binding.parent == nil）：归属 = 它自己那条会话；
+//   - 子进程连接（binding.parent != nil）：归属 = 父会话（`parent.sessionID`），
+//     子进程自己的会话 ID 只是它拿写权用的，不是投影落点。
+func (s *Server) hostOrigin(conn *connState) (sessionID string, parent *subsessionParent, ok bool) {
+	if conn == nil {
+		return "", nil, false
+	}
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	for hostSessionID, bindings := range s.hosts {
+		binding, found := bindings[conn]
+		if !found {
+			continue
+		}
+		if binding.parent != nil {
+			return binding.parent.sessionID, binding.parent, true
+		}
+		return hostSessionID, nil, true
+	}
+	return "", nil, false
+}
+
 // subsessionBinding 是"某会话下有哪些子进程连接"的一行读面（运维与测试共用）。
 type subsessionBinding struct {
 	SubID      string

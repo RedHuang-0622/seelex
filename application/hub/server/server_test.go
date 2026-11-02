@@ -355,6 +355,7 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"host.heartbeat",
 		"host.register",
 		"host.subsession.exited",
+		"host.subsession.progress",
 		"host.subsession.spawned",
 		"interaction.answer",
 		"observer.ack",
