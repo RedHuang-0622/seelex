@@ -72,8 +72,11 @@ type subsessionProgressSender interface {
 // subsessionProgressPayload 是一帧的 `payload`（hub **不解释**它：原样重放，§6 第 5 条）。
 //
 // 只有五格有意义，且每一格都是"有界的一行"：
-//   - EventID / NodeID 是**产物引用**：同一对 `(node_id, event_id)` 能在本进程的读面
-//     （`host.query{op:"subagent.detail"}`）上找回那次调用的全文；
+//   - EventID / NodeID 是**产物引用**：同一对 `(node_id, event_id)` 是读面上找回那次
+//     调用的锚点——**但读面不是** `host.query{op:"subagent.detail"}`：那条通道 2026-11-02
+//     已被砍、代码里不存在（`contract/hub/methods.go` 里没有这个方法），列表与详情都走
+//     同一份索引投影（`execution.subagent_list`），增量由 `host.subsession.progress` 推送维护
+//     （口径同 `contract/hub/subsession.go` 的 `SubagentListParams`，不要恢复旧读面）；
 //   - ResultBytes 只说"产物多大"，不搬产物；
 //   - Arguments 一律不出现（它可能是一整份文件的内容）。
 type subsessionProgressPayload struct {

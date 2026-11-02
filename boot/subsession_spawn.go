@@ -33,8 +33,8 @@ package boot
 //     两道都不是"新机制"，是仓库里已有能力的接线；Job 不可用时回显与逐次 spawn 的
 //     告警会**明说**只剩第 ② 道与 drain/Shutdown，不假装收得住强杀。
 //  4. **默认不委派**：只有 `SEELEX_SUBSESSION_PROCESS=1` 才把本实现注入 Runtime
-//     （装配点见 `sessiond.go` 的 attachSubsessionSpawner）。结果回读属阶段 4，
-//     提前打开会把 teammate 派活降级成"起了进程但读不到结果"。
+//     （装配点见 `sessiond.go` 的 attachSubsessionSpawner）。结果回读已接线
+//     （阶段 4 收口），打开它不再等于"起了进程但读不到结果"。
 
 import (
 	"context"
@@ -58,10 +58,12 @@ import (
 
 // subsessionProcessEnv 是"委派要不要真起进程"的开关（默认关）。
 //
-// 为什么默认关而不是默认开：委派分支在 assemble 侧跑到零退出时会显式返回
-// `ErrSubsessionReadbackUnwired`（结果回读是阶段 4 的事）。默认打开等于把今天
-// "进程内跑完拿到正文"的 teammate 派活降级成"起了进程、正文还没人读"——
-// 那是功能倒退，不是进步。
+// 为什么默认关而不是默认开：**不再是"读不到结果"**——结果回读已接线（阶段 4 收口：
+// 父侧读回 `24ed01a0`、折进父回合 `f99b88bf`、交活 + 子自行退出 `80d6a606`），
+// `cmd.Wait()` 返回后父读得到子进程那条记录。开关仍只认 `SEELEX_SUBSESSION_PROCESS=1`
+// （装配面见 `sessiond.go` 的 `attachSubsessionSpawner`）；`ErrSubsessionReadbackUnavailable`
+// 只用于**真实现场**——端口没有入口（只做到 Spawn）、或端口上没有那条结果——不是
+// "这根线还没接"（口径同 `backend/engine/assemble/runtime_subsession_spawner.go` 的注释）。
 const subsessionProcessEnv = "SEELEX_SUBSESSION_PROCESS"
 
 // subsessionSpecDirName 是 `--spec` 临时文件在 `--state-dir` 下的落点目录。
