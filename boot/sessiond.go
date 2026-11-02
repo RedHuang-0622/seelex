@@ -443,7 +443,19 @@ func (a *SessiondApp) runHandedTurn(host *SessiondHost, task TeammateTask) error
 		"子进程开跑：turn=%s 正文=%d 字节（spec 里带的 task；跑完即退，不再等 host.deliver）\n",
 		turnID, len(task.Input))
 	started := time.Now()
-	err := host.RunDeliveredTurn(context.Background(), turnID, task.Input)
+	ctx := context.Background()
+	if task.BudgetMS > 0 {
+		budget := time.Duration(task.BudgetMS) * time.Millisecond
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, budget)
+		defer cancel()
+	}
+	err := host.RunDeliveredTurn(ctx, turnID, task.Input)
+	if err != nil && task.BudgetMS > 0 && ctx.Err() == context.DeadlineExceeded {
+		// 自己计时超时：把原因写清楚再返回，父侧拿到的就是"超预算"而不是
+		// 模糊的 ctx 错误——这条终态是子自己写的，不是父补的。
+		err = fmt.Errorf("超出时间预算（%dms）：%w", task.BudgetMS, err)
+	}
 	fmt.Fprintf(a.opts.Out, "子进程回合结束：turn=%s 用时 %dms err=%v（本进程随即收口退出）\n",
 		turnID, time.Since(started).Milliseconds(), err)
 	return err

@@ -696,8 +696,9 @@ func teammateSpecFor(req workunit.SubsessionSpawnRequest, parent contracthub.UPI
 	// 这一轮要干什么：**原样**写进 spec（阶段 4「把活交出去」，wi-m4-delegate）。
 	// 空 = 没有正文（子进程按既有口径等 host.deliver，旧行为逐字节不变）。
 	spec.Task = TeammateTask{
-		TurnID: strings.TrimSpace(req.TaskTurnID),
-		Input:  req.Task,
+		TurnID:   strings.TrimSpace(req.TaskTurnID),
+		Input:    req.Task,
+		BudgetMS: int(req.Deadline / time.Millisecond),
 	}
 	return spec, nil
 }

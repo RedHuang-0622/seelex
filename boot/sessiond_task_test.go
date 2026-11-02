@@ -78,7 +78,7 @@ func TestTeammateSpecCarriesTaskToWiring(t *testing.T) {
 	body := fmt.Sprintf(`{"role_name":"impl","tools_policy":"readonly",`+
 		`"execution":{"session_id":"impl-wi-m4-delegate","parent_upid":"sess-p|e1|p%d|2026-01-01T00:00:00Z",`+
 		`"work_item_id":"wi-m4-delegate"},`+
-		`"task":{"turn_id":"impl-wi-m4-delegate-turn-1","input":%q}}`,
+		`"task":{"turn_id":"impl-wi-m4-delegate-turn-1","input":%q,"budget_ms":90000}}`,
 		os.Getpid(), taskTurnText)
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("写 spec: %v", err)
@@ -97,6 +97,12 @@ func TestTeammateSpecCarriesTaskToWiring(t *testing.T) {
 		t.Fatalf("spec 上的正文 = %q，want %q", spec.Task.Input, taskTurnText)
 	}
 	wiring := wiringFromSpec(spec)
+	if got, want := spec.Task.BudgetMS, 90000; got != want {
+		t.Fatalf("spec 里的时间预算 = %d，want %d（这一格漏了，子进程就只会干等父侧 kill）", got, want)
+	}
+	if got, want := wiring.Task.BudgetMS, spec.Task.BudgetMS; got != want {
+		t.Fatalf("spec→wiring 把时间预算弄丢了：wiring=%d spec=%d", got, want)
+	}
 	if wiring.Task.Input != spec.Task.Input {
 		t.Fatalf("生效装配丢了正文：wiring=%q spec=%q", wiring.Task.Input, spec.Task.Input)
 	}
@@ -202,6 +208,51 @@ func TestHandedTaskChildRunsThenExitsItself(t *testing.T) {
 //
 // 判据的关键是"**子**写的那条 failed"，不是父补的：父补的终态（Backfilled=true）是另一条
 // 路径（子崩在写记录之前），两者混在一起就分不清"任务失败了"与"子进程没了"。
+// TestHandedTaskBudgetExceededChildSelfFails 验的是"子进程自己按预算超时"：
+// 父给一个很小的预算、provider 故意磨蹭，子必须在**自己的计时器**到点时收手、
+// 写一份带原因的 failed 终态、退非零——而不是等父侧 ctx 到期把它 kill掉。
+//
+// 两种结果的差别在 `Backfilled` 上：子自己写的终态 backfilled=false，
+// 父补的才是 true。这条用例要的就是 false。
+func TestHandedTaskBudgetExceededChildSelfFails(t *testing.T) {
+	rig := newTaskRig(t, false)
+	rig.taskDeadline = 400 * time.Millisecond
+	rig.provider.delay = 30 * time.Second
+
+	subID, process := rig.spawnWithTask("impl", "wi-m4-budget", taskInputText("慢慢来"))
+	t.Cleanup(func() { _ = process.Kill("用例收尾") })
+
+	started := time.Now()
+	exit := process.Wait()
+	elapsed := time.Since(started)
+	t.Logf("父 Wait 返回用时 %dms：pid=%d exit=%d err=%v", elapsed.Milliseconds(), exit.PID, exit.ExitCode, exit.Err)
+
+	if exit.ExitCode == 0 {
+		t.Fatalf("子进程超预算退出码却是 0，超时被当成功了：\n%s", rig.logs.String())
+	}
+	// 预算 400ms、provider 磨蹭 30s：若子自己计时，退出应远早于 30s。
+	if elapsed > 10*time.Second {
+		t.Fatalf("子进程没有自己计时（等了 %dms），说明预算没传进去、只靠父侧 ctx", elapsed.Milliseconds())
+	}
+
+	readback, ok := rig.spawner.ReadbackOf(subID)
+	if !ok {
+		t.Fatalf("Wait 之后取不到子进程回读结论：\n%s", rig.logs.String())
+	}
+	t.Logf("父侧现场：scene=%s backfilled=%v status=%q error=%q",
+		readback.Scene, readback.Backfilled, readback.Status, readback.ErrorText)
+
+	if readback.Backfilled {
+		t.Fatalf("超预算终态是**父补**的（backfilled=true），不是子自己写的")
+	}
+	if got, want := readback.Status, dto.SubAgentFailed.String(); got != want {
+		t.Fatalf("终态 status=%q，want %q", got, want)
+	}
+	if !strings.Contains(readback.ErrorText, "超出时间预算") {
+		t.Fatalf("失败原因没指到预算，实际 %q", readback.ErrorText)
+	}
+}
+
 func TestHandedTaskFailureChildWritesFailedAndExitsNonZero(t *testing.T) {
 	requireTaskProcessGate(t)
 	rig := newTaskRig(t, true)
@@ -259,6 +310,8 @@ func taskInputText(label string) string {
 type taskProvider struct {
 	mu       sync.Mutex
 	requests int
+	// delay 让 mock provider 故意磨蹭，用来验证"子进程自己按预算超时"。
+	delay time.Duration
 	// failAlways = 每一轮都 500（反例用：让这一轮**真的**跑失败）。
 	failAlways bool
 }
@@ -282,6 +335,14 @@ func (p *taskProvider) serve(t *testing.T, writer http.ResponseWriter, request *
 	p.mu.Lock()
 	p.requests++
 	p.mu.Unlock()
+	if p.delay > 0 {
+		// 故意磨蹭：用来验证"子进程自己按预算超时"，而不是父侧 ctx 到期 kill。
+		select {
+		case <-time.After(p.delay):
+		case <-request.Context().Done():
+			return
+		}
+	}
 	if p.failAlways {
 		http.Error(writer, "mock provider：这一轮按用例设计失败", http.StatusInternalServerError)
 		return
@@ -329,7 +390,10 @@ type taskRig struct {
 	stores    *store.Stores
 	logs      *syncBuffer
 	provider  *taskProvider
-	parent    contracthub.UPID
+	// taskDeadline 是本 rig 派活时带给子进程的时间预算（0 = 不限）。
+	// 放在 rig 上而不是参数上：绝大多数用例不关心它，只有一个用例要看"子自己超时"。
+	taskDeadline time.Duration
+	parent       contracthub.UPID
 }
 
 // newTaskRig 装配现场：进程内真板 → 会话索引里落一行父会话 → 真 store → 真 spawner。
@@ -448,6 +512,7 @@ func (r *taskRig) spawnWithTask(role, item, input string) (string, workunit.Subs
 		// 这两格就是本项的核心：父把"这一轮干什么"与"回合号"写进请求（→ spec → 子进程）。
 		Task:       input,
 		TaskTurnID: subID + "-turn-1",
+		Deadline:   r.taskDeadline,
 	})
 	if err != nil {
 		r.t.Fatalf("起子进程失败（sub=%s）: %v\n回显:\n%s", subID, err, r.logs.String())

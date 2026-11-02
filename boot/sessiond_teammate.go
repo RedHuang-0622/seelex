@@ -356,6 +356,9 @@ func wiringFromSpec(spec TeammateSpec) TeammateWiring {
 			// 正文**不裁空白**：它是这一轮的原文（前导空白在某些载荷里有意义，
 			// 例如 diff 片段）；"有没有活"由调用方判。
 			Input: spec.Task.Input,
+			// 预算必须跟着走：漏了这一格，子进程就只会傻等父侧 ctx 到期（那意味着
+			// "子未收口"的补终态，而不是子自己写下的"超预算"）。
+			BudgetMS: spec.Task.BudgetMS,
 		},
 	}
 	if wiring.Execution.ParentUPID == "" {

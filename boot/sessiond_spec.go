@@ -78,6 +78,13 @@ type TeammateTask struct {
 	TurnID string `json:"turn_id,omitempty"`
 	// Input 是要子进程跑完的那一轮正文（有界：spec 是文件，不受 argv 长度限制）。
 	Input string `json:"input,omitempty"`
+	// BudgetMS 是这一轮的**时间预算**（毫秒，0 = 不限）。
+	//
+	// 为什么让子进程自己知道预算：父侧 ctx 到期只能 kill，子侧连"我超时了"
+	// 都写不进自己的记录（写收口的机会被 kill 掉了）。带上预算后子进程能
+	// 自己计时、自己写 failed + 原因、自己退非零，父拿到的是一份**有解释的**
+	// 终态，而不是"子未收口"。
+	BudgetMS int `json:"budget_ms,omitempty"`
 }
 
 // TeammateSpec 是 `--spec` 文件的完整形状：**TeamMember 形状**（内嵌，字段平铺）
