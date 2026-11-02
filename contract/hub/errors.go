@@ -20,10 +20,25 @@ const (
 	ErrCodeEpochStale         = "EPOCH_STALE"
 	ErrCodeSurfaceMismatch    = "SURFACE_MISMATCH"
 	ErrCodeSiteConflict       = "SITE_CONFLICT"
-	ErrCodeSubsessionLimit    = "SUBSESSION_LIMIT"
-	ErrCodeCapabilityMissing  = "CAPABILITY_MISSING"
-	ErrCodeQueueFull          = "QUEUE_FULL"
-	ErrCodeHostUnreachable    = "HOST_UNREACHABLE"
+	// ErrCodeSubsessionLimit 是**板侧**拒绝派生的唯一理由码：会话级子会话数已达上限。
+	//
+	// **今天它是预留码**（W10 定案，2026-11-03）：全仓没有任何生产代码返回它。
+	// 理由不是"漏了"，而是判定点还不存在——按 §4.1，这条判定属于板侧在发
+	// `host.subsession.spawn` 之前读自己的 `SessionEntry.SubsessionCount`，
+	// 而 hub 侧今天**还没有**这条命令的发送路径（`test/subsession_process_test.go`
+	// 的"缺口 1/2"用例就在登记这件事）。
+	//
+	// 接线点（将来只在这一处判，不要在宿主侧补一份）：板侧在 `host.subsession.spawn`
+	// 发送前比对会话级计数 → 超限则不发送、按本码回绝；宿主侧的同名分支只负责
+	// "本进程没接子进程面"与"会话不是自己承载的"两种拒因（见
+	// `boot/sessiond_host.go` 的 spawnSubsession）。
+	//
+	// **不得删除**：13 个协议错误码是固定集合（C3），删了就是协议面变更，
+	// 而且会让将来接线时多一次版本讨论。
+	ErrCodeSubsessionLimit   = "SUBSESSION_LIMIT"
+	ErrCodeCapabilityMissing = "CAPABILITY_MISSING"
+	ErrCodeQueueFull         = "QUEUE_FULL"
+	ErrCodeHostUnreachable   = "HOST_UNREACHABLE"
 )
 
 // ErrorCodes 按 §3 的表格顺序返回全部 13 个协议错误码（返回副本，调用方可排序）。

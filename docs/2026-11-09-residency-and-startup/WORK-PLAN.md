@@ -104,6 +104,17 @@
 
 `--idle-exit`（sessiond 空闲自退）；`infra/supervisor/**` 独立包（import 门禁已就位）；`gui` 包 `go vet -tags "gui desktop production"` 的 import cycle（**预存在**，会挡 W1 的门禁）；`ErrCodeSubsessionLimit` 只定义未使用 → 定案（接线或注明预留，**不得删**——13 码固定）。
 
+**进度（2026-11-03）**：
+- ✅ **gui import cycle**：`b1c63b44` 把 `gui/subagent_list_wire_test.go` 搬到 `test/`，W1 门禁前置清空。
+- ✅ **`ErrCodeSubsessionLimit` 定案 = 预留**（不接线）：判定点今天不存在——板侧还没有
+  `host.subsession.spawn` 的发送路径（`test/subsession_process_test.go` 自己登记了这个缺口），
+  而这条判定按 §4.1 归板侧（读 `SessionEntry.SubsessionCount`）。已在
+  `contract/hub/errors.go` 的常量上写明"预留 + 唯一接线点 + 不得删除"。
+- ⏳ `infra/supervisor/**` 独立包：**尚未创建**（`import 门禁`那条用例目前走的是
+  "目录不存在 → 记一行日志"的分支，等于空转）。这条要在 W3 收窄 `server/`、W8 收 口时一起做，
+  否则先建包没有调用方，是装饰。
+- ⏳ `--idle-exit`：未做（行为变更，需单独判据）。
+
 ### W11 · 上级 dot / A2A（**暂缓**）
 
 `docs/2026-10-28-service-split-performance-dot`（`architecture.md` / `dot-interface.md` / `development-plan.md` 到 S05）。roadmap 把它放在**阶段 2（2027 H1）**。**不提前造协议**——先有 W1–W4 的契约统一，dot 才有东西可接。

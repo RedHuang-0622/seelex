@@ -192,3 +192,25 @@
 `WorkspaceEnvironmentChange`（`state.go:987`）、`SessionSSHInfo`（`state.go:1007`）。
 
 **唯一不能直搬的**：`application.Subscription`（= `kernel/event/hub.go:183`）→ W2 接 observer 通道。
+
+## 7. ctx 施工的实测代价（W1 第二批，2026-11-03）
+
+第一批 4 个方法（`References.ToolResultContent` + `SessionSSH.State/SetAllowed/SetEnv`）
+走完整链路，实测每一格牵动 **4–6 个文件**：
+
+1. `driver/port` 的接口签名；
+2. owner 实现（`application/reference`、`application/session/ssh.go`）；
+3. 装配根与桥面的调用点（`gui/bridge.go` 用**既有的** `bridge.requestContext()`，
+   `application/assembly/service_assembler.go` 用 `context.Background()`——它没有请求域）；
+4. 测试面（`gui` 两组 `fakeApplication`、`application/assembly/integration` 的六个探针）。
+
+**一条计划没算到的连带面**：部分 owner 同时实现 `contract` 的**进程内宿主端口**，
+给 owner 加 `ctx` 会连带改那些端口与它们的实现，而那些端口永远没有取消源：
+
+| owner | 同时实现的宿主端口 | 连带面 |
+|---|---|---|
+| `application/admin.AccountApplication` | `contract.AccountAdminPort`（`ports_account.go:49`） | + `internal/host/account_admin.go` + 其 fake |
+| `application/admin/scheduler.SchedulerApplication` | `contract.RuntimePort` | + 运行时实现 + `gui` 的 chain runtime fake |
+
+所以 79 个方法不能一口吃下：先把不撞宿主端口的 4 格落地（`bb5d0f16`），
+余下 75 个的推进口径待拍板（WORK-PLAN §2 的 D 台账会记这一条）。
