@@ -2,6 +2,11 @@
 
 > 状态：施工图（未开工）。上位文档：`README.md`（P0–P3 已完成）。本文回答四个问题：
 > 哪些面必须搬到 board、搬迁后**按什么边界切模块**、怎么分批、失败了怎么办。
+>
+> **⚠ 策略已升级（见 §8）**：搬迁方式由"重写式（在 board 侧重造接口契约 + 重实现判据）"
+> 改为 **lift & shift（把既有接口声明改包名搬过去，契约从签名抄）**。§3/§5 是重写式的旧编排，
+> 保留作为对照；**实际执行以 §8 为准**。理由：`application.*` 全是类型别名、
+> `contract/protocol` 已是类型真身，接口签名**逐字就是契约**——造路由远比造契约便宜。
 
 ## 0. 两条判据（缺一不可）
 
@@ -149,6 +154,10 @@ application/hub/server/     只剩 transport：帧编解码、监听、写超时
 
 ## 3. 协议增量（按资源 + 动作建模，不按方法逐条搬）
 
+> **本节是重写式的编排，已被 §8 取代。**保留它是因为"75 个方法面 ≡ 31 条协议方法"这个
+> 比例仍然成立（2.4 : 1），且 §3 的分 unit 归属表仍可复用；但**"设计契约"这一步在 §8 里
+> 被证明是不必要的**——契约直接从既有接口签名抄。
+
 当前：驱动→板 **21 条**、`ProtoVersion 7`。搬迁后预估 **26–30 条新增**（≈ 47–51 条），一次升到 **v8**。
 
 | unit | 新增方法 | 覆盖的前端方法面 |
@@ -201,6 +210,8 @@ application/hub/server/     只剩 transport：帧编解码、监听、写超时
 
 ## 5. 分批（一个 unit 端到端交付，不跨 unit 混提交）
 
+> **本节是重写式的分批，已被 §8.5 取代。**
+
 | 批 | unit | 内容 | 新协议方法 | 风险 |
 |---|---|---|---|---|
 | **B1** | `boardunit` | 共用驱动面 + 关键/边缘分级契约（`Critical/Optional` 拆分、错误文本、边缘兜底上报）+ `server/` 传输层收窄为纯 transport | **0** | 最低（纯本地重构） |
@@ -234,3 +245,80 @@ application/hub/server/     只剩 transport：帧编解码、监听、写超时
 ## 7. 待验证（Hypothesis，未定稿）
 
 - 策略表（`policy.*`）能否用"统一 state 写者 = sessiond + 一条 `policy.changed` 通知"实现，而不是 20 条读写方法。取决于 `store` 的 sqlite 是否必须单写者（`store/` 下有 sqlite 引用 4 处、存在 `store/role`）。若必须单写者 → 只能走协议；若可按域拆写者 → `policyunit` 可再压到 4 条。
+
+## 8. 搬迁策略：lift & shift（**本节取代 §3/§5**）
+
+### 8.1 被搬的到底是什么——接口声明，不是实现
+
+仓库里现在**三套并存**的前端端口声明：
+
+| 位置 | 规模 | 形状 | 状态 |
+|---|---|---|---|
+| `gui/dependencies.go` | **35 接口 / 105 方法** | 进程内（79 个不带 `ctx`，17 个不返回 `error`） | **最成熟、覆盖最全**，按 owner 切、每接口有判据注释 |
+| `tui/dependencies.go` | 11 接口 / 14 方法 | 进程内 | gui 的子集 + 4 个本地兜底 |
+| `driver/port/*` + `boot/driver_ports.go` | 8 接口 / 12 方法 | **跨进程正确形状**（带 `ctx` + `error`） | P1 新造，覆盖窄 |
+
+**搬的是第一列那 105 个方法声明的"所有权"，不是任何实现。**
+
+**实现不搬，也不该搬**：
+- `application.*` 全是**类型别名**（`Snapshot = model.Snapshot = protocol.Snapshot`、`AccountDraft = dto.AccountDraft`），真身已在 `contract/protocol` + `contract/dto`，且 `middle/protocol/model` 里**零不可序列化字段**（无 chan/func/interface{}/sync/ctx）；
+- 真正的领域实现在 `assembly.Components` 里，**已经在 sessiond 进程里跑着**（`application/assembly` 6169 行聚合根）；
+- `application/hub` 已有 6987 行，但它只有在册/租约/推送/收尾——**没有 Components**。把 owner 实现搬进 hub 会让 hub 变成引擎，并与 sessiond 各持一份状态 → 一致性灾难。这违反 §6 已否方案里的"板是网关不是引擎"。
+
+**所以"搬到 board"的准确含义**：把 105 个方法的**契约形状**提到共用层，板侧只持有"路由 + 板侧状态"，业务执行仍经 `host.deliver` 落到 sessiond。
+
+### 8.2 契约源选定与形状统一规则
+
+- **范围取 `gui/dependencies.go`**（105 个方法，唯一契约源）；
+- **形状取 `driver/port` 的跨进程版**（带 `ctx context.Context` + 返回 `error`）——P1 那 12 个方法的价值正在此：它是"跨进程形状的先行样例"；
+- 两处**必须改造**，不能直搬：
+  1. **79 个方法补 `ctx`**（纯机械，但量大；改动只落 Go 侧，Wails 方法层与前端 JS 调用面不变）；
+  2. **3 个 `Subscribe*` 方法不能直搬**：`Subscription = event.Subscription` 是**活对象**（channel + 回调），不可序列化。必须接到板侧既有的 `observer.register/ack/unregister` + `event/gap/replay/synced` 帧上——这是"接上既有通道"，不是新设计。
+- **归属**：105 个方法 → `driver/port`（每 unit 一个接口文件）；`gui/dependencies.go` / `tui/dependencies.go` 退化为再导出或删除。
+
+### 8.3 受影响的包（精确清单）
+
+| 包/文件 | 现状 | 动作 | 量 |
+|---|---|---|---|
+| `gui/dependencies.go` | 35 接口 105 方法 | 迁出 → 退化为别名或删 | 308 行 |
+| `driver/port/*` | 8 接口 12 方法 | 扩容至 ~35 接口 105 方法 | 358 → ~1200 行 |
+| `boot/driver_ports.go` | 7 字段折法 | 扩容至 28+ 字段（**板侧按 unit 分组，不平铺**） | 135 → ~400 行 |
+| `gui/bridge.go` | 1207 行转发 | **基本不动**（接口形状不变，只改字段来源） | 0 |
+| `tui/dependencies.go` | 11 接口 | 退化为再导出/删除 | 85 → ~25 行 |
+| `boot/frontend_gui.go` / `frontend_tui.go` | 从 `application.Service` 取组件 | 改从 `DriverPorts` 取 | 小改 |
+| `contract/hub/methods.go` + 各方法 DTO | 21 方法 | **26–30 条新方法**（按资源聚合，不是 105 条） | +600 行 |
+| `application/hub/units/*`（15 个） | 不存在 | 新建：板侧状态 + 路由，**不是纯转发** | 每 unit 100–200 行 |
+| `application/testdata/application_budget.json` | 钉着 `Service` 方法数与 `Components` 字段数 | 不新增字段即无需改预算 | 0 |
+
+### 8.4 既有工作要不要撤回——逐项判断，结论：**不撤回任何已提交的工作**
+
+| 已提交的工作 | 判断 | 理由 |
+|---|---|---|
+| P1 `driver/port` 8 接口 12 方法 | **保留，作为形状样例被吸收** | 形状是对的（ctx+error），只是范围窄；扩容而非重做 |
+| P1 `Boot.DriverPorts` 7 字段 + `DriverPortsFromClient` | **保留，扩容** | 唯一折端口入口的地位不变 |
+| P1 `DialDriver` / `tui_dial.go` | **保留** | 唯一拨号点，与搬迁无关 |
+| P2 `board.shutdown` + `ProtoVersion 7` + `awaitDrained` | **保留** | 真退出级联是产品需求，与契约搬家正交 |
+| P2 关窗恒隐藏 + 托盘级联 + `--exit-when-drained` | **保留** | 同上 |
+| P3 `hello build_id` + 兼容矩阵 + 五产物 | **保留** | 混跑拒绝与版本面，正交 |
+| P1 那个"**新造 6 个接口而非直接搬 gui 的**"决定 | **不再重复，但不回滚** | 当时只做承载链路、不想一次动 105 个面，是合理的取舍；现在全量搬，它正好是合并起点 |
+| `-topology=mono\|split` | **保留到 B5 收口** | 唯一回滚点 |
+
+**没有需要撤回的提交。**需要的是**合并 + 扩容**，不是撤回重做。唯一"早了"的是 P1 的模板——它选了"新造窄口径"，而结论证明"复用宽口径"更省；但那份代码本身一字不废。
+
+### 8.5 新分批（每批可独立提交、可回滚）
+
+| 批 | 内容 | 量 | 风险 |
+|---|---|---|---|
+| **B1** | 契约搬家：`gui/dependencies.go` 105 方法 → `driver/port`（补 79 个 `ctx`），`gui`/`tui` 退化为再导出；`DriverPorts` 扩容 | 中 | 低（不动协议、不动行为） |
+| **B2** | `Subscribe*` 接 `observer` 通道（唯一需要"改造"而非"搬运"的契约） | 小 | 中 |
+| **B3** | `boardunit` 分级契约（`Critical/Optional`）+ `server/` 收窄为纯 transport + 15 个 unit 骨架 | 中 | 低 |
+| **B4** | 协议方法 26–30 条（**从接口签名机械映射**，DTO 直接别名 `protocol`/`dto`）→ 升 v8 | 大 | 中（升版 + 计数同步） |
+| **B5** | 收口：`split` 转缺省、删 `SEELEX_TUI_HUB` / `tuiLocalDependencies` / `-topology=mono`（= `todo:11`） | 小 | 高（缺省换血） |
+
+**工作量**：重写式 2–3 周 → **搬迁式 9–12 天**（省 40–50%）。最大头不是"设计"，而是 B1 的 79 个 `ctx` 补全与 B4 的 26–30 条协议方法。
+
+### 8.6 三个省不掉的成本（诚实边界）
+
+1. **79 个方法补 `ctx`**：类型别名让"改 import"成立，但进程内形状不能直接当跨进程契约。
+2. **`Subscription` 三处**：活对象不可序列化，必须接 `observer` 通道。
+3. **unit 不是纯转发**：`forwarding_boundary_test.go` 只硬性检查 `assembly.Service`，不会挡住 unit；但仓库纪律（`gui`/`tui` 注释反复写的"转发层不拥有判据"）要求 unit 必须持有**板侧状态**（在册/驻留/租约/看板），否则它是第二份转发层。**好消息**：`architecture_budget_test.go` 的 `ServiceMethodCount` 与 `Components` 字段上限**不构成阻塞**——搬迁不新增 Service 方法、不新增组件字段。
