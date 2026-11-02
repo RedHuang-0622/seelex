@@ -1,6 +1,8 @@
 # 板 ↔ 宿主 请求/回执通道（设计）
 
-状态：**设计冻结稿（待实现）**。与 `docs/2026-11-08-driver-control-methods/README.md` 的 B 阶段合并实施。
+状态：**设计冻结稿（已被推翻，仅作历史稿）**。与 `docs/2026-11-08-driver-control-methods/README.md` 的 B 阶段合并实施。
+
+> **⚠️ 整条通道已被砍（2026-11-02 决定），不要实现。** `host.query` / `host.query_result` 在代码里不存在：`contract/hub/methods.go` 没有 `MethodHostQuery`，`contract/**`、`application/hub/server/**`、`boot/**` 全无这个字符串。本文件保留只为记录"当初为什么这么设计、后来为什么不要它"；§3 / §4 / §5 / §6 / §7 / §8.2 / §9 里的方法名、帧形状、pending 表、`op` 白名单**一律不要落地**。读面现状见 `docs/2026-11-09-subsession-dataflow/README.md` §1.1 / §6.4：**列表与详情都走索引投影 + `host.subsession.progress` 推送增量**，没有问答通道。
 
 ## 1. 为什么需要这类通道
 
@@ -35,7 +37,7 @@
 
 ## 3. 帧形状（冻结）
 
-### 3.1 `host.query` — 板 → 宿主
+### 3.1 `host.query` — 板 → 宿主（**已砍，不要实现**）
 
 ```jsonc
 {
@@ -48,7 +50,7 @@
 }
 ```
 
-### 3.2 `host.query_result` — 宿主 → 板
+### 3.2 `host.query_result` — 宿主 → 板（**已砍，不要实现**）
 
 ```jsonc
 {"query_id": "q-3f9a1c", "ok": true,  "payload": {"items": [...]}}
@@ -158,7 +160,7 @@
 |---|---|
 | 某会话下**有哪些**子进程 | 板子索引（子进程 `register` 时按 `parent_upid` 登记）→ **投影，不问** |
 | 子进程列表的**活跃度/计数** | 现有 `host.subsession.spawned/exited` 扩字段 → **投影** |
-| 某个子进程的**详情**（工具调用、当前步骤） | `host.query{op:"subagent.detail", target:subsession}` |
+| 某个子进程的**详情**（工具调用、当前步骤） | ~~`host.query{op:"subagent.detail", target:subsession}`~~ —— **已砍（2026-11-02 决定），代码里不存在，不要实现**；详情改走索引投影（`session_id` 下的 `subsessions` 摘要）+ `host.subsession.progress` 推送增量 |
 
 理由：列表是"有界、可重放"的（典型 §2 投影条件），详情随步骤增长且带参数（典型 §2 通道条件）。
 
@@ -178,16 +180,18 @@
 
 ## 9. 版本与落地
 
-- 两个新方法名（`host.query` / `host.query_result`）+ §4.3 白名单 → **一次升版**，
+> **本节作废（2026-11-02）**：`host.query` / `host.query_result` 已被砍，下面这张落地表**一格都不要执行**（尤其不要新建 `contract/hub/query.go`、`application/hub/server/query_rpc.go`，也不要给 `boot/sessiond_host.go` 加 `MethodHostQuery` 的 `case`）。方法名总数以 `contract/hub/methods.go` 为唯一真相，现在 43 个。
+
+- 两个新方法名（`host.query` / `host.query_result`）+ §4.3 白名单 → **一次升版**（**已砍，不要执行**），
   与前端四端口合并成 `ProtoVersion` 5 → 6（不给现场造三档版本）。
 - 落地位置：
   | 层 | 文件 | 动作 |
   |---|---|---|
-  | 契约 | `contract/hub/methods.go` + `contract/hub/query.go`（新） | 两个方法名、方向表、`QueryOp` 白名单、参数/回执类型 + `Validate()` |
-  | 网关 | `application/hub/server/query_rpc.go`（新） | pending 表、超时、迟到丢弃、死亡清理、归属校验 |
-  | 网关 | `application/hub/server/methods.go` | 注册 `host.query_result` handler（`host.query` 是下行，走 `sendHostFrame`） |
-  | 宿主 | `boot/sessiond_host.go` | `switch frame.Method` 加 `case MethodHostQuery`，按 `op` 分发、回执 |
-  | 驱动 | `driver/port/control.go` + `driver/hubclient/control.go` | `suggest.list` / `queue.recall` / `subagent.detail` 三个方法 |
+  | 契约 | `contract/hub/methods.go` + `contract/hub/query.go`（新）（**已砍，不要实现**） | 两个方法名、方向表、`QueryOp` 白名单、参数/回执类型 + `Validate()` |
+  | 网关 | `application/hub/server/query_rpc.go`（新）（**已砍，不要实现**） | pending 表、超时、迟到丢弃、死亡清理、归属校验 |
+  | 网关 | `application/hub/server/methods.go` | 注册 `host.query_result` handler（`host.query` 是下行，走 `sendHostFrame`）——**两者都已砍，不要实现** |
+  | 宿主 | `boot/sessiond_host.go` | `switch frame.Method` 加 `case MethodHostQuery`，按 `op` 分发、回执（**已砍，不要实现**） |
+  | 驱动 | `driver/port/control.go` + `driver/hubclient/control.go` | `suggest.list` / `queue.recall` / `subagent.detail` 三个方法（原设计是走 `host.query` 往返，该通道已砍；它们的落地路径需独立工作项重定） |
   | 装配 | `boot/tui_hub_ports.go` | 端口适配 |
 
 ## 10. 明确不做

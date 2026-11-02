@@ -6,6 +6,13 @@
 
 **行号会漂，本文每处引用都写成「函数名 + 行号」并列**；行号对不上时按函数名定锚，再自行复核。
 
+> ### 读面口径纠偏（2026-11-02 决定；阶段 3 补记——先读这一段，别按下文的历史表述实现）
+>
+> 1. **`host.query` / `host.query_result` 已经被砍，代码里不存在**：`contract/hub/methods.go` 没有 `MethodHostQuery`；`contract/**`、`application/hub/server/**`、`boot/**` 里也搜不到这个字符串（只剩几处过时的**代码注释**）。§1.1 / §4.2 / §6.4 里凡是把它当"现有方案"的表述都是旧口径，**不要再实现**——不要为它补 pending 表、超时表、`op` 白名单。
+> 2. **读面统一成「索引投影 + 推送增量」**：列表与详情读**同一份**索引投影（`contract/hub/board.go:203` `SessionEntry` 的可选 `subsessions` 摘要），由驱动方法 `execution.subagent_list` 取；摘要随 `host.subsession.progress`（宿主→板，push）增量维护。原来那条"有界无参走投影、随步骤增长走问答通道"的分界线**随 `host.query` 一起作废**。
+> 3. **方法名总数以 `contract/hub/methods.go` 为唯一真相，现在是 43 个**（判据 `contract/hub/hub_test.go:364` 断言 43）。下文出现的"40"若指既有总数即为旧口径。
+> 4. **`host.subsession.spawn`（板 → 宿主命令）的帧与 handler 仍在，但没有生产发送方**：方法名在 `contract/hub/methods.go:90`，并进 `BoardToHostMethods` 表（`:167`）；接收侧 `boot/sessiond_host.go:389` 的 `case contracthub.MethodHostSubsessionSpawnCmd` 是真 case（→ `spawnSubsession`），`contract/hub/hub_test.go:491` 与 `test/subsession_process_test.go` 都在用它。**它不是"已删"**；要删它是一个**独立工作项**（删方法名必须同步方法表计数 43、`hub_test.go` 的断言与那两条用例）。
+
 ---
 
 ## 0. 读数基线（先对齐计数，否则"只加不删"没有对象）
@@ -44,17 +51,17 @@
 
 | 谁产生 | 谁消费 | 现在走什么（file:line） | 隔离后走什么 | 新增哪个方法 |
 |---|---|---|---|---|
-| 子代理工具活动投影：`ToolEventState.SetCallback`（`backend/multiagent/subagent/tool_events.go:38`）→ `Runtime.SetSubagentToolCallback` 注入回调（`backend/engine/assemble/runtime_node.go:57`，回调体 `:65` 解析 owner 归属） | `Coordinator.HandleSubagentToolEventFor`（`application/execution/subagentview/coordinator.go:99`）投影进 Plan 节点；读面 `Coordinator.SubagentDetail`（`:205`）→ `application.SubagentDetail`（`application/application.go:78`）→ 单进程前端 `gui/bridge.go:473` | **进程内闭包**：装配根把观察值直接交给 components（`boot/app.go:434`）| 列表：hub 索引投影（`contract/hub/board.go:203 SessionEntry` 扩可选 `subsessions` 摘要），来源 = 子进程 `host.register` 的 `parent_upid` + `host.subsession.spawned`；详情：`host.query{op:"subagent.detail", target:{kind:"subsession"}}`（op 白名单见上游 `docs/2026-11-08-host-query-channel/README.md` §4.3） | **列表：`execution.subagent_list`**（驱动→板，§4）；**详情沿用已冻结的 op `subagent.detail`**（op 不是方法名，不新开同名方法） |
-| 子代理树/实时增量：`LiveDispatcher.Subscribe`（`backend/multiagent/subagent/live_dispatch.go:191`）/ `HistoryPage`（`:228`）/ `Broadcast`（`:261`） | 同上进程内的前端读面（`contract/protocol/state.go:635` `SubagentDetail` 是快照里的那一格） | 进程内事件总线 + 快照 | 同左一格：**列表走投影**，逐帧增量**不进**协议（Query 不做流式，见上游 §10）；需要实时就等阶段 2 的 `host.subsession.progress` | 无（不新增流式方法） |
+| 子代理工具活动投影：`ToolEventState.SetCallback`（`backend/multiagent/subagent/tool_events.go:38`）→ `Runtime.SetSubagentToolCallback` 注入回调（`backend/engine/assemble/runtime_node.go:57`，回调体 `:65` 解析 owner 归属） | `Coordinator.HandleSubagentToolEventFor`（`application/execution/subagentview/coordinator.go:99`）投影进 Plan 节点；读面 `Coordinator.SubagentDetail`（`:205`）→ `application.SubagentDetail`（`application/application.go:78`）→ 单进程前端 `gui/bridge.go:473` | **进程内闭包**：装配根把观察值直接交给 components（`boot/app.go:434`）| **列表与详情走同一份索引投影 + 推送增量**：`contract/hub/board.go:203` `SessionEntry` 扩可选 `subsessions` 摘要，来源 = 子进程 `host.register` 的 `parent_upid` + `host.subsession.spawned`；摘要里的进度由 `host.subsession.progress`（宿主→板，push）维护。原来的"详情走 `host.query{op:"subagent.detail"}`"**已砍（2026-11-02 决定），代码里不存在，不要再实现** | **只有 `execution.subagent_list`**（驱动→板，§4）一个方法覆盖列表与详情；增量由 `host.subsession.progress` 推送。**不新开问答通道、不恢复 `subagent.detail` 这个 op** |
+| 子代理树/实时增量：`LiveDispatcher.Subscribe`（`backend/multiagent/subagent/live_dispatch.go:191`）/ `HistoryPage`（`:228`）/ `Broadcast`（`:261`） | 同上进程内的前端读面（`contract/protocol/state.go:635` `SubagentDetail` 是快照里的那一格） | 进程内事件总线 + 快照 | 同上：**列表与详情都读投影**，逐帧增量**不单独**进协议，只由阶段 2 的 `host.subsession.progress` 维护同一份摘要（问答通道 `host.query` 已砍，所以"query 要不要流式"这个话题不存在，见上游 §10 只作历史稿） | 无（不新增流式方法） |
 
-> **阶段 1 的硬事实**：子进程的宿主装配 `RunSessionAssembly`（`boot/sessiond_assembly.go:109`）**没有**注入 `SubagentToolCallback`（全仓只有 `boot/app.go:434` 一处注入）。也就是说隔离后的子进程**现在没有任何工具活动来源**——阶段 2/3 必须在 `RunSessionAssembly` 里补上这条接线，否则 `subagent.detail` 无话可答。
+> **阶段 1 的硬事实**：子进程的宿主装配 `RunSessionAssembly`（`boot/sessiond_assembly.go:109`）**没有**注入 `SubagentToolCallback`（全仓只有 `boot/app.go:434` 一处注入）。也就是说隔离后的子进程**现在没有任何工具活动来源**——阶段 2/3 必须在 `RunSessionAssembly` 里补上这条接线，否则索引投影里的 `subsessions` 摘要没有可填的事实（`subagent.detail` 那个 op 已随 `host.query` 一起砍，不要指望它兜底）。
 
 ### 1.2 写探针（子 → hub 上报进度与状态）
 
 | 谁产生 | 谁消费 | 现在走什么（file:line） | 隔离后走什么 | 新增哪个方法 |
 |---|---|---|---|---|
 | 父宿主上报"我名下起了一个子会话"：`SessiondHost.ReportSubsessionSpawned`（`boot/sessiond_host.go:478`），参数是**自由 map**：`{"upid": …, "sub": {"sub_id": …}}`（`:479-481`）；退出 `ReportSubsessionExited`（`:484`，`:485-487`） | `handleHostSubsessionSpawned`（`application/hub/server/lru_rpc.go:300`）→ `noteSubsession` + `bumpSubsessionCount(+1)`（`:308`，实现 `:339`）；`handleHostSubsessionExited`（`:314`）→ `bumpSubsessionCount(-1)`（`:320`）→ 索引行 `SessionEntry.SubsessionCount`（`contract/hub/board.go:213`） | **上行 call，只带 `sub_id`**；hub 侧结构体预留 `PID/Epoch`（`lru_rpc.go:290-296`）但无人填；解码只校验 upid（`decodeSubsessionParams` `lru_rpc.go:324`） | 同两个方法名，`sub` 里**加可选身份字段**（pid / role / parent_upid / work_item_id / kind，§3）；hub 按它登记子进程连接 + 写索引投影 | 生命周期：**不新增名字**（扩字段）；进度：**新增 `host.subsession.progress`**（宿主→板，push 上行） |
-| 子进程自己的进度/工具步：**当前不存在**（隔离前工具活动只在父进程内，见 1.1） | hub 投影（索引行 + 详情缓答） | 无 | `host.subsession.progress`（单向事实，无回执，**不进** pending 表） | 同上 |
+| 子进程自己的进度/工具步：**当前不存在**（隔离前工具活动只在父进程内，见 1.1） | hub 投影（索引行 + `subsessions` 进度摘要） | 无 | `host.subsession.progress`（单向事实，无回执，**不进** pending 表；本文没有 pending 表——`host.query` 已砍） | 同上 |
 | 后台作业事实（对照面，不改）| 板子时间线 | `SessiondHost.ReportJobStarted` → `emit(HostEventJobStarted, …)`（`boot/sessiond_host.go:495`） | 不变 | 无 |
 
 ### 1.3 结果返回（子 → 父）
@@ -202,28 +209,29 @@ type HostSubsessionParams struct {
 
 - **谁判 `SUBSESSION_LIMIT`**：**hub 在 `host.subsession.spawn` 入口判**。只有它手里有会话级计数事实（索引行 `SessionEntry.SubsessionCount`，`contract/hub/board.go:213`）；父宿主只有"自己起了几个"。`boot/sessiond_teammate.go:247` 的注释已经把这条界线写清了（"本包没有 spawn 路径，凭空判一个数就是自造一份计数"）。
 - 父宿主只做三件事：`exec` 起进程、上报 `spawned`（`boot/sessiond_host.go:478`）、`Wait` 后读结果并上报 `exited`（`:484`）。
+- **现状复核（阶段 3）**：`host.subsession.spawn` 的**帧与 handler 都在**——方法名 `contract/hub/methods.go:90`，并进 `BoardToHostMethods` 表（`:167`）；接收侧 `boot/sessiond_host.go:389` 的 `case contracthub.MethodHostSubsessionSpawnCmd` 是真 case（→ `spawnSubsession`，`:603`）。**但没有任何生产发送方**：`application/hub/server` 里没有它的处理器，也没有调用点（`test/subsession_process_test.go` 的判据 1/2 正钉着这个缺口）。所以它**不是"已删"**：要删它（或补发送方）都是**独立工作项**，删方法名必须同步方法表计数（43 → 42）、`contract/hub/hub_test.go:491` 的断言，以及 `test/subsession_process_test.go` 那两条用例。
 
 ### 4.2 冻结文档里已有、本次**沿用不改名、不重复定义**
 
 | 名字 | 性质 | 出处 |
 |---|---|---|
-| `host.query` | 方法名（板 → 宿主，target 可 `session` / `subsession`） | `docs/2026-11-08-host-query-channel/README.md` §3.1 |
-| `host.query_result` | 方法名（宿主 → 板） | 同上 §3.2 |
-| `subagent.detail` | **`host.query` 的 op，不是方法名** | 同上 §4.3 白名单；`docs/2026-11-08-driver-control-methods/README.md` §2.2 B1 |
-| `suggest.list` / `queue.recall` | 同上，op | 同上 |
-| `execution.tool_record` / `policy.switch_effort` / `host.switch_effort` / `suggest.list` / `queue.reorder` / `queue.recall` | 方法名（前端四端口 8 个里除 B1/B2 的 6 个）。**注意**：`suggest.list` / `queue.recall` 这两个字符串同时是 op 名与驱动方法名，两处都要有、不许删任意一处 | `docs/2026-11-08-driver-control-methods/README.md` §2.1 / §2.2 |
+| ~~`host.query`~~ | **已砍（2026-11-02 决定），代码里不存在，不得实现**：`contract/hub/methods.go` 无 `MethodHostQuery`，`contract/**`、`application/hub/server/**`、`boot/**` 全无该字符串。读面改由 `execution.subagent_list` 读索引投影 + `host.subsession.progress` 推送增量承担 | 本文件 §1.1 / §6.4；上游 `docs/2026-11-08-host-query-channel/README.md` 只作历史稿 |
+| ~~`host.query_result`~~ | **同上，已砍，不得实现** | 同上 §3.2（历史稿） |
+| ~~`subagent.detail`~~ | **同废**：它只是被砍通道 `host.query` 的一个 `op`，从来不是方法名；不要再实现，也不要新开同名方法 | 同上 §4.3（历史稿） |
+| `suggest.list` / `queue.recall` | **作 `op` 已废**（随 `host.query` 一起砍）；作为**驱动方法名**仍按下一行成立，它们的落地路径需独立工作项重定，本文件不代答 | 上游 §4.3 / `docs/2026-11-08-driver-control-methods/README.md` §2.2 B3 / B5 |
+| `execution.tool_record` / `policy.switch_effort` / `host.switch_effort` / `suggest.list` / `queue.reorder` / `queue.recall` | 方法名（前端四端口 8 个里除 B1/B2 的 6 个）。**注意**：(a) `suggest.list` / `queue.recall` 原本"既是 op 名又是驱动方法名"，`op` 那一侧作废，方法名那一侧保留；(b) 这 6 个字符串**现在不在** `contract/hub/methods.go` 里（43 个里没有它们），仍属冻结稿待实现项，别把它们算进当前计数 | `docs/2026-11-08-driver-control-methods/README.md` §2.1 / §2.2 |
 
 ### 4.3 命名裁定（写下来就是依据，别实现时再吵一次）
 
-1. **`subagent.detail` 保持是 op**。它已经是 `host.query` 白名单里的一项，若再开一个同名方法，同一个能力就有两条路径，而两条路径的超时/幂等/归属校验语义还不一样——这是最贵的那种"看起来都行"。
+1. **`subagent.detail` 作废，不要实现**。它只是已砍的 `host.query` 白名单里的一项 `op`，从来不是方法名；现在详情由 `execution.subagent_list` 读索引投影承担，**不新开同名方法，也不恢复这个 op**——否则同一个能力又会冒出第二条语义不同的路径。
 2. **本次不用 `host.subagent.progress`**（上游 `docs/2026-11-08-host-query-channel/README.md` §8.1 的示例名，原文带"等"字，未冻结）。定名为 **`host.subsession.progress`**：与已有的 `host.subsession.spawned/exited`（`contract/hub/methods.go:54-55`）同族，"子会话报自己的进度"与"子会话生命周期的两端"是同一批事实。方法名是身份，不能一年后再说一次。
 3. **驱动侧读面用 `execution.*`**（与 `execution.tool_record` 同族），不用 `session.*`：后者已经专指会话本身（`session.list/snapshot/history/create/resume/evict/pin/unpin`），子代理读面不是会话读面。
 4. 方向 + 族 + 名词三段式，逐字实现；`methods.go` 的常量名 = `MethodHostSubsessionSpawnCmd`（注意与已有 `MethodHostSubsessionSpawn = "host.subsession.spawned"` **区别开**——这是本文最容易写错的一格）、`MethodHostSubsessionProgress`、`MethodExecutionSubagentList`。
 
 ### 4.4 版本与"只加不删"
 
-- **ProtoVersion 本阶段不动**：`contract/hub/version.go:54` 保持 **5**。本文的三个新名字 + §3 的可选字段，与 `docs/2026-11-08-driver-control-methods/README.md` 的 8 个名字**合并成一次升版：阶段 5 一次 5 → 6**。理由同 `contract/hub/version.go:19-52` 的既有版本史——只因为有新方法名；不给现场造第二档版本。
-- **只加不删**：既有 **40** 个方法名一字不改（`contract/hub/methods.go` 四张全表；判据 `contract/hub/hub_test.go:357`）；`contract/hub/errors.go:13-27` 的 **13 个错误码不多不少**（判据 `hub_test.go:176`）。本文所有变化都是"加"：**一个新错误码都不加**，需要表达"队列里没有这一项""未知 op"等新语义时一律复用既有码（`CAPABILITY_MISSING` + remedy），这是上游文档 §5 未决项 1 的同一取向。
+- **ProtoVersion 本阶段不动**：`contract/hub/version.go:54` 保持 **5**。本文的三个新名字 + §3 的可选字段，与 `docs/2026-11-08-driver-control-methods/README.md` 的 8 个名字**合并成一次升版：阶段 5 一次 5 → 6**（原文写"8 个"，其中 B1/B2 是已砍的 `host.query` / `host.query_result`，现在实际参与升版的是 **6** 个）。理由同 `contract/hub/version.go:19-52` 的既有版本史——只因为有新方法名；不给现场造第二档版本。
+- **只加不删**：既有 **43** 个方法名一字不改（唯一真相 `contract/hub/methods.go` 的四张全表；判据 `contract/hub/hub_test.go:364` 断言 `len(seen) != 43` 即红）。**注**：本节早先写的"既有 40 个 / `hub_test.go:357`"是阶段 1 之前的旧口径，已作废——40 是 v4 的数，阶段 1 加了 `host.subsession.spawn` / `host.subsession.progress` / `execution.subagent_list` 三个，现在是 43。`contract/hub/errors.go:13-27` 的 **13 个错误码不多不少**（判据 `hub_test.go:176`）。本文所有变化都是"加"：**一个新错误码都不加**，需要表达"队列里没有这一项""未知 op"等新语义时一律复用既有码（`CAPABILITY_MISSING` + remedy），这是上游文档 §5 未决项 1 的同一取向。
 - `hello` 回执的 `implemented_methods` 会自动跟着方法表走，驱动按它探测能力，不要靠"试一下报不报未实现"。
 
 ---
@@ -329,17 +337,17 @@ spawn 侧（父）构造子进程环境：
 ## 6. hub 的边界（明确不做）
 
 1. **结果不经过 hub**：子 → 父的结果走 `store/workunit`（§2）。hub 不认识结果载荷，也不做"结果转发"。
-2. **progress 走 push，不上 query 通道**：`host.subsession.progress` 不建 pending 条目、不参与超时表（pending 表是 `host.query` 的，见上游 §5.1）。理由：progress 是单向事实，不需要回答；把它塞进 pending 表会让那张表变成热点，而它根本不需要被回答。
-3. **progress 也不走 `host.append` 事件库**：高频小事件会把时间线撑爆。落点是**索引行（持久投影）**里的可选 `subsessions` 摘要，可重放：冷启动时可由 `store/workunit` 的 `List`（`store/workunit/session_store.go:71`）重建。hub 不解释 progress 的 payload（与 query 通道纪律一致）。
-4. **列表 / 详情的分界线**（这是最容易做错的一格）：
+2. **progress 走 push，不上任何问答通道**：`host.subsession.progress` 不建 pending 条目、不参与超时表（`host.query` 那套 pending 表**已砍，本文不建**）。理由：progress 是单向事实，不需要回答；把它塞进 pending 表会让那张表变成热点，而它根本不需要被回答。
+3. **progress 也不走 `host.append` 事件库**：高频小事件会把时间线撑爆。落点是**索引行（持久投影）**里的可选 `subsessions` 摘要，可重放：冷启动时可由 `store/workunit` 的 `List`（`store/workunit/session_store.go:71`）重建。hub 不解释 progress 的 payload。
+4. **读面只有一个来源：索引投影 + 推送增量**（原先按"有界无参=投影 / 随步骤增长=通道"分的那条线，随 `host.query` 一起作废——这是阶段 3 之前最容易做错的一格）：
 
 | 读什么 | 走哪 | 为什么 |
 |---|---|---|
 | 某会话下**有哪些**子进程、各自状态 | 板子索引投影（`execution.subagent_list`） | 有界、可重放、无业务参数 = 典型投影条件 |
-| 某个**活着**的子进程的详情（工具调用、当前步骤） | `host.query{op:"subagent.detail", target:{"kind":"subsession","id":…}}` | 随步骤增长、需要参数 = 典型通道条件 |
-| 已**退出**的子进程的终态与产出 | 索引投影的字段（由 `store/workunit` 记录回填）；`host.query` 路由不到时回 `SESSION_NOT_FOUND` + remedy「已退出子会话的终态看 `execution.subagent_list`」 | 死进程没有连接可问。**不许**让 `host.query` 回落去读 store——一份事实只有一个来源 |
+| 某个**活着**的子进程的详情（工具调用、当前步骤） | 同一份索引投影里的 `subsessions` 摘要字段（`execution.subagent_list` 取），增量由 `host.subsession.progress` 推送维护。原来的 `host.query{op:"subagent.detail"}` **已砍（2026-11-02 决定），代码里不存在，不要再实现**——"随步骤增长就必须走问答通道"不是一条规则，只是旧稿的臆断 | 投影有界可重放；增量已经由 push 维护，没有需要"问一次答一次"的参数 |
+| 已**退出**的子进程的终态与产出 | 索引投影的字段（由 `store/workunit` 记录回填） | 死进程没有连接可问，也不需要问——终态本来就在投影里。**不许**让 hub 现读 store 拼装（一份事实只有一个来源），也不存在"`host.query` 路由不到就回落"这条路（该通道已砍） |
 
-5. **归属解析只有一个入口族**：`sendHostFrame`（`application/hub/server/hostlink.go:48`，下层 `hostConn` `:33`）。`target=subsession` 时必须由**同一个文件、同一条解析链**扩出来（`sendHostFrameTo(sessionID, subID, …)`：先按 `sessionID` 取该会话的连接集合，再按 `parent_upid + sub_id` 命中子进程连接），**不得**在别处新建"子进程 → 进程"查找表。子进程自己 `host.register`（带 `parent_upid`）是它进入这张表的唯一方式，与老宿主的注册路径同一条。
+5. **归属解析只有一个入口族**：`sendHostFrame`（`application/hub/server/hostlink.go:48`，下层 `hostConn` `:33`）。需要把**下行帧**送到某个子进程时（注意：这里不是"问答通道的 `target` 路由"——那条通道已砍），必须由**同一个文件、同一条解析链**扩出来（`sendHostFrameTo(sessionID, subID, …)`：先按 `sessionID` 取该会话的连接集合，再按 `parent_upid + sub_id` 命中子进程连接），**不得**在别处新建"子进程 → 进程"查找表。子进程自己 `host.register`（带 `parent_upid`）是它进入这张表的唯一方式，与老宿主的注册路径同一条。
 6. **不做的三件事**（照抄上游，别在实现时"顺手"）：不提供至少一次语义（只"至多一次"）、不做批量查询、不让板子解释任何 payload。
 
 ---
@@ -351,7 +359,7 @@ spawn 侧（父）构造子进程环境：
 3. **归属解析只有 `sendHostFrame` 一个入口**（`application/hub/server/hostlink.go:48`）。
 4. **方法名是身份**：只加不删；既有 43 个方法名一字不改（阶段 1 前 40，加的三个见 §0 纠正第 1 条；唯一真相 `contract/hub/methods.go`）；错误码 13 个不多不少；新增先记在这里，**阶段 5 一次 5 → 6**。
 5. **`--spec` 读完即删**（`boot/sessiond_spec.go:106`）：临时文件由 spawn 侧写、子读完即删、装配面不缓存到句柄。
-6. **结果不许经 hub；progress 不许走 query；已退出子进程的详情不许由 hub 读 store 拼装**（除索引投影里那几个字段）。
+6. **结果不许经 hub；progress 不许走问答通道（`host.query` 已砍，本文不建 pending 表）；已退出子进程的详情不许由 hub 读 store 拼装**（除索引投影里那几个字段）。
 7. **一份事实一个来源**：终态事实在 `store/workunit`；路由事实在 hub 索引/连接表；进度事实在 `host.subsession.progress` 的推送里，三者不互相补齐。
 
 ---
@@ -362,6 +370,6 @@ spawn 侧（父）构造子进程环境：
 |---|---|
 | 1 真起子进程 | §2.3 `Wait()` 契约、§2.4 兜底路径、§5.2 环境累加、§5.3 删 `Setenv`、§5.5 收尸、§5.7 spec 临时文件、§4.1 `host.subsession.spawn` |
 | 2 写探针 | §3 身份字段、§4.1 `host.subsession.progress`、§6.2/6.3 不进 pending / 不进事件库 |
-| 3 读面 | §4.1 `execution.subagent_list`、§6.4 列表/详情分界、1.1 末尾的"子进程没接 `SubagentToolCallback`"这条硬事实 |
+| 3 读面 | §4.1 `execution.subagent_list`、§6.4 读面只有一个来源（列表与详情同走索引投影 + `host.subsession.progress` 推送增量；`host.query` 已砍）、1.1 末尾的"子进程没接 `SubagentToolCallback`"这条硬事实 |
 | 4 结果返回 | §2 全节（落点/形状/时机/失败路径） |
 | 5 版本与产物 | §4.4：一次 5 → 6 + 四产物重建 + `scripts/version-surface-check.sh` |

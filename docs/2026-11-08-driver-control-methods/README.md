@@ -102,7 +102,9 @@ TUI 已经能走驱动形态（`SEELEX_TUI_HUB=1`），但 `tui.Dependencies` �
 
 补全和队列撤回没法靠投影解决——补全的输入空间无限，撤回要把内容带回。因此新增一对方法：
 
-#### B1 `host.query` — 板 → worker（请求）
+> **⚠️ 这一对已被砍（2026-11-02 决定），B1/B2 不要实现**：`host.query` / `host.query_result` 在代码里不存在（`contract/hub/methods.go` 无 `MethodHostQuery`，`contract/**`、`application/hub/server/**`、`boot/**` 全无该字符串）。方法名总数以 `contract/hub/methods.go` 为唯一真相，现在 43 个（判据 `contract/hub/hub_test.go:364`）。下面的 B1/B2 只作历史稿读；`suggest.list` / `queue.recall` 作为**驱动方法名**仍然有效，但它们的落地路径不再经问答通道，需独立工作项重定。
+
+#### B1 `host.query` — 板 → worker（请求）（**已砍，不要实现**）
 
 ```jsonc
 {"query_id": "q-3f9a", "session_id": "ws_xxx_1", "op": "suggest.list", "payload": {"input": "git "}}
@@ -113,7 +115,7 @@ TUI 已经能走驱动形态（`SEELEX_TUI_HUB=1`），但 `tui.Dependencies` �
 - 超时：**5s**（板侧常量 `hostQueryTimeout`）。超时后向下游回 `HOST_UNREACHABLE` 并带 remedy；
   pending 表条目必须清掉，不得泄漏。
 
-#### B2 `host.query_result` — worker → 板（回执，上行）
+#### B2 `host.query_result` — worker → 板（回执，上行）（**已砍，不要实现**）
 
 ```jsonc
 {"query_id": "q-3f9a", "ok": true, "payload": {"items": [...]}}
@@ -133,7 +135,7 @@ TUI 已经能走驱动形态（`SEELEX_TUI_HUB=1`），但 `tui.Dependencies` �
 ```
 
 - 空 `input` → 返回空 `items`（**不是错误**：输入框空着时没有补全很正常）。
-- 板侧：查归属 → `host.query{op:"suggest.list"}` → 等回执 → 翻译。
+- 板侧：查归属 → `host.query{op:"suggest.list"}` → 等回执 → 翻译。（**这条路径已砍，不要实现**：`host.query` 在代码里不存在。）
 - 错误码：`SESSION_NOT_FOUND`、`HOST_UNREACHABLE`、`CAPABILITY_MISSING`。
 
 #### B4 `queue.reorder` — 驱动 → 板
@@ -191,9 +193,9 @@ TUI 已经能走驱动形态（`SEELEX_TUI_HUB=1`），但 `tui.Dependencies` �
 
 | # | 层 | 文件 | 动作 |
 |---|---|---|---|
-| B1 | 契约 | `methods.go` + `control.go` | `host.query` / `host.query_result` / `suggest.list` / `queue.reorder` / `queue.recall` |
+| B1 | 契约 | `methods.go` + `control.go` | `host.query` / `host.query_result` / `suggest.list` / `queue.reorder` / `queue.recall` —— **前两个（`host.query` / `host.query_result`）已砍，不要实现**；`methods.go` 里现在没有它们，43 个方法名里也不该出现它们 |
 | B2 | 网关 | `application/hub/server/control_rpc.go` | pending 表（`map[query_id]chan 结果`）+ 5s 超时 + 迟到丢弃 |
-| B3 | worker | `boot/sessiond_host.go` | 处理 `host.query`，按 `op` 分发，回 `host.query_result` |
+| B3 | worker | `boot/sessiond_host.go` | 处理 `host.query`，按 `op` 分发，回 `host.query_result` —— **已砍，不要实现**（`boot/sessiond_host.go` 里没有 `MethodHostQuery` 的 `case`） |
 | B4 | 驱动 | `driver/port` + `hubclient` + `boot` | 三条方法的端口/实现/适配 |
 | B5 | 版本 | `contract/hub/version.go` | 5 → 6，四处产物 + `scripts/version-surface-check.sh` |
 
@@ -203,7 +205,7 @@ TUI 已经能走驱动形态（`SEELEX_TUI_HUB=1`），但 `tui.Dependencies` �
    协议错误码是「13 个，不多不少」（`contract/hub/errors.go` 明确写死，且有判据）。
    选项：(a) 复用 `CAPABILITY_MISSING` + remedy 说明"队列里没有这一项"；
    (b) 扩第 14 个码并改判据。**我倾向 (a)**，但这是契约语义，得确认。
-2. **`host.query` 超时值 5s 是否要进 `limits`**。倾向写死常量并在文档记数，不新增配置口径。
+2. **`host.query` 超时值 5s 是否要进 `limits`**。（**已作废**：`host.query` 已被砍，这条不需要拍板。）倾向写死常量并在文档记数，不新增配置口径。
 3. **`switch_effort` 的 `level` 枚举由谁定义**。本稿定为 worker 侧裁决（板子只查非空），
    实现时若发现板子需要提前校验，得把枚举提到 `contract/`。
 

@@ -80,7 +80,7 @@ gui / tui / bot          前端层（只渲染）
 
 **阶段 3 · 读面（前端看子代理）**
 - 新增 driver→board 读方法，返回子代理树/明细；`board.state` 从会话级扩到能下钻
-  （分流见 §10.6：**列表走投影、详情走 `host.query`**）
+  （分流见 §10.6：**列表与详情都走索引投影 + `host.subsession.progress` 推送增量**；原文"详情走 `host.query`"**已砍（2026-11-02 决定），不要实现**）
 **判据**：TUI/GUI 在**驱动形态**下能显示子代理列表与详情，且不 import 实现层。
 
 **阶段 4 · 结果返回（子 → 父）**
@@ -120,7 +120,7 @@ bash scripts/version-surface-check.sh        # 必须「四个产物逐字相同
 
 ## 9. 开工前先读这 7 个文件
 
-0. `docs/2026-11-08-host-query-channel/README.md`（板 ↔ 宿主请求/回执通道设计，**本次隔离的关键机制**）
+0. `docs/2026-11-08-host-query-channel/README.md`（板 ↔ 宿主请求/回执通道设计——**已砍，仅历史稿：不要按它实现**）
 1. `boot/sessiond.go`（`SessiondOptions` / Role / ParentUPID / `--spec` 生命周期）
 2. `boot/sessiond_host.go`（宿主主循环与 `switch frame.Method` 分发，含 subsession 上报点 479/485）
 3. `boot/sessiond_teammate.go`（subsession 装配面：权限面 / 插件面 / 系统提示）
@@ -128,9 +128,13 @@ bash scripts/version-surface-check.sh        # 必须「四个产物逐字相同
 5. `application/hub/server/lru_rpc.go:280-305`（现 subsession 计数逻辑）
 6. `docs/2026-11-08-driver-control-methods/README.md`（前端四端口契约，注意它可能与本次隔离冲突）
 
-## 10. 板 ↔ 宿主 请求/回执通道（设计已定稿）
+## 10. 板 ↔ 宿主 请求/回执通道（**已被推翻，仅作历史稿**）
 
-**完整设计见 `docs/2026-11-08-host-query-channel/README.md`，本节只放执行时必须记住的部分。**
+> **⚠️ 这一整节已作废（2026-11-02 决定）**：`host.query` / `host.query_result` 已被砍，代码里不存在（`contract/hub/methods.go` 无 `MethodHostQuery`；`contract/**`、`application/hub/server/**`、`boot/**` 全无该字符串）。§10.3 的帧形状、§10.4 的 `target` 路由、§10.5 的超时/pending 纪律**都不要实现**。读面现状：**列表与详情都走索引投影 + `host.subsession.progress` 推送增量**（见 `docs/2026-11-09-subsession-dataflow/README.md` §1.1 / §6.4）；方法名总数以 `contract/hub/methods.go` 为唯一真相，现在 43 个（判据 `contract/hub/hub_test.go:364`）。
+>
+> 下面的原文保留只为记录"当初为什么这么设计、后来为什么不要它"。
+
+**完整设计见 `docs/2026-11-08-host-query-channel/README.md`（该文件同样已标为历史稿），本节只放执行时必须记住的部分。**
 
 ### 10.1 为什么非要有它
 
@@ -152,12 +156,12 @@ bash scripts/version-surface-check.sh        # 必须「四个产物逐字相同
 ### 10.3 帧形状
 
 ```jsonc
-// host.query（板 → 宿主）
+// host.query（板 → 宿主）——已砍，仅留档，不要实现
 {"query_id":"q-3f9a1c","session_id":"ws_xxx_1",
  "target":{"kind":"session"},      // 或 {"kind":"subsession","id":"wi-p4-tui-swap"}
  "op":"suggest.list","payload":{"input":"git "},"deadline_ms":5000}
 
-// host.query_result（宿主 → 板）
+// host.query_result（宿主 → 板）——已砍，仅留档，不要实现
 {"query_id":"q-3f9a1c","ok":true,"payload":{...}}
 {"query_id":"q-3f9a1c","ok":false,"code":"CAPABILITY_MISSING","message":"..."}
 ```
@@ -192,7 +196,7 @@ bash scripts/version-surface-check.sh        # 必须「四个产物逐字相同
 |---|---|---|
 | **写探针**（子进程上报进度） | **push 上行，不用 query** | 单向事实，不需要回答；塞进 pending 表会把它变成热点 |
 | **读面 · 有哪些子进程** | **板子索引投影**（子进程 `register` 时按 `parent_upid` 登记） | 列表有界可重放 → 典型投影条件 |
-| **读面 · 某子进程详情** | `host.query{op:"subagent.detail", target:subsession}` | 随步骤增长、需要参数 → 典型通道条件 |
+| **读面 · 某子进程详情** | **索引投影里的 `subsessions` 摘要 + `host.subsession.progress` 推送增量**（~~`host.query{op:"subagent.detail", target:subsession}`~~ —— **已砍（2026-11-02 决定），代码里不存在，不要实现**） | 投影有界可重放；增量已由 push 维护，没有需要一问一答的业务参数 |
 | **结果返回**（子 → 父） | **不经过 hub**，倾向「子写 store，父在子退出事件后读」 | hub 是网关不是数据总线；穿过去会让板子变中转站，还多出"板子挂了结果就丢"的故障面 |
 
 `op` 白名单首批：`suggest.list`（幂等）/ `queue.recall`（**不幂等**）/ `subagent.detail`（幂等）。

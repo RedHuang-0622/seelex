@@ -279,8 +279,10 @@ func (p SubsessionProgress) Key() string {
 
 // SubagentListParams 是 `execution.subagent_list`（驱动 → 板，纯读，幂等）的参数（§4.1）。
 //
-// 只按会话过滤，不接受"业务参数"：列表读的是索引投影（有界、可重放），
-// 随步骤增长的详情才走 `host.query{op:"subagent.detail"}`（§6.4 的分界线）。
+// 只按会话过滤，不接受"业务参数"：列表与详情读的是同一份索引投影（有界、可重放），
+// 摘要的增量由 `host.subsession.progress` 推送维护。
+// 旧稿曾写"随步骤增长的详情走 host.query 的 op subagent.detail"——那条通道已被砍（2026-11-02），
+// 代码里不存在，详情同样走这份投影，不要恢复。
 type SubagentListParams struct {
 	SessionID string `json:"session_id"`
 }
