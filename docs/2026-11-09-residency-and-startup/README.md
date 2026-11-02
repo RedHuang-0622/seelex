@@ -4,6 +4,8 @@
 > Supervisor 与进程级判据；GUI 本体仍是 mono，R1/R2 的 GUI 版本未通过——见 §5 P1。
 > P2 落了 board.shutdown(v7) + 级联收尾 + 关窗恒隐藏 + --exit-when-drained；P3 落了
 > hello build_id + 兼容矩阵 + 五产物构建（三处删除项因 P1 未完成而不能做）。判据原文见 §5）。
+> **P3 之后的搬迁已独立成施工图**：`board-migration-plan.md`（两条判据——"假想手机端 + 上级 dot
+> 必须能做什么"决定**搬不搬**；"领域 unit"决定**怎么切**，`boardunit` 只持有与路由、不含任何领域判据）。
 > 本文只写口径、改动面与判据，不含实现细节。
 > 目标读者：接手的开发者 / teammate。任何一行与代码不符时，**以代码为准并回来改本文**。
 > 上游文档：`docs/2026-11-08-subsession-isolation/HANDOFF.md`（目标拓扑）、
@@ -422,10 +424,28 @@ seelex（启动器 / supervisor，仅编排，不含业务）
   3. `seelex.exe` 还**不是** supervisor 入口：它与 TUI 同一份主程序（产物独立、行为相同）。
      真正"起 hub + host + 前端"的编排要等 `main.go` 改写。
 
-- [ ] **P3 之后（本轮范围外）**
-  `gui/bridge.go` 逐面换 `DriverPorts`；`main.go` 变 supervisor 入口；删三处开关/拓扑；
-  `gui/frontend/dist` 的"退出 Seelex"可见按钮；`--idle-exit`；`infra/supervisor/**`
-  独立包（import 门禁已就位，落地即被覆盖）。
+- [ ] **P3 之后（本轮范围外）** —— **已独立成施工图：`board-migration-plan.md`**
+
+  搬迁判据、逐端口判定与分批**只在施工图里写**（避免两处口径漂移），这里只留三条不可协商的边界：
+
+  1. **搬不搬**：由"假想手机端 + 上级 dot 必须能做什么"判定——35 个端口里 28 个过界
+     （6 个受限：凭据永不出主机）、**4 个永不过界**（`Completion`/`Submitter`/`Prompts`/`PerfReader`）。
+  2. **怎么切**：按**领域 unit**——`accountunit` / `sessionunit` / `policyunit` / `conversationunit` / …，
+     `boardunit` **只持有各 unit + 方法路由 + 在册/租约/收尾，不含任何领域判据**。
+     号池管理与会话管理**不得**在缺少自身领域模型封装的情况下撞进同一个 unit。
+  3. **失败了怎么办**：**关键模块**（板连接/兼容矩阵/承载/store/核心驱动端口）必须返回错误并
+     明确表示**不能运行**（点名缺什么、该升哪个产物）；**边缘模块**（补全/档位写/队列/工具记录/
+     媒体/日程/子代理面板）**兜底顶着并上报原因**，该面板退场、其余照常。
+     注：同一 unit 内可混合（如 `policyunit` 读关键、写边缘），此时必须分别暴露接口，不得用
+     一个"全有或全无"的窄接口把两者焊死。
+
+  分批（每批一个 unit 端到端，DoD 见施工图 §5）：B1 `boardunit` 分级契约 + `server/` 收窄为纯
+  transport（**零协议方法**）→ B2 `sessionunit`（首升 v8）→ B3 `policyunit` + `accountunit` →
+  B4 `conversationunit` + `workspaceunit` → B5 其余读面 unit → B6 收口（`split` 转缺省、
+  删三处开关 = 本表上方 P3 的删除项）。
+
+  另含（同属 P3 之后）：`main.go` 变 supervisor 入口；`gui/frontend/dist` 的"退出 Seelex"可见
+  按钮；`--idle-exit`；`infra/supervisor/**` 独立包（import 门禁已就位，落地即被覆盖）。
 
 ---
 

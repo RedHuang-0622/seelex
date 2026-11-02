@@ -133,6 +133,14 @@ go test ./test -run TestTUIHubSixPortsEndToEnd -v -count=1 = ok 0.811s（用例 
 
 ## 判据 5：剩下四个端口要补的线上方法（P6 待补协议）
 
+> **口径更正（先看这段再看下表）**：本节的方法清单与"16 条"是 **v6 时的快照**。
+> v7 起驱动→板为 **21 条**（新增 `board.shutdown`），`ProtoVersion` 为 **7**，
+> 权威数以 `contract/hub/methods.go` 与 `contract/hub/hub_test.go` 的计数断言为准。
+> 四个缺口的**收口计划、unit 归属与升版安排**见
+> `docs/2026-11-09-residency-and-startup/board-migration-plan.md`（B2/B3 两批覆盖
+> `queue.*` / `tool_record.board` / `policy.write`(=Effort) / `completion`）。
+> 本节表格保留为"当初为什么缺"的现场记录，**不再作为缺口清单的事实源**。
+
 **缺席是事实约束，不是设计偏好。** 查证方式：`contract/hub/methods.go` 里驱动的
 方法常量逐个列出（`Select-String -Path contract/hub/methods.go -Pattern 'Method[A-Za-z]+\s*=\s*"'`），
 驱动→板一共 16 条：
