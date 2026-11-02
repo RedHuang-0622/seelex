@@ -24,12 +24,19 @@ Application、Middle、Backend 或其它 store 领域实现。
 `<mainSessionID>-<subSessionID>.json`；JSON tag、schema version 与排序保持不变。
 本包不迁移或删除既有记录。
 
+`Record.Subsession`（`SubsessionStamp`）是**纯增量**：指针 + 全部 `omitempty`，老记录读回
+是 `nil`、新记录对老读侧是未知字段（`encoding/json` 默认忽略），因此 `SchemaVersion` 仍是 1。
+它**刻意不复用** `contract/hub.SubsessionIdentity`：落盘形状与协议载荷各自演进，
+改协议不该动已经躺在盘上的记录。
+
 ## 文件与函数
 
 - `record.go`：`Record`、`UnitRecord`、`WorktreeRecord`、`SchemaVersion`、`ErrNotFound`。
+- `subsession.go`：`SubsessionStamp`（子进程身份与 work item 的落盘那一格，`Record.Subsession` 可选嵌入）。
 - `store.go`：`Store.Write/Read/List/Delete/MarkTerminal` 与写侧 `Writer` 责任链。
 - `session_store.go`：`SessionStore` 与 `SessionRootResolver`，是生产读写的会话作用域入口。
 - `store_test.go`：路径/默认值、缺失/list/delete/terminal identity、writer chain。
+- `subsession_test.go`：subsession 落盘形状四条判据（往返 / 老记录 / nil 不落键 / omitempty）。
 
 ## 测试
 
@@ -76,3 +83,10 @@ go test ./store -run 'NodeSession|Subagent|UnitRecord' -count=1
 - `func (*recordingRecorder) List(string, string) ([]Record, error)`
 - `func (*recordingRecorder) Delete(string, string, string) error`
 - `func TestWriterChainOnlyFillsOwnFacts(t *testing.T)`
+
+### subsession_test.go
+
+- `func TestSubsessionStampRoundTrip(t *testing.T)` — TestSubsessionStampRoundTrip ①：写一份带 Subs stamp 的记录 → 读回来逐格相等。
+- `func TestLegacyRecordWithoutSubsessionStamp(t *testing.T)` — TestLegacyRecordWithoutSubsessionStamp ②：读一份**老**记录（无 subs stamp）→ 零值不报错。
+- `func TestNilSubsessionAbsentFromJSON(t *testing.T)` — TestNilSubsessionAbsentFromJSON ③：Subsession 为 nil 时序列化后 JSON 里**不出现**该键且能回读。
+- `func TestSubsessionStampOmitempty(t *testing.T)` — TestSubsessionStampOmitempty ④：字段都空时 omitempty 生效（空身份落成 `{}`）。

@@ -57,24 +57,29 @@ type UnitRecord struct {
 // Record 是单个子代理会话的持久化记录。
 // History/ContextJSON/StagesJSON/ResultJSON 均为可独立解析的 JSON 载荷，
 // 避免本包依赖 seelebridge/internal/model 或 seelexctx/snapshot。
+//
+// Subsession 是**可选嵌入块**（阶段 4 子进程身份）：指针 + 全部 omitempty，老记录读回 nil，
+// 因此 SchemaVersion 仍是 1；形状刻意不复用 `contract/hub.SubsessionIdentity`
+// （落盘形状与协议载荷分开演进，改协议不动数据文件）。
 type Record struct {
-	SchemaVersion int             `json:"schema_version"`
-	NodeID        string          `json:"node_id"`
-	SessionID     string          `json:"session_id"` // 子会话 ID（node-<hash>）/ teammate 的角色会话 ID
-	MainSessionID string          `json:"main_session_id"`
-	Goal          string          `json:"goal"`
-	Status        string          `json:"status"` // queued | running | done | failed
-	Unit          UnitRecord      `json:"unit,omitempty"`
-	Summary       string          `json:"summary,omitempty"`
-	Error         string          `json:"error,omitempty"`
-	History       []types.Message `json:"history"`
-	ContextJSON   []byte          `json:"context_json,omitempty"`
-	StagesJSON    []byte          `json:"stages_json,omitempty"`
-	ResultJSON    []byte          `json:"result_json,omitempty"`
-	Worktree      WorktreeRecord  `json:"worktree,omitempty"`
-	StartedAt     time.Time       `json:"started_at,omitempty"`
-	EndedAt       time.Time       `json:"ended_at,omitempty"`
-	UpdatedAt     time.Time       `json:"updated_at"`
+	SchemaVersion int              `json:"schema_version"`
+	NodeID        string           `json:"node_id"`
+	SessionID     string           `json:"session_id"` // 子会话 ID（node-<hash>）/ teammate 的角色会话 ID
+	MainSessionID string           `json:"main_session_id"`
+	Goal          string           `json:"goal"`
+	Status        string           `json:"status"` // queued | running | done | failed
+	Unit          UnitRecord       `json:"unit,omitempty"`
+	Subsession    *SubsessionStamp `json:"subsession,omitempty"` // 子进程身份与它那件活（可选嵌入，见 subsession.go）
+	Summary       string           `json:"summary,omitempty"`
+	Error         string           `json:"error,omitempty"`
+	History       []types.Message  `json:"history"`
+	ContextJSON   []byte           `json:"context_json,omitempty"`
+	StagesJSON    []byte           `json:"stages_json,omitempty"`
+	ResultJSON    []byte           `json:"result_json,omitempty"`
+	Worktree      WorktreeRecord   `json:"worktree,omitempty"`
+	StartedAt     time.Time        `json:"started_at,omitempty"`
+	EndedAt       time.Time        `json:"ended_at,omitempty"`
+	UpdatedAt     time.Time        `json:"updated_at"`
 }
 
 // ErrNotFound 表示子代理会话记录不存在。
