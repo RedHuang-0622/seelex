@@ -103,6 +103,15 @@ type HostOptions struct {
 	Out    io.Writer
 	ErrOut io.Writer
 	Now    func() time.Time
+	// Subsession 是本进程承载的子会话身份（**非空 = 本进程是父会话派生出来的子进程**）。
+	//
+	// 它随 `host.register` 的 `parent` 块上报：hub 用这一块把本连接挂到父会话名下的
+	// 归属链上（`application/hub/server/hostlink.go` 的 bindSubsessionHost）。缺了这一块，
+	// 本进程推进去的进度帧会被当成"给一个不存在的摘要"丢弃——生产者发了帧、板上 0 帧。
+	//
+	// 形状与父宿主 `host.subsession.spawned` 报出去的 `SubsessionIdentity` **同一份**：
+	// 两端对同一个子进程说的必须是同一句话（sub_id / role / kind / parent_upid）。
+	Subsession *contracthub.SubsessionIdentity
 }
 
 // SessiondHost 是一个已注册的会话宿主。
@@ -234,14 +243,36 @@ func (h *SessiondHost) Lease() contracthub.Lease {
 // register 申请写权（epoch=0 = 让 store 分配）。
 func (h *SessiondHost) register() (contracthub.Lease, hostRegisterReply, error) {
 	var result hostRegisterReply
-	if err := h.client.call(contracthub.MethodHostRegister,
-		map[string]any{"upid": h.upid}, &result); err != nil {
+	params := hostRegisterParams{UPID: h.upid}
+	// **子进程要报 parent 块**（wi-m2-progress-producer）：hub 只认这一块来把"这条
+	// 连接"挂到父会话名下的归属链上。没有它，hub 会把本连接当成一个**独立的父会话**
+	// （`hostOrigin` 走 `return hostSessionID` 那一支），于是本进程推进去的每一帧
+	// `host.subsession.progress` 都会按"找不到对应摘要"被丢弃——子进程真的跑完了
+	// 工具步，板上 0 帧。
+	if parent := h.opts.Subsession; parent != nil && !parent.IsZero() {
+		identity := *parent
+		if identity.PID <= 0 {
+			identity.PID = h.opts.PID
+		}
+		params.Parent = &identity
+	}
+	if err := h.client.call(contracthub.MethodHostRegister, params, &result); err != nil {
 		return contracthub.Lease{}, result, fmt.Errorf("boot: host.register 失败: %w", err)
 	}
 	if !result.Registered {
 		return contracthub.Lease{}, result, errors.New("boot: host.register 未授予写权（registered=false）")
 	}
 	return result.Lease, result, nil
+}
+
+// hostRegisterParams 是 `host.register` 的参数面（hub 侧同名私有类型的两端之一）。
+//
+// 单独写成一个结构体而不是自由 map：register 的载荷里有 `parent` 这一格是
+// "归属"的唯一入口，拼错一个键名的后果是"注册成功但归属丢失"——那正是本件要修的
+// 那个洞的形状（两边各自拼 map 就会漂）。
+type hostRegisterParams struct {
+	UPID   contracthub.UPID                `json:"upid"`
+	Parent *contracthub.SubsessionIdentity `json:"parent,omitempty"`
 }
 
 // hostRegisterReply 只取宿主关心的几格（其余是运维读数）。

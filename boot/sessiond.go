@@ -125,6 +125,63 @@ func mergeTeammateWiring(opts SessiondOptions, wiring TeammateWiring) SessiondOp
 	return opts
 }
 
+// subsessionIdentity 返回本进程的子会话身份（非 subsession = nil）。
+//
+// 四格全部取自**本进程自己的 argv/spec**，没有一格是从别处猜的：`sub_id` = 本进程
+// 承载的会话 ID（父宿主 spawned 时报的就是它）、`parent_upid` = 父宿主注册后的完整
+// UPID、`role` / `kind` = 本进程的装配口径。`work_item_id` 不在子进程手上——那是
+// 父宿主派活时的事实，hub 侧按"身份只并、非空才覆盖"（mergeSubsessionIdentity）
+// 保留父宿主报过的那一格，这里留空才是对的（编一个就是第二份事实）。
+//
+// `epoch` 同样留空：它由 hub 在 register 里分配，本进程在 register 那一刻还不知道
+// （hub 侧的投影取 lease.Epoch，不看这一格）。
+func (a *SessiondApp) subsessionIdentity() *contracthub.SubsessionIdentity {
+	if a == nil || a.opts.Role != SessiondRoleSubsession {
+		return nil
+	}
+	identity := contracthub.SubsessionIdentity{
+		SubID:      strings.TrimSpace(a.opts.SessionID),
+		Role:       strings.TrimSpace(a.opts.RoleName),
+		Kind:       strings.TrimSpace(a.opts.Kind),
+		ParentUPID: strings.TrimSpace(a.opts.ParentUPID),
+	}
+	if identity.SubID == "" || identity.ParentUPID == "" {
+		// 缺一格就不报：hub 会拒绝一个"parent 块缺 sub_id / parent_upid 不是 UPID.Key()"
+		// 的注册，而那时工具步与回合已经跑起来了——宁可注册成普通宿主（少一格归属），
+		// 也不要把启动变成"因为身份拼不出来而连不上板"。
+		return nil
+	}
+	if !upidKeyShaped(identity.ParentUPID) {
+		// 形状不对同样不报（与上一条同一个取向），但**要说一声**：这一格是本进程从
+		// argv/spec 抄下来的，抄错了必须看得见，否则"进度归不到父会话"会静默复发。
+		fmt.Fprintf(a.opts.ErrOut,
+			"[sessiond] --parent-upid=%q 不是 UPID.Key() 形态（`<sid>|e<epoch>|p<pid>|<started_at>` "+
+				"四段，见 contract/hub/identity.go 的 UPID.Key()）：register 不带 parent 块，"+
+				"本进程的进度帧会归不到父会话名下\n", identity.ParentUPID)
+		return nil
+	}
+	return &identity
+}
+
+// upidKeyShaped 判断字符串是不是 `UPID.Key()` 形态（`|` 分隔的四段，每段非空）。
+//
+// 为什么 boot 自己要判一次：hub 的 `decodeRegisterParent` 拿**第一段**当父会话 ID
+// （application/hub/server/lease.go `sessionIDOfUPIDKey`），段数不对就把整条
+// `host.register` 拒成 BAD_FRAME——注册失败 = 子进程根本连不上板。这里提前挡掉，
+// 让形状问题退化成"少一格归属"而不是"起不来"。判据与 hub 那一处逐字对齐（四段非空）。
+func upidKeyShaped(key string) bool {
+	segments := strings.Split(strings.TrimSpace(key), "|")
+	if len(segments) != 4 {
+		return false
+	}
+	for _, segment := range segments {
+		if strings.TrimSpace(segment) == "" {
+			return false
+		}
+	}
+	return true
+}
+
 // Serve 是宿主主循环：装配一个会话 → 连板注册 → 收 host.deliver 跑回合。
 //
 // 无窗口：这里不起任何前端（`boot.Run` 的 TUI/GUI 装配不参与）。
@@ -192,6 +249,11 @@ func (a *SessiondApp) Serve() error {
 		StartedAt:  a.opts.StartedAt,
 		Out:        a.opts.Out,
 		ErrOut:     a.opts.ErrOut,
+		// 子进程身份（wi-m2-progress-producer）：子会话进程在 register 时带 `parent` 块，
+		// hub 才认得出"这条连接是我父会话派出来的那一个"。不带，本进程推进去的每一帧
+		// 进度都会被当成"给一个不存在的摘要"丢弃（板上 0 帧的第二个原因）。
+		// 非 subsession 的宿主不填：顶层会话没有父，凭空造一个 parent 只会污染归属链。
+		Subsession: a.subsessionIdentity(),
 		// 心跳里的 busy 快照：后台作业在跑就声明 background_jobs（D14）。
 		// 它是**兜底**而不是主路：作业的起/止走 job.started / job.finished 事件
 		// （3 秒的短作业等不到 10s 一次的心跳，wi-p4-busy-durable）。
