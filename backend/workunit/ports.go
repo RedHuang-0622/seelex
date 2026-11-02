@@ -73,8 +73,15 @@ type RecordFace interface {
 	Clear(ctx context.Context, own Ownership, nodeID, sessionPath string) error
 }
 
-// SubsessionSpawner 是**起子进程端口**：把一个 subsession（subagent / teammate）真的拉成
-// 一个独立进程，而不是父进程里的一个 goroutine。
+// SubsessionSpawner 是**起子进程端口**：把一个 subsession 真的拉成一个独立进程，
+// 而不是父进程里的一个 goroutine。
+//
+// **只服务 teammate（作业型 worker）**：它的生命周期可能超出父回合（契约见 `Scene` 与
+// `KindTeammate`：现场与会话归 team 托管，`team_close` 才真正结束），所以要能独活、
+// 能被外部寻址、能单独收尸并留自己的时间线。**subagent 不走此端口**——它是父进程内的
+// 本地工具调用（一次调用、一次返回，生命周期不出父回合），进程边界对它只是开销
+// （起一个真 sessiond 要装配 runtime 并加载插件，实测 spawn→注册 300–700ms）。
+// 这条语义是产品决定（D9/D11），不是"还没接完"。
 //
 // 为什么它必须出声在契约包、实现留在装配处：
 //   - "怎么起一个 `seelex-sessiond --role=subsession`"是一串**装配知识**——可执行文件在哪、
@@ -107,7 +114,16 @@ type SubsessionSpawnRequest struct {
 	// SubSessionID 是子会话的稳定标识（沿用 `<role>-<itemID>` 的既有约定）：
 	// 记录、看板、进程命名三处必须同一个键。
 	SubSessionID string
-	// Kind 是这一份子会话的层（KindSubagent / KindTeammate）：描述性标注，不是分支判据。
+	// Kind 是这一份子会话的层，**仅为记录/审计标注（`spawned`/`exited` 身份段的那一格），
+	// 永不作判据**：执行面不按它分支——"要不要委派"的判据只有两条（注入了端口 +
+	// 这一轮不是对话轮次），见 `runtime_subsession_spawner.go` 的 `delegateWorkerRound`。
+	//
+	// 值域里留着 `KindSubagent` 只为两件事，两件都不改变执行路径：今天唯一的生产者
+	// `workerSubsessionSpawnRequest` 硬编码 `KindTeammate`；板子下发
+	// `host.subsession.spawn` 时按 `SubsessionKinds()` 词表如实标注身份（`kindOf` 只把它
+	// 折成子进程的 `--kind` 字面量，子进程用它自校验，父侧不据此选路）。
+	// "subagent 也起进程"是**另一件事**（`runtime_subagent.go` 的进程内工具作业），
+	// 不是本字段的开关。
 	Kind Kind
 	// RoleName 是角色名（teammate 的角色；subagent 的节点名）。
 	RoleName string

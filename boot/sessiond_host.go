@@ -687,7 +687,9 @@ func (h *SessiondHost) subsessionSpawner() *SubsessionSpawner {
 // spawnSubsession 处理一条 `host.subsession.spawn` 命令。
 //
 // 判据三条：
-//  1. 本进程没接子进程面 = 不委派（默认关）：**显式记一行**，不假装受理；
+//  1. 本进程没接子进程面 = 不委派（**开着是缺省，见 `subsessionProcessEnabled`**：这里
+//     spawner==nil 只有两种来由——显式 `SEELEX_SUBSESSION_PROCESS=0` 关掉了，或本进程
+//     没有装配 Runtime 装配面。两种都不是"默认关"）：**显式记一行**，不假装受理；
 //  2. `session_id` 必须是本进程承载的那个会话（一会话一进程：别人的活不许在这个进程里起）；
 //  3. 起进程失败 = 如实记原文（板子的 SUBSESSION_LIMIT 只是预算，"起不来"是另一回事）。
 //
@@ -698,7 +700,7 @@ func (h *SessiondHost) spawnSubsession(params contracthub.HostSubsessionSpawnPar
 	spawner := h.subsessionSpawner()
 	if spawner == nil {
 		fmt.Fprintf(h.opts.ErrOut,
-			"[sessiond] host.subsession.spawn(sub=%s) 未受理：本进程没有接子进程面（%s=1 才委派）\n",
+			"[sessiond] host.subsession.spawn(sub=%s) 未受理：本进程没有接子进程面（%s 缺省为开，此处为未装配或已显式关闭）\n",
 			subID, subsessionProcessEnv)
 		return
 	}

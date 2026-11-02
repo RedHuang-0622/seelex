@@ -32,9 +32,12 @@ package boot
 //     监控（`subsession_parentwatch.go`：子自己发现父没了就 drain 退出）。
 //     两道都不是"新机制"，是仓库里已有能力的接线；Job 不可用时回显与逐次 spawn 的
 //     告警会**明说**只剩第 ② 道与 drain/Shutdown，不假装收得住强杀。
-//  4. **默认就委派**（`wi-m5-default-on` 起）：只有显式 `SEELEX_SUBSESSION_PROCESS=0` 才关；
-//     装配点在 `sessiond.go` 的 `attachSubsessionSpawner`，没装上就整体回退进程内。
-//     （阶段 4 收口），打开它不再等于"起了进程但读不到结果"。
+//  4. **默认就委派**（`wi-m5-default-on` 起）：只有显式 `SEELEX_SUBSESSION_PROCESS=0` 才关
+//     （判据唯一一处：`sessiond.go` 的 `subsessionProcessEnabled`）。装配分两格，别混：
+//     **构造并安装**在本侧（`sessiond.go` 的 `attachSubsessionSpawner` →
+//     `install.SetSubsessionSpawner`），**注入引擎**在
+//     `backend/engine/assemble/runtime_deps.go` 的 `SetSubsessionSpawner`；任一处没接上就
+//     整体回退进程内。（阶段 4 收口）打开它不再等于"起了进程但读不到结果"。
 
 import (
 	"context"
@@ -56,14 +59,22 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-// subsessionProcessEnv 是"委派要不要真起进程"的开关（默认关）。
+// subsessionProcessEnv 是"委派要不要真起进程"的开关，**默认开**。
 //
-// 为什么默认关而不是默认开：**不再是"读不到结果"**——结果回读已接线（阶段 4 收口：
-// 父侧读回 `24ed01a0`、折进父回合 `f99b88bf`、交活 + 子自行退出 `80d6a606`），
-// `cmd.Wait()` 之后读回那份记录并折进父回合。开关同上：默认开、显式关生效
-// （装配面见 `sessiond.go` 的 `attachSubsessionSpawner`）；`ErrSubsessionReadbackUnavailable`
-// 只用于**真实现场**——端口没有入口（只做到 Spawn）、或端口上没有那条结果——不是
-// "这根线还没接"（口径同 `backend/engine/assemble/runtime_subsession_spawner.go` 的注释）。
+// 判据只有一处：`boot/sessiond.go` 的 `subsessionProcessEnabled`——未设 / 1 / true / on / yes
+// = 开，0 / false / off / no = 关（kill switch）。本文件只读这一项，不另立默认值。
+//
+// 为什么默认开：阶段 1–4 已把「交活 → 子真跑 → 子写终态 → 子自行退出 → 父读回」整链端到端
+// 验过（父侧读回 `24ed01a0`、折进父回合 `f99b88bf`、交活 + 子自行退出 `80d6a606`），
+// `cmd.Wait()` 之后读回那份记录并折进父回合；默认关等于把验过的东西藏着不用。
+//
+// 装配链有两格（注释里点错半格就会让人以为"没接"）：**构造并安装**在本侧
+// （`sessiond.go` 的 `attachSubsessionSpawner` → `install.SetSubsessionSpawner`），
+// **注入引擎**在 `backend/engine/assemble/runtime_deps.go` 的 `SetSubsessionSpawner`，
+// **委派判据**在 `runtime_subsession_spawner.go` 的 `delegateWorkerRound`（只看
+// "端口装了没" + "是不是对话轮次"，不含 Kind）。`ErrSubsessionReadbackUnavailable`
+// 只用于**真实现场**——端口没有入口（只做到 Spawn）、或端口上没有那条结果——
+// 不是"这根线还没接"。
 const subsessionProcessEnv = "SEELEX_SUBSESSION_PROCESS"
 
 // subsessionSpecDirName 是 `--spec` 临时文件在 `--state-dir` 下的落点目录。
