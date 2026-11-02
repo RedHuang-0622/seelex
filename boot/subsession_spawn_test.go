@@ -571,21 +571,21 @@ func TestSubsessionProcessSwitchGatesDelegation(t *testing.T) {
 	// 未设（默认）：不装端口 —— 执行面拿到 nil 就是原来那条进程内路径。
 	t.Setenv(subsessionProcessEnv, "")
 	port := &fakeSubsessionPort{}
-	if got := app.attachSubsessionSpawner(port); got != nil || port.installed != nil || port.calls != 0 {
+	if got := app.attachSubsessionSpawner(port, nil); got != nil || port.installed != nil || port.calls != 0 {
 		t.Fatalf("开关未设时必须不委派：spawner=%v installed=%v calls=%d", got, port.installed, port.calls)
 	}
 
 	// 设成 1：装上真进程 spawner（二进制探测走 SEELEX_SESSIOND_BIN）。
 	t.Setenv("SEELEX_SESSIOND_BIN", helper)
 	t.Setenv(subsessionProcessEnv, "1")
-	if got := app.attachSubsessionSpawner(port); got == nil || port.installed != got || port.calls != 1 {
+	if got := app.attachSubsessionSpawner(port, nil); got == nil || port.installed != got || port.calls != 1 {
 		t.Fatalf("开关=1 时必须装上端口：spawner=%v installed=%v calls=%d", got, port.installed, port.calls)
 	}
 
 	// 认字面量而不是"非空"：写成 true 不算开（多一种拼法就多一种"看起来开了"）。
 	port = &fakeSubsessionPort{}
 	t.Setenv(subsessionProcessEnv, "true")
-	if got := app.attachSubsessionSpawner(port); got != nil || port.installed != nil {
+	if got := app.attachSubsessionSpawner(port, nil); got != nil || port.installed != nil {
 		t.Fatalf("%s=true 不该算开（只认 1）", subsessionProcessEnv)
 	}
 }

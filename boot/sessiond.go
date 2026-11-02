@@ -222,7 +222,7 @@ func (a *SessiondApp) Serve() error {
 	// "本进程自己算不算一层"（SelfIsSubsession）：它决定子进程拿到的祖先层数
 	// （顶层 → 0、subsession → 1），并在 subsession 里让派生**早拒**
 	// （wi-m1d-depth：早拒与环境闸并存，不是替代）。
-	spawner := a.attachSubsessionSpawner(subsessionPortOf(assembly))
+	spawner := a.attachSubsessionSpawner(subsessionPortOf(assembly), subsessionLedgerOf(assembly))
 
 	// subsession 的装配面在这里**真的生效**（wi-p2-sub）：插件必须在本进程
 	// 定义过（未知名字显式拒绝，不静默当空集），技能目录接进会话提示词，
@@ -353,11 +353,30 @@ func subsessionProcessEnabled() bool {
 	return strings.TrimSpace(os.Getenv(subsessionProcessEnv)) == "1"
 }
 
+// subsessionLedgerOf 取父侧读结果要的那一格（`assembly.Store.WorkUnits`，会话作用域）。
+//
+// 装配产物缺席 = nil = **回读未接线**：`Wait()` 之后会如实报这一句（不静默当成功）。
+// 注意别把 typed nil 交出去（`(*storeworkunit.SessionStore)(nil)` 装进接口不等于 nil），
+// 所以先取到具体指针、判空之后再返回。
+func subsessionLedgerOf(assembly *SessionAssembly) SubsessionRecordLedger {
+	if assembly == nil || assembly.Store == nil || assembly.Store.Stores == nil {
+		return nil
+	}
+	ledger := assembly.Store.WorkUnits
+	if ledger == nil {
+		return nil
+	}
+	return ledger
+}
+
 // attachSubsessionSpawner 按环境开关装配"真进程"委派面（nil = 不委派 = 走进程内原路）。
 //
 // 开关只读一次环境，装配回显一行——"这次到底开没开"必须是一条人能看见的事实，
 // 而不是要人去翻代码或猜默认值。
-func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable) *SubsessionSpawner {
+//
+// `ledger` 是父侧读结果的坐标面（阶段 4 父侧）：给了就在 `Wait()` 之后读子进程那条记录，
+// 没给就如实报"回读未接线"。两条都不许静默。
+func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable, ledger SubsessionRecordLedger) *SubsessionSpawner {
 	if !subsessionProcessEnabled() {
 		fmt.Fprintf(a.opts.Out,
 			"子进程委派：关闭（%s 未设或不为 1）——teammate 派活仍走进程内原路\n", subsessionProcessEnv)
@@ -372,7 +391,9 @@ func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable)
 		// 本进程自己是不是一层：来自 argv 的 --role（装配时就知道），不从环境推测。
 		// 它决定"子进程的祖先层数"要不要 +1（见 childEnv）与派生早拒（见 start）。
 		SelfIsSubsession: a.opts.Role == SessiondRoleSubsession,
-		Out:              a.opts.Out, ErrOut: a.opts.ErrOut,
+		// 父侧读结果（阶段 4 父侧）：子进程写的是同一棵树，父在 `Wait()` 之后读它。
+		WorkUnits: ledger,
+		Out:       a.opts.Out, ErrOut: a.opts.ErrOut,
 	})
 	if err != nil {
 		// 不静默降级成"进程内"：开了开关却起不了进程，"以为已委派"的人必须看得见。
@@ -382,9 +403,21 @@ func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable)
 	}
 	install.SetSubsessionSpawner(spawner)
 	fmt.Fprintf(a.opts.Out,
-		"子进程委派：开启（%s=1）——teammate 派活起真进程（结果回读阶段 4 未接线，零退出会如实报未接线）\n",
-		subsessionProcessEnv)
+		"子进程委派：开启（%s=1）——teammate 派活起真进程；结果回读在 Wait() 之后（%s）\n",
+		subsessionProcessEnv, subsessionReadbackFace(ledger != nil))
 	return spawner
+}
+
+// subsessionReadbackFace 是"结果回读接没接上"的那一句回显（纯函数，判据可测）。
+//
+// 接上了也不吹牛：本项只把**盘上那份事实**读出来（读/补写/补终态三种处置 + 环境故障分开报），
+// 把它并进父回合结果要走 backend/engine/assemble 的委派分支——那是另一件活。
+func subsessionReadbackFace(wired bool) string {
+	if wired {
+		return "已接上会话记录存储：终态原样读 / 未收口补终态 / 没写补写最小终态；" +
+			"存储读不动按环境故障单独报（父回合结果的并入不在本件）"
+	}
+	return "未接线：本进程没有会话记录存储，子退出后读不到结果（如实报未接线，不当成功）"
 }
 
 // wireJobReporter 把作业生命周期接到宿主的**唯一上报口**（host.append → job.started /

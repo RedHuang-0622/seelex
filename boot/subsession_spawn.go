@@ -157,6 +157,15 @@ type SubsessionSpawnerOptions struct {
 	// 环境里那一项只回答"我有几层祖先"，回答不了"我自己算不算一层"。
 	SelfIsSubsession bool
 
+	// WorkUnits 是**父侧读结果**要的那一格（阶段 4 父侧，wi-m4-parent-read）：
+	// 会话作用域的 node 记录面（`assembly.Store.WorkUnits`，与子进程写的是同一棵树）。
+	//
+	// 为什么要走到选项上而不是留个未导出的 attach：读结果的坐标（项目键 + 主会话 ID）
+	// 是在 `start()` 里跟父身份一起定下来的，装配面（含 `test/` 那条真进程基座）
+	// 没有别的口子把它交进来。nil = 不接线：`Wait()` 之后的回读会**如实报"未接线"**，
+	// 不静默当成功（静默的后果是把"没读到结果"读成"这一轮没正文"）。
+	WorkUnits SubsessionRecordLedger
+
 	// Parent / Reports 是**父身份与上报口**（wi-m1c-reap）：给了就在装配时接上。
 	//
 	// 为什么放进选项而不是留一个未导出的 attach：`Spawn` / `SpawnCommand` 的前置条件
@@ -182,7 +191,12 @@ type SubsessionSpawner struct {
 	parent  contracthub.UPID
 	reports SubsessionReports
 	live    map[int]*subsessionProcess
-	seq     int
+	// readbacks 是**子退出后读到的那一份结果**（按 sub_id 索引，最后一次为准）。
+	// 存在的理由：`SpawnCommand` 那条路是 fire-and-forget（`go process.Wait()`），
+	// 句柄当场就丢了——没有这一格，那条路上父读到的结果只剩回显里的一行字，谁也取不到。
+	// 有界性：键是 sub_id（一次派工一个），同一进程里的派工数量远小于任何值得担心的量级。
+	readbacks map[string]subsessionReadback
+	seq       int
 	// tree 是**父持有的 Job**：父被强杀时由操作系统关句柄（KILL_ON_JOB_CLOSE）
 	// 带走 Job 里剩下的进程。它必须留在父这边——交给子进程的 Job 做不到"父死子亡"。
 	tree *security.ProcessTree
@@ -223,12 +237,22 @@ func NewSubsessionSpawner(opts SubsessionSpawnerOptions) (*SubsessionSpawner, er
 	if opts.Now == nil {
 		opts.Now = func() time.Time { return time.Now().UTC() }
 	}
+	// **回显写者必须串行**：同一个 Writer 既接父侧逐条回显，又接子进程的 stderr
+	// （`command.Stderr = opts.ErrOut`，os/exec 在**另一个 goroutine** 里往它写）。
+	// `*bytes.Buffer` 一类写者不是并发安全的：两个写者交错会把已写下的行**丢掉**
+	// （实测：`收尸面退化` 那行偶发整行消失，`-race` 直接报 DATA RACE——
+	// `TestSubsessionDegradedSpawnSaysSo` 因此长期随机红）。
+	// 一把锁串起 Out/ErrOut 两个适配器：用例常把同一个缓冲同时接给两者。
+	echo := &sync.Mutex{}
+	opts.Out = lockedWriter{mu: echo, inner: opts.Out}
+	opts.ErrOut = lockedWriter{mu: echo, inner: opts.ErrOut}
 	// 退化不是错误（受限环境/组策略下建不出 Job 也得能起子进程），但**必须**在回显里
 	// 说清：那样父被强杀就没有 OS 级兜底，只剩子侧父存活监控与 drain/Shutdown 两条路。
 	tree := security.NewProcessTree()
 	spawner := &SubsessionSpawner{
 		opts:        opts,
 		live:        make(map[int]*subsessionProcess),
+		readbacks:   make(map[string]subsessionReadback),
 		tree:        tree,
 		jobBackstop: subsessionJobBackstop(runtime.GOOS, tree.Degraded()),
 	}
@@ -259,6 +283,29 @@ func subsessionReapingFace(goos string, degraded bool) string {
 	}
 	return "退化：Job 不可用（非 Windows 或建不出来）——父被强杀时**没有** OS 级兜底，" +
 		"只剩子侧父存活监控（轮询，有延迟）与 drain/Shutdown 两条路"
+}
+
+// lockedWriter 把每一次写串行化（一把共享锁可串起多个目标）。
+//
+// 为什么需要它：spawner 的回显面有**两个写者**——父侧逐条打印（本 goroutine），以及
+// os/exec 为子进程 stderr 起的拷贝 goroutine（`command.Stderr = opts.ErrOut`）。
+// 写者不是并发安全的类型（用例里的 `*bytes.Buffer`）时，交错会丢行：
+// 现场表现是"父该说的那句话整行不见了"，查起来完全不像并发问题。
+type lockedWriter struct {
+	mu    *sync.Mutex
+	inner io.Writer
+}
+
+func (w lockedWriter) Write(p []byte) (int, error) {
+	if w.inner == nil {
+		return len(p), nil
+	}
+	if w.mu == nil {
+		return w.inner.Write(p)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.inner.Write(p)
 }
 
 // resolveSessiondBinary 按"显式 → 环境变量 → 同目录"探测会话宿主的可执行文件。
@@ -427,6 +474,10 @@ func (s *SubsessionSpawner) start(subID string, who subsessionWho, spec []byte, 
 	process := &subsessionProcess{
 		cmd: command, pid: command.Process.Pid, subID: subID, specPath: specPath, identity: identity,
 		report: reports, done: make(chan struct{}), spawner: s, out: s.opts.Out, errOut: s.opts.ErrOut,
+		// 父侧回读的坐标系在**起进程这一刻**就定下来（与 argv 里那几个键同源）：
+		// 之后再改（换工作区/换父身份）也不该把这一条读到他处去。
+		readback: s.readbackPlanFor(parent),
+		now:      s.opts.Now,
 	}
 	s.track(process)
 	// 身份不全时**如实说一句**：空着的那几格是"派工现场没给"，不是"报了 0"。
@@ -727,11 +778,16 @@ type subsessionProcess struct {
 	report   SubsessionReports
 	out      io.Writer
 	errOut   io.Writer
+	// readback 是**父侧读结果**的坐标系（起进程那一刻定下，见 start），
+	// result 是 `Wait()` 之后读到的那一份（`Wait()` 之前为零值 = 现场 `live` = 没读）。
+	readback subsessionReadbackPlan
+	now      func() time.Time
 
 	waitOnce sync.Once
 	killOnce sync.Once
 	mu       sync.Mutex
 	exit     workunit.SubsessionExit
+	result   subsessionReadback
 	killWhy  string
 	done     chan struct{}
 }
@@ -770,6 +826,24 @@ func (p *subsessionProcess) Wait() workunit.SubsessionExit {
 		p.exit = exit
 		p.mu.Unlock()
 
+		// ── 阶段 4 父侧（wi-m4-parent-read）：**唯一读点** ──────────────────────
+		//
+		// `p.cmd.Wait()` 刚返回 = "子已死"的唯一事实。记录文件是原子替换的
+		// （`store/workunit/store.go:70`），此刻读到的必然是一份完整 JSON。
+		// 键用**子进程自己那个**（`--session-id` = `p.subID` = `SubSessionID`），
+		// 不是 `RoleSessionID`——为什么、怎么钉住的见 subsession_readback.go 的头注。
+		//
+		// 时序也在这里：读发生在 `ReportSubsessionExited` **之前**（§2.3 的顺序），
+		// 而且只在这个 once 里读一次（`Wait` 幂等，重复 Wait 不会再读一遍）。
+		readback := p.readback.read(p.subID, exit, p.clock())
+		p.mu.Lock()
+		p.result = readback
+		p.mu.Unlock()
+		readback.report(p.out, p.errOut)
+		if p.spawner != nil {
+			p.spawner.rememberReadback(readback)
+		}
+
 		// spec 的清理：teammate 由子进程"读完即删"，但 subagent 那条路不读 spec
 		// （resolveTeammateWiring 只对 teammate 生效）——不在这儿兜一把，
 		// 提示词与权限就会留在盘上。删不掉不算失败（子是零退出还是崩了都要删）。
@@ -805,6 +879,73 @@ func (p *subsessionProcess) Exit() workunit.SubsessionExit {
 		exit.ExitCode = -1
 	}
 	return exit
+}
+
+// Readback 取"子退出后父读到的那一份结果"（阶段 4 父侧）。
+//
+// `Wait()` 之前调用返回的是**现场 `live`**（Scene 零值 = 没读）：子还活着时唯一的正确
+// 处理就是不读，这里不拿盘上那份 `running` 假装结论。`Wait()` 之后重复调用返回同一份
+// （读只发生在 `waitOnce` 里一次）。
+func (p *subsessionProcess) Readback() subsessionReadback {
+	if p == nil {
+		return subsessionReadback{}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.result
+}
+
+// clock 取可注入的时刻源（零值 = 当前时刻；用例要钉时刻才注入）。
+func (p *subsessionProcess) clock() time.Time {
+	if p == nil || p.now == nil {
+		return time.Now().UTC()
+	}
+	return p.now()
+}
+
+// ReadbackOf 取某个 sub_id 在子退出后读到的那一份结果（第二返回值 = 还没读到）。
+//
+// 与 `(*subsessionProcess).Readback()` 的分工：`Spawn` 那条路的调用方手上还有句柄，
+// 走句柄；`SpawnCommand` 那条路是 fire-and-forget（`go process.Wait()`），句柄当场丢掉，
+// 结果只能从这里取。
+func (s *SubsessionSpawner) ReadbackOf(subID string) (subsessionReadback, bool) {
+	if s == nil {
+		return subsessionReadback{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	readback, ok := s.readbacks[strings.TrimSpace(subID)]
+	return readback, ok
+}
+
+// rememberReadback 记下一条回读结果（按 sub_id 覆盖：同一个 sub_id 的派工以最后一次为准）。
+func (s *SubsessionSpawner) rememberReadback(readback subsessionReadback) {
+	if s == nil || strings.TrimSpace(readback.SubID) == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.readbacks == nil {
+		s.readbacks = make(map[string]subsessionReadback)
+	}
+	s.readbacks[readback.SubID] = readback
+	s.mu.Unlock()
+}
+
+// readbackPlanFor 折出"父读哪一份"的坐标（唯一一处）。
+//
+// 两个来源都跟子进程那侧同一个：
+//   - 项目键 = `WorkUnits.ProjectID()`（子进程写时也是这一格）；
+//   - 主会话 ID = `--parent-upid` 的第一段（子进程用同一个函数折，见
+//     `mainSessionIDFromUPID`；两边同函数同输入，所以必然指同一个目录）。
+func (s *SubsessionSpawner) readbackPlanFor(parent contracthub.UPID) subsessionReadbackPlan {
+	plan := subsessionReadbackPlan{
+		Ledger:        s.opts.WorkUnits,
+		MainSessionID: mainSessionIDFromUPID(parent.Key()),
+	}
+	if plan.Ledger != nil {
+		plan.ProjectID = plan.Ledger.ProjectID()
+	}
+	return plan
 }
 
 // Kill 终止子进程（幂等；已退出 = 无可终止，返回 nil）。
