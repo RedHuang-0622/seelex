@@ -72,11 +72,12 @@ gui / tui / bot          前端层（只渲染）
 **阶段 2 · 写探针（子 → hub 上行）**
 - 现扩 `host.subsession.spawned/exited` 的载荷：必须带 **子进程身份**（pid / role / parent_upid / work item id），
   而不只是现在的 `SubsessionCount ± delta`
-- 新增子进程进度上报方法（工具事件、状态、产物）
+- 新增子进程进度上报方法（工具事件、状态、产物）——**走 push，不要用 query**（见 §10.6）
 **判据**：hub 侧能回答"某会话下有哪些子进程、各自在干什么"。
 
 **阶段 3 · 读面（前端看子代理）**
 - 新增 driver→board 读方法，返回子代理树/明细；`board.state` 从会话级扩到能下钻
+  （分流见 §10.6：**列表走投影、详情走 `host.query`**）
 **判据**：TUI/GUI 在**驱动形态**下能显示子代理列表与详情，且不 import 实现层。
 
 **阶段 4 · 结果返回（子 → 父）**
@@ -114,11 +115,82 @@ bash scripts/build-dev.sh
 bash scripts/version-surface-check.sh        # 必须「四个产物逐字相同」
 ```
 
-## 9. 开工前先读这 6 个文件
+## 9. 开工前先读这 7 个文件
 
+0. `docs/2026-11-08-host-query-channel/README.md`（板 ↔ 宿主请求/回执通道设计，**本次隔离的关键机制**）
 1. `boot/sessiond.go`（`SessiondOptions` / Role / ParentUPID / `--spec` 生命周期）
 2. `boot/sessiond_host.go`（宿主主循环与 `switch frame.Method` 分发，含 subsession 上报点 479/485）
 3. `boot/sessiond_teammate.go`（subsession 装配面：权限面 / 插件面 / 系统提示）
 4. `application/hub/server/hostlink.go`（`sendHostFrame`：会话 → worker 的唯一归属解析）
 5. `application/hub/server/lru_rpc.go:280-305`（现 subsession 计数逻辑）
 6. `docs/2026-11-08-driver-control-methods/README.md`（前端四端口契约，注意它可能与本次隔离冲突）
+
+## 10. 板 ↔ 宿主 请求/回执通道（设计已定稿）
+
+**完整设计见 `docs/2026-11-08-host-query-channel/README.md`，本节只放执行时必须记住的部分。**
+
+### 10.1 为什么非要有它
+
+两条现有路径都落不进去：
+
+- `host.deliver` / `interrupt` / `resolve` / `drain` / `kill` 全是**只发不等**（`sendHostFrame` 只回 `*ProtocolError`）——
+  拿不到返回值。
+- `session.snapshot` / `session.history` 靠板子持有投影——只对**可重放、有界、无参数**的状态成立。
+  `protocol.Snapshot`（`contract/protocol/state.go:15-37`）里没有 `ToolRecordBoard`，也没有子代理维度。
+
+### 10.2 边界准则（先背下来，否则一切退化成一问一答）
+
+> **状态走投影，问答走通道，历史走存储。**
+
+- 投影条件（三条同时成立）：可重放、大小有界、无业务参数
+- 通道条件（至少一条）：带业务参数 / 一次性副作用 / 数据量随输入变化
+- 两者都不许：要跨会话聚合或要历史全量 → 走 `store/*` 存储读面
+
+### 10.3 帧形状
+
+```jsonc
+// host.query（板 → 宿主）
+{"query_id":"q-3f9a1c","session_id":"ws_xxx_1",
+ "target":{"kind":"session"},      // 或 {"kind":"subsession","id":"wi-p4-tui-swap"}
+ "op":"suggest.list","payload":{"input":"git "},"deadline_ms":5000}
+
+// host.query_result（宿主 → 板）
+{"query_id":"q-3f9a1c","ok":true,"payload":{...}}
+{"query_id":"q-3f9a1c","ok":false,"code":"CAPABILITY_MISSING","message":"..."}
+```
+
+- `query_id` **由板生成**（`crypto/rand`，与既有帧 id 同法），宿主不得自造——否则并发查询会串。
+- `code` 只能取 13 个协议错误码之一，**不扩表**；宿主内部异常折成 `CAPABILITY_MISSING`，细节进日志不上线。
+- `payload` 是 `op` 的私有形状，**板子不解释**，只透传。
+
+### 10.4 路由与归属（越权防线）
+
+- `target.kind = session`（缺省）→ 该会话的 sessiond
+- `target.kind = subsession` → 该会话下的子进程（按 `parent_upid` 匹配）
+
+板子在转发前**必须**校验：`session_id` 归属发起查询的驱动，且 `target.subsession.id` 确实是它的子进程。
+不匹配一律回 `SESSION_NOT_FOUND`（**不要用 `SURFACE_MISMATCH`**，那个码的语义是驱动类型不符）。
+
+### 10.5 生命周期纪律
+
+| 事项 | 规则 |
+|---|---|
+| 超时 | 默认 5s，`deadline_ms` 可调但**上限 30s** |
+| 超时后 | 回 `HOST_UNREACHABLE` + 清 pending |
+| **迟到回执** | **丢弃 + 记一行日志，不得重放**（重放会让驱动看到"先失败后成功"的错觉） |
+| 宿主死亡 | 该宿主名下所有 pending 一次性失败，**不自动重投** |
+| 宿主重启 | 查询不跨重启重放；只给"至多一次"语义 |
+| 背压 | 每连接 pending ≤ 64，超限直接拒（本地码 `LocalCodeTooManyQueries`），**排队比拒绝更糟** |
+| 帧大小 | `payload` ≤ 256 KiB |
+
+### 10.6 三条线各走哪条路（**最容易做错的地方**）
+
+| 线 | 走什么 | 为什么 |
+|---|---|---|
+| **写探针**（子进程上报进度） | **push 上行，不用 query** | 单向事实，不需要回答；塞进 pending 表会把它变成热点 |
+| **读面 · 有哪些子进程** | **板子索引投影**（子进程 `register` 时按 `parent_upid` 登记） | 列表有界可重放 → 典型投影条件 |
+| **读面 · 某子进程详情** | `host.query{op:"subagent.detail", target:subsession}` | 随步骤增长、需要参数 → 典型通道条件 |
+| **结果返回**（子 → 父） | **不经过 hub**，倾向「子写 store，父在子退出事件后读」 | hub 是网关不是数据总线；穿过去会让板子变中转站，还多出"板子挂了结果就丢"的故障面 |
+
+`op` 白名单首批：`suggest.list`（幂等）/ `queue.recall`（**不幂等**）/ `subagent.detail`（幂等）。
+未知 `op` 必须显式拒绝，不得回空结果。
