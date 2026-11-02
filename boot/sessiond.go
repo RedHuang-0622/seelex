@@ -200,6 +200,10 @@ func (a *SessiondApp) Serve() error {
 			if err := a.wireJobReporter(host, assembly); err != nil {
 				return err
 			}
+			// 子进程进度上报点（wi-m2-progress-emit）：装配面已经注入了工具活动回调
+			// （RunSessionAssembly），这里把帧的去处（宿主上报口）接上——没有这一行，
+			// 回调产出的帧只会被丢掉并记一行"未接上报口"。
+			a.wireSubsessionProgress(host, assembly)
 			// 审批事实的上报口：与作业同一时机接线（注册后 = 管道已就绪），
 			// 但它走的是 broker 的**叠加**观察面，不占 GUI 记账的槽位。
 			return a.wireApprovalReporter(host, assembly)
@@ -335,6 +339,30 @@ func (a *SessiondApp) wireJobReporter(host *SessiondHost, assembly *SessionAssem
 		report(event.Handle, event.Kind, event.Title, true)
 	}
 	return nil
+}
+
+// wireSubsessionProgress 把子进程进度上报器接到宿主上报口（wi-m2-progress-emit）。
+//
+// 两件事都在这儿定：
+//  1. 日志口换成宿主的 ErrOut（装配那一刻 RunSessionAssembly 没有输出口）；
+//  2. 只给 **subsession** 接上报口。帧的 `sub_id` 必须是板子索引里那条子进程摘要的键，
+//     而顶层会话（role=session）的 session_id 不是子进程摘要——发出去每一帧都会被 hub
+//     按"找不到对应摘要"丢弃并写一行日志，那是拿别人的日志刷自己的白屏。于是显式
+//     `Disable` 并留下原因，而不是让它默默发垃圾帧。
+//
+// 不返回 error：接线本身不做 I/O，真正会上报失败的是之后的每一帧（那里逐帧记一行）。
+func (a *SessiondApp) wireSubsessionProgress(host subsessionProgressSender, assembly *SessionAssembly) {
+	if assembly == nil || assembly.Progress == nil {
+		return
+	}
+	assembly.Progress.SetOutput(a.opts.ErrOut)
+	if a.opts.Role != SessiondRoleSubsession {
+		assembly.Progress.Disable(fmt.Sprintf(
+			"本进程 role=%s（进度只由子进程上报：sub_id 必须与父宿主 spawned 报的那个键逐字相同）",
+			a.opts.Role))
+		return
+	}
+	assembly.Progress.Attach(host)
 }
 
 // Shutdown 释放装配期资源（幂等）：宿主先收尾（drained/deregister），再关装配。

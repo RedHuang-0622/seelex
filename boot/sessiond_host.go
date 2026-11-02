@@ -508,6 +508,28 @@ func (h *SessiondHost) ReportSubsessionExited(identity contracthub.SubsessionIde
 	return h.reportSubsession(contracthub.MethodHostSubsessionExit, identity)
 }
 
+// ReportSubsessionProgress 上报一帧子进程进度（`host.subsession.progress`，单向 push）。
+//
+// 与 `spawned` / `exited` 同族（本方法就紧挨着它们），但**三处不同**：
+//  1. 不进 `host.append`：进度是高频小事件，落点是板子索引行里的可选摘要（§6.3），
+//     走时间线会把事件库撑爆；
+//  2. 载荷就是契约里的 `SubsessionProgress` 本身（hub 侧 decode 同一个类型、同一个
+//     `Validate`），不再有第二份形状；
+//  3. **没有业务回执**：帧级 result 只为"收到了/真改了/是重投"三件事，发送方不需要它。
+//
+// 错误原样交回给调用方（`SubsessionProgressReporter`）：它把失败记成一行可 grep 的日志
+// 并继续跑。本方法**不改写也不吞**错误——"吞掉"就等于让失败不可观测，"就地 panic/退出"
+// 就等于让一次推送失败拖垮整个子进程回合。
+func (h *SessiondHost) ReportSubsessionProgress(progress contracthub.SubsessionProgress) error {
+	if h == nil || h.client == nil {
+		return ErrHostStopped
+	}
+	if err := progress.Validate(); err != nil {
+		return err
+	}
+	return h.client.call(contracthub.MethodHostSubsessionProgress, progress, nil)
+}
+
 // reportSubsession 是两个上报点的**唯一 encode 处**（方法名不同，载荷同一份）。
 //
 // 身份段形状非法时**不让整条事实消失**：降级成"未上报身份"照旧发（hub 侧对同一情形

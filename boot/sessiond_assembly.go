@@ -44,7 +44,11 @@ type SessionAssembly struct {
 	// Approval 是本会话的审批 broker（**同一个实例**也挂在 Application 上，
 	// 由 GUI 记账占着主观察槽位）。宿主上报口用它 AddObserver 追加自己的
 	// 观察面（wi-p5-approval-truth）：审批事实必须同时进 GUI 记账与 hub 记账。
-	Approval   *limitapproval.ApprovalBroker
+	Approval *limitapproval.ApprovalBroker
+	// Progress 是本进程的子进程进度上报器（wi-m2-progress-emit）：工具活动 →
+	// `host.subsession.progress`。**装配时就建、就注入**（见 RunSessionAssembly 里那一行），
+	// 上报口等宿主 register 之后再接（那一刻还没有连接，接早了只能接个空）。
+	Progress   *SubsessionProgressReporter
 	closeStack []func()
 }
 
@@ -123,6 +127,15 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	}
 	out.Runtime = runtime
 	out.closeStack = append(out.closeStack, runtime.Shutdown)
+	// 子进程进度上报点（wi-m2-progress-emit）：**装配面就把工具活动回调接上**。
+	//
+	// 这里是那条确证空洞的落点：全仓此前只有 `boot/app.go:434` 一处注入
+	// `SubagentToolCallback`，而隔离出来的子进程走的是本函数——它一处也没有注入，
+	// 于是子进程"没有任何工具活动来源"，`host.subsession.progress` 无话可报。
+	// 只调用既有接口（`Runtime.SetSubagentToolCallback` → `subagent.ToolEventState.SetCallback`），
+	// backend 一行不改；帧的形状与上限全在 subsession_progress.go。
+	out.Progress = NewSubsessionProgressReporter(sessionID, nil)
+	attachSubagentToolProgress(runtime, out.Progress)
 	// 强制打开多进程开关（D11）：档 B 的前提就是"每会话一进程共写同一数据根"，
 	// 一致性由 per-session lease + epoch 补上（D12），不靠数据根文件锁。
 	// 关着它的话，hub 先起就会把宿主锁在门外——那不是"更安全"，是"跑不起来"。
