@@ -364,3 +364,69 @@ application/hub/server/     只剩 transport：帧编解码、监听、写超时
 
 - 本文早期版本曾把「`host.query` / `host.query_result` 有契约无实现」列为"协议完整性债"。**该结论作废**：`contract/hub/methods.go` 里 `host.query` 命中 **0 处**，HANDOFF §10 整节已标注「已被推翻，仅作历史稿……代码里不存在，不要实现」。当时的误判来自读控制台乱码输出——**中文文档请用 read 工具读，不要用控制台打印后臆断**。
 - HANDOFF §3 的「`SessiondRoleSubsession|ParentUPID` 全仓只命中该文件自身」**已过时**：现在 `application/hub/server/hostlink.go`、`lease.go`、`lru_rpc.go` 均有 `ParentUPID` 处理（hub 侧从属登记已落）。仍成立的是"子进程未被真正拉起"。
+
+## 10. subagent 与 teammate 是两种产品语义（用户拍定）
+
+### 10.1 语义（本文的判据，不是实现细节）
+
+| | subagent | teammate |
+|---|---|---|
+| 产品语义 | **本地的工具调用**——一次调用、一次返回，生命周期不出父会话 | **一个持久的工作个体**，日后可能成为一个 dot 或其他节点的实体 |
+| 隔离形态 | 父进程内 **goroutine**（既有架构决策，保持不变） | **独立 `seelex-sessiond --role=subsession` 进程** |
+| 跨进程理由 | 无——工具调用不需要自己的身份、租约与被审计的时间线 | 有——它要能被外部节点寻址、能独活、能被单独收尸 |
+
+**这一条推翻了 HANDOFF §1 的概括**（原文写"把 subagent / teammate 都从 goroutine 改成独立进程"）。subagent 侧**不该**进程化：那会为一个"本地工具调用"凭空引入进程边界、租约、收尸与一份要同步的事实。
+
+### 10.2 代码现状：委派判据本来就不含 Kind（**语义已符合**）
+
+`backend/engine/assemble/runtime_subsession_spawner.go:80` 的 `delegateWorkerRound` 自述判据只有两条：
+
+```
+判据只有两条：注入了端口（spawner != nil）且这一轮不是对话轮次（DialogueOnly）。
+```
+
+而它挂在 `RunWorker`（teammate 作业）入口上；subagent 走的是 `backend/multiagent` 的进程内 goroutine + `SetSubagentToolCallback` 投影，**根本不经过这条分支**。所以：
+
+- **teammate**：`KindTeammate` → `RunWorker` → 注入 spawner 时委派成独立进程（阶段 1–4 已接线：结果回读 `24ed01a0`、折进父回合 `f99b88bf`、交活 + 子自行退出 `80d6a606`）；
+- **subagent**：进程内 goroutine，逐字节保持既有行为。
+
+结论：**"subagent 协程 / teammate 进程"这个产品语义，代码已经符合**，不需要新增隔离机制。HANDOFF 阶段 1–4 里"把 subagent 也进程化"那一半**应当撤销**，其余（teammate 侧）已就绪。
+
+### 10.3 但有三处"叙述失真"要修（自动化门禁抓不到的地方）
+
+| # | 位置 | 失真 | 应改为 |
+|---|---|---|---|
+| 1 | `backend/workunit/ports.go` `SubsessionSpawner` 注释 | 自述"把一个 subsession（**subagent / teammate**）真的拉成独立进程"——实际只有 teammate 走 | "只服务 teammate（作业型 worker）；subagent 是父进程内的本地工具调用，不走此端口" |
+| 2 | `backend/workunit/ports.go` `SubsessionSpawnRequest.Kind` | 值域含 `KindSubagent`，注释又写"描述性标注，**不是分支判据**"——注释在暗示一个不存在的能力 | 要么删掉 `KindSubagent` 值域，要么明确标注"仅为记录/审计标注，永不作判据" |
+| 3 | `boot/subsession_spawn.go` | 同文件两处矛盾：常量注释写"（**默认关**）"，纪律 4 写"**默认就委派**（`wi-m5-default-on` 起）：只有显式 `SEELEX_SUBSESSION_PROCESS=0` 才关" | 用代码定案后**只留一句**；`attachSubsessionSpawner` 这个名字在代码里已不存在（装配点改到 `runtime_deps.go:106`），文档里一并更正 |
+
+第 3 条**必须先定案**再动任何开关：默认开/关决定用户首次运行时 teammate 是进程还是协程，这是行为差异，不能靠读注释判断。
+
+### 10.4 议程修正（相对 §9.3）
+
+§9.3 的第 2 项"HANDOFF 阶段 1–4"**缩水**为：
+
+| 原估 | 修正后 | 量 |
+|---|---|---|
+| 阶段 1：真拉子进程 | 已就绪（`SubsessionSpawner` + 收尸 + Job/父存活双兜底） | 0 |
+| 阶段 2：写探针扩载荷 | 已有 `host.subsession.spawned/exited`（含 pid/role/parent_upid 的扩载荷是否已带，需按 §10.3 定案时一并核） | 小 |
+| 阶段 3：读面 | 已有 `execution.subagent_list` + `SessionEntry.subsessions` 投影 | 小 |
+| 阶段 4：结果返回 | 已就绪（`24ed01a0`/`f99b88bf`/`80d6a606`） | 0 |
+| **新增**：三处叙述失真 + 默认开关定案 | §10.3 | **小** |
+| **撤销**：把 subagent 进程化 | 与产品语义相反 | — |
+
+### 10.5 审美评估：决策是否保持了这个仓库的品味
+
+这个仓库的审美特殊之处：**它是"机器可判定的审美"**——`forwarding_boundary_test.go`（AST 查单行转发）、`owner_import_boundaries_test.go`（import 白名单）、`architecture_budget_test.go`（406 行预算）、`package_boundaries_test.go`。taste 不靠 review 口头相传，而写成可执行断言。
+
+| 决策 | 判断 | 依据（code-aesthetics 规则） |
+|---|---|---|
+| lift & shift（复用既有 105 方法签名） | ✅ | "已有 API/工具能表达，就不要新造轮子" |
+| 按资源聚合协议（105 → 26–30） | ✅ | "不堆装饰"：不为每个方法造一条协议 |
+| 领域 unit 分层（boardunit 只持状态+路由） | ✅ **前提是 unit 持板侧状态** | "函数短小、单一职责"；若 unit 沦为纯转发则 ❌ |
+| subagent 协程 / teammate 进程 | ✅ | "**不做超前抽象**：等出现第二个真实用例再抽象"——本地工具调用不需要进程边界 |
+| 现状：三套端口并存（gui/tui/driver） | ❌ | "边界只有一处"被破坏；搬迁正是修它 |
+| 风险：为 dot 提前造协议 | ❌ 应避免 | "为假设中的未来设计接口，是给自己和后来者挖坑" |
+| 本轮发现：同文件注释自相矛盾 | ❌ 真实缺陷 | 见 §10.3 第 3 条 |
+
+**一条方法论**：自动化门禁只能抓结构违规（import、转发层、行数预算），抓不到**叙述失真**——注释说 A、判据做 B。后者只能靠人读，而它比前者更危险：读的人会以为知道了真相（本文档 §9.4 的 `host.query` 误判就是这样产生的）。
