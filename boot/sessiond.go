@@ -213,6 +213,13 @@ func (a *SessiondApp) Serve() error {
 		// 两个上报点（host.subsession.spawned / exited）也在同一次 attach 里接上。
 		host.attachSubsessions(spawner)
 	}
+	// 强杀路径的子侧兜底（wi-m1c-reap）：subsession 自己盯父进程，父没了就 drain 退出。
+	// 放在这里（而不是更早）：监控输出里那句"父 pid=…"与宿主回显同序；父若在这之前
+	// 就没了，子进程本来也连不上板、走的是另一条失败路。
+	if a.opts.Role == SessiondRoleSubsession {
+		stopParentWatch, _ := a.watchParentProcess()
+		defer stopParentWatch()
+	}
 	if rss, rssErr := readRSSBytes(); rssErr == nil {
 		fmt.Fprintf(a.opts.Out, "常驻 RSS：%.1fMB（装完一个 Service + 空会话）\n", float64(rss)/(1<<20))
 	} else {

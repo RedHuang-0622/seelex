@@ -19,6 +19,12 @@ package boot
 //  3. **不留孤儿**：每个句柄的 `Wait()` 一定被调（显式调用，或由 Shutdown 代劳）；
 //     父 Shutdown 先 Kill 全部活着的子进程，再用**有限 deadline** 等收尸。只 Kill 不
 //     Wait 会留僵尸进程，只 Wait 不 Kill 则收不了尸（子在等一个永远不会来的结束）。
+//     **强杀路径（wi-m1c-reap）**：父被 taskkill /F 时上面两条 Go 代码都不会执行，
+//     所以另有两道 OS 级/进程级兜底——① 父持有的 Job（`security.ProcessTree`，
+//     KILL_ON_JOB_CLOSE：父的句柄随父死关闭 → Job 里的子进程全被杀）；② 子侧父存活
+//     监控（`subsession_parentwatch.go`：子自己发现父没了就 drain 退出）。
+//     两道都不是"新机制"，是仓库里已有能力的接线；Job 不可用时回显与逐次 spawn 的
+//     告警会**明说**只剩第 ② 道与 drain/Shutdown，不假装收得住强杀。
 //  4. **默认不委派**：只有 `SEELEX_SUBSESSION_PROCESS=1` 才把本实现注入 Runtime
 //     （装配点见 `sessiond.go` 的 attachSubsessionSpawner）。结果回读属阶段 4，
 //     提前打开会把 teammate 派活降级成"起了进程但读不到结果"。
@@ -32,11 +38,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	security "github.com/RedHuang-0622/seelex/backend/limit/gate"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
@@ -59,12 +67,16 @@ const subsessionSpecDirName = "subsession-spec"
 // subsessionReapDeadline 是父等子进程收尸的上限（不许无限等：父也可能被要求立刻死）。
 const subsessionReapDeadline = 5 * time.Second
 
-// subsessionReportFace 是**唯一上报点**的两个入口：宿主既有的
+// SubsessionReports 是**唯一上报点**的两个入口：宿主既有的
 // `ReportSubsessionSpawned` / `ReportSubsessionExited`（boot/sessiond_host.go）。
 //
 // 用接口而不是 `*SessiondHost`：本文件的进程句柄只需要"报一声起来了/报一声没了"，
 // 不该为了这一件事把整个宿主拖进来（测试也不必先连上一个板）。
-type subsessionReportFace interface {
+//
+// 导出（wi-m1c-reap）：它出现在 `SubsessionSpawnerOptions.Reports` 上，装配面能从这里
+// 给上报口——否则 test 包只能构造一个"接不上父身份与上报口"的半成品 spawner，
+// 那正好是"生产入口不可驱动"这件事的一半。
+type SubsessionReports interface {
 	ReportSubsessionSpawned(subID string) error
 	ReportSubsessionExited(subID string) error
 }
@@ -88,6 +100,19 @@ type SubsessionSpawnerOptions struct {
 	ErrOut io.Writer
 	// Now 可注入（测试用），零值 = time.Now。
 	Now func() time.Time
+
+	// Parent / Reports 是**父身份与上报口**（wi-m1c-reap）：给了就在装配时接上。
+	//
+	// 为什么放进选项而不是留一个未导出的 attach：`Spawn` / `SpawnCommand` 的前置条件
+	// 是"父身份已接上"，而 attach 只有会话宿主（register 拿到 epoch 之后的
+	// `(*SessiondHost).attachSubsessions`）能调——于是装配面（含 test 包）只能构造出
+	// 一个"接不上父身份"的半成品 spawner。把注入面放到选项上，这种半成品状态在**类型**
+	// 上就不再是唯一选择：给了身份就是可驱动的完整 spawner。
+	//
+	// 生产路径仍走 `attachSubsessions`（父身份要等 register 才有，装配那一刻还不知道），
+	// 两条都调 `attach`，后到的覆盖先到的（同一个宿主只会有一个身份）。
+	Parent  contracthub.UPID
+	Reports SubsessionReports
 }
 
 // SubsessionSpawner 是 `workunit.SubsessionSpawner` 的真进程实现。
@@ -99,9 +124,15 @@ type SubsessionSpawner struct {
 
 	mu      sync.Mutex
 	parent  contracthub.UPID
-	reports subsessionReportFace
+	reports SubsessionReports
 	live    map[int]*subsessionProcess
 	seq     int
+	// tree 是**父持有的 Job**：父被强杀时由操作系统关句柄（KILL_ON_JOB_CLOSE）
+	// 带走 Job 里剩下的进程。它必须留在父这边——交给子进程的 Job 做不到"父死子亡"。
+	tree *security.ProcessTree
+	// jobBackstop = "这台机器上这个 Job 真能当父死子亡的兜底"（Windows 且 Job 建成）。
+	// 非 Windows / Job 建不出来时它是 false，回显与逐次 spawn 的告警据此说真话。
+	jobBackstop bool
 }
 
 var _ workunit.SubsessionSpawner = (*SubsessionSpawner)(nil)
@@ -111,6 +142,13 @@ var _ workunit.SubsessionSpawner = (*SubsessionSpawner)(nil)
 // 二进制探测与 hub_launch.go 同一范式（`SEELEX_SESSIOND_BIN` → 同目录
 // `seelex-sessiond(.exe)`）；两条都不成立就显式失败——一个永远拉不起子进程的
 // spawner 比没有 spawner 更难查。
+//
+// 装配时同时做两件事，都写在回显里（"这次到底靠什么收尸"必须是人能看见的事实）：
+//  1. 建**父持有的 Job**（`backend/limit/gate` 的 ProcessTree，带
+//     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE）；父被强杀时 OS 关句柄，Job 里的子进程
+//     全被带走——这条是"强杀父进程也不留孤儿"的唯一 OS 级保证；
+//  2. 若给了 `Parent` / `Reports`（装配面已知父身份），在这里就 attach：
+//     Spawn / SpawnCommand 的前置条件因此可以被装配面满足，不必等会话宿主 register。
 func NewSubsessionSpawner(opts SubsessionSpawnerOptions) (*SubsessionSpawner, error) {
 	binary, err := resolveSessiondBinary(opts.Binary)
 	if err != nil {
@@ -129,7 +167,42 @@ func NewSubsessionSpawner(opts SubsessionSpawnerOptions) (*SubsessionSpawner, er
 	if opts.Now == nil {
 		opts.Now = func() time.Time { return time.Now().UTC() }
 	}
-	return &SubsessionSpawner{opts: opts, live: make(map[int]*subsessionProcess)}, nil
+	// 退化不是错误（受限环境/组策略下建不出 Job 也得能起子进程），但**必须**在回显里
+	// 说清：那样父被强杀就没有 OS 级兜底，只剩子侧父存活监控与 drain/Shutdown 两条路。
+	tree := security.NewProcessTree()
+	spawner := &SubsessionSpawner{
+		opts:        opts,
+		live:        make(map[int]*subsessionProcess),
+		tree:        tree,
+		jobBackstop: subsessionJobBackstop(runtime.GOOS, tree.Degraded()),
+	}
+	fmt.Fprintf(opts.Out, "子进程收尸面：%s\n", subsessionReapingFace(runtime.GOOS, tree.Degraded()))
+	spawner.attach(opts.Parent, opts.Reports)
+	return spawner, nil
+}
+
+// subsessionJobBackstop 判"这次装配的 Job 能不能当父死子亡的兜底"。
+//
+// 两个条件缺一不可：Windows（KILL_ON_JOB_CLOSE 是 Windows 的 Job 语义；POSIX 变体的
+// `NewProcessTree` 根本不建 Job，`Close` 是空操作）与 Job 建成（`Degraded() == false`）。
+// 判据写成纯函数是为了能直接测：判错方向的后果是"对外主张了一个不成立的保证"。
+func subsessionJobBackstop(goos string, degraded bool) bool {
+	return goos == "windows" && !degraded
+}
+
+// subsessionReapingFace 是"这次靠什么收尸"的那句回显（纯函数，判据可测）。
+//
+// 两种形态说得清，不假装：
+//   - Job 可用：父死子亡由 OS 保证（立即，不等轮询）；
+//   - Job 退化/非 Windows：**只剩**子侧父存活监控（轮询，有延迟）与 drain/Shutdown；
+//     强杀那一刻没有 OS 级兜底，这一句必须写出来，否则读回显的人会以为已经收得住。
+func subsessionReapingFace(goos string, degraded bool) string {
+	if subsessionJobBackstop(goos, degraded) {
+		return "Job Object（KILL_ON_JOB_CLOSE）：父被强杀时由系统带走 Job 内全部子进程；" +
+			"另加子侧父存活监控兜底（轮询，防 Job 漏网）"
+	}
+	return "退化：Job 不可用（非 Windows 或建不出来）——父被强杀时**没有** OS 级兜底，" +
+		"只剩子侧父存活监控（轮询，有延迟）与 drain/Shutdown 两条路"
 }
 
 // resolveSessiondBinary 按"显式 → 环境变量 → 同目录"探测会话宿主的可执行文件。
@@ -159,7 +232,7 @@ func resolveSessiondBinary(explicit string) (string, error) {
 }
 
 // attach 把父身份与上报口接上（父 register 拿到 epoch 之后才能调：UPID 里有 epoch）。
-func (s *SubsessionSpawner) attach(parent contracthub.UPID, reports subsessionReportFace) {
+func (s *SubsessionSpawner) attach(parent contracthub.UPID, reports SubsessionReports) {
 	if s == nil {
 		return
 	}
@@ -170,7 +243,7 @@ func (s *SubsessionSpawner) attach(parent contracthub.UPID, reports subsessionRe
 }
 
 // parentIdentity 取已接上的父身份（未接上 = 零值）。
-func (s *SubsessionSpawner) parentIdentity() (contracthub.UPID, subsessionReportFace) {
+func (s *SubsessionSpawner) parentIdentity() (contracthub.UPID, SubsessionReports) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.parent, s.reports
@@ -243,7 +316,7 @@ func (s *SubsessionSpawner) SpawnCommand(ctx context.Context, params contracthub
 }
 
 // start 是两条入口的公共底：写 spec 临时文件 → exec → 登记 → 上报 spawned。
-func (s *SubsessionSpawner) start(subID, kind string, spec []byte, parent contracthub.UPID, reports subsessionReportFace) (*subsessionProcess, error) {
+func (s *SubsessionSpawner) start(subID, kind string, spec []byte, parent contracthub.UPID, reports SubsessionReports) (*subsessionProcess, error) {
 	specPath, err := s.writeSpecFile(subID, spec)
 	if err != nil {
 		return nil, err
@@ -258,6 +331,20 @@ func (s *SubsessionSpawner) start(subID, kind string, spec []byte, parent contra
 		// 进程没起来：临时文件是垃圾（子进程根本没读它），立刻删掉再说。
 		_ = os.Remove(specPath)
 		return nil, fmt.Errorf("boot: 启动 subsession 进程失败（sub=%s, %s）: %w", subID, s.opts.Binary, err)
+	}
+	// **父死子亡的唯一 OS 级实现**：把刚起的子进程放进父持有的 Job。
+	// 父被强杀（taskkill /F、崩溃）时没有任何 Go 代码会被执行，只有 OS 关句柄这一件事
+	// 会发生——Job 的 KILL_ON_JOB_CLOSE 就挂在那上面。Attach 失败不阻断 spawn
+	// （那样反而把"能起进程"变成"起不了"），但要如实记一行：这个孩子父死不会跟着死。
+	if attachErr := s.tree.Attach(command.Process.Pid); attachErr != nil || s.tree.Degraded() {
+		detail := "Job 不可用（未建成或已被关闭）"
+		if attachErr != nil {
+			detail = attachErr.Error()
+		}
+		fmt.Fprintf(s.opts.ErrOut,
+			"[sessiond] 收尸面退化：子进程 pid=%d（sub=%s）未在可用的 Job 内，父被强杀时可能留孤儿"+
+				"（只剩子侧父存活监控与 drain/Shutdown）: %s\n",
+			command.Process.Pid, subID, detail)
 	}
 	process := &subsessionProcess{
 		cmd: command, pid: command.Process.Pid, subID: subID, specPath: specPath,
@@ -381,14 +468,21 @@ func (s *SubsessionSpawner) KillAll(reason string) {
 	}
 }
 
-// Shutdown 是父 Shutdown 路径上的收尸：Kill 全部 → 等全部 Wait 返回（有限 deadline）。
+// Shutdown 是父 Shutdown 路径上的收尸：Kill 全部 → 等全部 Wait 返回（有限 deadline），
+// 最后关掉父持有的 Job 句柄（剩下还在里面的由系统带走）。
 //
 // 顺序不能反：先 Kill 才能让卡在 Wait 上的回合立刻回来（一个回合可能正等着子进程）；
 // 等不到也只是**如实记一行**，不假装收干净了。
+//
+// KillAll 与 Close 不矛盾，两道都要：KillAll 是**有序**收（每个孩子都落下可读终态、
+// 上报 exited），Close 是**兜底**（KILL_ON_JOB_CLOSE：此刻还在 Job 里的一律被系统带走，
+// 含孩子自己岔出的孙进程）。只做前者时，一个不肯退的孩子会把 deadline 用满再留一条孤儿。
 func (s *SubsessionSpawner) Shutdown(reason string, deadline time.Duration) error {
 	if s == nil {
 		return nil
 	}
+	// defer 覆盖"零活进程"那条早退：Job 句柄不关就是每个宿主漏一个 Job。
+	defer s.closeTree()
 	processes := s.snapshot()
 	if len(processes) == 0 {
 		return nil
@@ -414,6 +508,17 @@ func (s *SubsessionSpawner) Shutdown(reason string, deadline time.Duration) erro
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// closeTree 关掉父持有的 Job 句柄：KILL_ON_JOB_CLOSE 会带走任何还在里面的进程。
+//
+// 幂等（ProcessTree.Close 自己认 closed），且**只由父调用**：句柄在父这边，
+// 这才是"父死子亡"能成立的原因（子自己建 Job 管不到父的生死）。
+func (s *SubsessionSpawner) closeTree() {
+	if s == nil || s.tree == nil {
+		return
+	}
+	s.tree.Close()
 }
 
 // teammateSpecFor 把一次派工的请求折成 `--spec` 文件的内容。
@@ -510,7 +615,7 @@ type subsessionProcess struct {
 	subID    string
 	specPath string
 	spawner  *SubsessionSpawner
-	report   subsessionReportFace
+	report   SubsessionReports
 	out      io.Writer
 	errOut   io.Writer
 
