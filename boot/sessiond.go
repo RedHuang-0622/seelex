@@ -1,6 +1,7 @@
 package boot
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -314,7 +315,7 @@ func (a *SessiondApp) Serve() error {
 	} else {
 		fmt.Fprintf(a.opts.ErrOut, "[sessiond] RSS 读数失败: %v\n", rssErr)
 	}
-	serveErr := host.Serve()
+	serveErr := a.serveHost(host)
 	// 收口：先把终态写进本进程那条记录（done/failed + Summary/ResultJSON/Error/
 	// ExitCode/EndedAt），再释放装配——顺序不能反：`a.Shutdown()` 会关掉 store，
 	// 关掉之后就没有写者了（记录就成了永远 running 的半条证据）。
@@ -406,6 +407,46 @@ func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable,
 		"子进程委派：开启（%s=1）——teammate 派活起真进程；结果回读在 Wait() 之后（%s）\n",
 		subsessionProcessEnv, subsessionReadbackFace(ledger != nil))
 	return spawner
+}
+
+// serveHost 是宿主主循环的**最后一段**：有活就把那一轮跑完（跑完即退），没活就收件。
+//
+// 两种情况说清（阶段 4「把活交给子进程」，wi-m4-delegate）：
+//   - spec 里带了 `task`（父派活时把正文写进来了）：**不再进收件循环**——子进程一进程一活，
+//     开跑就执行那一轮，跑完（记录已落盘）就返回，由 `Serve` 的收口写终态并让进程退出。
+//     旧行为（只等 host.deliver）会让子进程干等到 ctx 到期 → 父 kill → 补终态 failed，
+//     委派分支永远拿不到 `done`；
+//   - spec 里没有 task：逐字节保持旧行为（收 host.deliver 跑回合），一个字节都不变。
+func (a *SessiondApp) serveHost(host *SessiondHost) error {
+	task := a.wiring.Task
+	if strings.TrimSpace(task.Input) == "" {
+		return host.Serve()
+	}
+	return a.runHandedTurn(host, task)
+}
+
+// runHandedTurn 跑 spec 带下来的那一轮，并把它的结论作为本进程主循环的结论返回。
+//
+// 三件事各自有判据：
+//  1. **复用既有回合执行器**：走 `SessiondHost.RunDeliveredTurn`＝与 `host.deliver` 同一个
+//     受理面（`TeammateTurnRunner` / 记录装饰层 / 场景标记都还在原位，装配在 Serve 里早已完成）；
+//  2. **回合号由父给**（`task.TurnID`），空则按本会话 ID 派生一个——两处各编一个就成了
+//     两条对不上的时间线；
+//  3. **返回错误 = 本进程要以非零码退出**（`Serve` 把它交给 `record.finish` 与
+//     `infra/sessiond/main.go` 的退出码映射），成功返回 nil（退出码 0）。
+func (a *SessiondApp) runHandedTurn(host *SessiondHost, task TeammateTask) error {
+	turnID := strings.TrimSpace(task.TurnID)
+	if turnID == "" {
+		turnID = strings.TrimSpace(a.opts.SessionID) + "-turn-1"
+	}
+	fmt.Fprintf(a.opts.Out,
+		"子进程开跑：turn=%s 正文=%d 字节（spec 里带的 task；跑完即退，不再等 host.deliver）\n",
+		turnID, len(task.Input))
+	started := time.Now()
+	err := host.RunDeliveredTurn(context.Background(), turnID, task.Input)
+	fmt.Fprintf(a.opts.Out, "子进程回合结束：turn=%s 用时 %dms err=%v（本进程随即收口退出）\n",
+		turnID, time.Since(started).Milliseconds(), err)
+	return err
 }
 
 // subsessionReadbackFace 是"结果回读接没接上"的那一句回显（纯函数，判据可测）。

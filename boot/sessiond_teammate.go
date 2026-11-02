@@ -103,6 +103,9 @@ type TeammateWiring struct {
 	Site             TeammateSite
 	Execution        TeammateExecution
 	Lease            TeammateLease
+	// Task 是 spec 带下来的**这一轮正文**（阶段 4：派工方把活交到子进程手上）。
+	// 零值 = 没有活可跑（子进程按既有口径等 host.deliver）。
+	Task TeammateTask
 	// SpecHash 是 `--spec` 的 sha256（"读过的那一份"的唯一凭证，写进会话首事件）。
 	SpecHash string
 	// FromSpec 表示这份生效面来自 `--spec`（不是单体 flag）。
@@ -348,6 +351,12 @@ func wiringFromSpec(spec TeammateSpec) TeammateWiring {
 			MaxSubsessions: spec.Execution.MaxSubsessions,
 		},
 		Lease: spec.Lease,
+		Task: TeammateTask{
+			TurnID: strings.TrimSpace(spec.Task.TurnID),
+			// 正文**不裁空白**：它是这一轮的原文（前导空白在某些载荷里有意义，
+			// 例如 diff 片段）；"有没有活"由调用方判。
+			Input: spec.Task.Input,
+		},
 	}
 	if wiring.Execution.ParentUPID == "" {
 		wiring.Execution.ParentUPID = strings.TrimSpace(spec.Execution.ParentUPID)

@@ -64,8 +64,24 @@ type TeammateLease struct {
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
 }
 
+// TeammateTask 是 spec 的**任务**段：派工方把这一轮交给子进程（阶段 4「把活交出去」）。
+//
+// 为什么任务随 spec 走、而不等板推 `host.deliver`：`--spec` 已经是"派工的人写下的那一份"
+// （与 `TeammateLease` 同一个取向），一进程一活、spec 读完即删的口径正好匹配
+// "这个进程只跑这一轮"。于是**不新增协议面**：父把正文写进 spec，子进程读完就跑。
+//
+// 两格都是搬运（`workunit.SubsessionSpawnRequest.Task` / `.TaskTurnID`）：
+//   - Input 空 = 这一轮没有正文（子进程按既有口径等 `host.deliver`，旧行为逐字节不变）；
+//   - TurnID 空 = 子进程按自己的会话 ID 派生一个（不编一个会被审计面读成"另一个人"的号）。
+type TeammateTask struct {
+	// TurnID 是这一轮在子会话时间线上的回合号。
+	TurnID string `json:"turn_id,omitempty"`
+	// Input 是要子进程跑完的那一轮正文（有界：spec 是文件，不受 argv 长度限制）。
+	Input string `json:"input,omitempty"`
+}
+
 // TeammateSpec 是 `--spec` 文件的完整形状：**TeamMember 形状**（内嵌，字段平铺）
-// + 场地 / 执行面 / 租约三段。
+// + 场地 / 执行面 / 租约 / 任务四段。
 //
 // 内嵌而不是手抄一遍 TeamMember 的字段：手抄就是第二个"员工形状"，改一处漏一处，
 // 而 `--spec` 的存在意义正是"派工的人写下的那一份"与"运行时认定的那一份"逐字相同。
@@ -74,6 +90,7 @@ type TeammateSpec struct {
 	Site      TeammateSite      `json:"site,omitempty"`
 	Execution TeammateExecution `json:"execution,omitempty"`
 	Lease     TeammateLease     `json:"lease,omitempty"`
+	Task      TeammateTask      `json:"task,omitempty"`
 }
 
 // LoadTeammateSpec 读入一份 spec：校验 0600 → 读字节 → 算 hash → 解析 → **删文件**。

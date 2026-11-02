@@ -691,6 +691,12 @@ func teammateSpecFor(req workunit.SubsessionSpawnRequest, parent contracthub.UPI
 		// subsession **必须显式 0**：单层分工是这套模型的边界（D2）。
 		MaxSubsessions: 0,
 	}
+	// 这一轮要干什么：**原样**写进 spec（阶段 4「把活交出去」，wi-m4-delegate）。
+	// 空 = 没有正文（子进程按既有口径等 host.deliver，旧行为逐字节不变）。
+	spec.Task = TeammateTask{
+		TurnID: strings.TrimSpace(req.TaskTurnID),
+		Input:  req.Task,
+	}
 	return spec, nil
 }
 

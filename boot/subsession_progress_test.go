@@ -294,7 +294,7 @@ func TestSubsessionProgressFailureDoesNotBreakTurn(t *testing.T) {
 		t.Fatalf("关闭宿主连接: %v", err)
 	}
 
-	host.runTurn(context.Background(), contracthub.HostDeliverParams{TurnID: "t-progress-fail"}, func() {})
+	_ = host.runTurn(context.Background(), contracthub.HostDeliverParams{TurnID: "t-progress-fail"})
 
 	if !turn.finished {
 		t.Fatalf("progress 发不出去把回合拖垮了：RunTurn 没有跑到底")

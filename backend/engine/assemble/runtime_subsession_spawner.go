@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/Seele/jobs"
+	teamdomain "github.com/RedHuang-0622/seelex/backend/multiagent/team"
 	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -115,6 +116,15 @@ func (r *Runtime) runDelegatedWorker(ctx context.Context, spawner workunit.Subse
 //   - 读到记录且记录是成功：那一份结果，由 runDelegatedWorker 交给父回合的出口。
 func (r *Runtime) delegateWorkerSubsession(ctx context.Context, spawner workunit.SubsessionSpawner, request teamwork.WorkerRequest, mainSessionID string) (workerSubsessionResult, error) {
 	spawnRequest := workerSubsessionSpawnRequest(request, mainSessionID)
+	// 子进程拿到的系统提示与进程内那条路**同一份组装**（角色提示词 + 作业纪律）：
+	// 换进程不改口径——否则"收尾前必须提交"这类纪律会在委派路径上悄悄消失，
+	// 而消失的方式是"子进程看起来跑完了，但没按员工的口径收尾"。
+	// 恢复说明（`consumeTeamResumeNote`）**不在这里消费**：那是父自己那本账的续接材料，
+	// 父替子读一次只会把它从父账本上取走、又交不到子进程的上下文里。
+	if strings.TrimSpace(spawnRequest.Member.SystemPrompt) == "" {
+		spawnRequest.Member.SystemPrompt = teamdomain.ComposeWorkerSystemPrompt(
+			r.roleTurnSystemPrompt(request.Role), "")
+	}
 	process, err := spawner.Spawn(ctx, spawnRequest)
 	if err != nil {
 		return workerSubsessionResult{}, fmt.Errorf("teamwork: 起 subsession 进程失败（%s）: %w", spawnRequest.SubSessionID, err)
@@ -380,13 +390,16 @@ func waitSubsessionExit(ctx context.Context, process workunit.SubsessionProcess)
 // workerSubsessionSpawnRequest 把一次派活的载荷翻成"起一个子进程"的请求。
 //
 // 每一格都是**搬运**，不是重算：身份（SubSessionID）去 teamwork 的命名函数取，权限/插件/
-// 提示词/模型档去成员表那一行取（`dto.TeamMember` 是契约层已有的那一条）。这种"只搬运"
-// 是这一层的职责边界——在这里重算一次身份，就会在重启回灌时算出第二个会话号。
+// 提示词/模型档去成员表那一行取（`dto.TeamMember` 是契约层已有的那一条），**这一轮正文**
+// 去同一份 `workerRoundInput`（进程内那条路用的就是它）。这种"只搬运"是这一层的职责边界——
+// 在这里重算一次身份，就会在重启回灌时算出第二个会话号；重写一次正文，就会让"派活时说的"
+// 与"子进程真跑的"变成两份话。
 func workerSubsessionSpawnRequest(request teamwork.WorkerRequest, mainSessionID string) workunit.SubsessionSpawnRequest {
 	role := strings.TrimSpace(request.Role)
+	subID := subsessionIDFor(role, request.WorkItemID)
 	return workunit.SubsessionSpawnRequest{
 		ParentSessionID: strings.TrimSpace(mainSessionID),
-		SubSessionID:    subsessionIDFor(role, request.WorkItemID),
+		SubSessionID:    subID,
 		Kind:            workunit.KindTeammate,
 		RoleName:        role,
 		WorkItemID:      strings.TrimSpace(request.WorkItemID),
@@ -399,7 +412,22 @@ func workerSubsessionSpawnRequest(request teamwork.WorkerRequest, mainSessionID 
 			Plugins:          request.Plugins,
 		},
 		Worktree: strings.TrimSpace(request.Worktree),
+		// 这一轮交给子进程**自己跑**（阶段 4「把活交出去」，wi-m4-delegate）：
+		// 正文走进程内那条路同一个组装函数（`teamwork.RoundInput`），回合号按
+		// 子会话稳定标识派生（一进程一活 → 该进程只有这一轮）。不带这两格的话，
+		// 子进程开跑后只能干等 `host.deliver`，而父自有回合里没人投——结果是等到
+		// ctx 到期被 kill，委派分支永远拿不到 `done`。
+		Task:       workerRoundInput(request),
+		TaskTurnID: subsessionTurnID(subID),
 	}
+}
+
+// subsessionTurnID 派生子进程那一轮的回合号：一个子进程只跑一轮，所以是 `<sub>-turn-1`。
+//
+// 由**父**给出（不是子进程自己编）：回合号是审计面的键（turn.started / item_delta /
+// turn.completed 都带它），两端各编一个就是两条对不上的时间线。
+func subsessionTurnID(subID string) string {
+	return strings.TrimSpace(subID) + "-turn-1"
 }
 
 // subsessionIDFor 派生子会话的稳定标识：Work Item 口径 = `<role>-<itemID>`（既有约定，

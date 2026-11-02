@@ -113,6 +113,19 @@ type SubsessionSpawnRequest struct {
 	Worktree string
 	// Deadline 是这一轮的时间预算（0 = 不限）。
 	Deadline time.Duration
+	// Task 是父**要子进程跑完的那一轮正文**（阶段 4「把活交出去」，wi-m4-delegate）。
+	//
+	// 为什么它必须在请求上、随 `--spec` 走：子进程开跑后**没有别的入口**拿到这一轮要干什么
+	// ——`host.deliver` 是板推来的，而派活那一刻板子并不知道这件活（父自己组的载荷）；
+	// 子进程干等 deliver 的结果就是「等到 ctx 到期 → 父 kill → 补终态 failed」，
+	// 委派分支永远不会得到 `done`。空 = 这一轮没有正文（子进程按既有口径等 host.deliver，
+	// 逐字节保持旧行为）。
+	Task string
+	// TaskTurnID 是这一轮在子会话时间线上的回合号（空 = 子进程按自己的会话 ID 派生一个）。
+	//
+	// 做成父给的一格而不是子进程自己编：回合号是审计面的键（`turn.started` /
+	// `host.item_delta` / `turn.completed` 都带它），两处各编一个就成了两条对不上的时间线。
+	TaskTurnID string
 }
 
 // SubsessionExit 是一个子进程的终态读数。

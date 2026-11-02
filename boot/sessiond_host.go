@@ -409,6 +409,18 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 
 // startTurn 起一个回合（同一时刻只跑一个；忙则显式拒绝，不排队假装受理）。
 func (h *SessiondHost) startTurn(params contracthub.HostDeliverParams) {
+	_, _ = h.beginTurn(params)
+}
+
+// beginTurn 是 startTurn 的**本体**：受理则交回一个"这一轮结束时收到结论"的通道。
+//
+// 拆出这一层只为一件新事实（阶段 4 子侧，wi-m4-delegate）：**不是板推来的那一轮**也要能
+// 跑——`RunDeliveredTurn` 用它跑 spec 带下来的活，并且**等这一轮真的结束**（子进程要跑完
+// 才写终态、才退出）。两条入口共用同一套受理判据（draining/busy 的显式拒绝、running
+// 登记、在途标记、事件序列），所以不存在"板推的回合"与"自起的回合"两套语义。
+//
+// 返回值：done 里是这一轮的结论（`runTurn` 的返回值），false = 没受理（已如实上报一帧）。
+func (h *SessiondHost) beginTurn(params contracthub.HostDeliverParams) (<-chan error, bool) {
 	h.mu.Lock()
 	if h.draining || h.stopped {
 		h.mu.Unlock()
@@ -416,7 +428,7 @@ func (h *SessiondHost) startTurn(params contracthub.HostDeliverParams) {
 			"reason": "draining", "turn_id": params.TurnID,
 			"message": "宿主正在收尾，不再接新回合",
 		})
-		return
+		return nil, false
 	}
 	if h.running != "" {
 		running := h.running
@@ -424,19 +436,60 @@ func (h *SessiondHost) startTurn(params contracthub.HostDeliverParams) {
 		_ = h.emit(contracthub.HostEventNotice, map[string]any{
 			"reason": "busy", "turn_id": params.TurnID, "running_turn": running,
 		})
-		return
+		return nil, false
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.running = params.TurnID
 	h.cancel = cancel
 	h.mu.Unlock()
 
-	go h.runTurn(ctx, params, cancel)
+	done := make(chan error, 1)
+	go func() {
+		defer cancel()
+		done <- h.runTurn(ctx, params)
+	}()
+	return done, true
+}
+
+// RunDeliveredTurn 跑**一条不是板推来的**回合并等它结束。
+//
+// 用途只有一个：子进程把 spec 带下来的那一轮**当场跑掉**（阶段 4「子侧开跑即执行」）。
+// 它与 `host.deliver` 那条路走同一个受理面（`beginTurn` → `runTurn`），因此时间线、
+// 在途标记、busy 判据、终止事件都只有一份实现——另写一套就是第二个"回合"。
+//
+// 为什么要等：子进程要在"这一轮结束且记录已落盘"之后才写终态、才退出（跑完即退）。
+// 等不到（ctx 结束）就先 `interrupt` 再等——只取消不等会把"收口"做成"半截记录"。
+func (h *SessiondHost) RunDeliveredTurn(ctx context.Context, turnID, input string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	params := contracthub.HostDeliverParams{
+		UPID:   h.Upid(),
+		TurnID: strings.TrimSpace(turnID),
+		Input:  contracthub.HostInput{Text: input},
+	}
+	done, accepted := h.beginTurn(params)
+	if !accepted {
+		return fmt.Errorf("boot: 子进程这一轮没有被受理（turn=%s：宿主正在收尾或已有回合在跑）", params.TurnID)
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		h.interrupt(params.TurnID)
+		err := <-done
+		if err == nil {
+			err = ctx.Err()
+		}
+		return err
+	}
 }
 
 // runTurn 跑一个回合并把结局变成终止事件（不假装成功）。
-func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliverParams, cancel context.CancelFunc) {
-	defer cancel()
+//
+// 返回这一轮的结论（回合错误原样上抛）：`host.deliver` 那条路不看它（结局已由终止事件
+// 落盘），子进程自起的那一轮（`RunDeliveredTurn`）要拿它决定自己的**退出码**。
+func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliverParams) error {
 	turnID := params.TurnID
 	if h.opts.Inflight != nil {
 		mark := InflightMark{
@@ -488,6 +541,7 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 		h.cancel = nil
 	}
 	h.mu.Unlock()
+	return err
 }
 
 // ReportApprovalOpen 上报"有一个决策点在等人"（host.approval.open）。
