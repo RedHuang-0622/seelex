@@ -1,36 +1,46 @@
 package assemble
 
-// runtime_subsession_spawner.go — **起子进程端口**在执行面的落点。
+// runtime_subsession_spawner.go — **起子进程端口**在执行面的落点（阶段 4：结果折回父回合）。
 //
-// 本文件只做三件事：注入点（Set/With + RuntimeDeps）、一条"要不要委派"的判断、
-// 以及委派之后**如实回报**（结果回读未接线 = 显式失败，不是空成功）。
+// 本文件做四件事：注入点（Set/With + RuntimeDeps）、一条"要不要委派"的判断、
+// 委派之后**等它结束**、最后把子进程写下的那份结果**原样折回父回合的 worker 结果**。
 //
-// 它**不实现起进程**：`exec.Command` / `--spec` 临时文件 / `SEELEX_SUBSESSION_DEPTH`
-// 累加 / `host.subsession.spawned|exited` 上报全是装配层（boot）的知识。这里出现
-// 一句 `exec.Command` 就是越界——而且会让 backend 与 boot 互相认识（依赖方向反转）。
+// 它**既不实现起进程，也不实现回读**：`exec.Command` / `--spec` 临时文件 /
+// `SEELEX_SUBSESSION_DEPTH` 累加 / 上报，以及"子退出后读哪一份、四类现场怎么判"
+// 全是装配层（boot）的知识（见 `boot/subsession_spawn.go`、
+// `boot/subsession_readback.go`）。这里出现一句 `exec.Command` 或**自己再开一份
+// store 读**就是越界：前者反转依赖方向，后者会造出第二个读点与第二套键口径
+// （子写记录的键是 `--session-id`，父读的键必须是同一个 `SubSessionID`）。
 //
 // 未装配（nil）时一个字也不经过这里：`RunWorker` 走原来那条进程内路径，
-// 逐字节等价（判据是 `go test ./backend/... -count=1` 全绿 + 本文件的两条分支用例）。
+// 逐字节等价（判据是 `go test ./backend/... -count=1` 全绿 + 本文件的分支用例）。
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
+	"time"
 
+	"github.com/RedHuang-0622/Seele/jobs"
 	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
-// ErrSubsessionReadbackUnwired 是**"子进程跑完了，但结果在哪这一格还没接"**的显式结论。
+// ErrSubsessionReadbackUnavailable 是"注进来的起进程端口给不出子进程那份结果"的显式结论。
 //
-// 为什么必须是一个可判定的错误而不是 nil：委派分支目前只做到"起进程 + 等待退出"，
-// 结果回读（子写 store、父在子退出后读）属于阶段 4。返回 nil 就等于对收口说
-// "这一轮成功了"，而正文其实是空的——那是**伪造成功**；返回空正文让上层自己猜，
-// 就是**静默回空**。两种都比"一条明确的未接线结论"更坏：前者会把失败写进账本当成功，
-// 后者会让人以为是模型没输出。
-var ErrSubsessionReadbackUnwired = errors.New("subsession: 结果回读未接线（阶段 4 才接）")
+// 它**不再**表示"结果回读未接线"（那件事已经在 `delegateWorkerSubsession` 里做完了）。
+// 仍然会命中它的只有两类真实现场：
+//   - 注入的实现**没有** `ReadbackOf`（端口只做到了 Spawn）——父回合没有正文可交；
+//   - 子进程退出后端口上**没有**它的回读结果（读点为空 = 没读到）。
+//
+// 两种都必须显式失败：返回 nil 等于对收口说"这一轮成功了"而正文是空的（**伪造成功**），
+// 返回空正文则让人以为模型没输出（**静默回空**）。留着这个哨兵是为了让"装配缺一格"
+// 与"子真的失败了"在同一层就能分开（前者要装配者去补，后者要人去看子进程的记录）。
+var ErrSubsessionReadbackUnavailable = errors.New("subsession: 端口给不出子进程那份回读结果")
 
 // SetSubsessionSpawner 注入**起子进程端口**（nil = 撤下 = 回到父进程内执行）。
 //
@@ -61,32 +71,289 @@ func (r *Runtime) currentSubsessionSpawner() workunit.SubsessionSpawner {
 	return r.subsessionSpawner
 }
 
+// runDelegatedWorker 是委派分支的**执行面**：委派 → 拿到子进程写的那份结果 →
+// 按结果落到父回合的三个出口上（产品输出文件 / sink 回显 / 失败上抛）。
+//
+// 三个出口与进程内那条路径**同一处落点、同一套纪律**：
+//   - 有产品自有输出文件：正文由执行体自己写（框架在这种形态下不写外部输出）；
+//     **逐字**写子写下的 `Summary`，不补标题、不重算、不摘要；
+//   - 没有输出文件：退回 sink 回显（与进程内路径同一格式）；
+//   - 失败：错误原文上抛，并且（有输出文件时）把失败正文也落进那个文件——
+//     不写就等于"这一轮出过错"在正文里没有痕迹。
+func (r *Runtime) runDelegatedWorker(ctx context.Context, spawner workunit.SubsessionSpawner, request teamwork.WorkerRequest, mainSessionID string, sink jobs.Sink) error {
+	result, err := r.delegateWorkerSubsession(ctx, spawner, request, mainSessionID)
+	if err != nil {
+		if path := strings.TrimSpace(request.OutputPath); path != "" {
+			_ = r.writeWorkerOutput(path, "worker 回合失败："+err.Error()+"\n")
+		}
+		return err
+	}
+	if path := strings.TrimSpace(request.OutputPath); path != "" {
+		return r.writeWorkerOutput(path, result.Summary)
+	}
+	if trimmed := strings.TrimSpace(result.Summary); trimmed != "" && sink != nil {
+		sink.Note(trimmed + "\n")
+	}
+	return nil
+}
+
 // delegateWorkerSubsession 把这一轮 teammate 作业**委派给子进程**（spawner != nil 的那条分支）。
 //
-// 组件顺序是刻意的：**先起进程、再等它结束、最后如实回报**——中间不写本单元的运行期
-// 记录（`markTeamUnitRunning`）。那份记录是"这一轮跑到哪"的事实源，跨进程之后由子进程
+// 组件顺序是刻意的：**先起进程、再等它结束、最后按端口上那份回读如实回报**——中间不写本单元的
+// 运行期记录（`markTeamUnitRunning`）。那份记录是"这一轮跑到哪"的事实源，跨进程之后由子进程
 // 自己写（它在同一个 `store/workunit` 会话面里记自己），父再写一遍就是两份事实互相覆盖。
 //
-// 返回值的三种形态（都不许被上层当成"成功"）：
+// 结果只从端口那一个入口取（`ReadbackOf`，boot 侧的**唯一读点**是 `Wait()` 之后那一次）：
+// 本层不自己开第二份 store 读。取回来的是子进程写下的那条记录，`Status/Summary/Error/EndedAt`
+// 逐格搬运——**不重算 Summary、不把 failed 裦成成功**（判据见 settleWorkerSubsessionResult）。
+//
+// 返回值的形态：
 //   - 起不来：错误原文上抛（进程没起来，收口按失败分）；
-//   - 起来了但非零退出 / 被 Kill：带退出码的错误；
-//   - 起来了且零退出：ErrSubsessionReadbackUnwired——**本阶段到此为止**，结果在阶段 4 接回。
-func (r *Runtime) delegateWorkerSubsession(ctx context.Context, spawner workunit.SubsessionSpawner, request teamwork.WorkerRequest, mainSessionID string) error {
+//   - 起来了但没正常结束（被 Kill / Wait 自身失败）：带原因的错误；
+//   - 回读失败（环境故障类：存储读不动、坐标缺一格、端口没入口）：显式错误 + 原因，绝不当成功；
+//   - 读到记录且记录不是成功：`*subsessionFailure`（带子写的 Status/Error 原文）；
+//   - 读到记录且记录是成功：那一份结果，由 runDelegatedWorker 交给父回合的出口。
+func (r *Runtime) delegateWorkerSubsession(ctx context.Context, spawner workunit.SubsessionSpawner, request teamwork.WorkerRequest, mainSessionID string) (workerSubsessionResult, error) {
 	spawnRequest := workerSubsessionSpawnRequest(request, mainSessionID)
 	process, err := spawner.Spawn(ctx, spawnRequest)
 	if err != nil {
-		return fmt.Errorf("teamwork: 起 subsession 进程失败（%s）: %w", spawnRequest.SubSessionID, err)
+		return workerSubsessionResult{}, fmt.Errorf("teamwork: 起 subsession 进程失败（%s）: %w", spawnRequest.SubSessionID, err)
 	}
 	exit := waitSubsessionExit(ctx, process)
 	if exit.Err != nil {
-		return fmt.Errorf("teamwork: subsession %s（pid %d）未正常结束: %w", spawnRequest.SubSessionID, exit.PID, exit.Err)
+		return workerSubsessionResult{}, fmt.Errorf("teamwork: subsession %s（pid %d）未正常结束: %w",
+			spawnRequest.SubSessionID, exit.PID, exit.Err)
 	}
-	if exit.ExitCode != 0 {
-		return fmt.Errorf("teamwork: subsession %s（pid %d）以退出码 %d 结束（结果回读未接线，阶段 4）",
-			spawnRequest.SubSessionID, exit.PID, exit.ExitCode)
+	result, err := readSubsessionResult(spawner, spawnRequest.SubSessionID)
+	if err != nil {
+		// 回读本身失败 = 环境故障（存储坏了/坐标缺一格/端口没有回读入口）：父回合必须
+		// 显式失败并带原因。这里**不**去看退出码——退出码解释不了"读不动"。
+		return workerSubsessionResult{}, fmt.Errorf("teamwork: subsession %s（pid %d）结果回读失败: %w",
+			spawnRequest.SubSessionID, exit.PID, err)
 	}
-	return fmt.Errorf("%w：subsession %s（pid %d）已正常退出，但父侧还没有读结果的路径",
-		ErrSubsessionReadbackUnwired, spawnRequest.SubSessionID, exit.PID)
+	result.ExitCode = exit.ExitCode
+	if err := settleWorkerSubsessionResult(result); err != nil {
+		return workerSubsessionResult{}, err
+	}
+	return result, nil
+}
+
+// workerSubsessionResult 是委派分支折回父回合的那一份结果：**逐格来自子进程写的那条记录**。
+//
+// 它是搬运结果，不是再造：这里出现的每个字段都是子写下的原文，父回合拿到的就是那一份
+// （`ExitCode` 是唯一一格父自己观察到的事实——退出码只有父手上有）。
+type workerSubsessionResult struct {
+	SubSessionID string
+	Status       string
+	Summary      string
+	// ErrorText 是记录里那一格 `Error`（不叫 Error 是因为本包要能同时给出 Error() 方法）。
+	ErrorText string
+	EndedAt   time.Time
+	ExitCode  int
+	// Backfilled = 这条终态是回读层**补**的（子崩在写出收口之前），不是子自己写的。
+	Backfilled bool
+}
+
+// subsessionFailure 把"子进程那条记录说这一轮没成"原样交给父回合（`Status`/`Error` 逐字）。
+//
+// 用类型而不是一句 fmt.Errorf：父回合的收口要能读到子写的那几格（status、error、ended_at、
+// exit），而不是从一句拼接文本里再解析回来。`ErrorText` 那一格**原样**带着子写的正文——
+// 改写它就等于替子进程重写失败原因。
+type subsessionFailure struct {
+	SubSessionID string
+	Status       string
+	ErrorText    string
+	EndedAt      time.Time
+	ExitCode     int
+	Backfilled   bool
+	// Reason 是记录里没写 Error 时父侧用来解释"为什么不算成功"的那一句
+	// （例如"状态词不认识"、"记了 done 但收口时刻是零值"）。
+	Reason string
+}
+
+// Error 把这一轮的失败面写清：状态词、退出码、子写的失败原文（没有就用父侧那句判据）。
+func (f *subsessionFailure) Error() string {
+	if f == nil {
+		return "teamwork: subsession 未成功（结论为空）"
+	}
+	reason := strings.TrimSpace(f.ErrorText)
+	if reason == "" {
+		reason = strings.TrimSpace(f.Reason)
+	}
+	if reason == "" {
+		reason = "子进程没有留下失败原因"
+	}
+	return fmt.Sprintf("teamwork: subsession %s 未成功（status=%s，exit=%d）：%s",
+		f.SubSessionID, f.Status, f.ExitCode, reason)
+}
+
+// settleWorkerSubsessionResult 是"子那条记录算不算这一轮成功"的**唯一判据**。
+//
+// 判据两条都要：状态词是 `done`，**且**收口时刻（`EndedAt`）非零。只认词会把一条
+// "词写了但没写时刻"的半条记录当成收口；只认时刻会把 `running`（子每回合刷 UpdatedAt，
+// 但 EndedAt 仍是零）误判成收口。词表从 `contract/dto` 读回——落盘状态与子代理树节点
+// 状态是同一份词，这里不另立字面量。
+//
+// 不算成功的一律折成 `*subsessionFailure`：父回合拿到的就是子写的那一份，既不重算，
+// 也不许把 failed 裦成成功。
+func settleWorkerSubsessionResult(result workerSubsessionResult) error {
+	state, known := dto.ParseSubAgentNodeStatus(strings.TrimSpace(result.Status))
+	if known && state == dto.SubAgentDone && !result.EndedAt.IsZero() {
+		return nil
+	}
+	failure := &subsessionFailure{
+		SubSessionID: result.SubSessionID,
+		Status:       result.Status,
+		ErrorText:    result.ErrorText,
+		EndedAt:      result.EndedAt,
+		ExitCode:     result.ExitCode,
+		Backfilled:   result.Backfilled,
+	}
+	switch {
+	case !known:
+		failure.Reason = fmt.Sprintf("子进程记录的状态词不认识（status=%q）", result.Status)
+	case state == dto.SubAgentDone:
+		failure.Reason = "子进程记了 done，但收口时刻是零值（半条记录，不算收口）"
+	default:
+		failure.Reason = "子进程把这一轮记为 " + strings.TrimSpace(result.Status)
+	}
+	return failure
+}
+
+// subsessionReadbackEntryMethod 是端口上"读子进程那份结果"的方法名（实现见 boot 的
+// `(*SubsessionSpawner).ReadbackOf`）。
+const subsessionReadbackEntryMethod = "ReadbackOf"
+
+// readSubsessionResult 从注进来的端口上读回子进程写下的那份结果。
+//
+// 为什么走一次**窄反射**而不是直接调方法：
+//   - `ReadbackOf` 的返回类型是 **boot 包内的未导出结论类型**（`subsessionReadback`）：
+//     包外既写不出一个同签名的接口（返回类型点不出来），也点不出它的字段；
+//   - 而 boot 是组合根，它 import 本包（`boot/app.go` 的 `assemble "…/backend/engine/assemble"`），
+//     本包反过来 import boot 就是**循环依赖**。
+//
+// 于是这里按**字段名**把那一份读成本包自己的一小份结论，并且只在"读完还读不到"时出声：
+//   - 没有入口 / 签名变了 / 端口上还没有结果 → `ErrSubsessionReadbackUnavailable`；
+//   - 回读自己带 `Err`（存储读不动、坐标缺一格）→ 环境故障，原样上抛；
+//   - 其余按盘上那条记录的 `Status/Summary/Error/EndedAt` 逐格搬运，一个字不改。
+//
+// 等 boot 把那份结论提升成 contract 端口（一个导出的 DTO），这个函数整段删掉即可。
+func readSubsessionResult(spawner workunit.SubsessionSpawner, subID string) (workerSubsessionResult, error) {
+	subID = strings.TrimSpace(subID)
+	entry, err := subsessionReadbackEntry(spawner)
+	if err != nil {
+		return workerSubsessionResult{}, err
+	}
+	reply := entry.Call([]reflect.Value{reflect.ValueOf(subID)})
+	if !reply[1].Bool() {
+		return workerSubsessionResult{}, fmt.Errorf("%w：subsession %s 退出后端口上没有它的回读结果（%T）",
+			ErrSubsessionReadbackUnavailable, subID, spawner)
+	}
+	return workerSubsessionResultFromReadback(subID, reply[0])
+}
+
+// subsessionReadbackEntry 取端口上"读结果"那一个方法，并核对它的形状（一个 string 进、两个出，
+// 第二个必须是 bool）。
+func subsessionReadbackEntry(spawner workunit.SubsessionSpawner) (reflect.Value, error) {
+	if spawner == nil {
+		return reflect.Value{}, fmt.Errorf("%w：起子进程端口未装配", ErrSubsessionReadbackUnavailable)
+	}
+	entry := reflect.ValueOf(spawner).MethodByName(subsessionReadbackEntryMethod)
+	if !entry.IsValid() {
+		return reflect.Value{}, fmt.Errorf("%w：%T 没有 %s（只做到 Spawn 的端口交不出正文）",
+			ErrSubsessionReadbackUnavailable, spawner, subsessionReadbackEntryMethod)
+	}
+	signature := entry.Type()
+	if signature.NumIn() != 1 || signature.In(0).Kind() != reflect.String ||
+		signature.NumOut() != 2 || signature.Out(1).Kind() != reflect.Bool {
+		return reflect.Value{}, fmt.Errorf("%w：%T.%s 的签名已变（要 func(string) (结论, bool)）",
+			ErrSubsessionReadbackUnavailable, spawner, subsessionReadbackEntryMethod)
+	}
+	return entry, nil
+}
+
+// workerSubsessionResultFromReadback 把端口交回的那一份结论读成本层的那一份（逐格搬运）。
+func workerSubsessionResultFromReadback(subID string, conclusion reflect.Value) (workerSubsessionResult, error) {
+	for conclusion.Kind() == reflect.Pointer || conclusion.Kind() == reflect.Interface {
+		if conclusion.IsNil() {
+			return workerSubsessionResult{}, fmt.Errorf("%w：subsession %s 的回读结论是空值",
+				ErrSubsessionReadbackUnavailable, subID)
+		}
+		conclusion = conclusion.Elem()
+	}
+	if conclusion.Kind() != reflect.Struct {
+		return workerSubsessionResult{}, fmt.Errorf("%w：回读结论的形状已变（拿到 %s）",
+			ErrSubsessionReadbackUnavailable, conclusion.Kind())
+	}
+	// 回读**自己**失败（环境故障类：存储读不动、补写失败、坐标缺一格）：父回合必须显式失败。
+	// 不许把"没读到"当"读到了成功"，也不许把"子没写"和"存储坏了"混成同一个结论（那是
+	// 回读层的四类现场已经分开的语义，这里只负责原样上报）。
+	if readErr := conclusionErr(conclusion); readErr != nil {
+		return workerSubsessionResult{}, fmt.Errorf("teamwork: subsession %s 结果回读失败（%s）: %w",
+			subID, conclusionScene(conclusion), readErr)
+	}
+	record, ok := conclusionRecord(conclusion)
+	if !ok {
+		return workerSubsessionResult{}, fmt.Errorf("%w：subsession %s 的回读结论里没有记录那一格",
+			ErrSubsessionReadbackUnavailable, subID)
+	}
+	return workerSubsessionResult{
+		SubSessionID: subID,
+		Status:       record.Status,
+		Summary:      record.Summary,
+		ErrorText:    record.Error,
+		EndedAt:      record.EndedAt,
+		Backfilled:   conclusionBackfilled(conclusion),
+	}, nil
+}
+
+// conclusionField 按**字段名**取回读结论里的一格（形状变了 = 第二返回值 false）。
+func conclusionField(conclusion reflect.Value, name string) (reflect.Value, bool) {
+	field := conclusion.FieldByName(name)
+	if !field.IsValid() || !field.CanInterface() {
+		return reflect.Value{}, false
+	}
+	return field, true
+}
+
+// conclusionRecord 取盘上那条记录（逐字，不拷贝、不裁剪）。
+func conclusionRecord(conclusion reflect.Value) (storeworkunit.Record, bool) {
+	field, ok := conclusionField(conclusion, "Record")
+	if !ok {
+		return storeworkunit.Record{}, false
+	}
+	record, ok := field.Interface().(storeworkunit.Record)
+	return record, ok
+}
+
+// conclusionErr 取"回读自己失败"那一格（nil = 读到了）。
+func conclusionErr(conclusion reflect.Value) error {
+	field, ok := conclusionField(conclusion, "Err")
+	if !ok || field.Kind() != reflect.Interface || field.IsNil() {
+		return nil
+	}
+	if err, ok := field.Interface().(error); ok {
+		return err
+	}
+	return fmt.Errorf("%v", field.Interface())
+}
+
+// conclusionBackfilled 取"这条终态是回读层补的"这一格（形状变了 = false：不影响判定）。
+func conclusionBackfilled(conclusion reflect.Value) bool {
+	field, ok := conclusionField(conclusion, "Backfilled")
+	return ok && field.Kind() == reflect.Bool && field.Bool()
+}
+
+// conclusionScene 取"四类现场"那一格的人话（只用于回显；形状变了给一句"现场未知"，不影响判定）。
+func conclusionScene(conclusion reflect.Value) string {
+	field, ok := conclusionField(conclusion, "Scene")
+	if !ok {
+		return "现场未知"
+	}
+	if text, ok := field.Interface().(fmt.Stringer); ok {
+		return text.String()
+	}
+	return fmt.Sprint(field.Interface())
 }
 
 // waitSubsessionExit 等子进程退出，并让**取消**能打断等待。

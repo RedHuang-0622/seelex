@@ -645,10 +645,11 @@ func (r *Runtime) RunWorker(ctx context.Context, request teamwork.WorkerRequest,
 	// 装了 spawner 就把这一轮委派给子进程，没装就走下面那条**逐字节不变**的进程内路径。
 	//
 	// 对话轮次（team_message 的 DialogueOnly）**不委派**：它的返回值就是这一轮对 leader
-	// 的答复，必须在同一次调用里交回来；而子进程的结果回读要到阶段 4 才接，现在委派出去
-	// 等于把"员工没回话"当成答复（静默回空）。
+	// 的答复，必须在同一次调用里交回来；而子进程那条路只在**作业收口**时把子写的结果折回来
+	// （正文落在记录/输出文件里），答复型回合没有那个落点，委派出去等于把"员工没回话"
+	// 当成答复（静默回空）。
 	if spawner := r.currentSubsessionSpawner(); spawner != nil && !request.DialogueOnly {
-		return r.delegateWorkerSubsession(ctx, spawner, request, mainSessionID)
+		return r.runDelegatedWorker(ctx, spawner, request, mainSessionID, sink)
 	}
 	r.bindWorkerProjectRoot(mainSessionID, request.RoleSessionID, request.Worktree)
 	spec := r.workerRoleRoundSpec(request, mainSessionID, workerTurnLimit(request.MaxTurns))
