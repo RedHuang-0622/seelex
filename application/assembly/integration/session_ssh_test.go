@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"context"
 	. "github.com/RedHuang-0622/seelex/application/assembly"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
@@ -35,20 +36,20 @@ func TestSessionEnvironmentCanBeFixedOnceAndNeverChanged(t *testing.T) {
 	if err != nil || len(list) != 2 {
 		t.Fatalf("项目已存在但会话未绑定时仍须读到环境表: list=%v err=%v", list, err)
 	}
-	state, err := ComponentsFor(service).Session.SSH.SetEnv("sess-fixed", project.ID, "test")
+	state, err := ComponentsFor(service).Session.SSH.SetEnv(context.Background(), "sess-fixed", project.ID, "test")
 	if err != nil || state.CurrentEnv != "test" {
 		t.Fatalf("bind = %+v err=%v", state, err)
 	}
-	if _, err := ComponentsFor(service).Session.SSH.SetEnv("sess-fixed", project.ID, "test"); err != nil {
+	if _, err := ComponentsFor(service).Session.SSH.SetEnv(context.Background(), "sess-fixed", project.ID, "test"); err != nil {
 		t.Fatalf("重复固定同一环境应幂等: %v", err)
 	}
-	if _, err := ComponentsFor(service).Session.SSH.SetEnv("sess-fixed", project.ID, "dev"); err == nil {
+	if _, err := ComponentsFor(service).Session.SSH.SetEnv(context.Background(), "sess-fixed", project.ID, "dev"); err == nil {
 		t.Fatal("固定环境不得被 agent/工具切换")
 	}
-	if _, err := ComponentsFor(service).Session.SSH.SetEnv("sess-fixed", project.ID, ""); err == nil {
+	if _, err := ComponentsFor(service).Session.SSH.SetEnv(context.Background(), "sess-fixed", project.ID, ""); err == nil {
 		t.Fatal("固定环境不得被清空")
 	}
-	if _, err := ComponentsFor(service).Session.SSH.SetEnv("sess-fixed", project.ID, "missing"); err == nil {
+	if _, err := ComponentsFor(service).Session.SSH.SetEnv(context.Background(), "sess-fixed", project.ID, "missing"); err == nil {
 		t.Fatal("未知环境也不得替换固定值")
 	}
 }

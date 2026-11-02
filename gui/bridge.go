@@ -937,7 +937,7 @@ func (bridge *Bridge) SessionSSHState() (model.SessionSSHInfo, error) {
 	if bridge.deps.SessionSSH == nil {
 		return model.SessionSSHInfo{}, errors.New("gui: SessionSSH 未装配")
 	}
-	return bridge.deps.SessionSSH.State(bridge.deps.ViewSnapshot.Snapshot().Session.ID)
+	return bridge.deps.SessionSSH.State(bridge.requestContext(), bridge.deps.ViewSnapshot.Snapshot().Session.ID)
 }
 
 // SetSessionSSHEnv 首次固定当前视图会话的工作环境。绑定后不可修改或清空；
@@ -946,7 +946,7 @@ func (bridge *Bridge) SetSessionSSHEnv(projectID, env string) (model.SessionSSHI
 	if bridge.deps.SessionSSH == nil {
 		return model.SessionSSHInfo{}, errors.New("gui: SessionSSH 未装配")
 	}
-	return bridge.deps.SessionSSH.SetEnv(bridge.deps.ViewSnapshot.Snapshot().Session.ID, strings.TrimSpace(projectID), env)
+	return bridge.deps.SessionSSH.SetEnv(bridge.requestContext(), bridge.deps.ViewSnapshot.Snapshot().Session.ID, strings.TrimSpace(projectID), env)
 }
 
 // SetSessionSSHAllowed 是旧会话放权状态的兼容写面；新流程以固定环境为准。
@@ -954,7 +954,7 @@ func (bridge *Bridge) SetSessionSSHAllowed(envs []string) (model.SessionSSHInfo,
 	if bridge.deps.SessionSSH == nil {
 		return model.SessionSSHInfo{}, errors.New("gui: SessionSSH 未装配")
 	}
-	return bridge.deps.SessionSSH.SetAllowed(bridge.deps.ViewSnapshot.Snapshot().Session.ID, envs)
+	return bridge.deps.SessionSSH.SetAllowed(bridge.requestContext(), bridge.deps.ViewSnapshot.Snapshot().Session.ID, envs)
 }
 
 // PermissionVector 读当前视图会话自持角色的**生效**权限向量：登记优先，缺失按五级
@@ -1415,7 +1415,7 @@ func (bridge *Bridge) WorkspaceWriteFile(relPath, content string) (dto.FileWrite
 // ToolResultContent 按 result_ref 分页读回完整工具输出（快照被截断的
 // 工具输出，"加载完整输出"数据源；参数透传，业务校验在 application 层）。
 func (bridge *Bridge) ToolResultContent(resultRef string, offset, limit int) (application.ToolResultPage, error) {
-	return bridge.deps.References.ToolResultContent(resultRef, offset, limit)
+	return bridge.deps.References.ToolResultContent(bridge.requestContext(), resultRef, offset, limit)
 }
 
 // PerfStats 返回性能追踪钩子的后端数据面（无内容指标：快照载荷体积/

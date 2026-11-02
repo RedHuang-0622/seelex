@@ -593,15 +593,15 @@ func (*fakeApplication) Enabled() bool { return false }
 
 func (*fakeApplication) SetEnabled(enabled bool) (bool, error) { return enabled, nil }
 
-func (*fakeApplication) State(string) (model.SessionSSHInfo, error) {
+func (*fakeApplication) State(context.Context, string) (model.SessionSSHInfo, error) {
 	return model.SessionSSHInfo{}, nil
 }
 
-func (*fakeApplication) SetAllowed(string, []string) (model.SessionSSHInfo, error) {
+func (*fakeApplication) SetAllowed(context.Context, string, []string) (model.SessionSSHInfo, error) {
 	return model.SessionSSHInfo{}, nil
 }
 
-func (*fakeApplication) SetEnv(string, string, string) (model.SessionSSHInfo, error) {
+func (*fakeApplication) SetEnv(context.Context, string, string, string) (model.SessionSSHInfo, error) {
 	return model.SessionSSHInfo{}, nil
 }
 

@@ -282,7 +282,7 @@ func TestCompactStackPrefixAcrossEpochBoundary(t *testing.T) {
 	if pushSessions[0] != sessionID {
 		t.Fatalf("推帧会话 = %q，want %q", pushSessions[0], sessionID)
 	}
-	framePage, err := service.components.referenceApplication.ToolResultContent(result.FrameRef, 0, 0)
+	framePage, err := service.components.referenceApplication.ToolResultContent(context.Background(), result.FrameRef, 0, 0)
 	if err != nil {
 		t.Fatalf("按 ref 读帧正文: %v", err)
 	}

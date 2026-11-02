@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -71,17 +72,17 @@ func TestSetEnvFixesEnvironmentOnce(t *testing.T) {
 		Workspace: func() WorkspacePort { return workspace },
 	})
 
-	state, err := application.SetEnv("session-a", "project-a", "test")
+	state, err := application.SetEnv(context.Background(), "session-a", "project-a", "test")
 	if err != nil || state.CurrentEnv != "test" {
 		t.Fatalf("SetEnv = %+v, %v", state, err)
 	}
-	if _, err := application.SetEnv("session-a", "project-a", "test"); err != nil {
+	if _, err := application.SetEnv(context.Background(), "session-a", "project-a", "test"); err != nil {
 		t.Fatalf("setting same environment must be idempotent: %v", err)
 	}
-	if _, err := application.SetEnv("session-a", "project-a", "dev"); err == nil {
+	if _, err := application.SetEnv(context.Background(), "session-a", "project-a", "dev"); err == nil {
 		t.Fatal("fixed environment must not change")
 	}
-	if _, err := application.SetEnv("session-a", "project-a", ""); err == nil {
+	if _, err := application.SetEnv(context.Background(), "session-a", "project-a", ""); err == nil {
 		t.Fatal("fixed environment must not be cleared")
 	}
 }
@@ -100,7 +101,7 @@ func TestSetAllowed(t *testing.T) {
 		Workspace: func() WorkspacePort { return workspace },
 	})
 
-	state, err := application.SetAllowed("session-a", []string{" dev ", "test", "dev"})
+	state, err := application.SetAllowed(context.Background(), "session-a", []string{" dev ", "test", "dev"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,10 +112,10 @@ func TestSetAllowed(t *testing.T) {
 
 func TestSSHApplicationUnavailable(t *testing.T) {
 	application := NewSSHApplication(SSHDeps{})
-	if _, err := application.State("session-a"); err != ErrSessionSSHUnavailable {
+	if _, err := application.State(context.Background(), "session-a"); err != ErrSessionSSHUnavailable {
 		t.Fatalf("State error = %v, want ErrSessionSSHUnavailable", err)
 	}
-	if _, err := application.SetEnv("session-a", "project-a", "dev"); err != ErrSessionSSHUnavailable {
+	if _, err := application.SetEnv(context.Background(), "session-a", "project-a", "dev"); err != ErrSessionSSHUnavailable {
 		t.Fatalf("SetEnv error = %v, want ErrSessionSSHUnavailable", err)
 	}
 }
@@ -129,7 +130,7 @@ func TestSSHApplicationRejectsMissingEnvironment(t *testing.T) {
 		Sessions:  func() SessionSSHPort { return sessions },
 		Workspace: func() WorkspacePort { return workspace },
 	})
-	if _, err := application.SetEnv("session-a", "project-a", "prod"); err == nil ||
+	if _, err := application.SetEnv(context.Background(), "session-a", "project-a", "prod"); err == nil ||
 		!strings.Contains(err.Error(), "已经不在项目环境表里") {
 		t.Fatalf("missing environment error = %v", err)
 	}

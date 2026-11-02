@@ -53,7 +53,7 @@ type WorkItems interface {
 
 // References 是工具结果引用读面（唯一 owner：`application/reference.Application`）。
 type References interface {
-	ToolResultContent(resultRef string, offset, limit int) (protocol.ToolResultPage, error)
+	ToolResultContent(ctx context.Context, resultRef string, offset, limit int) (protocol.ToolResultPage, error)
 }
 
 // RoleSessionReader 是角色会话只读观察面（唯一 owner：装配后的

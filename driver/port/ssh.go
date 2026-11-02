@@ -10,12 +10,14 @@ package port
 // 板侧协议面（plan §1 第 35 行）：`ssh.user_spaces` / `ssh.set`。
 
 import (
+	"context"
+
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // SessionSSH 是会话固定环境与放权面。
 type SessionSSH interface {
-	State(sessionID string) (protocol.SessionSSHInfo, error)
-	SetAllowed(sessionID string, envs []string) (protocol.SessionSSHInfo, error)
-	SetEnv(sessionID, projectID, env string) (protocol.SessionSSHInfo, error)
+	State(ctx context.Context, sessionID string) (protocol.SessionSSHInfo, error)
+	SetAllowed(ctx context.Context, sessionID string, envs []string) (protocol.SessionSSHInfo, error)
+	SetEnv(ctx context.Context, sessionID, projectID, env string) (protocol.SessionSSHInfo, error)
 }

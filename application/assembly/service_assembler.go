@@ -494,7 +494,7 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 			return prompt.EnvironmentTraceBlockFor(prompt.EnvironmentTraceDeps{
 				ProjectEnvironments: service.components.sessionSSHApplication.ProjectEnvironments,
 				CurrentEnvironment: func(sessionID string) (string, error) {
-					state, err := service.components.sessionSSHApplication.State(sessionID)
+					state, err := service.components.sessionSSHApplication.State(context.Background(), sessionID)
 					return state.CurrentEnv, err
 				},
 				ProjectRoot: func(sessionID string) string {

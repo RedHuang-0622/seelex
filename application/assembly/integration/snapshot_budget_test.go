@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -41,7 +42,7 @@ func TestBoundToolResultForSnapshotArchives(t *testing.T) {
 		t.Fatalf("visible preview must carry note, got %q", visible)
 	}
 	// 归档已进入 pending 通道（ToolResultContent 立即可读，无需落盘）。
-	page, err := components.Conversation.Reference.ToolResultContent(ref, 0, 64)
+	page, err := components.Conversation.Reference.ToolResultContent(context.Background(), ref, 0, 64)
 	if err != nil {
 		t.Fatalf("read archived content: %v", err)
 	}
@@ -71,7 +72,7 @@ func TestToolResultContentPagination(t *testing.T) {
 	_, ref, _, _ := components.Session.Snapshot.ToolResultBudget().Bound("bash", big)
 	service.ViewMu.Unlock()
 
-	page, err := components.Conversation.Reference.ToolResultContent(ref, 0, 1000)
+	page, err := components.Conversation.Reference.ToolResultContent(context.Background(), ref, 0, 1000)
 	if err != nil {
 		t.Fatalf("first page: %v", err)
 	}
@@ -82,7 +83,7 @@ func TestToolResultContentPagination(t *testing.T) {
 		t.Fatalf("page content exceeds limit: %d runes", utf8.RuneCountInString(page.Content))
 	}
 
-	next, err := components.Conversation.Reference.ToolResultContent(ref, page.NextOffset, 1000)
+	next, err := components.Conversation.Reference.ToolResultContent(context.Background(), ref, page.NextOffset, 1000)
 	if err != nil {
 		t.Fatalf("next page: %v", err)
 	}
@@ -91,10 +92,10 @@ func TestToolResultContentPagination(t *testing.T) {
 	}
 
 	// 非法参数：空 ref / 负 offset。
-	if _, err := components.Conversation.Reference.ToolResultContent("", 0, 0); err == nil {
+	if _, err := components.Conversation.Reference.ToolResultContent(context.Background(), "", 0, 0); err == nil {
 		t.Fatal("empty ref must error")
 	}
-	if _, err := components.Conversation.Reference.ToolResultContent(ref, -1, 0); err == nil {
+	if _, err := components.Conversation.Reference.ToolResultContent(context.Background(), ref, -1, 0); err == nil {
 		t.Fatal("negative offset must error")
 	}
 }

@@ -3,6 +3,7 @@
 package reference
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,7 +69,11 @@ func (application *Application) ReadToolResultHandler(argsJSON string) (string, 
 }
 
 // ToolResultContent reads a bounded page for the GUI full-output viewer.
-func (application *Application) ToolResultContent(resultRef string, offset, limit int) (model.ToolResultPage, error) {
+//
+// `ctx` 只为**契约形状**（跨进程面要有它）；本进程实现没有取消源（mono 形态由
+// Wails 方法层给 context.Background()），所以这里不读它——不摆 ctx.Err() 的早退，
+// 那会让"本地永远不会被取消"这件事看起来像有取消路径。
+func (application *Application) ToolResultContent(_ context.Context, resultRef string, offset, limit int) (model.ToolResultPage, error) {
 	resultRef = strings.TrimSpace(resultRef)
 	if resultRef == "" || offset < 0 {
 		return model.ToolResultPage{}, errors.New("tool_result_content: result_ref is required and offset must be non-negative")

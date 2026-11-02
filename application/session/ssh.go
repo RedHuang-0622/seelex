@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -47,7 +48,7 @@ func NewSSHApplication(deps SSHDeps) *SSHApplication {
 }
 
 // State reads the current SSH state for a session.
-func (application *SSHApplication) State(sessionID string) (model.SessionSSHInfo, error) {
+func (application *SSHApplication) State(_ context.Context, sessionID string) (model.SessionSSHInfo, error) {
 	port := application.sessions()
 	if port == nil {
 		return model.SessionSSHInfo{}, ErrSessionSSHUnavailable
@@ -64,7 +65,7 @@ func (application *SSHApplication) ProjectEnvironments(sessionID string) ([]mode
 
 // SetAllowed replaces the session's allowed environment set after checking
 // that every name still exists in the bound project's environment table.
-func (application *SSHApplication) SetAllowed(sessionID string, envs []string) (model.SessionSSHInfo, error) {
+func (application *SSHApplication) SetAllowed(_ context.Context, sessionID string, envs []string) (model.SessionSSHInfo, error) {
 	port := application.sessions()
 	if port == nil {
 		return model.SessionSSHInfo{}, ErrSessionSSHUnavailable
@@ -110,7 +111,7 @@ func (application *SSHApplication) SetAllowed(sessionID string, envs []string) (
 
 // SetEnv fixes a session's environment once. Repeating the same value is
 // idempotent; changing or clearing it is rejected.
-func (application *SSHApplication) SetEnv(sessionID, projectID, env string) (model.SessionSSHInfo, error) {
+func (application *SSHApplication) SetEnv(_ context.Context, sessionID, projectID, env string) (model.SessionSSHInfo, error) {
 	port := application.sessions()
 	if port == nil {
 		return model.SessionSSHInfo{}, ErrSessionSSHUnavailable

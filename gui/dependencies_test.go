@@ -248,7 +248,7 @@ func (fake fakeHistory) LoadLatestHistory() error { return fake.recorder.LoadLat
 // fakeReferences 把工具结果读面的无 ctx owner 形状接到共享记录器。
 type fakeReferences struct{ recorder *fakeApplication }
 
-func (fake fakeReferences) ToolResultContent(resultRef string, offset, limit int) (application.ToolResultPage, error) {
+func (fake fakeReferences) ToolResultContent(_ context.Context, resultRef string, offset, limit int) (application.ToolResultPage, error) {
 	return fake.recorder.ToolResultContent(context.Background(), resultRef, offset, limit)
 }
 

@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ func environmentTraceBlockFor(service *assembly.Service, sessionID string) strin
 	return prompt.EnvironmentTraceBlockFor(prompt.EnvironmentTraceDeps{
 		ProjectEnvironments: components.Session.SSH.ProjectEnvironments,
 		CurrentEnvironment: func(sessionID string) (string, error) {
-			state, err := components.Session.SSH.State(sessionID)
+			state, err := components.Session.SSH.State(context.Background(), sessionID)
 			return state.CurrentEnv, err
 		},
 		ProjectRoot: func(sessionID string) string {
