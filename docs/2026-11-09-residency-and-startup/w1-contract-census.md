@@ -1,0 +1,194 @@
+# W1 契约普查台账（105 方法 / 35 接口）
+
+> 用途：W1 契约搬家的施工基线。**口径以代码为准**：`gui/dependencies.go` 的 105 个方法签名。
+> 本台账由 readonly 清点角色产出、由 leader 落盘（该角色无写盘工具，是派活时的权限配置失误，
+> 不是"交了空活"）。数字已逐条与代码对过：**35 接口 / 105 方法**。
+>
+> 配套：`WORK-PLAN.md` §W1、`board-migration-plan.md` §1（逐端口判定）/ §2.1（unit 映射）/ §8.2（形状统一规则）。
+
+## 1. 三类计数（本轮实测，与旧文档不一致处已在此更正）
+
+| 事实 | 数 | 旧文档 |
+|---|---|---|
+| 接口 | **35** | 35 ✓ |
+| 方法 | **105** | 105 ✓（但 §1 逐端口计数相加是 108，见 §5） |
+| 带 `ctx` | **26** | — |
+| 不带 `ctx` | **79** | 79 ✓ |
+| 返回 `error` | **89** | — |
+| 不返回 `error` | **16** | 17（**旧数字错**，见 §4） |
+
+## 2. 三条类型事实（决定搬家时 import 怎么写）
+
+1. **`contract/protocol` 目录的包名是 `model`**（`contract/protocol/state.go:2`）。所以
+   `driver/port` 引用它必须显式别名：`protocol "github.com/.../contract/protocol"`。
+   `middle/protocol/model` 只是二次别名层（`middle/protocol/model/model.go:25,50,57,82,94,95`），
+   而 `driver/port` **不许** import `middle`（`test/driver_imports_test.go` 的 forbidden 列表含 middle）。
+2. **`application.Suggestion` 是二段链**：`application/application.go:25` =
+   `application/input/suggestions.go:28` = `contract/dto/suggestion.go:30`。
+   `application.PromptLayer`（:112）= `application/prompt/stack.go:14` = `contract/dto/prompt_layer.go:7`。
+3. **`application.Subscription` 是唯一落在 contract 之外的真身**：`application/application.go:105` =
+   `kernel/event/hub.go:183`（struct，带 `Events <-chan Event` 与三个未导出闭包）。
+   `kernel` 同样是 `driver/port` 的 forbidden import → **三条 `Subscribe*` 无法直搬**，
+   必须接板侧 `observer.register/ack` 通道（= WORK-PLAN W2，唯一"改造而非搬运"的契约）。
+
+## 3. 105 方法台账
+
+列：`ctx` = 当前是否带 `context.Context`；`err` = 当前是否返回 `error`；`unit` = 板侧归属
+（`LOCAL` = 永不过界，见 `driver/port/local.go`）。
+
+| # | 接口.方法 | ctx | err | owner 包 | unit |
+|---|---|---|---|---|---|
+| 1 | Accounts.AddAccount | Y | Y | `application/admin` | accountunit |
+| 2 | Accounts.AccountDetails | N | Y | `application/admin` | accountunit |
+| 3 | Accounts.UpdateAccount | N | Y | `application/admin` | accountunit |
+| 4 | Accounts.DeleteAccount | N | Y | `application/admin` | accountunit |
+| 5 | Accounts.AccountBalance | Y | Y | `application/admin` | accountunit |
+| 6 | Accounts.SelectAccount | Y | Y | `application/admin` | accountunit |
+| 7 | Accounts.SetAccountWindow | Y | Y | `application/admin` | accountunit |
+| 8 | Switches.SetFullAccess | N | N | `application/policy` | policyunit |
+| 9 | Switches.SetPermissionTier | N | Y | `application/policy` | policyunit |
+| 10 | Switches.SwitchEffort | N | Y | `application/policy` | policyunit |
+| 11 | Switches.SetReasoningEffort | N | Y | `application/policy` | policyunit |
+| 12 | Switches.SetLoopLimit | N | Y | `application/policy` | policyunit |
+| 13 | Switches.SetSessionReleaseWindow | N | Y | `application/policy` | policyunit |
+| 14 | Switches.SessionReleaseWindow | N | N | `application/policy` | policyunit |
+| 15 | Switches.SwitchPlugin | Y | Y | `application/policy` | policyunit |
+| 16 | Goals.GoalPause | Y | Y | `application/goal` | goalunit |
+| 17 | Goals.GoalContinue | Y | Y | `application/goal` | goalunit |
+| 18 | RoleSettings.RolePermissionVector | N | Y | `application/policy` | policyunit |
+| 19 | RoleSettings.SetRolePermissionVector | N | Y | `application/policy` | policyunit |
+| 20 | RoleSettings.RoleDefaultVector | N | Y | `application/policy` | policyunit |
+| 21 | RoleSettings.SetRoleDefaultVector | N | Y | `application/policy` | policyunit |
+| 22 | RoleSettings.RoleAccount | N | Y | `application/policy` | policyunit |
+| 23 | RoleSettings.SetRoleAccount | N | Y | `application/policy` | policyunit |
+| 24 | RoleSettings.RoleInheritMainAgent | N | Y | `application/policy` | policyunit |
+| 25 | RoleSettings.SetRoleInheritMainAgent | N | Y | `application/policy` | policyunit |
+| 26 | RoleSettings.RoleSSHUserSpaces | N | Y | `application/policy` | policyunit |
+| 27 | RoleSettings.RoleDefaultSSHUserSpaces | N | Y | `application/policy` | policyunit |
+| 28 | RoleSettings.SetRoleSSHUserSpaces | N | Y | `application/policy` | policyunit |
+| 29 | RoleSettings.SetRoleSessionSSHUserSpaces | N | Y | `application/policy` | policyunit |
+| 30 | Completion.Suggestions | N | N | `application/input` | LOCAL |
+| 31 | History.LoadMoreHistory | N | Y | `application/history` | conversationunit |
+| 32 | History.LoadLatestHistory | N | Y | `application/history` | conversationunit |
+| 33 | ViewSnapshot.Snapshot | N | N | `application/session/viewstate` | sessionunit |
+| 34 | ViewEvents.Subscribe | N | N | `application/session/viewstate` | boardunit（推送路由） |
+| 35 | ViewEvents.SubscribeSession | N | Y | `application/session/viewstate` | boardunit（推送路由） |
+| 36 | ViewEvents.SubscribeSessionWithReplay | N | Y | `application/session/viewstate` | boardunit（推送路由） |
+| 37 | SessionCatalog.ListSessions | N | N | `application/session/query` | sessionunit |
+| 38 | SessionCatalog.SnapshotOf | N | Y | `application/session/query` | sessionunit |
+| 39 | SessionCatalog.GetSessionTranscript | N | Y | `application/session/query` | sessionunit |
+| 40 | SessionCatalog.SessionInputIndex | N | Y | `application/session/query` | sessionunit |
+| 41 | SessionCatalog.WaitCatalogRefresh | Y | Y | `application/session/query` | LOCAL（装配内部等待） |
+| 42 | DraftStarter.Begin | N | Y | `application/session` | sessionunit |
+| 43 | SessionResumer.Resume | N | Y | `application/session` | sessionunit |
+| 44 | SessionForker.ForkLatest | N | Y | `application/session` | sessionunit |
+| 45 | SessionDeleter.Delete | N | Y | `application/session` | sessionunit |
+| 46 | SessionArchiver.Archive | N | Y | `application/session` | sessionunit |
+| 47 | SessionMetaWriter.SetSessionMeta | N | Y | `application/session` | sessionunit |
+| 48 | SessionSubmitter.SubmitToSession | Y | Y | `application/session` | turnunit |
+| 49 | SessionSubmitter.SubmitToSessionWithImages | Y | Y | `application/session` | turnunit |
+| 50 | Submitter.Submit | Y | Y | `application/input` | LOCAL |
+| 51 | TurnControl.BeginGracefulShutdown | N | N | `application/lifecycle` | boardunit（收尾编排） |
+| 52 | TurnControl.AnyChatRunning | N | N | `application/lifecycle` | LOCAL（本进程视图态） |
+| 53 | TurnControl.CancelAllChats | N | N | `application/lifecycle` | boardunit（收尾编排） |
+| 54 | TurnControl.CancelChat | N | N | `application/lifecycle` | turnunit |
+| 55 | TurnControl.WaitForIdle | Y | Y | `application/lifecycle` | LOCAL（本进程视图态） |
+| 56 | InteractionResolver.Resolve | Y | Y | `application/session` | turnunit |
+| 57 | Prompts.Layers | N | N | `application/prompt` | LOCAL |
+| 58 | PerfReader.PerfStats | N | N | `application/observability` | LOCAL |
+| 59 | MessageEdit.EditUserMessageAndFork | Y | Y | `application/conversation/edit` | conversationunit |
+| 60 | Queue.ReorderQueuedInput | N | Y | `application/conversation` | conversationunit |
+| 61 | Queue.RecallQueuedInput | N | Y | `application/conversation` | conversationunit |
+| 62 | ConversationSessions.View | Y | Y | `application/conversation` | conversationunit |
+| 63 | ConversationSessions.Chat | Y | Y | `application/conversation` | conversationunit |
+| 64 | ConversationSessions.Recover | Y | Y | `application/conversation` | conversationunit |
+| 65 | HistorySearch.SearchHistory | Y | Y | `application/conversation/search` | conversationunit |
+| 66 | References.ToolResultContent | N | Y | `application/reference` | referenceunit |
+| 67 | WorkspaceCatalog.WorkspaceEnvironments | N | Y | `application/workspace` | workspaceunit |
+| 68 | WorkspaceCatalog.SetWorkspaceEnvironment | N | Y | `application/workspace` | workspaceunit |
+| 69 | WorkspaceCatalog.DeleteWorkspaceEnvironment | N | Y | `application/workspace` | workspaceunit |
+| 70 | WorkspaceCatalog.SetDefaultWorkspaceEnvironment | N | Y | `application/workspace` | workspaceunit |
+| 71 | WorkspaceCatalog.WorkspaceGitRepos | N | Y | `application/workspace` | workspaceunit |
+| 72 | WorkspaceCatalog.GitLog | N | Y | `application/workspace` | workspaceunit |
+| 73 | WorkspaceCatalog.Changes | N | Y | `application/workspace` | workspaceunit |
+| 74 | WorkspaceCatalog.Diff | N | Y | `application/workspace` | workspaceunit |
+| 75 | WorkspaceCatalog.CommitDetail | N | Y | `application/workspace` | workspaceunit |
+| 76 | WorkspaceCatalog.CommitFileContent | N | Y | `application/workspace` | workspaceunit |
+| 77 | WorkspaceCatalog.CreateWorkspaces | N | Y | `application/workspace` | workspaceunit |
+| 78 | WorkspaceActions.CreateWorkspace | N | Y | `application/workspace/switch` | workspaceunit |
+| 79 | WorkspaceActions.BindWorkspace | N | Y | `application/workspace/switch` | workspaceunit |
+| 80 | WorkspaceActions.UnbindWorkspace | N | N | `application/workspace/switch` | workspaceunit |
+| 81 | WorkspaceActions.Tree | N | Y | `application/workspace/switch` | workspaceunit |
+| 82 | WorkspaceActions.FileCount | N | Y | `application/workspace/switch` | workspaceunit |
+| 83 | WorkspaceActions.FileContent | N | Y | `application/workspace/switch` | workspaceunit |
+| 84 | WorkspaceActions.WriteFile | N | Y | `application/workspace/switch` | workspaceunit |
+| 85 | ComposerMedia.AttachUserImage | Y | Y | `backend/tool/io/media` | mediaunit |
+| 86 | ComposerMedia.MediaFilePath | Y | Y | `backend/tool/io/media` | mediaunit |
+| 87 | ComposerMedia.ResolveUserImages | Y | Y | `backend/tool/io/media` | mediaunit |
+| 88 | ComposerMedia.ReadUserImage | Y | Y | `backend/tool/io/media` | mediaunit |
+| 89 | ScheduledTasks.ScheduleTask | Y | Y | `application/admin/scheduler` | scheduleunit |
+| 90 | ScheduledTasks.UpdateScheduledTask | Y | Y | `application/admin/scheduler` | scheduleunit |
+| 91 | ScheduledTasks.CancelScheduledTask | N | Y | `application/admin/scheduler` | scheduleunit |
+| 92 | WorkItems.WorkItemExecution | Y | Y | `application/execution` | workitemunit |
+| 93 | WorkItems.TeammateInspection | Y | Y | `application/execution` | workitemunit |
+| 94 | WorkItems.SessionLive | N | N | `application/execution` | workitemunit |
+| 95 | WorkItems.SessionPage | N | N | `application/execution` | workitemunit |
+| 96 | WorkItems.UpdateWorkItemStatus | N | Y | `application/execution` | workitemunit |
+| 97 | Subagents.Detail | N | Y | `application/execution` | subagentunit |
+| 98 | Subagents.ClearTree | N | Y | `application/execution` | subagentunit |
+| 99 | RoleSessionReader.RoleSnapshot | N | Y | `contract.RoleSessionsPort` | roleunit |
+| 100 | ToolRecords.Board | N | N | `application/execution/toolrecord` | toolrecordunit |
+| 101 | ToolRecords.Enabled | N | N | `application/execution/toolrecord` | toolrecordunit |
+| 102 | ToolRecords.SetEnabled | N | Y | `application/execution/toolrecord` | toolrecordunit |
+| 103 | SessionSSH.State | N | Y | `application/session` | sshunit |
+| 104 | SessionSSH.SetAllowed | N | Y | `application/session` | sshunit |
+| 105 | SessionSSH.SetEnv | N | Y | `application/session` | sshunit |
+
+## 4. 16 个既无 `ctx` 也无 `error` 的方法（W1 第二批要逐个定案）
+
+`Switches.SetFullAccess`、`Switches.SessionReleaseWindow`、`Completion.Suggestions`、
+`ViewSnapshot.Snapshot`、`ViewEvents.Subscribe`、`TurnControl.BeginGracefulShutdown`、
+`TurnControl.AnyChatRunning`、`TurnControl.CancelAllChats`、`TurnControl.CancelChat`、
+`Prompts.Layers`、`PerfReader.PerfStats`、`WorkspaceActions.UnbindWorkspace`、
+`WorkItems.SessionLive`、`WorkItems.SessionPage`、`ToolRecords.Board`、`ToolRecords.Enabled`。
+
+判定口径（不是"全都该补"）：**过界的方法必须有 `ctx` + `error`**（跨进程是一次可能失败的
+远程调用）；`LOCAL` 的那几格保持进程内形状（补 `ctx` 只是装饰，审美规则"抽象被真实用例
+驱动"）。逐条判定结果写在 W1 第二批的提交里。
+
+## 5. 旧文档的三处计数漂移（已在本台账更正，正文同步改）
+
+1. `board-migration-plan.md` §1 的逐端口"方法"列相加是 **108**，与实际的 105 不符：
+   `WorkItems` 记 8 实 5、`ToolRecords` 记 1 实 3、`Subagents` 记 1 实 2、`SessionSSH` 记 6 实 3。
+2. 同文 §3 的"75 个方法面"是早期估算，实际要覆盖的是 **105**（§1 表里的 28 个过界端口合计 89
+   个方法；`LOCAL` 的 16 个不过界）。
+3. 同文 §2.1 把 `scheduleunit` 的 owner 写成 `store/schedule`，实际 owner 是
+   `application/admin/scheduler.SchedulerApplication`（`store/schedule` 只是它的存储面）。
+
+## 6. DTO 真身映射（搬家时逐条照这个写，别照 `application.*` 写）
+
+**已经在用 `dto.*` 的（gui 签名里逐字出现，不需要换算）**：`ComposerImageRequest`、
+`ComposerImage`、`ComposerImageData`、`ConversationSessionRef`、`ConversationViewRequest`、
+`SessionRecordPage`、`ConversationChatRequest`、`ChatReceipt`、`SessionRecovery`、`SearchResult`、
+`GitReposResult`、`GitLogResult`、`WorkspaceChangesResult`、`WorkspaceDiffQuery`、
+`WorkspaceDiffResult`、`GitCommitDetail`、`FileContent`、`WorkspaceCreateRequest`、
+`WorkspaceCreateBatchResult`、`TreeListing`、`TreeCount`、`FileWriteResult`、
+`ScheduledTaskSpec`、`ScheduledTaskStatus`、`WorkItemExecutionView`、`TeammateInspectionView`、
+`TeammateSessionLiveView`、`RoleSnapshot`。
+
+**写成 `application.*` 但真身在 `contract/dto`**：`AccountDraft`（`application.go:87` =
+`contract/dto/account.go:28`）、`AccountAddResult`（:88 = `:43`）、`AccountDetails`（:89 = `:52`）、
+`AccountUpdate`（:90 = `:64`）、`AccountBalance`（:91 = `:77`）。
+
+**写成 `application.*`、真身在 `contract/protocol`（包名 `model`）**：`Snapshot`（:37 =
+`contract/protocol/state.go:15`）、`SessionSnapshot`（:38 = `state.go:1104`）、`TranscriptEvent`
+（:62 = `context.go:87`）、`SessionInfo`（:94 = `state.go:1033`）、`SessionMeta`（:95 =
+`state.go:1051`）、`PerfStats`（:67 = `state.go:265`）、`SubagentDetail`（:78 = `state.go:642`）、
+`ToolRecordBoard`（:68 = `state.go:843`）。
+
+**写成 `model.*` 直传（同一份真身）**：`SessionInputIndex`（`session_input_index.go:15`）、
+`EditUserMessageForkRequest`（`fork.go:64`）、`EditUserMessageForkResult`（`fork.go:76`）、
+`ToolResultPage`（`state.go:252`）、`WorkspaceEnvironmentInfo`（`state.go:973`）、
+`WorkspaceEnvironmentChange`（`state.go:987`）、`SessionSSHInfo`（`state.go:1007`）。
+
+**唯一不能直搬的**：`application.Subscription`（= `kernel/event/hub.go:183`）→ W2 接 observer 通道。

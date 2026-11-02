@@ -64,7 +64,7 @@ W5 ──► W1 ──► W2 ──► W3 ──► W4 ──► W6 ──► W7
 | `backend/workunit/contract.go:55-90` | `Kind` 的定义与判词：「实现若出现 `if kind == KindTeammate`，说明契约没抽对」；三层递进 `KindJob ⊂ KindSubagent ⊂ KindTeammate` |
 | `backend/workunit/ports.go:70-140` | `SubsessionSpawner` 注释（自述服务 subagent/teammate，实际只 teammate）+ `SubsessionSpawnRequest.Kind`（值域含 `KindSubagent` 却写"不是分支判据"） |
 | `boot/subsession_spawn.go:1-80` | 两处矛盾：`subsessionProcessEnv` 常量注释"（默认关）" vs 纪律 4「默认就委派（`wi-m5-default-on`）：只有显式 `SEELEX_SUBSESSION_PROCESS=0` 才关」 |
-| `backend/engine/assemble/runtime_deps.go:100-110` | 真实装配点（文档里写的 `attachSubsessionSpawner` **已不存在**） |
+| `backend/engine/assemble/runtime_deps.go:100-110` | **注入引擎**那一格（`SetSubsessionSpawner`，L107）；文档旧稿写"`attachSubsessionSpawner` 已不存在"——**那是错的**，它在 `boot/sessiond.go:396`（构造安装），两格各管一件事 |
 | `backend/engine/assemble/runtime_subsession_spawner.go:80` | `delegateWorkerRound` 判据只有两条：`spawner != nil` 且 `!DialogueOnly`——**不含 Kind** |
 | `boot/sessiond_teammate.go:1-60` | teammate 装配面（权限轴/插件轴/提示词轴）与 `subsessionDepthEnv` 的累加纪律 |
 
@@ -202,7 +202,7 @@ $env:SEELEX_PROCESS_TEST="1"; go test ./test/ -run 'Residency|BoardShutdown' -co
 1. `backend/workunit/ports.go` — `SubsessionSpawner` 注释改为"只服务 teammate（作业型 worker）；subagent 是父进程内的本地工具调用，不走此端口"
 2. `backend/workunit/ports.go` — `SubsessionSpawnRequest.Kind` 明确"仅为记录/审计标注，永不作判据"，或收紧值域
 3. `boot/subsession_spawn.go` — **先用代码定案默认开/关**，再只留一句一致的注释
-4. 文档/注释里的 `attachSubsessionSpawner` — 更正为实际装配点 `backend/engine/assemble/runtime_deps.go:106`
+4. 文档/注释里的 `attachSubsessionSpawner` — **该名字确实存在**（`boot/sessiond.go:396`，构造 + `install.SetSubsessionSpawner`）；要补的是"注入引擎"那一格 `backend/engine/assemble/runtime_deps.go:107`（`SetSubsessionSpawner`）与判据 `runtime_subsession_spawner.go:80`（`delegateWorkerRound`），两格都写清
 
 判据：`go build ./...` = 0；`go test ./backend/... ./boot/... -count=1` 全绿；三处注释与判据一致（人读复核）。
 

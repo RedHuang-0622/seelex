@@ -19,6 +19,8 @@
 | `session-split` P0–P6 | ✅ 已收口 | `74c19c8b` + `2026-11-02-p6-accept/` |
 | 契约：47 方法 / ProtoVersion 7 / 13 错误码 | ✅ 现状 | `contract/hub/methods.go`、`version.go`、`errors.go` |
 | 工作树 | 只剩用户那 6 个未提交文件 | `git status --porcelain` |
+| **W5** teammate 收口 | ✅ 已交付（默认开，代码定案） | 见 §3 W5 与 `boot/sessiond.go` 的 `subsessionProcessEnabled` |
+| **W1** 契约搬家（第一批） | 🚧 进行中：声明已搬到 `driver/port`（32 接口），`gui`/`tui` 退化为再导出；`ctx` 补全与 `DriverPorts` 扩容在后续提交 | `docs/2026-11-09-residency-and-startup/w1-contract-census.md` |
 
 ---
 
@@ -42,6 +44,9 @@
 | **D14** | **W8（删 mono / split 转缺省）必须排在 W7 首次运行闭环之后** | `mono` 是运行期回滚开关；先删等于把回滚手段换成"重编产物" | plan §9.3 |
 | **D15** | HANDOFF 阶段 2/3 需要的新方法**并入 W4 的 v8 一次升版** | 每次升版都要同批改 `hub_test` 计数、`read_test` 拒绝样本、兼容矩阵 | plan §9.3 |
 | **D16** | **代码审美 = 机器可判定 + 五条人读规则**（见 §5） | 本仓库把 taste 写成了 70+ 架构门禁；但门禁抓不到"叙述失真" | plan §10.5 / 本文 §5 |
+| **D17** | **`DriverPorts` 扩容到 28+ 字段与 W4 同批**，不在 W1 先摆 21 个恒 nil 的字段 | 字段今天没有任何实现能填（`hubclient` 还没有那些线上方法），先摆出来就是装饰：`Complete()` 要么把它们当缺（装配必失败），要么忽略（字段存在但没人读）。W3 的 `Critical()/Optional()` 分级先立好判据，W4 一次性接线 | plan §8.3 的"扩容"一行 + 本文 §5.1 可删性 |
+| **D18** | `Subscribe*` 三条**不搬**（留在 `gui`/`tui` 的本地声明），由 W2 一次接板侧 `observer.register/ack` 通道后整体过界 | 它们的返回类型 `event.Subscription` 是 `kernel/event` 的**活对象**，而 `driver/port` 的传递闭包门禁不许 import `kernel`；直搬只有"在端口包里刻一份同形结构"一种写法，那就是第二份订阅真相 | `test/driver_imports_test.go` 的 forbidden 列表 + `w1-contract-census.md` §2 |
+| **D19** | `gui` 的 `Subagents`（详情/清理）在 `driver/port` 里叫 **`SubagentInspector`**，GUI 侧名字保留为别名 | `port.Subagents` 这个名字已被**线上读面** `execution.subagent_list` 占用，两个概念不可合成一个接口（前者是本进程记录，后者是板侧投影） | `driver/port/subagent_inspect.go` |
 
 ---
 
@@ -56,7 +61,7 @@
 | `backend/workunit/ports.go` `SubsessionSpawner` 注释 | 自述服务"subagent / teammate"，实际只有 teammate 走 | "只服务 teammate（作业型 worker）；subagent 是父进程内的本地工具调用，不走此端口" |
 | 同文件 `SubsessionSpawnRequest.Kind` | 值域含 `KindSubagent`，注释又写"描述性标注，不是分支判据" | 明确"仅为记录/审计标注，永不作判据"，或收紧值域 |
 | `boot/subsession_spawn.go` | 同文件矛盾：常量注释"（默认关）" vs 纪律 4"默认就委派（`wi-m5-default-on`）" | **先用代码定案**（默认开/关决定 teammate 首次运行是进程还是协程），再只留一句 |
-| 文档里的 `attachSubsessionSpawner` | 该名字在代码里已不存在 | 改为实际装配点 `backend/engine/assemble/runtime_deps.go:106` |
+| 文档里的 `attachSubsessionSpawner` | 部分文档写"该名字在代码里已不存在"——**这句是错的**：它确实存在（`boot/sessiond.go:396`，负责构造 + `install.SetSubsessionSpawner`）。缺的是"注入引擎"那一格：`backend/engine/assemble/runtime_deps.go:107` 的 `SetSubsessionSpawner`，判据在 `runtime_subsession_spawner.go:80` 的 `delegateWorkerRound` | 注释里把两格都写清（构造安装 / 注入引擎 / 判据），不许只写半格；已按此改 `boot/subsession_spawn.go` 与 `boot/sessiond_host.go` |
 
 判据：`go build ./...` = 0；`go test ./backend/... ./boot/... -count=1` 全绿；三处注释与判据一致（人读复核）。
 

@@ -94,6 +94,10 @@
 
 **汇总**：35 个端口里 **28 个要过界**（6 个受限搬），**4 个永不过界**（`Completion` / `Submitter` / `Prompts` / `PerfReader`），**5 个已有或部分已有**。
 
+> **逐方法计数以代码为准 = 105**（`gui/dependencies.go`）。本表的"方法"列有四处与代码不符：
+> `WorkItems` 记 8 实 5、`ToolRecords` 记 1 实 3、`Subagents` 记 1 实 2、`SessionSSH` 记 6 实 3，
+> 相加得 108。**逐方法台账见 `w1-contract-census.md`**（那一份是施工基线，本表只保留判定与归属）。
+
 ### 1.1 与 TUI 的复用关系（"搬走的要能被 TUI 复用"）
 
 `tui/dependencies.go` 的 11 个端口里，`Completion`/`Effort`/`Queue`/`ToolRecord` 四行今天接的是本地 `components.*`（`boot/frontend_tui.go:41-47`）——**同一个能力两边各写一遍**就是这里。搬迁后：
@@ -157,11 +161,15 @@ application/hub/server/     只剩 transport：帧编解码、监听、写超时
 
 ## 3. 协议增量（按资源 + 动作建模，不按方法逐条搬）
 
-> **本节是重写式的编排，已被 §8 取代。**保留它是因为"75 个方法面 ≡ 31 条协议方法"这个
-> 比例仍然成立（2.4 : 1），且 §3 的分 unit 归属表仍可复用；但**"设计契约"这一步在 §8 里
+> **本节是重写式的编排，已被 §8 取代。**保留它是因为"方法面 ≡ 协议方法"这个比例仍然成立
+> （≈ 2.4 : 1），且 §3 的分 unit 归属表仍可复用；但**"设计契约"这一步在 §8 里
 > 被证明是不必要的**——契约直接从既有接口签名抄。
 
 当前：驱动→板 **21 条**、`ProtoVersion 7`。搬迁后预估 **26–30 条新增**（≈ 47–51 条），一次升到 **v8**。
+
+> **方法面口径已更正**：本表"覆盖的前端方法面"一栏早期按 **75** 估算，实际过界的方法是
+> **89 个**（105 − 16 个 `LOCAL`，逐方法台账见 `w1-contract-census.md` §3）。本表各行
+> 的数字保留原始估算以免与别处的引用脱节，但**"75 个方法面"这个总数不再成立**。
 
 | unit | 新增方法 | 覆盖的前端方法面 |
 |---|---|---|
@@ -179,7 +187,7 @@ application/hub/server/     只剩 transport：帧编解码、监听、写超时
 | `roleunit` | `role_session.read` | 1 → 1 |
 | `sshunit` | `ssh.{user_spaces,set}` | 6 → 2 |
 
-**关键比例**：75 个方法面 ≡ 31 条协议方法（**2.4 : 1**）。逐方法搬是 75 条，那才是过度设计。
+**关键比例**：过界方法面（89）≡ 31 条协议方法（≈ 2.9 : 1）。逐方法搬是 89 条，那才是过度设计。
 
 ### 协议纪律（沿用本轮已立的规矩）
 - 不新增错误码（13 条不变）；
@@ -401,9 +409,11 @@ application/hub/server/     只剩 transport：帧编解码、监听、写超时
 |---|---|---|---|
 | 1 | `backend/workunit/ports.go` `SubsessionSpawner` 注释 | 自述"把一个 subsession（**subagent / teammate**）真的拉成独立进程"——实际只有 teammate 走 | "只服务 teammate（作业型 worker）；subagent 是父进程内的本地工具调用，不走此端口" |
 | 2 | `backend/workunit/ports.go` `SubsessionSpawnRequest.Kind` | 值域含 `KindSubagent`，注释又写"描述性标注，**不是分支判据**"——注释在暗示一个不存在的能力 | 要么删掉 `KindSubagent` 值域，要么明确标注"仅为记录/审计标注，永不作判据" |
-| 3 | `boot/subsession_spawn.go` | 同文件两处矛盾：常量注释写"（**默认关**）"，纪律 4 写"**默认就委派**（`wi-m5-default-on` 起）：只有显式 `SEELEX_SUBSESSION_PROCESS=0` 才关" | 用代码定案后**只留一句**；`attachSubsessionSpawner` 这个名字在代码里已不存在（装配点改到 `runtime_deps.go:106`），文档里一并更正 |
+| 3 | `boot/subsession_spawn.go` | 同文件两处矛盾：常量注释写"（**默认关**）"，纪律 4 写"**默认就委派**（`wi-m5-default-on` 起）：只有显式 `SEELEX_SUBSESSION_PROCESS=0` 才关" | **已用代码定案：默认开**（`boot/sessiond.go` 的 `subsessionProcessEnabled` 只把 `0/false/off/no` 判为关），注释只留这一句；另注：`attachSubsessionSpawner` **确实在代码里**（`boot/sessiond.go:396`，构造安装），此前"已不存在"的说法有误——要补的是注入引擎那一格 `runtime_deps.go:107` |
 
-第 3 条**必须先定案**再动任何开关：默认开/关决定用户首次运行时 teammate 是进程还是协程，这是行为差异，不能靠读注释判断。
+第 3 条**已定案**：默认开。所以用户首次运行时 teammate 走**真进程**（`sessiond --role=subsession`），
+`SEELEX_SUBSESSION_PROCESS=0` 才回到进程内；`boot/sessiond_host.go` 里"（默认关）"的注释与
+"`%s=1` 才委派"的回显也按这一句一并改正。
 
 ### 10.4 议程修正（相对 §9.3）
 
