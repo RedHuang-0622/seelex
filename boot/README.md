@@ -97,9 +97,11 @@ main.go
   （装配点在 `sessiond.go` 的 `attachSubsessionSpawner`）。显式 `SEELEX_SUBSESSION_PROCESS=0`
   （或 `false`/`off`/`no`）才关回进程内原路。
   - **为什么只对 teammate**：这条委派路径的 spawn 请求本来就硬编码 `workunit.KindTeammate`；
-    subagent 走 `runtime_subagent.go` 的**进程内**工具作业——短任务多，而起一个真 sessiond
-    要装配 runtime + 加载插件（实测 spawn→注册 300–700ms），成本占比过高。要连 subagent
-    也进进程，是独立工作项（先给 `WorkItemID`/role 找真来源，再把 `Kind` 变成请求字段）。
+  - **subagent 不进进程（已定，2026-11-02）**：这条决定是有意为之，不是还没接完。依据是它走
+    `runtime_subagent.go` 的进程内作业（`toolreg.JobKindSubagent`），短任务多；而 spawn 决策路径
+    里 `Kind` 硬编码 `KindTeammate`、全程没有 `KindSubagent` 分支，结构天然就是分级的。
+    要改（让 subagent 也进进程）属**独立工作项**：先给 `WorkItemID`/role 找真来源，再把 `Kind`
+    变成请求字段——不是把开关拆成两个就完事。
 - **层数只有一个累加点**：`childEnv` 先剔除继承来的 `SEELEX_SUBSESSION_DEPTH`，再显式写
   `本进程层数+1`。`Serve` 里不再 `Setenv`，也**禁止** `defer os.Unsetenv`（父 unset 只会让
   自己下一次 spawn 算低层数 = 绕闸）。`subsessionDepth()` 是 fail-closed：读不懂/负数按 ≥1 拒。
