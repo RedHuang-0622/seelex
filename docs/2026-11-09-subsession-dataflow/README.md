@@ -12,13 +12,13 @@
 
 | 事实 | 现值 | 判据 |
 |---|---|---|
-| 协议方法名 | **40 个**（驱动→板 18 / 板→驱动 7 / 宿主→板 9 / 板→宿主 6） | 唯一声明 `contract/hub/methods.go:8-66`；四张表 `DriverToBoardMethods`(:80)、`BoardToDriverMethods`(:104)、`HostToBoardMethods`(:117)、`BoardToHostMethods`(:132)；判据 `contract/hub/hub_test.go:357` 断言 40 |
+| 协议方法名 | **43 个**（驱动→板 19 / 板→驱动 7 / 宿主→板 10 / 板→宿主 7） | 唯一真相 `contract/hub/methods.go`（常量块 `:8-91`，方法名只在那里声明）；四张表 `DriverToBoardMethods`(:105)、`BoardToDriverMethods`(:130)、`HostToBoardMethods`(:143)、`BoardToHostMethods`(:159)；判据 `contract/hub/hub_test.go:364` 断言 **43** |
 | 协议错误码 | **13 个**，不多不少 | `contract/hub/errors.go:13-27`；判据 `contract/hub/hub_test.go:176` 断言 13 |
 | ProtoVersion | **5** | `contract/hub/version.go:54` |
 | 本地拒绝码 | `UNKNOWN_METHOD` / `BAD_FRAME` / 等（不受"13 个"约束） | `contract/hub/errors.go:96` `NewUnknownMethodError`；`application/hub/server/server.go:33` `LocalCodeBadFrame` |
 
 > **纠正上游文档的两处陈旧口径**（实现阶段不要再抄）：
-> 1. 冻结文档与交接文件反复写的"既有 **36** 个方法名"是 **v1 的口径**（ `contract/hub/version.go:19-52` 版本史），v2 加了 `session.snapshot`/`session.history`、v5 加了 `orphan.list`/`orphan.dispose`，现在是 **40**。"一字不改"的对象是这 40 个字符串。
+> 1. 冻结文档与交接文件反复写的"既有 **36** 个方法名"是 **v1 的口径**（ `contract/hub/version.go:19-52` 版本史）：v2 加了 `session.snapshot`/`session.history`、v5 加了 `orphan.list`/`orphan.dispose`，到 v4 口径是 40；**阶段 1 又加了 `host.subsession.spawn` / `host.subsession.progress` / `execution.subagent_list`，现在是 43**（判据 `contract/hub/hub_test.go:364`，唯一真相 `contract/hub/methods.go`）。"一字不改"的对象是这 43 个字符串（其中阶段 1 之前就已存在的 40 个，这段时间一个字节都没动）。
 > 2. HANDOFF §3 说"`contract/hub` 里没有 subagent/teammate 词汇"——**字面成立**（对 `contract/hub/*.go` 搜 `subagent|teammate` 零命中），但 subsession **生命周期**词汇早就有了：`MethodHostSubsessionSpawn/Exit`（`contract/hub/methods.go:54-55`）、`ErrCodeSubsessionLimit`（`contract/hub/errors.go:23`）、`SessionEntry.SubsessionCount`（`contract/hub/board.go:213`）。本次要做的是**给已有的生命周期方法加身份字段**，不是从零造词汇。
 
 ### 0.1 交接 HANDOFF §3 现状表逐条复核
@@ -230,7 +230,20 @@ type HostSubsessionParams struct {
 
 ## 5. 递归深度闸的跨进程方案
 
-### 5.1 现状（进程内环境变量，且是"绝对禁止嵌套"）
+> ### 5.0 不变量（阶段 2 / 3 / 4 抄这一条，不要抄下面的历史表述）
+>
+> `SEELEX_SUBSESSION_DEPTH` 的值 = **本进程有几层 subsession 祖先**。
+> 它不是"本进程是第几层"，也不是"本进程的层数"——两种说法都差 1，会把闸关死（§5.5）。
+>
+> - `depth == 0` ⇔ 本进程是**第 1 层 subsession**（有父）**或**顶层 session（无父）。这两者在这一项上不可区分，
+>   区别只在 `Role`（`SessiondRoleSession` / `SessiondRoleSubsession`，`boot/sessiond.go:21`）。
+> - `depth >= 1` ⇔ **拒绝**（`normalizeSessiond` 里 `subsessionDepth() >= 1` 即拒，`boot/sessiond.go:392-401`；
+>   只对 `Role == subsession` 判，顶层 session 不受这一项约束）。
+> - 累加公式（唯一累加点在 spawn 侧）：`子深度 = 本进程祖先数 + (本进程是 subsession ? 1 : 0)`。
+>
+> 任何"无条件 `+1`"的写法都违反这条不变量。反例链与教训见 §5.5。
+
+### 5.1 现状（阶段 0 读数；阶段 1 已按 §5.2 修正，见本节末注）
 
 | 位置 | 事实 |
 |---|---|
@@ -239,24 +252,43 @@ type HostSubsessionParams struct {
 | `boot/sessiond.go:133-139` | `Serve()` 里 `os.Setenv(subsessionDepthEnv, itoa(subsessionDepth()+1))`——本进程把自己写成"更深一层" |
 | `boot/sessiond.go:319-327` | `normalizeSessiond`：`subsessionDepth() >= 1` **即拒绝**（错误文案"需要更深的分工请回父会话派生"） |
 
-所以今天的闸语义是：**最多一层，且任何 subsession 不得再派生**。
+所以阶段 0 时的闸语义是：**最多一层，且任何 subsession 不得再派生**。
 
-### 5.2 定死：唯一累加点在 spawn 侧
+> **阶段 1 之后的实际状态（上表只作历史读数，别照抄）**：
+> - `Serve()` 里那段 `os.Setenv` **已删**——`boot/sessiond.go:133` 现在是"禁止写这一项"的注释（理由见 §5.3）。
+> - 唯一累加点在 `childEnv`（`boot/subsession_spawn.go:575-579`），但它写的是 `subsessionDepth()+1`，即 **§5.2 要纠正的错误口径**；症状见 §5.5。
+> - `subsessionDepth()`（`boot/sessiond_teammate.go:65-77`）已改成 **fail-closed**：读不懂 / 负数 → `subsessionDepthUnreadable`（`:58`，值 1），失效方向朝"少起进程"。
+
+### 5.2 定死：唯一累加点在 spawn 侧，口径是"祖先数 + 自己是否 subsession"
 
 ```
 spawn 侧（父）构造子进程环境：
   env := dropKey(os.Environ(), "SEELEX_SUBSESSION_DEPTH")        // 剔除继承来的同名项，避免重复键
-  env  = append(env, "SEELEX_SUBSESSION_DEPTH=" + itoa(subsessionDepth()+1))
+  env  = append(env, "SEELEX_SUBSESSION_DEPTH=" + itoa(子深度))
   cmd.Env = env
+
+  子深度 = subsessionDepth()                     // 本进程的 subsession **祖先数**
+         + (本进程角色 == subsession ? 1 : 0)     // 只有本进程自己是 subsession 才 +1
 ```
 
-- session 角色 → `subsessionDepth()` = 0 → 子得 **1**；第 1 层子 → 孙得 **2**。
+- 语义定死为：**环境变量的值 = 本进程有几层 subsession 祖先**（顶层 sessiond 没有这一项 = 0 = 零层祖先）。
+- **`+1` 不是无条件动作**，两个方向都要对：
+  - 顶层 session（`Role == session`，`subsessionDepth() == 0`）→ 子进程得 **0** ⇒ **第 1 层 subsession 合法**；
+  - 第 1 层 subsession（祖先数 0，但自己是 subsession）→ 子进程得 **1** ⇒ 孙被 `normalizeSessiond` 的 `depth >= 1` 拒。
+- 反过来（无条件 `subsessionDepth()+1`，即本文阶段 0 稿与阶段 1 实现的写法）：顶层 session 的每个子进程都拿到 `1`，
+  而闸只在 `Role == subsession` 时判 ⇒ **生产路径上一个真 subsession 都起不来**。这不是"闸更严"，是"闸关死"（§5.5）。
+- 判据必须**两个方向都钉**：顶层 → 子得 `0`；第 1 层 subsession → 子得 `1`。只钉一侧时错口径也会全绿——阶段 1 就是这么绿的。
+- **落地点（阶段 2，注意这里有信息缺口）**：`SubsessionSpawnerOptions`（`boot/subsession_spawn.go:85-115`）现在不含"本进程角色"，
+  `childEnv` 因此**拿不到**"我是不是 subsession"这个事实。要么把这条事实接进装配面（与 §2 的父身份同一条注入路径），
+  要么在 subsession 里干脆**不装配** spawner——二选一必须显式写下，不能让 `childEnv` 靠猜或靠 `subsessionDepth()>0` 反推
+  （第 1 层 subsession 的 `subsessionDepth()` 恰好是 0，反推必错）。
 - **必须显式写这一项并剔除继承项**，不能靠"子进程自己 `Setenv` 再依赖 Go 默认继承 `os.Environ()`"：那样累加会散落在两个地方，只要有一次实现用 `cmd.Env = []string{...}` 显式构造就漏继承——漏了的表现是"永远第 1 层"，闸静默失效（这是最坏的失效方向）。
-- 语义定死为：**环境变量的值 = 本进程的层数**（顶层 sessiond 没有这一项 = 0）。
 
 ### 5.3 因此要删掉 `boot/sessiond.go:133-139` 那段 `Setenv`
 
-它在跨进程后会**双加**：父（1）→ 子继承 1 → 子 `Serve()` 又写成 2 → 于是"子"自认第 2 层、"孙"继承 2，而 `normalizeSessiond` 在子启动早期读的是继承值 1 —— 同一进程在启动前后对"我是第几层"有两个答案。只要保留一处累加点，这个歧义就不成立。**改动属阶段 1。**
+它在跨进程后会**双加**：spawn 侧已按 §5.2 显式写下"子深度"，子进程 `Serve()` 又无条件写成"自己读到的值 +1"——于是同一个进程在启动早期（`normalizeSessiond` 读继承值）与启动晚期（`Serve()` 写下的新值）对"我有几层 subsession 祖先"**有两个答案**，再下一层继承的是后一个，层数被凭空多算一层。只要保留一处累加点，这个歧义就不成立。**改动属阶段 1，已落地**（`boot/sessiond.go:133` 现在是"禁止写这一项"的注释）。
+
+**前提补一句（这条别漏）**：删掉 `Setenv` 的正确性依赖 **§5.2 的累加口径已经改对**。删除只是移走第二个累加点；若 spawn 侧仍写成无条件 `+1`，删完之后**唯一**的累加点算出来的就是错值，闸直接被关死——"少了一处累加"会被误读成"更干净"。顺序要紧：**先改口径 + 两侧判据，再删第二个累加点**；反过来做，删完的代码看着更对称，失效却没有任何测试会红。
 
 ### 5.4 退出时为什么不清理（清理责任在谁）
 
@@ -265,10 +297,22 @@ spawn 侧（父）构造子进程环境：
 
 ### 5.5 深层嵌套如何被正确拒绝（而不是无限递归）
 
-1. 第 2 层子进程拿到的环境值是 `2`，`normalizeSessiond`（`boot/sessiond.go:319-327`）读到 `>= 1` → **进程起不来**，错误文案指名"本进程已是第 N 层"。
+1. 第 2 层（孙）拿到的环境值是 `1`（§5.2 公式：第 1 层 subsession 祖先数 `0` + 自己**是** subsession = `1`），`normalizeSessiond`（`boot/sessiond.go:392-401`）读到 `>= 1` → **进程起不来**，错误文案指名"本进程已是第 N 层"。
 2. 父必须**收尸**：`cmd.Wait()` 立刻返回，父按 §2.4 的"已死 + 记录不存在"路径补写终态，不留半死进程。这也是为什么 §2 的兜底路径必须在阶段 1 就有，不能等阶段 4。
 3. 因此**无限递归被结构性地排除**：每一层 spawn 都要过同一道闸，且闸判据是继承值（不是自称）。
-4. **脏值 fail-closed（阶段 1 收紧）**：`subsessionDepth()`（`boot/sessiond_teammate.go:47-57`）现在"读不懂 = 0"，等于手工把环境改成脏串就能绕过闸。改为：非空且解析失败 / 为负 → 视为 `>= 1`（保守拒绝），并把原值打进错误文案。失效方向必须朝"少起进程"，不能朝"多起进程"。
+4. **脏值 fail-closed（阶段 1 收紧，已落地）**：`subsessionDepth()`（`boot/sessiond_teammate.go:65-77`）在阶段 0 时是"读不懂 = 0"，等于手工把环境改成脏串就能绕过闸。现改为：非空且解析失败 / 为负 → `subsessionDepthUnreadable`（`:58`，= `1`，即按"已是第 1 层"保守拒绝），并把原值打进错误文案。失效方向必须朝"少起进程"，不能朝"多起进程"。
+
+#### 5.5.1 反例链：两个"正确的半区"拼出一个关死的整体（阶段 1 实录）
+
+- **两个半区各自的局部事实都对**：
+  - spawn 侧 `childEnv`（`boot/subsession_spawn.go:575-579`）写的是 `subsessionDepth()+1`——剔除继承项、唯一累加点、显式构造 `cmd.Env`，每一条纪律都遵守了；
+  - 闸侧 `normalizeSessiond`（`boot/sessiond.go:392-401`）在 `Role == subsession` 时判 `subsessionDepth() >= 1` 即拒，fail-closed 也做对了。
+- **拼起来**：顶层 session 祖先数 `0` → 每个子进程都被写成 `1` → 子进程以 subsession 身份启动 → 被自己这道闸拒。**生产路径上一个真 subsession 都起不来**，且错误文案会说"本进程已是第 2 层"，把人往"层数算多了"以外的方向带（读起来像"确实太深了"，而不是"公式错了"）。
+- **两侧用例都是绿的**（这才是它能活到阶段 1 之后的原因）：
+  - `boot/subsession_spawn_test.go:98-107`「父 0 → 子 1」、`:237-262` `TestSubsessionDepthEnvHasOneAccumulationPoint` 断言"父 0 → 子 1 / 第 1 层 → 孙 2 / 脏值 → 2 / 大小写同名项被剔除"；
+  - `test/subsession_process_test.go:405-411`「`=1` 必须拒绝、错误文案带原值」。
+  - 每条都只证明了自己那一半**符合本文旧口径**——旧口径本身错，两侧就一起"正确地错"。
+- **教训一句话**：横跨两个进程（两个半区）的不变量，必须有一条用例**同时穿过两侧**（父真起子、子真起来并上报），只钉半区的用例集对口径错误是**结构性失明**的——它会用一片绿把死掉的整体掩护住。
 
 ### 5.6 与"数量闸"的分工（不混用）
 
@@ -305,7 +349,7 @@ spawn 侧（父）构造子进程环境：
 1. **前端不碰 worker**：`tui/`、`gui/` 不得 import `application/*`、`backend/*`、`store/*`。守门：`test/tui_imports_test.go`（传递闭包 = 0）+ `e2e` 的 `TestTUIImportsStayOnContractLayers`（直接 import 面）。
 2. **hub 是网关不是引擎**：只做"查归属 → 转发 → 翻译"；可以读持久投影（`store/record`、`store/session_reads`、索引行），不得做补全/排队/档位/结果拼装。
 3. **归属解析只有 `sendHostFrame` 一个入口**（`application/hub/server/hostlink.go:48`）。
-4. **方法名是身份**：只加不删；既有 40 个方法名一字不改；错误码 13 个不多不少；新增先记在这里，**阶段 5 一次 5 → 6**。
+4. **方法名是身份**：只加不删；既有 43 个方法名一字不改（阶段 1 前 40，加的三个见 §0 纠正第 1 条；唯一真相 `contract/hub/methods.go`）；错误码 13 个不多不少；新增先记在这里，**阶段 5 一次 5 → 6**。
 5. **`--spec` 读完即删**（`boot/sessiond_spec.go:106`）：临时文件由 spawn 侧写、子读完即删、装配面不缓存到句柄。
 6. **结果不许经 hub；progress 不许走 query；已退出子进程的详情不许由 hub 读 store 拼装**（除索引投影里那几个字段）。
 7. **一份事实一个来源**：终态事实在 `store/workunit`；路由事实在 hub 索引/连接表；进度事实在 `host.subsession.progress` 的推送里，三者不互相补齐。

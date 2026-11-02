@@ -163,7 +163,8 @@ TUI 已经能走驱动形态（`SEELEX_TUI_HUB=1`），但 `tui.Dependencies` �
 ## 3. 版本与兼容
 
 - `ProtoVersion` **5 → 6**（`contract/hub/version.go`）。理由：**只因为有新方法名**。
-  规则不变：字段只加不删、旧的 36 个方法名与 13 个错误码**一字不改**。
+  规则不变：字段只加不删、旧的 43 个方法名与 13 个错误码**一字不改**
+  （方法名总数以 `contract/hub/methods.go` 为唯一真相；判据 `contract/hub/hub_test.go:364` 断言 43）。
 - 升版动作是一次性的，覆盖阶段 A + B 的 8 个名字（不要在阶段 A 先升 6、阶段 B 再升 7——那会让现场出现
   三档版本并存，排查成本翻倍）。
 - `hello` 回执的 `implemented_methods`（`server.ImplementedMethods()`）会自动反映新表；
@@ -209,6 +210,6 @@ TUI 已经能走驱动形态（`SEELEX_TUI_HUB=1`），但 `tui.Dependencies` �
 ## 6. 明确不做
 
 - 不新增业务方法之外的协议语义（不引入流式、不做批量、不做订阅式补全）。
-- 不改既有 36 个方法名的任何字节。
+- 不改既有 43 个方法名的任何字节（方法名总数以 `contract/hub/methods.go` 为唯一真相）。
 - 不在 `tui/` 里写任何线上类型（形状转换只在 `boot/`）。
 - 不为这四个端口新增第二个数据源（如既读 store 又读 worker）——**一份事实只有一个来源**。
