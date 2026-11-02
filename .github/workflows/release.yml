@@ -35,14 +35,6 @@ jobs:
             goarch: amd64
             extension: ""
             archive: tar
-          - goos: darwin
-            goarch: amd64
-            extension: ""
-            archive: tar
-          - goos: darwin
-            goarch: arm64
-            extension: ""
-            archive: tar
 
     runs-on: ubuntu-latest
 

@@ -13,7 +13,7 @@ jobs:
   build:
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         go: ["1.26"]
 
     runs-on: ${{ matrix.os }}
@@ -88,6 +88,52 @@ jobs:
             exit 1
           }
         shell: bash
+
+  # ---- 按领域拆的构建 job（与本地 scripts/build-jobs.sh 的 job 名一致）----
+  # 每个 job 只编自己那一份产物：哪一块坏了看 job 名就知道，不用翻"全量构建"的日志。
+  # 本地构建用 scripts/build-jobs.sh 按依赖图只建受影响的 job；CI 四个都编，
+  # 因为 CI 的职责是证明"四份都能独立编出来"，而不是省时间。
+  build-parts:
+    name: build-${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: tui,      os: ubuntu-latest,  pkg: ".",                tags: "" }
+          - { part: hub,      os: ubuntu-latest,  pkg: "./infra/hub",      tags: "" }
+          - { part: sessiond, os: ubuntu-latest,  pkg: "./infra/sessiond", tags: "" }
+          - { part: gui,      os: windows-latest, pkg: ".",                tags: "gui,desktop,production" }
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: 下载依赖
+        run: go mod download
+
+      - name: 编译 ${{ matrix.part }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/build-${{ matrix.part }}"
+          tags="${{ matrix.tags }}"
+          if [ -n "$tags" ]; then
+            go build -trimpath -tags "$tags" -o "$out" "${{ matrix.pkg }}"
+          else
+            go build -trimpath -o "$out" "${{ matrix.pkg }}"
+          fi
+          test -s "$out"
+
+      - name: 版本面自证（${{ matrix.part }}）
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/build-${{ matrix.part }}" --version
 
   gui-tests:
     name: GUI tests

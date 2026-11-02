@@ -54,14 +54,22 @@ PARTS=()
 parse_parts() {
   local raw="$1" p p2 seen
   raw="${raw//,/ }"
-  for p in $raw; do
+  # services = hub + sessiond 的同义词：保留旧叫法，实际按两个独立产物建。
+  local expanded="" _p
+  for _p in $raw; do
+    case "$_p" in
+      services) expanded="$expanded hub sessiond" ;;
+      *) expanded="$expanded $_p" ;;
+    esac
+  done
+  for p in $expanded; do
     case "$p" in
       all)
-        PARTS=(tui services gui)
+        PARTS=(tui hub sessiond gui)
         return 0
         ;;
-      tui | services | gui) ;;
-      *) die "未知产物组：$p（可用：all|tui|services|gui）" ;;
+      tui | hub | sessiond | gui) ;;
+      *) die "未知产物组：$p（可用：all|tui|hub|sessiond|services|gui）" ;;
     esac
     seen=0
     if ((${#PARTS[@]})); then
@@ -326,10 +334,14 @@ if want tui; then
   BUILT+=("seelex_tui")
 fi
 
-if want services; then
+if want hub; then
   build_stage "seelex-hub" "$BIN_DIR/seelex-hub.exe" "$LDFLAGS_BASE" ./infra/hub
+  BUILT+=("seelex-hub")
+fi
+
+if want sessiond; then
   build_stage "seelex-sessiond" "$BIN_DIR/seelex-sessiond.exe" "$LDFLAGS_BASE" ./infra/sessiond
-  BUILT+=("seelex-hub" "seelex-sessiond")
+  BUILT+=("seelex-sessiond")
 fi
 
 if want gui; then

@@ -3,18 +3,16 @@
 #   SEELEX_POST_COMMIT_BUILD=0  强制跳过（长任务分支的默认心智）
 #   SEELEX_POST_COMMIT_BUILD=1  强制构建全部产物组（all）
 #   SKIP_BUILD=1                等价于跳过（向后兼容旧用法）
-#   SEELEX_BUILD_PARTS=...      本钩子传给 scripts/build-dev.sh 的产物组（tui|services|gui|all）
+#   SEELEX_BUILD_PARTS=...      显式指定产物组（跳过判定；tui|hub|sessiond|services|gui|all）
 #   SEELEX_BUILD_COMMAND=…      只给自测替换构建命令（scripts/hooks-selftest.sh）
 #
-# 分组规则（判据只有一条：**产物会不会变**）：
-#   只有 infra/hub/、infra/sessiond/ 下的非用例改动 -> services（hub + sessiond）
-#   只有 gui/ 下的改动                             -> gui
-#   两者都有                                      -> services,gui
-#   其余会进二进制的改动（别处的非用例 .go、go.mod/go.sum、config/*.yaml、
-#   scripts/*、Makefile、plugins/**）              -> all（共享代码，四产物都会变）
-# 直接跳过：纯文档、纯用例（test/、e2e/、*_test.go）——用例不进二进制，
-# 也就不用去动 dist/（那里有 dev GUI 的配置副本与可能的会话数据，见根 MEMORY.md
-# 的 2026-08-12 事故记录）。
+# **判定在哪**：真实仓库里交给 `scripts/build-jobs.sh`——它用 Go 依赖图现算
+# "这次改动会让哪些产物变"（改动文件 → 所在包 → 哪些 main 包依赖它），
+# 所以 kernel/application/backend 一动就全部重建，而 infra/hub 或 gui/ 一动只建自己。
+# 钩子自己**不维护第二张路径表**：表会腐烂，依赖图不会。
+#
+# 找不到 `scripts/build-jobs.sh` 时（裸仓库、自测沙箱）退回下面的**内联粗判**：
+# 只分 services(=hub+sessiond) / gui / all 三档，粗但可靠，且让钩子自身永远可测。
 #
 # 构建失败时**提交本身已经成功**，钩子不返回非 0（那只会让外层脚本误判提交失败）；
 # 但必须把"失败、旧产物仍在"说清楚——scripts/build-dev.sh 自己会非 0 退出并保留
@@ -43,6 +41,30 @@ if [[ -z "$ROOT" ]]; then
   exit 0
 fi
 
+# 显式产物组：跳过一切判定（自测与临时排查用）
+if [[ -n "${SEELEX_BUILD_PARTS:-}" ]]; then
+  echo "[post-commit] 显式产物组：$SEELEX_BUILD_PARTS（跳过判定）"
+  if ! SEELEX_BUILD_PARTS="$SEELEX_BUILD_PARTS" "${SEELEX_BUILD_COMMAND:-$ROOT/scripts/build-dev.sh}"; then
+    echo "[post-commit] 构建失败（提交本身已成功）：dist/bin 里保留的是上一次成功产物。" \
+      "修好后手动跑 scripts/build-dev.sh $SEELEX_BUILD_PARTS。" >&2
+  fi
+  exit 0
+fi
+
+# ---------------------------------------------------------------- 模块级路线
+jobs_cmd="$ROOT/scripts/build-jobs.sh"
+if [[ -f "$jobs_cmd" ]]; then
+  echo "[post-commit] 模块级增量构建（scripts/build-jobs.sh --range $range --sync-guidev）"
+  # 构建命令仍可被 SEELEX_BUILD_COMMAND 替换：build-jobs.sh 用它做真正的构建步骤，
+  # 自测正是靠这一点在不起 Go 的情况下验证"判到哪一组"。
+  if ! bash "$jobs_cmd" --range "$range" --sync-guidev; then
+    echo "[post-commit] 构建失败（提交本身已成功）：dist/bin 里保留的是上一次成功产物。" \
+      "修好后手动跑 scripts/build-jobs.sh --range $range，或用 SEELEX_POST_COMMIT_BUILD=1 重试。" >&2
+  fi
+  exit 0
+fi
+
+# ---------------------------------------------------------------- 内联粗判（回退）
 parts="all"
 if [[ "$force" != "1" ]]; then
   # 构建相关路径 = **产物会变**的那些改动。
