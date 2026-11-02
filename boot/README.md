@@ -1,4 +1,4 @@
-# Boot：进程组合根
+﻿# Boot：进程组合根
 
 ## 生态位
 
@@ -93,9 +93,11 @@ main.go
 `SubsessionSpawner` 实现 `workunit.SubsessionSpawner` 端口，执行面（`assemble.RunWorker`）
 只"要求"起进程，不知道进程怎么起。
 
-- **默认关**：只有 `SEELEX_SUBSESSION_PROCESS=1` 才注入 Runtime（装配点在 `sessiond.go`
-  的 `attachSubsessionSpawner`，回显一行）。结果回读属阶段 4，提前打开会把 teammate
-  派活降级成"起了进程但正文没人读"。
+- **默认关**：只有 `SEELEX_SUBSESSION_PROCESS=1` 才注册子进程 spawner（`sessiond.go` 的
+  `attachSubsessionSpawner`），缺省走进程内 worker。**理由已变**：早期关着是因为「回读没接线，
+  打开会让 teammate 派活降级成"子进程跑了但没人收尸"」——那条理由在阶段 4 收口（交活 + 回读 +
+  子自行退出）后已不成立。现在仍默认关是**灰度选择**，不是能力缺失：隔离链已端到端验过，
+  要默认开只改默认值即可，关掉用 `SEELEX_SUBSESSION_PROCESS=0`（显式关仍然生效）。
 - **层数只有一个累加点**：`childEnv` 先剔除继承来的 `SEELEX_SUBSESSION_DEPTH`，再显式写
   `本进程层数+1`。`Serve` 里不再 `Setenv`，也**禁止** `defer os.Unsetenv`（父 unset 只会让
   自己下一次 spawn 算低层数 = 绕闸）。`subsessionDepth()` 是 fail-closed：读不懂/负数按 ≥1 拒。

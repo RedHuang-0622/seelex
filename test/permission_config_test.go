@@ -119,7 +119,7 @@ func TestMainAgentToolDecisions(t *testing.T) {
 		// skill_activate（2026-10-31 改档）：读技能目录 + 只改本会话 ActiveSkills →
 		// ro 簇默认 allow，不再每次弹确认。
 		"skill_activate": true,
-		"team_plan":     true, "team_dispatch": true, "team_join": true, "team_milestone": true,
+		"team_plan":      true, "team_dispatch": true, "team_join": true, "team_milestone": true,
 		"team_message": true,
 	}
 	ask := map[string]bool{
