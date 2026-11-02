@@ -387,7 +387,7 @@ spawn 侧（父）构造子进程环境：
 |---|---|---|
 | 版本史段 | `contract/hub/version.go` | 文件顶部注释的"版本史"按 v1…v6 逐条只记"为什么升"；`const ProtoVersion` 是协议版本的**唯一**常量（帧头 `v`、`HubUPID.ProtoVersion`、endpoint 文件的 `proto_version` 全用这一个值）。本阶段收口为 **6**（阶段 1–4 期间是 5）。**读一眼**：若常量此刻仍是 5，说明 `wi-m5-version` 还没落地——文档写的是收口态，代码以常量为准，别反向改文档 |
 | 方法名总数（**43**） | `contract/hub/methods.go` | 常量块是唯一真相；计数断言 `contract/hub/hub_test.go:364`（`len(seen) != 43` 即红）。阶段 1 之前是 40 个，加的三个见 §0 纠正第 1 条 |
-| 版本面读数 | `scripts/version-surface-check.sh` | 比对 `dist/bin` 四产物的 `--version`（Version + ProtoVersion），期望值用 `--expect <ver>` 传；退出码 0 = 判决通过。**读数原文由 `wi-m5-artifacts` 出数后贴在这里，未出数之前本节不写数字** |
+| 版本面读数 | `scripts/version-surface-check.sh` | 比对 `dist/bin` 四产物的 `--version`（Version + ProtoVersion），期望值用 `--expect <ver>` 传；退出码 0 = 判决通过。**读数原文由 `wi-m5-artifacts` 出数后贴在这里，未出数之前本节不写数字**。出数（2026-11-02，branch `seelex/gate-wi-m5-artifacts`，HEAD `337707a2`）：`scripts/version-surface-check.sh --expect dev` → **退出码 0**，四产物逐字相同（第一行 `dev`、第二行 `proto v6`）；四份 `--version` 原始字节、真 hub `hello` 回执 `proto_version=6`、四条回归门槛读数见 [`stage5-evidence.md`](stage5-evidence.md) |
 
 ### 9.2 四产物清单
 
