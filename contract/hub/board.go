@@ -200,17 +200,23 @@ func (o Observation) Clone() Observation {
 // LastSeq 是**已落盘**的最后一条事件序号（store 事件库里的 seq，不是推送 seq）。
 // 它必须进索引：hub 冷启动后从盘上把它读回来当推送 seq 的起点，否则推送 seq
 // 会从头重复，观察者按 (session_id,seq) 去重会把新事件当旧的丢掉（P2 实测）。
+//
+// Subsessions 是本会话名下子进程的**摘要投影**（docs/2026-11-09-subsession-dataflow
+// §6.3）：来源 = 子进程 host.register 的 parent_upid + host.subsession.spawned；
+// 进度由 host.subsession.progress 的推送更新它，**不进** host.append 事件库。
+// 它同样满足"索引只放可重建的字段"：空 = 老数据 / 该会话没有子进程，都合法。
 type SessionEntry struct {
-	SessionID       string       `json:"session_id"`
-	UPID            UPID         `json:"upid"`
-	State           SessionState `json:"state"`
-	Title           string       `json:"title"`
-	UpdatedAt       time.Time    `json:"updated_at"`
-	LastActiveAt    time.Time    `json:"last_active_at"`
-	LastSeq         uint64       `json:"last_seq"`
-	BusyReasons     []BusyReason `json:"busy_reasons,omitempty"`
-	PinReasons      []PinReason  `json:"pin_reasons,omitempty"`
-	SubsessionCount int          `json:"subsession_count"`
+	SessionID       string              `json:"session_id"`
+	UPID            UPID                `json:"upid"`
+	State           SessionState        `json:"state"`
+	Title           string              `json:"title"`
+	UpdatedAt       time.Time           `json:"updated_at"`
+	LastActiveAt    time.Time           `json:"last_active_at"`
+	LastSeq         uint64              `json:"last_seq"`
+	BusyReasons     []BusyReason        `json:"busy_reasons,omitempty"`
+	PinReasons      []PinReason         `json:"pin_reasons,omitempty"`
+	SubsessionCount int                 `json:"subsession_count"`
+	Subsessions     []SubsessionSummary `json:"subsessions,omitempty"`
 }
 
 // Validate 校验索引行的形状：会话 ID 必须与 UPID 同源，状态必须在词表内，
@@ -245,6 +251,14 @@ func (e SessionEntry) Validate() error {
 		return fmt.Errorf("hub: session entry subsession_count=%d: %w",
 			e.SubsessionCount, ErrInvalidSubsessionCount)
 	}
+	// Subsessions 是**可选**投影：空（nil 或零长）= 老数据 / 没有子进程，一律合法，
+	// 不得因为它新增任何"老数据突然不合法"的态。非空时只校验"每条自身是不是一行
+	// 能用的摘要"（缺 sub_id 的行无法去重、无法按 id 移除）。
+	for index, summary := range e.Subsessions {
+		if err := summary.Validate(); err != nil {
+			return fmt.Errorf("hub: session entry subsessions[%d]: %w", index, err)
+		}
+	}
 	return nil
 }
 
@@ -258,5 +272,6 @@ func (e SessionEntry) Clone() SessionEntry {
 	clone := e
 	clone.BusyReasons = append([]BusyReason(nil), e.BusyReasons...)
 	clone.PinReasons = append([]PinReason(nil), e.PinReasons...)
+	clone.Subsessions = append([]SubsessionSummary(nil), e.Subsessions...)
 	return clone
 }

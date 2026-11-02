@@ -36,6 +36,13 @@ const (
 	MethodOrphanList    = "orphan.list"
 	MethodOrphanDispose = "orphan.dispose"
 
+	// 驱动 → 板：子代理列表读面（阶段 1 新增，见 subsession.go）。
+	//
+	// 名字取 `execution.*` 而不是 `session.*`：后者已专指会话本身
+	// （session.list/snapshot/history/create/...），子代理读面不是会话读面
+	// （docs/2026-11-09-subsession-dataflow §4.3 第 3 条）。纯读、幂等。
+	MethodExecutionSubagentList = "execution.subagent_list"
+
 	// 板 → 驱动（推送面）
 	MethodEvent        = "event"
 	MethodSessionState = "session_state"
@@ -53,8 +60,16 @@ const (
 	MethodHostApprovalClosed  = "host.approval.closed"
 	MethodHostSubsessionSpawn = "host.subsession.spawned"
 	MethodHostSubsessionExit  = "host.subsession.exited"
-	MethodHostDrained         = "host.drained"
-	MethodHostDeregister      = "host.deregister"
+
+	// 宿主 → 板：子会话自报进度（阶段 1 新增，见 subsession.go）。
+	//
+	// push 单向事实，无回执、不建 pending 条目、不参与超时表（§4.1 / §6.2）；
+	// 幂等口径是载荷里的 (sub_id, seq)。定名不用 host.subagent.progress：
+	// 与上面两个生命周期方法同族才是同一批事实（§4.3 第 2 条）。
+	MethodHostSubsessionProgress = "host.subsession.progress"
+
+	MethodHostDrained    = "host.drained"
+	MethodHostDeregister = "host.deregister"
 
 	// 板 → 宿主
 	MethodHostDeliver      = "host.deliver"
@@ -63,6 +78,16 @@ const (
 	MethodHostDrain        = "host.drain"
 	MethodHostKill         = "host.kill"
 	MethodHostLeaseRevoked = "host.lease_revoked"
+
+	// 板 → 宿主：派生子会话（阶段 1 新增，见 subsession.go）。
+	//
+	// ⚠ 这个字符串与上面「宿主 → 板」段的 MethodHostSubsessionSpawn
+	// （"host.subsession.spawned"）**只差一个字母，方向相反**：
+	// 本条是板子下的命令（真的起一个进程，非幂等），那条是宿主回报的事实。
+	// 名字不能合并：命令与事实各有自己的幂等与错误语义，合成就变成
+	// "同一个名字既下发又上报"。docs/2026-11-09-subsession-dataflow §4.3.4
+	// 把这一格点名为"最容易写错的地方"，判据见 hub_test.go。
+	MethodHostSubsessionSpawnCmd = "host.subsession.spawn"
 )
 
 // MethodDirection 标识方法属于哪条方向。方向错了不是"兼容"，是错投。
@@ -97,6 +122,7 @@ func DriverToBoardMethods() []string {
 		MethodSessionHistory,
 		MethodOrphanList,
 		MethodOrphanDispose,
+		MethodExecutionSubagentList,
 	}
 }
 
@@ -125,6 +151,7 @@ func HostToBoardMethods() []string {
 		MethodHostSubsessionExit,
 		MethodHostDrained,
 		MethodHostDeregister,
+		MethodHostSubsessionProgress,
 	}
 }
 
@@ -137,6 +164,7 @@ func BoardToHostMethods() []string {
 		MethodHostDrain,
 		MethodHostKill,
 		MethodHostLeaseRevoked,
+		MethodHostSubsessionSpawnCmd,
 	}
 }
 

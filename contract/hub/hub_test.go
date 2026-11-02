@@ -310,6 +310,10 @@ func TestFrameJSONLRoundTrip(t *testing.T) {
 }
 
 // 判据 6 的契约侧：方法表逐字对应 §3 的四张表。
+//
+// 总数 43 = v4 的 40 + 阶段 1 的三个（`host.subsession.spawn` /
+// `host.subsession.progress` / `execution.subagent_list`，见 subsession.go）。
+// ProtoVersion 本轮**不动**（仍为 5）：三个名字与 §3 的可选字段合并成阶段 5 的一次 5→6。
 func TestMethodTablesMatchSpec(t *testing.T) {
 	want := map[hub.MethodDirection][]string{
 		hub.DirectionDriverToBoard: {
@@ -318,6 +322,7 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			"observer.register", "observer.ack", "observer.unregister", "board.state",
 			"session.snapshot", "session.history",
 			"orphan.list", "orphan.dispose",
+			"execution.subagent_list",
 		},
 		hub.DirectionBoardToDriver: {
 			"event", "session_state", "board_event", "gap", "replay", "synced", "error",
@@ -327,9 +332,11 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			"host.approval.open", "host.approval.closed",
 			"host.subsession.spawned", "host.subsession.exited",
 			"host.drained", "host.deregister",
+			"host.subsession.progress",
 		},
 		hub.DirectionBoardToHost: {
 			"host.deliver", "host.interrupt", "host.resolve", "host.drain", "host.kill", "host.lease_revoked",
+			"host.subsession.spawn",
 		},
 	}
 	seen := map[string]hub.MethodDirection{}
@@ -354,8 +361,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 40 {
-		t.Fatalf("方法总数 = %d，期望 40（v4 新增 orphan.list / orphan.dispose）", len(seen))
+	if len(seen) != 43 {
+		t.Fatalf("方法总数 = %d，期望 43（v4 orphan.list/dispose 共 40 + 阶段 1 三个：host.subsession.spawn / host.subsession.progress / execution.subagent_list）", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")
@@ -470,5 +477,436 @@ func TestLeaseValidation(t *testing.T) {
 	}
 	if (hub.Observation{Kinds: []string{"event"}}).Subscribes("board_event") {
 		t.Fatal("Kinds 未生效")
+	}
+}
+
+// —— 阶段 1（subsession 数据流）新增形状的判据 ——
+
+// 判据 A：`host.subsession.spawn`（板→宿主命令）与 `host.subsession.spawned`
+// （宿主→板事实）**只差一个字母**，必须同时存在、互不相等、分属相反方向。
+//
+// m0 文档 §4.3.4 把这一格点名为"最容易写错的地方"：一旦有人按前缀匹配、
+// 或者把命令塞进宿主→板表，板子就会把自己的命令当成自己的回执。
+func TestSubsessionSpawnCommandDistinctFromSpawned(t *testing.T) {
+	command := hub.MethodHostSubsessionSpawnCmd
+	fact := hub.MethodHostSubsessionSpawn
+
+	if command == fact {
+		t.Fatalf("命令与事实共用一个字符串 %q：一条既下发又上报", command)
+	}
+	if command != "host.subsession.spawn" {
+		t.Fatalf("命令常量 = %q，期望 %q", command, "host.subsession.spawn")
+	}
+	if fact != "host.subsession.spawned" {
+		t.Fatalf("既有事实常量被改动：%q，期望 %q", fact, "host.subsession.spawned")
+	}
+
+	commandDir, ok := hub.MethodDirectionOf(command)
+	if !ok || commandDir != hub.DirectionBoardToHost {
+		t.Fatalf("MethodDirectionOf(%q) = %q,%v，期望 %q", command, commandDir, ok, hub.DirectionBoardToHost)
+	}
+	factDir, ok := hub.MethodDirectionOf(fact)
+	if !ok || factDir != hub.DirectionHostToBoard {
+		t.Fatalf("MethodDirectionOf(%q) = %q,%v，期望 %q", fact, factDir, ok, hub.DirectionHostToBoard)
+	}
+	if commandDir == factDir {
+		t.Fatalf("两个名字同属 %q：方向错了不是兼容，是错投", commandDir)
+	}
+
+	for _, method := range hub.HostToBoardMethods() {
+		if method == command {
+			t.Fatalf("板→宿主的命令 %q 出现在宿主→板表里", command)
+		}
+	}
+	for _, method := range hub.BoardToHostMethods() {
+		if method == fact {
+			t.Fatalf("宿主→板的事实 %q 出现在板→宿主表里", fact)
+		}
+	}
+	if !strings.HasPrefix(fact, command) {
+		t.Fatalf("前提变了：%q 不再是 %q 的前缀（本条判据的前提是两者只差一个字母）", fact, command)
+	}
+}
+
+// 判据 B：另外两个新方法的字符串逐字 + 方向（progress 宿主→板，list 驱动→板）。
+func TestSubsessionProgressAndSubagentListDirections(t *testing.T) {
+	cases := []struct {
+		method    string
+		literal   string
+		direction hub.MethodDirection
+	}{
+		{hub.MethodHostSubsessionProgress, "host.subsession.progress", hub.DirectionHostToBoard},
+		{hub.MethodExecutionSubagentList, "execution.subagent_list", hub.DirectionDriverToBoard},
+	}
+	for _, one := range cases {
+		if one.method != one.literal {
+			t.Fatalf("方法名 = %q，期望逐字 %q", one.method, one.literal)
+		}
+		got, ok := hub.MethodDirectionOf(one.method)
+		if !ok {
+			t.Fatalf("MethodDirectionOf(%q) 未知方法", one.method)
+		}
+		if got != one.direction {
+			t.Fatalf("MethodDirectionOf(%q) = %q，期望 %q", one.method, got, one.direction)
+		}
+		if !hub.IsKnownMethod(one.method) {
+			t.Fatalf("IsKnownMethod(%q) = false", one.method)
+		}
+	}
+	// progress 不能混进板→宿主的命令面：它是单向事实，没有回执、不进 pending 表。
+	for _, method := range hub.BoardToHostMethods() {
+		if method == hub.MethodHostSubsessionProgress {
+			t.Fatal("progress 是宿主→板的事实，不得出现在板→宿主方法表")
+		}
+	}
+}
+
+// 判据 C：身份段**全空合法**（老宿主只发 sub_id），非法形状显式报错。
+func TestSubsessionIdentityValidate(t *testing.T) {
+	empty := hub.SubsessionIdentity{}
+	if !empty.IsZero() {
+		t.Fatal("零值身份 must be IsZero")
+	}
+	if err := empty.Validate(); err != nil {
+		t.Fatalf("身份全空必须合法（老宿主不带身份段）：%v", err)
+	}
+
+	full := hub.SubsessionIdentity{
+		SubID:      "arch-wi-p4-tui-swap",
+		PID:        4242,
+		Epoch:      3,
+		Role:       "arch",
+		Kind:       hub.SubsessionKindTeammate,
+		ParentUPID: validUPID().Key(),
+		WorkItemID: "wi-p4-tui-swap",
+	}
+	if err := full.Validate(); err != nil {
+		t.Fatalf("完整身份校验失败：%v", err)
+	}
+	if full.IsZero() {
+		t.Fatal("非零身份被判为零值")
+	}
+	// 老宿主：只有 sub_id 也合法（§3.2「老宿主 → 新板子」那一行）。
+	if err := (hub.SubsessionIdentity{SubID: "sub-1"}).Validate(); err != nil {
+		t.Fatalf("只带 sub_id 的老形状被拒：%v", err)
+	}
+
+	negative := full
+	negative.PID = -1
+	if err := negative.Validate(); !errors.Is(err, hub.ErrSubsessionPIDNegative) {
+		t.Fatalf("PID 负数未被拒绝：%v", err)
+	}
+	unknownKind := full
+	unknownKind.Kind = "teammate "
+	if err := unknownKind.Validate(); !errors.Is(err, hub.ErrUnknownSubsessionKind) {
+		t.Fatalf("词表外 kind 未被拒绝：%v", err)
+	}
+	blank := full
+	blank.Role = "   "
+	if err := blank.Validate(); !errors.Is(err, hub.ErrBlankSubsessionField) {
+		t.Fatalf("空白 role 未被拒绝：%v", err)
+	}
+
+	if got := hub.SubsessionKinds(); len(got) != 2 || got[0] != "subagent" || got[1] != "teammate" {
+		t.Fatalf("kind 词表 = %v，期望 [subagent teammate]", got)
+	}
+	if hub.IsKnownSubsessionKind("") {
+		t.Fatal("空 kind 不是词表取值（空表示未上报，另行放行）")
+	}
+	states := []string{"queued", "running", "done", "failed"}
+	if got := hub.SubsessionStates(); len(got) != len(states) {
+		t.Fatalf("运行态词表 = %v，期望 %v", got, states)
+	}
+	for i, state := range states {
+		if hub.SubsessionStates()[i] != state || !hub.IsKnownSubsessionState(state) {
+			t.Fatalf("第 %d 个运行态 = %q，期望 %q", i+1, hub.SubsessionStates()[i], state)
+		}
+	}
+}
+
+// 判据 D：`host.subsession.spawned/exited` 的载荷——upid 必填，sub 可整段缺席。
+func TestHostSubsessionParamsValidate(t *testing.T) {
+	upid := validUPID()
+	legacy := hub.HostSubsessionParams{UPID: upid}
+	if err := legacy.Validate(); err != nil {
+		t.Fatalf("老宿主形状（sub 缺席）被拒：%v", err)
+	}
+	withIdentity := hub.HostSubsessionParams{UPID: upid, Sub: hub.SubsessionIdentity{SubID: "sub-1", PID: 77}}
+	if err := withIdentity.Validate(); err != nil {
+		t.Fatalf("带身份的载荷校验失败：%v", err)
+	}
+	if err := (hub.HostSubsessionParams{Sub: hub.SubsessionIdentity{SubID: "sub-1"}}).Validate(); err == nil {
+		t.Fatal("缺 upid 的载荷未被拒绝")
+	}
+	brokenUPID := hub.HostSubsessionParams{UPID: hub.UPID{SessionID: "s", PID: 0, StartedAt: startedAt(0)}}
+	if err := brokenUPID.Validate(); err == nil {
+		t.Fatal("upid 四段不全未被拒绝")
+	}
+	badSub := hub.HostSubsessionParams{UPID: upid, Sub: hub.SubsessionIdentity{SubID: "sub-1", PID: -2}}
+	if err := badSub.Validate(); !errors.Is(err, hub.ErrSubsessionPIDNegative) {
+		t.Fatalf("身份段里的负数 pid 未被拒绝：%v", err)
+	}
+
+	// 线上老载荷（只有 sub_id）解码回来是合法形状；新字段缺席即零值。
+	var decoded hub.HostSubsessionParams
+	raw := fmt.Sprintf(`{"upid":{"session_id":%q,"epoch":3,"pid":4242,"started_at":"2026-11-01T09:00:00Z"},"sub":{"sub_id":"sub-1"}}`,
+		upid.SessionID)
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		t.Fatalf("老载荷解码失败：%v", err)
+	}
+	if err := decoded.Validate(); err != nil {
+		t.Fatalf("老载荷解码后校验失败：%v", err)
+	}
+	if decoded.Sub.SubID != "sub-1" || decoded.Sub.PID != 0 || decoded.Sub.Kind != "" {
+		t.Fatalf("老载荷缺省字段没落成零值：%+v", decoded.Sub)
+	}
+}
+
+// 判据 E：spawn 参数/回执（板→宿主命令）的非法形状必须显式报错。
+func TestHostSubsessionSpawnShapes(t *testing.T) {
+	if hub.MaxSubsessionSpecBytes != 256*1024 {
+		t.Fatalf("spec 上限 = %d，期望 256KiB", hub.MaxSubsessionSpecBytes)
+	}
+	spec := json.RawMessage(`{"role_name":"arch","prompt":"把契约层落进 contract/hub"}`)
+	params := hub.HostSubsessionSpawnParams{
+		SessionID:    "ws_xxx_1",
+		WorkItemID:   "wi-p4-tui-swap",
+		Kind:         hub.SubsessionKindTeammate,
+		RoleName:     "arch",
+		SubSessionID: "arch-wi-p4-tui-swap",
+		Spec:         spec,
+	}
+	if err := params.Validate(); err != nil {
+		t.Fatalf("合法 spawn 参数校验失败：%v", err)
+	}
+
+	noSession := params
+	noSession.SessionID = ""
+	if err := noSession.Validate(); !errors.Is(err, hub.ErrMissingSessionID) {
+		t.Fatalf("缺 session_id 未被拒绝：%v", err)
+	}
+	noSub := params
+	noSub.SubSessionID = " "
+	if err := noSub.Validate(); !errors.Is(err, hub.ErrMissingSubSessionID) {
+		t.Fatalf("缺 sub_session_id 未被拒绝：%v", err)
+	}
+	noSpec := params
+	noSpec.Spec = nil
+	if err := noSpec.Validate(); !errors.Is(err, hub.ErrMissingSpawnSpec) {
+		t.Fatalf("缺 spec 未被拒绝：%v", err)
+	}
+	// 边界：正好 256KiB 合法，再多一个字节就拒。
+	atLimit := params
+	atLimit.Spec = json.RawMessage(`"` + strings.Repeat("a", hub.MaxSubsessionSpecBytes-2) + `"`)
+	if len(atLimit.Spec) != hub.MaxSubsessionSpecBytes {
+		t.Fatalf("边界构造失败：%d bytes", len(atLimit.Spec))
+	}
+	if err := atLimit.Validate(); err != nil {
+		t.Fatalf("正好 256KiB 的 spec 被拒：%v", err)
+	}
+	overLimit := params
+	overLimit.Spec = json.RawMessage(`"` + strings.Repeat("a", hub.MaxSubsessionSpecBytes-1) + `"`)
+	if err := overLimit.Validate(); !errors.Is(err, hub.ErrSubsessionSpecTooLarge) {
+		t.Fatalf("超上限 spec 未被拒绝：%v", err)
+	}
+	negativeDeadline := params
+	negativeDeadline.DeadlineMS = -1
+	if err := negativeDeadline.Validate(); !errors.Is(err, hub.ErrInvalidSpawnDeadlineMS) {
+		t.Fatalf("负 deadline_ms 未被拒绝：%v", err)
+	}
+	unknownKind := params
+	unknownKind.Kind = "worker"
+	if err := unknownKind.Validate(); !errors.Is(err, hub.ErrUnknownSubsessionKind) {
+		t.Fatalf("词表外 kind 未被拒绝：%v", err)
+	}
+
+	result := hub.HostSubsessionSpawnResult{SessionID: "ws_xxx_1", SubSessionID: "arch-wi-p4-tui-swap", PID: 4242}
+	if err := result.Validate(); err != nil {
+		t.Fatalf("合法 spawn 回执校验失败：%v", err)
+	}
+	badPID := result
+	badPID.PID = -3
+	if err := badPID.Validate(); !errors.Is(err, hub.ErrSubsessionPIDNegative) {
+		t.Fatalf("回执里的负数 pid 未被拒绝：%v", err)
+	}
+	noEcho := result
+	noEcho.SubSessionID = ""
+	if err := noEcho.Validate(); !errors.Is(err, hub.ErrMissingSubSessionID) {
+		t.Fatalf("回执没答回 sub_session_id 却不报错：%v", err)
+	}
+}
+
+// 判据 F：progress 的幂等键是 (sub_id, seq)；载荷原样重放，hub 不解释。
+func TestSubsessionProgressValidateAndKey(t *testing.T) {
+	progress := hub.SubsessionProgress{
+		SubID:   "arch-wi-p4-tui-swap",
+		Seq:     7,
+		State:   hub.SubsessionStateRunning,
+		Step:    "read contract/hub/methods.go",
+		At:      startedAt(20),
+		Payload: json.RawMessage(`{"tool":"read","path":"contract/hub/methods.go"}`),
+	}
+	if err := progress.Validate(); err != nil {
+		t.Fatalf("合法 progress 校验失败：%v", err)
+	}
+	if progress.Key() != progress.SubID+"|s7" {
+		t.Fatalf("去重键 = %q", progress.Key())
+	}
+	if progress.Key() != (hub.SubsessionProgress{SubID: progress.SubID, Seq: 7}).Key() {
+		t.Fatal("同 (sub_id, seq) 必须落在同一个去重键上（重投 = 重复事实）")
+	}
+	if progress.Key() == (hub.SubsessionProgress{SubID: progress.SubID, Seq: 8}).Key() {
+		t.Fatal("不同 seq 被并到同一个键：后到的进度会被当旧事实丢掉")
+	}
+
+	noSub := progress
+	noSub.SubID = "  "
+	if err := noSub.Validate(); !errors.Is(err, hub.ErrMissingSubID) {
+		t.Fatalf("缺 sub_id 未被拒绝：%v", err)
+	}
+	zeroSeq := progress
+	zeroSeq.Seq = 0
+	if err := zeroSeq.Validate(); !errors.Is(err, hub.ErrInvalidProgressSeq) {
+		t.Fatalf("seq=0 未被拒绝（与「未赋值」无法区分）：%v", err)
+	}
+	unknownState := progress
+	unknownState.State = "zombie"
+	if err := unknownState.Validate(); !errors.Is(err, hub.ErrUnknownSubsessionState) {
+		t.Fatalf("词表外 state 未被拒绝：%v", err)
+	}
+
+	// 往返：payload 一个字节都不许被解释或改写。
+	encoded, err := json.Marshal(progress)
+	if err != nil {
+		t.Fatalf("progress 编码失败：%v", err)
+	}
+	var back hub.SubsessionProgress
+	if err := json.Unmarshal(encoded, &back); err != nil {
+		t.Fatalf("progress 解码失败：%v", err)
+	}
+	if !bytes.Equal(back.Payload, progress.Payload) || back.Seq != progress.Seq || back.Key() != progress.Key() {
+		t.Fatalf("progress 往返不一致：%+v", back)
+	}
+}
+
+// 判据 G：`execution.subagent_list` 参数/回执——空列表合法，坏摘要显式报错。
+func TestSubagentListShapes(t *testing.T) {
+	if err := (hub.SubagentListParams{SessionID: "ws_xxx_1"}).Validate(); err != nil {
+		t.Fatalf("合法列表参数校验失败：%v", err)
+	}
+	if err := (hub.SubagentListParams{}).Validate(); !errors.Is(err, hub.ErrMissingSubsessionListID) {
+		t.Fatalf("缺 session_id 未被拒绝：%v", err)
+	}
+
+	empty := hub.SubagentListResult{SessionID: "ws_xxx_1", Subsessions: []hub.SubsessionSummary{}}
+	if err := empty.Validate(); err != nil {
+		t.Fatalf("空列表必须合法（该会话没有子进程是常态）：%v", err)
+	}
+	// 非 nil 空切片编码成 []，不是 null（驱动侧不必为 null 多写一个分支）。
+	encoded, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatalf("回执编码失败：%v", err)
+	}
+	if !strings.Contains(string(encoded), `"subsessions":[]`) {
+		t.Fatalf("空列表编码 = %s，期望 subsessions:[]", encoded)
+	}
+
+	result := hub.SubagentListResult{
+		SessionID: "ws_xxx_1",
+		Subsessions: []hub.SubsessionSummary{{
+			SubsessionIdentity: hub.SubsessionIdentity{
+				SubID: "arch-wi-p4-tui-swap", PID: 4242, Epoch: 3,
+				Role: "arch", Kind: hub.SubsessionKindTeammate,
+				ParentUPID: validUPID().Key(), WorkItemID: "wi-p4-tui-swap",
+			},
+			State:     hub.SubsessionStateRunning,
+			Seq:       7,
+			UpdatedAt: startedAt(20),
+		}},
+	}
+	if err := result.Validate(); err != nil {
+		t.Fatalf("合法列表回执校验失败：%v", err)
+	}
+
+	noSubID := result
+	noSubID.Subsessions = []hub.SubsessionSummary{{State: hub.SubsessionStateRunning}}
+	if err := noSubID.Validate(); !errors.Is(err, hub.ErrMissingSubID) {
+		t.Fatalf("缺 sub_id 的摘要未被拒绝：%v", err)
+	}
+	negativePID := result
+	negativePID.Subsessions = []hub.SubsessionSummary{{
+		SubsessionIdentity: hub.SubsessionIdentity{SubID: "sub-1", PID: -9},
+	}}
+	if err := negativePID.Validate(); !errors.Is(err, hub.ErrSubsessionPIDNegative) {
+		t.Fatalf("摘要里的负数 pid 未被拒绝：%v", err)
+	}
+	noSession := result
+	noSession.SessionID = ""
+	if err := noSession.Validate(); !errors.Is(err, hub.ErrMissingSubsessionListID) {
+		t.Fatalf("回执缺 session_id 未被拒绝：%v", err)
+	}
+}
+
+// 判据 H：索引行的 `subsessions` 是可选投影——空 = 老数据必须合法，
+// 且身份段在 JSON 里平铺（不与 spawned 上报形成两份嵌套形状）。
+func TestSessionEntrySubsessionProjection(t *testing.T) {
+	entry := hub.SessionEntry{
+		SessionID: "sess-1",
+		UPID:      validUPID(),
+		State:     hub.SessionStateActive,
+		UpdatedAt: startedAt(30),
+	}
+	entry.UPID.SessionID = "sess-1"
+	if err := entry.Validate(); err != nil {
+		t.Fatalf("老索引行（无 subsessions）校验失败：%v", err)
+	}
+
+	// 盘上的老索引行没有 subsessions 键：解码 → nil → 仍合法。
+	var decoded hub.SessionEntry
+	if err := json.Unmarshal([]byte(`{"session_id":"sess-1","state":"active","subsession_count":0}`), &decoded); err != nil {
+		t.Fatalf("老索引行解码失败：%v", err)
+	}
+	if len(decoded.Subsessions) != 0 {
+		t.Fatalf("老索引行解出 %d 条子会话摘要", len(decoded.Subsessions))
+	}
+	if err := decoded.Validate(); err != nil {
+		t.Fatalf("老索引行解码后校验失败：%v", err)
+	}
+
+	entry.Subsessions = []hub.SubsessionSummary{{
+		SubsessionIdentity: hub.SubsessionIdentity{SubID: "sub-1", PID: 4242, Kind: hub.SubsessionKindTeammate},
+		State:              hub.SubsessionStateRunning,
+		Seq:                3,
+		UpdatedAt:          startedAt(25),
+	}}
+	if err := entry.Validate(); err != nil {
+		t.Fatalf("带摘要投影的索引行校验失败：%v", err)
+	}
+	encoded, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatalf("索引行编码失败：%v", err)
+	}
+	if !strings.Contains(string(encoded), `"subsessions":[{"sub_id":"sub-1"`) {
+		t.Fatalf("摘要身份段没有平铺：%s", encoded)
+	}
+
+	clone := entry.Clone()
+	clone.Subsessions[0].SubID = "sub-2"
+	if entry.Subsessions[0].SubID != "sub-1" {
+		t.Fatal("Clone 未深拷贝 Subsessions")
+	}
+
+	broken := entry
+	broken.Subsessions = []hub.SubsessionSummary{{State: hub.SubsessionStateRunning}}
+	if err := broken.Validate(); !errors.Is(err, hub.ErrMissingSubID) {
+		t.Fatalf("缺 sub_id 的摘要未被索引行校验拒绝：%v", err)
+	}
+	unknownState := entry
+	unknownState.Subsessions = []hub.SubsessionSummary{{
+		SubsessionIdentity: hub.SubsessionIdentity{SubID: "sub-1"},
+		State:              "sleeping",
+	}}
+	if err := unknownState.Validate(); !errors.Is(err, hub.ErrUnknownSubsessionState) {
+		t.Fatalf("摘要里的词表外 state 未被拒绝：%v", err)
 	}
 }
