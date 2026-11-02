@@ -567,26 +567,34 @@ func TestSubsessionProcessSwitchGatesDelegation(t *testing.T) {
 		StorePath: filepath.Join(t.TempDir(), "sessions"), StateDir: t.TempDir(),
 		Out: io.Discard, ErrOut: io.Discard,
 	}}
+	t.Setenv("SEELEX_SESSIOND_BIN", helper)
 
-	// 未设（默认）：不装端口 —— 执行面拿到 nil 就是原来那条进程内路径。
+	// 默认（不设）= **开**：teammate 那条委派路径默认就交给真子进程。
 	t.Setenv(subsessionProcessEnv, "")
 	port := &fakeSubsessionPort{}
-	if got := app.attachSubsessionSpawner(port, nil); got != nil || port.installed != nil || port.calls != 0 {
-		t.Fatalf("开关未设时必须不委派：spawner=%v installed=%v calls=%d", got, port.installed, port.calls)
-	}
-
-	// 设成 1：装上真进程 spawner（二进制探测走 SEELEX_SESSIOND_BIN）。
-	t.Setenv("SEELEX_SESSIOND_BIN", helper)
-	t.Setenv(subsessionProcessEnv, "1")
 	if got := app.attachSubsessionSpawner(port, nil); got == nil || port.installed != got || port.calls != 1 {
-		t.Fatalf("开关=1 时必须装上端口：spawner=%v installed=%v calls=%d", got, port.installed, port.calls)
+		t.Fatalf("不设 %s 时应当默认装配端口（默认开）：spawner=%v installed=%v calls=%d",
+			subsessionProcessEnv, got, port.installed, port.calls)
 	}
 
-	// 认字面量而不是"非空"：写成 true 不算开（多一种拼法就多一种"看起来开了"）。
-	port = &fakeSubsessionPort{}
-	t.Setenv(subsessionProcessEnv, "true")
-	if got := app.attachSubsessionSpawner(port, nil); got != nil || port.installed != nil {
-		t.Fatalf("%s=true 不该算开（只认 1）", subsessionProcessEnv)
+	// 显式关：任何一个"关"的词都生效。
+	for _, off := range []string{"0", "false", "off", "no", "OFF"} {
+		port := &fakeSubsessionPort{}
+		t.Setenv(subsessionProcessEnv, off)
+		if got := app.attachSubsessionSpawner(port, nil); got != nil || port.installed != nil || port.calls != 0 {
+			t.Fatalf("%s=%s 是显式关，却仍然装配了端口：spawner=%v installed=%v calls=%d",
+				subsessionProcessEnv, off, got, port.installed, port.calls)
+		}
+	}
+
+	// 显式开：1/true/on/yes 都算。
+	for _, on := range []string{"1", "true", "on", "yes"} {
+		port := &fakeSubsessionPort{}
+		t.Setenv(subsessionProcessEnv, on)
+		if got := app.attachSubsessionSpawner(port, nil); got == nil || port.installed != got {
+			t.Fatalf("%s=%s 应当装配端口：spawner=%v installed=%v",
+				subsessionProcessEnv, on, got, port.installed)
+		}
 	}
 }
 

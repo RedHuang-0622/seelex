@@ -32,8 +32,8 @@ package boot
 //     监控（`subsession_parentwatch.go`：子自己发现父没了就 drain 退出）。
 //     两道都不是"新机制"，是仓库里已有能力的接线；Job 不可用时回显与逐次 spawn 的
 //     告警会**明说**只剩第 ② 道与 drain/Shutdown，不假装收得住强杀。
-//  4. **默认不委派**：只有 `SEELEX_SUBSESSION_PROCESS=1` 才把本实现注入 Runtime
-//     （装配点见 `sessiond.go` 的 attachSubsessionSpawner）。结果回读已接线
+//  4. **默认就委派**（`wi-m5-default-on` 起）：只有显式 `SEELEX_SUBSESSION_PROCESS=0` 才关；
+//     装配点在 `sessiond.go` 的 `attachSubsessionSpawner`，没装上就整体回退进程内。
 //     （阶段 4 收口），打开它不再等于"起了进程但读不到结果"。
 
 import (
@@ -60,7 +60,7 @@ import (
 //
 // 为什么默认关而不是默认开：**不再是"读不到结果"**——结果回读已接线（阶段 4 收口：
 // 父侧读回 `24ed01a0`、折进父回合 `f99b88bf`、交活 + 子自行退出 `80d6a606`），
-// `cmd.Wait()` 返回后父读得到子进程那条记录。开关仍只认 `SEELEX_SUBSESSION_PROCESS=1`
+// `cmd.Wait()` 之后读回那份记录并折进父回合。开关同上：默认开、显式关生效
 // （装配面见 `sessiond.go` 的 `attachSubsessionSpawner`）；`ErrSubsessionReadbackUnavailable`
 // 只用于**真实现场**——端口没有入口（只做到 Spawn）、或端口上没有那条结果——不是
 // "这根线还没接"（口径同 `backend/engine/assemble/runtime_subsession_spawner.go` 的注释）。

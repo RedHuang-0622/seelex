@@ -140,11 +140,11 @@ type ContinuationStatus struct {
 	GoalTitle string
 	// GoalStatus / Substate 是两层状态（§2.8.0）：横条据此区分"没目标 / 在跑但被暂停 /
 	// 在跑且会自动续"，而不是靠 Paused 一个 bool 猜。
-	GoalStatus    dto.GoalRunStatus
-	Substate      dto.GoalRunSubstate
-	RequestID     string
-	Stalled bool // 未收口 + 走到轮边界 + 没停 + AutoContinue()（横条该出现，给 ⏸ 用）
-	Paused  bool // ⏸ 已按下（层二 = paused；横条显示"已暂停"）
+	GoalStatus dto.GoalRunStatus
+	Substate   dto.GoalRunSubstate
+	RequestID  string
+	Stalled    bool // 未收口 + 走到轮边界 + 没停 + AutoContinue()（横条该出现，给 ⏸ 用）
+	Paused     bool // ⏸ 已按下（层二 = paused；横条显示"已暂停"）
 	// Truncated 只对**重试型**成立：重试次数已触顶，自动重试停了（等人工 ⟳ 清零）。
 	// 推进型续跑不受这个上限约束，所以正常收尾的循环不会显示"已触顶"。
 	Truncated     bool

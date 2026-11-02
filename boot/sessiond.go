@@ -214,10 +214,10 @@ func (a *SessiondApp) Serve() error {
 	// §2.4 的判据补终态；不写的话父那边只能看到 ErrNotFound）。
 	record.begin()
 
-	// 子进程委派（wi-m1-spawn）：**默认关**，只有 `SEELEX_SUBSESSION_PROCESS=1` 才把
-	// 真进程 spawner 注入 Runtime——结果回读属阶段 4，提前打开会把 teammate 派活从
-	// "进程内跑完拿到正文"降级成"起了进程但正文没人读"。
-	// 注入点是**装配层**（这里），不是 backend：起进程是装配知识，执行面只认端口。
+	// 子进程委派（wi-m1-spawn，wi-m5-default-on 起**默认开**）：默认就把 teammate 派活
+	// 交给 `sessiond --role=subsession`；显式 `SEELEX_SUBSESSION_PROCESS=0` 才关回进程内。
+	// 这个开关只管**装配**（装不装 spawner）；真正的委派发生在 backend/engine/assemble，
+	// 它只看"端口有没有装上"——所以这里返回 nil 就等于全局回退进程内原路。
 	// 装不装**不按 role 分叉**：spawn 侧已经把开关从子进程环境里剔除（见 childEnv），
 	// 所以 subsession 进程拿不到这一项。role 在这里的用途只有一件——告诉 spawner
 	// "本进程自己算不算一层"（SelfIsSubsession）：它决定子进程拿到的祖先层数
@@ -347,11 +347,27 @@ func subsessionPortOf(assembly *SessionAssembly) subsessionPortInstallable {
 }
 
 // subsessionProcessEnabled 判委派开关（**唯一读点**）：只有字面量 "1" 算开。
+// subsessionProcessEnabled 决定要不要把 teammate 派活交给真子进程（`sessiond --role=subsession`）。
 //
-// 不认 "true"/"yes"/"on"：开关是装配事实，多一种拼法就多一种"看起来开了其实没开"
-// （而这一条的后果是派活悄悄退回进程内，人只会觉得"隔离怎么没生效"）。
+// 默认**开**，显式关仍然生效：
+//
+//	未设 / 1 / true / on / yes  → 开
+//	0 / false / off / no        → 关（kill switch）
+//
+// 为什么默认开：阶段 1–4 已把「交活 → 子真跑 → 子写终态 → 子自行退出 → 父读回」整链
+// 端到端验过（`test/subsession_result_acceptance_test.go` 五条判据、`boot` 三条真进程用例、
+// `boot` 的预算超时用例），默认关等于把验过的东西藏着不用。
+//
+// 为什么"分级"就等于"只对 teammate"：这条委派路径的 spawn 请求本来就硬编码
+// `workunit.KindTeammate`；subagent 走 `runtime_subagent.go` 的进程内工具作业——短任务多，
+// 而起一个真 sessiond 要装配 runtime + 加载插件（实测 spawn→注册 300–700ms），成本占比过高。
 func subsessionProcessEnabled() bool {
-	return strings.TrimSpace(os.Getenv(subsessionProcessEnv)) == "1"
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(subsessionProcessEnv))) {
+	case "0", "false", "off", "no":
+		return false
+	default:
+		return true
+	}
 }
 
 // subsessionLedgerOf 取父侧读结果要的那一格（`assembly.Store.WorkUnits`，会话作用域）。
@@ -380,7 +396,7 @@ func subsessionLedgerOf(assembly *SessionAssembly) SubsessionRecordLedger {
 func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable, ledger SubsessionRecordLedger) *SubsessionSpawner {
 	if !subsessionProcessEnabled() {
 		fmt.Fprintf(a.opts.Out,
-			"子进程委派：关闭（%s 未设或不为 1）——teammate 派活仍走进程内原路\n", subsessionProcessEnv)
+			"子进程委派：已按 %s 关闭（显式关字面量），teammate 派活走进程内原路\n", subsessionProcessEnv)
 		return nil
 	}
 	if install == nil {
