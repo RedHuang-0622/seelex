@@ -175,6 +175,13 @@ func (a *SessiondApp) Serve() error {
 		}
 		firstEvent = a.wiring.firstEventPayload()
 	}
+	// 身份轴（wi-m2-progress-producer）：subsession 的每个回合都要能被板上看到
+	// "这一步在干什么"。标记打在**执行器最外层**，覆盖 teammate 与裸装配两种
+	// 子会话（判据 2 要的是子进程自己的工具步，与装没装员工装配面无关）。
+	// 非 subsession 的宿主不装：本进程不承载子会话，工具步不属于任何子进程。
+	if a.opts.Role == SessiondRoleSubsession {
+		turn = &subsessionSceneTurnRunner{Inner: turn}
+	}
 
 	host, err := RunHost(HostOptions{
 		PipePath: a.opts.PipePath, StateDir: a.opts.StateDir,

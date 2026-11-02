@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -84,24 +85,85 @@ func (s *ToolEventState) Publish(event SubagentToolEvent) {
 	}
 }
 
-// Middleware 从 SceneScope 识别子代理调用并投影 started/completed。
+// sceneToolEventsNodeKey 是"这一轮的工具步要作为场景活动投影"的 ctx 标记。
+//
+// 它单独存在（而不复用 `dto.SceneScope`）是刻意的：`SceneScope.Role` 在别处有
+// 读者——账号路由（`backend/engine/account/manager.go` 的 `nodeRequest`）、工具
+// 可见性（`backend/tool/registry/policy.go`）、主体类（`backend/tool/registry/
+// permission_policy.go` → `policy.ClassForSceneScope`）、路由通告标签
+// （`internal/stream/stream.go`）——往"隔离出去的子会话回合"里塞一个
+// `Role: RoleSubAgent` 会连着改掉那几处。这枚标记**只有本文件的读法一处**。
+type sceneToolEventsNodeKey struct{}
+
+// WithSceneToolEvents 把本回合标成"场景内活动"，并指定事件挂在哪个节点上。
+//
+// 谁需要它：隔离出去的子会话进程（`boot/sessiond_teammate.go` 的回合执行器）。
+// 那里跑的是一轮**普通会话**，本来就没有、也不该有 `SceneScope`；结果是
+// `Middleware` 一次也不 `Publish`，子进程真的跑完工具步、板上却 0 帧
+// （`test/subsession_turn_progress_test.go` 钉的就是这一格）。
+//
+// 空 nodeID 不标记：事件没有 NodeID 就没有产物引用（`(node_id, event_id)` 是读面
+// 回查的键），发出去只是垃圾帧。
+func WithSceneToolEvents(ctx context.Context, nodeID string) context.Context {
+	if ctx == nil {
+		return nil
+	}
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, sceneToolEventsNodeKey{}, nodeID)
+}
+
+// SceneToolEventsNodeID 读回 WithSceneToolEvents 放的节点 ID（未标记 = ("", false)）。
+func SceneToolEventsNodeID(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	nodeID, ok := ctx.Value(sceneToolEventsNodeKey{}).(string)
+	if !ok || nodeID == "" {
+		return "", false
+	}
+	return nodeID, true
+}
+
+// sceneToolEventNodeID 回答"这次工具调用属于哪个场景节点"（空 = 不投影）。
+//
+// 两条路，顺序即优先级：
+//  1. **真场景作用域**（in-process 子代理节点）：`SceneID` 非空且 `Role` 是 subagent
+//     ——判据与改动前逐字一致，老路径的行为一格不动；
+//  2. **专用标记**（隔离出去的子会话进程）：`WithSceneToolEvents`。
+//
+// 只**增加**来源，不收窄任何一条：标记路径上的每个工具步都照常投影
+// （"只统计子代理作用域内的工具调用"那种收窄就是自降指标）。
+func sceneToolEventNodeID(ctx context.Context) string {
+	if scope, ok := dto.SceneScopeFromContext(ctx); ok && scope.SceneID != "" && scope.Role == dto.RoleSubAgent {
+		return scope.SceneID
+	}
+	if nodeID, ok := SceneToolEventsNodeID(ctx); ok {
+		return nodeID
+	}
+	return ""
+}
+
+// Middleware 从 SceneScope（或场景标记）识别子代理调用并投影 started/completed。
 // 中间件包在权限门外层，因此权限拒绝也会以 completed/error 返回前端。
 func (s *ToolEventState) Middleware() tools.Middleware {
 	return func(name string, next tools.ToolHandler) tools.ToolHandler {
 		return tools.HandlerFunc(func(ctx context.Context, argsJSON string) (string, error) {
-			scope, ok := dto.SceneScopeFromContext(ctx)
-			if !ok || scope.SceneID == "" || scope.Role != dto.RoleSubAgent {
+			nodeID := sceneToolEventNodeID(ctx)
+			if nodeID == "" {
 				return next.Execute(ctx, argsJSON)
 			}
 			startedAt := time.Now()
 			id := fmt.Sprintf("subtool-%d", s.seq.Add(1))
 			s.Publish(SubagentToolEvent{
-				ID: id, NodeID: scope.SceneID, Name: name, Arguments: argsJSON,
+				ID: id, NodeID: nodeID, Name: name, Arguments: argsJSON,
 				Status: dto.ToolEventRunning, StartedAt: startedAt,
 			})
 			result, err := next.Execute(ctx, argsJSON)
 			completed := SubagentToolEvent{
-				ID: id, NodeID: scope.SceneID, Name: name, Arguments: argsJSON,
+				ID: id, NodeID: nodeID, Name: name, Arguments: argsJSON,
 				Result: result, Status: dto.ToolEventSuccess, StartedAt: startedAt,
 				Duration: time.Since(startedAt),
 			}
