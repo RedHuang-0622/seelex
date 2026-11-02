@@ -46,6 +46,41 @@ const (
 // targetName 是转发目标（不含 .exe）。构建脚本注入；空值 = 按路径推断。
 var targetName = ""
 
+const (
+	// exitUsage：启动器自己的开关用错了（例如 --gui 与 --tui 同时给）。
+	exitUsage = 2
+	choiceGUI = "seelex_gui"
+	choiceTUI = "seelex_tui"
+)
+
+// parseLauncherFlags 剥掉**属于启动器自己**的开关，剩下的原样交给目标产物。
+//
+// 存在的理由：壳现在只按文件名推断目标（名字/目录含 "gui" 就起 GUI）。这在
+// guidev 里够用，但它把"启动哪一个"变成了文件名的事——想从同一个入口起 TUI
+// 或者起 GUI，就得复制一份并改名。所以给出显式选择：
+//
+//	--gui   启动 GUI（dist/bin/seelex_gui）
+//	--tui   启动 TUI（dist/bin/seelex_tui）
+//	--help  打印启动器用法并退出（不启动任何产物）
+//
+// 规则：**后出现者胜**，同时给两个不算错误但只认最后一个；除这三个之外的一切
+// 参数（包括未知的 --xxx）都原样透传，避免壳悄悄吞掉目标程序自己的 flag。
+func parseLauncherFlags(args []string) (choice string, rest []string, help bool) {
+	for _, a := range args {
+		switch strings.ToLower(a) {
+		case "--gui":
+			choice = choiceGUI
+		case "--tui":
+			choice = choiceTUI
+		case "--help", "-h", "--launcher-help":
+			return "", nil, true
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return choice, rest, false
+}
+
 func main() {
 	self, err := os.Executable()
 	if err != nil {
@@ -54,6 +89,17 @@ func main() {
 	}
 	if resolved, err := filepath.EvalSymlinks(self); err == nil {
 		self = resolved
+	}
+
+	choice, rest, help := parseLauncherFlags(os.Args[1:])
+	if help {
+		printLauncherUsage(os.Stdout, self)
+		os.Exit(0)
+	}
+
+	// 显式开关优先于 ldflags，ldflags 又优先于按文件名推断。
+	if choice != "" {
+		targetName = choice
 	}
 
 	target, err := resolveTarget(self, targetName)
@@ -68,7 +114,18 @@ func main() {
 		"请直接改用新路径，旧路径保留两个版本周期后删除。\n")
 	release()
 
-	os.Exit(forward(target, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(forward(target, rest, os.Stdin, os.Stdout, os.Stderr))
+}
+
+// printLauncherUsage 打印启动器自己的用法。**不启动任何产物**，所以可以安全地
+// 在命令行里自测（不会弹窗）。
+func printLauncherUsage(w io.Writer, self string) {
+	fmt.Fprintf(w, "Seelex 启动器（过渡壳）\n\n")
+	fmt.Fprintf(w, "用法：%s [--gui|--tui] [目标程序的参数...]\n\n", filepath.Base(self))
+	fmt.Fprintf(w, "  --gui   启动 GUI（dist/bin/seelex_gui）\n")
+	fmt.Fprintf(w, "  --tui   启动 TUI（dist/bin/seelex_tui）\n")
+	fmt.Fprintf(w, "  --help  显示本说明\n\n")
+	fmt.Fprintf(w, "不带开关时按启动器的名字/所在目录推断目标。\n")
 }
 
 // resolveTarget 返回 dist/bin 里真正要跑的那个产物。

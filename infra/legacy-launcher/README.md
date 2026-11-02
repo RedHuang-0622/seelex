@@ -67,3 +67,18 @@ go test ./test/ -run 'TestFourArtifactBuildScript' -count=1
 ```
 
 本包用例：`TestFindRepoRootFromLegacyPaths` / `TestResolveTargetAndInference` / `TestForwardPassesExitCodeStreamsAndArgs` / `TestForwardMissingTargetIsLoud`。真产物上的验证见 [`docs/2026-11-01-four-artifact-build/README.md`](../../docs/2026-11-01-four-artifact-build/README.md)。
+
+## 启动器自己的开关
+
+壳不只"按文件名猜目标"了——同一个入口可以显式选起哪一侧：
+
+```
+seelex-gui.exe            # 不带开关：按文件名/所在目录推断（guidev 里默认 GUI）
+seelex-gui.exe --gui      # 显式启动 GUI  -> dist/bin/seelex_gui
+seelex-gui.exe --tui      # 显式启动 TUI  -> dist/bin/seelex_tui
+seelex-gui.exe --help     # 只打印用法，不启动任何产物（可安全自测）
+```
+
+这三个开关由启动器自己吞掉，其余参数（含未知的 `--xxx`）一律原样透传给目标产物，
+壳不解释也不拦截目标程序的 flag。两个都给时**后者胜**。
+

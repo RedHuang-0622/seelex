@@ -124,3 +124,41 @@ func TestForwardMissingTargetIsLoud(t *testing.T) {
 		t.Error("目标不存在时应把原因写到 stderr")
 	}
 }
+
+// TestParseLauncherFlags 锁住启动器自己的开关语义：--gui/--tui 显式选目标，
+// --help 只打印不启动，其余参数一律原样透传（壳不许吞掉目标程序的 flag）。
+func TestParseLauncherFlags(t *testing.T) {
+	cases := []struct {
+		name       string
+		args       []string
+		wantChoice string
+		wantRest   []string
+		wantHelp   bool
+	}{
+		{"无开关时原样透传", []string{"--model", "x"}, "", []string{"--model", "x"}, false},
+		{"--gui 选 GUI", []string{"--gui"}, choiceGUI, nil, false},
+		{"--tui 大小写不敏感且保留其余参数", []string{"--TUI", "--verbose"}, choiceTUI, []string{"--verbose"}, false},
+		{"同时给两个时后者胜", []string{"--gui", "--tui"}, choiceTUI, nil, false},
+		{"--help 吞掉一切且不启动", []string{"--help", "--gui"}, "", nil, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotChoice, gotRest, gotHelp := parseLauncherFlags(tc.args)
+			if gotChoice != tc.wantChoice {
+				t.Fatalf("choice = %q, 期望 %q", gotChoice, tc.wantChoice)
+			}
+			if gotHelp != tc.wantHelp {
+				t.Fatalf("help = %v, 期望 %v", gotHelp, tc.wantHelp)
+			}
+			if len(gotRest) != len(tc.wantRest) {
+				t.Fatalf("rest = %v, 期望 %v", gotRest, tc.wantRest)
+			}
+			for i := range gotRest {
+				if gotRest[i] != tc.wantRest[i] {
+					t.Fatalf("rest[%d] = %q, 期望 %q", i, gotRest[i], tc.wantRest[i])
+				}
+			}
+		})
+	}
+}
