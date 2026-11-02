@@ -1,42 +1,41 @@
 package test
 
-// subsession_link_test.go 处理判据 1/2（独立 PID / 不残留孤儿）的**可达性**问题：
-// 这件事只能由生产入口证明，而"生产入口"到底能不能从 test 包驱动，必须先量出来。
+// subsession_link_test.go — 判据 1/2/4 的**生产入口**实测（wi-m1d-anchor）。
 //
-// 生产入口是谁（已核实，不改生产代码）：
+// 上一件（wi-m1-link）在这个文件里立过一条"自翻红"的缺缝闸：一旦 boot 导出父身份
+// 注入面就失败，提示"把判据 1/2 改成实测"。这个文件就是那次翻转的落点——闸拆了，
+// 换成真跑通的三条读数：
 //
-//	boot/subsession_spawn.go:114  NewSubsessionSpawner(SubsessionSpawnerOptions) —— 导出
-//	boot/subsession_spawn.go:214  (*SubsessionSpawner).SpawnCommand(...)        —— 导出
-//	boot/sessiond_host.go:358     case MethodHostSubsessionSpawnCmd → spawnSubsession
-//	                                                                 → 就是调上面那个
-//	boot/subsession_spawn.go:373  KillAll / :388 Shutdown                        —— 导出（收尸）
+//	判据 1  TestSubsessionSpawnCommandStartsRealSessiondChild 的前半段
+//	        一次 `NewSubsessionSpawner(Parent/Reports)` + `SpawnCommand` 之后，
+//	        进程表里出现一个**真 seelex-sessiond**（PID>0），命令行逐项含
+//	        `--role=subsession` / `--kind=teammate` / `--parent-upid=<父 UPID.Key()>` / `--spec=`；
+//	        它自己还能注册进真 hub（真 exe + 真 pipe + 真 lease）——"真 sessiond" 的证明。
+//	判据 2a 同用例后半段：`Shutdown` 之后 PID 从进程表消失，5s 复查仍在不在。
+//	判据 2c 同用例末段：`KillAll` 收尸也要真把 PID 带走（两条显式收尸入口都量）。
+//	判据 2b TestSubsessionChildDiesWithHardKilledParent：父被 `taskkill /F`
+//	        （父一行 Go 代码都跑不到）之后，子进程 5s 内消失，5s 复查仍不在。
+//	判据 4  同判据 1 用例末段：父会话行能否读到这个子进程。**预期半绿**——
+//	        会话级（subsession_count）有，身份级（pid/role/kind）没有，因为上报载荷
+//	        仍只有 `sub_id`（boot/sessiond_host.go 的 ReportSubsessionSpawned）。归阶段 2，
+//	        这里如实记录，不把半绿写成绿。
 //
-// 但 SpawnCommand 的前置条件是**父身份已接上**（同文件 :228）：
+// 生产代码一行不改：父身份注入面由 wi-m1c-reap 导出（`SubsessionSpawnerOptions.Parent/Reports`），
+// 本文件只**用**它。
 //
-//	if parent.IsZero() { return result, errors.New("…必须先接上父身份与上报口（attach）") }
+// 默认跳过（要构建两个真二进制并起子进程）：
 //
-// 而注入父身份的唯一路径是 `attach`（:162，**未导出**），它只被
-// `(*SessiondHost).attachSubsessions`（sessiond_host.go:510，也未导出）在
-// `RunSessiond` 内部调用（sessiond.go:214 + :517）——也就是说父身份只能由
-// **生产装配流程自己**注入，test 包拿不到这个缝。
-//
-// 本文件因此做两件事，都不放宽断言：
-//  1. 把"缺的是哪一条缝"量成一个可复现的事实（不是一句猜测）：装配面可达、
-//     参数合法、但 SpawnCommand 拒绝，且进程表里**没有**任何子进程被起；
-//  2. 装一个**自翻红**的闸：一旦 boot 导出父身份注入面，本用例立刻失败并指名
-//     "请把判据 1/2 补成实测"——缺口不会被悄悄 forgot。
-//
-// 默认跳过（要构建真二进制）：SEELEX_PROCESS_TEST=1 go test ./test/ -run TestSubsessionSpawnCommand -v
+//	SEELEX_PROCESS_TEST=1 go test ./test/ -run TestSubsession -count=1 -v
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,71 +44,7 @@ import (
 	"github.com/RedHuang-0622/seelex/internal/testutil"
 )
 
-// knownSpawnerExports 是**今天**已经导出的 SubsessionSpawner 方法面（全是"驱动/收尸"，
-// 没有一条能注入父身份）。出现集合外的新导出方法 = 缝可能开了。
-var knownSpawnerExports = []string{"Spawn", "SpawnCommand", "Live", "KillAll", "Shutdown"}
-
-// findParentIdentitySeam 在 boot 的生产源码里找父身份注入面（返回 `rel:行` 原文）。
-//
-// 只看两处，避免误报（`SessiondOptions.ParentUPID` 是**子进程**的参数，与父身份注入无关）：
-//   - `type SubsessionSpawnerOptions struct { … }` 的字段名（出现 Parent/Reports = 可注入）；
-//   - `func (… *SubsessionSpawner) Xxx(` 里集合外的新导出方法（= 新缝）。
-func findParentIdentitySeam(t *testing.T, root string) []string {
-	t.Helper()
-	var found []string
-	base := filepath.Join(root, "boot")
-	entries, err := os.ReadDir(base)
-	if err != nil {
-		t.Fatalf("读 boot 目录失败: %v", err)
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		data, readErr := os.ReadFile(filepath.Join(base, name))
-		if readErr != nil {
-			continue
-		}
-		lines := strings.Split(string(data), "\n")
-		inOptions := false
-		for index, line := range lines {
-			trimmed := strings.TrimSpace(line)
-			switch {
-			case strings.HasPrefix(trimmed, "type SubsessionSpawnerOptions struct {"):
-				inOptions = true
-			case inOptions && trimmed == "}":
-				inOptions = false
-			case inOptions && (strings.HasPrefix(trimmed, "Parent") || strings.HasPrefix(trimmed, "Reports")):
-				found = append(found, "boot/"+name+":"+itoa(index+1)+": "+trimmed)
-			}
-			if method, ok := spawnerMethodName(trimmed); ok && !containsString(knownSpawnerExports, method) {
-				found = append(found, "boot/"+name+":"+itoa(index+1)+": "+trimmed)
-			}
-		}
-	}
-	return found
-}
-
-// spawnerMethodName 取 `func (… *SubsessionSpawner) Xxx(` 里的 Xxx（只认导出方法）。
-func spawnerMethodName(line string) (string, bool) {
-	const prefix = "func ("
-	if !strings.HasPrefix(line, prefix) || !strings.Contains(line, "*SubsessionSpawner) ") {
-		return "", false
-	}
-	rest := line[strings.Index(line, "*SubsessionSpawner) ")+len("*SubsessionSpawner) "):]
-	end := strings.IndexAny(rest, "(")
-	if end <= 0 {
-		return "", false
-	}
-	name := rest[:end]
-	if name[0] < 'A' || name[0] > 'Z' {
-		return "", false
-	}
-	return name, true
-}
-
-// itoa 只为拼 `rel:行` 用（strconv 在这里多一个 import 不划算）。
+// itoa 只为拼 `rel:行` 与 taskkill 参数用（strconv 在这里多一个 import 不划算）。
 func itoa(value int) string {
 	if value == 0 {
 		return "0"
@@ -125,15 +60,17 @@ func itoa(value int) string {
 // validSpawnParams 是板子下发 `host.subsession.spawn` 时会带的一份合法参数。
 //
 // 形状照 contract/hub/subsession.go:180 走：kind=teammate、role_name、
-// sub_session_id=`<role>-<wi>`、spec 内联 JSON。
-func validSpawnParams(t *testing.T, sessionID, roleName, workItemID string) contracthub.HostSubsessionSpawnParams {
+// sub_session_id=`<role>-<wi>`、spec 内联 JSON（含 parent_upid，与生产
+// `teammateSpecFor` 写进 spec 的那一格同形）。
+func validSpawnParams(t *testing.T, sessionID, roleName, workItemID, parentUPIDKey string) contracthub.HostSubsessionSpawnParams {
 	t.Helper()
 	spec, err := json.Marshal(map[string]any{
 		"role_name":     roleName,
 		"tools_policy":  "readonly",
 		"system_prompt": "你是 " + roleName,
 		"execution": map[string]any{
-			"session_id":      sessionID,
+			"session_id":      roleName + "-" + workItemID,
+			"parent_upid":     parentUPIDKey,
 			"max_subsessions": 0,
 		},
 	})
@@ -150,125 +87,465 @@ func validSpawnParams(t *testing.T, sessionID, roleName, workItemID string) cont
 	}
 }
 
-// TestSubsessionSpawnCommandReachableFromTestLayer 量"生产入口能不能从 test 包驱动"。
+// syncLogWriter 是并发安全的回显收集器：spawner 的 `spawned` 行与 Wait 的收尸行
+// 从不同 goroutine 写同一个 writer，`strings.Builder` 在这种情况下是数据竞争。
+type syncLogWriter struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (w *syncLogWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+func (w *syncLogWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+// subsessionReportsRecorder 是 `boot.SubsessionReports` 的替身。
 //
-// 断言的是**可达性事实**，不是判据 1/2 的绿：本用例绿 = "缺口就是父身份注入面这一条，
-// 其余（二进制探测、参数校验、开关、argv、收尸 API）都可达"。判据 1/2 变实测的那一天，
-// 本用例会因为 findParentIdentitySeam 命中而翻红——那是升级信号，不是回归。
-func TestSubsessionSpawnCommandReachableFromTestLayer(t *testing.T) {
-	requireProcessGate(t)
-	requireWindowsProcessTable(t)
+// 它做两件事，缺一不可：
+//  1. 计数（判据 2 要看的"收尸之后 exited 报过没有"）；
+//  2. **按生产载荷形状**转发给真 hub（判据 4 要看的"父会话行能不能读到子进程"）。
+//     载荷必须与 `boot/sessiond_host.go` 的 ReportSubsessionSpawned 逐字同形
+//     （`{"upid":…,"sub":{"sub_id":…}}`），否则判据 4 量到的是我编的形状，不是生产的。
+//     这一条由下面的 sourceAnchorSubsessionSpawnPayload 钉住：生产形状一变，
+//     本用例立刻失败并要求重测，而不是悄悄继续。
+type subsessionReportsRecorder struct {
+	mu       sync.Mutex
+	spawned  []string
+	exited   []string
+	forward  func(subID string) error
+	fwdError []string
+}
 
-	root := testutil.RepoRoot()
-
-	// 1. 缺缝闸（自翻红）：boot 一旦导出父身份注入面，本用例就必须被改写。
-	if seams := findParentIdentitySeam(t, root); len(seams) > 0 {
-		t.Fatalf("boot 已出现父身份注入面的候选导出（%v）：请把判据 1/2（独立 PID/不残留孤儿）"+
-			"从「不可达」改成经生产入口的实测，而不是继续断言缺缝", seams)
+func (r *subsessionReportsRecorder) ReportSubsessionSpawned(subID string) error {
+	r.mu.Lock()
+	r.spawned = append(r.spawned, subID)
+	forward := r.forward
+	r.mu.Unlock()
+	if forward == nil {
+		return nil
 	}
+	if err := forward(subID); err != nil {
+		r.mu.Lock()
+		r.fwdError = append(r.fwdError, subID+": "+err.Error())
+		r.mu.Unlock()
+		return err
+	}
+	return nil
+}
 
-	// 2. 装配面可达：真 seelex-sessiond 二进制 + 真 store/state-dir，NewSubsessionSpawner 成立。
-	workDir := t.TempDir()
-	sessiondBin := buildInfraBinary(t, workDir, "seelex-sessiond", "./infra/sessiond")
-	dataRoot := filepath.Join(workDir, "data")
-	storePath := filepath.Join(dataRoot, "sessions")
-	stateDir := filepath.Join(dataRoot, "state")
-	for _, dir := range []string{storePath, stateDir} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatalf("建数据根失败: %v", err)
+func (r *subsessionReportsRecorder) ReportSubsessionExited(subID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.exited = append(r.exited, subID)
+	return nil
+}
+
+// counts 返回 (spawned 次数, exited 次数)。
+func (r *subsessionReportsRecorder) counts() (int, int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.spawned), len(r.exited)
+}
+
+// forwardErrors 返回转发失败的原文（空 = 上报口通到板子上了）。
+func (r *subsessionReportsRecorder) forwardErrors() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.fwdError...)
+}
+
+var _ boot.SubsessionReports = (*subsessionReportsRecorder)(nil)
+
+// processInstance 是"同一个进程实例"的判死口径。
+//
+// 只按 PID 判会读错一件真事：Windows 的 PID 会被系统复用，满载跑一套用例（本机几秒内
+// 起停十几个进程）时，刚死的号可能立刻发给另一个进程——于是"5s 复查还在不在"会读到
+// "又活了"，而实际上我们的那个进程早就没了（本用例第三次连跑就撞上过一次，PID 1632）。
+// 所以判死要带一个**命令行指纹**：同号但命令行不是它 = 另一个进程，我们的那个已经没了。
+type processInstance struct {
+	pid    int
+	marker string // 命令行里的指纹（PID 复用时命令行必然不同）
+}
+
+// gone 读一次进程表，判定这个实例是否已不存在（返回同号的那一行，供日志贴原文）。
+func (instance processInstance) gone(t *testing.T) (bool, processRow) {
+	t.Helper()
+	row, alive := readProcessRow(t, instance.pid)
+	if !alive {
+		return true, processRow{}
+	}
+	if instance.marker != "" && !strings.Contains(row.CommandLine, instance.marker) {
+		// 同号不同人：PID 被复用了，我们的那个进程已经不在。
+		return true, row
+	}
+	return false, row
+}
+
+// goneWithin 有界轮询"这个实例从进程表消失"并返回耗时（判据 2 的唯一口径）。
+func (instance processInstance) goneWithin(t *testing.T, timeout time.Duration) (bool, time.Duration, processRow) {
+	t.Helper()
+	start := time.Now()
+	deadline := start.Add(timeout)
+	for {
+		gone, row := instance.gone(t)
+		if gone {
+			return true, time.Since(start), row
 		}
+		if time.Now().After(deadline) {
+			return false, time.Since(start), row
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	spawner, err := boot.NewSubsessionSpawner(boot.SubsessionSpawnerOptions{
-		Binary:    sessiondBin,
-		StorePath: storePath,
-		StateDir:  stateDir,
-		PipePath:  `\\.\pipe\seelex-m1-link-absent`, // 没起 hub：本用例不看注册，只看入口可达性
-		Out:       io.Discard,
-		ErrOut:    io.Discard,
-	})
+}
+
+// sessionEntryWithin 复用一个驱动连接轮询 session.list，直到某会话行满足条件
+// （有界轮询，不用固定 sleep 猜时间；每次轮询新建连接会把驱动的观察面灌满）。
+func sessionEntryWithin(t *testing.T, driver *testDriver, sessionID string,
+	timeout time.Duration, accept func(contracthub.SessionEntry) bool) (contracthub.SessionEntry, bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var last contracthub.SessionEntry
+	for {
+		reply, err := driver.call(contracthub.MethodSessionList, map[string]any{})
+		if err != nil {
+			t.Fatalf("session.list 失败: %v", err)
+		}
+		var result struct {
+			Sessions []contracthub.SessionEntry `json:"sessions"`
+		}
+		if err := reply.DecodeResult(&result); err != nil {
+			t.Fatalf("解析 session.list 回执失败: %v", err)
+		}
+		for _, entry := range result.Sessions {
+			if entry.SessionID != sessionID {
+				continue
+			}
+			last = entry
+			if accept == nil || accept(entry) {
+				return entry, true
+			}
+		}
+		if time.Now().After(deadline) {
+			return last, false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// describeSubsessionSummaries 把父会话行下的身份投影逐条打出来（判据 4 的证据要看得见
+// "实际读到了什么"：`sub_id` 有、`pid/role/kind/parent_upid` 空，正好是半绿的样子）。
+func describeSubsessionSummaries(summaries []contracthub.SubsessionSummary) string {
+	if len(summaries) == 0 {
+		return "[]"
+	}
+	parts := make([]string, 0, len(summaries))
+	for _, summary := range summaries {
+		parts = append(parts, fmt.Sprintf("{sub_id=%s pid=%d role=%q kind=%q parent_upid=%q state=%q}",
+			summary.SubID, summary.PID, summary.Role, summary.Kind, summary.ParentUPID, summary.State))
+	}
+	return "[" + strings.Join(parts, " ") + "]"
+}
+
+// sourceAnchorSubsessionSpawnPayload 是判据 4 的**源码锚**：父侧上报仍只发 `sub_id`。//
+// 为什么要有它：判据 4 现在是半绿（身份投影无生产者），而"半绿"这件事一旦修好，
+// 本用例必须被改写——否则它会把"已经修好的缺口"继续当成结论。锚定方式是读生产源码
+// 的原文行：改了就失败，失败的文案就是"请把判据 4 改成断言身份可读"。
+func sourceAnchorSubsessionSpawnPayload(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(testutil.RepoRoot(), "boot", "sessiond_host.go")
+	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("NewSubsessionSpawner 装配失败（导出的装配面应当可达）: %v", err)
+		t.Fatalf("读 boot/sessiond_host.go 失败（判据 4 的源码锚要它）: %v", err)
 	}
-	t.Logf("装配面实测：NewSubsessionSpawner 成立（binary=%s store=%s state=%s）",
-		sessiondBin, storePath, stateDir)
-
-	// 3. 参数合法：拒绝必须来自"缺父身份"，不能来自参数校验（那会把结论读歪）。
-	params := validSpawnParams(t, "sess-link", "impl", "wi-m1-link")
-	if err := params.Validate(); err != nil {
-		t.Fatalf("本用例给的参数不合法（先修参数，别把校验失败当成缺缝）: %v", err)
+	const wanted = `map[string]any{"upid": h.upid, "sub": map[string]any{"sub_id": subID}}`
+	line := firstLineContaining(string(data), wanted)
+	if line == "" {
+		t.Fatalf("boot/sessiond_host.go 里的 spawned/exited 上报形状变了：身份载荷可能已上，" +
+			"请把判据 4（父会话行能否读到子进程）从「半绿」改写为断言身份可读")
 	}
-
-	// 4. 实测调用：生产入口对"父身份未接"是 fail-closed 的，且**一个进程都不起**。
-	childrenBefore := subsessionChildren(t, os.Getpid())
-	result, spawnErr := spawner.SpawnCommand(context.Background(), params)
-	if spawnErr == nil {
-		t.Fatalf("SpawnCommand 在父身份未接的情况下成功了（回执 pid=%d）：入口语义变了，请复核", result.PID)
-	}
-	if !strings.Contains(spawnErr.Error(), "父身份") {
-		t.Fatalf("SpawnCommand 拒绝的理由不是「缺父身份」，本用例的结论不成立: %v", spawnErr)
-	}
-	t.Logf("入口实测：SpawnCommand(sub=%s kind=%s) 被拒 → %q", params.SubSessionID, params.Kind, spawnErr.Error())
-
-	if result.PID != 0 {
-		t.Fatalf("被拒却回了 pid=%d（回执不该有半个进程）", result.PID)
-	}
-	if live := spawner.Live(); live != 0 {
-		t.Fatalf("被拒却登记了 %d 个子进程句柄", live)
-	}
-	childrenAfter := subsessionChildren(t, os.Getpid())
-	if len(childrenAfter) != len(childrenBefore) {
-		t.Fatalf("被拒却真的起了子进程：调用前 %d，调用后 %d（%+v）",
-			len(childrenBefore), len(childrenAfter), childrenAfter)
-	}
-	t.Logf("进程表实测：本测试进程 pid=%d 的 subsession 子进程 调用前=%d 调用后=%d；Live()=%d",
-		os.Getpid(), len(childrenBefore), len(childrenAfter), spawner.Live())
-
-	// 5. 收尸 API 可达（导出且幂等）：没有活进程时 Shutdown/KillAll 都不得炸。
-	//    这两条是判据 2 的收尸入口，本层能确认"入口存在且行为是 no-op"。
-	if err := spawner.Shutdown("m1-link: 没有活子进程", 2*time.Second); err != nil {
-		t.Fatalf("Shutdown 在零活进程时应当 no-op，却报错: %v", err)
-	}
-	spawner.KillAll("m1-link: 没有活子进程")
-	t.Logf("收尸入口实测：Shutdown(2s)/KillAll 在零活进程时 no-op，Live()=%d", spawner.Live())
-
-	// 6. 结论（本轮唯一的诚实结论）：判据 1/2 仍**不可达**，缺口是唯一的一条缝。
-	t.Logf("判据 1/2 结论：不可达。缺口 = boot/subsession_spawn.go:162 的 attach 未导出、" +
-		"SubsessionSpawnerOptions 无父身份字段；SpawnCommand(:228) 因此只能由 RunSessiond " +
-		"(sessiond.go:214 → sessiond_host.go:517) 内部驱动，而 hub 侧 host.subsession.spawn " +
-		"无发送方。需要 boot 开一个父身份注入面（导出 Attach(parent, reports) 或选项加 Parent/Reports 字段），" +
-		"之后本用例按注释翻成真起进程 + 注册 + 收尸 + 5s 复查三条断言（params 已在 validSpawnParams 就位）")
+	return strings.TrimSpace(line)
 }
 
 // ---------------------------------------------------------------------------
-// 判据 2 的**父退出形态**：没有 Shutdown/KillAll 的那个最坏路径
+// 判据 1 + 判据 2a + 判据 4：生产入口起真进程 / 收尸 / 父会话行的读面
 // ---------------------------------------------------------------------------
 
-// TestSubsessionChildSurvivesHardKilledParent 量"父进程被强杀之后，子进程还活着吗"。
+// TestSubsessionSpawnCommandStartsRealSessiondChild 是判据 1/2a/4 的实测面。
 //
-// 为什么要单独量这一条：生产代码的收尸**全部是显式调用**——
-//   - 优雅路径 boot/sessiond_host.go:657 drainLocked → reapSubsessions → Shutdown(:388)；
-//   - 最后手段 boot/sessiond_host.go:720 Kill → KillAll(:373)。
+// 与 boot/subsession_reap_test.go 的分工：那边用"替身子进程"钉 argv/env/spec 形状与
+// Job 语义；这边只认真产物——`go build ./infra/sessiond` 出来的 exe、真 hub、
+// 真命名管道、真 lease。区别是"这个进程表里跑的是不是产品"。
+func TestSubsessionSpawnCommandStartsRealSessiondChild(t *testing.T) {
+	requireProcessGate(t)
+	requireWindowsProcessTable(t)
+
+	// 判据 4 的源码锚先立起来（生产形状一变，本用例立刻要求重测）。
+	payloadLine := sourceAnchorSubsessionSpawnPayload(t)
+
+	hubBin, sessiondBin := buildProcessBinaries(t)
+	rig := newProcessRig(t, hubBin)
+
+	// 真父宿主：它的 UPID 来自真 register（epoch、pid、started_at 都是板的读面给的），
+	// 不是我在测试里编一个 —— 判据 1 要贴的 `--parent-upid` 得是**真的那个**。
+	parent := startHostProcess(t, rig, sessiondBin, "sess-link-parent", nil, nil)
+	driver := dialTestDriver(t, rig.pipe, filepath.Join(rig.dataRoot, "state"), "m1d-anchor")
+	parentEntry, ok := sessionEntryWithin(t, driver, parent.sessionID, 30*time.Second, nil)
+	if !ok {
+		t.Fatalf("hub 的 session.list 里没有父会话 %q", parent.sessionID)
+	}
+	parentUPID := parentEntry.UPID
+	if parentUPID.IsZero() {
+		t.Fatalf("父会话 %q 的 UPID 是零值（板子没记父身份，父身份注入面就无从谈起）", parent.sessionID)
+	}
+	if parentUPID.PID != parent.cmd.Process.Pid {
+		t.Fatalf("板子记的父 upid.pid=%d，进程表里父进程是 %d（判据 1 的父身份读数不可信）",
+			parentUPID.PID, parent.cmd.Process.Pid)
+	}
+	t.Logf("父会话实测：session=%s upid=%s（真 register 拿到的）", parent.sessionID, parentUPID.Key())
+
+	// 判据 2a 的收尸上报口 + 判据 4 的上报转发（载荷与生产逐字同形）。
+	reports := &subsessionReportsRecorder{}
+	reports.forward = func(subID string) error {
+		_, callErr := driver.call(contracthub.MethodHostSubsessionSpawn, map[string]any{
+			"upid": parentUPID,
+			"sub":  map[string]any{"sub_id": subID},
+		})
+		return callErr
+	}
+
+	logs := &syncLogWriter{}
+	spawner, err := boot.NewSubsessionSpawner(boot.SubsessionSpawnerOptions{
+		Binary:    sessiondBin,
+		StorePath: filepath.Join(rig.dataRoot, "sessions"),
+		StateDir:  filepath.Join(rig.dataRoot, "state"),
+		PipePath:  rig.pipe,
+		// 子进程要能找到插件根（与 startHostProcess 给宿主的那一份同源）。
+		Env: append(os.Environ(), "SEELEX_PLUGINS="+filepath.Join(testutil.RepoRoot(), "plugins")),
+		Out: logs, ErrOut: logs,
+		Parent:  parentUPID,
+		Reports: reports,
+	})
+	if err != nil {
+		t.Fatalf("装配 spawner 失败: %v", err)
+	}
+	// 收尾一律 KillAll：用例不该给机器留进程（判据 2b 的收尾同理）。
+	t.Cleanup(func() { spawner.KillAll("用例收尾") })
+	t.Logf("装配回显：%s", strings.TrimSpace(firstLineContaining(logs.String(), "子进程收尸面")))
+
+	params := validSpawnParams(t, parent.sessionID, "impl", "wi-m1d-anchor", parentUPID.Key())
+	if err := params.Validate(); err != nil {
+		t.Fatalf("本用例给的 spawn 参数不合法（先修参数，别把校验失败读成结论）: %v", err)
+	}
+
+	// —— 判据 1：经生产入口起真进程（SpawnCommand 就是 host.subsession.spawn 的处理器）——
+	result, spawnErr := spawner.SpawnCommand(context.Background(), params)
+	if spawnErr != nil {
+		t.Fatalf("SpawnCommand 失败（父身份已接上，入口应当可驱动）: %v\n回显:\n%s", spawnErr, logs.String())
+	}
+	if result.PID <= 0 {
+		t.Fatalf("SpawnCommand 回执 pid=%d：>0 才算真起了进程", result.PID)
+	}
+	if result.SubSessionID != params.SubSessionID || result.SessionID != params.SessionID {
+		t.Fatalf("回执对不上：%+v（要求原样答回 %s/%s）", result, params.SessionID, params.SubSessionID)
+	}
+
+	row, alive := readProcessRow(t, result.PID)
+	if !alive {
+		t.Fatalf("子进程 pid=%d 起来就不在进程表里了（前置不成立）；回显:\n%s", result.PID, logs.String())
+	}
+	for _, want := range []string{
+		sessiondBin, // 真产物，不是替身
+		"--role=subsession",
+		"--kind=teammate",
+		"--session-id=" + params.SubSessionID,
+		"--parent-upid=" + parentUPID.Key(),
+		"--spec=",
+	} {
+		if !strings.Contains(row.CommandLine, want) {
+			t.Fatalf("子进程命令行缺 %q\n原文: %s", want, row.CommandLine)
+		}
+	}
+	if row.ParentPID != os.Getpid() {
+		t.Fatalf("子进程 ppid=%d，本测试进程 pid=%d：它不是这条入口起的（读数不可信）",
+			row.ParentPID, os.Getpid())
+	}
+	t.Logf("判据 1 实测：pid=%d ppid=%d\n命令行原文：%s", row.PID, row.ParentPID, row.CommandLine)
+	t.Logf("判据 1 回执+回显：sub=%s pid=%d；%s",
+		result.SubSessionID, result.PID, strings.TrimSpace(firstLineContaining(logs.String(), "子进程已起")))
+
+	// 判据 1 的强证据：它**自己**注册进真 hub（真 exe + 真 pipe + 真 lease）。
+	childEntry, registered := sessionEntryWithin(t, driver, params.SubSessionID, 60*time.Second,
+		func(entry contracthub.SessionEntry) bool { return entry.UPID.PID == result.PID })
+	if !registered {
+		stderrHint := strings.TrimSpace(logs.String())
+		t.Fatalf("子进程 pid=%d 没有以自己身份注册进 hub（upid.pid 对不上）；回显/stderr:\n%s",
+			result.PID, tail(stderrHint, 2000))
+	}
+	t.Logf("判据 1 注册实测：hub 的 session.list 里有 sub=%s state=%s upid=%s",
+		childEntry.SessionID, childEntry.State, childEntry.UPID.Key())
+
+	// —— 判据 4：父会话行能否读到这个子进程（预期半绿）——
+	time.Sleep(300 * time.Millisecond) // 上报是父→板的一次异步调用，给它一拍落地
+	afterEntry, ok := sessionEntryWithin(t, driver, parent.sessionID, 5*time.Second, nil)
+	if !ok {
+		t.Fatalf("hub 的 session.list 里没有父会话 %q", parent.sessionID)
+	}
+	identityReadable := false
+	for _, summary := range afterEntry.Subsessions {
+		if summary.SubID == params.SubSessionID && summary.PID == result.PID {
+			identityReadable = true
+		}
+	}
+	const wantIdentityReadable = false // 半绿：身份载荷是阶段 2 的活
+	if identityReadable != wantIdentityReadable {
+		t.Fatalf("父会话 %s 名下的身份投影可读=%v（期望 %v）：%+v\n"+
+			"缺口修好时请把本判据翻成断言身份可读（对照锚: %s）",
+			parent.sessionID, identityReadable, wantIdentityReadable, afterEntry.Subsessions, payloadLine)
+	}
+	if forwardErrs := reports.forwardErrors(); len(forwardErrs) != 0 {
+		t.Fatalf("父→板的 spawned 上报失败（判据 4 的读数因此不可信）: %v", forwardErrs)
+	}
+	t.Logf("判据 4 实测（半绿，归阶段 2）：父会话 %s 名下 subsession_count=%d，身份投影=%s"+
+		"（有没有一条 pid=%d：%v）；上报载荷原文仍只有 sub_id —— %s",
+		parent.sessionID, afterEntry.SubsessionCount, describeSubsessionSummaries(afterEntry.Subsessions),
+		result.PID, identityReadable, payloadLine)
+	if afterEntry.SubsessionCount < 1 {
+		t.Fatalf("父会话行连「会话级」读数都没有（subsession_count=%d）：上报口没通到板子上",
+			afterEntry.SubsessionCount)
+	}
+
+	// —— 判据 2a：Shutdown 收尸 → PID 消失 → 5s 复查仍不在 ——
+	if live := spawner.Live(); live != 1 {
+		t.Fatalf("起完之后登记簿里有 %d 个活子进程（应当正好 1 个）", live)
+	}
+	shutdownStart := time.Now()
+	if shutdownErr := spawner.Shutdown("m1d-anchor: 判据 2a 收尸", 20*time.Second); shutdownErr != nil {
+		t.Fatalf("Shutdown 收尸失败: %v\n回显:\n%s", shutdownErr, logs.String())
+	}
+	// 判死的口径带命令行指纹：这个 PID 万一被系统复用，也不会被读成"又活了"。
+	childInstance := processInstance{pid: result.PID, marker: "--session-id=" + params.SubSessionID}
+	gone, goneAfter, reusedRow := childInstance.goneWithin(t, 5*time.Second)
+	if !gone {
+		t.Fatalf("Shutdown 之后 5s 内子进程 pid=%d 仍在进程表里（命令行=%q）；回显:\n%s",
+			result.PID, reusedRow.CommandLine, logs.String())
+	}
+	if reusedRow.PID != 0 {
+		t.Logf("判据 2a 备注：5s 内 pid=%d 已被系统复用给另一个进程（命令行=%q），"+
+			"判死按命令行指纹认，不按号认", result.PID, reusedRow.CommandLine)
+	}
+	if live := spawner.Live(); live != 0 {
+		t.Fatalf("Shutdown 之后登记簿还剩 %d 个", live)
+	}
+	t.Logf("判据 2a 实测：Shutdown 返回耗时=%s，pid=%d 在 %s 内从进程表消失；登记簿=0",
+		time.Since(shutdownStart).Round(time.Millisecond), result.PID, goneAfter.Round(10*time.Millisecond))
+
+	// 5s 复查：确认"消失"不是一次读数抖动（同样按命令行指纹认人，不按 PID 号认）。
+	time.Sleep(5 * time.Second)
+	if stillGone, rowAfter := childInstance.gone(t); !stillGone {
+		t.Fatalf("5s 复查：被判死的子进程 pid=%d 又出现在进程表里（命令行=%q，读数不可信）",
+			result.PID, rowAfter.CommandLine)
+	}
+	t.Logf("判据 2a 复查：5s 后 pid=%d 仍不在进程表里", result.PID)
+
+	// —— 判据 2c：KillAll 收尸（另一条显式路径：与 Shutdown 同源，但入口不同）——
+	// 为什么还要这一条：Shutdown 是"先 Kill 再等全部 Wait（有 deadline）"，KillAll 是
+	// "不再等"的强杀入口（父自己都要立刻死了）。两条入口都得真把 PID 从进程表带走，
+	// 否则"不残留孤儿"只在一条路径上成立。
+	params2 := validSpawnParams(t, parent.sessionID, "impl", "wi-m1d-anchor-killall", parentUPID.Key())
+	if err := params2.Validate(); err != nil {
+		t.Fatalf("判据 2c 的 spawn 参数不合法: %v", err)
+	}
+	second, secondErr := spawner.SpawnCommand(context.Background(), params2)
+	if secondErr != nil {
+		t.Logf("判据 2c 回显:\n%s", logs.String())
+		t.Fatalf("判据 2c：第二次 SpawnCommand 失败: %v", secondErr)
+	}
+	if live := spawner.Live(); live != 1 {
+		t.Fatalf("判据 2c：起完之后登记簿里有 %d 个活子进程（应当正好 1 个）", live)
+	}
+	secondInstance := processInstance{pid: second.PID, marker: "--session-id=" + params2.SubSessionID}
+	if alreadyGone, secondRow := secondInstance.gone(t); alreadyGone {
+		t.Fatalf("判据 2c 的前置不成立：第二次起的子进程 pid=%d 起来就不在进程表里（命令行=%q）",
+			second.PID, secondRow.CommandLine)
+	}
+	killStart := time.Now()
+	spawner.KillAll("m1d-anchor: 判据 2c 收尸（KillAll 路径）")
+	secondGone, secondGoneAfter, secondSurvivor := secondInstance.goneWithin(t, 5*time.Second)
+	if !secondGone {
+		t.Logf("判据 2c 回显:\n%s", logs.String())
+		t.Fatalf("KillAll 之后 5s 内子进程 pid=%d 仍在进程表里（命令行=%q）",
+			second.PID, secondSurvivor.CommandLine)
+	}
+	// 登记簿由 Wait 的收尾 goroutine 摘（KillAll 不等 Wait），有界轮询，不用固定 sleep 猜。
+	for deadline := time.Now().Add(5 * time.Second); spawner.Live() != 0 && time.Now().Before(deadline); {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if live := spawner.Live(); live != 0 {
+		t.Fatalf("KillAll 之后登记簿还剩 %d 个（Wait 收尾没落）", live)
+	}
+	t.Logf("判据 2c 实测：KillAll 返回耗时=%s，pid=%d 在 %s 内从进程表消失；登记簿=0",
+		time.Since(killStart).Round(time.Millisecond), second.PID, secondGoneAfter.Round(10*time.Millisecond))
+	// 5s 复查：同样按命令行指纹认人，不按 PID 号认。
+	time.Sleep(5 * time.Second)
+	if stillGone, rowAfter := secondInstance.gone(t); !stillGone {
+		t.Fatalf("判据 2c 复查：被判死的子进程 pid=%d 又出现在进程表里（命令行=%q，读数不可信）",
+			second.PID, rowAfter.CommandLine)
+	}
+	t.Logf("判据 2c 复查：5s 后 pid=%d 仍不在进程表里", second.PID)
+
+	// 上报口读数：两条收尸路径（Shutdown / KillAll）各报过 spawned、exited 一次（§2.3：唯一触发点是 Wait 返回）。
+	spawnedCount, exitedCount := reports.counts()
+	if spawnedCount < 2 || exitedCount < 2 {
+		t.Fatalf("上报口读数不对：spawned=%d exited=%d（收尸之后 exited 必须报过一次）",
+			spawnedCount, exitedCount)
+	}
+	t.Logf("上报口实测：spawned=%d exited=%d（sub=%v）", spawnedCount, exitedCount, reports.spawned)
+	t.Logf("收尸面回显原文：%s", strings.TrimSpace(firstLineContaining(logs.String(), "子进程已收尸")))
+}
+
+// ---------------------------------------------------------------------------
+// 判据 2b：父被 `taskkill /F`（最坏形态）之后，子进程必须消失
+// ---------------------------------------------------------------------------
+
+// TestSubsessionChildDiesWithHardKilledParent 是判据 2b 的实测面。
 //
-// 两条都要求"父还有机会跑代码"。父被强杀（taskkill /F、崩溃、断电）时没有收尸人，
-// 子进程不会自己变成孤儿检测器（Windows 上要 Job Object 或子侧父存活监控才有这一层）。
+// 为什么这一条必须单独量：生产代码的收尸全部是**显式调用**——
+//   - 优雅路径 boot/sessiond_host.go 的 drainLocked → reapSubsessions → Shutdown；
+//   - 最后手段 Kill → KillAll。
 //
-// 本用例的读数是**进程表事实**，不是推断：父真 exe、子真 exe（生产 argv 形状）、
-// 真 hub、真注册；父被杀之后隔 5 秒再读一次子进程。
+// 两条都要求"父还有机会跑 Go 代码"。父被 `taskkill /F` 时一行都跑不到，能起作用的只剩
+// 两道兜底：① 父持有的 Job（KILL_ON_JOB_CLOSE，OS 级，立即）；② **子进程自己**盯父
+// （boot/subsession_parentwatch.go，轮询 1s，有延迟）。
 //
-// 想翻红的条件写在 wantOrphan 上：等 host 侧补上"父死子随"（Job Object / 子侧监控）那一天，
-// 把 wantOrphan 改成 false——本用例就是那个判据的锚点。
-func TestSubsessionChildSurvivesHardKilledParent(t *testing.T) {
+// 本用例量的是**结果**：父被强杀之后，子进程 5s 内从进程表消失且 5s 复查仍不在。
+// 归属说明（诚实读数）：这里的子进程是**本测试进程** exec 的，不在被杀父的 Job 里，
+// 所以本用例证明的是兜底②（证据：子进程 stderr 里那行"父进程 pid=… 已不在进程表里"）；
+// 兜底①的 OS 级证明在 in-package 用例
+// boot/subsession_reap_test.go:TestSubsessionJobCloseKillsChildWithoutKill（只关 Job 句柄、
+// 不发 Kill，子进程仍消失）。
+//
+// wantOrphan 已从 true 翻成 false（上一件的"升级信号"到点）：现在这条判据是**正向断言**，
+// 子进程活着就是失败。
+func TestSubsessionChildDiesWithHardKilledParent(t *testing.T) {
 	requireProcessGate(t)
 	requireWindowsProcessTable(t)
 	hubBin, sessiondBin := buildProcessBinaries(t)
 	rig := newProcessRig(t, hubBin)
 
+	// 父：一个真的、注册过的 sessiond（它的 pid 就是子进程 `--parent-upid` 里的那一格）。
 	parent := startHostProcess(t, rig, sessiondBin, "sess-orphan-parent", nil, nil)
 	parentPID := parent.cmd.Process.Pid
 
-	// 子进程用**生产 argv 形状**起来（与 boot/subsession_spawn.go:282 argv() 同形）：
-	// 本用例不负责证明"谁 exec 它"（那是上面那条用例的结论），只负责量收尸形态。
-	const childSessionID = "impl-wi-m1-link"
+	// 子进程用**生产 argv 形状**（与 boot/subsession_spawn.go 的 argv() 同形）：
+	// 谁 exec 它不影响"父死子随"这件事的成立条件——子进程只认 --parent-upid 里那个 pid。
+	const childSessionID = "impl-wi-m1d-anchor"
 	parentUPID := fmt.Sprintf("sess-orphan-parent|e1|p%d|%s",
 		parentPID, time.Now().UTC().Format("2006-01-02T15:04:05Z"))
 	specPath := writeSubsessionSpec(t, filepath.Join(rig.dataRoot, "spec"), childSessionID, parentUPID, "impl")
@@ -280,64 +557,85 @@ func TestSubsessionChildSurvivesHardKilledParent(t *testing.T) {
 	}, nil)
 	childPID := child.cmd.Process.Pid
 
-	// 前置事实：子进程此刻活着且命令行对得上（否则"之后消失"的读数没有意义）。
+	// 前置 1：子进程此刻活着，且命令行是生产形状（否则"之后消失"的读数没有意义）。
 	row, alive := readProcessRow(t, childPID)
 	if !alive {
 		t.Fatalf("子进程 pid=%d 注册后就没了，本用例的前置不成立", childPID)
 	}
-	if !strings.Contains(row.CommandLine, "--role=subsession") {
-		t.Fatalf("子进程命令行不含 --role=subsession：%q", row.CommandLine)
+	if !strings.Contains(row.CommandLine, "--role=subsession") ||
+		!strings.Contains(row.CommandLine, "--parent-upid="+parentUPID) {
+		t.Fatalf("子进程命令行不是生产形状（缺 --role=subsession / --parent-upid）：%q", row.CommandLine)
 	}
 	t.Logf("父退出前：child pid=%d ppid=%d 命令行=%s", row.PID, row.ParentPID, row.CommandLine)
 
-	// hub 侧确认它真的注册了（活 lease，不是"只是有个进程"）。
-	entries := listSessionsViaDriver(t, rig, "orphan-check")
-	childEntry, ok := entryBySessionID(entries, childSessionID)
-	if !ok {
-		t.Fatalf("hub 的 session.list 里没有子会话 %q（可见：%v）", childSessionID, sessionEntryIDs(entries))
+	// 前置 2：兜底② **真的武装了**（子进程自己打出"父 pid=…，每 1s 复查一次"）。
+	// 没有这一条，"子进程消失了"可能来自任何别的原因（连不上板、spec 非法…）。
+	if !waitForLogLine(t, child.stdoutPath, "子侧父存活监控：父 pid="+itoa(parentPID), 30*time.Second) {
+		stderr, _ := os.ReadFile(child.stderrPath)
+		t.Fatalf("子进程没有武装父存活监控（本用例测的兜底不存在）；stderr:\n%s", tail(string(stderr), 1500))
+	}
+	t.Logf("前置实测：%s", strings.TrimSpace(firstLineContaining(readTextFile(t, child.stdoutPath), "子侧父存活监控")))
+
+	// 前置 3：hub 侧确认子会话真的注册了（活 lease，不是"只是有个进程"）。
+	driver := dialTestDriver(t, rig.pipe, filepath.Join(rig.dataRoot, "state"), "m1d-anchor-orphan")
+	childEntry, listed := sessionEntryWithin(t, driver, childSessionID, 30*time.Second,
+		func(entry contracthub.SessionEntry) bool { return entry.UPID.PID == childPID })
+	if !listed {
+		t.Fatalf("hub 的 session.list 里没有子会话 %q（upid.pid 对不上）", childSessionID)
 	}
 	t.Logf("父退出前 hub 读面：session=%s state=%s upid=%s",
-		childEntry.SessionID, childEntry.State, childEntry.UPID.String())
+		childEntry.SessionID, childEntry.State, childEntry.UPID.Key())
 
-	// 最坏形态：父被 taskkill /F（没有 drain、没有 KillAll、没有 deregister）。
+	parentInstance := processInstance{pid: parentPID, marker: "--session-id=sess-orphan-parent"}
+	childInstance := processInstance{pid: childPID, marker: "--parent-upid=" + parentUPID}
+
+	// —— 最坏形态：父被 taskkill /F（没有 drain、没有 KillAll、没有 deregister）——
 	if out, err := exec.Command("taskkill", "/F", "/PID", itoa(parentPID)).CombinedOutput(); err != nil {
 		t.Fatalf("强杀父进程 pid=%d 失败: %v（输出 %q）", parentPID, err, string(out))
 	}
-	goneDeadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(goneDeadline) {
-		if _, stillAlive := readProcessRow(t, parentPID); !stillAlive {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if _, stillAlive := readProcessRow(t, parentPID); stillAlive {
-		t.Fatalf("父进程 pid=%d 强杀后仍在进程表里，本用例的读数不可信", parentPID)
+	if parentGone, elapsed, _ := parentInstance.goneWithin(t, 10*time.Second); !parentGone {
+		t.Fatalf("父进程 pid=%d 强杀后 %s 仍在进程表里，本用例的读数不可信", parentPID, elapsed)
 	}
 	t.Logf("父进程 pid=%d 已从进程表消失（taskkill /F）", parentPID)
 
-	// 5 秒复查：够长到"父留下的任何异步收尸"都该跑完。
+	// —— 判据 2b 的正向断言：子进程 5s 内必死 ——
+	const wantOrphan = false
+	childGone, goneAfter, survivorRow := childInstance.goneWithin(t, 5*time.Second)
+	if childGone == wantOrphan {
+		t.Fatalf("父被强杀 5s 后：child pid=%d 存活=%v（期望消失）。存活时的命令行=%q；"+
+			"子进程 stdout 末段:\n%s", childPID, !childGone, survivorRow.CommandLine,
+			tail(readTextFile(t, child.stdoutPath), 1200))
+	}
+	t.Logf("判据 2b 实测：父被杀后 child pid=%d 在 %s 内从进程表消失（wantOrphan=false）",
+		childPID, goneAfter.Round(10*time.Millisecond))
+
+	// 归因证据：是哪一道兜底动的手（子进程自己写下的那一行）。
+	parentGoneLine := firstLineContaining(readTextFile(t, child.stderrPath), "已不在进程表里")
+	if parentGoneLine == "" {
+		t.Fatalf("子进程消失了但 stderr 里没有「父已不在进程表里」的原文：消失原因不明，不能算兜底②的读数；"+
+			"stdout 末段:\n%s", tail(readTextFile(t, child.stdoutPath), 1500))
+	}
+	t.Logf("归因实测（兜底②原文）：%s", strings.TrimSpace(parentGoneLine))
+
+	// hub 侧读面：子会话应当已 deregister（drain → deregistered），不再是活租约。
+	if afterChild, still := sessionEntryWithin(t, driver, childSessionID, 10*time.Second,
+		func(entry contracthub.SessionEntry) bool { return entry.State != contracthub.SessionStateActive }); still {
+		t.Logf("hub 读面：子会话 %s 现在是 state=%s（不再是 active）", afterChild.SessionID, afterChild.State)
+	} else {
+		t.Logf("hub 读面：子会话 %s 仍被列为 active（%s）——子进程已死但板的投影要靠租约过期/后续清理，"+
+			"不算本判据的红，如实记录", childSessionID, afterChild.State)
+	}
+
+	// 5s 复查：确认"消失"不是一次读数抖动（按命令行指纹认人，防 PID 复用读成"又活了"）。
 	time.Sleep(5 * time.Second)
-	rowAfter, aliveAfter := readProcessRow(t, childPID)
-	entriesAfter := listSessionsViaDriver(t, rig, "orphan-check-2")
-	childEntryAfter, listedAfter := entryBySessionID(entriesAfter, childSessionID)
-
-	// wantOrphan = 今天的事实：强杀路径没有收尸人。
-	// 等 host 侧补上"父死子随"（Job Object 或子侧父存活监控），把它改成 false。
-	const wantOrphan = true
-	if aliveAfter != wantOrphan {
-		t.Fatalf("5 秒复查：child pid=%d 存活=%v（期望 %v）。存活的命令行=%q；hub 仍列出=%v state=%s",
-			childPID, aliveAfter, wantOrphan, rowAfter.CommandLine, listedAfter, childEntryAfter.State)
+	if stillGone, rowAfter := childInstance.gone(t); !stillGone {
+		t.Fatalf("5s 复查：child pid=%d 又出现在进程表里（命令行=%q，读数不可信）",
+			childPID, rowAfter.CommandLine)
 	}
-	if wantOrphan {
-		t.Logf("父退出后 5s 复查：child pid=%d **仍存活** 命令行=%s；hub 仍列出=%v state=%s — "+
-			"这是缺口（不是绿）：强杀路径没有收尸人，只有 drain/Shutdown 与 Kill/KillAll 两条显式路径收子。"+
-			"归阶段 2（host 侧 Job Object 或子侧父存活监控）；本用例读数为证",
-			childPID, rowAfter.CommandLine, listedAfter, childEntryAfter.State)
-	}
+	t.Logf("判据 2b 复查：5s 后 child pid=%d 仍不在进程表里", childPID)
 
-	// 收尾：把这条孤儿清掉（用例不该给机器留进程）。
-	_ = exec.Command("taskkill", "/F", "/PID", itoa(childPID)).Run()
-	if _, stillAlive := readProcessRow(t, childPID); stillAlive {
-		t.Logf("收尾警告：孤儿 child pid=%d 未能被 taskkill 清掉（请人工复核）", childPID)
+	// 收尾：真的没留下进程（用例不该给机器留孤儿）。
+	if stillRunning, _ := childInstance.gone(t); !stillRunning {
+		_ = exec.Command("taskkill", "/F", "/PID", itoa(childPID)).Run()
 	}
 }
