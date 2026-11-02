@@ -109,42 +109,54 @@ func (w *syncLogWriter) String() string {
 // subsessionReportsRecorder 是 `boot.SubsessionReports` 的替身。
 //
 // 它做两件事，缺一不可：
-//  1. 计数（判据 2 要看的"收尸之后 exited 报过没有"）；
-//  2. **按生产载荷形状**转发给真 hub（判据 4 要看的"父会话行能不能读到子进程"）。
-//     载荷必须与 `boot/sessiond_host.go` 的 ReportSubsessionSpawned 逐字同形
-//     （`{"upid":…,"sub":{"sub_id":…}}`），否则判据 4 量到的是我编的形状，不是生产的。
-//     这一条由下面的 sourceAnchorSubsessionSpawnPayload 钉住：生产形状一变，
-//     本用例立刻失败并要求重测，而不是悄悄继续。
+//  1. 计数（收尸之后 exited 报过没有）；
+//  2. **按生产载荷形状**转发给真 hub（判据 1 的「父会话行能不能读到子进程及其身份」）。
+//
+// 载荷形状不再靠"读生产源码的原文"来钉（上一版那条 `sourceAnchorSubsessionSpawnPayload`
+// 已按设计退役）：wi-m2-identity 之后两端用的是**同一个 Go 类型**
+// `contracthub.HostSubsessionParams`（生产侧 `boot/sessiond_host.go` 的 reportSubsession
+// 也只构造它），所以这里直接构造同一个类型转发——形状漂移在这条路径上已经不可能发生，
+// 不需要第二份断言去盯源码字面量。
+//
+// 替身替的只是"上报口的另一端是板"这一格；身份那几格由生产代码给（`boot` 的 spawner
+// 从 spawn 参数与真 PID 折出 `SubsessionIdentity`），本文件只**校验**它逐格非零。
 type subsessionReportsRecorder struct {
 	mu       sync.Mutex
-	spawned  []string
-	exited   []string
-	forward  func(subID string) error
+	spawned  []contracthub.SubsessionIdentity
+	exited   []contracthub.SubsessionIdentity
+	forward  func(identity contracthub.SubsessionIdentity) error
 	fwdError []string
 }
 
-func (r *subsessionReportsRecorder) ReportSubsessionSpawned(subID string) error {
+func (r *subsessionReportsRecorder) ReportSubsessionSpawned(identity contracthub.SubsessionIdentity) error {
 	r.mu.Lock()
-	r.spawned = append(r.spawned, subID)
+	r.spawned = append(r.spawned, identity)
 	forward := r.forward
 	r.mu.Unlock()
 	if forward == nil {
 		return nil
 	}
-	if err := forward(subID); err != nil {
+	if err := forward(identity); err != nil {
 		r.mu.Lock()
-		r.fwdError = append(r.fwdError, subID+": "+err.Error())
+		r.fwdError = append(r.fwdError, identity.SubID+": "+err.Error())
 		r.mu.Unlock()
 		return err
 	}
 	return nil
 }
 
-func (r *subsessionReportsRecorder) ReportSubsessionExited(subID string) error {
+func (r *subsessionReportsRecorder) ReportSubsessionExited(identity contracthub.SubsessionIdentity) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.exited = append(r.exited, subID)
+	r.exited = append(r.exited, identity)
 	return nil
+}
+
+// spawnedIdentities / exitedIdentities 返回上报口收到的身份段（判据 1 要逐格看）。
+func (r *subsessionReportsRecorder) spawnedIdentities() []contracthub.SubsessionIdentity {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]contracthub.SubsessionIdentity(nil), r.spawned...)
 }
 
 // counts 返回 (spawned 次数, exited 次数)。
@@ -162,6 +174,16 @@ func (r *subsessionReportsRecorder) forwardErrors() []string {
 }
 
 var _ boot.SubsessionReports = (*subsessionReportsRecorder)(nil)
+
+// forwardSpawnedToHub 是"上报口通到真板上"的那一跳：**构造生产同一个类型**
+// （`contracthub.HostSubsessionParams`，父宿主 UPID + 身份段）交给真 hub。
+func (r *subsessionReportsRecorder) forwardSpawnedToHub(driver *testDriver, parentUPID contracthub.UPID) {
+	r.forward = func(identity contracthub.SubsessionIdentity) error {
+		_, callErr := driver.call(contracthub.MethodHostSubsessionSpawn,
+			contracthub.HostSubsessionParams{UPID: parentUPID, Sub: identity})
+		return callErr
+	}
+}
 
 // processInstance 是"同一个进程实例"的判死口径。
 //
@@ -239,38 +261,54 @@ func sessionEntryWithin(t *testing.T, driver *testDriver, sessionID string,
 	}
 }
 
-// describeSubsessionSummaries 把父会话行下的身份投影逐条打出来（判据 4 的证据要看得见
-// "实际读到了什么"：`sub_id` 有、`pid/role/kind/parent_upid` 空，正好是半绿的样子）。
+// describeSubsessionSummaries 把父会话行下的身份投影逐条打出来（判据 1 要贴的就是它）。
 func describeSubsessionSummaries(summaries []contracthub.SubsessionSummary) string {
 	if len(summaries) == 0 {
 		return "[]"
 	}
 	parts := make([]string, 0, len(summaries))
 	for _, summary := range summaries {
-		parts = append(parts, fmt.Sprintf("{sub_id=%s pid=%d role=%q kind=%q parent_upid=%q state=%q}",
-			summary.SubID, summary.PID, summary.Role, summary.Kind, summary.ParentUPID, summary.State))
+		parts = append(parts, fmt.Sprintf("{sub_id=%s pid=%d epoch=%d role=%q kind=%q parent_upid=%q work_item_id=%q state=%q seq=%d}",
+			summary.SubID, summary.PID, summary.Epoch, summary.Role, summary.Kind,
+			summary.ParentUPID, summary.WorkItemID, summary.State, summary.Seq))
 	}
 	return "[" + strings.Join(parts, " ") + "]"
 }
 
-// sourceAnchorSubsessionSpawnPayload 是判据 4 的**源码锚**：父侧上报仍只发 `sub_id`。//
-// 为什么要有它：判据 4 现在是半绿（身份投影无生产者），而"半绿"这件事一旦修好，
-// 本用例必须被改写——否则它会把"已经修好的缺口"继续当成结论。锚定方式是读生产源码
-// 的原文行：改了就失败，失败的文案就是"请把判据 4 改成断言身份可读"。
-func sourceAnchorSubsessionSpawnPayload(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(testutil.RepoRoot(), "boot", "sessiond_host.go")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("读 boot/sessiond_host.go 失败（判据 4 的源码锚要它）: %v", err)
+// identityProblems 逐格校验身份段（判据 1 的口径：五格全都非零且指向这一次派生）。
+//
+// 为什么逐格：上一版判据 4 只问"有没有一条 pid=<真 pid> 的摘要"，那是**身份可读**的
+// 必要条件而不是充分条件——role/kind/parent_upid/work_item_id 任缺一格，运维读面就
+// 回答不了"这是谁、替谁干的、谁派下来的"。所以这里一个格都不放过。
+func identityProblems(got contracthub.SubsessionIdentity, want contracthub.SubsessionIdentity) []string {
+	var problems []string
+	for _, field := range []struct {
+		name      string
+		got, want string
+	}{
+		{"sub_id", got.SubID, want.SubID},
+		{"role", got.Role, want.Role},
+		{"kind", got.Kind, want.Kind},
+		{"parent_upid", got.ParentUPID, want.ParentUPID},
+		{"work_item_id", got.WorkItemID, want.WorkItemID},
+	} {
+		if field.got == "" {
+			problems = append(problems, field.name+"=空")
+			continue
+		}
+		if field.want != "" && field.got != field.want {
+			problems = append(problems, fmt.Sprintf("%s=%q（期望 %q）", field.name, field.got, field.want))
+		}
 	}
-	const wanted = `map[string]any{"upid": h.upid, "sub": map[string]any{"sub_id": subID}}`
-	line := firstLineContaining(string(data), wanted)
-	if line == "" {
-		t.Fatalf("boot/sessiond_host.go 里的 spawned/exited 上报形状变了：身份载荷可能已上，" +
-			"请把判据 4（父会话行能否读到子进程）从「半绿」改写为断言身份可读")
+	if got.PID <= 0 {
+		problems = append(problems, fmt.Sprintf("pid=%d（必须 >0）", got.PID))
+	} else if want.PID > 0 && got.PID != want.PID {
+		problems = append(problems, fmt.Sprintf("pid=%d（期望 %d）", got.PID, want.PID))
 	}
-	return strings.TrimSpace(line)
+	if got.Epoch == 0 {
+		problems = append(problems, "epoch=0（与父宿主同一代）")
+	}
+	return problems
 }
 
 // ---------------------------------------------------------------------------
@@ -285,9 +323,6 @@ func sourceAnchorSubsessionSpawnPayload(t *testing.T) string {
 func TestSubsessionSpawnCommandStartsRealSessiondChild(t *testing.T) {
 	requireProcessGate(t)
 	requireWindowsProcessTable(t)
-
-	// 判据 4 的源码锚先立起来（生产形状一变，本用例立刻要求重测）。
-	payloadLine := sourceAnchorSubsessionSpawnPayload(t)
 
 	hubBin, sessiondBin := buildProcessBinaries(t)
 	rig := newProcessRig(t, hubBin)
@@ -310,15 +345,10 @@ func TestSubsessionSpawnCommandStartsRealSessiondChild(t *testing.T) {
 	}
 	t.Logf("父会话实测：session=%s upid=%s（真 register 拿到的）", parent.sessionID, parentUPID.Key())
 
-	// 判据 2a 的收尸上报口 + 判据 4 的上报转发（载荷与生产逐字同形）。
+	// 收尸上报口 + 判据 1 的上报转发：构造生产同一个类型（`HostSubsessionParams`）
+	// 交给真 hub，所以量到的身份段是生产代码填的那一份，不是我编的形状。
 	reports := &subsessionReportsRecorder{}
-	reports.forward = func(subID string) error {
-		_, callErr := driver.call(contracthub.MethodHostSubsessionSpawn, map[string]any{
-			"upid": parentUPID,
-			"sub":  map[string]any{"sub_id": subID},
-		})
-		return callErr
-	}
+	reports.forwardSpawnedToHub(driver, parentUPID)
 
 	logs := &syncLogWriter{}
 	spawner, err := boot.NewSubsessionSpawner(boot.SubsessionSpawnerOptions{
@@ -391,35 +421,62 @@ func TestSubsessionSpawnCommandStartsRealSessiondChild(t *testing.T) {
 	t.Logf("判据 1 注册实测：hub 的 session.list 里有 sub=%s state=%s upid=%s",
 		childEntry.SessionID, childEntry.State, childEntry.UPID.Key())
 
-	// —— 判据 4：父会话行能否读到这个子进程（预期半绿）——
+	// —— 判据 1（列表：有哪些）：父会话索引行能读到这个子进程，身份逐格非零 ——
 	time.Sleep(300 * time.Millisecond) // 上报是父→板的一次异步调用，给它一拍落地
-	afterEntry, ok := sessionEntryWithin(t, driver, parent.sessionID, 5*time.Second, nil)
+	afterEntry, ok := sessionEntryWithin(t, driver, parent.sessionID, 10*time.Second,
+		func(entry contracthub.SessionEntry) bool {
+			for _, summary := range entry.Subsessions {
+				if summary.SubID == params.SubSessionID && summary.PID == result.PID {
+					return true
+				}
+			}
+			return false
+		})
 	if !ok {
-		t.Fatalf("hub 的 session.list 里没有父会话 %q", parent.sessionID)
-	}
-	identityReadable := false
-	for _, summary := range afterEntry.Subsessions {
-		if summary.SubID == params.SubSessionID && summary.PID == result.PID {
-			identityReadable = true
-		}
-	}
-	const wantIdentityReadable = false // 半绿：身份载荷是阶段 2 的活
-	if identityReadable != wantIdentityReadable {
-		t.Fatalf("父会话 %s 名下的身份投影可读=%v（期望 %v）：%+v\n"+
-			"缺口修好时请把本判据翻成断言身份可读（对照锚: %s）",
-			parent.sessionID, identityReadable, wantIdentityReadable, afterEntry.Subsessions, payloadLine)
+		t.Fatalf("父会话 %s 名下读不到子进程 %q（pid=%d）；投影原文=%s",
+			parent.sessionID, params.SubSessionID, result.PID, describeSubsessionSummaries(afterEntry.Subsessions))
 	}
 	if forwardErrs := reports.forwardErrors(); len(forwardErrs) != 0 {
-		t.Fatalf("父→板的 spawned 上报失败（判据 4 的读数因此不可信）: %v", forwardErrs)
+		t.Fatalf("父→板的 spawned 上报失败（判据 1 的读数因此不可信）: %v", forwardErrs)
 	}
-	t.Logf("判据 4 实测（半绿，归阶段 2）：父会话 %s 名下 subsession_count=%d，身份投影=%s"+
-		"（有没有一条 pid=%d：%v）；上报载荷原文仍只有 sub_id —— %s",
-		parent.sessionID, afterEntry.SubsessionCount, describeSubsessionSummaries(afterEntry.Subsessions),
-		result.PID, identityReadable, payloadLine)
 	if afterEntry.SubsessionCount < 1 {
 		t.Fatalf("父会话行连「会话级」读数都没有（subsession_count=%d）：上报口没通到板子上",
 			afterEntry.SubsessionCount)
 	}
+
+	// 身份段的两个来源都要对：① 生产上报口交给板的那一份（boot 折的）；② 板的索引投影。
+	// 只对 ② 是"板能显示"，加 ① 才是"生产真的报了"——两者缺一都回答不了"这是谁"。
+	wantIdentity := contracthub.SubsessionIdentity{
+		SubID:      params.SubSessionID,
+		PID:        result.PID,
+		Epoch:      parentUPID.Epoch,
+		Role:       params.RoleName,
+		Kind:       params.Kind,
+		ParentUPID: parentUPID.Key(),
+		WorkItemID: params.WorkItemID,
+	}
+	spawnedIdentities := reports.spawnedIdentities()
+	if len(spawnedIdentities) == 0 {
+		t.Fatalf("spawned 上报口一次都没被调用：判据 1 的身份来源不存在")
+	}
+	if problems := identityProblems(spawnedIdentities[0], wantIdentity); len(problems) != 0 {
+		t.Fatalf("生产上报的 spawned 身份段不全（%v）；原文=%s", problems, mustJSON(t, spawnedIdentities[0]))
+	}
+	var projected contracthub.SubsessionSummary
+	for _, summary := range afterEntry.Subsessions {
+		if summary.SubID == params.SubSessionID {
+			projected = summary
+		}
+	}
+	if problems := identityProblems(projected.SubsessionIdentity, wantIdentity); len(problems) != 0 {
+		t.Fatalf("父会话索引行里的身份投影不全（%v）；投影原文=%s", problems, describeSubsessionSummaries(afterEntry.Subsessions))
+	}
+
+	// 判据 1 的证据原文：整行 JSON（不是我的格式化输出）。
+	rowJSON := mustJSON(t, afterEntry)
+	t.Logf("判据 1 实测（列表）：父会话索引行原文 = %s", rowJSON)
+	t.Logf("判据 1 实测（身份）：上报口=%s；投影=%s",
+		mustJSON(t, spawnedIdentities[0]), mustJSON(t, projected))
 
 	// —— 判据 2a：Shutdown 收尸 → PID 消失 → 5s 复查仍不在 ——
 	if live := spawner.Live(); live != 1 {
