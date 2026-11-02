@@ -9,6 +9,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	subagentsession "github.com/RedHuang-0622/seelex/backend/multiagent/subagent"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
+	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	storeproject "github.com/RedHuang-0622/seelex/store/project"
 )
@@ -61,6 +62,9 @@ type RuntimeDeps struct {
 	ScheduledPromptExecutor ScheduledPromptExecutor
 	// SchedulerObserver 调度器状态变化通知（main 接 application 投影发布）。
 	SchedulerObserver func()
+	// SubsessionSpawner 起子进程端口（workunit.SubsessionSpawner；nil = 未装配 =
+	// 派活留在父进程内跑，既有行为一字不改）。实现属于装配层，不在本包。
+	SubsessionSpawner workunit.SubsessionSpawner
 }
 
 // ApplyDeps 一次注入 Runtime 启动期装配（幂等；调用方保证在并发应用工作
@@ -98,5 +102,8 @@ func (r *Runtime) ApplyDeps(deps RuntimeDeps) {
 	}
 	if deps.SchedulerObserver != nil {
 		r.SetSchedulerObserver(deps.SchedulerObserver)
+	}
+	if deps.SubsessionSpawner != nil {
+		r.SetSubsessionSpawner(deps.SubsessionSpawner)
 	}
 }

@@ -287,6 +287,16 @@ type Runtime struct {
 	// 未装配 teamwork 时无人读它，缓冲 1 满即丢（写路径永不阻塞）。
 	teamworkBoardEvents chan struct{}
 
+	// subsessionSpawner 是**起子进程端口**（`workunit.SubsessionSpawner`，见
+	// runtime_subsession_spawner.go）：nil = 未装配 = 派活仍在父进程内跑（既有行为
+	// 一字不改）。
+	//
+	// 实现属于装配层（boot：可执行文件路径 / `--spec` 临时文件 / 递归深度环境变量 /
+	// `host.subsession.spawned|exited` 上报）。本层只持句柄、只决定"要不要委派"——
+	// 本层若 import boot，依赖方向就反了（引擎 → 组合根）。
+	subsessionSpawnerMu sync.RWMutex
+	subsessionSpawner   workunit.SubsessionSpawner
+
 	// 上下文控制接线（seelebridge/context_components.go）：
 	// 窗口策略（RuntimeConfig.WindowConfig 构造）、会话上下文存储与
 	// ProjectKnowledge 提供者为可选注入（会话恢复流程就绪后 Attach）。

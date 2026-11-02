@@ -1,6 +1,11 @@
 package workunit
 
-import "context"
+import (
+	"context"
+	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
+)
 
 // ports.go — 生命周期的**宿主注入面**（三格窄端口）。生命周期实现（lifecycle.go 的 `Host`）
 // 只持它们，不认识具体宿主；三格的实现留在装配处
@@ -66,4 +71,65 @@ type RecordFace interface {
 	SettleRecord(ctx context.Context, own Ownership, nodeID, sessionPath string, outcome Outcome)
 	// Clear 清掉本单元的记录（幂等；没有记录可清 = no-op）。
 	Clear(ctx context.Context, own Ownership, nodeID, sessionPath string) error
+}
+
+// SubsessionSpawner 是**起子进程端口**：把一个 subsession（subagent / teammate）真的拉成
+// 一个独立进程，而不是父进程里的一个 goroutine。
+//
+// 为什么它必须出声在契约包、实现留在装配处：
+//   - "怎么起一个 `seelex-sessiond --role=subsession`"是一串**装配知识**——可执行文件在哪、
+//     `--spec` 临时文件怎么写（读完即删）、`SEELEX_SUBSESSION_DEPTH` 怎么累加、
+//     `host.subsession.spawned/exited` 往哪上报。这些全在 boot 那一侧；
+//   - 而"该不该委派"是**执行面的判断**（`assemble.RunWorker` 的一行分支）。
+//
+// 于是这里只留一张窄口：执行面能"要求"起一个进程，但**不知道**进程是怎么起的。
+// 反过来的写法（backend import boot）会让依赖方向反过来——backend 是引擎，boot 是组合根。
+//
+// nil = 未装配 = 保持父进程内的既有行为（逐字节等价，见 assemble 的 RunWorker 分支）。
+type SubsessionSpawner interface {
+	// Spawn 起一个子进程并交回它的句柄（实现失败 = 进程没起来，错误原文上抛由调用方分类）。
+	Spawn(ctx context.Context, req SubsessionSpawnRequest) (SubsessionProcess, error)
+}
+
+// SubsessionSpawnRequest 起一个 subsession 进程的请求：**只带事实，不带行为**。
+//
+// 每一格都是派活现场**已经有的读数**（`teamwork.WorkerRequest` 的载荷 + 成员表那一行），
+// 没有一格是为跨进程临时编出来的——两处各算一次身份/权限，迟早算成两个答案。
+type SubsessionSpawnRequest struct {
+	// ParentSessionID 是派发它的主会话（父 sessiond 承载的那个会话）。
+	ParentSessionID string
+	// SubSessionID 是子会话的稳定标识（沿用 `<role>-<itemID>` 的既有约定）：
+	// 记录、看板、进程命名三处必须同一个键。
+	SubSessionID string
+	// Kind 是这一份子会话的层（KindSubagent / KindTeammate）：描述性标注，不是分支判据。
+	Kind Kind
+	// RoleName 是角色名（teammate 的角色；subagent 的节点名）。
+	RoleName string
+	// WorkItemID 是这一轮属于甘特图的哪个节点（空 = 非 Work Item 口径）。
+	WorkItemID string
+	// Member 是成员表那一行（权限 / 插件 / 提示词 / 模型档）：契约层 dto 已有，不新造第二份。
+	Member dto.TeamMember
+	// Worktree 是这一轮该落的现场绝对路径（空 = 无现场，落主会话项目根）。
+	Worktree string
+	// Deadline 是这一轮的时间预算（0 = 不限）。
+	Deadline time.Duration
+}
+
+// SubsessionExit 是一个子进程的终态读数。
+type SubsessionExit struct {
+	PID      int
+	ExitCode int
+	// Err 是"没跑完就当没有结果"的那一格（起不来 / 被 Kill / Wait 自身失败）。
+	Err error
+}
+
+// SubsessionProcess 是一个**已起来**的子进程句柄（父侧视角）。
+type SubsessionProcess interface {
+	// PID 返回子进程号（0 = 还没起来，实现不得返回负数）。
+	PID() int
+	// Wait 阻塞到子进程退出。父 Shutdown 时必须可被打断：实现负责把父的 Kill 变成
+	// 子进程的终止（不留孤儿），Wait 随后返回终态。
+	Wait() SubsessionExit
+	// Kill 终止子进程（幂等；已退出 = 无可终止，返回 nil）。
+	Kill(reason string) error
 }

@@ -641,6 +641,15 @@ func (r *Runtime) RunWorker(ctx context.Context, request teamwork.WorkerRequest,
 	if mainSessionID == "" {
 		mainSessionID = seeletelemetry.SessionIDFromContext(ctx)
 	}
+	// **起子进程端口的第一条分支**（M1 端口，见 runtime_subsession_spawner.go）：
+	// 装了 spawner 就把这一轮委派给子进程，没装就走下面那条**逐字节不变**的进程内路径。
+	//
+	// 对话轮次（team_message 的 DialogueOnly）**不委派**：它的返回值就是这一轮对 leader
+	// 的答复，必须在同一次调用里交回来；而子进程的结果回读要到阶段 4 才接，现在委派出去
+	// 等于把"员工没回话"当成答复（静默回空）。
+	if spawner := r.currentSubsessionSpawner(); spawner != nil && !request.DialogueOnly {
+		return r.delegateWorkerSubsession(ctx, spawner, request, mainSessionID)
+	}
 	r.bindWorkerProjectRoot(mainSessionID, request.RoleSessionID, request.Worktree)
 	spec := r.workerRoleRoundSpec(request, mainSessionID, workerTurnLimit(request.MaxTurns))
 	// 运行期落盘（契约 workunit 的会话面）：这一轮跑到哪、现场在哪、属于哪一层。角色会话此前

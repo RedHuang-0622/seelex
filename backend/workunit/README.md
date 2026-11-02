@@ -83,6 +83,21 @@ tool / multiagent / internal 三块（`backend/tool/worktree` 依赖本包的哨
 `ports.go` 与 `backend/engine/assemble/README.md` 的 workunit 一节），作业面今天由编排那一格驱动（回收的唯一调用点在
 `Coordinator.reclaimStepsLocked` 步 1），宿主直接驱动它是步骤② 的落点。
 
+## 一之四、起子进程端口（`SubsessionSpawner`）：执行面要"起进程"，不负责"怎么起"
+
+`SubsessionSpawner`（`ports.go`）回答的是"**把一个 subsession 拉成独立进程**"这一个动作：
+`Spawn(ctx, SubsessionSpawnRequest) → (SubsessionProcess, error)`，句柄上只有 `PID` / `Wait` /
+`Kill` 三格。请求只带**事实**（父会话 / 稳定 sub id / 层 / 角色 / 工作项 / 成员行
+`dto.TeamMember` / 现场路径 / 预算），不带行为。
+
+| 问题 | 答案 |
+|---|---|
+| 为什么出声在契约包 | 执行面（`assemble.RunWorker`）只判断"要不要委派"；"怎么起进程"是可执行文件路径、`--spec` 临时文件、`SEELEX_SUBSESSION_DEPTH` 累加、`host.subsession.spawned/exited` 上报——**全是装配层（boot）的知识** |
+| 为什么不在本包实现 | 在这里写 `exec.Command` 就得 import `boot`，依赖方向会反过来（引擎 → 组合根）；本包至今零命中 `exec.Command` / `os.StartProcess`，这条要继续成立 |
+| nil 的含义 | **未装配** = 派活仍在父进程内跑（既有行为逐字节不变）。注入点：`Runtime.SetSubsessionSpawner` / `WithSubsessionSpawner` / `RuntimeDeps.SubsessionSpawner` |
+| 现在做到哪 | 端口 + 注入点 + `RunWorker` 的"非 nil 就委派"分支；子进程**结果回读**（子写 `store/workunit`、父在退出事件后读）尚未接线，委派分支因此返回 `assemble.ErrSubsessionReadbackUnwired`（显式失败，不伪造成功、不静默回空） |
+| 谁接下一步 | 读回那条路属阶段 4（见 `docs/2026-11-09-subsession-dataflow/README.md` §2）；subagent 侧的委派点本阶段未接（teammate 先做） |
+
 ## 二、文件
 
 | 文件 | 内容 |
