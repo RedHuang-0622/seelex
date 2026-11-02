@@ -90,14 +90,7 @@ func (s fakeSubsessionScene) String() string {
 // 见 runtime_subsession_spawner.go 的 readSubsessionResult），所以替身必须对齐字段名；
 // 字段名一旦漂移，用例会以 `ErrSubsessionReadbackUnavailable` 的形式立刻红——那正是
 // 想要的信号（形状变了要人看一眼），不是"改成不出声"。
-type fakeSubsessionReadback struct {
-	SubID      string
-	Scene      fakeSubsessionScene
-	Record     storeworkunit.Record
-	Exit       workunit.SubsessionExit
-	Backfilled bool
-	Err        error
-}
+type fakeSubsessionReadback = workunit.SubsessionReadback
 
 // fakeSubsessionSpawner 记录每一次 Spawn 与每一条回读查询，不真起进程。
 type fakeSubsessionSpawner struct {
@@ -125,12 +118,12 @@ func (s *fakeSubsessionSpawner) Spawn(_ context.Context, req workunit.Subsession
 }
 
 // ReadbackOf 是端口上"读子进程那份结果"的入口（与 boot 的同名同形）。
-func (s *fakeSubsessionSpawner) ReadbackOf(subID string) (fakeSubsessionReadback, bool) {
+func (s *fakeSubsessionSpawner) ReadbackOf(subID string) (workunit.SubsessionReadback, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.readbackCalls = append(s.readbackCalls, subID)
 	if !s.hasReadback {
-		return fakeSubsessionReadback{}, false
+		return workunit.SubsessionReadback{}, false
 	}
 	return s.readback, true
 }
@@ -153,6 +146,10 @@ type spawnOnlySubsessionSpawner struct{}
 
 func (spawnOnlySubsessionSpawner) Spawn(context.Context, workunit.SubsessionSpawnRequest) (workunit.SubsessionProcess, error) {
 	return &fakeSubsessionProcess{pid: 2468, exit: workunit.SubsessionExit{PID: 2468, ExitCode: 0}}, nil
+}
+
+func (spawnOnlySubsessionSpawner) ReadbackOf(string) (workunit.SubsessionReadback, bool) {
+	return workunit.SubsessionReadback{}, false
 }
 
 // readbackSessionRoots 是会话存储路径端口的最小实现（用例拿一个临时目录当主会话根）。
@@ -251,7 +248,7 @@ func TestRunWorkerWithSpawnerDelegates(t *testing.T) {
 		UpdatedAt:     time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC),
 	})
 	spawner := &fakeSubsessionSpawner{hasReadback: true, readback: fakeSubsessionReadback{
-		SubID: "arch-wi-m1-port", Scene: fakeSceneTerminal, Record: onDisk,
+		SubID: "arch-wi-m1-port", Scene: fakeSceneTerminal.String(), Status: onDisk.Status, Summary: onDisk.Summary, ErrorText: onDisk.Error, EndedAt: onDisk.EndedAt,
 	}}
 	runtime.WithSubsessionSpawner(spawner)
 
@@ -310,7 +307,7 @@ func TestRunWorkerDelegatedFoldsChildRecordVerbatim(t *testing.T) {
 	})
 	newSpawner := func() *fakeSubsessionSpawner {
 		return &fakeSubsessionSpawner{hasReadback: true, readback: fakeSubsessionReadback{
-			SubID: onDisk.SessionID, Scene: fakeSceneTerminal, Record: onDisk,
+			SubID: onDisk.SessionID, Scene: fakeSceneTerminal.String(), Status: onDisk.Status, Summary: onDisk.Summary, ErrorText: onDisk.Error, EndedAt: onDisk.EndedAt,
 		}}
 	}
 
@@ -399,7 +396,7 @@ func TestRunWorkerDelegatedChildFailureIsNotSuccess(t *testing.T) {
 		hasReadback: true,
 		process:     &fakeSubsessionProcess{pid: 999, exit: workunit.SubsessionExit{PID: 999, ExitCode: 3}},
 		readback: fakeSubsessionReadback{
-			SubID: onDisk.SessionID, Scene: fakeSceneTerminal, Record: onDisk,
+			SubID: onDisk.SessionID, Scene: fakeSceneTerminal.String(), Status: onDisk.Status, Summary: onDisk.Summary, ErrorText: onDisk.Error, EndedAt: onDisk.EndedAt,
 		},
 	}
 	runtime.WithSubsessionSpawner(spawner)
@@ -445,8 +442,8 @@ func TestRunWorkerDelegatedReadbackEnvFailure(t *testing.T) {
 	t.Run("回读报环境故障", func(t *testing.T) {
 		runtime := newTestRuntime(t)
 		spawner := &fakeSubsessionSpawner{hasReadback: true, readback: fakeSubsessionReadback{
-			SubID: "arch-wi-m1-port", Scene: fakeSceneStoreFailure,
-			Err: errors.New("子会话记录读不动（环境故障，不是子没写）"),
+			SubID: "arch-wi-m1-port", Scene: fakeSceneStoreFailure.String(),
+			ReadErr: errors.New("子会话记录读不动（环境故障，不是子没写）"),
 		}}
 		runtime.WithSubsessionSpawner(spawner)
 		outputPath := filepath.Join(t.TempDir(), "arch-wi-m1-port.md")
@@ -536,7 +533,7 @@ func TestRunWorkerSpawnerFailureSurfaces(t *testing.T) {
 		spawner := &fakeSubsessionSpawner{
 			hasReadback: true,
 			process:     &fakeSubsessionProcess{pid: 999, exit: workunit.SubsessionExit{PID: 999, ExitCode: 3}},
-			readback:    fakeSubsessionReadback{SubID: onDisk.SessionID, Scene: fakeSceneTerminal, Record: onDisk},
+			readback:    fakeSubsessionReadback{SubID: onDisk.SessionID, Scene: fakeSceneTerminal.String(), Status: onDisk.Status, Summary: onDisk.Summary, ErrorText: onDisk.Error, EndedAt: onDisk.EndedAt},
 		}
 		runtime.WithSubsessionSpawner(spawner)
 		err := runtime.RunWorker(context.Background(), workerRequestForSpawner(), &nilSink{})

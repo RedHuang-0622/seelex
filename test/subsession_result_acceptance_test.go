@@ -217,6 +217,20 @@ func (r *m4ResultRig) waitDiskDone(subID string, timeout time.Duration) (storewo
 
 // m4ResultFingerprint 是判据 1 的比较口径：**四个字段**（Status/Summary/ResultJSON/EndedAt）
 // 用同一份编码比字节。Summary 与 ResultJSON 都按原文比，不做预览/裁剪的二次解释。
+// m4ReadbackFoldedFromPort / m4ReadbackFoldedFromRecord 把"父回合折进去的那几格"
+// 分别从**端口回读投影**与**盘上记录**摊成同一个指纹串——两条来源各自算，
+// 相等才证明"回读到的就是盘上那份"。`ResultJSON` 不在投影里（装配层不折它），
+// 它由逐字一致那条用例单独比。
+func m4ReadbackFoldedFromPort(readback workunit.SubsessionReadback) string {
+	return fmt.Sprintf("%s|%s|%s|%s", readback.Status, readback.Summary, readback.ErrorText,
+		readback.EndedAt.UTC().Format(time.RFC3339Nano))
+}
+
+func m4ReadbackFoldedFromRecord(record storeworkunit.Record) string {
+	return fmt.Sprintf("%s|%s|%s|%s", record.Status, record.Summary, record.Error,
+		record.EndedAt.UTC().Format(time.RFC3339Nano))
+}
+
 func m4ResultFingerprint(t *testing.T, record storeworkunit.Record) string {
 	t.Helper()
 	shape := struct {
@@ -307,7 +321,7 @@ func (r *m4ResultRig) assertNoReplay(subID string, readbackRecord storeworkunit.
 	if loadErr != nil {
 		r.t.Fatalf("断连重读 Load 失败（sub=%s）: %v", subID, loadErr)
 	}
-	if got := m4ResultFingerprint(r.t, reread); got != fpBefore {
+	if got := m4ReadbackFoldedFromRecord(reread); got != fpBefore {
 		r.t.Fatalf("断连重读得到另一份结论（结果被重放了）：\n 回读前=%s\n 重读后=%s", fpBefore, got)
 	}
 
@@ -316,7 +330,7 @@ func (r *m4ResultRig) assertNoReplay(subID string, readbackRecord storeworkunit.
 	if !okAgain {
 		r.t.Fatalf("第二次 ReadbackOf(%s) 取不到结果（读点应当幂等）", subID)
 	}
-	if got, want := m4ResultFingerprint(r.t, again.Record), m4ResultFingerprint(r.t, readbackRecord); got != want {
+	if got, want := m4ReadbackFoldedFromPort(again), m4ReadbackFoldedFromRecord(readbackRecord); got != want {
 		r.t.Fatalf("第二次 ReadbackOf 交回另一份（读点不幂等）：%s vs %s", got, want)
 	}
 
@@ -400,12 +414,12 @@ func TestSubsessionResultParentReadMatchesDisk(t *testing.T) {
 			subID, tail(rig.logs.String(), 3000))
 	}
 	t.Logf("父侧现场：scene=%s exit=%d（err=%v）backfilled=%v",
-		readback.Scene.String(), exit.ExitCode, exit.Err, readback.Backfilled)
+		readback.Scene, exit.ExitCode, exit.Err, readback.Backfilled)
 	if exit.ExitCode != 0 || exit.Err != nil {
 		t.Fatalf("子进程没有正常退出（父看到的 exit=%d err=%v）——收口路径没走成，别把这条读成判据 1 失败",
 			exit.ExitCode, exit.Err)
 	}
-	if got := readback.Scene.String(); got != "子已收口" {
+	if got := readback.Scene; got != "子已收口" {
 		t.Fatalf("父侧现场 = %q，want「子已收口」（终态原样读）；盘上原文：%s", got, rig.recordText(subID))
 	}
 	if readback.Backfilled {
@@ -417,8 +431,8 @@ func TestSubsessionResultParentReadMatchesDisk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("盘侧 Load 失败（父读到了、另一个句柄读不到 = 读面不自洽）: %v", err)
 	}
-	parentFP := m4ResultFingerprint(t, readback.Record)
-	diskFP := m4ResultFingerprint(t, disk)
+	parentFP := m4ReadbackFoldedFromPort(readback)
+	diskFP := m4ReadbackFoldedFromRecord(disk)
 	t.Logf("判据 1 父侧原文（ReadbackOf）：%s", parentFP)
 	t.Logf("判据 1 盘侧原文（新句柄 Load）：%s", diskFP)
 	t.Logf("判据 1 盘上文件原文：\n%s", rig.recordText(subID))
@@ -440,7 +454,7 @@ func TestSubsessionResultParentReadMatchesDisk(t *testing.T) {
 	t.Logf("判据 1 实测（绿）：status=%s ended_at=%s summary=%q result_json=%s",
 		disk.Status, disk.EndedAt.UTC().Format(time.RFC3339Nano), disk.Summary, disk.ResultJSON)
 
-	rig.assertNoReplay(subID, readback.Record, parentFP)
+	rig.assertNoReplay(subID, disk, parentFP)
 }
 
 // ---------------------------------------------------------------------------
@@ -491,35 +505,35 @@ func TestSubsessionResultFailurePathCarriesErrorAndExitCode(t *testing.T) {
 		t.Fatalf("Wait 之后 ReadbackOf(%s) 取不到结果\n回显:\n%s", subID, tail(logs.String(), 3000))
 	}
 	t.Logf("父侧现场：exit=%d（err=%v）scene=%s backfilled=%v status=%q error=%q",
-		exit.ExitCode, exit.Err, readback.Scene.String(), readback.Backfilled,
-		readback.Record.Status, readback.Record.Error)
+		exit.ExitCode, exit.Err, readback.Scene, readback.Backfilled,
+		readback.Status, readback.ErrorText)
 	if exit.ExitCode == 0 {
 		t.Fatalf("子进程居然零退出（register 应当失败）；回显:\n%s", tail(logs.String(), 3000))
 	}
 
 	// 判据 2 的三格。
-	if got, want := readback.Record.Status, dto.SubAgentFailed.String(); got != want {
+	if got, want := readback.Status, dto.SubAgentFailed.String(); got != want {
 		t.Fatalf("父拿到 Status=%q，want %q（盘上原文：%s）", got, want, rig.recordText(subID))
 	}
-	if strings.TrimSpace(readback.Record.Error) == "" {
+	if strings.TrimSpace(readback.ErrorText) == "" {
 		t.Fatalf("父拿到的 Error 是空的：失败路径必须带原因")
 	}
-	if readback.Exit.ExitCode == 0 {
-		t.Fatalf("父拿到的 ExitCode 没有值（exit=%d）", readback.Exit.ExitCode)
+	if readback.ExitCode == 0 {
+		t.Fatalf("父拿到的 ExitCode 没有值（exit=%d）", readback.ExitCode)
 	}
 	if readback.Backfilled {
 		t.Fatalf("这条 failed 是父补的（Backfilled=true）；判据 2 要的是子进程自己写的失败")
 	}
 	t.Logf("判据 2 实测：status=%s exit=%d error=%q",
-		readback.Record.Status, readback.Exit.ExitCode, readback.Record.Error)
+		readback.Status, readback.ExitCode, readback.ErrorText)
 
 	// 失败路径同样要比「父读到的 = 盘上那份」（判据 1 的口径对失败也一样成立）。
 	disk, loadErr := stores.WorkUnits.Load(stores.WorkUnits.ProjectID(), rig.parentUPID.SessionID, subID)
 	if loadErr != nil {
 		t.Fatalf("盘侧 Load 失败: %v", loadErr)
 	}
-	parentFP := m4ResultFingerprint(t, readback.Record)
-	diskFP := m4ResultFingerprint(t, disk)
+	parentFP := m4ReadbackFoldedFromPort(readback)
+	diskFP := m4ReadbackFoldedFromRecord(disk)
 	t.Logf("判据 2 父侧原文：%s", parentFP)
 	t.Logf("判据 2 盘侧原文：%s", diskFP)
 	t.Logf("判据 2 盘上文件原文：\n%s", rig.recordText(subID))
@@ -538,7 +552,7 @@ func TestSubsessionResultFailurePathCarriesErrorAndExitCode(t *testing.T) {
 	if rereadErr != nil {
 		t.Fatalf("换句柄重读失败: %v", rereadErr)
 	}
-	if got := m4ResultFingerprint(t, reread); got != parentFP {
+	if got := m4ReadbackFoldedFromRecord(reread); got != parentFP {
 		t.Fatalf("换句柄重读得到另一份结论：\n 之前=%s\n 之后=%s", parentFP, got)
 	}
 	after, readErr := os.ReadFile(path)
@@ -592,48 +606,48 @@ func TestSubsessionResultHardKillStillYieldsTerminal(t *testing.T) {
 			subID, tail(rig.logs.String(), 3000))
 	}
 	t.Logf("父侧现场：exit=%d（err=%v）scene=%s backfilled=%v status=%s error=%q",
-		exit.ExitCode, exit.Err, readback.Scene.String(), readback.Backfilled,
-		readback.Record.Status, readback.Record.Error)
+		exit.ExitCode, exit.Err, readback.Scene, readback.Backfilled,
+		readback.Status, readback.ErrorText)
 
-	if got := readback.Record.Status; got == dto.SubAgentRunning.String() || strings.TrimSpace(got) == "" {
+	if got := readback.Status; got == dto.SubAgentRunning.String() || strings.TrimSpace(got) == "" {
 		t.Fatalf("父把 running（或空）当成了结论：status=%q（判据 3 红）", got)
 	}
-	if got, want := readback.Record.Status, dto.SubAgentFailed.String(); got != want {
+	if got, want := readback.Status, dto.SubAgentFailed.String(); got != want {
 		t.Fatalf("强杀之后父给的状态是 %q，want %q", got, want)
 	}
-	if readback.Record.EndedAt.IsZero() {
+	if readback.EndedAt.IsZero() {
 		t.Fatalf("父产出的终态 EndedAt 是零值（判据 3 要的是终态）")
 	}
 	if !readback.Backfilled {
 		t.Fatalf("强杀路径上的终态应当是父补的（子没有机会写）——Backfilled=false 说明现场不对")
 	}
-	if strings.TrimSpace(readback.Record.Error) == "" {
+	if strings.TrimSpace(readback.ErrorText) == "" {
 		t.Fatalf("父补的终态没写 Error：被强杀的原因必须留痕")
 	}
-	if !strings.Contains(readback.Record.Error, "exit=") {
+	if !strings.Contains(readback.ErrorText, "exit=") {
 		t.Fatalf("父补的 Error 里没有 exit=（原文 %q）：退出码是「为什么失败」里唯一不能靠文本复现的一格",
-			readback.Record.Error)
+			readback.ErrorText)
 	}
-	if readback.Exit.ExitCode == 0 {
+	if readback.ExitCode == 0 {
 		t.Fatalf("父读到的 ExitCode 是 0：被强杀不可能是零退出")
 	}
 	t.Logf("判据 3 实测（绿）：taskkill → 父侧 scene=%s status=%s exit=%d error=%q",
-		readback.Scene.String(), readback.Record.Status, readback.Exit.ExitCode, readback.Record.Error)
+		readback.Scene, readback.Status, readback.ExitCode, readback.ErrorText)
 
 	// 父补的那一笔与盘上那份逐字一致（补写不是「父手里另有一份」）。
 	disk, loadErr := rig.loadDisk(subID)
 	if loadErr != nil {
 		t.Fatalf("强杀后盘侧 Load 失败: %v", loadErr)
 	}
-	parentFP := m4ResultFingerprint(t, readback.Record)
-	diskFP := m4ResultFingerprint(t, disk)
+	parentFP := m4ReadbackFoldedFromPort(readback)
+	diskFP := m4ReadbackFoldedFromRecord(disk)
 	t.Logf("判据 3 父侧原文：%s", parentFP)
 	t.Logf("判据 3 盘侧原文：%s", diskFP)
 	t.Logf("判据 3 盘上文件原文：\n%s", rig.recordText(subID))
 	if parentFP != diskFP {
 		t.Fatalf("父补的终态与盘上那份不一致：\n 父侧=%s\n 盘侧=%s", parentFP, diskFP)
 	}
-	rig.assertNoReplay(subID, readback.Record, parentFP)
+	rig.assertNoReplay(subID, disk, parentFP)
 }
 
 // taskkillForce 真强杀一个 PID（Windows）。
@@ -683,24 +697,24 @@ func TestSubsessionResultDeadlineKillFallsIntoDeadChildBranch(t *testing.T) {
 		t.Fatalf("deadline 杀掉之后 ReadbackOf(%s) 取不到结果\n回显:\n%s", subID, tail(rig.logs.String(), 3000))
 	}
 	t.Logf("父侧现场：exit=%d（err=%v）scene=%s backfilled=%v status=%s error=%q",
-		exit.ExitCode, exit.Err, readback.Scene.String(), readback.Backfilled,
-		readback.Record.Status, readback.Record.Error)
+		exit.ExitCode, exit.Err, readback.Scene, readback.Backfilled,
+		readback.Status, readback.ErrorText)
 
 	// 同类判定：与被强杀**同一个**现场、同一个终态词。
-	if got, want := readback.Scene.String(), "子未收口"; got != want {
+	if got, want := readback.Scene, "子未收口"; got != want {
 		t.Fatalf("deadline 杀之后的现场 = %q，want %q（必须与被强杀同一类）", got, want)
 	}
 	if !readback.Backfilled {
 		t.Fatalf("deadline 路径上的终态应当是父补的（Backfilled=false 说明现场不对）")
 	}
-	if got, want := readback.Record.Status, dto.SubAgentFailed.String(); got != want {
+	if got, want := readback.Status, dto.SubAgentFailed.String(); got != want {
 		t.Fatalf("deadline 杀掉之后的状态 = %q，want %q", got, want)
 	}
-	if !strings.Contains(readback.Record.Error, "deadline") {
-		t.Fatalf("父补的 Error 里没有杀它的原因（原文 %q）：超时这一格读不出「为什么被杀」", readback.Record.Error)
+	if !strings.Contains(readback.ErrorText, "deadline") {
+		t.Fatalf("父补的 Error 里没有杀它的原因（原文 %q）：超时这一格读不出「为什么被杀」", readback.ErrorText)
 	}
-	if !strings.Contains(readback.Record.Error, "exit=") {
-		t.Fatalf("父补的 Error 里没有 exit=（原文 %q）", readback.Record.Error)
+	if !strings.Contains(readback.ErrorText, "exit=") {
+		t.Fatalf("父补的 Error 里没有 exit=（原文 %q）", readback.ErrorText)
 	}
 
 	// 不新开数据面：这个子会话在数据根里只能有**一份**记录文件。
@@ -709,8 +723,8 @@ func TestSubsessionResultDeadlineKillFallsIntoDeadChildBranch(t *testing.T) {
 	if loadErr != nil {
 		t.Fatalf("deadline 之后盘侧 Load 失败: %v", loadErr)
 	}
-	parentFP := m4ResultFingerprint(t, readback.Record)
-	diskFP := m4ResultFingerprint(t, disk)
+	parentFP := m4ReadbackFoldedFromPort(readback)
+	diskFP := m4ReadbackFoldedFromRecord(disk)
 	t.Logf("判据 4 父侧原文：%s", parentFP)
 	t.Logf("判据 4 盘侧原文：%s", diskFP)
 	t.Logf("判据 4 盘上文件原文（%s）：\n%s", filepath.Base(path), rig.recordText(subID))
@@ -731,9 +745,9 @@ func TestSubsessionResultDeadlineKillFallsIntoDeadChildBranch(t *testing.T) {
 		t.Fatalf("这个子会话名下的文件数 = %d（want 1）：超时路径新开了数据面", mine)
 	}
 	t.Logf("判据 4 实测（绿）：deadline → Kill → 已死分支，backfilled=%v status=%s exit=%d；数据面仍是同一份文件（%s 名下 1 份）",
-		readback.Backfilled, readback.Record.Status, readback.Exit.ExitCode, filepath.Base(path))
+		readback.Backfilled, readback.Status, readback.ExitCode, filepath.Base(path))
 
-	rig.assertNoReplay(subID, readback.Record, parentFP)
+	rig.assertNoReplay(subID, disk, parentFP)
 }
 
 // ---------------------------------------------------------------------------

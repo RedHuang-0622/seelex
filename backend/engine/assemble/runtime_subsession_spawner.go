@@ -19,7 +19,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
 
@@ -28,7 +27,6 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 // ErrSubsessionReadbackUnavailable 是"注进来的起进程端口给不出子进程那份结果"的显式结论。
@@ -257,144 +255,38 @@ func settleWorkerSubsessionResult(result workerSubsessionResult) error {
 	return failure
 }
 
-// subsessionReadbackEntryMethod 是端口上"读子进程那份结果"的方法名（实现见 boot 的
-// `(*SubsessionSpawner).ReadbackOf`）。
-const subsessionReadbackEntryMethod = "ReadbackOf"
-
-// readSubsessionResult 从注进来的端口上读回子进程写下的那份结果。
+// readSubsessionResult 从端口读回子会话的结论。
 //
-// 为什么走一次**窄反射**而不是直接调方法：
-//   - `ReadbackOf` 的返回类型是 **boot 包内的未导出结论类型**（`subsessionReadback`）：
-//     包外既写不出一个同签名的接口（返回类型点不出来），也点不出它的字段；
-//   - 而 boot 是组合根，它 import 本包（`boot/app.go` 的 `assemble "…/backend/engine/assemble"`），
-//     本包反过来 import boot 就是**循环依赖**。
-//
-// 于是这里按**字段名**把那一份读成本包自己的一小份结论，并且只在"读完还读不到"时出声：
-//   - 没有入口 / 签名变了 / 端口上还没有结果 → `ErrSubsessionReadbackUnavailable`；
-//   - 回读自己带 `Err`（存储读不动、坐标缺一格）→ 环境故障，原样上抛；
-//   - 其余按盘上那条记录的 `Status/Summary/Error/EndedAt` 逐格搬运，一个字不改。
-//
-// 等 boot 把那份结论提升成 contract 端口（一个导出的 DTO），这个函数整段删掉即可。
+// 这一格以前是**反射**搭的桥：boot 的结论类型未导出，而 boot 又 import 本包，
+// 反向 import 会成环。于是按方法名找入口、按字段名取值，字段一改名就运行时炸。
+// 现在结论类型已提到 `backend/workunit.SubsessionReadback`（两边都能 import 的
+// 端口包），编译期就知道字段对不对——反射整段删掉。
 func readSubsessionResult(spawner workunit.SubsessionSpawner, subID string) (workerSubsessionResult, error) {
 	subID = strings.TrimSpace(subID)
-	entry, err := subsessionReadbackEntry(spawner)
-	if err != nil {
-		return workerSubsessionResult{}, err
+	if spawner == nil {
+		return workerSubsessionResult{}, fmt.Errorf("%w：子进程端口未装配", ErrSubsessionReadbackUnavailable)
 	}
-	reply := entry.Call([]reflect.Value{reflect.ValueOf(subID)})
-	if !reply[1].Bool() {
-		return workerSubsessionResult{}, fmt.Errorf("%w：subsession %s 退出后端口上没有它的回读结果（%T）",
+	readback, ok := spawner.ReadbackOf(subID)
+	if !ok {
+		return workerSubsessionResult{}, fmt.Errorf("%w：subsession %s 已退出，但端口的 ReadbackOf 没有它的回读结论（%T）",
 			ErrSubsessionReadbackUnavailable, subID, spawner)
 	}
-	return workerSubsessionResultFromReadback(subID, reply[0])
-}
-
-// subsessionReadbackEntry 取端口上"读结果"那一个方法，并核对它的形状（一个 string 进、两个出，
-// 第二个必须是 bool）。
-func subsessionReadbackEntry(spawner workunit.SubsessionSpawner) (reflect.Value, error) {
-	if spawner == nil {
-		return reflect.Value{}, fmt.Errorf("%w：起子进程端口未装配", ErrSubsessionReadbackUnavailable)
-	}
-	entry := reflect.ValueOf(spawner).MethodByName(subsessionReadbackEntryMethod)
-	if !entry.IsValid() {
-		return reflect.Value{}, fmt.Errorf("%w：%T 没有 %s（只做到 Spawn 的端口交不出正文）",
-			ErrSubsessionReadbackUnavailable, spawner, subsessionReadbackEntryMethod)
-	}
-	signature := entry.Type()
-	if signature.NumIn() != 1 || signature.In(0).Kind() != reflect.String ||
-		signature.NumOut() != 2 || signature.Out(1).Kind() != reflect.Bool {
-		return reflect.Value{}, fmt.Errorf("%w：%T.%s 的签名已变（要 func(string) (结论, bool)）",
-			ErrSubsessionReadbackUnavailable, spawner, subsessionReadbackEntryMethod)
-	}
-	return entry, nil
-}
-
-// workerSubsessionResultFromReadback 把端口交回的那一份结论读成本层的那一份（逐格搬运）。
-func workerSubsessionResultFromReadback(subID string, conclusion reflect.Value) (workerSubsessionResult, error) {
-	for conclusion.Kind() == reflect.Pointer || conclusion.Kind() == reflect.Interface {
-		if conclusion.IsNil() {
-			return workerSubsessionResult{}, fmt.Errorf("%w：subsession %s 的回读结论是空值",
-				ErrSubsessionReadbackUnavailable, subID)
-		}
-		conclusion = conclusion.Elem()
-	}
-	if conclusion.Kind() != reflect.Struct {
-		return workerSubsessionResult{}, fmt.Errorf("%w：回读结论的形状已变（拿到 %s）",
-			ErrSubsessionReadbackUnavailable, conclusion.Kind())
-	}
-	// 回读**自己**失败（环境故障类：存储读不动、补写失败、坐标缺一格）：父回合必须显式失败。
-	// 不许把"没读到"当"读到了成功"，也不许把"子没写"和"存储坏了"混成同一个结论（那是
-	// 回读层的四类现场已经分开的语义，这里只负责原样上报）。
-	if readErr := conclusionErr(conclusion); readErr != nil {
-		return workerSubsessionResult{}, fmt.Errorf("teamwork: subsession %s 结果回读失败（%s）: %w",
-			subID, conclusionScene(conclusion), readErr)
-	}
-	record, ok := conclusionRecord(conclusion)
-	if !ok {
-		return workerSubsessionResult{}, fmt.Errorf("%w：subsession %s 的回读结论里没有记录那一格",
-			ErrSubsessionReadbackUnavailable, subID)
+	// 回读**自身**失败（存储层坏了 / 记录缺一格）与"子没写记录"是两件事：
+	// 后者已由 boot 侧补写/补终态处理过。分开报，别混成一团。
+	if readback.ReadErr != nil {
+		return workerSubsessionResult{}, fmt.Errorf("teamwork: subsession %s 结果回读失败（%s）：%w",
+			subID, readback.Scene, readback.ReadErr)
 	}
 	return workerSubsessionResult{
 		SubSessionID: subID,
-		Status:       record.Status,
-		Summary:      record.Summary,
-		ErrorText:    record.Error,
-		EndedAt:      record.EndedAt,
-		Backfilled:   conclusionBackfilled(conclusion),
+		Status:       readback.Status,
+		Summary:      readback.Summary,
+		ErrorText:    readback.ErrorText,
+		EndedAt:      readback.EndedAt,
+		Backfilled:   readback.Backfilled,
 	}, nil
 }
 
-// conclusionField 按**字段名**取回读结论里的一格（形状变了 = 第二返回值 false）。
-func conclusionField(conclusion reflect.Value, name string) (reflect.Value, bool) {
-	field := conclusion.FieldByName(name)
-	if !field.IsValid() || !field.CanInterface() {
-		return reflect.Value{}, false
-	}
-	return field, true
-}
-
-// conclusionRecord 取盘上那条记录（逐字，不拷贝、不裁剪）。
-func conclusionRecord(conclusion reflect.Value) (storeworkunit.Record, bool) {
-	field, ok := conclusionField(conclusion, "Record")
-	if !ok {
-		return storeworkunit.Record{}, false
-	}
-	record, ok := field.Interface().(storeworkunit.Record)
-	return record, ok
-}
-
-// conclusionErr 取"回读自己失败"那一格（nil = 读到了）。
-func conclusionErr(conclusion reflect.Value) error {
-	field, ok := conclusionField(conclusion, "Err")
-	if !ok || field.Kind() != reflect.Interface || field.IsNil() {
-		return nil
-	}
-	if err, ok := field.Interface().(error); ok {
-		return err
-	}
-	return fmt.Errorf("%v", field.Interface())
-}
-
-// conclusionBackfilled 取"这条终态是回读层补的"这一格（形状变了 = false：不影响判定）。
-func conclusionBackfilled(conclusion reflect.Value) bool {
-	field, ok := conclusionField(conclusion, "Backfilled")
-	return ok && field.Kind() == reflect.Bool && field.Bool()
-}
-
-// conclusionScene 取"四类现场"那一格的人话（只用于回显；形状变了给一句"现场未知"，不影响判定）。
-func conclusionScene(conclusion reflect.Value) string {
-	field, ok := conclusionField(conclusion, "Scene")
-	if !ok {
-		return "现场未知"
-	}
-	if text, ok := field.Interface().(fmt.Stringer); ok {
-		return text.String()
-	}
-	return fmt.Sprint(field.Interface())
-}
-
-// waitSubsessionExit 等子进程退出，并让**取消**能打断等待。
-//
 // ctx 结束时先 Kill 再等：只 Kill 不 Wait 会留一个僵尸（那正是"父退出留孤儿"的前半段），
 // 只 Wait 不 Kill 则父的取消传不到子进程（父在等一个永远不会结束的东西）。Kill 的语义
 // 由端口保证（`SubsessionProcess.Kill` 幂等且已退出=no-op），所以等待一定会回来。

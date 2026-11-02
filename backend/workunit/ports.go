@@ -89,6 +89,12 @@ type RecordFace interface {
 type SubsessionSpawner interface {
 	// Spawn 起一个子进程并交回它的句柄（实现失败 = 进程没起来，错误原文上抛由调用方分类）。
 	Spawn(ctx context.Context, req SubsessionSpawnRequest) (SubsessionProcess, error)
+	// ReadbackOf 取某个 sub_id 的回读结论；第二个返回值 = false 表示
+	// "端口上没有这条结果"（未 spawn 过 / 未接线），**不是**存储故障
+	// （后者走 SubsessionReadback.ReadErr）。
+	//
+	// 这是父侧**唯一**的读点：`Spawn` 返回的句柄 `Wait()` 之后调它一次。
+	ReadbackOf(subID string) (SubsessionReadback, bool)
 }
 
 // SubsessionSpawnRequest 起一个 subsession 进程的请求：**只带事实，不带行为**。
@@ -137,6 +143,28 @@ type SubsessionExit struct {
 }
 
 // SubsessionProcess 是一个**已起来**的子进程句柄（父侧视角）。
+// SubsessionReadback 是**回读投影**：父进程在 `cmd.Wait()` 之后，从盘上那份
+// 子会话记录里读回来的结论，只带装配层真正要折进父回合的那几格。
+//
+// 为什么不直接给 `store/workunit.Record`：那是**磁盘形状**（会随落盘演进）。
+// 把整个 Record 抬进端口包，等于把 store 的字段演进绑死到装配层。
+// 这里只取"父回合要用的结论"，形状稳定得多。
+//
+// `Scene` 是现场名（子已收口 / 子未收口 / 未接线…），只用于**报错文案**，不参与判定。
+// `ReadErr` 是回读本身遇到的故障（存储层坏了），nil = 回读成功；它与
+// "子没写记录" 是两件事，必须分开报。
+type SubsessionReadback struct {
+	SubID      string
+	Scene      string
+	Status     string
+	Summary    string
+	ErrorText  string
+	ExitCode   int
+	EndedAt    time.Time
+	Backfilled bool
+	ReadErr    error
+}
+
 type SubsessionProcess interface {
 	// PID 返回子进程号（0 = 还没起来，实现不得返回负数）。
 	PID() int

@@ -42,6 +42,7 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/store"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
+	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 const (
@@ -155,36 +156,37 @@ func TestHandedTaskChildRunsThenExitsItself(t *testing.T) {
 
 	// 终态：子写的 done，父原样读到（逐字）。
 	readback, ok := rig.spawner.ReadbackOf(subID)
+	record := rig.diskRecord(subID)
 	if !ok {
 		t.Fatalf("Wait 之后 ReadbackOf(%s) 取不到结果（父侧读点没跑）\n回显:\n%s", subID, rig.logs.String())
 	}
 	t.Logf("父侧现场：scene=%s backfilled=%v status=%q summary=%q ended_at=%s",
-		readback.Scene.String(), readback.Backfilled, readback.Record.Status,
-		readback.Record.Summary, readback.Record.EndedAt.UTC().Format(time.RFC3339Nano))
-	if readback.Scene.String() != "子已收口" {
-		t.Fatalf("父侧现场 = %q，want「子已收口」（终态原样读）", readback.Scene.String())
+		readback.Scene, readback.Backfilled, record.Status,
+		record.Summary, record.EndedAt.UTC().Format(time.RFC3339Nano))
+	if readback.Scene != "子已收口" {
+		t.Fatalf("父侧现场 = %q，want「子已收口」（终态原样读）", readback.Scene)
 	}
 	if readback.Backfilled {
 		t.Fatalf("正常路径被父补了终态（Backfilled=true）：这条终态应当由子进程自己写")
 	}
-	if got, want := readback.Record.Status, dto.SubAgentDone.String(); got != want {
+	if got, want := record.Status, dto.SubAgentDone.String(); got != want {
 		t.Fatalf("终态 status=%q，want %q", got, want)
 	}
-	if readback.Record.EndedAt.IsZero() {
+	if record.EndedAt.IsZero() {
 		t.Fatalf("终态没有收口时刻（半条记录不算收口）")
 	}
 	// Summary 是子进程按**自己那一轮的正文**写的预览：必须与本用例给 mock provider 的
 	// 那句正文一致（父不重算、不摘要、不补标题）。
 	wantSummary := workunit.ClipPreview(taskTurnText)
-	if got := readback.Record.Summary; got != wantSummary {
+	if got := record.Summary; got != wantSummary {
 		t.Fatalf("父读到的 Summary 与子产出一致性不成立：\n got=%q\nwant=%q", got, wantSummary)
 	}
-	if !strings.Contains(string(readback.Record.ResultJSON), taskTurnText) {
-		t.Fatalf("ResultJSON 里没有这一轮的正文（子进程的产出没被记下来）：%s", string(readback.Record.ResultJSON))
+	if !strings.Contains(string(record.ResultJSON), taskTurnText) {
+		t.Fatalf("ResultJSON 里没有这一轮的正文（子进程的产出没被记下来）：%s", string(record.ResultJSON))
 	}
 	// 身份栏是子进程自己写的：PID 必须是这个真进程。
-	if readback.Record.Subsession == nil || readback.Record.Subsession.PID != pid {
-		t.Fatalf("记录里的身份栏不是这个子进程（%+v，want pid=%d）", readback.Record.Subsession, pid)
+	if record.Subsession == nil || record.Subsession.PID != pid {
+		t.Fatalf("记录里的身份栏不是这个子进程（%+v，want pid=%d）", record.Subsession, pid)
 	}
 
 	// 最后的读数：子进程**真的没了**（不是父杀的，是它自己跑完退出的）。
@@ -217,22 +219,23 @@ func TestHandedTaskFailureChildWritesFailedAndExitsNonZero(t *testing.T) {
 		t.Fatalf("任务跑失败，子进程却以 0 退出（失败被伪装成成功）；回显:\n%s", rig.logs.String())
 	}
 	readback, ok := rig.spawner.ReadbackOf(subID)
+	record := rig.diskRecord(subID)
 	if !ok {
 		t.Fatalf("Wait 之后 ReadbackOf(%s) 取不到结果\n回显:\n%s", subID, rig.logs.String())
 	}
 	t.Logf("父侧现场：scene=%s backfilled=%v status=%q exit=%d error=%q",
-		readback.Scene.String(), readback.Backfilled, readback.Record.Status,
-		readback.Exit.ExitCode, readback.Record.Error)
+		readback.Scene, readback.Backfilled, record.Status,
+		readback.ExitCode, record.Error)
 	if readback.Backfilled {
 		t.Fatalf("这条 failed 是父补的（Backfilled=true）：本用例要的是**子进程自己写**的失败")
 	}
-	if got, want := readback.Record.Status, dto.SubAgentFailed.String(); got != want {
+	if got, want := record.Status, dto.SubAgentFailed.String(); got != want {
 		t.Fatalf("终态 status=%q，want %q", got, want)
 	}
-	if strings.TrimSpace(readback.Record.Error) == "" {
+	if strings.TrimSpace(record.Error) == "" {
 		t.Fatalf("终态没有失败原因（Error 空）：拿不到「为什么没成」")
 	}
-	if readback.Exit.ExitCode == 0 {
+	if readback.ExitCode == 0 {
 		t.Fatalf("父侧读到的退出码是 0（与子进程真实退出不一致）")
 	}
 	if alive, rows := processTableHasPID(t, pid); alive {
@@ -415,6 +418,23 @@ func newTaskRig(t *testing.T, failAlways bool) *taskRig {
 }
 
 // spawnWithTask 经**生产入口** `Spawn` 起一个带正文的子进程（父侧因此持有句柄，能自己 Wait）。
+// diskRecord 读子进程实际写下的那份记录（**盘上事实**），与父侧的回读投影分开取。
+//
+// 两边各自有来源才有意义：这些用例要证明的是"父拿到的结论"与"盘上那份"一致，
+// 若两边都从同一个对象读，等于自己跟自己比。
+func (r *taskRig) diskRecord(subID string) storeworkunit.Record {
+	r.t.Helper()
+	_, payload, err := findRecordFile(r.dataRoot, storeworkunit.FileName(taskParentSession, subID))
+	if err != nil {
+		r.t.Fatalf("找不到子进程写下的记录文件（sub=%s）: %v\n%s", subID, err, r.logs.String())
+	}
+	var record storeworkunit.Record
+	if err := json.Unmarshal(payload, &record); err != nil {
+		r.t.Fatalf("盘上那份记录解不开（sub=%s）: %v\n%s", subID, err, string(payload))
+	}
+	return record
+}
+
 func (r *taskRig) spawnWithTask(role, item, input string) (string, workunit.SubsessionProcess) {
 	r.t.Helper()
 	subID := role + "-" + item

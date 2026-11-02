@@ -916,14 +916,17 @@ func (p *subsessionProcess) clock() time.Time {
 // 与 `(*subsessionProcess).Readback()` 的分工：`Spawn` 那条路的调用方手上还有句柄，
 // 走句柄；`SpawnCommand` 那条路是 fire-and-forget（`go process.Wait()`），句柄当场丢掉，
 // 结果只能从这里取。
-func (s *SubsessionSpawner) ReadbackOf(subID string) (subsessionReadback, bool) {
+func (s *SubsessionSpawner) ReadbackOf(subID string) (workunit.SubsessionReadback, bool) {
 	if s == nil {
-		return subsessionReadback{}, false
+		return workunit.SubsessionReadback{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	readback, ok := s.readbacks[strings.TrimSpace(subID)]
-	return readback, ok
+	if !ok {
+		return workunit.SubsessionReadback{}, false
+	}
+	return readback.projection(), true
 }
 
 // rememberReadback 记下一条回读结果（按 sub_id 覆盖：同一个 sub_id 的派工以最后一次为准）。

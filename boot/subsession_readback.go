@@ -131,6 +131,26 @@ type subsessionReadback struct {
 	Err        error
 }
 
+// projection 把内部回读摊成端口投影（`workunit.SubsessionReadback`）：
+// 只带父回合要折的那几格，**不把整个落盘 Record 抬出 boot**。
+//
+// 这一层存在的唯一原因：装配层不能 import boot（boot 已 import 装配层，反向成环），
+// 所以结论只能经由两边都 import 的 `backend/workunit` 端口过桥。以前这座桥是
+// 反射搭的（按字段名取值，改名就运行时炸），现在是类型。
+func (r subsessionReadback) projection() workunit.SubsessionReadback {
+	return workunit.SubsessionReadback{
+		SubID:      r.SubID,
+		Scene:      r.Scene.String(),
+		Status:     r.Record.Status,
+		Summary:    r.Record.Summary,
+		ErrorText:  r.Record.Error,
+		ExitCode:   r.Exit.ExitCode,
+		EndedAt:    r.Record.EndedAt,
+		Backfilled: r.Backfilled,
+		ReadErr:    r.Err,
+	}
+}
+
 // report 把这一份现场如实写进父侧回显。
 //
 // 四类**各自一句**：把"子没写"和"存储坏了"合成一句，读回显的人就分不出该去查子进程

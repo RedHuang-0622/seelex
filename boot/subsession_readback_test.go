@@ -465,7 +465,7 @@ func TestSubsessionReadbackOnlyHappensAfterWait(t *testing.T) {
 	}
 
 	// fire-and-forget 那条路的读点（SpawnCommand 用 `go process.Wait()`，句柄当场丢掉）。
-	if remembered, ok := spawner.ReadbackOf(readbackChild); !ok || remembered.Scene != rb.Scene {
+	if remembered, ok := spawner.ReadbackOf(readbackChild); !ok || remembered.Scene != rb.Scene.String() {
 		t.Fatalf("spawner 没记下这份结果（那条 fire-and-forget 路径就取不到它）：%+v ok=%v", remembered, ok)
 	}
 	// 父补写的东西真落到盘上了（不是只在内存里）。

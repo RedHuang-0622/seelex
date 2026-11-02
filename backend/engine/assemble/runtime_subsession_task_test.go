@@ -34,7 +34,7 @@ func TestRunWorkerDelegatedCarriesTask(t *testing.T) {
 		UpdatedAt:     time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC),
 	})
 	spawner := &fakeSubsessionSpawner{hasReadback: true, readback: fakeSubsessionReadback{
-		SubID: "arch-wi-m1-port", Scene: fakeSceneTerminal, Record: onDisk,
+		SubID: "arch-wi-m1-port", Scene: fakeSceneTerminal.String(), Status: onDisk.Status, Summary: onDisk.Summary, ErrorText: onDisk.Error, EndedAt: onDisk.EndedAt,
 	}}
 	runtime.WithSubsessionSpawner(spawner)
 
