@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -34,11 +35,97 @@ func (s *Server) hostConn(sessionID string) (*connState, contracthub.UPID, bool)
 	s.hostMu.Lock()
 	defer s.hostMu.Unlock()
 	for conn, binding := range s.hosts[sessionID] {
-		if conn != nil {
+		// 子进程连接不冒充这个会话的主宿主：父会话的命令不许被投到一个子进程上
+		// （它的 session 是自己的；投错 = 命令写进别人的会话）。
+		if conn != nil && binding.parent == nil {
 			return conn, binding.upid, true
 		}
 	}
 	return nil, contracthub.UPID{}, false
+}
+
+// hostConnFor 按"父会话 + 子进程 sub_id"找那条子进程连接（m0 §6.5 的唯一解析链）。
+//
+// 它是**同一个文件同一条链**上的第二跳：先按 `sessionID` 取该会话的连接集合，
+// 再按 `parent_upid + sub_id` 命中子进程连接。这里不新建"子进程 → 连接"的独立
+// 查找表——子进程进入这张表的唯一方式是自己 `host.register` 且带 Parent 块
+// （见 lease.go handleHostRegister 的租约设计注记），与老宿主的注册路径同一条。
+//
+// 本阶段只把结构留好并测到（query 路由属阶段 3，那时这里才是它的入口）。
+func (s *Server) hostConnFor(sessionID, subID string) (*connState, contracthub.UPID, bool) {
+	if strings.TrimSpace(subID) == "" {
+		return nil, contracthub.UPID{}, false
+	}
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	for _, bindings := range s.hosts {
+		for conn, binding := range bindings {
+			if conn == nil || binding.parent == nil {
+				continue
+			}
+			if binding.parent.sessionID == sessionID && binding.parent.subID == subID {
+				return conn, binding.upid, true
+			}
+		}
+	}
+	return nil, contracthub.UPID{}, false
+}
+
+// subsessionBinding 是"某会话下有哪些子进程连接"的一行读面（运维与测试共用）。
+type subsessionBinding struct {
+	SubID      string
+	ParentUPID string
+	UPID       contracthub.UPID
+}
+
+// subsessionBindingsOf 列出父会话下已登记的子进程连接（返回副本；读面/测试用）。
+func (s *Server) subsessionBindingsOf(sessionID string) []subsessionBinding {
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	out := make([]subsessionBinding, 0, 4)
+	for _, bindings := range s.hosts {
+		for conn, binding := range bindings {
+			if conn == nil || binding.parent == nil || binding.parent.sessionID != sessionID {
+				continue
+			}
+			out = append(out, subsessionBinding{
+				SubID:      binding.parent.subID,
+				ParentUPID: binding.parent.parentUPID,
+				UPID:       binding.upid.Normalize(),
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].SubID < out[j].SubID })
+	return out
+}
+
+// bindSubsessionHost 把一条子进程连接登记到父会话名下的归属链上。
+//
+// 只在子进程自己 register（带 Parent 块）且拿到**自己的**租约之后调用；
+// 登记失败不改任何写权结论（写权早已在 store 里授予）。
+func (s *Server) bindSubsessionHost(conn *connState, lease contracthub.Lease, parent registerParent, now time.Time) {
+	if conn == nil {
+		return
+	}
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	if s.hosts == nil {
+		s.hosts = make(map[string]map[*connState]hostBinding)
+	}
+	entries := s.hosts[lease.SessionID]
+	if entries == nil {
+		entries = make(map[*connState]hostBinding)
+		s.hosts[lease.SessionID] = entries
+	}
+	binding := entries[conn]
+	binding.upid = lease.UPID
+	binding.lastSeenAt = now
+	binding.parent = &subsessionParent{
+		sessionID:  parent.sessionID,
+		parentUPID: parent.parentUPID,
+		subID:      parent.subID,
+	}
+	entries[conn] = binding
 }
 
 // sendHostFrame 往会话宿主的连接上写一条命令帧。

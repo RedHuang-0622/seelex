@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
@@ -176,6 +177,112 @@ func staleReason(err error) string {
 // `当前+1`；带着旧的非零 epoch 来只能在**自己还是当前持有者**时续上，否则 EPOCH_STALE。
 type hostRegisterParams struct {
 	UPID contracthub.UPID `json:"upid"`
+	// Parent 是**子进程**（subsession）额外携带的归属块；主宿主不带（nil / 全空）。
+	//
+	// 形状直接复用 `contract/hub.SubsessionIdentity`（不在这里另造一份身份类型），
+	// 字段口径：
+	//   - SubID      子进程在父会话下的稳定标识，必须与父宿主 `host.subsession.spawned`
+	//                上报的 `sub.sub_id` **是同一个值**（它是投影去重与路由的唯一键）；
+	//   - ParentUPID 父宿主完整 UPID 的 `UPID.Key()` 形态（`sid|e<epoch>|p<pid>|<started_at>`），
+	//                板子取第一段作为**父会话 ID**——归属解析（hostlink.go）要的就是它；
+	//   - Role / Kind / WorkItemID 原样进索引投影；PID / Epoch 以**自己的租约**为准（见下）。
+	//
+	// ## 一个必须显式拍板的设计点：子会话要不要领自己的写租约？
+	//
+	// **领。而且是走这条现成的 host.register，不新造第二套租约/写权模型。**
+	// 理由（三条，缺一条都得重开这个决定）：
+	//  1. 子进程是一个真 sessiond：它写自己的会话事件库（`host.append` 的 fencing 要
+	//     判"你是不是当前写者"）。它不领租约就没法 append，而给它一条"免 fence"的旁路
+	//     等于把 40 个方法名依赖的 epoch/fencing 语义开一个洞。
+	//  2. 租约模型本身就是"**每个会话**最多一个写者"（D9），子会话是一个会话，
+	//     落进这个模型不需要任何新概念：它用自己的 session_id 申请、拿自己的 epoch。
+	//     lru_rpc.go 里那句"子会话不单独领租约（D6）"约束的是**不要为子会话另开一套
+	//     写权体系**（第二套 lease、父租约的从属副本之类），不是"子进程不许有写权"；
+	//     本次一行租约判定都没改，D6 因此不破。
+	//  3. 额外只带一个 Parent 块：板子据此把这条连接挂到父会话的**归属解析链**
+	//     （hostlink.go 的 hostConnFor，同一张路由表）并把身份写进父会话的索引投影。
+	//     归属是路由事实，写权是 lease 事实，两件事各在各的表里，不互相冒充。
+	//
+	// 前提（不满足会得到显式错误，不会静默串会话）：子进程的 `upid.session_id` 必须
+	// 与父会话不同——相同就等于两个进程抢同一个会话的写权，那本来就该是 LEASE_HELD。
+	Parent *contracthub.SubsessionIdentity `json:"parent,omitempty"`
+}
+
+// registerParent 是 Parent 块的归一形态：归属解析要的是**父会话 ID**，
+// 身份投影要的是完整那几格，审计要的是 ParentUPID 原文。
+type registerParent struct {
+	sessionID  string
+	parentUPID string
+	subID      string
+	identity   contracthub.SubsessionIdentity
+}
+
+// decodeRegisterParent 解 Parent 块：nil / 全空 = 主宿主（不是错，老宿主也没有这一块）。
+//
+// 给了就严格校验：Parent 块是"这条连接属于哪个会话"的唯一来源，猜一个父会话
+// 比拒绝它坏得多（猜错 = 命令路由到别人的会话）。
+func decodeRegisterParent(raw *contracthub.SubsessionIdentity, method string) (*registerParent, *contracthub.ProtocolError) {
+	if raw == nil || raw.IsZero() {
+		return nil, nil
+	}
+	identity := *raw
+	if strings.TrimSpace(identity.SubID) == "" {
+		return nil, protocolError(LocalCodeBadFrame, method+" 的 parent 块缺少 sub_id",
+			"子进程注册必须带 parent.sub_id（= 父宿主上报 spawned 时用的那个 sub_id）")
+	}
+	if err := identity.Validate(); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, method+" 的 parent 块身份非法: "+err.Error(),
+			"parent 块的形状与 host.subsession.spawned 的 sub 段同一份（contract/hub.SubsessionIdentity）")
+	}
+	parentSessionID, ok := sessionIDOfUPIDKey(identity.ParentUPID)
+	if !ok {
+		return nil, protocolError(LocalCodeBadFrame,
+			method+" 的 parent.parent_upid 不是 UPID.Key() 形态: "+identity.ParentUPID,
+			"写成 upid.Key()，例如 \"s-abc|e3|p4242|2026-11-09T10:00:00Z\"；板子取第一段作为父会话 ID")
+	}
+	return &registerParent{
+		sessionID:  parentSessionID,
+		parentUPID: identity.ParentUPID,
+		subID:      strings.TrimSpace(identity.SubID),
+		identity:   identity,
+	}, nil
+}
+
+// sessionIDOfUPIDKey 从 `UPID.Key()` 形态里取会话 ID（第一段）。
+//
+// 为什么按 Key 形态解析而不是要求一个新字段：`SubsessionIdentity.ParentUPID` 在
+// 契约里就写明是"父宿主完整 UPID"，`UPID.Key()` 是它既有的字符串形态
+// （`contract/hub/identity.go`，索引/日志共用同一口径）。四段缺一即判非法——
+// 宁可显式拒绝，也不要从一个半截字符串里"猜"父会话。
+func sessionIDOfUPIDKey(key string) (string, bool) {
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" {
+		return "", false
+	}
+	segments := strings.Split(trimmed, "|")
+	if len(segments) != 4 {
+		return "", false
+	}
+	for _, segment := range segments {
+		if strings.TrimSpace(segment) == "" {
+			return "", false
+		}
+	}
+	return segments[0], true
+}
+
+// childSubsessionIdentity 把"子进程自己的那一版租约"折成索引投影里的身份段：
+// pid / epoch 取**已授予的那一版**（对一次运行来说它才是权威），其余字段原样来自
+// Parent 块。父宿主随后上报的 `spawned` 只会补上它知道的那几格（见
+// mergeSubsessionIdentity：非空才覆盖）。
+func childSubsessionIdentity(parent registerParent, lease contracthub.Lease) contracthub.SubsessionIdentity {
+	identity := parent.identity
+	identity.SubID = parent.subID
+	if lease.UPID.PID > 0 {
+		identity.PID = lease.UPID.PID
+	}
+	identity.Epoch = lease.Epoch
+	return identity
 }
 
 type hostRegisterResult struct {
@@ -215,6 +322,12 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 		return nil, protocolError(LocalCodeBadFrame, "host.register 的 upid 非法: "+err.Error(),
 			"upid 四段缺一不可（session_id / pid / started_at；epoch 可由 store 分配，传 0）")
 	}
+	// Parent 块要在**授予租约之前**解完：归属块不合法却已经把写权授出去，
+	// 会让子进程以为自己没注册成功、而租约其实被它占着（要等 TTL 才回来）。
+	parent, parentRefusal := decodeRegisterParent(params.Parent, "host.register")
+	if parentRefusal != nil {
+		return nil, parentRefusal
+	}
 	now := s.opts.Now().UTC()
 	// 上一任是谁、什么时候到期的：这两个读数只用于**解释**（日志/回执）与
 	// "这一版是不是接管"的判定，不参与授予。授予的唯一依据仍是 Acquire。
@@ -236,6 +349,16 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	revoked := s.bindHost(conn, lease, now)
 	s.pushLeaseRevoked(revoked, lease)
 	s.noteHostRegistered(ctx, lease)
+	// 子进程：写权已经在它自己的会话名下（上面这一行就是全部，两套模型不存在），
+	// 这里只是把**归属**登记到父会话——路由链（hostlink.go 的同一张路由表）
+	// 与索引投影（m0 §6.3）各写一格，二者都不参与"谁是写者"的判定。
+	if parent != nil {
+		s.bindSubsessionHost(conn, lease, *parent, now)
+		s.upsertSubsession(ctx, parent.sessionID, childSubsessionIdentity(*parent, lease))
+		s.noteSubsessionIdentified(parent.sessionID, parent.subID, true)
+		s.logf("host.register 子进程：child_session=%s parent=%s sub=%s epoch=%d pid=%d",
+			lease.SessionID, parent.sessionID, parent.subID, lease.Epoch, lease.UPID.PID)
+	}
 	// 宿主起来 = 这个会话真的被使用了（真实活动，写 LastActiveAt）。
 	s.noteActivity(ctx, lease.SessionID)
 	result := &hostRegisterResult{
@@ -492,7 +615,12 @@ func (s *Server) bindHost(conn *connState, lease contracthub.Lease, now time.Tim
 		}
 		revoked = append(revoked, revokedHost{conn: other, upid: binding.upid})
 	}
-	entries[conn] = hostBinding{upid: lease.UPID, lastSeenAt: now}
+	// 保留可能已有的归属指针：子进程重注册（或幂等续约）不自己重报 Parent 块时，
+	// 它仍是那个父会话的子进程，这一格不许被一次重新绑定抹掉。
+	binding := entries[conn]
+	binding.upid = lease.UPID
+	binding.lastSeenAt = now
+	entries[conn] = binding
 	return revoked
 }
 
@@ -507,7 +635,12 @@ func (s *Server) touchHost(conn *connState, lease contracthub.Lease, now time.Ti
 		entries = make(map[*connState]hostBinding)
 		s.hosts[lease.SessionID] = entries
 	}
-	entries[conn] = hostBinding{upid: lease.UPID, lastSeenAt: now}
+	// 与 bindHost 同一个理由：心跳只刷新"还活着"，不许把归属指针抹掉
+	// （子进程的心跳本来也不带 Parent 块）。
+	binding := entries[conn]
+	binding.upid = lease.UPID
+	binding.lastSeenAt = now
+	entries[conn] = binding
 }
 
 // dropHost 摘掉一条连接的全部路由（连接结束 / 主动 deregister）。

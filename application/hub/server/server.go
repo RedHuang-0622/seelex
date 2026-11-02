@@ -170,6 +170,22 @@ type Server struct {
 type hostBinding struct {
 	upid       contracthub.UPID
 	lastSeenAt time.Time
+	// parent 非 nil 表示这条连接是一个**子进程**（subsession）：它自己的写权仍在
+	// 自己名下（`upid.SessionID` 就是它自己的会话），这一格只是"我是谁的子进程"的
+	// 反向指针，供归属解析（hostlink.go 的 hostConnFor）在**同一张路由表**里命中。
+	parent *subsessionParent
+}
+
+// subsessionParent 是子进程连接上的归属事实（m0 §6.5：归属解析只有一个入口族）。
+//
+// 为什么把指针挂在子进程**自己那一条**路由项上，而不是把连接再塞进
+// `hosts[父会话]`：一个 conn 同时活在两个键下会立刻造出两处误判——
+// 父宿主 register 时 `bindHost` 会把子进程当成"同会话的另一条连接"摘掉并推
+// `lease_revoked`；`liveSessionIDs` 会因为一条子连接就把父会话算成"还挂着活宿主"。
+type subsessionParent struct {
+	sessionID  string // 父会话 ID（归属解析的键）
+	parentUPID string // 父宿主 UPID 的 Key() 形态（原样留作审计）
+	subID      string // 子进程在父会话下的稳定标识（= spawned 上报里的 sub_id）
 }
 
 // New 校验并装配服务端。调用方拿到后必须起 Serve（或直接丢弃并 Close）。

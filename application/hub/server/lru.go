@@ -112,6 +112,13 @@ type sessionBusyState struct {
 	// 看到"等你审批"四个字，那就还是黑盒。
 	prompts     map[string]contracthub.InteractionView
 	subsessions int
+	// subsessionIDs 是**带身份**的子会话（按 sub_id 去重）。
+	//
+	// 为什么不能只留一个计数器：同一 `(session_id, sub_id)` 的重投会把这个数放大，
+	// 于是"其实已经没子会话"的会话永远 busy、永远躲过 LRU。老宿主的形状（不带
+	// sub_id）没有去重键，只能留在 subsessions 里按次数记——两种形状分开记，
+	// 谁都不许冒充谁。
+	subsessionIDs map[string]struct{}
 }
 
 func newSessionBusyState() *sessionBusyState {
@@ -121,6 +128,8 @@ func newSessionBusyState() *sessionBusyState {
 		approvals: make(map[string]struct{}),
 		jobs:      make(map[string]struct{}),
 		prompts:   make(map[string]contracthub.InteractionView),
+
+		subsessionIDs: make(map[string]struct{}),
 	}
 }
 
@@ -282,7 +291,7 @@ func (s *Server) DurableBusyKeys(sessionID string, reason contracthub.BusyReason
 	return out
 }
 
-// noteSubsession 记一次子会话的生/灭。
+// noteSubsession 记一次子会话的生/灭（**老宿主口径**：只按次数，没有去重键）。
 func (s *Server) noteSubsession(sessionID string, spawned bool) {
 	state := s.busyState(sessionID)
 	s.busyMu.Lock()
@@ -294,6 +303,25 @@ func (s *Server) noteSubsession(sessionID string, spawned bool) {
 	if state.subsessions > 0 {
 		state.subsessions--
 	}
+}
+
+// noteSubsessionIdentified 按 sub_id 记账（新宿主口径）：重复 spawned 不放大、
+// 重复 exited 不会把别人的那一格减掉。
+func (s *Server) noteSubsessionIdentified(sessionID, subID string, spawned bool) {
+	if subID == "" {
+		return
+	}
+	state := s.busyState(sessionID)
+	s.busyMu.Lock()
+	defer s.busyMu.Unlock()
+	if state.subsessionIDs == nil {
+		state.subsessionIDs = make(map[string]struct{})
+	}
+	if spawned {
+		state.subsessionIDs[subID] = struct{}{}
+		return
+	}
+	delete(state.subsessionIDs, subID)
 }
 
 // clearBusy 在宿主退场后清掉易失记账（回合/审批/子会话属于"那一任宿主的事实"）。
@@ -321,7 +349,7 @@ func (s *Server) busyReasonsOf(sessionID string, entry contracthub.SessionEntry)
 		if len(state.jobs) > 0 {
 			seen[contracthub.BusyReasonBackgroundJobs] = struct{}{}
 		}
-		if state.subsessions > 0 {
+		if state.subsessions > 0 || len(state.subsessionIDs) > 0 {
 			seen[contracthub.BusyReasonSubsessionAlive] = struct{}{}
 		}
 	}
@@ -505,6 +533,9 @@ func (s *Server) markDormant(ctx context.Context, sessionID string) {
 	entry.State = contracthub.SessionStateDormant
 	entry.UPID = contracthub.UPID{}
 	entry.SubsessionCount = 0
+	// 子进程身份也一起清：count=0 而 subsessions 还列着一串，读面会给出
+	// "这个就没在跑的会话有不存在的子进程"这种自相矛盾的投影。
+	entry.Subsessions = nil
 	entry.BusyReasons = nil
 	entry.UpdatedAt = s.opts.Now().UTC()
 	if err := s.opts.Index.Put(ctx, entry); err != nil {
