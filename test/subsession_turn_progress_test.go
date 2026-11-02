@@ -15,7 +15,7 @@ package test
 // `read_file` 工具调用，最后一轮返回一句正文收尾。随后用真驱动发 `turn.on`
 // （唯一的下行入口，与人在界面上说话同一条路），子进程收到 `host.deliver` 跑回合。
 //
-// ## 这一条用例当前的结论：**红**（缺口有定位，不是"跑不起来"）
+// ## 这一条用例当前的结论：**绿**（缺口已补齐，锚已按设计翻成正向断言）
 //
 // 实测（本文件就是证据）：子进程真的跑完了 3 个工具步（mock provider 收到 4 次请求 =
 // 3 次工具调用 + 1 次收尾），子进程回显里也有 `子进程进度上报点已接：sub=…`——**但板上
@@ -29,8 +29,13 @@ package test
 // ⇒ 一次也不 `Publish` ⇒ `SubsessionProgressReporter.Observe` 一次也不被调用。
 //
 // 所以 `wi-m2-progress-emit` 接的是"子代理节点内的工具调用"，不是"子进程自己的工具调用"。
-// 判据 2 要的是后者。修法不在本件（test/** 不许改生产代码），已报 leader；
-// 这条用例按仓库既有口径写成**自翻红锚**：断言"今天 0 帧"，缺口一修就失败并要求翻成正向断言。
+// 判据 2 要的是后者。两处缺口已补齐：`wi-m2-progress-producer`（subsession 回合放专用 ctx 标记，
+// `tool_events.go` 的判据"真作用域**或**标记"，不动 `SceneScope.Role` 语义）与 `wi-m2-parent-block`
+// （子进程 register 带 parent 块，帧才归得到父会话名下）。
+//
+// 于是本用例按当时的约定**翻成正向断言**：帧必须出现、seq 必须严格递增、每一帧都必须归到
+// **父会话**名下、父会话索引摘要必须取到 seq 最大的那一帧。历史留档，别再改回去：
+// 缺口在时这里写的是"断言 0 帧"的自翻红锚，缺口一修就失败。
 
 import (
 	"context"
@@ -142,11 +147,12 @@ func waitProviderRequests(t *testing.T, provider *scriptedProvider, want int, ti
 	return provider.count() >= want
 }
 
-// TestSubsessionChildTurnRunsToolStepsButNoProgressFrameReachesBoard
-// 是判据 2 的**自翻红锚**：子进程真的跑出 3 个工具步，但板上一帧进度都没有。
+// TestSubsessionChildTurnToolStepsReachBoardAsProgress 是判据 2（详情：各自在干什么）的
+// 全链路正向断言：子进程真的跑出 3 个工具步，板上的**父会话**名下一帧帧收到进度。
 //
-// 缺口修好之后这条用例会失败（"帧出现了"），失败文案就是"请把判据 2 翻成正向断言"。
-func TestSubsessionChildTurnRunsToolStepsButNoProgressFrameReachesBoard(t *testing.T) {
+// 原身是一条反着的自翻红锚（断言"板上 0 帧"）；缺口补齐后按设计翻正。反面情形改由下面
+// 四条各自报错兜住：帧数不足 / seq 不严格递增 / 归属落到别的会话 / 摘要没取到最大 seq。
+func TestSubsessionChildTurnToolStepsReachBoardAsProgress(t *testing.T) {
 	requireProcessGate(t)
 	requireWindowsProcessTable(t)
 
@@ -235,17 +241,56 @@ func TestSubsessionChildTurnRunsToolStepsButNoProgressFrameReachesBoard(t *testi
 		t.Logf("判据 2 实测：子进程上报失败原文 = %s", strings.TrimSpace(progressFail))
 	}
 
-	// —— 自翻红锚：今天一帧都没有；缺口一修就失败 ——
-	const wantFrames = 0
-	if len(frames) != wantFrames {
-		steps := make([]string, 0, len(frames))
-		for _, frame := range frames {
-			steps = append(steps, fmt.Sprintf("%s", frame.line))
+	// —— 判据 2 正向断言：帧要出现、seq 严格递增、每帧归父会话、摘要取最大 seq ——
+	// 只卡下限不卡具体帧数：一步几帧是实现自由度（当前每步两帧：起手 + 终态），
+	// 但"一帧都没有"绝不合格。
+	const wantMinFrames = 3
+	if len(frames) < wantMinFrames {
+		t.Fatalf("板上只收到 %d 帧子进程进度（要求 ≥%d：3 个工具步至少各一帧）——"+
+			"生产者缺口或归属缺口又回来了（查 backend/multiagent/subagent/tool_events.go 的判据、"+
+			"boot/sessiond.go 的 parent 块、application/hub/server/hostlink.go 的 hostOrigin）。"+
+			"子进程回显末段:\n%s",
+			len(frames), wantMinFrames, tail(logs.String(), 2000))
+	}
+	lastSeq := uint64(0)
+	for _, frame := range frames {
+		if frame.seq <= lastSeq {
+			t.Fatalf("进度 seq 没有严格递增：上一帧 seq=%d，这一帧 seq=%d（原文 %s）",
+				lastSeq, frame.seq, frame.line)
 		}
-		t.Fatalf("板上收到了 %d 帧子进程进度（期望 %d）：缺口（生产者只认 RoleSubAgent 作用域，"+
-			"见 backend/multiagent/subagent/tool_events.go 的 Middleware）看来已经修好 —— "+
-			"请把判据 2（详情：≥3 工具步后摘要取 seq 最大那一帧）翻成正向断言，并删掉这条锚。帧原文:\n%s",
-			len(frames), wantFrames, strings.Join(steps, "\n"))
+		lastSeq = frame.seq
+		// 归错会话比没帧更坏：那会让"谁在干什么"落到别人头上，而板子看起来一切正常。
+		if !strings.Contains(frame.line, "session="+parent.sessionID) {
+			t.Fatalf("进度帧没有归到父会话 %q 名下（归属错了）：%s", parent.sessionID, frame.line)
+		}
+	}
+	t.Logf("判据 2 实测（绿）：板上收到 %d 帧，seq=%d..%d，全部归到父会话 %s",
+		len(frames), frames[0].seq, lastSeq, parent.sessionID)
+
+	// 详情这一格：父会话索引摘要必须**取到 seq 最大那一帧**（不是先到的那帧）。
+	summaryEntry, summaryOK := sessionEntryWithin(t, driver, parent.sessionID, 30*time.Second,
+		func(entry contracthub.SessionEntry) bool {
+			for _, summary := range entry.Subsessions {
+				if summary.SubID == params.SubSessionID && summary.Seq == lastSeq {
+					return true
+				}
+			}
+			return false
+		})
+	if !summaryOK {
+		projected := make([]string, 0, len(summaryEntry.Subsessions))
+		for _, summary := range summaryEntry.Subsessions {
+			projected = append(projected, fmt.Sprintf("{sub_id=%s seq=%d state=%s}",
+				summary.SubID, summary.Seq, summary.State))
+		}
+		t.Fatalf("父会话 %q 的 subsessions 摘要没有取到 seq=%d（当前投影=[%s]）——进度投影没跟上最新一帧",
+			parent.sessionID, lastSeq, strings.Join(projected, " "))
+	}
+	for _, summary := range summaryEntry.Subsessions {
+		if summary.SubID == params.SubSessionID {
+			t.Logf("判据 2 实测（绿）：父会话摘要={sub_id=%s seq=%d state=%s}",
+				summary.SubID, summary.Seq, summary.State)
+		}
 	}
 
 	// 收尾：真收尸（用例不留进程），exited 照常上报。
