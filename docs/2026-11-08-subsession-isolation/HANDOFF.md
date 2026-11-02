@@ -11,12 +11,15 @@
 
 ## 2. 交接时的仓库现场
 
-- `HEAD = 7980e8f9`（`main`），分支干净
+- `HEAD = 4fe32b47`（`main`），分支干净
 - 团队已 `team_close`；goal `g-1` 仍开着（P0–P6 已交付，未收口）
 - **未提交的 6 个文件是用户的**（`gui/frontend/dist/assets/seelex-logo.png`、`gui/frontend/dist/brand-and-topbar.test.mjs`、
   `gui/frontend/dist/styles.css`、`gui/icons/seelex.ico`、`rsrc_windows_amd64.syso`、`scripts/make-icon.sh`）——**一个都不要提交、不要改**
 - `dist/bin` 四产物 = `proto v5`，与 HEAD 一致
-- 本轮新增未实现的契约：`docs/2026-11-08-driver-control-methods/README.md`（前端四端口 8 方法，已冻结）
+- 已冻结、未实现的三份契约文档（开工前都要读）：
+  - `docs/2026-11-08-driver-control-methods/README.md`（前端四端口 8 方法）
+  - `docs/2026-11-08-host-query-channel/README.md`（板 ↔ 宿主请求/回执通道）
+  - 本文件（交接与现状）
 
 ## 3. 已查实的现状（每条都可复核）
 
