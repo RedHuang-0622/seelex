@@ -100,6 +100,13 @@
 
 `hubclient` 发顶层 `session_ids`，板读 `filter.session_ids` → 驱动侧按会话过滤从未生效、`board.state.frontends[].session_ids` 恒空。改成发 `filter` 块。改前确认没有读侧依赖"不过滤"的现有行为。
 
+> **✅ 已交付 `fc3e3b50`**（2026-11-03）。改前核对结果：生产只有 `boot/tui_hub_events.go`
+> 一个 `Observe` 调用点，它不传 `SessionIDs`（TUI 语义是"跟随当前视图会话"，驱动侧没有视图，
+> 本来就要收全板帧）→ **生产行为不变**；唯一传 `SessionIDs` 的两条 `test/` 用例都在过滤
+> 范围内跑，改后照样绿。判据是新增的 `boot/hubclient_observe_filter_test.go` 两条
+> （投影 + 行为），并且做了**回退验证**：把 client.go 退回旧版后该用例变红
+> （`frontends[].session_ids=[] want [sess-wanted]`），恢复后转绿。
+
 ### W10 · 技术债小项
 
 `--idle-exit`（sessiond 空闲自退）；`infra/supervisor/**` 独立包（import 门禁已就位）；`gui` 包 `go vet -tags "gui desktop production"` 的 import cycle（**预存在**，会挡 W1 的门禁）；`ErrCodeSubsessionLimit` 只定义未使用 → 定案（接线或注明预留，**不得删**——13 码固定）。
