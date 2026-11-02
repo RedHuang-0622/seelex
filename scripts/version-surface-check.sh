@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # ============================================================================
-# 四产物 --version 一致（P0 判据的机械守卫）
+# 五产物 --version 一致（P0 判据的机械守卫，P3 起含启动壳 seelex.exe）
 # ----------------------------------------------------------------------------
-# P0 判据原文：「四个产物的 --version 输出里 Version 与 ProtoVersion 完全一致」。
-# 这条脚本就是那种"必须在 CI 里能红"的读法：拿 dist/bin 下的四个真 exe 各跑一次
+# P0 判据原文：「四个产物的 --version 输出里 Version 与 ProtoVersion 完全一致」；
+# P3 起扩到**五产物**（多出来的 seelex.exe 是启动壳/supervisor 入口）。
+# 这条脚本就是那种"必须在 CI 里能红"的读法：拿 dist/bin 下的五个真 exe 各跑一次
 # --version，逐字比对。
 #
 # 为什么不能只靠 go test：Go 测试只能钉住"四产物共用 boot.WriteVersion 这一个
@@ -26,7 +27,7 @@
 # ============================================================================
 set -uo pipefail
 
-ARTIFACTS=(seelex_tui seelex_gui seelex-hub seelex-sessiond)
+ARTIFACTS=(seelex seelex_tui seelex_gui seelex-hub seelex-sessiond)
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 2
@@ -77,9 +78,9 @@ note() { echo "[version-surface] $*"; }
 if ((BUILD)); then
   # 复用权威构建配方（产物路径、tags、ldflags 都只有一处定义）。
   # SEELEX_BUILD_IN_WORKTREE=1：允许在 linked worktree 里构建（手工验收/CI 都需要）。
-  note "重建四产物：scripts/build-dev.sh all"
+  note "重建五产物：scripts/build-dev.sh all"
   if ! SEELEX_BUILD_IN_WORKTREE=1 scripts/build-dev.sh all; then
-    echo "[version-surface] 构建失败：四产物没全出来，判据无从验证" >&2
+    echo "[version-surface] 构建失败：五产物没全出来，判据无从验证" >&2
     exit 1
   fi
 fi
@@ -125,7 +126,7 @@ for artifact in "${ARTIFACTS[@]}"; do
 done
 
 if ((fail)); then
-  echo "[version-surface] 红：四产物没跑齐" >&2
+  echo "[version-surface] 红：五产物没跑齐" >&2
   exit 1
 fi
 
@@ -168,7 +169,7 @@ for artifact in "${ARTIFACTS[@]}"; do
 done
 
 if ((fail)); then
-  echo "[version-surface] 四产物输出（左=产物，右=逐行）：" >&2
+  echo "[version-surface] 五产物输出（左=产物，右=逐行）：" >&2
   for artifact in "${ARTIFACTS[@]}"; do
     echo "  $artifact:" >&2
     sed 's/^/    /' "$tmp/$artifact.out" >&2
@@ -176,10 +177,10 @@ if ((fail)); then
   exit 1
 fi
 
-note "一致（四个产物逐字相同）："
+note "一致（五个产物逐字相同）："
 for artifact in "${ARTIFACTS[@]}"; do
   echo "  $artifact:"
   sed 's/^/    /' "$tmp/$artifact.out"
 done
-note "reference=${reference_text}（四条完全相同的两行）"
+note "reference=${reference_text}（五条完全相同的两行）"
 exit 0

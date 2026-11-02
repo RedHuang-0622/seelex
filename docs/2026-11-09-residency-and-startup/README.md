@@ -1,8 +1,9 @@
 # 三域常驻与启动编排（Residency & Startup）开发文档
 
-> 状态：**P0 已收口 / P1 部分收口 / P2 已收口**（P1 落了 DialDriver + DriverPorts +
+> 状态：**P0 已收口 / P1 部分收口 / P2 已收口 / P3 部分收口**（P1 落了 DialDriver + DriverPorts +
 > Supervisor 与进程级判据；GUI 本体仍是 mono，R1/R2 的 GUI 版本未通过——见 §5 P1。
-> P2 落了 board.shutdown(v7) + 级联收尾 + 关窗恒隐藏 + --exit-when-drained，判据原文见 §5）。
+> P2 落了 board.shutdown(v7) + 级联收尾 + 关窗恒隐藏 + --exit-when-drained；P3 落了
+> hello build_id + 兼容矩阵 + 五产物构建（三处删除项因 P1 未完成而不能做）。判据原文见 §5）。
 > 本文只写口径、改动面与判据，不含实现细节。
 > 目标读者：接手的开发者 / teammate。任何一行与代码不符时，**以代码为准并回来改本文**。
 > 上游文档：`docs/2026-11-08-subsession-isolation/HANDOFF.md`（目标拓扑）、
@@ -362,9 +363,69 @@ seelex（启动器 / supervisor，仅编排，不含业务）
   接口这一侧已经齐了：`Bridge.QuitSeelex` 存在、有判据、走同一入口，缺的只是前端
   一次 `QuitSeelex()` 的绑定与样式。
 
-- [ ] **P3 · 收口与模块化更新**
+- [~] **P3 · 收口与模块化更新** —— **部分收口**
   删 `SEELEX_TUI_HUB`、`tuiLocalDependencies`、`-topology=mono`；`hello` 回执补 `build_id`，supervisor 启动做兼容矩阵校验（不兼容显式拒绝）。
   判据：混跑不同 build 被拒且提示"该升哪个产物"。
+
+  **已落地**：
+  - `hello` 回执补 `build_id`（`application/hub/server` 的 `helloResult.BuildID` ←
+    `Options.BuildID`，由 `boot/hub.go` 装配成 `seelex-hub@<version>+proto<N>`）。
+    判据：`TestHelloCarriesBuildID`。
+  - **兼容矩阵**（`boot/residency.go` 的 `checkHubCompat`，唯一一处）：板的 proto 与本进程
+    逐字相等才放行；板更旧 → 错误里写 **升 seelex-hub**；板更新 → 写 **升本进程产物**；
+    板没报版本 → 当成不兼容并点名 `seelex-hub`。输入是 `boot/hostsock.go` 的
+    `hostHelloInfo`（握手回执的 proto + build_id 两格）。判据：
+    `TestCheckHubCompatNamesTheArtifactToUpgrade`（四种情形逐条断言错误里出现产物名）。
+  - `scripts/build-dev.sh`：新增 `launcher` 产物组（`seelex.exe`，无 gui 标签，**不带**
+    `-H windowsgui`：它要把读数与错误打到控制台），`all = launcher tui hub sessiond gui`；
+    `.new.<pid>` + 原子 mv + 失败回滚的语义**一字未改**。
+  - `scripts/version-surface-check.sh`：产物清单四 → **五**（多 `seelex`），逐字比对与
+    退出码语义不变。
+
+  **判据原文**：
+
+  ```text
+  > bash scripts/build-dev.sh all
+  [build-dev] seelex -> dist/bin/seelex.exe
+  [build-dev] seelex_tui -> dist/bin/seelex_tui.exe
+  [build-dev] seelex-hub -> dist/bin/seelex-hub.exe
+  [build-dev] seelex-sessiond -> dist/bin/seelex-sessiond.exe
+  [build-dev] seelex_gui -> dist/bin/seelex_gui.exe
+  [build-dev] done: seelex seelex_tui seelex-hub seelex-sessiond seelex_gui -> dist/bin/
+  exit=0
+
+  > bash scripts/version-surface-check.sh
+  [version-surface] 一致（五个产物逐字相同）：
+    seelex:          dev / proto v7
+    seelex_tui:      dev / proto v7
+    seelex_gui:      dev / proto v7
+    seelex-hub:      dev / proto v7
+    seelex-sessiond: dev / proto v7
+  exit=0
+
+  > go test ./boot/ -run 'TestParseTopology|TestCheckHubCompat|TestDriverPorts' -count=1 -v
+  --- PASS: TestParseTopologyDefaultsToMono
+  --- PASS: TestCheckHubCompatNamesTheArtifactToUpgrade
+  --- PASS: TestDriverPortsReportsMissingOwners
+  ```
+
+  ⚠ 环境事实（决定命令怎么写）：本机 PATH 上的 `bash` 是 **WSL 桩**（未安装发行版，
+  直接调用报 `wsl: 无法...`）。`scripts/*.sh` 必须走 **Git Bash**
+  （`G:\Tools\Git\Git\bin\bash.exe`）——`.githooks/post-commit` 用的也是它。
+
+  **未收口的三处（都依赖 P1 的前端驱动迁移，本轮不具备前置条件）**：
+  1. `SEELEX_TUI_HUB` 与 `tuiLocalDependencies` **仍在**：TUI 已能走驱动形态
+     （`TUIDriverModel`），但启动壳还没有"先 EnsureHub + EnsureHost 再起 TUI"这条路径；
+     现在删掉开关，会让"没有板子时 TUI 整块不可用"变成默认。删它的前提是编排入口接线。
+  2. `-topology=mono` **仍保留**：`split` 显式拒绝（`splitNotWired`），mono 是唯一可跑形态，
+     也就是唯一回滚点。删它等于删回滚点——违反本轮"每阶段可回滚"。
+  3. `seelex.exe` 还**不是** supervisor 入口：它与 TUI 同一份主程序（产物独立、行为相同）。
+     真正"起 hub + host + 前端"的编排要等 `main.go` 改写。
+
+- [ ] **P3 之后（本轮范围外）**
+  `gui/bridge.go` 逐面换 `DriverPorts`；`main.go` 变 supervisor 入口；删三处开关/拓扑；
+  `gui/frontend/dist` 的"退出 Seelex"可见按钮；`--idle-exit`；`infra/supervisor/**`
+  独立包（import 门禁已就位，落地即被覆盖）。
 
 ---
 

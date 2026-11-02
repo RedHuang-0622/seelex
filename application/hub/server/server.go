@@ -103,6 +103,9 @@ type Options struct {
 	// METHOD_NOT_IMPLEMENTED，绝不"只改内存状态、不入账"——处置没入账等于没处置
 	// （重启即复活，而人会以为自己处理过了）。
 	OrphanLedger apphub.OrphanLedger
+	// BuildID 是本板二进制的构建标识（P3：`<产物名>@<version>+proto<N>`）。
+	// 它只用于握手回执与兼容矩阵校验，不参与任何判定。
+	BuildID string
 	// ExitWhenDrained 让板在**一次 board.shutdown 收尾完成**之后自己退（P2）。
 	//
 	// 注意它等的信号是 board.shutdown 的"在册清零"，不是"现在没有宿主"——
@@ -626,6 +629,12 @@ type helloResult struct {
 	Implemented []string `json:"implemented"`
 	// Features 是里程碑坐标，便于运维一眼看出这是哪一版的板子。
 	Features map[string]string `json:"features"`
+	// BuildID 是本板二进制的构建标识（P3）：`seelex-hub@<version>+proto<N>`。
+	//
+	// 为什么必须出现在握手回执里：混跑两代产物时，"该升哪个产物"这个问题的答案
+	// 在**协议版本相同**的情况下是看不出来的（同版本、不同构建）。启动壳据此做
+	// 兼容矩阵校验并在不兼容时点名该升谁（`boot/residency.go` 的 checkHubCompat）。
+	BuildID string `json:"build_id,omitempty"`
 }
 
 func (s *Server) handleHello(state *connState, frame contracthub.Frame) (*helloResult, *contracthub.ProtocolError) {
@@ -691,6 +700,7 @@ func (s *Server) handleHello(state *connState, frame contracthub.Frame) (*helloR
 		ServerTime:   s.opts.Now().UTC().Format(time.RFC3339Nano),
 		Implemented:  ImplementedMethods(),
 		Features:     features,
+		BuildID:      s.opts.BuildID,
 	}, nil
 }
 

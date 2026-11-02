@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # ============================================================================
-# 四产物构建（wi-p4-build，实施规格 D6 / D18）
+# 五产物构建（wi-p4-build / P3 launcher，实施规格 D6 / D18）
 # ----------------------------------------------------------------------------
 # 产物真身一律落 dist/bin/（scripts/build-layout.ps1 的 P0 "bin" 分区）：
+#   seelex.exe           启动壳（supervisor 入口；无 gui 标签 = 与 TUI 同一份主程序）
 #   seelex_tui.exe       TUI 控制台（默认 build tag，`!gui`）
 #   seelex_gui.exe       GUI（-tags gui,desktop,production + -H windowsgui）
 #   seelex-hub.exe       常驻 hub
@@ -15,12 +16,13 @@
 # 壳里没有任何业务逻辑，因此**不存在版本漂移**，也不需要重新编译四个产物。
 #
 # 产物组（post-commit 按本次提交触及的路径只建受影响的那组，见 .githooks/post-commit）：
+#   launcher  -> seelex（启动壳；P3 起与 services 同属"编排面"，改 main.go/infra/supervisor 才重建）
 #   tui       -> seelex_tui（+ 旧路径 dist/dev/seelex.exe）
 #   services  -> seelex-hub + seelex-sessiond
 #   gui       -> seelex_gui（+ 旧路径 dist/seelex-gui-dev/seelex-gui.exe，
 #                以及包内 config/ 与 plugins/ 同步）
 #
-# 用法：scripts/build-dev.sh [all|tui|services|gui ...]
+# 用法：scripts/build-dev.sh [all|launcher|tui|services|gui ...]（all = launcher tui hub sessiond gui）
 #       环境变量 SEELEX_BUILD_PARTS="services,gui" 等价；不传 = all。
 #       未知组直接非 0 退出（静默忽略会把"只建服务端"变成"什么都没建"）。
 #
@@ -65,11 +67,13 @@ parse_parts() {
   for p in $expanded; do
     case "$p" in
       all)
-        PARTS=(tui hub sessiond gui)
+        # P3：launcher 进 all —— seelex.exe 是 supervisor 入口，缺了它"五产物
+        # 逐字同版"这条判据就永远只看得到四个。
+        PARTS=(launcher tui hub sessiond gui)
         return 0
         ;;
-      tui | hub | sessiond | gui) ;;
-      *) die "未知产物组：$p（可用：all|tui|hub|sessiond|services|gui）" ;;
+      launcher | tui | hub | sessiond | gui) ;;
+      *) die "未知产物组：$p（可用：all|launcher|tui|hub|sessiond|services|gui）" ;;
     esac
     seen=0
     if ((${#PARTS[@]})); then
@@ -327,6 +331,13 @@ install_launcher() { # install_launcher <目标产物名> <旧路径>
     echo "[build-dev] 警告：${dest#"$ROOT"/} 无法覆盖（旧路径的 exe 可能正在运行）；dist/bin 里的产物已是最新" >&2
   fi
 }
+
+if want launcher; then
+  # 启动壳：与 TUI 同一份主程序、无 gui 标签。它是"编排面"的入口（supervisor），
+  # 因此**不带** -H windowsgui：它要能把读数和错误打到控制台上。
+  build_stage "seelex" "$BIN_DIR/seelex.exe" "$LDFLAGS_BASE" .
+  BUILT+=("seelex")
+fi
 
 if want tui; then
   build_stage "seelex_tui" "$BIN_DIR/seelex_tui.exe" "$LDFLAGS_BASE" .

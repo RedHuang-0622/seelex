@@ -349,6 +349,7 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		t.Errorf("hello.hub=%+v want %+v", result.Hub, testHubUPID())
 	}
 	want := []string{
+		"board.shutdown",
 		"board.state",
 		"execution.subagent_list",
 		"hello",

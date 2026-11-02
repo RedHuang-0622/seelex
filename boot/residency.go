@@ -62,6 +62,8 @@ var (
 	// ErrHostNotRegistered：宿主起来了但超时内没在板上注册。
 	ErrHostNotRegistered = errors.New("boot: 会话宿主没有在超时内注册")
 	// ErrNoHubBinary / ErrNoSessiondBinary：二进制找不到——显式说"缺哪个产物"。
+	// ErrHubIncompatible：协议版本对不上（兼容矩阵拒绝）。错误里点名该升哪个产物。
+	ErrHubIncompatible  = errors.New("boot: 板子与本进程的协议版本不兼容")
 	ErrNoHubBinary      = errors.New("boot: 找不到 seelex-hub 可执行文件")
 	ErrNoSessiondBinary = errors.New("boot: 找不到 seelex-sessiond 可执行文件")
 )
@@ -445,7 +447,11 @@ func (s *Supervisor) waitProcessExit(pid int, timeout time.Duration) bool {
 	}
 }
 
-// probeHello 用一次 hello 往返判断"这块板子能不能用"。
+// probeHello 用一次 hello 往返判断"这块板子能不能用"，并顺手做**兼容矩阵**校验。
+//
+// 校验只有一条硬判据：协议版本必须逐字相等（板说 vN、我说 vM，N≠M 就不能对话）。
+// 不相等时错误里必须点名**该升哪个产物**——"版本不兼容"这种话在现场等于没说，
+// 人要知道是自己手上的启动壳旧了，还是机器上跑着的板子旧了。
 func (s *Supervisor) probeHello(ctx context.Context, pipePath string) error {
 	if strings.TrimSpace(pipePath) == "" {
 		return errors.New("boot: probe: 管道为空")
@@ -458,7 +464,44 @@ func (s *Supervisor) probeHello(ctx context.Context, pipePath string) error {
 	if err != nil {
 		return err
 	}
-	return conn.Close()
+	info := conn.hello
+	closeErr := conn.Close()
+	if compatErr := checkHubCompat(info); compatErr != nil {
+		return compatErr
+	}
+	return closeErr
+}
+
+// checkHubCompat 是**兼容矩阵**的唯一实现（启动壳 / 板 / 宿主三方共用一把尺）。
+//
+// 矩阵（只判能不能一起干活，不判"新不新"）：
+//
+//	板的 proto == 本进程 proto        → 兼容（build_id 不同只是"不同构建"，不是不兼容）
+//	板的 proto  <  本进程 proto        → 板太旧：升 **seelex-hub**（本启动壳已经新了）
+//	板的 proto  >  本进程 proto        → 启动壳太旧：升 **seelex.exe / 本产物**
+//	板没报 proto（0，老握手）          → 视为不兼容，点名升 seelex-hub
+//
+// 为什么不做"向后兼容一个版本"：协议只加不删，但**语义**会变（v6→v7 加了板级收工；
+// 老板子收到 board.shutdown 只会回 UNKNOWN_METHOD）。半懂状态比直接拒绝更难查。
+func checkHubCompat(info hostHelloInfo) error {
+	if info.ProtoVersion == contracthub.ProtoVersion {
+		return nil
+	}
+	built := "unknown"
+	if strings.TrimSpace(info.BuildID) != "" {
+		built = info.BuildID
+	}
+	switch {
+	case info.ProtoVersion == 0:
+		return fmt.Errorf("%w：板子没有报协议版本（build=%s）；升 seelex-hub",
+			ErrHubIncompatible, built)
+	case info.ProtoVersion < contracthub.ProtoVersion:
+		return fmt.Errorf("%w：板子 v%d（build=%s）< 本进程 v%d；**升 seelex-hub**",
+			ErrHubIncompatible, info.ProtoVersion, built, contracthub.ProtoVersion)
+	default:
+		return fmt.Errorf("%w：板子 v%d（build=%s）> 本进程 v%d；**升本进程产物（seelex / seelex_tui / seelex_gui）**",
+			ErrHubIncompatible, info.ProtoVersion, built, contracthub.ProtoVersion)
+	}
 }
 
 // lockHeld 报告"这块 state_dir 上的单实例锁是不是被别人拿着"。

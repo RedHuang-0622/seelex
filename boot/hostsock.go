@@ -54,6 +54,19 @@ type hostConn struct {
 
 	callTimeout time.Duration
 	out         io.Writer
+
+	// hello 是握手回执里我们关心的几格（P3 兼容矩阵的输入）。
+	hello hostHelloInfo
+}
+
+// hostHelloInfo 是 hello 回执里"这两个进程能不能一起干活"所需的全部事实。
+//
+// 它是兼容矩阵的**唯一**输入：协议版本（能否对话）+ 构建标识（该升哪个产物）。
+// 只加不改：老板子没有 build_id 时它为空，矩阵按"未知构建"处理，不当成不兼容。
+type hostHelloInfo struct {
+	ProtoVersion int
+	BuildID      string
+	Hub          contracthub.HubUPID
 }
 
 // dialHub 连上板并完成 hello 握手。
@@ -99,23 +112,25 @@ func dialHub(opts hostConnOptions) (*hostConn, error) {
 		PID:       os.Getpid(),
 	}
 	var welcome struct {
-		Hub    contracthub.HubUPID `json:"hub"`
-		Proto  int                 `json:"proto_version"`
-		Time   string              `json:"server_time"`
-		Impl   []string            `json:"implemented"`
-		Notice map[string]string   `json:"features"`
+		Hub     contracthub.HubUPID `json:"hub"`
+		Proto   int                 `json:"proto_version"`
+		Time    string              `json:"server_time"`
+		Impl    []string            `json:"implemented"`
+		Notice  map[string]string   `json:"features"`
+		BuildID string              `json:"build_id,omitempty"`
 	}
 	if err := client.call(contracthub.MethodHello, hello, &welcome); err != nil {
 		_ = client.Close()
 		return nil, fmt.Errorf("boot: hello 失败: %w", err)
 	}
+	client.hello = hostHelloInfo{ProtoVersion: welcome.Proto, BuildID: welcome.BuildID, Hub: welcome.Hub}
 	if welcome.Proto != contracthub.ProtoVersion {
 		_ = client.Close()
 		return nil, fmt.Errorf("boot: 协议版本不符（板 v%d，本进程 v%d）",
 			welcome.Proto, contracthub.ProtoVersion)
 	}
-	client.logf("hello ok: hub=%s proto=v%d install=%s",
-		welcome.Hub.Key(), welcome.Proto, DeriveInstallID(opts.StateDir))
+	client.logf("hello ok: hub=%s proto=v%d build=%s install=%s",
+		welcome.Hub.Key(), welcome.Proto, orDefault(welcome.BuildID, "unknown"), DeriveInstallID(opts.StateDir))
 	return client, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -290,6 +291,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		OrphanLedger: resolveOrphanLedger(opts),
 		// 板级收工的收尾口径（P2）：开关开 = 收完自己退；关 = 只收宿主、板常驻。
 		ExitWhenDrained: opts.ExitWhenDrained,
+		BuildID:         "seelex-hub@" + opts.Version + "+proto" + strconv.Itoa(contracthub.ProtoVersion),
 		Listener:        listener,
 		Now:             opts.Now,
 		Out:             opts.Out,
