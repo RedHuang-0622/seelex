@@ -346,6 +346,7 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 	}
 	want := []string{
 		"board.state",
+		"execution.subagent_list",
 		"hello",
 		"host.append",
 		"host.approval.closed",

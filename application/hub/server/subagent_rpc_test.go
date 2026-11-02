@@ -1,0 +1,178 @@
+package server
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+)
+
+// 本文件是 `execution.subagent_list`（wi-m3-list）的四条判据 + 一条参数判据。
+//
+// 判据全部打在**真管道的帧**上（harness 的 client），不是打在 Go 方法调用上：
+// 这条读面的形状（空列表是 `[]` 不是 `null`、错误码、幂等）都是线上协议事实。
+
+// TestSubagentListReturnsProjectionIdentityAndProgress —— 判据 ①：
+// 有子会话的会话 → 逐格身份 + `seq`/`state`，且与 board.state 的 `sessions[].subsessions`
+// **同源同形**（同一份索引投影、同一个 `SubsessionSummary` 类型、序列化后逐字相同）。
+func TestSubagentListReturnsProjectionIdentityAndProgress(t *testing.T) {
+	h := newHarness(t)
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID:       "session-parent",
+		State:           contracthub.SessionStateActive,
+		Title:           "带子代理的会话",
+		UpdatedAt:       fixedNow,
+		LastActiveAt:    fixedNow.Add(-time.Hour),
+		SubsessionCount: 2,
+		Subsessions: []contracthub.SubsessionSummary{
+			{
+				SubsessionIdentity: contracthub.SubsessionIdentity{
+					SubID: "arch-1", PID: 4242, Epoch: 3, Role: "architect",
+					Kind: contracthub.SubsessionKindSubagent, WorkItemID: "wi-m3-list",
+				},
+				State:     contracthub.SubsessionStateRunning,
+				Seq:       7,
+				UpdatedAt: fixedNow.Add(-time.Minute),
+			},
+			{
+				SubsessionIdentity: contracthub.SubsessionIdentity{
+					SubID: "arch-2", Role: "reviewer", Kind: contracthub.SubsessionKindTeammate,
+				},
+				// 尚未上报 state / seq：空 = 还没有进度，合法。
+			},
+		},
+	})
+	c := h.dialAndHello()
+	reply := c.mustRequest(contracthub.MethodExecutionSubagentList,
+		map[string]any{"session_id": "session-parent"})
+	result := decodeResult[contracthub.SubagentListResult](t, reply)
+	if result.SessionID != "session-parent" {
+		t.Fatalf("session_id=%q want session-parent", result.SessionID)
+	}
+	if len(result.Subsessions) != 2 {
+		t.Fatalf("subsessions=%d want 2: %s", len(result.Subsessions), mustJSON(result))
+	}
+	first := result.Subsessions[0]
+	if first.SubID != "arch-1" || first.PID != 4242 || first.Epoch != 3 ||
+		first.Role != "architect" || first.Kind != contracthub.SubsessionKindSubagent ||
+		first.WorkItemID != "wi-m3-list" {
+		t.Errorf("subsessions[0] 身份段逐格不符: %+v", first)
+	}
+	if first.State != contracthub.SubsessionStateRunning || first.Seq != 7 {
+		t.Errorf("subsessions[0] 进度段: state=%q seq=%d want running/7", first.State, first.Seq)
+	}
+	if second := result.Subsessions[1]; second.SubID != "arch-2" || second.Seq != 0 || second.State != "" {
+		t.Errorf("subsessions[1]=%+v want arch-2 + 空进度", second)
+	}
+	// 同源同形：board.state 从同一条索引行带出来的 subsessions 必须逐字相同。
+	board := decodeResult[boardStateResult](t, c.mustRequest(contracthub.MethodBoardState, map[string]any{}))
+	if len(board.Sessions) != 1 {
+		t.Fatalf("board.state sessions=%d want 1", len(board.Sessions))
+	}
+	if got, want := mustJSON(result.Subsessions), mustJSON(board.Sessions[0].Subsessions); got != want {
+		t.Errorf("execution.subagent_list 与 board.state 不同源同形:\n list=%s\n board=%s", got, want)
+	}
+	t.Logf("execution.subagent_list -> %s", string(reply.Result))
+}
+
+// TestSubagentListEmptyIsArrayNotNull —— 判据 ②：没有子进程 → 回 `[]`，不是 `null`。
+//
+// 断言打在**原始 JSON** 上：解成 Go 值之后 nil 与空切片长得一样，
+// 只有原始字节能证明驱动不必多写一个 `null` 分支。
+func TestSubagentListEmptyIsArrayNotNull(t *testing.T) {
+	h := newHarness(t)
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID: "session-idle", State: contracthub.SessionStateIdle,
+		UpdatedAt: fixedNow, LastActiveAt: fixedNow,
+	})
+	c := h.dialAndHello()
+	reply := c.mustRequest(contracthub.MethodExecutionSubagentList,
+		map[string]any{"session_id": "session-idle"})
+	if raw := string(reply.Result); !strings.Contains(raw, `"subsessions":[]`) {
+		t.Fatalf(`空列表必须回 "subsessions":[]，实得: %s`, raw)
+	}
+	result := decodeResult[contracthub.SubagentListResult](t, reply)
+	if result.Subsessions == nil {
+		t.Fatalf("subsessions 是 nil 切片（JSON null）；契约要求非 nil")
+	}
+	if len(result.Subsessions) != 0 {
+		t.Fatalf("subsessions=%d want 0", len(result.Subsessions))
+	}
+	t.Logf("空列表回执: %s", string(reply.Result))
+}
+
+// TestSubagentListUnknownSessionIsSessionNotFound —— 判据 ③：
+// 不存在的会话 → `SESSION_NOT_FOUND`（13 个协议码里挑一个，不加第 14 个）。
+func TestSubagentListUnknownSessionIsSessionNotFound(t *testing.T) {
+	h := newHarness(t)
+	c := h.dialAndHello()
+	reply := c.request(contracthub.MethodExecutionSubagentList, map[string]any{"session_id": "session-ghost"})
+	expectCode(t, reply, contracthub.ErrCodeSessionNotFound)
+	if reply.Error.Remedy == "" {
+		t.Errorf("SESSION_NOT_FOUND 必须带 remedy（告诉驱动下一步怎么查）")
+	}
+	if !contracthub.IsKnownErrorCode(reply.Error.Code) {
+		t.Errorf("错误码 %q 不在 13 个协议码里", reply.Error.Code)
+	}
+	t.Logf("不存在的会话 -> %s / remedy=%s", reply.Error.Message, reply.Error.Remedy)
+}
+
+// TestSubagentListIsPureReadIdempotent —— 判据 ④：
+// 连调两次结果**逐字相同**，且索引行（含 `last_active_at` / `subsession_count` /
+// `last_seq` / `subsessions`）一格都没被改动。
+func TestSubagentListIsPureReadIdempotent(t *testing.T) {
+	h := newHarness(t)
+	entry := contracthub.SessionEntry{
+		SessionID:       "session-parent",
+		State:           contracthub.SessionStateActive,
+		UpdatedAt:       fixedNow,
+		LastActiveAt:    fixedNow.Add(-2 * time.Hour),
+		LastSeq:         19,
+		SubsessionCount: 1,
+		Subsessions: []contracthub.SubsessionSummary{{
+			SubsessionIdentity: contracthub.SubsessionIdentity{SubID: "arch-1", PID: 99, Kind: contracthub.SubsessionKindSubagent},
+			State:              contracthub.SubsessionStateRunning,
+			Seq:                4,
+			UpdatedAt:          fixedNow.Add(-time.Hour),
+		}},
+	}
+	mustPut(t, h.index, entry)
+	before, err := h.index.Get(context.Background(), entry.SessionID)
+	if err != nil {
+		t.Fatalf("Get before: %v", err)
+	}
+	c := h.dialAndHello()
+	first := c.mustRequest(contracthub.MethodExecutionSubagentList, map[string]any{"session_id": entry.SessionID})
+	second := c.mustRequest(contracthub.MethodExecutionSubagentList, map[string]any{"session_id": entry.SessionID})
+	if string(first.Result) != string(second.Result) {
+		t.Fatalf("两次回执不逐字相同:\n 1st=%s\n 2nd=%s", string(first.Result), string(second.Result))
+	}
+	after, err := h.index.Get(context.Background(), entry.SessionID)
+	if err != nil {
+		t.Fatalf("Get after: %v", err)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("读面改动了索引行:\n before=%s\n after =%s", mustJSON(before), mustJSON(after))
+	}
+	if !after.LastActiveAt.Equal(entry.LastActiveAt) {
+		t.Errorf("last_active_at 被读了就更新（%s -> %s）：空闲会话会永远淘汰不掉",
+			entry.LastActiveAt, after.LastActiveAt)
+	}
+	if after.SubsessionCount != entry.SubsessionCount {
+		t.Errorf("subsession_count=%d want %d（读面不斥计数器）", after.SubsessionCount, entry.SubsessionCount)
+	}
+	t.Logf("两次回执逐字相同: %s", string(first.Result))
+}
+
+// TestSubagentListRejectsBlankSessionID —— 参数判据：空 session_id 是本地 BAD_FRAME
+// （契约里这条读面没有"全部会话"的语义，板子不替驱动猜）。
+func TestSubagentListRejectsBlankSessionID(t *testing.T) {
+	h := newHarness(t)
+	c := h.dialAndHello()
+	reply := c.request(contracthub.MethodExecutionSubagentList, map[string]any{"session_id": "   "})
+	expectCode(t, reply, LocalCodeBadFrame)
+	t.Logf("空 session_id -> %s（%s）", reply.Error.Code, reply.Error.Message)
+}

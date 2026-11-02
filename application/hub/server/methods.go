@@ -62,6 +62,11 @@ var methodHandlers = map[string]methodHandler{
 	// 宿主收尾语义：先 drained 再 deregister（判据 6 的顺序证据）。
 	contracthub.MethodHostDrained: handleHostDrained,
 
+	// 驱动读子代理列表（wi-m3-list，纯读幂等）：数据源 = 索引投影
+	// `SessionEntry.Subsessions`，与 board.state 的 `sessions[].subsessions` 同源同形
+	// ——不自建第二份索引、不向 worker 现场问、不扫事件库（§6.3/§6.4）。
+	contracthub.MethodExecutionSubagentList: handleExecutionSubagentList,
+
 	// 驱动只读面（wi-p4-driver-read，ProtoVersion=2）：快照 / 向前翻页 / 裁决。
 	// 前两个只读会话内容端口；interaction.answer 只路由到宿主（板不解释业务）。
 	contracthub.MethodSessionSnapshot:   handleSessionSnapshot,
