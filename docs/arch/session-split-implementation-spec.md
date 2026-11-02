@@ -268,8 +268,11 @@ flowchart TB
 
 **为什么升**：新增两个方法名 `session.snapshot` / `session.history`（驱动只读面）。
 方法名是身份：旧板子认不出这两个名字，只能显式回错；让旧板子回一条空页等于让驱动
-把"没读到"显示成"这个会话没有历史"。已上线的 36 个方法名、帧字段、13 个错误码
-**零改动**（只加不删，D25）。
+把"没读到"显示成"这个会话没有历史"。方法名字典一律**只加不删**（D25）：升 v2 当时是
+**36 个**（历史口径，v1 的数，见 `contract/hub/version.go` 顶部版本史），v4 起是 40 个，
+阶段 1 又加三个（`host.subsession.spawn` / `host.subsession.progress` /
+`execution.subagent_list`），**现为 43 个**——总数以 `contract/hub/methods.go` 为唯一真相，
+断言见 `contract/hub/hub_test.go:364`；帧字段与 13 个错误码同样零改动。
 
 **`interaction.answer` 不是升版理由**：它从 v1 起就在方法表里，本轮只是把
 "声明未实现"接到真的裁决路由（板 → `host.resolve` → 宿主审批 broker）。

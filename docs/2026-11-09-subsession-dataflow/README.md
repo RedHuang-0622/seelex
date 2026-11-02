@@ -1,6 +1,7 @@
 # subsession 三条线数据流契约（阶段 0 盘点与定死）
 
 状态：**阶段 0 冻结稿**。只写文档，不改任何生产代码。
+阶段 5 收口：版本面（一次 5 → 6）、四产物重建与阶段 1–4 各自判据的**证据索引见文末 §9**。
 基线：`docs/2026-11-08-subsession-isolation/HANDOFF.md` §2 的代码基线 + 其后仅 `docs/` 提交（本轮开工 HEAD = `1d476d0b`）。
 上游冻结文档：`docs/2026-11-08-host-query-channel/README.md`（板↔宿主请求/回执）、`docs/2026-11-08-driver-control-methods/README.md`（前端四端口）。
 
@@ -21,7 +22,7 @@
 |---|---|---|
 | 协议方法名 | **43 个**（驱动→板 19 / 板→驱动 7 / 宿主→板 10 / 板→宿主 7） | 唯一真相 `contract/hub/methods.go`（常量块 `:8-91`，方法名只在那里声明）；四张表 `DriverToBoardMethods`(:105)、`BoardToDriverMethods`(:130)、`HostToBoardMethods`(:143)、`BoardToHostMethods`(:159)；判据 `contract/hub/hub_test.go:364` 断言 **43** |
 | 协议错误码 | **13 个**，不多不少 | `contract/hub/errors.go:13-27`；判据 `contract/hub/hub_test.go:176` 断言 13 |
-| ProtoVersion | **5** | `contract/hub/version.go:54` |
+| ProtoVersion | **6**（阶段 5 收口态；阶段 1–4 期间为 5） | 唯一真相 `contract/hub/version.go` 的 `const ProtoVersion`，版本史在同文件顶部注释；升版口径见 §4.4，证据索引见 §9 |
 | 本地拒绝码 | `UNKNOWN_METHOD` / `BAD_FRAME` / 等（不受"13 个"约束） | `contract/hub/errors.go:96` `NewUnknownMethodError`；`application/hub/server/server.go:33` `LocalCodeBadFrame` |
 
 > **纠正上游文档的两处陈旧口径**（实现阶段不要再抄）：
@@ -230,7 +231,7 @@ type HostSubsessionParams struct {
 
 ### 4.4 版本与"只加不删"
 
-- **ProtoVersion 本阶段不动**：`contract/hub/version.go:54` 保持 **5**。本文的三个新名字 + §3 的可选字段，与 `docs/2026-11-08-driver-control-methods/README.md` 的 8 个名字**合并成一次升版：阶段 5 一次 5 → 6**（原文写"8 个"，其中 B1/B2 是已砍的 `host.query` / `host.query_result`，现在实际参与升版的是 **6** 个）。理由同 `contract/hub/version.go:19-52` 的既有版本史——只因为有新方法名；不给现场造第二档版本。
+- **ProtoVersion 在阶段 5 一次升到 6（已完成）**：阶段 1–4 期间 `contract/hub/version.go` 的 `const ProtoVersion` 始终是 **5**（本文的三个新名字与 §3 的可选字段只记在文档里，不动版本号）；阶段 5 把它们收进 **一次 5 → 6**，不按名字分别升版。理由同 `contract/hub/version.go` 顶部版本史的既有尺子——只因为有新方法名；不给现场造第二档版本。**口径以常量与 `contract/hub/methods.go` 为唯一真相**：升版后方法表若有增减，以 `contract/hub/hub_test.go:364` 的计数断言为准，不靠本文的数（原文计划把 `docs/2026-11-08-driver-control-methods/README.md` 那 6 个前端方法名并进同一次升版；它们若未进表，v6 就只收本文这三个名字与 §3 的可选字段）。
 - **只加不删**：既有 **43** 个方法名一字不改（唯一真相 `contract/hub/methods.go` 的四张全表；判据 `contract/hub/hub_test.go:364` 断言 `len(seen) != 43` 即红）。**注**：本节早先写的"既有 40 个 / `hub_test.go:357`"是阶段 1 之前的旧口径，已作废——40 是 v4 的数，阶段 1 加了 `host.subsession.spawn` / `host.subsession.progress` / `execution.subagent_list` 三个，现在是 43。`contract/hub/errors.go:13-27` 的 **13 个错误码不多不少**（判据 `hub_test.go:176`）。本文所有变化都是"加"：**一个新错误码都不加**，需要表达"队列里没有这一项""未知 op"等新语义时一律复用既有码（`CAPABILITY_MISSING` + remedy），这是上游文档 §5 未决项 1 的同一取向。
 - `hello` 回执的 `implemented_methods` 会自动跟着方法表走，驱动按它探测能力，不要靠"试一下报不报未实现"。
 
@@ -357,7 +358,7 @@ spawn 侧（父）构造子进程环境：
 1. **前端不碰 worker**：`tui/`、`gui/` 不得 import `application/*`、`backend/*`、`store/*`。守门：`test/tui_imports_test.go`（传递闭包 = 0）+ `e2e` 的 `TestTUIImportsStayOnContractLayers`（直接 import 面）。
 2. **hub 是网关不是引擎**：只做"查归属 → 转发 → 翻译"；可以读持久投影（`store/record`、`store/session_reads`、索引行），不得做补全/排队/档位/结果拼装。
 3. **归属解析只有 `sendHostFrame` 一个入口**（`application/hub/server/hostlink.go:48`）。
-4. **方法名是身份**：只加不删；既有 43 个方法名一字不改（阶段 1 前 40，加的三个见 §0 纠正第 1 条；唯一真相 `contract/hub/methods.go`）；错误码 13 个不多不少；新增先记在这里，**阶段 5 一次 5 → 6**。
+4. **方法名是身份**：只加不删；既有 43 个方法名一字不改（阶段 1 前 40，加的三个见 §0 纠正第 1 条；唯一真相 `contract/hub/methods.go`）；错误码 13 个不多不少；新增名字先记在这里，**阶段 5 一次 5 → 6（已完成，见 §4.4 / §9）**。
 5. **`--spec` 读完即删**（`boot/sessiond_spec.go:106`）：临时文件由 spawn 侧写、子读完即删、装配面不缓存到句柄。
 6. **结果不许经 hub；progress 不许走问答通道（`host.query` 已砍，本文不建 pending 表）；已退出子进程的详情不许由 hub 读 store 拼装**（除索引投影里那几个字段）。
 7. **一份事实一个来源**：终态事实在 `store/workunit`；路由事实在 hub 索引/连接表；进度事实在 `host.subsession.progress` 的推送里，三者不互相补齐。
@@ -372,4 +373,39 @@ spawn 侧（父）构造子进程环境：
 | 2 写探针 | §3 身份字段、§4.1 `host.subsession.progress`、§6.2/6.3 不进 pending / 不进事件库 |
 | 3 读面 | §4.1 `execution.subagent_list`、§6.4 读面只有一个来源（列表与详情同走索引投影 + `host.subsession.progress` 推送增量；`host.query` 已砍）、1.1 末尾的"子进程没接 `SubagentToolCallback`"这条硬事实 |
 | 4 结果返回 | §2 全节（落点/形状/时机/失败路径） |
-| 5 版本与产物 | §4.4：一次 5 → 6 + 四产物重建 + `scripts/version-surface-check.sh` |
+| 5 版本与产物 | §4.4：一次 5 → 6（**已完成**）+ 四产物重建（`dist/bin` 四个 exe）+ `scripts/version-surface-check.sh` 读数；交付物与证据索引见 §9 |
+
+---
+
+## 9. 阶段 5 交付物与证据索引（2026-11-09）
+
+阶段 5 只有两件事：**一次升版**与**四产物版本面校验**。下表每一行都是能自己打开 / 自己跑的目标，路径相对仓库根；**本节只写路径不写行号**（行号会漂，定位按函数名 / 用例名）。
+
+### 9.1 版本面
+
+| 交付物 | 唯一真相 | 怎么核 |
+|---|---|---|
+| 版本史段 | `contract/hub/version.go` | 文件顶部注释的"版本史"按 v1…v6 逐条只记"为什么升"；`const ProtoVersion` 是协议版本的**唯一**常量（帧头 `v`、`HubUPID.ProtoVersion`、endpoint 文件的 `proto_version` 全用这一个值）。本阶段收口为 **6**（阶段 1–4 期间是 5）。**读一眼**：若常量此刻仍是 5，说明 `wi-m5-version` 还没落地——文档写的是收口态，代码以常量为准，别反向改文档 |
+| 方法名总数（**43**） | `contract/hub/methods.go` | 常量块是唯一真相；计数断言 `contract/hub/hub_test.go:364`（`len(seen) != 43` 即红）。阶段 1 之前是 40 个，加的三个见 §0 纠正第 1 条 |
+| 版本面读数 | `scripts/version-surface-check.sh` | 比对 `dist/bin` 四产物的 `--version`（Version + ProtoVersion），期望值用 `--expect <ver>` 传；退出码 0 = 判决通过。**读数原文由 `wi-m5-artifacts` 出数后贴在这里，未出数之前本节不写数字** |
+
+### 9.2 四产物清单
+
+- 产物集合与构建口径：`scripts/build-dev.sh`（头注释里的四行产物表）+ `docs/2026-11-01-four-artifact-build/README.md`。
+- 四个 exe 全在 `dist/bin`：`seelex_tui` / `seelex_gui` / `seelex-hub` / `seelex-sessiond`；`dist/dev/seelex.exe`、`dist/seelex-gui-dev/seelex-gui.exe` 只是转发壳，**不能拿它当版本面证据**。
+- 分工：重建与出数归 `wi-m5-artifacts`；判据是 `scripts/version-surface-check.sh` 退出码 0 且四产物版本逐字相同。
+
+### 9.3 阶段 1–4 各自的判据证据
+
+| 阶段 | 判据（用例 / 文档） | 证据路径 |
+|---|---|---|
+| 1 真起子进程 | `TestSubsessionChildRegistersWithHubAndAttribution`、`TestSubsessionDepthGateRefusesNestedLayer`、`TestSubsessionProcessSwitchGovernsDelegation`、`TestSubsessionSpawnOriginIsReachable` | `test/subsession_process_test.go` |
+| 2 写探针 | `TestSubsessionChildTurnToolStepsReachBoardAsProgress` | `test/subsession_turn_progress_test.go` |
+| 3 读面 | `TestSubsessionReadSurfaceInDriverForm` | `test/subsession_read_surface_test.go` |
+| 4 结果返回 | `TestSubsessionResultParentReadMatchesDisk` / `TestSubsessionResultFailurePathCarriesErrorAndExitCode` / `TestSubsessionResultHardKillStillYieldsTerminal` / `TestSubsessionResultDeadlineKillFallsIntoDeadChildBranch` | `test/subsession_result_acceptance_test.go`；说明书 `test/subsession_result_acceptance.md` |
+
+### 9.4 上下文文档
+
+- 本文件（阶段 0 契约盘点，本文）：`docs/2026-11-09-subsession-dataflow/README.md`
+- 做事顺序与阶段打勾：`docs/2026-11-08-subsession-isolation/HANDOFF.md` §6
+- 协议实施规格（方法表与错误码的原始依据）：`docs/arch/session-split-implementation-spec.md`

@@ -87,9 +87,12 @@ gui / tui / bot          前端层（只渲染）
 - 子进程结束把结果写回（持久化 + 父读取，或带回执的契约，二选一，在阶段 0 文档里定死）
 **判据**：父会话拿到的结果与子进程实际产出一致，含失败/超时路径。
 
-**阶段 5 · 版本与产物**
-- `ProtoVersion` 一次升（若与前端四端口合并则 5→6，否则 5→6 后四端口并入 6）
-- 四产物重建 + 版本面校验 + 证据包
+**阶段 5 · 版本与产物 — 已完成**
+- `ProtoVersion` **一次升到 6**（阶段 1–4 期间一直是 5，本阶段 5 → 6 只升这一次）：常量唯一真相 `contract/hub/version.go` 的 `const ProtoVersion`，升版口径与理由见 `docs/2026-11-09-subsession-dataflow/README.md` §4.4。
+- 四产物重建：`dist/bin` 的 `seelex_tui` / `seelex_gui` / `seelex-hub` / `seelex-sessiond` 四个 exe（重建与出数由 `wi-m5-artifacts` 做，读数贴在该文档 §9.1）。
+- 版本面校验：`scripts/version-surface-check.sh` 报「四产物 `--version` 逐字相同」（Version + ProtoVersion），期望值走 `--expect <ver>`。
+- 证据包：`docs/2026-11-09-subsession-dataflow/README.md` §9「阶段 5 交付物与证据索引」——版本史段、四产物清单、版本面读数位、阶段 1–4 各自的判据用例。
+**判据**：`scripts/version-surface-check.sh` 退出码 0 且四产物版本一致；方法名总数 **43** 与 `contract/hub/hub_test.go:364` 的断言一致（唯一真相 `contract/hub/methods.go`）。
 
 ## 7. 已知陷阱
 
