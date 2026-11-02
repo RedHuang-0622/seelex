@@ -1,0 +1,189 @@
+# 当前工作总纲（Work Plan）— 搬迁 · subagent/teammate · 代码审美
+
+> **这份文档是当前全部待办与已定决策的唯一清单。**任何一行与代码不符时以代码为准并回来改本文；
+> 任何新的决策必须先在 §2 记账再动手。
+>
+> 上位与配套文档：
+> - `README.md`（本目录）—— P0–P3 已交付的三域常驻与启动编排，判据原文在它的 §5
+> - `board-migration-plan.md` —— 板端搬迁的施工图（逐端口判定、unit 映射、协议增量、§8 lift & shift、§9 议程、§10 subagent/teammate、§11 执行核）
+> - `docs/product/roadmap-2026.md` —— 产品阶段（阶段 0 = 2026 Q4 = 现在）
+> - `docs/2026-11-08-subsession-isolation/HANDOFF.md` —— subsession 隔离交接稿（**注意 §10 已整节作废**）
+
+---
+
+## 1. 现状（已交付，不再改动）
+
+| 内容 | 状态 | 依据 |
+|---|---|---|
+| 三域常驻 P0–P3 | ✅ 已提交 | `bf1f245f` / `3cd28953` / `e35faacf` / `e1162c8b` |
+| `session-split` P0–P6 | ✅ 已收口 | `74c19c8b` + `2026-11-02-p6-accept/` |
+| 契约：47 方法 / ProtoVersion 7 / 13 错误码 | ✅ 现状 | `contract/hub/methods.go`、`version.go`、`errors.go` |
+| 工作树 | 只剩用户那 6 个未提交文件 | `git status --porcelain` |
+
+---
+
+## 2. 决策台账（每条都有出处，改它要先改这里）
+
+| # | 决策 | 理由 | 出处 |
+|---|---|---|---|
+| **D1** | 搬迁判据 = **假想「上级 dot + 跨设备续跑」两个异构客户端必须能做什么** | 可判定、不随进度漂移。**措辞避开"手机端"**：roadmap v1.0 明确「❌ 移动端」 | 本目录 §0.1 / roadmap §4 |
+| **D2** | 搬迁方式 = **lift & shift**：契约从 `gui/dependencies.go` 的 105 个方法签名抄，不重新设计 | `application.*` 全是类型别名（`Snapshot = model.Snapshot = protocol.Snapshot`），真身已在 `contract/protocol`；造路由远比造契约便宜 | plan §8 |
+| **D3** | **实现不搬**：`assembly.Components` 留在 sessiond；hub 只持「路由 + 板侧状态」 | 搬实现会让 hub 变引擎并与 sessiond 各持一份状态 | plan §8.1 |
+| **D4** | 契约源：**范围取 gui 的 105 方法，形状取 `driver/port` 的跨进程版**（ctx + error） | 79/105 个方法不带 ctx，进程内形状不能直接当跨进程契约 | plan §8.2 |
+| **D5** | **领域 unit 分层**：`accountunit`/`sessionunit`/`policyunit`…；`boardunit` 只持有 + 路由 + 在册/租约/收尾，**不含任何领域判据** | 杜绝上帝模块；号池与会话不得同住一个 unit | plan §0.2 / §2 |
+| **D6** | `application/hub/server/` **收窄为纯 transport**（帧编解码/监听/写超时/平台 IO） | 现状 50+ 文件平铺，领域与传输混住 | plan §2.2 |
+| **D7** | **关键/边缘分级**：关键模块失败 → 返回错误 + 明确"不能运行"；边缘模块 → 兜底 + **上报原因**。unit 边界与分级是两个维度，同一 unit 内混合时必须分别暴露接口 | 现状 `DriverPorts.Complete()` 把 6 端口全当关键，与边缘兜底冲突 | plan §4 |
+| **D8** | **不撤回任何已提交工作**（逐项判定过：P1 `driver/port` 作模板被吸收、P2/P3 全部正交保留） | 需要的是合并 + 扩容，不是撤回重做 | plan §8.4 |
+| **D9** | **subagent = 父进程内协程**（语义是"本地工具调用"）；**teammate = 独立 `sessiond --role=subsession` 进程**（日后可能是 dot 或其他节点） | 两者产品语义不同：subagent 不需要独活/可寻址/独立时间线 | plan §10.1 |
+| **D10** | **不统一进程形态，先抽共享执行核** `RunRound(Scene+Member+Task) → Record`；**宿主选择按"生命周期是否可能超出父回合"判据，不按 `Kind` 分支** | `Kind` 注释原文：「实现若出现 `if kind == KindTeammate`，说明契约没抽对」。真正贵的是两条执行路径，不是两种隔离形态 | plan §11 |
+| **D11** | **HANDOFF 阶段 1–4 缩水**：teammate 侧已就绪（`24ed01a0`/`f99b88bf`/`80d6a606`）；**撤销"把 subagent 进程化"** | HANDOFF §1 的"subagent / teammate 都进程化"是过度概括 | plan §10.4 |
+| **D12** | **`host.query` / `host.query_result` 不存在**，不得实现 | HANDOFF §10 整节已标注「已被推翻，仅作历史稿」；`contract/hub/methods.go` 命中 0 处 | plan §9.4 |
+| **D13** | 议程顺序：**W5 → W1–W4 → W6 → W7 → W8 →（W9/W10 穿插）→ W11 → W12** | 先澄清语义（最便宜），再搬契约，最后验证首次运行 | plan §9.3 / 本文 §4 |
+| **D14** | **W8（删 mono / split 转缺省）必须排在 W7 首次运行闭环之后** | `mono` 是运行期回滚开关；先删等于把回滚手段换成"重编产物" | plan §9.3 |
+| **D15** | HANDOFF 阶段 2/3 需要的新方法**并入 W4 的 v8 一次升版** | 每次升版都要同批改 `hub_test` 计数、`read_test` 拒绝样本、兼容矩阵 | plan §9.3 |
+| **D16** | **代码审美 = 机器可判定 + 五条人读规则**（见 §5） | 本仓库把 taste 写成了 70+ 架构门禁；但门禁抓不到"叙述失真" | plan §10.5 / 本文 §5 |
+
+---
+
+## 3. 工作清单（W1–W12）
+
+每项都要满足 **DoD（§6）**。
+
+### W5 · teammate 收口：三处叙述失真 + 默认开关定案（**最先做，最便宜**）
+
+| 处 | 失真 | 改成 |
+|---|---|---|
+| `backend/workunit/ports.go` `SubsessionSpawner` 注释 | 自述服务"subagent / teammate"，实际只有 teammate 走 | "只服务 teammate（作业型 worker）；subagent 是父进程内的本地工具调用，不走此端口" |
+| 同文件 `SubsessionSpawnRequest.Kind` | 值域含 `KindSubagent`，注释又写"描述性标注，不是分支判据" | 明确"仅为记录/审计标注，永不作判据"，或收紧值域 |
+| `boot/subsession_spawn.go` | 同文件矛盾：常量注释"（默认关）" vs 纪律 4"默认就委派（`wi-m5-default-on`）" | **先用代码定案**（默认开/关决定 teammate 首次运行是进程还是协程），再只留一句 |
+| 文档里的 `attachSubsessionSpawner` | 该名字在代码里已不存在 | 改为实际装配点 `backend/engine/assemble/runtime_deps.go:106` |
+
+判据：`go build ./...` = 0；`go test ./backend/... ./boot/... -count=1` 全绿；三处注释与判据一致（人读复核）。
+
+### W1 · 契约搬家
+
+`gui/dependencies.go` 的 35 接口 / 105 方法 → `driver/port`（每 unit 一个接口文件），**补 79 个 `ctx` + 缺失的 `error`**；`gui/dependencies.go`、`tui/dependencies.go` 退化为再导出或删除；`boot/driver_ports.go` 从 7 字段扩到 28+（**板侧按 unit 分组，不平铺**）。
+
+### W2 · `Subscribe*` 接 `observer` 通道
+
+`ViewEvents` 的 3 条 `Subscribe*` 返回 `event.Subscription`（活对象，不可序列化）→ 接到板侧既有 `observer.register/ack/unregister` + `event/gap/replay/synced` 帧。**这是唯一需要"改造"而非"搬运"的契约。**
+
+### W3 · `boardunit` 分级契约 + `server/` 收窄 + unit 骨架
+
+- `DriverPorts.Complete()` 拆成 `Critical()` / `Optional()`，错误文本按 D7 区分措辞；
+- `boot/frontend_gui.go` 的 `guiResidency()` 失败：split 形态下是**关键失败**，必须拒绝启动并点名原因（当前只 stderr + nil）；
+- `application/hub/server/` 按 plan §2.2 归位表收窄为纯 transport；
+- 15 个 unit 包骨架（每 unit 只持板侧状态 + 路由）。
+
+### W4 · 协议升 v8
+
+按 plan §3 的 unit 归属表落 26–30 条方法，DTO 直接别名 `contract/protocol` / `contract/dto`；**并入 HANDOFF 阶段 2/3 的方法**（`host.subsession.spawned/exited` 载荷扩字段、子代理读面）。同批更新 `hub_test.go` 计数、`read_test.go` 拒绝样本、兼容矩阵、`version.go` 版本史。
+
+### W6 · 抽共享执行核
+
+`RunRound(Scene + Member + Task) → Record` 一层、两处调用：subagent 在父进程内跑（`LiveDispatcher` 直连）；teammate 在独立进程里跑（`LiveDispatcher` 换事件流）。宿主选择按 D10 判据。
+
+### W7 · A1 首次运行闭环
+
+安装 → 配 accounts → 跑通一个真实任务，**30 分钟内**（roadmap 阶段 0 验收标准）。这是三域架构的唯一实测验收。
+
+### W8 · 收口（原 `todo:11`）
+
+`split` 转缺省；删 `SEELEX_TUI_HUB`、`tuiLocalDependencies`、`-topology=mono`。**必须在 W7 之后**（D14）。
+
+### W9 · 修 R-1
+
+`hubclient` 发顶层 `session_ids`，板读 `filter.session_ids` → 驱动侧按会话过滤从未生效、`board.state.frontends[].session_ids` 恒空。改成发 `filter` 块。改前确认没有读侧依赖"不过滤"的现有行为。
+
+### W10 · 技术债小项
+
+`--idle-exit`（sessiond 空闲自退）；`infra/supervisor/**` 独立包（import 门禁已就位）；`gui` 包 `go vet -tags "gui desktop production"` 的 import cycle（**预存在**，会挡 W1 的门禁）；`ErrCodeSubsessionLimit` 只定义未使用 → 定案（接线或注明预留，**不得删**——13 码固定）。
+
+### W11 · 上级 dot / A2A（**暂缓**）
+
+`docs/2026-10-28-service-split-performance-dot`（`architecture.md` / `dot-interface.md` / `development-plan.md` 到 S05）。roadmap 把它放在**阶段 2（2027 H1）**。**不提前造协议**——先有 W1–W4 的契约统一，dot 才有东西可接。
+
+### W12 · 产品化其余
+
+release 二进制 + 一键启动；快速开始文档；错误码/诊断可读化；账号池费用可视化（roadmap §4 未勾选项）。
+
+---
+
+## 4. 执行顺序与依赖
+
+```
+W5 ──► W1 ──► W2 ──► W3 ──► W4 ──► W6 ──► W7 ──► W8
+ │                                            ▲
+ └─ W9 / W10 可任意穿插（W10 的 gui import cycle 是 W1 的门禁前置）
+                          W11 / W12 在 W8 之后
+```
+
+**为什么 W5 在最前**：它是纯注释 + 一个默认值定案，最便宜的改动，但决定了后面所有人对 "teammate 走进程、subagent 走协程" 这条语义的读法。
+
+---
+
+## 5. 代码审美遵守条款（本仓库的审美 = 机器可判定 + 人读）
+
+### 5.1 机器可判定的部分（改完必须全绿）
+
+`application/` 下的 6 个边界门禁：`forwarding_boundary_test.go`（AST 查单行转发）、`owner_import_boundaries_test.go`（import 白名单）、`architecture_budget_test.go`（`service_methods.txt` + `Components` 字段预算）、`package_boundaries_test.go`、`board_facade_boundary_test.go`、`owner_extraction_paths_test.go`；以及 `test/driver_imports_test.go`（`boot/residency.go`、`boot/driver_ports.go`、`infra/supervisor/**` 不得 import `application/*`、`backend/*`、`store/*`）。
+
+### 5.2 五条人读规则（门禁抓不到，每次交付前自查）
+
+1. **可删性**：这段代码有没有"必须存在"的理由？审美首先是减法。
+2. **边界唯一性**：一个概念只有**一处**声明、一处判据、一处实现（现状三套端口并存是反例，W1 在修）。
+3. **注释与事实同源**：注释说 A、判据做 B 是最贵的缺陷——它不报错，只持续误导（W5 在修，`host.query` 误判就是它的产物）。
+4. **抽象被真实用例驱动**：第二个真实用例出现才抽象；为假设中的未来设计接口是挖坑（W11 不提前造协议就是这条）。
+5. **名字敢说"别拿它做判断"**：`Kind` 注释是范例——但**必须准确**，写错了比不写更危险。
+
+### 5.3 交付纪律
+
+- 每阶段**一次中文 commit**，`feat(...)` / `fix(...)` / `docs(...)`；改名、重构、行为变更**分开提交**；
+- 每条判据**贴命令原文与退出码**；不许无原文写"判据通过"；不许用"已知 flaky"掩盖红；
+- `diff` 最小化：不动与本次目标无关的行。
+
+---
+
+## 6. 每项工作的 DoD
+
+1. 契约改动同批更新 `hub_test.go` 计数 / `read_test.go` 拒绝样本 / `version.go` 版本史；
+2. unit 自有单测**只 import 本领域**（plan §0.2 判据 3）；
+3. 跨 unit 的判据写成**板级场景用例**，不下沉到 unit 测试；
+4. 前端端口接上 `DriverPorts`，装配处标注该端口的**关键/边缘级别**；
+5. 门禁全绿 + 命令原文与退出码入库。
+
+---
+
+## 7. 不可违反的约束
+
+| # | 约束 |
+|---|---|
+| C1 | 用户未提交的 **6 个文件一个字节不许动、不许进提交**：`gui/frontend/dist/assets/seelex-logo.png`、`gui/frontend/dist/brand-and-topbar.test.mjs`、`gui/frontend/dist/styles.css`、`gui/icons/seelex.ico`、`rsrc_windows_amd64.syso`、`scripts/make-icon.sh` |
+| C2 | `dist/` 产物不入库；`gui/frontend/dist` 的"退出 Seelex"可见按钮**只出补丁片段**，不落盘改用户工作区 |
+| C3 | 错误码严格 **13 个**（`contract/hub/errors.go` 不得增删）；方法名只增不删；新增方法同一次升 `ProtoVersion` |
+| C4 | 依赖方向：`boot/residency.go`、`boot/driver_ports.go`、`infra/supervisor/**`、`driver/**` 不得 import `application/*`、`backend/*`、`store/*` |
+| C5 | **前端二进制里没有引擎**：`gui/`、`tui/` 不得 import `application/*`、`backend/*`、`store/*`（`test/tui_imports_test.go`） |
+| C6 | **hub 是网关不是引擎**：只做「查归属 → 转发 → 翻译」，可读持久投影，不持运行时状态、不做补全/排队/档位 |
+| C7 | 归属解析只有一个入口：`application/hub/server/hostlink.go` 的 `sendHostFrame` |
+| C8 | 收尾只许一处实现（`QuitFromTray`）；不在 `OnBeforeClose` / `trayMenu.Quit` 之外新开退出口 |
+| C9 | 凭据（账号密钥、SSH 口令/私钥）**永不出主机**、不进协议正文 |
+| C10 | 关键模块失败不许"继续跑"；边缘模块失败不许"什么都不说"（D7） |
+
+### 7.1 已失效的旧约束（记下以免后人误用）
+
+- ❌ **"不许实现 `docs/2026-11-02-tui-hub-driver/README.md` §5 的 4 个端口方法"** —— 该约束属 P0–P3 那一轮（当时不得扩大协议面）。**现已失效**：W4 的 v8 正是要补 `queue.*` / `tool_record.board` / `policy.write`（覆盖 TUI 的 `Effort`）/ `completion`。
+- ❌ **"把 subagent / teammate 都改成独立进程"（HANDOFF §1）** —— 被 D9/D11 撤销：subagent 保持协程。
+- ❌ **`host.query` / `host.query_result`** —— HANDOFF §10 已推翻，代码里不存在，不得实现（D12）。
+
+---
+
+## 8. 环境事实（决定命令怎么写）
+
+| 事实 | 影响 |
+|---|---|
+| Shell 是 **Windows PowerShell 5.x** | 没有 `ls -la` / `head` / `tail` / `grep` / `which`；用 `Get-ChildItem` / `Get-Content` / `Select-String` / `Test-Path` |
+| PATH 上的 `bash` 是 **WSL 桩**（未装发行版） | `scripts/*.sh` 必须用 `G:\Tools\Git\Git\bin\bash.exe`（`.githooks/post-commit` 用的也是它） |
+| 控制台打印中文**乱码** | **中文文档/注释必须用 read 工具读**，不许看控制台打印后臆断（`host.query` 误判的根因） |
+| `GOWORK=off` | 构建/测试都要带 |
+| 进程级用例需 `SEELEX_PROCESS_TEST=1` | `go test ./test/ -run 'Residency|BoardShutdown'` |
+| 满载时可能有偶发 | 定案要**空载复跑全量**（HANDOFF §7.4 已登记 3 条） |
