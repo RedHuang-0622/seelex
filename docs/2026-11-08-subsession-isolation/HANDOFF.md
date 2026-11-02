@@ -11,7 +11,7 @@
 
 ## 2. 交接时的仓库现场
 
-- `HEAD = 4fe32b47`（`main`），分支干净
+- 代码基线 = `4fe32b47`（`main`）；此后如有新提交，应只含 `docs/`。开工前用 `git log --oneline -3` 自行核对，别信本文字面
 - 团队已 `team_close`；goal `g-1` 仍开着（P0–P6 已交付，未收口）
 - **未提交的 6 个文件是用户的**（`gui/frontend/dist/assets/seelex-logo.png`、`gui/frontend/dist/brand-and-topbar.test.mjs`、
   `gui/frontend/dist/styles.css`、`gui/icons/seelex.ico`、`rsrc_windows_amd64.syso`、`scripts/make-icon.sh`）——**一个都不要提交、不要改**
