@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/kernel/event"
 )
@@ -74,6 +75,26 @@ type ToolRecordReader interface {
 	Board() protocol.ToolRecordBoard
 }
 
+// SubagentLister 是**子代理读面**（`execution.subagent_list`，2026-11-09）。
+//
+// 形状逐字对齐契约回执 `contract/hub.SubagentListResult`，不自造 DTO：
+// 列表格取自 `SubsessionSummary`（内嵌 `SubsessionIdentity` + state/seq/updated_at），
+// 与 `board.state` 的 `Sessions[].subsessions` **同源同形**（同一份索引投影）。
+//
+// 两个设计点：
+//   - **带 ctx 与 error**：这是**跨进程**的一次读（板子在另一头），"板子不在了"与
+//     "这个会话没有子代理"必须是两件可区分的事，界面不能把它们画成同一行；
+//   - **只按会话读、不接业务参数**：详情不走第二条通道（`host.query{op:
+//     subagent.detail}` 已砍，2026-11-02），进度增量由 hub 侧维护进同一份摘要，
+//     因此这里一次读到的就是"列表 + 详情"两用的一份投影。
+//
+// owner：驱动侧 `*hubclient.Client`（`execution.subagent_list` 那一条命令），
+// 由装配层（`boot/tui_hub_ports.go`）交进来——TUI 自己不拨号（拨号是装配知识）。
+type SubagentLister interface {
+	// SubagentList 读某个会话名下的子代理摘要列表（空 = 没有子代理，合法常态）。
+	SubagentList(ctx context.Context, sessionID string) (contracthub.SubagentListResult, error)
+}
+
 // Dependencies 是 TUI 需要的全部应用面：每个字段一个 owner，由 wiring/bootstrap 装配。
 //
 // Queue 与 ToolRecord 允许为 nil：未装配时分别给出明确提示、整块面板退场。
@@ -91,4 +112,7 @@ type Dependencies struct {
 	History     HistoryPager
 	Queue       QueueEditor
 	ToolRecord  ToolRecordReader
+	// Subagents 允许为 nil：驱动尚未接上 `execution.subagent_list` 时（装配表没给），
+	// 面板给出"未装配"的自述而不是空壳（判据同 ToolRecord 的退场口径）。
+	Subagents SubagentLister
 }

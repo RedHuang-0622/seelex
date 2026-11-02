@@ -54,6 +54,7 @@ Snapshot/Event，会话归属由 application 投递端判定，TUI 不自行判�
 | `plan.go` | 按 Effort 和终端宽度渲染 Plan 生命周期。 |
 | `goalteam.go` | 目标治理（Alt+G）与团队看板（Alt+T）的只读面板：投影 + 面板键 + 团队读面的异步取值。Agent Team 成员表读面已随退场删除（2026-10-12 J-1a）。 |
 | `tool_record_panel.go` | Alt+T 面板下半段的**工具记录看板**（2026-10-15）：读 `Application.ToolRecordBoard()`（可选读面 + 类型断言，未装配整块退场），与 GUI「状态 → 工具记录」同源；成功与失败都记（开关关着或没记过时整块退场）。 |
+| `subagents.go` | **子代理读面**（Alt+S，2026-11-09）：唯一数据源是驱动回执 `execution.subagent_list`（`contract/hub.SubagentListResult`，与 `board.state` 的 `sessions[].subsessions` 同源同形）。列表逐格取 `SubsessionSummary`（身份六格 + state + seq），详情就是选中那一行的摘要（state / seq / updated_at，**不走**已砍的 `host.query{op:"subagent.detail"}`）；读面是拉——面板开着时按 3s 节拍与"事件叫醒"重读，`subsessions` 为 `[]` 是常态并给明确空态文案，未装配读端时说"未装配"（两件事不混）。 |
 | `suggest_view.go` | `/`、`#`、`$` suggestions。 |
 | `state.go` / `types.go` | UI cell、message 和内部状态。 |
 | `styles.go` | Lipgloss 主题。 |
@@ -87,6 +88,12 @@ TUI local state 只包含光标、viewport、输入框、suggestion 和布局信
   文案）。面板只读：不提交输入、不改后端状态、不新增只对终端生效的业务事实；
   有待批选择时不打开（键义不打架）。`esc` 关闭，`alt+t` 在团队面板上再按 = 刷新。
   `AppController` 主接口因此**不需要**新增方法：读面是可选接口，装配根不改也能跑。
+- 子代理读面 `alt+s`（2026-11-09）：与 TUI 其它"只读快照"的面板不同，它读的是**驱动方法**
+  `execution.subagent_list`（端口 `Dependencies.Subagents`，由装配层把驱动客户端交进来）。
+  打开时排一次读 + 一条 3s 刷新节拍；面板开着时任何事件都当"叫醒"再读一次——进度
+  （`host.subsession.progress`）不进事件库，视图只认板上那一行摘要，因此不做本地累加。
+  `↑↓` 选行（详情跟手）、`esc` 关闭。`Subsessions` 为 `[]` 是常态（明确空态文案），
+  读端没装配时说"未装配"——"没有子代理"与"读面没接线"是两句话，不混。
 - 分页：`pgup`（viewport 到顶且还有更早历史时取更早一页）、`home` 同上；
   `end` 在窗口已锚定在更早历史（回看中）时回到最新一页
   （`LoadLatestHistory`）——后端分页在回看期间不再把窗口拽回尾部，这是
@@ -151,6 +158,28 @@ go test ./tui/... -count=1
 - `func TestPanelKeysDoNotHijackInteractionOrInput(t *testing.T)` — TestPanelKeysDoNotHijackInteractionOrInput：待批选择优先；普通按键进入输入框
 - `func TestStatusBarShowsGoalBadge(t *testing.T)`
 - `func TestPanelShortcutAvailableWhileRunning(t *testing.T)` — TestAltGAndAltTAreNotGlobalShortcutNoise：面板键在 running 回合里同样可用
+
+### subagents.go
+
+- `func (model Model) openSubagents() (Model, tea.Cmd)` — openSubagents 打开子代理面板并按当前会话拉一次（未装配读端时不排命令）。
+- `func (model Model) refreshSubagents() tea.Cmd` — refreshSubagents 在面板开着时重读一次（节拍到了 / 有事件到达）。
+- `func (model Model) subagentRefreshOnEvent() tea.Cmd` — subagentRefreshOnEvent 是"有事件到达时要不要再读一次"的唯一判据：面板开着 + 读端已装配。
+- `func (model Model) applySubagentList(message subagentListMsg) Model` — applySubagentList 把一次读数落到面板状态上（会话不匹配的旧结果整条丢掉）。
+- `func (model Model) subagentPanelLines() []string` — subagentPanelLines 渲染子代理面板：表头 + 每子代理一行 + 选中那条的详情行。
+- `func subagentStateLabel(state string) string` — subagentStateLabel 把契约词表翻成终端短标签（认不得的原样显示）。
+- `func shortSubsessionTime(at time.Time) string` — shortSubsessionTime 只保留日期与分钟（零值 → "—"）。
+- `func fetchSubagentList(lister SubagentLister, sessionID string) tea.Cmd` — fetchSubagentList 发一次读（IO 只在 Cmd 里）。
+- `func subagentTickEvery() tea.Cmd` — subagentTickEvery 排下一次刷新节拍。
+
+### subagents_test.go
+
+- `func TestSubagentPanelListsEverySummaryField(t *testing.T)` — 列表：身份六格 + state + seq 逐格可见（少一格就是"自造"的开始）。
+- `func TestSubagentPanelDetailFollowsSelection(t *testing.T)` — 详情：选中那一行的 state/seq/updated_at。
+- `func TestSubagentPanelRefreshesWhenProjectionAdvances(t *testing.T)` — state/seq 前进时面板跟着刷（读面是拉）。
+- `func TestSubagentPanelEmptyStateIsExplicit(t *testing.T)` — `Subsessions == []` 是常态：给文案，不留空白。
+- `func TestSubagentPanelSaysUnwiredNotBlank(t *testing.T)` — 没装配读端：说"未装配"，且不排任何命令。
+- `func TestSubagentPanelSurfacesReadFailure(t *testing.T)` — 读失败不是"没有子代理"：错误原文要可见。
+- `func TestSubagentPanelDropsResultFromAnotherSession(t *testing.T)` — 会话切换后旧读数不许画到新会话上。
 
 ### plan.go
 

@@ -23,9 +23,10 @@ import (
 //     否则 convHeight 会把 viewport 撑破。
 
 const (
-	panelNone = ""
-	panelGoal = "goal"
-	panelTeam = "team"
+	panelNone      = ""
+	panelGoal      = "goal"
+	panelTeam      = "team"
+	panelSubagents = "subagents"
 )
 
 // 面板的展示上限：裁决正文按 rune 截断，行数上限防止长团队把对话区挤没。
@@ -43,32 +44,47 @@ const (
 // 面板本身**保留**：它下半段的团队看板（数据源 = Snapshot.Runtime.TeamworkBoard）
 // 是保留下来的能力面（teamwork），而且它现在成了面板的唯一内容——不再需要异步取数。
 
-// handlePanelKey 处理目标/团队面板的按键：Alt+G 目标治理、Alt+T 团队看板、Esc 关闭。
+// handlePanelKey 处理只读面板的按键：Alt+G 目标治理、Alt+T 团队看板、Alt+S 子代理、
+// Esc 关闭；子代理面板打开时 ↑↓ 移动选中行。
 // handled=false 表示该键不属于面板面（调用方按常规继续处理）。
 //
 // 与审批面板的互斥：有待批选择时不打开只读面板——两种面板同屏会让人分不清当前
 // 该按什么键（选择面板的数字键/回车才是那一步的出口）。
 func (model Model) handlePanelKey(message tea.KeyMsg) (bool, tea.Model, tea.Cmd) {
 	key := message.String()
-	if key != "alt+g" && key != "alt+t" {
+	if key != "alt+g" && key != "alt+t" && key != "alt+s" {
 		if key == "esc" && model.panel != panelNone {
 			model.panel = panelNone
 			return true, model, nil
 		}
+		// 子代理面板开着时 ↑↓ 归它（列表选择），不落到输入框历史里。
+		if (key == "up" || key == "down") && model.panel == panelSubagents {
+			delta := 1
+			if key == "up" {
+				delta = -1
+			}
+			return true, model.moveSubagentSelection(delta), nil
+		}
 		return false, model, nil
 	}
 	if model.snapshot.Interaction != nil {
-		model.uiError = "先处理当前待批选择，再打开目标/团队面板"
+		model.uiError = "先处理当前待批选择，再打开目标/团队/子代理面板"
 		return true, model, nil
 	}
-	if (key == "alt+g" && model.panel == panelGoal) || (key == "alt+t" && model.panel == panelTeam) {
+	if (key == "alt+g" && model.panel == panelGoal) || (key == "alt+t" && model.panel == panelTeam) ||
+		(key == "alt+s" && model.panel == panelSubagents) {
 		model.panel = panelNone
 		return true, model, nil
 	}
 	model.uiError = ""
-	if key == "alt+g" {
+	switch key {
+	case "alt+g":
 		model.panel = panelGoal
 		return true, model, nil
+	case "alt+s":
+		// 子代理面板是**驱动读面**：打开就排一次拉取 + 一条刷新节拍（IO 在 Cmd 里）。
+		updated, command := model.openSubagents()
+		return true, updated, command
 	}
 	// Alt+T：打开团队看板。J-1a 之后面板内容全在会话快照里（Runtime.TeamworkBoard），
 	// 因此不再排异步命令——IO 不在 Update 里，也不需要"重新取一次"这个动作。
@@ -93,6 +109,8 @@ func (model Model) panelLines() []string {
 		return model.goalPanelLines()
 	case panelTeam:
 		return model.teamPanelLines()
+	case panelSubagents:
+		return model.subagentPanelLines()
 	default:
 		return nil
 	}

@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/kernel/event"
 )
@@ -47,6 +48,12 @@ type Model struct {
 	// 面板内容全来自会话快照（团队看板在 Snapshot.Runtime.TeamworkBoard），不再有
 	// "异步取回的团队视图"与它的 loading/err 三态。
 	panel string
+	// 子代理读面（subagents.go）：subsessions 是 `execution.subagent_list` 最近一次的
+	// 回执投影（唯一数据源，不缓存旧值），subsessSel 是列表选中行。
+	subsessions    []contracthub.SubsessionSummary
+	subsessSel     int
+	subsessErr     string
+	subsessLoading bool
 	// historyAnchor 是自动翻页的视口守恒锚点（history.go）：请求发出时记下，
 	// 下一页回来后按它平移视口。nil = 没有待守恒的翻页。
 	historyAnchor *historyAnchor
@@ -105,11 +112,32 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		// 的分支。成员表读面与它的发布点（会话团队装配面）都已退场，而团队看板
 		// （teamwork）**在会话快照里**（上面已经重取过快照），所以不再需要一条面板
 		// 专用的重取命令。
+		// 子代理面板开着：事件只当"叫醒"，重读一次板上那份摘要投影（读面是拉）。
+		if refresh := model.subagentRefreshOnEvent(); refresh != nil {
+			if model.snapshot.Chat.Running {
+				return model, tea.Batch(refresh, waitApplicationEvent(model.subscription), tickEvery(3*time.Second))
+			}
+			return model, tea.Batch(refresh, waitApplicationEvent(model.subscription))
+		}
 		if model.snapshot.Chat.Running {
 			return model, tea.Batch(waitApplicationEvent(model.subscription), tickEvery(3*time.Second))
 		}
 		model.queueFocus = false
 		return model, waitApplicationEvent(model.subscription)
+	case subagentListMsg:
+		model = model.applySubagentList(message)
+		model.syncView()
+		return model, nil
+	case subagentTickMsg:
+		// 面板自己的节拍：还开着就再读一次并续拍；关掉即停（不留空转的定时器）。
+		if model.panel != panelSubagents {
+			return model, nil
+		}
+		refresh := model.refreshSubagents()
+		if refresh == nil {
+			return model, nil
+		}
+		return model, tea.Batch(refresh, subagentTickEvery())
 	case tickMsg:
 		model.snapshot = model.deps.Snapshot.Snapshot()
 		model.syncView()

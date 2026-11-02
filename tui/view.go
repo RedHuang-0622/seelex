@@ -292,6 +292,11 @@ func (model Model) renderShortcuts() string {
 	if model.snapshot.Chat.Running {
 		items = []string{"Ctrl+C stop", "Alt+Q queue", "Alt+E effort", "Alt+G goal", "Alt+T team", "Ctrl+Q quit"}
 	}
+	// 子代理读面（Alt+S）只在驱动装配了读端时进快捷键栏：没装配的键不该占位置
+	// （按下去只会得到一行"未装配"）。
+	if hint := subagentHintLine(model); hint != "" {
+		items = append(items, hint)
+	}
 	var builder strings.Builder
 	for index, item := range items {
 		if index > 0 {
