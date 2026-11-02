@@ -10,7 +10,10 @@
 //     索引行与推送帧，不承诺与 `application.Snapshot` 字段一一对应。
 //
 // 纪律（判据写在 `test/driver_imports_test.go`）：
-//  1. 本包只 import 标准库；出现 seelex 内部包就是分层塌了；
+//  1. 本包只 import 标准库 + `contract/hub`；出现**实现包**（application / store /
+//     backend / boot …）就是分层塌了。`contract/hub` 是例外且只是例外：子代理读面
+//     （`subagent.go`）的返回形状就是契约回执本身，理由写在那里；其余端口的 DTO
+//     是本包自己的投影；
 //  2. 端口按 owner 切分，一个端口一个用例组，禁止合成「驱动宽接口」；
 //  3. 端口里不出现 `accepted`=「已经发生」这种假设：回合真实起止只认 `event`
 //     推送里的 `turn.started` / `turn.completed|interrupted|failed`（D16）。

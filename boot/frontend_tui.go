@@ -24,14 +24,14 @@ func startGUI(*application.Service, *assemble.Runtime, string, string, bool) err
 	return fmt.Errorf(`当前二进制未包含 GUI；请使用 go run -tags "gui,desktop,production" . -frontend gui`)
 }
 
-// tuiDependencies 是 TUI 的**驱动装配表**：十个端口，一行一个 owner。
+// tuiDependencies 是 TUI 的**驱动装配表**：一行一个 owner。
 //
-// 六个主端口已经切到线上实现（wi-p4-tui-swap）：Snapshot / History /
-// Interaction / Submission / Lifecycle / Events 的右值是 `*TUIHub`，它背后是
-// `driver/port` + `driver/hubclient`，一条命令一行帧、一次事件一次重取快照。
-// 因此这六行不再认识 `application.*` 的任何 owner。
+// 七个端口已经切到线上实现：六个主端口（wi-p4-tui-swap）加子代理读面
+// （wi-m3-wire），右值都是 `*TUIHub`，它背后是 `driver/port` + `driver/hubclient`，
+// 一条命令一行帧、一次事件一次重取快照。因此这七行不再认识 `application.*` 的
+// 任何 owner。
 //
-// 剩下四行（Completion / Effort / Queue / ToolRecord）**本轮刻意不动**：这四个
+// 剩下四行（Completion / Effort / Queue / ToolRecord）**刻意不动**：这四个
 // 端口还没有任何线上方法（`contract/hub/methods.go` 里驱动侧的 16 个方法常量逐个
 // 对照，没有补全 / 档位 / 队列 / 工具记录的任何一条），切到远端只能给 nil，补全列表 /
 // 档位旋钮 / 队列编辑 / 工具记录看板会同时整块退场——那是可见行为变化，属于
@@ -48,6 +48,7 @@ func tuiDependencies(components componentgraph.Components, hub *TUIHub) tui.Depe
 		History:     hub, // session.history       → 接缝去重后的窗口
 		Queue:       components.Conversation.Queue,
 		ToolRecord:  components.Execution.ToolRecords,
+		Subagents:   hub, // execution.subagent_list → 子代理摘要（Alt+S 面板）
 	}
 }
 

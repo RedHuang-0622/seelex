@@ -33,12 +33,13 @@ import (
 	"sync"
 	"time"
 
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/port"
 	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
-// TUIHubPorts 是 TUI 六个主端口背后的线上方法集：一个端口一个 owner，
+// TUIHubPorts 是 TUI 各端口背后的线上方法集：一个端口一个 owner，
 // 由组合根按"这次连的是哪块板"装配（`DialTUIHub`）。
 type TUIHubPorts struct {
 	Catalog      port.Catalog      // session.list：列会话
@@ -46,6 +47,9 @@ type TUIHubPorts struct {
 	Answers      port.Answers      // interaction.answer：裁决
 	Turns        port.Turns        // turn.on / turn.off：提交与中止
 	Observations port.Observations // observer.register：推送
+	// Subagents 是子代理读面（`execution.subagent_list`）：Alt+S 面板的列表 +
+	// 详情读的是同一份索引投影（wi-m3-wire）。
+	Subagents port.Subagents
 }
 
 // TUIHubOptions 是一次驱动会话的输入。
@@ -62,7 +66,7 @@ type TUIHubOptions struct {
 }
 
 // TUIHub 同时实现 tui.SnapshotReader / EventReader / Submitter /
-// InteractionWriter / TurnStopper / HistoryPager 六个端口。
+// InteractionWriter / TurnStopper / HistoryPager / SubagentLister 七个驱动端口。
 type TUIHub struct {
 	ports TUIHubPorts
 	opts  TUIHubOptions
@@ -93,7 +97,9 @@ type TUIHub struct {
 	lines []string
 }
 
-// tuiHubPorts 只是把"六个端口由同一个类型交出，不多不少"写进编译期。
+// tuiHubPorts 只是把"这些端口由同一个类型交出，不多不少"写进编译期。
+// 子代理读面（`SubagentList`）不在 `tuiHubPorts` 的老清单里，但它是同一个类型
+// 交出的第七个端口，一并钉住：少实现一个方法就编译不过，而不是等用户按到 Alt+S。
 type tuiHubPorts interface {
 	Snapshot() protocol.Snapshot
 	Subscribe(buffer int) event.Subscription
@@ -103,14 +109,15 @@ type tuiHubPorts interface {
 	CancelChat(requestID string) bool
 	LoadMoreHistory(limit int) error
 	LoadLatestHistory() error
+	SubagentList(ctx context.Context, sessionID string) (contracthub.SubagentListResult, error)
 }
 
 var _ tuiHubPorts = (*TUIHub)(nil)
 
-// NewTUIHub 装配一块板上的六个端口。ports 里缺项不是"降级"而是装配错误：
+// NewTUIHub 装配一块板上的各个端口。ports 里缺项不是"降级"而是装配错误：
 // 缺一格的端口只会在用户按到那个键时才炸，那时错误已经离装配现场很远了。
 func NewTUIHub(ports TUIHubPorts, options TUIHubOptions) (*TUIHub, error) {
-	missing := make([]string, 0, 5)
+	missing := make([]string, 0, 6)
 	if ports.Catalog == nil {
 		missing = append(missing, "Catalog(session.list)")
 	}
@@ -125,6 +132,9 @@ func NewTUIHub(ports TUIHubPorts, options TUIHubOptions) (*TUIHub, error) {
 	}
 	if ports.Observations == nil {
 		missing = append(missing, "Observations(observer.register)")
+	}
+	if ports.Subagents == nil {
+		missing = append(missing, "Subagents(execution.subagent_list)")
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("boot: TUI 驱动端口缺装配: %s", strings.Join(missing, ", "))
@@ -442,6 +452,53 @@ func mergeRows(page, older, tail []port.Row) ([]port.Row, int) {
 	merged = append(merged, older...)
 	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
 	return merged, added
+}
+
+// SubagentList 读某个会话名下的子代理摘要（`execution.subagent_list`）。
+//
+// 它是 `tui.SubagentLister` 的线上实现（Alt+S 面板的数据源），三条口径：
+//   - **会话名可以留空**：面板可能在还没取到快照时被打开，空名在这里按
+//     `enterSession` 的同一口径解析（`session.list` → 最近活跃），而不是把空串发给
+//     板子换回一条 `BAD_FRAME`；
+//   - **不缓存**：列表与详情读的是同一份索引投影（进度由
+//     `host.subsession.progress` 维护进摘要），本地再存一份就多一处会漂的副本；
+//   - **错误原样交回**：TUI 要把"板子不在了"与"这个会话没有子代理"画成两种文案
+//     （`tui/subagents.go` 的三态），在这里包一层就会把两个分支压成一个。
+func (h *TUIHub) SubagentList(ctx context.Context, sessionID string) (contracthub.SubagentListResult, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		resolved, err := h.enterSession(ctx)
+		if err != nil {
+			h.logf("✗ execution.subagent_list 无法确定会话: %v", err)
+			return contracthub.SubagentListResult{}, err
+		}
+		sessionID = resolved
+	}
+	h.logf("→ execution.subagent_list session=%s", sessionID)
+	result, err := h.ports.Subagents.SubagentList(ctx, sessionID)
+	if err != nil {
+		h.logf("✗ execution.subagent_list 失败 session=%s: %v", sessionID, err)
+		return contracthub.SubagentListResult{}, err
+	}
+	h.logf("← execution.subagent_list session=%s subsessions=%d [%s]",
+		result.SessionID, len(result.Subsessions), subagentSummaryLine(result.Subsessions))
+	return result, nil
+}
+
+// subagentSummaryLine 把摘要列表压成一行帧日志：sub_id / state / seq 都在，
+// 面板上看到的三格与帧日志里的是同一份读数。
+func subagentSummaryLine(subsessions []contracthub.SubsessionSummary) string {
+	if len(subsessions) == 0 {
+		return "-"
+	}
+	parts := make([]string, 0, len(subsessions))
+	for _, summary := range subsessions {
+		state := strings.TrimSpace(summary.State)
+		if state == "" {
+			state = "未上报"
+		}
+		parts = append(parts, fmt.Sprintf("%s/%s/seq=%d", summary.SubID, state, summary.Seq))
+	}
+	return strings.Join(parts, " ")
 }
 
 // Submit 投一条输入（`turn.on`）。回执只表示受理（D16）——真实起止看 turn.* 事件。

@@ -86,10 +86,11 @@ func DialTUIHub(ctx context.Context, options TUIHubDialOptions) (*hubclient.Clie
 	return client, nil
 }
 
-// TUIHubPortsFromClient 把一条握手完成的驱动连接折成六个端口。
+// TUIHubPortsFromClient 把一条握手完成的驱动连接折成各个端口。
 //
-// 一件事只有一处：`*hubclient.Client` 同时满足五个端口接口（编译期断言在
+// 一件事只有一处：`*hubclient.Client` 同时满足这些端口接口（编译期断言在
 // hubclient 里），装配表按接口交出同一份指针，而不是各造一个包装。
+// 折端口的**唯一**入口就在这里：再加一个入口，就会有两份"哪个端口由谁交"的表。
 func TUIHubPortsFromClient(client *hubclient.Client) TUIHubPorts {
 	return TUIHubPorts{
 		Catalog:      client,
@@ -97,5 +98,6 @@ func TUIHubPortsFromClient(client *hubclient.Client) TUIHubPorts {
 		Answers:      client,
 		Turns:        client,
 		Observations: client,
+		Subagents:    client,
 	}
 }
