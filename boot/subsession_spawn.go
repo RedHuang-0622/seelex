@@ -10,9 +10,16 @@ package boot
 // 四条纪律写在这里，因为它们是这个文件存在的理由：
 //
 //  1. **层数只有一个累加点**（`childEnv`）：父先剔除继承来的同名项，再**显式**写
-//     `本进程层数+1`。绝不"子进程自己 Setenv 再靠默认继承"（m0 文档 §5.2/§5.3）：
+//     "子进程的祖先层数"= `subsessionDepth()` + (本进程是 subsession ? 1 : 0)。
+//     语义是"我有几层 subsession 祖先"（闸的判据是 >= 1 即拒），**不是**"我是第几层"
+//     ——顶层 session 起的子得 0（它自己是第 1 层，祖先 0），subsession 起的孙得 1
+//     （wi-m1d-depth 修的正是这一格；详见 childEnv）。
+//     绝不"子进程自己 Setenv 再靠默认继承"（m0 文档 §5.2/§5.3）：
 //     累加散在两处时，只要有一次实现用 `cmd.Env = []string{...}` 显式构造就漏继承，
 //     而漏继承的表现是"永远第 1 层"——闸静默失效，最坏的失效方向。
+//     **第五道（早拒）**：本进程已是 subsession 时 `Spawn`/`SpawnCommand` 直接报错
+//     （见 start），让父在自己这一侧拿到可归因的错误，而不是一个"立刻退出、只留几行
+//     stderr"的子进程；环境闸仍守着"别人手工设出来的层数"，两道并存。
 //  2. **禁止 `defer os.Unsetenv(SEELEX_SUBSESSION_DEPTH)`**（m0 文档 §5.4）：环境变量
 //     是进程私有的，随进程消亡；父 unset 不影响任何**已启动**的子进程，只会在父自己
 //     下一次 spawn 时把层数算低——那正是"绕过闸"的写法。清理责任在操作系统进程生命周期。
@@ -100,6 +107,15 @@ type SubsessionSpawnerOptions struct {
 	ErrOut io.Writer
 	// Now 可注入（测试用），零值 = time.Now。
 	Now func() time.Time
+
+	// SelfIsSubsession 说明**本进程自己**是不是 subsession（wi-m1d-depth）。
+	//
+	// 层数的语义是"我有几层 subsession 祖先"（`normalizeSessiond` 的判据是 `>= 1` 即拒），
+	// 所以第 1 层 subsession 的**祖先层数是 0**——它的父是 session 角色，不是 subsession。
+	// 于是"子得几层"这件事不能只看环境里的值：还要看本进程自己是不是一层。
+	// 这个事实来自 `SessiondOptions.Role`（装配时就知道），**不从环境变量推测**：
+	// 环境里那一项只回答"我有几层祖先"，回答不了"我自己算不算一层"。
+	SelfIsSubsession bool
 
 	// Parent / Reports 是**父身份与上报口**（wi-m1c-reap）：给了就在装配时接上。
 	//
@@ -317,12 +333,23 @@ func (s *SubsessionSpawner) SpawnCommand(ctx context.Context, params contracthub
 
 // start 是两条入口的公共底：写 spec 临时文件 → exec → 登记 → 上报 spawned。
 func (s *SubsessionSpawner) start(subID, kind string, spec []byte, parent contracthub.UPID, reports SubsessionReports) (*subsessionProcess, error) {
+	// **早拒（belt and braces，wi-m1d-depth）**：本进程已是 subsession 就不再派生。
+	//
+	// 环境闸（normalizeSessiond）也会拒，但它的报错发生在**孩子进程里**——父只看得到
+	// "一个立刻退出、退出码非零的子进程"和几行 stderr，查起来要人去翻子进程的输出。
+	// 早拒让父在**自己这一侧**拿到一条干净、可归因的错误。两道并存，不二选一：
+	// 环境闸守的是"别人手工设出来的层数"，早拒守的是"我们自己的派生面"。
+	if s.opts.SelfIsSubsession {
+		return nil, fmt.Errorf(
+			"boot: subsession 不得再派生（本进程 role=%s）：需要更深的分工请回父会话派生（sub=%s）",
+			SessiondRoleSubsession, subID)
+	}
 	specPath, err := s.writeSpecFile(subID, spec)
 	if err != nil {
 		return nil, err
 	}
 	command := exec.Command(s.opts.Binary, s.argv(subID, kind, specPath)...)
-	command.Env = childEnv(s.opts.Env)
+	command.Env = childEnv(s.opts.Env, s.opts.SelfIsSubsession)
 	// 子进程的正常回显（一行装配读数）不进父的控制台，但**错误必须看得见**：
 	// 起不来的原因（深度闸拒、spec 非法、插件未定义）只在 stderr 上。
 	command.Stdout = nil
@@ -565,17 +592,32 @@ func kindOf(kind workunit.Kind) string {
 
 // childEnv 构造子进程环境：**层数的唯一累加点**（m0 文档 §5.2）。
 //
-// 先剔除继承来的同名项，再显式写 `本进程层数+1`：
-//   - 不剔除会让环境里出现两个同名键，哪个生效取决于平台与顺序（Windows 上先写优先，
-//     Linux 上后写优先）——"同一个父在不同平台起出不同层数"是最难查的一种不一致；
-//   - 不显式写就没有累加点（见文件头第 2 条）。
+// 先剔除继承来的同名项，再显式写"子进程的祖先层数"。
 //
-// 同时剔除委派开关：开关是**顶层装配的选择**，子进程是 subsession，
-// 深度闸（normalizeSessiond）已经拒掉它的任何派生；让它继承只会多一条"看起来能派"的路。
-func childEnv(base []string) []string {
+// **层数的语义（wi-m1d-depth，原来这里写错了）**：`SEELEX_SUBSESSION_DEPTH` 回答的是
+// "本进程有几层 subsession 祖先"，`normalizeSessiond` 的判据是 `>= 1` 即拒（文案里的
+// `depth+1` 才是"第几层"）。所以：
+//   - 顶层 session（祖先 0、自己不是 subsession）→ 子得 **0**：子进程自己是第 1 层
+//     subsession，但它的**祖先**层数是 0，启动必须通过 —— 生产路径能真起 subsession
+//     就靠这一格；
+//   - subsession（祖先 0、自己是 subsession）→ 子得 **1**：孙进程的祖先里有 1 层
+//     → 被 `normalizeSessiond` 拒（"已是第 2 层"），与单层分工（D2）一致。
+//
+// 于是累加不看"环境里是几"一件事，还要看**本进程是不是本身也算一层**——那个事实来自
+// `SubsessionSpawnerOptions.SelfIsSubsession`（装配时由 `role` 决定），不从环境推测。
+//
+// 另两条纪律不变：
+//   - 不剔除继承项会让环境里出现两个同名键，哪个生效取决于平台与顺序（Windows 先写优先，
+//     Linux 后写优先）——"同一个父在不同平台起出不同层数"是最难查的一种不一致；
+//   - 剔除委派开关：开关是**顶层装配的选择**，子进程是 subsession，深度闸已经拒掉它的
+//     任何派生（本文件还有一道早拒）；让它继承只会多一条"看起来能派"的路。
+func childEnv(base []string, selfIsSubsession bool) []string {
 	env := dropEnvKey(base, subsessionDepthEnv)
 	env = dropEnvKey(env, subsessionProcessEnv)
-	depth := subsessionDepth() + 1
+	depth := subsessionDepth()
+	if selfIsSubsession {
+		depth++
+	}
 	return append(env, subsessionDepthEnv+"="+strconv.Itoa(depth))
 }
 

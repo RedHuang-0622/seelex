@@ -151,9 +151,11 @@ func (a *SessiondApp) Serve() error {
 	// 真进程 spawner 注入 Runtime——结果回读属阶段 4，提前打开会把 teammate 派活从
 	// "进程内跑完拿到正文"降级成"起了进程但正文没人读"。
 	// 注入点是**装配层**（这里），不是 backend：起进程是装配知识，执行面只认端口。
-	// 不按 role 分叉：spawn 侧已经把开关从子进程环境里剔除（见 childEnv），所以
-	// subsession 进程拿不到这一项；就算人手给它设上 =1，它起出来的孙进程也会被
-	// 深度闸拒（=2 层）。再在这里加一道 role 判据就是第二道闸。
+	// 装不装**不按 role 分叉**：spawn 侧已经把开关从子进程环境里剔除（见 childEnv），
+	// 所以 subsession 进程拿不到这一项。role 在这里的用途只有一件——告诉 spawner
+	// "本进程自己算不算一层"（SelfIsSubsession）：它决定子进程拿到的祖先层数
+	// （顶层 → 0、subsession → 1），并在 subsession 里让派生**早拒**
+	// （wi-m1d-depth：早拒与环境闸并存，不是替代）。
 	spawner := a.attachSubsessionSpawner(subsessionPortOf(assembly))
 
 	// subsession 的装配面在这里**真的生效**（wi-p2-sub）：插件必须在本进程
@@ -276,7 +278,10 @@ func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable)
 	}
 	spawner, err := NewSubsessionSpawner(SubsessionSpawnerOptions{
 		StorePath: a.opts.StorePath, StateDir: a.opts.StateDir, PipePath: a.opts.PipePath,
-		Out: a.opts.Out, ErrOut: a.opts.ErrOut,
+		// 本进程自己是不是一层：来自 argv 的 --role（装配时就知道），不从环境推测。
+		// 它决定"子进程的祖先层数"要不要 +1（见 childEnv）与派生早拒（见 start）。
+		SelfIsSubsession: a.opts.Role == SessiondRoleSubsession,
+		Out:              a.opts.Out, ErrOut: a.opts.ErrOut,
 	})
 	if err != nil {
 		// 不静默降级成"进程内"：开了开关却起不了进程，"以为已委派"的人必须看得见。

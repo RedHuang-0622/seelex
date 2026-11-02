@@ -7,6 +7,10 @@ package boot
 // 报告自己的 pid、一直活着等父来杀）——判据是 spawner 的机制（argv / spec 文件 /
 // env 累加 / Kill / Wait），不是那个程序自己的语义，所以替身比真 sessiond 更稳
 // （真 sessiond 要连板上的管道，一断链就自己退了，观察窗口不可控）。
+//
+// **但深度闸那条判据必须用真二进制**（wi-m1d-depth）：闸在真 `seelex-sessiond` 的
+// `normalizeSessiond` 里，替身永远"起得来"、证明不了放行。见
+// TestRealSessiondChildPassesDepthGate（现场编 `infra/sessiond`，不是替身）。
 
 import (
 	"context"
@@ -97,11 +101,13 @@ func TestSubsessionSpawnStartsRealProcessAndReapsIt(t *testing.T) {
 		t.Fatal("没配管道时不该带 --pipe-path（子进程自己解析默认值）")
 	}
 
-	// 层数：父是顶层（没有这一项）→ 子得 1，且环境里只有一个同名项。
+	// 层数：父是顶层（不是 subsession）→ 子进程的**祖先层数是 0**
+	// （wi-m1d-depth：它自己是第 1 层 subsession，但它的父是 session 角色），
+	// 且环境里只有一个同名项。写成 1 的话子进程会被自己的深度闸拒——那就是这次的 bug。
 	env := readHelperLines(t, outDir, "env.txt")
 	depthValues := valuesOfKey(env, subsessionDepthEnv)
-	if len(depthValues) != 1 || depthValues[0] != "1" {
-		t.Fatalf("%s 在子进程环境里 = %v，want 恰好一个 \"1\"（唯一累加点：父 0 → 子 1）",
+	if len(depthValues) != 1 || depthValues[0] != "0" {
+		t.Fatalf("%s 在子进程环境里 = %v，want 恰好一个 \"0\"（唯一累加点：顶层 session → 子得 0）",
 			subsessionDepthEnv, depthValues)
 	}
 	if got := valuesOfKey(env, subsessionProcessEnv); len(got) != 0 {
@@ -239,33 +245,42 @@ func TestSubsessionDepthEnvHasOneAccumulationPoint(t *testing.T) {
 		name  string
 		env   string
 		base  []string
+		self  bool
 		want  string
 		count int
 	}{
 		{
-			name: "顶层 → 子得 1", env: "", want: "1", count: 1,
+			// wi-m1d-depth：顶层 session 起的子进程**祖先层数是 0**（它自己是第 1 层，
+			// 但它的父是 session 角色）——这一格就是"生产路径能真起 subsession"。
+			name: "顶层 → 子得 0", env: "", self: false, want: "0", count: 1,
 			base: []string{"PATH=/bin", subsessionDepthEnv + "=7"},
 		},
 		{
-			name: "第 1 层 → 孙得 2", env: "1", want: "2", count: 1,
+			// subsession 起的孙进程祖先层数是 1 → 被 normalizeSessiond 拒（"第 2 层"）。
+			name: "subsession → 子得 1", env: "", self: true, want: "1", count: 1,
 			base: []string{"PATH=/bin"},
 		},
 		{
-			name: "脏值 → 保守算第 1 层，子得 2", env: "abc", want: "2", count: 1,
+			// 已经带着祖先层数的进程（生产路径上不该出现）：累加仍然只发生一次。
+			name: "祖先 1 且自己是 subsession → 子得 2", env: "1", self: true, want: "2", count: 1,
 			base: []string{"PATH=/bin"},
 		},
 		{
-			name: "同名项大小写不同也要被剔除", env: "0", want: "1", count: 1,
+			name: "脏值 → 保守算第 1 层，子得 1", env: "abc", self: false, want: "1", count: 1,
+			base: []string{"PATH=/bin"},
+		},
+		{
+			name: "同名项大小写不同也要被剔除", env: "0", self: false, want: "0", count: 1,
 			base: []string{"path=/bin", "seelex_subsession_depth=9", subsessionProcessEnv + "=1"},
 		},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Setenv(subsessionDepthEnv, testCase.env)
-			env := childEnv(testCase.base)
+			env := childEnv(testCase.base, testCase.self)
 			values := valuesOfKey(env, subsessionDepthEnv)
 			if len(values) != testCase.count || values[0] != testCase.want {
-				t.Fatalf("%s = %v，want 恰好一个 %q（剔除继承项 + 显式写本进程层数+1）",
+				t.Fatalf("%s = %v，want 恰好一个 %q（剔除继承项 + 显式写子进程的祖先层数）",
 					subsessionDepthEnv, values, testCase.want)
 			}
 			if got := valuesOfKey(env, subsessionProcessEnv); len(got) != 0 {
@@ -273,6 +288,213 @@ func TestSubsessionDepthEnvHasOneAccumulationPoint(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ---------------------------------------------------------------------------
+// 判据 1b（wi-m1d-depth）：早拒 —— 本进程已是 subsession 时不许再派生
+// ---------------------------------------------------------------------------
+
+// TestSpawnRefusedWhenSelfIsSubsession 钉住 start 里的**早拒**：环境闸的报错发生在
+// 孩子进程里（父只看得到一个立刻退出、只留几行 stderr 的子进程），早拒让父在自己
+// 这一侧就拿到一条可归因的错误。
+//
+// 判据三件：① 两条入口都返回错误且文案点名原因与出口；② **没有**起出任何进程
+// （登记簿为 0）；③ 没有留下 spec 临时文件（早拒发生在写盘之前）。
+func TestSpawnRefusedWhenSelfIsSubsession(t *testing.T) {
+	helper := buildSubsessionHelper(t)
+	stateDir := t.TempDir()
+	outDir := t.TempDir()
+	spawner := newTestSpawner(t, SubsessionSpawnerOptions{
+		Binary: helper, StorePath: filepath.Join(t.TempDir(), "sessions"), StateDir: stateDir,
+		Env:              append(os.Environ(), "SEELEX_TEST_SUBSESSION_OUT="+outDir),
+		SelfIsSubsession: true,
+	})
+	parent := contracthub.UPID{
+		SessionID: "sess-parent", Epoch: 2, PID: os.Getpid(), StartedAt: time.Now().UTC(),
+	}.Normalize()
+	spawner.attach(parent, &recordingSubsessionReports{})
+
+	_, err := spawner.Spawn(context.Background(), workunit.SubsessionSpawnRequest{
+		ParentSessionID: "sess-parent", SubSessionID: "impl-wi-9",
+		Kind: workunit.KindTeammate, RoleName: "impl",
+		Member: dto.TeamMember{RoleName: "impl"},
+	})
+	requireDeriveRefusal(t, "Spawn", err)
+
+	_, cmdErr := spawner.SpawnCommand(context.Background(), contracthub.HostSubsessionSpawnParams{
+		SessionID: "sess-parent", SubSessionID: "impl-wi-10", Kind: SessiondKindTeammate,
+		RoleName: "impl", Spec: []byte(`{"role_name":"impl"}`),
+	})
+	requireDeriveRefusal(t, "SpawnCommand", cmdErr)
+
+	if got := spawner.Live(); got != 0 {
+		t.Fatalf("早拒必须发生在起进程之前：登记簿 = %d，want 0", got)
+	}
+	specDir := filepath.Join(stateDir, subsessionSpecDirName)
+	if entries, readErr := os.ReadDir(specDir); readErr == nil && len(entries) > 0 {
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		t.Fatalf("早拒不该写 spec 临时文件，实际留下 %v（早拒必须在写盘之前）", names)
+	}
+}
+
+// requireDeriveRefusal 断言"派生被拒"这条错误：文案必须点名原因与出口，而不是一句泛泛的失败。
+func requireDeriveRefusal(t *testing.T, entry string, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("%s 在 subsession 里必须报错拒绝（单层分工：D2）", entry)
+	}
+	for _, want := range []string{"不得再派生", "回父会话派生"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s 的拒绕文案缺少 %q：%v", entry, want, err)
+		}
+	}
+	t.Logf("%s 早拒文案：%v", entry, err)
+}
+
+// ---------------------------------------------------------------------------
+// 判据 1c（wi-m1d-depth）：**真 seelex-sessiond** 在顶层会话下起得来，不因深度闸退出
+// ---------------------------------------------------------------------------
+
+// TestRealSessiondChildPassesDepthGate 用**真二进制**（现场编 `infra/sessiond`，不是替身）
+// 走一遍生产路径：顶层 session 装配 spawner → Spawn → 子进程真启动、真活着、stderr 里
+// **没有**闸门报错。
+//
+// 为什么非要有这一条：替身永远"起得来"，它证明不了深度闸放行——闸在真
+// `seelex-sessiond` 的 `normalizeSessiond` 里。wi-m1d-depth 这个 bug 的表现正是
+// "顶层起的子进程拿到 1 → 启动即被自己的闸拒"，替身用例全程绿灯也发现不了。
+func TestRealSessiondChildPassesDepthGate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("真二进制用例：-short 下跳过（编 seelex-sessiond 要几秒）")
+	}
+	binary := buildRealSessiond(t)
+	stateDir := t.TempDir()
+	storePath := filepath.Join(t.TempDir(), "sessions")
+	if err := os.MkdirAll(storePath, 0o700); err != nil {
+		t.Fatalf("建 store 目录失败: %v", err)
+	}
+	var outBuf, errBuf syncBuffer
+	spawner := newTestSpawner(t, SubsessionSpawnerOptions{
+		Binary: binary, StorePath: storePath, StateDir: stateDir,
+		// 真 sessiond 的装配面要求"责任链上至少有一个插件根"（零插件它会自己退出，
+		// 那是装配依赖缺失、不是深度闸）：显式把仓库的 plugins/ 指给它，免把
+		// "环境里没插件"读成"闸放行了但进程还是死了"。
+		Env: append(os.Environ(), "SEELEX_PLUGINS="+repoPluginsDir(t)),
+		// 父侧回显一起收进缓冲：子进程的 stderr 与父的告警都在这一份文本里。
+		Out: &outBuf, ErrOut: &errBuf,
+	})
+	parent := contracthub.UPID{
+		SessionID: "sess-main", Epoch: 1, PID: os.Getpid(), StartedAt: time.Now().UTC(),
+	}.Normalize()
+	spawner.attach(parent, &recordingSubsessionReports{})
+
+	process, err := spawner.Spawn(context.Background(), workunit.SubsessionSpawnRequest{
+		ParentSessionID: "sess-main", SubSessionID: "impl-real-1",
+		Kind: workunit.KindSubagent, RoleName: "impl",
+		Member: dto.TeamMember{RoleName: "impl"},
+	})
+	if err != nil {
+		t.Fatalf("Spawn 真 sessiond 失败: %v", err)
+	}
+	pid := process.PID()
+	defer func() {
+		_ = process.Kill("用例收尾")
+		exit := process.Wait()
+		t.Logf("真 sessiond 子进程收尸读数：pid=%d exit=%d err=%v", exit.PID, exit.ExitCode, exit.Err)
+	}()
+
+	// 真 sessiond 起来后要读 spec、装装配、连板：给它一段稳定的观察窗口。
+	time.Sleep(3 * time.Second)
+	stderr := errBuf.String()
+	alive, rows := processTableHasPID(t, pid)
+	t.Logf("子进程 stderr（原样）：\n%s\n进程存活读数：alive=%v\n%s", stderr, alive, rows)
+
+	// 闸门文案直接用 `normalizeSessiond` 的原话（boot/sessiond.go，一字不改）当判据。
+	for _, gateText := range []string{"不得再嵌套", "需要更深的分工请回父会话派生"} {
+		if strings.Contains(stderr, gateText) {
+			t.Fatalf("真 sessiond 子进程被深度闸拒了（childEnv 又把层数加多了）：含 %q\nstderr:\n%s",
+				gateText, stderr)
+		}
+	}
+	if !alive {
+		t.Fatalf("真 sessiond 子进程没在跑（pid=%d）：stderr 无闸门报错但进程已退出，需要人看退出原因\nstderr:\n%s\n%s",
+			pid, stderr, rows)
+	}
+	// 父侧"子进程已起"那一行是同一事实的父视角。
+	if !strings.Contains(outBuf.String(), "子进程已起：sub=impl-real-1") {
+		t.Fatalf("父侧没有落下起进程的回显：\n%s", outBuf.String())
+	}
+}
+
+var (
+	realSessiondOnce sync.Once
+	realSessiondPath string
+	realSessiondErr  error
+)
+
+// buildRealSessiond 现场编 `infra/sessiond`（整个包只编一次）。
+//
+// 用 `go build <import path>` 而不是拼相对输出路径：测试的 cwd 是 boot/，包路径形式
+// 由模块解析、与 cwd 无关。编不出来就如实跳过（环境不支持时别假装通过）。
+func buildRealSessiond(t *testing.T) string {
+	t.Helper()
+	realSessiondOnce.Do(func() {
+		goBin, err := exec.LookPath("go")
+		if err != nil {
+			realSessiondErr = fmt.Errorf("找不到 go 命令: %w", err)
+			return
+		}
+		out := filepath.Join(os.TempDir(),
+			fmt.Sprintf("seelex-sessiond-realtest-%d%s", os.Getpid(), exeSuffix()))
+		command := exec.Command(goBin, "build", "-o", out, "github.com/RedHuang-0622/seelex/infra/sessiond")
+		command.Env = append(os.Environ(), "GO111MODULE=on", "GOWORK=off", "GOFLAGS=")
+		if output, buildErr := command.CombinedOutput(); buildErr != nil {
+			realSessiondErr = fmt.Errorf("go build infra/sessiond 失败: %w\n%s", buildErr, output)
+			return
+		}
+		realSessiondPath = out
+	})
+	if realSessiondErr != nil {
+		t.Skipf("编不出真 seelex-sessiond（%v）：本用例要真二进制，环境不支持时如实跳过", realSessiondErr)
+	}
+	return realSessiondPath
+}
+
+// repoPluginsDir 找仓库的 plugins/ 根（本包目录 boot/ → ../plugins）。
+//
+// 找不到就跳过用例：真 sessiond 没有插件根会自己退出，那样"进程活着"这条判据
+// 会拿一个装配缺失去冤枉深度闸。
+func repoPluginsDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.Abs(filepath.Join("..", "plugins"))
+	if err != nil {
+		t.Skipf("解析仓库 plugins/ 目录失败（%v）", err)
+	}
+	if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
+		t.Skipf("仓库 plugins/ 目录不可用（%s）：真 sessiond 需要插件根", dir)
+	}
+	return dir
+}
+
+// syncBuffer 是并发安全的 writer：父侧回显与子进程的 stderr 由不同 goroutine 写，
+// 用例读的时候必须加锁（不加就是数据竞争，`-race` 下直接失败）。
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // ---------------------------------------------------------------------------
