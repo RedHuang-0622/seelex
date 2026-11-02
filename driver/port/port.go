@@ -1,26 +1,31 @@
 // Package port 是**驱动层**的端口声明：一个驱动（TUI / GUI / bot / debug）要
-// 「看板子上的会话」所需的最小面，形状只由线上的 `contract/hub` 帧决定。
+// 「看板子上的会话」以及「走本地 owner」所需的面，**一个概念只有一处声明**。
 //
-// 为什么单独成包（而不是把 `tui.Dependencies` 搬过来）：
-//   - `tui.Dependencies` 的十个端口引用 `application.Snapshot` /
+// 为什么单独成包（而不是把 `tui.Dependencies` / `gui.Dependencies` 各留一份）：
+//   - 两个前端原本各自声明同形接口，各自引用 `application.Snapshot` /
 //     `application.Subscription` 等**进程内共享类型**，这些类型所在的包会把
 //     `store/*`、`backend/engine/*`、`application/assembly` 整张图拖进驱动二进制
-//     （`go list -deps ./tui` 实测可见）。驱动一旦连上板子，就不该再有引擎。
-//   - 所以这里的 DTO 是一份**只读投影**：字段够驱动渲染与判定用，来源是板的
-//     索引行与推送帧，不承诺与 `application.Snapshot` 字段一一对应。
+//     （`go list -deps ./tui` 实测可见）。驱动一旦连上板子，就不该再有引擎；
+//   - 声明搬家（W1 lift & shift）之后，两个前端只做再导出，签名逐字同一份。
 //
 // 纪律（判据写在 `test/driver_imports_test.go`）：
-//  1. 本包只 import 标准库 + `contract/hub`；出现**实现包**（application / store /
-//     backend / boot …）就是分层塌了。`contract/hub` 是例外且只是例外：子代理读面
-//     （`subagent.go`）的返回形状就是契约回执本身，理由写在那里；其余端口的 DTO
-//     是本包自己的投影；
-//  2. 端口按 owner 切分，一个端口一个用例组，禁止合成「驱动宽接口」；
+//  1. 本包只 import 标准库 + `contract/*`（`contract/hub` 是线上方法表与协议回执，
+//     `contract/protocol` / `contract/dto` 是端口签名里那些 DTO 的**真身**）；出现
+//     **实现包**（application / store / backend / boot / kernel / middle …）就是分层塌了
+//     ——注意 `kernel/event.Subscription` 因此进不来，`Subscribe*` 三条要接板侧
+//     observer 通道才能过界（WORK-PLAN W2）；
+//  2. 端口按 owner / unit 切分，一个端口一个用例组，禁止合成「驱动宽接口」；
 //  3. 端口里不出现 `accepted`=「已经发生」这种假设：回合真实起止只认 `event`
-//     推送里的 `turn.started` / `turn.completed|interrupted|failed`（D16）。
+//     推送里的 `turn.started` / `turn.completed|interrupted|failed`（D16）；
+//  4. **两类类型并存，别混**：本包早期的端口用自造投影（`Snapshot` / `Row` / `Window`，
+//     见 `read.go`，为了砍掉驱动用不到的字段）；W1 lift & shift 搬过来的端口直接用
+//     `contract/protocol` / `contract/dto` 的真身（它们本来就是 `application.*` 的别名
+//     所指）。判定顺序：能直接用契约真身就不要再刻投影——投影只会多一份要同步的形状。
+//     `port.Snapshot`（投影，一屏）与 `protocol.Snapshot`（真身，整份）同名不同物，
+//     各自的注释里写清了这一点。
 //
-// 尚未有线上方法的端口（快照 / 历史翻页 / 补全 / 审批裁决 / 档位 / 队列 / 工具
-// 记录）**故意不在这里声明**：契约里没有方法就先声明接口，等于给第二个真相留
-// 门。缺口清单与补法见 `docs/2026-11-02-driver-remote-ports/README.md`。
+// W1 之后，`gui/dependencies.go` 与 `tui/dependencies.go` 里**没有**自己的端口声明了
+// （只剩两条因 `kernel/event` 与"窄投影"而暂留），三方前端共用这一份。
 package port
 
 import (

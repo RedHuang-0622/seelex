@@ -49,6 +49,13 @@ func (*queueFakeApp) Suggestions(string) []dto.Suggestion {
 }
 func (*queueFakeApp) Resolve(context.Context, string, string) error { return nil }
 func (*queueFakeApp) SwitchEffort(string) error                     { return nil }
+func (*queueFakeApp) SetFullAccess(bool) bool                       { return true }
+func (*queueFakeApp) SetPermissionTier(string) (string, error)      { return "", nil }
+func (*queueFakeApp) SetReasoningEffort(string) error               { return nil }
+func (*queueFakeApp) SetLoopLimit(int) error                        { return nil }
+func (*queueFakeApp) SetSessionReleaseWindow(int) (int, error)      { return 0, nil }
+func (*queueFakeApp) SessionReleaseWindow() int                     { return 0 }
+func (*queueFakeApp) SwitchPlugin(context.Context, string) error    { return nil }
 func (*queueFakeApp) LoadMoreHistory(int) error                     { return nil }
 func (*queueFakeApp) LoadLatestHistory() error                      { return nil }
 func (app *queueFakeApp) ReorderQueuedInput(_ string, from, to int) error {

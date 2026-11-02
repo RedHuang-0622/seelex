@@ -1,0 +1,94 @@
+package port
+
+// session.go —— 会话的生命周期与驻留读面（owner：`application/session/*`；
+// 板侧 unit：sessionunit）。
+//
+// 这里放的八个接口**各自属于一个 owner**：草稿入口、恢复、分叉、删除、归档、展示
+// 元数据、目录读面、快照读数。它们**不能**被合成一个端口：没有哪个组件同时拥有
+// 这八件事，合成后的接口只能由一个转发层满足，而转发层不拥有判据（plan §6 的反模式）。
+//
+// 命名纪律（与板侧协议名对得上，读的人不至于要猜）：
+//
+//	port.DraftStarter     → session.create
+//	port.SessionResumer   → session.resume
+//	port.SessionForker    → session.fork
+//	port.SessionDeleter   → session.delete
+//	port.SessionArchiver  → session.archive
+//	port.SessionMetaWriter→ session.meta
+//	port.SessionCatalog   → session.list / session.snapshot / session.history
+//	port.ViewSnapshot     → session.snapshot（渲染基线的整份读数）
+//
+// 形状来源：`gui/dependencies.go` 的同名接口（D2）；`application.*` 一律换回
+// `contract/protocol` / `contract/dto` 的真身（别名关系见 `application/application.go`）。
+
+import (
+	"context"
+
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+)
+
+// ViewSnapshot 是当前视图会话的快照读数（唯一 owner：`application/session/viewstate`
+// 的 SnapshotApplication）。
+//
+// 快照是渲染层的唯一权威基线：状态、会话目录、运行期投影都在这一份里。owner 负责
+// 深拷贝与"应用态补充"（状态行、草稿行、目录富化）的加锁顺序，端口只声明"读它"，
+// 不拼第二份视图。
+//
+// 注意与 `port.Snapshot`（本包 `read.go` 的线上投影）的区别：那一个是**驱动渲染
+// 需要的最小一屏**，来自板上帧；这一个是**进程内视图状态的整份快照**，只在
+// 本地（mono）形态下由 owner 直接交出来。两者同名不同物，跨进程面只认前者。
+type ViewSnapshot interface {
+	Snapshot() protocol.Snapshot
+}
+
+// SessionCatalog 是会话目录/记录读面与目录收敛等待（唯一 owner：
+// `application/session/query` 的 Application）。
+//
+// 五条读法都只读持久化事实（不要求目标会话驻留）：目录、单会话快照、事件日志
+// 区间、用户输入索引，以及"会改目录的命令返回前等一轮覆盖本次变更的刷新"。
+//
+// `WaitCatalogRefresh` 是**装配内部等待**（plan §1 第 9 行判定：不过界）：它等的是
+// 本进程的目录收敛，跨进程之后没有对应语义，所以它只在本地面成立。
+type SessionCatalog interface {
+	ListSessions() []protocol.SessionInfo
+	SnapshotOf(sessionID string) (protocol.SessionSnapshot, error)
+	GetSessionTranscript(sessionID string, fromSeq, toSeq uint64) ([]protocol.TranscriptEvent, error)
+	SessionInputIndex(sessionID string) (protocol.SessionInputIndex, error)
+	WaitCatalogRefresh(ctx context.Context) error
+}
+
+// DraftStarter 进入新草稿会话（唯一 owner：`application/session` 的
+// DraftEntryApplication）。草稿早分配 SID、旧会话收尾都在 owner 里。
+type DraftStarter interface {
+	Begin() error
+}
+
+// SessionResumer 把视图切到某个已存在会话（唯一 owner：`application/session`
+// 的 ResumeApplication）：hot / restoring / cold 三条分支的选择在 owner 里。
+type SessionResumer interface {
+	Resume(sessionID string) error
+}
+
+// SessionForker 从父会话最新完整轮次分叉（唯一 owner：`application/session`
+// 的 ForkApplication）。
+type SessionForker interface {
+	ForkLatest(parentID string) (string, error)
+}
+
+// SessionDeleter 删除一条会话记录并释放驻留资源（唯一 owner：
+// `application/session` 的 DeleteApplication）。
+type SessionDeleter interface {
+	Delete(sessionID string) error
+}
+
+// SessionArchiver 归档一条会话（唯一 owner：`application/session` 的
+// ArchiveApplication）；运行中/待批的拒绝判据在 owner 里。
+type SessionArchiver interface {
+	Archive(sessionID string) error
+}
+
+// SessionMetaWriter 写会话展示元数据（唯一 owner：`application/session` 的
+// MetaApplication）：置顶/别名/排序位，随会话目录下发。
+type SessionMetaWriter interface {
+	SetSessionMeta(sessionID string, meta protocol.SessionMeta) error
+}

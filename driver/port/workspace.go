@@ -1,0 +1,50 @@
+package port
+
+// workspace.go —— 工作区与项目环境面（owner：`application/workspace`；板侧 unit：workspaceunit）。
+//
+// 两个接口按**读写分界**切，不按"界面上哪一屏"切：读面（`WorkspaceCatalog`）是
+// 纯查询，写面（`WorkspaceActions`）会改仓库文件。跨进程之后这条分界就是权限边界
+// （plan §1 第 28 行：读面可搬，写面**受限搬**——板侧必须校验权限档 + 审计）。
+//
+// 聚合方式照 plan §3：`workspace.read{op: envs|tree|file|diff|git_log|repos|changes|commit}`
+// 一条、`workspace.write{op: create|bind|write_file}` 一条。18 个方法 ≠ 18 条协议。
+//
+// 形状来源：`gui/dependencies.go` 的同名接口（D2）。
+
+import (
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+)
+
+// WorkspaceCatalog 是项目环境与工作区查询面（唯一 owner：
+// `application/workspace.Application`）。
+type WorkspaceCatalog interface {
+	WorkspaceEnvironments(projectID string) ([]protocol.WorkspaceEnvironmentInfo, string, error)
+	SetWorkspaceEnvironment(projectID, name string, change protocol.WorkspaceEnvironmentChange) (protocol.WorkspaceEnvironmentInfo, error)
+	DeleteWorkspaceEnvironment(projectID, name string) error
+	SetDefaultWorkspaceEnvironment(projectID, name string) error
+	WorkspaceGitRepos() (dto.GitReposResult, error)
+	GitLog(repo string, limit int) (dto.GitLogResult, error)
+	Changes(repo string, limit int) (dto.WorkspaceChangesResult, error)
+	// Diff 按路径拉只读 unified diff（证据面；元数据面 Changes 永远不带补丁）。
+	Diff(repo string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error)
+	CommitDetail(repo, hash string, limit int) (dto.GitCommitDetail, error)
+	CommitFileContent(repo, hash, relPath string, limit int64) (dto.FileContent, error)
+	CreateWorkspaces(requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error)
+}
+
+// WorkspaceActions 是工作区绑定、树与文件写面（唯一 owner：
+// `application/workspace/switch.UseCase`）。
+//
+// 写面三条（Create/Bind/WriteFile）跨进程后**必须**带权限档校验与审计留痕：
+// 端口只声明形状，判据在板侧 unit（C6：hub 是网关，但"网关"不等于"不做权限判断"
+// ——权限判断属于板侧策略面，不属于前端）。
+type WorkspaceActions interface {
+	CreateWorkspace(name, rootPath, gitRemote string) error
+	BindWorkspace(workspaceID string) error
+	UnbindWorkspace()
+	Tree(relPath string, depth int) (dto.TreeListing, error)
+	FileCount() (dto.TreeCount, error)
+	FileContent(relPath string, limit int64) (dto.FileContent, error)
+	WriteFile(relPath, content string) (dto.FileWriteResult, error)
+}

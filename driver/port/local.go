@@ -1,0 +1,49 @@
+package port
+
+// local.go —— **永不过界**的四格（plan §1 判定：Completion / Submitter / Prompts / PerfReader）。
+//
+// 它们仍然住在 `driver/port`，理由只有一个：**一个概念只有一处声明**。前端本地形态
+// （mono）需要这四个面，跨进程形态不需要——把声明留在各前端包里会立刻长出第二份
+// 同形接口（plan §6 的反模式：任何一个前端在自己的包内再声明一遍同形接口）。
+//
+// 不过界的理由逐条（plan §1 第 5/17/20/21 行）：
+//
+//	Completion  → 本地输入补全；缺则面板自述（边缘）
+//	Submitter   → "当前视图会话"是**前端本地状态**，解析留在前端
+//	Prompts     → 私有指令前缀，不得下发给任何其它设备
+//	PerfReader  → 本机进程指标；别的设备该读它自己那台
+//
+// 因此板侧不会有这四个 unit，协议里也不会出现对应方法——它们的存在不构成"漏搬"。
+//
+// 形状来源：`gui/dependencies.go` 的同名接口（D2）；`application.Suggestion` /
+// `application.PromptLayer` 换回 `contract/dto` 的真身。
+
+import (
+	"context"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+)
+
+// Completion 是 composer 输入补全面（唯一 owner：`application/input` 的 Application）。
+type Completion interface {
+	Suggestions(value string) []dto.Suggestion
+}
+
+// Submitter 把一条输入提交给当前视图会话（唯一 owner：`application/input` 的
+// SubmissionApplication）。
+type Submitter interface {
+	Submit(ctx context.Context, text string) error
+}
+
+// Prompts 是 prompt 前缀层读数（唯一 owner：`application/prompt` 的
+// PromptStack）。层内容不进快照（轨迹视图单独拉取，避免私有指令泄漏）。
+type Prompts interface {
+	Layers() []dto.PromptLayer
+}
+
+// PerfReader 是进程性能读数（唯一 owner：`application/observability` 的
+// PerfApplication）：无内容指标，进不了会话快照。
+type PerfReader interface {
+	PerfStats() protocol.PerfStats
+}

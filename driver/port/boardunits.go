@@ -1,0 +1,63 @@
+package port
+
+// boardunits.go —— 板侧只读/小写面的四个 unit 端口，一个 unit 一个接口。
+//
+// 放在同一个文件而不是四个文件，是因为它们**各自只有一个动作面、几行**：拆开只会
+// 制造四个只有 import 与注释的壳（审美规则：可删性）。板侧 unit 的归属仍是一对一的：
+//
+//	ToolRecords   → toolrecordunit（tool_record.board）
+//	Subagents     → subagentunit  （已在 subagent.go：execution.subagent_list）
+//	ScheduledTasks→ scheduleunit  （schedule.list / schedule.edit）
+//	WorkItems     → workitemunit  （work_item.board / work_item.write）
+//	References    → referenceunit （reference.tool_result）
+//	RoleSessionReader → roleunit  （role_session.read）
+//
+// 形状来源：`gui/dependencies.go` 的同名接口（D2）。
+
+import (
+	"context"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+)
+
+// ToolRecords 是工具台账看板与开关面（唯一 owner：
+// `application/execution/toolrecord.Application`）。
+//
+// `Enabled` / `SetEnabled` 是**边缘**能力（plan §4：台账面板退场不影响其余功能），
+// `Board` 是它的读面；两者同属一个 owner，因此同接口——但装配处必须按边缘处理，
+// 缺装配时面板自述原因，不许静默空表。
+type ToolRecords interface {
+	Board() protocol.ToolRecordBoard
+	Enabled() bool
+	SetEnabled(enabled bool) (bool, error)
+}
+
+// ScheduledTasks 是定时任务增改删面（唯一 owner：
+// `application/admin/scheduler.SchedulerApplication`）。
+type ScheduledTasks interface {
+	ScheduleTask(ctx context.Context, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error)
+	UpdateScheduledTask(ctx context.Context, id string, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error)
+	CancelScheduledTask(id string) error
+}
+
+// WorkItems 是工作项、teammate 与会话实时投影面（唯一 owner：
+// `application/execution.WorkItemApplication`）。
+type WorkItems interface {
+	WorkItemExecution(ctx context.Context, mainSessionID, itemID string, page dto.ConversationViewRequest) (dto.WorkItemExecutionView, error)
+	TeammateInspection(ctx context.Context, mainSessionID, role string) (dto.TeammateInspectionView, error)
+	SessionLive(sessionID string) dto.TeammateSessionLiveView
+	SessionPage(sessionID string, offset, limit int) dto.TeammateSessionLiveView
+	UpdateWorkItemStatus(id, status string) error
+}
+
+// References 是工具结果引用读面（唯一 owner：`application/reference.Application`）。
+type References interface {
+	ToolResultContent(resultRef string, offset, limit int) (protocol.ToolResultPage, error)
+}
+
+// RoleSessionReader 是角色会话只读观察面（唯一 owner：装配后的
+// `contract.RoleSessionsPort`）。
+type RoleSessionReader interface {
+	RoleSnapshot(mainSessionID, roleName, roleSessionID string) (dto.RoleSnapshot, error)
+}
