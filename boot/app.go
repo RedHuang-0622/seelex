@@ -117,6 +117,16 @@ func Run(opts Options) (*App, error) {
 	if frontend == "gui" && !guiAvailable() {
 		return nil, boot.fail(fmt.Errorf(`当前二进制未包含 GUI；请使用 go run -tags "gui,desktop,production" . -frontend gui`))
 	}
+	// 拓扑形态先校验（词表 + 是否接线）**再装配**：不为了说一句"还没接线"去装配
+	// 一整个引擎——那既慢，也会在日志里留下"看起来启动过"的假现场。
+	topology, topologyErr := ParseTopology(flags.Topology)
+	if topologyErr != nil {
+		return nil, boot.fail(topologyErr)
+	}
+	flags.Topology = string(topology)
+	if topology == TopologySplit {
+		return nil, boot.fail(splitNotWired(frontend))
+	}
 	mode, err := startup.ParsePermissionMode(flags.PermissionMode)
 	if err != nil {
 		return nil, boot.fail(fmt.Errorf("权限模式无效: %w", err))

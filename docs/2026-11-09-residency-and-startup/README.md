@@ -1,7 +1,7 @@
 # 三域常驻与启动编排（Residency & Startup）开发文档
 
-> 状态：**P0 已收口**（`host.heartbeat` 带 phase、`observer.register` 带 pid/build_id、
-> `board.state` 带 `hosts[]/frontends[]`、常驻编排面 import 门禁已扩；判据原文见 §5）。
+> 状态：**P0 已收口 / P1 部分收口**（P1 落了 DialDriver + DriverPorts + Supervisor 与
+> 进程级判据；GUI 本体仍是 mono，R1/R2 的 GUI 版本未通过——见 §5 P1 的"未收口的一块"）。
 > 本文只写口径、改动面与判据，不含实现细节。
 > 目标读者：接手的开发者 / teammate。任何一行与代码不符时，**以代码为准并回来改本文**。
 > 上游文档：`docs/2026-11-08-subsession-isolation/HANDOFF.md`（目标拓扑）、
@@ -253,10 +253,50 @@ seelex（启动器 / supervisor，仅编排，不含业务）
   `session_ids` —— 于是驱动侧按会话过滤**从未生效**，`frontends[].session_ids` 目前
   只能是空。本阶段不动它（P0 的承诺是不改行为），登记为遗留风险 R-1（见 §6）。
 
-- [ ] **P1 · 会话脱离前端（行为改，最大一步）**
+- [~] **P1 · 会话脱离前端（行为改，最大一步）** —— **部分收口**
   `DialDriver` + `DriverPorts` + `Supervisor.Ensure`；GUI 先以 `-topology=split` 跑通"前端是驱动"。
   判据：R1 — kill 掉 `seelex_gui.exe`，会话 pid 不变；重开 GUI 直接 resume 到同一回合。
   回滚：`-topology=mono` 保留一版（P3 才删）。
+
+  **已落地**：
+  - `boot/tui_dial.go`：`DialDriver(ctx, DriverDialOptions)` 成为**唯一**拨号点，
+    `DialTUIHub`/`TUIHubDialOptions` 保留为薄包装（同一函数，不是第二条路径）。
+  - `boot/driver_ports.go`（新增）：形态无关的 `DriverPorts`（Catalog/Reads/Answers/
+    Turns/Observations/Subagents + `Complete()`），`DriverPortsFromClient` 是唯一的
+    折端口入口；`TUIHubPortsFromClient` 只剩一层字段搬运。
+  - `boot/residency.go`（新增）：`Supervisor` 的 `EnsureHub`（发现 → hello 探测 →
+    拉起；锁占用但探不通就 `ErrHubContended`，**不硬起第二个**）、`EnsureHost`
+    （拉 `--role=session` 的 sessiond 并等它出现在 `board.state.hosts[]`）、
+    `ShutdownCascade(ctx, mode, timeout)`（host → hub，每步有界，超时才 kill 且留痕）。
+  - `-topology=mono|split`（`internal/startup/flags.go` + `boot/app.go` 装配前校验）；
+    `split` 目前**显式拒绝**并点名缺什么（`splitNotWired`）——不静默按 mono 跑。
+  - `test/residency_lifecycle_test.go`（新增，进程级）：真起 hub + sessiond +
+    一个驱动连接。
+
+  **判据原文**：
+
+  ```text
+  > $env:SEELEX_PROCESS_TEST=1; go test ./test/ -run TestResidencyLifecycle -count=1 -v
+  采样 ①（split 起）：hub pid=25048，会话宿主 pid=18452
+  [hub] host.register ok: session=s-residency-lifecycle epoch=1 pid=18452 takeover=false
+  采样 ②（kill 前端 after Close）：驱动连接已断
+  采样 ② 复核：会话 pid 仍为 18452，hub pid 仍为 25048
+  采样 ③（级联收尾后）：hub pid=25048 与会话宿主 pid=18452 都已消失
+  --- PASS: TestResidencyLifecycleSessionSurvivesDriverDeath (16.94s)
+  ok  	github.com/RedHuang-0622/seelex/test
+  ```
+
+  这条用例钉住的是**不变量本身**：驱动（前端）断开后承载会话的 sessiond
+  **pid 不变**、板上承载行仍是同一 pid（重开前端 = resume 同一任宿主），
+  hub 也不因前端断连而退出。
+
+  **未收口的一块（必须如实说）**：`seelex_gui.exe` 本体仍是 mono —— `gui/bridge.go`
+  与 `boot.StartFrontend` 仍直接持有 `application.Service`/`runtime`，所以**杀掉 GUI
+  进程仍会带走它自己的会话**。R1/R2 的"GUI 版本"因此**未通过**；上面那条用例证明的
+  是同一不变量在**驱动形态**下成立。缺的只有一件事：把各前端方法体从
+  `application.Service` 换成 `DriverPorts`（`-topology=split` 会在装配前显式拒绝，
+  而不是假装切了形态）。P3 的三处删除（`SEELEX_TUI_HUB`、`tuiLocalDependencies`、
+  `-topology=mono`）因此**不具备前置条件**，本轮未做。
 
 - [ ] **P2 · 真退出级联**
   `board.shutdown` + `Supervisor.ShutdownCascade` + 托盘"退出"改入口；无托盘时窗口内退出按钮。

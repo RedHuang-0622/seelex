@@ -27,6 +27,12 @@ type Flags struct {
 	// Tray 是 `-tray`：GUI 形态下启动不显窗口，只留托盘图标（wi-p4-gui-tray）。
 	// 关窗语义随之变成"隐藏到托盘"，只有托盘"退出"才真的退出。
 	Tray bool
+	// Topology 是 `-topology`：`mono`（缺省，前端进程自己承载引擎）| `split`
+	// （引擎在 hub + sessiond 里，前端只是驱动）。
+	//
+	// 缺省**必须**是 mono：它是 P0–P2 的回滚点，也是"忘了填"时的安全侧。
+	// split 是行为面切换（关掉前端不再影响会话），只能显式点名。
+	Topology string
 }
 
 // BindFlags 把启动参数注册到 fs 并返回读写句柄；flag 名、默认值与说明文案是
@@ -43,5 +49,6 @@ func BindFlags(fs *flag.FlagSet) *Flags {
 	fs.StringVar(&flags.BackendProject, "backend-project", "", "后端诊断绑定的项目根目录（仅 -frontend backend；显式提供才会绑定）")
 	fs.BoolVar(&flags.ShowVersion, "version", false, "打印 Version 与 ProtoVersion 两行后退（与 seelex-hub/seelex-sessiond 同格式）")
 	fs.BoolVar(&flags.Tray, "tray", false, `启动后不显窗口，只留托盘图标（仅 gui 形态；关窗=隐藏到托盘，托盘"退出"才退出）`)
+	fs.StringVar(&flags.Topology, "topology", "mono", `启动拓扑: mono(缺省，前端承载引擎) | split(引擎在 hub+sessiond，前端只是驱动)`)
 	return flags
 }

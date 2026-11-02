@@ -19,8 +19,11 @@ import (
 	"github.com/RedHuang-0622/seelex/driver/hubclient"
 )
 
-// TUIHubDialOptions 是一次驱动拨号的输入。
-type TUIHubDialOptions struct {
+// DriverDialOptions 是一次驱动拨号的输入。
+//
+// 名字里刻意**没有** TUI：GUI / headless 走的是同一条拨号路径（P1 把唯一的拨号点
+// 泛化成形态无关的一条）。形态只由 DriverID/Kind 两个字段表达。
+type DriverDialOptions struct {
 	// StateDir 是 install_id 与 endpoint 的派生根（与 hub 的 --state-dir 同口径）。
 	StateDir string
 	// PipePath 覆盖发现文件里的管道（测试与多安装联调用）；空 = 读 endpoint。
@@ -37,11 +40,15 @@ type TUIHubDialOptions struct {
 	CallTimeout time.Duration
 }
 
-// DialTUIHub 连上板子并完成 hello 握手。
+// TUIHubDialOptions 是 DriverDialOptions 的旧名（保留一版：调用点迁移期间两份签名
+// 指向同一个函数，不会出现"看起来差不多"的第二条拨号路径）。
+type TUIHubDialOptions = DriverDialOptions
+
+// DialDriver 连上板子并完成 hello 握手（**驱动侧唯一的拨号点**）。
 //
 // 失败一律带上"板子在哪"的读数：驱动连不上时最常见的两个原因是"板子没起"与
 // "连错安装"，两者在错误里必须能分开（前者是 endpoint 缺，后者是 HUB_MISMATCH）。
-func DialTUIHub(ctx context.Context, options TUIHubDialOptions) (*hubclient.Client, error) {
+func DialDriver(ctx context.Context, options DriverDialOptions) (*hubclient.Client, error) {
 	stateDir := strings.TrimSpace(options.StateDir)
 	if stateDir == "" {
 		stateDir = DefaultHubStateDir()
@@ -90,18 +97,23 @@ func DialTUIHub(ctx context.Context, options TUIHubDialOptions) (*hubclient.Clie
 	return client, nil
 }
 
-// TUIHubPortsFromClient 把一条握手完成的驱动连接折成各个端口。
+// DialTUIHub 是 DialDriver 的旧名（保留一版，TUI 的调用点用它）。
+func DialTUIHub(ctx context.Context, options TUIHubDialOptions) (*hubclient.Client, error) {
+	return DialDriver(ctx, options)
+}
+
+// TUIHubPortsFromClient 把驱动端口折成 TUI 的端口表。
 //
-// 一件事只有一处：`*hubclient.Client` 同时满足这些端口接口（编译期断言在
-// hubclient 里），装配表按接口交出同一份指针，而不是各造一个包装。
-// 折端口的**唯一**入口就在这里：再加一个入口，就会有两份"哪个端口由谁交"的表。
+// 折端口的**唯一**入口已经搬到 driver_ports.go 的 DriverPortsFromClient：这里只做
+// 一层字段搬运，不再自己写"哪个端口由谁交"的第二份表。
 func TUIHubPortsFromClient(client *hubclient.Client) TUIHubPorts {
+	ports := DriverPortsFromClient(client)
 	return TUIHubPorts{
-		Catalog:      client,
-		Reads:        client,
-		Answers:      client,
-		Turns:        client,
-		Observations: client,
-		Subagents:    client,
+		Catalog:      ports.Catalog,
+		Reads:        ports.Reads,
+		Answers:      ports.Answers,
+		Turns:        ports.Turns,
+		Observations: ports.Observations,
+		Subagents:    ports.Subagents,
 	}
 }

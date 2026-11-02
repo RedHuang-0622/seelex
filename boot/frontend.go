@@ -21,6 +21,22 @@ import (
 // 会话媒体分区）只存在于引擎里，应用层不认识它，所以由组合根把它交下去——这也是
 // 唯一不走 Components 的一格（理由见 gui/dependencies.go 的 ComposerMedia）。
 func StartFrontend(flags *startup.Flags, app *application.Service, runtime *assemble.Runtime, backendOutput io.Writer, startupWarning string, version string) error {
+	topology, err := ParseTopology(flags.Topology)
+	if err != nil {
+		return err
+	}
+	// split 的**唯一**判据是"引擎不在前端进程里"。本二进制仍然先装配了
+	// application.Service（`boot.Run` 无条件装配），所以 split 目前是显式拒绝而
+	// 不是静默按 mono 跑——"以为切了形态、其实没有"比直接报错坏得多（人会据此
+	// 相信"关掉前端不影响会话"）。
+	//
+	// 缺的是各前端自己的驱动迁移（`gui/bridge.go` 仍直接持 application.Service 与
+	// runtime；TUI/headless/backend 同理）。编排面（`boot/residency.go` 的
+	// Supervisor）与驱动端口（`boot/driver_ports.go`）已经落地并被进程级用例证明：
+	// 缺的只是把前端方法体换成端口调用。
+	if topology == TopologySplit {
+		return splitNotWired(flags.FrontendMode)
+	}
 	components := assembly.ComponentsFor(app)
 	switch flags.FrontendMode {
 	case "gui":
