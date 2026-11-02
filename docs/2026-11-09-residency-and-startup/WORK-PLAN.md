@@ -80,6 +80,15 @@
 - `application/hub/server/` 按 plan §2.2 归位表收窄为纯 transport；
 - 15 个 unit 包骨架（每 unit 只持板侧状态 + 路由）。
 
+> **进度（2026-11-03）**：
+> - ✅ **`Critical()/Optional()` 已拆**（`f1f795e5`）：关键 5 格（Catalog/Reads/Turns/Answers/
+>   Observations）、边缘 2 格（Subagents/Residency）；`Complete()` 已删（留旧入口等于把
+>   "全算关键"的失效方向留回去）。同时纠正 `NewTUIHub` 把 `Subagents` 当必填的错归类。
+> - ⏳ `guiResidency()` 关键失败未做（还只 stderr+nil）。
+> - ⏳ `server/` 收窄与 unit 骨架未做。
+> - 📌 已知债：`boot/tui_hub_ports.go` 的 `TUIHubPorts` 仍是与 `DriverPorts` 同形的第二份
+>   声明（少 Residency），合并它与 W4 的 `DriverPorts` 扩容同批（D17）。
+
 ### W4 · 协议升 v8
 
 按 plan §3 的 unit 归属表落 26–30 条方法，DTO 直接别名 `contract/protocol` / `contract/dto`；**并入 HANDOFF 阶段 2/3 的方法**（`host.subsession.spawned/exited` 载荷扩字段、子代理读面）。同批更新 `hub_test.go` 计数、`read_test.go` 拒绝样本、兼容矩阵、`version.go` 版本史。
