@@ -322,3 +322,45 @@ application/hub/server/     只剩 transport：帧编解码、监听、写超时
 1. **79 个方法补 `ctx`**：类型别名让"改 import"成立，但进程内形状不能直接当跨进程契约。
 2. **`Subscription` 三处**：活对象不可序列化，必须接 `observer` 通道。
 3. **unit 不是纯转发**：`forwarding_boundary_test.go` 只硬性检查 `assembly.Service`，不会挡住 unit；但仓库纪律（`gui`/`tui` 注释反复写的"转发层不拥有判据"）要求 unit 必须持有**板侧状态**（在册/驻留/租约/看板），否则它是第二份转发层。**好消息**：`architecture_budget_test.go` 的 `ServiceMethodCount` 与 `Components` 字段上限**不构成阻塞**——搬迁不新增 Service 方法、不新增组件字段。
+
+## 9. 搬迁之后：还差 HANDOFF 的哪一层（议程依据）
+
+### 9.1 用 `2026-11-08-subsession-isolation/HANDOFF.md` §4 的目标拓扑逐层对照
+
+| 层 | HANDOFF 设想 | 搬迁（B1–B4）完成后 | 状态 |
+|---|---|---|---|
+| 前端层 `gui / tui / bot` | 只渲染，不 import 实现层 | 只认 `DriverPorts`；`test/tui_imports_test.go` 门禁 | ✅ |
+| `driver/*`（hubclient） | 前端唯一出口 | `DialDriver` 唯一拨号点 | ✅ |
+| **hub** | 网关：只做「查归属 → 转发 → 翻译」，不持有运行时状态 | `boardunit` + 各 unit：持板侧状态（在册/租约），不含领域判据 | ✅ |
+| `host.*` 上下行 | `deliver/interrupt/resolve/drain/kill` + `register/heartbeat/append` | 已有 | ✅ |
+| **`seelex-sessiond` session 角色** | 一会话一进程，承载父会话 | 已有（`--role=session`），R1/R2 已判据化 | ✅ |
+| **`seelex-sessiond` subsession 角色** | `--parent-upid` 指向父，承载 subagent / teammate | `SessiondRoleSubsession` 入口已建；但 `backend/multiagent`、`backend/workunit` 里 `exec.Command`/`os.StartProcess` **= 0 处**；`boot/sessiond_host.go:696 spawnSubsession` 是**父进程内 spawn** | ❌ **未做** |
+
+**结论**：搬迁完成后，产品符合 HANDOFF 的**前两层**（"前端可随时死、会话活着"这条判据的全部前提），但**第三层（subagent / teammate 真进程隔离）一点没动**。"搬迁完就是符合 HANDOFF 设想的产品"这句话，对前两域成立，对第三域不成立。
+
+### 9.2 第三层为什么排在议程前面（不是我想加活）
+
+它不是候选讨论，是**已授权但未执行**的一条线：
+
+- HANDOFF 开头写明：「**前提已由用户拍定：真起进程，不是只备契约**」；
+- HANDOFF 有阶段 0–4 的逐阶段判据（131 行交接文档）；
+- 阶段 0 的交付物已写完：`docs/2026-11-09-subsession-dataflow/README.md`（284 行）；
+- `SessiondRoleSubsession` 现在是**挂着没人调的半成品入口**——死代码每天在付利息。
+
+### 9.3 议程（修正版，待拍板）
+
+| 序 | 项 | 依据 | 备注 |
+|---|---|---|---|
+| 1 | 搬迁 **B1–B4**（契约搬家 + unit 分层 + 协议 v8） | 本文 §8 | — |
+| 2 | **HANDOFF 阶段 1–4**（subsession 真进程隔离） | HANDOFF 逐阶段判据；用户已拍板 | 目标拓扑的最后一层 |
+| 3 | **A1 首次运行闭环**（安装 → 配 accounts → 跑通一个任务，30 min） | `docs/product/roadmap-2026.md` §5 阶段 0 验收 | 三域架构的唯一实测验收 |
+| 4 | **B5 收口**（删 `mono` / `SEELEX_TUI_HUB` / `tuiLocalDependencies`） | 本表 §8.5 | **必须排在 A1 之后**：`mono` 是运行期回滚开关，删它等于把回滚手段换成"重编产物" |
+| 5 | 上级 dot（A2A 星型拓扑） | `2026-10-28-service-split-performance-dot`（development-plan 到 S05） | roadmap 把它放在**阶段 2（2027 H1）**，不宜提前 |
+| 6 | 产品化其余（release 一键启动 / 快速开始 / 错误码可读化 / 账号池 UX） | roadmap §4 未勾选项 | — |
+
+**一条顺序上的硬耦合（建议采纳）**：HANDOFF 阶段 2/3 需要的新方法（扩 `host.subsession.spawned/exited` 载荷、子代理读面）**应并入 B4 的 v8 一次升版**，不要分成 v8、v9 两次——每次升版都要同批改 `hub_test.go` 计数、`read_test.go` 拒绝样本与兼容矩阵。
+
+### 9.4 更正记录（避免后人重复踩）
+
+- 本文早期版本曾把「`host.query` / `host.query_result` 有契约无实现」列为"协议完整性债"。**该结论作废**：`contract/hub/methods.go` 里 `host.query` 命中 **0 处**，HANDOFF §10 整节已标注「已被推翻，仅作历史稿……代码里不存在，不要实现」。当时的误判来自读控制台乱码输出——**中文文档请用 read 工具读，不要用控制台打印后臆断**。
+- HANDOFF §3 的「`SessiondRoleSubsession|ParentUPID` 全仓只命中该文件自身」**已过时**：现在 `application/hub/server/hostlink.go`、`lease.go`、`lru_rpc.go` 均有 `ParentUPID` 处理（hub 侧从属登记已落）。仍成立的是"子进程未被真正拉起"。
