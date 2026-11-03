@@ -14,6 +14,11 @@ package port
 // 形状来源：`gui/dependencies.go` 的同名接口（D2）。这些方法原本都不带 ctx：
 // 档位是即时旋钮，owner 从来没有读过那个形参。W1 的第二批（补 `ctx` + `error`）
 // 逐个判定它们该不该有——判定结果写在这里，不许留"注释说有、签名说没有"。
+//
+// D23（2026-11-03 收口）：**ctx 一律补**。`error` 仍按 D21 逐格判定（只有真会失败的
+// 6 格补），但 `ctx` 不作为可选项——端口是跨进程契约，W4 之后这些旋钮逐个走 D22
+// 隧道，届时每格都要 `ctx`。`SetFullAccess` / `SessionReleaseWindow` 的 `ctx` 在
+// mono 形态下由 `boot` 适配器丢弃并注明理由。
 
 import (
 	"context"
@@ -28,7 +33,7 @@ import (
 type Switches interface {
 	// SetFullAccess 切全权档并返回**真正生效**的值。它写盘（持久化档位 + 运行时
 	// 档位 + 审批自动位），失败必须让调用方看见，所以带 error（D21）。
-	SetFullAccess(on bool) (bool, error)
+	SetFullAccess(ctx context.Context, on bool) (bool, error)
 	SetPermissionTier(ctx context.Context, tier string) (string, error)
 	SwitchEffort(ctx context.Context, level string) error
 	SetReasoningEffort(ctx context.Context, effort string) error
@@ -36,7 +41,7 @@ type Switches interface {
 	SetSessionReleaseWindow(ctx context.Context, window int) (int, error)
 	// SessionReleaseWindow 是纯内存状态位读（owner 只回一个 int，不碰磁盘、不碰
 	// 传输）：没有可失败的动作，因此不返回 error（D21）。
-	SessionReleaseWindow() int
+	SessionReleaseWindow(ctx context.Context) int
 	SwitchPlugin(ctx context.Context, name string) error
 }
 

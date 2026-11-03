@@ -494,6 +494,13 @@ func (bridge *Bridge) stopResendLocked() {
 	bridge.resendTries = 0
 }
 
+// requestContext 是 Wails 方法层交给端口的 ctx 来源（D20/D23）。
+//
+// 前端一次 `invoke` **没有请求作用域**：JS 侧没有可取消的调用、也没有 deadline，
+// 所以端口拿到的是**进程级** ctx——启动 ctx（Wails 注册后就是它），注册前回退
+// `context.Background()`。取消/超时因此只对"整个进程退出"有意义，不是给某一次
+// 调用造的作用域；写成 `context.Background()` 或写成这里，对端口是同一件事，
+// 但这一处是唯一出口（审美规则 2：一处判据）。
 func (bridge *Bridge) requestContext() context.Context {
 	bridge.mu.Lock()
 	defer bridge.mu.Unlock()
@@ -521,7 +528,7 @@ func (bridge *Bridge) settleCatalog() {
 
 // Snapshot 是 Wails 暴露给前端的渲染基线读法（D21：可能 reject）。
 func (bridge *Bridge) Snapshot() (application.Snapshot, error) {
-	return bridge.deps.ViewSnapshot.Snapshot()
+	return bridge.deps.ViewSnapshot.Snapshot(bridge.requestContext())
 }
 
 // viewSnapshot 是 Bridge **内部**的快照读法：事件负载、会话 ID 解析、面板数据
@@ -530,7 +537,7 @@ func (bridge *Bridge) Snapshot() (application.Snapshot, error) {
 //
 // Wails 暴露的那一条不走这里：`Bridge.Snapshot` 把 error 原样交给前端（D21）。
 func (bridge *Bridge) viewSnapshot() application.Snapshot {
-	snapshot, err := bridge.deps.ViewSnapshot.Snapshot()
+	snapshot, err := bridge.deps.ViewSnapshot.Snapshot(bridge.requestContext())
 	if err != nil {
 		log.Printf("gui: 读取视图快照失败（零值兜底）：%v", err)
 		return application.Snapshot{}
@@ -623,7 +630,7 @@ func (bridge *Bridge) EditUserMessageAndFork(parentSessionID string, request mod
 // D21：这个方法是 `turn.off`——它真的会失败（没有可停的回合 / 板子不可达），因此
 // 把 `error` 交给前端（Wails 侧表现为 promise reject），由调用点给人话提示。
 func (bridge *Bridge) CancelChat(requestID string) (bool, error) {
-	return bridge.deps.Turn.CancelChat(requestID)
+	return bridge.deps.Turn.CancelChat(bridge.requestContext(), requestID)
 }
 
 // SubmitToSession 向指定会话提交输入（会话级保护 API；与视图会话无关）。
@@ -678,7 +685,7 @@ func (bridge *Bridge) SnapshotOf(sessionID string) (application.SessionSnapshot,
 
 // ListSessions 返回权威会话目录（C1 冷读宿主面；与会话树同一数据源）。
 func (bridge *Bridge) ListSessions() []application.SessionInfo {
-	return bridge.deps.SessionCatalog.ListSessions()
+	return bridge.deps.SessionCatalog.ListSessions(bridge.requestContext())
 }
 
 // SessionInputIndex 返回指定会话的全量用户输入索引（对话区右侧索引数据源：
@@ -750,7 +757,7 @@ func (bridge *Bridge) SetSessionReleaseWindow(window int) (int, error) {
 // SessionReleaseWindow 读当前生效的会话驻留窗口（弹窗打开时读一次；与
 // SetSessionReleaseWindow 同一份权威，前端不另存一份"我以为的值"）。
 func (bridge *Bridge) SessionReleaseWindow() int {
-	return bridge.deps.Switches.SessionReleaseWindow()
+	return bridge.deps.Switches.SessionReleaseWindow(bridge.requestContext())
 }
 
 // SetAccountWindow 改一个账号的上下文窗口（设置 → 账号）。window <= 0 = 清掉该账号
@@ -837,7 +844,7 @@ func (bridge *Bridge) SetWindowAppearance(skin, treatment string) error {
 }
 
 func (bridge *Bridge) Suggestions(input string) ([]application.Suggestion, error) {
-	return bridge.deps.Completion.Suggestions(input)
+	return bridge.deps.Completion.Suggestions(bridge.requestContext(), input)
 }
 
 func (bridge *Bridge) DeleteSession(sessionID string) error {
@@ -887,7 +894,7 @@ func (bridge *Bridge) BindWorkspace(workspaceID string) error {
 // UnbindWorkspace 解绑当前视图会话/草稿的工作区（D21：解绑要写视图投影，失败必须
 // 让前端看见——静默失败会让界面继续显示旧工作区）。
 func (bridge *Bridge) UnbindWorkspace() error {
-	return bridge.deps.WorkspaceActions.UnbindWorkspace()
+	return bridge.deps.WorkspaceActions.UnbindWorkspace(bridge.requestContext())
 }
 
 // SetFullAccess 切换全权模式并返回**真正生效的值**：前端据此渲染开关，
@@ -895,7 +902,7 @@ func (bridge *Bridge) UnbindWorkspace() error {
 //
 // D21：档位要写盘，失败时这里返回 error，前端不再把"没生效"画成"关掉了"。
 func (bridge *Bridge) SetFullAccess(on bool) (bool, error) {
-	return bridge.deps.Switches.SetFullAccess(on)
+	return bridge.deps.Switches.SetFullAccess(bridge.requestContext(), on)
 }
 
 // SetPermissionTier 切换视图会话的权限档位（manual/edit/auto/full）并返回**真正
@@ -1239,7 +1246,7 @@ func (bridge *Bridge) UpdateScheduledTask(id string, spec dto.ScheduledTaskSpec)
 
 // CancelScheduledTask 取消并移除定时/周期任务。
 func (bridge *Bridge) CancelScheduledTask(id string) error {
-	return bridge.deps.Schedules.CancelScheduledTask(id)
+	return bridge.deps.Schedules.CancelScheduledTask(bridge.requestContext(), id)
 }
 
 // ── 角色会话读面（团队看板用）────────────────────────────────────────
@@ -1320,9 +1327,9 @@ func (bridge *Bridge) teammateSessionLive(roleSessionID string, offset, limit in
 		return dto.TeammateSessionLiveView{}, errors.New("会话号不能为空（工作项自己的会话号）")
 	}
 	if paginated {
-		return bridge.deps.WorkItems.SessionPage(roleSessionID, offset, limit), nil
+		return bridge.deps.WorkItems.SessionPage(bridge.requestContext(), roleSessionID, offset, limit), nil
 	}
-	return bridge.deps.WorkItems.SessionLive(roleSessionID), nil
+	return bridge.deps.WorkItems.SessionLive(bridge.requestContext(), roleSessionID), nil
 }
 
 // WorkItemExecution is the single server read for WorkItem details and the
@@ -1453,7 +1460,7 @@ func (bridge *Bridge) ToolResultContent(resultRef string, offset, limit int) (ap
 // PerfStats 返回性能追踪钩子的后端数据面（无内容指标：快照载荷体积/
 // 会话规模/归档体积，供前端渲染进程对照）。
 func (bridge *Bridge) PerfStats() (application.PerfStats, error) {
-	return bridge.deps.Perf.PerfStats()
+	return bridge.deps.Perf.PerfStats(bridge.requestContext())
 }
 
 // ToolRecordBoard 返回工具记录看板（会话级读数：当前视图会话自己的累计）。
@@ -1464,7 +1471,7 @@ func (bridge *Bridge) ToolRecordBoard() application.ToolRecordBoard {
 	if bridge.deps.ToolRecords == nil {
 		return application.ToolRecordBoard{}
 	}
-	return bridge.deps.ToolRecords.Board()
+	return bridge.deps.ToolRecords.Board(bridge.requestContext())
 }
 
 // SetToolRecordEnabled 开关工具记录计数（设置里那一个开关；返回生效值）。
@@ -1483,5 +1490,5 @@ func (bridge *Bridge) PromptLayers() []application.PromptLayer {
 	if bridge == nil || bridge.deps.Prompts == nil {
 		return nil
 	}
-	return bridge.deps.Prompts.Layers()
+	return bridge.deps.Prompts.Layers(bridge.requestContext())
 }

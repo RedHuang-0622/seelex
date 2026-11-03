@@ -17,6 +17,8 @@ package tui
 // 搬家台账（105 方法）见 `docs/2026-11-09-residency-and-startup/w1-contract-census.md`。
 
 import (
+	"context"
+
 	"github.com/RedHuang-0622/seelex/driver/port"
 	"github.com/RedHuang-0622/seelex/kernel/event"
 )
@@ -84,7 +86,7 @@ type EventReader interface {
 // `turn.off` 真的会失败（板子不可达 / 回执 accepted=false），进程内形态下则是
 // "没有可停的回合"。TUI 因此能说清"为什么没停下来"，而不是按了没反应。
 type TurnStopper interface {
-	CancelChat(requestID string) (bool, error)
+	CancelChat(ctx context.Context, requestID string) (bool, error)
 }
 
 // Dependencies 是 TUI 需要的全部应用面：每个字段一个 owner，由 wiring/bootstrap 装配。

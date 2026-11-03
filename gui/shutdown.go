@@ -316,7 +316,10 @@ func (coordinator *closeCoordinator) drain(status string) bool {
 	coordinator.mu.Unlock()
 
 	if !begun {
-		coordinator.turn.BeginGracefulShutdown()
+		// 收尾路径没有请求作用域（关窗/托盘退出不是一次前端 invoke），这里交
+		// context.Background()：`BeginGracefulShutdown` 只置本进程 draining 位，
+		// 不等待、不跨边界。
+		coordinator.turn.BeginGracefulShutdown(context.Background())
 	}
 	if !coordinator.hasActiveChat() {
 		return false
@@ -339,7 +342,8 @@ func (coordinator *closeCoordinator) drain(status string) bool {
 // hasActiveChat 报告是否存在任一会话的运行中回合。AnyChatRunning 读取每个
 // 会话单元的权威状态；视图空闲但后台在跑同样算有活。
 func (coordinator *closeCoordinator) hasActiveChat() bool {
-	return coordinator.turn.AnyChatRunning()
+	// 同上：收尾路径没有请求作用域，交 context.Background()（纯内存读，不等待）。
+	return coordinator.turn.AnyChatRunning(context.Background())
 }
 
 func (coordinator *closeCoordinator) finishWhenIdle() {
@@ -363,7 +367,7 @@ func (coordinator *closeCoordinator) finishWhenIdle() {
 
 // cancelActiveChats 取消全部运行中会话（视图会话与后台会话）。
 func (coordinator *closeCoordinator) cancelActiveChats() {
-	coordinator.turn.CancelAllChats()
+	coordinator.turn.CancelAllChats(context.Background())
 }
 
 func (coordinator *closeCoordinator) completeClose() {

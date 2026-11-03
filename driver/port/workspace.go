@@ -10,6 +10,9 @@ package port
 // 一条、`workspace.write{op: create|bind|write_file}` 一条。18 个方法 ≠ 18 条协议。
 //
 // 形状来源：`gui/dependencies.go` 的同名接口（D2）。
+//
+// D23：`UnbindWorkspace` 也带 `ctx` 首参（写面跨进程后要能被取消/超时）；mono
+// 形态下这个 `ctx` 由 `boot` 的适配器丢弃并注明理由。
 
 import (
 	"context"
@@ -45,7 +48,7 @@ type WorkspaceActions interface {
 	BindWorkspace(ctx context.Context, workspaceID string) error
 	// UnbindWorkspace 解绑当前视图会话/草稿的工作区。解绑要写视图投影与运行时根，
 	// 失败必须让调用方看见（否则前端继续显示旧工作区），所以带 error（D21）。
-	UnbindWorkspace() error
+	UnbindWorkspace(ctx context.Context) error
 	Tree(ctx context.Context, relPath string, depth int) (dto.TreeListing, error)
 	FileCount(ctx context.Context) (dto.TreeCount, error)
 	FileContent(ctx context.Context, relPath string, limit int64) (dto.FileContent, error)

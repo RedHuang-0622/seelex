@@ -28,8 +28,8 @@ type fakeApp struct {
 func newFakeApp() *fakeApp {
 	return &fakeApp{snapshot: protocol.Snapshot{Runtime: protocol.RuntimeState{Model: "model"}}, hub: event.NewEventHub()}
 }
-func (app *fakeApp) Snapshot() (protocol.Snapshot, error)    { return app.snapshot, nil }
-func (app *fakeApp) Subscribe(buffer int) event.Subscription { return app.hub.Subscribe(buffer) }
+func (app *fakeApp) Snapshot(context.Context) (protocol.Snapshot, error) { return app.snapshot, nil }
+func (app *fakeApp) Subscribe(buffer int) event.Subscription             { return app.hub.Subscribe(buffer) }
 func (app *fakeApp) SubscribeSession(sessionID string, buffer int) (event.Subscription, error) {
 	return app.hub.SubscribeSession(sessionID, buffer), nil
 }
@@ -37,8 +37,11 @@ func (app *fakeApp) Submit(_ context.Context, input string) error {
 	app.submitted = input
 	return app.submitErr
 }
-func (app *fakeApp) CancelChat(id string) (bool, error) { app.cancelled = id; return true, nil }
-func (*fakeApp) Suggestions(string) ([]dto.Suggestion, error) {
+func (app *fakeApp) CancelChat(_ context.Context, id string) (bool, error) {
+	app.cancelled = id
+	return true, nil
+}
+func (*fakeApp) Suggestions(context.Context, string) ([]dto.Suggestion, error) {
 	return []dto.Suggestion{{Text: "help", Kind: "command"}}, nil
 }
 func (app *fakeApp) Resolve(_ context.Context, id, option string) error {
@@ -49,12 +52,12 @@ func (*fakeApp) SwitchEffort(context.Context, string) error { return nil }
 
 // 策略旋钮的其余格子：`Effort` 端口取的是整张 `port.Switches`（一个概念一处声明），
 // TUI 只按 SwitchEffort 那一个键，其余给无副作用默认值。
-func (*fakeApp) SetFullAccess(bool) (bool, error)                          { return true, nil }
+func (*fakeApp) SetFullAccess(context.Context, bool) (bool, error)         { return true, nil }
 func (*fakeApp) SetPermissionTier(context.Context, string) (string, error) { return "", nil }
 func (*fakeApp) SetReasoningEffort(context.Context, string) error          { return nil }
 func (*fakeApp) SetLoopLimit(context.Context, int) error                   { return nil }
 func (*fakeApp) SetSessionReleaseWindow(context.Context, int) (int, error) { return 0, nil }
-func (*fakeApp) SessionReleaseWindow() int                                 { return 0 }
+func (*fakeApp) SessionReleaseWindow(context.Context) int                  { return 0 }
 func (*fakeApp) SwitchPlugin(context.Context, string) error                { return nil }
 func (app *fakeApp) LoadMoreHistory(_ context.Context, limit int) error {
 	app.loadLimit = limit

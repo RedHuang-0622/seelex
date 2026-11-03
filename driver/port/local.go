@@ -17,6 +17,11 @@ package port
 //
 // 形状来源：`gui/dependencies.go` 的同名接口（D2）；`application.Suggestion` /
 // `application.PromptLayer` 换回 `contract/dto` 的真身。
+//
+// D23：这四格**同样**带 `ctx` 作首参。它们不过界，所以 `ctx` 今天一定被丢弃——但
+// "过不过界"是搬不搬的判据，不是"契约形状要不要统一"的判据：同一批端口里留四格异形，
+// 下一个搬 `Suggestions` 上板的人还得先改形状。丢弃发生在 `boot` 的 mono 适配器
+// 一行里，并写明理由。
 
 import (
 	"context"
@@ -29,7 +34,7 @@ import (
 type Completion interface {
 	// Suggestions 读三个补全目录（命令 / Skill / 插件）。目录是装配交进来的函数值，
 	// 缺一个就是调用即 panic，所以它带 error（D21）：前端只需说"补全不可用"。
-	Suggestions(value string) ([]dto.Suggestion, error)
+	Suggestions(ctx context.Context, value string) ([]dto.Suggestion, error)
 }
 
 // Submitter 把一条输入提交给当前视图会话（唯一 owner：`application/input` 的
@@ -43,7 +48,7 @@ type Submitter interface {
 type Prompts interface {
 	// Layers 读的是 owner 已经备好的层列表（纯内存读，逐层切片），不返回
 	// error（D21）；缺装配时 owner 给空列表，面板退场由装配表负责。
-	Layers() []dto.PromptLayer
+	Layers(ctx context.Context) []dto.PromptLayer
 }
 
 // PerfReader 是进程性能读数（唯一 owner：`application/observability` 的
@@ -51,5 +56,5 @@ type Prompts interface {
 type PerfReader interface {
 	// PerfStats 在视图读锁内取快照并遍历工具结果引用，装配缺席时会在锁里 panic，
 	// 所以它带 error（D21）：轮询失败显示"性能读数不可用"，不打崩界面。
-	PerfStats() (protocol.PerfStats, error)
+	PerfStats(ctx context.Context) (protocol.PerfStats, error)
 }

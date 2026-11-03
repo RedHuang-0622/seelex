@@ -21,14 +21,14 @@ import (
 //
 // limit<=0 = 用板子的窗口大小；回执里的 Window.WindowSize 是这块板的事实口径
 // （来自 `limits.history_window`），驱动不要在本地写死 200。
-func (c *Client) Snapshot(_ context.Context, sessionID string, limit int) (port.Snapshot, error) {
+func (c *Client) Snapshot(ctx context.Context, sessionID string, limit int) (port.Snapshot, error) {
 	params := contracthub.SessionSnapshotParams{SessionID: sessionID, Limit: limit}
 	if err := params.Validate(); err != nil {
 		// 本地就能判死的参数不发给板子：发出去只会换来一条 BAD_FRAME，
 		// 让"驱动写错了"看起来像"板子坏了"。
 		return port.Snapshot{}, err
 	}
-	reply, err := c.call(contracthub.MethodSessionSnapshot, params)
+	reply, err := c.call(ctx, contracthub.MethodSessionSnapshot, params)
 	if err != nil {
 		return port.Snapshot{}, err
 	}
@@ -44,12 +44,12 @@ func (c *Client) Snapshot(_ context.Context, sessionID string, limit int) (port.
 // beforeSeq **含接缝行**：返回页的最后一行就是上一页的第一行。驱动翻页时把
 // 当前页第一行的 Seq 当 beforeSeq 传回来即可，相邻页必然重叠——这是协议保证，
 // 不是"通常能对上"。beforeSeq=0 表示读最新一页。
-func (c *Client) History(_ context.Context, sessionID string, beforeSeq uint64, limit int) (port.HistoryPage, error) {
+func (c *Client) History(ctx context.Context, sessionID string, beforeSeq uint64, limit int) (port.HistoryPage, error) {
 	params := contracthub.SessionHistoryParams{SessionID: sessionID, BeforeSeq: beforeSeq, Limit: limit}
 	if err := params.Validate(); err != nil {
 		return port.HistoryPage{}, err
 	}
-	reply, err := c.call(contracthub.MethodSessionHistory, params)
+	reply, err := c.call(ctx, contracthub.MethodSessionHistory, params)
 	if err != nil {
 		return port.HistoryPage{}, err
 	}
@@ -68,7 +68,7 @@ func (c *Client) History(_ context.Context, sessionID string, beforeSeq uint64, 
 //
 // 回执只表示板子受理并转给了宿主（与 `turn.on` 同一取向，D16）：待决项真的消失
 // 的证据是随后的推送，不是这条 accepted。
-func (c *Client) AnswerInteraction(_ context.Context, request port.AnswerRequest) (port.AnswerReceipt, error) {
+func (c *Client) AnswerInteraction(ctx context.Context, request port.AnswerRequest) (port.AnswerReceipt, error) {
 	params := contracthub.InteractionAnswerParams{
 		SessionID:     request.SessionID,
 		InteractionID: request.InteractionID,
@@ -78,7 +78,7 @@ func (c *Client) AnswerInteraction(_ context.Context, request port.AnswerRequest
 	if err := params.Validate(); err != nil {
 		return port.AnswerReceipt{}, err
 	}
-	reply, err := c.call(contracthub.MethodInteractionAnswer, params)
+	reply, err := c.call(ctx, contracthub.MethodInteractionAnswer, params)
 	if err != nil {
 		return port.AnswerReceipt{}, err
 	}

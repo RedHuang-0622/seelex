@@ -9,9 +9,9 @@ package boot
 // 受同一条 AST 门禁管辖：`test/mono_adapter_shape_test.go`（体恰好一条
 // `return adapter.owner.X(...)`；加任何 `if` 都会红）。
 //
-// `SessionCatalog.ListSessions` 仍是 `ListSessions() []protocol.SessionInfo`（无 ctx、无 error）：
-// 它是 LOCAL 读面，补 `error` 会改 Wails 方法层的返回形状（前端 JS 契约），
-// 与 W4 的协议升版一起排——所以这里如实按**现有**形状转发，不假装它已经过界。
+// `SessionCatalog.ListSessions` 自 D23 起在端口面带 `ctx`（无 error，D21：它是纯内存读，
+// 补 `error` 会改 Wails 方法层的返回形状=前端 JS 契约，与 W4 的协议升版一起排）；
+// 这里按现有形状转发，`ctx` 丢弃并只在这一处写明理由，不假装它已经过界。
 
 import (
 	"context"
@@ -29,7 +29,7 @@ type monoSessionCatalog struct {
 
 var _ port.SessionCatalog = monoSessionCatalog{}
 
-func (adapter monoSessionCatalog) ListSessions() []protocol.SessionInfo {
+func (adapter monoSessionCatalog) ListSessions(_ context.Context) []protocol.SessionInfo {
 	return adapter.owner.ListSessions()
 }
 

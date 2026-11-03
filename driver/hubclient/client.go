@@ -159,7 +159,9 @@ func (c *Client) handshake() error {
 		Kind        string               `json:"kind,omitempty"`
 		ExpectedHub *contracthub.HubUPID `json:"expected_hub,omitempty"`
 	}{InstallID: c.opts.InstallID, DriverID: c.opts.DriverID, Kind: c.opts.Kind, ExpectedHub: c.opts.ExpectedHub}
-	reply, err := c.call(contracthub.MethodHello, params)
+	// 握手没有调用方 ctx（`Dial` 不收它）：这里等的是一次本进程发起的
+	// hello，用 background，超时仍由 `Options.CallTimeout` 兜住。
+	reply, err := c.call(context.Background(), contracthub.MethodHello, params)
 	if err != nil {
 		return fmt.Errorf("hubclient: hello 失败: %w", err)
 	}
@@ -204,8 +206,17 @@ func (c *Client) setErr(err error) {
 	c.errMu.Unlock()
 }
 
-// call 发一条命令并等回执。
-func (c *Client) call(method string, params any) (contracthub.Frame, error) {
+// call 发一帧并等回执。`ctx` 是**这次等待**的取消源（D23）：端口面上的 `ctx`
+// 一路传到这里，`Dial` 之后的每一次往返都受它约束——没有它，`turn.off` 之类的
+// 调用在用户已经放弃界面之后还会占着 pending 表直到 `CallTimeout` 到点。
+//
+// 两个上限取先到的那个：调用方 `ctx`（前端/驱动给的 deadline）与
+// `Options.CallTimeout`（防"对端活着但不回"的兜底）。
+func (c *Client) call(ctx context.Context, method string, params any) (contracthub.Frame, error) {
+	if ctx == nil {
+		// nil 不是"永不取消"：本地内部调用（握手、注销）不传 ctx，用 Background。
+		ctx = context.Background()
+	}
 	c.mu.Lock()
 	c.nextID++
 	id := fmt.Sprintf("d%d", c.nextID)
@@ -230,6 +241,11 @@ func (c *Client) call(method string, params any) (contracthub.Frame, error) {
 		return reply, nil
 	case <-c.done:
 		return contracthub.Frame{}, ErrClosed
+	case <-ctx.Done():
+		// 先摘掉 pending 再走：留着的话回执照样会投进一个没人收的 channel，
+		// 而 `forget` 之后迟到的回执由 readLoop 丢弃——两种都不会泄漏。
+		c.forget(id)
+		return contracthub.Frame{}, fmt.Errorf("%s 等回执被取消: %w", method, ctx.Err())
 	case <-time.After(c.opts.CallTimeout):
 		c.forget(id)
 		return contracthub.Frame{}, fmt.Errorf("%s 等回执超时（%s）", method, c.opts.CallTimeout)
@@ -380,8 +396,8 @@ func (c *Client) deliverPush(frame contracthub.Frame) {
 }
 
 // ListSessions 读会话列表（`session.list`）。
-func (c *Client) ListSessions(_ context.Context) ([]port.SessionSummary, error) {
-	reply, err := c.call(contracthub.MethodSessionList, struct{}{})
+func (c *Client) ListSessions(ctx context.Context) ([]port.SessionSummary, error) {
+	reply, err := c.call(ctx, contracthub.MethodSessionList, struct{}{})
 	if err != nil {
 		return nil, err
 	}
@@ -415,7 +431,7 @@ func (c *Client) ListSessions(_ context.Context) ([]port.SessionSummary, error) 
 }
 
 // StartTurn 投一条输入（`turn.on`）；回执只表示受理（D16）。
-func (c *Client) StartTurn(_ context.Context, request port.TurnRequest) (port.TurnReceipt, error) {
+func (c *Client) StartTurn(ctx context.Context, request port.TurnRequest) (port.TurnReceipt, error) {
 	params := struct {
 		SessionID   string `json:"session_id"`
 		ClientMsgID string `json:"client_msg_id,omitempty"`
@@ -426,7 +442,7 @@ func (c *Client) StartTurn(_ context.Context, request port.TurnRequest) (port.Tu
 	}{SessionID: request.SessionID, ClientMsgID: request.ClientMsgID}
 	params.Input.Text = request.Text
 	params.Input.Attachments = request.Attachments
-	reply, err := c.call(contracthub.MethodTurnOn, params)
+	reply, err := c.call(ctx, contracthub.MethodTurnOn, params)
 	if err != nil {
 		return port.TurnReceipt{}, err
 	}
@@ -438,14 +454,14 @@ func (c *Client) StartTurn(_ context.Context, request port.TurnRequest) (port.Tu
 }
 
 // StopTurn 中止一次回合（`turn.off`）；同样只表示受理。
-func (c *Client) StopTurn(_ context.Context, request port.StopRequest) (port.StopReceipt, error) {
+func (c *Client) StopTurn(ctx context.Context, request port.StopRequest) (port.StopReceipt, error) {
 	params := struct {
 		SessionID   string `json:"session_id"`
 		ClientMsgID string `json:"client_msg_id,omitempty"`
 		TurnID      string `json:"turn_id,omitempty"`
 		Mode        string `json:"mode,omitempty"`
 	}{SessionID: request.SessionID, ClientMsgID: request.ClientMsgID, TurnID: request.TurnID, Mode: request.Mode}
-	reply, err := c.call(contracthub.MethodTurnOff, params)
+	reply, err := c.call(ctx, contracthub.MethodTurnOff, params)
 	if err != nil {
 		return port.StopReceipt{}, err
 	}
@@ -463,7 +479,7 @@ func (c *Client) StopTurn(_ context.Context, request port.StopRequest) (port.Sto
 //
 // 注册成功的**第一帧**由板子推 `synced`（可能夹着 `replay`），驱动应先看到它
 // 再认为流已就绪；本实现不替调用方吞掉这一帧。
-func (c *Client) Observe(_ context.Context, options port.ObservationOptions) (<-chan port.Push, error) {
+func (c *Client) Observe(ctx context.Context, options port.ObservationOptions) (<-chan port.Push, error) {
 	if options.ObserverID == "" || options.DriverID == "" || options.Kind == "" {
 		return nil, errors.New("hubclient: observer_id / driver_id / kind 都是必填（板子会拒绝空值）")
 	}
@@ -503,7 +519,7 @@ func (c *Client) Observe(_ context.Context, options port.ObservationOptions) (<-
 		params.Filter.SessionIDs = append([]string(nil), options.SessionIDs...)
 	}
 	params.Filter.ProjectRoot = options.ProjectRoot
-	if _, err := c.call(contracthub.MethodObserverRegister, params); err != nil {
+	if _, err := c.call(ctx, contracthub.MethodObserverRegister, params); err != nil {
 		return nil, err
 	}
 	c.obsMu.Lock()
@@ -513,14 +529,14 @@ func (c *Client) Observe(_ context.Context, options port.ObservationOptions) (<-
 }
 
 // Ack 回报已消费到的 cursor（`observer.ack`）。
-func (c *Client) Ack(_ context.Context, cursors map[string]uint64) error {
+func (c *Client) Ack(ctx context.Context, cursors map[string]uint64) error {
 	c.obsMu.Lock()
 	observerID := c.observerID
 	c.obsMu.Unlock()
 	if observerID == "" {
 		return errors.New("hubclient: 还没注册观察者就 ack")
 	}
-	_, err := c.call(contracthub.MethodObserverAck, struct {
+	_, err := c.call(ctx, contracthub.MethodObserverAck, struct {
 		ObserverID string            `json:"observer_id"`
 		Cursors    map[string]uint64 `json:"cursors"`
 	}{ObserverID: observerID, Cursors: cursors})
@@ -532,7 +548,7 @@ func (c *Client) Ack(_ context.Context, cursors map[string]uint64) error {
 // **回执不等收尾**：板受理即回 `{accepted, hosts[], mode}`，逐宿主的 drain/kill 与
 // 板自退在板侧进行。所以这里不做任何循环、不自己算宿主全集，也不在失败时"重试
 // 几次"——重试一条"整台机器收工"的命令只会把已受理的那次变成两套收尾。
-func (c *Client) Shutdown(_ context.Context, request port.ShutdownRequest) (port.ShutdownReceipt, error) {
+func (c *Client) Shutdown(ctx context.Context, request port.ShutdownRequest) (port.ShutdownReceipt, error) {
 	mode := request.Mode
 	if mode == "" {
 		mode = port.ShutdownDrain
@@ -544,7 +560,7 @@ func (c *Client) Shutdown(_ context.Context, request port.ShutdownRequest) (port
 	if request.Timeout > 0 {
 		params.TimeoutMS = request.Timeout.Milliseconds()
 	}
-	reply, err := c.call(contracthub.MethodBoardShutdown, params)
+	reply, err := c.call(ctx, contracthub.MethodBoardShutdown, params)
 	if err != nil {
 		return port.ShutdownReceipt{}, err
 	}
@@ -585,7 +601,8 @@ func (c *Client) Close() error {
 	c.observerID = ""
 	c.obsMu.Unlock()
 	if observerID != "" {
-		_, _ = c.call(contracthub.MethodObserverUnreg, struct {
+		// 注销是 Close 的收尾，没有调用方 ctx：用 background（尽力而为，失败丢掉）。
+		_, _ = c.call(context.Background(), contracthub.MethodObserverUnreg, struct {
 			ObserverID string `json:"observer_id"`
 		}{ObserverID: observerID})
 	}

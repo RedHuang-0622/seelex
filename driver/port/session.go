@@ -20,6 +20,9 @@ package port
 //
 // 形状来源：`gui/dependencies.go` 的同名接口（D2）；`application.*` 一律换回
 // `contract/protocol` / `contract/dto` 的真身（别名关系见 `application/application.go`）。
+//
+// D23：`Snapshot` 与 `ListSessions` 也带 `ctx` 首参——它们今天读的是本进程内存
+// （mono 形态下 `ctx` 被 `boot` 适配器丢弃），但形状不按"今天谁用得上"分叉。
 
 import (
 	"context"
@@ -40,7 +43,7 @@ import (
 type ViewSnapshot interface {
 	// Snapshot 读当前视图会话的整份渲染基线。读不到（视图未装配）时必须让调用方
 	// 看见，所以带 error（D21）——旧实现返回零值快照，前端会把"空会话"当真事实画。
-	Snapshot() (protocol.Snapshot, error)
+	Snapshot(ctx context.Context) (protocol.Snapshot, error)
 }
 
 // SessionCatalog 是会话目录/记录读面与目录收敛等待（唯一 owner：
@@ -54,7 +57,7 @@ type ViewSnapshot interface {
 type SessionCatalog interface {
 	// ListSessions 是会话目录的纯内存读（目录由 owner 持有、由事件推进），
 	// 没有可失败的动作，因此不返回 error（D21）。
-	ListSessions() []protocol.SessionInfo
+	ListSessions(ctx context.Context) []protocol.SessionInfo
 	SnapshotOf(ctx context.Context, sessionID string) (protocol.SessionSnapshot, error)
 	GetSessionTranscript(ctx context.Context, sessionID string, fromSeq, toSeq uint64) ([]protocol.TranscriptEvent, error)
 	SessionInputIndex(ctx context.Context, sessionID string) (protocol.SessionInputIndex, error)

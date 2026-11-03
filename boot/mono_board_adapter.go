@@ -29,11 +29,11 @@ type monoToolRecords struct {
 
 var _ port.ToolRecords = monoToolRecords{}
 
-func (adapter monoToolRecords) Board() protocol.ToolRecordBoard {
+func (adapter monoToolRecords) Board(_ context.Context) protocol.ToolRecordBoard {
 	return adapter.owner.Board()
 }
 
-func (adapter monoToolRecords) Enabled() bool {
+func (adapter monoToolRecords) Enabled(_ context.Context) bool {
 	return adapter.owner.Enabled()
 }
 
@@ -56,11 +56,11 @@ func (adapter monoWorkItems) TeammateInspection(ctx context.Context, mainSession
 	return adapter.owner.TeammateInspection(ctx, mainSessionID, role)
 }
 
-func (adapter monoWorkItems) SessionLive(sessionID string) dto.TeammateSessionLiveView {
+func (adapter monoWorkItems) SessionLive(_ context.Context, sessionID string) dto.TeammateSessionLiveView {
 	return adapter.owner.SessionLive(sessionID)
 }
 
-func (adapter monoWorkItems) SessionPage(sessionID string, offset, limit int) dto.TeammateSessionLiveView {
+func (adapter monoWorkItems) SessionPage(_ context.Context, sessionID string, offset, limit int) dto.TeammateSessionLiveView {
 	return adapter.owner.SessionPage(sessionID, offset, limit)
 }
 

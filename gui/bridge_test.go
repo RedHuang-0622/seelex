@@ -124,7 +124,7 @@ type recordingCancelApplication struct {
 	calls []string
 }
 
-func (fake *recordingCancelApplication) CancelChat(requestID string) (bool, error) {
+func (fake *recordingCancelApplication) CancelChat(_ context.Context, requestID string) (bool, error) {
 	fake.calls = append(fake.calls, requestID)
 	return true, nil
 }
@@ -140,13 +140,13 @@ func newFakeApplication() *fakeApplication {
 	}
 }
 
-func (fake *fakeApplication) Snapshot() (application.Snapshot, error) {
+func (fake *fakeApplication) Snapshot(_ context.Context) (application.Snapshot, error) {
 	fake.snapshotMu.RLock()
 	defer fake.snapshotMu.RUnlock()
 	return fake.snapshot, nil
 }
-func (*fakeApplication) BeginGracefulShutdown()            {}
-func (*fakeApplication) WaitForIdle(context.Context) error { return nil }
+func (*fakeApplication) BeginGracefulShutdown(_ context.Context) {}
+func (*fakeApplication) WaitForIdle(context.Context) error       { return nil }
 func (fake *fakeApplication) Subscribe(buffer int) application.Subscription {
 	return fake.hub.Subscribe(buffer)
 }
@@ -167,7 +167,7 @@ func (fake *fakeApplication) ForkSessionLatest(sessionID string) (string, error)
 	fake.forkedSession = sessionID
 	return "child-" + sessionID, nil
 }
-func (fake *fakeApplication) CancelChat(requestID string) (bool, error) {
+func (fake *fakeApplication) CancelChat(_ context.Context, requestID string) (bool, error) {
 	fake.cancelled = requestID
 	return true, nil
 }
@@ -213,7 +213,7 @@ func (fake *fakeApplication) SetSessionReleaseWindow(_ context.Context, window i
 	}
 	return window, nil
 }
-func (fake *fakeApplication) SessionReleaseWindow() int {
+func (fake *fakeApplication) SessionReleaseWindow(_ context.Context) int {
 	if fake.releaseWindowReading > 0 {
 		return fake.releaseWindowReading
 	}
@@ -283,7 +283,7 @@ func (fake *fakeApplication) LoadLatestHistory(_ context.Context) error {
 	fake.loadedLatest = true
 	return nil
 }
-func (fake *fakeApplication) Suggestions(input string) ([]application.Suggestion, error) {
+func (fake *fakeApplication) Suggestions(_ context.Context, input string) ([]application.Suggestion, error) {
 	fake.suggestionsInput = input
 	return []application.Suggestion{{Text: "help", Kind: "command"}}, nil
 }
@@ -294,7 +294,7 @@ func (fake *fakeApplication) ArchiveSession(sessionID string) error {
 	fake.archivedSession = sessionID
 	return nil
 }
-func (fake *fakeApplication) ListSessions() []application.SessionInfo {
+func (fake *fakeApplication) ListSessions(_ context.Context) []application.SessionInfo {
 	fake.listSessionsCalls++
 	fake.snapshotMu.RLock()
 	defer fake.snapshotMu.RUnlock()
@@ -341,8 +341,8 @@ func (fake *fakeApplication) CreateWorkspaces(_ context.Context, requests []dto.
 func (fake *fakeApplication) BindWorkspace(_ context.Context, workspaceID string) error {
 	return nil
 }
-func (fake *fakeApplication) UnbindWorkspace() error              { return nil }
-func (fake *fakeApplication) SetFullAccess(on bool) (bool, error) { return on, nil }
+func (fake *fakeApplication) UnbindWorkspace(_ context.Context) error                { return nil }
+func (fake *fakeApplication) SetFullAccess(_ context.Context, on bool) (bool, error) { return on, nil }
 func (fake *fakeApplication) SetPermissionTier(_ context.Context, tier string) (string, error) {
 	fake.selectedTier = tier
 	return tier, nil
@@ -359,7 +359,7 @@ func (fake *fakeApplication) UpdateScheduledTask(_ context.Context, id string, s
 	fake.updatedTaskID = id
 	return &assemble.ScheduledTaskStatus{ID: id, Name: spec.Name, Kind: string(spec.Kind), Enabled: spec.Enabled}, nil
 }
-func (fake *fakeApplication) CancelScheduledTask(id string) error {
+func (fake *fakeApplication) CancelScheduledTask(_ context.Context, id string) error {
 	fake.cancelledTaskID = id
 	return nil
 }
@@ -432,14 +432,14 @@ func (fake *fakeApplication) ToolResultContent(_ context.Context, resultRef stri
 	return application.ToolResultPage{ResultRef: resultRef, Offset: offset, NextOffset: offset + limit, Content: "page"}, nil
 }
 
-func (fake *fakeApplication) PerfStats() (application.PerfStats, error) {
+func (fake *fakeApplication) PerfStats(_ context.Context) (application.PerfStats, error) {
 	return application.PerfStats{SnapshotBytes: 1024, ConversationMessages: 3}, nil
 }
 
 func (fake *fakeApplication) PromptLayers() []application.PromptLayer {
 	return nil
 }
-func (fake *fakeApplication) Layers() []application.PromptLayer {
+func (fake *fakeApplication) Layers(_ context.Context) []application.PromptLayer {
 	return fake.PromptLayers()
 }
 
@@ -473,13 +473,13 @@ func (fake *fakeApplication) SubmitToSessionWithImages(_ context.Context, sessio
 	return errors.New("session submit: not supported")
 }
 
-func (fake *fakeApplication) AnyChatRunning() bool {
+func (fake *fakeApplication) AnyChatRunning(_ context.Context) bool {
 	fake.snapshotMu.RLock()
 	defer fake.snapshotMu.RUnlock()
 	return fake.snapshot.Chat.Running
 }
 
-func (*fakeApplication) CancelAllChats() {}
+func (*fakeApplication) CancelAllChats(_ context.Context) {}
 
 func (fake *fakeApplication) SnapshotOf(_ context.Context, sessionID string) (application.SessionSnapshot, error) {
 	return application.SessionSnapshot{
@@ -581,11 +581,11 @@ func (*fakeApplication) TeammateInspection(context.Context, string, string) (dto
 	return dto.TeammateInspectionView{}, nil
 }
 
-func (*fakeApplication) SessionLive(sessionID string) dto.TeammateSessionLiveView {
+func (*fakeApplication) SessionLive(_ context.Context, sessionID string) dto.TeammateSessionLiveView {
 	return dto.TeammateSessionLiveView{SessionID: sessionID}
 }
 
-func (*fakeApplication) SessionPage(sessionID string, offset, limit int) dto.TeammateSessionLiveView {
+func (*fakeApplication) SessionPage(_ context.Context, sessionID string, offset, limit int) dto.TeammateSessionLiveView {
 	return dto.TeammateSessionLiveView{SessionID: sessionID, Offset: offset, Limit: limit}
 }
 
@@ -595,11 +595,11 @@ func (fake *fakeApplication) Detail(_ context.Context, nodeID string) (*applicat
 
 func (*fakeApplication) ClearTree(context.Context) error { return nil }
 
-func (*fakeApplication) Board() application.ToolRecordBoard {
+func (*fakeApplication) Board(_ context.Context) application.ToolRecordBoard {
 	return application.ToolRecordBoard{}
 }
 
-func (*fakeApplication) Enabled() bool { return false }
+func (*fakeApplication) Enabled(_ context.Context) bool { return false }
 
 func (*fakeApplication) SetEnabled(context.Context, bool) (bool, error) { return false, nil }
 
@@ -1460,7 +1460,7 @@ type closeFakeApplication struct {
 	waitStartOnce  sync.Once
 }
 
-func (fake *closeFakeApplication) CancelChat(requestID string) (bool, error) {
+func (fake *closeFakeApplication) CancelChat(_ context.Context, requestID string) (bool, error) {
 	fake.mu.Lock()
 	fake.cancelled = requestID
 	fake.cancelCalls++
@@ -1474,7 +1474,7 @@ func (fake *closeFakeApplication) CancelChat(requestID string) (bool, error) {
 	return true, nil
 }
 
-func (fake *closeFakeApplication) CancelAllChats() {
+func (fake *closeFakeApplication) CancelAllChats(_ context.Context) {
 	fake.mu.Lock()
 	fake.cancelAllCalls++
 	fake.mu.Unlock()
@@ -1497,7 +1497,7 @@ func newCloseFakeApplication(running bool) *closeFakeApplication {
 	}
 }
 
-func (fake *closeFakeApplication) BeginGracefulShutdown() {
+func (fake *closeFakeApplication) BeginGracefulShutdown(_ context.Context) {
 	fake.mu.Lock()
 	fake.beginCalls++
 	fake.mu.Unlock()
@@ -1531,13 +1531,13 @@ func newActivityCloseFakeApplication(viewRunning, anyRunning bool) *activityClos
 	}
 }
 
-func (fake *activityCloseFakeApplication) AnyChatRunning() bool {
+func (fake *activityCloseFakeApplication) AnyChatRunning(_ context.Context) bool {
 	return fake.anyRunning
 }
 
 // CancelAllChats 模拟取消全部运行中会话：取消后各 runChat 收尾并把进程
 // 标记 idle（WaitForIdle 因此收敛）。
-func (fake *activityCloseFakeApplication) CancelAllChats() {
+func (fake *activityCloseFakeApplication) CancelAllChats(_ context.Context) {
 	fake.mu.Lock()
 	fake.cancelAllCalls++
 	fake.mu.Unlock()

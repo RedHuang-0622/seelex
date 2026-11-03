@@ -18,8 +18,8 @@ import (
 //     已经处置过的卡再点一次。
 
 // ListOrphans 拉孤儿清单（`orphan.list`）。
-func (c *Client) ListOrphans(_ context.Context) (port.OrphanList, error) {
-	reply, err := c.call(contracthub.MethodOrphanList, map[string]any{})
+func (c *Client) ListOrphans(ctx context.Context) (port.OrphanList, error) {
+	reply, err := c.call(ctx, contracthub.MethodOrphanList, map[string]any{})
 	if err != nil {
 		return port.OrphanList{}, err
 	}
@@ -39,7 +39,7 @@ func (c *Client) ListOrphans(_ context.Context) (port.OrphanList, error) {
 //
 // 回执里的 LedgerID 为空表示**没有入账**——驱动必须把那当成失败画，不许画成
 // "已处理"：账本是这次处置唯一的凭证。
-func (c *Client) DisposeOrphan(_ context.Context, request port.OrphanDisposeRequest) (port.OrphanDisposeReceipt, error) {
+func (c *Client) DisposeOrphan(ctx context.Context, request port.OrphanDisposeRequest) (port.OrphanDisposeReceipt, error) {
 	params := contracthub.OrphanDisposeParams{
 		SessionID:   request.SessionID,
 		DecisionID:  request.DecisionID,
@@ -53,7 +53,7 @@ func (c *Client) DisposeOrphan(_ context.Context, request port.OrphanDisposeRequ
 		// 本地能判死的参数不发给板子（同 Snapshot 的取向）。
 		return port.OrphanDisposeReceipt{}, err
 	}
-	reply, err := c.call(contracthub.MethodOrphanDispose, params)
+	reply, err := c.call(ctx, contracthub.MethodOrphanDispose, params)
 	if err != nil {
 		return port.OrphanDisposeReceipt{}, err
 	}

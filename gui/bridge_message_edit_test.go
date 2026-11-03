@@ -19,7 +19,7 @@ type stubMessageEditForkApplication struct {
 
 type stubSessionCatalog struct{}
 
-func (*stubSessionCatalog) ListSessions() []application.SessionInfo { return nil }
+func (*stubSessionCatalog) ListSessions(_ context.Context) []application.SessionInfo { return nil }
 
 func (*stubSessionCatalog) SnapshotOf(context.Context, string) (application.SessionSnapshot, error) {
 	return application.SessionSnapshot{}, nil
