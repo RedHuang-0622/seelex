@@ -325,3 +325,72 @@ Wails（纯 Go 调用面），改形状零前端风险。
 split 形态下要跨进程的读法，它们的 `error` 语义正好与 W4 的 v8 方法表同批定：
 **跨进程读法返回 error，本地状态位不返回**。所以这批建议排在 W4 之前、与 v8 一起实现，
 避免同一批签名改两次。
+## 10. W2 开工前清账：`Subscribe*` 接 `observer` 通道
+
+> 本节是 W2 的**设计前置**：先把两侧现状与对接形状钉住（逐条 file:line 实测），
+> 再决定改哪里。W2 是 WORK-PLAN 里唯一"要改造而非搬运"的契约项。
+
+### 10.1 驱动侧的帧通道**已经存在**（不用新造）
+
+`driver/port/port.go:96-150` 已有完整观察者面：
+
+| 要素 | 位置 | 形状 |
+|---|---|---|
+| 注册 | `port.Observations.Observe(ctx, ObservationOptions) (<-chan Push, error)` | `port.go:228` |
+| 回执 | `port.Observations.Ack(ctx, cursors map[string]uint64) error` | `port.go:229` |
+| 注册参数 | `ObservationOptions{ObserverID, DriverID, Kind, SessionIDs, ProjectRoot, QueueCap, FromCursor}` | `port.go:98-105` |
+| 帧 | `Push{Method, SessionID, Seq, Params json.RawMessage}` | `port.go:130-135` |
+| 帧种类 | `event` / `session_state` / `board_event` / `gap` / `replay` / `synced` / `error` + 驱动本地 `local.gap` | `port.go:110-125` |
+
+线上方法表同名（`contract/hub/methods.go:20-22` `observer.register/ack/unregister`，
+`:55` `event`），板侧有 handler（`application/hub/server/hostlink_test.go:118` 就在打
+`MethodObserverRegister`）。**结论：协议与端口两侧都齐了，缺的是接线与消费。**
+
+### 10.2 两侧现状不对称（这是 W2 的全部工作量）
+
+| 前端 | 拿到事件的方式 | 证据 |
+|---|---|---|
+| **TUI（split）** | ✅ 已走帧通道：`observer.register` → `Observations.Observe` → `pump` 翻成 `event.Event`。纪律是**只做叫醒**（收到就重取快照，不拼本地增量） | `boot/tui_hub_events.go:37-95` |
+| **GUI（mono）** | ❌ 仍是**活对象订阅**：`gui/dependencies.go:162` 的 `ViewEvents.SubscribeSessionWithReplay(...)` 返回 `application.Subscription`（= `kernel/event.Subscription`，不可序列化） | `gui/bridge.go:297`、`gui/dependencies.go:162` |
+
+而且 GUI 那套不是"叫醒即重取"，它自带一套**投递/回执协议**：
+`delivery_seq` 去重、渲染层 ack、`armResend` 超时重推、`catchUpRenderer` 按重放窗口
+增量补取（`gui/bridge.go:276-300`、`:341-380`）。
+
+**mono 侧没有 `Observations` 实现**：全仓唯一实现是 `driver/hubclient/client.go:428`，
+只在 split 侧绑定（`boot/driver_ports.go:104`）。装配表里也没有板
+（`application/assembly/components.go` 只有 `ProjectBoard` 投影，不是 hub 板）。
+
+### 10.3 对接映射（概念 1:1，语义要选一处为准）
+
+| GUI 现有（活对象） | 板侧（帧通道） |
+|---|---|
+| `SubscribeSessionWithReplay(sid, buf, window)` 的会话过滤 | `ObservationOptions.SessionIDs = []string{sid}` |
+| 重放窗口 | `ObservationOptions.FromCursor` + `replay → synced` 帧 |
+| `eventSubscriptionBuffer` | `ObservationOptions.QueueCap`（队满丢最新并推 `gap`） |
+| 渲染层 ack / `ackedSeq` | `Observations.Ack(cursors)` |
+| `resubscribe()` 换键 + `Close()` 旧订阅 | `observer.unregister` + 重新 register（携带 `FromCursor`） |
+
+映射是齐的——**所以 W2 不是设计新协议，而是决定"哪一套游标语义为准"**。
+
+### 10.4 决策点（需要授权，代价差一个量级）
+
+- **(甲) 换成板语义**：GUI 的 `delivery_seq`/ack/resend 协议改为板的
+  `FromCursor` + `replay/synced` + `observer.ack`。一套语义，W8 split 默认时直接可用。
+  改动：`gui/dependencies.go`（删 `ViewEvents` 端口）+ `gui/bridge.go` 事件管道
+  + 前端 relay 的 ack 约定 + 一批测试。
+- **(乙) 保留 GUI 自有协议**，只在其下加一层"叫醒 + 重取"适配（`Observations` 之上）。
+  改动小，但**两套游标语义并存到 W8**——正是 D2 反对的"第三份真相"。
+
+我倾向 **(甲)**：这套仓库反复用"第三份真相"否掉过方案，而 `delivery_seq` 与板的
+`seq/cursor` 说的是同一件事（"我已经处理到哪"），并存必然漂移。
+
+### 10.5 切片（每片一提交、两套构建标签都跑）
+
+1. **mono 侧 `Observations` 适配器**（进程内把 `Session.View` 的订阅翻成 `<-chan port.Push`，
+   叫醒语义 + `local.gap`；`Ack` 在进程内无队列，注释写明为什么是空实现）；
+2. **GUI 事件管道改走帧通道**（按 10.4 拍板的口径）；
+3. **删 `gui/dependencies.go` 的 `ViewEvents` 端口 + D18 那 2 格结案**
+   （`ViewEvents.SubscribeSession/SubscribeSessionWithReplay` 从"挂账"变为"由帧通道替代，永不进 port"）。
+
+> 片 1 与 10.4 的选项无关（两种选项都需要它），可以先做；片 2 依赖拍板。
