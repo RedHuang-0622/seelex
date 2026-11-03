@@ -51,6 +51,11 @@
 | **D21** | **16 个"既无 ctx 也无 error"的方法：只给真会失败的 6 格补 `error`**（用户 2026-11-03 拍板选 ①） | D20 的适配器只做零判据转发，所以"补 error"必须先回答**谁产生这个 error**：在适配器里合成 `nil` 等于断言"本进程永不失败"，那是个会过期的假账。所以 6 格（`SetFullAccess` 写盘 / `UnbindWorkspace` 切工作区 / `CancelChat` 停回合 / `PerfStats` / `Snapshot` / `Suggestions` 读盘或跨边界读）走 **owner 也真返回 error**；其余 10 格是纯内存读或 LOCAL 状态位（`Board`/`Enabled`/`AnyChatRunning`/`SessionLive`/`SessionPage`/`BeginGracefulShutdown`/`CancelAllChats`/`ListSessions`/`Subscribe`/`Layers`）**不补**，在 `driver/port` 注释里逐条写明理由。前端影响面实测：只有 6 格暴露 Wails、JS `invoke` 调用点合计 11 处，逐处补 `try/catch` | census §9 |
 | **D22** | **板 → 宿主只开一条单元调用隧道 `host.invoke`，不做 26–30 条独立协议方法**（用户 2026-11-03 追问"是否重复造轮子"后按 plan §6/§8.1 的方向定案） | 板与宿主同机、同产物、同一 `install_id`，不需要逐方法跨版本兼容；逐条新增只会让方法表与兼容矩阵膨胀，且仍解决不了"取回结果"。边界写死：宿主只答注册过的方法（未注册回 `METHOD_NOT_IMPLEMENTED`）、板只转自己方法表里的方法。**取代 plan §8.3 的"26–30 条"估算**。落地 `ebe97f77`。 |
 | **D23** | **剩余 17 个无 `ctx` 的端口方法一律补 `ctx` 作首参**（`Board` / `Enabled` / `CancelScheduledTask` / `SessionLive` / `SessionPage` / `Suggestions` / `Layers` / `PerfStats` / `SetFullAccess` / `SessionReleaseWindow` / `Snapshot` / `ListSessions` / `BeginGracefulShutdown` / `AnyChatRunning` / `CancelAllChats` / `CancelChat` / `UnbindWorkspace`） | 端口是**跨进程契约**，统一形状比"这格今天用不上 ctx"更值钱：W4 之后这些方法逐个搬上 `host.invoke` 隧道（D22），届时每格都要 `ctx`，补一次的机械成本与补两次相同。owner 侧仍然一行不动——`ctx` 由 boot 的 mono 适配器一行转发并注明丢弃理由（与 D20 同一把尺）；`gui`/`tui` 的 Wails 绑定传 `context.Background()` 并写明"前端调用没有请求作用域"，前端 JS 契约不变。判据：`driver/port` 再无无 `ctx` 的接口方法（新增机器用例防复发），`test/mono_adapter_shape_test.go` 仍绿 | 2026-11-03 记账时实测：`driver/port` 114 个接口方法里 17 格无 `ctx`，而 D21 只对 **error** 做过逐格判定、从没对 `ctx` 说"不补"——W1 段"第二批次收官"与"第二批余下"两处口径互相打架，本决策收口 |
+| **D24** | **W7 首次运行闭环由 leader 在本机代跑**（用户 2026-11-03 拍板选 B）：用真实账号 / 真实额度 / 真实数据，判据仍是"安装 → 配 accounts → 跑通一个真实任务，30 分钟内" | 这是三域架构唯一的实测验收，串行等用户手动跑会把 W8 无限期挂住；用户已授权代跑 | 用户决定 2.1=B |
+| **D25** | **板侧方法面接入 = 按 GUI 真实按键链排**（session → turn → board → policy → workspace → conversation → account → local → subagent → goal/media/ssh），且**非必要不新增方法**：一律按 `board-migration-plan.md` §2/§3 的 unit 归属表与 §8 lift & shift 搬运**成熟 unit**；确要新增，先证明现有端口无法表达并在此记账 | 用户原话："之前有整理过搬迁方案和方法的，非必要不创建新方法，直接搬运成熟的 unit 会更加高效"。新造方法 = 第二份真相（§5.2-2） | 用户决定 2.2=A |
+| **D26** | **账号池费用可视化做进前端**：模型/账号**添加时支持装配端口**（endpoint），并提供"请求端口"动作返回**剩余额度**。链路 = 模型 → 端口 → 额度 | 用户原话："这个拓扑链路明确了，在模型添加的时候支持装配端口，然后点击请求端口后返回剩余额度不就 OK 了"。这是产品面（W12），不改协议形状 | 用户决定 2.3 |
+| **D27** | **sessiond 生命周期受 hub 调度**：支持**休眠**（可被唤醒），**不支持主动退出**；关机只由他人（hub / 指令）发起。⇒ W10 的 `--idle-exit`（空闲自退）**作废**，改成"空闲 → 休眠"，并加一条"禁止 self-exit"的判据 | 用户决定 2.4：sessiond 不该自己消失——自退会让 hub 的租约/在册表拿着一条死连接，且"谁能关机"必须只有一处 | 用户决定 2.4 |
+| **D28** | **W11（上级 dot / A2A）本轮不纳入**；跨设备 / 上级接入用 **nginx 反代到本地 hub 端口充当 frontend**，不新造协议 | 用户决定 2.5：hub 的 frontend 面已经是协议边界，反代即可；造 dot 协议违反审美规则 4（为假设的未来抽象） | 用户决定 2.5 |
 
 ---
 
@@ -155,7 +160,7 @@
 
 ### W10 · 技术债小项
 
-`--idle-exit`（sessiond 空闲自退）；`infra/supervisor/**` 独立包（import 门禁已就位）；`gui` 包 `go vet -tags "gui desktop production"` 的 import cycle（**预存在**，会挡 W1 的门禁）；`ErrCodeSubsessionLimit` 只定义未使用 → 定案（接线或注明预留，**不得删**——13 码固定）。
+~~`--idle-exit`（sessiond 空闲自退）~~ → **作废（D27）**：改成「空闲 → 休眠，可被唤醒，不主动退出」；`infra/supervisor/**` 独立包（import 门禁已就位）；`gui` 包 `go vet -tags "gui desktop production"` 的 import cycle（**预存在**，会挡 W1 的门禁）；`ErrCodeSubsessionLimit` 只定义未使用 → 定案（接线或注明预留，**不得删**——13 码固定）。
 
 **进度（2026-11-03）**：
 - ✅ **gui import cycle**：`b1c63b44` 把 `gui/subagent_list_wire_test.go` 搬到 `test/`，W1 门禁前置清空。
@@ -166,7 +171,7 @@
 - ⏳ `infra/supervisor/**` 独立包：**尚未创建**（`import 门禁`那条用例目前走的是
   "目录不存在 → 记一行日志"的分支，等于空转）。这条要在 W3 收窄 `server/`、W8 收 口时一起做，
   否则先建包没有调用方，是装饰。
-- ⏳ `--idle-exit`：未做（行为变更，需单独判据）。
+- ⏳ **空闲休眠（D27）**：未做。口径从用户 2.4 定案——sessiond **不主动退出**，空闲只降到休眠态（可唤醒）；关机只能由 hub / 他人指令发起。判据必须含两条：①空闲到阈值后连接不消失、可被唤醒；②**没有**任何 sessiond 自退路径（反向判据：跑一次空闲超时，进程仍在）。
 
 ### W11 · 上级 dot / A2A（**暂缓**）
 
@@ -174,7 +179,7 @@
 
 ### W12 · 产品化其余
 
-release 二进制 + 一键启动；快速开始文档；错误码/诊断可读化；账号池费用可视化（roadmap §4 未勾选项）。
+release 二进制 + 一键启动；快速开始文档；错误码/诊断可读化；**账号池费用可视化（D26 已定方向）**：模型/账号添加时支持装配端口（endpoint），"请求端口"动作返回剩余额度——链路 = 模型 → 端口 → 额度，不动协议形状（roadmap §4 未勾选项）。
 
 ---
 
@@ -186,6 +191,18 @@ W5 ──► W1 ──► W2 ──► W3 ──► W4 ──► W6 ──► W7
  └─ W9 / W10 可任意穿插（W10 的 gui import cycle 是 W1 的门禁前置）
                           W11 / W12 在 W8 之后
 ```
+
+### 4.1 剩余全量的波次（2026-11-03 定，用户要求"一次做完"）
+
+| 波 | 内容 | 并发面 |
+|---|---|---|
+| **1（进行中）** | R1 读面过隧道（`host.invoke`）∥ R2 端口 17 格 `ctx`（D23）→ 独立复核 | 板读面 / 端口形状，互不重叠 |
+| **2** | R3-a 第一批方法面（session / turn / board）∥ R4 `DriverPorts` 扩容 + 分级接线 + `TUIHubPorts` 合并（D17） | 板 handler / driver 折端口 |
+| **3** | R3-b 第二批（policy / workspace / conversation）∥ R5 `server/` 收窄与 unit 按需立包 ∥ R7 休眠（D27）+ `infra/supervisor` | 板 handler / 包结构 |
+| **4** | R3-c 第三批（account / local / subagent / goal·media·ssh）∥ R8 产品化（release + 一键启动 + 快速开始 + 诊断可读化）+ D26 费用可视化 | 板 handler / 产品面 |
+| **5** | W7 代跑闭环（D24）→ W8 收口（split 转缺省，删 `SEELEX_TUI_HUB` / `tuiLocalDependencies` / `-topology=mono`） | 串行，D14 的屏障 |
+
+**R3 的搬运纪律（D25）**：每一批先读 `board-migration-plan.md` 对应 unit 段落，照 §8 lift & shift 抄成熟形状；**新增方法必须先在 §2 记账并说明为什么现有端口表达不了**。批与批之间必须过独立复核（不自己给自己发合格证）。
 
 **为什么 W5 在最前**：它是纯注释 + 一个默认值定案，最便宜的改动，但决定了后面所有人对 "teammate 走进程、subagent 走协程" 这条语义的读法。
 
