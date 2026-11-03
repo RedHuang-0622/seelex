@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -107,13 +108,93 @@ func newHarnessWithOptions(t *testing.T, opts Options) *harness {
 	return &harness{t: t, path: path, index: opts.Index, push: opts.Push, server: srv, done: done}
 }
 
-// client 是驱动侧的最小实现：一个帧读写器 + 超时读。
+// client 是驱动侧的最小实现：一个帧读写器 + **同一时刻只有一次读在飞** + 超时取帧。
+//
+// 为什么要"单飞读"：判据有两类读法——「等一帧」与「这段时间不该有帧」。早先每种
+// 读法各起一个 goroutine 直接揍 c.reader，预算到点后那个 goroutine 还活着并继续
+// 阻塞在 ReadFrame 上：下一次读就是两条协程同时读同一个 bufio.Reader（`-race`
+// 直接红，verifier 实测 5 条里 4 条是它），而且它会**偷走**下一帧，让"没有帧"
+// 这条判据本身不可信。
+//
+// 现在 FrameReader 只有一个主人，且一次只有一个在飞的读：超时的语义只是"这一轮
+// 不等了"，那次读**留在飞**，下一次取帧复用它的结果（不另起第二个读者、不丢帧）。
+// 也刻意**不**预读：不读的连接必须真的没人读（"观察者故意不读 → 管道写满 →
+// 写超时摘掉它"那条判据靠的就是这个）。
 type client struct {
 	t          *testing.T
 	conn       io.ReadWriteCloser
 	writer     *contracthub.FrameWriter
 	reader     *contracthub.FrameReader
 	helloReply contracthub.Frame
+
+	// raw 是"绕过编码器直接写一行"用的写侧（writeRaw 专用）：它与 reader 分属
+	// 两份句柄，否则"边读边写原始帧"就是同一个 poll.FD 上的并发读写。
+	raw io.Writer
+	// writeExtra 是拆分出来的写句柄（Windows 上有；没有就是 nil）：
+	// 断开连接必须两份都关，只关一侧对端看不到 EOF（真管道不会松手）。
+	writeExtra io.Closer
+
+	readMu  sync.Mutex
+	pending chan frameRead
+}
+
+// frameRead 是读协程交出的一份读数（帧或错误，二选一）。
+type frameRead struct {
+	frame contracthub.Frame
+	err   error
+}
+
+// errReadBudget 表示"预算内没有帧"（不是连接出错，调用方自己决定算过还是算错）。
+var errReadBudget = errors.New("读帧预算内没有帧")
+
+// inFlight 返回"正在飞的那次读"的结果通道；没有就起一个。
+//
+// 关键不变量：c.reader 上永远不会有两个同时进行的 ReadFrame —— 发起新读的唯一入口
+// 就是这里，而这里在上一份结果被取走之前不会再造第二份。
+func (c *client) inFlight() chan frameRead {
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+	if c.pending == nil {
+		result := make(chan frameRead, 1)
+		c.pending = result
+		go func() {
+			frame, err := c.reader.ReadFrame()
+			result <- frameRead{frame: frame, err: err}
+		}()
+	}
+	return c.pending
+}
+
+// release 放行下一次读（结果已经被取走了）。
+func (c *client) release(result chan frameRead) {
+	c.readMu.Lock()
+	if c.pending == result {
+		c.pending = nil
+	}
+	c.readMu.Unlock()
+}
+
+// next 在预算内取下一帧；不碰 testing.T（后台收帧也用得上）。
+//
+// 预算到点只表示"这一轮不等了"：那次读留在飞，下一次 next 复用它 —— 这正是
+// "超时之后不许留第二个读者"的实现。
+func (c *client) next(budget time.Duration) (contracthub.Frame, error) {
+	result := c.inFlight()
+	select {
+	case read := <-result:
+		c.release(result)
+		return read.frame, read.err
+	case <-time.After(budget):
+		return contracthub.Frame{}, errReadBudget
+	}
+}
+
+// nextBlocking 等下一帧直到连接给出结果（后台收帧协程用：它只随连接结束退出）。
+func (c *client) nextBlocking() (contracthub.Frame, error) {
+	result := c.inFlight()
+	read := <-result
+	c.release(result)
+	return read.frame, read.err
 }
 
 func (h *harness) dial() *client {
@@ -122,10 +203,29 @@ func (h *harness) dial() *client {
 	if err != nil {
 		h.t.Fatalf("Dial(%q): %v", h.path, err)
 	}
-	c := &client{t: h.t, conn: conn,
-		writer: contracthub.NewFrameWriter(conn), reader: contracthub.NewFrameReader(conn)}
-	h.t.Cleanup(func() { _ = conn.Close() })
+	// 读写分用两份句柄，理由与服务端 serveConn 逐字相同（duplex_windows.go）：
+	// Windows 上同一个 poll.FD 并发读+写是数据竞争。读是在自己的 goroutine 上飞的
+	// （见 client 的单飞读），而写请求在主 goroutine 上，所以驱动侧也要拆。
+	readSide, writeSide, writeExtra, splitErr := splitDuplex(conn)
+	if splitErr != nil {
+		h.t.Logf("Dial(%q): 读写句柄拆分失败（读与写共用同一份句柄）: %v", h.path, splitErr)
+		readSide, writeSide, writeExtra = conn, conn, nil
+	}
+	c := &client{t: h.t, conn: conn, raw: writeSide, writeExtra: writeExtra,
+		writer: contracthub.NewFrameWriter(writeSide), reader: contracthub.NewFrameReader(readSide)}
+	h.t.Cleanup(func() { c.close() })
 	return c
+}
+
+// close 断开这条连接：拆开的两份句柄都要关。
+//
+// 只关一侧时对端看不到 EOF（真管道不会因为一半句柄关闭就松手），观察者也就不会被
+// 摘掉 —— 这正是"关了连接观察者必须掉"那几条判据要的语义。
+func (c *client) close() {
+	if c.writeExtra != nil {
+		_ = c.writeExtra.Close()
+	}
+	_ = c.conn.Close()
 }
 
 // dialAndHello 走完整握手，返回已握手的客户端（回执留在 c.helloReply）。
@@ -166,54 +266,36 @@ func (c *client) mustRequest(method string, params any) contracthub.Frame {
 // （错误的 v、契约外的方法名），否则测不到拒绝路径。
 func (c *client) writeRaw(line string) {
 	c.t.Helper()
-	if _, err := io.WriteString(c.conn, line+"\n"); err != nil {
+	if _, err := io.WriteString(c.raw, line+"\n"); err != nil {
 		c.t.Fatalf("写原始帧: %v", err)
 	}
 }
 
 func (c *client) read() contracthub.Frame {
 	c.t.Helper()
-	return readFrameWithin(c.t, c.reader, 5*time.Second)
-}
-
-func readFrameWithin(t *testing.T, reader *contracthub.FrameReader, budget time.Duration) contracthub.Frame {
-	t.Helper()
-	type outcome struct {
-		frame contracthub.Frame
-		err   error
-	}
-	results := make(chan outcome, 1)
-	go func() {
-		frame, err := reader.ReadFrame()
-		results <- outcome{frame, err}
-	}()
-	select {
-	case result := <-results:
-		if result.err != nil {
-			t.Fatalf("读帧: %v", result.err)
+	frame, err := c.next(5 * time.Second)
+	if err != nil {
+		if errors.Is(err, errReadBudget) {
+			c.t.Fatalf("读帧超时 %s：服务端没有回帧（静默成功与静默丢弃都是错）", 5*time.Second)
 		}
-		return result.frame
-	case <-time.After(budget):
-		t.Fatalf("读帧超时 %s：服务端没有回帧（静默成功与静默丢弃都是错）", budget)
-		return contracthub.Frame{}
+		c.t.Fatalf("读帧: %v", err)
 	}
+	return frame
 }
 
 // expectClosed 断言这条连接已经被服务端关掉（读完 EOF）。
 func (c *client) expectClosed() {
 	c.t.Helper()
-	results := make(chan error, 1)
-	go func() {
-		_, err := c.reader.ReadFrame()
-		results <- err
-	}()
-	select {
-	case err := <-results:
-		if !errors.Is(err, io.EOF) {
-			c.t.Fatalf("期望连接已关闭（io.EOF），实得: %v", err)
-		}
-	case <-time.After(5 * time.Second):
+	_, err := c.next(5 * time.Second)
+	switch {
+	case errors.Is(err, io.EOF):
+		// 正是期望：服务端把这条连接关掉了。
+	case errors.Is(err, errReadBudget):
 		c.t.Fatalf("连接未被关闭：错误帧之后还在等下一帧")
+	case err == nil:
+		c.t.Fatalf("期望连接已关闭（读帧必得 io.EOF），实得还有一帧")
+	default:
+		c.t.Fatalf("期望连接已关闭（io.EOF），实得: %v", err)
 	}
 }
 

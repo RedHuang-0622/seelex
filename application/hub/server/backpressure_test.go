@@ -250,7 +250,7 @@ func TestStalledObserverDoesNotDelayOtherObservers(t *testing.T) {
 		baselineLatency = append(baselineLatency, time.Since(sent))
 	}
 	baselineMax := maxDuration(baselineLatency)
-	_ = baseline.conn.Close()
+	baseline.close()
 	waitObserverCount(t, h.push, 0)
 
 	// 正式场景：stalled 不读、healthy 照读。

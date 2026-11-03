@@ -12,6 +12,7 @@ package server
 //  5. 收尾中收到 `turn.on`：显式 `CAPABILITY_MISSING`（§6 K5），不静默受理。
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -198,27 +199,19 @@ func TestBoardShutdownRejectsUnknownMode(t *testing.T) {
 
 // assertNoFrameWithin 断言这段时间内没有新帧（用于"没有第二条命令"）。
 //
-// 注意：读协程**不许**碰 testing.T —— 它在预算到点后仍会阻塞在 ReadFrame 上，
-// 用例结束时会随连接关闭而返回一个错误；让它在别处调 t.Fatalf 会把"连接关了"
-// 误报成"收到了帧"。
+// 现在这条路走 client 的唯一读协程（c.next）：超时只是"这一轮不等了"，读协程仍在
+// 原地等，不会再有第二个 goroutine 去读同一个 FrameReader（那是 verifier `-race`
+// 抓到的双读），也不会把下一帧偷走。连接在预算内断掉仍是"另一回事"，不算失败。
 func assertNoFrameWithin(t *testing.T, c *client, budget time.Duration) {
 	t.Helper()
-	type outcome struct {
-		frame contracthub.Frame
-		err   error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		frame, err := c.reader.ReadFrame()
-		done <- outcome{frame: frame, err: err}
-	}()
-	select {
-	case result := <-done:
-		if result.err != nil {
-			// 连接在预算内就断了：那是另一回事（不算"多了第二条命令"）。
-			return
-		}
-		t.Fatalf("不该再收到帧，实得 method=%q", result.frame.Method)
-	case <-time.After(budget):
+	frame, err := c.next(budget)
+	switch {
+	case errors.Is(err, errReadBudget):
+		// 正是期望：预算内没有帧。
+	case err != nil:
+		// 连接在预算内就断了：那是另一回事（不算"多了第二条命令"）。
+		return
+	default:
+		t.Fatalf("不该再收到帧，实得 method=%q", frame.Method)
 	}
 }

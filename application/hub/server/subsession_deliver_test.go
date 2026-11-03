@@ -68,24 +68,22 @@ func logHostTable(t *testing.T, s *Server, label string) {
 // expectNoFrame 断言这条连接**在预算内没有收到任何帧**。
 //
 // 它是"没投给这条连接"的正面证据（不是"我没读"）：有帧就失败；读超时才算通过。
+//
+// 实现要点（这里是 verifier `-race` 抓到的第二处竞态）：**不能在超时后把读协程
+// 丢在原地**。早先的写法每次调用都另起一个 goroutine 读同一个 FrameReader，预算
+// 到点后它仍阻塞着，下一次调用再起一个 —— 两条协程同时读同一份 bufio.Reader，
+// 既报数据竞争，又会把本该由后一条判据读到的那一帧**偷**走。现在统一走
+// client 的唯一读协程：超时只是"这一轮不等了"，读协程还在原地等，帧不会丢。
 func expectNoFrame(t *testing.T, c *client, budget time.Duration) {
 	t.Helper()
-	type outcome struct {
-		frame contracthub.Frame
-		err   error
-	}
-	results := make(chan outcome, 1)
-	go func() {
-		frame, err := c.reader.ReadFrame()
-		results <- outcome{frame, err}
-	}()
-	select {
-	case result := <-results:
-		if result.err != nil {
-			t.Fatalf("等待期间这条连接出错了（它应保持安静）: %v", result.err)
-		}
-		t.Fatalf("这条连接不该收到任何帧，实得 %q（params=%s）", result.frame.Method, string(result.frame.Params))
-	case <-time.After(budget):
+	frame, err := c.next(budget)
+	switch {
+	case errors.Is(err, errReadBudget):
+		// 正是期望：预算内没有帧。
+	case err != nil:
+		t.Fatalf("等待期间这条连接出错了（它应保持安静）: %v", err)
+	default:
+		t.Fatalf("这条连接不该收到任何帧，实得 %q（params=%s）", frame.Method, string(frame.Params))
 	}
 }
 

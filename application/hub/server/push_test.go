@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"runtime"
 	"testing"
@@ -120,22 +121,15 @@ func mustGap(t *testing.T, frame contracthub.Frame) apphub.GapParams {
 }
 
 // nextFrameWithin 读下一帧，超时/断开返回错误而不是 Fatal（"读到为止"的循环要用它）。
+//
+// 走 client 的唯一读协程：超时返回错误之后**不留第二个读者**在 reader 上（早先
+// 每次调用另起一个 goroutine，预算到点后它继续阻塞着读，下一次调用就是双读）。
 func nextFrameWithin(c *client, budget time.Duration) (contracthub.Frame, error) {
-	type outcome struct {
-		frame contracthub.Frame
-		err   error
-	}
-	results := make(chan outcome, 1)
-	go func() {
-		frame, err := c.reader.ReadFrame()
-		results <- outcome{frame, err}
-	}()
-	select {
-	case result := <-results:
-		return result.frame, result.err
-	case <-time.After(budget):
+	frame, err := c.next(budget)
+	if errors.Is(err, errReadBudget) {
 		return contracthub.Frame{}, fmt.Errorf("读帧超时 %s", budget)
 	}
+	return frame, err
 }
 
 // waitObserverCount 等观察者表落到期望条数（连接收尾是异步的，但"最终必须归零"）。
@@ -296,7 +290,7 @@ func TestObserverReconnectFromCursorReplaysThenSynced(t *testing.T) {
 	}
 
 	// 断开：订阅必须随之消失（否则重连补播会与幽灵观察者抢同一条流）。
-	_ = first.conn.Close()
+	first.close()
 	waitObserverCount(t, h.push, 0)
 
 	// 断线期间来了一条：重连时它必须出现在 replay 里（而 1..5 不许再出现）。
@@ -346,8 +340,8 @@ func TestObserverPushConnectionCloseAndShutdownLeaveNothing(t *testing.T) {
 	}
 
 	// 关掉两条：对应的订阅必须被 Close（连接断开不关订阅 = 往没人读的队列里丢事件）。
-	_ = clients[0].conn.Close()
-	_ = clients[1].conn.Close()
+	clients[0].close()
+	clients[1].close()
 	waitObserverCount(t, h.push, 1)
 
 	// Shutdown：先停所有推送循环 → 再关监听端 → 关在途连接 → 等协程退出。

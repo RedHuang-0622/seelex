@@ -149,3 +149,34 @@ P1 遗留：`runPushLoop` 的 `WriteFrame` 在管道缓冲写满时**无上界�
   运维一眼看出这块板有没有上界。
 
 判据见 `docs/2026-11-02-hub-backpressure/README.md`；测试见 `backpressure_test.go`。
+
+## 空闲收敛定时器（`sweep_timer.go`）
+
+P3 的 sweep 只在**决策点**触发（驱动开口 / 宿主注册），零请求场景永远不会收敛；定时器补的
+就是这一格，判据本身一字不改（输入仍只有 `LastActiveAt + Busy + Limits`，定时器不写活跃）。
+
+- **起停线性化（Add-vs-Wait）**：`sweepWG.Add(1)` 与 Close 里的 `sweepWG.Wait()` 在同一把锁
+  （`sweepLifeMu`）上互斥，`sweepClosed` 一旦置位 `startSweepTimer` 连 Add 都不做。为什么必须
+  这样：Close 可能早于 Serve 跑（装配方刚要 serve 就被 Shutdown），裸 `Add` 会让 `Wait` 看到计数
+  0 直接返回、循环随后才起来 —— Close 已经返回却还在扫（`-race` 把这对未线性化的 Add/Wait 判成
+  竞态）。**不许**用 `time.Sleep`/"大概率"掩盖这一格。
+- **两个判据读面**（与判定无关，只为可核对）：`SweepTicks()` 是"零请求也收敛"的证据；
+  `SweepLoopStarted()` 是"Close 之后没再起循环"的证据 —— 只读轮数抓不到后者（循环起来后第一跳
+  之前信号已关闭，轮数照样是 0）。
+- `SweepInterval < 0` 是**显式关闭**（装配方自己驱动 sweep），`0` 取出厂值 30s。
+
+判据：`go test -race ./application/hub/server/ -count=3`、
+`TestSweepTimerNeverStartsAfterClose`（变异自证：把 Add 改回裸在 Serve 里，它必须重新红）。
+
+## 测试夹具的唯一读者约定（`server_test.go`）
+
+试管道上的 `client` 一次只有**一个在飞的读**（`inFlight` / `release`）：所有读法（`read`、
+`next`、`nextBlocking`）都从这唯一一次读取结果，超时只是"这一轮不等了"，那次读留着给下一次复用。
+
+- 为什么：早先每种读法各起一个 goroutine 直接读同一个 `FrameReader`，预算到点后它仍阻塞着，
+  下一次读就是**双读 `bufio.Reader`**（`-race` 直接红），而且会把下一帧**偷走**，"这段时间不该
+  有帧"这条判据本身就不可信。
+- 刻意**不**预读：`backpressure_test.go` 里"观察者故意不读 → 管道写满 → 写超时摘掉它"靠的正是
+  "没人读"，后台常驻读协程会把这格判据废掉。
+- 驱动侧也 `splitDuplex`（同 `serveConn` 的理由：Windows 同一 poll.FD 并发读写是数据竞争），所以
+  `client.close()` 必须把读写两份句柄都关 —— 只关一侧对端看不到 EOF，观察者不会掉。
