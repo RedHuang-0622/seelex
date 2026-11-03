@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -40,6 +41,15 @@ func run() error {
 		// TUI/GUI 是协议参与方，不报 ProtoVersion 会让现场版本排查只回答一半问题
 		// （见 docs/arch/session-split-implementation-spec.md 的 P0 判据）。
 		return boot.WriteVersion(os.Stdout, buildinfo.Version)
+	}
+	if launchFlags.Diagnose {
+		// 诊断可读化（wi-m4-product）：只连板子、只读端口，**不装配引擎**。
+		// 放在 boot.Run 之前是判据的一部分——装配失败（缺 config、数据根被占）的
+		// 机器上，这条入口仍然要给得出"缺什么"的读数。
+		return boot.Diagnose(context.Background(), boot.DiagnoseOptions{
+			Version: buildinfo.Version,
+			Out:     os.Stdout,
+		})
 	}
 	app, err := boot.Run(boot.Options{Flags: launchFlags, Version: buildinfo.Version})
 	if err != nil {

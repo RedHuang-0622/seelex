@@ -33,6 +33,10 @@ type Flags struct {
 	// 缺省**必须**是 mono：它是 P0–P2 的回滚点，也是"忘了填"时的安全侧。
 	// split 是行为面切换（关掉前端不再影响会话），只能显式点名。
 	Topology string
+	// Diagnose 是 `-diagnose`：连一次板子，把驱动端口按**关键/边缘**两档打印成
+	// 人话清单后退出（诊断可读化，wi-m4-product）。它**不装配引擎、不起前端**，
+	// 所以在"装配会失败"的机器上照样给得出读数；实现在 boot/diagnose.go。
+	Diagnose bool
 }
 
 // BindFlags 把启动参数注册到 fs 并返回读写句柄；flag 名、默认值与说明文案是
@@ -50,5 +54,6 @@ func BindFlags(fs *flag.FlagSet) *Flags {
 	fs.BoolVar(&flags.ShowVersion, "version", false, "打印 Version 与 ProtoVersion 两行后退（与 seelex-hub/seelex-sessiond 同格式）")
 	fs.BoolVar(&flags.Tray, "tray", false, `启动后不显窗口，只留托盘图标（仅 gui 形态；关窗=隐藏到托盘，托盘"退出"才退出）`)
 	fs.StringVar(&flags.Topology, "topology", "mono", `启动拓扑: mono(缺省，前端承载引擎) | split(引擎在 hub+sessiond，前端只是驱动)`)
+	fs.BoolVar(&flags.Diagnose, "diagnose", false, "连一次板子并按关键/边缘两档打印驱动端口清单后退出（不装配引擎，不起前端）")
 	return flags
 }

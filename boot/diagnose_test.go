@@ -1,0 +1,88 @@
+package boot
+
+// diagnose_test.go —— 「诊断清单与判据同源」的机器判据（wi-m4-product）。
+//
+// 这一格守的不是字符串长相，而是两件容易悄悄漂的事：
+//  1. 清单**覆盖每一格**分级卡（加了一格忘了加卡 → 清单与判据就对不上）；
+//  2. 关键/边缘两档**不许混**：关键缺必须点名为"不能运行"，边缘缺只能算降级；
+//     板子连不上时一格都不许写成 `ok`（"没读数"不等于"通过"）。
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+// TestDiagnoseTableCoversEveryGrade 钉"清单 = 分级卡"：行数、名字集合两处都必须相等。
+func TestDiagnoseTableCoversEveryGrade(t *testing.T) {
+	var out bytes.Buffer
+	printPortTable(&out, DriverPorts{}, diagnoseOK)
+
+	var gradeLines []string
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "[") && strings.Contains(line, "]") {
+			gradeLines = append(gradeLines, line)
+		}
+	}
+	if len(gradeLines) != len(driverPortGrades) {
+		t.Fatalf("清单行数 %d != 分级卡格数 %d；加一格漏一卡会让两处读数分家",
+			len(gradeLines), len(driverPortGrades))
+	}
+	for _, grade := range driverPortGrades {
+		found := false
+		for _, line := range gradeLines {
+			if strings.Contains(line, grade.name) && strings.Contains(line, grade.unit) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("分级卡 %s（%s）没有出现在清单里", grade.name, grade.unit)
+		}
+	}
+}
+
+// TestDiagnoseTableSeparatesCriticalFromOptional 钉 D7 的两档措辞：
+// 空端口集下只有**关键**格算缺失，边缘格只算降级；两者在同一张清单里也必须能分开读。
+func TestDiagnoseTableSeparatesCriticalFromOptional(t *testing.T) {
+	var out bytes.Buffer
+	missing := printPortTable(&out, DriverPorts{}, diagnoseOK)
+	text := out.String()
+
+	criticalCount, optionalCount := 0, 0
+	for _, grade := range driverPortGrades {
+		if grade.level == driverPortCritical {
+			criticalCount++
+		} else {
+			optionalCount++
+		}
+	}
+	if len(missing) != criticalCount {
+		t.Fatalf("关键缺失 %d 项，want %d（边缘缺不许混进关键档）", len(missing), criticalCount)
+	}
+	if got := strings.Count(text, diagnoseMissing); got != criticalCount {
+		t.Errorf("清单里 %s 出现 %d 次，want %d", diagnoseMissing, got, criticalCount)
+	}
+	if got := strings.Count(text, diagnoseDegraded); got != optionalCount {
+		t.Errorf("清单里 %s 出现 %d 次，want %d", diagnoseDegraded, got, optionalCount)
+	}
+}
+
+// TestDiagnoseUnverifiedNeverReadsAsOK 钉"没读数 != 通过"：
+// 板子连不上时全部标 UNVERIFIED，且一个都**不许**记成缺失（那会变成"判过了"）。
+func TestDiagnoseUnverifiedNeverReadsAsOK(t *testing.T) {
+	var out bytes.Buffer
+	missing := printPortTable(&out, DriverPortsFromClient(nil), diagnoseUnverified)
+	text := out.String()
+
+	if len(missing) != 0 {
+		t.Fatalf("未验证档不许给出缺失结论，got %v", missing)
+	}
+	if strings.Contains(text, "[ok") || strings.Contains(text, "["+diagnoseMissing) ||
+		strings.Contains(text, "["+diagnoseDegraded) {
+		t.Fatalf("未验证档混进了结论性标记：\n%s", text)
+	}
+	if got := strings.Count(text, diagnoseUnverified); got != len(driverPortGrades) {
+		t.Errorf("%s 出现 %d 次，want %d", diagnoseUnverified, got, len(driverPortGrades))
+	}
+}
