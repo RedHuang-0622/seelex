@@ -28,6 +28,38 @@ import (
 //     会走 IOCP，Close 时自动 CancelIoEx 掉在途读。
 const pipeBufferBytes = 64 * 1024
 
+// acceptAction 是 accept 循环对一次「等连接」结果给出的下一步。
+type acceptAction int
+
+const (
+	// acceptConnected 表示这条连接可以用来收帧了。
+	acceptConnected acceptAction = iota
+	// acceptClosed 表示关闭信号先到，监听端该退出了。
+	acceptClosed
+	// acceptLost 表示这一个实例的握手丢了（内核没交给我们可用的完成）：
+	// 换一个实例继续接。**不许**把它当监听端故障——那会把整块板打死，
+	// 之后所有驱动的 hello 都等不到回帧。
+	acceptLost
+	// acceptFatal 表示这一轮没救，错误要上报给 Serve。
+	acceptFatal
+)
+
+// acceptDecision 把「谁先醒（index）」与「这次连接的完成状态（status）」翻译成下一步。
+//
+// 单独抽出来是因为这台机器上那对读数真的会分叉：整包 -race 下实测到
+// index == WAIT_OBJECT_0（连接事件已 signal）但 GetOverlappedResult 报
+// ERROR_IO_INCOMPLETE，同时 CancelIoEx 回 ERROR_NOT_FOUND（内核根本没有在途
+// 操作）。三者互相矛盾 ⇒ 这一次实例的完成不可信，退掉的只能是这一个实例。
+func acceptDecision(index uint32, status error) acceptAction {
+	if index != windows.WAIT_OBJECT_0 {
+		return acceptClosed
+	}
+	if status == nil {
+		return acceptConnected
+	}
+	return acceptFatal
+}
+
 type pipeListener struct {
 	path      string
 	stopEvent windows.Handle
@@ -125,7 +157,14 @@ func (l *pipeListener) connect(handle windows.Handle, overlapped *windows.Overla
 		_ = windows.GetOverlappedResult(handle, overlapped, &transferred, false)
 		return false, nil
 	}
-	if err := windows.GetOverlappedResult(handle, overlapped, &transferred, false); err != nil {
+	grErr := windows.GetOverlappedResult(handle, overlapped, &transferred, false)
+	switch acceptDecision(index, grErr) {
+	case acceptConnected:
+		return true, nil
+	case acceptClosed:
+		return false, nil
+	}
+	if err := grErr; err != nil {
 		return false, fmt.Errorf("hub/server: 连接结果: %w", err)
 	}
 	return true, nil
