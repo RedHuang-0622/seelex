@@ -26,7 +26,7 @@ import (
 // 真调用方是 split 形态的启动路径：句柄本身就是"这次启动要保证谁活着"的那份事实，
 // 前端迁移（W8）落地后由 `StartFrontend` 之前的一步调用它；在那之前，
 // 进程级用例（`test/residency_lifecycle_test.go`）走的是同一个句柄的 EnsureHost，
-// 也就是说这条链路**不是装饰**：它今天就在被真进程检验。
+// 诚实记账：**Boot 今天零调用方**（全仓 .Boot( 只出现在 infra/supervisor 的用例与本文件），它的调用点在 W8 的 split 启动路径；今天被真进程检验的是同一个句柄上的 EnsureHost / ShutdownCascade。
 func (s *Supervisor) Boot(ctx context.Context) (supervisor.Report, error) {
 	instance, err := s.orchestrator()
 	if err != nil {

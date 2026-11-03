@@ -13,7 +13,7 @@ import (
 // 状态与判据整块搬到了 `application/hub/units/boardunit`（`presence.go`）。判据、
 // 两张表和那一把锁都在那个 unit 里，生产调用点一律直连 `s.presence.X(...)`。
 //
-// 本文件只保留 9 个**一条语句、零判据**的方法，理由只有一条：它们已经是既有判据
+// 本文件只保留 11 个**一条语句、零判据**的方法，理由只有一条：它们已经是既有判据
 // （`server` 包内测试）直接调用的名字（`presence_test.go` / `board_shutdown_test.go` /
 // `push_test.go` / `lease_test.go`）。改这些名字要动测试，而「搬家前后行为不变」
 // 的口径里包含"既存判据一字不改"。
