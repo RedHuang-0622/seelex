@@ -355,7 +355,7 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	if parent != nil {
 		s.bindSubsessionHost(conn, lease, *parent, now)
 		s.upsertSubsession(ctx, parent.sessionID, childSubsessionIdentity(*parent, lease))
-		s.noteSubsessionIdentified(parent.sessionID, parent.subID, true)
+		s.residency.NoteSubsessionIdentified(parent.sessionID, parent.subID, true)
 		s.logf("host.register 子进程：child_session=%s parent=%s sub=%s epoch=%d pid=%d",
 			lease.SessionID, parent.sessionID, parent.subID, lease.Epoch, lease.UPID.PID)
 	}
@@ -445,7 +445,7 @@ func handleHostHeartbeat(ctx context.Context, s *Server, conn *connState, frame 
 	s.noteHostPhase(upid.SessionID, strings.TrimSpace(params.Phase), upid.PID)
 	// 心跳**只**更新"这条连接还活着"与宿主声明的 busy 快照；它不写 LastActiveAt：
 	// 心跳是 10 秒一次的机械行为，把它算成活动，空闲会话就永远不会被淘汰。
-	s.setDeclaredBusy(upid.SessionID, params.BusyReasons)
+	s.residency.SetDeclared(upid.SessionID, params.BusyReasons)
 	return &hostHeartbeatResult{
 		Lease:               lease,
 		LeaseTTLMS:          LeaseTTL.Milliseconds(),
@@ -553,7 +553,7 @@ func handleHostDeregister(ctx context.Context, s *Server, conn *connState, frame
 	s.dropHost(conn)
 	// 宿主退场：易失记账（回合/审批/子会话）随之失效，索引收敛成 dormant。
 	// 不清就会留下"这个会话还在跑"的谎话，让它永远躲过 LRU。
-	s.clearBusy(upid.SessionID)
+	s.residency.Clear(upid.SessionID)
 	s.markDormant(ctx, upid.SessionID)
 	return &hostDeregisterResult{SessionID: upid.SessionID, Epoch: upid.Epoch, Released: true}, nil
 }

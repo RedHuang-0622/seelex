@@ -154,7 +154,7 @@ func handleOrphanDispose(ctx context.Context, s *Server, _ *connState, frame con
 	if params.Action == contracthub.OrphanActionReattach {
 		kind = contracthub.HostEventApprovalReattached
 	}
-	durable := s.emitApprovalFact(ctx, params.SessionID, kind, contracthub.ApprovalDispositionPayload{
+	durable := s.residency.EmitApprovalFact(ctx, params.SessionID, kind, contracthub.ApprovalDispositionPayload{
 		DecisionID: params.DecisionID,
 		Action:     params.Action,
 		Actor:      firstNonEmpty(params.Actor, params.Surface, "user"),
@@ -166,13 +166,13 @@ func handleOrphanDispose(ctx context.Context, s *Server, _ *connState, frame con
 	note := ""
 	rewoken := false
 	if params.Action == contracthub.OrphanActionVoid {
-		s.noteApproval(params.SessionID, params.DecisionID, false)
-		s.clearInteractionPrompt(params.SessionID, params.DecisionID)
+		s.residency.NoteApproval(params.SessionID, params.DecisionID, false)
+		s.residency.ClearPrompt(params.SessionID, params.DecisionID)
 		note = "已作废：这张卡不再算数，会话不再被它挡住（结论只在账本 orphan_dispose 行里，没有替人写同意/拒绝）"
 	} else {
-		s.noteApproval(params.SessionID, params.DecisionID, true)
+		s.residency.NoteApproval(params.SessionID, params.DecisionID, true)
 		if approval.Interaction != nil {
-			s.noteInteractionPrompt(params.SessionID, params.DecisionID, approval.Interaction)
+			s.residency.NotePrompt(params.SessionID, params.DecisionID, approval.Interaction)
 		}
 		note = "已重新挂上：卡片继续等人拍板（会话仍被 awaiting_approval 挡着，这是人明确要求的结果）"
 		if s.opts.Launcher != nil {
