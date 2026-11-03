@@ -123,19 +123,10 @@ func handleSessionList(ctx context.Context, s *Server, _ *connState, frame contr
 //
 // P1 的 create 只落索引行（state=dormant）：真起宿主进程属于 P2（wi-p2-host）。
 // 因此回执里带 created=true + 完整索引行，驱动能立刻在 UI 上看到它。
-type sessionCreateParams struct {
-	SessionID string `json:"session_id,omitempty"`
-	Title     string `json:"title,omitempty"`
-	State     string `json:"state,omitempty"`
-}
-
-type sessionCreateResult struct {
-	Session contracthub.SessionEntry `json:"session"`
-	Created bool                     `json:"created"`
-}
+// 形状见 `contract/hub/session.go`（SessionCreateParams / SessionCreateResult）。
 
 func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
-	var params sessionCreateParams
+	var params contracthub.SessionCreateParams
 	if err := json.Unmarshal(paramsOrEmpty(frame), &params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "session.create 参数无法解析: "+err.Error(),
 			"参数形如 {session_id?, title?, state?}")
@@ -181,7 +172,7 @@ func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame con
 	if created, getErr := s.opts.Index.Get(ctx, sessionID); getErr == nil {
 		entry = created
 	}
-	return &sessionCreateResult{Session: entry, Created: true}, nil
+	return &contracthub.SessionCreateResult{Session: entry, Created: true}, nil
 }
 
 // boardStateResult 是 board.state 的回执：板自己的身份 + 会话行 + 汇总。

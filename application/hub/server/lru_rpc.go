@@ -32,24 +32,15 @@ func sweepTrigger(method string) bool {
 	return false
 }
 
-// sessionRefParams 是只带一个会话 ID 的参数形状（evict / resume）。
-type sessionRefParams struct {
-	SessionID string `json:"session_id"`
-}
-
-// sessionEvictResult 是 session.evict 的回执。
-type sessionEvictResult struct {
-	Evicted bool   `json:"evicted"`
-	Epoch   uint64 `json:"epoch"`
-	State   string `json:"state"`
-}
+// 线上形状集中在 `contract/hub/session.go`（W4/M2 把驱动面接上后，同一份 JSON
+// 有了第二个读者）——这里只留 handler。
 
 // handleSessionEvict 是驱动显式淘汰（§4.2 `session.evict`）。
 //
 // busy → `SESSION_BUSY{reasons}`（错误体里带原因词表）：这是**唯一**允许
 // 打断"我自己不想淘汰"的语义——人想腾内存，但板子不能因此杀掉正在跑的回合。
 func handleSessionEvict(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
-	var params sessionRefParams
+	var params contracthub.SessionRefParams
 	if err := json.Unmarshal(paramsOrEmpty(frame), &params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "session.evict 参数无法解析: "+err.Error(),
 			"参数形如 {\"session_id\":\"s-…\"}")
@@ -78,9 +69,9 @@ func handleSessionEvict(ctx context.Context, s *Server, _ *connState, frame cont
 	if !bound {
 		// 本来就没有活宿主：这是幂等成功（"已经不在内存里"就是淘汰想要的结果），
 		// 但回执里如实说明 epoch=0（没有哪一任被结束）。
-		return &sessionEvictResult{Evicted: true, State: string(contracthub.SessionStateDormant)}, nil
+		return &contracthub.SessionEvictResult{Evicted: true, State: string(contracthub.SessionStateDormant)}, nil
 	}
-	return &sessionEvictResult{Evicted: true, Epoch: upid.Epoch, State: string(contracthub.SessionStateDormant)}, nil
+	return &contracthub.SessionEvictResult{Evicted: true, Epoch: upid.Epoch, State: string(contracthub.SessionStateDormant)}, nil
 }
 
 // busyRemedy 把 busy 理由翻成"人下一步该做什么"。
@@ -93,16 +84,7 @@ func busyRemedy(reasons []contracthub.BusyReason) string {
 }
 
 // sessionPinParams 是 session.pin / unpin 的参数。
-type sessionPinParams struct {
-	SessionID string `json:"session_id"`
-	Reason    string `json:"reason,omitempty"`
-}
-
-// sessionPinResult 是 pin / unpin 的回执（把结果行交回去，驱动不必再问一次）。
-type sessionPinResult struct {
-	Session contracthub.SessionEntry `json:"session"`
-	Pinned  bool                     `json:"pinned"`
-}
+// sessionPinParams / sessionPinResult 见 `contract/hub/session.go`。
 
 // handleSessionPin 把会话钉住（user_pinned：不因 LRU 退场）。
 //
@@ -118,7 +100,7 @@ func handleSessionUnpin(ctx context.Context, s *Server, _ *connState, frame cont
 }
 
 func (s *Server) setPinned(ctx context.Context, frame contracthub.Frame, pinned bool) (any, *contracthub.ProtocolError) {
-	var params sessionPinParams
+	var params contracthub.SessionPinParams
 	if err := json.Unmarshal(paramsOrEmpty(frame), &params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, frame.Method+" 参数无法解析: "+err.Error(),
 			"参数形如 {\"session_id\":\"s-…\",\"reason\":\"…\"}")
@@ -151,23 +133,17 @@ func (s *Server) setPinned(ctx context.Context, frame contracthub.Frame, pinned 
 		return nil, protocolError(LocalCodeBadFrame, "写索引失败: "+putErr.Error(),
 			"索引实现拒绝了这一行；看错误里的校验项")
 	}
-	return &sessionPinResult{Session: entry, Pinned: pinned}, nil
+	return &contracthub.SessionPinResult{Session: entry, Pinned: pinned}, nil
 }
 
-// sessionResumeResult 是 session.resume 的回执。
-type sessionResumeResult struct {
-	SessionID string           `json:"session_id"`
-	UPID      contracthub.UPID `json:"upid"`
-	State     string           `json:"state"`
-	Epoch     uint64           `json:"epoch"`
-}
+// sessionResumeResult 见 `contract/hub/session.go`。
 
 // handleSessionResume 是驱动显式唤醒（§4.2 `session.resume`）。
 //
 // 它和 turn.on 的唤醒走**同一条**路径（s.Wake）：两条路各写一遍拉起逻辑，
 // 迟早会出现"一条会等注册、另一条不等"的分叉。
 func handleSessionResume(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
-	var params sessionRefParams
+	var params contracthub.SessionRefParams
 	if err := json.Unmarshal(paramsOrEmpty(frame), &params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "session.resume 参数无法解析: "+err.Error(),
 			"参数形如 {\"session_id\":\"s-…\"}")
@@ -181,7 +157,7 @@ func handleSessionResume(ctx context.Context, s *Server, _ *connState, frame con
 	if err != nil {
 		return nil, wakeFailure(err, sessionID)
 	}
-	return &sessionResumeResult{
+	return &contracthub.SessionResumeResult{
 		SessionID: sessionID, UPID: upid,
 		State: string(contracthub.SessionStateActive), Epoch: upid.Epoch,
 	}, nil

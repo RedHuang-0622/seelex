@@ -449,7 +449,7 @@ func TestBoardStateReturnsIndexContentAndIdentity(t *testing.T) {
 func TestSessionCreateWritesIndexAndRejectsDuplicate(t *testing.T) {
 	h := newHarness(t)
 	c := h.dialAndHello()
-	created := decodeResult[sessionCreateResult](t, c.mustRequest(contracthub.MethodSessionCreate,
+	created := decodeResult[contracthub.SessionCreateResult](t, c.mustRequest(contracthub.MethodSessionCreate,
 		map[string]any{"session_id": "session-new", "title": "新建"}))
 	if !created.Created || created.Session.SessionID != "session-new" {
 		t.Fatalf("session.create 回执: %s", mustJSON(created))

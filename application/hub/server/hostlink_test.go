@@ -14,9 +14,18 @@ import (
 //   - host.append 成功后推送的 seq 与落盘条数一致（先落盘、再推）。
 
 // TestTurnOnWithoutHostIsExplicit —— 没有宿主时 turn.on 必须报 HOST_UNREACHABLE。
+//
+// 两条错误必须分得开（判据的一部分，不是措辞）：会话**存在但没有活宿主** →
+// HOST_UNREACHABLE（"等宿主连上"）；会话**根本不在索引里** → SESSION_NOT_FOUND
+// （"先去刷新列表"）。混成一条会让驱动对着一个不存在的 ID 一直等宿主重连。
 func TestTurnOnWithoutHostIsExplicit(t *testing.T) {
 	h := newHarness(t)
 	c := h.dialAndHello()
+	// 索引里先有这条会话：本用例要证的是"有会话、没宿主"。
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID: "session-without-host",
+		State:     contracthub.SessionStateDormant,
+	})
 	reply := c.request(contracthub.MethodTurnOn, map[string]any{
 		"session_id": "session-without-host",
 		"input":      map[string]any{"text": "hi"},
@@ -26,6 +35,13 @@ func TestTurnOnWithoutHostIsExplicit(t *testing.T) {
 		t.Errorf("HOST_UNREACHABLE 必须带 remedy（告诉驱动下一步）")
 	}
 	t.Logf("turn.on（无宿主）-> %s / %s", reply.Error.Code, reply.Error.Message)
+
+	// 索引里没有它 → 必须是 SESSION_NOT_FOUND，而不是"宿主不可达"。
+	missing := c.request(contracthub.MethodTurnOn, map[string]any{
+		"session_id": "session-never-existed",
+		"input":      map[string]any{"text": "hi"},
+	})
+	expectCode(t, missing, contracthub.ErrCodeSessionNotFound)
 }
 
 // TestHostAppendPersistsBeforePushing —— 落盘失败不推、成功后推的 seq 连续。

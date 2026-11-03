@@ -99,3 +99,59 @@ type SessionArchiver interface {
 type SessionMetaWriter interface {
 	SetSessionMeta(ctx context.Context, sessionID string, meta protocol.SessionMeta) error
 }
+
+// SessionLifecycle 是会话生命周期的**跨进程命令面**（owner：板子的会话索引 + LRU）。
+//
+// 为什么它与上面那几个 owner 接口不同形：上面那些是**进程内**表述——`Begin` /
+// `Resume` / `Delete` 只回 `error`，因为 owner 自己就是你问的那份状态的那一半；
+// 跨进程之后驱动问不到"owner 内部改成什么样了"，把回执压成 error 等于让驱动
+// 去猜（猜错的代价是 UI 上一条幽灵会话）。所以这一组每条都回一份**可判读的事实**：
+// 索引里的那一行、分配到的 epoch、淘汰后的状态。
+//
+// 与板侧协议名对得上（读的人不必猜）：
+//
+//	port.SessionLifecycle.CreateSession   → session.create
+//	port.SessionLifecycle.ResumeSession   → session.resume
+//	port.SessionLifecycle.EvictSession    → session.evict
+//	port.SessionLifecycle.SetSessionPinned→ session.pin / session.unpin
+type SessionLifecycle interface {
+	CreateSession(ctx context.Context, request CreateSessionRequest) (CreateSessionReceipt, error)
+	ResumeSession(ctx context.Context, sessionID string) (ResumeSessionReceipt, error)
+	EvictSession(ctx context.Context, sessionID string) (EvictSessionReceipt, error)
+	SetSessionPinned(ctx context.Context, sessionID string, pinned bool) (PinReceipt, error)
+}
+
+// CreateSessionRequest 是新建会话的请求。State 空 = 板侧缺省（dormant）：
+// 新建就占一份驻留是浪费，真要用它自然会 resume/turn.on。
+type CreateSessionRequest struct {
+	SessionID string
+	Title     string
+	State     string
+}
+
+// CreateSessionReceipt 是新建回执：Session 是**索引里那一行**（驱动不必自己拼），
+// Created=false 表示该 ID 已存在。
+type CreateSessionReceipt struct {
+	Session SessionSummary
+	Created bool
+}
+
+// ResumeSessionReceipt 是唤醒回执：Epoch 是板子分配的写权代号。
+type ResumeSessionReceipt struct {
+	SessionID string
+	State     string
+	Epoch     uint64
+}
+
+// EvictSessionReceipt 是显式淘汰回执：State 是淘汰后板子看到的该会话状态。
+type EvictSessionReceipt struct {
+	Evicted bool
+	Epoch   uint64
+	State   string
+}
+
+// PinReceipt 是 pin / unpin 的回执：Session 是改完之后的那一行。
+type PinReceipt struct {
+	Session SessionSummary
+	Pinned  bool
+}

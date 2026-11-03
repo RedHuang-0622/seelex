@@ -292,12 +292,15 @@ func (s *Server) Wake(ctx context.Context, sessionID, reason string) (contracthu
 	if _, upid, ok := s.hostConn(sessionID); ok {
 		return upid, nil
 	}
-	if s.opts.Launcher == nil {
-		return contracthub.UPID{}, ErrNoLauncher
-	}
+	// 索引先于"能不能拉起"：不存在的会话必须回 SESSION_NOT_FOUND。反过来的顺序
+	// 会把"你写错了会话 ID"报成"宿主不可达"（没装启动器时尤甚），把人的排查
+	// 引到错的方向上去——错误码是判据的一部分，不是措辞。
 	entry, err := s.opts.Index.Get(ctx, sessionID)
 	if err != nil {
 		return contracthub.UPID{}, apphub.ErrSessionNotFound
+	}
+	if s.opts.Launcher == nil {
+		return contracthub.UPID{}, ErrNoLauncher
 	}
 	// 状态先抬到 starting：驱动在 UI 上能立刻看到"正在拉起来"，而不是一个
 	// 一直 dormant 的会话突然冒出事件。
