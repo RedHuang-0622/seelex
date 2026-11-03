@@ -83,6 +83,15 @@ func main() {
 		return
 	}
 
+	// 宿主启动器：`turn.on` 打进没有宿主的会话时，板子要能自己拉起 seelex-sessiond。
+	// 这一行曾经缺席——`boot.HubHostLauncher` 有实现、有注释，却没有任何调用点，于是
+	// 发布出来的 seelex-hub 对"还没人承载的会话"的 turn.on 一律回 HOST_UNREACHABLE
+	// （W7 首次运行代跑实测：装完就能用的那条路断在这里）。
+	// 取不到 sessiond（同目录没有、也没有 SEELEX_SESSIOND_BIN）时它返回 nil 并打一行
+	// 说明，板子退回"只能接手有人工宿主的会话"，与未装配时行为一致。
+	// 位置必须在 --version / --health 之后：那两条是纯打印，多一行就不是约定的两行。
+	opts.Launcher = boot.HubHostLauncher(opts)
+
 	app, err := boot.RunHub(opts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "seelex-hub: %v\n", err)
