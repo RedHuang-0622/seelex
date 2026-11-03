@@ -10,7 +10,7 @@
 # 顺序（本脚本只做这三件，多的不做）：
 #   1. 产物：缺哪个说哪个（缺就调 scripts/build-dev.sh 补，**不另造一套构建**）
 #   2. 板：发现 → 探测 → 没有就拉起（判定全部复用真轮子：`seelex --diagnose`）
-#   3. 前端：前台跑（tui 走驱动形态 `SEELEX_TUI_HUB=1`；gui 走 mono）
+#   3. 前端：前台跑（tui 走 split 形态：读写走板子；gui 走 mono）
 #
 # 判据口径：
 #   - "板子可用" = `seelex --diagnose` 退出码 0（hello 通 + 兼容矩阵通 + 关键端口齐）。
@@ -240,8 +240,11 @@ say "宿主：按需 —— turn.on 打到没有宿主的会话时，板会拉�
 run_frontend() {
   case "$FRONTEND" in
     tui)
-      say "前端：TUI 驱动形态（SEELEX_TUI_HUB=1）——读写走板子，前台运行；Ctrl+C 退出"
-      SEELEX_TUI_HUB=1 "$tui_bin"
+      # TUI 的两条 mono 入口已在 W8 第二步删除（wi-m5-w8-tui-legacy）：
+      # 它没有"进程内装配"这条路了，形态只有 split。这里显式点名拓扑，
+      # 不依赖"缺省按前端取 split"那条规则（脚本是现场的说明书，别让它随缺省漂）。
+      say "前端：TUI（split 形态）——读写走板子，前台运行；Ctrl+C 退出"
+      "$tui_bin" -topology=split -frontend tui
       ;;
     gui)
       say "前端：GUI（mono，引擎在本进程）——关窗口不等于会话结束这件事还没接线（W8）"

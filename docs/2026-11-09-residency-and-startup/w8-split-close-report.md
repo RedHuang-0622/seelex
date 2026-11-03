@@ -1,8 +1,10 @@
 # W8 收口报告（第一步：split 真接通）—— `wi-m5-w8-close`
 
 > 工作项原文：**split 转缺省，删 `SEELEX_TUI_HUB` / `tuiLocalDependencies` / `-topology=mono`（D14）**。
-> 本报告如实交代：**第一步做完了（tui 真的在 split 下起来了）**，**第二步（删三条退路）没做**，
-> 卡点写在 §5，不是"做完了顺手没写"。
+> 本报告如实交代：**第一步做完了（tui 真的在 split 下起来了）**，第二步第一版没做，
+> 卡点写在 §5。**第二步「能删的那一半」后来做了**（`wi-m5-w8-tui-legacy`，见 §7）：
+> TUI 的两条 mono 入口已删除并加了门禁；`-topology=mono` 按原计划保留给
+> gui / headless / backend。
 
 ---
 
@@ -152,6 +154,11 @@ stdout 是 TUI 的 `Loading...` 首屏（说明终端循环真的起来了）。
 > 本轮已先把同类门禁的**形状**跑通（`test/split_frontend_gate_test.go` 的谓词 + 变异自证），
 > 到时候照抄即可。
 
+> **后记（2026-11-04）**：上面这条判断只对了一半——**TUI 那一半其实不需要等 gui 迁移**，
+> 因为 TUI 的七个端口早已全在驱动面上。`wi-m5-w8-tui-legacy` 已把 TUI 的两条 mono 入口
+> 删掉并加了门禁（`SEELEX_TUI_HUB` / `tuiLocalDependencies` 两个词，`TopologyMono` 保留），
+> 见 §7。`-topology=mono` 与 `TopologyMono` 的删除仍然卡在 gui/headless/backend 的驱动迁移。
+
 ## 6. 全套单测
 
 `go test ./... -count=1`（日志 `tmp/w8-full-suite.log`，末段）：
@@ -185,3 +192,127 @@ EXIT=0
 ```
 
 这一次 `./test` 全绿（含上面那条时序用例）——与"全套并行跑时 CPU 争用"的判断一致。
+
+---
+
+## 7. 第二步（能删的那一半）—— `wi-m5-w8-tui-legacy`
+
+工作项口径：**只删 TUI 侧的两条 mono 入口 + 加门禁；`-topology=mono` 保留，注明
+gui/headless/backend 专用**。为什么只删一半：gui / headless / backend 的驱动迁移
+（把 `gui/bridge.go` 等方法体从 `application.Service` 换成 `DriverPorts`）不在本项，
+mono 是它们今天唯一能跑的形态；而 TUI 的七个驱动端口早已全在驱动面上。
+
+### 7.1 删掉的（`boot/` + 一个脚本）
+
+| 位置 | 删了什么 |
+|---|---|
+| `boot/frontend_tui.go` | `tuiLocalDependencies`（进程内装配表，十一行 owner 适配器）、`tuiDriverMode`（`SEELEX_TUI_HUB` 判定）、`InitTUI`（mono 的 TUI 入口）、`StartTUI` 之外的 `startTUI` 转发 |
+| `boot/frontend_gui.go` | `startTUI`（`-tags gui` 产物里那句"本二进制不含 TUI"的占位）：分发口不再有 tui 分支，占位也就没有调用点 |
+| `scripts/start.sh` | `SEELEX_TUI_HUB=1 "$tui_bin"` → `"$tui_bin" -topology=split -frontend tui`（脚本显式点名拓扑，不靠缺省漂移） |
+| `boot/split_frontend_tui.go` / `boot/frontend_tui.go` / `test/*.go` | 指向旧过渡路径的注释（"mono 形态里 `SEELEX_TUI_HUB=1` 的过渡路径"）改成指向唯一装配点 |
+
+保留的：`TUIDriverModel`、`StartTUI`、`splitTUIDependencies`、`-topology=mono`（`TopologyMono` 常量与
+`ParseTopology` 词表都没动）。
+
+### 7.2 mono + tui 现在是**点名拒绝**，而不是"少了一条路"
+
+`boot/frontend.go` 的 `monoFrontendRejection` 是唯一判据：mono + tui 返回错误，
+文案给出能跑的那条命令（`-topology=split -frontend=tui`）；mono + gui/headless/backend 返回 nil。
+两个调用点（同一份判据）：`boot.Run` 在**装配之前**早退（不让引擎白装，
+`boot/app.go`），`StartFrontend` 在分发口再自证一次（绕过 Run 的第二个入口不留洞）。
+
+### 7.3 TUI 的缺省形态是 split（否则缺省调用会变成报错）
+
+`-topology` 的字面缺省仍是 `mono`（gui/headless/backend 的安全侧），但 TUI 已经
+没有 mono 装配表，所以"没给 `-topology`"时按前端取缺省：
+`boot.ResolveTopology(raw, frontend, explicit)`——`explicit` 由
+`internal/startup.TopologyExplicit(flag.CommandLine)` 从 flag 包的事实里取
+（`-topology=mono` 与"没给"的值一样、语义不一样，只有 `Visit` 分得出来）。
+- 前端 tui + 没给 `-topology` → `split`（`seelex` 这条缺省命令照旧能起）；
+- 前端 gui/headless/backend + 没给 → `mono`（不回归）；
+- 显式 `-topology=mono` + tui → 照办 mono，然后被 §7.2 点名拒绝（不许悄悄改拓扑）。
+
+### 7.4 判据 1：门禁（`test/tui_mono_legacy_gate_test.go`）
+
+- **AST 直读** `*.go` 的代码面：标识符名与字符串字面量都算
+  （`os.Getenv("SEELEX_TUI_HUB")` 这种"只剩一个字符串"的写法同样命中）；**注释不算**
+  ——注释要能讲清"删了什么、为什么删"，禁它只会把说明赶进文档。
+- `scripts/**` / `.githooks/**` 的 `*.sh|*.ps1` 走文本扫描（脚本没有 AST，环境变量就是代码）。
+- **变异自证**（同一次派发的读数）：`tmp/w8s2/gate-mutation-red.log`
+
+```
+--- FAIL: TestTUIMonoLegacyIdentifiersAreGone (3.36s)
+    tui_mono_legacy_gate_test.go:181: boot/zz_mutation_probe.go 又出现了 TUI 的 mono 入口：
+    [标识符 tuiLocalDependencies 字符串字面量 SEELEX_TUI_HUB]——…
+```
+
+  探针（`boot/zz_mutation_probe.go`，跑完即删、不入库）同时放了两种写法，两种都被判红；
+  删掉探针后 `ok … 5.108s`（`tmp/w8s2/gate-green.log`）。
+- 覆盖面自证：必检清单（`boot/frontend_tui.go` / `boot/frontend.go` /
+  `boot/split_frontend_tui.go` / `boot/residency.go` / `main.go` / `scripts/start.sh`）
+  任一不在盘上、或落进跳过表，该用例红——"零命中 = 绿"这条死法被单独钉住。
+
+**扫描面不含 `docs/**` 与 `stage/**`**：它们是当时的记录与发布快照，改它们等于伪造历史。
+代价是历史文档里仍有旧说法（`docs/2026-11-02-tui-hub-driver/README.md`、
+`quickstart.md` 的样例输出、`WORK-PLAN.md` 的工作项原文），本项**不动**，留给文档 owner 统一处理。
+
+### 7.5 判据 2：真进程（沿用第一步的报告步骤）
+
+```
+go test ./test/ -run TestSplitFrontendExitKeepsTheSession -count=1 -v
+--- PASS: TestSplitFrontendExitKeepsTheSession (0.37s)
+ok  	github.com/RedHuang-0622/seelex/test	0.744s
+```
+
+真二进制现场（`tmp/w8s2`，`SEELEX_HUB_STATE_DIR` 指到自己的 state dir，不碰用户那块板）：
+
+```
+tmp\w8s2\seelex.exe -store tmp/w8s2/data/sessions      # 不给 -topology，缺省前端 tui
+[residency] 板子：已拉起 …\tmp\w8s2\seelex-hub.exe（pid=18472，state_dir=…\tmp\w8s2\state）
+seelex-hub 就绪：pipe=\\.\pipe\seelex-hub pid=18472 proto=v8 install=seelex-894429a30b9746d3
+split：板 pipe=\\.\pipe\seelex-hub
+```
+
+两件事同时读出来了：①**缺省调用走的是 split**（`split：板 pipe=…` 这行只有 split 入口打）；
+②**前端进程里没有引擎**——整份 stderr 里没有 `prompt: 候选链…` / `[config] parsed:` /
+`plugin: … 共加载 N 个插件` 这些装配期的行（mono 的启动每次都有）。
+
+> **现场注记（不是回归）**：本机固定管道名 `\\.\pipe\seelex-hub` 没有 install 后缀，而 Windows
+> 允许同名管道多实例，于是 2026-11-04 00:25 起一直挂着的那块 W7 板（pid 21316，
+> `--state-dir tmp\w7-rows\state`，install=`seelex-074df3f45ffda9c1`）会先被连上，
+> 握手回 `HUB_MISMATCH`。本项没碰 `DialDriver` / `DeriveInstallID` / 管道命名，
+> 隔离判据用私有管道的 `TestSplitFrontendExitKeepsTheSession`（绿）；
+> 真人联调前请先收拾那块陈旧板（否则"连错板"会让读数全部无效）。
+
+### 7.6 判据 3：mono 不回归、split 仍点名拒绝
+
+| 命令（同一份 `!gui` 产物） | 读数 | 含义 |
+|---|---|---|
+| `-topology=mono -frontend=tui` | exit=1，一行 `boot: TUI 已不在 mono 形态下装配…请用 -topology=split -frontend=tui` | 装配前就拒（没有 prompt/config/plugin 行） |
+| `-topology=split -frontend=gui` | exit=1，`拓扑 split 下 gui 前端尚未迁到驱动面（缺：…）；要用 gui 形态请用 -topology=mono` | 仍点名拒绝 |
+| `-topology=mono -frontend=gui` | exit=1，`当前二进制未包含 GUI；请使用 go run -tags "gui,desktop,production"…` | 分发**走到了** `startGUI`（这条替代"真起窗口"：本机有用户的 GUI 在跑，按桌面纪律不另开窗口）；带 gui 标签的产物另按 §7.7 只验构建 |
+| `-topology=mono -frontend=headless` | 正常装配（config/plugin 行齐全） | mono 的另外三种前端未被误伤 |
+
+### 7.7 判据 4：构建 / vet / 全套单测（**空载**）
+
+开跑前确认没有别的 `go test` 在跑（`Get-CimInstance Win32_Process -Filter "Name='go.exe'"` 空），
+全套单独跑：
+
+```
+go build ./...                                        = 0
+go build -tags "gui desktop production" ./...         = 0
+go vet ./boot/ ./test/ . ./internal/startup/          = 0
+go vet -tags "gui desktop production" ./boot/ ./test/ . = 0
+go test ./... -count=1                                EXIT=0（164 个包 ok，FAIL 0 行）
+```
+
+日志：`tmp/w8s2/full-suite.log`（`boot` / `test` / `tui` / `store` / `e2e` 全 ok，
+上一轮那条时序脆点 `TestNestedTeammateToolCallDoesNotBlockHistorySwitch` 本轮也绿）。
+
+### 7.8 本项之后的 mono 与 split（一句话版）
+
+- **split 能跑的前端：只有 tui**（`-topology=split -frontend=tui`，也是 tui 的缺省形态）；
+  gui / headless / backend 在 split 下点名拒绝。
+- **mono 是 gui / headless / backend 专用**；mono + tui 点名拒绝，`-topology=mono` 本身保留。
+- 剩下的第二步（删 `-topology=mono` 与 `TopologyMono`）**取决于 gui/headless/backend 的驱动迁移**，
+  仍是后续工作项；本轮没动 `driver/port`、`contract/hub/**`、`gui/bridge.go` 的方法体。

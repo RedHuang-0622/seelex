@@ -6,14 +6,10 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
-	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/RedHuang-0622/seelex/application"
-	"github.com/RedHuang-0622/seelex/application/assembly"
-	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/tui"
 )
@@ -26,16 +22,32 @@ func startGUI(*application.Service, *assemble.Runtime, string, string, bool) err
 
 // 驱动形态的装配表**不在这里**：它在 `boot/split_frontend_tui.go` 的
 // `splitTUIDependencies`（一行一个端口：七行接板，四行按 D7 明说"没有"）。
-// 本文件只剩 mono 形态的装配与两个入口（InitTUI / StartTUI）。
+// 本文件只剩驱动形态的两个入口（TUIDriverModel / StartTUI）与 !gui 产物的 GUI 占位。
 //
-// 为什么合成一处：同一个"驱动形态 TUI"曾经有两张表（本文件的 `tuiDependencies`
-// 与 split 入口各一张），那正是 D17 禁的第二份"哪个端口由谁交"。
+// W8 第二步（`wi-m5-w8-tui-legacy`）从这里删掉了两条 **mono** 入口：
+//
+//   - 进程内装配表（`tuiLocalDependencies`，十一行 owner 适配器）；
+//   - `SEELEX_TUI_HUB` 开关与它的判定（"这次启动要不要连板子"）。
+//
+// 为什么现在能删：TUI 的七个驱动端口已全部在驱动面上（wi-p4-tui-swap 六个 +
+// wi-m3-wire 的子代理读面），真进程判据 `TestSplitFrontendExitKeepsTheSession`
+// 证明它在 split 形态下起得来、且前端退出不影响会话。于是"TUI 在进程内装配"
+// 不再是回滚点，而是一条会让人以为前端自带引擎的岔路（两条并存时，谁在替谁
+// 装配 owner 就只能靠读代码才知道）。
+//
+// `-topology=mono` **留着**：gui / headless / backend 三种前端的装配表右值今天
+// 还是进程内 owner，mono 是它们唯一能跑的形态（见 `boot/frontend.go` 的说明与
+// `splitFrontendNotWired` 的点名拒绝）。mono + tui 现在是**点名拒绝**，不是静默
+// 退回进程内装配——那张表已经不存在了。
+//
+// 门禁：`test/tui_mono_legacy_gate_test.go` 钉着"这两个标识符不许回来"。
 
 // TUIDriverModel 是驱动形态的**唯一装配点**：拨号 → 折端口 → 建模型。
 //
-// 前提是"板子已在跑"（`SEELEX_TUI_HUB=1` 的过渡路径与 `test/tui_hub_wire_test.go`
-// 都是这个前提）；`-topology=split` 的入口走 `SplitAttachTUI`——同一个
-// `attachSplitTUI`，只多一步"保证板子在"（EnsureSplitBoard）。
+// 前提是"板子已在跑"（判据入口 `test/tui_hub_wire_test.go`、
+// `test/subsession_read_surface_test.go` 都是这个前提）；`-topology=split` 的
+// 入口走 `SplitAttachTUI`——同一个 `attachSplitTUI`，只多一步"保证板子在"
+// （EnsureSplitBoard）。
 func TUIDriverModel(stateDir string, out io.Writer) (tui.Model, *TUIHub, error) {
 	attached, err := attachSplitTUI(context.Background(), SplitOptions{StateDir: stateDir, Out: out})
 	if err != nil {
@@ -44,57 +56,8 @@ func TUIDriverModel(stateDir string, out io.Writer) (tui.Model, *TUIHub, error) 
 	return attached.model, attached.hub, nil
 }
 
-// tuiLocalDependencies 是 **mono** 形态的进程内装配表（十一个端口全是 owner）。
-//
-// 它存在的理由只有一个：mono 是 P0–P2 的回滚点，前端进程自己承载引擎。
-// 驱动形态不再复用这张表——`-topology=split` 走 `splitTUIDependencies`
-// （boot/split_frontend_tui.go）。W8 第二步（split 转缺省）把 mono 也接上驱动面之后，
-// 本函数、`tuiDriverMode` 与 `SEELEX_TUI_HUB` 一起删。
-func tuiLocalDependencies(components componentgraph.Components) tui.Dependencies {
-	return tui.Dependencies{
-		Snapshot:    monoViewSnapshot{owner: components.Session.Snapshot},
-		Events:      components.Session.View,
-		Submission:  components.Conversation.Submission,
-		Completion:  monoCompletion{owner: components.Conversation.Completion},
-		Interaction: components.Session.Interaction,
-		Lifecycle:   monoTurnControl{owner: components.Runtime.Lifecycle},
-		Effort:      monoPolicySwitches{owner: components.Policy.Switch},
-		History:     monoHistory{owner: components.Conversation.History},
-		Queue:       monoQueue{owner: components.Conversation.Queue},
-		ToolRecord:  monoToolRecords{owner: components.Execution.ToolRecords},
-	}
-}
-
-// tuiDriverMode 报告这次启动要不要走驱动形态（连板子）。
-//
-// 只认显式开关：板子缺席时按下回车不该变成一句 `turn.on 失败`。
-func tuiDriverMode() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("SEELEX_TUI_HUB"))) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
-}
-
-func InitTUI(service *application.Service) tui.Model {
-	components := assembly.ComponentsFor(service)
-	if !tuiDriverMode() {
-		return tui.NewModel(tuiLocalDependencies(components))
-	}
-	model, _, err := TUIDriverModel("", os.Stderr)
-	if err != nil {
-		// 显式要求了驱动形态却没连上：不静默退回进程内——那会让"我明明开了驱动
-		// 形态"变成一句无从核对的错觉。退路与原因都打在人看得见的地方。
-		fmt.Fprintf(os.Stderr, "SEELEX_TUI_HUB=1 但连不上控制板（%v）；退回进程内装配\n", err)
-		return tui.NewModel(tuiLocalDependencies(components))
-	}
-	return model
-}
-
-func startTUI(service *application.Service) error {
-	return StartTUI(InitTUI(service))
-}
-
+// StartTUI 跑终端循环。装配与循环分开：进程级判据要能把"前端进程起来了"与
+// "有没有 TTY"分开验（`test/split_frontend_process_test.go`）。
 func StartTUI(model tui.Model) error {
 	program := tea.NewProgram(model, tea.WithAltScreen())
 	if _, err := program.Run(); err != nil {

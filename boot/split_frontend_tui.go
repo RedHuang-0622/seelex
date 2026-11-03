@@ -18,7 +18,10 @@ package boot
 //     退场，所以交 nil 就是本形态的正确值。
 //
 // 唯一的驱动装配点在 `splitTUIDependencies`：`-topology=split` 的入口与
-// mono 形态里 `SEELEX_TUI_HUB=1` 的过渡路径都走它（一份装配，不是两份看起来差不多的表）。
+// `boot.TUIDriverModel`（判据入口）都走它（一份装配，不是两份看起来差不多的表）。
+// W8 第二步删掉了 mono 侧的那张表（`tuiLocalDependencies`）与 `SEELEX_TUI_HUB`
+// 开关，所以"驱动形态 TUI"今天只有这一张表，没有第二种装配方式
+// （门禁：`test/tui_mono_legacy_gate_test.go`）。
 
 import (
 	"context"

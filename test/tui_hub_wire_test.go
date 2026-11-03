@@ -73,8 +73,9 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 
 	// ---- 驱动：生产拨号路径（endpoint 发现 + 拆双工 + hello）----
 	//
-	// `boot.TUIDriverModel` 就是 `InitTUI` 在 `SEELEX_TUI_HUB=1` 下走的那个函数：
-	// 判据里的帧与用户按键落到的帧出自同一条装配。
+	// `boot.TUIDriverModel` 是驱动形态**唯一**的装配入口（W8 第二步之后不再有
+	// 第二条：TUI 的 mono 装配表已删除，`-topology=split` 的入口走同一个
+	// `attachSplitTUI`）：判据里的帧与用户按键落到的帧出自同一条装配。
 	var frames bytes.Buffer
 	model, driver, err := boot.TUIDriverModel(stateDir, &frames)
 	if err != nil {

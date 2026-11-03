@@ -140,8 +140,3 @@ func boardAbsent(err error) bool {
 	}
 	return true
 }
-
-// GUI 产物专注桌面形态；TUI 使用不带 gui 标签的独立二进制。
-func startTUI(*application.Service) error {
-	return fmt.Errorf(`当前二进制未包含 TUI；请使用不带 "gui" 标签构建 TUI 二进制`)
-}

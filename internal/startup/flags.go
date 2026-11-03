@@ -27,11 +27,14 @@ type Flags struct {
 	// Tray 是 `-tray`：GUI 形态下启动不显窗口，只留托盘图标（wi-p4-gui-tray）。
 	// 关窗语义随之变成"隐藏到托盘"，只有托盘"退出"才真的退出。
 	Tray bool
-	// Topology 是 `-topology`：`mono`（缺省，前端进程自己承载引擎）| `split`
+	// Topology 是 `-topology` 的**字面值**：`mono`（前端进程自己承载引擎）| `split`
 	// （引擎在 hub + sessiond 里，前端只是驱动）。
 	//
-	// 缺省**必须**是 mono：它是 P0–P2 的回滚点，也是"忘了填"时的安全侧。
-	// split 是行为面切换（关掉前端不再影响会话），只能显式点名。
+	// 缺省值是 mono：gui / headless / backend 三种前端今天只有它跑得起来（装配表右值
+	// 仍是进程内 owner），它也是"忘了填"时的安全侧。**TUI 不一样**：它的 mono 入口
+	// 已在 W8 第二步删除（wi-m5-w8-tui-legacy），缺省形态是 split —— 这个按前端取
+	// 缺省的判断在 `boot.ResolveTopology`，不在 flag 默认值里（字面值仍是 mono，
+	// 所以"显式给了 -topology=mono"与"没给"必须分得开，见 TopologyExplicit）。
 	Topology string
 	// Diagnose 是 `-diagnose`：连一次板子，把驱动端口按**关键/边缘**两档打印成
 	// 人话清单后退出（诊断可读化，wi-m4-product）。它**不装配引擎、不起前端**，
@@ -53,7 +56,26 @@ func BindFlags(fs *flag.FlagSet) *Flags {
 	fs.StringVar(&flags.BackendProject, "backend-project", "", "后端诊断绑定的项目根目录（仅 -frontend backend；显式提供才会绑定）")
 	fs.BoolVar(&flags.ShowVersion, "version", false, "打印 Version 与 ProtoVersion 两行后退（与 seelex-hub/seelex-sessiond 同格式）")
 	fs.BoolVar(&flags.Tray, "tray", false, `启动后不显窗口，只留托盘图标（仅 gui 形态；关窗=隐藏到托盘，托盘"退出"才退出）`)
-	fs.StringVar(&flags.Topology, "topology", "mono", `启动拓扑: mono(缺省，前端承载引擎) | split(引擎在 hub+sessiond，前端只是驱动)`)
+	fs.StringVar(&flags.Topology, "topology", "mono", `启动拓扑: mono(缺省；gui/headless/backend 专用，tui 已不需要) | split(引擎在 hub+sessiond，前端只是驱动；tui 的缺省形态)`)
 	fs.BoolVar(&flags.Diagnose, "diagnose", false, "连一次板子并按关键/边缘两档打印驱动端口清单后退出（不装配引擎，不起前端）")
 	return flags
+}
+
+// TopologyExplicit 报告 `-topology` 到底有没有出现在命令行上（必须在 fs.Parse 之后调用）。
+//
+// 为什么需要它：`-topology` 的默认值就是 `mono`，"没给"与"给了 mono"的值一样，
+// 但两者的语义不同——没给时要按前端取缺省（tui → split），给了就必须照办
+// （mono + tui 由 `boot.StartFrontend` 点名拒绝，不许被悄悄改拓扑）。
+// `Flags.Topology` 字段本身分不出这两件事，而 flag 包里只有 `Visit` 这个事实源。
+func TopologyExplicit(fs *flag.FlagSet) bool {
+	given := false
+	if fs == nil {
+		return false
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "topology" {
+			given = true
+		}
+	})
+	return given
 }

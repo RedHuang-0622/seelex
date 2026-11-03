@@ -4,8 +4,8 @@ package boot
 
 // split_frontend_gui.go —— `-tags gui` 产物里 split 形态的那一格（W8 第一步）。
 //
-// 为什么这里一行装配都没有：带 gui 标签的二进制**不含 TUI 前端**（见
-// `boot/frontend_gui.go:145` 的 startTUI），而 GUI 前端的装配表（`guiDependencies`）
+// 为什么这里一行装配都没有：带 gui 标签的二进制**不含 TUI 前端**（`boot/frontend_gui.go`
+// 没有 TUI 入口，TUI 只在不带标签的产物里），而 GUI 前端的装配表（`guiDependencies`）
 // 右值全是进程内 owner——split 形态下它会立刻撞上"前端进程里没有引擎"。
 // 于是这一支的唯一正确行为是**如实拒绝并点名**（D7：边缘缺就明说缺什么），
 // 而不是拉一个空表把界面画出来。

@@ -37,14 +37,22 @@ import (
 type Topology string
 
 const (
-	// TopologyMono：前端进程自己承载引擎（历史形态）。P0–P2 的回滚点，P3 才删。
+	// TopologyMono：前端进程自己承载引擎（历史形态）。
+	//
+	// 今天是 **gui / headless / backend 专用**：这三种前端的装配表右值还是进程内
+	// owner（W8 第二步没动它们，见 `boot/frontend.go` 的 `monoFrontendRejection`）。
+	// TUI **已不需要**它——TUI 的两条 mono 入口（进程内装配表 + `SEELEX_TUI_HUB`
+	// 开关）在 wi-m5-w8-tui-legacy 里删除，其缺省形态是 split（`ResolveTopology`）。
 	TopologyMono Topology = "mono"
 	// TopologySplit：引擎在 hub + sessiond 里，前端只是驱动（目标形态）。
+	//
+	// TUI 已在此形态下真跑（`test/split_frontend_exit` 那条真进程判据）。
 	TopologySplit Topology = "split"
 )
 
-// ParseTopology 解析 `-topology`。缺省 mono：**默认值必须是回滚点**，
-// 想让会话脱离前端得显式点名（形态切换是行为面，不该由"忘了填"触发）。
+// ParseTopology 解析 `-topology` 的**字面值**。缺省 mono：参数缺省值仍是安全侧
+// （gui / headless / backend 只有 mono 能跑），而"TUI 的缺省形态是 split"这件事
+// 由 `ResolveTopology` 按前端补上——不在这一步偷偷换掉字面值。
 func ParseTopology(value string) (Topology, error) {
 	switch Topology(strings.ToLower(strings.TrimSpace(value))) {
 	case "", TopologyMono:
@@ -54,6 +62,34 @@ func ParseTopology(value string) (Topology, error) {
 	default:
 		return "", fmt.Errorf("拓扑形态 %q 不在词表内（只接受 mono|split）", value)
 	}
+}
+
+// ResolveTopology 是 `-topology` 的**唯一解释点**：显式值优先，未显式给出时按
+// 前端取缺省。
+//
+// 为什么要这一步（W8 第二步）：删掉 TUI 的 mono 入口之后，`-topology` 的字面缺省
+// `mono` 对 TUI 来说已经不是能跑的形态。若不在这里补缺省，`seelex`（缺省前端
+// 就是 tui）会直接撞上 `monoFrontendRejection` —— 等于把"缺省调用"变成"报错"，
+// 而"忘了填 -topology"不该让人先读一遍拒绝文案。
+//
+// 只给 tui 改缺省，其余三种前端保持 mono：它们的驱动迁移还没做（`gui/bridge.go`
+// 等），把它们的缺省也改成 split 只会把能跑的东西换成一句"尚未迁到驱动面"。
+//
+// explicit 来自"命令行上到底有没有这个 flag"（`startup.TopologyExplicit`）：
+// 显式 `-topology=mono` 永远按 mono 解释，哪怕前端是 tui（那就该被点名拒绝，
+// 而不是被悄悄改拓扑）。
+func ResolveTopology(raw, frontend string, explicit bool) (Topology, error) {
+	topology, err := ParseTopology(raw)
+	if err != nil {
+		return "", err
+	}
+	if explicit {
+		return topology, nil
+	}
+	if strings.EqualFold(strings.TrimSpace(frontend), "tui") {
+		return TopologySplit, nil
+	}
+	return topology, nil
 }
 
 // 编排面的显式失败（不猜、不降级）。

@@ -35,6 +35,13 @@ func StartFrontend(flags *startup.Flags, app *application.Service, runtime *asse
 		return fmt.Errorf("boot: split 形态不走 StartFrontend（本进程已经装配了引擎）；" +
 			"入口应先分辨拓扑再走 boot.SplitServe")
 	}
+	// 走到这里拓扑是 mono。TUI 在 mono 下**没有**装配表了（W8 第二步删掉了
+	// `tuiLocalDependencies`），所以 mono + tui 要点名拒绝：悄悄替用户改成 split、
+	// 或者退回进程内装配，都是"看起来对"的那种错。判据放在 `ComponentsFor` 之前
+	// ——拒绝一条不具备该形态的启动，不该先把引擎查一遍。
+	if err := monoFrontendRejection(flags.FrontendMode); err != nil {
+		return err
+	}
 	components := assembly.ComponentsFor(app)
 	switch flags.FrontendMode {
 	case "gui":
@@ -51,9 +58,27 @@ func StartFrontend(flags *startup.Flags, app *application.Service, runtime *asse
 		return nil
 	case "backend":
 		return console.Start(consoleDependencies(components), flags.BackendPrompt, flags.BackendTimeout, backendOutput)
-	case "tui":
-		return startTUI(app)
 	default:
 		return fmt.Errorf("不支持的前端模式 %q", flags.FrontendMode)
 	}
+}
+
+// monoFrontendRejection 是"这个前端在 mono 形态下还有没有装配表"的唯一判据。
+//
+// 今天只有 tui 没有：它的两条 mono 入口（进程内装配表 `tuiLocalDependencies` +
+// `SEELEX_TUI_HUB` 开关）已在 W8 第二步删除，TUI 的缺省形态改成 split
+// （`boot.ResolveTopology`）。其余三种前端（gui / headless / backend）的装配表
+// 右值仍是进程内 owner，mono 就是它们唯一能跑的形态——所以它们返回 nil。
+//
+// 返回 nil 表示"可以继续按 mono 装配"；返回错误表示"这条组合没有装配表"，
+// 措辞必须给出**能跑的那条命令**（D7：边缘缺就明说缺什么 + 下一步）。
+//
+// 两个调用点（同一个判据，不是两份说法）：`boot.Run` 在装配之前早退（不让引擎白装），
+// `StartFrontend` 在分发口再自证一次（第二个入口绕过 Run 时也不留洞）。
+func monoFrontendRejection(frontend string) error {
+	if frontend != "tui" {
+		return nil
+	}
+	return fmt.Errorf("boot: TUI 已不在 mono 形态下装配（前端进程不再自带引擎：进程内装配表在 W8 第二步删除）；" +
+		"TUI 的形态是 split，请用 `-topology=split -frontend=tui`（不给 -topology 时 TUI 也走 split）")
 }

@@ -132,6 +132,13 @@ func Run(opts Options) (*App, error) {
 		return nil, boot.fail(errors.New("boot: split 形态不走 boot.Run（引擎装配会落进前端进程）；" +
 			"入口应先分辨拓扑，split 走 boot.SplitServe"))
 	}
+	// mono + tui 在装配之前就拒绝（W8 第二步）：这条组合没有装配表，装完再报错
+	// 等于把引擎装起来只为了说一句"我用不着它"——同一个毛病 `-topology=split`
+	// 已经在入口处避开过一次，这里不重复犯。分发口（`StartFrontend`）另有一次
+	// 同一个判据的调用：那是给"绕过 Run 的第二个入口"留的自证，不是第二份说法。
+	if rejection := monoFrontendRejection(frontend); rejection != nil {
+		return nil, boot.fail(rejection)
+	}
 	mode, err := startup.ParsePermissionMode(flags.PermissionMode)
 	if err != nil {
 		return nil, boot.fail(fmt.Errorf("权限模式无效: %w", err))

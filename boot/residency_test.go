@@ -38,6 +38,43 @@ func TestParseTopologyDefaultsToMono(t *testing.T) {
 	}
 }
 
+// TestResolveTopologyDefaultsTUIToSplit 是 W8 第二步新增的缺省口径：
+// `-topology` 没给时按前端取缺省——tui → split（它已经没有进程内装配表了），
+// 其余三种前端 → mono（它们的装配表右值还是进程内 owner）。
+func TestResolveTopologyDefaultsTUIToSplit(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		raw      string
+		frontend string
+		explicit bool
+		want     Topology
+	}{
+		{"没给 -topology，前端 tui（缺省调用 seelex）", "mono", "tui", false, TopologySplit},
+		{"没给 -topology，前端 TUI（大小写不该决定形态）", "mono", "TUI", false, TopologySplit},
+		{"没给 -topology，前端 gui", "mono", "gui", false, TopologyMono},
+		{"没给 -topology，前端 headless", "mono", "headless", false, TopologyMono},
+		{"没给 -topology，前端 backend", "mono", "backend", false, TopologyMono},
+		{"显式 -topology=mono + tui：照办 mono（随后点名拒绝，不许被悄悄改拓扑）", "mono", "tui", true, TopologyMono},
+		{"显式 -topology=split + tui", "split", "tui", true, TopologySplit},
+		{"显式 -topology=split + gui", "split", "gui", true, TopologySplit},
+		{"显式 -topology=mono + gui", "mono", "gui", true, TopologyMono},
+	}
+	for _, one := range cases {
+		got, err := ResolveTopology(one.raw, one.frontend, one.explicit)
+		if err != nil {
+			t.Fatalf("%s: %v", one.name, err)
+		}
+		if got != one.want {
+			t.Fatalf("%s：解释成 %q，期望 %q", one.name, got, one.want)
+		}
+	}
+	if _, err := ResolveTopology("双进程", "tui", false); err == nil {
+		t.Fatal("词表外的拓扑必须显式拒绝：缺省补全不该把非法值洗成合法")
+	}
+}
+
 // TestCheckHubCompatNamesTheArtifactToUpgrade —— P3 判据：
 // 混跑不同 build 被拒，且错误里**点名该升哪个产物**。
 func TestCheckHubCompatNamesTheArtifactToUpgrade(t *testing.T) {

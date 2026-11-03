@@ -17,7 +17,8 @@ package test
 //	                 不存在的会话 → `SESSION_NOT_FOUND`（协议码原样上传）。
 //
 // 为什么"驱动形态"要用 `boot.TUIDriverModel`：它是生产里唯一的驱动装配入口
-// （`InitTUI` 在 `SEELEX_TUI_HUB=1` 下走的就是它），`test/tui_hub_wire_test.go` 也用它。
+// （`-topology=split -frontend=tui` 走同一个 `attachSplitTUI`），
+// `test/tui_hub_wire_test.go` 也用它。
 // 用例证明的是"用户按到的那次读"与这里的每一次调用落在同一条装配上，不是两份像代码。
 //
 // 发送方的边界（必须写在前面，不许含糊）：见 `subsession_progress_probe_test.go` 的同一段说明——
