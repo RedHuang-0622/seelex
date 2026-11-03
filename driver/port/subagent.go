@@ -34,3 +34,15 @@ type Subagents interface {
 	// 同一份索引投影，所以"列表"与"详情"是同一份读数，不需要第二条通道。
 	SubagentList(ctx context.Context, sessionID string) (contracthub.SubagentListResult, error)
 }
+
+// —— 线上现状（wi-m4-rest-faces 记账，台账 = `driver/hubclient/rest_faces.go` 的 `Subagents` 一格）——
+//
+// 三处对照**齐全**：契约 `contracthub.MethodExecutionSubagentList`（v7 起就在）、板侧
+// `application/hub/server/subagent_rpc.go` 的 `handleExecutionSubagentList`、客户端
+// `driver/hubclient/subagent.go` 的 `(*Client).SubagentList` → **已上线**
+// （`test/driver_ports_grade_test.go` 记 `portWired`，线上方法名就是本文件正文那条）。
+//
+// 面板的"进度"不是第二条驱动方法：`host.subsession.progress`（host → board）把 state/seq
+// 维护进同一份索引投影，所以"列表"与"详情"读的是同一份事实。真管道往返（空列表是合法常态）
+// 与负向（未知会话 `SESSION_NOT_FOUND`、空 session_id 客户端就先拒）见
+// `test/driver_rest_faces_test.go`。

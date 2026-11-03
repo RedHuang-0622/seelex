@@ -20,3 +20,11 @@ type Goals interface {
 	GoalPause(ctx context.Context) error
 	GoalContinue(ctx context.Context) error
 }
+
+// —— 线上现状（wi-m4-rest-faces 记账，台账 = `driver/hubclient/rest_faces.go` 的 `Goals` 一格）——
+//
+// 三处对照：端口在此（2 方法）；板侧 `methodHandlers` 里没有 `goal.*`、契约里也没有
+// → **mono 专有、待 W4**（`test/driver_ports_grade_test.go` 记 `portNextBatch`）。
+// plan §3 给这一面留的线上形状是 `goal.{pause,continue}`——2 格 → 2 条，
+// 是这批里唯一不需要按 op 合并写面的面（两个动作本来就是两种写位）。
+// 判据见 `test/driver_rest_faces_test.go`（同一套五件事）。

@@ -58,3 +58,18 @@ type PerfReader interface {
 	// 所以它带 error（D21）：轮询失败显示"性能读数不可用"，不打崩界面。
 	PerfStats(ctx context.Context) (protocol.PerfStats, error)
 }
+
+// —— 线上现状（wi-m4-rest-faces 记账，台账 = `driver/hubclient/rest_faces.go` 的四格）——
+//
+// 三处对照：端口在此（Completion / Submitter / Prompts / PerfReader，各 1 方法）；板侧**不该有**
+// handler、线上**不该有**方法（本批查证：`methodHandlers` 里没有、契约方法表里也没有）。
+// 结论是 **永不过界**，`test/driver_ports_grade_test.go` 对这四格的定性是 `portNeverBound`、
+// unit 记 "—"（不属于任何板侧 unit）。
+//
+// 这与"mono 专有、待 W4"不是进度差别而是判据差别：这四格的数据分别是前端本地状态（Submitter）、
+// 本地输入补全（Completion）、私有指令前缀（Prompts）、本机进程指标（PerfReader）——
+// 搬上板等于把不该出门的东西发出去。所以它们**没有**"计划方法名"，台账里记的是
+// "若有人误接线会用的名字"，判据钉的正是"这些名字在契约/板子/客户端三处都不存在"。
+//
+// D23 的 ctx：这四格同样带 ctx 作首参、今天一定被丢弃（丢弃点在 boot 的 mono 适配器一行里）
+// ——过不过界是搬不搬的判据，不是契约形状要不要统一的判据。

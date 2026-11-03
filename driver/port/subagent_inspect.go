@@ -29,3 +29,13 @@ type SubagentInspector interface {
 	Detail(ctx context.Context, nodeID string) (*protocol.SubagentDetail, error)
 	ClearTree(ctx context.Context) error
 }
+
+// —— 线上现状（wi-m4-rest-faces 记账，台账 = `driver/hubclient/rest_faces.go` 的
+// `SubagentInspector` 一格）——
+//
+// 三处对照：端口在此（2 方法）；板侧无 handler、线上无方法，而且**不该有**——这两条读的
+// 是**本进程**的子代理树记录与清理动作（D19），`test/driver_ports_grade_test.go` 的定性是
+// `portNeverBound`（"本进程记录；线上 subagent_list 是板侧投影，两个概念不合并"）。
+// 同 unit 里线上那一条是 `subagent.go` 的 `Subagents.SubagentList`，两者状态不同、不互相顶替。
+//
+// 已知欠账（写进台账给 W4 的人）：`ClearTree` 有副作用却没有回执——清了多少条在界面上不可见。

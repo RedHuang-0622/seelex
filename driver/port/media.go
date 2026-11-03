@@ -32,3 +32,14 @@ type ComposerMedia interface {
 	// ReadUserImage 读回一张已落盘图片的字节（渲染层缩略图；路径不回渲染层）。
 	ReadUserImage(ctx context.Context, sessionID, ref string) (dto.ComposerImageData, error)
 }
+
+// —— 线上现状（wi-m4-rest-faces 记账，台账 = `driver/hubclient/rest_faces.go` 的
+// `ComposerMedia` 一格）——
+//
+// 三处对照：端口在此（4 方法）；板侧 `methodHandlers` 里没有 `media.*`、契约里也没有
+// → **mono 专有、待 W4**（`test/driver_ports_grade_test.go` 记 `portNextBatch`）。
+// plan §3 留的线上形状是 `media.{attach,resolve,read}`——4 格 → 3 条：**`MediaFilePath` 不上线**，
+// 把主机绝对路径下发到另一台设备没有意义（渲染层要的是 `ReadUserImage` 的字节，
+// 本文件该方法的注释已写"路径不回渲染层"）。
+// 接线时的硬约束（不是建议）：带大小上限与流式，不许 base64 一把梭。
+// 判据见 `test/driver_rest_faces_test.go`（同一套五件事）。

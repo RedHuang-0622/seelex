@@ -21,3 +21,14 @@ type SessionSSH interface {
 	SetAllowed(ctx context.Context, sessionID string, envs []string) (protocol.SessionSSHInfo, error)
 	SetEnv(ctx context.Context, sessionID, projectID, env string) (protocol.SessionSSHInfo, error)
 }
+
+// —— 线上现状（wi-m4-rest-faces 记账，台账 = `driver/hubclient/rest_faces.go` 的 `SessionSSH` 一格）——
+//
+// 三处对照：端口在此（3 方法）；板侧 `methodHandlers` 里没有 `ssh.*`、契约里也没有
+// → **mono 专有、待 W4**（受限搬：凭据永不出主机，`test/driver_ports_grade_test.go` 记
+// `portNextBatch`）。plan §3 留的线上形状是 `ssh.{user_spaces,set}`——3 格 → 2 条：
+// `State` 归 user_spaces 读，`SetAllowed` / `SetEnv` 归 set 写。
+//
+// 一处必须说清的数字：plan §1 #35 的"方法"列记 **6**，本端口实际是 **3**——以代码为准
+// （那张表自己已承认四处"方法"列与代码不符，逐方法台账在 `w1-contract-census.md`）。
+// 判据见 `test/driver_rest_faces_test.go`（同一套五件事）。

@@ -31,3 +31,14 @@ type Accounts interface {
 	SelectAccount(ctx context.Context, name string) error
 	SetAccountWindow(ctx context.Context, name string, window int) (int, error)
 }
+
+// —— 线上现状（wi-m4-rest-faces 记账，台账 = `driver/hubclient/rest_faces.go` 的 `Accounts` 一格）——
+//
+// 三处对照：端口在此（7 方法）；板侧 `application/hub/server/methods.go` 的 `methodHandlers`
+// 里没有任何 `account.*` 条目；契约里也没有（`contract/hub` 的方法表一字未动，ProtoVersion 仍是 8）
+// → **mono 专有、待 W4**，`test/driver_ports_grade_test.go` 对本格的定性是 `portNextBatch`。
+//
+// 为什么记账而不是现在就接：本批口径是不新增协议方法（C3），且这一面是**受限搬**——
+// 凭据永不出主机（C9），线上只能装 `dto` 的非秘密投影，形状要跟板侧的权限档与审计一起定。
+// 判据：`test/driver_rest_faces_test.go` 逐格钉五件事（端口方法数与台账对账、契约无此方法、
+// 客户端本地就拒、板子 `hello.implemented` 无、原始帧被 `UNKNOWN_METHOD` 拒且连接不死）。

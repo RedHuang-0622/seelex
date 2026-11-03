@@ -30,6 +30,11 @@ import (
 // 为什么不把两条读面合并成一条：board.state 是**整块板**的快照（要 List + LRU 读数 +
 // 索引重建报告），而这里是**单个会话**的一次有界读（Get 一行就够）。
 // 合并会让"翻一个会话的子代理"变成"先把整块板扫一遍"，而驱动要的只是这一行。
+//
+// 线上现状（wi-m4-rest-faces 记账）：这是 `subagentunit` **唯一**一条驱动可调的方法，
+// 三处对照齐全（契约 / 本文件的 handler / `driver/hubclient` 的 `(*Client).SubagentList`），
+// 客户端侧台账在 `driver/hubclient/rest_faces.go` 的 `Subagents` 一格，判据在
+// `test/driver_rest_faces_test.go`。同 unit 的 `SubagentInspector`（本进程记录与清理）不在线上。
 
 // handleExecutionSubagentList 按会话读子代理列表。
 //
