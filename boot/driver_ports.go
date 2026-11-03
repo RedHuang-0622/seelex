@@ -6,7 +6,7 @@ package boot
 // 本文件末尾），装配表按接口交出**同一份指针**。这里曾经有两份表：TUI 的
 // `TUIHubPorts` 与 GUI 自己抄的一遍——"再加一个入口，就会有两份'哪个端口由谁交'的
 // 表"。D17 把两份合成这一份（`TUIHubPorts` 与 `TUIHubPortsFromClient` 已删），
-// TUI / GUI / headless 都从这里取。
+// 今天 TUI 从这里取（boot/frontend_tui.go 是唯一调用点）；GUI / headless 接上驱动面时也只许在这里折，别再造第二张表。
 //
 // 依赖纪律：本文件只认识 `driver/*`（不得 import application/backend/store ——
 // `test/driver_imports_test.go` 的文件级门禁钉着）。驱动形态的整个意义就是
