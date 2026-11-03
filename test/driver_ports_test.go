@@ -72,6 +72,11 @@ func seedDriverSessions(t *testing.T, dataRoot string) {
 
 // fakeHost 是一条**宿主连接**（与 sessiond 走同一条协议）：只做 register / append /
 // 收下行命令，不装引擎——本项判据测的是驱动的取数管道，不是回合执行。
+//
+// 它也会回答 `host.invoke`（W4）：板侧的会话读面走隧道，读请求必须由宿主执行。
+// 注册表由用例自己给（`serveInvocations`），没有注册的方法一律回
+// METHOD_NOT_IMPLEMENTED——与真宿主 `boot/sessiond_host.go` 的口径逐字一致：
+// 隧道不等于任意透传。
 type fakeHost struct {
 	t       *testing.T
 	conn    io.ReadWriteCloser
@@ -83,6 +88,7 @@ type fakeHost struct {
 	mu      sync.Mutex
 	nextID  uint64
 	pending map[string]chan contracthub.Frame
+	invokes map[string]boot.InvokeHandler
 	done    chan struct{}
 }
 
@@ -129,6 +135,12 @@ func (h *fakeHost) readLoop() {
 			return
 		}
 		if frame.IsRequest() {
+			// host.invoke 是**请求/回执配对**：假宿主自己回答，不能塞进 inbound
+			// （那条通道是给 deliver/interrupt 这类"单向命令"的）。
+			if frame.Method == contracthub.MethodHostInvoke {
+				h.answerInvoke(frame)
+				continue
+			}
 			select {
 			case h.inbound <- frame:
 			default:
@@ -146,6 +158,48 @@ func (h *fakeHost) readLoop() {
 			}
 		}
 	}
+}
+
+// serveInvocations 给这条假宿主装上 unit 方法注册表（W4 的 `host.invoke`）。
+//
+// 必须在被调用之前装：注册表为空时板子拿到的是 METHOD_NOT_IMPLEMENTED，
+// 那是"这个进程不认这个方法"的诚实回答，不是空内容。
+func (h *fakeHost) serveInvocations(invocations map[string]boot.InvokeHandler) {
+	h.mu.Lock()
+	h.invokes = invocations
+	h.mu.Unlock()
+}
+
+// answerInvoke 是 `boot/sessiond_host.go` 的 handleInvoke 在测试侧的同一段语义：
+// 查注册表 → 执行 → 回执；未注册 → METHOD_NOT_IMPLEMENTED；执行失败 → INVOKE_FAILED。
+func (h *fakeHost) answerInvoke(frame contracthub.Frame) {
+	fail := func(code, message string) {
+		_ = h.writer.WriteFrame(contracthub.NewErrorFrame(frame.ID,
+			&contracthub.ProtocolError{Code: code, Message: message}))
+	}
+	var params contracthub.HostInvokeParams
+	if err := frame.DecodeParams(&params); err != nil {
+		fail("BAD_FRAME", "host.invoke 参数无法解析: "+err.Error())
+		return
+	}
+	h.mu.Lock()
+	handler := h.invokes[params.Method]
+	h.mu.Unlock()
+	if handler == nil {
+		fail("METHOD_NOT_IMPLEMENTED", fmt.Sprintf("假宿主没有注册方法 %q", params.Method))
+		return
+	}
+	result, err := handler(context.Background(), json.RawMessage(params.Params))
+	if err != nil {
+		fail("INVOKE_FAILED", fmt.Sprintf("方法 %q 执行失败: %v", params.Method, err))
+		return
+	}
+	reply, err := contracthub.NewResultFrame(frame.ID, result)
+	if err != nil {
+		fail("INVOKE_FAILED", "回执编码失败: "+err.Error())
+		return
+	}
+	_ = h.writer.WriteFrame(reply)
 }
 
 func (h *fakeHost) call(method string, params any) (contracthub.Frame, error) {

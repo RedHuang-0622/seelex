@@ -45,7 +45,7 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 	seedStoreRows(t, dataRoot, sessionID, "TUI 盘上会话", total)
 
 	pipePath := driverPipePath(t)
-	// **不注入 Index、不注入 Reads**：索引靠冷启动重建，行靠 store 适配器读盘。
+	// **不注入 Index、不注入 Reads**：索引靠冷启动重建，行由宿主经 host.invoke 读出（W4）。
 	hubApp, err := boot.RunHub(boot.HubOptions{
 		Version: "tui-hub-wire-test", Out: io.Discard,
 		StateDir: stateDir, PipePath: pipePath, StorePath: storePath,
@@ -66,7 +66,10 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 	})
 
 	// 宿主侧（走真协议，与 seelex-sessiond 同一条路）：turn.on 的下行与审批路由都要它。
+	// 读面也从这里过（W4）：注册表就是生产那个 `boot.SessionReadInvocations`，
+	// 板子把 session.snapshot / session.history 经 host.invoke 转给它执行。
 	host := dialFakeHost(t, pipePath, stateDir)
+	host.serveInvocations(hostReadInvocations(t, dataRoot, storePath))
 	upid := host.register(sessionID)
 
 	// ---- 驱动：生产拨号路径（endpoint 发现 + 拆双工 + hello）----

@@ -50,6 +50,12 @@ func startApprovalHub(t *testing.T, stateDir, pipePath, storePath, bootID string
 		HistoryWindow: limit.Get().HistoryWindow,
 		BootID:        bootID,
 		Now:           time.Now,
+		// 读面在这里**注入**（W4）：本文件钉的是"待批卡投影从盘面重建"，不是读的
+		// 数据来源。重启段里也不能靠"再起一任宿主"来读——旧宿主的租约还在 TTL 内，
+		// 新宿主的 host.register 会被 LEASE_HELD 拒掉（D10 的写权判据本身就在
+		// test/sessiond_host_lease_test.go 里钉着）。读面走隧道的判据在
+		// test/driver_read_store_test.go。
+		Reads: newReadFixture(3),
 	})
 	if err != nil {
 		t.Fatalf("RunHub(%s): %v", bootID, err)

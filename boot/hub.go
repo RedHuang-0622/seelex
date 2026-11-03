@@ -79,10 +79,11 @@ type HubOptions struct {
 	// Launcher 是"把已淘汰会话拉起来"的端口（wi-p3-lru 的唤醒）。空 = 不能唤醒：
 	// turn.on 指向没有宿主的会话时会显式回 HOST_UNREACHABLE，绝不假装受理。
 	Launcher apphub.HostLauncher
-	// Reads 是驱动读面的会话内容端口（wi-p4-driver-read）。空 = 未装配：
-	// session.snapshot / session.history 显式回 METHOD_NOT_IMPLEMENTED。
-	// 给了 StorePath 而没注入时，本函数用 **store 侧适配器**
-	// （`boot/hub_reads.go` 的 storeSessionReads，读 `store.SessionReads`）自动接线。
+	// Reads 是驱动读面的会话内容端口（wi-p4-driver-read）。**空 = 走宿主隧道**
+	// （W4）：读的执行体在 sessiond（`boot/sessiond_reads.go` 的
+	// SessionReadInvocations），板只做路由（`application/hub/server/host_reads.go`）。
+	// 这一格只剩"显式注入"一个用途（测试夹具 / 装配方），板**不再自己开数据根查库**：
+	// 那与 C6（hub 是网关不是引擎）相反，也是 W4 要拆掉的耦合。
 	Reads apphub.SessionReads
 	// HistoryWindow 是驱动读面的窗口口径（`limits.history_window`，出厂 200）。
 	// 零值 = 由本函数从 kernel/limit 取（见下方装配），入口不必自己读。
@@ -130,9 +131,7 @@ type HubApp struct {
 	// journalStores 是本进程打开的事件库句柄（Shutdown 要关它）；
 	// 注入式 Journal 时为空（句柄归注入方）。
 	journalStores *store.Stores
-	// readsStores 是同理会话读面独占打开的句柄（复用事件库句柄时为空）。
-	readsStores *store.Stores
-	server      *hubsrv.Server
+	server        *hubsrv.Server
 
 	shutdownOnce sync.Once
 	shutdownErr  error
@@ -248,18 +247,10 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		release()
 		return nil, err
 	}
-	// 会话只读面（wi-p4-store-reads）：读面与事件库复用同一个 store 句柄，
-	// 不第二次开数据根。没给数据根 + 没注入 → nil，服务端显式回
-	// METHOD_NOT_IMPLEMENTED（绝不回空页）。
-	reads, readsStores, err := resolveReads(opts, journalStores)
-	if err != nil {
-		_ = listener.Close()
-		if journalStores != nil {
-			_ = journalStores.Close()
-		}
-		release()
-		return nil, err
-	}
+	// 会话只读面（W4）：板这一侧**不再开数据根查库**——`opts.Reads` 只在显式注入
+	// 时非 nil（测试夹具/装配方），其余一律由服务端走宿主隧道（host.invoke）。
+	// 于是这里没有"读面句柄"要开、要关、要在失败路径上回滚。
+	reads := opts.Reads
 	// 索引重建（wi-p3-reindex）：必须在服务端装配**之前**，否则第一条 session.list
 	// 会看到空索引、第一条推送会从 seq=1 重来。顺带把扇出器的 seq 起点抬到盘上事实。
 	index, err = prepareIndex(opts, index, push)
@@ -298,25 +289,19 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	})
 	if err != nil {
 		_ = listener.Close()
-		if readsStores != nil {
-			_ = readsStores.Close()
-		}
 		release()
 		return nil, fmt.Errorf("boot: hub 服务端装配: %w", err)
 	}
 	// endpoint 在监听端就绪之后才发布：驱动只要看见它，就一定连得上。
 	if err := WriteHubEndpoint(stateDir, endpoint); err != nil {
 		_ = serving.Close()
-		if readsStores != nil {
-			_ = readsStores.Close()
-		}
 		release()
 		return nil, err
 	}
 	app := &HubApp{
 		opts: opts, stateDir: stateDir, installID: installID, hub: hubUPID,
 		lock: lock, endpoint: endpoint, index: index, leases: leases, push: push,
-		journal: journal, journalStores: journalStores, readsStores: readsStores, server: serving,
+		journal: journal, journalStores: journalStores, server: serving,
 	}
 	fmt.Fprintf(opts.Out, "seelex-hub 就绪：pipe=%s pid=%d proto=v%d install=%s\n",
 		pipePath, endpoint.PID, endpoint.ProtoVersion, installID)
@@ -326,13 +311,14 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	} else {
 		fmt.Fprintf(opts.Out, "事件库：未装配（host.append 会显式回 METHOD_NOT_IMPLEMENTED；用 --store-path 装配）\n")
 	}
-	// 读面装配与否必须回显：这是"这块板的 session.snapshot 会不会回真实数据"
-	// 的现场判据，与 hello.features.read_api 同一个事实的两个读法。
+	// 读面走哪条路由必须回显：这是"这块板的 session.snapshot 读的是谁"
+	// 的现场判据，与 hello.features.read_api 同一个事实的两个读法（W4）。
 	if reads != nil {
-		fmt.Fprintf(opts.Out, "会话读面：store 适配器（session.snapshot / session.history 读盘上已发布行，窗口口径=%d）\n",
+		fmt.Fprintf(opts.Out, "会话读面：注入的只读端口（测试/装配方；session.snapshot / session.history 走本进程，窗口口径=%d）\n",
 			opts.HistoryWindow)
 	} else {
-		fmt.Fprintf(opts.Out, "会话读面：未装配（session.snapshot / session.history 会显式回 METHOD_NOT_IMPLEMENTED；用 --store-path 装配）\n")
+		fmt.Fprintf(opts.Out, "会话读面：宿主隧道 host.invoke（session.snapshot / session.history 由该会话的 sessiond 读盘，窗口口径=%d）\n",
+			opts.HistoryWindow)
 	}
 	// debug 面开没开必须回显：这是「seelex-hub debug rpc 能不能用」的现场判据，
 	// 与 endpoint 文件里的 debug_endpoint 是同一个事实的两个读法。
@@ -416,9 +402,6 @@ func (a *HubApp) Shutdown() error {
 		}
 		if a.journalStores != nil {
 			failures = append(failures, a.journalStores.Close())
-		}
-		if a.readsStores != nil {
-			failures = append(failures, a.readsStores.Close())
 		}
 		if a.lock != nil {
 			failures = append(failures, a.lock.Release())

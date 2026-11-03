@@ -109,32 +109,39 @@ type HostDirectory interface {
 	List(ctx context.Context) ([]contracthub.UPID, error)
 }
 
-// ErrSessionReadsNotWired 表示板子没有装配会话只读端口：此时
-// `session.snapshot` / `session.history` 一律显式回 METHOD_NOT_IMPLEMENTED，
-// **不得**回一条空页——空页会让驱动显示"这个会话没有历史"，而那是假事实。
-var ErrSessionReadsNotWired = errors.New("hub: session reads port not wired")
-
 // SessionContent 是一次会话只读的结果（板的读面事实）。
 //
 // 这里的字段是**线上形状需要的最小集**：驱动要渲染行、要翻页坐标、要知道是否
 // 到头。进程内视图状态（选中项、草稿、锁、取消函数）不上线。
+//
+// 它同时是 `host.invoke` 上两个单元读方法（`session.snapshot` / `session.history`）
+// 的**回执形状**（W4）：板与宿主两端都用这一个类型 + 这一套 json 标签，于是
+// "宿主回什么"与"板解什么"没有第二份声明可以漂开（见 reads_invoke.go）。
 type SessionContent struct {
-	SessionID string
+	SessionID string `json:"session_id"`
 	// Title / State 来自索引行（派生数据）；与存储冲突时以 store 为准，
 	// 但那是读端的事——板子报告它索引里的事实。
-	Title string
+	Title string `json:"title,omitempty"`
 	// WindowSize 是这块板的窗口口径（limits.history_window）。
-	WindowSize int
+	//
+	// 隧道回执里它恒为 0：窗口口径只有一处（服务端 `Options.HistoryWindow`），
+	// 宿主不该替板算一次（那是第二份口径）。
+	WindowSize int `json:"window_size,omitempty"`
 	// Limit 是这次实际取的条数（<= WindowSize）。
-	Limit int
+	Limit int `json:"limit"`
 	// Rows 按 RowSeq 升序。
-	Rows []contracthub.ConversationRow
+	Rows []contracthub.ConversationRow `json:"rows"`
 	// HasMore 表示最老一行之前还有行；SeamFound 表示请求的 before_seq 存在。
-	HasMore   bool
-	SeamFound bool
+	HasMore   bool `json:"has_more"`
+	SeamFound bool `json:"seam_found"`
 }
 
-// SessionReads 是会话内容的只读端口（owner：数据根的存储读面）。
+// SessionReads 是会话内容的只读端口（owner：**数据根的存储读面**）。
+//
+// 谁实现它（W4）：默认实现是板侧的**宿主隧道**（`application/hub/server/host_reads.go`），
+// 真正的执行体在 sessiond（`boot/sessiond_reads.go` 的 SessionReadInvocations）——
+// 板只做「查归属 → 转发 → 翻译」，自己不再持有数据根的读句柄（C6）。
+// 注入实现只用于测试/装配方。
 //
 // 语义要求（判据在 server 侧测试里）：
 //   - Snapshot 取**最新** limit 行，按 RowSeq 升序；
