@@ -1,0 +1,237 @@
+package test
+
+// driver_session_turn_faces_test.go —— wi-m2-session-turn（D25）的判据。
+//
+// 「三处」指的是同一个方法必须在三个地方都成立、且**只有这三种落法**：
+//
+//	① 板侧：`contract/hub` 的方法常量 + `application/hub/server` 的 handler 表；
+//	② 驱动 wire：`driver/hubclient` 的实现（端口包不认识线上类型）；
+//	③ 端口：`driver/port` 的接口方法 + `boot.DriverPorts` 的字段。
+//
+// 本文件两半，对应交付物的两条判据：
+//
+//	TestSessionTurnMethodFacesArePinned  把对照表变成机器判据（契约 / 板两处必须
+//	   **同时**有或同时没有；方向错投与"端口先声明着"都会红）。
+//	TestDriverTurnFacesOverHubPipe       真管道往返：turn.on（含 client_msg_id 幂等
+//	   重投）、turn.off → host.interrupt，以及两条负向错误码。
+//
+// 为什么这些不属于"重复覆盖"：`driver_ports_test.go` 只走到 turn.on 的
+// host.deliver；`driver_read_ports_test.go` 只走 session.snapshot / history /
+// interaction.answer。**turn.off 与幂等重投此前一条真管道用例都没有**——
+// 端口上声明了、线上却没人验过，正是 D17 说的那种装饰。
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
+	"github.com/RedHuang-0622/seelex/boot"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/driver/hubclient"
+	"github.com/RedHuang-0622/seelex/driver/port"
+)
+
+// methodFace 是"三处对照表"的一行。
+//
+// board=true 表示板上**今天就有** handler：这一格会同时要求契约常量存在、方向是
+// 驱动→板、并且真的在 `ImplementedMethods()` 里（板用这张表回 hello，驱动据此
+// 判断能力，两者漂了就是"驱动以为有、按下去是 METHOD_NOT_IMPLEMENTED"）。
+//
+// board=false 表示这一格**板上没有**：它只能是 mono 专有端口，契约与板必须**同缺**
+// （只补一半 = 驱动打一条板上不存在的帧，回 METHOD_NOT_IMPLEMENTED，还是在运行时
+// 才炸）。要补就先在 §2 台账记账 + 升 ProtoVersion（C3），不许在驱动侧先声明着。
+type methodFace struct {
+	method string // 线上方法名
+	port   string // 端口那一格（哪个接口的哪个方法）
+	wire   string // 驱动 wire 实现（`driver/hubclient`）
+	board  bool   // 板上今天是否真有 handler
+}
+
+// sessionTurnFaces 就是交付物里那张表，一行一格（顺序照 GUI 按键链：列表 →
+// 一屏 → 翻页 → 生命周期 → 回合 → 裁决）。
+func sessionTurnFaces() []methodFace {
+	return []methodFace{
+		{contracthub.MethodSessionList, "port.Catalog.ListSessions", "Client.ListSessions", true},
+		{contracthub.MethodSessionSnapshot, "port.Reads.Snapshot", "Client.Snapshot", true},
+		{contracthub.MethodSessionHistory, "port.Reads.History", "Client.History", true},
+		{contracthub.MethodSessionCreate, "port.SessionLifecycle.CreateSession", "Client.CreateSession", true},
+		{contracthub.MethodSessionResume, "port.SessionLifecycle.ResumeSession", "Client.ResumeSession", true},
+		{contracthub.MethodSessionEvict, "port.SessionLifecycle.EvictSession", "Client.EvictSession", true},
+		{contracthub.MethodSessionPin, "port.SessionLifecycle.SetSessionPinned(true)", "Client.SetSessionPinned", true},
+		{contracthub.MethodSessionUnpin, "port.SessionLifecycle.SetSessionPinned(false)", "Client.SetSessionPinned", true},
+		{contracthub.MethodTurnOn, "port.Turns.StartTurn", "Client.StartTurn", true},
+		{contracthub.MethodTurnOff, "port.Turns.StopTurn", "Client.StopTurn", true},
+		{contracthub.MethodInteractionAnswer, "port.Answers.AnswerInteraction", "Client.AnswerInteraction", true},
+		// 这一行是"端口有声明、板上没有"的唯一一格：mono 专有（别名/排序位）。
+		// 置顶在线上由 session.pin/unpin 承载，所以驱动面**不需要**它。
+		{"session.meta", "port.SessionMetaWriter.SetSessionMeta", "（无：mono 专有）", false},
+	}
+}
+
+// TestSessionTurnMethodFacesArePinned 钉住三处一致性里机器能判的那两处（契约 + 板），
+// 以及"表里每一格都点名了自己的端口与 wire 实现"这件事（第三处由真管道用例覆盖）。
+func TestSessionTurnMethodFacesArePinned(t *testing.T) {
+	implemented := make(map[string]struct{}, 32)
+	for _, method := range hubsrv.ImplementedMethods() {
+		implemented[method] = struct{}{}
+	}
+	for _, face := range sessionTurnFaces() {
+		if face.port == "" || face.wire == "" {
+			t.Errorf("%s: 对照表这一格没有点名端口/wire 实现（表本身不许有空列）", face.method)
+		}
+		direction, known := contracthub.MethodDirectionOf(face.method)
+		_, onBoard := implemented[face.method]
+		if !face.board {
+			// 契约与板必须**同缺**；只补一半会在运行时才炸。
+			if known {
+				t.Errorf("%s: 契约里有这个方法常量，但板上没有 handler（只补了一半）", face.method)
+			}
+			if onBoard {
+				t.Errorf("%s: 板上有 handler，但契约里没有方法常量（线上没人叫得出这个名字）", face.method)
+			}
+			t.Logf("%s: 契约✗ 板✗ → mono 专有端口 %s；要接驱动面先记账 + 升 ProtoVersion（C3）",
+				face.method, face.port)
+			continue
+		}
+		if !known {
+			t.Errorf("%s: 板上有 handler 但契约里没有方法常量（%s 就无从点名它）", face.method, face.port)
+			continue
+		}
+		if direction != contracthub.DirectionDriverToBoard {
+			t.Errorf("%s: 方向是 %q，期望 %q（错投比不投更难查）",
+				face.method, direction, contracthub.DirectionDriverToBoard)
+		}
+		if !onBoard {
+			t.Errorf("%s: 契约里有、板上没有 handler（驱动会收到 METHOD_NOT_IMPLEMENTED）", face.method)
+		}
+		t.Logf("%s: 契约✓ 板✓（%s ⇄ %s）", face.method, face.port, face.wire)
+	}
+}
+
+// TestDriverTurnFacesOverHubPipe 是 turn 面的真管道往返（真 hub + 真驱动连接 + 一条
+// 假宿主连接）。四条判据：
+//
+//  1. turn.on 的回执只表示受理（D16），宿主收到 host.deliver 且输入与 turn_id 逐字一致；
+//  2. 同一个 client_msg_id 重投 → **同一个** turn_id，且宿主**不再**收到第二条 deliver
+//     （幂等在板上做，驱动可以放心重试）；
+//  3. turn.off 翻成 host.interrupt：turn_id 与 clear_queue 逐字一致，回执同样只表示受理；
+//  4. 两条负向路径的错误码经帧回来、且 `hubclient.CodeOf` 解得出来（驱动要按码分支）。
+func TestDriverTurnFacesOverHubPipe(t *testing.T) {
+	client, pipePath, stateDir := startDriverBoard(t)
+	ctx := context.Background()
+
+	// 端口聚合体今天交出的关键五格必须齐（D7）：缺一格是装配错误，不是降级。
+	ports := boot.DriverPortsFromClient(client)
+	if missing := ports.Critical(); len(missing) != 0 {
+		t.Fatalf("DriverPorts 关键端口缺失: %v", missing)
+	}
+	// 会话生命周期的命令面在 hubclient 上确实成立（编译期钉：这一格是端口上的真实现，
+	// 不是"先声明着"）。它在 DriverPorts 里还没有字段——那是 wi-m2-driverports 的活。
+	var lifecycle port.SessionLifecycle = client
+	_ = lifecycle
+
+	host := dialFakeHost(t, pipePath, stateDir)
+	upid := host.register("sess-one")
+	t.Logf("host.register → session=%s epoch=%d", upid.SessionID, upid.Epoch)
+
+	// ---- 1) turn.on：受理 + host.deliver ----
+	receipt, err := client.StartTurn(ctx, port.TurnRequest{
+		SessionID: "sess-one", ClientMsgID: "face-msg-1", Text: "三处一致的一条输入",
+	})
+	if err != nil {
+		t.Fatalf("turn.on: %v", err)
+	}
+	if !receipt.Accepted || receipt.TurnID == "" || receipt.Seq == 0 {
+		t.Fatalf("turn.on 回执不符（accepted/turn_id/seq 都要有）: %+v", receipt)
+	}
+	delivered, ok := host.nextInbound(5 * time.Second)
+	if !ok || delivered.Method != contracthub.MethodHostDeliver {
+		t.Fatalf("宿主没有收到 host.deliver（got %q ok=%v）", delivered.Method, ok)
+	}
+	var deliver contracthub.HostDeliverParams
+	if err := delivered.DecodeParams(&deliver); err != nil {
+		t.Fatalf("host.deliver 参数无法解析: %v", err)
+	}
+	if deliver.Input.Text != "三处一致的一条输入" || deliver.TurnID != receipt.TurnID {
+		t.Fatalf("投递内容被改了：text=%q turn_id=%q（回执 %q）",
+			deliver.Input.Text, deliver.TurnID, receipt.TurnID)
+	}
+	if deliver.ClientMsgID != "face-msg-1" {
+		t.Fatalf("幂等键没有随投递下去：client_msg_id=%q", deliver.ClientMsgID)
+	}
+	t.Logf("turn.on → accepted turn_id=%s seq=%d，宿主收到 host.deliver", receipt.TurnID, receipt.Seq)
+
+	// ---- 2) 同 client_msg_id 重投：同一个 turn_id，且不再下发 ----
+	again, err := client.StartTurn(ctx, port.TurnRequest{
+		SessionID: "sess-one", ClientMsgID: "face-msg-1", Text: "三处一致的一条输入",
+	})
+	if err != nil {
+		t.Fatalf("turn.on 重投: %v", err)
+	}
+	if again.TurnID != receipt.TurnID {
+		t.Fatalf("重投换了 turn_id：%q vs %q（幂等键没起作用，宿主会跑两遍）",
+			again.TurnID, receipt.TurnID)
+	}
+	if duplicate, ok := host.nextInbound(300 * time.Millisecond); ok {
+		t.Fatalf("重投又下发了一条 %q（幂等键只在回执上生效、投递仍然重复）", duplicate.Method)
+	}
+	t.Logf("turn.on 重投 → 同一个 turn_id=%s，宿主没有收到第二条命令", again.TurnID)
+
+	// ---- 3) turn.off → host.interrupt ----
+	stopped, err := client.StopTurn(ctx, port.StopRequest{
+		SessionID: "sess-one", ClientMsgID: "face-stop-1",
+		TurnID: receipt.TurnID, Mode: port.TurnOffInterruptAndClear,
+	})
+	if err != nil {
+		t.Fatalf("turn.off: %v", err)
+	}
+	if !stopped.Accepted || stopped.Seq == 0 {
+		t.Fatalf("turn.off 回执不符: %+v", stopped)
+	}
+	interrupted, ok := host.nextInbound(5 * time.Second)
+	if !ok || interrupted.Method != contracthub.MethodHostInterrupt {
+		t.Fatalf("宿主没有收到 host.interrupt（got %q ok=%v）", interrupted.Method, ok)
+	}
+	var interrupt contracthub.HostInterruptParams
+	if err := interrupted.DecodeParams(&interrupt); err != nil {
+		t.Fatalf("host.interrupt 参数无法解析: %v", err)
+	}
+	if interrupt.TurnID != receipt.TurnID || !interrupt.ClearQueue {
+		t.Fatalf("中断参数不符：turn_id=%q clear_queue=%v（期望 %q / true）",
+			interrupt.TurnID, interrupt.ClearQueue, receipt.TurnID)
+	}
+	t.Logf("turn.off(mode=%s) → accepted seq=%d，宿主收到 host.interrupt{turn_id=%s clear_queue=true}",
+		port.TurnOffInterruptAndClear, stopped.Seq, interrupt.TurnID)
+
+	// ---- 4) 负向：错误码必须经帧回来且可分段 ----
+	if _, err := client.StartTurn(ctx, port.TurnRequest{SessionID: "sess-one", Text: "  "}); err == nil {
+		t.Fatalf("空回合应当被显式拒绝")
+	} else if code := hubclient.CodeOf(err); code != hubsrv.LocalCodeBadFrame {
+		t.Fatalf("空回合的错误码 = %q，期望 %q（%v）", code, hubsrv.LocalCodeBadFrame, err)
+	}
+	if _, err := client.StartTurn(ctx, port.TurnRequest{SessionID: "sess-missing", Text: "在吗"}); err == nil {
+		t.Fatalf("不存在的会话应当被显式拒绝")
+	} else if code := hubclient.CodeOf(err); code != contracthub.ErrCodeSessionNotFound {
+		t.Fatalf("不存在会话的错误码 = %q，期望 %q（%v）",
+			code, contracthub.ErrCodeSessionNotFound, err)
+	}
+	// 未知 mode 由板显式拒绝（静默按 interrupt 处理会让驱动以为队列被清空了）。
+	if _, err := client.StopTurn(ctx, port.StopRequest{
+		SessionID: "sess-one", TurnID: receipt.TurnID, Mode: "kill_everything",
+	}); err == nil {
+		t.Fatalf("词表外的 mode 应当被显式拒绝")
+	} else if code := hubclient.CodeOf(err); code != hubsrv.LocalCodeBadFrame {
+		t.Fatalf("未知 mode 的错误码 = %q，期望 %q（%v）", code, hubsrv.LocalCodeBadFrame, err)
+	}
+	// session.snapshot 的负向：不存在的会话回 SESSION_NOT_FOUND（驱动要据此重读列表）。
+	if _, err := client.Snapshot(ctx, "sess-missing", 0); err == nil {
+		t.Fatalf("不存在会话的快照应当被显式拒绝")
+	} else if code := hubclient.CodeOf(err); code != contracthub.ErrCodeSessionNotFound {
+		t.Fatalf("快照负向的错误码 = %q，期望 %q（%v）",
+			code, contracthub.ErrCodeSessionNotFound, err)
+	}
+	t.Logf("负向：空回合=%s，未知会话=%s，未知 mode=%s，未知会话快照=%s",
+		hubsrv.LocalCodeBadFrame, contracthub.ErrCodeSessionNotFound,
+		hubsrv.LocalCodeBadFrame, contracthub.ErrCodeSessionNotFound)
+}

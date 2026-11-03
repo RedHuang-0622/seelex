@@ -7,16 +7,34 @@ package port
 // 元数据、目录读面、快照读数。它们**不能**被合成一个端口：没有哪个组件同时拥有
 // 这八件事，合成后的接口只能由一个转发层满足，而转发层不拥有判据（plan §6 的反模式）。
 //
-// 命名纪律（与板侧协议名对得上，读的人不至于要猜）：
+// 命名纪律：**每一格都必须是今天真实存在的对应关系**（注释与事实同源，plan §5.2-3）。
+// 左列是端口，右列是"它在线上叫什么 / 或者它根本不在线上"：
 //
-//	port.DraftStarter     → session.create
-//	port.SessionResumer   → session.resume
-//	port.SessionForker    → session.fork
-//	port.SessionDeleter   → session.delete
-//	port.SessionArchiver  → session.archive
-//	port.SessionMetaWriter→ session.meta
-//	port.SessionCatalog   → session.list / session.snapshot / session.history
-//	port.ViewSnapshot     → session.snapshot（渲染基线的整份读数）
+//	port.DraftStarter.Begin      → 板上 session.create（**不同形**：草稿入口无参数、
+//	                               只回 error；线上命令面见 port.SessionLifecycle）
+//	port.SessionResumer.Resume   → 板上 session.resume（同上，线上见 SessionLifecycle）
+//	port.SessionCatalog          → 进程内读面：session.list 的**同一份**索引，
+//	                               外加 SnapshotOf / GetSessionTranscript /
+//	                               SessionInputIndex / WaitCatalogRefresh 这些
+//	                               整份读数。线上只认 `port.Catalog`（列表）、
+//	                               `port.Reads`（session.snapshot / session.history）
+//	port.ViewSnapshot.Snapshot   → **纯进程内**（mono）：渲染基线的整份快照。
+//	                               线上那一屏是 `port.Reads.Snapshot`，两者同名不同物
+//	port.SessionForker.ForkLatest→ **板上没有 session.fork**（C3/D25：不为端口造方法）。
+//	                               只有 mono 形态成立；线上形态缺这一格时如实报"未装配"
+//	port.SessionDeleter.Delete   → **板上没有 session.delete**；最近的线上方法是
+//	                               session.evict，而 evict **不删记录**（只释放驻留，
+//	                               列表里仍在）。两义不可互相顶替
+//	port.SessionArchiver.Archive → **板上没有 session.archive**（同 Forker）
+//	port.SessionMetaWriter       → **板上没有 session.meta**（契约里也没有方法常量）。
+//	                               置顶在线上由 session.pin / session.unpin 承载；
+//	                               别名/排序位今天只有 mono 落法
+//
+// 也就是说：这四个"板上没有"的格子（Forker / Deleter / Archiver / MetaWriter）
+// 是 **mono 专有端口**，由 `boot/mono_session_adapter.go` 实现、`gui/dependencies.go`
+// 消费。它们**不是**驱动面端口：`driver/hubclient` 一条都不实现，`boot.DriverPorts`
+// 一格都不持有。要接驱动面必须先给板补方法（C3 记账 + 升 ProtoVersion），
+// 不许在驱动侧"先声明着"。
 //
 // 形状来源：`gui/dependencies.go` 的同名接口（D2）；`application.*` 一律换回
 // `contract/protocol` / `contract/dto` 的真身（别名关系见 `application/application.go`）。
