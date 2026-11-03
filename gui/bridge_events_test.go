@@ -13,7 +13,8 @@ import (
 //
 //	droppedSeq  模拟 Go→WebView 这条腿丢掉一条载荷（EventEmitter 无返回值，
 //	            Bridge 从投递本身永远看不到这种丢失）。
-//	replayLimit > 0 时强制小缓冲/小窗口，用于覆盖"窗口淘汰后必须整份重拉"。
+//	replayLimit > 0 时把重放窗口压到很小（推队列不变，仍按 QueueCap），
+//	            用于覆盖"窗口淘汰后必须整份重拉"。
 type replayAwareFakeApplication struct {
 	*sessionAwareFakeApplication
 	droppedSeq   uint64
@@ -106,6 +107,12 @@ func (renderer *appliedRenderer) awaitKind(t *testing.T, kind application.EventK
 }
 
 func (renderer *appliedRenderer) pollUntil(ready func() bool) error {
+	// 5s 是**故障看门狗**，不是断言的一部分：这里等的是"某条事件被应用"这件
+	// 事件，期限只负责"永远等不到时把测试快些判死"。重推节奏是
+	// eventResendDelay(500ms) × eventResendMaxTries(3) = 1.5s 内跑完全部尝试，
+	// 所以真信号最迟 1.5s 落地；反过来，实测到的失败症状是"一条都没到"
+	// （kind resync.required arrived 0 times），不是"来晚了"——把期限调大只是
+	// 让同一处红灯慢 5 秒出现，掩盖真正断掉的那条信号。
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if ready() {
@@ -160,6 +167,10 @@ func TestBridgeResendsEventsTheRendererHasNotAcked(t *testing.T) {
 		app.hub.Publish(application.EventSnapshotChanged, uint64(index), "", nil)
 	}
 	awaitWatermark(t, app.currentSubscription(), 3)
+	// 同步点选"事件"而不是"水位"：水位只证明板侧分配过 3，不证明投递腿把 3 送到
+	// 了渲染层。等到渲染层真的应用过 3，再让回执停在 1——"2 丢了、3 到过但没回执"
+	// 这个局面才是这条用例要断言的前提，且它不依赖任何墙钟。
+	renderer.awaitCount(t, 3, 1)
 
 	// 渲染层只应用到 1：2 在链路里丢了，3 虽然到了但它没有回执过。
 	bridge.AckEvents(1)
@@ -201,6 +212,10 @@ func TestBridgeFallsBackToResyncWhenWindowEvicted(t *testing.T) {
 		app.hub.Publish(application.EventSnapshotChanged, uint64(index), "", nil)
 	}
 	awaitWatermark(t, app.currentSubscription(), 6)
+	// 同步点：等投递腿把 6 条都送到渲染层（水位只证明板侧分配过 6，不证明投递腿
+	// 走完了）。这一步是事件同步，不是"睡一会儿再赌"——丢信号的间歇红正是出在
+	// "还没来得及送到就回执"这种时序假设上。
+	renderer.awaitCount(t, 6, 1)
 
 	bridge.AckEvents(1)
 	renderer.awaitKind(t, application.EventResyncRequired, 1)
@@ -265,5 +280,59 @@ func TestBridgeReplayEventsRequiresRunningRelay(t *testing.T) {
 	}
 	if app.replayRequestCount() != 0 {
 		t.Fatalf("Start must not run before it is called, replay requests = %d", app.replayRequestCount())
+	}
+}
+
+// TestFrameStreamCursorIsReadableWhileEventsFlow 是"游标并发读写"的回归用例：
+// frameViewStream 的 lastSeq/lastSessionID 由 pump goroutine 写，却由
+// catchUpRenderer / AckEvents 在别的 goroutine 读。判定靠 race detector（-race 下
+// 无锁实现直接报 DATA RACE，见 view_stream.go 的 cursorMu 注释），不靠墙钟；
+// 这里的 5s 只是"事件没到"的看门狗。
+func TestFrameStreamCursorIsReadableWhileEventsFlow(t *testing.T) {
+	app := &replayAwareFakeApplication{
+		sessionAwareFakeApplication: &sessionAwareFakeApplication{fakeApplication: newFakeApplication()},
+	}
+	stream, err := openFrameViewStream(context.Background(), app.deps().Observations, "", 8)
+	if err != nil {
+		t.Fatalf("openFrameViewStream: %v", err)
+	}
+	t.Cleanup(stream.Close)
+
+	// 一边投递一边按 Bridge 的两处读法读游标（catchUpRenderer / AckEvents）。
+	stop := make(chan struct{})
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			stream.Watermark()
+			stream.Ack(1)
+		}
+	}()
+
+	for index := 1; index <= 6; index++ {
+		app.hub.Publish(application.EventSnapshotChanged, uint64(index), "", nil)
+	}
+	received := 0
+	for received < 6 {
+		select {
+		case _, ok := <-stream.Events():
+			if !ok {
+				t.Fatalf("frame stream closed after %d events", received)
+			}
+			received++
+		case <-time.After(5 * time.Second):
+			t.Fatalf("frame stream delivered %d events, want 6", received)
+		}
+	}
+	close(stop)
+	<-readerDone
+
+	if got := stream.Watermark(); got != 6 {
+		t.Fatalf("stream watermark = %d, want 6 (six frames handed to the renderer)", got)
 	}
 }

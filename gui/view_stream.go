@@ -52,6 +52,13 @@ type frameViewStream struct {
 	queueCap     int
 	pushes       <-chan port.Push
 	events       chan application.Event
+	// cursorMu 保护下面两个游标：它们由 pump goroutine 写（emit），由
+	// Bridge.catchUpRenderer / Bridge.AckEvents 从别的 goroutine 读（Watermark / Ack）。
+	// 无锁读写会同时坏两件事：-race 直接报 DATA RACE；以及 catchUpRenderer 可能读到
+	// 一个还没长大的游标，把"我这儿没有缺口"当成"渲染层已追上"，于是既不重推也不出
+	// resync.required——补偿信号就此永久沉默（gui/bridge_events_test.go 的窗口淘汰
+	// 用例曾因此在负载下间歇红）。
+	cursorMu sync.Mutex
 	// closeOnce 保证底层 pump 只被取消一次（relay 换代与 Bridge.Stop 可能都调 Close）。
 	cancel context.CancelFunc
 	// lastSessionID 是最近一条交给上层的事件所属会话：`observer.ack` 的游标是
@@ -93,11 +100,17 @@ func openFrameViewStream(ctx context.Context, observations port.Observations, se
 
 func (stream *frameViewStream) Events() <-chan application.Event { return stream.events }
 
-func (stream *frameViewStream) Watermark() uint64 { return stream.lastSeq }
+func (stream *frameViewStream) Watermark() uint64 {
+	stream.cursorMu.Lock()
+	defer stream.cursorMu.Unlock()
+	return stream.lastSeq
+}
 
 // Ack 把渲染层回执回给板（`observer.ack`）：板据此释放重放窗口。
 func (stream *frameViewStream) Ack(seq uint64) {
+	stream.cursorMu.Lock()
 	sessionID := stream.lastSessionID
+	stream.cursorMu.Unlock()
 	if sessionID == "" {
 		sessionID = stream.sessionID
 	}
@@ -181,12 +194,7 @@ func (stream *frameViewStream) pump(ctx context.Context) {
 
 // emit 投递一条事件并把游标推进到它的 seq（游标只增不减）。
 func (stream *frameViewStream) emit(envelope application.Event) {
-	if envelope.Seq > stream.lastSeq {
-		stream.lastSeq = envelope.Seq
-	}
-	if envelope.SessionID != "" {
-		stream.lastSessionID = envelope.SessionID
-	}
+	stream.advanceCursor(envelope)
 	select {
 	case stream.events <- envelope:
 	default:
@@ -198,6 +206,18 @@ func (stream *frameViewStream) emit(envelope application.Event) {
 		}:
 		default:
 		}
+	}
+}
+
+// advanceCursor 推进游标（cursorMu 保护；见字段注释）。
+func (stream *frameViewStream) advanceCursor(envelope application.Event) {
+	stream.cursorMu.Lock()
+	defer stream.cursorMu.Unlock()
+	if envelope.Seq > stream.lastSeq {
+		stream.lastSeq = envelope.Seq
+	}
+	if envelope.SessionID != "" {
+		stream.lastSessionID = envelope.SessionID
 	}
 }
 
