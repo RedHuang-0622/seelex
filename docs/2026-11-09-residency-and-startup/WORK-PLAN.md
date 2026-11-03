@@ -75,7 +75,7 @@
 > **W1 进度（2026-11-03）**
 > - ✅ **第二批次收官（2026-11-03）**：79 个无 `ctx` 方法已落 **64 格**进 `driver/port`（mono 形态走 `boot/mono_*_adapter.go` 一行转发），剩 2 格按 **D18** 挂账（`SubscribeSession*` 等 W2 接 observer 帧，W2 片 3 已落地，可回收）。
 > - ✅ **D21 六格 error 落地并合并（`c36e97d0`）**：`SetFullAccess` / `UnbindWorkspace` / `CancelChat` / `PerfStats` / `Snapshot` / `Suggestions` 从"静默零值或 panic"改成真返回 `error`；其余 10 格的"不补理由"逐条写在 `driver/port` 注释与 `docs/2026-11-09-residency-and-startup/d21-six-error-decisions.md`。合并时手工解了两处冲突（`gui/bridge.go` 保留 W2 片 3 的 `viewStream` + 采纳 `viewSnapshot()`；`gui/dependencies.go` 整份取 main，因为子代理那侧还留着已被 W2 片 3 拆掉的 `ViewEvents`）。
-> - ⏳ **D18 那 2 格可以开工了**：W2 片 3 的 `Observations`/`openFrameViewStream` 已在 main 上，`SubscribeSession*` 的过界形态有了落点。
+> - ✅ **D18 收口（实测，非声明）**：`driver/port` 里**没有任何 `Subscribe*`**，它对应的是 `Observations` 端口——`Observe(ctx, ObservationOptions) (<-chan Push, error)` + `Ack(ctx, map[string]uint64) error`（`driver/port/port.go:228`）。三条活对象订阅（`Subscribe` / `SubscribeSession` / `SubscribeSessionWithReplay`）**从未过界**，这正是 D18 的原意；它们的进程内形态只剩 `tui/dependencies.go`（TUI mono 的历史路径）与 `boot/mono_observations.go`（`port.Observations` 的进程内实现），随 W8 删 mono 一起退场。
 >
 > - ✅ **第一批**：32 个接口声明搬到 `driver/port`，`gui`/`tui` 退化为再导出（`ab21a4fa`）。
 > - ✅ **第二批 · 分批 1（policyunit，按 D20 走形状适配器）**：`Switches` 的 5 个 ctx 格
