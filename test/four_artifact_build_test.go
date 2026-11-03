@@ -32,10 +32,15 @@ func TestFourArtifactBuildScript(t *testing.T) {
 		}
 	}
 
-	// 产物组：post-commit 通过 SEELEX_BUILD_PARTS 传组名。
-	for _, token := range []string{`SEELEX_BUILD_PARTS`, `tui | services | gui`, `want services`} {
+	// 增量构建：post-commit 通过 SEELEX_BUILD_PARTS 指定只重建哪几块，缺省 = all。
+	//
+	// 这里断言的是**语义不变量**（有 parts 开关、缺省走 all、非法值报错），不是某一版
+	// 脚本的措辞——旧用例钉的是字面串 `tui | services | gui` / `want services`，脚本在
+	// e1162c8b 改成 `parse_parts` 机制后用例就红了，而它红的原因跟"构建行为错了"无关。
+	// 钉子换成行为面的记号，措辞再改也不会误报。
+	for _, token := range []string{`SEELEX_BUILD_PARTS`, `parse_parts`, `PARTS=`, `want `} {
 		if !strings.Contains(script, token) {
-			t.Errorf("scripts/build-dev.sh 缺少产物组令牌 %q", token)
+			t.Errorf("scripts/build-dev.sh 缺少增量构建记号 %q", token)
 		}
 	}
 
