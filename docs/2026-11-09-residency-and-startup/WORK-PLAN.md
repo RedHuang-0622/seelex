@@ -49,6 +49,7 @@
 | **D19** | `gui` 的 `Subagents`（详情/清理）在 `driver/port` 里叫 **`SubagentInspector`**，GUI 侧名字保留为别名 | `port.Subagents` 这个名字已被**线上读面** `execution.subagent_list` 占用，两个概念不可合成一个接口（前者是本进程记录，后者是板侧投影） | `driver/port/subagent_inspect.go` |
 | **D20** | **W1 第二批补 `ctx` 的落法 = boot 侧纯形状适配器**（用户 2026-11-03 拍板选 B） | 实测样板（`w1-contract-census.md` §8）：owner 加 `ctx` 会连带 `contract` 宿主端口、`internal/host`、`headless` 的第二份同形声明、`e2e` 与十余处直调 owner 的测试——2 个方法 ≈ 20 文件，外推 75 个 ≈ 500+ 文件；且 `tui/tui.go`、`headless/headless.go` 只能造空 `ctx`（装饰形参）。改法：`driver/port` 带 `ctx`（跨进程契约），mono 绑定在 `boot` 加零判据的形状适配器（一行转发、`ctx` 丢弃并注明理由），`application/*`、`contract/*`、`internal/host` 一行不动；适配器在 W8 split 转缺省后整文件删除 | census §8 | 
 | **D21** | **16 个"既无 ctx 也无 error"的方法：只给真会失败的 6 格补 `error`**（用户 2026-11-03 拍板选 ①） | D20 的适配器只做零判据转发，所以"补 error"必须先回答**谁产生这个 error**：在适配器里合成 `nil` 等于断言"本进程永不失败"，那是个会过期的假账。所以 6 格（`SetFullAccess` 写盘 / `UnbindWorkspace` 切工作区 / `CancelChat` 停回合 / `PerfStats` / `Snapshot` / `Suggestions` 读盘或跨边界读）走 **owner 也真返回 error**；其余 10 格是纯内存读或 LOCAL 状态位（`Board`/`Enabled`/`AnyChatRunning`/`SessionLive`/`SessionPage`/`BeginGracefulShutdown`/`CancelAllChats`/`ListSessions`/`Subscribe`/`Layers`）**不补**，在 `driver/port` 注释里逐条写明理由。前端影响面实测：只有 6 格暴露 Wails、JS `invoke` 调用点合计 11 处，逐处补 `try/catch` | census §9 |
+| **D22** | **板 → 宿主只开一条单元调用隧道 `host.invoke`，不做 26–30 条独立协议方法**（用户 2026-11-03 追问"是否重复造轮子"后按 plan §6/§8.1 的方向定案） | 板与宿主同机、同产物、同一 `install_id`，不需要逐方法跨版本兼容；逐条新增只会让方法表与兼容矩阵膨胀，且仍解决不了"取回结果"。边界写死：宿主只答注册过的方法（未注册回 `METHOD_NOT_IMPLEMENTED`）、板只转自己方法表里的方法。**取代 plan §8.3 的"26–30 条"估算**。落地 `ebe97f77`。 |
 
 ---
 
@@ -111,7 +112,9 @@
 >   声明（少 Residency），合并它与 W4 的 `DriverPorts` 扩容同批（D17）。
 
 ### W4 · 协议升 v8
+- ✅ **W4 前置完成（`ebe97f77`）**：板 → 宿主 `host.invoke` 隧道 + 协议升 v8（D22）。判据 `test/host_invoke_test.go` 走真管道：`demo.echo` 往返、未注册方法回 `METHOD_NOT_IMPLEMENTED`、宿主侧失败回 `INVOKE_FAILED`。
 
+- ⏳ **W4 本体下一步**：把 `boot/hub_reads.go` 的 `storeSessionReads`（板自己查库）换成隧道实现，读面才真正落到 sessiond；随后 unit 方法按注册表逐条接入，**不再需要升版本**。
 按 plan §3 的 unit 归属表落 26–30 条方法，DTO 直接别名 `contract/protocol` / `contract/dto`；**并入 HANDOFF 阶段 2/3 的方法**（`host.subsession.spawned/exited` 载荷扩字段、子代理读面）。同批更新 `hub_test.go` 计数、`read_test.go` 拒绝样本、兼容矩阵、`version.go` 版本史。
 
 ### W6 · 抽共享执行核
