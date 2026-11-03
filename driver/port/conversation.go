@@ -13,6 +13,38 @@ package port
 //
 // 形状来源：`gui/dependencies.go` 的同名接口（D2）；`model.*` 换回 `contract/protocol`
 // 的真身（`middle/protocol/model` 只是同一性别名包，见它的包注释）。
+//
+// 线上现状（W3 记账，C3；逐格台账在 `driver/hubclient/conversation_faces.go`，
+// 机器判据在 `test/driver_conversation_faces_test.go`）：
+//
+//   - `History`：**数据面已上线**——`session.history`（v2，板侧 `handleSessionHistory`）
+//     由 `Reads.History`（显式 sessionID + before_seq）承载；本接口的两条方法作用在
+//     "当前视图会话"上，而视图会话是前端本地状态，所以它的跨进程形态只能是 `Reads`。
+//     也就是说这一面**没有**独立线上方法，将来也不该为它多造一条。
+//   - `MessageEdit` / `Queue` / `ConversationSessions` / `HistorySearch`：`contract/hub`
+//     的 `DriverToBoardMethods()` 里没有对应方法，`application/hub/server` 的
+//     `methodHandlers` 里也没有任何条目 ⇒ 四组都是**mono 专有声明**，待 W4 按 plan 留的
+//     名字接线。本批不新增协议方法、不摆空壳。
+//
+// 已知边界债（照着接口名搬就会踩的四处，如实记账不粉饰）：
+//
+//  1. `ConversationSessions` 把**写面与读面焊在一个接口**里：`Chat` 是一次真实用户回合
+//     （`dto.ConversationChatRequest{Message, WaitMS}` → `ChatReceipt{JobHandle, TimedOut}`），
+//     `View`/`Recover` 是纯读。D7 要求"同一 unit 内关键/边缘混合时必须分别暴露接口"，
+//     这里没有落点：读面坏了要硬失败，写面坏了要兜底上报，一个接口只能有一种姿态。
+//     W4 接 `conversation.*` 前必须先拆成 reader / chatter。
+//  2. `Chat` **没有幂等键**：板侧的 `turn.on` 与 `interaction.answer` 都靠 `client_msg_id`
+//     去重（`contract/hub/read.go` 的 `InteractionAnswerParams.ClientMsgID` 注释与 `turn.on`
+//     同一取向），而这里请求只有正文与等待时长。跨进程之后驱动重试一次就会真的跑第二回合。
+//  3. `Queue` 的两条编辑**按投影下标寻址**（`application/conversation/queue.go` 的
+//     `ReorderRequests(from, to)` / `RecallRequest(index)`），回执只有 `error` / 文本；
+//     而 owner 内部会 `BumpRevision` + `PublishSnapshot`。过界后驱动"改成功了但不知道新
+//     revision"，两个客户端同时编辑时下标还会指向不同条目——上协议前需要条目 id 或版本。
+//  4. `HistorySearch` 的签名只说 `limit`，返回的 `dto.SearchResult` 却是 **token 预算**口径
+//     （`Budget` / `Truncated` / `Note`），端口里没有一句判据说明 limit 是命中条数还是预算。
+//     不先回答这一格，两个客户端就会各按自己的理解传。
+//
+// `MessageEdit` 的原子性约束在下面接口注释里（不许拆成两条请求），这里不再重复。
 
 import (
 	"context"
