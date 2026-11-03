@@ -498,3 +498,38 @@ application/hub/server/     只剩 transport：帧编解码、监听、写超时
 只有一种：**`KindSubagent` 的契约被产品改了**——比如它需要跨会话交结果、需要被外部节点寻址、或需要在父回合结束后继续跑。那时把 subagent 也放进独立进程，且**不需要重抽执行核**（核已抽好，只换宿主）。
 
 在此之前统一进程，买到的是"形态一致"的审美快感，付出的是：并行 subagent 的进程数 = 并行度、每个进程一份 runtime 内存、`LiveDispatcher` 的进程内 channel 全部要改成事件流。**用可逆的顺序做**：先统一实现，再统一形态——反过来的话，形态统一了而实现仍两份，等于把两种代价都付了。
+
+## 9. 进度台账（滚动更新，2026-11-03）
+
+### 9.1 §2.2「server/ 文件归位」已完成的两刀
+
+| 下沉内容 | 去处 | 提交 | 判据 |
+|---|---|---|---|
+| 承载可观测整块（`hostPresence` + 两张登记表 + 判据） | `application/hub/units/boardunit/presence.go` | `996bab6f` | `units/boardunit/presence_test.go`（重注册不换阶段 / 未知阶段与空 ID 不写 / drained 钉死且不抹 pid / 快照升序 / 前端快照是副本 / 垃圾注册不造行） |
+| 子代理读面投影 + `(sub_id,seq)` 去重方向 | `application/hub/units/subagentunit`（`ListProjection` / `MergeProgress`） | `996bab6f` | `units/subagentunit/projection_test.go`（空集合投影成 `[]` 且不共享底层数组 / 乱序旧帧报 duplicate / 更大 seq 落地 / 空 state 保留阶段 / 不改写入参） |
+
+`server/presence.go` 退化为 11 个一条语句的转发，只为保住 `server` 包内既有名字；线上行为、方法名、回执形状、错误码一字未改。
+
+### 9.2 有意没搬（写在各包 doc.go 里）
+
+`lease.go`（576 行）、`hostlink.go`（480 行）、`lru_rpc.go`（424 行）——要 `conn` 与写帧；
+`board_shutdown.go`——逐步写帧的编排；`sweep_timer.go`——goroutine 生命周期。
+搬它们必须先把"conn / 写帧"拆成窄接口，属**改结构**而不是纯搬，另开工作项，不得与纯搬混提交。
+
+### 9.3 §4「关键 / 边缘」现状缺口回填
+
+- 缺口 1（`Complete()` 全当关键）已由 `wi-m2-driverports` 结案：`driverPortGrades` 是唯一事实源，`Critical()` / `Optional()` 由它派生且每条带人话，`test/driver_ports_grade_test.go` 做 43 接口逐格台账 + 三向对账（已接 9 / 下批 18 / 不接 16）。
+- 缺口 3（TUI `Dependencies` 的边缘兜底先例上升为统一契约）部分回收：`boot/tui_hub_ports_test.go` 现在钉住"关键缺 → 拒绝启动并点名 / 边缘缺 → 降级可用 + 一行日志（生产 stderr 也断言）"。
+- 缺口 2（`frontend_gui.go` 的 `guiResidency()` 失败只打 stderr）**仍未做**，归 W3/W8。
+
+### 9.4 §3「unit 新增方法」一栏的现实
+
+表里 13 个 unit 的 31 条协议方法**今天一条都没有**。第三批（`wi-m3-policy-workspace`、`wi-m3-conversation`）的做法是把这件事变成会红的判据：`driver/hubclient/mono_only.go`、`driver/hubclient/conversation_faces.go` 两份台账 + 真管道逐格钉（契约无此方法 / 客户端本地就拒 / 板子 `hello.implemented` 无 / 原始帧被 `UNKNOWN_METHOD` 拒且连接不死）。W4 每接一条，台账门禁立刻红，逼同批补「契约 + handler + hubclient + DriverPorts 字段 + 分级 + 调用方」。
+
+### 9.5 W4 之前必须拍板的端口形状变更（搬之前先拆）
+
+1. `WorkspaceCatalog` 里混着 4 个写方法（`SetWorkspaceEnvironment` / `DeleteWorkspaceEnvironment` / `SetDefaultWorkspaceEnvironment` / `CreateWorkspaces`）——接 `workspace.write` 前必须拆到写面，否则权限档与审计会漏。
+2. `ConversationSessions` 读写焊在一个接口（D7 无落点）：拆 reader / chatter。
+3. `Chat` 没有幂等键（`turn.on` / `interaction.answer` 都有 `client_msg_id`）。
+4. `Queue` 按投影下标寻址、回执不带 revision（owner 内部 `BumpRevision` + `PublishSnapshot`）。
+5. `HistorySearch` 的 `limit` 与 `dto.SearchResult` 的 token 预算口径未定。
