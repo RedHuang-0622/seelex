@@ -326,10 +326,10 @@ func (fake *fakeApplication) WaitCatalogRefresh(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
-func (fake *fakeApplication) CreateWorkspace(name, rootPath, gitRemote string) error {
+func (fake *fakeApplication) CreateWorkspace(_ context.Context, name, rootPath, gitRemote string) error {
 	return nil
 }
-func (fake *fakeApplication) CreateWorkspaces(requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error) {
+func (fake *fakeApplication) CreateWorkspaces(_ context.Context, requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error) {
 	result := dto.WorkspaceCreateBatchResult{Workspaces: make([]dto.WorkspaceCreateResult, 0, len(requests))}
 	for _, request := range requests {
 		result.Workspaces = append(result.Workspaces, dto.WorkspaceCreateResult{
@@ -338,7 +338,7 @@ func (fake *fakeApplication) CreateWorkspaces(requests []dto.WorkspaceCreateRequ
 	}
 	return result, nil
 }
-func (fake *fakeApplication) BindWorkspace(workspaceID string) error {
+func (fake *fakeApplication) BindWorkspace(_ context.Context, workspaceID string) error {
 	return nil
 }
 func (fake *fakeApplication) UnbindWorkspace()           {}
@@ -385,7 +385,7 @@ func (fake *fakeApplication) WorkspaceFileCount() (dto.TreeCount, error) {
 	return fake.treeCount, fake.treeErr
 }
 
-func (fake *fakeApplication) WorkspaceGitRepos() (dto.GitReposResult, error) {
+func (fake *fakeApplication) WorkspaceGitRepos(context.Context) (dto.GitReposResult, error) {
 	return fake.gitRepos, nil
 }
 
@@ -514,59 +514,61 @@ func (*fakeApplication) RoleSnapshot(string, string, string) (dto.RoleSnapshot, 
 	return dto.RoleSnapshot{}, nil
 }
 
-func (fake *fakeApplication) WorkspaceEnvironments(string) ([]model.WorkspaceEnvironmentInfo, string, error) {
+func (fake *fakeApplication) WorkspaceEnvironments(context.Context, string) ([]model.WorkspaceEnvironmentInfo, string, error) {
 	return nil, "", nil
 }
 
-func (*fakeApplication) SetWorkspaceEnvironment(string, string, model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error) {
+func (*fakeApplication) SetWorkspaceEnvironment(context.Context, string, string, model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error) {
 	return model.WorkspaceEnvironmentInfo{}, nil
 }
 
-func (*fakeApplication) DeleteWorkspaceEnvironment(string, string) error { return nil }
+func (*fakeApplication) DeleteWorkspaceEnvironment(context.Context, string, string) error { return nil }
 
-func (*fakeApplication) SetDefaultWorkspaceEnvironment(string, string) error { return nil }
+func (*fakeApplication) SetDefaultWorkspaceEnvironment(context.Context, string, string) error {
+	return nil
+}
 
-func (fake *fakeApplication) Tree(relPath string, depth int) (dto.TreeListing, error) {
+func (fake *fakeApplication) Tree(_ context.Context, relPath string, depth int) (dto.TreeListing, error) {
 	fake.treeRel, fake.treeDepth = relPath, depth
 	return fake.treeListing, fake.treeErr
 }
 
-func (fake *fakeApplication) FileCount() (dto.TreeCount, error) {
+func (fake *fakeApplication) FileCount(context.Context) (dto.TreeCount, error) {
 	return fake.treeCount, fake.treeErr
 }
 
-func (fake *fakeApplication) FileContent(relPath string, limit int64) (dto.FileContent, error) {
+func (fake *fakeApplication) FileContent(_ context.Context, relPath string, limit int64) (dto.FileContent, error) {
 	fake.fileRel, fake.fileLimit = relPath, limit
 	return fake.fileContent, fake.fileErr
 }
 
-func (fake *fakeApplication) WriteFile(relPath, content string) (dto.FileWriteResult, error) {
+func (fake *fakeApplication) WriteFile(_ context.Context, relPath, content string) (dto.FileWriteResult, error) {
 	fake.writeRel, fake.writeContent = relPath, content
 	return fake.writeResult, fake.writeErr
 }
 
-func (fake *fakeApplication) GitLog(repo string, limit int) (dto.GitLogResult, error) {
+func (fake *fakeApplication) GitLog(_ context.Context, repo string, limit int) (dto.GitLogResult, error) {
 	fake.gitRepo, fake.gitLimit = repo, limit
 	return fake.gitLog, nil
 }
 
-func (fake *fakeApplication) Changes(repo string, limit int) (dto.WorkspaceChangesResult, error) {
+func (fake *fakeApplication) Changes(_ context.Context, repo string, limit int) (dto.WorkspaceChangesResult, error) {
 	fake.gitRepo, fake.changesLimit = repo, limit
 	return fake.changes, nil
 }
 
 // Diff 是只读 diff 通道的转发面（H1）：记录 repo 与请求形状，返回预置结果。
-func (fake *fakeApplication) Diff(repo string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error) {
+func (fake *fakeApplication) Diff(_ context.Context, repo string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error) {
 	fake.gitRepo, fake.diffQuery = repo, query
 	return fake.diff, nil
 }
 
-func (fake *fakeApplication) CommitDetail(repo, hash string, limit int) (dto.GitCommitDetail, error) {
+func (fake *fakeApplication) CommitDetail(_ context.Context, repo, hash string, limit int) (dto.GitCommitDetail, error) {
 	fake.gitRepo, fake.gitCommitHash, fake.gitLimit = repo, hash, limit
 	return fake.gitCommit, nil
 }
 
-func (fake *fakeApplication) CommitFileContent(repo, hash, relPath string, limit int64) (dto.FileContent, error) {
+func (fake *fakeApplication) CommitFileContent(_ context.Context, repo, hash, relPath string, limit int64) (dto.FileContent, error) {
 	fake.gitRepo, fake.gitCommitHash, fake.commitRel, fake.commitLimit = repo, hash, relPath, limit
 	return fake.commitContent, fake.fileErr
 }

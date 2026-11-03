@@ -61,13 +61,27 @@ func checkMonoAdapterFile(t *testing.T, path string) {
 			t.Fatalf("%s 的方法体有 %d 条语句，want 恰好 1 条 return（形状适配器不许有判据）",
 				name, len(function.Body.List))
 		}
-		returnStatement, isReturn := function.Body.List[0].(*ast.ReturnStmt)
-		if !isReturn || len(returnStatement.Results) != 1 {
-			t.Fatalf("%s 的方法体不是单条 return，want 一行转发", name)
-		}
-		call, isCall := returnStatement.Results[0].(*ast.CallExpr)
-		if !isCall {
-			t.Fatalf("%s 返回的不是一次调用：形状适配器只许转发，不许计算结果", name)
+		// 两种合法的"一行转发"：`return owner.X(...)`（有返回值），或
+		// `owner.X(...)`（零返回值，例如 UnbindWorkspace）。两种都只许**一条语句**。
+		var call *ast.CallExpr
+		switch statement := function.Body.List[0].(type) {
+		case *ast.ReturnStmt:
+			if len(statement.Results) != 1 {
+				t.Fatalf("%s 的 return 有 %d 个返回值，want 1（一行转发）", name, len(statement.Results))
+			}
+			returned, isCall := statement.Results[0].(*ast.CallExpr)
+			if !isCall {
+				t.Fatalf("%s 返回的不是一次调用：形状适配器只许转发，不许计算结果", name)
+			}
+			call = returned
+		case *ast.ExprStmt:
+			expression, isCall := statement.X.(*ast.CallExpr)
+			if !isCall {
+				t.Fatalf("%s 的单条语句不是调用：形状适配器只许转发", name)
+			}
+			call = expression
+		default:
+			t.Fatalf("%s 的方法体既不是 return 转发也不是裸调用转发", name)
 		}
 		// 转发目标必须是 owner 上的方法（`adapter.owner.X(...)`），不许调别的东西——
 		// 否则"一行"也可能藏一层转换/兜底。

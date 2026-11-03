@@ -12,6 +12,7 @@ package port
 // 形状来源：`gui/dependencies.go` 的同名接口（D2）。
 
 import (
+	"context"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
@@ -19,18 +20,18 @@ import (
 // WorkspaceCatalog 是项目环境与工作区查询面（唯一 owner：
 // `application/workspace.Application`）。
 type WorkspaceCatalog interface {
-	WorkspaceEnvironments(projectID string) ([]protocol.WorkspaceEnvironmentInfo, string, error)
-	SetWorkspaceEnvironment(projectID, name string, change protocol.WorkspaceEnvironmentChange) (protocol.WorkspaceEnvironmentInfo, error)
-	DeleteWorkspaceEnvironment(projectID, name string) error
-	SetDefaultWorkspaceEnvironment(projectID, name string) error
-	WorkspaceGitRepos() (dto.GitReposResult, error)
-	GitLog(repo string, limit int) (dto.GitLogResult, error)
-	Changes(repo string, limit int) (dto.WorkspaceChangesResult, error)
+	WorkspaceEnvironments(ctx context.Context, projectID string) ([]protocol.WorkspaceEnvironmentInfo, string, error)
+	SetWorkspaceEnvironment(ctx context.Context, projectID, name string, change protocol.WorkspaceEnvironmentChange) (protocol.WorkspaceEnvironmentInfo, error)
+	DeleteWorkspaceEnvironment(ctx context.Context, projectID, name string) error
+	SetDefaultWorkspaceEnvironment(ctx context.Context, projectID, name string) error
+	WorkspaceGitRepos(ctx context.Context) (dto.GitReposResult, error)
+	GitLog(ctx context.Context, repo string, limit int) (dto.GitLogResult, error)
+	Changes(ctx context.Context, repo string, limit int) (dto.WorkspaceChangesResult, error)
 	// Diff 按路径拉只读 unified diff（证据面；元数据面 Changes 永远不带补丁）。
-	Diff(repo string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error)
-	CommitDetail(repo, hash string, limit int) (dto.GitCommitDetail, error)
-	CommitFileContent(repo, hash, relPath string, limit int64) (dto.FileContent, error)
-	CreateWorkspaces(requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error)
+	Diff(ctx context.Context, repo string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error)
+	CommitDetail(ctx context.Context, repo, hash string, limit int) (dto.GitCommitDetail, error)
+	CommitFileContent(ctx context.Context, repo, hash, relPath string, limit int64) (dto.FileContent, error)
+	CreateWorkspaces(ctx context.Context, requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error)
 }
 
 // WorkspaceActions 是工作区绑定、树与文件写面（唯一 owner：
@@ -40,11 +41,11 @@ type WorkspaceCatalog interface {
 // 端口只声明形状，判据在板侧 unit（C6：hub 是网关，但"网关"不等于"不做权限判断"
 // ——权限判断属于板侧策略面，不属于前端）。
 type WorkspaceActions interface {
-	CreateWorkspace(name, rootPath, gitRemote string) error
-	BindWorkspace(workspaceID string) error
+	CreateWorkspace(ctx context.Context, name, rootPath, gitRemote string) error
+	BindWorkspace(ctx context.Context, workspaceID string) error
 	UnbindWorkspace()
-	Tree(relPath string, depth int) (dto.TreeListing, error)
-	FileCount() (dto.TreeCount, error)
-	FileContent(relPath string, limit int64) (dto.FileContent, error)
-	WriteFile(relPath, content string) (dto.FileWriteResult, error)
+	Tree(ctx context.Context, relPath string, depth int) (dto.TreeListing, error)
+	FileCount(ctx context.Context) (dto.TreeCount, error)
+	FileContent(ctx context.Context, relPath string, limit int64) (dto.FileContent, error)
+	WriteFile(ctx context.Context, relPath, content string) (dto.FileWriteResult, error)
 }

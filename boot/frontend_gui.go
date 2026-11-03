@@ -53,8 +53,8 @@ func guiDependencies(components componentgraph.Components, runtime *assemble.Run
 		Conversation:     components.Conversation.Unified,
 		HistorySearch:    components.Conversation.HistorySearch,
 		References:       components.Conversation.Reference,
-		WorkspaceCatalog: components.Workspace.Projects,
-		WorkspaceActions: components.Workspace.Switch,
+		WorkspaceCatalog: monoWorkspaceCatalog{owner: components.Workspace.Projects},
+		WorkspaceActions: monoWorkspaceActions{owner: components.Workspace.Switch},
 		// Composer：图片附件的 owner 在引擎侧（会话媒体分区 + 随图队列），
 		// 应用层不认识它，所以这一格由组合根直接从 Runtime 取——不是"绕过端口"，
 		// 端口形状仍由 gui 声明，这行赋值就是它的编译期断言。

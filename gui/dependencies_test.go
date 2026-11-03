@@ -18,6 +18,8 @@ import (
 	"github.com/RedHuang-0622/seelex/application/policy"
 	"github.com/RedHuang-0622/seelex/application/session"
 	"github.com/RedHuang-0622/seelex/application/session/query"
+	workspaceapp "github.com/RedHuang-0622/seelex/application/workspace"
+	workspaceswitch "github.com/RedHuang-0622/seelex/application/workspace/switch"
 	model "github.com/RedHuang-0622/seelex/contract/protocol"
 	"strings"
 
@@ -63,8 +65,8 @@ func frontendDependencies(service *assembly.Service) Dependencies {
 		Conversation:     components.Conversation.Unified,
 		HistorySearch:    components.Conversation.HistorySearch,
 		References:       components.Conversation.Reference,
-		WorkspaceCatalog: components.Workspace.Projects,
-		WorkspaceActions: components.Workspace.Switch,
+		WorkspaceCatalog: testMonoWorkspaceCatalog{owner: components.Workspace.Projects},
+		WorkspaceActions: testMonoWorkspaceActions{owner: components.Workspace.Switch},
 		// Composer：图片附件面在引擎里（媒体域），测试流水线没有引擎实例，
 		// 这里绑一个只记录调用的替身（真实链路见 media / bridge 的用例）。
 		Composer:     &fakeComposerMedia{},
@@ -458,4 +460,63 @@ func (adapter testMonoQueue) ReorderQueuedInput(_ context.Context, sessionID str
 }
 func (adapter testMonoQueue) RecallQueuedInput(_ context.Context, sessionID string, index int) (string, error) {
 	return adapter.owner.RecallQueuedInput(sessionID, index)
+}
+
+// ── workspaceunit 的测试内形状适配器（与 boot/mono_workspace_adapter.go 同构）─────
+type testMonoWorkspaceCatalog struct{ owner *workspaceapp.Application }
+
+func (adapter testMonoWorkspaceCatalog) WorkspaceEnvironments(_ context.Context, projectID string) ([]model.WorkspaceEnvironmentInfo, string, error) {
+	return adapter.owner.WorkspaceEnvironments(projectID)
+}
+func (adapter testMonoWorkspaceCatalog) SetWorkspaceEnvironment(_ context.Context, projectID, name string, change model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error) {
+	return adapter.owner.SetWorkspaceEnvironment(projectID, name, change)
+}
+func (adapter testMonoWorkspaceCatalog) DeleteWorkspaceEnvironment(_ context.Context, projectID, name string) error {
+	return adapter.owner.DeleteWorkspaceEnvironment(projectID, name)
+}
+func (adapter testMonoWorkspaceCatalog) SetDefaultWorkspaceEnvironment(_ context.Context, projectID, name string) error {
+	return adapter.owner.SetDefaultWorkspaceEnvironment(projectID, name)
+}
+func (adapter testMonoWorkspaceCatalog) WorkspaceGitRepos(_ context.Context) (dto.GitReposResult, error) {
+	return adapter.owner.WorkspaceGitRepos()
+}
+func (adapter testMonoWorkspaceCatalog) GitLog(_ context.Context, repo string, limit int) (dto.GitLogResult, error) {
+	return adapter.owner.GitLog(repo, limit)
+}
+func (adapter testMonoWorkspaceCatalog) Changes(_ context.Context, repo string, limit int) (dto.WorkspaceChangesResult, error) {
+	return adapter.owner.Changes(repo, limit)
+}
+func (adapter testMonoWorkspaceCatalog) Diff(_ context.Context, repo string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error) {
+	return adapter.owner.Diff(repo, query)
+}
+func (adapter testMonoWorkspaceCatalog) CommitDetail(_ context.Context, repo, hash string, limit int) (dto.GitCommitDetail, error) {
+	return adapter.owner.CommitDetail(repo, hash, limit)
+}
+func (adapter testMonoWorkspaceCatalog) CommitFileContent(_ context.Context, repo, hash, relPath string, limit int64) (dto.FileContent, error) {
+	return adapter.owner.CommitFileContent(repo, hash, relPath, limit)
+}
+func (adapter testMonoWorkspaceCatalog) CreateWorkspaces(_ context.Context, requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error) {
+	return adapter.owner.CreateWorkspaces(requests)
+}
+
+type testMonoWorkspaceActions struct{ owner *workspaceswitch.UseCase }
+
+func (adapter testMonoWorkspaceActions) CreateWorkspace(_ context.Context, name, rootPath, gitRemote string) error {
+	return adapter.owner.CreateWorkspace(name, rootPath, gitRemote)
+}
+func (adapter testMonoWorkspaceActions) BindWorkspace(_ context.Context, workspaceID string) error {
+	return adapter.owner.BindWorkspace(workspaceID)
+}
+func (adapter testMonoWorkspaceActions) UnbindWorkspace() { adapter.owner.UnbindWorkspace() }
+func (adapter testMonoWorkspaceActions) Tree(_ context.Context, relPath string, depth int) (dto.TreeListing, error) {
+	return adapter.owner.Tree(relPath, depth)
+}
+func (adapter testMonoWorkspaceActions) FileCount(_ context.Context) (dto.TreeCount, error) {
+	return adapter.owner.FileCount()
+}
+func (adapter testMonoWorkspaceActions) FileContent(_ context.Context, relPath string, limit int64) (dto.FileContent, error) {
+	return adapter.owner.FileContent(relPath, limit)
+}
+func (adapter testMonoWorkspaceActions) WriteFile(_ context.Context, relPath, content string) (dto.FileWriteResult, error) {
+	return adapter.owner.WriteFile(relPath, content)
 }
