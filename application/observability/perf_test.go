@@ -31,7 +31,9 @@ func TestPerfStatsHoldsReadLockOnlyAroundInputs(t *testing.T) {
 		},
 	})
 
-	_ = application.PerfStats()
+	if _, err := application.PerfStats(); err != nil {
+		t.Fatalf("PerfStats = %v", err)
+	}
 	if locked != 0 {
 		t.Fatalf("view lock leaked: locked=%d", locked)
 	}

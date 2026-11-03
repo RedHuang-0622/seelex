@@ -49,7 +49,7 @@ func TestLongRunningSessionSurvivesViewSwitch(t *testing.T) {
 	if err := service.components.sessionResume.Resume(bID); err != nil {
 		t.Fatalf("switch view to B: %v", err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != bID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != bID {
 		t.Fatalf("active view after switch = %q, want B", got)
 	}
 

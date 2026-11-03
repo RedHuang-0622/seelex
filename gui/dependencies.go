@@ -157,6 +157,10 @@ type PerfReader = port.PerfReader
 // 会话级订阅的过滤判据（哪些事件算这个会话的、哪些进程级事件对每个会话都要投递）在
 // owner 里，本层只决定"用哪个窗口"，不重算路由。
 type ViewEvents interface {
+	// Subscribe 返回一个**活**订阅对象（channel + 三个闭包），它不过界、也不
+	// 由 board 侧实现，因此不返回 error（D21）：本进程内的订阅要么拿到对象，
+	// 要么装配处就没有交进来（装配错误）。跨进程形态（W2 的 observer.register）
+	// 才需要错误语义，届时这里是替换而不是加参数。
 	Subscribe(buffer int) application.Subscription
 	SubscribeSession(sessionID string, buffer int) (application.Subscription, error)
 	SubscribeSessionWithReplay(sessionID string, buffer, replayWindow int) (application.Subscription, error)

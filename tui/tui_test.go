@@ -28,7 +28,7 @@ type fakeApp struct {
 func newFakeApp() *fakeApp {
 	return &fakeApp{snapshot: protocol.Snapshot{Runtime: protocol.RuntimeState{Model: "model"}}, hub: event.NewEventHub()}
 }
-func (app *fakeApp) Snapshot() protocol.Snapshot             { return app.snapshot }
+func (app *fakeApp) Snapshot() (protocol.Snapshot, error)    { return app.snapshot, nil }
 func (app *fakeApp) Subscribe(buffer int) event.Subscription { return app.hub.Subscribe(buffer) }
 func (app *fakeApp) SubscribeSession(sessionID string, buffer int) (event.Subscription, error) {
 	return app.hub.SubscribeSession(sessionID, buffer), nil
@@ -38,8 +38,8 @@ func (app *fakeApp) Submit(_ context.Context, input string) error {
 	return app.submitErr
 }
 func (app *fakeApp) CancelChat(id string) (bool, error) { app.cancelled = id; return true, nil }
-func (*fakeApp) Suggestions(string) []dto.Suggestion {
-	return []dto.Suggestion{{Text: "help", Kind: "command"}}
+func (*fakeApp) Suggestions(string) ([]dto.Suggestion, error) {
+	return []dto.Suggestion{{Text: "help", Kind: "command"}}, nil
 }
 func (app *fakeApp) Resolve(_ context.Context, id, option string) error {
 	app.resolved = id + ":" + option

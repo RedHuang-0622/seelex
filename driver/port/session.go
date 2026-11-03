@@ -38,7 +38,9 @@ import (
 // 需要的最小一屏**，来自板上帧；这一个是**进程内视图状态的整份快照**，只在
 // 本地（mono）形态下由 owner 直接交出来。两者同名不同物，跨进程面只认前者。
 type ViewSnapshot interface {
-	Snapshot() protocol.Snapshot
+	// Snapshot 读当前视图会话的整份渲染基线。读不到（视图未装配）时必须让调用方
+	// 看见，所以带 error（D21）——旧实现返回零值快照，前端会把"空会话"当真事实画。
+	Snapshot() (protocol.Snapshot, error)
 }
 
 // SessionCatalog 是会话目录/记录读面与目录收敛等待（唯一 owner：
@@ -50,6 +52,8 @@ type ViewSnapshot interface {
 // `WaitCatalogRefresh` 是**装配内部等待**（plan §1 第 9 行判定：不过界）：它等的是
 // 本进程的目录收敛，跨进程之后没有对应语义，所以它只在本地面成立。
 type SessionCatalog interface {
+	// ListSessions 是会话目录的纯内存读（目录由 owner 持有、由事件推进），
+	// 没有可失败的动作，因此不返回 error（D21）。
 	ListSessions() []protocol.SessionInfo
 	SnapshotOf(ctx context.Context, sessionID string) (protocol.SessionSnapshot, error)
 	GetSessionTranscript(ctx context.Context, sessionID string, fromSeq, toSeq uint64) ([]protocol.TranscriptEvent, error)

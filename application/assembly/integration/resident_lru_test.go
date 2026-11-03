@@ -73,7 +73,7 @@ func TestResidentLimitEvictsLeastRecentlyUsedIdle(t *testing.T) {
 	if err := service.components.sessionQuery.WaitCatalogRefresh(ctx); err != nil {
 		t.Fatalf("catalog settle: %v", err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	byID := map[string]model.SessionInfo{}
 	for _, item := range snapshot.Sessions {
 		if item.Status == LegacySessionStatusDraft {

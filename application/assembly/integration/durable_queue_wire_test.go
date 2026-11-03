@@ -192,12 +192,12 @@ func TestDurableQueueBackfillVisibleAndDrainedOnNextSubmit(t *testing.T) {
 	engine := &fakeEngine{}
 	sessions := &queueRecordingSessions{}
 	service := newLegacyTestService(t, engine, withTestSessions(sessions))
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	service.components.conversationQueue.RecoverInputs(sessionID, []store.QueueItem{
 		{Seq: 1, Content: "重启恢复的输入", State: string("queued")},
 	}, service.promptStack.Layers())
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.Chat.QueuedCount != 1 {
 		t.Fatalf("QueuedCount = %d, want 1（恢复输入必须可见）", snapshot.Chat.QueuedCount)
 	}
@@ -216,7 +216,7 @@ func TestDurableQueueBackfillVisibleAndDrainedOnNextSubmit(t *testing.T) {
 		engine.mu.Unlock()
 		for _, input := range inputs {
 			if strings.Contains(input, "重启恢复的输入") && strings.Contains(input, "新消息") {
-				drained := service.components.frontendSnapshot.Snapshot()
+				drained := viewSnapshot(t, service.components.frontendSnapshot)
 				if drained.Chat.QueuedCount != 0 {
 					t.Fatalf("提升后 QueuedCount = %d, want 0", drained.Chat.QueuedCount)
 				}

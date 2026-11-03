@@ -39,7 +39,7 @@ func switchDuringInFlightChat(t *testing.T, label string) {
 	if switchCost > 2*time.Second {
 		t.Fatalf("[%s] switch took %s while engine in-flight（疑似等待引擎锁）", label, switchCost)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != "sess-b" {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != "sess-b" {
 		t.Fatalf("[%s] active session after switch = %q, want sess-b", label, got)
 	}
 	// 原会话仍驻留且运行中（未被切换打断）。
@@ -181,7 +181,7 @@ func TestBeginNewSessionSingleDraftOwner(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatal(err)
 	}
-	first := service.components.frontendSnapshot.Snapshot().Session.ID
+	first := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if first == "" {
 		t.Fatal("draft must hold a pre-assigned session ID")
 	}
@@ -198,7 +198,7 @@ func TestBeginNewSessionSingleDraftOwner(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatal(err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != first {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != first {
 		t.Fatalf("BeginNewSession changed draft owner: before=%q after=%q", first, got)
 	}
 
@@ -207,7 +207,7 @@ func TestBeginNewSessionSingleDraftOwner(t *testing.T) {
 	if err := service.components.sessionQuery.WaitCatalogRefresh(ctx); err != nil {
 		t.Fatalf("catalog settle: %v", err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	rows := sessionIDsOf(snapshot.Sessions)
 	if containsSessionID(rows, "draft-old") {
 		t.Fatalf("stale draft visible in list: %v", rows)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -240,7 +241,7 @@ func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter,
 	go func() {
 		defer bridge.wg.Done()
 		if emit != nil {
-			emit(loopContext, "seelex:ready", bridge.deps.ViewSnapshot.Snapshot())
+			emit(loopContext, "seelex:ready", bridge.viewSnapshot())
 		}
 		for {
 			select {
@@ -292,7 +293,7 @@ func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter,
 // （owner 拒绝会话级订阅 / 拒绝重放窗口时），不是能力探测：有没有这些能力只由
 // 装配表说话，缺 owner 是装配错误（见 dependencies.go 的 ViewEvents）。
 func (bridge *Bridge) subscribeViewLocked() application.Subscription {
-	sessionID := bridge.deps.ViewSnapshot.Snapshot().Session.ID
+	sessionID := bridge.viewSnapshot().Session.ID
 	bridge.subscribedSessionID = sessionID
 	if subscription, err := bridge.deps.ViewEvents.SubscribeSessionWithReplay(sessionID, eventSubscriptionBuffer, eventReplayWindow); err == nil {
 		return subscription
@@ -349,7 +350,7 @@ func (bridge *Bridge) syncSubscriptionToView() {
 	}
 	subscribed := bridge.subscribedSessionID
 	bridge.mu.Unlock()
-	if subscribed == bridge.deps.ViewSnapshot.Snapshot().Session.ID {
+	if subscribed == bridge.viewSnapshot().Session.ID {
 		return
 	}
 	bridge.resubscribe()
@@ -505,7 +506,24 @@ func (bridge *Bridge) settleCatalog() {
 	_ = bridge.deps.SessionCatalog.WaitCatalogRefresh(ctx)
 }
 
-func (bridge *Bridge) Snapshot() application.Snapshot { return bridge.deps.ViewSnapshot.Snapshot() }
+// Snapshot 是 Wails 暴露给前端的渲染基线读法（D21：可能 reject）。
+func (bridge *Bridge) Snapshot() (application.Snapshot, error) {
+	return bridge.deps.ViewSnapshot.Snapshot()
+}
+
+// viewSnapshot 是 Bridge **内部**的快照读法：事件负载、会话 ID 解析、面板数据
+// 那些位置没有上报口（`emit(...)`、`func() string` 之类的形状），读不到时留一行
+// 日志并退化成零值——渲染基线缺席时宁可画空壳，也不能 panic。
+//
+// Wails 暴露的那一条不走这里：`Bridge.Snapshot` 把 error 原样交给前端（D21）。
+func (bridge *Bridge) viewSnapshot() application.Snapshot {
+	snapshot, err := bridge.deps.ViewSnapshot.Snapshot()
+	if err != nil {
+		log.Printf("gui: 读取视图快照失败（零值兜底）：%v", err)
+		return application.Snapshot{}
+	}
+	return snapshot
+}
 
 // SubagentSessionDetail 返回子代理节点详情（会话记录 + 上下文快照 +
 // 功能打点；条目详情弹窗唯一的数据面）。
@@ -811,7 +829,7 @@ func (bridge *Bridge) SetWindowAppearance(skin, treatment string) error {
 	})
 }
 
-func (bridge *Bridge) Suggestions(input string) []application.Suggestion {
+func (bridge *Bridge) Suggestions(input string) ([]application.Suggestion, error) {
 	return bridge.deps.Completion.Suggestions(input)
 }
 
@@ -944,7 +962,7 @@ func (bridge *Bridge) SessionSSHState() (model.SessionSSHInfo, error) {
 	if bridge.deps.SessionSSH == nil {
 		return model.SessionSSHInfo{}, errors.New("gui: SessionSSH 未装配")
 	}
-	return bridge.deps.SessionSSH.State(bridge.requestContext(), bridge.deps.ViewSnapshot.Snapshot().Session.ID)
+	return bridge.deps.SessionSSH.State(bridge.requestContext(), bridge.viewSnapshot().Session.ID)
 }
 
 // SetSessionSSHEnv 首次固定当前视图会话的工作环境。绑定后不可修改或清空；
@@ -953,7 +971,7 @@ func (bridge *Bridge) SetSessionSSHEnv(projectID, env string) (model.SessionSSHI
 	if bridge.deps.SessionSSH == nil {
 		return model.SessionSSHInfo{}, errors.New("gui: SessionSSH 未装配")
 	}
-	return bridge.deps.SessionSSH.SetEnv(bridge.requestContext(), bridge.deps.ViewSnapshot.Snapshot().Session.ID, strings.TrimSpace(projectID), env)
+	return bridge.deps.SessionSSH.SetEnv(bridge.requestContext(), bridge.viewSnapshot().Session.ID, strings.TrimSpace(projectID), env)
 }
 
 // SetSessionSSHAllowed 是旧会话放权状态的兼容写面；新流程以固定环境为准。
@@ -961,7 +979,7 @@ func (bridge *Bridge) SetSessionSSHAllowed(envs []string) (model.SessionSSHInfo,
 	if bridge.deps.SessionSSH == nil {
 		return model.SessionSSHInfo{}, errors.New("gui: SessionSSH 未装配")
 	}
-	return bridge.deps.SessionSSH.SetAllowed(bridge.requestContext(), bridge.deps.ViewSnapshot.Snapshot().Session.ID, envs)
+	return bridge.deps.SessionSSH.SetAllowed(bridge.requestContext(), bridge.viewSnapshot().Session.ID, envs)
 }
 
 // PermissionVector 读当前视图会话自持角色的**生效**权限向量：登记优先，缺失按五级
@@ -971,7 +989,7 @@ func (bridge *Bridge) SetSessionSSHAllowed(envs []string) (model.SessionSSHInfo,
 // 不是"当前能力"。错误如实返回（未装配登记能力 = 显式错误，前端因此标"未生效"而
 // 不是把空向量画成"什么都没开"）。
 func (bridge *Bridge) PermissionVector() ([]string, error) {
-	sessionID := bridge.deps.ViewSnapshot.Snapshot().Session.ID
+	sessionID := bridge.viewSnapshot().Session.ID
 	return bridge.deps.RoleSettings.RolePermissionVector(bridge.requestContext(), sessionID, sessionSelfRole)
 }
 
@@ -984,7 +1002,7 @@ func (bridge *Bridge) PermissionVector() ([]string, error) {
 // 一次调用读回全部角色（面板打开时只要一次往返），每行的向量都带 explicit：
 // explicit=false 表示这个角色没定过默认，此时 Vector 是链路解析结果（只读预览）。
 func (bridge *Bridge) PermissionRoles() ([]dto.PermissionRoleInfo, error) {
-	snapshot := bridge.deps.ViewSnapshot.Snapshot()
+	snapshot := bridge.viewSnapshot()
 	order, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
 	out := make([]dto.PermissionRoleInfo, 0, len(order))
 	for _, role := range order {
@@ -1003,7 +1021,7 @@ func (bridge *Bridge) RoleDefaultVector(role string) (dto.PermissionRoleInfo, er
 	if role == "" {
 		return dto.PermissionRoleInfo{}, errors.New("permission roles: role must not be empty")
 	}
-	snapshot := bridge.deps.ViewSnapshot.Snapshot()
+	snapshot := bridge.viewSnapshot()
 	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
 	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
 }
@@ -1017,11 +1035,11 @@ func (bridge *Bridge) SetRoleDefaultVector(role string, tags []string) (dto.Perm
 	if role == "" {
 		return dto.PermissionRoleInfo{}, errors.New("permission roles: role must not be empty")
 	}
-	sessionID := bridge.deps.ViewSnapshot.Snapshot().Session.ID
+	sessionID := bridge.viewSnapshot().Session.ID
 	if err := bridge.deps.RoleSettings.SetRoleDefaultVector(bridge.requestContext(), sessionID, role, tags); err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
-	snapshot := bridge.deps.ViewSnapshot.Snapshot()
+	snapshot := bridge.viewSnapshot()
 	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
 	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, sessionID, role, groups[role])
 }
@@ -1033,7 +1051,7 @@ func (bridge *Bridge) SetRoleAccount(role, account string) (dto.PermissionRoleIn
 	if role == "" || account == "" {
 		return dto.PermissionRoleInfo{}, errors.New("permission roles: role and account are required")
 	}
-	snapshot := bridge.deps.ViewSnapshot.Snapshot()
+	snapshot := bridge.viewSnapshot()
 	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
 	valid := false
 	for _, candidate := range groups[role] {
@@ -1054,7 +1072,7 @@ func (bridge *Bridge) SetRoleAccount(role, account string) (dto.PermissionRoleIn
 // SetRoleInheritance 切换 subagent / teammate 是否继承 mainagent 的默认权限。
 func (bridge *Bridge) SetRoleInheritance(role string, inherit bool) (dto.PermissionRoleInfo, error) {
 	role = strings.TrimSpace(role)
-	snapshot := bridge.deps.ViewSnapshot.Snapshot()
+	snapshot := bridge.viewSnapshot()
 	if err := bridge.deps.RoleSettings.SetRoleInheritMainAgent(bridge.requestContext(), snapshot.Session.ID, role, inherit); err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
@@ -1065,7 +1083,7 @@ func (bridge *Bridge) SetRoleInheritance(role string, inherit bool) (dto.Permiss
 // SetRoleSSHUserSpaces 写角色在远端项目根之外的路径允许范围。
 func (bridge *Bridge) SetRoleSSHUserSpaces(role string, paths []string) (dto.PermissionRoleInfo, error) {
 	role = strings.TrimSpace(role)
-	snapshot := bridge.deps.ViewSnapshot.Snapshot()
+	snapshot := bridge.viewSnapshot()
 	if err := bridge.deps.RoleSettings.SetRoleSSHUserSpaces(bridge.requestContext(), snapshot.Session.ID, role, paths); err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
@@ -1076,7 +1094,7 @@ func (bridge *Bridge) SetRoleSSHUserSpaces(role string, paths []string) (dto.Per
 // SetRoleSessionSSHUserSpaces 写当前会话中单个 agent role 的 SSH 路径覆盖。
 func (bridge *Bridge) SetRoleSessionSSHUserSpaces(role string, paths []string) (dto.PermissionRoleInfo, error) {
 	role = strings.TrimSpace(role)
-	snapshot := bridge.deps.ViewSnapshot.Snapshot()
+	snapshot := bridge.viewSnapshot()
 	if err := bridge.deps.RoleSettings.SetRoleSessionSSHUserSpaces(bridge.requestContext(), snapshot.Session.ID, role, paths); err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
@@ -1088,7 +1106,7 @@ func (bridge *Bridge) SetRoleSessionSSHUserSpaces(role string, paths []string) (
 // 它只影响当前会话，不改变角色的跨会话默认。
 func (bridge *Bridge) SetRoleSessionPermission(role string, tags []string) (dto.PermissionRoleInfo, error) {
 	role = strings.TrimSpace(role)
-	snapshot := bridge.deps.ViewSnapshot.Snapshot()
+	snapshot := bridge.viewSnapshot()
 	if err := bridge.deps.RoleSettings.SetRolePermissionVector(bridge.requestContext(), snapshot.Session.ID, role, tags); err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
@@ -1180,7 +1198,7 @@ func permissionRoleInfoFor(ctx context.Context, settings RoleSettings, sessionID
 // 返回值是**真正生效**的那个（规整后的），前端采纳它而不是假定请求值生效——与
 // SetPermissionTier / SetSessionReleaseWindow 同一条口径。
 func (bridge *Bridge) SetPermissionVector(tags []string) ([]string, error) {
-	sessionID := bridge.deps.ViewSnapshot.Snapshot().Session.ID
+	sessionID := bridge.viewSnapshot().Session.ID
 	if err := bridge.deps.RoleSettings.SetRolePermissionVector(bridge.requestContext(), sessionID, sessionSelfRole, tags); err != nil {
 		return nil, err
 	}
@@ -1231,7 +1249,7 @@ func (bridge *Bridge) roleSessionTarget(sessionID string) string {
 	if trimmed := strings.TrimSpace(sessionID); trimmed != "" {
 		return trimmed
 	}
-	return bridge.deps.ViewSnapshot.Snapshot().Session.ID
+	return bridge.viewSnapshot().Session.ID
 }
 
 // AgentTeamRoleSnapshot 读取某个角色会话的只读观察面（成员行「查看会话」/ 团队看板
@@ -1427,7 +1445,7 @@ func (bridge *Bridge) ToolResultContent(resultRef string, offset, limit int) (ap
 
 // PerfStats 返回性能追踪钩子的后端数据面（无内容指标：快照载荷体积/
 // 会话规模/归档体积，供前端渲染进程对照）。
-func (bridge *Bridge) PerfStats() application.PerfStats {
+func (bridge *Bridge) PerfStats() (application.PerfStats, error) {
 	return bridge.deps.Perf.PerfStats()
 }
 

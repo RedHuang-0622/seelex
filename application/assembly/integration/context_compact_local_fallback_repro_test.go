@@ -77,7 +77,7 @@ func TestCompactionFailureWithFailedReadbackLeavesContextUntouched(t *testing.T)
 	service.components.tasks.BeginTask("task-local-fallback", "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
 	appendIndexRounds(t, service, "task-local-fallback")
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	subscription, err := service.components.view.SubscribeSession(sessionID, 256)
 	if err != nil {
@@ -178,7 +178,7 @@ func TestCompactionWithReadbackStillCompacts(t *testing.T) {
 	service.components.tasks.BeginTask("task-readback-ok", "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
 	appendIndexRounds(t, service, "task-readback-ok")
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	ctx := task_context.WithSessionID(context.Background(), sessionID)
 	result, err := service.components.contextCompactionApplication.CompactContextNow(ctx)

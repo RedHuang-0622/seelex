@@ -38,7 +38,7 @@ func TestWorkspaceDraftShowsItsWorkspaceInDirectory(t *testing.T) {
 	if err := service.components.workspace.BindWorkspace("project-1"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	draftID := snapshot.Session.ID
 	if draftID == "" || !snapshot.Session.Draft {
 		t.Fatalf("workspace draft = %+v", snapshot.Session)
@@ -79,7 +79,7 @@ func TestTaskDraftStaysUnboundInDirectory(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.CurrentWorkspace != nil {
 		t.Fatalf("task draft must not inherit workspace: %+v", snapshot.CurrentWorkspace)
 	}
@@ -111,7 +111,7 @@ func TestRunningSessionVisibleInDirectory(t *testing.T) {
 	if err := service.components.workspace.BindWorkspace("project-1"); err != nil {
 		t.Fatal(err)
 	}
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if err := service.components.submission.Submit(context.Background(), "first question"); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestRunningSessionVisibleInDirectory(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("chat did not start")
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	row, ok := findSessionRow(snapshot.Sessions, draftID)
 	close(engine.release)
 	_ = service.components.lifecycleApplication.WaitForIdle(context.Background())
@@ -171,7 +171,7 @@ func TestScheduledSessionVisibleBeforePersist(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("scheduled chat did not start")
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	row, ok := findSessionRow(snapshot.Sessions, sessionID)
 	close(engine.release)
 	_ = service.components.lifecycleApplication.WaitForIdle(context.Background())

@@ -32,7 +32,7 @@ func (model Model) planPanelH() int {
 }
 func (model Model) midPanelH() int {
 	height := 0
-	if model.suggMode && len(currentSuggestions(model)) > 0 {
+	if model.suggMode && len(currentSuggestions(&model)) > 0 {
 		height += suggWindowSize + 3
 	}
 	if model.snapshot.Chat.Running {
@@ -92,7 +92,7 @@ func (model Model) View() string {
 		builder.WriteString("\n")
 	}
 	if model.suggMode {
-		suggestions := currentSuggestions(model)
+		suggestions := currentSuggestions(&model)
 		if len(suggestions) > 0 {
 			builder.WriteString(renderSuggestions(suggestions, model.suggIdx, model.suggOffset, model.width, model.textarea.Value()))
 		}

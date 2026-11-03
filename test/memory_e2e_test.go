@@ -57,7 +57,8 @@ func TestLongTermMemoryEndToEndThroughToolFace(t *testing.T) {
 
 	// 项目作用域的落点来自**会话绑定的工作区根**：先绑一个真实工作区，
 	// 再断言生产解析器给出的就是它（没绑定就没有落点）。
-	viewSession := harness.components.Session.Snapshot.Snapshot().Session.ID
+	viewStateSnapshot := viewSnapshot(t, harness.components.Session.Snapshot)
+	viewSession := viewStateSnapshot.Session.ID
 	workspace, err := harness.workspaces.Create("memory-e2e", projectRoot, "")
 	if err != nil {
 		t.Fatalf("建工作区: %v", err)
@@ -88,7 +89,8 @@ func TestLongTermMemoryEndToEndThroughToolFace(t *testing.T) {
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("turn did not become idle: %v", err)
 	}
-	if snapshot := harness.components.Session.Snapshot.Snapshot(); snapshot.Chat.Error != "" {
+	settledSnapshot := viewSnapshot(t, harness.components.Session.Snapshot)
+	if snapshot := settledSnapshot; snapshot.Chat.Error != "" {
 		t.Fatalf("turn failed: %s", snapshot.Chat.Error)
 	}
 

@@ -70,7 +70,7 @@ func TestPermissionTierSurvivesSessionReload(t *testing.T) {
 	before.components.lifecycleApplication.Shutdown()
 
 	after := newLegacyTestService(t, &fakeEngine{}, withTestSessions(store))
-	if got := after.components.frontendSnapshot.Snapshot().Runtime.PermissionTier; got != dto.PermissionTierFull {
+	if got := viewSnapshot(t, after.components.frontendSnapshot).Runtime.PermissionTier; got != dto.PermissionTierFull {
 		t.Fatalf("重启后 Runtime.PermissionTier = %q, want %q", got, dto.PermissionTierFull)
 	}
 	if !after.fullAccessForSession("session-1") {
@@ -132,7 +132,7 @@ func TestPermissionTierSettingPortErrorSurfaces(t *testing.T) {
 	if got := service.permissionTierForSession("session-1"); got == dto.PermissionTierFull {
 		t.Fatalf("写失败后档位不得变成 full（当前 %q）", got)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Runtime.PermissionTier; got == dto.PermissionTierFull {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.PermissionTier; got == dto.PermissionTierFull {
 		t.Fatalf("写失败后快照档位不得变成 full（当前 %q）", got)
 	}
 }
@@ -157,30 +157,30 @@ func TestBeginNewSessionMirrorsDraftPermissionTier(t *testing.T) {
 	store := newTierMemSessions()
 	service := newLegacyTestService(t, &fakeEngine{}, withTestSessions(store))
 	runtime := service.Deps.Runtime.(*fakeRuntime)
-	sessionA := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if _, err := service.components.policyApplication.SetPermissionTier(dto.PermissionTierFull); err != nil {
 		t.Fatalf("SetPermissionTier(full): %v", err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Runtime.PermissionTier; got != dto.PermissionTierFull {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.PermissionTier; got != dto.PermissionTierFull {
 		t.Fatalf("前置：视图会话档位 = %q, want full", got)
 	}
-	if !service.components.frontendSnapshot.Snapshot().Runtime.FullAccess {
+	if !viewSnapshot(t, service.components.frontendSnapshot).Runtime.FullAccess {
 		t.Fatal("前置：full 档应派生 full_access=true")
 	}
 
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if draftID == "" || draftID == sessionA {
 		t.Fatalf("草稿会话 ID 异常：%q（上一个 %q）", draftID, sessionA)
 	}
 	// 新会话没有档位选择 → 回退进程默认（manual）。快照必须显示这个值，
 	// 而不是上一个会话的 full。
-	if got := service.components.frontendSnapshot.Snapshot().Runtime.PermissionTier; got != dto.PermissionTierManual {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.PermissionTier; got != dto.PermissionTierManual {
 		t.Fatalf("新建会话后快照档位 = %q, want manual（不得留着上一个会话的档位）", got)
 	}
-	if service.components.frontendSnapshot.Snapshot().Runtime.FullAccess {
+	if viewSnapshot(t, service.components.frontendSnapshot).Runtime.FullAccess {
 		t.Fatal("新建会话后快照 full_access 仍为 true（危险方向：chip 说免审、实际要问人）")
 	}
 	if got := service.permissionTierForSession(draftID); got != dto.PermissionTierManual {
@@ -205,7 +205,7 @@ func TestBeginNewSessionRestoresPersistedDraftTier(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if _, err := service.components.policyApplication.SetPermissionTier(dto.PermissionTierAuto); err != nil {
 		t.Fatalf("SetPermissionTier(auto): %v", err)
 	}
@@ -226,10 +226,10 @@ func TestBeginNewSessionRestoresPersistedDraftTier(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession(恢复槽位): %v", err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != draftID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != draftID {
 		t.Fatalf("草稿槽位未复用：%q → %q", draftID, got)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Runtime.PermissionTier; got != dto.PermissionTierAuto {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.PermissionTier; got != dto.PermissionTierAuto {
 		t.Fatalf("恢复草稿槽位后快照档位 = %q, want auto", got)
 	}
 	unit := service.sessions.Unit(draftID)
@@ -266,10 +266,10 @@ func TestPermissionTierSwitchMirrorsViewSnapshot(t *testing.T) {
 	}
 
 	switchView("session-b")
-	if got := service.components.frontendSnapshot.Snapshot().Runtime.PermissionTier; got != dto.PermissionTierFull {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.PermissionTier; got != dto.PermissionTierFull {
 		t.Fatalf("切到 session-b 后快照档位 = %q, want full（切换未重算视图快照）", got)
 	}
-	if !service.components.frontendSnapshot.Snapshot().Runtime.FullAccess {
+	if !viewSnapshot(t, service.components.frontendSnapshot).Runtime.FullAccess {
 		t.Fatal("切到 session-b 后快照 full_access = false, want true（兼容读面必须同步）")
 	}
 	if tier := service.permissionTierForSession("session-b"); tier != dto.PermissionTierFull {
@@ -278,10 +278,10 @@ func TestPermissionTierSwitchMirrorsViewSnapshot(t *testing.T) {
 
 	// 切回没有持久档位的会话：快照必须回到进程默认，不得留着 session-b 的 full。
 	switchView("session-a")
-	if got := service.components.frontendSnapshot.Snapshot().Runtime.PermissionTier; got == dto.PermissionTierFull {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.PermissionTier; got == dto.PermissionTierFull {
 		t.Fatalf("切到无档位会话后快照仍显示 full（%q）：显示与实际不一致", got)
 	}
-	if service.components.frontendSnapshot.Snapshot().Runtime.FullAccess {
+	if viewSnapshot(t, service.components.frontendSnapshot).Runtime.FullAccess {
 		t.Fatal("切到无档位会话后快照 full_access 仍为 true（危险方向：看着要问人其实免审）")
 	}
 	if tier := service.permissionTierForSession("session-a"); tier != dto.PermissionTierManual {

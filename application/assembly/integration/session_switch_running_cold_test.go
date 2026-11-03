@@ -78,7 +78,7 @@ func TestColdResumeWhileRunningIsAsync(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatalf("background cold load never entered gated history read")
 	}
-	snap := service.components.frontendSnapshot.Snapshot()
+	snap := viewSnapshot(t, service.components.frontendSnapshot)
 	if snap.Session.ID != "sess-cold" {
 		t.Fatalf("shell active session = %q, want sess-cold", snap.Session.ID)
 	}
@@ -97,7 +97,7 @@ func TestColdResumeWhileRunningIsAsync(t *testing.T) {
 	case <-time.After(500 * time.Millisecond):
 		t.Fatalf("RED REPRO: hot switch to C blocked behind cold load of B (view key serialization)")
 	}
-	if active := service.components.frontendSnapshot.Snapshot().Session.ID; active != "sess-b" {
+	if active := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; active != "sess-b" {
 		t.Fatalf("active after C = %q, want sess-b", active)
 	}
 
@@ -110,7 +110,7 @@ func TestColdResumeWhileRunningIsAsync(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if active := service.components.frontendSnapshot.Snapshot().Session.ID; active != "sess-b" {
+	if active := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; active != "sess-b" {
 		t.Fatalf("late cold-load completion stole view: active = %q, want sess-b", active)
 	}
 

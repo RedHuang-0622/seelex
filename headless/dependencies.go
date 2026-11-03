@@ -33,7 +33,8 @@ type ViewEvents interface {
 // ViewSnapshot 是当前视图会话快照读数（owner：session/viewstate 的快照用例）。
 // goal.* 分派用它解析"当前视图会话"，与 Bridge 同一口径。
 type ViewSnapshot interface {
-	Snapshot() application.Snapshot
+	// Snapshot 读渲染基线；视图没装配时必须上报（D21），控制面按 RPC 错误返回。
+	Snapshot() (application.Snapshot, error)
 }
 
 // TurnControl 是回合中止与空闲等待（owner：application/lifecycle）。
@@ -99,7 +100,8 @@ type PermissionTierSwitcher interface {
 
 // PerfReader 是性能读数（owner：application/observability）。
 type PerfReader interface {
-	PerfStats() application.PerfStats
+	// PerfStats 读进程指标；装配缺席时上报（D21）。
+	PerfStats() (application.PerfStats, error)
 }
 
 // ToolRecordController 是工具记录看板读数与计数开关（owner：execution/toolrecord）。

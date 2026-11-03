@@ -35,7 +35,7 @@ func TestInheritedContextEnvelopeNotEnteringContextStores(t *testing.T) {
 		t.Fatalf("wait idle: %v", err)
 	}
 
-	snapshot := components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, components.Session.Snapshot)
 	for _, message := range snapshot.Conversation {
 		if strings.Contains(message.Content, "以上为继承的上下文") {
 			t.Fatalf("inherited-context envelope leaked into visible conversation: %+v", message)

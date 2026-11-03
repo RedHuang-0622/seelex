@@ -175,7 +175,7 @@ func TestRecoverProviderTimeoutCreatesPrivateResumeCheckpoint(t *testing.T) {
 	if strings.Contains(history[1].Content, "raw output that must not survive") || !strings.Contains(history[1].Content, "node=inspect status=completed") {
 		t.Fatalf("timeout recovery checkpoint = %q", history[1].Content)
 	}
-	if state := service.components.frontendSnapshot.Snapshot().Task; state == nil || state.Status != model.TurnInterrupted {
+	if state := viewSnapshot(t, service.components.frontendSnapshot).Task; state == nil || state.Status != model.TurnInterrupted {
 		t.Fatalf("task state = %#v, want interrupted", state)
 	}
 }
@@ -192,10 +192,10 @@ func TestContextExhaustionPersistsInterruptedProjectionAfterBoundedRetryFails(t 
 	}
 	waitForChatCompletion(t, service.Service)
 
-	if service.components.frontendSnapshot.Snapshot().Chat.Error == "" {
+	if viewSnapshot(t, service.components.frontendSnapshot).Chat.Error == "" {
 		t.Fatal("provider failure must remain visible for the failed turn")
 	}
-	if task := service.components.frontendSnapshot.Snapshot().Task; task == nil || task.Status != model.TurnInterrupted {
+	if task := viewSnapshot(t, service.components.frontendSnapshot).Task; task == nil || task.Status != model.TurnInterrupted {
 		t.Fatalf("task state = %#v, want interrupted", task)
 	}
 	service.ViewMu.RLock()
@@ -233,7 +233,7 @@ func TestContextExhaustionReturnsBoundedRecoveryInstructionToAgent(t *testing.T)
 	if len(inputs) != 2 || inputs[1] != contextRecoveryAgentInput {
 		t.Fatalf("recovery inputs = %#v", inputs)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Chat.Error; got != "" {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Chat.Error; got != "" {
 		t.Fatalf("successful bounded recovery left an error: %q", got)
 	}
 }
@@ -270,7 +270,7 @@ func TestEmptyProviderContentRejectionResumesFromBoundedCheckpoint(t *testing.T)
 			t.Fatalf("replayed request still carries the rejected transcript: %#v", resent)
 		}
 	}
-	if visible := service.components.frontendSnapshot.Snapshot().Chat.Error; visible != "" {
+	if visible := viewSnapshot(t, service.components.frontendSnapshot).Chat.Error; visible != "" {
 		t.Fatalf("recovered empty-content rejection surfaced as a dead turn: %q", visible)
 	}
 }
@@ -283,7 +283,7 @@ func TestNonRecoverableProviderFailureMarksTaskFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForChatCompletion(t, service.Service)
-	if task := service.components.frontendSnapshot.Snapshot().Task; task == nil || task.Status != model.TurnFailed {
+	if task := viewSnapshot(t, service.components.frontendSnapshot).Task; task == nil || task.Status != model.TurnFailed {
 		t.Fatalf("task state = %#v, want failed", task)
 	}
 }
@@ -405,7 +405,7 @@ func TestHistoryProtocolFailureResumesInsteadOfKillingTheSession(t *testing.T) {
 	}
 	waitForChatCompletion(t, service.Service)
 
-	if visible := service.components.frontendSnapshot.Snapshot().Chat.Error; visible != "" {
+	if visible := viewSnapshot(t, service.components.frontendSnapshot).Chat.Error; visible != "" {
 		t.Fatalf("history-protocol 400 surfaced as a dead turn: %q", visible)
 	}
 	engine.mu.Lock()

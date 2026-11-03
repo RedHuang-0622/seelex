@@ -27,7 +27,9 @@ import (
 
 // Completion 是 composer 输入补全面（唯一 owner：`application/input` 的 Application）。
 type Completion interface {
-	Suggestions(value string) []dto.Suggestion
+	// Suggestions 读三个补全目录（命令 / Skill / 插件）。目录是装配交进来的函数值，
+	// 缺一个就是调用即 panic，所以它带 error（D21）：前端只需说"补全不可用"。
+	Suggestions(value string) ([]dto.Suggestion, error)
 }
 
 // Submitter 把一条输入提交给当前视图会话（唯一 owner：`application/input` 的
@@ -39,11 +41,15 @@ type Submitter interface {
 // Prompts 是 prompt 前缀层读数（唯一 owner：`application/prompt` 的
 // PromptStack）。层内容不进快照（轨迹视图单独拉取，避免私有指令泄漏）。
 type Prompts interface {
+	// Layers 读的是 owner 已经备好的层列表（纯内存读，逐层切片），不返回
+	// error（D21）；缺装配时 owner 给空列表，面板退场由装配表负责。
 	Layers() []dto.PromptLayer
 }
 
 // PerfReader 是进程性能读数（唯一 owner：`application/observability` 的
 // PerfApplication）：无内容指标，进不了会话快照。
 type PerfReader interface {
-	PerfStats() protocol.PerfStats
+	// PerfStats 在视图读锁内取快照并遍历工具结果引用，装配缺席时会在锁里 panic，
+	// 所以它带 error（D21）：轮询失败显示"性能读数不可用"，不打崩界面。
+	PerfStats() (protocol.PerfStats, error)
 }

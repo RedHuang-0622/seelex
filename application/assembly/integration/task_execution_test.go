@@ -77,7 +77,7 @@ func TestTaskNeedsUserDecisionRecordsDistinctTerminalState(t *testing.T) {
 	if state.Status != model.TurnNeedsUserDecision {
 		t.Fatalf("terminal status = %q", state.Status)
 	}
-	if visible := service.components.frontendSnapshot.Snapshot().Task; visible == nil || visible.Status != model.TurnNeedsUserDecision {
+	if visible := viewSnapshot(t, service.components.frontendSnapshot).Task; visible == nil || visible.Status != model.TurnNeedsUserDecision {
 		t.Fatalf("visible task state = %#v", visible)
 	}
 }
@@ -125,7 +125,7 @@ func TestNaturalStopWithPendingAuthoritativePlanNeedsUserDecision(t *testing.T) 
 	if state.Status != model.TurnNeedsUserDecision || state.Terminal == nil || state.Terminal.Kind != task_context.ToolNeedsUserDecision {
 		t.Fatalf("task terminal = %#v, want needs-user-decision", state)
 	}
-	visible := service.components.frontendSnapshot.Snapshot().Task
+	visible := viewSnapshot(t, service.components.frontendSnapshot).Task
 	if visible == nil || visible.Status != model.TurnNeedsUserDecision || !strings.Contains(visible.Summary, "not executed") {
 		t.Fatalf("visible task state = %#v", visible)
 	}
@@ -170,14 +170,14 @@ func TestContextControllerCompactsAndCleansInternalCheckpoint(t *testing.T) {
 			t.Fatalf("old raw transcript survived checkpoint compaction: %+v", history)
 		}
 	}
-	payload, err := json.Marshal(service.components.frontendSnapshot.Snapshot())
+	payload, err := json.Marshal(viewSnapshot(t, service.components.frontendSnapshot))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(payload), context_runtime.TaskContextCheckpointPrefix) {
 		t.Fatalf("frontend snapshot leaked internal checkpoint: %s", payload)
 	}
-	compactions := service.components.frontendSnapshot.Snapshot().Task.ContextCompactions
+	compactions := viewSnapshot(t, service.components.frontendSnapshot).Task.ContextCompactions
 	if len(compactions) != 1 || compactions[0].Version != 2 || compactions[0].Reason != "context_budget" || compactions[0].MessagesBefore != 6 || compactions[0].EstimatedTokens == 0 {
 		t.Fatalf("visible compactions = %#v", compactions)
 	}
@@ -230,7 +230,7 @@ func TestContextControllerRepeatedCompactionDoesNotAccumulateCheckpoints(t *test
 			t.Fatalf("round %d compacted history = %+v, normal path must not inject checkpoints", round, compacted)
 		}
 	}
-	compactions := service.components.frontendSnapshot.Snapshot().Task.ContextCompactions
+	compactions := viewSnapshot(t, service.components.frontendSnapshot).Task.ContextCompactions
 	if len(compactions) != 2 || compactions[0].Version != 2 || compactions[1].Version != 3 {
 		t.Fatalf("visible compactions = %#v", compactions)
 	}
@@ -272,7 +272,7 @@ func TestContextControllerRejectsLargeToolOutputBeforeGlobalCompaction(t *testin
 		!strings.HasPrefix(history[len(history)-1].Content, context_runtime.ToolResultOmittedPrefix) || !strings.Contains(history[len(history)-1].Content, "result_ref=tr-") || strings.Contains(history[len(history)-1].Content, strings.Repeat("x", 32)) {
 		t.Fatalf("large tool output entered provider history: %#v", history)
 	}
-	if compactions := service.components.frontendSnapshot.Snapshot().Task.ContextCompactions; len(compactions) != 0 {
+	if compactions := viewSnapshot(t, service.components.frontendSnapshot).Task.ContextCompactions; len(compactions) != 0 {
 		t.Fatalf("a single large tool result must not trigger global compaction: %#v", compactions)
 	}
 }

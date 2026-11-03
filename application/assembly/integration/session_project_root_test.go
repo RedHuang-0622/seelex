@@ -86,7 +86,7 @@ func TestBackgroundSessionKeepsOwnProjectRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSessionIdle(t, service)
-	sessionA := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if sessionA == "" {
 		t.Fatal("会话 A 未物化")
 	}
@@ -102,7 +102,7 @@ func TestBackgroundSessionKeepsOwnProjectRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSessionIdle(t, service)
-	sessionB := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionB := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if runtime.ProjectRoot() != rootB {
 		t.Fatalf("前置条件不成立：进程级工具根 = %q, want %q（视图会话 B 的项目）", runtime.ProjectRoot(), rootB)
 	}

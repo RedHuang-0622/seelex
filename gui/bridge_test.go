@@ -140,10 +140,10 @@ func newFakeApplication() *fakeApplication {
 	}
 }
 
-func (fake *fakeApplication) Snapshot() application.Snapshot {
+func (fake *fakeApplication) Snapshot() (application.Snapshot, error) {
 	fake.snapshotMu.RLock()
 	defer fake.snapshotMu.RUnlock()
-	return fake.snapshot
+	return fake.snapshot, nil
 }
 func (*fakeApplication) BeginGracefulShutdown()            {}
 func (*fakeApplication) WaitForIdle(context.Context) error { return nil }
@@ -283,9 +283,9 @@ func (fake *fakeApplication) LoadLatestHistory(_ context.Context) error {
 	fake.loadedLatest = true
 	return nil
 }
-func (fake *fakeApplication) Suggestions(input string) []application.Suggestion {
+func (fake *fakeApplication) Suggestions(input string) ([]application.Suggestion, error) {
 	fake.suggestionsInput = input
-	return []application.Suggestion{{Text: "help", Kind: "command"}}
+	return []application.Suggestion{{Text: "help", Kind: "command"}}, nil
 }
 func (fake *fakeApplication) DeleteSession(sessionID string) error {
 	return nil
@@ -432,8 +432,8 @@ func (fake *fakeApplication) ToolResultContent(_ context.Context, resultRef stri
 	return application.ToolResultPage{ResultRef: resultRef, Offset: offset, NextOffset: offset + limit, Content: "page"}, nil
 }
 
-func (fake *fakeApplication) PerfStats() application.PerfStats {
-	return application.PerfStats{SnapshotBytes: 1024, ConversationMessages: 3}
+func (fake *fakeApplication) PerfStats() (application.PerfStats, error) {
+	return application.PerfStats{SnapshotBytes: 1024, ConversationMessages: 3}, nil
 }
 
 func (fake *fakeApplication) PromptLayers() []application.PromptLayer {
@@ -792,7 +792,10 @@ func TestBridgeForwardsOtherCommands(t *testing.T) {
 	if err := bridge.LoadLatestHistory(); err != nil {
 		t.Fatal(err)
 	}
-	suggestions := bridge.Suggestions("/he")
+	suggestions, suggestionsErr := bridge.Suggestions("/he")
+	if suggestionsErr != nil {
+		t.Fatalf("Suggestions error = %v", suggestionsErr)
+	}
 
 	if !fake.beganNewSession || fake.resumedSession != "session-2" || fake.cancelled != "request-1" {
 		t.Fatalf("chat commands were not forwarded: %#v", fake)
@@ -815,7 +818,11 @@ func TestBridgeForwardsOtherCommands(t *testing.T) {
 	if fake.loadedHistory != 50 || fake.suggestionsInput != "/he" || len(suggestions) != 1 {
 		t.Fatalf("history or suggestions were not forwarded: %#v", fake)
 	}
-	if bridge.Info().Title != "Seelex Test" || bridge.Snapshot().Runtime.Model != "test-model" {
+	bridgeSnapshot, bridgeSnapshotErr := bridge.Snapshot()
+	if bridgeSnapshotErr != nil {
+		t.Fatalf("Snapshot() error = %v", bridgeSnapshotErr)
+	}
+	if bridge.Info().Title != "Seelex Test" || bridgeSnapshot.Runtime.Model != "test-model" {
 		t.Fatal("bridge metadata or snapshot mismatch")
 	}
 }

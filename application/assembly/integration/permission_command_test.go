@@ -80,7 +80,7 @@ func TestPermissionCommandSwitchesTier(t *testing.T) {
 	if !strings.Contains(result.Notice, dto.PermissionTierFull) {
 		t.Fatalf("切档提示未回显生效档位：%q", result.Notice)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Runtime.PermissionTier; got != dto.PermissionTierFull {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.PermissionTier; got != dto.PermissionTierFull {
 		t.Fatalf("快照档位 = %q, want full", got)
 	}
 	viewSessionID := service.currentViewSessionID()
@@ -103,7 +103,7 @@ func TestPermissionCommandSwitchesTier(t *testing.T) {
 	if got := service.permissionTierForSession(viewSessionID); got != dto.PermissionTierAuto {
 		t.Fatalf("非法档位不得改变会话档位：%q", got)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Runtime.PermissionTier; got != dto.PermissionTierAuto {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.PermissionTier; got != dto.PermissionTierAuto {
 		t.Fatalf("非法档位不得改变快照档位：%q", got)
 	}
 }

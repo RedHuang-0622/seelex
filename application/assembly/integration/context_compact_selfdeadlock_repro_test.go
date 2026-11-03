@@ -110,7 +110,7 @@ func TestExplicitCompactFramePushSelfDeadlocksRepro(t *testing.T) {
 		// 与 boot 的 TurnArchiver.SessionIDProvider 同形：归档器的兜底会话归属读的是视图快照。
 		SessionIDProvider: func() string {
 			providerOnce.Do(func() { close(providerEntered) })
-			return serviceRef.components.frontendSnapshot.Snapshot().Session.ID
+			return viewSnapshot(t, serviceRef.components.frontendSnapshot).Session.ID
 		},
 	}
 	runtime := &productionArchiveIndexRuntime{
@@ -135,7 +135,7 @@ func TestExplicitCompactFramePushSelfDeadlocksRepro(t *testing.T) {
 	service.components.tasks.BeginTask("task-selflock", "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
 	appendIndexRounds(t, service, "task-selflock")
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	subscription, err := service.components.view.SubscribeSession(sessionID, 256)
 	if err != nil {
@@ -171,7 +171,7 @@ func TestExplicitCompactFramePushSelfDeadlocksRepro(t *testing.T) {
 			"/compact 提交 3s 未返回（GUI 因此不清空输入框）",
 			"归档 commit 数=" + strconv.Itoa(commits.commitCount()) + "（自锁发生在写盘之前）",
 		}
-		if returnsWithin(time.Second, func() { _ = service.components.frontendSnapshot.Snapshot() }) {
+		if returnsWithin(time.Second, func() { _ = viewSnapshot(t, service.components.frontendSnapshot) }) {
 			evidence = append(evidence, "快照仍可读（与自锁结论矛盾，请复核）")
 		} else {
 			evidence = append(evidence, "Snapshot 1s 未返回（会话切换/列表刷新被冻）")
@@ -185,7 +185,7 @@ func TestExplicitCompactFramePushSelfDeadlocksRepro(t *testing.T) {
 	}
 
 	// 走到这里说明自锁已不存在：交互面必须保持可用，且归档必须真的落盘。
-	if !returnsWithin(3*time.Second, func() { _ = service.components.frontendSnapshot.Snapshot() }) {
+	if !returnsWithin(3*time.Second, func() { _ = viewSnapshot(t, service.components.frontendSnapshot) }) {
 		t.Fatal("压缩期间快照被冻住（会话切不动）")
 	}
 	if !returnsWithin(3*time.Second, func() { _ = service.components.submission.Submit(context.Background(), "hello") }) {

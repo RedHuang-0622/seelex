@@ -22,7 +22,7 @@ func compactTestService(t *testing.T, requestID string) (*legacyTestService, *fa
 	service.Core.Snapshot.Chat = model.ChatState{Running: true, RequestID: requestID}
 	service.components.tasks.BeginTask(requestID, "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if sessionID == "" {
 		sessionID = service.components.tasks.SessionIDForRequest(requestID)
 	}
@@ -315,7 +315,7 @@ func TestCompactContextWithoutTaskExecutionCompactsImmediately(t *testing.T) {
 	runtime := runtimeWithContextLimits{fakeRuntime: &fakeRuntime{}, window: 200_000, output: 8_192}
 	engine := &fakeEngine{}
 	service := newLegacyTestService(t, engine, withTestRuntime(runtime))
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	marks := appendWindowRounds(t, service, "task-cold", 4, 2_000)
 	// 冷加载的引擎历史：稳定 system 前缀 + 一段**不属于 transcript** 的旧对话
 	// （真实冷恢复会装载它）。压缩后这段必须退出 provider 历史，否则「压缩」
@@ -394,7 +394,7 @@ func TestCompactContextWithoutTaskExecutionCompactsImmediately(t *testing.T) {
 func TestCompactWithoutEpochKeepsExecutionFacesClean(t *testing.T) {
 	runtime := runtimeWithContextLimits{fakeRuntime: &fakeRuntime{}, window: 200_000, output: 8_192}
 	service := newLegacyTestService(t, &fakeEngine{}, withTestRuntime(runtime))
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	appendWindowRounds(t, service, "task-cold-faces", 2, 400)
 
 	service.ViewMu.RLock()
@@ -432,7 +432,7 @@ func TestCompactEmptySessionRegistersAndRedeemsOnNextMessage(t *testing.T) {
 	runtime := runtimeWithContextLimits{fakeRuntime: &fakeRuntime{}, window: 200_000, output: 8_192}
 	engine := &fakeEngine{}
 	service := newLegacyTestService(t, engine, withTestRuntime(runtime))
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	result, err := service.components.contextCompactionApplication.CompactContextNow(task_context.WithSessionID(context.Background(), sessionID))
 	if err != nil {

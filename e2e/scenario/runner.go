@@ -36,7 +36,11 @@ func (runner *Runner) Run(ctx context.Context) (Result, error) {
 	if err := runner.scenario.Validate(); err != nil {
 		return Result{}, err
 	}
-	initialRevision := runner.deps.Snapshot.Snapshot().Revision
+	initial, err := runner.deps.Snapshot.Snapshot()
+	if err != nil {
+		return Result{}, fmt.Errorf("read initial snapshot: %w", err)
+	}
+	initialRevision := initial.Revision
 	recorder := newEventRecorder(runner.deps.Events.Subscribe(256))
 	defer func() {
 		recorder.close()
@@ -58,7 +62,10 @@ func (runner *Runner) Run(ctx context.Context) (Result, error) {
 	if remaining := runner.script.Remaining(); remaining != 0 {
 		return Result{}, fmt.Errorf("script has %d unconsumed turn(s)", remaining)
 	}
-	finalSnapshot := runner.deps.Snapshot.Snapshot()
+	finalSnapshot, err := runner.deps.Snapshot.Snapshot()
+	if err != nil {
+		return Result{}, fmt.Errorf("read final snapshot: %w", err)
+	}
 	// Snapshot state is committed before its corresponding event is published.
 	// Wait for that event so the result cannot omit earlier lifecycle events
 	// that are still buffered in the recorder goroutine.
@@ -125,7 +132,11 @@ func (runner *Runner) executeAction(ctx context.Context, step Step) error {
 	switch step.Action {
 	case "submit":
 		if step.SessionID != "" {
-			current := runner.deps.Snapshot.Snapshot().Session.ID
+			snapshot, err := runner.deps.Snapshot.Snapshot()
+			if err != nil {
+				return fmt.Errorf("read view snapshot: %w", err)
+			}
+			current := snapshot.Session.ID
 			if step.SessionID != current {
 				return fmt.Errorf("submit session %q does not match active session %q", step.SessionID, current)
 			}
@@ -134,7 +145,11 @@ func (runner *Runner) executeAction(ctx context.Context, step Step) error {
 	case "resolve_interaction":
 		id := step.ID
 		if id == "" {
-			interaction := runner.deps.Snapshot.Snapshot().Interaction
+			snapshot, err := runner.deps.Snapshot.Snapshot()
+			if err != nil {
+				return fmt.Errorf("read view snapshot: %w", err)
+			}
+			interaction := snapshot.Interaction
 			if interaction == nil {
 				return fmt.Errorf("no active interaction to resolve")
 			}
@@ -148,7 +163,11 @@ func (runner *Runner) executeAction(ctx context.Context, step Step) error {
 
 func (runner *Runner) waitForSnapshot(ctx context.Context, recorder *eventRecorder, predicate func(application.Snapshot) bool) error {
 	for {
-		if predicate(runner.deps.Snapshot.Snapshot()) {
+		snapshot, err := runner.deps.Snapshot.Snapshot()
+		if err != nil {
+			return fmt.Errorf("read view snapshot: %w", err)
+		}
+		if predicate(snapshot) {
 			return nil
 		}
 		if err := recorder.waitForChange(ctx); err != nil {

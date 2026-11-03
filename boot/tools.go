@@ -172,7 +172,11 @@ func RegisterProjectBoardReadTool(runtime *assemble.Runtime, st board.ProjectBoa
 		// ctx 里没有才退到当前视图会话。
 		sessionID := strings.TrimSpace(coretask.SessionIDFromContext(ctx))
 		if sessionID == "" {
-			sessionID = components.Session.Snapshot.Snapshot().Session.ID
+			snapshot, snapshotErr := components.Session.Snapshot.Snapshot()
+			if snapshotErr != nil {
+				return "", fmt.Errorf("resolve view session: %w", snapshotErr)
+			}
+			sessionID = snapshot.Session.ID
 		}
 		result, err := board.ReadProjectBoard(st, request, components.Execution.ProjectBoard.ProjectRootFor(sessionID), sessionID)
 		if err != nil {
@@ -249,7 +253,11 @@ func RegisterProjectRefreshTool(runtime *assemble.Runtime, st *store.Router, app
 			// （与看板落点同源）；未绑定时退回本次扫描根（显式给了 project_root 的用法）。
 			sessionID := strings.TrimSpace(coretask.SessionIDFromContext(ctx))
 			if sessionID == "" {
-				sessionID = components.Session.Snapshot.Snapshot().Session.ID
+				snapshot, snapshotErr := components.Session.Snapshot.Snapshot()
+				if snapshotErr != nil {
+					return "", fmt.Errorf("resolve view session: %w", snapshotErr)
+				}
+				sessionID = snapshot.Session.ID
 			}
 			renderRoot := components.Execution.ProjectBoard.ProjectRootFor(sessionID)
 			if renderRoot == "" {
@@ -317,7 +325,11 @@ func (port memoryToolPort) baseDirFor(ctx context.Context, scope string) (string
 	case storememory.ScopeProject:
 		sessionID := strings.TrimSpace(coretask.SessionIDFromContext(ctx))
 		if sessionID == "" {
-			sessionID = port.components.Session.Snapshot.Snapshot().Session.ID
+			snapshot, snapshotErr := port.components.Session.Snapshot.Snapshot()
+			if snapshotErr != nil {
+				return "", fmt.Errorf("resolve view session: %w", snapshotErr)
+			}
+			sessionID = snapshot.Session.ID
 		}
 		if root := strings.TrimSpace(port.components.Execution.ProjectBoard.ProjectRootFor(sessionID)); root != "" {
 			return filepath.Join(root, ".seelex"), nil

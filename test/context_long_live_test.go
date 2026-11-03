@@ -38,7 +38,7 @@ func TestManualSmokeRealAccountLongContextRehydration(t *testing.T) {
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 			t.Fatalf("live long-context turn did not become idle: %v", err)
 		}
-		if snapshot := harness.components.Session.Snapshot.Snapshot(); snapshot.Chat.Error != "" {
+		if snapshot := viewSnapshot(t, harness.components.Session.Snapshot); snapshot.Chat.Error != "" {
 			t.Fatalf("live long-context turn failed: %s", snapshot.Chat.Error)
 		}
 	}
@@ -49,7 +49,7 @@ func TestManualSmokeRealAccountLongContextRehydration(t *testing.T) {
 		submit("这是长上下文压力测试第 " + string(rune('0'+round)) + " 轮。请只回复‘本轮已记录’，不要调用工具。材料如下：\n" + filler)
 	}
 
-	snapshot := harness.components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 	if snapshot.Session.ID == "" {
 		t.Fatal("live session did not receive a durable session ID")
 	}

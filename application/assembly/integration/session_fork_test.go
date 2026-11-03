@@ -201,7 +201,7 @@ func TestForkSessionCreatesAndSwitchesToChild(t *testing.T) {
 		t.Fatalf("saved child tasks = %#v, want only plan:1（todolist 全新）", sessions.savedRecord.Tasks)
 	}
 	// fork 后自动切换到子会话继续。
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != "session-new" {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != "session-new" {
 		t.Fatalf("active session after fork = %q, want session-new", got)
 	}
 }
@@ -239,7 +239,7 @@ func TestForkSessionChildContentVisibleAfterResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != childID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != childID {
 		t.Fatalf("active session after fork = %q, want %q", got, childID)
 	}
 	snapshot, err := service.components.sessionQuery.SnapshotOf(childID)
@@ -343,7 +343,7 @@ func TestForkCommandForksCurrentSession(t *testing.T) {
 	if sessions.savedChild != "session-new" {
 		t.Fatalf("/fork did not fork the current session: saved under %q", sessions.savedChild)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != "session-new" {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != "session-new" {
 		t.Fatalf("active session after /fork = %q, want session-new", got)
 	}
 }

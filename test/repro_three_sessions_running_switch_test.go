@@ -137,7 +137,7 @@ func TestThreeRunningSessionsSwitchDoesNotWaitAndKeepsContext(t *testing.T) {
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 			t.Fatalf("idle after %q: %v\n%s", text, err, allGoroutineStacks())
 		}
-		return harness.components.Session.Snapshot.Snapshot().Session.ID
+		return viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	}
 	sessionA := submitAndIdle(ctx, "first A")
 	sessionB, err := harness.components.Session.Fork.ForkLatest(sessionA)
@@ -181,7 +181,7 @@ func TestThreeRunningSessionsSwitchDoesNotWaitAndKeepsContext(t *testing.T) {
 		if err := harness.components.Session.Resume.Resume(sid); err != nil {
 			t.Fatalf("resume %s for state check: %v", sid, err)
 		}
-		snap := harness.components.Session.Snapshot.Snapshot()
+		snap := viewSnapshot(t, harness.components.Session.Snapshot)
 		if snap.Session.ID != sid {
 			t.Fatalf("active = %q, want %q", snap.Session.ID, sid)
 		}
@@ -208,7 +208,7 @@ func TestThreeRunningSessionsSwitchDoesNotWaitAndKeepsContext(t *testing.T) {
 			if elapsed > 5*time.Second {
 				t.Fatalf("ResumeSession(%s) took %v while 3 sessions running", sid, elapsed)
 			}
-			snap := harness.components.Session.Snapshot.Snapshot()
+			snap := viewSnapshot(t, harness.components.Session.Snapshot)
 			if snap.Session.ID != sid {
 				t.Fatalf("after switch active = %q, want %q", snap.Session.ID, sid)
 			}

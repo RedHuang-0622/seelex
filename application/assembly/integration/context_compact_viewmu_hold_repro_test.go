@@ -100,7 +100,7 @@ func TestExplicitCompactReproViewMuHoldAcrossFramePush(t *testing.T) {
 	// 4 个已定稿大轮（约 16 万 tokens）：越软阈值，显式压缩会折出非空溢出区，
 	// 压缩才会走到推帧那一关。
 	appendIndexRounds(t, service, "task-viewmu")
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	// 无论断言怎么走，退出前一律释放推帧：本例的冻结必须是可控的（真正的永久
 	// 自锁在另一条用例里），否则 t.Cleanup 的 Shutdown 会跟着挂死。
@@ -144,7 +144,7 @@ func TestExplicitCompactReproViewMuHoldAcrossFramePush(t *testing.T) {
 		service.ViewMu.Lock()
 		service.ViewMu.Unlock()
 	})
-	snapshotBlocked := !returnsWithin(time.Second, func() { _ = service.components.frontendSnapshot.Snapshot() })
+	snapshotBlocked := !returnsWithin(time.Second, func() { _ = viewSnapshot(t, service.components.frontendSnapshot) })
 	submitBlocked := !returnsWithin(time.Second, func() {
 		_ = service.components.submission.Submit(context.Background(), "hello")
 	})

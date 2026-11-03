@@ -307,7 +307,7 @@ func abRunTurn(t *testing.T, accountsSource, upstream, taskID, arm string, rep, 
 		sample.failure = fmt.Sprintf("submit: %v", err)
 	} else if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		sample.failure = fmt.Sprintf("idle: %v", err)
-	} else if snapshot := harness.components.Session.Snapshot.Snapshot(); snapshot.Chat.Error != "" {
+	} else if snapshot := viewSnapshot(t, harness.components.Session.Snapshot); snapshot.Chat.Error != "" {
 		sample.failure = snapshot.Chat.Error
 	}
 	sample.wall = time.Since(start)

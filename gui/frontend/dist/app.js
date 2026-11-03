@@ -624,7 +624,13 @@ const trajectoryView = createTrajectoryView(elements.trajectory, {
 // 不再落 DOM——数据照采，改从 window.__seelexPerf 取（控制台里 :badge 仍在）。
 const perfHooks = createPerfHooks({
   getStats: async () => {
-    try { return await invoke("PerfStats"); } catch { return null; }
+    try { return await invoke("PerfStats"); }
+    catch (error) {
+      // D21：PerfStats 现在会 reject（装配缺席时它在锁里 panic 之前的样子是"卡住"）。
+      // 轮询每 10s 一次，不弹 toast 刷屏；但控制台留一行原因——"徽标一直不动"从此有据可查。
+      console.warn("性能读数不可用：", error?.message || error);
+      return null;
+    }
   },
   onError: showToast
 });
@@ -3758,8 +3764,10 @@ async function refreshGoalInFlight(view, governance) {
   try {
     const snapshot = await invoke("Snapshot");
     renderGoal(snapshot);
-  } catch {
-    // 拉取失败只放弃这一次补渲染：下一次 tick 会重试，不动已有面板内容。
+  } catch (error) {
+    // D21：快照可能 reject。这一轮不重绘（读到的是坏数据，画上去比不画更糟），
+    // 等下一 tick 重试；但原因要留痕，不许静默当成功。
+    console.warn("goal 帧刷新读快照失败：", error?.message || error);
   }
 }
 
@@ -5102,7 +5110,10 @@ async function updateCommandResults() {
     state.commandSelected = Math.min(state.commandSelected, Math.max(state.commandSuggestions.length - 1, 0));
     renderSuggestionList(elements["command-results"], state.commandSuggestions, state.commandSelected, state.commandTrigger);
   } catch (error) {
-    showToast(error);
+    // D21：Suggestions 现在会 reject（补全目录没装配）。不只弹后端原文——先说人话
+    // 结论，再把原因附上，并把候选清空（画一份过期的候选比画空更糟）。
+    state.commandSuggestions = [];
+    showToast(`补全不可用：${error?.message || error}`);
   }
 }
 
@@ -5378,8 +5389,10 @@ async function updateInlineSuggestions() {
     elements["inline-suggestions"].classList.toggle("hidden", state.inlineSuggestions.length === 0);
     renderSuggestionList(elements["inline-suggestions"], state.inlineSuggestions, state.inlineSelected, state.inlineTrigger, 8);
   } catch (error) {
+    // D21：同上——补全取不到就不画候选（hideInlineSuggestions 会把请求序号推进，
+    // 迟到的响应也不会再画），并把结论说成人话。
     hideInlineSuggestions();
-    showToast(error);
+    showToast(`补全不可用：${error?.message || error}`);
   }
 }
 

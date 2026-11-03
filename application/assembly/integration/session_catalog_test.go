@@ -54,7 +54,7 @@ func TestWaitCatalogRefreshSettlesFreshCatalog(t *testing.T) {
 	if err := service.components.sessionQuery.WaitCatalogRefresh(ctx); err != nil {
 		t.Fatalf("WaitCatalogRefresh: %v", err)
 	}
-	if got := len(service.components.frontendSnapshot.Snapshot().Sessions); got != 2 {
+	if got := len(viewSnapshot(t, service.components.frontendSnapshot).Sessions); got != 2 {
 		t.Fatalf("catalog right after settle = %d sessions, want 2", got)
 	}
 }
@@ -91,7 +91,7 @@ func TestWaitCatalogRefreshServesCoalescedRequests(t *testing.T) {
 			t.Fatalf("waiter %d: WaitCatalogRefresh: %v", index, err)
 		}
 	}
-	if got := len(service.components.frontendSnapshot.Snapshot().Sessions); got != 2 {
+	if got := len(viewSnapshot(t, service.components.frontendSnapshot).Sessions); got != 2 {
 		t.Fatalf("catalog after %d coalesced waits = %d sessions, want 2", waiters, got)
 	}
 }
@@ -147,7 +147,7 @@ func TestCatalogCacheMirrorsWorkerRound(t *testing.T) {
 	if len(cached) != 2 {
 		t.Fatalf("catalog cache after second round = %d sessions, want 2", len(cached))
 	}
-	if got := len(service.components.frontendSnapshot.Snapshot().Sessions); got != 2 {
+	if got := len(viewSnapshot(t, service.components.frontendSnapshot).Sessions); got != 2 {
 		t.Fatalf("snapshot after second round = %d sessions, want 2", got)
 	}
 }
@@ -189,7 +189,7 @@ func TestCatalogCacheObservesProjectDiscoveredBindings(t *testing.T) {
 	if discovered["session-b"] != "project-1" {
 		t.Fatalf("catalog cache discovered binding = %+v, want session-b -> project-1", discovered)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if got := snapshot.SessionWorkspaces["session-b"]; got != "project-1" {
 		t.Fatalf("snapshot binding for session-b = %q, want project-1", got)
 	}
@@ -225,7 +225,7 @@ func TestCatalogRefreshConcurrentWithTitleWritesAndSnapshotReads(t *testing.T) {
 		}()
 		go func() {
 			defer group.Done()
-			_ = service.components.frontendSnapshot.Snapshot()
+			_ = viewSnapshot(t, service.components.frontendSnapshot)
 		}()
 	}
 	done := make(chan struct{})
@@ -238,7 +238,7 @@ func TestCatalogRefreshConcurrentWithTitleWritesAndSnapshotReads(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("catalog/title/snapshot concurrency did not converge (deadlock?)")
 	}
-	if got := len(service.components.frontendSnapshot.Snapshot().Sessions); got != 1 {
+	if got := len(viewSnapshot(t, service.components.frontendSnapshot).Sessions); got != 1 {
 		t.Fatalf("catalog drifted under concurrency: %d sessions, want 1", got)
 	}
 }

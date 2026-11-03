@@ -87,7 +87,7 @@ func TestSubmitDuringColdRestoreDefersAndKeepsHistoryOrder(t *testing.T) {
 		t.Fatalf("ResumeSession(cold B): %v", err)
 	}
 	<-gated.entered
-	shell := service.components.frontendSnapshot.Snapshot()
+	shell := viewSnapshot(t, service.components.frontendSnapshot)
 	if shell.Session.ID != "sess-cold" || shell.Session.Status != LegacySessionStatusRestoring {
 		t.Fatalf("shell = %s/%s, want sess-cold/restoring", shell.Session.ID, shell.Session.Status)
 	}

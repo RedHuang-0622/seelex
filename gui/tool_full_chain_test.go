@@ -358,7 +358,11 @@ func TestGUIBackendPortRelaysToolCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := false
-	for _, message := range bridge.Snapshot().Conversation {
+	toolChainSnapshot, toolChainErr := bridge.Snapshot()
+	if toolChainErr != nil {
+		t.Fatal(toolChainErr)
+	}
+	for _, message := range toolChainSnapshot.Conversation {
 		if message.Tool != nil && message.Tool.Name == "todolist_init" && message.Tool.Status == dto.ToolEventSuccess {
 			found = true
 		}
@@ -385,7 +389,11 @@ func TestGUIBackendFullAccessReleasesPendingApproval(t *testing.T) {
 		t.Fatalf("first GUI event = %q, want seelex:ready", ready.name)
 	}
 	decision := make(chan application.ApprovalDecision, 1)
-	viewSessionID := assembly.ComponentsFor(service).Session.Snapshot.Snapshot().Session.ID
+	viewSnapshot, viewSnapshotErr := assembly.ComponentsFor(service).Session.Snapshot.Snapshot()
+	if viewSnapshotErr != nil {
+		t.Fatal(viewSnapshotErr)
+	}
+	viewSessionID := viewSnapshot.Session.ID
 	go func() {
 		value, requestErr := approval.Request(context.Background(), application.ApprovalRequest{
 			ID: "approval-gui", SessionID: viewSessionID, Question: "run tool?",
@@ -396,10 +404,18 @@ func TestGUIBackendFullAccessReleasesPendingApproval(t *testing.T) {
 		}
 	}()
 	deadline := time.Now().Add(time.Second)
-	for bridge.Snapshot().Interaction == nil && time.Now().Before(deadline) {
+	approvalSnapshot, approvalSnapshotErr := bridge.Snapshot()
+	if approvalSnapshotErr != nil {
+		t.Fatal(approvalSnapshotErr)
+	}
+	for approvalSnapshot.Interaction == nil && time.Now().Before(deadline) {
+		approvalSnapshot, approvalSnapshotErr = bridge.Snapshot()
+		if approvalSnapshotErr != nil {
+			t.Fatal(approvalSnapshotErr)
+		}
 		time.Sleep(time.Millisecond)
 	}
-	if bridge.Snapshot().Interaction == nil {
+	if approvalSnapshot.Interaction == nil {
 		t.Fatal("pending approval did not reach Bridge.Snapshot")
 	}
 	if _, err := bridge.SetFullAccess(true); err != nil {
@@ -459,7 +475,11 @@ func TestGUIBackendFullAccessReleasesPendingApproval(t *testing.T) {
 			t.Fatal("Bridge.SetFullAccess did not relay runtime.changed to seelex:event")
 		}
 	}
-	snapshot := bridge.Snapshot()
+	bridgeSnapshot, bridgeSnapshotErr := bridge.Snapshot()
+	if bridgeSnapshotErr != nil {
+		t.Fatal(bridgeSnapshotErr)
+	}
+	snapshot := bridgeSnapshot
 	if !snapshot.Runtime.FullAccess || snapshot.Interaction != nil {
 		t.Fatalf("GUI full access snapshot = full_access:%v interaction:%#v", snapshot.Runtime.FullAccess, snapshot.Interaction)
 	}

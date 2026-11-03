@@ -60,7 +60,7 @@ func TestManualSmokeRealAccountBashFullChain(t *testing.T) {
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("live chat did not become idle: %v\n%s", err, allGoroutineStacks())
 	}
-	if snapshot := harness.components.Session.Snapshot.Snapshot(); snapshot.Chat.Error != "" || snapshot.Chat.Running {
+	if snapshot := viewSnapshot(t, harness.components.Session.Snapshot); snapshot.Chat.Error != "" || snapshot.Chat.Running {
 		t.Fatalf("live final chat state = %+v", snapshot.Chat)
 	}
 }
@@ -165,7 +165,7 @@ func TestManualSmokeRealAccountTodoFullChain(t *testing.T) {
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("live chat did not become idle: %v\n%s", err, allGoroutineStacks())
 	}
-	if snapshot := harness.components.Session.Snapshot.Snapshot(); snapshot.Chat.Error != "" || snapshot.Chat.Running {
+	if snapshot := viewSnapshot(t, harness.components.Session.Snapshot); snapshot.Chat.Error != "" || snapshot.Chat.Running {
 		t.Fatalf("live final chat state = %+v", snapshot.Chat)
 	}
 }

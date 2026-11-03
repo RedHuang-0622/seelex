@@ -36,7 +36,7 @@ collect:
 			if event.Kind != LegacyEventChatChanged {
 				continue
 			}
-			if event.SessionID != service.components.frontendSnapshot.Snapshot().Session.ID {
+			if event.SessionID != viewSnapshot(t, service.components.frontendSnapshot).Session.ID {
 				t.Fatalf("chat.changed routed to %q, want the view session", event.SessionID)
 			}
 			var state model.ChatState

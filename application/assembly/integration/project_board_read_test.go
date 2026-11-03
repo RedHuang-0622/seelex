@@ -53,7 +53,7 @@ func newBoardTestService(t *testing.T, options ...testServiceOption) (*legacyTes
 	if !ok {
 		t.Fatalf("测试夹具的 Runtime 不是 *fakeRuntime")
 	}
-	session := service.components.frontendSnapshot.Snapshot().Session.ID
+	session := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	runtime.currentTaskSession = session
 	return service, runtime, session
 }
@@ -189,7 +189,7 @@ func TestProjectBoardReadersForAssembly(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{},
 		withTestRuntime(planSource),
 		func(deps *contract.Dependencies) { deps.Workspace = newFakeWorkspace() })
-	session := service.components.frontendSnapshot.Snapshot().Session.ID
+	session := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	planSource.fakeRuntime.currentTaskSession = session
 
 	if _, err := service.Deps.Workspace.Create("proj", `C:\proj`, ""); err != nil {
@@ -221,10 +221,10 @@ func TestProjectBoardReadersForAssembly(t *testing.T) {
 	// 未装配端口（Runtime 不实现 board.TeamworkPlanSource）⇒ 计划与运行态都是 nil：
 	// "没有就是没有"，而不是让 RuntimePort 长出恒返回零值的成员。
 	plain := newLegacyTestService(t, &fakeEngine{})
-	if plan := assembly.ComponentsFor(plain.Service).Execution.ProjectBoard.ProjectBoardTeamPlanFor(plain.components.frontendSnapshot.Snapshot().Session.ID); plan != nil {
+	if plan := assembly.ComponentsFor(plain.Service).Execution.ProjectBoard.ProjectBoardTeamPlanFor(viewSnapshot(t, plain.components.frontendSnapshot).Session.ID); plan != nil {
 		t.Fatalf("未装配时计划 = %+v，希望 nil", plan)
 	}
-	if state := assembly.ComponentsFor(plain.Service).Execution.ProjectBoard.ProjectBoardTeamStateFor(plain.components.frontendSnapshot.Snapshot().Session.ID); state != nil {
+	if state := assembly.ComponentsFor(plain.Service).Execution.ProjectBoard.ProjectBoardTeamStateFor(viewSnapshot(t, plain.components.frontendSnapshot).Session.ID); state != nil {
 		t.Fatalf("未装配时运行态 = %+v，希望 nil", state)
 	}
 	if _, ok := plain.Deps.Runtime.(board.TeamworkPlanSource); ok {

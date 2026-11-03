@@ -12,7 +12,8 @@ type Submitter interface {
 }
 
 type Snapshotter interface {
-	Snapshot() application.Snapshot
+	// Snapshot 读渲染基线；读不到时 runner 直接判这一步失败（D21）。
+	Snapshot() (application.Snapshot, error)
 }
 
 type Subscriber interface {

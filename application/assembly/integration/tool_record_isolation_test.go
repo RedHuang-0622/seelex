@@ -81,7 +81,7 @@ func newToolRecordHarness(t *testing.T) *toolRecordHarness {
 	if err := service.components.lifecycleApplication.WaitForIdle(context.Background()); err != nil {
 		t.Fatalf("A 未收尾：%v", err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != aID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != aID {
 		t.Fatalf("视图会话 = %q，want A=%q", got, aID)
 	}
 	sessions.setInfos([]model.SessionInfo{{ID: aID}, {ID: bID}})
@@ -95,7 +95,7 @@ func (harness *toolRecordHarness) switchToB() {
 	if err := harness.service.components.sessionResume.Resume(harness.bID); err != nil {
 		harness.t.Fatalf("切到 B: %v", err)
 	}
-	if got := harness.service.components.frontendSnapshot.Snapshot().Session.ID; got != harness.bID {
+	if got := viewSnapshotQuiet(harness.service.components.frontendSnapshot).Session.ID; got != harness.bID {
 		harness.t.Fatalf("视图会话 = %q，want B=%q", got, harness.bID)
 	}
 }
@@ -105,7 +105,7 @@ func (harness *toolRecordHarness) switchToA() {
 	if err := harness.service.components.sessionResume.Resume(harness.aID); err != nil {
 		harness.t.Fatalf("切回 A: %v", err)
 	}
-	if got := harness.service.components.frontendSnapshot.Snapshot().Session.ID; got != harness.aID {
+	if got := viewSnapshotQuiet(harness.service.components.frontendSnapshot).Session.ID; got != harness.aID {
 		harness.t.Fatalf("视图会话 = %q，want A=%q", got, harness.aID)
 	}
 }
@@ -245,15 +245,15 @@ func draftService(t *testing.T) (*legacyTestService, *recordingSnapshotStore) {
 	service := newLegacyTestService(t, &fakeEngine{lazyStart: true})
 	store := &recordingSnapshotStore{}
 	enableToolRecord(t, service, store)
-	if !service.components.frontendSnapshot.Snapshot().Session.Draft {
-		t.Fatalf("夹具要求视图仍是草稿：%+v", service.components.frontendSnapshot.Snapshot().Session)
+	if !viewSnapshot(t, service.components.frontendSnapshot).Session.Draft {
+		t.Fatalf("夹具要求视图仍是草稿：%+v", viewSnapshot(t, service.components.frontendSnapshot).Session)
 	}
 	return service, store
 }
 
 func TestToolRecordDraftSessionNeverWrites(t *testing.T) {
 	service, store := draftService(t)
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	// 两回合：每回合都有读数、都在回合末尾那次落盘调用上过一遍。
 	for round := 0; round < 2; round++ {
@@ -274,7 +274,7 @@ func TestToolRecordDraftSessionNeverWrites(t *testing.T) {
 
 func TestToolRecordDraftMaterializationWritesOnceWithLeafReadings(t *testing.T) {
 	service, store := draftService(t)
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	// 物化之前：子代理与 teammate 各记一笔（叶子暂存 → 收口到会话累计）。
 	service.toolRecords.StageUnitOutcome(draftID, "subagent:node-a", "bash", true, "")
@@ -296,7 +296,7 @@ func TestToolRecordDraftMaterializationWritesOnceWithLeafReadings(t *testing.T) 
 	if err := service.components.lifecycleApplication.WaitForIdle(context.Background()); err != nil {
 		t.Fatalf("回合未收尾：%v", err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != draftID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != draftID {
 		t.Fatalf("物化应复用早分配 SID：%q want %q", got, draftID)
 	}
 	if !engine.HasSession(draftID) {

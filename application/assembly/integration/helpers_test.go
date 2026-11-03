@@ -192,7 +192,7 @@ func waitForSnapshot(t *testing.T, service any, ready func(model.Snapshot) bool)
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		snapshot := componentsOf(service).Session.Snapshot.Snapshot()
+		snapshot := viewSnapshot(t, componentsOf(service).Session.Snapshot)
 		if ready(snapshot) {
 			return snapshot
 		}
@@ -269,7 +269,7 @@ func waitForChatCompletion(t *testing.T, service any) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if !componentsOf(service).Session.Snapshot.Snapshot().Chat.Running {
+		if !viewSnapshot(t, componentsOf(service).Session.Snapshot).Chat.Running {
 			return
 		}
 		time.Sleep(time.Millisecond)

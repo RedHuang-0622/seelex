@@ -255,7 +255,7 @@ func (fake *fakeRoleSettings) SetRoleSessionSSHUserSpaces(_ context.Context, _, 
 // fakeCompletion 是 Completion 端口的替身（owner：input.Application）。
 type fakeCompletion struct{ recorder *fakeApplication }
 
-func (fake fakeCompletion) Suggestions(value string) []application.Suggestion {
+func (fake fakeCompletion) Suggestions(value string) ([]application.Suggestion, error) {
 	return fake.recorder.Suggestions(value)
 }
 
@@ -282,7 +282,9 @@ func (fake fakeReferences) ToolResultContent(_ context.Context, resultRef string
 // fakeViewSnapshot 是 ViewSnapshot 端口的替身（owner：viewstate 的 SnapshotApplication）。
 type fakeViewSnapshot struct{ recorder *fakeApplication }
 
-func (fake fakeViewSnapshot) Snapshot() application.Snapshot { return fake.recorder.Snapshot() }
+func (fake fakeViewSnapshot) Snapshot() (application.Snapshot, error) {
+	return fake.recorder.Snapshot()
+}
 
 // fakeViewEvents 是 ViewEvents 端口的替身（owner：viewstate 的 Coordinator）。
 //

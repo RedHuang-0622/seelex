@@ -203,7 +203,7 @@ func TestDraftSlotRetainedAcrossSwitchRepro(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatal(err)
 	}
-	if snap := service.components.frontendSnapshot.Snapshot(); !snap.Session.Draft || snap.Session.Status != assembly.SessionStatusDraft {
+	if snap := viewSnapshot(t, service.components.frontendSnapshot); !snap.Session.Draft || snap.Session.Status != assembly.SessionStatusDraft {
 		t.Fatalf("draft session = %+v", snap.Session)
 	}
 	hasDraftRow := func(snapshot model.Snapshot) bool {
@@ -214,7 +214,7 @@ func TestDraftSlotRetainedAcrossSwitchRepro(t *testing.T) {
 		}
 		return false
 	}
-	if !hasDraftRow(service.components.frontendSnapshot.Snapshot()) {
+	if !hasDraftRow(viewSnapshot(t, service.components.frontendSnapshot)) {
 		t.Fatal("draft row missing from session list")
 	}
 
@@ -222,7 +222,7 @@ func TestDraftSlotRetainedAcrossSwitchRepro(t *testing.T) {
 	if err := service.components.sessionResume.Resume(bID); err != nil {
 		t.Fatal(err)
 	}
-	if snap := service.components.frontendSnapshot.Snapshot(); snap.Session.ID != bID || snap.Session.Draft {
+	if snap := viewSnapshot(t, service.components.frontendSnapshot); snap.Session.ID != bID || snap.Session.Draft {
 		t.Fatalf("after switch session = %+v", snap.Session)
 	} else if !hasDraftRow(snap) {
 		t.Fatal("draft row disappeared after switching sessions")
@@ -232,7 +232,7 @@ func TestDraftSlotRetainedAcrossSwitchRepro(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatal(err)
 	}
-	if snap := service.components.frontendSnapshot.Snapshot(); !snap.Session.Draft || snap.Session.Status != assembly.SessionStatusDraft {
+	if snap := viewSnapshot(t, service.components.frontendSnapshot); !snap.Session.Draft || snap.Session.Status != assembly.SessionStatusDraft {
 		t.Fatalf("restored draft = %+v", snap.Session)
 	}
 
@@ -250,7 +250,7 @@ func TestDraftSlotRetainedAcrossSwitchRepro(t *testing.T) {
 	if err := service.components.lifecycleApplication.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if hasDraftRow(service.components.frontendSnapshot.Snapshot()) {
+	if hasDraftRow(viewSnapshot(t, service.components.frontendSnapshot)) {
 		t.Fatal("draft row must disappear after materialization")
 	}
 }
@@ -277,7 +277,7 @@ func TestBeginNewSessionAllowedWhileChattingRepro(t *testing.T) {
 	service.ViewMu.RLock()
 	runningA := service.sessions.Unit(aID).ChatState().Running
 	service.ViewMu.RUnlock()
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if !runningA {
 		t.Fatal("session A stopped after entering draft")
 	}

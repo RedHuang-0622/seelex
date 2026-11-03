@@ -179,7 +179,10 @@ func TestSuggestionsAndSkillRouting(t *testing.T) {
 	engine := &fakeEngine{}
 	service := newLegacyTestService(t, engine)
 	defer service.components.lifecycleApplication.Shutdown()
-	suggestions := service.components.completionApplication.Suggestions("/R")
+	suggestions, suggestionsErr := service.components.completionApplication.Suggestions("/R")
+	if suggestionsErr != nil {
+		t.Fatalf("Suggestions() error = %v", suggestionsErr)
+	}
 	if len(suggestions) != 2 || suggestions[0].Kind != "command" || suggestions[1].Kind != "skill" {
 		t.Fatalf("unexpected suggestions: %#v", suggestions)
 	}
@@ -200,7 +203,10 @@ func TestSuggestionsAndSkillRouting(t *testing.T) {
 		{"#", applicationinput.SuggestionKindPlugin, "code", true},
 		{"$", applicationinput.SuggestionKindSkill, "review", true},
 	} {
-		got := service.components.completionApplication.Suggestions(testCase.input)
+		got, gotErr := service.components.completionApplication.Suggestions(testCase.input)
+		if gotErr != nil {
+			t.Fatalf("Suggestions(%q) error = %v", testCase.input, gotErr)
+		}
 		if len(got) == 0 {
 			t.Fatalf("%q 建议为空", testCase.input)
 		}
@@ -220,16 +226,16 @@ func TestSuggestionsAndSkillRouting(t *testing.T) {
 		}
 	}
 	// 未知前缀与进入参数区（含空格）都不给建议（不弹面板）。
-	if got := service.components.completionApplication.Suggestions("%review"); got != nil {
+	if got, _ := service.components.completionApplication.Suggestions("%review"); got != nil {
 		t.Fatalf("未知前缀不该给建议：%#v", got)
 	}
 	// `@` 的候选在**团队库**里，而本夹具的会话端口（fakeSessions）没有团队库读写面：
 	// 取不到库时不该炸、也不该弹一个空面板。真正的 `@` 建议面（列出库里的团队、
 	// 前缀过滤、写库/删库即时反映）由 team_summon_suggestions_repro_test.go 钉。
-	if got := service.components.completionApplication.Suggestions("@"); len(got) != 0 {
+	if got, _ := service.components.completionApplication.Suggestions("@"); len(got) != 0 {
 		t.Fatalf("宿主未装配团队库时 `@` 不该有候选：%#v", got)
 	}
-	if got := service.components.completionApplication.Suggestions("#code prompt"); got != nil {
+	if got, _ := service.components.completionApplication.Suggestions("#code prompt"); got != nil {
 		t.Fatalf("参数区不该给建议：%#v", got)
 	}
 	if err := service.components.submission.Submit(context.Background(), "/review strict"); err != nil {

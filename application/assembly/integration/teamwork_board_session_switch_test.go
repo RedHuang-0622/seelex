@@ -37,7 +37,7 @@ func TestSessionReactivationRebuildsTeamBoardProjection(t *testing.T) {
 	engine := &fakeEngine{}
 	service := newLegacyTestService(t, engine, withTestRuntime(runtime))
 
-	sessionA := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	runtime.boards[sessionA] = board
 	// 让 A 走**热挂载**（引擎实例在内存）：本用例要钉的就是"换视图指针那一步也要重建槽"。
 	if engine.loadedSessions == nil {
@@ -48,11 +48,11 @@ func TestSessionReactivationRebuildsTeamBoardProjection(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
-	sessionB := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionB := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if sessionB == sessionA {
 		t.Fatal("新建会话必须换一个会话号（否则本用例没在测切换）")
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Runtime.TeamworkBoard; got != nil {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.TeamworkBoard; got != nil {
 		t.Fatalf("新会话没有团队计划时槽里不该有看板：%+v", got)
 	}
 
@@ -60,7 +60,7 @@ func TestSessionReactivationRebuildsTeamBoardProjection(t *testing.T) {
 	if err := service.components.sessionResume.Resume(sessionA); err != nil {
 		t.Fatalf("ActivateSession: %v", err)
 	}
-	got := service.components.frontendSnapshot.Snapshot().Runtime.TeamworkBoard
+	got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.TeamworkBoard
 	if got == nil {
 		t.Fatal("切回会话时没有重建会话运行原件（团队看板缺失）：数据没丢，是重建路径断了")
 	}
@@ -72,13 +72,13 @@ func TestSessionReactivationRebuildsTeamBoardProjection(t *testing.T) {
 	if err := service.components.sessionResume.Resume(sessionB); err != nil {
 		t.Fatalf("ActivateSession(B): %v", err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Runtime.TeamworkBoard; got != nil {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.TeamworkBoard; got != nil {
 		t.Fatalf("切到没有计划的会话后不得留着上一个会话的看板：%+v", got)
 	}
 	if err := service.components.sessionResume.Resume(sessionA); err != nil {
 		t.Fatalf("ActivateSession(A): %v", err)
 	}
-	if service.components.frontendSnapshot.Snapshot().Runtime.TeamworkBoard == nil {
+	if viewSnapshot(t, service.components.frontendSnapshot).Runtime.TeamworkBoard == nil {
 		t.Fatal("再切回来仍必须带看板（重建是每一步切换都要做的，不是一次性的）")
 	}
 }

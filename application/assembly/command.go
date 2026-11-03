@@ -19,7 +19,7 @@ func (service *Service) registerBuiltinCommands() error {
 		},
 		History:  service.Deps.Engine.History,
 		Trace:    service.Deps.Engine.TraceText,
-		Sessions: func() []model.SessionInfo { return service.components.frontendSnapshot.Snapshot().Sessions },
+		Sessions: func() []model.SessionInfo { return viewSnapshot(service.components.frontendSnapshot).Sessions },
 		Diag: func() string {
 			service.ViewMu.RLock()
 			snapshot := service.Core.Snapshot

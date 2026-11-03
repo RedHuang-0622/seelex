@@ -103,10 +103,10 @@ func TestScheduledTasksProjectIntoRuntimeSnapshot(t *testing.T) {
 	}
 	svc := newLegacyTestService(t, &fakeEngine{}, withTestRuntime(runtime))
 	defer svc.components.lifecycleApplication.Shutdown()
-	if snapshot := svc.components.frontendSnapshot.Snapshot(); len(snapshot.Runtime.ScheduledTasks) != 1 {
+	if snapshot := viewSnapshot(t, svc.components.frontendSnapshot); len(snapshot.Runtime.ScheduledTasks) != 1 {
 		t.Fatalf("assembly must project scheduled tasks: %+v", snapshot.Runtime.ScheduledTasks)
 	}
-	commands := svc.components.frontendSnapshot.Snapshot().Runtime.ScheduledCommands
+	commands := viewSnapshot(t, svc.components.frontendSnapshot).Runtime.ScheduledCommands
 	if len(commands) != 1 || commands[0].Key != "auto_get_jobs" {
 		t.Fatalf("allowlist must project: %+v", commands)
 	}
@@ -124,14 +124,14 @@ func TestScheduledTasksProjectIntoRuntimeSnapshot(t *testing.T) {
 	if len(runtime.scheduledSpecs) != 1 || runtime.scheduledSpecs[0].Name != "周期提醒" {
 		t.Fatalf("schedule not forwarded: %+v", runtime.scheduledSpecs)
 	}
-	if tasks := svc.components.frontendSnapshot.Snapshot().Runtime.ScheduledTasks; len(tasks) != 2 {
+	if tasks := viewSnapshot(t, svc.components.frontendSnapshot).Runtime.ScheduledTasks; len(tasks) != 2 {
 		t.Fatalf("schedule must refresh runtime projection: %+v", tasks)
 	}
 
 	if err := svc.components.schedulerApplication.CancelScheduledTask("sched_test"); err != nil {
 		t.Fatal(err)
 	}
-	if tasks := svc.components.frontendSnapshot.Snapshot().Runtime.ScheduledTasks; len(tasks) != 1 {
+	if tasks := viewSnapshot(t, svc.components.frontendSnapshot).Runtime.ScheduledTasks; len(tasks) != 1 {
 		t.Fatalf("cancel must refresh runtime projection: %+v", tasks)
 	}
 	if len(runtime.cancelledTasks) != 1 || runtime.cancelledTasks[0] != "sched_test" {
@@ -146,13 +146,13 @@ func TestTodoItemsProjectIntoRuntimeSnapshot(t *testing.T) {
 	svc := newLegacyTestService(t, &fakeEngine{}, withTestRuntime(runtime))
 	defer svc.components.lifecycleApplication.Shutdown()
 	// 装配时已应用运行时投影；工具完成路径再次投影并发布 runtime.changed。
-	if snapshot := svc.components.frontendSnapshot.Snapshot(); len(snapshot.Runtime.TodoItems) != 2 {
+	if snapshot := viewSnapshot(t, svc.components.frontendSnapshot); len(snapshot.Runtime.TodoItems) != 2 {
 		t.Fatalf("assembly must project todo items: %+v", snapshot.Runtime.TodoItems)
 	}
 
 	svc.components.conversationTurn.projection.Start(context.Background(), "todolist_status", "t-1", `{}`)
 	completeToolForTest(svc, "todolist_status", "t-1", `{}`, nil, 0)
-	snapshot := svc.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, svc.components.frontendSnapshot)
 	if len(snapshot.Runtime.TodoItems) != 2 || !snapshot.Runtime.TodoItems[0].Done || snapshot.Runtime.TodoItems[1].Done {
 		t.Fatalf("todo items = %+v", snapshot.Runtime.TodoItems)
 	}

@@ -17,7 +17,7 @@ func TestAppendDeltaDoesNotExposeThoughtContent(t *testing.T) {
 	if err := components.Runtime.Lifecycle.WaitForIdle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, components.Session.Snapshot)
 	content := snapshot.Conversation[len(snapshot.Conversation)-1].Content
 	if content != "answer done" || strings.Contains(content, "think") || strings.Contains(content, "private") {
 		t.Fatalf("visible content = %q", content)

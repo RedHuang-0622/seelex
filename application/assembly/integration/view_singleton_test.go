@@ -14,7 +14,7 @@ func TestViewSingletonMirrorConsistent(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
 
 	// 装配期：两镜像一致。
-	initial := service.components.frontendSnapshot.Snapshot().Session.ID
+	initial := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if got := service.sessions.ActiveID(); got != initial {
 		t.Fatalf("assemble V mirrors diverge: ActiveID=%q Snapshot=%q", got, initial)
 	}
@@ -23,14 +23,14 @@ func TestViewSingletonMirrorConsistent(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatal(err)
 	}
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if draftID == "" {
 		t.Fatal("draft session must hold a pre-assigned ID")
 	}
 	if got := service.sessions.ActiveID(); got != draftID {
 		t.Fatalf("draft V mirrors diverge: ActiveID=%q Snapshot=%q", got, draftID)
 	}
-	if snapshot := service.components.frontendSnapshot.Snapshot(); !snapshot.Session.Draft || snapshot.Session.ID != draftID {
+	if snapshot := viewSnapshot(t, service.components.frontendSnapshot); !snapshot.Session.Draft || snapshot.Session.ID != draftID {
 		t.Fatal("snapshot not draft after BeginNewSession")
 	}
 
@@ -41,7 +41,7 @@ func TestViewSingletonMirrorConsistent(t *testing.T) {
 	if err := service.components.lifecycleApplication.WaitForIdle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	newID := service.components.frontendSnapshot.Snapshot().Session.ID
+	newID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if newID == "" {
 		t.Fatal("materialized session ID is empty")
 	}
@@ -53,7 +53,7 @@ func TestViewSingletonMirrorConsistent(t *testing.T) {
 	if err := service.components.sessionLifecycle.Unload(newID); err != nil {
 		t.Fatal(err)
 	}
-	after := service.components.frontendSnapshot.Snapshot()
+	after := viewSnapshot(t, service.components.frontendSnapshot)
 	if after.Session.ID == "" || after.Session.ID == newID {
 		t.Fatalf("unload active must switch to a fresh draft ID: %+v", after.Session)
 	}
@@ -78,7 +78,7 @@ func TestDraftMaterializeStreamsMirrorToSnapshot(t *testing.T) {
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		snapshot := service.components.frontendSnapshot.Snapshot()
+		snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 		if !snapshot.Chat.Running && len(snapshot.Conversation) > 0 {
 			last := snapshot.Conversation[len(snapshot.Conversation)-1]
 			if last.Role == "assistant" && strings.Contains(last.Content, "hello") {
@@ -87,5 +87,5 @@ func TestDraftMaterializeStreamsMirrorToSnapshot(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatalf("materialized draft streaming not mirrored to Snapshot: %+v", service.components.frontendSnapshot.Snapshot().Conversation)
+	t.Fatalf("materialized draft streaming not mirrored to Snapshot: %+v", viewSnapshot(t, service.components.frontendSnapshot).Conversation)
 }

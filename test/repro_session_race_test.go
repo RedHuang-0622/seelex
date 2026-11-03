@@ -24,7 +24,7 @@ func TestWorkspaceSwitchConcurrentWithBackgroundPersist(t *testing.T) {
 		wg.Add(3)
 		go func() {
 			defer wg.Done()
-			_ = scenario.harness.components.Session.Snapshot.Snapshot()
+			_ = viewSnapshot(t, scenario.harness.components.Session.Snapshot)
 		}()
 		go func() {
 			defer wg.Done()

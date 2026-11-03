@@ -115,7 +115,7 @@ func TestRuntimeMailboxDrainedAndDiscarded(t *testing.T) {
 			t.Fatalf("mailbox content was injected into Engine history: %#v", history)
 		}
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	for _, message := range snapshot.Conversation {
 		if strings.Contains(message.Content, "child conclusion") {
 			t.Fatalf("mailbox content leaked into visible conversation: %#v", snapshot.Conversation)
@@ -180,7 +180,7 @@ func TestChatPublishesSnapshotWithoutUI(t *testing.T) {
 	}
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		snapshot := service.components.frontendSnapshot.Snapshot()
+		snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 		if !snapshot.Chat.Running {
 			if len(snapshot.Conversation) < 2 || snapshot.Conversation[len(snapshot.Conversation)-1].Content != "answer" {
 				t.Fatalf("unexpected conversation: %#v", snapshot.Conversation)
@@ -225,7 +225,7 @@ func TestGracefulShutdownWaitsForQueuedChat(t *testing.T) {
 		t.Fatalf("WaitForIdle returned before queued chat completed: %v", err)
 	default:
 	}
-	if !service.components.frontendSnapshot.Snapshot().Chat.Running {
+	if !viewSnapshot(t, service.components.frontendSnapshot).Chat.Running {
 		t.Fatal("queued chat left an observable idle gap")
 	}
 	close(engine.releaseSecond)
@@ -265,7 +265,7 @@ func TestSessionBackedQueueIsConsumedAtRunChatEnd(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("current turn did not reach persistence")
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Chat.QueuedCount; got != 1 {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Chat.QueuedCount; got != 1 {
 		t.Fatalf("queued count while persistence is draining = %d, want 1", got)
 	}
 	// CurrentTaskResumeRecord 自行加 Core.ViewMu.RLock（"供无锁调用点"），外层
@@ -287,10 +287,10 @@ func TestCancelChatInterruptsContextAwareEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) && !service.components.frontendSnapshot.Snapshot().Chat.Running {
+	for time.Now().Before(deadline) && !viewSnapshot(t, service.components.frontendSnapshot).Chat.Running {
 		time.Sleep(time.Millisecond)
 	}
-	if !service.components.frontendSnapshot.Snapshot().Chat.Running {
+	if !viewSnapshot(t, service.components.frontendSnapshot).Chat.Running {
 		t.Fatal("chat did not start")
 	}
 	cancelled, err := service.components.lifecycleApplication.CancelChat("")
@@ -302,7 +302,7 @@ func TestCancelChatInterruptsContextAwareEngine(t *testing.T) {
 	if err := service.components.lifecycleApplication.WaitForIdle(waitContext); err != nil {
 		t.Fatal(err)
 	}
-	if task := service.components.frontendSnapshot.Snapshot().Task; task == nil || task.Status != assembly.TurnInterrupted {
+	if task := viewSnapshot(t, service.components.frontendSnapshot).Task; task == nil || task.Status != assembly.TurnInterrupted {
 		t.Fatalf("cancelled task = %#v, want interrupted", task)
 	}
 }
@@ -316,10 +316,10 @@ func TestCancelChatWithStaleRequestID(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) && !service.components.frontendSnapshot.Snapshot().Chat.Running {
+	for time.Now().Before(deadline) && !viewSnapshot(t, service.components.frontendSnapshot).Chat.Running {
 		time.Sleep(time.Millisecond)
 	}
-	if !service.components.frontendSnapshot.Snapshot().Chat.Running {
+	if !viewSnapshot(t, service.components.frontendSnapshot).Chat.Running {
 		t.Fatal("chat did not start")
 	}
 	cancelled, err := service.components.lifecycleApplication.CancelChat("request-from-a-previous-turn")

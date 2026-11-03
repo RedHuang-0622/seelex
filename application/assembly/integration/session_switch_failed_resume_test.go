@@ -71,7 +71,7 @@ func TestFailedResumeKeepsViewOnPreviousSessionAndSubmitContinuesIt(t *testing.T
 	if !engine.HasSession(aID) {
 		t.Fatalf("session A not resident after first submit")
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != aID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != aID {
 		t.Fatalf("active before failed resume = %q, want %q", got, aID)
 	}
 
@@ -81,7 +81,7 @@ func TestFailedResumeKeepsViewOnPreviousSessionAndSubmitContinuesIt(t *testing.T
 	}
 
 	// 不变量：ResumeSession 返回错误 ⇒ 视图仍停留在切换前会话 A。
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != aID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != aID {
 		t.Fatalf("RED REPRO: after failed ResumeSession(B) view = %q, want still %q (input would route to B while user sees A)", got, aID)
 	}
 
@@ -90,7 +90,7 @@ func TestFailedResumeKeepsViewOnPreviousSessionAndSubmitContinuesIt(t *testing.T
 		t.Fatalf("submit correction after failed resume: %v", err)
 	}
 	waitForChatCompletion(t, service)
-	snap := service.components.frontendSnapshot.Snapshot()
+	snap := viewSnapshot(t, service.components.frontendSnapshot)
 	if snap.Session.ID != aID {
 		t.Fatalf("active after correction = %q, want %q", snap.Session.ID, aID)
 	}

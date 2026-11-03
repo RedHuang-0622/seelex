@@ -170,7 +170,7 @@ func runTwoRunningViewThirdScenario(t *testing.T, cold bool) {
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 			t.Fatalf("idle after %q: %v\n%s", text, err, allGoroutineStacks())
 		}
-		return harness.components.Session.Snapshot.Snapshot().Session.ID
+		return viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	}
 
 	// 三个会话各自完成一轮快速请求（request #1/#2/#3）→ A/B/C 均已驻留空闲。
@@ -242,7 +242,7 @@ func runTwoRunningViewThirdScenario(t *testing.T, cold bool) {
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("ResumeSession(C) took %v", elapsed)
 	}
-	snap := harness.components.Session.Snapshot.Snapshot()
+	snap := viewSnapshot(t, harness.components.Session.Snapshot)
 	if snap.Session.ID != sessionC {
 		t.Fatalf("after clicking C view = %q, want %q", snap.Session.ID, sessionC)
 	}
@@ -274,7 +274,7 @@ func runTwoRunningViewThirdScenario(t *testing.T, cold bool) {
 				t.Fatalf("wait cold C: %v", ctx.Err())
 			}
 		}
-		snap = harness.components.Session.Snapshot.Snapshot()
+		snap = viewSnapshot(t, harness.components.Session.Snapshot)
 		if snap.Session.ID != sessionC {
 			t.Fatalf("view changed while cold C loaded: %q, want %q", snap.Session.ID, sessionC)
 		}
@@ -321,7 +321,7 @@ func runTwoRunningViewThirdScenario(t *testing.T, cold bool) {
 			t.Fatalf("next switch to %s took %v", sid, elapsed)
 		}
 		if sid == sessionC {
-			if snap := harness.components.Session.Snapshot.Snapshot(); snap.Session.ID != sessionC {
+			if snap := viewSnapshot(t, harness.components.Session.Snapshot); snap.Session.ID != sessionC {
 				t.Fatalf("after switch active = %q, want %q", snap.Session.ID, sessionC)
 			}
 		}
@@ -455,7 +455,7 @@ func TestTwoRunningViewThirdSwitchStress(t *testing.T) {
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 			t.Fatalf("idle after %q: %v\n%s", text, err, allGoroutineStacks())
 		}
-		return harness.components.Session.Snapshot.Snapshot().Session.ID
+		return viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	}
 	sessionA := submitAndIdle(ctx, "seed A")
 	sessionB, err := harness.components.Session.Fork.ForkLatest(sessionA)
@@ -522,7 +522,7 @@ func TestTwoRunningViewThirdSwitchStress(t *testing.T) {
 					switcherErr <- fmt.Errorf("ResumeSession(%s) blocked in stress\n%s", sid, allGoroutineStacks())
 					return
 				}
-				if snap := harness.components.Session.Snapshot.Snapshot(); snap.Session.ID != sid {
+				if snap := viewSnapshot(t, harness.components.Session.Snapshot); snap.Session.ID != sid {
 					switcherErr <- fmt.Errorf("stress view = %q, want %q (A=%s B=%s C=%s)\n%s",
 						snap.Session.ID, sid, sessionA, sessionB, sessionC, allGoroutineStacks())
 					return
@@ -589,7 +589,7 @@ func TestSwitchToIdleThirdBlocksWhileAliasEngineSessionRuns(t *testing.T) {
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 			t.Fatalf("idle after %q: %v\n%s", text, err, allGoroutineStacks())
 		}
-		return harness.components.Session.Snapshot.Snapshot().Session.ID
+		return viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	}
 
 	sessionA := submitAndIdle(ctx, "seed A")
@@ -616,7 +616,7 @@ func TestSwitchToIdleThirdBlocksWhileAliasEngineSessionRuns(t *testing.T) {
 	if err := harness.components.Session.Resume.Resume(sessionA); err != nil {
 		t.Fatalf("cold resume A: %v", err)
 	}
-	if got := harness.components.Session.Snapshot.Snapshot().Session.ID; got != sessionA {
+	if got := viewSnapshot(t, harness.components.Session.Snapshot).Session.ID; got != sessionA {
 		t.Fatalf("after cold resume view = %q, want %q", got, sessionA)
 	}
 
@@ -674,7 +674,7 @@ func TestSwitchToIdleThirdBlocksWhileAliasEngineSessionRuns(t *testing.T) {
 		t.Fatalf("RED REPRO: ResumeSession(C) blocked >2s; it only completed after the switched-away session A finished\n%s", allGoroutineStacks())
 	}
 
-	if snap := harness.components.Session.Snapshot.Snapshot(); snap.Session.ID != sessionC {
+	if snap := viewSnapshot(t, harness.components.Session.Snapshot); snap.Session.ID != sessionC {
 		t.Fatalf("after click C view = %q, want %q", snap.Session.ID, sessionC)
 	}
 	provider.releaseAll()

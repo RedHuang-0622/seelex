@@ -132,7 +132,7 @@ func TestContextBudgetProactivelyCompactsAtHardThreshold(t *testing.T) {
 	service.Core.Snapshot.Chat = model.ChatState{Running: true, RequestID: "task-budget-3"}
 	service.components.tasks.BeginTask("task-budget-3", "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if sessionID == "" {
 		sessionID = service.components.tasks.SessionIDForRequest("task-budget-3")
 	}

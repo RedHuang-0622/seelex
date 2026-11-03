@@ -449,7 +449,11 @@ func (s *teamworkSmoke) persistedItem(ctx context.Context, itemID string) (store
 	if s.planStore == nil || s.keyFor == nil {
 		return storeteamwork.WorkItem{}, false
 	}
-	key, ok := s.keyFor(s.components.Session.Snapshot.Snapshot().Session.ID)
+	viewSession, viewErr := s.components.Session.Snapshot.Snapshot()
+	if viewErr != nil {
+		return storeteamwork.WorkItem{}, false
+	}
+	key, ok := s.keyFor(viewSession.Session.ID)
 	if !ok {
 		return storeteamwork.WorkItem{}, false
 	}
@@ -480,7 +484,7 @@ func (s *teamworkSmoke) startProjectSession(t *testing.T, ctx context.Context) s
 	if err := s.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("WaitForIdle: %v", err)
 	}
-	sessionID := s.components.Session.Snapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, s.components.Session.Snapshot).Session.ID
 	if sessionID == "" {
 		t.Fatal("会话没有物化")
 	}
@@ -524,7 +528,8 @@ func (s *teamworkSmoke) waitUserRow(t *testing.T, needle string) string {
 	t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
-		for _, message := range s.components.Session.Snapshot.Snapshot().Conversation {
+		conversation, _ := s.components.Session.Snapshot.Snapshot()
+		for _, message := range conversation.Conversation {
 			if message.Role == "user" && strings.Contains(message.Content, needle) {
 				return message.Content
 			}
@@ -541,7 +546,8 @@ func (s *teamworkSmoke) waitToolResult(t *testing.T, tool, needle string) string
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		for _, message := range s.components.Session.Snapshot.Snapshot().Conversation {
+		conversation, _ := s.components.Session.Snapshot.Snapshot()
+		for _, message := range conversation.Conversation {
 			if message.Role != "tool" || message.Tool == nil || message.Tool.Name != tool {
 				continue
 			}
@@ -558,7 +564,8 @@ func (s *teamworkSmoke) waitToolResult(t *testing.T, tool, needle string) string
 // toolStatuses 按顺序取某个工具每次调用的状态（success / error）。
 func (s *teamworkSmoke) toolStatuses(name string) []string {
 	statuses := []string{}
-	for _, message := range s.components.Session.Snapshot.Snapshot().Conversation {
+	conversation, _ := s.components.Session.Snapshot.Snapshot()
+	for _, message := range conversation.Conversation {
 		// 一次工具调用在可见会话里有两行（tool 行 + tool_result 行）：只数 tool 行，
 		// 否则每次调用都被数两遍（状态位也就错位了）。
 		if message.Role != "tool" || message.Tool == nil || message.Tool.Name != name {
@@ -581,7 +588,7 @@ func firstLineOf(text string) string {
 // conversationDump 把可见会话逐行摊开（探针失败时的取证：哪一行是谁、工具名与正文）。
 func (s *teamworkSmoke) conversationDump() string {
 	lines := []string{}
-	for index, message := range s.components.Session.Snapshot.Snapshot().Conversation {
+	for index, message := range viewSnapshotQuiet(s.components.Session.Snapshot).Conversation {
 		tool := ""
 		if message.Tool != nil {
 			tool = fmt.Sprintf("tool=%s status=%s result=%q", message.Tool.Name, message.Tool.Status, message.Tool.Result)
@@ -595,7 +602,8 @@ func (s *teamworkSmoke) conversationDump() string {
 // 多次，取"最后一次"会把负路径的证据覆盖掉——本轮冒烟里 team_work 正是这种情形）。
 func (s *teamworkSmoke) toolResultsOf(name string) []string {
 	results := []string{}
-	for _, message := range s.components.Session.Snapshot.Snapshot().Conversation {
+	conversation, _ := s.components.Session.Snapshot.Snapshot()
+	for _, message := range conversation.Conversation {
 		if message.Role != "tool" || message.Tool == nil || message.Tool.Name != name {
 			continue
 		}
@@ -733,7 +741,7 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 	if err := smoke.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("WaitForIdle: %v", err)
 	}
-	sessionID := smoke.components.Session.Snapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, smoke.components.Session.Snapshot).Session.ID
 	smoke.report.add("P0 会话与项目", "session=%s git-root=%s", sessionID, root)
 
 	// ── P2：计划 + 看板投影 ──────────────────────────────────────────

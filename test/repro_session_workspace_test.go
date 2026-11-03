@@ -47,13 +47,13 @@ func startCrossWorkspaceScenario(t *testing.T) (harness fullChainHarness, sessio
 	t.Cleanup(cancel)
 
 	workspaceIDByName := func(name string) string {
-		for _, workspace := range harness.components.Session.Snapshot.Snapshot().Workspaces {
+		for _, workspace := range viewSnapshot(t, harness.components.Session.Snapshot).Workspaces {
 			// 显示名 = root 目录 basename（workspaceDisplayName），按目录名匹配。
 			if workspace.Name == name || filepath.Base(workspace.RootPath) == name {
 				return workspace.ID
 			}
 		}
-		t.Fatalf("workspace %q not found: %#v", name, harness.components.Session.Snapshot.Snapshot().Workspaces)
+		t.Fatalf("workspace %q not found: %#v", name, viewSnapshot(t, harness.components.Session.Snapshot).Workspaces)
 		return ""
 	}
 	if err := harness.components.Workspace.Switch.CreateWorkspace("ws-x", xRoot, ""); err != nil {
@@ -66,7 +66,7 @@ func startCrossWorkspaceScenario(t *testing.T) (harness fullChainHarness, sessio
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	sessionA = harness.components.Session.Snapshot.Snapshot().Session.ID
+	sessionA = viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	// 离开 A 进入草稿：BeginNewSession 会把 A 按自身 workspace（X）落盘。
 	if err := harness.components.Session.DraftEntry.Begin(); err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func startCrossWorkspaceScenario(t *testing.T) (harness fullChainHarness, sessio
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	sessionB = harness.components.Session.Snapshot.Snapshot().Session.ID
+	sessionB = viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	if sessionA == "" || sessionB == "" || sessionA == sessionB {
 		t.Fatalf("sessions A=%q B=%q must be distinct", sessionA, sessionB)
 	}
@@ -108,12 +108,12 @@ func startCrossWorkspaceScenario(t *testing.T) (harness fullChainHarness, sessio
 	}
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		snapshot := harness.components.Session.Snapshot.Snapshot()
+		snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 		if snapshot.Session.ID == sessionB && !snapshot.Chat.Running {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("B did not finish: %+v", harness.components.Session.Snapshot.Snapshot().Chat)
+			t.Fatalf("B did not finish: %+v", viewSnapshot(t, harness.components.Session.Snapshot).Chat)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -151,7 +151,7 @@ func TestBackgroundPersistUsesSessionWorkspaceKey(t *testing.T) {
 // 仍是 Y）。
 func TestBackgroundPersistDoesNotMutateWriteScope(t *testing.T) {
 	harness, _, _, _, wsY, _ := startCrossWorkspaceScenario(t)
-	snapshot := harness.components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 	if snapshot.CurrentWorkspace == nil || snapshot.CurrentWorkspace.ID != wsY {
 		t.Fatalf("write scope after background persist = %#v, want %q", snapshot.CurrentWorkspace, wsY)
 	}
@@ -174,8 +174,8 @@ func TestForkDoesNotShiftOtherSessionPersistKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if harness.components.Session.Snapshot.Snapshot().CurrentWorkspace == nil || harness.components.Session.Snapshot.Snapshot().CurrentWorkspace.ID != wsY {
-		t.Fatalf("fork shifted write scope: %#v", harness.components.Session.Snapshot.Snapshot().CurrentWorkspace)
+	if viewSnapshot(t, harness.components.Session.Snapshot).CurrentWorkspace == nil || viewSnapshot(t, harness.components.Session.Snapshot).CurrentWorkspace.ID != wsY {
+		t.Fatalf("fork shifted write scope: %#v", viewSnapshot(t, harness.components.Session.Snapshot).CurrentWorkspace)
 	}
 	// fork 子会话写自身 workspace（Y），不写 X。
 	childRecord, ok := loadStoredRecord(t, st, wsY, child)

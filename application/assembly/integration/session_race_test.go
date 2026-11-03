@@ -30,7 +30,7 @@ func TestSnapshotBumpConcurrentWithRunChatTail(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_ = service.components.frontendSnapshot.Snapshot()
+			_ = viewSnapshot(t, service.components.frontendSnapshot)
 		}()
 		go func() {
 			defer wg.Done()

@@ -79,7 +79,7 @@ func TestCurrentSessionNameUsesFirstQuestion(t *testing.T) {
 	if err := service.components.submission.Submit(context.Background(), "  first live question  "); err != nil {
 		t.Fatal(err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.Name; got != "first live question" {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.Name; got != "first live question" {
 		t.Fatalf("current session name = %q", got)
 	}
 	if err := service.components.lifecycleApplication.WaitForIdle(context.Background()); err != nil {
@@ -142,7 +142,7 @@ func TestBeginNewSessionIsLazyAndFirstQuestionMaterializesIt(t *testing.T) {
 	if startsBeforeSubmit != 0 || !clearedForDraft {
 		t.Fatalf("draft engine state: starts=%d cleared=%v", startsBeforeSubmit, clearedForDraft)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if !snapshot.Session.Draft || snapshot.Session.ID == "" || snapshot.Session.Name != "新会话" {
 		t.Fatalf("draft session = %+v", snapshot.Session)
 	}
@@ -159,7 +159,7 @@ func TestBeginNewSessionIsLazyAndFirstQuestionMaterializesIt(t *testing.T) {
 	if err := service.components.submission.Submit(context.Background(), "first lazy question"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot = service.components.frontendSnapshot.Snapshot()
+	snapshot = viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.Session.Draft || snapshot.Session.ID != draftID || snapshot.Session.Name != "first lazy question" {
 		t.Fatalf("materialized session = %+v", snapshot.Session)
 	}
@@ -189,7 +189,7 @@ func TestLazySessionInheritsProjectOnlyWhenMaterialized(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatal(err)
 	}
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if draftID == "" {
 		t.Fatal("draft session must hold a pre-assigned session ID")
 	}
@@ -235,7 +235,7 @@ func TestCreateWorkspacesPublishesCatalogWithoutBindingCurrentSession(t *testing
 	if len(result.Workspaces) != 1 {
 		t.Fatalf("created workspaces = %d, want 1", len(result.Workspaces))
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if len(snapshot.Workspaces) != 1 || snapshot.Workspaces[0].Name != "alpha" {
 		t.Fatalf("snapshot workspace catalog was not refreshed: %+v", snapshot.Workspaces)
 	}
@@ -258,7 +258,7 @@ func TestInitialLazySessionIsDraftAndFirstSubmitMaterializes(t *testing.T) {
 
 	// Startup with a lazy engine must present an unmaterialized draft so the
 	// first submission creates a real session under the pre-assigned draft ID.
-	initial := service.components.frontendSnapshot.Snapshot()
+	initial := viewSnapshot(t, service.components.frontendSnapshot)
 	if !initial.Session.Draft || initial.Session.ID == "" {
 		t.Fatalf("initial lazy session = %+v, want Draft=true with pre-assigned ID", initial.Session)
 	}
@@ -267,7 +267,7 @@ func TestInitialLazySessionIsDraftAndFirstSubmitMaterializes(t *testing.T) {
 	if err := service.components.submission.Submit(context.Background(), "first question"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.Session.Draft || snapshot.Session.ID != draftID {
 		t.Fatalf("materialized session = %+v", snapshot.Session)
 	}
@@ -344,7 +344,7 @@ func TestNewTaskSessionIsTrulyUnbound(t *testing.T) {
 	if err := service.components.submission.Submit(context.Background(), "/new"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.CurrentWorkspace != nil {
 		t.Fatalf("/new must clear project binding: %+v", snapshot.CurrentWorkspace)
 	}
@@ -364,7 +364,7 @@ func TestNewTaskSessionIsTrulyUnbound(t *testing.T) {
 	if err := service.components.submission.Submit(context.Background(), "first unbound question"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot = service.components.frontendSnapshot.Snapshot()
+	snapshot = viewSnapshot(t, service.components.frontendSnapshot)
 	if got := workspaces.bindings[draftID]; got != "" {
 		t.Fatalf("materialized task session must stay unbound: %v", workspaces.bindings)
 	}
@@ -406,7 +406,7 @@ func TestWorkspaceSessionBindsDraftBeforeMaterialization(t *testing.T) {
 	if err := service.components.workspace.BindWorkspace("project-1"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if !snapshot.Session.Draft || snapshot.Session.ID == "" {
 		t.Fatalf("workspace session must stay a draft with pre-assigned ID: %+v", snapshot.Session)
 	}
@@ -420,7 +420,7 @@ func TestWorkspaceSessionBindsDraftBeforeMaterialization(t *testing.T) {
 	if err := service.components.submission.Submit(context.Background(), "first project question"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot = service.components.frontendSnapshot.Snapshot()
+	snapshot = viewSnapshot(t, service.components.frontendSnapshot)
 	if workspaces.bindings[draftID] != "project-1" || sessions.Workspace() != "project-1" {
 		t.Fatalf("materialized workspace session did not bind: bindings=%v sessionStore=%q", workspaces.bindings, sessions.Workspace())
 	}
@@ -567,8 +567,8 @@ func TestLoadMoreHistoryUsesResumedSessionWorkspace(t *testing.T) {
 	if err := service.components.conversationHistoryQuery.LoadMoreHistory(50); err != nil {
 		t.Fatal(err)
 	}
-	if sessions.LoadedWorkspace() != "project-1" || service.components.frontendSnapshot.Snapshot().HistoryOffset != 0 {
-		t.Fatalf("history range workspace=%q offset=%d", sessions.LoadedWorkspace(), service.components.frontendSnapshot.Snapshot().HistoryOffset)
+	if sessions.LoadedWorkspace() != "project-1" || viewSnapshot(t, service.components.frontendSnapshot).HistoryOffset != 0 {
+		t.Fatalf("history range workspace=%q offset=%d", sessions.LoadedWorkspace(), viewSnapshot(t, service.components.frontendSnapshot).HistoryOffset)
 	}
 }
 
@@ -589,7 +589,7 @@ func TestSwitchProjectStartsIndependentSessionWhenHistoryExists(t *testing.T) {
 	if err := service.components.workspace.BindWorkspace("project-2"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.Session.ID != "session-new" || snapshot.CurrentWorkspace == nil || snapshot.CurrentWorkspace.ID != "project-2" {
 		t.Fatalf("switched snapshot=%+v workspace=%+v", snapshot.Session, snapshot.CurrentWorkspace)
 	}
@@ -630,7 +630,7 @@ func TestSnapshotDoesNotReadBlockedSessionCatalog(t *testing.T) {
 		t.Fatal("catalog worker did not start")
 	}
 	for index := 0; index < 10; index++ {
-		_ = service.components.frontendSnapshot.Snapshot()
+		_ = viewSnapshot(t, service.components.frontendSnapshot)
 	}
 	if calls := sessions.calls.Load(); calls != 1 {
 		t.Fatalf("Snapshot invoked SessionPort.List %d times while catalog was blocked", calls)
@@ -680,7 +680,7 @@ func TestBeginNewSessionKeepsGlobalWorkTable(t *testing.T) {
 	if got := runtime.TaskSnapshot(); len(got) != 1 {
 		t.Fatalf("global work table must keep prior rows on new session: %+v", got)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Runtime.WorkTable; len(got) != 1 {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.WorkTable; len(got) != 1 {
 		t.Fatalf("snapshot worktable must show the global ledger on new session: %+v", got)
 	}
 }
@@ -702,7 +702,7 @@ func TestResumedChatPersistsToSelectedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(2 * time.Second)
-	for service.components.frontendSnapshot.Snapshot().Chat.Running && time.Now().Before(deadline) {
+	for viewSnapshot(t, service.components.frontendSnapshot).Chat.Running && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
 	sessions.mu.Lock()
@@ -722,7 +722,7 @@ func TestLoadMoreHistoryAssignsStableMessageIDs(t *testing.T) {
 	if err := service.components.conversationHistoryQuery.LoadMoreHistory(1); err != nil {
 		t.Fatal(err)
 	}
-	conversation := service.components.frontendSnapshot.Snapshot().Conversation
+	conversation := viewSnapshot(t, service.components.frontendSnapshot).Conversation
 	if len(conversation) == 0 || conversation[0].ID == "" {
 		t.Fatalf("loaded history message has no stable ID: %#v", conversation)
 	}
@@ -736,7 +736,7 @@ func TestResumeCommandOpensSessionInteraction(t *testing.T) {
 	if err := service.components.submission.Submit(context.Background(), "/resume"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.Interaction == nil || snapshot.Interaction.Kind != "session" {
 		t.Fatalf("resume should open a session interaction: %#v", snapshot.Interaction)
 	}

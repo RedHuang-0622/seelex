@@ -121,7 +121,7 @@ func TestColdLoadKeepsToolWheelNarration(t *testing.T) {
 	if err := restored.components.sessionResume.Resume(sessionID); err != nil {
 		t.Fatalf("cold resume: %v", err)
 	}
-	visible := visibleContents(restored.components.frontendSnapshot.Snapshot())
+	visible := visibleContents(viewSnapshot(t, restored.components.frontendSnapshot))
 	found := false
 	for _, content := range visible {
 		if strings.TrimSpace(content) == narration {

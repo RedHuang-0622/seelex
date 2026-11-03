@@ -107,7 +107,7 @@ func TestNestedTeammateToolCallDoesNotBlockHistorySwitch(t *testing.T) {
 	if err := smoke.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("WaitForIdle 主会话: %v", err)
 	}
-	mainSessionID := smoke.components.Session.Snapshot.Snapshot().Session.ID
+	mainSessionID := viewSnapshot(t, smoke.components.Session.Snapshot).Session.ID
 	if mainSessionID == "" {
 		t.Fatal("主会话没有物化")
 	}
@@ -122,7 +122,7 @@ func TestNestedTeammateToolCallDoesNotBlockHistorySwitch(t *testing.T) {
 	if err := smoke.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("WaitForIdle 历史会话: %v", err)
 	}
-	historySessionID := smoke.components.Session.Snapshot.Snapshot().Session.ID
+	historySessionID := viewSnapshot(t, smoke.components.Session.Snapshot).Session.ID
 	if historySessionID == "" || historySessionID == mainSessionID {
 		t.Fatalf("历史会话没有独立物化：main=%q history=%q", mainSessionID, historySessionID)
 	}
@@ -177,7 +177,7 @@ func TestNestedTeammateToolCallDoesNotBlockHistorySwitch(t *testing.T) {
 		// GUI 的 refresh()：切换 RPC 之后紧接着拉一次权威快照，用户看到的"卡住"
 		// 包含这一枪，所以计时必须把它算进去。
 		snapshotStarted := time.Now()
-		_ = smoke.components.Session.Snapshot.Snapshot()
+		_ = viewSnapshot(t, smoke.components.Session.Snapshot)
 		snapshotElapsed := time.Since(snapshotStarted)
 		samples = append(samples, switchSample{label: label, elapsed: elapsed, snapshot: snapshotElapsed})
 		if total := elapsed + snapshotElapsed; total > nestedSwitchBudget {
@@ -185,7 +185,7 @@ func TestNestedTeammateToolCallDoesNotBlockHistorySwitch(t *testing.T) {
 				"\n嵌套会话是否正卡着锁？goroutine 现场：\n%s",
 				label, total, elapsed, snapshotElapsed, nestedSwitchBudget, allGoroutineStacks())
 		}
-		if got := smoke.components.Session.Snapshot.Snapshot().Session.ID; got != target {
+		if got := viewSnapshot(t, smoke.components.Session.Snapshot).Session.ID; got != target {
 			t.Fatalf("切%s之后视图 = %q，want %q（切换没有落到目标会话上）", label, got, target)
 		}
 		return nil

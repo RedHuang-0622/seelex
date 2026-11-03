@@ -95,7 +95,7 @@ func (service *Service) closeInteraction(id string) {
 }
 
 func (service *Service) sessionInteraction() *model.Interaction {
-	sessions := service.components.frontendSnapshot.Snapshot().Sessions
+	sessions := viewSnapshot(service.components.frontendSnapshot).Sessions
 	choices := make([]switching.SessionChoice, 0, len(sessions))
 	for _, session := range sessions {
 		choice := switching.SessionChoice{

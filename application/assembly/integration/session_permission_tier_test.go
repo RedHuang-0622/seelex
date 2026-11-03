@@ -31,7 +31,7 @@ func projectedFullAccess(t *testing.T, service *legacyTestService, sessionID str
 // 自己的档位，切换/新建后互不覆盖；未选择会话回退进程默认档位。
 func TestPermissionTierOwnershipPerSession(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
-	sessionA := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	effective, err := service.components.policyApplication.SetPermissionTier(dto.PermissionTierAuto)
 	if err != nil {
@@ -55,7 +55,7 @@ func TestPermissionTierOwnershipPerSession(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if unit := service.sessions.Unit(draftID); unit == nil {
 		t.Fatal("draft unit missing")
 	} else if _, ok := unit.PermissionTier(); ok {
@@ -74,14 +74,14 @@ func TestPermissionTierOwnershipPerSession(t *testing.T) {
 // 经 CurrentPermissionTier 注入），并携带档位目录供前端渲染列表。
 func TestPermissionTierProjectionPerSession(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
-	sessionA := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if _, err := service.components.policyApplication.SetPermissionTier(dto.PermissionTierEdit); err != nil {
 		t.Fatalf("SetPermissionTier(edit): %v", err)
 	}
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	projectionA := service.components.view.CollectRuntimeProjectionFor(context.Background(), sessionA)
 	if projectionA.Runtime.PermissionTier != dto.PermissionTierEdit {
@@ -99,7 +99,7 @@ func TestPermissionTierProjectionPerSession(t *testing.T) {
 // TestSetPermissionTierRejectsUnknown：非法档位 id 报错且**不改变**当前档位。
 func TestSetPermissionTierRejectsUnknown(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
-	sessionA := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if _, err := service.components.policyApplication.SetPermissionTier(dto.PermissionTierFull); err != nil {
 		t.Fatalf("SetPermissionTier(full): %v", err)
 	}
@@ -115,7 +115,7 @@ func TestSetPermissionTierRejectsUnknown(t *testing.T) {
 // false ⇔ manual），且投影同步 full_access 派生位。
 func TestSetFullAccessCompatMapsToTier(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
-	sessionA := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	if enabled, err := service.components.policyApplication.SetFullAccess(true); err != nil || !enabled {
 		t.Fatal("SetFullAccess(true) 应返回 true（full 档生效）")

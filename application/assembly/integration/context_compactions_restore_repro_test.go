@@ -51,7 +51,7 @@ func compactedSessionStore(t *testing.T) (*archiveSessions, string, model.Contex
 	first.Core.Snapshot.Chat = model.ChatState{Running: true, RequestID: restartCompactionRequestID}
 	first.components.tasks.BeginTask(restartCompactionRequestID, "inspect", "high", nil, model.TaskCheckpoint{})
 	first.ViewMu.Unlock()
-	sessionID := first.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, first.components.frontendSnapshot).Session.ID
 	if sessionID == "" {
 		sessionID = first.components.tasks.SessionIDForRequest(restartCompactionRequestID)
 	}

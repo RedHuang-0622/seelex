@@ -131,12 +131,12 @@ func TestPrefixChainRetainFloorLiveSmoke(t *testing.T) {
 			t.Fatalf("%s：提交失败: %v", stage, err)
 		}
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(turnCtx); err != nil {
-			snapshot := harness.components.Session.Snapshot.Snapshot()
+			snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 			t.Fatalf("%s：真实回合未回到 idle（%v）：running=%v error=%q 对话=%s",
 				stage, err, snapshot.Chat.Running, snapshot.Chat.Error,
 				describeConversationTail(snapshot.Conversation, 4))
 		}
-		snapshot := harness.components.Session.Snapshot.Snapshot()
+		snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 		if snapshot.Chat.Error != "" {
 			t.Fatalf("%s：真实回合失败: %s", stage, snapshot.Chat.Error)
 		}

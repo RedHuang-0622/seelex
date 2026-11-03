@@ -23,7 +23,7 @@ func TestHotMountKeepsStepReasoningInVisibleWindow(t *testing.T) {
 	service := newTestService(t, engine)
 	components := assembly.ComponentsFor(service)
 
-	sessionID := components.Session.Snapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, components.Session.Snapshot).Session.ID
 	engine.ReplaceHistory(sessionID, []contract.EngineMessage{
 		{Role: "user", Content: "看看项目"},
 		{Role: "assistant", ReasoningContent: "先列目录", ToolCalls: []contract.EngineToolCall{{ID: "call-1", Name: "read", Arguments: `{}`}}},
@@ -47,7 +47,7 @@ func TestHotMountKeepsStepReasoningInVisibleWindow(t *testing.T) {
 	components.Conversation.Stream.AttachLatestReasoning(sessionID, "request-1")
 
 	// 热挂载不重建正文：前端拿到的就是这条可见窗口（mirror 进 Snapshot）。
-	snapshot := components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, components.Session.Snapshot)
 	want := []string{"先列目录", "再看文件", "综合结果"}
 	got := make([]string, 0, len(want))
 	for _, message := range snapshot.Conversation {

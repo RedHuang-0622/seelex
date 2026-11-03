@@ -48,7 +48,7 @@ func TestCompactionFailureLeavesContextAndStackUntouched(t *testing.T) {
 	service.components.tasks.BeginTask("task-nosummary", "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
 	appendIndexRounds(t, service, "task-nosummary")
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	subscription, err := service.components.view.SubscribeSession(sessionID, 256)
 	if err != nil {

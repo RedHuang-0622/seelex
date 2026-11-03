@@ -27,10 +27,10 @@ func TestLoadMoreHistoryIncrementalStepKeepsAnchorRow(t *testing.T) {
 	defer withHistoryWindow(8)()
 
 	service, _ := openLongSession(t, 8, 40)
-	assertRange(t, "cold tail window", service.components.frontendSnapshot.Snapshot(), 32, 8)
+	assertRange(t, "cold tail window", viewSnapshot(t, service.components.frontendSnapshot), 32, 8)
 
 	// 前端记下的锚点 = 视口顶部那条消息 = 窗口首行。
-	anchor := visibleContents(service.components.frontendSnapshot.Snapshot())[0]
+	anchor := visibleContents(viewSnapshot(t, service.components.frontendSnapshot))[0]
 	if anchor != "durable-32" {
 		t.Fatalf("anchor row = %q, want durable-32", anchor)
 	}
@@ -38,7 +38,7 @@ func TestLoadMoreHistoryIncrementalStepKeepsAnchorRow(t *testing.T) {
 	if err := service.components.conversationHistoryQuery.LoadMoreHistory(2); err != nil {
 		t.Fatalf("load more history (incremental): %v", err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	assertRange(t, "incremental step back", snapshot, 30, 8)
 
 	visible := visibleContents(snapshot)
@@ -62,7 +62,7 @@ func TestLoadMoreHistoryFullPageDropsEveryOldRow(t *testing.T) {
 
 	service, _ := openLongSession(t, 8, 40)
 	before := map[string]bool{}
-	for _, content := range visibleContents(service.components.frontendSnapshot.Snapshot()) {
+	for _, content := range visibleContents(viewSnapshot(t, service.components.frontendSnapshot)) {
 		before[content] = true
 	}
 
@@ -70,7 +70,7 @@ func TestLoadMoreHistoryFullPageDropsEveryOldRow(t *testing.T) {
 	if err := service.components.conversationHistoryQuery.LoadMoreHistory(0); err != nil {
 		t.Fatalf("load more history (full page): %v", err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	assertRange(t, "full page back", snapshot, 24, 8)
 
 	for _, content := range visibleContents(snapshot) {

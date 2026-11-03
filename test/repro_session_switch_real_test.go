@@ -128,7 +128,7 @@ func TestRealSwitchWhileChattingRepro(t *testing.T) {
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("first turn did not idle: %v\n%s", err, allGoroutineStacks())
 	}
-	sessionA := harness.components.Session.Snapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	if sessionA == "" {
 		t.Fatal("session A not materialized")
 	}
@@ -158,7 +158,7 @@ func TestRealSwitchWhileChattingRepro(t *testing.T) {
 	if err := waitReal(t, resumeDone, "ResumeSession(B) while A running (real runtime)"); err != nil {
 		t.Fatalf("ResumeSession(B) = %v", err)
 	}
-	if active := harness.components.Session.Snapshot.Snapshot().Session.ID; active != sessionB {
+	if active := viewSnapshot(t, harness.components.Session.Snapshot).Session.ID; active != sessionB {
 		t.Fatalf("active = %q, want %q", active, sessionB)
 	}
 
@@ -206,7 +206,7 @@ func TestRealBeginNewWhileChattingRepro(t *testing.T) {
 	if err := waitReal(t, newDone, "BeginNewSession while A running (real runtime)"); err != nil {
 		t.Fatalf("BeginNewSession = %v (want nil: draft allowed while running)", err)
 	}
-	draft := harness.components.Session.Snapshot.Snapshot()
+	draft := viewSnapshot(t, harness.components.Session.Snapshot)
 	if !draft.Session.Draft || draft.Session.ID == "" {
 		t.Fatalf("expected draft while A running, got %+v", draft.Session)
 	}
@@ -242,7 +242,7 @@ func TestRealNewSessionDraftRetainedOnSwitchRepro(t *testing.T) {
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	sessionA := harness.components.Session.Snapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	sessionB, err := harness.components.Session.Fork.ForkLatest(sessionA)
 	if err != nil {
 		t.Fatalf("fork: %v", err)
@@ -255,7 +255,7 @@ func TestRealNewSessionDraftRetainedOnSwitchRepro(t *testing.T) {
 	if err := harness.components.Session.DraftEntry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
-	draft := harness.components.Session.Snapshot.Snapshot()
+	draft := viewSnapshot(t, harness.components.Session.Snapshot)
 	if !draft.Session.Draft || draft.Session.ID == "" {
 		t.Fatalf("expected draft session, got %+v", draft.Session)
 	}
@@ -268,7 +268,7 @@ func TestRealNewSessionDraftRetainedOnSwitchRepro(t *testing.T) {
 	if err := harness.components.Session.Resume.Resume(sessionB); err != nil {
 		t.Fatalf("resume B: %v", err)
 	}
-	after := harness.components.Session.Snapshot.Snapshot()
+	after := viewSnapshot(t, harness.components.Session.Snapshot)
 	if after.Session.ID != sessionB || after.Session.Draft {
 		t.Fatalf("after switch: session = %+v, want B (draft gone)", after.Session)
 	}
@@ -289,7 +289,7 @@ func TestRealNewSessionDraftRetainedOnSwitchRepro(t *testing.T) {
 	if err := harness.components.Session.DraftEntry.Begin(); err != nil {
 		t.Fatalf("restore draft: %v", err)
 	}
-	restored := harness.components.Session.Snapshot.Snapshot()
+	restored := viewSnapshot(t, harness.components.Session.Snapshot)
 	if !restored.Session.Draft || restored.Session.ID != draftID {
 		t.Fatalf("restored draft = %+v", restored.Session)
 	}

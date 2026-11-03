@@ -29,8 +29,8 @@ func TestVisibleMessageSeqIsScopedPerSession(t *testing.T) {
 	// 会话 A：跑两轮，把它的派号推到 message-2 以上。
 	submitAndIdle("A first")
 	submitAndIdle("A second")
-	sessionA := components.Session.Snapshot.Snapshot().Session.ID
-	conversationA := components.Session.Snapshot.Snapshot().Conversation
+	sessionA := viewSnapshot(t, components.Session.Snapshot).Session.ID
+	conversationA := viewSnapshot(t, components.Session.Snapshot).Conversation
 	if len(conversationA) == 0 {
 		t.Fatal("session A conversation is empty")
 	}
@@ -44,7 +44,7 @@ func TestVisibleMessageSeqIsScopedPerSession(t *testing.T) {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
 	submitAndIdle("B first")
-	snapshotB := components.Session.Snapshot.Snapshot()
+	snapshotB := viewSnapshot(t, components.Session.Snapshot)
 	if sessionB := snapshotB.Session.ID; sessionB == sessionA || sessionB == "" {
 		t.Fatalf("新建会话 ID = %q，期望一个不同于 A(%q) 的会话", sessionB, sessionA)
 	}

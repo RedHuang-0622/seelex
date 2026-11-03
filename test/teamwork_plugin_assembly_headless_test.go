@@ -92,7 +92,7 @@ func TestTeamworkPluginAssemblyHeadlessSmoke(t *testing.T) {
 	if err := smoke.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("A1 WaitForIdle: %v", err)
 	}
-	sessionID := smoke.components.Session.Snapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, smoke.components.Session.Snapshot).Session.ID
 	if sessionID == "" {
 		t.Fatal("会话没有物化")
 	}

@@ -34,7 +34,7 @@ func TestBeginNewSessionClearsPreviousSessionContextFacts(t *testing.T) {
 	if records := compactionRecords(service, sessionID); len(records) == 0 {
 		t.Fatal("前置条件不成立：会话 A 没有压缩记录")
 	}
-	sessionA := service.components.frontendSnapshot.Snapshot()
+	sessionA := viewSnapshot(t, service.components.frontendSnapshot)
 	if sessionA.Task == nil || len(sessionA.Task.ContextCompactions) == 0 {
 		t.Fatalf("前置条件不成立：会话 A 的快照任务面没有压缩记录：%+v", sessionA.Task)
 	}
@@ -45,7 +45,7 @@ func TestBeginNewSessionClearsPreviousSessionContextFacts(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
-	draft := service.components.frontendSnapshot.Snapshot()
+	draft := viewSnapshot(t, service.components.frontendSnapshot)
 	if draft.Session.ID == sessionA.Session.ID || draft.Session.ID == "" {
 		t.Fatalf("新建会话 ID = %q，期望一个不同于 A(%q) 的草稿会话", draft.Session.ID, sessionA.Session.ID)
 	}

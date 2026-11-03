@@ -126,7 +126,7 @@ func TestSessionArchivePreservesVisibleHistoryPlanAndReadCache(t *testing.T) {
 	if err := restored.components.sessionResume.Resume("session-a"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := restored.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, restored.components.frontendSnapshot)
 	if snapshot.Session.Name != "Keep this title" || len(snapshot.Conversation) != 2 || snapshot.Conversation[1].Content != "Inspect the repository" {
 		t.Fatalf("restored snapshot = %#v", snapshot)
 	}
@@ -188,7 +188,7 @@ func TestResumeSessionDropsMetadataOnlyCheckpointAndUsesDurableConversation(t *t
 	if err := service.components.sessionResume.Resume(sessionID); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	for _, message := range snapshot.Conversation {
 		if strings.HasPrefix(message.Content, context_runtime.TaskContextCheckpointPrefix) {
 			t.Fatalf("internal checkpoint leaked into visible conversation: %#v", snapshot.Conversation)
@@ -408,7 +408,7 @@ func TestResumeSessionUsesRecordWhenProviderHistoryIsUnavailable(t *testing.T) {
 	if err := service.components.sessionResume.Resume("session-record-only"); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.Session.ID != "session-record-only" || snapshot.Session.Name != "Saved title" || len(snapshot.Conversation) != 2 || snapshot.Conversation[1].Content != "Saved response" {
 		t.Fatalf("resumed snapshot = %#v", snapshot)
 	}
@@ -576,7 +576,7 @@ func TestProviderRepairNoteNeverBecomesVisibleAssistantText(t *testing.T) {
 	}})
 	service.ViewMu.Unlock()
 
-	conversation := service.components.frontendSnapshot.Snapshot().Conversation
+	conversation := viewSnapshot(t, service.components.frontendSnapshot).Conversation
 	if len(conversation) != 1 || conversation[0].Tool == nil || conversation[0].Content != "" {
 		t.Fatalf("visible conversation = %#v", conversation)
 	}

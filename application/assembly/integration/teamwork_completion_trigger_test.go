@@ -135,7 +135,7 @@ func TestTeamworkCompletionTriggersOncePerHandle(t *testing.T) {
 	runtime.teamworkEvents <- struct{}{}
 	time.Sleep(200 * time.Millisecond)
 	rounds := 0
-	for _, message := range service.components.frontendSnapshot.Snapshot().Conversation {
+	for _, message := range viewSnapshot(t, service.components.frontendSnapshot).Conversation {
 		if message.Role == "user" && strings.Contains(message.Content, "ab12") {
 			rounds++
 		}

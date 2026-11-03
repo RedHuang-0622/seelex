@@ -81,7 +81,7 @@ func TestMergeTaskRecordsStampsSecondarySession(t *testing.T) {
 // 正在运行的行——子代理任务每状态迁移都发增量，最易撞上。
 func TestTaskChangedIncrementCarriesOwningSession(t *testing.T) {
 	service := newTestService(t, &fakeEngine{})
-	sessionID := ComponentsFor(service).Session.Snapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, ComponentsFor(service).Session.Snapshot).Session.ID
 	if sessionID == "" {
 		t.Fatal("view session has no ID")
 	}

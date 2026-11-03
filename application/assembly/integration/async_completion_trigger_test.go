@@ -69,7 +69,7 @@ func waitForTriggeredTurn(t *testing.T, service *legacyTestService, needle strin
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		for _, message := range service.components.frontendSnapshot.Snapshot().Conversation {
+		for _, message := range viewSnapshot(t, service.components.frontendSnapshot).Conversation {
 			if message.Role == "user" && strings.Contains(message.Content, needle) {
 				return message.Content
 			}
@@ -87,7 +87,7 @@ func waitForTriggeredTurn(t *testing.T, service *legacyTestService, needle strin
 func assertNoTurn(t *testing.T, service *legacyTestService, needle string) {
 	t.Helper()
 	time.Sleep(200 * time.Millisecond)
-	for _, message := range service.components.frontendSnapshot.Snapshot().Conversation {
+	for _, message := range viewSnapshot(t, service.components.frontendSnapshot).Conversation {
 		if strings.Contains(message.Content, needle) {
 			t.Fatalf("不该触发的作业把回合起起来了：%q", message.Content)
 		}
@@ -203,7 +203,7 @@ func TestAsyncCompletionTriggersOncePerHandle(t *testing.T) {
 	runtime.asyncEvents <- struct{}{}
 	time.Sleep(200 * time.Millisecond)
 	rounds := 0
-	for _, message := range service.components.frontendSnapshot.Snapshot().Conversation {
+	for _, message := range viewSnapshot(t, service.components.frontendSnapshot).Conversation {
 		if message.Role == "user" && strings.Contains(message.Content, "a12") {
 			rounds++
 		}

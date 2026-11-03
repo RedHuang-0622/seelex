@@ -146,7 +146,7 @@ func TestPluginSwitchPreservesEffort(t *testing.T) {
 	if got := service.effortManager.Current(); got != "max" {
 		t.Fatalf("effort after plugin switch = %q, want max (插件切换不得重置强度)", got)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Runtime.Effort; got != "max" {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.Effort; got != "max" {
 		t.Fatalf("snapshot runtime effort after plugin switch = %q, want max", got)
 	}
 	if prompt := service.promptStack.Render(); !strings.Contains(prompt, `<effort name="max">`) {

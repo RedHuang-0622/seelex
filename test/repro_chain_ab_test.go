@@ -61,7 +61,7 @@ func runChainSwitchScenario(t *testing.T) chainABResult {
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	sessionA := harness.components.Session.Snapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	if sessionA == "" {
 		t.Fatal("session A not materialized")
 	}
@@ -70,8 +70,8 @@ func runChainSwitchScenario(t *testing.T) chainABResult {
 	if err != nil {
 		t.Fatalf("fork B: %v", err)
 	}
-	if harness.components.Session.Snapshot.Snapshot().Session.ID != sessionB {
-		t.Fatalf("active after fork = %q, want B", harness.components.Session.Snapshot.Snapshot().Session.ID)
+	if viewSnapshot(t, harness.components.Session.Snapshot).Session.ID != sessionB {
+		t.Fatalf("active after fork = %q, want B", viewSnapshot(t, harness.components.Session.Snapshot).Session.ID)
 	}
 	// 切回 A，发起长任务（provider 第二请求阻塞 → A 运行中）。
 	if err := harness.components.Session.Resume.Resume(sessionA); err != nil {
@@ -94,7 +94,7 @@ func runChainSwitchScenario(t *testing.T) chainABResult {
 	}
 	bDone := time.Now().Add(20 * time.Second)
 	for {
-		snapshot := harness.components.Session.Snapshot.Snapshot()
+		snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 		if snapshot.Session.ID == sessionB && !snapshot.Chat.Running {
 			break
 		}
@@ -110,8 +110,8 @@ func runChainSwitchScenario(t *testing.T) chainABResult {
 		t.Fatalf("resume running A: %v", err)
 	}
 	hotAttachMS := time.Since(hotStart).Milliseconds()
-	if harness.components.Session.Snapshot.Snapshot().Session.ID != sessionA {
-		t.Fatalf("active after hot attach = %q, want A", harness.components.Session.Snapshot.Snapshot().Session.ID)
+	if viewSnapshot(t, harness.components.Session.Snapshot).Session.ID != sessionA {
+		t.Fatalf("active after hot attach = %q, want A", viewSnapshot(t, harness.components.Session.Snapshot).Session.ID)
 	}
 	// 释放 A → 收敛。
 	close(provider.releaseSecond)
@@ -120,7 +120,7 @@ func runChainSwitchScenario(t *testing.T) chainABResult {
 	}
 
 	// 收集结果。
-	snapshot := harness.components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 	fingerprint, ordinals := drainChainFingerprint(t, sub)
 	result := chainABResult{
 		activeID:     snapshot.Session.ID,

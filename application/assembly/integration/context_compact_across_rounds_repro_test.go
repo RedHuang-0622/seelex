@@ -37,7 +37,7 @@ import (
 func TestReproCompactionRecordSurvivesNextRoundAfterColdMaintenance(t *testing.T) {
 	runtime := runtimeWithContextLimits{fakeRuntime: &fakeRuntime{}, window: 200_000, output: 8_192}
 	service := newLegacyTestService(t, &fakeEngine{}, withTestRuntime(runtime))
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	appendWindowRounds(t, service, "task-cold-repro", 2, 400)
 
 	// 1. 冷加载会话的显式压缩（与 TestCompactWithoutEpochKeepsExecutionFacesClean 同一入口）。
@@ -99,7 +99,7 @@ func TestReproCompactionRecordSurvivesNextRoundAfterColdMaintenance(t *testing.T
 func TestReproContextFactsSurviveCompletedTurnBoundary(t *testing.T) {
 	runtime := runtimeWithContextLimits{fakeRuntime: &fakeRuntime{}, window: 200_000, output: 8_192}
 	service := newLegacyTestService(t, &fakeEngine{}, withTestRuntime(runtime))
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	appendWindowRounds(t, service, "task-completed-repro", 2, 400)
 
 	if _, err := service.components.contextCompactionApplication.CompactContextNow(task_context.WithSessionID(context.Background(), sessionID)); err != nil {

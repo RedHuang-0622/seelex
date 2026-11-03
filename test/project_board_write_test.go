@@ -70,15 +70,17 @@ func TestProjectBoardWriteEndToEndFromTodoTool(t *testing.T) {
 	if err := harness.components.Session.DraftEntry.Begin(); err != nil {
 		t.Fatalf("新建会话: %v", err)
 	}
-	draftSession := harness.components.Session.Snapshot.Snapshot().Session.ID
+	draftSnapshot := viewSnapshot(t, harness.components.Session.Snapshot)
+	draftSession := draftSnapshot.Session.ID
 	workspaceID := ""
-	for _, item := range harness.components.Session.Snapshot.Snapshot().Workspaces {
+	allWorkspaces := viewSnapshot(t, harness.components.Session.Snapshot)
+	for _, item := range allWorkspaces.Workspaces {
 		if item.RootPath == projectRoot {
 			workspaceID = item.ID
 		}
 	}
 	if workspaceID == "" {
-		t.Fatalf("工作区没进快照：%+v", harness.components.Session.Snapshot.Snapshot().Workspaces)
+		t.Fatalf("工作区没进快照：%+v", allWorkspaces.Workspaces)
 	}
 	if err := harness.components.Workspace.Switch.BindWorkspace(workspaceID); err != nil {
 		t.Fatalf("绑定工作区: %v", err)
@@ -94,7 +96,7 @@ func TestProjectBoardWriteEndToEndFromTodoTool(t *testing.T) {
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("wait idle: %v", err)
 	}
-	snapshot := harness.components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 	if snapshot.Chat.Error != "" {
 		t.Fatalf("回合失败: %s", snapshot.Chat.Error)
 	}

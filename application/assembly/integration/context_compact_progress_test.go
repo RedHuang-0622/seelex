@@ -415,7 +415,7 @@ func TestCompactProgressTerminatesOnAssemblyError(t *testing.T) {
 func TestNoProgressEventsWithoutFold(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
 	defer service.components.lifecycleApplication.Shutdown()
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	subscription, err := service.components.view.SubscribeSession(sessionID, 256)
 	if err != nil {
 		t.Fatalf("SubscribeSession: %v", err)
@@ -445,7 +445,7 @@ func TestMaintenanceCompactEmitsOrderedProgressGates(t *testing.T) {
 	runtime := runtimeWithContextLimits{fakeRuntime: &fakeRuntime{}, window: 200_000, output: 8_192}
 	service := newLegacyTestService(t, &fakeEngine{}, withTestRuntime(runtime))
 	defer service.components.lifecycleApplication.Shutdown()
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	// 冷加载：只装载材料，不开回合（也就没有执行纪元）。
 	appendWindowRounds(t, service, "task-cold-progress", 4, 2_000)
 

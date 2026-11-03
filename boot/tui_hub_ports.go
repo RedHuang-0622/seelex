@@ -102,7 +102,7 @@ type TUIHub struct {
 // 子代理读面（`SubagentList`）不在 `tuiHubPorts` 的老清单里，但它是同一个类型
 // 交出的第七个端口，一并钉住：少实现一个方法就编译不过，而不是等用户按到 Alt+S。
 type tuiHubPorts interface {
-	Snapshot() protocol.Snapshot
+	Snapshot() (protocol.Snapshot, error)
 	Subscribe(buffer int) event.Subscription
 	SubscribeSession(sessionID string, buffer int) (event.Subscription, error)
 	Submit(ctx context.Context, text string) error
@@ -230,20 +230,22 @@ func activityOf(summary port.SessionSummary) time.Time {
 
 // Snapshot 读会话的最新一页（`session.snapshot`），与已翻到的历史拼成窗口。
 //
-// 失败时返回**上一帧**而不是零值快照：零值会让整块对话区瞬间清空（"内容丢了"
-// 看起来像数据被删），而真相只是一次读失败——原因留在 `Err()`。
-func (h *TUIHub) Snapshot() protocol.Snapshot {
+// 失败时**两件事一起做**（D21）：把上一帧一起交回去、并把 error 往上报。上一帧是
+// 为了不让整块对话区瞬间清空（"内容丢了"看起来像数据被删，而真相只是一次读失败）；
+// error 是为了让"刷新失败"与"刷新成功"不再长得一模一样——沿用上一帧是调用方的
+// 决定（`tui.readSnapshot` 会停帧并在状态行写原因），不是这里替它决定。
+func (h *TUIHub) Snapshot() (protocol.Snapshot, error) {
 	if err := h.refresh(context.Background()); err != nil {
 		h.mu.Lock()
 		h.lastErr = err
 		last := h.last
 		h.mu.Unlock()
 		h.logf("✗ session.snapshot 失败（保留上一帧 %d 行）: %v", len(last.Conversation), err)
-		return last
+		return last, fmt.Errorf("session.snapshot 失败: %w", err)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.last
+	return h.last, nil
 }
 
 func (h *TUIHub) refresh(ctx context.Context) error {

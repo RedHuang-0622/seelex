@@ -70,7 +70,7 @@ func TestServicePlanSyncExposesDAGDependencies(t *testing.T) {
 	ComponentsFor(service).Execution.WorkTable.RefreshFromSources()
 
 	byID := map[string]model.WorkItem{}
-	for _, row := range ComponentsFor(service).Session.Snapshot.Snapshot().Runtime.WorkTable {
+	for _, row := range viewSnapshot(t, ComponentsFor(service).Session.Snapshot).Runtime.WorkTable {
 		byID[row.ID] = row
 	}
 	if len(byID) != 3 {
@@ -88,7 +88,7 @@ func TestServicePlanSyncExposesDAGDependencies(t *testing.T) {
 // 必须与整表同源补齐依赖，否则前端按增量更新该行时会把「依赖」列擦成空。
 func TestTaskChangedIncrementCarriesPlanDependencies(t *testing.T) {
 	service := newTestService(t, &fakeEngine{})
-	sessionID := ComponentsFor(service).Session.Snapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, ComponentsFor(service).Session.Snapshot).Session.ID
 	service.Core.Snapshot.Runtime.Plan = &model.PlanState{
 		Status: model.PlanRunning,
 		Nodes: []model.PlanNode{
