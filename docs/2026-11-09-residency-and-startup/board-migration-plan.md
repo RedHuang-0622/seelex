@@ -533,3 +533,58 @@ application/hub/server/     只剩 transport：帧编解码、监听、写超时
 3. `Chat` 没有幂等键（`turn.on` / `interaction.answer` 都有 `client_msg_id`）。
 4. `Queue` 按投影下标寻址、回执不带 revision（owner 内部 `BumpRevision` + `PublishSnapshot`）。
 5. `HistorySearch` 的 `limit` 与 `dto.SearchResult` 的 token 预算口径未定。
+
+### 9.6 M4 交付事实（2026-11-04）
+
+| 工作项 | 提交 | 交付的是什么 |
+|---|---|---|
+| `wi-m4-rest-faces` | `efdab308` | 六面十格台账（`driver/hubclient/rest_faces.go`）：`online 1 / mono_only 4 / edge 5`；19 个方法名逐条钉在真管道上（18 个"必须不存在"+ 1 个"必须存在"）；4 条变异各打在不同判据上 |
+| `wi-m4-product` | `eb71a504` / `b8a35df2` | `scripts/release.sh`（只打包，复用 `build-dev.sh`）、`scripts/start.sh`、`boot/diagnose.go` 的 `[ok]/[MISSING]/[DEGRADED]/[UNVERIFIED]` 清单、`quickstart.md` |
+| `wi-m4-quota-ui` | `083212a6` | 装配端口 · 请求额度面板：真有来源的只有两处（`AccountDetails.base_url`、仅 DeepSeek 有的 `AccountBalance`），其余五类逐条标"未接线"并写清为什么 |
+
+**`--diagnose` 的一条硬事实**：它的清单与 `boot/driverPortGrades` 同源，不是另抄一份说明文字；三种"板不在"给三条不同下一步。
+
+**`--board-only` 的真实语义**（W7 实测后改的）：起板 + 跑一次诊断 + **脚本退出时按 EXIT trap 停板**。不存在"只留板、脚本退掉"这个模式——`quickstart.md` 之前写"板留着继续跑"是错的，已改。
+
+### 9.7 M5 · W7 首次运行闭环代跑结论（D24）
+
+判据：安装 → 配 accounts → 跑通一个真实任务，30 分钟内。
+
+- **端到端 5 分钟**（含两处缺陷定位与一次改码重编）；正路约 1 分钟。
+- **真实回合 2 次**（各 <1s，未重试烧额度），事件链 `turn.started → item.delta×5~7 → turn.completed` 与板日志 `host.append ok` 对齐。
+- 完整步骤见 `w7-run-report.md`。
+
+**代跑当场挖出的三个真缺陷**（都是"文档/产物说有、真跑却没有"那一类）：
+
+1. `26cdd223` — `DeriveInstallID` 没有先转绝对路径：按文档用 `--state-dir .\state` 起板、诊断用绝对路径连，会派生出两个 `install_id` → `HUB_MISMATCH`「认错板子」、清单九格全 `UNVERIFIED`。
+2. `36d2f620` — `boot.HubHostLauncher` 全仓零调用点：发布出来的 `seelex-hub` 对冷会话 `turn.on` 一律回 `HOST_UNREACHABLE`。这条不跑真链路根本发现不了。
+3. **未修** — 会话行不落盘：`metadata/message.json` 恒 `total_rows:0`、`session.snapshot` 回 `rows:[]`，真实回合在界面上看不见。线索：该文件 `updated_at` 恰等于 `turn.completed` → 写了一次空表。已单列 `wi-m5-session-rows`。
+
+**split 证据分档（照实，不合并成一句"已通"）**：
+
+- 成立：三进程同时在场（hub / sessiond / 驱动连接）；回合在宿主进程执行（板日志 `[hub] 唤醒：session=… reason=turn.on`）；读面走 `host.invoke`；TUI 驱动形态 `observer.register kind=tui → synced → session.list → session.snapshot`。
+- **未成立**：`-topology=split` 仍被 `boot/frontend.go:38`、`boot/app.go:128` 的 `splitNotWired` 显式拒绝；真实回合的发送方是 `debug rpc`（`kind=debug`）而不是 TUI 前端；TUI 空板时没有"新建会话"入口。
+
+**由此更正 W8 的尺寸**：不是"删三个开关"，而是两步——①让 split 真能起来（前端进程与板分居，前端只经驱动端口读写），验收用 W7 那句没成立的判据"关掉前端不影响会话"；②split 通了之后才删 `SEELEX_TUI_HUB` / `tuiLocalDependencies` / `-topology=mono`。
+
+### 9.8 计划口径更正（三轮复核累计）
+
+| 计划里写的 | 代码/实测是 | 处置 |
+|---|---|---|
+| §4 M2 行"`DriverPorts` 7→28+" | 本批做不到也不该做：`hubclient` 今天只实现 43 格里的 9 格，其余 34 格缺的是协议面 | 台账门禁已把这个缺口变成会红的判据，W4 每接一个方法就逼同批补字段+分级+调用方 |
+| §3 `sessionunit` 的 `session.{fork,delete,archive,meta}` | 这四个方法契约里没有、板 handler 表里也没有 | 端口头部对照表已改成"板上没有、mono 专有、要接先给板补方法" |
+| §3 `sshunit` 6 条方法 | 代码 `SessionSSH` 只有 3 个方法 | 端口注释已按代码现状写，plan §3 这格以代码为准 |
+| §3 account 7 / goal 2 / media 4 / ssh 6 | 代码实测 account 5 / goal 2 / media 3 / ssh 3（换算关系已写进端口注释） | 同上 |
+| §4 M3 行"policy/workspace 面接入"、"conversation 面接入" | 实际交付是**入账 + 判据**（契约里确实一条方法都没有，处置正确） | 本表即更正：别读成"已接" |
+| §4 M4 行"其余 unit 面接入" | 同上：十格里只有 1 格 online，其余是 mono_only / edge 入账 | 同上 |
+
+### 9.9 遗留清单（按"谁来接"分）
+
+1. **W4 之前必须拍板的五处端口形状变更**（§9.5）——一条都还没做。
+2. **`server/` 收窄还剩五处**：`lease.go`(576) / `hostlink.go`(480) / `lru_rpc.go`(424) / `board_shutdown.go` / `sweep_timer.go`，搬它们要先拆 `conn`/写帧的窄接口（属改结构）。
+3. **`Supervisor.Boot` 今天零调用方**，调用点在 W8 的 split 启动路径。
+4. **board 三格读面**（`tool_record.board` / `SessionLive` / `SessionPage`）推到 W8 前再补，接线时那条"三格必须零条方法"的钉子必须翻转。
+5. **发布包里 `seelex-hub.exe` 仍是旧行为**（`36d2f620` 之后需重新 release），安装目录里那份已换新、`SHA256SUMS` 因此失配。
+6. **两个时序脆点待空载复验**：`TestNestedTeammateToolCallDoesNotBlockHistorySwitch`（`nestedSwitchBudget=500ms` 写死的耗时预算）、`TestSessiondHostRunsTurnAndPushesContinuousTimeline`。
+7. **`frontend_gui.go` 的 `guiResidency()` 失败只打 stderr**（§4 缺口 2），归 W8。
+8. **TUI 空板没有"新建会话"入口**，端到端发回合要等它补齐。
