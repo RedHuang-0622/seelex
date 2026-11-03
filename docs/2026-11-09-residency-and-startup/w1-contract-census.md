@@ -214,3 +214,58 @@
 
 所以 79 个方法不能一口吃下：先把不撞宿主端口的 4 格落地（`bb5d0f16`），
 余下 75 个的推进口径待拍板（WORK-PLAN §2 的 D 台账会记这一条）。
+## 8. A / B 口径的实测样板（2026-11-03，policyunit 两格）
+
+**目的**：给"79 个方法补 ctx 怎么落"提供**读数**，不是论证。采样范围取 `driver/port/policy.go`
+的 `Switches.SetPermissionTier` 与 `Switches.SwitchEffort` 两格（都已有 `error`、都缺 `ctx`），
+owner = `application/policy.SwitchApplication`。两版都实测到各自能到的最远处，然后**全部回退**
+（本文件只是读数，不落代码）。
+
+### 8.1 A 版（计划原文：owner 也补 ctx）
+
+改动按"剥洋葱"逐层浮现，`go build` 每次都只报**当前第一层**：
+
+| 层 | 改到的文件 |
+|---|---|
+| 1 | `driver/port/policy.go`、`application/policy/switch.go` |
+| 2 | `application/assembly/command.go`、`application/assembly/service_assembler_applications.go`、`tui/tui.go` |
+| 3 | `gui/bridge.go`、`headless/dependencies.go`（**第二份同形声明** `PermissionTierSwitcher`）、`headless/headless.go` |
+| 4 | `e2e/scenario/harness.go` |
+| 测试面（vet） | `application/policy/switch_external_test.go`、`tui/queue_edit_test.go`、`tui/tui_test.go`、`gui/dependencies_test.go`、`gui/bridge_test.go`、`application/assembly/integration/` 下 6 个（`service_effort_wire`、`service_interaction_guard`、`service_knobs`、`service_knobs_smoke`、`session_effort`、`session_permission_tier` ×2、`legacy_service`） |
+
+**2 个方法 ≈ 8 个生产文件 + 约 12 个测试文件 ≈ 20 个**，且未跑到绿（继续修只会更多）。
+按 75 个方法线性外推 ≈ **7–10 文件/方法**，总量 500+ 文件——比最初估的 200+ 还高一档。
+
+两处**只能造一个空 ctx**（这就是"装饰形参"的证据）：
+- `tui/tui.go:218`、`:336`：Bubble Tea 的更新函数没有 `ctx`；
+- `headless/headless.go:311`：命令行入口同样没有请求域。
+
+### 8.2 B 版（boot 侧纯形状适配器）
+
+| 文件 | 性质 |
+|---|---|
+| `driver/port/policy.go` | 契约面加 `ctx`（A/B 都要） |
+| `boot/mono_policy_adapter.go`（新增，9 行转发） | 形状对齐，`ctx` 明确丢弃 |
+| `boot/frontend_gui.go` | mono 绑定改走适配器 |
+| `gui/bridge.go` | 2 处改 `bridge.requestContext()`（A/B 都要） |
+| `tui/tui.go` | 2 处 `context.Background()`（A/B 都要） |
+| `gui/bridge_test.go`、`gui/dependencies_test.go`、`tui/tui_test.go`、`tui/queue_edit_test.go` | 测试假实现（A/B 都要）；`gui/dependencies_test.go` 另需一份**测试内同构适配器**（测试包不能 import boot） |
+
+**9 个文件，且跑到全绿**：`go build -tags "gui desktop production" ./...`=0、`go vet`（同 tags）=0、
+`go test ./gui/ ./tui/ ./application/policy/`=0。
+`application/assembly/**`、`headless/**`、`e2e/**`、`application/policy/switch.go` **一行未动**。
+
+### 8.3 两版的差在哪（一句话）
+
+**共同成本**（不是选项差异）：port 声明 + 前端的 ctx 供给 + 测试假实现——B 里面已经占 6/9。
+**差异成本**：A 还要把 `ctx` 灌进 owner、`application/assembly` 的内部调用面、`headless` 的
+第二份窄接口、`e2e` harness，以及十来个直接调 owner 的测试；B 用一个 9 行适配器把这些全省掉。
+
+### 8.4 建议与代价
+
+选 **B**：契约面（跨进程形状）唯一且带 `ctx`；引擎面与宿主端口不因"本地没有取消源"而多出
+永不读的形参；适配器零判据、W8 split 转缺省之后整文件删除。代价是**多一层显式转发**，
+并被 `boot` 的注释与（建议补的）AST 门禁钉住"只许一行转发"。
+
+选 **A** 的理由也成立（想一处声明、不引入适配层），但要用"引擎 API 永久带上装饰形参 +
+500+ 文件 diff"换。
