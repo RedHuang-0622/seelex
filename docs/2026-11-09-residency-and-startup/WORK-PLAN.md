@@ -33,7 +33,7 @@
 | **D3** | **实现不搬**：`assembly.Components` 留在 sessiond；hub 只持「路由 + 板侧状态」 | 搬实现会让 hub 变引擎并与 sessiond 各持一份状态 | plan §8.1 |
 | **D4** | 契约源：**范围取 gui 的 105 方法，形状取 `driver/port` 的跨进程版**（ctx + error） | 79/105 个方法不带 ctx，进程内形状不能直接当跨进程契约 | plan §8.2 |
 | **D5** | **领域 unit 分层**：`accountunit`/`sessionunit`/`policyunit`…；`boardunit` 只持有 + 路由 + 在册/租约/收尾，**不含任何领域判据** | 杜绝上帝模块；号池与会话不得同住一个 unit | plan §0.2 / §2 |
-| **D6** | `application/hub/server/` **收窄为纯 transport**（帧编解码/监听/写超时/平台 IO） | 现状 50+ 文件平铺，领域与传输混住 | plan §2.2 |
+- ✅ **`application/hub/server/` 收窄（分两步）**：(1) 分层判据 `test/hub_server_transport_test.go`（只许 import contract/* 与 application/hub）——实测 25 个文件本来就合规；(2) `sessionunit` 分包（`cfd16d4d` + 合并 `fb687f23`）把会话驻留/恢复的领域侧搬进 `application/hub/units/sessionunit/`，`server/` 留门面。余下 unit（turnunit/policyunit/goalunit…）按同一形状续做。
 | **D7** | **关键/边缘分级**：关键模块失败 → 返回错误 + 明确"不能运行"；边缘模块 → 兜底 + **上报原因**。unit 边界与分级是两个维度，同一 unit 内混合时必须分别暴露接口 | 现状 `DriverPorts.Complete()` 把 6 端口全当关键，与边缘兜底冲突 | plan §4 |
 | **D8** | **不撤回任何已提交工作**（逐项判定过：P1 `driver/port` 作模板被吸收、P2/P3 全部正交保留） | 需要的是合并 + 扩容，不是撤回重做 | plan §8.4 |
 | **D9** | **subagent = 父进程内协程**（语义是"本地工具调用"）；**teammate = 独立 `sessiond --role=subsession` 进程**（日后可能是 dot 或其他节点） | 两者产品语义不同：subagent 不需要独活/可寻址/独立时间线 | plan §10.1 |
@@ -115,6 +115,8 @@
 按 plan §3 的 unit 归属表落 26–30 条方法，DTO 直接别名 `contract/protocol` / `contract/dto`；**并入 HANDOFF 阶段 2/3 的方法**（`host.subsession.spawned/exited` 载荷扩字段、子代理读面）。同批更新 `hub_test.go` 计数、`read_test.go` 拒绝样本、兼容矩阵、`version.go` 版本史。
 
 ### W6 · 抽共享执行核
+- ✅ **W6 交付（`b5bd6828`，合并 `46b0336c`）**：`backend/multiagent/round` 提供 `RunRound(ctx, Ports, Request) Record`；两处调用点改走它——subagent 侧 `backend/tool/node/agent_node.go:167`（父进程内直连）、role/teammate 侧 `backend/engine/assemble/runtime_role_turn.go:369`（`Ports.Open` 注入引擎）。差异只在 `Ports.Open`，这是 D9/D10 判据的落点。判据：`./backend/multiagent/...` 与 `./backend/engine/assemble/...` 全绿。
+- 📌 **W6 遗留**：`RunRound` 的 `Record` 目前只覆盖"一次完整回合"，teammate 的进程事件流分支由 `Ports.Open` 表达，尚无独立场景用例——下一步补一条"同一 `RunRound` 在两种宿主形态下都产出等价 Record"的跨形态判据。
 
 `RunRound(Scene + Member + Task) → Record` 一层、两处调用：subagent 在父进程内跑（`LiveDispatcher` 直连）；teammate 在独立进程里跑（`LiveDispatcher` 换事件流）。宿主选择按 D10 判据。
 
