@@ -118,6 +118,15 @@
 
 `RunRound(Scene + Member + Task) → Record` 一层、两处调用：subagent 在父进程内跑（`LiveDispatcher` 直连）；teammate 在独立进程里跑（`LiveDispatcher` 换事件流）。宿主选择按 D10 判据。
 
+> **✅ 已交付**（2026-11-04）。开工前先实测了两条路径的回合循环，**结论与计划的措辞有出入，按实测落地**：
+>
+> - **两处原始调用点**：subagent = `backend/tool/node/agent_node.go` 的 `AgentNode.Run`（`ChatStream` 在旧 164 行；`RecordNodeAssistant` 就是分片落点）；teammate = `backend/engine/assemble/runtime_role_turn.go` 的 `runRoleRound`（`ChatStream` 在旧 368 行；`spec.OnDelta` 是分片落点）。**第三条**也实测到了但没动：teammate 的子进程形态在**子**进程里跑的不是 `runRoleRound`，而是 `boot/sessiond.go` 的 `runHandedTurn` → `SessiondHost.RunDeliveredTurn`（`Turn.RunTurn`）——那是"板→宿主"的回合协议（hub 事件），不是本项要收敛的执行核，且落在 `boot/`（本轮禁改区）。
+> - **真重复的那一层**：不是"怎么装配执行面"（subagent 走 PromptBlocks/SceneScope，teammate 走权限主体/插件装配/项目根绑定——两边差得远，一行都没搬），而是**一轮回合本身的协议**：一轮恰好一条记录、正文分片在跑的过程中扇出、跑挂也带已产出的正文、执行面取不到/不支持本轮要求时显式失败。
+> - **落地**：`backend/multiagent/round`（只 `import backend/workunit`）——`RunRound(ctx, Ports, Request{Scene, Member{Role, SystemPrompt}, Task{Input, FreshContext}}) Record`。两侧差异只有两个注入端口：`Ports.Open`（会话从哪来）与 `Ports.Deltas`（分片落点：父进程内直连 `LiveDispatcher.RecordAssistant` / 过边界后由宿主投进分发器）。
+> - **Record 的落点刻意不做端口**：两处落点语义本来就不同（subagent = 完成节点记录一格；teammate = running 先写、终态后补的两阶段单元记录 + 作业输出文件）。共用的只有 Record 的形状与不变量。
+> - 判据：`go build`/`go vet` 两种标签各 exit=0；`go test ./backend/... ./application/... ./test/ -count=1 -timeout 900s` exit=0；新增 `round` 单测钉"一轮一条 Record"与"分片在两种宿主形态下都到达订阅者"。
+> - 依赖账：`contract/architecture_test.go` 的边预算新增三条（`assemble→round`、`node→round`、`round→workunit`），各带理由；未新增任何包外依赖。
+
 ### W7 · A1 首次运行闭环
 
 安装 → 配 accounts → 跑通一个真实任务，**30 分钟内**（roadmap 阶段 0 验收标准）。这是三域架构的唯一实测验收。

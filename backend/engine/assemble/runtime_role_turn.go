@@ -55,9 +55,11 @@ import (
 
 	"github.com/RedHuang-0622/seelex/backend/engine/obs"
 	"github.com/RedHuang-0622/seelex/backend/multiagent/agentsession"
+	"github.com/RedHuang-0622/seelex/backend/multiagent/round"
 	teamdomain "github.com/RedHuang-0622/seelex/backend/multiagent/team"
 	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
+	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
@@ -357,16 +359,26 @@ func (r *Runtime) runRoleRound(ctx context.Context, spec roleRoundSpec) (string,
 	// state.mu 发布、engine 在发布前写入，因此是安全的只读。
 	engine := handle.engine
 	handle.roundGate.Lock()
-	// 系统提示按轮重设：技能目录随装配集合变，而引擎的 prompt 是建会话那一刻
-	// 定死的（同值重设幂等；空集时不改动任何字节）。
-	engine.SetSystemPrompt(spec.SystemPrompt)
+	// 句柄上的"这一轮那一份提示"是**观察面读数**（实时会话面板读它），与引擎里那份
+	// 分开记：共享核负责引擎，句柄负责播报。
 	handle.setSystemPrompt(spec.SystemPrompt)
-	if spec.FreshContext {
-		// 隔离由构造保证：本轮的上下文完全由 spec.Input 自带（见 roleRoundSpec.FreshContext）。
-		engine.ClearHistory()
-	}
-	output, err := engine.ChatStream(turnCtx, spec.Input, spec.OnDelta)
+	// 这一轮由**共享执行核**跑（`backend/multiagent/round`）：与子代理那条路同一份
+	// 回合协议，差别只落在注入的端口上——这里的执行面是**已经开好的**角色会话引擎，
+	// 系统提示按轮重设、`FreshContext` 时清历史这两件由核统一做（顺序即语义：
+	// 先定提示、再定上下文、最后跑）。
+	record := round.RunRound(turnCtx, round.Ports{
+		Open:   func(context.Context, round.Request) (round.Engine, error) { return engine, nil },
+		Deltas: spec.OnDelta,
+	}, round.Request{
+		Scene: workunit.Scene{
+			Kind: workunit.KindTeammate, NodeID: roleSessionID,
+			SessionID: strings.TrimSpace(spec.MainSessionID), WorkItem: spec.WorkItemID,
+		},
+		Member: round.Member{Role: roleName, SystemPrompt: spec.SystemPrompt},
+		Task:   round.Task{Input: spec.Input, FreshContext: spec.FreshContext},
+	})
 	handle.roundGate.Unlock()
+	output, err := record.Output, record.Err
 	if toolFailureRun != nil && toolFailureRun.tracker.Stopped() {
 		err = toolFailureRun.tracker.Error()
 	}

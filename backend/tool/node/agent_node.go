@@ -22,6 +22,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/provider"
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/snapshot"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
+	"github.com/RedHuang-0622/seelex/backend/multiagent/round"
 	"github.com/RedHuang-0622/seelex/backend/tool/worktree"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -132,7 +133,8 @@ func (n *AgentNode) Run(ctx context.Context, _ *workplanTypes.WorkflowContext) (
 		return "", fmt.Errorf("agent node %q: agent factory is not configured", n.ID())
 	}
 	agent := factory.NewAgent(n.input.Input)
-	if sess, ok := agent.(*frameworkSession.Session); ok {
+	sess, isFrameworkSession := agent.(*frameworkSession.Session)
+	if isFrameworkSession {
 		sess.SetMaxLoops(n.deps.NodeBudget(n.input).MaxLoops)
 		n.deps.RegisterNodeSession(seetelemetry.SessionIDFromContext(ctx), n.ID(), sess, n.input.Input)
 		defer n.deps.UnregisterNodeSession(n.ID())
@@ -153,23 +155,25 @@ func (n *AgentNode) Run(ctx context.Context, _ *workplanTypes.WorkflowContext) (
 			})
 		}
 	}
-	// G7 正文增量内容源：节点 Session 是 frameworkSession.Session（AgentNode
-	// 注册面已断言），其 ChatStream 与 Chat 等价（chat.go: Chat = Run(...,nil)，
-	// ChatStream = Run(...,onChunk)），只是把流式正文分片交给 onChunk——这里
-	// 经 Deps.RecordNodeAssistant 投进 node 实时面（见 runtime_live.go），
-	// GUI 详情不再需要 2s 轮询拉会话记录。非框架 Agent（测试桩）回退 Chat。
-	var result string
-	var err error
-	if sess, ok := agent.(*frameworkSession.Session); ok && n.deps.RecordNodeAssistant != nil {
-		result, err = sess.ChatStream(ctx, n.input.Input, func(delta string) {
-			if delta == "" {
-				return
-			}
-			n.deps.RecordNodeAssistant(n.ID(), delta)
-		})
-	} else {
-		result, err = agent.Chat(ctx, n.input.Input)
-	}
+	// 这一轮由**共享执行核**跑（`backend/multiagent/round`）：子代理与 teammate 的
+	// 回合协议是同一件事（一轮恰好一条记录、分片在跑的过程中扇出、跑挂也带原文），
+	// 差别只落在注入的端口上——这里的分片落点是**进程内直连**的节点实时面。
+	//
+	// 两种 agent 形态都保留：节点 Session 是 frameworkSession.Session（注册面已断言），
+	// 其 ChatStream 与 Chat 等价（chat.go: Chat = Run(...,nil)，ChatStream = Run(...,onChunk)），
+	// 只是把流式正文分片交给 onChunk——经 Deps.RecordNodeAssistant 投进 node 实时面
+	// （见 runtime_live.go），GUI 详情不再需要 2s 轮询拉会话记录；而非框架 Agent
+	// （测试桩）只有 Chat，回退到它。
+	record := round.RunRound(ctx, round.Ports{
+		Open: func(context.Context, round.Request) (round.Engine, error) {
+			return nodeRoundEngine{agent: agent, stream: n.streamFor(sess, isFrameworkSession)}, nil
+		},
+		Deltas: n.assistantDeltas(),
+	}, round.Request{
+		Scene: workunit.Scene{Kind: workunit.KindSubagent, NodeID: n.ID()},
+		Task:  round.Task{Input: n.input.Input},
+	})
+	result, err := record.Output, record.Err
 	n.deps.CompleteSubagentNode(n.ID(), result, err)
 	// merge-back 不因 Chat 失败/超时而跳过：子代理在超时前可能已积累
 	// Findings/Decisions（长时间静置场景），整块丢弃会造成"子代理跑完
@@ -234,6 +238,45 @@ func withWorktreeMergeBlockedNotice(result string, finishErr error) string {
 		return strings.TrimSpace(notice)
 	}
 	return result + notice
+}
+
+// nodeRoundEngine 把节点执行的两种 agent 形态折成共享执行核要的那一面
+// （`round.Engine`：跑一轮 + 交正文分片）。
+//
+// 它**不**实现 SetSystemPrompt：节点会话的系统提示是装配期给的
+// （`Deps.NodePromptBlocks` + SessionComponents），回合里改一次就是把装配结果覆盖成
+// 第二份事实。共享核只在调用方给了提示时才要求这一格，所以这里"没有"就是"没有"——
+// 给一个空的 SetSystemPrompt 反而会把错装配掩盖成成功。
+type nodeRoundEngine struct {
+	agent frameworknode.Agent
+	// stream 非空 = 这一轮按流式跑（分片有落点）；空 = 走 agent.Chat（不产分片）。
+	stream *frameworkSession.Session
+}
+
+func (e nodeRoundEngine) ChatStream(ctx context.Context, input string, onChunk func(string)) (string, error) {
+	if e.stream != nil {
+		return e.stream.ChatStream(ctx, input, onChunk)
+	}
+	return e.agent.Chat(ctx, input)
+}
+
+// streamFor 选出这一轮的流式执行面：框架 Session **且** 分片有落点时才流式。
+//
+// 两个条件缺一不可：没有落点时 ChatStream 与 Chat 逐字节同效（框架定义），而少那一格
+// 判断会让"没装配实时面"的运行多走一条不必要的分片回调路径。
+func (n *AgentNode) streamFor(sess *frameworkSession.Session, isFrameworkSession bool) *frameworkSession.Session {
+	if !isFrameworkSession || n.deps.RecordNodeAssistant == nil {
+		return nil
+	}
+	return sess
+}
+
+// assistantDeltas 是这一轮正文分片的落点（未装配 = nil = 不扇出）。
+func (n *AgentNode) assistantDeltas() func(delta string) {
+	if n.deps.RecordNodeAssistant == nil {
+		return nil
+	}
+	return func(delta string) { n.deps.RecordNodeAssistant(n.ID(), delta) }
 }
 
 // mergeBack 把子代理会话的结构化上下文（Findings/Decisions/Constraints/
