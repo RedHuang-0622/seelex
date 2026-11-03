@@ -532,14 +532,35 @@ func (w *WorktreeManager) beginNamedStrict(nodeID string) (*NodeWorktree, error)
 }
 
 // rootFor 解析会话键对应的项目根：优先按会话，未绑定/未装配回落进程默认根。
+//
+// **第二级回退**（2026-11-03 事故后补）：会话根可能根本不是 git 仓库——实测形状是
+// 会话根解析到 GUI 的 dev 打包目录（`G:/Program/seelex-gui-dev`，既没有 `.git`，
+// 也不在任何仓库工作树里），于是 `isGitRepository` 判死，**该会话的全部派活一起**
+// 报 `worktree_not_git_repository`（worktree 建不出来 → teammate 只能挤主工作区，
+// 并行能力整体失效）。拿一个非仓库路径去建现场永远不可能成功，退到进程默认根是
+// 严格更好的选择；两级都不是仓库时返回**原始会话根**，让上层报错带上真正被拒的
+// 那个路径（诊断靠这一格——旧错误只说"不是 git 仓库"，不说哪个目录）。
 func (w *WorktreeManager) rootFor(sessionKey string) string {
-	if w == nil || w.deps.RootFor == nil {
-		return w.deps.Root()
+	if w == nil {
+		return ""
 	}
-	if root := strings.TrimSpace(w.deps.RootFor(strings.TrimSpace(sessionKey))); root != "" {
-		return root
+	primary := ""
+	if w.deps.RootFor != nil {
+		primary = strings.TrimSpace(w.deps.RootFor(strings.TrimSpace(sessionKey)))
 	}
-	return w.deps.Root()
+	if primary == "" && w.deps.Root != nil {
+		primary = strings.TrimSpace(w.deps.Root())
+	}
+	if primary == "" || w.isGitRepository(primary) {
+		return primary
+	}
+	if w.deps.Root != nil {
+		fallback := strings.TrimSpace(w.deps.Root())
+		if fallback != "" && filepath.Clean(fallback) != filepath.Clean(primary) && w.isGitRepository(fallback) {
+			return fallback
+		}
+	}
+	return primary
 }
 
 // knownRoots 返回 Prune 要逐根扫的全部会话根：deps 报的根 ∪ 在册现场的根 ∪ 进程根。
@@ -604,7 +625,11 @@ func (w *WorktreeManager) beginScene(req SceneRequest) (*NodeWorktree, error) {
 		return nil, strictWorktreeError(nodeID, WorktreeErrorUnavailable, errors.New("project root is not configured"))
 	}
 	if !w.isGitRepository(root) {
-		return nil, strictWorktreeError(nodeID, WorktreeErrorNotGitRepository, errors.New("project root is not a git repository"))
+		// 带上**真实被拒的路径**：旧文本只说"不是 git 仓库"，于是"哪个目录不是"
+		// 只能靠猜（2026-11-03 那次排查就卡在这一格——会话根落到了 GUI 的 dev
+		// 打包目录，而错误里没有任何路径可看）。
+		return nil, strictWorktreeError(nodeID, WorktreeErrorNotGitRepository,
+			fmt.Errorf("project root is not a git repository: %s", root))
 	}
 	mainBranch, err := w.git(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil || mainBranch == "" {
