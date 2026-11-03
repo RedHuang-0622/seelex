@@ -1,4 +1,4 @@
-package server
+package sessionunit
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-// 本文件是 **busy 事实的落盘与重建**（wi-p4-busy-durable）。
+// 本文件是 **busy 事实的落盘与重建**（原 server/busy_restore.go，wi-p4-busy-durable）。
 //
 // 问题（P3 实报）：五条"不可淘汰"理由里有两条**只活在内存**——
 //   - `awaiting_approval`：来自 host.approval.open，broker 在宿主进程里，板侧
@@ -59,39 +59,47 @@ func (r BusyRestoreReport) Clone() BusyRestoreReport {
 	return clone
 }
 
-// BusyRestore 返回最近一次冷启动 busy 重建的读数。
-func (s *Server) BusyRestore() BusyRestoreReport {
-	if s == nil {
+// Report 返回最近一次冷启动 busy 重建的读数。
+func (r *Residency) Report() BusyRestoreReport {
+	if r == nil {
 		return BusyRestoreReport{}
 	}
-	s.busyMu.Lock()
-	defer s.busyMu.Unlock()
-	return s.busyRestore.Clone()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.restore.Clone()
 }
 
-// restoreBusyFacts 从盘上把"未结案的 busy 事实"重建进内存记账。
+// Restore 从盘上把"未结案的 busy 事实"重建进内存记账。
 //
 // 纪律：
 //   - 单条会话读不出来 → 记一条失败并继续（一块看得见盘却起不来的板子更糟）；
 //   - 只加、不覆盖：重建发生在装配期（还没有任何宿主连上来），不存在与实时记账
 //     抢同一格的可能；真要说先后，实时事件永远在重建之后。
-func (s *Server) restoreBusyFacts(ctx context.Context) {
-	report := BusyRestoreReport{Ran: true, At: s.opts.Now().UTC()}
-	if s.opts.Journal == nil {
+//
+// 调用点必须是"开始收帧之前"（server.New 里就这么调），否则第一条 board.state
+// 会看到"这个会话闲着"——而它其实还在等一笔审批。
+func (r *Residency) Restore(ctx context.Context) {
+	report := BusyRestoreReport{Ran: true, At: r.now().UTC()}
+	if r.opts.Journal == nil {
 		// 没有事件库 = 没有可重建的盘面。这不是"重建失败"，是"这块板没有真相来源"；
 		// board.state 的 `journal:false` 就是在说这句话。
-		s.storeBusyRestore(report)
+		r.storeRestore(report)
 		return
 	}
 	report.Journal = true
-	entries, err := s.opts.Index.List(ctx)
+	if r.opts.Index == nil {
+		report.Failures = append(report.Failures, "读索引失败（索引未装配，无从知道要重建哪些会话）")
+		r.storeRestore(report)
+		return
+	}
+	entries, err := r.opts.Index.List(ctx)
 	if err != nil {
 		report.Failures = append(report.Failures, fmt.Sprintf("读索引失败（无从知道要重建哪些会话）：%v", err))
-		s.storeBusyRestore(report)
+		r.storeRestore(report)
 		return
 	}
 	for _, entry := range entries {
-		events, tailErr := s.opts.Journal.Tail(ctx, entry.SessionID)
+		events, tailErr := r.opts.Journal.Tail(ctx, entry.SessionID)
 		if tailErr != nil {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("会话 %s 的时间线读不出来（那一格的 busy 事实没能重建）：%v", entry.SessionID, tailErr))
@@ -102,74 +110,74 @@ func (s *Server) restoreBusyFacts(ctx context.Context) {
 		if facts.Empty() {
 			continue
 		}
-		s.busyMu.Lock()
+		r.mu.Lock()
 		for _, decisionID := range facts.Approvals {
-			s.setDurableBusyLocked(entry.SessionID, contracthub.BusyReasonAwaitingApproval, decisionID, true)
+			r.setDurableLocked(entry.SessionID, contracthub.BusyReasonAwaitingApproval, decisionID, true)
 			report.Approvals++
 		}
 		for _, handle := range facts.Jobs {
-			s.setDurableBusyLocked(entry.SessionID, contracthub.BusyReasonBackgroundJobs, handle, true)
+			r.setDurableLocked(entry.SessionID, contracthub.BusyReasonBackgroundJobs, handle, true)
 			report.Jobs++
 		}
-		s.busyMu.Unlock()
+		r.mu.Unlock()
 		// 待批卡的**可读投影**也要一起重建：只恢复 busy 位的话，重启后
 		// `session.snapshot.interaction` 是空的——板子说"有一笔审批在等人"，
 		// 却拿不出问题和选项，人和驱动都无从下手。
 		//
 		// 顺序：先 busy 记账、再投影。两者不在同一把锁里（投影自己的锁在
-		// noteInteractionPrompt 里），而重建发生在装配期（还没有宿主连上来），
+		// NotePrompt 里），而重建发生在装配期（还没有宿主连上来），
 		// 不存在与实时上报抢同一格。
 		for _, prompt := range facts.Prompts {
 			view := prompt.Interaction
-			s.noteInteractionPrompt(entry.SessionID, prompt.DecisionID, &view)
+			r.NotePrompt(entry.SessionID, prompt.DecisionID, &view)
 			report.Prompts++
 		}
 		if !facts.Empty() {
-			s.logf("busy 重建：session=%s approvals=%v jobs=%v prompts=%d（盘面未结案事实）",
+			r.logf("busy 重建：session=%s approvals=%v jobs=%v prompts=%d（盘面未结案事实）",
 				entry.SessionID, facts.Approvals, facts.Jobs, len(facts.Prompts))
 		}
 	}
-	s.storeBusyRestore(report)
+	r.storeRestore(report)
 	if report.Approvals > 0 || report.Jobs > 0 || len(report.Failures) > 0 {
-		s.logf("busy 重建完成：扫 %d 条时间线，审批 %d 笔（其中 %d 笔带投影）、作业 %d 个，失败 %d 条",
+		r.logf("busy 重建完成：扫 %d 条时间线，审批 %d 笔（其中 %d 笔带投影）、作业 %d 个，失败 %d 条",
 			report.Sessions, report.Approvals, report.Prompts, report.Jobs, len(report.Failures))
 	}
 }
 
-// storeBusyRestore 落一次重建读数（board.state / 判据读它）。
-func (s *Server) storeBusyRestore(report BusyRestoreReport) {
-	s.busyMu.Lock()
-	s.busyRestore = report
-	s.busyMu.Unlock()
+// storeRestore 落一次重建读数（board.state / 判据读它）。
+func (r *Residency) storeRestore(report BusyRestoreReport) {
+	r.mu.Lock()
+	r.restore = report
+	r.mu.Unlock()
 }
 
-// appendBusyFact 把一条 busy 事实补写进会话事件库（先落盘；返回是否真的落了盘）。
+// AppendFact 把一条 busy 事实补写进会话事件库（先落盘；返回是否真的落了盘）。
 //
 // 语义：**返回 false 表示这次没有持久化**（未装配事件库或写失败），调用方必须如实
 // 回执（`durable:false`），不许把"只在内存里记了一下"说成"记住了"。
 // 失败不阻断当前动作：审批照旧挂起（内存记账仍然有效），但下一次重启它会丢——
 // 这个差别必须让人看得见，所以回执里带 durable 位。
-func (s *Server) appendBusyFact(ctx context.Context, sessionID, kind string, payload any) bool {
-	if s.opts.Journal == nil {
+func (r *Residency) AppendFact(ctx context.Context, sessionID, kind string, payload any) bool {
+	if r.opts.Journal == nil {
 		return false
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		s.logf("busy 事实编码失败（session=%s kind=%s）：%v", sessionID, kind, err)
+		r.logf("busy 事实编码失败（session=%s kind=%s）：%v", sessionID, kind, err)
 		return false
 	}
 	entries := []apphub.JournalEntry{{
-		SessionID: sessionID, Kind: kind, At: s.opts.Now().UTC(), Payload: raw,
+		SessionID: sessionID, Kind: kind, At: r.now().UTC(), Payload: raw,
 	}}
-	if _, err := s.opts.Journal.Append(ctx, entries); err != nil {
-		s.logf("busy 事实落盘失败（session=%s kind=%s）：%v（重启后这一格会失真）",
+	if _, err := r.opts.Journal.Append(ctx, entries); err != nil {
+		r.logf("busy 事实落盘失败（session=%s kind=%s）：%v（重启后这一格会失真）",
 			sessionID, kind, err)
 		return false
 	}
 	return true
 }
 
-// emitApprovalFact 是审批事实的**落盘 + 推送**（wi-p5-approval-truth 缺口 ①）。
+// EmitApprovalFact 是审批事实的**落盘 + 推送**（wi-p5-approval-truth 缺口 ①）。
 //
 // 此前的形状是"只落盘、不推"：驱动侧的待批卡只能靠 `session.snapshot` 轮询，
 // 人在等一个已经开着的决策点时，界面毫无变化。审批事实与 job.started 一样是
@@ -180,28 +188,28 @@ func (s *Server) appendBusyFact(ctx context.Context, sessionID, kind string, pay
 //
 // 顺序不能反：只推送没落盘的话，一次崩溃就把这张卡抹掉，驱动却已经把它画在
 // 人眼底下。落盘失败 → 不推（如实返回 false），调用方把 `durable:false` 报回去。
-func (s *Server) emitApprovalFact(ctx context.Context, sessionID, kind string, payload any) bool {
-	if !s.appendBusyFact(ctx, sessionID, kind, payload) {
+func (r *Residency) EmitApprovalFact(ctx context.Context, sessionID, kind string, payload any) bool {
+	if !r.AppendFact(ctx, sessionID, kind, payload) {
 		return false
 	}
-	if s.opts.Push == nil {
+	if r.opts.Push == nil {
 		// 没有扇出器的板子只能靠 pull：事实已落盘，读面和重启重建都还在。
 		return true
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		s.logf("审批事实推送编码失败（session=%s kind=%s）：%v", sessionID, kind, err)
+		r.logf("审批事实推送编码失败（session=%s kind=%s）：%v", sessionID, kind, err)
 		return true
 	}
-	at := s.opts.Now().UTC()
+	at := r.now().UTC()
 	// 推送载荷与 `host.append` 完全同形（HostEvent{kind,at,payload}）：
 	// 驱动侧对 approval.opened 与其它事件用同一套解析，不造第二种信封。
 	wire, err := json.Marshal(contracthub.HostEvent{Kind: kind, At: at, Payload: body})
 	if err != nil {
-		s.logf("审批事实信封编码失败（session=%s kind=%s）：%v", sessionID, kind, err)
+		r.logf("审批事实信封编码失败（session=%s kind=%s）：%v", sessionID, kind, err)
 		return true
 	}
-	if _, err := s.opts.Push.Publish(ctx, apphub.Event{
+	if _, err := r.opts.Push.Publish(ctx, apphub.Event{
 		SessionID: sessionID,
 		Kind:      apphub.PushKindEvent,
 		At:        at,
@@ -209,7 +217,7 @@ func (s *Server) emitApprovalFact(ctx context.Context, sessionID, kind string, p
 	}); err != nil {
 		// 落盘是真相：推不出去的观察者会经 replay / from_cursor 补齐，
 		// 所以这里只记一行，不改回执（回执里的 durable 说的是盘面）。
-		s.logf("审批事实推送失败（session=%s kind=%s）：%v（盘面已落，观察者下次 replay 补齐）",
+		r.logf("审批事实推送失败（session=%s kind=%s）：%v（盘面已落，观察者下次 replay 补齐）",
 			sessionID, kind, err)
 	}
 	return true

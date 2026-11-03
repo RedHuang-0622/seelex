@@ -60,7 +60,7 @@ func handleSessionSnapshot(ctx context.Context, s *Server, _ *connState, frame c
 		Title:       firstNonEmpty(content.Title, entry.Title),
 		Rows:        nonNilRows(content.Rows),
 		Window:      readWindow(content, limit, s.opts.HistoryWindow),
-		Interaction: s.pendingInteraction(params.SessionID),
+		Interaction: s.residency.PendingPrompt(params.SessionID),
 		GeneratedAt: s.opts.Now().UTC(),
 	}
 	return &result, nil
@@ -114,7 +114,7 @@ func handleInteractionAnswer(_ context.Context, s *Server, _ *connState, frame c
 	if _, err := s.opts.Index.Get(context.Background(), params.SessionID); err != nil {
 		return nil, notFoundSession(params.SessionID)
 	}
-	prompt := s.interactionPrompt(params.SessionID, params.InteractionID)
+	prompt := s.residency.Prompt(params.SessionID, params.InteractionID)
 	if prompt == nil {
 		// 没有这个待决项 = 它已经结案（或从未开过）。这条必须显式拒绝：
 		// 静默 Accepted 会让人以为"我点了同意"，而工具其实一次都没跑。
@@ -241,63 +241,4 @@ func optionInPrompt(prompt contracthub.InteractionView, optionID string) bool {
 		}
 	}
 	return false
-}
-
-// noteInteractionPrompt 记下一个待决项的线上投影（host.approval.open 带来）。
-func (s *Server) noteInteractionPrompt(sessionID, decisionID string, view *contracthub.InteractionView) {
-	if view == nil {
-		return
-	}
-	prompt := *view
-	if strings.TrimSpace(prompt.ID) == "" {
-		prompt.ID = decisionID
-	}
-	state := s.busyState(sessionID)
-	s.busyMu.Lock()
-	defer s.busyMu.Unlock()
-	if state.prompts == nil {
-		state.prompts = make(map[string]contracthub.InteractionView)
-	}
-	state.prompts[prompt.ID] = prompt
-}
-
-// clearInteractionPrompt 结案一个待决项。
-func (s *Server) clearInteractionPrompt(sessionID, decisionID string) {
-	state := s.busyState(sessionID)
-	s.busyMu.Lock()
-	defer s.busyMu.Unlock()
-	delete(state.prompts, decisionID)
-}
-
-// pendingInteraction 取会话当前待决项（驱动渲染审批面的唯一来源）。
-//
-// 多个待决项时按 ID 字典序取第一个：**不确定**比"随便挑一个让人拍板"更危险，
-// 所以顺序是稳定的、可复现的（不是 map 迭代顺序）。
-func (s *Server) pendingInteraction(sessionID string) *contracthub.InteractionView {
-	state := s.busyState(sessionID)
-	s.busyMu.Lock()
-	defer s.busyMu.Unlock()
-	var chosen string
-	for id := range state.prompts {
-		if chosen == "" || id < chosen {
-			chosen = id
-		}
-	}
-	if chosen == "" {
-		return nil
-	}
-	prompt := state.prompts[chosen]
-	return &prompt
-}
-
-// interactionPrompt 取指定待决项；不存在返回 nil。
-func (s *Server) interactionPrompt(sessionID, decisionID string) *contracthub.InteractionView {
-	state := s.busyState(sessionID)
-	s.busyMu.Lock()
-	defer s.busyMu.Unlock()
-	prompt, ok := state.prompts[decisionID]
-	if !ok {
-		return nil
-	}
-	return &prompt
 }

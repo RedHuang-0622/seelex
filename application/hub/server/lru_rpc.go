@@ -238,7 +238,7 @@ func handleHostApprovalOpen(ctx context.Context, s *Server, _ *connState, frame 
 		return nil, protocolError(LocalCodeBadFrame, "host.approval.open 的 upid 非法: "+err.Error(),
 			"审批必须带完整 UPID（板要把它记到那一任宿主名下）")
 	}
-	durable := s.emitApprovalFact(ctx, upid.SessionID, contracthub.HostEventApprovalOpened,
+	durable := s.residency.EmitApprovalFact(ctx, upid.SessionID, contracthub.HostEventApprovalOpened,
 		contracthub.ApprovalEventPayload{
 			DecisionID: params.DecisionID, Epoch: upid.Epoch,
 			// 投影随事实一起落盘：没有它，重启后只剩"有一笔审批在等人"，
@@ -249,10 +249,10 @@ func handleHostApprovalOpen(ctx context.Context, s *Server, _ *connState, frame 
 			// 去推；带上完整 UPID（含 pid + started_at）就是机械比对。
 			HostUPID: &upid,
 		})
-	s.noteApproval(upid.SessionID, params.DecisionID, true)
+	s.residency.NoteApproval(upid.SessionID, params.DecisionID, true)
 	// 待决项的可读投影：没有它，驱动只能显示"等你审批"四个字，
 	// interaction.answer 也就没有合法选项可传（人拍不了板）。
-	s.noteInteractionPrompt(upid.SessionID, params.DecisionID, params.Interaction)
+	s.residency.NotePrompt(upid.SessionID, params.DecisionID, params.Interaction)
 	s.logf("approval.open: session=%s decision=%s durable=%v", upid.SessionID, params.DecisionID, durable)
 	return map[string]any{
 		"pinned": true, "reason": string(contracthub.BusyReasonAwaitingApproval), "durable": durable,
@@ -274,13 +274,13 @@ func handleHostApprovalClosed(ctx context.Context, s *Server, _ *connState, fram
 		return nil, protocolError(LocalCodeBadFrame, "host.approval.closed 的 upid 非法: "+err.Error(),
 			"审批结案也要带完整 UPID（分不清是哪一任宿主开的这个决策点）")
 	}
-	durable := s.emitApprovalFact(ctx, upid.SessionID, contracthub.HostEventApprovalClosed,
+	durable := s.residency.EmitApprovalFact(ctx, upid.SessionID, contracthub.HostEventApprovalClosed,
 		contracthub.ApprovalEventPayload{
 			DecisionID: params.DecisionID, OptionID: params.OptionID, Epoch: upid.Epoch,
 		})
-	s.noteApproval(upid.SessionID, params.DecisionID, false)
+	s.residency.NoteApproval(upid.SessionID, params.DecisionID, false)
 	// 结案：待决项的投影必须一起消失，否则驱动会拿到一条已经无效的决策点。
-	s.clearInteractionPrompt(upid.SessionID, params.DecisionID)
+	s.residency.ClearPrompt(upid.SessionID, params.DecisionID)
 	s.logf("approval.closed: session=%s decision=%s option=%s durable=%v",
 		upid.SessionID, params.DecisionID, params.OptionID, durable)
 	return map[string]any{"pinned": false, "durable": durable}, nil
@@ -316,14 +316,14 @@ func handleHostSubsessionSpawned(_ context.Context, s *Server, _ *connState, fra
 	}
 	if strings.TrimSpace(identity.SubID) == "" {
 		// 老宿主口径（§3.2 兼容表第一行）：照旧 noteSubsession + 计数 +1。
-		s.noteSubsession(upid.SessionID, true)
+		s.residency.NoteSubsession(upid.SessionID, true)
 		s.bumpSubsessionCount(ctx, upid.SessionID, 1)
 		s.logf("subsession.spawned: session=%s sub=(未上报)", upid.SessionID)
 		return map[string]any{"accepted": true}, nil
 	}
 	added := s.upsertSubsession(ctx, upid.SessionID, identity)
 	// 进程内的 busy 记账同样按 sub_id 去重：索引写失败时 busy 判定也不能被重投放大。
-	s.noteSubsessionIdentified(upid.SessionID, identity.SubID, true)
+	s.residency.NoteSubsessionIdentified(upid.SessionID, identity.SubID, true)
 	s.logf("subsession.spawned: session=%s sub=%s pid=%d epoch=%d role=%s kind=%s new=%v",
 		upid.SessionID, identity.SubID, identity.PID, identity.Epoch, identity.Role, identity.Kind, added)
 	return map[string]any{"accepted": true}, nil
@@ -341,12 +341,12 @@ func handleHostSubsessionExited(_ context.Context, s *Server, _ *connState, fram
 	ctx := context.Background()
 	subID := strings.TrimSpace(identity.SubID)
 	if subID == "" {
-		s.noteSubsession(upid.SessionID, false)
+		s.residency.NoteSubsession(upid.SessionID, false)
 		s.bumpSubsessionCount(ctx, upid.SessionID, -1)
 		s.logf("subsession.exited: session=%s sub=(未上报)", upid.SessionID)
 		return map[string]any{"accepted": true}, nil
 	}
-	s.noteSubsessionIdentified(upid.SessionID, subID, false)
+	s.residency.NoteSubsessionIdentified(upid.SessionID, subID, false)
 	removed := s.removeSubsession(ctx, upid.SessionID, subID)
 	if !removed {
 		// 投影里找不到这一条（重投的 exited，或索引那一行当时不在）：仍按老口径减一。

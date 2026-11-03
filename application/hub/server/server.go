@@ -21,6 +21,7 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -169,15 +170,14 @@ type Server struct {
 	// 判据 1/2 从它取"两个 epoch 与时间差"的证据。
 	takeovers []takeoverRecord
 
-	// busyMu 保护 busy / busyDurable / busyRestore：板侧对"不可淘汰理由"的记账
-	// （wi-p3-lru + wi-p4-busy-durable）。
+	// residency 是这个板上的**会话驻留事实**（`application/hub/units/sessionunit`，
+	// W3 units 分包）：五条"不可淘汰"理由的记账、从盘上重建的 durable 身份、
+	// 待批卡的线上投影、冷启动重建读数。
 	//
-	// busy 是**派生**运行态（回合一跑、宿主一退就没了）；busyDurable 是**从盘上重建**
-	// 的未结案事实（审批 + 作业），它不随宿主退场清空；busyRestore 是冷启动重建读数。
-	busyMu      sync.Mutex
-	busy        map[string]*sessionBusyState
-	busyDurable map[string]map[contracthub.BusyReason]map[string]struct{}
-	busyRestore BusyRestoreReport
+	// 它的状态、锁与判据全在那个 unit 里，这里只持有句柄——搬走之前这三格是
+	// `busyMu + busy/busyDurable/busyRestore`，混在本结构里。搬走的理由见
+	// board-migration-plan.md §2.2：驻留判定是领域，传输层只该剩帧、监听、写超时。
+	residency *sessionunit.Residency
 
 	// evictMu 串行化"判定 + 淘汰 + 唤醒记录"。它保证同一时刻只有一个 sweep
 	// 在选受害者（两个请求同时选同一个会话会得到两次 drain）。
@@ -243,23 +243,31 @@ func New(opts Options) (*Server, error) {
 	}
 	sweepCtx, sweepCancel := context.WithCancel(context.Background())
 	s := &Server{
-		opts:        opts,
-		conns:       make(map[io.Closer]struct{}),
-		hosts:       make(map[string]map[*connState]hostBinding),
-		busyDurable: make(map[string]map[contracthub.BusyReason]map[string]struct{}),
+		opts:  opts,
+		conns: make(map[io.Closer]struct{}),
+		hosts: make(map[string]map[*connState]hostBinding),
 		sweepTimerState: sweepTimerState{
 			sweepStop:   make(chan struct{}),
 			sweepCtx:    sweepCtx,
 			sweepCancel: sweepCancel,
 		},
 	}
+	// 驻留事实的持有者（sessionunit）：装配进去的端口就是本板的端口，不另开一份。
+	s.residency = sessionunit.New(sessionunit.Options{
+		Index:   s.opts.Index,
+		Journal: s.opts.Journal,
+		Push:    s.opts.Push,
+		Now:     s.opts.Now,
+		Logf:    s.logf,
+	})
 	// 板级收工的清零信号（P2）：`--exit-when-drained` 等它，awaitDrained 宣布它。
 	// 只有真正走过一次 board.shutdown 才会被关闭——空板子常驻是正常态。
 	s.drainedAll = make(chan struct{})
 	// busy 事实重建（wi-p4-busy-durable）：必须在服务端开始收帧**之前**做完，
 	// 否则第一条 board.state 会看到"这个会话闲着"——而它其实还在等一笔审批。
-	// 盘是真相：未结案的审批与作业从会话事件库里折回来（见 busy_restore.go）。
-	s.restoreBusyFacts(context.Background())
+	// 盘是真相：未结案的审批与作业从会话事件库里折回来
+	// （实现在 application/hub/units/sessionunit 的 Restore）。
+	s.residency.Restore(context.Background())
 	return s, nil
 }
 

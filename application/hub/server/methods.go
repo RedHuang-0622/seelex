@@ -287,7 +287,7 @@ func handleBoardState(ctx context.Context, s *Server, _ *connState, frame contra
 			}
 		}
 	}
-	if restore := s.BusyRestore(); restore.Ran {
+	if restore := s.residency.Report(); restore.Ran {
 		summary := &busyRestoreSummary{
 			Ran: restore.Ran, Journal: restore.Journal, Sessions: restore.Sessions,
 			Approvals: restore.Approvals, Jobs: restore.Jobs, Prompts: restore.Prompts,

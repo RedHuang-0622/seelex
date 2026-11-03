@@ -2,7 +2,7 @@
   "service_method_count": 0,
   "assembly_internal_dependency_limit": 0,
   "assembly_production_file_limit": 49,
-  "assembly_production_line_limit": 6467,
+  "assembly_production_line_limit": 6469,
   "assembly_component_field_limit": 65,
   "assembly_capability_assertion_limit": 23,
   "assembly_test_file_limit": 0,

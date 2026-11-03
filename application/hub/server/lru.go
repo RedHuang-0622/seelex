@@ -89,303 +89,22 @@ type WakeRecord struct {
 	At        time.Time `json:"at"`
 }
 
-// ---- Busy 记账 -------------------------------------------------------------
-
-// sessionBusyState 是板侧对五条"不可淘汰"理由的记账。
+// ---- 驻留事实（busy 记账 / durable 身份 / 待批卡投影）-------------------------
 //
-// 每一格都必须有**真实来源**，不许"先记着以后接"：
-//   - Turns：turn.started / turn.completed|interrupted|failed 事件（D16：真实起止看事件）；
-//   - Declared：宿主心跳里的 busy_reasons（快照语义，10s 一次：短作业等不到它）；
-//   - Jobs：job.started / job.finished 事件（wi-p4-busy-durable：起跑即上报，
-//     因此 3 秒的短作业也看得见；事实落盘，重启后可从盘重建）；
-//   - Approvals：host.approval.open / closed（**同时**落一条 approval.opened/closed
-//     事件，重启后从盘重建：待批不能被一次重启忘掉）；
-//   - Subessions：host.subsession.spawned / exited 的计数；
-//   - 用户 pin 在索引行（PinReasons），不属于本结构（它要跨重启保留）。
-type sessionBusyState struct {
-	turns     map[string]struct{}
-	declared  map[contracthub.BusyReason]struct{}
-	approvals map[string]struct{}
-	jobs      map[string]struct{}
-	// prompts 是待决项的**线上投影**（question/options/risk…），来源 host.approval.open。
-	// 没有它，板子只记着"有个决策点开着"，驱动却渲染不出一张能拍板的卡——人只能
-	// 看到"等你审批"四个字，那就还是黑盒。
-	prompts     map[string]contracthub.InteractionView
-	subsessions int
-	// subsessionIDs 是**带身份**的子会话（按 sub_id 去重）。
-	//
-	// 为什么不能只留一个计数器：同一 `(session_id, sub_id)` 的重投会把这个数放大，
-	// 于是"其实已经没子会话"的会话永远 busy、永远躲过 LRU。老宿主的形状（不带
-	// sub_id）没有去重键，只能留在 subsessions 里按次数记——两种形状分开记，
-	// 谁都不许冒充谁。
-	subsessionIDs map[string]struct{}
-}
-
-func newSessionBusyState() *sessionBusyState {
-	return &sessionBusyState{
-		turns:     make(map[string]struct{}),
-		declared:  make(map[contracthub.BusyReason]struct{}),
-		approvals: make(map[string]struct{}),
-		jobs:      make(map[string]struct{}),
-		prompts:   make(map[string]contracthub.InteractionView),
-
-		subsessionIDs: make(map[string]struct{}),
-	}
-}
-
-// busyState 取（或建）某会话的记账。
-func (s *Server) busyState(sessionID string) *sessionBusyState {
-	s.busyMu.Lock()
-	defer s.busyMu.Unlock()
-	if s.busy == nil {
-		s.busy = make(map[string]*sessionBusyState)
-	}
-	state := s.busy[sessionID]
-	if state == nil {
-		state = newSessionBusyState()
-		s.busy[sessionID] = state
-	}
-	return state
-}
-
-// noteTurnEvent 把一条回合事件折成"是否还有回合在跑"。
+// 这一整块（五条"不可淘汰"理由的记账、盘上重建出来的 durable 身份、待批卡的线上
+// 投影、冷启动重建）已搬到 `application/hub/units/sessionunit`（W3 units 分包，
+// board-migration-plan.md §2.2：`busy_restore.go` 与 `lru*.go` 的驻留部分是
+// **sessionunit** 的领域）。
 //
-// 只认事件，不认 board 侧的受理（accepted 只是受理，D16）：受理表在 turn.on 里，
-// 它和"真的在跑"是两件事，混用会让一个卡住的宿主永远占着 LRU 名额。
-func (s *Server) noteTurnEvent(sessionID, kind string, payload json.RawMessage) {
-	var event struct {
-		TurnID string `json:"turn_id"`
-	}
-	_ = json.Unmarshal(payload, &event)
-	turnID := strings.TrimSpace(event.TurnID)
-	if turnID == "" {
-		turnID = "<unnamed>"
-	}
-	state := s.busyState(sessionID)
-	s.busyMu.Lock()
-	defer s.busyMu.Unlock()
-	switch kind {
-	case contracthub.HostEventTurnStarted:
-		state.turns[turnID] = struct{}{}
-	case contracthub.HostEventTurnCompleted, contracthub.HostEventTurnInterrupted, contracthub.HostEventTurnFailed:
-		delete(state.turns, turnID)
-	}
-}
-
-// setDeclaredBusy 用宿主上报的列表替换"宿主侧声明"的那一格（心跳语义 = 最新快照）。
-func (s *Server) setDeclaredBusy(sessionID string, reasons []string) {
-	state := s.busyState(sessionID)
-	s.busyMu.Lock()
-	defer s.busyMu.Unlock()
-	state.declared = make(map[contracthub.BusyReason]struct{}, len(reasons))
-	for _, raw := range reasons {
-		reason := contracthub.BusyReason(strings.TrimSpace(raw))
-		if !reason.IsKnown() {
-			// 未知理由不猜语义：忽略它，但绝不因此把"忙"读成"闲"——
-			// 未知理由在下面 busyReasonsOf 里按 busy 处理（保守方向）。
-			continue
-		}
-		state.declared[reason] = struct{}{}
-	}
-}
-
-// noteApproval 打开/关闭一个审批决策点。
+// 为什么搬得动：它们全是板侧状态 + 板侧判据，一处也不碰连接/帧/路由表。搬走之后
+// 本文件只剩 LRU 的**执行面**（判定交给 application/hub.SelectEvictions，执行要靠
+// DrainHost / KillHost / 路由表——那些是传输层与板侧路由，搬不动也不该搬）。
 //
-// 打开时只记运行态（盘上那条 `approval.opened` 由 handleHostApprovalOpen 先落盘，
-// 冷启动时自然会被折回来）；关闭时**同时**从 durable 那一格里摘掉——否则重启前
-// 就答完的审批会在重启后又冒出来，把一个已经结案的决策点重新摆到人面前。
-func (s *Server) noteApproval(sessionID, decisionID string, open bool) {
-	state := s.busyState(sessionID)
-	s.busyMu.Lock()
-	if decisionID == "" {
-		decisionID = "<unnamed>"
-	}
-	if open {
-		state.approvals[decisionID] = struct{}{}
-	} else {
-		delete(state.approvals, decisionID)
-		s.setDurableBusyLocked(sessionID, contracthub.BusyReasonAwaitingApproval, decisionID, false)
-	}
-	s.busyMu.Unlock()
-}
+// 判据从哪读：`s.residency.Reasons(...)`（busy 词表顺序与保守方向）、
+// `s.residency.DurableKeys(...)`（"在等的是哪一笔"）、`s.residency.Report()`
+// （冷启动重建读数）。server 侧只为既有判据保留了 5 个**一条语句、零判据**的窄面，
+// 见 residency_facade.go。
 
-// noteJob 记一个后台作业的起/止（来源：job.started / job.finished 事件，先落盘后到此）。
-//
-// 为什么要一条独立的上报口而不靠心跳：心跳是 10s 一次的快照，**短于一个心跳周期的
-// 作业在控制板上完全看不见**（3 秒的后台命令跑完了，板子从没听说过它）。
-func (s *Server) noteJob(sessionID, handle string, running bool) {
-	state := s.busyState(sessionID)
-	s.busyMu.Lock()
-	if handle == "" {
-		handle = "<unnamed>"
-	}
-	if running {
-		state.jobs[handle] = struct{}{}
-	} else {
-		delete(state.jobs, handle)
-	}
-	s.setDurableBusyLocked(sessionID, contracthub.BusyReasonBackgroundJobs, handle, running)
-	s.busyMu.Unlock()
-}
-
-// noteJobEvent 把一条宿主事件折成"是否还有作业在跑"（与 noteTurnEvent 同一取向：
-// 只认事件，不认任何受理回执）。
-func (s *Server) noteJobEvent(sessionID, kind string, payload json.RawMessage) {
-	switch kind {
-	case contracthub.HostEventJobStarted, contracthub.HostEventJobFinished:
-	default:
-		return
-	}
-	var event contracthub.JobEventPayload
-	_ = json.Unmarshal(payload, &event)
-	s.noteJob(sessionID, event.Handle, kind == contracthub.HostEventJobStarted)
-}
-
-// setDurableBusyLocked 在 durable 记账里加/摘一个身份（调用方必须已持有 busyMu）。
-func (s *Server) setDurableBusyLocked(sessionID string, reason contracthub.BusyReason, key string, open bool) {
-	if !open {
-		if reasons, ok := s.busyDurable[sessionID]; ok {
-			if keys, ok := reasons[reason]; ok {
-				delete(keys, key)
-				if len(keys) == 0 {
-					delete(reasons, reason)
-				}
-			}
-			if len(reasons) == 0 {
-				delete(s.busyDurable, sessionID)
-			}
-		}
-		return
-	}
-	if s.busyDurable == nil {
-		s.busyDurable = make(map[string]map[contracthub.BusyReason]map[string]struct{})
-	}
-	reasons := s.busyDurable[sessionID]
-	if reasons == nil {
-		reasons = make(map[contracthub.BusyReason]map[string]struct{})
-		s.busyDurable[sessionID] = reasons
-	}
-	keys := reasons[reason]
-	if keys == nil {
-		keys = make(map[string]struct{})
-		reasons[reason] = keys
-	}
-	keys[key] = struct{}{}
-}
-
-// DurableBusyKeys 返回某会话某个理由下"从盘面重建的身份"（审批 ID / 作业句柄，按字典序）。
-//
-// 它是判据与运维读面：板子说"这个会话在等审批"，就要能说出**等的是哪一笔**。
-func (s *Server) DurableBusyKeys(sessionID string, reason contracthub.BusyReason) []string {
-	if s == nil {
-		return nil
-	}
-	s.busyMu.Lock()
-	defer s.busyMu.Unlock()
-	keys := s.busyDurable[sessionID][reason]
-	out := make([]string, 0, len(keys))
-	for key := range keys {
-		out = append(out, key)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// noteSubsession 记一次子会话的生/灭（**老宿主口径**：只按次数，没有去重键）。
-func (s *Server) noteSubsession(sessionID string, spawned bool) {
-	state := s.busyState(sessionID)
-	s.busyMu.Lock()
-	defer s.busyMu.Unlock()
-	if spawned {
-		state.subsessions++
-		return
-	}
-	if state.subsessions > 0 {
-		state.subsessions--
-	}
-}
-
-// noteSubsessionIdentified 按 sub_id 记账（新宿主口径）：重复 spawned 不放大、
-// 重复 exited 不会把别人的那一格减掉。
-func (s *Server) noteSubsessionIdentified(sessionID, subID string, spawned bool) {
-	if subID == "" {
-		return
-	}
-	state := s.busyState(sessionID)
-	s.busyMu.Lock()
-	defer s.busyMu.Unlock()
-	if state.subsessionIDs == nil {
-		state.subsessionIDs = make(map[string]struct{})
-	}
-	if spawned {
-		state.subsessionIDs[subID] = struct{}{}
-		return
-	}
-	delete(state.subsessionIDs, subID)
-}
-
-// clearBusy 在宿主退场后清掉易失记账（回合/审批/子会话属于"那一任宿主的事实"）。
-// 用户 pin 不清：它写在索引行里，语义上属于人。
-func (s *Server) clearBusy(sessionID string) {
-	s.busyMu.Lock()
-	defer s.busyMu.Unlock()
-	delete(s.busy, sessionID)
-}
-
-// busyReasonsOf 汇总某会话当前的"不可淘汰"理由（按 D14 词表顺序，去重）。
-func (s *Server) busyReasonsOf(sessionID string, entry contracthub.SessionEntry) []contracthub.BusyReason {
-	seen := make(map[contracthub.BusyReason]struct{}, len(contracthub.BusyReasons()))
-	s.busyMu.Lock()
-	if state := s.busy[sessionID]; state != nil {
-		if len(state.turns) > 0 {
-			seen[contracthub.BusyReasonTurnActive] = struct{}{}
-		}
-		for reason := range state.declared {
-			seen[reason] = struct{}{}
-		}
-		if len(state.approvals) > 0 {
-			seen[contracthub.BusyReasonAwaitingApproval] = struct{}{}
-		}
-		if len(state.jobs) > 0 {
-			seen[contracthub.BusyReasonBackgroundJobs] = struct{}{}
-		}
-		if state.subsessions > 0 || len(state.subsessionIDs) > 0 {
-			seen[contracthub.BusyReasonSubsessionAlive] = struct{}{}
-		}
-	}
-	// 盘上重建的那一格：宿主退场/板重启之后仍然成立的事实（未结案的审批与作业）。
-	for reason, keys := range s.busyDurable[sessionID] {
-		if len(keys) > 0 {
-			seen[reason] = struct{}{}
-		}
-	}
-	s.busyMu.Unlock()
-	for _, reason := range entry.BusyReasons {
-		if reason.IsKnown() {
-			seen[reason] = struct{}{}
-		}
-	}
-	for _, reason := range entry.PinReasons {
-		if reason.IsKnown() {
-			seen[reason] = struct{}{}
-		}
-	}
-	out := make([]contracthub.BusyReason, 0, len(seen))
-	for _, reason := range contracthub.BusyReasons() {
-		if _, ok := seen[reason]; ok {
-			out = append(out, reason)
-		}
-	}
-	return out
-}
-
-// ---- 真实活动 -------------------------------------------------------------
-
-// noteActivity 是**唯一**写 LastActiveAt 的地方。
-//
-// 调用点只有真实活动（宿主注册 / 事件 append / 驱动发起回合）。任何读面
-// （session.list / board.state / session.pin 回执）都不许调它——轮询会摸新
-// LastActiveAt，让空闲会话永远不被淘汰（D13 的最隐蔽一条）。
 func (s *Server) noteActivity(ctx context.Context, sessionID string) {
 	if s.opts.Index == nil {
 		return
@@ -434,7 +153,7 @@ func (s *Server) candidates(ctx context.Context) []apphub.LRUCandidate {
 		}
 		out = append(out, apphub.LRUCandidate{
 			SessionID: sessionID, LastActiveAt: entry.LastActiveAt,
-			Busy: s.busyReasonsOf(sessionID, entry),
+			Busy: s.residency.Reasons(sessionID, entry),
 		})
 	}
 	return out
@@ -471,7 +190,7 @@ func (s *Server) evictLocked(ctx context.Context, sessionID string, cause apphub
 	if err != nil {
 		return apphub.ErrSessionNotFound
 	}
-	if reasons := s.busyReasonsOf(sessionID, entry); len(reasons) > 0 {
+	if reasons := s.residency.Reasons(sessionID, entry); len(reasons) > 0 {
 		return &SessionBusyError{SessionID: sessionID, Reasons: reasons}
 	}
 	upid, _, bound := s.hostBindingOf(sessionID)
@@ -541,7 +260,7 @@ func (s *Server) markDormant(ctx context.Context, sessionID string) {
 	if err := s.opts.Index.Put(ctx, entry); err != nil {
 		s.logf("索引用 dormant 收敛失败（session=%s）：%v", sessionID, err)
 	}
-	s.clearBusy(sessionID)
+	s.residency.Clear(sessionID)
 }
 
 // waitUnbind 等"这条会话真的没有活宿主了"。
@@ -666,7 +385,7 @@ func (s *Server) enrich(entries []contracthub.SessionEntry) []contracthub.Sessio
 	out := make([]contracthub.SessionEntry, len(entries))
 	for index, entry := range entries {
 		entry = entry.Clone()
-		entry.BusyReasons = s.busyReasonsOf(entry.SessionID, entry)
+		entry.BusyReasons = s.residency.Reasons(entry.SessionID, entry)
 		out[index] = entry
 	}
 	return out
@@ -685,7 +404,7 @@ func (s *Server) evictableCount(entries []contracthub.SessionEntry) int {
 		}
 		candidate := apphub.LRUCandidate{
 			SessionID: entry.SessionID, LastActiveAt: entry.LastActiveAt,
-			Busy: s.busyReasonsOf(entry.SessionID, entry),
+			Busy: s.residency.Reasons(entry.SessionID, entry),
 		}
 		if ok, _ := apphub.Evictable(candidate, now, limits); ok {
 			count++

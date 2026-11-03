@@ -2,11 +2,13 @@ package assembly
 
 import (
 	"context"
+	"log"
 
 	applicationadmin "github.com/RedHuang-0622/seelex/application/admin"
 	view_state "github.com/RedHuang-0622/seelex/application/session/viewstate"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	"github.com/RedHuang-0622/seelex/contract/protocol"
+	model "github.com/RedHuang-0622/seelex/contract/protocol"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 type serviceRuntimeProjectionPort struct {
@@ -75,4 +77,13 @@ func (service *Service) publishRuntimeProjections() {
 // 之后按一次。作为字段暴露出去，会让调用方以为它能像刷新读数那样随时重放。
 func PublishInitialRuntimeProjections(service *Service) {
 	service.publishRuntimeProjections()
+}
+
+// viewSnapshot：视图未装配时 owner 已返回零值快照，这里只留痕（Wails 那条走 error，D21）。
+func viewSnapshot(application *view_state.SnapshotApplication) protocol.Snapshot {
+	snapshot, err := application.Snapshot()
+	if err != nil {
+		log.Printf("assembly: 视图快照不可用，零值兜底：%v", err)
+	}
+	return snapshot
 }
