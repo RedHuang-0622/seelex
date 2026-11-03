@@ -173,3 +173,15 @@ ok  	github.com/RedHuang-0622/seelex/test	32.847s
 ```
 
 它和本项无关（本项没碰会话切换、锁、store 写路径）；其余包与其余用例全绿。
+
+**提交后复跑**（`6d208a5f` 之后，同样的代码）：
+
+```
+go test ./boot/ ./test/ ./tui/ . -count=1
+ok  	github.com/RedHuang-0622/seelex/boot	34.840s
+ok  	github.com/RedHuang-0622/seelex/test	60.745s
+ok  	github.com/RedHuang-0622/seelex/tui	3.174s
+EXIT=0
+```
+
+这一次 `./test` 全绿（含上面那条时序用例）——与"全套并行跑时 CPU 争用"的判断一致。
