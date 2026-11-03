@@ -57,9 +57,9 @@ type fakeTurn struct {
 	idleGate  chan struct{}
 }
 
-func (fake *fakeTurn) CancelChat(requestID string) bool {
+func (fake *fakeTurn) CancelChat(requestID string) (bool, error) {
 	fake.cancelled = requestID
-	return true
+	return true, nil
 }
 
 func (fake *fakeTurn) WaitForIdle(ctx context.Context) error {

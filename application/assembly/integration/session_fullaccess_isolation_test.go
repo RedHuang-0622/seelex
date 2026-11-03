@@ -46,7 +46,7 @@ func TestProbeFullAccessToggleStaysWithinViewSession(t *testing.T) {
 	}()
 	waitPendingApprovalsFor(t, service, backgroundSession, 1)
 
-	if !service.components.policyApplication.SetFullAccess(true) {
+	if enabled, err := service.components.policyApplication.SetFullAccess(true); err != nil || !enabled {
 		t.Fatal("SetFullAccess(true) = false, want true（视图会话生效值）")
 	}
 
@@ -94,7 +94,7 @@ func TestProbeFullAccessSurvivesBackgroundSessionStartSync(t *testing.T) {
 	viewSession := service.components.frontendSnapshot.Snapshot().Session.ID
 	const backgroundSession = "session-background"
 
-	if !service.components.policyApplication.SetFullAccess(true) {
+	if enabled, err := service.components.policyApplication.SetFullAccess(true); err != nil || !enabled {
 		t.Fatal("SetFullAccess(true) = false, want true")
 	}
 

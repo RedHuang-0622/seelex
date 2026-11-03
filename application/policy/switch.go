@@ -89,12 +89,18 @@ func (application *SwitchApplication) SessionReleaseWindow() int {
 }
 
 // SetFullAccess maps full-access state to the permission tier.
-func (application *SwitchApplication) SetFullAccess(on bool) bool {
+//
+// 它写盘（持久化档位 + 运行时档位 + 审批自动位），因此**真的会失败**：D21 之后
+// 失败不再被压成 `false`（那让"没生效"与"生效为关"变成同一件事），而是原样上报。
+func (application *SwitchApplication) SetFullAccess(on bool) (bool, error) {
+	if application == nil {
+		return false, errors.New("policy: nil service")
+	}
 	effective, err := application.deps.SetPermissionTier(dto.PermissionTierFromFullAccess(on))
 	if err != nil {
-		return false
+		return false, err
 	}
-	return dto.PermissionTierIsFullAccess(effective)
+	return dto.PermissionTierIsFullAccess(effective), nil
 }
 
 // SetPermissionTier persists and applies one permission tier.

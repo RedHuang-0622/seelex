@@ -588,7 +588,10 @@ func (bridge *Bridge) EditUserMessageAndFork(parentSessionID string, request mod
 
 // CancelChat 取消当前视图会话的运行中回合。request_id 可能滞后一个事件 tick，
 // 归属判断（停掉本会话当前回合）在 application 层，Bridge 只做转发。
-func (bridge *Bridge) CancelChat(requestID string) bool {
+//
+// D21：这个方法是 `turn.off`——它真的会失败（没有可停的回合 / 板子不可达），因此
+// 把 `error` 交给前端（Wails 侧表现为 promise reject），由调用点给人话提示。
+func (bridge *Bridge) CancelChat(requestID string) (bool, error) {
 	return bridge.deps.Turn.CancelChat(requestID)
 }
 
@@ -856,13 +859,17 @@ func (bridge *Bridge) BindWorkspace(workspaceID string) error {
 	return bridge.deps.WorkspaceActions.BindWorkspace(bridge.requestContext(), workspaceID)
 }
 
-func (bridge *Bridge) UnbindWorkspace() {
-	bridge.deps.WorkspaceActions.UnbindWorkspace()
+// UnbindWorkspace 解绑当前视图会话/草稿的工作区（D21：解绑要写视图投影，失败必须
+// 让前端看见——静默失败会让界面继续显示旧工作区）。
+func (bridge *Bridge) UnbindWorkspace() error {
+	return bridge.deps.WorkspaceActions.UnbindWorkspace()
 }
 
 // SetFullAccess 切换全权模式并返回**真正生效的值**：前端据此渲染开关，
 // 不再取反本地旧状态（旧状态滞后时取反会把"开启"点成"关闭"）。
-func (bridge *Bridge) SetFullAccess(on bool) bool {
+//
+// D21：档位要写盘，失败时这里返回 error，前端不再把"没生效"画成"关掉了"。
+func (bridge *Bridge) SetFullAccess(on bool) (bool, error) {
 	return bridge.deps.Switches.SetFullAccess(on)
 }
 

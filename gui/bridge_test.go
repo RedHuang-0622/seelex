@@ -124,9 +124,9 @@ type recordingCancelApplication struct {
 	calls []string
 }
 
-func (fake *recordingCancelApplication) CancelChat(requestID string) bool {
+func (fake *recordingCancelApplication) CancelChat(requestID string) (bool, error) {
 	fake.calls = append(fake.calls, requestID)
-	return true
+	return true, nil
 }
 
 func newFakeApplication() *fakeApplication {
@@ -167,9 +167,9 @@ func (fake *fakeApplication) ForkSessionLatest(sessionID string) (string, error)
 	fake.forkedSession = sessionID
 	return "child-" + sessionID, nil
 }
-func (fake *fakeApplication) CancelChat(requestID string) bool {
+func (fake *fakeApplication) CancelChat(requestID string) (bool, error) {
 	fake.cancelled = requestID
-	return true
+	return true, nil
 }
 func (fake *fakeApplication) ResolveInteraction(_ context.Context, id, optionID string) error {
 	fake.resolvedID, fake.resolvedOption = id, optionID
@@ -341,8 +341,8 @@ func (fake *fakeApplication) CreateWorkspaces(_ context.Context, requests []dto.
 func (fake *fakeApplication) BindWorkspace(_ context.Context, workspaceID string) error {
 	return nil
 }
-func (fake *fakeApplication) UnbindWorkspace()           {}
-func (fake *fakeApplication) SetFullAccess(on bool) bool { return on }
+func (fake *fakeApplication) UnbindWorkspace() error              { return nil }
+func (fake *fakeApplication) SetFullAccess(on bool) (bool, error) { return on, nil }
 func (fake *fakeApplication) SetPermissionTier(_ context.Context, tier string) (string, error) {
 	fake.selectedTier = tier
 	return tier, nil
@@ -679,7 +679,7 @@ func TestBridgeForwardsOtherCommands(t *testing.T) {
 	if err := bridge.ResumeSession("session-2"); err != nil {
 		t.Fatal(err)
 	}
-	if !bridge.CancelChat("request-1") {
+	if cancelled, cancelErr := bridge.CancelChat("request-1"); cancelErr != nil || !cancelled {
 		t.Fatal("CancelChat returned false")
 	}
 	if err := bridge.ResolveInteraction("approval-1", "allow"); err != nil {
@@ -1267,7 +1267,7 @@ func TestBridgeCancelChatForwardsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bridge.CancelChat("old-request") {
+	if cancelled, cancelErr := bridge.CancelChat("old-request"); cancelErr != nil || !cancelled {
 		t.Fatal("CancelChat should forward the application result")
 	}
 	if len(fake.calls) != 1 || fake.calls[0] != "old-request" {
@@ -1453,7 +1453,7 @@ type closeFakeApplication struct {
 	waitStartOnce  sync.Once
 }
 
-func (fake *closeFakeApplication) CancelChat(requestID string) bool {
+func (fake *closeFakeApplication) CancelChat(requestID string) (bool, error) {
 	fake.mu.Lock()
 	fake.cancelled = requestID
 	fake.cancelCalls++
@@ -1464,7 +1464,7 @@ func (fake *closeFakeApplication) CancelChat(requestID string) bool {
 	default:
 		close(fake.idle)
 	}
-	return true
+	return true, nil
 }
 
 func (fake *closeFakeApplication) CancelAllChats() {

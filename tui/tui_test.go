@@ -37,7 +37,7 @@ func (app *fakeApp) Submit(_ context.Context, input string) error {
 	app.submitted = input
 	return app.submitErr
 }
-func (app *fakeApp) CancelChat(id string) bool { app.cancelled = id; return true }
+func (app *fakeApp) CancelChat(id string) (bool, error) { app.cancelled = id; return true, nil }
 func (*fakeApp) Suggestions(string) []dto.Suggestion {
 	return []dto.Suggestion{{Text: "help", Kind: "command"}}
 }
@@ -49,7 +49,7 @@ func (*fakeApp) SwitchEffort(context.Context, string) error { return nil }
 
 // 策略旋钮的其余格子：`Effort` 端口取的是整张 `port.Switches`（一个概念一处声明），
 // TUI 只按 SwitchEffort 那一个键，其余给无副作用默认值。
-func (*fakeApp) SetFullAccess(bool) bool                                   { return true }
+func (*fakeApp) SetFullAccess(bool) (bool, error)                          { return true, nil }
 func (*fakeApp) SetPermissionTier(context.Context, string) (string, error) { return "", nil }
 func (*fakeApp) SetReasoningEffort(context.Context, string) error          { return nil }
 func (*fakeApp) SetLoopLimit(context.Context, int) error                   { return nil }

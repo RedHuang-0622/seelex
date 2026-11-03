@@ -79,8 +79,12 @@ type EventReader interface {
 // 一条线上方法，另外四条（`BeginGracefulShutdown` / `AnyChatRunning` / `CancelAllChats`
 // / `WaitForIdle`）是**本进程**的视图态与收尾编排，TUIHub 没有也不该有。等 W4 补齐板侧
 // 收口方法、TUIHub 实现整个 `port.TurnControl` 时，删掉这一个声明换成别名。
+//
+// 形状与 `port.TurnControl.CancelChat` 逐字一致（含 D21 的 `error`）：驱动形态下
+// `turn.off` 真的会失败（板子不可达 / 回执 accepted=false），进程内形态下则是
+// "没有可停的回合"。TUI 因此能说清"为什么没停下来"，而不是按了没反应。
 type TurnStopper interface {
-	CancelChat(requestID string) bool
+	CancelChat(requestID string) (bool, error)
 }
 
 // Dependencies 是 TUI 需要的全部应用面：每个字段一个 owner，由 wiring/bootstrap 装配。

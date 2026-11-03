@@ -66,7 +66,8 @@ func TestStopFlushesQueuedInputsIntoTheNextTurn(t *testing.T) {
 	}
 
 	// 停止按钮。
-	if !service.components.lifecycleApplication.CancelChat("") {
+	cancelled, cancelErr := service.components.lifecycleApplication.CancelChat("")
+	if cancelErr != nil || !cancelled {
 		t.Fatal("CancelChat returned false for the running turn")
 	}
 	waitContext, cancel := context.WithTimeout(context.Background(), 3*time.Second)

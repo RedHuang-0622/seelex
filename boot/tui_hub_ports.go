@@ -107,7 +107,7 @@ type tuiHubPorts interface {
 	SubscribeSession(sessionID string, buffer int) (event.Subscription, error)
 	Submit(ctx context.Context, text string) error
 	Resolve(ctx context.Context, interactionID, optionID string) error
-	CancelChat(requestID string) bool
+	CancelChat(requestID string) (bool, error)
 	LoadMoreHistory(ctx context.Context, limit int) error
 	LoadLatestHistory(ctx context.Context) error
 	SubagentList(ctx context.Context, sessionID string) (contracthub.SubagentListResult, error)
@@ -559,12 +559,16 @@ func (h *TUIHub) Resolve(ctx context.Context, interactionID, optionID string) er
 }
 
 // CancelChat 中止回合（`turn.off`，模式缺省 = interrupt）。
-func (h *TUIHub) CancelChat(requestID string) bool {
+//
+// D21：这条真动作有四种失败——没有可用会话（还没收到 session.snapshot）、turn.off 调用
+// 失败、板子回执 accepted=false。它们各自给出原因而不是统一回 false：`false` 只能说明
+// "没停成"，说不出为什么，TUI 就只能"按了没反应"。
+func (h *TUIHub) CancelChat(requestID string) (bool, error) {
 	h.mu.Lock()
 	sessionID := h.sessionID
 	h.mu.Unlock()
 	if sessionID == "" {
-		return false
+		return false, fmt.Errorf("驱动端口没有可用会话（尚未收到 session.snapshot）：无法 turn.off")
 	}
 	h.logf("→ turn.off session=%s turn=%q mode=%s", sessionID, requestID, port.TurnOffInterrupt)
 	receipt, err := h.ports.Turns.StopTurn(context.Background(), port.StopRequest{
@@ -573,10 +577,13 @@ func (h *TUIHub) CancelChat(requestID string) bool {
 	})
 	if err != nil {
 		h.logf("✗ turn.off 失败: %v", err)
-		return false
+		return false, fmt.Errorf("turn.off 失败: %w", err)
 	}
 	h.logf("← turn.off accepted=%v seq=%d", receipt.Accepted, receipt.Seq)
-	return receipt.Accepted
+	if !receipt.Accepted {
+		return false, fmt.Errorf("板子没有受理这次 turn.off（accepted=false）")
+	}
+	return true, nil
 }
 
 func (h *TUIHub) nextMsgID(prefix string) string {

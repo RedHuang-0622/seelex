@@ -235,7 +235,7 @@ func (server *Server) dispatch(method string, args []json.RawMessage) (any, erro
 		if err != nil {
 			return nil, err
 		}
-		return server.deps.Turn.CancelChat(requestID), nil
+		return server.deps.Turn.CancelChat(requestID)
 	case "LoadMoreHistory":
 		limit, err := intArg(0, "limit")
 		if err != nil {
@@ -265,7 +265,9 @@ func (server *Server) dispatch(method string, args []json.RawMessage) (any, erro
 		}
 		return nil, server.deps.Workspace.BindWorkspace(workspaceID)
 	case "UnbindWorkspace":
-		server.deps.Workspace.UnbindWorkspace()
+		if err := server.deps.Workspace.UnbindWorkspace(); err != nil {
+			return nil, err
+		}
 		return map[string]any{"ok": true}, nil
 	case "WaitIdle":
 		// 异步冒烟驱动在 Submit 后等待全部已接受 chat 收敛（0/缺参回退

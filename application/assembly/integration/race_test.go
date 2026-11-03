@@ -301,7 +301,7 @@ func TestChat_RaceConcurrentSubmitChatRunning(t *testing.T) {
 	}
 
 	// 取消 chat 清理
-	service.components.lifecycleApplication.CancelChat("")
+	_, _ = service.components.lifecycleApplication.CancelChat("")
 }
 
 // TestChat_RaceSnapshotDuringChat 验证 Chat 运行期间并发读取 Snapshot 无 data race。
@@ -346,7 +346,7 @@ func TestChat_RaceSnapshotDuringChat(t *testing.T) {
 	}
 
 	wg.Wait()
-	service.components.lifecycleApplication.CancelChat("")
+	_, _ = service.components.lifecycleApplication.CancelChat("")
 }
 
 // TestChat_RaceToolHandling 验证工具投影与 Snapshot 并发安全。
@@ -624,7 +624,7 @@ func TestInputQueue_RaceEnqueueDuringChat(t *testing.T) {
 		t.Errorf("expected %d queued, got %d", submits, snap.Chat.QueuedCount)
 	}
 
-	service.components.lifecycleApplication.CancelChat("")
+	_, _ = service.components.lifecycleApplication.CancelChat("")
 }
 
 // =============================================================================
@@ -689,7 +689,7 @@ func TestCancelChat_Race(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			service.components.lifecycleApplication.CancelChat("")
+			_, _ = service.components.lifecycleApplication.CancelChat("")
 		}()
 	}
 	wg.Wait()

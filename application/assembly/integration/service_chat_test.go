@@ -293,7 +293,8 @@ func TestCancelChatInterruptsContextAwareEngine(t *testing.T) {
 	if !service.components.frontendSnapshot.Snapshot().Chat.Running {
 		t.Fatal("chat did not start")
 	}
-	if !service.components.lifecycleApplication.CancelChat("") {
+	cancelled, err := service.components.lifecycleApplication.CancelChat("")
+	if err != nil || !cancelled {
 		t.Fatal("CancelChat returned false for the active request")
 	}
 	waitContext, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -321,7 +322,8 @@ func TestCancelChatWithStaleRequestID(t *testing.T) {
 	if !service.components.frontendSnapshot.Snapshot().Chat.Running {
 		t.Fatal("chat did not start")
 	}
-	if !service.components.lifecycleApplication.CancelChat("request-from-a-previous-turn") {
+	cancelled, err := service.components.lifecycleApplication.CancelChat("request-from-a-previous-turn")
+	if err != nil || !cancelled {
 		t.Fatal("CancelChat with a stale request id returned false, want the current turn cancelled")
 	}
 	waitContext, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -330,7 +332,8 @@ func TestCancelChatWithStaleRequestID(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 空闲后不得"顺手取消"任何东西。
-	if service.components.lifecycleApplication.CancelChat("request-from-a-previous-turn") {
+	cancelled, err = service.components.lifecycleApplication.CancelChat("request-from-a-previous-turn")
+	if cancelled {
 		t.Fatal("CancelChat succeeded while idle")
 	}
 }

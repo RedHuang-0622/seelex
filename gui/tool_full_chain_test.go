@@ -402,7 +402,9 @@ func TestGUIBackendFullAccessReleasesPendingApproval(t *testing.T) {
 	if bridge.Snapshot().Interaction == nil {
 		t.Fatal("pending approval did not reach Bridge.Snapshot")
 	}
-	bridge.SetFullAccess(true)
+	if _, err := bridge.SetFullAccess(true); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case value := <-decision:
 		// 全权结案只放行本笔（"allow"）：自动放行不得在共享 checker 里留

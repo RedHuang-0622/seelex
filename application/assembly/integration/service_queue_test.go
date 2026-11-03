@@ -220,7 +220,7 @@ func TestQueueEditErrorSemantics(t *testing.T) {
 	if text, err := service.components.conversationQueue.RecallQueuedInput("", 0); err != nil || text != "second" {
 		t.Fatalf("drain queue = %q/%v, want second/nil", text, err)
 	}
-	service.components.lifecycleApplication.CancelChat("")
+	_, _ = service.components.lifecycleApplication.CancelChat("")
 	waitForSnapshot(t, service, func(snapshot model.Snapshot) bool { return !snapshot.Chat.Running })
 	if err := service.components.conversationQueue.ReorderQueuedInput("", 0, 0); !errors.Is(err, assembly.ErrQueueNotRunning) {
 		t.Fatalf("reorder while idle = %v, want assembly.ErrQueueNotRunning", err)

@@ -117,7 +117,7 @@ func TestSetFullAccessCompatMapsToTier(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
 	sessionA := service.components.frontendSnapshot.Snapshot().Session.ID
 
-	if !service.components.policyApplication.SetFullAccess(true) {
+	if enabled, err := service.components.policyApplication.SetFullAccess(true); err != nil || !enabled {
 		t.Fatal("SetFullAccess(true) 应返回 true（full 档生效）")
 	}
 	if got := projectedTier(t, service, sessionA); got != dto.PermissionTierFull {
@@ -132,7 +132,7 @@ func TestSetFullAccessCompatMapsToTier(t *testing.T) {
 			projection.Runtime.FullAccess, projection.Runtime.PermissionTier)
 	}
 
-	if service.components.policyApplication.SetFullAccess(false) {
+	if enabled, err := service.components.policyApplication.SetFullAccess(false); err != nil || enabled {
 		t.Fatal("SetFullAccess(false) 应返回 false（manual 档）")
 	}
 	if got := projectedTier(t, service, sessionA); got != dto.PermissionTierManual {

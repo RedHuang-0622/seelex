@@ -5480,10 +5480,15 @@ elements["stop-button"].addEventListener("click", async () => {
     // stale renderer snapshot preventing cancellation after a queued turn
     // has rotated the request ID.
     const cancelled = await invoke("CancelChat", "");
-    if (!cancelled) showToast("当前任务已结束或取消请求未生效");
+    if (!cancelled) showToast("当前没有正在运行的回合可以停止");
     await refresh({ scroll: false });
   }
-  catch (error) { showToast(error); }
+  catch (error) {
+    // D21：CancelChat 现在会把失败 reject 回来（没有可停的回合 / 后端不可达）。
+    // 先说人话结论，再把后端原文附在括号里——不许静默当成"停掉了"。
+    showToast(`停止回合失败：${error?.message || String(error)}`);
+    await refresh({ scroll: false });
+  }
   finally { elements["stop-button"].disabled = false; }
 });
 
@@ -5733,9 +5738,15 @@ elements["new-session-workspace-list"].addEventListener("click", async event => 
     if (!confirm("确认解除当前项目绑定？")) return;
     try {
       await invoke("UnbindWorkspace");
+    } catch (error) {
+      // D21：解绑要写视图投影，失败会 reject。既不假装成功，也不假装失败了一半：
+      // 直接说结论 + 后端原文，并重取一次快照让界面回到"实际生效的样子"。
+      showToast(`解除项目绑定失败：${error?.message || String(error)}`);
       await refresh({ scroll: false });
-      renderNewSessionWorkspaces();
-    } catch (error) { showToast(error); }
+      return;
+    }
+    await refresh({ scroll: false });
+    renderNewSessionWorkspaces();
   }
 });
 

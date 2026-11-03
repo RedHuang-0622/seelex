@@ -212,7 +212,11 @@ func (model Model) handleKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		switch message.String() {
 		case "ctrl+c":
-			model.deps.Lifecycle.CancelChat(model.snapshot.Chat.RequestID)
+			// D21：CancelChat 可能失败（进程内 = 没有可停的回合；驱动 = turn.off
+			// 回执没受理）。不静默当成功——原因写在界面状态行上。
+			if _, err := model.deps.Lifecycle.CancelChat(model.snapshot.Chat.RequestID); err != nil {
+				model.uiError = "停止回合失败：" + err.Error()
+			}
 			return model, nil
 		case "alt+e":
 			return model, func() tea.Msg {
