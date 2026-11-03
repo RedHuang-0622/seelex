@@ -111,9 +111,11 @@ func TestSupervisorPackageStaysOutOfOwnerLayers(t *testing.T) {
 
 	const target = "github.com/RedHuang-0622/seelex/infra/supervisor"
 	// 目录不存在就明确跳过（不用解析 go list 的错误文案判"不存在"——文案会变）。
-	if info, statErr := os.Stat(filepath.Join("..", "infra", "supervisor")); statErr != nil || !info.IsDir() {
-		t.Logf("%s 尚未创建（P1 落地后本门禁自动覆盖）", target)
-		return
+	// CWD 是仓库根（test/main_test.go 的 TestMain 已经 chdir）。路径不带 ".." ——
+	// 旧写法带了 ".."，于是在目录不存在的时候“永远走跳过分支”、
+	// 目录真的存在后又“永远找不到”——空转的门禁比没有门禁更坏。
+	if info, statErr := os.Stat(filepath.Join("infra", "supervisor")); statErr != nil || !info.IsDir() {
+		t.Fatalf("%s 不在：常驻编排面已落地（infra/supervisor），本门禁不得空转", target)
 	}
 	output, err := exec.Command("go", "list", "-deps", target).CombinedOutput()
 	if err != nil {

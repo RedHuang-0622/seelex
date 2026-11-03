@@ -1,10 +1,13 @@
 package boot
 
-// residency.go —— **常驻编排**（P1）：把"谁该活着"收敛成三件事。
+// residency.go —— **常驻编排句柄**（P1）：本文件只管运输，判断在 `infra/supervisor`。
 //
-//	EnsureHub       板子单例：发现文件 → 探测 → 没有就拉起来（有但探不通就显式失败）
-//	EnsureHost      会话宿主：拉起一个 `--role=session` 的 sessiond 并等它注册
-//	ShutdownCascade 收尾：顺序固定 host → hub，每步有界，超时才 kill，且留痕
+//\tEnsureHub       板子单例：发现文件 → 探测 → 没有就拉起来（有但探不通就显式失败）
+//\tEnsureHost      会话宿主：转给编排面（已在跑吗 / 起不来怎么退 / 等多久），本文件只提供 startHost
+//\tShutdownCascade 收尾：转给编排面（顺序固定 host → board、有界、超时才 kill、留痕）
+//
+// 为什么把序列判断提到 `infra/supervisor`：顺序与收尾实现只能有一处事实（主文档 §5.2 第 2 条）。
+// 本文件留下的是“板子怎么发现与拉起”——它要读 endpoint、抢单实例锁、比对协议兼容矩阵，都是运输事实。
 //
 // 依赖纪律：**本文件不得 import `application/*`、`backend/*`、`store/*`**
 // （`test/driver_imports_test.go` 的 `TestResidencyFilesStayOutOfOwnerLayers` 钉着）。
@@ -27,6 +30,7 @@ import (
 	"time"
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/infra/supervisor"
 )
 
 // Topology 是启动编排的两种形态（`-topology`）。
@@ -60,7 +64,10 @@ var (
 	// ErrHubNotReady：拉起来了但超时内没有可用 endpoint。
 	ErrHubNotReady = errors.New("boot: 板子在超时内没有就绪")
 	// ErrHostNotRegistered：宿主起来了但超时内没在板上注册。
-	ErrHostNotRegistered = errors.New("boot: 会话宿主没有在超时内注册")
+	//
+	// 它**不是**本包新造的一条：注册超时是编排面的判断（`infra/supervisor`），
+	// 所以这里只是把那条错误接下来（同一个事实只有一处声明，`errors.Is` 两头都认）。
+	ErrHostNotRegistered = supervisor.ErrHostNotRegistered
 	// ErrNoHubBinary / ErrNoSessiondBinary：二进制找不到——显式说"缺哪个产物"。
 	// ErrHubIncompatible：协议版本对不上（兼容矩阵拒绝）。错误里点名该升哪个产物。
 	ErrHubIncompatible  = errors.New("boot: 板子与本进程的协议版本不兼容")
@@ -246,23 +253,33 @@ func (s *Supervisor) waitHubEndpoint(ctx context.Context) error {
 	}
 }
 
-// EnsureHost 拉起一个 `--role=session` 的会话宿主，并等它在板上注册。
+// EnsureHost 让 `SupervisorOptions.SessionID` 这个会话被承载（split 形态的入口）。
 //
 // 为什么由编排面拉、而不是让板子"按需唤醒"：唤醒是**板对已淘汰会话**的补救路径
 // （`turn.on` 打到一个没有宿主的会话上）；编排面拉的是"这次启动就该在跑的那个"。
 // 两条路径的入口不同，但都只走 `SessiondLauncher` 的同一份二进制探测
 // （`resolveSessiondBinary`）——两代产物会被这里挡住。
+//
+// 判断（已经在跑吗 / 起不来怎么退 / 等多久）不在本文件：它落在 `infra/supervisor`
+// 的 EnsureSession，本文件只提供"怎么起一个宿主进程"（startHost）。
 func (s *Supervisor) EnsureHost(ctx context.Context) error {
 	sessionID := strings.TrimSpace(s.opts.SessionID)
 	if sessionID == "" {
 		return errors.New("boot: EnsureHost 缺少 SessionID（split 形态必须指名一个会话）")
 	}
-	if s.host != nil {
-		return nil
+	instance, err := s.orchestrator()
+	if err != nil {
+		return err
 	}
+	_, ensureErr := instance.EnsureSession(ctx, sessionID)
+	return ensureErr
+}
+
+// startHost 起一个 `--role=session` 的会话宿主进程（只起，不等注册、不管幂等）。
+func (s *Supervisor) startHost(sessionID string) (*exec.Cmd, error) {
 	binary, err := resolveSessiondBinary(s.opts.SessiondBinary)
 	if err != nil {
-		return fmt.Errorf("%w：%v", ErrNoSessiondBinary, err)
+		return nil, fmt.Errorf("%w：%v", ErrNoSessiondBinary, err)
 	}
 	args := []string{
 		"--role=" + SessiondRoleSession,
@@ -280,43 +297,12 @@ func (s *Supervisor) EnsureHost(ctx context.Context) error {
 	command.Stdout = s.out
 	command.Stderr = s.out
 	if err := command.Start(); err != nil {
-		return fmt.Errorf("boot: 起会话宿主失败（%s）：%w", binary, err)
+		return nil, fmt.Errorf("boot: 起会话宿主失败（%s）：%w", binary, err)
 	}
 	s.host = command
 	s.logf("会话宿主：已拉起 %s（pid=%d，session=%s）", binary, command.Process.Pid, sessionID)
 	go func() { _ = command.Wait() }()
-	if err := s.waitHostRegistered(ctx, sessionID); err != nil {
-		return err
-	}
-	s.logf("会话宿主：session=%s 已在板上注册", sessionID)
-	return nil
-}
-
-// waitHostRegistered 等板上的 `hosts[]` 出现这个会话（判据与运维读面同源）。
-func (s *Supervisor) waitHostRegistered(ctx context.Context, sessionID string) error {
-	deadline := s.opts.Now().Add(s.opts.HostStartTimeout)
-	for {
-		if hosted, err := s.hostPresenceOf(ctx, sessionID); err == nil && hosted {
-			return nil
-		}
-		if s.opts.Now().After(deadline) {
-			return fmt.Errorf("%w（等了 %s，session=%s）", ErrHostNotRegistered, s.opts.HostStartTimeout, sessionID)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
-}
-
-// hostPresenceOf 读一次 board.state 的 hosts[]（编排面的"它真的在跑吗"）。
-//
-// 走的是**只读回执**，不是"看进程还在不在"：进程活着但写权丢了（被接管）与
-// "这个会话真的有人承载"是两件事，编排面要的是后者。
-func (s *Supervisor) hostPresenceOf(ctx context.Context, sessionID string) (bool, error) {
-	_, hosted, err := s.HostPresence(ctx, sessionID)
-	return hosted, err
+	return command, nil
 }
 
 // HostPresence 读板上某会话的承载行（pid / phase / epoch）。ok=false 表示板上没有它。
@@ -347,104 +333,21 @@ func (s *Supervisor) HostPresence(ctx context.Context, sessionID string) (contra
 	return contracthub.HostEntry{}, false, nil
 }
 
-// ShutdownCascade 是**唯一**的收尾实现：顺序固定，每步有界，超时才强杀，且留痕。
+// ShutdownCascade 是**唯一**的收尾实现调用点：顺序固定（宿主先、板子后）、
+// 每步有界、超时才强杀、且留痕——全部在 `infra/supervisor` 的 Cascade 里。
 //
 // 顺序的理由（主文档 §8.6）：先让宿主自己把尾刷完（drain → drained → 进程退），
-// 再收板子。反过来会得到"板子已经声明关了，宿主还在往它写"——那正是"退了一半"。
+// 再收板子。反过来会得到“板子已经声明关了、宿主还在往它写”——那正是“退了一半”。
 //
-// P2 起收尾走**正路**：先请板子 `board.shutdown(mode)`（板逐宿主 drain/kill，超时兜底
-// 并留痕），再等板子自己退（它带着 `--exit-when-drained` 启动）。超时才由编排面强杀，
-// 且这一条会写进留痕——"被兜底杀掉"必须可查。
+// 为什么本文件不再自己写一遍顺序：级联不向驱动侧分写（见 `boot/supervisor_ports.go` 的注释）。
+// 这里只回答“板子是不是我拉起来的”（复用的板子不归本编排关）与“怎么强杀一个 pid”。
 func (s *Supervisor) ShutdownCascade(ctx context.Context, mode ShutdownMode, timeout time.Duration) error {
-	if timeout <= 0 {
-		timeout = DefaultCascadeTimeout
-	}
-	if mode != ShutdownDrain && mode != ShutdownForce {
-		return fmt.Errorf("boot: 未知收尾口径 %q（只接受 drain|force）", mode)
-	}
-	var failures []error
-	failures = append(failures, s.drainHost(ctx, mode, timeout))
-	failures = append(failures, s.stopHub(timeout))
-	return errors.Join(failures...)
-}
-
-// drainHost 让宿主收尾；到点还没退就强杀，并**留痕**。
-func (s *Supervisor) drainHost(ctx context.Context, mode ShutdownMode, timeout time.Duration) error {
-	// 板子不在（没拉起也没复用）时没有可收的宿主：直接看自己的子进程。
-	// 先请板子收（一条命令表达"整台机器收工"）：mode=force 时板直接 kill 宿主，
-	// drain 时板逐宿主 drain 并在超时后兜底 kill。失败不算致命——宿主可能已经不在了，
-	// 后面的"等进程退出"会如实给出结论。
-	if err := s.requestBoardShutdown(ctx, mode, timeout); err != nil {
-		s.logf("收尾：board.shutdown(mode=%s) 没能发出（%v）；继续等进程退出", mode, err)
-	}
-	if s.host == nil || s.host.Process == nil {
-		return nil
-	}
-	if !s.waitProcessExit(s.host.Process.Pid, timeout) {
-		s.logf("收尾：会话宿主 pid=%d 在 %s 内没有退出 → 强杀（这一条是兜底证据）", s.host.Process.Pid, timeout)
-		if killErr := s.host.Process.Kill(); killErr != nil {
-			return fmt.Errorf("boot: 强杀会话宿主 pid=%d 失败: %w", s.host.Process.Pid, killErr)
-		}
-		_ = s.waitProcessExit(s.host.Process.Pid, 2*time.Second)
-	}
-	s.logf("收尾：会话宿主已退出（pid=%d）", s.host.Process.Pid)
-	return nil
-}
-
-// requestBoardShutdown 请**板子**把整台机器收干净（`board.shutdown`，v7）。
-//
-// 为什么由板做而不是编排面自己逐个宿主发 host.drain：`host.drain` 是**板 → 宿主**
-// 的命令，编排面不是它的合法发送方（板要先 fence 写权再下发）；而且"板上有哪些
-// 宿主"的全集 owner 是板（它的路由表 + lease），编排面不该自己算一份。
-// 板收到之后逐宿主 drain（或 force 时直接 kill），超时由它兜底 kill 并留痕。
-func (s *Supervisor) requestBoardShutdown(ctx context.Context, mode ShutdownMode, timeout time.Duration) error {
-	conn, err := dialHub(hostConnOptions{
-		PipePath: s.hubPipeOrDefault(), StateDir: s.opts.StateDir,
-		DriverID: "seelex-supervisor", DialTimeout: s.opts.ProbeTimeout,
-		CallTimeout: timeout, Out: io.Discard,
-	})
+	instance, err := s.orchestrator()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = conn.Close() }()
-	return conn.call(contracthub.MethodBoardShutdown, contracthub.BoardShutdownParams{
-		Mode: string(mode), TimeoutMS: int(timeout.Milliseconds()),
-	}, nil)
-}
-
-// stopHub 收掉**自己拉起来的**板子（复用的板子不归本编排关）。
-func (s *Supervisor) stopHub(timeout time.Duration) error {
-	if s.hub == nil || s.hub.Process == nil || !s.hubOwned {
-		return nil
-	}
-	pid := s.hub.Process.Pid
-	if s.waitProcessExit(pid, timeout) {
-		s.logf("收尾：板子已自行退出（pid=%d）", pid)
-		return nil
-	}
-	s.logf("收尾：板子 pid=%d 在 %s 内没有退出 → 强杀（board.shutdown 之后本不该走到这里：它是兜底证据）", pid, timeout)
-	if err := s.hub.Process.Kill(); err != nil {
-		return fmt.Errorf("boot: 强杀板子 pid=%d 失败: %w", pid, err)
-	}
-	_ = s.waitProcessExit(pid, 2*time.Second)
-	return nil
-}
-
-// waitProcessExit 有界地等一个 pid 消失（不看"进程表里有没有这行"，看内核判活）。
-func (s *Supervisor) waitProcessExit(pid int, timeout time.Duration) bool {
-	if pid <= 0 {
-		return true
-	}
-	deadline := s.opts.Now().Add(timeout)
-	for {
-		if !processAlive(pid) {
-			return true
-		}
-		if s.opts.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+	_, cascadeErr := instance.Cascade(ctx, string(mode), timeout)
+	return cascadeErr
 }
 
 // probeHello 用一次 hello 往返判断"这块板子能不能用"，并顺手做**兼容矩阵**校验。
