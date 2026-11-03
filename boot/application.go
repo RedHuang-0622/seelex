@@ -1,13 +1,19 @@
 package boot
 
 import (
+	"context"
+	"path/filepath"
+	"strings"
+
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/application/assembly"
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	"github.com/RedHuang-0622/seelex/backend/limit/overlay"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/host"
 	"github.com/RedHuang-0622/seelex/internal/startup"
 	"github.com/RedHuang-0622/seelex/store"
@@ -132,4 +138,109 @@ func InitApplication(
 		})
 	}
 	return service, nil
+}
+
+// SessionReadInvocations 是会话读面（`session.snapshot` / `session.history`）的**装配点**
+// （W4）：在既有 store 句柄上装配两个单元读方法，不新开数据根。
+//
+// ## 为什么这一段住在 application.go，而不是 boot/sessiond_reads.go
+//
+// 本文件是本包唯一「把根 store 的具体类型适配成上层形状」的落点：`InitSessionManager`
+// 就吃 `*store.Router`、`sessionPort.Meta` 用 `store.NewSessionMetaStore`、
+// `InitApplication` 收 `store.RoleSessionAdapter`、末尾还有 `store/workspace` 绑定表的
+// 适配——根 store 的类型面本来就只在这一处出现，所以这个文件**够格**拿根 store。
+//
+// M10 的 import ratchet 口径是「生产代码直接 import 根 store 的文件只许收缩」：把
+// `store.NewSessionReads` / `store.SessionPage` / `store.SessionProjectLookup` 的构造
+// 与 page→回执投影留在这里，`boot/sessiond_reads.go` 就只剩 `apphub` 与本包声明的窄接口
+// `SessionPageReader`（一个 store 类型都不出现）。反过来，把适配写回 sessiond_reads.go
+// 就是 +1 个根 store 消费者——那不是修好 ratchet，是把 ratchet 放宽一档。
+//
+// ## 为什么不挪进 store 的领域包（更彻底的方案为何不成立）
+//
+// 读面的锁序与布局解析全挂在 `*store.Router` 的**未导出**面上（`withRepositoryAt` /
+// `jsonRepository` / `jsonRepository.sessionDir`）。挪进 `store/xxx` 领域包只有两条路：
+// 把 Router 的私有面导出去（等于给所有人开一把内部锁），或让领域包反向 import 根 store
+// ——而 `store/stores.go` 已经 import 各领域包，成环。两条都比「组合根留一处」更坏，
+// 所以本次按最小修：组合根持有 store 类型，执行体只认窄接口。
+func SessionReadInvocations(stores *store.Stores, storePath string) map[string]InvokeHandler {
+	if stores == nil || stores.Router == nil {
+		return nil
+	}
+	reads := store.NewSessionReads(stores.Router, sessionProjectLookup(filepath.Dir(storePath)))
+	return sessionReadInvocations(storeSessionPageReader{reads: reads})
+}
+
+// storeSessionPageReader 把根 store 的会话读面折成宿主的 `SessionPageReader`。
+//
+// 它是 page→回执投影的**唯一**实现处：读出来的 `store.SessionPage` 只在这里变成线上
+// 形状，宿主收件循环与它的单测都不再认识 store 的 paging 类型。
+type storeSessionPageReader struct {
+	reads *store.SessionReads
+}
+
+var _ SessionPageReader = storeSessionPageReader{}
+
+func (reader storeSessionPageReader) Snapshot(ctx context.Context, sessionID string, limit int) (apphub.SessionContent, error) {
+	page, err := reader.reads.Snapshot(ctx, sessionID, limit)
+	if err != nil {
+		return apphub.SessionContent{}, err
+	}
+	return sessionContentOf(page), nil
+}
+
+func (reader storeSessionPageReader) History(ctx context.Context, sessionID string, beforeSeq uint64, limit int) (apphub.SessionContent, error) {
+	page, err := reader.reads.History(ctx, sessionID, beforeSeq, limit)
+	if err != nil {
+		return apphub.SessionContent{}, err
+	}
+	return sessionContentOf(page), nil
+}
+
+// sessionContentOf 是端口投影的唯一实现（字段逐个搬，不重算语义）。
+//
+// `Limit` 是**本页实际行数**：快照恰好到底时它小于请求值，这是事实而不是错误；
+// 服务端在 `Limit<=0`（空会话）时才回填调用方收敛后的值。
+// `WindowSize` 故意留 0：窗口口径只有一个来源（`limits.history_window`），
+// 由板侧服务端填，宿主不重复一次。
+func sessionContentOf(page store.SessionPage) apphub.SessionContent {
+	rows := make([]contracthub.ConversationRow, 0, len(page.Rows))
+	for _, row := range page.Rows {
+		rows = append(rows, contracthub.ConversationRow{
+			RowSeq: row.Seq,
+			// RowID 是同一逻辑单元的稳定身份（`message_id`）：驱动用它按内容对齐，
+			// 空 = 这一行没有稳定身份，驱动必须退化成按 row_seq 对齐。
+			RowID:   row.MessageID,
+			Role:    row.Role,
+			Content: row.Content,
+			At:      row.CreatedAt,
+		})
+	}
+	return apphub.SessionContent{
+		SessionID: page.SessionID,
+		Title:     page.Title,
+		Limit:     len(rows),
+		Rows:      rows,
+		HasMore:   page.HasMore,
+		SeamFound: page.SeamFound,
+	}
+}
+
+// sessionProjectLookup 回答「这个会话属于哪个项目」。
+//
+// 每次调用都重新读盘，**刻意不缓存**：hub 与 GUI/sessiond 是两个进程，GUI 新建会话时
+// 写的是 workspace_index.json；宿主缓存住一份绑定表，新会话在板上就永远表现为
+// 「读不到历史」（而那是假事实）。一次读一个小 JSON 的代价远小于一个假读数。
+func sessionProjectLookup(dataRoot string) store.SessionProjectLookup {
+	return func(sessionID string) (string, bool) {
+		repo, err := workspace.NewRepoWithStore(dataRoot)
+		if err != nil {
+			return "", false
+		}
+		bound, ok := repo.SessionWorkspace(sessionID)
+		if !ok || strings.TrimSpace(bound.ID) == "" {
+			return "", false
+		}
+		return bound.ID, true
+	}
 }

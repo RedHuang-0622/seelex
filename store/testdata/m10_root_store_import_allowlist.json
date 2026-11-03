@@ -1,5 +1,5 @@
 {
-  "count": 12,
+  "count": 11,
   "schema_version": 1,
   "production_files": [
     "backend/engine/assemble/runtime_history.go",
@@ -8,7 +8,6 @@
     "boot/hub.go",
     "boot/hub_index.go",
     "boot/hub_journal.go",
-    "boot/hub_reads.go",
     "boot/runtime.go",
     "boot/tools.go",
     "internal/host/session_manager.go",
