@@ -123,7 +123,12 @@ func Diagnose(ctx context.Context, options DiagnoseOptions) error {
 	if err != nil {
 		fmt.Fprintf(out, "  板状态：发现文件在，但连不上 —— %v\n", err)
 		printPortTable(out, DriverPorts{}, diagnoseUnverified)
-		return fmt.Errorf("诊断未完成：板子不可达（state_dir=%s）", stateDir)
+		// 与第一步同一把尺：这一步也要给人**下一步**，而不是把三条岔路指成一句"不可达"。
+		// 这个分支最常见的有两种原因——板还在启动（文件先写、pipe 后能拨）、或文件指向的
+		// 进程已被回收/换了数据根，所以下一步要同时给出"等一等"和"清残档"两条。
+		return fmt.Errorf("诊断未完成：板子不可达（state_dir=%s）。\n"+
+			"  下一步：①稍等几秒重试（板可能还在启动，endpoint 文件先于 pipe 就绪）；"+
+			"②仍不通就删掉这个 endpoint 文件，再 bash scripts/start.sh --board-only", stateDir)
 	}
 	defer func() { _ = client.Close() }()
 	fmt.Fprintln(out, "  板状态：已连上（hello 完成）")
@@ -134,7 +139,7 @@ func Diagnose(ctx context.Context, options DiagnoseOptions) error {
 
 	fmt.Fprintln(out, "  怎么读这份清单：")
 	fmt.Fprintln(out, "    关键（sessionunit / turnunit / boardunit 的底线）缺任一 → 这个前端不能运行，")
-	fmt.Fprintln(out, "      按括号里的提示升对应产物；边缘缺 → 该块退场、其余照常，界面必须说明原因。")
+	fmt.Fprintln(out, " 按括号点名看单元再看产物升对应产物；边缘缺 → 该块退场、其余照常，界面必须说明原因。")
 	if len(missingCritical) > 0 {
 		return fmt.Errorf("不能运行：关键端口缺 %d 项（%s）",
 			len(missingCritical), strings.Join(missingCritical, "、"))

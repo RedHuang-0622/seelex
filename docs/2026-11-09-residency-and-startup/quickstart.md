@@ -14,7 +14,7 @@
 | 需要 | 说明 |
 |---|---|
 | Go **1.26+** | `go version` 应打印 `go1.26.x`。构建与测试都要 `GOWORK=off`（仓库里有 `go.work`，工作区模式会改变依赖解析） |
-| Git Bash（Windows） | 仓库的脚本是 bash：`"C:\Program Files\Git\bin\bash.exe"`。Linux/macOS 直接用 `bash` |
+| Git Bash（Windows） | 仓库的脚本是 bash。**路径因人而异**：把 Git 的 bash 放进 PATH（`bash scripts/start.sh` 就能跑），或者直接用你自己的绝对路径——本机是 `G:\Tools\Git\Git\bin\bash.exe`，别照抄别人机器上的 `C:\Program Files\Git\...`，那种路径在本机不存在。Linux/macOS 直接用 `bash` |
 | WebView2（仅 GUI） | Windows 上 GUI 依赖 WebView2 Runtime；只用 TUI 不需要 |
 | 一个模型密钥 | 填进 `config/accounts.yaml`（这一步之前界面也能起，但发不出真实回合） |
 
@@ -35,6 +35,11 @@ bash scripts/start.sh
 ```
 
 `scripts/start.sh` 打印的读数长这样（原文见 §6）：
+
+> ⚠️ **`dist/bin/` 与 `dist/release/` 是两个位置，别混**：`scripts/start.sh` 只认 `dist/bin/`
+> （开发形态，由 `scripts/build-jobs.sh` / `scripts/build-dev.sh` 产出）；`scripts/release.sh`
+> 打的是可分发的 `dist/release/seelex-<ver>-<os>-<arch>/`，而**发布包里没有 `scripts/`**。
+> 要用发布包起，就进那个目录按 §5 的手工步骤来（两个 exe 必须同目录）。
 
 ```
 [start] 产物：dist/bin/ 就位（dev proto v8 ）
@@ -79,16 +84,22 @@ seelex-v0.1.0-windows-amd64/
 
 ```bash
 bash scripts/start.sh --check        # 只体检：产物齐不齐、板通不通，不起任何进程
-bash scripts/start.sh --board-only   # 只起板，起来后打印诊断清单（板留着继续跑）
+bash scripts/start.sh --board-only   # 只起板 + 打印诊断清单；脚本退出时会把板停掉（trap EXIT → kill hub）
 ./seelex.exe --diagnose              # 单独看清单（在 release 目录里，或 dist/bin 里）
 ```
+
+> **`--board-only` 不是"把板留在后台"**：它起板、跑一次诊断、把读数打给你，然后脚本退出时
+> 按 EXIT trap 把板停掉（`scripts/start.sh` 的 `trap ... kill "$hub_pid"`）。要一个长期在跑的板，
+> 用前台形态 `bash scripts/start.sh`（前端挂着，Ctrl+C 一起退）——今天没有"只留板、脚本退掉"
+> 这个模式，别按它去设计后续步骤（2026-11-04 复核实测：脚本退出后紧接着 `--diagnose` 会判
+> `UNVERIFIED` / exit 1，就是这个原因）。
 
 清单把驱动端口按 **关键/边缘** 两档打印成人话，四种状态：
 
 | 标记 | 含义 | 你要做什么 |
 |---|---|---|
 | `[ok]` | 这一格能用 | 无 |
-| `[MISSING]` | **关键**端口缺 → 这个前端不能运行 | 按括号里的提示升对应产物（错误文案会点名升哪个） |
+| `[MISSING]` | **关键**端口缺 → 这个前端不能运行 | 看诊断结论那行点名缺的是哪一格（括号里给了它所属的 unit），按单元升对应产物：handler 类在 `seelex-hub`、读面执行体在 `seelex-sessiond`、前端是 `seelex_gui`/`seelex_tui` |
 | `[DEGRADED]` | **边缘**端口缺 → 该面板退场、其余照常 | 界面会说明原因；不影响主链路 |
 | `[UNVERIFIED]` | 板子没连上，这一格**判不了** | 按输出最后一行的"下一步"做 |
 
