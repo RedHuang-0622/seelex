@@ -50,6 +50,7 @@
 | **D20** | **W1 第二批补 `ctx` 的落法 = boot 侧纯形状适配器**（用户 2026-11-03 拍板选 B） | 实测样板（`w1-contract-census.md` §8）：owner 加 `ctx` 会连带 `contract` 宿主端口、`internal/host`、`headless` 的第二份同形声明、`e2e` 与十余处直调 owner 的测试——2 个方法 ≈ 20 文件，外推 75 个 ≈ 500+ 文件；且 `tui/tui.go`、`headless/headless.go` 只能造空 `ctx`（装饰形参）。改法：`driver/port` 带 `ctx`（跨进程契约），mono 绑定在 `boot` 加零判据的形状适配器（一行转发、`ctx` 丢弃并注明理由），`application/*`、`contract/*`、`internal/host` 一行不动；适配器在 W8 split 转缺省后整文件删除 | census §8 | 
 | **D21** | **16 个"既无 ctx 也无 error"的方法：只给真会失败的 6 格补 `error`**（用户 2026-11-03 拍板选 ①） | D20 的适配器只做零判据转发，所以"补 error"必须先回答**谁产生这个 error**：在适配器里合成 `nil` 等于断言"本进程永不失败"，那是个会过期的假账。所以 6 格（`SetFullAccess` 写盘 / `UnbindWorkspace` 切工作区 / `CancelChat` 停回合 / `PerfStats` / `Snapshot` / `Suggestions` 读盘或跨边界读）走 **owner 也真返回 error**；其余 10 格是纯内存读或 LOCAL 状态位（`Board`/`Enabled`/`AnyChatRunning`/`SessionLive`/`SessionPage`/`BeginGracefulShutdown`/`CancelAllChats`/`ListSessions`/`Subscribe`/`Layers`）**不补**，在 `driver/port` 注释里逐条写明理由。前端影响面实测：只有 6 格暴露 Wails、JS `invoke` 调用点合计 11 处，逐处补 `try/catch` | census §9 |
 | **D22** | **板 → 宿主只开一条单元调用隧道 `host.invoke`，不做 26–30 条独立协议方法**（用户 2026-11-03 追问"是否重复造轮子"后按 plan §6/§8.1 的方向定案） | 板与宿主同机、同产物、同一 `install_id`，不需要逐方法跨版本兼容；逐条新增只会让方法表与兼容矩阵膨胀，且仍解决不了"取回结果"。边界写死：宿主只答注册过的方法（未注册回 `METHOD_NOT_IMPLEMENTED`）、板只转自己方法表里的方法。**取代 plan §8.3 的"26–30 条"估算**。落地 `ebe97f77`。 |
+| **D23** | **剩余 17 个无 `ctx` 的端口方法一律补 `ctx` 作首参**（`Board` / `Enabled` / `CancelScheduledTask` / `SessionLive` / `SessionPage` / `Suggestions` / `Layers` / `PerfStats` / `SetFullAccess` / `SessionReleaseWindow` / `Snapshot` / `ListSessions` / `BeginGracefulShutdown` / `AnyChatRunning` / `CancelAllChats` / `CancelChat` / `UnbindWorkspace`） | 端口是**跨进程契约**，统一形状比"这格今天用不上 ctx"更值钱：W4 之后这些方法逐个搬上 `host.invoke` 隧道（D22），届时每格都要 `ctx`，补一次的机械成本与补两次相同。owner 侧仍然一行不动——`ctx` 由 boot 的 mono 适配器一行转发并注明丢弃理由（与 D20 同一把尺）；`gui`/`tui` 的 Wails 绑定传 `context.Background()` 并写明"前端调用没有请求作用域"，前端 JS 契约不变。判据：`driver/port` 再无无 `ctx` 的接口方法（新增机器用例防复发），`test/mono_adapter_shape_test.go` 仍绿 | 2026-11-03 记账时实测：`driver/port` 114 个接口方法里 17 格无 `ctx`，而 D21 只对 **error** 做过逐格判定、从没对 `ctx` 说"不补"——W1 段"第二批次收官"与"第二批余下"两处口径互相打架，本决策收口 |
 
 ---
 
@@ -86,8 +87,9 @@
 >   `application/*`、`contract/*`、`internal/host`、`headless/*`、`e2e/*` **一行未动**。
 >   门禁：`test/mono_adapter_shape_test.go`（AST：每个方法体恰好一条 `return adapter.owner.X(...)`；
 >   **已做变异验证**——给一个方法加 `if` 立刻红）。
-> - ⏳ **第二批余下**：`sessionunit` / `conversationunit` / `workspaceunit` / `boardunit` 的 ctx 格，
->   每个 unit 一批、每批独立提交（口径已定：D20，不再逐批讨论）。
+> - 🔁 **第二批余下（口径由 D23 收口，不再逐批讨论）**：实测 `driver/port` 还剩 **17 格**无 `ctx`
+>   （`boardunits` 5 / `turn` 4 / `local` 3 / `policy` 2 / `session` 2 / `workspace` 1，清单见 D23）。
+>   原文"每个 unit 一批"作废：一次收敛，owner 侧一行不动，`ctx` 由 boot 适配器一行转发并注明丢弃理由。
 > - ⏳ **16 个"既无 ctx 也无 error"的方法**：补 `error` 会改 Wails 方法层的返回形状（前端 JS 契约），
 >   与 W4 的协议升版一起排，**不放进机械批次**。
 ### W2 · `Subscribe*` 接 `observer` 通道
