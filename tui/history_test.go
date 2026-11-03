@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -63,7 +64,7 @@ func newHistoryPagingApp(rows, window, prepend int) *historyPagingApp {
 	return app
 }
 
-func (app *historyPagingApp) LoadMoreHistory(limit int) error {
+func (app *historyPagingApp) LoadMoreHistory(_ context.Context, limit int) error {
 	app.lastStep = limit
 	if limit <= 0 {
 		limit = app.window
@@ -93,6 +94,9 @@ func (app *historyPagingApp) LoadMoreHistory(limit int) error {
 	}
 	return nil
 }
+
+// LoadLatestHistory 补齐 port.History 的第二个方法（分页用例只关心 LoadMoreHistory）。
+func (app *historyPagingApp) LoadLatestHistory(_ context.Context) error { return nil }
 
 func (app *historyPagingApp) deps() Dependencies {
 	deps := app.fakeApp.deps()

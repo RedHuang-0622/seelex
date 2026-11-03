@@ -27,8 +27,8 @@ import (
 // 两条方法都作用在**当前视图会话**上——视图会话是前端本地状态，所以它们的
 // 跨进程形态由 `Reads`（`read.go`，显式带 sessionID）承担，不在这里复制一份。
 type History interface {
-	LoadMoreHistory(limit int) error
-	LoadLatestHistory() error
+	LoadMoreHistory(ctx context.Context, limit int) error
+	LoadLatestHistory(ctx context.Context) error
 }
 
 // MessageEdit 是「编辑用户消息并自动分叉」的原子能力面（唯一 owner：
@@ -43,8 +43,8 @@ type MessageEdit interface {
 // Queue 是排队输入的编辑面（唯一 owner：`application/conversation` 的
 // QueueApplication）：只作用于回合运行期间排队的输入，不触碰正在跑的回合。
 type Queue interface {
-	ReorderQueuedInput(sessionID string, from, to int) error
-	RecallQueuedInput(sessionID string, index int) (string, error)
+	ReorderQueuedInput(ctx context.Context, sessionID string, from, to int) error
+	RecallQueuedInput(ctx context.Context, sessionID string, index int) (string, error)
 }
 
 // ConversationSessions 是统一主/子代理会话读写面（唯一 owner：

@@ -13,6 +13,8 @@ package gui
 import (
 	"context"
 	"errors"
+	"github.com/RedHuang-0622/seelex/application/conversation"
+	historyapp "github.com/RedHuang-0622/seelex/application/history"
 	"github.com/RedHuang-0622/seelex/application/policy"
 	"github.com/RedHuang-0622/seelex/application/session"
 	"github.com/RedHuang-0622/seelex/application/session/query"
@@ -40,7 +42,7 @@ func frontendDependencies(service *assembly.Service) Dependencies {
 		Switches:         testMonoSwitches{owner: components.Policy.Switch},
 		RoleSettings:     components.Policy.Role,
 		Completion:       components.Conversation.Completion,
-		History:          components.Conversation.History,
+		History:          testMonoHistory{owner: components.Conversation.History},
 		ViewSnapshot:     components.Session.Snapshot,
 		ViewEvents:       components.Session.View,
 		SessionCatalog:   testMonoCatalog{owner: components.Session.Query},
@@ -57,7 +59,7 @@ func frontendDependencies(service *assembly.Service) Dependencies {
 		Prompts:          components.Conversation.PromptStack,
 		Perf:             components.Admin.Perf,
 		MessageEdit:      components.Conversation.EditFork,
-		Queue:            components.Conversation.Queue,
+		Queue:            testMonoQueue{owner: components.Conversation.Queue},
 		Conversation:     components.Conversation.Unified,
 		HistorySearch:    components.Conversation.HistorySearch,
 		References:       components.Conversation.Reference,
@@ -250,9 +252,13 @@ func (fake fakeCompletion) Suggestions(value string) []application.Suggestion {
 // fakeHistory 是 History 端口的替身（owner：history.Application）。
 type fakeHistory struct{ recorder *fakeApplication }
 
-func (fake fakeHistory) LoadMoreHistory(limit int) error { return fake.recorder.LoadMoreHistory(limit) }
+func (fake fakeHistory) LoadMoreHistory(ctx context.Context, limit int) error {
+	return fake.recorder.LoadMoreHistory(ctx, limit)
+}
 
-func (fake fakeHistory) LoadLatestHistory() error { return fake.recorder.LoadLatestHistory() }
+func (fake fakeHistory) LoadLatestHistory(ctx context.Context) error {
+	return fake.recorder.LoadLatestHistory(ctx)
+}
 
 // fakeReferences 把工具结果读面的无 ctx owner 形状接到共享记录器。
 type fakeReferences struct{ recorder *fakeApplication }
@@ -431,4 +437,25 @@ type testMonoMeta struct{ owner *session.MetaApplication }
 
 func (adapter testMonoMeta) SetSessionMeta(_ context.Context, sessionID string, meta application.SessionMeta) error {
 	return adapter.owner.SetSessionMeta(sessionID, meta)
+}
+
+// ── conversationunit 的测试内形状适配器（与 boot/mono_conversation_adapter.go 同构）──
+type testMonoHistory struct{ owner *historyapp.Application }
+
+func (adapter testMonoHistory) LoadMoreHistory(_ context.Context, limit int) error {
+	return adapter.owner.LoadMoreHistory(limit)
+}
+func (adapter testMonoHistory) LoadLatestHistory(_ context.Context) error {
+	return adapter.owner.LoadLatestHistory()
+}
+
+type testMonoQueue struct {
+	owner *conversation.QueueApplication
+}
+
+func (adapter testMonoQueue) ReorderQueuedInput(_ context.Context, sessionID string, from, to int) error {
+	return adapter.owner.ReorderQueuedInput(sessionID, from, to)
+}
+func (adapter testMonoQueue) RecallQueuedInput(_ context.Context, sessionID string, index int) (string, error) {
+	return adapter.owner.RecallQueuedInput(sessionID, index)
 }

@@ -275,11 +275,11 @@ func (fake *fakeApplication) SwitchPlugin(_ context.Context, name string) error 
 	fake.selectedPlugin = name
 	return nil
 }
-func (fake *fakeApplication) LoadMoreHistory(limit int) error {
+func (fake *fakeApplication) LoadMoreHistory(_ context.Context, limit int) error {
 	fake.loadedHistory = limit
 	return nil
 }
-func (fake *fakeApplication) LoadLatestHistory() error {
+func (fake *fakeApplication) LoadLatestHistory(_ context.Context) error {
 	fake.loadedLatest = true
 	return nil
 }
@@ -492,9 +492,11 @@ func (*fakeApplication) SessionInputIndex(context.Context, string) (model.Sessio
 	return model.SessionInputIndex{}, errors.New("session input index: not supported")
 }
 
-func (*fakeApplication) ReorderQueuedInput(string, int, int) error { return nil }
+func (*fakeApplication) ReorderQueuedInput(context.Context, string, int, int) error { return nil }
 
-func (*fakeApplication) RecallQueuedInput(string, int) (string, error) { return "", nil }
+func (*fakeApplication) RecallQueuedInput(context.Context, string, int) (string, error) {
+	return "", nil
+}
 
 func (*fakeApplication) View(context.Context, dto.ConversationSessionRef, dto.ConversationViewRequest) (dto.SessionRecordPage, error) {
 	return dto.SessionRecordPage{}, nil

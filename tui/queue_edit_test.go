@@ -56,13 +56,13 @@ func (*queueFakeApp) SetLoopLimit(context.Context, int) error                   
 func (*queueFakeApp) SetSessionReleaseWindow(context.Context, int) (int, error) { return 0, nil }
 func (*queueFakeApp) SessionReleaseWindow() int                                 { return 0 }
 func (*queueFakeApp) SwitchPlugin(context.Context, string) error                { return nil }
-func (*queueFakeApp) LoadMoreHistory(int) error                                 { return nil }
-func (*queueFakeApp) LoadLatestHistory() error                                  { return nil }
-func (app *queueFakeApp) ReorderQueuedInput(_ string, from, to int) error {
+func (*queueFakeApp) LoadMoreHistory(context.Context, int) error                { return nil }
+func (*queueFakeApp) LoadLatestHistory(context.Context) error                   { return nil }
+func (app *queueFakeApp) ReorderQueuedInput(_ context.Context, _ string, from, to int) error {
 	app.reorders = append(app.reorders, [2]int{from, to})
 	return app.reorderErr
 }
-func (app *queueFakeApp) RecallQueuedInput(_ string, index int) (string, error) {
+func (app *queueFakeApp) RecallQueuedInput(_ context.Context, _ string, index int) (string, error) {
 	app.recalled = index
 	return app.recallText, app.recallErr
 }

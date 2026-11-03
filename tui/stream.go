@@ -29,11 +29,11 @@ func submitInput(submission Submitter, input string) tea.Cmd {
 }
 
 func loadMoreHistory(history HistoryPager, limit int) tea.Cmd {
-	return func() tea.Msg { return loadMoreMsg{err: history.LoadMoreHistory(limit)} }
+	return func() tea.Msg { return loadMoreMsg{err: history.LoadMoreHistory(context.Background(), limit)} }
 }
 
 func loadLatestHistory(history HistoryPager) tea.Cmd {
-	return func() tea.Msg { return loadMoreMsg{err: history.LoadLatestHistory()} }
+	return func() tea.Msg { return loadMoreMsg{err: history.LoadLatestHistory(context.Background())} }
 }
 
 // tickEvery 每 d 间隔发送一次 tickMsg，用于刷新界面中的时间显示等。

@@ -626,14 +626,14 @@ func (bridge *Bridge) resolveComposerImages(ctx context.Context, sessionID strin
 // 只作用于排队中的输入；越界/非运行态/会话不存在由 application 层给出明确
 // 错误，Bridge 只做透传（空 sessionID = 当前视图会话）。
 func (bridge *Bridge) ReorderQueuedInput(sessionID string, from, to int) error {
-	return bridge.deps.Queue.ReorderQueuedInput(sessionID, from, to)
+	return bridge.deps.Queue.ReorderQueuedInput(bridge.requestContext(), sessionID, from, to)
 }
 
 // RecallQueuedInput 撤回目标会话的一条排队输入，返回其展示原文（渲染层把
 // 原文写回 composer 重新编辑）。只作用于排队中的输入；越界/非运行态/会话
 // 不存在由 application 层给出明确错误，Bridge 只做透传。
 func (bridge *Bridge) RecallQueuedInput(sessionID string, index int) (string, error) {
-	return bridge.deps.Queue.RecallQueuedInput(sessionID, index)
+	return bridge.deps.Queue.RecallQueuedInput(bridge.requestContext(), sessionID, index)
 }
 
 // SnapshotOf 返回指定会话的权威会话快照（G3：SessionSnapshot，进程级目录
@@ -788,11 +788,11 @@ func (bridge *Bridge) SwitchPlugin(name string) error {
 }
 
 func (bridge *Bridge) LoadMoreHistory(limit int) error {
-	return bridge.deps.History.LoadMoreHistory(limit)
+	return bridge.deps.History.LoadMoreHistory(bridge.requestContext(), limit)
 }
 
 func (bridge *Bridge) LoadLatestHistory() error {
-	return bridge.deps.History.LoadLatestHistory()
+	return bridge.deps.History.LoadLatestHistory(bridge.requestContext())
 }
 
 // SetWindowAppearance 落盘"当前皮肤 + 由它派生的窗口材质"。前端在换肤回流时调用

@@ -400,7 +400,7 @@ func (model Model) reorderQueued(from, to int) (Model, tea.Cmd) {
 	if !ok {
 		return model, nil
 	}
-	if err := queue.ReorderQueuedInput(model.snapshot.Session.ID, from, to); err != nil {
+	if err := queue.ReorderQueuedInput(context.Background(), model.snapshot.Session.ID, from, to); err != nil {
 		model.uiError = err.Error()
 		return model, nil
 	}
@@ -416,7 +416,7 @@ func (model Model) recallQueued(index int) (Model, tea.Cmd) {
 	if !ok {
 		return model, nil
 	}
-	text, err := queue.RecallQueuedInput(model.snapshot.Session.ID, index)
+	text, err := queue.RecallQueuedInput(context.Background(), model.snapshot.Session.ID, index)
 	if err != nil {
 		model.uiError = err.Error()
 		return model, nil

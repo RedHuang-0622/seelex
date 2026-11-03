@@ -108,8 +108,8 @@ type tuiHubPorts interface {
 	Submit(ctx context.Context, text string) error
 	Resolve(ctx context.Context, interactionID, optionID string) error
 	CancelChat(requestID string) bool
-	LoadMoreHistory(limit int) error
-	LoadLatestHistory() error
+	LoadMoreHistory(ctx context.Context, limit int) error
+	LoadLatestHistory(ctx context.Context) error
 	SubagentList(ctx context.Context, sessionID string) (contracthub.SubagentListResult, error)
 }
 
@@ -380,7 +380,7 @@ func sessionStatusOf(state string) protocol.SessionStatus {
 //
 // 步长来自 TUI（自动翻页取 1/4 窗）；before_seq 取当前窗口首行的 RowSeq——
 // 协议保证它是**含接缝**的，所以相邻页必然重叠 1 行，窗口里不会出现空洞。
-func (h *TUIHub) LoadMoreHistory(limit int) error {
+func (h *TUIHub) LoadMoreHistory(ctx context.Context, limit int) error {
 	h.mu.Lock()
 	sessionID := h.sessionID
 	rows := h.window()
@@ -390,10 +390,10 @@ func (h *TUIHub) LoadMoreHistory(limit int) error {
 	}
 	h.mu.Unlock()
 	if before == 0 {
-		return h.LoadLatestHistory()
+		return h.LoadLatestHistory(ctx)
 	}
 	h.logf("→ session.history session=%s before_seq=%d limit=%d", sessionID, before, limit)
-	page, err := h.ports.Reads.History(context.Background(), sessionID, before, limit)
+	page, err := h.ports.Reads.History(ctx, sessionID, before, limit)
 	if err != nil {
 		h.logf("✗ session.history 失败: %v", err)
 		return err
@@ -415,11 +415,11 @@ func (h *TUIHub) LoadMoreHistory(limit int) error {
 }
 
 // LoadLatestHistory 回到最新一页：丢掉翻过的历史，窗口回到 tail。
-func (h *TUIHub) LoadLatestHistory() error {
+func (h *TUIHub) LoadLatestHistory(ctx context.Context) error {
 	h.mu.Lock()
 	h.older, h.olderMore = nil, false
 	h.mu.Unlock()
-	return h.refresh(context.Background())
+	return h.refresh(ctx)
 }
 
 // mergeRows 把新一页并到历史段前面：接缝行（页里同时属于更早窗口的那一行）
