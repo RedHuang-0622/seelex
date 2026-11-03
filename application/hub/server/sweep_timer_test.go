@@ -51,16 +51,18 @@ func backdateLastActive(t *testing.T, index apphub.SessionIndex, sessionID strin
 // closeOnDrain 让"宿主"在收到 drain/kill 时断开连接（真宿主会走收尾后 deregister）。
 //
 // 它只**读**帧，不发请求：判据要的正是"没有驱动请求也能收敛"。
+// 读帧走 client 的唯一读协程（nextBlocking）：这条连接上不许出现第二个读者，
+// 否则收帧协程会与后面的读同时揍同一个 FrameReader（双读，还会把帧偷走）。
 func closeOnDrain(host *client) {
 	go func() {
 		for {
-			frame, err := host.reader.ReadFrame()
+			frame, err := host.nextBlocking()
 			if err != nil {
 				return
 			}
 			switch frame.Method {
 			case contracthub.MethodHostDrain, contracthub.MethodHostKill:
-				_ = host.conn.Close()
+				host.close()
 				return
 			}
 		}
@@ -164,7 +166,7 @@ func TestSweepTimerKeepsLastActiveAtUnderPolling(t *testing.T) {
 			if err := poller.writer.WriteFrame(frame); err != nil {
 				return
 			}
-			if _, err := poller.reader.ReadFrame(); err != nil {
+			if _, err := poller.nextBlocking(); err != nil {
 				return
 			}
 			time.Sleep(5 * time.Millisecond)
@@ -189,5 +191,33 @@ func TestSweepTimerNegativeIntervalDisablesTicker(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 	if ticks := h.server.SweepTicks(); ticks != 0 {
 		t.Fatalf("SweepInterval<0 时仍然跑了 %d 轮（应当完全关闭）", ticks)
+	}
+}
+
+// TestSweepTimerNeverStartsAfterClose —— 判据：**Close 先到、start 后到，不许起循环**。
+//
+// 这条钉的是 WaitGroup 的 Add-vs-Wait 契约。早先 Add 裸在 Serve 里、Wait 在 Close 里：
+// Close 完全可能先跑（装配方刚要 serve 就被 Shutdown），此时 Wait 看到计数 0 立刻
+// 返回，Add 随后才发生 —— Close 已经返回、循环却才起来继续扫（漏停；`-race` 也把
+// 这对未线性化的 Add/Wait 判成竞态）。现在 Add 与 Wait 在同一把锁上线性化，且置位
+// 之后 start 不再 Add，所以这个用例必须始终看到"没起来"。
+//
+// 为什么读 SweepLoopStarted 而不是读轮数：循环起来后第一跳之前信号已被关闭，轮数
+// 照样是 0 —— 轮数根本抓不到这条缺陷。
+func TestSweepTimerNeverStartsAfterClose(t *testing.T) {
+	h, _ := newSweepTimerHarness(t, -1, 50*time.Millisecond)
+	if err := h.server.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	// Close 已经跑完，现在才轮到 Serve 那条路径的 start（这里直接调，时序完全确定）。
+	h.server.startSweepTimer(5 * time.Millisecond)
+
+	if h.server.SweepLoopStarted() {
+		t.Fatal("Close 返回之后仍然起了一个扫描循环：Wait 先于 Add 返回（Add-vs-Wait 误用），Shutdown 之后还会继续扫")
+	}
+	before := h.server.SweepTicks()
+	time.Sleep(30 * time.Millisecond)
+	if after := h.server.SweepTicks(); after != before {
+		t.Fatalf("Close 之后还有定时扫描在跑：ticks %d → %d", before, after)
 	}
 }

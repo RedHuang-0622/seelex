@@ -41,6 +41,21 @@ func (s *Server) startSweepTimer(interval time.Duration) {
 		interval = DefaultSweepInterval
 	}
 	s.sweepOnce.Do(func() {
+		// Add 与 Close 里的 Wait 必须在**同一把锁**下线性化。
+		//
+		// 为什么（原来这里是裸的 Add）：Close 可能早于 Serve 跑，甚至就在
+		// Serve 走进 startSweepTimer 的前一刻。此时 Wait 看到计数 0 立刻返回，
+		// 而 Add 随后才发生 —— WaitGroup 的契约正是「Wait 返回后不容许再有
+		// Add」，于是 Close 已经返回、定时循环却才起来继续扫（漏停，Shutdown
+		// 之后还在 drain 宿主；-race 把它判成 Add-vs-Wait 竞态）。
+		//
+		// 所以关掉之后再来的 start 连 Add 都不做：起不来的循环不需要人停。
+		s.sweepLifeMu.Lock()
+		defer s.sweepLifeMu.Unlock()
+		if s.sweepClosed {
+			return
+		}
+		s.sweepStarted = true
 		s.sweepWG.Add(1)
 		go s.sweepLoop(interval)
 	})
@@ -90,6 +105,12 @@ func (s *Server) stopSweepTimer() {
 			close(s.sweepStop)
 		}
 	})
+	// 先把"本板已关"在锁内置位（从此 startSweepTimer 不再 Add），再 Wait：
+	// 两者在同一把锁上线性化之后，Wait 只可能等到**已经起来**的那个循环的 Done，
+	// 而不可能是"计数还是 0 就先返回、循环随后才起"。
+	s.sweepLifeMu.Lock()
+	s.sweepClosed = true
+	s.sweepLifeMu.Unlock()
 	s.sweepWG.Wait()
 }
 
@@ -98,6 +119,18 @@ func (s *Server) SweepTicks() int {
 	s.sweepMu.Lock()
 	defer s.sweepMu.Unlock()
 	return s.sweepTicks
+}
+
+// SweepLoopStarted 报定时循环**有没有起来过**（判据读面，与 SweepTicks 同性质）。
+//
+// 为什么需要这个读数：Add-vs-Wait 那条缺陷的可见后果不是"少跑了几轮"（循环起来
+// 后第一次 tick 之前 Close 已经关了信号，轮数照样是 0），而是"Close 返回之后
+// 还有一个循环被起起来了"。只看 tick 数抓不到它，所以把 start 的决策本身暴露成
+// 可读事实：Close 之后这个读数必须保持 false。
+func (s *Server) SweepLoopStarted() bool {
+	s.sweepLifeMu.Lock()
+	defer s.sweepLifeMu.Unlock()
+	return s.sweepStarted
 }
 
 // sweepTimerState 是定时器的运行态（与判定无关，所以单独一把锁）。
@@ -112,4 +145,9 @@ type sweepTimerState struct {
 	sweepWG     sync.WaitGroup
 	sweepMu     sync.Mutex
 	sweepTicks  int
+	// sweepLifeMu 线性化"起循环的 Add"与"Close 的 Wait"；sweepClosed 与
+	// sweepStarted 都由它保护（sweepStarted 是判据读面，见 SweepLoopStarted）。
+	sweepLifeMu  sync.Mutex
+	sweepClosed  bool
+	sweepStarted bool
 }
