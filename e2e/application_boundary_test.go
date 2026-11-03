@@ -25,6 +25,17 @@ func TestTUIImportsStayOnContractLayers(t *testing.T) {
 		"github.com/RedHuang-0622/seelex/contract",
 		"github.com/RedHuang-0622/seelex/kernel/event",
 		"github.com/RedHuang-0622/seelex/tui",
+		// W1 契约搬家（`ab21a4fa`，32 个接口声明从 gui 搬到 driver/port）之后
+		// TUI 直接消费驱动端口。依据不在本门禁原来的口径里，而在搬迁施工图：
+		// board-migration-plan.md §0.1「前端只认 `driver/port`」+ §1.1「新的 port
+		// 接口一律落在 `driver/port`，GUI/TUI/headless 三方共用，**不允许**任何一个
+		// 前端在自己的包内再声明一遍同形接口」——把端口挪回前端包内才是违规。
+		// 记账：WORK-PLAN.md §3 W1 第一批 / D18（Subscribe* 因为要 kernel/event 的
+		// 活对象而**没搬**，仍在 tui 本地声明——这正是本条只放 port、不放实现的理由）。
+		// 边界没放宽：实现层（application/backend/store）的那三条 forbidden 原样保留，
+		// 且新增的 TestFrontendDoesNotImportDriverImplementation 挡住 driver/hubclient
+		// 与 boot——消费端口可以，拿实现不行。
+		"github.com/RedHuang-0622/seelex/driver/port",
 	}
 	forbidden := []string{
 		"github.com/RedHuang-0622/seelex/application",

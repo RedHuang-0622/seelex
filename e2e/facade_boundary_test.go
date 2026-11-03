@@ -473,6 +473,15 @@ var frontendDirectImportAllowList = map[string][]string{
 		"github.com/RedHuang-0622/seelex/middle/protocol/model",
 		"github.com/RedHuang-0622/seelex/contract/dto",
 		"github.com/RedHuang-0622/seelex/gui/terminal",
+		// W1 契约搬家（`ab21a4fa`）：gui 的 32 个端口声明搬进 `driver/port`，
+		// `gui/dependencies.go` 退化为再导出（`type X = port.X`）——前端**直接**
+		// import 端口包是 W1 的本意，不是越层边：board-migration-plan.md §0.1
+		// 「GUI 不应有后端逻辑……前端只认 `driver/port`」，§1.1「新的 port 接口
+		// 一律落在 `driver/port`，GUI/TUI/headless 三方共用，不允许任何一个前端
+		// 在自己的包内再声明一遍同形接口」。D18 单独记了 `Subscribe*` 为什么**没搬**。
+		// 本条文案里的"经门面"指 plan §1.2 的 application 门面口径；端口层是契约，
+		// 不是门面背后的实现——实现由 boot 注入（D20：适配器在 boot 侧一行转发）。
+		"github.com/RedHuang-0622/seelex/driver/port",
 	},
 	"./headless": {
 		"github.com/RedHuang-0622/seelex/application",
@@ -494,6 +503,11 @@ var frontendDirectImportAllowList = map[string][]string{
 		"github.com/RedHuang-0622/seelex/contract/hub",
 		"github.com/RedHuang-0622/seelex/kernel/event",
 		"github.com/RedHuang-0622/seelex/tui/splash",
+		// W1 契约搬家（`ab21a4fa`）：TUI 的 11 个端口声明搬进 `driver/port`，
+		// `tui/dependencies.go` 退化为再导出。依据与登记口径同 ./gui 那条（plan §0.1 /
+		// §1.1：端口只许一处声明，三方共用）。包装层不属于这条边——`boot` 是装配，
+		// 由新判据 TestFrontendDoesNotImportDriverImplementation 挡。
+		"github.com/RedHuang-0622/seelex/driver/port",
 	},
 	"./console": {
 		"github.com/RedHuang-0622/seelex/application",
@@ -569,6 +583,31 @@ func TestFrontendDirectImportsStayInsideFacade(t *testing.T) {
 			t.Errorf("%s 直接 import 了门面之外的 Seelex 包：\n  %s\n"+
 				"前端只能经门面消费状态（plan §1.2；越层边清单见 §3.3）",
 				frontend, strings.Join(unexpected, "\n  "))
+		}
+	}
+}
+
+// TestFrontendDoesNotImportDriverImplementation 钉住 W1 搬家时那条**余下的**边界：
+// 前端可以消费 `driver/port`（端口 = 契约，W1 的本意），但不得 import 端口的
+// **实现与装配**——`driver/hubclient`（板侧客户端）与 `boot`（组合根）。
+//
+// 为什么这条必须与上面两条同批存在：把 `driver/port` 加进 allowed 之后，"消费端口"
+// 与"拿实现"在清单上长得一样（都是 `driver/...`）。若只放宽不加钉，下一次有人
+// 图省事直接 `hubclient.New(...)`，清单里只多一行、没有一条门禁会红——这正是
+// plan §5.4「一手放宽一手加钉」要防的形态。
+func TestFrontendDoesNotImportDriverImplementation(t *testing.T) {
+	forbidden := []string{
+		"github.com/RedHuang-0622/seelex/driver/hubclient",
+		"github.com/RedHuang-0622/seelex/boot",
+	}
+	for _, frontend := range []string{"./gui", "./tui", "./headless", "./console"} {
+		imported := stringSet(goListDirectImports(t, frontend))
+		for _, path := range forbidden {
+			if _, ok := imported[path]; ok {
+				t.Errorf("%s 直接 import 了 %s：前端只消费 driver/port 的接口，"+
+					"实现与装配只出现在 boot（board-migration-plan.md §0.1 / §1.1；"+
+					"W1 记账见 WORK-PLAN.md §3 W1）", frontend, path)
+			}
 		}
 	}
 }
