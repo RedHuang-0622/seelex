@@ -46,14 +46,14 @@ func (r Reply) Failed() bool { return r.Error != nil }
 //  2. 板子拒绝（错误帧）→ (Reply{Error}, nil)；
 //  3. 传输出错（写不进、等回执超时、连接断了）→ (Reply{}, err)；
 //  4. 方法名不在契约方法表内 → `*contracthub.UnknownMethodError`（不拨号也能判）。
-func (c *Client) Call(_ context.Context, method string, params json.RawMessage) (Reply, error) {
+func (c *Client) Call(ctx context.Context, method string, params json.RawMessage) (Reply, error) {
 	payload := params
 	if len(bytes.TrimSpace(payload)) == 0 {
 		// 不缺省成 nil：多数方法要求 params 是个对象（`{}`），
 		// 而 nil 会让帧里没有 params 字段，被板子判成坏帧。
 		payload = json.RawMessage("{}")
 	}
-	frame, err := c.call(method, payload)
+	frame, err := c.call(ctx, method, payload)
 	if err != nil {
 		var protocol *contracthub.ProtocolError
 		if errors.As(err, &protocol) {

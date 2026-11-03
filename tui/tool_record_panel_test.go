@@ -21,12 +21,12 @@ type toolRecordFakeApp struct {
 	board protocol.ToolRecordBoard
 }
 
-func (app *toolRecordFakeApp) Board() protocol.ToolRecordBoard { return app.board }
+func (app *toolRecordFakeApp) Board(context.Context) protocol.ToolRecordBoard { return app.board }
 
 // Enabled / SetEnabled 只为满足整张台账面（`port.ToolRecords`）：TUI 面板只读，
 // 开关是 GUI 设置的事（见本文件头口径）。给默认值是因为"未装配"用 nil 表达，
 // 不用"实现了但报错"。
-func (*toolRecordFakeApp) Enabled() bool { return true }
+func (*toolRecordFakeApp) Enabled(context.Context) bool { return true }
 func (*toolRecordFakeApp) SetEnabled(_ context.Context, enabled bool) (bool, error) {
 	return enabled, nil
 }

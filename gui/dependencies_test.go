@@ -13,13 +13,19 @@ package gui
 import (
 	"context"
 	adminapp "github.com/RedHuang-0622/seelex/application/admin"
+	schedulerapp "github.com/RedHuang-0622/seelex/application/admin/scheduler"
 	"github.com/RedHuang-0622/seelex/application/conversation"
 	execution "github.com/RedHuang-0622/seelex/application/execution"
 	toolrecord "github.com/RedHuang-0622/seelex/application/execution/toolrecord"
 	historyapp "github.com/RedHuang-0622/seelex/application/history"
+	inputapp "github.com/RedHuang-0622/seelex/application/input"
+	"github.com/RedHuang-0622/seelex/application/lifecycle"
+	observability "github.com/RedHuang-0622/seelex/application/observability"
 	"github.com/RedHuang-0622/seelex/application/policy"
+	promptapp "github.com/RedHuang-0622/seelex/application/prompt"
 	"github.com/RedHuang-0622/seelex/application/session"
 	"github.com/RedHuang-0622/seelex/application/session/query"
+	view_state "github.com/RedHuang-0622/seelex/application/session/viewstate"
 	workspaceapp "github.com/RedHuang-0622/seelex/application/workspace"
 	workspaceswitch "github.com/RedHuang-0622/seelex/application/workspace/switch"
 	"github.com/RedHuang-0622/seelex/contract"
@@ -46,9 +52,9 @@ func frontendDependencies(service *assembly.Service) Dependencies {
 		// 就说明"owner 与契约面形状不同"，这是 D20 的代价，不是可以藏起来的细节。
 		Switches:         testMonoSwitches{owner: components.Policy.Switch},
 		RoleSettings:     testMonoRoleSettings{owner: components.Policy.Role},
-		Completion:       components.Conversation.Completion,
+		Completion:       testMonoCompletion{owner: components.Conversation.Completion},
 		History:          testMonoHistory{owner: components.Conversation.History},
-		ViewSnapshot:     components.Session.Snapshot,
+		ViewSnapshot:     testMonoViewSnapshot{owner: components.Session.Snapshot},
 		Observations:     newCoordinatorObservations(components.Session.View),
 		SessionCatalog:   testMonoCatalog{owner: components.Session.Query},
 		Draft:            testMonoDraft{owner: components.Session.DraftEntry},
@@ -59,10 +65,10 @@ func frontendDependencies(service *assembly.Service) Dependencies {
 		Meta:             testMonoMeta{owner: components.Session.Meta},
 		SessionSubmit:    components.Session.Submit,
 		Submission:       components.Conversation.Submission,
-		Turn:             components.Runtime.Lifecycle,
+		Turn:             testMonoTurnControl{owner: components.Runtime.Lifecycle},
 		Interaction:      components.Session.Interaction,
-		Prompts:          components.Conversation.PromptStack,
-		Perf:             components.Admin.Perf,
+		Prompts:          testMonoPrompts{owner: components.Conversation.PromptStack},
+		Perf:             testMonoPerfReader{owner: components.Admin.Perf},
 		MessageEdit:      components.Conversation.EditFork,
 		Queue:            testMonoQueue{owner: components.Conversation.Queue},
 		Conversation:     components.Conversation.Unified,
@@ -73,7 +79,7 @@ func frontendDependencies(service *assembly.Service) Dependencies {
 		// Composer：图片附件面在引擎里（媒体域），测试流水线没有引擎实例，
 		// 这里绑一个只记录调用的替身（真实链路见 media / bridge 的用例）。
 		Composer:     &fakeComposerMedia{},
-		Schedules:    components.Runtime.Scheduler,
+		Schedules:    testMonoScheduledTasks{owner: components.Runtime.Scheduler},
 		WorkItems:    testMonoWorkItems{owner: components.Execution.WorkItem},
 		Subagents:    testMonoSubagentInspector{owner: components.Execution.Subagent},
 		RoleSessions: testMonoRoleSessionReader{owner: components.Policy.RoleSessions},
@@ -159,7 +165,9 @@ func (fake fakeAccounts) SetAccountWindow(ctx context.Context, name string, wind
 // fakeSwitches 是 Switches 端口的替身（owner：policy.SwitchApplication）。
 type fakeSwitches struct{ recorder *fakeApplication }
 
-func (fake fakeSwitches) SetFullAccess(on bool) (bool, error) { return fake.recorder.SetFullAccess(on) }
+func (fake fakeSwitches) SetFullAccess(ctx context.Context, on bool) (bool, error) {
+	return fake.recorder.SetFullAccess(ctx, on)
+}
 
 func (fake fakeSwitches) SetPermissionTier(ctx context.Context, tier string) (string, error) {
 	return fake.recorder.SetPermissionTier(ctx, tier)
@@ -181,7 +189,9 @@ func (fake fakeSwitches) SetSessionReleaseWindow(ctx context.Context, window int
 	return fake.recorder.SetSessionReleaseWindow(ctx, window)
 }
 
-func (fake fakeSwitches) SessionReleaseWindow() int { return fake.recorder.SessionReleaseWindow() }
+func (fake fakeSwitches) SessionReleaseWindow(ctx context.Context) int {
+	return fake.recorder.SessionReleaseWindow(ctx)
+}
 
 func (fake fakeSwitches) SwitchPlugin(ctx context.Context, name string) error {
 	return fake.recorder.SwitchPlugin(ctx, name)
@@ -254,8 +264,8 @@ func (fake *fakeRoleSettings) SetRoleSessionSSHUserSpaces(_ context.Context, _, 
 // fakeCompletion 是 Completion 端口的替身（owner：input.Application）。
 type fakeCompletion struct{ recorder *fakeApplication }
 
-func (fake fakeCompletion) Suggestions(value string) ([]application.Suggestion, error) {
-	return fake.recorder.Suggestions(value)
+func (fake fakeCompletion) Suggestions(ctx context.Context, value string) ([]application.Suggestion, error) {
+	return fake.recorder.Suggestions(ctx, value)
 }
 
 // fakeHistory 是 History 端口的替身（owner：history.Application）。
@@ -281,8 +291,8 @@ func (fake fakeReferences) ToolResultContent(_ context.Context, resultRef string
 // fakeViewSnapshot 是 ViewSnapshot 端口的替身（owner：viewstate 的 SnapshotApplication）。
 type fakeViewSnapshot struct{ recorder *fakeApplication }
 
-func (fake fakeViewSnapshot) Snapshot() (application.Snapshot, error) {
-	return fake.recorder.Snapshot()
+func (fake fakeViewSnapshot) Snapshot(ctx context.Context) (application.Snapshot, error) {
+	return fake.recorder.Snapshot(ctx)
 }
 
 // ── 输入框图片附件（owner：backend/tool/io/media 的 SessionMedia）──────────────
@@ -350,7 +360,7 @@ func (fake *fakeComposerMedia) ReadUserImage(_ context.Context, sessionID, ref s
 // testMonoSwitches 是 `boot/monoPolicySwitches` 的测试内同构体（形状对齐、零判据）。
 type testMonoSwitches struct{ owner *policy.SwitchApplication }
 
-func (adapter testMonoSwitches) SetFullAccess(on bool) (bool, error) {
+func (adapter testMonoSwitches) SetFullAccess(_ context.Context, on bool) (bool, error) {
 	return adapter.owner.SetFullAccess(on)
 }
 func (adapter testMonoSwitches) SetPermissionTier(_ context.Context, tier string) (string, error) {
@@ -368,7 +378,7 @@ func (adapter testMonoSwitches) SetLoopLimit(_ context.Context, limit int) error
 func (adapter testMonoSwitches) SetSessionReleaseWindow(_ context.Context, window int) (int, error) {
 	return adapter.owner.SetSessionReleaseWindow(window)
 }
-func (adapter testMonoSwitches) SessionReleaseWindow() int {
+func (adapter testMonoSwitches) SessionReleaseWindow(_ context.Context) int {
 	return adapter.owner.SessionReleaseWindow()
 }
 func (adapter testMonoSwitches) SwitchPlugin(ctx context.Context, name string) error {
@@ -378,7 +388,7 @@ func (adapter testMonoSwitches) SwitchPlugin(ctx context.Context, name string) e
 // ── sessionunit 的测试内形状适配器（与 boot/mono_session_adapter.go 同构）──────────
 type testMonoCatalog struct{ owner *query.Application }
 
-func (adapter testMonoCatalog) ListSessions() []application.SessionInfo {
+func (adapter testMonoCatalog) ListSessions(_ context.Context) []application.SessionInfo {
 	return adapter.owner.ListSessions()
 }
 func (adapter testMonoCatalog) SnapshotOf(_ context.Context, sessionID string) (application.SessionSnapshot, error) {
@@ -496,7 +506,7 @@ func (adapter testMonoWorkspaceActions) CreateWorkspace(_ context.Context, name,
 func (adapter testMonoWorkspaceActions) BindWorkspace(_ context.Context, workspaceID string) error {
 	return adapter.owner.BindWorkspace(workspaceID)
 }
-func (adapter testMonoWorkspaceActions) UnbindWorkspace() error {
+func (adapter testMonoWorkspaceActions) UnbindWorkspace(_ context.Context) error {
 	return adapter.owner.UnbindWorkspace()
 }
 func (adapter testMonoWorkspaceActions) Tree(_ context.Context, relPath string, depth int) (dto.TreeListing, error) {
@@ -562,10 +572,10 @@ func (adapter testMonoWorkItems) WorkItemExecution(ctx context.Context, mainSess
 func (adapter testMonoWorkItems) TeammateInspection(ctx context.Context, mainSessionID, role string) (dto.TeammateInspectionView, error) {
 	return adapter.owner.TeammateInspection(ctx, mainSessionID, role)
 }
-func (adapter testMonoWorkItems) SessionLive(sessionID string) dto.TeammateSessionLiveView {
+func (adapter testMonoWorkItems) SessionLive(_ context.Context, sessionID string) dto.TeammateSessionLiveView {
 	return adapter.owner.SessionLive(sessionID)
 }
-func (adapter testMonoWorkItems) SessionPage(sessionID string, offset, limit int) dto.TeammateSessionLiveView {
+func (adapter testMonoWorkItems) SessionPage(_ context.Context, sessionID string, offset, limit int) dto.TeammateSessionLiveView {
 	return adapter.owner.SessionPage(sessionID, offset, limit)
 }
 func (adapter testMonoWorkItems) UpdateWorkItemStatus(_ context.Context, id, status string) error {
@@ -591,8 +601,10 @@ func (adapter testMonoRoleSessionReader) RoleSnapshot(_ context.Context, mainSes
 
 type testMonoToolRecords struct{ owner *toolrecord.Application }
 
-func (adapter testMonoToolRecords) Board() model.ToolRecordBoard { return adapter.owner.Board() }
-func (adapter testMonoToolRecords) Enabled() bool                { return adapter.owner.Enabled() }
+func (adapter testMonoToolRecords) Board(_ context.Context) model.ToolRecordBoard {
+	return adapter.owner.Board()
+}
+func (adapter testMonoToolRecords) Enabled(_ context.Context) bool { return adapter.owner.Enabled() }
 func (adapter testMonoToolRecords) SetEnabled(_ context.Context, enabled bool) (bool, error) {
 	return adapter.owner.SetEnabled(enabled)
 }
@@ -621,4 +633,77 @@ func (adapter testMonoAccounts) SelectAccount(ctx context.Context, name string) 
 }
 func (adapter testMonoAccounts) SetAccountWindow(ctx context.Context, name string, window int) (int, error) {
 	return adapter.owner.SetAccountWindow(ctx, name, window)
+}
+
+// ── W4 前奏（D23）：剩下 17 格补 `ctx` 之后新增的测试内同构适配器 ──────────────
+//
+// 与 `boot/mono_local_adapter.go` / `boot/mono_turn_adapter.go` /
+// `boot/mono_schedule_adapter.go` 逐条同构：owner 不读 `ctx`，这里一行丢弃。
+// 测试包不能 import `boot`（会成环），所以这份是**必要的**第二份——它存在本身就在说
+// "owner 与契约面形状不同"，那是 D20/D23 的代价，不是可以藏起来的细节。
+
+type testMonoCompletion struct{ owner *inputapp.Application }
+
+func (adapter testMonoCompletion) Suggestions(_ context.Context, value string) ([]application.Suggestion, error) {
+	return adapter.owner.Suggestions(value)
+}
+
+type testMonoViewSnapshot struct {
+	owner *view_state.SnapshotApplication
+}
+
+func (adapter testMonoViewSnapshot) Snapshot(_ context.Context) (application.Snapshot, error) {
+	return adapter.owner.Snapshot()
+}
+
+type testMonoTurnControl struct{ owner *lifecycle.Application }
+
+func (adapter testMonoTurnControl) BeginGracefulShutdown(_ context.Context) {
+	adapter.owner.BeginGracefulShutdown()
+}
+
+func (adapter testMonoTurnControl) AnyChatRunning(_ context.Context) bool {
+	return adapter.owner.AnyChatRunning()
+}
+
+func (adapter testMonoTurnControl) CancelAllChats(_ context.Context) {
+	adapter.owner.CancelAllChats()
+}
+
+func (adapter testMonoTurnControl) CancelChat(_ context.Context, requestID string) (bool, error) {
+	return adapter.owner.CancelChat(requestID)
+}
+
+func (adapter testMonoTurnControl) WaitForIdle(ctx context.Context) error {
+	return adapter.owner.WaitForIdle(ctx)
+}
+
+type testMonoPrompts struct{ owner *promptapp.PromptStack }
+
+func (adapter testMonoPrompts) Layers(_ context.Context) []application.PromptLayer {
+	return adapter.owner.Layers()
+}
+
+type testMonoPerfReader struct {
+	owner *observability.PerfApplication
+}
+
+func (adapter testMonoPerfReader) PerfStats(_ context.Context) (application.PerfStats, error) {
+	return adapter.owner.PerfStats()
+}
+
+type testMonoScheduledTasks struct {
+	owner *schedulerapp.SchedulerApplication
+}
+
+func (adapter testMonoScheduledTasks) ScheduleTask(ctx context.Context, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error) {
+	return adapter.owner.ScheduleTask(ctx, spec)
+}
+
+func (adapter testMonoScheduledTasks) UpdateScheduledTask(ctx context.Context, id string, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error) {
+	return adapter.owner.UpdateScheduledTask(ctx, id, spec)
+}
+
+func (adapter testMonoScheduledTasks) CancelScheduledTask(_ context.Context, id string) error {
+	return adapter.owner.CancelScheduledTask(id)
 }

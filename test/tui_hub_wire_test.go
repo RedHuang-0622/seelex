@@ -83,7 +83,7 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 	if got := driver.SessionID(); got != sessionID {
 		t.Fatalf("进会话选中的是 %q，期望 %q（板上唯一的会话）", got, sessionID)
 	}
-	snapshot, hubSnapshotErr := driver.Snapshot()
+	snapshot, hubSnapshotErr := driver.Snapshot(context.Background())
 	if hubSnapshotErr != nil {
 		t.Fatalf("session.snapshot 失败: %v", hubSnapshotErr)
 	}
@@ -116,7 +116,7 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 	tailFirst := uint64(total - window + 1)
 	model, command = send(t, model, tea.KeyMsg{Type: tea.KeyHome})
 	model = deliver(t, model, command)
-	page, pageErr := driver.Snapshot()
+	page, pageErr := driver.Snapshot(context.Background())
 	if pageErr != nil {
 		t.Fatalf("session.snapshot 失败: %v", pageErr)
 	}
@@ -154,7 +154,7 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 		Payload: []byte(`{"turn_id":"turn-1"}`),
 	})
 	model = awaitEvent(t, model)
-	runningSnapshot, runningErr := driver.Snapshot()
+	runningSnapshot, runningErr := driver.Snapshot(context.Background())
 	if runningErr != nil {
 		t.Fatalf("session.snapshot 失败: %v", runningErr)
 	}
@@ -174,7 +174,7 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 		Payload: []byte(`{"turn_id":"turn-1","reason":"interrupt"}`),
 	})
 	model = awaitEvent(t, model)
-	idleSnapshot, idleErr := driver.Snapshot()
+	idleSnapshot, idleErr := driver.Snapshot(context.Background())
 	if idleErr != nil {
 		t.Fatalf("session.snapshot 失败: %v", idleErr)
 	}
@@ -211,7 +211,7 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 		Payload: []byte(`{"text":"待批"}`),
 	})
 	model = awaitEvent(t, model)
-	interactionSnapshot, interactionErr := driver.Snapshot()
+	interactionSnapshot, interactionErr := driver.Snapshot(context.Background())
 	if interactionErr != nil {
 		t.Fatalf("session.snapshot 失败: %v", interactionErr)
 	}

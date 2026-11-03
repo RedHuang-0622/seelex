@@ -36,12 +36,14 @@ func startGUI(*application.Service, *assemble.Runtime, string, string, bool) err
 // 对照，没有补全 / 档位 / 队列 / 工具记录的任何一条），切到远端只能给 nil，补全列表 /
 // 档位旋钮 / 队列编辑 / 工具记录看板会同时整块退场——那是可见行为变化，属于
 // **P6 待补协议**（缺口清单见 `docs/2026-11-02-tui-hub-driver/README.md` §5）。
+// 它们自 D23 起各自经一行形状适配器交出来（owner 不读 `ctx`，端口面统一带 `ctx`），
+// 适配器不改变"仍是进程内 owner"这一事实。
 func tuiDependencies(components componentgraph.Components, hub *TUIHub) tui.Dependencies {
 	return tui.Dependencies{
 		Snapshot:    hub, // session.snapshot      → protocol.Snapshot 投影
 		Events:      hub, // observer.register     → event.Subscription
 		Submission:  hub, // turn.on               → turn.on 回执
-		Completion:  components.Conversation.Completion,
+		Completion:  monoCompletion{owner: components.Conversation.Completion},
 		Interaction: hub, // interaction.answer    → interaction.answer 回执
 		Lifecycle:   hub, // turn.off              → turn.off 回执
 		Effort:      monoPolicySwitches{owner: components.Policy.Switch},
@@ -87,12 +89,12 @@ func TUIDriverModel(components componentgraph.Components, stateDir string, out i
 
 func tuiLocalDependencies(components componentgraph.Components) tui.Dependencies {
 	return tui.Dependencies{
-		Snapshot:    components.Session.Snapshot,
+		Snapshot:    monoViewSnapshot{owner: components.Session.Snapshot},
 		Events:      components.Session.View,
 		Submission:  components.Conversation.Submission,
-		Completion:  components.Conversation.Completion,
+		Completion:  monoCompletion{owner: components.Conversation.Completion},
 		Interaction: components.Session.Interaction,
-		Lifecycle:   components.Runtime.Lifecycle,
+		Lifecycle:   monoTurnControl{owner: components.Runtime.Lifecycle},
 		Effort:      monoPolicySwitches{owner: components.Policy.Switch},
 		History:     monoHistory{owner: components.Conversation.History},
 		Queue:       monoQueue{owner: components.Conversation.Queue},

@@ -24,12 +24,12 @@ import (
 //
 // 空列表 = 该会话没有子代理（合法常态，板子回 `"subsessions":[]` 而不是 null）。
 // 会话不存在时返回的错误是板子的协议错误（`SESSION_NOT_FOUND`），不是本地错误。
-func (c *Client) SubagentList(_ context.Context, sessionID string) (contracthub.SubagentListResult, error) {
+func (c *Client) SubagentList(ctx context.Context, sessionID string) (contracthub.SubagentListResult, error) {
 	params := contracthub.SubagentListParams{SessionID: sessionID}
 	if err := params.Validate(); err != nil {
 		return contracthub.SubagentListResult{}, err
 	}
-	reply, err := c.call(contracthub.MethodExecutionSubagentList, params)
+	reply, err := c.call(ctx, contracthub.MethodExecutionSubagentList, params)
 	if err != nil {
 		// 不包一层：`*contracthub.ProtocolError` 必须能被 errors.As 取出来。
 		return contracthub.SubagentListResult{}, err

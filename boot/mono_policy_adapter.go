@@ -17,9 +17,9 @@ package boot
 // 纪律（谁破谁负责）：
 //   - 本文件**零判据**——不校验、不兜底、不翻译错误，只把 `ctx` 去掉。谁在这里加第一个
 //     `if`，谁就把"契约"复制成了第二份判据。
-//   - `SetFullAccess` / `SessionReleaseWindow` / `SwitchPlugin` 三个方法**没有**被丢 `ctx`：
-//     前两个本来就不带 `ctx`（短查询），`SwitchPlugin` 在 owner 侧真的读 `ctx`
-//     （插件装配要传递取消），原样转交。
+//   - `SwitchPlugin` **不丢** `ctx`：owner 侧这个方法真的读它（插件装配要传递取消），
+//     原样转交。`SetFullAccess` / `SessionReleaseWindow` 自 D23 起也带 `ctx`（端口面
+//     统一形状），它们在 owner 侧不读，于是和其余各格一样在这里丢掉。
 //   - `ctx` 之外一个字节都不改：`SetFullAccess` 的 `error` 是 **owner 自己返回的**
 //     （它写盘，D21），这里只是照抄 `return adapter.owner.SetFullAccess(on)`——
 //     适配器不合成 `nil`、不翻译错误，那正是 D20 禁止的第二份判据。
@@ -40,7 +40,7 @@ type monoPolicySwitches struct {
 // 编译期钉住：owner 换了形状、契约面换了形状，这里都会红——这是适配器唯一该有的"判据"。
 var _ port.Switches = monoPolicySwitches{}
 
-func (adapter monoPolicySwitches) SetFullAccess(on bool) (bool, error) {
+func (adapter monoPolicySwitches) SetFullAccess(_ context.Context, on bool) (bool, error) {
 	return adapter.owner.SetFullAccess(on)
 }
 
@@ -64,7 +64,7 @@ func (adapter monoPolicySwitches) SetSessionReleaseWindow(_ context.Context, win
 	return adapter.owner.SetSessionReleaseWindow(window)
 }
 
-func (adapter monoPolicySwitches) SessionReleaseWindow() int {
+func (adapter monoPolicySwitches) SessionReleaseWindow(_ context.Context) int {
 	return adapter.owner.SessionReleaseWindow()
 }
 

@@ -102,12 +102,12 @@ type TUIHub struct {
 // 子代理读面（`SubagentList`）不在 `tuiHubPorts` 的老清单里，但它是同一个类型
 // 交出的第七个端口，一并钉住：少实现一个方法就编译不过，而不是等用户按到 Alt+S。
 type tuiHubPorts interface {
-	Snapshot() (protocol.Snapshot, error)
+	Snapshot(ctx context.Context) (protocol.Snapshot, error)
 	Subscribe(buffer int) event.Subscription
 	SubscribeSession(sessionID string, buffer int) (event.Subscription, error)
 	Submit(ctx context.Context, text string) error
 	Resolve(ctx context.Context, interactionID, optionID string) error
-	CancelChat(requestID string) (bool, error)
+	CancelChat(ctx context.Context, requestID string) (bool, error)
 	LoadMoreHistory(ctx context.Context, limit int) error
 	LoadLatestHistory(ctx context.Context) error
 	SubagentList(ctx context.Context, sessionID string) (contracthub.SubagentListResult, error)
@@ -234,8 +234,8 @@ func activityOf(summary port.SessionSummary) time.Time {
 // 为了不让整块对话区瞬间清空（"内容丢了"看起来像数据被删，而真相只是一次读失败）；
 // error 是为了让"刷新失败"与"刷新成功"不再长得一模一样——沿用上一帧是调用方的
 // 决定（`tui.readSnapshot` 会停帧并在状态行写原因），不是这里替它决定。
-func (h *TUIHub) Snapshot() (protocol.Snapshot, error) {
-	if err := h.refresh(context.Background()); err != nil {
+func (h *TUIHub) Snapshot(ctx context.Context) (protocol.Snapshot, error) {
+	if err := h.refresh(ctx); err != nil {
 		h.mu.Lock()
 		h.lastErr = err
 		last := h.last
@@ -565,7 +565,7 @@ func (h *TUIHub) Resolve(ctx context.Context, interactionID, optionID string) er
 // D21：这条真动作有四种失败——没有可用会话（还没收到 session.snapshot）、turn.off 调用
 // 失败、板子回执 accepted=false。它们各自给出原因而不是统一回 false：`false` 只能说明
 // "没停成"，说不出为什么，TUI 就只能"按了没反应"。
-func (h *TUIHub) CancelChat(requestID string) (bool, error) {
+func (h *TUIHub) CancelChat(ctx context.Context, requestID string) (bool, error) {
 	h.mu.Lock()
 	sessionID := h.sessionID
 	h.mu.Unlock()
@@ -573,7 +573,7 @@ func (h *TUIHub) CancelChat(requestID string) (bool, error) {
 		return false, fmt.Errorf("驱动端口没有可用会话（尚未收到 session.snapshot）：无法 turn.off")
 	}
 	h.logf("→ turn.off session=%s turn=%q mode=%s", sessionID, requestID, port.TurnOffInterrupt)
-	receipt, err := h.ports.Turns.StopTurn(context.Background(), port.StopRequest{
+	receipt, err := h.ports.Turns.StopTurn(ctx, port.StopRequest{
 		SessionID: sessionID, ClientMsgID: h.nextMsgID("stop"), TurnID: requestID,
 		Mode: port.TurnOffInterrupt,
 	})

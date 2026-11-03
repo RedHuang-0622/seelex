@@ -27,19 +27,23 @@ import (
 // 过界判定（plan §1 第 18 行）：`CancelChat` = `turn.off`、
 // `BeginGracefulShutdown`/`CancelAllChats` = `board.shutdown`（boardunit 收口）；
 // `AnyChatRunning` / `WaitForIdle` 读的是**本进程**的视图状态，不过界。
+//
+// D23：五条方法都带 `ctx` 作首参（端口是跨进程契约）。`beginGracefulShutdown` /
+// `cancelAllChats` 这类零返回值的收口方法在 mono 形态下确实用不上 `ctx`，但那由
+// `boot` 的适配器一行丢弃并写明理由，不在契约面上留一格异形。
 type TurnControl interface {
 	// BeginGracefulShutdown 是纯状态位写（置 draining）——本进程的视图态，没有可
 	// 失败的动作，因此不返回 error（D21）。
-	BeginGracefulShutdown()
+	BeginGracefulShutdown(ctx context.Context)
 	// AnyChatRunning 读本进程的会话单元状态（纯内存读），不返回 error（D21）。
-	AnyChatRunning() bool
+	AnyChatRunning(ctx context.Context) bool
 	// CancelAllChats 遍历已登记的 cancel 闭包逐个调用（纯内存动作，单个闭包无法
 	// 失败），不返回 error（D21）；要"知道有没有停掉东西"请用 CancelChat。
-	CancelAllChats()
+	CancelAllChats(ctx context.Context)
 	// CancelChat 是 `turn.off`：停掉当前视图会话的运行中回合。它在 split 形态下真的
 	// 会失败（板子不可达 / 回执 accepted=false），mono 形态下也有"没有可停的回合"，
 	// 所以带 error（D21）；bool 仍是"这一次真的停掉了回合"。
-	CancelChat(requestID string) (bool, error)
+	CancelChat(ctx context.Context, requestID string) (bool, error)
 	WaitForIdle(ctx context.Context) error
 }
 

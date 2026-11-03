@@ -13,6 +13,10 @@ package port
 //	RoleSessionReader → roleunit  （role_session.read）
 //
 // 形状来源：`gui/dependencies.go` 的同名接口（D2）。
+//
+// D23：本文件四个 unit 端口的**全部**方法都带 `ctx` 作首参——端口是跨进程契约，
+// 统一形状比"这一格今天用不上 ctx"更值钱（W4 之后它们逐个走 D22 隧道）。owner 侧
+// 仍不带 `ctx`，由 `boot` 的 mono 适配器一行转发并丢弃（与 D20 同一把尺）。
 
 import (
 	"context"
@@ -30,9 +34,9 @@ import (
 type ToolRecords interface {
 	// Board 读的是 owner 已累积的台账投影（纯内存读），不返回 error（D21）；
 	// 未装配时面板自述原因，那是装配表的事，不是这一格的返回值。
-	Board() protocol.ToolRecordBoard
+	Board(ctx context.Context) protocol.ToolRecordBoard
 	// Enabled 读一个布尔开关（纯状态位），不返回 error（D21）。
-	Enabled() bool
+	Enabled(ctx context.Context) bool
 	SetEnabled(ctx context.Context, enabled bool) (bool, error)
 }
 
@@ -41,7 +45,7 @@ type ToolRecords interface {
 type ScheduledTasks interface {
 	ScheduleTask(ctx context.Context, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error)
 	UpdateScheduledTask(ctx context.Context, id string, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error)
-	CancelScheduledTask(id string) error
+	CancelScheduledTask(ctx context.Context, id string) error
 }
 
 // WorkItems 是工作项、teammate 与会话实时投影面（唯一 owner：
@@ -50,9 +54,9 @@ type WorkItems interface {
 	WorkItemExecution(ctx context.Context, mainSessionID, itemID string, page dto.ConversationViewRequest) (dto.WorkItemExecutionView, error)
 	TeammateInspection(ctx context.Context, mainSessionID, role string) (dto.TeammateInspectionView, error)
 	// SessionLive 读本进程的实时投影（纯内存读，逐字段拷贝），不返回 error（D21）。
-	SessionLive(sessionID string) dto.TeammateSessionLiveView
+	SessionLive(ctx context.Context, sessionID string) dto.TeammateSessionLiveView
 	// SessionPage 是 SessionLive 的分页切片（纯内存读），不返回 error（D21）。
-	SessionPage(sessionID string, offset, limit int) dto.TeammateSessionLiveView
+	SessionPage(ctx context.Context, sessionID string, offset, limit int) dto.TeammateSessionLiveView
 	UpdateWorkItemStatus(ctx context.Context, id, status string) error
 }
 

@@ -27,7 +27,7 @@ func (model Model) toolRecordLines() []string {
 	if model.deps.ToolRecord == nil {
 		return nil
 	}
-	board := model.deps.ToolRecord.Board()
+	board := model.deps.ToolRecord.Board(tuiContext())
 	if !board.Enabled || board.Total == 0 || len(board.Tools) == 0 {
 		return nil
 	}
