@@ -36,6 +36,8 @@ const (
 	hostRowsTurnID    = "turn-w7-rows-1"
 	hostRowsInput     = "Reply with exactly one line: W7-HOST-OK."
 	hostRowsReply     = "W7-HOST-OK"
+	// hostRowsWindow 是读窗口长度（存储层里 limit<=0 是“只取总数”语义，读不到正文）。
+	hostRowsWindow = 10
 )
 
 // stubHostEngine 是"只回一句话"的引擎替身：按字符切片回调 onChunk，
@@ -102,7 +104,7 @@ func TestHostTurnLandsConversationRows(t *testing.T) {
 	}
 
 	// 二、前端读面（session.snapshot 用的那条）：必须读得到这一轮的两行
-	messages, total, err := stores.Router.LoadRangeWorkspace("", hostRowsSessionID, 0, 0)
+	messages, total, err := stores.Router.LoadRangeWorkspace("", hostRowsSessionID, 0, hostRowsWindow)
 	if err != nil {
 		t.Fatalf("读会话行: %v", err)
 	}
@@ -124,7 +126,7 @@ func TestHostTurnLandsConversationRows(t *testing.T) {
 		hostRowsInput, func(contracthub.HostEvent) {}); err != nil {
 		t.Fatalf("重投同一回合: %v", err)
 	}
-	_, totalAgain, err := stores.Router.LoadRangeWorkspace("", hostRowsSessionID, 0, 0)
+	_, totalAgain, err := stores.Router.LoadRangeWorkspace("", hostRowsSessionID, 0, hostRowsWindow)
 	if err != nil {
 		t.Fatalf("重投后读会话行: %v", err)
 	}

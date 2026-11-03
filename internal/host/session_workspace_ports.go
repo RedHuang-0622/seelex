@@ -9,6 +9,7 @@ import (
 	"math"
 	"path/filepath"
 	"strings"
+	"time"
 
 	applicationconversation "github.com/RedHuang-0622/seelex/application/conversation"
 	applicationcontext "github.com/RedHuang-0622/seelex/application/conversation/context"
@@ -23,6 +24,7 @@ import (
 	"github.com/RedHuang-0622/seelex/store"
 	storeboard "github.com/RedHuang-0622/seelex/store/board"
 	storerole "github.com/RedHuang-0622/seelex/store/role"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"github.com/RedHuang-0622/seelex/store/workspace"
 )
 
@@ -1426,4 +1428,45 @@ func (port SessionPort) saveSessionTurnCommit(
 		ProjectID: projectID, SessionID: sessionID,
 		ToolResults: results, Events: events, Compactions: compactionRecordPayloads(record),
 	})
+}
+
+// TurnRowWriter 把**宿主直跑回合**投影成会话行（store 的 message 通道）。
+//
+// 为什么在宿主这一侧：宿主跑的回合走引擎直路（`EngineTurnRunner` →
+// `EnginePort.ChatStreamFor`），不经过应用层的回合提交，于是应用层那条
+// `CommitWriter.WriteMessages` 没有调用者——盘上 `metadata/message.json`
+// 只有一张空 head（W7 现场：total_rows 恒 0）。行语义在 `store/session`，
+// seq 续号与发布在 `store` 的 message 写路径，这里只做"项目归属解析 + 调用"。
+type TurnRowWriter struct {
+	router   *store.Router
+	projects *store.SessionGranularStore
+}
+
+// NewTurnRowWriter 绑定本进程打开的那一份存储（不另开数据根）。
+func NewTurnRowWriter(router *store.Router) *TurnRowWriter {
+	if router == nil {
+		return nil
+	}
+	return &TurnRowWriter{router: router, projects: store.NewSessionGranularStore(router)}
+}
+
+// AppendTurn 落这一轮的行（幂等：同一 turn_id 重复投递不重复写）。
+//
+// 项目归属在这里解析（绑定优先 → 数据实际所在 → 未关联/默认项目）：落错项目格
+// 不是"少一行"，而是同一会话多出一份点不开的幽灵目录。
+func (writer *TurnRowWriter) AppendTurn(
+	sessionID, turnID, input, reply string, replyKnown bool, startedAt, finishedAt time.Time,
+) error {
+	if writer == nil || writer.router == nil {
+		return nil
+	}
+	projectID := ""
+	if writer.projects != nil {
+		projectID = writer.projects.ResolveProjectForSession(sessionID)
+	}
+	_, err := store.AppendTurnConversation(writer.router, projectID, storesession.TurnConversation{
+		SessionID: sessionID, TurnID: turnID, Input: input, Reply: reply,
+		ReplyKnown: replyKnown, StartedAt: startedAt, FinishedAt: finishedAt,
+	})
+	return err
 }

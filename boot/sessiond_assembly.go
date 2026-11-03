@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/application/assembly"
@@ -66,9 +68,13 @@ func (a *SessionAssembly) Close() {
 // 这样即使 TurnRunner 中途返回，时间线也不会缺"开始"或"结束"。
 type EngineTurnRunner struct {
 	Engine *host.EnginePort
+	// Rows 是这条引擎直路的会话行投影（应用层那条回合由 TurnStoreCommit 落行，
+	// 宿主这条路没有它，所以必须在这里接上——见 sessiond_rows.go 的说明）。
+	Rows TurnRowWriter
 }
 
-// RunTurn 跑一个回合：确保会话引擎就位 → ChatStreamFor → 增量经 emit 上行。
+// RunTurn 跑一个回合：确保会话引擎就位 → ChatStreamFor → 增量经 emit 上行 →
+// 会话行落盘（用户这一句 + 助手这一段；失败/中断时只落用户那一行）。
 func (r *EngineTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input string, emit func(event contracthub.HostEvent)) error {
 	if r == nil || r.Engine == nil {
 		return fmt.Errorf("boot: 宿主没有 EnginePort（无法跑回合）")
@@ -86,8 +92,36 @@ func (r *EngineTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input
 		}
 		emit(contracthub.HostEvent{Kind: contracthub.HostEventItemDelta, Payload: payload})
 	}
-	if _, err := r.Engine.ChatStreamFor(sessionID, ctx, input, onChunk); err != nil {
-		return err
+	startedAt := time.Now().UTC()
+	reply, turnErr := r.Engine.ChatStreamFor(sessionID, ctx, input, onChunk)
+	// 行落盘在回合结论之前做：先有"这一轮说过什么"，再谈"这一轮成没成"。
+	// 落行失败要显式上抛（回合将以 turn.failed 收尾），不许把它吞成"跑完了但盘上没有"。
+	if rowsErr := r.recordConversationRows(sessionID, turnID, input, reply, startedAt, turnErr); rowsErr != nil {
+		if turnErr != nil {
+			return fmt.Errorf("%w（且会话行落盘失败: %v）", turnErr, rowsErr)
+		}
+		return rowsErr
+	}
+	if turnErr != nil {
+		return turnErr
+	}
+	return nil
+}
+
+// recordConversationRows 把这一轮投影成会话行（幂等：turn_id 是提交凭据）。
+func (r *EngineTurnRunner) recordConversationRows(
+	sessionID, turnID, input, reply string, startedAt time.Time, turnErr error,
+) error {
+	if r.Rows == nil {
+		return nil
+	}
+	err := r.Rows.AppendTurn(
+		sessionID, turnID, input, reply,
+		turnErr == nil && strings.TrimSpace(reply) != "",
+		startedAt, time.Now().UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("boot: 宿主回合的会话行落盘失败（会话 %q 回合 %q）: %w", sessionID, turnID, err)
 	}
 	return nil
 }
