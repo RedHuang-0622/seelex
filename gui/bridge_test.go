@@ -638,6 +638,37 @@ func TestBridgeDiscoversProjectSources(t *testing.T) {
 	}
 }
 
+// TestBridgeStartReturnsWhileHoldingItsOwnLock 钉住一条曾经挂死整包 gui 的判据：
+// `Start` 在**持有 bridge.mu** 的情况下走 subscribeViewLocked → viewSnapshot →
+// requestContext，而 requestContext 当时又 Lock 同一把 sync.Mutex（不可重入）——
+// 启动路径自锁，GUI 永远起不来（D20/D23 补 ctx 时引入，表现为
+// `go test ./gui/` 卡到 10 分钟超时）。
+//
+// 判据形状取"Start 必须在预算内返回"：自锁只有"挂住"一种表现，任何状态断言都
+// 不如"它敢不敢回来"直接。5s 对这条纯内存路径是宽裕上限（正常 < 10ms）。
+func TestBridgeStartReturnsWhileHoldingItsOwnLock(t *testing.T) {
+	t.Parallel()
+	bridge, err := NewBridge(newFakeApplication().deps(), Options{})
+	if err != nil {
+		t.Fatalf("NewBridge: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		bridge.Start(ctx, func(context.Context, string, any) {})
+	}()
+	select {
+	case <-done:
+		// 只有真的回来了才敢收尾：自锁时 Stop 会卡在同一把 mu 上，让失败现场
+		// 变成第二次挂死。
+		t.Cleanup(bridge.Stop)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Bridge.Start 5s 未返回：持有 bridge.mu 时又抢了同一把锁（ctx 由 ctxMu 单独保护，见 Bridge.ctxMu 的注释）")
+	}
+}
+
 func TestBridgeDoesNotTreatLaunchDirectoryAsProject(t *testing.T) {
 	t.Parallel()
 	bridge, err := NewBridge(newFakeApplication().deps(), Options{})

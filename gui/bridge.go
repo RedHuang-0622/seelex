@@ -81,9 +81,17 @@ type Bridge struct {
 	quitMu   sync.Mutex
 	quit     func()
 	switchMu sync.Mutex
-	ctx      context.Context
-	cancel   context.CancelFunc
-	sub      viewStream
+	// ctx/cancel 由 **ctxMu 单独**保护，不归 mu：读它的三个位置
+	// （subscribeViewLocked / resubscribe / catchUpRenderer）本来就持有 mu，
+	// 而端口方法层唯一的 ctx 出口 requestContext 也在同一条链上
+	// （Start → subscribeViewLocked → viewSnapshot → requestContext）——
+	// 共用一把锁就是自锁（sync.Mutex 不可重入，Start 曾因此在第 211 行
+	// 持有 mu、第 220 行的调用链又去 Lock 同一把锁而永久挂住）。
+	// 纪律：持有 ctxMu 时只读写这两个字段，不调用任何其他函数（无锁序依赖）。
+	ctxMu  sync.Mutex
+	ctx    context.Context
+	cancel context.CancelFunc
+	sub    viewStream
 	// subscribedSessionID 是当前订阅的事件会话键（mu 保护）：草稿早分配
 	// SID 后，视图会话在 Submit 物化（或 legacy 引擎回退 StartSession 另发
 	// ID）时可能变化；relay 发现事件 sid 与订阅键不一致即重订阅。
@@ -213,14 +221,42 @@ func (bridge *Bridge) Start(ctx context.Context, emit EventEmitter) {
 		bridge.mu.Unlock()
 		return
 	}
-	bridge.ctx, bridge.cancel = context.WithCancel(ctx)
+	loopContext := bridge.installRequestContext(ctx)
 	bridge.emitFn = emit
 	bridge.running = true
-	loopContext := bridge.ctx
 	subscription := bridge.subscribeViewLocked()
 	bridge.sub = subscription
 	bridge.mu.Unlock()
 	bridge.startRelay(loopContext, emit, subscription, bridge.nextRelayGeneration())
+}
+
+// installRequestContext 安装进程级 ctx，返回 relay 用的 loopContext。
+//
+// 调用方持有 bridge.mu（Start 的唯一入口）；ctx/cancel 的存储由 ctxMu 单独保护，
+// 与 mu 无关——见 Bridge.ctxMu 的注释。
+func (bridge *Bridge) installRequestContext(parent context.Context) context.Context {
+	loopContext, cancel := context.WithCancel(parent)
+	bridge.ctxMu.Lock()
+	bridge.ctx, bridge.cancel = loopContext, cancel
+	bridge.ctxMu.Unlock()
+	return loopContext
+}
+
+// loopContext 返回当前进程级 ctx（未启动时为 nil，调用方自行处理）。
+func (bridge *Bridge) loopContext() context.Context {
+	bridge.ctxMu.Lock()
+	defer bridge.ctxMu.Unlock()
+	return bridge.ctx
+}
+
+// takeRequestContext 取出并清空进程级 ctx/cancel（Stop 专用）：清空后
+// requestContext 回退 context.Background()，与"未启动"同口径。
+func (bridge *Bridge) takeRequestContext() context.CancelFunc {
+	bridge.ctxMu.Lock()
+	defer bridge.ctxMu.Unlock()
+	cancel := bridge.cancel
+	bridge.ctx, bridge.cancel = nil, nil
+	return cancel
 }
 
 // nextRelayGeneration 分配一个新的 relay 代际序号（调用方不需要持有 mu）。
@@ -304,7 +340,7 @@ func (bridge *Bridge) subscribeViewLocked() viewStream {
 	// 看起来在实时刷新，其实收的是本地订阅，运维永远发现不了。这里把原因说出来，
 	// 并交回一条只会推一次 `resync.required` 的死流：渲染层据此整份重拉、停在快照态，
 	// 不装成"还活着"。（W3 会把这条抬成启动期关键失败：拒绝启动并点名。）
-	stream, err := openFrameViewStream(bridge.ctx, bridge.deps.Observations, sessionID, eventSubscriptionBuffer)
+	stream, err := openFrameViewStream(bridge.loopContext(), bridge.deps.Observations, sessionID, eventSubscriptionBuffer)
 	if err != nil {
 		log.Printf("seelex: observer.register 失败（事件通道不可用）：%v", err)
 		return newUnavailableViewStream(err)
@@ -329,7 +365,7 @@ func (bridge *Bridge) resubscribe() {
 		return
 	}
 	old := bridge.sub
-	loopContext := bridge.ctx
+	loopContext := bridge.loopContext()
 	emit := bridge.emitFn
 	subscription := bridge.subscribeViewLocked()
 	bridge.sub = subscription
@@ -372,11 +408,9 @@ func (bridge *Bridge) Stop() {
 		bridge.mu.Unlock()
 		return
 	}
-	cancel := bridge.cancel
+	cancel := bridge.takeRequestContext()
 	subscription := bridge.sub
 	bridge.running = false
-	bridge.cancel = nil
-	bridge.ctx = nil
 	bridge.emitFn = nil
 	bridge.stopResendLocked()
 	bridge.mu.Unlock()
@@ -452,7 +486,7 @@ func (bridge *Bridge) catchUpRenderer() {
 		bridge.mu.Unlock()
 		return
 	}
-	subscription, emit, loopContext := bridge.sub, bridge.emitFn, bridge.ctx
+	subscription, emit, loopContext := bridge.sub, bridge.emitFn, bridge.loopContext()
 	acked := bridge.ackedSeq
 	watermark := subscription.Watermark()
 	if acked >= watermark {
@@ -501,11 +535,13 @@ func (bridge *Bridge) stopResendLocked() {
 // `context.Background()`。取消/超时因此只对"整个进程退出"有意义，不是给某一次
 // 调用造的作用域；写成 `context.Background()` 或写成这里，对端口是同一件事，
 // 但这一处是唯一出口（审美规则 2：一处判据）。
+//
+// 这里**不能**碰 bridge.mu：调用链 Start → subscribeViewLocked → viewSnapshot
+// 已经在 mu 里，再 Lock 同一把锁就是自锁（sync.Mutex 不可重入）。ctx 的存储由
+// ctxMu 保护，与 mu 无关——见 Bridge.ctxMu 的注释。
 func (bridge *Bridge) requestContext() context.Context {
-	bridge.mu.Lock()
-	defer bridge.mu.Unlock()
-	if bridge.ctx != nil {
-		return bridge.ctx
+	if loopContext := bridge.loopContext(); loopContext != nil {
+		return loopContext
 	}
 	return context.Background()
 }

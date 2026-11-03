@@ -90,8 +90,9 @@ func (bridge *Bridge) terminalManager() *terminal.Manager {
 // TerminalList 对账）。
 func (bridge *Bridge) emitTerminalEvent(event terminal.Event) {
 	bridge.mu.Lock()
-	emit, ctx := bridge.emitFn, bridge.ctx
+	emit := bridge.emitFn
 	bridge.mu.Unlock()
+	ctx := bridge.loopContext()
 	if emit == nil || ctx == nil {
 		return
 	}
