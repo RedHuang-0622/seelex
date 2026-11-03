@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -59,18 +60,59 @@ func TestInflightClearIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestInflightBusyClassification 断言：只有"被占用"才重试，别的错误立刻上抛。
+// TestFileBusyClassification 断言：只有"被占用"才重试，别的错误立刻上抛。
 //
 // 这一条是防"重试掩盖真问题"：把权限拒绝/磁盘满也当可重试，等于把故障藏 200ms 再报，
 // 而更难查。
-func TestInflightBusyClassification(t *testing.T) {
-	if !isInflightBusy(syscall.Errno(32)) || !isInflightBusy(syscall.Errno(33)) {
-		t.Fatal("ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION 必须判为可重试")
+func TestFileBusyClassification(t *testing.T) {
+	if !isFileBusy(syscall.Errno(32)) || !isFileBusy(syscall.Errno(33)) {
+		t.Fatal("ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION 必须判为可重试（删除语义）")
 	}
-	if isInflightBusy(errors.New("permission denied")) {
+	if !isRenameBusy(syscall.Errno(5)) {
+		t.Fatal("rename 覆盖被打开的目标返回 ERROR_ACCESS_DENIED，必须判为可重试（实测，见 TestRenameSurvivesConcurrentReader）")
+	}
+	if isFileBusy(syscall.Errno(5)) {
+		t.Fatal("删除语义不该把 ACCESS_DENIED 当占用（避免把权限问题当竞争）")
+	}
+	if isFileBusy(errors.New("permission denied")) {
 		t.Fatal("普通错误不得判为可重试（会掩盖真问题）")
 	}
-	if isInflightBusy(nil) {
+	if isFileBusy(nil) {
 		t.Fatal("nil 不是占用")
+	}
+}
+
+// TestRenameSurvivesConcurrentReader 断言：**有人正读着**目标文件时，原子替换必须最终成功。
+//
+// 这一条对应真实事故面：`hub.endpoint.json` 的发布就是 rename，而前端靠读它拨号——
+// 读者越多越容易撞上共享冲突，失败直接表现成"hub 起来了但前端连不上"。
+func TestRenameSurvivesConcurrentReader(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "hub.endpoint.json")
+	if err := os.WriteFile(target, []byte(`{"old":true}`), 0o600); err != nil {
+		t.Fatalf("预置目标文件失败: %v", err)
+	}
+	holder, err := os.Open(target) // 模拟"前端正在读"
+	if err != nil {
+		t.Fatalf("打开目标文件失败: %v", err)
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_ = holder.Close()
+	}()
+
+	source := filepath.Join(dir, "hub.endpoint.json.tmp")
+	if err := os.WriteFile(source, []byte(`{"new":true}`), 0o600); err != nil {
+		t.Fatalf("写临时文件失败: %v", err)
+	}
+	if err := renameWithRetry(source, target); err != nil {
+		t.Fatalf("占用解除后重试必须成功，得到 %v", err)
+	}
+	payload, readErr := os.ReadFile(target)
+	if readErr != nil {
+		t.Fatalf("读替换后的文件失败: %v", readErr)
+	}
+	if string(payload) != `{"new":true}` {
+		t.Fatalf("替换后内容不符：%s", payload)
 	}
 }

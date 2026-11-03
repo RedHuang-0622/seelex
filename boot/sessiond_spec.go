@@ -135,7 +135,7 @@ func LoadTeammateSpec(path string) (TeammateSpec, string, error) {
 	if err := decoder.Decode(&spec); err != nil {
 		return spec, hash, fmt.Errorf("boot: --spec 解析失败（%s，文件保留以便修正）: %w", path, err)
 	}
-	if err := os.Remove(path); err != nil {
+	if err := removeWithRetry(path); err != nil {
 		return spec, hash, fmt.Errorf("boot: --spec 读完删除失败（%s）：spec 里有提示词与权限，不许留在盘上: %w", path, err)
 	}
 	return spec, hash, nil

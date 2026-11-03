@@ -868,7 +868,7 @@ func (p *subsessionProcess) Wait() workunit.SubsessionExit {
 		// （resolveTeammateWiring 只对 teammate 生效）——不在这儿兜一把，
 		// 提示词与权限就会留在盘上。删不掉不算失败（子是零退出还是崩了都要删）。
 		if p.specPath != "" {
-			if removeErr := os.Remove(p.specPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			if removeErr := removeWithRetry(p.specPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 				fmt.Fprintf(p.errOut, "[sessiond] subsession spec 残留（%s）：%v\n", p.specPath, removeErr)
 			}
 		}

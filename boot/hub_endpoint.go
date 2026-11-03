@@ -108,7 +108,7 @@ func WriteHubEndpoint(stateDir string, endpoint HubEndpoint) error {
 	if err := temp.Close(); err != nil {
 		return fmt.Errorf("boot: 关临时文件: %w", err)
 	}
-	if err := os.Rename(tempName, HubEndpointPath(stateDir)); err != nil {
+	if err := renameWithRetry(tempName, HubEndpointPath(stateDir)); err != nil {
 		return fmt.Errorf("boot: 发布 endpoint: %w", err)
 	}
 	return nil
@@ -135,7 +135,7 @@ func ReadHubEndpoint(stateDir string) (HubEndpoint, error) {
 
 // RemoveHubEndpoint 删除发现文件（hub 退出时调用）。不存在不算错：目标状态就是「没有」。
 func RemoveHubEndpoint(stateDir string) error {
-	if err := os.Remove(HubEndpointPath(stateDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := removeWithRetry(HubEndpointPath(stateDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("boot: 删 endpoint: %w", err)
 	}
 	return nil
