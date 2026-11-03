@@ -25,6 +25,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -38,6 +39,13 @@ import (
 // 取 15s：宿主侧 unit 方法多为读面/轻写面；超过这个时间还没回答，通常是宿主卡住或
 // 连接半死，继续等只会把调用方的上下文一起拖住。
 const DefaultHostInvokeTimeout = 15 * time.Second
+
+// ErrHostNoReply 表示 host.invoke 已经发出，但宿主没有回执（超时）。
+//
+// 单独一个 sentinel 而不是一句拼出来的字符串：调用方（例如读面 `readFailure`）
+// 要能把"宿主没回"与"宿主说它失败了"分成两种事实映射——前者可重试且指向宿主
+// 进程，后者是宿主自己的结论，板子只转述。
+var ErrHostNoReply = errors.New("hub: 宿主没有回答 host.invoke")
 
 // hostCall 是一次"板已发出、等宿主回答"的登记。
 type hostCall struct {
@@ -124,7 +132,7 @@ func (s *Server) InvokeHost(ctx context.Context, sessionID, method string, param
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-timer.C:
-		return nil, fmt.Errorf("hub: host.invoke(%s) 等会话 %q 的宿主回执超时（%s）", method, sessionID, timeout)
+		return nil, fmt.Errorf("%w（%s 等会话 %q 的回执超时 %s）", ErrHostNoReply, method, sessionID, timeout)
 	}
 }
 

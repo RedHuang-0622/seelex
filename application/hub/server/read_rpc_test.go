@@ -178,8 +178,10 @@ func TestSessionHistoryPagesOverlapWithoutGaps(t *testing.T) {
 		pages[1].Rows[len(pages[1].Rows)-1].RowSeq, pages[2].Rows[len(pages[2].Rows)-1].RowSeq)
 }
 
-// 判据：没装配只读端口时显式回 METHOD_NOT_IMPLEMENTED（不回空页）。
-func TestSessionReadsNotWiredIsExplicit(t *testing.T) {
+// 判据（W4 起）：没注入只读端口 = 走宿主隧道；这个会话没有已注册宿主时
+// **显式**回 HOST_UNREACHABLE（可重试的现场事实），绝不回空页——
+// 空页会被驱动渲染成"这个会话没有历史"，而那是假事实。
+func TestSessionReadsWithoutHostIsHostUnreachable(t *testing.T) {
 	index := apphub.NewMemoryIndex()
 	h := newHarnessWithOptions(t, Options{Index: index, Now: func() time.Time { return fixedNow }})
 	mustPut(t, index, contracthub.SessionEntry{
@@ -193,9 +195,9 @@ func TestSessionReadsNotWiredIsExplicit(t *testing.T) {
 			params = contracthub.SessionHistoryParams{SessionID: "sess-noread"}
 		}
 		reply := c.request(method, params)
-		expectCode(t, reply, LocalCodeMethodNotImplemented)
+		expectCode(t, reply, contracthub.ErrCodeHostUnreachable)
 		if reply.Error.Remedy == "" {
-			t.Fatalf("%s 的未实现错误必须带 remedy", method)
+			t.Fatalf("%s 的 HOST_UNREACHABLE 必须带 remedy", method)
 		}
 	}
 }

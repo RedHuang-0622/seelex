@@ -85,6 +85,12 @@ func startOrphanHub(t *testing.T, scene orphanScene, bootID string) *hubHandle {
 		HistoryWindow: limit.Get().HistoryWindow,
 		BootID:        bootID,
 		Now:           time.Now,
+		// 读面在这里**注入**（W4）：本文件的现场全是"宿主已死"，而读的执行体
+		// 现在在 sessiond——起一任活宿主来读会与"孤儿"语义自相矛盾（且旧宿主的
+		// 租约还没到期，新宿主的 host.register 会被 LEASE_HELD 拒掉）。
+		// 本文件要钉的是**板侧孤儿判定与卡片投影**，不是读的数据来源；
+		// 读面走隧道的判据在 test/driver_read_store_test.go。
+		Reads: newReadFixture(3),
 	})
 	if err != nil {
 		t.Fatalf("RunHub(%s): %v", bootID, err)

@@ -263,6 +263,10 @@ func (a *SessiondApp) Serve() error {
 		StartedAt:  a.opts.StartedAt,
 		Out:        a.opts.Out,
 		ErrOut:     a.opts.ErrOut,
+		// 单元方法注册表（W4）：板 → 宿主的读面落在这里——**执行体在 sessiond**，
+		// 用的是本进程刚打开的那一份 store（`assembly.Store`），不新开数据根。
+		// 板侧因此不再持有读面的 store 句柄（见 boot/hub.go 的 Reads 注释）。
+		Invocations: sessionReadInvocationsOf(assembly, a.opts.StorePath),
 		// 子进程身份（wi-m2-progress-producer）：子会话进程在 register 时带 `parent` 块，
 		// hub 才认得出"这条连接是我父会话派出来的那一个"。不带，本进程推进去的每一帧
 		// 进度都会被当成"给一个不存在的摘要"丢弃（板上 0 帧的第二个原因）。

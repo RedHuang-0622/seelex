@@ -92,8 +92,11 @@ type Options struct {
 	// Out 是服务端日志去处（连接建立/拒绝一行）；nil 表示不输出。
 	Out io.Writer
 	// Reads 是会话内容的只读端口（wi-p4-driver-read，wire 方法 session.snapshot /
-	// session.history）。**nil = 未装配**：这两个方法一律显式回
-	// METHOD_NOT_IMPLEMENTED——绝不回空页（空页会被驱动显示成"这个会话没有历史"）。
+	// session.history）。**nil = 走宿主隧道**（W4）：读的执行体在 sessiond，板只做路由
+	// （见 host_reads.go）。注入实现只用于测试/装配方，不是生产默认。
+	//
+	// 两种来源都不回空页：没有宿主绑定时显式回 HOST_UNREACHABLE（见 readFailure），
+	// 绝不回一条"看起来这个会话没有历史"的空页。
 	Reads apphub.SessionReads
 	// HostInvokeTimeout 是 host.invoke 等回执的上限（缺省 DefaultHostInvokeTimeout = 15s）。
 	HostInvokeTimeout time.Duration
@@ -698,14 +701,16 @@ func (s *Server) handleHello(state *connState, frame contracthub.Frame) (*helloR
 		// backpressure 同理：写超时上界值（"0" 表示没上界，属装配缺陷）。
 		"backpressure":  "wi-p3-backpressure",
 		"write_timeout": s.opts.WriteTimeout.String(),
-		// read_api（wi-p4-driver-read，ProtoVersion=2）：驱动读面是否接线。
-		// "not_wired" 时 session.snapshot / session.history 会显式回
-		// METHOD_NOT_IMPLEMENTED——驱动据此在 UI 上灰掉历史面板，而不是显示"没有历史"。
+		// read_api（wi-p4-driver-read，ProtoVersion=2）：驱动读面走哪条路。
+		//   - "wi-p4-driver-read" = 进程内注入的只读端口（测试/装配方）；
+		//   - "host.invoke" = W4 的宿主隧道（生产默认：执行体在 sessiond）。
+		// 两种都算已接线；**真正能不能读到**还取决于那个会话有没有已注册宿主
+		// （没有 → HOST_UNREACHABLE）。这里如实报"路由"，不冒充"一定能读到"。
 		"read_api": func() string {
-			if s.opts.Reads == nil {
-				return "not_wired"
+			if s.opts.Reads != nil {
+				return "wi-p4-driver-read"
 			}
-			return "wi-p4-driver-read"
+			return "host.invoke"
 		}(),
 		"history_window": strconv.Itoa(s.opts.HistoryWindow),
 	}

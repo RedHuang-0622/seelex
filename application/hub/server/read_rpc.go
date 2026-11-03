@@ -17,12 +17,14 @@ import (
 //	session.history    向前翻一页（含接缝行，相邻页必然重叠）
 //	interaction.answer 把人做的裁决转给持有该决策点的宿主
 //
-// 三条纪律：
+// 四条纪律：
 //   - 只读：三个方法都不申请租约、不推进 epoch、不改索引——读不该改变写权；
 //   - 窗口口径只有一处：limit 一律过 `contracthub.NormalizeReadLimit`，
 //     回执里如实报 `window_size`（= `Options.HistoryWindow`，来自 limits.history_window）；
-//   - 没装配就不假装：`Reads == nil` 时显式回 METHOD_NOT_IMPLEMENTED 并给 remedy，
-//     绝不回空页（空页会被驱动显示成"这个会话没有历史"——那是假事实）。
+//   - 读的执行体不在板里（W4）：`Reads` 缺省是宿主隧道（`host_reads.go`），板只做
+//     「查归属 → 转发 → 翻译」（C6）。注入的 `Reads` 是测试/装配接缝，不是生产默认；
+//   - 失败不假装：没有宿主 / 宿主没回 / 宿主说它失败了，各是各的事实（`readFailure`），
+//     一条都不折叠成空页——空页会被驱动显示成"这个会话没有历史"，而那是假事实。
 
 // LocalCodeReadFailed 表示"读存储失败"（不是协议错误，不进 13 个码）。
 //
@@ -45,10 +47,7 @@ func handleSessionSnapshot(ctx context.Context, s *Server, _ *connState, frame c
 	if protocol != nil {
 		return nil, protocol
 	}
-	reads, protocol := s.sessionReads("session.snapshot")
-	if protocol != nil {
-		return nil, protocol
-	}
+	reads := s.sessionReads()
 	limit := contracthub.NormalizeReadLimit(params.Limit, s.opts.HistoryWindow)
 	content, err := reads.Snapshot(ctx, params.SessionID, limit)
 	if err != nil {
@@ -80,10 +79,7 @@ func handleSessionHistory(ctx context.Context, s *Server, _ *connState, frame co
 	if _, protocol := s.sessionEntry(ctx, params.SessionID, "session.history"); protocol != nil {
 		return nil, protocol
 	}
-	reads, protocol := s.sessionReads("session.history")
-	if protocol != nil {
-		return nil, protocol
-	}
+	reads := s.sessionReads()
 	limit := contracthub.NormalizeReadLimit(params.Limit, s.opts.HistoryWindow)
 	content, err := reads.History(ctx, params.SessionID, params.BeforeSeq, limit)
 	if err != nil {
@@ -171,23 +167,56 @@ func notFoundSession(sessionID string) *contracthub.ProtocolError {
 		"先 session.list 看这块板到底有哪些会话；换安装或换板子会表现为同一个 ID 找不到")
 }
 
-// sessionReads 取会话只读端口；没装配就显式回"未实现"。
-func (s *Server) sessionReads(method string) (apphub.SessionReads, *contracthub.ProtocolError) {
-	if s.opts.Reads == nil {
-		return nil, protocolError(LocalCodeMethodNotImplemented,
-			fmt.Sprintf("%s 需要板子装配会话只读端口，本进程没有（%v）", method, apphub.ErrSessionReadsNotWired),
-			"hub 需要以数据根启动（store 读面接线见 docs/2026-11-02-driver-remote-ports/README.md §7）")
+// sessionReads 取会话只读端口的**唯一装配接缝**（W4）。
+//
+// 两条来源，只选一条：
+//   - 显式注入（测试夹具 / 装配方）——原样用；
+//   - 否则走宿主隧道（`host_reads.go`）：读的执行体在 sessiond，板只做路由。
+//
+// 这里不再有"未装配 → METHOD_NOT_IMPLEMENTED"这一支：板永远有一条读路由
+// （`host.invoke` 是 v8 的既有通道）。真正的失败是"这个会话现在没有宿主"，
+// 由 `readFailure` 映射成 HOST_UNREACHABLE——那是一件会发生、也能重试的事实，
+// 比一个恒回"未实现"的方法诚实得多。
+func (s *Server) sessionReads() apphub.SessionReads {
+	if s.opts.Reads != nil {
+		return s.opts.Reads
 	}
-	return s.opts.Reads, nil
+	return hostSessionReads{server: s}
 }
 
 // readFailure 把端口错误映射成协议错误。
+//
+// W4 起端口在宿主进程里（隧道），所以这里要分成三种**不同的事实**，一种都不许
+// 折叠成"读到了空内容"：
+//   - 会话不存在（端口自己说的）→ SESSION_NOT_FOUND；
+//   - 没有宿主绑定 / 宿主没回（超时、写不进去）→ HOST_UNREACHABLE（可重试，
+//     remedy 指向"等宿主回来"）；
+//   - 宿主认领了但这次失败（`INVOKE_FAILED`）或宿主没注册这个方法
+//     （`METHOD_NOT_IMPLEMENTED`）→ **原样上抛宿主那一条**：那是宿主的结论，
+//     板子转述它，不替它改口径（改了就变成板子在猜宿主的能力）。
+//
+// 其余（存储侧 I/O 故障等）→ READ_FAILED（可重试）。
 func (s *Server) readFailure(method string, err error) *contracthub.ProtocolError {
 	if errors.Is(err, apphub.ErrSessionNotFound) {
 		return notFoundSession(strings.TrimSpace(err.Error()))
 	}
+	var hostErr *contracthub.ProtocolError
+	if errors.As(err, &hostErr) {
+		// 宿主回的协议级结论（METHOD_NOT_IMPLEMENTED / INVOKE_FAILED）：原样转述。
+		return hostErr
+	}
+	if errors.Is(err, apphub.ErrHostNotBound) {
+		return protocolError(contracthub.ErrCodeHostUnreachable,
+			method+" 要读会话内容，但这个会话当前没有已注册的宿主（读的执行体在 sessiond）: "+err.Error(),
+			"宿主进程可能已经退出或被淘汰：等它重连（租约 TTL 兜底）后重试；或用 session.list 看这块板有没有它的宿主")
+	}
+	if errors.Is(err, ErrHostNoReply) {
+		return protocolError(contracthub.ErrCodeHostUnreachable,
+			method+" 的读请求已经发给宿主，但宿主没回: "+err.Error(),
+			"宿主卡住或连接半死：重试；持续这样看宿主的 stderr（它可能卡在一个长回合里）")
+	}
 	return protocolError(LocalCodeReadFailed, method+" 读会话内容失败: "+err.Error(),
-		"这是存储侧事实，可以重试；持续失败看 hub 日志与数据根是否可读")
+		"这是存储侧事实，可以重试；持续失败看 hub 日志与宿主日志（读的执行体在 sessiond）")
 }
 
 // readWindow 组装回执的窗口事实。
