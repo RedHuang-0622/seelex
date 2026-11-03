@@ -47,7 +47,7 @@ func tuiDependencies(components componentgraph.Components, hub *TUIHub) tui.Depe
 		Effort:      monoPolicySwitches{owner: components.Policy.Switch},
 		History:     hub, // session.history       → 接缝去重后的窗口
 		Queue:       monoQueue{owner: components.Conversation.Queue},
-		ToolRecord:  components.Execution.ToolRecords,
+		ToolRecord:  monoToolRecords{owner: components.Execution.ToolRecords},
 		Subagents:   hub, // execution.subagent_list → 子代理摘要（Alt+S 面板）
 	}
 }
@@ -96,7 +96,7 @@ func tuiLocalDependencies(components componentgraph.Components) tui.Dependencies
 		Effort:      monoPolicySwitches{owner: components.Policy.Switch},
 		History:     monoHistory{owner: components.Conversation.History},
 		Queue:       monoQueue{owner: components.Conversation.Queue},
-		ToolRecord:  components.Execution.ToolRecords,
+		ToolRecord:  monoToolRecords{owner: components.Execution.ToolRecords},
 	}
 }
 

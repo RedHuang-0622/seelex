@@ -510,18 +510,18 @@ func (bridge *Bridge) Snapshot() application.Snapshot { return bridge.deps.ViewS
 // SubagentSessionDetail 返回子代理节点详情（会话记录 + 上下文快照 +
 // 功能打点；条目详情弹窗唯一的数据面）。
 func (bridge *Bridge) SubagentSessionDetail(nodeID string) (*application.SubagentDetail, error) {
-	return bridge.deps.Subagents.Detail(nodeID)
+	return bridge.deps.Subagents.Detail(bridge.requestContext(), nodeID)
 }
 
 // ClearSubagentTree 清空子代理树（工作区「子代理」分区清空按钮）。
 func (bridge *Bridge) ClearSubagentTree() error {
-	return bridge.deps.Subagents.ClearTree()
+	return bridge.deps.Subagents.ClearTree(bridge.requestContext())
 }
 
 // UpdateWorkItemStatus 更新工作表格任务状态（参数透传；业务校验在
 // application 层，Bridge 不维护状态）。
 func (bridge *Bridge) UpdateWorkItemStatus(id, status string) error {
-	return bridge.deps.WorkItems.UpdateWorkItemStatus(id, status)
+	return bridge.deps.WorkItems.UpdateWorkItemStatus(bridge.requestContext(), id, status)
 }
 
 func (bridge *Bridge) Submit(text string) error {
@@ -965,7 +965,7 @@ func (bridge *Bridge) SetSessionSSHAllowed(envs []string) (model.SessionSSHInfo,
 // 不是把空向量画成"什么都没开"）。
 func (bridge *Bridge) PermissionVector() ([]string, error) {
 	sessionID := bridge.deps.ViewSnapshot.Snapshot().Session.ID
-	return bridge.deps.RoleSettings.RolePermissionVector(sessionID, sessionSelfRole)
+	return bridge.deps.RoleSettings.RolePermissionVector(bridge.requestContext(), sessionID, sessionSelfRole)
 }
 
 // PermissionRoles 列出权限面板的「按角色」行：角色名 + 名下账号 + 该角色的默认向量。
@@ -981,7 +981,7 @@ func (bridge *Bridge) PermissionRoles() ([]dto.PermissionRoleInfo, error) {
 	order, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
 	out := make([]dto.PermissionRoleInfo, 0, len(order))
 	for _, role := range order {
-		info, err := permissionRoleInfoFor(bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
+		info, err := permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
 		if err != nil {
 			return nil, err
 		}
@@ -998,7 +998,7 @@ func (bridge *Bridge) RoleDefaultVector(role string) (dto.PermissionRoleInfo, er
 	}
 	snapshot := bridge.deps.ViewSnapshot.Snapshot()
 	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
+	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
 }
 
 // SetRoleDefaultVector 写一个角色的默认向量，并返回**落盘后读回**的那一行。
@@ -1011,12 +1011,12 @@ func (bridge *Bridge) SetRoleDefaultVector(role string, tags []string) (dto.Perm
 		return dto.PermissionRoleInfo{}, errors.New("permission roles: role must not be empty")
 	}
 	sessionID := bridge.deps.ViewSnapshot.Snapshot().Session.ID
-	if err := bridge.deps.RoleSettings.SetRoleDefaultVector(sessionID, role, tags); err != nil {
+	if err := bridge.deps.RoleSettings.SetRoleDefaultVector(bridge.requestContext(), sessionID, role, tags); err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
 	snapshot := bridge.deps.ViewSnapshot.Snapshot()
 	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.deps.RoleSettings, sessionID, role, groups[role])
+	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, sessionID, role, groups[role])
 }
 
 // SetRoleAccount 设置某个角色优先使用的账号，并返回落盘后读回的整行。
@@ -1038,43 +1038,43 @@ func (bridge *Bridge) SetRoleAccount(role, account string) (dto.PermissionRoleIn
 	if !valid {
 		return dto.PermissionRoleInfo{}, fmt.Errorf("permission roles: account %q does not belong to role %q", account, role)
 	}
-	if err := bridge.deps.RoleSettings.SetRoleAccount(snapshot.Session.ID, role, account); err != nil {
+	if err := bridge.deps.RoleSettings.SetRoleAccount(bridge.requestContext(), snapshot.Session.ID, role, account); err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
-	return permissionRoleInfoFor(bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
+	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
 }
 
 // SetRoleInheritance 切换 subagent / teammate 是否继承 mainagent 的默认权限。
 func (bridge *Bridge) SetRoleInheritance(role string, inherit bool) (dto.PermissionRoleInfo, error) {
 	role = strings.TrimSpace(role)
 	snapshot := bridge.deps.ViewSnapshot.Snapshot()
-	if err := bridge.deps.RoleSettings.SetRoleInheritMainAgent(snapshot.Session.ID, role, inherit); err != nil {
+	if err := bridge.deps.RoleSettings.SetRoleInheritMainAgent(bridge.requestContext(), snapshot.Session.ID, role, inherit); err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
 	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
+	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
 }
 
 // SetRoleSSHUserSpaces 写角色在远端项目根之外的路径允许范围。
 func (bridge *Bridge) SetRoleSSHUserSpaces(role string, paths []string) (dto.PermissionRoleInfo, error) {
 	role = strings.TrimSpace(role)
 	snapshot := bridge.deps.ViewSnapshot.Snapshot()
-	if err := bridge.deps.RoleSettings.SetRoleSSHUserSpaces(snapshot.Session.ID, role, paths); err != nil {
+	if err := bridge.deps.RoleSettings.SetRoleSSHUserSpaces(bridge.requestContext(), snapshot.Session.ID, role, paths); err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
 	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
+	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
 }
 
 // SetRoleSessionSSHUserSpaces 写当前会话中单个 agent role 的 SSH 路径覆盖。
 func (bridge *Bridge) SetRoleSessionSSHUserSpaces(role string, paths []string) (dto.PermissionRoleInfo, error) {
 	role = strings.TrimSpace(role)
 	snapshot := bridge.deps.ViewSnapshot.Snapshot()
-	if err := bridge.deps.RoleSettings.SetRoleSessionSSHUserSpaces(snapshot.Session.ID, role, paths); err != nil {
+	if err := bridge.deps.RoleSettings.SetRoleSessionSSHUserSpaces(bridge.requestContext(), snapshot.Session.ID, role, paths); err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
 	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
+	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
 }
 
 // SetRoleSessionPermission 写本会话里某个 agent role 的显式权限覆盖。
@@ -1082,11 +1082,11 @@ func (bridge *Bridge) SetRoleSessionSSHUserSpaces(role string, paths []string) (
 func (bridge *Bridge) SetRoleSessionPermission(role string, tags []string) (dto.PermissionRoleInfo, error) {
 	role = strings.TrimSpace(role)
 	snapshot := bridge.deps.ViewSnapshot.Snapshot()
-	if err := bridge.deps.RoleSettings.SetRolePermissionVector(snapshot.Session.ID, role, tags); err != nil {
+	if err := bridge.deps.RoleSettings.SetRolePermissionVector(bridge.requestContext(), snapshot.Session.ID, role, tags); err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
 	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
+	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
 }
 
 // permissionRoleGroups 把账号列表按角色归并：返回角色顺序（按账号出现顺序，稳定）
@@ -1118,7 +1118,7 @@ func permissionRoleGroups(accounts []model.AccountInfo) ([]string, map[string][]
 
 // permissionRoleInfoFor 组装权限面板的一行：账号名 + 展示用供应商/模型 + 生效默认向量。
 // 供应商/模型取第一个未禁用账号（只做展示，任何判定都不看它）。
-func permissionRoleInfoFor(settings RoleSettings, sessionID, role string, accounts []model.AccountInfo) (dto.PermissionRoleInfo, error) {
+func permissionRoleInfoFor(ctx context.Context, settings RoleSettings, sessionID, role string, accounts []model.AccountInfo) (dto.PermissionRoleInfo, error) {
 	info := dto.PermissionRoleInfo{Role: role}
 	for _, account := range accounts {
 		info.Accounts = append(info.Accounts, account.Name)
@@ -1126,11 +1126,11 @@ func permissionRoleInfoFor(settings RoleSettings, sessionID, role string, accoun
 			info.Provider, info.Model = account.Provider, account.Model
 		}
 	}
-	defaultVector, explicit, err := settings.RoleDefaultVector(sessionID, role)
+	defaultVector, explicit, err := settings.RoleDefaultVector(ctx, sessionID, role)
 	if err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
-	effectiveVector, err := settings.RolePermissionVector(sessionID, role)
+	effectiveVector, err := settings.RolePermissionVector(ctx, sessionID, role)
 	if err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
@@ -1141,20 +1141,20 @@ func permissionRoleInfoFor(settings RoleSettings, sessionID, role string, accoun
 		info.DefaultVector = []string{}
 	}
 	info.Explicit = explicit
-	info.InheritMainAgent, err = settings.RoleInheritMainAgent(sessionID, role)
+	info.InheritMainAgent, err = settings.RoleInheritMainAgent(ctx, sessionID, role)
 	if err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
-	info.SSHUserSpaces, err = settings.RoleSSHUserSpaces(sessionID, role)
+	info.SSHUserSpaces, err = settings.RoleSSHUserSpaces(ctx, sessionID, role)
 	if err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
-	info.DefaultSSHUserSpaces, err = settings.RoleDefaultSSHUserSpaces(sessionID, role)
+	info.DefaultSSHUserSpaces, err = settings.RoleDefaultSSHUserSpaces(ctx, sessionID, role)
 	if err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
 	info.SessionSSHUserSpaces = append([]string{}, info.SSHUserSpaces...)
-	account, _, err := settings.RoleAccount(sessionID, role)
+	account, _, err := settings.RoleAccount(ctx, sessionID, role)
 	if err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
@@ -1174,10 +1174,10 @@ func permissionRoleInfoFor(settings RoleSettings, sessionID, role string, accoun
 // SetPermissionTier / SetSessionReleaseWindow 同一条口径。
 func (bridge *Bridge) SetPermissionVector(tags []string) ([]string, error) {
 	sessionID := bridge.deps.ViewSnapshot.Snapshot().Session.ID
-	if err := bridge.deps.RoleSettings.SetRolePermissionVector(sessionID, sessionSelfRole, tags); err != nil {
+	if err := bridge.deps.RoleSettings.SetRolePermissionVector(bridge.requestContext(), sessionID, sessionSelfRole, tags); err != nil {
 		return nil, err
 	}
-	return bridge.deps.RoleSettings.RolePermissionVector(sessionID, sessionSelfRole)
+	return bridge.deps.RoleSettings.RolePermissionVector(bridge.requestContext(), sessionID, sessionSelfRole)
 }
 
 // SetDefaultPlugin 设"这个会话默认装载的 plugin"。
@@ -1254,7 +1254,7 @@ func (bridge *Bridge) AgentTeamRoleSnapshot(sessionID, roleName, roleSessionID s
 	if roleSessionID == "" {
 		return dto.RoleSnapshot{}, fmt.Errorf("角色 %s 还没有独立会话（role_session_id 必填）", roleName)
 	}
-	return bridge.deps.RoleSessions.RoleSnapshot(session, roleName, roleSessionID)
+	return bridge.deps.RoleSessions.RoleSnapshot(bridge.requestContext(), session, roleName, roleSessionID)
 }
 
 // TeammateSessionLive 读取**当前 teammate 会话**的实时只读投影（"这件事的会话此刻在
@@ -1443,7 +1443,7 @@ func (bridge *Bridge) SetToolRecordEnabled(enabled bool) (bool, error) {
 	if bridge.deps.ToolRecords == nil {
 		return false, fmt.Errorf("工具记录未装配（宿主不支持计数开关）")
 	}
-	return bridge.deps.ToolRecords.SetEnabled(enabled)
+	return bridge.deps.ToolRecords.SetEnabled(bridge.requestContext(), enabled)
 }
 
 // PromptLayers 返回当前会话注入的 prompt 前缀层（轨迹视图数据源）。

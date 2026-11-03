@@ -47,16 +47,16 @@ type Switches interface {
 // 登记压在它之上；explicit=false 表示这个角色没定过默认，此时 Vector 是链路解析结果。
 // 空 account = 未设置，由账号池按角色选择；空向量 = 显式不给任何能力。
 type RoleSettings interface {
-	RolePermissionVector(sessionID, role string) ([]string, error)
-	SetRolePermissionVector(sessionID, role string, vector []string) error
-	RoleDefaultVector(sessionID, role string) ([]string, bool, error)
-	SetRoleDefaultVector(sessionID, role string, vector []string) error
-	RoleAccount(sessionID, role string) (string, bool, error)
-	SetRoleAccount(sessionID, role, account string) error
-	RoleInheritMainAgent(sessionID, role string) (bool, error)
-	SetRoleInheritMainAgent(sessionID, role string, inherit bool) error
-	RoleSSHUserSpaces(sessionID, role string) ([]string, error)
-	RoleDefaultSSHUserSpaces(sessionID, role string) ([]string, error)
-	SetRoleSSHUserSpaces(sessionID, role string, paths []string) error
-	SetRoleSessionSSHUserSpaces(sessionID, role string, paths []string) error
+	RolePermissionVector(ctx context.Context, sessionID, role string) ([]string, error)
+	SetRolePermissionVector(ctx context.Context, sessionID, role string, vector []string) error
+	RoleDefaultVector(ctx context.Context, sessionID, role string) ([]string, bool, error)
+	SetRoleDefaultVector(ctx context.Context, sessionID, role string, vector []string) error
+	RoleAccount(ctx context.Context, sessionID, role string) (string, bool, error)
+	SetRoleAccount(ctx context.Context, sessionID, role, account string) error
+	RoleInheritMainAgent(ctx context.Context, sessionID, role string) (bool, error)
+	SetRoleInheritMainAgent(ctx context.Context, sessionID, role string, inherit bool) error
+	RoleSSHUserSpaces(ctx context.Context, sessionID, role string) ([]string, error)
+	RoleDefaultSSHUserSpaces(ctx context.Context, sessionID, role string) ([]string, error)
+	SetRoleSSHUserSpaces(ctx context.Context, sessionID, role string, paths []string) error
+	SetRoleSessionSSHUserSpaces(ctx context.Context, sessionID, role string, paths []string) error
 }

@@ -364,7 +364,7 @@ func (fake *fakeApplication) CancelScheduledTask(id string) error {
 	return nil
 }
 func (fake *fakeApplication) ClearSubagentTree() error { return nil }
-func (fake *fakeApplication) UpdateWorkItemStatus(id, status string) error {
+func (fake *fakeApplication) UpdateWorkItemStatus(_ context.Context, id, status string) error {
 	fake.workItemID, fake.workItemStatus = id, status
 	return fake.workItemErr
 }
@@ -510,7 +510,7 @@ func (*fakeApplication) Recover(context.Context, dto.ConversationSessionRef) (dt
 	return dto.SessionRecovery{}, nil
 }
 
-func (*fakeApplication) RoleSnapshot(string, string, string) (dto.RoleSnapshot, error) {
+func (*fakeApplication) RoleSnapshot(context.Context, string, string, string) (dto.RoleSnapshot, error) {
 	return dto.RoleSnapshot{}, nil
 }
 
@@ -589,11 +589,11 @@ func (*fakeApplication) SessionPage(sessionID string, offset, limit int) dto.Tea
 	return dto.TeammateSessionLiveView{SessionID: sessionID, Offset: offset, Limit: limit}
 }
 
-func (fake *fakeApplication) Detail(nodeID string) (*application.SubagentDetail, error) {
+func (fake *fakeApplication) Detail(_ context.Context, nodeID string) (*application.SubagentDetail, error) {
 	return fake.SubagentSessionDetail(nodeID)
 }
 
-func (*fakeApplication) ClearTree() error { return nil }
+func (*fakeApplication) ClearTree(context.Context) error { return nil }
 
 func (*fakeApplication) Board() application.ToolRecordBoard {
 	return application.ToolRecordBoard{}
@@ -601,7 +601,7 @@ func (*fakeApplication) Board() application.ToolRecordBoard {
 
 func (*fakeApplication) Enabled() bool { return false }
 
-func (*fakeApplication) SetEnabled(enabled bool) (bool, error) { return enabled, nil }
+func (*fakeApplication) SetEnabled(context.Context, bool) (bool, error) { return false, nil }
 
 func (*fakeApplication) State(context.Context, string) (model.SessionSSHInfo, error) {
 	return model.SessionSSHInfo{}, nil

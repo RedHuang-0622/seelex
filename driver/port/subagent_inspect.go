@@ -20,11 +20,12 @@ package port
 // 接口方法签名与方法集不变）。
 
 import (
+	"context"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // SubagentInspector 是子代理详情与清理面。
 type SubagentInspector interface {
-	Detail(nodeID string) (*protocol.SubagentDetail, error)
-	ClearTree() error
+	Detail(ctx context.Context, nodeID string) (*protocol.SubagentDetail, error)
+	ClearTree(ctx context.Context) error
 }

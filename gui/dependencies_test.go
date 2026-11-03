@@ -14,12 +14,15 @@ import (
 	"context"
 	"errors"
 	"github.com/RedHuang-0622/seelex/application/conversation"
+	execution "github.com/RedHuang-0622/seelex/application/execution"
+	toolrecord "github.com/RedHuang-0622/seelex/application/execution/toolrecord"
 	historyapp "github.com/RedHuang-0622/seelex/application/history"
 	"github.com/RedHuang-0622/seelex/application/policy"
 	"github.com/RedHuang-0622/seelex/application/session"
 	"github.com/RedHuang-0622/seelex/application/session/query"
 	workspaceapp "github.com/RedHuang-0622/seelex/application/workspace"
 	workspaceswitch "github.com/RedHuang-0622/seelex/application/workspace/switch"
+	"github.com/RedHuang-0622/seelex/contract"
 	model "github.com/RedHuang-0622/seelex/contract/protocol"
 	"strings"
 
@@ -42,7 +45,7 @@ func frontendDependencies(service *assembly.Service) Dependencies {
 		// 测试包不能 import boot（会成环），所以这里放一份**同构的测试内适配器**——它存在本身
 		// 就说明"owner 与契约面形状不同"，这是 D20 的代价，不是可以藏起来的细节。
 		Switches:         testMonoSwitches{owner: components.Policy.Switch},
-		RoleSettings:     components.Policy.Role,
+		RoleSettings:     testMonoRoleSettings{owner: components.Policy.Role},
 		Completion:       components.Conversation.Completion,
 		History:          testMonoHistory{owner: components.Conversation.History},
 		ViewSnapshot:     components.Session.Snapshot,
@@ -71,10 +74,10 @@ func frontendDependencies(service *assembly.Service) Dependencies {
 		// 这里绑一个只记录调用的替身（真实链路见 media / bridge 的用例）。
 		Composer:     &fakeComposerMedia{},
 		Schedules:    components.Runtime.Scheduler,
-		WorkItems:    components.Execution.WorkItem,
-		Subagents:    components.Execution.Subagent,
-		RoleSessions: components.Policy.RoleSessions,
-		ToolRecords:  components.Execution.ToolRecords,
+		WorkItems:    testMonoWorkItems{owner: components.Execution.WorkItem},
+		Subagents:    testMonoSubagentInspector{owner: components.Execution.Subagent},
+		RoleSessions: testMonoRoleSessionReader{owner: components.Policy.RoleSessions},
+		ToolRecords:  testMonoToolRecords{owner: components.Execution.ToolRecords},
 		SessionSSH:   components.Session.SSH,
 	}
 }
@@ -195,51 +198,55 @@ type fakeRoleSettings struct {
 	defaultSpace []string
 }
 
-func (fake *fakeRoleSettings) RolePermissionVector(_, _ string) ([]string, error) {
+func (fake *fakeRoleSettings) RolePermissionVector(_ context.Context, _, _ string) ([]string, error) {
 	return []string{}, nil
 }
 
-func (fake *fakeRoleSettings) SetRolePermissionVector(_, _ string, _ []string) error { return nil }
+func (fake *fakeRoleSettings) SetRolePermissionVector(_ context.Context, _, _ string, _ []string) error {
+	return nil
+}
 
-func (fake *fakeRoleSettings) RoleDefaultVector(_, _ string) ([]string, bool, error) {
+func (fake *fakeRoleSettings) RoleDefaultVector(_ context.Context, _, _ string) ([]string, bool, error) {
 	return []string{}, false, nil
 }
 
-func (fake *fakeRoleSettings) SetRoleDefaultVector(_, _ string, _ []string) error { return nil }
+func (fake *fakeRoleSettings) SetRoleDefaultVector(_ context.Context, _, _ string, _ []string) error {
+	return nil
+}
 
-func (fake *fakeRoleSettings) RoleAccount(_, _ string) (string, bool, error) {
+func (fake *fakeRoleSettings) RoleAccount(_ context.Context, _, _ string) (string, bool, error) {
 	return fake.account, fake.account != "", nil
 }
 
-func (fake *fakeRoleSettings) SetRoleAccount(_, _, account string) error {
+func (fake *fakeRoleSettings) SetRoleAccount(_ context.Context, _, _, account string) error {
 	fake.account = account
 	return nil
 }
 
-func (fake *fakeRoleSettings) RoleInheritMainAgent(_, _ string) (bool, error) {
+func (fake *fakeRoleSettings) RoleInheritMainAgent(_ context.Context, _, _ string) (bool, error) {
 	return fake.inherit, nil
 }
 
-func (fake *fakeRoleSettings) SetRoleInheritMainAgent(_, _ string, inherit bool) error {
+func (fake *fakeRoleSettings) SetRoleInheritMainAgent(_ context.Context, _, _ string, inherit bool) error {
 	fake.inherit = inherit
 	return nil
 }
 
-func (fake *fakeRoleSettings) RoleSSHUserSpaces(_, _ string) ([]string, error) {
+func (fake *fakeRoleSettings) RoleSSHUserSpaces(_ context.Context, _, _ string) ([]string, error) {
 	return append([]string{}, fake.userSpace...), nil
 }
 
-func (fake *fakeRoleSettings) RoleDefaultSSHUserSpaces(_, _ string) ([]string, error) {
+func (fake *fakeRoleSettings) RoleDefaultSSHUserSpaces(_ context.Context, _, _ string) ([]string, error) {
 	return append([]string{}, fake.defaultSpace...), nil
 }
 
-func (fake *fakeRoleSettings) SetRoleSSHUserSpaces(_, _ string, paths []string) error {
+func (fake *fakeRoleSettings) SetRoleSSHUserSpaces(_ context.Context, _, _ string, paths []string) error {
 	fake.defaultSpace = append([]string{}, paths...)
 	fake.userSpace = append([]string{}, paths...)
 	return nil
 }
 
-func (fake *fakeRoleSettings) SetRoleSessionSSHUserSpaces(_, _ string, paths []string) error {
+func (fake *fakeRoleSettings) SetRoleSessionSSHUserSpaces(_ context.Context, _, _ string, paths []string) error {
 	fake.userSpace = append([]string{}, paths...)
 	return nil
 }
@@ -519,4 +526,89 @@ func (adapter testMonoWorkspaceActions) FileContent(_ context.Context, relPath s
 }
 func (adapter testMonoWorkspaceActions) WriteFile(_ context.Context, relPath, content string) (dto.FileWriteResult, error) {
 	return adapter.owner.WriteFile(relPath, content)
+}
+
+// ── role/workitem/subagent/toolrecord/roleunit 的测试内形状适配器 ──────────────
+type testMonoRoleSettings struct{ owner *policy.RoleApplication }
+
+func (adapter testMonoRoleSettings) RolePermissionVector(_ context.Context, sessionID, role string) ([]string, error) {
+	return adapter.owner.RolePermissionVector(sessionID, role)
+}
+func (adapter testMonoRoleSettings) SetRolePermissionVector(_ context.Context, sessionID, role string, vector []string) error {
+	return adapter.owner.SetRolePermissionVector(sessionID, role, vector)
+}
+func (adapter testMonoRoleSettings) RoleDefaultVector(_ context.Context, sessionID, role string) ([]string, bool, error) {
+	return adapter.owner.RoleDefaultVector(sessionID, role)
+}
+func (adapter testMonoRoleSettings) SetRoleDefaultVector(_ context.Context, sessionID, role string, vector []string) error {
+	return adapter.owner.SetRoleDefaultVector(sessionID, role, vector)
+}
+func (adapter testMonoRoleSettings) RoleAccount(_ context.Context, sessionID, role string) (string, bool, error) {
+	return adapter.owner.RoleAccount(sessionID, role)
+}
+func (adapter testMonoRoleSettings) SetRoleAccount(_ context.Context, sessionID, role, account string) error {
+	return adapter.owner.SetRoleAccount(sessionID, role, account)
+}
+func (adapter testMonoRoleSettings) RoleInheritMainAgent(_ context.Context, sessionID, role string) (bool, error) {
+	return adapter.owner.RoleInheritMainAgent(sessionID, role)
+}
+func (adapter testMonoRoleSettings) SetRoleInheritMainAgent(_ context.Context, sessionID, role string, inherit bool) error {
+	return adapter.owner.SetRoleInheritMainAgent(sessionID, role, inherit)
+}
+func (adapter testMonoRoleSettings) RoleSSHUserSpaces(_ context.Context, sessionID, role string) ([]string, error) {
+	return adapter.owner.RoleSSHUserSpaces(sessionID, role)
+}
+func (adapter testMonoRoleSettings) RoleDefaultSSHUserSpaces(_ context.Context, sessionID, role string) ([]string, error) {
+	return adapter.owner.RoleDefaultSSHUserSpaces(sessionID, role)
+}
+func (adapter testMonoRoleSettings) SetRoleSSHUserSpaces(_ context.Context, sessionID, role string, paths []string) error {
+	return adapter.owner.SetRoleSSHUserSpaces(sessionID, role, paths)
+}
+func (adapter testMonoRoleSettings) SetRoleSessionSSHUserSpaces(_ context.Context, sessionID, role string, paths []string) error {
+	return adapter.owner.SetRoleSessionSSHUserSpaces(sessionID, role, paths)
+}
+
+type testMonoWorkItems struct {
+	owner *execution.WorkItemApplication
+}
+
+func (adapter testMonoWorkItems) WorkItemExecution(ctx context.Context, mainSessionID, itemID string, page dto.ConversationViewRequest) (dto.WorkItemExecutionView, error) {
+	return adapter.owner.WorkItemExecution(ctx, mainSessionID, itemID, page)
+}
+func (adapter testMonoWorkItems) TeammateInspection(ctx context.Context, mainSessionID, role string) (dto.TeammateInspectionView, error) {
+	return adapter.owner.TeammateInspection(ctx, mainSessionID, role)
+}
+func (adapter testMonoWorkItems) SessionLive(sessionID string) dto.TeammateSessionLiveView {
+	return adapter.owner.SessionLive(sessionID)
+}
+func (adapter testMonoWorkItems) SessionPage(sessionID string, offset, limit int) dto.TeammateSessionLiveView {
+	return adapter.owner.SessionPage(sessionID, offset, limit)
+}
+func (adapter testMonoWorkItems) UpdateWorkItemStatus(_ context.Context, id, status string) error {
+	return adapter.owner.UpdateWorkItemStatus(id, status)
+}
+
+type testMonoSubagentInspector struct {
+	owner *execution.SubagentApplication
+}
+
+func (adapter testMonoSubagentInspector) Detail(_ context.Context, nodeID string) (*model.SubagentDetail, error) {
+	return adapter.owner.Detail(nodeID)
+}
+func (adapter testMonoSubagentInspector) ClearTree(_ context.Context) error {
+	return adapter.owner.ClearTree()
+}
+
+type testMonoRoleSessionReader struct{ owner contract.RoleSessionsPort }
+
+func (adapter testMonoRoleSessionReader) RoleSnapshot(_ context.Context, mainSessionID, roleName, roleSessionID string) (dto.RoleSnapshot, error) {
+	return adapter.owner.RoleSnapshot(mainSessionID, roleName, roleSessionID)
+}
+
+type testMonoToolRecords struct{ owner *toolrecord.Application }
+
+func (adapter testMonoToolRecords) Board() model.ToolRecordBoard { return adapter.owner.Board() }
+func (adapter testMonoToolRecords) Enabled() bool                { return adapter.owner.Enabled() }
+func (adapter testMonoToolRecords) SetEnabled(_ context.Context, enabled bool) (bool, error) {
+	return adapter.owner.SetEnabled(enabled)
 }

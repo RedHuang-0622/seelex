@@ -30,7 +30,7 @@ func guiDependencies(components componentgraph.Components, runtime *assemble.Run
 		Accounts:         components.Admin.Account,
 		Switches:         monoPolicySwitches{owner: components.Policy.Switch},
 		Goals:            components.Admin.Goal,
-		RoleSettings:     components.Policy.Role,
+		RoleSettings:     monoRoleSettings{owner: components.Policy.Role},
 		Completion:       components.Conversation.Completion,
 		History:          monoHistory{owner: components.Conversation.History},
 		ViewSnapshot:     components.Session.Snapshot,
@@ -60,10 +60,10 @@ func guiDependencies(components componentgraph.Components, runtime *assemble.Run
 		// 端口形状仍由 gui 声明，这行赋值就是它的编译期断言。
 		Composer:     runtime.ComposerMedia(),
 		Schedules:    components.Runtime.Scheduler,
-		WorkItems:    components.Execution.WorkItem,
-		Subagents:    components.Execution.Subagent,
-		RoleSessions: components.Policy.RoleSessions,
-		ToolRecords:  components.Execution.ToolRecords,
+		WorkItems:    monoWorkItems{owner: components.Execution.WorkItem},
+		Subagents:    monoSubagentInspector{owner: components.Execution.Subagent},
+		RoleSessions: monoRoleSessionReader{owner: components.Policy.RoleSessions},
+		ToolRecords:  monoToolRecords{owner: components.Execution.ToolRecords},
 		SessionSSH:   components.Session.SSH,
 	}
 }

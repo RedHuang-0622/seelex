@@ -30,7 +30,7 @@ import (
 type ToolRecords interface {
 	Board() protocol.ToolRecordBoard
 	Enabled() bool
-	SetEnabled(enabled bool) (bool, error)
+	SetEnabled(ctx context.Context, enabled bool) (bool, error)
 }
 
 // ScheduledTasks 是定时任务增改删面（唯一 owner：
@@ -48,7 +48,7 @@ type WorkItems interface {
 	TeammateInspection(ctx context.Context, mainSessionID, role string) (dto.TeammateInspectionView, error)
 	SessionLive(sessionID string) dto.TeammateSessionLiveView
 	SessionPage(sessionID string, offset, limit int) dto.TeammateSessionLiveView
-	UpdateWorkItemStatus(id, status string) error
+	UpdateWorkItemStatus(ctx context.Context, id, status string) error
 }
 
 // References 是工具结果引用读面（唯一 owner：`application/reference.Application`）。
@@ -59,5 +59,5 @@ type References interface {
 // RoleSessionReader 是角色会话只读观察面（唯一 owner：装配后的
 // `contract.RoleSessionsPort`）。
 type RoleSessionReader interface {
-	RoleSnapshot(mainSessionID, roleName, roleSessionID string) (dto.RoleSnapshot, error)
+	RoleSnapshot(ctx context.Context, mainSessionID, roleName, roleSessionID string) (dto.RoleSnapshot, error)
 }
