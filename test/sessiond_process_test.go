@@ -49,7 +49,10 @@ func buildInfraBinary(t *testing.T, dir, name, pkg string) string {
 }
 
 // startSessiond 起一个宿主并等它打出 register 读数。
-func startSessiond(t *testing.T, bin, dataRoot, pipe, sessionID string) *sessiondProcess {
+//
+// extra 是追加给宿主的参数（例如 `--idle-suspend=2s`）：判据要能摆出"休眠阈值很短"
+// 的现场，而"怎么起宿主"这件事只该有一份写法。
+func startSessiond(t *testing.T, bin, dataRoot, pipe, sessionID string, extra ...string) *sessiondProcess {
 	t.Helper()
 	stdoutPath := filepath.Join(dataRoot, sessionID+".log")
 	logFile, err := os.Create(stdoutPath)
@@ -61,11 +64,13 @@ func startSessiond(t *testing.T, bin, dataRoot, pipe, sessionID string) *session
 	if err != nil {
 		t.Fatalf("建错误日志失败: %v", err)
 	}
-	cmd := exec.Command(bin,
+	args := append([]string{
 		"-store", filepath.Join(dataRoot, "sessions"),
 		"--session-id", sessionID,
 		"--state-dir", filepath.Join(dataRoot, "state"),
-		"--pipe-path", pipe)
+		"--pipe-path", pipe,
+	}, extra...)
+	cmd := exec.Command(bin, args...)
 	cmd.Dir = dataRoot
 	cmd.Stdout = logFile
 	cmd.Stderr = errFile

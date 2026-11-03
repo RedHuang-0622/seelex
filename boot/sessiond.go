@@ -67,6 +67,13 @@ type SessiondOptions struct {
 	StateDir  string
 	StartedAt time.Time
 
+	// IdleSuspend 是**空闲休眠**的阈值（D27：空闲只休眠、永不主动退出，见
+	// sessiond_idle.go）。语义只有一条：`> 0` 才起休眠判据。
+	//
+	// 零值 = 关闭：程序化装配（测试、子会话）默认不带定时器；入口
+	// `infra/sessiond/main.go` 把 `--idle-suspend` 的缺省值（30m）解析后传进来。
+	IdleSuspend time.Duration
+
 	Out    io.Writer // 装配回显（stdout）
 	ErrOut io.Writer // 警告（stderr）
 }
@@ -186,6 +193,12 @@ func upidKeyShaped(key string) bool {
 // Serve 是宿主主循环：装配一个会话 → 连板注册 → 收 host.deliver 跑回合。
 //
 // 无窗口：这里不起任何前端（`boot.Run` 的 TUI/GUI 装配不参与）。
+//
+// 生命周期（D27）：本进程**没有"空闲就退出"这条路**。空闲超过 `--idle-suspend`
+// 只休眠（释放会话驻留、进程与连接保持、在册表不失效），唤醒靠下一次投递；
+// 关机只由**他人**发起（hub 的 host.drain / host.kill / board.shutdown，或
+// subsession 的 parent-watch）。本函数返回的每一种情形都来自那些外部事实
+// （见 sessiond_host.go 的 handleInbound 与 client.Done），没有一种是"我自己想走了"。
 func (a *SessiondApp) Serve() error {
 	a.echo()
 	// 这里**曾经**有一次 `os.Setenv(SEELEX_SUBSESSION_DEPTH, 本进程层数+1)`：
@@ -437,9 +450,14 @@ func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable,
 //     旧行为（只等 host.deliver）会让子进程干等到 ctx 到期 → 父 kill → 补终态 failed，
 //     委派分支永远拿不到 `done`；
 //   - spec 里没有 task：逐字节保持旧行为（收 host.deliver 跑回合），一个字节都不变。
+//     唯一的增量是**空闲休眠**（D27）：收件循环跑着的时候挂一个休眠判据，空闲超过阈值
+//     就释放会话驻留（进程/连接/租约/在册表全不动），下一次投递自动唤醒。它不产生任何
+//     停止信号，所以这一条的结论（`host.Serve()` 何时返回）一个字节没变。
 func (a *SessiondApp) serveHost(host *SessiondHost) error {
 	task := a.wiring.Task
 	if strings.TrimSpace(task.Input) == "" {
+		stopIdleSuspend := a.startIdleSuspend(host)
+		defer stopIdleSuspend()
 		return host.Serve()
 	}
 	return a.runHandedTurn(host, task)
@@ -611,6 +629,9 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 	}
 	if opts.ToolsPolicy != ToolsPolicyReadOnly && opts.ToolsPolicy != ToolsPolicyReadWrite {
 		return opts, fmt.Errorf("--tools-policy=%q 非法：只接受 readonly|readwrite", opts.ToolsPolicy)
+	}
+	if opts.IdleSuspend < 0 {
+		return opts, fmt.Errorf("--idle-suspend=%s 非法：阈值不得为负（0|off = 关闭；休眠 ≠ 退出）", opts.IdleSuspend)
 	}
 	if opts.Role == SessiondRoleSubsession && opts.ParentUPID == "" {
 		return opts, errors.New("--role=subsession 必须带 --parent-upid（subsession 不许无父）")
