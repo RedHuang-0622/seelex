@@ -65,6 +65,9 @@ import { normalizeReleaseWindow, releaseWindowLabel, releaseWindowOptions } from
 import { ACCOUNT_WINDOW_CUSTOM, accountWindowLabel, normalizeAccountWindowInput } from "./account-window.js";
 // 角色卡下账户的增删改查与查余额：判据是纯函数，DOM 与 invoke 接线在本文件。
 import { accountDraftFromForm } from "./account-admin.js";
+// 装配端口 · 请求额度（D26）：链路 = 模型 → 端口 → 额度。渲染件只读现成端口数据，
+// 没有来源的读数在面板里标「未接线」；这里只负责拉数与事件委托。
+import { ENDPOINT_QUOTA_CSS, renderEndpointQuotaPanel } from "./endpoint-quota.js";
 // 角色设置四项的取值面：权限向量的标签表 / 归一化 / 开关 / lint，以及三个选择器的选项串。
 import {
   normalizePermissionVector,
@@ -162,7 +165,7 @@ const elements = Object.fromEntries([
   // 顶栏即标题栏：窗口三键与它们的宿主（无 Wails 运行时时整块保持 hidden）。
   "window-controls", "window-min", "window-max", "window-close",
   "session-list", "session-count", "new-session",
-  "plugin-list", "plugin-count", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-skill-count", "account-list", "account-count", "conversation", "trajectory",
+  "plugin-list", "plugin-count", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-skill-count", "account-list", "account-count", "endpoint-quota-view", "endpoint-quota-count", "conversation", "trajectory",
   "empty-state", "composer", "prompt", "composer-status", "stop-button", "send-button", "branch-origin",
   "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "work-section", "work-count", "workbench-summary-view", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "history-search-section", "history-search-form", "history-search-input", "history-search-view", "history-search-count", "skill-list", "history-bar",
   "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins",
@@ -2918,6 +2921,8 @@ function renderAccounts(runtime) {
   renderRoleSettingsOptions();
   // 余额、窗口与账户操作都挂在角色卡里的账号行上。
   renderPermissionRoleRows();
+  // 装配端口面板与账户栏同源（模型/供应商/角色）：快照一刷新就跟着重画。
+  renderEndpointQuota();
 }
 
 elements["account-list"]?.addEventListener("click", async event => {
@@ -7600,7 +7605,70 @@ async function queryAccountBalance(name) {
     accountBalances.set(name, { error: error?.message || String(error) });
   }
   renderPermissionRoleRows();
+  renderEndpointQuota();
 }
+
+// ── 装配端口 · 请求额度（D26：链路 = 模型 → 端口 → 额度）──────────────────
+//
+// 面板读的是**现成端口**（C3：不新建协议方法）：
+//   · 模型 / 供应商 / 角色 ← 运行时快照 `runtime.accounts`
+//   · 装配端口（base_url）← invoke("AccountDetails", name)，点一次读一次
+//   · 请求额度 ← invoke("AccountBalance", name)（与角色卡的「余额」同一个 accountBalances）
+//
+// **没有来源的读数在面板里标「未接线」而不是填近似值**：额度端口只回金额，没有请求数 /
+// token 配额；余额查询只有 DeepSeek 有公开接口，别的供应商回的是可展示原话（不是 0）。
+// 这些缺口列在 endpoint-quota.js 的 UNWIRED_FACETS 里，逐条摆在面板末尾。
+let endpointDetails = new Map(); // 账号名 → AccountDetails 读数（读失败存 { error }）
+
+// ensureEndpointQuotaStyles 把面板样式注入一次，来源 = endpoint-quota.js 的 ENDPOINT_QUOTA_CSS
+// （与团队看板/工具记录同一套约定：模块样式不抄进 styles.css，那会是第二份色值）。
+function ensureEndpointQuotaStyles() {
+  if (document.getElementById("endpoint-quota-styles")) return;
+  const style = document.createElement("style");
+  style.id = "endpoint-quota-styles";
+  style.textContent = ENDPOINT_QUOTA_CSS;
+  document.head.appendChild(style);
+}
+
+function renderEndpointQuota() {
+  const host = elements["endpoint-quota-view"];
+  if (!host) return;
+  ensureEndpointQuotaStyles();
+  const accounts = lastAccountsRuntime?.accounts || [];
+  if (elements["endpoint-quota-count"]) elements["endpoint-quota-count"].textContent = String(accounts.length);
+  host.innerHTML = renderEndpointQuotaPanel({
+    accounts,
+    details: endpointDetails,
+    readings: accountBalances,
+    current: lastAccountsRuntime?.account || "",
+  });
+}
+
+// readEndpoint 读一条账号的装配端口（AccountDetails）：失败也记下来——"读不到"本身
+// 就是面板要显示的事实，吞掉失败会让端口那一格看起来像"没装配"。
+async function readEndpoint(name) {
+  if (!name) return;
+  try {
+    endpointDetails.set(name, await invoke("AccountDetails", name));
+  } catch (error) {
+    endpointDetails.set(name, { name, error: error?.message || String(error) });
+  }
+  renderEndpointQuota();
+}
+
+async function handleEndpointQuotaClick(event) {
+  const read = event.target?.closest?.("[data-endpoint-read]");
+  if (read) {
+    await readEndpoint(read.getAttribute("data-endpoint-read") || "");
+    return;
+  }
+  const quota = event.target?.closest?.("[data-endpoint-quota]");
+  if (quota) {
+    await queryAccountBalance(quota.getAttribute("data-endpoint-quota") || "");
+  }
+}
+
+elements["endpoint-quota-view"]?.addEventListener("click", event => { void handleEndpointQuotaClick(event); });
 
 // submitAccountAdd 提交新账号。
 //
@@ -7675,6 +7743,7 @@ elements["account-delete-confirm"]?.addEventListener("click", async () => {
   try {
     await invoke("DeleteAccount", name);
     accountBalances.delete(name);
+    endpointDetails.delete(name);
     accountWindowsCommitted.delete(name);
     await refresh({ scroll: false });
     await syncPermissionRoles();

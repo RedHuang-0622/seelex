@@ -353,6 +353,16 @@
           <summary class="collapse-summary"><span class="collapse-chevron" aria-hidden="true"></span><span>账户</span><span id="account-count" class="badge">0</span></summary>
           <div id="account-list" class="account-list"></div>
         </details>
+        <!-- 装配端口 · 请求额度（D26 / wi-m4-quota-ui）：链路 = 模型 → 端口 → 额度。
+             数据只取现成端口——运行时快照给模型/供应商，AccountDetails 给账号档条目上的
+             base_url（装配端口），AccountBalance 给"请求端口"的额度读数。**没有来源的读数
+             一律标「未接线」摆在面板里**（请求数/token 配额/端口连通性…），不拿近似值充数；
+             面板不给快照缓存加字段，也没有新协议方法（C3）。渲染件 = endpoint-quota.js，
+             app.js 只做拉数 + innerHTML + 事件委托。 -->
+        <details class="collapse-section" id="endpoint-quota-section">
+          <summary class="collapse-summary"><span class="collapse-chevron" aria-hidden="true"></span><span>装配端口 · 请求额度</span><span id="endpoint-quota-count" class="badge">0</span></summary>
+          <div id="endpoint-quota-view" class="endpoint-quota-view muted"></div>
+        </details>
         <!-- 工具记录（2026-10-15）：读数按会话存在会话自己的存储里（<会话目录>/tool-record.jsonl，
              一回合批量写一次），与 TUI 的 Alt+T 面板同源（同一份 ToolRecordBoard DTO）。
              柱形图一根柱子一个工具（上成功下失败），点柱子出失败原因饼图；**看板只读**——
