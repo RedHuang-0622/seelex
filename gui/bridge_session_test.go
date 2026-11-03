@@ -3,7 +3,7 @@ package gui
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"github.com/RedHuang-0622/seelex/driver/port"
 	"sync"
 	"testing"
 
@@ -69,23 +69,7 @@ func (fake *sessionAwareFakeApplication) SnapshotOf(_ context.Context, sessionID
 	}, nil
 }
 
-func (fake *sessionAwareFakeApplication) SubscribeSession(sessionID string, buffer int) (application.Subscription, error) {
-	fake.subscribeMu.Lock()
-	fake.subscribeIDs = append(fake.subscribeIDs, sessionID)
-	fake.subscribeMu.Unlock()
-	if fake.subscribeErr != nil {
-		return application.Subscription{}, fake.subscribeErr
-	}
-	return fake.hub.SubscribeSession(sessionID, buffer), nil
-}
-
-// SubscribeSessionWithReplay 刻意返回错误：本替身模拟"只有无窗口会话订阅"的宿主，
-// 桥面的运行期错误回退链因此落到 SubscribeSession（订阅键序列被记录下来）。
-func (fake *sessionAwareFakeApplication) SubscribeSessionWithReplay(string, int, int) (application.Subscription, error) {
-	return application.Subscription{}, errors.New("view events: replay window is not supported")
-}
-
-// deps 把变体自己绑进它驱动的逐 owner 端口。
+// deps 装配帧通道：注册参数与失败注入都走这条（W2 片 3 删掉了 ViewEvents 端口）。
 func (fake *sessionAwareFakeApplication) deps() Dependencies {
 	deps := fake.fakeApplication.deps()
 	deps.SessionCatalog = fake
@@ -93,7 +77,18 @@ func (fake *sessionAwareFakeApplication) deps() Dependencies {
 	deps.Resume = fake
 	deps.Fork = fake
 	deps.SessionSubmit = fake
-	deps.ViewEvents = fake
+	observations := newHubObservations(fake.hub)
+	observations.subscribeErr = fake.subscribeErr
+	observations.onRegister = func(options port.ObservationOptions) {
+		sessionID := ""
+		if len(options.SessionIDs) == 1 {
+			sessionID = options.SessionIDs[0]
+		}
+		fake.subscribeMu.Lock()
+		fake.subscribeIDs = append(fake.subscribeIDs, sessionID)
+		fake.subscribeMu.Unlock()
+	}
+	deps.Observations = observations
 	return deps
 }
 
@@ -129,9 +124,6 @@ func TestBridgeSessionAwareAPIsRouteToApplication(t *testing.T) {
 	}
 	if app.snapshotOfID != "s3" {
 		t.Fatalf("SnapshotOf routed id = %q, want s3", app.snapshotOfID)
-	}
-	if _, err := bridge.SubscribeSession("s4", 8); err != nil {
-		t.Fatalf("SubscribeSession: %v", err)
 	}
 }
 
@@ -256,7 +248,9 @@ func TestBridgeRelaysCompactionProgressToRenderer(t *testing.T) {
 	if !ok {
 		t.Fatalf("relayed payload type = %T, want application.Event", relayed.payload)
 	}
-	if event.Kind != application.EventCompactionProgress || event.SessionID != "session-progress" || event.RequestID != "req-1" {
+	// 帧通道只保证 kind/session/seq/payload 过界：`Revision`/`RequestID` 是进程内信封
+	// 的字段，板侧的 `event` 帧（`port.HostEventView`）不带它们，前端 app.js 也不读。
+	if event.Kind != application.EventCompactionProgress || event.SessionID != "session-progress" {
 		t.Fatalf("relayed event = %+v, want compaction.progress of session-progress/req-1", event)
 	}
 	var progress application.CompactionProgress

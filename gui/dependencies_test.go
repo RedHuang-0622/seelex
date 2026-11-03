@@ -12,7 +12,6 @@ package gui
 
 import (
 	"context"
-	"errors"
 	adminapp "github.com/RedHuang-0622/seelex/application/admin"
 	"github.com/RedHuang-0622/seelex/application/conversation"
 	execution "github.com/RedHuang-0622/seelex/application/execution"
@@ -50,7 +49,7 @@ func frontendDependencies(service *assembly.Service) Dependencies {
 		Completion:       components.Conversation.Completion,
 		History:          testMonoHistory{owner: components.Conversation.History},
 		ViewSnapshot:     components.Session.Snapshot,
-		ViewEvents:       components.Session.View,
+		Observations:     newCoordinatorObservations(components.Session.View),
 		SessionCatalog:   testMonoCatalog{owner: components.Session.Query},
 		Draft:            testMonoDraft{owner: components.Session.DraftEntry},
 		Resume:           testMonoResume{owner: components.Session.Resume},
@@ -94,7 +93,7 @@ func (fake *fakeApplication) deps() Dependencies {
 		Completion:       fake,
 		History:          fake,
 		ViewSnapshot:     fake,
-		ViewEvents:       fakeViewEvents{recorder: fake},
+		Observations:     newHubObservations(fake.hub),
 		SessionCatalog:   fake,
 		Draft:            fake,
 		Resume:           fake,
@@ -283,28 +282,6 @@ func (fake fakeReferences) ToolResultContent(_ context.Context, resultRef string
 type fakeViewSnapshot struct{ recorder *fakeApplication }
 
 func (fake fakeViewSnapshot) Snapshot() application.Snapshot { return fake.recorder.Snapshot() }
-
-// fakeViewEvents 是 ViewEvents 端口的替身（owner：viewstate 的 Coordinator）。
-//
-// 基础记录器模拟"只有全量订阅"的宿主：会话级重放窗口被拒（owner 返回错误），
-// 桥面因此走 SubscribeSession → Subscribe 的既有错误回退链。要验证会话订阅键
-// 与重放窗口的用例在自己的变体上覆盖本端口（见 bridge_events_test.go、
-// bridge_session_test.go 的 deps()），而不是在本替身里加开关。
-type fakeViewEvents struct{ recorder *fakeApplication }
-
-func (fake fakeViewEvents) Subscribe(buffer int) application.Subscription {
-	return fake.recorder.Subscribe(buffer)
-}
-
-// SubscribeSession 转发到记录器的全量订阅：基础记录器不区分会话路由（路由判据
-// 的用例在 owner 侧与变体替身里，本替身只保证桥面能拿到一条订阅）。
-func (fake fakeViewEvents) SubscribeSession(_ string, buffer int) (application.Subscription, error) {
-	return fake.recorder.Subscribe(buffer), nil
-}
-
-func (fake fakeViewEvents) SubscribeSessionWithReplay(string, int, int) (application.Subscription, error) {
-	return application.Subscription{}, errors.New("view events: replay window is not supported")
-}
 
 // ── 输入框图片附件（owner：backend/tool/io/media 的 SessionMedia）──────────────
 

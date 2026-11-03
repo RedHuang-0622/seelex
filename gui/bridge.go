@@ -135,6 +135,11 @@ func NewBridge(deps Dependencies, options Options) (*Bridge, error) {
 	if deps == (Dependencies{}) {
 		return nil, errors.New("gui: dependencies are required")
 	}
+	if deps.Observations == nil {
+		// 装配错误，不是运行期回退：没有帧通道就没有事件流，等于界面永远停在
+		// 一张旧快照上。在构造期拒绝，比让它在 Start 之后静默降级诚实。
+		return nil, errors.New("gui: observations port is required (observer.register)")
+	}
 	title := strings.TrimSpace(options.Title)
 	if title == "" {
 		title = "Seelex"
@@ -295,23 +300,16 @@ func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter,
 func (bridge *Bridge) subscribeViewLocked() viewStream {
 	sessionID := bridge.deps.ViewSnapshot.Snapshot().Session.ID
 	bridge.subscribedSessionID = sessionID
-	// W2 片 2：装了帧通道就走帧（`observer.register`），否则退回进程内订阅。
-	// 跨进程形态下 `application.Subscription` 过不了线，所以这条路是 W8 的前置；
-	// 注册失败必须说出来再退回——静默退回会让人以为自己在收板侧帧。
-	if bridge.deps.Observations != nil {
-		if stream, err := openFrameViewStream(bridge.ctx, bridge.deps.Observations, sessionID, eventSubscriptionBuffer); err == nil {
-			return stream
-		} else {
-			log.Printf("seelex: observer.register 失败，退回进程内订阅：%v", err)
-		}
+	// W2 片 3：删掉进程内回退，只剩帧通道。注册失败**不能**静默退回——那样界面
+	// 看起来在实时刷新，其实收的是本地订阅，运维永远发现不了。这里把原因说出来，
+	// 并交回一条只会推一次 `resync.required` 的死流：渲染层据此整份重拉、停在快照态，
+	// 不装成"还活着"。（W3 会把这条抬成启动期关键失败：拒绝启动并点名。）
+	stream, err := openFrameViewStream(bridge.ctx, bridge.deps.Observations, sessionID, eventSubscriptionBuffer)
+	if err != nil {
+		log.Printf("seelex: observer.register 失败（事件通道不可用）：%v", err)
+		return newUnavailableViewStream(err)
 	}
-	if subscription, err := bridge.deps.ViewEvents.SubscribeSessionWithReplay(sessionID, eventSubscriptionBuffer, eventReplayWindow); err == nil {
-		return newLegacyViewStream(subscription)
-	}
-	if subscription, err := bridge.deps.ViewEvents.SubscribeSession(sessionID, eventSubscriptionBuffer); err == nil {
-		return newLegacyViewStream(subscription)
-	}
-	return newLegacyViewStream(bridge.deps.ViewEvents.Subscribe(eventSubscriptionBuffer))
+	return stream
 }
 
 // subscribedIDLocked 返回当前订阅的会话键（无订阅时为空串）。
@@ -674,12 +672,6 @@ func (bridge *Bridge) SessionInputIndex(sessionID string) (model.SessionInputInd
 // 可用，(0,0) = 全量）。
 func (bridge *Bridge) GetSessionTranscript(sessionID string, fromSeq, toSeq uint64) ([]application.TranscriptEvent, error) {
 	return bridge.deps.SessionCatalog.GetSessionTranscript(bridge.requestContext(), sessionID, fromSeq, toSeq)
-}
-
-// SubscribeSession 返回按会话过滤的事件订阅（M1：chat 生命周期事件携带
-// session_id 路由键）。过滤判据与订阅键都在 owner 里，桥面只转发。
-func (bridge *Bridge) SubscribeSession(sessionID string, buffer int) (application.Subscription, error) {
-	return bridge.deps.ViewEvents.SubscribeSession(sessionID, buffer)
 }
 
 func (bridge *Bridge) ResolveInteraction(id, optionID string) error {

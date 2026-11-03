@@ -1767,7 +1767,8 @@ func TestBridgeRelaysToolCompletedEventToFrontend(t *testing.T) {
 	if !ok {
 		t.Fatalf("relayed payload type = %T", relayed.payload)
 	}
-	if event.Kind != application.EventToolCompleted || event.Seq != published.Seq || event.RequestID != "request-1" {
+	// 同上：`RequestID` 不过界（见 bridge_session_test.go 的说明）。
+	if event.Kind != application.EventToolCompleted || event.Seq != published.Seq {
 		t.Fatalf("relayed tool completion = %#v, want %#v", event, published)
 	}
 	var got application.Message
@@ -1809,7 +1810,8 @@ func TestBridgeRelaysSubagentToolEventsToSeelexEvent(t *testing.T) {
 	if !ok {
 		t.Fatalf("relayed payload type = %T", relayed.payload)
 	}
-	if event.Kind != application.EventSubagentToolCompleted || event.Seq != published.Seq || event.RequestID != "request-1" {
+	// 同上：`RequestID` 不过界。
+	if event.Kind != application.EventSubagentToolCompleted || event.Seq != published.Seq {
 		t.Fatalf("relayed event = %#v, want subagent completion %#v", event, published)
 	}
 	var decoded application.SubagentToolEvent

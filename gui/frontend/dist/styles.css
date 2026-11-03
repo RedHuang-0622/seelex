@@ -440,8 +440,11 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   align-items: center;
   gap: 10px;
   /* 右侧 0 padding：窗口三键要贴住窗口右上角（读起来才像系统标题栏），
-     间距由 .topbar-actions 自己给。 */
-  padding: 0 0 0 var(--sp-4);
+     间距由 .topbar-actions 自己给。
+     左侧反过来要贴住图标窄轨：内边距让品牌图的**中线**落在窄轨中线上
+     （( --nav-w 52px − 品牌图 26px ) / 2 = 13px），左边缘从上到下读成一条竖列，
+     而不是顶栏的图标比下面的窄轨往右缩 3px。 */
+  padding: 0 0 0 calc((var(--nav-w) - 26px) / 2);
   border-bottom: 1px solid var(--border);
   background: var(--surface-blur);
   backdrop-filter: blur(14px);
@@ -461,15 +464,16 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   flex: none;
   min-width: 0;
 }
-/* 品牌位：品牌图（assets/seelex-logo.png，26px 显示、128px 原图给 HiDPI）。图自带白底
-   方块，所以这里不再铺 accent 实心块；保留原尺寸与圆角，object-fit 防拉伸。 */
+/* 品牌位：品牌图（assets/seelex-logo.png，26px 显示、128px 原图给 HiDPI）。
+   图**自带底板与圆角**（板内纯色 rgb(235,239,248)、圆角约为边长的 20%），所以这里
+   不再铺底色、也不再给 border-radius 二次裁形：26px 的盒上挂 10px 圆角 + --surface
+   白底，会在图底板外圈再套一张更大的卡片，两道圆角对不上，右下角那块蓝色就被读成
+   "贴在图标外面的角标"而不是图标自己的一部分。 */
 .brand-mark {
   display: block;
   width: 26px;
   height: 26px;
-  border-radius: var(--r-lg);
   object-fit: contain;
-  background: var(--surface);      /* 图解码出来前不留空洞 */
   -webkit-user-drag: none;
   user-select: none;
 }
@@ -5469,8 +5473,11 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   background: linear-gradient(to bottom, var(--surface-blur), color-mix(in srgb, var(--surface-blur) 82%, transparent));
   box-shadow: 0 1px 0 color-mix(in srgb, var(--text-bright) 4%, transparent) inset;
 }
+/* 阴影跟着图自己的轮廓走：drop-shadow 取的是图片 alpha 的形状，box-shadow 取的是
+   26px 的盒 —— 盒比图里那张底板大一圈（图自带留白），于是描边与模糊都画在盒子
+   边缘上，等于给图标套了一层比它本身更圆更大的光环。 */
 .brand-mark {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 6px 18px color-mix(in srgb, var(--accent) 18%, transparent);
+  filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--accent) 22%, transparent));
 }
 .panel { background: linear-gradient(to bottom, var(--panel), color-mix(in srgb, var(--panel) 88%, var(--bg))); }
 .left-panel { border-right: 1px solid var(--border); }

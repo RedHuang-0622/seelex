@@ -6,12 +6,12 @@ package gui
 // `kernel/event.Subscription`，**进程内活对象**：`<-chan Event` + 未导出的
 // `replay/watermark/close` 闭包。W8 之后 GUI 也要跨进程，这个对象过不了线。
 //
-// 于是把管道需要的四格能力抽成 `viewStream`，给两份实现：
-//   - `legacyViewStream`：包 `application.Subscription`（今天 mono 的既有路径）；
-//   - `frameViewStream`：吃 `<-chan port.Push`（板的帧通道，`observer.register` 那一格）。
+// 于是把管道需要的四格能力抽成 `viewStream`，唯一实现是 `frameViewStream`
+// （吃 `<-chan port.Push`，也就是板的 `observer.register` 那一格）。
 //
-// 为什么不是"直接删旧路径"：`Bridge` 的投递/回执/重推协议（C4）是渲染层契约的一部分，
-// 一次改掉传输与协议两件事，出错时无法区分是哪一层坏的。片 3 才删 legacy。
+// 片 2 曾经并存过一份 `legacyViewStream`（包进程内 `application.Subscription`）：
+// 那是为了让"换传输"和"换协议"分成两步落地。片 3 把它删了——两套游标语义并存
+// 一天就漂移一天，而它靠的活对象在 split 形态根本过不了线。
 //
 // **`ReplayEvents` 的同步语义没有变**：渲染层的 `invoke("ReplayEvents", sinceSeq)` 今天
 // 拿的是同步返回值。帧通道上做不到"同步重放"——所以 `frameViewStream.ReplaySince`
@@ -20,6 +20,7 @@ package gui
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/RedHuang-0622/seelex/application"
@@ -43,27 +44,6 @@ type viewStream interface {
 	Ack(seq uint64)
 	Close()
 }
-
-// legacyViewStream 包进程内订阅（mono 的既有路径）。
-type legacyViewStream struct {
-	subscription application.Subscription
-}
-
-// newLegacyViewStream 把活对象包成 viewStream。
-func newLegacyViewStream(subscription application.Subscription) viewStream {
-	return legacyViewStream{subscription: subscription}
-}
-
-func (stream legacyViewStream) Events() <-chan application.Event { return stream.subscription.Events }
-func (stream legacyViewStream) Watermark() uint64                { return stream.subscription.DeliveryWatermark() }
-func (stream legacyViewStream) ReplaySince(sinceSeq uint64) application.ReplayResult {
-	return stream.subscription.ReplaySince(sinceSeq)
-}
-
-// Ack 是空操作：进程内的订阅没有跨进程队列，没有需要释放的游标。
-func (stream legacyViewStream) Ack(uint64) {}
-
-func (stream legacyViewStream) Close() { stream.subscription.Close() }
 
 // frameViewStream 吃板侧帧通道（`observer.register` 那一格）。
 type frameViewStream struct {
@@ -239,3 +219,35 @@ func eventOfPush(push port.Push) (application.Event, bool) {
 		Payload:         view.Payload,
 	}, true
 }
+
+// unavailableViewStream 是"事件通道注册失败"时的死流。
+//
+// 它只做一件事：向上层推**一次** `resync.required`，然后安静。为什么不是直接返回 nil
+// 或关通道——那会让 relay 退出，界面既不报错也不更新，是最难查的一种坏法。推一条
+// resync.required 至少让渲染层整份重拉快照、把界面钉在"这是快照态"上，而不是假装还在实时。
+type unavailableViewStream struct {
+	events chan application.Event
+	once   sync.Once
+}
+
+// newUnavailableViewStream 交回死流；reason 只用于日志（调用方负责说出来）。
+func newUnavailableViewStream(reason error) viewStream {
+	stream := &unavailableViewStream{events: make(chan application.Event, 1)}
+	stream.events <- application.Event{
+		ProtocolVersion: application.ProtocolVersion,
+		Kind:            application.EventResyncRequired,
+	}
+	_ = reason
+	return stream
+}
+
+func (stream *unavailableViewStream) Events() <-chan application.Event { return stream.events }
+func (stream *unavailableViewStream) Watermark() uint64                { return 0 }
+
+// ReplaySince 永远补不齐：没有事件通道就没有窗口，调用方必须整份重拉。
+func (stream *unavailableViewStream) ReplaySince(uint64) application.ReplayResult {
+	return application.ReplayResult{}
+}
+
+func (stream *unavailableViewStream) Ack(uint64) {}
+func (stream *unavailableViewStream) Close()     { stream.once.Do(func() {}) }

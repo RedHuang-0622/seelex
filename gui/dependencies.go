@@ -24,7 +24,6 @@ package gui
 // `docs/2026-11-09-residency-and-startup/w1-contract-census.md`。
 
 import (
-	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -144,24 +143,6 @@ type Prompts = port.Prompts
 // PerfReader 是进程性能读数（owner：`application/observability`）。
 type PerfReader = port.PerfReader
 
-// ViewEvents 是视图事件订阅（唯一 owner：`application/session/viewstate` 的 Coordinator）。
-//
-// **这一条没有搬**（也是本文件唯一还引用 `application` 的地方）：三条订阅形状都返回
-// `application.Subscription` = `kernel/event.Subscription`——一个**活对象**（channel +
-// 三个闭包），既不可序列化，也不允许 `driver/port` import `kernel`。直搬的写法只有一种：
-// 在端口包里刻一份同形结构，那会立刻变成"第二份订阅真相"。
-//
-// 它的过界形态是接板侧既有的 `observer.register/ack/unregister` + `event/gap/replay/synced`
-// 帧（契约里已有），即 WORK-PLAN W2，届时这里退化为再导出。
-//
-// 会话级订阅的过滤判据（哪些事件算这个会话的、哪些进程级事件对每个会话都要投递）在
-// owner 里，本层只决定"用哪个窗口"，不重算路由。
-type ViewEvents interface {
-	Subscribe(buffer int) application.Subscription
-	SubscribeSession(sessionID string, buffer int) (application.Subscription, error)
-	SubscribeSessionWithReplay(sessionID string, buffer, replayWindow int) (application.Subscription, error)
-}
-
 // Dependencies 是 GUI 从这里取应用能力的装配面：一个字段一个 owner 端口。
 //
 // 绑定语句（`boot/frontend_gui.go` 的字段 ← `assembly.Components` 的具体组件指针）
@@ -185,7 +166,6 @@ type Dependencies struct {
 	// Observations 是板侧观察者帧通道（`observer.register/ack`，W2）。非 nil 时
 	// Bridge 的事件管道走帧（跨进程可用）；nil 时退回进程内订阅（mono 的历史路径，片 3 删）。
 	Observations port.Observations
-	ViewEvents   ViewEvents
 
 	// SessionCatalog：S4 会话目录/记录读面与目录收敛等待。
 	SessionCatalog SessionCatalog

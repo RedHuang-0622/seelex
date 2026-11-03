@@ -16,30 +16,29 @@ import (
 //	replayLimit > 0 时强制小缓冲/小窗口，用于覆盖"窗口淘汰后必须整份重拉"。
 type replayAwareFakeApplication struct {
 	*sessionAwareFakeApplication
-	droppedSeq     uint64
-	replayLimit    int
-	replayRequests int
-	subscription   application.Subscription
+	droppedSeq   uint64
+	replayLimit  int
+	observations *hubObservations
 }
 
-func (fake *replayAwareFakeApplication) SubscribeSessionWithReplay(
-	sessionID string, buffer, replayWindow int,
-) (application.Subscription, error) {
-	fake.replayRequests++
-	if fake.replayLimit > 0 {
-		buffer, replayWindow = 1, fake.replayLimit
-	}
-	subscription := fake.hub.SubscribeWithReplay(func(item application.Event) bool {
-		return item.SessionID == "" || item.SessionID == sessionID
-	}, buffer, replayWindow)
-	fake.subscription = subscription
-	return subscription, nil
+// currentSubscription 是当前注册出来的底层订阅（C4 用例要拿它等水位）。
+func (fake *replayAwareFakeApplication) currentSubscription() application.Subscription {
+	return fake.observations.subscription
 }
 
-// deps 把变体自己绑进 ViewEvents 端口：重放窗口这条路只有它实现。
+func (fake *replayAwareFakeApplication) replayRequestCount() int {
+	fake.observations.mu.Lock()
+	defer fake.observations.mu.Unlock()
+	return fake.observations.replayRequests
+}
+
+// deps 装配帧通道：W2 片 3 之后 GUI 只有这一条事件通道（`observer.register`）。
 func (fake *replayAwareFakeApplication) deps() Dependencies {
 	deps := fake.sessionAwareFakeApplication.deps()
-	deps.ViewEvents = fake
+	observations := newHubObservations(fake.hub)
+	observations.replayLimit = fake.replayLimit
+	fake.observations = observations
+	deps.Observations = observations
 	return deps
 }
 
@@ -154,13 +153,13 @@ func TestBridgeResendsEventsTheRendererHasNotAcked(t *testing.T) {
 	renderer := newAppliedRenderer(2)
 	bridge := startReplayBridge(t, app, renderer)
 
-	if app.replayRequests == 0 {
+	if app.replayRequestCount() == 0 {
 		t.Fatal("Bridge must subscribe with a replay window (C4)")
 	}
 	for index := 1; index <= 3; index++ {
 		app.hub.Publish(application.EventSnapshotChanged, uint64(index), "", nil)
 	}
-	awaitWatermark(t, app.subscription, 3)
+	awaitWatermark(t, app.currentSubscription(), 3)
 
 	// 渲染层只应用到 1：2 在链路里丢了，3 虽然到了但它没有回执过。
 	bridge.AckEvents(1)
@@ -201,7 +200,7 @@ func TestBridgeFallsBackToResyncWhenWindowEvicted(t *testing.T) {
 	for index := 1; index <= 6; index++ {
 		app.hub.Publish(application.EventSnapshotChanged, uint64(index), "", nil)
 	}
-	awaitWatermark(t, app.subscription, 6)
+	awaitWatermark(t, app.currentSubscription(), 6)
 
 	bridge.AckEvents(1)
 	renderer.awaitKind(t, application.EventResyncRequired, 1)
@@ -247,7 +246,7 @@ func TestBridgeRelayGenerationSupersedesStaleRelay(t *testing.T) {
 
 	// 新 relay 正常投递（换代不丢事件能力，序号从 1 重计）。
 	app.hub.Publish(application.EventSnapshotChanged, 1, "", nil)
-	awaitWatermark(t, app.subscription, 1)
+	awaitWatermark(t, app.currentSubscription(), 1)
 	renderer.awaitCount(t, 1, 1)
 }
 
@@ -264,7 +263,7 @@ func TestBridgeReplayEventsRequiresRunningRelay(t *testing.T) {
 	if replay := bridge.ReplayEvents(0); replay.Covered {
 		t.Fatalf("ReplayEvents before Start = %#v, want covered=false", replay)
 	}
-	if app.replayRequests != 0 {
-		t.Fatalf("Start must not run before it is called, replay requests = %d", app.replayRequests)
+	if app.replayRequestCount() != 0 {
+		t.Fatalf("Start must not run before it is called, replay requests = %d", app.replayRequestCount())
 	}
 }

@@ -101,6 +101,25 @@ test("品牌位换成品牌图，不再是字母占位", async () => {
   const mark = css.match(/^\.brand-mark \{[^}]*\}/m);
   assert.ok(mark, "要找得到 .brand-mark 规则");
   assert.match(mark[0], /object-fit:\s*contain/, "图片式品牌位不拉变形");
-  assert.match(mark[0], /border-radius:\s*var\(--r-lg\)/, "保留原圆角");
   assert.doesNotMatch(mark[0], /place-items:\s*center/, "字母盒的居中排版已不再适用");
+
+  // 品牌图自带底板与圆角，26px 的盒不再自己铺一层板：盒上一层 --surface 白底 +
+  // 10px 圆角，会在图底板外圈再套一张更大的卡片（两道圆角对不上），右下角那块
+  // 蓝色就被读成"贴在图标外的角标"。所以盒只负责尺寸与不拉伸。
+  assert.doesNotMatch(mark[0], /border-radius/, "圆角归图，盒不二次裁形");
+  assert.doesNotMatch(mark[0], /background/, "盒不铺底色：那是图底板外圈的第二张卡片");
+
+  // 阴影必须跟着图的 alpha 轮廓走（filter），不能是盒的 box-shadow：盒比图里那张
+  // 底板大一圈，box-shadow 的描边与模糊会画在盒边缘，等于给图标套一层更大的光环。
+  const shadowRules = [...css.matchAll(/^\.brand-mark \{[^}]*\}/gm)].map((m) => m[0]);
+  assert.ok(shadowRules.some((rule) => /filter:\s*drop-shadow\(/.test(rule)), "投影要按图形轮廓走");
+  for (const rule of shadowRules) {
+    assert.doesNotMatch(rule, /box-shadow/, "盒阴影会画出比图标更大的光环");
+  }
+
+  // 品牌位与左侧图标窄轨同列：顶栏左内边距由 --nav-w 推出来，图标中线落在窄轨
+  // 中线上，左边缘从上到下读成一条竖列。
+  const topbar = css.match(/^\.topbar \{[^}]*\}/m);
+  assert.ok(topbar, "要找得到 .topbar 规则");
+  assert.match(topbar[0], /padding:[^;]*var\(--nav-w\)/, "左内边距要跟窄轨宽度同源");
 });
