@@ -182,7 +182,10 @@ type Dependencies struct {
 	// ViewSnapshot：S3 视图快照读数。
 	ViewSnapshot ViewSnapshot
 	// ViewEvents：S3 视图事件订阅（全量 / 按会话 / 带重放窗口）。
-	ViewEvents ViewEvents
+	// Observations 是板侧观察者帧通道（`observer.register/ack`，W2）。非 nil 时
+	// Bridge 的事件管道走帧（跨进程可用）；nil 时退回进程内订阅（mono 的历史路径，片 3 删）。
+	Observations port.Observations
+	ViewEvents   ViewEvents
 
 	// SessionCatalog：S4 会话目录/记录读面与目录收敛等待。
 	SessionCatalog SessionCatalog

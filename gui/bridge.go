@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,7 +83,7 @@ type Bridge struct {
 	switchMu sync.Mutex
 	ctx      context.Context
 	cancel   context.CancelFunc
-	sub      application.Subscription
+	sub      viewStream
 	// subscribedSessionID 是当前订阅的事件会话键（mu 保护）：草稿早分配
 	// SID 后，视图会话在 Submit 物化（或 legacy 引擎回退 StartSession 另发
 	// ID）时可能变化；relay 发现事件 sid 与订阅键不一致即重订阅。
@@ -235,7 +236,7 @@ func (bridge *Bridge) relayIsCurrent(gen uint64) bool {
 
 // startRelay 启动一个订阅的转发 goroutine（relay 生命周期随 bridge.ctx
 // 取消或 resubscribe 换代；gen 是本次订阅的代际，被取代后 relay 不得再投递）。
-func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter, subscription application.Subscription, gen uint64) {
+func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter, subscription viewStream, gen uint64) {
 	bridge.wg.Add(1)
 	go func() {
 		defer bridge.wg.Done()
@@ -246,7 +247,7 @@ func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter,
 			select {
 			case <-loopContext.Done():
 				return
-			case event, ok := <-subscription.Events:
+			case event, ok := <-subscription.Events():
 				if !ok {
 					return
 				}
@@ -291,16 +292,26 @@ func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter,
 // delivery_seq 增量补取而不是整份重拉快照（C4）。后两档是**运行期错误**回退
 // （owner 拒绝会话级订阅 / 拒绝重放窗口时），不是能力探测：有没有这些能力只由
 // 装配表说话，缺 owner 是装配错误（见 dependencies.go 的 ViewEvents）。
-func (bridge *Bridge) subscribeViewLocked() application.Subscription {
+func (bridge *Bridge) subscribeViewLocked() viewStream {
 	sessionID := bridge.deps.ViewSnapshot.Snapshot().Session.ID
 	bridge.subscribedSessionID = sessionID
+	// W2 片 2：装了帧通道就走帧（`observer.register`），否则退回进程内订阅。
+	// 跨进程形态下 `application.Subscription` 过不了线，所以这条路是 W8 的前置；
+	// 注册失败必须说出来再退回——静默退回会让人以为自己在收板侧帧。
+	if bridge.deps.Observations != nil {
+		if stream, err := openFrameViewStream(bridge.ctx, bridge.deps.Observations, sessionID, eventSubscriptionBuffer); err == nil {
+			return stream
+		} else {
+			log.Printf("seelex: observer.register 失败，退回进程内订阅：%v", err)
+		}
+	}
 	if subscription, err := bridge.deps.ViewEvents.SubscribeSessionWithReplay(sessionID, eventSubscriptionBuffer, eventReplayWindow); err == nil {
-		return subscription
+		return newLegacyViewStream(subscription)
 	}
 	if subscription, err := bridge.deps.ViewEvents.SubscribeSession(sessionID, eventSubscriptionBuffer); err == nil {
-		return subscription
+		return newLegacyViewStream(subscription)
 	}
-	return bridge.deps.ViewEvents.Subscribe(eventSubscriptionBuffer)
+	return newLegacyViewStream(bridge.deps.ViewEvents.Subscribe(eventSubscriptionBuffer))
 }
 
 // subscribedIDLocked 返回当前订阅的会话键（无订阅时为空串）。
@@ -328,7 +339,7 @@ func (bridge *Bridge) resubscribe() {
 	bridge.resendTries = 0
 	bridge.stopResendLocked()
 	bridge.mu.Unlock()
-	if old.Events != nil {
+	if old != nil {
 		old.Close()
 	}
 	// 换代：旧 relay 在下次取事件时发现代际过期即退出，不投递余量事件。
@@ -395,7 +406,12 @@ func (bridge *Bridge) AckEvents(seq uint64) {
 	}
 	bridge.ackedSeq = seq
 	bridge.resendTries = 0
+	stream := bridge.sub
 	bridge.mu.Unlock()
+	// 回执要**同时**回给传输层：进程内订阅那边是空操作，帧通道那边是
+	// `observer.ack`（板据此释放重放窗口）。只更新本地水位会让板一直替我们
+	// 留着窗口，等于把"我已消费"这句话吞掉。
+	stream.Ack(seq)
 	bridge.catchUpRenderer()
 }
 
@@ -440,7 +456,7 @@ func (bridge *Bridge) catchUpRenderer() {
 	}
 	subscription, emit, loopContext := bridge.sub, bridge.emitFn, bridge.ctx
 	acked := bridge.ackedSeq
-	watermark := subscription.DeliveryWatermark()
+	watermark := subscription.Watermark()
 	if acked >= watermark {
 		bridge.resendTries = 0
 		bridge.mu.Unlock()

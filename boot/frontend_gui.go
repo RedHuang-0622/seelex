@@ -35,6 +35,7 @@ func guiDependencies(components componentgraph.Components, runtime *assemble.Run
 		History:          monoHistory{owner: components.Conversation.History},
 		ViewSnapshot:     components.Session.Snapshot,
 		ViewEvents:       components.Session.View,
+		Observations:     monoObservations{owner: components.Session.View}, // W2：GUI 事件管道走帧通道
 		SessionCatalog:   monoSessionCatalog{owner: components.Session.Query},
 		Draft:            monoDraftStarter{owner: components.Session.DraftEntry},
 		Resume:           monoSessionResumer{owner: components.Session.Resume},
