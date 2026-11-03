@@ -382,28 +382,45 @@ func TestStalledObserverReconnectsFromCursor(t *testing.T) {
 func TestTerminalGapThenReregisterReplays(t *testing.T) {
 	h := newPushHarness(t)
 	c := h.dialAndHello()
-	// 容量 1 且/且先不读：溢出必然发生，第二轮即 terminal。
 	registerOverPipe(t, c, "obs-terminal", 1, 0)
 
+	// 判据的前提是"溢出必然发生"。早先这里是"容量 1 且先不读 → 必然溢出"，但那句话
+	// 不成立：小帧会被 64KB 管道直接吸掉，推送循环跟得上就根本不溢出 —— 这条用例因此
+	// 在空载复跑里会红（`-race -count=10` 老代码 4/10 红；与本轮两处竞态无关，是判据
+	// 自身靠调度运气）。
+	//
+	// 现在先把管道堵死再谈溢出：seq 1 是一条 1MiB 事件，客户端故意不读（64KB 管道装
+	// 不下），推送循环必然**卡在那次写上**。此后：
+	//   seq 2 → 队列空，入队（容量 1）——它是"已入队那条"，关流之前会照常送出；
+	//   seq 3 → 队列满，第一次超限 → gap{3..3, dropped=1}；
+	//   seq 4 → 屏障在，按再一次超限计 → gap{3..4, dropped=2} 且 terminal（关实时流）；
+	//   seq 5/6 → 流已 closing，不再入队也不再计数。
+	// 于是"写卡住"这件事是结构性的，不靠 publish 与推送循环谁先跑。
 	const total = 6
-	for n := 1; n <= total; n++ {
+	publishBlobEvent(t, h.push, 1)
+	// 等推送循环真的把 seq 1 取走并卡在那次写上：客户端此刻还没开始读，卡住是必然的，
+	// 这段等待只覆盖"协程被调度到"这一步（不是拿 sleep 冒充判据）。
+	time.Sleep(150 * time.Millisecond)
+	for n := 2; n <= total; n++ {
 		publishEvent(t, h.push, n)
 	}
 
-	// 事后才读：synced → event(1) → gap(2..6, terminal, resync=reconnect)。
+	// 事后才读：synced → event(1) → event(2)（已入队那条）→ gap(3..4, terminal)。
 	synced := mustSynced(t, readPush(t, c, contracthub.MethodSynced))
 	if len(synced.Cursors) != 0 {
 		t.Fatalf("注册时还没有事件，synced.cursors 应为空: %s", mustJSON(synced))
 	}
-	if params := mustEvent(t, readPush(t, c, contracthub.MethodEvent)); params.Seq != 1 {
-		t.Fatalf("gap 之前应先送出已入队的那一条 event.seq=%d want 1", params.Seq)
+	for want := uint64(1); want <= 2; want++ {
+		if params := mustEvent(t, readPush(t, c, contracthub.MethodEvent)); params.Seq != want {
+			t.Fatalf("gap 之前应先送出已入队的那几条 event.seq=%d want %d", params.Seq, want)
+		}
 	}
 	gap := mustGap(t, readPush(t, c, contracthub.MethodGap))
 	if !gap.Terminal {
 		t.Fatalf("第二轮超限必须关实时流：gap=%s", mustJSON(gap))
 	}
-	if gap.Reason != apphub.GapReasonQueueFull || gap.FromSeq != 2 || gap.ToSeq != 3 || gap.Dropped != 2 {
-		t.Fatalf("terminal gap 的区间不对（第二轮超限即关流，之后的 seq 不再进这条流）: %s", mustJSON(gap))
+	if gap.Reason != apphub.GapReasonQueueFull || gap.FromSeq != 3 || gap.ToSeq != 4 || gap.Dropped != 2 {
+		t.Fatalf("terminal gap 的区间不对（队列满在 seq 3，第二轮超限在 seq 4，之后的 seq 不再进这条流）: %s", mustJSON(gap))
 	}
 	t.Logf("判据 4：terminal gap=%s", mustJSON(gap))
 

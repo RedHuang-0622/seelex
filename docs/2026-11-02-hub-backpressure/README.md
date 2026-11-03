@@ -45,7 +45,7 @@
 | 1) 观察者不读且管道缓冲写满 → hub 在 5s 内断开它 | `TestStalledObserverIsDisconnectedByWriteTimeout`（默认上界，256KB 事件填满 64KB 管道） | **5.05s 断开**（多次运行 5.04–5.33s；Publish 起算 +1 帧编码 ~0.05s；写耗时 5.15s / 上界 5s（到点后 `CancelIoEx` + 调度，多出 ~0.15s）；记录 1 条「obs-stalled / event / sess-1 / seq=1」；连接读到 **EOF**；日志一条：`push: observer=obs-stalled 写 event 超时（… 耗时 5.153s 上界 5s: i/o timeout）——对端不读，这一帧未送达，按 queue_full 记一笔并断连…` |
 | 2) 同一时段另一观察者一条不少、延迟无可测抬升 | `TestStalledObserverDoesNotDelayOtherObservers`（上界故意给 60s：整条用例里邻居**必须一直卡着**，不能被中途的超时摘掉；先量无邻居基线） | 基线 20 条 `max=580µs`；有卡死邻居时 20 条 `max=5.831ms / median=736µs`（逐条 seq 保序、一条不少）——毫秒量级，与 60s 的阻塞窗口差四个数量级；healthy 收完 20 条只花 **6ms**，此时邻居已阻塞 **173ms** 仍在阻塞中，读完那一刻 `ObserverCount==2`；`-race` 下读数抬到 `max≈11ms`（插桩开销），结论不变 |
 | 3) 被断开者重注册 + `from_cursor` → 能补齐，不卡住 | `TestStalledObserverReconnectsFromCursor`（上界 1.5s） | ack 到 3 → 大帧堵死 → **1.55s 断开**（上界 1.5s）；断线期间来了 5、6 → 新连接 `from_cursor=3` → `replay{4..6, count=3, truncated=false}` → `synced.cursors=6` → 实时 `seq=7`，全程 < 5s |
-| 4) 二轮超限关掉实时流后，驱动重注册能继续 | `TestTerminalGapThenReregisterReplays` | `synced` → `event(1)` → `gap{2..3, dropped=2, reason=queue_full, resync=reconnect, terminal=true}`；观察者表归零；**同一条连接**再注册 `from_cursor=1` → `replay{2..6, count=5}` → `synced.cursors=6` → 实时 `seq=7`（关流只作废这条实时流，不作废连接，也不丢事件） |
+| 4) 二轮超限关掉实时流后，驱动重注册能继续 | `TestTerminalGapThenReregisterReplays` | `synced` → `event(1)` → `event(2)`（已入队那条）→ `gap{3..4, dropped=2, reason=queue_full, resync=reconnect, terminal=true}`；观察者表归零；**同一条连接**再注册 `from_cursor=1` → `replay{2..6, count=5}` → `synced.cursors=6` → 实时 `seq=7`（关流只作废这条实时流，不作废连接，也不丢事件） |
 | 5) Shutdown 时写超时的连接全部干净退出（无协程泄漏） | `TestShutdownStopsStalledWriteCleanly`（上界故意给 30s） | Shutdown **1.12ms** 收完（多次运行 0.01–12ms；说明关连接打断了挂起写，而不是等 30s 上界到期）；`pushWG` 归零、观察者表 0、goroutine 回落到基线 +2 以内 |
 | 附：`gap` 自己也写不出去时不得静默消失 | `TestNotePushWriteTimeoutRecordsGapFrames` | 记录 `method=gap / seq=9`（被丢弃区间末端）+ 日志 `写 gap 超时` |
 | 附：`QUEUE_FULL` 帧真能送到慢驱动 | 既有 `TestObserverPushSlowObserverSeesQueueFullGapOnly`（管道有空间、队列满） | 慢观察者按序收到 `synced → event… → gap(queue_full)` |
@@ -58,7 +58,8 @@
 2. **写超时后不做"降级重放"**：只断连 + 留痕，补齐靠驱动带 `from_cursor` 重注册。若驱动从不 ack，它的 `cursor` 永远是 0，断线期间的事件不会被补播（`from_cursor=0` 表示"不补播"）——这是 P1 既有的语义，属于驱动侧纪律，不在本工作项改。
 3. **读侧仍然无上界**：一个只写不读、且永不关闭连接的驱动可以长期占一条读循环协程（一个连接一个协程，不阻塞别人）。要不要给读加空闲超时（比如 10 分钟无帧就断）是策略问题，需要与 `host.heartbeat` 的 TTL 口径一起定。
 4. **`gap` 帧写超时只能留痕**：管道满了就再也送不进任何东西，所以「我丢了什么」这条消息在极端情况下必然丢失；驱动只能靠 `replay` / `replay_truncated` 反推。这是"不读的管道"的物理下限，不是实现偷懒。
-5. **判据 2 的延迟读数受本机调度噪声影响**（Windows 定时器粒度 ~0.5ms，偶发 10–30ms 毛刺；`-race` 下插桩再放大一个量级）：断言写成「不超过基线 + 200ms 且绝对值 < 500ms」，够挡住"可测抬升"，但不适合当作微秒级基准；写进文档的读数是本机一次运行的代表值。
+5. **判据 4 的"必然溢出"曾经靠调度运气**（m6 硬化时实测）：容量 1 + 先不读并不保证溢出——小帧会被 64KB 管道吸掉，推送循环跟得上就根本不溢出。空载复跑里老写法 `-race -count=10` 4/10 红。现在先用一条 1MiB 事件把管道堵死（客户端故意不读），推送循环**结构性**地卡在那次写上，之后的排队/超限才真的必然；顺带把"已入队那条会先送出"这半句也测到了（`event(2)` 在 `gap{3..4}` 之前）。
+6. **判据 2 的延迟读数受本机调度噪声影响**（Windows 定时器粒度 ~0.5ms，偶发 10–30ms 毛刺；`-race` 下插桩再放大一个量级）：断言写成「不超过基线 + 200ms 且绝对值 < 500ms」，够挡住"可测抬升"，但不适合当作微秒级基准；写进文档的读数是本机一次运行的代表值。
 
 ## 6. 复现
 
