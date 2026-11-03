@@ -209,6 +209,33 @@ func (c *hostConn) call(method string, params any, out any) error {
 func (c *hostConn) notify(method string, params any) error { return c.call(method, params, nil) }
 
 // Inbound 返回板推来的命令帧（host.deliver/interrupt/drain/kill）。
+// Respond 回答一条板发来的请求（host.invoke 的回执）。
+//
+// 写帧与 call 共用一条连接，所以拿 c.mu——两条 goroutine 同时写会把帧字节交错，
+// 对端读到的就是半条 JSON。
+func (c *hostConn) Respond(id string, result any) error {
+	frame, err := contracthub.NewResultFrame(id, result)
+	if err != nil {
+		return fmt.Errorf("hostsock: 回执编码失败: %w", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.writer.WriteFrame(frame)
+}
+
+// RespondError 用错误帧回答一条板发来的请求（拒绝时不编造成功结果）。
+func (c *hostConn) RespondError(id, code, message, remedy string) error {
+	if id == "" {
+		return fmt.Errorf("hostsock: 错误回执需要请求 id")
+	}
+	protocol := &contracthub.ProtocolError{Code: code, Message: message}
+	if remedy != "" {
+		protocol.Remedy = remedy
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.writer.WriteFrame(contracthub.NewErrorFrame(id, protocol))
+}
 func (c *hostConn) Inbound() <-chan contracthub.Frame { return c.inbound }
 
 // Done 在连接结束时关闭。

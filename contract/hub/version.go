@@ -16,7 +16,9 @@ package hub
 // 不匹配时的唯一处置是显式拒绝（VERSION_UNSUPPORTED），不猜、不降级。
 //
 // 版本史（每次只记"为什么升"，不记流水）：
+//
 //   - v1：P1/P2/P3 的四张方法表（36 个方法名）+ 帧 v1。
+//
 //   - v2：**新增两个只读方法** `session.snapshot` / `session.history`
 //     （P4 `wi-p4-driver-read`，形状见 `read.go`）。升版理由只有"新增方法名"
 //     一条：旧板子认不出这两个名字，必须让它显式回错（VERSION_UNSUPPORTED /
@@ -24,6 +26,7 @@ package hub
 //     已上线的 36 个方法名、帧字段与 13 个错误码**零改动**（只加不删，D25）；
 //     `interaction.answer` 早就在 v1 的方法表里，本轮只是把它从"声明未实现"
 //     接到真的裁决，**不构成**升版理由。
+//
 //   - v3：**审批事实成为单一真相面**（P5 `wi-p5-approval-truth`）。
 //     `ApprovalEventPayload`（`hostevents.go`）新增**可选**字段 `interaction`
 //     （`InteractionView` 的可读投影：question/options/risk/tool/preview/timeout），
@@ -33,6 +36,7 @@ package hub
 //     它就会静默丢投影，变成"卡在但没选项"，所以必须显式拒绝而不是降级。
 //     依旧是**只加不删**：方法名一张未动，帧头、身份、13 个错误码零改动，
 //     `interaction` 缺席的老宿主照旧能被接受（重建不出选项表，但事实在）。
+//
 //   - v4：**审批卡片带十字段提案**（P5 `wi-p5-proposal`）。
 //     `InteractionView`（`read.go`）新增**可选**字段 `proposal`：HITL 十字段
 //     （intent/lineage/touches/blast_radius/reversibility/rollback_plan/
@@ -43,6 +47,7 @@ package hub
 //     这正是 HITL §3.1 I2 要禁止的半懂状态，所以显式拒绝而不是降级。
 //     依旧**只加不删**：方法名一张未动，帧头、身份、13 个错误码零改动；
 //     `proposal` 缺席（老宿主 / 老数据）照旧能被接受，读面如实显示"提案没带上来"。
+//
 //   - v5：**孤儿审批的人工处置口**（P5 `wi-p5-orphan`）。新增两个驱动→板方法
 //     `orphan.list` / `orphan.dispose`（形状见 `orphan.go`），并对
 //     `ApprovalEventPayload` 追加**可选**字段 `host_upid`（开这张卡的那一任宿主
@@ -51,6 +56,7 @@ package hub
 //     让它显式回错，而不是让驱动把"没人管"误当成"没有孤儿"。
 //     同时新增两条宿主动作事实 `approval.voided` / `approval.reattached`
 //     （处置结果必须落盘，否则重启后作废过的卡会复活）。**只加不删**。
+//
 //   - v6：**子会话隔离上线**（阶段 5 版本面，`wi-m5-version` 收口）。
 //     这一版把阶段 1–4 已经在方法表里登记、也已经在实现里跑通的那一面**变成线上
 //     可观察的形状**：`execution.subagent_list`（驱动读子代理列表，纯读、幂等、
@@ -74,6 +80,7 @@ package hub
 //     "从没更新过"渲染成一个具体时刻。改指针后 nil **不落键**，缺失就是缺失。
 //     依旧**只加不删**：帧头 `v`、`HubUPID` 四段、13 个错误码零改动；老宿主不发
 //     `subsessions` / 身份段的，照旧被接受（投影为空，`SubsessionCount` 照旧）。
+//
 //   - v7：**整台机器收工**（P2 `residency-cascade`）。新增一个驱动 → 板方法
 //     `board.shutdown`（请求 `{mode: drain|force, timeout_ms}`，回执
 //     `{accepted, hosts[], mode}`，形状见 `shutdown.go`）。
@@ -88,4 +95,23 @@ package hub
 //     **只加不删**：既有 43 个方法名、帧头 `v`、`HubUPID` 四段、13 个错误码零改动；
 //     `board.shutdown` 的失败复用 `CAPABILITY_MISSING` + remedy，不新增错误码
 //     （`errors.go` 仍是 13 个）。
-const ProtoVersion = 7
+//
+//   - v8：**板 → 宿主的单元调用隧道**（W4 的前置，决策 D22）。新增一个板 → 宿主方法
+//     `host.invoke`（请求 `{method, params}`，回执 `{result}`，形状见 `invoke.go`）。
+//
+//     为什么是一条隧道而不是 26 条方法（这一点**推翻了 plan §8.3 的估算**）：
+//     105 个前端方法里有 89 个要落到 owner，而 owner 住在 sessiond 进程里；缺口不是
+//     "协议方法太少"，而是**没有任何一条能把调用送进 sessiond 并取回结果的通路**
+//     （实测见 docs/.../w1-contract-census.md §11：板侧读面只有 Snapshot/History 两个
+//     方法，且今天还是板自己链 store 查库）。逐条新增方法名会把"板与宿主之间"的调用
+//     变成跨版本契约的一部分——可它们同机、同产物、同一个 install_id，本来不需要
+//     逐方法兼容；逐条新增只会让方法表与兼容矩阵一起膨胀，而仍然解决不了"取回结果"。
+//
+//     隧道的边界写死在两处：宿主只答**注册过**的方法（未注册 → METHOD_NOT_IMPLEMENTED），
+//     板只转**自己方法表里**有的方法。所以它不是任意透传。参数与结果各自是一段原始
+//     JSON，形状属于 unit，协议不为它们背书（与 v3/v4/v5 同一把尺：协议只钉它必须
+//     钉住的东西）。
+//
+//     升版理由：旧板子/旧宿主认不出这个名字。**只加不删**：既有方法名、帧头 `v`、
+//     `HubUPID` 四段、13 个错误码零改动。
+const ProtoVersion = 8

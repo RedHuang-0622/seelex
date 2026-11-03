@@ -95,6 +95,9 @@ type Options struct {
 	// session.history）。**nil = 未装配**：这两个方法一律显式回
 	// METHOD_NOT_IMPLEMENTED——绝不回空页（空页会被驱动显示成"这个会话没有历史"）。
 	Reads apphub.SessionReads
+	// HostInvokeTimeout 是 host.invoke 等回执的上限（缺省 DefaultHostInvokeTimeout = 15s）。
+	HostInvokeTimeout time.Duration
+
 	// HistoryWindow 是驱动读面的窗口口径（`limits.history_window`，出厂 200）。
 	// 零值 = contracthub.DefaultReadLimit。**只此一处**：limit 收敛一律走
 	// contracthub.NormalizeReadLimit，别处不再写第二个 200。
@@ -117,7 +120,12 @@ type Options struct {
 
 // Server 是一个监听端 + 若干连接的集合。
 type Server struct {
-	opts Options
+	// hostCallsMu / hostCalls 是 host.invoke 的等待登记（id → 回执通道）。
+	// 只在板 → 宿主的请求/回执配对上使用；驱动连接的回执不走这里。
+	hostCallsMu sync.Mutex
+	hostCalls   map[string]*hostCall
+	hostCallSeq uint64
+	opts        Options
 
 	mu       sync.Mutex
 	closed   bool
@@ -463,6 +471,12 @@ func (s *Server) serveConn(conn io.ReadWriteCloser) {
 			continue
 		}
 		if !frame.IsRequest() {
+			// 唯一的例外：**宿主连接**上的回执帧是 host.invoke 的答案（v8）。
+			// 先按 id 交给等它的调用方；交不出去才走下面的拒绝——两种连接的语义不混，
+			// 驱动连接上收到回执仍然算把方向搞反了。
+			if sessionID, _, _ := s.hostOrigin(state); sessionID != "" && s.resolveHostCall(frame) {
+				continue
+			}
 			// 板不吃回执：收到 result/error 帧说明对端把我们当服务端用混了。
 			_ = writer.WriteFrame(contracthub.NewErrorFrame(frame.ID,
 				protocolError(LocalCodeBadFrame, "板只接受命令帧（有 method 的帧）",

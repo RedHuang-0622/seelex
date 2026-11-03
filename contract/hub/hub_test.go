@@ -344,7 +344,7 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 		},
 		hub.DirectionBoardToHost: {
 			"host.deliver", "host.interrupt", "host.resolve", "host.drain", "host.kill", "host.lease_revoked",
-			"host.subsession.spawn",
+			"host.subsession.spawn", "host.invoke",
 		},
 	}
 	seen := map[string]hub.MethodDirection{}
@@ -369,8 +369,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 44 {
-		t.Fatalf("方法总数 = %d，期望 44（v6 的 43 + v7 的 board.shutdown）", len(seen))
+	if len(seen) != 45 {
+		t.Fatalf("方法总数 = %d，期望 45（v6 的 43 + v7 的 board.shutdown + v8 的 host.invoke）", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")

@@ -79,7 +79,10 @@ type HostOptions struct {
 	// 写日志也不行：日志不是会话事实，replay 时看不到）。
 	FirstEvent map[string]any
 	// Inflight 记录在途回合；nil 表示不落标记（仅测试/自检）。
-	Inflight InflightStore
+	// Invocations 是宿主的 unit 方法注册表：板只能调到这里认领过的方法（host.invoke）。
+	// 未注册 → METHOD_NOT_IMPLEMENTED——隧道不等于任意透传。
+	Invocations map[string]InvokeHandler
+	Inflight    InflightStore
 	// BusyReasons 提供"宿主侧现在不可淘汰的理由"（心跳随心跳上报，wi-p3-lru）。
 	//
 	// 只有宿主知道这些事实：例如后台作业（bash_bg）还没收口。返回 nil = 没有。
@@ -425,6 +428,12 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 			return nil
 		}
 		h.spawnSubsession(params)
+		return nil
+	case contracthub.MethodHostInvoke:
+		// 板 → 宿主：一条单元调用（v8 的传输隧道，见 contract/hub/invoke.go）。
+		// 认不认这个方法由**宿主侧注册表**决定：没注册就明确回 METHOD_NOT_IMPLEMENTED，
+		// 绝不猜语义、也绝不回一个空结果假装成功。
+		h.handleInvoke(frame)
 		return nil
 	case contracthub.MethodHostLeaseRevoked:
 		// 写权已被更高 epoch 拿走：立刻停写（再写一定 EPOCH_STALE，且会污染别人的时间线）。
@@ -923,5 +932,38 @@ func (h *SessiondHost) markStale() {
 	h.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+}
+
+// InvokeHandler 是宿主侧认领一个 unit 方法的实现。
+//
+// 参数与结果都是原始 JSON：形状属于该 unit，协议不为它背书（见 contract/hub/invoke.go）。
+// 返回 error 表示"这个方法认领了但这次失败"——会回成错误帧，不会被当成空结果。
+type InvokeHandler func(ctx context.Context, params json.RawMessage) (any, error)
+
+// handleInvoke 处理一条 host.invoke：查注册表 → 执行 → 回执。
+func (h *SessiondHost) handleInvoke(frame contracthub.Frame) {
+	var params contracthub.HostInvokeParams
+	if err := frame.DecodeParams(&params); err != nil {
+		_ = h.client.RespondError(frame.ID, "BAD_FRAME", "host.invoke 参数无法解析: "+err.Error(),
+			"检查板侧的 params 编码；形状不对是调用方 bug")
+		return
+	}
+	handler, ok := h.opts.Invocations[params.Method]
+	if !ok {
+		_ = h.client.RespondError(frame.ID, "METHOD_NOT_IMPLEMENTED",
+			fmt.Sprintf("宿主没有注册方法 %q", params.Method),
+			"板只该转它自己方法表里有的方法；新增 unit 方法要先在宿主侧注册")
+		return
+	}
+	result, err := handler(context.Background(), json.RawMessage(params.Params))
+	if err != nil {
+		_ = h.client.RespondError(frame.ID, "INVOKE_FAILED",
+			fmt.Sprintf("方法 %q 执行失败: %v", params.Method, err),
+			"看宿主 stderr 的原因，按那个原因处理；这不是协议错误")
+		return
+	}
+	if err := h.client.Respond(frame.ID, result); err != nil {
+		fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.invoke %q 回执写失败: %v\n", params.Method, err)
 	}
 }

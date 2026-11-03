@@ -75,6 +75,8 @@ type Client struct {
 	opts   Options
 	reader *contracthub.FrameReader
 	writer *contracthub.FrameWriter
+	// writeMu 让 call 与 Respond 不会把两帧的字节交错。
+	writeMu sync.Mutex
 
 	mu      sync.Mutex
 	nextID  uint64
@@ -234,6 +236,42 @@ func (c *Client) call(method string, params any) (contracthub.Frame, error) {
 	}
 }
 
+// Respond 回答一条**对端发来的请求**（板 → 宿主的 `host.invoke`）。
+//
+// 为什么放在客户端：宿主在本协议里是客户端（它主动连板、发 host.register 等命令）。
+// 板下发 invoke 时，宿主必须能在同一个连接上回一条 result/error 帧——协议帧本身支持
+// （id + result/error），缺的只是客户端侧的写入口。
+//
+// 写入与 call 共用一条连接，因此要拿写锁：两条 goroutine 同时写会把帧字节交错，
+// 对端读到的就是半条 JSON。
+func (c *Client) Respond(id string, result any) error {
+	if id == "" {
+		return fmt.Errorf("hubclient: Respond 需要请求 id")
+	}
+	frame, err := contracthub.NewResultFrame(id, result)
+	if err != nil {
+		return fmt.Errorf("hubclient: 回执编码失败: %w", err)
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if err := c.writer.WriteFrame(frame); err != nil {
+		return fmt.Errorf("hubclient: 写回执失败: %w", err)
+	}
+	return nil
+}
+
+// RespondError 用错误帧回答一条对端请求（拒绝时不编造成功结果）。
+func (c *Client) RespondError(id string, protocol *contracthub.ProtocolError) error {
+	if id == "" || protocol == nil {
+		return fmt.Errorf("hubclient: RespondError 需要 id 与错误")
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if err := c.writer.WriteFrame(contracthub.NewErrorFrame(id, protocol)); err != nil {
+		return fmt.Errorf("hubclient: 写错误回执失败: %w", err)
+	}
+	return nil
+}
 func (c *Client) forget(id string) {
 	c.mu.Lock()
 	delete(c.pending, id)

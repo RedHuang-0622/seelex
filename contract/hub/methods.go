@@ -87,6 +87,16 @@ const (
 	MethodHostKill         = "host.kill"
 	MethodHostLeaseRevoked = "host.lease_revoked"
 
+	// 板 → 宿主：单元调用隧道（v8 新增，见 invoke.go）。
+	//
+	// ⚠ 这一条承载的不是"一个动作"，而是**一整类动作**：板把某个 unit 方法名连同它自己的
+	// 参数投给宿主，宿主按注册表认领并回执。为什么不做成 26 条独立方法：板与宿主是同机
+	// 同产物的两个进程，不需要逐方法跨版本兼容；逐条新增只会让协议面与兼容矩阵一起膨胀
+	// （决定与推理见 invoke.go 与 docs/.../w1-contract-census.md §11，决策号 D22）。
+	//
+	// 纪律：板只转自己方法表里有的方法；宿主只答自己注册过的方法；未注册一律
+	// METHOD_NOT_IMPLEMENTED——隧道不等于"任意透传"。
+	MethodHostInvoke = "host.invoke"
 	// 板 → 宿主：派生子会话（阶段 1 新增，见 subsession.go）。
 	//
 	// ⚠ 这个字符串与上面「宿主 → 板」段的 MethodHostSubsessionSpawn
@@ -174,6 +184,7 @@ func BoardToHostMethods() []string {
 		MethodHostKill,
 		MethodHostLeaseRevoked,
 		MethodHostSubsessionSpawnCmd,
+		MethodHostInvoke,
 	}
 }
 
