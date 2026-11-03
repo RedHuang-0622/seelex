@@ -22,6 +22,8 @@ package test
 
 import (
 	"context"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,6 +108,151 @@ func TestSessionTurnMethodFacesArePinned(t *testing.T) {
 			t.Errorf("%s: 契约里有、板上没有 handler（驱动会收到 METHOD_NOT_IMPLEMENTED）", face.method)
 		}
 		t.Logf("%s: 契约✓ 板✓（%s ⇄ %s）", face.method, face.port, face.wire)
+	}
+}
+
+// TestSessionTurnFacesResolveToWireAndPortMethods 把对照表的**两列点名变成 reflect 判据**：
+// `port` 列点的端口方法必须真的在 `driver/port` 的接口上，`wire` 列点的实现必须真的在
+// `*hubclient.Client` 上，而且**两边形状逐位一致**（参数与返回值，跳过 receiver）。
+//
+// 为什么原来的判据不够：`TestSessionTurnMethodFacesArePinned` 只断言这两列"非空串"——
+// 把 `Client.StartTurn` 改成 `Client.StartTurnOld`、或者把 `port.Turns.StartTurn` 改名，
+// 它照样绿：表还是写着话了，只是写的话已经不是事实。这条用例让"改名"当场变红。
+//
+// 名字**从表里解析**，不在断言里硬编码（硬编码的名字自己也会过期，且与表分成两份真相）：
+//   - wire 列 "Client.<方法>" → 解析出方法名交给 reflect 找；
+//   - 端口列 "port.<接口>.<方法>" → 解析出接口名（登记在 facePortTypes）与方法名，
+//     方法名后面允许带实参说明（`SetSessionPinned(true)`/`(false)`：同一个方法承载
+//     pin 与 unpin 两条线上方法，两行指同一格）。
+//   - `board=false` 的格子（mono 专有）反过来钉：端口有声明、**线上必须没有**同名方法——
+//     驱动侧多一个 wire 方法就是打一条板上不存在的帧（METHOD_NOT_IMPLEMENTED）。
+func TestSessionTurnFacesResolveToWireAndPortMethods(t *testing.T) {
+	clientType := reflect.TypeOf((*hubclient.Client)(nil))
+	interfaces := facePortTypes()
+	pinned := 0
+	for _, face := range sessionTurnFaces() {
+		ifaceName, portMethod := facePortTarget(t, face)
+		ifaceType, known := interfaces[ifaceName]
+		if !known {
+			t.Fatalf("%s: 对照表点名了端口接口 %s，但 facePortTypes 里没登记它（"+
+				"要么补登记，要么表里写错了接口名）", face.method, ifaceName)
+		}
+		if ifaceType.Kind() != reflect.Interface {
+			t.Fatalf("facePortTypes[%s] 不是接口类型（举证材料本身错了）", ifaceName)
+		}
+		ifaceMethod, onPort := ifaceType.MethodByName(portMethod)
+		if !onPort {
+			t.Errorf("%s: port.%s 上没有方法 %s——端口列点了一个不存在的方法"+
+				"（改名/删方法就红这里）", face.method, ifaceName, portMethod)
+			continue
+		}
+
+		wireMethod, hasWire := faceWireTarget(t, face)
+		if !hasWire {
+			if _, exists := clientType.MethodByName(portMethod); exists {
+				t.Errorf("%s: 这一格记的是 mono 专有（端口 %s.%s 有声明、板上没有 handler），"+
+					"但 *hubclient.Client 已经有同名方法 %s：要么台账与 wire 列该改，"+
+					"要么这条帧会打到不存在的 handler 上", face.method, ifaceName, portMethod, portMethod)
+			}
+			t.Logf("%s: 端口 ✓（%s.%s）/ wire 无 → mono 专有，线上不许有同名方法",
+				face.method, ifaceName, portMethod)
+			continue
+		}
+		wireFace, found := clientType.MethodByName(wireMethod)
+		if !found {
+			t.Errorf("%s: *hubclient.Client 上没有 wire 方法 %s（wire 列与实现漂了："+
+				"改名或删方法先红这里）", face.method, wireMethod)
+			continue
+		}
+		faceCompareSignature(t, face, ifaceName, ifaceMethod, wireMethod, wireFace)
+		pinned++
+	}
+	t.Logf("对照表 %d 行：%d 行在 *hubclient.Client 上解析到同名 wire 方法且形状一致",
+		len(sessionTurnFaces()), pinned)
+}
+
+// facePortTarget 把 `port.<接口>.<方法>`（方法名后允许带实参说明）拆成接口名与方法名。
+func facePortTarget(t *testing.T, face methodFace) (string, string) {
+	t.Helper()
+	parts := strings.Split(strings.TrimSpace(face.port), ".")
+	if len(parts) != 3 || parts[0] != "port" {
+		t.Fatalf("%s: 端口列 %q 不是 port.<接口>.<方法> 的点名形状（表本身不许写含糊话）",
+			face.method, face.port)
+	}
+	method := parts[2]
+	if cut := strings.IndexByte(method, '('); cut >= 0 {
+		method = method[:cut]
+	}
+	if strings.TrimSpace(method) == "" {
+		t.Fatalf("%s: 端口列 %q 没点名方法", face.method, face.port)
+	}
+	return parts[1], strings.TrimSpace(method)
+}
+
+// faceWireTarget 把 `Client.<方法>` 解析成 wire 方法名；`（无：mono 专有）` 这种格返回 false。
+func faceWireTarget(t *testing.T, face methodFace) (string, bool) {
+	t.Helper()
+	wire := strings.TrimSpace(face.wire)
+	const prefix = "Client."
+	if !strings.HasPrefix(wire, prefix) {
+		return "", false
+	}
+	method := strings.TrimSpace(strings.TrimPrefix(wire, prefix))
+	if method == "" {
+		t.Fatalf("%s: wire 列 %q 没点名方法", face.method, face.wire)
+	}
+	return method, true
+}
+
+// facePortTypes 是"接口名 → reflect 类型"的登记处：对照表的端口列只能点名这里已有的接口。
+// 用 typed nil 取类型（与 `test/driver_ports_grade_test.go` 同一套做法）。
+func facePortTypes() map[string]reflect.Type {
+	return map[string]reflect.Type{
+		"Catalog":           reflect.TypeOf((*port.Catalog)(nil)).Elem(),
+		"Reads":             reflect.TypeOf((*port.Reads)(nil)).Elem(),
+		"SessionLifecycle":  reflect.TypeOf((*port.SessionLifecycle)(nil)).Elem(),
+		"Turns":             reflect.TypeOf((*port.Turns)(nil)).Elem(),
+		"Answers":           reflect.TypeOf((*port.Answers)(nil)).Elem(),
+		"SessionMetaWriter": reflect.TypeOf((*port.SessionMetaWriter)(nil)).Elem(),
+	}
+}
+
+// faceCompareSignature 比"端口接口方法的形状"与"wire 实现的形状"：参数与返回值逐位一致。
+// wire 方法比接口方法多一个 receiver，所以比之前先跳掉第 0 个入参。
+//
+// 为什么这比"名字存在"更硬：同名不同形是真实发生过的漂法（线上加了 ctx / 改了 limit 的类型，
+// 端口那边却还是老签名），编译期断言只钉"实现了这个接口"，钉不住"这一格对的是哪个方法"。
+func faceCompareSignature(t *testing.T, face methodFace, ifaceName string, ifaceMethod reflect.Method,
+	wireName string, wireMethod reflect.Method) {
+	t.Helper()
+	portIn := ifaceMethod.Type.NumIn()
+	wireIn := wireMethod.Type.NumIn() - 1
+	if portIn != wireIn {
+		t.Errorf("%s: %s.%s 有 %d 个参数，Client.%s 有 %d 个（端口与 wire 形状必须逐位一致）",
+			face.method, ifaceName, ifaceMethod.Name, portIn, wireName, wireIn)
+		return
+	}
+	for index := 0; index < portIn; index++ {
+		portParam := ifaceMethod.Type.In(index)
+		wireParam := wireMethod.Type.In(index + 1)
+		if portParam != wireParam {
+			t.Errorf("%s: 第 %d 个参数不一致：%s.%s 是 %v，Client.%s 是 %v",
+				face.method, index+1, ifaceName, ifaceMethod.Name, portParam, wireName, wireParam)
+		}
+	}
+	if ifaceMethod.Type.NumOut() != wireMethod.Type.NumOut() {
+		t.Errorf("%s: %s.%s 有 %d 个返回值，Client.%s 有 %d 个",
+			face.method, ifaceName, ifaceMethod.Name, ifaceMethod.Type.NumOut(),
+			wireName, wireMethod.Type.NumOut())
+		return
+	}
+	for index := 0; index < ifaceMethod.Type.NumOut(); index++ {
+		portOut := ifaceMethod.Type.Out(index)
+		wireOut := wireMethod.Type.Out(index)
+		if portOut != wireOut {
+			t.Errorf("%s: 第 %d 个返回值不一致：%s.%s 是 %v，Client.%s 是 %v",
+				face.method, index+1, ifaceName, ifaceMethod.Name, portOut, wireName, wireOut)
+		}
 	}
 }
 
