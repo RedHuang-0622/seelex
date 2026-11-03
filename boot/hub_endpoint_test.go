@@ -221,3 +221,23 @@ func TestDeriveInstallIDIsStableAndDistinct(t *testing.T) {
 		}
 	}
 }
+
+// TestDeriveInstallIDTreatsRelativeAndAbsoluteAsOneInstall 是 W7 首次运行代跑的
+// 现场回归：板子按文档用 `--state-dir .\state` 起（相对路径），驱动/诊断用绝对路径连，
+// 两边派生出两个 install_id，hello 判 HUB_MISMATCH，现象是「板在跑、诊断说连不上、
+// 说认错板子」。
+//
+// 根因是归一化顺序：先小写再 Abs，只把末段 "state" 小写了，CWD 那一段仍是原样大小写。
+// 同一个目录的两种写法必须是同一个安装，所以先 Abs 再小写。
+func TestDeriveInstallIDTreatsRelativeAndAbsoluteAsOneInstall(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.MkdirAll(filepath.Join(dir, "state"), 0o755); err != nil {
+		t.Fatalf("建目录: %v", err)
+	}
+	absolute := filepath.Join(dir, "state")
+	relative := "." + string(filepath.Separator) + "state"
+	if got, want := DeriveInstallID(relative), DeriveInstallID(absolute); got != want {
+		t.Fatalf("相对与绝对写法派生了不同 install_id：%s vs %s（同一个目录 = 同一个安装）", got, want)
+	}
+}

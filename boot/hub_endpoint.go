@@ -167,11 +167,15 @@ func DefaultHubStateDir() string {
 // 不同安装不同（两个 hub 不会互认）。Windows 路径大小写不敏感，所以先归一化。
 func DeriveInstallID(stateDir string) string {
 	normalized := filepath.Clean(stateDir)
-	if runtime.GOOS == "windows" {
-		normalized = strings.ToLower(normalized)
-	}
+	// 顺序是判据：先 Abs 再归一化大小写。反过来的话，`--state-dir .\state` 这类
+	// 相对路径只会把末段小写，CWD 那一段保留原样大小写，于是同一个目录在
+	// 「相对写法起的板」与「绝对路径连的驱动」之间派生出两个 install_id，
+	// hello 判 HUB_MISMATCH（现场现象是「板在跑、诊断说认错板子」，见 W7 代跑记录）。
 	if absolute, err := filepath.Abs(normalized); err == nil {
 		normalized = absolute
+	}
+	if runtime.GOOS == "windows" {
+		normalized = strings.ToLower(normalized)
 	}
 	sum := sha256.Sum256([]byte(normalized))
 	return "seelex-" + hex.EncodeToString(sum[:8])
