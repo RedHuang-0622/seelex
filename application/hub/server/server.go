@@ -21,6 +21,7 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/application/hub/units/boardunit"
 	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
@@ -153,12 +154,14 @@ type Server struct {
 	hostMu sync.Mutex
 	hosts  map[string]map[*connState]hostBinding
 
-	// presenceMu 保护 hostPresence / frontends：**承载可观测**的两张登记表（P0）。
-	// 它们只喂 `board.state` 的 hosts[]/frontends[]，不参与任何判定——
-	// 读面坏掉不该影响写权、路由或推送（判据见 presence.go 顶部三条纪律）。
-	presenceMu   sync.Mutex
-	hostPresence map[string]hostPresence
-	frontends    map[string]contracthub.FrontendEntry
+	// presence 是**承载可观测**的两张登记表（`application/hub/units/boardunit`）：
+	// `board.state` 的 hosts[]/frontends[]。它们只喂读面，不参与任何判定——
+	// 读面坏掉不该影响写权、路由或推送（判据见 boardunit/presence.go 顶部三条纪律）。
+	//
+	// 搬走之前这里是 `presenceMu + hostPresence + frontends` 三格，混在本结构里。
+	// 搬走的理由见 board-migration-plan.md §2.2：登记表是板侧聚合事实，传输层只该
+	// 剩帧、监听、写超时与平台 IO。`server/presence.go` 只留零判据的转发名字。
+	presence boardunit.Presence
 
 	// shutdownMu 保护板级收工的状态（P2）：是否已在收尾、清零信号、兜底强杀记录。
 	// 它们只决定"要不要再发一遍 drain"与"板该不该自己退出"，不参与写权判定。

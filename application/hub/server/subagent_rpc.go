@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/RedHuang-0622/seelex/application/hub/units/subagentunit"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -63,9 +64,12 @@ func handleExecutionSubagentList(ctx context.Context, s *Server, _ *connState,
 	}
 	// 回执形状直接取契约类型；`SessionID` 用索引行的身份（Get 就是按请求里的 ID 取的，
 	// 两者逐字相同，回索引行的那一个是为了让回执自证"读的是哪一行投影"）。
+	//
+	// 形状判据（空集合回 `[]`、与索引行不共享底层数组）在
+	// `subagentunit.ListProjection`；这里只调用，不重复判断。
 	result := contracthub.SubagentListResult{
 		SessionID:   entry.SessionID,
-		Subsessions: nonNilSubsessions(entry.Subsessions),
+		Subsessions: subagentunit.ListProjection(entry.Subsessions),
 	}
 	// 不在这里调 result.Validate()：索引行在 Put 时已经逐条校验过摘要（`SessionEntry.Validate`），
 	// 再校验一遍既拿不到新信息，还会把"索引里有一行坏数据"变成这条读面的失败。
@@ -74,11 +78,10 @@ func handleExecutionSubagentList(ctx context.Context, s *Server, _ *connState,
 
 // nonNilSubsessions 保证"没有子进程"回的是 `[]` 而不是 `null`。
 //
-// 契约注释里写死的一条（`contract/hub/subsession.go` `SubagentListResult`）：
-// nil 在 JSON 里序列化成 null，驱动侧要为此多写一个分支，而"这个会话没有子进程"
-// 本来就是常态。顺带这里做一次浅拷贝：回执与索引行不共享底层数组，
-// 调用方（或索引实现的复用缓冲）怎么改都影响不到对方。
+// **搬家说明**：形状判据已经搬到 `subagentunit.ListProjection`（M3
+// `wi-m3-server-narrow`）。这个名字保留下来只是因为它是既有判据
+// （`subsession_test.go` 直接调它）直接用的名字；方法体一条语句、零判据，
+// 谁在这里加第一个 `if`，谁就把判据复制成了第二份。
 func nonNilSubsessions(subsessions []contracthub.SubsessionSummary) []contracthub.SubsessionSummary {
-	out := make([]contracthub.SubsessionSummary, 0, len(subsessions))
-	return append(out, subsessions...)
+	return subagentunit.ListProjection(subsessions)
 }
