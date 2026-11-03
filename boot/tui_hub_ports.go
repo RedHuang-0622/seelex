@@ -1,9 +1,15 @@
 package boot
 
-// tui_hub_ports.go 是 TUI 六个主端口的**线上实现**（wi-p4-tui-swap）：
+// tui_hub_ports.go 是 TUI 的**线上端口实现**（wi-p4-tui-swap）：
 // `boot/frontend_tui.go` 的装配表里，Snapshot / History / Interaction /
 // Submission / Lifecycle / Events 六行绑的是本文件的类型，右值是 `driver/port`
 // 的接口（线上方法的投影），不再是 `application.*` 的进程内 owner。
+//
+// 端口**从哪来**只有一处：`boot/driver_ports.go` 的 `DriverPorts`
+// （D17 之前这里还有第二份同形的 `TUIHubPorts` 声明 + `TUIHubPortsFromClient`
+// 搬运表，已删）。本文件只负责"把线上形状翻译成 TUI 的历史形状"，不再持有
+// "哪个端口由谁交"的表，也不自己判关键/边缘——那是 `DriverPorts.Critical/Optional`
+// 的分级表，一份。
 //
 // 为什么适配器只能在装配层：`tui.Dependencies` 的端口形状是 TUI 自己的历史形状
 // （`Snapshot() protocol.Snapshot` 无 ctx 无 error、`Subscribe` 返回
@@ -40,19 +46,6 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
-// TUIHubPorts 是 TUI 各端口背后的线上方法集：一个端口一个 owner，
-// 由组合根按"这次连的是哪块板"装配（`DialTUIHub`）。
-type TUIHubPorts struct {
-	Catalog      port.Catalog      // session.list：列会话
-	Reads        port.Reads        // session.snapshot / session.history：读面
-	Answers      port.Answers      // interaction.answer：裁决
-	Turns        port.Turns        // turn.on / turn.off：提交与中止
-	Observations port.Observations // observer.register：推送
-	// Subagents 是子代理读面（`execution.subagent_list`）：Alt+S 面板的列表 +
-	// 详情读的是同一份索引投影（wi-m3-wire）。
-	Subagents port.Subagents
-}
-
 // TUIHubOptions 是一次驱动会话的输入。
 type TUIHubOptions struct {
 	// SessionID 为空 = 首次取数时按 `session.list` 选**最近活跃**的会话
@@ -69,7 +62,7 @@ type TUIHubOptions struct {
 // TUIHub 同时实现 tui.SnapshotReader / EventReader / Submitter /
 // InteractionWriter / TurnStopper / HistoryPager / SubagentLister 七个驱动端口。
 type TUIHub struct {
-	ports TUIHubPorts
+	ports DriverPorts
 	opts  TUIHubOptions
 	now   func() time.Time
 
@@ -115,32 +108,22 @@ type tuiHubPorts interface {
 
 var _ tuiHubPorts = (*TUIHub)(nil)
 
-// NewTUIHub 装配一块板上的各个端口。ports 里缺项不是"降级"而是装配错误：
-// 缺一格的端口只会在用户按到那个键时才炸，那时错误已经离装配现场很远了。
-func NewTUIHub(ports TUIHubPorts, options TUIHubOptions) (*TUIHub, error) {
-	// 关键端口缺失 = 装配错误，点名缺什么（D7：关键模块失败不许"继续跑"）。
-	//
-	// **边缘端口不在这里拦**：`Subagents` 缺失只让 Alt+S 子代理面板退场（面板自述
-	// "未装配：<原因>"），其余功能照常——把它算成关键就是 D7 明令禁止的"把边缘当关键"。
-	// 这里只管关键的那五条；边缘的缺失由 `TUIHub.SubagentList` 在真的被按到时如实报错。
-	missing := make([]string, 0, 5)
-	if ports.Catalog == nil {
-		missing = append(missing, "Catalog(session.list)")
-	}
-	if ports.Reads == nil {
-		missing = append(missing, "Reads(session.snapshot/session.history)")
-	}
-	if ports.Answers == nil {
-		missing = append(missing, "Answers(interaction.answer)")
-	}
-	if ports.Turns == nil {
-		missing = append(missing, "Turns(turn.on/turn.off)")
-	}
-	if ports.Observations == nil {
-		missing = append(missing, "Observations(observer.register)")
-	}
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("boot: TUI 驱动端口缺装配: %s", strings.Join(missing, ", "))
+// NewTUIHub 装配一块板上的各个端口（端口来自 `DriverPortsFromClient`，唯一折端口入口）。
+//
+// 分级**照 D7 两档各走各的路**，判据在 `boot/driver_ports.go` 的分级表里，本函数不另判：
+//
+//   - 关键格缺一格 = 装配错误，**拒绝启动**并点名缺什么、缺了做不到什么、该查哪里。
+//     为什么不能"先跑起来"：端口只会在人按到那个键时才炸，那时错误已经离装配现场很远了。
+//   - 边缘格缺 = **降级可用**，但必须**说出原因**（C10）：这里在帧日志/`Out`（生产是
+//     stderr）上落一行人话，界面那侧由各面板自己如实报（例如 `SubagentList` 的
+//     "子代理面板未装配"）。反过来也**不许**因为边缘缺失拒绝启动——那是把边缘当关键。
+func NewTUIHub(ports DriverPorts, options TUIHubOptions) (*TUIHub, error) {
+	if missing := ports.Critical(); len(missing) > 0 {
+		return nil, fmt.Errorf(
+			"boot: TUI 驱动端口缺装配（关键面，缺了不能运行）：%s。"+
+				"这不是降级：这几格只会在人按到对应按键时才炸，那时错误离装配现场已经很远。"+
+				"先确认这块板子是不是旧产物（产物与协议的对应关系见 boot/residency.go 的兼容矩阵）",
+			strings.Join(missing, "；"))
 	}
 	if options.Out == nil {
 		options.Out = io.Discard
@@ -151,7 +134,12 @@ func NewTUIHub(ports TUIHubPorts, options TUIHubOptions) (*TUIHub, error) {
 	if strings.TrimSpace(options.DriverID) == "" {
 		options.DriverID = "seelex-tui"
 	}
-	return &TUIHub{ports: ports, opts: options, now: options.Now, sessionID: options.SessionID}, nil
+	hub := &TUIHub{ports: ports, opts: options, now: options.Now, sessionID: options.SessionID}
+	// 边缘格缺失：降级可用 + 明确提示（原因由分级表给出，这里只负责说出来）。
+	if missing := ports.Optional(); len(missing) > 0 {
+		hub.logf("⚠ 边缘端口未装配（降级可用，对应面板退场）：%s", strings.Join(missing, "；"))
+	}
+	return hub, nil
 }
 
 // FrameLog 返回到目前为止的帧日志（有界，最近 512 行）。

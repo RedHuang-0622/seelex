@@ -87,8 +87,16 @@ func TestDriverSessionLifecycleOverHubPipe(t *testing.T) {
 	client, pipePath, stateDir := startDriverBoard(t)
 	ctx := context.Background()
 
+	// 这一格必须**从聚合体折出来**才算接线（D17）：`boot.DriverPorts` 里字段有了、
+	// 折出来是 nil、或者折出来发不出帧，三种都是"看起来接了"。台账判据在
+	// `driver_ports_grade_test.go`，这里钉"折出来的那一格真能跑帧"。
+	ports := boot.DriverPortsFromClient(client)
+	if ports.Lifecycle == nil {
+		t.Fatalf("boot.DriverPorts.Lifecycle 是 nil：会话生命周期的命令面没接进聚合体")
+	}
+
 	// ---- 1) create：回执是索引里那一行，不是驱动自己拼的 ----
-	created, err := client.CreateSession(ctx, port.CreateSessionRequest{
+	created, err := ports.Lifecycle.CreateSession(ctx, port.CreateSessionRequest{
 		SessionID: "sess-new", Title: "新建会话",
 	})
 	if err != nil {

@@ -10,9 +10,11 @@ package boot
 
 import (
 	"errors"
-	"github.com/RedHuang-0622/seelex/driver/hubclient"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/RedHuang-0622/seelex/driver/hubclient"
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
@@ -94,26 +96,59 @@ func TestCheckHubCompatNamesTheArtifactToUpgrade(t *testing.T) {
 
 // TestDriverPortsReportsMissingOwners —— 端口缺项必须被点名（不是静默降级），
 // 而且**关键与边缘必须分开报**（D7）。
+//
+// 分级表（`driver_ports.go` 的 `driverPortGrades`）是唯一事实源：本用例从它取格数，
+// 与结构体字段数对账——加了字段忘了加卡，或缺了字段卡还在，两种漂移都红。
 func TestDriverPortsReportsMissingOwners(t *testing.T) {
 	t.Parallel()
-	if missing := (DriverPorts{}).Critical(); len(missing) != 5 {
-		t.Fatalf("空端口表应报 5 个关键缺项，实得 %v", missing)
+	empty := DriverPorts{}
+	critical, optional := empty.Critical(), empty.Optional()
+
+	if fields, graded := reflect.TypeOf(empty).NumField(), len(driverPortGrades); graded != fields {
+		t.Fatalf("分级表 %d 格 vs DriverPorts 字段 %d：每个字段都必须有且只有一张分级卡", graded, fields)
 	}
-	if missing := (DriverPorts{}).Optional(); len(missing) != 2 {
-		t.Fatalf("空端口表应报 2 个边缘缺项（subagents / residency），实得 %v", missing)
+	// 关键五格是 plan §4 定死的那五条（缺任一条连"看会话、发一句、批一下"都做不了）；
+	// 其余四格是边缘（各自的降级后果写在分级卡的 breaks 里）。
+	wantCritical := []string{"catalog", "reads", "turns", "answers", "observations"}
+	wantOptional := []string{"lifecycle", "orphans", "residency", "subagents"}
+	assertGradeNames(t, "关键", critical, wantCritical)
+	assertGradeNames(t, "边缘", optional, wantOptional)
+
+	// 两条报告必须是**两份**：混成一份时调用方只能二选一（对边缘也拒绝启动 / 对关键也继续跑），
+	// 两种都是 D7 禁止的失效方向。
+	if len(critical)+len(optional) != reflect.TypeOf(empty).NumField() {
+		t.Fatalf("关键 %v + 边缘 %v 应覆盖全部 %d 格", critical, optional, reflect.TypeOf(empty).NumField())
 	}
-	ports := DriverPortsFromClient(nil)
-	if missing := ports.Critical(); len(missing) != 5 {
-		t.Fatalf("nil 客户端折出来的端口表应报 5 个关键缺项，实得 %v", missing)
+	for _, entry := range append(append([]string(nil), critical...), optional...) {
+		// 每条都要带"缺了会怎样"：装配期的人只看得见这一句。
+		if !strings.Contains(entry, "（") {
+			t.Fatalf("%q 没带人话原因（装配期只看得见这条消息）", entry)
+		}
 	}
-	// 真实客户端折出来的表：关键全齐，边缘也全齐（hubclient 两个面都实现了）。
+
+	if missing := DriverPortsFromClient(nil).Critical(); len(missing) != len(wantCritical) {
+		t.Fatalf("nil 客户端折出来的端口表应报 %d 个关键缺项，实得 %v", len(wantCritical), missing)
+	}
+	// 真实客户端折出来的表：九格全齐（hubclient 九个面都实现了 = 编译期断言那一块）。
 	full := DriverPortsFromClient(&hubclient.Client{})
 	if missing := full.Critical(); len(missing) != 0 {
 		t.Fatalf("真实客户端折出来的关键端口不该有缺项：%v", missing)
 	}
-	// 混在一张清单里时调用方只能二选一（对边缘也拒绝启动 / 对关键也继续跑），
-	// 两种都是 D7 禁止的失效方向——这条断言钉住"两份报告不是同一份"。
-	if critical, optional := (DriverPorts{}).Critical(), (DriverPorts{}).Optional(); len(critical)+len(optional) != 7 {
-		t.Fatalf("关键 %v + 边缘 %v 应覆盖全部 7 格", critical, optional)
+	if missing := full.Optional(); len(missing) != 0 {
+		t.Fatalf("真实客户端折出来的边缘端口也不该有缺项（否则字段就是装饰）：%v", missing)
+	}
+}
+
+// assertGradeNames 对账一份分级报告里的名字（顺序按按键链，逐条比对）。
+func assertGradeNames(t *testing.T, level string, got, want []string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s 格数 %d，期望 %d：%v", level, len(got), len(want), got)
+	}
+	for index, name := range want {
+		reported := strings.SplitN(got[index], "（", 2)[0]
+		if reported != name {
+			t.Fatalf("%s第 %d 格报的是 %q，期望 %q（顺序与分级表一致）", level, index, reported, name)
+		}
 	}
 }

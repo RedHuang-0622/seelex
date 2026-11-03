@@ -218,9 +218,15 @@ func TestOrphanApprovalHumanDisposalSurface(t *testing.T) {
 	second := startOrphanHub(t, scene, "boot-orphan-2")
 	t.Cleanup(func() { second.stop(t) })
 	driver := dialApprovalDriver(t, scene.pipePath, scene.stateDir, "seelex-tui", "tui")
+	// 这一面必须**从聚合体折出来**（D17）：`boot.DriverPorts` 有字段、折出来却是 nil，
+	// 等于没接。台账判据在 `driver_ports_grade_test.go`，这里钉"折出来的那一格真能跑帧"。
+	orphans := boot.DriverPortsFromClient(driver).Orphans
+	if orphans == nil {
+		t.Fatalf("boot.DriverPorts.Orphans 是 nil：孤儿审批面没接进聚合体")
+	}
 
 	// ① 孤儿清单：三笔都在，判定依据是机械事实（盘上未结案 + 开卡宿主不在活宿主表）。
-	list, err := driver.ListOrphans(ctx)
+	list, err := orphans.ListOrphans(ctx)
 	if err != nil {
 		t.Fatalf("orphan.list: %v", err)
 	}
@@ -275,7 +281,7 @@ func TestOrphanApprovalHumanDisposalSurface(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("host.approval.open（活宿主）: %v", err)
 	}
-	if _, err := driver.DisposeOrphan(ctx, port.OrphanDisposeRequest{
+	if _, err := orphans.DisposeOrphan(ctx, port.OrphanDisposeRequest{
 		SessionID: scene.sessions["live"], DecisionID: "dec-live-card",
 		Action: port.OrphanActionVoid, Surface: "tui", Reason: "想绕过正常裁决",
 	}); err == nil {
@@ -288,7 +294,7 @@ func TestOrphanApprovalHumanDisposalSurface(t *testing.T) {
 	// ② 作废：awaiting_approval 消失、会话不再被挡住。
 	before := busyReasonsOf(t, driver, scene.sessions["void"])
 	t.Logf("② 作废前 %s 的 busy_reasons = %v", scene.sessions["void"], before)
-	receipt, err := driver.DisposeOrphan(ctx, port.OrphanDisposeRequest{
+	receipt, err := orphans.DisposeOrphan(ctx, port.OrphanDisposeRequest{
 		SessionID: scene.sessions["void"], DecisionID: "dec-orphan-void",
 		Action: port.OrphanActionVoid, Surface: "tui", Reason: "宿主已经死了，这张卡我不等了",
 	})
@@ -314,7 +320,7 @@ func TestOrphanApprovalHumanDisposalSurface(t *testing.T) {
 	t.Logf("② 作废后 session.snapshot.interaction = nil（卡片消失）")
 
 	// ③ 重新挂上：卡片仍然在，会话继续被 awaiting_approval 挡着（人明确要求的）。
-	reattach, err := driver.DisposeOrphan(ctx, port.OrphanDisposeRequest{
+	reattach, err := orphans.DisposeOrphan(ctx, port.OrphanDisposeRequest{
 		SessionID: scene.sessions["reattach"], DecisionID: "dec-orphan-reattach",
 		Action: port.OrphanActionReattach, Surface: "tui", Reason: "这张卡仍然有效，我要它继续等我拍",
 	})
@@ -342,7 +348,7 @@ func TestOrphanApprovalHumanDisposalSurface(t *testing.T) {
 	}
 
 	// 清单变化：A 消失、B 进"已认领"、C 仍在待处置。
-	list2, err := driver.ListOrphans(ctx)
+	list2, err := orphans.ListOrphans(ctx)
 	if err != nil {
 		t.Fatalf("处置后 orphan.list: %v", err)
 	}

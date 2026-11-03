@@ -79,7 +79,7 @@ func TUIDriverModel(components componentgraph.Components, stateDir string, out i
 	if err != nil {
 		return tui.Model{}, nil, err
 	}
-	hub, err := NewTUIHub(TUIHubPortsFromClient(client), TUIHubOptions{DriverID: "seelex-tui", Out: out})
+	hub, err := NewTUIHub(DriverPortsFromClient(client), TUIHubOptions{DriverID: "seelex-tui", Out: out})
 	if err != nil {
 		_ = client.Close()
 		return tui.Model{}, nil, err

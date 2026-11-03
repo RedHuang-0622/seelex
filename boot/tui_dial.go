@@ -101,19 +101,3 @@ func DialDriver(ctx context.Context, options DriverDialOptions) (*hubclient.Clie
 func DialTUIHub(ctx context.Context, options TUIHubDialOptions) (*hubclient.Client, error) {
 	return DialDriver(ctx, options)
 }
-
-// TUIHubPortsFromClient 把驱动端口折成 TUI 的端口表。
-//
-// 折端口的**唯一**入口已经搬到 driver_ports.go 的 DriverPortsFromClient：这里只做
-// 一层字段搬运，不再自己写"哪个端口由谁交"的第二份表。
-func TUIHubPortsFromClient(client *hubclient.Client) TUIHubPorts {
-	ports := DriverPortsFromClient(client)
-	return TUIHubPorts{
-		Catalog:      ports.Catalog,
-		Reads:        ports.Reads,
-		Answers:      ports.Answers,
-		Turns:        ports.Turns,
-		Observations: ports.Observations,
-		Subagents:    ports.Subagents,
-	}
-}

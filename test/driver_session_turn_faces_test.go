@@ -126,10 +126,12 @@ func TestDriverTurnFacesOverHubPipe(t *testing.T) {
 	if missing := ports.Critical(); len(missing) != 0 {
 		t.Fatalf("DriverPorts 关键端口缺失: %v", missing)
 	}
-	// 会话生命周期的命令面在 hubclient 上确实成立（编译期钉：这一格是端口上的真实现，
-	// 不是"先声明着"）。它在 DriverPorts 里还没有字段——那是 wi-m2-driverports 的活。
+	// 会话生命周期的命令面在 hubclient 上确实成立，而且**已经接进聚合体**（D17）：
+	// 编译期钉实现类型，运行期钉折出来的那一格不是 nil（字段即装饰的反面）。
 	var lifecycle port.SessionLifecycle = client
-	_ = lifecycle
+	if ports.Lifecycle == nil {
+		t.Fatalf("boot.DriverPorts.Lifecycle 是 nil：会话生命周期命令面没接进聚合体（%T 已实现该端口）", lifecycle)
+	}
 
 	host := dialFakeHost(t, pipePath, stateDir)
 	upid := host.register("sess-one")
