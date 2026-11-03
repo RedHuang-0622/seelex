@@ -55,6 +55,11 @@ type hostConn struct {
 	callTimeout time.Duration
 	out         io.Writer
 
+	// closeOnce 保证"关底层连接"只做一次（读循环退出与 drain/Kill 两条路都会走到）。
+	closeOnce sync.Once
+	// pipeHandle 是连接底下的管道句柄（非 Windows 为 0）：关闭时用它把挂起的读打断。
+	pipeHandle uintptr
+
 	// hello 是握手回执里我们关心的几格（P3 兼容矩阵的输入）。
 	hello hostHelloInfo
 }
@@ -86,6 +91,9 @@ func dialHub(opts hostConnOptions) (*hostConn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: pipe=%s: %v", ErrHubUnreachable, opts.PipePath, err)
 	}
+	// 句柄要在任何关闭发生之前取（见 pipe_close_windows.go：关闭时靠它取消挂起的读）。
+	pipeHandle := pipeHandleOf(conn)
+
 	// 读写分用两份句柄：宿主是"边读下行命令、边写回执"，Windows 上同一句柄
 	// 并发读写在 internal/poll 里会踩共享偏移（-race 能报出来）。
 	readSide, writeSide, writeExtra, splitErr := hubsrv.SplitDuplex(conn)
@@ -94,7 +102,7 @@ func dialHub(opts hostConnOptions) (*hostConn, error) {
 		return nil, fmt.Errorf("boot: 拆分连接句柄失败: %w", splitErr)
 	}
 	client := &hostConn{
-		conn: conn, extra: writeExtra,
+		conn: conn, extra: writeExtra, pipeHandle: pipeHandle,
 		reader: contracthub.NewFrameReader(readSide), writer: contracthub.NewFrameWriter(writeSide),
 		pending: make(map[string]chan contracthub.Frame), inbound: make(chan contracthub.Frame, 16),
 		done: make(chan struct{}), callTimeout: opts.CallTimeout, out: opts.Out,
@@ -273,7 +281,8 @@ func (c *hostConn) closeWithErr(err error) {
 	if c.extra != nil {
 		_ = c.extra.Close()
 	}
-	_ = c.conn.Close()
+	// 关底层连接不能等对端说话（Windows 上会永久挂住）：见 pipe_close_windows.go。
+	c.closeOnce.Do(func() { closePipeConn(c.conn, c.pipeHandle, c.logf) })
 }
 
 func (c *hostConn) logf(format string, args ...any) {
