@@ -394,3 +394,38 @@ split 形态下要跨进程的读法，它们的 `error` 语义正好与 W4 的 
    （`ViewEvents.SubscribeSession/SubscribeSessionWithReplay` 从"挂账"变为"由帧通道替代，永不进 port"）。
 
 > 片 1 与 10.4 的选项无关（两种选项都需要它），可以先做；片 2 依赖拍板。
+## 11. W4（协议 v8）开工前实测：它**不是**"从接口签名机械映射"
+
+plan §8.6 把 B4 估成"26–30 条方法，从接口签名机械映射，DTO 直接别名"。开工前逐条实测，
+结论是**这个估计漏了一层**：协议方法不是签名搬过来就能用，它需要一条"板 → 宿主"的执行
+通路，而这条通路今天不存在。
+
+### 11.1 三条实测证据
+
+1. **板侧的读面只有两个方法**：`application/hub/ports.go:145` 的 `SessionReads` 只有
+   `Snapshot` / `History`。105 个前端方法里，板能直接答的只有落在这两个方法上的那几条。
+2. **板今天直接链 `store`**：`boot/hub.go:285` 的 `Reads:` 由 `boot/hub_reads.go:101` 的
+   `storeSessionReads{reads: store.NewSessionReads(...)}` 提供——也就是"读"是**板进程自己
+   查库**，不是"转发给 sessiond"。这正是迁移要拆掉的耦合（板是网关不是引擎）。
+3. **没有任何"板 → 宿主任意方法"的通路**：宿主到板的方法表里只有
+   `host.register / heartbeat / append / approval.* / subsession.* / drained / deregister`
+   （`contract/hub/methods.go`），都是**固定语义的事实上报**，没有能让板把
+   `session.fork` 这类命令转给 sessiond 再拿回结果的通道。
+
+### 11.2 结论与对顺序的影响
+
+- v8 的 26–30 条方法**不能先落协议、后接通路**：那样出来的是一批只会回
+  `METHOD_NOT_IMPLEMENTED` 的 handler——形式上有方法、实际什么都没做，正是 C10 反对的
+  "看起来能调"。
+- 所以 **W3 的 unit 骨架与"板 → 宿主"执行通路是 W4 的硬前置**，不是并列项。plan §8.5 的
+  批次顺序（B3 在前、B4 在后）本来就是对的，但**它的工作量口径要改**：
+  B4 的大头不是"方法签名"（那确实机械），而是"每条方法的执行通路 + 板侧状态归属"。
+- 也因此，`sessionunit` 这批 8 条方法（`session.{fork,delete,archive,meta}`、
+  `session.edit_and_fork`、`queue.{reorder,recall}`、`tool_record.board`）**必须跟着
+  sessionunit 的执行通路一起落**，不能先升版本。
+
+### 11.3 下一步的唯一正确顺序
+
+1. 先做"板 → 宿主"执行通路（含板侧 unit 归属），先只服务**一条**读方法打通端到端；
+2. 通则成立后再一次性把 B4 的方法按 unit 铺开、同批升 v8（D15 的"一次升版"仍然成立）；
+3. 期间**不升 ProtoVersion**——升了却答不出来的方法会让驱动侧产生"能调"的错觉。
