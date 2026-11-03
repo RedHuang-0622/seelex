@@ -23,20 +23,27 @@ func TestDeriveGoalRunStateLayerTwoOnlyUnderDoing(t *testing.T) {
 	}
 }
 
-func TestDeriveGoalRunStatePauseDoesNotResidueAcrossGoals(t *testing.T) {
-	// I2：暂停绑定在**发起它的那张 goal** 上。
-	if state := DeriveGoalRunState("goal-2", GoalRunDoing, true, "goal-1"); state.Paused() {
-		t.Fatalf("上一张 goal 的暂停残留到了 goal-2：%+v", state)
+func TestDeriveGoalRunStatePauseSticksUntilManualResume(t *testing.T) {
+	// I2（2026-11-03 改写）：暂停**粘住**——只要层一仍是 doing，绑定不匹配/为空都算
+	// paused。旧口径把"绑定不匹配"读成 continue，于是暂停位写在空串或上一张 goal 上时
+	// 下一轮就自己续跑了（人按了 ⏸，agent 继续跑）。
+	if state := DeriveGoalRunState("goal-2", GoalRunDoing, true, "goal-1"); !state.Paused() {
+		t.Fatalf("暂停绑在上一张 goal 上时仍须算暂停（粘住语义）：%+v", state)
 	}
-	// 旧档没有绑定（空串）：同样不继承（宁可让用户重按一次 ⏸）。
-	if state := DeriveGoalRunState("goal-2", GoalRunDoing, true, ""); state.Paused() {
-		t.Fatalf("没有 goal 绑定的旧暂停被继承了：%+v", state)
+	if state := DeriveGoalRunState("goal-2", GoalRunDoing, true, ""); !state.Paused() {
+		t.Fatalf("没有 goal 绑定的暂停位同样算暂停（宁可多按一次恢复）：%+v", state)
 	}
 	if state := DeriveGoalRunState("goal-1", GoalRunDoing, true, "goal-1"); !state.Paused() {
 		t.Fatalf("同一张 goal 上的暂停没被认出来：%+v", state)
 	}
+	// 粘住不等于永远粘：层一收口（I1）后层二恒 continue，下一张 goal 不被旧暂停拦住。
+	if state := DeriveGoalRunState("", GoalRunDone, true, "goal-1"); state.Paused() || state.AutoContinue() {
+		t.Fatalf("收口后层二必须回 continue（不拦住下一张 goal）：%+v", state)
+	}
+	if state := DeriveGoalRunState("goal-2", GoalRunDoing, false, "goal-1"); state.Paused() {
+		t.Fatalf("没有暂停位时必须能自动续：%+v", state)
+	}
 }
-
 func TestDeriveGoalRunStateRejectsUntrustedLayerOne(t *testing.T) {
 	// 没有可信的层一就不自动续（不是默认放行）。
 	if state := DeriveGoalRunState("", GoalRunStatus("watch"), false, ""); state.AutoContinue() {

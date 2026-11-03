@@ -69,9 +69,21 @@ func (state GoalRunState) Paused() bool { return state.Substate == GoalSubstateP
 //   - 认不得的 status 折成 none —— 没有可信的层一就不自动续（**不是默认放行**）；
 //   - I1：status != doing 时层二一律读成 continue（"暂停"在没目标的会话上没有意义，
 //     也不该拦住下一张 goal）；
-//   - I2：只有在 paused 且 pausedGoalID **等于当前 goal** 时才算 paused。绑定的是别的
-//     goal（换了目标）或根本没绑定（升级前的旧档）都读成 continue —— 宁可让用户重按一次
-//     ⏸，也不把上一张 goal 的暂停套到下一张上。
+//   - I2（2026-11-03 改写）：**暂停一旦按下就粘住**——只要层一仍是 doing，paused 就是
+//     paused，**不再要求** `pausedGoalID` 等于当前 goal。
+//
+// I2 为什么改成"粘住"：旧口径是"绑定不匹配就读 continue"，理由写在注释里——"宁可让
+// 用户重按一次 ⏸，也不把上一张 goal 的暂停套到下一张上"。实测下来这个方向的代价被
+// 低估了：暂停位是在 `Pause` 里按"当时读到的 goal id"写的，而读面在 goal 变更后可能
+// 还是旧的（`application/goal` 的写路径不发可见性投影），于是绑定会落在**空串**或上一
+// 张 goal 的 id 上；下一轮 I2 判成 continue，自动续跑自己回来了——人按了暂停，agent
+// 却继续跑，这比"多按一次 ⏸"坏得多。
+//
+// 现在的口径：**方向不对称，选代价小的那一边**——误粘（人得多按一次恢复）是可见、可
+// 撤销的一次点击；漏粘（agent 无视人的暂停继续烧 token / 改文件）是不可见的事故。
+// 清位只有两条路：显式恢复（`Continue` / `Resume` 调 `SetPaused(false)`），或目标收口
+// （层一不再是 doing → I1 生效）。`pausedGoalID` 保留，但只作展示/审计用（"人是在哪张
+// goal 上按的"），**不再参与判定**。
 func DeriveGoalRunState(activeGoalID string, status GoalRunStatus, paused bool, pausedGoalID string) GoalRunState {
 	goalID := strings.TrimSpace(activeGoalID)
 	switch status {
@@ -94,9 +106,8 @@ func DeriveGoalRunState(activeGoalID string, status GoalRunStatus, paused bool, 
 	if status != GoalRunDoing || !paused {
 		return state
 	}
-	if strings.TrimSpace(pausedGoalID) != goalID {
-		return state
-	}
+	// 粘住：pausedGoalID 只用于展示"绑在哪张 goal 上"，不参与判定。
+	_ = pausedGoalID
 	state.Substate = GoalSubstatePaused
 	return state
 }

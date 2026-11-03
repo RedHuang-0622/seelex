@@ -403,17 +403,23 @@ func TestGoalRunStateIsSessionScopedAndPauseDoesNotResidue(t *testing.T) {
 	}
 	wait.Wait()
 
-	// 不残留（I2）：A 换了一张 goal，读回必须是 continue——即便存档里的 paused 位还在。
+	// 粘住（I2，2026-11-03 改写）：A 换了一张 goal，暂停**仍在**——人的 ⏸ 不许因为
+	// goal id 变了就自己消失（旧口径在这里读 continue，于是自动续跑自己回来了）。
 	host.setGoal("s-a", "goal-2", dto.GoalRunDoing)
 	state := host.factsFor("s-a").State()
 	if state.GoalID != "goal-2" || state.Status != dto.GoalRunDoing ||
-		state.Substate != dto.GoalSubstateContinue || state.AutoContinue() == false {
-		t.Fatalf("换 goal 之后两层状态 = %+v，want doing/continue（paused 不得残留）", state)
+		state.Substate != dto.GoalSubstatePaused || state.AutoContinue() {
+		t.Fatalf("换 goal 之后两层状态 = %+v，want doing/paused（暂停要粘住，不许自动恢复）", state)
 	}
-	// 回到那张 goal 上，暂停仍在（绑定的是 goal，不是"最近一次动作"）。
+	// 回到那张 goal 上，暂停仍在。
 	host.setGoal("s-a", "goal-1", dto.GoalRunDoing)
 	if state := host.factsFor("s-a").State(); state.Substate != dto.GoalSubstatePaused {
-		t.Fatalf("回到原 goal 后层二 = %+v，want paused（绑定未被别的 goal 抹掉）", state)
+		t.Fatalf("回到原 goal 后层二 = %+v，want paused", state)
+	}
+	// 显式恢复是唯一的清位路径：清位之后同一张 goal 立刻可以自动续。
+	application.Continue("s-a")
+	if state := host.factsFor("s-a").State(); state.Substate != dto.GoalSubstateContinue || !state.AutoContinue() {
+		t.Fatalf("显式恢复之后层二 = %+v，want doing/continue", state)
 	}
 
 	// 层一 none / done 下层二无意义（I1）：paused 位不许拦住"没有目标"的会话。
