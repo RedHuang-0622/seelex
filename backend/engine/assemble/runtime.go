@@ -972,55 +972,6 @@ func (r *Runtime) ProjectRootForSession(sessionID string) string {
 // 见 application/session/resume.go 与 attach.go）。两个问题、两套机制，互不顶替。
 func (r *Runtime) PerSessionExecution() bool { return true }
 
-// ForkBegin 标记某会话进入 fork_subagents 执行（可嵌套，计数 +1）。
-func (r *Runtime) ForkBegin(sessionID string) {
-	if r == nil || sessionID == "" {
-		return
-	}
-	r.forkMu.Lock()
-	if r.forkActive == nil {
-		r.forkActive = map[string]int{}
-	}
-	r.forkActive[sessionID]++
-	r.forkMu.Unlock()
-}
-
-// ForkEnd 结束某会话的一次 fork 执行（计数 -1）。
-func (r *Runtime) ForkEnd(sessionID string) {
-	if r == nil || sessionID == "" {
-		return
-	}
-	r.forkMu.Lock()
-	if count := r.forkActive[sessionID]; count > 1 {
-		r.forkActive[sessionID] = count - 1
-	} else {
-		delete(r.forkActive, sessionID)
-	}
-	r.forkMu.Unlock()
-}
-
-// ForkInFlight 报告指定会话当前是否有 fork_subagents 正在执行。
-//
-// "在飞"有两段（2026-10-01 作业化之后）：**派发那一刻**（`forkSubagentsHandler` 的
-// ForkBegin/ForkEnd 包住的那一段）与**这一批子代理作业还在跑**的那一段。只数前一段
-// 会让 application 侧"fork 期间禁止同会话继续对话"（`ErrForkRunningChat`）静默失效——
-// 派发立刻返回，计数当场归零，而子代理其实还在同一个会话里跑。
-func (r *Runtime) ForkInFlight(sessionID string) bool {
-	if r == nil || sessionID == "" {
-		return false
-	}
-	r.forkMu.Lock()
-	dispatched := r.forkActive[sessionID] > 0
-	r.forkMu.Unlock()
-	if dispatched {
-		return true
-	}
-	if r.scopedTools == nil {
-		return false
-	}
-	return r.scopedTools.RunningSubagentJobsFor(sessionID) > 0
-}
-
 // UnbindProjectRoot makes filesystem and shell tools fail closed until a
 // project is selected.
 func (r *Runtime) UnbindProjectRoot() { r.projectScope.Unbind() }

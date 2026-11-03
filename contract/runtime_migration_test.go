@@ -48,6 +48,8 @@ var runtimeAssemblyInventory = map[string]string{
 	"runtime_task.go":                   "wiring/runtime",
 	"runtime_teammate_inspection.go":    "application/teamwork",
 	"runtime_teammate_session_live.go":  "application/teamwork",
+	"runtime_fork_state.go":             "wiring/runtime",
+	"runtime_worker_scene_binding.go":   "application/teamwork",
 	"runtime_teamwork.go":               "application/teamwork",
 	"runtime_teamwork_board.go":         "application/teamwork",
 	"runtime_teamwork_board_archive.go": "application/teamwork",

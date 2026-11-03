@@ -145,10 +145,10 @@ var oversizedFileBudget = map[string]int{
 	"backend/multiagent/subagent/subagent_tree.go":       651,
 	"backend/engine/context/coordinator.go":              1745,
 	"backend/engine/context/seelectx/dag.go":             627,
-	"backend/engine/assemble/runtime.go":                 1024,
+	"backend/engine/assemble/runtime.go":                 989,
 	"backend/engine/assemble/runtime_role_turn.go":       783,
 	"backend/engine/assemble/runtime_subagent_resume.go": 516,
-	"backend/engine/assemble/runtime_teamwork.go":        899,
+	"backend/engine/assemble/runtime_teamwork.go":        881,
 }
 
 func TestBM001DependencyBudgetIsFrozen(t *testing.T) {
