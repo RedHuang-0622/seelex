@@ -159,10 +159,15 @@ cp config/accounts.example.yaml config/accounts.yaml   # 填一个模型密钥
 | 项 | 状态 | 原因 |
 |---|---|---|
 | GUI 窗口（`--frontend gui` / `seelex_gui.exe`） | **未验证** | 会在用户桌面上开窗口（本轮纪律：不抢前台、不动用户窗口），只验证到产物存在与 `--version` 同源 |
-| 真模型回合（配 accounts → 发一句话） | **未验证** | 本机没有可用的账号密钥/额度；这条属于 W7 首次运行闭环（D24 由 leader 代跑） |
+| 真模型回合（配 accounts → 发一句话） | **已验证（2026-11-04，W7 代跑）** | 两次真实调用各 <1s，回执 + 事件 + 板日志三方对齐：见 `w7-run-report.md` §1/§2.4。**但会话行没落盘**（`session.snapshot` 回 `rows:[]`），界面刷新后对话区是空的——同一个文件 §3 缺陷 3 |
 | TUI 的**交互**（敲键盘、审批卡、Alt+S） | **未验证** | 本轮是在非交互管道里跑的，只验证到"起来 + 注册 + 渲染 + 读面回执" |
 | `git clone` 本身 | **未验证** | 本轮在已存在的仓库工作区里执行 §2 的 ②③ |
-| `split` 拓扑（关掉前端不影响会话） | **不可用（未接线）** | `-topology=split` 今天会被 `boot/residency.go` 显式拒绝并点名缺哪一块（各前端的驱动迁移，W8 收口） |
+| `split` 拓扑（关掉前端不影响会话） | **不可用（未接线）** | `-topology=split` 今天会被 `boot/frontend.go` / `boot/app.go` 的 `splitNotWired` 显式拒绝并点名缺哪一块（各前端的驱动迁移，W8 收口）。三进程的**回合链路**另有一份实测（驱动→板→宿主，回合在 sessiond 里执行）：`w7-run-report.md` §4 |
+
+> **§2 里"宿主按需"那句话的来源**：它到 2026-11-04 才第一次被证伪又修好——
+> 发布出来的 `seelex-hub` 当时**没有**装配宿主启动器（`boot.HubHostLauncher` 全仓无调用点），
+> 冷会话 `turn.on` 一律回 `HOST_UNREACHABLE`。修法与现场见 `w7-run-report.md` §3 缺陷 2。
+
 
 ---
 
