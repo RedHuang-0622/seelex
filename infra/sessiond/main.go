@@ -48,6 +48,10 @@ func main() {
 	sessionID := fs.String("session-id", "", "本进程承载的会话 ID（一会话一进程）")
 	pipePath := fs.String("pipe-path", "", "板的管道（缺省用 boot/hubsrv.DefaultPipePath）")
 	stateDir := fs.String("state-dir", "", "install_id 派生根（必须与 hub 的 --state-dir 一致）")
+	// 空闲休眠（D27）：**只休眠、永不主动退出**。这里只解析时长并交给 boot，
+	// 入口不做任何生命周期判断（判据只有一处：boot/sessiond_idle.go 的 idleSuspendLoop）。
+	idleSuspend := fs.String("idle-suspend", boot.DefaultIdleSuspend.String(),
+		"空闲休眠阈值（缺省 30m；0|off 关闭）：休眠=释放会话驻留，进程/连接/租约/在册表保持")
 	startedAt := time.Now()
 
 	fs.Usage = usage(fs)
@@ -55,6 +59,12 @@ func main() {
 		if errors.Is(err, flag.ErrHelp) {
 			os.Exit(0)
 		}
+		os.Exit(exitUsage)
+	}
+	// 阈值解析放在 boot（唯一来源）：入口只把字符串递进去，并在解析失败时显式退出。
+	idleSuspendPolicy, idleErr := boot.ParseIdleSuspend(*idleSuspend)
+	if idleErr != nil {
+		fmt.Fprintf(os.Stderr, "seelex-sessiond: --idle-suspend=%q: %v\n", *idleSuspend, idleErr)
 		os.Exit(exitUsage)
 	}
 
@@ -76,6 +86,7 @@ func main() {
 		PipePath:         *pipePath,
 		StateDir:         *stateDir,
 		StartedAt:        startedAt,
+		IdleSuspend:      idleSuspendPolicy,
 		Out:              os.Stdout,
 		ErrOut:           os.Stderr,
 	})
@@ -149,6 +160,11 @@ func usage(fs *flag.FlagSet) func() {
   --session-id=<id>          本进程承载的会话；必填
   --pipe-path=<path>         板的管道（缺省 <runtime>/seelex-hub.sock 或 \\.\pipe\seelex-hub）
   --state-dir=<dir>          install_id 派生根（必须与 hub 的 --state-dir 一致）
+  --idle-suspend=<dur>       空闲休眠阈值（缺省 30m；0|off 关闭）
+                             休眠 = 释放会话驻留（内存/会话上下文），进程、与板的连接、
+                             租约与 host.register 的在册行一律保持；下一次投递自动唤醒。
+                             **本进程不会因空闲退出**：关机只由 hub（host.drain / host.kill /
+                             board.shutdown）或父进程发起（D27）
 
 装配（仅 --role=subsession）:
   --plugin=<name>            可重复；工具面 = 权限面 ∩ 插件面，插件只收窄不放宽
