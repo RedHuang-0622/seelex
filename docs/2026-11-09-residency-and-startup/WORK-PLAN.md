@@ -204,6 +204,36 @@ W5 ──► W1 ──► W2 ──► W3 ──► W4 ──► W6 ──► W7
 
 **R3 的搬运纪律（D25）**：每一批先读 `board-migration-plan.md` 对应 unit 段落，照 §8 lift & shift 抄成熟形状；**新增方法必须先在 §2 记账并说明为什么现有端口表达不了**。批与批之间必须过独立复核（不自己给自己发合格证）。
 
+### 4.2 里程碑与工作项明细（2026-11-03 编排；共 19 项 + 收口）
+
+> 系统侧的里程碑屏障是硬的：M1 未绿时禁止把 M2–M5 写进看板。所以本表是**记账用的权威清单**，每一格在屏障打开的同一回合物化成工作项并派活。
+
+| 里程碑 | 工作项 | 执行 | 依赖 |
+|---|---|---|---|
+| **M1 落地**（进行中） | `wi-reads-tunnel` 读面过隧道 | impl-reads | — |
+| | `wi-port-ctx` 17 格补 `ctx`（D23） | impl-port | — |
+| | `wi-review` 独立复核 | verifier | 前两项 |
+| **M1b 独立支线**（并行） | `wi-idle-suspend` 空闲休眠 + 无 self-exit 判据（D27） | impl-ops | — |
+| **M2 板侧第一批** | `wi-m2-session-turn` session/turn 三处一致（D25） | impl-reads | M1 |
+| | `wi-m2-board-face` board 三格读面（`tool_record.board`/`SessionLive`/`SessionPage`） | impl-port | M1 |
+| | `wi-m2-driverports` `DriverPorts` 7→28+ 分级 + `TUIHubPorts` 合并（D17） | impl-port | 上一项 |
+| | `wi-m2-review` 复核 | verifier | 前三项 |
+| **M3 第二批 + 包结构** | `wi-m3-policy-workspace` policy/workspace 面 | impl-reads | M1b、M2 |
+| | `wi-m3-conversation` conversation 面（编辑/分叉） | impl-reads | 上一项 |
+| | `wi-m3-server-narrow` `server/` 收窄 + unit 按需立包 | impl-reads | 上一项 |
+| | `wi-m3-infra-supervisor` `infra/supervisor/**` 独立包 + 接真调用方 | impl-ops | M2 |
+| | `wi-m3-review` 复核 | verifier | 上述各项 |
+| **M4 第三批 + 产品面** | `wi-m4-rest-faces` account/local/subagent/goal·media·ssh 面 | impl-reads | M3 |
+| | `wi-m4-product` release 二进制 + 一键启动 + 快速开始 + 诊断可读化 | impl-ops | M3 |
+| | `wi-m4-quota-ui` 装配端口 + 请求额度（D26） | impl-frontend | M3 |
+| | `wi-m4-review` 复核 | verifier | 前三项 |
+| **M5 代跑与收口** | `wi-m5-w7-run` W7 代跑闭环（D24） | impl-ops（leader 监督） | M4 |
+| | `wi-m5-w8-close` split 转缺省、删 `SEELEX_TUI_HUB`/`tuiLocalDependencies`/`-topology=mono` | impl-ops | 上一项（D14） |
+| | `wi-m5-final` 空载全量复跑 + 文档终账 | verifier | 上一项 |
+| | `team_close` | leader | 全部 |
+
+**成员编制**：`impl-reads`（板 handler 链，串行跑 M2→M3→M4 的热区）、`impl-port`（driver 折端口 / 端口形状）、`impl-ops`（生命周期 / 包结构 / 产品化）、`impl-frontend`（M4 入列，只做 D26）、`verifier`（每波一道独立复核，不自己给自己发合格证）。
+
 **为什么 W5 在最前**：它是纯注释 + 一个默认值定案，最便宜的改动，但决定了后面所有人对 "teammate 走进程、subagent 走协程" 这条语义的读法。
 
 ---
