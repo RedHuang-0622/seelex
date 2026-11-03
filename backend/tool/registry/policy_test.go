@@ -85,9 +85,10 @@ func TestPolicyFiltersSubagentExcludedAndGoalTools(t *testing.T) {
 	}
 }
 
-// TestPolicyGoalToolsGatedByGoalActive 验证 P1 goal 工具门控：goal_begin
-// 是发球入口，主代理始终可见；其余 goal 工具在治理激活后可见；子代理一律
-// 不可见。
+// TestPolicyGoalToolsGatedByGoalActive 验证 goal 工具门控：
+// `goal_begin`（发球）与 `goal_done`（收口）**始终可见**——收口工具被藏起来的
+// 代价是目标停不下来，这个不对称决定它不能跟着"投影里有没有活跃 goal"走；
+// 其余 goal 工具在治理激活后可见；子代理一律不可见。
 func TestPolicyGoalToolsGatedByGoalActive(t *testing.T) {
 	inactive := NewPolicy(PolicyDeps{GoalSkillActive: func() bool { return false }})
 	mainCtx := context.Background()
@@ -95,8 +96,9 @@ func TestPolicyGoalToolsGatedByGoalActive(t *testing.T) {
 		planTool("goal_begin"), planTool("goal_update"), planTool("goal_status"),
 		planTool("goal_done"), planTool("bash"),
 	})
-	if len(got) != 2 || got[0].Function.Name != "goal_begin" || got[1].Function.Name != "bash" {
-		t.Fatalf("goal-inactive main tools = %v, want goal_begin + bash", names(got))
+	if len(got) != 3 || got[0].Function.Name != "goal_begin" ||
+		got[1].Function.Name != "goal_done" || got[2].Function.Name != "bash" {
+		t.Fatalf("goal-inactive main tools = %v, want goal_begin + goal_done + bash", names(got))
 	}
 	active := NewPolicy(PolicyDeps{GoalActive: func() bool { return true }})
 	got = active.Filter(mainCtx, []types.Tool{

@@ -64,8 +64,17 @@ func (p *Policy) Filter(ctx context.Context, tools []types.Tool) []types.Tool {
 		if scope.Role == dto.RoleSubAgent && isComputerInputTool(name) {
 			continue
 		}
+		// goal 工具族的可见性：`goal_begin` 与 `goal_done` **永远可见**。
+		//
+		// 为什么收口工具不能跟着"有没有活跃 goal"走：这个判定读的是**可见性投影**
+		// （`GoalGovernance.Active` / GoalSkillActive），而投影只在回合开始/会话附着
+		// 这类时机重发，`application/goal` 的写路径一处都不发。于是 `goal_begin`
+		// 之后的一段时间里投影仍是"没有活跃目标"——正好是用户最需要收口的时刻，
+		// goal_done 被藏起来，agent 只能继续跑。收口工具的代价是不对称的：
+		// 它多露一次的代价是"调用时回一句没有可收口的目标"，它被藏住的代价是
+		// **目标停不下来**。这个不对称决定它必须无条件可见。
 		if isGoalTool(name) && (scope.Role == dto.RoleSubAgent ||
-			(name != "goal_begin" && !p.goalActive())) {
+			(name != "goal_begin" && name != "goal_done" && !p.goalActive())) {
 			continue
 		}
 		// 员工工具面（权责模型 P1）：角色会话里的成员按 ToolsPolicy 分档
