@@ -24,69 +24,32 @@ func startGUI(*application.Service, *assemble.Runtime, string, string, bool) err
 	return fmt.Errorf(`当前二进制未包含 GUI；请使用 go run -tags "gui,desktop,production" . -frontend gui`)
 }
 
-// tuiDependencies 是 TUI 的**驱动装配表**：一行一个 owner。
+// 驱动形态的装配表**不在这里**：它在 `boot/split_frontend_tui.go` 的
+// `splitTUIDependencies`（一行一个端口：七行接板，四行按 D7 明说"没有"）。
+// 本文件只剩 mono 形态的装配与两个入口（InitTUI / StartTUI）。
 //
-// 七个端口已经切到线上实现：六个主端口（wi-p4-tui-swap）加子代理读面
-// （wi-m3-wire），右值都是 `*TUIHub`，它背后是 `driver/port` + `driver/hubclient`，
-// 一条命令一行帧、一次事件一次重取快照。因此这七行不再认识 `application.*` 的
-// 任何 owner。
-//
-// 剩下四行（Completion / Effort / Queue / ToolRecord）**刻意不动**：这四个
-// 端口还没有任何线上方法（`contract/hub/methods.go` 里驱动侧的 16 个方法常量逐个
-// 对照，没有补全 / 档位 / 队列 / 工具记录的任何一条），切到远端只能给 nil，补全列表 /
-// 档位旋钮 / 队列编辑 / 工具记录看板会同时整块退场——那是可见行为变化，属于
-// **P6 待补协议**（缺口清单见 `docs/2026-11-02-tui-hub-driver/README.md` §5）。
-// 它们自 D23 起各自经一行形状适配器交出来（owner 不读 `ctx`，端口面统一带 `ctx`），
-// 适配器不改变"仍是进程内 owner"这一事实。
-func tuiDependencies(components componentgraph.Components, hub *TUIHub) tui.Dependencies {
-	return tui.Dependencies{
-		Snapshot:    hub, // session.snapshot      → protocol.Snapshot 投影
-		Events:      hub, // observer.register     → event.Subscription
-		Submission:  hub, // turn.on               → turn.on 回执
-		Completion:  monoCompletion{owner: components.Conversation.Completion},
-		Interaction: hub, // interaction.answer    → interaction.answer 回执
-		Lifecycle:   hub, // turn.off              → turn.off 回执
-		Effort:      monoPolicySwitches{owner: components.Policy.Switch},
-		History:     hub, // session.history       → 接缝去重后的窗口
-		Queue:       monoQueue{owner: components.Conversation.Queue},
-		ToolRecord:  monoToolRecords{owner: components.Execution.ToolRecords},
-		Subagents:   hub, // execution.subagent_list → 子代理摘要（Alt+S 面板）
-	}
-}
+// 为什么合成一处：同一个"驱动形态 TUI"曾经有两张表（本文件的 `tuiDependencies`
+// 与 split 入口各一张），那正是 D17 禁的第二份"哪个端口由谁交"。
 
-// tuiLocalDependencies 是**P4 过渡态**的进程内装配表：板子不可达时的退路。
+// TUIDriverModel 是驱动形态的**唯一装配点**：拨号 → 折端口 → 建模型。
 //
-// 为什么这一轮还留着它：驱动形态要能回答"发一条消息"就必须有宿主正在承载该会话
-// （`turn.on` 只路由给宿主），而"一会话一进程"的宿主注册（sessiond）与 TUI 的
-// 从属关系要到 P5/P6 才收口。此时若把 TUI 直接钉死在驱动形态上，没有板子/没有
-// 宿主时 TUI 会整块不可用——那是把里程碑判据"TUI 全程可用"当场打红。
-//
-// 因此本轮的开关是**显式**的：`SEELEX_TUI_HUB=1` 才走驱动形态（板子必须已在跑），
-// 缺省仍是进程内装配（与 P4 之前逐字相同）。P6 收口时删掉本函数与开关，
-// 让 `tuiDependencies` 成为唯一装配表。
-// TUIDriverModel 是驱动形态的**唯一装配点**：拨号 → 装六个线上端口 → 建模型。
-//
-// `InitTUI`（`SEELEX_TUI_HUB=1` 那条路）与端到端判据用例
-// （`test/tui_hub_wire_test.go`）走的是同一个函数——"用例证明的"与"用户按到的"
-// 因此是同一条装配，不是两份看起来差不多的代码。
-//
-// components 允许为空值（四个尚未上线的端口为 nil，界面按既有判据退场）——
-// 驱动形态正是"没有引擎"的那条路，构造时不该要求一份 application 装配。
-func TUIDriverModel(components componentgraph.Components, stateDir string, out io.Writer) (tui.Model, *TUIHub, error) {
-	client, err := DialTUIHub(context.Background(), TUIHubDialOptions{
-		StateDir: stateDir, DriverID: "seelex-tui", Kind: "tui", Out: out,
-	})
+// 前提是"板子已在跑"（`SEELEX_TUI_HUB=1` 的过渡路径与 `test/tui_hub_wire_test.go`
+// 都是这个前提）；`-topology=split` 的入口走 `SplitAttachTUI`——同一个
+// `attachSplitTUI`，只多一步"保证板子在"（EnsureSplitBoard）。
+func TUIDriverModel(stateDir string, out io.Writer) (tui.Model, *TUIHub, error) {
+	attached, err := attachSplitTUI(context.Background(), SplitOptions{StateDir: stateDir, Out: out})
 	if err != nil {
 		return tui.Model{}, nil, err
 	}
-	hub, err := NewTUIHub(DriverPortsFromClient(client), TUIHubOptions{DriverID: "seelex-tui", Out: out})
-	if err != nil {
-		_ = client.Close()
-		return tui.Model{}, nil, err
-	}
-	return tui.NewModel(tuiDependencies(components, hub)), hub, nil
+	return attached.model, attached.hub, nil
 }
 
+// tuiLocalDependencies 是 **mono** 形态的进程内装配表（十一个端口全是 owner）。
+//
+// 它存在的理由只有一个：mono 是 P0–P2 的回滚点，前端进程自己承载引擎。
+// 驱动形态不再复用这张表——`-topology=split` 走 `splitTUIDependencies`
+// （boot/split_frontend_tui.go）。W8 第二步（split 转缺省）把 mono 也接上驱动面之后，
+// 本函数、`tuiDriverMode` 与 `SEELEX_TUI_HUB` 一起删。
 func tuiLocalDependencies(components componentgraph.Components) tui.Dependencies {
 	return tui.Dependencies{
 		Snapshot:    monoViewSnapshot{owner: components.Session.Snapshot},
@@ -118,7 +81,7 @@ func InitTUI(service *application.Service) tui.Model {
 	if !tuiDriverMode() {
 		return tui.NewModel(tuiLocalDependencies(components))
 	}
-	model, _, err := TUIDriverModel(components, "", os.Stderr)
+	model, _, err := TUIDriverModel("", os.Stderr)
 	if err != nil {
 		// 显式要求了驱动形态却没连上：不静默退回进程内——那会让"我明明开了驱动
 		// 形态"变成一句无从核对的错觉。退路与原因都打在人看得见的地方。

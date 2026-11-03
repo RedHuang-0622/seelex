@@ -1,6 +1,7 @@
 package boot
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -117,15 +118,19 @@ func Run(opts Options) (*App, error) {
 	if frontend == "gui" && !guiAvailable() {
 		return nil, boot.fail(fmt.Errorf(`当前二进制未包含 GUI；请使用 go run -tags "gui,desktop,production" . -frontend gui`))
 	}
-	// 拓扑形态先校验（词表 + 是否接线）**再装配**：不为了说一句"还没接线"去装配
-	// 一整个引擎——那既慢，也会在日志里留下"看起来启动过"的假现场。
+	// 拓扑形态先校验**再装配**：split 形态下装配整个引擎既慢，也会在日志里留下
+	// "看起来启动过"的假现场（而 split 的全部意义就是前端进程里没有引擎）。
 	topology, topologyErr := ParseTopology(flags.Topology)
 	if topologyErr != nil {
 		return nil, boot.fail(topologyErr)
 	}
 	flags.Topology = string(topology)
 	if topology == TopologySplit {
-		return nil, boot.fail(splitNotWired(frontend))
+		// 走到这里只可能是某个入口忘了在 `boot.Run` 之前分流（main.go 走
+		// `boot.SplitServe`）。仍要显式拒绝：`boot.Run` 会无条件装配
+		// application.Service / runtime / store，那正是 split 要避免的东西。
+		return nil, boot.fail(errors.New("boot: split 形态不走 boot.Run（引擎装配会落进前端进程）；" +
+			"入口应先分辨拓扑，split 走 boot.SplitServe"))
 	}
 	mode, err := startup.ParsePermissionMode(flags.PermissionMode)
 	if err != nil {

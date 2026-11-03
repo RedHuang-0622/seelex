@@ -89,17 +89,6 @@ const (
 // DefaultCascadeTimeout 是级联收尾的有界预算（主文档 §8.6：默认 8s）。
 const DefaultCascadeTimeout = 8 * time.Second
 
-// splitNotWired 是"拓扑切了、但前端还没迁完"的**唯一**说法。
-//
-// 为什么不静默按 mono 跑：人会据此相信"关掉前端不影响会话"，而实际上引擎还在
-// 前端进程里——那是本阶段最危险的一种"看起来对"。缺的那一块只有一个名字：
-// 各前端的驱动迁移（方法体从 `application.Service` 换成 `DriverPorts`）。
-func splitNotWired(frontend string) error {
-	return fmt.Errorf("拓扑 split 尚未接线：%s 前端仍持有进程内引擎（已落地：Supervisor / "+
-		"DialDriver / DriverPorts；缺：%s 的驱动迁移）。要回到可回滚形态请用 -topology=mono",
-		frontend, frontend)
-}
-
 // SupervisorOptions 是一次常驻编排的输入。
 type SupervisorOptions struct {
 	// StateDir 是 hub 状态目录（endpoint / 锁文件）；空 = DefaultHubStateDir()。

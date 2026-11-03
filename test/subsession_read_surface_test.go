@@ -41,7 +41,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	"github.com/RedHuang-0622/seelex/boot"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/driver/hubclient"
@@ -76,7 +75,7 @@ func TestSubsessionReadSurfaceInDriverForm(t *testing.T) {
 	// 此刻板上只有父会话一个，所以 `TUIDriverModel` 的"最近活跃"选择必然落在它身上；
 	// 无子会话的那个会话在判据 3 里才起，不会把这里的选会话搅乱。
 	var frames bytes.Buffer
-	model, driver, err := boot.TUIDriverModel(componentgraph.Components{}, stateDir, &frames)
+	model, driver, err := boot.TUIDriverModel(stateDir, &frames)
 	if err != nil {
 		t.Fatalf("TUIDriverModel（驱动形态装配）: %v", err)
 	}

@@ -25,17 +25,15 @@ func StartFrontend(flags *startup.Flags, app *application.Service, runtime *asse
 	if err != nil {
 		return err
 	}
-	// split 的**唯一**判据是"引擎不在前端进程里"。本二进制仍然先装配了
-	// application.Service（`boot.Run` 无条件装配），所以 split 目前是显式拒绝而
-	// 不是静默按 mono 跑——"以为切了形态、其实没有"比直接报错坏得多（人会据此
-	// 相信"关掉前端不影响会话"）。
+	// split 形态**不经过这里**：它的入口是 `boot.SplitServe`（`main.go` 在装配前
+	// 分流，前端进程里没有引擎）。走到这里说明某个入口先把引擎装起来了、又想跑
+	// split —— 那正是 split 要避免的现场，所以显式拒绝，不静默按 mono 跑。
 	//
-	// 缺的是各前端自己的驱动迁移（`gui/bridge.go` 仍直接持 application.Service 与
-	// runtime；TUI/headless/backend 同理）。编排面（`boot/residency.go` 的
-	// Supervisor）与驱动端口（`boot/driver_ports.go`）已经落地并被进程级用例证明：
-	// 缺的只是把前端方法体换成端口调用。
+	// 三种前端（gui / headless / backend）的装配表右值今天仍是进程内 owner，
+	// 它们的驱动迁移是 W8 第二步的活（`splitFrontendNotWired` 是那句唯一的说法）。
 	if topology == TopologySplit {
-		return splitNotWired(flags.FrontendMode)
+		return fmt.Errorf("boot: split 形态不走 StartFrontend（本进程已经装配了引擎）；" +
+			"入口应先分辨拓扑再走 boot.SplitServe")
 	}
 	components := assembly.ComponentsFor(app)
 	switch flags.FrontendMode {

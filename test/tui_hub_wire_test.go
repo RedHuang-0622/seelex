@@ -23,7 +23,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
 	"github.com/RedHuang-0622/seelex/backend/limit/approval"
 	"github.com/RedHuang-0622/seelex/boot"
@@ -77,7 +76,7 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 	// `boot.TUIDriverModel` 就是 `InitTUI` 在 `SEELEX_TUI_HUB=1` 下走的那个函数：
 	// 判据里的帧与用户按键落到的帧出自同一条装配。
 	var frames bytes.Buffer
-	model, driver, err := boot.TUIDriverModel(componentgraph.Components{}, stateDir, &frames)
+	model, driver, err := boot.TUIDriverModel(stateDir, &frames)
 	if err != nil {
 		t.Fatalf("TUIDriverModel（驱动形态装配）: %v", err)
 	}

@@ -51,6 +51,17 @@ func run() error {
 			Out:     os.Stdout,
 		})
 	}
+	// 拓扑形态必须在**装配之前**分流：`-topology=split` 的意义就是"前端进程里
+	// 没有引擎"，而 `boot.Run` 会无条件装配 application.Service / runtime / store。
+	// 让 split 走 Run 再报错，等于把引擎装起来只为了说一句"我用不着它"。
+	topology, topologyErr := boot.ParseTopology(launchFlags.Topology)
+	if topologyErr != nil {
+		return topologyErr
+	}
+	launchFlags.Topology = string(topology)
+	if topology == boot.TopologySplit {
+		return boot.SplitServe(context.Background(), launchFlags, buildinfo.Version, os.Stderr)
+	}
 	app, err := boot.Run(boot.Options{Flags: launchFlags, Version: buildinfo.Version})
 	if err != nil {
 		return err
