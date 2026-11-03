@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -647,8 +648,10 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	// worktree 现场适配器：项目根经 deps 注入；重试与收尾分类在 workunit.Host，
 	// 组件不反向依赖 Runtime（构造放在 r 就绪后，因为 deps 引用 r 的方法值）。
 	r.worktreeMgr = worktree.NewWorktreeManager(worktree.WorktreeManagerDeps{
-		Root:       r.projectScope.Root,
-		RootFor:    func(sessionKey string) string { return r.projectScope.RootFor(sessionKey) },
+		Root: r.projectScope.Root,
+		// 会话根解析走装配层那一格（ProjectRootForSession）：未绑定会话回落**主会话
+		// 根**而不是空串——空串会让下面的两级回退在第一级就失明。
+		RootFor:    r.ProjectRootForSession,
 		KnownRoots: func() []string { return r.projectScope.Roots() },
 	})
 	r.forkTool = fork.NewTool(r.forkDeps())
@@ -933,6 +936,26 @@ func (r *Runtime) BindProjectRootFor(sessionID, rootPath string) error {
 
 // UnbindProjectRootFor 清空指定会话的工具路径根（会话解绑工作区/归档时）。
 func (r *Runtime) UnbindProjectRootFor(sessionID string) { r.projectScope.UnbindFor(sessionID) }
+
+// ProjectRootForSession 是装配层给下层（worktree 管理器）的**会话根解析**：
+// 先按会话，未绑定会话回落**主会话根**，两者都没有才返回空串。
+//
+// 为什么不是空串：空串会让"这个会话没绑根"和"这个进程没有项目"长成同一个读数，
+// 下层只能靠它自己的第二级回退去猜（worktree_manager.rootFor：会话根 → 进程默认根
+// → 原始会话根）。装配层把第一级补齐到主会话根，两级回退的判据仍归 worktree 包
+// （这里不改它的语义，只保证喂给它的读数不是"空"）。
+//
+// 主会话根 = 进程默认根（`ProjectScope` 的 DefaultScopeKey，当前视图/主会话的那一格，
+// 见 BindProjectRoot）；本层没有"视图会话号"以外的宿主事实，因此不另造第三套解析。
+func (r *Runtime) ProjectRootForSession(sessionID string) string {
+	if r == nil || r.projectScope == nil {
+		return ""
+	}
+	if root := strings.TrimSpace(r.projectScope.RootFor(strings.TrimSpace(sessionID))); root != "" {
+		return root
+	}
+	return strings.TrimSpace(r.projectScope.Root())
+}
 
 // PerSessionExecution 声明宿主是否具备"逐会话执行"的全部前置条件。当前
 // 文件/搜索/bash 工具的项目根已按会话路由（BindProjectRootFor +

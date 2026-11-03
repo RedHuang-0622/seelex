@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 )
 
 func TestWorkItemWorktreeIsBoundAsTeammateRoot(t *testing.T) {
@@ -41,8 +43,14 @@ func TestWorkItemWorktreeIsBoundAsTeammateRoot(t *testing.T) {
 		t.Fatalf("现场应登记在裸 nodeID 下（指派名 %q）", bound.Worktree)
 	}
 
-	// worker 回合开始：把角色会话的工具根绑到这一轮该看到的工作区。
-	runtime.bindWorkerProjectRoot("sess-root", bound.SessionID, bound.Worktree)
+	// worker 回合开始：把角色会话的工具根绑到这一轮该看到的现场（Work Item 级）。
+	runtime.bindWorkerProjectRoot("sess-root", teamwork.WorkerRequest{
+		MainSessionID: "sess-root",
+		Role:          "exec",
+		RoleSessionID: bound.SessionID,
+		WorkItemID:    binding.WorkItem,
+		Worktree:      bound.Worktree,
+	})
 
 	got := runtime.projectScope.RootFor(bound.SessionID)
 	if !strings.EqualFold(filepath.Clean(got), filepath.Clean(bound.Path)) {

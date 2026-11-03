@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/RedHuang-0622/seelex/backend/limit/policy"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -645,7 +646,7 @@ func (r *Runtime) RunWorker(ctx context.Context, request teamwork.WorkerRequest,
 	if delegated, err := r.delegateWorkerRound(ctx, request, mainSessionID, sink); delegated {
 		return err
 	}
-	r.bindWorkerProjectRoot(mainSessionID, request.RoleSessionID, request.Worktree)
+	r.bindWorkerProjectRoot(mainSessionID, request)
 	spec := r.workerRoleRoundSpec(request, mainSessionID, workerTurnLimit(request.MaxTurns))
 	// 运行期落盘（契约 workunit 的会话面）：这一轮跑到哪、现场在哪、属于哪一层。角色会话此前
 	// **只在内存**（重启即失忆），记录是重启回灌唯一的依据——所以它在**开跑之前**写，而且把
@@ -766,9 +767,13 @@ func writeWorkerOutputFile(path, text string) error {
 	return nil
 }
 
-// bindWorkerProjectRoot 把角色会话的工具根绑到它这一轮该看到的工作区：有 worktree
-// 指派且已建现场就绑 worktree，否则回退主会话项目根（与 worktree_manager.Begin 的
-// 降级语义一致——缺失不等于失败）。
+// bindWorkerProjectRoot 把角色会话的工具根绑到它这一轮该看到的**现场**：
+// **Work Item 级现场是唯一现场**，没有就绑主会话根，并留一条可见痕迹（不静默）。
+//
+// 口径（用户决定）：**团队成员不持有 worktree，持有 Work Item；work item 持有 worktree**。
+// 于是"这一轮该看哪儿"只有一问——这件事有没有自己的现场。teammate 级现场
+// （`seelex/<role>`，nodeID = 角色名）不再是 worker 回合的落点：绑根这一侧不认它，
+// 也不为角色另建场景（角色级建现场的老路只留在团队收口那条路上，见 ReleaseWorkspace）。
 //
 // **两处命名必须是同一个键**：进计划与账本的 Worktree 是**指派名**（带 `seelex/`
 // 分支前缀，见 teamwork.WorkItemWorktreeName），而 worktree 管理器的注册键是**裸
@@ -776,27 +781,89 @@ func writeWorkerOutputFile(path, text string) error {
 // 必然查空 → 静默回退主会话项目根，teammate 的 read_file/write_file/bash 因此全落在
 // main 上（"worktree 的归属总是去到 main"）。去前缀的换算只有 workItemNodeID 一处，
 // 这里复用它，不重新拼命名。
-func (r *Runtime) bindWorkerProjectRoot(mainSessionID, roleSessionID, worktreeName string) {
-	if r == nil || r.projectScope == nil || strings.TrimSpace(roleSessionID) == "" {
+func (r *Runtime) bindWorkerProjectRoot(mainSessionID string, request teamwork.WorkerRequest) {
+	roleSessionID := strings.TrimSpace(request.RoleSessionID)
+	if r == nil || r.projectScope == nil || roleSessionID == "" {
 		return
 	}
-	root := ""
-	if name := workItemNodeID(worktreeName); name != "" && r.worktreeMgr != nil {
-		if info, ok := r.worktreeMgr.Info(name); ok {
-			root = strings.TrimSpace(info.Path)
-		}
+	if scenePath := r.workItemScenePath(request.Role, request.WorkItemID, request.Worktree); scenePath != "" {
+		_ = r.projectScope.BindFor(roleSessionID, scenePath)
+		return
 	}
-	if root == "" {
-		root = r.projectScope.RootFor(mainSessionID)
-	}
+	root := strings.TrimSpace(r.projectScope.RootFor(strings.TrimSpace(mainSessionID)))
 	if root == "" {
 		return
 	}
 	_ = r.projectScope.BindFor(roleSessionID, root)
+	// 回退是**显式**的：这件事没有现场本身是一条事实，缺了它下一次"归属总是去到 main"
+	// 又只能从现场日志倒着猜（见 noteSceneFallback）。
+	r.noteSceneFallback(request, root)
+}
+
+// workItemScenePath 返回这件事的**现场路径**；空串 = 这件事没有自己的现场。
+//
+// "有现场"的判据只有一条：注册表里有没有 `<role>-<item>` 这个键
+// （teamwork.SceneNodeID，与 BindWorkspace 建现场**同一个键**）。指派名与这个键不
+// 一致时不绑——宁可退回主会话根并留痕，也不把别人的现场认成这一轮的落点。
+func (r *Runtime) workItemScenePath(role, workItemID, worktreeName string) string {
+	role, workItemID = strings.TrimSpace(role), strings.TrimSpace(workItemID)
+	if role == "" || workItemID == "" || r.worktreeMgr == nil {
+		return "" // 非 Work Item 口径的派发：没有现场可取（成员不持有 worktree）
+	}
+	nodeID := teamwork.SceneNodeID(role, workItemID)
+	if assigned := workItemNodeID(worktreeName); assigned != "" && assigned != nodeID {
+		return ""
+	}
+	info, ok := r.worktreeMgr.Info(nodeID)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(info.Path)
+}
+
+// noteSceneFallback 把"这一轮没有现场、退回主会话根"记成一条**可见痕迹**：
+// 一条进程日志（运维在控制台/日志里就能看见）+ 一条 B 类摘要（durable，与统一事件库
+// 同库落盘，Kind=scene / Status=failed——它不是成功，是降级）。
+//
+// 为什么两条：日志回答"刚才发生了什么"，摘要回答"这件事发生过几次、属于哪个节点"，
+// 而"掉回 main 却查不出来"正是这条降级路径上一次的现场。
+func (r *Runtime) noteSceneFallback(request teamwork.WorkerRequest, mainRoot string) {
+	role := strings.TrimSpace(request.Role)
+	itemID := strings.TrimSpace(request.WorkItemID)
+	nodeID := role
+	if itemID != "" {
+		nodeID = teamwork.SceneNodeID(role, itemID)
+	}
+	detail := fmt.Sprintf("work_item=%q role=%q session=%q 无 item 现场，退回主会话根 %q",
+		itemID, role, strings.TrimSpace(request.RoleSessionID), mainRoot)
+	log.Printf("seelex: teammate 现场缺失（%s）", detail)
+	if r.summaryLog == nil {
+		return
+	}
+	r.summaryLog.RecordSummary(seeletelemetry.SummaryEvent{
+		Kind:   "scene",
+		Name:   "worktree_fallback",
+		Status: "failed",
+		At:     time.Now(),
+		NodeID: nodeID,
+		Detail: detail,
+	})
 }
 
 // ReleaseWorkspace 实现 teamwork.WorkspaceReleaser：释放一个 teammate 的**角色级**
 // 现场（teammate 级 nodeID = 角色名，指派名 `seelex/<role>`）。
+//
+// **已弃用（deprecated），保留只为兼容既有调用点；本函数不建场景。**
+//
+// 取舍（二选一里的"标注弃用"那条）：口径上**成员不持有 worktree，Work Item 持有
+// worktree**，所以"成员级现场"在绑根一侧已经不再被认（见 bindWorkerProjectRoot），
+// 这条路现在只剩**回收**语义。之所以不在这里直接收敛调用点：它的调用方是团队域的
+// 整队收口（`Coordinator.Close` 逐成员调一次），而"老口径 teammate 级派发要建
+// `seelex/<role>` 现场"是团队域自己钉住的行为（`backend/multiagent/teamwork/dispatch_scene_test.go`
+// 的 TestDispatchBindsTeammateSceneAndRecordsLedger）——在装配层单方面删掉释放分支
+// 只会让那条域用例的现场留在盘上（脏现场报错保证也就永远不触发），收敛必须与
+// 团队域的建现场一并动，那是另一件事。新代码**不得**再调它：Work Item 级现场走
+// ReleaseWorkspaceItem（账本驱动，逐件释放）。
 //
 // 脏工作区**显式报错**（ErrUncommittedChanges 语义）而不是静默丢弃——现场是人的
 // 资产，框架不替人做"丢还是留"的决定。无现场 = 无可释放（幂等）。

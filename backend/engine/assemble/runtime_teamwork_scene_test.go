@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	"github.com/RedHuang-0622/seelex/backend/tool/worktree"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/store"
@@ -136,7 +137,14 @@ func TestRestoreAnchorsAdoptsTeamScenesBeforePrune(t *testing.T) {
 		t.Fatalf("现场分支不得被删掉：out=%q err=%v", branches, err)
 	}
 	// ③ 认领之后**真的可用**：worker 回合的绑根必须落到自己的 worktree，而不是 main。
-	restarted.bindWorkerProjectRoot("sess-1", "sess-1-t-scene-exec", "seelex/exec-wi-clean")
+	//    （绑根只认 **Work Item 级**现场：这一轮带的就是这件 Work Item 与它的指派名。）
+	restarted.bindWorkerProjectRoot("sess-1", teamwork.WorkerRequest{
+		MainSessionID: "sess-1",
+		Role:          "exec",
+		RoleSessionID: "sess-1-t-scene-exec",
+		WorkItemID:    "wi-clean",
+		Worktree:      "seelex/exec-wi-clean",
+	})
 	got := restarted.projectScope.RootFor("sess-1-t-scene-exec")
 	if !strings.EqualFold(filepath.Clean(got), filepath.Clean(scenes["exec-wi-clean"])) {
 		t.Fatalf("teammate 工具根必须落在自己的 worktree：\n got  = %q\n want = %q\n main = %q",
