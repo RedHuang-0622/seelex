@@ -91,6 +91,7 @@
 `ViewEvents` 的 3 条 `Subscribe*` 返回 `event.Subscription`（活对象，不可序列化）→ 接到板侧既有 `observer.register/ack/unregister` + `event/gap/replay/synced` 帧。**这是唯一需要"改造"而非"搬运"的契约。**
 
 ### W3 · `boardunit` 分级契约 + `server/` 收窄 + unit 骨架
+- ✅ **`guiResidency()` 的关键/边缘分流**（2026-11-03）：原来"失败一律 stderr + nil"，把两类事混成一种表现——甲"没有板（mono 正常）"与乙"有板但不可用（`ErrHubContended`/`ErrHubIncompatible`/`ErrHostNotRegistered`）"。现在按**错误类别**分流：乙返回 error，`startGUI` 据此拒绝启动并点名原因；甲只在日志里留一句人话。判据三组（`boot/gui_residency_policy_test.go`，`-tags gui`）。注：split 形态的 GUI 今天在 `StartFrontend` 更早处就被 `splitNotWired` 拒绝，所以这条规则的执行点在 mono 路径上，split 接线时不需要再改判断逻辑。
 
 - `DriverPorts.Complete()` 拆成 `Critical()` / `Optional()`，错误文本按 D7 区分措辞；
 - `boot/frontend_gui.go` 的 `guiResidency()` 失败：split 形态下是**关键失败**，必须拒绝启动并点名原因（当前只 stderr + nil）；
