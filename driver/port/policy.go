@@ -20,6 +20,14 @@ package port
 // 隧道，届时每格都要 `ctx`。`SetFullAccess` / `SessionReleaseWindow` 的 `ctx` 在
 // mono 形态下由 `boot` 适配器丢弃并注明理由。
 
+// 线上现状（W3 记账，C3）：这两面今天**没有任何线上方法**——`contract/hub` 的
+// `DriverToBoardMethods()` 里没有 `policy.*`，`application/hub/server` 的 `methodHandlers`
+// 里也没有任何 policy 条目。也就是说它们是**mono 专有声明**；上面那套"拆成两个接口"的
+// 理由要等 W4 真把 `policy.read/write` 搬上协议才生效。本批**不新增协议方法**，
+// 也**不摆空壳**（空壳会让驱动以为旋钮能转，而事实是每次调用都失败）。
+// 逐格台账在 `driver/hubclient/mono_only.go`，机器判据在
+// `test/driver_policy_workspace_mono_only_test.go`。
+
 import (
 	"context"
 )

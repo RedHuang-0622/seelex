@@ -1,0 +1,95 @@
+package hubclient
+
+// mono_only.go —— 四组"端口已声明、线上还没有方法"的面的台账（wi-m3-policy-workspace）。
+//
+// 为什么这份台账在客户端、而且带着类型而不是只有文字：它是**判据的一半**。
+// `test/driver_policy_workspace_mono_only_test.go` 逐行读走 `MonoOnlyFaces()`，把四组面的
+// 三处对照（端口声明 / 板侧 handler / 线上方法）钉在一条**真管道**（真板 + 真客户端）上。
+// 哪天其中任一格悄悄接上，那条用例立刻变红，逼着同一批里把端口实现、`boot.DriverPorts`
+// 字段、关键/边缘定性与台账一起补齐，而不是"线上有了但没人知道"。
+//
+// 三处对照（写作时的事实，逐格可核）：
+//
+//	| 面 | 端口声明 | 板侧 handler | 线上方法 | 本包实现 | 结论 |
+//	|---|---|---|---|---|---|
+//	| `Switches`（8 方法） | `driver/port/policy.go` | 无：`application/hub/server` 的 `methodHandlers` 里没有任何 policy 条目 | 无：`contract/hub` 的 `DriverToBoardMethods()` 里没有 `policy.*` | 未实现 | **mono 专有，待 W4** |
+//	| `RoleSettings`（12 方法） | `driver/port/policy.go` | 同上（与 `Switches` 是同一张策略表的三个视图） | 同上 | 未实现 | **mono 专有，待 W4** |
+//	| `WorkspaceCatalog`（11 方法） | `driver/port/workspace.go` | 无 workspace 条目 | 没有 `workspace.*` | 未实现 | **mono 专有，待 W4** |
+//	| `WorkspaceActions`（7 方法） | `driver/port/workspace.go` | 同上 | 同上 | 未实现 | **mono 专有，待 W4** |
+//
+// 口径（C3）：**不新增协议方法**。plan §1/§3 给这两组留的线上形状是
+// `policy.{read,write}`(+`policy.changed`)、`workspace.read{op}` / `workspace.write{op}`，
+// 但那些方法今天在 `contract/hub` 里**不存在**。因此本包：
+//
+//   - **不写**任何"先摆在这里、等线上有方法再填"的方法。空壳比没有更糟：驱动会以为
+//     这一面接上了，而事实是每次调用都失败（且失败点离真因很远）。
+//   - 不参与 `boot.DriverPorts`：那四格**不加**字段（D17：字段有了、线上没实现 = 恒 nil
+//     装饰字段）。台账 `test/driver_ports_grade_test.go` 对这四格的定性是 `portNextBatch`
+//     + "未上线"，本文件是同一事实在客户端侧的证词，不是第二份判据。
+//
+// 这份台账什么时候该删：`contract/hub/methods.go` 里出现 `policy.*` / `workspace.*` 的那一天。
+// 那一天的第一个信号就是 `TestPolicyWorkspaceFacesAreMonoOnly` 变红——**先接线，再删本文件**，
+// 顺序反过来会造出"台账说没接、线上已经接了"的第三种状态。
+
+import "github.com/RedHuang-0622/seelex/driver/port"
+
+// MonoOnlyFace 是一格"端口已声明、线上还没有方法"的面。
+type MonoOnlyFace struct {
+	// Iface 是该接口的 typed nil 指针（`(*port.Switches)(nil)`）：只用来取 reflect 类型，
+	// 不是可调用的实现——本包**没有**任何一个类型实现这四个接口。
+	Iface any
+	// Name 是接口名，与 `driver/port` 里的类型名逐字一致（判据用例按它报错）。
+	Name string
+	// Owner 是唯一 owner 包（这个面的判据长在哪里，不是它搬到板上的位置）。
+	Owner string
+	// Unit 是板侧 unit（board-migration-plan §2.1 的映射表）。
+	Unit string
+	// PortMethods 是端口的方法数。它是**台账数字**：判据用例拿 reflect 与接口真实的
+	// `NumMethod()` 对账，防止"接口加了方法、台账没跟"——那种漂移会让"这面要过界多少"
+	// 从 8 格悄悄变成 9 格而没人复核。
+	PortMethods int
+	// Planned 是 plan 给这个面留的线上方法名。今天**未定义**：判据用例拿它们分别撞
+	// 契约（`IsKnownMethod`）、客户端（`Call` 本地拒绝）、板子（原始帧被明确拒绝），
+	// 证明"线上没有"而不是"没人试过"。
+	Planned []string
+}
+
+// MonoOnlyFaces 返回本批（policy 两组 + workspace 两组）的台账。
+//
+// 每次返回新切片：调用方拿去改不会污染下一轮的判据。
+func MonoOnlyFaces() []MonoOnlyFace {
+	return []MonoOnlyFace{
+		{
+			Iface:       (*port.Switches)(nil),
+			Name:        "Switches",
+			Owner:       "application/policy（SwitchApplication）",
+			Unit:        "policyunit",
+			PortMethods: 8,
+			Planned:     []string{"policy.read", "policy.write", "policy.changed"},
+		},
+		{
+			Iface:       (*port.RoleSettings)(nil),
+			Name:        "RoleSettings",
+			Owner:       "application/policy（RoleApplication）",
+			Unit:        "policyunit",
+			PortMethods: 12,
+			Planned:     []string{"policy.read", "policy.write"},
+		},
+		{
+			Iface:       (*port.WorkspaceCatalog)(nil),
+			Name:        "WorkspaceCatalog",
+			Owner:       "application/workspace（Application）",
+			Unit:        "workspaceunit",
+			PortMethods: 11,
+			Planned:     []string{"workspace.read", "workspace.write"},
+		},
+		{
+			Iface:       (*port.WorkspaceActions)(nil),
+			Name:        "WorkspaceActions",
+			Owner:       "application/workspace/switch（UseCase）",
+			Unit:        "workspaceunit",
+			PortMethods: 7,
+			Planned:     []string{"workspace.write", "workspace.read"},
+		},
+	}
+}

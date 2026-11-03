@@ -14,6 +14,23 @@ package port
 // D23：`UnbindWorkspace` 也带 `ctx` 首参（写面跨进程后要能被取消/超时）；mono
 // 形态下这个 `ctx` 由 `boot` 的适配器丢弃并注明理由。
 
+// 已知边界债（W3 如实记账，不粉饰）：下面这套"按读写分界切"今天**没有完全做到**——
+// `WorkspaceCatalog`（读面）里长着 4 个会改东西的方法：`SetWorkspaceEnvironment` /
+// `DeleteWorkspaceEnvironment` / `SetDefaultWorkspaceEnvironment` / `CreateWorkspaces`。
+// 按 plan §1 的判定它们在**写面**：#28 的 `workspace.write{op:create|bind|write_file}`
+// 要求板侧校验权限档 + 审计，而"读面"过界时不做那些。所以这不是"现在坏了"，
+// 而是**将来搬的时候会漏闸**：谁照着接口名搬 `WorkspaceCatalog`，就会把三条写操作
+// 当成读面带过去，那一路没有权限档、没有审计留痕。
+//
+// 本批不动它的理由（越界成本，不是懒得改）：四条 Wails 方法
+// （`gui/bridge.go` 的 `CreateWorkspaces` / `SetWorkspaceEnvironment` /
+// `DeleteWorkspaceEnvironment` / `SetDefaultWorkspaceEnvironment`）都从
+// `deps.WorkspaceCatalog` 取，搬方法就要同批改 `gui/bridge.go`、mono 适配器
+// （`boot/mono_workspace_adapter.go`）与 `gui/dependencies.go` 的字段绑定，都不在本项
+// 着力面内。**W4 接 `workspace.read/write` 时必须先做这个拆分，再按 op 上协议**；
+// 在那之前这四格在台账里记 `portNextBatch`（未上线），客户端侧证词见
+// `driver/hubclient/mono_only.go`。
+
 import (
 	"context"
 	"github.com/RedHuang-0622/seelex/contract/dto"
