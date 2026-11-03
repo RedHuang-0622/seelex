@@ -535,7 +535,7 @@ func (bridge *Bridge) Submit(text string) error {
 func (bridge *Bridge) BeginNewSession() error {
 	bridge.switchMu.Lock()
 	defer bridge.switchMu.Unlock()
-	if err := bridge.deps.Draft.Begin(); err != nil {
+	if err := bridge.deps.Draft.Begin(bridge.requestContext()); err != nil {
 		return err
 	}
 	bridge.settleCatalog()
@@ -548,7 +548,7 @@ func (bridge *Bridge) BeginNewSession() error {
 func (bridge *Bridge) ResumeSession(sessionID string) error {
 	bridge.switchMu.Lock()
 	defer bridge.switchMu.Unlock()
-	if err := bridge.deps.Resume.Resume(sessionID); err != nil {
+	if err := bridge.deps.Resume.Resume(bridge.requestContext(), sessionID); err != nil {
 		return err
 	}
 	bridge.syncSubscriptionToView()
@@ -560,7 +560,7 @@ func (bridge *Bridge) ResumeSession(sessionID string) error {
 func (bridge *Bridge) ForkSessionLatest(sessionID string) (string, error) {
 	bridge.switchMu.Lock()
 	defer bridge.switchMu.Unlock()
-	childID, err := bridge.deps.Fork.ForkLatest(sessionID)
+	childID, err := bridge.deps.Fork.ForkLatest(bridge.requestContext(), sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -639,7 +639,7 @@ func (bridge *Bridge) RecallQueuedInput(sessionID string, index int) (string, er
 // SnapshotOf 返回指定会话的权威会话快照（G3：SessionSnapshot，进程级目录
 // 与能力清单不在其中；经 capabilities.session_snapshot 声明）。
 func (bridge *Bridge) SnapshotOf(sessionID string) (application.SessionSnapshot, error) {
-	return bridge.deps.SessionCatalog.SnapshotOf(sessionID)
+	return bridge.deps.SessionCatalog.SnapshotOf(bridge.requestContext(), sessionID)
 }
 
 // ListSessions 返回权威会话目录（C1 冷读宿主面；与会话树同一数据源）。
@@ -651,13 +651,13 @@ func (bridge *Bridge) ListSessions() []application.SessionInfo {
 // 只索引用户输入，覆盖整会话含尚未加载到前端的早期轮次；只带摘要不带正文）。
 // 索引语义由 owner 给出（未驻留会话同样可用），桥面只做透传。
 func (bridge *Bridge) SessionInputIndex(sessionID string) (model.SessionInputIndex, error) {
-	return bridge.deps.SessionCatalog.SessionInputIndex(sessionID)
+	return bridge.deps.SessionCatalog.SessionInputIndex(bridge.requestContext(), sessionID)
 }
 
 // GetSessionTranscript 按 Seq 区间读取会话事件日志（C1；未驻留会话同样
 // 可用，(0,0) = 全量）。
 func (bridge *Bridge) GetSessionTranscript(sessionID string, fromSeq, toSeq uint64) ([]application.TranscriptEvent, error) {
-	return bridge.deps.SessionCatalog.GetSessionTranscript(sessionID, fromSeq, toSeq)
+	return bridge.deps.SessionCatalog.GetSessionTranscript(bridge.requestContext(), sessionID, fromSeq, toSeq)
 }
 
 // SubscribeSession 返回按会话过滤的事件订阅（M1：chat 生命周期事件携带
@@ -813,7 +813,7 @@ func (bridge *Bridge) Suggestions(input string) []application.Suggestion {
 }
 
 func (bridge *Bridge) DeleteSession(sessionID string) error {
-	if err := bridge.deps.Delete.Delete(sessionID); err != nil {
+	if err := bridge.deps.Delete.Delete(bridge.requestContext(), sessionID); err != nil {
 		return err
 	}
 	bridge.settleCatalog()
@@ -823,7 +823,7 @@ func (bridge *Bridge) DeleteSession(sessionID string) error {
 // ArchiveSession 归档指定会话（C2）：转发 application 门控，成功后等目录
 // 收敛再返回，使 renderer 重拉的快照已过滤归档行。
 func (bridge *Bridge) ArchiveSession(sessionID string) error {
-	if err := bridge.deps.Archive.Archive(sessionID); err != nil {
+	if err := bridge.deps.Archive.Archive(bridge.requestContext(), sessionID); err != nil {
 		return err
 	}
 	bridge.settleCatalog()
@@ -834,7 +834,7 @@ func (bridge *Bridge) ArchiveSession(sessionID string) error {
 // 调用；写成功后由 application 唤醒目录刷新，并在返回前等一轮收敛，使前端
 // 重拉的快照已按新排序与别名呈现。
 func (bridge *Bridge) SetSessionMeta(sessionID string, pinned bool, alias string, sortOrder int) error {
-	if err := bridge.deps.Meta.SetSessionMeta(sessionID, application.SessionMeta{
+	if err := bridge.deps.Meta.SetSessionMeta(bridge.requestContext(), sessionID, application.SessionMeta{
 		Pinned: pinned, Alias: alias, SortOrder: sortOrder,
 	}); err != nil {
 		return err

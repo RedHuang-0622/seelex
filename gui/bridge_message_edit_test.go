@@ -21,15 +21,15 @@ type stubSessionCatalog struct{}
 
 func (*stubSessionCatalog) ListSessions() []application.SessionInfo { return nil }
 
-func (*stubSessionCatalog) SnapshotOf(string) (application.SessionSnapshot, error) {
+func (*stubSessionCatalog) SnapshotOf(context.Context, string) (application.SessionSnapshot, error) {
 	return application.SessionSnapshot{}, nil
 }
 
-func (*stubSessionCatalog) GetSessionTranscript(string, uint64, uint64) ([]application.TranscriptEvent, error) {
+func (*stubSessionCatalog) GetSessionTranscript(context.Context, string, uint64, uint64) ([]application.TranscriptEvent, error) {
 	return nil, nil
 }
 
-func (*stubSessionCatalog) SessionInputIndex(string) (model.SessionInputIndex, error) {
+func (*stubSessionCatalog) SessionInputIndex(context.Context, string) (model.SessionInputIndex, error) {
 	return model.SessionInputIndex{}, nil
 }
 

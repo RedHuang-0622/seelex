@@ -34,7 +34,7 @@ func (fake *sessionAwareFakeApplication) SubmitToSessionWithImages(_ context.Con
 	return fake.submitToSessionErr
 }
 
-func (fake *sessionAwareFakeApplication) Resume(sessionID string) error {
+func (fake *sessionAwareFakeApplication) Resume(_ context.Context, sessionID string) error {
 	fake.resumedSession = sessionID
 	fake.snapshotMu.Lock()
 	fake.snapshot.Session = application.SessionState{ID: sessionID}
@@ -42,7 +42,7 @@ func (fake *sessionAwareFakeApplication) Resume(sessionID string) error {
 	return nil
 }
 
-func (fake *sessionAwareFakeApplication) ForkLatest(sessionID string) (string, error) {
+func (fake *sessionAwareFakeApplication) ForkLatest(_ context.Context, sessionID string) (string, error) {
 	fake.forkedSession = sessionID
 	child := "child-" + sessionID
 	fake.snapshotMu.Lock()
@@ -51,7 +51,7 @@ func (fake *sessionAwareFakeApplication) ForkLatest(sessionID string) (string, e
 	return child, nil
 }
 
-func (fake *sessionAwareFakeApplication) Begin() error {
+func (fake *sessionAwareFakeApplication) Begin(_ context.Context) error {
 	fake.beganNewSession = true
 	// G4 先行：草稿从新建即持有早分配的真实 SID。
 	fake.snapshotMu.Lock()
@@ -60,7 +60,7 @@ func (fake *sessionAwareFakeApplication) Begin() error {
 	return nil
 }
 
-func (fake *sessionAwareFakeApplication) SnapshotOf(sessionID string) (application.SessionSnapshot, error) {
+func (fake *sessionAwareFakeApplication) SnapshotOf(_ context.Context, sessionID string) (application.SessionSnapshot, error) {
 	fake.snapshotOfID = sessionID
 	return application.SessionSnapshot{
 		ProtocolVersion: application.ProtocolVersion,

@@ -27,7 +27,23 @@ func TestMonoAdapterIsPureShapeForwarding(t *testing.T) {
 		t.Fatal("无法定位测试文件")
 	}
 	repoRoot := filepath.Dir(filepath.Dir(file))
-	path := filepath.Join(repoRoot, "boot", "mono_policy_adapter.go")
+	// 覆盖**全部** mono 形态适配器：每个 unit 一个文件，新增文件自动进门禁，
+	// 不需要有人记得来这里登记。
+	paths, globErr := filepath.Glob(filepath.Join(repoRoot, "boot", "mono_*_adapter.go"))
+	if globErr != nil {
+		t.Fatalf("枚举适配器文件: %v", globErr)
+	}
+	if len(paths) == 0 {
+		t.Fatal("没有找到任何 boot/mono_*_adapter.go：门禁在空转")
+	}
+	for _, path := range paths {
+		checkMonoAdapterFile(t, path)
+	}
+}
+
+// checkMonoAdapterFile 对单个适配器文件执行"只许一行转发"的检查。
+func checkMonoAdapterFile(t *testing.T, path string) {
+	t.Helper()
 	parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 	if err != nil {
 		t.Fatalf("解析 %s: %v", path, err)
@@ -63,7 +79,8 @@ func TestMonoAdapterIsPureShapeForwarding(t *testing.T) {
 			t.Fatalf("%s 的转发目标不是 adapter.owner 上的方法（只能是它）", name)
 		}
 	}
-	if checked < 8 {
-		t.Fatalf("只检查到 %d 个方法：适配器应覆盖 port.Switches 的全部方法（8 个），少一个说明形状漂了", checked)
+	if checked == 0 {
+		t.Fatalf("%s 里一个方法都没检查到：适配器文件形状变了？", filepath.Base(path))
 	}
+	t.Logf("%s：%d 个方法全是单条转发", filepath.Base(path), checked)
 }

@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -17,7 +18,7 @@ type stubInputIndexApplication struct {
 	err       error
 }
 
-func (stub *stubInputIndexApplication) SessionInputIndex(sessionID string) (model.SessionInputIndex, error) {
+func (stub *stubInputIndexApplication) SessionInputIndex(_ context.Context, sessionID string) (model.SessionInputIndex, error) {
 	stub.sessionID = sessionID
 	return stub.index, stub.err
 }

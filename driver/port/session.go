@@ -51,44 +51,44 @@ type ViewSnapshot interface {
 // 本进程的目录收敛，跨进程之后没有对应语义，所以它只在本地面成立。
 type SessionCatalog interface {
 	ListSessions() []protocol.SessionInfo
-	SnapshotOf(sessionID string) (protocol.SessionSnapshot, error)
-	GetSessionTranscript(sessionID string, fromSeq, toSeq uint64) ([]protocol.TranscriptEvent, error)
-	SessionInputIndex(sessionID string) (protocol.SessionInputIndex, error)
+	SnapshotOf(ctx context.Context, sessionID string) (protocol.SessionSnapshot, error)
+	GetSessionTranscript(ctx context.Context, sessionID string, fromSeq, toSeq uint64) ([]protocol.TranscriptEvent, error)
+	SessionInputIndex(ctx context.Context, sessionID string) (protocol.SessionInputIndex, error)
 	WaitCatalogRefresh(ctx context.Context) error
 }
 
 // DraftStarter 进入新草稿会话（唯一 owner：`application/session` 的
 // DraftEntryApplication）。草稿早分配 SID、旧会话收尾都在 owner 里。
 type DraftStarter interface {
-	Begin() error
+	Begin(ctx context.Context) error
 }
 
 // SessionResumer 把视图切到某个已存在会话（唯一 owner：`application/session`
 // 的 ResumeApplication）：hot / restoring / cold 三条分支的选择在 owner 里。
 type SessionResumer interface {
-	Resume(sessionID string) error
+	Resume(ctx context.Context, sessionID string) error
 }
 
 // SessionForker 从父会话最新完整轮次分叉（唯一 owner：`application/session`
 // 的 ForkApplication）。
 type SessionForker interface {
-	ForkLatest(parentID string) (string, error)
+	ForkLatest(ctx context.Context, parentID string) (string, error)
 }
 
 // SessionDeleter 删除一条会话记录并释放驻留资源（唯一 owner：
 // `application/session` 的 DeleteApplication）。
 type SessionDeleter interface {
-	Delete(sessionID string) error
+	Delete(ctx context.Context, sessionID string) error
 }
 
 // SessionArchiver 归档一条会话（唯一 owner：`application/session` 的
 // ArchiveApplication）；运行中/待批的拒绝判据在 owner 里。
 type SessionArchiver interface {
-	Archive(sessionID string) error
+	Archive(ctx context.Context, sessionID string) error
 }
 
 // SessionMetaWriter 写会话展示元数据（唯一 owner：`application/session` 的
 // MetaApplication）：置顶/别名/排序位，随会话目录下发。
 type SessionMetaWriter interface {
-	SetSessionMeta(sessionID string, meta protocol.SessionMeta) error
+	SetSessionMeta(ctx context.Context, sessionID string, meta protocol.SessionMeta) error
 }

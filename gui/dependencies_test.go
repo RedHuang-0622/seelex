@@ -14,6 +14,9 @@ import (
 	"context"
 	"errors"
 	"github.com/RedHuang-0622/seelex/application/policy"
+	"github.com/RedHuang-0622/seelex/application/session"
+	"github.com/RedHuang-0622/seelex/application/session/query"
+	model "github.com/RedHuang-0622/seelex/contract/protocol"
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/application"
@@ -40,13 +43,13 @@ func frontendDependencies(service *assembly.Service) Dependencies {
 		History:          components.Conversation.History,
 		ViewSnapshot:     components.Session.Snapshot,
 		ViewEvents:       components.Session.View,
-		SessionCatalog:   components.Session.Query,
-		Draft:            components.Session.DraftEntry,
-		Resume:           components.Session.Resume,
-		Fork:             components.Session.Fork,
-		Delete:           components.Session.Delete,
-		Archive:          components.Session.Archive,
-		Meta:             components.Session.Meta,
+		SessionCatalog:   testMonoCatalog{owner: components.Session.Query},
+		Draft:            testMonoDraft{owner: components.Session.DraftEntry},
+		Resume:           testMonoResume{owner: components.Session.Resume},
+		Fork:             testMonoFork{owner: components.Session.Fork},
+		Delete:           testMonoDelete{owner: components.Session.Delete},
+		Archive:          testMonoArchive{owner: components.Session.Archive},
+		Meta:             testMonoMeta{owner: components.Session.Meta},
 		SessionSubmit:    components.Session.Submit,
 		Submission:       components.Conversation.Submission,
 		Turn:             components.Runtime.Lifecycle,
@@ -373,4 +376,59 @@ func (adapter testMonoSwitches) SessionReleaseWindow() int {
 }
 func (adapter testMonoSwitches) SwitchPlugin(ctx context.Context, name string) error {
 	return adapter.owner.SwitchPlugin(ctx, name)
+}
+
+// ── sessionunit 的测试内形状适配器（与 boot/mono_session_adapter.go 同构）──────────
+type testMonoCatalog struct{ owner *query.Application }
+
+func (adapter testMonoCatalog) ListSessions() []application.SessionInfo {
+	return adapter.owner.ListSessions()
+}
+func (adapter testMonoCatalog) SnapshotOf(_ context.Context, sessionID string) (application.SessionSnapshot, error) {
+	return adapter.owner.SnapshotOf(sessionID)
+}
+func (adapter testMonoCatalog) GetSessionTranscript(_ context.Context, sessionID string, fromSeq, toSeq uint64) ([]application.TranscriptEvent, error) {
+	return adapter.owner.GetSessionTranscript(sessionID, fromSeq, toSeq)
+}
+func (adapter testMonoCatalog) SessionInputIndex(_ context.Context, sessionID string) (model.SessionInputIndex, error) {
+	return adapter.owner.SessionInputIndex(sessionID)
+}
+func (adapter testMonoCatalog) WaitCatalogRefresh(ctx context.Context) error {
+	return adapter.owner.WaitCatalogRefresh(ctx)
+}
+
+type testMonoDraft struct {
+	owner *session.DraftEntryApplication
+}
+
+func (adapter testMonoDraft) Begin(_ context.Context) error { return adapter.owner.Begin() }
+
+type testMonoResume struct{ owner *session.ResumeApplication }
+
+func (adapter testMonoResume) Resume(_ context.Context, sessionID string) error {
+	return adapter.owner.Resume(sessionID)
+}
+
+type testMonoFork struct{ owner *session.ForkApplication }
+
+func (adapter testMonoFork) ForkLatest(_ context.Context, parentID string) (string, error) {
+	return adapter.owner.ForkLatest(parentID)
+}
+
+type testMonoDelete struct{ owner *session.DeleteApplication }
+
+func (adapter testMonoDelete) Delete(_ context.Context, sessionID string) error {
+	return adapter.owner.Delete(sessionID)
+}
+
+type testMonoArchive struct{ owner *session.ArchiveApplication }
+
+func (adapter testMonoArchive) Archive(_ context.Context, sessionID string) error {
+	return adapter.owner.Archive(sessionID)
+}
+
+type testMonoMeta struct{ owner *session.MetaApplication }
+
+func (adapter testMonoMeta) SetSessionMeta(_ context.Context, sessionID string, meta application.SessionMeta) error {
+	return adapter.owner.SetSessionMeta(sessionID, meta)
 }

@@ -300,13 +300,13 @@ func (fake *fakeApplication) ListSessions() []application.SessionInfo {
 	defer fake.snapshotMu.RUnlock()
 	return append([]application.SessionInfo(nil), fake.snapshot.Sessions...)
 }
-func (fake *fakeApplication) GetSessionTranscript(sessionID string, fromSeq, toSeq uint64) ([]application.TranscriptEvent, error) {
+func (fake *fakeApplication) GetSessionTranscript(_ context.Context, sessionID string, fromSeq, toSeq uint64) ([]application.TranscriptEvent, error) {
 	fake.transcriptSession = sessionID
 	fake.transcriptFrom = fromSeq
 	fake.transcriptTo = toSeq
 	return nil, nil
 }
-func (fake *fakeApplication) SetSessionMeta(sessionID string, meta application.SessionMeta) error {
+func (fake *fakeApplication) SetSessionMeta(_ context.Context, sessionID string, meta application.SessionMeta) error {
 	fake.metaSessionID = sessionID
 	fake.sessionMeta = meta
 	return nil
@@ -443,17 +443,23 @@ func (fake *fakeApplication) Layers() []application.PromptLayer {
 	return fake.PromptLayers()
 }
 
-func (fake *fakeApplication) Begin() error { return fake.BeginNewSession() }
+func (fake *fakeApplication) Begin(_ context.Context) error { return fake.BeginNewSession() }
 
-func (fake *fakeApplication) Resume(sessionID string) error { return fake.ResumeSession(sessionID) }
+func (fake *fakeApplication) Resume(_ context.Context, sessionID string) error {
+	return fake.ResumeSession(sessionID)
+}
 
-func (fake *fakeApplication) ForkLatest(sessionID string) (string, error) {
+func (fake *fakeApplication) ForkLatest(_ context.Context, sessionID string) (string, error) {
 	return fake.ForkSessionLatest(sessionID)
 }
 
-func (fake *fakeApplication) Delete(sessionID string) error { return fake.DeleteSession(sessionID) }
+func (fake *fakeApplication) Delete(_ context.Context, sessionID string) error {
+	return fake.DeleteSession(sessionID)
+}
 
-func (fake *fakeApplication) Archive(sessionID string) error { return fake.ArchiveSession(sessionID) }
+func (fake *fakeApplication) Archive(_ context.Context, sessionID string) error {
+	return fake.ArchiveSession(sessionID)
+}
 
 func (fake *fakeApplication) SubmitToSession(_ context.Context, sessionID, text string) error {
 	fake.submitted = sessionID + ":" + text
@@ -475,14 +481,14 @@ func (fake *fakeApplication) AnyChatRunning() bool {
 
 func (*fakeApplication) CancelAllChats() {}
 
-func (fake *fakeApplication) SnapshotOf(sessionID string) (application.SessionSnapshot, error) {
+func (fake *fakeApplication) SnapshotOf(_ context.Context, sessionID string) (application.SessionSnapshot, error) {
 	return application.SessionSnapshot{
 		ProtocolVersion: application.ProtocolVersion,
 		Session:         application.SessionState{ID: sessionID},
 	}, nil
 }
 
-func (*fakeApplication) SessionInputIndex(string) (model.SessionInputIndex, error) {
+func (*fakeApplication) SessionInputIndex(context.Context, string) (model.SessionInputIndex, error) {
 	return model.SessionInputIndex{}, errors.New("session input index: not supported")
 }
 
@@ -1318,7 +1324,7 @@ type serialResumeApp struct {
 	gate    chan struct{}
 }
 
-func (app *serialResumeApp) Resume(sessionID string) error {
+func (app *serialResumeApp) Resume(_ context.Context, sessionID string) error {
 	app.mu.Lock()
 	app.started = append(app.started, sessionID)
 	app.mu.Unlock()
