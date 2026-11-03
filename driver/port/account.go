@@ -24,9 +24,9 @@ import (
 // 查一次余额。校验、落盘与热注册判据都在 owner 内，端口只做参数归一与转发。
 type Accounts interface {
 	AddAccount(ctx context.Context, draft dto.AccountDraft) (dto.AccountAddResult, error)
-	AccountDetails(name string) (dto.AccountDetails, error)
-	UpdateAccount(update dto.AccountUpdate) (dto.AccountDetails, error)
-	DeleteAccount(name string) (dto.AccountDetails, error)
+	AccountDetails(ctx context.Context, name string) (dto.AccountDetails, error)
+	UpdateAccount(ctx context.Context, update dto.AccountUpdate) (dto.AccountDetails, error)
+	DeleteAccount(ctx context.Context, name string) (dto.AccountDetails, error)
 	AccountBalance(ctx context.Context, name string) (dto.AccountBalance, error)
 	SelectAccount(ctx context.Context, name string) error
 	SetAccountWindow(ctx context.Context, name string, window int) (int, error)

@@ -761,17 +761,17 @@ func (bridge *Bridge) AddAccount(draft application.AccountDraft) (application.Ac
 
 // AccountDetails 读取编辑账户窗口需要的非秘密字段（密钥永不回传）。
 func (bridge *Bridge) AccountDetails(name string) (application.AccountDetails, error) {
-	return bridge.deps.Accounts.AccountDetails(strings.TrimSpace(name))
+	return bridge.deps.Accounts.AccountDetails(bridge.requestContext(), strings.TrimSpace(name))
 }
 
 // UpdateAccount 原位更新账户；api_key 留空保留原密钥。
 func (bridge *Bridge) UpdateAccount(update application.AccountUpdate) (application.AccountDetails, error) {
-	return bridge.deps.Accounts.UpdateAccount(update)
+	return bridge.deps.Accounts.UpdateAccount(bridge.requestContext(), update)
 }
 
 // DeleteAccount 删除账户并返回被删条目的非秘密回执。
 func (bridge *Bridge) DeleteAccount(name string) (application.AccountDetails, error) {
-	return bridge.deps.Accounts.DeleteAccount(strings.TrimSpace(name))
+	return bridge.deps.Accounts.DeleteAccount(bridge.requestContext(), strings.TrimSpace(name))
 }
 
 // AccountBalance 查一个账号此刻的余额（角色卡账户行）。

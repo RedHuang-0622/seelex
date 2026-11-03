@@ -11,6 +11,7 @@ package boot
 
 import (
 	"context"
+	admin "github.com/RedHuang-0622/seelex/application/admin"
 
 	"github.com/RedHuang-0622/seelex/application/execution"
 	"github.com/RedHuang-0622/seelex/application/execution/toolrecord"
@@ -151,4 +152,45 @@ func (adapter monoRoleSettings) SetRoleSSHUserSpaces(_ context.Context, sessionI
 
 func (adapter monoRoleSettings) SetRoleSessionSSHUserSpaces(_ context.Context, sessionID, role string, paths []string) error {
 	return adapter.owner.SetRoleSessionSSHUserSpaces(sessionID, role, paths)
+}
+
+// monoAccounts 折 `port.Accounts`（accountunit）。
+//
+// owner `*admin.AccountApplication` 同时实现 **`contract.AccountAdminPort`**（宿主端口）——
+// 那个端口的方法本来就不带 ctx（`AccountDetails(name)`、`UpdateAccount(update)`…），
+// 而驱动面要跨进程。所以这里丢 ctx 是 D20 的正常姿势：同一份实现，驱动面多一层
+// 形状适配器，宿主面原样用。改的只有 `driver/port` 一侧，`contract/**` 与
+// `internal/host/**` 一行未动——这正是选 B 而不是 A 的分界线。
+type monoAccounts struct {
+	owner *admin.AccountApplication
+}
+
+var _ port.Accounts = monoAccounts{}
+
+func (adapter monoAccounts) AddAccount(ctx context.Context, draft dto.AccountDraft) (dto.AccountAddResult, error) {
+	return adapter.owner.AddAccount(ctx, draft)
+}
+
+func (adapter monoAccounts) AccountDetails(_ context.Context, name string) (dto.AccountDetails, error) {
+	return adapter.owner.AccountDetails(name)
+}
+
+func (adapter monoAccounts) UpdateAccount(_ context.Context, update dto.AccountUpdate) (dto.AccountDetails, error) {
+	return adapter.owner.UpdateAccount(update)
+}
+
+func (adapter monoAccounts) DeleteAccount(_ context.Context, name string) (dto.AccountDetails, error) {
+	return adapter.owner.DeleteAccount(name)
+}
+
+func (adapter monoAccounts) AccountBalance(ctx context.Context, name string) (dto.AccountBalance, error) {
+	return adapter.owner.AccountBalance(ctx, name)
+}
+
+func (adapter monoAccounts) SelectAccount(ctx context.Context, name string) error {
+	return adapter.owner.SelectAccount(ctx, name)
+}
+
+func (adapter monoAccounts) SetAccountWindow(ctx context.Context, name string, window int) (int, error) {
+	return adapter.owner.SetAccountWindow(ctx, name, window)
 }

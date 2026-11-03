@@ -13,6 +13,7 @@ package gui
 import (
 	"context"
 	"errors"
+	adminapp "github.com/RedHuang-0622/seelex/application/admin"
 	"github.com/RedHuang-0622/seelex/application/conversation"
 	execution "github.com/RedHuang-0622/seelex/application/execution"
 	toolrecord "github.com/RedHuang-0622/seelex/application/execution/toolrecord"
@@ -40,7 +41,7 @@ import (
 func frontendDependencies(service *assembly.Service) Dependencies {
 	components := assembly.ComponentsFor(service)
 	return Dependencies{
-		Accounts: components.Admin.Account,
+		Accounts: testMonoAccounts{owner: components.Admin.Account},
 		// 生产装配在 boot 里有形状适配器（owner 不读 ctx、契约面带 ctx，见 boot/mono_policy_adapter.go）。
 		// 测试包不能 import boot（会成环），所以这里放一份**同构的测试内适配器**——它存在本身
 		// 就说明"owner 与契约面形状不同"，这是 D20 的代价，不是可以藏起来的细节。
@@ -132,16 +133,16 @@ func (fake fakeAccounts) AddAccount(ctx context.Context, draft application.Accou
 	return fake.recorder.AddAccount(ctx, draft)
 }
 
-func (fake fakeAccounts) AccountDetails(name string) (application.AccountDetails, error) {
-	return fake.recorder.AccountDetails(name)
+func (fake fakeAccounts) AccountDetails(ctx context.Context, name string) (application.AccountDetails, error) {
+	return fake.recorder.AccountDetails(ctx, name)
 }
 
-func (fake fakeAccounts) UpdateAccount(update application.AccountUpdate) (application.AccountDetails, error) {
-	return fake.recorder.UpdateAccount(update)
+func (fake fakeAccounts) UpdateAccount(ctx context.Context, update application.AccountUpdate) (application.AccountDetails, error) {
+	return fake.recorder.UpdateAccount(ctx, update)
 }
 
-func (fake fakeAccounts) DeleteAccount(name string) (application.AccountDetails, error) {
-	return fake.recorder.DeleteAccount(name)
+func (fake fakeAccounts) DeleteAccount(ctx context.Context, name string) (application.AccountDetails, error) {
+	return fake.recorder.DeleteAccount(ctx, name)
 }
 
 func (fake fakeAccounts) AccountBalance(ctx context.Context, name string) (application.AccountBalance, error) {
@@ -611,4 +612,30 @@ func (adapter testMonoToolRecords) Board() model.ToolRecordBoard { return adapte
 func (adapter testMonoToolRecords) Enabled() bool                { return adapter.owner.Enabled() }
 func (adapter testMonoToolRecords) SetEnabled(_ context.Context, enabled bool) (bool, error) {
 	return adapter.owner.SetEnabled(enabled)
+}
+
+// testMonoAccounts 是 `boot/monoAccounts` 的测试内同构体（形状对齐、零判据）。
+// owner 同时实现 `contract.AccountAdminPort`（不带 ctx），这层只服务驱动面。
+type testMonoAccounts struct{ owner *adminapp.AccountApplication }
+
+func (adapter testMonoAccounts) AddAccount(ctx context.Context, draft dto.AccountDraft) (dto.AccountAddResult, error) {
+	return adapter.owner.AddAccount(ctx, draft)
+}
+func (adapter testMonoAccounts) AccountDetails(_ context.Context, name string) (dto.AccountDetails, error) {
+	return adapter.owner.AccountDetails(name)
+}
+func (adapter testMonoAccounts) UpdateAccount(_ context.Context, update dto.AccountUpdate) (dto.AccountDetails, error) {
+	return adapter.owner.UpdateAccount(update)
+}
+func (adapter testMonoAccounts) DeleteAccount(_ context.Context, name string) (dto.AccountDetails, error) {
+	return adapter.owner.DeleteAccount(name)
+}
+func (adapter testMonoAccounts) AccountBalance(ctx context.Context, name string) (dto.AccountBalance, error) {
+	return adapter.owner.AccountBalance(ctx, name)
+}
+func (adapter testMonoAccounts) SelectAccount(ctx context.Context, name string) error {
+	return adapter.owner.SelectAccount(ctx, name)
+}
+func (adapter testMonoAccounts) SetAccountWindow(ctx context.Context, name string, window int) (int, error) {
+	return adapter.owner.SetAccountWindow(ctx, name, window)
 }

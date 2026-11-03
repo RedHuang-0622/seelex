@@ -27,7 +27,7 @@ func guiAvailable() bool { return gui.Available() }
 // 每一行右值都是拥有该用例的 owner，前端因此不需要兼容门面或适配器。
 func guiDependencies(components componentgraph.Components, runtime *assemble.Runtime) gui.Dependencies {
 	return gui.Dependencies{
-		Accounts:         components.Admin.Account,
+		Accounts:         monoAccounts{owner: components.Admin.Account},
 		Switches:         monoPolicySwitches{owner: components.Policy.Switch},
 		Goals:            components.Admin.Goal,
 		RoleSettings:     monoRoleSettings{owner: components.Policy.Role},

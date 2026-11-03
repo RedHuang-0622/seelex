@@ -245,7 +245,7 @@ func (fake *fakeApplication) AddAccount(_ context.Context, draft application.Acc
 	return fake.accountAddResult, nil
 }
 
-func (fake *fakeApplication) AccountDetails(name string) (application.AccountDetails, error) {
+func (fake *fakeApplication) AccountDetails(_ context.Context, name string) (application.AccountDetails, error) {
 	details := fake.accountDetails
 	if details.Name == "" {
 		details.Name = name
@@ -253,12 +253,12 @@ func (fake *fakeApplication) AccountDetails(name string) (application.AccountDet
 	return details, fake.accountDetailsErr
 }
 
-func (fake *fakeApplication) UpdateAccount(update application.AccountUpdate) (application.AccountDetails, error) {
+func (fake *fakeApplication) UpdateAccount(_ context.Context, update application.AccountUpdate) (application.AccountDetails, error) {
 	fake.accountUpdate = update
 	return application.AccountDetails{Name: update.Name, Model: update.Model}, fake.accountDetailsErr
 }
 
-func (fake *fakeApplication) DeleteAccount(name string) (application.AccountDetails, error) {
+func (fake *fakeApplication) DeleteAccount(_ context.Context, name string) (application.AccountDetails, error) {
 	fake.accountDeleteName = name
 	return application.AccountDetails{Name: name}, fake.accountDetailsErr
 }
