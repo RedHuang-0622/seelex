@@ -241,7 +241,7 @@ func (a *SessiondApp) Serve() error {
 	// subsession 的装配面在这里**真的生效**（wi-p2-sub）：插件必须在本进程
 	// 定义过（未知名字显式拒绝，不静默当空集），技能目录接进会话提示词，
 	// 每回合的权限轴与能力轴由 TeammateTurnRunner 按构造放进 ctx。
-	turn := TurnRunner(&EngineTurnRunner{Engine: assembly.Engine})
+	turn := TurnRunner(hostTurnRunner(assembly))
 	var firstEvent map[string]any
 	if a.opts.Role == SessiondRoleSubsession && !a.wiring.IsZero() {
 		if err := a.applyTeammateWiring(assembly); err != nil {
@@ -250,7 +250,7 @@ func (a *SessiondApp) Serve() error {
 			return err
 		}
 		turn = &TeammateTurnRunner{
-			Inner:   &EngineTurnRunner{Engine: assembly.Engine},
+			Inner:   hostTurnRunner(assembly),
 			Wiring:  a.wiring,
 			Runtime: assembly.Runtime,
 		}
