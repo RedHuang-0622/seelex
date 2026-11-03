@@ -13,9 +13,14 @@ package boot
 // 删不掉 → 标记留下 → 下次启动判定"上一轮没跑完" → 一次**假恢复**（见
 // sessiond_inflight.go 与 boot/sessiond_inflight_retry_test.go）。
 //
+// 读侧同样要这一层（2026-11 补齐）：写侧在 rename/remove 的瞬间，读侧裸 `os.ReadFile`
+// 会直接抛 errno 32/33/5。这就是 `test/sessiond_host_test.go` 时间线用例空载 `-count=20`
+// 仍红 20% 的根因（读侧有重试之前，删标记那一半早就不是问题了）。
+//
 // ## 边界（重要）
 //
-// 只在 32/33 上重试。权限拒绝、磁盘满、路径不存在等**立刻上抛**——把真问题一起重试
+// 只重试"暂时被占"这一小撮 errno，**每个语义各用各的集合**（删除 32/33；替换 target 与
+// 读取 32/33/5）。权限拒绝、磁盘满、路径不存在等**立刻上抛**——把真问题一起重试
 // 200ms 再报，是"看起来好了"的典型来源，而 ours 的纪律是失败必须点名原因。
 //
 // 重试窗口 = 10 × 20ms = 200ms。这个量级对应"一次读盘 + 一次解析"的真实时长；
@@ -55,9 +60,29 @@ var fsRenameBusyErrnos = []syscall.Errno{
 	5,  // ERROR_ACCESS_DENIED（rename 覆盖被打开的目标）
 }
 
+// fsReadBusyErrnos 是"读一个正被写侧动着的文件"会遇到的 errno。
+//
+// 32/33 与删除语义相同；5 也是**实测**的：写侧 rename 覆盖/remove 的瞬间去 `open`，
+// 拿到的是 "Access is denied" 而不是共享冲突（空载 `-count=20` 复现时间线用例时，
+// 4 次红里 3 次 errno 32、1 次 errno 5）。判据见
+// `TestReadInflightSurvivesConcurrentWriter`——只认 32/33 时它几十毫秒内就红。
+//
+// 读侧的 5 与删除语义的 5 不是一回事：删除遇到 5 多半是只读属性/权限，重试没用；
+// 读遇到 5 是"目标正在被替换"的瞬时态，重试必然过去。所以两边各用各的集合。
+var fsReadBusyErrnos = []syscall.Errno{
+	32, // ERROR_SHARING_VIOLATION
+	33, // ERROR_LOCK_VIOLATION
+	5,  // ERROR_ACCESS_DENIED（open 一个正在被替换的目标）
+}
+
 // isFileBusy 判断错误是不是"暂时被别人占用"（删除语义）。
 func isFileBusy(err error) bool {
 	return matchesBusyErrno(err, fsBusyErrnos)
+}
+
+// isReadBusy 判断错误是不是"目标暂时被别人动着手"（读语义）。
+func isReadBusy(err error) bool {
+	return matchesBusyErrno(err, fsReadBusyErrnos)
 }
 
 // isRenameBusy 判断错误是不是"目标暂时被别人占用"（替换语义）。
@@ -90,6 +115,27 @@ func retryWhileBusy(operation func() error, busy func(error) bool) error {
 		time.Sleep(fsBusyRetryDelay)
 	}
 	return err
+}
+
+// readFileWithRetry 读一个文件：占用时重试；
+//
+// 读侧为什么也要这把尺：写侧（rename 覆盖 / remove）早就重试了，读侧却裸 `os.ReadFile`
+// 的话，一次瞬时 errno 就变成"恢复方读不到 in-flight 标记"，而读侧**本来就会**和写侧并发——
+// 时间线用例间歇红报的正是这条。窗口与退避沿用上面的常量，不再造第二套数字。
+func readFileWithRetry(path string) ([]byte, error) {
+	var payload []byte
+	err := retryWhileBusy(func() error {
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		payload = data
+		return nil
+	}, isReadBusy)
+	if err != nil {
+		return nil, err
+	}
+	return payload, nil
 }
 
 // removeWithRetry 删一个文件：占用时重试；文件本来就不在也算成功（幂等）。

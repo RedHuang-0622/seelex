@@ -70,7 +70,7 @@ func (s FileInflightStore) RecordStart(_ context.Context, mark InflightMark) err
 // Clear 实现 InflightStore：回合终止事件落盘后删标记（删不掉不算致命）。
 func (s FileInflightStore) Clear(_ context.Context, sessionID, turnID string) error {
 	path := InflightPath(s.DataRoot, sessionID)
-	data, err := os.ReadFile(path)
+	data, err := readFileWithRetry(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -90,8 +90,9 @@ func (s FileInflightStore) Clear(_ context.Context, sessionID, turnID string) er
 }
 
 // ReadInflight 读某会话的标记（恢复方与测试用；不存在返回 (zero,false,nil)）。
+// 读走重试：写侧可能正在 rename/remove 同一个标记，那是瞬时占用，不是读失败。
 func ReadInflight(dataRoot, sessionID string) (InflightMark, bool, error) {
-	data, err := os.ReadFile(InflightPath(dataRoot, sessionID))
+	data, err := readFileWithRetry(InflightPath(dataRoot, sessionID))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return InflightMark{}, false, nil
