@@ -162,7 +162,8 @@ cp config/accounts.example.yaml config/accounts.yaml   # 填一个模型密钥
 | 真模型回合（配 accounts → 发一句话） | **已验证（2026-11-04，W7 代跑）** | 两次真实调用各 <1s，回执 + 事件 + 板日志三方对齐：见 `w7-run-report.md` §1/§2.4。**但会话行没落盘**（`session.snapshot` 回 `rows:[]`），界面刷新后对话区是空的——同一个文件 §3 缺陷 3 |
 | TUI 的**交互**（敲键盘、审批卡、Alt+S） | **未验证** | 本轮是在非交互管道里跑的，只验证到"起来 + 注册 + 渲染 + 读面回执" |
 | `git clone` 本身 | **未验证** | 本轮在已存在的仓库工作区里执行 §2 的 ②③ |
-| `split` 拓扑（关掉前端不影响会话） | **不可用（未接线）** | `-topology=split` 今天会被 `boot/frontend.go` / `boot/app.go` 的 `splitNotWired` 显式拒绝并点名缺哪一块（各前端的驱动迁移，W8 收口）。三进程的**回合链路**另有一份实测（驱动→板→宿主，回合在 sessiond 里执行）：`w7-run-report.md` §4 |
+| 会话行落盘（回合结束后 `session.snapshot` 能不能读到对话） | **已验证（2026-11-04 修复）** | 曾只有 mono 路写行，宿主直路零正文行 → `total_rows:0`；`f8041ebe` 接上 message 行投影后真回合复验 `last_seq=2 total_rows=2`。边界：宿主直路只投影用户/助手两行，工具步与推理不进会话行 |
+| `split` 拓扑（关掉前端不影响会话） | **TUI 已验证；GUI/headless/backend 仍不可用** | TUI：`-topology=split -frontend tui` 真进程判据绿（前端被杀后板与会话仍在、新前端接得回，`TestSplitFrontendExitKeepsTheSession`）。GUI/headless/backend：仍由 `splitFrontendNotWired` 点名拒绝，原因是它们的驱动迁移（把 `gui/bridge.go` 方法体换成 `DriverPorts`）还没做——`-topology=mono` 因此保留，专供这三种前端 |
 
 > **§2 里"宿主按需"那句话的来源**：它到 2026-11-04 才第一次被证伪又修好——
 > 发布出来的 `seelex-hub` 当时**没有**装配宿主启动器（`boot.HubHostLauncher` 全仓无调用点），

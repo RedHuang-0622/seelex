@@ -588,3 +588,29 @@ application/hub/server/     只剩 transport：帧编解码、监听、写超时
 6. **两个时序脆点待空载复验**：`TestNestedTeammateToolCallDoesNotBlockHistorySwitch`（`nestedSwitchBudget=500ms` 写死的耗时预算）、`TestSessiondHostRunsTurnAndPushesContinuousTimeline`。
 7. **`frontend_gui.go` 的 `guiResidency()` 失败只打 stderr**（§4 缺口 2），归 W8。
 8. **TUI 空板没有"新建会话"入口**，端到端发回合要等它补齐。
+
+### 9.10 M5 空载复跑与 M6 修补（2026-11-04，本节更正上文的过时结论）
+
+**空载全量读数**（verifier 自跑，机器空载、串行）：`go test ./... -count=1` → 186 包 = **164 ok + 22 no test files，0 FAIL**，255.2s，exit 0。
+口径缺口（自拆自查）：该命令不带 `-tags gui`，仓里 9 个 `//go:build gui` 文件不在"全量"内；补跑 `-tags gui ./boot/ ./gui/` → ok 23.6s / ok 3.7s，0 FAIL。
+
+**对上文三处的更正**：
+
+| 上文写的 | 实测 | 处置 |
+|---|---|---|
+| §9.3 缺口 2「`guiResidency()` 失败只打 stderr，仍未做」 | **已做**：`boot/frontend_gui.go:115` + `boot/gui_residency_policy_test.go`，`-tags gui` 绿 | 作废该条 |
+| §9.7「`-topology=split` 仍被 `splitNotWired` 拒绝」 | **已翻转**：split 对 TUI 真接通（`6d208a5f`），只剩 `boot/split_frontend.go:118` 的 `splitFrontendNotWired` 拒绝 gui/headless/backend | 以本节为准 |
+| §9.5 五处端口形状变更 | 逐条核过（`driver/port/workspace.go:42`、`conversation.go:77/84/92`）：**一条都没做** | 保留为 W4 前置 |
+
+**空载仍红的真缺陷（M6 在修）**：
+
+1. `TestSessiondHostRunsTurnAndPushesContinuousTimeline` 空载 `-count=20` → 16 绿 / 4 红（**20%**），4 次全在 `test/sessiond_host_test.go:192`，3 次 errno 32、1 次 errno 5。根因：`boot/sessiond_inflight.go:93 ReadInflight` 裸 `os.ReadFile` 与 `boot/sessiond_host.go:474 Clear` 抢同一标记文件，**写侧有 `boot/fs_busy_retry.go` 重试层、读侧没有**。
+2. `-race ./application/hub/server/` **真红（非偶发）**：
+   - 生产：`sweep_timer.go:44 sweepWG.Add(1)`（Serve）vs `:93 sweepWG.Wait()`（Close）是 WaitGroup Add-vs-Wait 误用 → Close 可能先返回、扫描器漏停，Shutdown 后仍 sweep，最坏 panic；
+   - 测试：`subsession_deliver_test.go:70-92` 的 `expectNoFrame` 超时后不收回 goroutine，下次双读 `bufio.Reader`（会**偷帧**，让"没有帧"这条判据本身不可信）。
+3. `nestedSwitchBudget=500ms`（`test/repro_nested_session_switch_latency_test.go:49`）是写死墙钟：`-count=5` 全绿、加全量 6/6，但属"绿但脆"，判据应改为事件等待。
+
+**另外两条更正**：
+
+- `boot/frontend.go` / `boot/frontend_tui.go` / `boot/residency.go` / `boot/split_frontend_tui.go` 四处注释被复核列为"仍说第二步再删"——**逐行读过原文，是误报**：它们写的是"W8 第二步删掉了…"，描述已发生的事实，不动。
+- `quickstart.md` §7 的 split 行原写"不可用（未接线）"，已与事实相反 → 改成「TUI 已验证；GUI/headless/backend 仍不可用」，并补上"会话行落盘"那一行的已验证结论。
