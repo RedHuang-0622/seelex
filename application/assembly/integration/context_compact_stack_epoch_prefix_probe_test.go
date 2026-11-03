@@ -226,7 +226,7 @@ func TestCompactStackPrefixAcrossEpochBoundary(t *testing.T) {
 	service.Core.Snapshot.Chat = model.ChatState{Running: true, RequestID: "task-epoch-1"}
 	service.components.tasks.BeginTask("task-epoch-1", "epoch prefix probe", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	probe := newEpochProbe(t, service, engine, sessionID, "task-epoch-1")
 
 	// ── 压缩前：两短轮 + 四长轮（合计约 6.5 万 token < 硬线 163471，装配不会

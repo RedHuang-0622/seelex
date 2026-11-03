@@ -74,7 +74,9 @@ func NewModel(deps Dependencies) Model {
 	if err != nil {
 		subscription = deps.Events.Subscribe(256)
 	}
-	return Model{deps: deps, snapshot: deps.Snapshot.Snapshot(), subscription: subscription, textarea: input, histIdx: -1, showLogo: true, textareaHeight: 1}
+	model := Model{deps: deps, subscription: subscription, textarea: input, histIdx: -1, showLogo: true, textareaHeight: 1}
+	model.snapshot = model.readSnapshot()
+	return model
 }
 
 func (model Model) Init() tea.Cmd { return waitApplicationEvent(model.subscription) }
@@ -101,7 +103,7 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return newModel, cmd
 	case applicationEventMsg:
-		model.snapshot = model.deps.Snapshot.Snapshot()
+		model.snapshot = model.readSnapshot()
 		model.uiError = ""
 		model.syncInteractionSelection()
 		model.syncView()
@@ -140,7 +142,7 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return model, tea.Batch(refresh, subagentTickEvery())
 	case tickMsg:
-		model.snapshot = model.deps.Snapshot.Snapshot()
+		model.snapshot = model.readSnapshot()
 		model.syncView()
 		if model.snapshot.Chat.Running {
 			return model, tickEvery(3 * time.Second)
@@ -156,7 +158,7 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// 翻页已完成（owner 侧同步执行）：重取快照后按锚点守恒视口。
 		// 随后 owner 推的 snapshot_changed 事件会再刷一次，两次读到的是同一份内容。
-		model.snapshot = model.deps.Snapshot.Snapshot()
+		model.snapshot = model.readSnapshot()
 		model.syncView()
 		if model.historyAnchor != nil {
 			model.applyHistoryAnchor(*model.historyAnchor)
@@ -212,7 +214,11 @@ func (model Model) handleKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		switch message.String() {
 		case "ctrl+c":
-			model.deps.Lifecycle.CancelChat(model.snapshot.Chat.RequestID)
+			// D21：CancelChat 可能失败（进程内 = 没有可停的回合；驱动 = turn.off
+			// 回执没受理）。不静默当成功——原因写在界面状态行上。
+			if _, err := model.deps.Lifecycle.CancelChat(model.snapshot.Chat.RequestID); err != nil {
+				model.uiError = "停止回合失败：" + err.Error()
+			}
 			return model, nil
 		case "alt+e":
 			return model, func() tea.Msg {
@@ -254,7 +260,7 @@ func (model Model) handleKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return model, copyLastResponse(model)
 	case "up":
 		if model.suggMode {
-			suggestions := model.deps.Completion.Suggestions(model.textarea.Value())
+			suggestions := currentSuggestions(&model)
 			if len(suggestions) > 0 {
 				model.suggIdx = (model.suggIdx - 1 + len(suggestions)) % len(suggestions)
 				if model.suggIdx < model.suggOffset {
@@ -274,7 +280,7 @@ func (model Model) handleKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return model, nil
 	case "down":
 		if model.suggMode {
-			suggestions := model.deps.Completion.Suggestions(model.textarea.Value())
+			suggestions := currentSuggestions(&model)
 			if len(suggestions) > 0 {
 				model.suggIdx = (model.suggIdx + 1) % len(suggestions)
 				if model.suggIdx >= model.suggOffset+suggWindowSize {
@@ -295,7 +301,7 @@ func (model Model) handleKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return model, nil
 	case "tab":
 		if model.suggMode {
-			suggestions := model.deps.Completion.Suggestions(model.textarea.Value())
+			suggestions := currentSuggestions(&model)
 			if len(suggestions) > 0 && model.suggIdx < len(suggestions) {
 				model = model.acceptSuggestion(suggestions[model.suggIdx])
 			}

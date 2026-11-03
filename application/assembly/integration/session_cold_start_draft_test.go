@@ -15,7 +15,7 @@ func TestColdStartDraftSlotIsRetainedAcrossSwitch(t *testing.T) {
 	engine := newMultiSessionEngine() // active == "" → 冷启动走草稿分支
 	service := newLegacyTestService(t, engine)
 
-	coldStart := service.components.frontendSnapshot.Snapshot()
+	coldStart := viewSnapshot(t, service.components.frontendSnapshot)
 	if !coldStart.Session.Draft {
 		t.Fatalf("cold-start session must be a draft: %+v", coldStart.Session)
 	}
@@ -35,7 +35,7 @@ func TestColdStartDraftSlotIsRetainedAcrossSwitch(t *testing.T) {
 	if err := service.components.sessionResume.Resume(target); err != nil {
 		t.Fatalf("resume target: %v", err)
 	}
-	switched := service.components.frontendSnapshot.Snapshot()
+	switched := viewSnapshot(t, service.components.frontendSnapshot)
 	if switched.Session.ID != target || switched.Session.Draft {
 		t.Fatalf("after switch session = %+v, want id=%q draft=false", switched.Session, target)
 	}
@@ -48,7 +48,7 @@ func TestColdStartDraftSlotIsRetainedAcrossSwitch(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != draftID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != draftID {
 		t.Fatalf("BeginNewSession changed cold-start draft identity: %q -> %q", draftID, got)
 	}
 }

@@ -21,7 +21,7 @@ func TestToolCompleteTruncatesSnapshotOutput(t *testing.T) {
 	service.components.conversationTurn.projection.Start(context.Background(), "bash", "tool-1", "{}")
 	completeToolForTest(service, "bash", "tool-1", big, nil, 1500*time.Millisecond)
 
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	var toolMessage *model.Message
 	for index := range snapshot.Conversation {
 		message := snapshot.Conversation[index]
@@ -62,7 +62,7 @@ func TestToolCompleteTruncatesSnapshotOutput(t *testing.T) {
 	// 小输出原样保留（无截断标记、无引用）。
 	service.components.conversationTurn.projection.Start(context.Background(), "read_file", "tool-2", "{}")
 	completeToolForTest(service, "read_file", "tool-2", "tiny output", nil, 0)
-	snapshot = service.components.frontendSnapshot.Snapshot()
+	snapshot = viewSnapshot(t, service.components.frontendSnapshot)
 	for index := range snapshot.Conversation {
 		message := snapshot.Conversation[index]
 		if message.Role == "tool_result" && message.Tool != nil && message.Tool.ID == "tool-2" {
@@ -93,7 +93,7 @@ func TestAppendHistoryLockedTruncatesRestoredOutput(t *testing.T) {
 	service.appendHistoryLocked(history)
 	service.ViewMu.Unlock()
 
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	for index := range snapshot.Conversation {
 		message := snapshot.Conversation[index]
 		if message.Role == "tool_result" && message.Tool != nil && message.Tool.ID == "call-restore-1" {

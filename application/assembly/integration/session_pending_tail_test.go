@@ -62,7 +62,7 @@ func (s *pendingTailSessions) DiscardPendingMessageTailWorkspace(_, _ string) (d
 // pendingTailVisibleTail 返回可见会话里最后一条 system 行的正文（没有则 ""）。
 func pendingTailVisibleTail(t *testing.T, service *legacyTestService) string {
 	t.Helper()
-	conversation := service.components.frontendSnapshot.Snapshot().Conversation
+	conversation := viewSnapshot(t, service.components.frontendSnapshot).Conversation
 	for index := len(conversation) - 1; index >= 0; index-- {
 		if conversation[index].Role == "system" {
 			return conversation[index].Content

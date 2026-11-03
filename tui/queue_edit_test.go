@@ -35,21 +35,21 @@ func newQueueFakeApp(queue []string) *queueFakeApp {
 	}
 }
 
-func (app *queueFakeApp) Snapshot() protocol.Snapshot { return app.snapshot }
+func (app *queueFakeApp) Snapshot() (protocol.Snapshot, error) { return app.snapshot, nil }
 func (app *queueFakeApp) Subscribe(buffer int) event.Subscription {
 	return app.hub.Subscribe(buffer)
 }
 func (app *queueFakeApp) SubscribeSession(sessionID string, buffer int) (event.Subscription, error) {
 	return app.hub.SubscribeSession(sessionID, buffer), nil
 }
-func (*queueFakeApp) Submit(context.Context, string) error { return nil }
-func (app *queueFakeApp) CancelChat(id string) bool        { app.cancelled = id; return true }
-func (*queueFakeApp) Suggestions(string) []dto.Suggestion {
-	return nil
+func (*queueFakeApp) Submit(context.Context, string) error   { return nil }
+func (app *queueFakeApp) CancelChat(id string) (bool, error) { app.cancelled = id; return true, nil }
+func (*queueFakeApp) Suggestions(string) ([]dto.Suggestion, error) {
+	return nil, nil
 }
 func (*queueFakeApp) Resolve(context.Context, string, string) error             { return nil }
 func (*queueFakeApp) SwitchEffort(context.Context, string) error                { return nil }
-func (*queueFakeApp) SetFullAccess(bool) bool                                   { return true }
+func (*queueFakeApp) SetFullAccess(bool) (bool, error)                          { return true, nil }
 func (*queueFakeApp) SetPermissionTier(context.Context, string) (string, error) { return "", nil }
 func (*queueFakeApp) SetReasoningEffort(context.Context, string) error          { return nil }
 func (*queueFakeApp) SetLoopLimit(context.Context, int) error                   { return nil }

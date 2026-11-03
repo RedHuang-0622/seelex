@@ -407,7 +407,7 @@ func realProbeRunArm(t *testing.T, facts *realProbeFacts, arm realProbeArm) real
 	service.Core.Snapshot.Chat = model.ChatState{Running: true, RequestID: arm.requestID}
 	service.components.tasks.BeginTask(arm.requestID, "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	outcome.sessionID = sessionID
 	// 序号基线抬到真实起点：注入后的 seq 与真实存储逐行相等（区间事实才可比）。
 	if first := events[0].Seq; first > 1 {

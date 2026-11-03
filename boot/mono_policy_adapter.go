@@ -20,6 +20,9 @@ package boot
 //   - `SetFullAccess` / `SessionReleaseWindow` / `SwitchPlugin` 三个方法**没有**被丢 `ctx`：
 //     前两个本来就不带 `ctx`（短查询），`SwitchPlugin` 在 owner 侧真的读 `ctx`
 //     （插件装配要传递取消），原样转交。
+//   - `ctx` 之外一个字节都不改：`SetFullAccess` 的 `error` 是 **owner 自己返回的**
+//     （它写盘，D21），这里只是照抄 `return adapter.owner.SetFullAccess(on)`——
+//     适配器不合成 `nil`、不翻译错误，那正是 D20 禁止的第二份判据。
 //   - W8 把 split 转缺省之后，mono 绑定整体退场，这个文件跟着删——不留任何调用方。
 
 import (
@@ -37,7 +40,7 @@ type monoPolicySwitches struct {
 // 编译期钉住：owner 换了形状、契约面换了形状，这里都会红——这是适配器唯一该有的"判据"。
 var _ port.Switches = monoPolicySwitches{}
 
-func (adapter monoPolicySwitches) SetFullAccess(on bool) bool {
+func (adapter monoPolicySwitches) SetFullAccess(on bool) (bool, error) {
 	return adapter.owner.SetFullAccess(on)
 }
 

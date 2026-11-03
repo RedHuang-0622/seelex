@@ -76,7 +76,7 @@ func TestSwitchBackShowsLatestBackgroundContent(t *testing.T) {
 		t.Fatalf("switch back to a: %v", err)
 	}
 	found := false
-	for _, message := range service.components.frontendSnapshot.Snapshot().Conversation {
+	for _, message := range viewSnapshot(t, service.components.frontendSnapshot).Conversation {
 		if message.Content == "after-switch-live-part" {
 			found = true
 			break

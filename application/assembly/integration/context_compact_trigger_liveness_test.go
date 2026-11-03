@@ -81,12 +81,12 @@ func triggerLivenessFixture(t *testing.T, requestID string) (*legacyTestService,
 		release: make(chan struct{}),
 	}
 	service := newLegacyTestService(t, &fakeEngine{}, withTestRuntime(runtime))
-	runtime.snapshot = func() { _ = service.components.frontendSnapshot.Snapshot() }
+	runtime.snapshot = func() { _ = viewSnapshot(t, service.components.frontendSnapshot) }
 	service.ViewMu.Lock()
 	service.Core.Snapshot.Chat = model.ChatState{Running: true, RequestID: requestID}
 	service.components.tasks.BeginTask(requestID, "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if sessionID == "" {
 		sessionID = service.components.tasks.SessionIDForRequest(requestID)
 	}
@@ -146,7 +146,7 @@ func assertInteractionFaceLive(t *testing.T, service *legacyTestService, what st
 	}) {
 		t.Fatalf("%s：推帧期间 ViewMu 写锁拿不到（推帧落在临界区内 = 自锁/互等）", what)
 	}
-	if !returnsWithin(testutil.Budget(time.Second), func() { _ = service.components.frontendSnapshot.Snapshot() }) {
+	if !returnsWithin(testutil.Budget(time.Second), func() { _ = viewSnapshot(t, service.components.frontendSnapshot) }) {
 		t.Fatalf("%s：推帧期间快照取不到（会话切不动、列表与右栏不刷新）", what)
 	}
 	if !returnsWithin(testutil.Budget(time.Second), func() { _ = service.components.submission.Submit(context.Background(), "hello") }) {
@@ -226,7 +226,7 @@ func TestSessionLevelCompactPushKeepsInteractionFaceLive(t *testing.T) {
 		release: make(chan struct{}),
 	}
 	service := newLegacyTestService(t, &fakeEngine{}, withTestRuntime(runtime))
-	runtime.snapshot = func() { _ = service.components.frontendSnapshot.Snapshot() }
+	runtime.snapshot = func() { _ = viewSnapshot(t, service.components.frontendSnapshot) }
 	// 刻意**不** BeginTask：会话没有在飞回合，但有已装载的对话材料。
 	appendIndexRounds(t, service, "task-trigger-cold")
 	release := releaseGate(runtime)
@@ -310,7 +310,7 @@ func TestCompactionChurnOnOneSessionDoesNotHang(t *testing.T) {
 	service.components.tasks.BeginTask(requestID, "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
 	appendIndexRounds(t, service, requestID)
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	const iterations = 6
 	step := func(what string, fn func() error) {
@@ -347,7 +347,7 @@ func TestCompactionChurnOnOneSessionDoesNotHang(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			_ = service.components.frontendSnapshot.Snapshot()
+			_ = viewSnapshot(t, service.components.frontendSnapshot)
 			_ = service.components.sessionResume.Resume("session-other")
 		}()
 	}

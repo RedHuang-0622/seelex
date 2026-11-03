@@ -38,7 +38,7 @@ func (port serviceRuntimeProjectionPort) CurrentViewSessionID() string {
 }
 
 func (port serviceRuntimeProjectionPort) RuntimeSnapshot() model.RuntimeState {
-	return port.service.components.frontendSnapshot.Snapshot().Runtime
+	return viewSnapshot(port.service.components.frontendSnapshot).Runtime
 }
 
 func (port serviceRuntimeProjectionPort) PublishRuntimeChanged(revision uint64, sessionID string, runtime model.RuntimeState) {

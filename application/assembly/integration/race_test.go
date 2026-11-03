@@ -273,13 +273,13 @@ func TestChat_RaceConcurrentSubmitChatRunning(t *testing.T) {
 	// 等待 chat 开始运行
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		if service.components.frontendSnapshot.Snapshot().Chat.Running {
+		if viewSnapshot(t, service.components.frontendSnapshot).Chat.Running {
 			break
 		}
 		time.Sleep(time.Millisecond)
 	}
 
-	if !service.components.frontendSnapshot.Snapshot().Chat.Running {
+	if !viewSnapshot(t, service.components.frontendSnapshot).Chat.Running {
 		t.Fatal("chat should be running")
 	}
 
@@ -295,13 +295,13 @@ func TestChat_RaceConcurrentSubmitChatRunning(t *testing.T) {
 	}
 	wg.Wait()
 
-	snap := service.components.frontendSnapshot.Snapshot()
+	snap := viewSnapshot(t, service.components.frontendSnapshot)
 	if snap.Chat.QueuedCount != concurrentSubmits {
 		t.Errorf("expected %d queued, got %d", concurrentSubmits, snap.Chat.QueuedCount)
 	}
 
 	// 取消 chat 清理
-	service.components.lifecycleApplication.CancelChat("")
+	_, _ = service.components.lifecycleApplication.CancelChat("")
 }
 
 // TestChat_RaceSnapshotDuringChat 验证 Chat 运行期间并发读取 Snapshot 无 data race。
@@ -321,7 +321,7 @@ func TestChat_RaceSnapshotDuringChat(t *testing.T) {
 	// 等待 chat 开始
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		if service.components.frontendSnapshot.Snapshot().Chat.Running {
+		if viewSnapshot(t, service.components.frontendSnapshot).Chat.Running {
 			break
 		}
 		time.Sleep(time.Millisecond)
@@ -337,16 +337,16 @@ func TestChat_RaceSnapshotDuringChat(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < iterations; j++ {
-				_ = service.components.frontendSnapshot.Snapshot()
-				_ = service.components.frontendSnapshot.Snapshot().Chat
-				_ = service.components.frontendSnapshot.Snapshot().Runtime
-				_ = service.components.frontendSnapshot.Snapshot().Conversation
+				_ = viewSnapshot(t, service.components.frontendSnapshot)
+				_ = viewSnapshot(t, service.components.frontendSnapshot).Chat
+				_ = viewSnapshot(t, service.components.frontendSnapshot).Runtime
+				_ = viewSnapshot(t, service.components.frontendSnapshot).Conversation
 			}
 		}()
 	}
 
 	wg.Wait()
-	service.components.lifecycleApplication.CancelChat("")
+	_, _ = service.components.lifecycleApplication.CancelChat("")
 }
 
 // TestChat_RaceToolHandling 验证工具投影与 Snapshot 并发安全。
@@ -367,7 +367,7 @@ func TestChat_RaceToolHandling(t *testing.T) {
 		}(i)
 		go func() {
 			defer wg.Done()
-			_ = service.components.frontendSnapshot.Snapshot()
+			_ = viewSnapshot(t, service.components.frontendSnapshot)
 		}()
 	}
 	wg.Wait()
@@ -601,7 +601,7 @@ func TestInputQueue_RaceEnqueueDuringChat(t *testing.T) {
 	// 等待 chat running
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		if service.components.frontendSnapshot.Snapshot().Chat.Running {
+		if viewSnapshot(t, service.components.frontendSnapshot).Chat.Running {
 			break
 		}
 		time.Sleep(time.Millisecond)
@@ -619,12 +619,12 @@ func TestInputQueue_RaceEnqueueDuringChat(t *testing.T) {
 	}
 	wg.Wait()
 
-	snap := service.components.frontendSnapshot.Snapshot()
+	snap := viewSnapshot(t, service.components.frontendSnapshot)
 	if snap.Chat.QueuedCount != submits {
 		t.Errorf("expected %d queued, got %d", submits, snap.Chat.QueuedCount)
 	}
 
-	service.components.lifecycleApplication.CancelChat("")
+	_, _ = service.components.lifecycleApplication.CancelChat("")
 }
 
 // =============================================================================
@@ -649,7 +649,7 @@ func TestSnapshot_RaceReadWrite(t *testing.T) {
 		// 读取者
 		go func() {
 			defer wg.Done()
-			snap := service.components.frontendSnapshot.Snapshot()
+			snap := viewSnapshot(t, service.components.frontendSnapshot)
 			_ = snap.Revision
 			_ = snap.Chat
 			_ = snap.Runtime
@@ -689,7 +689,7 @@ func TestCancelChat_Race(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			service.components.lifecycleApplication.CancelChat("")
+			_, _ = service.components.lifecycleApplication.CancelChat("")
 		}()
 	}
 	wg.Wait()

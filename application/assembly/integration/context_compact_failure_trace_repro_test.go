@@ -88,7 +88,7 @@ func startCompactionFailureSessionWith(t *testing.T, runtime contract.RuntimePor
 	service.Core.Snapshot.Chat = model.ChatState{Running: true, RequestID: taskID}
 	service.components.tasks.BeginTask(taskID, "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
-	return service, engine, service.components.frontendSnapshot.Snapshot().Session.ID
+	return service, engine, viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 }
 
 // historyHasContent 报告引擎工作历史里是否还留着某段正文。
@@ -162,7 +162,7 @@ func TestCompactionFailureKeepsWholeContextAndLeavesTrace(t *testing.T) {
 
 	// ②b 失败痕进可见面：状态页读的是快照投影，只在内存态留痕等于没留。
 	visible := 0
-	for _, item := range service.components.frontendSnapshot.Snapshot().Task.ContextCompactions {
+	for _, item := range viewSnapshot(t, service.components.frontendSnapshot).Task.ContextCompactions {
 		if item.Failed {
 			visible++
 		}
@@ -274,7 +274,7 @@ func TestCompactionFailureNoteCarriesReadbackEvidence(t *testing.T) {
 	}
 
 	// 可见面同源：右栏只读快照投影，内存态留痕而投影不带等于没留。
-	task := service.components.frontendSnapshot.Snapshot().Task
+	task := viewSnapshot(t, service.components.frontendSnapshot).Task
 	if task == nil || len(task.ContextCompactions) != 1 {
 		t.Fatalf("失败痕必须进快照可见面：%+v", task)
 	}

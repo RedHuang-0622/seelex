@@ -163,7 +163,8 @@ func TestProjectBoardEndToEndThroughToolFace(t *testing.T) {
 	harness := newFullChainHarnessWithLimits(t, AccountsPath, projectRoot, 30*time.Second, true, limits)
 	// 落点是**会话所属工作区的项目根**（`<项目根>/.seelex/board/`）：生产里由工作区绑定给出，
 	// 所以这里也先把这个会话绑到一个真实工作区上——不绑就没有落点，读面读不到东西。
-	viewSession := harness.components.Session.Snapshot.Snapshot().Session.ID
+	viewStateSnapshot := viewSnapshot(t, harness.components.Session.Snapshot)
+	viewSession := viewStateSnapshot.Session.ID
 	workspace, err := harness.workspaces.Create("board-e2e", projectRoot, "")
 	if err != nil {
 		t.Fatalf("建工作区: %v", err)
@@ -204,7 +205,7 @@ func TestProjectBoardEndToEndThroughToolFace(t *testing.T) {
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("turn did not become idle: %v", err)
 	}
-	if snapshot := harness.components.Session.Snapshot.Snapshot(); snapshot.Chat.Error != "" {
+	if snapshot := viewSnapshot(t, harness.components.Session.Snapshot); snapshot.Chat.Error != "" {
 		t.Fatalf("turn failed: %s", snapshot.Chat.Error)
 	}
 

@@ -108,7 +108,7 @@ func TestToolOrderingStableAfterSwitchToRunningSession(t *testing.T) {
 	if err := service.components.sessionResume.Resume(aID); err != nil {
 		t.Fatalf("switch back to running A: %v", err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != aID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != aID {
 		t.Fatalf("active view = %q, want %q", got, aID)
 	}
 

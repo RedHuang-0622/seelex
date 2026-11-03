@@ -61,11 +61,11 @@ func TestCompactLivePreflight(t *testing.T) {
 		t.Fatalf("预检提交失败: %v", err)
 	}
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
-		snapshot := harness.components.Session.Snapshot.Snapshot()
+		snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 		t.Fatalf("预检回合未回到 idle（%v）：running=%v error=%q 对话=%s",
 			err, snapshot.Chat.Running, snapshot.Chat.Error, describeConversationTail(snapshot.Conversation, 4))
 	}
-	snapshot := harness.components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 	t.Logf("预检通过：running=%v error=%q 回答=%s 压缩记录=%+v 窗口=%d max_tokens=%d",
 		snapshot.Chat.Running, snapshot.Chat.Error, truncateForLog(lastAssistantContent(snapshot)),
 		compactRecords(snapshot), compactSmokeContextWindow, compactSmokeMaxTokens)
@@ -122,11 +122,11 @@ func TestCompactLiveSmoke(t *testing.T) {
 			t.Fatalf("%s：提交失败: %v", stage, err)
 		}
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(turnCtx); err != nil {
-			snapshot := harness.components.Session.Snapshot.Snapshot()
+			snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 			t.Fatalf("%s：真实回合未回到 idle（%v）：running=%v error=%q 对话=%s",
 				stage, err, snapshot.Chat.Running, snapshot.Chat.Error, describeConversationTail(snapshot.Conversation, 4))
 		}
-		snapshot := harness.components.Session.Snapshot.Snapshot()
+		snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 		if snapshot.Chat.Error != "" {
 			t.Fatalf("%s：真实回合失败: %s", stage, snapshot.Chat.Error)
 		}
@@ -179,7 +179,7 @@ func TestCompactLiveSmoke(t *testing.T) {
 	//   ② 回读帧正文，表头 "checkpoint frame v" 恰好出现一次——出现两次就意味着
 	//      上一帧的正文被当成材料又折了一遍（信息会随每次重摘要衰减）。
 	seenFrames := map[string]bool{}
-	for _, record := range compactRecords(harness.components.Session.Snapshot.Snapshot()) {
+	for _, record := range compactRecords(viewSnapshot(t, harness.components.Session.Snapshot)) {
 		if record.FrameRef == "" {
 			t.Fatalf("压缩记录没有 frame_ref，帧正文不可回读：%+v", record)
 		}

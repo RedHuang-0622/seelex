@@ -8,7 +8,7 @@ import (
 // 每个会话保存自己的选择，切换/新建后互不覆盖；未选择会话回退进程默认。
 func TestEffortOwnershipPerSession(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
-	sessionA := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	if err := service.components.policyApplication.SwitchEffort("high"); err != nil {
 		t.Fatalf("SwitchEffort(high): %v", err)
@@ -23,7 +23,7 @@ func TestEffortOwnershipPerSession(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if err := service.components.policyApplication.SwitchEffort("lite"); err != nil {
 		t.Fatalf("SwitchEffort(lite): %v", err)
 	}
@@ -45,7 +45,7 @@ func TestEffortOwnershipPerSession(t *testing.T) {
 func TestSubagentPolicySlotSyncPerSession(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
 	runtime := service.Deps.Runtime.(*fakeRuntime)
-	sessionA := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	if err := service.components.policyApplication.SwitchEffort("high"); err != nil {
 		t.Fatalf("SwitchEffort(high): %v", err)
@@ -59,7 +59,7 @@ func TestSubagentPolicySlotSyncPerSession(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if err := service.components.policyApplication.SwitchEffort("lite"); err != nil {
 		t.Fatalf("SwitchEffort(lite): %v", err)
 	}

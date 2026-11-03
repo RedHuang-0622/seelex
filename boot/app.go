@@ -415,8 +415,17 @@ func Run(opts Options) (*App, error) {
 	runtime.ApplyDeps(assemble.RuntimeDeps{
 		BashDiagnosticObserver: bashObserver,
 		TurnArchiver: &applicationreference.CompressedTurnArchiver{
-			Store:             host.NewCompressedTurnStore(sessionManager),
-			SessionIDProvider: func() string { return components.Session.Snapshot.Snapshot().Session.ID },
+			Store: host.NewCompressedTurnStore(sessionManager),
+			SessionIDProvider: func() string {
+				snapshot, err := components.Session.Snapshot.Snapshot()
+				if err != nil {
+					// D21：这条形状是 func() string，没有上报口——失败留痕后退化成
+					// 空会话 ID（压缩存档跳过本次识别），而不是让装配在这里 panic。
+					log.Printf("seelex: 读取视图快照失败（压缩存档跳过本次会话识别）：%v", err)
+					return ""
+				}
+				return snapshot.Session.ID
+			},
 			// 显式项目作用域：压缩原文的落盘键必须与读面
 			// read_compressed_turn（LoadToolResultWorkspace(workspaceID, sessionID, ref)）
 			// 一致。先按会话自己的绑定解析（与 eventStore 同一解析器，R3 键漂移
@@ -428,7 +437,14 @@ func Run(opts Options) (*App, error) {
 				return ""
 			},
 			WorkspaceIDProvider: func() string {
-				return session_runtime.WorkspaceID(components.Session.Snapshot.Snapshot().CurrentWorkspace)
+				snapshot, err := components.Session.Snapshot.Snapshot()
+				if err != nil {
+					// D21：这条形状是 func() string，没有上报口——失败留痕后退化成
+					// "没有工作区"，而不是让整个装配在这里 panic。
+					log.Printf("seelex: 读取视图快照失败（工作区识别退化为空）：%v", err)
+					return ""
+				}
+				return session_runtime.WorkspaceID(snapshot.CurrentWorkspace)
 			},
 		},
 		ProjectKnowledge: func() *storeproject.ProjectRecord {

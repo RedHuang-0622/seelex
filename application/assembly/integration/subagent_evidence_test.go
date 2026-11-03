@@ -30,7 +30,7 @@ func TestSubagentMailboxContentDoesNotReachFrontendOrStorage(t *testing.T) {
 		t.Fatalf("mailbox was not drained by application: %q", pending)
 	}
 
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	for _, message := range snapshot.Conversation {
 		if strings.HasPrefix(message.Content, "[子代理产出]") ||
 			strings.Contains(message.Content, "重叠依赖") ||

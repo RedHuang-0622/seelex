@@ -56,7 +56,7 @@ func TestPolicyApplicationDelegatesPolicyOperations(t *testing.T) {
 	if window := application.SessionReleaseWindow(); window != 7 {
 		t.Fatalf("SessionReleaseWindow = %d", window)
 	}
-	if !application.SetFullAccess(true) {
+	if enabled, err := application.SetFullAccess(true); !enabled || err != nil {
 		t.Fatal("SetFullAccess(true) must report enabled")
 	}
 	if got := len(calls); got != 6 {
@@ -75,7 +75,7 @@ func TestPolicyApplicationFullAccessError(t *testing.T) {
 		},
 	})
 
-	if application.SetFullAccess(true) {
+	if enabled, _ := application.SetFullAccess(true); enabled {
 		t.Fatal("SetFullAccess must report false on error")
 	}
 }

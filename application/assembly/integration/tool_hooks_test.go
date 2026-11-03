@@ -42,7 +42,7 @@ func TestHandleSubagentToolEventProjectsBoundedIncrementals(t *testing.T) {
 	completed.Duration = time.Second
 	service.components.subagent.HandleSubagentToolEvent(completed)
 
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	node := subagentview.FindPlanNodeByID(snapshot.Runtime.Plan.Nodes, "worker")
 	if node == nil || len(node.ToolEvents) != 1 {
 		t.Fatalf("worker tool events = %#v", node)
@@ -66,7 +66,7 @@ func TestToolHookBridgeAssignsUniqueStableIDs(t *testing.T) {
 	hooks.OnToolComplete(context.Background(), info)
 
 	ids := make([]string, 0, 2)
-	for _, message := range service.components.frontendSnapshot.Snapshot().Conversation {
+	for _, message := range viewSnapshot(t, service.components.frontendSnapshot).Conversation {
 		if message.Role == "tool" && message.Tool != nil {
 			ids = append(ids, message.Tool.ID)
 		}

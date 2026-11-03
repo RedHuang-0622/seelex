@@ -37,7 +37,7 @@ func TestMaterializeDraftSessionBindsContextStoreForNewSession(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if draftID == "" {
 		t.Fatal("新建会话没有早分配 SID")
 	}
@@ -54,7 +54,7 @@ func TestMaterializeDraftSessionBindsContextStoreForNewSession(t *testing.T) {
 		t.Fatalf("materializeDraftForSubmit: %v", err)
 	}
 	// 物化后活跃会话就是那个新会话（早分配 SID 复用）。
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != draftID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != draftID {
 		t.Fatalf("物化后会话 ID = %q，want %q", got, draftID)
 	}
 
@@ -152,14 +152,14 @@ func TestWorkspaceSwitchFreshSessionBindsContextStore(t *testing.T) {
 		t.Fatalf("Submit: %v", err)
 	}
 	waitSessionIdle(t, service)
-	sessionA := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	// 切到项目 B：当前会话有历史 → 起一条独立会话。
 	if err := service.components.workspace.BindWorkspace("project-b"); err != nil {
 		t.Fatalf("BindWorkspace(B): %v", err)
 	}
 	waitSessionIdle(t, service)
-	sessionB := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionB := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if sessionB == "" || sessionB == sessionA {
 		t.Fatalf("项目切换应新建独立会话（否则这条用例没有判别力）：A=%q B=%q", sessionA, sessionB)
 	}

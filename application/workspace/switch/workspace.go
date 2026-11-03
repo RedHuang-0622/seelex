@@ -400,7 +400,14 @@ func (usecase *UseCase) bindInfo(info model.WorkspaceInfo) error {
 }
 
 // UnbindWorkspace 解绑当前视图会话/草稿的工作区。
-func (usecase *UseCase) UnbindWorkspace() {
+//
+// 返回 error（D21）：解绑要动三样东西——运行时的项目根、会话存储的绑定、视图投影。
+// **视图投影写不进去**（未装配 / 没有视图 owner）时今天是静默跳过，之后前端还显示
+// 着旧工作区，人却没有任何线索；现在这条失败原样上报。
+func (usecase *UseCase) UnbindWorkspace() error {
+	if usecase == nil || usecase.deps.View == nil {
+		return errors.New("workspace: unbind needs a wired view port")
+	}
 	unlock := usecase.deps.View.LockTransition()
 	defer unlock()
 
@@ -414,6 +421,7 @@ func (usecase *UseCase) UnbindWorkspace() {
 	usecase.deps.Sessions.SetWorkspace("")
 	revision := usecase.deps.View.ApplyUnbind(state.SessionID, usecase.Projection())
 	usecase.publish(revision)
+	return nil
 }
 
 // publish 在视图过渡锁内完成投影后统一做三件锁外动作（与迁移前同序）。

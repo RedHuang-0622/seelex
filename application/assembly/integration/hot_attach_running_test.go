@@ -89,7 +89,7 @@ func TestHotAttachRunningSessionDoesNotBlockOnEngineLock(t *testing.T) {
 	if err := components.Session.Resume.Resume(bID); err != nil {
 		t.Fatalf("switch to B: %v", err)
 	}
-	if got := components.Session.Snapshot.Snapshot().Session.ID; got != bID {
+	if got := viewSnapshot(t, components.Session.Snapshot).Session.ID; got != bID {
 		t.Fatalf("active = %q, want B", got)
 	}
 
@@ -109,7 +109,7 @@ func TestHotAttachRunningSessionDoesNotBlockOnEngineLock(t *testing.T) {
 		t.Fatalf("SetSystemPromptFor called on running A during hot attach: before=%d after=%d",
 			promptCallsBefore, got)
 	}
-	if got := components.Session.Snapshot.Snapshot().Session.ID; got != aID {
+	if got := viewSnapshot(t, components.Session.Snapshot).Session.ID; got != aID {
 		t.Fatalf("active = %q, want A", got)
 	}
 

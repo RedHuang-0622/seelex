@@ -18,7 +18,10 @@ func TestSuggestionsCombineAndSortDomains(t *testing.T) {
 		},
 	})
 
-	got := application.Suggestions("/")
+	got, err := application.Suggestions("/")
+	if err != nil {
+		t.Fatalf("Suggestions(/) error = %v", err)
+	}
 	want := []Suggestion{
 		{Text: "help", Kind: SuggestionKindCommand},
 		{Text: "review", Kind: SuggestionKindSkill},
@@ -35,10 +38,10 @@ func TestSuggestionsRejectArgumentsAndUnknownSigils(t *testing.T) {
 			return nil
 		},
 	})
-	if got := application.Suggestions("/help now"); got != nil {
+	if got, err := application.Suggestions("/help now"); err != nil || got != nil {
 		t.Fatalf("argument suggestions = %#v, want nil", got)
 	}
-	if got := application.Suggestions("normal text"); got != nil {
+	if got, err := application.Suggestions("normal text"); err != nil || got != nil {
 		t.Fatalf("unknown sigil suggestions = %#v, want nil", got)
 	}
 }
@@ -68,7 +71,11 @@ func TestSuggestionsExcludeModelSideToolsFromExecutablePanel(t *testing.T) {
 		},
 	})
 
-	for _, suggestion := range application.Suggestions("/") {
+	allSuggestions, suggestionsErr := application.Suggestions("/")
+	if suggestionsErr != nil {
+		t.Fatalf("Suggestions(/) error = %v", suggestionsErr)
+	}
+	for _, suggestion := range allSuggestions {
 		if suggestion.Text == "compact_context" || suggestion.Text == "read" {
 			t.Fatalf("模型侧工具进入了可执行面板：%+v", suggestion)
 		}

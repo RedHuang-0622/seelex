@@ -85,7 +85,7 @@ func TestManualSmokeRealAccountJobBackfillWithoutManage(t *testing.T) {
 		t.Fatalf("dispatch turn did not become idle: %v\n%s", err, allGoroutineStacks())
 	}
 	firstTurn := collector.take()
-	if snapshot := harness.components.Session.Snapshot.Snapshot(); snapshot.Chat.Error != "" {
+	if snapshot := viewSnapshot(t, harness.components.Session.Snapshot); snapshot.Chat.Error != "" {
 		t.Fatalf("dispatch turn failed: %s", snapshot.Chat.Error)
 	}
 
@@ -150,7 +150,7 @@ func TestManualSmokeRealAccountJobBackfillWithoutManage(t *testing.T) {
 	for _, call := range secondTurn {
 		t.Fatalf("第二轮调用了工具 %s（status=%s）：这样「凭上下文报告」就不是回填证据了", call.name, call.status)
 	}
-	reply := latestVisibleAssistant(harness.components.Session.Snapshot.Snapshot())
+	reply := latestVisibleAssistant(viewSnapshot(t, harness.components.Session.Snapshot))
 	t.Logf("第二轮回复（零工具调用）：%q", reply)
 
 	if !strings.Contains(reply, handle) {

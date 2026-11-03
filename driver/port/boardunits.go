@@ -28,7 +28,10 @@ import (
 // `Board` 是它的读面；两者同属一个 owner，因此同接口——但装配处必须按边缘处理，
 // 缺装配时面板自述原因，不许静默空表。
 type ToolRecords interface {
+	// Board 读的是 owner 已累积的台账投影（纯内存读），不返回 error（D21）；
+	// 未装配时面板自述原因，那是装配表的事，不是这一格的返回值。
 	Board() protocol.ToolRecordBoard
+	// Enabled 读一个布尔开关（纯状态位），不返回 error（D21）。
 	Enabled() bool
 	SetEnabled(ctx context.Context, enabled bool) (bool, error)
 }
@@ -46,7 +49,9 @@ type ScheduledTasks interface {
 type WorkItems interface {
 	WorkItemExecution(ctx context.Context, mainSessionID, itemID string, page dto.ConversationViewRequest) (dto.WorkItemExecutionView, error)
 	TeammateInspection(ctx context.Context, mainSessionID, role string) (dto.TeammateInspectionView, error)
+	// SessionLive 读本进程的实时投影（纯内存读，逐字段拷贝），不返回 error（D21）。
 	SessionLive(sessionID string) dto.TeammateSessionLiveView
+	// SessionPage 是 SessionLive 的分页切片（纯内存读），不返回 error（D21）。
 	SessionPage(sessionID string, offset, limit int) dto.TeammateSessionLiveView
 	UpdateWorkItemStatus(ctx context.Context, id, status string) error
 }

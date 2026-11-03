@@ -144,8 +144,8 @@ func TestMultiRoundLLMPreservedAfterHotAndColdResume(t *testing.T) {
 	submitRound("round two with tool")
 	submitRound("round three")
 
-	sessionID := harness.components.Session.Snapshot.Snapshot().Session.ID
-	live := visibleAssistantTexts(harness.components.Session.Snapshot.Snapshot().Conversation)
+	sessionID := viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
+	live := visibleAssistantTexts(viewSnapshot(t, harness.components.Session.Snapshot).Conversation)
 	t.Logf("live assistant texts: %v", live)
 
 	// 热恢复：切到一个无关会话再切回（驻留 → hot attach）。
@@ -159,7 +159,7 @@ func TestMultiRoundLLMPreservedAfterHotAndColdResume(t *testing.T) {
 	if err := harness.components.Session.Resume.Resume(sessionID); err != nil {
 		t.Fatalf("hot resume: %v", err)
 	}
-	hot := visibleAssistantTexts(harness.components.Session.Snapshot.Snapshot().Conversation)
+	hot := visibleAssistantTexts(viewSnapshot(t, harness.components.Session.Snapshot).Conversation)
 	t.Logf("hot assistant texts: %v", hot)
 	if strings.Join(hot, "\n") != strings.Join(live, "\n") {
 		t.Fatalf("RED: hot resume changed assistant texts\nlive=%v\nhot =%v", live, hot)
@@ -172,7 +172,7 @@ func TestMultiRoundLLMPreservedAfterHotAndColdResume(t *testing.T) {
 	if err := harness.components.Session.Resume.Resume(sessionID); err != nil {
 		t.Fatalf("cold resume: %v", err)
 	}
-	cold := visibleAssistantTexts(harness.components.Session.Snapshot.Snapshot().Conversation)
+	cold := visibleAssistantTexts(viewSnapshot(t, harness.components.Session.Snapshot).Conversation)
 	t.Logf("cold assistant texts: %v", cold)
 	if strings.Join(cold, "\n") != strings.Join(live, "\n") {
 		t.Fatalf("RED: cold resume changed assistant texts\nlive=%v\ncold=%v", live, cold)

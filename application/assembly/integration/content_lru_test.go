@@ -255,7 +255,7 @@ func snapshotSessions(t *testing.T, service *legacyTestService) map[string]model
 		t.Fatalf("catalog settle: %v", err)
 	}
 	rows := map[string]model.SessionInfo{}
-	for _, item := range service.components.frontendSnapshot.Snapshot().Sessions {
+	for _, item := range viewSnapshot(t, service.components.frontendSnapshot).Sessions {
 		rows[item.ID] = item
 	}
 	return rows
@@ -386,7 +386,7 @@ func TestContentEvictionColdReloadsSameWindow(t *testing.T) {
 	}
 	assertContentWindow(t, service, "sess-a", 6, 4)
 	// 当前视图（会话记录）与窗口一致：回读后前端拿到的就是磁盘尾部窗口。
-	assertRange(t, "after cold reload", service.components.frontendSnapshot.Snapshot(), 6, 4)
+	assertRange(t, "after cold reload", viewSnapshot(t, service.components.frontendSnapshot), 6, 4)
 }
 
 // TestEnsureSessionContentRebuildsEvictedWindow 热挂载回读面

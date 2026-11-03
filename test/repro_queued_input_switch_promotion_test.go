@@ -54,7 +54,7 @@ func TestReproQueuedInputThenSwitchSessions(t *testing.T) {
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 			t.Fatalf("idle after %q: %v\n%s", text, err, allGoroutineStacks())
 		}
-		return harness.components.Session.Snapshot.Snapshot().Session.ID
+		return viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	}
 
 	sessionA := submitAndIdle(ctx, "seed A") // provider #1

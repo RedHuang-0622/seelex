@@ -41,7 +41,7 @@ func TestRealAPISessionRestoreSmoke(t *testing.T) {
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 			t.Fatalf("live turn did not become idle: %v", err)
 		}
-		if snapshot := harness.components.Session.Snapshot.Snapshot(); snapshot.Chat.Error != "" {
+		if snapshot := viewSnapshot(t, harness.components.Session.Snapshot); snapshot.Chat.Error != "" {
 			t.Fatalf("live turn failed: %s", snapshot.Chat.Error)
 		}
 	}
@@ -51,7 +51,7 @@ func TestRealAPISessionRestoreSmoke(t *testing.T) {
 		filler := strings.Repeat("真实 API 会话连续性材料，不要遗漏。", 160)
 		submit("这是真实 API 冒烟第 " + string(rune('0'+round)) + " 轮。请只回复‘本轮已记录’，不要调用工具。材料如下：\n" + filler)
 	}
-	sessionID := harness.components.Session.Snapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	if sessionID == "" {
 		t.Fatal("live session did not receive a durable session ID")
 	}

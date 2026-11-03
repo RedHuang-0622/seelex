@@ -138,7 +138,7 @@ func TestBackgroundSessionCompletionMustNotPolluteOwner(t *testing.T) {
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("first turn did not idle: %v\n%s", err, allGoroutineStacks())
 	}
-	sessionA := harness.components.Session.Snapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	if sessionA == "" {
 		t.Fatal("session A not materialized")
 	}
@@ -172,12 +172,12 @@ func TestBackgroundSessionCompletionMustNotPolluteOwner(t *testing.T) {
 	// B 是活跃会话：等 B 的 Chat 结束（Running=false）。
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		snapshot := harness.components.Session.Snapshot.Snapshot()
+		snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 		if snapshot.Session.ID == sessionB && !snapshot.Chat.Running {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("B did not finish in time: %+v\n%s", harness.components.Session.Snapshot.Snapshot().Chat, allGoroutineStacks())
+			t.Fatalf("B did not finish in time: %+v\n%s", viewSnapshot(t, harness.components.Session.Snapshot).Chat, allGoroutineStacks())
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -192,7 +192,7 @@ func TestBackgroundSessionCompletionMustNotPolluteOwner(t *testing.T) {
 	if err := harness.components.Session.Resume.Resume(sessionA); err != nil {
 		t.Fatalf("resume A after background completion: %v", err)
 	}
-	snapshot := harness.components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 	if snapshot.Session.ID != sessionA {
 		t.Fatalf("active session = %q, want %q", snapshot.Session.ID, sessionA)
 	}

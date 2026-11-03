@@ -106,7 +106,7 @@ func TestRequestFileReviewProjectsIntoSnapshotAndClears(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot := components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, components.Session.Snapshot)
 	if snapshot.ReviewRequest == nil {
 		t.Fatal("快照必须带上待审阅请求（落点是快照只读段，不是一次性事件）")
 	}
@@ -115,12 +115,12 @@ func TestRequestFileReviewProjectsIntoSnapshotAndClears(t *testing.T) {
 	}
 	// 快照是并发读者的共享值：改一份不得影响另一份。
 	snapshot.ReviewRequest.Files[0].Path = "tampered.md"
-	if components.Session.Snapshot.Snapshot().ReviewRequest.Files[0].Path != "docs/readme.md" {
+	if viewSnapshot(t, components.Session.Snapshot).ReviewRequest.Files[0].Path != "docs/readme.md" {
 		t.Fatal("快照深拷贝失效：外部改写污染了权威快照")
 	}
 
 	components.Admin.Review.ClearReviewRequest("")
-	if components.Session.Snapshot.Snapshot().ReviewRequest != nil {
+	if viewSnapshot(t, components.Session.Snapshot).ReviewRequest != nil {
 		t.Fatal("ClearReviewRequest 之后快照不得残留请求")
 	}
 }
@@ -133,7 +133,7 @@ func TestRequestFileReviewClearedOnWorkspaceSwitch(t *testing.T) {
 	if _, err := components.Admin.Review.RequestFileReview(context.Background(), []dto.ReviewFileRef{{Path: "docs/readme.md"}}); err != nil {
 		t.Fatal(err)
 	}
-	if components.Session.Snapshot.Snapshot().ReviewRequest == nil {
+	if viewSnapshot(t, components.Session.Snapshot).ReviewRequest == nil {
 		t.Fatal("前置条件：请求应当已在快照里")
 	}
 
@@ -144,7 +144,7 @@ func TestRequestFileReviewClearedOnWorkspaceSwitch(t *testing.T) {
 	if err := components.Workspace.Switch.CreateWorkspace("other", other, ""); err != nil {
 		t.Fatal(err)
 	}
-	if components.Session.Snapshot.Snapshot().ReviewRequest != nil {
+	if viewSnapshot(t, components.Session.Snapshot).ReviewRequest != nil {
 		t.Fatal("工作区切换必须清空待审阅请求（路径基准换了根）")
 	}
 }
@@ -165,7 +165,7 @@ func TestRequestFileReviewRejectsOverCapAndEmpty(t *testing.T) {
 	if _, err := components.Admin.Review.RequestFileReview(context.Background(), tooMany); err == nil {
 		t.Fatal("超限必须报错")
 	}
-	if components.Session.Snapshot.Snapshot().ReviewRequest != nil {
+	if viewSnapshot(t, components.Session.Snapshot).ReviewRequest != nil {
 		t.Fatal("被拒的召唤不得写快照")
 	}
 }
@@ -200,7 +200,7 @@ func TestRequestFileReviewAllSkippedKeepsSnapshotUntouched(t *testing.T) {
 	if len(allSkipped.Files) != 0 || len(allSkipped.Skipped) != 2 {
 		t.Fatalf("全部跳过时收据仍要如实回报：%+v", allSkipped)
 	}
-	if got := components.Session.Snapshot.Snapshot().ReviewRequest; got == nil || got.RequestID != first.RequestID {
+	if got := viewSnapshot(t, components.Session.Snapshot).ReviewRequest; got == nil || got.RequestID != first.RequestID {
 		t.Fatalf("全部被跳过不得改写既有请求：%+v", got)
 	}
 }

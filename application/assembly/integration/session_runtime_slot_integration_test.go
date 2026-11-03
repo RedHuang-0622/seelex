@@ -106,7 +106,7 @@ func TestBackgroundRuntimeProjectionLandsInOwnSlot(t *testing.T) {
 	}
 
 	// 活跃快照仍是 A 的投影（B 的后台运行不污染视图 Runtime.Tokens）。
-	if got := service.components.frontendSnapshot.Snapshot().Runtime.Tokens; got != "27" {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.Tokens; got != "27" {
 		t.Fatalf("active Snapshot tokens = %q, want 27 (A)", got)
 	}
 }

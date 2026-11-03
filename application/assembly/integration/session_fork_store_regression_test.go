@@ -288,7 +288,7 @@ func TestForkChildVisibleWithRealStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ForkSessionLatest: %v", err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != childID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != childID {
 		t.Fatalf("active after fork = %q, want %q", got, childID)
 	}
 	snapshot, err := service.components.sessionQuery.SnapshotOf(childID)

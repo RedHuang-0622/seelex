@@ -113,7 +113,7 @@ func TestCompactionPushesFrameIntoIndex(t *testing.T) {
 	service.components.tasks.BeginTask("task-index-1", "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
 	appendIndexRounds(t, service, "task-index")
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	subscription, err := service.components.view.SubscribeSession(sessionID, 256)
 	if err != nil {
@@ -256,7 +256,7 @@ func TestCompactionPushFailureIsReportedNotFatal(t *testing.T) {
 	service.components.tasks.BeginTask("task-index-fail", "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
 	appendIndexRounds(t, service, "task-index-fail")
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	subscription, err := service.components.view.SubscribeSession(sessionID, 256)
 	if err != nil {
@@ -312,7 +312,7 @@ func TestCompactionWithoutOverflowReportsSkippedNotUnavailable(t *testing.T) {
 		service.components.tasks.AppendTranscriptEventLocked(event)
 	}
 	service.ViewMu.Unlock()
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	subscription, err := service.components.view.SubscribeSession(sessionID, 256)
 	if err != nil {

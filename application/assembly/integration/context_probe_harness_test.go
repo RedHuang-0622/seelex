@@ -266,7 +266,7 @@ func (h *prefixProbeHarness) toolCallEventContents() []string {
 // visibleAssistantText 返回可见投影中最后一条 assistant 正文（生产视图里
 // 一个回合的流式正文跨迭代累积到同一条消息）。
 func (h *prefixProbeHarness) visibleAssistantText() string {
-	conversation := h.service.components.frontendSnapshot.Snapshot().Conversation
+	conversation := viewSnapshot(h.t, h.service.components.frontendSnapshot).Conversation
 	for index := len(conversation) - 1; index >= 0; index-- {
 		if conversation[index].Role == "assistant" && conversation[index].Tool == nil {
 			return conversation[index].Content

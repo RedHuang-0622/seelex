@@ -26,12 +26,16 @@ import (
 // 这些方法与 `Subscribe*` 不同：它们**不返回**活对象，全部是"设一下、读一下"，
 // 跨进程之后仍然是同形（值的传输没有语义损失）。
 type Switches interface {
-	SetFullAccess(on bool) bool
+	// SetFullAccess 切全权档并返回**真正生效**的值。它写盘（持久化档位 + 运行时
+	// 档位 + 审批自动位），失败必须让调用方看见，所以带 error（D21）。
+	SetFullAccess(on bool) (bool, error)
 	SetPermissionTier(ctx context.Context, tier string) (string, error)
 	SwitchEffort(ctx context.Context, level string) error
 	SetReasoningEffort(ctx context.Context, effort string) error
 	SetLoopLimit(ctx context.Context, limit int) error
 	SetSessionReleaseWindow(ctx context.Context, window int) (int, error)
+	// SessionReleaseWindow 是纯内存状态位读（owner 只回一个 int，不碰磁盘、不碰
+	// 传输）：没有可失败的动作，因此不返回 error（D21）。
 	SessionReleaseWindow() int
 	SwitchPlugin(ctx context.Context, name string) error
 }

@@ -43,7 +43,9 @@ type WorkspaceCatalog interface {
 type WorkspaceActions interface {
 	CreateWorkspace(ctx context.Context, name, rootPath, gitRemote string) error
 	BindWorkspace(ctx context.Context, workspaceID string) error
-	UnbindWorkspace()
+	// UnbindWorkspace 解绑当前视图会话/草稿的工作区。解绑要写视图投影与运行时根，
+	// 失败必须让调用方看见（否则前端继续显示旧工作区），所以带 error（D21）。
+	UnbindWorkspace() error
 	Tree(ctx context.Context, relPath string, depth int) (dto.TreeListing, error)
 	FileCount(ctx context.Context) (dto.TreeCount, error)
 	FileContent(ctx context.Context, relPath string, limit int64) (dto.FileContent, error)

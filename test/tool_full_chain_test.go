@@ -108,7 +108,7 @@ func TestFullAccessBashToolCompletionReachesApplication(t *testing.T) {
 	}
 
 	var toolResult string
-	for _, message := range components.Session.Snapshot.Snapshot().Conversation {
+	for _, message := range viewSnapshot(t, components.Session.Snapshot).Conversation {
 		if message.Tool != nil && message.Tool.Name == "bash" && message.Tool.Status == dto.ToolEventSuccess {
 			toolResult = message.Tool.Result
 			break
@@ -122,7 +122,7 @@ func TestFullAccessBashToolCompletionReachesApplication(t *testing.T) {
 	if err := components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("chat did not become idle: %v\n%s", err, allGoroutineStacks())
 	}
-	if snapshot := components.Session.Snapshot.Snapshot(); snapshot.Chat.Error != "" || snapshot.Chat.Running {
+	if snapshot := viewSnapshot(t, components.Session.Snapshot); snapshot.Chat.Error != "" || snapshot.Chat.Running {
 		t.Fatalf("final chat state = %+v", snapshot.Chat)
 	} else if !conversationContainsAssistant(snapshot.Conversation, "BASH_CHAIN_OK") {
 		t.Fatalf("final assistant response missing from conversation: %#v", snapshot.Conversation)

@@ -41,7 +41,7 @@ func (sessions *draftSnapshotSessions) snapshotCalls() [][]model.TranscriptEvent
 func TestDraftSnapshotAdvancesLeftPointerByMemorySuffix(t *testing.T) {
 	sessions := &draftSnapshotSessions{}
 	service := newLegacyTestService(t, &fakeEngine{}, withTestSessions(sessions))
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	const requestID = "draft-snapshot-turn"
 
 	service.ViewMu.Lock()
@@ -105,7 +105,7 @@ func TestDraftSnapshotLoopIsPeriodicAndStops(t *testing.T) {
 
 	sessions := &draftSnapshotSessions{}
 	service := newLegacyTestService(t, &fakeEngine{}, withTestSessions(sessions))
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	const requestID = "draft-snapshot-loop"
 	service.ViewMu.Lock()
 	service.components.tasks.AppendTranscriptEventLocked(model.TranscriptEvent{

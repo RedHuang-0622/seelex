@@ -61,12 +61,13 @@ func TestStopFlushesQueuedInputsIntoTheNextTurn(t *testing.T) {
 		t.Fatal("首轮没有起步")
 	}
 	enqueueQueuedInputs(t, service, "queued-a", "queued-b")
-	if got := service.components.frontendSnapshot.Snapshot().Chat.QueuedCount; got != 2 {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Chat.QueuedCount; got != 2 {
 		t.Fatalf("排队计数 = %d, want 2", got)
 	}
 
 	// 停止按钮。
-	if !service.components.lifecycleApplication.CancelChat("") {
+	cancelled, cancelErr := service.components.lifecycleApplication.CancelChat("")
+	if cancelErr != nil || !cancelled {
 		t.Fatal("CancelChat returned false for the running turn")
 	}
 	waitContext, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -86,7 +87,7 @@ func TestStopFlushesQueuedInputsIntoTheNextTurn(t *testing.T) {
 		}
 	}
 
-	chat := service.components.frontendSnapshot.Snapshot().Chat
+	chat := viewSnapshot(t, service.components.frontendSnapshot).Chat
 	if chat.QueuedCount != 0 || len(chat.InputQueue) != 0 {
 		t.Fatalf("停止后队列必须清空: %#v", chat)
 	}

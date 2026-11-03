@@ -34,7 +34,7 @@ func TestStartScheduledSessionCreatesNewSessionInWorkspace(t *testing.T) {
 	})
 	defer service.components.lifecycleApplication.Shutdown()
 
-	before := service.components.frontendSnapshot.Snapshot().Session.ID
+	before := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	sessionID, err := service.components.scheduledSessionApplication.StartScheduledSession(context.Background(), assemble.ScheduledTaskSpec{
 		Prompt: "每天巡检一次", WorkspaceID: "project-1",
 	})
@@ -62,10 +62,10 @@ func TestStartScheduledSessionCreatesNewSessionInWorkspace(t *testing.T) {
 	if got := runtime.toolRootForSession(sessionID); got != root {
 		t.Fatalf("新会话的工具根 = %q，want 工作区根 %q", got, root)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != before {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != before {
 		t.Fatalf("定时任务把用户的视图会话切走了：before=%q after=%q", before, got)
 	}
-	if view := conversationContents(service.components.frontendSnapshot.Snapshot().Conversation); strings.Contains(view, "每天巡检一次") {
+	if view := conversationContents(viewSnapshot(t, service.components.frontendSnapshot).Conversation); strings.Contains(view, "每天巡检一次") {
 		t.Fatalf("提示词落到了当前视图会话，而不是新会话：%q", view)
 	}
 	snapshot, err := service.components.sessionQuery.SnapshotOf(sessionID)
@@ -93,7 +93,7 @@ func TestStartScheduledSessionWithoutWorkspaceKeepsSessionUnbound(t *testing.T) 
 	defer service.components.lifecycleApplication.Shutdown()
 
 	// 当前会话先绑到项目（视图会话的项目绑定不该传染给定时会话）。
-	workspaces.BindSession(service.components.frontendSnapshot.Snapshot().Session.ID, "project-1")
+	workspaces.BindSession(viewSnapshot(t, service.components.frontendSnapshot).Session.ID, "project-1")
 
 	sessionID, err := service.components.scheduledSessionApplication.StartScheduledSession(context.Background(), assemble.ScheduledTaskSpec{
 		Prompt: "无工作区巡检",

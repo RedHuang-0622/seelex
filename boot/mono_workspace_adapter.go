@@ -6,7 +6,7 @@ package boot
 // `test/mono_adapter_shape_test.go` 的 AST 门禁管辖。
 //
 // 本批 17 格：`WorkspaceCatalog` 11 格 + `WorkspaceActions` 6 格
-// （`UnbindWorkspace` 本来就没有 ctx/error，原样转发）。
+// （`UnbindWorkspace` 没有 ctx，但**有** error：它写视图投影，D21）。
 //
 // 注意 owner 是两个：读面在 `application/workspace.Application`，写面在
 // `application/workspace/switch.UseCase`——所以这里有两个适配器类型，不是一个。
@@ -87,9 +87,10 @@ func (adapter monoWorkspaceActions) BindWorkspace(_ context.Context, workspaceID
 	return adapter.owner.BindWorkspace(workspaceID)
 }
 
-// UnbindWorkspace 本来就没有 ctx/error（LOCAL 动作），原样转发。
-func (adapter monoWorkspaceActions) UnbindWorkspace() {
-	adapter.owner.UnbindWorkspace()
+// UnbindWorkspace 是零判据转发：**owner 自己**返回 error（它写视图投影，D21），
+// 适配器不合成分支、不翻译错误。
+func (adapter monoWorkspaceActions) UnbindWorkspace() error {
+	return adapter.owner.UnbindWorkspace()
 }
 
 func (adapter monoWorkspaceActions) Tree(_ context.Context, relPath string, depth int) (dto.TreeListing, error) {

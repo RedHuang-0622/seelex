@@ -90,7 +90,7 @@ func TestConcurrentStreamingViewSwitchNoPollution(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				_ = service.components.frontendSnapshot.Snapshot()
+				_ = viewSnapshot(t, service.components.frontendSnapshot)
 			}
 		}
 	}()
@@ -98,11 +98,11 @@ func TestConcurrentStreamingViewSwitchNoPollution(t *testing.T) {
 		if err := service.components.sessionResume.Resume(aID); err != nil {
 			t.Fatalf("hot attach A round %d: %v", round, err)
 		}
-		_ = service.components.frontendSnapshot.Snapshot()
+		_ = viewSnapshot(t, service.components.frontendSnapshot)
 		if err := service.components.sessionResume.Resume(bID); err != nil {
 			t.Fatalf("hot attach B round %d: %v", round, err)
 		}
-		_ = service.components.frontendSnapshot.Snapshot()
+		_ = viewSnapshot(t, service.components.frontendSnapshot)
 		service.components.sessions.RequestCatalogRefresh()
 	}
 	close(stop)

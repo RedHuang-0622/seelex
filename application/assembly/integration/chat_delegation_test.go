@@ -62,7 +62,7 @@ func TestLoopDelegatedToSeele(t *testing.T) {
 		t.Fatalf("engine inputs = %+v, want a single non-empty submission", inputs)
 	}
 
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if len(snapshot.Conversation) < 2 {
 		t.Fatalf("conversation = %+v, want user + assistant", snapshot.Conversation)
 	}

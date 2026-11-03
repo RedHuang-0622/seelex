@@ -54,13 +54,13 @@ func TestSessionSwitchHotColdProfile(t *testing.T) {
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 			t.Fatalf("idle %q: %v", text, err)
 		}
-		return harness.components.Session.Snapshot.Snapshot().Session.ID
+		return viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	}
 	waitSessionReady := func(sid, seed string) {
 		t.Helper()
 		deadline := time.Now().Add(8 * time.Second)
 		for {
-			snap := harness.components.Session.Snapshot.Snapshot()
+			snap := viewSnapshot(t, harness.components.Session.Snapshot)
 			if snap.Session.ID == sid && snap.Session.Status != application.SessionStatusRestoring &&
 				strings.Contains(conversationText(snap.Conversation), seed) {
 				return
@@ -151,7 +151,7 @@ func TestSessionSwitchHotColdProfile(t *testing.T) {
 	}
 	deadline := time.Now().Add(8 * time.Second)
 	for {
-		snap := harnessRestarted.components.Session.Snapshot.Snapshot()
+		snap := viewSnapshot(t, harnessRestarted.components.Session.Snapshot)
 		if snap.Session.ID == sessionID && snap.Session.Status != application.SessionStatusRestoring &&
 			strings.Contains(conversationText(snap.Conversation), "seed C") {
 			break
@@ -162,7 +162,7 @@ func TestSessionSwitchHotColdProfile(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Logf("restart_cold_resume C %s", time.Since(start))
-	text := conversationText(harnessRestarted.components.Session.Snapshot.Snapshot().Conversation)
+	text := conversationText(viewSnapshot(t, harnessRestarted.components.Session.Snapshot).Conversation)
 	if strings.Contains(text, "seed D") {
 		t.Fatalf("restart C polluted by D: %s", text)
 	}

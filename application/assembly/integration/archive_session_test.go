@@ -141,7 +141,7 @@ func TestArchiveSessionHidesSessionFromItsProjectGrid(t *testing.T) {
 	if err := service.components.sessionQuery.WaitCatalogRefresh(ctx); err != nil {
 		t.Fatalf("catalog settle after project add: %v", err)
 	}
-	if got := len(service.components.frontendSnapshot.Snapshot().Sessions); got != 2 {
+	if got := len(viewSnapshot(t, service.components.frontendSnapshot).Sessions); got != 2 {
 		t.Fatalf("catalog after settle = %d sessions, want 2", got)
 	}
 
@@ -151,7 +151,7 @@ func TestArchiveSessionHidesSessionFromItsProjectGrid(t *testing.T) {
 	if err := service.components.sessionQuery.WaitCatalogRefresh(ctx); err != nil {
 		t.Fatalf("catalog settle after archive: %v", err)
 	}
-	ids := sessionIDsOf(service.components.frontendSnapshot.Snapshot().Sessions)
+	ids := sessionIDsOf(viewSnapshot(t, service.components.frontendSnapshot).Sessions)
 	if len(ids) != 1 || !containsSessionID(ids, "session-b") || containsSessionID(ids, "session-a") {
 		t.Fatalf("archived session-a still listed: %v", ids)
 	}

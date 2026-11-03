@@ -64,7 +64,7 @@ func TestCompactionMaterialMustCarryConversationBody(t *testing.T) {
 	service.ViewMu.Unlock()
 	// transcript 里有 4 个真实对话轮——这才是本次要压的正文。
 	appendIndexRounds(t, service, "task-body-missing")
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	// 夹具自证（前置）：正文确实在 transcript 里，而引擎历史里确实没有对话行。
 	// 少了这两条，红线就说不清「是没东西可给」还是「有东西没给」。
@@ -143,7 +143,7 @@ func TestCompactionMaterialContrastEmptyEngineHistory(t *testing.T) {
 	service.components.tasks.BeginTask("task-empty-history", "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
 	appendIndexRounds(t, service, "task-empty-history")
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	ctx := task_context.WithSessionID(context.Background(), sessionID)
 	result, err := service.components.contextCompactionApplication.CompactContextNow(ctx)

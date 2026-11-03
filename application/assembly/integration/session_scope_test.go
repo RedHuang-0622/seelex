@@ -92,7 +92,7 @@ func TestSubmitToSessionDelegatesForActiveSession(t *testing.T) {
 	if err := service.components.lifecycleApplication.WaitForIdle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if sessionID == "" {
 		t.Fatal("expected materialized session ID")
 	}
@@ -102,7 +102,7 @@ func TestSubmitToSessionDelegatesForActiveSession(t *testing.T) {
 	if err := service.components.lifecycleApplication.WaitForIdle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(service.components.frontendSnapshot.Snapshot().Conversation); got < 4 {
+	if got := len(viewSnapshot(t, service.components.frontendSnapshot).Conversation); got < 4 {
 		t.Fatalf("conversation messages = %d, want >= 4 (two exchanges)", got)
 	}
 }
@@ -153,7 +153,7 @@ func TestSnapshotOfOnlyActiveSessionAvailable(t *testing.T) {
 	if err := service.components.lifecycleApplication.WaitForIdle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if _, err := service.components.sessionQuery.SnapshotOf(sessionID); err != nil {
 		t.Fatalf("SnapshotOf(active) = %v, want nil", err)
 	}
@@ -174,7 +174,7 @@ func TestChatEventsCarrySessionID(t *testing.T) {
 	if err := service.components.lifecycleApplication.WaitForIdle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	deadline := time.After(2 * time.Second)
 	for {
 		select {
@@ -192,7 +192,7 @@ func TestChatEventsCarrySessionID(t *testing.T) {
 // （及全局空 SessionID）事件。
 func TestSubscribeSessionFiltersBySessionID(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
-	initialSessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	initialSessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	target, err := service.components.view.SubscribeSession(initialSessionID, 16)
 	if err != nil {
 		t.Fatalf("SubscribeSession(target): %v", err)

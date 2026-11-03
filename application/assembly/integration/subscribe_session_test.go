@@ -15,8 +15,8 @@ import (
 // 事件（G4 先行：草稿持有真实 sessionID，不再需要"空 sid 跟随视图"）。
 func TestSubscribeSessionFollowsDraftMaterialization(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{lazyStart: true})
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
-	if draftID == "" || !service.components.frontendSnapshot.Snapshot().Session.Draft {
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
+	if draftID == "" || !viewSnapshot(t, service.components.frontendSnapshot).Session.Draft {
 		t.Fatal("expected the service to start as an unmaterialized draft with pre-assigned ID")
 	}
 	subscription, err := service.components.view.SubscribeSession(draftID, 256)
@@ -31,7 +31,7 @@ func TestSubscribeSessionFollowsDraftMaterialization(t *testing.T) {
 	if err := service.components.lifecycleApplication.WaitForIdle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	materialized := service.components.frontendSnapshot.Snapshot().Session.ID
+	materialized := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if materialized != draftID {
 		t.Fatalf("materialized ID = %q, want pre-assigned draft ID %q", materialized, draftID)
 	}

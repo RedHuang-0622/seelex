@@ -104,7 +104,7 @@ func TestS0BackgroundEventsDoNotPolluteActiveSnapshot(t *testing.T) {
 	if err := service.components.lifecycleApplication.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if strings.Contains(strings.Join(conversationTexts(snapshot.Conversation), "\n"), "chunk-"+bID) {
 		t.Fatal("background session B streamed text polluted the active snapshot")
 	}
@@ -138,7 +138,7 @@ func TestS0SwitchResyncsBaseline(t *testing.T) {
 	if err := service.components.sessionResume.Resume(bID); err != nil {
 		t.Fatalf("switch to B: %v", err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != bID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != bID {
 		t.Fatalf("view session after switch = %q, want %q", got, bID)
 	}
 

@@ -115,7 +115,7 @@ func TestManualSmokeRealAccountJobContract(t *testing.T) {
 			case <-stopSampling:
 				return
 			case <-ticker.C:
-				snapshot := harness.components.Session.Snapshot.Snapshot()
+				snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 				mu.Lock()
 				for _, row := range snapshot.Runtime.WorkTable {
 					if strings.HasPrefix(row.SourceID, "async:") {
@@ -168,7 +168,7 @@ func TestManualSmokeRealAccountJobContract(t *testing.T) {
 	}
 	close(stopSampling)
 	sampler.Wait()
-	if snapshot := harness.components.Session.Snapshot.Snapshot(); snapshot.Chat.Error != "" {
+	if snapshot := viewSnapshot(t, harness.components.Session.Snapshot); snapshot.Chat.Error != "" {
 		t.Fatalf("live job turn failed: %s", snapshot.Chat.Error)
 	}
 
@@ -259,7 +259,7 @@ func TestManualSmokeRealAccountJobContract(t *testing.T) {
 	}
 	t.Logf("=== 真实 API 子进程调用系冒烟通过（派发 / 观察 / 终止 / 取回）===")
 
-	if reply := latestVisibleAssistant(harness.components.Session.Snapshot.Snapshot()); reply != "" {
+	if reply := latestVisibleAssistant(viewSnapshot(t, harness.components.Session.Snapshot)); reply != "" {
 		t.Logf("模型最终回复：%s", reply)
 	}
 }

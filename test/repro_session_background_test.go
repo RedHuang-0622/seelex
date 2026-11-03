@@ -65,7 +65,7 @@ func startBackgroundCompletionScenario(t *testing.T, bindProject bool) *backgrou
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("first turn did not idle: %v", err)
 	}
-	sessionA := harness.components.Session.Snapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	if sessionA == "" {
 		t.Fatal("session A not materialized")
 	}
@@ -92,12 +92,12 @@ func startBackgroundCompletionScenario(t *testing.T, bindProject bool) *backgrou
 	}
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		snapshot := harness.components.Session.Snapshot.Snapshot()
+		snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 		if snapshot.Session.ID == sessionB && !snapshot.Chat.Running {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("B did not finish in time: %+v", harness.components.Session.Snapshot.Snapshot().Chat)
+			t.Fatalf("B did not finish in time: %+v", viewSnapshot(t, harness.components.Session.Snapshot).Chat)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -285,7 +285,7 @@ func TestBackgroundCompletionKeepsActiveSessionQueue(t *testing.T) {
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	sessionA := harness.components.Session.Snapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	sessionB, err := harness.components.Session.Fork.ForkLatest(sessionA)
 	if err != nil {
 		t.Fatal(err)
@@ -341,7 +341,7 @@ func TestBackgroundCompletionKeepsActiveSessionQueue(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	// B 仍运行中（请求 #3 未释放），队列应保留 q1/q2，且不被 A 收尾清掉。
-	snapshot := harness.components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 	if snapshot.Session.ID != sessionB {
 		t.Fatalf("active session = %q, want %q", snapshot.Session.ID, sessionB)
 	}
@@ -386,7 +386,7 @@ func TestBackgroundCompletionWhileSwitchingToC(t *testing.T) {
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	sessionA := harness.components.Session.Snapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	sessionB, err := harness.components.Session.Fork.ForkLatest(sessionA)
 	if err != nil {
 		t.Fatal(err)
@@ -410,12 +410,12 @@ func TestBackgroundCompletionWhileSwitchingToC(t *testing.T) {
 	}
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		snapshot := harness.components.Session.Snapshot.Snapshot()
+		snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 		if snapshot.Session.ID == sessionB && !snapshot.Chat.Running {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("B did not finish: %+v", harness.components.Session.Snapshot.Snapshot().Chat)
+			t.Fatalf("B did not finish: %+v", viewSnapshot(t, harness.components.Session.Snapshot).Chat)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -431,12 +431,12 @@ func TestBackgroundCompletionWhileSwitchingToC(t *testing.T) {
 		t.Fatal(err)
 	}
 	for {
-		snapshot := harness.components.Session.Snapshot.Snapshot()
+		snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 		if snapshot.Session.ID == sessionC && !snapshot.Chat.Running {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("C first turn did not finish: %+v", harness.components.Session.Snapshot.Snapshot().Chat)
+			t.Fatalf("C first turn did not finish: %+v", viewSnapshot(t, harness.components.Session.Snapshot).Chat)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -471,7 +471,7 @@ func TestBackgroundCompletionWhileSwitchingToC(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	// A 收尾完成：C 仍运行中（工作历史未被 A 清掉）。
-	snapshot := harness.components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 	if snapshot.Session.ID != sessionC || !snapshot.Chat.Running {
 		t.Fatalf("C execution affected by A completion: %+v", snapshot.Chat)
 	}
@@ -492,9 +492,9 @@ func TestBackgroundCompletionWhileSwitchingToC(t *testing.T) {
 	if err := harness.components.Session.Resume.Resume(sessionC); err != nil {
 		t.Fatal(err)
 	}
-	if !containsUserText(harness.components.Session.Snapshot.Snapshot().Conversation, "hello C") ||
-		!containsUserText(harness.components.Session.Snapshot.Snapshot().Conversation, "hello C2") {
-		t.Fatalf("C conversation incomplete after A completion: %v", conversationTexts(harness.components.Session.Snapshot.Snapshot().Conversation))
+	if !containsUserText(viewSnapshot(t, harness.components.Session.Snapshot).Conversation, "hello C") ||
+		!containsUserText(viewSnapshot(t, harness.components.Session.Snapshot).Conversation, "hello C2") {
+		t.Fatalf("C conversation incomplete after A completion: %v", conversationTexts(viewSnapshot(t, harness.components.Session.Snapshot).Conversation))
 	}
 }
 
@@ -503,7 +503,7 @@ func TestBackgroundCompletionWhileSwitchingToC(t *testing.T) {
 // "请求被队列/锁挡住"与"请求在传输层丢了"。
 func dumpBackgroundTurnStall(t *testing.T, harness fullChainHarness, reason string) {
 	t.Helper()
-	snapshot := harness.components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 	t.Logf("%s: session=%s chat=%+v view=%+v",
 		reason, snapshot.Session.ID, snapshot.Chat, snapshot.Session)
 	_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)

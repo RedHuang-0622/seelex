@@ -83,7 +83,7 @@ func (harness *projectSwitchHarness) enterProjectA(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSessionIdle(t, harness.service)
-	harness.sessionA = harness.service.components.frontendSnapshot.Snapshot().Session.ID
+	harness.sessionA = viewSnapshot(t, harness.service.components.frontendSnapshot).Session.ID
 	if harness.sessionA == "" {
 		t.Fatal("会话 A 未物化")
 	}
@@ -101,7 +101,7 @@ func (harness *projectSwitchHarness) switchToProjectB(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSessionIdle(t, harness.service)
-	harness.sessionB = harness.service.components.frontendSnapshot.Snapshot().Session.ID
+	harness.sessionB = viewSnapshot(t, harness.service.components.frontendSnapshot).Session.ID
 	if harness.sessionB == "" || harness.sessionB == harness.sessionA {
 		t.Fatalf("项目切换应新建独立会话（否则这条用例没有判别力）：A=%q B=%q",
 			harness.sessionA, harness.sessionB)
@@ -298,7 +298,7 @@ func TestProjectSwitchWithoutFreshSessionKeepsOwnRows(t *testing.T) {
 	if err := harness.service.components.workspace.BindWorkspace("project-a"); err != nil {
 		t.Fatal(err)
 	}
-	if got := harness.service.components.frontendSnapshot.Snapshot().Session.ID; got != harness.sessionA {
+	if got := viewSnapshot(t, harness.service.components.frontendSnapshot).Session.ID; got != harness.sessionA {
 		t.Fatalf("重复绑定同一项目不应新建会话：会话 = %q, want %q", got, harness.sessionA)
 	}
 	block := harness.service.components.workTableRuntime.TraceBlockFor(harness.sessionA)

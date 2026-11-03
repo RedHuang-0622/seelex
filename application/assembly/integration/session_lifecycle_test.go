@@ -137,7 +137,7 @@ func TestHotAttachNoReplay(t *testing.T) {
 		t.Fatalf("hot attach replayed history: before=%d after=%d",
 			len(historyBefore), len(historyAfter))
 	}
-	if snap := service.components.frontendSnapshot.Snapshot(); snap.Session.ID != aID {
+	if snap := viewSnapshot(t, service.components.frontendSnapshot); snap.Session.ID != aID {
 		t.Fatalf("active = %q, want %q", snap.Session.ID, aID)
 	}
 }
@@ -184,9 +184,9 @@ func TestUnloadReleasesScope(t *testing.T) {
 	if err := service.components.sessionResume.Resume(sessionID); err != nil {
 		t.Fatalf("reopen after unload: %v", err)
 	}
-	if !containsMessageContent(service.components.frontendSnapshot.Snapshot().Conversation, "persisted content") {
+	if !containsMessageContent(viewSnapshot(t, service.components.frontendSnapshot).Conversation, "persisted content") {
 		t.Fatalf("reopened conversation lost persisted content: %v",
-			conversationTextsForTest(service.components.frontendSnapshot.Snapshot().Conversation))
+			conversationTextsForTest(viewSnapshot(t, service.components.frontendSnapshot).Conversation))
 	}
 }
 
@@ -208,7 +208,7 @@ func TestUnloadRejectsRunningSession(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("chat did not start")
 	}
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if err := service.components.sessionLifecycle.Unload(sessionID); !errors.Is(err, assembly.ErrChatRunning) {
 		close(engine.release)
 		t.Fatalf("unload while running = %v, want assembly.ErrChatRunning", err)

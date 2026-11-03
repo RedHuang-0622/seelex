@@ -312,7 +312,7 @@ func TestHotAttachBackgroundToolRoundKeepsToolBeforeFinalLLM(t *testing.T) {
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 			t.Fatalf("idle after %q: %v", text, err)
 		}
-		return harness.components.Session.Snapshot.Snapshot().Session.ID
+		return viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	}
 	sessionA := submitAndIdle("seed A")
 	sessionB, err := harness.components.Session.Fork.ForkLatest(sessionA)
@@ -345,7 +345,7 @@ func TestHotAttachBackgroundToolRoundKeepsToolBeforeFinalLLM(t *testing.T) {
 	if err := harness.components.Session.Resume.Resume(sessionA); err != nil {
 		t.Fatalf("resume A while B running: %v", err)
 	}
-	if snap := harness.components.Session.Snapshot.Snapshot(); snap.Session.ID != sessionA {
+	if snap := viewSnapshot(t, harness.components.Session.Snapshot); snap.Session.ID != sessionA {
 		t.Fatalf("view = %q, want A", snap.Session.ID)
 	}
 
@@ -365,7 +365,7 @@ func TestHotAttachBackgroundToolRoundKeepsToolBeforeFinalLLM(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if snap := harness.components.Session.Snapshot.Snapshot(); snap.Session.ID != sessionA {
+	if snap := viewSnapshot(t, harness.components.Session.Snapshot); snap.Session.ID != sessionA {
 		t.Fatalf("view drifted while B finished: %q, want A", snap.Session.ID)
 	}
 
@@ -379,10 +379,10 @@ func TestHotAttachBackgroundToolRoundKeepsToolBeforeFinalLLM(t *testing.T) {
 	if err := harness.components.Session.Resume.Resume(sessionB); err != nil {
 		t.Fatalf("resume B after background completion: %v", err)
 	}
-	if snap := harness.components.Session.Snapshot.Snapshot(); snap.Session.ID != sessionB {
+	if snap := viewSnapshot(t, harness.components.Session.Snapshot); snap.Session.ID != sessionB {
 		t.Fatalf("view = %q, want B", snap.Session.ID)
 	}
-	hotConversation := harness.components.Session.Snapshot.Snapshot().Conversation
+	hotConversation := viewSnapshot(t, harness.components.Session.Snapshot).Conversation
 	hotIssue := toolOrderIssue(hotConversation)
 	t.Logf("B hot conversation order:\n%s", formatConversation(hotConversation))
 
@@ -393,7 +393,7 @@ func TestHotAttachBackgroundToolRoundKeepsToolBeforeFinalLLM(t *testing.T) {
 	if err := harness.components.Session.Resume.Resume(sessionB); err != nil {
 		t.Fatalf("cold resume B: %v", err)
 	}
-	coldConversation := harness.components.Session.Snapshot.Snapshot().Conversation
+	coldConversation := viewSnapshot(t, harness.components.Session.Snapshot).Conversation
 	coldIssue := toolOrderIssue(coldConversation)
 	t.Logf("B cold conversation order:\n%s", formatConversation(coldConversation))
 

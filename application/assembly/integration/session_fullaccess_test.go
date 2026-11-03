@@ -16,7 +16,7 @@ import (
 func TestFullAccessOwnershipPerSession(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
 	runtime := service.Deps.Runtime.(*fakeRuntime)
-	sessionA := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	service.components.policyApplication.SetFullAccess(true)
 	if unit := service.sessions.Unit(sessionA); unit == nil {
@@ -37,7 +37,7 @@ func TestFullAccessOwnershipPerSession(t *testing.T) {
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if unit := service.sessions.Unit(draftID); unit == nil {
 		t.Fatal("draft unit missing")
 	} else if _, ok := unit.FullAccessMode(); ok {
@@ -88,13 +88,13 @@ func TestFullAccessOwnershipPerSession(t *testing.T) {
 // 会话的开关。
 func TestFullAccessProjectionPerSession(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
-	sessionA := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionA := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	service.components.policyApplication.SetFullAccess(true)
 
 	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
 		t.Fatalf("BeginNewSession: %v", err)
 	}
-	draftID := service.components.frontendSnapshot.Snapshot().Session.ID
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 
 	projectionA := service.components.view.CollectRuntimeProjectionFor(context.Background(), sessionA)
 	if !projectionA.Runtime.FullAccess {

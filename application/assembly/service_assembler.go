@@ -594,7 +594,7 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 			return applicationpolicy.Get().AsyncExec.TriggerConversation
 		},
 		RuntimeSnapshot: func() model.RuntimeState {
-			return service.components.frontendSnapshot.Snapshot().Runtime
+			return viewSnapshot(service.components.frontendSnapshot).Runtime
 		},
 		Continuation: service.continuationGate(),
 	})

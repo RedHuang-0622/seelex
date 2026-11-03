@@ -97,7 +97,7 @@ func TestSessionChainSmokeAndMetricsNew(t *testing.T) {
 	}
 	harnessFirst := newFullChainHarness(t, restartAccounts, restartStore, 10*time.Second)
 	runSettledRounds(t, ctx, harnessFirst.components, settledRounds)
-	sessionID := harnessFirst.components.Session.Snapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, harnessFirst.components.Session.Snapshot).Session.ID
 	if sessionID == "" {
 		t.Fatal("session did not materialize")
 	}
@@ -113,7 +113,7 @@ func TestSessionChainSmokeAndMetricsNew(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(8 * time.Second)
 		for {
-			snap := components.Session.Snapshot.Snapshot()
+			snap := viewSnapshot(t, components.Session.Snapshot)
 			if snap.Session.ID == sid && snap.Session.Status != application.SessionStatusRestoring &&
 				strings.Contains(conversationText(snap.Conversation), fmt.Sprintf("round-%02d", settledRounds-1)) {
 				return

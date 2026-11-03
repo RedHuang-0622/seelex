@@ -18,7 +18,7 @@ import (
 
 func enqueueRawQueuedInput(t *testing.T, service *legacyTestService, text string) {
 	t.Helper()
-	unit := service.sessionUnitLocked(service.components.frontendSnapshot.Snapshot().Session.ID)
+	unit := service.sessionUnitLocked(viewSnapshot(t, service.components.frontendSnapshot).Session.ID)
 	if unit == nil {
 		t.Fatal("session unit missing")
 	}
@@ -38,7 +38,7 @@ func TestQueueEditIndexSpaceMatchesProjection(t *testing.T) {
 		t.Fatalf("Submit(fourth): %v", err)
 	}
 
-	chat := service.components.frontendSnapshot.Snapshot().Chat
+	chat := viewSnapshot(t, service.components.frontendSnapshot).Chat
 	want := []string{"second", "control", "fourth"}
 	if len(chat.InputQueue) != len(want) {
 		t.Fatalf("投影长度 = %d (%v), want %d (%v)：投影下标空间必须与队列下标空间逐项对齐",
@@ -62,7 +62,7 @@ func TestQueueEditIndexSpaceMatchesProjection(t *testing.T) {
 	if text != "control" {
 		t.Fatalf("撤回第 1 行得到 %q, want %q（下标空间错位）", text, "control")
 	}
-	chat = service.components.frontendSnapshot.Snapshot().Chat
+	chat = viewSnapshot(t, service.components.frontendSnapshot).Chat
 	if len(chat.InputQueue) != 2 || chat.InputQueue[0] != "second" || chat.InputQueue[1] != "fourth" {
 		t.Fatalf("撤回后投影 = %v, want [second fourth]", chat.InputQueue)
 	}
@@ -79,7 +79,7 @@ func TestReorderQueuedInputFollowsProjectionIndex(t *testing.T) {
 	if err := service.components.conversationQueue.ReorderQueuedInput("", 0, 1); err != nil {
 		t.Fatalf("ReorderQueuedInput(0,1): %v", err)
 	}
-	chat := service.components.frontendSnapshot.Snapshot().Chat
+	chat := viewSnapshot(t, service.components.frontendSnapshot).Chat
 	if len(chat.InputQueue) != 2 || chat.InputQueue[0] != "control" || chat.InputQueue[1] != "second" {
 		t.Fatalf("投影 = %v, want [control second]：调换必须作用在用户看到的那一行", chat.InputQueue)
 	}
@@ -111,7 +111,7 @@ func TestReorderQueuedInputReordersVisibleQueue(t *testing.T) {
 	service, _ := startBlockingChat(t)
 	enqueueQueuedInputs(t, service, "second", "third", "fourth")
 
-	before := service.components.frontendSnapshot.Snapshot().Chat
+	before := viewSnapshot(t, service.components.frontendSnapshot).Chat
 	if got := before.InputQueue; len(got) != 3 || got[0] != "second" || got[2] != "fourth" {
 		t.Fatalf("queued order before reorder = %v", got)
 	}
@@ -120,7 +120,7 @@ func TestReorderQueuedInputReordersVisibleQueue(t *testing.T) {
 	if err := service.components.conversationQueue.ReorderQueuedInput("", 0, 2); err != nil {
 		t.Fatalf("ReorderQueuedInput(0,2): %v", err)
 	}
-	after := service.components.frontendSnapshot.Snapshot().Chat
+	after := viewSnapshot(t, service.components.frontendSnapshot).Chat
 	want := []string{"third", "fourth", "second"}
 	if len(after.InputQueue) != len(want) {
 		t.Fatalf("queued order after reorder = %v, want %v", after.InputQueue, want)
@@ -181,7 +181,7 @@ func TestRecallQueuedInputPopsEntryAndReturnsText(t *testing.T) {
 	if text != "third" {
 		t.Fatalf("recalled text = %q, want third", text)
 	}
-	chat := service.components.frontendSnapshot.Snapshot().Chat
+	chat := viewSnapshot(t, service.components.frontendSnapshot).Chat
 	if len(chat.InputQueue) != 1 || chat.InputQueue[0] != "second" || chat.QueuedCount != 1 {
 		t.Fatalf("queue after recall = %v (count %d), want [second] (1)", chat.InputQueue, chat.QueuedCount)
 	}
@@ -194,7 +194,7 @@ func TestRecallQueuedInputPopsEntryAndReturnsText(t *testing.T) {
 	if err != nil || left != "second" {
 		t.Fatalf("second recall = %q/%v, want second/nil", left, err)
 	}
-	chat = service.components.frontendSnapshot.Snapshot().Chat
+	chat = viewSnapshot(t, service.components.frontendSnapshot).Chat
 	if len(chat.InputQueue) != 0 || chat.QueuedCount != 0 {
 		t.Fatalf("queue after draining = %v (count %d), want empty", chat.InputQueue, chat.QueuedCount)
 	}
@@ -220,7 +220,7 @@ func TestQueueEditErrorSemantics(t *testing.T) {
 	if text, err := service.components.conversationQueue.RecallQueuedInput("", 0); err != nil || text != "second" {
 		t.Fatalf("drain queue = %q/%v, want second/nil", text, err)
 	}
-	service.components.lifecycleApplication.CancelChat("")
+	_, _ = service.components.lifecycleApplication.CancelChat("")
 	waitForSnapshot(t, service, func(snapshot model.Snapshot) bool { return !snapshot.Chat.Running })
 	if err := service.components.conversationQueue.ReorderQueuedInput("", 0, 0); !errors.Is(err, assembly.ErrQueueNotRunning) {
 		t.Fatalf("reorder while idle = %v, want assembly.ErrQueueNotRunning", err)
@@ -279,7 +279,7 @@ func TestConcurrentRecallQueuedInput(t *testing.T) {
 	if succeed != 3 || rejected != 5 {
 		t.Fatalf("concurrent recall = %d succeeded / %d rejected, want 3/5", succeed, rejected)
 	}
-	chat := service.components.frontendSnapshot.Snapshot().Chat
+	chat := viewSnapshot(t, service.components.frontendSnapshot).Chat
 	if len(chat.InputQueue) != 0 || chat.QueuedCount != 0 {
 		t.Fatalf("queue after concurrent recall = %v (count %d), want empty", chat.InputQueue, chat.QueuedCount)
 	}

@@ -19,7 +19,7 @@ func TestFrontendSnapshotEmptyConversationMarshalsAsArray(t *testing.T) {
 		Session:         protocol.SessionState{ID: "draft", Draft: true},
 	}
 	coordinator := NewCoordinator(Deps{Core: core, Units: units})
-	snapshot := NewSnapshotApplication(coordinator, SnapshotDeps{
+	snapshot, snapshotErr := NewSnapshotApplication(coordinator, SnapshotDeps{
 		// Production annotation copies through append([]Message(nil), ...), which
 		// collapses an already-empty slice back to nil. The frontend snapshot must
 		// restore the required wire shape after every enrichment stage.
@@ -27,6 +27,9 @@ func TestFrontendSnapshotEmptyConversationMarshalsAsArray(t *testing.T) {
 			return append([]protocol.Message(nil), messages...)
 		},
 	}).Snapshot()
+	if snapshotErr != nil {
+		t.Fatalf("Snapshot() error = %v", snapshotErr)
+	}
 
 	encoded, err := json.Marshal(snapshot)
 	if err != nil {
@@ -55,7 +58,7 @@ func TestFrontendSnapshotProjectsDraftRowsAndHostEnrichment(t *testing.T) {
 		}},
 	}
 	coordinator := NewCoordinator(Deps{Core: core, Units: units})
-	snapshot := NewSnapshotApplication(coordinator, SnapshotDeps{
+	snapshot, snapshotErr := NewSnapshotApplication(coordinator, SnapshotDeps{
 		Status: func(string) protocol.SessionStatus { return protocol.SessionStatusRunning },
 		DraftRow: func() *protocol.SessionInfo {
 			return &protocol.SessionInfo{ID: "draft", Name: "draft", Status: protocol.SessionStatusDraft}
@@ -81,6 +84,9 @@ func TestFrontendSnapshotProjectsDraftRowsAndHostEnrichment(t *testing.T) {
 			return rows
 		},
 	}).Snapshot()
+	if snapshotErr != nil {
+		t.Fatalf("Snapshot() error = %v", snapshotErr)
+	}
 
 	if snapshot.Revision != 7 || snapshot.Session.Status != protocol.SessionStatusRunning {
 		t.Fatalf("snapshot = %#v", snapshot)

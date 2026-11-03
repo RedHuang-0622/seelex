@@ -57,9 +57,9 @@ type fakeTurn struct {
 	idleGate  chan struct{}
 }
 
-func (fake *fakeTurn) CancelChat(requestID string) bool {
+func (fake *fakeTurn) CancelChat(requestID string) (bool, error) {
 	fake.cancelled = requestID
-	return true
+	return true, nil
 }
 
 func (fake *fakeTurn) WaitForIdle(ctx context.Context) error {
@@ -85,7 +85,7 @@ func (fake *fakeEvents) Subscribe(buffer int) application.Subscription {
 // fakeSnapshot 是 ViewSnapshot 端口（goal.* 分派用它解析「当前视图会话」）。
 type fakeSnapshot struct{ snap application.Snapshot }
 
-func (fake *fakeSnapshot) Snapshot() application.Snapshot { return fake.snap }
+func (fake *fakeSnapshot) Snapshot() (application.Snapshot, error) { return fake.snap, nil }
 
 // fakeHistoryPager 是 HistoryPager 端口（owner：application/history）。
 type fakeHistoryPager struct {
@@ -135,7 +135,7 @@ func (fake *fakeCatalog) WaitCatalogRefresh(ctx context.Context) error {
 // fakePerf 是 PerfReader 端口（owner：application/observability）。
 type fakePerf struct{ stats application.PerfStats }
 
-func (fake *fakePerf) PerfStats() application.PerfStats { return fake.stats }
+func (fake *fakePerf) PerfStats() (application.PerfStats, error) { return fake.stats, nil }
 
 // fakePolicy 是 PermissionTierSwitcher 端口（owner：application/policy 的开关面）。
 type fakePolicy struct{ selectedTier string }

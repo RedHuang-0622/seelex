@@ -48,7 +48,7 @@ func TestLoadMoreHistoryReadsOutsideSharedWriteLock(t *testing.T) {
 
 	snapshotDone := make(chan struct{})
 	go func() {
-		service.components.frontendSnapshot.Snapshot()
+		viewSnapshot(t, service.components.frontendSnapshot)
 		close(snapshotDone)
 	}()
 	select {

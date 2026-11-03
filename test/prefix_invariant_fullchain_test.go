@@ -199,7 +199,8 @@ func TestFullChainPrefixInvariantAcrossTurns(t *testing.T) {
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 			t.Fatalf("turn did not become idle: %v", err)
 		}
-		if snapshot := harness.components.Session.Snapshot.Snapshot(); snapshot.Chat.Error != "" {
+		loopSnapshot := viewSnapshot(t, harness.components.Session.Snapshot)
+		if snapshot := loopSnapshot; snapshot.Chat.Error != "" {
 			t.Fatalf("turn failed: %s", snapshot.Chat.Error)
 		}
 	}
@@ -346,7 +347,8 @@ func TestFullChainPrefixInvariantToolErrorAcrossTurns(t *testing.T) {
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 			t.Fatalf("turn did not become idle: %v", err)
 		}
-		if snapshot := harness.components.Session.Snapshot.Snapshot(); snapshot.Chat.Error != "" {
+		loopSnapshot := viewSnapshot(t, harness.components.Session.Snapshot)
+		if snapshot := loopSnapshot; snapshot.Chat.Error != "" {
 			t.Fatalf("turn failed: %s", snapshot.Chat.Error)
 		}
 	}
@@ -404,7 +406,8 @@ func TestFullChainPrefixInvariantOversizedToolResultAcrossTurns(t *testing.T) {
 		if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 			t.Fatalf("turn did not become idle: %v", err)
 		}
-		if snapshot := harness.components.Session.Snapshot.Snapshot(); snapshot.Chat.Error != "" {
+		loopSnapshot := viewSnapshot(t, harness.components.Session.Snapshot)
+		if snapshot := loopSnapshot; snapshot.Chat.Error != "" {
 			t.Fatalf("turn failed: %s", snapshot.Chat.Error)
 		}
 	}

@@ -195,9 +195,9 @@ func (server *Server) dispatch(method string, args []json.RawMessage) (any, erro
 
 	switch method {
 	case "Snapshot":
-		return server.deps.Snapshot.Snapshot(), nil
+		return server.deps.Snapshot.Snapshot()
 	case "PerfStats":
-		return server.deps.Perf.PerfStats(), nil
+		return server.deps.Perf.PerfStats()
 	case "ToolRecordBoard":
 		return server.deps.ToolRecords.Board(), nil
 	case "SetToolRecordEnabled":
@@ -235,7 +235,7 @@ func (server *Server) dispatch(method string, args []json.RawMessage) (any, erro
 		if err != nil {
 			return nil, err
 		}
-		return server.deps.Turn.CancelChat(requestID), nil
+		return server.deps.Turn.CancelChat(requestID)
 	case "LoadMoreHistory":
 		limit, err := intArg(0, "limit")
 		if err != nil {
@@ -265,7 +265,9 @@ func (server *Server) dispatch(method string, args []json.RawMessage) (any, erro
 		}
 		return nil, server.deps.Workspace.BindWorkspace(workspaceID)
 	case "UnbindWorkspace":
-		server.deps.Workspace.UnbindWorkspace()
+		if err := server.deps.Workspace.UnbindWorkspace(); err != nil {
+			return nil, err
+		}
 		return map[string]any{"ok": true}, nil
 	case "WaitIdle":
 		// 异步冒烟驱动在 Submit 后等待全部已接受 chat 收敛（0/缺参回退
@@ -469,7 +471,11 @@ func (server *Server) dispatchSchedule(method string, args []json.RawMessage) (a
 // dispatchGoal 把 goal.<method> 透传到 goal owner（当前视图会话）。
 func (server *Server) dispatchGoal(method string, args []json.RawMessage) (any, error) {
 	goal := server.deps.Goal
-	sessionID := server.deps.Snapshot.Snapshot().Session.ID
+	snapshot, err := server.deps.Snapshot.Snapshot()
+	if err != nil {
+		return nil, fmt.Errorf("goal.%s 读取视图会话失败: %w", method, err)
+	}
+	sessionID := snapshot.Session.ID
 	ctx := context.Background()
 	decodeArg := func(destination any) error {
 		if len(args) == 0 {

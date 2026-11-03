@@ -3,6 +3,7 @@
 package input
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -69,19 +70,35 @@ func SigilOf(value string) string {
 
 // Suggestions combines candidates from the domain directories, filters by the
 // typed prefix and applies the stable command → skill → plugin order.
-func (application *Application) Suggestions(value string) []Suggestion {
+//
+// 返回 error（D21）：补全目录（命令 / Skill / 插件）是装配交进来的函数值，缺一个
+// 今天就是**调用即 panic**；信号量前缀打下去就把输入框打崩，是最坏的失败形态。
+// 现在缺目录 = 一条可上报的失败，前端只需说"补全不可用"，输入框照常能打字。
+func (application *Application) Suggestions(value string) ([]Suggestion, error) {
+	if application == nil {
+		return nil, errors.New("input: suggestion application is not wired")
+	}
 	trigger, prefix, ok := Parse(value)
 	if !ok || strings.Contains(prefix, " ") {
-		return nil
+		return nil, nil
 	}
 	all := make([]Suggestion, 0)
 	switch trigger {
 	case SigilCommand:
+		if application.deps.CommandSuggestions == nil || application.deps.SkillSuggestions == nil {
+			return nil, errors.New("input: command/skill suggestion directory is not wired")
+		}
 		all = append(all, application.deps.CommandSuggestions()...)
 		all = append(all, application.deps.SkillSuggestions()...)
 	case SigilPlugin:
+		if application.deps.PluginSuggestions == nil {
+			return nil, errors.New("input: plugin suggestion directory is not wired")
+		}
 		all = append(all, application.deps.PluginSuggestions()...)
 	case SigilSkill:
+		if application.deps.SkillSuggestions == nil {
+			return nil, errors.New("input: skill suggestion directory is not wired")
+		}
 		all = append(all, application.deps.SkillSuggestions()...)
 	}
 	lower := strings.ToLower(prefix)
@@ -102,7 +119,7 @@ func (application *Application) Suggestions(value string) []Suggestion {
 		}
 		return filtered[i].Text < filtered[j].Text
 	})
-	return append([]Suggestion(nil), filtered...)
+	return append([]Suggestion(nil), filtered...), nil
 }
 
 // SigilMigrationHint explains the correct sigil when a name exists in another

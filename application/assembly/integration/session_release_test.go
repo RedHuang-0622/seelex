@@ -154,7 +154,7 @@ func TestPointViewAtRestoringShellKeepsTargetUnitContent(t *testing.T) {
 
 	service.components.sessionHistoryRuntime.PointViewAtRestoringShell("sess-target")
 
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.Session.ID != "sess-target" {
 		t.Fatalf("视图未归位：%q，want sess-target", snapshot.Session.ID)
 	}
@@ -182,7 +182,7 @@ func TestPointViewAtRestoringShellIgnoresSettledTarget(t *testing.T) {
 
 	service.components.sessionHistoryRuntime.PointViewAtRestoringShell("sess-settled")
 
-	if snapshot := service.components.frontendSnapshot.Snapshot(); snapshot.Session.ID != "sess-view" {
+	if snapshot := viewSnapshot(t, service.components.frontendSnapshot); snapshot.Session.ID != "sess-view" {
 		t.Fatalf("视图被改成 %q，want sess-view（restoring 已清，不该动视图）", snapshot.Session.ID)
 	}
 }
@@ -397,7 +397,7 @@ func TestDeleteViewSessionSwitchesViewToFreshDraft(t *testing.T) {
 	if unit := service.sessions.Unit("sess-view"); unit != nil {
 		t.Fatal("删除后会话单元仍在内存")
 	}
-	viewID := service.components.frontendSnapshot.Snapshot().Session.ID
+	viewID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	if viewID == "sess-view" {
 		t.Fatalf("视图仍指着已删除的会话：%q", viewID)
 	}

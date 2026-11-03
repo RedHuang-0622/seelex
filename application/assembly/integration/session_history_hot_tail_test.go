@@ -69,12 +69,12 @@ func TestLoadLatestHistoryKeepsInFlightTail(t *testing.T) {
 	service, store := openLongSession(t, 6, 20)
 	inFlight := beginInFlightTurn(t, service, store, 4)
 	tail := append(wantRange(18, 2), inFlight...)
-	assertVisibleWindow(t, "在飞窗口基线", service.components.frontendSnapshot.Snapshot(), 18, tail, 24)
+	assertVisibleWindow(t, "在飞窗口基线", viewSnapshot(t, service.components.frontendSnapshot), 18, tail, 24)
 
 	if err := service.components.conversationHistoryQuery.LoadLatestHistory(); err != nil {
 		t.Fatalf("load latest history: %v", err)
 	}
-	assertVisibleWindow(t, "回到最新不得丢掉未落盘尾部", service.components.frontendSnapshot.Snapshot(), 18, tail, 24)
+	assertVisibleWindow(t, "回到最新不得丢掉未落盘尾部", viewSnapshot(t, service.components.frontendSnapshot), 18, tail, 24)
 }
 
 // TestColdPageReadDoesNotRegressVisibleTotal 红灯 2（缺陷 2）：「加载更早」滑走
@@ -89,7 +89,7 @@ func TestColdPageReadDoesNotRegressVisibleTotal(t *testing.T) {
 	if err := service.components.conversationHistoryQuery.LoadMoreHistory(0); err != nil {
 		t.Fatalf("load more history: %v", err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	assertVisibleWindow(t, "加载更早一页", snapshot, 12, wantRange(12, 6), 24)
 	if below := snapshot.TotalMessages - (snapshot.HistoryOffset + len(visibleContents(snapshot))); below != 6 {
 		t.Fatalf("窗口下方仍有 %d 行未可见，want 6（已发布未入窗 2 行 + 在飞 4 行）", below)
@@ -110,14 +110,14 @@ func TestToolResultAfterPagingDoesNotPunchHole(t *testing.T) {
 		t.Fatalf("load more history (half page): %v", err)
 	}
 	halfPage := append(wantRange(15, 5), inFlight[:1]...)
-	assertVisibleWindow(t, "跨发布点的半页窗口", service.components.frontendSnapshot.Snapshot(), 15, halfPage, 24)
+	assertVisibleWindow(t, "跨发布点的半页窗口", viewSnapshot(t, service.components.frontendSnapshot), 15, halfPage, 24)
 
 	store.appendDurable("tool_result", "tool-result")
 	service.ViewMu.Lock()
 	service.components.view.AppendMessageLocked("tool_result", "tool-result", nil)
 	service.ViewMu.Unlock()
 
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	assertVisibleWindow(t, "翻页后的新行只推进总数", snapshot, 15, halfPage, 25)
 	for _, content := range visibleContents(snapshot) {
 		if content == "tool-result" {
@@ -140,12 +140,12 @@ func TestLoadLatestHistorySplicesStraddlingHotTail(t *testing.T) {
 		t.Fatalf("load more history (half page): %v", err)
 	}
 	halfPage := append(wantRange(15, 5), inFlight[:1]...)
-	assertVisibleWindow(t, "跨发布点的半页窗口", service.components.frontendSnapshot.Snapshot(), 15, halfPage, 24)
+	assertVisibleWindow(t, "跨发布点的半页窗口", viewSnapshot(t, service.components.frontendSnapshot), 15, halfPage, 24)
 
 	if err := service.components.conversationHistoryQuery.LoadLatestHistory(); err != nil {
 		t.Fatalf("load latest history: %v", err)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	// 冷读到发布点 20 为止，内存能把右界再往前带到 21：窗口 = [15,21)。
 	assertVisibleWindow(t, "回到最新拼回在飞尾部", snapshot, 15, halfPage, 24)
 	if below := snapshot.TotalMessages - (snapshot.HistoryOffset + len(visibleContents(snapshot))); below != 3 {
@@ -172,5 +172,5 @@ func TestInFlightTailReturnsAfterCommit(t *testing.T) {
 		t.Fatalf("load latest history after commit: %v", err)
 	}
 	tail := append(wantRange(18, 2), inFlight...)
-	assertVisibleWindow(t, "落盘后回到最新", service.components.frontendSnapshot.Snapshot(), 18, tail, 24)
+	assertVisibleWindow(t, "落盘后回到最新", viewSnapshot(t, service.components.frontendSnapshot), 18, tail, 24)
 }

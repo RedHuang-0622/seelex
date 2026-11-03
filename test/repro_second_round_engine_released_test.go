@@ -176,7 +176,7 @@ func TestSecondRoundStartsAfterSessionEngineReleased(t *testing.T) {
 	defer cancel()
 
 	submitAndWait(t, harness, ctx, "round one")
-	sessionID := harness.components.Session.Snapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, harness.components.Session.Snapshot).Session.ID
 	if sessionID == "" {
 		t.Fatal("first round produced no session")
 	}
@@ -185,11 +185,11 @@ func TestSecondRoundStartsAfterSessionEngineReleased(t *testing.T) {
 	}
 	before := provider.count()
 	submitAndWait(t, harness, ctx, "round two")
-	t.Logf("A: provider requests %d -> %d, chat.error=%q", before, provider.count(), harness.components.Session.Snapshot.Snapshot().Chat.Error)
+	t.Logf("A: provider requests %d -> %d, chat.error=%q", before, provider.count(), viewSnapshot(t, harness.components.Session.Snapshot).Chat.Error)
 	if provider.count() == before {
-		t.Fatalf("RED(A): 第二轮没有发出 LLM 请求；错误=%v", errorMessages(harness.components.Session.Snapshot.Snapshot().Conversation))
+		t.Fatalf("RED(A): 第二轮没有发出 LLM 请求；错误=%v", errorMessages(viewSnapshot(t, harness.components.Session.Snapshot).Conversation))
 	}
-	if errors := errorMessages(harness.components.Session.Snapshot.Snapshot().Conversation); len(errors) > 0 {
+	if errors := errorMessages(viewSnapshot(t, harness.components.Session.Snapshot).Conversation); len(errors) > 0 {
 		t.Fatalf("RED(A): 第二轮出现可见错误：%v", errors)
 	}
 }
@@ -209,15 +209,15 @@ func TestSecondRoundStartsAfterTerminalDecisionTool(t *testing.T) {
 	defer cancel()
 
 	submitAndWait(t, harness, ctx, "round one")
-	t.Logf("B: round 1 tool results=%v errors=%v", toolResultTexts(harness.components.Session.Snapshot.Snapshot().Conversation), errorMessages(harness.components.Session.Snapshot.Snapshot().Conversation))
+	t.Logf("B: round 1 tool results=%v errors=%v", toolResultTexts(viewSnapshot(t, harness.components.Session.Snapshot).Conversation), errorMessages(viewSnapshot(t, harness.components.Session.Snapshot).Conversation))
 	before := provider.count()
 	submitAndWait(t, harness, ctx, "A")
-	t.Logf("B: provider requests %d -> %d, chat.error=%q", before, provider.count(), harness.components.Session.Snapshot.Snapshot().Chat.Error)
-	t.Logf("B: conversation errors=%v", errorMessages(harness.components.Session.Snapshot.Snapshot().Conversation))
+	t.Logf("B: provider requests %d -> %d, chat.error=%q", before, provider.count(), viewSnapshot(t, harness.components.Session.Snapshot).Chat.Error)
+	t.Logf("B: conversation errors=%v", errorMessages(viewSnapshot(t, harness.components.Session.Snapshot).Conversation))
 	if provider.count() == before {
-		t.Fatalf("RED(B): 第二轮没有发出 LLM 请求；错误=%v", errorMessages(harness.components.Session.Snapshot.Snapshot().Conversation))
+		t.Fatalf("RED(B): 第二轮没有发出 LLM 请求；错误=%v", errorMessages(viewSnapshot(t, harness.components.Session.Snapshot).Conversation))
 	}
-	if errors := errorMessages(harness.components.Session.Snapshot.Snapshot().Conversation); len(errors) > 0 {
+	if errors := errorMessages(viewSnapshot(t, harness.components.Session.Snapshot).Conversation); len(errors) > 0 {
 		t.Fatalf("RED(B): 第二轮出现可见错误：%v", errors)
 	}
 }

@@ -28,10 +28,18 @@ import (
 // `BeginGracefulShutdown`/`CancelAllChats` = `board.shutdown`（boardunit 收口）；
 // `AnyChatRunning` / `WaitForIdle` 读的是**本进程**的视图状态，不过界。
 type TurnControl interface {
+	// BeginGracefulShutdown 是纯状态位写（置 draining）——本进程的视图态，没有可
+	// 失败的动作，因此不返回 error（D21）。
 	BeginGracefulShutdown()
+	// AnyChatRunning 读本进程的会话单元状态（纯内存读），不返回 error（D21）。
 	AnyChatRunning() bool
+	// CancelAllChats 遍历已登记的 cancel 闭包逐个调用（纯内存动作，单个闭包无法
+	// 失败），不返回 error（D21）；要"知道有没有停掉东西"请用 CancelChat。
 	CancelAllChats()
-	CancelChat(requestID string) bool
+	// CancelChat 是 `turn.off`：停掉当前视图会话的运行中回合。它在 split 形态下真的
+	// 会失败（板子不可达 / 回执 accepted=false），mono 形态下也有"没有可停的回合"，
+	// 所以带 error（D21）；bool 仍是"这一次真的停掉了回合"。
+	CancelChat(requestID string) (bool, error)
 	WaitForIdle(ctx context.Context) error
 }
 

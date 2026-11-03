@@ -25,7 +25,7 @@ func TestSnapshotNeverSerializesSystemPrompt(t *testing.T) {
 	service.components.view.ApplyRuntimeProjectionLocked(projection)
 	service.ViewMu.Unlock()
 
-	payload, err := json.Marshal(service.components.frontendSnapshot.Snapshot())
+	payload, err := json.Marshal(viewSnapshot(t, service.components.frontendSnapshot))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestToolEventsUpdateSnapshot(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
 	service.components.conversationTurn.projection.Start(context.Background(), "read", "read-1", `{"path":"a"}`)
 	completeToolForTest(service, "read", "read-1", "ok", nil, time.Second)
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	found := false
 	for _, message := range snapshot.Conversation {
 		if message.Tool != nil && message.Tool.ID == "read-1" && message.Tool.Status == dto.ToolEventSuccess {
@@ -122,7 +122,7 @@ func TestToolCompletionDoesNotReenterServiceLockForGoalSkillVisibility(t *testin
 	case <-time.After(time.Second):
 		t.Fatal("tool completion deadlocked while refreshing goal-skill visibility")
 	}
-	if visible := service.components.frontendSnapshot.Snapshot().Runtime.VisibleTools; len(visible) != 1 || visible[0].Name != "plan_load" {
+	if visible := viewSnapshot(t, service.components.frontendSnapshot).Runtime.VisibleTools; len(visible) != 1 || visible[0].Name != "plan_load" {
 		t.Fatalf("visible tools = %#v, want goal-skill policy result", visible)
 	}
 }

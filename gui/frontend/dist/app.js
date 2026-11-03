@@ -624,7 +624,13 @@ const trajectoryView = createTrajectoryView(elements.trajectory, {
 // 不再落 DOM——数据照采，改从 window.__seelexPerf 取（控制台里 :badge 仍在）。
 const perfHooks = createPerfHooks({
   getStats: async () => {
-    try { return await invoke("PerfStats"); } catch { return null; }
+    try { return await invoke("PerfStats"); }
+    catch (error) {
+      // D21：PerfStats 现在会 reject（装配缺席时它在锁里 panic 之前的样子是"卡住"）。
+      // 轮询每 10s 一次，不弹 toast 刷屏；但控制台留一行原因——"徽标一直不动"从此有据可查。
+      console.warn("性能读数不可用：", error?.message || error);
+      return null;
+    }
   },
   onError: showToast
 });
@@ -3758,8 +3764,10 @@ async function refreshGoalInFlight(view, governance) {
   try {
     const snapshot = await invoke("Snapshot");
     renderGoal(snapshot);
-  } catch {
-    // 拉取失败只放弃这一次补渲染：下一次 tick 会重试，不动已有面板内容。
+  } catch (error) {
+    // D21：快照可能 reject。这一轮不重绘（读到的是坏数据，画上去比不画更糟），
+    // 等下一 tick 重试；但原因要留痕，不许静默当成功。
+    console.warn("goal 帧刷新读快照失败：", error?.message || error);
   }
 }
 
@@ -5102,7 +5110,10 @@ async function updateCommandResults() {
     state.commandSelected = Math.min(state.commandSelected, Math.max(state.commandSuggestions.length - 1, 0));
     renderSuggestionList(elements["command-results"], state.commandSuggestions, state.commandSelected, state.commandTrigger);
   } catch (error) {
-    showToast(error);
+    // D21：Suggestions 现在会 reject（补全目录没装配）。不只弹后端原文——先说人话
+    // 结论，再把原因附上，并把候选清空（画一份过期的候选比画空更糟）。
+    state.commandSuggestions = [];
+    showToast(`补全不可用：${error?.message || error}`);
   }
 }
 
@@ -5378,8 +5389,10 @@ async function updateInlineSuggestions() {
     elements["inline-suggestions"].classList.toggle("hidden", state.inlineSuggestions.length === 0);
     renderSuggestionList(elements["inline-suggestions"], state.inlineSuggestions, state.inlineSelected, state.inlineTrigger, 8);
   } catch (error) {
+    // D21：同上——补全取不到就不画候选（hideInlineSuggestions 会把请求序号推进，
+    // 迟到的响应也不会再画），并把结论说成人话。
     hideInlineSuggestions();
-    showToast(error);
+    showToast(`补全不可用：${error?.message || error}`);
   }
 }
 
@@ -5480,10 +5493,15 @@ elements["stop-button"].addEventListener("click", async () => {
     // stale renderer snapshot preventing cancellation after a queued turn
     // has rotated the request ID.
     const cancelled = await invoke("CancelChat", "");
-    if (!cancelled) showToast("当前任务已结束或取消请求未生效");
+    if (!cancelled) showToast("当前没有正在运行的回合可以停止");
     await refresh({ scroll: false });
   }
-  catch (error) { showToast(error); }
+  catch (error) {
+    // D21：CancelChat 现在会把失败 reject 回来（没有可停的回合 / 后端不可达）。
+    // 先说人话结论，再把后端原文附在括号里——不许静默当成"停掉了"。
+    showToast(`停止回合失败：${error?.message || String(error)}`);
+    await refresh({ scroll: false });
+  }
   finally { elements["stop-button"].disabled = false; }
 });
 
@@ -5733,9 +5751,15 @@ elements["new-session-workspace-list"].addEventListener("click", async event => 
     if (!confirm("确认解除当前项目绑定？")) return;
     try {
       await invoke("UnbindWorkspace");
+    } catch (error) {
+      // D21：解绑要写视图投影，失败会 reject。既不假装成功，也不假装失败了一半：
+      // 直接说结论 + 后端原文，并重取一次快照让界面回到"实际生效的样子"。
+      showToast(`解除项目绑定失败：${error?.message || String(error)}`);
       await refresh({ scroll: false });
-      renderNewSessionWorkspaces();
-    } catch (error) { showToast(error); }
+      return;
+    }
+    await refresh({ scroll: false });
+    renderNewSessionWorkspaces();
   }
 });
 

@@ -124,9 +124,9 @@ type recordingCancelApplication struct {
 	calls []string
 }
 
-func (fake *recordingCancelApplication) CancelChat(requestID string) bool {
+func (fake *recordingCancelApplication) CancelChat(requestID string) (bool, error) {
 	fake.calls = append(fake.calls, requestID)
-	return true
+	return true, nil
 }
 
 func newFakeApplication() *fakeApplication {
@@ -140,10 +140,10 @@ func newFakeApplication() *fakeApplication {
 	}
 }
 
-func (fake *fakeApplication) Snapshot() application.Snapshot {
+func (fake *fakeApplication) Snapshot() (application.Snapshot, error) {
 	fake.snapshotMu.RLock()
 	defer fake.snapshotMu.RUnlock()
-	return fake.snapshot
+	return fake.snapshot, nil
 }
 func (*fakeApplication) BeginGracefulShutdown()            {}
 func (*fakeApplication) WaitForIdle(context.Context) error { return nil }
@@ -167,9 +167,9 @@ func (fake *fakeApplication) ForkSessionLatest(sessionID string) (string, error)
 	fake.forkedSession = sessionID
 	return "child-" + sessionID, nil
 }
-func (fake *fakeApplication) CancelChat(requestID string) bool {
+func (fake *fakeApplication) CancelChat(requestID string) (bool, error) {
 	fake.cancelled = requestID
-	return true
+	return true, nil
 }
 func (fake *fakeApplication) ResolveInteraction(_ context.Context, id, optionID string) error {
 	fake.resolvedID, fake.resolvedOption = id, optionID
@@ -283,9 +283,9 @@ func (fake *fakeApplication) LoadLatestHistory(_ context.Context) error {
 	fake.loadedLatest = true
 	return nil
 }
-func (fake *fakeApplication) Suggestions(input string) []application.Suggestion {
+func (fake *fakeApplication) Suggestions(input string) ([]application.Suggestion, error) {
 	fake.suggestionsInput = input
-	return []application.Suggestion{{Text: "help", Kind: "command"}}
+	return []application.Suggestion{{Text: "help", Kind: "command"}}, nil
 }
 func (fake *fakeApplication) DeleteSession(sessionID string) error {
 	return nil
@@ -341,8 +341,8 @@ func (fake *fakeApplication) CreateWorkspaces(_ context.Context, requests []dto.
 func (fake *fakeApplication) BindWorkspace(_ context.Context, workspaceID string) error {
 	return nil
 }
-func (fake *fakeApplication) UnbindWorkspace()           {}
-func (fake *fakeApplication) SetFullAccess(on bool) bool { return on }
+func (fake *fakeApplication) UnbindWorkspace() error              { return nil }
+func (fake *fakeApplication) SetFullAccess(on bool) (bool, error) { return on, nil }
 func (fake *fakeApplication) SetPermissionTier(_ context.Context, tier string) (string, error) {
 	fake.selectedTier = tier
 	return tier, nil
@@ -432,8 +432,8 @@ func (fake *fakeApplication) ToolResultContent(_ context.Context, resultRef stri
 	return application.ToolResultPage{ResultRef: resultRef, Offset: offset, NextOffset: offset + limit, Content: "page"}, nil
 }
 
-func (fake *fakeApplication) PerfStats() application.PerfStats {
-	return application.PerfStats{SnapshotBytes: 1024, ConversationMessages: 3}
+func (fake *fakeApplication) PerfStats() (application.PerfStats, error) {
+	return application.PerfStats{SnapshotBytes: 1024, ConversationMessages: 3}, nil
 }
 
 func (fake *fakeApplication) PromptLayers() []application.PromptLayer {
@@ -679,7 +679,7 @@ func TestBridgeForwardsOtherCommands(t *testing.T) {
 	if err := bridge.ResumeSession("session-2"); err != nil {
 		t.Fatal(err)
 	}
-	if !bridge.CancelChat("request-1") {
+	if cancelled, cancelErr := bridge.CancelChat("request-1"); cancelErr != nil || !cancelled {
 		t.Fatal("CancelChat returned false")
 	}
 	if err := bridge.ResolveInteraction("approval-1", "allow"); err != nil {
@@ -792,7 +792,10 @@ func TestBridgeForwardsOtherCommands(t *testing.T) {
 	if err := bridge.LoadLatestHistory(); err != nil {
 		t.Fatal(err)
 	}
-	suggestions := bridge.Suggestions("/he")
+	suggestions, suggestionsErr := bridge.Suggestions("/he")
+	if suggestionsErr != nil {
+		t.Fatalf("Suggestions error = %v", suggestionsErr)
+	}
 
 	if !fake.beganNewSession || fake.resumedSession != "session-2" || fake.cancelled != "request-1" {
 		t.Fatalf("chat commands were not forwarded: %#v", fake)
@@ -815,7 +818,11 @@ func TestBridgeForwardsOtherCommands(t *testing.T) {
 	if fake.loadedHistory != 50 || fake.suggestionsInput != "/he" || len(suggestions) != 1 {
 		t.Fatalf("history or suggestions were not forwarded: %#v", fake)
 	}
-	if bridge.Info().Title != "Seelex Test" || bridge.Snapshot().Runtime.Model != "test-model" {
+	bridgeSnapshot, bridgeSnapshotErr := bridge.Snapshot()
+	if bridgeSnapshotErr != nil {
+		t.Fatalf("Snapshot() error = %v", bridgeSnapshotErr)
+	}
+	if bridge.Info().Title != "Seelex Test" || bridgeSnapshot.Runtime.Model != "test-model" {
 		t.Fatal("bridge metadata or snapshot mismatch")
 	}
 }
@@ -1267,7 +1274,7 @@ func TestBridgeCancelChatForwardsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bridge.CancelChat("old-request") {
+	if cancelled, cancelErr := bridge.CancelChat("old-request"); cancelErr != nil || !cancelled {
 		t.Fatal("CancelChat should forward the application result")
 	}
 	if len(fake.calls) != 1 || fake.calls[0] != "old-request" {
@@ -1453,7 +1460,7 @@ type closeFakeApplication struct {
 	waitStartOnce  sync.Once
 }
 
-func (fake *closeFakeApplication) CancelChat(requestID string) bool {
+func (fake *closeFakeApplication) CancelChat(requestID string) (bool, error) {
 	fake.mu.Lock()
 	fake.cancelled = requestID
 	fake.cancelCalls++
@@ -1464,7 +1471,7 @@ func (fake *closeFakeApplication) CancelChat(requestID string) bool {
 	default:
 		close(fake.idle)
 	}
-	return true
+	return true, nil
 }
 
 func (fake *closeFakeApplication) CancelAllChats() {

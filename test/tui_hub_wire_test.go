@@ -83,7 +83,10 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 	if got := driver.SessionID(); got != sessionID {
 		t.Fatalf("进会话选中的是 %q，期望 %q（板上唯一的会话）", got, sessionID)
 	}
-	snapshot := driver.Snapshot()
+	snapshot, hubSnapshotErr := driver.Snapshot()
+	if hubSnapshotErr != nil {
+		t.Fatalf("session.snapshot 失败: %v", hubSnapshotErr)
+	}
 	if len(snapshot.Conversation) != window {
 		t.Fatalf("快照 %d 行，期望一圈窗口 %d 行", len(snapshot.Conversation), window)
 	}
@@ -113,7 +116,10 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 	tailFirst := uint64(total - window + 1)
 	model, command = send(t, model, tea.KeyMsg{Type: tea.KeyHome})
 	model = deliver(t, model, command)
-	page := driver.Snapshot()
+	page, pageErr := driver.Snapshot()
+	if pageErr != nil {
+		t.Fatalf("session.snapshot 失败: %v", pageErr)
+	}
 	step := window / 4
 	if want := window + step - 1; len(page.Conversation) != want {
 		t.Fatalf("翻页后窗口 %d 行，期望 %d 行（旧窗 %d + 页 %d - 接缝 1）",
@@ -148,7 +154,11 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 		Payload: []byte(`{"turn_id":"turn-1"}`),
 	})
 	model = awaitEvent(t, model)
-	if running := driver.Snapshot().Chat; !running.Running || running.RequestID != "turn-1" {
+	runningSnapshot, runningErr := driver.Snapshot()
+	if runningErr != nil {
+		t.Fatalf("session.snapshot 失败: %v", runningErr)
+	}
+	if running := runningSnapshot.Chat; !running.Running || running.RequestID != "turn-1" {
 		t.Fatalf("回合运行态投影 = %+v，期望 running=true request_id=turn-1（turn.started 之后）", running)
 	}
 
@@ -164,7 +174,11 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 		Payload: []byte(`{"turn_id":"turn-1","reason":"interrupt"}`),
 	})
 	model = awaitEvent(t, model)
-	if running := driver.Snapshot().Chat; running.Running {
+	idleSnapshot, idleErr := driver.Snapshot()
+	if idleErr != nil {
+		t.Fatalf("session.snapshot 失败: %v", idleErr)
+	}
+	if running := idleSnapshot.Chat; running.Running {
 		t.Fatalf("回合运行态 = %+v，期望 running=false（turn.interrupted 之后）", running)
 	}
 
@@ -197,7 +211,11 @@ func TestTUIHubSixPortsEndToEnd(t *testing.T) {
 		Payload: []byte(`{"text":"待批"}`),
 	})
 	model = awaitEvent(t, model)
-	if driver.Snapshot().Interaction == nil {
+	interactionSnapshot, interactionErr := driver.Snapshot()
+	if interactionErr != nil {
+		t.Fatalf("session.snapshot 失败: %v", interactionErr)
+	}
+	if interactionSnapshot.Interaction == nil {
 		t.Fatalf("板的待批卡没有进快照投影（interaction=nil）")
 	}
 	model, command = send(t, model, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("1")})

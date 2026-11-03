@@ -38,7 +38,7 @@ func TestTurnStatusSpeaksOneWordOnSnapshotAndArchive(t *testing.T) {
 	// **不要**在持有 `ViewMu.RLock()` 时调 `Snapshot()`：`sync.RWMutex` 不可重入——目录刷新
 	// worker 在 `Coordinator.publishCatalogMirror` 里排队等写锁时，嵌套的 RLock 会永久阻塞
 	// （P20 现场：3 并发跑本包，第一轮就挂死在这个嵌套上）。
-	visible := components.Session.Snapshot.Snapshot().Task
+	visible := viewSnapshot(t, components.Session.Snapshot).Task
 	service.ViewMu.RLock()
 	projection := components.Execution.Tasks.TaskProjectionLocked(service.Core.Snapshot.Session.ID)
 	service.ViewMu.RUnlock()

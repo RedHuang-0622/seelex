@@ -13,7 +13,7 @@ func catalogStatusOf(t *testing.T, service *legacyTestService, sessionID string)
 	service.components.sessions.RequestCatalogRefresh()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		for _, item := range service.components.frontendSnapshot.Snapshot().Sessions {
+		for _, item := range viewSnapshot(t, service.components.frontendSnapshot).Sessions {
 			if item.ID == sessionID {
 				return item.Status
 			}
@@ -82,7 +82,7 @@ func TestSwitchToRunningSessionPreservesState(t *testing.T) {
 	if err := service.components.sessionResume.Resume(bID); err != nil {
 		t.Fatalf("resume B while A running: %v", err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != bID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != bID {
 		t.Fatalf("active session = %q, want B", got)
 	}
 	if got := catalogStatusOf(t, service, aID); got != model.SessionStatusRunning {
@@ -96,7 +96,7 @@ func TestSwitchToRunningSessionPreservesState(t *testing.T) {
 	if err := service.components.sessionResume.Resume(aID); err != nil {
 		t.Fatalf("resume A while running: %v", err)
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != aID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != aID {
 		t.Fatalf("active session after switch-back = %q, want A", got)
 	}
 	historyAfter := engine.HistoryFor(aID)

@@ -72,7 +72,7 @@ func TestParallelSessionsExecuteConcurrently(t *testing.T) {
 	}
 
 	// 活跃会话快照只包含会话 A 的消息（B 的后台执行不污染）。
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	for _, message := range snapshot.Conversation {
 		if message.Content == "task B" {
 			t.Logf("BREAKPOINT background session B polluted active snapshot:\n%s", dumpParallelState(service, engine, aID, bID))

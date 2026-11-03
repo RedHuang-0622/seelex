@@ -33,7 +33,8 @@ type EventReader interface {
 // ViewSnapshot 是项目选择所需的只读视图面（owner：Session.Snapshot）。
 // 诊断台只读当前视图的工作区列表，不复制任何视图状态机。
 type ViewSnapshot interface {
-	Snapshot() application.Snapshot
+	// Snapshot 读渲染基线；视图没装配时必须上报（D21）。
+	Snapshot() (application.Snapshot, error)
 }
 
 // WorkspaceBinder 是显式项目授权面（owner：Workspace.Switch）。

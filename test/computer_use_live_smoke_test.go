@@ -96,7 +96,7 @@ func TestComputerUseLiveSmoke(t *testing.T) {
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("真实回合未回到 idle: %v", err)
 	}
-	snapshot := harness.components.Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
 	if snapshot.Chat.Error != "" {
 		t.Fatalf("真实回合失败: %s", snapshot.Chat.Error)
 	}

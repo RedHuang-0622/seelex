@@ -1,6 +1,10 @@
 package view_state
 
-import protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+import (
+	"errors"
+
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+)
 
 // SnapshotDeps supplies the application-owned enrichment that is not part of
 // the raw view projection. Callbacks run while the view read lock is held.
@@ -40,9 +44,14 @@ func (application *SnapshotApplication) ToolResultBudget() *ToolResultBudgetAppl
 // draft row, conversation annotations and directory enrichment applied. It
 // follows the same two-phase boundary as the former core facade: clone first,
 // then reacquire the read lock for application-owned projections.
-func (application *SnapshotApplication) Snapshot() protocol.Snapshot {
+//
+// 返回 error（D21）：视图没装配（`application == nil || view == nil`）时旧实现
+// **静默返回零值快照**——前端收到一份"空会话"并把它当成真事实画出来（C10 禁止的
+// "边缘失败不说"）。现在这条失败是显式的，调用方要么上报，要么在确实没有上报口
+// 的位置留痕后退化成空壳。
+func (application *SnapshotApplication) Snapshot() (protocol.Snapshot, error) {
 	if application == nil || application.view == nil {
-		return protocol.Snapshot{}
+		return protocol.Snapshot{}, errors.New("viewstate: snapshot needs the view coordinator")
 	}
 	snapshot := application.view.SnapshotView()
 	application.view.ViewMu.RLock()
@@ -95,5 +104,5 @@ func (application *SnapshotApplication) Snapshot() protocol.Snapshot {
 	if application.deps.EnrichRows != nil {
 		snapshot.Sessions = application.deps.EnrichRows(snapshot.Sessions)
 	}
-	return snapshot
+	return snapshot, nil
 }

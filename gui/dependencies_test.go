@@ -159,7 +159,7 @@ func (fake fakeAccounts) SetAccountWindow(ctx context.Context, name string, wind
 // fakeSwitches 是 Switches 端口的替身（owner：policy.SwitchApplication）。
 type fakeSwitches struct{ recorder *fakeApplication }
 
-func (fake fakeSwitches) SetFullAccess(on bool) bool { return fake.recorder.SetFullAccess(on) }
+func (fake fakeSwitches) SetFullAccess(on bool) (bool, error) { return fake.recorder.SetFullAccess(on) }
 
 func (fake fakeSwitches) SetPermissionTier(ctx context.Context, tier string) (string, error) {
 	return fake.recorder.SetPermissionTier(ctx, tier)
@@ -254,7 +254,7 @@ func (fake *fakeRoleSettings) SetRoleSessionSSHUserSpaces(_ context.Context, _, 
 // fakeCompletion 是 Completion 端口的替身（owner：input.Application）。
 type fakeCompletion struct{ recorder *fakeApplication }
 
-func (fake fakeCompletion) Suggestions(value string) []application.Suggestion {
+func (fake fakeCompletion) Suggestions(value string) ([]application.Suggestion, error) {
 	return fake.recorder.Suggestions(value)
 }
 
@@ -281,7 +281,9 @@ func (fake fakeReferences) ToolResultContent(_ context.Context, resultRef string
 // fakeViewSnapshot 是 ViewSnapshot 端口的替身（owner：viewstate 的 SnapshotApplication）。
 type fakeViewSnapshot struct{ recorder *fakeApplication }
 
-func (fake fakeViewSnapshot) Snapshot() application.Snapshot { return fake.recorder.Snapshot() }
+func (fake fakeViewSnapshot) Snapshot() (application.Snapshot, error) {
+	return fake.recorder.Snapshot()
+}
 
 // ── 输入框图片附件（owner：backend/tool/io/media 的 SessionMedia）──────────────
 
@@ -348,7 +350,9 @@ func (fake *fakeComposerMedia) ReadUserImage(_ context.Context, sessionID, ref s
 // testMonoSwitches 是 `boot/monoPolicySwitches` 的测试内同构体（形状对齐、零判据）。
 type testMonoSwitches struct{ owner *policy.SwitchApplication }
 
-func (adapter testMonoSwitches) SetFullAccess(on bool) bool { return adapter.owner.SetFullAccess(on) }
+func (adapter testMonoSwitches) SetFullAccess(on bool) (bool, error) {
+	return adapter.owner.SetFullAccess(on)
+}
 func (adapter testMonoSwitches) SetPermissionTier(_ context.Context, tier string) (string, error) {
 	return adapter.owner.SetPermissionTier(tier)
 }
@@ -492,7 +496,9 @@ func (adapter testMonoWorkspaceActions) CreateWorkspace(_ context.Context, name,
 func (adapter testMonoWorkspaceActions) BindWorkspace(_ context.Context, workspaceID string) error {
 	return adapter.owner.BindWorkspace(workspaceID)
 }
-func (adapter testMonoWorkspaceActions) UnbindWorkspace() { adapter.owner.UnbindWorkspace() }
+func (adapter testMonoWorkspaceActions) UnbindWorkspace() error {
+	return adapter.owner.UnbindWorkspace()
+}
 func (adapter testMonoWorkspaceActions) Tree(_ context.Context, relPath string, depth int) (dto.TreeListing, error) {
 	return adapter.owner.Tree(relPath, depth)
 }

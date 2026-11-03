@@ -191,7 +191,8 @@ func TestHeadlessRestorePrefixProbe(t *testing.T) {
 	}
 	harnessFirst := newFullChainHarness(t, restartAccounts, restartStore, 10*time.Second)
 	runSettledRounds(t, ctx, harnessFirst.components, settledRounds)
-	sessionID := harnessFirst.components.Session.Snapshot.Snapshot().Session.ID
+	firstSnapshot := viewSnapshot(t, harnessFirst.components.Session.Snapshot)
+	sessionID := firstSnapshot.Session.ID
 	if sessionID == "" {
 		t.Fatal("session did not materialize")
 	}
@@ -203,7 +204,7 @@ func TestHeadlessRestorePrefixProbe(t *testing.T) {
 	if err := harnessRestarted.components.Session.Resume.Resume(sessionID); err != nil {
 		t.Fatalf("重启后 ResumeSession: %v", err)
 	}
-	resumed := harnessRestarted.components.Session.Snapshot.Snapshot()
+	resumed := viewSnapshot(t, harnessRestarted.components.Session.Snapshot)
 	if resumed.Session.ID != sessionID {
 		t.Fatalf("重启后视图会话 = %q, want %q", resumed.Session.ID, sessionID)
 	}

@@ -33,12 +33,16 @@ type ViewEvents interface {
 // ViewSnapshot 是当前视图会话快照读数（owner：session/viewstate 的快照用例）。
 // goal.* 分派用它解析"当前视图会话"，与 Bridge 同一口径。
 type ViewSnapshot interface {
-	Snapshot() application.Snapshot
+	// Snapshot 读渲染基线；视图没装配时必须上报（D21），控制面按 RPC 错误返回。
+	Snapshot() (application.Snapshot, error)
 }
 
 // TurnControl 是回合中止与空闲等待（owner：application/lifecycle）。
+//
+// 形状与 `port.TurnControl.CancelChat` 一致（D21）：`turn.off` 真的会失败，控制面把
+// 原因带回给调用方，而不是只回一个 false。
 type TurnControl interface {
-	CancelChat(requestID string) bool
+	CancelChat(requestID string) (bool, error)
 	WaitForIdle(ctx context.Context) error
 }
 
@@ -85,7 +89,8 @@ type SessionCatalog interface {
 type WorkspaceSwitcher interface {
 	CreateWorkspace(name, rootPath, gitRemote string) error
 	BindWorkspace(workspaceID string) error
-	UnbindWorkspace()
+	// UnbindWorkspace 带 error（D21）：解绑要写视图投影，失败不许被当成成功。
+	UnbindWorkspace() error
 }
 
 // PermissionTierSwitcher 切换运行期权限档位（owner：application/policy 的开关面）。
@@ -95,7 +100,8 @@ type PermissionTierSwitcher interface {
 
 // PerfReader 是性能读数（owner：application/observability）。
 type PerfReader interface {
-	PerfStats() application.PerfStats
+	// PerfStats 读进程指标；装配缺席时上报（D21）。
+	PerfStats() (application.PerfStats, error)
 }
 
 // ToolRecordController 是工具记录看板读数与计数开关（owner：execution/toolrecord）。

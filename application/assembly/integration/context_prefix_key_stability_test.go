@@ -114,7 +114,7 @@ func TestContextL1ReusesTruthDeltaAndColdRebuildMatches(t *testing.T) {
 		cache.PrefixKey.SystemDigest == "" {
 		t.Fatalf("Snapshot projection missing L1 cache stats: %+v", cache)
 	}
-	liveCache := harness.service.components.frontendSnapshot.Snapshot().Runtime.ContextCache
+	liveCache := viewSnapshot(t, harness.service.components.frontendSnapshot).Runtime.ContextCache
 	if liveCache == nil || liveCache.Hits != 1 || liveCache.ReusedChars <= 0 {
 		t.Fatalf("assembly did not publish L1 cache immediately: %+v", liveCache)
 	}

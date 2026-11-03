@@ -91,7 +91,7 @@ func TestEditUserMessageAndForkUsesPreviousParagraphAndSubmitsReplacement(t *tes
 	result, err := service.components.editFork.application.EditUserMessageAndFork(context.Background(), "parent", model.EditUserMessageForkRequest{
 		TargetEventSeq:   3,
 		NewText:          "edited question",
-		ExpectedRevision: service.components.frontendSnapshot.Snapshot().ConversationRevision,
+		ExpectedRevision: viewSnapshot(t, service.components.frontendSnapshot).ConversationRevision,
 		OperationID:      "edit-op-1",
 	})
 	if err != nil {
@@ -103,10 +103,10 @@ func TestEditUserMessageAndForkUsesPreviousParagraphAndSubmitsReplacement(t *tes
 	engine.releaseSession(result.ChildSessionID)
 	waitSessionIdle(t, service)
 
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != result.ChildSessionID {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != result.ChildSessionID {
 		t.Fatalf("active session = %q, want child %q", got, result.ChildSessionID)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.Session.ForkedFrom == nil || snapshot.Session.ForkedFrom.ParentSessionID != "parent" {
 		t.Fatalf("child snapshot lineage = %#v", snapshot.Session.ForkedFrom)
 	}
@@ -149,7 +149,7 @@ func TestEditUserMessageAndForkCanReplaceLatestUserMessage(t *testing.T) {
 	}
 	engine.releaseSession(result.ChildSessionID)
 	waitSessionIdle(t, service)
-	got := userTexts(service.components.frontendSnapshot.Snapshot().Conversation)
+	got := userTexts(viewSnapshot(t, service.components.frontendSnapshot).Conversation)
 	if len(got) != 3 || got[2] != "latest edited" {
 		t.Fatalf("latest child users = %#v", got)
 	}
@@ -158,7 +158,7 @@ func TestEditUserMessageAndForkCanReplaceLatestUserMessage(t *testing.T) {
 func TestEditUserMessageAndForkRejectsCompressedAndRunningParents(t *testing.T) {
 	service, sessions, _ := editForkFixture(t)
 	editForkRetainedWindow(t, service, 2)
-	revision := service.components.frontendSnapshot.Snapshot().ConversationRevision
+	revision := viewSnapshot(t, service.components.frontendSnapshot).ConversationRevision
 
 	_, err := service.components.editFork.application.EditUserMessageAndFork(context.Background(), "parent", model.EditUserMessageForkRequest{
 		TargetEventSeq: 1, NewText: "cannot edit", ExpectedRevision: revision, OperationID: "compressed",
@@ -200,7 +200,7 @@ func TestEditUserMessageAndForkRejectsStaleParentRevision(t *testing.T) {
 
 func TestEditUserMessageAndForkSameOperationIsIdempotent(t *testing.T) {
 	service, sessions, engine := editForkFixture(t)
-	revision := service.components.frontendSnapshot.Snapshot().ConversationRevision
+	revision := viewSnapshot(t, service.components.frontendSnapshot).ConversationRevision
 	request := model.EditUserMessageForkRequest{
 		TargetEventSeq: 3, NewText: "only once", ExpectedRevision: revision, OperationID: "double-click",
 	}
@@ -271,7 +271,7 @@ func TestEditUserMessageAndForkKeepsChildIsolatedFromParentLaterTurns(t *testing
 	if err := service.components.sessionResume.Resume(child.ChildSessionID); err != nil {
 		t.Fatalf("resume child: %v", err)
 	}
-	for _, text := range userTexts(service.components.frontendSnapshot.Snapshot().Conversation) {
+	for _, text := range userTexts(viewSnapshot(t, service.components.frontendSnapshot).Conversation) {
 		if text == "parent later turn" {
 			t.Fatal("parent later turn leaked into child")
 		}
@@ -295,7 +295,7 @@ func TestEditForkRollbackDeletesChildAndRestoresParentView(t *testing.T) {
 	if err := rollback.Rollback("parent", result.ChildSessionID, errors.New("submit failed")); err == nil {
 		t.Fatal("rollback must preserve the original failure")
 	}
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != "parent" {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != "parent" {
 		t.Fatalf("view after rollback = %q, want parent", got)
 	}
 	found := false

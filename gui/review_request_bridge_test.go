@@ -25,7 +25,10 @@ func TestBridgeSnapshotCarriesReviewRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot := bridge.Snapshot()
+	snapshot, snapshotErr := bridge.Snapshot()
+	if snapshotErr != nil {
+		t.Fatal(snapshotErr)
+	}
 	if snapshot.ReviewRequest == nil || snapshot.ReviewRequest.RequestID != "review-1" {
 		t.Fatalf("Bridge.Snapshot() 未携带待审阅请求：%+v", snapshot.ReviewRequest)
 	}

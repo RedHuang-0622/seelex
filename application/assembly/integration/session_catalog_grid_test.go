@@ -37,7 +37,7 @@ func TestCatalogRefreshScopedByProjectKeepsOtherProjectGrids(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("project-scoped catalog refresh did not converge")
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	ids := sessionIDsOf(snapshot.Sessions)
 	if containsSessionID(ids, "session-b") {
 		t.Fatalf("scoped refresh of default project must not touch project-1 grid; got %v", ids)
@@ -52,7 +52,7 @@ func TestCatalogRefreshScopedByProjectKeepsOtherProjectGrids(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("project-1 catalog refresh did not converge")
 	}
-	snapshot = service.components.frontendSnapshot.Snapshot()
+	snapshot = viewSnapshot(t, service.components.frontendSnapshot)
 	ids = sessionIDsOf(snapshot.Sessions)
 	if !containsSessionID(ids, "session-b") || !containsSessionID(ids, "session-a2") {
 		t.Fatalf("catalog after both scoped rounds must merge both project grids; got %v", ids)
@@ -63,7 +63,7 @@ func TestCatalogRefreshScopedByProjectKeepsOtherProjectGrids(t *testing.T) {
 	if err := service.components.sessionQuery.WaitCatalogRefresh(ctx); err != nil {
 		t.Fatalf("WaitCatalogRefresh: %v", err)
 	}
-	snapshot = service.components.frontendSnapshot.Snapshot()
+	snapshot = viewSnapshot(t, service.components.frontendSnapshot)
 	ids = sessionIDsOf(snapshot.Sessions)
 	if !containsSessionID(ids, "session-b") || !containsSessionID(ids, "session-a2") {
 		t.Fatalf("full catalog after scoped rounds must keep both project grids; got %v", ids)
@@ -93,7 +93,7 @@ func TestCatalogFullRefreshReplacesProjectGrid(t *testing.T) {
 	if err := service.components.sessionQuery.WaitCatalogRefresh(ctx); err != nil {
 		t.Fatalf("WaitCatalogRefresh: %v", err)
 	}
-	if got := len(service.components.frontendSnapshot.Snapshot().Sessions); got != 2 {
+	if got := len(viewSnapshot(t, service.components.frontendSnapshot).Sessions); got != 2 {
 		t.Fatalf("catalog after add = %d sessions, want 2", got)
 	}
 
@@ -103,7 +103,7 @@ func TestCatalogFullRefreshReplacesProjectGrid(t *testing.T) {
 	if err := service.components.sessionQuery.WaitCatalogRefresh(ctx); err != nil {
 		t.Fatalf("WaitCatalogRefresh after delete: %v", err)
 	}
-	ids := sessionIDsOf(service.components.frontendSnapshot.Snapshot().Sessions)
+	ids := sessionIDsOf(viewSnapshot(t, service.components.frontendSnapshot).Sessions)
 	if containsSessionID(ids, "session-removed") || !containsSessionID(ids, "session-a") {
 		t.Fatalf("full refresh must replace grid rows after deletion; got %v", ids)
 	}

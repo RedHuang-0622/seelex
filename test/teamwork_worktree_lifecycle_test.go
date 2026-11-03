@@ -165,7 +165,7 @@ func TestTeamworkWorktreeLifecycleChain(t *testing.T) {
 	if err := smoke.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("WaitForIdle: %v", err)
 	}
-	sessionID := smoke.components.Session.Snapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, smoke.components.Session.Snapshot).Session.ID
 	dispatchReceipt := smoke.toolResultOf("team_dispatch")
 	if !strings.Contains(dispatchReceipt, `"item":"`+itemID+`"`) {
 		t.Fatalf("① 派发受理回执不对：%q\n会话逐行：\n%s", dispatchReceipt, smoke.conversationDump())

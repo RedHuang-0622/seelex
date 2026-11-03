@@ -92,7 +92,7 @@ func coldLoadLongSession(t *testing.T, trailingInternal int) (*legacyTestService
 	if err := service.components.sessionResume.Resume("long-session"); err != nil {
 		t.Fatalf("冷加载会话: %v", err)
 	}
-	baseline := service.components.frontendSnapshot.Snapshot()
+	baseline := viewSnapshot(t, service.components.frontendSnapshot)
 	if baseline.TotalMessages != 20 || baseline.HistoryOffset != 14 {
 		t.Fatalf("冷加载基线 = offset %d / total %d，want offset 14 / total 20（可见空间）",
 			baseline.HistoryOffset, baseline.TotalMessages)
@@ -108,7 +108,7 @@ func coldLoadLongSession(t *testing.T, trailingInternal int) (*legacyTestService
 // 推理挂接、工具结果写回继续被跳过）。
 func assertWindowAtTail(t *testing.T, service *legacyTestService, label string) {
 	t.Helper()
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	visible := visibleContents(snapshot)
 	if snapshot.HistoryOffset+len(visible) < snapshot.TotalMessages {
 		t.Fatalf("%s：窗口仍够不到尾（offset=%d visible=%d total=%d，可见=%v）——前端 historyWindowed 会一直为真，"+
@@ -133,7 +133,7 @@ func TestReproColdLoadThenReturnToLatestReachesTail(t *testing.T) {
 	if err := service.components.conversationHistoryQuery.LoadMoreHistory(0); err != nil {
 		t.Fatalf("加载更早一页: %v", err)
 	}
-	assertRange(t, "回看更早一页", service.components.frontendSnapshot.Snapshot(), 8, 6)
+	assertRange(t, "回看更早一页", viewSnapshot(t, service.components.frontendSnapshot), 8, 6)
 
 	if err := service.components.conversationHistoryQuery.LoadLatestHistory(); err != nil {
 		t.Fatalf("回到最新: %v", err)
@@ -153,7 +153,7 @@ func TestReproColdLoadReturnToLatestWhenTailWindowIsInternalRows(t *testing.T) {
 	if err := service.components.conversationHistoryQuery.LoadMoreHistory(0); err != nil {
 		t.Fatalf("加载更早一页: %v", err)
 	}
-	assertRange(t, "回看更早一页", service.components.frontendSnapshot.Snapshot(), 8, 6)
+	assertRange(t, "回看更早一页", viewSnapshot(t, service.components.frontendSnapshot), 8, 6)
 
 	if err := service.components.conversationHistoryQuery.LoadLatestHistory(); err != nil {
 		t.Fatalf("回到最新: %v", err)

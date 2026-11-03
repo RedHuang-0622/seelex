@@ -62,7 +62,7 @@ func TestApprovalSessionOwnershipStatusAndSnapshot(t *testing.T) {
 	if got := catalogStatusOf(t, service, aID); got != model.SessionStatusAwaitingApproval {
 		t.Fatalf("catalog status while awaiting = %q, want awaiting_approval", got)
 	}
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.Interaction == nil || snapshot.Interaction.ID != "ask-A" {
 		t.Fatalf("view interaction = %#v, want ask-A", snapshot.Interaction)
 	}
@@ -125,7 +125,8 @@ func TestBackgroundApprovalDoesNotClobberViewSlotAndResolvesById(t *testing.T) {
 	waitChatStarted(t, engine.started[bID])
 	// SubmitToSession 只在目标未加载时切换视图；B 已注册（HasSession）→
 	// 后台并行运行，视图仍是 A。
-	if got := service.components.frontendSnapshot.Snapshot().Session.ID; got != aID {
+	viewStateSnapshot := viewSnapshot(t, service.components.frontendSnapshot)
+	if got := viewStateSnapshot.Session.ID; got != aID {
 		t.Fatalf("view session = %q, want A（B 后台运行不切换视图）", got)
 	}
 	sessions.setInfos([]model.SessionInfo{{ID: aID}, {ID: bID}})
@@ -148,7 +149,7 @@ func TestBackgroundApprovalDoesNotClobberViewSlotAndResolvesById(t *testing.T) {
 		t.Fatalf("A catalog status = %q, want running（后台运行不因 B 待批丢失）", got)
 	}
 	// 视图仍是 A（无审批）：后台 B 的待批不得进入视图单格。
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.Interaction != nil {
 		t.Fatalf("view single slot = %#v, want nil（后台 B 待批不得覆盖视图 A）", snapshot.Interaction)
 	}
@@ -172,7 +173,8 @@ func TestBackgroundApprovalDoesNotClobberViewSlotAndResolvesById(t *testing.T) {
 		}
 	}()
 	waitApprovalCount(t, service, bID, 2)
-	if got := service.components.frontendSnapshot.Snapshot().Interaction; got != nil {
+	latestSnapshot := viewSnapshot(t, service.components.frontendSnapshot)
+	if got := latestSnapshot.Interaction; got != nil {
 		t.Fatalf("view single slot after second background approval = %#v, want nil", got)
 	}
 
@@ -181,7 +183,8 @@ func TestBackgroundApprovalDoesNotClobberViewSlotAndResolvesById(t *testing.T) {
 	if err := service.components.sessionResume.Resume(bID); err != nil {
 		t.Fatalf("resume B while running: %v", err)
 	}
-	slot := service.components.frontendSnapshot.Snapshot().Interaction
+	hotSnapshot := viewSnapshot(t, service.components.frontendSnapshot)
+	slot := hotSnapshot.Interaction
 	if slot == nil || slot.ID != "ask-B" || slot.SessionID != bID {
 		t.Fatalf("view single slot after hot attach = %#v, want ask-B owned by B", slot)
 	}
@@ -190,7 +193,8 @@ func TestBackgroundApprovalDoesNotClobberViewSlotAndResolvesById(t *testing.T) {
 		t.Fatalf("resolve ask-B: %v", err)
 	}
 	waitApprovalCount(t, service, bID, 1)
-	slot = service.components.frontendSnapshot.Snapshot().Interaction
+	resolvedSnapshot := viewSnapshot(t, service.components.frontendSnapshot)
+	slot = resolvedSnapshot.Interaction
 	if slot == nil || slot.ID != "ask-B2" {
 		t.Fatalf("view single slot after first resolve = %#v, want ask-B2（同会话镜像下一笔）", slot)
 	}

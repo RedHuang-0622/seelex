@@ -27,7 +27,9 @@ type backendWorkspaceFake struct {
 	boundID  string
 }
 
-func (fake *backendWorkspaceFake) Snapshot() application.Snapshot { return fake.snapshot }
+func (fake *backendWorkspaceFake) Snapshot() (application.Snapshot, error) {
+	return fake.snapshot, nil
+}
 func (fake *backendWorkspaceFake) CreateWorkspace(name, rootPath, _ string) error {
 	fake.created.name, fake.created.root = name, rootPath
 	return nil

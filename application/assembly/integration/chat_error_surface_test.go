@@ -37,7 +37,7 @@ func TestRunChatUsesRawErrorWhileToolProjectionUsesPresentedError(t *testing.T) 
 		t.Fatal(err)
 	}
 	waitForChatCompletion(t, service)
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	// chat 报错 = 原始 err 正文（诊断优先）：provider 细节原样可见。
 	if !strings.Contains(snapshot.Chat.Error, "HTTP 500") || !strings.Contains(snapshot.Chat.Error, "req-secret") {
 		t.Fatalf("chat error should carry the raw error text: %q", snapshot.Chat.Error)
@@ -72,7 +72,7 @@ func TestRunChatUsesRawErrorWhileToolProjectionUsesPresentedError(t *testing.T) 
 
 	service.components.conversationTurn.projection.Start(context.Background(), "read", "tool-read", `{}`)
 	completeToolForTest(service, "read", "tool-read", "", errors.New(`storage unavailable`), 0)
-	tool := service.components.frontendSnapshot.Snapshot().Conversation[len(service.components.frontendSnapshot.Snapshot().Conversation)-2].Tool
+	tool := viewSnapshot(t, service.components.frontendSnapshot).Conversation[len(viewSnapshot(t, service.components.frontendSnapshot).Conversation)-2].Tool
 	if tool == nil || strings.Contains(tool.Error, "storage unavailable") || !strings.Contains(tool.Error, "模块：") {
 		t.Fatalf("tool error = %#v", tool)
 	}
@@ -110,7 +110,7 @@ func TestPersistenceFailureDoesNotClaimProgressWasSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForChatCompletion(t, service)
-	got := service.components.frontendSnapshot.Snapshot().Chat.Error
+	got := viewSnapshot(t, service.components.frontendSnapshot).Chat.Error
 	// chat 报错是原始正文：持久化失败必须自报风险，不得声称进度已保存。
 	if !strings.Contains(got, "persistence failed and recovery is not guaranteed") {
 		t.Fatalf("persistence error = %q", got)

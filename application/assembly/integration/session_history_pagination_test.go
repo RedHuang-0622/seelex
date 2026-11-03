@@ -264,15 +264,15 @@ func TestLegacySessionWithoutRecordExposesEarlierHistory(t *testing.T) {
 	if err := service.components.sessionResume.Resume("legacy-session"); err != nil {
 		t.Fatalf("resume legacy session: %v", err)
 	}
-	assertRange(t, "legacy cold load", service.components.frontendSnapshot.Snapshot(), 14, 6)
-	if !service.components.frontendSnapshot.Snapshot().HasMoreHistory {
+	assertRange(t, "legacy cold load", viewSnapshot(t, service.components.frontendSnapshot), 14, 6)
+	if !viewSnapshot(t, service.components.frontendSnapshot).HasMoreHistory {
 		t.Fatal("旧格式长会话必须暴露 has_more_history（否则前端「加载更早」不可用）")
 	}
 
 	if err := service.components.conversationHistoryQuery.LoadMoreHistory(0); err != nil {
 		t.Fatalf("load more history: %v", err)
 	}
-	assertRange(t, "legacy page back", service.components.frontendSnapshot.Snapshot(), 8, 6)
+	assertRange(t, "legacy page back", viewSnapshot(t, service.components.frontendSnapshot), 8, 6)
 }
 
 // openLongSession 打开一个长会话（window 条尾窗 + offset），返回服务与存储。
@@ -283,7 +283,7 @@ func openLongSession(t *testing.T, window, total int) (*legacyTestService, *page
 	if err := service.components.sessionResume.Resume("long-session"); err != nil {
 		t.Fatalf("resume long session: %v", err)
 	}
-	assertRange(t, "cold load tail window", service.components.frontendSnapshot.Snapshot(), total-window, window)
+	assertRange(t, "cold load tail window", viewSnapshot(t, service.components.frontendSnapshot), total-window, window)
 	return service, store
 }
 
@@ -307,11 +307,11 @@ func TestLoadMoreHistoryPrependsPageAndSurvivesMirror(t *testing.T) {
 	if err := service.components.conversationHistoryQuery.LoadMoreHistory(0); err != nil {
 		t.Fatalf("load more history: %v", err)
 	}
-	assertRange(t, "after one page back", service.components.frontendSnapshot.Snapshot(), 8, 6)
+	assertRange(t, "after one page back", viewSnapshot(t, service.components.frontendSnapshot), 8, 6)
 
 	mirrorOnce(t, service, store)
 
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.HistoryOffset != 8 {
 		t.Fatalf("history_offset after mirror = %d, want 8（分页结果必须随会话可见投影持久，不能只写 Snapshot 镜像）", snapshot.HistoryOffset)
 	}
@@ -352,22 +352,22 @@ func TestLoadMoreHistoryPagesToBeginning(t *testing.T) {
 		}
 	}
 
-	check("cold tail window", service.components.frontendSnapshot.Snapshot())
+	check("cold tail window", viewSnapshot(t, service.components.frontendSnapshot))
 
 	pages := 0
-	for service.components.frontendSnapshot.Snapshot().HasMoreHistory {
+	for viewSnapshot(t, service.components.frontendSnapshot).HasMoreHistory {
 		pages++
 		if pages > 10 {
-			t.Fatalf("分页在 %d 页后仍未到底（history_offset = %d）：分页态未随会话可见投影持久", pages, service.components.frontendSnapshot.Snapshot().HistoryOffset)
+			t.Fatalf("分页在 %d 页后仍未到底（history_offset = %d）：分页态未随会话可见投影持久", pages, viewSnapshot(t, service.components.frontendSnapshot).HistoryOffset)
 		}
 		if err := service.components.conversationHistoryQuery.LoadMoreHistory(0); err != nil {
 			t.Fatalf("load more history page %d: %v", pages, err)
 		}
-		check(fmt.Sprintf("page %d", pages), service.components.frontendSnapshot.Snapshot())
+		check(fmt.Sprintf("page %d", pages), viewSnapshot(t, service.components.frontendSnapshot))
 		mirrorOnce(t, service, store)
 	}
 
-	if got := service.components.frontendSnapshot.Snapshot().HistoryOffset; got != 0 {
+	if got := viewSnapshot(t, service.components.frontendSnapshot).HistoryOffset; got != 0 {
 		t.Fatalf("history_offset after paging to beginning = %d, want 0", got)
 	}
 	for index := 0; index < 20; index++ {
@@ -386,7 +386,7 @@ func TestLoadLatestHistoryReturnsToTail(t *testing.T) {
 	if err := service.components.conversationHistoryQuery.LoadMoreHistory(0); err != nil {
 		t.Fatalf("load more history: %v", err)
 	}
-	assertRange(t, "paged back", service.components.frontendSnapshot.Snapshot(), 8, 6)
+	assertRange(t, "paged back", viewSnapshot(t, service.components.frontendSnapshot), 8, 6)
 
 	// 回看期间到达的新消息必须由「回到最新」一并带回（不能只把窗口贴回旧尾）。
 	for index := 0; index < 3; index++ {
@@ -399,7 +399,7 @@ func TestLoadLatestHistoryReturnsToTail(t *testing.T) {
 	}
 	// total=23、窗口 6 → 尾窗 = [17, 23)：前三条是 durable-17..19，末三条是
 	// 回看期间到达的新消息（late-event）——回到最新必须把它们一并带回。
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	if snapshot.HistoryOffset != 17 {
 		t.Fatalf("history_offset = %d, want 17", snapshot.HistoryOffset)
 	}
@@ -430,7 +430,7 @@ func TestAppendWhileBrowsingHistoryKeepsWindow(t *testing.T) {
 		mirrorOnce(t, service, store)
 	}
 
-	snapshot := service.components.frontendSnapshot.Snapshot()
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
 	assertRange(t, "appends while browsing", snapshot, 8, 6)
 	if snapshot.TotalMessages != 23 {
 		t.Fatalf("total_messages = %d, want 23（新消息仍要计入总数）", snapshot.TotalMessages)

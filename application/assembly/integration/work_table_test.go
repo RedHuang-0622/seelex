@@ -245,7 +245,7 @@ func TestUpdateWorkItemStatusTodoThreeStates(t *testing.T) {
 	if len(workEvent.Items) != 2 || workEvent.Items[0].Status != "doing" {
 		t.Fatalf("worktable.changed items = %+v", workEvent.Items)
 	}
-	snapshot := ComponentsFor(service).Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, ComponentsFor(service).Session.Snapshot)
 	if snapshot.Runtime.WorkTable[0].Status != "doing" || snapshot.Runtime.TodoItems[0].Status != dto.TodoItemDoing {
 		t.Fatalf("snapshot work table = %+v todo = %+v", snapshot.Runtime.WorkTable, snapshot.Runtime.TodoItems)
 	}
@@ -298,7 +298,7 @@ func TestUpdateWorkItemStatusRejectsInvalid(t *testing.T) {
 func TestRefreshWorkTableSnapshotPublishesSubagentRows(t *testing.T) {
 	engine := &fakeEngine{}
 	service := newTestService(t, engine)
-	viewSessionID := ComponentsFor(service).Session.Snapshot.Snapshot().Session.ID
+	viewSessionID := viewSnapshot(t, ComponentsFor(service).Session.Snapshot).Session.ID
 	if viewSessionID == "" {
 		t.Fatal("view session has no ID")
 	}
@@ -319,7 +319,7 @@ func TestRefreshWorkTableSnapshotPublishesSubagentRows(t *testing.T) {
 	if len(event.Items) != 1 || event.Items[0].ID != "subagent:s1" || event.Items[0].Status != "running" {
 		t.Fatalf("worktable.changed = %+v", event.Items)
 	}
-	snapshot := ComponentsFor(service).Session.Snapshot.Snapshot()
+	snapshot := viewSnapshot(t, ComponentsFor(service).Session.Snapshot)
 	if len(snapshot.Runtime.WorkTable) != 1 || snapshot.Runtime.WorkTable[0].Phase != "subagent" ||
 		snapshot.Runtime.WorkTable[0].Assignee != "subagent:node-s1" {
 		t.Fatalf("snapshot work table = %+v", snapshot.Runtime.WorkTable)

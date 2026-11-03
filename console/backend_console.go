@@ -32,7 +32,11 @@ func BindProject(view ViewSnapshot, commands WorkspaceBinder, rootPath string) e
 	if !info.IsDir() {
 		return fmt.Errorf("backend: project is not a directory")
 	}
-	for _, workspace := range view.Snapshot().Workspaces {
+	snapshot, err := view.Snapshot()
+	if err != nil {
+		return fmt.Errorf("backend: read view snapshot: %w", err)
+	}
+	for _, workspace := range snapshot.Workspaces {
 		if filepath.Clean(workspace.RootPath) == filepath.Clean(absPath) {
 			if err := commands.BindWorkspace(workspace.ID); err != nil {
 				return fmt.Errorf("backend: bind project workspace: %w", err)

@@ -14,7 +14,7 @@ import (
 
 func TestSessionSnapshotTransportShape(t *testing.T) {
 	service := newTestService(t, &fakeEngine{})
-	sessionID := ComponentsFor(service).Session.Snapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, ComponentsFor(service).Session.Snapshot).Session.ID
 	snapshot, err := ComponentsFor(service).Session.Query.SnapshotOf(sessionID)
 	if err != nil {
 		t.Fatalf("SnapshotOf(active): %v", err)

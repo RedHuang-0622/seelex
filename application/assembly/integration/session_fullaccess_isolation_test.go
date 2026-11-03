@@ -35,7 +35,7 @@ func waitPendingApprovalsFor(t *testing.T, service *legacyTestService, sessionID
 func TestProbeFullAccessToggleStaysWithinViewSession(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
 	runtime := service.Deps.Runtime.(*fakeRuntime)
-	viewSession := service.components.frontendSnapshot.Snapshot().Session.ID
+	viewSession := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	const backgroundSession = "session-background"
 
 	// 后台会话 B 已有一笔等待用户确认的权限请求。
@@ -46,7 +46,7 @@ func TestProbeFullAccessToggleStaysWithinViewSession(t *testing.T) {
 	}()
 	waitPendingApprovalsFor(t, service, backgroundSession, 1)
 
-	if !service.components.policyApplication.SetFullAccess(true) {
+	if enabled, err := service.components.policyApplication.SetFullAccess(true); err != nil || !enabled {
 		t.Fatal("SetFullAccess(true) = false, want true（视图会话生效值）")
 	}
 
@@ -91,10 +91,10 @@ func TestProbeFullAccessSurvivesBackgroundSessionStartSync(t *testing.T) {
 	service := newLegacyTestService(t, engine)
 	defer service.components.lifecycleApplication.Shutdown()
 	runtime := service.Deps.Runtime.(*fakeRuntime)
-	viewSession := service.components.frontendSnapshot.Snapshot().Session.ID
+	viewSession := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	const backgroundSession = "session-background"
 
-	if !service.components.policyApplication.SetFullAccess(true) {
+	if enabled, err := service.components.policyApplication.SetFullAccess(true); err != nil || !enabled {
 		t.Fatal("SetFullAccess(true) = false, want true")
 	}
 

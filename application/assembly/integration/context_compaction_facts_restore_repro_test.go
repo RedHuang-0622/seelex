@@ -76,7 +76,7 @@ func startRestartSession(t *testing.T, store *retiredRecordChannelSessions, runt
 	service.Core.Snapshot.Chat = model.ChatState{Running: true, RequestID: requestID}
 	service.components.tasks.BeginTask(requestID, "inspect", "high", nil, model.TaskCheckpoint{})
 	service.ViewMu.Unlock()
-	sessionID := service.components.frontendSnapshot.Snapshot().Session.ID
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
 	appendWindowRounds(t, service, requestID, rounds, 32_000)
 	return service, sessionID
 }
