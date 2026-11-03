@@ -44,7 +44,7 @@ func tuiDependencies(components componentgraph.Components, hub *TUIHub) tui.Depe
 		Completion:  components.Conversation.Completion,
 		Interaction: hub, // interaction.answer    → interaction.answer 回执
 		Lifecycle:   hub, // turn.off              → turn.off 回执
-		Effort:      components.Policy.Switch,
+		Effort:      monoPolicySwitches{owner: components.Policy.Switch},
 		History:     hub, // session.history       → 接缝去重后的窗口
 		Queue:       components.Conversation.Queue,
 		ToolRecord:  components.Execution.ToolRecords,
@@ -93,7 +93,7 @@ func tuiLocalDependencies(components componentgraph.Components) tui.Dependencies
 		Completion:  components.Conversation.Completion,
 		Interaction: components.Session.Interaction,
 		Lifecycle:   components.Runtime.Lifecycle,
-		Effort:      components.Policy.Switch,
+		Effort:      monoPolicySwitches{owner: components.Policy.Switch},
 		History:     components.Conversation.History,
 		Queue:       components.Conversation.Queue,
 		ToolRecord:  components.Execution.ToolRecords,

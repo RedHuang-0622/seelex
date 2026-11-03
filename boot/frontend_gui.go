@@ -28,7 +28,7 @@ func guiAvailable() bool { return gui.Available() }
 func guiDependencies(components componentgraph.Components, runtime *assemble.Runtime) gui.Dependencies {
 	return gui.Dependencies{
 		Accounts:         components.Admin.Account,
-		Switches:         components.Policy.Switch,
+		Switches:         monoPolicySwitches{owner: components.Policy.Switch},
 		Goals:            components.Admin.Goal,
 		RoleSettings:     components.Policy.Role,
 		Completion:       components.Conversation.Completion,

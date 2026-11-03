@@ -47,6 +47,7 @@
 | **D17** | **`DriverPorts` 扩容到 28+ 字段与 W4 同批**，不在 W1 先摆 21 个恒 nil 的字段 | 字段今天没有任何实现能填（`hubclient` 还没有那些线上方法），先摆出来就是装饰：`Complete()` 要么把它们当缺（装配必失败），要么忽略（字段存在但没人读）。W3 的 `Critical()/Optional()` 分级先立好判据，W4 一次性接线 | plan §8.3 的"扩容"一行 + 本文 §5.1 可删性 |
 | **D18** | `Subscribe*` 三条**不搬**（留在 `gui`/`tui` 的本地声明），由 W2 一次接板侧 `observer.register/ack` 通道后整体过界 | 它们的返回类型 `event.Subscription` 是 `kernel/event` 的**活对象**，而 `driver/port` 的传递闭包门禁不许 import `kernel`；直搬只有"在端口包里刻一份同形结构"一种写法，那就是第二份订阅真相 | `test/driver_imports_test.go` 的 forbidden 列表 + `w1-contract-census.md` §2 |
 | **D19** | `gui` 的 `Subagents`（详情/清理）在 `driver/port` 里叫 **`SubagentInspector`**，GUI 侧名字保留为别名 | `port.Subagents` 这个名字已被**线上读面** `execution.subagent_list` 占用，两个概念不可合成一个接口（前者是本进程记录，后者是板侧投影） | `driver/port/subagent_inspect.go` |
+| **D20** | **W1 第二批补 `ctx` 的落法 = boot 侧纯形状适配器**（用户 2026-11-03 拍板选 B） | 实测样板（`w1-contract-census.md` §8）：owner 加 `ctx` 会连带 `contract` 宿主端口、`internal/host`、`headless` 的第二份同形声明、`e2e` 与十余处直调 owner 的测试——2 个方法 ≈ 20 文件，外推 75 个 ≈ 500+ 文件；且 `tui/tui.go`、`headless/headless.go` 只能造空 `ctx`（装饰形参）。改法：`driver/port` 带 `ctx`（跨进程契约），mono 绑定在 `boot` 加零判据的形状适配器（一行转发、`ctx` 丢弃并注明理由），`application/*`、`contract/*`、`internal/host` 一行不动；适配器在 W8 split 转缺省后整文件删除 | census §8 | 
 
 ---
 
@@ -69,6 +70,21 @@
 
 `gui/dependencies.go` 的 35 接口 / 105 方法 → `driver/port`（每 unit 一个接口文件），**补 79 个 `ctx` + 缺失的 `error`**；`gui/dependencies.go`、`tui/dependencies.go` 退化为再导出或删除；`boot/driver_ports.go` 从 7 字段扩到 28+（**板侧按 unit 分组，不平铺**）。
 
+
+> **W1 进度（2026-11-03）**
+>
+> - ✅ **第一批**：32 个接口声明搬到 `driver/port`，`gui`/`tui` 退化为再导出（`ab21a4fa`）。
+> - ✅ **第二批 · 分批 1（policyunit，按 D20 走形状适配器）**：`Switches` 的 5 个 ctx 格
+>   （`SetPermissionTier` / `SwitchEffort` / `SetReasoningEffort` / `SetLoopLimit` /
+>   `SetSessionReleaseWindow`）落地；新增 `boot/mono_policy_adapter.go`（8 个一行转发，
+>   `SwitchPlugin` **原样转交** `ctx`——owner 侧真读它）；mono 绑定的 GUI / TUI 改走适配器；
+>   `application/*`、`contract/*`、`internal/host`、`headless/*`、`e2e/*` **一行未动**。
+>   门禁：`test/mono_adapter_shape_test.go`（AST：每个方法体恰好一条 `return adapter.owner.X(...)`；
+>   **已做变异验证**——给一个方法加 `if` 立刻红）。
+> - ⏳ **第二批余下**：`sessionunit` / `conversationunit` / `workspaceunit` / `boardunit` 的 ctx 格，
+>   每个 unit 一批、每批独立提交（口径已定：D20，不再逐批讨论）。
+> - ⏳ **16 个"既无 ctx 也无 error"的方法**：补 `error` 会改 Wails 方法层的返回形状（前端 JS 契约），
+>   与 W4 的协议升版一起排，**不放进机械批次**。
 ### W2 · `Subscribe*` 接 `observer` 通道
 
 `ViewEvents` 的 3 条 `Subscribe*` 返回 `event.Subscription`（活对象，不可序列化）→ 接到板侧既有 `observer.register/ack/unregister` + `event/gap/replay/synced` 帧。**这是唯一需要"改造"而非"搬运"的契约。**

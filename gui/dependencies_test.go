@@ -13,6 +13,7 @@ package gui
 import (
 	"context"
 	"errors"
+	"github.com/RedHuang-0622/seelex/application/policy"
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/application"
@@ -29,8 +30,11 @@ import (
 func frontendDependencies(service *assembly.Service) Dependencies {
 	components := assembly.ComponentsFor(service)
 	return Dependencies{
-		Accounts:         components.Admin.Account,
-		Switches:         components.Policy.Switch,
+		Accounts: components.Admin.Account,
+		// 生产装配在 boot 里有形状适配器（owner 不读 ctx、契约面带 ctx，见 boot/mono_policy_adapter.go）。
+		// 测试包不能 import boot（会成环），所以这里放一份**同构的测试内适配器**——它存在本身
+		// 就说明"owner 与契约面形状不同"，这是 D20 的代价，不是可以藏起来的细节。
+		Switches:         testMonoSwitches{owner: components.Policy.Switch},
 		RoleSettings:     components.Policy.Role,
 		Completion:       components.Conversation.Completion,
 		History:          components.Conversation.History,
@@ -147,22 +151,24 @@ type fakeSwitches struct{ recorder *fakeApplication }
 
 func (fake fakeSwitches) SetFullAccess(on bool) bool { return fake.recorder.SetFullAccess(on) }
 
-func (fake fakeSwitches) SetPermissionTier(tier string) (string, error) {
-	return fake.recorder.SetPermissionTier(tier)
+func (fake fakeSwitches) SetPermissionTier(ctx context.Context, tier string) (string, error) {
+	return fake.recorder.SetPermissionTier(ctx, tier)
 }
 
-func (fake fakeSwitches) SwitchEffort(level string) error {
-	return fake.recorder.SwitchEffort(level)
+func (fake fakeSwitches) SwitchEffort(ctx context.Context, level string) error {
+	return fake.recorder.SwitchEffort(ctx, level)
 }
 
-func (fake fakeSwitches) SetReasoningEffort(effort string) error {
-	return fake.recorder.SetReasoningEffort(effort)
+func (fake fakeSwitches) SetReasoningEffort(ctx context.Context, effort string) error {
+	return fake.recorder.SetReasoningEffort(ctx, effort)
 }
 
-func (fake fakeSwitches) SetLoopLimit(limit int) error { return fake.recorder.SetLoopLimit(limit) }
+func (fake fakeSwitches) SetLoopLimit(ctx context.Context, limit int) error {
+	return fake.recorder.SetLoopLimit(ctx, limit)
+}
 
-func (fake fakeSwitches) SetSessionReleaseWindow(window int) (int, error) {
-	return fake.recorder.SetSessionReleaseWindow(window)
+func (fake fakeSwitches) SetSessionReleaseWindow(ctx context.Context, window int) (int, error) {
+	return fake.recorder.SetSessionReleaseWindow(ctx, window)
 }
 
 func (fake fakeSwitches) SessionReleaseWindow() int { return fake.recorder.SessionReleaseWindow() }
@@ -341,4 +347,30 @@ func (fake *fakeComposerMedia) ReadUserImage(_ context.Context, sessionID, ref s
 		return dto.ComposerImageData{}, fake.readErr
 	}
 	return dto.ComposerImageData{Ref: ref, MimeType: "image/png", Bytes: 7, DataBase64: "cG5nLWJ5dGVz"}, nil
+}
+
+// testMonoSwitches 是 `boot/monoPolicySwitches` 的测试内同构体（形状对齐、零判据）。
+type testMonoSwitches struct{ owner *policy.SwitchApplication }
+
+func (adapter testMonoSwitches) SetFullAccess(on bool) bool { return adapter.owner.SetFullAccess(on) }
+func (adapter testMonoSwitches) SetPermissionTier(_ context.Context, tier string) (string, error) {
+	return adapter.owner.SetPermissionTier(tier)
+}
+func (adapter testMonoSwitches) SwitchEffort(_ context.Context, level string) error {
+	return adapter.owner.SwitchEffort(level)
+}
+func (adapter testMonoSwitches) SetReasoningEffort(_ context.Context, effort string) error {
+	return adapter.owner.SetReasoningEffort(effort)
+}
+func (adapter testMonoSwitches) SetLoopLimit(_ context.Context, limit int) error {
+	return adapter.owner.SetLoopLimit(limit)
+}
+func (adapter testMonoSwitches) SetSessionReleaseWindow(_ context.Context, window int) (int, error) {
+	return adapter.owner.SetSessionReleaseWindow(window)
+}
+func (adapter testMonoSwitches) SessionReleaseWindow() int {
+	return adapter.owner.SessionReleaseWindow()
+}
+func (adapter testMonoSwitches) SwitchPlugin(ctx context.Context, name string) error {
+	return adapter.owner.SwitchPlugin(ctx, name)
 }

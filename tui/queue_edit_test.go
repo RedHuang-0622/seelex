@@ -47,17 +47,17 @@ func (app *queueFakeApp) CancelChat(id string) bool        { app.cancelled = id;
 func (*queueFakeApp) Suggestions(string) []dto.Suggestion {
 	return nil
 }
-func (*queueFakeApp) Resolve(context.Context, string, string) error { return nil }
-func (*queueFakeApp) SwitchEffort(string) error                     { return nil }
-func (*queueFakeApp) SetFullAccess(bool) bool                       { return true }
-func (*queueFakeApp) SetPermissionTier(string) (string, error)      { return "", nil }
-func (*queueFakeApp) SetReasoningEffort(string) error               { return nil }
-func (*queueFakeApp) SetLoopLimit(int) error                        { return nil }
-func (*queueFakeApp) SetSessionReleaseWindow(int) (int, error)      { return 0, nil }
-func (*queueFakeApp) SessionReleaseWindow() int                     { return 0 }
-func (*queueFakeApp) SwitchPlugin(context.Context, string) error    { return nil }
-func (*queueFakeApp) LoadMoreHistory(int) error                     { return nil }
-func (*queueFakeApp) LoadLatestHistory() error                      { return nil }
+func (*queueFakeApp) Resolve(context.Context, string, string) error             { return nil }
+func (*queueFakeApp) SwitchEffort(context.Context, string) error                { return nil }
+func (*queueFakeApp) SetFullAccess(bool) bool                                   { return true }
+func (*queueFakeApp) SetPermissionTier(context.Context, string) (string, error) { return "", nil }
+func (*queueFakeApp) SetReasoningEffort(context.Context, string) error          { return nil }
+func (*queueFakeApp) SetLoopLimit(context.Context, int) error                   { return nil }
+func (*queueFakeApp) SetSessionReleaseWindow(context.Context, int) (int, error) { return 0, nil }
+func (*queueFakeApp) SessionReleaseWindow() int                                 { return 0 }
+func (*queueFakeApp) SwitchPlugin(context.Context, string) error                { return nil }
+func (*queueFakeApp) LoadMoreHistory(int) error                                 { return nil }
+func (*queueFakeApp) LoadLatestHistory() error                                  { return nil }
 func (app *queueFakeApp) ReorderQueuedInput(_ string, from, to int) error {
 	app.reorders = append(app.reorders, [2]int{from, to})
 	return app.reorderErr

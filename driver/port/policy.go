@@ -27,11 +27,11 @@ import (
 // 跨进程之后仍然是同形（值的传输没有语义损失）。
 type Switches interface {
 	SetFullAccess(on bool) bool
-	SetPermissionTier(tier string) (string, error)
-	SwitchEffort(level string) error
-	SetReasoningEffort(effort string) error
-	SetLoopLimit(limit int) error
-	SetSessionReleaseWindow(window int) (int, error)
+	SetPermissionTier(ctx context.Context, tier string) (string, error)
+	SwitchEffort(ctx context.Context, level string) error
+	SetReasoningEffort(ctx context.Context, effort string) error
+	SetLoopLimit(ctx context.Context, limit int) error
+	SetSessionReleaseWindow(ctx context.Context, window int) (int, error)
 	SessionReleaseWindow() int
 	SwitchPlugin(ctx context.Context, name string) error
 }

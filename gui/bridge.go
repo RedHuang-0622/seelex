@@ -675,7 +675,7 @@ func (bridge *Bridge) SelectAccount(name string) error {
 }
 
 func (bridge *Bridge) SwitchEffort(level string) error {
-	return bridge.deps.Switches.SwitchEffort(level)
+	return bridge.deps.Switches.SwitchEffort(bridge.requestContext(), level)
 }
 
 // SetReasoningEffort 下发"想多深"（composer 底部「推理强度」拉条）。
@@ -684,12 +684,12 @@ func (bridge *Bridge) SwitchEffort(level string) error {
 // 预算，界面上已没有它的滑杆，只经 `/effort` 命令），这两个入口各改一项。两者共用
 // 同一条运行守卫（视图会话 running 时拒绝）。
 func (bridge *Bridge) SetReasoningEffort(effort string) error {
-	return bridge.deps.Switches.SetReasoningEffort(effort)
+	return bridge.deps.Switches.SetReasoningEffort(bridge.requestContext(), effort)
 }
 
 // SetLoopLimit 下发"跑多少轮"（composer 底部「循环次数」拉条）。
 func (bridge *Bridge) SetLoopLimit(limit int) error {
-	return bridge.deps.Switches.SetLoopLimit(limit)
+	return bridge.deps.Switches.SetLoopLimit(bridge.requestContext(), limit)
 }
 
 // GoalPause 下发目标面板的 ⏸（`data-goal-pause`）：**pull 通道**，只写暂停位。
@@ -716,7 +716,7 @@ func (bridge *Bridge) GoalContinue() error {
 // 装配时只本次运行有效）；写盘失败时后端整步不改内存，返回值因此只是错误，前端把
 // 控件回滚到最后一份权威值是诚实的。
 func (bridge *Bridge) SetSessionReleaseWindow(window int) (int, error) {
-	return bridge.deps.Switches.SetSessionReleaseWindow(window)
+	return bridge.deps.Switches.SetSessionReleaseWindow(bridge.requestContext(), window)
 }
 
 // SessionReleaseWindow 读当前生效的会话驻留窗口（弹窗打开时读一次；与
@@ -870,7 +870,7 @@ func (bridge *Bridge) SetFullAccess(on bool) bool {
 // 生效的档位**：前端据此渲染当前档，不再猜方向。未识别的档位 id 报错（前端展示
 // 后端错误，不静默改档）。会话级归属（G4）：只影响当前视图会话。
 func (bridge *Bridge) SetPermissionTier(tier string) (string, error) {
-	return bridge.deps.Switches.SetPermissionTier(tier)
+	return bridge.deps.Switches.SetPermissionTier(bridge.requestContext(), tier)
 }
 
 // ── 设置 → 角色设置（权限向量 / 默认 plugin）─────────────────────────────

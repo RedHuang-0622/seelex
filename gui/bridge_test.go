@@ -182,15 +182,15 @@ func (fake *fakeApplication) SelectAccount(_ context.Context, name string) error
 	fake.selectedAccount = name
 	return nil
 }
-func (fake *fakeApplication) SwitchEffort(level string) error {
+func (fake *fakeApplication) SwitchEffort(_ context.Context, level string) error {
 	fake.selectedEffort = level
 	return nil
 }
-func (fake *fakeApplication) SetReasoningEffort(effort string) error {
+func (fake *fakeApplication) SetReasoningEffort(_ context.Context, effort string) error {
 	fake.selectedReasoningEffort = effort
 	return nil
 }
-func (fake *fakeApplication) SetLoopLimit(limit int) error {
+func (fake *fakeApplication) SetLoopLimit(_ context.Context, limit int) error {
 	fake.selectedLoopLimit = limit
 	return nil
 }
@@ -206,7 +206,7 @@ func (fake *fakeApplication) GoalContinue(context.Context) error {
 	fake.goalContinued = true
 	return fake.goalErr
 }
-func (fake *fakeApplication) SetSessionReleaseWindow(window int) (int, error) {
+func (fake *fakeApplication) SetSessionReleaseWindow(_ context.Context, window int) (int, error) {
 	fake.selectedReleaseWindow = window
 	if fake.releaseWindowErr != nil {
 		return 0, fake.releaseWindowErr
@@ -343,7 +343,7 @@ func (fake *fakeApplication) BindWorkspace(workspaceID string) error {
 }
 func (fake *fakeApplication) UnbindWorkspace()           {}
 func (fake *fakeApplication) SetFullAccess(on bool) bool { return on }
-func (fake *fakeApplication) SetPermissionTier(tier string) (string, error) {
+func (fake *fakeApplication) SetPermissionTier(_ context.Context, tier string) (string, error) {
 	fake.selectedTier = tier
 	return tier, nil
 }

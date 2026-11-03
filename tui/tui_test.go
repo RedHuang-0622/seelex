@@ -45,17 +45,17 @@ func (app *fakeApp) Resolve(_ context.Context, id, option string) error {
 	app.resolved = id + ":" + option
 	return nil
 }
-func (*fakeApp) SwitchEffort(string) error { return nil }
+func (*fakeApp) SwitchEffort(context.Context, string) error { return nil }
 
 // 策略旋钮的其余格子：`Effort` 端口取的是整张 `port.Switches`（一个概念一处声明），
 // TUI 只按 SwitchEffort 那一个键，其余给无副作用默认值。
-func (*fakeApp) SetFullAccess(bool) bool                    { return true }
-func (*fakeApp) SetPermissionTier(string) (string, error)   { return "", nil }
-func (*fakeApp) SetReasoningEffort(string) error            { return nil }
-func (*fakeApp) SetLoopLimit(int) error                     { return nil }
-func (*fakeApp) SetSessionReleaseWindow(int) (int, error)   { return 0, nil }
-func (*fakeApp) SessionReleaseWindow() int                  { return 0 }
-func (*fakeApp) SwitchPlugin(context.Context, string) error { return nil }
+func (*fakeApp) SetFullAccess(bool) bool                                   { return true }
+func (*fakeApp) SetPermissionTier(context.Context, string) (string, error) { return "", nil }
+func (*fakeApp) SetReasoningEffort(context.Context, string) error          { return nil }
+func (*fakeApp) SetLoopLimit(context.Context, int) error                   { return nil }
+func (*fakeApp) SetSessionReleaseWindow(context.Context, int) (int, error) { return 0, nil }
+func (*fakeApp) SessionReleaseWindow() int                                 { return 0 }
+func (*fakeApp) SwitchPlugin(context.Context, string) error                { return nil }
 func (app *fakeApp) LoadMoreHistory(limit int) error {
 	app.loadLimit = limit
 	return nil

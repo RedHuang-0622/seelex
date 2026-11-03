@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -215,7 +216,7 @@ func (model Model) handleKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return model, nil
 		case "alt+e":
 			return model, func() tea.Msg {
-				return submitResultMsg{err: model.deps.Effort.SwitchEffort("cycle")}
+				return submitResultMsg{err: model.deps.Effort.SwitchEffort(context.Background(), "cycle")}
 			}
 		case "alt+q":
 			if len(model.snapshot.Chat.InputQueue) == 0 {
@@ -333,7 +334,7 @@ func (model Model) handleKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return model, nil
 	case "alt+e":
 		return model, func() tea.Msg {
-			return submitResultMsg{err: model.deps.Effort.SwitchEffort("cycle")}
+			return submitResultMsg{err: model.deps.Effort.SwitchEffort(context.Background(), "cycle")}
 		}
 	default:
 		model.lastKeyTime = time.Now()
