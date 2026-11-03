@@ -34,6 +34,10 @@ import (
 type ToolRecords interface {
 	// Board 读的是 owner 已累积的台账投影（纯内存读），不返回 error（D21）；
 	// 未装配时面板自述原因，那是装配表的事，不是这一格的返回值。
+	//
+	// 驱动面：板上**没有** `tool_record.board` 这个方法（判据见
+	// `test/driver_board_faces_test.go`），所以 hubclient 不实现这一格；要接先记账
+	// （WORK-PLAN §2 D25）+ 升 ProtoVersion。
 	Board(ctx context.Context) protocol.ToolRecordBoard
 	// Enabled 读一个布尔开关（纯状态位），不返回 error（D21）。
 	Enabled(ctx context.Context) bool
@@ -54,8 +58,10 @@ type WorkItems interface {
 	WorkItemExecution(ctx context.Context, mainSessionID, itemID string, page dto.ConversationViewRequest) (dto.WorkItemExecutionView, error)
 	TeammateInspection(ctx context.Context, mainSessionID, role string) (dto.TeammateInspectionView, error)
 	// SessionLive 读本进程的实时投影（纯内存读，逐字段拷贝），不返回 error（D21）。
+	// 驱动面：板上没有 `work_item.*` 的方法（同一份判据），hubclient 不实现这一格。
 	SessionLive(ctx context.Context, sessionID string) dto.TeammateSessionLiveView
 	// SessionPage 是 SessionLive 的分页切片（纯内存读），不返回 error（D21）。
+	// 驱动面：同上（`work_item.*` 零条），hubclient 不实现这一格。
 	SessionPage(ctx context.Context, sessionID string, offset, limit int) dto.TeammateSessionLiveView
 	UpdateWorkItemStatus(ctx context.Context, id, status string) error
 }
