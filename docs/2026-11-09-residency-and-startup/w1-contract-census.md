@@ -269,3 +269,59 @@ owner = `application/policy.SwitchApplication`。两版都实测到各自能到�
 
 选 **A** 的理由也成立（想一处声明、不引入适配层），但要用"引擎 API 永久带上装饰形参 +
 500+ 文件 diff"换。
+## 9. 16 个"既无 ctx 也无 error"的方法：影响面清账（2026-11-03）
+
+W1 第二批的机械部分（79 个无 ctx 方法里的 61 个）已落地；剩下这一批**不能机械做**，
+因为它不是"加两个形参"，而是回答一个语义问题：**一个 owner 根本不会失败的方法，
+驱动面该不该声明 `error`？**
+
+### 9.1 清单（逐条实测：是否暴露 Wails、前端 `invoke("X")` 调用点数）
+
+| # | 方法 | 过界？ | owner | Wails 暴露 | JS `invoke` |
+|---|---|---|---|---|---|
+| 1 | `Switches.SetFullAccess` | 过界 | `application/policy` | ✅ | 0 |
+| 2 | `Switches.SessionReleaseWindow` | 过界 | `application/policy` | ✅ | 2 |
+| 3 | `ViewSnapshot.Snapshot` | 过界 | `application/session/viewstate` | ✅ | 4 |
+| 4 | `ViewEvents.Subscribe` | 过界 | `application/session/viewstate` | ❌ | 0 |
+| 5 | `SessionCatalog.ListSessions` | 过界 | `application/session/query` | ✅ | 0 |
+| 6 | `TurnControl.BeginGracefulShutdown` | 过界 | `application/lifecycle` | ❌ | 0 |
+| 7 | `TurnControl.AnyChatRunning` | LOCAL | `application/lifecycle` | ❌ | 0 |
+| 8 | `TurnControl.CancelAllChats` | 过界 | `application/lifecycle` | ❌ | 0 |
+| 9 | `TurnControl.CancelChat` | 过界 | `application/lifecycle` | ✅ | 1 |
+| 10 | `WorkspaceActions.UnbindWorkspace` | 过界 | `application/workspace/switch` | ✅ | 1 |
+| 11 | `WorkItems.SessionLive` | 过界 | `application/execution` | ❌ | 0 |
+| 12 | `WorkItems.SessionPage` | 过界 | `application/execution` | ❌ | 0 |
+| 13 | `ToolRecords.Board` | 过界 | `application/execution/toolrecord` | ❌ | 0 |
+| 14 | `ToolRecords.Enabled` | 过界 | `application/execution/toolrecord` | ❌ | 0 |
+| 15 | `Completion.Suggestions` | LOCAL | `application/input` | ✅ | 2 |
+| 16 | `PerfReader.PerfStats` | LOCAL | `application/observability` | ✅ | 1 |
+
+**关键读数**：真正会被前端看见的只有 **6 格**（#1/#2/#3/#5/#9/#10/#15/#16 里 JS 有调用的
+是 2/3/9/10/15/16 共 6 格，合计 `invoke` 调用点 **11 处**）；另外 **9 格**根本不暴露给
+Wails（纯 Go 调用面），改形状零前端风险。
+
+### 9.2 三条落法（代价差一个数量级）
+
+| 方案 | 做法 | 改动面 | 风险 |
+|---|---|---|---|
+| **① 按能力声明（不补 error）** | 驱动面签名与 owner 一致（`Snapshot() T`）；跨进程时"调用失败"由**传输层**表达（连接断/宿主不在走 `LOCAL_*` 码，不走返回值） | **0 文件** | 契约面出现"有的方法能失败、有的不能"，且 split 形态下 `Snapshot` 真的可能拿不到数据——那时只能返零值，等于**静默失败**（C10 明令禁止"边缘失败不说"） |
+| **② 补 error + 适配器合成 nil** | 驱动面统一带 `error`；mono 适配器 `return owner.X(), nil`（"本进程内永不失败"写成断言） | 驱动面 16 格 + 适配器 16 行 + 11 处 JS `try/catch` | 断言"永不失败"是**会过期的事实**：哪天 owner 开始失败，没人回来改适配器，就变成永远报 nil 的假成功 |
+| **③ 补 error + owner 也补（A 方案对这批生效）** | owner 方法真返回 error，适配器忠实转发 | 16 格 × 4–6 文件 + `contract` 宿主端口（`ViewSnapshot`/`ToolRecords` 等）+ `internal/host` + 全部 fake + 11 处 JS | 语义最真；但改动面回到 A 的量级，且这批里有一半是"短查询"，加 error 只是把 panic/零值换成 error |
+
+### 9.3 我的判断（需要你拍板，我不替你选）
+
+- 这批里**真的会失败**的其实只有少数：`SetFullAccess`（写盘）、`UnbindWorkspace`（切工作区）、
+  `CancelChat`（停回合）、`PerfStats`（读计数）、`Snapshot`（读快照）、`Suggestions`（读补全）。
+  它们今天用"零值 / 空串 / 静默"表示失败——这正是 C10 说的"边缘失败不许不说"。
+- 另 9 格不暴露 Wails、且是纯内存读（`AnyChatRunning`/`Board`/`Enabled`/`SessionLive`…），
+  给它们加 error 属于**形式主义**，我建议永远不加，并把这条例外写进契约注释。
+- 折中方案（我倾向）：**只对上述 6 格按 ③ 做**（owner 真返回 error，因为它真的会失败），
+  其余 10 格保持 ① 并在 `driver/port` 注释里逐条写明"为什么不带 error"（纯内存读 / LOCAL 状态位）。
+  这样既不制造假成功，也不做形式主义。
+
+### 9.4 这件事与 W4 的关系
+
+6 格里有 4 格（`Snapshot`/`Suggestions`/`PerfStats`/`SessionReleaseWindow`）也是将来
+split 形态下要跨进程的读法，它们的 `error` 语义正好与 W4 的 v8 方法表同批定：
+**跨进程读法返回 error，本地状态位不返回**。所以这批建议排在 W4 之前、与 v8 一起实现，
+避免同一批签名改两次。
