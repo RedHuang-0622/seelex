@@ -24,6 +24,23 @@
 每个客户端一个管道实例（`PIPE_UNLIMITED_INSTANCES`）。客户端也用 overlapped 打开，
 否则驱动退出时会卡在自己的阻塞读上。
 
+### accept 的两条硬规则（wi-p3 实测之后补的）
+
+1. **决策只看事件**：`WaitForMultipleObjects` 说连接事件已 signal，就把这个实例交给
+   读循环验货（`serveConn` 读得到 `hello` 就成立，读不通这条连接自己退出）。
+   `GetOverlappedResult` 的完成状态**不参与决策**——整包 `-race` 下实测到它会与事件
+   分叉（`ERROR_IO_INCOMPLETE`、`STATUS_CANCELLED` 都会落到**真连上了**的实例上），
+   拿它当删除依据会把客户端丢成孤儿：那边读既不返回数据也不返回 EOF，`hello` 5s
+   等不到回帧（`backpressure_test.go` 判据 2 就红在这里，旧代码 `fa1fd732` 同因）。
+2. **等待对象活得比等待者久**：`CancelIoEx`/`CloseHandle` 都不会同步终止在途 IRP。
+   被放弃的在途连接，它的 `OVERLAPPED` 与事件句柄一律进保活表（`retireWait`），
+   `Close` 也不再关 `stopEvent`。还掉它们的话，Windows 会立刻复用句柄值与堆地址，
+   晚到的完成就落进下一次 `Accept` 的两样东西里（实测：`等连接: The handle is
+   invalid.` → `Serve` 在 `Close` 之后不退出）。
+
+判据在 `listener_accept_test.go`：决策全词表、`Close` 之后 `stopEvent` 仍可用、
+40 轮「先废弃一条在途连接、再真连一条必须读得到 hello」。
+
 ## 握手与非静默失败
 
 - 第一条帧必须是 `hello`，带 `install_id`（与 endpoint 派生的值一致）与可选的 `expected_hub`；
