@@ -1234,19 +1234,23 @@ deps, view := gui.DriverDependencies(gui.DriverPortSet{
   驱动侧翻页窗口）、`SessionCatalog.ListSessions/SnapshotOf`、`SessionSubmit` /
   `Submission`（turn.on）、`Turn.CancelChat`（turn.off）、`Interaction`
   （interaction.answer）、`Resume`（session.resume）、`Meta` 的置顶位（session.pin）、
-  `Observations`、`Residency`；
+  `Observations`、`Residency`、`Draft`（session.create + session.resume）。观察者注册由
+  装配器补 `observer_id/driver_id`；视图会话切换时先 `observer.unregister` 再注册新
+  `filter`，否则同一连接的第二观察者会被 hubclient 拒绝，界面退化成只读一次快照；
 - **部分接**：`Turn` 的另外四格是本进程语义（split 下没有本进程回合），`Meta` 的别名/
   排序位没有线上方法；`SessionCatalog` 的 `GetSessionTranscript` / `SessionInputIndex` /
   `WaitCatalogRefresh` 明说未接线；
 - **未接**（`gui/driver_stubs.go`）：账号/旋钮/目标/角色设定/补全/Prompts/Perf/消息编辑/
   队列/统一会话/历史检索/引用/工作区/媒体/定时任务/工作项/子代理详情/角色会话/工具台账/
-  SSH/草稿/分叉/删除/归档——桩方法返回 `*gui.UnwiredError`，文案点名缺哪个端口、对应
+  SSH/分叉/删除/归档的剩余语义——桩方法返回 `*gui.UnwiredError`，文案点名缺哪个端口、对应
   板上哪条 RPC（或"板上没有这条 RPC"）。**没有 error 通道**的六个读法只能回零值，由
   `noteUnwiredOnce` 各打一行原因，不静默。
 
 `gui.DriverView` 是驱动侧的视图状态（当前视图会话 + 已翻出的旧页）：视图会话与翻页窗口
 都是前端本地状态（`driver/port/local.go` 的判定），split 形态下只能由驱动自己记。
 
-判据：`gui/driver_deps_test.go`（假端口的进程内用例，逐格断言"说出了缺什么"）与
-`gui/driver_deps_live_test.go`（真 hub + 真 sessiond + 真驱动连接：列得出会话、读得到
-快照、发一句话真的落到 sessiond、未接的格报错含端口与 RPC）。
+判据：`gui/driver_deps_test.go`（假端口的进程内用例，逐格断言"说出了缺什么"，并钉住
+新会话 create→resume→Submit 的视图连续性）与 `gui/driver_deps_live_test.go`（真 hub +
+真 sessiond + 真驱动连接：列得出会话、读得到快照、observer 注册到 `synced`、发一句话
+真的落到 sessiond 且事件能回推、未接的格报错含端口与 RPC）。hubclient 的
+`Unobserve → Observe(new filter)` 由 `boot/hubclient_observe_filter_test.go` 钉住。

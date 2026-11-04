@@ -543,6 +543,33 @@ func (c *Client) Ack(ctx context.Context, cursors map[string]uint64) error {
 	return err
 }
 
+// Unobserve 注销当前观察者，为同一连接上的下一次 Observe 腾出位置。
+//
+// 协议规定一条连接同时只能有一个观察者，但 GUI 在切换视图会话时必须改变
+// observer.register 的 filter。先注销再注册是唯一不换连接的合法做法；直接再次
+// Observe 会被本地 ErrObserverTaken 拒绝，旧推送流随后关闭，界面就只能停在快照。
+func (c *Client) Unobserve(ctx context.Context) error {
+	c.obsMu.Lock()
+	observerID := c.observerID
+	c.observerID = ""
+	c.obsMu.Unlock()
+	if observerID == "" {
+		return nil
+	}
+	_, err := c.call(ctx, contracthub.MethodObserverUnreg, struct {
+		ObserverID string `json:"observer_id"`
+	}{ObserverID: observerID})
+	if err != nil {
+		// 注销失败时恢复本地身份，避免调用方误以为已经可以重新注册。
+		c.obsMu.Lock()
+		if c.observerID == "" {
+			c.observerID = observerID
+		}
+		c.obsMu.Unlock()
+	}
+	return err
+}
+
 // Shutdown 请板子把整台机器收干净（`board.shutdown`，v7）。
 //
 // **回执不等收尾**：板受理即回 `{accepted, hosts[], mode}`，逐宿主的 drain/kill 与
@@ -596,16 +623,8 @@ func (c *Client) buildID() string {
 
 // Close 注销观察者（尽力而为）并关闭连接；幂等。
 func (c *Client) Close() error {
-	c.obsMu.Lock()
-	observerID := c.observerID
-	c.observerID = ""
-	c.obsMu.Unlock()
-	if observerID != "" {
-		// 注销是 Close 的收尾，没有调用方 ctx：用 background（尽力而为，失败丢掉）。
-		_, _ = c.call(context.Background(), contracthub.MethodObserverUnreg, struct {
-			ObserverID string `json:"observer_id"`
-		}{ObserverID: observerID})
-	}
+	// 注销是 Close 的收尾，没有调用方 ctx：用 background（尽力而为，失败丢掉）。
+	_ = c.Unobserve(context.Background())
 	c.fail(ErrClosed)
 	if c.opts.Link.Close != nil {
 		return c.opts.Link.Close()

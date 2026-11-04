@@ -73,14 +73,17 @@ type Bridge struct {
 	// switchMu 串行化“视图会话切换类”命令（BeginNewSession/ResumeSession/
 	// ForkSessionLatest/EditUserMessageAndFork）：忙时会话产生高频事件时，并发点击
 	// 多个会话会导致多次 resubscribe 交错；串行后一次只处理一次切换。
+	switchMu sync.Mutex
+	// resubMu 串行化事件订阅换代本身：先注销旧 observer 再注册新 filter，两条
+	// 并发换代不能互相把对方的观察者注销掉。
+	resubMu sync.Mutex
 	// quit 是"退出"的**唯一**入口注入点（P2）：窗口内没有托盘时的"退出 Seelex"
 	// 按钮走它，落到与托盘菜单同一个 `trayMenu.Quit`。
 	//
 	// 为什么不在这里自己调 runtime.Quit：收尾只能有一处实现（拒新活 → 等 idle →
 	// 级联 → quit）。前端方法体再写一遍，就有了第二条"退出"语义。
-	quitMu   sync.Mutex
-	quit     func()
-	switchMu sync.Mutex
+	quitMu sync.Mutex
+	quit   func()
 	// ctx/cancel 由 **ctxMu 单独**保护，不归 mu：读它的三个位置
 	// （subscribeViewLocked / resubscribe / catchUpRenderer）本来就持有 mu，
 	// 而端口方法层唯一的 ctx 出口 requestContext 也在同一条链上
@@ -359,12 +362,28 @@ func (bridge *Bridge) subscribedIDLocked() string {
 // 当前权威快照基线开始，replay/ack 游标随新订阅重置）。旧订阅立即关闭，
 // 渲染层按 delivery_seq 去重，因此切换瞬间可能重复/跳号由新订阅窗口承接。
 func (bridge *Bridge) resubscribe() {
+	bridge.resubMu.Lock()
+	defer bridge.resubMu.Unlock()
+
 	bridge.mu.Lock()
 	if !bridge.running {
 		bridge.mu.Unlock()
 		return
 	}
 	old := bridge.sub
+	bridge.mu.Unlock()
+
+	// 一条驱动连接同时只能持有一个 observer。必须先释放旧 filter，再建立新
+	// filter；顺序反过来会被 hubclient 拒绝，旧流随后又关闭，实时事件永久沉默。
+	if old != nil {
+		old.Close()
+	}
+
+	bridge.mu.Lock()
+	if !bridge.running {
+		bridge.mu.Unlock()
+		return
+	}
 	loopContext := bridge.loopContext()
 	emit := bridge.emitFn
 	subscription := bridge.subscribeViewLocked()
@@ -373,9 +392,6 @@ func (bridge *Bridge) resubscribe() {
 	bridge.resendTries = 0
 	bridge.stopResendLocked()
 	bridge.mu.Unlock()
-	if old != nil {
-		old.Close()
-	}
 	// 换代：旧 relay 在下次取事件时发现代际过期即退出，不投递余量事件。
 	bridge.startRelay(loopContext, emit, subscription, bridge.nextRelayGeneration())
 }

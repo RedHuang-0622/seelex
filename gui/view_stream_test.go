@@ -21,11 +21,12 @@ import (
 )
 
 type fakeObservations struct {
-	pushes   chan port.Push
-	replay   []port.Push
-	observed []port.ObservationOptions
-	acked    map[string]uint64
-	ackCall  chan struct{}
+	pushes     chan port.Push
+	replay     []port.Push
+	observed   []port.ObservationOptions
+	acked      map[string]uint64
+	ackCall    chan struct{}
+	unobserved int
 }
 
 func newFakeObservations() *fakeObservations {
@@ -55,6 +56,11 @@ func (fake *fakeObservations) Ack(_ context.Context, cursors map[string]uint64) 
 		fake.acked[key] = value
 	}
 	fake.ackCall <- struct{}{}
+	return nil
+}
+
+func (fake *fakeObservations) Unobserve(context.Context) error {
+	fake.unobserved++
 	return nil
 }
 
@@ -175,5 +181,18 @@ func TestFrameViewStreamAckForwardsSessionCursor(t *testing.T) {
 	}
 	if fake.acked["s-1"] != 21 {
 		t.Fatalf("ack 游标 = %d, want 21", fake.acked["s-1"])
+	}
+}
+
+func TestFrameViewStreamCloseReleasesObserverOnce(t *testing.T) {
+	fake := newFakeObservations()
+	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4)
+	if err != nil {
+		t.Fatalf("openFrameViewStream: %v", err)
+	}
+	stream.Close()
+	stream.Close()
+	if fake.unobserved != 1 {
+		t.Fatalf("Close 注销观察者 %d 次，期望恰好 1 次；不注销会让下一次 session filter 注册被拒绝", fake.unobserved)
 	}
 }

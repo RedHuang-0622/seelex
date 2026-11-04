@@ -33,7 +33,7 @@ package gui
 //	Interaction     ← Answers.AnswerInteraction interaction.answer             已接
 //	Resume          ← Lifecycle.ResumeSession  session.resume                 已接
 //	Meta            ← Lifecycle.SetSessionPinned session.pin/unpin            部分接（只置顶位）
-//	Observations    ← Observations             observer.register/ack          已接（原样交端口）
+//	Observations    ← Observations             observer.register/ack          已接（补驱动身份，换代先注销）
 //	Residency       ← Residency                board.shutdown                 已接（原样交端口）
 //	Subagents       ← —（板上只有 execution.subagent_list 的**读面**）          未接（见下）
 //	Accounts/Switches/Goals/RoleSettings/Completion/Prompts/Perf/MessageEdit/
@@ -71,6 +71,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -184,8 +185,12 @@ func (v *DriverView) Select(sessionID string) {
 // 返回值第二项是驱动侧视图状态（`Select`/`SessionID`）：装配处要把它交给"选中会话"
 // 的那条路径（同理，`Resume` 成功后也由这里改视图会话）。
 func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, *DriverView) {
+	driverID := strings.TrimSpace(opts.DriverID)
+	if driverID == "" {
+		driverID = "seelex-gui"
+	}
 	view := &DriverView{
-		driverID: opts.DriverID,
+		driverID: driverID,
 		reads:    ports.Reads,
 		report:   opts.Report,
 	}
@@ -282,6 +287,10 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 	if ports.SessionMetaWriter != nil {
 		meta = ports.SessionMetaWriter
 	}
+	var observations port.Observations
+	if ports.Observations != nil {
+		observations = &driverObservations{base: ports.Observations, driverID: driverID}
+	}
 
 	return Dependencies{
 		// —— 已接：板上有方法，形状对得上（适配器只做投影/本地状态）——
@@ -294,7 +303,7 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		Interaction:    &driverInteraction{view: view, answers: ports.Answers},
 		Resume:         &driverResume{view: view, lifecycle: ports.Lifecycle},
 		Meta:           meta,
-		Observations:   ports.Observations,
+		Observations:   observations,
 		Residency:      ports.Residency,
 
 		// —— 未接：板上没有这条 RPC（桩见 driver_stubs.go，文案点名缺哪个端口）——
@@ -324,6 +333,44 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		Delete:           deleter,
 		Archive:          archiver,
 	}, view
+}
+
+// driverObservations 给 GUI 的观察者注册补上驱动身份。
+//
+// `observer.register` 的 observer_id / driver_id 都是板侧必填；GUI 的视图流只声明
+// 订阅范围与本帧容量，不知道连接在 hello 时用的身份。TUI 与 headless 都在各自的
+// 装配器里补这两格；GUI 也必须在同一层补，不能把空值透传给 hubclient——那会让注册
+// 被拒，Bridge 退到只推一次 resync.required 的死流，界面看起来能发但收不到后续消息。
+type driverObservations struct {
+	base     port.Observations
+	driverID string
+}
+
+func (d *driverObservations) Observe(ctx context.Context, options port.ObservationOptions) (<-chan port.Push, error) {
+	if options.ObserverID == "" {
+		options.ObserverID = d.driverID
+	}
+	if options.DriverID == "" {
+		options.DriverID = d.driverID
+	}
+	if options.Kind == "" {
+		options.Kind = "gui"
+	}
+	return d.base.Observe(ctx, options)
+}
+
+func (d *driverObservations) Ack(ctx context.Context, cursors map[string]uint64) error {
+	return d.base.Ack(ctx, cursors)
+}
+
+func (d *driverObservations) Unobserve(ctx context.Context) error {
+	releaser, ok := d.base.(interface {
+		Unobserve(context.Context) error
+	})
+	if !ok {
+		return nil
+	}
+	return releaser.Unobserve(ctx)
 }
 
 // ── ViewSnapshot：`session.snapshot` → `protocol.Snapshot` 的有损投影 ──────────
@@ -783,6 +830,12 @@ func (d *driverDraft) Begin(ctx context.Context) error {
 	if _, err := d.lifecycle.CreateSession(ctx, port.CreateSessionRequest{
 		SessionID: sessionID, State: "dormant",
 	}); err != nil {
+		return err
+	}
+	// session.create 只建立 dormant 索引行；真正的执行体由 session.resume 经 hub
+	// 拉起 sessiond 并注册宿主。先 resume 再切视图，避免界面切到一条没有宿主的会话后
+	// 第一次 session.snapshot 就返回 HOST_UNREACHABLE。
+	if _, err := d.lifecycle.ResumeSession(ctx, sessionID); err != nil {
 		return err
 	}
 	d.view.Select(sessionID)

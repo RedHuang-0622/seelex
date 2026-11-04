@@ -147,3 +147,84 @@ func TestObserveRegistrationCarriesSessionFilter(t *testing.T) {
 		}
 	}
 }
+
+func TestUnobserveAllowsReRegisterWithNewFilter(t *testing.T) {
+	stateDir := t.TempDir()
+	app, _ := startTestHub(t, testHubOptions(t, stateDir, nil))
+
+	const first, second = "sess-first", "sess-second"
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	client, err := DialDriver(ctx, DriverDialOptions{
+		StateDir: stateDir, DriverID: "gui-resubscribe", Kind: "gui", Out: io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("DialDriver: %v", err)
+	}
+	defer client.Close()
+
+	pushes, err := client.Observe(ctx, port.ObservationOptions{
+		ObserverID: "seelex-gui", DriverID: "seelex-gui", Kind: "gui",
+		SessionIDs: []string{first}, QueueCap: 16,
+	})
+	if err != nil {
+		t.Fatalf("第一次 Observe: %v", err)
+	}
+	drainUntilSynced(t, pushes)
+	if err := client.Unobserve(ctx); err != nil {
+		t.Fatalf("Unobserve: %v", err)
+	}
+	pushes, err = client.Observe(ctx, port.ObservationOptions{
+		ObserverID: "seelex-gui", DriverID: "seelex-gui", Kind: "gui",
+		SessionIDs: []string{second}, QueueCap: 16,
+	})
+	if err != nil {
+		t.Fatalf("切换 filter 后 Observe 被拒绝：%v", err)
+	}
+	drainUntilSynced(t, pushes)
+
+	frontends := readBoardFrontends(t, stateDir)
+	var found *contracthub.FrontendEntry
+	for index := range frontends {
+		if frontends[index].ObserverID == "seelex-gui" {
+			found = &frontends[index]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("board.state.frontends[] 丢了重新注册的 GUI：%+v", frontends)
+	}
+	if len(found.SessionIDs) != 1 || found.SessionIDs[0] != second {
+		t.Fatalf("重新注册后的 session_ids=%v want [%s]", found.SessionIDs, second)
+	}
+
+	// 旧 filter 已作废，新 filter 必须真的接收事件。
+	if _, err := app.Push().Publish(context.Background(), apphub.Event{
+		SessionID: first, Kind: apphub.PushKindEvent, Payload: []byte(`{"text":"old"}`),
+	}); err != nil {
+		t.Fatalf("Publish(first): %v", err)
+	}
+	if _, err := app.Push().Publish(context.Background(), apphub.Event{
+		SessionID: second, Kind: apphub.PushKindEvent, Payload: []byte(`{"text":"new"}`),
+	}); err != nil {
+		t.Fatalf("Publish(second): %v", err)
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case push, ok := <-pushes:
+			if !ok {
+				t.Fatalf("推送通道被关闭")
+			}
+			if !push.IsEvent() {
+				continue
+			}
+			if push.SessionID != second {
+				t.Fatalf("重新注册后仍收到旧 filter 的会话 %q", push.SessionID)
+			}
+			return
+		case <-deadline:
+			t.Fatalf("新 filter 没有收到 %s 的事件", second)
+		}
+	}
+}

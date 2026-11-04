@@ -37,6 +37,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/boot"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/driver/port"
 	"github.com/RedHuang-0622/seelex/gui"
 	"github.com/RedHuang-0622/seelex/store"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
@@ -234,6 +235,26 @@ func TestGUISplitDependenciesAgainstRealBoardAndSessiond(t *testing.T) {
 	rig := startLiveRig(t)
 	ctx := context.Background()
 
+	// GUI 的观察者注册必须真的过板：视图流只给 Kind/QueueCap/SessionIDs，
+	// observer_id 与 driver_id 由 GUI 装配器补齐。
+	pushes, err := rig.deps.Observations.Observe(ctx, port.ObservationOptions{
+		Kind: "gui", QueueCap: 64, SessionIDs: []string{liveSessionID},
+	})
+	if err != nil {
+		t.Fatalf("GUI observer.register 失败（没有实时事件流）：%v", err)
+	}
+	waitFor(t, "observer.register 返回 synced", func(ctx context.Context) (bool, error) {
+		select {
+		case push, ok := <-pushes:
+			if !ok {
+				return false, errors.New("observer 推送通道已关闭")
+			}
+			return push.Method == port.PushSynced, nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	})
+
 	// —— 判据 1：目录列得出会话（session.list）——
 	waitFor(t, "session.list 列出会话", func(context.Context) (bool, error) {
 		for _, session := range rig.deps.SessionCatalog.ListSessions(ctx) {
@@ -281,6 +302,17 @@ func TestGUISplitDependenciesAgainstRealBoardAndSessiond(t *testing.T) {
 	case <-time.After(45 * time.Second):
 		t.Fatalf("45s 内宿主没有收到这一轮（输入没跨过板子）：最后输入=%q", rig.turn.lastInput())
 	}
+	waitFor(t, "GUI observer 收到宿主产出的事件", func(ctx context.Context) (bool, error) {
+		select {
+		case push, ok := <-pushes:
+			if !ok {
+				return false, errors.New("observer 推送通道已关闭")
+			}
+			return push.Method == port.PushEvent && strings.Contains(string(push.Params), sentence), nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	})
 	// 宿主产出的那一轮必须能在**会话事件时间线**里查到：这说明它不只"收到了"，
 	// 而是真把这个回合的事件落到了盘上（宿主事件进 `framework-events.json`，
 	// 与可见消息行是两套落点——消息行由引擎写，脚本回合不写）。
@@ -298,7 +330,7 @@ func TestGUISplitDependenciesAgainstRealBoardAndSessiond(t *testing.T) {
 	})
 
 	// —— 判据 4：没接的格说清缺什么 ——
-	_, err := rig.deps.Accounts.AccountDetails(ctx, "main")
+	_, err = rig.deps.Accounts.AccountDetails(ctx, "main")
 	if err == nil {
 		t.Fatalf("deps.Accounts 返回了 nil：这一格在 split 形态下没有来源")
 	}

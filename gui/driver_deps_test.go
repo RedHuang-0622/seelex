@@ -81,18 +81,36 @@ func (s *stubAnswers) AnswerInteraction(_ context.Context, request port.AnswerRe
 	return port.AnswerReceipt{Accepted: true, InteractionID: request.InteractionID}, nil
 }
 
-type stubLifecycle struct {
-	resumed []string
-	pinned  []bool
+type stubObservations struct {
+	options []port.ObservationOptions
 }
 
-func (s *stubLifecycle) CreateSession(context.Context, port.CreateSessionRequest) (port.CreateSessionReceipt, error) {
-	return port.CreateSessionReceipt{}, nil
+func (s *stubObservations) Observe(_ context.Context, options port.ObservationOptions) (<-chan port.Push, error) {
+	s.options = append(s.options, options)
+	return make(chan port.Push), nil
+}
+
+func (s *stubObservations) Ack(context.Context, map[string]uint64) error { return nil }
+
+type stubLifecycle struct {
+	created   []port.CreateSessionRequest
+	calls     []string
+	resumed   []string
+	pinned    []bool
+	createErr error
+	resumeErr error
+}
+
+func (s *stubLifecycle) CreateSession(_ context.Context, request port.CreateSessionRequest) (port.CreateSessionReceipt, error) {
+	s.created = append(s.created, request)
+	s.calls = append(s.calls, "create:"+request.SessionID)
+	return port.CreateSessionReceipt{Created: true}, s.createErr
 }
 
 func (s *stubLifecycle) ResumeSession(_ context.Context, sessionID string) (port.ResumeSessionReceipt, error) {
 	s.resumed = append(s.resumed, sessionID)
-	return port.ResumeSessionReceipt{SessionID: sessionID, State: "active"}, nil
+	s.calls = append(s.calls, "resume:"+sessionID)
+	return port.ResumeSessionReceipt{SessionID: sessionID, State: "active"}, s.resumeErr
 }
 
 func (s *stubLifecycle) EvictSession(context.Context, string) (port.EvictSessionReceipt, error) {
@@ -118,6 +136,22 @@ func testDependencies(t *testing.T, reads *stubReads, catalog *stubCatalog, turn
 	}, DriverOptions{DriverID: "seelex-gui", InitialSessionID: initialSession, Report: reports.record})
 	if view == nil {
 		t.Fatalf("DriverDependencies 没有交出驱动侧视图状态（视图会话是前端本地状态，必须由它持有）")
+	}
+	return deps
+}
+
+func testDependenciesWithObservations(t *testing.T, observations port.Observations, driverID string) Dependencies {
+	t.Helper()
+	deps, view := DriverDependencies(DriverPortSet{
+		Reads:        &stubReads{},
+		Lifecycle:    &stubLifecycle{},
+		Catalog:      &stubCatalog{},
+		Turns:        &stubTurns{},
+		Answers:      &stubAnswers{},
+		Observations: observations,
+	}, DriverOptions{DriverID: driverID})
+	if view == nil {
+		t.Fatalf("DriverDependencies 没有交出驱动侧视图状态")
 	}
 	return deps
 }
@@ -266,6 +300,27 @@ func TestDriverDependenciesInterviewAndTurnOffUsePorts(t *testing.T) {
 	}
 }
 
+func TestDriverObservationsCarryGUIIdentity(t *testing.T) {
+	observations := &stubObservations{}
+	deps := testDependenciesWithObservations(t, observations, "seelex-gui")
+
+	if _, err := deps.Observations.Observe(context.Background(), port.ObservationOptions{
+		Kind: "gui", QueueCap: 64, SessionIDs: []string{"sess-1"},
+	}); err != nil {
+		t.Fatalf("Observe: %v", err)
+	}
+	if len(observations.options) != 1 {
+		t.Fatalf("observer.register 没发出去：%+v", observations.options)
+	}
+	got := observations.options[0]
+	if got.ObserverID != "seelex-gui" || got.DriverID != "seelex-gui" {
+		t.Fatalf("observer.register 身份 = observer:%q driver:%q，期望都带 seelex-gui；空身份会被 hubclient 拒绝，GUI 只能停在旧快照", got.ObserverID, got.DriverID)
+	}
+	if got.Kind != "gui" || got.QueueCap != 64 || len(got.SessionIDs) != 1 || got.SessionIDs[0] != "sess-1" {
+		t.Fatalf("observer.register 其它字段被改坏：%+v", got)
+	}
+}
+
 func TestDriverResumeSwitchesViewSession(t *testing.T) {
 	reads := &stubReads{snapshot: port.Snapshot{SessionID: "sess-9"}}
 	lifecycle := &stubLifecycle{}
@@ -287,6 +342,75 @@ func TestDriverResumeSwitchesViewSession(t *testing.T) {
 	}
 	if reads.snapshotSession != "sess-9" {
 		t.Fatalf("快照问的是 %q，期望切过去之后的 sess-9", reads.snapshotSession)
+	}
+}
+
+func TestDriverDraftBeginCreatesAndResumesHost(t *testing.T) {
+	lifecycle := &stubLifecycle{}
+	deps, view := DriverDependencies(DriverPortSet{
+		Reads: &stubReads{}, Lifecycle: lifecycle, Catalog: &stubCatalog{}, Turns: &stubTurns{}, Answers: &stubAnswers{},
+	}, DriverOptions{InitialSessionID: "sess-old"})
+
+	if err := deps.Draft.Begin(context.Background()); err != nil {
+		t.Fatalf("Draft.Begin: %v", err)
+	}
+	if len(lifecycle.created) != 1 || len(lifecycle.resumed) != 1 {
+		t.Fatalf("新草稿必须 create + resume 各一次，实际 created=%+v resumed=%v", lifecycle.created, lifecycle.resumed)
+	}
+	sessionID := lifecycle.created[0].SessionID
+	if sessionID == "" || lifecycle.created[0].State != "dormant" {
+		t.Fatalf("session.create 入参不对：%+v", lifecycle.created[0])
+	}
+	if got, want := lifecycle.calls, []string{"create:" + sessionID, "resume:" + sessionID}; len(got) != 2 ||
+		got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("新草稿调用顺序 = %v，期望 %v；只 create 会留下没有宿主可读快照的 dormant 会话", got, want)
+	}
+	if view.SessionID() != sessionID {
+		t.Fatalf("resume 成功后视图会话 = %q，期望 %q", view.SessionID(), sessionID)
+	}
+}
+
+func TestDriverDraftBeginKeepsViewWhenResumeFails(t *testing.T) {
+	resumeErr := errors.New("sessiond 启动失败")
+	lifecycle := &stubLifecycle{resumeErr: resumeErr}
+	deps, view := DriverDependencies(DriverPortSet{
+		Reads: &stubReads{}, Lifecycle: lifecycle, Catalog: &stubCatalog{}, Turns: &stubTurns{}, Answers: &stubAnswers{},
+	}, DriverOptions{InitialSessionID: "sess-old"})
+
+	err := deps.Draft.Begin(context.Background())
+	if !errors.Is(err, resumeErr) {
+		t.Fatalf("Draft.Begin 错误 = %v，期望透传 resume 错误", err)
+	}
+	if view.SessionID() != "sess-old" {
+		t.Fatalf("resume 失败后视图切到了 %q，期望保留 sess-old；否则界面会显示一个无宿主会话", view.SessionID())
+	}
+}
+
+func TestBridgeNewSessionCanSubmitImmediately(t *testing.T) {
+	turns := &stubTurns{accepted: true}
+	lifecycle := &stubLifecycle{}
+	deps, view := DriverDependencies(DriverPortSet{
+		Reads: &stubReads{}, Lifecycle: lifecycle, Catalog: &stubCatalog{}, Turns: turns,
+		Answers: &stubAnswers{}, Observations: &stubObservations{},
+	}, DriverOptions{DriverID: "seelex-gui"})
+	bridge, err := NewBridge(deps, Options{})
+	if err != nil {
+		t.Fatalf("NewBridge: %v", err)
+	}
+
+	if err := bridge.BeginNewSession(); err != nil {
+		t.Fatalf("BeginNewSession: %v", err)
+	}
+	if err := bridge.Submit("新会话里的第一句"); err != nil {
+		t.Fatalf("新会话没有选中就无法立即发送：%v", err)
+	}
+	if len(lifecycle.created) != 1 || len(turns.started) != 1 {
+		t.Fatalf("调用次数不对：created=%+v started=%+v", lifecycle.created, turns.started)
+	}
+	if want := lifecycle.created[0].SessionID; view.SessionID() != want ||
+		turns.started[0].SessionID != want {
+		t.Fatalf("新建后视图/提交会话不一致：view=%q submit=%q want=%q",
+			view.SessionID(), turns.started[0].SessionID, want)
 	}
 }
 

@@ -28,8 +28,13 @@ import (
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
-// replayRegistrationBudget 是"同步补取"那次一次性注册的时间上界。
-const replayRegistrationBudget = 3 * time.Second
+const (
+	// replayRegistrationBudget 是"同步补取"那次一次性注册的时间上界。
+	replayRegistrationBudget = 3 * time.Second
+	// observerReleaseBudget 是 View 切换时注销旧观察者的上界。注销失败不阻塞
+	// Bridge.Stop；下一次注册会拿到明确错误，而不是无限等待。
+	observerReleaseBudget = 3 * time.Second
+)
 
 // viewStream 是 Bridge 事件管道需要的最小能力集。
 //
@@ -61,7 +66,8 @@ type frameViewStream struct {
 	// 用例曾因此在负载下间歇红）。
 	cursorMu sync.Mutex
 	// closeOnce 保证底层 pump 只被取消一次（relay 换代与 Bridge.Stop 可能都调 Close）。
-	cancel context.CancelFunc
+	closeOnce sync.Once
+	cancel    context.CancelFunc
 	// lastSessionID 是最近一条交给上层的事件所属会话：`observer.ack` 的游标是
 	// **按会话**记的，所以 ack 用它而不是注册时的筛选值（草稿期筛选值是空串）。
 	lastSessionID string
@@ -123,7 +129,23 @@ func (stream *frameViewStream) Ack(seq uint64) {
 	_ = stream.observations.Ack(context.Background(), map[string]uint64{sessionID: seq})
 }
 
-func (stream *frameViewStream) Close() { stream.cancel() }
+func (stream *frameViewStream) Close() {
+	stream.closeOnce.Do(func() {
+		stream.cancel()
+		// hubclient 一条连接只允许一个观察者。视图切换必须先注销旧 filter，
+		// 否则下一次 observer.register 会被 ErrObserverTaken 拒绝，新订阅永远
+		// 不会建立，界面只能停留在最后一次快照。
+		releaser, ok := stream.observations.(interface {
+			Unobserve(context.Context) error
+		})
+		if !ok {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), observerReleaseBudget)
+		defer cancel()
+		_ = releaser.Unobserve(ctx)
+	})
+}
 
 // ReplaySince 同步补取：重注册一次（带 FromCursor），排干 `replay … synced` 段。
 //
