@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -92,6 +93,7 @@ func newHarnessWithOptions(t *testing.T, opts Options) *harness {
 	}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve() }()
+	h := &harness{t: t, path: path, index: opts.Index, push: opts.Push, server: srv, done: done}
 	t.Cleanup(func() {
 		if err := srv.Close(); err != nil {
 			t.Errorf("Close: %v", err)
@@ -104,8 +106,13 @@ func newHarnessWithOptions(t *testing.T, opts Options) *harness {
 		case <-time.After(10 * time.Second):
 			t.Errorf("Serve 未在 Close 后退出（accept 循环或连接泄漏）")
 		}
+		// 红点时把服务端的日志带出来：没有它，一条「hello 等不到回帧」只剩客户端
+		// 一句话，看不出服务端到底有没有收这条连接（本工作项就是靠它定位的）。
+		if t.Failed() && h.logs != nil {
+			t.Logf("服务端日志:\n%s", h.logs.String())
+		}
 	})
-	return &harness{t: t, path: path, index: opts.Index, push: opts.Push, server: srv, done: done}
+	return h
 }
 
 // client 是驱动侧的最小实现：一个帧读写器 + **同一时刻只有一次读在飞** + 超时取帧。
@@ -276,6 +283,11 @@ func (c *client) read() contracthub.Frame {
 	frame, err := c.next(5 * time.Second)
 	if err != nil {
 		if errors.Is(err, errReadBudget) {
+			// 超时这一支把全部协程栈打出来：服务端有没有在收这条连接（serveConn 在不在、
+			// Accept 卡在哪）是「hello 等不到回帧」唯一能区分开的证据。
+			buf := make([]byte, 1<<20)
+			n := runtime.Stack(buf, true)
+			c.t.Logf("全栈:\n%s", buf[:n])
 			c.t.Fatalf("读帧超时 %s：服务端没有回帧（静默成功与静默丢弃都是错）", 5*time.Second)
 		}
 		c.t.Fatalf("读帧: %v", err)
