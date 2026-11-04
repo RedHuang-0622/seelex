@@ -20,10 +20,11 @@ package boot
 //  1. **快照是唯一的刷新入口**：事件到达只做"叫醒"（TUI 收到事件就重取快照），
 //     不把帧载荷拼成本地增量——板上的快照才是事实，本地拼装迟早与它漂移。
 //  2. **翻页接缝不重复**：`session.history` 的 before_seq 含接缝行（相邻页重叠
-//     ≥1 行），合并时按 RowSeq 去重，窗口内不允许重复行也不允许空洞。
+//     ≥1 行），合并时按 RowSeq 去重，窗口内不允许重复行也不允许空洞
+//     （规则在 `driver/boardview` 的 B8，与 GUI 共用一份）。
 //  3. **翻过的历史不被快照冲掉**：`session.snapshot` 只回**最新一页**，所以本地把
 //     窗口拆成"最新一页（tail）+ 往前翻到的更早行（older）"；快照刷新只换 tail，
-//     older 原样保留——否则每按一次键就跳回最新，翻页等于没做。
+//     older 原样保留——否则每按一次键就跳回最新，翻页等于没做（`boardview` B6/B7）。
 //  4. **不猜回合运行态**：`Chat.Running` 由 `turn.*` 事件决定（D16），线上快照只给
 //     会话进程级状态（dormant/active/idle…），这里不把 active 翻译成 running。
 //     事件到达时由 `trackTurn`（`tui_hub_events.go`）记下回合起止：不记的话
@@ -35,13 +36,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/driver/boardview"
 	"github.com/RedHuang-0622/seelex/driver/port"
 	"github.com/RedHuang-0622/seelex/kernel/event"
 )
@@ -66,23 +67,18 @@ type TUIHub struct {
 	opts  TUIHubOptions
 	now   func() time.Time
 
-	mu          sync.Mutex
-	sessionID   string
+	mu sync.Mutex
+	// view 是**视图缓存**：视图会话 + 翻页窗口（tail/older/more/窗口口径）+
+	// 回合运行态。规则只在 `driver/boardview` 一份——GUI 的 `gui.DriverView`
+	// 用的是同一份（那个包的注释里是逐条抽出来的行为清单 B1..B11 与差异 D1..D9）。
+	// 本文件剩下的只有"线上形状 → TUI 历史形状"的投影。
+	view        boardview.Cache
 	title       string
 	state       string
-	tail        []port.Row // 最新一页（session.snapshot 回的窗口）
-	older       []port.Row // 往前翻到的更早行（严格早于 tail）
-	tailMore    bool       // 最新一页之前还有行
-	olderMore   bool       // 已翻到的历史之前还有行
-	windowSize  int
 	interaction *port.Interaction
 	lastErr     error
 	last        protocol.Snapshot
 	msgSeq      uint64
-	// running / turnID 是**回合**运行态，只由 `turn.*` 事件驱动（D16：起止以事件
-	// 为准，`turn.on` 的回执只表示受理）。见 `tui_hub_events.go` 的 `trackTurn`。
-	running bool
-	turnID  string
 
 	subMu        sync.Mutex
 	subscription event.Subscription
@@ -134,7 +130,9 @@ func NewTUIHub(ports DriverPorts, options TUIHubOptions) (*TUIHub, error) {
 	if strings.TrimSpace(options.DriverID) == "" {
 		options.DriverID = "seelex-tui"
 	}
-	hub := &TUIHub{ports: ports, opts: options, now: options.Now, sessionID: options.SessionID}
+	hub := &TUIHub{ports: ports, opts: options, now: options.Now}
+	// 初值只是个起点：空 = 首次取数时按 `session.list` 选最近活跃（enterSession）。
+	hub.view.Select(options.SessionID)
 	// 边缘格缺失：降级可用 + 明确提示（原因由分级表给出，这里只负责说出来）。
 	if missing := ports.Optional(); len(missing) > 0 {
 		hub.logf("⚠ 边缘端口未装配（降级可用，对应面板退场）：%s", strings.Join(missing, "；"))
@@ -175,14 +173,14 @@ func (h *TUIHub) Err() error {
 func (h *TUIHub) SessionID() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.sessionID
+	return h.view.SessionID()
 }
 
 // enterSession 是"进会话"的唯一入口：空 sessionID 时先 `session.list`，
 // 再按最近活跃挑一行（同一份索引口径：LastActiveAt，缺失回退 UpdatedAt）。
 func (h *TUIHub) enterSession(ctx context.Context) (string, error) {
 	h.mu.Lock()
-	selected := h.sessionID
+	selected := h.view.SessionID()
 	h.mu.Unlock()
 	if selected != "" {
 		return selected, nil
@@ -204,7 +202,7 @@ func (h *TUIHub) enterSession(ctx context.Context) (string, error) {
 	h.logf("← session.list %d 行 → 进会话 session=%s title=%q state=%s（最近活跃）",
 		len(entries), chosen.SessionID, chosen.Title, chosen.State)
 	h.mu.Lock()
-	h.sessionID = chosen.SessionID
+	h.view.Select(chosen.SessionID)
 	h.mu.Unlock()
 	return chosen.SessionID, nil
 }
@@ -249,44 +247,25 @@ func (h *TUIHub) refresh(ctx context.Context) error {
 		sessionID, rowRange(snapshot.Rows), snapshot.Window.WindowSize, snapshot.Window.HasMore,
 		snapshot.Interaction != nil)
 	h.mu.Lock()
-	h.tail = snapshot.Rows
-	h.tailMore = snapshot.Window.HasMore
-	if snapshot.Window.WindowSize > 0 {
-		h.windowSize = snapshot.Window.WindowSize
-	}
-	// older 里已被 tail 覆盖的行（编辑/压缩后序号重排）必须丢掉，否则同一行会进两次。
-	h.older = trimOlder(h.older, h.tail)
+	// 最新一页进门、更早段按它裁剪，都由视图缓存按同一条规则做（boardview B6/B7）。
+	h.view.ApplySnapshot(snapshot)
 	h.title = snapshot.Title
 	h.state = snapshot.State
 	h.interaction = snapshot.Interaction
 	h.lastErr = nil
 	h.last = h.project()
-	h.logf("  窗口 older=%d tail=%d 行 → 投影 %d 行", len(h.older), len(h.tail), len(h.last.Conversation))
+	h.logf("  窗口 older=%d tail=%d 行 → 投影 %d 行",
+		len(h.view.Older()), len(h.view.Tail()), len(h.last.Conversation))
 	h.mu.Unlock()
 	return nil
 }
 
-// trimOlder 丢掉 older 里已经出现在 tail 中的行（按 RowSeq 判重）。
-func trimOlder(older, tail []port.Row) []port.Row {
-	if len(older) == 0 || len(tail) == 0 {
-		return older
-	}
-	first := tail[0].Seq
-	kept := make([]port.Row, 0, len(older))
-	for _, row := range older {
-		if row.Seq < first {
-			kept = append(kept, row)
-		}
-	}
-	return kept
-}
-
 // project 把窗口投影成 `protocol.Snapshot`。调用方持 h.mu。
 func (h *TUIHub) project() protocol.Snapshot {
-	rows := h.window()
+	rows := h.view.Window()
 	messages := make([]protocol.Message, 0, len(rows))
-	olderSet := make(map[uint64]struct{}, len(h.older))
-	for _, row := range h.older {
+	olderSet := make(map[uint64]struct{}, len(h.view.Older()))
+	for _, row := range h.view.Older() {
 		olderSet[row.Seq] = struct{}{}
 	}
 	visible, olderVisible := 0, 0
@@ -303,21 +282,23 @@ func (h *TUIHub) project() protocol.Snapshot {
 			olderVisible++
 		}
 	}
+	running, turnID := h.view.Running()
 	// TUI 判"窗口是否已离开尾部"的口径是 `HistoryOffset + 可见行 < TotalMessages`
 	// （`tui.Model.windowed`），而线上快照不回会话总行数。这里用"已翻到的更早可见行"
 	// 当偏移、用 has_more 补一行：两者都在回答"还有没加载的更早行"，判据等价。
 	total := visible
-	if h.hasMore() {
+	if h.view.HasMore() {
 		total++
 	}
+	sessionID := h.view.SessionID()
 	snapshot := protocol.Snapshot{
-		Session:            protocol.SessionState{ID: h.sessionID, Name: h.title, Status: sessionStatusOf(h.state)},
+		Session:            protocol.SessionState{ID: sessionID, Name: h.title, Status: sessionStatusOf(h.state)},
 		Conversation:       messages,
-		Chat:               protocol.ChatState{Running: h.running, RequestID: h.turnID},
+		Chat:               protocol.ChatState{Running: running, RequestID: turnID},
 		HistoryOffset:      olderVisible,
 		TotalMessages:      total,
-		HasMoreHistory:     h.hasMore(),
-		ConversationWindow: h.windowSize,
+		HasMoreHistory:     h.view.HasMore(),
+		ConversationWindow: h.view.WindowSize(),
 	}
 	if h.interaction != nil {
 		options := make([]protocol.InteractionOption, 0, len(h.interaction.Options))
@@ -325,32 +306,13 @@ func (h *TUIHub) project() protocol.Snapshot {
 			options = append(options, protocol.InteractionOption{ID: option.ID, Label: option.Label})
 		}
 		snapshot.Interaction = &protocol.Interaction{
-			ID: h.interaction.ID, SessionID: h.sessionID, Kind: "approval",
+			ID: h.interaction.ID, SessionID: sessionID, Kind: "approval",
 			Question: h.interaction.Question, Risk: h.interaction.Risk,
 			ToolName: h.interaction.ToolName, Preview: h.interaction.Preview,
 			Options: options, OpenedAt: h.now().UTC(), Timeout: h.interaction.Timeout,
 		}
 	}
 	return snapshot
-}
-
-// window 返回"更早的历史 + 最新一页"的完整窗口（按 Seq 升序）。
-func (h *TUIHub) window() []port.Row {
-	if len(h.older) == 0 {
-		return h.tail
-	}
-	rows := make([]port.Row, 0, len(h.older)+len(h.tail))
-	rows = append(rows, h.older...)
-	rows = append(rows, h.tail...)
-	return rows
-}
-
-// hasMore 报告"窗口之前还有没加载的行"：翻过页就问翻页回执，没翻过就问快照。
-func (h *TUIHub) hasMore() bool {
-	if len(h.older) > 0 {
-		return h.olderMore
-	}
-	return h.tailMore
 }
 
 // sessionStatusOf 只做**进程级**状态到展示词的映射：回合级 running 由 turn.* 事件
@@ -372,12 +334,8 @@ func sessionStatusOf(state string) protocol.SessionStatus {
 // 协议保证它是**含接缝**的，所以相邻页必然重叠 1 行，窗口里不会出现空洞。
 func (h *TUIHub) LoadMoreHistory(ctx context.Context, limit int) error {
 	h.mu.Lock()
-	sessionID := h.sessionID
-	rows := h.window()
-	before := uint64(0)
-	if len(rows) > 0 {
-		before = rows[0].Seq
-	}
+	sessionID := h.view.SessionID()
+	before := h.view.WindowFirstSeq()
 	h.mu.Unlock()
 	if before == 0 {
 		return h.LoadLatestHistory(ctx)
@@ -392,59 +350,20 @@ func (h *TUIHub) LoadMoreHistory(ctx context.Context, limit int) error {
 		rowRange(page.Rows), page.Window.SeamFound, page.Window.HasMore)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	merged, added := mergeRows(page.Rows, h.older, h.tail)
-	h.older = merged
-	h.olderMore = page.Window.HasMore
-	if page.Window.WindowSize > 0 {
-		h.windowSize = page.Window.WindowSize
-	}
+	// 接缝行去重 + 按 Seq 升序 + 记账 has_more 都在视图缓存里（boardview B8）。
+	added := h.view.MergePage(page)
 	h.last = h.project()
 	h.logf("合并后窗口=[%s] 新增=%d 行（接缝行只留一份） has_more=%v",
-		rowRange(h.window()), added, h.hasMore())
+		rowRange(h.view.Window()), added, h.view.HasMore())
 	return nil
 }
 
 // LoadLatestHistory 回到最新一页：丢掉翻过的历史，窗口回到 tail。
 func (h *TUIHub) LoadLatestHistory(ctx context.Context) error {
 	h.mu.Lock()
-	h.older, h.olderMore = nil, false
+	h.view.ClearOlder()
 	h.mu.Unlock()
 	return h.refresh(ctx)
-}
-
-// mergeRows 把新一页并到历史段前面：接缝行（页里同时属于更早窗口的那一行）
-// 与已被 tail 覆盖的行都不重复进历史段，结果按 Seq 升序。
-// 返回新的历史段与真正新增的行数。
-func mergeRows(page, older, tail []port.Row) ([]port.Row, int) {
-	if len(page) == 0 {
-		return older, 0
-	}
-	// ceiling = 历史段下端：>= ceiling 的行属于"已经在本窗口里"的部分（含接缝行）。
-	ceiling := uint64(0)
-	if len(older) > 0 {
-		ceiling = older[0].Seq
-	} else if len(tail) > 0 {
-		ceiling = tail[0].Seq
-	}
-	seen := make(map[uint64]struct{}, len(older))
-	for _, row := range older {
-		seen[row.Seq] = struct{}{}
-	}
-	merged := make([]port.Row, 0, len(page)+len(older))
-	added := 0
-	for _, row := range page {
-		if ceiling > 0 && row.Seq >= ceiling {
-			continue
-		}
-		if _, ok := seen[row.Seq]; ok {
-			continue
-		}
-		merged = append(merged, row)
-		added++
-	}
-	merged = append(merged, older...)
-	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
-	return merged, added
 }
 
 // SubagentList 读某个会话名下的子代理摘要（`execution.subagent_list`）。
@@ -525,7 +444,7 @@ func (h *TUIHub) Submit(ctx context.Context, text string) error {
 // Resolve 裁决一条待决项（`interaction.answer`）。
 func (h *TUIHub) Resolve(ctx context.Context, interactionID, optionID string) error {
 	h.mu.Lock()
-	sessionID := h.sessionID
+	sessionID := h.view.SessionID()
 	h.mu.Unlock()
 	if optionID == "__CANCEL__" {
 		// 线上协议只有"选一个已列出的选项"这一条裁决路径；把取消伪装成某个
@@ -555,7 +474,7 @@ func (h *TUIHub) Resolve(ctx context.Context, interactionID, optionID string) er
 // "没停成"，说不出为什么，TUI 就只能"按了没反应"。
 func (h *TUIHub) CancelChat(ctx context.Context, requestID string) (bool, error) {
 	h.mu.Lock()
-	sessionID := h.sessionID
+	sessionID := h.view.SessionID()
 	h.mu.Unlock()
 	if sessionID == "" {
 		return false, fmt.Errorf("驱动端口没有可用会话（尚未收到 session.snapshot）：无法 turn.off")

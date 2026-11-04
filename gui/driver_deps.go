@@ -76,6 +76,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/driver/boardview"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -124,10 +125,12 @@ type DriverView struct {
 	reads    port.Reads
 	report   func(string)
 
-	mu        sync.Mutex
-	sessionID string
-	// oldest 是已翻出来的更早页里最早一行的 seq（0 = 还没翻过）。
-	older []port.Row
+	mu sync.Mutex
+	// view 是**视图缓存**：视图会话 + 翻页窗口（tail/older/more/窗口口径）。
+	// 规则在 `driver/boardview` 一份——TUI 的 `boot.TUIHub` 用的是同一份（那个包的
+	// 注释里是逐条抽出来的行为清单 B1..B11 与两边明确保留的差异 D1..D9）。
+	// 本类型只剩"视图会话的入口（Select）/ 幂等键序号"这两件 GUI 自己的事。
+	view boardview.Cache
 	// seq 是驱动本地幂等键的序号（turn.on / interaction.answer 的 client_msg_id）。
 	seq uint64
 }
@@ -139,7 +142,7 @@ func (v *DriverView) SessionID() string {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.sessionID
+	return v.view.SessionID()
 }
 
 // Select 把视图切到某个会话（清空已翻的旧页：换了会话，旧页不是这个会话的事实）。
@@ -149,8 +152,7 @@ func (v *DriverView) Select(sessionID string) {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.sessionID = sessionID
-	v.older = nil
+	v.view.Select(sessionID)
 }
 
 // DriverDependencies 把七格端口折成 GUI 的 `Dependencies`。
@@ -159,11 +161,11 @@ func (v *DriverView) Select(sessionID string) {
 // 的那条路径（同理，`Resume` 成功后也由这里改视图会话）。
 func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, *DriverView) {
 	view := &DriverView{
-		driverID:  opts.DriverID,
-		reads:     ports.Reads,
-		report:    opts.Report,
-		sessionID: opts.InitialSessionID,
+		driverID: opts.DriverID,
+		reads:    ports.Reads,
+		report:   opts.Report,
 	}
+	view.view.Select(opts.InitialSessionID)
 
 	return Dependencies{
 		// —— 已接：板上有方法，形状对得上（适配器只做投影/本地状态）——
@@ -232,15 +234,18 @@ func (v *DriverView) snapshot(ctx context.Context) (protocol.Snapshot, error) {
 }
 
 func (v *DriverView) snapshotLocked(ctx context.Context) (protocol.Snapshot, error) {
-	if v.sessionID == "" {
+	sessionID := v.view.SessionID()
+	if sessionID == "" {
 		return protocol.Snapshot{}, errors.New(
 			"gui: 驱动侧还没有视图会话（视图会话是前端本地状态，split 形态下由 DriverView.Select 给出）")
 	}
-	snapshot, err := v.reads.Snapshot(ctx, v.sessionID, 0)
+	snapshot, err := v.reads.Snapshot(ctx, sessionID, 0)
 	if err != nil {
 		return protocol.Snapshot{}, err
 	}
-	return projectDriverSnapshot(snapshot, v.older), nil
+	// 最新一页进门、更早段按它裁剪：规则在视图缓存里（boardview B6/B7），与 TUI 同一份。
+	v.view.ApplySnapshot(snapshot)
+	return projectDriverSnapshot(snapshot, &v.view), nil
 }
 
 // projectDriverSnapshot 是 split 形态下**唯一**的快照投影点。
@@ -252,23 +257,12 @@ func (v *DriverView) snapshotLocked(ctx context.Context) (protocol.Snapshot, err
 //
 // `Chat.Running` 也留 false：板上 `state` 是**宿主进程状态机**（dormant/active/idle/
 // stopping），不是回合状态；"这一轮在不在跑"只认 `turn.*` 推送（D16），不猜。
-func projectDriverSnapshot(snapshot port.Snapshot, older []port.Row) protocol.Snapshot {
-	// 旧页与最新窗口的**接缝行**只留一份：协议保证相邻页重叠 ≥1 行（页末行 =
-	// 上一页首行），所以按 seq 去重而不是"通常不会重"。去重放在投影这一处，
-	// 因为只有这里同时看得见两段。
-	cutoff := uint64(0)
-	if len(snapshot.Rows) > 0 {
-		cutoff = snapshot.Rows[0].Seq
-	}
-	rows := make([]port.Row, 0, len(older)+len(snapshot.Rows))
-	for _, row := range older {
-		if cutoff != 0 && row.Seq >= cutoff {
-			continue
-		}
-		rows = append(rows, row)
-	}
-	rows = append(rows, snapshot.Rows...)
-	historyOffset := len(rows) - len(snapshot.Rows)
+func projectDriverSnapshot(snapshot port.Snapshot, view *boardview.Cache) protocol.Snapshot {
+	// 窗口 = 更早页 + 最新窗口，**接缝行只留一份**由视图缓存保证（boardview B8：
+	// 协议保证相邻页重叠 ≥1 行，按 Seq 去重，不靠"通常不会重"）。这里不再自己裁：
+	// 投影只读窗口，裁剪规则一份（与 TUI 同一份）。
+	rows := view.Window()
+	historyOffset := len(view.Older())
 	messages := make([]protocol.Message, 0, len(rows))
 	for _, row := range rows {
 		messages = append(messages, protocol.Message{
@@ -336,28 +330,18 @@ func (a *driverHistory) LoadMoreHistory(ctx context.Context, limit int) error {
 	view := a.view
 	view.mu.Lock()
 	defer view.mu.Unlock()
-	if view.sessionID == "" {
+	sessionID := view.view.SessionID()
+	if sessionID == "" {
 		return errors.New("gui: 驱动侧还没有视图会话，没有可翻的历史")
 	}
-	beforeSeq := view.firstSeqLocked()
-	page, err := view.reads.History(ctx, view.sessionID, beforeSeq, limit)
+	// 没翻过更早段就是 0（协议：before=0 表示读最新一页）。这条口径与 TUI 不同，
+	// 见 `driver/boardview` 的差异 D3——不要"顺手统一"，那是协议层口径的差异。
+	page, err := view.reads.History(ctx, sessionID, view.view.OlderFirstSeq(), limit)
 	if err != nil {
 		return err
 	}
-	// 接缝行（页末行 = 上一页首行）只留一份：按 seq 去重，不靠"通常会重叠"。
-	seen := map[uint64]bool{}
-	for _, row := range view.older {
-		seen[row.Seq] = true
-	}
-	older := make([]port.Row, 0, len(page.Rows)+len(view.older))
-	for _, row := range page.Rows {
-		if seen[row.Seq] {
-			continue
-		}
-		seen[row.Seq] = true
-		older = append(older, row)
-	}
-	view.older = older
+	// 接缝行去重、升序、翻页回执的 has_more 记账都在视图缓存里（boardview B8）。
+	view.view.MergePage(page)
 	return nil
 }
 
@@ -369,24 +353,17 @@ func (a *driverHistory) LoadLatestHistory(ctx context.Context) error {
 	view := a.view
 	view.mu.Lock()
 	defer view.mu.Unlock()
-	if view.sessionID == "" {
+	sessionID := view.view.SessionID()
+	if sessionID == "" {
 		return errors.New("gui: 驱动侧还没有视图会话，没有可回的历史")
 	}
-	view.older = nil
+	view.view.ClearOlder()
 	// 读一次板上最新窗口：读不出来要让调用方看见（"回到最新"没做成不能当成功），
 	// 读出来的内容由随后的 Snapshot 投影（这一格只回 error，不搬数据）。
-	if _, err := view.reads.Snapshot(ctx, view.sessionID, 0); err != nil {
+	if _, err := view.reads.Snapshot(ctx, sessionID, 0); err != nil {
 		return err
 	}
 	return nil
-}
-
-// firstSeqLocked 读当前窗口最早一行的 seq（没有窗口 = 0，即"读最新一页"）。
-func (v *DriverView) firstSeqLocked() uint64 {
-	if len(v.older) > 0 {
-		return v.older[0].Seq
-	}
-	return 0
 }
 
 // ── SessionCatalog：`session.list` / `session.snapshot` 两格接上，三格明说没有 ──
