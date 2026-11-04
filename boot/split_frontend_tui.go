@@ -32,9 +32,11 @@ import (
 	"github.com/RedHuang-0622/seelex/tui"
 )
 
-// splitServeFrontend 按前端形态分发（split 形态的服务面）。
+// splitServeFrontend 按前端形态分发（split 形态的服务面，不带 gui 标签的这一份）。
 //
-// tui 真的起；其余三种点名缺哪块（不静默按 mono 跑）。
+// tui 真的起；gui 在本产物里**根本不存在**（不是"没迁到驱动面"），所以它的说法与
+// headless / backend 分开：前者是"这个二进制没有 GUI"，后者是"驱动迁移还没做"。
+// 两条都属于 D7 的"明说缺什么 + 下一步"，只是缺的东西不同。
 func splitServeFrontend(ctx context.Context, frontend string, opts SplitOptions) error {
 	switch frontend {
 	case "tui":
@@ -43,6 +45,9 @@ func splitServeFrontend(ctx context.Context, frontend string, opts SplitOptions)
 			return err
 		}
 		return StartTUI(model)
+	case "gui":
+		return fmt.Errorf(`当前二进制未包含 GUI（不带 "gui" 标签的产物没有 GUI 前端）；` +
+			`split 形态的 GUI 请用 -tags "gui,desktop,production" 的产物（-topology=split -frontend gui）`)
 	default:
 		return splitFrontendNotWired(frontend)
 	}

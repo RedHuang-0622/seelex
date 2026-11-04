@@ -71,6 +71,7 @@ var legacyTUIMonoScanned = []string{
 	"boot/frontend_tui.go",
 	"boot/frontend.go",
 	"boot/split_frontend_tui.go",
+	"boot/split_frontend_gui.go",
 	"boot/residency.go",
 	"main.go",
 	"scripts/start.sh",

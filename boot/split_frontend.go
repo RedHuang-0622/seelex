@@ -47,6 +47,8 @@ type SplitOptions struct {
 	SessiondBinary string
 	// Version 是这次启动的构建标识，随 observer.register 报给板子（board.state 的 build_id）。
 	Version string
+	// StartHidden 来自 `-tray`：GUI 形态下不显窗口、只留托盘图标（split 入口同样认它）。
+	StartHidden bool
 	// Out 是编排面读数与降级提示的去处；nil = os.Stderr。
 	Out io.Writer
 }
@@ -87,9 +89,10 @@ func SplitServe(ctx context.Context, flags *startup.Flags, version string, out i
 	// StateDir 空着走缺省发现：`DefaultHubStateDir()` 自己认 `SEELEX_HUB_STATE_DIR`，
 	// 所以"板子在哪"这件事仍然只有一处（boot/hub_endpoint.go），这里不复制一份。
 	return splitServeFrontend(ctx, frontend, SplitOptions{
-		StorePath: startup.ResolveStorePath(flags.StorePath),
-		Version:   version,
-		Out:       out,
+		StorePath:   startup.ResolveStorePath(flags.StorePath),
+		Version:     version,
+		StartHidden: flags.Tray,
+		Out:         out,
 	})
 }
 
@@ -114,11 +117,12 @@ func EnsureSplitBoard(ctx context.Context, opts SplitOptions) (*Supervisor, erro
 	return supervisor, nil
 }
 
-// splitFrontendNotWired 是"这一形态还没迁到驱动面"的唯一说法（gui / headless / backend）。
+// splitFrontendNotWired 是"这一形态还没迁到驱动面"的唯一说法（headless / backend）。
 //
 // 措辞分两段：**缺什么**（哪张装配表的右值还是 owner 指针）+ **可回滚的下一步**。
 // 它是 W8 之后**唯一**的那句话：老函数 `splitNotWired` 对**所有**形态都说"没接线"，
-// 现在只剩这三种——tui 已经真的在驱动面上跑起来了（`split_frontend_tui.go`）。
+// 现在只剩这两种——tui 已经真的在驱动面上跑起来了（`split_frontend_tui.go`），
+// gui 也已从"拒绝"改成"装配"（`split_frontend_gui.go`，wi-m9-gui-split）。
 func splitFrontendNotWired(frontend string) error {
 	return fmt.Errorf("拓扑 split 下 %s 前端尚未迁到驱动面（缺：%s 的装配表右值仍是进程内 owner；"+
 		"已落地的 tui 走驱动端口）。要用 %s 形态请用 -topology=mono",
