@@ -1,0 +1,709 @@
+package gui
+
+// driver_deps.go —— **split 形态下 GUI 的驱动侧装配器**（W8/GUI 步）。
+//
+// 这份文件回答一个问题：**把一条已握手的板连接折成 `gui.Dependencies` 之后，哪几格
+// 真的通了、哪几格明说不通、为什么**。映射表就在下面（第一张表），它是与用户对账的
+// 唯一依据：代码里每接一格都必须在这里有一行，每不接一格都必须写清缺哪条 RPC。
+//
+// ── 为什么参数不是 `boot.DriverPorts` ─────────────────────────────────────────
+//
+// `boot` 已经 import `gui`（`boot/frontend_gui.go`），所以 `gui` **不能**反过来 import
+// `boot`——那是编译期的环。因此这里收的是 `DriverPortSet`：`boot.DriverPorts` 里
+// GUI 用得上的**七格**（最小镜像，字段名与那边逐字一致，装配处就是七行字段搬运：
+// `gui.DriverDependencies(gui.DriverPortSet{Catalog: p.Catalog, …}, opts)`）。
+//
+// 为什么不收 `*hubclient.Client`（那样更省事）：装配器的输入该是**端口**而不是某个
+// 客户端实现——判据用例要用假端口喂它，客户端可以有第二份（`test/` 里已有两种连线）。
+// 也不收七个位置参数：同型参数（三个 ctx+string）一旦顺序写错，编译期一句话都不会说。
+//
+// ── 映射表（格 → 端口 → 板上 RPC → 状态）────────────────────────────────────
+//
+//	ViewSnapshot    ← Reads.Snapshot            session.snapshot                已接（投影见下）
+//	History         ← Reads.History             session.history                 已接（驱动侧窗口）
+//	SessionCatalog  ← Catalog + Reads           session.list / session.snapshot 部分接（3 格明说没有）
+//	  · ListSessions        ← Catalog.ListSessions        session.list          已接
+//	  · SnapshotOf          ← Reads.Snapshot              session.snapshot      已接（会话粒度投影）
+//	  · GetSessionTranscript ← —               板上没有按 (from,to) 区间读的办法   未接
+//	  · SessionInputIndex   ← —                          板上没有 session.input_index 未接
+//	  · WaitCatalogRefresh  ← —                          目录收敛是本进程语义     未接
+//	SessionSubmit   ← Turns.StartTurn          turn.on                        已接
+//	Submission      ← Turns.StartTurn          turn.on（视图会话）             已接
+//	Turn            ← Turns.StopTurn           turn.off                       部分接（见下）
+//	Interaction     ← Answers.AnswerInteraction interaction.answer             已接
+//	Resume          ← Lifecycle.ResumeSession  session.resume                 已接
+//	Meta            ← Lifecycle.SetSessionPinned session.pin/unpin            部分接（只置顶位）
+//	Observations    ← Observations             observer.register/ack          已接（原样交端口）
+//	Residency       ← Residency                board.shutdown                 已接（原样交端口）
+//	Subagents       ← —（板上只有 execution.subagent_list 的**读面**）          未接（见下）
+//	Accounts/Switches/Goals/RoleSettings/Completion/Prompts/Perf/MessageEdit/
+//	Queue/Conversation/HistorySearch/References/WorkspaceCatalog/WorkspaceActions/
+//	Composer/Schedules/WorkItems/RoleSessions/ToolRecords/SessionSSH/
+//	Draft/Fork/Delete/Archive 的其余格、Meta 的别名与排序位
+//	                ← —                        板上没有对应 RPC                未接（桩见 driver_stubs.go）
+//
+// 三条必须说清的判断（不是"暂时没空"，是判据）：
+//
+//  1. **`Subagents` 这一格接不上**：GUI 的 `Subagents` 是 `port.SubagentInspector`
+//     （`Detail`/`ClearTree`，读的是**宿主本进程**的子代理树记录），而板上今天有的
+//     是 `execution.subagent_list`（`port.Subagents` 读面）。两者方法集不同，`driver/port`
+//     的 `subagent_inspect.go` 已写明"两个概念两处声明、不互相顶替"。所以要 GUI 的
+//     子代理面板在 split 形态下真能用，需要**新增一格** `Dependencies.SubagentList
+//     port.Subagents`（要动 `bridge.go` 与生产装配表），不在本批。因此 `DriverPortSet`
+//     **不收** `port.Subagents`：收下一个没有落点的端口就是装饰字段（D17）。
+//  2. **`Orphans` 同理**：板上确实有 `orphan.list/dispose`，但 `gui.Dependencies` **没有**
+//     这一格（GUI 的孤儿卡走视图事件通道），所以装配器也不收它。
+//  3. **没有 error 通道的格**（`Switches.SessionReleaseWindow` / `ToolRecords.Board|Enabled`
+//     / `WorkItems.SessionLive|SessionPage` / `Prompts.Layers`）只能返回零值；它们由
+//     `driver_stubs.go` 的 `noteUnwiredOnce` 各打一行原因，**不静默**。
+//
+// ── 投影（projection）不是"假装"──────────────────────────────────────────────
+//
+// `protocol.Snapshot` 是**引擎的整份视图状态**（运行原件、todo/plan/teammate 看板、
+// 上下文压缩记录…），板上 `session.snapshot` 给的是**一屏会话内容 + 元信息**。所以
+// split 形态下的快照是**有损投影**，只填板上真有的四类事实：会话身份、可见行、
+// 待批项、窗口位置。其余字段留零值，**不编造**（前端据此显示偏空是真的偏空）。
+// 这条边界写进 `projectDriverSnapshot` 的注释，并随映射表一起对账。
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/driver/port"
+)
+
+// DriverPortSet 是 GUI 装配器要的七格端口（`boot.DriverPorts` 的最小镜像）。
+//
+// 只声明用得上的格：多一格就多一处"这格谁交"的第二份说法（D17）。装配处（boot 的
+// split GUI 入口）做七行字段搬运即可——gui 不能 import boot，反过来可以。
+type DriverPortSet struct {
+	// Catalog 是 `session.list`：列会话。
+	Catalog port.Catalog
+	// Reads 是 `session.snapshot` / `session.history`：把对话画出来的两格。
+	Reads port.Reads
+	// Lifecycle 是 `session.create|resume|evict|pin|unpin` 的命令面。
+	Lifecycle port.SessionLifecycle
+	// Turns 是 `turn.on` / `turn.off`：提交与中止。
+	Turns port.Turns
+	// Answers 是 `interaction.answer`：裁决待批项。
+	Answers port.Answers
+	// Observations 是 `observer.register/ack`：事件管道。
+	Observations port.Observations
+	// Residency 是 `board.shutdown`：托盘退出的唯一真退出。
+	Residency port.Residency
+}
+
+// DriverOptions 是装配器的三个可选项（都有合理缺省）。
+type DriverOptions struct {
+	// DriverID 只用于错误文本与诊断（板侧身份由 hello 决定，不在这里）。
+	DriverID string
+	// InitialSessionID 是**驱动侧视图会话**的初值：视图会话是前端本地状态
+	// （`port.local.go` 的判定），板上不问它从哪来。空 = 还没选会话（第一次读
+	// 快照会明说"没有视图会话"，不返回空快照骗人）。
+	InitialSessionID string
+	// Report 是"被签名吞掉的失败"的上报口（`ListSessions` 没有 error 通道之类）。
+	// 缺省丢弃；生产装配处应挂一行 stderr。
+	Report func(string)
+}
+
+// DriverView 是**驱动侧的视图状态**：当前视图会话 + 已经加载的历史窗口。
+//
+// 为什么它必须存在：mono 形态下"当前视图会话"和"已翻到第几页"都活在引擎的视图
+// 状态里；split 形态下引擎在别的进程，这两件事**只能由驱动自己记**（plan §1 第 17/18
+// 行：视图会话、翻页窗口都不过界）。所以它不是缓存、不是第二份真相：板上没有这份
+// 事实，它就是这个前端的本地状态。
+type DriverView struct {
+	driverID string
+	reads    port.Reads
+	report   func(string)
+
+	mu        sync.Mutex
+	sessionID string
+	// oldest 是已翻出来的更早页里最早一行的 seq（0 = 还没翻过）。
+	older []port.Row
+	// seq 是驱动本地幂等键的序号（turn.on / interaction.answer 的 client_msg_id）。
+	seq uint64
+}
+
+// SessionID 读当前视图会话（驱动本地状态；回调闭包用）。
+func (v *DriverView) SessionID() string {
+	if v == nil {
+		return ""
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.sessionID
+}
+
+// Select 把视图切到某个会话（清空已翻的旧页：换了会话，旧页不是这个会话的事实）。
+func (v *DriverView) Select(sessionID string) {
+	if v == nil {
+		return
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.sessionID = sessionID
+	v.older = nil
+}
+
+// DriverDependencies 把七格端口折成 GUI 的 `Dependencies`。
+//
+// 返回值第二项是驱动侧视图状态（`Select`/`SessionID`）：装配处要把它交给"选中会话"
+// 的那条路径（同理，`Resume` 成功后也由这里改视图会话）。
+func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, *DriverView) {
+	view := &DriverView{
+		driverID:  opts.DriverID,
+		reads:     ports.Reads,
+		report:    opts.Report,
+		sessionID: opts.InitialSessionID,
+	}
+
+	return Dependencies{
+		// —— 已接：板上有方法，形状对得上（适配器只做投影/本地状态）——
+		ViewSnapshot:   &driverViewSnapshot{view: view},
+		History:        &driverHistory{view: view},
+		SessionCatalog: &driverSessionCatalog{view: view, catalog: ports.Catalog},
+		SessionSubmit:  &driverSessionSubmit{view: view, turns: ports.Turns},
+		Submission:     &driverSubmission{view: view, turns: ports.Turns},
+		Turn:           &driverTurn{view: view, turns: ports.Turns, report: opts.Report},
+		Interaction:    &driverInteraction{view: view, answers: ports.Answers},
+		Resume:         &driverResume{view: view, lifecycle: ports.Lifecycle},
+		Meta:           &driverSessionMeta{lifecycle: ports.Lifecycle},
+		Observations:   ports.Observations,
+		Residency:      ports.Residency,
+
+		// —— 未接：板上没有这条 RPC（桩见 driver_stubs.go，文案点名缺哪个端口）——
+		Accounts:         newUnwiredAccounts(),
+		Switches:         newUnwiredSwitches(),
+		Goals:            newUnwiredGoals(),
+		RoleSettings:     newUnwiredRoleSettings(),
+		Completion:       newUnwiredCompletion(),
+		Prompts:          newUnwiredPrompts(),
+		Perf:             newUnwiredPerf(),
+		MessageEdit:      newUnwiredMessageEdit(),
+		Queue:            newUnwiredQueue(),
+		Conversation:     newUnwiredConversation(),
+		HistorySearch:    newUnwiredHistorySearch(),
+		References:       newUnwiredReferences(),
+		WorkspaceCatalog: newUnwiredWorkspaceCatalog(),
+		WorkspaceActions: newUnwiredWorkspaceActions(),
+		Composer:         newUnwiredComposerMedia(),
+		Schedules:        newUnwiredSchedules(),
+		WorkItems:        newUnwiredWorkItems(),
+		Subagents:        newUnwiredSubagentInspector(),
+		RoleSessions:     newUnwiredRoleSessions(),
+		ToolRecords:      newUnwiredToolRecords(),
+		SessionSSH:       newUnwiredSessionSSH(),
+		Draft:            newUnwiredDraft(),
+		Fork:             newUnwiredSessionFork(),
+		Delete:           newUnwiredSessionDelete(),
+		Archive:          newUnwiredSessionArchive(),
+	}, view
+}
+
+// ── ViewSnapshot：`session.snapshot` → `protocol.Snapshot` 的有损投影 ──────────
+
+type driverViewSnapshot struct{ view *DriverView }
+
+var _ ViewSnapshot = (*driverViewSnapshot)(nil)
+
+func (a *driverViewSnapshot) Snapshot(ctx context.Context) (protocol.Snapshot, error) {
+	if a.view == nil || a.view.reads == nil {
+		return protocol.Snapshot{}, errors.New("gui: split 形态下没有 session.snapshot 读面（端口缺失）")
+	}
+	return a.view.snapshot(ctx)
+}
+
+// snapshot 读一次板上快照，并把 `LoadMoreHistory` 已拼进来的更早页接在前面。
+//
+// 每次调用都重新读板（新内容能看见），但**保留已翻出来的旧页**——否则用户点一次
+// "加载更多"下一页就被下一次刷新抹掉，界面上会表现为"翻不动"。
+func (v *DriverView) snapshot(ctx context.Context) (protocol.Snapshot, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.snapshotLocked(ctx)
+}
+
+func (v *DriverView) snapshotLocked(ctx context.Context) (protocol.Snapshot, error) {
+	if v.sessionID == "" {
+		return protocol.Snapshot{}, errors.New(
+			"gui: 驱动侧还没有视图会话（视图会话是前端本地状态，split 形态下由 DriverView.Select 给出）")
+	}
+	snapshot, err := v.reads.Snapshot(ctx, v.sessionID, 0)
+	if err != nil {
+		return protocol.Snapshot{}, err
+	}
+	return projectDriverSnapshot(snapshot, v.older), nil
+}
+
+// projectDriverSnapshot 是 split 形态下**唯一**的快照投影点。
+//
+// 只填板上真有的事实：会话身份、可见行（含已翻出的更早页）、待批项、窗口位置。
+// **不填**（留零值，前端显示偏空就是真的偏空）：运行原件（model/effort/plan/todo/
+// teammate 看板/子代理树/上下文压缩记录）、能力清单、工作区映射——这些的 owner 在
+// 引擎进程里，板上这一屏没有它们，编不出来。
+//
+// `Chat.Running` 也留 false：板上 `state` 是**宿主进程状态机**（dormant/active/idle/
+// stopping），不是回合状态；"这一轮在不在跑"只认 `turn.*` 推送（D16），不猜。
+func projectDriverSnapshot(snapshot port.Snapshot, older []port.Row) protocol.Snapshot {
+	// 旧页与最新窗口的**接缝行**只留一份：协议保证相邻页重叠 ≥1 行（页末行 =
+	// 上一页首行），所以按 seq 去重而不是"通常不会重"。去重放在投影这一处，
+	// 因为只有这里同时看得见两段。
+	cutoff := uint64(0)
+	if len(snapshot.Rows) > 0 {
+		cutoff = snapshot.Rows[0].Seq
+	}
+	rows := make([]port.Row, 0, len(older)+len(snapshot.Rows))
+	for _, row := range older {
+		if cutoff != 0 && row.Seq >= cutoff {
+			continue
+		}
+		rows = append(rows, row)
+	}
+	rows = append(rows, snapshot.Rows...)
+	historyOffset := len(rows) - len(snapshot.Rows)
+	messages := make([]protocol.Message, 0, len(rows))
+	for _, row := range rows {
+		messages = append(messages, protocol.Message{
+			ID:        row.ID,
+			Role:      row.Role,
+			Content:   row.Content,
+			EventSeq:  row.Seq,
+			CreatedAt: row.At,
+		})
+	}
+	window := snapshot.Window
+	return protocol.Snapshot{
+		ProtocolVersion: protocol.ProtocolVersion,
+		Revision:        window.NextBeforeSeq,
+		Session: protocol.SessionState{
+			ID:   snapshot.SessionID,
+			Name: snapshot.Title,
+		},
+		Conversation:       messages,
+		Interaction:        driverInteractionCard(snapshot),
+		HistoryOffset:      historyOffset,
+		HasMoreHistory:     window.HasMore,
+		ConversationWindow: window.WindowSize,
+		TotalMessages:      len(rows),
+	}
+}
+
+// driverInteractionCard 把端口投影的待批项折成快照里的那张卡。
+//
+// 只搬字段：`Kind`/`Title`/`OpenedAt` 板上这一格没有（`session.snapshot` 的
+// Interaction 只有 id/question/options/risk/tool_name/preview/timeout），留零值——
+// 前端按"投影缺失"处置，不在这里编一个 kind。
+func driverInteractionCard(snapshot port.Snapshot) *protocol.Interaction {
+	interaction := snapshot.Interaction
+	if interaction == nil {
+		return nil
+	}
+	options := make([]protocol.InteractionOption, 0, len(interaction.Options))
+	for _, option := range interaction.Options {
+		options = append(options, protocol.InteractionOption{ID: option.ID, Label: option.Label})
+	}
+	return &protocol.Interaction{
+		ID:        interaction.ID,
+		SessionID: snapshot.SessionID,
+		Question:  interaction.Question,
+		Risk:      interaction.Risk,
+		ToolName:  interaction.ToolName,
+		Preview:   interaction.Preview,
+		Options:   options,
+		Timeout:   interaction.Timeout,
+	}
+}
+
+// ── History：`session.history` ↔ 驱动侧窗口 ─────────────────────────────────
+
+type driverHistory struct{ view *DriverView }
+
+var _ History = (*driverHistory)(nil)
+
+// LoadMoreHistory 向前翻一页（`beforeSeq` = 当前窗口首行 seq，含接缝行）。
+func (a *driverHistory) LoadMoreHistory(ctx context.Context, limit int) error {
+	if a.view == nil || a.view.reads == nil {
+		return errors.New("gui: split 形态下没有 session.history 读面（端口缺失）")
+	}
+	view := a.view
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	if view.sessionID == "" {
+		return errors.New("gui: 驱动侧还没有视图会话，没有可翻的历史")
+	}
+	beforeSeq := view.firstSeqLocked()
+	page, err := view.reads.History(ctx, view.sessionID, beforeSeq, limit)
+	if err != nil {
+		return err
+	}
+	// 接缝行（页末行 = 上一页首行）只留一份：按 seq 去重，不靠"通常会重叠"。
+	seen := map[uint64]bool{}
+	for _, row := range view.older {
+		seen[row.Seq] = true
+	}
+	older := make([]port.Row, 0, len(page.Rows)+len(view.older))
+	for _, row := range page.Rows {
+		if seen[row.Seq] {
+			continue
+		}
+		seen[row.Seq] = true
+		older = append(older, row)
+	}
+	view.older = older
+	return nil
+}
+
+// LoadLatestHistory 回到最新一页（丢掉已翻出来的旧页）。
+func (a *driverHistory) LoadLatestHistory(ctx context.Context) error {
+	if a.view == nil || a.view.reads == nil {
+		return errors.New("gui: split 形态下没有 session.snapshot 读面（端口缺失）")
+	}
+	view := a.view
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	if view.sessionID == "" {
+		return errors.New("gui: 驱动侧还没有视图会话，没有可回的历史")
+	}
+	view.older = nil
+	// 读一次板上最新窗口：读不出来要让调用方看见（"回到最新"没做成不能当成功），
+	// 读出来的内容由随后的 Snapshot 投影（这一格只回 error，不搬数据）。
+	if _, err := view.reads.Snapshot(ctx, view.sessionID, 0); err != nil {
+		return err
+	}
+	return nil
+}
+
+// firstSeqLocked 读当前窗口最早一行的 seq（没有窗口 = 0，即"读最新一页"）。
+func (v *DriverView) firstSeqLocked() uint64 {
+	if len(v.older) > 0 {
+		return v.older[0].Seq
+	}
+	return 0
+}
+
+// ── SessionCatalog：`session.list` / `session.snapshot` 两格接上，三格明说没有 ──
+
+type driverSessionCatalog struct {
+	view    *DriverView
+	catalog port.Catalog
+}
+
+var _ SessionCatalog = (*driverSessionCatalog)(nil)
+
+// ListSessions 折 `session.list`（板侧索引 → 目录行）。
+//
+// 这一格**没有 error 通道**（端口形状是 D21 判定的"纯内存读"），split 形态下它却
+// 会失败（板不可达）。失败时不能假装"没有会话"：返回空目录 + 经 Report 上报一行
+// 原因（装配处把它接到 stderr）。词表也不硬映射：板上 `state` 是宿主进程状态机，
+// `protocol.SessionStatus` 是会话可见状态，两套词表混用会让侧栏显示错误徽标，
+// 所以 Status/Resident/TokenCount/ApprovalCount 一律留零值。
+func (a *driverSessionCatalog) ListSessions(ctx context.Context) []protocol.SessionInfo {
+	if a.catalog == nil {
+		a.report("session.list 不可用：split 形态下没有 Catalog 端口")
+		return nil
+	}
+	summaries, err := a.catalog.ListSessions(ctx)
+	if err != nil {
+		a.report(fmt.Sprintf("session.list 失败（目录按空处理，不代表板上没有会话）：%v", err))
+		return nil
+	}
+	sessions := make([]protocol.SessionInfo, 0, len(summaries))
+	for _, summary := range summaries {
+		sessions = append(sessions, protocol.SessionInfo{
+			ID:        summary.SessionID,
+			Name:      summary.Title,
+			UpdatedAt: summary.UpdatedAt,
+		})
+	}
+	return sessions
+}
+
+func (a *driverSessionCatalog) report(message string) {
+	if a.view != nil && a.view.report != nil {
+		a.view.report(message)
+	}
+}
+
+// SnapshotOf 读**指定**会话的一屏（`session.snapshot`），折成会话粒度制品。
+func (a *driverSessionCatalog) SnapshotOf(ctx context.Context, sessionID string) (protocol.SessionSnapshot, error) {
+	if a.view == nil || a.view.reads == nil {
+		return protocol.SessionSnapshot{}, errors.New("gui: split 形态下没有 session.snapshot 读面（端口缺失）")
+	}
+	snapshot, err := a.view.reads.Snapshot(ctx, sessionID, 0)
+	if err != nil {
+		return protocol.SessionSnapshot{}, err
+	}
+	full := projectDriverSnapshot(snapshot, nil)
+	return protocol.SessionSnapshot{
+		ProtocolVersion:    protocol.ProtocolVersion,
+		Revision:           full.Revision,
+		Session:            full.Session,
+		Conversation:       full.Conversation,
+		HasMoreHistory:     full.HasMoreHistory,
+		ConversationWindow: full.ConversationWindow,
+		TotalMessages:      full.TotalMessages,
+	}, nil
+}
+
+// GetSessionTranscript 是**未接**的一格：板上没有按 (fromSeq,toSeq) 区间读的办法
+// （`session.history` 是按 beforeSeq 翻页），照抄成"从 history 拼"会给出错位的
+// 轨迹行——错位的轨迹比没有轨迹更糟。
+func (a *driverSessionCatalog) GetSessionTranscript(context.Context, string, uint64, uint64) ([]protocol.TranscriptEvent, error) {
+	return nil, &UnwiredError{
+		Grid:   "会话轨迹（GetSessionTranscript）｜port.SessionCatalog",
+		Reason: "缺板上按 (fromSeq,toSeq) 区间读的方法：session.history 只按 beforeSeq 翻页，拼出来的轨迹会错位（不拿它顶替）",
+	}
+}
+
+// SessionInputIndex 是**未接**的一格：板上没有 session.input_index。
+func (a *driverSessionCatalog) SessionInputIndex(context.Context, string) (protocol.SessionInputIndex, error) {
+	return protocol.SessionInputIndex{}, &UnwiredError{
+		Grid:   "输入索引（SessionInputIndex）｜port.SessionCatalog",
+		Reason: "板上没有 session.input_index 方法（用户输入轨道的整份索引在引擎侧）",
+	}
+}
+
+// WaitCatalogRefresh 是**未接**的一格：它等的是**本进程目录收敛**，跨进程之后没有
+// 对应语义（板侧 `session.list` 就是权威索引，没有"再等一轮刷新"这回事）。
+func (a *driverSessionCatalog) WaitCatalogRefresh(context.Context) error {
+	return &UnwiredError{
+		Grid:   "目录收敛等待（WaitCatalogRefresh）｜port.SessionCatalog",
+		Reason: "缺本进程目录：split 形态下 session.list 直读板侧索引，没有\"再等一轮刷新\"这个语义",
+	}
+}
+
+// ── 提交：`turn.on` ─────────────────────────────────────────────────────────
+
+type driverSessionSubmit struct {
+	view  *DriverView
+	turns port.Turns
+}
+
+var _ SessionSubmitter = (*driverSessionSubmit)(nil)
+
+func (a *driverSessionSubmit) SubmitToSession(ctx context.Context, sessionID, text string) error {
+	return a.SubmitToSessionWithImages(ctx, sessionID, text, nil)
+}
+
+// SubmitToSessionWithImages 走 `turn.on`；带图时**明说没有通道**。
+//
+// 为什么不能把图片丢掉照发：用户看到"发了一张图"，模型却没看见——那是最坏的一种
+// 假成功（`turn.on` 的 Attachments 是字符串引用，图片附件要 `media.attach`，那条
+// 方法板上今天没有）。
+func (a *driverSessionSubmit) SubmitToSessionWithImages(ctx context.Context, sessionID, text string, images []dto.ComposerImage) error {
+	if a.turns == nil {
+		return errors.New("gui: split 形态下没有 turn.on 命令面（端口缺失）")
+	}
+	if len(images) > 0 {
+		return &UnwiredError{
+			Grid:   "带图提交（SubmitToSessionWithImages）｜port.SessionSubmitter",
+			Reason: "缺 media.attach：板上没有图片附件通道，turn.on 只收文本；把图片丢掉照发会让用户以为模型看见了图",
+		}
+	}
+	if sessionID == "" {
+		sessionID = a.view.SessionID()
+	}
+	if sessionID == "" {
+		return errors.New("gui: 驱动侧还没有视图会话，不知道该把这句话发给谁")
+	}
+	receipt, err := a.turns.StartTurn(ctx, port.TurnRequest{
+		SessionID:   sessionID,
+		ClientMsgID: a.view.nextClientMsgID("turn"),
+		Text:        text,
+	})
+	if err != nil {
+		return err
+	}
+	if !receipt.Accepted {
+		return errors.New("gui: turn.on 未被受理（板子拒收，未给出原因）")
+	}
+	return nil
+}
+
+type driverSubmission struct {
+	view  *DriverView
+	turns port.Turns
+}
+
+var _ Submitter = (*driverSubmission)(nil)
+
+// Submit 向**当前视图会话**提交（视图会话是驱动本地状态，见 driver_deps.go 文件头）。
+func (a *driverSubmission) Submit(ctx context.Context, text string) error {
+	sessionID := a.view.SessionID()
+	if sessionID == "" {
+		return errors.New("gui: 驱动侧还没有视图会话（先 Select 一个会话再发）")
+	}
+	submit := &driverSessionSubmit{view: a.view, turns: a.turns}
+	return submit.SubmitToSession(ctx, sessionID, text)
+}
+
+// ── Turn：只接 `turn.off`，其余四格是**本进程**语义（split 下如实为"没有"）────
+
+type driverTurn struct {
+	view   *DriverView
+	turns  port.Turns
+	report func(string)
+}
+
+var _ TurnControl = (*driverTurn)(nil)
+
+// BeginGracefulShutdown 是**纯本地状态位**（mono 形态置 draining）：split 形态下本
+// 进程没有会话单元可排空，收工走 `Residency`（board.shutdown）。这里不假装置位。
+func (a *driverTurn) BeginGracefulShutdown(context.Context) { a.note("BeginGracefulShutdown") }
+
+// AnyChatRunning 读的是**本进程**的会话单元状态：split 形态下本进程没有会话单元，
+// 所以恒为 false 是**真话**（在跑的回合在宿主进程里，板上才知道）。
+//
+// 底线：GUI 的关窗判据不该用它——要问"板上有没有在跑"得读 `session_state` 推送。
+func (a *driverTurn) AnyChatRunning(context.Context) bool { return false }
+
+// CancelAllChats 遍历本进程登记的 cancel 闭包：split 形态下没有这种闭包。
+func (a *driverTurn) CancelAllChats(context.Context) { a.note("CancelAllChats") }
+
+// CancelChat 是 `turn.off`：停掉当前视图会话的运行中回合。
+func (a *driverTurn) CancelChat(ctx context.Context, requestID string) (bool, error) {
+	if a.turns == nil {
+		return false, errors.New("gui: split 形态下没有 turn.off 命令面（端口缺失）")
+	}
+	sessionID := a.view.SessionID()
+	if sessionID == "" {
+		return false, errors.New("gui: 驱动侧还没有视图会话，没有可停的回合")
+	}
+	receipt, err := a.turns.StopTurn(ctx, port.StopRequest{
+		SessionID:   sessionID,
+		ClientMsgID: a.view.nextClientMsgID("stop"),
+		TurnID:      requestID,
+	})
+	if err != nil {
+		return false, err
+	}
+	// Accepted 只表示受理（D16）：真实是否停下看 `turn.interrupted` 推送。
+	return receipt.Accepted, nil
+}
+
+// WaitForIdle 等本进程的回合空闲：split 形态下没有本进程回合，立刻返回。
+func (a *driverTurn) WaitForIdle(context.Context) error { return nil }
+
+func (a *driverTurn) note(method string) {
+	if a.report == nil {
+		return
+	}
+	a.report(fmt.Sprintf("turn.%s 在 split 形态下没有本进程语义（回合在宿主进程里），调用被忽略", method))
+}
+
+// ── Interaction：`interaction.answer` ───────────────────────────────────────
+
+type driverInteraction struct {
+	view    *DriverView
+	answers port.Answers
+}
+
+var _ InteractionResolver = (*driverInteraction)(nil)
+
+func (a *driverInteraction) Resolve(ctx context.Context, interactionID, optionID string) error {
+	if a.answers == nil {
+		return errors.New("gui: split 形态下没有 interaction.answer 命令面（端口缺失）")
+	}
+	sessionID := a.view.SessionID()
+	if sessionID == "" {
+		return errors.New("gui: 驱动侧还没有视图会话，不知道这张待批卡属于哪个会话")
+	}
+	receipt, err := a.answers.AnswerInteraction(ctx, port.AnswerRequest{
+		SessionID:     sessionID,
+		InteractionID: interactionID,
+		OptionID:      optionID,
+		ClientMsgID:   a.view.nextClientMsgID("answer"),
+	})
+	if err != nil {
+		return err
+	}
+	if !receipt.Accepted {
+		return errors.New("gui: interaction.answer 未被受理（板子拒收，未给出原因）")
+	}
+	return nil
+}
+
+// ── Resume / Meta：`session.resume` 与**只有** pin/unpin ─────────────────────
+
+type driverResume struct {
+	view      *DriverView
+	lifecycle port.SessionLifecycle
+}
+
+var _ SessionResumer = (*driverResume)(nil)
+
+// Resume 是 `session.resume`：板子唤醒该会话（分配 epoch），**并把驱动侧视图切过去**。
+//
+// 切视图不是可选项：不切的话"唤醒成功"之后界面还停在旧会话上——那正是
+// "看起来做成了、其实没做成"。
+func (a *driverResume) Resume(ctx context.Context, sessionID string) error {
+	if a.lifecycle == nil {
+		return errors.New("gui: split 形态下没有 session.resume 命令面（端口缺失）")
+	}
+	if _, err := a.lifecycle.ResumeSession(ctx, sessionID); err != nil {
+		return err
+	}
+	a.view.Select(sessionID)
+	return nil
+}
+
+type driverSessionMeta struct {
+	lifecycle port.SessionLifecycle
+}
+
+var _ SessionMetaWriter = (*driverSessionMeta)(nil)
+
+// SetSessionMeta 只接得上**置顶位**（`session.pin`/`session.unpin`）。
+//
+// 别名与排序位板上没有方法（`driver/port/session.go` 的记账）：收到非零的
+// Alias/SortOrder 必须**报错**而不是"只把 pin 落下去然后回 nil"——否则用户改了别名、
+// 界面说保存成功，重启后名字又变回去。
+func (a *driverSessionMeta) SetSessionMeta(ctx context.Context, sessionID string, meta protocol.SessionMeta) error {
+	if meta.Alias != "" || meta.SortOrder != 0 {
+		return &UnwiredError{
+			Grid:   "会话元数据（SetSessionMeta）｜port.SessionMetaWriter",
+			Reason: "板上只有 session.pin/session.unpin（置顶位）；别名与排序位没有 session.meta 方法，只落置顶再回 nil 等于骗人",
+		}
+	}
+	if a.lifecycle == nil {
+		return errors.New("gui: split 形态下没有 session.pin/unpin 命令面（端口缺失）")
+	}
+	_, err := a.lifecycle.SetSessionPinned(ctx, sessionID, meta.Pinned)
+	return err
+}
+
+// ── 驱动本地幂等键 ─────────────────────────────────────────────────────────
+
+// nextClientMsgID 造一个**驱动本地**幂等键（`turn.on` / `turn.off` / `interaction.answer`
+// 都靠它去重，D16）。
+//
+// 形状：`<driver>:<kind>:<随机>:<序号>`。随机的 8 字节让两个前端进程不会撞同一个键，
+// 序号让同一进程内的重试有可读的顺序（重试用同一个键，所以键在调用点生成一次）。
+func (v *DriverView) nextClientMsgID(kind string) string {
+	v.mu.Lock()
+	v.seq++
+	seq := v.seq
+	driverID := v.driverID
+	v.mu.Unlock()
+	if driverID == "" {
+		driverID = "gui"
+	}
+	return fmt.Sprintf("%s:%s:%s:%d", driverID, kind, randomToken(), seq)
+}
+
+func randomToken() string {
+	var buffer [8]byte
+	if _, err := rand.Read(buffer[:]); err != nil {
+		// 随机源不可用时退到时间戳：key 只要在本机唯一即可，不承担安全语义。
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buffer[:])
+}

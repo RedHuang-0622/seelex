@@ -1211,3 +1211,42 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func newGUIChainApplication(t *testing.T) (*assembly.Service, Dependencies, application.ApprovalBroker)` — newGUIChainApplication 返回一条真实流水线、按同一份 owner 绑好的 GUI 依赖表
 - `func TestGUIBackendPortRelaysToolCompletion(t *testing.T)`
 - `func TestGUIBackendFullAccessReleasesPendingApproval(t *testing.T)`
+
+## split 形态的装配面（GUI 作为驱动前端）
+
+`gui/driver_deps.go` 是 **split 形态下 GUI 的唯一装配器**：
+
+```go
+deps, view := gui.DriverDependencies(gui.DriverPortSet{
+    Catalog: ports.Catalog, Reads: ports.Reads, Lifecycle: ports.Lifecycle,
+    Turns: ports.Turns, Answers: ports.Answers,
+    Observations: ports.Observations, Residency: ports.Residency,
+}, gui.DriverOptions{DriverID: "seelex-gui", InitialSessionID: sessionID, Report: logLine})
+```
+
+`ports` 来自 `boot.DriverPortsFromClient(client)`（唯一折端口入口）。`gui` 不能 import
+`boot`（boot 已经 import gui），所以参数是 `DriverPortSet`——`boot.DriverPorts` 里 GUI
+用得上的七格的最小镜像，装配处做七行字段搬运。
+
+文件头那张表是**格 → 端口 → 板上 RPC → 状态**的对账依据，逐格说明三件事：
+
+- **已接**：`ViewSnapshot`（session.snapshot 的有损投影）、`History`（session.history +
+  驱动侧翻页窗口）、`SessionCatalog.ListSessions/SnapshotOf`、`SessionSubmit` /
+  `Submission`（turn.on）、`Turn.CancelChat`（turn.off）、`Interaction`
+  （interaction.answer）、`Resume`（session.resume）、`Meta` 的置顶位（session.pin）、
+  `Observations`、`Residency`；
+- **部分接**：`Turn` 的另外四格是本进程语义（split 下没有本进程回合），`Meta` 的别名/
+  排序位没有线上方法；`SessionCatalog` 的 `GetSessionTranscript` / `SessionInputIndex` /
+  `WaitCatalogRefresh` 明说未接线；
+- **未接**（`gui/driver_stubs.go`）：账号/旋钮/目标/角色设定/补全/Prompts/Perf/消息编辑/
+  队列/统一会话/历史检索/引用/工作区/媒体/定时任务/工作项/子代理详情/角色会话/工具台账/
+  SSH/草稿/分叉/删除/归档——桩方法返回 `*gui.UnwiredError`，文案点名缺哪个端口、对应
+  板上哪条 RPC（或"板上没有这条 RPC"）。**没有 error 通道**的六个读法只能回零值，由
+  `noteUnwiredOnce` 各打一行原因，不静默。
+
+`gui.DriverView` 是驱动侧的视图状态（当前视图会话 + 已翻出的旧页）：视图会话与翻页窗口
+都是前端本地状态（`driver/port/local.go` 的判定），split 形态下只能由驱动自己记。
+
+判据：`gui/driver_deps_test.go`（假端口的进程内用例，逐格断言"说出了缺什么"）与
+`gui/driver_deps_live_test.go`（真 hub + 真 sessiond + 真驱动连接：列得出会话、读得到
+快照、发一句话真的落到 sessiond、未接的格报错含端口与 RPC）。
