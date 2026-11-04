@@ -125,7 +125,7 @@ func TestBM005ReviewFilesRegistrationIsOwnedByBoot(t *testing.T) {
 	}
 
 	domain := read("backend/tool/review/show_files.go")
-	registry := read("boot/tools.go")
+	registry := read("boot/sessiondapp/tools.go")
 	delegate := read("backend/engine/assemble/review_files.go")
 	if !strings.Contains(domain, "func RegisterShowFilesTool(") {
 		t.Error("backend/tool/review must own the single ToolRegistrar registration helper")

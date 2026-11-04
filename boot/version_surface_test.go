@@ -112,7 +112,8 @@ func TestVersionSurfaceEntriesShareOnePrinter(t *testing.T) {
 				return true
 			}
 			name := versionSurfaceCalleeName(call.Fun)
-			if name == "boot.WriteVersion" {
+			switch name {
+			case "boot.WriteVersion", "shared.WriteVersion", "hubapp.WriteVersion", "sessiondapp.WriteVersion":
 				usesHelper = true
 				return true
 			}
@@ -131,7 +132,7 @@ func TestVersionSurfaceEntriesShareOnePrinter(t *testing.T) {
 		})
 
 		if !usesHelper {
-			t.Errorf("%s（%s）没有调用 boot.WriteVersion：--version 会走它自己的格式，"+
+			t.Errorf("%s（%s）没有调用共享 WriteVersion：--version 会走它自己的格式，"+
 				"四产物就不再逐字一致", entry.artifact, entry.file)
 		}
 		if len(selfFormatted) > 0 {

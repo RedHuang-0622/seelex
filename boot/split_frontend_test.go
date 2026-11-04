@@ -6,7 +6,7 @@ package boot
 //
 // 三条：
 //  1. 入口只接 split：拿 mono 调 SplitServe 必须当场拒绝（否则 mono 会被悄悄走成 split）；
-//  2. 还接不上的三种前端**点名拒绝**（D7：说清缺哪一块，不许静默按 mono 跑）；
+//  2. 仍接不上的 backend **点名拒绝**（D7：说清缺哪一块，不许静默按 mono 跑）；
 //  3. 驱动表里"确实没有"的四格按 D7 处置：补全/档位调用即报错并给原因，
 //     队列/工具记录交 nil（TUI 有显式 nil 判据，面板自述"未装配"后退场）。
 //
@@ -16,6 +16,7 @@ package boot
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 
@@ -33,8 +34,8 @@ func TestSplitServeRejectsMonoTopology(t *testing.T) {
 }
 
 func TestSplitServeNamesTheFrontendThatIsNotMigrated(t *testing.T) {
-	// headless / backend：驱动迁移还没做，拒绝文案必须"点名 + 说缺什么"。
-	for _, frontend := range []string{"headless", "backend"} {
+	// backend：驱动迁移还没做，拒绝文案必须"点名 + 说缺什么"。
+	for _, frontend := range []string{"backend"} {
 		err := SplitServe(context.Background(), &startup.Flags{Topology: "split", FrontendMode: frontend}, "test", nil)
 		if err == nil {
 			t.Fatalf("split 形态下 %s 还没迁到驱动面，却返回了 nil（静默按 mono 跑是最坏的一种「看起来对」）", frontend)
@@ -73,7 +74,19 @@ func TestSplitServeGUIInNonGUIProductSaysTheBinaryLacksGUI(t *testing.T) {
 }
 
 func TestSplitTUIDependenciesDegradeWithReasonsInsteadOfNilOwners(t *testing.T) {
-	deps := splitTUIDependencies(nil)
+	deps, client, err := splitTUIDependencies(DriverPorts{
+		Catalog:      splitHeadlessCatalog{},
+		Reads:        splitHeadlessReads{},
+		Turns:        splitHeadlessTurns{},
+		Answers:      splitHeadlessAnswers{},
+		Observations: splitHeadlessObservations{},
+	}, SplitOptions{Out: io.Discard})
+	if err != nil {
+		t.Fatalf("关键端口齐全却装配失败：%v", err)
+	}
+	if client == nil {
+		t.Fatal("TUI 驱动客户端没有创建")
+	}
 
 	// 两格 TUI 没有 nil 判据的端口：必须交得出一个**会报错**的实现。
 	if deps.Completion == nil {

@@ -100,7 +100,7 @@ func TestHubLruHostProcess(t *testing.T) {
 		AfterRegister: func(host *SessiondHost) error {
 			// 声明类事实（后台作业）走心跳上报：调一次就是"现在有一份快照"。
 			if len(spec.DeclareBusy) > 0 {
-				if err := host.heartbeat(); err != nil {
+				if err := host.Heartbeat(); err != nil {
 					return fmt.Errorf("上报 busy 快照失败: %w", err)
 				}
 			}

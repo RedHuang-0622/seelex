@@ -65,6 +65,12 @@ func (m *SessionMedia) AttachUserImage(ctx context.Context, request dto.Composer
 	if len(request.Data) == 0 {
 		return dto.ComposerImage{}, errors.New("composer: 图片内容为空")
 	}
+	if len(request.Data) > dto.ComposerImageMaxBytes {
+		return dto.ComposerImage{}, fmt.Errorf(
+			"composer: 图片 %d bytes 超过 wire 上限 %d bytes",
+			len(request.Data), dto.ComposerImageMaxBytes,
+		)
+	}
 	stored, err := m.storeMedia(ctx, sessionID, bridgecomputer.MediaAsset{
 		// 扩展名先按 MIME 归一：截图粘贴常常没有文件名，落成 `*.bin` 会让「用默认
 		// 查看器打开」找不到接管程序（扩展名是系统选默认应用的唯一线索）。

@@ -28,9 +28,14 @@ import (
 
 // splitEntryFiles 是 split 形态的实现面（入口 + 前端装配）。
 var splitEntryFiles = []string{
-	"boot/split_frontend.go",
-	"boot/split_frontend_tui.go",
-	"boot/split_frontend_gui.go",
+	"boot/frontendapp/entry/split_frontend.go",
+	"boot/frontendapp/entry/split_frontend_tui.go",
+	"boot/frontendapp/entry/split_frontend_gui.go",
+	"boot/frontendapp/entry/split_headless.go",
+	"boot/frontendapp/entry/split_tui_dependencies.go",
+	"boot/frontendapp/driver_ports.go",
+	"boot/frontendapp/split_driver_ports.go",
+	"boot/frontendapp/tui_dial.go",
 }
 
 // splitForbiddenPrefixes 是 split 入口**不得**依赖的层：引擎装配根、引擎实现、存储。
@@ -103,16 +108,16 @@ func TestMainRoutesSplitBeforeAssembling(t *testing.T) {
 		t.Fatalf("读 main.go: %v", readErr)
 	}
 	text := string(source)
-	splitAt := strings.Index(text, "boot.SplitServe(")
-	runAt := strings.Index(text, "boot.Run(boot.Options{")
+	splitAt := strings.Index(text, "supervisorapp.SplitServe(")
+	runAt := strings.Index(text, "monoapp.Run(monoapp.Options{")
 	if splitAt < 0 {
-		t.Fatalf("main.go 没有调用 boot.SplitServe：split 形态无处可去")
+		t.Fatalf("main.go 没有调用 supervisorapp.SplitServe：split 形态无处可去")
 	}
 	if runAt < 0 {
-		t.Fatalf("main.go 没有装配根调用（boot.Run）：本判据的参照点没了，先看是不是入口改名了")
+		t.Fatalf("main.go 没有装配根调用（monoapp.Run）：本判据的参照点没了，先看是不是入口改名了")
 	}
 	if splitAt > runAt {
-		t.Fatalf("main.go 里 boot.SplitServe 出现在 boot.Run 之后：split 会先把引擎装配起来再说自己不用它")
+		t.Fatalf("main.go 里 boot.SplitServe 出现在 monoapp.Run 之后：split 会先把引擎装配起来再说自己不用它")
 	}
 }
 

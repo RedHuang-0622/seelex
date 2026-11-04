@@ -136,6 +136,24 @@ func TestRestFacesThreePlaces(t *testing.T) {
 
 			implements := clientType.Implements(ifaceType)
 
+			if len(face.Live) > 0 {
+				if face.LiveIface == nil {
+					t.Fatalf("%s 有已上线子集但没有 LiveIface：无法证明窄动作接口真的由客户端实现", face.Name)
+				}
+				liveType := reflect.TypeOf(face.LiveIface).Elem()
+				if !clientType.Implements(liveType) {
+					t.Fatalf("*hubclient.Client 没有实现 %s 的已上线子集 %s", face.Name, liveType.Name())
+				}
+				for _, method := range face.Live {
+					if !contracthub.IsKnownMethod(method) {
+						t.Fatalf("%s 的已上线方法 %q 不在契约里", face.Name, method)
+					}
+					if !slices.Contains(wire.implemented, method) {
+						t.Fatalf("%s 的已上线方法 %q 不在 hello.implemented 里", face.Name, method)
+					}
+				}
+			}
+
 			switch face.State {
 			case hubclient.RestFaceOnline:
 				if len(face.Online) == 0 {
@@ -168,7 +186,7 @@ func TestRestFacesThreePlaces(t *testing.T) {
 					t.Fatalf("*hubclient.Client 已经实现了 %s：线上实现出现了，必须同批加 "+
 						"boot.DriverPorts 字段 + 关键/边缘定性 + 改台账（这一步不许默默发生）", face.Name)
 				}
-				if len(face.Planned) == 0 {
+				if len(face.Planned) == 0 && len(face.Live) == 0 {
 					t.Fatalf("%s 没列方法名：下文那句「线上没有」就无从证起", face.Name)
 				}
 				for _, method := range face.Planned {
@@ -199,8 +217,8 @@ func TestRestFacesThreePlaces(t *testing.T) {
 							method, contracthub.LocalCodeUnknownMethod, frame.Error.Code, frame.Error.Message)
 					}
 				}
-				t.Logf("%s（%s）：端口在（%d 方法，unit=%s），线上无方法（%d 个候选名三处都不存在）→ %s",
-					face.Name, face.Area, face.PortMethods, face.Unit, len(face.Planned), face.State)
+				t.Logf("%s（%s）：宽端口（%d 方法，unit=%s）仍未整体过界；已上线=%v，缺=%v → %s",
+					face.Name, face.Area, face.PortMethods, face.Unit, face.Live, face.Planned, face.State)
 
 			default:
 				t.Fatalf("台账 state=%q 不认识（三类之外不许有第四类）", face.State)

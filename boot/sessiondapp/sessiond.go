@@ -1,0 +1,745 @@
+package sessiondapp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
+	"github.com/RedHuang-0622/seelex/backend/workunit"
+	"github.com/RedHuang-0622/seelex/boot/shared"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+)
+
+// sessiond 的角色与档位常量。取值与实施规格 §1 D2/D3 一致，不接受其它拼写。
+const (
+	SessiondRoleSession    = shared.SessiondRoleSession
+	SessiondRoleSubsession = shared.SessiondRoleSubsession
+
+	SessiondKindSubagent = shared.SessiondKindSubagent
+	SessiondKindTeammate = shared.SessiondKindTeammate
+
+	ToolsPolicyReadOnly  = shared.ToolsPolicyReadOnly
+	ToolsPolicyReadWrite = shared.ToolsPolicyReadWrite
+)
+
+// SessiondOptions 是 seelex-sessiond 一次装配的全部输入。
+//
+// 逐项对应既有 TeamMember 字段（contract/dto/agentteam.go），不新造语义：
+// Plugins→TeamMember.Plugins、SystemPrompt(File)→SystemPrompt、ToolsPolicy→ToolsPolicy、
+// PermissionGroups→PermissionGroups、ModelPolicy→ModelPolicy，SpecPath 是以上全部的
+// 打包形式。校验放在这里而不是 infra/（infra 只解析，见 infra-binaries-and-entries §2）。
+type SessiondOptions struct {
+	Version          string // internal/buildinfo.Version（ldflags 注入）
+	Role             string // session|subsession，缺省 session
+	ParentUPID       string // subsession 必填
+	Kind             string // subagent|teammate，缺省 subagent
+	RoleName         string // teammate 的角色名（权限与提示词都按它落地；spec 里有则以 spec 为准）
+	Plugins          []string
+	SystemPromptFile string
+	SystemPrompt     string // 仅调试
+	ToolsPolicy      string
+	PermissionGroups []string // <group>:<rwx>，可重复
+	ModelPolicy      string
+	SpecPath         string
+
+	// 运行时输入（P2 起宿主真的需要它们）：
+	//   StorePath —— 数据根下的 sessions 目录（与主程序 `-store` 同口径）；
+	//   SessionID —— 本进程承载的会话（一会话一进程）；
+	//   PipePath  —— 板的管道（空则用默认管道）；
+	//   StateDir  —— install_id 的派生根（必须与 hub 同一个）。
+	//   StartedAt —— 进程启动时刻（冷启动读数的起点，由入口给）。
+	StorePath string
+	SessionID string
+	PipePath  string
+	StateDir  string
+	StartedAt time.Time
+
+	// IdleSuspend 是**空闲休眠**的阈值（D27：空闲只休眠、永不主动退出，见
+	// sessiond_idle.go）。语义只有一条：`> 0` 才起休眠判据。
+	//
+	// 零值 = 关闭：程序化装配（测试、子会话）默认不带定时器；入口
+	// `infra/sessiond/main.go` 把 `--idle-suspend` 的缺省值（30m）解析后传进来。
+	IdleSuspend time.Duration
+
+	Out    io.Writer // 装配回显（stdout）
+	ErrOut io.Writer // 警告（stderr）
+}
+
+// SessiondApp 是一次 sessiond 装配的产物。
+//
+// P0 只做参数校验与装配回显：宿主主循环（register/append/deliver）随 P2
+// （wi-p2-host）、subsession 装配生效随 P2（wi-p2-sub）交付。
+type SessiondApp struct {
+	opts SessiondOptions
+
+	// wiring 是 subsession 的装配生效面（session 宿主为零值）。它在 RunSessiond
+	// 里就定下来，而不是 Serve 里现读：`--spec` 必须**尽早**读完即删。
+	wiring TeammateWiring
+
+	assembly *SessionAssembly
+	host     *SessiondHost
+
+	shutdownOnce sync.Once
+	shutdownErr  error
+}
+
+// RunSessiond 校验并装配一个会话宿主。
+func RunSessiond(opts SessiondOptions) (*SessiondApp, error) {
+	// 先记下"人显式给了哪些装配参数"：填缺省值之后 ToolsPolicy 之类的恒非空，
+	// 用它判断 --spec 是否与单参数并存就会永远为真。
+	given := listExplicitWiring(opts)
+	// `--spec` 先读（读完即删）：它可能带来 --parent-upid / --session-id / 角色名，
+	// 合并进 opts 之后才做那一次统一校验（校验只有一处，不按来源分叉）。
+	wiring, err := resolveTeammateWiring(opts)
+	if err != nil {
+		return nil, err
+	}
+	normalized, err := normalizeSessiond(mergeTeammateWiring(opts, wiring))
+	if err != nil {
+		return nil, err
+	}
+	normalized.warn(given)
+	return &SessiondApp{opts: normalized, wiring: wiring}, nil
+}
+
+// mergeTeammateWiring 把 spec 带下来的事实补进参数（**只补空**：单体 flag 的出现
+// 已经由 resolveTeammateWiring 记成"被忽略"，这里不做第二套优先级）。
+func mergeTeammateWiring(opts SessiondOptions, wiring TeammateWiring) SessiondOptions {
+	if !wiring.FromSpec {
+		return opts
+	}
+	if strings.TrimSpace(opts.ParentUPID) == "" {
+		opts.ParentUPID = wiring.Execution.ParentUPID
+	}
+	if strings.TrimSpace(opts.SessionID) == "" {
+		opts.SessionID = wiring.Execution.SessionID
+	}
+	if strings.TrimSpace(opts.RoleName) == "" {
+		opts.RoleName = wiring.RoleName
+	}
+	return opts
+}
+
+// subsessionIdentity 返回本进程的子会话身份（非 subsession = nil）。
+//
+// 四格全部取自**本进程自己的 argv/spec**，没有一格是从别处猜的：`sub_id` = 本进程
+// 承载的会话 ID（父宿主 spawned 时报的就是它）、`parent_upid` = 父宿主注册后的完整
+// UPID、`role` / `kind` = 本进程的装配口径。`work_item_id` 不在子进程手上——那是
+// 父宿主派活时的事实，hub 侧按"身份只并、非空才覆盖"（mergeSubsessionIdentity）
+// 保留父宿主报过的那一格，这里留空才是对的（编一个就是第二份事实）。
+//
+// `epoch` 同样留空：它由 hub 在 register 里分配，本进程在 register 那一刻还不知道
+// （hub 侧的投影取 lease.Epoch，不看这一格）。
+func (a *SessiondApp) subsessionIdentity() *contracthub.SubsessionIdentity {
+	if a == nil || a.opts.Role != SessiondRoleSubsession {
+		return nil
+	}
+	identity := contracthub.SubsessionIdentity{
+		SubID:      strings.TrimSpace(a.opts.SessionID),
+		Role:       strings.TrimSpace(a.opts.RoleName),
+		Kind:       strings.TrimSpace(a.opts.Kind),
+		ParentUPID: strings.TrimSpace(a.opts.ParentUPID),
+	}
+	if identity.SubID == "" || identity.ParentUPID == "" {
+		// 缺一格就不报：hub 会拒绝一个"parent 块缺 sub_id / parent_upid 不是 UPID.Key()"
+		// 的注册，而那时工具步与回合已经跑起来了——宁可注册成普通宿主（少一格归属），
+		// 也不要把启动变成"因为身份拼不出来而连不上板"。
+		return nil
+	}
+	if _, err := contracthub.ParseKey(identity.ParentUPID); err != nil {
+		// 形状不对同样不报（与上一条同一个取向），但**要说一声**：这一格是本进程从
+		// argv/spec 抄下来的，抄错了必须看得见，否则"进度归不到父会话"会静默复发。
+		fmt.Fprintf(a.opts.ErrOut,
+			"[sessiond] --parent-upid=%q 不是 UPID.Key() 形态（`<sid>|e<epoch>|p<pid>|<started_at>` "+
+				"四段，见 contract/hub/identity.go 的 UPID.Key()）：register 不带 parent 块，"+
+				"本进程的进度帧会归不到父会话名下\n", identity.ParentUPID)
+		return nil
+	}
+	return &identity
+}
+
+// Serve 是宿主主循环：装配一个会话 → 连板注册 → 收 host.deliver 跑回合。
+//
+// 无窗口：这里不起任何前端（`boot.Run` 的 TUI/GUI 装配不参与）。
+//
+// 生命周期（D27）：本进程**没有"空闲就退出"这条路**。空闲超过 `--idle-suspend`
+// 只休眠（释放会话驻留、进程与连接保持、在册表不失效），唤醒靠下一次投递；
+// 关机只由**他人**发起（hub 的 host.drain / host.kill / board.shutdown，或
+// subsession 的 parent-watch）。本函数返回的每一种情形都来自那些外部事实
+// （见 sessiond_host.go 的 handleInbound 与 client.Done），没有一种是"我自己想走了"。
+func (a *SessiondApp) Serve() error {
+	a.echo()
+	// 这里**曾经**有一次 `os.Setenv(SEELEX_SUBSESSION_DEPTH, 本进程层数+1)`：
+	// 跨进程之后它会与 spawn 侧双加（父 1 → 子继承 1 → 子 Serve 又写 2），
+	// 于是同一进程在启动前后对"我是第几层"有两个答案（m0 文档 §5.3）。
+	// 层数的唯一累加点在 spawn 侧（subsession_spawn.go 的 childEnv），本进程只读不写。
+	if strings.TrimSpace(a.opts.SessionID) == "" {
+		return errors.New("boot: 宿主缺少 --session-id（一会话一进程：必须指名承载哪个会话）")
+	}
+	if strings.TrimSpace(a.opts.StorePath) == "" {
+		return errors.New("boot: 宿主缺少 -store（数据根）：不落盘的宿主等于把会话做成一次性的")
+	}
+	assembly, err := RunSessionAssembly(a.opts.StorePath, a.opts.SessionID)
+	if err != nil {
+		return err
+	}
+	a.assembly = assembly
+	dataRoot := filepath.Dir(a.opts.StorePath)
+
+	// 阶段 4 子侧（wi-m4-child-write）：**本进程自己那条记录**（一文件一写者，
+	// 父只读）。用的是装配刚打开的那一份会话存储（`assembly.Store.WorkUnits`），
+	// 不另开一份。坐标/身份不全 = nil = 不写（并留一行原因，见 attachSubsessionRecord）。
+	record := a.attachSubsessionRecord(assembly)
+	// 开跑前先写一条：Status=running + 身份栏。放在注册**之前**——子进程若崩在
+	// register 或第一个回合里，盘上那条 running 就是"它来过"的唯一事实（父侧按
+	// §2.4 的判据补终态；不写的话父那边只能看到 ErrNotFound）。
+	record.begin()
+
+	// 子进程委派（wi-m1-spawn，wi-m5-default-on 起**默认开**）：默认就把 teammate 派活
+	// 交给 `sessiond --role=subsession`；显式 `SEELEX_SUBSESSION_PROCESS=0` 才关回进程内。
+	// 这个开关只管**装配**（装不装 spawner）；真正的委派发生在 backend/engine/assemble，
+	// 它只看"端口有没有装上"——所以这里返回 nil 就等于全局回退进程内原路。
+	// 装不装**不按 role 分叉**：spawn 侧已经把开关从子进程环境里剔除（见 childEnv），
+	// 所以 subsession 进程拿不到这一项。role 在这里的用途只有一件——告诉 spawner
+	// "本进程自己算不算一层"（SelfIsSubsession）：它决定子进程拿到的祖先层数
+	// （顶层 → 0、subsession → 1），并在 subsession 里让派生**早拒**
+	// （wi-m1d-depth：早拒与环境闸并存，不是替代）。
+	spawner := a.attachSubsessionSpawner(subsessionPortOf(assembly), subsessionLedgerOf(assembly))
+
+	// subsession 的装配面在这里**真的生效**（wi-p2-sub）：插件必须在本进程
+	// 定义过（未知名字显式拒绝，不静默当空集），技能目录接进会话提示词，
+	// 每回合的权限轴与能力轴由 TeammateTurnRunner 按构造放进 ctx。
+	turn := TurnRunner(hostTurnRunner(assembly))
+	var firstEvent map[string]any
+	if a.opts.Role == SessiondRoleSubsession && !a.wiring.IsZero() {
+		if err := a.applyTeammateWiring(assembly); err != nil {
+			record.finish(err)
+			_ = a.Shutdown()
+			return err
+		}
+		turn = &TeammateTurnRunner{
+			Inner:   hostTurnRunner(assembly),
+			Wiring:  a.wiring,
+			Runtime: assembly.Runtime,
+		}
+		firstEvent = a.wiring.firstEventPayload()
+	}
+	// 身份轴（wi-m2-progress-producer）：subsession 的每个回合都要能被板上看到
+	// "这一步在干什么"。标记打在**执行器最外层**，覆盖 teammate 与裸装配两种
+	// 子会话（判据 2 要的是子进程自己的工具步，与装没装员工装配面无关）。
+	// 非 subsession 的宿主不装：本进程不承载子会话，工具步不属于任何子进程。
+	if a.opts.Role == SessiondRoleSubsession {
+		turn = &subsessionSceneTurnRunner{Inner: turn}
+	}
+	// 记录装饰层包在**最外层**：每回合的产出与结论落进"本进程那条记录"
+	// （身份栏不在这里、也不在这之后被改写——见 sessiond_record.go 的纪律 3）。
+	turn = record.wrapTurn(turn)
+
+	host, err := RunHost(HostOptions{
+		PipePath: a.opts.PipePath, StateDir: a.opts.StateDir,
+		SessionID: a.opts.SessionID, DataRoot: dataRoot,
+		Turn:       turn,
+		FirstEvent: firstEvent,
+		Inflight:   FileInflightStore{DataRoot: dataRoot},
+		StartedAt:  a.opts.StartedAt,
+		Out:        a.opts.Out,
+		ErrOut:     a.opts.ErrOut,
+		// 单元方法注册表（W4）：板 → 宿主的读面落在这里——**执行体在 sessiond**，
+		// 用的是本进程刚打开的那一份 store（`assembly.Store`），不新开数据根。
+		// 板侧因此不再持有读面的 store 句柄（见 boot/hub.go 的 Reads 注释）。
+		Invocations: mergeInvokeHandlers(
+			sessionReadInvocationsOf(assembly, a.opts.StorePath),
+			SessionGoalInvocations(assembly),
+			SessionP1Invocations(assembly),
+			SessionP1BInvocations(assembly),
+			SessionP2Invocations(assembly),
+			SessionP3Invocations(assembly),
+			SessionP4Invocations(assembly),
+			SessionP5Invocations(assembly),
+			SessionP6Invocations(assembly),
+		),
+		// 子进程身份（wi-m2-progress-producer）：子会话进程在 register 时带 `parent` 块，
+		// hub 才认得出"这条连接是我父会话派出来的那一个"。不带，本进程推进去的每一帧
+		// 进度都会被当成"给一个不存在的摘要"丢弃（板上 0 帧的第二个原因）。
+		// 非 subsession 的宿主不填：顶层会话没有父，凭空造一个 parent 只会污染归属链。
+		Subsession: a.subsessionIdentity(),
+		// 心跳里的 busy 快照：后台作业在跑就声明 background_jobs（D14）。
+		// 它是**兜底**而不是主路：作业的起/止走 job.started / job.finished 事件
+		// （3 秒的短作业等不到 10s 一次的心跳，wi-p4-busy-durable）。
+		BusyReasons: func() []string {
+			if assembly.Runtime != nil && assembly.Runtime.AsyncPendingFor(a.opts.SessionID) > 0 {
+				return []string{string(contracthub.BusyReasonBackgroundJobs)}
+			}
+			return nil
+		},
+		// 注册后接线作业上报口：作业起/止立刻变成板上的 busy 事实（先落盘，再推），
+		// 并把"注册前就在跑的作业"补报一遍（宿主重连时板子不会漏掉它们）。
+		AfterRegister: func(host *SessiondHost) error {
+			if err := a.wireJobReporter(host, assembly); err != nil {
+				return err
+			}
+			// 子进程进度上报点（wi-m2-progress-emit）：装配面已经注入了工具活动回调
+			// （RunSessionAssembly），这里把帧的去处（宿主上报口）接上——没有这一行，
+			// 回调产出的帧只会被丢掉并记一行"未接上报口"。
+			a.wireSubsessionProgress(host, assembly)
+			// 审批事实的上报口：与作业同一时机接线（注册后 = 管道已就绪），
+			// 但它走的是 broker 的**叠加**观察面，不占 GUI 记账的槽位。
+			return a.wireApprovalReporter(host, assembly)
+		},
+	})
+	if err != nil {
+		record.finish(err)
+		_ = a.Shutdown()
+		return err
+	}
+	a.host = host
+	if spawner != nil {
+		// 父身份（argv 的 --parent-upid）要等 register 拿到 epoch 之后才有，所以接在这里；
+		// 两个上报点（host.subsession.spawned / exited）也在同一次 attach 里接上。
+		host.attachSubsessions(spawner)
+	}
+	// 强杀路径的子侧兜底（wi-m1c-reap）：subsession 自己盯父进程，父没了就 drain 退出。
+	// 放在这里（而不是更早）：监控输出里那句"父 pid=…"与宿主回显同序；父若在这之前
+	// 就没了，子进程本来也连不上板、走的是另一条失败路。
+	if a.opts.Role == SessiondRoleSubsession {
+		stopParentWatch, _ := a.watchParentProcess()
+		defer stopParentWatch()
+	}
+	if rss, rssErr := readRSSBytes(); rssErr == nil {
+		fmt.Fprintf(a.opts.Out, "常驻 RSS：%.1fMB（装完一个 Service + 空会话）\n", float64(rss)/(1<<20))
+	} else {
+		fmt.Fprintf(a.opts.ErrOut, "[sessiond] RSS 读数失败: %v\n", rssErr)
+	}
+	serveErr := a.serveHost(host)
+	// 收口：先把终态写进本进程那条记录（done/failed + Summary/ResultJSON/Error/
+	// ExitCode/EndedAt），再释放装配——顺序不能反：`a.Shutdown()` 会关掉 store，
+	// 关掉之后就没有写者了（记录就成了永远 running 的半条证据）。
+	record.finish(serveErr)
+	// 收尾顺序：先 drained → deregister（Shutdown 内部），再释放装配。
+	if shutdownErr := a.Shutdown(); shutdownErr != nil && serveErr == nil {
+		serveErr = shutdownErr
+	}
+	if errors.Is(serveErr, ErrHostStopped) {
+		return nil
+	}
+	return serveErr
+}
+
+// subsessionPortInstallable 是"把子进程面装进执行面"的那一格（`*assemble.Runtime` 满足它）。
+//
+// 用窄接口而不是 `*assemble.Runtime`：装配开关只需要"能装上"这一个动作，
+// 为了它去构造一个完整 Runtime 才能测，等于让开关本身无法单测。
+type subsessionPortInstallable interface {
+	SetSubsessionSpawner(spawner workunit.SubsessionSpawner)
+}
+
+// subsessionPortOf 把装配产物折成那一格（Runtime 缺席 = nil = 开关会如实报"开启失败"）。
+func subsessionPortOf(assembly *SessionAssembly) subsessionPortInstallable {
+	if assembly == nil || assembly.Runtime == nil {
+		return nil
+	}
+	return assembly.Runtime
+}
+
+// subsessionProcessEnabled 判委派开关（**唯一读点**）：只有字面量 "1" 算开。
+// subsessionProcessEnabled 决定要不要把 teammate 派活交给真子进程（`sessiond --role=subsession`）。
+//
+// 默认**开**，显式关仍然生效：
+//
+//	未设 / 1 / true / on / yes  → 开
+//	0 / false / off / no        → 关（kill switch）
+//
+// 为什么默认开：阶段 1–4 已把「交活 → 子真跑 → 子写终态 → 子自行退出 → 父读回」整链
+// 端到端验过（`test/subsession_result_acceptance_test.go` 五条判据、`boot` 三条真进程用例、
+// `boot` 的预算超时用例），默认关等于把验过的东西藏着不用。
+//
+// 为什么"分级"就等于"只对 teammate"：这条委派路径的 spawn 请求本来就硬编码
+// `workunit.KindTeammate`；subagent 走 `runtime_subagent.go` 的进程内工具作业——短任务多，
+// 而起一个真 sessiond 要装配 runtime + 加载插件（实测 spawn→注册 300–700ms），成本占比过高。
+func subsessionProcessEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(subsessionProcessEnv))) {
+	case "0", "false", "off", "no":
+		return false
+	default:
+		return true
+	}
+}
+
+// subsessionLedgerOf 取父侧读结果要的那一格（`assembly.Store.WorkUnits`，会话作用域）。
+//
+// 装配产物缺席 = nil = **回读未接线**：`Wait()` 之后会如实报这一句（不静默当成功）。
+// 注意别把 typed nil 交出去（`(*storeworkunit.SessionStore)(nil)` 装进接口不等于 nil），
+// 所以先取到具体指针、判空之后再返回。
+func subsessionLedgerOf(assembly *SessionAssembly) SubsessionRecordLedger {
+	if assembly == nil || assembly.Store == nil || assembly.Store.Stores == nil {
+		return nil
+	}
+	ledger := assembly.Store.WorkUnits
+	if ledger == nil {
+		return nil
+	}
+	return ledger
+}
+
+// attachSubsessionSpawner 按环境开关装配"真进程"委派面（nil = 不委派 = 走进程内原路）。
+//
+// 开关只读一次环境，装配回显一行——"这次到底开没开"必须是一条人能看见的事实，
+// 而不是要人去翻代码或猜默认值。
+//
+// `ledger` 是父侧读结果的坐标面（阶段 4 父侧）：给了就在 `Wait()` 之后读子进程那条记录，
+// 没给就如实报"回读未接线"。两条都不许静默。
+func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable, ledger SubsessionRecordLedger) *SubsessionSpawner {
+	if !subsessionProcessEnabled() {
+		fmt.Fprintf(a.opts.Out,
+			"子进程委派：已按 %s 关闭（显式关字面量），teammate 派活走进程内原路\n", subsessionProcessEnv)
+		return nil
+	}
+	if install == nil {
+		fmt.Fprintf(a.opts.ErrOut, "子进程委派：开启失败（本进程没有装配 Runtime），仍走进程内原路\n")
+		return nil
+	}
+	spawner, err := NewSubsessionSpawner(SubsessionSpawnerOptions{
+		StorePath: a.opts.StorePath, StateDir: a.opts.StateDir, PipePath: a.opts.PipePath,
+		// 本进程自己是不是一层：来自 argv 的 --role（装配时就知道），不从环境推测。
+		// 它决定"子进程的祖先层数"要不要 +1（见 childEnv）与派生早拒（见 start）。
+		SelfIsSubsession: a.opts.Role == SessiondRoleSubsession,
+		// 父侧读结果（阶段 4 父侧）：子进程写的是同一棵树，父在 `Wait()` 之后读它。
+		WorkUnits: ledger,
+		Out:       a.opts.Out, ErrOut: a.opts.ErrOut,
+	})
+	if err != nil {
+		// 不静默降级成"进程内"：开了开关却起不了进程，"以为已委派"的人必须看得见。
+		fmt.Fprintf(a.opts.ErrOut,
+			"子进程委派：开启失败（%s=1 但 %v），仍走进程内原路\n", subsessionProcessEnv, err)
+		return nil
+	}
+	install.SetSubsessionSpawner(spawner)
+	fmt.Fprintf(a.opts.Out,
+		"子进程委派：开启（%s=1）——teammate 派活起真进程；结果回读在 Wait() 之后（%s）\n",
+		subsessionProcessEnv, subsessionReadbackFace(ledger != nil))
+	return spawner
+}
+
+// serveHost 是宿主主循环的**最后一段**：有活就把那一轮跑完（跑完即退），没活就收件。
+//
+// 两种情况说清（阶段 4「把活交给子进程」，wi-m4-delegate）：
+//   - spec 里带了 `task`（父派活时把正文写进来了）：**不再进收件循环**——子进程一进程一活，
+//     开跑就执行那一轮，跑完（记录已落盘）就返回，由 `Serve` 的收口写终态并让进程退出。
+//     旧行为（只等 host.deliver）会让子进程干等到 ctx 到期 → 父 kill → 补终态 failed，
+//     委派分支永远拿不到 `done`；
+//   - spec 里没有 task：逐字节保持旧行为（收 host.deliver 跑回合），一个字节都不变。
+//     唯一的增量是**空闲休眠**（D27）：收件循环跑着的时候挂一个休眠判据，空闲超过阈值
+//     就释放会话驻留（进程/连接/租约/在册表全不动），下一次投递自动唤醒。它不产生任何
+//     停止信号，所以这一条的结论（`host.Serve()` 何时返回）一个字节没变。
+func (a *SessiondApp) serveHost(host *SessiondHost) error {
+	task := a.wiring.Task
+	if strings.TrimSpace(task.Input) == "" {
+		stopIdleSuspend := a.startIdleSuspend(host)
+		defer stopIdleSuspend()
+		return host.Serve()
+	}
+	return a.runHandedTurn(host, task)
+}
+
+// runHandedTurn 跑 spec 带下来的那一轮，并把它的结论作为本进程主循环的结论返回。
+//
+// 三件事各自有判据：
+//  1. **复用既有回合执行器**：走 `SessiondHost.RunDeliveredTurn`＝与 `host.deliver` 同一个
+//     受理面（`TeammateTurnRunner` / 记录装饰层 / 场景标记都还在原位，装配在 Serve 里早已完成）；
+//  2. **回合号由父给**（`task.TurnID`），空则按本会话 ID 派生一个——两处各编一个就成了
+//     两条对不上的时间线；
+//  3. **返回错误 = 本进程要以非零码退出**（`Serve` 把它交给 `record.finish` 与
+//     `infra/sessiond/main.go` 的退出码映射），成功返回 nil（退出码 0）。
+func (a *SessiondApp) runHandedTurn(host *SessiondHost, task TeammateTask) error {
+	turnID := strings.TrimSpace(task.TurnID)
+	if turnID == "" {
+		turnID = strings.TrimSpace(a.opts.SessionID) + "-turn-1"
+	}
+	fmt.Fprintf(a.opts.Out,
+		"子进程开跑：turn=%s 正文=%d 字节（spec 里带的 task；跑完即退，不再等 host.deliver）\n",
+		turnID, len(task.Input))
+	started := time.Now()
+	ctx := context.Background()
+	if task.BudgetMS > 0 {
+		budget := time.Duration(task.BudgetMS) * time.Millisecond
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, budget)
+		defer cancel()
+	}
+	err := host.RunDeliveredTurn(ctx, turnID, task.Input)
+	if err != nil && task.BudgetMS > 0 && ctx.Err() == context.DeadlineExceeded {
+		// 自己计时超时：把原因写清楚再返回，父侧拿到的就是"超预算"而不是
+		// 模糊的 ctx 错误——这条终态是子自己写的，不是父补的。
+		err = fmt.Errorf("超出时间预算（%dms）：%w", task.BudgetMS, err)
+	}
+	fmt.Fprintf(a.opts.Out, "子进程回合结束：turn=%s 用时 %dms err=%v（本进程随即收口退出）\n",
+		turnID, time.Since(started).Milliseconds(), err)
+	return err
+}
+
+// subsessionReadbackFace 是"结果回读接没接上"的那一句回显（纯函数，判据可测）。
+//
+// 接上了也不吹牛：本项只把**盘上那份事实**读出来（读/补写/补终态三种处置 + 环境故障分开报），
+// 把它并进父回合结果要走 backend/engine/assemble 的委派分支——那是另一件活。
+func subsessionReadbackFace(wired bool) string {
+	if wired {
+		return "已接上会话记录存储：终态原样读 / 未收口补终态 / 没写补写最小终态；" +
+			"存储读不动按环境故障单独报（父回合结果的并入不在本件）"
+	}
+	return "未接线：本进程没有会话记录存储，子退出后读不到结果（如实报未接线，不当成功）"
+}
+
+// wireJobReporter 把作业生命周期接到宿主的**唯一上报口**（host.append → job.started /
+// job.finished），并补报注册前就在跑的作业。
+//
+// 两条纪律：
+//  1. 串行：起/止两条事实必须按发生顺序落到时间线上，所以上报走同一把锁；
+//  2. 失败不追认成功：上报失败只记一行，内存里的作业状态照旧（绝不让"上报失败"
+//     变成"作业不存在"）。补报走同一口径。
+func (a *SessiondApp) wireJobReporter(host *SessiondHost, assembly *SessionAssembly) error {
+	if host == nil || assembly == nil || assembly.Runtime == nil {
+		return nil
+	}
+	sessionID := a.opts.SessionID
+	var mu sync.Mutex
+	report := func(handle, kind, title string, running bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		var err error
+		if running {
+			err = host.ReportJobStarted(handle, kind, title)
+		} else {
+			err = host.ReportJobFinished(handle)
+		}
+		if err != nil {
+			fmt.Fprintf(a.opts.ErrOut,
+				"[sessiond] 作业生命周期上报失败（handle=%s running=%v）：%v（板子这一刻看不到它）\n",
+				handle, running, err)
+		}
+	}
+	assembly.Runtime.SetJobObserver(func(event toolreg.JobEvent) {
+		if event.SessionID != sessionID {
+			// 别的会话的作业（subagent/teammate 在自己的会话里跑）：本宿主只报自己的。
+			return
+		}
+		report(event.Handle, event.Kind, event.Title, event.Running)
+	})
+	for _, event := range assembly.Runtime.RunningJobsFor(sessionID) {
+		report(event.Handle, event.Kind, event.Title, true)
+	}
+	return nil
+}
+
+// wireSubsessionProgress 把子进程进度上报器接到宿主上报口（wi-m2-progress-emit）。
+//
+// 两件事都在这儿定：
+//  1. 日志口换成宿主的 ErrOut（装配那一刻 RunSessionAssembly 没有输出口）；
+//  2. 只给 **subsession** 接上报口。帧的 `sub_id` 必须是板子索引里那条子进程摘要的键，
+//     而顶层会话（role=session）的 session_id 不是子进程摘要——发出去每一帧都会被 hub
+//     按"找不到对应摘要"丢弃并写一行日志，那是拿别人的日志刷自己的白屏。于是显式
+//     `Disable` 并留下原因，而不是让它默默发垃圾帧。
+//
+// 不返回 error：接线本身不做 I/O，真正会上报失败的是之后的每一帧（那里逐帧记一行）。
+func (a *SessiondApp) wireSubsessionProgress(host subsessionProgressSender, assembly *SessionAssembly) {
+	if assembly == nil || assembly.Progress == nil {
+		return
+	}
+	assembly.Progress.SetOutput(a.opts.ErrOut)
+	if a.opts.Role != SessiondRoleSubsession {
+		assembly.Progress.Disable(fmt.Sprintf(
+			"本进程 role=%s（进度只由子进程上报：sub_id 必须与父宿主 spawned 报的那个键逐字相同）",
+			a.opts.Role))
+		return
+	}
+	assembly.Progress.Attach(host)
+}
+
+// Shutdown 释放装配期资源（幂等）：宿主先收尾（drained/deregister），再关装配。
+func (a *SessiondApp) Shutdown() error {
+	a.shutdownOnce.Do(func() {
+		var failures []error
+		if a.host != nil {
+			failures = append(failures, a.host.Shutdown("宿主进程退出"))
+			a.host = nil
+		}
+		if a.assembly != nil {
+			a.assembly.Close()
+			a.assembly = nil
+		}
+		a.shutdownErr = errors.Join(failures...)
+	})
+	return a.shutdownErr
+}
+
+// Health 返回本进程自检读数。
+func (a *SessiondApp) Health() Health {
+	detail := "role=" + a.opts.Role + " kind=" + a.opts.Kind
+	if !a.wiring.IsZero() {
+		detail += " role_name=" + a.wiring.RoleName + " tools=" + a.wiring.ToolsPolicy +
+			" plugins=" + strings.Join(a.wiring.Plugins, ",")
+	}
+	return NewHealth("seelex-sessiond", a.opts.Version, false,
+		"宿主主循环已接线（register/heartbeat/append/deliver）；subsession 装配面（--plugin/--spec/权限只收窄）随 wi-p2-sub",
+		detail)
+}
+
+// normalizeSessiond 填缺省值并做全部校验。错误文案一律指出"哪个参数、为什么不许"。
+func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
+	if opts.Out == nil {
+		opts.Out = os.Stdout
+	}
+	if opts.ErrOut == nil {
+		opts.ErrOut = os.Stderr
+	}
+	if opts.Version == "" {
+		return opts, errors.New("boot: sessiond 缺少 Version（应由入口传入 internal/buildinfo.Version）")
+	}
+	opts.Role = orDefault(strings.TrimSpace(opts.Role), SessiondRoleSession)
+	opts.Kind = orDefault(strings.TrimSpace(opts.Kind), SessiondKindSubagent)
+	opts.ToolsPolicy = orDefault(strings.TrimSpace(opts.ToolsPolicy), ToolsPolicyReadOnly)
+	opts.ParentUPID = strings.TrimSpace(opts.ParentUPID)
+
+	if opts.Role != SessiondRoleSession && opts.Role != SessiondRoleSubsession {
+		return opts, fmt.Errorf("--role=%q 非法：只接受 session|subsession", opts.Role)
+	}
+	if opts.Kind != SessiondKindSubagent && opts.Kind != SessiondKindTeammate {
+		return opts, fmt.Errorf("--kind=%q 非法：只接受 subagent|teammate", opts.Kind)
+	}
+	if opts.ToolsPolicy != ToolsPolicyReadOnly && opts.ToolsPolicy != ToolsPolicyReadWrite {
+		return opts, fmt.Errorf("--tools-policy=%q 非法：只接受 readonly|readwrite", opts.ToolsPolicy)
+	}
+	if opts.IdleSuspend < 0 {
+		return opts, fmt.Errorf("--idle-suspend=%s 非法：阈值不得为负（0|off = 关闭；休眠 ≠ 退出）", opts.IdleSuspend)
+	}
+	if opts.Role == SessiondRoleSubsession && opts.ParentUPID == "" {
+		return opts, errors.New("--role=subsession 必须带 --parent-upid（subsession 不许无父）")
+	}
+	if opts.Role == SessiondRoleSubsession {
+		// 嵌套闸门（不分 kind）：已经在 subsession 里的进程不许再装一个 subsession。
+		// 判据是继承来的层数，不是自称——层数由 spawn 那一刻显式写进环境（唯一累加点）。
+		// 脏值 fail-closed：读不懂/负数按 >= 1 算（失效方向朝"少起进程"），
+		// 原值原样打进错误文案，人不至于拿着一个"拒了但不知道值是什么"的结论去猜。
+		if depth := subsessionDepth(); depth >= 1 {
+			return opts, fmt.Errorf(
+				"boot: subsession 不得再嵌套（%s=%q%s；本进程已是第 %d 层）：需要更深的分工请回父会话派生",
+				subsessionDepthEnv, subsessionDepthRaw(), subsessionDepthNote(), depth+1)
+		}
+	}
+	if opts.Role == SessiondRoleSession {
+		if opts.ParentUPID != "" {
+			return opts, errors.New("--parent-upid 只用于 --role=subsession")
+		}
+		if opts.Kind == SessiondKindTeammate {
+			return opts, errors.New("--kind=teammate 只用于 --role=subsession")
+		}
+		if opts.hasSubsessionWiring() {
+			return opts, errors.New("--plugin/--system-prompt*/--spec 只用于 --role=subsession")
+		}
+	}
+	if len(opts.Plugins) > 0 && opts.Kind != SessiondKindTeammate {
+		return opts, errors.New("--plugin 只用于 --kind=teammate（subagent 继承宿主装配；插件也不得放宽权限）")
+	}
+	if opts.SystemPrompt != "" && opts.SystemPromptFile != "" {
+		return opts, errors.New("--system-prompt 与 --system-prompt-file 互斥（生产用文件，--spec 优先于两者）")
+	}
+	for _, group := range opts.PermissionGroups {
+		if err := validatePermissionGroup(group); err != nil {
+			return opts, err
+		}
+	}
+	return opts, nil
+}
+
+func (o SessiondOptions) hasSubsessionWiring() bool {
+	return len(o.Plugins) > 0 || o.SystemPromptFile != "" || o.SystemPrompt != "" ||
+		o.SpecPath != "" || len(o.PermissionGroups) > 0 || o.ModelPolicy != "" || o.RoleName != ""
+}
+
+// warn 打印那些"能用但不该在生产用"的选择（不阻断启动）。
+//
+// given 是"人显式给了哪些单参数"（填缺省值之前算出来的）：`--spec` 与单参数并存时
+// 以 spec 为准，但**不静默合并**——把被忽略的那几个名字逐个报出来，人才知道
+// 自己写的那份 flag 没生效。
+func (o SessiondOptions) warn(given []string) {
+	if o.SystemPrompt != "" {
+		fmt.Fprintln(o.ErrOut, "[sessiond] 警告：--system-prompt 内联提示词会暴露在进程列表（任务管理器/WMI 可读），仅供调试；生产请用 --system-prompt-file 或 --spec")
+	}
+	if o.SpecPath != "" && len(given) > 0 {
+		fmt.Fprintf(o.ErrOut,
+			"[sessiond] 警告：--spec=%s 与单参数（%s）同时出现，以 --spec 为准，单参数被忽略（不做静默合并）\n",
+			o.SpecPath, strings.Join(given, ", "))
+	}
+	if o.SpecPath != "" || o.SystemPromptFile != "" {
+		if !OwnerOnlyEnforced() {
+			fmt.Fprintln(o.ErrOut, "[sessiond] 提示：本平台没有 POSIX 权限位（Go 的 FileMode 是合成的），--spec / --system-prompt-file 的 0600 校验在此平台不可执行——请用目录 ACL 收紧")
+		}
+	}
+}
+
+// echo 打印一份装配回显：这是"参数确实被读懂"的证据。
+//
+// **生效面优先**：`--spec` 在时打印的是 spec 那一份（否则回显与运行事实相反——
+// 人看到 plugins=[hardware]，实际装的是 spec 里的那一个）。
+func (a *SessiondApp) echo() {
+	o := a.opts
+	plugins, tools, roleName := o.Plugins, o.ToolsPolicy, o.RoleName
+	prompt, specPath := o.promptSource(), orDash(o.SpecPath)
+	if !a.wiring.IsZero() {
+		plugins, tools, roleName = a.wiring.Plugins, a.wiring.ToolsPolicy, a.wiring.RoleName
+		if a.wiring.FromSpec {
+			prompt, specPath = "spec", orDash(o.SpecPath)
+		}
+	}
+	fmt.Fprintf(o.Out,
+		"sessiond 装配：role=%s kind=%s parent=%s tools=%s model=%s role_name=%s prompt=%s spec=%s plugins=[%s] permission_groups=[%s]\n",
+		o.Role, o.Kind, orDash(o.ParentUPID), tools, orDash(o.ModelPolicy),
+		orDash(roleName), prompt, specPath, strings.Join(plugins, ","), strings.Join(o.PermissionGroups, ","))
+}
+
+func (o SessiondOptions) promptSource() string {
+	switch {
+	case o.SpecPath != "":
+		return "spec"
+	case o.SystemPromptFile != "":
+		return "file:" + o.SystemPromptFile
+	case o.SystemPrompt != "":
+		return "inline(debug)"
+	default:
+		return "inherit"
+	}
+}
+
+// validatePermissionGroup 只认 <group>:<bits>，bits ⊆ rwx（与仓库权限模型的 rwx 一致）。
+func validatePermissionGroup(group string) error {
+	name, bits, ok := strings.Cut(strings.TrimSpace(group), ":")
+	if !ok || name == "" || bits == "" {
+		return fmt.Errorf("--permission-group=%q 非法：要求 <group>:<rwx>", group)
+	}
+	for _, b := range bits {
+		if b != 'r' && b != 'w' && b != 'x' {
+			return fmt.Errorf("--permission-group=%q 非法：权限位只接受 r/w/x，收到 %q", group, string(b))
+		}
+	}
+	return nil
+}
+
+func orDefault(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func orDash(value string) string {
+	if value == "" {
+		return "-"
+	}
+	return value
+}

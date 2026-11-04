@@ -13,6 +13,9 @@ package test
 // 空转必须出声：白名单命中为 0 或目录不存在时记日志，不让"没查到"被读成"查过了"。
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +28,11 @@ const hubServerPackage = "github.com/RedHuang-0622/seelex/application/hub/server
 // hubServerAllowedPrefixes 是传输层允许直接 import 的 seelex 包。
 var hubServerAllowedPrefixes = []string{
 	"github.com/RedHuang-0622/seelex/contract",
-	"github.com/RedHuang-0622/seelex/application/hub",
+}
+
+var hubServerAllowedExact = map[string]bool{
+	"github.com/RedHuang-0622/seelex/application/hub":  true,
+	"github.com/RedHuang-0622/seelex/internal/hubwire": true,
 }
 
 func TestHubServerStaysPureTransport(t *testing.T) {
@@ -58,10 +65,8 @@ func TestHubServerStaysPureTransport(t *testing.T) {
 			continue // 标准库与第三方：不是本门禁的靶子
 		}
 		checked++
-		allowed := false
+		allowed := hubServerAllowedExact[dep]
 		for _, prefix := range hubServerAllowedPrefixes {
-			// `application/hub` 自身与 `application/hub/units/...` 都算板侧；
-			// 但 `application/hub/server` 自引用不算违规（同包拆分时的子包依赖）。
 			if dep == prefix || strings.HasPrefix(dep, prefix+"/") {
 				allowed = true
 				break
@@ -79,6 +84,90 @@ func TestHubServerStaysPureTransport(t *testing.T) {
 			"传输层只做帧编解码 / 监听 / 写超时 / 平台 IO，判据属于 boardunit 或对应的 unit"+
 			"（board-migration-plan.md §2.2）", forbidden)
 	}
+}
+
+// TestHubServerBusinessLogicStaysOutOfTransport 钉住从 server 下沉的判据：
+// recovery 只负责 IO/路由，候选由 sessionunit 生成；append 只负责协议映射，
+// persist-then-publish 由 application/hub 的唯一实现执行。
+func TestHubServerBusinessLogicStaysOutOfTransport(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		file      string
+		function  string
+		forbidden []string
+	}{
+		{
+			file:     "application/hub/server/recover.go",
+			function: "recoverAfterTakeover",
+			forbidden: []string{
+				"contracthub.OpenTurns(",
+				"json.Marshal(",
+			},
+		},
+		{
+			file:     "application/hub/server/lru.go",
+			function: "candidates",
+			forbidden: []string{
+				"Index.Get(",
+				"residency.Reasons(",
+			},
+		},
+		{
+			file:     "application/hub/server/lru.go",
+			function: "evictLocked",
+			forbidden: []string{
+				"Index.Get(",
+				"residency.Reasons(",
+			},
+		},
+		{
+			file:     "application/hub/server/hostlink.go",
+			function: "appendHostEvents",
+			forbidden: []string{
+				"Journal.Append(",
+				"Push.Publish(",
+			},
+		},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.file, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.FromSlash(tc.file))
+			if err != nil {
+				t.Fatalf("读 %s: %v", tc.file, err)
+			}
+			text := hubServerFunctionSource(t, tc.file, raw, tc.function)
+			for _, forbidden := range tc.forbidden {
+				if strings.Contains(text, forbidden) {
+					t.Fatalf("%s:%s 仍包含业务判据 %q；应下沉到 sessionunit/application-hub",
+						tc.file, tc.function, forbidden)
+				}
+			}
+		})
+	}
+}
+
+func hubServerFunctionSource(t *testing.T, path string, raw []byte, function string) string {
+	t.Helper()
+	set := token.NewFileSet()
+	file, err := parser.ParseFile(set, filepath.FromSlash(path), raw, 0)
+	if err != nil {
+		t.Fatalf("解析 %s: %v", path, err)
+	}
+	var found *ast.FuncDecl
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if ok && fn.Name.Name == function {
+			found = fn
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("%s 找不到函数 %s，判据不能空转", path, function)
+	}
+	start := set.Position(found.Pos()).Offset
+	end := set.Position(found.End()).Offset
+	return string(raw[start:end])
 }
 
 // mustWorkingDir 只用于失败信息：让"找不到路径"能被人一眼定位。

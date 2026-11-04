@@ -90,6 +90,11 @@ type DraftStarter interface {
 
 // SessionResumer 把视图切到某个已存在会话（唯一 owner：`application/session`
 // 的 ResumeApplication）：hot / restoring / cold 三条分支的选择在 owner 里。
+//
+// 跨进程时它不能从 frontend 直接调用 sessiond：线上形状
+// `SessionLifecycle.ResumeSession` 先发 `session.resume` 给 hub，由 hub 找到或拉起
+// 所属 sessiond；sessiond 再从 store 装载历史、上下文与 Runtime。hub 只路由并分配
+// 写权 epoch，不持有恢复后的会话副本。
 type SessionResumer interface {
 	Resume(ctx context.Context, sessionID string) error
 }
@@ -129,7 +134,8 @@ type SessionMetaWriter interface {
 // 与板侧协议名对得上（读的人不必猜）：
 //
 //	port.SessionLifecycle.CreateSession   → session.create
-//	port.SessionLifecycle.ResumeSession   → session.resume
+//	port.SessionLifecycle.ResumeSession   → session.resume（frontend → hub → sessiond；
+//	                                         内容恢复发生在 sessiond/Application + store）
 //	port.SessionLifecycle.EvictSession    → session.evict
 //	port.SessionLifecycle.SetSessionPinned→ session.pin / session.unpin
 type SessionLifecycle interface {

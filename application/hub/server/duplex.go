@@ -1,7 +1,11 @@
 // Package server 的传输层辅助：把一条双工连接拆成「读侧 + 写侧」。
 package server
 
-import "io"
+import (
+	"io"
+
+	"github.com/RedHuang-0622/seelex/internal/hubwire"
+)
 
 // SplitDuplex 把一条双工连接拆成读侧与写侧，并返回需要额外关闭的句柄（可能是 nil）。
 //
@@ -10,5 +14,5 @@ import "io"
 // 踩同一块内存（`go test -race` 报在 `internal/poll.(*FD).addOffset`）。
 // 拆法只在 Windows 上真的复制句柄（见 duplex_windows.go），Unix 原样返回。
 func SplitDuplex(conn io.ReadWriteCloser) (io.Reader, io.Writer, io.Closer, error) {
-	return splitDuplex(conn)
+	return hubwire.SplitDuplex(conn)
 }

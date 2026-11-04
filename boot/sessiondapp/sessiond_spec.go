@@ -1,0 +1,186 @@
+package sessiondapp
+
+// sessiond_spec.go — `--spec` 的读取面：一个文件 = 一次 subsession 的全部装配输入（D3/D4/D21）。
+//
+// 为什么 subsession 的装配走**文件**而不是 argv（D4 的取值，不是我的偏好）：
+//   - argv 对同机进程可见（任务管理器 / WMI / `ps`）——员工提示词里往往写着"你是谁、
+//     你能碰什么"，那不是给别人看的东西；
+//   - argv 有 ~32KB 上限，而一份带正文与权限的装配很容易越过它；
+//   - 引号与编码在 Windows 上尤其容易坏（PowerShell 转发一层就可能变形）。
+//
+// 生命周期就一句话：**读完即删**（D21）。删掉之后"这次到底装了什么"的唯一事实是
+// 写进会话首个事件的 `spec_hash`——文件没了、argv 里只有路径，审计面仍然可核对。
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"runtime"
+	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	"github.com/RedHuang-0622/seelex/internal/fsretry"
+)
+
+// SpecHashPrefix 是写进会话首事件的哈希前缀（与"这是 sha256"一起构成可核对的事实）。
+const SpecHashPrefix = "sha256:"
+
+// TeammateSite 是 spec 的**场地**段（一会话一 worktree / 站点保留期，见规格 D19）。
+type TeammateSite struct {
+	// Worktree 是本员工的产地（worktree 绝对路径）；空 = 与宿主同一个产地。
+	Worktree string `json:"worktree,omitempty"`
+	// RetainDays 是产地保留天数（`limits.site.retain_days`，出厂 7）；0 = 用出厂值。
+	RetainDays int `json:"retain_days,omitempty"`
+}
+
+// TeammateExecution 是 spec 的**执行面**段：跑在哪、算谁的、能不能再派生。
+type TeammateExecution struct {
+	// Surface 是执行面口径（gui/tui/headless/hub）；只作读数，不驱动分支（D20）。
+	Surface string `json:"surface,omitempty"`
+	// SessionID 是本进程承载的会话（一会话一进程）；空 = 用 --session-id。
+	SessionID string `json:"session_id,omitempty"`
+	// ParentUPID 是父宿主身份（`--parent-upid` 的 spec 形态）。
+	ParentUPID string `json:"parent_upid,omitempty"`
+	// WorkItemID 是这一轮属于甘特图的哪个节点（派工方写下的事实）。
+	//
+	// 为什么它要随 spec 走：阶段 4 的子进程要**自己**把自己的记录写全（一文件一写者），
+	// 而 `Record.Subsession.WorkItemID` 是"这件活是谁"的编制身份——这一格只有派工方
+	// （父宿主的 `SubsessionSpawnRequest.WorkItemID`）知道。子进程从 argv 拿不到它，
+	// 从派生的 sub session id 反推（`<role>-<itemID>` 拆前缀）在角色名含 `-` 时会算错，
+	// 所以按"派工的人写下的那一份"原样搬过来。空 = 派工现场没给（非 Work Item 口径）。
+	WorkItemID string `json:"work_item_id,omitempty"`
+	// MaxSubsessions 是本员工允许派生的子会话数。**subsession 必须为 0**：
+	// 嵌套两层之后"谁在替谁干活"就没有单一归属了（D2 的显式拒绝）。
+	MaxSubsessions int `json:"max_subsessions,omitempty"`
+}
+
+// TeammateLease 是 spec 的**租约**段：写权的预期身份（读完即删之后，这段是"派工
+// 的人以为把写权交给了谁"的存档；真正的写权仍由 hub 在 register 时授予）。
+type TeammateLease struct {
+	UPID      string    `json:"upid,omitempty"`
+	Epoch     uint64    `json:"epoch,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
+}
+
+// TeammateTask 是 spec 的**任务**段：派工方把这一轮交给子进程（阶段 4「把活交出去」）。
+//
+// 为什么任务随 spec 走、而不等板推 `host.deliver`：`--spec` 已经是"派工的人写下的那一份"
+// （与 `TeammateLease` 同一个取向），一进程一活、spec 读完即删的口径正好匹配
+// "这个进程只跑这一轮"。于是**不新增协议面**：父把正文写进 spec，子进程读完就跑。
+//
+// 两格都是搬运（`workunit.SubsessionSpawnRequest.Task` / `.TaskTurnID`）：
+//   - Input 空 = 这一轮没有正文（子进程按既有口径等 `host.deliver`，旧行为逐字节不变）；
+//   - TurnID 空 = 子进程按自己的会话 ID 派生一个（不编一个会被审计面读成"另一个人"的号）。
+type TeammateTask struct {
+	// TurnID 是这一轮在子会话时间线上的回合号。
+	TurnID string `json:"turn_id,omitempty"`
+	// Input 是要子进程跑完的那一轮正文（有界：spec 是文件，不受 argv 长度限制）。
+	Input string `json:"input,omitempty"`
+	// BudgetMS 是这一轮的**时间预算**（毫秒，0 = 不限）。
+	//
+	// 为什么让子进程自己知道预算：父侧 ctx 到期只能 kill，子侧连"我超时了"
+	// 都写不进自己的记录（写收口的机会被 kill 掉了）。带上预算后子进程能
+	// 自己计时、自己写 failed + 原因、自己退非零，父拿到的是一份**有解释的**
+	// 终态，而不是"子未收口"。
+	BudgetMS int `json:"budget_ms,omitempty"`
+}
+
+// TeammateSpec 是 `--spec` 文件的完整形状：**TeamMember 形状**（内嵌，字段平铺）
+// + 场地 / 执行面 / 租约 / 任务四段。
+//
+// 内嵌而不是手抄一遍 TeamMember 的字段：手抄就是第二个"员工形状"，改一处漏一处，
+// 而 `--spec` 的存在意义正是"派工的人写下的那一份"与"运行时认定的那一份"逐字相同。
+type TeammateSpec struct {
+	dto.TeamMember
+	Site      TeammateSite      `json:"site,omitempty"`
+	Execution TeammateExecution `json:"execution,omitempty"`
+	Lease     TeammateLease     `json:"lease,omitempty"`
+	Task      TeammateTask      `json:"task,omitempty"`
+}
+
+// LoadTeammateSpec 读入一份 spec：校验 0600 → 读字节 → 算 hash → 解析 → **删文件**。
+//
+// 顺序是纪律：
+//   - 权限位**先于**读内容判：一个组/其他人可读的文件，读它之前就该拒；
+//   - 解析失败时**保留**文件（它不是"被读完的 spec"，是一份还没被接纳的草稿；它
+//     已经不在 argv 里，不构成暴露面），成功则立刻删；
+//   - 删除失败**硬失败**：spec 里可能有提示词与权限，留在盘上就是"读完没删"。
+func LoadTeammateSpec(path string) (TeammateSpec, string, error) {
+	var spec TeammateSpec
+	info, err := os.Stat(path)
+	if err != nil {
+		return spec, "", fmt.Errorf("boot: --spec 读不到（%s）: %w", path, err)
+	}
+	if info.IsDir() {
+		return spec, "", fmt.Errorf("boot: --spec=%s 是目录，要求一个 JSON 文件", path)
+	}
+	if OwnerOnlyEnforced() {
+		if problem := OwnerOnlyProblem(info.Mode().Perm()); problem != "" {
+			return spec, "", fmt.Errorf("boot: --spec=%s %s（chmod 600 后再启动）", path, problem)
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return spec, "", fmt.Errorf("boot: --spec 读取失败（%s）: %w", path, err)
+	}
+	sum := sha256.Sum256(raw)
+	hash := SpecHashPrefix + hex.EncodeToString(sum[:])
+
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	// 未声明的字段显式拒绝：拼错的 `tool_policy` 静默变空 = 按 readonly 起一个
+	// 本该能写的员工（或反过来）。这类"看起来装上了"的差别只有显式拒绝能挡住。
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&spec); err != nil {
+		return spec, hash, fmt.Errorf("boot: --spec 解析失败（%s，文件保留以便修正）: %w", path, err)
+	}
+	if err := fsretry.Remove(path); err != nil {
+		return spec, hash, fmt.Errorf("boot: --spec 读完删除失败（%s）：spec 里有提示词与权限，不许留在盘上: %w", path, err)
+	}
+	return spec, hash, nil
+}
+
+// ReadSystemPromptFile 读一份员工提示词文件并校验它是 0600（D4）。
+//
+// 与 `--spec` 的差别只有一条：提示词文件**不删**（它是宿主长期持有的资产，
+// 删掉会让重启无法复现）；校验 0600 的理由与 spec 同源——提示词不是公开信息。
+func ReadSystemPromptFile(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("boot: --system-prompt-file 读不到（%s）: %w", path, err)
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("boot: --system-prompt-file=%s 是目录，要求一个文件", path)
+	}
+	if OwnerOnlyEnforced() {
+		if problem := OwnerOnlyProblem(info.Mode().Perm()); problem != "" {
+			return "", fmt.Errorf("boot: --system-prompt-file=%s %s（chmod 600 后再启动）", path, problem)
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("boot: --system-prompt-file 读取失败（%s）: %w", path, err)
+	}
+	return string(raw), nil
+}
+
+// OwnerOnlyProblem 判一份权限位是否满足"只有属主可读写"（0600）：空串 = 通过。
+//
+// 做成**纯函数**（只看权限位，不看 GOOS）是为了让它可测——`os.FileMode` 是从
+// stat 读来的输入，判据本身与平台无关；"这个平台有没有权限位"由调用方决定要不要
+// 降级（见 OwnerOnlyEnforced）。
+func OwnerOnlyProblem(perm os.FileMode) string {
+	if perm&0o077 != 0 {
+		return fmt.Sprintf("的权限是 %04o，必须是 0600（组/其他人可读 = 提示词与权限面向全机暴露）", perm)
+	}
+	return ""
+}
+
+// OwnerOnlyEnforced 报告当前平台是否能执行 0600 判据。
+//
+// Windows 的 Go 权限位是**合成的**（普通文件恒 0666），按位判会把每台 Windows 都
+// 拒掉。那里的纪律是：不假装校验过——降级为一行明确的提示（请用目录 ACL 收紧），
+// 而不是把"没法判"读成"判过了"（也不读成"拒了"）。
+func OwnerOnlyEnforced() bool { return runtime.GOOS != "windows" }

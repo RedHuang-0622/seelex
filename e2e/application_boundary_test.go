@@ -36,6 +36,9 @@ func TestTUIImportsStayOnContractLayers(t *testing.T) {
 		// 且新增的 TestFrontendDoesNotImportDriverImplementation 挡住 driver/hubclient
 		// 与 boot——消费端口可以，拿实现不行。
 		"github.com/RedHuang-0622/seelex/driver/port",
+		// split 前端共用视图窗口缓存；它只依赖 contract/* 与 driver/port，
+		// 不持有 hub 路由、租约或业务判据。TUI 直接使用同一份 Cache。
+		"github.com/RedHuang-0622/seelex/driver/boardview",
 	}
 	forbidden := []string{
 		"github.com/RedHuang-0622/seelex/application",

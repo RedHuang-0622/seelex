@@ -31,6 +31,8 @@
 | `paths.go` | 配置、提示词、工具、数据根和运行参数路径责任链。 |
 | `plugins.go` | Plugin 根链、去重、零插件闸门、根读数与精选目录判定。 |
 | `deepseek_key.go` | 从账号档确定性地取 DeepSeek key。 |
+| `exe.go` | 返回当前平台可执行文件后缀，供 hub/sessiond 路径探测共同使用。 |
+| `sessiond_binary.go` | 解析 sessiond 二进制（显式路径 → 环境变量 → 同目录）。 |
 
 ## 核心实现
 
@@ -100,6 +102,14 @@ go test ./test/ -run 'SafeFlagDefaults|ParseFrontendMode|ParsePermissionMode|Plu
 - `func deepSeekSearchKeyFrom(path string) string` — deepSeekSearchKeyFrom 从指定账号档取 DeepSeek 密钥（测试经此注入路径）。
 - `func accountRoleOrder(roles map[string][]accountEntry) []string` — accountRoleOrder 返回角色名的确定顺序：偏好角色在前，其余按字典序。
 - `func accountIsDeepSeek(account accountEntry, defaultsDeepSeek bool) bool` — accountIsDeepSeek 报告一条账号是不是 DeepSeek。
+
+### exe.go
+
+- `func ExeSuffix() string` — ExeSuffix 返回当前平台的可执行文件后缀。
+
+### sessiond_binary.go
+
+- `func ResolveSessiondBinary(explicit string) (string, error)` — 按显式路径、环境变量、同目录顺序解析 sessiond。
 
 ### flags.go
 

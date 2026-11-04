@@ -12,6 +12,17 @@ import (
 	"github.com/RedHuang-0622/seelex/store"
 )
 
+func TestAttachUserImageRejectsBytesOverWireLimit(t *testing.T) {
+	media, _ := userImageFixture(t)
+	_, err := media.AttachUserImage(context.Background(), dto.ComposerImageRequest{
+		SessionID: "sess-a", Name: "large.png", MimeType: "image/png",
+		Data: make([]byte, dto.ComposerImageMaxBytes+1),
+	})
+	if err == nil || !strings.Contains(err.Error(), "wire 上限") {
+		t.Fatalf("oversized image error = %v", err)
+	}
+}
+
 // decodeBase64 解开缩略图载荷（读面只回裸 base64，前缀由渲染层拼）。
 func decodeBase64(t *testing.T, value string) []byte {
 	t.Helper()

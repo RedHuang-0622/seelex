@@ -307,7 +307,7 @@ func TestSubsessionProgressFromChildConnectionBindsToParentSession(t *testing.T)
 		hostRun(parentSession, 0, fixedNow.Add(-3*time.Minute))).Lease.UPID
 
 	childClient := h.dialAndHello()
-	granted := decodeResult[hostRegisterResult](t, childClient.mustRequest(contracthub.MethodHostRegister,
+	granted := decodeResult[contracthub.HostRegisterResult](t, childClient.mustRequest(contracthub.MethodHostRegister,
 		map[string]any{
 			"upid": hostRun(childSession, 0, fixedNow.Add(-time.Minute)),
 			"parent": map[string]any{

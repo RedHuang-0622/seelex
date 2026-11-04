@@ -2,7 +2,9 @@
 
 ## 生态位
 
-`tui` 是 Bubble Tea 终端前端。它通过 `AppController` 消费 Application Snapshot/Event 并提交用户动作，不直接调用 Seele Engine、Plugin Manager 或 Session Store。
+`tui` 是 Bubble Tea 终端前端。界面层通过 `AppController` 提交动作；split 形态下
+由本包的 `DriverClient` 直接消费 `driver/port` 的统一端口与 hub 推送协议，不经过
+`boot` 里的客户端适配层。TUI 不直接调用 Seele Engine、Plugin Manager 或 Session Store。
 
 主要调用方：组合根 `main.go`（`-frontend tui`，默认入口）。
 
@@ -50,6 +52,9 @@ Snapshot/Event，会话归属由 application 投递端判定，TUI 不自行判�
 | `tui.go` | `AppController`、Model、Init/Update 主循环。 |
 | `view.go` | 总体布局、conversation/input/status 渲染。 |
 | `stream.go` | Application event 到 Tea message 的桥接。 |
+| `driver_client.go` | split 形态的驱动客户端：`session.snapshot/history`、`turn.on/off`、`interaction.answer`、`execution.subagent_list` 投影到 TUI 依赖；视图缓存复用 `driver/boardview`。 |
+| `driver_events.go` | hub 推送帧到 TUI 事件通道的唯一投影：`event/gap`、回合运行态与帧日志。 |
+| `driver_deps.go` | 把组合根交来的统一端口折成 `Dependencies`；未上线的补全/档位等格显式报原因。 |
 | `dialog.go` | Interaction/account/session 等选择面板。 |
 | `plan.go` | 按 Effort 和终端宽度渲染 Plan 生命周期。 |
 | `goalteam.go` | 目标治理（Alt+G）与团队看板（Alt+T）的只读面板：投影 + 面板键 + 团队读面的异步取值。Agent Team 成员表读面已随退场删除（2026-10-12 J-1a）。 |
@@ -62,9 +67,19 @@ Snapshot/Event，会话归属由 application 投递端判定，TUI 不自行判�
 
 ## 状态流
 
-Model 初始化读取 Snapshot 并以 `SubscribeSession("")`（跟随当前视图会话）订阅 Application events，与 GUI 共用 application 投递端的会话归属判定，TUI 自身不判定事件属于哪个会话。Update 根据 event 更新本地投影；提交、取消、选择、翻页等 mutation 全部回调 AppController。View 是纯投影，不发起 IO。
+Model 初始化读取 Snapshot 并以 `SubscribeSession("")`（跟随当前视图会话）订阅事件。
+split 形态下 `DriverClient` 注册 `observer.register`、消费 hub 的 `event/gap` 帧并把它们
+投影成 TUI 事件；mono/application 路径仍消费既有事件流。Update 根据 event 更新本地投影；
+提交、取消、选择、翻页等 mutation 全部走 `Dependencies`。View 是纯投影，不发起 IO。
 
 TUI local state 只包含光标、viewport、输入框、suggestion 和布局信息；conversation/runtime 等业务事实来自 Snapshot/Event。
+
+## 依赖方向
+
+- split：`boot → tui.DriverDependencies → driver/port + driver/boardview`；`application/hub`
+  是唯一 hub，TUI 只消费端口和线上事件协议。
+- 前端本地状态只有当前视图会话、翻页窗口、帧日志与 UI 光标；这些状态不进入 hub unit。
+- `tui` 不 import `application/assembly`、`store`、`backend` 或 `boot`。
 
 待批计数承载面（2026-09-03 收口）：TUI 无会话侧栏，采用最小可用面——状态行
 右侧显示跨会话待批计数（`待批:N`），正文区顶部在有待批会话时显示提示行
@@ -339,3 +354,40 @@ go test ./tui/... -count=1
 - `func (model *Model) syncView()`
 - `func FormatInput(textareaView string) string` — FormatInput 格式化输入行。
 - `func max(first, second int) int`
+
+### driver_client.go
+
+- `func NewDriverClient(ports DriverPortSet, options DriverOptions) *DriverClient` — 装配 TUI 对统一端口的消费视图。
+- `func (h *DriverClient) FrameLog() []string` — 返回到目前为止的帧日志。
+- `func (h *DriverClient) Err() error` — 返回最近一次取数失败的原因。
+- `func (h *DriverClient) SessionID() string` — 读当前视图会话。
+- `func (h *DriverClient) Select(sessionID string)` — 切换 TUI 的视图会话。
+- `func (h *DriverClient) Snapshot(ctx context.Context) (protocol.Snapshot, error)` — 读会话最新页并投影成 TUI 快照。
+- `func (h *DriverClient) LoadMoreHistory(ctx context.Context, limit int) error` — 向前翻一页并合并接缝。
+- `func (h *DriverClient) LoadLatestHistory(ctx context.Context) error` — 回到最新一页。
+- `func (h *DriverClient) SubagentList(ctx context.Context, sessionID string) (contracthub.SubagentListResult, error)` — 读某会话的子代理摘要。
+- `func (h *DriverClient) Submit(ctx context.Context, text string) error` — 走 `turn.on` 提交输入。
+- `func (h *DriverClient) Resolve(ctx context.Context, interactionID, optionID string) error` — 走 `interaction.answer` 裁决待批项。
+- `func (h *DriverClient) CancelChat(ctx context.Context, requestID string) (bool, error)` — 走 `turn.off` 中止回合。
+
+### driver_events.go
+
+- `func (h *DriverClient) Subscribe(buffer int) event.Subscription` — 订阅全部推送。
+- `func (h *DriverClient) SubscribeSession(_ string, buffer int) (event.Subscription, error)` — 注册观察者并交回事件通道。
+- `func (h *DriverClient) pump(pushes <-chan port.Push, out chan<- event.Event)` — 把 hub 推送翻成 TUI 事件。
+- `func (h *DriverClient) eventOf(push port.Push) (event.Event, bool)` — 用共享投影把单条 `event` 帧包装成 TUI 事件。
+- `func (h *DriverClient) trackTurn(push port.Push)` — 从回合事件更新共享视图状态。
+
+### driver_deps.go
+
+- `func DriverDependencies(ports DriverPortSet, options DriverOptions) (Dependencies, *DriverClient)` — 建立驱动客户端与界面依赖表。
+- `func driverUnwiredReason(grid, owner, next string) string` — 生成未接线能力的统一原因。
+- `func (u driverUnwiredCompletion) Suggestions(context.Context, string) ([]dto.Suggestion, error)` — 报告补全端口未接线。
+- `func (u driverUnwiredSwitches) SetFullAccess(context.Context, bool) (bool, error)` — 报告档位端口未接线。
+- `func (u driverUnwiredSwitches) SetPermissionTier(context.Context, string) (string, error)` — 报告权限档位写面未接线。
+- `func (u driverUnwiredSwitches) SwitchEffort(context.Context, string) error` — 报告 effort 写面未接线。
+- `func (u driverUnwiredSwitches) SetReasoningEffort(context.Context, string) error` — 报告推理强度写面未接线。
+- `func (u driverUnwiredSwitches) SetLoopLimit(context.Context, int) error` — 报告循环上限写面未接线。
+- `func (u driverUnwiredSwitches) SetSessionReleaseWindow(context.Context, int) (int, error)` — 报告驻留窗口写面未接线。
+- `func (u driverUnwiredSwitches) SessionReleaseWindow(context.Context) int` — 返回未装配窗口读数。
+- `func (u driverUnwiredSwitches) SwitchPlugin(context.Context, string) error` — 报告插件切换写面未接线。

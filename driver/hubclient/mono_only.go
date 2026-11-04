@@ -1,6 +1,6 @@
 package hubclient
 
-// mono_only.go —— 四组"端口已声明、线上还没有方法"的面的台账（wi-m3-policy-workspace）。
+// mono_only.go —— 四组完整端口仍不能跨进程交付，但 workspace 只读子集已上线的台账。
 //
 // 为什么这份台账在客户端、而且带着类型而不是只有文字：它是**判据的一半**。
 // `test/driver_policy_workspace_mono_only_test.go` 逐行读走 `MonoOnlyFaces()`，把四组面的
@@ -12,10 +12,10 @@ package hubclient
 //
 //	| 面 | 端口声明 | 板侧 handler | 线上方法 | 本包实现 | 结论 |
 //	|---|---|---|---|---|---|
-//	| `Switches`（8 方法） | `driver/port/policy.go` | 无：`application/hub/server` 的 `methodHandlers` 里没有任何 policy 条目 | 无：`contract/hub` 的 `DriverToBoardMethods()` 里没有 `policy.*` | 未实现 | **mono 专有，待 W4** |
-//	| `RoleSettings`（12 方法） | `driver/port/policy.go` | 同上（与 `Switches` 是同一张策略表的三个视图） | 同上 | 未实现 | **mono 专有，待 W4** |
-//	| `WorkspaceCatalog`（11 方法） | `driver/port/workspace.go` | 无 workspace 条目 | 没有 `workspace.*` | 未实现 | **mono 专有，待 W4** |
-//	| `WorkspaceActions`（7 方法） | `driver/port/workspace.go` | 同上 | 同上 | 未实现 | **mono 专有，待 W4** |
+//	| `Switches`（8 方法） | `driver/port/policy.go` | `handlePolicyRead/Write` | `policy.read/write` | `SwitchActions` 实现显式会话子集 | **已上线；宽接口仍由前端绑定当前会话** |
+//	| `RoleSettings`（12 方法） | `driver/port/policy.go` | 同上 | 同上 | 实现本接口 | **已上线** |
+//	| `WorkspaceCatalog`（11 方法） | `driver/port/workspace.go` | `handleWorkspaceRead` | `workspace.read` | **只读子集经 WorkspaceReadActions 实现** | **部分上线；写面仍是 mono 专有** |
+//	| `WorkspaceActions`（7 方法） | `driver/port/workspace.go` | `handleWorkspaceRead/Write` | `workspace.read/write` | `WorkspaceWriteActions` 实现显式会话子集 | **已上线；宽接口由前端绑定当前会话** |
 //
 // 口径（C3）：**不新增协议方法**。plan §1/§3 给这两组留的线上形状是
 // `policy.{read,write}`(+`policy.changed`)、`workspace.read{op}` / `workspace.write{op}`，
@@ -48,6 +48,10 @@ type MonoOnlyFace struct {
 	// `NumMethod()` 对账，防止"接口加了方法、台账没跟"——那种漂移会让"这面要过界多少"
 	// 从 8 格悄悄变成 9 格而没人复核。
 	PortMethods int
+	// Live 是完整端口里已经由显式动作接口交付的线上方法。
+	Live []string
+	// LiveIface 是承载这些方法的窄动作接口；完整宽接口仍不实现。
+	LiveIface any
 	// Planned 是 plan 给这个面留的线上方法名。今天**未定义**：判据用例拿它们分别撞
 	// 契约（`IsKnownMethod`）、客户端（`Call` 本地拒绝）、板子（原始帧被明确拒绝），
 	// 证明"线上没有"而不是"没人试过"。
@@ -65,7 +69,8 @@ func MonoOnlyFaces() []MonoOnlyFace {
 			Owner:       "application/policy（SwitchApplication）",
 			Unit:        "policyunit",
 			PortMethods: 8,
-			Planned:     []string{"policy.read", "policy.write", "policy.changed"},
+			Live:        []string{"policy.read", "policy.write"},
+			LiveIface:   (*port.SwitchActions)(nil),
 		},
 		{
 			Iface:       (*port.RoleSettings)(nil),
@@ -73,7 +78,8 @@ func MonoOnlyFaces() []MonoOnlyFace {
 			Owner:       "application/policy（RoleApplication）",
 			Unit:        "policyunit",
 			PortMethods: 12,
-			Planned:     []string{"policy.read", "policy.write"},
+			Live:        []string{"policy.read", "policy.write"},
+			LiveIface:   (*port.RoleSettings)(nil),
 		},
 		{
 			Iface:       (*port.WorkspaceCatalog)(nil),
@@ -81,7 +87,8 @@ func MonoOnlyFaces() []MonoOnlyFace {
 			Owner:       "application/workspace（Application）",
 			Unit:        "workspaceunit",
 			PortMethods: 11,
-			Planned:     []string{"workspace.read", "workspace.write"},
+			Live:        []string{"workspace.read"},
+			LiveIface:   (*port.WorkspaceReadActions)(nil),
 		},
 		{
 			Iface:       (*port.WorkspaceActions)(nil),
@@ -89,7 +96,8 @@ func MonoOnlyFaces() []MonoOnlyFace {
 			Owner:       "application/workspace/switch（UseCase）",
 			Unit:        "workspaceunit",
 			PortMethods: 7,
-			Planned:     []string{"workspace.write", "workspace.read"},
+			Live:        []string{"workspace.read", "workspace.write"},
+			LiveIface:   (*port.WorkspaceWriteActions)(nil),
 		},
 	}
 }

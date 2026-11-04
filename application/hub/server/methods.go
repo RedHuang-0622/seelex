@@ -71,6 +71,46 @@ var methodHandlers = map[string]methodHandler{
 	// ——不自建第二份索引、不向 worker 现场问、不扫事件库（§6.3/§6.4）。
 	contracthub.MethodExecutionSubagentList: handleExecutionSubagentList,
 
+	// v9 goal pull-channel writes: board routes to the sessiond owner.
+	contracthub.MethodGoalPause:    handleGoalPause,
+	contracthub.MethodGoalContinue: handleGoalContinue,
+
+	// v10 P1 pure reads routed through host.invoke.
+	contracthub.MethodToolRecordBoard:     handleToolRecordBoard,
+	contracthub.MethodReferenceResult:     handleReferenceResult,
+	contracthub.MethodRoleSessionRead:     handleRoleSessionRead,
+	contracthub.MethodAccountList:         handleAccountList,
+	contracthub.MethodAccountSelect:       handleAccountSelect,
+	contracthub.MethodAccountBalance:      handleAccountBalance,
+	contracthub.MethodWorkspaceRead:       handleWorkspaceRead,
+	contracthub.MethodQueueReorder:        handleQueueReorder,
+	contracthub.MethodQueueRecall:         handleQueueRecall,
+	contracthub.MethodMessageEdit:         handleMessageEdit,
+	contracthub.MethodHistorySearch:       handleHistorySearch,
+	contracthub.MethodConversationView:    handleConversationView,
+	contracthub.MethodConversationChat:    handleConversationChat,
+	contracthub.MethodConversationRecover: handleConversationRecover,
+	contracthub.MethodPolicyRead:          handlePolicyRead,
+	contracthub.MethodPolicyWrite:         handlePolicyWrite,
+	contracthub.MethodWorkspaceWrite:      handleWorkspaceWrite,
+	contracthub.MethodMediaAttach:         handleMediaAttach,
+	contracthub.MethodMediaResolve:        handleMediaResolve,
+	contracthub.MethodMediaRead:           handleMediaRead,
+	contracthub.MethodWorkItemBoard:       handleWorkItemBoard,
+	contracthub.MethodWorkItemWrite:       handleWorkItemWrite,
+	contracthub.MethodScheduleList:        handleScheduleList,
+	contracthub.MethodScheduleEdit:        handleScheduleEdit,
+	contracthub.MethodAccountDetails:      handleAccountDetails,
+	contracthub.MethodAccountUpsert:       handleAccountUpsert,
+	contracthub.MethodAccountDelete:       handleAccountDelete,
+	contracthub.MethodAccountWindow:       handleAccountWindow,
+	contracthub.MethodSSHUserSpaces:       handleSSHUserSpaces,
+	contracthub.MethodSSHSet:              handleSSHSet,
+	contracthub.MethodSessionFork:         handleSessionFork,
+	contracthub.MethodSessionDelete:       handleSessionDelete,
+	contracthub.MethodSessionArchive:      handleSessionArchive,
+	contracthub.MethodSessionMeta:         handleSessionMeta,
+
 	// 驱动只读面（wi-p4-driver-read，ProtoVersion=2）：快照 / 向前翻页 / 裁决。
 	// 前两个只读会话内容端口；interaction.answer 只路由到宿主（板不解释业务）。
 	contracthub.MethodSessionSnapshot:   handleSessionSnapshot,

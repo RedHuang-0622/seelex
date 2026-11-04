@@ -32,6 +32,30 @@ func TestProbeMergePageDedupesSeam(t *testing.T) {
 	}
 }
 
+func TestEventOfPushIsTheSingleProtocolProjection(t *testing.T) {
+	push := port.Push{
+		Method:    port.PushEvent,
+		SessionID: "sess-1",
+		Seq:       9,
+		Params:    []byte(`{"payload":{"kind":"turn.started","at":"2026-11-04T10:00:00Z","payload":{"turn_id":"turn-9"}}}`),
+	}
+	event, ok := boardview.EventOfPush(push)
+	if !ok {
+		t.Fatal("合法的 event 推送没有被投影")
+	}
+	if event.Kind != "turn.started" || event.SessionID != "sess-1" || event.Seq != 9 ||
+		event.DeliverySeq != 9 || string(event.Payload) != `{"turn_id":"turn-9"}` {
+		t.Fatalf("统一事件投影形状错误：%+v payload=%s", event, event.Payload)
+	}
+	if _, ok := boardview.EventOfPush(port.Push{Method: port.PushSynced}); ok {
+		t.Fatal("传输帧 synced 被误投影成业务事件")
+	}
+	if !boardview.IsGapPush(port.Push{Method: port.PushGap}) ||
+		!boardview.IsGapPush(port.Push{Method: port.PushLocalGap}) {
+		t.Fatal("线上 gap 与本地 gap 必须走同一条重同步判据")
+	}
+}
+
 func seqs(rows []port.Row) []uint64 {
 	out := make([]uint64, 0, len(rows))
 	for _, r := range rows {

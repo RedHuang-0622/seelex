@@ -51,6 +51,47 @@ const (
 	// （docs/2026-11-09-subsession-dataflow §4.3 第 3 条）。纯读、幂等。
 	MethodExecutionSubagentList = "execution.subagent_list"
 
+	// 驱动 → 板：目标面板 pull 通道的暂停/继续写位（v9 新增）。
+	// 只写续跑位，不打断当前回合、不立即发行；真实状态由下一个快照刷新。
+	MethodGoalPause    = "goal.pause"
+	MethodGoalContinue = "goal.continue"
+
+	MethodToolRecordBoard     = "tool_record.board"
+	MethodReferenceResult     = "reference.tool_result"
+	MethodRoleSessionRead     = "role_session.read"
+	MethodAccountList         = "account.list"
+	MethodAccountSelect       = "account.select"
+	MethodAccountBalance      = "account.balance"
+	MethodWorkspaceRead       = "workspace.read"
+	MethodQueueReorder        = "queue.reorder"
+	MethodQueueRecall         = "queue.recall"
+	MethodMessageEdit         = "session.edit_and_fork"
+	MethodHistorySearch       = "history.search"
+	MethodConversationView    = "conversation.view"
+	MethodConversationChat    = "conversation.chat"
+	MethodConversationRecover = "conversation.recover"
+	MethodPolicyRead          = "policy.read"
+	MethodPolicyWrite         = "policy.write"
+	MethodPolicyChanged       = "policy.changed"
+	MethodWorkspaceWrite      = "workspace.write"
+	MethodMediaAttach         = "media.attach"
+	MethodMediaResolve        = "media.resolve"
+	MethodMediaRead           = "media.read"
+	MethodWorkItemBoard       = "work_item.board"
+	MethodWorkItemWrite       = "work_item.write"
+	MethodScheduleList        = "schedule.list"
+	MethodScheduleEdit        = "schedule.edit"
+	MethodAccountDetails      = "account.details"
+	MethodAccountUpsert       = "account.upsert"
+	MethodAccountDelete       = "account.delete"
+	MethodAccountWindow       = "account.window"
+	MethodSSHUserSpaces       = "ssh.user_spaces"
+	MethodSSHSet              = "ssh.set"
+	MethodSessionFork         = "session.fork"
+	MethodSessionDelete       = "session.delete"
+	MethodSessionArchive      = "session.archive"
+	MethodSessionMeta         = "session.meta"
+
 	// 板 → 驱动（推送面）
 	MethodEvent        = "event"
 	MethodSessionState = "session_state"
@@ -142,6 +183,42 @@ func DriverToBoardMethods() []string {
 		MethodOrphanList,
 		MethodOrphanDispose,
 		MethodExecutionSubagentList,
+		MethodGoalPause,
+		MethodGoalContinue,
+		MethodToolRecordBoard,
+		MethodReferenceResult,
+		MethodRoleSessionRead,
+		MethodAccountList,
+		MethodAccountSelect,
+		MethodAccountBalance,
+		MethodWorkspaceRead,
+		MethodQueueReorder,
+		MethodQueueRecall,
+		MethodMessageEdit,
+		MethodHistorySearch,
+		MethodConversationView,
+		MethodConversationChat,
+		MethodConversationRecover,
+		MethodPolicyRead,
+		MethodPolicyWrite,
+		MethodWorkspaceWrite,
+		MethodMediaAttach,
+		MethodMediaResolve,
+		MethodMediaRead,
+		MethodWorkItemBoard,
+		MethodWorkItemWrite,
+		MethodScheduleList,
+		MethodScheduleEdit,
+		MethodAccountDetails,
+		MethodAccountUpsert,
+		MethodAccountDelete,
+		MethodAccountWindow,
+		MethodSSHUserSpaces,
+		MethodSSHSet,
+		MethodSessionFork,
+		MethodSessionDelete,
+		MethodSessionArchive,
+		MethodSessionMeta,
 	}
 }
 
@@ -155,6 +232,7 @@ func BoardToDriverMethods() []string {
 		MethodReplay,
 		MethodSynced,
 		MethodError,
+		MethodPolicyChanged,
 	}
 }
 

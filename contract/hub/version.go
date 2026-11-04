@@ -114,4 +114,50 @@ package hub
 //
 //     升版理由：旧板子/旧宿主认不出这个名字。**只加不删**：既有方法名、帧头 `v`、
 //     `HubUPID` 四段、13 个错误码零改动。
-const ProtoVersion = 8
+//
+//   - v9：新增驱动 → 板方法 `goal.pause` / `goal.continue`。两者只写 pull 通道
+//     的续跑位，不中断当前回合，也不立即发行；执行体仍在 sessiond 的
+//     `application/goal`，板只负责路由到已注册宿主。
+//
+//     **只加不删**：既有方法、帧头、身份与 13 个错误码不变。旧板子认不出名字时
+//     只能显式回 UNKNOWN_METHOD，不能静默成功。
+//
+//   - v10：P1 纯读面批量上线：`tool_record.board`、`reference.tool_result`、
+//     `role_session.read`。三者都通过 `host.invoke` 落到 sessiond owner；
+//     板只做归属路由，不复制账号、工具台账或角色会话状态。
+//
+//   - v11：P1 续接账户读面与工作区只读面：
+//     `account.list` / `account.select` / `account.balance` 以及聚合方法
+//     `workspace.read{op}`。账户只下发非秘密投影，API key 只以
+//     `api_key_set` 布尔出现；工作区写面仍未上线，继续等待 P4 的权限档与审计。
+//     **只加不删**：既有方法、帧头、身份与 13 个错误码不变。
+//
+//   - v12：P2 conversationunit 搬迁：`queue.reorder` / `queue.recall`、
+//     `session.edit_and_fork`、`history.search` 与
+//     `conversation.{view,chat,recover}`。这些方法只把既有 application owner
+//     接成第二个调用点；队列顺序、编辑分叉原子性、检索预算与恢复状态分类
+//     仍在 sessiond。**只加不删**。
+//
+//   - v13：P3 policyunit 搬迁：`policy.read` / `policy.write` 按 op 映射既有
+//     `SwitchApplication` 与 `RoleApplication` 方法。板只转发，权限判定仍在宿主。
+//     **只加不删**。
+//
+//   - v14：P4 工作区写/媒体/工作项/定时任务搬迁：
+//     `workspace.write`、`media.{attach,resolve,read}`、
+//     `work_item.{board,write}`、`schedule.{list,edit}`。方法映射既有 owner；
+//     会话提交继续复用 `turn.on` 与媒体引用。**只加不删**。
+//
+//   - v15：P5 受限搬：账户详情/增改删/窗口与
+//     `ssh.user_spaces` / `ssh.set`。账户与 SSH 回执只含非秘密字段。
+//     **只加不删**。
+//
+//   - v16：P6 会话生命周期补齐：`session.fork/delete/archive/meta`，
+//     delete 与 evict 保持不同语义。**只加不删**。
+//
+//   - v17：`policy.changed` 板 → 驱动通知上线。写成功后推送同一会话与 op；
+//     策略真相仍在宿主，通知不携带第二份策略状态。**只加不删**。
+//
+//   - v18：`media.attach` 改为有界分块上传：`upload_id/offset/finish`，
+//     单帧 512 KiB、总图 5 MiB；sessiond 拼接后只在 finished 帧调用媒体 owner。
+//     旧的一帧整图形状不再兼容，两侧必须同版本。**只加不删**。
+const ProtoVersion = 18

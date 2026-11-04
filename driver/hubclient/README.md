@@ -1,6 +1,6 @@
 ## 生态位
 
-`hubclient` 是 [`driver/port`](../port/README.md) 在 hub 协议（JSONL over 命名管道 / 域套接字）上的实现：驱动只持有一条与板的连接，全部数据来自帧，进程内不再有引擎。调用方是装配层 `boot/tui_dial.go`（`DialTUIHub` 拨号 + 拆双工，`TUIHubPortsFromClient` 把同一个 `*Client` 按五个接口交出去），消费者是前端。
+`hubclient` 是 [`driver/port`](../port/README.md) 在 hub 协议（JSONL over 命名管道 / 域套接字）上的实现：驱动只持有一条与板的连接，全部数据来自帧，进程内不再有引擎。调用方是装配层 `boot/tui_dial.go`（`DialDriver` 拨号 + 拆双工，`DriverPortsFromClient` 把同一个 `*Client` 按端口交出去），消费者是 TUI / GUI / headless 前端。
 
 ## 职责
 
@@ -23,6 +23,7 @@
 | `client.go` | `Options` / `Link` / `Client`：握手、命令-回执配对、读循环、去重、队满丢最新 + `local.gap`、`ListSessions` / `StartTurn` / `StopTurn` / `Observe` / `Ack` / `Close` |
 | `read.go` | 只读面 `Snapshot` / `History` / `AnswerInteraction` + `CodeOf(err)` 取线上错误码 |
 | `orphan.go` | `orphan.list` / `orphan.dispose` 的客户端 |
+| `p1_reads.go` | tool/reference/role、账户读/选择与 `workspace.read` 的会话路由客户端。 |
 
 ## 核心实现
 
@@ -37,7 +38,7 @@
 ## 数据流
 
 ```text
-boot.DialTUIHub: 拨号 + 拆双工 ─> Link ─> hubclient.Dial
+boot.DialDriver: 拨号 + 拆双工 ─> Link ─> hubclient.Dial
   Dial ─> hello ─> readLoop（唯一读者：响应按 id 配对，其余当推送）─> pushes(chan port.Push)
   驱动操作 ─> call(method, params) ─> 帧 ─> 等回执(id) / 超时 / ErrClosed
 ```

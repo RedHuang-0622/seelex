@@ -30,9 +30,9 @@ func TestSupervisorDriverSideCarriesNoOrchestration(t *testing.T) {
 	t.Parallel()
 
 	const (
-		driverSide    = "boot/supervisor_ports.go"
-		transportSide = "boot/supervisor_transport.go"
-		residency     = "boot/residency.go"
+		driverSide    = "boot/supervisorapp/supervisor_ports.go"
+		transportSide = "boot/supervisorapp/supervisor_transport.go"
+		residency     = "boot/supervisorapp/residency.go"
 		actionsFile   = "infra/supervisor/actions.go"
 		shutdownWire  = "contracthub.MethodBoardShutdown"
 	)

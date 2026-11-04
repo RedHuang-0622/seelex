@@ -11,6 +11,14 @@ package dto
 // （JS 传不了裸字节），在桥面解码后就不再往下传。领域只认字节。
 
 // ComposerImageRequest 是一次「把用户附上的图片挂进会话」的请求。
+const (
+	// ComposerImageMaxBytes is the single source for one composer image's wire
+	// and storage intake limit.
+	ComposerImageMaxBytes = 5 << 20
+	// ComposerImageChunkBytes bounds one hub.invoke payload chunk.
+	ComposerImageChunkBytes = 512 << 10
+)
+
 type ComposerImageRequest struct {
 	// SessionID 是收下这张图的会话。图片属于**会话**而不是视图：前端显式给，
 	// 后端不读"当前视图会话"（提交路由已经因为一次 TOCTOU 踩过同一个坑）。

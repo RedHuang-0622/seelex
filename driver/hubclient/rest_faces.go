@@ -11,7 +11,7 @@ package hubclient
 //
 //	| 面 | 端口声明 | 板侧 handler | 线上方法 | 本包实现 | 结论 |
 //	|---|---|---|---|---|---|
-//	| `Accounts`(7) | `driver/port/account.go` | 无 | 无（plan 留 `account.{list,select,upsert,delete,balance}`） | 无 | **mono 专有，待 W4**（受限搬：凭据永不出主机） |
+//	| `Accounts`(7) | `driver/port/account.go` | `account.*` | `account.{list,details,select,balance,upsert,delete,window}` | **AccountActions / AccountViewActions 实现** | 已上线 |
 //	| `Completion`(1) | `driver/port/local.go` | 无（也不该有） | 无，且**永不会有** | 无 | **永不过界**（plan §1 #5） |
 //	| `Submitter`(1) | 同上 | 同上 | 同上 | 无 | **永不过界**（plan §1 #17） |
 //	| `Prompts`(1) | 同上 | 同上 | 同上 | 无 | **永不过界**（plan §1 #20） |
@@ -19,8 +19,8 @@ package hubclient
 //	| `Subagents`(1) | `driver/port/subagent.go` | `handleExecutionSubagentList` | `execution.subagent_list`（v7 起就在） | **实现**（`subagent.go`） | **已上线** |
 //	| `SubagentInspector`(2) | `driver/port/subagent_inspect.go` | 无（也不该有） | 无，且**永不会有** | 无 | **永不过界**（本进程记录，D19） |
 //	| `Goals`(2) | `driver/port/goal.go` | 无 | 无（plan 留 `goal.{pause,continue}`） | 无 | **mono 专有，待 W4** |
-//	| `ComposerMedia`(4) | `driver/port/media.go` | 无 | 无（plan 留 `media.{attach,resolve,read}`） | 无 | **mono 专有，待 W4** |
-//	| `SessionSSH`(3) | `driver/port/ssh.go` | 无 | 无（plan 留 `ssh.{user_spaces,set}`） | 无 | **mono 专有，待 W4**（受限搬：凭据永不出主机） |
+//	| `ComposerMedia`(4) | `driver/port/media.go` | `media.*` | `media.{attach,resolve,read}` | **MediaActions 实现** | **三格已上线；MediaFilePath 永不过界** |
+//	| `SessionSSH`(3) | `driver/port/ssh.go` | `ssh.user_spaces/set` | `ssh.{user_spaces,set}` | 实现本接口 | 已上线（只含非秘密状态） |
 //
 // **十格 = 六面**：`local` 那一面在 `driver/port/local.go` 里是**四个**独立接口（Completion /
 // Submitter / Prompts / PerfReader），`subagent` 那一面是**两个**（线上读面 `Subagents` +
@@ -73,6 +73,10 @@ type RestFace struct {
 	// PortMethods 是端口的方法数。判据拿 reflect 与接口真实的 `NumMethod()` 对账：
 	// 接口加了方法而台账没跟，"这一面要过界多少"就会静默变化而没人复核。
 	PortMethods int
+	// Live is the delivered subset when the broad interface is still not
+	// wire-compatible. LiveIface is the narrow action interface that carries it.
+	Live      []string
+	LiveIface any
 	// State 见 RestFaceState。
 	State RestFaceState
 	// Grade 是 D17 台账（`test/driver_ports_grade_test.go` 的 `portLedger`）对这一格的定性：
@@ -105,9 +109,11 @@ func RestFaces() []RestFace {
 			PortMethods: 7,
 			State:       RestFaceMonoOnly,
 			Grade:       "portNextBatch",
-			Planned: []string{
-				"account.list", "account.select", "account.upsert", "account.delete", "account.balance",
+			Live: []string{
+				"account.list", "account.select", "account.balance",
+				"account.details", "account.upsert", "account.delete", "account.window",
 			},
+			LiveIface: (*port.AccountActions)(nil),
 			Debt: "受限搬：凭据永不出主机（C9），只下发 dto 的非秘密投影；三格（Details/Update/Delete）" +
 				"回执同形已是读写合一的第一处欠账，SelectAccount 无回执、SetAccountWindow 返回裸 int " +
 				"是第二、三处——W4 接线时要先定写面回执口径，否则板侧会长出三个近似方法",
@@ -192,15 +198,15 @@ func RestFaces() []RestFace {
 				"清了多少条在界面上不可见，这是本格唯一的已知欠账",
 		},
 		{
-			Iface:       (*port.Goals)(nil),
-			Name:        "Goals",
+			Iface:       (*port.GoalActions)(nil),
+			Name:        "GoalActions",
 			Area:        "goal",
 			Owner:       "application/goal（Application）",
-			Unit:        "goalunit",
+			Unit:        "goalroute",
 			PortMethods: 2,
-			State:       RestFaceMonoOnly,
-			Grade:       "portNextBatch",
-			Planned:     []string{"goal.pause", "goal.continue"},
+			State:       RestFaceOnline,
+			Grade:       "portWired",
+			Online:      []string{"goal.pause", "goal.continue"},
 			Debt: "只搬 **pull 通道**（写位 → 下一次轮边界读位）：按 ⏸ 不打断用户正在跑的回合、" +
 				"按 ⟳ 也不立即起一轮；push 通道的 PauseAndInterrupt/Resume 语义不同，不许混为一谈；" +
 				"两个方法都不返回回执，可点性靠快照里每帧的 can_pause/can_continue",
@@ -214,7 +220,8 @@ func RestFaces() []RestFace {
 			PortMethods: 4,
 			State:       RestFaceMonoOnly,
 			Grade:       "portNextBatch",
-			Planned:     []string{"media.attach", "media.resolve", "media.read"},
+			Live:        []string{"media.attach", "media.resolve", "media.read"},
+			LiveIface:   (*port.MediaActions)(nil),
 			Debt: "4 格 → 线上 3 条：`MediaFilePath` 不上线（把主机绝对路径下发到另一台设备没有意义，" +
 				"渲染层要的是 `media.read` 的字节，路径不回渲染层）；手机端是主场景，" +
 				"接线必须带大小上限与流式，不许 base64 一把梭",
@@ -226,9 +233,9 @@ func RestFaces() []RestFace {
 			Owner:       "application/session（SSHApplication）",
 			Unit:        "sshunit",
 			PortMethods: 3,
-			State:       RestFaceMonoOnly,
-			Grade:       "portNextBatch",
-			Planned:     []string{"ssh.user_spaces", "ssh.set"},
+			State:       RestFaceOnline,
+			Grade:       "portWired",
+			Online:      []string{"ssh.user_spaces", "ssh.set"},
 			Debt: "受限搬：凭证永不出主机（C9），线上只装白名单与选择结果（`protocol.SessionSSHInfo`）；" +
 				"3 格 → 线上 2 条（State 归 user_spaces 读，SetAllowed/SetEnv 归 set 写）；" +
 				"plan §1 #35 的\"方法\"列记 6 而代码是 3——以代码为准",

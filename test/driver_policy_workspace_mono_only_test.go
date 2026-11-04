@@ -175,12 +175,34 @@ func TestPolicyWorkspaceFacesAreMonoOnly(t *testing.T) {
 			}
 
 			// ② 不摆空壳：客户端没有实现这一面。真实现了却不加字段，就是"线上了但没人知道"。
-			if clientType.Implements(ifaceType) {
+			if clientType.Implements(ifaceType) && len(face.Live) == 0 {
 				t.Fatalf("*hubclient.Client 已经实现了 %s：线上实现出现了，必须同批加 "+
 					"boot.DriverPorts 字段 + 关键/边缘定性 + 改台账（这一步不许默默发生）", face.Name)
 			}
 
-			if len(face.Planned) == 0 {
+			if len(face.Live) > 0 {
+				if face.LiveIface == nil {
+					t.Fatalf("%s 有已上线子集但没有 LiveIface：无法证明窄动作接口真的由客户端实现", face.Name)
+				}
+				liveType := reflect.TypeOf(face.LiveIface).Elem()
+				if !clientType.Implements(liveType) {
+					t.Fatalf("*hubclient.Client 没有实现 %s 的已上线子集 %s", face.Name, liveType.Name())
+				}
+				for _, method := range face.Live {
+					if !contracthub.IsKnownMethod(method) {
+						t.Fatalf("%s 的已上线方法 %q 不在契约里", face.Name, method)
+					}
+					found := false
+					for _, implemented := range wire.implemented {
+						found = found || implemented == method
+					}
+					if !found {
+						t.Fatalf("%s 的已上线方法 %q 不在 hello.implemented 里", face.Name, method)
+					}
+				}
+			}
+
+			if len(face.Planned) == 0 && len(face.Live) == 0 {
 				t.Fatalf("%s 的台账没列计划方法名：下文那句「线上没有」就无从证起", face.Name)
 			}
 
@@ -218,8 +240,8 @@ func TestPolicyWorkspaceFacesAreMonoOnly(t *testing.T) {
 				}
 			}
 
-			t.Logf("%s：端口在（%d 方法，owner=%s，unit=%s），板上无 handler，线上无方法 → mono 专有、待 W4",
-				face.Name, face.PortMethods, face.Owner, face.Unit)
+			t.Logf("%s：宽端口（%d 方法，owner=%s，unit=%s）仍未整体过界；已上线=%v，缺=%v",
+				face.Name, face.PortMethods, face.Owner, face.Unit, face.Live, face.Planned)
 		})
 	}
 

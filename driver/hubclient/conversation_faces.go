@@ -8,10 +8,10 @@ package hubclient
 //	| 面 | 端口声明 | 板侧 handler | 线上方法 | 本包实现 | 结论 |
 //	|---|---|---|---|---|---|
 //	| `History`(2) | `driver/port/conversation.go` | `handleSessionHistory` | `session.history`（v2） | 由 `port.Reads` 承担（本包实现 `Reads`，**不**实现 `port.History`） | 数据面**已上线**，端口本形（视图会话）不过界 |
-//	| `MessageEdit`(1) | 同上 | 无 | 无（plan 留 `session.edit_and_fork`） | 无 | mono 专有，待 W4 |
-//	| `Queue`(2) | 同上 | 无 | 无（plan 留 `queue.{reorder,recall}`） | 无 | mono 专有，待 W4 |
-//	| `ConversationSessions`(3) | 同上 | 无 | 无（plan 留 `conversation.{view,chat,recover}`） | 无 | mono 专有，待 W4 |
-//	| `HistorySearch`(1) | 同上 | 无 | 无（plan 留 `history.search`） | 无 | mono 专有，待 W4 |
+//	| `MessageEdit`(1) | 同上 | `handleMessageEdit` | `session.edit_and_fork` | 实现本接口 | 已上线 |
+//	| `Queue`(2) | 同上 | `handleQueueReorder/Recall` | `queue.{reorder,recall}` | 实现本接口 | 已上线 |
+//	| `ConversationSessions`(3) | 同上 | `handleConversation*` | `conversation.{view,chat,recover}` | 实现本接口 | 已上线 |
+//	| `HistorySearch`(1) | 同上 | `handleHistorySearch` | `history.search` | 由 `HistorySearchActions` 绑定当前会话 | 已上线 |
 //
 // 第一行**不许**读成"History 搬完了"。`session.history` 的线上形状是「显式 sessionID +
 // before_seq 翻页」（`port.Reads.History`），而 `port.History` 的两条方法作用在**当前视图
@@ -86,8 +86,9 @@ func ConversationFaces() []ConversationFace {
 			Owner:       "application/conversation/edit（EditApplication）",
 			Unit:        "conversationunit",
 			PortMethods: 1,
-			State:       FaceMonoOnly,
-			Planned:     []string{"session.edit_and_fork"},
+			State:       FaceServedByCarrier,
+			Carrier:     (*port.MessageEdit)(nil),
+			Online:      []string{"session.edit_and_fork"},
 		},
 		{
 			Iface:       (*port.Queue)(nil),
@@ -95,8 +96,9 @@ func ConversationFaces() []ConversationFace {
 			Owner:       "application/conversation（QueueApplication）",
 			Unit:        "conversationunit",
 			PortMethods: 2,
-			State:       FaceMonoOnly,
-			Planned:     []string{"queue.reorder", "queue.recall"},
+			State:       FaceServedByCarrier,
+			Carrier:     (*port.Queue)(nil),
+			Online:      []string{"queue.reorder", "queue.recall"},
 		},
 		{
 			Iface:       (*port.ConversationSessions)(nil),
@@ -104,8 +106,9 @@ func ConversationFaces() []ConversationFace {
 			Owner:       "application/conversation（UnifiedApplication）",
 			Unit:        "conversationunit",
 			PortMethods: 3,
-			State:       FaceMonoOnly,
-			Planned:     []string{"conversation.view", "conversation.chat", "conversation.recover"},
+			State:       FaceServedByCarrier,
+			Carrier:     (*port.ConversationSessions)(nil),
+			Online:      []string{"conversation.view", "conversation.chat", "conversation.recover"},
 		},
 		{
 			Iface:       (*port.HistorySearch)(nil),
@@ -113,8 +116,9 @@ func ConversationFaces() []ConversationFace {
 			Owner:       "application/conversation/search（Application）",
 			Unit:        "conversationunit",
 			PortMethods: 1,
-			State:       FaceMonoOnly,
-			Planned:     []string{"history.search"},
+			State:       FaceServedByCarrier,
+			Carrier:     (*port.HistorySearchActions)(nil),
+			Online:      []string{"history.search"},
 		},
 	}
 }

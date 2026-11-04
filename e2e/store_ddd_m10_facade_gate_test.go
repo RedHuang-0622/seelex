@@ -45,15 +45,12 @@ func TestStoreDDDM10FacadeGate(t *testing.T) {
 	assertFileAbsent(t, filepath.Join(repo, "store", "tool_record.go"))
 
 	productionImports := directRootStoreImports(t, repo, false)
-	// 上限跟着 allowlist 走（只许收缩）：`wi-p6-store-root-shrink` 把
-	// `boot/sessiond_assembly.go` 的最后一个根 store 依赖换成域包，13 → 12；
-	// W4 的遗留修法又砍掉两格——`boot/hub_reads.go` 早已被删除（陈旧条目），
-	// `boot/sessiond_reads.go` 改用本包窄接口 `SessionPageReader` 后不再 import
-	// 根 store，于是 12 → 11。
+	// 上限跟着 allowlist 走（只许收缩）。T3 把根 boot 文件迁入各组合根后，
+	// 原有 allowlist 路径同步改写；T7 拆包后新增的 sessionadapter 文件同样显式入账。
 	// 这里刻意不写成 80：精确成员比对已经钉住集合，再留一个松上限就只是给
 	// "多一个文件顺手 import 根 store" 留余量。
-	if len(productionImports) > 11 {
-		t.Errorf("生产代码直接 import 根 store 的文件数 %d 超过 M10 上限 11：\n%s",
+	if len(productionImports) > 14 {
+		t.Errorf("生产代码直接 import 根 store 的文件数 %d 超过 M10 上限 14：\n%s",
 			len(productionImports), strings.Join(productionImports, "\n"))
 	}
 	allowed, declaredCount := readRootImportAllowlist(t, filepath.Join(repo, "store", "testdata", "m10_root_store_import_allowlist.json"))
@@ -75,10 +72,10 @@ func TestStoreDDDM10FacadeGate(t *testing.T) {
 	}
 
 	for _, relative := range []string{
-		"boot/app.go",
-		"boot/application.go",
-		"boot/runtime.go",
-		"internal/host/goal_coordinator.go",
+		"boot/monoapp/app.go",
+		"boot/sessiondapp/application.go",
+		"boot/sessiondapp/runtime.go",
+		"internal/host/executionadapter/goal_coordinator.go",
 	} {
 		text := readText(t, filepath.Join(repo, filepath.FromSlash(relative)))
 		for _, forbidden := range []string{

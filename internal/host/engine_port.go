@@ -16,6 +16,7 @@ import (
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	"github.com/RedHuang-0622/seelex/internal/host/messageadapter"
 	"github.com/RedHuang-0622/seelex/kernel/limit/loop"
 )
 
@@ -367,7 +368,7 @@ func (port *EnginePort) engineForSessionLocked(sessionID string) ReactorEngine {
 
 // HistoryFor 返回指定会话引擎的历史（只读拷贝）。
 func (port *EnginePort) HistoryFor(sessionID string) []contract.EngineMessage {
-	return adaptMessages(port.RawHistoryFor(sessionID))
+	return messageadapter.Adapt(port.RawHistoryFor(sessionID))
 }
 
 // RawHistoryFor 返回指定会话引擎的原始历史（只读拷贝）。
@@ -486,7 +487,7 @@ func (port *EnginePort) NodeSessionConversation(nodeID string) ([]contract.Engin
 		return nil, false
 	}
 	conversation, ok := port.nodeConversations(nodeID)
-	return adaptMessages(conversation), ok
+	return messageadapter.Adapt(conversation), ok
 }
 
 // NodeContextSnapshot 转发子代理结构化上下文查询（详情弹窗"上下文"标签；
@@ -1138,7 +1139,7 @@ func attrTelemetryInt(attributes telemetry.Attributes, key string) int {
 	}
 }
 func (port *EnginePort) History() []contract.EngineMessage {
-	return adaptMessages(port.RawHistory())
+	return messageadapter.Adapt(port.RawHistory())
 }
 
 // RawHistory 返回**活跃引擎**的原始历史（只读拷贝）。

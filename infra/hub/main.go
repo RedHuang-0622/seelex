@@ -1,6 +1,6 @@
 // seelex-hub —— Seelex 控制板（supervisor + 会话索引 + 租约）的入口。
 //
-// 这个文件只做三件事：解析参数、装配（boot/hub.go）、跑起来。任何「如果 X 则 Y」
+// 这个文件只做三件事：解析参数、装配（boot/hubapp）、跑起来。任何「如果 X 则 Y」
 // 的业务判定都不许出现在 infra/ 下——那属于 application（见
 // docs/arch/infra-binaries-and-entries.md §2 铁律 2）。文件上限 200 行，超了就是
 // 业务在往里长，必须打回。
@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/RedHuang-0622/seelex/boot"
+	"github.com/RedHuang-0622/seelex/boot/hubapp"
 	"github.com/RedHuang-0622/seelex/internal/buildinfo"
 )
 
@@ -39,7 +39,7 @@ func main() {
 	fs.SetOutput(os.Stderr)
 	showVersion := fs.Bool("version", false, "打印 Version 与 ProtoVersion 后退出")
 	showHealth := fs.Bool("health", false, "打印本进程自检 JSON 后退出（不抢锁、不写 endpoint）")
-	stateDir := fs.String("state-dir", "", "hub 状态目录（endpoint 与锁文件）；缺省见 boot.DefaultHubStateDir")
+	stateDir := fs.String("state-dir", "", "hub 状态目录（endpoint 与锁文件）；缺省见 hubapp.DefaultHubStateDir")
 	pipePath := fs.String("pipe-path", "", "覆盖默认管道路径（测试/多安装联调用）")
 	storePath := fs.String("store-path", "", "数据根里的会话目录（与主程序 -store 同口径）；给定后 hub 才仲裁写权租约")
 	debugEndpoint := fs.String("debug-endpoint", "", "debug 监听地址（只环回，如 127.0.0.1:0）；缺省不开 debug 面")
@@ -54,7 +54,7 @@ func main() {
 		os.Exit(exitUsage)
 	}
 
-	opts := boot.HubOptions{
+	opts := hubapp.HubOptions{
 		Version:         buildinfo.Version,
 		Out:             os.Stdout,
 		StateDir:        *stateDir,
@@ -66,12 +66,12 @@ func main() {
 
 	switch {
 	case *showVersion:
-		if err := boot.WriteVersion(os.Stdout, buildinfo.Version); err != nil {
+		if err := hubapp.WriteVersion(os.Stdout, buildinfo.Version); err != nil {
 			os.Exit(1)
 		}
 		return
 	case *showHealth:
-		health, err := boot.HubSelfCheck(opts)
+		health, err := hubapp.HubSelfCheck(opts)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "seelex-hub: health: %v\n", err)
 			os.Exit(exitUsage)
@@ -90,15 +90,15 @@ func main() {
 	// 取不到 sessiond（同目录没有、也没有 SEELEX_SESSIOND_BIN）时它返回 nil 并打一行
 	// 说明，板子退回"只能接手有人工宿主的会话"，与未装配时行为一致。
 	// 位置必须在 --version / --health 之后：那两条是纯打印，多一行就不是约定的两行。
-	opts.Launcher = boot.HubHostLauncher(opts)
+	opts.Launcher = hubapp.HubHostLauncher(opts)
 
-	app, err := boot.RunHub(opts)
+	app, err := hubapp.RunHub(opts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "seelex-hub: %v\n", err)
 		switch {
-		case errors.Is(err, boot.ErrHubAlreadyRunning):
+		case errors.Is(err, hubapp.ErrHubAlreadyRunning):
 			os.Exit(exitContended)
-		case errors.Is(err, boot.ErrRuntimeNotWired):
+		case errors.Is(err, hubapp.ErrRuntimeNotWired):
 			os.Exit(exitNotWired)
 		}
 		os.Exit(exitUsage)
@@ -111,7 +111,7 @@ func main() {
 
 	if err := app.Serve(); err != nil {
 		fmt.Fprintf(os.Stderr, "seelex-hub: %v\n", err)
-		if errors.Is(err, boot.ErrRuntimeNotWired) {
+		if errors.Is(err, hubapp.ErrRuntimeNotWired) {
 			os.Exit(exitNotWired)
 		}
 		os.Exit(1)

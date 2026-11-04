@@ -1,0 +1,229 @@
+package sessiondapp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/RedHuang-0622/seelex/application"
+	"github.com/RedHuang-0622/seelex/application/assembly"
+	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
+	"github.com/RedHuang-0622/seelex/backend/engine/skill"
+	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/host"
+	"github.com/RedHuang-0622/seelex/internal/startup"
+	"github.com/RedHuang-0622/seelex/kernel/event"
+	"github.com/RedHuang-0622/seelex/kernel/limit"
+	promptassets "github.com/RedHuang-0622/seelex/kernel/prompt/assets"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
+)
+
+// 本文件是"一个会话宿主"的真装配（wi-p2-host）：与 `boot.Run` 同一数据根、
+// 同一套依赖（InitApplication 的 12 项），只是不做前端。
+//
+// 为什么单独一份而不用 boot.Run：`boot.Run` 会起前端（TUI/GUI），而宿主进程
+// **没有窗口**（判据 1 就是"无窗口下跑完一个回合"）。装配顺序与 boot.Run 一致：
+// runtime → skills → plugins → store → events/approval → engine → application。
+
+// SessionAssembly 是一次宿主装配的产物：宿主要的东西 + 关机材料。
+type SessionAssembly struct {
+	Application *application.Service
+	Engine      *host.EnginePort
+	Store       *Store
+	Runtime     *assemble.Runtime
+	// Plugins / Skills 是**装配面的两个读面**（subsession 装 teammate 要用）：
+	// 插件清单要按"本进程定义过"校验（未知名显式拒绝），技能目录要按装配集合
+	// 渲染进提示词。它们本来就在本函数里建出来，只是此前没挂在产物上。
+	Plugins *plugin.Manager
+	Skills  *skill.Registry
+	// Approval 是本会话的审批 broker（**同一个实例**也挂在 Application 上，
+	// 由 GUI 记账占着主观察槽位）。宿主上报口用它 AddObserver 追加自己的
+	// 观察面（wi-p5-approval-truth）：审批事实必须同时进 GUI 记账与 hub 记账。
+	Approval *limitapproval.ApprovalBroker
+	// Progress 是本进程的子进程进度上报器（wi-m2-progress-emit）：工具活动 →
+	// `host.subsession.progress`。**装配时就建、就注入**（见 RunSessionAssembly 里那一行），
+	// 上报口等宿主 register 之后再接（那一刻还没有连接，接早了只能接个空）。
+	Progress   *SubsessionProgressReporter
+	closeStack []func()
+}
+
+// Close 按装配逆序释放（后装的先关）。
+func (a *SessionAssembly) Close() {
+	for i := len(a.closeStack) - 1; i >= 0; i-- {
+		a.closeStack[i]()
+	}
+	a.closeStack = nil
+}
+
+// EngineTurnRunner 把 EnginePort 包成宿主的 TurnRunner。
+//
+// 事件面只上报**增量**：回合起止由宿主统一发（turn.started / terminal），
+// 这样即使 TurnRunner 中途返回，时间线也不会缺"开始"或"结束"。
+type EngineTurnRunner struct {
+	Engine *host.EnginePort
+	// Rows 是这条引擎直路的会话行投影（应用层那条回合由 TurnStoreCommit 落行，
+	// 宿主这条路没有它，所以必须在这里接上——见 sessiond_rows.go 的说明）。
+	Rows TurnRowWriter
+}
+
+// RunTurn 跑一个回合：确保会话引擎就位 → ChatStreamFor → 增量经 emit 上行 →
+// 会话行落盘（用户这一句 + 助手这一段；失败/中断时只落用户那一行）。
+func (r *EngineTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input string, emit func(event contracthub.HostEvent)) error {
+	if r == nil || r.Engine == nil {
+		return fmt.Errorf("boot: 宿主没有 EnginePort（无法跑回合）")
+	}
+	if err := r.Engine.ActivateSession(sessionID); err != nil {
+		return fmt.Errorf("boot: 激活会话 %q 失败: %w", sessionID, err)
+	}
+	onChunk := func(chunk string) {
+		if chunk == "" {
+			return
+		}
+		payload, err := json.Marshal(map[string]any{"turn_id": turnID, "delta": chunk})
+		if err != nil {
+			return
+		}
+		emit(contracthub.HostEvent{Kind: contracthub.HostEventItemDelta, Payload: payload})
+	}
+	startedAt := time.Now().UTC()
+	reply, turnErr := r.Engine.ChatStreamFor(sessionID, ctx, input, onChunk)
+	// 行落盘在回合结论之前做：先有"这一轮说过什么"，再谈"这一轮成没成"。
+	// 落行失败要显式上抛（回合将以 turn.failed 收尾），不许把它吞成"跑完了但盘上没有"。
+	if rowsErr := r.recordConversationRows(sessionID, turnID, input, reply, startedAt, turnErr); rowsErr != nil {
+		if turnErr != nil {
+			return fmt.Errorf("%w（且会话行落盘失败: %v）", turnErr, rowsErr)
+		}
+		return rowsErr
+	}
+	if turnErr != nil {
+		return turnErr
+	}
+	return nil
+}
+
+// recordConversationRows 把这一轮投影成会话行（幂等：turn_id 是提交凭据）。
+func (r *EngineTurnRunner) recordConversationRows(
+	sessionID, turnID, input, reply string, startedAt time.Time, turnErr error,
+) error {
+	if r.Rows == nil {
+		return nil
+	}
+	err := r.Rows.AppendTurn(
+		sessionID, turnID, input, reply,
+		turnErr == nil && strings.TrimSpace(reply) != "",
+		startedAt, time.Now().UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("boot: 宿主回合的会话行落盘失败（会话 %q 回合 %q）: %w", sessionID, turnID, err)
+	}
+	return nil
+}
+
+// sessionHostRuntimeLimits 返回会话宿主生效的 runtime 块：**强制**打开
+// allow_multi_process（D11）。
+//
+// 为什么是"强制"而不是"读配置"：会话宿主天生就与 hub 共用一个数据根（一会话一
+// 进程），关掉这个键的唯一后果是宿主自己被数据根锁挡在门外——那不是更安全，是
+// 跑不起来。同会话双写的防护不在这里，而在 lease + epoch（D12）。
+// 两个 LRU 键（max_live_hosts / max_idle_minutes）原样带过来：它们是 hub 的决策
+// 参数，宿主只是不覆盖配置。
+func sessionHostRuntimeLimits(base limit.RuntimeLimits) limit.RuntimeLimits {
+	base.AllowMultiProcess = true
+	return base
+}
+
+// RunSessionAssembly 装配一个会话宿主的全部依赖（与主程序同一数据根）。
+//
+// storePath 是**数据根下的 sessions 目录**（`-store` 解析后的值，与 boot.Run 同口径）。
+// sessionID 是本进程承载的会话：写权边界（D11）由它定——宿主只写自己那个会话，
+// 跨会话破坏性操作（删/淘汰/退役/保留策略）一律交给 hub（见 store/writescope.go）。
+func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
+	if _, err := os.Stat(filepath.Dir(storePath)); err != nil {
+		return nil, fmt.Errorf("boot: 会话数据根不可用: %w", err)
+	}
+	out := &SessionAssembly{}
+	fail := func(err error) (*SessionAssembly, error) {
+		out.Close()
+		return nil, err
+	}
+	// 提示词资产目录：责任链与主程序同一处（先定目录，再让 promptassets 解析）。
+	promptassets.SetDir(startup.ResolvePromptDir())
+	runtime, err := initRuntime(storePath)
+	if err != nil {
+		return fail(err)
+	}
+	out.Runtime = runtime
+	out.closeStack = append(out.closeStack, runtime.Shutdown)
+	// 子进程进度上报点（wi-m2-progress-emit）：**装配面就把工具活动回调接上**。
+	//
+	// 这里是那条确证空洞的落点：全仓此前只有 `boot/app.go:434` 一处注入
+	// `SubagentToolCallback`，而隔离出来的子进程走的是本函数——它一处也没有注入，
+	// 于是子进程"没有任何工具活动来源"，`host.subsession.progress` 无话可报。
+	// 只调用既有接口（`Runtime.SetSubagentToolCallback` → `subagent.ToolEventState.SetCallback`），
+	// backend 一行不改；帧的形状与上限全在 subsession_progress.go。
+	out.Progress = NewSubsessionProgressReporter(sessionID, nil)
+	attachSubagentToolProgress(runtime, out.Progress)
+	// 强制打开多进程开关（D11）：档 B 的前提就是"每会话一进程共写同一数据根"，
+	// 一致性由 per-session lease + epoch 补上（D12），不靠数据根文件锁。
+	// 关着它的话，hub 先起就会把宿主锁在门外——那不是"更安全"，是"跑不起来"。
+	runtimeLimits.Runtime = sessionHostRuntimeLimits(runtimeLimits.Runtime)
+	runtime.RegisterBuiltins()
+	skillRegistry := InitSkillSystem()
+	pluginManager, _, err := InitPluginSystem(runtime, skillRegistry, "")
+	if err != nil {
+		return fail(err)
+	}
+	st, err := InitStoreScoped(storePath, storesession.SessionScope(sessionID))
+	if err != nil {
+		return fail(err)
+	}
+	out.Store = st
+	out.Plugins = pluginManager
+	out.Skills = skillRegistry
+	out.closeStack = append(out.closeStack, func() { _ = st.Close() })
+	runtime.AttachHistoryRouter(st.Router)
+	runtime.AttachMediaStore(st.Media)
+	runtime.AttachSubSessionStore(st.WorkUnits)
+	events := event.NewEventHub()
+	approval := limitapproval.NewApprovalBroker(events)
+	// 起始档位停在 manual：宿主进程不替人做权限决定（自动档要等 HITL 的 checkpoint）。
+	if err := SetupPermissionGate(runtime, approval, dto.PermissionTierManual); err != nil {
+		return fail(fmt.Errorf("boot: 权限门装配失败: %w", err))
+	}
+	toolHooks := assembly.NewToolHookBridge()
+	engine := host.NewEnginePort(nil, func(sessionID string) host.ReactorEngine {
+		fresh, createErr := InitEngine(runtime, toolHooks, sessionID)
+		if createErr != nil {
+			return nil
+		}
+		return fresh
+	}, runtime.Tracer())
+	RegisterProductTools(runtime, pluginManager, engine, approval, skillRegistry)
+	if err := ActivateDefaultPlugin(pluginManager, nil); err != nil {
+		return fail(err)
+	}
+	sessionManager := InitSessionManager(st.Router, engine)
+	workspaces, err := InitWorkspaceRepo(storePath)
+	if err != nil {
+		return fail(err)
+	}
+	app, err := InitApplication(engine, runtime, pluginManager, sessionManager, skillRegistry,
+		workspaces, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, storePath)
+	if err != nil {
+		return fail(err)
+	}
+	out.Application = app
+	out.Engine = engine
+	// 审批 broker 挂在装配产物上：宿主上报口（wireApprovalReporter）要用它
+	// 追加一个**叠加**观察面（GUI 记账占着主槽位）。这里只是把既有的那一个
+	// 引用交出去，不重建、不换实现。
+	out.Approval = approval
+	return out, nil
+}

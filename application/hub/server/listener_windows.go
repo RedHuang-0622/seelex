@@ -3,7 +3,6 @@
 package server
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -320,34 +319,3 @@ func createPipeInstance(path string) (windows.Handle, error) {
 		windows.PIPE_UNLIMITED_INSTANCES,
 		pipeBufferBytes, pipeBufferBytes, 0, nil)
 }
-
-func dialPipe(ctx context.Context, path string, timeout time.Duration) (io.ReadWriteCloser, error) {
-	deadline := time.Now().Add(timeout)
-	for {
-		name, err := windows.UTF16PtrFromString(path)
-		if err != nil {
-			return nil, fmt.Errorf("hub/server: dial %q: %w", path, err)
-		}
-		// 客户端也用 FILE_FLAG_OVERLAPPED：否则它自己那侧的阻塞读同样不可取消，
-		// 驱动退出时会卡在 ReadFile 上（与 hub 侧同一个坑）。
-		handle, err := windows.CreateFile(name,
-			windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil,
-			windows.OPEN_EXISTING, windows.FILE_FLAG_OVERLAPPED, 0)
-		if err == nil {
-			return os.NewFile(uintptr(handle), path), nil
-		}
-		if !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) && !errors.Is(err, windows.ERROR_PIPE_BUSY) {
-			return nil, fmt.Errorf("hub/server: dial %q: %w", path, err)
-		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("hub/server: dial %q 超时 %s: %w", path, timeout, err)
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-}
-
-func defaultPipePath() string { return `\\.\pipe\seelex-hub` }

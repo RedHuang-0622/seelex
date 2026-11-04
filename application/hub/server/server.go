@@ -21,8 +21,6 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
-	"github.com/RedHuang-0622/seelex/application/hub/units/boardunit"
-	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -111,6 +109,14 @@ type Options struct {
 	// METHOD_NOT_IMPLEMENTED，绝不"只改内存状态、不入账"——处置没入账等于没处置
 	// （重启即复活，而人会以为自己处理过了）。
 	OrphanLedger apphub.OrphanLedger
+	// SessionResidency is the board-side busy/residency unit, injected by the
+	// composition root.
+	SessionResidency apphub.SessionResidency
+	// BoardPresence is the observability projection unit, injected by the
+	// composition root.
+	BoardPresence apphub.BoardPresence
+	// SubagentProjection is the idempotent board projection for subagent rows.
+	SubagentProjection apphub.SubagentProjection
 	// BuildID 是本板二进制的构建标识（P3：`<产物名>@<version>+proto<N>`）。
 	// 它只用于握手回执与兼容矩阵校验，不参与任何判定。
 	BuildID string
@@ -161,7 +167,7 @@ type Server struct {
 	// 搬走之前这里是 `presenceMu + hostPresence + frontends` 三格，混在本结构里。
 	// 搬走的理由见 board-migration-plan.md §2.2：登记表是板侧聚合事实，传输层只该
 	// 剩帧、监听、写超时与平台 IO。`server/presence.go` 只留零判据的转发名字。
-	presence boardunit.Presence
+	presence apphub.BoardPresence
 
 	// shutdownMu 保护板级收工的状态（P2）：是否已在收尾、清零信号、兜底强杀记录。
 	// 它们只决定"要不要再发一遍 drain"与"板该不该自己退出"，不参与写权判定。
@@ -191,7 +197,7 @@ type Server struct {
 	// 它的状态、锁与判据全在那个 unit 里，这里只持有句柄——搬走之前这三格是
 	// `busyMu + busy/busyDurable/busyRestore`，混在本结构里。搬走的理由见
 	// board-migration-plan.md §2.2：驻留判定是领域，传输层只该剩帧、监听、写超时。
-	residency *sessionunit.Residency
+	residency apphub.SessionResidency
 
 	// evictMu 串行化"判定 + 淘汰 + 唤醒记录"。它保证同一时刻只有一个 sweep
 	// 在选受害者（两个请求同时选同一个会话会得到两次 drain）。
@@ -234,6 +240,15 @@ func New(opts Options) (*Server, error) {
 	if opts.Listener == nil {
 		return nil, ErrNilListener
 	}
+	if opts.SessionResidency == nil {
+		return nil, errors.New("hub/server: SessionResidency 为空")
+	}
+	if opts.BoardPresence == nil {
+		return nil, errors.New("hub/server: BoardPresence 为空")
+	}
+	if opts.SubagentProjection == nil {
+		return nil, errors.New("hub/server: SubagentProjection 为空")
+	}
 	if err := opts.Hub.Validate(); err != nil {
 		return nil, fmt.Errorf("hub/server: hub 身份非法: %w", err)
 	}
@@ -266,14 +281,8 @@ func New(opts Options) (*Server, error) {
 			sweepCancel: sweepCancel,
 		},
 	}
-	// 驻留事实的持有者（sessionunit）：装配进去的端口就是本板的端口，不另开一份。
-	s.residency = sessionunit.New(sessionunit.Options{
-		Index:   s.opts.Index,
-		Journal: s.opts.Journal,
-		Push:    s.opts.Push,
-		Now:     s.opts.Now,
-		Logf:    s.logf,
-	})
+	s.residency = opts.SessionResidency
+	s.presence = opts.BoardPresence
 	// 板级收工的清零信号（P2）：`--exit-when-drained` 等它，awaitDrained 宣布它。
 	// 只有真正走过一次 board.shutdown 才会被关闭——空板子常驻是正常态。
 	s.drainedAll = make(chan struct{})
@@ -428,8 +437,8 @@ func hostConnState(conn *connState) *connState { return conn }
 func (s *Server) serveConn(conn io.ReadWriteCloser) {
 	defer conn.Close()
 	// 读写分用两份句柄：推送循环与回执会在两条协程上写同一侧，
-	// Windows 上"同一 poll.FD 上并发读+写"是数据竞争（见 duplex_windows.go）。
-	readSide, writeSide, writeExtra, splitErr := splitDuplex(conn)
+	// Windows 上"同一 poll.FD 上并发读+写"是数据竞争（见 internal/hubwire）。
+	readSide, writeSide, writeExtra, splitErr := SplitDuplex(conn)
 	if splitErr != nil {
 		s.logf("connection: 读写句柄拆分失败（回执与推送共用同一份句柄）: %v", splitErr)
 		readSide, writeSide, writeExtra = conn, conn, nil

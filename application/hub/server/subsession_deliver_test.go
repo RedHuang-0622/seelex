@@ -112,7 +112,7 @@ func newChildSessionFixture(t *testing.T, parentSession, childSession, subID str
 	parentUPID := mustRegister(t, parentCl,
 		hostRun(parentSession, 0, now.Add(-3*time.Minute))).Lease.UPID
 	childCl := h.dialAndHello()
-	granted := decodeResult[hostRegisterResult](t, childCl.mustRequest(contracthub.MethodHostRegister,
+	granted := decodeResult[contracthub.HostRegisterResult](t, childCl.mustRequest(contracthub.MethodHostRegister,
 		map[string]any{
 			"upid": hostRun(childSession, 0, now.Add(-time.Minute)),
 			"parent": map[string]any{

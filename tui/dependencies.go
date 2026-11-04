@@ -10,8 +10,8 @@ package tui
 //
 //   - `EventReader`：三条订阅返回 `kernel/event.Subscription`（活对象，`driver/port`
 //     不许 import `kernel`）→ 等 W2 接板侧 `observer.register/ack` 通道；
-//   - `TurnStopper`：`*TUIHub` 目前只接了 `turn.off` 一格（`CancelChat`），
-//     即 `port.TurnControl` 的**窄投影**。等 W4 把板侧收口方法补齐、`TUIHub`
+//   - `TurnStopper`：`*tui.DriverClient` 目前只接了 `turn.off` 一格（`CancelChat`），
+//     即 `port.TurnControl` 的**窄投影**。等板上收口方法补齐、驱动客户端
 //     实现整个 `port.TurnControl` 之后，这里退化为别名。
 //
 // 搬家台账（105 方法）见 `docs/2026-11-09-residency-and-startup/w1-contract-census.md`。
@@ -24,7 +24,7 @@ import (
 )
 
 // SnapshotReader 是当前视图会话的快照读数（owner：session/viewstate 的快照用例；
-// 驱动形态下由 `*TUIHub` 的 `session.snapshot` 投影满足）。
+// 驱动形态下由 `*tui.DriverClient` 的 `session.snapshot` 投影满足）。
 type SnapshotReader = port.ViewSnapshot
 
 // Submitter 把一条输入提交给当前视图会话。
@@ -77,10 +77,10 @@ type EventReader interface {
 
 // TurnStopper 中止正在进行的回合——`port.TurnControl` 的**窄投影**（只 `turn.off` 一格）。
 //
-// 为什么不直接 alias `port.TurnControl`：驱动形态的实现 `*TUIHub` 只接了 `CancelChat`
+// 为什么不直接 alias `port.TurnControl`：`*tui.DriverClient` 只接了 `CancelChat`
 // 一条线上方法，另外四条（`BeginGracefulShutdown` / `AnyChatRunning` / `CancelAllChats`
-// / `WaitForIdle`）是**本进程**的视图态与收尾编排，TUIHub 没有也不该有。等 W4 补齐板侧
-// 收口方法、TUIHub 实现整个 `port.TurnControl` 时，删掉这一个声明换成别名。
+// / `WaitForIdle`）是**本进程**的视图态与收尾编排，驱动客户端没有也不该有。等板上
+// 收口方法补齐、驱动客户端实现整个 `port.TurnControl` 时，删掉这个声明换成别名。
 //
 // 形状与 `port.TurnControl.CancelChat` 逐字一致（含 D21 的 `error`）：驱动形态下
 // `turn.off` 真的会失败（板子不可达 / 回执 accepted=false），进程内形态下则是

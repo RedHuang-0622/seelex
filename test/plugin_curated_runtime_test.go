@@ -198,14 +198,14 @@ func TestPluginRootReadingIsSharedAndReachesTheUIFace(t *testing.T) {
 		t.Fatalf("first-wins 下读数只能报链首那份的来源：%q", report)
 	}
 
-	// 第二半：根读数由 boot/engine_plugins.go 生成，启动通知落点在 boot/app.go。
-	source, err := os.ReadFile(filepath.Join("boot", "app.go"))
+	// 第二半：根读数由 sessiondapp/engine_plugins.go 生成，启动通知落点在 monoapp/app.go。
+	source, err := os.ReadFile(filepath.Join("boot", "monoapp", "app.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(source)
 	if !strings.Contains(text, "pluginStartup.RootReading") {
-		t.Fatal("boot/app.go 没有消费 InitPluginSystem 的根读数（它进不了 UI 面，就只能是终端日志）")
+		t.Fatal("boot/monoapp/app.go 没有消费 InitPluginSystem 的根读数（它进不了 UI 面，就只能是终端日志）")
 	}
 	if !strings.Contains(text, `components.Session.View.AddNotice("插件: " + pluginStartup.RootReading)`) {
 		t.Fatal("根读数必须进 UI 面（通知 owner view_state.Coordinator 的 AddNotice）——只写 log.Printf 的话，GUI 里根本看不到")
@@ -213,7 +213,7 @@ func TestPluginRootReadingIsSharedAndReachesTheUIFace(t *testing.T) {
 	// 根读数只有一处生成：`startup.PluginRootReport` 的唯一调用点在
 	// internal/startup/plugins.go 的 LogPluginRoots 里，装配面拿到的就是它返回的那份字节。
 	// 装配面因此只能通过 `startup.LogPluginRoots(...)` 取读数，不能自己再拼一条。
-	pluginsSource, err := os.ReadFile(filepath.Join("boot", "engine_plugins.go"))
+	pluginsSource, err := os.ReadFile(filepath.Join("boot", "sessiondapp", "engine_plugins.go"))
 	if err != nil {
 		t.Fatal(err)
 	}

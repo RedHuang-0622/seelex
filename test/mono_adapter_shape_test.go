@@ -29,12 +29,12 @@ func TestMonoAdapterIsPureShapeForwarding(t *testing.T) {
 	repoRoot := filepath.Dir(filepath.Dir(file))
 	// 覆盖**全部** mono 形态适配器：每个 unit 一个文件，新增文件自动进门禁，
 	// 不需要有人记得来这里登记。
-	paths, globErr := filepath.Glob(filepath.Join(repoRoot, "boot", "mono_*_adapter.go"))
+	paths, globErr := filepath.Glob(filepath.Join(repoRoot, "boot", "monoapp", "mono_*_adapter.go"))
 	if globErr != nil {
 		t.Fatalf("枚举适配器文件: %v", globErr)
 	}
 	if len(paths) == 0 {
-		t.Fatal("没有找到任何 boot/mono_*_adapter.go：门禁在空转")
+		t.Fatal("没有找到任何 boot/monoapp/mono_*_adapter.go：门禁在空转")
 	}
 	for _, path := range paths {
 		checkMonoAdapterFile(t, path)

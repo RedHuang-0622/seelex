@@ -7,10 +7,10 @@ package main
 // 30 分钟被超时杀掉）。
 //
 // 边界（与 main.go 同一条铁律）：这里只有**参数解析 + 回执打印 + 退出码**。
-// 拨号、hello 握手、帧编解码全在 boot / driver/hubclient —— 入口不许自己碰线协议，
+// 拨号、hello 握手、帧编解码全在 hubapp / driver/hubclient —— 入口不许自己碰线协议，
 // 也不许绕回环去调 application/hub 的函数（那不叫 RPC）；连 `contract/hub` 都不许
 // import（判据见 test 包的 TestInfraDoesNotImportContractHub），所以「未知方法」
-// 的判定由 boot.IsUnknownDebugMethod 转一手。
+// 的判定由 hubapp.IsUnknownDebugMethod 转一手。
 //
 // 退出码（脚本可依赖）：
 //
@@ -30,7 +30,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/boot"
+	"github.com/RedHuang-0622/seelex/boot/hubapp"
 )
 
 const (
@@ -79,7 +79,7 @@ func runDebugRPC(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	method := fs.String("method", "", "契约方法名（如 board.state）")
 	params := fs.String("params", "", "参数 JSON（缺省 {}）")
-	stateDir := fs.String("state-dir", "", "hub 状态目录（与板子同口径）；缺省 boot.DefaultHubStateDir")
+	stateDir := fs.String("state-dir", "", "hub 状态目录（与板子同口径）；缺省 hubapp.DefaultHubStateDir")
 	timeout := fs.Duration("timeout", 8*time.Second, "总墙钟上限")
 	fs.Usage = func() { fmt.Fprint(stderr, debugUsageText) }
 	if err := fs.Parse(args); err != nil {
@@ -107,7 +107,7 @@ func runDebugRPC(args []string, stdout, stderr io.Writer) int {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	reply, err := boot.HubDebugRPC(ctx, boot.DebugRPCOptions{
+	reply, err := hubapp.HubDebugRPC(ctx, hubapp.DebugRPCOptions{
 		StateDir:       *stateDir,
 		Method:         methodName,
 		Params:         raw,
@@ -118,9 +118,9 @@ func runDebugRPC(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "seelex-hub debug rpc: %v\n", err)
 		switch {
-		case errors.Is(err, boot.ErrDebugEndpointOff):
+		case errors.Is(err, hubapp.ErrDebugEndpointOff):
 			return exitDebugOff
-		case boot.IsUnknownDebugMethod(err):
+		case hubapp.IsUnknownDebugMethod(err):
 			// 方法名不在契约方法表内：这条在拨号前就能判，不许表现成"连不上"。
 			fmt.Fprintf(stderr, "seelex-hub debug rpc: 未知方法 %q（契约方法表见 contract/hub 的方法表）\n", methodName)
 			return exitUsage

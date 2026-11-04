@@ -23,6 +23,7 @@ import (
 
 	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/hubwire"
 )
 
 // closePipeConnBudget 是单轮允许的关闭耗时上限。
@@ -54,19 +55,19 @@ func TestClosePipeConnDoesNotWaitForASilentPeer(t *testing.T) {
 		}()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		conn, dialErr := hubsrv.Dial(ctx, pipePath, 5*time.Second)
+		conn, dialErr := hubwire.Dial(ctx, pipePath, 5*time.Second)
 		cancel()
 		if dialErr != nil {
 			_ = listener.Close()
 			t.Fatalf("第 %d 轮：Dial(%s): %v", round, pipePath, dialErr)
 		}
-		handle := pipeHandleOf(conn)
+		handle := hubwire.PipeHandleOf(conn)
 		if handle == 0 {
 			_ = conn.Close()
 			_ = listener.Close()
 			t.Fatalf("第 %d 轮：拿不到管道句柄，判据无从证起", round)
 		}
-		readSide, _, writeExtra, splitErr := hubsrv.SplitDuplex(conn)
+		readSide, _, writeExtra, splitErr := hubwire.SplitDuplex(conn)
 		if splitErr != nil {
 			_ = conn.Close()
 			_ = listener.Close()
@@ -81,7 +82,7 @@ func TestClosePipeConnDoesNotWaitForASilentPeer(t *testing.T) {
 		if writeExtra != nil {
 			_ = writeExtra.Close()
 		}
-		closePipeConn(conn, handle, t.Logf)
+		hubwire.CloseConnection(conn, handle, t.Logf)
 		elapsed := time.Since(start)
 		_ = listener.Close()
 		if elapsed > closePipeConnBudget {

@@ -238,7 +238,7 @@ func TestSubsessionReadSurfaceInDriverForm(t *testing.T) {
 
 	// ---- 判据（里程碑原句）：TUI 在驱动形态下**显示**列表与详情 ----
 	//
-	// 数据源就是上面那条线上读面（`tui.SubagentLister` ← `boot.TUIHub` ← hubclient），
+	// 数据源就是上面那条线上读面（`tui.SubagentLister` ← `tui.DriverClient` ← hubclient），
 	// 中间没有第二种注入点：Alt+S 排的 Cmd 调的就是 `driver.SubagentList`。
 	model, _ = updateModel(t, model, tea.WindowSizeMsg{Width: 140, Height: 40})
 	model, _ = updateModel(t, model, tea.KeyMsg{Type: tea.KeyEnter}) // 空回车：收掉启动图，UI 才渲染面板
@@ -321,7 +321,7 @@ func TestSubsessionReadSurfaceInDriverForm(t *testing.T) {
 //
 // 为什么用轮询而不是固定 sleep：spawned 的上报与子进程自己的 register 会先后落进
 // 同一条摘要（后面那次是身份合并），读面是拉取式的，等的应该是**事实到达**而不是时间。
-func readSubagentsUntil(t *testing.T, driver *boot.TUIHub, sessionID string,
+func readSubagentsUntil(t *testing.T, driver *tui.DriverClient, sessionID string,
 	timeout time.Duration, accept func(contracthub.SubagentListResult) bool) contracthub.SubagentListResult {
 	t.Helper()
 	deadline := time.Now().Add(timeout)

@@ -1,8 +1,8 @@
 // seelex-sessiond 是 Seelex 会话宿主的入口：一会话一进程，--role=subsession 时
 // 复用同一二进制承载 subagent / teammate（实施规格 D2）。
 //
-// 本文件只解析参数、装配（boot/sessiond.go）、跑起来；角色语义、装配校验与
-// "插件只收窄不放宽"之类判定都在 boot/，不在 infra/。
+// 本文件只解析参数、装配（boot/sessiondapp）、跑起来；角色语义、装配校验与
+// "插件只收窄不放宽"之类判定都在 sessiondapp，不在 infra/。
 package main
 
 import (
@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/boot"
+	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"github.com/RedHuang-0622/seelex/internal/buildinfo"
 )
 
@@ -29,9 +29,9 @@ func main() {
 	showVersion := fs.Bool("version", false, "打印 Version 与 ProtoVersion 后退出")
 	showHealth := fs.Bool("health", false, "打印本进程自检 JSON 后退出（不依赖外部服务）")
 
-	role := fs.String("role", boot.SessiondRoleSession, "session|subsession（缺省 session）")
+	role := fs.String("role", sessiondapp.SessiondRoleSession, "session|subsession（缺省 session）")
 	parentUPID := fs.String("parent-upid", "", "父会话 UPID；--role=subsession 必填")
-	kind := fs.String("kind", boot.SessiondKindSubagent, "subagent|teammate（缺省 subagent）")
+	kind := fs.String("kind", sessiondapp.SessiondKindSubagent, "subagent|teammate（缺省 subagent）")
 	roleName := fs.String("role-name", "", "teammate 角色名（权限与提示词都按它落地；--spec 里有则以 spec 为准）")
 	var plugins listFlag
 	fs.Var(&plugins, "plugin", "按会话插件装配，可重复；只收窄权限，绝不放宽")
@@ -46,11 +46,11 @@ func main() {
 	// 宿主运行参数（P2）：数据根、承载的会话、板的管道与状态目录。
 	storePath := fs.String("store", "", "数据根下的 sessions 目录（与主程序 -store 同口径）；宿主必填")
 	sessionID := fs.String("session-id", "", "本进程承载的会话 ID（一会话一进程）")
-	pipePath := fs.String("pipe-path", "", "板的管道（缺省用 boot/hubsrv.DefaultPipePath）")
+	pipePath := fs.String("pipe-path", "", "板的管道（缺省用 internal/hubwire 的平台路径）")
 	stateDir := fs.String("state-dir", "", "install_id 派生根（必须与 hub 的 --state-dir 一致）")
 	// 空闲休眠（D27）：**只休眠、永不主动退出**。这里只解析时长并交给 boot，
 	// 入口不做任何生命周期判断（判据只有一处：boot/sessiond_idle.go 的 idleSuspendLoop）。
-	idleSuspend := fs.String("idle-suspend", boot.DefaultIdleSuspend.String(),
+	idleSuspend := fs.String("idle-suspend", sessiondapp.DefaultIdleSuspend.String(),
 		"空闲休眠阈值（缺省 30m；0|off 关闭）：休眠=释放会话驻留，进程/连接/租约/在册表保持")
 	startedAt := time.Now()
 
@@ -62,13 +62,13 @@ func main() {
 		os.Exit(exitUsage)
 	}
 	// 阈值解析放在 boot（唯一来源）：入口只把字符串递进去，并在解析失败时显式退出。
-	idleSuspendPolicy, idleErr := boot.ParseIdleSuspend(*idleSuspend)
+	idleSuspendPolicy, idleErr := sessiondapp.ParseIdleSuspend(*idleSuspend)
 	if idleErr != nil {
 		fmt.Fprintf(os.Stderr, "seelex-sessiond: --idle-suspend=%q: %v\n", *idleSuspend, idleErr)
 		os.Exit(exitUsage)
 	}
 
-	app, err := boot.RunSessiond(boot.SessiondOptions{
+	app, err := sessiondapp.RunSessiond(sessiondapp.SessiondOptions{
 		Version:          buildinfo.Version,
 		Role:             *role,
 		ParentUPID:       *parentUPID,
@@ -102,7 +102,7 @@ func main() {
 
 	switch {
 	case *showVersion:
-		if err := boot.WriteVersion(os.Stdout, buildinfo.Version); err != nil {
+		if err := sessiondapp.WriteVersion(os.Stdout, buildinfo.Version); err != nil {
 			os.Exit(1)
 		}
 		return
@@ -116,7 +116,7 @@ func main() {
 
 	if err := app.Serve(); err != nil {
 		fmt.Fprintf(os.Stderr, "seelex-sessiond: %v\n", err)
-		if errors.Is(err, boot.ErrRuntimeNotWired) {
+		if errors.Is(err, sessiondapp.ErrRuntimeNotWired) {
 			os.Exit(exitNotWired)
 		}
 		os.Exit(1)

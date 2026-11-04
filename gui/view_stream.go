@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/seelex/application"
+	"github.com/RedHuang-0622/seelex/driver/boardview"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -177,12 +178,14 @@ func (stream *frameViewStream) pump(ctx context.Context) {
 			if !ok {
 				return
 			}
-			switch push.Method {
-			case port.PushGap, port.PushLocalGap:
+			if boardview.IsGapPush(push) {
 				stream.emit(application.Event{
 					ProtocolVersion: application.ProtocolVersion,
 					Kind:            application.EventResyncRequired,
 				})
+				continue
+			}
+			switch push.Method {
 			case port.PushEvent:
 				if envelope, ok := eventOfPush(push); ok {
 					stream.emit(envelope)
@@ -226,17 +229,17 @@ func (stream *frameViewStream) advanceCursor(envelope application.Event) {
 // 解不出来返回 false（由调用方计入"无法解释的帧"）：`HostEvent` 已经是端口侧的
 // 唯一解码口径，这里不再补一套宽松解析。
 func eventOfPush(push port.Push) (application.Event, bool) {
-	view, ok := push.HostEvent()
+	projected, ok := boardview.EventOfPush(push)
 	if !ok {
 		return application.Event{}, false
 	}
 	return application.Event{
 		ProtocolVersion: application.ProtocolVersion,
-		Seq:             push.Seq,
-		DeliverySeq:     push.Seq,
-		SessionID:       push.SessionID,
-		Kind:            application.EventKind(view.Kind),
-		Payload:         view.Payload,
+		Seq:             projected.Seq,
+		DeliverySeq:     projected.DeliverySeq,
+		SessionID:       projected.SessionID,
+		Kind:            application.EventKind(projected.Kind),
+		Payload:         projected.Payload,
 	}, true
 }
 

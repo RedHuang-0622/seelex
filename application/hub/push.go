@@ -72,7 +72,7 @@ const (
 
 // PushKinds 返回全部推送种类（event / session_state / board_event）。
 func PushKinds() []string {
-	return []string{PushKindEvent, PushKindSessionState, PushKindBoardEvent}
+	return []string{PushKindEvent, PushKindSessionState, PushKindBoardEvent, contracthub.MethodPolicyChanged}
 }
 
 // IsPushKind 判断是否是可推送的种类。

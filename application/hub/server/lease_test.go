@@ -72,9 +72,9 @@ func registerHost(t *testing.T, c *client, upid contracthub.UPID) contracthub.Fr
 	return c.request(contracthub.MethodHostRegister, map[string]any{"upid": upid})
 }
 
-func mustRegister(t *testing.T, c *client, upid contracthub.UPID) hostRegisterResult {
+func mustRegister(t *testing.T, c *client, upid contracthub.UPID) contracthub.HostRegisterResult {
 	t.Helper()
-	return decodeResult[hostRegisterResult](t, c.mustRequest(contracthub.MethodHostRegister,
+	return decodeResult[contracthub.HostRegisterResult](t, c.mustRequest(contracthub.MethodHostRegister,
 		map[string]any{"upid": upid}))
 }
 

@@ -82,15 +82,12 @@ func TestConversationFacesThreePlaces(t *testing.T) {
 				t.Fatalf("%s 有 %d 个方法，台账记 %d：接口加了方法、台账没跟"+
 					"（「这一面要过界多少」是靠这个数字复核的）", face.Name, got, face.PortMethods)
 			}
-			// ② 不摆空壳：客户端没有实现这一面的本形。
-			if clientType.Implements(ifaceType) {
-				t.Fatalf("*hubclient.Client 已经实现了 %s：线上实现出现了，必须同批加 "+
-					"boot.DriverPorts 字段 + 关键/边缘定性 + 改台账（这一步不许默默发生）", face.Name)
-			}
-
 			// ③ 台账自己的状态要自洽：三类状态各有各的必填项。
 			switch face.State {
 			case hubclient.FaceMonoOnly:
+				if clientType.Implements(ifaceType) {
+					t.Fatalf("*hubclient.Client 已经实现了 %s：线上实现出现了，必须同批接线并改台账", face.Name)
+				}
 				if len(face.Online) != 0 || face.Carrier != nil {
 					t.Fatalf("%s 记成 mono 专有，却填了 Online/Carrier: %+v", face.Name, face)
 				}
@@ -100,6 +97,9 @@ func TestConversationFacesThreePlaces(t *testing.T) {
 			case hubclient.FaceServedByCarrier:
 				if len(face.Online) == 0 || face.Carrier == nil {
 					t.Fatalf("%s 记成「已上线」，却缺 Online 或 Carrier: %+v", face.Name, face)
+				}
+				if len(face.Planned) != 0 {
+					t.Fatalf("%s 记成「已上线」，却仍列 Planned: %+v", face.Name, face)
 				}
 			default:
 				t.Fatalf("%s 的状态 %q 不认识（台账不许留半成品状态）", face.Name, face.State)
@@ -123,12 +123,8 @@ func TestConversationFacesThreePlaces(t *testing.T) {
 				if !clientType.Implements(carrierType) {
 					t.Fatalf("%s 的承载接口 %s 客户端没有实现：数据面其实没接上", face.Name, carrierType.Name())
 				}
-				history, ok := carrierType.MethodByName("History")
-				if !ok {
-					t.Fatalf("承载接口 %s 里没有 History 方法（台账指的承载者不对）", carrierType.Name())
-				}
-				if _, implemented := clientType.MethodByName(history.Name); !implemented {
-					t.Fatalf("%s 的承载方法 %s.%s 客户端没有实现", face.Name, carrierType.Name(), history.Name)
+				if carrierType.NumMethod() == 0 {
+					t.Fatalf("承载接口 %s 没有任何方法", carrierType.Name())
 				}
 			}
 

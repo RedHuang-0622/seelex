@@ -99,6 +99,30 @@ type DriverPortSet struct {
 	Observations port.Observations
 	// Residency 是 `board.shutdown`：托盘退出的唯一真退出。
 	Residency port.Residency
+	// GoalActions is the explicit-session goal write shape.
+	GoalActions           port.GoalActions
+	ToolRecordActions     port.ToolRecordActions
+	ReferenceActions      port.ReferenceActions
+	RoleSessionActions    port.RoleSessionActions
+	AccountViewActions    port.AccountViewActions
+	WorkspaceReadActions  port.WorkspaceReadActions
+	Queue                 port.Queue
+	MessageEdit           port.MessageEdit
+	Conversation          port.ConversationSessions
+	HistorySearchActions  port.HistorySearchActions
+	SwitchActions         port.SwitchActions
+	RoleSettings          port.RoleSettings
+	WorkspaceWriteActions port.WorkspaceWriteActions
+	MediaActions          port.MediaActions
+	WorkItemActions       port.WorkItemActions
+	ScheduledTaskActions  port.ScheduledTaskActions
+	SessionSubmitter      port.SessionSubmitter
+	AccountActions        port.AccountActions
+	SessionSSH            port.SessionSSH
+	SessionForker         port.SessionForker
+	SessionDeleter        port.SessionDeleter
+	SessionArchiver       port.SessionArchiver
+	SessionMetaWriter     port.SessionMetaWriter
 }
 
 // DriverOptions 是装配器的三个可选项（都有合理缺省）。
@@ -127,7 +151,7 @@ type DriverView struct {
 
 	mu sync.Mutex
 	// view 是**视图缓存**：视图会话 + 翻页窗口（tail/older/more/窗口口径）。
-	// 规则在 `driver/boardview` 一份——TUI 的 `boot.TUIHub` 用的是同一份（那个包的
+	// 规则在 `driver/boardview` 一份——TUI 的 `tui.DriverClient` 用的是同一份（那个包的
 	// 注释里是逐条抽出来的行为清单 B1..B11 与两边明确保留的差异 D1..D9）。
 	// 本类型只剩"视图会话的入口（Select）/ 幂等键序号"这两件 GUI 自己的事。
 	view boardview.Cache
@@ -166,53 +190,148 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		report:   opts.Report,
 	}
 	view.view.Select(opts.InitialSessionID)
+	goals := port.Goals(newUnwiredGoals())
+	if ports.GoalActions != nil {
+		goals = &driverGoals{view: view, actions: ports.GoalActions}
+	}
+	toolRecords := port.ToolRecords(newUnwiredToolRecords())
+	if ports.ToolRecordActions != nil {
+		toolRecords = &driverToolRecords{view: view, actions: ports.ToolRecordActions}
+	}
+	references := port.References(newUnwiredReferences())
+	if ports.ReferenceActions != nil {
+		references = &driverReferences{view: view, actions: ports.ReferenceActions}
+	}
+	roleSessions := port.RoleSessionReader(newUnwiredRoleSessions())
+	if ports.RoleSessionActions != nil {
+		roleSessions = &driverRoleSessions{actions: ports.RoleSessionActions}
+	}
+	accounts := port.Accounts(newUnwiredAccounts())
+	if ports.AccountViewActions != nil || ports.AccountActions != nil {
+		accounts = &driverAccounts{
+			view: view, actions: ports.AccountViewActions, writeActions: ports.AccountActions,
+		}
+	}
+	workspaceCatalog := port.WorkspaceCatalog(newUnwiredWorkspaceCatalog())
+	if ports.WorkspaceReadActions != nil {
+		workspaceCatalog = &driverWorkspaceCatalog{
+			view: view, actions: ports.WorkspaceReadActions, writeActions: ports.WorkspaceWriteActions,
+		}
+	}
+	queue := port.Queue(newUnwiredQueue())
+	if ports.Queue != nil {
+		queue = ports.Queue
+	}
+	messageEdit := port.MessageEdit(newUnwiredMessageEdit())
+	if ports.MessageEdit != nil {
+		messageEdit = ports.MessageEdit
+	}
+	conversation := port.ConversationSessions(newUnwiredConversation())
+	if ports.Conversation != nil {
+		conversation = ports.Conversation
+	}
+	historySearch := port.HistorySearch(newUnwiredHistorySearch())
+	if ports.HistorySearchActions != nil {
+		historySearch = &driverHistorySearch{view: view, actions: ports.HistorySearchActions}
+	}
+	switches := port.Switches(newUnwiredSwitches())
+	if ports.SwitchActions != nil {
+		switches = &driverSwitches{view: view, actions: ports.SwitchActions}
+	}
+	roleSettings := port.RoleSettings(newUnwiredRoleSettings())
+	if ports.RoleSettings != nil {
+		roleSettings = ports.RoleSettings
+	}
+	workspaceActions := port.WorkspaceActions(newUnwiredWorkspaceActions())
+	if ports.WorkspaceWriteActions != nil {
+		workspaceActions = &driverWorkspaceActions{view: view, actions: ports.WorkspaceWriteActions}
+	}
+	composer := port.ComposerMedia(newUnwiredComposerMedia())
+	if ports.MediaActions != nil {
+		composer = &driverComposerMedia{actions: ports.MediaActions}
+	}
+	workItems := port.WorkItems(newUnwiredWorkItems())
+	if ports.WorkItemActions != nil {
+		workItems = &driverWorkItems{view: view, actions: ports.WorkItemActions}
+	}
+	schedules := port.ScheduledTasks(newUnwiredSchedules())
+	if ports.ScheduledTaskActions != nil {
+		schedules = &driverScheduledTasks{view: view, actions: ports.ScheduledTaskActions}
+	}
+	sessionSubmit := SessionSubmitter(&driverSessionSubmit{view: view, turns: ports.Turns})
+	if ports.SessionSubmitter != nil {
+		sessionSubmit = ports.SessionSubmitter
+	}
+	sessionSSH := port.SessionSSH(newUnwiredSessionSSH())
+	if ports.SessionSSH != nil {
+		sessionSSH = ports.SessionSSH
+	}
+	fork := SessionForker(newUnwiredSessionFork())
+	if ports.SessionForker != nil {
+		fork = ports.SessionForker
+	}
+	deleter := SessionDeleter(newUnwiredSessionDelete())
+	if ports.SessionDeleter != nil {
+		deleter = ports.SessionDeleter
+	}
+	archiver := SessionArchiver(newUnwiredSessionArchive())
+	if ports.SessionArchiver != nil {
+		archiver = ports.SessionArchiver
+	}
+	meta := SessionMetaWriter(&driverSessionMeta{lifecycle: ports.Lifecycle})
+	if ports.SessionMetaWriter != nil {
+		meta = ports.SessionMetaWriter
+	}
 
 	return Dependencies{
 		// —— 已接：板上有方法，形状对得上（适配器只做投影/本地状态）——
-		ViewSnapshot:   &driverViewSnapshot{view: view},
+		ViewSnapshot:   &driverViewSnapshot{view: view, accounts: ports.AccountViewActions},
 		History:        &driverHistory{view: view},
 		SessionCatalog: &driverSessionCatalog{view: view, catalog: ports.Catalog},
-		SessionSubmit:  &driverSessionSubmit{view: view, turns: ports.Turns},
+		SessionSubmit:  sessionSubmit,
 		Submission:     &driverSubmission{view: view, turns: ports.Turns},
 		Turn:           &driverTurn{view: view, turns: ports.Turns, report: opts.Report},
 		Interaction:    &driverInteraction{view: view, answers: ports.Answers},
 		Resume:         &driverResume{view: view, lifecycle: ports.Lifecycle},
-		Meta:           &driverSessionMeta{lifecycle: ports.Lifecycle},
+		Meta:           meta,
 		Observations:   ports.Observations,
 		Residency:      ports.Residency,
 
 		// —— 未接：板上没有这条 RPC（桩见 driver_stubs.go，文案点名缺哪个端口）——
-		Accounts:         newUnwiredAccounts(),
-		Switches:         newUnwiredSwitches(),
-		Goals:            newUnwiredGoals(),
-		RoleSettings:     newUnwiredRoleSettings(),
+		Accounts:         accounts,
+		Switches:         switches,
+		Goals:            goals,
+		RoleSettings:     roleSettings,
 		Completion:       newUnwiredCompletion(),
 		Prompts:          newUnwiredPrompts(),
 		Perf:             newUnwiredPerf(),
-		MessageEdit:      newUnwiredMessageEdit(),
-		Queue:            newUnwiredQueue(),
-		Conversation:     newUnwiredConversation(),
-		HistorySearch:    newUnwiredHistorySearch(),
-		References:       newUnwiredReferences(),
-		WorkspaceCatalog: newUnwiredWorkspaceCatalog(),
-		WorkspaceActions: newUnwiredWorkspaceActions(),
-		Composer:         newUnwiredComposerMedia(),
-		Schedules:        newUnwiredSchedules(),
-		WorkItems:        newUnwiredWorkItems(),
+		MessageEdit:      messageEdit,
+		Queue:            queue,
+		Conversation:     conversation,
+		HistorySearch:    historySearch,
+		References:       references,
+		WorkspaceCatalog: workspaceCatalog,
+		WorkspaceActions: workspaceActions,
+		Composer:         composer,
+		Schedules:        schedules,
+		WorkItems:        workItems,
 		Subagents:        newUnwiredSubagentInspector(),
-		RoleSessions:     newUnwiredRoleSessions(),
-		ToolRecords:      newUnwiredToolRecords(),
-		SessionSSH:       newUnwiredSessionSSH(),
-		Draft:            newUnwiredDraft(),
-		Fork:             newUnwiredSessionFork(),
-		Delete:           newUnwiredSessionDelete(),
-		Archive:          newUnwiredSessionArchive(),
+		RoleSessions:     roleSessions,
+		ToolRecords:      toolRecords,
+		SessionSSH:       sessionSSH,
+		Draft:            &driverDraft{view: view, lifecycle: ports.Lifecycle},
+		Fork:             fork,
+		Delete:           deleter,
+		Archive:          archiver,
 	}, view
 }
 
 // ── ViewSnapshot：`session.snapshot` → `protocol.Snapshot` 的有损投影 ──────────
 
-type driverViewSnapshot struct{ view *DriverView }
+type driverViewSnapshot struct {
+	view     *DriverView
+	accounts port.AccountViewActions
+}
 
 var _ ViewSnapshot = (*driverViewSnapshot)(nil)
 
@@ -220,7 +339,22 @@ func (a *driverViewSnapshot) Snapshot(ctx context.Context) (protocol.Snapshot, e
 	if a.view == nil || a.view.reads == nil {
 		return protocol.Snapshot{}, errors.New("gui: split 形态下没有 session.snapshot 读面（端口缺失）")
 	}
-	return a.view.snapshot(ctx)
+	snapshot, err := a.view.snapshot(ctx)
+	if err != nil {
+		return protocol.Snapshot{}, err
+	}
+	if a.accounts != nil {
+		sessionID := a.view.SessionID()
+		accounts, accountErr := a.accounts.ListAccountsFor(ctx, sessionID)
+		if accountErr != nil {
+			if a.view.report != nil {
+				a.view.report("account.list 失败（账户面板按空处理，不代表没有账户）：" + accountErr.Error())
+			}
+		} else {
+			snapshot.Runtime.Accounts = accounts
+		}
+	}
+	return snapshot, nil
 }
 
 // snapshot 读一次板上快照，并把 `LoadMoreHistory` 已拼进来的更早页接在前面。
@@ -629,6 +763,29 @@ func (a *driverResume) Resume(ctx context.Context, sessionID string) error {
 		return err
 	}
 	a.view.Select(sessionID)
+	return nil
+}
+
+type driverDraft struct {
+	view      *DriverView
+	lifecycle port.SessionLifecycle
+}
+
+var _ DraftStarter = (*driverDraft)(nil)
+
+func (d *driverDraft) Begin(ctx context.Context) error {
+	if d.lifecycle == nil {
+		return &UnwiredError{
+			Grid: "新草稿（Begin）｜port.DraftStarter", Reason: "缺 port.SessionLifecycle：板上没有 session.create 命令面",
+		}
+	}
+	sessionID := "s-" + randomToken()
+	if _, err := d.lifecycle.CreateSession(ctx, port.CreateSessionRequest{
+		SessionID: sessionID, State: "dormant",
+	}); err != nil {
+		return err
+	}
+	d.view.Select(sessionID)
 	return nil
 }
 

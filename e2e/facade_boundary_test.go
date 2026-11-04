@@ -482,6 +482,9 @@ var frontendDirectImportAllowList = map[string][]string{
 		// 本条文案里的"经门面"指 plan §1.2 的 application 门面口径；端口层是契约，
 		// 不是门面背后的实现——实现由 boot 注入（D20：适配器在 boot 侧一行转发）。
 		"github.com/RedHuang-0622/seelex/driver/port",
+		// split 快照投影使用 contract/protocol 真身，窗口缓存复用 driver/boardview。
+		"github.com/RedHuang-0622/seelex/contract/protocol",
+		"github.com/RedHuang-0622/seelex/driver/boardview",
 	},
 	"./headless": {
 		"github.com/RedHuang-0622/seelex/application",
@@ -489,6 +492,10 @@ var frontendDirectImportAllowList = map[string][]string{
 		// 契约化）收口。headless 已从 gui 拆出（P7），这条边不再挂在 gui 上。
 		"github.com/RedHuang-0622/seelex/kernel/goal",
 		"github.com/RedHuang-0622/seelex/contract/dto",
+		// split headless 直接消费统一端口；事件投影使用 kernel/event 的订阅活对象。
+		"github.com/RedHuang-0622/seelex/driver/port",
+		"github.com/RedHuang-0622/seelex/driver/boardview",
+		"github.com/RedHuang-0622/seelex/kernel/event",
 	},
 	// P6 架构裁决（2026-11-07，走契约方向）：TUI 直接消费契约层，不再经 `application`
 	// 门面。依据 docs/2026-11-03-tui-driver-ports/README.md「驱动只能认契约」；
@@ -508,6 +515,8 @@ var frontendDirectImportAllowList = map[string][]string{
 		// §1.1：端口只许一处声明，三方共用）。包装层不属于这条边——`boot` 是装配，
 		// 由新判据 TestFrontendDoesNotImportDriverImplementation 挡。
 		"github.com/RedHuang-0622/seelex/driver/port",
+		// TUI 的 split 驱动客户端复用共享视图缓存。
+		"github.com/RedHuang-0622/seelex/driver/boardview",
 	},
 	"./console": {
 		"github.com/RedHuang-0622/seelex/application",

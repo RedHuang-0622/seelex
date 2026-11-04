@@ -15,6 +15,7 @@ var (
 	ErrInvalidQueueCap        = errors.New("hub: observer queue_cap must be positive")
 	ErrUnknownSessionState    = errors.New("hub: unknown session state")
 	ErrUnknownBusyReason      = errors.New("hub: unknown busy/pin reason")
+	ErrUnknownHostPhase       = errors.New("hub: unknown host phase")
 	ErrInvalidSubsessionCount = errors.New("hub: subsession_count must not be negative")
 )
 

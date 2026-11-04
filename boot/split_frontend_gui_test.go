@@ -13,7 +13,7 @@ package boot
 //	   `gui.Run`（桌面纪律：判据里不许弹窗）；
 //	3. 跨进程真证据：真 hub + 真宿主（sessiond 的装配），gui 侧 deps 发一句话，
 //	   断言原文落到了宿主的回合入口、并且这一轮的事件进了会话时间线；
-//	4. **双观察者**：同一块板上同时挂 TUI 驱动（`TUIHub`，TUI 前端按键落到的那一格）
+//	4. **双观察者**：同一块板上同时挂 TUI 驱动（`tui.DriverClient`，TUI 前端按键落到的那一格）
 //	   与 gui 侧观察者（deps 的 `Observations`），两边都收得到事件；关掉 gui 那一条，
 //	   TUI 不断线、会话还在。
 //
@@ -44,22 +44,26 @@ const splitGUITestSessionID = "sess-split-gui"
 
 // —— 判据 1：放行面只有 gui ——
 
-func TestSplitGUIProductWiresOnlyGUI(t *testing.T) {
-	if len(splitWiredFrontends) != 1 || splitWiredFrontends[0] != "gui" {
-		t.Fatalf("gui 产物里 split 放行的形态 = %v，期望只有 gui（改这一份清单就该说清为什么）",
+func TestSplitGUIProductWiresReferenceFrontends(t *testing.T) {
+	if len(splitWiredFrontends) != 2 || splitWiredFrontends[0] != "gui" ||
+		splitWiredFrontends[1] != "headless" {
+		t.Fatalf("gui 产物里 split 放行的形态 = %v，期望 gui + headless（改这一份清单就该说清为什么）",
 			splitWiredFrontends)
 	}
 	if !splitFrontendWired("gui") {
 		t.Fatalf("splitFrontendWired(\"gui\") = false：gui 已迁到驱动面（本轮改的就是这件事）")
 	}
-	for _, frontend := range []string{"tui", "headless", "backend", "console", ""} {
+	if !splitFrontendWired("headless") {
+		t.Fatalf("splitFrontendWired(\"headless\") = false：headless 已迁到驱动面")
+	}
+	for _, frontend := range []string{"tui", "backend", "console", ""} {
 		if splitFrontendWired(frontend) {
-			t.Fatalf("%q 被放行了：本轮只迁 gui，其余形态的驱动迁移是后面的活", frontend)
+			t.Fatalf("%q 被放行了：当前只迁 gui + headless，其余形态的驱动迁移是后面的活", frontend)
 		}
 	}
 
-	// headless / backend 仍然是"尚未迁到驱动面"那句：说清缺什么 + 可回滚的下一步。
-	for _, frontend := range []string{"headless", "backend"} {
+	// backend 仍然是"尚未迁到驱动面"那句：说清缺什么 + 可回滚的下一步。
+	for _, frontend := range []string{"backend"} {
 		message := splitFrontendNotWired(frontend).Error()
 		for _, want := range []string{frontend, "缺", "owner", "-topology=mono"} {
 			if !strings.Contains(message, want) {
@@ -333,7 +337,7 @@ func TestSplitGUIDualObserversSurviveOneClose(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	// TUI 那一条：与 `attachSplitTUI` 同一份装配（折端口 → NewTUIHub），
+	// TUI 那一条：与 `attachSplitTUI` 同一份装配（折端口 → tui.DriverDependencies），
 	// 只是不开终端循环——它是 TUI 前端按键真正落到的那个对象。
 	tuiClient, err := DialDriver(ctx, DriverDialOptions{
 		StateDir: rig.stateDir, DriverID: "seelex-tui", Kind: "tui", Out: io.Discard,
@@ -342,12 +346,12 @@ func TestSplitGUIDualObserversSurviveOneClose(t *testing.T) {
 		t.Fatalf("TUI 侧拨号失败: %v", err)
 	}
 	t.Cleanup(func() { _ = tuiClient.Close() })
-	tuiHub, err := NewTUIHub(DriverPortsFromClient(tuiClient), TUIHubOptions{
-		SessionID: splitGUITestSessionID, DriverID: "seelex-tui", Out: io.Discard,
-	})
+	tuiDeps, tuiHub, err := splitTUIDependencies(DriverPortsFromClient(tuiClient), SplitOptions{Out: io.Discard})
 	if err != nil {
-		t.Fatalf("NewTUIHub: %v", err)
+		t.Fatalf("splitTUIDependencies: %v", err)
 	}
+	tuiHub.Select(splitGUITestSessionID)
+	_ = tuiDeps
 	tuiEvents := tuiHub.Subscribe(64)
 	if tuiEvents.Events == nil {
 		t.Fatalf("TUI 侧没有拿到事件通道（observer.register 失败）")

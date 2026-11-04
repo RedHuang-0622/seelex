@@ -65,9 +65,7 @@ func sessionTurnFaces() []methodFace {
 		{contracthub.MethodTurnOn, "port.Turns.StartTurn", "Client.StartTurn", true},
 		{contracthub.MethodTurnOff, "port.Turns.StopTurn", "Client.StopTurn", true},
 		{contracthub.MethodInteractionAnswer, "port.Answers.AnswerInteraction", "Client.AnswerInteraction", true},
-		// 这一行是"端口有声明、板上没有"的唯一一格：mono 专有（别名/排序位）。
-		// 置顶在线上由 session.pin/unpin 承载，所以驱动面**不需要**它。
-		{"session.meta", "port.SessionMetaWriter.SetSessionMeta", "（无：mono 专有）", false},
+		{contracthub.MethodSessionMeta, "port.SessionMetaWriter.SetSessionMeta", "Client.SetSessionMeta", true},
 	}
 }
 

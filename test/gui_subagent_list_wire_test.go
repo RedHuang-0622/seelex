@@ -7,7 +7,7 @@ package test
 //
 //	一条真板子（boot.RunHub，真 store、真命名管道）
 //	  + 一条真宿主连接（hello → host.register → host.subsession.spawned → progress）
-//	  + 一条真**驱动**连接（boot.DialTUIHub → hubclient，与 TUI 驱动形态同一条装配）
+//	  + 一条真**驱动**连接（boot.DialDriver → hubclient，与 TUI 驱动形态同一条装配）
 //	  → `execution.subagent_list` 的**回执原文**（`t.Log` 打出来，判据直接贴）
 //
 // 三条判据：
@@ -197,7 +197,7 @@ func (h *subagentWireHost) progress(subID string, seq uint64, state, step string
 // dialSubagentWireDriver 走装配层的**生产拨号路**（与 TUI 驱动形态同一条装配）。
 func dialSubagentWireDriver(t *testing.T, stateDir, pipePath string) *hubclient.Client {
 	t.Helper()
-	client, err := boot.DialTUIHub(context.Background(), boot.TUIHubDialOptions{
+	client, err := boot.DialDriver(context.Background(), boot.DriverDialOptions{
 		StateDir: stateDir, PipePath: pipePath,
 		DriverID: "gui-subagent-wire-driver", Kind: "gui", Out: io.Discard,
 	})

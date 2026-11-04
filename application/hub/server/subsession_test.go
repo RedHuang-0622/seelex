@@ -235,7 +235,7 @@ func TestSubsessionChildRegisterJoinsParentRoutingChain(t *testing.T) {
 
 	childClient := h.dialAndHello()
 	childRun := hostRun(childSession, 0, now.Add(-time.Minute))
-	granted := decodeResult[hostRegisterResult](t, childClient.mustRequest(contracthub.MethodHostRegister,
+	granted := decodeResult[contracthub.HostRegisterResult](t, childClient.mustRequest(contracthub.MethodHostRegister,
 		map[string]any{
 			"upid": childRun,
 			"parent": map[string]any{

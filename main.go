@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/RedHuang-0622/seelex/boot"
+	"github.com/RedHuang-0622/seelex/boot/monoapp"
+	"github.com/RedHuang-0622/seelex/boot/shared"
+	"github.com/RedHuang-0622/seelex/boot/supervisorapp"
 	"github.com/RedHuang-0622/seelex/internal/buildinfo"
 	"github.com/RedHuang-0622/seelex/internal/startup"
 )
@@ -40,13 +42,13 @@ func run() error {
 		// 四产物 --version 都是「Version 一行 + proto vN 一行」，脚本可以直接逐字比对。
 		// TUI/GUI 是协议参与方，不报 ProtoVersion 会让现场版本排查只回答一半问题
 		// （见 docs/arch/session-split-implementation-spec.md 的 P0 判据）。
-		return boot.WriteVersion(os.Stdout, buildinfo.Version)
+		return shared.WriteVersion(os.Stdout, buildinfo.Version)
 	}
 	if launchFlags.Diagnose {
 		// 诊断可读化（wi-m4-product）：只连板子、只读端口，**不装配引擎**。
 		// 放在 boot.Run 之前是判据的一部分——装配失败（缺 config、数据根被占）的
 		// 机器上，这条入口仍然要给得出"缺什么"的读数。
-		return boot.Diagnose(context.Background(), boot.DiagnoseOptions{
+		return supervisorapp.Diagnose(context.Background(), supervisorapp.DiagnoseOptions{
 			Version: buildinfo.Version,
 			Out:     os.Stdout,
 		})
@@ -60,15 +62,15 @@ func run() error {
 	// 装配表了），gui / headless / backend 仍缺省 mono。"到底给没给"由
 	// `startup.TopologyExplicit` 从 flag 包的事实里取（`-topology=mono` 与"没给"
 	// 的值一样，语义不一样）。
-	topology, topologyErr := boot.ResolveTopology(launchFlags.Topology, launchFlags.FrontendMode, startup.TopologyExplicit(flag.CommandLine))
+	topology, topologyErr := shared.ResolveTopology(launchFlags.Topology, launchFlags.FrontendMode, startup.TopologyExplicit(flag.CommandLine))
 	if topologyErr != nil {
 		return topologyErr
 	}
 	launchFlags.Topology = string(topology)
-	if topology == boot.TopologySplit {
-		return boot.SplitServe(context.Background(), launchFlags, buildinfo.Version, os.Stderr)
+	if topology == shared.TopologySplit {
+		return supervisorapp.SplitServe(context.Background(), launchFlags, buildinfo.Version, os.Stderr)
 	}
-	app, err := boot.Run(boot.Options{Flags: launchFlags, Version: buildinfo.Version})
+	app, err := monoapp.Run(monoapp.Options{Flags: launchFlags, Version: buildinfo.Version})
 	if err != nil {
 		return err
 	}

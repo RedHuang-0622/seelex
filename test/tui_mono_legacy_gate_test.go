@@ -39,11 +39,15 @@ import (
 	"testing"
 )
 
-// legacyTUIMonoMarkers 是被删除的两个标识符（拼接写法见文件头）。
+// legacyTUIMonoMarkers 是被删除的 mono 入口与客户端伪 Hub 标识符（拼接写法见文件头）。
 func legacyTUIMonoMarkers() []string {
 	return []string{
 		"SEELEX_TUI" + "_HUB",
 		"tuiLocal" + "Dependencies",
+		"TUI" + "Hub",
+		"Dial" + "TUI" + "Hub",
+		"TUI" + "Hub" + "Options",
+		"TUI" + "Hub" + "DialOptions",
 	}
 }
 
@@ -68,11 +72,14 @@ var legacyTUIMonoSkipDirs = map[string]bool{
 // legacyTUIMonoScanned 是"扫到就算进过面"的必检文件：门禁的覆盖面本身要有判据，
 // 否则一条路径写错（改名、挪目录）就变成"零命中 = 绿"。
 var legacyTUIMonoScanned = []string{
-	"boot/frontend_tui.go",
-	"boot/frontend.go",
-	"boot/split_frontend_tui.go",
-	"boot/split_frontend_gui.go",
-	"boot/residency.go",
+	"boot/monoapp/frontend_tui.go",
+	"boot/monoapp/frontend.go",
+	"boot/frontendapp/entry/split_frontend_tui.go",
+	"boot/frontendapp/entry/split_frontend_gui.go",
+	"boot/frontendapp/entry/split_headless.go",
+	"boot/supervisorapp/residency.go",
+	"tui/driver_client.go",
+	"headless/driver_deps.go",
 	"main.go",
 	"scripts/start.sh",
 }
@@ -179,8 +186,9 @@ func TestTUIMonoLegacyIdentifiersAreGone(t *testing.T) {
 	t.Parallel()
 
 	for file, hits := range legacyTUIMonoScan(t) {
-		t.Errorf("%s 又出现了 TUI 的 mono 入口：%v——这两个标识符在 W8 第二步（wi-m5-w8-tui-legacy）里删了："+
+		t.Errorf("%s 又出现了已退场的 TUI Hub/mono 标识符：%v——这些标识符已删除："+
 			"TUI 没有进程内装配表、也没有\"要不要连板子\"的开关，它的形态是 split（`-topology=split -frontend=tui`）。"+
+			"客户端能力在 tui.DriverClient；application/hub 是唯一 hub。"+
 			"要恢复 mono 的 TUI，先改这条门禁并写清为什么需要第二条装配路", file, hits)
 	}
 }
@@ -211,6 +219,9 @@ func tuiDriverMode() bool { return os.Getenv("SEELEX_TUI` + `_HUB") == "1" }`, 1
 
 var enable = "SEELEX_TUI` + `_HUB"
 var table = tuiLocal` + `Dependencies`, 2},
+		{"加回客户端伪 Hub", `package boot
+
+type TUI` + `Hub struct{}`, 1},
 		{"只出现在注释里：不算（注释要能讲历史）", `package boot
 
 // W8 第二步删掉了 tuiLocal` + `Dependencies 与 SEELEX_TUI` + `_HUB。

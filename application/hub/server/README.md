@@ -91,9 +91,23 @@
 - `observer.*` 在没装配 `Options.Push` 时回 `METHOD_NOT_IMPLEMENTED` + remedy（装配缺陷，
   不可重试）；`hello.features.push_assembled` 把"不会推"与"没装配"分开。
 
-Windows 细节：`splitDuplex`（`duplex_windows.go`）给写方向复制一份句柄。`os.NewFile` 把命名
+Windows 细节：`internal/hubwire.SplitDuplex` 给写方向复制一份句柄。`os.NewFile` 把命名
 管道也当"文件"，`internal/poll` 为同一个 poll.FD 维护一个偏移字段而 Read/Write 互不排斥——
 "边读命令边写推送"会踩到它（`-race` 实测）。复制句柄后两个方向各有自己的 poll.FD。
+
+Dial、双工拆分与 Windows 可取消关闭的唯一实现位于 `internal/hubwire`。本包的
+`Dial` / `SplitDuplex` / `DefaultPipePath` 只是既有调用点的单向薄别名；监听端
+（`Listen`）仍由 server 拥有。新增调用方应直接使用 `internal/hubwire`。
+
+`sessionunit`、`boardunit`、`subagentunit` 由 hubapp 通过 `Options` 注入；
+server 生产代码不直接 import `application/hub/units/*`。恢复候选、LRU 候选、
+dormant 收敛和 host.append 的 persist-then-publish 顺序分别由 sessionunit 与
+`application/hub` 的唯一实现拥有，server 只做协议映射和 IO。
+
+v9 / v10 / v11 的 goal、P1 只读与账户/工作区读面沿用 `host.invoke` 白名单：板只转发到已注册
+宿主，没有宿主显式回 `HOST_UNREACHABLE`，宿主未注册方法原样回
+`METHOD_NOT_IMPLEMENTED`。`account.*` 回执只允许非秘密投影；`workspace.read`
+只接只读 op，工作区写仍在后续受限批次。
 
 ## 租约仲裁（`wi-p1-lease`，决策 D9/D12/D28）
 

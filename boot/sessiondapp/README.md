@@ -1,0 +1,101 @@
+# boot/sessiondapp：会话宿主组合根
+
+## 生态位
+
+`boot/sessiondapp` 是 `seelex-sessiond` 的进程级组合根。它负责把一个会话宿主的
+Runtime、Store、Application、宿主连接、回合执行、子会话和退出链装配起来；主要调用方是
+`infra/sessiond`。它不依赖根 `boot` 包，因此会话宿主闭包不会穿透到 hub server 或前端实现。
+
+## 职责与非职责
+
+职责：
+
+- 解析并校验 sessiond 角色、装配参数和 teammate spec。
+- 建立 host 到 hub 的连接、注册租约、发送心跳和事件。
+- 装配 Runtime、Store、Application、权限门、工具和插件。
+- 执行宿主回合、维护 in-flight 标记和子会话生命周期。
+- 提供空闲休眠与父进程存活监控；这些路径不产生 sessiond 自退。
+
+非职责：
+
+- 不拥有 hub 路由、观察者、板级租约仲裁或前端视图。
+- 不定义帧协议、host 线上形状或平台 IPC；分别属于 `contract/hub` 与 `internal/hubwire`。
+- 不实现 hub server、GUI、TUI 或 headless。
+
+## 文件结构
+
+| 文件/目录 | 职责 |
+|---|---|
+| `sessiond.go` | `SessiondOptions`、`SessiondApp`、入口装配与 Serve/Shutdown。 |
+| `sessiond_host.go` / `hostsock.go` | 宿主注册、心跳、事件上行、命令收件箱与回执关联。 |
+| `sessiond_assembly.go` | 无窗口会话宿主的 Runtime/Store/Application 装配。 |
+| `sessiond_idle.go` | 空闲休眠策略；不关闭连接、不主动退出。 |
+| `sessiond_inflight.go` | 在途回合标记与恢复读数。 |
+| `subsession_*.go` | 子进程装配、身份、进度、回读与收尸。 |
+| `sessiond_teammate.go` / `sessiond_spec.go` | teammate spec 与装配收窄。 |
+| `sessiond_record.go` / `sessiond_reads.go` / `sessiond_rows.go` | 会话记录、只读面和行投影。 |
+| `runtime.go` / `application.go` / `tools.go` / `permission.go` | 主程序与 sessiond 共用的唯一装配实现。 |
+| `sock_exports.go` / `assembly_exports.go` | 根 boot 与 supervisor 所需的窄导出面。 |
+| `integration/` | 需要真 hub 的跨进程/宿主集成用例，不属于生产闭包。 |
+
+## 核心实现
+
+- `RunSessiond` 是入口唯一装配点；入口只解析 flag 并调用它。
+- `SessiondHost` 的写权只认租约与 epoch；收到 `EPOCH_STALE` 或 `lease_revoked` 后停止写入。
+- 事件经 `host.append` 先落盘再推送；宿主不直接写 hub 内存。
+- 子进程层级只在 `childEnv` 累加；父退出先 Kill 再有界 Wait。
+- `RuntimeLimits` 是最近一次 Runtime 装配的只读快照；主程序与 sessiond 共用同一实现。
+
+## 数据流与生命周期
+
+```text
+infra/sessiond argv
+  -> RunSessiond / normalizeSessiond
+  -> host dial + hello + register(lease)
+  -> attach subsessions + heartbeat
+  -> Serve: host.deliver -> TurnRunner -> host.append
+  -> Shutdown: drained -> deregister -> close
+```
+
+## 依赖方向
+
+允许依赖 Application、Backend、Kernel、Store、`contract/hub`、`internal/host`、
+`internal/hubwire`、`internal/fsretry` 和 `internal/startup`。
+
+禁止依赖根 `boot`、`application/hub/server`、GUI、TUI、headless 或 driver 实现。
+T1 的 `TestSessiondHasNoHubServerDependency` 对此做传递闭包断言。
+
+## 并发、存储与安全语义
+
+- 一会话一进程；写权由 store 中的租约与 epoch 串行化。
+- 心跳是活性快照，不写 `LastActiveAt`。
+- 子进程先收尸再等在途回合，避免父退出留孤儿。
+- spec、提示词文件和父身份必须按现有权限要求处理；日志不得打印凭据正文。
+- `Close`、`Shutdown` 与 `Kill` 路径必须幂等且可终止。
+
+## 扩展方式
+
+新增宿主能力时先确认状态 owner。协议方法放 `contract/hub`，平台连接放
+`internal/hubwire`，宿主执行适配放本包；根 `boot` 只保留短期单向兼容转发。
+新增子会话能力必须复用 `SubsessionSpawner` 与同一套收尸路径。
+
+## Review 指南
+
+- 是否重新引入 hub server 或前端传递依赖。
+- 是否在板上复制目标、正文、Runtime 或持久化状态机。
+- 写权失效、连接断开、父进程消失是否都走到明确的停写/退出路径。
+- 子进程是否可能逃过 Job、父监控和 Wait 三层收尸。
+- 新导出面是否只服务真实测试/装配调用，避免把内部状态全面公开。
+
+## 测试与验证
+
+```text
+go test ./boot/sessiondapp -count=1 -timeout=120s
+go test ./boot/sessiondapp/integration -count=1 -timeout=120s
+go test ./test -run TestSessiondHasNoHubServerDependency -count=1
+```
+
+## 文件与函数索引
+
+当前包由 T1 从根 `boot` 迁入，函数与锁语义未改。T3.3 完成组合根最终分层后，使用
+仓库 README 生成器重建本索引；在此之前以源码 doc 注释和上述文件表为准。

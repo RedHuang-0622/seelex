@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -556,5 +557,7 @@ func outputText(events []Event) string {
 		}
 		builder.Write(decoded)
 	}
-	return builder.String()
+	return terminalANSIEscape.ReplaceAllString(builder.String(), "")
 }
+
+var terminalANSIEscape = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)

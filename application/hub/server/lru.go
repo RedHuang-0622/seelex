@@ -142,21 +142,7 @@ func (s *Server) liveSessionIDs() []string {
 
 // candidates 把"活宿主 + 索引行 + 记账"折成判定输入。
 func (s *Server) candidates(ctx context.Context) []apphub.LRUCandidate {
-	ids := s.liveSessionIDs()
-	out := make([]apphub.LRUCandidate, 0, len(ids))
-	for _, sessionID := range ids {
-		entry, err := s.opts.Index.Get(ctx, sessionID)
-		if err != nil {
-			// 索引缺行（派生数据还没写上）：按"从未活动"处理（最旧），
-			// 这样它反而是最该退场的那一个——不会因为索引坏了就永远占位。
-			entry = contracthub.SessionEntry{SessionID: sessionID}
-		}
-		out = append(out, apphub.LRUCandidate{
-			SessionID: sessionID, LastActiveAt: entry.LastActiveAt,
-			Busy: s.residency.Reasons(sessionID, entry),
-		})
-	}
-	return out
+	return s.residency.LRUCandidates(ctx, s.liveSessionIDs())
 }
 
 // sweep 是"该淘汰谁"的执行入口：先判定、再逐个淘汰。
@@ -186,11 +172,11 @@ func (s *Server) evict(ctx context.Context, sessionID string, cause apphub.Evict
 }
 
 func (s *Server) evictLocked(ctx context.Context, sessionID string, cause apphub.EvictionCause) error {
-	entry, err := s.opts.Index.Get(ctx, sessionID)
+	entry, reasons, err := s.residency.EvictionState(ctx, sessionID)
 	if err != nil {
 		return apphub.ErrSessionNotFound
 	}
-	if reasons := s.residency.Reasons(sessionID, entry); len(reasons) > 0 {
+	if len(reasons) > 0 {
 		return &SessionBusyError{SessionID: sessionID, Reasons: reasons}
 	}
 	upid, _, bound := s.hostBindingOf(sessionID)
@@ -245,22 +231,7 @@ func (s *Server) evictLocked(ctx context.Context, sessionID string, cause apphub
 // markDormant 把索引行置为 dormant（保留 LastActiveAt 与 last_seq：前者是历史事实，
 // 后者是唤醒后时间线续写的起点）。
 func (s *Server) markDormant(ctx context.Context, sessionID string) {
-	entry, err := s.opts.Index.Get(ctx, sessionID)
-	if err != nil {
-		return
-	}
-	entry.State = contracthub.SessionStateDormant
-	entry.UPID = contracthub.UPID{}
-	entry.SubsessionCount = 0
-	// 子进程身份也一起清：count=0 而 subsessions 还列着一串，读面会给出
-	// "这个就没在跑的会话有不存在的子进程"这种自相矛盾的投影。
-	entry.Subsessions = nil
-	entry.BusyReasons = nil
-	entry.UpdatedAt = s.opts.Now().UTC()
-	if err := s.opts.Index.Put(ctx, entry); err != nil {
-		s.logf("索引用 dormant 收敛失败（session=%s）：%v", sessionID, err)
-	}
-	s.residency.Clear(sessionID)
+	s.residency.MarkDormant(ctx, sessionID)
 }
 
 // waitUnbind 等"这条会话真的没有活宿主了"。

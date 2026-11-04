@@ -103,7 +103,7 @@ func TestProtoVersionSingleDeclarationSite(t *testing.T) {
 	t.Parallel()
 
 	// declFile 是唯一允许声明协议版本的地方（boot 内三个读者的同包名）。
-	const declFile = "boot/sessiond.go"
+	const declFile = "boot/sessiondapp_compat.go"
 
 	var declSites, declLines []string
 	for _, dir := range []string{"infra", "boot"} {

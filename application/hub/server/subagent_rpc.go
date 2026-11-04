@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/RedHuang-0622/seelex/application/hub/units/subagentunit"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -74,19 +73,9 @@ func handleExecutionSubagentList(ctx context.Context, s *Server, _ *connState,
 	// `subagentunit.ListProjection`；这里只调用，不重复判断。
 	result := contracthub.SubagentListResult{
 		SessionID:   entry.SessionID,
-		Subsessions: subagentunit.ListProjection(entry.Subsessions),
+		Subsessions: s.opts.SubagentProjection.List(entry.Subsessions),
 	}
 	// 不在这里调 result.Validate()：索引行在 Put 时已经逐条校验过摘要（`SessionEntry.Validate`），
 	// 再校验一遍既拿不到新信息，还会把"索引里有一行坏数据"变成这条读面的失败。
 	return &result, nil
-}
-
-// nonNilSubsessions 保证"没有子进程"回的是 `[]` 而不是 `null`。
-//
-// **搬家说明**：形状判据已经搬到 `subagentunit.ListProjection`（M3
-// `wi-m3-server-narrow`）。这个名字保留下来只是因为它是既有判据
-// （`subsession_test.go` 直接调它）直接用的名字；方法体一条语句、零判据，
-// 谁在这里加第一个 `if`，谁就把判据复制成了第二份。
-func nonNilSubsessions(subsessions []contracthub.SubsessionSummary) []contracthub.SubsessionSummary {
-	return subagentunit.ListProjection(subsessions)
 }

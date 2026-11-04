@@ -13,6 +13,9 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/application/hub/units/boardunit"
+	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit"
+	"github.com/RedHuang-0622/seelex/application/hub/units/subagentunit"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -86,6 +89,17 @@ func newHarnessWithOptions(t *testing.T, opts Options) *harness {
 	opts.Listener = listener
 	if opts.Now == nil {
 		opts.Now = func() time.Time { return fixedNow }
+	}
+	if opts.BoardPresence == nil {
+		opts.BoardPresence = &boardunit.Presence{}
+	}
+	if opts.SessionResidency == nil {
+		opts.SessionResidency = sessionunit.New(sessionunit.Options{
+			Index: opts.Index, Journal: opts.Journal, Push: opts.Push, Now: opts.Now,
+		})
+	}
+	if opts.SubagentProjection == nil {
+		opts.SubagentProjection = subagentunit.Projection{}
 	}
 	srv, err := New(opts)
 	if err != nil {
@@ -213,7 +227,7 @@ func (h *harness) dial() *client {
 	// 读写分用两份句柄，理由与服务端 serveConn 逐字相同（duplex_windows.go）：
 	// Windows 上同一个 poll.FD 并发读+写是数据竞争。读是在自己的 goroutine 上飞的
 	// （见 client 的单飞读），而写请求在主 goroutine 上，所以驱动侧也要拆。
-	readSide, writeSide, writeExtra, splitErr := splitDuplex(conn)
+	readSide, writeSide, writeExtra, splitErr := SplitDuplex(conn)
 	if splitErr != nil {
 		h.t.Logf("Dial(%q): 读写句柄拆分失败（读与写共用同一份句柄）: %v", h.path, splitErr)
 		readSide, writeSide, writeExtra = conn, conn, nil
@@ -443,10 +457,23 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		t.Errorf("hello.hub=%+v want %+v", result.Hub, testHubUPID())
 	}
 	want := []string{
+		"account.balance",
+		"account.delete",
+		"account.details",
+		"account.list",
+		"account.select",
+		"account.upsert",
+		"account.window",
 		"board.shutdown",
 		"board.state",
+		"conversation.chat",
+		"conversation.recover",
+		"conversation.view",
 		"execution.subagent_list",
+		"goal.continue",
+		"goal.pause",
 		"hello",
+		"history.search",
 		"host.append",
 		"host.approval.closed",
 		"host.approval.open",
@@ -458,21 +485,44 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"host.subsession.progress",
 		"host.subsession.spawned",
 		"interaction.answer",
+		"media.attach",
+		"media.read",
+		"media.resolve",
 		"observer.ack",
 		"observer.register",
 		"observer.unregister",
 		"orphan.dispose",
 		"orphan.list",
+		"policy.read",
+		"policy.write",
+		"queue.recall",
+		"queue.reorder",
+		"reference.tool_result",
+		"role_session.read",
+		"schedule.edit",
+		"schedule.list",
+		"session.archive",
 		"session.create",
+		"session.delete",
+		"session.edit_and_fork",
 		"session.evict",
+		"session.fork",
 		"session.history",
 		"session.list",
+		"session.meta",
 		"session.pin",
 		"session.resume",
 		"session.snapshot",
 		"session.unpin",
+		"ssh.set",
+		"ssh.user_spaces",
+		"tool_record.board",
 		"turn.off",
 		"turn.on",
+		"work_item.board",
+		"work_item.write",
+		"workspace.read",
+		"workspace.write",
 	}
 	if len(result.Implemented) != len(want) {
 		t.Fatalf("implemented=%v want %v", result.Implemented, want)

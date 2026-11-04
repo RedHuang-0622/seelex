@@ -56,7 +56,7 @@ type portLedgerRow struct {
 	reason string // wired：线上方法名；next：缺哪条面；never：为什么不接
 }
 
-// portLedger 是 `driver/port` **全部 43 个**接口的去向表（一格一行，不许漏）。
+// portLedger 是 `driver/port` **全部接口**的去向表（一格一行，不许漏）。
 func portLedger() []portLedgerRow {
 	return []portLedgerRow{
 		// —— sessionunit ——
@@ -71,14 +71,14 @@ func portLedger() []portLedgerRow {
 			"线上只认 Catalog（列表）+ Reads（一屏）；WaitCatalogRefresh 是装配内部等待，不过界"},
 		{(*port.ViewSnapshot)(nil), "sessionunit", portNeverBound,
 			"纯进程内渲染基线（mono）；线上那一屏是 Reads.Snapshot，同名不同物"},
-		{(*port.SessionForker)(nil), "sessionunit", portNeverBound,
-			"板上没有 session.fork（要接先记账 + 升 ProtoVersion，C3）"},
-		{(*port.SessionDeleter)(nil), "sessionunit", portNeverBound,
-			"板上没有 session.delete；session.evict 不删记录，两义不可互顶"},
-		{(*port.SessionArchiver)(nil), "sessionunit", portNeverBound,
-			"板上没有 session.archive"},
-		{(*port.SessionMetaWriter)(nil), "sessionunit", portNeverBound,
-			"板上没有 session.meta；置顶由 session.pin|unpin 承载"},
+		{(*port.SessionForker)(nil), "sessionunit", portWired,
+			"session.fork"},
+		{(*port.SessionDeleter)(nil), "sessionunit", portWired,
+			"session.delete（与 evict 不同义）"},
+		{(*port.SessionArchiver)(nil), "sessionunit", portWired,
+			"session.archive"},
+		{(*port.SessionMetaWriter)(nil), "sessionunit", portWired,
+			"session.meta"},
 
 		// —— turnunit ——
 		{(*port.Turns)(nil), "turnunit", portWired, "turn.on / turn.off"},
@@ -88,26 +88,30 @@ func portLedger() []portLedgerRow {
 			"线上形状是 Answers.AnswerInteraction"},
 		{(*port.TurnControl)(nil), "turnunit", portNeverBound,
 			"同一接口混了本地视图状态（AnyChatRunning / WaitForIdle）；线上两格已由 Turns（turn.off）与 Residency（board.shutdown）承载"},
-		{(*port.SessionSubmitter)(nil), "turnunit", portNextBatch,
-			"SubmitToSession 由 turn.on{session_id} 承载但客户端未实现提交面；WithImages 还需 media.attach（plan §1 #16）"},
+		{(*port.SessionSubmitter)(nil), "turnunit", portWired,
+			"turn.on{session_id,attachments}（带图引用由 media.attach 产生）"},
 
 		// —— conversationunit ——
 		{(*port.History)(nil), "conversationunit", portNeverBound,
 			"线上形状是 Reads.History；翻页窗口（LoadMore/LoadLatest）是驱动本地状态"},
-		{(*port.ConversationSessions)(nil), "conversationunit", portNextBatch,
-			"conversation.{view,chat,recover} 未上线（plan §1 #24）"},
-		{(*port.MessageEdit)(nil), "conversationunit", portNextBatch,
-			"session.edit_and_fork 未上线（plan §1 #22）"},
-		{(*port.Queue)(nil), "conversationunit", portNextBatch,
-			"queue.{reorder,recall} 未上线（plan §1 #23）"},
+		{(*port.ConversationSessions)(nil), "conversationunit", portWired,
+			"conversation.view / conversation.chat / conversation.recover"},
+		{(*port.MessageEdit)(nil), "conversationunit", portWired,
+			"session.edit_and_fork"},
+		{(*port.Queue)(nil), "conversationunit", portWired,
+			"queue.reorder / queue.recall"},
 		{(*port.HistorySearch)(nil), "conversationunit", portNextBatch,
 			"history.search 未上线（plan §1 #25）"},
+		{(*port.HistorySearchActions)(nil), "conversationunit", portWired,
+			"history.search（显式 session_id）"},
 
 		// —— policyunit ——
 		{(*port.Switches)(nil), "policyunit", portNextBatch,
 			"policy.read/write 未上线（plan §1 #2）"},
-		{(*port.RoleSettings)(nil), "policyunit", portNextBatch,
-			"policy.read/write 未上线（与 Switches 同一张策略表的三个视图，plan §1 #4）"},
+		{(*port.SwitchActions)(nil), "policyunit", portWired,
+			"policy.read / policy.write（显式 session_id 的既有旋钮方法）"},
+		{(*port.RoleSettings)(nil), "policyunit", portWired,
+			"policy.read / policy.write（RoleSettings 既有 12 方法）"},
 
 		// —— boardunit ——
 		{(*port.Observations)(nil), "boardunit", portWired, "observer.register / observer.ack"},
@@ -117,27 +121,49 @@ func portLedger() []portLedgerRow {
 		{(*port.WorkspaceCatalog)(nil), "workspaceunit", portNextBatch,
 			"workspace.read 未上线（plan §1 #27）"},
 		{(*port.WorkspaceActions)(nil), "workspaceunit", portNextBatch,
-			"workspace.write 未上线（受限搬：板侧校验权限档 + 审计；plan §1 #28）"},
+			"当前会话形状由 WorkspaceWriteActions 适配；宽接口本身不由 Client 实现"},
+		{(*port.WorkspaceWriteActions)(nil), "workspaceunit", portWired,
+			"显式 session_id 的 workspace 读写动作"},
 		{(*port.ComposerMedia)(nil), "mediaunit", portNextBatch,
-			"media.{attach,resolve,read} 未上线（plan §1 #29）"},
+			"MediaFilePath 永不过界；其余三格由 MediaActions 承担"},
+		{(*port.MediaActions)(nil), "mediaunit", portWired,
+			"media.attach / media.resolve / media.read"},
 		{(*port.ScheduledTasks)(nil), "scheduleunit", portNextBatch,
-			"schedule.{list,edit} 未上线（plan §1 #30）"},
-		{(*port.ToolRecords)(nil), "toolrecordunit", portNextBatch,
-			"tool_record.board 未上线（plan §1 #34；反向判据在 test/driver_board_faces_test.go）"},
+			"当前会话形状由 ScheduledTaskActions 适配；宽接口本身不由 Client 实现"},
+		{(*port.ScheduledTaskActions)(nil), "scheduleunit", portWired,
+			"显式 session_id 的 schedule 动作"},
+		{(*port.ToolRecords)(nil), "toolrecordunit", portNeverBound,
+			"线上显式会话形状是 ToolRecordActions"},
+		{(*port.ToolRecordActions)(nil), "toolrecordunit", portWired,
+			"tool_record.board{op=board|enabled|set_enabled}"},
+		{(*port.AccountViewActions)(nil), "accountunit", portWired,
+			"account.list / account.details / account.select / account.balance（显式 session_id）"},
+		{(*port.WorkspaceReadActions)(nil), "workspaceunit", portWired,
+			"workspace.read{op=envs|tree|count|file|diff|git_log|repos|changes|commit}（显式 session_id）"},
 		{(*port.WorkItems)(nil), "workitemunit", portNextBatch,
-			"work_item.{board,write} 未上线（plan §1 #31；反向判据同上）"},
+			"当前会话形状由 WorkItemActions 适配；宽接口本身不由 Client 实现"},
+		{(*port.WorkItemActions)(nil), "workitemunit", portWired,
+			"显式 session_id 的 work_item 动作"},
 
 		// —— accountunit / goalunit / referenceunit / roleunit / sshunit ——
 		{(*port.Accounts)(nil), "accountunit", portNextBatch,
 			"account.* 未上线（受限搬：凭据永不出主机，plan §1 #1）"},
-		{(*port.Goals)(nil), "goalunit", portNextBatch,
-			"goal.{pause,continue} 未上线（plan §1 #3）"},
-		{(*port.References)(nil), "referenceunit", portNextBatch,
-			"reference.tool_result 未上线（plan §1 #26）"},
-		{(*port.RoleSessionReader)(nil), "roleunit", portNextBatch,
-			"role_session.read 未上线（plan §1 #33）"},
-		{(*port.SessionSSH)(nil), "sshunit", portNextBatch,
-			"ssh.{user_spaces,set} 未上线（受限搬：凭据永不出主机，plan §1 #35）"},
+		{(*port.AccountActions)(nil), "accountunit", portWired,
+			"account.details / upsert / delete / window（显式 session_id）"},
+		{(*port.Goals)(nil), "goalroute", portNeverBound,
+			"GUI 当前会话绑定由本地 DriverView 适配；线上显式会话形状是 GoalActions"},
+		{(*port.GoalActions)(nil), "goalroute", portWired,
+			"goal.pause / goal.continue（显式 session_id）"},
+		{(*port.References)(nil), "referenceunit", portNeverBound,
+			"线上显式会话形状是 ReferenceActions"},
+		{(*port.ReferenceActions)(nil), "referenceunit", portWired,
+			"reference.tool_result"},
+		{(*port.RoleSessionReader)(nil), "roleunit", portNeverBound,
+			"线上显式会话形状是 RoleSessionActions"},
+		{(*port.RoleSessionActions)(nil), "roleunit", portWired,
+			"role_session.read"},
+		{(*port.SessionSSH)(nil), "sshunit", portWired,
+			"ssh.user_spaces / ssh.set（只含非秘密状态）"},
 
 		// —— subagentunit ——
 		{(*port.Subagents)(nil), "subagentunit", portWired, "execution.subagent_list"},
@@ -158,15 +184,38 @@ func portLedger() []portLedgerRow {
 
 // driverPortGrades 是 D7 逐格定性在判据侧的副本（与 boot 的分级表逐格对照）。
 var driverPortGrades = map[string]portLevel{
-	"Catalog":      portCritical,
-	"Reads":        portCritical,
-	"Turns":        portCritical,
-	"Answers":      portCritical,
-	"Observations": portCritical,
-	"Lifecycle":    portOptional,
-	"Orphans":      portOptional,
-	"Residency":    portOptional,
-	"Subagents":    portOptional,
+	"Catalog":               portCritical,
+	"Reads":                 portCritical,
+	"Turns":                 portCritical,
+	"Answers":               portCritical,
+	"Observations":          portCritical,
+	"Lifecycle":             portOptional,
+	"Orphans":               portOptional,
+	"Residency":             portOptional,
+	"Subagents":             portOptional,
+	"GoalActions":           portOptional,
+	"ToolRecordActions":     portOptional,
+	"ReferenceActions":      portOptional,
+	"RoleSessionActions":    portOptional,
+	"AccountViewActions":    portOptional,
+	"WorkspaceReadActions":  portOptional,
+	"Queue":                 portOptional,
+	"MessageEdit":           portOptional,
+	"Conversation":          portOptional,
+	"HistorySearchActions":  portOptional,
+	"SwitchActions":         portOptional,
+	"RoleSettings":          portOptional,
+	"WorkspaceWriteActions": portOptional,
+	"MediaActions":          portOptional,
+	"WorkItemActions":       portOptional,
+	"ScheduledTaskActions":  portOptional,
+	"SessionSubmitter":      portOptional,
+	"AccountActions":        portOptional,
+	"SessionSSH":            portOptional,
+	"SessionForker":         portOptional,
+	"SessionDeleter":        portOptional,
+	"SessionArchiver":       portOptional,
+	"SessionMetaWriter":     portOptional,
 }
 
 // TestDriverPortsLedgerMatchesWiring 钉住台账与现场的三向一致：
@@ -180,7 +229,7 @@ func TestDriverPortsLedgerMatchesWiring(t *testing.T) {
 	}
 	clientType := reflect.TypeOf((*hubclient.Client)(nil))
 
-	seen := make(map[string]struct{}, 43)
+	seen := make(map[string]struct{}, len(portLedger()))
 	wired := 0
 	for _, row := range portLedger() {
 		ifaceType := reflect.TypeOf(row.iface).Elem()

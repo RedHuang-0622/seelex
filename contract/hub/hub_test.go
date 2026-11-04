@@ -331,9 +331,22 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			"session.snapshot", "session.history",
 			"orphan.list", "orphan.dispose",
 			"execution.subagent_list",
+			"goal.pause", "goal.continue",
+			"tool_record.board", "reference.tool_result", "role_session.read",
+			"account.list", "account.select", "account.balance", "workspace.read",
+			"queue.reorder", "queue.recall", "session.edit_and_fork", "history.search",
+			"conversation.view", "conversation.chat", "conversation.recover",
+			"policy.read", "policy.write",
+			"workspace.write",
+			"media.attach", "media.resolve", "media.read",
+			"work_item.board", "work_item.write",
+			"schedule.list", "schedule.edit",
+			"account.details", "account.upsert", "account.delete", "account.window",
+			"ssh.user_spaces", "ssh.set",
+			"session.fork", "session.delete", "session.archive", "session.meta",
 		},
 		hub.DirectionBoardToDriver: {
-			"event", "session_state", "board_event", "gap", "replay", "synced", "error",
+			"event", "session_state", "board_event", "gap", "replay", "synced", "error", "policy.changed",
 		},
 		hub.DirectionHostToBoard: {
 			"host.register", "host.heartbeat", "host.append",
@@ -369,8 +382,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 45 {
-		t.Fatalf("方法总数 = %d，期望 45（v6 的 43 + v7 的 board.shutdown + v8 的 host.invoke）", len(seen))
+	if len(seen) != 82 {
+		t.Fatalf("方法总数 = %d，期望 82（v16 的 81 + v17 的 1）", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")

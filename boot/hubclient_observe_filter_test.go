@@ -17,7 +17,7 @@ package boot
 //	(a) 投影：注册后 `board.state.frontends[]` 那一行的 `session_ids` 等于请求值；
 //	(b) 行为：另一个会话的事件**不投递**，请求范围内的会话事件照旧投递。
 //
-// 依赖方向：本用例走 `DialTUIHub`（生产唯一拨号点）+ `client.Observe`（生产唯一
+// 依赖方向：本用例走 `DialDriver`（生产唯一拨号点）+ `client.Observe`（生产唯一
 // 注册点），**不手搓 observer.register 帧**——手搓帧正是这个 bug 一直没被抓住的
 // 原因：板侧用例一直自己发 `filter`，而驱动侧发的是顶层字段，两边各自都"对"。
 
@@ -80,11 +80,11 @@ func TestObserveRegistrationCarriesSessionFilter(t *testing.T) {
 	const wanted, other = "sess-wanted", "sess-other"
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	client, err := DialTUIHub(ctx, TUIHubDialOptions{
+	client, err := DialDriver(ctx, DriverDialOptions{
 		StateDir: stateDir, DriverID: "w9-probe", Kind: "tui", Out: io.Discard,
 	})
 	if err != nil {
-		t.Fatalf("DialTUIHub: %v", err)
+		t.Fatalf("DialDriver: %v", err)
 	}
 	defer client.Close()
 	pushes, err := client.Observe(ctx, port.ObservationOptions{

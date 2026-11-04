@@ -25,26 +25,13 @@ import (
 // "谁是写者"的判定——每一次判定都问 store（`Acquire`/`Renew`/`Current`），
 // 内存里没有任何可以领先或落后于盘的 epoch 值。
 
-// 租约定参（实施规格 §1 D28，wi-p1-lease 定的两个常量）。
-//
-// 依据（为什么是这两个数）：
-//   - **`LeaseTTL = 30s`**：它同时是"崩溃到可接管"的最坏等待上界。P2 的判据是
-//     "`kill -9` 宿主后 30s 内接管"（§4 `wi-p2-recover`），把 TTL 定成 30s 之后，
-//     "租约到期即可接管"与那条判据是同一个数字，不需要再引入"判活"这条捷径
-//     （D10 禁止用 PID 判活：PID 会复用，判活判错就是双写）。
-//   - **`HeartbeatInterval = LeaseTTL / 3 = 10s`**：三次机会——单次心跳丢包/调度
-//     抖动不至于失权，而连续两次失约仍留一次。这个"TTL/3"不是新发明的口径：
-//     `store/root/data_root_lock.go` 的数据根锁心跳就是 `stale_after/3` 并夹在
-//     10s–120s（文件头第 2 条），10s 恰好落在它的下限。两套租约用同一个续租
-//     节奏，运维只需要记一个数。
-//
-// 定参的**边界**：TTL 不接受对端指定（`host.register` 的参数里没有 ttl 字段）。
-// 允许宿主报 TTL 等于让"我不想被接管"变成一个可以自己声明的权利。
+// 租约定参的唯一声明在 contract/hub。server 与宿主都消费同一份契约，
+// 这里只保留包内既有调用点的薄别名，不复制数值。
 const (
 	// LeaseTTL 是一版写权租约的有效期；过期即无持有者，接管方以 epoch=0 拿 旧+1。
-	LeaseTTL = 30 * time.Second
+	LeaseTTL = contracthub.LeaseTTL
 	// HeartbeatInterval 是宿主应发的续租间隔（= LeaseTTL/3）。
-	HeartbeatInterval = LeaseTTL / 3
+	HeartbeatInterval = contracthub.HeartbeatInterval
 )
 
 // LeaseRevokeReasonTakenOver 是 `host.lease_revoked` 的唯一理由（P1）：
@@ -171,43 +158,6 @@ func staleReason(err error) string {
 	return "epoch 不是当前值"
 }
 
-// hostRegisterParams 是 host.register 的参数：宿主报告"我是谁"（UPID 四段）。
-//
-// 首次注册 / 崩溃后接管都传 `epoch = 0`（"我不知道自己是第几任"），由 store 分配
-// `当前+1`；带着旧的非零 epoch 来只能在**自己还是当前持有者**时续上，否则 EPOCH_STALE。
-type hostRegisterParams struct {
-	UPID contracthub.UPID `json:"upid"`
-	// Parent 是**子进程**（subsession）额外携带的归属块；主宿主不带（nil / 全空）。
-	//
-	// 形状直接复用 `contract/hub.SubsessionIdentity`（不在这里另造一份身份类型），
-	// 字段口径：
-	//   - SubID      子进程在父会话下的稳定标识，必须与父宿主 `host.subsession.spawned`
-	//                上报的 `sub.sub_id` **是同一个值**（它是投影去重与路由的唯一键）；
-	//   - ParentUPID 父宿主完整 UPID 的 `UPID.Key()` 形态（`sid|e<epoch>|p<pid>|<started_at>`），
-	//                板子取第一段作为**父会话 ID**——归属解析（hostlink.go）要的就是它；
-	//   - Role / Kind / WorkItemID 原样进索引投影；PID / Epoch 以**自己的租约**为准（见下）。
-	//
-	// ## 一个必须显式拍板的设计点：子会话要不要领自己的写租约？
-	//
-	// **领。而且是走这条现成的 host.register，不新造第二套租约/写权模型。**
-	// 理由（三条，缺一条都得重开这个决定）：
-	//  1. 子进程是一个真 sessiond：它写自己的会话事件库（`host.append` 的 fencing 要
-	//     判"你是不是当前写者"）。它不领租约就没法 append，而给它一条"免 fence"的旁路
-	//     等于把 40 个方法名依赖的 epoch/fencing 语义开一个洞。
-	//  2. 租约模型本身就是"**每个会话**最多一个写者"（D9），子会话是一个会话，
-	//     落进这个模型不需要任何新概念：它用自己的 session_id 申请、拿自己的 epoch。
-	//     lru_rpc.go 里那句"子会话不单独领租约（D6）"约束的是**不要为子会话另开一套
-	//     写权体系**（第二套 lease、父租约的从属副本之类），不是"子进程不许有写权"；
-	//     本次一行租约判定都没改，D6 因此不破。
-	//  3. 额外只带一个 Parent 块：板子据此把这条连接挂到父会话的**归属解析链**
-	//     （hostlink.go 的 hostConnFor，同一张路由表）并把身份写进父会话的索引投影。
-	//     归属是路由事实，写权是 lease 事实，两件事各在各的表里，不互相冒充。
-	//
-	// 前提（不满足会得到显式错误，不会静默串会话）：子进程的 `upid.session_id` 必须
-	// 与父会话不同——相同就等于两个进程抢同一个会话的写权，那本来就该是 LEASE_HELD。
-	Parent *contracthub.SubsessionIdentity `json:"parent,omitempty"`
-}
-
 // registerParent 是 Parent 块的归一形态：归属解析要的是**父会话 ID**，
 // 身份投影要的是完整那几格，审计要的是 ParentUPID 原文。
 type registerParent struct {
@@ -234,7 +184,7 @@ func decodeRegisterParent(raw *contracthub.SubsessionIdentity, method string) (*
 		return nil, protocolError(LocalCodeBadFrame, method+" 的 parent 块身份非法: "+err.Error(),
 			"parent 块的形状与 host.subsession.spawned 的 sub 段同一份（contract/hub.SubsessionIdentity）")
 	}
-	parentSessionID, ok := sessionIDOfUPIDKey(identity.ParentUPID)
+	parentSessionID, ok := contracthub.SessionIDFromKey(identity.ParentUPID)
 	if !ok {
 		return nil, protocolError(LocalCodeBadFrame,
 			method+" 的 parent.parent_upid 不是 UPID.Key() 形态: "+identity.ParentUPID,
@@ -246,29 +196,6 @@ func decodeRegisterParent(raw *contracthub.SubsessionIdentity, method string) (*
 		subID:      strings.TrimSpace(identity.SubID),
 		identity:   identity,
 	}, nil
-}
-
-// sessionIDOfUPIDKey 从 `UPID.Key()` 形态里取会话 ID（第一段）。
-//
-// 为什么按 Key 形态解析而不是要求一个新字段：`SubsessionIdentity.ParentUPID` 在
-// 契约里就写明是"父宿主完整 UPID"，`UPID.Key()` 是它既有的字符串形态
-// （`contract/hub/identity.go`，索引/日志共用同一口径）。四段缺一即判非法——
-// 宁可显式拒绝，也不要从一个半截字符串里"猜"父会话。
-func sessionIDOfUPIDKey(key string) (string, bool) {
-	trimmed := strings.TrimSpace(key)
-	if trimmed == "" {
-		return "", false
-	}
-	segments := strings.Split(trimmed, "|")
-	if len(segments) != 4 {
-		return "", false
-	}
-	for _, segment := range segments {
-		if strings.TrimSpace(segment) == "" {
-			return "", false
-		}
-	}
-	return segments[0], true
 }
 
 // childSubsessionIdentity 把"子进程自己的那一版租约"折成索引投影里的身份段：
@@ -285,25 +212,6 @@ func childSubsessionIdentity(parent registerParent, lease contracthub.Lease) con
 	return identity
 }
 
-type hostRegisterResult struct {
-	Lease contracthub.Lease `json:"lease"`
-	// Registered 为 true 表示这一版租约已授予本 UPID（不是"排队中"）。
-	Registered bool `json:"registered"`
-	// EpochAssigned 为 true 表示 epoch 由 store 新分配（请求里带的是 0）。
-	EpochAssigned bool `json:"epoch_assigned"`
-	// PreviousEpoch 是上一任占用的期号（0 = 这个会话还没有过写者）。
-	PreviousEpoch uint64 `json:"previous_epoch,omitempty"`
-	// Takeover 为 true 表示这一次是**接管**（上一任期号 +1），而不是首次注册/幂等续约。
-	Takeover bool `json:"takeover,omitempty"`
-	// InterruptedTurns 是板在本次接管里补写成 `turn.interrupted` 的回合（wi-p2-recover）。
-	// 宿主把它打进日志：崩溃现场与时间线补写是两件不同的事实，运维要能对上。
-	InterruptedTurns []string `json:"interrupted_turns,omitempty"`
-	// LeaseTTLMS / HeartbeatIntervalMS 让宿主不必把 TTL 常量抄一份（抄一份就会漂移）。
-	LeaseTTLMS          int64  `json:"lease_ttl_ms"`
-	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
-	ServerTime          string `json:"server_time"`
-}
-
 // handleHostRegister 申请写权：冲突 → LEASE_HELD（错误体带当前持有者），
 // 旧 epoch → EPOCH_STALE；授予成功则向同会话的旧持有者推 lease_revoked，
 // 并在本次授予是"接管"时补写上一任留下的未完成回合（wi-p2-recover）。
@@ -312,7 +220,7 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	if refused != nil {
 		return nil, refused
 	}
-	var params hostRegisterParams
+	var params contracthub.HostRegisterParams
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "host.register 参数无法解析: "+err.Error(),
 			`参数形如 {"upid":{"session_id","epoch","pid","started_at"}}；首次注册 epoch=0`)
@@ -361,7 +269,7 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	}
 	// 宿主起来 = 这个会话真的被使用了（真实活动，写 LastActiveAt）。
 	s.noteActivity(ctx, lease.SessionID)
-	result := &hostRegisterResult{
+	result := &contracthub.HostRegisterResult{
 		Lease:               lease,
 		Registered:          true,
 		EpochAssigned:       upid.Epoch == 0,
@@ -389,31 +297,6 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	return result, nil
 }
 
-// hostHeartbeatParams 是宿主心跳：upid 里带着它以为的 epoch（用于 fencing）。
-type hostHeartbeatParams struct {
-	UPID contracthub.UPID `json:"upid"`
-	// BusyReasons 是宿主侧声明"我现在不可淘汰"的理由（设计 §4.4）。
-	//
-	// 它存在的唯一理由是：**有些忙只在宿主进程里看得见**（后台作业 bash_bg 未收口）。
-	// 板子看不到那些作业，只能由宿主上报。语义是"最新快照"（每次心跳覆盖），
-	// 不是增量——增量一旦丢一次心跳就会永远忙。
-	BusyReasons []string `json:"busy_reasons,omitempty"`
-	// Phase 是宿主自报的承载阶段（P0：`idle|busy|draining|drained`）。
-	//
-	// 为什么挂在心跳里而不是新增方法：`host.heartbeat` 本来就是"我还活着 + 我现在
-	// 什么状态"这条 10s 的既有事实面，多一格字段是**只加不删**；新开一个
-	// `host.phase` 方法则要升协议版本，而 P0 的承诺是"不改行为"。
-	// 缺省（空串）= 宿主没报，登记表保持上一次观测，不猜。
-	Phase string `json:"phase,omitempty"`
-}
-
-type hostHeartbeatResult struct {
-	Lease               contracthub.Lease `json:"lease"`
-	LeaseTTLMS          int64             `json:"lease_ttl_ms"`
-	HeartbeatIntervalMS int64             `json:"heartbeat_interval_ms"`
-	ServerTime          string            `json:"server_time"`
-}
-
 // handleHostHeartbeat 同时做两件事：**续租**（store 续 `ExpiresAt`）与
 // **更新宿主活性**（hub 侧路由表里的 last_seen）。
 //
@@ -424,7 +307,7 @@ func handleHostHeartbeat(ctx context.Context, s *Server, conn *connState, frame 
 	if refused != nil {
 		return nil, refused
 	}
-	var params hostHeartbeatParams
+	var params contracthub.HostHeartbeatParams
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "host.heartbeat 参数无法解析: "+err.Error(),
 			`参数形如 {"upid":{"session_id","epoch","pid","started_at"}}`)
@@ -446,7 +329,7 @@ func handleHostHeartbeat(ctx context.Context, s *Server, conn *connState, frame 
 	// 心跳**只**更新"这条连接还活着"与宿主声明的 busy 快照；它不写 LastActiveAt：
 	// 心跳是 10 秒一次的机械行为，把它算成活动，空闲会话就永远不会被淘汰。
 	s.residency.SetDeclared(upid.SessionID, params.BusyReasons)
-	return &hostHeartbeatResult{
+	return &contracthub.HostHeartbeatResult{
 		Lease:               lease,
 		LeaseTTLMS:          LeaseTTL.Milliseconds(),
 		HeartbeatIntervalMS: HeartbeatInterval.Milliseconds(),

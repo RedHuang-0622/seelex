@@ -1,6 +1,6 @@
 ## 生态位
 
-`port` 是**驱动层**的端口声明：一个驱动（TUI / GUI / bot / debug，以及将来的 headless）要「看板子上的会话」所需的最小面，形状只由线上的 `contract/hub` 帧决定。实现方是 [`driver/hubclient`](../hubclient/README.md)，装配方是 `boot/tui_dial.go`，消费方是前端本身。
+`port` 是**驱动层**的端口声明：一个驱动（TUI / GUI / headless / bot / debug）要「看板子上的会话」所需的最小面，形状只由线上的 `contract/hub` 帧决定。实现方是 [`driver/hubclient`](../hubclient/README.md)，装配方是 `boot/tui_dial.go`，消费方是各前端自己的端口适配层。
 
 ## 职责
 

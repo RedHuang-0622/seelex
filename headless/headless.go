@@ -567,7 +567,11 @@ func (server *Server) serveEvents(writer http.ResponseWriter, request *http.Requ
 	// 立刻开始发事件；若订阅晚于首次 flush，这中间发布的事件会直接丢掉，
 	// 订阅方要等到下一次事件（或 15s 心跳）才知道——驱动侧表现为"读事件超时"
 	// （2026-09-11 偶发：TestHeadlessEventsStream 约 2% 概率卡满 5s 超时）。
-	subscription := server.deps.Events.Subscribe(headlessEventBuffer)
+	subscription, err := subscribeHeadlessEvents(request.Context(), server.deps.Events, headlessEventBuffer)
+	if err != nil {
+		http.Error(writer, err.Error(), http.StatusBadGateway)
+		return
+	}
 	defer subscription.Close()
 	writer.Header().Set("Content-Type", "text/event-stream")
 	writer.Header().Set("Cache-Control", "no-cache")
@@ -605,4 +609,14 @@ func (server *Server) serveEvents(writer http.ResponseWriter, request *http.Requ
 			flusher.Flush()
 		}
 	}
+}
+
+// subscribeHeadlessEvents 优先使用可返回注册错误的上下文订阅；mono owner 仍是
+// 旧的 Subscribe(buffer) 形状，因此保留一层零判据兼容，且只在这里收口。
+func subscribeHeadlessEvents(ctx context.Context, events ViewEvents, buffer int) (EventSubscription, error) {
+	if contextual, ok := events.(contextualEvents); ok {
+		return contextual.SubscribeContext(ctx, buffer)
+	}
+	legacy := events.Subscribe(buffer)
+	return EventSubscription{Events: legacy.Events, close: legacy.Close}, nil
 }

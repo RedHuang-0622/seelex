@@ -1,0 +1,494 @@
+package hubapp
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
+	"github.com/RedHuang-0622/seelex/application/hub/units/boardunit"
+	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit"
+	"github.com/RedHuang-0622/seelex/application/hub/units/subagentunit"
+	"github.com/RedHuang-0622/seelex/boot/shared"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/hubwire"
+	"github.com/RedHuang-0622/seelex/kernel/limit"
+	"github.com/RedHuang-0622/seelex/store"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
+)
+
+// ErrHubAlreadyRunning 是「本机已经有一个 hub」的显式判据。
+//
+// 第二个 hub 必须**立刻失败**而不是抢锁等待：它一旦启动就会覆盖
+// hub.endpoint.json，把已经连着的驱动指向一根没人听的管道。
+var ErrHubAlreadyRunning = errors.New("boot: 本机已有另一个 hub 在运行")
+
+// HubOptions 是 seelex-hub 一次装配的全部输入。
+//
+// 入口只把「参数 + 构建期版本」装进来，其余判断都在这里——这样第二个入口（或
+// 测试）不必各自复述一遍启动顺序（与 boot.Options 同一取向）。
+type HubOptions struct {
+	// Version 是构建期版本（internal/buildinfo.Version，可经 ldflags 注入）。
+	Version string
+	// Out 是装配回显与自检输出的去处；nil 表示 os.Stdout。
+	Out io.Writer
+	// StateDir 是 hub 的进程级状态目录（endpoint / 锁文件）；空表示
+	// DefaultHubStateDir()。install_id 由它派生，所以同一个目录 = 同一个安装。
+	StateDir string
+	// PipePath 覆盖默认管道路径（`\\.\pipe\seelex-hub` / `<runtime>/seelex-hub.sock`）。
+	// 生产留空；测试与多安装联调时用。
+	PipePath string
+	// DebugEndpoint 是内置 debug 驱动的**监听地址**（P6 的 wi-p6-headless）。
+	// 空 = 不开 debug 面（endpoint 文件里不写 debug_endpoint）。
+	// 非空必须是环回 host:port（`127.0.0.1:0` = 端口由系统分配）；**实际**地址
+	// 回写 endpoint 文件，驱动据此发一帧（见 HubDebugRPC）。
+	// 非环回地址是装配错误：debug 面没有鉴权，绑到 0.0.0.0 等于把板子交出去。
+	DebugEndpoint string
+	// Index 注入会话索引实现。空则用内存索引（P1 的派生数据实现）。
+	// 给了 StorePath 时，冷启动会用 store 上扫到的会话往里填（wi-p3-reindex）：
+	// 注入实现与盘上事实会被合并，索引行本身仍是派生数据。
+	Index apphub.SessionIndex
+	// StorePath 是数据根里的会话目录（与主程序 `-store` 同一口径：
+	// `<dataRoot>/sessions`）。给定后 hub 用 **store 的持久 epoch 行** 仲裁写权
+	// （`<dataRoot>/sessions-json/lease/…`，与 sessiond 同一个根）。
+	// 留空 = 不装配租约仲裁：`host.register/heartbeat/append/deregister` 会显式回
+	// METHOD_NOT_IMPLEMENTED。**不猜默认路径**是刻意的：猜错就是在错的根上发 epoch，
+	// 两个宿主会拿到同一个期号（D9/D12）。
+	StorePath string
+	// Leases 直接注入仲裁实现（测试/装配方用）；非空时优先于 StorePath。
+	Leases apphub.LeaseArbiter
+	// Journal 是宿主事件库（wi-p2-host 的落盘点）。非空时优先于 StorePath；
+	// 空 + StorePath 非空 → 由 buildHostEventJournal 装配（store 事件库）。
+	// 两者都空 = 不落盘：host.append 一律显式拒绝（先落盘后推是硬约束）。
+	Journal apphub.EventJournal
+	// Push 直接注入推送扇出器（测试/装配方用）；空则装配一个默认的
+	// `application/hub.Fanout`（P1 的推送状态只在本进程内存里，重启即空）。
+	Push *apphub.Fanout
+	// Limits 是 LRU 淘汰的两个数（D13：runtime.max_live_hosts / runtime.max_idle_minutes）。
+	// 零值 = 出厂值 4 / 15；由 kernel/limit 的配置值经入口传进来。
+	Limits apphub.LRULimits
+	// Launcher 是"把已淘汰会话拉起来"的端口（wi-p3-lru 的唤醒）。空 = 不能唤醒：
+	// turn.on 指向没有宿主的会话时会显式回 HOST_UNREACHABLE，绝不假装受理。
+	Launcher apphub.HostLauncher
+	// Reads 是驱动读面的会话内容端口（wi-p4-driver-read）。**空 = 走宿主隧道**
+	// （W4）：读的执行体在 sessiond（`boot/sessiond_reads.go` 的
+	// SessionReadInvocations），板只做路由（`application/hub/server/host_reads.go`）。
+	// 这一格只剩"显式注入"一个用途（测试夹具 / 装配方），板**不再自己开数据根查库**：
+	// 那与 C6（hub 是网关不是引擎）相反，也是 W4 要拆掉的耦合。
+	Reads apphub.SessionReads
+	// HistoryWindow 是驱动读面的窗口口径（`limits.history_window`，出厂 200）。
+	// 零值 = 由本函数从 kernel/limit 取（见下方装配），入口不必自己读。
+	HistoryWindow int
+	// OrphanLedger 是孤儿审批处置的入账口（wi-p5-orphan）。空 = 未装配：
+	// orphan.dispose 显式回 METHOD_NOT_IMPLEMENTED（处置必须入账，不改半截状态）。
+	// 给了 StorePath 而没注入时，本函数用 `boot/hub_decision.go` 的
+	// store 适配器自动接线（落点 `<账本根>/.seelex/decisions/ledger.jsonl`）。
+	OrphanLedger apphub.OrphanLedger
+	// LedgerRoot 是决策账本的根（`<LedgerRoot>/.seelex/decisions/ledger.jsonl`）。
+	// 空 = 取 StorePath 的父目录（数据根）。**不在别处再拼一个数据根**：
+	// 账本落点猜错会出现"人处置过、账本里查不到"的账，而 append-only 补不回来。
+	LedgerRoot string
+	// SessiondBinary 是唤醒时要拉起的宿主可执行文件（P3）。空 = 探测
+	// SEELEX_SESSIOND_BIN 或 hub 同目录下的 seelex-sessiond；见 HubHostLauncher。
+	SessiondBinary string
+	// Now 可注入时钟；nil 用 time.Now。
+	Now func() time.Time
+	// BootID 可注入启动标识；空则探测（Windows 用开机时长，Linux 用 boot_id）。
+	BootID string
+	// ExitWhenDrained 让板在**一次 `board.shutdown` 收尾完成**之后自己退出（P2）。
+	//
+	// 为什么必须有这个开关：托盘"退出"要的是"整台机器收干净"，而收尾顺序是
+	// 宿主先退、板后退。没有它，板会在宿主全没了之后继续常驻，级联就永远差最后一步
+	// （supervisor 只能强杀板子——那正是"退了一半"）。关掉它就回到 P1 的形状
+	// （收宿主、板继续常驻），这是本阶段的回滚口径。
+	ExitWhenDrained bool
+}
+
+// HubApp 是一次 hub 装配的产物。
+//
+// P1 的能力边界写在 Health().Notes 与 hello 回执里：索引 + 握手 + 路由 + 观察者推送
+// （wi-p1-push-rpc）+ 写权租约已接线，会话宿主（P2）还没有。
+type HubApp struct {
+	opts      HubOptions
+	stateDir  string
+	installID string
+	hub       contracthub.HubUPID
+	lock      *instanceLock
+	endpoint  HubEndpoint
+	index     apphub.SessionIndex
+	leases    apphub.LeaseArbiter
+	push      *apphub.Fanout
+	journal   apphub.EventJournal
+	// journalStores 是本进程打开的事件库句柄（Shutdown 要关它）；
+	// 注入式 Journal 时为空（句柄归注入方）。
+	journalStores *store.Stores
+	server        *hubsrv.Server
+
+	shutdownOnce sync.Once
+	shutdownErr  error
+}
+
+// RunHub 装配控制板：抢单实例锁 → 起监听端 → 原子发布 endpoint → 交回可 Serve 的 App。
+//
+// 顺序不能换：**先锁再碰 endpoint**。反过来的话，第二个 hub 会在发现已被占用的
+// 同一刻覆盖掉第一个 hub 的 endpoint，第一个 hub 从此在文件上"不存在"。
+func RunHub(opts HubOptions) (*HubApp, error) {
+	if opts.Out == nil {
+		opts.Out = os.Stdout
+	}
+	if opts.Version == "" {
+		return nil, errors.New("boot: hub 缺少 Version（应由入口传 internal/buildinfo.Version）")
+	}
+	if contracthub.ProtoVersion <= 0 {
+		return nil, errors.New("boot: protoVersion 未声明（D25 要求唯一协议版本常量）")
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	stateDir := opts.StateDir
+	if stateDir == "" {
+		stateDir = DefaultHubStateDir()
+	}
+	installID := DeriveInstallID(stateDir)
+
+	lock, err := acquireInstanceLock(stateDir, installID)
+	if err != nil {
+		return nil, err
+	}
+	// 从这里往下任何一步失败都必须放锁：否则"启动失败"会变成"永远起不来"。
+	release := func() { _ = lock.Release() }
+
+	bootID := opts.BootID
+	if bootID == "" {
+		bootID = currentBootID()
+	}
+	if bootID == "" {
+		release()
+		return nil, errors.New("boot: 无法确定本机 boot_id：拒绝启动（否则陈旧 endpoint 判定会退化成只看 pid）")
+	}
+	pipePath := opts.PipePath
+	if pipePath == "" {
+		pipePath = hubwire.DefaultPipePath()
+	}
+	startedAt := opts.Now().UTC()
+	endpoint := HubEndpoint{
+		Pipe:         pipePath,
+		PID:          os.Getpid(),
+		StartedAt:    startedAt,
+		BootID:       bootID,
+		ProtoVersion: contracthub.ProtoVersion,
+		// DebugEndpoint 在 debug 监听端**真起来之后**才填（见下）：先写地址再监听，
+		// 就是对外公布一个没人接的地址——P6 wi-p6-headless 补的正是这个缺口。
+	}
+	hubUPID := endpoint.HubUPID(installID)
+	if err := hubUPID.Validate(); err != nil {
+		release()
+		return nil, fmt.Errorf("boot: hub 身份非法: %w", err)
+	}
+
+	// 上一份 endpoint 是陈旧的就报一行原因：这是"接管被强杀的上一个 hub"的唯一证据。
+	previousNote := ""
+	if previous, readErr := ReadHubEndpoint(stateDir); readErr == nil {
+		status := previous.Status(opts.Now())
+		if status.Alive {
+			// 锁在自己手里却说它还活着：要么判活口径漏了，要么上一实例刚死在这一瞬。
+			previousNote = fmt.Sprintf("覆盖了一份自称存活的 endpoint（pid=%d）：%s", previous.PID, status.Reason)
+		} else {
+			previousNote = fmt.Sprintf("接管陈旧 endpoint（pid=%d）：%s", previous.PID, status.Reason)
+		}
+	}
+
+	listener, err := hubsrv.Listen(pipePath)
+	if err != nil {
+		release()
+		return nil, fmt.Errorf("boot: hub 监听端: %w", err)
+	}
+	// debug 监听面（wi-p6-headless）：只有给了 --debug-endpoint 才起，且只绑环回。
+	// 实际地址（端口由系统分配）回写 endpoint 文件；没起成功就**不写**地址。
+	debug, err := listenDebugFace(opts.DebugEndpoint)
+	if err != nil {
+		_ = listener.Close()
+		release()
+		return nil, err
+	}
+	endpoint.DebugEndpoint = debug.Address
+	// 两个监听端合成一个：同一个 Server、同一套帧协议与方法表（见 hubsrv.MultiListener）。
+	// 只有主面时 MultiListener 原样返回，不多起协程；Close 会同时关掉两个。
+	listener = hubsrv.MultiListener(listener, debug.Listener)
+	index := opts.Index
+	if index == nil {
+		index = apphub.NewMemoryIndex()
+	}
+	leases, err := resolveLeases(opts)
+	if err != nil {
+		_ = listener.Close()
+		release()
+		return nil, err
+	}
+	// 推送扇出器：P1 的推送状态（seq / 重播环 / 观察者队列）只在本进程内存里。
+	// 这里默认装配而不是留给调用方：一块"会握手、会回索引、却不会推"的板子
+	// 对驱动来说只是半块板，装配缺失不该靠运行期才发现。
+	push := opts.Push
+	if push == nil {
+		push = apphub.NewFanout(apphub.FanoutOptions{Now: opts.Now})
+	}
+	journal, journalStores, err := resolveJournal(opts)
+	if err != nil {
+		_ = listener.Close()
+		release()
+		return nil, err
+	}
+	// 会话只读面（W4）：板这一侧**不再开数据根查库**——`opts.Reads` 只在显式注入
+	// 时非 nil（测试夹具/装配方），其余一律由服务端走宿主隧道（host.invoke）。
+	// 于是这里没有"读面句柄"要开、要关、要在失败路径上回滚。
+	reads := opts.Reads
+	// 索引重建（wi-p3-reindex）：必须在服务端装配**之前**，否则第一条 session.list
+	// 会看到空索引、第一条推送会从 seq=1 重来。顺带把扇出器的 seq 起点抬到盘上事实。
+	index, err = prepareIndex(opts, index, push)
+	if err != nil {
+		_ = listener.Close()
+		release()
+		return nil, err
+	}
+	// 读面窗口口径的默认值在这里兜底：入口（infra/hub）只做解析/装配/Run，
+	// 不该为了一个配置项去 import kernel/limit（边界见
+	// docs/arch/infra-binaries-and-entries.md §2）。零值 = 取 limits.history_window。
+	if opts.HistoryWindow == 0 {
+		opts.HistoryWindow = limit.Get().HistoryWindow
+	}
+	serving, err := hubsrv.New(hubsrv.Options{
+		Hub:      hubUPID,
+		Index:    index,
+		Leases:   leases,
+		Push:     push,
+		Journal:  journal,
+		Limits:   opts.Limits,
+		Launcher: opts.Launcher,
+		Reads:    reads,
+		// 读面的窗口口径从这里进服务端：入口（infra/hub）把它从 kernel/limit 的
+		// limits.history_window 读进来，服务端只认这一个数。
+		HistoryWindow: opts.HistoryWindow,
+		// 孤儿审批处置的账本落点（wi-p5-orphan）：没装配时服务端显式拒绝处置，
+		// 不会"只改内存状态"。
+		OrphanLedger: resolveOrphanLedger(opts),
+		// 板级收工的收尾口径（P2）：开关开 = 收完自己退；关 = 只收宿主、板常驻。
+		ExitWhenDrained: opts.ExitWhenDrained,
+		BuildID:         "seelex-hub@" + opts.Version + "+proto" + strconv.Itoa(contracthub.ProtoVersion),
+		Listener:        listener,
+		Now:             opts.Now,
+		Out:             opts.Out,
+		SessionResidency: sessionunit.New(sessionunit.Options{
+			Index: index, Journal: journal, Push: push, Now: opts.Now,
+			Logf: func(format string, args ...any) {
+				if opts.Out != nil {
+					fmt.Fprintf(opts.Out, format+"\n", args...)
+				}
+			},
+		}),
+		BoardPresence:      &boardunit.Presence{},
+		SubagentProjection: subagentunit.Projection{},
+	})
+	if err != nil {
+		_ = listener.Close()
+		release()
+		return nil, fmt.Errorf("boot: hub 服务端装配: %w", err)
+	}
+	// endpoint 在监听端就绪之后才发布：驱动只要看见它，就一定连得上。
+	if err := WriteHubEndpoint(stateDir, endpoint); err != nil {
+		_ = serving.Close()
+		release()
+		return nil, err
+	}
+	app := &HubApp{
+		opts: opts, stateDir: stateDir, installID: installID, hub: hubUPID,
+		lock: lock, endpoint: endpoint, index: index, leases: leases, push: push,
+		journal: journal, journalStores: journalStores, server: serving,
+	}
+	fmt.Fprintf(opts.Out, "seelex-hub 就绪：pipe=%s pid=%d proto=v%d install=%s\n",
+		pipePath, endpoint.PID, endpoint.ProtoVersion, installID)
+	fmt.Fprintf(opts.Out, "单实例锁：%s；发现文件：%s\n", lock.Describe(), HubEndpointPath(stateDir))
+	if journal != nil {
+		fmt.Fprintf(opts.Out, "事件库：store 会话事件库（host.append 落盘后才推）\n")
+	} else {
+		fmt.Fprintf(opts.Out, "事件库：未装配（host.append 会显式回 METHOD_NOT_IMPLEMENTED；用 --store-path 装配）\n")
+	}
+	// 读面走哪条路由必须回显：这是"这块板的 session.snapshot 读的是谁"
+	// 的现场判据，与 hello.features.read_api 同一个事实的两个读法（W4）。
+	if reads != nil {
+		fmt.Fprintf(opts.Out, "会话读面：注入的只读端口（测试/装配方；session.snapshot / session.history 走本进程，窗口口径=%d）\n",
+			opts.HistoryWindow)
+	} else {
+		fmt.Fprintf(opts.Out, "会话读面：宿主隧道 host.invoke（session.snapshot / session.history 由该会话的 sessiond 读盘，窗口口径=%d）\n",
+			opts.HistoryWindow)
+	}
+	// debug 面开没开必须回显：这是「seelex-hub debug rpc 能不能用」的现场判据，
+	// 与 endpoint 文件里的 debug_endpoint 是同一个事实的两个读法。
+	fmt.Fprintf(opts.Out, "debug 端点：%s\n", debug.Note)
+	if previousNote != "" {
+		fmt.Fprintf(opts.Out, "endpoint：%s\n", previousNote)
+	}
+	return app, nil
+}
+
+// resolveLeases 选租约仲裁实现：显式注入 > StorePath 指向的持久 epoch > 未装配。
+//
+// 第三种情况是**有意的拒绝**而不是降级：hub 内存里存一份 epoch 会让"重启丢了
+// epoch 就双写"（D9 的原话），所以宁可不仲裁，也不假装仲裁。
+func resolveLeases(opts HubOptions) (apphub.LeaseArbiter, error) {
+	if opts.Leases != nil {
+		return opts.Leases, nil
+	}
+	storePath := strings.TrimSpace(opts.StorePath)
+	if storePath == "" {
+		return nil, nil
+	}
+	// 与 boot.InitStore 同一口径：epoch 根 = `<filepath.Dir(StorePath)>/sessions-json`，
+	// 即 jsonRepository.root。用 Config.Normalize 求它而不是自己拼字符串：
+	// 拼错了就是一个"看起来对"的第二个数据根。
+	config, err := storesession.Config{}.Normalize(filepath.Dir(storePath))
+	if err != nil {
+		return nil, fmt.Errorf("boot: hub 租约数据根: %w", err)
+	}
+	return store.NewLeaseArbiter(store.NewLeaseEpochStore(config.Path)), nil
+}
+
+// Leases 返回装配的租约仲裁端口（nil = 未装配；测试与诊断用）。
+func (a *HubApp) Leases() apphub.LeaseArbiter { return a.leases }
+
+// Push 返回装配的推送扇出器（观察者注册与时序判据用）。
+//
+// 它也是宿主侧唯一的"发布事件"入口：P1 还没有事件存储，宿主 append 的事件
+// 由装配方经它扇出；P2 接线后仍走同一处（扇出不重造）。
+func (a *HubApp) Push() *apphub.Fanout { return a.push }
+
+// Serve 是 hub 的常驻循环（accept + 每连接一个 goroutine），阻塞到 Shutdown。
+//
+// `--exit-when-drained`（P2）：多一条退出路径——一次 `board.shutdown` 把在册宿主
+// 收干净之后，板自己退。这不是"没有人连就退"（前端随时可以走，板必须常驻），
+// 而是"整台机器收工"这唯一一件事的收尾。
+func (a *HubApp) Serve() error {
+	if a == nil || a.server == nil {
+		return fmt.Errorf("%w（hub 未完成装配）", shared.ErrRuntimeNotWired)
+	}
+	if !a.opts.ExitWhenDrained {
+		return a.server.Serve()
+	}
+	served := make(chan error, 1)
+	go func() { served <- a.server.Serve() }()
+	select {
+	case err := <-served:
+		return err
+	case <-a.server.Drained():
+		fmt.Fprintf(orStdout(a.opts.Out), "收尾完成：在册宿主清零，板退出（--exit-when-drained）\n")
+		return a.server.Close()
+	}
+}
+
+// Shutdown 按「先断流、再销名、最后放锁」的顺序释放资源，幂等。
+//
+// 顺序理由：endpoint 是给外人看的承诺，锁是给下一个自己看的门槛。
+// 先删 endpoint 再停监听端，会有一小段「文件没了但管道还活着」的错位；
+// 先停监听端再删文件，最坏只是有人连到一个正在关闭的管道并收到 EOF——可重试。
+func (a *HubApp) Shutdown() error {
+	if a == nil {
+		return nil
+	}
+	a.shutdownOnce.Do(func() {
+		var failures []error
+		if a.server != nil {
+			failures = append(failures, a.server.Close())
+		}
+		if a.stateDir != "" {
+			failures = append(failures, RemoveHubEndpoint(a.stateDir))
+		}
+		if a.journalStores != nil {
+			failures = append(failures, a.journalStores.Close())
+		}
+		if a.lock != nil {
+			failures = append(failures, a.lock.Release())
+		}
+		a.shutdownErr = errors.Join(failures...)
+	})
+	return a.shutdownErr
+}
+
+// Endpoint 返回本进程发布的发现文件内容（调试与测试用）。
+func (a *HubApp) Endpoint() HubEndpoint { return a.endpoint }
+
+// HubUPID 返回本进程的板身份。
+func (a *HubApp) HubUPID() contracthub.HubUPID { return a.hub }
+
+// Server 交出服务端句柄（运维与测试读面：宿主生命周期顺序、drained 记录）。
+//
+// 只用于读取派生观察面（Lifecycle / DrainedRecords），不用于驱动业务方法——
+// 方法面一律走协议（否则会绕开 fencing 与协议语义）。
+func (a *HubApp) Server() *hubsrv.Server { return a.server }
+
+// Index 返回装配进来的会话索引（P2 起宿主注册要往里写行）。
+func (a *HubApp) Index() apphub.SessionIndex { return a.index }
+
+// Journal 返回装配的事件库（nil = 未装配）。
+//
+// 读面用途仅限诊断与判据：崩溃接管的"时间线无空洞"要能从盘上复核（`Tail`），
+// 而不是只看推送过什么。写面仍然只走协议（host.append），不从装配层直插。
+func (a *HubApp) Journal() apphub.EventJournal { return a.journal }
+
+// HubSelfCheck 只做参数与身份校验：不抢单实例锁、不发布 endpoint、不起监听端。
+//
+// 存在的理由：`--version` / `--health` 必须能在「另一个 hub 正跑着」的时候照常返回。
+// 让自检路径去抢锁，会得出「另一个实例有害」的假结论（自检把正常状态报成冲突）。
+func HubSelfCheck(opts HubOptions) (Health, error) {
+	if opts.Version == "" {
+		return Health{}, errors.New("boot: hub 缺少 Version（应由入口传 internal/buildinfo.Version）")
+	}
+	if opts.Out == nil {
+		opts.Out = os.Stdout
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	stateDir := opts.StateDir
+	if stateDir == "" {
+		stateDir = DefaultHubStateDir()
+	}
+	bootID := opts.BootID
+	if bootID == "" {
+		bootID = currentBootID()
+	}
+	if bootID == "" {
+		return Health{}, errors.New("boot: 无法确定本机 boot_id")
+	}
+	pipePath := opts.PipePath
+	if pipePath == "" {
+		pipePath = hubwire.DefaultPipePath()
+	}
+	endpoint := HubEndpoint{
+		Pipe:          pipePath,
+		PID:           os.Getpid(),
+		StartedAt:     opts.Now().UTC(),
+		BootID:        bootID,
+		ProtoVersion:  contracthub.ProtoVersion,
+		DebugEndpoint: opts.DebugEndpoint,
+	}
+	app := &HubApp{
+		opts: opts, stateDir: stateDir, installID: DeriveInstallID(stateDir),
+		hub: endpoint.HubUPID(DeriveInstallID(stateDir)), endpoint: endpoint,
+	}
+	return app.Health(), nil
+}
+
+// Health 返回本进程自检读数：不依赖外部服务，只描述自己。
+func (a *HubApp) Health() Health {
+	return shared.NewHealth("seelex-hub", a.opts.Version, false,
+		"P1 已接线：单实例锁 / endpoint 发现 / hello 握手 / session.list·session.create·board.state / host.register·heartbeat·append·deregister（写权租约） / observer.register·ack·unregister + 逐连接推送（event·gap·replay·synced）",
+		"未接线：会话宿主 P2——宿主面事件落盘与 turn.* 会显式回 METHOD_NOT_IMPLEMENTED；hub 未给 --store-path 时租约也不仲裁",
+		"--health 只做自检，不抢单实例锁、不发布 endpoint",
+		"pipe="+a.endpoint.Pipe+" pid="+fmt.Sprint(a.endpoint.PID)+" boot_id="+a.endpoint.BootID)
+}

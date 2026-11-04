@@ -5,6 +5,9 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/application/hub/units/boardunit"
+	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit"
+	"github.com/RedHuang-0622/seelex/application/hub/units/subagentunit"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -115,10 +118,16 @@ func newHarnessWithJournal(t *testing.T, journal apphub.EventJournal) *harness {
 		t.Fatalf("Listen(%q): %v", path, err)
 	}
 	push := apphub.NewFanout(apphub.FanoutOptions{Now: func() time.Time { return fixedNow }})
+	index := apphub.NewMemoryIndex()
 	srv, err := New(Options{
-		Hub: testHubUPID(), Index: apphub.NewMemoryIndex(), Leases: leases,
+		Hub: testHubUPID(), Index: index, Leases: leases,
 		Push: push, Journal: journal, Listener: listener,
 		Now: func() time.Time { return fixedNow },
+		SessionResidency: sessionunit.New(sessionunit.Options{
+			Index: index, Journal: journal, Push: push, Now: func() time.Time { return fixedNow },
+		}),
+		BoardPresence:      &boardunit.Presence{},
+		SubagentProjection: subagentunit.Projection{},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)

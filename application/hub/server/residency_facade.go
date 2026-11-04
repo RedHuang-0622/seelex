@@ -1,7 +1,7 @@
 package server
 
 import (
-	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit"
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -43,6 +43,6 @@ func (s *Server) DurableBusyKeys(sessionID string, reason contracthub.BusyReason
 //
 // 它是**读面**，不只是判据兼容面：`board.state.busy_restore` 与启动壳的
 // `boot/busy_restore_journal_test.go` 都从这里取"这次重启把几笔未结案审批捡回来了"。
-func (s *Server) BusyRestore() sessionunit.BusyRestoreReport {
+func (s *Server) BusyRestore() apphub.BusyRestoreReport {
 	return s.residency.Report()
 }

@@ -113,7 +113,7 @@ func TestRequirePluginsIsExplicitAboutZeroPlugins(t *testing.T) {
 func TestPluginRootChainIsTheOnlySourceOfLoaderRoots(t *testing.T) {
 	// 装配段在 boot：loader 在那里用责任链解析出的 roots 构造，
 	// 而“-plugins 的值不许被别处自己拼”这条判据仍由下面的调用点计数来钉。
-	source, err := os.ReadFile(filepath.Join("boot", "engine_plugins.go"))
+	source, err := os.ReadFile(filepath.Join("boot", "sessiondapp", "engine_plugins.go"))
 	if err != nil {
 		t.Fatal(err)
 	}

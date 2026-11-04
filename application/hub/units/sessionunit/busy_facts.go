@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
@@ -32,32 +31,8 @@ import (
 //     这回事；重启后重建一条 subsession_alive 是纯粹的谎话（比对不存在的进程）。
 //   - `user_pinned`：它是**人的决定**，写在索引行上（本来就要跨重启保留），不是运行事实。
 
-// BusyRestoreReport 是冷启动 busy 重建的读数（board.state 直接展示它）。
-type BusyRestoreReport struct {
-	// Ran 表示本进程启动时跑过一次重建（有事件库才有可重建的东西）。
-	Ran bool `json:"ran"`
-	// Journal 表示事件库是否装配：false = 板子只能靠内存记账，重启即失真。
-	Journal bool `json:"journal"`
-	// Sessions 是扫过的时间线条数。
-	Sessions int `json:"sessions"`
-	// Approvals / Jobs 是重建回来的**未结案**事实条数。
-	Approvals int `json:"approvals"`
-	Jobs      int `json:"jobs"`
-	// Prompts 是其中**连可读投影一起重建出来**的审批笔数（v3 起
-	// approval.opened 载荷带 interaction）。Prompts < Approvals 说明盘上有
-	// 老数据：那些待批卡重启后能看见"在等人"，但渲染不出 question/options。
-	Prompts int `json:"prompts"`
-	// Failures 是逐会话的读失败（单条损坏不影响其余，也不阻断启动）。
-	Failures []string  `json:"failures,omitempty"`
-	At       time.Time `json:"at"`
-}
-
-// Clone 深拷贝报告（切片不共享）。
-func (r BusyRestoreReport) Clone() BusyRestoreReport {
-	clone := r
-	clone.Failures = append([]string(nil), r.Failures...)
-	return clone
-}
+// BusyRestoreReport is owned by the application/hub port and implemented here.
+type BusyRestoreReport = apphub.BusyRestoreReport
 
 // Report 返回最近一次冷启动 busy 重建的读数。
 func (r *Residency) Report() BusyRestoreReport {

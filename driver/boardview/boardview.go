@@ -1,11 +1,11 @@
 // Package boardview 是**前端这一侧的板上视图缓存**：当前视图会话 + 翻页窗口 +
-// 回合运行态，一份实现给两个前端（`boot.TUIHub` / `gui.DriverView`）共用。
+// 回合运行态，一份实现给两个前端（`tui.DriverClient` / `gui.DriverView`）共用。
 //
 // 为什么它必须存在：split 形态下引擎在别的进程，"当前视图会话"与"已翻到第几页"
 // 板上都没有——它们是**前端本地状态**（plan §1 第 17/18 行：视图会话、翻页窗口
 // 都不过界）。改造前两个前端把同一件事各写了一遍：TUI 在
-// `boot/tui_hub_ports.go`（`tail`/`older`/`tailMore`/`olderMore`/`windowSize`）+
-// `boot/tui_hub_events.go`（`running`/`turnID`），GUI 在 `gui/driver_deps.go`
+// `tui/driver_client.go`（`tail`/`older`/`tailMore`/`olderMore`/`windowSize`）+
+// `tui/driver_events.go`（`running`/`turnID`），GUI 在 `gui/driver_deps.go`
 // （`DriverView.older` + `projectDriverSnapshot` + `driverHistory`）。本包把**规则**
 // 收成一份，两边只留各自的投影与接线。
 //
@@ -47,7 +47,7 @@
 //
 // ── 明确**不合并**的地方（差异，不是漏项）─────────────────────────────────
 //
-//	D1 会话选择/切换的触发：TUI `TUIHub.enterSession`（空时 `session.list` 挑最近
+//	D1 会话选择/切换的触发：TUI `DriverClient.enterSession`（空时 `session.list` 挑最近
 //	   活跃）、GUI `DriverOptions.InitialSessionID` + `Resume` 成功后 `Select`。
 //	   缓存只提供 `SessionID`/`Select`。
 //	D2 has_more 进不进投影：TUI 用 `HasMore()`；GUI 的 `HasMoreHistory` 只认本次
@@ -59,7 +59,7 @@
 //	   交出去（数据由随后 Snapshot 投影）。两边都调 `ClearOlder()`，之后各走各的。
 //	D5 回合态进不进投影：TUI 投影 `Chat.Running/RequestID`；GUI 的 `Chat` 留零值
 //	   （它没接事件面就如实留 false，不猜）。
-//	D6 推送→事件信封：TUI → `kernel/event.Event`（`boot/tui_hub_events.go` 的
+//	D6 推送→事件信封：TUI → `kernel/event.Event`（`tui/driver_events.go` 的
 //	   `eventOf`/`pump`），GUI → `application.Event`（`gui/view_stream.go`）。
 //	   信封形状是事件端口/视图流的事，不是视图缓存；硬合并等于把两条端口的类型
 //	   焊在一起，这次不动。
@@ -76,7 +76,7 @@
 //	   `*UnwiredError` 点名缺哪个端口/哪条 RPC）是两套**能力面**说法，这次一行都
 //	   没动。把 TUI 的 nil 语义带到 GUI 上，等于把"降级可用"错说成"没有这个能力"。
 //
-// 锁：本类型**不加锁**。锁归持有它的前端（TUI 的 `TUIHub.mu`、GUI 的
+// 锁：本类型**不加锁**。锁归持有它的前端（TUI 的 `DriverClient.mu`、GUI 的
 // `DriverView.mu`）——两边的锁还盖着别的东西（帧日志、投影用的上一帧、幂等键
 // 序号），在这里再套一层锁只会多一处锁序，省不掉调用方任何一段临界区。
 // 所以下面每个方法都假设调用方已持锁。
@@ -92,7 +92,7 @@ import (
 
 // Cache 是一块板在前端这一侧的视图缓存。零值可用（空窗口、没有视图会话）。
 //
-// 两个前端各持一个：TUI 把它放在 `TUIHub` 里，GUI 放在 `DriverView` 里。
+// 两个前端各持一个：TUI 放在 `DriverClient` 里，GUI 放在 `DriverView` 里。
 type Cache struct {
 	sessionID string
 
@@ -107,6 +107,39 @@ type Cache struct {
 	// running/turnID 是**回合**运行态（只由 `turn.*` 事件驱动，B5/B11）。
 	running bool
 	turnID  string
+}
+
+// Event 是 hub 推送帧投影出的前端事件形状。
+//
+// 它是线上事件协议在前端边界的唯一解释点：`event` 帧只解一次 HostEvent；
+// `gap/local.gap` 只判一次重同步；其它传输帧不生成事件。各前端只把这个形状
+// 包装成自己的事件类型，不再各自解释 Kind/Payload。
+type Event struct {
+	Kind        string
+	Payload     json.RawMessage
+	SessionID   string
+	Seq         uint64
+	DeliverySeq uint64
+}
+
+// EventOfPush 把一条 `event` 推送投影成统一事件。
+func EventOfPush(push port.Push) (Event, bool) {
+	view, ok := push.HostEvent()
+	if !ok {
+		return Event{}, false
+	}
+	return Event{
+		Kind:        view.Kind,
+		Payload:     view.Payload,
+		SessionID:   push.SessionID,
+		Seq:         push.Seq,
+		DeliverySeq: push.Seq,
+	}, true
+}
+
+// IsGapPush 报告推送是否要求前端整份重同步。
+func IsGapPush(push port.Push) bool {
+	return push.Method == port.PushGap || push.Method == port.PushLocalGap
 }
 
 // SessionID 读当前视图会话（空 = 还没选过 / 还没读过快照）。

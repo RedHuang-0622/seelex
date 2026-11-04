@@ -20,6 +20,7 @@ var (
 	ErrLeaseSessionMismatch = errors.New("hub: lease session does not match upid")
 	ErrLeaseEpochMismatch   = errors.New("hub: lease epoch does not match upid")
 	ErrHubStartedAtZero     = errors.New("hub: hub_upid started_at is zero")
+	ErrInvalidUPIDKey       = errors.New("hub: invalid upid key")
 )
 
 // UPID 是一次会话运行的唯一身份（决策 D10）：
@@ -76,6 +77,65 @@ func (u UPID) Key() string {
 	return u.SessionID + "|e" + strconv.FormatUint(u.Epoch, 10) +
 		"|p" + strconv.Itoa(u.PID) +
 		"|" + u.StartedAt.UTC().Format(time.RFC3339Nano)
+}
+
+// ParseKey parses the canonical four-segment form produced by UPID.Key.
+//
+// Surrounding whitespace is ignored, but the four segments must remain present
+// and independently valid. Parse failure is explicit so callers never guess a
+// session ID from a partial identity.
+func ParseKey(key string) (UPID, error) {
+	trimmed := strings.TrimSpace(key)
+	segments := strings.Split(trimmed, "|")
+	if len(segments) != 4 {
+		return UPID{}, fmt.Errorf("hub: upid key %q: %w", key, ErrInvalidUPIDKey)
+	}
+	values := make([]string, len(segments))
+	for i, segment := range segments {
+		values[i] = strings.TrimSpace(segment)
+		if values[i] == "" {
+			return UPID{}, fmt.Errorf("hub: upid key %q has empty segment: %w", key, ErrInvalidUPIDKey)
+		}
+	}
+	epochText, ok := strings.CutPrefix(values[1], "e")
+	if !ok {
+		return UPID{}, fmt.Errorf("hub: upid key %q epoch segment: %w", key, ErrInvalidUPIDKey)
+	}
+	epoch, err := strconv.ParseUint(epochText, 10, 64)
+	if err != nil {
+		return UPID{}, fmt.Errorf("hub: upid key %q epoch: %w: %v", key, ErrInvalidUPIDKey, err)
+	}
+	pidText, ok := strings.CutPrefix(values[2], "p")
+	if !ok {
+		return UPID{}, fmt.Errorf("hub: upid key %q pid segment: %w", key, ErrInvalidUPIDKey)
+	}
+	pid, err := strconv.Atoi(pidText)
+	if err != nil || pid <= 0 {
+		return UPID{}, fmt.Errorf("hub: upid key %q pid: %w", key, ErrInvalidUPIDKey)
+	}
+	startedAt, err := time.Parse(time.RFC3339Nano, values[3])
+	if err != nil {
+		return UPID{}, fmt.Errorf("hub: upid key %q started_at: %w: %v", key, ErrInvalidUPIDKey, err)
+	}
+	parsed := UPID{
+		SessionID: values[0],
+		Epoch:     epoch,
+		PID:       pid,
+		StartedAt: startedAt.UTC(),
+	}
+	if err := parsed.Validate(); err != nil {
+		return UPID{}, fmt.Errorf("hub: upid key %q: %w: %v", key, ErrInvalidUPIDKey, err)
+	}
+	return parsed, nil
+}
+
+// SessionIDFromKey returns the session ID only when the whole key is valid.
+func SessionIDFromKey(key string) (string, bool) {
+	parsed, err := ParseKey(key)
+	if err != nil {
+		return "", false
+	}
+	return parsed.SessionID, true
 }
 
 // String 是展示格式 `<sid8>-e<epoch>-p<pid>-<startedAt>`（设计 §3.4）；

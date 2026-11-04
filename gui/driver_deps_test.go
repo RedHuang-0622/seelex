@@ -453,7 +453,6 @@ func TestDriverDependenciesUnwiredGridsNameThePortAndRPC(t *testing.T) {
 			_, err := deps.SessionSSH.State(ctx, "sess-1")
 			return err
 		}},
-		{"Draft", "port.DraftStarter", "session.create", func() error { return deps.Draft.Begin(ctx) }},
 		{"Fork", "port.SessionForker", "session.fork", func() error {
 			_, err := deps.Fork.ForkLatest(ctx, "sess-1")
 			return err

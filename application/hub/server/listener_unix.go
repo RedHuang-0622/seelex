@@ -3,13 +3,11 @@
 package server
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
-	"time"
 )
 
 // Unix 侧用域套接字实现（实施规格 §1 D7：`$XDG_RUNTIME_DIR/seelex-hub.sock`）。
@@ -56,20 +54,4 @@ func (l *unixListener) Close() error {
 		return fmt.Errorf("hub/server: close listener: %w", err)
 	}
 	return nil
-}
-
-func dialPipe(ctx context.Context, path string, timeout time.Duration) (io.ReadWriteCloser, error) {
-	dialer := net.Dialer{Timeout: timeout}
-	conn, err := dialer.DialContext(ctx, "unix", path)
-	if err != nil {
-		return nil, fmt.Errorf("hub/server: dial %q: %w", path, err)
-	}
-	return conn, nil
-}
-
-func defaultPipePath() string {
-	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); runtimeDir != "" {
-		return filepath.Join(runtimeDir, "seelex-hub.sock")
-	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("seelex-hub-%d.sock", os.Getuid()))
 }

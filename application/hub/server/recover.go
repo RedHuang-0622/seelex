@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -83,16 +82,14 @@ func (s *Server) recoverAfterTakeover(
 		s.recordTakeover(record)
 		return record
 	}
-	open := contracthub.OpenTurns(events)
-	orphans := make([]contracthub.OpenTurn, 0, len(open))
-	for _, turn := range open {
-		// 归属：只认"更早一届"留下的回合；`epoch == 0` 是没记期号的老数据，
-		// 按可能未完成处理（fail-closed）。本次授予的 epoch 自己的回合一律不碰。
-		if turn.Epoch == 0 || turn.Epoch < lease.Epoch {
-			orphans = append(orphans, turn)
-		}
+	plan, planErr := s.residency.PlanTakeoverRecovery(events, previous, lease, now)
+	if planErr != nil {
+		record.Note = "补写 payload 编码失败: " + planErr.Error()
+		s.logf(label+" session=%s：%s", record.SessionID, record.Note)
+		s.recordTakeover(record)
+		return record
 	}
-	if len(orphans) == 0 {
+	if len(plan.Events) == 0 {
 		record.Note = "时间线上没有未完成回合（上一任跑完或被中断过），无需补写"
 		s.logf(label+" session=%s：epoch %d → %d；%s；%s",
 			record.SessionID, record.PreviousEpoch, record.NewEpoch, record.Note, s.revokeNote(revoked))
@@ -100,29 +97,9 @@ func (s *Server) recoverAfterTakeover(
 		return record
 	}
 
-	patches := make([]contracthub.HostEvent, 0, len(orphans))
-	for _, turn := range orphans {
-		payload, marshalErr := json.Marshal(contracthub.TurnInterruptedPayload{
-			TurnID:           turn.TurnID,
-			Epoch:            turn.Epoch,
-			Reason:           contracthub.TurnInterruptedReasonHostCrashed,
-			PreviousEpoch:    record.PreviousEpoch,
-			RecoveredByEpoch: lease.Epoch,
-			RecoveredAt:      now,
-		})
-		if marshalErr != nil {
-			record.Note = "补写 payload 编码失败: " + marshalErr.Error()
-			s.logf(label+" session=%s：%s", record.SessionID, record.Note)
-			s.recordTakeover(record)
-			return record
-		}
-		patches = append(patches, contracthub.HostEvent{
-			Kind: contracthub.HostEventTurnInterrupted, At: now, Payload: payload,
-		})
-		record.Interrupted = append(record.Interrupted, turn.TurnID)
-	}
+	record.Interrupted = append(record.Interrupted, plan.Interrupted...)
 	// 复用 host.append 的同一条路径：先落盘、再扇出（顺序不在这里另写一份）。
-	if _, refused := s.appendHostEvents(ctx, lease.UPID, patches); refused != nil {
+	if _, refused := s.appendHostEvents(ctx, lease.UPID, plan.Events); refused != nil {
 		record.Note = "补写 interrupted 失败（回合仍无结局，需人工核对）: " + refused.Message
 		record.Interrupted = nil
 		s.logf(label+" session=%s：%s", record.SessionID, record.Note)

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/RedHuang-0622/seelex/application/hub/units/subagentunit"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -116,7 +115,7 @@ func (s *Server) applySubsessionProgress(ctx context.Context, sessionID string,
 			found = true
 			// 去重方向（`seq <= 已有` 一律不动、空 state 不覆盖已有格）是
 			// `subagentunit.MergeProgress` 的判据；这里只负责把结果写回索引行。
-			merged, changed, wasDuplicate := subagentunit.MergeProgress(*summary, progress)
+			merged, changed, wasDuplicate := s.opts.SubagentProjection.Merge(*summary, progress)
 			duplicate = wasDuplicate
 			if !changed {
 				return false

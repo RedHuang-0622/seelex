@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"time"
+
+	"github.com/RedHuang-0622/seelex/internal/hubwire"
 )
 
 // Listener 是 hub 的传输层监听端（决策 D7：Windows 命名管道 / Unix 域套接字）。
@@ -41,8 +43,8 @@ func Listen(path string) (Listener, error) { return listenPipe(path) }
 // CreateNamedPipe 之间有一瞬没有实例存在，此时 CreateFile 会拿到
 // ERROR_FILE_NOT_FOUND / ERROR_PIPE_BUSY。这不是故障，是管道模型的常态。
 func Dial(ctx context.Context, path string, timeout time.Duration) (io.ReadWriteCloser, error) {
-	return dialPipe(ctx, path, timeout)
+	return hubwire.Dial(ctx, path, timeout)
 }
 
 // DefaultPipePath 返回本平台的默认管道路径（实施规格 §1 D7 冻结取值）。
-func DefaultPipePath() string { return defaultPipePath() }
+func DefaultPipePath() string { return hubwire.DefaultPipePath() }

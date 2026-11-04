@@ -2,10 +2,10 @@
 
 ## 生态位
 
-`headless/` 是无窗口的本地控制面（headlessUI）：在与 GUI 相同的进程装配上，
-只绑定 `127.0.0.1` 暴露 `/healthz`、`/rpc`、`/events`，让外部驱动像前端一样调用
-owner 用例并观察全量事件流。它是 `-frontend headless` 的入口，也是 GUI 进程内
-（`SEELEX_HEADLESS_PORT` 设置时）的冒烟/量测接口。
+`headless/` 是无窗口的本地控制面（headlessUI），也是统一端口的参考消费者：
+只绑定 `127.0.0.1` 暴露 `/healthz`、`/rpc`、`/events`。mono 形态下由组合根注入
+owner 窄端口；split 形态下由 `DriverDependencies` 从 `driver/port` 折出同一张
+`Dependencies`，不装配窗口或新的 hub。
 
 主要调用方：`boot`（独立 headless 模式与 GUI 进程内启动）。
 
@@ -22,6 +22,8 @@ owner 用例并观察全量事件流。它是 `-frontend headless` 的入口，�
 | `headless.go` | HTTP 服务、`/rpc` 分派、`/events` 订阅、基础方法表、`Run` / `StartIfRequested` |
 | `headless_subagent.go` | `subagent.*` 段（恢复清单 / 派发 / 重跑） |
 | `dependencies.go` | 本包自己的 consumer-owned 窄端口（按 owner 切）与 `Dependencies` 装配面 |
+| `driver_deps.go` | split 形态下从 `DriverPortSet` 折出 `Dependencies`，并复用 `driver/boardview` 的视图窗口 |
+| `driver_unwired.go` | 尚未有板 RPC 的能力格：调用即返回点名缺哪条 RPC 的错误 |
 
 ## 核心实现
 
@@ -38,18 +40,21 @@ owner 用例并观察全量事件流。它是 `-frontend headless` 的入口，�
 - `Server`：`NewServer(deps)` → `Serve(listener)` → `Shutdown(ctx)`；`StartIfRequested`
   只在环境变量设置时启动。
 - `/rpc` 方法名是对外契约：Go 侧调用改落到哪个 owner 不改变线上名字，外部驱动无需改动。
+- split 形态的快照是板上有损投影：会话身份、可见行、待批项与窗口位置来自
+  `session.snapshot/history`；运行原件等引擎态字段留零值，不猜造。
 
 ## 数据流
 
-外部驱动 → `POST /rpc`（`{method,args}`）→ 方法表 → owner 端口 → 结果/错误信封；
-`GET /events` 订阅全局事件流（缓冲溢出由 hub 的 `resync.required` 兜底）。
+外部驱动 → `POST /rpc`（`{method,args}`）→ 方法表 → `Dependencies` → owner 或
+`driver/port` → 结果/错误信封。`GET /events` 在 mono 下订阅应用事件流，在 split
+下经 `observer.register` 消费 hub 的 `event/gap` 推送并投影成 SSE。
 
 ## 依赖方向
 
-`headless → application（Snapshot / Subscription / PerfStats 等 DTO 类型）
-+ contract/dto + kernel/goal（goal 请求形状）`。owner 由 `boot` 的装配表
-注入，本包不 import `gui`、`application/assembly`、`store` 或引擎实现包。
-goal 请求形状的契约化（P3）完成后，这里应改为只 import `contract`。
+`headless → driver/port + driver/boardview + contract/* + kernel/goal`。mono
+owner 由 `boot` 装配；split 只注入统一端口。本包不 import `gui`、
+`application/assembly`、`store` 或引擎实现包。goal 请求形状的契约化完成后，
+这里应改为只 import `contract/*`。
 
 ## 并发与安全
 
@@ -76,6 +81,8 @@ goal 请求形状的契约化（P3）完成后，这里应改为只 import `cont
 
 ```text
 go test ./gui/ -run Headless -count=1    # 测试留在 gui 包，直接驱动本包 Server
+go test ./headless/ -count=1              # split 端口投影与未接线错误
+go test ./boot/ -run TestSplitHeadless -count=1
 go test ./e2e/ -count=1                  # 布局/依赖边界
 go build -tags "gui,desktop,production" ./...
 ```

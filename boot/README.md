@@ -4,7 +4,8 @@
 
 `boot` 是 Seelex 唯一的进程级组合根。它把已解析的启动参数、构建期版本、运行时、
 存储、Application 组件、工具注册和前端宿主装配成一台可运行实例；主要调用方是
-根目录 `main.go`，集成测试通过同一入口验证真实装配。
+根目录 `main.go` 与 hub 入口。会话宿主组合根自 T1 起位于 `boot/sessiondapp`，
+`infra/sessiond` 不再经过本包，因此不会把 hub server 或前端实现拖进宿主闭包。
 
 ## 职责与非职责
 
@@ -28,25 +29,25 @@
 | 文件 | 职责 |
 |---|---|
 | `app.go` | `Options`、`App`、`Run`、`Serve`、逆序清理与失败收尾。 |
-| `runtime.go` | Engine/Runtime、Store、Workspace、会话 key 与运行参数装配。 |
-| `application.go` | `SessionManager` 与 Application assembly 的构造。 |
-| `service_ports.go` | 把 Runtime 的窄端口交给 Application。 |
-| `engine_plugins.go` | Skill/Plugin 系统初始化与默认插件激活。 |
-| `permission.go` | 权限档位、规则合并、配置装载与审批桥。 |
-| `tools.go` | 产品工具与宿主能力注册。 |
-| `hub_reads.go` / `hub_approval.go` | hub 驱动只读面的装配接缝：store 行读数 → 板侧 `SessionReads` 端口；待决项上线的**唯一**投影点。 |
+| `sessiondapp/` | 会话宿主组合根与 Runtime/Store/Application/权限/工具的唯一共用装配实现。 |
+| `hub_reads.go` | hub 驱动只读面的装配接缝：store 行读数 → 板侧 `SessionReads` 端口。 |
 | `frontend*.go` | 前端模式分派及各宿主依赖装配。 |
+| `split_driver_ports.go` | split 前端共用的关键/边缘端口健全性检查。 |
+| `split_headless.go` | headless 的 split 装配与无窗口驱动入口。 |
+| `split_tui_dependencies.go` | TUI 的 split 字段搬运；端口到界面形状的适配在 `tui` 包。 |
 
 编译标签只决定某个前端实现是否可用；启动语义仍以本包唯一装配流程为准。
 
 ## 核心实现
 
 - `Options` 只携带 `*startup.Flags` 与构建期版本。
-- `Run` 依次完成模式校验、配置/提示词目录解析、Runtime 与数据根闸门、Store、
-  权限、工具、Plugin、Application、派生投影和前端依赖装配。
+- `Run` 依次完成模式校验、配置/提示词目录解析，并调用 `sessiondapp` 的共用装配实现
+  构造 Runtime、数据根闸门、Store、权限、工具、Plugin 与 Application。
 - `App.addCleanup` 记录清理动作；`Shutdown` 按逆序执行且幂等。
 - 启动中任一阶段失败都经 `App.fail` 回收已装配资源，不把半初始化实例交给入口。
 - `Serve` 只做前端分派；进程生命周期不写进各前端。
+- split 形态只拨号、折端口并把统一端口交给前端；`application/hub` 是唯一 hub，
+  GUI/TUI/headless 的客户端投影各自留在前端包。
 
 ## 数据流与生命周期
 
@@ -71,6 +72,8 @@ main.go
 允许依赖：
 
 - `internal/startup` 的启动参数、路径和插件根解析。
+- `internal/hubwire` 的平台 IPC 连接；宿主连接不得为了拨号 import hub server 实现。
+- `boot/sessiondapp` 的共用 Runtime/Store/Application 装配与 sessiond 入口。
 - `application/**`、`internal/host`、`backend/**`、`kernel/**`、`store/**`、
   `contract/**`、`console` 与四种前端包。
 
@@ -146,6 +149,10 @@ go build -tags "gui,desktop,production" ./...
 
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。
 > 刷新方式：`python scripts/gen_core_readme_index.py`。
+>
+> T1 已将 sessiond、Runtime/Store/Application、权限和工具装配的索引迁到
+> [`sessiondapp/README.md`](sessiondapp/README.md)。根 `boot` 的完整分卷索引将在
+> T3 组合根拆分时由生成器统一重建。
 
 ### app.go
 
@@ -155,17 +162,6 @@ go build -tags "gui,desktop,production" ./...
 - `func (a *App) fail(err error) error` — fail 是 Run 的错误返回姿态：先按已登记的清理栈收拾干净，再把原错误交给入口。
 - `func (a *App) Serve() error` — Serve 跑前端（tui/gui/headless/backend）——前端形态是入口选择，装配与它无关。
 - `func Run(opts Options) (*App, error)` — Run 装配一台完整的 Seelex。返回的 App 必须在 Serve 之后 Shutdown。
-
-### application.go
-
-- `func InitSessionManager(router *store.Router, eng *host.EnginePort) *host.SessionManager`
-- `func InitApplication( eng *host.EnginePort, runtime *assemble.Runtime, plugins *plugin.Manager, sessions *host.SessionManager, skills *skill.Registry, workspaces *workspace.Repo, events *application.EventHub, approval application.ApprovalBroker, boards *storeboard.SessionStore, // storePath 是数据根（`-store` 解析后的值）：运行期上限覆盖层与工具记录 // 计数开关都落在它下面的 runtime-limits.json，所以它是**显式输入**而不是 // 包级变量的隐含读取。 storePath string, ) (*application.Service, error)`
-
-### engine_plugins.go
-
-- `func InitSkillSystem() *skill.Registry`
-- `func InitPluginSystem( runtime *assemble.Runtime, skills *skill.Registry, // pluginsPaths 是 `-plugins` 的原始值（责任链的链首）；环境变量与可执行文件 // 位置由 startup.PluginRoots 自己解析。 pluginsPaths string, ) (*plugin.Manager, PluginStartup, error)`
-- `func ActivateDefaultPlugin(manager *plugin.Manager, eng *frameworkSession.Session) error`
 
 ### frontend.go
 
@@ -192,58 +188,17 @@ go build -tags "gui,desktop,production" ./...
 - `func startTUI(service *application.Service) error`
 - `func StartTUI(model tui.Model) error`
 
-### permission.go
+### split_driver_ports.go
 
-- `func SetupPermissionGate(runtime permissionRuntime, approval application.ApprovalBroker, mode string) error` — SetupPermissionGate 根据 -permission 标志安装权限门控与起始档位。
-- `func MergePermissionConfig(base, override toolspermission.PermissionConfig) toolspermission.PermissionConfig` — MergePermissionConfig 把 seele.yaml 的 permission 段叠加到默认权责配置上：只覆盖
-- `func DefaultManualRules() []toolspermission.PermissionRule` — DefaultManualRules 是 manual 模式的默认白名单（seele.yaml 未配置规则时回退）。
-- `func LoadPermissionConfig(path string) (toolspermission.PermissionConfig, error)` — LoadPermissionConfig 读取 seele.yaml 的 permission 段（权限专用文件）：rules /
-- `func NewPermissionBridge(broker application.ApprovalBroker) toolspermission.ApprovalHandler` — NewPermissionBridge 创建连接 permission.ApprovalHandler → ApprovalBroker 的桥接器。
+- `func splitPortReadiness(frontend string, ports DriverPorts, report func(string)) error` — 检查 split 前端关键端口并上报边缘降级。
 
-### runtime.go
+### split_headless.go
 
-- `func initRuntime(storePath string) (*assemble.Runtime, error)` — initRuntime 装配 Runtime：配置责任链 → limits（含数据根覆盖层）→ 账号池。
-- `func guardMultiProcess(storePath string) error`
-- `func InitStore(storePath string) (*Store, error)`
-- `func sessionStorageLimits() storeroot.Settings` — sessionStorageLimits 把 seelex.yaml limits.session_storage 映射成存储覆盖层
-- `func InitWorkspaceRepo(storePath string) (*workspace.Repo, error)`
-- `func InitEngine(runtime *assemble.Runtime, hooks *application.ToolHookBridge, sessionID string) (*frameworkSession.Session, error)` — InitEngine 按新装配模型创建主会话（session.NewSession）。
-- `func toolCommandOutcomeObserver(next toolreg.BashDiagnosticObserver, recorder commandOutcomeRecorder) toolreg.BashDiagnosticObserver` — toolCommandOutcomeObserver 把命令面的退出码折成一次工具记录（成功/失败），再把事件
-- `func sessionKeyFor(workspaces *workspace.Repo, sessionID string) (store.Key, bool)` — sessionKeyFor 把会话 ID 解析成存储作用域键（项目 + 会话）：**按会话自己的项目绑定**解析，
-- `func (st sessionToolRecordStore) SaveToolRecordSnapshot(sessionID string, snapshot application.ToolRecordSnapshot) error`
-- `func (st sessionToolRecordStore) LoadToolRecordSnapshot(sessionID string) (application.ToolRecordSnapshot, bool, error)`
-- `func (st sessionToolRecordStore) key(sessionID string) (store.Key, bool)`
+- `func (a splitHeadlessAttachment) Close()` — 断开 headless 的驱动连接。
+- `func SplitAttachHeadless(ctx context.Context, opts SplitOptions) (splitHeadlessAttachment, error)` — 保证板子在并装配 headless。
+- `func attachSplitHeadless(ctx context.Context, opts SplitOptions) (splitHeadlessAttachment, error)` — 拨号、折端口并构造 headless 依赖。
+- `func splitHeadlessDependencies(ports DriverPorts, report func(string)) (headless.Dependencies, *headless.DriverView, error)` — 把统一端口折成 headless 前端依赖。
 
-### service_ports.go
+### split_tui_dependencies.go
 
-- `func ServicePorts(runtime contract.RuntimePort) assembly.ExternalPorts`
-
-### tools.go
-
-- `func argsOnly(handler func(argsJSON string) (string, error)) func(context.Context, string) (string, error)` — argsOnly 把 owner 的 handler 提升到注册面要求的 func(context.Context, string) 形状。
-- `func RegisterContextReadTools(runtime *assemble.Runtime, app *application.Service)`
-- `func RegisterProjectBoardReadTool(runtime *assemble.Runtime, st board.ProjectBoardReader, app *application.Service)` — RegisterProjectRefreshTool 注册 project_refresh 产品工具：扫描模块文档目录 +
-- `func RegisterProjectRefreshTool(runtime *assemble.Runtime, st *store.Router, app *application.Service)`
-- `func RegisterMemoryTools(runtime *assemble.Runtime, app *application.Service, dataRoot string)` — RegisterMemoryTools 注册长期记忆工具面（memory_write / memory_read / memory_search / memory_delete）：项目记忆与全局记忆同一套形状、两条落点（project 取会话绑定的项目根 + `.seelex`，global 取 agent 数据根）。
-- `func (port memoryToolPort) baseDirFor(ctx context.Context, scope string) (string, error)` — baseDirFor 解析 scope 对应的 `.seelex` 这一层目录（未绑定工作区的 project 作用域退回进程工作目录，回执里的 ledger 会写明落点）。
-- `func (port memoryToolPort) Apply(ctx context.Context, change storememory.Change) (storememory.Receipt, error)`
-- `func (port memoryToolPort) Load(ctx context.Context, scope string) (storememory.State, error)`
-- `func ScheduledPromptExecutor(app *application.Service) assemble.ScheduledPromptExecutor` — ScheduledPromptExecutor 是定时提示词任务的执行器。落点与装配都从任务定义读
-- `func RegisterScheduledTaskCapability(runtime *assemble.Runtime)` — RegisterScheduledTaskCapability 装配定时周期任务白名单命令：
-- `func RegisterTaskTerminalTools(runtime *assemble.Runtime, app *application.Service)` — RegisterTaskTerminalTools 把 task_complete/task_failed/task_needs_user_decision
-- `func RegisterProductTools(runtime *assemble.Runtime, plugins *plugin.Manager, eng pluginPromptEngine, approval application.ApprovalBroker, skills *skill.Registry)`
-- `func safePluginCapabilities(plugins *plugin.Manager, names []string) []dto.PluginCapabilityView`
-- `func RegisterReviewFilesTool(runtime *assemble.Runtime, app *application.Service)` — RegisterReviewFilesTool 注册 show_files：agent 请求 GUI 在侧边资源管理器打开
-- `func RegisterMCPServers(runtime *assemble.Runtime, mcpPath string)` — RegisterMCPServers 将 mcp.yaml 配置的 MCP 服务器全部登记到 Runtime
-- `func RegisterMCPLoadTool(runtime *assemble.Runtime)` — RegisterMCPLoadTool 注册按需加载工具：连接已登记但未连接的 MCP 服务器
-- `func RegisterTimeTool(runtime *assemble.Runtime)`
-- `func RegisterPluginSwitchTools( runtime *assemble.Runtime, plugins *plugin.Manager, eng pluginPromptEngine, )`
-- `func RegisterPluginSelfTools(runtime *assemble.Runtime, plugins *plugin.Manager)` — RegisterPluginSelfTools 注册插件/技能/MCP 的自迭代工具族：
-- `func ApplyPluginPrompt(eng pluginPromptEngine, plugins *plugin.Manager)`
-- `func RegisterAskApprove(runtime *assemble.Runtime, approval application.ApprovalBroker)`
-- `func ProjectBoardSinkFor( limits limit.ProjectBoardLimits, st board.ProjectBoardStore, workTableRows func(sessionID string) []model.WorkItem, teamPlanFor func(sessionID string) *store.TeamworkPlan, teamStateFor func(sessionID string) *store.TeamworkState, projectRootFor func(sessionID string) string, evidenceChars func() int, ) (board.ProjectBoardSink, func(), error)` — guardMultiProcess 是启动期多进程闸门：数据根是单进程写者
-- `func PluginByName(plugins []plugin.Plugin, name string) (plugin.Plugin, error)`
-- `func RegisterGoalTools(runtime *assemble.Runtime, handlers goalToolHandlers)`
-- `func RegisterSkillActivateTool(runtime *assemble.Runtime, skills *skill.Registry, activate func(name string) (skill.Skill, error))` — RegisterSkillActivateTool 注册模型侧的技能激活工具（Codex 式 "调用 skill"
-- `func projectBoardReadRows(rows []dto.ProjectBoardRow) []map[string]interface` — projectBoardReadRows 把投影行渲染成给模型看的紧凑载荷：只带判定所需的那几格，
-- `func projectBoardHookMode(hook string) (string, error)` — projectBoardHookMode 归一化并校验项目看板的触发面取值。
+- `func splitTUIDependencies(ports DriverPorts, opts SplitOptions) (tui.Dependencies, *tui.DriverClient, error)` — 把统一端口交给 TUI 并建立唯一驱动客户端。
