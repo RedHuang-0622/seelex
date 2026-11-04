@@ -109,6 +109,14 @@ type closeCoordinator struct {
 	begun   bool
 	status  string
 	timeout time.Duration
+	// diag 是级联诊断的落点（装配时给；nil = os.Stderr）。
+	//
+	// 为什么是**每个 coordinator 的字段**而不是包级全局：读它的不是当前协程。
+	// QuitFromTray 会在后台协程里跑完整个级联（bridge.QuitSeelex 就是 go 拉的），
+	// 那个协程的寿命与"谁把全局换成了缓冲"毫无关系——谁先谁后由调度决定，
+	// 于是 -race 下就是一条真竞态（m8：夹具 t.Cleanup 还原全局，后台协程还在读）。
+	// 落点跟着 coordinator 走，就不存在"两个用例共用一个可写全局"这件事。
+	diag io.Writer
 }
 
 func newCloseCoordinator(turn TurnControl, quit func()) *closeCoordinator {
@@ -119,7 +127,8 @@ func newCloseCoordinatorWithTimeout(turn TurnControl, quit func(), timeout time.
 	if timeout <= 0 {
 		timeout = defaultGracefulCloseTimeout
 	}
-	return &closeCoordinator{turn: turn, quit: quit, timeout: timeout}
+	// diag 缺省 os.Stderr：生产形态与"直接 fmt.Fprintf(os.Stderr, ...)"逐字节等价。
+	return &closeCoordinator{turn: turn, quit: quit, timeout: timeout, diag: os.Stderr}
 }
 
 // attachWindow 把窗口宿主接上（必须在 wails.Run 之前完成：OnBeforeClose 只能在
@@ -244,6 +253,8 @@ func (coordinator *closeCoordinator) shutdownCascade() {
 	coordinator.mu.Lock()
 	residency := coordinator.residency
 	cascaded := coordinator.cascaded
+	// 落点在同一把锁里取出：整个级联只读这一次，读到的值归本次调用所有。
+	diag := coordinator.diagnosticsLocked()
 	// 只发一次：托盘"退出"可能被点好几次（人急了会连点），而"整台机器收工"发两遍
 	// 会让同一批宿主收到两套指令。板侧也幂等，但驱动侧不该指望别人兜底。
 	coordinator.cascaded = true
@@ -259,11 +270,11 @@ func (coordinator *closeCoordinator) shutdownCascade() {
 	if err != nil {
 		// 板子收不到命令：宿主会随着它的进程退出被租约 TTL 兜底收走（D10），
 		// 但这次"退出"就不是干净的一次——如实写出来。
-		fmt.Fprintf(ioStderr, "seelex: 级联收尾没发出去（%v）；宿主将由租约 TTL 兜底\n", err)
+		fmt.Fprintf(diag, "seelex: 级联收尾没发出去（%v）；宿主将由租约 TTL 兜底\n", err)
 		return
 	}
 	if !receipt.Accepted || len(receipt.Hosts) > 0 {
-		fmt.Fprintf(ioStderr, "seelex: 级联收尾已受理（mode=%s，在册宿主 %d 个）\n",
+		fmt.Fprintf(diag, "seelex: 级联收尾已受理（mode=%s，在册宿主 %d 个）\n",
 			receipt.Mode, len(receipt.Hosts))
 	}
 }
@@ -277,8 +288,31 @@ func (coordinator *closeCoordinator) hiddenStatus() string {
 	return trayStatusRunning(coordinator.runningChats())
 }
 
-// ioStderr 是级联诊断的落点（测试里可换成缓冲）。
-var ioStderr io.Writer = os.Stderr
+// setDiagnostics 换掉本 coordinator 的级联诊断落点（测试断言留痕用；nil = os.Stderr）。
+//
+// 它换的是**这一个** coordinator，不碰进程级 stderr：并行用例各有各的落点，
+// 也就不再有"还原全局时后台协程还在读"的那个窗口。
+func (coordinator *closeCoordinator) setDiagnostics(writer io.Writer) {
+	coordinator.mu.Lock()
+	coordinator.diag = writer
+	coordinator.mu.Unlock()
+}
+
+// diagnostics 读本 coordinator 的级联诊断落点（缺省 os.Stderr）。
+func (coordinator *closeCoordinator) diagnostics() io.Writer {
+	coordinator.mu.Lock()
+	defer coordinator.mu.Unlock()
+	return coordinator.diagnosticsLocked()
+}
+
+// diagnosticsLocked 同 diagnostics，但要求调用方已持有 coordinator.mu
+// （shutdownCascade 在临界区里顺手取出，避免"取落点"与"换落点"交错）。
+func (coordinator *closeCoordinator) diagnosticsLocked() io.Writer {
+	if coordinator.diag == nil {
+		return os.Stderr
+	}
+	return coordinator.diag
+}
 
 // QuitFromTray 是托盘"退出"菜单：唯一的真退出入口。
 //

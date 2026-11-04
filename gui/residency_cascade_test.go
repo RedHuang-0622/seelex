@@ -12,6 +12,8 @@ package gui
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -145,7 +147,9 @@ func TestTrayQuitSurvivesResidencyFailure(t *testing.T) {
 	coordinator.attachResidency(residency)
 
 	var logged lockedBuffer
-	swapStderr(t, &logged)
+	// 落点装在这一个 coordinator 上（不换全局 os.Stderr）：级联诊断的读者可能是
+	// 后台协程，换全局就等于把还原时机交给调度器（m8 那条 -race 的成因）。
+	coordinator.setDiagnostics(&logged)
 	newTrayMenu(window, coordinator).Quit()
 	select {
 	case <-quit:
@@ -225,10 +229,33 @@ func (b *lockedBuffer) contains(sub string) bool {
 	return strings.Contains(string(b.data), sub)
 }
 
-// swapStderr 在用例期间把级联诊断改到缓冲，结束时还原。
-func swapStderr(t *testing.T, buffer *lockedBuffer) {
-	t.Helper()
-	previous := ioStderr
-	ioStderr = buffer
-	t.Cleanup(func() { ioStderr = previous })
+// TestCloseCoordinatorDiagnosticsDefaultToStderr —— 落点的缺省值必须还是
+// os.Stderr：注入只是把"写到哪"变成装配输入，生产形态一个字都不许变。
+func TestCloseCoordinatorDiagnosticsDefaultToStderr(t *testing.T) {
+	t.Parallel()
+	coordinator := newCloseCoordinator(newCloseFakeApplication(false), nil)
+	if got := coordinator.diagnostics(); got != io.Writer(os.Stderr) {
+		t.Fatalf("级联诊断缺省落点 = %v，want os.Stderr", got)
+	}
+	// 零值 coordinator（没走构造函数的路径）同样等价于 os.Stderr：诊断不许写丢。
+	bare := &closeCoordinator{}
+	if got := bare.diagnostics(); got != io.Writer(os.Stderr) {
+		t.Fatalf("零值 coordinator 的级联诊断落点 = %v，want os.Stderr", got)
+	}
+}
+
+// TestCloseCoordinatorDiagnosticsArePerCoordinator —— 落点是**实例字段**：
+// 换掉一个不影响另一个（并行用例各写各的缓冲，谁也抢不到谁）。
+func TestCloseCoordinatorDiagnosticsArePerCoordinator(t *testing.T) {
+	t.Parallel()
+	var logged lockedBuffer
+	swapped := newCloseCoordinator(newCloseFakeApplication(false), nil)
+	swapped.setDiagnostics(&logged)
+	other := newCloseCoordinator(newCloseFakeApplication(false), nil)
+	if got := swapped.diagnostics(); got != io.Writer(&logged) {
+		t.Fatalf("装好落点的 coordinator 读回 = %v，want 注入的缓冲", got)
+	}
+	if got := other.diagnostics(); got != io.Writer(os.Stderr) {
+		t.Fatalf("另一个 coordinator 的落点被带跑了：%v，want os.Stderr", got)
+	}
 }
