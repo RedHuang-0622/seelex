@@ -614,3 +614,21 @@ application/hub/server/     只剩 transport：帧编解码、监听、写超时
 
 - `boot/frontend.go` / `boot/frontend_tui.go` / `boot/residency.go` / `boot/split_frontend_tui.go` 四处注释被复核列为"仍说第二步再删"——**逐行读过原文，是误报**：它们写的是"W8 第二步删掉了…"，描述已发生的事实，不动。
 - `quickstart.md` §7 的 split 行原写"不可用（未接线）"，已与事实相反 → 改成「TUI 已验证；GUI/headless/backend 仍不可用」，并补上"会话行落盘"那一行的已验证结论。
+
+### 9.11 M6/M7：验收后修补的三条真缺陷（2026-11-04）
+
+**M6（空载实测出）**
+
+1. `ReadInflight` 读侧无重试 —— `9045cf4d` + `c332af82`。读侧 busynerr 集合单列 `{32,33,5}`，窗口沿用写侧 `10 × 20ms`。**没有合并三套集合**：`fsRenameBusyErrnos` 已含 5（rename 覆盖路径），删除语义 `fsBusyErrnos={32,33}` 刻意不含 5（删除时的 ACCESS_DENIED 是只读/权限属性，重试只是把同一个错误晚 200ms），且被 `TestFileBusyClassification` 钉住。判据 `-count=20` 三轮 60/60 绿。
+2. `sweep_timer.go` 的 WaitGroup Add-vs-Wait —— `38162d9a`。`Add`/`Wait` 在同一把 `sweepLifeMu` 上线性化，`sweepClosed` 置位后连 `Add` 都不做。**判据做在缺陷点上**：只读轮数抓不到这条（第一跳前信号已关、`SweepTicks` 仍为 0），故新增读面 `SweepLoopStarted()` + `TestSweepTimerNeverStartsAfterClose`。
+3. 测试夹具双读 —— `9e82d24d`：同一时刻只有一次读在飞，超时只是"这一轮不等了"，不留第二个读者偷帧；刻意保留"观察者故意不读→管道写满→写超时摘掉"那格判据。`fbf5ca4a` 另修 `TestTerminalGapThenReregisterReplays` 的脆弱前提（"容量 1 + 先不读 = 必然溢出"不成立，小帧被 64KB 管道吸掉，老代码 4/10 红）→ 改成先发 1MiB 让溢出结构性成立。
+
+**M7（`-race` 预存 flake，旧代码同位置同报错）**
+
+4. accept 的等待对象被提前还给系统 —— `36938643`（红）+ `80c8a387`（修）+ `c48b5232`（README 两条硬规则）。两层同一处原因：
+   - `Close` 关 `stopEvent` → 正在 `WaitForMultipleObjects` 的 Accept `WAIT_FAILED`（`等连接: The handle is invalid.`），`Serve` 永不退出；
+   - 被放弃的在途连接还掉 `OVERLAPPED`/事件后，下一次 Accept 新分配的对象复用同一堆地址/句柄值 → 新连接拿到别人的完成状态（`ERROR_IO_INCOMPLETE` / `STATUS_CANCELLED`）→ 旧形状丢弃实例 → 客户端连接成孤儿（读不返数据也不返 EOF）→ hello 5s 等不到回帧。
+   修法：**决策只看事件**（事件已 signal 就交读循环验货，完成状态不参与决策）+ 等待对象进保活表 `retireWait`、`Close` 不再关 `stopEvent`。
+   变异：M1（决策层）/M2（stopEvent）确定性红；**M3（在途连接不保活）未红**——该分支只在 reap 的 20ms 窗口内等不到完成时才走到，目前只有现场日志支撑，缺可注入的钩子，记为已知缺口。
+
+**环境两坑**（已入 `.gitignore`，`fa1fd732`）：`go test ./boot/` 在包目录留 `.lock`/`_1/`/`_2/`；仓库内任何目录放 `.go` 草稿都会进 `go build ./...`（`tmp/overlay/` 曾让 build 红在 `undefined: Server`——ignore 只影响 git，不影响 go 的路径遍历）。
