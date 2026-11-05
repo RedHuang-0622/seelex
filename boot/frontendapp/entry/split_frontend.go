@@ -41,6 +41,9 @@ type SplitOptions struct {
 	SessiondBinary string
 	// Version 是这次启动的构建标识，随 observer.register 报给板子（board.state 的 build_id）。
 	Version string
+	// InstanceID 是 GUI 单实例锁身份。由 state dir 派生，保证同一安装单实例、
+	// 不同安装/隔离数据根可并行；空值由 GUI 宿主回退旧默认。
+	InstanceID string
 	// StartHidden 来自 `-tray`：GUI 形态下不显窗口、只留托盘图标（split 入口同样认它）。
 	StartHidden bool
 	// Out 是编排面读数与降级提示的去处；nil = os.Stderr。

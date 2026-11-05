@@ -210,6 +210,12 @@ var facadeClosureAllowList = []string{
 	"github.com/RedHuang-0622/seelex/application/history",
 	"github.com/RedHuang-0622/seelex/application/input",
 	"github.com/RedHuang-0622/seelex/application/input/command",
+	// Slash 输入的命令 / Skill / 显式工具三路分发归 Application；assembly 只注入
+	// Runtime 执行面与会话持久化回调，前端仍只经 application 门面消费。
+	"github.com/RedHuang-0622/seelex/application/input/dispatch",
+	// contract/hub 是驱动 / 宿主 / 板共用的纯契约形状；门面投影会消费其 UPID 与
+	// 会话 identity，不能为实现层依赖。
+	"github.com/RedHuang-0622/seelex/contract/hub",
 	"github.com/RedHuang-0622/seelex/application/lifecycle",
 	"github.com/RedHuang-0622/seelex/application/observability",
 	"github.com/RedHuang-0622/seelex/application/policy",
@@ -251,8 +257,6 @@ var facadeClosureAllowList = []string{
 	// 跟进项：`docs/arch/application-middle-backend-boundaries.md` 的组件图一节尚未提到这个
 	// 落点，随下一个碰装配面的工作项补；若将来母包预算有余，评估把声明面并回母包。
 	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph",
-	"github.com/RedHuang-0622/seelex/backend/multiagent/team",
-	"github.com/RedHuang-0622/seelex/kernel/rolesessions",
 	"github.com/RedHuang-0622/seelex/backend/multiagent/agentsession",
 	"github.com/RedHuang-0622/seelex/kernel/react",
 	"github.com/RedHuang-0622/seelex/kernel/contextcontrol",

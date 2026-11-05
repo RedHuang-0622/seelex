@@ -22,7 +22,8 @@ import (
 // 三条纪律（判据直接测它们）：
 //  1. LastActiveAt 只由**真实活动**写：回合开始 / 事件 append / 宿主注册 / 驱动发起回合。
 //     心跳不写（心跳只续租），session.list / board.state 不写（轮询会污染淘汰策略）。
-//  2. Busy 的会话绝不淘汰：五条理由任一存在即跳过，宁可活宿主数超过 MaxLiveHosts。
+//  2. Busy 的会话完全在 LRU 范围外：五条理由任一存在即跳过，也不占空闲会话的
+//     容量名额；宁可活宿主数超过 MaxLiveHosts，也不杀正在跑的活。
 //  3. 淘汰必须先落盘再退：drain 让宿主把尾刷完并上报 drained{acked_seq}，
 //     没等到就 kill（kill 之后租约交 TTL，绝不做"我猜它写完了"）。
 
@@ -140,9 +141,45 @@ func (s *Server) liveSessionIDs() []string {
 	return ids
 }
 
+// capacitySessionIDs keeps execution-only hosts outside the user-session LRU
+// capacity. Teammate and Work Item sessions still need their own sessiond, but
+// their process count must not displace ordinary sessions from the user's
+// resident-session budget.
+func capacitySessionIDs(ids []string) []string {
+	kept := make([]string, 0, len(ids))
+	for _, sessionID := range ids {
+		if !contracthub.IsDerivedSessionID(sessionID) {
+			kept = append(kept, sessionID)
+		}
+	}
+	return kept
+}
+
 // candidates 把"活宿主 + 索引行 + 记账"折成判定输入。
 func (s *Server) candidates(ctx context.Context) []apphub.LRUCandidate {
-	return s.residency.LRUCandidates(ctx, s.liveSessionIDs())
+	return s.residency.LRUCandidates(ctx, capacitySessionIDs(s.liveSessionIDs()), s.attachedSessionIDs(ctx))
+}
+
+// attachedSessionIDs 返回被前端显式 attach 的会话。空 filter 表示“观察全部”
+// 级测试流，不把每个会话都误判成有人正在查看；只有 filter.session_ids 才是
+// 前端对具体会话的 attach 事实。
+func (s *Server) attachedSessionIDs(ctx context.Context) map[string]bool {
+	if s.opts.Push == nil {
+		return nil
+	}
+	observations, err := s.opts.Push.List(ctx)
+	if err != nil {
+		return nil
+	}
+	attached := make(map[string]bool)
+	for _, observation := range observations {
+		for _, sessionID := range observation.Filter.SessionIDs {
+			if sessionID != "" {
+				attached[sessionID] = true
+			}
+		}
+	}
+	return attached
 }
 
 // sweep 是"该淘汰谁"的执行入口：先判定、再逐个淘汰。
@@ -162,6 +199,17 @@ func (s *Server) sweep(ctx context.Context) {
 			s.logf("淘汰未完成：session=%s cause=%s err=%v", decision.SessionID, decision.Cause, err)
 		}
 	}
+}
+
+// requestSweep 在响应路径之外安排一次容量判定。回合结束事件已经把该会话刷新为
+// 最近活动；若此前它因 busy 暂时让活宿主数超过上限，完成瞬间就是唯一应立刻收敛
+// 的决策点。异步执行避免 drain 阻塞宿主 append 的回执。
+func (s *Server) requestSweep() {
+	ctx := s.sweepCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go s.sweep(ctx)
 }
 
 // evict 显式淘汰（session.evict）。busy 时返回 *SessionBusyError。
@@ -371,6 +419,7 @@ func (s *Server) enrich(entries []contracthub.SessionEntry) []contracthub.Sessio
 func (s *Server) evictableCount(entries []contracthub.SessionEntry) int {
 	limits := s.limits()
 	now := s.opts.Now().UTC()
+	attached := s.attachedSessionIDs(context.Background())
 	count := 0
 	for _, entry := range entries {
 		if _, _, bound := s.hostBindingOf(entry.SessionID); !bound {
@@ -378,7 +427,8 @@ func (s *Server) evictableCount(entries []contracthub.SessionEntry) int {
 		}
 		candidate := apphub.LRUCandidate{
 			SessionID: entry.SessionID, LastActiveAt: entry.LastActiveAt,
-			Busy: s.residency.Reasons(entry.SessionID, entry),
+			Busy:     s.residency.Reasons(entry.SessionID, entry),
+			Attached: attached[entry.SessionID],
 		}
 		if ok, _ := apphub.Evictable(candidate, now, limits); ok {
 			count++

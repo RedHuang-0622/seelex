@@ -221,6 +221,18 @@ type Turns interface {
 	StopTurn(ctx context.Context, request StopRequest) (StopReceipt, error)
 }
 
+// SessionActivityState is the hub-owned turn activity projection used by
+// automation to wait for an accepted turn to reach a terminal event.
+type SessionActivityState struct {
+	LastSeq    uint64
+	TurnActive bool
+}
+
+// SessionActivity is the optional read face implemented by hubclient.
+type SessionActivity interface {
+	SessionActivityFor(ctx context.Context, sessionID string) (SessionActivityState, error)
+}
+
 // Observations 是观察者面（owner：板子的推送扇出）。
 //
 // Observe 只成功一次：一个驱动连接一条观察者注册（多个观察者 = 多条连接）。

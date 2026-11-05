@@ -29,7 +29,8 @@
 | `wire_unix.go` | Unix 域套接字拨号及默认路径。 |
 | `wire_windows.go` | 命名管道拨号、句柄拆分、句柄读取与可取消关闭。 |
 | `identity.go` | 由 state-dir 派生稳定的安装标识。 |
-| `wire_test.go` | 真实监听端往返与依赖边界。 |
+| `roundtrip_test.go` | 真实监听端往返。 |
+| `boundary_test.go` | 依赖边界。 |
 | `wire_windows_test.go` | Windows 读写句柄确实分离。 |
 
 ## 核心实现

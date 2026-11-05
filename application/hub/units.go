@@ -61,7 +61,7 @@ type SessionResidency interface {
 		granted contracthub.Lease,
 		now time.Time,
 	) (RecoveryPlan, error)
-	LRUCandidates(ctx context.Context, liveSessionIDs []string) []LRUCandidate
+	LRUCandidates(ctx context.Context, liveSessionIDs []string, attached map[string]bool) []LRUCandidate
 	EvictionState(ctx context.Context, sessionID string) (contracthub.SessionEntry, []contracthub.BusyReason, error)
 	MarkDormant(ctx context.Context, sessionID string)
 }

@@ -28,13 +28,13 @@
 
 | 文件 | 职责 |
 |---|---|
-| `app.go` | `Options`、`App`、`Run`、`Serve`、逆序清理与失败收尾。 |
+| `monoapp/app.go` | mono `Options`、`App`、`Run`、`Serve`、逆序清理与失败收尾。 |
 | `sessiondapp/` | 会话宿主组合根与 Runtime/Store/Application/权限/工具的唯一共用装配实现。 |
-| `hub_reads.go` | hub 驱动只读面的装配接缝：store 行读数 → 板侧 `SessionReads` 端口。 |
-| `frontend*.go` | 前端模式分派及各宿主依赖装配。 |
-| `split_driver_ports.go` | split 前端共用的关键/边缘端口健全性检查。 |
-| `split_headless.go` | headless 的 split 装配与无窗口驱动入口。 |
-| `split_tui_dependencies.go` | TUI 的 split 字段搬运；端口到界面形状的适配在 `tui` 包。 |
+| `hubapp/hub_index.go` | hub 驱动只读面的装配接缝：store 行读数 → 板侧 `SessionReads` 端口。 |
+| `monoapp/frontend*.go` | mono 前端模式分派及各宿主依赖装配。 |
+| `frontendapp/split_driver_ports.go` | split 前端共用的关键/边缘端口健全性检查。 |
+| `frontendapp/entry/split_headless.go` | headless 的 split 装配与无窗口驱动入口。 |
+| `frontendapp/entry/split_tui_dependencies.go` | TUI 的 split 字段搬运；端口到界面形状的适配在 `tui` 包。 |
 
 编译标签只决定某个前端实现是否可用；启动语义仍以本包唯一装配流程为准。
 
@@ -119,7 +119,7 @@ main.go
 ## 扩展方式
 
 1. 新启动参数放 `internal/startup.Flags` 和 `BindFlags`。
-2. 新前置资源在 `boot/runtime.go` 构造，并登记逆序清理。
+2. 新前置资源在 `boot/sessiondapp/runtime.go` 构造，并登记逆序清理。
 3. 新工具/能力注册放本包现有注册文件；跨进程服务协议先放 `contract/`。
 4. 新前端只实现 `StartFrontend` 分支和该前端自己的窄依赖装配。
 5. 任何新步骤都要同步 `README.md`、`contract`/协议测试和仓库级启动用例。

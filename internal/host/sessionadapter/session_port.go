@@ -162,7 +162,7 @@ func (port SessionPort) AttachSessionContext(workspaceID, sessionID string) erro
 	if port.Boards != nil {
 		boards = port.Boards.Bind(dto.SessionKey{ProjectID: resolveWorkspace(), SessionID: sessionID})
 	}
-	port.Runtime.AttachSessionContextStore(st, boards)
+	port.Runtime.AttachSessionContextStoreFor(sessionID, st, boards)
 	return nil
 }
 
@@ -887,44 +887,6 @@ func adaptTranscriptEvents(events []store.Event) []model.TranscriptEvent {
 	return adapted
 }
 
-func storeToolResults(results []model.StoredToolResult) []store.ToolResult {
-	stored := make([]store.ToolResult, len(results))
-	for index, result := range results {
-		stored[index] = store.ToolResult{
-			Ref: result.Ref, Tool: result.Tool, Content: result.Content, Digest: result.Digest,
-			Size: result.Size, TokenCount: result.TokenCount, CreatedAt: result.CreatedAt,
-		}
-	}
-	return stored
-}
-
-// compactionRecordPayloads 把会话记录里的压缩记录投影成存储通道的原始行。
-//
-// 为什么落在这条通道：压缩记录过去只活在 record.Execution.Task 里，而 v8/S20
-// 已停写/停读 state 通道（SaveRecordRaw 只写穿 status/title），于是「压缩帧在、
-// 压缩记录不在」——重启后前端右栏整条为空、保留窗口起点归零。record 在写快照时
-// 一定带着这份列表（TaskStateFor 按会话取），所以在构建 Commit 的同一处顺手把它
-// 交给存储层，是唯一不需要新增写点、也不会两处漂移的落点。
-//
-// 传**全量**列表：存储层按自己的水位（已发布行数）只追加尾部的增量，重复提交同一
-// 份列表是幂等空操作。
-func compactionRecordPayloads(record model.SessionRecord) []json.RawMessage {
-	if record.Execution.Task == nil || len(record.Execution.Task.ContextCompactions) == 0 {
-		return nil
-	}
-	payloads := make([]json.RawMessage, 0, len(record.Execution.Task.ContextCompactions))
-	for _, compaction := range record.Execution.Task.ContextCompactions {
-		payload, err := json.Marshal(compaction)
-		if err != nil {
-			// 单条记录编不出来不该让整次落盘失败：跳过它，剩下的记录照常落盘
-			// （压缩记录是可见面事实，不是装配依赖）。
-			continue
-		}
-		payloads = append(payloads, payload)
-	}
-	return payloads
-}
-
 // adaptCompactionRecords 把压缩记录通道的原始行还原成应用侧记录。解析不了的行
 // 跳过——一条坏行不该让整条压缩栈从可见面上消失。
 func adaptCompactionRecords(payloads []json.RawMessage) []model.ContextCompaction {
@@ -1156,7 +1118,7 @@ type turnStoreCommitAdapter struct {
 }
 
 func (adapter turnStoreCommitAdapter) WriteArtifacts(_ context.Context, projectID, sessionID string, results []protocol.StoredToolResult) error {
-	return adapter.writer.WriteArtifacts(context.Background(), projectID, sessionID, storeToolResults(results))
+	return adapter.writer.WriteArtifacts(context.Background(), projectID, sessionID, applicationconversation.ToolResultRecordsFromStored(results))
 }
 
 func (adapter turnStoreCommitAdapter) WriteMessages(_ context.Context, projectID, sessionID string, events []protocol.TranscriptEvent) error {
@@ -1178,7 +1140,7 @@ func (port SessionPort) saveSessionTurnCommit(
 	})
 	return commit.Commit(context.Background(), applicationconversation.TurnStoreCommitBatch{
 		ProjectID: projectID, SessionID: sessionID,
-		ToolResults: results, Events: events, Compactions: compactionRecordPayloads(record),
+		ToolResults: results, Events: events, Compactions: applicationconversation.CompactionRecordPayloads(record),
 	})
 }
 

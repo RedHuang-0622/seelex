@@ -1,13 +1,14 @@
-# 下栏终端面板（Terminal panel）详细设计
+# 右栏终端面板（Terminal panel）详细设计
 
-> 状态：已实现（2026-09-17）
+> 状态：已实现（2026-09-17；2026-11-05 迁入右栏停靠子页）
 > 总体架构：[`../architecture.md`](../architecture.md)
 > 后端模块：[`../../../gui/terminal/README.md`](../../../gui/terminal/README.md)
 
 ## 1. 目标与边界
 
-在下栏（中栏底部）提供 VS Code 式的本地终端：可**多开**、可**收起**、可**拖拽
-调整高度**。它是**用户的** shell，不是 Agent 能力。
+在右侧栏提供 VS Code 式的本地终端：作为“终端”页签，激活时占满右栏内容区；
+可**多开**、可**收起**，不再从主栏底部占用会话高度。它是**用户的** shell，
+不是 Agent 能力。
 
 边界（刻意不做）：
 
@@ -25,8 +26,8 @@
 | 后端会话管理 | `gui/terminal/terminal.go` | `Manager`（注册表）+ `session`（读泵/终态）+ 纯函数 |
 | 后端 PTY | `gui/terminal/pty.go`、`shell*.go` | `go-pty` 适配 + 平台 shell 解析 |
 | 桥接 | `gui/terminal_bridge.go` | `Terminal*` 方法、`seelex:terminal` 外投、cwd 取后端工作区 |
-| 前端布局 | `gui/frontend/dist/terminal-panel.js` | 布局状态（展开/收起/高度/当前标签）+ xterm 实例 |
-| 前端外壳 | `dist/index.html`、`dist/styles.css` | `.terminal-panel` 三态样式与拖拽分隔条 |
+| 前端布局 | `gui/frontend/dist/terminal-panel.js` | dock 可见性回调、收起态/当前标签 + xterm 实例 |
+| 前端外壳 | `dist/index.html`、`dist/styles.css` | 右栏 `data-right-panel="terminal"` 停靠页与填充布局 |
 | vendor | `dist/vendor/xterm/` | xterm.js 5.3.0 + @xterm/addon-fit 0.10.0（MIT，落盘登记） |
 
 ## 3. 契约
@@ -73,13 +74,15 @@ Open ──► 读泵 goroutine（pty.Read → base64 → output 事件）
 
 ## 5. 前端布局状态
 
-`seelex.terminal.v1`（localStorage，仅布局）：`{open, collapsed, height}`；高度钳在
-`[120px, 72vh]`（`clampTerminalHeight`，上限比例与 CSS `max-height` 一致）。
+`seelex.terminal.v1`（localStorage，仅布局）：`{open, collapsed, height}`；
+右栏模式下 dock 拥有页签可见性，终端控制器通过 `reveal` / `dismiss` 请求切换，
+`height` 只保留旧状态兼容，不再参与主栏排版。
 `terminalTabItems` 给同名 shell 编号（`powershell` / `powershell 2`），
 `nextActiveTerminal` 定义关标签后的落点（右邻 → 左邻 → 空态）。
 
-三态：隐藏（`.hidden`，顶栏按钮/`` Ctrl+` `` 可回）→ 收起（`.is-collapsed`，只留
-30px 头带）→ 展开。拖拽顶边改 `--terminal-h`；键盘 ↑↓ 微调 24px。
+dock 默认把 `terminal` 放在 `right` 区最后一个页签。顶栏按钮/`` Ctrl+` `` 切换到
+终端页；收起态（`.is-collapsed`）只留 30px 头带。`terminal-right-dock.test.mjs`
+钉住 DOM 归属与不占主栏高度。
 
 前端只持有布局与 xterm 实例：会话 ID、shell、cwd、尺寸、退出码一律来自后端；尺寸
 的唯一来源是 xterm `fit()` 的 `onResize`（前端像素 → 后端 PTY）。

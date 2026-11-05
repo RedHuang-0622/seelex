@@ -1,6 +1,6 @@
 ## 生态位
 
-`hubclient` 是 [`driver/port`](../port/README.md) 在 hub 协议（JSONL over 命名管道 / 域套接字）上的实现：驱动只持有一条与板的连接，全部数据来自帧，进程内不再有引擎。调用方是装配层 `boot/tui_dial.go`（`DialDriver` 拨号 + 拆双工，`DriverPortsFromClient` 把同一个 `*Client` 按端口交出去），消费者是 TUI / GUI / headless 前端。
+`hubclient` 是 [`driver/port`](../port/README.md) 在 hub 协议（JSONL over 命名管道 / 域套接字）上的实现：驱动只持有一条与板的连接，全部数据来自帧，进程内不再有引擎。调用方是装配层 `boot/frontendapp/tui_dial.go`（`DialDriver` 拨号 + 拆双工，`DriverPortsFromClient` 把同一个 `*Client` 按端口交出去），消费者是 TUI / GUI / headless 前端。
 
 ## 职责
 

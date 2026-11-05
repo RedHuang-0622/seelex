@@ -163,6 +163,14 @@ test("会话切换骨架使用整行 Shimmer 流光", async () => {
   assert.match(css, /@keyframes conversation-skeleton-sheen\s*\{[\s\S]*?translateX\(-100%\)[\s\S]*?translateX\(100%\)/);
 });
 
+test("审批弹窗在视口内滚动，操作按钮不会被挤出窗口", async () => {
+  const css = await readFile(new URL("./styles.css", import.meta.url), "utf8");
+  const markup = await readFile(new URL("./index.html", import.meta.url), "utf8");
+  assert.match(markup, /class="modal-card interaction-modal-card"[\s\S]*interaction-modal-scroll[\s\S]*interaction-options/);
+  assert.match(css, /\.interaction-modal-card\s*\{[^}]*max-height:\s*calc\(100vh\s*-\s*48px\)[^}]*overflow:\s*hidden/s);
+  assert.match(css, /\.interaction-modal-scroll\s*\{[^}]*min-height:\s*0[^}]*overflow:\s*auto/s);
+});
+
 test("renders queued inputs as one-line rows", () => {
   const html = renderMessageQueue({
     running: true,
@@ -277,6 +285,38 @@ test("keeps restored tool steps in message order instead of piling tools then re
   // 工具调用夹在旧思考步骤与正文之间，而不是被堆到整段对话末尾。
   const html = model.items.map(item => item.html).join("");
   assert.ok(html.indexOf("tool-call-row") < html.indexOf("结论"));
+});
+
+test("multi-turn conversation follows sessiond order exactly: user, tools, assistant, then next user", () => {
+  const model = renderConversationModel([
+    { id: "u1", role: "user", content: "第一问" },
+    { id: "t1-start", role: "tool", tool: { id: "call-1", name: "bash", arguments: "{}" } },
+    { id: "t1-end", role: "tool_result", content: "ok", tool: { id: "call-1", name: "bash", result: "ok" } },
+    { id: "a1", role: "assistant", content: "第一答" },
+    { id: "u2", role: "user", content: "第二问" },
+    { id: "t2-start", role: "tool", tool: { id: "call-2", name: "read_file", arguments: "{}" } },
+    { id: "t2-end", role: "tool_result", content: "done", tool: { id: "call-2", name: "read_file", result: "done" } },
+    { id: "a2", role: "assistant", content: "第二答" }
+  ]);
+  assert.deepEqual(model.items.map(item => item.key), [
+    "message:u1",
+    "tool:call-1",
+    "message:a1",
+    "message:u2",
+    "tool:call-2",
+    "message:a2"
+  ], "前端不得把工具轮或新消息头插；最新一轮必须在尾部");
+});
+
+test("internal provider material and unpaired rich placeholders never become conversation rows", () => {
+  const model = renderConversationModel([
+    { id: "internal-1", kind: "internal", role: "system", content: "⟦toolset⟧ internal" },
+    { id: "internal-2", role: "system", content: "⟦toolset⟧ old persisted internal row" },
+    { id: "u1", role: "user", content: "真实问题" },
+    { id: "a1", role: "assistant", content: "真实回答" }
+  ]);
+  assert.deepEqual(model.items.map(item => item.key), ["message:u1", "message:a1"]);
+  assert.doesNotMatch(model.items.map(item => item.html).join(""), /toolset|internal/);
 });
 
 test("hides thinking from the conversation and keeps it in the trajectory", () => {

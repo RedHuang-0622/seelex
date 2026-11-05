@@ -59,6 +59,7 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/fsretry"
 	"github.com/RedHuang-0622/seelex/internal/startup"
+	"github.com/RedHuang-0622/seelex/internal/winhide"
 )
 
 // subsessionProcessEnv 是"委派要不要真起进程"的开关，**默认开**。
@@ -432,6 +433,7 @@ func (s *SubsessionSpawner) start(subID string, who subsessionWho, spec []byte, 
 		return nil, err
 	}
 	command := exec.Command(s.opts.Binary, s.argv(subID, who.Kind, specPath)...)
+	winhide.Apply(command)
 	command.Env = childEnv(s.opts.Env, s.opts.SelfIsSubsession)
 	// 子进程的正常回显（一行装配读数）不进父的控制台，但**错误必须看得见**：
 	// 起不来的原因（深度闸拒、spec 非法、插件未定义）只在 stderr 上。

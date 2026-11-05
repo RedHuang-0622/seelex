@@ -100,3 +100,61 @@ func TestSubmitApplicationStopsOnMaterializeFailure(t *testing.T) {
 		t.Fatal("empty session ID must fail")
 	}
 }
+
+func TestSubmitApplicationDoesNotResumeFreshlyMaterializedDraft(t *testing.T) {
+	var calls []string
+	application := NewSubmit(SubmitDeps{
+		IsDraftTarget: func(sessionID string) bool { return sessionID == "draft-1" },
+		Materialize: func(sessionID, text string) error {
+			calls = append(calls, "materialize:"+sessionID)
+			return nil
+		},
+		Loaded: func(sessionID string) (bool, bool) {
+			calls = append(calls, "loaded:"+sessionID)
+			return false, true
+		},
+		Resume: func(sessionID string) error {
+			calls = append(calls, "resume:"+sessionID)
+			return errors.New("record missing")
+		},
+		Submit: func(_ context.Context, sessionID, text string, _ []dto.ComposerImage) error {
+			calls = append(calls, "submit:"+sessionID)
+			return nil
+		},
+	})
+	if err := application.SubmitToSession(context.Background(), "draft-1", "第一问"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"materialize:draft-1", "loaded:draft-1", "submit:draft-1"}
+	if len(calls) != len(want) {
+		t.Fatalf("calls = %v, want %v", calls, want)
+	}
+	for index := range want {
+		if calls[index] != want[index] {
+			t.Fatalf("calls = %v, want %v", calls, want)
+		}
+	}
+}
+
+func TestSubmitApplicationRoutesSigilsWithoutChatFallback(t *testing.T) {
+	var routed string
+	application := NewSubmit(SubmitDeps{
+		Materialize: func(string, string) error { return nil },
+		Loaded:      func(string) (bool, bool) { return true, false },
+		Resume:      func(string) error { return nil },
+		RouteSigil: func(_ context.Context, sessionID, text string) error {
+			routed = sessionID + ":" + text
+			return nil
+		},
+		Submit: func(context.Context, string, string, []dto.ComposerImage) error {
+			t.Fatal("sigil input must not degrade to conversation submit")
+			return nil
+		},
+	})
+	if err := application.SubmitToSession(context.Background(), "s1", "$review"); err != nil {
+		t.Fatal(err)
+	}
+	if routed != "s1:$review" {
+		t.Fatalf("routed sigil = %q", routed)
+	}
+}

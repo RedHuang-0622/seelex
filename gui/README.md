@@ -73,7 +73,7 @@ sequenceDiagram
 | 文件 | 职责 |
 |---|---|
 | `bridge.go` | Wails 暴露方法、Application interface 和事件 relay。 |
-| `terminal_bridge.go` | 下栏终端的 Bridge 方法（`TerminalOpen/Write/Resize/Close/List`）与 `seelex:terminal` 事件外投；工作目录取后端当前工作区根。 |
+| `terminal_bridge.go` | 右栏终端子页的 Bridge 方法（`TerminalOpen/Write/Resize/Close/List`）与 `seelex:terminal` 事件外投；工作目录取后端当前工作区根。 |
 | [`terminal/`](terminal/README.md) | 本地终端会话管理（跨平台 PTY 多开、读写、resize、退出码）。 |
 | `assets.go` | `//go:embed frontend/dist`。 |
 | `run_wails.go` / `run_stub.go` | build tags 下的真实 GUI 与不可用 stub。 |
@@ -125,7 +125,7 @@ sequenceDiagram
 两个动作都是**用户动作**：不过权限档位、不进执行选择页面（与文件保存同一条口径）。
 端口 `gui.Dependencies.Composer`（形状由 GUI 自己声明）由组合根从
 `Runtime.ComposerMedia()` 注入——媒体域属于 backend，应用层不认识它，所以这一格是
-唯一不走 `Components` 的依赖（见 `boot/frontend_gui.go`）。
+唯一不走 `Components` 的依赖（见 `boot/monoapp/frontend_gui.go`）。
 
 #### 发出去之后：图片属于那条用户消息（2026-10-30）
 
@@ -367,7 +367,7 @@ Bridge 方法只做参数转换和调用，不维护镜像业务状态。DSN 等
 `store/README.md`），GUI 只是三个切换入口之一（chip/列表、CLI `/permission`、
 headless RPC）。
 
-## 下栏终端（本地 PTY，2026-09-17）
+## 右栏终端（本地 PTY，2026-09-17；2026-11-05 迁入右栏）
 
 `Bridge.TerminalOpen/TerminalWrite/TerminalResize/TerminalClose/TerminalList` 是下栏
 终端（VS Code 式面板）的**全部**后端面，实现落在 [`terminal/`](terminal/README.md)：
@@ -457,7 +457,7 @@ WebView2（Chromium）渲染进程吃内存的根因是：每条工具输出的�
 - renderer 可见数据是否已脱敏。
 - build-tag 两套实现是否保持相同导出 API。
 - 新 Bridge 方法是否有 fakeApplication contract test。
-- 下栏终端是否仍只对渲染层开放（工具面 / headless 控制面不得出现 `Terminal*`），
+- 右栏终端是否仍只对渲染层开放（工具面 / headless 控制面不得出现 `Terminal*`），
   宿主退出是否经 `closeTerminals()` 收干净。
 - 快照截断是否保持"可见会话预览 + 完整内容可读回"两条通道一致（`ToolResultContent` 与 `read_tool_result` 共用 `toolResultContent`）。
 
@@ -1232,7 +1232,8 @@ deps, view := gui.DriverDependencies(gui.DriverPortSet{
 
 - **已接**：`ViewSnapshot`（session.snapshot 的有损投影）、`History`（session.history +
   驱动侧翻页窗口）、`SessionCatalog.ListSessions/SnapshotOf`、`SessionSubmit` /
-  `Submission`（turn.on）、`Turn.CancelChat`（turn.off）、`Interaction`
+  `Submission`（conversation.chat；普通输入和 `/` `#` `$` 都经 Application 路由，
+  `turn.on` 只保留兼容回退）、`Turn.CancelChat`（turn.off）、`Interaction`
   （interaction.answer）、`Resume`（session.resume）、`Meta` 的置顶位（session.pin）、
   `Observations`、`Residency`、`Draft`（session.create + session.resume）。观察者注册由
   装配器补 `observer_id/driver_id`；视图会话切换时先 `observer.unregister` 再注册新
@@ -1240,7 +1241,10 @@ deps, view := gui.DriverDependencies(gui.DriverPortSet{
 - **部分接**：`Turn` 的另外四格是本进程语义（split 下没有本进程回合），`Meta` 的别名/
   排序位没有线上方法；`SessionCatalog` 的 `GetSessionTranscript` / `SessionInputIndex` /
   `WaitCatalogRefresh` 明说未接线；
-- **未接**（`gui/driver_stubs.go`）：账号/旋钮/目标/角色设定/补全/Prompts/Perf/消息编辑/
+- **已接（快照本地面）**：`Completion` 使用
+  `session.snapshot.runtime.input_suggestions` 的权威候选目录，在驱动内复用
+  `application/input` 的前缀过滤与排序；没有新增补全 RPC；
+- **未接**（`gui/driver_stubs.go`）：账号/旋钮/目标/角色设定/Prompts/Perf/消息编辑/
   队列/统一会话/历史检索/引用/工作区/媒体/定时任务/工作项/子代理详情/角色会话/工具台账/
   SSH/分叉/删除/归档的剩余语义——桩方法返回 `*gui.UnwiredError`，文案点名缺哪个端口、对应
   板上哪条 RPC（或"板上没有这条 RPC"）。**没有 error 通道**的六个读法只能回零值，由
@@ -1249,8 +1253,16 @@ deps, view := gui.DriverDependencies(gui.DriverPortSet{
 `gui.DriverView` 是驱动侧的视图状态（当前视图会话 + 已翻出的旧页）：视图会话与翻页窗口
 都是前端本地状态（`driver/port/local.go` 的判定），split 形态下只能由驱动自己记。
 
+`session.snapshot` 的持久行负责稳定身份、`row_seq` 与翻页顺序，sessiond 的富
+`view.conversation` 负责工具卡片、思考内容与模型归属。两者合并时以持久行顺序为骨架，
+富行只能增强已落盘行，不能追加无持久事实的临时行；同一工具轮的 `assistant` 持久角色与
+`tool` 富角色按工具载荷兼容对齐，`message-<seq>-<part>` 的持久分片 ID 也可回到
+`message-<seq>` 的逻辑身份，但仅限角色或工具载荷同时相容的情况。工具调用与结果因此
+在冷恢复、会话切换和权威快照刷新后仍保持同一张卡片，不会退化成裸工具输出正文。
+
 判据：`gui/driver_deps_test.go`（假端口的进程内用例，逐格断言"说出了缺什么"，并钉住
-新会话 create→resume→Submit 的视图连续性）与 `gui/driver_deps_live_test.go`（真 hub +
+新会话 create→resume→Submit 的视图连续性、多轮工具行在 ID 漂移下仍保持顺序与工具载荷）
+与 `gui/driver_deps_live_test.go`（真 hub +
 真 sessiond + 真驱动连接：列得出会话、读得到快照、observer 注册到 `synced`、发一句话
 真的落到 sessiond 且事件能回推、未接的格报错含端口与 RPC）。hubclient 的
 `Unobserve → Observe(new filter)` 由 `boot/hubclient_observe_filter_test.go` 钉住。

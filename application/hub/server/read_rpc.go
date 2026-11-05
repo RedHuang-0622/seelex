@@ -61,6 +61,7 @@ func handleSessionSnapshot(ctx context.Context, s *Server, _ *connState, frame c
 		Window:      readWindow(content, limit, s.opts.HistoryWindow),
 		Interaction: s.residency.PendingPrompt(params.SessionID),
 		GeneratedAt: s.opts.Now().UTC(),
+		View:        content.View,
 	}
 	return &result, nil
 }

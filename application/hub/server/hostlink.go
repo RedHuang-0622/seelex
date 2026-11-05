@@ -417,8 +417,33 @@ func (s *Server) appendHostEvents(ctx context.Context, upid contracthub.UPID, ev
 		s.residency.NoteTurnEvent(upid.SessionID, event.Kind, event.Payload)
 		s.residency.NoteJobEvent(upid.SessionID, event.Kind, event.Payload)
 	}
+	s.noteHostSequence(ctx, upid.SessionID, result.StoredSeq)
 	s.noteActivity(ctx, upid.SessionID)
+	for _, event := range events {
+		if contracthub.IsTerminalTurnEvent(event.Kind) {
+			s.requestSweep()
+			break
+		}
+	}
 	return &result, nil
+}
+
+func (s *Server) noteHostSequence(ctx context.Context, sessionID string, stored []uint64) {
+	if s.opts.Index == nil || len(stored) == 0 {
+		return
+	}
+	entry, err := s.opts.Index.Get(ctx, sessionID)
+	if err != nil {
+		return
+	}
+	last := stored[len(stored)-1]
+	if last <= entry.LastSeq {
+		return
+	}
+	entry.LastSeq = last
+	if err := s.opts.Index.Put(ctx, entry); err != nil {
+		s.logf("索引 last_seq 更新失败（session=%s seq=%d）：%v", sessionID, last, err)
+	}
 }
 
 // turnEntry 是 board 侧的 turn.on 幂等表项。

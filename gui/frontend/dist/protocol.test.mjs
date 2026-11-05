@@ -63,6 +63,47 @@ test("applies authoritative chat state from chat.changed", () => {
   assert.equal(idle.snapshot.chat.running, false);
 });
 
+test("host turn.started and item.delta paint immediately before the final snapshot", () => {
+  const base = snapshot();
+  base.session = { id: "session-a" };
+  const started = applyEvent(base, {
+    protocol_version: 1,
+    seq: 1,
+    delivery_seq: 1,
+    kind: "turn.started",
+    session_id: "session-a",
+    payload: { turn_id: "turn-1", input: "请调用工具后长文本输出" }
+  });
+  assert.equal(started.needsRefresh || false, false);
+  assert.equal(started.snapshot.chat.running, true);
+  assert.equal(started.snapshot.chat.request_id, "turn-1");
+  assert.ok(started.snapshot.conversation.some(message =>
+    message.id === "turn:turn-1:user" && message.content === "请调用工具后长文本输出"));
+
+  const delta = applyEvent(started.snapshot, {
+    protocol_version: 1,
+    seq: 2,
+    delivery_seq: 2,
+    kind: "item.delta",
+    session_id: "session-a",
+    payload: { turn_id: "turn-1", delta: "第一段" }
+  }, started.lastSeq, 0);
+  assert.equal(delta.needsRefresh || false, false);
+  assert.ok(delta.snapshot.conversation.some(message =>
+    message.id === "turn:turn-1:assistant" && message.content === "第一段"));
+
+  const terminal = applyEvent(delta.snapshot, {
+    protocol_version: 1,
+    seq: 3,
+    delivery_seq: 3,
+    kind: "turn.completed",
+    session_id: "session-a",
+    payload: { turn_id: "turn-1" }
+  }, delta.lastSeq, 0);
+  assert.equal(terminal.needsRefresh, true,
+    "终局必须刷新权威快照，让临时流式行替换成持久 message_id");
+});
+
 test("applies reasoning_content deltas without touching visible content", () => {
   const delta = applyEvent(snapshot(), {
     protocol_version: 1, delivery_seq: 11, revision: 3, request_id: "chat-1", kind: "message.delta",

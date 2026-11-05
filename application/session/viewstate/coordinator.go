@@ -81,6 +81,9 @@ type Deps struct {
 	}
 	// Limits 返回当前生效的运行时上限（窗口配置）。
 	Limits func() dto.ViewLimits
+	// InputSuggestions returns the process-owned completion catalog. It is a
+	// local read of the same application/input directory used by Suggestions.
+	InputSuggestions func() []dto.Suggestion
 }
 
 // Coordinator 拥有用户可见快照、消息序列与事件修订号。
@@ -105,9 +108,10 @@ type Coordinator struct {
 	teamwork interface {
 		TeamworkBoardViewFor(sessionID string) *dto.TeamworkBoardView
 	}
-	limits          func() dto.ViewLimits
-	draftView       func() (sessionID, workspaceID string)
-	titleForSession func(sessionID string) string
+	limits           func() dto.ViewLimits
+	inputSuggestions func() []dto.Suggestion
+	draftView        func() (sessionID, workspaceID string)
+	titleForSession  func(sessionID string) string
 	// messageSeq 是**每会话独立**的可见消息派号（键 = 会话 ID；所有读写都在
 	// Core.ViewMu 下，与其它 *Locked 方法同一临界区）。此前是进程级单计数器：
 	// 会话 A 跑过之后新建会话 B，B 的第一条消息会接着 A 的号（例如 message-137），
@@ -142,6 +146,7 @@ func NewCoordinator(deps Deps) *Coordinator {
 		goals:                  deps.Goals,
 		teamwork:               deps.Teamwork,
 		limits:                 deps.Limits,
+		inputSuggestions:       deps.InputSuggestions,
 		messageSeq:             make(map[string]uint64),
 		sessionViewIntent:      make(map[string]uint64),
 		restoring:              make(map[string]struct{}),
@@ -287,6 +292,9 @@ func (c *Coordinator) CollectRuntimeProjectionFor(ctx context.Context, sessionID
 		},
 		// 后台作业投影同样在锁外采样（Deps.Runtime.AsyncRunsSnapshot()）。
 		AsyncRuns: c.Deps.Runtime.AsyncRunsSnapshot(),
+	}
+	if c.inputSuggestions != nil {
+		projection.Runtime.InputSuggestions = append([]dto.Suggestion(nil), c.inputSuggestions()...)
 	}
 	if c.tasks != nil {
 		projection.Runtime.ActiveSkills = append([]string(nil), c.activeSkillIDsFor(sessionID)...)

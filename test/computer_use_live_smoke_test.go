@@ -75,7 +75,7 @@ func TestComputerUseLiveSmoke(t *testing.T) {
 
 	projectRoot := t.TempDir()
 	AccountsPath := filepath.Join(projectRoot, "accounts.yaml")
-	copyAccountsOpaque(t, accountsSource, AccountsPath)
+	copyOpaqueFile(t, accountsSource, AccountsPath)
 	// 出站证据面：把账号副本里的 base_url 改指向本地记录代理，代理再原样转发到
 	// 真实端点。「画面有没有作为图像进请求」由请求体本身判定，不依赖模型行为；
 	// 读到的 base_url 只作为转发目标，密钥等字段不解析、不打印。
@@ -214,24 +214,6 @@ func describeTail(conversation []model.Message, limit int) string {
 	return builder.String()
 }
 
-// copyAccountsOpaque 原样复制账号配置（不解析、不打印内容；与其它冒烟同一口径）。
-func copyAccountsOpaque(t *testing.T, source, destination string) {
-	t.Helper()
-	in, err := os.Open(source)
-	if err != nil {
-		t.Fatalf("打开账号配置: %v", err)
-	}
-	defer in.Close()
-	out, err := os.Create(destination)
-	if err != nil {
-		t.Fatalf("创建临时账号配置: %v", err)
-	}
-	defer out.Close()
-	if _, err := io.Copy(out, in); err != nil {
-		t.Fatalf("复制账号配置: %v", err)
-	}
-}
-
 // screenshotMediaRefs 从会话记录里收集 computer_screenshot 工具结果中的
 // `media:<sha256>` 引用（工具结果 JSON 里的 ref 字段）。
 func screenshotMediaRefs(conversation []model.Message) []string {
@@ -288,17 +270,6 @@ func mediaRefOnDisk(t *testing.T, storeRoot, ref string) bool {
 		return nil
 	})
 	return found
-}
-
-// latestVisibleAssistant 取最后一条非空 assistant 正文。
-func latestVisibleAssistant(conversation []model.Message) string {
-	for index := len(conversation) - 1; index >= 0; index-- {
-		message := conversation[index]
-		if strings.EqualFold(message.Role, "assistant") && strings.TrimSpace(message.Content) != "" {
-			return message.Content
-		}
-	}
-	return ""
 }
 
 // normalizeTitleText 压缩空白与标点（标题里的连接符/空格在不同渲染下可能不同）。

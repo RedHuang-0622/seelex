@@ -986,6 +986,15 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	var assembled []contract.EngineMessage
 	var retainedWindowFrom int
 	var estimated int
+	// L1 是前缀缓存，不是物理窗口豁免：缓存整体加上固定装配已经超过 provider
+	// 可接收上限时，必须丢弃这次命中并按 truth transcript 重新装配。否则压缩失败
+	// （例如宿主拿不到读后感）的回合会直接复用超窗缓存，在下面的物理窗口门禁被拒，
+	// 明明还有可裁剪的历史却把会话卡死。
+	if l1Hit && !compacting {
+		if ceiling := budget.Window - budget.OutputReserve; ceiling > 0 && rawTokens > ceiling {
+			l1Hit = false
+		}
+	}
 	if l1Hit && !compacting {
 		assembled = append([]contract.EngineMessage(nil), contextL1.Messages...)
 		estimated = rawTokens

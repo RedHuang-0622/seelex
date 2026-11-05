@@ -132,7 +132,9 @@ func TestManualSmokeRealAccountJobBackfillWithoutManage(t *testing.T) {
 		t.Fatal("终态行不见了：没人销项时它本该留在登记表里")
 	}
 	// 工作表格投影里也该有这条完成行（GUI 读的就是这张表）。
-	if row := waitForAsyncWorkRow(harness.app, handle, 5*time.Second); row == "" {
+	if row := waitForAsyncWorkRow(func() application.Snapshot {
+		return viewSnapshot(t, harness.components.Session.Snapshot)
+	}, handle, 5*time.Second); row == "" {
 		t.Fatalf("工作表格投影里没有 async:%s 行", handle)
 	}
 
@@ -150,15 +152,16 @@ func TestManualSmokeRealAccountJobBackfillWithoutManage(t *testing.T) {
 	for _, call := range secondTurn {
 		t.Fatalf("第二轮调用了工具 %s（status=%s）：这样「凭上下文报告」就不是回填证据了", call.name, call.status)
 	}
-	reply := latestVisibleAssistant(viewSnapshot(t, harness.components.Session.Snapshot))
+	reply := latestVisibleAssistant(viewSnapshot(t, harness.components.Session.Snapshot).Conversation)
 	t.Logf("第二轮回复（零工具调用）：%q", reply)
 
 	if !strings.Contains(reply, handle) {
 		t.Fatalf("第二轮回复没有句柄 %q：完成行没有回到上下文：%q", handle, reply)
 	}
 	lower := strings.ToLower(reply)
-	if !strings.Contains(lower, "done") && !strings.Contains(reply, "完成") {
-		t.Fatalf("第二轮回复没有报终态（done/完成）：%q", reply)
+	if !strings.Contains(lower, "done") && !strings.Contains(lower, "finished") &&
+		!strings.Contains(reply, "完成") {
+		t.Fatalf("第二轮回复没有报终态（done/finished/完成）：%q", reply)
 	}
 	if !strings.Contains(reply, backfillLastToken) {
 		t.Fatalf("第二轮回复没有末行标记 %q —— 终态摘要没有 append 到请求尾部（回填缺失）：%q",
@@ -283,11 +286,11 @@ func asyncHandlePresent(runtime *assemble.Runtime, handle string) bool {
 
 // waitForAsyncWorkRow 等投影发布器把 async:<handle> 行推出来（发布是异步的），
 // 返回行 ID（超时返回空串）。
-func waitForAsyncWorkRow(app *application.Service, handle string, budget time.Duration) string {
+func waitForAsyncWorkRow(snapshot func() application.Snapshot, handle string, budget time.Duration) string {
 	rowID := "async:" + handle
 	deadline := time.Now().Add(budget)
 	for {
-		for _, row := range app.Snapshot().Runtime.WorkTable {
+		for _, row := range snapshot().Runtime.WorkTable {
 			if row.SourceID == rowID {
 				return row.ID
 			}

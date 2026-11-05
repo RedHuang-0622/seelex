@@ -16,13 +16,13 @@ import (
 //
 // 两条纪律（写死在类型里，而不是写在注释里）：
 //  1. **Busy 的会话永远不会出现在结果里**。五条理由任一存在即跳过，宁可超出
-//     MaxLiveHosts 也不杀正在跑的活（D14）。
+//     MaxLiveHosts 也不杀正在跑的活；busy 会话不占空闲会话的容量名额（D14）。
 //  2. **LastActiveAt 是唯一的时间输入**。本包不读时钟以外的任何"活跃"信号，
 //     所以"谁往这个字段里写"就是唯一要审的地方：只有真实活动（回合开始、
 //     事件追加）能写它，轮询（session.list / board.state）不许写。
 
-// LRU 的出厂参数（D13）。与 kernel/limit 的 runtime.max_live_hosts /
-// runtime.max_idle_minutes 是同一对数字：那里的配置值经装配传到这里。
+// LRU 的出厂参数（D13）。MaxIdleMinutes 只为兼容旧配置/旧淘汰记录保留：
+// 2026-11-05 起 sessiond 不因空闲时长主动退场，只有容量超限才按 LRU 淘汰。
 const (
 	DefaultMaxLiveHosts   = 4
 	DefaultMaxIdleMinutes = 15
@@ -47,7 +47,9 @@ func (l LRULimits) Normalized() LRULimits {
 	return l
 }
 
-// IdleWindow 是空闲多久算"可以因空闲被淘汰"。
+// IdleWindow 返回旧配置字段的分钟折算值。
+//
+// Deprecated: 当前淘汰策略不再使用空闲窗口。
 func (l LRULimits) IdleWindow() time.Duration {
 	return time.Duration(l.Normalized().MaxIdleMinutes) * time.Minute
 }
@@ -58,9 +60,9 @@ type EvictionCause string
 
 // 淘汰原因取值。
 const (
-	// EvictionOverCapacity：活宿主数超过 MaxLiveHosts，按 LastActiveAt 最旧先走。
+	// EvictionOverCapacity：非 busy 活宿主数超过 MaxLiveHosts，按 LastActiveAt 最旧先走。
 	EvictionOverCapacity EvictionCause = "over_capacity"
-	// EvictionIdleTimeout：单个会话空闲超过 MaxIdleMinutes（即使没超容量也走）。
+	// EvictionIdleTimeout 是旧版本已落盘记录里的兼容值；当前策略不会再产生它。
 	EvictionIdleTimeout EvictionCause = "idle_timeout"
 	// EvictionRequested：驱动显式 session.evict（人要把这个会话退出内存）。
 	EvictionRequested EvictionCause = "requested"
@@ -75,6 +77,9 @@ type LRUCandidate struct {
 	LastActiveAt time.Time
 	// Busy 是非空的"不可淘汰"理由；非空即跳过（不进结果）。
 	Busy []contracthub.BusyReason
+	// Attached 表示至少一个 frontend 明确 attach 到这个会话。活跃前端连接的
+	// 会话不属于 detached 会话，不进入 LRU 候选范围。
+	Attached bool
 }
 
 // EvictionDecision 是一条淘汰决定（只描述，不执行）。
@@ -87,14 +92,14 @@ type EvictionDecision struct {
 	LiveAfter int `json:"live_after"`
 }
 
-// SelectEvictions 选出本轮该淘汰的会话，按"先空闲超时、再容量超额"的顺序确定原因，
-// 结果按 LastActiveAt 升序（最久未活动的在前）。
+// SelectEvictions 只按容量超额选出本轮该淘汰的会话，结果按 LastActiveAt 升序
+// （最久未活动的在前）。空闲时长本身不会触发淘汰；正在运行的会话不在 LRU 范围
+// 内，既不淘汰也不占空闲会话的容量名额。
 //
 // candidates 必须**只包含当前挂着活宿主的会话**：没有宿主的会话没有可淘汰的进程，
 // 把它们算进来会让容量判断永远偏大。
 func SelectEvictions(candidates []LRUCandidate, now time.Time, limits LRULimits) []EvictionDecision {
 	limits = limits.Normalized()
-	idle := limits.IdleWindow()
 
 	ordered := make([]LRUCandidate, len(candidates))
 	copy(ordered, candidates)
@@ -105,38 +110,25 @@ func SelectEvictions(candidates []LRUCandidate, now time.Time, limits LRULimits)
 		return ordered[i].LastActiveAt.Before(ordered[j].LastActiveAt)
 	})
 
-	decided := make(map[string]EvictionCause, len(ordered))
 	decisions := make([]EvictionDecision, 0, len(ordered))
 	live := len(ordered)
-
-	// 第一轮：空闲超时。它不看容量——15 分钟没人用的会话即使没超上限也该退场。
+	evictable := 0
 	for _, candidate := range ordered {
-		if isBusy(candidate) {
-			continue
-		}
-		if !now.IsZero() && now.Sub(candidate.LastActiveAt) >= idle {
-			decided[candidate.SessionID] = EvictionIdleTimeout
-			live--
-			decisions = append(decisions, EvictionDecision{
-				SessionID: candidate.SessionID, Cause: EvictionIdleTimeout,
-				LastActiveAt: candidate.LastActiveAt, LiveAfter: live,
-			})
+		if isEvictable(candidate) {
+			evictable++
 		}
 	}
 
-	// 第二轮：容量超额。最旧的先走；busy 的一律跳过，宁可超上限也不杀活。
+	// 容量超额：最旧的先走；busy 的一律跳过，宁可超上限也不杀活。
 	for _, candidate := range ordered {
-		if live <= limits.MaxLiveHosts {
+		if evictable <= limits.MaxLiveHosts {
 			break
 		}
-		if isBusy(candidate) {
+		if !isEvictable(candidate) {
 			continue
 		}
-		if _, already := decided[candidate.SessionID]; already {
-			continue
-		}
-		decided[candidate.SessionID] = EvictionOverCapacity
 		live--
+		evictable--
 		decisions = append(decisions, EvictionDecision{
 			SessionID: candidate.SessionID, Cause: EvictionOverCapacity,
 			LastActiveAt: candidate.LastActiveAt, LiveAfter: live,
@@ -162,14 +154,15 @@ func isBusy(candidate LRUCandidate) bool {
 	return false
 }
 
+func isEvictable(candidate LRUCandidate) bool {
+	return !candidate.Attached && !isBusy(candidate)
+}
+
 // Evictable 判断单个会话现在是否可淘汰（供 session.evict 的显式请求复用同一口径）。
 // 返回 false 时 cause 为零值。
 func Evictable(candidate LRUCandidate, now time.Time, limits LRULimits) (bool, EvictionCause) {
-	if isBusy(candidate) {
+	if !isEvictable(candidate) {
 		return false, ""
-	}
-	if !now.IsZero() && now.Sub(candidate.LastActiveAt) >= limits.IdleWindow() {
-		return true, EvictionIdleTimeout
 	}
 	return true, ""
 }

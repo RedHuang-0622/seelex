@@ -258,7 +258,9 @@
              点缩略图才交给系统默认图片查看器打开原图。空的时候靠 :empty 整块收起，
              不吃高度也不吃指针（与上面的引用 chip 条同款）。 -->
         <div id="composer-attachments" class="composer-attachments" aria-live="polite" data-main-only></div>
-        <div id="inline-suggestions" class="command-suggestions inline-suggestions hidden" data-main-only></div>
+        <div class="composer-suggestion-overlay" data-main-only>
+          <div id="inline-suggestions" class="command-suggestions inline-suggestions hidden" data-main-only></div>
+        </div>
         <textarea id="prompt" rows="1" placeholder="描述任务，输入 / 查看命令，# 切换插件，$ 召回 Skill，@ 引用工作区文件"></textarea>
         <div class="composer-actions">
           <div class="composer-tools" data-main-only>
@@ -301,22 +303,6 @@
           <div id="composer-file-results" class="command-results composer-file-results"></div>
         </div>
       </template>
-      <!-- 下栏终端（VS Code 式）：顶边分隔条可拉动调高，头部可收起/展开，
-           标签条支持多开与逐个关闭。终端会话在后端（gui/terminal），这里
-           只画布局。 -->
-      <section id="terminal-panel" class="terminal-panel hidden" aria-label="终端">
-        <div id="terminal-resize" class="terminal-resize" role="separator" aria-orientation="horizontal" aria-label="调整终端高度" tabindex="0"></div>
-        <div class="terminal-head">
-          <button id="terminal-collapse" class="icon-button subtle terminal-collapse" type="button" title="收起终端" aria-label="收起终端" aria-expanded="true"><span class="terminal-collapse-open" data-icon="chevron-down" data-icon-size="14"></span><span class="terminal-collapse-closed" data-icon="chevron-up" data-icon-size="14"></span></button>
-          <div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="终端会话"></div>
-          <div class="terminal-actions">
-            <button id="terminal-new" class="icon-button subtle" type="button" title="新建终端 (Ctrl+Shift+`)" aria-label="新建终端" data-icon="plus" data-icon-size="14"></button>
-            <button id="terminal-close" class="icon-button subtle" type="button" title="关闭当前终端" aria-label="关闭当前终端" data-icon="close" data-icon-size="14"></button>
-            <button id="terminal-hide" class="icon-button subtle" type="button" title="隐藏终端面板 (Ctrl+`)" aria-label="隐藏终端面板" data-icon="chevron-down" data-icon-size="14"></button>
-          </div>
-        </div>
-        <div id="terminal-body" class="terminal-body"></div>
-      </section>
     </main>
 
     <aside class="right-panel panel">
@@ -359,7 +345,7 @@
              一律标「未接线」摆在面板里**（请求数/token 配额/端口连通性…），不拿近似值充数；
              面板不给快照缓存加字段，也没有新协议方法（C3）。渲染件 = endpoint-quota.js，
              app.js 只做拉数 + innerHTML + 事件委托。 -->
-        <details class="collapse-section" id="endpoint-quota-section">
+        <details class="collapse-section hidden" id="endpoint-quota-section">
           <summary class="collapse-summary"><span class="collapse-chevron" aria-hidden="true"></span><span>装配端口 · 请求额度</span><span id="endpoint-quota-count" class="badge">0</span></summary>
           <div id="endpoint-quota-view" class="endpoint-quota-view muted"></div>
         </details>
@@ -446,6 +432,22 @@
             </section>
           </div>
         </div>
+        </div>
+
+        <!-- 终端是右栏的停靠子页：激活“终端”页签时占满右栏内容区，
+             不再从主栏底部挤压会话。终端会话与输出仍由后端 gui/terminal
+             和 seelex:terminal 事件拥有。 -->
+        <div id="terminal-panel" class="right-tabpanel terminal-panel hidden" data-right-panel="terminal" role="tabpanel" aria-label="终端">
+          <div class="terminal-head">
+            <button id="terminal-collapse" class="icon-button subtle terminal-collapse" type="button" title="收起终端" aria-label="收起终端" aria-expanded="true"><span class="terminal-collapse-open" data-icon="chevron-down" data-icon-size="14"></span><span class="terminal-collapse-closed" data-icon="chevron-up" data-icon-size="14"></span></button>
+            <div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="终端会话"></div>
+            <div class="terminal-actions">
+              <button id="terminal-new" class="icon-button subtle" type="button" title="新建终端 (Ctrl+Shift+`)" aria-label="新建终端" data-icon="plus" data-icon-size="14"></button>
+              <button id="terminal-close" class="icon-button subtle" type="button" title="关闭当前终端" aria-label="关闭当前终端" data-icon="close" data-icon-size="14"></button>
+              <button id="terminal-hide" class="icon-button subtle" type="button" title="返回右侧栏 (Ctrl+`)" aria-label="返回右侧栏" data-icon="chevron-down" data-icon-size="14"></button>
+            </div>
+          </div>
+          <div id="terminal-body" class="terminal-body"></div>
         </div>
       </div>
 
@@ -710,13 +712,15 @@
   </div>
 
   <div id="interaction-modal" class="modal hidden" role="dialog" aria-modal="true">
-    <div class="modal-card">
-      <div class="risk-label" id="interaction-risk">approval</div>
-      <h2 id="interaction-title">需要确认</h2>
-      <p id="interaction-question"></p>
-      <pre id="interaction-preview" class="preview hidden"></pre>
-      <div id="interaction-diff" class="interaction-diff hidden"></div>
-      <div id="interaction-card" class="interaction-card"></div>
+    <div class="modal-card interaction-modal-card">
+      <div class="interaction-modal-scroll">
+        <div class="risk-label" id="interaction-risk">approval</div>
+        <h2 id="interaction-title">需要确认</h2>
+        <p id="interaction-question"></p>
+        <pre id="interaction-preview" class="preview hidden"></pre>
+        <div id="interaction-diff" class="interaction-diff hidden"></div>
+        <div id="interaction-card" class="interaction-card"></div>
+      </div>
       <div id="interaction-options" class="interaction-options"></div>
     </div>
   </div>

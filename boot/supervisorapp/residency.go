@@ -34,6 +34,7 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/infra/supervisor"
 	"github.com/RedHuang-0622/seelex/internal/startup"
+	"github.com/RedHuang-0622/seelex/internal/winhide"
 )
 
 // 编排面的显式失败（不猜、不降级）。
@@ -186,6 +187,7 @@ func (s *Supervisor) EnsureHub(ctx context.Context) error {
 	// P2：板要能"收完自己退"，否则级联的最后一步永远缺（编排面只能强杀它）。
 	args = append(args, "--exit-when-drained")
 	command := exec.Command(binary, args...)
+	winhide.Apply(command)
 	command.Env = s.opts.Environment
 	command.Stdout = s.out
 	command.Stderr = s.out
@@ -262,6 +264,7 @@ func (s *Supervisor) startHost(sessionID string) (*exec.Cmd, error) {
 		args = append(args, "--pipe-path="+pipe)
 	}
 	command := exec.Command(binary, args...)
+	winhide.Apply(command)
 	command.Env = s.opts.Environment
 	command.Stdout = s.out
 	command.Stderr = s.out

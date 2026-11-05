@@ -161,6 +161,20 @@ func (c *Client) WorkspaceEnvironmentsFor(
 	return result.Environments, result.DefaultEnvironment, err
 }
 
+func (c *Client) WorkspaceCatalogFor(ctx context.Context, sessionID string) (port.WorkspaceCatalogSnapshot, error) {
+	result, err := c.workspaceRead(ctx, contracthub.WorkspaceReadParams{
+		SessionID: sessionID, Op: contracthub.WorkspaceReadOpCatalog,
+	})
+	if err != nil {
+		return port.WorkspaceCatalogSnapshot{}, err
+	}
+	return port.WorkspaceCatalogSnapshot{
+		Workspaces:        result.Workspaces,
+		SessionWorkspaces: result.SessionWorkspaces,
+		CurrentWorkspace:  result.CurrentWorkspace,
+	}, nil
+}
+
 func (c *Client) WorkspaceGitReposFor(ctx context.Context, sessionID string) (dto.GitReposResult, error) {
 	result, err := c.workspaceRead(ctx, contracthub.WorkspaceReadParams{
 		SessionID: sessionID, Op: contracthub.WorkspaceReadOpRepos,

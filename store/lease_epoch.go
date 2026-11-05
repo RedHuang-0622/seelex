@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/store/internal/filelock"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
@@ -287,10 +288,10 @@ func (store *LeaseEpochStore) withSessionLock(sessionID string, fn func(dir stri
 	defer file.Close()
 	// 第二层：OS 独占文件锁（阻塞直到拿到）。进程被 kill 时内核随句柄关闭放锁，
 	// 所以这里不存在需要判活的陈旧锁 —— 这正是 D10 禁止 PID 判活的替代做法。
-	if err := lockLeaseEpochFile(file); err != nil {
+	if err := filelock.Handle(file); err != nil {
 		return fmt.Errorf("session storage: lease epoch lock %q: %w", lockPath, err)
 	}
-	defer func() { _ = unlockLeaseEpochFile(file) }()
+	defer func() { _ = filelock.UnlockHandle(file) }()
 	return fn(dir)
 }
 

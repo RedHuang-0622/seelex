@@ -213,7 +213,23 @@ func readSessionLastSeq(dir string) (uint64, string) {
 		return 0, fmt.Sprintf("事件库损坏（无法确定 last_seq，按 fail-closed 不索引该会话）：%v", err)
 	}
 	last := maxEventSeq(entries)
-	if present {
+	// Older split builds wrote host events into the default project directory
+	// while guide/message files lived in the session's bound project. If the
+	// project-owned log is absent or still empty, also inspect same-named
+	// session directories under sibling project-* roots and take the maximum.
+	// New writes always use the bound project; this only preserves the seq
+	// baseline for pre-migration data.
+	if present && last > 0 {
+		return last, ""
+	}
+	siblings, siblingErr := siblingProjectEventEntries(dir)
+	if siblingErr != nil {
+		return 0, fmt.Sprintf("读取历史项目事件库失败（无法确定 last_seq）：%v", siblingErr)
+	}
+	if siblingLast := maxEventSeq(siblings); siblingLast > last {
+		last = siblingLast
+	}
+	if present || len(siblings) > 0 {
 		return last, ""
 	}
 	// v1 遗留布局（未迁移的 events.json）：并进来取最大，别让老会话的 seq 从头开始。
@@ -225,6 +241,46 @@ func readSessionLastSeq(dir string) (uint64, string) {
 		last = seq
 	}
 	return last, ""
+}
+
+func siblingProjectEventEntries(sessionDir string) ([]EventLogEntry, error) {
+	sessionName := filepath.Base(sessionDir)
+	projectDir := filepath.Dir(sessionDir)
+	root := filepath.Dir(projectDir)
+	projects, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var merged []EventLogEntry
+	for _, project := range projects {
+		if !project.IsDir() || !strings.HasPrefix(project.Name(), "project-") {
+			continue
+		}
+		candidate := filepath.Join(root, project.Name(), sessionName)
+		if samePath(candidate, sessionDir) {
+			continue
+		}
+		entries, present, readErr := readEventLogFilePresent(filepath.Join(candidate, frameworkEventLogFile))
+		if readErr != nil {
+			return nil, readErr
+		}
+		if present {
+			merged = mergeEventLogEntries(merged, entries)
+		}
+	}
+	return merged, nil
+}
+
+func samePath(left, right string) bool {
+	leftAbs, leftErr := filepath.Abs(left)
+	rightAbs, rightErr := filepath.Abs(right)
+	if leftErr != nil || rightErr != nil {
+		return filepath.Clean(left) == filepath.Clean(right)
+	}
+	return strings.EqualFold(leftAbs, rightAbs)
 }
 
 // maxEventSeq 返回事件库里的最大 seq（空库 = 0）。

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -104,6 +105,13 @@ func TestHostAppendPersistsBeforePushing(t *testing.T) {
 	if stored := journal.Order(); len(stored) != 2 {
 		t.Fatalf("落盘条数应等于推送条数：%v", stored)
 	}
+	entry, err := h.index.Get(context.Background(), upid.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.LastSeq != 2 {
+		t.Fatalf("index last_seq = %d, want pushed/durable seq 2", entry.LastSeq)
+	}
 	t.Logf("落盘失败 → %s，pushed=0；恢复后 stored_seq=%v pushed=2", refusal.Error.Code, result.StoredSeq)
 }
 
@@ -134,7 +142,7 @@ func newHarnessWithJournal(t *testing.T, journal apphub.EventJournal) *harness {
 	}
 	go srv.Serve()
 	t.Cleanup(func() { _ = srv.Close() })
-	return &harness{t: t, path: path, push: push, server: srv}
+	return &harness{t: t, path: path, index: index, push: push, server: srv}
 }
 
 // registerObserver 用测试客户端登记观察者（只收 event）。

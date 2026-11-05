@@ -174,6 +174,30 @@ func workspaceReadResult(
 			return contracthub.WorkspaceReadResult{}, err
 		}
 		return contracthub.WorkspaceReadResult{Commit: &commit}, nil
+	case contracthub.WorkspaceReadOpCatalog:
+		if workspace == nil {
+			return contracthub.WorkspaceReadResult{}, fmt.Errorf("workspace.read(catalog): workspace switch owner is unavailable")
+		}
+		projection := workspace.Projection()
+		result := contracthub.WorkspaceReadResult{
+			Workspaces:        append([]protocol.WorkspaceInfo(nil), projection.Workspaces...),
+			SessionWorkspaces: make(map[string]string, len(projection.Bindings)),
+		}
+		for sessionID, workspaceID := range projection.Bindings {
+			result.SessionWorkspaces[sessionID] = workspaceID
+		}
+		currentID := workspace.CurrentWorkspaceID()
+		if currentID != "" {
+			result.SessionWorkspaces[params.SessionID] = currentID
+			for index := range result.Workspaces {
+				if result.Workspaces[index].ID == currentID {
+					current := result.Workspaces[index]
+					result.CurrentWorkspace = &current
+					break
+				}
+			}
+		}
+		return result, nil
 	default:
 		return contracthub.WorkspaceReadResult{}, fmt.Errorf("unknown workspace.read op %q", params.Op)
 	}

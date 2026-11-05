@@ -83,6 +83,9 @@ type HostOptions struct {
 	// 未注册 → METHOD_NOT_IMPLEMENTED——隧道不等于任意透传。
 	Invocations map[string]InvokeHandler
 	Inflight    InflightStore
+	// ResolveApproval applies one user decision to the host-owned approval
+	// broker. nil means this host cannot resolve interactions.
+	ResolveApproval func(decisionID, optionID string) error
 	// BusyReasons 提供"宿主侧现在不可淘汰的理由"（心跳随心跳上报，wi-p3-lru）。
 	//
 	// 只有宿主知道这些事实：例如后台作业（bash_bg）还没收口。返回 nil = 没有。
@@ -373,6 +376,26 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 		}
 		h.interrupt(params.TurnID)
 		return nil
+	case contracthub.MethodHostResolve:
+		var params contracthub.HostResolveParams
+		if err := frame.DecodeParams(&params); err != nil {
+			fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.resolve 参数无法解析: %v\n", err)
+			return nil
+		}
+		if err := params.Validate(); err != nil {
+			fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.resolve 参数非法: %v\n", err)
+			return nil
+		}
+		if h.opts.ResolveApproval == nil {
+			fmt.Fprintln(h.opts.ErrOut, "[sessiond] host.resolve：本宿主未装配审批裁决面")
+			return nil
+		}
+		if err := h.opts.ResolveApproval(params.DecisionID, params.OptionID); err != nil {
+			fmt.Fprintf(h.opts.ErrOut,
+				"[sessiond] host.resolve 失败（decision=%s option=%s client_msg=%s）：%v\n",
+				params.DecisionID, params.OptionID, params.ClientMsgID, err)
+		}
+		return nil
 	case contracthub.MethodHostDrain:
 		var params contracthub.HostDrainParams
 		_ = frame.DecodeParams(&params)
@@ -518,7 +541,7 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 	// 起跑时把**期号**打进 turn.started：崩溃接管靠它区分"上一任留下的没结局回合"
 	// 与"接管方自己刚起的回合"（见 contract/hub.OpenTurns）。
 	_ = h.emit(contracthub.HostEventTurnStarted, contracthub.TurnStartedPayload{
-		TurnID: turnID, Epoch: h.Upid().Epoch,
+		TurnID: turnID, Epoch: h.Upid().Epoch, Input: params.Input.Text,
 	})
 	err := h.opts.Turn.RunTurn(ctx, h.upid.SessionID, turnID, params.Input.Text,
 		func(event contracthub.HostEvent) {
@@ -932,7 +955,13 @@ func (h *SessiondHost) handleInvoke(frame contracthub.Frame) {
 			"板只该转它自己方法表里有的方法；新增 unit 方法要先在宿主侧注册")
 		return
 	}
-	result, err := handler(context.Background(), json.RawMessage(params.Params))
+	ctx := context.Background()
+	cancel := func() {}
+	if params.TimeoutMS > 0 {
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(params.TimeoutMS)*time.Millisecond)
+	}
+	defer cancel()
+	result, err := handler(ctx, json.RawMessage(params.Params))
 	if err != nil {
 		_ = h.client.RespondError(frame.ID, "INVOKE_FAILED",
 			fmt.Sprintf("方法 %q 执行失败: %v", params.Method, err),

@@ -113,7 +113,7 @@ test("terminal 先 flush 尾包，再进入稳定态；之后不再排渲染", (
 test("app 接线：delta 走 cadence，terminal/快照边界先收尾", async () => {
   const source = await readFile(new URL("./app.js", import.meta.url), "utf8");
   assert.match(source, /onIncremental:\s*handleIncremental/);
-  assert.match(source, /kind === "message\.delta"[\s\S]{0,120}streamCadence\.push/);
+  assert.match(source, /kind === "message\.delta" \|\| kind === "item\.delta"[\s\S]{0,120}streamCadence\.push/);
   assert.match(source, /kind === "chat\.changed" && !snapshot\.chat\?\.running[\s\S]{0,120}streamCadence\.terminal/);
   assert.match(source, /onTerminal:\s*frame =>[\s\S]{0,160}streamPhase:\s*"idle"/);
   assert.match(source, /onSnapshot:[\s\S]{0,160}streamCadence\.reset\(\)/);

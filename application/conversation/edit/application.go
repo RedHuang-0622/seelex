@@ -12,6 +12,7 @@ import (
 type EditApplicationDeps struct {
 	Registry *OperationRegistry
 	Run      func(context.Context, string, model.EditUserMessageForkRequest) (model.EditUserMessageForkResult, error)
+	Prepare  func(string, model.EditUserMessageForkRequest) (model.EditUserMessageForkResult, error)
 }
 
 // EditApplication owns top-level edit input validation and operation waiting.
@@ -29,6 +30,32 @@ func (application *EditApplication) EditUserMessageAndFork(
 	ctx context.Context,
 	parentID string,
 	request model.EditUserMessageForkRequest,
+) (model.EditUserMessageForkResult, error) {
+	return application.run(ctx, parentID, request, application.deps.Run)
+}
+
+// PrepareUserMessageFork resolves and validates an edit exactly once and
+// returns the durable fork plan. It performs no child write or submit; the
+// split hub uses this phase so the board, not the parent sessiond, owns the
+// cross-session child creation.
+func (application *EditApplication) PrepareUserMessageFork(
+	ctx context.Context,
+	parentID string,
+	request model.EditUserMessageForkRequest,
+) (model.EditUserMessageForkResult, error) {
+	return application.run(ctx, parentID, request, func(_ context.Context, parentID string, request model.EditUserMessageForkRequest) (model.EditUserMessageForkResult, error) {
+		if application.deps.Prepare == nil {
+			return model.EditUserMessageForkResult{}, errors.New("编辑分叉准备面未装配")
+		}
+		return application.deps.Prepare(parentID, request)
+	})
+}
+
+func (application *EditApplication) run(
+	ctx context.Context,
+	parentID string,
+	request model.EditUserMessageForkRequest,
+	execute func(context.Context, string, model.EditUserMessageForkRequest) (model.EditUserMessageForkResult, error),
 ) (model.EditUserMessageForkResult, error) {
 	parentID = strings.TrimSpace(parentID)
 	request.NewText = strings.TrimSpace(request.NewText)
@@ -60,7 +87,7 @@ func (application *EditApplication) EditUserMessageAndFork(
 			return operation.Outcome()
 		}
 	}
-	result, runErr := application.deps.Run(ctx, parentID, request)
+	result, runErr := execute(ctx, parentID, request)
 	application.deps.Registry.Finish(operation, result, runErr)
 	return result, runErr
 }

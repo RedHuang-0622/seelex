@@ -19,6 +19,7 @@ package sessiondapp
 import (
 	"time"
 
+	appassembly "github.com/RedHuang-0622/seelex/application/assembly"
 	"github.com/RedHuang-0622/seelex/internal/host"
 )
 
@@ -31,6 +32,12 @@ type TurnRowWriter interface {
 // hostTurnRunner 产出宿主跑回合用的执行体（真进程与会话行用例共用这一处装配）。
 func hostTurnRunner(assembly *SessionAssembly) *EngineTurnRunner {
 	runner := &EngineTurnRunner{Engine: assembly.Engine}
+	if assembly.Application != nil {
+		components := appassembly.ComponentsFor(assembly.Application)
+		if components.Session.DraftSubmission != nil {
+			runner.Prepare = components.Session.DraftSubmission.Materialize
+		}
+	}
 	if assembly.Store != nil && assembly.Store.Stores != nil && assembly.Store.Router != nil {
 		runner.Rows = host.NewTurnRowWriter(assembly.Store.Router)
 	}

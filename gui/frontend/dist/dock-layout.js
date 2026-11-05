@@ -1,4 +1,4 @@
-// 停靠布局纯函数：五个子页在主视图与右栏之间的分区、排序、激活与置换。
+// 停靠布局纯函数：六个子页在主视图与右栏之间的分区、排序、激活与置换。
 // 会话区子页（对话/轨迹）与右栏子页（状态/工作台/资源管理器）共用同一套
 // 视图 id。本文件只做布局演算，不触碰 DOM、localStorage 或 Bridge，
 // 渲染与持久化由 app.js 完成，便于 node --test 直接覆盖。
@@ -9,7 +9,8 @@ export const VIEW_META = Object.freeze({
   trajectory: Object.freeze({ label: "轨迹", session: true }),
   status: Object.freeze({ label: "状态", session: false }),
   workbench: Object.freeze({ label: "工作台", session: false }),
-  code: Object.freeze({ label: "资源管理器", session: false })
+  code: Object.freeze({ label: "资源管理器", session: false }),
+  terminal: Object.freeze({ label: "终端", session: false })
 });
 
 export const ALL_VIEWS = Object.freeze(Object.keys(VIEW_META));
@@ -18,7 +19,7 @@ export const REGIONS = Object.freeze(["main", "right"]);
 export const DEFAULT_DOCK_STATE = Object.freeze({
   layout: Object.freeze({
     main: Object.freeze(["conversation", "trajectory"]),
-    right: Object.freeze(["status", "workbench", "code"])
+    right: Object.freeze(["status", "workbench", "code", "terminal"])
   }),
   active: Object.freeze({ main: "conversation", right: "status" })
 });

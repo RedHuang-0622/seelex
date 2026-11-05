@@ -103,18 +103,24 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return newModel, cmd
 	case applicationEventMsg:
-		model.snapshot = model.readSnapshot()
-		model.uiError = ""
-		model.syncInteractionSelection()
-		model.syncView()
 		if message.event.Kind == event.EventExitRequested {
 			model.quitting = true
 			return model, tea.Quit
 		}
+		handled := model.applyLiveEvent(message.event)
+		if !handled {
+			model.snapshot = model.readSnapshot()
+		}
+		model.uiError = ""
+		model.syncInteractionSelection()
+		model.syncView()
+		if model.deps.Events != nil {
+			model.deps.Events.AckEvents(message.event.SessionID, message.event.DeliverySeq)
+		}
 		// J-1a（2026-10-12）：这里原本有一条"team.changed → 重取 Agent Team 成员表"
 		// 的分支。成员表读面与它的发布点（会话团队装配面）都已退场，而团队看板
-		// （teamwork）**在会话快照里**（上面已经重取过快照），所以不再需要一条面板
-		// 专用的重取命令。
+		// （teamwork）随 `runtime.changed` 的权威投影进入本地模型，所以不再需要
+		// 一条面板专用的重取命令。
 		// 子代理面板开着：事件只当"叫醒"，重读一次板上那份摘要投影（读面是拉）。
 		if refresh := model.subagentRefreshOnEvent(); refresh != nil {
 			if model.snapshot.Chat.Running {
@@ -142,7 +148,6 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return model, tea.Batch(refresh, subagentTickEvery())
 	case tickMsg:
-		model.snapshot = model.readSnapshot()
 		model.syncView()
 		if model.snapshot.Chat.Running {
 			return model, tickEvery(3 * time.Second)

@@ -93,7 +93,7 @@ func TestSplitTUIDependenciesDegradeWithReasonsInsteadOfNilOwners(t *testing.T) 
 		t.Fatalf("Completion 交了 nil：tui/types.go 的 currentSuggestions 直接调用它，按 Tab 会 panic")
 	}
 	if _, err := deps.Completion.Suggestions(context.Background(), ""); err == nil {
-		t.Fatalf("Completion.Suggestions 返回了 nil error：split 形态下补全没有来源，必须说清原因")
+		t.Fatalf("TUI split Completion.Suggestions 返回了 nil error：TUI 当前没有快照目录承载面，必须说清原因")
 	} else if !strings.Contains(err.Error(), "split") {
 		t.Fatalf("补全的降级原因没说清是 split 形态的限制：%v", err)
 	}

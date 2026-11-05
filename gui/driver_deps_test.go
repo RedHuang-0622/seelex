@@ -12,9 +12,11 @@ package gui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
@@ -79,6 +81,27 @@ type stubAnswers struct{ requests []port.AnswerRequest }
 func (s *stubAnswers) AnswerInteraction(_ context.Context, request port.AnswerRequest) (port.AnswerReceipt, error) {
 	s.requests = append(s.requests, request)
 	return port.AnswerReceipt{Accepted: true, InteractionID: request.InteractionID}, nil
+}
+
+type stubConversation struct {
+	refs    []dto.ConversationSessionRef
+	chats   []dto.ConversationChatRequest
+	receipt dto.ChatReceipt
+	chatErr error
+}
+
+func (s *stubConversation) View(context.Context, dto.ConversationSessionRef, dto.ConversationViewRequest) (dto.SessionRecordPage, error) {
+	return dto.SessionRecordPage{}, nil
+}
+
+func (s *stubConversation) Chat(_ context.Context, ref dto.ConversationSessionRef, request dto.ConversationChatRequest) (dto.ChatReceipt, error) {
+	s.refs = append(s.refs, ref)
+	s.chats = append(s.chats, request)
+	return s.receipt, s.chatErr
+}
+
+func (s *stubConversation) Recover(context.Context, dto.ConversationSessionRef) (dto.SessionRecovery, error) {
+	return dto.SessionRecovery{}, nil
 }
 
 type stubObservations struct {
@@ -163,6 +186,33 @@ func (r *reportRecorder) record(message string) { r.messages = append(r.messages
 // ── 1) 接上的格：端口真被用起来 ─────────────────────────────────────────────
 
 func TestDriverDependenciesWiresCatalogAndSnapshot(t *testing.T) {
+	richView, err := json.Marshal(protocol.Snapshot{
+		ProtocolVersion: protocol.ProtocolVersion,
+		Revision:        9,
+		Session: protocol.SessionState{
+			ID: "sess-1",
+		},
+		Conversation: []protocol.Message{
+			{ID: "msg-1", Role: "user", Content: "你好", EventSeq: 1},
+			{
+				ID: "msg-2", Role: "assistant", Content: "先读文件", EventSeq: 2,
+				ReasoningContent: "需要确认内容",
+				Tool: &protocol.ToolCall{
+					ID: "call-1", Name: "read_file", Arguments: `{"path":"README.md"}`,
+					Result: "content", Status: dto.ToolEventSuccess,
+				},
+			},
+		},
+		Chat: protocol.ChatState{Running: true, RequestID: "turn-1"},
+		Task: &protocol.TaskState{RequestID: "turn-1", Status: protocol.TurnProgressing},
+		Runtime: protocol.RuntimeState{
+			Model: "rich-model",
+		},
+		Capabilities: protocol.Capabilities{SessionResume: true, SessionSnapshot: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	reads := &stubReads{snapshot: port.Snapshot{
 		SessionID: "sess-1",
 		Title:     "板上会话",
@@ -172,6 +222,7 @@ func TestDriverDependenciesWiresCatalogAndSnapshot(t *testing.T) {
 			{Seq: 2, ID: "msg-2", Role: "assistant", Content: "在的"},
 		},
 		Window: port.Window{Limit: 200, WindowSize: 200, HasMore: true, NextBeforeSeq: 2},
+		View:   richView,
 	}}
 	catalog := &stubCatalog{summaries: []port.SessionSummary{
 		{SessionID: "sess-1", Title: "板上会话", State: "active"},
@@ -195,15 +246,26 @@ func TestDriverDependenciesWiresCatalogAndSnapshot(t *testing.T) {
 	if snapshot.Session.ID != "sess-1" || snapshot.Session.Name != "板上会话" {
 		t.Fatalf("投影丢了会话身份：%+v", snapshot.Session)
 	}
-	if len(snapshot.Conversation) != 2 || snapshot.Conversation[1].Content != "在的" {
+	if len(snapshot.Conversation) != 2 || snapshot.Conversation[1].Content != "先读文件" {
 		t.Fatalf("投影丢了对话行：%+v", snapshot.Conversation)
+	}
+	if snapshot.Conversation[1].Tool == nil || snapshot.Conversation[1].Tool.ID != "call-1" ||
+		snapshot.Conversation[1].ReasoningContent == "" {
+		t.Fatalf("sessiond 的富工具行/思考投影被板侧行覆盖：%+v", snapshot.Conversation[1])
+	}
+	if len(snapshot.Sessions) != 2 || snapshot.Sessions[0].ID != "sess-1" {
+		t.Fatalf("GUI 初始快照丢了 session.list 目录，左侧会话列表会显示 0：%+v", snapshot.Sessions)
 	}
 	if !snapshot.HasMoreHistory || snapshot.ConversationWindow != 200 {
 		t.Fatalf("窗口事实没进投影：has_more=%v window=%d", snapshot.HasMoreHistory, snapshot.ConversationWindow)
 	}
-	// 引擎原件不编造：板上这一屏没有它们，投影必须留零值。
-	if snapshot.Runtime.Model != "" || snapshot.Chat.Running {
-		t.Fatalf("投影编造了板上没有的事实：runtime=%+v chat=%+v", snapshot.Runtime, snapshot.Chat)
+	if !snapshot.Capabilities.SessionResume {
+		t.Fatalf("split GUI 已装配 session.resume，却把 capabilities.session_resume 留成 false：历史会话会被前端直接拒绝恢复")
+	}
+	if snapshot.Runtime.Model != "rich-model" || !snapshot.Chat.Running ||
+		snapshot.Task == nil || snapshot.Task.RequestID != "turn-1" {
+		t.Fatalf("sessiond 的会话运行原件没有穿过板上读面：runtime=%+v chat=%+v task=%+v",
+			snapshot.Runtime, snapshot.Chat, snapshot.Task)
 	}
 }
 
@@ -223,46 +285,193 @@ func TestDriverSnapshotWithoutViewSessionIsAnError(t *testing.T) {
 	}
 }
 
-func TestDriverDependenciesSubmitGoesToTurnOn(t *testing.T) {
+func TestMergeProjectedConversationNeverAppendsUnmatchedRichRows(t *testing.T) {
+	pageRows := []protocol.Message{
+		{ID: "u1", Role: "user", Content: "问题", EventSeq: 1},
+		{ID: "t1", Role: "tool", EventSeq: 2},
+		{ID: "a1", Role: "assistant", Content: "回答", EventSeq: 3},
+	}
+	richRows := []protocol.Message{
+		{ID: "u1", Role: "user", Content: "问题", EventSeq: 1},
+		{ID: "temp-a", Role: "assistant", Content: "回答", EventSeq: 0},
+		{ID: "a1", Role: "assistant", Content: "回答", EventSeq: 3},
+	}
+	merged := mergeProjectedConversation(pageRows, richRows)
+	if got := []string{merged[0].ID, merged[1].ID, merged[2].ID}; len(merged) != 3 ||
+		got[0] != "u1" || got[1] != "t1" || got[2] != "a1" {
+		t.Fatalf("merged order = %v, want hub order [u1 t1 a1]; raw=%+v", got, merged)
+	}
+}
+
+func TestMergeProjectedConversationDoesNotReplaceDifferentMessageIDBySeq(t *testing.T) {
+	pageRows := []protocol.Message{
+		{ID: "message-2", Role: "user", Content: "真实问题", EventSeq: 2},
+		{ID: "message-3", Role: "assistant", Content: "真实回答", EventSeq: 3},
+	}
+	richRows := []protocol.Message{
+		{ID: "message-1", Role: "user", Content: "真实问题", EventSeq: 2},
+		{ID: "message-2", Role: "assistant", Content: "真实回答", EventSeq: 2},
+	}
+	merged := mergeProjectedConversation(pageRows, richRows)
+	if len(merged) != 2 || merged[0].ID != "message-2" || merged[0].Role != "user" ||
+		merged[1].ID != "message-3" || merged[1].Role != "assistant" {
+		t.Fatalf("event/durable ID drift replaced the wrong row: %+v", merged)
+	}
+}
+
+func TestMergeProjectedConversationKeepsToolSemanticsAcrossDurableIDDrift(t *testing.T) {
+	pageRows := []protocol.Message{
+		{ID: "message-4", Role: "user", Content: "第二轮", EventSeq: 4},
+		{ID: "message-5-0", Role: "assistant", EventSeq: 5},
+		{ID: "message-6", Role: "tool", Content: `"2026-11-05 14:04:14"`, EventSeq: 6},
+		{ID: "message-7", Role: "assistant", Content: "SECOND-2", EventSeq: 7},
+	}
+	richRows := []protocol.Message{
+		{ID: "message-3", Role: "user", Content: "第二轮", EventSeq: 4},
+		{ID: "message-4", Role: "assistant"},
+		{
+			ID: "message-5", Role: "tool",
+			Tool: &protocol.ToolCall{
+				ID: "tool-1", Name: "get_time", Arguments: "{}",
+				Result: `"2026-11-05 14:04:14"`, Status: dto.ToolEventSuccess,
+			},
+		},
+		{
+			ID: "message-6", Role: "tool_result", Content: `"2026-11-05 14:04:14"`,
+			Tool: &protocol.ToolCall{
+				ID: "tool-1", Name: "get_time",
+				Result: `"2026-11-05 14:04:14"`, Status: dto.ToolEventSuccess,
+			},
+		},
+		{ID: "message-7", Role: "assistant", Content: "SECOND-2"},
+	}
+
+	merged := mergeProjectedConversation(pageRows, richRows)
+	if len(merged) != 4 {
+		t.Fatalf("merged rows = %d, want 4: %+v", len(merged), merged)
+	}
+	if merged[0].Role != "user" || merged[0].ID != "message-4" || merged[0].EventSeq != 4 {
+		t.Fatalf("user identity/order lost: %+v", merged[0])
+	}
+	if merged[1].ID != "message-5-0" || merged[1].EventSeq != 5 ||
+		merged[1].Role != "tool" || merged[1].Tool == nil || merged[1].Tool.Name != "get_time" {
+		t.Fatalf("tool call lost its rich card or durable identity: %+v", merged[1])
+	}
+	if merged[2].ID != "message-6" || merged[2].EventSeq != 6 ||
+		merged[2].Role != "tool_result" || merged[2].Tool == nil || merged[2].Tool.ID != "tool-1" {
+		t.Fatalf("tool result lost its rich card or durable identity: %+v", merged[2])
+	}
+	if merged[3].ID != "message-7" || merged[3].EventSeq != 7 || merged[3].Content != "SECOND-2" {
+		t.Fatalf("assistant tail order/identity lost: %+v", merged[3])
+	}
+}
+
+func TestDriverSnapshotSelectsMostRecentSessionWhenViewStartsEmpty(t *testing.T) {
+	reads := &stubReads{snapshot: port.Snapshot{SessionID: "sess-new", Rows: []port.Row{}}}
+	catalog := &stubCatalog{summaries: []port.SessionSummary{
+		{SessionID: "sess-old", Title: "旧会话", LastActiveAt: time.Date(2026, 11, 4, 1, 0, 0, 0, time.UTC)},
+		{SessionID: "sess-new", Title: "新会话", LastActiveAt: time.Date(2026, 11, 5, 1, 0, 0, 0, time.UTC)},
+	}}
+	lifecycle := &stubLifecycle{}
+	deps, view := DriverDependencies(DriverPortSet{
+		Catalog: catalog, Reads: reads, Lifecycle: lifecycle,
+		Turns: &stubTurns{}, Answers: &stubAnswers{},
+	}, DriverOptions{DriverID: "seelex-gui"})
+
+	snapshot, err := deps.ViewSnapshot.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.SessionID() != "sess-new" || reads.snapshotSession != "sess-new" {
+		t.Fatalf("split GUI 没有自动选中最近会话：view=%q read=%q", view.SessionID(), reads.snapshotSession)
+	}
+	if len(snapshot.Sessions) != 2 {
+		t.Fatalf("初始快照目录 = %+v", snapshot.Sessions)
+	}
+	if len(lifecycle.resumed) == 0 {
+		t.Fatal("自动选中的冷会话没有被 session.resume 唤醒；随后只能得到 HOST_UNREACHABLE")
+	}
+}
+
+func TestDriverDependenciesRoutesConversationAndSigilsThroughApplicationOwner(t *testing.T) {
 	turns := &stubTurns{accepted: true}
-	deps := testDependencies(t, &stubReads{}, &stubCatalog{}, turns, &stubAnswers{}, &stubLifecycle{}, "sess-1")
+	conversation := &stubConversation{receipt: dto.ChatReceipt{Accepted: true, SessionID: "sess-1"}}
+	deps, _ := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: &stubReads{}, Lifecycle: &stubLifecycle{},
+		Turns: turns, Answers: &stubAnswers{}, Conversation: conversation,
+	}, DriverOptions{DriverID: "seelex-gui", InitialSessionID: "sess-1"})
 	ctx := context.Background()
 
 	if err := deps.SessionSubmit.SubmitToSession(ctx, "sess-1", "你好"); err != nil {
 		t.Fatalf("SubmitToSession: %v", err)
 	}
-	if err := deps.Submission.Submit(ctx, "再来一句"); err != nil {
+	if err := deps.Submission.Submit(ctx, "/permission edit"); err != nil {
 		t.Fatalf("Submit: %v", err)
 	}
-	if len(turns.started) != 2 {
-		t.Fatalf("turn.on 发了 %d 次，期望 2 次", len(turns.started))
+	if len(turns.started) != 0 {
+		t.Fatalf("sigil 不得绕过 Application 走 turn.on，实际 %d 次", len(turns.started))
 	}
-	if turns.started[0].SessionID != "sess-1" || turns.started[0].Text != "你好" {
-		t.Fatalf("第一句没有落到 turn.on 的入参里：%+v", turns.started[0])
+	if len(conversation.chats) != 2 {
+		t.Fatalf("conversation.chat 发了 %d 次，期望普通输入与 sigil 各 1 次", len(conversation.chats))
 	}
-	// 视图会话的提交也要带对 session_id（不然会发到别人那儿）。
-	if turns.started[1].SessionID != "sess-1" || turns.started[1].Text != "再来一句" {
-		t.Fatalf("视图会话提交没有带对 session_id：%+v", turns.started[1])
+	if conversation.refs[0].Kind != dto.ConversationMain ||
+		conversation.refs[0].SessionID != "sess-1" ||
+		conversation.chats[0].Message != "你好" ||
+		conversation.refs[1].Kind != dto.ConversationMain ||
+		conversation.refs[1].SessionID != "sess-1" ||
+		conversation.chats[1].Message != "/permission edit" {
+		t.Fatalf("conversation.chat = refs:%+v requests:%+v", conversation.refs, conversation.chats)
 	}
-	for i, request := range turns.started {
-		if strings.TrimSpace(request.ClientMsgID) == "" {
-			t.Fatalf("第 %d 次 turn.on 没有幂等键（client_msg_id）：重试会真的跑第二回合", i+1)
-		}
+}
+
+func TestDriverDependenciesPrefersConversationOwnerOverRawTurnSubmitter(t *testing.T) {
+	raw := &stubRawSessionSubmitter{}
+	conversation := &stubConversation{receipt: dto.ChatReceipt{Accepted: true, SessionID: "sess-1"}}
+	deps, _ := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: &stubReads{}, Lifecycle: &stubLifecycle{},
+		Turns: &stubTurns{accepted: true}, Answers: &stubAnswers{},
+		Conversation: conversation, SessionSubmitter: raw,
+	}, DriverOptions{DriverID: "seelex-gui", InitialSessionID: "sess-1"})
+
+	if err := deps.SessionSubmit.SubmitToSession(context.Background(), "sess-1", "第二轮"); err != nil {
+		t.Fatalf("SubmitToSession: %v", err)
 	}
-	if turns.started[0].ClientMsgID == turns.started[1].ClientMsgID {
-		t.Fatalf("两次提交用了同一个幂等键：板子会把第二句当成重试丢掉")
+	if len(conversation.chats) != 1 {
+		t.Fatalf("conversation.chat 调用 %d 次，期望 1 次", len(conversation.chats))
 	}
+	if raw.calls != 0 {
+		t.Fatalf("普通输入绕到了 raw turn.on 兼容面 %d 次；会丢草稿物化、workspace binding、多轮和工具事件", raw.calls)
+	}
+}
+
+type stubRawSessionSubmitter struct{ calls int }
+
+func (submitter *stubRawSessionSubmitter) SubmitToSession(context.Context, string, string) error {
+	submitter.calls++
+	return nil
+}
+
+func (submitter *stubRawSessionSubmitter) SubmitToSessionWithImages(context.Context, string, string, []dto.ComposerImage) error {
+	submitter.calls++
+	return nil
 }
 
 func TestDriverDependenciesSubmitRefusesToDropImages(t *testing.T) {
 	turns := &stubTurns{accepted: true}
-	deps := testDependencies(t, &stubReads{}, &stubCatalog{}, turns, &stubAnswers{}, &stubLifecycle{}, "sess-1")
+	conversation := &stubConversation{receipt: dto.ChatReceipt{Accepted: true, SessionID: "sess-1"}}
+	deps, _ := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: &stubReads{}, Lifecycle: &stubLifecycle{},
+		Turns: turns, Answers: &stubAnswers{}, Conversation: conversation,
+	}, DriverOptions{DriverID: "seelex-gui", InitialSessionID: "sess-1"})
 
 	err := deps.SessionSubmit.SubmitToSessionWithImages(context.Background(), "sess-1", "看图",
 		[]dto.ComposerImage{{Ref: "img-1"}})
 	assertUnwired(t, err, "media.attach")
 	if len(turns.started) != 0 {
 		t.Fatalf("带图提交被发到了 turn.on：图片会静默丢掉，模型看不见图而用户以为看见了")
+	}
+	if len(conversation.chats) != 0 {
+		t.Fatalf("带图提交被发到了 conversation.chat：图片会静默丢掉")
 	}
 }
 
@@ -515,10 +724,6 @@ func TestDriverDependenciesUnwiredGridsNameThePortAndRPC(t *testing.T) {
 			_, _, err := deps.RoleSettings.RoleAccount(ctx, "sess-1", "tl")
 			return err
 		}},
-		{"Completion", "port.Completion", "本机输入补全", func() error {
-			_, err := deps.Completion.Suggestions(ctx, "")
-			return err
-		}},
 		{"Perf", "port.PerfReader", "本机进程指标", func() error {
 			_, err := deps.Perf.PerfStats(ctx)
 			return err
@@ -614,6 +819,39 @@ func TestDriverDependenciesUnwiredGridsNameThePortAndRPC(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDriverCompletionUsesTheAuthoritativeSnapshotCatalog(t *testing.T) {
+	richView, err := json.Marshal(protocol.Snapshot{
+		ProtocolVersion: protocol.ProtocolVersion,
+		Session:         protocol.SessionState{ID: "sess-complete"},
+		Conversation:    []protocol.Message{},
+		Runtime: protocol.RuntimeState{InputSuggestions: []dto.Suggestion{
+			{Text: "help", Description: "help", Kind: dto.SuggestionKindCommand},
+			{Text: "review", Description: "review", Kind: dto.SuggestionKindSkill},
+			{Text: "code", Description: "code", Kind: dto.SuggestionKindPlugin},
+		}},
+		Capabilities: protocol.Capabilities{SessionResume: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := &stubReads{snapshot: port.Snapshot{
+		SessionID: "sess-complete", Rows: []port.Row{},
+		Window: port.Window{WindowSize: 200},
+		View:   richView,
+	}}
+	deps := testDependencies(t, reads, &stubCatalog{}, &stubTurns{}, &stubAnswers{}, &stubLifecycle{}, "sess-complete")
+	if _, err := deps.ViewSnapshot.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	suggestions, err := deps.Completion.Suggestions(context.Background(), "/re")
+	if err != nil {
+		t.Fatalf("completion returned unavailable error: %v", err)
+	}
+	if len(suggestions) != 1 || suggestions[0].Text != "review" || suggestions[0].Kind != dto.SuggestionKindSkill {
+		t.Fatalf("completion suggestions = %+v", suggestions)
 	}
 }
 

@@ -38,6 +38,9 @@ type SessionAssembly struct {
 	Engine      *host.EnginePort
 	Store       *Store
 	Runtime     *assemble.Runtime
+	// Events is the same application event hub the Service publishes into. The
+	// sessiond host forwards semantic tool/subagent/team events from it.
+	Events *application.EventHub
 	// Plugins / Skills 是**装配面的两个读面**（subsession 装 teammate 要用）：
 	// 插件清单要按"本进程定义过"校验（未知名显式拒绝），技能目录要按装配集合
 	// 渲染进提示词。它们本来就在本函数里建出来，只是此前没挂在产物上。
@@ -71,6 +74,11 @@ type EngineTurnRunner struct {
 	// Rows 是这条引擎直路的会话行投影（应用层那条回合由 TurnStoreCommit 落行，
 	// 宿主这条路没有它，所以必须在这里接上——见 sessiond_rows.go 的说明）。
 	Rows TurnRowWriter
+	// Prepare runs the Application-owned draft materialization before the direct
+	// engine path starts. Without it a sessiond-created empty record remains a
+	// draft forever: workspace bindings stay view-only and the first turn writes
+	// rows under a session whose status was never materialized.
+	Prepare func(sessionID, input string) error
 }
 
 // RunTurn 跑一个回合：确保会话引擎就位 → ChatStreamFor → 增量经 emit 上行 →
@@ -79,6 +87,11 @@ func (r *EngineTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input
 	if r == nil || r.Engine == nil {
 		return fmt.Errorf("boot: 宿主没有 EnginePort（无法跑回合）")
 	}
+	if r.Prepare != nil {
+		if err := r.Prepare(sessionID, input); err != nil {
+			return fmt.Errorf("boot: 物化会话草稿 %q 失败: %w", sessionID, err)
+		}
+	}
 	if err := r.Engine.ActivateSession(sessionID); err != nil {
 		return fmt.Errorf("boot: 激活会话 %q 失败: %w", sessionID, err)
 	}
@@ -86,7 +99,7 @@ func (r *EngineTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input
 		if chunk == "" {
 			return
 		}
-		payload, err := json.Marshal(map[string]any{"turn_id": turnID, "delta": chunk})
+		payload, err := json.Marshal(contracthub.ItemDeltaPayload{TurnID: turnID, Delta: chunk})
 		if err != nil {
 			return
 		}
@@ -214,13 +227,61 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	if err != nil {
 		return fail(err)
 	}
+	if err := ConfigureTeamwork(runtime, st.Teamwork, st.Boards, workspaces, runtimeLimits); err != nil {
+		return fail(err)
+	}
+	// A host started for an existing session must hydrate its Application view
+	// before host.register. Treating "the new EnginePort has no in-memory
+	// history yet" as a draft leaves the authoritative view empty: the board
+	// only sees flat store rows, so tool cards and cold tracing disappear even
+	// though the transcript is intact.
+	hasPersistedHistory, err := persistedSessionExists(context.Background(), st, storePath, sessionID)
+	if err != nil {
+		return fail(fmt.Errorf("boot: inspect persisted session %q: %w", sessionID, err))
+	}
+	// Application 以 Engine.SessionID() 作为它的初始视图身份。激活 CLI
+	// --session-id 指定的会话必须发生在 InitApplication 之前，否则它会误以为
+	// 当前没有会话而随机生成另一份草稿 ID；Hub 随后按 CLI ID 路由
+	// conversation.chat，就会读到不存在的 SessionRecord。
+	if err := engine.ActivateSession(sessionID); err != nil {
+		return fail(fmt.Errorf("boot: activate host session %q: %w", sessionID, err))
+	}
 	app, err := InitApplication(engine, runtime, pluginManager, sessionManager, skillRegistry,
-		workspaces, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, storePath)
+		workspaces, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, storePath,
+		InitialSessionOptions{SessionID: sessionID, Draft: !hasPersistedHistory})
 	if err != nil {
 		return fail(err)
 	}
 	out.Application = app
 	out.Engine = engine
+	out.Events = events
+	// The engine-created ToolHookBridge must project into this application
+	// instance. Without this bind, tool start/complete hooks are inert and the
+	// UI only sees the model's prose after the turn (the 2026-11-05 regression).
+	toolHooks.Bind(app)
+	if hasPersistedHistory {
+		// ActivateSession above creates an empty bundle for the host identity.
+		// The Application would otherwise classify that empty bundle as "hot"
+		// and skip the durable loader. Drop only the engine reference so the
+		// existing cold-resume path rebuilds history/context/tool projections.
+		if err := engine.UnloadSession(sessionID); err != nil {
+			return fail(fmt.Errorf("boot: reset empty host bundle for %q: %w", sessionID, err))
+		}
+		if err := assembly.ComponentsFor(app).Session.Resume.Resume(sessionID); err != nil {
+			return fail(fmt.Errorf("boot: resume persisted host session %q: %w", sessionID, err))
+		}
+	}
+	components := assembly.ComponentsFor(app)
+	runtime.ApplyDeps(assemble.RuntimeDeps{
+		ScheduledPromptExecutor: ScheduledPromptExecutor(app),
+		SchedulerObserver:       components.Runtime.Runtime.Refresh,
+	})
+	RegisterScheduledTaskCapability(runtime)
+	if restored, skipped, restoreErr := runtime.RestoreScheduledTasks(); restoreErr != nil {
+		fmt.Fprintf(os.Stderr, "scheduled tasks: restore failed: %v\n", restoreErr)
+	} else if restored > 0 || skipped > 0 {
+		fmt.Fprintf(os.Stderr, "scheduled tasks: restored=%d skipped=%d\n", restored, skipped)
+	}
 	// 审批 broker 挂在装配产物上：宿主上报口（wireApprovalReporter）要用它
 	// 追加一个**叠加**观察面（GUI 记账占着主槽位）。这里只是把既有的那一个
 	// 引用交出去，不重建、不换实现。

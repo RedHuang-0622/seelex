@@ -39,48 +39,41 @@ func TestWorkspaceWriteAuditPersistsDecisionContext(t *testing.T) {
 	}
 }
 
-func TestWorkspaceWriteRejectsManualTierBeforeOwnerCall(t *testing.T) {
+func TestWorkspaceUserWriteReachesOwnerWithoutAgentTier(t *testing.T) {
 	h := newHarness(t)
+	h.server.opts.Journal = apphub.NewMemoryJournal()
 	const sessionID = "s-workspace-manual"
 	mustPut(t, h.index, contracthub.SessionEntry{SessionID: sessionID, State: contracthub.SessionStateDormant})
 	driver := h.dialAndHello()
 	host := h.dialAndHello()
 	mustRegister(t, host, hostRun(sessionID, 0, fixedNow.Add(-time.Minute)))
 
+	seen := make(chan string, 1)
 	go func() {
 		frame, err := host.next(5 * time.Second)
 		if err != nil {
+			seen <- "read:" + err.Error()
 			return
 		}
 		var invoke contracthub.HostInvokeParams
 		_ = frame.DecodeParams(&invoke)
-		if invoke.Method != apphub.UnitMethodPolicyRead {
-			return
-		}
-		reply, _ := contracthub.NewResultFrame(frame.ID, contracthub.PolicyResult{StringValue: "manual"})
+		seen <- invoke.Method
+		reply, _ := contracthub.NewResultFrame(frame.ID, contracthub.WorkspaceWriteResult{})
 		_ = host.writer.WriteFrame(reply)
 	}()
 	reply := driver.request(contracthub.MethodWorkspaceWrite, contracthub.WorkspaceWriteParams{
-		SessionID: sessionID, Op: contracthub.WorkspaceWriteOpWriteFile, RelPath: "a.txt", Content: "x",
+		SessionID: sessionID, Op: contracthub.WorkspaceWriteOpBind, WorkspaceID: "ws-a",
 	})
-	expectCode(t, reply, contracthub.ErrCodeCapabilityMissing)
-	if frame, err := host.next(100 * time.Millisecond); err == nil {
-		var invoke contracthub.HostInvokeParams
-		_ = frame.DecodeParams(&invoke)
-		t.Fatalf("manual tier still reached owner method %q", invoke.Method)
+	if reply.Failed() {
+		t.Fatalf("user workspace action failed: %s", reply.Error.Error())
 	}
-}
-
-func TestWorkspaceWriteTierLadder(t *testing.T) {
-	for _, tier := range []string{"edit", "auto", "full"} {
-		if !contracthub.WorkspaceWriteAllowedByTier(tier) {
-			t.Fatalf("%s should allow workspace writes", tier)
+	select {
+	case method := <-seen:
+		if method != apphub.UnitMethodWorkspaceWrite {
+			t.Fatalf("owner method = %q, want %q", method, apphub.UnitMethodWorkspaceWrite)
 		}
-	}
-	for _, tier := range []string{"manual", "", "unknown"} {
-		if contracthub.WorkspaceWriteAllowedByTier(tier) {
-			t.Fatalf("%s should not allow workspace writes", tier)
-		}
+	case <-time.After(time.Second):
+		t.Fatal("workspace.write did not reach the sessiond owner")
 	}
 }
 

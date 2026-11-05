@@ -74,6 +74,7 @@ func (service *Service) assembleEditForkComponents() {
 	application := applicationedit.NewEditApplication(applicationedit.EditApplicationDeps{
 		Registry: registry,
 		Run:      process.Run,
+		Prepare:  process.Prepare,
 	})
 
 	annotation := applicationedit.NewAnnotation(applicationedit.AnnotationDeps{

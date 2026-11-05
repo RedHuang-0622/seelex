@@ -27,7 +27,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GUI_DIR = ROOT / "gui"
 FRONTEND_DIR = GUI_DIR / "frontend" / "dist"
-EVENT_HUB = ROOT / "middle" / "protocol" / "event" / "hub.go"
+EVENT_DIRS = (
+    ROOT / "kernel" / "event",
+    ROOT / "middle" / "protocol" / "event",
+)
 
 INVOKE_LITERAL = re.compile(r'\binvoke\(\s*["\']([A-Za-z_][A-Za-z0-9_]*)["\']')
 INVOKE_ANY = re.compile(r"(?<!function )\binvoke\(")
@@ -108,8 +111,13 @@ def collect_bridge() -> tuple[set[str], set[str]]:
 
 
 def collect_event_kinds() -> set[str]:
-    text = EVENT_HUB.read_text(encoding="utf-8")
-    return set(EVENT_KIND.findall(text))
+    kinds: set[str] = set()
+    for directory in EVENT_DIRS:
+        for path in sorted(directory.glob("*.go")):
+            if path.name.endswith("_test.go"):
+                continue
+            kinds.update(EVENT_KIND.findall(path.read_text(encoding="utf-8", errors="replace")))
+    return kinds
 
 
 def main() -> int:

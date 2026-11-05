@@ -22,6 +22,7 @@ type DraftMaterializationDeps struct {
 	OpenEngine                func(draftID string, workspace *model.WorkspaceInfo) (string, error)
 	Title                     func(firstQuestion string) model.SessionTitle
 	Commit                    func(newID string, title model.SessionTitle) uint64
+	SwitchTasks               func(sessionID string)
 	PublishRuntimeProjections func()
 	PublishSnapshot           func(revision uint64, sessionID string)
 	RefreshCatalog            func()
@@ -57,6 +58,9 @@ func (application *DraftMaterializationApplication) Materialize(firstQuestion st
 	}
 	title := application.deps.Title(firstQuestion)
 	revision := application.deps.Commit(newID, title)
+	if application.deps.SwitchTasks != nil {
+		application.deps.SwitchTasks(newID)
+	}
 	application.deps.PublishRuntimeProjections()
 	application.deps.PublishSnapshot(revision, newID)
 	application.deps.RefreshCatalog()

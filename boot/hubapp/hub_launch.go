@@ -11,6 +11,7 @@ import (
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/internal/startup"
+	"github.com/RedHuang-0622/seelex/internal/winhide"
 )
 
 // 本文件是 P3（`wi-p3-lru`）的**唤醒执行方**：把 `seelex-sessiond` 作为真进程拉起来。
@@ -79,6 +80,7 @@ func (l *SessiondLauncher) Launch(_ context.Context, request apphub.LaunchReques
 		args = append(args, "--pipe-path="+l.opts.PipePath)
 	}
 	command := exec.Command(l.opts.Binary, args...)
+	winhide.Apply(command)
 	if l.opts.Env != nil {
 		command.Env = l.opts.Env
 	}

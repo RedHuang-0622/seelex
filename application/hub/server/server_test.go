@@ -561,6 +561,28 @@ func TestSessionListReturnsIndexContent(t *testing.T) {
 	t.Logf("session.list -> %s", mustJSON(result))
 }
 
+func TestSessionListHidesTeamworkExecutionSessions(t *testing.T) {
+	h := newHarness(t)
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID: "sess_1", State: contracthub.SessionStateActive, Title: "main",
+		UpdatedAt: fixedNow, LastActiveAt: fixedNow,
+	})
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID: "sess_1-team-exec", State: contracthub.SessionStateActive,
+		UpdatedAt: fixedNow, LastActiveAt: fixedNow,
+	})
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID: "sess_1-team-exec-wi-wi-a", State: contracthub.SessionStateActive,
+		UpdatedAt: fixedNow, LastActiveAt: fixedNow,
+	})
+
+	c := h.dialAndHello()
+	result := decodeResult[sessionListResult](t, c.mustRequest(contracthub.MethodSessionList, map[string]any{}))
+	if result.Count != 1 || len(result.Sessions) != 1 || result.Sessions[0].SessionID != "sess_1" {
+		t.Fatalf("session.list exposed teamwork execution sessions: %+v", result)
+	}
+}
+
 // TestBoardStateReturnsIndexContentAndIdentity —— 判据 3：board.state 同源 + 带板身份。
 func TestBoardStateReturnsIndexContentAndIdentity(t *testing.T) {
 	h := newHarness(t)

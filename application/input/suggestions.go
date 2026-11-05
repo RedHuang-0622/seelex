@@ -101,6 +101,20 @@ func (application *Application) Suggestions(value string) ([]Suggestion, error) 
 		}
 		all = append(all, application.deps.SkillSuggestions()...)
 	}
+	return filterSuggestions(prefix, all), nil
+}
+
+// SuggestionsFromCatalog applies the same filter and ordering to a catalog
+// carried by a frontend snapshot.
+func SuggestionsFromCatalog(value string, all []Suggestion) []Suggestion {
+	_, prefix, ok := Parse(value)
+	if !ok || strings.Contains(prefix, " ") || len(all) == 0 {
+		return nil
+	}
+	return filterSuggestions(prefix, all)
+}
+
+func filterSuggestions(prefix string, all []Suggestion) []Suggestion {
 	lower := strings.ToLower(prefix)
 	filtered := all[:0]
 	for _, suggestion := range all {
@@ -119,7 +133,27 @@ func (application *Application) Suggestions(value string) ([]Suggestion, error) 
 		}
 		return filtered[i].Text < filtered[j].Text
 	})
-	return append([]Suggestion(nil), filtered...), nil
+	return append([]Suggestion(nil), filtered...)
+}
+
+// Catalog returns a stable copy of the complete command/skill/plugin directory.
+// Snapshot producers use it to carry completion candidates to split drivers;
+// filtering remains in Suggestions.
+func (application *Application) Catalog() []Suggestion {
+	if application == nil {
+		return nil
+	}
+	all := make([]Suggestion, 0)
+	if application.deps.CommandSuggestions != nil {
+		all = append(all, application.deps.CommandSuggestions()...)
+	}
+	if application.deps.SkillSuggestions != nil {
+		all = append(all, application.deps.SkillSuggestions()...)
+	}
+	if application.deps.PluginSuggestions != nil {
+		all = append(all, application.deps.PluginSuggestions()...)
+	}
+	return append([]Suggestion(nil), all...)
 }
 
 // SigilMigrationHint explains the correct sigil when a name exists in another
@@ -150,7 +184,7 @@ func (application *Application) UnknownCommandNotice(name string) string {
 	notice := fmt.Sprintf("未知命令: %s。输入 %shelp 查看可用命令。", trimmed, SigilCommand)
 	hints := make([]string, 0, 2)
 	if application != nil && application.deps.HasVisibleTool != nil && application.deps.HasVisibleTool(trimmed) {
-		hints = append(hints, fmt.Sprintf("「%s」是模型侧工具（由模型调用、经权限门），不能从输入框直接执行", trimmed))
+		hints = append(hints, fmt.Sprintf("「%s」是当前会话可见工具；可直接输入 %s%s <JSON参数> 执行（仍经权限门）", trimmed, SigilCommand, trimmed))
 	}
 	if counterpart := application.commandCounterpart(trimmed); counterpart != "" {
 		hints = append(hints, fmt.Sprintf("你是想用 %s%s 吗？", SigilCommand, counterpart))

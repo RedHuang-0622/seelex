@@ -37,75 +37,11 @@ package switching
 // 不会因为判据认错而让**根会话**消失——反向误判要求"根会话号里还有 `-`"，
 // 而两种根的生成形态都定长，做不到。
 
-import "strings"
+import contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 
 // IsDerivedSessionID 报告 sessionID 是不是派生会话（根会话号 + `-<后缀>`）。
 //
 // 空串恒为 false（没有会话号就没有归属，调用方按普通行处理）。
 func IsDerivedSessionID(sessionID string) bool {
-	id := strings.TrimSpace(sessionID)
-	if id == "" {
-		return false
-	}
-	// 由长到短逐段收缩：第一个落在根形态上的前缀就是父会话号。
-	for {
-		cut := strings.LastIndexByte(id, '-')
-		if cut <= 0 {
-			return false
-		}
-		id = id[:cut]
-		if isRootSessionID(id) {
-			return true
-		}
-	}
-}
-
-// isRootSessionID 报告 id 是否落在两种根会话号形态之一上。
-func isRootSessionID(id string) bool {
-	if id == "" {
-		return false
-	}
-	if strings.ContainsRune(id, '_') {
-		// 下划线形态：<字母前缀>_<数字>[_<数字>]
-		parts := strings.Split(id, "_")
-		if len(parts) < 2 || len(parts) > 3 || !allLetters(parts[0]) {
-			return false
-		}
-		for _, part := range parts[1:] {
-			if !allDigits(part) {
-				return false
-			}
-		}
-		return true
-	}
-	// 连字符形态：<字母前缀>-<数字>-<数字>（恰好三段：序号是最末一段）
-	parts := strings.Split(id, "-")
-	if len(parts) != 3 || !allLetters(parts[0]) {
-		return false
-	}
-	return allDigits(parts[1]) && allDigits(parts[2])
-}
-
-func allLetters(value string) bool {
-	if value == "" {
-		return false
-	}
-	for _, r := range value {
-		if r < 'a' || r > 'z' {
-			return false
-		}
-	}
-	return true
-}
-
-func allDigits(value string) bool {
-	if value == "" {
-		return false
-	}
-	for _, r := range value {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
+	return contracthub.IsDerivedSessionID(sessionID)
 }

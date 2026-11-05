@@ -271,6 +271,7 @@ func TestReadFramesRoundTrip(t *testing.T) {
 			TimeoutMS: 90000,
 		},
 		GeneratedAt: time.Now().UTC(),
+		View:        json.RawMessage(`{"protocol_version":1,"runtime":{"model":"sessd"}}`),
 	}
 	frame, err := hub.NewResultFrame("c1", snapshot)
 	if err != nil {
@@ -297,6 +298,9 @@ func TestReadFramesRoundTrip(t *testing.T) {
 	if decoded.Interaction == nil || decoded.Interaction.ID != "dec-1" || len(decoded.Interaction.Options) != 2 ||
 		decoded.Interaction.Options[0].ID != "approve" || decoded.Interaction.Risk != "high" {
 		t.Fatalf("待决项往返不一致：%+v", decoded.Interaction)
+	}
+	if string(decoded.View) != string(snapshot.View) {
+		t.Fatalf("会话应用视图没有原样过线：got=%s want=%s", decoded.View, snapshot.View)
 	}
 
 	// interaction.answer 的参数往返（幂等键必须上线）。

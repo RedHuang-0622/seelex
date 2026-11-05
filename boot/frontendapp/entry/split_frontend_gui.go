@@ -84,6 +84,7 @@ func splitServeFrontend(ctx context.Context, frontend string, opts SplitOptions)
 		Title:          "Seelex",
 		Version:        opts.Version,
 		AppearancePath: startup.GUIAppearancePath(),
+		InstanceID:     opts.InstanceID,
 		StartHidden:    opts.StartHidden,
 	})
 }

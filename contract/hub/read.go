@@ -138,6 +138,10 @@ type SessionSnapshotResult struct {
 	Window      ReadWindow        `json:"window"`
 	Interaction *InteractionView  `json:"interaction,omitempty"`
 	GeneratedAt time.Time         `json:"generated_at"`
+	// View is the owning sessiond's complete session-scoped frontend snapshot.
+	// It is opaque to the hub: list membership stays in the board index, while
+	// runtime/task/tool/tracing facts stay with the session host.
+	View json.RawMessage `json:"view,omitempty"`
 }
 
 // SessionHistoryParams 是 `session.history` 的参数：向前翻一页。

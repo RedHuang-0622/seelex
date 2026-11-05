@@ -138,11 +138,19 @@ type fakePerf struct{ stats application.PerfStats }
 func (fake *fakePerf) PerfStats() (application.PerfStats, error) { return fake.stats, nil }
 
 // fakePolicy 是 PermissionTierSwitcher 端口（owner：application/policy 的开关面）。
-type fakePolicy struct{ selectedTier string }
+type fakePolicy struct {
+	selectedTier   string
+	selectedPlugin string
+}
 
 func (fake *fakePolicy) SetPermissionTier(tier string) (string, error) {
 	fake.selectedTier = tier
 	return tier, nil
+}
+
+func (fake *fakePolicy) SwitchPlugin(_ context.Context, name string) error {
+	fake.selectedPlugin = name
+	return nil
 }
 
 // headlessTestOwners 是测试侧的装配表：一行一个 owner，与组合根的

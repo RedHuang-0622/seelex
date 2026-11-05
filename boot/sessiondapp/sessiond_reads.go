@@ -35,7 +35,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/RedHuang-0622/seelex/application"
+	"github.com/RedHuang-0622/seelex/application/assembly"
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // SessionPageReader 是宿主读面**唯一**依赖的存储窄口（两个读法，一个不多）。
@@ -54,18 +57,42 @@ type SessionPageReader interface {
 	History(ctx context.Context, sessionID string, beforeSeq uint64, limit int) (apphub.SessionContent, error)
 }
 
+// FrontendSnapshotProvider is the sessiond's complete application-owned view.
+// Paged store rows remain the history authority; this projection supplies the
+// runtime/task/tool facts only the owning Application can assemble.
+type FrontendSnapshotProvider interface {
+	FrontendSnapshot() (protocol.Snapshot, error)
+}
+
 // sessionReadInvocations 把读面窄口装配成两个单元方法（`session.snapshot` / `session.history`）。
 //
 // reader == nil = 返回 nil 注册表：板子调过来会得到 METHOD_NOT_IMPLEMENTED——这是
 // 「这块进程不承载内层」的诚实回答，而不是空页。
-func sessionReadInvocations(reader SessionPageReader) map[string]InvokeHandler {
+func sessionReadInvocations(reader SessionPageReader, snapshotters ...FrontendSnapshotProvider) map[string]InvokeHandler {
 	if reader == nil {
 		return nil
+	}
+	var snapshotter FrontendSnapshotProvider
+	if len(snapshotters) > 0 {
+		snapshotter = snapshotters[0]
 	}
 	return map[string]InvokeHandler{
 		apphub.UnitMethodSessionSnapshot: sessionReadHandler(apphub.UnitMethodSessionSnapshot,
 			func(ctx context.Context, params apphub.SessionReadInvokeParams) (apphub.SessionContent, error) {
-				return reader.Snapshot(ctx, params.SessionID, params.Limit)
+				content, err := reader.Snapshot(ctx, params.SessionID, params.Limit)
+				if err != nil || snapshotter == nil {
+					return content, err
+				}
+				view, err := snapshotter.FrontendSnapshot()
+				if err != nil {
+					return apphub.SessionContent{}, fmt.Errorf("boot: session frontend snapshot unavailable: %w", err)
+				}
+				raw, err := json.Marshal(view)
+				if err != nil {
+					return apphub.SessionContent{}, fmt.Errorf("boot: session frontend snapshot encode: %w", err)
+				}
+				content.View = raw
+				return content, nil
 			}),
 		apphub.UnitMethodSessionHistory: sessionReadHandler(apphub.UnitMethodSessionHistory,
 			func(ctx context.Context, params apphub.SessionReadInvokeParams) (apphub.SessionContent, error) {
@@ -118,5 +145,13 @@ func sessionReadInvocationsOf(assembly *SessionAssembly, storePath string) map[s
 		return nil
 	}
 	// 这里只转交装配产物，不出现 store 的类型名：构造与适配都在 boot/application.go。
-	return SessionReadInvocations(assembly.Store.Stores, storePath)
+	return SessionReadInvocations(assembly.Store.Stores, storePath, sessionFrontendSnapshotter{service: assembly.Application})
+}
+
+type sessionFrontendSnapshotter struct {
+	service *application.Service
+}
+
+func (snapshotter sessionFrontendSnapshotter) FrontendSnapshot() (protocol.Snapshot, error) {
+	return assembly.FrontendSnapshot(snapshotter.service)
 }

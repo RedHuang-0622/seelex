@@ -13,10 +13,10 @@ function defaultState() {
   return normalizeDockState(null);
 }
 
-test("dock: default layout partitions all five views and activates defaults", () => {
+test("dock: default layout partitions all six views and activates defaults", () => {
   const dock = defaultState();
   assert.deepEqual(dock.layout.main, ["conversation", "trajectory"]);
-  assert.deepEqual(dock.layout.right, ["status", "workbench", "code"]);
+  assert.deepEqual(dock.layout.right, ["status", "workbench", "code", "terminal"]);
   assert.equal(dock.active.main, "conversation");
   assert.equal(dock.active.right, "status");
   const all = [...dock.layout.main, ...dock.layout.right];
@@ -27,7 +27,7 @@ test("dock: default layout partitions all five views and activates defaults", ()
 test("dock: cross-region swap places dragged view into target slot and swaps actives", () => {
   const next = swapViews(defaultState(), "right", "workbench", "main", "trajectory");
   assert.deepEqual(next.layout.main, ["conversation", "workbench"]);
-  assert.deepEqual(next.layout.right, ["status", "trajectory", "code"]);
+  assert.deepEqual(next.layout.right, ["status", "trajectory", "code", "terminal"]);
   assert.equal(next.active.main, "workbench");
   assert.equal(next.active.right, "trajectory");
   assert.equal(regionOf(next.layout, "workbench"), "main");
@@ -47,7 +47,7 @@ test("dock: reverse swap from main back to right restores original membership", 
   const moved = swapViews(defaultState(), "right", "workbench", "main", "trajectory");
   const restored = swapViews(moved, "main", "workbench", "right", "trajectory");
   assert.deepEqual(restored.layout.main, ["conversation", "trajectory"]);
-  assert.deepEqual(restored.layout.right, ["status", "workbench", "code"]);
+  assert.deepEqual(restored.layout.right, ["status", "workbench", "code", "terminal"]);
   assert.equal(restored.active.main, "trajectory");
   assert.equal(restored.active.right, "workbench");
 });
@@ -59,7 +59,7 @@ test("dock: swap on self or with missing views returns unchanged state", () => {
   assert.equal(swapViews(base, "right", "nope", "main", "conversation"), base);
   assert.equal(swapViews(base, "nowhere", "workbench", "main", "conversation"), base);
   assert.deepEqual(base.layout.main, ["conversation", "trajectory"]);
-  assert.deepEqual(base.layout.right, ["status", "workbench", "code"]);
+  assert.deepEqual(base.layout.right, ["status", "workbench", "code", "terminal"]);
 });
 
 test("dock: normalize repairs duplicate, unknown and missing views", () => {
@@ -84,7 +84,7 @@ test("dock: normalize keeps valid persisted arrangement and clamps bad active", 
     active: { main: "code", right: "status" }
   });
   assert.deepEqual(dock.layout.main, ["code", "conversation"]);
-  assert.deepEqual(dock.layout.right, ["status", "workbench", "trajectory"]);
+  assert.deepEqual(dock.layout.right, ["status", "workbench", "trajectory", "terminal"]);
   assert.equal(dock.active.main, "code");
   const clamped = normalizeDockState({
     layout: { main: ["code", "conversation"], right: ["status", "workbench", "trajectory"] },

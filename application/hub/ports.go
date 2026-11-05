@@ -13,10 +13,12 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // 端口级失败判据。它们与 contract/hub 的协议错误码是两套东西：
@@ -134,6 +136,11 @@ type SessionContent struct {
 	// HasMore 表示最老一行之前还有行；SeamFound 表示请求的 before_seq 存在。
 	HasMore   bool `json:"has_more"`
 	SeamFound bool `json:"seam_found"`
+	// View is the sessiond-owned, session-scoped frontend snapshot. The board
+	// treats it as opaque JSON: the hub catalog remains the only owner of
+	// cross-session list membership, while runtime/task/conversation detail is
+	// produced by the sessiond that owns this session.
+	View json.RawMessage `json:"view,omitempty"`
 }
 
 // SessionReads 是会话内容的只读端口（owner：**数据根的存储读面**）。
@@ -152,6 +159,16 @@ type SessionContent struct {
 type SessionReads interface {
 	Snapshot(ctx context.Context, sessionID string, limit int) (SessionContent, error)
 	History(ctx context.Context, sessionID string, beforeSeq uint64, limit int) (SessionContent, error)
+}
+
+// EditForker owns the board-side half of session.edit_and_fork. The parent
+// sessiond resolves and validates the edit, but only the board may create the
+// child session because D11 forbids a sessiond from writing a different
+// session ID. The implementation materializes the child in the board's
+// unrestricted store scope and binds it to the parent's workspace.
+type EditForker interface {
+	CreateFork(ctx context.Context, parentSessionID, childSessionID string, request protocol.ForkRequest) error
+	DeleteFork(ctx context.Context, childSessionID string) error
 }
 
 // ErrOrphanLedgerNotWired 表示板子没有装配决策账本：此时 `orphan.dispose` 一律

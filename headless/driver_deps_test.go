@@ -2,12 +2,14 @@ package headless
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/RedHuang-0622/seelex/application"
+	"github.com/RedHuang-0622/seelex/driver/boardview"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -109,14 +111,89 @@ func (*driverTestLifecycle) SetSessionPinned(context.Context, string, bool) (por
 }
 
 type driverTestObservations struct {
-	pushes chan port.Push
+	pushes     chan port.Push
+	unobserved bool
+	options    port.ObservationOptions
 }
 
-func (o *driverTestObservations) Observe(context.Context, port.ObservationOptions) (<-chan port.Push, error) {
+type driverTestSwitches struct {
+	port.SwitchActions
+	sessionID string
+	tier      string
+}
+
+type driverTestWorkspaceWrites struct {
+	port.WorkspaceWriteActions
+	sessionID   string
+	workspaceID string
+}
+
+func (writes *driverTestWorkspaceWrites) BindWorkspaceFor(_ context.Context, sessionID, workspaceID string) error {
+	writes.sessionID = sessionID
+	writes.workspaceID = workspaceID
+	return nil
+}
+
+type driverTestWorkspaceReads struct {
+	port.WorkspaceReadActions
+	before port.WorkspaceCatalogSnapshot
+	after  port.WorkspaceCatalogSnapshot
+	calls  int
+}
+
+type driverWaitReads struct {
+	port.Reads
+	calls int
+}
+
+func (reads *driverWaitReads) Snapshot(_ context.Context, sessionID string, _ int) (port.Snapshot, error) {
+	reads.calls++
+	revision := uint64(2)
+	if reads.calls == 1 {
+		revision = 1
+	}
+	view := application.Snapshot{
+		Revision: revision,
+		Session:  application.SessionState{ID: sessionID},
+		Conversation: []application.Message{{
+			ID: "message-1", Role: "assistant", Content: "done",
+		}},
+		Chat: application.ChatState{
+			Running: reads.calls == 1, RequestID: "request-1",
+		},
+	}
+	raw, err := json.Marshal(view)
+	if err != nil {
+		return port.Snapshot{}, err
+	}
+	return port.Snapshot{SessionID: sessionID, View: raw}, nil
+}
+
+func (reads *driverTestWorkspaceReads) WorkspaceCatalogFor(context.Context, string) (port.WorkspaceCatalogSnapshot, error) {
+	reads.calls++
+	if reads.calls == 1 {
+		return reads.before, nil
+	}
+	return reads.after, nil
+}
+
+func (switches *driverTestSwitches) SetPermissionTierFor(_ context.Context, sessionID, tier string) (string, error) {
+	switches.sessionID = sessionID
+	switches.tier = tier
+	return tier, nil
+}
+
+func (o *driverTestObservations) Observe(_ context.Context, options port.ObservationOptions) (<-chan port.Push, error) {
+	o.options = options
 	return o.pushes, nil
 }
 
 func (*driverTestObservations) Ack(context.Context, map[string]uint64) error { return nil }
+
+func (o *driverTestObservations) Unobserve(context.Context) error {
+	o.unobserved = true
+	return nil
+}
 
 func driverTestPorts() DriverPortSet {
 	return DriverPortSet{
@@ -202,6 +279,116 @@ func TestDriverDependenciesUseOnlyUnifiedPorts(t *testing.T) {
 	}
 }
 
+func TestDriverPolicyRoutesToCurrentViewSession(t *testing.T) {
+	switches := &driverTestSwitches{}
+	ports := driverTestPorts()
+	ports.Switches = switches
+	deps, view := DriverDependencies(ports, DriverOptions{InitialSessionID: "sess-policy"})
+	if view.SessionID() != "sess-policy" {
+		t.Fatalf("view session = %q", view.SessionID())
+	}
+
+	applied, err := deps.Policy.SetPermissionTier("full")
+	if err != nil {
+		t.Fatalf("SetPermissionTier: %v", err)
+	}
+	if applied != "full" || switches.sessionID != "sess-policy" || switches.tier != "full" {
+		t.Fatalf("policy route = applied=%q session=%q tier=%q", applied, switches.sessionID, switches.tier)
+	}
+}
+
+func TestDriverWorkspaceCreatesHubSessionBeforeSwitchingWorkspace(t *testing.T) {
+	writes := &driverTestWorkspaceWrites{}
+	reads := &driverTestWorkspaceReads{
+		before: port.WorkspaceCatalogSnapshot{
+			SessionWorkspaces: map[string]string{"old-session": "old-workspace"},
+		},
+		after: port.WorkspaceCatalogSnapshot{
+			SessionWorkspaces: map[string]string{
+				"old-session": "old-workspace",
+				"new-session": "new-workspace",
+			},
+		},
+	}
+	ports := driverTestPorts()
+	ports.Workspace = writes
+	ports.WorkspaceRead = reads
+	deps, view := DriverDependencies(ports, DriverOptions{InitialSessionID: "old-session"})
+
+	if err := deps.Workspace.BindWorkspace("new-workspace"); err != nil {
+		t.Fatalf("BindWorkspace: %v", err)
+	}
+	if writes.sessionID == "old-session" || writes.sessionID != view.SessionID() || writes.workspaceID != "new-workspace" {
+		t.Fatalf("workspace write route = session=%q workspace=%q", writes.sessionID, writes.workspaceID)
+	}
+}
+
+func TestDriverDraftBeginWakesNewSessionBeforeWorkspaceBinding(t *testing.T) {
+	lifecycle := &driverTestLifecycle{}
+	ports := driverTestPorts()
+	ports.Lifecycle = lifecycle
+	deps, view := DriverDependencies(ports, DriverOptions{})
+
+	if err := deps.Draft.Begin(); err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	if lifecycle.created.SessionID == "" || lifecycle.resumed != lifecycle.created.SessionID {
+		t.Fatalf("created/resumed = %q/%q", lifecycle.created.SessionID, lifecycle.resumed)
+	}
+	if view.SessionID() != lifecycle.created.SessionID {
+		t.Fatalf("view session = %q, want %q", view.SessionID(), lifecycle.created.SessionID)
+	}
+}
+
+func TestProjectHeadlessSnapshotPrefersSessiondViewIdentity(t *testing.T) {
+	viewSnapshot := application.Snapshot{
+		Revision: 7,
+		Session:  application.SessionState{ID: "fresh-session", Name: "fresh"},
+		Conversation: []application.Message{{
+			ID: "message-1", Role: "assistant", Content: "from view", EventSeq: 7,
+		}},
+	}
+	raw, err := json.Marshal(viewSnapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cache boardview.Cache
+	got := projectHeadlessSnapshot(port.Snapshot{
+		SessionID: "old-session", Title: "old", View: raw,
+		Window: port.Window{WindowSize: 20},
+	}, &cache)
+	if got.Session.ID != "fresh-session" || got.Session.Name != "fresh" {
+		t.Fatalf("projected session = %+v", got.Session)
+	}
+	if len(got.Conversation) != 1 || got.Conversation[0].Content != "from view" {
+		t.Fatalf("projected conversation = %+v", got.Conversation)
+	}
+}
+
+func TestDriverWaitForIdleUsesSessiondRunningState(t *testing.T) {
+	var view DriverView
+	view.Select("session-wait")
+	reads := &driverWaitReads{}
+	turn := &driverTurn{
+		view:  &view,
+		turns: &driverTestTurns{accepted: true},
+		reads: reads,
+	}
+	view.markTurnSubmitted("session-wait", 0, "", 0, 0)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := turn.WaitForIdle(ctx); err != nil {
+		t.Fatalf("WaitForIdle: %v", err)
+	}
+	if reads.calls < 2 {
+		t.Fatalf("WaitForIdle returned before observing running -> idle: calls=%d", reads.calls)
+	}
+	if pending, _, _, _, _, _, _ := view.pendingTurnSnapshot(); pending {
+		t.Fatal("WaitForIdle left the turn pending")
+	}
+}
+
 func TestDriverDependenciesProjectEventPushes(t *testing.T) {
 	ports := driverTestPorts()
 	pushes := ports.Observations.(*driverTestObservations).pushes
@@ -223,6 +410,38 @@ func TestDriverDependenciesProjectEventPushes(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("2s 内没有收到投影后的板事件")
+	}
+}
+
+func TestDriverObserverIDIsUniquePerFrontendInstance(t *testing.T) {
+	_, first := DriverDependencies(driverTestPorts(), DriverOptions{DriverID: "seelex-headless"})
+	_, second := DriverDependencies(driverTestPorts(), DriverOptions{DriverID: "seelex-headless"})
+	if first.driverID != "seelex-headless" || second.driverID != "seelex-headless" {
+		t.Fatalf("driver kind lost: first=%q second=%q", first.driverID, second.driverID)
+	}
+	if first.observerID == "" || second.observerID == "" || first.observerID == second.observerID {
+		t.Fatalf("observer IDs must be non-empty and unique: first=%q second=%q",
+			first.observerID, second.observerID)
+	}
+}
+
+func TestDriverSubscriptionCloseUnobservesHub(t *testing.T) {
+	ports := driverTestPorts()
+	observations := ports.Observations.(*driverTestObservations)
+	deps, _ := DriverDependencies(ports, DriverOptions{
+		DriverID: "seelex-headless", InitialSessionID: "sess-1",
+	})
+	contextual := deps.Events.(contextualEvents)
+	subscription, err := contextual.SubscribeContext(context.Background(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subscription.Close()
+	if !observations.unobserved {
+		t.Fatal("closing the headless event subscription must unregister the hub observer")
+	}
+	if len(observations.options.SessionIDs) != 1 || observations.options.SessionIDs[0] != "sess-1" {
+		t.Fatalf("headless observer must attach to the current view session, got %+v", observations.options)
 	}
 }
 

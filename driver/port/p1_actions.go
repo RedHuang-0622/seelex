@@ -38,6 +38,7 @@ type AccountViewActions interface {
 // Environment/project writes stay out of this interface so a read migration
 // cannot accidentally bypass the future permission check and audit path.
 type WorkspaceReadActions interface {
+	WorkspaceCatalogFor(ctx context.Context, sessionID string) (WorkspaceCatalogSnapshot, error)
 	WorkspaceEnvironmentsFor(ctx context.Context, sessionID, projectID string) ([]protocol.WorkspaceEnvironmentInfo, string, error)
 	WorkspaceGitReposFor(ctx context.Context, sessionID string) (dto.GitReposResult, error)
 	GitLogFor(ctx context.Context, sessionID, repo string, limit int) (dto.GitLogResult, error)
@@ -45,6 +46,15 @@ type WorkspaceReadActions interface {
 	WorkspaceDiffFor(ctx context.Context, sessionID, repo string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error)
 	WorkspaceCommitDetailFor(ctx context.Context, sessionID, repo, hash string, limit int) (dto.GitCommitDetail, error)
 	WorkspaceCommitFileContentFor(ctx context.Context, sessionID, repo, hash, relPath string, limit int64) (dto.FileContent, error)
+}
+
+// WorkspaceCatalogSnapshot is the workspace projection needed to render the
+// project picker and session grouping. It is read-only and session-scoped only
+// for routing to the owning sessiond; the workspace list itself is global.
+type WorkspaceCatalogSnapshot struct {
+	Workspaces        []protocol.WorkspaceInfo
+	SessionWorkspaces map[string]string
+	CurrentWorkspace  *protocol.WorkspaceInfo
 }
 
 // HistorySearchActions binds the existing HistorySearch port to the

@@ -23,6 +23,7 @@ owner 窄端口；split 形态下由 `DriverDependencies` 从 `driver/port` 折�
 | `headless_subagent.go` | `subagent.*` 段（恢复清单 / 派发 / 重跑） |
 | `dependencies.go` | 本包自己的 consumer-owned 窄端口（按 owner 切）与 `Dependencies` 装配面 |
 | `driver_deps.go` | split 形态下从 `DriverPortSet` 折出 `Dependencies`，并复用 `driver/boardview` 的视图窗口 |
+| `driver_actions.go` | split 下按当前视图会话路由的 workspace / tool-record 窄适配器 |
 | `driver_unwired.go` | 尚未有板 RPC 的能力格：调用即返回点名缺哪条 RPC 的错误 |
 
 ## 核心实现
@@ -42,6 +43,12 @@ owner 窄端口；split 形态下由 `DriverDependencies` 从 `driver/port` 折�
 - `/rpc` 方法名是对外契约：Go 侧调用改落到哪个 owner 不改变线上名字，外部驱动无需改动。
 - split 形态的快照是板上有损投影：会话身份、可见行、待批项与窗口位置来自
   `session.snapshot/history`；运行原件等引擎态字段留零值，不猜造。
+- split 形态的工作区命令复用板侧 `workspace.write`，工具统计复用
+  `tool-record.*`；未交端口时仍显式拒绝，不返回假成功。
+- 每个 headless 前端实例生成唯一 `observer_id`，`driver_id` 保持
+  `seelex-headless` 作为种类身份；事件订阅声明当前视图会话的
+  `filter.session_ids`，关闭订阅时显式注销 observer。多个前端因此可同时 attach
+  同一会话，并从 hub 收到同一有序广播。
 
 ## 数据流
 
@@ -66,7 +73,7 @@ owner 由 `boot` 装配；split 只注入统一端口。本包不 import `gui`�
 
 新增 RPC：在 `dispatch` 表加一行，落到已有 owner 端口的方法；需要新能力面时，
 在 `dependencies.go` 按 owner 声明端口与 `Dependencies` 字段，并在装配表
-`boot/frontend_ports.go` 补一行交出该 owner 指针。RPC 线上名字一经发布
+`boot/monoapp/frontend_ports.go` 补一行交出该 owner 指针。RPC 线上名字一经发布
 就是对外契约，只增不改；不在本包新造状态或第二份判据。
 
 ## Review 指南
@@ -112,6 +119,14 @@ owner 就填 `headless.Dependencies` 的哪几个字段（没有用例驱动的�
 - `func (server *Server) dispatchGoal(method string, args []json.RawMessage) (any, error)` — dispatchGoal 把 goal.<method> 透传到 goal owner（当前视图会话）。
 - `func waitContext(timeoutSeconds int, fallback time.Duration) (context.Context, context.CancelFunc)` — waitContext 为异步等待类 RPC 构造带护栏的 context：显式 timeoutSeconds
 - `func (server *Server) serveEvents(writer http.ResponseWriter, request *http.Request)` — serveEvents 以 SSE 方式推送全量会话事件（含 payload 体积与到达时刻由
+
+### driver_actions.go
+
+- `func (workspace *driverWorkspace) CreateWorkspace(name, rootPath, gitRemote string) error`
+- `func (workspace *driverWorkspace) BindWorkspace(workspaceID string) error`
+- `func (workspace *driverWorkspace) UnbindWorkspace() error`
+- `func (records *driverToolRecords) Board() application.ToolRecordBoard`
+- `func (records *driverToolRecords) SetEnabled(enabled bool) (bool, error)`
 
 ### headless_subagent.go
 

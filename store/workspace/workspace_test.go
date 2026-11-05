@@ -177,3 +177,81 @@ func TestWorkspaceSessionsAreSortedAndUnbindWorks(t *testing.T) {
 		t.Fatalf("sessions after unbind = %v", got)
 	}
 }
+
+func TestRepoMutationsMergeAcrossProcessInstances(t *testing.T) {
+	root := t.TempDir()
+	first, err := NewRepoWithStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewRepoWithStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspaceA, err := first.Create("a", t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspaceB, err := first.Create("b", t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// second still has its startup snapshot (no workspaces/bindings). Its write
+	// must reload under the cross-process lock instead of clobbering first.
+	second.BindSession("session-b", workspaceB.ID)
+	first.BindSession("session-a", workspaceA.ID)
+
+	fresh, err := NewRepoWithStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(fresh.List()); got != 2 {
+		t.Fatalf("workspaces after concurrent writes = %d, want 2", got)
+	}
+	if got := fresh.AllBindings(); got["session-a"] != workspaceA.ID || got["session-b"] != workspaceB.ID {
+		t.Fatalf("bindings after concurrent writes = %v", got)
+	}
+}
+
+func TestRepoRefreshSeesBindingWrittenByAnotherProcess(t *testing.T) {
+	root := t.TempDir()
+	writer, err := NewRepoWithStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := NewRepoWithStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := writer.Create("ws", t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.BindSession("session-new", workspace.ID)
+	if _, ok := reader.SessionWorkspace("session-new"); ok {
+		t.Fatal("reader unexpectedly saw a binding before Refresh (test setup no longer exercises a stale sessiond)")
+	}
+	if err := reader.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := reader.SessionWorkspace("session-new"); !ok || got.ID != workspace.ID {
+		t.Fatalf("Reader.SessionWorkspace after Refresh = %+v/%v, want %s", got, ok, workspace.ID)
+	}
+}
+
+func TestRepoBindSessionReturnsPersistenceFailure(t *testing.T) {
+	root := t.TempDir()
+	repo, err := NewRepoWithStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(root, "not-a-directory")
+	if err := os.WriteFile(blocker, []byte("block"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo.savePath = filepath.Join(blocker, "workspace_index.json")
+
+	if err := repo.BindSession("session-1", "workspace-1"); err == nil {
+		t.Fatal("BindSession returned nil after its persistence write was impossible")
+	}
+}

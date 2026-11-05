@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -247,28 +246,7 @@ func (service *legacyTestService) reapplyEffortAfterPluginSwitch() {
 }
 
 func (service *legacyTestService) submitCommand(ctx context.Context, input string) error {
-	trimmed := strings.TrimSpace(strings.TrimPrefix(input, "/"))
-	if trimmed == "" {
-		return nil
-	}
-	parts := strings.Fields(trimmed)
-	if _, ok := service.Deps.Skills.Get(parts[0]); ok {
-		return nil
-	}
-	command, ok := service.commands.Get(parts[0])
-	if !ok {
-		service.components.view.AddNotice(service.components.completionApplication.UnknownCommandNotice(parts[0]))
-		return nil
-	}
-	result, err := command.Execute(ctx, parts[1:])
-	if err != nil {
-		service.components.view.AddNotice(err.Error())
-		return err
-	}
-	if result.Notice != "" {
-		service.components.view.AddNotice(result.Notice)
-	}
-	return nil
+	return service.components.input.Dispatch(ctx, input)
 }
 
 func (service *legacyTestService) prepareCompletedTaskBoundary() {

@@ -15,6 +15,7 @@ package test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"path/filepath"
 	"strings"
@@ -23,9 +24,11 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
 	"github.com/RedHuang-0622/seelex/backend/limit/approval"
 	"github.com/RedHuang-0622/seelex/boot"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 	"github.com/RedHuang-0622/seelex/tui"
@@ -64,11 +67,22 @@ func TestTUIDriverPortsEndToEnd(t *testing.T) {
 		}
 	})
 
-	// 宿主侧（走真协议，与 seelex-sessiond 同一条路）：turn.on 的下行与审批路由都要它。
+	// 宿主侧（走真协议，与 seelex-sessiond 同一条路）：conversation.chat 的
+	// host.invoke 与审批路由都要它。
 	// 读面也从这里过（W4）：注册表就是生产那个 `boot.SessionReadInvocations`，
 	// 板子把 session.snapshot / session.history 经 host.invoke 转给它执行。
 	host := dialFakeHost(t, pipePath, stateDir)
-	host.serveInvocations(hostReadInvocations(t, dataRoot, storePath))
+	invocations := hostReadInvocations(t, dataRoot, storePath)
+	chatRequests := make(chan dto.ConversationChatRequest, 1)
+	invocations[apphub.UnitMethodConversationChat] = func(_ context.Context, raw json.RawMessage) (any, error) {
+		var params contracthub.ConversationChatParams
+		if err := json.Unmarshal(raw, &params); err != nil {
+			return nil, err
+		}
+		chatRequests <- params.Request
+		return dto.ChatReceipt{Accepted: true, SessionID: params.Ref.SessionID, State: dto.RecoveryLive}, nil
+	}
+	host.serveInvocations(invocations)
 	upid := host.register(sessionID)
 
 	// ---- 驱动：生产拨号路径（endpoint 发现 + 拆双工 + hello）----
@@ -97,22 +111,19 @@ func TestTUIDriverPortsEndToEnd(t *testing.T) {
 		t.Fatalf("快照末行 seq=%d，期望 %d（盘上最后一行）", last, total)
 	}
 
-	// ---- 判据 2a：发一条消息（turn.on）----
+	// ---- 判据 2a：发一条消息（conversation.chat → host.invoke）----
 	model, _ = send(t, model, tea.WindowSizeMsg{Width: 120, Height: 40})
 	model = typeText(t, model, "你好，板子")
 	time.Sleep(80 * time.Millisecond) // TUI 的粘贴合流判据：按键间隔 <50ms 视为粘贴
 	model, command := send(t, model, tea.KeyMsg{Type: tea.KeyEnter})
 	model = deliver(t, model, command)
-	delivered, ok := host.nextInbound(5 * time.Second)
-	if !ok || delivered.Method != contracthub.MethodHostDeliver {
-		t.Fatalf("宿主没有收到 turn 下行（got %q ok=%v）", delivered.Method, ok)
-	}
-	var turn contracthub.HostDeliverParams
-	if err := delivered.DecodeParams(&turn); err != nil {
-		t.Fatalf("解 host.deliver: %v", err)
-	}
-	if turn.Input.Text != "你好，板子" {
-		t.Fatalf("下行正文 = %q，期望 你好，板子", turn.Input.Text)
+	select {
+	case request := <-chatRequests:
+		if request.Message != "你好，板子" {
+			t.Fatalf("conversation.chat 正文 = %q，期望 你好，板子", request.Message)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("宿主没有收到 conversation.chat（提交绕过了 Application owner）")
 	}
 
 	// ---- 判据 3：翻历史，相邻页重叠 1 行（接缝行只留一份）----
@@ -253,7 +264,7 @@ func TestTUIDriverPortsEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"→ session.list", "← session.list",
 		"← session.snapshot",
-		"→ turn.on", "← turn.on",
+		"→ conversation.chat", "← conversation.chat",
 		"→ session.history", "← session.history",
 		"← synced", "← event",
 		"→ interaction.answer", "← interaction.answer",

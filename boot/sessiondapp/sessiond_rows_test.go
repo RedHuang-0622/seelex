@@ -45,15 +45,42 @@ const (
 type stubHostEngine struct {
 	sessionID string
 	reply     string
+	onChat    func()
 }
 
 func (engine *stubHostEngine) ChatStream(_ context.Context, _ string, onChunk func(string)) (string, error) {
+	if engine.onChat != nil {
+		engine.onChat()
+	}
 	if onChunk != nil {
 		for _, chunk := range strings.Split(engine.reply, "") {
 			onChunk(chunk)
 		}
 	}
 	return engine.reply, nil
+}
+
+func TestEngineTurnRunnerPreparesDraftBeforeStartingEngine(t *testing.T) {
+	order := make([]string, 0, 2)
+	engine := &stubHostEngine{sessionID: "sess-draft", reply: "ok"}
+	engine.onChat = func() { order = append(order, "engine") }
+	port := host.NewEnginePort(nil, func(sessionID string) host.ReactorEngine {
+		engine.sessionID = sessionID
+		return engine
+	}, nil)
+	runner := &EngineTurnRunner{
+		Engine: port,
+		Prepare: func(sessionID, input string) error {
+			order = append(order, "prepare:"+sessionID+":"+input)
+			return nil
+		},
+	}
+	if err := runner.RunTurn(context.Background(), "sess-draft", "turn-1", "first input", func(contracthub.HostEvent) {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(order) != 2 || order[0] != "prepare:sess-draft:first input" || order[1] != "engine" {
+		t.Fatalf("turn order = %v, want prepare before engine", order)
+	}
 }
 
 func (engine *stubHostEngine) ClearHistory()                 {}

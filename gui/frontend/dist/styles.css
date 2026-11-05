@@ -3404,16 +3404,14 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .workspace.is-task-schedule > #conversation-tabs,
 .workspace.is-task-schedule > #main-host,
 .workspace.is-task-schedule > #message-queue,
-.workspace.is-task-schedule > #composer,
-.workspace.is-task-schedule > #terminal-panel {
+.workspace.is-task-schedule > #composer {
   display: none !important;
 }
 .workspace.is-plugin-manager > #trace-rail,
 .workspace.is-plugin-manager > #conversation-tabs,
 .workspace.is-plugin-manager > #main-host,
 .workspace.is-plugin-manager > #message-queue,
-.workspace.is-plugin-manager > #composer,
-.workspace.is-plugin-manager > #terminal-panel {
+.workspace.is-plugin-manager > #composer {
   display: none !important;
 }
 .scheduled-editor {
@@ -3786,6 +3784,20 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .eyebrow { color: var(--muted); font: 700 10px var(--font-mono); letter-spacing: .14em; text-transform: uppercase; }
 .modal-card p { color: var(--muted); font-size: var(--text-sm); line-height: 1.6; }
 .risk-label { display: inline-flex; padding: 3px 7px; border: 1px solid rgba(217, 166, 87, .45); border-radius: var(--r-sm); color: var(--brass); background: rgba(217, 166, 87, .08); font-size: 10.5px; font-weight: 700; text-transform: uppercase; }
+.interaction-modal-card {
+  display: flex;
+  flex-direction: column;
+  width: min(680px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: hidden;
+}
+.interaction-modal-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.interaction-modal-card .interaction-options { flex: none; }
 .interaction-options { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; margin-top: 16px; }
 .interaction-options button { padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-md); color: var(--text-soft); background: var(--surface-2); cursor: pointer; }
 .interaction-options button.danger { color: var(--status-failed); border-color: var(--border-failed); background: var(--tint-failed); }
@@ -4108,7 +4120,10 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .command-description { min-width: 0; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .command-kind { padding: 2px 5px; border: 1px solid var(--border); border-radius: var(--r-sm); color: var(--faint); font: 10px var(--font-mono); text-transform: uppercase; }
 .command-hint { margin-top: 10px; color: var(--faint); font-size: 10px; text-align: center; }
-.inline-suggestions { position: absolute; z-index: var(--layer-inflow); left: 0; right: 0; bottom: calc(100% + 7px); max-height: 290px; overflow-y: auto; padding: 6px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface-opaque); box-shadow: var(--shadow); }
+/* 补全候选是 composer 上方的独立浮层边界：候选数量只改变这层的高度，
+   不参与表单排版，也不触发表单/对话的重排。 */
+.composer-suggestion-overlay { position: absolute; left: 0; right: 0; bottom: calc(100% + 7px); pointer-events: none; }
+.inline-suggestions { position: relative; z-index: var(--layer-inflow); max-height: 290px; overflow-y: auto; padding: 6px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface-opaque); box-shadow: var(--shadow); pointer-events: auto; }
 .toast { position: fixed; z-index: var(--layer-toast); right: 18px; bottom: 18px; max-width: 380px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); color: var(--text-strong); background: var(--surface-2); box-shadow: var(--shadow); font-size: var(--text-sm); }
 
 /* ---------- 13. Plan DSL / node detail / subagent tree ---------- */
@@ -6623,28 +6638,26 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 .goal-mark-kind { flex: none; font-size: 9.5px; }
 
 /* ============================================================
-   25. 下栏终端面板（VS Code 式）
+   25. 右栏终端面板（VS Code 式）
    ------------------------------------------------------------
-   位置：中栏（.workspace）最后一格，与对话区同宽——终端属于"工作台底部"，
-   不占左右栏。三态：隐藏（.hidden）→ 收起（.is-collapsed：只留 30px 头部）→
-   展开；展开高度 = --terminal-h（顶边拖拽写入，localStorage 记忆），上限
-   72vh 与 terminal-panel.js 的 TERMINAL_MAX_RATIO 一致（保证对话区不被顶掉）。
-   xterm 自身配色由 JS 从同一批语义 token 读出（见 terminalTheme），此处只
-   负责容器尺寸与外壳；因此换肤不需要碰 vendor 文件。
+   终端是右栏停靠子页，激活时占满右栏内容区；它不再参与主栏排版，也不改变
+   会话可视高度。顶部栏保留多开/关闭/收起动作；xterm 配色继续从语义 token 读取。
    ============================================================ */
-.terminal-panel {
+#terminal-panel {
   position: relative;
   z-index: var(--layer-local-3);
   display: flex;
-  flex: none;
+  flex: 1 1 auto;
   flex-direction: column;
-  height: var(--terminal-h, 280px);
-  max-height: 72vh;
-  border-top: 1px solid var(--border);
+  height: 100%;
+  max-height: none;
+  min-height: 0;
+  padding: 0;
+  border-top: 0;
   background: var(--code-bg);
 }
 /* 收起态退化成一条头带：高度交给内容，body 不占位 */
-.terminal-panel.is-collapsed { height: auto; }
+.terminal-panel.is-collapsed { height: auto; flex: none; }
 .terminal-panel.is-collapsed .terminal-body { display: none; }
 
 /* 顶边分隔条：命中区 8px；悬停/拖拽时点亮成一条黄铜横带，拖拽再加光晕，

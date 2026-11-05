@@ -28,7 +28,7 @@ func TestRealAPISessionRestoreSmoke(t *testing.T) {
 	}
 	projectRoot := t.TempDir()
 	AccountsPath := filepath.Join(projectRoot, "accounts.yaml")
-	copyOpaqueFileManual(t, accountsSource, AccountsPath)
+	copyOpaqueFile(t, accountsSource, AccountsPath)
 	harness := newFullChainHarness(t, AccountsPath, projectRoot, 45*time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
@@ -62,11 +62,10 @@ func TestRealAPISessionRestoreSmoke(t *testing.T) {
 		t.Fatalf("restart resume live session: %v", err)
 	}
 	restarted.submitLive(ctx, t, "请回忆上一轮对话你回复的内容要求。只回答最近一轮你被要求回复的那句话，不要解释。")
-	final := latestVisibleAssistantManual(restarted.app.Snapshot())
+	final := latestVisibleAssistantManual(viewSnapshot(t, restarted.components.Session.Snapshot))
 	if !strings.Contains(final, "本轮已记录") {
 		t.Fatalf("real restore answer = %q, want it to retain the recent turn instruction", final)
 	}
-	restarted.app.Shutdown()
 }
 
 func (harness *fullChainHarness) submitLive(ctx context.Context, t *testing.T, prompt string) {
@@ -87,15 +86,4 @@ func latestVisibleAssistantManual(snapshot application.Snapshot) string {
 		}
 	}
 	return ""
-}
-
-func copyOpaqueFileManual(t *testing.T, source, dest string) {
-	t.Helper()
-	data, err := os.ReadFile(source)
-	if err != nil {
-		t.Fatalf("read accounts source: %v", err)
-	}
-	if err := os.WriteFile(dest, data, 0o600); err != nil {
-		t.Fatalf("write accounts copy: %v", err)
-	}
 }

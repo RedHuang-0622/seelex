@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { TITLE_TAILS_KEY, duplicateSuffix, titleSuffix, readTitleTails, writeTitleTails } from "./sidebar.js";
+import { TITLE_TAILS_KEY, duplicateSuffix, titleSuffix, readTitleTails, writeTitleTails, sessionTitleFromMessages } from "./sidebar.js";
 
 function fakeStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -29,6 +29,16 @@ test("titleSuffix only numbers duplicates (1 stays plain)", () => {
   assert.equal(titleSuffix(3), " (3)");
   assert.equal(titleSuffix(0), "");
   assert.equal(titleSuffix(null), "");
+});
+
+test("sessionTitleFromMessages uses the first real user line", () => {
+  assert.equal(sessionTitleFromMessages([
+    { role: "system", content: "injected context" },
+    { role: "user", content: "\n看看你在哪个工作目录？\n第二行" },
+  ]), "看看你在哪个工作目录？");
+  assert.equal(sessionTitleFromMessages([
+    { role: "assistant", content: "reply" },
+  ]), "");
 });
 
 test("title tails persist as name -> tail number key-value pair", () => {

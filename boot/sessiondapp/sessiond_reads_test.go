@@ -10,6 +10,7 @@ import (
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/store"
 )
 
@@ -44,6 +45,17 @@ func (reader *fakeSessionPageReader) History(_ context.Context, sessionID string
 }
 
 var _ SessionPageReader = (*fakeSessionPageReader)(nil)
+
+type fakeFrontendSnapshotProvider struct {
+	snapshot protocol.Snapshot
+	err      error
+}
+
+func (provider fakeFrontendSnapshotProvider) FrontendSnapshot() (protocol.Snapshot, error) {
+	return provider.snapshot, provider.err
+}
+
+var _ FrontendSnapshotProvider = fakeFrontendSnapshotProvider{}
 
 // TestSessionReadInvocationsWithoutReaderIsNotImplemented 钉住「没有读面」的诚实回答。
 //
@@ -179,6 +191,45 @@ func TestSessionReadInvocationsKeepTheTwoUnitMethods(t *testing.T) {
 	cancel()
 	if _, err := invoke[apphub.UnitMethodSessionSnapshot](cancelled, json.RawMessage(`{"session_id":"s-1","limit":1}`)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("已取消的 ctx 应当交回 context.Canceled，得到 %v", err)
+	}
+}
+
+func TestSessionSnapshotCarriesTheSessiondFrontendView(t *testing.T) {
+	reader := &fakeSessionPageReader{content: apphub.SessionContent{
+		SessionID: "s-1",
+		Limit:     1,
+		Rows:      []contracthub.ConversationRow{{RowSeq: 1, RowID: "m-1", Role: "user", Content: "查一下"}},
+	}}
+	invoke := sessionReadInvocations(reader, fakeFrontendSnapshotProvider{
+		snapshot: protocol.Snapshot{
+			ProtocolVersion: protocol.ProtocolVersion,
+			Session:         protocol.SessionState{ID: "s-1"},
+			Runtime:         protocol.RuntimeState{Model: "sessiond-model"},
+			Chat:            protocol.ChatState{Running: true, RequestID: "turn-1"},
+			Capabilities:    protocol.Capabilities{SessionResume: true, SessionSnapshot: true},
+		},
+	})
+	raw, err := invoke[apphub.UnitMethodSessionSnapshot](
+		context.Background(),
+		json.RawMessage(`{"session_id":"s-1","limit":1}`),
+	)
+	if err != nil {
+		t.Fatalf("session.snapshot: %v", err)
+	}
+	content, ok := raw.(apphub.SessionContent)
+	if !ok {
+		t.Fatalf("session.snapshot 回执类型 = %T", raw)
+	}
+	if len(content.View) == 0 {
+		t.Fatal("sessiond 没有把会话应用视图放进 session.snapshot；GUI 刷新会丢失 runtime/chat/tracing")
+	}
+	var view protocol.Snapshot
+	if err := json.Unmarshal(content.View, &view); err != nil {
+		t.Fatalf("view JSON: %v", err)
+	}
+	if view.Runtime.Model != "sessiond-model" || !view.Chat.Running ||
+		!view.Capabilities.SessionResume || !view.Capabilities.SessionSnapshot {
+		t.Fatalf("sessiond 会话视图字段不完整：%+v", view)
 	}
 }
 

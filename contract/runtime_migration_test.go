@@ -25,6 +25,7 @@ var runtimeAssemblyInventory = map[string]string{
 	"runtime_computer.go":               "wiring/runtime",
 	"runtime_context.go":                "wiring/runtime",
 	"runtime_deps.go":                   "wiring/runtime",
+	"runtime_direct_tool.go":            "wiring/runtime",
 	"runtime_history.go":                "wiring/runtime",
 	"runtime_live.go":                   "wiring/runtime",
 	"runtime_mcp.go":                    "wiring/runtime",

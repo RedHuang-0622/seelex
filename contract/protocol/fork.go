@@ -76,4 +76,9 @@ type EditUserMessageForkRequest struct {
 type EditUserMessageForkResult struct {
 	ChildSessionID string `json:"child_session_id"`
 	ForkPoint      uint64 `json:"fork_point"`
+	// ForkRequest is present only in the board/sessiond prepare phase. The
+	// board uses it to materialize the child in its own unrestricted write
+	// scope, then starts the child host and submits NewText there. Driver
+	// responses omit it; callers must not treat a prepare result as completed.
+	ForkRequest *ForkRequest `json:"fork_request,omitempty"`
 }

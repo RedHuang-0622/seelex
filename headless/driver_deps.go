@@ -14,10 +14,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/driver/boardview"
@@ -30,12 +32,17 @@ import (
 // 与 GUI 的 DriverPortSet 一样，这里只收今天真的能落到 headless 命令面的格。
 // 其余能力由 driver_unwired.go 交出可报错实现，不摆 nil、也不假装空结果成功。
 type DriverPortSet struct {
-	Catalog      port.Catalog
-	Reads        port.Reads
-	Lifecycle    port.SessionLifecycle
-	Turns        port.Turns
-	Answers      port.Answers
-	Observations port.Observations
+	Catalog        port.Catalog
+	Reads          port.Reads
+	Lifecycle      port.SessionLifecycle
+	Turns          port.Turns
+	Answers        port.Answers
+	Observations   port.Observations
+	Workspace      port.WorkspaceWriteActions
+	WorkspaceRead  port.WorkspaceReadActions
+	ToolRecords    port.ToolRecordActions
+	Switches       port.SwitchActions
+	ScheduledTasks port.ScheduledTaskActions
 }
 
 // DriverOptions 是端口装配的本地选项。
@@ -53,13 +60,22 @@ type DriverOptions struct {
 // 板上有会话内容，但没有“headless 现在盯着哪一个会话、翻到了第几页”这两件
 // 事实；它们只能由驱动保存。窗口规则全部委托 driver/boardview，避免再长一份。
 type DriverView struct {
-	driverID string
-	reads    port.Reads
-	report   func(string)
+	driverID   string
+	observerID string
+	reads      port.Reads
+	report     func(string)
 
 	mu   sync.Mutex
 	view boardview.Cache
 	seq  uint64
+
+	pendingTurn     bool
+	pendingSession  string
+	pendingRevision uint64
+	pendingRequest  string
+	pendingSince    time.Time
+	pendingMessages int
+	pendingLastSeq  uint64
 }
 
 // SessionID 读当前视图会话。
@@ -99,23 +115,60 @@ func (v *DriverView) note(message string) {
 	}
 }
 
+func (v *DriverView) markTurnSubmitted(sessionID string, revision uint64, requestID string, messages int, lastSeq uint64) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.pendingTurn = true
+	v.pendingSession = sessionID
+	v.pendingRevision = revision
+	v.pendingRequest = requestID
+	v.pendingSince = time.Now()
+	v.pendingMessages = messages
+	v.pendingLastSeq = lastSeq
+}
+
+func (v *DriverView) pendingTurnSnapshot() (bool, string, uint64, string, time.Time, int, uint64) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.pendingTurn, v.pendingSession, v.pendingRevision, v.pendingRequest, v.pendingSince, v.pendingMessages, v.pendingLastSeq
+}
+
+func (v *DriverView) clearPendingTurn() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.pendingTurn = false
+	v.pendingSession = ""
+	v.pendingRevision = 0
+	v.pendingRequest = ""
+	v.pendingSince = time.Time{}
+	v.pendingMessages = 0
+	v.pendingLastSeq = 0
+}
+
 // DriverDependencies 把统一端口折成 headless 的窄依赖表。
 //
 // 返回第二项是驱动侧视图状态：headless 的 Resume/BeginNewSession 还要更新它，
 // 所以调用方可用返回的 Select/ SessionID 与外层生命周期对齐。
 func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, *DriverView) {
+	driverID := strings.TrimSpace(opts.DriverID)
+	if driverID == "" {
+		driverID = "headless"
+	}
+	observerID := driverID
+	if suffix, err := newHeadlessSessionID(); err == nil {
+		observerID += ":" + suffix
+	}
 	view := &DriverView{
-		driverID: opts.DriverID,
-		reads:    ports.Reads,
-		report:   opts.Report,
+		driverID: driverID, observerID: observerID,
+		reads: ports.Reads, report: opts.Report,
 	}
 	view.view.Select(opts.InitialSessionID)
 
-	return Dependencies{
+	dependencies := Dependencies{
 		Events:      &driverEvents{view: view, observations: ports.Observations},
 		Snapshot:    &driverSnapshot{view: view},
-		Turn:        &driverTurn{view: view, turns: ports.Turns},
-		Submission:  &driverSubmission{view: view, turns: ports.Turns},
+		Turn:        &driverTurn{view: view, turns: ports.Turns, reads: ports.Reads, activity: sessionActivityOf(ports.Turns)},
+		Submission:  &driverSubmission{view: view, turns: ports.Turns, reads: ports.Reads, activity: sessionActivityOf(ports.Turns)},
 		Draft:       &driverDraft{view: view, lifecycle: ports.Lifecycle},
 		Resume:      &driverResume{view: view, lifecycle: ports.Lifecycle},
 		Fork:        unwiredFork{view: view},
@@ -129,7 +182,32 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		Roles:       unwiredRoles{view: view},
 		Goal:        unwiredGoal{view: view},
 		Subagents:   unwiredSubagents{view: view},
-	}, view
+	}
+	if ports.Workspace != nil {
+		dependencies.Workspace = &driverWorkspace{
+			view: view, actions: ports.Workspace, reads: ports.WorkspaceRead, lifecycle: ports.Lifecycle,
+		}
+	}
+	if ports.WorkspaceRead != nil {
+		dependencies.WorkspaceRead = &driverWorkspaceRead{
+			view: view, actions: ports.WorkspaceRead, writes: ports.Workspace,
+		}
+	}
+	if ports.ToolRecords != nil {
+		dependencies.ToolRecords = &driverToolRecords{view: view, actions: ports.ToolRecords}
+	}
+	if ports.Switches != nil {
+		dependencies.Policy = &driverPolicy{view: view, actions: ports.Switches}
+	}
+	if ports.ScheduledTasks != nil {
+		dependencies.Scheduled = &driverScheduledTasks{view: view, actions: ports.ScheduledTasks}
+	}
+	return dependencies, view
+}
+
+func sessionActivityOf(turns port.Turns) port.SessionActivity {
+	activity, _ := turns.(port.SessionActivity)
+	return activity
 }
 
 // ── Snapshot / History：Reads 的统一投影 ─────────────────────────────────
@@ -154,7 +232,11 @@ func (s *driverSnapshot) Snapshot() (application.Snapshot, error) {
 		return application.Snapshot{}, err
 	}
 	view.view.ApplySnapshot(snapshot)
-	return projectHeadlessSnapshot(snapshot, &view.view), nil
+	projected := projectHeadlessSnapshot(snapshot, &view.view)
+	if projected.Session.ID != "" && projected.Session.ID != view.view.SessionID() {
+		view.view.Select(projected.Session.ID)
+	}
+	return projected, nil
 }
 
 type driverHistory struct{ view *DriverView }
@@ -205,13 +287,18 @@ func (h *driverHistory) LoadLatestHistory() error {
 // 板上只提供一屏会话内容、会话身份、待批项与窗口位置；运行原件等引擎态字段
 // 留零值，不在这里编造。这与会话快照是“有损投影”的既有口径一致。
 func projectHeadlessSnapshot(snapshot port.Snapshot, view *boardview.Cache) application.Snapshot {
+	projected := application.Snapshot{}
+	if len(snapshot.View) > 0 {
+		// The sessiond view is authoritative for session identity and rich
+		// application projections. In particular, a workspace switch can move
+		// the owning session while the read request is still routed through the
+		// old sessiond; using only the paged rows would strand the driver on the
+		// previous session.
+		_ = json.Unmarshal(snapshot.View, &projected)
+	}
 	rows := view.Window()
 	messages := make([]application.Message, 0, len(rows))
-	var revision uint64
 	for _, row := range rows {
-		if row.Seq > revision {
-			revision = row.Seq
-		}
 		messages = append(messages, application.Message{
 			ID:        row.ID,
 			Role:      row.Role,
@@ -220,21 +307,32 @@ func projectHeadlessSnapshot(snapshot port.Snapshot, view *boardview.Cache) appl
 			CreatedAt: row.At,
 		})
 	}
-	return application.Snapshot{
-		ProtocolVersion:      application.ProtocolVersion,
-		Revision:             revision,
-		ConversationRevision: revision,
-		Session: application.SessionState{
-			ID:   snapshot.SessionID,
-			Name: snapshot.Title,
-		},
-		Conversation:       messages,
-		Interaction:        projectHeadlessInteraction(snapshot),
-		HistoryOffset:      len(view.Older()),
-		TotalMessages:      len(rows),
-		HasMoreHistory:     view.HasMore(),
-		ConversationWindow: view.WindowSize(),
+	if len(projected.Conversation) > 0 {
+		messages = projected.Conversation
 	}
+	if projected.Session.ID == "" {
+		projected.Session = application.SessionState{ID: snapshot.SessionID, Name: snapshot.Title}
+	} else if projected.Session.Name == "" {
+		projected.Session.Name = snapshot.Title
+	}
+	if projected.Revision == 0 {
+		for _, row := range rows {
+			if row.Seq > projected.Revision {
+				projected.Revision = row.Seq
+			}
+		}
+		projected.ConversationRevision = projected.Revision
+	}
+	projected.ProtocolVersion = application.ProtocolVersion
+	projected.Conversation = messages
+	if projected.Interaction == nil {
+		projected.Interaction = projectHeadlessInteraction(snapshot)
+	}
+	projected.HistoryOffset = len(view.Older())
+	projected.TotalMessages = len(rows)
+	projected.HasMoreHistory = view.HasMore()
+	projected.ConversationWindow = view.WindowSize()
+	return projected
 }
 
 func projectHeadlessInteraction(snapshot port.Snapshot) *application.Interaction {
@@ -319,8 +417,10 @@ func (c *driverCatalog) WaitCatalogRefresh(context.Context) error {
 // ── 写命令：turn.on / turn.off / interaction.answer / session.* ───────────
 
 type driverSubmission struct {
-	view  *DriverView
-	turns port.Turns
+	view     *DriverView
+	turns    port.Turns
+	reads    port.Reads
+	activity port.SessionActivity
 }
 
 var _ Submitter = (*driverSubmission)(nil)
@@ -333,6 +433,25 @@ func (s *driverSubmission) Submit(ctx context.Context, text string) error {
 	if sessionID == "" {
 		return errors.New("headless: 驱动侧还没有视图会话，不知道该把输入发给谁")
 	}
+	revision := uint64(0)
+	requestID := ""
+	messageCount := 0
+	lastSeq := uint64(0)
+	if s.activity != nil {
+		if activity, activityErr := s.activity.SessionActivityFor(ctx, sessionID); activityErr == nil {
+			lastSeq = activity.LastSeq
+		}
+	}
+	if s.reads != nil {
+		if snapshot, readErr := s.reads.Snapshot(ctx, sessionID, 0); readErr == nil && len(snapshot.View) > 0 {
+			var projected application.Snapshot
+			if json.Unmarshal(snapshot.View, &projected) == nil {
+				revision = projected.Revision
+				requestID = projected.Chat.RequestID
+				messageCount = len(projected.Conversation)
+			}
+		}
+	}
 	receipt, err := s.turns.StartTurn(ctx, port.TurnRequest{
 		SessionID:   sessionID,
 		ClientMsgID: s.view.nextClientMsgID("turn"),
@@ -344,12 +463,15 @@ func (s *driverSubmission) Submit(ctx context.Context, text string) error {
 	if !receipt.Accepted {
 		return errors.New("headless: turn.on 未被受理")
 	}
+	s.view.markTurnSubmitted(sessionID, revision, requestID, messageCount, lastSeq)
 	return nil
 }
 
 type driverTurn struct {
-	view  *DriverView
-	turns port.Turns
+	view     *DriverView
+	turns    port.Turns
+	reads    port.Reads
+	activity port.SessionActivity
 }
 
 var _ TurnControl = (*driverTurn)(nil)
@@ -373,8 +495,75 @@ func (t *driverTurn) CancelChat(requestID string) (bool, error) {
 	return receipt.Accepted, nil
 }
 
-func (t *driverTurn) WaitForIdle(context.Context) error {
-	return nil
+func (t *driverTurn) WaitForIdle(ctx context.Context) error {
+	pending, sessionID, baselineRevision, baselineRequest, pendingSince, baselineMessages, baselineLastSeq := t.view.pendingTurnSnapshot()
+	if !pending {
+		return nil
+	}
+	if t.activity != nil {
+		ticker := time.NewTicker(50 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			activity, err := t.activity.SessionActivityFor(ctx, sessionID)
+			if err != nil {
+				return fmt.Errorf("headless: wait idle activity: %w", err)
+			}
+			if activity.LastSeq > baselineLastSeq && !activity.TurnActive {
+				t.view.clearPendingTurn()
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-ticker.C:
+			}
+		}
+	}
+	if t.reads == nil {
+		return errors.New("headless: split WaitIdle requires session.snapshot")
+	}
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	sawRunning := false
+	lastRevision := uint64(0)
+	stablePolls := 0
+	for {
+		snapshot, err := t.reads.Snapshot(ctx, sessionID, 0)
+		if err != nil {
+			return fmt.Errorf("headless: wait idle snapshot: %w", err)
+		}
+		if len(snapshot.View) == 0 {
+			return errors.New("headless: wait idle requires sessiond frontend view")
+		}
+		var projected application.Snapshot
+		if err := json.Unmarshal(snapshot.View, &projected); err != nil {
+			return fmt.Errorf("headless: wait idle decode view: %w", err)
+		}
+		if projected.Chat.Running {
+			sawRunning = true
+		}
+		requestObserved := projected.Chat.RequestID != "" && projected.Chat.RequestID != baselineRequest
+		if !projected.Chat.Running && projected.Chat.QueuedCount == 0 &&
+			projected.Interaction == nil && projected.Revision > baselineRevision &&
+			len(projected.Conversation) > baselineMessages &&
+			time.Since(pendingSince) >= 150*time.Millisecond {
+			if projected.Revision == lastRevision {
+				stablePolls++
+			} else {
+				lastRevision = projected.Revision
+				stablePolls = 0
+			}
+			if stablePolls >= 2 || sawRunning || requestObserved {
+				t.view.clearPendingTurn()
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 type driverInteraction struct {
@@ -450,6 +639,13 @@ func (d *driverDraft) Begin() error {
 	if !receipt.Created {
 		return fmt.Errorf("headless: session.create 未创建新会话 %s", sessionID)
 	}
+	// Split workspace writes are routed to a sessiond. A created record alone has
+	// no host, so an immediate "create workspace -> bind draft" flow would fail
+	// before the first turn. Wake this empty session now; it remains a draft in
+	// the Application until the first Submit materializes it.
+	if _, err := d.lifecycle.ResumeSession(context.Background(), sessionID); err != nil {
+		return fmt.Errorf("headless: wake new session %s: %w", sessionID, err)
+	}
 	d.view.Select(sessionID)
 	return nil
 }
@@ -512,11 +708,22 @@ func (e *driverEvents) SubscribeContext(ctx context.Context, buffer int) (EventS
 	if e.view != nil && strings.TrimSpace(e.view.driverID) != "" {
 		driverID = e.view.driverID
 	}
+	observerID := driverID
+	if e.view != nil && strings.TrimSpace(e.view.observerID) != "" {
+		observerID = e.view.observerID
+	}
+	var sessionIDs []string
+	if e.view != nil {
+		if sessionID := strings.TrimSpace(e.view.SessionID()); sessionID != "" {
+			sessionIDs = []string{sessionID}
+		}
+	}
 	runCtx, cancel := context.WithCancel(ctx)
 	pushes, err := e.observations.Observe(runCtx, port.ObservationOptions{
-		ObserverID: driverID,
+		ObserverID: observerID,
 		DriverID:   driverID,
 		Kind:       "headless",
+		SessionIDs: sessionIDs,
 		QueueCap:   buffer,
 	})
 	if err != nil {
@@ -570,7 +777,14 @@ func (e *driverEvents) SubscribeContext(ctx context.Context, buffer int) (EventS
 	return EventSubscription{
 		Events: events,
 		close: func() {
-			once.Do(cancel)
+			once.Do(func() {
+				cancel()
+				if releaser, ok := e.observations.(interface {
+					Unobserve(context.Context) error
+				}); ok {
+					_ = releaser.Unobserve(context.Background())
+				}
+			})
 		},
 	}, nil
 }

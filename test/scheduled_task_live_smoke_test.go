@@ -5,7 +5,9 @@ package test
 import (
 	"context"
 	"github.com/RedHuang-0622/seelex/application"
+	applicationassembly "github.com/RedHuang-0622/seelex/application/assembly"
 	"github.com/RedHuang-0622/seelex/backend/engine/assemble"
+	"github.com/RedHuang-0622/seelex/boot/monoapp"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/gui"
 	"os"
@@ -48,7 +50,10 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 
 	// 工具超时给足：这一轮里模型只回一句话，但排队 + 流式 + 落盘都要时间。
 	harness := newFullChainHarness(t, AccountsPath, projectRoot, 90*time.Second)
-	bridge, err := gui.NewBridge(harness.app, gui.Options{Title: "Seelex 定时任务冒烟"})
+	bridge, err := gui.NewBridge(
+		monoapp.GUIDependencies(applicationassembly.ComponentsFor(harness.app), harness.runtime),
+		gui.Options{Title: "Seelex 定时任务冒烟"},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,15 +83,15 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 	if delay < 50*time.Second || delay > 70*time.Second {
 		t.Fatalf("首个触发点在 %v 之后，want ≈ 1 分钟", delay)
 	}
-	if !scheduledTaskVisible(bridge.Snapshot().Runtime.ScheduledTasks, created.ID) {
-		t.Fatalf("面板数据源里看不到刚建的任务：%+v", bridge.Snapshot().Runtime.ScheduledTasks)
+	if !scheduledTaskVisible(liveBridgeSnapshot(t, bridge).Runtime.ScheduledTasks, created.ID) {
+		t.Fatalf("面板数据源里看不到刚建的任务：%+v", liveBridgeSnapshot(t, bridge).Runtime.ScheduledTasks)
 	}
 
 	// 判据 2 + 3：等它真的触发，并等真实模型把这一轮跑完。
 	deadlineFirstRun := time.Now().Add(3 * time.Minute)
 	var fired assemble.ScheduledTaskStatus
 	for {
-		snapshot := bridge.Snapshot()
+		snapshot := liveBridgeSnapshot(t, bridge)
 		for _, task := range snapshot.Runtime.ScheduledTasks {
 			if task.ID == created.ID && task.RunCount >= 1 {
 				fired = task
@@ -96,7 +101,7 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadlineFirstRun) {
-			t.Fatalf("1 分钟周期任务在 3 分钟内没有触发：%+v", bridge.Snapshot().Runtime.ScheduledTasks)
+			t.Fatalf("1 分钟周期任务在 3 分钟内没有触发：%+v", liveBridgeSnapshot(t, bridge).Runtime.ScheduledTasks)
 		}
 		time.Sleep(2 * time.Second)
 	}
@@ -108,7 +113,7 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 	if fired.LastSessionID == "" {
 		t.Fatalf("触发没有记录落点会话（last_session_id 为空）：%+v", fired)
 	}
-	if fired.LastSessionID == bridge.Snapshot().Session.ID {
+	if fired.LastSessionID == liveBridgeSnapshot(t, bridge).Session.ID {
 		t.Fatalf("触发落到了用户当前会话 %q，want 新建会话", fired.LastSessionID)
 	}
 
@@ -124,7 +129,7 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 	t.Logf("新会话 %s 里已看到提示词与回复：%s", fired.LastSessionID, tailLine(conversation))
 
 	// 判据 4：跑完之后下一个周期在等着（周期语义，不是"跑一次就停"）。
-	status := scheduledTaskByID(bridge.Snapshot().Runtime.ScheduledTasks, created.ID)
+	status := scheduledTaskByID(liveBridgeSnapshot(t, bridge).Runtime.ScheduledTasks, created.ID)
 	if status == nil {
 		t.Fatal("跑完之后任务从面板数据源里消失了")
 	}
@@ -157,7 +162,7 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 	if edited.ID != created.ID || edited.Name != renamed {
 		t.Fatalf("编辑结果不对：id=%s name=%s（want id=%s name=%s）", edited.ID, edited.Name, created.ID, renamed)
 	}
-	current := scheduledTaskByID(bridge.Snapshot().Runtime.ScheduledTasks, created.ID)
+	current := scheduledTaskByID(liveBridgeSnapshot(t, bridge).Runtime.ScheduledTasks, created.ID)
 	if current == nil || current.Name != renamed {
 		t.Fatalf("面板数据源没有跟上编辑：%+v", current)
 	}
@@ -174,10 +179,19 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 	if err := bridge.CancelScheduledTask(created.ID); err != nil {
 		t.Fatalf("取消任务失败：%v", err)
 	}
-	if scheduledTaskVisible(bridge.Snapshot().Runtime.ScheduledTasks, created.ID) {
+	if scheduledTaskVisible(liveBridgeSnapshot(t, bridge).Runtime.ScheduledTasks, created.ID) {
 		t.Fatal("取消之后任务仍在面板数据源里")
 	}
 	t.Logf("=== 真实 API 定时任务链路冒烟通过（创建 → 排期 → 触发 → 新建会话 → 周期滚动 → 编辑 → 取消）===")
+}
+
+func liveBridgeSnapshot(t *testing.T, bridge *gui.Bridge) application.Snapshot {
+	t.Helper()
+	snapshot, err := bridge.Snapshot()
+	if err != nil {
+		t.Fatalf("读取 GUI Bridge 快照失败: %v", err)
+	}
+	return snapshot
 }
 
 // waitForConversationMarker 等到**指定会话**里出现标记（提示词原文或助手回复），

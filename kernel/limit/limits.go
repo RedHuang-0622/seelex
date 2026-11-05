@@ -332,12 +332,10 @@ type RuntimeLimits struct {
 	// 治理整块关掉。
 	MaxLiveHosts int `yaml:"max_live_hosts"`
 
-	// MaxIdleMinutes 是空闲宿主被淘汰前的闲置分钟数（规格 D13）。
-	// 0 = 未配置 → 出厂 15；负值或超出 [1,1440] 显式报错。
+	// MaxIdleMinutes 是旧版空闲淘汰阈值的兼容配置。
 	//
-	// `LastActiveAt` 只在**真实活动**（回合、审批、后台作业、subsession）时更新，
-	// 轮询/`session.list` 不算活动（D13 末句）——否则"一直在看板里列着"的会话
-	// 永远不会被回收。
+	// 2026-11-05 起 sessiond 不因空闲时长主动退场：该键继续被接受和归一化，
+	// 但不再参与 LRU 淘汰。保留它只为兼容已有配置与旧的观测字段。
 	MaxIdleMinutes int `yaml:"max_idle_minutes"`
 }
 

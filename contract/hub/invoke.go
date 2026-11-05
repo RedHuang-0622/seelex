@@ -42,6 +42,10 @@ type HostInvokeParams struct {
 	// 用 json.RawMessage 而不是 []byte：后者在 JSON 里会被 **base64** 编码，
 	// 于是线上形状变成一串看不懂的字符串，人用肉眼对着帧查问题时也帮不上忙。
 	Params json.RawMessage `json:"params,omitempty"`
+	// TimeoutMS is the caller-visible execution budget. The hub uses it to
+	// propagate the same deadline into the sessiond handler, so an owner call
+	// cannot outlive the pending RPC and block the host receive loop forever.
+	TimeoutMS int64 `json:"timeout_ms,omitempty"`
 }
 
 // Validate 只检查"这条调用有没有说自己要调谁"。

@@ -29,18 +29,15 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/kernel/state"
 	worktable "github.com/RedHuang-0622/seelex/kernel/worktable"
+	"strings"
 	"time"
 )
 
-// serviceAssembler is the composition root for the application service. It
-// supplies infrastructure defaults before wiring stateful collaborators.
 type serviceAssembler struct {
 	deps  contract.Dependencies
 	ports ExternalPorts
 }
 
-// taskPromptPort 是 task_context.PromptPort 的根包适配（prompt 域尚未下沉
-// 时的装配适配层）。
 type taskPromptPort struct {
 	promptStack   *prompt.PromptStack
 	effortManager *prompt.EffortManager
@@ -270,8 +267,7 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		DisplayUserInput:           DisplayUserInput,
 	})
 	service.components.view = view_state.NewCoordinator(view_state.Deps{
-		Core:                   kernel,
-		Units:                  sessionDomain,
+		Core: kernel, Units: sessionDomain,
 		CurrentEffort:          service.effortForSession,
 		CurrentReasoningEffort: service.knobs.ReasoningEfforts,
 		CurrentLoopLimit:       service.knobs.LoopLimit,
@@ -304,7 +300,7 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 				runtime.RefreshLocked(tasks, asyncRuns)
 			}
 		},
-		Limits: func() dto.ViewLimits { return applicationpolicy.Get().ViewLimits() },
+		Limits: func() dto.ViewLimits { return applicationpolicy.Get().ViewLimits() }, InputSuggestions: func() []dto.Suggestion { return service.components.completionApplication.Catalog() },
 	})
 	service.components.sessions.BindView(service.components.view)
 	service.components.conversationStreamRuntime = applicationconversation.NewStreamRuntime(applicationconversation.StreamRuntimeDeps{
@@ -598,22 +594,22 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		},
 		Continuation: service.continuationGate(),
 	})
-	// CSP 生命周期消费者：子代理树信号 / plan 节点事件 / task 变更经
-	// channel 流转（取代同步回调嵌套，避免锁序事故）。
 	service.components.workTableRuntime.StartLifecycleConsumers()
 	service.Deps.Runtime.SetSubagentPolicy(service.effortManager.SubagentPolicy())
 	service.idle = closedSignal()
-	initialSessionID := service.Deps.Engine.SessionID()
+	initialSessionID := strings.TrimSpace(assembler.ports.InitialSessionID)
+	explicitInitial := initialSessionID != ""
+	if initialSessionID == "" {
+		initialSessionID = service.Deps.Engine.SessionID()
+	}
 	initialDraft := initialSessionID == ""
+	if explicitInitial {
+		initialDraft = assembler.ports.InitialDraft
+	}
 	if initialDraft {
-		// 冷启动：引擎尚未建 bundle（HasSession=false）。早分配草稿 SID，
-		// 使"启动即草稿"也持有真实会话身份（订阅键/事件路由/物化复用同一 ID）。
-		initialSessionID = service.newDraftSessionIDLocked()
-		// 同步落草稿槽位（service.draft）：Snapshot 的草稿行注入、切换后草稿行
-		// 保留、BeginNewSession 的幂等复用、显式提交的物化路径都以该槽位为唯一
-		// 责任源（与 BeginNewSession / resetViewToDraftAfterRestoreFailure 同构）。
-		// 只分配 ID 不落槽位时，"启动即草稿"的会话行仅靠前端"当前会话兜底行"
-		// 显示，一旦切换视图就再无来源——初始会话从会话树"消失"的回归现场。
+		if !explicitInitial {
+			initialSessionID = service.newDraftSessionIDLocked()
+		}
 		now := time.Now()
 		service.draft = &session.DraftSlot{ID: initialSessionID, CreatedAt: now, UpdatedAt: now}
 	}

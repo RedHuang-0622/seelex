@@ -3,6 +3,7 @@ package assembly
 import (
 	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
 	applicationtoolrecord "github.com/RedHuang-0622/seelex/application/execution/toolrecord"
+	inputdispatch "github.com/RedHuang-0622/seelex/application/input/dispatch"
 	limit "github.com/RedHuang-0622/seelex/application/policy"
 	"github.com/RedHuang-0622/seelex/application/prompt"
 	session "github.com/RedHuang-0622/seelex/application/session/state"
@@ -19,7 +20,8 @@ import (
 type serviceState struct {
 	*state.Core
 	session.ApplicationRuntimeState
-	commands contract.CommandRegistryPort
+	commands        contract.CommandRegistryPort
+	commandDispatch *inputdispatch.Application
 
 	lifecycleRuntimeState
 	promptRuntimeState

@@ -57,6 +57,9 @@ func SessionP2Invocations(sessionAssembly *SessionAssembly) map[string]InvokeHan
 			if err := params.Validate(); err != nil {
 				return nil, err
 			}
+			if params.PrepareOnly {
+				return edit.PrepareUserMessageFork(ctx, params.SessionID, params.Request)
+			}
 			return edit.EditUserMessageAndFork(ctx, params.SessionID, params.Request)
 		}
 	}

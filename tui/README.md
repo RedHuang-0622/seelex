@@ -69,7 +69,10 @@ Snapshot/Event，会话归属由 application 投递端判定，TUI 不自行判�
 
 Model 初始化读取 Snapshot 并以 `SubscribeSession("")`（跟随当前视图会话）订阅事件。
 split 形态下 `DriverClient` 注册 `observer.register`、消费 hub 的 `event/gap` 帧并把它们
-投影成 TUI 事件；mono/application 路径仍消费既有事件流。Update 根据 event 更新本地投影；
+投影成 TUI 事件；mono/application 路径仍消费既有事件流。Update 先用
+`applyLiveEvent` 折叠正文增量、工具事件、运行态、工作表格与交互状态；快照只用于
+首次恢复、重连、terminal 对账和明确缺口后的 resync。已应用事件通过
+`observer.ack` 回报 `delivery_seq`，不能让板上的重放窗口无限增长。
 提交、取消、选择、翻页等 mutation 全部走 `Dependencies`。View 是纯投影，不发起 IO。
 
 TUI local state 只包含光标、viewport、输入框、suggestion 和布局信息；conversation/runtime 等业务事实来自 Snapshot/Event。
@@ -173,6 +176,18 @@ go test ./tui/... -count=1
 - `func TestPanelKeysDoNotHijackInteractionOrInput(t *testing.T)` — TestPanelKeysDoNotHijackInteractionOrInput：待批选择优先；普通按键进入输入框
 - `func TestStatusBarShowsGoalBadge(t *testing.T)`
 - `func TestPanelShortcutAvailableWhileRunning(t *testing.T)` — TestAltGAndAltTAreNotGlobalShortcutNoise：面板键在 running 回合里同样可用
+
+### live_events.go
+
+- `func (model *Model) applyLiveEvent(envelope event.Event) bool` — applyLiveEvent folds GUI/TUI shared semantic events into the local projection; a snapshot is only requested when the event is not incrementally representable or an explicit resync is required.
+- `func upsertLiveMessage(messages []protocol.Message, message protocol.Message) []protocol.Message`
+- `func liveMessageIndex(messages []protocol.Message, id string) int`
+- `func liveWorkItemIndex(items []protocol.WorkItem, id string) int`
+- `func livePlanNodeIndex(nodes []protocol.PlanNode, id string) int`
+
+### live_events_test.go
+
+- `func TestTUILiveTurnAndToolEventsApplyWithoutSnapshot(t *testing.T)`
 
 ### subagents.go
 

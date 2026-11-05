@@ -62,6 +62,12 @@ const (
 	HostEventJobStarted = "job.started"
 	// HostEventJobFinished：那个后台作业收口（终态由执行体判定，不按墙钟猜）。
 	HostEventJobFinished = "job.finished"
+	// HostEventApplication：会话执行体把应用层事件转发给板。
+	//
+	// 宿主协议已有的 turn.* / item.* 是**传输级**事实；应用层还需要
+	// message.added、tool.started/completed、subagent.*、team.* 等语义事件。
+	// 用一层明确 envelope 承载，避免把两套词表混在同一个 kind 命名空间里。
+	HostEventApplication = "application.event"
 )
 
 // HostEventKinds 返回宿主事件词表。
@@ -83,7 +89,20 @@ func HostEventKinds() []string {
 		HostEventApprovalReattached,
 		HostEventJobStarted,
 		HostEventJobFinished,
+		HostEventApplication,
 	}
+}
+
+// ApplicationEventPayload 是 application.event 的载荷。
+//
+// Kind/Payload 保留应用层原始事件，只由前端 reducer 解释；宿主和板不复制
+// message/tool/team 的业务判据。Revision/RequestID 一并保留，前端仍可按
+// 原有快照陈旧规则处理。
+type ApplicationEventPayload struct {
+	Kind      string          `json:"kind"`
+	Revision  uint64          `json:"revision,omitempty"`
+	RequestID string          `json:"request_id,omitempty"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
 // ApprovalEventPayload 是 approval.opened / approval.closed 的载荷。

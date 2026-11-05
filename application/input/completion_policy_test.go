@@ -22,8 +22,8 @@ func TestUnknownCommandNoticeUsesInputOwnedCatalog(t *testing.T) {
 		name string
 		want []string
 	}{
-		{name: "compact_context", want: []string{"模型侧工具", "不能从输入框直接执行", "/compact"}},
-		{name: "bash", want: []string{"模型侧工具", "不能从输入框直接执行"}},
+		{name: "compact_context", want: []string{"当前会话可见工具", "/compact_context <JSON参数>"}},
+		{name: "bash", want: []string{"当前会话可见工具", "/bash <JSON参数>"}},
 		{name: "comapct", want: []string{"你是想用 /compact 吗"}},
 		{name: "nonsense_xyz", want: []string{"未知命令: nonsense_xyz", "/help"}},
 	}
@@ -39,7 +39,7 @@ func TestUnknownCommandNoticeUsesInputOwnedCatalog(t *testing.T) {
 				t.Fatalf("tool-only input must not be mapped to a command: %q", notice)
 			}
 			if testCase.name == "nonsense_xyz" &&
-				(strings.Contains(notice, "模型侧工具") || strings.Contains(notice, "你是想用")) {
+				(strings.Contains(notice, "当前会话可见工具") || strings.Contains(notice, "你是想用")) {
 				t.Fatalf("unrelated input must not invent a hint: %q", notice)
 			}
 		})

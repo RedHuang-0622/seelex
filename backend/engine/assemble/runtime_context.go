@@ -44,14 +44,36 @@ type sessionContextStorePort interface {
 // 会话恢复流程接线时由调用方注入（router + sessionID 就绪后）。
 func (r *Runtime) AttachSessionContextStore(st sessionContextStorePort, boards ...*storeboard.BoundStore) {
 	if bundle := r.activeBundle(); bundle != nil {
-		bundle.mu.Lock()
-		var boardStore *storeboard.BoundStore
-		if len(boards) > 0 {
-			boardStore = boards[0]
-		}
-		bundle.binding.attachContextStore(st, boardStore)
-		bundle.mu.Unlock()
+		attachBundleContextStore(bundle, st, boards...)
 	}
+}
+
+// AttachSessionContextStoreFor 按显式会话绑定 context store，不依赖活跃指针。
+// 路由引擎在建会话、恢复会话和切换活跃别名之间可能短暂错位；按会话 ID 绑定
+// 才能保证目标会话的压缩栈、prompt 栈和 plan/task 栈真正属于它自己。
+func (r *Runtime) AttachSessionContextStoreFor(sessionID string, st sessionContextStorePort, boards ...*storeboard.BoundStore) {
+	if r == nil || sessionID == "" {
+		return
+	}
+	r.bundlesMu.RLock()
+	bundle := r.bundles[sessionID]
+	r.bundlesMu.RUnlock()
+	if bundle != nil {
+		attachBundleContextStore(bundle, st, boards...)
+	}
+}
+
+func attachBundleContextStore(bundle *sessionBundle, st sessionContextStorePort, boards ...*storeboard.BoundStore) {
+	if bundle == nil {
+		return
+	}
+	var boardStore *storeboard.BoundStore
+	if len(boards) > 0 {
+		boardStore = boards[0]
+	}
+	bundle.mu.Lock()
+	bundle.binding.attachContextStore(st, boardStore)
+	bundle.mu.Unlock()
 }
 
 // SetProjectKnowledgeProvider 注入项目级模块语义提供者（ProjectKnowledge

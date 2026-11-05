@@ -16,9 +16,21 @@ epoch 持久化——那些分别属于 `wi-p3-lru`、`wi-p1-push`、`wi-p0-leas
 | `LeaseArbiter` | `Acquire/Renew/Release/Current` | 冲突返回**当前持有者** + `ErrLeaseHeld`；同 UPID 重复 `Acquire` 幂等；旧/同 epoch 复活 `ErrLeaseStale` |
 | `ObserverRegistry` | `Register/Get/Ack/Unregister/List` | 同 ID 重复登记 `ErrObserverExists`；`Ack` 只前进（乱序旧 seq 不回退游标） |
 | `HostDirectory` | `Bind/Unbind/Lookup/List` | 一会话一宿主；换宿主 `ErrHostConflict`；旧 epoch `Unbind` → `ErrLeaseStale` |
+| `EditForker` | `CreateFork/DeleteFork` | 父 sessiond 只返回已校验的 fork plan；板在自身全权写作用域创建 child、绑定父工作区，并在失败路径清理 |
 
 端口错误与协议错误码是两套东西：端口回答"为什么失败"，`contract/hub` 的 13 个 code 回答
 "回给对端的 `error.code` 是什么"；P1 的 RPC 层负责映射（`ErrLeaseHeld → LEASE_HELD` 等）。
+
+## LRU 淘汰口径
+
+`SelectEvictions` 只按 `MaxLiveHosts` 做容量淘汰，空闲时长不产生淘汰。容量分母只包含
+没有 busy 理由、且没有 frontend 显式 attach 的 detached 会话；正在运行、后台作业、
+审批等待、子会话存活、用户 pin 或当前被前端观察的宿主完全在 LRU 范围之外，既不淘汰，
+也不挤占空闲会话的名额。容量超限因此是允许的暂时状态；忙宿主结束或前端 detach 后，
+下一个决策点再按 `LastActiveAt` 最旧的先走。`turn.completed/interrupted/failed`
+会把该会话刷新为最近活动，并在后台触发一次容量 sweep，完成会话因此尾插到 LRU 最新一端。
+LRU 只改变索引驻留状态与 sessiond 生命周期，不改变会话列表；列表只在显式删除时变化。
+`MaxIdleMinutes` 与 `idle_timeout` 仅保留旧配置和旧记录兼容。
 
 ## 内存实现
 

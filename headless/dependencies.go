@@ -93,9 +93,30 @@ type WorkspaceSwitcher interface {
 	UnbindWorkspace() error
 }
 
+// WorkspaceReader is the session-routed read-only workspace and Git surface.
+// It exposes owner-produced DTOs unchanged; no path or Git logic lives here.
+type WorkspaceReader interface {
+	WorkspaceGitRepos(ctx context.Context) (dto.GitReposResult, error)
+	GitLog(ctx context.Context, repo string, limit int) (dto.GitLogResult, error)
+	WorkspaceChanges(ctx context.Context, repo string, limit int) (dto.WorkspaceChangesResult, error)
+	WorkspaceCommitDetail(ctx context.Context, repo, hash string, limit int) (dto.GitCommitDetail, error)
+	WorkspaceCommitFileContent(ctx context.Context, repo, hash, relPath string, limit int64) (dto.FileContent, error)
+	WorkspaceTree(ctx context.Context, relPath string, depth int) (dto.TreeListing, error)
+	WorkspaceFileContent(ctx context.Context, relPath string, limit int64) (dto.FileContent, error)
+}
+
+// ScheduledTaskController is the session-routed scheduled-task owner surface.
+type ScheduledTaskController interface {
+	ListScheduledTasks(ctx context.Context) ([]dto.ScheduledTaskStatus, error)
+	ScheduleTask(ctx context.Context, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error)
+	UpdateScheduledTask(ctx context.Context, id string, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error)
+	CancelScheduledTask(ctx context.Context, id string) error
+}
+
 // PermissionTierSwitcher 切换运行期权限档位（owner：application/policy 的开关面）。
 type PermissionTierSwitcher interface {
 	SetPermissionTier(tier string) (string, error)
+	SwitchPlugin(ctx context.Context, name string) error
 }
 
 // PerfReader 是性能读数（owner：application/observability）。
@@ -161,21 +182,23 @@ type SubagentRecovery interface {
 // 全部字段都是控制面的骨架：装配表必须逐个交出 owner，缺任一个即装配错误。
 // 没有"可选能力"，因此也没有对应的判空分支。
 type Dependencies struct {
-	Events      ViewEvents
-	Snapshot    ViewSnapshot
-	Turn        TurnControl
-	Submission  Submitter
-	Draft       DraftStarter
-	Resume      SessionResumer
-	Fork        SessionForker
-	Interaction InteractionResolver
-	History     HistoryPager
-	Catalog     SessionCatalog
-	Workspace   WorkspaceSwitcher
-	Policy      PermissionTierSwitcher
-	Perf        PerfReader
-	ToolRecords ToolRecordController
-	Roles       RoleSessionStore
-	Goal        GoalController
-	Subagents   SubagentRecovery
+	Events        ViewEvents
+	Snapshot      ViewSnapshot
+	Turn          TurnControl
+	Submission    Submitter
+	Draft         DraftStarter
+	Resume        SessionResumer
+	Fork          SessionForker
+	Interaction   InteractionResolver
+	History       HistoryPager
+	Catalog       SessionCatalog
+	Workspace     WorkspaceSwitcher
+	WorkspaceRead WorkspaceReader
+	Scheduled     ScheduledTaskController
+	Policy        PermissionTierSwitcher
+	Perf          PerfReader
+	ToolRecords   ToolRecordController
+	Roles         RoleSessionStore
+	Goal          GoalController
+	Subagents     SubagentRecovery
 }

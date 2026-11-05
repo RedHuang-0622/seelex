@@ -147,11 +147,10 @@ chip 不是块）。块与块之间是"融合成一块"还是"两枚块圆角相
 （`application/core/completion.go` 的 `SigilCommand/SigilPlugin/SigilSkill`
 与路由表 `application/core/input_router/router.go`）。三个 trigger：
 
-- `/`：**只列可执行入口**——命令与 Skill（Skill 也可用 `$<name>`）。工具不在这里出现：
-  工具由模型调用、经权限门，输入框既不执行它、面板也不列它。一个能力要让用户打
-  `/名字` 显式调用，前提是它已注册成命令（例如压缩：命令入口 `/compact`，工具入口
-  `compact_context` 归模型）。打 `/<工具名>` 时未知命令提示会指出它是模型侧工具，并
-  给出同名能力的命令入口（`compact_context` → `/compact`；`/help` 也写明这条口径）；
+- `/`：补全列表只列命令与 Skill（Skill 也可用 `$<name>`），但**当前会话可见工具**
+  可按 `/tool <JSON参数>` 显式执行。工具执行仍由 Application InputRouter 准入，
+  经 sessiond 同一工具注册表、权限审批、tracing、`tool.started/completed`、
+  `tool_result` 与落盘链，不把原文降级成模型 prompt；未注册或不可见名称显式报错；
 - `#`：切换 Plugin（含 `#off` = 停用全部）；
 - `$`：召回 Skill（激活到当前会话）；
 - `@`：**不是输入前缀**（2026-10-12 J-1a 用户拍板"手动召唤团队直接删除"，J-1b 把

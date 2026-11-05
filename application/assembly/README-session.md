@@ -55,8 +55,10 @@ workspace 解绑、fresh draft 续接和快照发布。记录删除失败直接�
 
 `Session draft materialization application` 集中首请求草稿物化：读取草稿槽与当前
 workspace、绑定项目根与写作用域、打开目标 Session 引擎、生成首请求标题、
-提交 Session/Plan/workspace 镜像、发布 runtime/snapshot、刷新目录、落盘工具
-记录并登记驻留。错误文案、锁外 I/O 和 ID 复用语义保持不变。
+提交 Session/Plan/workspace 镜像、把 task 台账切到物化后的会话、发布
+runtime/snapshot、刷新目录、落盘工具记录并登记驻留。草稿没有 workspace 时，
+`DraftEntry` 已负责清理显式绑定，物化不再二次清除启动时由 CLI 建立的进程级
+项目根。错误文案、锁外 I/O 和 ID 复用语义保持不变。
 
 ## 新建会话进入草稿（AP-026 首个切片）
 

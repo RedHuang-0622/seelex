@@ -17,6 +17,8 @@ type fakeStore struct {
 
 	createErr error
 	getErr    error
+	bindErr   error
+	unbindErr error
 
 	createdName   string
 	createdRoot   string
@@ -25,6 +27,7 @@ type fakeStore struct {
 	bound         [][2]string
 	unbound       []string
 	detectCalls   int
+	refreshCalls  int
 }
 
 func newFakeStore(infos ...model.WorkspaceInfo) *fakeStore {
@@ -66,16 +69,29 @@ func (store *fakeStore) List() []model.WorkspaceInfo {
 	return append([]model.WorkspaceInfo(nil), store.infos...)
 }
 
-func (store *fakeStore) Delete(string) error { return nil }
-
-func (store *fakeStore) BindSession(sessionID, workspaceID string) {
-	store.bound = append(store.bound, [2]string{sessionID, workspaceID})
-	store.bindings[sessionID] = workspaceID
+func (store *fakeStore) Refresh() error {
+	store.refreshCalls++
+	return nil
 }
 
-func (store *fakeStore) UnbindSession(sessionID string) {
+func (store *fakeStore) Delete(string) error { return nil }
+
+func (store *fakeStore) BindSession(sessionID, workspaceID string) error {
+	store.bound = append(store.bound, [2]string{sessionID, workspaceID})
+	if store.bindErr != nil {
+		return store.bindErr
+	}
+	store.bindings[sessionID] = workspaceID
+	return nil
+}
+
+func (store *fakeStore) UnbindSession(sessionID string) error {
 	store.unbound = append(store.unbound, sessionID)
+	if store.unbindErr != nil {
+		return store.unbindErr
+	}
 	delete(store.bindings, sessionID)
+	return nil
 }
 
 func (store *fakeStore) SessionWorkspace(sessionID string) (model.WorkspaceInfo, bool) {
@@ -577,6 +593,21 @@ func TestBindWorkspaceReusesSessionWhenProjectUnchanged(t *testing.T) {
 	}
 }
 
+func TestBindWorkspaceSurfacesPersistenceFailure(t *testing.T) {
+	info := model.WorkspaceInfo{ID: "ws-new", Name: "New", RootPath: "/new"}
+	store := newFakeStore(info)
+	store.bindErr = errors.New("disk full")
+	h := newHarness(ViewState{SessionID: "s1", CurrentWorkspaceID: info.ID}, store)
+
+	err := h.usecase.BindWorkspace(info.ID)
+	if !errors.Is(err, store.bindErr) {
+		t.Fatalf("BindWorkspace error = %v, want persistence failure %v", err, store.bindErr)
+	}
+	if len(h.view.binds) != 0 {
+		t.Fatalf("failed bind still applied view projection: %+v", h.view.binds)
+	}
+}
+
 func TestBindWorkspaceWithoutHistoryKeepsSession(t *testing.T) {
 	info := model.WorkspaceInfo{ID: "ws-new", Name: "New", RootPath: "/new"}
 	h := newHarness(ViewState{SessionID: "s1", CurrentWorkspaceID: "ws-old"}, newFakeStore(info))
@@ -751,6 +782,9 @@ func TestProjectionCopiesStoreState(t *testing.T) {
 	h := newHarness(ViewState{}, store)
 
 	projection := h.usecase.Projection()
+	if store.refreshCalls != 1 {
+		t.Fatalf("Projection refreshed cross-process workspace state %d times, want 1", store.refreshCalls)
+	}
 	if len(projection.Workspaces) != 2 || projection.Workspaces[0].ID != "ws-1" || projection.Workspaces[1].ID != "ws-2" {
 		t.Fatalf("workspaces = %+v", projection.Workspaces)
 	}
@@ -769,6 +803,16 @@ func TestProjectionWithoutStoreIsEmpty(t *testing.T) {
 	projection := h.usecase.Projection()
 	if len(projection.Workspaces) != 0 || len(projection.Bindings) != 0 {
 		t.Fatalf("projection = %+v", projection)
+	}
+}
+
+func TestCurrentWorkspaceIDReadsDraftViewBinding(t *testing.T) {
+	h := newHarness(ViewState{SessionID: "draft-1", Draft: true, CurrentWorkspaceID: "ws-a"}, nil)
+	if got := h.usecase.CurrentWorkspaceID(); got != "ws-a" {
+		t.Fatalf("CurrentWorkspaceID = %q, want ws-a", got)
+	}
+	if h.view.locked != 1 || h.view.unlocked != 1 {
+		t.Fatalf("transition lock = %d/%d, want 1/1", h.view.locked, h.view.unlocked)
 	}
 }
 

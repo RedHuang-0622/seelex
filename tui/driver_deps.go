@@ -21,6 +21,7 @@ type DriverPortSet struct {
 	Answers      port.Answers
 	Observations port.Observations
 	Subagents    port.Subagents
+	Conversation port.ConversationSessions
 }
 
 // DriverDependencies 建立 TUI 驱动客户端和它的界面依赖表。

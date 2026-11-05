@@ -34,15 +34,17 @@ func (service *Service) assembleSessionDraftComponents() {
 			return source
 		},
 		BindWorkspace: func(workspace *model.WorkspaceInfo) error {
-			if workspace != nil {
-				if err := service.bindGlobalProjectRoot(workspace.RootPath); err != nil {
-					return err
-				}
-				service.setWorkspaceWriteScope(workspace.ID)
+			if workspace == nil {
+				// DraftEntry clears explicit bindings when a user starts a new
+				// draft. A draft loaded as the initial view may still rely on the
+				// process-level root established by the CLI; materialization must
+				// not erase that root merely because no workspace row was selected.
 				return nil
 			}
-			service.unbindGlobalProjectRoot()
-			service.setWorkspaceWriteScope("")
+			if err := service.bindGlobalProjectRoot(workspace.RootPath); err != nil {
+				return err
+			}
+			service.setWorkspaceWriteScope(workspace.ID)
 			return nil
 		},
 		OpenEngine: service.openSessionEngine,
@@ -65,6 +67,9 @@ func (service *Service) assembleSessionDraftComponents() {
 			revision := service.components.view.BumpLocked()
 			service.ViewMu.Unlock()
 			return revision
+		},
+		SwitchTasks: func(newID string) {
+			service.Deps.Runtime.SwitchSessionTasks(newID, nil)
 		},
 		PublishRuntimeProjections: service.publishRuntimeProjections,
 		PublishSnapshot: func(revision uint64, sessionID string) {

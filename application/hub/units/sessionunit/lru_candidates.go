@@ -9,7 +9,7 @@ import (
 
 // LRUCandidates folds live session IDs, index activity and busy reasons into
 // the pure eviction selector's input.
-func (r *Residency) LRUCandidates(ctx context.Context, liveSessionIDs []string) []apphub.LRUCandidate {
+func (r *Residency) LRUCandidates(ctx context.Context, liveSessionIDs []string, attached map[string]bool) []apphub.LRUCandidate {
 	if r == nil || r.opts.Index == nil {
 		return nil
 	}
@@ -23,6 +23,7 @@ func (r *Residency) LRUCandidates(ctx context.Context, liveSessionIDs []string) 
 			SessionID:    sessionID,
 			LastActiveAt: entry.LastActiveAt,
 			Busy:         r.Reasons(sessionID, entry),
+			Attached:     attached[sessionID],
 		})
 	}
 	return out

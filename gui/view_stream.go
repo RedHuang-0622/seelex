@@ -259,6 +259,8 @@ func eventOfPush(push port.Push) (application.Event, bool) {
 		ProtocolVersion: application.ProtocolVersion,
 		Seq:             projected.Seq,
 		DeliverySeq:     projected.DeliverySeq,
+		Revision:        projected.Revision,
+		RequestID:       projected.RequestID,
 		SessionID:       projected.SessionID,
 		Kind:            application.EventKind(projected.Kind),
 		Payload:         projected.Payload,

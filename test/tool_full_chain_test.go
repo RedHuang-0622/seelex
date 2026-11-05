@@ -271,7 +271,10 @@ func newFullChainHarnessWithLimits(t *testing.T, AccountsPath, projectRoot strin
 	if err := boot.ActivateDefaultPlugin(plugins, frameworkEngine); err != nil {
 		t.Fatal(err)
 	}
-	appEngine := host.NewEnginePort(frameworkEngine, func(sessionID string) host.ReactorEngine {
+	// 与生产入口同形：先保持冷草稿，首次提交时由工厂按早分配 SID 创建引擎。
+	// 预装一个 session 引擎会绕过 materializeDraftSession 的 context-store 挂接，
+	// 让 live 测试在“压缩栈未绑定”的测试专用状态里运行。
+	appEngine := host.NewEnginePort(nil, func(sessionID string) host.ReactorEngine {
 		fresh, createErr := boot.InitEngine(runtimeBridge, hooks, sessionID)
 		if createErr != nil {
 			return nil
@@ -310,6 +313,7 @@ func newFullChainHarnessWithLimits(t *testing.T, AccountsPath, projectRoot strin
 	if err != nil {
 		t.Fatal(err)
 	}
+	components := applicationassembly.ComponentsFor(app)
 	// 回读类工具（read_tool_result / read_compressed_turn / search_history /
 	// compact_context）在生产里由 main.run() 经 boot.RegisterContextReadTools 登记。
 	// 测试装配必须同等登记：否则模型收到「超限输入已外置，请用 read_tool_result
@@ -320,6 +324,12 @@ func newFullChainHarnessWithLimits(t *testing.T, AccountsPath, projectRoot strin
 	// 缺这一句时 scheduler 的 executor 是 nil，prompt 任务**根本创建不出来**
 	// （"提示词任务执行器未装配"），冒烟会把装配缺口误报成链子坏了。
 	runtimeBridge.SetScheduledPromptExecutor(boot.ScheduledPromptExecutor(app))
+	// 与生产组合根同序：执行器之后接状态 observer，再恢复已落盘任务。缺 observer 时
+	// ticker 即使跑了，面板 Snapshot 也停在 pending；这正是 scheduled live 冒烟的首个断点。
+	runtimeBridge.SetSchedulerObserver(components.Runtime.Runtime.Refresh)
+	if _, _, restoreErr := runtimeBridge.RestoreScheduledTasks(); restoreErr != nil {
+		t.Fatalf("定时任务恢复失败: %v", restoreErr)
+	}
 	// 收尾顺序是契约（`t.Cleanup` LIFO ⇒ 后注册的先跑），这里合成一处，不靠注册先后：
 	//
 	//  1. lifecycle.Shutdown()：取消/收口在飞的回合与派发（它也停掉"驱逐"派发）；
@@ -332,7 +342,6 @@ func newFullChainHarnessWithLimits(t *testing.T, AccountsPath, projectRoot strin
 	// repository is closed`），异步写手随后又在 `t.TempDir()` 清理时落文件——Linux CI
 	// 上表现成 `TempDir RemoveAll cleanup: unlinkat …: directory not empty`
 	// （`TestSwitchToIdleThirdBlocksWhileAliasEngineSessionRuns`，`-race` 下稳定复现）。
-	components := applicationassembly.ComponentsFor(app)
 	t.Cleanup(func() {
 		components.Runtime.Lifecycle.Shutdown()
 		if ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second); cancel != nil {

@@ -17,7 +17,6 @@ func SessionP3Invocations(sessionAssembly *SessionAssembly) map[string]InvokeHan
 	components := assembly.ComponentsFor(sessionAssembly.Application)
 	switches := components.Policy.Switch
 	roles := components.Policy.Role
-	query := components.Session.Query
 	if switches == nil && roles == nil {
 		return nil
 	}
@@ -30,14 +29,12 @@ func SessionP3Invocations(sessionAssembly *SessionAssembly) map[string]InvokeHan
 			return nil, err
 		}
 		if params.Op == contracthub.PolicyOpEffectivePermissionTier {
-			if query == nil {
-				return nil, fmt.Errorf("policy: session query owner is unavailable")
+			if switches == nil {
+				return nil, fmt.Errorf("policy: switch owner is unavailable")
 			}
-			snapshot, err := query.SnapshotOf(params.SessionID)
-			if err != nil {
-				return nil, err
-			}
-			return contracthub.PolicyResult{StringValue: snapshot.Runtime.PermissionTier}, nil
+			return contracthub.PolicyResult{
+				StringValue: switches.EffectivePermissionTier(params.SessionID),
+			}, nil
 		}
 		return applyPolicy(ctx, params, switches, roles)
 	}
@@ -64,7 +61,7 @@ func applyPolicy(
 		if switches == nil {
 			return contracthub.PolicyResult{}, fmt.Errorf("policy: switch owner is unavailable")
 		}
-		value, err := switches.SetPermissionTier(params.StringValue)
+		value, err := switches.SetPermissionTierFor(params.SessionID, params.StringValue)
 		return contracthub.PolicyResult{StringValue: value}, err
 	case contracthub.PolicyOpEffort:
 		if switches == nil {
@@ -140,6 +137,8 @@ func applyPolicy(
 type switchOwner interface {
 	SetFullAccess(bool) (bool, error)
 	SetPermissionTier(string) (string, error)
+	SetPermissionTierFor(string, string) (string, error)
+	EffectivePermissionTier(string) string
 	SwitchEffort(string) error
 	SetReasoningEffort(string) error
 	SetLoopLimit(int) error

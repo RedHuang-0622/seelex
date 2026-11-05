@@ -259,7 +259,7 @@ func TestManualSmokeRealAccountJobContract(t *testing.T) {
 	}
 	t.Logf("=== 真实 API 子进程调用系冒烟通过（派发 / 观察 / 终止 / 取回）===")
 
-	if reply := latestVisibleAssistant(viewSnapshot(t, harness.components.Session.Snapshot)); reply != "" {
+	if reply := latestVisibleAssistant(viewSnapshot(t, harness.components.Session.Snapshot).Conversation); reply != "" {
 		t.Logf("模型最终回复：%s", reply)
 	}
 }

@@ -15,6 +15,7 @@
 |---|---|
 | `version.go` | `ProtoVersion`（值不在这里重写：唯一版本事实是同文件末尾常量 + 版本史）：帧头 `v`、`HubUPID.ProtoVersion`、endpoint 文件的 `proto_version` 只用这一个常量（D25） |
 | `identity.go` | `UPID{SessionID,Epoch,PID,StartedAt}`、`HubUPID{InstallID,PID,StartedAt,BootID,ProtoVersion}`、`Lease{SessionID,Epoch,UPID,ExpiresAt}` + 校验（D9/D10） |
+| `sessionid.go` | 根会话/派生执行会话的线上身份判据；`session.list` 隐藏派生行，索引仍保留路由项。 |
 | `host.go` | `host.register` / `host.heartbeat` 的请求与回执唯一线上形状，带 Validate。 |
 | `lease.go` | 宿主租约时长与续租节奏的唯一常量：`LeaseTTL`、`HeartbeatInterval`。 |
 | `p1_reads.go` | P1 分组读面的请求/回执形状：tool record、tool reference、role session。 |
@@ -38,6 +39,8 @@
 - `TestSessionEntryCloneCopiesSubsessionUpdatedAt`：`SessionEntry.Clone` 连指针字段一起深拷贝（锁外返回的副本不许与索引共用时刻）。
 - `TestHostRegisterContractRoundTripAndValidation` / `TestHostHeartbeatContractRoundTripAndValidation`：
   四类 host 形状的 JSON 往返、nil `parent` 不落键与基础校验。
+- `TestDerivedSessionIDVocabulary`：根会话与派生执行会话的线上身份词表；`session.list`
+  隐藏派生项，索引与路由仍保留。
 - `TestUPIDParseKey`：`UPID.Key()` 的严格四段解析；空段、错误 epoch/PID/时间和前后空白全部覆盖。
 - v9 新增 `goal.pause` / `goal.continue`；v10 批量新增
   `tool_record.board`、`reference.tool_result`、`role_session.read`；v11 新增

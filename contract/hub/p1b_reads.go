@@ -57,6 +57,7 @@ const (
 	WorkspaceReadOpRepos   = "repos"
 	WorkspaceReadOpChanges = "changes"
 	WorkspaceReadOpCommit  = "commit"
+	WorkspaceReadOpCatalog = "catalog"
 )
 
 // WorkspaceReadParams is the grouped read-only workspace request. SessionID
@@ -81,7 +82,8 @@ func (p WorkspaceReadParams) Validate() error {
 	switch strings.TrimSpace(p.Op) {
 	case WorkspaceReadOpEnvs, WorkspaceReadOpTree,
 		WorkspaceReadOpFile, WorkspaceReadOpDiff, WorkspaceReadOpGitLog,
-		WorkspaceReadOpRepos, WorkspaceReadOpChanges, WorkspaceReadOpCommit:
+		WorkspaceReadOpRepos, WorkspaceReadOpChanges, WorkspaceReadOpCommit,
+		WorkspaceReadOpCatalog:
 		return nil
 	default:
 		return fmt.Errorf("hub: unknown workspace.read op %q", p.Op)
@@ -99,4 +101,7 @@ type WorkspaceReadResult struct {
 	Repos              *dto.GitReposResult                 `json:"repos,omitempty"`
 	Changes            *dto.WorkspaceChangesResult         `json:"changes,omitempty"`
 	Commit             *dto.GitCommitDetail                `json:"commit,omitempty"`
+	Workspaces         []protocol.WorkspaceInfo            `json:"workspaces,omitempty"`
+	SessionWorkspaces  map[string]string                   `json:"session_workspaces,omitempty"`
+	CurrentWorkspace   *protocol.WorkspaceInfo             `json:"current_workspace,omitempty"`
 }

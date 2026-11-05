@@ -48,6 +48,10 @@ type QueueRecallResult struct {
 type MessageEditParams struct {
 	SessionID string                              `json:"session_id"`
 	Request   protocol.EditUserMessageForkRequest `json:"request"`
+	// PrepareOnly is internal host-routing state. The hub sets it while asking
+	// the parent sessiond to resolve/validate the edit and return a fork plan;
+	// the hub then owns the cross-session child write and child-host handoff.
+	PrepareOnly bool `json:"prepare_only,omitempty"`
 }
 
 func (p MessageEditParams) Validate() error {

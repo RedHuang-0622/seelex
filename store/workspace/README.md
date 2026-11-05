@@ -60,6 +60,8 @@ flowchart LR
 
 - `NewRepo`：内存模式。
 - `NewRepoWithStore`：加载 `<store>/workspace_index.json`。
+- `Refresh`：从盘重新载入共享索引。每个 sessiond 都有进程内副本；其它 sessiond
+  新建绑定后，当前进程必须显式刷新，否则该会话会被错误分到“未关联会话”。
 - Create 校验目录、转 absolute path、按 root 去重并生成唯一 ID。
 - mutation 自动保存 index；持久化使用同目录临时文件、flush 和 rename 原子发布。Create/Delete/UpdateGitRemote 在保存失败时回滚内存状态；Delete 同时清理指向该 workspace 的 bindings。
 - `DetectGitRemote` 只读取 `git remote -v` 的 origin。
@@ -480,6 +482,7 @@ limit 截断，并有真实 git 仓库的集成用例（改动/暂存/删除/重
 - `func NewRepoWithStore(storePath string) (*Repo, error)` — NewRepoWithStore creates a workspace repository that persists to the given
 - `func (r *Repo) Save() error` — Save writes the current workspaces and bindings to workspace_index.json.
 - `func (r *Repo) Load() error` — Load reads workspace_index.json and populates the repo.
+- `func (r *Repo) Refresh() error` — Refresh reloads a shared on-disk index for read-only consumers in another sessiond.
 - `func (r *Repo) Create(name, rootPath, gitRemote string) (Info, error)`
 - `func (r *Repo) Get(id string) (Info, error)`
 - `func (r *Repo) List() []Info`

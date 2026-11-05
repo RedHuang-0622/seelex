@@ -217,6 +217,33 @@ func TestLazySessionInheritsProjectOnlyWhenMaterialized(t *testing.T) {
 	}
 }
 
+func TestExplicitDraftSubmitPersistsBoundWorkspace(t *testing.T) {
+	engine := &fakeEngine{}
+	runtime := &fakeRuntime{}
+	sessions := &scopedSessions{}
+	workspaces := newFakeWorkspace()
+	service := mustNewLegacy(t, contract.Dependencies{
+		Engine: engine, Runtime: runtime, Plugins: &fakePlugins{current: model.PluginInfo{Name: "default"}},
+		Skills: fakeSkills{}, Sessions: sessions, Workspace: workspaces,
+	})
+	defer service.components.lifecycleApplication.Shutdown()
+
+	if err := service.components.sessionDrafts.entry.Begin(); err != nil {
+		t.Fatal(err)
+	}
+	draftID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
+	root := t.TempDir()
+	if err := service.components.workspace.CreateWorkspace("project", root, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.components.submitApplication.SubmitToSession(context.Background(), draftID, "first explicit question"); err != nil {
+		t.Fatalf("SubmitToSession: %v", err)
+	}
+	if got := workspaces.bindings[draftID]; got != "project-1" {
+		t.Fatalf("explicit draft submit binding = %q, want project-1; bindings=%v", got, workspaces.bindings)
+	}
+}
+
 func TestCreateWorkspacesPublishesCatalogWithoutBindingCurrentSession(t *testing.T) {
 	runtime := &fakeRuntime{}
 	workspaces := newFakeWorkspace()

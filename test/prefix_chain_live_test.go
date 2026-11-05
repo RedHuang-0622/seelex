@@ -100,7 +100,7 @@ func TestPrefixChainRetainFloorLiveSmoke(t *testing.T) {
 
 	projectRoot := t.TempDir()
 	AccountsPath := filepath.Join(projectRoot, "accounts.yaml")
-	copyAccountsOpaqueForCompact(t, accountsSource, AccountsPath)
+	copyOpaqueFile(t, accountsSource, AccountsPath)
 	rewriteAccountsContextLimits(t, AccountsPath, compactSmokeContextWindow, compactSmokeMaxTokens)
 
 	harness := newFullChainHarness(t, AccountsPath, projectRoot, 90*time.Second)

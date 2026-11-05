@@ -40,7 +40,8 @@ export const PROCESS_RUNTIME_KEYS = Object.freeze([
   "plugins",
   "accounts",
   "scheduled_tasks",
-  "scheduled_commands"
+  "scheduled_commands",
+  "input_suggestions"
 ]);
 
 // SESSION_TOP_KEYS 是 SessionSnapshot 顶层 JSON 键（不含 protocol_version/

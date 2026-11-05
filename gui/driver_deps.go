@@ -27,8 +27,8 @@ package gui
 //	  · GetSessionTranscript ← —               板上没有按 (from,to) 区间读的办法   未接
 //	  · SessionInputIndex   ← —                          板上没有 session.input_index 未接
 //	  · WaitCatalogRefresh  ← —                          目录收敛是本进程语义     未接
-//	SessionSubmit   ← Turns.StartTurn          turn.on                        已接
-//	Submission      ← Turns.StartTurn          turn.on（视图会话）             已接
+//	SessionSubmit   ← Conversation.Chat        conversation.chat              已接（Application 路由）
+//	Submission      ← Conversation.Chat        conversation.chat（视图会话）   已接（Application 路由）
 //	Turn            ← Turns.StopTurn           turn.off                       部分接（见下）
 //	Interaction     ← Answers.AnswerInteraction interaction.answer             已接
 //	Resume          ← Lifecycle.ResumeSession  session.resume                 已接
@@ -69,12 +69,15 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/boardview"
@@ -157,7 +160,8 @@ type DriverView struct {
 	// 本类型只剩"视图会话的入口（Select）/ 幂等键序号"这两件 GUI 自己的事。
 	view boardview.Cache
 	// seq 是驱动本地幂等键的序号（turn.on / interaction.answer 的 client_msg_id）。
-	seq uint64
+	seq              uint64
+	inputSuggestions []dto.Suggestion
 }
 
 // SessionID 读当前视图会话（驱动本地状态；回调闭包用）。
@@ -178,6 +182,24 @@ func (v *DriverView) Select(sessionID string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.view.Select(sessionID)
+}
+
+func (v *DriverView) setInputSuggestions(suggestions []dto.Suggestion) {
+	if v == nil {
+		return
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.inputSuggestions = append(v.inputSuggestions[:0], suggestions...)
+}
+
+func (v *DriverView) InputSuggestions() []dto.Suggestion {
+	if v == nil {
+		return nil
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([]dto.Suggestion(nil), v.inputSuggestions...)
 }
 
 // DriverDependencies 把七格端口折成 GUI 的 `Dependencies`。
@@ -232,8 +254,10 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		messageEdit = ports.MessageEdit
 	}
 	conversation := port.ConversationSessions(newUnwiredConversation())
+	var conversationOwner port.ConversationSessions
 	if ports.Conversation != nil {
 		conversation = ports.Conversation
+		conversationOwner = ports.Conversation
 	}
 	historySearch := port.HistorySearch(newUnwiredHistorySearch())
 	if ports.HistorySearchActions != nil {
@@ -263,8 +287,14 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 	if ports.ScheduledTaskActions != nil {
 		schedules = &driverScheduledTasks{view: view, actions: ports.ScheduledTaskActions}
 	}
-	sessionSubmit := SessionSubmitter(&driverSessionSubmit{view: view, turns: ports.Turns})
-	if ports.SessionSubmitter != nil {
+	sessionSubmit := SessionSubmitter(&driverSessionSubmit{
+		view: view, turns: ports.Turns, conversation: conversationOwner,
+	})
+	// A raw SessionSubmitter is usually the hub client's turn.on compatibility
+	// surface. When conversation.chat is wired, it must lose: turn.on bypasses
+	// Application draft materialization, workspace binding, queueing, title
+	// persistence and the semantic tool-event stream.
+	if ports.SessionSubmitter != nil && conversationOwner == nil {
 		sessionSubmit = ports.SessionSubmitter
 	}
 	sessionSSH := port.SessionSSH(newUnwiredSessionSSH())
@@ -294,24 +324,30 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 
 	return Dependencies{
 		// —— 已接：板上有方法，形状对得上（适配器只做投影/本地状态）——
-		ViewSnapshot:   &driverViewSnapshot{view: view, accounts: ports.AccountViewActions},
+		ViewSnapshot: &driverViewSnapshot{
+			view: view, accounts: ports.AccountViewActions,
+			catalog: ports.Catalog, lifecycle: ports.Lifecycle,
+			workspace: ports.WorkspaceReadActions,
+		},
 		History:        &driverHistory{view: view},
 		SessionCatalog: &driverSessionCatalog{view: view, catalog: ports.Catalog},
 		SessionSubmit:  sessionSubmit,
-		Submission:     &driverSubmission{view: view, turns: ports.Turns},
-		Turn:           &driverTurn{view: view, turns: ports.Turns, report: opts.Report},
-		Interaction:    &driverInteraction{view: view, answers: ports.Answers},
-		Resume:         &driverResume{view: view, lifecycle: ports.Lifecycle},
-		Meta:           meta,
-		Observations:   observations,
-		Residency:      ports.Residency,
+		Submission: &driverSubmission{
+			view: view, turns: ports.Turns, conversation: conversationOwner,
+		},
+		Turn:         &driverTurn{view: view, turns: ports.Turns, report: opts.Report},
+		Interaction:  &driverInteraction{view: view, answers: ports.Answers},
+		Resume:       &driverResume{view: view, lifecycle: ports.Lifecycle},
+		Meta:         meta,
+		Observations: observations,
+		Residency:    ports.Residency,
 
 		// —— 未接：板上没有这条 RPC（桩见 driver_stubs.go，文案点名缺哪个端口）——
 		Accounts:         accounts,
 		Switches:         switches,
 		Goals:            goals,
 		RoleSettings:     roleSettings,
-		Completion:       newUnwiredCompletion(),
+		Completion:       &driverCompletion{view: view},
 		Prompts:          newUnwiredPrompts(),
 		Perf:             newUnwiredPerf(),
 		MessageEdit:      messageEdit,
@@ -376,8 +412,11 @@ func (d *driverObservations) Unobserve(ctx context.Context) error {
 // ── ViewSnapshot：`session.snapshot` → `protocol.Snapshot` 的有损投影 ──────────
 
 type driverViewSnapshot struct {
-	view     *DriverView
-	accounts port.AccountViewActions
+	view      *DriverView
+	accounts  port.AccountViewActions
+	catalog   port.Catalog
+	lifecycle port.SessionLifecycle
+	workspace port.WorkspaceReadActions
 }
 
 var _ ViewSnapshot = (*driverViewSnapshot)(nil)
@@ -386,6 +425,7 @@ func (a *driverViewSnapshot) Snapshot(ctx context.Context) (protocol.Snapshot, e
 	if a.view == nil || a.view.reads == nil {
 		return protocol.Snapshot{}, errors.New("gui: split 形态下没有 session.snapshot 读面（端口缺失）")
 	}
+	a.ensureViewSession(ctx)
 	snapshot, err := a.view.snapshot(ctx)
 	if err != nil {
 		return protocol.Snapshot{}, err
@@ -401,7 +441,88 @@ func (a *driverViewSnapshot) Snapshot(ctx context.Context) (protocol.Snapshot, e
 			snapshot.Runtime.Accounts = accounts
 		}
 	}
+	// The desktop snapshot is the single rendering baseline. Split reads the
+	// conversation through session.snapshot, while the session tree comes from
+	// session.list; both must be assembled here before the renderer receives its
+	// first snapshot or the sidebar renders an empty tree.
+	snapshot.Sessions = (&driverSessionCatalog{view: a.view, catalog: a.catalog}).ListSessions(ctx)
+	if a.workspace != nil {
+		catalog, err := a.workspace.WorkspaceCatalogFor(ctx, a.view.SessionID())
+		if err != nil {
+			if a.view.report != nil {
+				a.view.report("workspace.read(catalog) 失败（工作区面板按空处理，不代表没有项目）：" + err.Error())
+			}
+		} else {
+			snapshot.Workspaces = catalog.Workspaces
+			snapshot.SessionWorkspaces = catalog.SessionWorkspaces
+			snapshot.CurrentWorkspace = catalog.CurrentWorkspace
+		}
+	}
+	a.view.setInputSuggestions(snapshot.Runtime.InputSuggestions)
 	return snapshot, nil
+}
+
+// driverCompletion applies the shared input policy to the completion catalog
+// carried by the authoritative sessiond snapshot. Filtering is local; the
+// catalog itself stays owned by the sessiond Application.
+type driverCompletion struct {
+	view *DriverView
+}
+
+var _ Completion = (*driverCompletion)(nil)
+
+func (completion *driverCompletion) Suggestions(_ context.Context, value string) ([]dto.Suggestion, error) {
+	if completion == nil || completion.view == nil {
+		return nil, errors.New("gui: completion view is not assembled")
+	}
+	return application.FilterInputSuggestions(value, completion.view.InputSuggestions()), nil
+}
+
+// ensureViewSession selects the most recently active catalog row when the GUI
+// starts without a local selection. The selection itself remains frontend-local;
+// session.list only supplies the candidates.
+func (a *driverViewSnapshot) ensureViewSession(ctx context.Context) {
+	if a.view.SessionID() != "" || a.catalog == nil {
+		return
+	}
+	summaries, err := a.catalog.ListSessions(ctx)
+	if err != nil {
+		if a.view.report != nil {
+			a.view.report("session.list 失败（无法自动选中最近会话）：" + err.Error())
+		}
+		return
+	}
+	if len(summaries) == 0 {
+		return
+	}
+	activityOf := func(summary port.SessionSummary) time.Time {
+		if !summary.LastActiveAt.IsZero() {
+			return summary.LastActiveAt
+		}
+		return summary.UpdatedAt
+	}
+	ordered := append([]port.SessionSummary(nil), summaries...)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return activityOf(ordered[i]).After(activityOf(ordered[j]))
+	})
+	for _, candidate := range ordered {
+		if strings.TrimSpace(candidate.SessionID) == "" {
+			continue
+		}
+		if a.lifecycle != nil {
+			if _, err := a.lifecycle.ResumeSession(ctx, candidate.SessionID); err != nil {
+				if a.view.report != nil {
+					a.view.report(fmt.Sprintf(
+						"session.resume 失败（候选 %s 未唤醒，继续下一个）：%v",
+						candidate.SessionID, err,
+					))
+				}
+				continue
+			}
+		}
+		a.view.Select(candidate.SessionID)
+		return
+	}
 }
 
 // snapshot 读一次板上快照，并把 `LoadMoreHistory` 已拼进来的更早页接在前面。
@@ -442,8 +563,21 @@ func projectDriverSnapshot(snapshot port.Snapshot, view *boardview.Cache) protoc
 	// 窗口 = 更早页 + 最新窗口，**接缝行只留一份**由视图缓存保证（boardview B8：
 	// 协议保证相邻页重叠 ≥1 行，按 Seq 去重，不靠"通常不会重"）。这里不再自己裁：
 	// 投影只读窗口，裁剪规则一份（与 TUI 同一份）。
-	rows := view.Window()
-	historyOffset := len(view.Older())
+	rows := snapshot.Rows
+	historyOffset := 0
+	if view != nil {
+		rows = view.Window()
+		historyOffset = len(view.Older())
+	}
+	projected := protocol.Snapshot{}
+	if len(snapshot.View) > 0 {
+		// Sessiond is the owner of session-local runtime/task/tool/tracing
+		// projections. A malformed optional view must not turn the whole read
+		// into a fake empty session, so keep the row projection as fallback.
+		if err := json.Unmarshal(snapshot.View, &projected); err != nil {
+			projected = protocol.Snapshot{}
+		}
+	}
 	messages := make([]protocol.Message, 0, len(rows))
 	for _, row := range rows {
 		messages = append(messages, protocol.Message{
@@ -454,21 +588,118 @@ func projectDriverSnapshot(snapshot port.Snapshot, view *boardview.Cache) protoc
 			CreatedAt: row.At,
 		})
 	}
+	messages = mergeProjectedConversation(messages, projected.Conversation)
 	window := snapshot.Window
-	return protocol.Snapshot{
-		ProtocolVersion: protocol.ProtocolVersion,
-		Revision:        window.NextBeforeSeq,
-		Session: protocol.SessionState{
-			ID:   snapshot.SessionID,
-			Name: snapshot.Title,
-		},
-		Conversation:       messages,
-		Interaction:        driverInteractionCard(snapshot),
-		HistoryOffset:      historyOffset,
-		HasMoreHistory:     window.HasMore,
-		ConversationWindow: window.WindowSize,
-		TotalMessages:      len(rows),
+	projected.ProtocolVersion = protocol.ProtocolVersion
+	if projected.Revision == 0 {
+		projected.Revision = window.NextBeforeSeq
 	}
+	projected.Session.ID = snapshot.SessionID
+	if snapshot.Title != "" {
+		projected.Session.Name = snapshot.Title
+	}
+	projected.Capabilities.SessionResume = true
+	projected.Conversation = messages
+	if projected.Interaction == nil {
+		projected.Interaction = driverInteractionCard(snapshot)
+	}
+	projected.HistoryOffset = historyOffset
+	projected.HasMoreHistory = window.HasMore
+	projected.ConversationWindow = window.WindowSize
+	if projected.TotalMessages <= 0 {
+		projected.TotalMessages = len(rows)
+	}
+	return projected
+}
+
+// mergeProjectedConversation keeps the sessiond's rich rows (tool payloads,
+// reasoning, images and edit metadata) while preserving older paged rows that
+// only the board cache still has.
+func mergeProjectedConversation(pageRows, richRows []protocol.Message) []protocol.Message {
+	if len(richRows) == 0 {
+		return pageRows
+	}
+	if len(pageRows) == 0 {
+		return richRows
+	}
+	richByID := make(map[string]protocol.Message, len(richRows))
+	richBySeq := make(map[uint64]protocol.Message, len(richRows))
+	for _, row := range richRows {
+		if row.ID != "" {
+			richByID[row.ID] = row
+		}
+		if row.EventSeq > 0 {
+			richBySeq[row.EventSeq] = row
+		}
+	}
+	merged := make([]protocol.Message, 0, len(pageRows)+len(richRows))
+	for _, row := range pageRows {
+		if rich, ok := richByID[row.ID]; ok && row.ID != "" && compatibleProjectedRows(row, rich) {
+			merged = append(merged, withProjectedIdentity(rich, row))
+			continue
+		}
+		baseID := projectedAppendBaseID(row.ID)
+		if rich, ok := richByID[baseID]; ok && baseID != "" && compatibleProjectedRows(row, rich) {
+			merged = append(merged, withProjectedIdentity(rich, row))
+			continue
+		}
+		if rich, ok := richBySeq[row.EventSeq]; ok && row.EventSeq > 0 && compatibleProjectedRole(row.Role, rich.Role) {
+			merged = append(merged, withProjectedIdentity(rich, row))
+			continue
+		}
+		merged = append(merged, row)
+	}
+	return merged
+}
+
+// projectedAppendBaseID removes the durable append suffix used when one
+// logical assistant event yields multiple transcript rows. The sessiond view
+// keeps the unsuffixed logical ID, while the paged store row may be `...-0`.
+// Only callers that also prove role/tool compatibility may cross that identity
+// boundary; the suffix alone is never enough to replace a row.
+func projectedAppendBaseID(id string) string {
+	index := strings.LastIndexByte(id, '-')
+	if index <= 0 || index == len(id)-1 {
+		return id
+	}
+	for _, char := range id[index+1:] {
+		if char < '0' || char > '9' {
+			return id
+		}
+	}
+	return id[:index]
+}
+
+func compatibleProjectedRows(page, rich protocol.Message) bool {
+	if compatibleProjectedRole(page.Role, rich.Role) {
+		return true
+	}
+	// A persisted tool-call row has provider role assistant and empty content;
+	// the sessiond view exposes the same row as role tool with the tool payload.
+	// Treating it as a role mismatch drops the card and leaves its result as raw
+	// text in the conversation.
+	return page.Role == "assistant" && strings.TrimSpace(page.Content) == "" &&
+		rich.Role == "tool" && rich.Tool != nil
+}
+
+func compatibleProjectedRole(pageRole, richRole string) bool {
+	if pageRole == richRole {
+		return true
+	}
+	toolLike := func(role string) bool {
+		return role == "tool" || role == "tool_result"
+	}
+	return toolLike(pageRole) && toolLike(richRole)
+}
+
+func withProjectedIdentity(rich, page protocol.Message) protocol.Message {
+	if page.ID != "" {
+		rich.ID = page.ID
+	}
+	if page.EventSeq > 0 {
+		rich.EventSeq = page.EventSeq
+	}
+	return rich
 }
 
 // driverInteractionCard 把端口投影的待批项折成快照里的那张卡。
@@ -641,8 +872,9 @@ func (a *driverSessionCatalog) WaitCatalogRefresh(context.Context) error {
 // ── 提交：`turn.on` ─────────────────────────────────────────────────────────
 
 type driverSessionSubmit struct {
-	view  *DriverView
-	turns port.Turns
+	view         *DriverView
+	turns        port.Turns
+	conversation port.ConversationSessions
 }
 
 var _ SessionSubmitter = (*driverSessionSubmit)(nil)
@@ -651,15 +883,17 @@ func (a *driverSessionSubmit) SubmitToSession(ctx context.Context, sessionID, te
 	return a.SubmitToSessionWithImages(ctx, sessionID, text, nil)
 }
 
-// SubmitToSessionWithImages 走 `turn.on`；带图时**明说没有通道**。
+// SubmitToSessionWithImages goes through conversation.chat when that owner is
+// wired. conversation.chat reaches Application Submission, which owns draft
+// materialization, title derivation and the in-flight queue. turn.on remains a
+// compatibility fallback for older assemblies, but it is not the GUI owner
+// path: host.deliver rejects a busy host and never reaches the application
+// queue.
 //
 // 为什么不能把图片丢掉照发：用户看到"发了一张图"，模型却没看见——那是最坏的一种
 // 假成功（`turn.on` 的 Attachments 是字符串引用，图片附件要 `media.attach`，那条
 // 方法板上今天没有）。
 func (a *driverSessionSubmit) SubmitToSessionWithImages(ctx context.Context, sessionID, text string, images []dto.ComposerImage) error {
-	if a.turns == nil {
-		return errors.New("gui: split 形态下没有 turn.on 命令面（端口缺失）")
-	}
 	if len(images) > 0 {
 		return &UnwiredError{
 			Grid:   "带图提交（SubmitToSessionWithImages）｜port.SessionSubmitter",
@@ -671,6 +905,32 @@ func (a *driverSessionSubmit) SubmitToSessionWithImages(ctx context.Context, ses
 	}
 	if sessionID == "" {
 		return errors.New("gui: 驱动侧还没有视图会话，不知道该把这句话发给谁")
+	}
+	if a.conversation != nil {
+		receipt, err := a.conversation.Chat(ctx,
+			dto.ConversationSessionRef{Kind: dto.ConversationMain, SessionID: sessionID},
+			dto.ConversationChatRequest{Message: text},
+		)
+		if err != nil {
+			return fmt.Errorf("gui: conversation.chat 提交失败: %w", err)
+		}
+		if !receipt.Accepted {
+			return errors.New("gui: conversation.chat 未被受理")
+		}
+		return nil
+	}
+	if a.turns == nil {
+		return errors.New("gui: split 形态下没有 conversation.chat / turn.on 提交面（端口缺失）")
+	}
+	return a.startTurn(ctx, sessionID, text)
+}
+
+// startTurn 走后端 turn.on 路由。普通对话优先走 conversation.chat（由 Application
+// 统一物化草稿/派生标题/排队）；sigil 命令则必须走这里，让 sessiond 的输入路由器
+// 识别 / # $，而不是把命令正文送进模型。
+func (a *driverSessionSubmit) startTurn(ctx context.Context, sessionID, text string) error {
+	if a.turns == nil {
+		return errors.New("gui: split 形态下没有 turn.on 提交面（端口缺失）")
 	}
 	receipt, err := a.turns.StartTurn(ctx, port.TurnRequest{
 		SessionID:   sessionID,
@@ -687,8 +947,9 @@ func (a *driverSessionSubmit) SubmitToSessionWithImages(ctx context.Context, ses
 }
 
 type driverSubmission struct {
-	view  *DriverView
-	turns port.Turns
+	view         *DriverView
+	turns        port.Turns
+	conversation port.ConversationSessions
 }
 
 var _ Submitter = (*driverSubmission)(nil)
@@ -699,7 +960,7 @@ func (a *driverSubmission) Submit(ctx context.Context, text string) error {
 	if sessionID == "" {
 		return errors.New("gui: 驱动侧还没有视图会话（先 Select 一个会话再发）")
 	}
-	submit := &driverSessionSubmit{view: a.view, turns: a.turns}
+	submit := &driverSessionSubmit{view: a.view, turns: a.turns, conversation: a.conversation}
 	return submit.SubmitToSession(ctx, sessionID, text)
 }
 

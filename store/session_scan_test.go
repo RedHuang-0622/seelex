@@ -11,6 +11,7 @@ import (
 	"time"
 
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
+	storeworkspace "github.com/RedHuang-0622/seelex/store/workspace"
 )
 
 // 本文件是 wi-p3-reindex 的**盘面读法**判据：
@@ -110,6 +111,48 @@ func TestSessionScannerReadsIdentityAndLastSeqFromContent(t *testing.T) {
 		}
 	}
 	t.Logf("扫描结果: %+v", scan.Sessions)
+}
+
+func TestSessionScannerFallsBackToLegacyDefaultProjectEventLog(t *testing.T) {
+	stores, root := newScanTestRoot(t)
+	workspaces, err := storeworkspace.NewRepoWithStore(filepath.Dir(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := workspaces.Create("ws", t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sessionID = "sess-project-bound"
+	rows := []Event{{
+		Seq: 1, Kind: EventKindUserInput, Role: "user",
+		Content: "hello", CreatedAt: time.Now().UTC(),
+	}}
+	if err := NewCommitWriter(stores.Router).WriteMessages(context.Background(), workspace.ID, sessionID, rows); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stores.Router.SetSessionTitleWorkspace(workspace.ID, sessionID, "bound"); err != nil {
+		t.Fatal(err)
+	}
+	workspaces.BindSession(sessionID, workspace.ID)
+	for _, seq := range []uint64{1, 2, 3, 4, 5} {
+		if err := stores.Router.AppendFrameworkEventWorkspace(context.Background(), "", sessionID,
+			EventLogEntry{Seq: seq, Payload: json.RawMessage(`{"kind":"turn.started"}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	scan, err := NewSessionScanner(root).ScanSessions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := scanByID(t, scan)[sessionID]
+	if !ok {
+		t.Fatalf("bound session missing from scan: %+v", scan)
+	}
+	if got.LastSeq != 5 {
+		t.Fatalf("last_seq = %d, want legacy default-project max 5", got.LastSeq)
+	}
 }
 
 // TestSessionScannerIsolatesCorruptDirectory —— 判据 4 的盘面半边：

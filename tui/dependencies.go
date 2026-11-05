@@ -73,6 +73,8 @@ type EventReader interface {
 	Subscribe(buffer int) event.Subscription
 	// SubscribeSession 订阅指定会话；空 sessionID = 跟随当前视图会话。
 	SubscribeSession(sessionID string, buffer int) (event.Subscription, error)
+	// AckEvents 回执已应用的投递水位，让板释放重放窗口。
+	AckEvents(sessionID string, deliverySeq uint64)
 }
 
 // TurnStopper 中止正在进行的回合——`port.TurnControl` 的**窄投影**（只 `turn.off` 一格）。

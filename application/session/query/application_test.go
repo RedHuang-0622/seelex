@@ -21,10 +21,10 @@ func (workspace queryWorkspace) Create(string, string, string) (model.WorkspaceI
 func (workspace queryWorkspace) Get(string) (model.WorkspaceInfo, error) {
 	return model.WorkspaceInfo{}, nil
 }
-func (workspace queryWorkspace) List() []model.WorkspaceInfo { return nil }
-func (workspace queryWorkspace) Delete(string) error         { return nil }
-func (workspace queryWorkspace) BindSession(string, string)  {}
-func (workspace queryWorkspace) UnbindSession(string)        {}
+func (workspace queryWorkspace) List() []model.WorkspaceInfo      { return nil }
+func (workspace queryWorkspace) Delete(string) error              { return nil }
+func (workspace queryWorkspace) BindSession(string, string) error { return nil }
+func (workspace queryWorkspace) UnbindSession(string) error       { return nil }
 func (workspace queryWorkspace) SessionWorkspace(sessionID string) (model.WorkspaceInfo, bool) {
 	return workspace.binding, workspace.ok
 }

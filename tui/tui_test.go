@@ -33,6 +33,7 @@ func (app *fakeApp) Subscribe(buffer int) event.Subscription             { retur
 func (app *fakeApp) SubscribeSession(sessionID string, buffer int) (event.Subscription, error) {
 	return app.hub.SubscribeSession(sessionID, buffer), nil
 }
+func (*fakeApp) AckEvents(string, uint64) {}
 func (app *fakeApp) Submit(_ context.Context, input string) error {
 	app.submitted = input
 	return app.submitErr

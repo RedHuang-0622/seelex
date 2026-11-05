@@ -51,3 +51,8 @@ test("设置面板确实是「多段」的高内容（角色设置 + 外观 + �
   // 最下面那一段也要在（正是小窗口里会被切掉的那一头）。
   assert.match(modal[0], /id="tool-record-enabled-setting"/, "末段（工具记录）要在");
 });
+
+test("工具记录开关按 Bridge 的布尔回执更新，而不是误读 enabled 字段", async () => {
+  const app = await read("app.js");
+  assert.match(app, /typeof applied === "object" \? Boolean\(applied\?\.enabled\) : Boolean\(applied\)/);
+});

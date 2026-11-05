@@ -3,8 +3,10 @@ package assembly
 import (
 	"context"
 
+	task_context "github.com/RedHuang-0622/seelex/application/execution/taskcontext"
 	applicationinput "github.com/RedHuang-0622/seelex/application/input"
 	applicationcommand "github.com/RedHuang-0622/seelex/application/input/command"
+	inputdispatch "github.com/RedHuang-0622/seelex/application/input/dispatch"
 	applicationobservability "github.com/RedHuang-0622/seelex/application/observability"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
@@ -86,5 +88,28 @@ func (service *Service) registerBuiltinCommands() error {
 	if err := application.Register(); err != nil {
 		return err
 	}
-	return application.RegisterMutations()
+	if err := application.RegisterMutations(); err != nil {
+		return err
+	}
+	service.commandDispatch = inputdispatch.New(inputdispatch.Deps{
+		Skill: service.Deps.Skills.Get, Command: service.commands.Get,
+		ActivateSkill: service.activateSkillAndSubmit, EndSkill: service.endSkill,
+		SkillHint: func(name string) string {
+			return service.components.completionApplication.SigilMigrationHint(applicationinput.SigilSkill, name)
+		},
+		Notice: service.components.view.AddNotice, OpenInteraction: service.openInteraction,
+		PublishExit: func() {
+			service.Events.Publish(EventExitRequested, viewSnapshot(service.components.frontendSnapshot).Revision, "", nil)
+		},
+		Tool: inputdispatch.ToolDeps{
+			SessionIDFromContext: task_context.SessionIDFromContext, CurrentSessionID: service.currentViewSessionID,
+			BindSession: task_context.WithSessionID, VisibleTools: service.Deps.Runtime.VisibleTools,
+			Executor: service.Deps.Runtime,
+			Persist: func(sessionID string) error {
+				location := service.components.sessions.LocateSession(sessionID)
+				return service.components.sessions.PersistCurrentSession(location, sessionID)
+			},
+		},
+	})
+	return nil
 }

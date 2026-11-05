@@ -24,13 +24,15 @@
 `Cache` 是不加锁的纯状态对象。持有者（TUI 的 `DriverClient`、GUI 的
 `DriverView`）负责锁与调用时机。`ApplySnapshot` 只替换最新页并裁剪更早段；
 `MergePage` 按 `Seq` 合并翻页并去重接缝；`TrackTurn` 只从宿主事件更新
-`running/turnID`。
+`running/turnID`。`EventOfPush` 同时解开 `application.event` 信封，并把
+`revision/request_id` 交给各前端；GUI/TUI 不再各写一份拆包逻辑。
 
 ## 数据流与生命周期
 
-`port.Reads.Snapshot` → `ApplySnapshot` → 前端投影快照；
+`port.Reads.Snapshot` → `ApplySnapshot` → 首次恢复/明确缺口后的重同步；
 `port.Reads.History` → `MergePage` → 更早窗口；
-`port.Push` 的宿主事件 → `TrackTurn` → 回合运行态。切换会话时清空旧窗口。
+`port.Push` 的宿主事件 → `EventOfPush` → 前端增量 reducer；`TrackTurn` 只维护
+回合运行态。切换会话时清空旧窗口。
 
 ## 依赖方向
 
@@ -50,7 +52,7 @@
 ## Review 指南
 
 - 接缝去重是否仍在 `MergePage` 一处；
-- 快照刷新是否错误清掉已翻历史；
+- 快照是否只用于首次恢复、重连或缺口语义，流式正文/工具过程是否仍走事件；
 - 回合运行态是否只由 `turn.*` 事件写入；
 - 新依赖是否越过 `contract/*` 与 `driver/port`。
 

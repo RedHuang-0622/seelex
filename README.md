@@ -86,6 +86,186 @@ Plan 是可选能力。普通请求可以直接进入主 ReAct 流程；只有�
 
 ## 架构
 
+### 跨进程 split：RPC、事件所有权与状态机（当前实现）
+
+`-topology=split` 不是把 hub 和 sessiond 折回前端进程内的单体：
+
+- **hub** 是单例协调进程，持有会话注册表、路由、观察者集合、持久时间线入口和 LRU 决策；
+- **sessiond** 是一会话一执行进程，拥有 agent loop、工具、子代理、teamwork 和模型流；
+- **frontend** 只保存视图游标与界面状态，通过长连接提交命令、消费事件，不直接连接 sessiond；
+- **session event log** 是跨重启的持久事实源；hub 必须先 `host.append` 成功，再给观察者分派 `delivery_seq`。
+
+#### 跨进程用例图
+
+```mermaid
+flowchart LR
+    subgraph Actors["参与者"]
+        User["用户 / 自动化驱动"]
+    end
+
+    subgraph Frontends["frontend × N（事件消费者）"]
+        F1["frontend A<br/>observer + cursor"]
+        F2["frontend B<br/>observer + cursor"]
+    end
+
+    subgraph Coordination["hub（协调与事实源）"]
+        Router["会话注册表 / host 路由"]
+        Timeline["持久时间线 / 索引"]
+        Fanout["observer 广播 / replay"]
+        LRU["LRU 决策与生命周期"]
+    end
+
+    subgraph Execution["sessiond（执行与事件生产者）"]
+        Agent["Application + agent loop"]
+        Tools["Tool / subagent / teamwork"]
+        Inflight["in-flight / host heartbeat"]
+    end
+
+    subgraph External["外部能力"]
+        LLM["LLM provider<br/>TCP/HTTP 流"]
+        Store[("会话事件日志<br/>workspace binding / epoch")]
+    end
+
+    User -->|"发起会话、切换、审批、查看工作台"| F1
+    User -->|"第二端同时观察和操作"| F2
+    F1 -->|"session.* / turn.on / workspace.write / interaction.answer"| Router
+    F2 -->|"同一组 RPC；按显式 session_id 路由"| Router
+    Router -->|"host.deliver / host.interrupt / host.resolve / host.drain"| Agent
+    Agent --> Tools
+    Agent <-->|"流式 token、tool_call、usage"| LLM
+    Agent -->|"host.append（事件 + epoch）"| Timeline
+    Inflight -->|"host.register / heartbeat / drained"| Router
+    Timeline --> Store
+    Timeline -->|"写成功后才广播"| Fanout
+    Fanout -->|"event + delivery_seq"| F1
+    Fanout -->|"同一序列，不挑发起方"| F2
+    LRU -->|"只对 detached、transport 已死的会话 drain"| Router
+```
+
+**所有权边界**：sessiond 产生事实，hub 持久化、排序和广播，frontend 解释并投影。
+sessiond 不直接向 frontend 发消息；同一会话的所有 observer 都收到同一组有序事件。
+
+普通 sessiond 的写权只覆盖自己承载的会话。teamwork master 纠偏、补充工作或唤醒
+teammate 时，也不跨进程直写 worker 存储，而是以“用户输入”身份经 hub 路由到目标
+Work Item sessiond；目标 owner 校验角色、Work Item 和当前会话后再执行并回 ACK。
+这条例外只存在于协作命令面，不会放宽 `host.append` / lease 的会话写作用域。
+
+#### 一次命令、ACK、LLM 流与广播
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant FA as frontend A
+    participant FB as frontend B
+    participant H as hub
+    participant D as sessiond
+    participant L as LLM provider
+    participant S as session store
+
+    FA->>H: observer.register(session filter + cursor)
+    FB->>H: observer.register(same session + cursor)
+    FA->>H: turn.on(session_id, input, client_msg_id)
+    H->>D: host.deliver(turn.on, epoch)
+    D-->>H: accepted ACK（只表示受理）
+    H-->>FA: RPC ACK（不伪造 turn.completed）
+
+    D->>L: streaming request
+    D-->>H: host.append(turn.started)
+    H->>S: append event
+    S-->>H: stored_seq
+    H-->>FA: event(delivery_seq=1)
+    H-->>FB: event(delivery_seq=1)
+
+    L-->>D: token delta / tool_call
+    D-->>H: item.delta + application.event(tool.started/completed)
+    H->>S: append before fanout
+    H-->>FA: same ordered events
+    H-->>FB: same ordered events
+
+    D-->>H: turn.completed | turn.interrupted | turn.failed
+    H->>S: append terminal event
+    H-->>FA: terminal event
+    H-->>FB: terminal event
+    FA->>H: observer.ack(cursor)
+    FB->>H: observer.ack(cursor)
+```
+
+`accepted`、`stored_seq`、`delivery_seq` 和 `observer.ack` 是四种不同事实：
+命令被受理、事件已落盘、广播序号、消费方已确认。重连只补游标之后的事件；缺口
+无法由 replay 覆盖时才读取 `session.snapshot` 做 resync。
+
+#### 事件与领域模型归属
+
+| 事实 / 事件 | 唯一 owner | hub 的行为 | frontend 的行为 |
+|---|---|---|---|
+| `session.list` / 注册表 | hub | 从索引和活宿主投影；LRU 不删除列表行 | 读目录、选择会话 |
+| `session.create/resume/evict/pin` | hub 路由，sessiond 执行必要时载荷 | 校验 epoch、分配路由、唤醒或 drain | 提交显式命令并处理回执 |
+| `turn.started` / `item.delta` / `turn.completed` · `interrupted` · `failed` | sessiond | 先持久化，再按 per-session `seq` 广播 | patch 正文、运行态并在 gap 时 resync |
+| `application.event {message/tool/subagent/team/todo}` | sessiond Application | 保留 envelope 原样并扇出，不复制业务判词 | 按 `revision/request_id` 投影对应领域 |
+| `approval.opened/closed/voided/reattached` | sessiond 上报审批事实，hub 落盘 | 维护 `awaiting_approval` busy 事实和孤儿账 | 展示、裁决、重连回放 |
+| `job.started/finished` | sessiond 的作业管理器 | 维护 `background_jobs` busy 事实 | 展示作业与终态回执 |
+| `workspace.write(bind)` | sessiond 的 workspace use case | 路由到目标 sessiond，记录审计 | 成功后重新投影当前工作区 |
+| `host.register/heartbeat/append/drained` | sessiond → hub | 租约、epoch、路由、drain 证据 | 不直接消费宿主帧 |
+
+#### 会话可见状态、驻留状态与 LRU
+
+“会话列表不变”与“sessiond 是否驻留”是两套状态。LRU 只改变执行驻留，
+不删除会话行；只有显式删除（或归档等用户动作）才改变列表语义。
+
+```mermaid
+stateDiagram-v2
+    [*] --> VisibleDetached: session.create
+    VisibleDetached --> AttachedResident: observer.attach
+    AttachedResident --> VisibleDetached: observer.detach
+    VisibleDetached --> BusyResident: turn / approval / job / subagent / pin
+    BusyResident --> RecentDetached: 全部 busy 理由清除
+    RecentDetached --> VisibleDetached: 继续空闲
+    VisibleDetached --> Evicted: 仅容量超限且 transport 已死
+    Evicted --> BusyResident: 命令到达并唤醒（epoch + 1）
+    VisibleDetached --> Archived: 用户归档
+    RecentDetached --> Archived: 用户归档
+    Archived --> [*]: 用户显式删除
+
+    note right of BusyResident
+      硬豁免：turn_active
+      background_jobs
+      awaiting_approval
+      subsession_alive
+      user_pinned
+    end note
+
+    note right of Evicted
+      event log 与 workspace binding 保留
+      PID 改变，epoch 增长，历史不丢
+    end note
+```
+
+**完成边界**：满编时一个运行会话完成，终态事件先把该会话的
+`LastActiveAt` 刷新为最新，再异步触发容量 sweep。因此完成会话尾插到 LRU 最新端，
+被淘汰的是原有最久未活动的 detached 会话；`running/busy/attached` 会话都不占
+空闲容量名额，也不会被淘汰。空闲时长本身不触发淘汰。
+
+#### sessiond 承载阶段与回合状态
+
+```mermaid
+stateDiagram-v2
+    [*] --> Registering
+    Registering --> Idle: host.register + lease
+    Idle --> Busy: turn_active / jobs / approval / subsession
+    Busy --> Idle: 终态且 busy 理由清零
+    Idle --> Draining: host.drain / board.shutdown
+    Busy --> Draining: 收尾时等在飞工作
+    Draining --> Drained: 尾事件落盘 + drained(acked_seq)
+    Drained --> [*]: 进程退出
+    Idle --> [*]: 崩溃后租约到期
+    Busy --> [*]: 崩溃后 ended as interrupted
+```
+
+回合时间线只有 `turn.started` 开启，`turn.completed | interrupted | failed` 三种
+终态之一关闭；`item.delta` 只追加正文，`application.event` 里的
+`tool.started/completed` 与 `approval.*` 不冒充回合终态。前端按收到的
+`delivery_seq` 排序，按持久 `seq` 与 `revision` 去重、处理缺口和终局对账。
+
 ### 分层架构
 
 ```mermaid

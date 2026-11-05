@@ -14,6 +14,8 @@ target 解析、child 原子编排、rollback 和消息可编辑性。
 - current/running/queue/revision/window/compression 准入；
 - target user event 与完整段落 fork cut；
 - child fork → resume → submit → rollback 顺序；
+- split 形态的 prepare 相位：只做 resolve/validate 并返回 `fork_request`，由 hub 在
+  自身全权写作用域创建 child，再唤醒 child 宿主并提交编辑文本；
 - 可见用户消息 EventSeq 与单条禁用原因。
 
 ## 非职责
@@ -28,7 +30,8 @@ target 解析、child 原子编排、rollback 和消息可编辑性。
 - `application.go`：顶层输入校验、operation waiter 与 process 委托。
 - `validator.go`：父会话准入。
 - `resolver.go`：目标事件与 fork cut。
-- `process.go`：child 原子编排。
+- `process.go`：child 原子编排；`Prepare` 是与 `Run` 共用 resolve/validate 的只准备
+  相位，不写 child、不切换、不提交。
 - `rollback.go`：child 清理与 parent 恢复错误合成。
 - `annotation.go`：消息可编辑性投影。
 
@@ -58,6 +61,7 @@ fork 的集成用例。
 
 - `func NewEditApplication(deps EditApplicationDeps) *EditApplication` — NewEditApplication constructs the edit/fork application.
 - `func (application *EditApplication) EditUserMessageAndFork( ctx context.Context, parentID string, request model.EditUserMessageForkRequest, ) (model.EditUserMessageForkResult, error)` — EditUserMessageAndFork atomically forks a child and submits edited text.
+- `func (application *EditApplication) PrepareUserMessageFork(ctx context.Context, parentID string, request model.EditUserMessageForkRequest) (model.EditUserMessageForkResult, error)` — PrepareUserMessageFork resolves and validates once and returns the board-owned fork plan.
 
 ### owner_behavior_external_test.go
 
@@ -90,6 +94,7 @@ fork 的集成用例。
 
 - `func NewProcess(deps ProcessDeps) *ProcessApplication` — NewProcess constructs the edit/fork process.
 - `func (application *ProcessApplication) Run(ctx context.Context, parentID string, request protocol.EditUserMessageForkRequest) (protocol.EditUserMessageForkResult, error)` — Run resolves, validates, forks, resumes, submits and rolls back on failure.
+- `func (application *ProcessApplication) Prepare(parentID string, request protocol.EditUserMessageForkRequest) (protocol.EditUserMessageForkResult, error)` — Prepare returns the resolved fork plan without writing a child or switching sessions.
 
 ### registry.go
 

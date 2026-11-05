@@ -112,7 +112,7 @@ flowchart TB
 | `dist/review-request.js` | **agent 驱动打开待审阅文件（J-2）的前端纯逻辑**：解析快照顶层键 `review_request`（契约 `contract/dto/review_request.go` / `docs/gui/schemas/session-snapshot.schema.json`——会话作用域的可重放请求，不是一次性事件），判定"新的一次召唤 / 同一份快照的补放 / 用户正在编辑"（`decideReviewApply`，返回 apply/reason/key），并把清单映射成抽屉条目（`reviewRequestEntries`：只带 path(+note)，内容仍走既有 `Bridge.WorkspaceFileContent`，**没有绕过任何边界的第二条读面**）。`MAX_REVIEW_FILES_PER_REQUEST`（=10）只作 chip 条的宽度预算基准，不做前端二次硬门（超限由后端显式拒绝）。`app.js` 的 `applyReviewRequest` 是它的消费方（在快照渲染路径上幂等补放；取舍见 §7.2——不切子页、不抢当前文件、编辑中整轮不抢）。 |
 | `dist/mermaid-diagram.js` | markdown 里 ```mermaid 围栏的图表渲染（与 `markdown.js` 的围栏容器约定对齐：`.mermaid-diagram[data-mermaid-diagram]` + `.mermaid-canvas[data-mermaid-canvas]` + `pre.mermaid-source > code.language-mermaid`）：`hydrateMermaid(root)` 把容器渲染成图——库体经既有懒加载通道 `vendor-loader.js: ensureVendorScript` 注入本地 `vendor/mermaid/mermaid.min.js`（UMD 单文件、离线、无 CDN、无动态 chunk），`securityLevel: "strict"`，产出的 SVG **再经 DOMPurify 的 SVG 白名单**（`USE_PROFILES: {svg, svgFilters}`）放行后才写进画布。**任何失败都不抛错**：库缺席 / 超时 / 渲染抛错 / 净化器缺席 / 空源码，一律保留源码代码块并标 `data-mermaid-state="failed"`（不白屏）；已处理的容器不重复渲染。 |
 | `dist/git-log-view.js` | 提交记录视图（「资源管理器」子页「提交记录」面板）：**三层**——提交列表（数据源 `Bridge.WorkspaceGitLog(limit)`：后端权威只读元数据，按 `--topo-order` 的提交行 + 每个提交的 `parents` 父 hash，不含 diff/文件内容；`tree-fork.layoutCommitGraph` 按 parents 算泳道，逐行 SVG 画直线/合并曲线 + 提交点；短 hash 点击复制完整 hash）→ 提交详情（`Bridge.WorkspaceGitCommitDetail(hash, limit)`：状态字母/中文标签/路径/重命名原路径/±行数，删除的行不可下钻）→ 文件内容（`Bridge.WorkspaceGitCommitFileContent(hash, path, limit)`：该文件在那个提交时的内容，字节来自 git 对象库，只读）。返回键逐层退回、迟到结果按代次丢弃、根刷新不离开已打开的提交；正文渲染复用 `file-preview.renderReadOnlyContent`；全部文本 escape。 |
-| `dist/terminal-panel.js` | **下栏终端面板**（VS Code 式）：纯函数（`clampTerminalHeight`/`normalizeTerminalState`/`terminalTabItems`/`nextActiveTerminal`/`decodeBase64Bytes`/`encodeBase64Bytes`/`terminalEventOf`）与 DOM 控制器 `createTerminalPanel` 同文件。终端的**权威状态在后端**（`Bridge.TerminalOpen/Write/Resize/Close/List`），前端只持有布局（`seelex.terminal.v1`：是否展开/收起/高度）与 xterm 实例：多开标签（同名 shell 编号、退出划线、行尾 ✕）、顶边拖拽调高（键盘 ↑↓ 微调）、收起只留头带；输出走独立事件名 `seelex:terminal`（不进 `seelex:event` 的 seq 水位，`TerminalOpen` 返回前到达的输出按 id 暂存后补投）；尺寸唯一来自 xterm `fit()` 的 cols/rows（`onResize` → `TerminalResize`）。终端不属于会话：切换会话/历史分页都不触碰它。xterm 的配色只在创建时从 token 取一次，换肤后由 `refreshTheme()` 把最新 token 套回全部已开终端（`app.js` 把它接到 `theme.js` 的 `onApplied` 回流口，契约见 `dist/themes/README.md` 的「换肤回流」段）。控制器级契约测试见 `terminal-panel-controller.test.mjs`（假 DOM + 假 xterm + 假 Bridge，不开窗不起进程）。 |
+| `dist/terminal-panel.js` | **右栏终端停靠子页**（VS Code 式）：纯函数（`clampTerminalHeight`/`normalizeTerminalState`/`terminalTabItems`/`nextActiveTerminal`/`decodeBase64Bytes`/`encodeBase64Bytes`/`terminalEventOf`）与 DOM 控制器 `createTerminalPanel` 同文件。终端的**权威状态在后端**（`Bridge.TerminalOpen/Write/Resize/Close/List`），前端只持有活动标签/收起态与 xterm 实例；dock owner 决定终端页签可见性。多开标签（同名 shell 编号、退出划线、行尾 ✕）、`` Ctrl+` `` 切到右栏终端页、`` Ctrl+Shift+` `` 新建；输出走独立事件名 `seelex:terminal`（不进 `seelex:event` 的 seq 水位，`TerminalOpen` 返回前到达的输出按 id 暂存后补投）；尺寸唯一来自 xterm `fit()` 的 cols/rows（`onResize` → `TerminalResize`）。终端不属于会话：切换会话/历史分页都不触碰它。xterm 的配色只在创建时从 token 取一次，换肤后由 `refreshTheme()` 把最新 token 套回全部已开终端。控制器级契约测试见 `terminal-panel-controller.test.mjs`，右栏归属见 `terminal-right-dock.test.mjs`。 |
 | `dist/scheduled-tasks-view.js` | 定时/周期任务面板渲染（数据源 `runtime.scheduled_tasks` / `runtime.scheduled_commands` 权威投影）。 |
 | `dist/read-sources.js` | **deprecated**（不再被 `app.js` 引用，右栏已由「工作树」接管；文件预览已落地）：从会话工具事件中收集成功完成的 `read_file` 路径。文件与测试保留供会话证据复用。 |
 | `dist/markdown.js` | 安全 Markdown、think block 和 URL 过滤。代码围栏与文件预览共用导出的 `highlightCodeHTML`：按语言调用本地 highlight.js，未知语言走自动识别，库缺席或高亮异常时回退为已转义纯文本；块底由 `styles.css` 统一为灰色、`--r-md` 圆角，token 色同时覆盖 `.message-body` 与 `.file-preview-content`。 |
@@ -166,14 +166,13 @@ flowchart TB
   `preview panes` 两列），工作树 + 提交记录独占子页；点竖轨还原。它与「隐藏
   工作树/提交记录」（详情独占）是两个方向，互斥（收起时复位隐蔽态），因此不会
   出现两侧都隐蔽的空子页。打开文件会解除收起态（点文件树必须能看见详情）。
-- 中栏底部是**下栏终端**（VS Code 式，2026-09-17）：`.terminal-panel` 三态 =
-  隐藏（`.hidden`）/ 收起（`.is-collapsed`，只留 30px 头带）/ 展开；展开高度由
-  `--terminal-h` 控制（顶边分隔条拖拽或 ↑↓ 微调，localStorage `seelex.terminal.v1`
-  记忆，上限 72vh 保证对话区不被顶掉）。头部左侧是收起/展开，中间是**多开标签条**
-  （同名 shell 自动编号、退出态划线、行尾 ✕ 关单个），右侧是 新建 / 关闭当前 /
-  隐藏。快捷键与 VS Code 对齐：`` Ctrl+` `` 切换（已展开则收起）、`` Ctrl+Shift+` ``
-  新建；顶栏 `#terminal-button` 是同一入口。终端会话与输出全部来自后端
-  （见 [`../README.md`](../README.md) 的「下栏终端」），前端只持有布局与 xterm 实例。
+- **终端是右栏停靠子页**（VS Code 式，2026-11-05 从主栏底部迁入）：与状态/工作台/
+  资源管理器共用右栏页签，激活时占满右栏内容区，不再挤压会话可视空间。头部左侧
+  是收起/展开，中间是**多开标签条**（同名 shell 自动编号、退出态划线、行尾 ✕
+  关单个），右侧是 新建 / 关闭当前 / 返回右侧栏。快捷键与 VS Code 对齐：
+  `` Ctrl+` `` 切到终端页或返回，`` Ctrl+Shift+` `` 新建；顶栏 `#terminal-button`
+  是同一入口。终端会话与输出全部来自后端
+  （见 [`../README.md`](../README.md) 的「右栏终端」），前端只持有布局与 xterm 实例。
 - 右栏「状态」子页自上而下：`状态`（键值两列表格 `status-table`）→ `账户`
   （条目化账户栏，见下）。账户栏从
   左侧栏底部搬到这里：状态区显示的就是当前账户的 provider/model，账户列表贴在
@@ -543,11 +542,14 @@ composer 的输入前缀是一份**跨前后端契约**，前端只消费不发�
 
 | 前缀 | 作用 | 候选来源 |
 |---|---|---|
-| `/` | 可执行入口：命令 + Skill（工具不在列表里——工具由模型调用） | `Bridge.Suggestions` |
+| `/` | 补全列表列命令 + Skill；当前会话可见工具可按 `/tool <JSON>` 直接执行 | `Bridge.Suggestions` / Application InputRouter |
 | `#` | 切换 Plugin（含 `off`） | 同上 |
 | `$` | 召回 Skill（激活） | 同上 |
 | `@` | 文件指代（**尚未落地**：候选源与提交载荷的改造是后续条目 J-1b 的落点） | — |
 
+- 内联候选由 `#inline-suggestions` 的 `.composer-suggestion-overlay` 边界绝对定位在
+  composer 上方；候选数量只改变浮层自身高度，不参与表单排版，也不触发
+  `--composer-h` / 对话可视区重算。回归见 `composer-suggestion-overlay.test.mjs`。
 - 表在前端只落一处：`app.js` 的 `SIGIL_COMMAND/SIGIL_PLUGIN/SIGIL_SKILL/SIGIL_TEAM`
   与 `SIGILS`、`SIGIL_PATTERN`（内联建议"该不该弹"的判定）。命令面板触发器按钮
   （`index.html` 的 `data-trigger`）与内联建议共用同一组字符。

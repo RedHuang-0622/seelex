@@ -120,6 +120,8 @@ type Event struct {
 	SessionID   string
 	Seq         uint64
 	DeliverySeq uint64
+	Revision    uint64
+	RequestID   string
 }
 
 // EventOfPush 把一条 `event` 推送投影成统一事件。
@@ -128,13 +130,25 @@ func EventOfPush(push port.Push) (Event, bool) {
 	if !ok {
 		return Event{}, false
 	}
-	return Event{
+	event := Event{
 		Kind:        view.Kind,
 		Payload:     view.Payload,
 		SessionID:   push.SessionID,
 		Seq:         push.Seq,
 		DeliverySeq: push.Seq,
-	}, true
+	}
+	if event.Kind != contracthub.HostEventApplication {
+		return event, true
+	}
+	var envelope contracthub.ApplicationEventPayload
+	if err := json.Unmarshal(view.Payload, &envelope); err != nil || envelope.Kind == "" {
+		return Event{}, false
+	}
+	event.Kind = envelope.Kind
+	event.Payload = envelope.Payload
+	event.Revision = envelope.Revision
+	event.RequestID = envelope.RequestID
+	return event, true
 }
 
 // IsGapPush 报告推送是否要求前端整份重同步。

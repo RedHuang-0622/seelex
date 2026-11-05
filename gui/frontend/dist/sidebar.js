@@ -54,3 +54,17 @@ export function titleSuffix(number) {
   if (!Number.isFinite(n) || n <= 1) return "";
   return ` (${n})`;
 }
+
+// sessionTitleFromMessages derives a display-only title while the durable title
+// is still being committed. Only a real user row participates; injected system
+// context never becomes a title.
+export function sessionTitleFromMessages(messages = []) {
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (message?.role !== "user") continue;
+    const content = String(message?.content || "").trim();
+    if (!content) continue;
+    const line = content.split(/\r?\n/, 1)[0].trim();
+    if (line) return line.slice(0, 120);
+  }
+  return "";
+}

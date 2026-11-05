@@ -56,6 +56,21 @@ func TestEventOfPushIsTheSingleProtocolProjection(t *testing.T) {
 	}
 }
 
+func TestEventOfPushUnwrapsApplicationEvent(t *testing.T) {
+	push := port.Push{
+		Method: port.PushEvent, SessionID: "sess-1", Seq: 10,
+		Params: []byte(`{"payload":{"kind":"application.event","payload":{"kind":"tool.started","revision":4,"request_id":"turn-1","payload":{"id":"tool-1","role":"tool"}}}}`),
+	}
+	event, ok := boardview.EventOfPush(push)
+	if !ok {
+		t.Fatal("application.event 没有被投影")
+	}
+	if event.Kind != "tool.started" || event.Revision != 4 || event.RequestID != "turn-1" ||
+		string(event.Payload) != `{"id":"tool-1","role":"tool"}` {
+		t.Fatalf("application.event 投影 = %+v payload=%s", event, event.Payload)
+	}
+}
+
 func seqs(rows []port.Row) []uint64 {
 	out := make([]uint64, 0, len(rows))
 	for _, r := range rows {

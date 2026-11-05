@@ -44,6 +44,7 @@ func (app *queueFakeApp) Subscribe(buffer int) event.Subscription {
 func (app *queueFakeApp) SubscribeSession(sessionID string, buffer int) (event.Subscription, error) {
 	return app.hub.SubscribeSession(sessionID, buffer), nil
 }
+func (*queueFakeApp) AckEvents(string, uint64)             {}
 func (*queueFakeApp) Submit(context.Context, string) error { return nil }
 func (app *queueFakeApp) CancelChat(_ context.Context, id string) (bool, error) {
 	app.cancelled = id

@@ -108,11 +108,27 @@ func (application *SwitchApplication) SetPermissionTier(tier string) (string, er
 	if application == nil {
 		return "", errors.New("permission tier: nil service")
 	}
+	if application.deps.CurrentViewSessionID == nil {
+		return "", errors.New("permission tier: current view session is unavailable")
+	}
+	return application.SetPermissionTierFor(application.deps.CurrentViewSessionID(), tier)
+}
+
+// SetPermissionTierFor persists and applies one permission tier to an explicit
+// session. Split hosts use this form because their application view has not
+// necessarily activated the routed session yet.
+func (application *SwitchApplication) SetPermissionTierFor(sessionID, tier string) (string, error) {
+	if application == nil {
+		return "", errors.New("permission tier: nil service")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return "", errors.New("permission tier: session_id is required")
+	}
 	normalized, err := dto.NormalizePermissionTier(tier)
 	if err != nil {
 		return "", err
 	}
-	sessionID := application.deps.CurrentViewSessionID()
 	if err := application.deps.PersistTier(sessionID, normalized); err != nil {
 		return "", err
 	}
@@ -128,6 +144,15 @@ func (application *SwitchApplication) SetPermissionTier(tier string) (string, er
 	}
 	application.deps.PublishTier(sessionID, effective)
 	return effective, nil
+}
+
+// EffectivePermissionTier returns the effective session tier, including the
+// process-default fallback when the session has no explicit choice.
+func (application *SwitchApplication) EffectivePermissionTier(sessionID string) string {
+	if application == nil || application.deps.EffectiveTier == nil {
+		return ""
+	}
+	return application.deps.EffectiveTier(strings.TrimSpace(sessionID))
 }
 
 // SwitchEffort applies a selected or cycled effort level.

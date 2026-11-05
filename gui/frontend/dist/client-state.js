@@ -14,6 +14,10 @@ export function createGUIClient(options) {
   let refreshPromise = null;
   let refreshQueued = false;
   let refreshScroll = "auto";
+  // sessiond 在回合收尾前不会把用户行和正在增长的助手行写进持久窗口。
+  // turn.started / item.delta 已经到达时，这份乐观回合必须跨行业务快照刷新，
+  // 否则一次 workspace.changed / snapshot.changed 就会把问题与正文从 DOM 顶掉。
+  let liveTurn = null;
   // 事件应用串行化：缺口补取与快照重拉都是异步的，两条事件并发落地会把
   // lastEventSeq 与 snapshot 交叉写坏。
   let eventChain = Promise.resolve();
@@ -79,10 +83,27 @@ export function createGUIClient(options) {
   }
 
   function acceptSnapshot(value, scrollMode = "bottom") {
-    const candidate = validateSnapshot(value);
-    if (snapshot && Number(candidate.revision) < Number(snapshot.revision || 0)) return false;
+    let candidate = validateSnapshot(value);
     const previousSessionID = snapshot?.session?.id;
+    // revision 是**会话局部**版本，跨会话不可比较。新会话常从 0/1 重新计数，
+    // 用旧会话的高 revision 拦下它会让 GUI 永远停在旧视图：hub 已切到新宿主，
+    // 前端却拿旧 session_id 发送/渲染。仅同一会话内才判陈旧。
+    if (snapshot && candidate.session?.id === previousSessionID &&
+      Number(candidate.revision) < Number(snapshot.revision || 0)) return false;
     rememberProcessContext(candidate);
+    if (liveTurn && candidate.session?.id && candidate.session.id !== liveTurn.sessionID) {
+      liveTurn = null;
+    }
+    if (liveTurn) {
+      const candidateHasLiveUser = Boolean(liveTurn.input) &&
+        (candidate.conversation || []).some(message =>
+          message?.role === "user" && String(message.content || "") === liveTurn.input);
+      if (!candidate.chat?.running && (liveTurn.ended || candidateHasLiveUser)) {
+        liveTurn = null;
+      } else {
+        candidate = overlayLiveTurn(candidate, liveTurn);
+      }
+    }
     // 会话事实按会话身份认：草稿会话没有任务面/已读文件，快照里若还带着（宿主
     // 镜像滞后），这里就地把它们去掉——压缩记录挂在 task 上，不去掉就会在全新
     // 会话的右栏「上下文压缩」里显示成当前会话的事实（见 stripDraftSessionFacts）。
@@ -128,6 +149,7 @@ export function createGUIClient(options) {
 
   async function applyEventFlow(event) {
     reportDiag({ events: diag.events + 1 });
+    rememberLiveTurnEvent(event);
     const result = applyEvent(snapshot, event, lastEventSeq, snapshotRevisionFloor);
     if (result.error) {
       options.onError(result.error);
@@ -182,6 +204,54 @@ export function createGUIClient(options) {
     catch { return null; }
   }
 
+  function rememberLiveTurnEvent(event) {
+    const payload = decodePayloadText(event?.payload);
+    const sessionID = String(event?.session_id || snapshot?.session?.id || "");
+    if (event?.kind === "turn.started" && payload?.turn_id) {
+      const turnID = String(payload.turn_id);
+      liveTurn = {
+        sessionID,
+        turnID,
+        input: typeof payload.input === "string" ? payload.input : "",
+        ended: false,
+        rows: payload.input
+          ? [{ id: `turn:${turnID}:user`, role: "user", content: payload.input }]
+          : []
+      };
+      return;
+    }
+    if (!liveTurn || (payload?.turn_id && String(payload.turn_id) !== liveTurn.turnID)) return;
+    const turnID = liveTurn.turnID;
+    if (event.kind === "item.delta" && typeof payload?.delta === "string" && payload.delta !== "") {
+      const id = `turn:${turnID}:assistant`;
+      const index = liveTurn.rows.findIndex(row => row.id === id);
+      if (index < 0) {
+        liveTurn.rows.push({ id, role: "assistant", content: payload.delta });
+      } else {
+        liveTurn.rows[index] = {
+          ...liveTurn.rows[index],
+          content: String(liveTurn.rows[index].content || "") + payload.delta
+        };
+      }
+      return;
+    }
+    if (event.request_id === turnID &&
+      ["message.added", "tool.started", "tool.completed"].includes(event.kind) &&
+      payload?.id) {
+      const index = liveTurn.rows.findIndex(row => row.id === payload.id);
+      if (index < 0) liveTurn.rows.push({ ...payload });
+      else liveTurn.rows[index] = { ...liveTurn.rows[index], ...payload };
+      return;
+    }
+    if (event.kind === "chat.changed" && payload && payload.running === false) {
+      liveTurn.ended = true;
+      return;
+    }
+    if (["turn.completed", "turn.interrupted", "turn.failed"].includes(event.kind)) {
+      liveTurn.ended = true;
+    }
+  }
+
   // replayGap 补取 lastEventSeq 之后缺的事件。返回 false 表示宿主补不齐（窗口
   // 已淘汰、宿主不支持补取或补取途中又不一致），调用方退回权威快照重拉。
   async function replayGap() {
@@ -204,6 +274,21 @@ export function createGUIClient(options) {
   function reportApplied() { options.onApplied?.(lastEventSeq); }
 
   return { refresh, handleEvent, acceptSnapshot, acceptBaseline, current: () => snapshot, appliedSeq: () => lastEventSeq };
+}
+
+function overlayLiveTurn(candidate, liveTurn) {
+  const liveIDs = new Set(liveTurn.rows.map(row => row.id).filter(Boolean));
+  const conversation = (candidate.conversation || [])
+    .filter(message => !liveIDs.has(message?.id));
+  const last = conversation.at(-1);
+  const durableUserAlreadyPresent = liveTurn.input &&
+    last?.role === "user" &&
+    String(last.content || "") === liveTurn.input;
+  for (const row of liveTurn.rows) {
+    if (durableUserAlreadyPresent && row.role === "user" && row.content === liveTurn.input) continue;
+    conversation.push({ ...row });
+  }
+  return { ...candidate, conversation };
 }
 
 function requestedScrollMode(options) {

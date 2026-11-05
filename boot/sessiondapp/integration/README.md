@@ -13,6 +13,8 @@
 ## 文件结构与核心实现
 
 - `sessiond_task_test.go`：真板、真 sessiond 子进程与真 store 的任务委派。
+- `system_smoke_process_test.go`：真 sessiond 子进程下的跨进程事件顺序、TTFT、
+  空闲挂起续聊与图片预上传冒烟。
 - `subsession_identity_test.go`：子会话身份与 parent 块线上往返。
 - `subsession_parent_register_test.go`：父会话归属和进度落点。
 - `subsession_progress_test.go`：进度帧与断传输后的可观测失败。
@@ -36,7 +38,14 @@
 
 ```text
 go test ./boot/sessiondapp/integration -count=1 -timeout=120s
+SEELEX_PROCESS_TEST=1 go test ./boot/sessiondapp/integration \
+  -run TestSplitSystemProcessSmokeOrderingTTFTAndMediaPreparse -count=1 -v
 ```
+
+系统冒烟使用本地确定性 provider；`media.attach` 必须在发送前返回图片 ref 和尺寸，
+首轮的 `turn.started/item.delta/tool.started/tool.completed/turn.completed` 顺序与
+跨轮 `seq` 必须连续，并对首包和工具返回设置时限。空闲挂起只释放驻留内容，不得让
+sessiond 进程退出；下一轮必须自动恢复并继续原时间线。
 
 ## 文件与函数索引
 

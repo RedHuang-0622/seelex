@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/RedHuang-0622/seelex/application"
+	applicationassembly "github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/boot/monoapp"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/gui"
 	"os"
@@ -33,7 +35,7 @@ func TestManualSmokeRealAccountBashFullChain(t *testing.T) {
 	defer subscription.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := harness.components.Conversation.Submission.Submit(ctx, "Call the bash tool exactly once with command pwd && ls -la. After it completes, report the working directory in one short sentence. Do not call any other tool."); err != nil {
+	if err := harness.components.Conversation.Submission.Submit(ctx, "Call the bash tool exactly once with command `pwd; ls`. After it completes, report the working directory in one short sentence. Do not call any other tool."); err != nil {
 		t.Fatal(err)
 	}
 
@@ -78,7 +80,10 @@ func TestManualSmokeRealAccountGUIBridgeBashFullChain(t *testing.T) {
 	AccountsPath := filepath.Join(projectRoot, "accounts.yaml")
 	copyOpaqueFile(t, accountsSource, AccountsPath)
 	harness := newFullChainHarness(t, AccountsPath, projectRoot, 30*time.Second)
-	bridge, err := gui.NewBridge(harness.app, gui.Options{Title: "Seelex live smoke"})
+	bridge, err := gui.NewBridge(
+		monoapp.GUIDependencies(applicationassembly.ComponentsFor(harness.app), harness.runtime),
+		gui.Options{Title: "Seelex live smoke"},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +102,7 @@ func TestManualSmokeRealAccountGUIBridgeBashFullChain(t *testing.T) {
 	})
 	defer bridge.Stop()
 
-	if err := bridge.Submit("Call the bash tool exactly once with command pwd && ls -la. After it completes, report the working directory in one short sentence. Do not call any other tool."); err != nil {
+	if err := bridge.Submit("Call the bash tool exactly once with command `pwd; ls`. After it completes, report the working directory in one short sentence. Do not call any other tool."); err != nil {
 		t.Fatal(err)
 	}
 
@@ -124,7 +129,7 @@ func TestManualSmokeRealAccountGUIBridgeBashFullChain(t *testing.T) {
 	if err := harness.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("GUI Bridge live chat did not become idle: %v\n%s", err, allGoroutineStacks())
 	}
-	if snapshot := bridge.Snapshot(); snapshot.Chat.Error != "" || snapshot.Chat.Running {
+	if snapshot := liveBridgeSnapshot(t, bridge); snapshot.Chat.Error != "" || snapshot.Chat.Running {
 		t.Fatalf("GUI Bridge live final chat state = %+v", snapshot.Chat)
 	}
 }

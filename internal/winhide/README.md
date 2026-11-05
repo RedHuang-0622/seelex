@@ -2,7 +2,7 @@
 
 ## 生态位
 
-`internal/winhide` 为 GUI 应用在加载项目（git）、执行 bash 工具或沙箱命令时隐藏 Windows 子进程控制台窗口（`CREATE_NO_WINDOW`），避免弹出黑色终端窗口；非 Windows 平台为空操作。主要调用方：`workspace`、`backend/tool/worktree`、`backend/tool/registry`、`backend/limit/gate`、`backend/engine/schedule`。
+`internal/winhide` 为 GUI 应用启动后台节点、加载项目（git）、执行 bash 工具或沙箱命令时隐藏 Windows 子进程控制台窗口（`CREATE_NO_WINDOW`），避免弹出黑色终端窗口；非 Windows 平台为空操作。主要调用方：`boot/supervisorapp`（hub）、`boot/hubapp`（sessiond）、`boot/sessiondapp`（subsession）、`workspace`、`backend/tool/worktree`、`backend/tool/registry`、`backend/limit/gate`、`backend/engine/schedule`。
 
 ## 职责与非职责
 
@@ -18,6 +18,9 @@ flowchart LR
     T["backend/tool/registry（bash）"] --> H
     SEC["backend/limit/gate（沙箱命令）"] --> H
     SCH["backend/engine/schedule（白名单命令）"] --> H
+    SUP["boot/supervisorapp（hub）"] --> H
+    HUB["boot/hubapp（sessiond）"] --> H
+    SUB["boot/sessiondapp（subsession）"] --> H
     H --> WIN["Windows：CREATE_NO_WINDOW"]
     H --> OTHER["非 Windows：空操作（编译期隔离）"]
     WIN --> CMD["exec.Cmd.SysProcAttr"]
@@ -41,6 +44,7 @@ flowchart LR
 
 ```text
 gofmt -l internal/winhide
+go test ./internal/winhide -count=1
 go build ./...
 CGO_ENABLED=0 GOOS=windows go build ./internal/winhide
 CGO_ENABLED=0 GOOS=linux go build ./internal/winhide
@@ -59,3 +63,9 @@ CGO_ENABLED=0 GOOS=darwin go build ./internal/winhide
 ### winhide_windows.go
 
 - `func Apply(cmd *exec.Cmd)` — Apply 隐藏子进程控制台窗口（Windows）；其它平台无副作用。
+
+### winhide_windows_test.go
+
+- `func TestApplySetsHiddenConsoleFlags(t *testing.T)` — Apply 必须同时设置 `HideWindow` 与 `CREATE_NO_WINDOW`。
+- `func TestApplyPreservesExistingCreationFlags(t *testing.T)` — Apply 只补隐藏位，不覆盖调用方已有的 creation flags。
+- `func TestApplyNilIsNoop(t *testing.T)` — nil command 是空操作。

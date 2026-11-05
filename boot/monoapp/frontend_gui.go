@@ -12,7 +12,6 @@ import (
 
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/application/assembly"
-	"github.com/RedHuang-0622/seelex/application/assembly/componentgraph"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/driver/port"
@@ -24,54 +23,6 @@ import (
 )
 
 func guiAvailable() bool { return gui.Available() }
-
-// guiDependencies 是桌面宿主的装配表：一行一个端口，右值是拥有该用例的组件指针。
-//
-// 绑定语句本身就是编译期结构断言（左端字段类型是 gui 自己的 consumer 接口、右端是
-// 具体 owner 指针），所以这里不写适配器，也不再需要 `_ gui.X = (*owner)(nil)` 一行。
-// 每一行右值都是拥有该用例的 owner，前端因此不需要兼容门面或适配器。
-func guiDependencies(components componentgraph.Components, runtime *assemble.Runtime) gui.Dependencies {
-	return gui.Dependencies{
-		Accounts:         monoAccounts{owner: components.Admin.Account},
-		Switches:         monoPolicySwitches{owner: components.Policy.Switch},
-		Goals:            components.Admin.Goal,
-		RoleSettings:     monoRoleSettings{owner: components.Policy.Role},
-		Completion:       monoCompletion{owner: components.Conversation.Completion},
-		History:          monoHistory{owner: components.Conversation.History},
-		ViewSnapshot:     monoViewSnapshot{owner: components.Session.Snapshot},
-		Observations:     monoObservations{owner: components.Session.View}, // W2：GUI 事件管道走帧通道
-		SessionCatalog:   monoSessionCatalog{owner: components.Session.Query},
-		Draft:            monoDraftStarter{owner: components.Session.DraftEntry},
-		Resume:           monoSessionResumer{owner: components.Session.Resume},
-		Fork:             monoSessionForker{owner: components.Session.Fork},
-		Delete:           monoSessionDeleter{owner: components.Session.Delete},
-		Archive:          monoSessionArchiver{owner: components.Session.Archive},
-		Meta:             monoSessionMetaWriter{owner: components.Session.Meta},
-		SessionSubmit:    components.Session.Submit,
-		Submission:       components.Conversation.Submission,
-		Turn:             monoTurnControl{owner: components.Runtime.Lifecycle},
-		Interaction:      components.Session.Interaction,
-		Prompts:          monoPrompts{owner: components.Conversation.PromptStack},
-		Perf:             monoPerfReader{owner: components.Admin.Perf},
-		MessageEdit:      components.Conversation.EditFork,
-		Queue:            monoQueue{owner: components.Conversation.Queue},
-		Conversation:     components.Conversation.Unified,
-		HistorySearch:    components.Conversation.HistorySearch,
-		References:       components.Conversation.Reference,
-		WorkspaceCatalog: monoWorkspaceCatalog{owner: components.Workspace.Projects},
-		WorkspaceActions: monoWorkspaceActions{owner: components.Workspace.Switch},
-		// Composer：图片附件的 owner 在引擎侧（会话媒体分区 + 随图队列），
-		// 应用层不认识它，所以这一格由组合根直接从 Runtime 取——不是"绕过端口"，
-		// 端口形状仍由 gui 声明，这行赋值就是它的编译期断言。
-		Composer:     runtime.ComposerMedia(),
-		Schedules:    monoScheduledTasks{owner: components.Runtime.Scheduler},
-		WorkItems:    monoWorkItems{owner: components.Execution.WorkItem},
-		Subagents:    monoSubagentInspector{owner: components.Execution.Subagent},
-		RoleSessions: monoRoleSessionReader{owner: components.Policy.RoleSessions},
-		ToolRecords:  monoToolRecords{owner: components.Execution.ToolRecords},
-		SessionSSH:   components.Session.SSH,
-	}
-}
 
 // startGUI 拥有 GUI 形态的构造与关闭顺序：headless 冒烟控制面（只在
 // SEELEX_HEADLESS_PORT 设置时启动）随 GUI 一起起、一起停，窗口生命周期
@@ -86,7 +37,7 @@ func startGUI(service *application.Service, runtime *assemble.Runtime, startupWa
 		return err
 	}
 	defer stopHeadless()
-	deps := guiDependencies(components, runtime)
+	deps := GUIDependencies(components, runtime)
 	// 驱动面的收工口（P2）：GUI 只接这一格。接上了，"托盘退出"才是一次真级联
 	// （板把在册宿主收干净 → 本进程再退）；接不上（没有板子 / mono 形态）就是 nil，
 	// 退出退回"只断连接"——这是本阶段的回滚口径。

@@ -2,6 +2,7 @@ package sessiondapp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,10 +12,12 @@ import (
 	"sync"
 	"time"
 
+	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
 )
 
 // sessiond 的角色与档位常量。取值与实施规格 §1 D2/D3 一致，不接受其它拼写。
@@ -85,6 +88,10 @@ type SessiondApp struct {
 
 	assembly *SessionAssembly
 	host     *SessiondHost
+
+	eventMu   sync.Mutex
+	eventStop func()
+	eventDone chan struct{}
 
 	shutdownOnce sync.Once
 	shutdownErr  error
@@ -248,9 +255,15 @@ func (a *SessiondApp) Serve() error {
 		Turn:       turn,
 		FirstEvent: firstEvent,
 		Inflight:   FileInflightStore{DataRoot: dataRoot},
-		StartedAt:  a.opts.StartedAt,
-		Out:        a.opts.Out,
-		ErrOut:     a.opts.ErrOut,
+		ResolveApproval: func(decisionID, optionID string) error {
+			if assembly.Approval == nil {
+				return errors.New("approval broker is unavailable")
+			}
+			return assembly.Approval.Resolve(decisionID, limitapproval.ApprovalDecision{OptionID: optionID})
+		},
+		StartedAt: a.opts.StartedAt,
+		Out:       a.opts.Out,
+		ErrOut:    a.opts.ErrOut,
 		// 单元方法注册表（W4）：板 → 宿主的读面落在这里——**执行体在 sessiond**，
 		// 用的是本进程刚打开的那一份 store（`assembly.Store`），不新开数据根。
 		// 板侧因此不再持有读面的 store 句柄（见 boot/hub.go 的 Reads 注释）。
@@ -291,7 +304,13 @@ func (a *SessiondApp) Serve() error {
 			a.wireSubsessionProgress(host, assembly)
 			// 审批事实的上报口：与作业同一时机接线（注册后 = 管道已就绪），
 			// 但它走的是 broker 的**叠加**观察面，不占 GUI 记账的槽位。
-			return a.wireApprovalReporter(host, assembly)
+			if err := a.wireApprovalReporter(host, assembly); err != nil {
+				return err
+			}
+			// 工具/子代理/团队等应用层事件必须跨进程送到板；raw turn.started /
+			// item.delta 只承载文本时间线，不能替代这些语义事件。
+			a.wireApplicationEvents(host, assembly)
+			return nil
 		},
 	})
 	if err != nil {
@@ -565,6 +584,7 @@ func (a *SessiondApp) wireSubsessionProgress(host subsessionProgressSender, asse
 func (a *SessiondApp) Shutdown() error {
 	a.shutdownOnce.Do(func() {
 		var failures []error
+		a.stopApplicationEvents()
 		if a.host != nil {
 			failures = append(failures, a.host.Shutdown("宿主进程退出"))
 			a.host = nil
@@ -576,6 +596,90 @@ func (a *SessiondApp) Shutdown() error {
 		a.shutdownErr = errors.Join(failures...)
 	})
 	return a.shutdownErr
+}
+
+// wireApplicationEvents forwards the session's semantic application events over
+// the same host.append path as turn facts. Raw item.delta remains the durable
+// text stream; this channel carries tool/subagent/team/runtime transitions that
+// the GUI reducer already knows how to apply.
+func (a *SessiondApp) wireApplicationEvents(host *SessiondHost, assembly *SessionAssembly) {
+	if host == nil || assembly == nil || assembly.Events == nil {
+		return
+	}
+	sessionID := a.opts.SessionID
+	subscription := assembly.Events.SubscribeFiltered(func(event kernelevent.Event) bool {
+		return event.SessionID == sessionID && forwardApplicationEventKind(event.Kind)
+	}, 1024)
+	done := make(chan struct{})
+	a.eventMu.Lock()
+	a.eventStop = subscription.Close
+	a.eventDone = done
+	a.eventMu.Unlock()
+	go func() {
+		defer close(done)
+		for event := range subscription.Events {
+			payload, err := encodeApplicationEvent(event)
+			if err != nil {
+				fmt.Fprintf(a.opts.ErrOut, "[sessiond] application event encode failed kind=%s: %v\n", event.Kind, err)
+				continue
+			}
+			if err := host.emit(contracthub.HostEventApplication, payload); err != nil {
+				fmt.Fprintf(a.opts.ErrOut, "[sessiond] application event forward failed kind=%s: %v\n", event.Kind, err)
+			}
+		}
+	}()
+}
+
+// encodeApplicationEvent keeps the application payload as raw JSON when the
+// host event is marshalled again. A plain []byte here would be encoded as a
+// base64 JSON string and the GUI reducer would receive an opaque blob instead
+// of tool/subagent/team events.
+func encodeApplicationEvent(event kernelevent.Event) (json.RawMessage, error) {
+	return json.Marshal(contracthub.ApplicationEventPayload{
+		Kind:      string(event.Kind),
+		Revision:  event.Revision,
+		RequestID: event.RequestID,
+		Payload:   json.RawMessage(event.Payload),
+	})
+}
+
+func (a *SessiondApp) stopApplicationEvents() {
+	a.eventMu.Lock()
+	stop, done := a.eventStop, a.eventDone
+	a.eventStop, a.eventDone = nil, nil
+	a.eventMu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	if done != nil {
+		<-done
+	}
+}
+
+func forwardApplicationEventKind(kind kernelevent.EventKind) bool {
+	switch kind {
+	case kernelevent.EventSnapshotChanged,
+		kernelevent.EventMessageAdded,
+		kernelevent.EventMessageDelta,
+		kernelevent.EventChatChanged,
+		kernelevent.EventToolStarted,
+		kernelevent.EventToolCompleted,
+		kernelevent.EventSubagentChanged,
+		kernelevent.EventSubagentToolStarted,
+		kernelevent.EventSubagentToolCompleted,
+		kernelevent.EventRuntimeChanged,
+		kernelevent.EventWorkTableChanged,
+		kernelevent.EventTaskChanged,
+		kernelevent.EventInteractionOpened,
+		kernelevent.EventInteractionClosed,
+		kernelevent.EventTeamChanged,
+		kernelevent.EventTeammateToolStarted,
+		kernelevent.EventTeammateToolCompleted,
+		kernelevent.EventCompactionProgress:
+		return true
+	default:
+		return false
+	}
 }
 
 // Health 返回本进程自检读数。

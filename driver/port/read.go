@@ -2,6 +2,7 @@ package port
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -64,6 +65,10 @@ type Snapshot struct {
 	Window      Window
 	Interaction *Interaction
 	GeneratedAt time.Time
+	// View is the sessiond-owned frontend projection carried opaquely through
+	// the hub. Driver projection may use it, but must not infer hub catalog
+	// membership from it.
+	View json.RawMessage
 }
 
 // HistoryPage 是向前翻的一页。

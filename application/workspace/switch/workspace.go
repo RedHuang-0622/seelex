@@ -369,7 +369,9 @@ func (usecase *UseCase) bindInfo(info model.WorkspaceInfo) error {
 		}
 		usecase.deps.Engine.SetSystemPrompt(usecase.prompt())
 	}
-	usecase.deps.Store.BindSession(currentSessionID, info.ID)
+	if err := usecase.deps.Store.BindSession(currentSessionID, info.ID); err != nil {
+		return fmt.Errorf("bind workspace %s to session %s: %w", info.ID, currentSessionID, err)
+	}
 	// framework DurableHistory 按会话 workspace 显式键落盘（R3 键漂移收敛）。
 	usecase.deps.Runtime.SetSessionWorkspace(currentSessionID, info.ID)
 	// 另起的独立会话同样要绑定它自己的 context store（与 /new 物化、resume
@@ -414,7 +416,9 @@ func (usecase *UseCase) UnbindWorkspace() error {
 	usecase.deps.Runtime.UnbindProjectRoot()
 	state := usecase.deps.View.State()
 	if !state.Draft && state.SessionID != "" {
-		usecase.deps.Store.UnbindSession(state.SessionID)
+		if err := usecase.deps.Store.UnbindSession(state.SessionID); err != nil {
+			return fmt.Errorf("unbind workspace from session %s: %w", state.SessionID, err)
+		}
 		// 该会话的项目根随绑定一起失效：留着会让归档后的会话仍解析到旧项目。
 		usecase.deps.Runtime.UnbindProjectRootFor(state.SessionID)
 	}
@@ -445,6 +449,13 @@ func (usecase *UseCase) Projection() Projection {
 	if usecase.deps.Store == nil {
 		return Projection{}
 	}
+	// workspace_index.json is shared by every sessiond. Re-read before building
+	// the cross-session membership projection; otherwise a binding created by a
+	// different sessiond remains invisible here and the GUI groups a valid
+	// session under "unassociated" until the process restarts.
+	if refresher, ok := usecase.deps.Store.(interface{ Refresh() error }); ok {
+		_ = refresher.Refresh()
+	}
 	all := usecase.deps.Store.List()
 	projection := Projection{Workspaces: make([]model.WorkspaceInfo, len(all))}
 	copy(projection.Workspaces, all)
@@ -454,6 +465,20 @@ func (usecase *UseCase) Projection() Projection {
 		projection.Bindings[sessionID] = workspaceID
 	}
 	return projection
+}
+
+// CurrentWorkspaceID returns the workspace bound to the current view. Drafts
+// keep that binding in view state until first materialization, so it is not
+// present in Projection.Bindings yet.
+func (usecase *UseCase) CurrentWorkspaceID() string {
+	if usecase == nil || usecase.deps.View == nil {
+		return ""
+	}
+	unlock := usecase.deps.View.LockTransition()
+	if unlock != nil {
+		defer unlock()
+	}
+	return usecase.deps.View.State().CurrentWorkspaceID
 }
 
 // Tree 列出当前工作区某目录的子条目（root 只来自宿主视图）。

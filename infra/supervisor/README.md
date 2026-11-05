@@ -7,8 +7,8 @@
 | 层 | 位置 | 允许做 | 不允许做 |
 |---|---|---|---|
 | 编排面 | `infra/supervisor/**`（本包） | 开机扫描、建现场、顺序、超时、回退、幂等、留痕 | 连板子、起进程、认识线上方法名 |
-| 传输面 | `boot/supervisor_transport.go` | 连板子、起宿主、按 pid 造句柄、把动作翻译成线上形状 | 决定"什么时候做"、逐个会话循环 |
-| 驱动侧 | `boot/supervisor_ports.go` | 转发 `Ready` / `Send` / `Presence` | 任何 `if` / `for`（判据：AST 零控制流） |
+| 传输面 | `boot/supervisorapp/supervisor_transport.go` | 连板子、起宿主、按 pid 造句柄、把动作翻译成线上形状 | 决定"什么时候做"、逐个会话循环 |
+| 驱动侧 | `boot/supervisorapp/supervisor_ports.go` | 转发 `Ready` / `Send` / `Presence` | 任何 `if` / `for`（判据：AST 零控制流） |
 
 **级联不向驱动侧分写**：驱动侧写不出"先 A 后 B、A 失败就退"。
 反向判据是 `test/supervisor_driver_side_test.go`（零控制流 + 动作词表必须被传输面穷尽覆盖 + 线上方法名只在一处翻译）。

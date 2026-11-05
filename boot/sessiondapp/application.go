@@ -2,6 +2,7 @@ package sessiondapp
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -37,6 +38,11 @@ func InitSessionManager(router *store.Router, eng *host.EnginePort) *host.Sessio
 	return manager
 }
 
+type InitialSessionOptions struct {
+	SessionID string
+	Draft     bool
+}
+
 func InitApplication(
 	eng *host.EnginePort, runtime *assemble.Runtime, plugins *plugin.Manager,
 	sessions *host.SessionManager, skills *skill.Registry,
@@ -49,6 +55,7 @@ func InitApplication(
 	// 计数开关都落在它下面的 runtime-limits.json，所以它是**显式输入**而不是
 	// 包级变量的隐含读取。
 	storePath string,
+	initialSession ...InitialSessionOptions,
 ) (*application.Service, error) {
 	// 项目侧的连接配置 / 多环境 SSH 表读面注入给 Runtime：执行面的决策段按会话
 	// 固定环境名解析本地/SSH 执行面；环境名由适配器注入，不来自模型工具参数。
@@ -88,6 +95,11 @@ func InitApplication(
 		}
 		return ids
 	})
+	ports := ServicePorts(host.RuntimePort{Runtime: runtime})
+	if len(initialSession) > 0 {
+		ports.InitialSessionID = initialSession[0].SessionID
+		ports.InitialDraft = initialSession[0].Draft
+	}
 	service, err := assembly.New(application.Dependencies{
 		Engine: eng, Runtime: host.RuntimePort{Runtime: runtime},
 		Plugins: host.PluginPort{Manager: plugins}, Skills: host.SkillPort{Registry: skills},
@@ -115,7 +127,7 @@ func InitApplication(
 		// 写进提示词（模型写命令前唯一的方言事实；2026-10-15 审计 D4）。解析结果进程内
 		// 缓存，因此前缀逐轮稳定。
 		EnvironmentSection: toolreg.ResolveShellFact().PromptSection(),
-	}, ServicePorts(host.RuntimePort{Runtime: runtime}))
+	}, ports)
 	if err != nil {
 		return nil, err
 	}
@@ -163,12 +175,12 @@ func InitApplication(
 // 把 Router 的私有面导出去（等于给所有人开一把内部锁），或让领域包反向 import 根 store
 // ——而 `store/stores.go` 已经 import 各领域包，成环。两条都比「组合根留一处」更坏，
 // 所以本次按最小修：组合根持有 store 类型，执行体只认窄接口。
-func SessionReadInvocations(stores *store.Stores, storePath string) map[string]InvokeHandler {
+func SessionReadInvocations(stores *store.Stores, storePath string, snapshotters ...FrontendSnapshotProvider) map[string]InvokeHandler {
 	if stores == nil || stores.Router == nil {
 		return nil
 	}
 	reads := store.NewSessionReads(stores.Router, sessionProjectLookup(filepath.Dir(storePath)))
-	return sessionReadInvocations(storeSessionPageReader{reads: reads})
+	return sessionReadInvocations(storeSessionPageReader{reads: reads}, snapshotters...)
 }
 
 // storeSessionPageReader 把根 store 的会话读面折成宿主的 `SessionPageReader`。
@@ -243,4 +255,20 @@ func sessionProjectLookup(dataRoot string) store.SessionProjectLookup {
 		}
 		return bound.ID, true
 	}
+}
+
+// persistedSessionExists reports whether the host's CLI session already has a
+// durable message head. Keeping this store-facing check in the existing
+// sessiond composition adapter preserves the M10 root-store import ratchet;
+// the assembly path only consumes the boolean.
+func persistedSessionExists(ctx context.Context, st *Store, storePath, sessionID string) (bool, error) {
+	if st == nil || st.Router == nil {
+		return false, fmt.Errorf("boot: session store is unavailable")
+	}
+	page, err := store.NewSessionReads(st.Router, sessionProjectLookup(filepath.Dir(storePath))).
+		Snapshot(ctx, sessionID, 1)
+	if err != nil {
+		return false, err
+	}
+	return page.Total > 0 || strings.TrimSpace(page.Title) != "", nil
 }

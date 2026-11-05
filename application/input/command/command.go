@@ -101,8 +101,8 @@ func (application *Application) commands() []contract.Command {
 				builder.WriteString(fmt.Sprintf("\n提示: %s=命令  %s=切换插件  %s=召回 Skill",
 					application.deps.SigilCommand, application.deps.SigilPlugin, application.deps.SigilSkill))
 				builder.WriteString(fmt.Sprintf(
-					"\n说明: %s 面板只列可直接提交的入口（命令与 Skill；Skill 也可用 %s<name>）。"+
-						"工具由模型调用、不在此列出：需要 %s名字 显式调用时，先把该能力注册成命令。",
+					"\n说明: %s 面板只列命令与 Skill（Skill 也可用 %s<name>）。"+
+						"当前会话可见工具也可用 %s<tool> <JSON参数> 直接执行，仍走同一权限审批、工具事件与落盘链。",
 					application.deps.SigilCommand, application.deps.SigilSkill, application.deps.SigilCommand))
 				return contract.CommandResult{Notice: builder.String()}, nil
 			},

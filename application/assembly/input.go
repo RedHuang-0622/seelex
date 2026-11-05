@@ -3,64 +3,25 @@ package assembly
 import (
 	"context"
 	"fmt"
+	"strings"
+
 	applicationinput "github.com/RedHuang-0622/seelex/application/input"
 	applicationpolicy "github.com/RedHuang-0622/seelex/application/policy"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
-	"strings"
 )
 
 func (service *Service) submitCommand(ctx context.Context, input string) error {
-	trimmed := strings.TrimSpace(strings.TrimPrefix(input, "/"))
-	if trimmed == "" {
-		return nil
+	if service.commandDispatch == nil {
+		return fmt.Errorf("slash input dispatcher is not assembled")
 	}
-	parts := strings.Fields(trimmed)
-	if skill, ok := service.Deps.Skills.Get(parts[0]); ok {
-		return service.activateSkillAndSubmit(ctx, skill, parts[1:], input)
-	}
-	command, ok := service.commands.Get(parts[0])
-	if !ok {
-		service.components.view.AddNotice(service.components.completionApplication.UnknownCommandNotice(parts[0]))
-		return nil
-	}
-	result, err := command.Execute(ctx, parts[1:])
-	if err != nil {
-		service.components.view.AddNotice(err.Error())
-		return err
-	}
-	if result.Notice != "" {
-		service.components.view.AddNotice(result.Notice)
-	}
-	if result.Interaction != nil {
-		if len(result.Interaction.Options) == 0 {
-			service.components.view.AddNotice("暂无可选项")
-		} else {
-			service.openInteraction(result.Interaction)
-		}
-	}
-	if result.Exit {
-		service.Events.Publish(EventExitRequested, viewSnapshot(service.components.frontendSnapshot).Revision, "", nil)
-	}
-	return nil
+	return service.commandDispatch.Dispatch(ctx, input)
 }
 
-func (service *Service) submitSkill(ctx context.Context, name string, args []string, input string) error {
-	if name == "" {
-		return nil
+func (service *Service) submitSkill(ctx context.Context, name string, args []string, _ string) error {
+	if service.commandDispatch == nil {
+		return fmt.Errorf("slash input dispatcher is not assembled")
 	}
-	if name == "end" {
-		return service.endSkill()
-	}
-	skill, ok := service.Deps.Skills.Get(name)
-	if !ok {
-		notice := "未知 Skill: " + name
-		if hint := service.components.completionApplication.SigilMigrationHint(applicationinput.SigilSkill, name); hint != "" {
-			notice += hint
-		}
-		service.components.view.AddNotice(notice)
-		return nil
-	}
-	return service.activateSkillAndSubmit(ctx, skill, args, input)
+	return service.commandDispatch.DispatchSkill(ctx, name, args, "")
 }
 
 // submitPluginSwitch 是 `#` 前缀的落点：切换/停用插件。
@@ -100,13 +61,13 @@ func (service *Service) endSkill() error {
 	return nil
 }
 
-func (service *Service) activateSkillAndSubmit(ctx context.Context, skill model.SkillInfo, args []string, input string) error {
+func (service *Service) activateSkillAndSubmit(ctx context.Context, skill model.SkillInfo, args []string) error {
 	service.prepareCompletedTaskBoundary()
 	service.applySkill(skill)
 	if len(args) == 0 {
 		return nil
 	}
-	return service.components.conversationTurn.submission.Submit(ctx, input)
+	return service.components.conversationTurn.submission.Submit(ctx, strings.Join(args, " "))
 }
 
 func (service *Service) prepareCompletedTaskBoundary() {

@@ -42,12 +42,12 @@ func (port Port) List() []model.WorkspaceInfo {
 
 func (port Port) Delete(id string) error { return port.Repo.Delete(id) }
 
-func (port Port) BindSession(sessionID, workspaceID string) {
-	port.Repo.BindSession(sessionID, workspaceID)
+func (port Port) BindSession(sessionID, workspaceID string) error {
+	return port.Repo.BindSession(sessionID, workspaceID)
 }
 
-func (port Port) UnbindSession(sessionID string) {
-	port.Repo.UnbindSession(sessionID)
+func (port Port) UnbindSession(sessionID string) error {
+	return port.Repo.UnbindSession(sessionID)
 }
 
 func (port Port) SessionWorkspace(sessionID string) (model.WorkspaceInfo, bool) {
@@ -60,6 +60,18 @@ func (port Port) SessionWorkspace(sessionID string) (model.WorkspaceInfo, bool) 
 
 func (port Port) AllBindings() map[string]string {
 	return port.Repo.AllBindings()
+}
+
+// Refresh reloads the shared workspace index before cross-process readers
+// project bindings. The application-facing port must expose this optional
+// capability itself; otherwise the concrete Repo method is hidden behind the
+// adapter and a fork binding written by the hub remains "unassociated" in the
+// parent sessiond until restart.
+func (port Port) Refresh() error {
+	if port.Repo == nil {
+		return nil
+	}
+	return port.Repo.Refresh()
 }
 
 func (port Port) DetectGitRemote(rootPath string) string {

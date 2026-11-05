@@ -9,10 +9,14 @@ import (
 	"strings"
 	"sync"
 
+	applicationconversation "github.com/RedHuang-0622/seelex/application/conversation"
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/contract"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/store"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
+	storeworkspace "github.com/RedHuang-0622/seelex/store/workspace"
 )
 
 // 本文件是 hub 侧的事件库装配（host.append 的落点）。
@@ -28,14 +32,17 @@ import (
 // （不靠内存计数——内存计数重启就归零，会把旧行覆盖成一个"看起来更新"的号）。
 type hostEventJournal struct {
 	router *store.Router
+	// projectFor resolves a session to its owning project before touching the
+	// shared session event log. Empty remains the legacy/default project.
+	projectFor func(string) string
 
 	mu   sync.Mutex
 	last map[string]uint64
 }
 
 // newHostEventJournal 装配一个基于 store 路由的事件库。
-func newHostEventJournal(router *store.Router) *hostEventJournal {
-	return &hostEventJournal{router: router, last: make(map[string]uint64)}
+func newHostEventJournal(router *store.Router, projectFor func(string) string) *hostEventJournal {
+	return &hostEventJournal{router: router, projectFor: projectFor, last: make(map[string]uint64)}
 }
 
 // Append 实现 apphub.EventJournal：**先写盘，成功后才返回序号**。
@@ -48,12 +55,16 @@ func (j *hostEventJournal) Append(ctx context.Context, entries []apphub.JournalE
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	projectID := ""
+	if len(entries) > 0 && j.projectFor != nil {
+		projectID = j.projectFor(entries[0].SessionID)
+	}
 	assigned := make([]uint64, 0, len(entries))
 	for _, entry := range entries {
 		if err := entry.Validate(); err != nil {
 			return nil, err
 		}
-		last, err := j.lastLocked(ctx, entry.SessionID)
+		last, err := j.lastLocked(ctx, projectID, entry.SessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -64,7 +75,7 @@ func (j *hostEventJournal) Append(ctx context.Context, entries []apphub.JournalE
 			return nil, fmt.Errorf("boot: 编码宿主事件失败: %w", err)
 		}
 		seq := last + 1
-		if err := j.router.AppendFrameworkEventWorkspace(ctx, "", entry.SessionID,
+		if err := j.router.AppendFrameworkEventWorkspace(ctx, projectID, entry.SessionID,
 			store.EventLogEntry{Seq: seq, Payload: payload}); err != nil {
 			return nil, fmt.Errorf("boot: 会话 %q 事件落盘失败（seq=%d）: %w", entry.SessionID, seq, err)
 		}
@@ -78,7 +89,11 @@ func (j *hostEventJournal) Append(ctx context.Context, entries []apphub.JournalE
 func (j *hostEventJournal) LastSeq(ctx context.Context, sessionID string) (uint64, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return j.lastLocked(ctx, sessionID)
+	projectID := ""
+	if j.projectFor != nil {
+		projectID = j.projectFor(sessionID)
+	}
+	return j.lastLocked(ctx, projectID, sessionID)
 }
 
 // Tail 实现 apphub.EventJournal：从盘上读回该会话的回合时间线（按 seq 升序）。
@@ -89,7 +104,11 @@ func (j *hostEventJournal) LastSeq(ctx context.Context, sessionID string) (uint6
 //   - 读失败要如实返回错误：空切片会被接管方读成"这个会话没有事件，不用标
 //     interrupted"，而真相可能是盘读不出来。
 func (j *hostEventJournal) Tail(ctx context.Context, sessionID string) ([]contracthub.JournalEvent, error) {
-	entries, err := j.router.ReadFrameworkEventsWorkspace(ctx, "", sessionID)
+	projectID := ""
+	if j.projectFor != nil {
+		projectID = j.projectFor(sessionID)
+	}
+	entries, err := j.readEntries(ctx, projectID, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("boot: 读会话 %q 事件时间线失败: %w", sessionID, err)
 	}
@@ -121,11 +140,11 @@ func (j *hostEventJournal) Tail(ctx context.Context, sessionID string) ([]contra
 }
 
 // lastLocked 取（并缓存）某会话最后一条落盘序号。调用方必须持有 j.mu。
-func (j *hostEventJournal) lastLocked(ctx context.Context, sessionID string) (uint64, error) {
+func (j *hostEventJournal) lastLocked(ctx context.Context, projectID, sessionID string) (uint64, error) {
 	if seq, ok := j.last[sessionID]; ok {
 		return seq, nil
 	}
-	entries, err := j.router.ReadFrameworkEventsWorkspace(ctx, "", sessionID)
+	entries, err := j.readEntries(ctx, projectID, sessionID)
 	if err != nil {
 		// 读不出来就 fail-closed：宁可追加失败，也不能把 seq 从头开始编（会写出重复序号）。
 		return 0, fmt.Errorf("boot: 读会话 %q 的事件尾失败: %w", sessionID, err)
@@ -138,6 +157,39 @@ func (j *hostEventJournal) lastLocked(ctx context.Context, sessionID string) (ui
 	}
 	j.last[sessionID] = last
 	return last, nil
+}
+
+// readEntries merges the project-owned event log with the legacy default
+// project log. Older split builds wrote host events under project "" while
+// message/guide files lived in the session's real project. Reading both keeps
+// the cold-start seq baseline monotonic until the legacy log naturally ages
+// out; new appends always go to the bound project.
+func (j *hostEventJournal) readEntries(ctx context.Context, projectID, sessionID string) ([]store.EventLogEntry, error) {
+	entries, err := j.router.ReadFrameworkEventsWorkspace(ctx, projectID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if projectID == "" {
+		return entries, nil
+	}
+	legacy, err := j.router.ReadFrameworkEventsWorkspace(ctx, "", sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if len(legacy) == 0 {
+		return entries, nil
+	}
+	merged := make([]store.EventLogEntry, 0, len(entries)+len(legacy))
+	seen := make(map[uint64]struct{}, len(entries)+len(legacy))
+	for _, entry := range append(legacy, entries...) {
+		if _, exists := seen[entry.Seq]; exists {
+			continue
+		}
+		seen[entry.Seq] = struct{}{}
+		merged = append(merged, entry)
+	}
+	sort.SliceStable(merged, func(i, k int) bool { return merged[i].Seq < merged[k].Seq })
+	return merged, nil
 }
 
 // buildHostEventJournal 按 hub 的数据根装配事件库。
@@ -154,7 +206,73 @@ func buildHostEventJournal(storePath string) (apphub.EventJournal, *store.Stores
 	if err != nil {
 		return nil, nil, fmt.Errorf("boot: 打开 hub 事件库失败: %w", err)
 	}
-	return newHostEventJournal(stores.Router), stores, nil
+	workspaces, err := storeworkspace.NewRepoWithStore(filepath.Dir(storePath))
+	if err != nil {
+		_ = stores.Close()
+		return nil, nil, fmt.Errorf("boot: 打开 hub 工作区绑定: %w", err)
+	}
+	return newHostEventJournal(stores.Router, func(sessionID string) string {
+		if err := workspaces.Refresh(); err != nil {
+			return ""
+		}
+		if item, ok := workspaces.SessionWorkspace(sessionID); ok {
+			return item.ID
+		}
+		return ""
+	}), stores, nil
+}
+
+func newHubEditForkFromStores(stores *store.Stores, storePath string) (*hubEditFork, error) {
+	if stores == nil || stores.Router == nil {
+		return nil, nil
+	}
+	repo, err := storeworkspace.NewRepoWithStore(filepath.Dir(storePath))
+	if err != nil {
+		return nil, fmt.Errorf("hub: open workspace bindings for edit/fork: %w", err)
+	}
+	return newHubEditFork(hubForkStore{
+		loadEvents:        stores.Router.LoadEventRangeWorkspace,
+		loadToolResults:   stores.Router.ListToolResultsWorkspace,
+		loadContext:       stores.Router.LoadContextStateWorkspace,
+		saveContext:       stores.Router.SaveContextStateWorkspace,
+		currentGeneration: stores.Router.CurrentGenerationWorkspace,
+		saveSnapshot: func(
+			projectID, sessionID string,
+			_ []contract.EngineMessage,
+			record protocol.SessionRecord,
+			events []protocol.TranscriptEvent,
+			results []protocol.StoredToolResult,
+		) error {
+			state, err := json.Marshal(record)
+			if err != nil {
+				return err
+			}
+			if err := stores.Router.SaveCommitWorkspace(projectID, sessionID, store.Commit{
+				State:             state,
+				Events:            events,
+				ToolResults:       applicationconversation.ToolResultRecordsFromStored(results),
+				CompactionRecords: applicationconversation.CompactionRecordPayloads(record),
+			}); err != nil {
+				return err
+			}
+			if ref := record.ForkedFrom; ref != nil {
+				if err := store.NewStackStore(stores.Router).ForkStacks(
+					ref.ParentWorkspaceID, ref.ParentSessionID,
+					projectID, sessionID, ref.ForkPoint.EventSeq,
+				); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		deleteSession: func(sessionID string) error {
+			projectID := ""
+			if item, ok := repo.SessionWorkspace(sessionID); ok {
+				projectID = item.ID
+			}
+			return stores.Router.DeleteWorkspace(projectID, sessionID)
+		},
+	}, repo), nil
 }
 
 // resolveJournal 选事件库实现：显式注入 > StorePath 指向的 store 事件库 > 未装配。

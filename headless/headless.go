@@ -17,6 +17,7 @@ package headless
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -269,6 +270,143 @@ func (server *Server) dispatch(method string, args []json.RawMessage) (any, erro
 			return nil, err
 		}
 		return map[string]any{"ok": true}, nil
+	case "WorkspaceGitRepos":
+		if server.deps.WorkspaceRead == nil {
+			return nil, errors.New("headless: workspace.read 未接线")
+		}
+		return server.deps.WorkspaceRead.WorkspaceGitRepos(context.Background())
+	case "WorkspaceGitLog":
+		repo, err := stringArg(0, "repo")
+		if err != nil {
+			return nil, err
+		}
+		limit, err := intArg(1, "limit")
+		if err != nil {
+			return nil, err
+		}
+		if server.deps.WorkspaceRead == nil {
+			return nil, errors.New("headless: workspace.read 未接线")
+		}
+		return server.deps.WorkspaceRead.GitLog(context.Background(), repo, limit)
+	case "WorkspaceChanges":
+		repo, err := stringArg(0, "repo")
+		if err != nil {
+			return nil, err
+		}
+		limit, err := intArg(1, "limit")
+		if err != nil {
+			return nil, err
+		}
+		if server.deps.WorkspaceRead == nil {
+			return nil, errors.New("headless: workspace.read 未接线")
+		}
+		return server.deps.WorkspaceRead.WorkspaceChanges(context.Background(), repo, limit)
+	case "WorkspaceCommitDetail":
+		repo, err := stringArg(0, "repo")
+		if err != nil {
+			return nil, err
+		}
+		hash, err := stringArg(1, "hash")
+		if err != nil {
+			return nil, err
+		}
+		limit, err := intArg(2, "limit")
+		if err != nil {
+			return nil, err
+		}
+		if server.deps.WorkspaceRead == nil {
+			return nil, errors.New("headless: workspace.read 未接线")
+		}
+		return server.deps.WorkspaceRead.WorkspaceCommitDetail(context.Background(), repo, hash, limit)
+	case "WorkspaceCommitFileContent":
+		repo, err := stringArg(0, "repo")
+		if err != nil {
+			return nil, err
+		}
+		hash, err := stringArg(1, "hash")
+		if err != nil {
+			return nil, err
+		}
+		relPath, err := stringArg(2, "relPath")
+		if err != nil {
+			return nil, err
+		}
+		limit, err := intArg(3, "limit")
+		if err != nil {
+			return nil, err
+		}
+		if server.deps.WorkspaceRead == nil {
+			return nil, errors.New("headless: workspace.read 未接线")
+		}
+		return server.deps.WorkspaceRead.WorkspaceCommitFileContent(context.Background(), repo, hash, relPath, int64(limit))
+	case "WorkspaceTree":
+		relPath, err := stringArg(0, "relPath")
+		if err != nil {
+			return nil, err
+		}
+		depth, err := intArg(1, "depth")
+		if err != nil {
+			return nil, err
+		}
+		if server.deps.WorkspaceRead == nil {
+			return nil, errors.New("headless: workspace.read 未接线")
+		}
+		return server.deps.WorkspaceRead.WorkspaceTree(context.Background(), relPath, depth)
+	case "WorkspaceFileContent":
+		relPath, err := stringArg(0, "relPath")
+		if err != nil {
+			return nil, err
+		}
+		limit, err := intArg(1, "limit")
+		if err != nil {
+			return nil, err
+		}
+		if server.deps.WorkspaceRead == nil {
+			return nil, errors.New("headless: workspace.read 未接线")
+		}
+		return server.deps.WorkspaceRead.WorkspaceFileContent(context.Background(), relPath, int64(limit))
+	case "ListScheduledTasks":
+		if server.deps.Scheduled == nil {
+			return nil, errors.New("headless: scheduled task 面未接线")
+		}
+		return server.deps.Scheduled.ListScheduledTasks(context.Background())
+	case "ScheduleTask":
+		if len(args) < 1 {
+			return nil, errors.New("ScheduleTask 缺少 spec")
+		}
+		var spec dto.ScheduledTaskSpec
+		if err := json.Unmarshal(args[0], &spec); err != nil {
+			return nil, fmt.Errorf("ScheduleTask spec 无效: %w", err)
+		}
+		if server.deps.Scheduled == nil {
+			return nil, errors.New("headless: scheduled task 面未接线")
+		}
+		return server.deps.Scheduled.ScheduleTask(context.Background(), spec)
+	case "UpdateScheduledTask":
+		id, err := stringArg(0, "id")
+		if err != nil {
+			return nil, err
+		}
+		if len(args) < 2 {
+			return nil, errors.New("UpdateScheduledTask 缺少 spec")
+		}
+		var spec dto.ScheduledTaskSpec
+		if err := json.Unmarshal(args[1], &spec); err != nil {
+			return nil, fmt.Errorf("UpdateScheduledTask spec 无效: %w", err)
+		}
+		if server.deps.Scheduled == nil {
+			return nil, errors.New("headless: scheduled task 面未接线")
+		}
+		return server.deps.Scheduled.UpdateScheduledTask(context.Background(), id, spec)
+	case "CancelScheduledTask":
+		id, err := stringArg(0, "id")
+		if err != nil {
+			return nil, err
+		}
+		if server.deps.Scheduled == nil {
+			return nil, errors.New("headless: scheduled task 面未接线")
+		}
+		return nil, server.deps.Scheduled.CancelScheduledTask(context.Background(), id)
 	case "WaitIdle":
 		// 异步冒烟驱动在 Submit 后等待全部已接受 chat 收敛（0/缺参回退
 		// 5 分钟默认护栏，避免控制面调用永久悬挂）。
@@ -311,6 +449,15 @@ func (server *Server) dispatch(method string, args []json.RawMessage) (any, erro
 			return nil, err
 		}
 		return server.deps.Policy.SetPermissionTier(tier)
+	case "SwitchPlugin":
+		name, err := stringArg(0, "name")
+		if err != nil {
+			return nil, err
+		}
+		if err := server.deps.Policy.SwitchPlugin(context.Background(), name); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
 	case "ListSessions":
 		return server.deps.Catalog.ListSessions(), nil
 	case "SnapshotOf":
@@ -588,7 +735,9 @@ func (server *Server) serveEvents(writer http.ResponseWriter, request *http.Requ
 		case <-request.Context().Done():
 			return
 		case <-heartbeat.C:
-			_, _ = fmt.Fprint(writer, ": ping\n\n")
+			if _, writeErr := fmt.Fprint(writer, ": ping\n\n"); writeErr != nil {
+				return
+			}
 			flusher.Flush()
 		case item, open := <-subscription.Events:
 			if !open {
@@ -605,7 +754,9 @@ func (server *Server) serveEvents(writer http.ResponseWriter, request *http.Requ
 			if marshalErr != nil {
 				continue
 			}
-			_, _ = fmt.Fprintf(writer, "data: %s\n\n", line)
+			if _, writeErr := fmt.Fprintf(writer, "data: %s\n\n", line); writeErr != nil {
+				return
+			}
 			flusher.Flush()
 		}
 	}

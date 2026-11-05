@@ -67,12 +67,17 @@ func splitHeadlessDependencies(ports DriverPorts, report func(string)) (headless
 		return headless.Dependencies{}, nil, err
 	}
 	deps, view := headless.DriverDependencies(headless.DriverPortSet{
-		Catalog:      ports.Catalog,
-		Reads:        ports.Reads,
-		Lifecycle:    ports.Lifecycle,
-		Turns:        ports.Turns,
-		Answers:      ports.Answers,
-		Observations: ports.Observations,
+		Catalog:        ports.Catalog,
+		Reads:          ports.Reads,
+		Lifecycle:      ports.Lifecycle,
+		Turns:          ports.Turns,
+		Answers:        ports.Answers,
+		Observations:   ports.Observations,
+		Workspace:      ports.WorkspaceWriteActions,
+		WorkspaceRead:  ports.WorkspaceReadActions,
+		ToolRecords:    ports.ToolRecordActions,
+		Switches:       ports.SwitchActions,
+		ScheduledTasks: ports.ScheduledTaskActions,
 	}, headless.DriverOptions{
 		DriverID: splitHeadlessDriverID,
 		Report:   report,

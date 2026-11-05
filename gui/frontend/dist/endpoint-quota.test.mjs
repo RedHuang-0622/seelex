@@ -145,6 +145,11 @@ test("面板落点：index.html 有面板容器，app.js 把它登记进 element
   for (const id of ["endpoint-quota-section", "endpoint-quota-view", "endpoint-quota-count"]) {
     assert.match(html, new RegExp(`id="${id}"`), `index.html 缺 #${id}`);
   }
+  assert.match(
+    html,
+    /id="endpoint-quota-section"[^>]*class="[^"]*hidden|class="[^"]*hidden[^"]*"[^>]*id="endpoint-quota-section"/,
+    "端口的开发诊断读数不得默认占据「状态」页；账户区保持紧凑",
+  );
   assert.match(app, /"endpoint-quota-view", "endpoint-quota-count"/, "两个 id 必须登记进 elements 注册表");
   assert.match(app, /renderEndpointQuotaPanel\(\{/, "面板必须由渲染件出 HTML，app.js 不自己拼");
   const accounts = app.match(/function renderAccounts\(runtime\)[\s\S]*?\n}/);

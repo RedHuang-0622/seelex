@@ -6,11 +6,13 @@ import (
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
 type p1bActionsFake struct {
 	accountSession   string
 	workspaceSession string
+	catalog          port.WorkspaceCatalogSnapshot
 }
 
 func (f *p1bActionsFake) ListAccountsFor(_ context.Context, sessionID string) ([]protocol.AccountInfo, error) {
@@ -30,6 +32,11 @@ func (f *p1bActionsFake) SelectAccountFor(_ context.Context, sessionID, name str
 
 func (f *p1bActionsFake) WorkspaceEnvironmentsFor(context.Context, string, string) ([]protocol.WorkspaceEnvironmentInfo, string, error) {
 	return nil, "", nil
+}
+
+func (f *p1bActionsFake) WorkspaceCatalogFor(_ context.Context, sessionID string) (port.WorkspaceCatalogSnapshot, error) {
+	f.workspaceSession = sessionID
+	return f.catalog, nil
 }
 
 func (f *p1bActionsFake) WorkspaceGitReposFor(_ context.Context, sessionID string) (dto.GitReposResult, error) {
@@ -84,5 +91,28 @@ func TestDriverP1BReadsUseCurrentViewSession(t *testing.T) {
 	if fake.accountSession != "s-next" || fake.workspaceSession != "s-next" {
 		t.Fatalf("session routing after select account=%q workspace=%q, want s-next",
 			fake.accountSession, fake.workspaceSession)
+	}
+}
+
+func TestDriverSnapshotCarriesWorkspaceCatalog(t *testing.T) {
+	workspace := protocol.WorkspaceInfo{ID: "ws-a", Name: "A", RootPath: `C:\ws-a`}
+	fake := &p1bActionsFake{catalog: port.WorkspaceCatalogSnapshot{
+		Workspaces:        []protocol.WorkspaceInfo{workspace},
+		SessionWorkspaces: map[string]string{"s-view": "ws-a"},
+		CurrentWorkspace:  &workspace,
+	}}
+	reads := &stubReads{}
+	catalog := &stubCatalog{summaries: []port.SessionSummary{{SessionID: "s-view", Title: "view"}}}
+	deps, _ := DriverDependencies(DriverPortSet{
+		Catalog: catalog, Reads: reads, WorkspaceReadActions: fake,
+	}, DriverOptions{InitialSessionID: "s-view"})
+	snapshot, err := deps.ViewSnapshot.Snapshot(context.Background())
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if len(snapshot.Workspaces) != 1 || snapshot.Workspaces[0].ID != "ws-a" ||
+		snapshot.SessionWorkspaces["s-view"] != "ws-a" ||
+		snapshot.CurrentWorkspace == nil || snapshot.CurrentWorkspace.ID != "ws-a" {
+		t.Fatalf("workspace projection = %+v", snapshot)
 	}
 }

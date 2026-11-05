@@ -8,12 +8,14 @@ package port
 //
 // 不过界的理由逐条（plan §1 第 5/17/20/21 行）：
 //
-//	Completion  → 本地输入补全；缺则面板自述（边缘）
+//	Completion  → 本地输入补全；split 使用快照里的权威候选目录本地过滤
 //	Submitter   → "当前视图会话"是**前端本地状态**，解析留在前端
 //	Prompts     → 私有指令前缀，不得下发给任何其它设备
 //	PerfReader  → 本机进程指标；别的设备该读它自己那台
 //
 // 因此板侧不会有这四个 unit，协议里也不会出现对应方法——它们的存在不构成"漏搬"。
+// split GUI 的 Completion 由 session.snapshot.runtime.input_suggestions 提供目录，
+// 过滤仍在驱动本地完成；TUI 尚未接这份目录时会显式返回原因。
 //
 // 形状来源：`gui/dependencies.go` 的同名接口（D2）；`application.Suggestion` /
 // `application.PromptLayer` 换回 `contract/dto` 的真身。
@@ -61,15 +63,16 @@ type PerfReader interface {
 
 // —— 线上现状（wi-m4-rest-faces 记账，台账 = `driver/hubclient/rest_faces.go` 的四格）——
 //
-// 三处对照：端口在此（Completion / Submitter / Prompts / PerfReader，各 1 方法）；板侧**不该有**
-// handler、线上**不该有**方法（本批查证：`methodHandlers` 里没有、契约方法表里也没有）。
-// 结论是 **永不过界**，`test/driver_ports_grade_test.go` 对这四格的定性是 `portNeverBound`、
-// unit 记 "—"（不属于任何板侧 unit）。
+// 三处对照：端口在此（Completion / Submitter / Prompts / PerfReader，各 1 方法）；板侧
+// **不该**有专属 handler、线上**不该有**专属方法。Completion 的候选目录搭会话快照
+// 传输，不是补全 RPC；其余三格仍由前端本地状态/进程读数提供。
 //
 // 这与"mono 专有、待 W4"不是进度差别而是判据差别：这四格的数据分别是前端本地状态（Submitter）、
 // 本地输入补全（Completion）、私有指令前缀（Prompts）、本机进程指标（PerfReader）——
 // 搬上板等于把不该出门的东西发出去。所以它们**没有**"计划方法名"，台账里记的是
 // "若有人误接线会用的名字"，判据钉的正是"这些名字在契约/板子/客户端三处都不存在"。
+// `test/driver_ports_grade_test.go` 的 `portNeverBound` 描述“没有独立板侧方法”，
+// 不等于“split 形态必须不可用”。
 //
 // D23 的 ctx：这四格同样带 ctx 作首参、今天一定被丢弃（丢弃点在 boot 的 mono 适配器一行里）
 // ——过不过界是搬不搬的判据，不是契约形状要不要统一的判据。

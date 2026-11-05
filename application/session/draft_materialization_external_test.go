@@ -92,6 +92,7 @@ func TestDraftMaterializationOrdersFirstInput(t *testing.T) {
 			calls = append(calls, "commit:"+id+":"+title.Value)
 			return 5
 		},
+		SwitchTasks:               func(sessionID string) { calls = append(calls, "tasks:"+sessionID) },
 		PublishRuntimeProjections: func() { calls = append(calls, "runtime") },
 		PublishSnapshot: func(revision uint64, sessionID string) {
 			calls = append(calls, "snapshot")
@@ -107,7 +108,7 @@ func TestDraftMaterializationOrdersFirstInput(t *testing.T) {
 	if err := component.Materialize("hello"); err != nil {
 		t.Fatalf("Materialize: %v", err)
 	}
-	want := "snapshot,bind,open:draft-a,title:hello,commit:session-a:hello,runtime,snapshot,catalog,flush,resident"
+	want := "snapshot,bind,open:draft-a,title:hello,commit:session-a:hello,tasks:session-a,runtime,snapshot,catalog,flush,resident"
 	if got := strings.Join(calls, ","); got != want {
 		t.Fatalf("calls = %s, want %s", got, want)
 	}

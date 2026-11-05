@@ -153,10 +153,25 @@ func handleSessionList(ctx context.Context, s *Server, _ *connState, frame contr
 	if entries == nil {
 		entries = []contracthub.SessionEntry{}
 	}
+	entries = rootSessionEntries(entries)
 	// 这里**不写** LastActiveAt：session.list 是轮询口，摸新活动时间会让空闲会话
 	// 永远不被 LRU 淘汰（D13/§4.5 第 5 条，判据 2 测的就是这条）。
 	entries = s.enrich(entries)
 	return &sessionListResult{Sessions: entries, Count: len(entries)}, nil
+}
+
+// rootSessionEntries keeps execution-only sessions in the routing index while
+// omitting them from the user's session catalog. Teamwork role/work-item
+// sessions still need index rows for leases and host routing; only the list
+// projection treats them as execution details.
+func rootSessionEntries(entries []contracthub.SessionEntry) []contracthub.SessionEntry {
+	kept := make([]contracthub.SessionEntry, 0, len(entries))
+	for _, entry := range entries {
+		if !contracthub.IsDerivedSessionID(entry.SessionID) {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
 }
 
 // sessionCreateParams 是 session.create 的参数。

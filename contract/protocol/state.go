@@ -326,6 +326,10 @@ type RuntimeState struct {
 	TodoItems         []dto.TodoItem             `json:"todo_items,omitempty"`         // todolist 清单（GUI 待办面板）
 	ScheduledTasks    []dto.ScheduledTaskStatus  `json:"scheduled_tasks,omitempty"`    // 定时周期任务（GUI 定时任务面板）
 	ScheduledCommands []dto.ScheduledCommandInfo `json:"scheduled_commands,omitempty"` // 白名单命令（新建弹窗下拉）
+	// InputSuggestions 是进程级输入补全目录（命令 / Skill / 插件）。它随快照
+	// 下发，split 驱动据此在本地过滤，不新增一条跨进程 RPC；候选目录的 owner
+	// 仍是 sessiond 的 Application/input。
+	InputSuggestions []dto.Suggestion `json:"input_suggestions,omitempty"`
 	// SubAgentTree 是 fork 子代理树的权威投影（内存态，不落盘；GUI 树视图
 	// 数据源）。节点状态由 fork 子代理会话生命周期投影，随节点事件增量刷新。
 	SubAgentTree []dto.SubAgentTreeNode `json:"subagent_tree,omitempty"`
@@ -1141,6 +1145,7 @@ type ProcessRuntime struct {
 	Accounts          []AccountInfo              `json:"accounts,omitempty"`
 	ScheduledTasks    []dto.ScheduledTaskStatus  `json:"scheduled_tasks,omitempty"`
 	ScheduledCommands []dto.ScheduledCommandInfo `json:"scheduled_commands,omitempty"`
+	InputSuggestions  []dto.Suggestion           `json:"input_suggestions,omitempty"`
 }
 
 // ProcessSnapshot 是进程级权威快照制品（G3）：会话目录/工作区/绑定/

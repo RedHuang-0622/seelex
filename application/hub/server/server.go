@@ -65,8 +65,8 @@ type Options struct {
 	// host.append 的写权校验通过后仍显式回 METHOD_NOT_IMPLEMENTED——
 	// 不落盘就推等于让驱动看到盘上不存在的事实（判据 4 拦的就是这条）。
 	Journal apphub.EventJournal
-	// Limits 是 LRU 淘汰的两个数（D13：MaxLiveHosts / MaxIdleMinutes）。
-	// 零值取出厂值 4 / 15（由 apphub.LRULimits.Normalized 兜底）。
+	// Limits 的 MaxLiveHosts 是唯一淘汰阈值。MaxIdleMinutes 仅为旧配置兼容保留，
+	// 不参与当前淘汰判定（容量未超限时空闲宿主常驻）。
 	Limits apphub.LRULimits
 	// Launcher 把"已淘汰的会话"拉回一个有宿主的会话（wi-p3-lru 的唤醒）。
 	// **nil = 不能唤醒**：turn.on 指向没有宿主的会话时显式回 HOST_UNREACHABLE，
@@ -97,6 +97,9 @@ type Options struct {
 	// 两种来源都不回空页：没有宿主绑定时显式回 HOST_UNREACHABLE（见 readFailure），
 	// 绝不回一条"看起来这个会话没有历史"的空页。
 	Reads apphub.SessionReads
+	// EditFork owns board-side child creation for session.edit_and_fork.
+	// nil preserves the legacy in-process route for mono/test assemblies.
+	EditFork apphub.EditForker
 	// HostInvokeTimeout 是 host.invoke 等回执的上限（缺省 DefaultHostInvokeTimeout = 15s）。
 	HostInvokeTimeout time.Duration
 
@@ -547,9 +550,9 @@ func (s *Server) dispatch(state *connState, frame contracthub.Frame) (any, *cont
 			fmt.Sprintf("方法 %q 在本里程碑未实现", frame.Method),
 			notImplementedRemedy(frame.Method)), false
 	}
-	// LRU 收尾（wi-p3-lru）：驱动每次开口都是一个**决策点**，顺手把该退场的空闲
-	// 宿主收掉。注意它只读 LastActiveAt 做判定、不写它——所以"每秒轮询 session.list"
-	// 不会救回一个空闲会话（判据 2 测的就是这条）。
+	// LRU 收尾（wi-p3-lru）：驱动每次开口都是一个**决策点**，在容量超限时顺手把
+	// 最久未活动的非 busy 宿主收掉。运行中会话不占 LRU 容量；这里只读
+	// LastActiveAt 做判定、不写它，所以"每秒轮询 session.list"不算活动。
 	if sweepTrigger(frame.Method) {
 		s.sweep(context.Background())
 	}

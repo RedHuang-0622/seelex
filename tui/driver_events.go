@@ -4,8 +4,8 @@ package tui
 // 推送帧 → `event.Subscription`。
 //
 // 三条纪律：
-//  1. **只做叫醒**：每条推送只翻成一个事件交给 TUI，TUI 收到事件就重取快照；
-//     帧载荷不拼成本地增量（板上快照才是事实）。
+//  1. **事件先落地**：推送翻成统一事件交给 TUI；文本、工具、运行态与交互由
+//     `applyLiveEvent` 直接折叠，只有明确缺口/恢复边界才重取快照。
 //  2. **一次注册**：一条驱动连接只注册一个观察者（`hubclient` 侧也只允许一次），
 //     `Subscribe` 与 `SubscribeSession` 共用同一份通道。
 //  3. **慢消费者丢事件不丢帧**：队列满时丢这条事件并记日志——读循环一堵，板子
@@ -56,6 +56,17 @@ func (h *DriverClient) SubscribeSession(_ string, buffer int) (event.Subscriptio
 	return h.subscription, nil
 }
 
+// AckEvents advances the board observer cursor after the TUI has applied the
+// event. The cursor is delivery_seq, not the durable journal seq.
+func (h *DriverClient) AckEvents(sessionID string, deliverySeq uint64) {
+	if h == nil || h.ports.Observations == nil || sessionID == "" || deliverySeq == 0 {
+		return
+	}
+	if err := h.ports.Observations.Ack(context.Background(), map[string]uint64{sessionID: deliverySeq}); err != nil {
+		h.logf("✗ observer.ack session=%s seq=%d: %v", sessionID, deliverySeq, err)
+	}
+}
+
 // pump 把推送帧翻成事件。
 //
 // 通道**不关闭**：TUI 的等待循环在通道关闭后会立刻再读一次（读到零值事件 →
@@ -87,8 +98,8 @@ func (h *DriverClient) emit(out chan<- event.Event, push port.Push, envelope eve
 	select {
 	case out <- envelope:
 	default:
-		// 慢消费者：丢这条事件（快照仍是事实源）。丢一条远好过堵住读循环。
-		h.logf("  事件通道满，丢弃一条 %s（快照仍可重取）", push.Method)
+		// 慢消费者：丢这条事件并由上层重同步；快照只用于补齐这次明确缺口。
+		h.logf("  事件通道满，丢弃一条 %s（将按缺口重同步）", push.Method)
 	}
 }
 
@@ -100,6 +111,8 @@ func (h *DriverClient) eventOf(push port.Push) (event.Event, bool) {
 	return event.Event{
 		Seq:         projected.Seq,
 		DeliverySeq: projected.DeliverySeq,
+		Revision:    projected.Revision,
+		RequestID:   projected.RequestID,
 		SessionID:   projected.SessionID,
 		Kind:        event.EventKind(projected.Kind),
 		Payload:     projected.Payload,

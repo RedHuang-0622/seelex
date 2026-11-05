@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
@@ -70,6 +72,9 @@ func handleMessageEdit(ctx context.Context, s *Server, _ *connState, frame contr
 		return nil, protocolError(LocalCodeBadFrame, "session.edit_and_fork 参数非法: "+err.Error(),
 			"原子编辑必须带 session_id 与完整 request")
 	}
+	if s.opts.EditFork != nil {
+		return handleBoardOwnedMessageEdit(ctx, s, params)
+	}
 	raw, refusal := s.invokeOwner(ctx, params.SessionID, contracthub.MethodMessageEdit,
 		apphub.UnitMethodMessageEdit, params)
 	if refusal != nil {
@@ -81,6 +86,92 @@ func handleMessageEdit(ctx context.Context, s *Server, _ *connState, frame contr
 			"宿主必须回 EditUserMessageForkResult")
 	}
 	return &result, nil
+}
+
+func handleBoardOwnedMessageEdit(ctx context.Context, s *Server, params contracthub.MessageEditParams) (any, *contracthub.ProtocolError) {
+	parentEntry, err := s.opts.Index.Get(ctx, params.SessionID)
+	if err != nil {
+		return nil, protocolError(contracthub.ErrCodeSessionNotFound,
+			fmt.Sprintf("会话 %q 不在索引里", params.SessionID),
+			"先 session.list 确认父会话，再重新打开编辑器")
+	}
+	childID := newForkSessionID(params.SessionID, params.Request.OperationID)
+	createdIndex := false
+	if _, err := s.opts.Index.Get(ctx, childID); err != nil {
+		now := s.opts.Now().UTC()
+		entry := contracthub.SessionEntry{
+			SessionID: childID, State: contracthub.SessionStateDormant,
+			Title: parentEntry.Title, UpdatedAt: now, LastActiveAt: now,
+		}
+		if err := s.opts.Index.Put(ctx, entry); err != nil {
+			return nil, protocolError(LocalCodeBadFrame, "创建分叉会话索引失败: "+err.Error(),
+				"板子先登记子会话身份；索引写入失败时不会尝试跨会话落盘")
+		}
+		createdIndex = true
+	}
+	rollbackIndex := func() {
+		if createdIndex {
+			_ = s.opts.Index.Remove(context.Background(), childID)
+		}
+	}
+
+	prepare := params
+	prepare.PrepareOnly = true
+	raw, refusal := s.invokeOwner(ctx, params.SessionID, contracthub.MethodMessageEdit,
+		apphub.UnitMethodMessageEdit, prepare)
+	if refusal != nil {
+		rollbackIndex()
+		return nil, refusal
+	}
+	var plan protocol.EditUserMessageForkResult
+	if err := json.Unmarshal(raw, &plan); err != nil {
+		rollbackIndex()
+		return nil, protocolError(LocalCodeReadFailed, "session.edit_and_fork 准备回执非法: "+err.Error(),
+			"父宿主必须回含 fork_request 的准备回执")
+	}
+	if plan.ForkRequest == nil {
+		rollbackIndex()
+		return nil, protocolError(LocalCodeReadFailed, "session.edit_and_fork 缺少分叉计划",
+			"父宿主必须解析并校验目标，再交回 fork_request")
+	}
+	if err := s.opts.EditFork.CreateFork(ctx, params.SessionID, childID, *plan.ForkRequest); err != nil {
+		rollbackIndex()
+		return nil, protocolError(LocalCodeJournalFailed, "创建分叉会话快照失败: "+err.Error(),
+			"子会话落盘由 hub 在无跨会话限制的写权域内完成；检查数据根后重试同一 operation_id")
+	}
+	if _, err := s.Wake(ctx, childID, "session.edit_and_fork"); err != nil {
+		_ = s.opts.EditFork.DeleteFork(context.Background(), childID)
+		rollbackIndex()
+		return nil, wakeFailure(err, childID)
+	}
+	chatParams := contracthub.ConversationChatParams{
+		Ref:     dto.ConversationSessionRef{Kind: dto.ConversationMain, SessionID: childID},
+		Request: dto.ConversationChatRequest{Message: params.Request.NewText},
+	}
+	chatRaw, chatRefusal := s.invokeOwner(ctx, childID, contracthub.MethodConversationChat,
+		apphub.UnitMethodConversationChat, chatParams)
+	if chatRefusal != nil {
+		return nil, chatRefusal
+	}
+	var receipt dto.ChatReceipt
+	if err := json.Unmarshal(chatRaw, &receipt); err != nil || !receipt.Accepted {
+		if err == nil {
+			err = fmt.Errorf("conversation.chat 未受理")
+		}
+		return nil, protocolError(LocalCodeReadFailed, "分叉会话首轮提交失败: "+err.Error(),
+			"子会话已创建；用返回的 child_session_id 或会话列表重新打开后重试")
+	}
+	s.publishBoardEvent(contracthub.MethodBoardEvent, "", map[string]any{
+		"kind": "sessions.changed", "session_id": childID,
+	})
+	return &protocol.EditUserMessageForkResult{
+		ChildSessionID: childID, ForkPoint: plan.ForkPoint,
+	}, nil
+}
+
+func newForkSessionID(parentSessionID, operationID string) string {
+	sum := sha256.Sum256([]byte(parentSessionID + "\x00" + operationID))
+	return fmt.Sprintf("fork_%x", sum[:12])
 }
 
 func handleHistorySearch(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {

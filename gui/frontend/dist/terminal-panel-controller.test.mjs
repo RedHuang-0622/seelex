@@ -1,4 +1,4 @@
-// 下栏终端面板的控制器级契约测试：用最小假 DOM + 假 xterm + 假 Bridge 驱动
+// 终端面板的控制器级契约测试：用最小假 DOM + 假 xterm + 假 Bridge 驱动
 // createTerminalPanel 的真实分支（不开窗、不起真进程），断言的是模块对外的
 // 可观察行为：调了哪个 Bridge 方法、写了哪些字节、标签怎么变、布局落没落盘。
 //
@@ -181,9 +181,10 @@ function createFakeFit(terminal) {
   };
 }
 
-function createHarness({ viewportHeight = 900, deferredOpen = false, tokens = {}, scrollbackStore = null } = {}) {
+function createHarness({ viewportHeight = 900, deferredOpen = false, tokens = {}, scrollbackStore = null, dock = null } = {}) {
   installFakeGlobals(viewportHeight, tokens);
   const host = new FakeElement("section");
+  if (dock) host.classList.add("hidden");
   host.rect = { bottom: 900, top: 600, left: 0, width: 800, height: 300 };
   const body = new FakeElement("div");
   const tabsHost = new FakeElement("div");
@@ -217,6 +218,7 @@ function createHarness({ viewportHeight = 900, deferredOpen = false, tokens = {}
   };
 
   const terminals = [];
+  const dockEvents = [];
   const panel = createTerminalPanel({
     host,
     body,
@@ -227,6 +229,10 @@ function createHarness({ viewportHeight = 900, deferredOpen = false, tokens = {}
     closeButton,
     hideButton,
     toggleButton,
+    dockControlled: Boolean(dock),
+    reveal: () => dockEvents.push("reveal"),
+    dismiss: () => dockEvents.push("dismiss"),
+    isActive: () => Boolean(dock?.active),
     invoke,
     onError: error => calls.push({ method: "onError", args: [String(error?.message || error)] }),
     storage,
@@ -263,6 +269,7 @@ function createHarness({ viewportHeight = 900, deferredOpen = false, tokens = {}
     store,
     tokens,
     terminals,
+    dockEvents,
     pendingOpen,
     invokeCalls: method => calls.filter(call => call.method === method),
     settleOpen: async () => {
@@ -295,6 +302,21 @@ test("panel opens, creates a terminal and reports it to the Bridge", async () =>
   assert.equal(harness.body.children[0].classList.contains("is-active"), true);
   // 高度落盘
   assert.ok(harness.store.get(TERMINAL_STATE_KEY).includes("height"));
+});
+
+test("right-docked terminal reveals the tab, lets the dock own visibility, and dismisses back", async () => {
+  const dock = { active: false };
+  const harness = createHarness({ dock });
+  assert.equal(harness.host.classList.contains("hidden"), true, "dock owns the hidden state");
+
+  await harness.panel.newTerminal();
+  assert.deepEqual(harness.dockEvents, ["reveal"]);
+  assert.equal(harness.host.classList.contains("hidden"), true, "terminal open must not bypass dock visibility");
+
+  dock.active = true;
+  harness.panel.toggle();
+  assert.equal(harness.panel.state().open, false);
+  assert.deepEqual(harness.dockEvents, ["reveal", "dismiss"]);
 });
 
 test("terminal input is encoded to base64 and output is written back as bytes", async () => {

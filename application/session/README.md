@@ -40,7 +40,7 @@ Middle 只提供纯切换、历史和驻留策略。
 - `delete.go`：删除记录、释放内存、解绑工作区与快照发布。
 - `draft_submission.go`：未物化草稿的显式提交激活。
 - `draft_entry.go`：`/new` 的旧会话保存、清理与 draft shell 安装。
-- `draft_materialization.go`：首请求物化、标题、commit 与发布顺序。
+- `draft_materialization.go`：首请求物化、标题、commit、task 台账会话切换与发布顺序。
 - `attach.go`：`AttachApplication`，唯一拥有 hot attach 的锁外准备、锁内会话投影
   与锁外发布顺序；冷恢复和草稿物化继续共享同一把过渡锁及 `ViewMu → Unit` 锁序。
 - `resume.go`：hot/restoring/cold 会话选择分支。
@@ -86,7 +86,8 @@ resume/account/notice/close 回调。审批 broker、Session 恢复和账号切�
 
 `ForkApplication` 只拥有 transition/resume 编排；fork snapshot 深拷贝、持久化与
 workspace 绑定仍由注入的 `ForkLocked` 宿主执行。`SubmitApplication` 只拥有显式
-session 的 admission 顺序，队列和 Chat 执行仍由 Conversation/Session state 拥有。
+session 的 admission 顺序；`/`、`#`、`$` 输入在恢复完成后交给注入的 Application
+input dispatcher，队列和 Chat 执行仍由 Conversation/Session state 拥有。
 
 ## 数据流
 

@@ -9,7 +9,7 @@ import (
 
 // 本文件钉的是**判定**（无副作用）：wi-p3-lru 的两条纪律。
 //  1. busy 的会话永不出现在结果里（哪怕因此超出 MaxLiveHosts）；
-//  2. 空闲只看 LastActiveAt（谁来写它由 server 侧的判据管）。
+//  2. 空闲时长本身不淘汰；LastActiveAt 只决定容量超额时谁先走。
 //
 // 执行面（drain/kill/唤醒）的真进程判据在 boot/hub_lru_test.go。
 
@@ -40,7 +40,9 @@ func TestSelectEvictionsDropsLeastRecentlyActiveWhenOverCapacity(t *testing.T) {
 	}
 }
 
-func TestSelectEvictionsNeverDropsBusyEvenOverCapacity(t *testing.T) {
+// TestSelectEvictionsExcludesBusyHostsFromCapacity 钉住 busy 的宿主完全在 LRU
+// 范围之外：既不淘汰，也不占空闲会话的容量名额。
+func TestSelectEvictionsExcludesBusyHostsFromCapacity(t *testing.T) {
 	now := lruNow()
 	limits := LRULimits{MaxLiveHosts: 2, MaxIdleMinutes: 15}
 	for _, reason := range contracthub.BusyReasons() {
@@ -56,27 +58,78 @@ func TestSelectEvictionsNeverDropsBusyEvenOverCapacity(t *testing.T) {
 					t.Fatalf("busy(%s) 被淘汰了：%+v", reason, decision)
 				}
 			}
-			// 超出上限 1 个，且只有两个可淘汰者：最旧的那个走。
-			if len(decisions) != 1 || decisions[0].SessionID != "middle" {
-				t.Fatalf("应只淘汰 middle，实际 %+v", decisions)
+			// 非 busy 宿主恰好两个，未超过上限：busy 不得触发空闲淘汰。
+			if len(decisions) != 0 {
+				t.Fatalf("busy(%s) 不应挤占容量或触发淘汰，实际 %+v", reason, decisions)
 			}
 		})
 	}
 }
 
-func TestSelectEvictionsDropsIdleHostUnderCapacity(t *testing.T) {
+// TestSelectEvictionsCountsOnlyNonBusyHostsAgainstCapacity 钉住 LRU 的淘汰范围：
+// 正在运行的会话不参与容量计算，不能挤占空闲会话的常驻名额。
+func TestSelectEvictionsCountsOnlyNonBusyHostsAgainstCapacity(t *testing.T) {
+	now := lruNow()
+	limits := LRULimits{MaxLiveHosts: 2, MaxIdleMinutes: 15}
+	candidates := []LRUCandidate{
+		{
+			SessionID:    "running",
+			LastActiveAt: now.Add(-time.Hour),
+			Busy:         []contracthub.BusyReason{contracthub.BusyReasonTurnActive},
+		},
+		{SessionID: "idle-old", LastActiveAt: now.Add(-2 * time.Minute)},
+		{SessionID: "idle-new", LastActiveAt: now.Add(-time.Minute)},
+	}
+	if decisions := SelectEvictions(candidates, now, limits); len(decisions) != 0 {
+		t.Fatalf("两个空闲宿主未超过容量 2，运行中宿主不得触发空闲淘汰，实际 %+v", decisions)
+	}
+
+	candidates = append(candidates,
+		LRUCandidate{SessionID: "idle-oldest", LastActiveAt: now.Add(-3 * time.Minute)},
+	)
+	decisions := SelectEvictions(candidates, now, limits)
+	if len(decisions) != 1 || decisions[0].SessionID != "idle-oldest" {
+		t.Fatalf("三个空闲宿主、上限 2 应只淘汰最旧的 idle-oldest，实际 %+v", decisions)
+	}
+	for _, decision := range decisions {
+		if decision.SessionID == "running" {
+			t.Fatalf("运行中宿主进入了 LRU 淘汰结果：%+v", decision)
+		}
+	}
+}
+
+func TestSelectEvictionsTreatsAttachedSessionsAsDetachedOnly(t *testing.T) {
+	now := lruNow()
+	limits := LRULimits{MaxLiveHosts: 2}
+	candidates := []LRUCandidate{
+		{SessionID: "attached-old", LastActiveAt: now.Add(-time.Hour), Attached: true},
+		{SessionID: "idle-old", LastActiveAt: now.Add(-2 * time.Minute)},
+		{SessionID: "idle-new", LastActiveAt: now.Add(-time.Minute)},
+	}
+	if decisions := SelectEvictions(candidates, now, limits); len(decisions) != 0 {
+		t.Fatalf("已 attach 的会话不占 LRU 容量，两个 detached 会话未超限：%+v", decisions)
+	}
+	candidates = append(candidates, LRUCandidate{
+		SessionID: "idle-oldest", LastActiveAt: now.Add(-3 * time.Minute),
+	})
+	decisions := SelectEvictions(candidates, now, limits)
+	if len(decisions) != 1 || decisions[0].SessionID != "idle-oldest" {
+		t.Fatalf("应只淘汰最旧的 detached 会话 idle-oldest，实际 %+v", decisions)
+	}
+}
+
+// TestSelectEvictionsKeepsIdleHostsUnderCapacity 钉住 2026-11-05 的产品口径：
+// sessiond 只按 LRU 容量规律淘汰，不因空闲时长主动退场。旧的 MaxIdleMinutes
+// 字段可以继续作为兼容配置存在，但不得参与淘汰判定。
+func TestSelectEvictionsKeepsIdleHostsUnderCapacity(t *testing.T) {
 	now := lruNow()
 	limits := LRULimits{MaxLiveHosts: 4, MaxIdleMinutes: 15}
 	candidates := []LRUCandidate{
-		{SessionID: "cold", LastActiveAt: now.Add(-16 * time.Minute)},
-		{SessionID: "warm", LastActiveAt: now.Add(-14 * time.Minute)},
+		{SessionID: "cold", LastActiveAt: now.Add(-24 * time.Hour)},
+		{SessionID: "warm", LastActiveAt: now.Add(-16 * time.Minute)},
 	}
-	decisions := SelectEvictions(candidates, now, limits)
-	if len(decisions) != 1 || decisions[0].SessionID != "cold" {
-		t.Fatalf("没超容量时也应淘汰空闲超时的 cold，实际 %+v", decisions)
-	}
-	if decisions[0].Cause != EvictionIdleTimeout {
-		t.Fatalf("原因应为 idle_timeout，实际 %q", decisions[0].Cause)
+	if decisions := SelectEvictions(candidates, now, limits); len(decisions) != 0 {
+		t.Fatalf("容量未超限时不得因空闲时长淘汰宿主，实际 %+v", decisions)
 	}
 }
 

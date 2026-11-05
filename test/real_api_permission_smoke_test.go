@@ -121,7 +121,7 @@ func TestRealAPIPermissionSmoke(t *testing.T) {
 	}
 	projectRoot := t.TempDir()
 	AccountsPath := filepath.Join(projectRoot, "accounts.yaml")
-	copyOpaqueFileManual(t, accountsSource, AccountsPath)
+	copyOpaqueFile(t, accountsSource, AccountsPath)
 
 	harness := newFullChainHarness(t, AccountsPath, projectRoot, 60*time.Second)
 	// 装上**生产同形**的权责配置与**生产审批桥**：默认分组 + 主体授权表 +

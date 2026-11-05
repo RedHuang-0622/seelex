@@ -5,7 +5,8 @@ const INCREMENTAL_KINDS = new Set([
   "subagent.changed", "subagent.tool.started", "subagent.tool.completed",
   "teammate.tool.started", "teammate.tool.completed",
   "chat.changed", "runtime.changed", "worktable.changed", "task.changed",
-  "interaction.opened", "interaction.closed", "team.changed", "compaction.progress"
+  "interaction.opened", "interaction.closed", "team.changed", "compaction.progress",
+  "turn.started", "item.delta"
 ]);
 
 // PROCESS_KINDS 是进程级事件（G2/M2）：不带会话归属（session_id 必空），
@@ -83,6 +84,43 @@ export function applyEvent(snapshot, event, lastSeq = 0, snapshotRevisionFloor =
 
 function applyIncremental(snapshot, event, payload) {
   switch (event.kind) {
+  case "turn.started":
+    if (!payload?.turn_id) return false;
+    // sessiond 的 raw turn event 是最低延迟通道：turn.on 受理后第一帧就到。
+    // 在等模型首 token 的窗口里，先把用户输入和 running 态画出来。
+    snapshot.chat = {
+      ...(snapshot.chat || {}),
+      running: true,
+      request_id: String(payload.turn_id),
+      queued_count: Number(snapshot.chat?.queued_count || 0)
+    };
+    if (typeof payload.input === "string" && payload.input !== "") {
+      snapshot.conversation = upsertMessage(snapshot.conversation, {
+        id: `turn:${payload.turn_id}:user`,
+        role: "user",
+        content: payload.input
+      });
+    }
+    return true;
+  case "item.delta": {
+    if (!payload?.turn_id || typeof payload.delta !== "string" || payload.delta === "") return false;
+    // 首个 delta 同时建立 assistant 占位，之后只做正文 patch。终局
+    // turn.completed 会触发权威快照刷新，以持久 message_id 替换临时行。
+    const id = `turn:${payload.turn_id}:assistant`;
+    const index = snapshot.conversation.findIndex(message => message?.id === id);
+    if (index < 0) {
+      snapshot.conversation = [...snapshot.conversation, {
+        id,
+        role: "assistant",
+        content: payload.delta
+      }];
+    } else {
+      const next = [...snapshot.conversation];
+      next[index] = { ...next[index], content: (next[index].content || "") + payload.delta };
+      snapshot.conversation = next;
+    }
+    return true;
+  }
   case "message.added":
   case "tool.started":
   case "tool.completed":

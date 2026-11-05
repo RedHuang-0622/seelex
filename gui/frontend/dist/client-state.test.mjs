@@ -22,6 +22,27 @@ function makeSnapshot(revision = 1, content = "A") {
   };
 }
 
+test("accepts a new session whose local revision restarts at zero", async () => {
+  const snapshots = [
+    { ...makeSnapshot(12, "old"), session: { id: "session-old" } },
+    { ...makeSnapshot(0, "new"), session: { id: "session-new" }, conversation: [], chat: { running: false } }
+  ];
+  const rendered = [];
+  const client = createGUIClient({
+    loadSnapshot: async () => snapshots.shift(),
+    onSnapshot: snapshot => rendered.push(snapshot.session.id),
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+
+  await client.refresh();
+  await client.refresh();
+
+  assert.deepEqual(rendered, ["session-old", "session-new"],
+    "revision 是会话局部版本；新会话从 0 开始时不能被旧会话的高 revision 当成陈旧快照丢掉");
+  assert.equal(client.current().session.id, "session-new");
+});
+
 test("uses event deltas without reloading snapshots", async () => {
   let loads = 0;
   const incrementals = [];
@@ -40,6 +61,80 @@ test("uses event deltas without reloading snapshots", async () => {
 
   assert.equal(loads, 1);
   assert.deepEqual(incrementals, [["AB", "message.delta"]]);
+});
+
+test("keeps the live user turn and assistant reply across an authoritative refresh", async () => {
+  const snapshots = [
+    {
+      protocol_version: 1,
+      revision: 1,
+      session: { id: "session-live" },
+      conversation: [],
+      chat: { running: false },
+      runtime: {}
+    },
+    {
+      protocol_version: 1,
+      revision: 4,
+      session: { id: "session-live" },
+      // sessiond 的持久行要等回合收尾才出现：中途权威刷新看到的是空会话，
+      // 但事件流已经收到了问题和流式正文。它们不能被这次刷新冲掉。
+      conversation: [],
+      chat: { running: true, request_id: "turn-1" },
+      runtime: {}
+    },
+    {
+      protocol_version: 1,
+      revision: 5,
+      session: { id: "session-live" },
+      conversation: [
+        { id: "user-durable", role: "user", content: "第一问" },
+        { id: "assistant-durable", role: "assistant", content: "第一答" }
+      ],
+      chat: { running: false },
+      runtime: {}
+    }
+  ];
+  const client = createGUIClient({
+    loadSnapshot: async () => snapshots.shift(),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+
+  await client.refresh();
+  await client.handleEvent({
+    protocol_version: 1,
+    seq: 1,
+    delivery_seq: 1,
+    revision: 2,
+    request_id: "turn-1",
+    kind: "turn.started",
+    payload: { turn_id: "turn-1", input: "第一问" }
+  });
+  await client.handleEvent({
+    protocol_version: 1,
+    seq: 2,
+    delivery_seq: 2,
+    revision: 3,
+    request_id: "turn-1",
+    kind: "item.delta",
+    payload: { turn_id: "turn-1", delta: "第一答" }
+  });
+
+  await client.refresh();
+  assert.deepEqual(
+    client.current().conversation.map(message => `${message.role}:${message.content}`),
+    ["user:第一问", "assistant:第一答"],
+    "中途刷新只能替换历史基线，不能把本轮用户行和正在增长的助手行冲掉"
+  );
+
+  await client.refresh();
+  assert.deepEqual(
+    client.current().conversation.map(message => message.id),
+    ["user-durable", "assistant-durable"],
+    "回合结束后应丢弃乐观行，完全使用 sessiond 的持久事实"
+  );
 });
 
 test("reloads a snapshot when an event sequence has a gap", async () => {

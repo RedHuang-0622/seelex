@@ -49,7 +49,12 @@ image = Image.open(src_path).convert("RGBA")
 # 源图四周有透明留白（品牌 canvas 比图形本身大一圈）：先按 alpha 裁到图形，再补 4%
 # 边距并摆到正方形画布上。不裁的话，26px 的品牌位会显示成一个缩小的白块，
 # 图标也会在任务栏/资源管理器里显得比同类应用小一圈。
-bbox = image.getchannel("A").getbbox()
+# 裁切基准是**看得见的底板**（alpha ≥ 128），不是画布上 alpha≈1..16 的灰尘：
+# getbbox() 取 alpha>0，而源图四周存着一圈肉眼不可见的近透明像素（左 71px、上
+# 100px 量级），按它裁会把底板压到画布的 82%，垂直方向还偏 4% —— 26px 的品牌位
+# 会显得比自己那个盒小一圈、并且往下坠 1px。灰尘不参与构图。
+alpha = image.getchannel("A").point(lambda v: 255 if v >= 128 else 0)
+bbox = alpha.getbbox()
 if bbox:
     image = image.crop(bbox)
 side = max(image.size)
@@ -74,3 +79,10 @@ fi
 
 windres "$RC" -O coff -o "$SYSO" --include-dir "$(dirname "$RC")"
 echo "[icon] wrote $SYSO"
+
+# 启动器（D18 转发壳）**也必须**带自己的图标资源：
+# 用户双击的是它，资源管理器显示的是**它自己的**资源，而不是它转发过去的
+# dist/bin/*.exe 的资源。少了这一份，guidev 里的启动器就是系统通用图标。
+LAUNCHER_SYSO="infra/legacy-launcher/rsrc_windows_amd64.syso"
+windres "$RC" -O coff -o "$LAUNCHER_SYSO" --include-dir "$(dirname "$RC")"
+echo "[icon] wrote $LAUNCHER_SYSO"

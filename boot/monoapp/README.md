@@ -6,8 +6,9 @@
 
 ## 职责与非职责
 
-职责：装配 Runtime/Store/Application、mono 前端适配与逆序关闭。非职责：不处理 split
-拓扑的前端进程，不拥有 hub/sessiond 的进程内服务循环。
+职责：装配 Runtime/Store/Application、mono 前端适配与逆序关闭；团队编排后端复用
+`sessiondapp.ConfigureTeamwork`，与 split 宿主保持同一套注册语义。非职责：不处理
+split 拓扑的前端进程，不拥有 hub/sessiond 的进程内服务循环。
 
 ## 文件结构与核心实现
 

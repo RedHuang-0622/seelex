@@ -1,13 +1,12 @@
 package server
 
-// sweep_timer_test.go 是空闲收敛定时触发的判据（wi-p4-gui-tray 顺带补的 P3 缺口）。
+// sweep_timer_test.go 是容量收敛定时触发的判据（wi-p4-gui-tray 顺带补的 P3 缺口）。
 //
 // 判据（对应轮次验收第 5 条）：
 //  1. **零请求**场景下定时器到点仍触发扫描：除 host.register 一次之外不再有任何
-//     驱动请求，空闲会话照样被淘汰（贴 tick 数与淘汰记录的空闲时长）；
-//  2. **判据不变**：定时器与轮询都不写 LastActiveAt——淘汰记录里的
-//     `LastActiveAt` 必须仍是"最后一次真实活动"的那一刻，而不是扫描时刻；
-//  3. 轮询 session.list 仍然救不回一个空闲会话（定时器不会把轮询当活动）。
+//     驱动请求，定时扫描仍持续运行；
+//  2. **无超时淘汰**：容量未超限时空闲宿主常驻，定时器与轮询都不写 LastActiveAt；
+//  3. 轮询 session.list 既不算活动，也不会触发空闲淘汰。
 
 import (
 	"context"
@@ -48,41 +47,20 @@ func backdateLastActive(t *testing.T, index apphub.SessionIndex, sessionID strin
 	}
 }
 
-// closeOnDrain 让"宿主"在收到 drain/kill 时断开连接（真宿主会走收尾后 deregister）。
-//
-// 它只**读**帧，不发请求：判据要的正是"没有驱动请求也能收敛"。
-// 读帧走 client 的唯一读协程（nextBlocking）：这条连接上不许出现第二个读者，
-// 否则收帧协程会与后面的读同时揍同一个 FrameReader（双读，还会把帧偷走）。
-func closeOnDrain(host *client) {
-	go func() {
-		for {
-			frame, err := host.nextBlocking()
-			if err != nil {
-				return
-			}
-			switch frame.Method {
-			case contracthub.MethodHostDrain, contracthub.MethodHostKill:
-				host.close()
-				return
-			}
-		}
-	}()
-}
-
-// waitForEviction 等第一次淘汰（返回 nil 表示到点还没有）。
-func waitForEviction(server *Server, budget time.Duration) []EvictionRecord {
+// waitForSweepTicks 等到定时扫描至少跑过 want 轮（返回最终 tick 数）。
+func waitForSweepTicks(server *Server, budget time.Duration, want int) int {
 	deadline := time.Now().Add(budget)
 	for time.Now().Before(deadline) {
-		if records := server.Evictions(); len(records) > 0 {
-			return records
+		if ticks := server.SweepTicks(); ticks >= want {
+			return ticks
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return server.Evictions()
+	return server.SweepTicks()
 }
 
-// TestSweepTimerConvergesWithoutAnyRequest —— 判据 1/2。
-func TestSweepTimerConvergesWithoutAnyRequest(t *testing.T) {
+// TestSweepTimerRunsWithoutAnyRequest —— 判据 1/2。
+func TestSweepTimerRunsWithoutAnyRequest(t *testing.T) {
 	h, clock := newSweepTimerHarness(t, 15*time.Millisecond, 50*time.Millisecond)
 
 	host := h.dialAndHello()
@@ -99,36 +77,26 @@ func TestSweepTimerConvergesWithoutAnyRequest(t *testing.T) {
 
 	lastActive := created.Add(-20 * time.Minute)
 	backdateLastActive(t, h.index, sessionID, lastActive)
-	closeOnDrain(host)
 
 	// **从这里开始不再发任何请求**：收敛只能来自定时器。
-	records := waitForEviction(h.server, 5*time.Second)
-	ticks := h.server.SweepTicks()
-	if ticks == 0 {
+	ticks := waitForSweepTicks(h.server, 5*time.Second, 2)
+	if ticks < 2 {
 		t.Fatal("零请求场景下定时器一次都没跑（SweepTicks=0）")
 	}
-	if len(records) == 0 {
-		t.Fatalf("定时扫描跑过 %d 轮，但空闲 %s 的会话没有被淘汰（判据 1 失败）",
-			ticks, clock.Now().Sub(lastActive))
+	if records := h.server.Evictions(); len(records) != 0 {
+		t.Fatalf("容量未超限时不得淘汰空闲宿主，实际 %+v", records)
 	}
-	record := records[0]
-	if record.SessionID != sessionID {
-		t.Fatalf("淘汰了 %q，want %q", record.SessionID, sessionID)
+	entry, err := h.index.Get(context.Background(), sessionID)
+	if err != nil {
+		t.Fatalf("索引 Get(%s): %v", sessionID, err)
 	}
-	if record.Cause != apphub.EvictionIdleTimeout {
-		t.Fatalf("淘汰原因 %q，want %q（容量没超，走的必须是空闲超时）", record.Cause, apphub.EvictionIdleTimeout)
+	if entry.State != contracthub.SessionStateActive {
+		t.Fatalf("容量未超限时空闲宿主状态=%q，want active", entry.State)
 	}
-	// 判据 2：定时器不写 LastActiveAt —— 记录里的时间必须还是那次真实活动。
-	if !record.LastActiveAt.Equal(lastActive) {
-		t.Fatalf("淘汰记录里的 LastActiveAt=%s，want %s：说明定时扫描改写了活动时间（判据被污染）",
-			record.LastActiveAt, lastActive)
+	if !entry.LastActiveAt.Equal(lastActive) {
+		t.Fatalf("定时扫描改写了 LastActiveAt：%s → %s", lastActive, entry.LastActiveAt)
 	}
-	if record.IdleFor < 20*time.Minute {
-		t.Fatalf("IdleFor=%s，want ≥20m（按 LastActiveAt 算，不是按扫描时刻算）", record.IdleFor)
-	}
-	t.Logf("判据1/2：零请求下 tick=%d 次后淘汰 %s（cause=%s idle=%s last_active_at=%s）",
-		ticks, record.SessionID, record.Cause, record.IdleFor.Round(time.Second),
-		record.LastActiveAt.Format(time.RFC3339))
+	t.Logf("判据1/2：零请求下 tick=%d 次，空闲 %s 的宿主仍常驻", ticks, clock.Now().Sub(lastActive))
 }
 
 // TestSweepTimerKeepsLastActiveAtUnderPolling —— 判据 3。
@@ -147,7 +115,6 @@ func TestSweepTimerKeepsLastActiveAtUnderPolling(t *testing.T) {
 
 	lastActive := created.Add(-20 * time.Minute)
 	backdateLastActive(t, h.index, sessionID, lastActive)
-	closeOnDrain(host)
 
 	stopPolling := make(chan struct{})
 	defer close(stopPolling)
@@ -173,15 +140,20 @@ func TestSweepTimerKeepsLastActiveAtUnderPolling(t *testing.T) {
 		}
 	}()
 
-	records := waitForEviction(h.server, 5*time.Second)
-	if len(records) == 0 {
-		t.Fatal("一直轮询 session.list 的空闲会话没有被淘汰：轮询被当成了活动（判据被污染）")
+	if ticks := waitForSweepTicks(h.server, 5*time.Second, 2); ticks < 2 {
+		t.Fatalf("轮询期间定时扫描没有运行（ticks=%d）", ticks)
 	}
-	if !records[0].LastActiveAt.Equal(lastActive) {
-		t.Fatalf("轮询把 LastActiveAt 前移了：%s → %s", lastActive, records[0].LastActiveAt)
+	if records := h.server.Evictions(); len(records) != 0 {
+		t.Fatalf("轮询不得触发空闲淘汰，实际 %+v", records)
 	}
-	t.Logf("判据3：轮询期间仍按 last_active_at=%s 淘汰（idle=%s）",
-		records[0].LastActiveAt.Format(time.RFC3339), records[0].IdleFor.Round(time.Second))
+	entry, err := h.index.Get(context.Background(), sessionID)
+	if err != nil {
+		t.Fatalf("索引 Get(%s): %v", sessionID, err)
+	}
+	if !entry.LastActiveAt.Equal(lastActive) {
+		t.Fatalf("轮询把 LastActiveAt 前移了：%s → %s", lastActive, entry.LastActiveAt)
+	}
+	t.Logf("判据3：轮询期间 LastActiveAt 保持 %s，宿主仍常驻", entry.LastActiveAt.Format(time.RFC3339))
 }
 
 // TestSweepTimerNegativeIntervalDisablesTicker —— 显式关闭：

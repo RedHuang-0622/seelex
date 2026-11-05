@@ -154,6 +154,12 @@ func (e *splitEchoTurn) lastInput() string {
 	return e.inputs[len(e.inputs)-1]
 }
 
+func (e *splitEchoTurn) inputCount() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.inputs)
+}
+
 // splitGUIRig 是"真板 + 真宿主 + 真驱动连接 + 装配结果"的现场。
 type splitGUIRig struct {
 	stateDir string
@@ -323,6 +329,56 @@ func TestSplitGUISubmitReachesTheSessiondRow(t *testing.T) {
 			}
 		}
 		return false, nil
+	})
+}
+
+// TestSplitGUIResumeThenContinueMultipleTurns 钉住真实用户路径：
+// session.resume -> conversation.chat -> 同一 sessiond 连续第二轮。
+func TestSplitGUIResumeThenContinueMultipleTurns(t *testing.T) {
+	if testing.Short() {
+		t.Skip("真进程判据（-short 跳过）")
+	}
+	rig := startSplitGUIRig(t)
+	ctx := context.Background()
+
+	if err := rig.attached.Deps.Resume.Resume(ctx, splitGUITestSessionID); err != nil {
+		t.Fatalf("session.resume: %v", err)
+	}
+	for _, sentence := range []string{"恢复后的第一问", "同一会话的第二问", "同一会话的第三问"} {
+		if err := rig.attached.Deps.SessionSubmit.SubmitToSession(ctx, splitGUITestSessionID, sentence); err != nil {
+			t.Fatalf("conversation.chat(%q): %v", sentence, err)
+		}
+		select {
+		case received := <-rig.turn.received:
+			if received != sentence {
+				t.Fatalf("宿主收到 %q，期望 %q", received, sentence)
+			}
+		case <-time.After(45 * time.Second):
+			t.Fatalf("45s 内宿主没有收到 %q；已完成输入=%d last=%q",
+				sentence, rig.turn.inputCount(), rig.turn.lastInput())
+		}
+	}
+	if got := rig.turn.inputCount(); got != 3 {
+		t.Fatalf("同一 sessiond 连续回合数=%d，期望 3", got)
+	}
+
+	splitGUIEventually(t, "三轮都进入 sessiond 框架时间线", func() (bool, error) {
+		entries, err := rig.stores.Router.ReadFrameworkEventsWorkspace(context.Background(), "", splitGUITestSessionID)
+		if err != nil {
+			return false, err
+		}
+		starts := 0
+		completed := 0
+		for _, entry := range entries {
+			kind := string(entry.Payload)
+			if strings.Contains(kind, `"kind":"turn.started"`) {
+				starts++
+			}
+			if strings.Contains(kind, `"kind":"turn.completed"`) {
+				completed++
+			}
+		}
+		return starts == 3 && completed == 3, nil
 	})
 }
 

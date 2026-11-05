@@ -435,8 +435,8 @@ type WorkspacePort interface {
 	Get(id string) (model.WorkspaceInfo, error)
 	List() []model.WorkspaceInfo
 	Delete(id string) error
-	BindSession(sessionID, workspaceID string)
-	UnbindSession(sessionID string)
+	BindSession(sessionID, workspaceID string) error
+	UnbindSession(sessionID string) error
 	SessionWorkspace(sessionID string) (model.WorkspaceInfo, bool)
 	AllBindings() map[string]string
 	DetectGitRemote(rootPath string) string

@@ -28,6 +28,7 @@ func splitTUIDependencies(ports DriverPorts, opts SplitOptions) (tui.Dependencie
 		Answers:      ports.Answers,
 		Observations: ports.Observations,
 		Subagents:    ports.Subagents,
+		Conversation: ports.Conversation,
 	}, tui.DriverOptions{
 		DriverID: splitTUIDriverID,
 		Out:      opts.out(),

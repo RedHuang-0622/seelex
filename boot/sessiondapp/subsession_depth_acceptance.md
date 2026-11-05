@@ -21,7 +21,7 @@ if 本进程是 subsession { depth++ }   // 事实来自 SessiondSpawnerOptions.
 分工请回父会话派生（sub=…）`——环境闸的报错发生在孩子进程里，父只看得到"一个立刻退出、只留
 几行 stderr 的子进程"；早拒让父在自己这一侧拿到可归因的错误。两道并存。
 
-`normalizeSessiond` 一字未改（判据与文案都保留）：`git diff boot/sessiond.go` 只有
+`normalizeSessiond` 一字未改（判据与文案都保留）：`git diff boot/sessiondapp/sessiond.go` 只有
 `attachSubsessionSpawner` 传 `SelfIsSubsession` 与一段注释。
 
 ## 实测 1：真 `seelex-sessiond` 在顶层会话下起得来，没被闸拒

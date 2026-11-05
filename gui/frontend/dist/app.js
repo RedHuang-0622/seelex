@@ -93,7 +93,7 @@ import {
 import { createStreamCadence } from "./stream-cadence.js";
 import { SPRING_PRESETS, animateSpring } from "./spring-motion.js";
 import { flashResizePill, hideResizePill, showResizePill } from "./resize-pill.js";
-import { duplicateSuffix, titleSuffix, readTitleTails, writeTitleTails } from "./sidebar.js";
+import { duplicateSuffix, titleSuffix, readTitleTails, writeTitleTails, sessionTitleFromMessages } from "./sidebar.js";
 import {
   DOCK_STORAGE_KEY,
   VIEW_META,
@@ -196,7 +196,7 @@ const elements = Object.fromEntries([
   "node-detail-modal", "node-detail-close", "node-detail-title", "node-detail-content", "toast", "ui-tooltip",
   "toggle-left-panel", "toggle-right-panel",
   "message-queue",
-  "terminal-panel", "terminal-body", "terminal-tabs", "terminal-resize", "terminal-collapse",
+  "terminal-panel", "terminal-body", "terminal-tabs", "terminal-collapse",
   "terminal-new", "terminal-close", "terminal-hide", "terminal-button",
   "session-permission-modal", "session-permission-close", "session-permission-board"
 ].map(id => [id, document.getElementById(id)]));
@@ -257,7 +257,7 @@ elements["left-nav"]?.addEventListener("click", event => {
 // 只有一个状态，也就不再需要折叠状态与它的 localStorage 键。
 showLeftPage(storageGet(LEFT_PAGE_STORAGE_KEY) || "tasks", false);
 // ── 子页停靠布局（主视图 / 右栏）────────────────────────────
-// 五个子页（conversation/trajectory/status/workbench/code）按 dockState
+// 六个子页（conversation/trajectory/status/workbench/code/terminal）按 dockState
 // 分区到主视图与右栏：点击切换激活页，拖拽可在栏内换序、跨栏置换。
 // 布局与激活是纯前端本地状态（localStorage，键 seelex.dock.v1），
 // 不新增后端/Bridge 契约；布局演算见 dock-layout.js。
@@ -270,7 +270,8 @@ const viewPanels = {
   trajectory: elements.trajectory,
   status: document.querySelector('[data-right-panel="status"]'),
   workbench: document.querySelector('[data-right-panel="workbench"]'),
-  code: document.querySelector('[data-right-panel="code"]')
+  code: document.querySelector('[data-right-panel="code"]'),
+  terminal: elements["terminal-panel"]
 };
 
 function readDockState() {
@@ -292,7 +293,7 @@ function readDockState() {
       },
       active: {
         main: DEFAULT_DOCK_STATE.active.main,
-        right: ["status", "workbench", "code"].includes(legacyRight)
+        right: ["status", "workbench", "code", "terminal"].includes(legacyRight)
           ? legacyRight
           : DEFAULT_DOCK_STATE.active.right
       }
@@ -458,6 +459,10 @@ function runViewActivation(view) {
     // 「资源管理器」子页激活（含由非激活变激活、以及重新点开已激活的页签）：
     // 整批刷新三个数据面。不能只在首次激活拉一次——工作区内容会随回合变化。
     refreshExplorerPages(EXPLORER_PAGES);
+    return;
+  }
+  if (view === "terminal") {
+    terminalPanel.open();
   }
 }
 
@@ -583,7 +588,9 @@ const conversationView = createConversationView(elements.conversation, {
     const parentID = client.current()?.session?.id || "";
     if (!parentID) throw new Error("当前没有可编辑的会话");
     const result = await invoke("EditUserMessageAndFork", parentID, request);
-    await refresh({ scroll: "bottom" });
+    const childID = result?.child_session_id || result?.ChildSessionID || "";
+    if (childID) await resumeSessionFromList(childID);
+    else await refresh({ scroll: "bottom" });
     return result;
   },
   // 自动翻页（滚到顶的 sentinel）走**增量步长**，见 conversation-view.js 的
@@ -1124,7 +1131,7 @@ function render(snapshot, options = {}) {
 function renderIncremental(snapshot, kind, payload, options = {}) {
   if (!snapshot) return;
   const started = performance.now();
-  if (["message.added", "message.delta", "tool.started", "tool.completed"].includes(kind)) {
+  if (["turn.started", "item.delta", "message.added", "message.delta", "tool.started", "tool.completed"].includes(kind)) {
     const conversationRender = chatView.renderConversation(
       snapshot.conversation || [],
       snapshot.chat || {},
@@ -1142,7 +1149,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     renderTrajectory(snapshot);
     // 新用户输入会多出一条索引刻度（助手增量不动索引），按指纹去重后拉取。
     if (kind === "message.added") refreshInputIndex(snapshot);
-    if (kind !== "message.delta") renderProject(snapshot);
+    if (kind !== "message.delta" && kind !== "item.delta") renderProject(snapshot);
     // 工具记录只被"一次工具调用"改变：完成帧到了才拉一次看板（会话级读数，
     // 不进快照；见 renderToolRecordPanel 的口径说明）。
     if (kind === "tool.completed") renderToolRecordPanel();
@@ -1261,7 +1268,7 @@ function flushBufferedIncrementals() {
 // - 其它边界先 flush 正文，再立即提交自己的结构变化，避免工具结果跨过尾字。
 // Snapshot/Event 的应用、revision 与回执水位仍由 client-state 按原顺序处理。
 function handleIncremental(snapshot, kind, payload) {
-  if (kind === "message.delta") {
+  if (kind === "message.delta" || kind === "item.delta") {
     streamCadence.push({ snapshot, kind, payload });
     return;
   }
@@ -2129,14 +2136,18 @@ function resetExplorerData() {
 function renderSessions(sessions, current, capabilities, sessionWorkspaces, workspaces) {
   lastSessionsRender = { sessions, current, capabilities, sessionWorkspaces, workspaces };
   const currentID = current.id || "";
+  // The durable title is committed with the application turn. Until that
+  // boundary arrives, use the current conversation's first real user row so the
+  // selected row never flashes a raw session ID.
+  const currentName = current.name || sessionTitleFromMessages(client.current()?.conversation || []);
   const workspaceNames = new Map(workspaces.map(workspace => [workspace.id, workspace.name]));
   const workspaceNameCounts = new Map();
   for (const workspace of workspaces) {
     const name = workspace.name || "";
     if (name) workspaceNameCounts.set(name, (workspaceNameCounts.get(name) || 0) + 1);
   }
-  const items = sessions.map(session => session.id === currentID && current.name
-    ? { ...session, name: current.name }
+  const items = sessions.map(session => session.id === currentID && currentName
+    ? { ...session, name: currentName }
     : session);
   // 当前会话的补行：目录可能慢一拍（例如刚物化、目录刷新还在路上），补一行
   // 免得视图会话在侧栏里"没有自己"。**草稿不补**：草稿行由后端的草稿槽下发
@@ -2144,7 +2155,7 @@ function renderSessions(sessions, current, capabilities, sessionWorkspaces, work
   // 前端补出来的那行既没有工作区归属（只能落进「未关联会话」），也没有标题，
   // 正是"新建会话一开始跑到未关联里"的第二现场。
   if (currentID && !current.draft && !items.some(session => session.id === currentID)) {
-    items.unshift({ id: currentID, name: current.name || "", current: true });
+    items.unshift({ id: currentID, name: currentName || "", current: true });
   }
   elements["session-count"].textContent = String(items.length);
   elements["session-list"].innerHTML = items.length
@@ -5622,6 +5633,9 @@ async function beginNewSession() {
 }
 
 async function bindWorkspaceAndStart(workspaceID) {
+  state.resumingSessionID = "__workspace-bind__";
+  publishConversationProbe(chatView.renderSessionLoading("switching"));
+  chatView.renderControls(client.current(), true);
   try {
     closeNewSessionModal();
     // 新会话默认未关联工作区：BeginNewSession 会清空上一个会话继承的项目
@@ -5629,7 +5643,18 @@ async function bindWorkspaceAndStart(workspaceID) {
     // 工作区——「工作区会话」仍带项目上下文，首次提交时物化到该项目。
     await beginNewSession();
     await invoke("BindWorkspace", workspaceID);
-  } catch (error) { showToast(error); }
+    await refresh({ scroll: "bottom" });
+  } catch (error) {
+    showToast(error);
+  } finally {
+    state.resumingSessionID = "";
+    const latest = client.current();
+    if (latest) {
+      publishConversationProbe(chatView.render(latest, "bottom", false, composerDraftPageText(latest), streamCadence.phase()));
+      chatView.renderControls(latest);
+      rerenderSessions();
+    }
+  }
 }
 
 function normalizePath(value) {
@@ -5732,6 +5757,14 @@ elements["new-project-create"].addEventListener("click", async () => {
   const button = elements["new-project-create"];
   button.disabled = true;
   try {
+    // split 形态的 workspace 写面由 sessiond 受理；空实例还没有视图会话时，
+    // 先进入草稿建立可路由的会话，再登记项目。已有会话时保持当前任务不变。
+    if (!client.current()?.session?.id) {
+      await beginNewSession();
+      if (!client.current()?.session?.id) {
+        throw new Error("无法建立项目创建所需的草稿会话");
+      }
+    }
     const result = await invoke("CreateWorkspaces", requests);
     const created = Array.isArray(result?.workspaces) ? result.workspaces : [];
     newProjectDrafts = [];
@@ -6813,21 +6846,24 @@ function applyPreviewWidth() {
 })();
 setupFilePreviewResize();
 
-// ── 下栏终端（VS Code 式面板）───────────────────────────────
+// ── 右栏终端（VS Code 式停靠子页）────────────────────────────
 // 后端权威在 gui/terminal（PTY 会话管理：多开、读写、resize、退出码），前端
-// 只画布局：面板是否展开/收起、高度、当前标签是本页状态（localStorage 记忆），
+// 只画布局：终端当前标签与收起态是本页状态（localStorage 记忆），
 // 会话与输出全部来自 Bridge 与 seelex:terminal 事件。快捷键与 VS Code 对齐：
-// Ctrl+` 切换面板（已展开则收起），Ctrl+Shift+` 新建终端。
+// Ctrl+` 切换右栏终端页，Ctrl+Shift+` 新建终端。
 const terminalPanel = createTerminalPanel({
   host: elements["terminal-panel"],
   body: elements["terminal-body"],
   tabsHost: elements["terminal-tabs"],
-  resizeHandle: elements["terminal-resize"],
   collapseButton: elements["terminal-collapse"],
   newButton: elements["terminal-new"],
   closeButton: elements["terminal-close"],
   hideButton: elements["terminal-hide"],
   toggleButton: elements["terminal-button"],
+  dockControlled: true,
+  reveal: () => revealView("terminal"),
+  dismiss: () => revealView("status"),
+  isActive: () => isViewActive(dockState, "terminal"),
   invoke,
   onError: showToast
 });
@@ -6934,8 +6970,9 @@ elements["tool-record-enabled-setting"]?.addEventListener("change", async event 
   setToolRecordSettingStatus("正在应用…");
   try {
     const applied = await invoke("SetToolRecordEnabled", wanted);
-    applyToolRecordSetting(Boolean(applied?.enabled));
-    setToolRecordSettingStatus(Boolean(applied?.enabled) ? "已开启：成功与失败都会被记录" : "已关闭：不再记录新调用（已记的读数保留）");
+    const enabled = typeof applied === "object" ? Boolean(applied?.enabled) : Boolean(applied);
+    applyToolRecordSetting(enabled);
+    setToolRecordSettingStatus(enabled ? "已开启：成功与失败都会被记录" : "已关闭：不再记录新调用（已记的读数保留）");
   } catch (error) {
     // 失败整步不改：把控件回滚到后端当前值，并把原因说出来。
     applyToolRecordSetting(!wanted);

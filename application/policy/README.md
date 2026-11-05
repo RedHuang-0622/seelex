@@ -176,6 +176,8 @@ go test -race ./application/... -count=1
 - `func (application *SwitchApplication) SessionReleaseWindow() int` — SessionReleaseWindow reads the session release window.
 - `func (application *SwitchApplication) SetFullAccess(on bool) bool` — SetFullAccess maps full-access state to the permission tier.
 - `func (application *SwitchApplication) SetPermissionTier(tier string) (string, error)` — SetPermissionTier persists and applies one permission tier.
+- `func (application *SwitchApplication) SetPermissionTierFor(sessionID, tier string) (string, error)` — SetPermissionTierFor persists and applies one permission tier to an explicit
+- `func (application *SwitchApplication) EffectivePermissionTier(sessionID string) string` — EffectivePermissionTier returns the effective session tier, including the
 - `func (application *SwitchApplication) SwitchEffort(level string) error` — SwitchEffort applies a selected or cycled effort level.
 - `func (application *SwitchApplication) SwitchPlugin(ctx context.Context, name string) error` — SwitchPlugin activates/deactivates one process plugin and rebuilds history.
 
@@ -184,6 +186,8 @@ go test -race ./application/... -count=1
 - `func TestPolicyApplicationDelegatesPolicyOperations(t *testing.T)`
 - `func TestPolicyApplicationFullAccessError(t *testing.T)`
 - `func TestPolicyApplicationSetPermissionTierFullPath(t *testing.T)`
+- `func TestPolicyApplicationSetPermissionTierForExplicitSession(t *testing.T)`
+- `func TestPolicyApplicationEffectivePermissionTierUsesSessionFallback(t *testing.T)`
 - `func TestPolicyApplicationSetPermissionTierStopsOnPersistAndRuntimeErrors(t *testing.T)`
 - `func TestPolicyApplicationSetPermissionTierDoesNotResolveNonFull(t *testing.T)`
 - `func TestPolicyApplicationSwitchEffortRunsFullPath(t *testing.T)`

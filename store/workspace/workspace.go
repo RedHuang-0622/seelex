@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/seelex/internal/winhide"
+	"github.com/RedHuang-0622/seelex/store/internal/filelock"
 )
 
 // Info holds a workspace definition.
@@ -154,6 +155,64 @@ func (r *Repo) Load() error {
 	return nil
 }
 
+// Refresh reloads the on-disk index for read-only consumers. Sessiond
+// processes share one workspace_index.json; a binding written by another
+// sessiond is not visible through this process's cached maps until refreshed.
+// Reads that project session→workspace membership must call this before using
+// List/AllBindings.
+func (r *Repo) Refresh() error {
+	if r == nil || r.savePath == "" {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.reloadLocked()
+}
+
+// withMutationLocked serializes workspace-index read-modify-write transactions
+// across every sessiond process sharing this data root. The process mutex keeps
+// callers in this process apart; the byte-range file lock covers other hosts.
+func (r *Repo) withMutationLocked(fn func() error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.savePath == "" {
+		return fn()
+	}
+	return filelock.WithPath(r.savePath+".lock", func() error {
+		if err := r.reloadLocked(); err != nil {
+			return err
+		}
+		return fn()
+	})
+}
+
+// reloadLocked refreshes this process's stale copy while holding both the
+// process mutex and the cross-process index lock.
+func (r *Repo) reloadLocked() error {
+	data, err := os.ReadFile(r.savePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			r.workspaces = make(map[string]Info)
+			r.bindings = make(map[string]string)
+			return nil
+		}
+		return fmt.Errorf("workspace: read index: %w", err)
+	}
+	var snap repoSnapshot
+	if err := json.Unmarshal(data, &snap); err != nil {
+		return fmt.Errorf("workspace: unmarshal index: %w", err)
+	}
+	if snap.Workspaces == nil {
+		snap.Workspaces = make(map[string]Info)
+	}
+	if snap.Bindings == nil {
+		snap.Bindings = make(map[string]string)
+	}
+	r.workspaces = snap.Workspaces
+	r.bindings = snap.Bindings
+	return nil
+}
+
 // ── Workspace CRUD ──────────────────────────────────────────
 
 func (r *Repo) Create(name, rootPath, gitRemote string) (Info, error) {
@@ -170,37 +229,40 @@ func (r *Repo) Create(name, rootPath, gitRemote string) (Info, error) {
 		return Info{}, fmt.Errorf("workspace path is not a directory: %s", absPath)
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	// deduplicate by path
-	for _, w := range r.workspaces {
-		if w.RootPath == absPath {
-			return w, nil
+	var created Info
+	err = r.withMutationLocked(func() error {
+		// deduplicate by path
+		for _, w := range r.workspaces {
+			if w.RootPath == absPath {
+				created = w
+				return nil
+			}
 		}
-	}
 
-	id := fmt.Sprintf("ws-%d", time.Now().UnixNano())
-	for {
-		if _, exists := r.workspaces[id]; !exists {
-			break
+		id := fmt.Sprintf("ws-%d", time.Now().UnixNano())
+		for {
+			if _, exists := r.workspaces[id]; !exists {
+				break
+			}
+			id += "-1"
 		}
-		id += "-1"
-	}
-	w := Info{
-		ID:        id,
-		Name:      name,
-		RootPath:  absPath,
-		GitRemote: strings.TrimSpace(gitRemote),
-		CreatedAt: time.Now(),
-	}
-	r.workspaces[id] = w
+		w := Info{
+			ID:        id,
+			Name:      name,
+			RootPath:  absPath,
+			GitRemote: strings.TrimSpace(gitRemote),
+			CreatedAt: time.Now(),
+		}
+		r.workspaces[id] = w
 
-	if err := r.saveLocked(); err != nil {
-		delete(r.workspaces, id)
-		return Info{}, err
-	}
-	return w, nil
+		if err := r.saveLocked(); err != nil {
+			delete(r.workspaces, id)
+			return err
+		}
+		created = w
+		return nil
+	})
+	return created, err
 }
 
 func (r *Repo) Get(id string) (Info, error) {
@@ -225,26 +287,30 @@ func (r *Repo) List() []Info {
 }
 
 func (r *Repo) Delete(id string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.workspaces[id]; !ok {
-		return fmt.Errorf("%w: %s", ErrNotFound, id)
-	}
-	workspace := r.workspaces[id]
-	removedBindings := make(map[string]string)
-	delete(r.workspaces, id)
-	// remove all bindings to this workspace
-	for sid, wid := range r.bindings {
-		if wid == id {
-			removedBindings[sid] = wid
-			delete(r.bindings, sid)
+	err := r.withMutationLocked(func() error {
+		if _, ok := r.workspaces[id]; !ok {
+			return fmt.Errorf("%w: %s", ErrNotFound, id)
 		}
-	}
-	if err := r.saveLocked(); err != nil {
-		r.workspaces[id] = workspace
-		for sid, wid := range removedBindings {
-			r.bindings[sid] = wid
+		workspace := r.workspaces[id]
+		removedBindings := make(map[string]string)
+		delete(r.workspaces, id)
+		// remove all bindings to this workspace
+		for sid, wid := range r.bindings {
+			if wid == id {
+				removedBindings[sid] = wid
+				delete(r.bindings, sid)
+			}
 		}
+		if err := r.saveLocked(); err != nil {
+			r.workspaces[id] = workspace
+			for sid, wid := range removedBindings {
+				r.bindings[sid] = wid
+			}
+			return err
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	// 项目没了，它的口令密文也不该留在盘上：否则重建同名项目会继承旧口令。
@@ -256,41 +322,41 @@ func (r *Repo) Delete(id string) error {
 }
 
 func (r *Repo) UpdateGitRemote(id, remote string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	w, ok := r.workspaces[id]
-	if !ok {
-		return fmt.Errorf("%w: %s", ErrNotFound, id)
-	}
-	previousRemote := w.GitRemote
-	w.GitRemote = strings.TrimSpace(remote)
-	r.workspaces[id] = w
-	if err := r.saveLocked(); err != nil {
-		w.GitRemote = previousRemote
+	return r.withMutationLocked(func() error {
+		w, ok := r.workspaces[id]
+		if !ok {
+			return fmt.Errorf("%w: %s", ErrNotFound, id)
+		}
+		previousRemote := w.GitRemote
+		w.GitRemote = strings.TrimSpace(remote)
 		r.workspaces[id] = w
-		return err
-	}
-	return nil
+		if err := r.saveLocked(); err != nil {
+			w.GitRemote = previousRemote
+			r.workspaces[id] = w
+			return err
+		}
+		return nil
+	})
 }
 
 // ── Session bindings ────────────────────────────────────────
 
-func (r *Repo) BindSession(sessionID, workspaceID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if workspaceID == "" {
-		delete(r.bindings, sessionID)
-	} else {
-		r.bindings[sessionID] = workspaceID
-	}
-	_ = r.saveLocked()
+func (r *Repo) BindSession(sessionID, workspaceID string) error {
+	return r.withMutationLocked(func() error {
+		if workspaceID == "" {
+			delete(r.bindings, sessionID)
+		} else {
+			r.bindings[sessionID] = workspaceID
+		}
+		return r.saveLocked()
+	})
 }
 
-func (r *Repo) UnbindSession(sessionID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.bindings, sessionID)
-	_ = r.saveLocked()
+func (r *Repo) UnbindSession(sessionID string) error {
+	return r.withMutationLocked(func() error {
+		delete(r.bindings, sessionID)
+		return r.saveLocked()
+	})
 }
 
 func (r *Repo) SessionWorkspace(sessionID string) (Info, bool) {

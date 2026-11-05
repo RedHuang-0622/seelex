@@ -152,22 +152,24 @@ func (r *Repo) SetEnvironment(id, name string, environment Environment, password
 	}
 	note := strings.TrimSpace(environment.Note)
 
-	r.mu.Lock()
-	info := r.workspaces[id]
-	if info.Environments == nil {
-		info.Environments = map[string]Environment{}
-	}
-	info.Environments[normalized] = Environment{SSHEndpoint: endpoint, Note: note}
-	// 第一个环境自动成为默认：否则"配了环境但没默认"会让会话无从选起。
-	if info.DefaultEnv == "" {
-		info.DefaultEnv = normalized
-	}
-	r.workspaces[id] = info
-	if err := r.saveLocked(); err != nil {
-		r.mu.Unlock()
+	if err := r.withMutationLocked(func() error {
+		info, ok := r.workspaces[id]
+		if !ok {
+			return ErrNotFound
+		}
+		if info.Environments == nil {
+			info.Environments = map[string]Environment{}
+		}
+		info.Environments[normalized] = Environment{SSHEndpoint: endpoint, Note: note}
+		// 第一个环境自动成为默认：否则"配了环境但没默认"会让会话无从选起。
+		if info.DefaultEnv == "" {
+			info.DefaultEnv = normalized
+		}
+		r.workspaces[id] = info
+		return r.saveLocked()
+	}); err != nil {
 		return EnvironmentInfo{}, err
 	}
-	r.mu.Unlock()
 
 	// 秘密与索引分开落盘（同 SetConnection 的理由：口令写失败不该回滚非秘密字段）。
 	if r.secrets != nil && (local || password != nil) {
@@ -190,22 +192,20 @@ func (r *Repo) DeleteEnvironment(id, name string) error {
 	if err != nil {
 		return err
 	}
-	r.mu.Lock()
-	info, ok := r.workspaces[id]
-	if !ok {
-		r.mu.Unlock()
-		return ErrNotFound
-	}
-	delete(info.Environments, normalized)
-	if info.DefaultEnv == normalized {
-		info.DefaultEnv = ""
-	}
-	r.workspaces[id] = info
-	if err := r.saveLocked(); err != nil {
-		r.mu.Unlock()
+	if err := r.withMutationLocked(func() error {
+		info, ok := r.workspaces[id]
+		if !ok {
+			return ErrNotFound
+		}
+		delete(info.Environments, normalized)
+		if info.DefaultEnv == normalized {
+			info.DefaultEnv = ""
+		}
+		r.workspaces[id] = info
+		return r.saveLocked()
+	}); err != nil {
 		return err
 	}
-	r.mu.Unlock()
 	if r.secrets != nil {
 		return r.secrets.put(secretKindSSH, environmentSecretKey(id, normalized), "", true)
 	}
@@ -215,23 +215,20 @@ func (r *Repo) DeleteEnvironment(id, name string) error {
 // SetDefaultEnvironment 指定默认环境（必须在表里；空串 = 取消默认）。
 func (r *Repo) SetDefaultEnvironment(id, name string) error {
 	trimmed := strings.TrimSpace(name)
-	r.mu.Lock()
-	info, ok := r.workspaces[id]
-	if !ok {
-		r.mu.Unlock()
-		return ErrNotFound
-	}
-	if trimmed != "" {
-		if _, exists := info.Environments[trimmed]; !exists {
-			r.mu.Unlock()
-			return fmt.Errorf("workspace: environment %q is not configured", trimmed)
+	return r.withMutationLocked(func() error {
+		info, ok := r.workspaces[id]
+		if !ok {
+			return ErrNotFound
 		}
-	}
-	info.DefaultEnv = trimmed
-	r.workspaces[id] = info
-	err := r.saveLocked()
-	r.mu.Unlock()
-	return err
+		if trimmed != "" {
+			if _, exists := info.Environments[trimmed]; !exists {
+				return fmt.Errorf("workspace: environment %q is not configured", trimmed)
+			}
+		}
+		info.DefaultEnv = trimmed
+		r.workspaces[id] = info
+		return r.saveLocked()
+	})
 }
 
 // EnvironmentPassword 返回某环境的口令明文（**仅供运行时消费**，不进 DTO/日志/快照）。

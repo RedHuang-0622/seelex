@@ -125,3 +125,34 @@ func TestRuntimeSessionBundlesArePerSession(t *testing.T) {
 		t.Fatal("PrepareMainSessionHistory for session-a returned false")
 	}
 }
+
+// TestRuntimeAttachContextStoreForExplicitSession 钉住宿主显式交给目标会话的
+// store 必须落在该会话 bundle，而不是“碰巧当前活跃”的另一个 bundle。
+func TestRuntimeAttachContextStoreForExplicitSession(t *testing.T) {
+	runtime := newTestRuntime(t)
+	defer runtime.Shutdown()
+	router, err := store.NewRouter(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer router.Close()
+	runtime.AttachHistoryRouter(router)
+	if _, err := runtime.NewMainSessionWithID("session-a", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.NewMainSessionWithID("session-b", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	storeA := store.NewSessionContextStore(router, "session-a")
+	runtime.AttachSessionContextStoreFor("session-a", storeA)
+	if runtime.SessionContextStoreFor("session-a") == nil {
+		t.Fatal("explicit session-a context store was not attached")
+	}
+	if runtime.SessionContextStoreFor("session-b") != nil {
+		t.Fatal("session-b inherited session-a context store")
+	}
+	if runtime.MainSessionID() != "session-b" {
+		t.Fatalf("explicit attach switched active session to %q", runtime.MainSessionID())
+	}
+}

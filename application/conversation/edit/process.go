@@ -31,19 +31,13 @@ func NewProcess(deps ProcessDeps) *ProcessApplication {
 
 // Run resolves, validates, forks, resumes, submits and rolls back on failure.
 func (application *ProcessApplication) Run(ctx context.Context, parentID string, request protocol.EditUserMessageForkRequest) (protocol.EditUserMessageForkResult, error) {
-	target, cut, parentRevision, err := application.deps.Resolve(parentID, request.TargetEventSeq)
+	forkRequest, err := application.plan(parentID, request)
 	if err != nil {
-		return protocol.EditUserMessageForkResult{}, err
-	}
-	if err := application.deps.Validate(parentID, parentRevision, request.ExpectedRevision, request.TargetEventSeq); err != nil {
 		return protocol.EditUserMessageForkResult{}, err
 	}
 	transition := application.deps.TransitionForKey(parentID)
 	transition.Lock()
-	childID, err := application.deps.Fork(parentID, protocol.ForkRequest{
-		EventSeq: cut, SourceEventSeq: target.Seq, SourceMessageID: target.MessageID,
-		ExpectedEventSeq: request.ExpectedRevision,
-	})
+	childID, err := application.deps.Fork(parentID, forkRequest)
 	transition.Unlock()
 	if err != nil {
 		return protocol.EditUserMessageForkResult{}, err
@@ -58,5 +52,32 @@ func (application *ProcessApplication) Run(ctx context.Context, parentID string,
 			parentID, childID, fmt.Errorf("提交编辑后的输入失败: %w", err),
 		)
 	}
-	return protocol.EditUserMessageForkResult{ChildSessionID: childID, ForkPoint: cut}, nil
+	return protocol.EditUserMessageForkResult{ChildSessionID: childID, ForkPoint: forkRequest.EventSeq}, nil
+}
+
+// Prepare returns the resolved fork plan without writing a child or switching
+// sessions. Split hosts use it while the hub owns child creation.
+func (application *ProcessApplication) Prepare(parentID string, request protocol.EditUserMessageForkRequest) (protocol.EditUserMessageForkResult, error) {
+	forkRequest, err := application.plan(parentID, request)
+	if err != nil {
+		return protocol.EditUserMessageForkResult{}, err
+	}
+	return protocol.EditUserMessageForkResult{
+		ForkPoint:   forkRequest.EventSeq,
+		ForkRequest: &forkRequest,
+	}, nil
+}
+
+func (application *ProcessApplication) plan(parentID string, request protocol.EditUserMessageForkRequest) (protocol.ForkRequest, error) {
+	target, cut, parentRevision, err := application.deps.Resolve(parentID, request.TargetEventSeq)
+	if err != nil {
+		return protocol.ForkRequest{}, err
+	}
+	if err := application.deps.Validate(parentID, parentRevision, request.ExpectedRevision, request.TargetEventSeq); err != nil {
+		return protocol.ForkRequest{}, err
+	}
+	return protocol.ForkRequest{
+		EventSeq: cut, SourceEventSeq: target.Seq, SourceMessageID: target.MessageID,
+		ExpectedEventSeq: request.ExpectedRevision,
+	}, nil
 }

@@ -319,9 +319,12 @@ type fakeRuntime struct {
 	// PermissionGate（内部 RWMutex）同构，否则 -race 报竞争。
 	fullAccessMu   sync.RWMutex
 	subagentPolicy dto.SubagentPolicy
-	// visibleTools 覆盖 VisibleTools 的返回（默认给 [read]）：用例需要
-	// "某个工具名真的可见"时（未知命令提示要把工具与命令分开）才设置。
+	// visibleTools 覆盖 VisibleTools 的返回（默认给 [read]）：用例需要验证
+	// 显式 /toolname 的会话可见面与拒绝路径时设置。
 	visibleTools []model.Tool
+	// dispatchTool is the optional explicit-session tool execution face used by
+	// the /toolname command path.
+	dispatchTool func(ctx context.Context, sessionID, name, argsJSON string) (string, error)
 	// releasedAsyncSessions 记录 ReleaseSessionAsync 收到过哪些会话（"会话销毁即杀
 	// 后台命令"的用例断言 core 真的转了这一道）。
 	releasedAsyncSessions []string
@@ -406,6 +409,13 @@ func (runtime *fakeRuntime) VisibleTools(context.Context) []model.Tool {
 		return runtime.visibleTools
 	}
 	return []model.Tool{{Name: "read", Description: "read files"}}
+}
+
+func (runtime *fakeRuntime) DispatchVisibleTool(ctx context.Context, sessionID, name, argsJSON string) (string, error) {
+	if runtime == nil || runtime.dispatchTool == nil {
+		return "", errors.New("fakeRuntime: direct tool execution is not wired")
+	}
+	return runtime.dispatchTool(ctx, sessionID, name, argsJSON)
 }
 
 func (*fakeRuntime) ActivePlugin() string { return "default" }
@@ -1242,16 +1252,18 @@ func (repo *fakeWorkspace) Delete(id string) error {
 	return nil
 }
 
-func (repo *fakeWorkspace) BindSession(sessionID, workspaceID string) {
+func (repo *fakeWorkspace) BindSession(sessionID, workspaceID string) error {
 	repo.mu.Lock()
 	defer repo.mu.Unlock()
 	repo.bindings[sessionID] = workspaceID
+	return nil
 }
 
-func (repo *fakeWorkspace) UnbindSession(sessionID string) {
+func (repo *fakeWorkspace) UnbindSession(sessionID string) error {
 	repo.mu.Lock()
 	defer repo.mu.Unlock()
 	delete(repo.bindings, sessionID)
+	return nil
 }
 
 func (repo *fakeWorkspace) SessionWorkspace(sessionID string) (model.WorkspaceInfo, bool) {

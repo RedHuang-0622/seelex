@@ -80,6 +80,7 @@ func CloneRuntimeState(runtime RuntimeState) RuntimeState {
 	}
 	copyRuntime.ScheduledTasks = append([]dto.ScheduledTaskStatus(nil), runtime.ScheduledTasks...)
 	copyRuntime.ScheduledCommands = append([]dto.ScheduledCommandInfo(nil), runtime.ScheduledCommands...)
+	copyRuntime.InputSuggestions = append([]dto.Suggestion(nil), runtime.InputSuggestions...)
 	if runtime.Plan != nil {
 		planCopy := *runtime.Plan
 		planCopy.Nodes = clonePlanNodes(runtime.Plan.Nodes)

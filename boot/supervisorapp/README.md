@@ -7,6 +7,7 @@
 ## 职责与非职责
 
 职责：EnsureHub、EnsureHost、ShutdownCascade、二进制探测、endpoint 兼容检查和诊断。
+Windows 上 hub/sessiond 等后台子进程统一经 `internal/winhide` 启动，不弹控制台窗口。
 非职责：不持有会话业务状态、不执行回合、不装配 Application。
 
 ## 文件结构与核心实现

@@ -1,6 +1,6 @@
 ## 生态位
 
-`infra/sessiond` 是 Seelex 会话宿主（`seelex-sessiond`）的**产物入口**：一会话一进程；`--role=subsession` 时复用同一二进制承载 subagent / teammate（实施规格 D2）。它只解析参数、交给装配根 `boot/sessiond.go`（`boot.SessiondOptions` / `boot.RunSessiond`）、跑起来。调用方是控制板（板为该会话拉起宿主）与验收用例（`test/sessiond_process_test.go` 起真进程）。
+`infra/sessiond` 是 Seelex 会话宿主（`seelex-sessiond`）的**产物入口**：一会话一进程；`--role=subsession` 时复用同一二进制承载 subagent / teammate（实施规格 D2）。它只解析参数、交给装配根 `boot/sessiondapp/sessiond.go`（`sessiondapp.SessiondOptions` / `sessiondapp.RunSessiond`）、跑起来。调用方是控制板（板为该会话拉起宿主）与验收用例（`test/sessiond_process_test.go` 起真进程）。
 
 ## 职责
 
@@ -18,12 +18,12 @@
 
 | 文件 | 职责 |
 |---|---|
-| `main.go` | 全部内容：flag 定义、`listFlag`、`boot.RunSessiond` → `Serve` / `Shutdown`、`--version` / `--health` 分支、退出码、`usage` 文案 |
+| `main.go` | 全部内容：flag 定义、`listFlag`、`sessiondapp.RunSessiond` → `Serve` / `Shutdown`、`--version` / `--health` 分支、退出码、`usage` 文案 |
 
 ## 数据流
 
 ```text
-argv ─> flag.Parse ─> boot.SessiondOptions ─> boot.RunSessiond（角色校验 + 装配）
+argv ─> flag.Parse ─> sessiondapp.SessiondOptions ─> sessiondapp.RunSessiond（角色校验 + 装配）
                                              ├─> --version / --health：只自检，不 Serve
                                              └─> app.Serve()（一会话一进程）─> app.Shutdown()
 --plugin / --permission-group / --spec ─> boot（权限面 ∩ 插件面）
@@ -31,23 +31,23 @@ argv ─> flag.Parse ─> boot.SessiondOptions ─> boot.RunSessiond（角色校
 
 ## 依赖方向
 
-允许：标准库、`boot`、`internal/buildinfo`。
-禁止：业务实现包（同上）与 `contract/hub`。`boot/sessiond.go` 是协议版本的唯一声明点。
+允许：标准库、`boot/sessiondapp`、`internal/buildinfo`。
+禁止：业务实现包（同上）与 `contract/hub`。协议版本的唯一声明点是 `contract/hub/version.go`，由 `sessiondapp` 间接透出。
 
 ## 并发与错误语义
 
 - `--system-prompt` 内联形式仅供调试：会暴露在进程列表，启动必打警告（警告在 `boot/`）。
 - `--system-prompt-file` 要求 0600 且**读完即删**：生产路径，入口只透传路径。
 - `--tools-policy` / `--model-policy` 留空表示「没给」，入口不替它填默认值——填空值就分不清「没给」与「给了默认值」。
-- `Serve` 返回 `boot.ErrRuntimeNotWired` → 退出码 `3`；`Shutdown` 的错误只打 stderr。
+- `Serve` 返回 `sessiondapp.ErrRuntimeNotWired` → 退出码 `3`；`Shutdown` 的错误只打 stderr。
 
 ## 扩展方式
 
-新增装配参数：加到 flag、写进 `boot.SessiondOptions`、判定写在 `boot/`；若它同时要进 `--spec` 打包形式，改 `boot` 里的 spec 结构，入口不动。单文件上限 200 行（[`test/infra_imports_test.go`](../../test/infra_imports_test.go)），接近上限就说明该拆装配或改由 `boot` 承担。
+新增装配参数：加到 flag、写进 `sessiondapp.SessiondOptions`、判定写在 `boot/sessiondapp`；若它同时要进 `--spec` 打包形式，改该包的 spec 结构，入口不动。单文件上限 200 行（[`test/infra_imports_test.go`](../../test/infra_imports_test.go)），接近上限就说明该拆装配或改由 `boot/sessiondapp` 承担。
 
 ## Review 指南
 
-- 入口里出现权限判定、默认值填充、文件读取，一律打回 `boot/`。
+- 入口里出现权限判定、默认值填充、文件读取，一律打回 `boot/sessiondapp`。
 - 「只收窄不放宽」一旦在入口实现，就会有两个真相；审查时搜 `infra/` 里的 `if` 分支是否只是 flag 分支。
 - `--parent-upid` 与 `--kind` 的缺省值不能悄悄放宽 subsession 语义（无父不许起）。
 

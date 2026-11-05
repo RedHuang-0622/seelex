@@ -12,8 +12,15 @@ import (
 // restore and the conversation submit command.
 type SubmitDeps struct {
 	Materialize func(sessionID, text string) error
-	Loaded      func(sessionID string) (loaded, contentUnloaded bool)
-	Resume      func(sessionID string) error
+	// IsDraftTarget runs before Materialize. A freshly materialized draft has
+	// an activated engine but no persisted SessionRecord yet; Resume would try
+	// to cold-load that non-existent file and reject the first question.
+	IsDraftTarget func(sessionID string) bool
+	Loaded        func(sessionID string) (loaded, contentUnloaded bool)
+	Resume        func(sessionID string) error
+	// RouteSigil hands a command/skill invocation to the existing application
+	// input router. The callback binds the explicit session before dispatch.
+	RouteSigil func(context.Context, string, string) error
 	// Submit 把一条输入交给对话提交口；images 是这条输入随行的图片附件
 	// （输入框拖拽 / 粘贴），没有图时为 nil。
 	Submit func(context.Context, string, string, []dto.ComposerImage) error
@@ -50,14 +57,24 @@ func (application *SubmitApplication) SubmitToSessionWithImages(
 	if sessionID == "" {
 		return errors.New("session ID is required")
 	}
+	wasDraft := application.deps.IsDraftTarget != nil && application.deps.IsDraftTarget(sessionID)
 	if err := application.deps.Materialize(sessionID, text); err != nil {
 		return err
 	}
 	loaded, contentUnloaded := application.deps.Loaded(sessionID)
-	if !loaded || contentUnloaded {
+	if !wasDraft && (!loaded || contentUnloaded) {
 		if err := application.deps.Resume(sessionID); err != nil {
 			return err
 		}
+	}
+	if dto.HasSigilPrefix(text) {
+		if len(images) > 0 {
+			return errors.New("command and skill input cannot carry images")
+		}
+		if application.deps.RouteSigil == nil {
+			return errors.New("application input router is not wired")
+		}
+		return application.deps.RouteSigil(ctx, sessionID, text)
 	}
 	return application.deps.Submit(ctx, sessionID, text, images)
 }

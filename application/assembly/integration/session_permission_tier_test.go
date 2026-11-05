@@ -96,6 +96,23 @@ func TestPermissionTierProjectionPerSession(t *testing.T) {
 	}
 }
 
+// TestSetPermissionTierForCreatesRoutedSessionUnit covers the split-host path:
+// the hub may set a tier before the sessiond application has activated that
+// session. The write must still create the routed unit and update the gate.
+func TestSetPermissionTierForCreatesRoutedSessionUnit(t *testing.T) {
+	service := newLegacyTestService(t, &fakeEngine{})
+	effective, err := service.components.policyApplication.SetPermissionTierFor("session-route", dto.PermissionTierAuto)
+	if err != nil {
+		t.Fatalf("SetPermissionTierFor(auto): %v", err)
+	}
+	if effective != dto.PermissionTierAuto {
+		t.Fatalf("effective tier = %q, want auto", effective)
+	}
+	if got := service.permissionTierForSession("session-route"); got != dto.PermissionTierAuto {
+		t.Fatalf("routed session tier = %q, want auto", got)
+	}
+}
+
 // TestSetPermissionTierRejectsUnknown：非法档位 id 报错且**不改变**当前档位。
 func TestSetPermissionTierRejectsUnknown(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})

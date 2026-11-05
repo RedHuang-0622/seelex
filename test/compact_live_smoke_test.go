@@ -24,12 +24,16 @@ package test
 import (
 	"context"
 	"fmt"
+	"github.com/RedHuang-0622/seelex/application"
+	"github.com/RedHuang-0622/seelex/kernel/limit"
 	"github.com/RedHuang-0622/seelex/middle/protocol/model"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // compactSmokeContextWindow / MaxTokens：把窗口调小到几十 k，让两三轮真实回合
@@ -49,7 +53,7 @@ func TestCompactLivePreflight(t *testing.T) {
 	}
 	projectRoot := t.TempDir()
 	AccountsPath := filepath.Join(projectRoot, "accounts.yaml")
-	copyAccountsOpaqueForCompact(t, accountsSource, AccountsPath)
+	copyOpaqueFile(t, accountsSource, AccountsPath)
 	rewriteAccountsContextLimits(t, AccountsPath, compactSmokeContextWindow, compactSmokeMaxTokens)
 
 	harness := newFullChainHarness(t, AccountsPath, projectRoot, 60*time.Second)
@@ -76,13 +80,22 @@ func TestCompactLiveSmoke(t *testing.T) {
 	if accountsSource == "" {
 		t.Skip("设置 SEELEX_SMOKE_ACCOUNTS 指向 accounts.yaml 才能运行真实 API compact 冒烟")
 	}
+	// 本用例验证的是“有模型读后感的厚摘要压缩”；本机 seelex.yaml 可以按用户选择
+	// 关闭该功能，但关闭后只会验证失败留痕路径。这里只改进程级测试副本并要求
+	// cleanup 原样还原，源配置一个字都不写。
+	previousLimits := limit.Get()
+	enabledLimits := previousLimits
+	enabledLimits.ContextCompactionSummary.Enabled = true
+	limit.Apply(enabledLimits)
+	t.Cleanup(func() { limit.Apply(previousLimits) })
 
 	projectRoot := t.TempDir()
 	AccountsPath := filepath.Join(projectRoot, "accounts.yaml")
-	copyAccountsOpaqueForCompact(t, accountsSource, AccountsPath)
+	copyOpaqueFile(t, accountsSource, AccountsPath)
 	rewriteAccountsContextLimits(t, AccountsPath, compactSmokeContextWindow, compactSmokeMaxTokens)
 
-	harness := newFullChainHarness(t, AccountsPath, projectRoot, 90*time.Second)
+	harness := newFullChainHarnessWithLimits(t, AccountsPath, projectRoot, 90*time.Second, true,
+		limit.Limits{ContextCompactionSummary: limit.CompactionSummaryLimits{Enabled: true}})
 	defer harness.components.Runtime.Lifecycle.Shutdown()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
@@ -105,7 +118,11 @@ func TestCompactLiveSmoke(t *testing.T) {
 					}
 					count++
 					if count <= 30 || count%25 == 0 {
-						t.Logf("event#%d %s", count, event.Kind)
+						payload := truncateForLog(string(event.Payload))
+						if event.Kind == application.EventCompactionProgress {
+							payload = string(event.Payload)
+						}
+						t.Logf("event#%d %s payload=%s", count, event.Kind, payload)
 					}
 				case <-stopLog:
 					return
@@ -127,8 +144,11 @@ func TestCompactLiveSmoke(t *testing.T) {
 				stage, err, snapshot.Chat.Running, snapshot.Chat.Error, describeConversationTail(snapshot.Conversation, 4))
 		}
 		snapshot := viewSnapshot(t, harness.components.Session.Snapshot)
+		if sessionID := snapshot.Session.ID; sessionID != "" {
+			t.Logf("%s 上下文存储已绑定=%v", stage, harness.runtime.SessionContextStoreFor(sessionID) != nil)
+		}
 		if snapshot.Chat.Error != "" {
-			t.Fatalf("%s：真实回合失败: %s", stage, snapshot.Chat.Error)
+			t.Fatalf("%s：真实回合失败: %s；压缩记录=%+v", stage, snapshot.Chat.Error, compactRecords(snapshot))
 		}
 		return snapshot
 	}
@@ -157,7 +177,7 @@ func TestCompactLiveSmoke(t *testing.T) {
 					t.Logf("%s 结束：v%d origin=%s 区间=%s..%s（事件 %d..%d）frame_ref=%s bytes=%d",
 						stage, record.Version, record.Origin, record.MessageFrom, record.MessageTo,
 						record.EventFrom, record.EventTo, record.FrameRef, record.FrameBytes)
-					if strings.HasPrefix(record.Reason, "context_budget") {
+					if !record.Failed && strings.HasPrefix(record.Reason, "context_budget") {
 						compacted = record
 					}
 				}
@@ -288,17 +308,6 @@ func truncateForLog(value string) string {
 		return text
 	}
 	return string([]rune(text)[:120]) + "…"
-}
-
-func copyAccountsOpaqueForCompact(t *testing.T, source, destination string) {
-	t.Helper()
-	raw, err := os.ReadFile(source)
-	if err != nil {
-		t.Fatalf("读取账号配置失败: %v", err)
-	}
-	if err := os.WriteFile(destination, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // rewriteAccountsContextLimits 把账号副本的上下文预算调小（只动 t.TempDir() 的

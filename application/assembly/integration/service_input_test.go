@@ -258,8 +258,8 @@ func TestSuggestionsAndSkillRouting(t *testing.T) {
 	if !strings.Contains(prompt, "## Effort Workflow") {
 		t.Fatalf("prompt missing effort: %q", prompt)
 	}
-	if modelInput != "/review strict" {
-		t.Fatalf("slash Skill model input = %q", modelInput)
+	if modelInput != "strict" {
+		t.Fatalf("slash Skill must submit only the trailing request, got %q", modelInput)
 	}
 	if !trustedSkillInHistory(t, firstSentHistory, "review", "review prompt") {
 		t.Fatalf("activated skill body must appear in assembled engine history: %#v", firstSentHistory)
@@ -274,7 +274,7 @@ func TestSuggestionsAndSkillRouting(t *testing.T) {
 	modelInput = engine.lastInput
 	secondSentHistory := append([]contract.EngineMessage(nil), engine.historyBeforeChat...)
 	engine.mu.Unlock()
-	if modelInput != "$review focused" || strings.Contains(prompt, "## Trusted Active Skill") {
+	if modelInput != "focused" || strings.Contains(prompt, "## Trusted Active Skill") {
 		t.Fatalf("dollar Skill input=%q prompt=%q", modelInput, prompt)
 	}
 	if !trustedSkillInHistory(t, secondSentHistory, "review", "review prompt") {

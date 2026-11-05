@@ -20,6 +20,7 @@ func TestWorkspaceReadValidationCoversEveryOp(t *testing.T) {
 		hub.WorkspaceReadOpRepos,
 		hub.WorkspaceReadOpChanges,
 		hub.WorkspaceReadOpCommit,
+		hub.WorkspaceReadOpCatalog,
 	} {
 		t.Run(op, func(t *testing.T) {
 			params := hub.WorkspaceReadParams{

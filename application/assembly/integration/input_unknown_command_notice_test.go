@@ -36,10 +36,9 @@ func TestUnknownCommandNoticeSeparatesToolsFromCommands(t *testing.T) {
 		name      string
 		wantHints []string
 	}{
-		// 工具名（`/` 面板会列出来）→ 说清工具不能从输入框执行 + 指出命令入口。
-		{name: "compact_context", wantHints: []string{"模型侧工具", "不能从输入框直接执行", "/compact"}},
-		// 纯工具名 → 只说明工具属性，不编造命令。
-		{name: "bash", wantHints: []string{"模型侧工具", "不能从输入框直接执行"}},
+		// 工具名 → 指出显式执行语法（实际执行仍由 InputRouter 先行拦截）。
+		{name: "compact_context", wantHints: []string{"当前会话可见工具", "/compact_context <JSON参数>"}},
+		{name: "bash", wantHints: []string{"当前会话可见工具", "/bash <JSON参数>"}},
 		// 拼写错（相邻换位）→ 直接给出正确写法。
 		{name: "comapct", wantHints: []string{"你是想用 /compact 吗"}},
 		// 完全无关 → 只说未知 + 指向 /help，不硬凑提示。
@@ -57,7 +56,7 @@ func TestUnknownCommandNoticeSeparatesToolsFromCommands(t *testing.T) {
 				t.Fatalf("纯工具名不该被映射到命令：%q", notice)
 			}
 			if testCase.name == "nonsense_xyz" {
-				if strings.Contains(notice, "模型侧工具") || strings.Contains(notice, "你是想用") {
+				if strings.Contains(notice, "当前会话可见工具") || strings.Contains(notice, "你是想用") {
 					t.Fatalf("无关名字不该硬凑提示：%q", notice)
 				}
 			}
@@ -65,13 +64,24 @@ func TestUnknownCommandNoticeSeparatesToolsFromCommands(t *testing.T) {
 	}
 }
 
-// TestUnknownCommandSubmitKeepsNoticeNotError：未知命令仍然不是错误（照常回
-// notice），只是这次 notice 带能走下去的提示。
-func TestUnknownCommandSubmitKeepsNoticeNotError(t *testing.T) {
+// TestUnknownSlashSubmitReturnsExplicitError：未知名称不得降级成普通聊天。
+func TestUnknownSlashSubmitReturnsExplicitError(t *testing.T) {
 	runtime := &fakeRuntime{visibleTools: []model.Tool{{Name: "compact_context"}}}
-	service := newLegacyTestService(t, &fakeEngine{}, withTestRuntime(runtime))
-	if err := service.submitCommand(context.Background(), "/compact_context"); err != nil {
-		t.Fatalf("未知命令不应报错：%v", err)
+	engine := &fakeEngine{}
+	service := newLegacyTestService(t, engine, withTestRuntime(runtime))
+	err := service.components.submitApplication.SubmitToSession(
+		context.Background(), "session-a", "/not_registered {}",
+	)
+	if err == nil {
+		t.Fatal("unknown slash name must return an explicit error")
+	}
+	if !strings.Contains(err.Error(), "not_registered") {
+		t.Fatalf("error must name the unknown input: %v", err)
+	}
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	if len(engine.chatInputs) != 0 {
+		t.Fatalf("unknown slash name degraded to chat: %v", engine.chatInputs)
 	}
 }
 
@@ -93,9 +103,9 @@ func TestHelpStatesPanelListsOnlyExecutableEntries(t *testing.T) {
 		t.Fatalf("/help 应列出已注册命令：%q", notice)
 	}
 	for _, want := range []string{
-		"只列可直接提交的入口",
-		"工具由模型调用、不在此列出",
-		"先把该能力注册成命令",
+		"面板只列命令与 Skill",
+		"当前会话可见工具也可用",
+		"/<tool> <JSON参数>",
 		applicationinput.SigilSkill + "<name>",
 	} {
 		if !strings.Contains(notice, want) {

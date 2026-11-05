@@ -46,8 +46,8 @@ func (workspace *fakeWorkspace) List() []model.WorkspaceInfo {
 func (workspace *fakeWorkspace) Delete(string) error {
 	return nil
 }
-func (workspace *fakeWorkspace) BindSession(string, string) {}
-func (workspace *fakeWorkspace) UnbindSession(string)       {}
+func (workspace *fakeWorkspace) BindSession(string, string) error { return nil }
+func (workspace *fakeWorkspace) UnbindSession(string) error       { return nil }
 func (workspace *fakeWorkspace) SessionWorkspace(string) (model.WorkspaceInfo, bool) {
 	return model.WorkspaceInfo{}, false
 }
@@ -122,10 +122,10 @@ func (workspaceBasePort) Create(string, string, string) (model.WorkspaceInfo, er
 func (workspaceBasePort) Get(string) (model.WorkspaceInfo, error) {
 	return model.WorkspaceInfo{}, nil
 }
-func (workspaceBasePort) List() []model.WorkspaceInfo { return nil }
-func (workspaceBasePort) Delete(string) error         { return nil }
-func (workspaceBasePort) BindSession(string, string)  {}
-func (workspaceBasePort) UnbindSession(string)        {}
+func (workspaceBasePort) List() []model.WorkspaceInfo      { return nil }
+func (workspaceBasePort) Delete(string) error              { return nil }
+func (workspaceBasePort) BindSession(string, string) error { return nil }
+func (workspaceBasePort) UnbindSession(string) error       { return nil }
 func (workspaceBasePort) SessionWorkspace(string) (model.WorkspaceInfo, bool) {
 	return model.WorkspaceInfo{}, false
 }

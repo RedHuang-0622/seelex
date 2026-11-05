@@ -47,6 +47,10 @@ func (u unwiredPolicy) SetPermissionTier(string) (string, error) {
 	return "", headlessUnwired(u.view, "切换权限档位（SetPermissionTier）", "policy.write")
 }
 
+func (u unwiredPolicy) SwitchPlugin(context.Context, string) error {
+	return headlessUnwired(u.view, "切换插件（SwitchPlugin）", "policy.write")
+}
+
 type unwiredPerf struct{ view *DriverView }
 
 func (u unwiredPerf) PerfStats() (application.PerfStats, error) {

@@ -71,7 +71,8 @@ type HubOptions struct {
 	// Push 直接注入推送扇出器（测试/装配方用）；空则装配一个默认的
 	// `application/hub.Fanout`（P1 的推送状态只在本进程内存里，重启即空）。
 	Push *apphub.Fanout
-	// Limits 是 LRU 淘汰的两个数（D13：runtime.max_live_hosts / runtime.max_idle_minutes）。
+	// Limits 是 LRU 淘汰参数（D13）。MaxLiveHosts 是唯一容量阈值；
+	// MaxIdleMinutes 仅为旧配置兼容保留，不再触发 timeout 淘汰。
 	// 零值 = 出厂值 4 / 15；由 kernel/limit 的配置值经入口传进来。
 	Limits apphub.LRULimits
 	// Launcher 是"把已淘汰会话拉起来"的端口（wi-p3-lru 的唤醒）。空 = 不能唤醒：
@@ -245,6 +246,15 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		release()
 		return nil, err
 	}
+	editFork, err := newHubEditForkFromStores(journalStores, opts.StorePath)
+	if err != nil {
+		if journalStores != nil {
+			_ = journalStores.Close()
+		}
+		_ = listener.Close()
+		release()
+		return nil, err
+	}
 	// 会话只读面（W4）：板这一侧**不再开数据根查库**——`opts.Reads` 只在显式注入
 	// 时非 nil（测试夹具/装配方），其余一律由服务端走宿主隧道（host.invoke）。
 	// 于是这里没有"读面句柄"要开、要关、要在失败路径上回滚。
@@ -272,6 +282,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		Limits:   opts.Limits,
 		Launcher: opts.Launcher,
 		Reads:    reads,
+		EditFork: editFork,
 		// 读面的窗口口径从这里进服务端：入口（infra/hub）把它从 kernel/limit 的
 		// limits.history_window 读进来，服务端只认这一个数。
 		HistoryWindow: opts.HistoryWindow,

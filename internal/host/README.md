@@ -28,13 +28,13 @@ Application 只看到 `contract` 与领域包定义的消费方接口。
 |---|---|
 | `engine_port.go` | 会话级 Engine 路由、历史安装、取消与内存释放。 |
 | `runtime_port.go`、`runtime_narrow_ports.go` | Runtime 读面、任务、调度、子代理与策略端口。 |
-| `session_manager.go`、`session_records.go` | Session Manager 与记录分页适配。 |
-| `session_workspace_ports.go`、`workspace_environment_port.go` | Workspace、Git、环境表与会话 binding。 |
-| `role_permission_port.go`、`role_sessions.go` | 角色权限、SSH 路径与角色会话工厂。 |
-| `account_admin.go`、`account_window.go` | 账号 CRUD、热注册与窗口策略。 |
-| `compaction_index_port.go`、`compressed_turn_store.go` | 上下文压缩与压缩轮次端口。 |
-| `conversation_stream.go`、`residency.go` | 流式输出、驻留与释放适配。 |
-| `goal_coordinator.go`、`skill_activation.go` | Goal 与 Skill 宿主适配。 |
+| `sessionadapter/session_manager.go`、`conversationadapter/session_records.go` | Session Manager 与记录分页适配。 |
+| `session_workspace_ports.go`、`workspaceadapter/environment.go` | Workspace、Git、环境表与会话 binding。 |
+| `sessionadapter/role_permission_port.go`、`policyadapter/role_sessions.go` | 角色权限、SSH 路径与角色会话工厂。 |
+| `executionadapter/account_admin.go`、`policyadapter/account_window.go` | 账号 CRUD、热注册与窗口策略。 |
+| `compaction_index_port.go`、`conversationadapter/compressed_turn_store.go` | 上下文压缩与压缩轮次端口。 |
+| `conversationadapter/conversation_stream.go`、`policyadapter/residency.go` | 流式输出、驻留与释放适配。 |
+| `executionadapter/goal_coordinator.go`、`policyadapter/skill_activation.go` | Goal 与 Skill 宿主适配。 |
 | `messages.go`、`error_presentation.go` | DTO 转换与错误呈现。 |
 
 ## 核心实现
@@ -233,7 +233,7 @@ go test ./e2e/ -run 'Boundary|Store|Facade|Session' -count=1
 - `func (residencyPort) Evict(deps applicationsession.EvictionDeps)`
 - `func (residencyPort) Archive(deps applicationsession.ArchiveUseCaseDeps, sessionID string) error`
 
-### role_permission_port.go
+### sessionadapter/role_permission_port.go
 
 - `func (port SessionPort) rolePermissionStore() *storerole.PermissionStore` — rolePermissionStore 返回本端口的登记存储（存储未装配时 nil）。
 - `func (port SessionPort) rolePermissionProject(sessionID string) string` — rolePermissionProject 解析会话归属的项目（登记的键是 (项目, 会话, 角色)）。
@@ -513,7 +513,7 @@ go test ./e2e/ -run 'Boundary|Store|Facade|Session' -count=1
 - `func NewSkillActivationPort() applicationpolicy.SkillActivationPort` — NewSkillActivationPort exposes the Engine skill activator through the
 - `func (skillActivationPort) Activate( name string, skills contract.SkillPort, apply func(model.SkillInfo), ) (model.SkillInfo, error)`
 
-### workspace_environment_port.go
+### workspaceadapter/environment.go
 
 - `func (port WorkspacePort) WorkspaceEnvironments(id string) ([]model.WorkspaceEnvironmentInfo, string, error)` — WorkspaceEnvironments 实现 contract.WorkspaceEnvironmentPort：返回该项目全部环境
 - `func (port WorkspacePort) SetWorkspaceEnvironment(id, name string, change model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error)` — SetWorkspaceEnvironment 实现写面：Delete=true 走删除；否则写入并（可选）设为默认。

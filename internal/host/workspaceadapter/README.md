@@ -9,6 +9,8 @@
 
 - 工作区摘要、连接配置摘要和文件/git 只读结果的形状转换。
 - 将口令写入的字符串语义还原为存储层指针三态。
+- 透传 `Refresh`，让 sessiond 在生成跨会话工作区投影前能重新读取 hub 写入的
+  `workspace_index.json`；适配器不得把这层可选能力藏在具体 `Repo` 后面。
 
 ## 非职责
 
@@ -23,6 +25,6 @@
 ## 验证
 
 ```text
-go test ./internal/host/... ./boot/sessiondapp/...
+go test ./internal/host/workspaceadapter ./internal/host/... ./boot/sessiondapp/...
 go build ./...
 ```

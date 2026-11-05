@@ -21,11 +21,6 @@ func handleWorkspaceWrite(ctx context.Context, s *Server, conn *connState, frame
 	if err := params.Validate(); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "workspace.write 参数非法: "+err.Error(), "检查 op")
 	}
-	if workspaceWriteIsMutation(params.Op) {
-		if refusal := s.requireWorkspaceWriteTier(ctx, params.SessionID); refusal != nil {
-			return nil, refusal
-		}
-	}
 	raw, refusal := s.invokeOwner(ctx, params.SessionID, contracthub.MethodWorkspaceWrite, apphub.UnitMethodWorkspaceWrite, params)
 	if refusal != nil {
 		return nil, refusal
@@ -44,25 +39,6 @@ func handleWorkspaceWrite(ctx context.Context, s *Server, conn *connState, frame
 		result.AuditSeq = auditSeq
 	}
 	return &result, nil
-}
-
-func (s *Server) requireWorkspaceWriteTier(ctx context.Context, sessionID string) *contracthub.ProtocolError {
-	raw, refusal := s.invokeOwner(ctx, sessionID, contracthub.MethodPolicyRead, apphub.UnitMethodPolicyRead,
-		contracthub.PolicyParams{SessionID: sessionID, Op: contracthub.PolicyOpEffectivePermissionTier})
-	if refusal != nil {
-		return refusal
-	}
-	var result contracthub.PolicyResult
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return protocolError(LocalCodeReadFailed, "workspace.write 权限档读数非法: "+err.Error(),
-			"宿主必须回 PolicyResult.string_value")
-	}
-	if !contracthub.WorkspaceWriteAllowedByTier(result.StringValue) {
-		return protocolError(contracthub.ErrCodeCapabilityMissing,
-			fmt.Sprintf("会话权限档 %q 不包含项目写能力", result.StringValue),
-			"切换到 edit / auto / full 后再执行 workspace.write")
-	}
-	return nil
 }
 
 func workspaceWriteIsMutation(op string) bool {

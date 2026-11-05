@@ -469,11 +469,9 @@ func asExitError(err error, target **exec.ExitError) bool {
 //   - 子进程**自己**以 subsession 身份注册进真 hub（真 exe + 真 pipe + 真 lease）；
 //   - hub 把这条注册算在**父会话名下**（`session.list` 里父行的 subsessions 有它）。
 //
-// 第二件事当前**不成立**：`boot/sessiond_host.go:493-497` 的 ReportSubsessionSpawned
-// 只发 `{"sub_id": ...}`（不带 PID/Role/Kind/ParentUPID），而子进程自己 register 时
-// 也不带 Parent 块（同一文件 :register 只发 `{"upid": ...}`）。所以 hub 侧的
-// 身份投影（application/hub/server/lru_rpc.go 的 handleHostSubsessionSpawned）
-// 没有生产者。这条缺口如实记为 wantAttribution=false，等生产者落地后翻成 true。
+// 第二件事由两层生产者共同保证：父宿主的 host.subsession.spawned 给出子身份，
+// 子进程 register 的 parent 块把连接挂回父会话。这里直接断真 hub 的最终投影，
+// 不再把历史缺口当作允许态。
 func TestSubsessionChildRegistersWithHubAndAttribution(t *testing.T) {
 	requireProcessGate(t)
 	requireWindowsProcessTable(t)
@@ -521,7 +519,6 @@ func TestSubsessionChildRegistersWithHubAndAttribution(t *testing.T) {
 		childEntry.SessionID, childEntry.State, childEntry.UPID.String())
 
 	// 归属断言：父会话那一行里应当挂着这个子进程的摘要投影。
-	const wantAttribution = false // 缺口未修：见本用例的 doc 注释与 lead 报告
 	parentEntry, parentOK := entryBySessionID(entries, parent.sessionID)
 	if !parentOK {
 		t.Fatalf("hub 的 session.list 里没有父会话 %q（可见的会话：%v）", parent.sessionID, sessionEntryIDs(entries))
@@ -532,16 +529,9 @@ func TestSubsessionChildRegistersWithHubAndAttribution(t *testing.T) {
 			attributed = true
 		}
 	}
-	if attributed != wantAttribution {
-		t.Fatalf("父会话 %s 名下 subsessions=%v（subsession_count=%d，attributed=%v，期望 %v）",
-			parent.sessionID, parentEntry.Subsessions, parentEntry.SubsessionCount, attributed, wantAttribution)
-	}
 	if !attributed {
-		t.Logf("缺口（不绿也不白）：父会话 %s 名下 subsessions=%d count=%d；"+
-			"子进程自己注册成功（session=%s），但没有把父身份带给 hub，"+
-			"父侧上报也不带 PID/Role/Kind — 身份投影缺生产者（boot/sessiond_host.go 的 "+
-			"ReportSubsessionSpawned 与 register 两处）",
-			parent.sessionID, len(parentEntry.Subsessions), parentEntry.SubsessionCount, childSessionID)
+		t.Fatalf("父会话 %s 名下没有子进程摘要 sub_id=%s pid=%d：subsessions=%v count=%d",
+			parent.sessionID, childSessionID, childPID, parentEntry.Subsessions, parentEntry.SubsessionCount)
 	}
 }
 
@@ -592,20 +582,37 @@ func sessionEntryIDs(entries []contracthub.SessionEntry) []string {
 // TestSubsessionProcessSwitchGovernsDelegation 是判据 5 的实测面。
 //
 // 两侧都在**真进程**上量：
-//   - 未设：装配回显说"关闭"，进程表里没有 subsession 子进程（回归：默认关不得偷偷起进程）；
-//   - =1：装配回显说"开启"，且此时**仍**没有子进程——委派是懒的（只在派活那一刻起），
-//     这两条一起才能把"开了开关就等于起进程"这种误读挡住。
+//   - 未设：默认开启（wi-m5-default-on），但进程表里仍**没有**子进程——委派是懒的；
+//   - 显式 0/off：装配回显说"关闭"，进程表里没有 subsession 子进程；
+//   - =1：装配回显说"开启"，且此时仍没有子进程。
+//
+// 三条一起才能同时钉住"默认开"和"开开关不等于提前起进程"。
 func TestSubsessionProcessSwitchGovernsDelegation(t *testing.T) {
 	requireProcessGate(t)
 	requireWindowsProcessTable(t)
 	hubBin, sessiondBin := buildProcessBinaries(t)
 	rig := newProcessRig(t, hubBin)
 
-	off := startHostProcess(t, rig, sessiondBin, "sess-switch-off", nil, nil)
+	defaultOn := startHostProcess(t, rig, sessiondBin, "sess-switch-default", nil, nil)
+	defaultPID := defaultOn.cmd.Process.Pid
+	if !waitForLogLine(t, defaultOn.stdoutPath, "子进程委派：开启", 30*time.Second) {
+		stderr, _ := os.ReadFile(defaultOn.stderrPath)
+		t.Fatalf("%s 未设时宿主没有按默认值打出「开启」回显；stderr:\n%s", subsessionProcessEnvName, tail(string(stderr), 1500))
+	}
+	if children := subsessionChildren(t, defaultPID); len(children) != 0 {
+		t.Fatalf("%s 未设但尚未派活却起了 subsession 子进程：%+v", subsessionProcessEnvName, children)
+	}
+	t.Logf("判据 5 默认侧实测：pid=%d 回显=%q 子进程数=0",
+		defaultPID, strings.TrimSpace(firstLineContaining(readTextFile(t, defaultOn.stdoutPath), "子进程委派")))
+
+	off := startHostProcess(t, rig, sessiondBin, "sess-switch-off", nil, []string{
+		subsessionProcessEnvName + "=0",
+	})
 	offPID := off.cmd.Process.Pid
-	if !waitForLogLine(t, off.stdoutPath, "子进程委派：关闭", 30*time.Second) {
+	if !waitForLogLine(t, off.stdoutPath, subsessionProcessEnvName+" 关闭", 30*time.Second) {
 		stderr, _ := os.ReadFile(off.stderrPath)
-		t.Fatalf("%s 未设时宿主没有打出「关闭」回显；stderr:\n%s", subsessionProcessEnvName, tail(string(stderr), 1500))
+		t.Fatalf("%s=0 时宿主没有打出「关闭」回显；stdout:\n%s\nstderr:\n%s",
+			subsessionProcessEnvName, tail(readTextFile(t, off.stdoutPath), 1500), tail(string(stderr), 1500))
 	}
 	if children := subsessionChildren(t, offPID); len(children) != 0 {
 		t.Fatalf("%s 未设却起了 subsession 子进程：%+v", subsessionProcessEnvName, children)
@@ -675,12 +682,12 @@ func TestSubsessionSpawnOriginIsReachable(t *testing.T) {
 	t.Logf("判据 1/2 缺口 A：`host.subsession.spawn` 的引用只有 %v；hub 侧无处理器/无发送方", senderRefs)
 
 	// 缺口 B：子进程注册与父侧上报都不带身份（判据 4 的归属因此无生产者）。
-	reportLine := firstLineContaining(readTextFile(t, filepath.Join(repoRoot, "boot", "sessiond_host.go")),
-		"map[string]any{\"upid\": h.upid, \"sub\": map[string]any{\"sub_id\": subID}}")
+	reportLine := firstLineContaining(readTextFile(t, filepath.Join(repoRoot, "boot", "sessiondapp", "sessiond_host.go")),
+		"HostSubsessionParams{UPID: h.upid, Sub: identity}")
 	if reportLine == "" {
-		t.Fatalf("boot/sessiond_host.go 里的 spawned/exited 上报形状变了：请复核判据 4 的缺口是否已修")
+		t.Fatalf("boot/sessiondapp/sessiond_host.go 里的 spawned/exited 上报不再使用带身份的 HostSubsessionParams")
 	}
-	t.Logf("判据 1/2 缺口 B：父侧上报仍只发 sub_id（%q），身份投影无生产者", strings.TrimSpace(reportLine))
+	t.Logf("判据 1/2 缺口 B 已收口：父侧上报使用统一契约 %q，身份投影有生产者", strings.TrimSpace(reportLine))
 }
 
 // productionRoots 是"生产代码"的目录面：缺口的引用只在这里找。

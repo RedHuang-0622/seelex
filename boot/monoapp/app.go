@@ -18,7 +18,6 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
 	"github.com/RedHuang-0622/seelex/backend/limit/overlay"
-	seeteamwork "github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"github.com/RedHuang-0622/seelex/boot/shared"
@@ -250,34 +249,10 @@ func Run(opts Options) (*App, error) {
 		}
 		return ""
 	})
-	// teamwork 编排面：leader 的六件套工具 + jobs_manage。计划/审计落 moduleTeamwork
-	// （JSON 后端）；作用域键由"会话 → 所属项目"解析，与执行事实事件库同源。
-	if st.Teamwork != nil {
-		// 看板存档面（会话粒度元数据 + 重启快照恢复）：与计划/审计同一个 JSON 后端，
-		// 落 metadata/board_team.json。非 JSON 后端不实现它 → nil，读侧无从恢复，
-		// 活体投影照常工作。
-		boardRepo := st.Boards
-		// 作用域键解析只有一份（sessionKeyFor，见文件尾部）：团队作业与工具记录
-		// 都用它，免得两处各写一遍"会话 → (项目, 会话)"的解析。
-		keyFor := func(sessionID string) (store.Key, bool) { return sessiondapp.SessionKeyFor(wsRepo, sessionID) }
-		if err := runtime.SetTeamworkBackend(assemble.TeamworkBackend{
-			Store:  seeteamwork.NewPlanStore(st.Teamwork),
-			Boards: boardRepo,
-			// 作业输出归产品（S5）：正文落会话的 teamwork/jobs，销项 / 驱逐 / Close
-			// 都不由框架删，整队收口（team_close）时才清——"正文活到 close"。
-			JobOutputs:                 seeteamwork.NewOutputStore(st.Teamwork, keyFor),
-			KeyFor:                     keyFor,
-			MaxTeammates:               runtimeLimits.Team.MaxTeammates,
-			MaxJobs:                    runtimeLimits.Team.MaxJobs,
-			TeammateConcurrencyEnabled: runtimeLimits.Concurrency.Teammate.Enabled,
-			TeammateConcurrencyMax:     runtimeLimits.Concurrency.Teammate.Max,
-			ToolFailure: seeteamwork.ToolFailurePolicy{
-				Enabled:   runtimeLimits.Team.WorkItemToolFailure.Enabled,
-				Threshold: runtimeLimits.Team.WorkItemToolFailure.Threshold,
-			},
-		}); err != nil {
-			return nil, boot.fail(fmt.Errorf("装配 teamwork 编排面失败: %w", err))
-		}
+	// teamwork 编排面：leader 的团队工具 + jobs_manage 与 split sessiond 共用
+	// 同一个装配函数，避免两套宿主在工具注册上漂移。
+	if err := sessiondapp.ConfigureTeamwork(runtime, st.Teamwork, st.Boards, wsRepo, runtimeLimits); err != nil {
+		return nil, boot.fail(fmt.Errorf("装配 teamwork 编排面失败: %w", err))
 	}
 	app, err := sessiondapp.InitApplication(appEngine, runtime, pluginManager, sessionManager, skillRegistry, wsRepo, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, flags.StorePath)
 	if err != nil {

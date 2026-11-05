@@ -39,6 +39,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/boardview"
@@ -409,11 +410,33 @@ func subagentSummaryLine(subsessions []contracthub.SubsessionSummary) string {
 	return strings.Join(parts, " ")
 }
 
-// Submit 投一条输入（`turn.on`）。回执只表示受理（D16）——真实起止看 turn.* 事件。
+// Submit submits one input through conversation.chat when the owner port is
+// wired. That route reaches Application admission, so a second message is
+// queued while the current turn is running and title persistence stays in the
+// application owner. turn.on is only a compatibility fallback.
 func (h *DriverClient) Submit(ctx context.Context, text string) error {
 	sessionID, err := h.enterSession(ctx)
 	if err != nil {
 		return err
+	}
+	if h.ports.Conversation != nil {
+		h.logf("→ conversation.chat session=%s chars=%d", sessionID, len(text))
+		receipt, err := h.ports.Conversation.Chat(ctx,
+			dto.ConversationSessionRef{Kind: dto.ConversationMain, SessionID: sessionID},
+			dto.ConversationChatRequest{Message: text},
+		)
+		if err != nil {
+			h.logf("✗ conversation.chat 失败: %v", err)
+			return err
+		}
+		h.logf("← conversation.chat accepted=%v state=%s timed_out=%v", receipt.Accepted, receipt.State, receipt.TimedOut)
+		if !receipt.Accepted {
+			return fmt.Errorf("应用层没有受理这条输入（conversation.chat accepted=false）")
+		}
+		return nil
+	}
+	if h.ports.Turns == nil {
+		return fmt.Errorf("split 形态下没有 conversation.chat / turn.on 提交面（端口缺失）")
 	}
 	h.logf("→ turn.on session=%s chars=%d", sessionID, len(text))
 	receipt, err := h.ports.Turns.StartTurn(ctx, port.TurnRequest{

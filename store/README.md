@@ -600,6 +600,10 @@ tmp 并显式报错。原因：Windows 上目标文件被任何句柄打开即�
 
 - **放置**：`<sessionRoot>/framework-events.json`，**逐行日志**（一条事实 = 一行
   `EventLogEntry`：`seq` + `payload`）。
+- **项目归属**：新写入必须使用会话绑定的 project 目录；hub 的 host journal 先解析
+  session→workspace 再写。冷启动扫描若发现旧 split 版本把日志放在默认
+  `project-<hash("")>`，会按同一 `session-<hash>` 目录合并读取最大 `seq`，避免
+  `last_seq` 假归零。
 - **写形态 = 真追加**：`AppendFrameworkEvent` 以 `O_APPEND|O_CREATE` 写一行就返回，
   **不读旧内容、不重写整份文件** —— 临界区长度与事件库体积解耦（锁面审计 §2.9
   记的「读整份 → merge → 原子整文件重写」已移除；旧形态下每追加一条的代价随库

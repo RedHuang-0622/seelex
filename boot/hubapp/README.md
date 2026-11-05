@@ -14,6 +14,12 @@
 - `hub.go`：HubApp 生命周期。
 - `hub_endpoint.go` / `hub_lock_*` / `hub_probe_*`：发现与单实例。
 - `hub_index.go` / `hub_journal.go` / `hub_decision.go`：hub 侧端口装配。
+- `hub_journal.go` 在写宿主时间线前解析 session→workspace，事件落到会话所属
+  `project-*`；读 seq 时合并历史 split 版本遗留的默认项目日志，避免冷启动后
+  `last_seq` 回到 0。
+- `hub_edit_fork.go`：`session.edit_and_fork` 的板侧写臂。父 sessiond 返回
+  resolve/validate 后的 fork plan；这里用板的全权 store scope 写 child 与 context，
+  绑定父工作区，避免 sessiond 越过 D11 写另一个会话。
 - `hub_debug*.go`：debug 监听与单次线协议调用。
 - `hub_launch.go`：拉起 sessiond 的启动器。
 

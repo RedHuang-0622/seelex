@@ -67,8 +67,15 @@ func SplitServe(ctx context.Context, flags *startup.Flags, version string, out i
 	}
 	opts.StateDir = supervisor.opts.StateDir
 	opts.PipePath = supervisor.HubPipe()
+	opts.InstanceID = guiInstanceID(opts.StateDir)
 	if opts.PipePath == "" {
 		return fmt.Errorf("split 形态没有可用的 hub pipe")
 	}
 	return entry.StartSplit(ctx, frontend, opts)
+}
+
+// guiInstanceID 把 GUI 单实例锁绑到安装状态目录。同一安装仍只允许一个 GUI；
+// 不同 state dir（测试隔离、多安装并行）得到不同锁，不会互相唤醒或误挡。
+func guiInstanceID(stateDir string) string {
+	return "seelex-gui-" + DeriveInstallID(stateDir)
 }

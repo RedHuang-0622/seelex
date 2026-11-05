@@ -104,8 +104,18 @@ func (s *Server) InvokeHost(ctx context.Context, sessionID, method string, param
 	call := s.registerHostCall(id)
 	defer s.forgetHostCall(id)
 
+	timeout := s.opts.HostInvokeTimeout
+	if timeout <= 0 {
+		timeout = DefaultHostInvokeTimeout
+	}
+	hostTimeout := timeout - 500*time.Millisecond
+	if hostTimeout <= 0 {
+		hostTimeout = timeout
+	}
 	frame, err := contracthub.NewRequestFrame(id, contracthub.MethodHostInvoke,
-		contracthub.HostInvokeParams{Method: method, Params: raw})
+		contracthub.HostInvokeParams{
+			Method: method, Params: raw, TimeoutMS: hostTimeout.Milliseconds(),
+		})
 	if err != nil {
 		return nil, err
 	}
@@ -116,10 +126,6 @@ func (s *Server) InvokeHost(ctx context.Context, sessionID, method string, param
 		return nil, fmt.Errorf("hub: 往会话 %q 的宿主写 host.invoke(%s) 失败: %w", sessionID, method, writeErr)
 	}
 
-	timeout := s.opts.HostInvokeTimeout
-	if timeout <= 0 {
-		timeout = DefaultHostInvokeTimeout
-	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {

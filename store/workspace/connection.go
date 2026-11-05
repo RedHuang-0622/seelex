@@ -282,30 +282,33 @@ func (r *Repo) SetConnection(id string, update ConnectionUpdate) (Connection, er
 		update.Git = &git
 	}
 
-	r.mu.Lock()
-	info := r.workspaces[id]
-	// 指针是浅拷贝：先复制值再挂回去，避免调用方后续改动穿透到库里。
-	if update.SSH != nil {
-		endpoint := *update.SSH
-		if endpoint.Empty() {
-			info.SSH = nil
-		} else {
-			info.SSH = &endpoint
+	if err := r.withMutationLocked(func() error {
+		info, ok := r.workspaces[id]
+		if !ok {
+			return ErrNotFound
 		}
-	}
-	if update.Git != nil {
-		access := *update.Git
-		if access.Empty() {
-			info.Git = nil
-		} else {
-			info.Git = &access
+		// 指针是浅拷贝：先复制值再挂回去，避免调用方后续改动穿透到库里。
+		if update.SSH != nil {
+			endpoint := *update.SSH
+			if endpoint.Empty() {
+				info.SSH = nil
+			} else {
+				info.SSH = &endpoint
+			}
 		}
-	}
-	r.workspaces[id] = info
-	if err := r.saveLocked(); err != nil {
+		if update.Git != nil {
+			access := *update.Git
+			if access.Empty() {
+				info.Git = nil
+			} else {
+				info.Git = &access
+			}
+		}
+		r.workspaces[id] = info
+		return r.saveLocked()
+	}); err != nil {
 		return Connection{}, err
 	}
-	r.mu.Unlock()
 
 	// 秘密在索引之外单独落盘：口令写失败不应该把已经写好的非秘密字段回滚掉
 	// （那会让用户"填了 host 也丢了"），所以这两步分开报错。

@@ -405,6 +405,7 @@ export function buildConversationItems(messages = []) {
   // 猜配对，否则同名并发工具会被并成一行。
   const pendingByID = new Map();
   for (const [messageIndex, message] of messages.entries()) {
+    if (isInternalConversationMessage(message)) continue;
     if (!message.tool) {
       // messageID：分界行要按事件序号与消息行对位（判据见 compaction-format.js 的
       // messageOrdinal / conversationCompactionAnchor），
@@ -448,6 +449,12 @@ export function buildConversationItems(messages = []) {
     if (item.id) pendingByID.set(item.id, item);
   }
   return items;
+}
+
+function isInternalConversationMessage(message) {
+  if (!message) return false;
+  if (message.kind === "internal") return true;
+  return message.role === "system" && String(message.content || "").includes("⟦");
 }
 
 function hasVisibleAssistantOutput(message) {

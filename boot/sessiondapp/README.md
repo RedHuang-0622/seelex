@@ -13,6 +13,8 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 - 解析并校验 sessiond 角色、装配参数和 teammate spec。
 - 建立 host 到 hub 的连接、注册租约、发送心跳和事件。
 - 装配 Runtime、Store、Application、权限门、工具和插件。
+- 通过 `ConfigureTeamwork` 注入团队计划/审计、看板存档和作业输出面；mono 与
+  split 宿主共用这一处装配，避免 `team_*` 只在其中一种拓扑注册。
 - 执行宿主回合、维护 in-flight 标记和子会话生命周期。
 - 提供空闲休眠与父进程存活监控；这些路径不产生 sessiond 自退。
 
@@ -29,6 +31,7 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 | `sessiond.go` | `SessiondOptions`、`SessiondApp`、入口装配与 Serve/Shutdown。 |
 | `sessiond_host.go` / `hostsock.go` | 宿主注册、心跳、事件上行、命令收件箱与回执关联。 |
 | `sessiond_assembly.go` | 无窗口会话宿主的 Runtime/Store/Application 装配。 |
+| `teamwork_assembly.go` | mono/split 共用的 teamwork 后端装配与边界参数注入。 |
 | `sessiond_idle.go` | 空闲休眠策略；不关闭连接、不主动退出。 |
 | `sessiond_inflight.go` | 在途回合标记与恢复读数。 |
 | `subsession_*.go` | 子进程装配、身份、进度、回读与收尸。 |
@@ -41,10 +44,19 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 ## 核心实现
 
 - `RunSessiond` 是入口唯一装配点；入口只解析 flag 并调用它。
+- `host.resolve` 把用户裁决交给宿主 owner 的审批 broker，审批不以板侧记账代替执行。
 - `SessiondHost` 的写权只认租约与 epoch；收到 `EPOCH_STALE` 或 `lease_revoked` 后停止写入。
 - 事件经 `host.append` 先落盘再推送；宿主不直接写 hub 内存。
+- `session.edit_and_fork` 在 split 形态下先只做 resolve/validate，并回传
+  `fork_request`；child 的跨会话写入与宿主切换由 hub 完成，父宿主不在自己的写权
+  域里直接创建另一个会话。
+- `turn.started` / `item.delta` 是低延迟时间线；工具、子代理、团队与结构变化经
+  `application.event` 信封转发，内层 payload 必须保持原始 JSON（不能被二次 base64 编码）。
 - 子进程层级只在 `childEnv` 累加；父退出先 Kill 再有界 Wait。
 - `RuntimeLimits` 是最近一次 Runtime 装配的只读快照；主程序与 sessiond 共用同一实现。
+- `ConfigureTeamwork` 在 `RegisterBuiltins` 之后注入 PlanStore/KeyFor，并注册
+  `team_plan`、`team_work`、`team_dispatch`、`team_context`、`team_accept`、
+  `team_milestone`、`team_close` 与 `jobs_manage`。
 
 ## 数据流与生命周期
 
@@ -70,6 +82,7 @@ T1 的 `TestSessiondHasNoHubServerDependency` 对此做传递闭包断言。
 - 一会话一进程；写权由 store 中的租约与 epoch 串行化。
 - 心跳是活性快照，不写 `LastActiveAt`。
 - 子进程先收尸再等在途回合，避免父退出留孤儿。
+- 子进程启动统一经 `internal/winhide`，Windows 下不弹控制台。
 - spec、提示词文件和父身份必须按现有权限要求处理；日志不得打印凭据正文。
 - `Close`、`Shutdown` 与 `Kill` 路径必须幂等且可终止。
 

@@ -320,7 +320,8 @@ func (service *Service) assembleForkApplication() {
 
 func (service *Service) assembleSubmitApplication() {
 	service.components.submitApplication = applicationsession.NewSubmit(applicationsession.SubmitDeps{
-		Materialize: service.components.sessionDrafts.submission.Materialize,
+		Materialize:   service.components.sessionDrafts.submission.Materialize,
+		IsDraftTarget: service.isUnmaterializedDraftTarget,
 		Loaded: func(sessionID string) (bool, bool) {
 			service.ViewMu.RLock()
 			loaded := service.sessionLoaded(sessionID)
@@ -328,6 +329,10 @@ func (service *Service) assembleSubmitApplication() {
 			return loaded, service.components.residencyRuntime.ContentUnloaded(sessionID)
 		},
 		Resume: service.components.sessionResume.Resume,
+		RouteSigil: func(ctx context.Context, sessionID, input string) error {
+			ctx = task_context.WithSessionID(ctx, sessionID)
+			return service.components.submission.Submit(ctx, input)
+		},
 		// 闭包而不是方法值：装配顺序里 conversationTurn 尚未就位，方法值会在
 		// 这里立刻解引用，闭包把它推迟到提交那一刻。
 		Submit: func(ctx context.Context, sessionID, text string, images []dto.ComposerImage) error {
@@ -448,9 +453,9 @@ func (service *Service) assemblePolicySwitchApplication(skillActivation applicat
 		CurrentViewSessionID: service.currentViewSessionID,
 		PersistTier:          service.persistPermissionTier,
 		SetUnitTier: func(sessionID, tier string) {
-			if unit := service.sessions.Unit(sessionID); unit != nil {
-				unit.SetPermissionTier(tier)
-			}
+			service.ViewMu.Lock()
+			defer service.ViewMu.Unlock()
+			service.sessionUnitLocked(sessionID).SetPermissionTier(tier)
 		},
 		SetApprovalAuto: func(sessionID string, full bool) {
 			if service.Approval != nil {

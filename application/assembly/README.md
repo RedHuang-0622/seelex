@@ -197,6 +197,12 @@ Provider 上下文/历史拒绝后的 checkpoint 恢复、可重放判据与恢�
 [`application/conversation`](../conversation/README.md) 的 `StreamRuntime`；
 assembly 的 `chat.go` 只保留回合准入、Task/Engine 编排与 history 适配。
 
+Slash 输入的 Skill、内置命令与显式工具三路分发已归
+[`application/input/dispatch`](../input/dispatch/README.md)。assembly 的
+`command.go` 只把既有命令表、Skill 表、视图/Session 读面和 Runtime 执行面接入；
+`/tool <JSON>` 的工具执行仍由 sessiond Runtime 的同一权限门、hooks、telemetry
+与工具投影顺序完成。
+
 Session resume、restoring/cold 恢复顶层流程、durable 分页与可见窗口安装已归
 [`application/session/history`](../session/history/README.md)。assembly 只保留
 Session scope、binder 和跨领域锁序。
@@ -821,7 +827,7 @@ Application 只做窄转发，不实现 sequencer、floor、draft 删除或 comp
 
 登记能力与五层来源都是会话端口上的**可选**能力（`rolePermissionPort` /
 `rolePermissionLayerPort`，类型断言发现；生产装配在
-`internal/host/role_permission_port.go`）。未装配时显式返回
+`internal/host/sessionadapter/role_permission_port.go`）。未装配时显式返回
 `ErrRolePermissionsUnavailable`，不静默给空权限。会话加载处
 （`service_assembler.go`）对会话自持角色（权责表 root 主体）调一次恢复：作用是让装配
 缺口与坏配置在加载时暴露、并把该会话的登记格热起来；CLI/headless 一类未装配登记能力的

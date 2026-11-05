@@ -65,6 +65,8 @@ func (service *Service) projectBoardSink() board.ProjectBoardSink {
 }
 
 type ExternalPorts struct {
+	InitialSessionID       string
+	InitialDraft           bool
 	HistoryWindow          applicationhistory.WindowAssembler
 	Residency              applicationsession.ResidencyPort
 	ConversationStream     applicationconversation.StreamOutputPort

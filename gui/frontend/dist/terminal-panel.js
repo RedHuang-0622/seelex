@@ -1,4 +1,4 @@
-// 下栏终端面板（VS Code 式）：纯函数（状态归一化 / 标签生命周期 / 事件解码）
+// 右栏终端停靠子页（VS Code 式）：纯函数（状态归一化 / 标签生命周期 / 事件解码）
 // 与 DOM 控制器分离，纯函数可离线单测（terminal-panel.test.mjs）。
 //
 // 事实边界：
@@ -148,7 +148,8 @@ export function terminalEventOf(event) {
 
 // ── DOM 控制器 ──────────────────────────────────────────────────────────
 
-// createTerminalPanel 绑定一次下栏终端面板；所有后端调用经 options.invoke
+// createTerminalPanel 绑定一次终端面板；dockControlled 时由右栏停靠布局拥有
+// 页签可见性，控制器只请求 reveal/dismiss。所有后端调用经 options.invoke
 // （app.js 的 Bridge 包装），事件经 bindRuntime 挂到 Wails runtime 上。
 export function createTerminalPanel(options) {
   const host = options.host;
@@ -162,6 +163,10 @@ export function createTerminalPanel(options) {
   const toggleButton = options.toggleButton;
   const invoke = options.invoke;
   const onError = options.onError || (() => {});
+  const dockControlled = options.dockControlled === true;
+  const reveal = options.reveal || (() => {});
+  const dismiss = options.dismiss || (() => {});
+  const isActive = options.isActive || (() => state.open);
   const storage = options.storage || safeStorage();
   // 回滚行数：options.scrollback（测试/宿主注入）> 落盘设置 > 默认 2000。
   let scrollback = options.scrollback === undefined
@@ -188,6 +193,7 @@ export function createTerminalPanel(options) {
   // 会话登记时按序补投，不丢首屏。
   const pending = new Map();
   let activeId = "";
+  let starting = 0;
 
   // applyScrollback：把当前设置作用到一个实例上。xterm 允许运行时改
   // options.scrollback，缓冲就地收缩（多出来的最老行被丢弃），不用重开标签。
@@ -239,7 +245,7 @@ export function createTerminalPanel(options) {
 
   function applyLayout() {
     if (host) {
-      host.classList.toggle("hidden", !state.open);
+      if (!dockControlled) host.classList.toggle("hidden", !state.open);
       host.classList.toggle("is-collapsed", state.collapsed);
     }
     document.documentElement.style.setProperty("--terminal-h", `${state.height}px`);
@@ -303,7 +309,10 @@ export function createTerminalPanel(options) {
     if (focus) focusActive();
   }
 
-  function newTerminal() {
+  function startTerminal() {
+    starting++;
+    const finish = () => { starting = Math.max(0, starting - 1); };
+    let opening;
     if (!state.open) state.open = true;
     state.collapsed = false;
     persist();
@@ -312,9 +321,17 @@ export function createTerminalPanel(options) {
     // 保持既有同步语义（调用方可以立刻按 id 收事件）；只有"第一次真的开终端"
     // 需要先注入 vendor，才走 then 分支。注入失败落到 onError（与组件缺失同路）。
     if (!terminalVendorsReady()) {
-      return loadTerminalVendors().then(openTerminal, (error) => { onError(error); return null; });
+      opening = loadTerminalVendors().then(openTerminal, (error) => { onError(error); return null; });
+    } else {
+      opening = openTerminal();
     }
-    return openTerminal();
+    return Promise.resolve(opening).finally(finish);
+  }
+
+  function newTerminal() {
+    const opening = startTerminal();
+    if (dockControlled) reveal();
+    return opening;
   }
 
   // openTerminal 是原来的开终端主体（建实例 → 挂载 → startSession）。
@@ -459,23 +476,36 @@ export function createTerminalPanel(options) {
     state.collapsed = false;
     persist();
     applyLayout();
-    if (!sessions.size) {
-      newTerminal();
-      return;
+    let opening = null;
+    if (!sessions.size && starting === 0) {
+      opening = newTerminal();
+    } else {
+      refit();
+      focusActive();
     }
-    refit();
-    focusActive();
+    if (dockControlled) reveal();
+    return opening;
   }
 
   function hide() {
     state.open = false;
+    state.collapsed = false;
     persist();
     applyLayout();
+    if (dockControlled) dismiss();
   }
 
   // toggleOpen 是快捷键/工具栏按钮的语义：已展开 → 收起（面板头仍可见，可再
   // 次点击展开）；已收起或隐藏 → 展开。刻意不同于 hide（完全隐藏）。
   function toggleOpen() {
+    if (dockControlled) {
+      if (state.open && !state.collapsed && isActive()) {
+        hide();
+        return;
+      }
+      open();
+      return;
+    }
     if (state.open && !state.collapsed) {
       state.collapsed = true;
       persist();

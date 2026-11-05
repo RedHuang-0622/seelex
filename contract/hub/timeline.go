@@ -36,6 +36,16 @@ type JournalEvent struct {
 type TurnStartedPayload struct {
 	TurnID string `json:"turn_id"`
 	Epoch  uint64 `json:"epoch,omitempty"`
+	// Input 是这一轮的用户输入。GUI 在收到 turn.started 时先投影用户消息，
+	// 不必等宿主落盘或模型产出；它是展示用副本，持久事实仍由 session 行承担。
+	Input string `json:"input,omitempty"`
+}
+
+// ItemDeltaPayload is one streamed assistant fragment. It is a transport-level
+// display event; the committed session row remains the durable fact.
+type ItemDeltaPayload struct {
+	TurnID string `json:"turn_id"`
+	Delta  string `json:"delta"`
 }
 
 // 回合中断的理由词表（封闭：驱动面板按它分组，新理由必须在这里登记）。

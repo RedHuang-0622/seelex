@@ -55,7 +55,7 @@
 ## 扩展方式
 
 新增能力：在 `dependencies.go` 声明端口（按 owner 切，方法名等于 owner 方法名）+
-在 `boot/frontend_ports.go` 的 `consoleDependencies` 补一行装配。
+在 `boot/monoapp/frontend_ports.go` 的 `consoleDependencies` 补一行装配。
 没有调用点需要的能力不要提前声明端口。
 
 ## Review 指南

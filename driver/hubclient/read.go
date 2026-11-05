@@ -114,6 +114,7 @@ func snapshotOf(result contracthub.SessionSnapshotResult) port.Snapshot {
 		Rows:        rowsOf(result.Rows),
 		Window:      windowOf(result.Window),
 		GeneratedAt: result.GeneratedAt,
+		View:        append(result.View[:0:0], result.View...),
 	}
 	if result.Interaction != nil {
 		options := make([]port.InteractionOption, 0, len(result.Interaction.Options))

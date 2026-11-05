@@ -181,10 +181,15 @@ P1 遗留：`runPushLoop` 的 `WriteFrame` 在管道缓冲写满时**无上界�
 
 判据见 `docs/2026-11-02-hub-backpressure/README.md`；测试见 `backpressure_test.go`。
 
-## 空闲收敛定时器（`sweep_timer.go`）
+## 容量收敛定时器（`sweep_timer.go`）
 
 P3 的 sweep 只在**决策点**触发（驱动开口 / 宿主注册），零请求场景永远不会收敛；定时器补的
 就是这一格，判据本身一字不改（输入仍只有 `LastActiveAt + Busy + Limits`，定时器不写活跃）。
+容量只统计非 busy 宿主：运行中、后台作业、审批等待、子会话存活和用户 pin 的会话均在
+LRU 范围之外，既不会被淘汰，也不挤占空闲会话的容量名额。前端 `observer.register` 的
+显式 `filter.session_ids` 同样是硬闸门：已 attach 的会话不是 detached 会话。回合终态事件
+会先刷新 `LastActiveAt`，再异步触发 sweep；满编时刚完成的会话成为 LRU 最新，旧的 detached
+会话先被淘汰。空 filter 代表观察全部，不据此声明“每个会话都有人正在查看”。
 
 - **起停线性化（Add-vs-Wait）**：`sweepWG.Add(1)` 与 Close 里的 `sweepWG.Wait()` 在同一把锁
   （`sweepLifeMu`）上互斥，`sweepClosed` 一旦置位 `startSweepTimer` 连 Add 都不做。为什么必须

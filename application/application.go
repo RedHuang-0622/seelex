@@ -203,6 +203,12 @@ func HasSigilPrefix(input string) bool { return applicationinput.HasSigilPrefix(
 // SigilOf 返回输入的首字符前缀；不可解析时返回空串。
 func SigilOf(input string) string { return applicationinput.SigilOf(input) }
 
+// FilterInputSuggestions applies the authoritative parser and stable filtering
+// order to a snapshot-carried completion catalog.
+func FilterInputSuggestions(input string, catalog []Suggestion) []Suggestion {
+	return applicationinput.SuggestionsFromCatalog(input, catalog)
+}
+
 // ValidEffortLevels 返回合法的推理档位名（门面 E 组：无状态纯函数）。
 func ValidEffortLevels() []string { return prompt.ValidEffortLevels() }
 

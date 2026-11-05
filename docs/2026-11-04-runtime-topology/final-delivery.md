@@ -92,3 +92,37 @@ go vet ./internal/host/... ./boot/... ./application/hub/server ./contract/hub \
   发租约与补 `turn.interrupted`，不重建会话内容。
 - `conversation.chat` 的既有端口没有幂等键；本轮未擅自改变 owner 语义。
 - 队列编辑仍按 owner 既有索引语义迁移；本轮未新增 revision/CAS。
+
+## 7. 架构对照
+
+迁移前、当前实现与目标终态的图及差异见
+[`architecture-comparison.md`](architecture-comparison.md)。目标图的事实源是
+[`session-split-implementation-spec.md`](../arch/session-split-implementation-spec.md)
+§2；当前主链已对齐，唯一明确未收口项是 headless/debug 驱动仍为独立前端入口。
+
+## 8. 最终验收补充（2026-11-05）
+
+按交接文档从 T0 重新对账并串行复跑。最终验收另外暴露并修复了两处冷草稿回归：
+
+- 草稿物化不再把“未选择 workspace”解释成“清空 CLI 进程级项目根”；显式清理仍由
+  `DraftEntry` 负责，避免首轮文件工具因 `project scope` 未绑定而失败。
+- 草稿物化把 task 台账的当前会话切到早分配 SID，`todo_add` 等工具产生的活体行
+  才能被项目看板的 `WorkTableRowsFor` 读到。
+
+最终验证通过：
+
+```text
+go build ./...
+go build -tags "gui,desktop,production" ./...
+go vet ./application/... ./boot/... ./contract/hub ./driver/... ./internal/hubwire ./test
+go test ./application/... ./backend/... -count=1 -timeout=20m
+go test ./boot/... ./contract/... ./driver/... -count=1 -timeout=20m
+go test ./gui/... ./tui/... ./headless/... ./e2e/... -count=1 -timeout=20m
+go test ./store/... ./kernel/... ./middle/... ./internal/... ./infra/... -count=1 -timeout=20m
+go test ./test/... -count=1 -timeout=20m
+node --test gui/frontend/dist/*.test.mjs
+git diff --check
+```
+
+Node 前端用例 1110 条全部通过。工作树中仍有本交接之外的用户改动，本轮未提交、
+未推送，也未清理任何 `.seelex`、`dist/` 或真实配置。

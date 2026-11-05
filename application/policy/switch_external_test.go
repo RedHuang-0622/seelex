@@ -121,6 +121,58 @@ func TestPolicyApplicationSetPermissionTierFullPath(t *testing.T) {
 	}
 }
 
+func TestPolicyApplicationEffectivePermissionTierUsesSessionFallback(t *testing.T) {
+	application := policy.NewSwitch(policy.SwitchDeps{
+		EffectiveTier: func(sessionID string) string {
+			if sessionID != "session-a" {
+				t.Fatalf("sessionID = %q", sessionID)
+			}
+			return dto.PermissionTierManual
+		},
+	})
+
+	if got := application.EffectivePermissionTier(" session-a "); got != dto.PermissionTierManual {
+		t.Fatalf("EffectivePermissionTier = %q, want manual", got)
+	}
+}
+
+func TestPolicyApplicationSetPermissionTierForExplicitSession(t *testing.T) {
+	var calls []string
+	application := policy.NewSwitch(policy.SwitchDeps{
+		PersistTier: func(sessionID, tier string) error {
+			calls = append(calls, "persist:"+sessionID+":"+tier)
+			return nil
+		},
+		SetUnitTier: func(sessionID, tier string) {
+			calls = append(calls, "unit:"+sessionID+":"+tier)
+		},
+		SetApprovalAuto: func(sessionID string, full bool) {
+			calls = append(calls, "approval:"+sessionID+":"+boolWord(full))
+		},
+		SetRuntimeTier: func(sessionID, tier string) error {
+			calls = append(calls, "runtime:"+sessionID+":"+tier)
+			return nil
+		},
+		EffectiveTier: func(sessionID string) string {
+			calls = append(calls, "effective:"+sessionID)
+			return dto.PermissionTierAuto
+		},
+		ResolveApprovals: func(string) {},
+		PublishTier: func(sessionID, tier string) {
+			calls = append(calls, "publish:"+sessionID+":"+tier)
+		},
+	})
+
+	effective, err := application.SetPermissionTierFor(" session-route ", "auto")
+	if err != nil || effective != dto.PermissionTierAuto {
+		t.Fatalf("SetPermissionTierFor = %q, %v", effective, err)
+	}
+	want := "persist:session-route:auto,unit:session-route:auto,approval:session-route:false,runtime:session-route:auto,effective:session-route,publish:session-route:auto"
+	if strings.Join(calls, ",") != want {
+		t.Fatalf("calls = %v, want %s", calls, want)
+	}
+}
+
 func TestPolicyApplicationSetPermissionTierStopsOnPersistAndRuntimeErrors(t *testing.T) {
 	persistErr := errors.New("persist")
 	runtimeErr := errors.New("runtime")

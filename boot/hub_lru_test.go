@@ -497,22 +497,12 @@ func TestLruEvictsLeastRecentlyActiveHostWhenOverCapacity(t *testing.T) {
 		// 每开一个就前进 1 分钟：LastActiveAt 的顺序因此严格可预期。
 		rig.clock.Advance(time.Minute)
 	}
-	if live := len(rig.app.Server().LiveSessionIDs()); live > 4 {
-		t.Fatalf("活宿主数 %d 超过上限 4：容量淘汰没生效", live)
-	}
-	evictions := rig.app.Server().Evictions()
-	if len(evictions) != 2 {
-		t.Fatalf("开 6 个会话（上限 4）应淘汰 2 个，实际 %d 个：%+v", len(evictions), evictions)
-	}
-	if evictions[0].SessionID != "s-lru-1" || evictions[1].SessionID != "s-lru-2" {
-		t.Fatalf("应按最久未活动先淘汰 s-lru-1、s-lru-2，实际 %q、%q",
-			evictions[0].SessionID, evictions[1].SessionID)
-	}
+	want := []string{"s-lru-3", "s-lru-4", "s-lru-5", "s-lru-6"}
+	evictions := rig.waitCapacityConverged(want, 10*time.Second)
 	if evictions[0].Cause != apphub.EvictionOverCapacity {
 		t.Fatalf("淘汰原因应为 over_capacity，实际 %q", evictions[0].Cause)
 	}
 	survivors := rig.app.Server().LiveSessionIDs()
-	want := []string{"s-lru-3", "s-lru-4", "s-lru-5", "s-lru-6"}
 	if strings.Join(survivors, ",") != strings.Join(want, ",") {
 		t.Fatalf("存活集=%v want %v", survivors, want)
 	}
@@ -529,15 +519,41 @@ func TestLruEvictsLeastRecentlyActiveHostWhenOverCapacity(t *testing.T) {
 	t.Logf("判据 1：淘汰 %v；存活 %v", []string{evictions[0].SessionID, evictions[1].SessionID}, survivors)
 }
 
-// TestLruIdleTimeoutIgnoresSessionListPolling —— 判据 2。
-func TestLruIdleTimeoutIgnoresSessionListPolling(t *testing.T) {
+// waitCapacityConverged waits for the authoritative post-sweep state. Host
+// registration and sweep are deliberately decoupled (TryLock lets registration
+// return while an earlier sweep is still draining), so reading LiveSessionIDs
+// directly after wake observes an intermediate state under parallel load.
+func (r *lruRig) waitCapacityConverged(want []string, timeout time.Duration) []hubsrv.EvictionRecord {
+	r.t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		evictions := r.app.Server().Evictions()
+		survivors := r.app.Server().LiveSessionIDs()
+		if len(evictions) == 2 && evictions[0].SessionID == "s-lru-1" &&
+			evictions[1].SessionID == "s-lru-2" &&
+			strings.Join(survivors, ",") == strings.Join(want, ",") {
+			return evictions
+		}
+		if time.Now().After(deadline) {
+			r.t.Fatalf(
+				"容量淘汰未在 %s 内收敛：live=%v evictions=%+v",
+				timeout, survivors, evictions,
+			)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestLruIdleHostStaysResidentWithoutCapacityPressure —— 判据 2（2026-11-05 口径）：
+// sessiond 不因空闲时长主动退场；轮询也不得被当成活动或淘汰触发理由。
+func TestLruIdleHostStaysResidentWithoutCapacityPressure(t *testing.T) {
 	rig := newLruRig(t)
 	rig.createSession("s-idle")
 	createdAt := entryOf(t, rig.client.list(), "s-idle").LastActiveAt
 	rig.wake("s-idle")
 
-	// 前 14 分钟里"疯狂轮询"：如果轮询算活动，它就永远不会空闲。
-	for elapsed := 0; elapsed < 14; elapsed++ {
+	// 连续轮询跨过旧版 15 分钟空闲阈值：轮询不写 LastActiveAt，也不得淘汰。
+	for elapsed := 0; elapsed < 16; elapsed++ {
 		rig.clock.Advance(time.Minute)
 		rig.client.list()
 		rig.client.list()
@@ -547,34 +563,12 @@ func TestLruIdleTimeoutIgnoresSessionListPolling(t *testing.T) {
 		t.Fatalf("轮询改动了 LastActiveAt（%s → %s）：轮询不得算活动", createdAt, entry.LastActiveAt)
 	}
 	if entry.State == contracthub.SessionStateDormant {
-		t.Fatalf("空闲 14 分钟就被淘汰了（阈值 15）：%+v", entry)
+		t.Fatalf("容量未超限，空闲宿主不得因时长退场：%+v", entry)
 	}
-	// 第 16 分钟：一次 session.list 就是这次判定发生的决策点。
-	rig.clock.Advance(2 * time.Minute)
-	rig.client.list()
-	evictions := rig.app.Server().Evictions()
-	if len(evictions) != 1 {
-		t.Fatalf("空闲 16 分钟应被淘汰 1 个，实际 %d 个：%+v", len(evictions), evictions)
+	if evictions := rig.app.Server().Evictions(); len(evictions) != 0 {
+		t.Fatalf("容量未超限时不得淘汰空闲宿主，实际 %+v", evictions)
 	}
-	if evictions[0].SessionID != "s-idle" || evictions[0].Cause != apphub.EvictionIdleTimeout {
-		t.Fatalf("淘汰记录不对：%+v", evictions[0])
-	}
-	if evictions[0].LastActiveAt.After(createdAt) {
-		t.Fatalf("淘汰记录里的 LastActiveAt=%s 晚于创建时刻 %s：说明轮询被当成活动了",
-			evictions[0].LastActiveAt, createdAt)
-	}
-	if idle := evictions[0].IdleFor; idle < 15*time.Minute {
-		t.Fatalf("淘汰时空闲时长=%s，应 ≥15m", idle)
-	}
-	entry = entryOf(t, rig.client.list(), "s-idle")
-	if entry.State != contracthub.SessionStateDormant {
-		t.Fatalf("淘汰后状态=%q want dormant", entry.State)
-	}
-	if !entry.LastActiveAt.Equal(createdAt) {
-		t.Fatalf("淘汰后 LastActiveAt=%s 应为创建时刻 %s", entry.LastActiveAt, createdAt)
-	}
-	t.Logf("判据 2：轮询 14 分钟后 LastActiveAt 仍是 %s；第 16 分钟被淘汰（idle=%s）",
-		createdAt.Format(time.RFC3339), evictions[0].IdleFor.Round(time.Second))
+	t.Logf("判据 2：轮询跨过旧阈值后 LastActiveAt 仍是 %s，宿主仍常驻", createdAt.Format(time.RFC3339))
 }
 
 // TestLruBusyReasonsBlockEviction —— 判据 3：五条 busy 各一条"不被淘汰"。
@@ -692,6 +686,102 @@ func TestLruBusyReasonsBlockEviction(t *testing.T) {
 	}
 }
 
+// TestLruRunningSessionDoesNotConsumeIdleCapacity 钉住 LRU 范围：运行中的会话
+// 不占空闲常驻名额。四个空闲会话达到容量上限时，额外一个运行中会话可以暂时
+// 让总数超过上限；回合结束后下一次决策点再按容量收敛。
+func TestLruRunningSessionDoesNotConsumeIdleCapacity(t *testing.T) {
+	rig := newLruRig(t)
+	runningID := "s-running"
+	rig.launcher.set(runningID, lruHostExtras{Deltas: 2, HoldMS: 5000})
+	rig.createSession(runningID)
+	rig.wake(runningID)
+	rig.client.ok(contracthub.MethodTurnOn, map[string]any{
+		"session_id":    runningID,
+		"client_msg_id": "running-turn",
+		"input":         map[string]any{"text": "保持运行"},
+	}, nil)
+	rig.waitJournal(runningID, 5*time.Second, lastKindIs(contracthub.HostEventTurnStarted))
+
+	idleIDs := []string{"s-idle-1", "s-idle-2", "s-idle-3", "s-idle-4"}
+	for _, sessionID := range idleIDs {
+		rig.createSession(sessionID)
+		rig.wake(sessionID)
+		rig.clock.Advance(time.Minute)
+	}
+
+	// session.list 是一个同步决策点；busy 仍运行时不得收走任何空闲宿主。
+	entries := rig.client.list()
+	if got := len(rig.app.Server().LiveSessionIDs()); got != 5 {
+		t.Fatalf("运行中会话不应占 LRU 容量：活宿主 %d want 5（%v）", got, rig.app.Server().LiveSessionIDs())
+	}
+	if evictions := rig.app.Server().Evictions(); len(evictions) != 0 {
+		t.Fatalf("运行中会话不得触发空闲会话淘汰，实际 %+v", evictions)
+	}
+	if !entryOf(t, entries, runningID).Busy() {
+		t.Fatalf("运行中的 %q 没有标记为 busy：%+v", runningID, entryOf(t, entries, runningID))
+	}
+
+	rig.waitJournal(runningID, 10*time.Second, lastKindIs(contracthub.HostEventTurnCompleted))
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if evictions := rig.app.Server().Evictions(); len(evictions) == 1 {
+			if got := len(rig.app.Server().LiveSessionIDs()); got != 4 {
+				t.Fatalf("回合结束后应按容量收敛到 4 个宿主，实际 %d（%v）", got, rig.app.Server().LiveSessionIDs())
+			}
+			t.Logf("运行中会话不占容量；回合结束后按 LRU 淘汰 %q", evictions[0].SessionID)
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("回合结束后容量未收敛：live=%v evictions=%+v",
+				rig.app.Server().LiveSessionIDs(), rig.app.Server().Evictions())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestLruAttachedFrontendPreventsEviction 钉住更外层硬闸门：忙碌结束不等于可淘汰，
+// 只有没有前端显式 attach 的会话才进入 LRU 候选集。
+func TestLruAttachedFrontendPreventsEviction(t *testing.T) {
+	rig := newLruRig(t)
+	attachedID := "s-attached"
+	rig.createSession(attachedID)
+	rig.wake(attachedID)
+
+	observer := newLruClient(t, rig.app, rig.stateDir)
+	observer.ok(contracthub.MethodObserverRegister, map[string]any{
+		"observer_id": "frontend-attached", "driver_id": "gui", "kind": "gui",
+		"queue_cap": 64,
+		"filter": map[string]any{
+			"session_ids": []string{attachedID},
+		},
+	}, nil)
+
+	idle := []string{"s-idle-a", "s-idle-b", "s-idle-c", "s-idle-d", "s-idle-e"}
+	for _, sessionID := range idle {
+		rig.createSession(sessionID)
+		rig.wake(sessionID)
+		rig.clock.Advance(time.Minute)
+	}
+
+	want := []string{attachedID, "s-idle-b", "s-idle-c", "s-idle-d", "s-idle-e"}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		evictions := rig.app.Server().Evictions()
+		survivors := rig.app.Server().LiveSessionIDs()
+		if len(evictions) == 1 && evictions[0].SessionID == "s-idle-a" &&
+			strings.Join(survivors, ",") == strings.Join(want, ",") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("attach 会话不得进入 LRU：live=%v evictions=%+v", survivors, evictions)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if entries := rig.client.list(); len(entries) != len(idle)+1 {
+		t.Fatalf("LRU 不得删除会话目录：entries=%v", sessionIDsOf(entries))
+	}
+}
+
 // TestLruWakeAfterEvictionContinuesTimeline —— 判据 4/5。
 func TestLruWakeAfterEvictionContinuesTimeline(t *testing.T) {
 	rig := newLruRig(t)
@@ -713,9 +803,9 @@ func TestLruWakeAfterEvictionContinuesTimeline(t *testing.T) {
 		t.Fatalf("推送 seq=%d，盘上 %d 条：淘汰前就有丢/多推", pushed, len(first))
 	}
 
-	// 淘汰（空闲超时）。
-	rig.clock.Advance(16 * time.Minute)
-	rig.client.list()
+	// 显式淘汰。容量淘汰已有独立判据；这里只验证淘汰后的写盘与唤醒链，
+	// 不再借空闲超时制造退出（2026-11-05 起没有空闲淘汰）。
+	rig.client.ok(contracthub.MethodSessionEvict, map[string]any{"session_id": sessionID}, nil)
 	evictions := rig.app.Server().Evictions()
 	if len(evictions) != 1 || evictions[0].SessionID != sessionID {
 		t.Fatalf("应淘汰 %q 一次，实际 %+v", sessionID, evictions)
