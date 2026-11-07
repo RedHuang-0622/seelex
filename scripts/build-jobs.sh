@@ -262,7 +262,13 @@ fi
 
 # ---------------------------------------------------------------- 同步 guidev
 # 只做**增量补齐**：不删任何东西（dist/seelex-gui-dev 是用户数据区，见 MEMORY.md
-# 的 2026-08-12 事故记录），只补 bin/ 与 VERSION，让 guidev 始终是"完整可跑的一份"。
+# 的 2026-08-12 事故记录），让 guidev 始终是"完整可跑的一份"：
+#   - bin/ 四产物 + VERSION：有变化才覆盖（cmp 比对）；
+#   - plugins/（含各 plugin 的 SKILL.md）：经 sync-dev-plugins.ps1 只覆盖不删
+#     （本机自加目录原样保留）；
+#   - 启动项「启动 GUI.bat」/「启动 TUI.bat」：**create-if-missing**——缺了才建，
+#     用户改过的启动项永不被覆盖；
+#   - 用户数据（.seelex/、config/、local/）与启动项之外的一切：**一次都不碰**。
 sync_guidev() {
   local dest="$ROOT/dist/seelex-gui-dev"
   if [[ ! -d "$dest" ]]; then
@@ -285,6 +291,43 @@ sync_guidev() {
     fi
   done
   printf '%s\n' "${SEELEX_DEV_VERSION:-dev}" >"$dest/VERSION"
+  sync_guidev_plugins
+  sync_guidev_startup
+}
+
+# sync_guidev_plugins 把仓库 plugins/（含 SKILL.md 载荷）刷进 guidev——复用
+# sync-dev-plugins.ps1 的"只覆盖、不删本机自加目录"纪律，不另写第二份复制逻辑。
+sync_guidev_plugins() {
+  local dest="$ROOT/dist/seelex-gui-dev"
+  powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass \
+    -File "$ROOT/scripts/sync-dev-plugins.ps1" >/dev/null 2>&1 \
+    && echo "[build-jobs] sync: plugins/ → dist/seelex-gui-dev/plugins/" \
+    || echo "[build-jobs] plugins 同步失败（保留 guidev 现有 plugins/ 不动）" >&2
+}
+
+# sync_guidev_startup 确保双击启动项存在。**create-if-missing**：文件已在（用户可能
+# 自己改过参数）就跳过——sync 永远不覆盖启动项。内容全 ASCII，避免 cmd 代码页问题。
+sync_guidev_startup() {
+  local dest="$ROOT/dist/seelex-gui-dev"
+  if [[ ! -f "$dest/启动 GUI.bat" ]]; then
+    cat > "$dest/启动 GUI.bat" <<'BAT'
+@echo off
+rem Seelex GUI, split topology (hub + sessiond are started by the GUI itself).
+rem Data dir = this folder (.seelex). Close via window X or tray exit.
+cd /d "%~dp0"
+start "" "%~dp0bin\seelex_gui.exe" -topology split
+BAT
+    echo "[build-jobs] startup: 创建 启动 GUI.bat"
+  fi
+  if [[ ! -f "$dest/启动 TUI.bat" ]]; then
+    cat > "$dest/启动 TUI.bat" <<'BAT'
+@echo off
+rem Seelex TUI (split topology is TUI's default). Data dir = this folder.
+cd /d "%~dp0"
+start "Seelex TUI" "%~dp0bin\seelex_tui.exe" -topology split
+BAT
+    echo "[build-jobs] startup: 创建 启动 TUI.bat"
+  fi
 }
 
 if ((SYNC_GUIDEV)); then
