@@ -469,6 +469,73 @@ resync。本协议不改这台状态机，只改变它的输入来源（B1 游�
 | 后台同步的内存代价（约 8 MB 量级） | 上限 8 会话硬编码为常量并可通过设置收敛；对低内存设备可把后台名单做成可关的开关（关掉即回到"切走即断"旧行为） |
 | cache 作废后偶发整份加载（epoch 变/环截断/LRU 淘汰） | 话术：这是"安全优先"的一次性成本，且带明确 loading 态；可通过把 MaxLiveHosts 与 cache 上限对齐、减少无谓淘汰来降低发生频率 |
 
+## 10.5 会话删除管理与通知链路（已实现，2026-11-07）
+
+### 架构描述
+
+**设计决策（用户裁定）**：会话删除是**管理操作**，不是会话事实——不为它唤醒
+sessiond（为一个删除拉起整个宿主进程是凭空的性能热点）。职责重划：
+
+```text
+删除 = 三步，全部 hub 侧或既有机制，零新增进程：
+  ① 运行中会话：invokeOwner（宿主清进程内状态与存储目录）
+     → evict（drain/kill 那个再无用的 sessiond）；busy（回合在跑）显式拒绝
+  ② 休眠会话：SessionDataDeleter（hub 新窄端口）→ Router.DeleteWorkspace
+     按 project 作用域删会话目录（与子会话回收同一套机器，不另写第二份）
+  ③ MemoryIndex.Remove（索引行移除）+ @board 广播 {kind:"deleted"}
+```
+
+**通知链路**（所有前端收敛，不只发起删除的那一个）：
+
+```mermaid
+sequenceDiagram
+    participant FE1 as 前端 1（发起删除）
+    participant HUB as Hub
+    participant BOARD as @board 保留流
+    participant FE2 as 前端 2（旁观）
+    FE1->>HUB: session.delete(sid)
+    HUB->>HUB: ①运行中? owner清理+evict / 休眠? deleter直删
+    HUB->>HUB: ②Index.Remove
+    HUB->>BOARD: board_event {kind:"deleted", session_id}
+    BOARD-->>FE1: board.event（旁路，不进会话水位）
+    BOARD-->>FE2: board.event
+    FE1->>FE1: 目录刷新 → 会话条目消失
+    FE2->>FE2: 目录刷新 → 会话条目消失
+    FE1->>FE1: 本地缓存清理（sessionCursors / 书签）
+    FE2->>FE2: 本地缓存清理（同）
+```
+
+**缓存清理的三层联动**（"删掉会话 = 它的所有派生缓存一起退场"）：
+
+| 层 | 缓存 | 清理时机与机制 |
+|---|---|---|
+| hub | 索引行 | `Index.Remove`（删除流程内）；fanout lane 残留无害（无订阅者即无投递） |
+| GUI Go | `sessionCursors`（推送游标） | relay 收到 `board.event(deleted)` 即删（@board 流特判，不落会话漂移检查） |
+| GUI Go | `DriverView.bookmarks`（后台同步书签） | attach 回 `SESSION_NOT_FOUND`（`port.ErrAttachSessionNotFound` 哨兵）即删——前台误访问与后台轮询两条路都收敛 |
+| sessiond | 全部内存态（视图/L1/draft） | 进程被淘汰即消失，无残留 |
+
+**board.event 旁路纪律**：@board 流的 seq 是独立坐标轴——前端处理它时**不进**
+`lastEventSeq`/overlay/ack 会话水位；relay 特判它在会话漂移检查之前（否则每次
+板级事件都会误触发重订阅）。
+
+### 产品描述
+
+**用户可感知的变化**：
+
+| 场景 | 改动前 | 改动后 |
+|---|---|---|
+| 删除一个休眠会话 | 点删除 → 15s 超时报错（唤醒 sessiond 20s > 客户端 15s），**删不掉** | **秒删**：hub 直删存储 + 索引，零进程拉起 |
+| 删除一个运行中会话 | 同样超时 | 回合在跑 → 明确提示"会话忙"；空闲 → 删除 + 宿主进程随之退出 |
+| 多前端同时在线 | 只有发起删除的前端知道 | **所有前端**的会话条目同步消失（board.event 广播） |
+| 删除后的本地缓存 | 游标/书签残留，后台轮询对着不存在的会话永久退避 | 三层缓存联动清理，零残留轮询 |
+
+**消息重复修复的产品面**（同批交付，`9f7dcb8a`）：输出完成时刻的回答重复、
+loading 时刻的用户输入重复——根因是 raw 路径（无 message.added）的持久行与
+流式草稿在身份/空白上漂移，前端收敛层按**规范化内容网**（空白折叠 + 回合
+基线排除）收回流式行、按内容回收空闲态的陈旧 pending。组件级归因测试
+（`TestHostTurnAssistantContentDeliveredOnce`）钉住：sessiond 事件流单身份、
+hub 纯扇出——重复只可能出在 GUI 收敛层，且有回归屏障。
+
 ## 11. 实施批次与验证
 
 顺序与依赖：**B1 → B2 → B3 → B4**。B1 是 B3 catchup 判准的前提（游标先准，补播才有意义）；
