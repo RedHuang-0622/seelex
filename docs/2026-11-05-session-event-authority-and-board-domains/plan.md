@@ -1,12 +1,17 @@
 # Session 单一事件源与领域 Board 拆分方案
 
-> 状态：**规划，尚未实现**。本文不以现有 `host.append` 全局事件库作为目标事实源。
+> 状态：**已实现（v20）**。当前事实以本文、`implementation-record.md`、代码与测试为准；
+> hub 不再把 `host.append` 全局事件库作为目标事实源。
 >
 > 变更类型：主类型为 `refactor!`，不是单纯 `fix` 或 `feat`。
 > 其中“去掉逐分片持久化与全局锁竞争”属于 `fix`，“拆分领域 Board”属于 `feat`，
 > 但整体改变事件所有权、持久化语义和前端 wire，必须按破坏性重构管理。
 >
 > 日期：2026-11-05
+>
+> 阅读提示：本文保留历史方案中的 `item.delta` 命名。当前收口口径以
+> [goal.md](goal.md) 为准：新生产路径只使用 Application `message.delta` 表达正文流；
+> `item.delta` 最多保留一个协议版本的兼容解码，不得双写。
 
 ## 0. 结论
 
@@ -914,3 +919,154 @@ sequenceDiagram
    draft/message 提交完成。
 
 若拒绝其中任一项，必须先回到契约与领域归属重新评审，不能直接进入编码。
+
+## 18. 2026-11-06 收口增量方案
+
+> 本节只补 `goal.md` 尚未完成的部分；上文已落地的 message 唯一恢复源、
+> per-session lane 与四领域 Board 不重做。
+
+### 18.1 历史经验检索
+
+仓库当前没有独立 `memory/` 目录；`MEMORY.md` 与 `docs/**/devgoal流程.md`
+检索到的是本轮交接文档，没有更早的同主题流程复盘。可复用的既有经验是：
+
+1. `client_msg_id` 已在 `turn.on` 与 `interaction.answer` 上承担幂等键职责，
+   不应在 `conversation.chat` 再造另一套文本去重。
+2. Board 已完成 `revision`、`active_seq`、`persisted_seq` 分离；本轮只补 Task
+   持久聚合和定向刷新，不复制 Board 状态机。
+3. 前端已有专用 agent 输入框的乐观回显，但主会话仍依赖提交后的整份 refresh；
+   应把“提交暂存”提升为共享 reducer 能力，而不是在两个输入框各写一份。
+
+### 18.2 方案对比
+
+#### P0 提交身份与乐观回显
+
+| 维度 | A：契约化 `client_msg_id` + 权威替换 | B：前端按正文文本去重 |
+|---|---|---|
+| 耦合度 | 低：DTO 只增加身份，hub 仍透明 | 表面上低，实际把文本相等当业务键 |
+| 内聚性 | 高：受理、队列、幂等归 Application | 中：前端承担跨进程去重规则 |
+| 可测试性 | 高：同一键可跑空闲/忙/重投/重连 | 低：相同文本的两次合法提交无法区分 |
+| 实现成本 | 中：DTO、driver、RPC、Application、frontend 同改 | 低 |
+| 改动面 | 跨层但单向 | 集中前端但语义不完整 |
+| 回滚性 | 字段可选，可按版本回退 | 一旦出现误删消息很难补偿 |
+
+选择 A。`client_msg_id` 由 driver/frontend 生成，随 `conversation.chat` 原样
+传到 sessiond Application；同一个键重复投递返回同一受理身份。权威
+`message.added` 携带可关联的 `client_msg_id` 后，前端只替换对应临时行。
+
+#### P0b `chat.changed` 与 phase
+
+| 维度 | A：单一 phase reducer 驱动所有 UI | B：每个组件各自判断字段 |
+|---|---|---|
+| 耦合度 | 低：phase 是唯一派生值 | 高：composer/activity/stop 会漂移 |
+| 可测试性 | 高：表驱动 phase 用例 | 中：需逐组件重复测试 |
+| 实现成本 | 中 | 低但持续产生缺陷 |
+
+选择 A。`chat.changed` 必须走与正文/工具事件相同的增量渲染入口；terminal
+先 flush 流缓冲，再重绘 controls、activity、queue 和 stop，禁止残留旧 DOM。
+
+#### P1 正文流兼容
+
+| 维度 | A：新生产只发 `message.delta`，旧 decode 一版兼容 | B：双事件并行一段时间 |
+|---|---|---|
+| 耦合度 | 低：一个生产语义 | 高：消费方长期保留两套状态机 |
+| 可回滚性 | 中：旧客户端仍能解码 | 高，但会把重复语义固化 |
+| 数据风险 | 低：持久恢复仍以 message 为准 | 高：正文可能重复或顺序漂移 |
+
+选择 A。生产 fallback 不再生成 `item.delta`；GUI/TUI 的兼容分支只能消费
+一个协议版本的旧帧，并在协议门禁中固定删除条件。
+
+#### P3 TaskRecord 冷恢复
+
+| 维度 | A：TaskRecord 领域 store + 水位 | B：冷启动重放全部工具事件重建 |
+|---|---|---|
+| 恢复速度 | 快：一次聚合快照 + 尾部 replay | 慢：随历史线性增长 |
+| 一致性 | 高：revision/persisted_seq 可校验 | 中：依赖历史事件完整且解码稳定 |
+| 写入成本 | 只在任务变更/工具边界写 | 低，但每次恢复成本高 |
+| 可测试性 | 高：可做两次换代一致性 | 中：需要构造复杂历史 |
+| 第二事实源风险 | 低：Board 明确是派生视图 | 中：容易把 transcript 当唯一状态机 |
+
+选择 A。`store/task` 只保存 TaskRecord 聚合的原子快照；冷恢复先加载
+TaskRecord，再重放其水位之后的工具事实。Board 只消费恢复后的 TaskRecord。
+
+#### P4 工具 presenter
+
+| 维度 | A：前端结构化 presenter registry | B：按工具名在渲染函数里分支 |
+|---|---|---|
+| 内聚性 | 高：一个工具一个 presenter | 低：通用 renderer 持续膨胀 |
+| 安全 | 高：统一视图模型 + escape | 中：容易混入原始 HTML |
+| 扩展成本 | 低：注册新工具 | 高：修改上帝渲染函数 |
+
+选择 A。presenter 返回纯数据结构（标题、键值、列表、状态），由统一视图层
+escape 和渲染；未注册工具回退现有 JSON 抽屉。原始 payload 继续只在轨迹
+inspector 展示。
+
+#### P5 团队关闭
+
+| 维度 | A：hub 受控跨会话回收 RPC | B：sessiond 直接删除兄弟会话 |
+|---|---|---|
+| 边界 | 正确：跨会话所有权在 hub | 错误：绕过 D11 与租约 |
+| 安全性 | 高：可校验 team/member/session 绑定 | 低：任意会话 ID 都可能越权 |
+| 幂等性 | 高：hub 统一回收和审计 | 难保证 |
+
+选择 A。`team_close` 只提交明确的 teammate 会话回收请求；hub 校验绑定后
+执行幂等回收。删除用户数据前仍按仓库铁律单独预警和取得确认。
+
+### 18.3 推荐方案与结构
+
+采用“契约化提交身份 + 单一 phase + TaskRecord 聚合 + 前端 presenter
+registry + hub 受控回收”的组合。
+
+核心契约草案：
+
+```go
+type ConversationChatRequest struct {
+    Message     string `json:"message"`
+    WaitMS      int    `json:"wait_ms,omitempty"`
+    ClientMsgID string `json:"client_msg_id"`
+}
+
+type ChatReceipt struct {
+    Accepted   bool   `json:"accepted"`
+    SessionID  string `json:"session_id,omitempty"`
+    ClientMsgID string `json:"client_msg_id,omitempty"`
+    TurnID     string `json:"turn_id,omitempty"`
+    Queued     bool   `json:"queued,omitempty"`
+    QueueIndex int    `json:"queue_index,omitempty"`
+    State      SessionRecoveryState `json:"state,omitempty"`
+    // 其它既有字段保持兼容。
+}
+
+type TaskState struct {
+    Revision      uint64           `json:"revision"`
+    PersistedSeq  uint64           `json:"persisted_seq"`
+    Records       []TaskRecord     `json:"records"`
+}
+```
+
+TaskRecord store 的端口由 Application 冷恢复/回合提交消费方定义，具体实现放
+`store/task`；`store/task` 不依赖 Application、Board 或 Backend。
+
+### 18.4 实施与验证顺序
+
+| 批次 | 红测 | 生产改动 | 验收 |
+|---|---|---|---|
+| P0a | 同一 `client_msg_id` 空闲/忙/重投 | DTO、driver、RPC、Application、frontend 乐观行 | 回显唯一，queued 回执一致 |
+| P0b | `chat.changed(running=true/false)` 驱动重绘 | 单一 phase reducer、incremental render | queue 可见，terminal 无残留 |
+| P1 | split 序列禁止新 `item.delta` | 删生产 fallback；保留单版本 decode | 正文只出现 `message.delta` |
+| P3 | 两次 sessiond 换代 TaskRecord 一致 | Task store、commit/watermark、cold load | ID/顺序/状态/批次不漂移 |
+| P4 | get_time/todo_status 语义输出 | presenter registry + 通用回退 | JSON 只在轨迹 |
+| P5 | 跨会话 teammate 回收/最终输出 | hub 回收 RPC、teamclose 接线 | 成员成功不由 leader 代跑伪造 |
+
+每批都先固定失败用例，再改生产代码；完成一批后跑该模块测试、结构门禁和
+`git diff --check`，并更新受影响 README。
+
+### 18.5 回滚
+
+- `client_msg_id` 为可选 wire 字段，旧调用方缺省时沿用当前行为；回滚无需迁移。
+- `item.delta` 停止生产前先保留解码兼容；若旧客户端异常，只回滚生产发送点，
+  不恢复双写。
+- TaskRecord store 写入失败不推进 `persisted_seq`，回滚只删新增模块与装配，
+  不改 message head。
+- presenter 按工具独立注册，可逐个回退到 JSON fallback。
+- hub 回收 RPC 必须在独立批次落地，并有 dry-run/审计；未确认前不执行真实删除。
