@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -11,55 +10,80 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-func TestWorkspaceWriteAuditPersistsDecisionContext(t *testing.T) {
-	journal := apphub.NewMemoryJournal()
-	s := &Server{opts: Options{Journal: journal, Now: func() time.Time { return fixedNow }}}
-	seq, err := s.recordWorkspaceAudit(context.Background(), &connState{hello: &helloParams{
-		DriverID: "driver-1", Kind: "gui",
-	}}, contracthub.WorkspaceWriteParams{
-		SessionID: "s-audit", Op: contracthub.WorkspaceWriteOpWriteFile, RelPath: "src/main.go",
+func TestWorkspaceSettingsPatchStaysMetadataOnly(t *testing.T) {
+	patch := workspaceSettingsPatch(contracthub.WorkspaceWriteParams{
+		SessionID: "s-audit", Op: contracthub.WorkspaceWriteOpSetEnv,
+		ProjectID: "p-1", Name: "TOKEN", RelPath: "src/main.go",
+		Content: "must-not-be-copied",
 	})
-	if err != nil {
-		t.Fatal(err)
+	if patch["op"] != contracthub.WorkspaceWriteOpSetEnv || patch["project_id"] != "p-1" ||
+		patch["name"] != "TOKEN" || patch["rel_path"] != "src/main.go" {
+		t.Fatalf("settings patch = %+v", patch)
 	}
-	if seq != 1 {
-		t.Fatalf("audit seq = %d, want 1", seq)
+	for _, key := range []string{"content", "requests", "change"} {
+		if _, exists := patch[key]; exists {
+			t.Fatalf("settings patch leaked %q: %+v", key, patch)
+		}
 	}
-	events, err := journal.Tail(context.Background(), "s-audit")
-	if err != nil || len(events) != 1 {
-		t.Fatalf("audit tail = %+v, %v", events, err)
+}
+
+func TestWorkspaceSettingsScopesUseAuthoritativeResultIDs(t *testing.T) {
+	created := workspaceSettingsScopes(
+		contracthub.WorkspaceWriteParams{
+			SessionID: "s-create", Op: contracthub.WorkspaceWriteOpCreate,
+			Name: "created",
+		},
+		contracthub.WorkspaceWriteResult{WorkspaceID: "ws-created"},
+		"",
+	)
+	if len(created) != 1 || created[0] != "ws-created" {
+		t.Fatalf("create scopes = %v, want [ws-created]", created)
 	}
-	var payload contracthub.WorkspaceAuditPayload
-	if err := json.Unmarshal(events[0].Payload, &payload); err != nil {
-		t.Fatal(err)
-	}
-	if payload.Op != contracthub.WorkspaceWriteOpWriteFile || payload.RelPath != "src/main.go" ||
-		payload.DriverID != "driver-1" || payload.DriverKind != "gui" {
-		t.Fatalf("audit payload = %+v", payload)
+
+	batch := workspaceSettingsScopes(
+		contracthub.WorkspaceWriteParams{
+			SessionID: "s-batch", Op: contracthub.WorkspaceWriteOpCreateBatch,
+		},
+		contracthub.WorkspaceWriteResult{Created: &dto.WorkspaceCreateBatchResult{
+			Workspaces: []dto.WorkspaceCreateResult{{ID: "ws-a"}, {ID: "ws-b"}},
+		}},
+		"",
+	)
+	if len(batch) != 2 || batch[0] != "ws-a" || batch[1] != "ws-b" {
+		t.Fatalf("batch scopes = %v, want [ws-a ws-b]", batch)
 	}
 }
 
 func TestWorkspaceUserWriteReachesOwnerWithoutAgentTier(t *testing.T) {
 	h := newHarness(t)
-	h.server.opts.Journal = apphub.NewMemoryJournal()
+	h.server.opts.EventHistory = apphub.NewMemoryJournal()
 	const sessionID = "s-workspace-manual"
 	mustPut(t, h.index, contracthub.SessionEntry{SessionID: sessionID, State: contracthub.SessionStateDormant})
 	driver := h.dialAndHello()
 	host := h.dialAndHello()
 	mustRegister(t, host, hostRun(sessionID, 0, fixedNow.Add(-time.Minute)))
 
-	seen := make(chan string, 1)
+	seen := make(chan string, 2)
 	go func() {
-		frame, err := host.next(5 * time.Second)
-		if err != nil {
-			seen <- "read:" + err.Error()
-			return
+		for {
+			frame, err := host.next(5 * time.Second)
+			if err != nil {
+				seen <- "read:" + err.Error()
+				return
+			}
+			var invoke contracthub.HostInvokeParams
+			_ = frame.DecodeParams(&invoke)
+			seen <- invoke.Method
+			var result any = contracthub.WorkspaceWriteResult{}
+			if invoke.Method == apphub.UnitMethodSettingsApply {
+				result = dto.SettingsSnapshot{Version: 1, Values: json.RawMessage(`{}`)}
+			}
+			reply, _ := contracthub.NewResultFrame(frame.ID, result)
+			_ = host.writer.WriteFrame(reply)
+			if invoke.Method == apphub.UnitMethodSettingsApply {
+				return
+			}
 		}
-		var invoke contracthub.HostInvokeParams
-		_ = frame.DecodeParams(&invoke)
-		seen <- invoke.Method
-		reply, _ := contracthub.NewResultFrame(frame.ID, contracthub.WorkspaceWriteResult{})
-		_ = host.writer.WriteFrame(reply)
 	}()
 	reply := driver.request(contracthub.MethodWorkspaceWrite, contracthub.WorkspaceWriteParams{
 		SessionID: sessionID, Op: contracthub.WorkspaceWriteOpBind, WorkspaceID: "ws-a",
@@ -67,13 +91,15 @@ func TestWorkspaceUserWriteReachesOwnerWithoutAgentTier(t *testing.T) {
 	if reply.Failed() {
 		t.Fatalf("user workspace action failed: %s", reply.Error.Error())
 	}
-	select {
-	case method := <-seen:
-		if method != apphub.UnitMethodWorkspaceWrite {
-			t.Fatalf("owner method = %q, want %q", method, apphub.UnitMethodWorkspaceWrite)
+	for _, want := range []string{apphub.UnitMethodWorkspaceWrite, apphub.UnitMethodSettingsApply} {
+		select {
+		case method := <-seen:
+			if method != want {
+				t.Fatalf("host.invoke method = %q, want %q", method, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("workspace.write did not reach %s", want)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("workspace.write did not reach the sessiond owner")
 	}
 }
 

@@ -9,15 +9,10 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-// 本文件是 wi-p4-busy-durable 的判据（白盒：判据要打在**真实管道**与**真实事件库**上）。
+// 本文件钉住 busy 派生态的归属（白盒：判据打在真实管道上）。
 //
-// 四条判据与它们的证据：
-//  1. 会话在等审批 → 重启板子（新 Server、同一份事件库、全新派生索引）→ 仍显示
-//     awaiting_approval（测试里把重启前/后的 board.state 都打印出来）；
-//  2. 重启后 LRU 不会把它当空闲淘汰（把时钟推过 idle 阈值，会话仍 active）；
-//  3. 3 秒的短作业在运行窗口内 board.state 能看到 background_jobs（不靠心跳），
-//     结束后消失；
-//  4. 这两个理由都是从**盘面**重建的（journal 里真有 approval.opened / job.started）。
+// 持久事实由 sessiond 写在会话自己的日志里；hub 只维护当前连接可见的派生
+// busy 状态。board 重启后，活跃宿主重新上报即可收敛，hub 不再保存副本。
 
 // busySession 是一条"已经在等某件事"的会话索引行（冷启动重建后就是这一行）。
 func busySession(sessionID string, now time.Time) contracthub.SessionEntry {
@@ -55,82 +50,49 @@ func linesOf(state boardStateResult) boardLines {
 	return boardLines{BusyCount: state.BusyCount, Sessions: state.Sessions, BusyRestore: state.BusyRestore}
 }
 
-// TestApprovalBusySurvivesHubRestart —— 判据 1/2/4 的上半：待批事实落盘并跨重启重建。
-func TestApprovalBusySurvivesHubRestart(t *testing.T) {
+// TestApprovalBusyIsHostOwnedAndLive verifies that a durable host assertion is
+// reflected immediately in residency without writing the hub journal.
+func TestApprovalBusyIsHostOwnedAndLive(t *testing.T) {
 	sessionID := "session-approval-durable"
 	clock := newFakeClock(fixedNow)
 	journal := apphub.NewMemoryJournal()
 	leases := apphub.NewMemoryLeases()
 	leases.Now = clock.Now
 
-	// ---- 板 A：宿主上报一笔待批 -------------------------------------------
-	indexA := apphub.NewMemoryIndex()
-	mustPut(t, indexA, busySession(sessionID, fixedNow))
-	before := newHarnessWithOptions(t, Options{
-		Index: indexA, Leases: leases, Journal: journal, Now: clock.Now,
+	index := apphub.NewMemoryIndex()
+	mustPut(t, index, busySession(sessionID, fixedNow))
+	h := newHarnessWithOptions(t, Options{
+		Index: index, Leases: leases, EventHistory: journal, Now: clock.Now,
 		Push: apphub.NewFanout(apphub.FanoutOptions{Now: clock.Now}),
 	})
-	hostA := before.dialAndHello()
+	host := h.dialAndHello()
 	upid := hostRun(sessionID, 1, fixedNow.Add(-time.Minute))
-	mustRegister(t, hostA, upid)
-	opened := decodeResult[map[string]any](t, hostA.mustRequest(
+	mustRegister(t, host, upid)
+	opened := decodeResult[map[string]any](t, host.mustRequest(
 		contracthub.MethodHostApprovalOpen,
-		map[string]any{"upid": upid, "decision_id": "d-durable-1"}))
+		map[string]any{"upid": upid, "decision_id": "d-durable-1", "durable": true}))
 	if durable, _ := opened["durable"].(bool); !durable {
-		t.Fatalf("host.approval.open 没有落盘（durable=%v）：重启后这笔待批会消失", opened["durable"])
+		t.Fatalf("host.approval.open 应透传生产者的 durable 断言：%v", opened["durable"])
 	}
 
-	driverA := before.dialAndHello()
-	stateBefore := decodeResult[boardStateResult](t, driverA.mustRequest(contracthub.MethodBoardState, map[string]any{}))
+	driver := h.dialAndHello()
+	stateBefore := decodeResult[boardStateResult](t, driver.mustRequest(contracthub.MethodBoardState, map[string]any{}))
 	if !busyReasonsIn(t, stateBefore, sessionID)[contracthub.BusyReasonAwaitingApproval] {
-		t.Fatalf("重启前就没看到 awaiting_approval：%s", mustJSON(stateBefore))
+		t.Fatalf("live 断言后没看到 awaiting_approval：%s", mustJSON(stateBefore))
 	}
-	t.Logf("重启前 board.state: %s", mustJSON(linesOf(stateBefore)))
+	t.Logf("live board.state: %s", mustJSON(linesOf(stateBefore)))
 
-	// 盘面证据：事件库里真的有一条 approval.opened。
-	rows := journal.Rows(sessionID)
-	if len(rows) != 1 || rows[0].Kind != contracthub.HostEventApprovalOpened {
-		t.Fatalf("事件库里没有 approval.opened：%+v", rows)
+	if stored := journal.Order(); len(stored) != 0 {
+		t.Fatalf("hub 不得写 approval 事件副本：%v", stored)
 	}
 
-	// ---- 重启板子（同一份盘，全新派生索引 = 冷启动扫盘重建）------------------
-	if err := before.server.Close(); err != nil {
-		t.Fatalf("关板 A: %v", err)
-	}
-	indexB := apphub.NewMemoryIndex()
-	mustPut(t, indexB, busySession(sessionID, fixedNow))
-	after := newHarnessWithOptions(t, Options{
-		Index: indexB, Leases: leases, Journal: journal, Now: clock.Now,
-		Push: apphub.NewFanout(apphub.FanoutOptions{Now: clock.Now}),
-	})
-	driverB := after.dialAndHello()
-	stateAfter := decodeResult[boardStateResult](t, driverB.mustRequest(contracthub.MethodBoardState, map[string]any{}))
-	if !busyReasonsIn(t, stateAfter, sessionID)[contracthub.BusyReasonAwaitingApproval] {
-		t.Fatalf("重启后 awaiting_approval 丢了：%s", mustJSON(stateAfter))
-	}
-	if stateAfter.BusyRestore == nil || !stateAfter.BusyRestore.Ran || stateAfter.BusyRestore.Approvals != 1 {
-		t.Fatalf("busy_restore 读数不对：%s", mustJSON(stateAfter.BusyRestore))
-	}
-	if keys := after.server.DurableBusyKeys(sessionID, contracthub.BusyReasonAwaitingApproval); len(keys) != 1 || keys[0] != "d-durable-1" {
-		t.Fatalf("重建出来的待批身份不对：%v", keys)
-	}
-	t.Logf("重启后 board.state: %s", mustJSON(linesOf(stateAfter)))
-
-	// ---- 判据 2：推时钟过 idle 阈值，busy 会话仍不被淘汰 ---------------------
-	// 板 A 那一任宿主的租约还在（进程"死了"但 TTL 没到）：先显式交还，再让新一任
-	// 宿主 register（epoch+1），这是重启后的真实形态。
-	if err := leases.Release(context.Background(), upid); err != nil {
-		t.Fatalf("交还板 A 那任宿主的租约: %v", err)
-	}
-	hostB := after.dialAndHello()
-	newUpid := hostRun(sessionID, 2, fixedNow.Add(time.Minute))
-	mustRegister(t, hostB, newUpid)
+	// Busy survives idle sweeping while the assertion is live.
 	clock.Advance(30 * time.Minute)
-	stateIdle := decodeResult[boardStateResult](t, driverB.mustRequest(contracthub.MethodBoardState, map[string]any{}))
+	stateIdle := decodeResult[boardStateResult](t, driver.mustRequest(contracthub.MethodBoardState, map[string]any{}))
 	if !busyReasonsIn(t, stateIdle, sessionID)[contracthub.BusyReasonAwaitingApproval] {
 		t.Fatalf("推时钟后待批理由没了：%s", mustJSON(stateIdle))
 	}
-	if evictions := after.server.Evictions(); len(evictions) != 0 {
+	if evictions := h.server.Evictions(); len(evictions) != 0 {
 		t.Fatalf("空闲超阈值却把等审批的会话淘汰了：%s", mustJSON(evictions))
 	}
 	for _, entry := range stateIdle.Sessions {
@@ -146,15 +108,16 @@ func TestApprovalBusySurvivesHubRestart(t *testing.T) {
 	// 不是被测行为（真实时钟不会倒退）。
 	clock.Advance(-30 * time.Minute)
 
-	// ---- 结案：答完之后 busy 立刻消失，并且盘上留下 closed 事实 --------------
-	hostB.mustRequest(contracthub.MethodHostApprovalClosed,
-		map[string]any{"upid": newUpid, "decision_id": "d-durable-1", "option_id": "allow"})
-	stateClosed := decodeResult[boardStateResult](t, driverB.mustRequest(contracthub.MethodBoardState, map[string]any{}))
+	host.mustRequest(contracthub.MethodHostApprovalClosed,
+		map[string]any{
+			"upid": upid, "decision_id": "d-durable-1", "option_id": "allow", "durable": true,
+		})
+	stateClosed := decodeResult[boardStateResult](t, driver.mustRequest(contracthub.MethodBoardState, map[string]any{}))
 	if busyReasonsIn(t, stateClosed, sessionID)[contracthub.BusyReasonAwaitingApproval] {
 		t.Fatalf("审批结案后仍显示 awaiting_approval：%s", mustJSON(stateClosed))
 	}
-	if facts := contracthub.OpenBusyFacts(toJournalEvents(t, journal, sessionID)); !facts.Empty() {
-		t.Fatalf("结案后盘上仍留着未结案事实：%s", mustJSON(facts))
+	if stored := journal.Order(); len(stored) != 0 {
+		t.Fatalf("hub 不得写 approval 事件副本：%v", stored)
 	}
 }
 
@@ -170,7 +133,7 @@ func TestShortBackgroundJobIsVisibleDuringItsWindow(t *testing.T) {
 	leases.Now = clock.Now
 
 	h := newHarnessWithOptions(t, Options{
-		Index: apphub.NewMemoryIndex(), Leases: leases, Journal: journal, Now: clock.Now,
+		Index: apphub.NewMemoryIndex(), Leases: leases, EventHistory: journal, Now: clock.Now,
 		Push: apphub.NewFanout(apphub.FanoutOptions{Now: clock.Now}),
 	})
 	mustPut(t, h.index, busySession(sessionID, fixedNow))
@@ -184,13 +147,11 @@ func TestShortBackgroundJobIsVisibleDuringItsWindow(t *testing.T) {
 	}
 
 	// 作业起跑（3 秒的短作业）。
-	host.mustRequest(contracthub.MethodHostAppend, map[string]any{
-		"upid": upid,
-		"events": []map[string]any{{
-			"kind": contracthub.HostEventJobStarted,
-			"payload": map[string]any{
-				"handle": "bt-1", "kind": "process", "title": "sleep 3",
-			},
+	host.mustRequest(contracthub.MethodHostEventPublish, contracthub.HostEventPublishParams{
+		UPID: upid,
+		Events: []contracthub.HostLiveEvent{{
+			Kind:    contracthub.HostEventJobStarted,
+			Payload: []byte(`{"handle":"bt-1","kind":"process","title":"sleep 3"}`),
 		}},
 	})
 
@@ -204,11 +165,10 @@ func TestShortBackgroundJobIsVisibleDuringItsWindow(t *testing.T) {
 
 	// 3 秒到，作业收口（终态由执行体判定；这里模拟执行体的 job.finished）。
 	time.Sleep(2 * time.Second)
-	host.mustRequest(contracthub.MethodHostAppend, map[string]any{
-		"upid": upid,
-		"events": []map[string]any{{
-			"kind":    contracthub.HostEventJobFinished,
-			"payload": map[string]any{"handle": "bt-1"},
+	host.mustRequest(contracthub.MethodHostEventPublish, contracthub.HostEventPublishParams{
+		UPID: upid,
+		Events: []contracthub.HostLiveEvent{{
+			Kind: contracthub.HostEventJobFinished, Payload: []byte(`{"handle":"bt-1"}`),
 		}},
 	})
 	ended := decodeResult[boardStateResult](t, driver.mustRequest(contracthub.MethodBoardState, map[string]any{}))
@@ -217,14 +177,14 @@ func TestShortBackgroundJobIsVisibleDuringItsWindow(t *testing.T) {
 	}
 	t.Logf("作业收口后 board.state: busy_count=%d", ended.BusyCount)
 
-	// 判据 4 的第二条：这条作业事实在盘上（重启能重建未收口的作业）。
-	if facts := contracthub.OpenBusyFacts(toJournalEvents(t, journal, sessionID)); !facts.Empty() {
-		t.Fatalf("收口后盘上仍留着未结案作业：%s", mustJSON(facts))
+	if stored := journal.Order(); len(stored) != 0 {
+		t.Fatalf("hub 不得写 job 事件副本：%v", stored)
 	}
 }
 
-// TestOpenJobSurvivesHubRestart —— 判据 4：作业也是"可从盘面重建"的那一条。
-func TestOpenJobSurvivesHubRestart(t *testing.T) {
+// TestOpenJobIsReassertedByOwningHostAfterHubRestart keeps the restart contract
+// honest: hub state is derived, and the owning sessiond reasserts an open job.
+func TestOpenJobIsReassertedByOwningHostAfterHubRestart(t *testing.T) {
 	sessionID := "session-job-durable"
 	clock := newFakeClock(fixedNow)
 	journal := apphub.NewMemoryJournal()
@@ -234,46 +194,53 @@ func TestOpenJobSurvivesHubRestart(t *testing.T) {
 	indexA := apphub.NewMemoryIndex()
 	mustPut(t, indexA, busySession(sessionID, fixedNow))
 	before := newHarnessWithOptions(t, Options{
-		Index: indexA, Leases: leases, Journal: journal, Now: clock.Now,
+		Index: indexA, Leases: leases, EventHistory: journal, Now: clock.Now,
 		Push: apphub.NewFanout(apphub.FanoutOptions{Now: clock.Now}),
 	})
 	host := before.dialAndHello()
 	upid := hostRun(sessionID, 1, fixedNow.Add(-time.Minute))
 	mustRegister(t, host, upid)
-	host.mustRequest(contracthub.MethodHostAppend, map[string]any{
-		"upid": upid,
-		"events": []map[string]any{{
-			"kind":    contracthub.HostEventJobStarted,
-			"payload": map[string]any{"handle": "bt-7", "kind": "process", "title": "长作业"},
+	host.mustRequest(contracthub.MethodHostEventPublish, contracthub.HostEventPublishParams{
+		UPID: upid,
+		Events: []contracthub.HostLiveEvent{{
+			Kind:    contracthub.HostEventJobStarted,
+			Payload: []byte(`{"handle":"bt-7","kind":"process","title":"长作业"}`),
 		}},
 	})
+	if stored := journal.Order(); len(stored) != 0 {
+		t.Fatalf("hub 不得写 job 事件副本：%v", stored)
+	}
 	if err := before.server.Close(); err != nil {
 		t.Fatalf("关板 A: %v", err)
+	}
+	if err := leases.Release(context.Background(), upid); err != nil {
+		t.Fatalf("交还旧宿主租约: %v", err)
 	}
 
 	indexB := apphub.NewMemoryIndex()
 	mustPut(t, indexB, busySession(sessionID, fixedNow))
 	after := newHarnessWithOptions(t, Options{
-		Index: indexB, Leases: leases, Journal: journal, Now: clock.Now,
+		Index: indexB, Leases: leases, EventHistory: journal, Now: clock.Now,
 		Push: apphub.NewFanout(apphub.FanoutOptions{Now: clock.Now}),
 	})
 	driver := after.dialAndHello()
 	state := decodeResult[boardStateResult](t, driver.mustRequest(contracthub.MethodBoardState, map[string]any{}))
-	if !busyReasonsIn(t, state, sessionID)[contracthub.BusyReasonBackgroundJobs] {
-		t.Fatalf("重启后未收口的作业丢了：%s", mustJSON(state))
+	if busyReasonsIn(t, state, sessionID)[contracthub.BusyReasonBackgroundJobs] {
+		t.Fatalf("hub 重启后不应凭第二份盘面猜测作业：%s", mustJSON(state))
 	}
-	if state.BusyRestore == nil || state.BusyRestore.Jobs != 1 {
-		t.Fatalf("busy_restore.jobs 读数不对：%s", mustJSON(state.BusyRestore))
+	hostB := after.dialAndHello()
+	upidB := hostRun(sessionID, 2, fixedNow.Add(time.Minute))
+	mustRegister(t, hostB, upidB)
+	hostB.mustRequest(contracthub.MethodHostEventPublish, contracthub.HostEventPublishParams{
+		UPID: upidB,
+		Events: []contracthub.HostLiveEvent{{
+			Kind:    contracthub.HostEventJobStarted,
+			Payload: []byte(`{"handle":"bt-7","kind":"process","title":"长作业"}`),
+		}},
+	})
+	state = decodeResult[boardStateResult](t, driver.mustRequest(contracthub.MethodBoardState, map[string]any{}))
+	if !busyReasonsIn(t, state, sessionID)[contracthub.BusyReasonBackgroundJobs] {
+		t.Fatalf("宿主重新上报后 background_jobs 仍未收敛：%s", mustJSON(state))
 	}
 	t.Logf("重启后 board.state（未收口作业）: %s", mustJSON(linesOf(state)))
-}
-
-// toJournalEvents 把内存事件库的行摊成时间线事件（判据读盘用）。
-func toJournalEvents(t *testing.T, journal apphub.EventJournal, sessionID string) []contracthub.JournalEvent {
-	t.Helper()
-	events, err := journal.Tail(context.Background(), sessionID)
-	if err != nil {
-		t.Fatalf("读会话 %q 时间线: %v", sessionID, err)
-	}
-	return events
 }

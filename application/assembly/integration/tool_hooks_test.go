@@ -26,7 +26,7 @@ func TestHandleSubagentToolEventProjectsBoundedIncrementals(t *testing.T) {
 	}
 	service.ViewMu.Unlock()
 
-	// 事件流现包含 worktable.changed（CSP 汇聚，异步到达）：订阅缓冲调大，
+	// 事件流现包含 board.changed（CSP 汇聚，异步到达）：订阅缓冲调大，
 	// 避免杂散生命周期事件触发 deliver 排空丢弃本测试关注的工具事件。
 	subscription := service.components.view.Subscribe(16)
 	defer subscription.Close()
@@ -74,4 +74,31 @@ func TestToolHookBridgeAssignsUniqueStableIDs(t *testing.T) {
 	if len(ids) != 2 || ids[0] == ids[1] {
 		t.Fatalf("tool IDs = %v, want two unique IDs", ids)
 	}
+}
+
+func TestToolCompletionPopulatesBoardSnapshot(t *testing.T) {
+	runtime := &fakeRuntime{todoItems: []dto.TodoItem{{
+		Text: "board refresh probe", Status: dto.TodoItemPending,
+	}}}
+	service := newLegacyTestService(t, &fakeEngine{}, withTestRuntime(runtime))
+	defer service.components.lifecycleApplication.Shutdown()
+	sessionID := viewSnapshot(t, service.components.frontendSnapshot).Session.ID
+	bridge := assembly.NewToolHookBridge()
+	bridge.Bind(service.Service)
+	hooks := bridge.Hooks()
+	info := session.ToolCallInfo{Turn: 1, Name: "todo_init", Arguments: `{"items":["board refresh probe"]}`}
+
+	hooks.OnToolStart(context.Background(), info)
+	hooks.OnToolComplete(context.Background(), info)
+
+	for _, board := range service.components.workTableRuntime.BoardsSnapshot(sessionID) {
+		if board.Board != model.BoardTodo {
+			continue
+		}
+		if len(board.Rows) != 1 || board.Rows[0].Task != "board refresh probe" {
+			t.Fatalf("todo board after tool completion = %+v", board)
+		}
+		return
+	}
+	t.Fatal("tool completion did not populate the session Todo board")
 }

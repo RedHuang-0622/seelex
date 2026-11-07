@@ -33,6 +33,7 @@ type StreamBatcherSink interface {
 // Payload 为不透明载荷（执行内核的 chatRequest），保持会话域解耦。
 type QueuedRequest struct {
 	DisplayInput string
+	ClientMsgIDs []string
 	Payload      any
 }
 
@@ -181,7 +182,7 @@ func (unit *SessionUnit) Enqueue(request QueuedRequest) {
 	if unit == nil || unit.Queue == nil {
 		return
 	}
-	unit.Queue.Enqueue(request.DisplayInput, request)
+	unit.Queue.EnqueueWithClientMsgIDs(request.DisplayInput, request.ClientMsgIDs, request)
 }
 
 // PendingRequests 返回排队输入列表（拷贝；无法还原的载荷跳过）。
@@ -232,6 +233,24 @@ func (unit *SessionUnit) QueueProjection() ([]string, int) {
 		displays = append(displays, item.Text)
 	}
 	return displays, len(snapshot)
+}
+
+// QueueItemProjection is the identity-preserving queue projection consumed by
+// ChatState.InputQueueItems. String-only QueueProjection remains for TUI and
+// older wire consumers.
+func (unit *SessionUnit) QueueItemProjection() []model.ChatQueueItem {
+	if unit == nil || unit.Queue == nil {
+		return nil
+	}
+	snapshot := unit.Queue.Snapshot()
+	items := make([]model.ChatQueueItem, 0, len(snapshot))
+	for _, item := range snapshot {
+		items = append(items, model.ChatQueueItem{
+			ClientMsgIDs: append([]string(nil), item.ClientMsgIDs...),
+			Content:      item.Text,
+		})
+	}
+	return items
 }
 
 // RecallRequest 移除并返回指定下标的排队输入（撤回编辑：调用方把

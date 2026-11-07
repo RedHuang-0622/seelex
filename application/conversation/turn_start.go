@@ -2,12 +2,25 @@ package conversation
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/RedHuang-0622/seelex/application/event"
 	sessioncase "github.com/RedHuang-0622/seelex/application/session/state"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
 )
+
+// ErrHostTurnBusy is returned when the host direct path asks the Application to
+// start a turn while the same session already has one running.
+var ErrHostTurnBusy = errors.New("conversation: host turn already running")
+
+// HostTurnBeginPort starts a turn with a caller-owned request ID.
+type HostTurnBeginPort interface {
+	BeginWithRequestIDLocked(
+		context.Context, string, TurnUnit, Request, StartOptions, string,
+	) (context.Context, string, model.TranscriptEvent)
+}
 
 // TurnBeginPort starts the authoritative turn transaction under the current
 // view lock. TurnProcessApplication is the production implementation.
@@ -45,6 +58,7 @@ type TurnStartDeps struct {
 	PublishRuntimeProjections func()
 	DiscardMailbox            func(sessionID string)
 	PublishEvent              func(kind event.EventKind, revision uint64, requestID, sessionID string, payload any)
+	ResetLiveBarrier          func(sessionID string)
 	Dispatch                  func(ctx context.Context, sessionID, requestID string, request Request)
 	DeferUntilRestored        func(ctx context.Context, sessionID, input string)
 	DeferAfterCompaction      func(ctx context.Context, sessionID, input string)
@@ -66,6 +80,13 @@ func NewTurnStart(deps TurnStartDeps) *TurnStartApplication {
 
 // StartCurrent starts or queues one request in the currently viewed session.
 func (application *TurnStartApplication) StartCurrent(ctx context.Context, request Request) error {
+	_, err := application.StartCurrentAdmission(ctx, request)
+	return err
+}
+
+// StartCurrentAdmission starts or queues a request in the viewed session and
+// returns the acceptance identity consumed by conversation.chat.
+func (application *TurnStartApplication) StartCurrentAdmission(ctx context.Context, request Request) (dto.ChatReceipt, error) {
 	application.deps.ViewMu.Lock()
 	sessionID := application.deps.CurrentSessionIDLocked()
 	return application.startLocked(ctx, sessionID, request)
@@ -73,30 +94,89 @@ func (application *TurnStartApplication) StartCurrent(ctx context.Context, reque
 
 // StartFor starts or queues one request for an explicit session.
 func (application *TurnStartApplication) StartFor(ctx context.Context, sessionID string, request Request) error {
+	_, err := application.StartForAdmission(ctx, sessionID, request)
+	return err
+}
+
+// StartForAdmission is StartFor with the authoritative acceptance receipt.
+func (application *TurnStartApplication) StartForAdmission(ctx context.Context, sessionID string, request Request) (dto.ChatReceipt, error) {
 	application.deps.ViewMu.Lock()
 	return application.startLocked(ctx, sessionID, request)
+}
+
+// StartHost starts the existing Application turn transaction with a
+// caller-owned hub turn ID, without dispatching through the normal engine
+// runner. The host executes the stream and then finishes through RunWithStream.
+func (application *TurnStartApplication) StartHost(
+	ctx context.Context,
+	sessionID, requestID string,
+	request Request,
+) (context.Context, error) {
+	application.deps.ViewMu.Lock()
+	if application.deps.Lifecycle != nil {
+		closed, draining := application.deps.Lifecycle()
+		if closed || draining {
+			application.deps.ViewMu.Unlock()
+			if closed && application.deps.ClosedError != nil {
+				return nil, application.deps.ClosedError
+			}
+			if draining && application.deps.DrainingError != nil {
+				return nil, application.deps.DrainingError
+			}
+			return nil, context.Canceled
+		}
+	}
+	unit := application.deps.SessionUnit(sessionID)
+	if unit.ChatState().Running {
+		application.deps.ViewMu.Unlock()
+		return nil, ErrHostTurnBusy
+	}
+	process, ok := application.deps.Process.(HostTurnBeginPort)
+	if !ok {
+		application.deps.ViewMu.Unlock()
+		return nil, errors.New("conversation: turn process does not support host request IDs")
+	}
+	active := application.deps.IsActive(sessionID)
+	if application.deps.ResetLiveBarrier != nil {
+		application.deps.ResetLiveBarrier(sessionID)
+	}
+	chatContext, actualID, userEvent := process.BeginWithRequestIDLocked(
+		ctx, sessionID, unit, request,
+		StartOptions{MarkBusy: true, TaskProgressAfterMirror: active},
+		requestID,
+	)
+	application.ensureTitleLocked(sessionID, active, request.DisplayInput)
+	user, assistant := application.appendTurnMessagesLocked(sessionID, actualID, active, request.DisplayInput, userEvent)
+	revision := uint64(0)
+	if active {
+		revision = application.deps.View.BumpLocked()
+	}
+	application.deps.ViewMu.Unlock()
+	application.publishStart(sessionID, actualID, revision, user, assistant, userEvent)
+	return chatContext, nil
 }
 
 func (application *TurnStartApplication) startLocked(
 	ctx context.Context,
 	sessionID string,
 	request Request,
-) error {
+) (dto.ChatReceipt, error) {
+	receipt := chatReceipt(sessionID, request)
 	if application.deps.Lifecycle != nil {
 		closed, draining := application.deps.Lifecycle()
 		if closed {
 			application.deps.ViewMu.Unlock()
 			if application.deps.ClosedError != nil {
-				return application.deps.ClosedError
+				return dto.ChatReceipt{}, application.deps.ClosedError
 			}
-			return context.Canceled
+			return dto.ChatReceipt{}, context.Canceled
 		}
 		if draining {
 			application.deps.ViewMu.Unlock()
 			if application.deps.DrainingError != nil {
-				return application.deps.DrainingError
+				return dto.ChatReceipt{}, application.deps.DrainingError
 			}
-			return context.Canceled
+			return dto.ChatReceipt{}, context.Canceled
 		}
 	}
 	if application.deps.IsRestoringLocked(sessionID) {
@@ -104,28 +184,33 @@ func (application *TurnStartApplication) startLocked(
 		if application.deps.DeferUntilRestored != nil {
 			application.deps.DeferUntilRestored(ctx, sessionID, request.DisplayInput)
 		}
-		return nil
+		return receipt, nil
 	}
 
 	unit := application.deps.SessionUnit(sessionID)
 	active := application.deps.IsActive(sessionID)
 	if unit.ChatState().Running {
+		receipt.Queued = true
+		receipt.QueueIndex = len(unit.PendingRequests())
 		revision := application.deps.Queue.EnqueueLocked(sessionID, unit, request, active)
 		application.deps.ViewMu.Unlock()
 		application.deps.Queue.AfterEnqueue(sessionID, revision, request)
-		return nil
+		return receipt, nil
 	}
 	if application.deps.IsCompactingLocked(sessionID) {
 		application.deps.ViewMu.Unlock()
 		if application.deps.DeferAfterCompaction != nil {
 			application.deps.DeferAfterCompaction(ctx, sessionID, request.DisplayInput)
 		}
-		return nil
+		return receipt, nil
 	}
 	merged, drained := application.deps.Queue.DrainLocked(unit, request)
 	if drained {
 		request = merged
 		application.deps.SetSessionChat(sessionID, unit.ChatState())
+	}
+	if application.deps.ResetLiveBarrier != nil {
+		application.deps.ResetLiveBarrier(sessionID)
 	}
 
 	chatContext, requestID, userEvent := application.deps.Process.BeginLocked(
@@ -134,7 +219,7 @@ func (application *TurnStartApplication) startLocked(
 		},
 	)
 	application.ensureTitleLocked(sessionID, active, request.DisplayInput)
-	user, assistant := application.appendTurnMessagesLocked(sessionID, active, request.DisplayInput, userEvent)
+	user, assistant := application.appendTurnMessagesLocked(sessionID, requestID, active, request.DisplayInput, userEvent)
 	revision := uint64(0)
 	if active {
 		revision = application.deps.View.BumpLocked()
@@ -149,7 +234,16 @@ func (application *TurnStartApplication) startLocked(
 		)
 	}
 	application.deps.Dispatch(chatContext, sessionID, requestID, request)
-	return nil
+	receipt.TurnID = requestID
+	return receipt, nil
+}
+
+func chatReceipt(sessionID string, request Request) dto.ChatReceipt {
+	receipt := dto.ChatReceipt{Accepted: true, SessionID: sessionID, State: dto.RecoveryLive}
+	if len(request.ClientMsgIDs) > 0 {
+		receipt.ClientMsgID = request.ClientMsgIDs[len(request.ClientMsgIDs)-1]
+	}
+	return receipt
 }
 
 func (application *TurnStartApplication) ensureTitleLocked(sessionID string, active bool, input string) {
@@ -165,20 +259,32 @@ func (application *TurnStartApplication) ensureTitleLocked(sessionID string, act
 
 func (application *TurnStartApplication) appendTurnMessagesLocked(
 	sessionID string,
+	requestID string,
 	active bool,
 	input string,
 	userEvent model.TranscriptEvent,
 ) (model.Message, model.Message) {
 	userOrigin := model.MessageOriginOf(userEvent)
-	mainOrigin := model.MessageOrigin{
-		RoleName: model.RoleNameMain, RoleSessionID: sessionID, RoundID: userEvent.RoundID,
-	}
+	mainOrigin := AssistantMessageOrigin(sessionID, requestID, userEvent)
 	if active {
 		return *application.deps.View.AppendMessageWithOriginLocked("user", input, nil, userOrigin),
 			*application.deps.View.AppendMessageWithOriginLocked("assistant", "", nil, mainOrigin)
 	}
 	return *application.deps.View.AppendMessageWithOriginLockedFor(sessionID, "user", input, nil, userOrigin),
 		*application.deps.View.AppendMessageWithOriginLockedFor(sessionID, "assistant", "", nil, mainOrigin)
+}
+
+// AssistantMessageOrigin returns the one stable identity used by an accepted
+// turn's streaming assistant placeholder. The final transcript row has its own
+// durable message id; this placeholder must never borrow a user row's id while
+// the turn is still streaming.
+func AssistantMessageOrigin(sessionID, requestID string, userEvent model.TranscriptEvent) model.MessageOrigin {
+	return model.MessageOrigin{
+		ID:            "turn:" + requestID + ":assistant",
+		RoleName:      model.RoleNameMain,
+		RoleSessionID: sessionID,
+		RoundID:       userEvent.RoundID,
+	}
 }
 
 func (application *TurnStartApplication) publishStart(

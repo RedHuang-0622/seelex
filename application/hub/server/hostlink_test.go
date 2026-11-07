@@ -14,8 +14,8 @@ import (
 
 // 本文件是 wi-p2-host 的板侧判据：
 //   - 驱动 turn.on 在没有宿主时**显式**报 HOST_UNREACHABLE（不假装受理）；
-//   - host.append 落盘失败时**一条都不推**（推/落顺序）；
-//   - host.append 成功后推送的 seq 与落盘条数一致（先落盘、再推）。
+//   - host.append 在 v20 显式退役，不再落盘或发布；
+//   - host.event.publish 只进入 live lane，source/delivery seq 分离。
 
 // TestTurnOnWithoutHostIsExplicit —— 没有宿主时 turn.on 必须报 HOST_UNREACHABLE。
 //
@@ -48,8 +48,8 @@ func TestTurnOnWithoutHostIsExplicit(t *testing.T) {
 	expectCode(t, missing, contracthub.ErrCodeSessionNotFound)
 }
 
-// TestHostAppendPersistsBeforePushing —— 落盘失败不推、成功后推的 seq 连续。
-func TestHostAppendPersistsBeforePushing(t *testing.T) {
+// TestHostAppendIsExplicitlyRetired —— 旧入口只返回迁移说明。
+func TestHostAppendIsExplicitlyRetired(t *testing.T) {
 	journal := apphub.NewMemoryJournal()
 	h := newHarnessWithJournal(t, journal)
 	host := h.dialAndHello()
@@ -63,60 +63,66 @@ func TestHostAppendPersistsBeforePushing(t *testing.T) {
 		t.Fatalf("注册后应先收到 synced，实际 %q", frame.Method)
 	}
 
-	// 落盘失败：观察者不得先看到该事件。
-	journal.FailNext = 1
-	refusal := host.request(contracthub.MethodHostAppend, contracthub.HostAppendParams{
-		UPID:   upid,
-		Events: []contracthub.HostEvent{{Kind: contracthub.HostEventTurnStarted}},
-	})
-	expectCode(t, refusal, LocalCodeJournalFailed)
-	if len(journal.Order()) != 0 {
-		t.Fatalf("落盘失败时不得留下任何行：%v", journal.Order())
-	}
-	// "没有推"的直接判据是扇出器的 seq 没前进：读侧只能证明"我没读到"，
-	// 而 seq 才是"到底推没推"的事实（先推后落会产生一个幽灵 seq）。
-	if last := h.push.LastSeq(upid.SessionID); last != 0 {
-		t.Fatalf("落盘失败的 append 不得占用推送 seq，实际 LastSeq=%d", last)
-	}
-
-	// 落盘恢复：推送 seq 从 1 起，且与落盘条数一致。
-	result := decodeResult[contracthub.HostAppendResult](t, host.mustRequest(contracthub.MethodHostAppend,
+	reply := host.request(contracthub.MethodHostAppend,
 		contracthub.HostAppendParams{UPID: upid, Events: []contracthub.HostEvent{
 			{Kind: contracthub.HostEventTurnStarted},
 			{Kind: contracthub.HostEventTurnCompleted},
-		}}))
-	if result.Accepted != 2 || len(result.StoredSeq) != 2 || result.StoredSeq[0] != 1 {
-		t.Fatalf("落盘回执不符：%+v", result)
+		}})
+	expectCode(t, reply, LocalCodeMethodNotImplemented)
+	if reply.Error.Remedy == "" {
+		t.Fatal("retired host.append must explain host.event.publish migration")
 	}
-	first := observer.read()
-	second := observer.read()
-	for index, frame := range []contracthub.Frame{first, second} {
-		if frame.Method != contracthub.MethodEvent {
-			t.Fatalf("第 %d 条推送应是 event，实际 %q", index+1, frame.Method)
-		}
-		var params apphub.EventParams
-		if err := frame.DecodeParams(&params); err != nil {
-			t.Fatalf("解析 event 失败: %v", err)
-		}
-		if params.Seq != uint64(index+1) {
-			t.Fatalf("推送 seq 应从 1 连续：第 %d 条 = %d", index+1, params.Seq)
-		}
-	}
-	if stored := journal.Order(); len(stored) != 2 {
-		t.Fatalf("落盘条数应等于推送条数：%v", stored)
+	if stored := journal.Order(); len(stored) != 0 {
+		t.Fatalf("retired host.append wrote legacy history: %v", stored)
 	}
 	entry, err := h.index.Get(context.Background(), upid.SessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if entry.LastSeq != 2 {
-		t.Fatalf("index last_seq = %d, want pushed/durable seq 2", entry.LastSeq)
+	if entry.LastSeq != 0 {
+		t.Fatalf("index last_seq = %d, want unchanged message-source seq 0", entry.LastSeq)
 	}
-	t.Logf("落盘失败 → %s，pushed=0；恢复后 stored_seq=%v pushed=2", refusal.Error.Code, result.StoredSeq)
+}
+
+func TestHostEventPublishUsesLaneWithoutJournal(t *testing.T) {
+	journal := apphub.NewMemoryJournal()
+	h := newHarnessWithJournal(t, journal)
+	host := h.dialAndHello()
+	upid := mustRegister(t, host, hostRun("session-live-publish", 0,
+		time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC))).Lease.UPID
+	observer := h.dialAndHello()
+	registerObserver(t, observer, "obs-live-publish")
+	if frame := observer.read(); frame.Method != contracthub.MethodSynced {
+		t.Fatalf("注册后应先收到 synced，实际 %q", frame.Method)
+	}
+
+	result := decodeResult[contracthub.HostEventPublishResult](t,
+		host.mustRequest(contracthub.MethodHostEventPublish, contracthub.HostEventPublishParams{
+			UPID: upid,
+			Events: []contracthub.HostLiveEvent{{
+				Kind:      contracthub.HostEventApplication,
+				SourceSeq: 12,
+				Payload:   []byte(`{"kind":"tool.completed","payload":{"id":"c1"}}`),
+			}},
+		}))
+	if result.Accepted != 1 || len(result.DeliverySeq) != 1 || result.DeliverySeq[0] != 1 {
+		t.Fatalf("publish result = %+v", result)
+	}
+	if order := journal.Order(); len(order) != 0 {
+		t.Fatalf("host.event.publish wrote the journal: %v", order)
+	}
+	frame := observer.read()
+	var params apphub.EventParams
+	if err := frame.DecodeParams(&params); err != nil {
+		t.Fatalf("decode event: %v", err)
+	}
+	if params.Seq != 1 || params.SourceSeq != 12 {
+		t.Fatalf("event params = %+v", params)
+	}
 }
 
 // newHarnessWithJournal 装配一个带事件库的板（推送扇出器用默认实现）。
-func newHarnessWithJournal(t *testing.T, journal apphub.EventJournal) *harness {
+func newHarnessWithJournal(t *testing.T, journal apphub.EventLogReader) *harness {
 	t.Helper()
 	leases := apphub.NewMemoryLeases()
 	leases.Now = func() time.Time { return fixedNow }
@@ -129,10 +135,10 @@ func newHarnessWithJournal(t *testing.T, journal apphub.EventJournal) *harness {
 	index := apphub.NewMemoryIndex()
 	srv, err := New(Options{
 		Hub: testHubUPID(), Index: index, Leases: leases,
-		Push: push, Journal: journal, Listener: listener,
+		Push: push, EventHistory: journal, Listener: listener,
 		Now: func() time.Time { return fixedNow },
 		SessionResidency: sessionunit.New(sessionunit.Options{
-			Index: index, Journal: journal, Push: push, Now: func() time.Time { return fixedNow },
+			Index: index, EventHistory: journal, Push: push, Now: func() time.Time { return fixedNow },
 		}),
 		BoardPresence:      &boardunit.Presence{},
 		SubagentProjection: subagentunit.Projection{},

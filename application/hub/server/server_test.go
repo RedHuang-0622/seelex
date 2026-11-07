@@ -13,6 +13,7 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	settingsowner "github.com/RedHuang-0622/seelex/application/hub/settings"
 	"github.com/RedHuang-0622/seelex/application/hub/units/boardunit"
 	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit"
 	"github.com/RedHuang-0622/seelex/application/hub/units/subagentunit"
@@ -95,11 +96,14 @@ func newHarnessWithOptions(t *testing.T, opts Options) *harness {
 	}
 	if opts.SessionResidency == nil {
 		opts.SessionResidency = sessionunit.New(sessionunit.Options{
-			Index: opts.Index, Journal: opts.Journal, Push: opts.Push, Now: opts.Now,
+			Index: opts.Index, EventHistory: opts.EventHistory, Push: opts.Push, Now: opts.Now,
 		})
 	}
 	if opts.SubagentProjection == nil {
 		opts.SubagentProjection = subagentunit.Projection{}
+	}
+	if opts.Settings == nil {
+		opts.Settings = settingsowner.New()
 	}
 	srv, err := New(opts)
 	if err != nil {
@@ -470,6 +474,7 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"conversation.recover",
 		"conversation.view",
 		"execution.subagent_list",
+		"frontend.close",
 		"goal.continue",
 		"goal.pause",
 		"hello",
@@ -479,10 +484,12 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"host.approval.open",
 		"host.deregister",
 		"host.drained",
+		"host.event.publish",
 		"host.heartbeat",
 		"host.register",
 		"host.subsession.exited",
 		"host.subsession.progress",
+		"host.subsession.reclaim",
 		"host.subsession.spawned",
 		"interaction.answer",
 		"media.attach",
@@ -502,9 +509,11 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"schedule.edit",
 		"schedule.list",
 		"session.archive",
+		"session.attach",
 		"session.create",
 		"session.delete",
 		"session.edit_and_fork",
+		"session.events",
 		"session.evict",
 		"session.fork",
 		"session.history",

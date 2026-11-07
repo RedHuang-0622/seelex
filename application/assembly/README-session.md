@@ -393,11 +393,15 @@ draft 文件 I/O；流式 chunk、工具步骤等高频动作只更新内存 tra
 - `func (service *Service) startDraftSnapshotLoop(ctx context.Context, sessionID, requestID string) func()` — startDraftSnapshotLoop 为一次运行中的回合维护 draft 双指针：
 - `func (service *Service) draftSnapshotBaseSeq(sessionID, requestID string) (uint64, bool)` — draftSnapshotBaseSeq 找到本回合首条 transcript 事件，返回其前一个 seq。
 - `func (service *Service) persistDraftSnapshotSuffix(sessionID string, left uint64) (uint64, bool, error)` — persistDraftSnapshotSuffix 把当前 transcript 中 seq > left 的稳定后缀追加
+- `func (service *Service) persistDraftSnapshotSuffixFact(sessionID string, left uint64) (uint64, dto.PersistedFact, bool, error)` — persistDraftSnapshotSuffixFact is the single suffix implementation that also
+- `func (service *Service) persistDraftSnapshotTurn(sessionID string) (dto.PersistedFact, bool, error)` — persistDraftSnapshotTurn persists through the active per-session cursor.
+- `func (service *Service) persistDraftSnapshotBoundary( ctx context.Context, sessionID, _ string, ) (dto.PersistedFact, error)` — persistDraftSnapshotBoundary is the synchronous tool-boundary write. The
+- `func (service *Service) draftSnapshotBoundaryError(sessionID string) error` — draftSnapshotBoundaryError reports the tool-boundary persistence barrier
 - `func (service *Service) transcriptSnapshot(sessionID string) []model.TranscriptEvent`
 
 ### session_lifecycle.go
 
-- `func (service *Service) hotAttachSession(sessionID string) error` — hotAttachSession 热加载：目标会话已驻留（引擎实例在内存，含运行中），
+- `func (service *Service) hotAttachSession(sessionID string, epoch uint64) error` — hotAttachSession 热加载：目标会话已驻留（引擎实例在内存，含运行中），
 - `func (service *Service) switchViewToFreshDraftLocked()` — switchViewToFreshDraftLocked 把视图切到一个**就地新建**的早分配草稿单元（调用方
 
 ### session_pending_tail.go
@@ -447,9 +451,14 @@ draft 文件 I/O；流式 chunk、工具步骤等高频动作只更新内存 tra
 - `func (service *Service) fullAccessForSession(sessionID string) bool` — fullAccessForSession 是档位的**兼容派生读面**：full 档 ⇔ 旧的全权开启。
 - `func (service *Service) syncFullAccessFor(sessionID string)` — syncFullAccessFor 按会话档位同步执行门（G4：chat 起点调用，保证每个
 - `func (service *Service) anyChatRunningLocked() bool` — anyChatRunningLocked 报告是否存在任意会话的运行中聊天。M1 单飞执行
+- `func (service *Service) chatRunningForSessionLocked(sessionID string) bool` — chatRunningForSessionLocked 报告**目标会话自己**是否在跑。
+- `func (service *Service) resumeLoadsInBackgroundLocked(sessionID string) bool` — resumeLoadsInBackgroundLocked 报告目标会话的**冷加载能不能丢后台**（前端先看到
 - `func (service *Service) mirrorActiveChatLocked()` — mirrorActiveChatLocked 把当前活跃会话的聊天运行态写入会话 view（阶段 1：
 - `func (service *Service) activeQueuedChatRequestsLocked() []chatRequest` — activeQueuedChatRequestsLocked 返回当前会话域的排队输入（还原为执行内核
 - `func (service *Service) publishSessionEvent(kind protocol_event.EventKind, revision uint64, requestID, sessionID string, payload any) protocol_event.Event` — publishSessionEvent 发布事件；装配的 EventHub 支持会话路由时携带
+- `func (service *Service) recordLivePublishError(sessionID string, err error)`
+- `func (service *Service) resetLivePublishError(sessionID string)` — resetLivePublishError clears the live-lane barrier at turn start.
+- `func (service *Service) livePublishError(sessionID string) error` — livePublishError reports the first failed live-lane publish in this turn.
 - `func (service *Service) publishViewSessionChanged()` — publishViewSessionChanged 通告权威视图会话已被应用内部切换（进程级事件、
 - `func (service *Service) publishChatStateFor(sessionID string)` — publishChatStateFor 下发指定会话的权威聊天运行态（chat.changed）。运行/排队
 - `func (service *Service) publishSessionStateChanged(sessionID string)` — publishSessionStateChanged 把"某个会话的运行态变了"通知给所有显示面。

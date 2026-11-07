@@ -121,6 +121,12 @@ func (c *Coordinator) EnrichDirectoryRowsLocked(rows []protocol.SessionInfo) []p
 		}
 		sessionID := rows[index].ID
 		rows[index].Status = c.SessionStatusLocked(sessionID)
+		// 目录标题回填：新建会话会造成目录行重建，旧会话的目录标题丢成
+		// 空 Name，前端只好退化显示 ID。此处仅在 Name 缺失时从标题表
+		// 回填；已有目录标题、用户 alias 一律不覆盖。
+		if rows[index].Name == "" && c.titleForSession != nil {
+			rows[index].Name = c.titleForSession(sessionID)
+		}
 		if unit := c.units.Unit(sessionID); unit != nil {
 			rows[index].ApprovalCount = unit.PendingApprovalCount()
 			rows[index].Resident = unit.Resident()

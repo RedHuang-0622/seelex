@@ -48,7 +48,7 @@ func TestSessionColdActivationPreparesActiveSession(t *testing.T) {
 	if unit.CancelFunc() != nil {
 		t.Fatal("cold activation must clear cancel")
 	}
-	want := []string{"clear:session-a", "active:session-a", "tier:auto", "title:record title:legacy_history", "title:record title:first_request"}
+	want := []string{"clear:session-a", "active:session-a", "tier:auto", "title:record title:first_request"}
 	if len(calls) != len(want) {
 		t.Fatalf("calls = %v, want %v", calls, want)
 	}
@@ -56,6 +56,45 @@ func TestSessionColdActivationPreparesActiveSession(t *testing.T) {
 		if calls[index] != want[index] {
 			t.Fatalf("calls = %v, want %v", calls, want)
 		}
+	}
+}
+
+// 冷恢复可能只拿到尾部窗口，history 的首条 user 行不一定是会话第一问。
+// record 已有持久标题时，activation 不得先把 history 猜名写穿；否则一旦
+// title 写入实现是 first-write-wins，尾部问题就会永久覆盖用户第一问。
+func TestSessionColdActivationDoesNotWriteHistoryTitleBeforeRecordTitle(t *testing.T) {
+	unit, err := sessioncase.NewSessionUnit("session-title")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := model.Snapshot{Session: model.SessionState{ID: "session-title", Status: model.SessionStatusRestoring}}
+	var titleWrites []model.SessionTitle
+	activation := cold.NewActivation(cold.ActivationDeps{
+		ClearRestoring: func(string) {},
+		ViewIntent:     func(string) uint64 { return 1 },
+		TitleFromHistory: func([]contract.EngineMessage) string {
+			return "尾部窗口里的第三问"
+		},
+		SetActive:       func(string) {},
+		UnitFor:         func(string) *sessioncase.SessionUnit { return unit },
+		ApplyStoredTier: func(string, string) {},
+		SetTitle: func(_ string, title model.SessionTitle) {
+			titleWrites = append(titleWrites, title)
+		},
+	})
+
+	got := activation.PrepareLocked(
+		"session-title", 1, &snapshot,
+		[]contract.EngineMessage{{Role: "user", Content: "尾部窗口里的第三问"}},
+		model.SessionRecord{Title: model.SessionTitle{Value: "你有 computer use 的能力吗？", Source: "first_request"}},
+		true, "auto",
+	)
+
+	if got.Name != "你有 computer use 的能力吗？" || snapshot.Session.Name != got.Name {
+		t.Fatalf("activation title = %q snapshot=%q, want durable record title", got.Name, snapshot.Session.Name)
+	}
+	if len(titleWrites) != 1 || titleWrites[0].Value != "你有 computer use 的能力吗？" {
+		t.Fatalf("title writes = %+v, want only the durable record title", titleWrites)
 	}
 }
 

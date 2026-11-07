@@ -50,8 +50,17 @@
 - 身份/版本不符是致命错误（回错后关连接）；帧结构没坏的拒绝不关连接。
 
 已接线：`hello` · `session.list` · `session.create` · `board.state` · `host.register` ·
-`host.heartbeat` · `host.append` · `host.deregister` · `observer.register` · `observer.ack` ·
+`host.heartbeat` · `host.event.publish` · `session.events` · `host.deregister` ·
+`observer.register` · `observer.ack` ·
 `observer.unregister`（`ImplementedMethods()` 是对外声明，hello 回执逐字给出）。
+`host.append` 保留为 v19 兼容方法名，但 v20 起只返回显式迁移错误，既不落盘也不发布。
+`host.subsession.reclaim` 只委托给注入的 `SubsessionReclaimer`：目标必须属于主会话的
+持久团队计划或绑定账本，删除与解绑由 hub 的无写权作用域完成。
+`frontend.close` 只关闭调用方：先停推送/观察者并断连接，再调用 `FrontendKiller` 终止
+hello 上报的 PID。`board.shutdown(wait=true)` 的全局顺序固定为在线 sessiond 全部退出 →
+所有在线 frontend 被吊销并终止 → hub 最后退出。
+最后一个 frontend 主动关闭或被断开后，如果没有在册 sessiond，hub 也退出，避免留下
+没有控制入口的常驻进程；只要仍有 sessiond，hub 就保持在线供后续 frontend 复用。
 
 ## 观察者推送（`wi-p1-push-rpc`，决策 D15）
 
@@ -100,14 +109,24 @@ Dial、双工拆分与 Windows 可取消关闭的唯一实现位于 `internal/hu
 （`Listen`）仍由 server 拥有。新增调用方应直接使用 `internal/hubwire`。
 
 `sessionunit`、`boardunit`、`subagentunit` 由 hubapp 通过 `Options` 注入；
-server 生产代码不直接 import `application/hub/units/*`。恢复候选、LRU 候选、
-dormant 收敛和 host.append 的 persist-then-publish 顺序分别由 sessionunit 与
-`application/hub` 的唯一实现拥有，server 只做协议映射和 IO。
+server 生产代码不直接 import `application/hub/units/*`。LRU 候选、dormant 收敛与
+legacy busy/孤儿兼容读面由 sessionunit 拥有；会话恢复由新 sessiond 读取本机
+in-flight 标记完成，server 只做协议映射和 IO。workspace mutation 的审计事实由
+sessiond 本地落盘后返回 `audit_seq`，hub 不再代写。
 
-v9 / v10 / v11 的 goal、P1 只读与账户/工作区读面沿用 `host.invoke` 白名单：板只转发到已注册
-宿主，没有宿主显式回 `HOST_UNREACHABLE`，宿主未注册方法原样回
+v9 / v10 / v11 的 goal、P1 只读与账户/工作区读面沿用 `host.invoke` 白名单。所有 driver-facing
+`host.invoke`（包括 `conversation.view/chat/recover`、`session.snapshot/history/events`
+及热加载读面）先经过同一个 sessiond 激活门：索引存在但宿主未绑定或连接不在时，
+先用 `Wake` 拉起并等待注册，再发调用；激活失败才显式回 `HOST_UNREACHABLE`。
+宿主未注册方法原样回
 `METHOD_NOT_IMPLEMENTED`。`account.*` 回执只允许非秘密投影；`workspace.read`
 只接只读 op，工作区写仍在后续受限批次。
+
+`session.attach`（v23，`attach_rpc.go`）是既有读面的**编排**而非第二份读面：一次
+回执 = `session.snapshot` 形状的基线一屏与宿主视图现场 + source_seq 水位（视图的
+`conversation_revision`，视图缺席退回基线最大行号）+ 书签后经 `session.events`
+的持久补读页 + 索引里的宿主期号；缓存期号与当前宿主不一致时显式 `resync=full`
+并停发补读页。它只读、不申请租约，也不在任何全局锁内等待宿主回话。
 
 ## 租约仲裁（`wi-p1-lease`，决策 D9/D12/D28）
 
@@ -134,6 +153,25 @@ epoch 的真相**只在 store**（`<dataRoot>/sessions-json/lease/session-<hash>
 接管与撤销：竞争方用 `epoch=0` 申请即得 store 的 `旧值+1`；**授予的那一刻**向同会话
 仍在连着的旧持有者推 `host.lease_revoked`（载荷含 `revoked_epoch`/`current_epoch`/`reason`）。
 断连不释放租约（断线可能只是管道坏了）；崩溃由 TTL 到期接管，**不用 PID 判活**。
+
+## 运行时诊断探针（`SEELEX_LIVE_EVENT_PROBE`，纯观测面）
+
+`host.event.publish` 成功转发每批事件后，探针（`live_event_probe.go`）通过 `s.logf`
+为每条事件打一行有界诊断：`at` · `session_id` · `host_kind` · `app_kind`
+（仅 `application.event`，解 `ApplicationEventPayload.Kind`）· `delivery_seq` ·
+`source_seq` · `turn_id` / `request_id` · `message_id` · `delta_chars`
+（内/顶层 delta 的 rune 计数，**不是正文**）· `payload_bytes`。
+
+- 门禁：环境变量 `SEELEX_LIVE_EVENT_PROBE=1` 才输出；未设置（或非 `1`）时
+  零输出、零语义变化——调用点上多出的只是一次环境变量等值比较。
+- 有界性：字段值截到 64 字符（rune 计数，超长以 `…` 收尾）；只解身份字段，
+  正文/args/result 一律不进日志；解不出（payload 缺失/损坏/形状不符）按
+  "字段没记"显示 `-`，不 panic、不改变事件语义。
+- 判据分布：`application.event` 的 `app_kind`/`request_id` 在外层信封，
+  `turn_id`/`message_id`/`delta` 在内层 payload；其它事件直接解顶层。
+- 判据测试：`TestLiveEventProbeDecodesMessageDelta`（解出字段且不泄漏正文）、
+  `TestLiveEventProbeCorruptPayloadDoesNotPanic`（损坏 payload 不爆炸、字段留空）、
+  `TestLiveEventProbeDisabledPrintsNothing`（关闭即零输出）。
 
 ## 单实例 + endpoint 发现（见 `boot/hub*.go`）
 
@@ -162,6 +200,8 @@ epoch 的真相**只在 store**（`<dataRoot>/sessions-json/lease/session-<hash>
 | 判据5 `observer.*` 不再是 `METHOD_NOT_IMPLEMENTED`（含未装配的对照） | `server.TestObserverPushMethodsAreImplemented` |
 | ack 只前进 / 不许推进别人的观察者 / 注销幂等 | `server.TestObserverAckOnlyMovesForwardAndStaysOwned` |
 | 真装配下"驱动拿到第一条推送" | `boot.TestHubPushesEventsOverPipe` |
+| 跨会话回收参数/端口/失败语义 | `server.TestHostSubsessionReclaimRPC*`、`boot.TestHubSubsessionReclaimer*` |
+| live 事件诊断探针：解出身份、损坏不炸、关闭零输出 | `server.TestLiveEventProbeDecodesMessageDelta`、`TestLiveEventProbeCorruptPayloadDoesNotPanic`、`TestLiveEventProbeDisabledPrintsNothing` |
 
 ## 背压硬化：连接写超时（`wi-p3-backpressure`）
 

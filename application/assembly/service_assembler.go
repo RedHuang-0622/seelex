@@ -7,6 +7,7 @@ import (
 	applicationconversation "github.com/RedHuang-0622/seelex/application/conversation"
 	context_runtime "github.com/RedHuang-0622/seelex/application/conversation/context"
 	"github.com/RedHuang-0622/seelex/application/event"
+	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
 	subagentview "github.com/RedHuang-0622/seelex/application/execution/subagentview"
 	applicationtable "github.com/RedHuang-0622/seelex/application/execution/table"
 	"github.com/RedHuang-0622/seelex/application/execution/taskcontext"
@@ -115,8 +116,10 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		commands:           assembler.ports.CommandRegistry(),
 		promptRuntimeState: promptRuntimeState{promptStack: promptStack},
 		sessions:           sessionDomain,
+		taskStates:         assembler.ports.TaskStates,
 	}
 	service := &Service{serviceState: svcState}
+	service.components.draftSnapshots = applicationexecution.NewDraftCursorRuntime()
 	service.components.contextCompactionGate = context_runtime.NewCompactionGate(context_runtime.CompactionGateDeps{
 		Core: kernel,
 		DeferredSubmit: func(ctx context.Context, sessionID, text string) error {
@@ -570,13 +573,13 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 			service.ViewMu.RUnlock()
 			return tree
 		},
-		PublishWorkTable: func(update worktable.WorkTableUpdate, payload model.WorkTableEvent) {
-			service.ViewMu.RLock()
-			sessionID := service.Core.Snapshot.Session.ID
-			service.ViewMu.RUnlock()
-			service.publishSessionEvent(EventWorkTableChanged, update.Revision, update.RequestID, sessionID, payload)
+		PublishBoardChanged: func(revision uint64, change model.BoardChanged) {
+			service.publishSessionEvent(EventBoardChanged, revision, change.BatchID, change.SessionID, change)
 		},
 		PublishSessionEvent: service.publishSessionEvent,
+		PersistTaskState: func(ctx context.Context, sessionID string, records []dto.TaskRecord, persistedSeq uint64) error {
+			return applicationexecution.PersistTaskState(ctx, service.serviceState.taskStates, sessionID, records, persistedSeq)
+		},
 		HandleLifecycleFault: func(recovered any) {
 			service.components.faultGuardApplication.HandleLifecycleFault(recovered)
 		},

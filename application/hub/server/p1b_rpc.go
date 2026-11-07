@@ -49,6 +49,13 @@ func handleAccountSelect(ctx context.Context, s *Server, _ *connState, frame con
 		return nil, protocolError(LocalCodeReadFailed, "account.select 回执非法: "+err.Error(),
 			"宿主必须回 AccountSelectResult")
 	}
+	if delta, err := s.commitSettingsDelta(ctx, params.SessionID, dto.SettingsSession, params.SessionID, map[string]any{
+		"op": contracthub.MethodAccountSelect, "name": params.Name,
+	}); err != nil {
+		result.SettingsError = err.Error()
+	} else {
+		result.SettingsVersion = delta.ToVersion
+	}
 	return &result, nil
 }
 

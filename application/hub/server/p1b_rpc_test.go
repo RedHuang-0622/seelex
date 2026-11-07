@@ -102,32 +102,44 @@ func TestP1BRoutesReachRegisteredHost(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		seen := make(chan string, 1)
+		wantMethods := []string{tc.unitMethod}
+		if tc.method == contracthub.MethodAccountSelect {
+			wantMethods = append(wantMethods, apphub.UnitMethodSettingsApply)
+		}
+		seen := make(chan string, len(wantMethods))
 		go func(tc struct {
 			method     string
 			unitMethod string
 			params     any
 			result     any
 		}) {
-			frame, err := host.next(5 * time.Second)
-			if err != nil {
-				seen <- "read:" + err.Error()
-				return
-			}
-			var invoke contracthub.HostInvokeParams
-			_ = frame.DecodeParams(&invoke)
-			seen <- invoke.Method
-			resultFrame, resultErr := contracthub.NewResultFrame(frame.ID, tc.result)
-			if resultErr == nil {
-				_ = host.writer.WriteFrame(resultFrame)
+			for index := 0; index < len(wantMethods); index++ {
+				frame, err := host.next(5 * time.Second)
+				if err != nil {
+					seen <- "read:" + err.Error()
+					return
+				}
+				var invoke contracthub.HostInvokeParams
+				_ = frame.DecodeParams(&invoke)
+				seen <- invoke.Method
+				result := tc.result
+				if invoke.Method == apphub.UnitMethodSettingsApply {
+					result = dto.SettingsSnapshot{Version: 1}
+				}
+				resultFrame, resultErr := contracthub.NewResultFrame(frame.ID, result)
+				if resultErr == nil {
+					_ = host.writer.WriteFrame(resultFrame)
+				}
 			}
 		}(tc)
 		reply := driver.request(tc.method, tc.params)
 		if reply.Failed() {
 			t.Fatalf("%s rejected: %+v", tc.method, reply.Error)
 		}
-		if got := <-seen; got != tc.unitMethod {
-			t.Fatalf("%s host.invoke method = %q, want %q", tc.method, got, tc.unitMethod)
+		for _, want := range wantMethods {
+			if got := <-seen; got != want {
+				t.Fatalf("%s host.invoke method = %q, want %q", tc.method, got, want)
+			}
 		}
 	}
 }

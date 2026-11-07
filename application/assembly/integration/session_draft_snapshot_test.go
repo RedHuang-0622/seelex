@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
 	"sync"
 	"testing"
@@ -17,12 +18,16 @@ func (sessions *draftSnapshotSessions) AppendDraftSnapshotWorkspace(
 	_ string,
 	_ string,
 	events []model.TranscriptEvent,
-) (int, bool, error) {
+) (dto.PersistedFact, bool, error) {
 	copied := append([]model.TranscriptEvent(nil), events...)
 	sessions.mu.Lock()
 	sessions.calls = append(sessions.calls, copied)
 	sessions.mu.Unlock()
-	return len(copied), true, nil
+	fact := dto.PersistedFact{Written: len(copied)}
+	if len(copied) > 0 {
+		fact.PersistedSeq = copied[len(copied)-1].Seq
+	}
+	return fact, true, nil
 }
 
 func (sessions *draftSnapshotSessions) snapshotCalls() [][]model.TranscriptEvent {
@@ -94,6 +99,7 @@ func TestDraftSnapshotAdvancesLeftPointerByMemorySuffix(t *testing.T) {
 	if len(calls) != 2 || len(calls[1]) != 1 || calls[1][0].Seq != tool.Seq {
 		t.Fatalf("incremental write = %+v, want only seq %d", calls, tool.Seq)
 	}
+
 }
 
 // TestDraftSnapshotLoopIsPeriodicAndStops 覆盖长任务定时器：回合运行中按周期

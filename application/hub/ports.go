@@ -161,6 +161,13 @@ type SessionReads interface {
 	History(ctx context.Context, sessionID string, beforeSeq uint64, limit int) (SessionContent, error)
 }
 
+// SessionEventReader is the optional durable recovery reader. Implementations
+// read the owning sessiond's transcript store; the hub never persists a second
+// event history.
+type SessionEventReader interface {
+	Events(ctx context.Context, sessionID string, afterSeq uint64, limit int, kinds []string) (contracthub.SessionEventsResult, error)
+}
+
 // EditForker owns the board-side half of session.edit_and_fork. The parent
 // sessiond resolves and validates the edit, but only the board may create the
 // child session because D11 forbids a sessiond from writing a different
@@ -169,6 +176,13 @@ type SessionReads interface {
 type EditForker interface {
 	CreateFork(ctx context.Context, parentSessionID, childSessionID string, request protocol.ForkRequest) error
 	DeleteFork(ctx context.Context, childSessionID string) error
+}
+
+// SubsessionReclaimer owns the cross-session half of team_close. The requesting
+// sessiond supplies only session IDs; the implementation validates ownership
+// against the durable team plan/bindings before deleting another session.
+type SubsessionReclaimer interface {
+	ReclaimSubsession(ctx context.Context, mainSessionID, targetSessionID, reason string) error
 }
 
 // ErrOrphanLedgerNotWired 表示板子没有装配决策账本：此时 `orphan.dispose` 一律
@@ -201,6 +215,13 @@ type OrphanDisposeRequest struct {
 	At time.Time
 }
 
+// OrphanDisposition is one durable human disposition that must be replayed
+// over legacy approval facts after the hub event journal becomes read-only.
+type OrphanDisposition struct {
+	DecisionID string
+	Action     string
+}
+
 // OrphanLedger 是孤儿审批处置的入账口（append-only 决策账本）。
 //
 // 只给一个方法：本次处置要么整批进账（提案行 + orphan_dispose 行），要么一条
@@ -208,4 +229,5 @@ type OrphanDisposeRequest struct {
 // 载荷里的 ledger_id）与账本靠它对上号。
 type OrphanLedger interface {
 	RecordOrphanDispose(ctx context.Context, request OrphanDisposeRequest) (string, error)
+	ListOrphanDispositions(ctx context.Context, sessionID string) ([]OrphanDisposition, error)
 }

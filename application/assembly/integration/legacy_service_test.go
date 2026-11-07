@@ -601,7 +601,6 @@ const (
 	LegacyEventToolStarted       = assembly.EventToolStarted
 	LegacyEventToolCompleted     = assembly.EventToolCompleted
 	LegacyEventRuntimeChanged    = assembly.EventRuntimeChanged
-	LegacyEventWorkTableChanged  = assembly.EventWorkTableChanged
 	LegacyEventInteractionOpened = assembly.EventInteractionOpened
 	LegacyEventInteractionClosed = assembly.EventInteractionClosed
 	LegacyEventSessionsChanged   = kernelevent.EventSessionsChanged

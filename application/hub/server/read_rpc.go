@@ -94,6 +94,38 @@ func handleSessionHistory(ctx context.Context, s *Server, _ *connState, frame co
 	return &result, nil
 }
 
+// handleSessionEvents reads a bounded durable event page from the owning
+// sessiond. The hub remains a router and never keeps a second event journal.
+func handleSessionEvents(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	var params contracthub.SessionEventsParams
+	if err := json.Unmarshal(paramsOrEmpty(frame), &params); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "session.events 参数无法解析: "+err.Error(),
+			"参数形如 {session_id, after_seq?, limit?, kinds?}")
+	}
+	if err := params.Validate(); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, err.Error(),
+			"参数形如 {session_id, after_seq?, limit?, kinds?}")
+	}
+	if _, protocol := s.sessionEntry(ctx, params.SessionID, "session.events"); protocol != nil {
+		return nil, protocol
+	}
+	reader, ok := s.sessionReads().(apphub.SessionEventReader)
+	if !ok {
+		return nil, protocolError(LocalCodeMethodNotImplemented,
+			"当前读面不支持 session.events",
+			"宿主必须注册 session.events；旧宿主应先升级")
+	}
+	limit := contracthub.NormalizeReadLimit(params.Limit, s.opts.HistoryWindow)
+	result, err := reader.Events(ctx, params.SessionID, params.AfterSeq, limit, params.Kinds)
+	if err != nil {
+		return nil, s.readFailure("session.events", err)
+	}
+	if result.Events == nil {
+		result.Events = []contracthub.SessionEventRow{}
+	}
+	return &result, nil
+}
+
 // handleInteractionAnswer 把人做的一次裁决转给持有该决策点的宿主。
 //
 // 板子不解释业务：它只核对"这个会话确实有这个待决项""这个选项确实在选项表里"，
@@ -208,8 +240,13 @@ func (s *Server) readFailure(method string, err error) *contracthub.ProtocolErro
 	}
 	if errors.Is(err, apphub.ErrHostNotBound) {
 		return protocolError(contracthub.ErrCodeHostUnreachable,
-			method+" 要读会话内容，但这个会话当前没有已注册的宿主（读的执行体在 sessiond）: "+err.Error(),
-			"宿主进程可能已经退出或被淘汰：等它重连（租约 TTL 兜底）后重试；或用 session.list 看这块板有没有它的宿主")
+			method+" 要读会话内容，但 sessiond 未能激活（读的执行体在 sessiond）: "+err.Error(),
+			"检查 hub 的 SEELEX_SESSIOND_BIN / sessiond 启动日志；激活超时后重试")
+	}
+	if hostUnavailableError(err) {
+		return protocolError(contracthub.ErrCodeHostUnreachable,
+			method+" 的 sessiond 未能激活或没有回执: "+err.Error(),
+			"检查 hub 的 SEELEX_SESSIOND_BIN / sessiond 启动日志；激活超时后重试")
 	}
 	if errors.Is(err, ErrHostNoReply) {
 		return protocolError(contracthub.ErrCodeHostUnreachable,

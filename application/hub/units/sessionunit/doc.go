@@ -25,7 +25,7 @@
 //   - `server/orphan_rpc.go`：同样挂在 `*Server` 上，且它要 Journal + OrphanLedger +
 //     Launcher 三件端口配合"先入账再改状态"的**顺序**——顺序属于协议处置流程，
 //     拆开搬会让"先入账"这条不变量分居两处（那比搬走更危险）。
-//   - `server/recover.go`：补写 `turn.interrupted` 必须走 `host.append` 的同一条
+//   - `server/recover.go`：hub 只记录 takeover；`turn.interrupted` 由新 sessiond
 //     先落盘再扇出的路径（`appendHostEvents`），并且要读租约的 epoch 归属。它的
 //     判据是"授予 epoch 与补写同一条 register 路径"，一半在租约面。
 //   - `server/read_rpc.go` 剩下的 handler：`session.snapshot` / `session.history`

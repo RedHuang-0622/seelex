@@ -43,7 +43,7 @@ func (*unifiedAgentStub) RecoverAgentConversation(context.Context, dto.Conversat
 
 func TestUnifiedApplicationRoutesMainAndAgentConversations(t *testing.T) {
 	missing := errors.New("snapshot unavailable")
-	var submittedSessionID, submittedText string
+	var submittedSessionID, submittedText, submittedClientMsgID string
 	agent := &unifiedAgentStub{}
 	application := NewUnified(UnifiedDeps{
 		SnapshotOf: func(sessionID string) (protocol.SessionSnapshot, error) {
@@ -60,9 +60,9 @@ func TestUnifiedApplicationRoutesMainAndAgentConversations(t *testing.T) {
 		},
 		Records: unifiedRecordsStub{},
 		Agents:  agent,
-		SubmitToSession: func(_ context.Context, sessionID, text string) error {
-			submittedSessionID, submittedText = sessionID, text
-			return nil
+		SubmitToSession: func(_ context.Context, sessionID, text, clientMsgID string) (dto.ChatReceipt, error) {
+			submittedSessionID, submittedText, submittedClientMsgID = sessionID, text, clientMsgID
+			return dto.ChatReceipt{Accepted: true, SessionID: sessionID, ClientMsgID: clientMsgID}, nil
 		},
 		SnapshotUnavailable: missing,
 	})
@@ -73,13 +73,17 @@ func TestUnifiedApplicationRoutesMainAndAgentConversations(t *testing.T) {
 	if err != nil || page.Recovery != dto.RecoveryLive || len(page.Records) != 1 {
 		t.Fatalf("main View = %#v, %v", page, err)
 	}
-	if _, err := application.Chat(context.Background(), dto.ConversationSessionRef{
+	receipt, err := application.Chat(context.Background(), dto.ConversationSessionRef{
 		Kind: dto.ConversationMain, SessionID: "main",
-	}, dto.ConversationChatRequest{Message: "next"}); err != nil {
+	}, dto.ConversationChatRequest{Message: "next", ClientMsgID: "submit-1"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if submittedSessionID != "main" || submittedText != "next" {
-		t.Fatalf("submit = %q:%q", submittedSessionID, submittedText)
+	if submittedSessionID != "main" || submittedText != "next" || submittedClientMsgID != "submit-1" {
+		t.Fatalf("submit = %q:%q:%q", submittedSessionID, submittedText, submittedClientMsgID)
+	}
+	if !receipt.Accepted || receipt.ClientMsgID != "submit-1" || receipt.SessionID != "main" {
+		t.Fatalf("receipt = %+v", receipt)
 	}
 	missingPage, err := application.View(context.Background(), dto.ConversationSessionRef{
 		Kind: dto.ConversationMain, SessionID: "missing",

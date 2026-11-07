@@ -14,13 +14,20 @@ core、conversation、policy、admin 与 cold/session 组件直接消费本包�
 ## 职责与非职责
 
 - 做：消息追加与窗口裁剪、runtime 投影收集/应用、revision bump。
+- 做：尊重 `MessageOrigin.ID`。transcript 行用自己的事件坐标
+  （`message-<seq>`），助手流式占位用 `turn:<request_id>:assistant`；自动派号
+  只服务没有稳定来源的旧路径，并始终按会话隔离。不可见 internal 事件造成
+  seq 空洞时，实时 delta 也不会撞到持久 user 行。
 - 做：`ToolResultBudgetApplication` 消费 residency 的唯一 preview 判据，计算
   UTF-8 `total_chars` 并在截断时归档 `result_ref`；assembly 不再持有该判据。
 - 做：会话级事件订阅的唯一过滤判据。显式 session ID 精确匹配；空 ID 跟随
   `session.Domain.ActiveID()`；`resync.required` / `app.exit_requested`
   只接受空 SessionID 的进程级事件。
 - 做：会话目录活体行补种、状态/待批/驻留富化、restoring 状态与唤醒信号、
-  每会话视图意图、读文件引用和工具后 assistant 占位。
+  每会话视图意图、读文件引用和工具后 assistant 占位。目录富化
+  （`EnrichDirectoryRowsLocked`）在逐行 enrich 时对 `Name` 为空的行从
+  `TitleForSession` 标题表回填目录标题——新建会话会让目录行重建、旧会话
+  丢成 ID 展示；已有目录标题或用户 alias 一律不覆盖。
 - 做：调用 `application/session/state.ProjectVisibleStatus` 做唯一状态投影，
   本包不维护第二套 idle/running/queued/awaiting_approval 判据。
 - 做：前端 Snapshot 的 wire 形状兜底。消息编辑注解会通过 typed-nil 复制空会话，

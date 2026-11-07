@@ -190,6 +190,10 @@ func wakeFailure(err error, sessionID string) *contracthub.ProtocolError {
 type hostApprovalParams struct {
 	UPID       contracthub.UPID `json:"upid"`
 	DecisionID string           `json:"decision_id"`
+	// Durable is asserted by the producing sessiond after it has written the
+	// local session fact. The hub mirrors residency state and never writes a
+	// second approval event.
+	Durable bool `json:"durable,omitempty"`
 	// Interaction 是待决项的线上投影（question/options/risk/tool/preview/timeout）。
 	// 可选：旧宿主只带 decision_id 时板子仍记"决策点开着"，但驱动渲染不出选项表，
 	// 于是无法裁决——所以新宿主必须带（见 boot/sessiond_host.go 的 ReportApprovalOpen）。
@@ -200,9 +204,8 @@ type hostApprovalParams struct {
 
 // handleHostApprovalOpen 把会话钉成 awaiting_approval（淘汰会让决策点消失）。
 //
-// 同一笔事实还会**补写一条 approval.opened 进会话事件库**（wi-p4-busy-durable）：
-// 只在内存里记一下，hub/宿主重启后这笔待批就凭空消失，LRU 会把其实还在等人的会话
-// 当空闲淘汰。回执里的 `durable` 位如实说"这次有没有真的落盘"。
+// approval.opened 的持久事实由 sessiond 先写进自己的会话日志；hub 这里只镜像
+// 派生驻留状态，不再替宿主写第二份审批事件。回执里的 `durable` 来自生产者断言。
 func handleHostApprovalOpen(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params hostApprovalParams
 	if err := frame.DecodeParams(&params); err != nil {
@@ -214,17 +217,7 @@ func handleHostApprovalOpen(ctx context.Context, s *Server, _ *connState, frame 
 		return nil, protocolError(LocalCodeBadFrame, "host.approval.open 的 upid 非法: "+err.Error(),
 			"审批必须带完整 UPID（板要把它记到那一任宿主名下）")
 	}
-	durable := s.residency.EmitApprovalFact(ctx, upid.SessionID, contracthub.HostEventApprovalOpened,
-		contracthub.ApprovalEventPayload{
-			DecisionID: params.DecisionID, Epoch: upid.Epoch,
-			// 投影随事实一起落盘：没有它，重启后只剩"有一笔审批在等人"，
-			// 问题和选项都丢了（v3 新增字段，老宿主留空）。
-			Interaction: params.Interaction,
-			// v4：把**开这张卡的那一任宿主**身份也记上。孤儿判定要能指名
-			// "谁的卡"：只有 epoch 时，判断"那一任宿主还在不在"得拿会话当期号
-			// 去推；带上完整 UPID（含 pid + started_at）就是机械比对。
-			HostUPID: &upid,
-		})
+	durable := params.Durable
 	s.residency.NoteApproval(upid.SessionID, params.DecisionID, true)
 	// 待决项的可读投影：没有它，驱动只能显示"等你审批"四个字，
 	// interaction.answer 也就没有合法选项可传（人拍不了板）。
@@ -237,8 +230,7 @@ func handleHostApprovalOpen(ctx context.Context, s *Server, _ *connState, frame 
 
 // handleHostApprovalClosed 结案（解 pin）。
 //
-// 先落"结案"事实再解内存记账：顺序反过来（先解后落）时，落盘失败会让盘上留下一笔
-// 永远开着的审批，而人已经答过了。
+// approval.closed 的持久事实由 sessiond 负责；hub 只解派生驻留状态。
 func handleHostApprovalClosed(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params hostApprovalParams
 	if err := frame.DecodeParams(&params); err != nil {
@@ -250,10 +242,7 @@ func handleHostApprovalClosed(ctx context.Context, s *Server, _ *connState, fram
 		return nil, protocolError(LocalCodeBadFrame, "host.approval.closed 的 upid 非法: "+err.Error(),
 			"审批结案也要带完整 UPID（分不清是哪一任宿主开的这个决策点）")
 	}
-	durable := s.residency.EmitApprovalFact(ctx, upid.SessionID, contracthub.HostEventApprovalClosed,
-		contracthub.ApprovalEventPayload{
-			DecisionID: params.DecisionID, OptionID: params.OptionID, Epoch: upid.Epoch,
-		})
+	durable := params.Durable
 	s.residency.NoteApproval(upid.SessionID, params.DecisionID, false)
 	// 结案：待决项的投影必须一起消失，否则驱动会拿到一条已经无效的决策点。
 	s.residency.ClearPrompt(upid.SessionID, params.DecisionID)

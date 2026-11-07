@@ -24,6 +24,9 @@ type SubmitDeps struct {
 	// Submit 把一条输入交给对话提交口；images 是这条输入随行的图片附件
 	// （输入框拖拽 / 粘贴），没有图时为 nil。
 	Submit func(context.Context, string, string, []dto.ComposerImage) error
+	// SubmitReceipt is the receipt-preserving variant of Submit. When absent,
+	// the caller gets the historical minimal accepted receipt after Submit.
+	SubmitReceipt func(context.Context, string, string, []dto.ComposerImage, string) (dto.ChatReceipt, error)
 }
 
 // SubmitApplication owns explicit-session admission order: draft gate, load
@@ -53,28 +56,58 @@ func (application *SubmitApplication) SubmitToSessionWithImages(
 	sessionID, text string,
 	images []dto.ComposerImage,
 ) error {
+	_, err := application.SubmitToSessionWithImagesReceipt(ctx, sessionID, text, images, "")
+	return err
+}
+
+// SubmitToSessionWithReceipt submits one input and preserves the client
+// submission identity through the same admission order used by the old API.
+func (application *SubmitApplication) SubmitToSessionWithReceipt(
+	ctx context.Context,
+	sessionID, text, clientMsgID string,
+) (dto.ChatReceipt, error) {
+	return application.SubmitToSessionWithImagesReceipt(ctx, sessionID, text, nil, clientMsgID)
+}
+
+// SubmitToSessionWithImagesReceipt is the single admission implementation.
+func (application *SubmitApplication) SubmitToSessionWithImagesReceipt(
+	ctx context.Context,
+	sessionID, text string,
+	images []dto.ComposerImage,
+	clientMsgID string,
+) (dto.ChatReceipt, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return errors.New("session ID is required")
+		return dto.ChatReceipt{}, errors.New("session ID is required")
+	}
+	receipt := dto.ChatReceipt{
+		Accepted: true, SessionID: sessionID, ClientMsgID: strings.TrimSpace(clientMsgID),
+		State: dto.RecoveryLive,
 	}
 	wasDraft := application.deps.IsDraftTarget != nil && application.deps.IsDraftTarget(sessionID)
 	if err := application.deps.Materialize(sessionID, text); err != nil {
-		return err
+		return dto.ChatReceipt{}, err
 	}
 	loaded, contentUnloaded := application.deps.Loaded(sessionID)
 	if !wasDraft && (!loaded || contentUnloaded) {
 		if err := application.deps.Resume(sessionID); err != nil {
-			return err
+			return dto.ChatReceipt{}, err
 		}
 	}
 	if dto.HasSigilPrefix(text) {
 		if len(images) > 0 {
-			return errors.New("command and skill input cannot carry images")
+			return dto.ChatReceipt{}, errors.New("command and skill input cannot carry images")
 		}
 		if application.deps.RouteSigil == nil {
-			return errors.New("application input router is not wired")
+			return dto.ChatReceipt{}, errors.New("application input router is not wired")
 		}
-		return application.deps.RouteSigil(ctx, sessionID, text)
+		return receipt, application.deps.RouteSigil(ctx, sessionID, text)
 	}
-	return application.deps.Submit(ctx, sessionID, text, images)
+	if application.deps.SubmitReceipt != nil {
+		return application.deps.SubmitReceipt(ctx, sessionID, text, images, receipt.ClientMsgID)
+	}
+	if err := application.deps.Submit(ctx, sessionID, text, images); err != nil {
+		return dto.ChatReceipt{}, err
+	}
+	return receipt, nil
 }

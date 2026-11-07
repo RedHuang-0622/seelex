@@ -32,18 +32,38 @@ func handleAccountUpsert(ctx context.Context, s *Server, _ *connState, frame con
 	if refusal != nil {
 		return nil, refusal
 	}
+	patch := accountUpsertPatch(params)
+	delta, settingsErr := s.commitSettingsDelta(ctx, params.SessionID, dto.SettingsGlobal, "", patch)
 	if params.Draft != nil {
 		var result dto.AccountAddResult
 		if err := json.Unmarshal(raw, &result); err != nil {
 			return nil, protocolError(LocalCodeReadFailed, "account.upsert(add) 回执非法: "+err.Error(), "宿主必须回 AccountAddResult")
 		}
+		setAccountSettingsOutcome(&result.SettingsVersion, &result.SettingsError, delta, settingsErr)
 		return &result, nil
 	}
 	var result dto.AccountDetails
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, protocolError(LocalCodeReadFailed, "account.upsert(update) 回执非法: "+err.Error(), "宿主必须回 AccountDetails")
 	}
+	setAccountSettingsOutcome(&result.SettingsVersion, &result.SettingsError, delta, settingsErr)
 	return &result, nil
+}
+
+func accountUpsertPatch(params contracthub.AccountUpsertParams) map[string]any {
+	patch := map[string]any{"op": contracthub.MethodAccountUpsert}
+	if params.Draft != nil {
+		patch["role"] = params.Draft.Role
+		patch["provider"] = params.Draft.Provider
+		patch["model"] = params.Draft.Model
+		patch["api_key_set"] = strings.TrimSpace(params.Draft.APIKey) != ""
+	} else if params.Update != nil {
+		patch["name"] = params.Update.Name
+		patch["provider"] = params.Update.Provider
+		patch["model"] = params.Update.Model
+		patch["api_key_set"] = strings.TrimSpace(params.Update.APIKey) != ""
+	}
+	return patch
 }
 
 func handleAccountDelete(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
@@ -51,8 +71,23 @@ func handleAccountDelete(ctx context.Context, s *Server, _ *connState, frame con
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "account.delete 参数无法解析: "+err.Error(), "检查 name")
 	}
-	return invokeAccountResult[dto.AccountDetails](ctx, s, params.SessionID, params.Name,
-		contracthub.MethodAccountDelete, apphub.UnitMethodAccountDelete, params)
+	if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.Name) == "" {
+		return nil, protocolError(LocalCodeBadFrame, "account.delete 参数非法", "session_id 与 name 必填")
+	}
+	raw, refusal := s.invokeOwner(ctx, params.SessionID, contracthub.MethodAccountDelete,
+		apphub.UnitMethodAccountDelete, params)
+	if refusal != nil {
+		return nil, refusal
+	}
+	delta, settingsErr := s.commitSettingsDelta(ctx, params.SessionID, dto.SettingsGlobal, "", map[string]any{
+		"op": contracthub.MethodAccountDelete, "name": params.Name,
+	})
+	var result dto.AccountDetails
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, protocolError(LocalCodeReadFailed, "account.delete 回执非法: "+err.Error(), "宿主回执形状不符")
+	}
+	setAccountSettingsOutcome(&result.SettingsVersion, &result.SettingsError, delta, settingsErr)
+	return &result, nil
 }
 
 func handleAccountWindow(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
@@ -68,7 +103,25 @@ func handleAccountWindow(ctx context.Context, s *Server, _ *connState, frame con
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, protocolError(LocalCodeReadFailed, "account.window 回执非法: "+err.Error(), "宿主必须回 int")
 	}
+	if _, err := s.commitSettingsDelta(ctx, params.SessionID, dto.SettingsGlobal, "", map[string]any{
+		"op": contracthub.MethodAccountWindow, "name": params.Name, "window": params.Window,
+	}); err != nil {
+		s.logf("account.window settings degradation: session=%s err=%v", params.SessionID, err)
+	}
 	return result, nil
+}
+
+func setAccountSettingsOutcome(
+	version *uint64,
+	settingsErr *string,
+	delta dto.SettingsDelta,
+	err error,
+) {
+	if err == nil {
+		*version = delta.ToVersion
+		return
+	}
+	*settingsErr = err.Error()
 }
 
 func invokeAccountResult[T any](

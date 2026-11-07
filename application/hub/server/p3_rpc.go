@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -45,16 +46,32 @@ func handlePolicy(
 			"宿主必须回 PolicyResult")
 	}
 	if protocolMethod == contracthub.MethodPolicyWrite {
-		s.publishPolicyChanged(params.SessionID, params.Op)
+		scope, scopeID := policySettingsScope(params)
+		delta, err := s.commitSettingsDelta(ctx, params.SessionID, scope, scopeID, params)
+		if err != nil {
+			// The owner already applied the policy. Returning a protocol error
+			// here would invite a retry of a committed operation.
+			result.SettingsError = err.Error()
+		} else {
+			result.SettingsVersion = delta.ToVersion
+			s.publishPolicyChanged(params.SessionID, params.Op, delta.Scope, delta.ScopeID, delta.ToVersion)
+		}
 	}
 	return &result, nil
 }
 
-func (s *Server) publishPolicyChanged(sessionID, op string) {
+func (s *Server) publishPolicyChanged(
+	sessionID, op string,
+	scope dto.SettingsScope,
+	scopeID string,
+	version uint64,
+) {
 	if s == nil || s.opts.Push == nil {
 		return
 	}
-	payload, err := json.Marshal(contracthub.PolicyChangedPayload{SessionID: sessionID, Op: op})
+	payload, err := json.Marshal(contracthub.PolicyChangedPayload{
+		SessionID: sessionID, Op: op, Scope: string(scope), ScopeID: scopeID, Version: version,
+	})
 	if err != nil {
 		s.logf("policy.changed 编码失败：%v", err)
 		return
@@ -64,4 +81,11 @@ func (s *Server) publishPolicyChanged(sessionID, op string) {
 	}); err != nil {
 		s.logf("policy.changed 推送失败：%v", err)
 	}
+}
+
+func policySettingsScope(params contracthub.PolicyParams) (dto.SettingsScope, string) {
+	if strings.HasPrefix(params.Op, "role.") {
+		return dto.SettingsRole, params.Role
+	}
+	return dto.SettingsSession, params.SessionID
 }

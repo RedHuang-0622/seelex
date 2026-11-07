@@ -122,7 +122,11 @@ func (application *QueueApplication) RecallQueuedInput(sessionID string, index i
 // EnqueueLocked projects one accepted request into the session queue. The
 // caller holds the view transition lock.
 func (application *QueueApplication) EnqueueLocked(sessionID string, unit QueueUnit, request Request, active bool) uint64 {
-	unit.Enqueue(sessioncase.QueuedRequest{DisplayInput: request.DisplayInput, Payload: request})
+	unit.Enqueue(sessioncase.QueuedRequest{
+		DisplayInput: request.DisplayInput,
+		ClientMsgIDs: append([]string(nil), request.ClientMsgIDs...),
+		Payload:      request,
+	})
 	application.deps.TurnState.ProjectQueueLocked(unit)
 	application.deps.MirrorChatState(sessionID, unit.ChatState())
 	if !active {

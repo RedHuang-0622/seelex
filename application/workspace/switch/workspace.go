@@ -136,11 +136,24 @@ func New(deps Deps) *UseCase {
 
 // CreateWorkspace 建工作区（空 gitRemote 时探测 origin），成功后立即绑定到当前视图。
 func (usecase *UseCase) CreateWorkspace(name, rootPath, gitRemote string) error {
+	_, err := usecase.CreateWorkspaceAndBind(name, rootPath, gitRemote)
+	return err
+}
+
+// CreateWorkspaceAndBind is the result-bearing form used by the workspace RPC:
+// callers need the authoritative ID after the side effect to scope audit and
+// settings facts, while existing in-process callers keep the error-only API.
+func (usecase *UseCase) CreateWorkspaceAndBind(
+	name, rootPath, gitRemote string,
+) (model.WorkspaceInfo, error) {
 	info, err := usecase.createWorkspace(name, rootPath, gitRemote)
 	if err != nil {
-		return err
+		return model.WorkspaceInfo{}, err
 	}
-	return usecase.bindInfo(info)
+	if err := usecase.bindInfo(info); err != nil {
+		return model.WorkspaceInfo{}, err
+	}
+	return info, nil
 }
 
 // CreateWorkspaces 批量登记项目，不绑定当前视图；调用方创建后再按 ID 绑定。

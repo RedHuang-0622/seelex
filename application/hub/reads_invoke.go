@@ -22,6 +22,8 @@ const (
 	UnitMethodSessionSnapshot = "session.snapshot"
 	// UnitMethodSessionHistory 读以 before_seq 为最后一行的一页（含接缝行）。
 	UnitMethodSessionHistory = "session.history"
+	// UnitMethodSessionEvents reads durable transcript rows after a source seq.
+	UnitMethodSessionEvents = "session.events"
 )
 
 // SessionReadInvokeParams 是一次单元读方法的参数。
@@ -33,5 +35,8 @@ type SessionReadInvokeParams struct {
 	SessionID string `json:"session_id"`
 	// BeforeSeq 只对 `session.history` 有意义（0 = 最新一页）。
 	BeforeSeq uint64 `json:"before_seq,omitempty"`
-	Limit     int    `json:"limit"`
+	// AfterSeq is exclusive for session.events (0 starts at the first row).
+	AfterSeq uint64   `json:"after_seq,omitempty"`
+	Kinds    []string `json:"kinds,omitempty"`
+	Limit    int      `json:"limit"`
 }

@@ -1,6 +1,9 @@
 package assembly
 
 import (
+	"context"
+
+	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
 	task_context "github.com/RedHuang-0622/seelex/application/execution/taskcontext"
 	applicationsessioncold "github.com/RedHuang-0622/seelex/application/session/cold"
 	session_runtime "github.com/RedHuang-0622/seelex/application/session/runtime"
@@ -175,6 +178,9 @@ func (service *Service) assembleSessionColdComponents() sessionColdComponents {
 		},
 		AttachContext: func(location session_runtime.Location, sessionID string) error {
 			return service.components.sessionHistoryRuntime.AttachSessionContextFor(location.WorkspaceID, sessionID)
+		},
+		LoadTasks: func(sessionID string) ([]dto.TaskRecord, bool, error) {
+			return applicationexecution.LoadTaskState(context.Background(), service.serviceState.taskStates, sessionID)
 		},
 		SwitchTasks: func(sessionID string, tasks []dto.TaskRecord) {
 			service.Deps.Runtime.SwitchSessionTasks(sessionID, tasks)

@@ -21,6 +21,7 @@ func SessionRuntimeOf(runtime model.RuntimeState) model.SessionRuntime {
 		ActiveSkills:     append([]string(nil), runtime.ActiveSkills...),
 		WorkTable:        model.CloneWorkItems(runtime.WorkTable),
 		WorkTableBatches: model.CloneWorkTableBatches(runtime.WorkTableBatches),
+		Boards:           model.CloneBoardSnapshots(runtime.Boards),
 	}
 }
 

@@ -40,7 +40,7 @@ const LocalCodeLedgerFailed = "LEDGER_FAILED"
 // 它只读两处事实：每个会话的事件库（盘面）与板的路由表（活宿主）。不读内存
 // 记账——内存里那张卡可能是本进程刚收到的 open，重启后要能给出同样的答案。
 func handleOrphanList(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
-	if s.opts.Journal == nil {
+	if s.opts.EventHistory == nil {
 		return nil, protocolError(LocalCodeMethodNotImplemented,
 			fmt.Sprintf("orphan.list 需要事件库来判断“盘上还有没有未结案的审批”（%v）", apphub.ErrOrphanLedgerNotWired),
 			"hub 需要以数据根启动（--store-path 装配事件库）；没有盘面事实就无法回答“谁是孤儿”")
@@ -58,7 +58,7 @@ func handleOrphanList(ctx context.Context, s *Server, _ *connState, frame contra
 	}
 	sessions := make([]contracthub.SessionApprovals, 0, len(entries))
 	for _, entry := range entries {
-		events, tailErr := s.opts.Journal.Tail(ctx, entry.SessionID)
+		events, tailErr := s.opts.EventHistory.Tail(ctx, entry.SessionID)
 		if tailErr != nil {
 			// 单条会话读不出来不影响其余会话，但必须如实报出来：
 			// 一块"看起来没有孤儿"的板子，和一块"读不出来"的板子，差别很大。
@@ -67,6 +67,13 @@ func handleOrphanList(ctx context.Context, s *Server, _ *connState, frame contra
 			continue
 		}
 		facts := contracthub.OpenBusyFacts(events)
+		dispositions, dispositionErr := s.orphanDispositions(ctx, entry.SessionID)
+		if dispositionErr != nil {
+			result.Failures = append(result.Failures,
+				fmt.Sprintf("会话 %s 的处置账本读不出来：%v", entry.SessionID, dispositionErr))
+			continue
+		}
+		facts.OpenApprovals = applyOrphanDispositions(facts.OpenApprovals, dispositions)
 		if len(facts.OpenApprovals) == 0 {
 			continue
 		}
@@ -99,7 +106,7 @@ func handleOrphanDispose(ctx context.Context, s *Server, _ *connState, frame con
 		return nil, protocolError(LocalCodeBadFrame, err.Error(),
 			`action 只能是 void（作废）或 reattach（仍有效、重新挂上）；params 形如 {session_id, decision_id, action, reason?}`)
 	}
-	if s.opts.Journal == nil {
+	if s.opts.EventHistory == nil {
 		return nil, protocolError(LocalCodeMethodNotImplemented,
 			"orphan.dispose 需要事件库来核对这笔审批的盘面事实（本进程没装配事件库）",
 			"hub 需要以数据根启动（--store-path 装配事件库）")
@@ -154,13 +161,15 @@ func handleOrphanDispose(ctx context.Context, s *Server, _ *connState, frame con
 	if params.Action == contracthub.OrphanActionReattach {
 		kind = contracthub.HostEventApprovalReattached
 	}
-	durable := s.residency.EmitApprovalFact(ctx, params.SessionID, kind, contracthub.ApprovalDispositionPayload{
+	payload := contracthub.ApprovalDispositionPayload{
 		DecisionID: params.DecisionID,
 		Action:     params.Action,
 		Actor:      firstNonEmpty(params.Actor, params.Surface, "user"),
 		Reason:     params.Reason,
 		LedgerID:   ledgerID,
-	})
+	}
+	durable := true // The decision ledger is the durable write for this fact.
+	delivered := s.publishHostFactLive(ctx, params.SessionID, kind, payload)
 
 	// ⑤ 内存记账与投影：作废要让它彻底消失；重新挂上要保证它还在卡片上。
 	note := ""
@@ -189,6 +198,9 @@ func handleOrphanDispose(ctx context.Context, s *Server, _ *connState, frame con
 	if !durable {
 		note += "；**盘面事实没写进去**（durable=false）：账本里已有这次处置，但重启后这张卡会再出现"
 	}
+	if !delivered {
+		note += "；实时处置事件未送到当前观察者（账本已落，重启/重连后按账本收敛）"
+	}
 	s.logf("orphan.dispose: session=%s decision=%s action=%s ledger=%s durable=%v rewoken=%v（依据：%s）",
 		params.SessionID, params.DecisionID, params.Action, ledgerID, durable, rewoken, basis.Reason())
 	return &contracthub.OrphanDisposeResult{
@@ -208,14 +220,22 @@ func handleOrphanDispose(ctx context.Context, s *Server, _ *connState, frame con
 // 找不到就显式拒绝（已结案 / 已作废 / 从没开过，三者对人是同一件事：这张卡没了），
 // 绝不"当成已处置、静默回 accepted"——那会让人以为自己刚刚点了什么。
 func (s *Server) openApproval(ctx context.Context, sessionID, decisionID string) (*contracthub.OpenApproval, *contracthub.ProtocolError) {
-	events, err := s.opts.Journal.Tail(ctx, sessionID)
+	events, err := s.opts.EventHistory.Tail(ctx, sessionID)
 	if err != nil {
 		return nil, protocolError(LocalCodeReadFailed,
 			fmt.Sprintf("orphan.dispose 读会话 %q 的时间线失败: %v", sessionID, err),
 			"盘面读不出来就无法判断这张卡还在不在；可重试，持续失败看 hub 日志与数据根")
 	}
 	target := strings.TrimSpace(decisionID)
-	for _, approval := range contracthub.OpenBusyFacts(events).OpenApprovals {
+	dispositions, err := s.orphanDispositions(ctx, sessionID)
+	if err != nil {
+		return nil, protocolError(LocalCodeReadFailed,
+			fmt.Sprintf("orphan.dispose 读处置账本失败: %v", err),
+			"账本是处置事实的唯一写入口；读不出来就无法判断这张卡是否已被处理")
+	}
+	for _, approval := range applyOrphanDispositions(
+		contracthub.OpenBusyFacts(events).OpenApprovals, dispositions,
+	) {
 		if approval.DecisionID == target {
 			found := approval
 			return &found, nil
@@ -224,6 +244,73 @@ func (s *Server) openApproval(ctx context.Context, sessionID, decisionID string)
 	return nil, protocolError(contracthub.ErrCodeSessionNotFound,
 		fmt.Sprintf("会话 %q 的盘面上没有未结案的决策点 %q（已经结案、已作废，或从未开过）", sessionID, decisionID),
 		"先 orphan.list 取最新的孤儿清单；已处置过的决策点不能重复处置（账本 append-only，不能改历史）")
+}
+
+func (s *Server) orphanDispositions(ctx context.Context, sessionID string) ([]apphub.OrphanDisposition, error) {
+	if s == nil || s.opts.OrphanLedger == nil {
+		return nil, nil
+	}
+	return s.opts.OrphanLedger.ListOrphanDispositions(ctx, sessionID)
+}
+
+func applyOrphanDispositions(
+	approvals []contracthub.OpenApproval,
+	dispositions []apphub.OrphanDisposition,
+) []contracthub.OpenApproval {
+	if len(approvals) == 0 || len(dispositions) == 0 {
+		return approvals
+	}
+	byID := make(map[string]*contracthub.OpenApproval, len(approvals)*2)
+	out := append([]contracthub.OpenApproval(nil), approvals...)
+	for index := range out {
+		byID[out[index].DecisionID] = &out[index]
+		byID["approval-"+out[index].DecisionID] = &out[index]
+	}
+	for _, disposition := range dispositions {
+		approval := byID[disposition.DecisionID]
+		if approval == nil {
+			continue
+		}
+		switch disposition.Action {
+		case contracthub.OrphanActionVoid:
+			delete(byID, disposition.DecisionID)
+			if approval != nil {
+				delete(byID, approval.DecisionID)
+				delete(byID, "approval-"+approval.DecisionID)
+			}
+		case contracthub.OrphanActionReattach:
+			approval.Reattached = true
+		}
+	}
+	filtered := make([]contracthub.OpenApproval, 0, len(byID))
+	for _, approval := range approvals {
+		current, open := byID[approval.DecisionID]
+		if open {
+			filtered = append(filtered, *current)
+		}
+	}
+	return filtered
+}
+
+func (s *Server) publishHostFactLive(ctx context.Context, sessionID, kind string, payload any) bool {
+	if s == nil || s.opts.Push == nil {
+		return false
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		s.logf("host fact encode failed (session=%s kind=%s): %v", sessionID, kind, err)
+		return false
+	}
+	result, err := apphub.PublishHostLiveEvents(ctx, s.opts.Push,
+		contracthub.UPID{SessionID: sessionID}.Normalize(),
+		[]contracthub.HostLiveEvent{{Kind: kind, At: s.opts.Now().UTC(), Payload: raw}},
+		s.opts.Now().UTC(),
+	)
+	if err != nil || result.Accepted != 1 {
+		s.logf("host fact publish failed (session=%s kind=%s): %v", sessionID, kind, err)
+		return false
+	}
+	return true
 }
 
 // liveHostUPIDs 取板上当前登记的活宿主（含同一会话的多条连接）。

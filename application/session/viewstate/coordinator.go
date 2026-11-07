@@ -457,11 +457,17 @@ func (c *Coordinator) AppendMessageWithOriginLockedFor(sessionID, role, content 
 			v.HistoryOffset = v.TotalMessages
 		}
 		c.messageSeq[sessionID]++
+		id := fmt.Sprintf("message-%d", c.messageSeq[sessionID])
+		if origin.ID != "" {
+			id = origin.ID
+			c.AdvanceMessageSeqForLocked(sessionID, []model.Message{{ID: id}})
+		}
 		next := model.Message{
-			ID: fmt.Sprintf("message-%d", c.messageSeq[sessionID]), Role: role, Content: content, Tool: tool, CreatedAt: time.Now(),
+			ID: id, Role: role, Content: content, Tool: tool, CreatedAt: time.Now(),
 			Kind: origin.Kind, EventSeq: origin.EventSeq,
 			RoleName: origin.RoleName, RoleSessionID: origin.RoleSessionID,
 			RoundID: origin.RoundID, UnitSeq: origin.UnitSeq,
+			ClientMsgIDs: append([]string(nil), origin.ClientMsgIDs...),
 			// 用户行随行的图片跟着行走（同 origin）：可见消息是事件行的投影，
 			// 图片是内容的一部分，不该在"视图"这一层丢掉。
 			Images: origin.Images,

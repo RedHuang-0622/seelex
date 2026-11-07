@@ -16,6 +16,7 @@ type SnapshotDeps struct {
 	ProjectDraftWorkspace func(*protocol.Snapshot)
 	WithLiveRows          func([]protocol.SessionInfo) []protocol.SessionInfo
 	EnrichRows            func([]protocol.SessionInfo) []protocol.SessionInfo
+	Boards                func(string) []protocol.BoardSnapshot
 }
 
 // SnapshotApplication owns the frontend snapshot composition. The raw snapshot
@@ -103,6 +104,9 @@ func (application *SnapshotApplication) Snapshot() (protocol.Snapshot, error) {
 	}
 	if application.deps.EnrichRows != nil {
 		snapshot.Sessions = application.deps.EnrichRows(snapshot.Sessions)
+	}
+	if application.deps.Boards != nil {
+		snapshot.Runtime.Boards = protocol.CloneBoardSnapshots(application.deps.Boards(snapshot.Session.ID))
 	}
 	return snapshot, nil
 }

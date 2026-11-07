@@ -478,3 +478,82 @@ func TestFanoutRejectsCallerAssignSeq(t *testing.T) {
 		t.Fatalf("Publish(未知 kind) = %v，期望 ErrUnknownPushKind", err)
 	}
 }
+
+// 判据（B1）：重连补播必须按**每会话**游标各补各的缺口，不得共用一个全局
+// from_cursor。场景：一个观察者同看两个会话，确认进度不同（sess-1→4，
+// sess-2→1）；重连后 sess-1 补 5、sess-2 补 2–3，互不串扰。
+func TestFanoutReconnectPerSessionCursorsReplayEachSession(t *testing.T) {
+	f := newFanout(64)
+	ctx := context.Background()
+
+	publishSession := func(sessionID string, count int) {
+		t.Helper()
+		for i := 0; i < count; i++ {
+			if _, err := f.Publish(context.Background(), apphub.Event{
+				SessionID: sessionID,
+				Kind:      apphub.PushKindEvent,
+				Payload:   json.RawMessage(fmt.Sprintf(`{"s":%q,"n":%d}`, sessionID, i)),
+			}); err != nil {
+				t.Fatalf("Publish(%s) 失败：%v", sessionID, err)
+			}
+		}
+	}
+
+	first := registerObserver(t, f, contracthub.Observation{
+		ObserverID: "obs-1", DriverID: "gui", Kind: "gui",
+		Kinds: []string{apphub.PushKindEvent}, QueueCap: 16,
+	})
+	drainSynced(t, first)
+	publishSession(pushTestSession, 5)
+	publishSession("sess-2", 3)
+	// 消费完两个会话的全部实时事件（5 + 3 条），确认进度不同后断开。
+	for i := 0; i < 8; i++ {
+		if params := mustEvent(t, nextFrame(t, first)); params.Seq == 0 {
+			t.Fatalf("实时事件 seq = 0")
+		}
+	}
+	if _, err := f.Ack(ctx, "obs-1", map[string]uint64{pushTestSession: 4, "sess-2": 1}); err != nil {
+		t.Fatalf("Ack 失败：%v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("Close 失败：%v", err)
+	}
+
+	// 重连：不带全局 FromCursor，只带每会话游标（新驱动形状）。
+	reconnected := registerObserver(t, f, contracthub.Observation{
+		ObserverID: "obs-2", DriverID: "gui", Kind: "gui",
+		Kinds: []string{apphub.PushKindEvent}, QueueCap: 16,
+		Cursors: map[string]uint64{pushTestSession: 4, "sess-2": 1},
+	})
+
+	replay := func(wantSession string, wantFrom, wantTo uint64, wantCount int) {
+		t.Helper()
+		frame := nextFrame(t, reconnected)
+		if frame.Method != contracthub.MethodReplay {
+			t.Fatalf("%s 重连帧 = %s，期望 replay(%s)", wantSession, frame.Method, wantSession)
+		}
+		params, ok := frame.Params.(apphub.ReplayParams)
+		if !ok {
+			t.Fatalf("replay 参数类型 = %T", frame.Params)
+		}
+		if params.SessionID != wantSession || params.FromSeq != wantFrom ||
+			params.ToSeq != wantTo || params.Count != wantCount {
+			t.Fatalf("replay = %+v，期望 %s 从 %d 补到 %d 共 %d 条",
+				params, wantSession, wantFrom, wantTo, wantCount)
+		}
+	}
+	replay(pushTestSession, 5, 5, 1) // sess-1 只缺 5
+	replay("sess-2", 2, 3, 2)        // sess-2 缺 2–3
+
+	synced := nextFrame(t, reconnected)
+	if synced.Method != contracthub.MethodSynced {
+		t.Fatalf("replay 之后 = %s，期望 synced", synced.Method)
+	}
+	cursors := synced.Params.(apphub.SyncedParams).Cursors
+	if cursors[pushTestSession] != 5 || cursors["sess-2"] != 3 {
+		t.Fatalf("synced.cursors = %v，期望 sess-1→5、sess-2→3", cursors)
+	}
+	if count := f.ObserverCount(ctx); count != 1 {
+		t.Fatalf("观察者表长度 = %d，期望 1", count)
+	}
+}

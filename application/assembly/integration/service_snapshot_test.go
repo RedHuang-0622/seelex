@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +78,86 @@ func TestMessageDeltaIncludesStableMessageID(t *testing.T) {
 	}
 	if delta.MessageID != messageID || delta.Delta != "next" {
 		t.Fatalf("unexpected delta payload: %+v", delta)
+	}
+}
+
+func TestLiveMessageIDsUseTranscriptCoordinatesAcrossInvisibleEvents(t *testing.T) {
+	engine := &blockingEngine{fakeEngine: &fakeEngine{}}
+	service := newLegacyTestService(t, engine)
+	subscription := service.components.view.Subscribe(32)
+	defer subscription.Close()
+
+	service.ViewMu.Lock()
+	internal := service.components.tasks.AppendTranscriptEventLocked(model.TranscriptEvent{
+		Kind: model.TranscriptEventKindInternal, Role: "user",
+		Content: "<!-- seelex:test -->internal context not shown in the conversation",
+	})
+	service.ViewMu.Unlock()
+	if internal.Seq == 0 {
+		t.Fatal("internal transcript row did not receive a sequence")
+	}
+
+	if err := service.components.submission.Submit(context.Background(), "question"); err != nil {
+		t.Fatal(err)
+	}
+	var userSeq uint64
+	for _, event := range service.components.tasks.TranscriptFor(service.Core.Snapshot.Session.ID) {
+		if event.Role == "user" && event.Content == "question" {
+			userSeq = event.Seq
+		}
+	}
+	if userSeq == 0 {
+		t.Fatal("accepted user transcript row not found")
+	}
+
+	var userID, assistantID, deltaID string
+	deadline := time.After(2 * time.Second)
+	for deltaID == "" {
+		select {
+		case evt := <-subscription.Events:
+			switch evt.Kind {
+			case assembly.EventMessageAdded:
+				var message model.Message
+				if err := json.Unmarshal(evt.Payload, &message); err != nil {
+					t.Fatal(err)
+				}
+				switch {
+				case message.Role == "user" && message.Content == "question":
+					userID = message.ID
+				case message.Role == "assistant" && message.Content == "":
+					assistantID = message.ID
+				}
+			case assembly.EventMessageDelta:
+				var delta protocol_event.MessageDelta
+				if err := json.Unmarshal(evt.Payload, &delta); err != nil {
+					t.Fatal(err)
+				}
+				if delta.Delta == "started" {
+					deltaID = delta.MessageID
+				}
+			}
+		case <-deadline:
+			t.Fatal("did not observe the first streamed delta")
+		}
+	}
+
+	wantUserID := fmt.Sprintf("message-%d", userSeq)
+	if userID != wantUserID {
+		t.Fatalf("live user message ID = %q, want transcript coordinate %q", userID, wantUserID)
+	}
+	if assistantID == "" {
+		t.Fatal("missing live assistant placeholder identity")
+	}
+	if assistantID == userID {
+		t.Fatalf("assistant placeholder reused user ID %q", userID)
+	}
+	if deltaID != assistantID {
+		t.Fatalf("delta target = %q, want assistant placeholder %q (user=%q)", deltaID, assistantID, userID)
+	}
+
+	close(engine.blockCh)
+	if err := service.components.lifecycleApplication.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -15,7 +15,7 @@ import (
 // 本文件是 P2（`wi-p2-host`）的宿主连接面：
 //   - 板 → 宿主的三个下行语义（host.deliver / host.interrupt / host.drain、host.kill）；
 //   - 驱动 `turn.on` / `turn.off` 翻译成上面两条（板上不做业务，只路由）；
-//   - `host.append` 的真落盘：**先落盘、再 Publish**，落盘失败一条都不推。
+//   - `host.event.publish` 只进 live lane；`host.append` 在 v20 显式退役。
 //
 // 依赖方向：application/hub/server → application/hub（端口）→ contract/hub。
 
@@ -24,6 +24,9 @@ import (
 // 为什么不复用 BAD_FRAME：落盘失败是**存储侧**的事实，和"驱动发来了坏帧"是
 // 两件事；给驱动一个"重试可能有救"的码（LOCAL），比给一个"你写错了"的码有用。
 const LocalCodeJournalFailed = "JOURNAL_FAILED"
+
+// LocalCodePublishFailed 表示实时事件未成功进入会话 lane。
+const LocalCodePublishFailed = "PUBLISH_FAILED"
 
 // hostConn 返回某会话当前该往哪条连接写。
 //
@@ -156,7 +159,13 @@ func (s *Server) subsessionBindingsOf(sessionID string) []subsessionBinding {
 //
 // 只在子进程自己 register（带 Parent 块）且拿到**自己的**租约之后调用；
 // 登记失败不改任何写权结论（写权早已在 store 里授予）。
-func (s *Server) bindSubsessionHost(conn *connState, lease contracthub.Lease, parent registerParent, now time.Time) {
+func (s *Server) bindSubsessionHost(
+	conn *connState,
+	lease contracthub.Lease,
+	projectID string,
+	parent registerParent,
+	now time.Time,
+) {
 	if conn == nil {
 		return
 	}
@@ -173,6 +182,7 @@ func (s *Server) bindSubsessionHost(conn *connState, lease contracthub.Lease, pa
 	binding := entries[conn]
 	binding.upid = lease.UPID
 	binding.lastSeenAt = now
+	binding.projectID = strings.TrimSpace(projectID)
 	binding.parent = &subsessionParent{
 		sessionID:  parent.sessionID,
 		parentUPID: parent.parentUPID,
@@ -362,87 +372,34 @@ func handleHostDrained(_ context.Context, s *Server, _ *connState, frame contrac
 	return map[string]any{"drained": true, "acked_seq": params.AckedSeq}, nil
 }
 
-// appendHostEvents 是 `host.append` 的实现：先落盘，再扇出。
-//
-// 三条硬约束（判据 4 直接测它们）：
-//  1. 未装配事件库（Journal=nil）→ 显式拒绝，不推不落；
-//  2. 落盘失败 → 整批都不推（不做"推一部分"）；
-//  3. 顺序 = 落盘成功之后才 Publish。
+// appendHostEvents keeps the v19 method name as an explicit migration error.
+// v20 hosts must persist locally and call host.event.publish.
 func (s *Server) appendHostEvents(ctx context.Context, upid contracthub.UPID, events []contracthub.HostEvent) (any, *contracthub.ProtocolError) {
-	result, err := apphub.AppendHostEvents(ctx, s.opts.Journal, s.opts.Push, upid, events, s.opts.Now().UTC())
-	if err != nil {
-		var failure *apphub.HostAppendFailure
-		if !errors.As(err, &failure) {
-			return nil, protocolError(LocalCodeJournalFailed, err.Error(), "检查事件库与推送装配")
-		}
-		switch failure.Kind {
-		case apphub.HostAppendEmpty:
-			return nil, protocolError(LocalCodeBadFrame, "host.append 的 events 为空",
-				"空 append 不产生任何事实；驱动侧要刷心跳请用 host.heartbeat")
-		case apphub.HostAppendJournalMissing:
-			return nil, protocolError(LocalCodeMethodNotImplemented,
-				"host.append 的写权校验已通过，但本板未装配事件库（Options.Journal 为空）",
-				"hub 启动时用 --store-path 指向数据根：不落盘就不许推（先落盘后推是硬约束）")
-		case apphub.HostAppendPushMissing:
-			return nil, protocolError(LocalCodeMethodNotImplemented,
-				"host.append 需要推送扇出器（Options.Push 为空）",
-				"hub 未装配 Fanout：事件无处可推，落盘后也无法送达观察者")
-		case apphub.HostAppendInvalidEvent:
-			return nil, protocolError(LocalCodeBadFrame, "host.append 的事件不合法: "+failure.Error(),
-				"事件形状见 contract/hub.HostEvent（kind 必须在词表内）")
-		case apphub.HostAppendJournalFailed:
-			return nil, protocolError(LocalCodeJournalFailed,
-				fmt.Sprintf("会话 %q 的事件落盘失败（%d 条，一条都没推）: %v", upid.SessionID, len(events), failure.Err),
-				"落盘失败时不许推：先修存储（磁盘/权限/数据根），驱动侧会看到这条失败并重试")
-		case apphub.HostAppendSeqCount:
-			return nil, protocolError(LocalCodeJournalFailed, failure.Error(),
-				"落盘序号与事件一一对应是事件库的契约；数量不符说明实现有 bug")
-		case apphub.HostAppendEncodeFailed:
-			return nil, protocolError(LocalCodeBadFrame, "事件编码失败: "+failure.Error(),
-				"事件已落盘，但无法编码推送；这是本进程 bug")
-		case apphub.HostAppendPublishFailed:
-			return nil, protocolError(LocalCodeJournalFailed,
-				fmt.Sprintf("第 %d 条事件已落盘（seq=%d），但扇出失败: %v",
-					failure.Index+1, failure.StoredSeq[failure.Index], failure.Err),
-				"落盘是真相：重连的观察者会经 replay 补齐；不要重发同一条（会造成重复）")
-		}
+	_, _ = ctx, events
+	s.logf("host.append retired: session=%s epoch=%d upgrade caller to host.event.publish",
+		upid.SessionID, upid.Epoch)
+	return nil, protocolError(LocalCodeMethodNotImplemented,
+		"host.append 已退役：hub 不再持久化会话事件",
+		"sessiond 必须先写本地 message/event store，再调用 host.event.publish 发布实时事件")
+}
+
+// noteLiveFacts folds volatile session facts into the hub's derived residency
+// view. This is the only bridge from a live event to busy accounting; it never
+// writes a second event store.
+func (s *Server) noteLiveFacts(ctx context.Context, sessionID string, events []contracthub.HostEvent) {
+	if s == nil || s.residency == nil {
+		return
 	}
-	s.logf("host.append ok: session=%s epoch=%d events=%d last_stored=%d",
-		upid.SessionID, upid.Epoch, result.Accepted, result.StoredSeq[len(result.StoredSeq)-1])
-	// 事件真的落了盘 = 这个会话真的在动：这是 LastActiveAt 的主来源。
-	// 先记回合状态再记活动（顺序只影响日志可读性，两者都在锁外各自原子）。
-	// 作业的起/止也在这里折进 busy 记账：事实已经落盘，所以它**既立刻可见**
-	// （3 秒的短作业不必等 10s 心跳）又能重启后从盘重建（wi-p4-busy-durable）。
 	for _, event := range events {
-		s.residency.NoteTurnEvent(upid.SessionID, event.Kind, event.Payload)
-		s.residency.NoteJobEvent(upid.SessionID, event.Kind, event.Payload)
+		s.residency.NoteTurnEvent(sessionID, event.Kind, event.Payload)
+		s.residency.NoteJobEvent(sessionID, event.Kind, event.Payload)
 	}
-	s.noteHostSequence(ctx, upid.SessionID, result.StoredSeq)
-	s.noteActivity(ctx, upid.SessionID)
+	s.noteActivity(ctx, sessionID)
 	for _, event := range events {
 		if contracthub.IsTerminalTurnEvent(event.Kind) {
 			s.requestSweep()
-			break
+			return
 		}
-	}
-	return &result, nil
-}
-
-func (s *Server) noteHostSequence(ctx context.Context, sessionID string, stored []uint64) {
-	if s.opts.Index == nil || len(stored) == 0 {
-		return
-	}
-	entry, err := s.opts.Index.Get(ctx, sessionID)
-	if err != nil {
-		return
-	}
-	last := stored[len(stored)-1]
-	if last <= entry.LastSeq {
-		return
-	}
-	entry.LastSeq = last
-	if err := s.opts.Index.Put(ctx, entry); err != nil {
-		s.logf("索引 last_seq 更新失败（session=%s seq=%d）：%v", sessionID, last, err)
 	}
 }
 

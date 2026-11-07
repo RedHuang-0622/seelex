@@ -33,6 +33,8 @@ const (
 	LocalCodeBadFrame = "BAD_FRAME"
 	// LocalCodeFrameTooLarge 表示一帧超过 contract/hub.MaxFrameBytes。
 	LocalCodeFrameTooLarge = "FRAME_TOO_LARGE"
+	// LocalCodeReclaimFailed 表示已通过协议解析的跨会话回收在执行阶段失败。
+	LocalCodeReclaimFailed = "RECLAIM_FAILED"
 )
 
 // ErrNilIndex / ErrNilListener 是装配期的显式失败：没有索引就没有可回答的方法，
@@ -61,10 +63,9 @@ type Options struct {
 	Push *apphub.Fanout
 	// Listener 由 boot 装配（Windows 命名管道 / Unix 域套接字）。
 	Listener Listener
-	// Journal 是宿主事件的持久化端口（wi-p2-host）。**nil = 未装配**：此时
-	// host.append 的写权校验通过后仍显式回 METHOD_NOT_IMPLEMENTED——
-	// 不落盘就推等于让驱动看到盘上不存在的事实（判据 4 拦的就是这条）。
-	Journal apphub.EventJournal
+	// EventHistory is the read-only legacy event source used for migration and
+	// orphan-approval reconstruction. It never authorizes hub-side writes.
+	EventHistory apphub.EventLogReader
 	// Limits 的 MaxLiveHosts 是唯一淘汰阈值。MaxIdleMinutes 仅为旧配置兼容保留，
 	// 不参与当前淘汰判定（容量未超限时空闲宿主常驻）。
 	Limits apphub.LRULimits
@@ -100,6 +101,15 @@ type Options struct {
 	// EditFork owns board-side child creation for session.edit_and_fork.
 	// nil preserves the legacy in-process route for mono/test assemblies.
 	EditFork apphub.EditForker
+	// SubsessionReclaimer owns hub-side cleanup requested by a team owner.
+	// nil makes host.subsession.reclaim explicitly unavailable.
+	SubsessionReclaimer apphub.SubsessionReclaimer
+	// ManageFrontendLifecycle enables hub-owned frontend close/kill and the
+	// sessiond -> frontend -> hub global shutdown order.
+	ManageFrontendLifecycle bool
+	// FrontendKiller terminates one frontend PID after its hub connection is
+	// revoked. nil makes frontend.close explicitly unavailable.
+	FrontendKiller func(pid int) error
 	// HostInvokeTimeout 是 host.invoke 等回执的上限（缺省 DefaultHostInvokeTimeout = 15s）。
 	HostInvokeTimeout time.Duration
 
@@ -120,6 +130,10 @@ type Options struct {
 	BoardPresence apphub.BoardPresence
 	// SubagentProjection is the idempotent board projection for subagent rows.
 	SubagentProjection apphub.SubagentProjection
+	// Settings is the hub-owned versioned settings source. nil keeps pure
+	// transport tests independent of that implementation; policy.write and
+	// host.register then explicitly omit the settings snapshot.
+	Settings apphub.SettingsOwner
 	// BuildID 是本板二进制的构建标识（P3：`<产物名>@<version>+proto<N>`）。
 	// 它只用于握手回执与兼容矩阵校验，不参与任何判定。
 	BuildID string
@@ -176,6 +190,8 @@ type Server struct {
 	// 它们只决定"要不要再发一遍 drain"与"板该不该自己退出"，不参与写权判定。
 	shutdownMu    sync.Mutex
 	draining      bool
+	hostsDrained  bool
+	driverConns   int
 	drainedAll    chan struct{}
 	drainedOnce   sync.Once
 	shutdownKills []shutdownKill
@@ -200,7 +216,13 @@ type Server struct {
 	// 它的状态、锁与判据全在那个 unit 里，这里只持有句柄——搬走之前这三格是
 	// `busyMu + busy/busyDurable/busyRestore`，混在本结构里。搬走的理由见
 	// board-migration-plan.md §2.2：驻留判定是领域，传输层只该剩帧、监听、写超时。
-	residency apphub.SessionResidency
+	residency        apphub.SessionResidency
+	settings         apphub.SettingsOwner
+	reclaimer        apphub.SubsessionReclaimer
+	manageFrontends  bool
+	frontendKiller   func(pid int) error
+	frontends        map[*connState]frontendBinding
+	closingFrontends map[*connState]struct{}
 
 	// evictMu 串行化"判定 + 淘汰 + 唤醒记录"。它保证同一时刻只有一个 sweep
 	// 在选受害者（两个请求同时选同一个会话会得到两次 drain）。
@@ -217,6 +239,7 @@ type Server struct {
 type hostBinding struct {
 	upid       contracthub.UPID
 	lastSeenAt time.Time
+	projectID  string
 	// parent 非 nil 表示这条连接是一个**子进程**（subsession）：它自己的写权仍在
 	// 自己名下（`upid.SessionID` 就是它自己的会话），这一格只是"我是谁的子进程"的
 	// 反向指针，供归属解析（hostlink.go 的 hostConnFor）在**同一张路由表**里命中。
@@ -285,6 +308,12 @@ func New(opts Options) (*Server, error) {
 		},
 	}
 	s.residency = opts.SessionResidency
+	s.settings = opts.Settings
+	s.reclaimer = opts.SubsessionReclaimer
+	s.manageFrontends = opts.ManageFrontendLifecycle
+	s.frontendKiller = opts.FrontendKiller
+	s.frontends = make(map[*connState]frontendBinding)
+	s.closingFrontends = make(map[*connState]struct{})
 	s.presence = opts.BoardPresence
 	// 板级收工的清零信号（P2）：`--exit-when-drained` 等它，awaitDrained 宣布它。
 	// 只有真正走过一次 board.shutdown 才会被关闭——空板子常驻是正常态。
@@ -388,6 +417,13 @@ func (s *Server) untrack(conn io.ReadWriteCloser) {
 // 所以统一由 pushMu 保护。
 type connState struct {
 	hello *helloParams
+	// driverCounted is protected by Server.shutdownMu. A connection starts as a
+	// driver and is removed from the count when it registers as a host.
+	driverCounted   bool
+	closeAfterReply bool
+	frontendID      string
+	frontendPID     int
+	frontendKind    string
 	// writer 是本连接的写口（回执 + 板 → 宿主的主动推送；FrameWriter 自带互斥，
 	// 所以在别的 goroutine 里推 lease_revoked / event 不会把回执帧劈开）。
 	writer *contracthub.FrameWriter
@@ -460,6 +496,7 @@ func (s *Server) serveConn(conn io.ReadWriteCloser) {
 			s.logf("connection: 设写截止时间失败（%v）——这条连接上的写暂时没有上界", err)
 		}))
 	state := &connState{writer: writer, conn: conn}
+	defer s.detachDriverConn(state)
 	// 连接结束：只摘路由，**不释放租约**。断线可能只是管道坏了，静默放权会让
 	// 两个宿主都以为自己能写；租约到期由 TTL 负责（D10）。
 	defer s.dropHost(state)
@@ -519,6 +556,10 @@ func (s *Server) serveConn(conn io.ReadWriteCloser) {
 		}
 		if err := writer.WriteFrame(reply); err != nil {
 			s.logf("write reply %s: %v", frame.Method, err)
+			return
+		}
+		if closeAfterReply, _ := s.takeCloseAfterReply(state); closeAfterReply {
+			s.closeFrontendConn(state, "frontend.close")
 			return
 		}
 		// 回执已经出线，才轮到推送循环开工（observer.register 的挂起订阅在这里起）。
@@ -706,6 +747,7 @@ func (s *Server) handleHello(state *connState, frame contracthub.Frame) (*helloR
 		}
 	}
 	state.hello = &params
+	s.attachDriverConn(state, params)
 	features := map[string]string{
 		"milestone": "P1",
 		"workitem":  "wi-p1-index",

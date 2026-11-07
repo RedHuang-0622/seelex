@@ -16,6 +16,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
@@ -29,7 +30,7 @@ import (
 const LocalCodeShutdownRejected = "SHUTDOWN_REJECTED"
 
 // handleBoardShutdown 是 `board.shutdown`（驱动 → 板，v7）。
-func handleBoardShutdown(_ context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+func handleBoardShutdown(_ context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params contracthub.BoardShutdownParams
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "board.shutdown 参数无法解析: "+err.Error(),
@@ -41,14 +42,29 @@ func handleBoardShutdown(_ context.Context, s *Server, _ *connState, frame contr
 			"board.shutdown 的 mode="+params.Mode+" 不在词表内",
 			"只接受 drain（先让宿主收尾，超时才强杀）| force（直接强杀）；留空等于 drain")
 	}
+	result := s.beginBoardShutdown(normalized, conn)
+	return &result, nil
+}
 
+// RequestBoardShutdown is the in-process lifecycle entry used by the hub-owned
+// tray. It shares the exact admission and drain sequence with board.shutdown;
+// only the frame decoding differs.
+func (s *Server) RequestBoardShutdown(params contracthub.BoardShutdownParams) (contracthub.BoardShutdownResult, error) {
+	normalized, ok := params.Normalized()
+	if !ok {
+		return contracthub.BoardShutdownResult{}, fmt.Errorf("unsupported shutdown mode %q", params.Mode)
+	}
+	return s.beginBoardShutdown(normalized, nil), nil
+}
+
+func (s *Server) beginBoardShutdown(normalized contracthub.BoardShutdownParams, caller *connState) contracthub.BoardShutdownResult {
 	s.shutdownMu.Lock()
 	hosts := s.liveSessionIDs()
 	if s.draining {
 		// 幂等：第二次点"退出"不再下发第二套收尾（那会让同一批宿主收到两遍 drain）。
 		s.shutdownMu.Unlock()
 		s.logf("board.shutdown 重复受理（已在收尾）：%d 个在册宿主", len(hosts))
-		return &contracthub.BoardShutdownResult{Accepted: true, Hosts: hosts, Mode: normalized.Mode}, nil
+		return contracthub.BoardShutdownResult{Accepted: true, Hosts: hosts, Mode: normalized.Mode}
 	}
 	s.draining = true
 	s.shutdownMu.Unlock()
@@ -67,13 +83,18 @@ func handleBoardShutdown(_ context.Context, s *Server, _ *connState, frame contr
 			s.logf("board.shutdown：drain session=%s 下发失败: %v", sessionID, err)
 		}
 	}
-	// 异步收口：回执**不等**它。
-	go s.awaitDrained(hosts, normalized.TimeoutMS)
-	return &contracthub.BoardShutdownResult{Accepted: true, Hosts: hosts, Mode: normalized.Mode}, nil
+	if normalized.Wait {
+		// 显式同步屏障：只等 sessiond 收完；frontend/hub 的退出由各自生命周期负责。
+		s.awaitDrained(hosts, normalized.TimeoutMS, caller)
+	} else {
+		// 默认异步收口：回执不等它。
+		go s.awaitDrained(hosts, normalized.TimeoutMS, nil)
+	}
+	return contracthub.BoardShutdownResult{Accepted: true, Hosts: hosts, Mode: normalized.Mode}
 }
 
 // awaitDrained 等到在册宿主清零；到点还没清零的，一律 `host.kill` 并留痕。
-func (s *Server) awaitDrained(hosts []string, timeoutMS int) {
+func (s *Server) awaitDrained(hosts []string, timeoutMS int, caller *connState) {
 	timeout := time.Duration(timeoutMS) * time.Millisecond
 	if timeout <= 0 {
 		timeout = time.Duration(contracthub.DefaultShutdownTimeoutMS) * time.Millisecond
@@ -102,11 +123,73 @@ func (s *Server) awaitDrained(hosts []string, timeoutMS int) {
 		case <-tick.C:
 			if len(s.liveSessionIDs()) == 0 {
 				s.logf("board.shutdown：全部宿主已收尾（%d 个）", len(hosts))
-				s.signalDrainedAll()
+				s.markHostsDrained()
+				s.closeAllManagedFrontends("board.shutdown", caller)
 				return
 			}
 		}
 	}
+}
+
+func (s *Server) attachDriverConn(conn *connState, hello helloParams) {
+	if s == nil || conn == nil {
+		return
+	}
+	s.shutdownMu.Lock()
+	if !conn.driverCounted && isFrontendKind(hello.Kind) {
+		conn.driverCounted = true
+		conn.frontendID = hello.DriverID
+		conn.frontendPID = hello.PID
+		conn.frontendKind = hello.Kind
+		s.driverConns++
+		s.frontends[conn] = frontendBinding{
+			FrontendID: hello.DriverID, PID: hello.PID, Kind: hello.Kind,
+		}
+	}
+	s.shutdownMu.Unlock()
+}
+
+func (s *Server) markDriverAsHostConn(conn *connState) {
+	if s == nil || conn == nil {
+		return
+	}
+	s.shutdownMu.Lock()
+	if conn.driverCounted {
+		conn.driverCounted = false
+		if s.driverConns > 0 {
+			s.driverConns--
+		}
+	}
+	delete(s.frontends, conn)
+	s.signalDrainedAllLocked()
+	s.shutdownMu.Unlock()
+}
+
+func (s *Server) detachDriverConn(conn *connState) {
+	if s == nil || conn == nil {
+		return
+	}
+	wasFrontend := conn.frontendKind != ""
+	s.shutdownMu.Lock()
+	if conn.driverCounted {
+		conn.driverCounted = false
+		if s.driverConns > 0 {
+			s.driverConns--
+		}
+	}
+	delete(s.frontends, conn)
+	s.signalDrainedAllLocked()
+	s.shutdownMu.Unlock()
+	if wasFrontend {
+		s.signalIdleHub()
+	}
+}
+
+func (s *Server) markHostsDrained() {
+	s.shutdownMu.Lock()
+	s.hostsDrained = true
+	s.signalDrainedAllLocked()
+	s.shutdownMu.Unlock()
 }
 
 // recordShutdownKill 记一条"被兜底杀掉"的事实（运维读面与判据的证据）。
@@ -135,21 +218,49 @@ func (s *Server) ShutdownKills() []shutdownKill {
 	return out
 }
 
-// signalDrainedAll 宣布"在册清零"（只宣布一次；`--exit-when-drained` 等它）。
-func (s *Server) signalDrainedAll() {
-	s.shutdownMu.Lock()
+// signalDrainedAllLocked announces the explicit board.shutdown quiescence:
+// sessiond hosts are gone and every frontend has closed its hub connection.
+// The caller holds shutdownMu.
+func (s *Server) signalDrainedAllLocked() {
+	if !s.hostsDrained {
+		return
+	}
+	s.closeDrainedAllLocked()
+}
+
+// closeDrainedAllLocked is the single channel-close implementation shared by
+// explicit board.shutdown and the idle-hub lifecycle path.
+func (s *Server) closeDrainedAllLocked() {
+	if s.driverConns > 0 {
+		return
+	}
 	channel := s.drainedAll
-	s.shutdownMu.Unlock()
 	if channel == nil {
 		return
 	}
 	s.drainedOnce.Do(func() { close(channel) })
 }
 
-// Drained 返回"在册清零"的信号通道（nil = 本板没装配这个信号）。
-//
-// `--exit-when-drained` 的入口等它：**必须由 board.shutdown 触发**，不允许
-// "没有宿主就退"——一块空板子常驻着是正常态（前端随时可能回来）。
+// signalIdleHub closes a hub that has no frontend and no live sessiond. This is
+// the escape hatch for closing the last frontend: without it, the hub remains
+// running with no control surface and can only be stopped by killing the
+// process. A hub with any live host stays up so that running sessions keep
+// their router and a later frontend can reattach.
+func (s *Server) signalIdleHub() {
+	if s == nil || len(s.liveSessionIDs()) > 0 {
+		return
+	}
+	s.shutdownMu.Lock()
+	defer s.shutdownMu.Unlock()
+	if s.driverConns != 0 || len(s.frontends) != 0 {
+		return
+	}
+	s.closeDrainedAllLocked()
+}
+
+// Drained returns the quiescence signal used by --exit-when-drained. It closes
+// after an explicit board.shutdown or after the last frontend leaves an idle
+// hub with no registered sessiond.
 func (s *Server) Drained() <-chan struct{} { return s.drainedAll }
 
 // Draining 报告本板是否处于收尾中（K5：收尾期间新命令要显式回"正在退出"）。

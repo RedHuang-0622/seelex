@@ -57,7 +57,7 @@ frame, err := sub.Next(ctx) // 阻塞等待（事件驱动），断线时 sub.Cl
 |---|---|---|
 | 按会话保序 | 每会话单调 `seq`（从 1 起）；**分配 seq 与入队在同一临界区**，并发 `Publish` 也是同一顺序 | `TestFanoutTwoObserversSameSessionContiguousSeq`、`TestFanoutConcurrentPublishKeepsPerSessionOrder` |
 | 背压丢最新 | 队列满丢**当前**事件（绝不丢最旧：会在观察者那里造中间空洞），推 `gap`；连续第二轮超限 → `terminal=true` 并自动注销，要求重注册 | `TestFanoutSlowObserverGetsQueueFullGap`、`TestFanoutSecondOverflowClosesStream` |
-| 重连 replay→synced | `from_cursor` 之后从重播环补播，再 `synced`；环已滚过的段先发 `gap(replay_truncated)`，不假装补全 | `TestFanoutReconnectFromCursorReplaysThenSynced`、`TestFanoutReplayTruncatedEmitsGap` |
+| 重连 replay→synced | 补播起点是**每会话游标** `Cursors[sessionID]`（B1）：两个会话各自确认到哪就各补各的缺口；该会话无游标时退回全局 `from_cursor`（旧驱动兼容）。补播后 `synced`；环已滚过的段先发 `gap(replay_truncated)`，不假装补全 | `TestFanoutReconnectPerSessionCursorsReplayEachSession`、`TestFanoutReconnectFromCursorReplaysThenSynced`、`TestFanoutReplayTruncatedEmitsGap` |
 
 断开即注销：`Subscription.Close()` 摘运行态 + 注销登记（幂等），观察者表长度归零；
 判据 `TestFanoutUnregisterClearsTableAndGoroutines`（含 goroutine 数前后对比）。
@@ -78,6 +78,27 @@ frame, err := sub.Next(ctx) // 阻塞等待（事件驱动），断线时 sub.Cl
 （`{session_id, seq, kind, at, payload}`）；`replay` 是 `ReplayParams`（一次一个会话，
 带 `from_seq/to_seq/count/truncated/events`）；`synced` 是 `SyncedParams`（`cursors` 给出
 每会话已投递到哪）。
+
+`EventParams.source_seq` 是可选持久水位：它指向 sessiond message store 中的源事件，
+与 lane 分配的 `seq` 绝不混用。`Fanout` 的全局锁只保护观察者/会话登记边界；
+每会话的 seq、重播环与分发由该 lane 独占，因此不同会话的发布不会共享同一把
+分发锁。
+
+hub 不拥有会话事件库。`EventLogReader` 只提供 legacy `Tail` 读面，供迁移、旧
+busy 重建与孤儿审批兼容；`host.append` 在 v20 只返回迁移错误。会话正文、
+审批/作业 host facts 与 workspace 审计都由 sessiond 写入既有 message/draft
+或 execution-fact store。
+
+`host.subsession.reclaim` 的跨会话删除由 hub 的 `SubsessionReclaimer` 端口执行，
+并先以持久团队计划/绑定账本校验归属；sessiond 只提交目标会话 ID。
+
+hub 同时维护在线 frontend 的 hello 身份、PID 与连接：`frontend.close` 只吊销并终止
+调用方；全局 `board.shutdown(wait=true)` 先收完全部 sessiond，再关闭全部 frontend，
+最后由 hub 自身退出。
+
+`SettingsOwner` 是 hub 侧单调版本源：scoped patch 以 JSON merge 累积并原子持久化到
+hub state dir。`host.register` 下发完整 snapshot；delta 投递出现版本断档时，
+hub 改用 `settings.snapshot` 补全目标宿主。
 
 **已接线**（`wi-p1-push-rpc`）：`application/hub/server` 把 `Fanout` 接到了管道面上——
 `observer.register` 登记后该连接起**逐连接推送循环**（`Subscription.Next` → 帧写线上），

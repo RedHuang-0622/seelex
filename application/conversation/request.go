@@ -14,6 +14,10 @@ type Request struct {
 	ModelInput   string
 	Skills       []prompt.PromptLayer
 	Budget       prompt.ReActBudget
+	// ClientMsgIDs are the stable frontend submission identities for this
+	// input. Queued batches union them so one promoted user row can retire all
+	// optimistic rows it replaced.
+	ClientMsgIDs []string
 	// Images 是这次输入随行附上的图片（输入框拖拽 / 粘贴）。它跟着 Request
 	// 一起走完整条队列：入队时随 Payload 存下，晋升时按批次合并，起始时写进
 	// 这条 user 事件行——图片因此永远属于"用户发的那一句话"，而不是"当时
@@ -62,6 +66,30 @@ func (application *RequestApplication) NewRequestWithImages(
 		Skills:       SelectedSkillLayers(layers),
 		Images:       normalizeRequestImages(images),
 	}
+}
+
+// WithClientMsgIDs attaches stable submission identities to one accepted
+// request. Empty/duplicate IDs are ignored.
+func (request Request) WithClientMsgIDs(ids ...string) Request {
+	request.ClientMsgIDs = normalizeClientMsgIDs(append(request.ClientMsgIDs, ids...))
+	return request
+}
+
+func normalizeClientMsgIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
 }
 
 // normalizeRequestImages 收下一条输入随行的图片：去空 ref、按 ref 去重并保序。
@@ -135,8 +163,10 @@ func (application *RequestApplication) Combine(requests []Request) Request {
 	// 全属于这一句（正文也是这么拼起来的），因此按送入顺序铺开、按 ref 去重。
 	for _, request := range requests {
 		combined.Images = append(combined.Images, request.Images...)
+		combined.ClientMsgIDs = append(combined.ClientMsgIDs, request.ClientMsgIDs...)
 	}
 	combined.Images = normalizeRequestImages(combined.Images)
+	combined.ClientMsgIDs = normalizeClientMsgIDs(combined.ClientMsgIDs)
 	return combined
 }
 

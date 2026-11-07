@@ -93,6 +93,7 @@ type Event struct {
 	SessionID   string
 	ProjectRoot string
 	Seq         uint64
+	SourceSeq   uint64
 	Kind        string
 	At          time.Time
 	Payload     json.RawMessage
@@ -114,8 +115,11 @@ func (e Event) Validate() error {
 
 // EventParams 是 `event` / `session_state` / `board_event` 帧的 params 形状。
 type EventParams struct {
-	SessionID string          `json:"session_id"`
-	Seq       uint64          `json:"seq"`
+	SessionID string `json:"session_id"`
+	Seq       uint64 `json:"seq"`
+	// SourceSeq points at the durable transcript row represented by this live
+	// notification. Zero means the notification has no durable counterpart.
+	SourceSeq uint64          `json:"source_seq,omitempty"`
 	Kind      string          `json:"kind"`
 	At        string          `json:"at,omitempty"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
@@ -124,7 +128,7 @@ type EventParams struct {
 // Params 把事件转成线上形状（payload 复制一份：同一个事件要发给 N 个观察者，
 // 不能让他们共享一块可变字节）。
 func (e Event) Params() EventParams {
-	params := EventParams{SessionID: e.SessionID, Seq: e.Seq, Kind: e.Kind}
+	params := EventParams{SessionID: e.SessionID, Seq: e.Seq, SourceSeq: e.SourceSeq, Kind: e.Kind}
 	if !e.At.IsZero() {
 		params.At = e.At.UTC().Format(time.RFC3339Nano)
 	}
@@ -197,22 +201,24 @@ type FanoutOptions struct {
 	Now func() time.Time
 }
 
-// Fanout 是观察者注册表 + 扇出器。
+// Fanout 是观察者注册表 + 每会话 event lane。
 //
-// 一把锁覆盖"分配 seq → 落重播环 → 入各观察者队列"三件事：这是保序的全部秘密，
-// 也是"两个观察者收到的 seq 逐条一致"的充分条件。
+// f.mu 只保护注册表边界：Register 持写锁建立 backlog 并登记观察者，Publish
+// 持读锁取出 lane 后只锁该会话。不同会话因此不共享 seq/重播环锁；同一会话
+// 的分配 seq、落环、入队仍在一个 lane 临界区内完成。
 type Fanout struct {
 	registry  ObserverRegistry
 	replayCap int
 	now       func() time.Time
 
-	mu        sync.Mutex
+	mu        sync.RWMutex
 	sessions  map[string]*sessionStream
 	observers map[string]*observerStream
 }
 
 // sessionStream 是一个会话的推送状态。
 type sessionStream struct {
+	mu          sync.Mutex
 	next        uint64 // 下一条事件的 seq
 	projectRoot string
 	ring        []Event // 重播环（只保留最近 replayCap 条）
@@ -220,6 +226,7 @@ type sessionStream struct {
 
 // observerStream 是一个观察者的运行态：重播/同步 backlog + 有界实时队列 + gap 屏障。
 type observerStream struct {
+	mu          sync.Mutex
 	observation contracthub.Observation
 	queueCap    int
 
@@ -261,12 +268,15 @@ func (f *Fanout) Registry() ObserverRegistry { return f.registry }
 
 // LastSeq 返回某会话最近分配的 seq（0 表示还没有事件）。
 func (f *Fanout) LastSeq(sessionID string) uint64 {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if stream, ok := f.sessions[sessionID]; ok {
-		return stream.next
+	f.mu.RLock()
+	stream, ok := f.sessions[sessionID]
+	f.mu.RUnlock()
+	if !ok {
+		return 0
 	}
-	return 0
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	return stream.next
 }
 
 // SeedSeq 把某会话的推送 seq 起点抬到盘上事实（冷启动索引重建时调用）。
@@ -283,7 +293,6 @@ func (f *Fanout) SeedSeq(sessionID string, lastSeq uint64) {
 		return
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if f.sessions == nil {
 		f.sessions = make(map[string]*sessionStream)
 	}
@@ -292,6 +301,9 @@ func (f *Fanout) SeedSeq(sessionID string, lastSeq uint64) {
 		stream = &sessionStream{}
 		f.sessions[sessionID] = stream
 	}
+	f.mu.Unlock()
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
 	if lastSeq > stream.next {
 		stream.next = lastSeq
 	}
@@ -318,22 +330,23 @@ func (s *Subscription) Next(ctx context.Context) (PushFrame, error) {
 	}
 	f := s.fanout
 	for {
-		f.mu.Lock()
+		f.mu.RLock()
 		stream, ok := f.observers[s.id]
+		f.mu.RUnlock()
 		if !ok {
-			f.mu.Unlock()
 			return PushFrame{}, ErrObserverClosed
 		}
+		stream.mu.Lock()
 		if len(stream.backlog) > 0 {
 			frame := stream.backlog[0]
 			stream.backlog = stream.backlog[1:]
-			f.mu.Unlock()
+			stream.mu.Unlock()
 			return frame, nil
 		}
 		if len(stream.queue) > 0 {
 			frame := stream.queue[0]
 			stream.queue = stream.queue[1:]
-			f.mu.Unlock()
+			stream.mu.Unlock()
 			return frame, nil
 		}
 		if stream.gap != nil {
@@ -342,23 +355,22 @@ func (s *Subscription) Next(ctx context.Context) (PushFrame, error) {
 			// cursor 在**发出时**填：它是观察者最近一次 ack 的位置，
 			// 在 gap 产生到被读走之间还可能前进（观察者正在读）。
 			gap.Cursor = stream.observation.Cursors[gap.SessionID]
-			var err error
-			if gap.Terminal {
+			terminal := gap.Terminal
+			stream.mu.Unlock()
+			if terminal {
 				// terminal gap 是最后一帧：流随之关闭，观察者表立即清零。
-				err = f.detachLocked(context.Background(), s.id)
-			}
-			f.mu.Unlock()
-			if err != nil {
-				return PushFrame{}, err
+				if err := f.Unregister(context.Background(), s.id); err != nil {
+					return PushFrame{}, err
+				}
 			}
 			return PushFrame{Method: contracthub.MethodGap, Params: gap}, nil
 		}
 		if stream.closed {
-			f.mu.Unlock()
+			stream.mu.Unlock()
 			return PushFrame{}, ErrObserverClosed
 		}
 		wake, done := stream.wake, stream.done
-		f.mu.Unlock()
+		stream.mu.Unlock()
 		select {
 		case <-wake:
 		case <-done:
@@ -371,10 +383,7 @@ func (s *Subscription) Next(ctx context.Context) (PushFrame, error) {
 // Close 注销这条订阅（幂等）。连接断开时必须调用：残留观察者会让板一直往
 // 一个没人读的队列里丢事件。
 func (s *Subscription) Close() error {
-	f := s.fanout
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.detachLocked(context.Background(), s.id)
+	return s.fanout.Unregister(context.Background(), s.id)
 }
 
 // Register 登记观察者并按 from_cursor 生成 replay/synced backlog。
@@ -382,8 +391,6 @@ func (f *Fanout) Register(ctx context.Context, observation contracthub.Observati
 	if err := observation.Validate(); err != nil {
 		return nil, err
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	observation = observation.Clone()
 	if observation.QueueCap <= 0 {
 		observation.QueueCap = DefaultQueueCap
@@ -393,11 +400,13 @@ func (f *Fanout) Register(ctx context.Context, observation contracthub.Observati
 		if observation.Cursors == nil {
 			observation.Cursors = make(map[string]uint64)
 		}
+		f.mu.RLock()
 		for sessionID := range f.sessions {
 			if observation.Cursors[sessionID] < observation.FromCursor {
 				observation.Cursors[sessionID] = observation.FromCursor
 			}
 		}
+		f.mu.RUnlock()
 	}
 	if err := f.registry.Register(ctx, observation); err != nil {
 		return nil, err
@@ -408,8 +417,10 @@ func (f *Fanout) Register(ctx context.Context, observation contracthub.Observati
 		wake:        make(chan struct{}, 1),
 		done:        make(chan struct{}),
 	}
+	f.mu.Lock()
 	f.observers[observation.ObserverID] = stream
 	f.buildBacklogLocked(stream)
+	f.mu.Unlock()
 	return &Subscription{fanout: f, id: observation.ObserverID}, nil
 }
 
@@ -426,33 +437,41 @@ func (f *Fanout) buildBacklogLocked(stream *observerStream) {
 
 	for _, sessionID := range sessionIDs {
 		log := f.sessions[sessionID]
+		log.mu.Lock()
 		if !observation.Filter.Matches(sessionID, log.projectRoot) {
+			log.mu.Unlock()
 			continue
 		}
-		delivered := observation.FromCursor
-		if observation.FromCursor > 0 && len(log.ring) > 0 {
+		// 补播起点是**每会话**游标：两个会话各自确认到哪就各补各的缺口。
+		// 该会话没有登记过游标时才退回全局 from_cursor（旧驱动只报全局值）。
+		cursor := observation.Cursors[sessionID]
+		if cursor == 0 {
+			cursor = observation.FromCursor
+		}
+		delivered := cursor
+		if cursor > 0 && len(log.ring) > 0 {
 			oldest := log.ring[0].Seq
-			if oldest > observation.FromCursor+1 {
+			if oldest > cursor+1 {
 				// 重播环已经滚过去了：先明说丢了哪一段，再补能补的。
 				stream.backlog = append(stream.backlog, PushFrame{
 					Method: contracthub.MethodGap,
 					Params: GapParams{
 						SessionID: sessionID,
-						FromSeq:   observation.FromCursor + 1,
+						FromSeq:   cursor + 1,
 						ToSeq:     oldest - 1,
-						Dropped:   oldest - 1 - observation.FromCursor,
-						Cursor:    observation.FromCursor,
+						Dropped:   oldest - 1 - cursor,
+						Cursor:    cursor,
 						Reason:    GapReasonReplayTruncated,
 						Resync:    ResyncReplay,
 					},
 				})
 			}
 		}
-		if observation.FromCursor > 0 {
+		if cursor > 0 {
 			replayed := make([]EventParams, 0, len(log.ring))
 			var fromSeq, toSeq uint64
 			for _, event := range log.ring {
-				if event.Seq <= observation.FromCursor || !observation.Subscribes(event.Kind) {
+				if event.Seq <= cursor || !observation.Subscribes(event.Kind) {
 					continue
 				}
 				if fromSeq == 0 {
@@ -469,7 +488,7 @@ func (f *Fanout) buildBacklogLocked(stream *observerStream) {
 						FromSeq:   fromSeq,
 						ToSeq:     toSeq,
 						Count:     len(replayed),
-						Truncated: len(log.ring) > 0 && log.ring[0].Seq > observation.FromCursor+1,
+						Truncated: len(log.ring) > 0 && log.ring[0].Seq > cursor+1,
 						Events:    replayed,
 					},
 				})
@@ -477,6 +496,7 @@ func (f *Fanout) buildBacklogLocked(stream *observerStream) {
 			}
 		}
 		cursors[sessionID] = delivered
+		log.mu.Unlock()
 	}
 
 	synced := SyncedParams{Cursors: cursors, Sessions: sessionIDs}
@@ -491,13 +511,20 @@ func (f *Fanout) Publish(ctx context.Context, event Event) (Event, error) {
 	if err := event.Validate(); err != nil {
 		return Event{}, err
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	log, ok := f.sessions[event.SessionID]
-	if !ok {
-		log = &sessionStream{}
-		f.sessions[event.SessionID] = log
+	f.mu.RLock()
+	log := f.sessions[event.SessionID]
+	if log == nil {
+		f.mu.RUnlock()
+		f.mu.Lock()
+		log = f.sessions[event.SessionID]
+		if log == nil {
+			log = &sessionStream{}
+			f.sessions[event.SessionID] = log
+		}
+		f.mu.Unlock()
+		f.mu.RLock()
 	}
+	log.mu.Lock()
 	if event.ProjectRoot != "" {
 		log.projectRoot = event.ProjectRoot
 	}
@@ -509,19 +536,26 @@ func (f *Fanout) Publish(ctx context.Context, event Event) (Event, error) {
 	log.push(f.replayCap, event)
 
 	for _, stream := range f.observers {
+		stream.mu.Lock()
 		if stream.closed || stream.closing {
+			stream.mu.Unlock()
 			continue
 		}
 		observation := stream.observation
 		if !observation.Filter.Matches(event.SessionID, log.projectRoot) {
+			stream.mu.Unlock()
 			continue
 		}
 		if !observation.Subscribes(event.Kind) {
+			stream.mu.Unlock()
 			continue
 		}
 		frame := PushFrame{Method: event.Kind, Params: event.Params()}
 		stream.enqueueLocked(event.SessionID, event.Seq, frame)
+		stream.mu.Unlock()
 	}
+	log.mu.Unlock()
+	f.mu.RUnlock()
 	return event, nil
 }
 
@@ -595,39 +629,37 @@ func (o *observerStream) signalLocked() {
 
 // Ack 推进观察者游标（只前进：登记表实现负责钳制），并同步到运行态。
 func (f *Fanout) Ack(ctx context.Context, observerID string, cursors map[string]uint64) (contracthub.Observation, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	updated, err := f.registry.Ack(ctx, observerID, cursors)
 	if err != nil {
 		return contracthub.Observation{}, err
 	}
+	f.mu.RLock()
 	if stream, ok := f.observers[observerID]; ok {
+		stream.mu.Lock()
 		stream.observation.Cursors = updated.Clone().Cursors
+		stream.mu.Unlock()
 	}
+	f.mu.RUnlock()
 	return updated, nil
 }
 
 // Unregister 注销观察者（幂等）。等价于对应 Subscription.Close()。
 func (f *Fanout) Unregister(ctx context.Context, observerID string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.detachLocked(ctx, observerID)
-}
-
-// detachLocked 摘掉运行态并注销登记（调用方持有 f.mu）。
-//
-// 顺序刻意如此：先摘运行态（不再有人往队列里写），再注销登记表，
-// 最后广播 done 唤醒可能阻塞在 Next 的读者。
-func (f *Fanout) detachLocked(ctx context.Context, observerID string) error {
-	if stream, ok := f.observers[observerID]; ok {
-		delete(f.observers, observerID)
+	stream := f.observers[observerID]
+	delete(f.observers, observerID)
+	f.mu.Unlock()
+	if stream != nil {
+		stream.mu.Lock()
 		if !stream.closed {
 			stream.closed = true
+			stream.closing = true
 			close(stream.done)
 		}
 		stream.backlog = nil
 		stream.queue = nil
 		stream.gap = nil
+		stream.mu.Unlock()
 	}
 	err := f.registry.Unregister(ctx, observerID)
 	if errors.Is(err, ErrObserverNotFound) {
@@ -638,15 +670,11 @@ func (f *Fanout) detachLocked(ctx context.Context, observerID string) error {
 
 // Get 读一条登记（副本）。
 func (f *Fanout) Get(ctx context.Context, observerID string) (contracthub.Observation, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	return f.registry.Get(ctx, observerID)
 }
 
 // List 按 ObserverID 升序列出全部登记。
 func (f *Fanout) List(ctx context.Context) ([]contracthub.Observation, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	return f.registry.List(ctx)
 }
 

@@ -98,3 +98,60 @@ func TestSessionColdPublishStopsOnContextError(t *testing.T) {
 		t.Fatalf("Publish error = %v, want attach error", err)
 	}
 }
+
+func TestSessionColdPublishPrefersDurableTaskAggregate(t *testing.T) {
+	record := model.SessionRecord{Tasks: []dto.TaskRecord{{ID: "legacy", Task: "record fallback"}}}
+	durable := []dto.TaskRecord{{ID: "todo:1", Kind: "todo", Task: "durable"}}
+	var got []dto.TaskRecord
+	component := cold.NewPublish(cold.PublishDeps{
+		SetGlobalPrompt: func(string) {},
+		LoadTasks: func(sessionID string) ([]dto.TaskRecord, bool, error) {
+			if sessionID != "session-a" {
+				t.Fatalf("LoadTasks session = %q", sessionID)
+			}
+			return durable, true, nil
+		},
+		AttachContext:     func(session_runtime.Location, string) error { return nil },
+		SwitchTasks:       func(_ string, tasks []dto.TaskRecord) { got = append([]dto.TaskRecord(nil), tasks...) },
+		ClearSubagentTree: func() {},
+		RestoreAnchors:    func(string) {},
+		RefreshRuntime:    func(string) {},
+		PublishSnapshot:   func(uint64, string) {},
+		PublishRuntime:    func() {},
+		RefreshCatalog:    func() {},
+		TouchResident:     func(string) {},
+		TouchContent:      func(string) {},
+	})
+	if err := component.Publish("session-a", session_runtime.Location{}, record, true, 1, "prompt"); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != "todo:1" || got[0].Task != "durable" {
+		t.Fatalf("switched tasks = %+v, want durable aggregate", got)
+	}
+}
+
+func TestSessionColdPublishStopsBeforeContextOnTaskLoadError(t *testing.T) {
+	loadErr := errors.New("task state corrupt")
+	component := cold.NewPublish(cold.PublishDeps{
+		SetGlobalPrompt: func(string) {},
+		LoadTasks: func(string) ([]dto.TaskRecord, bool, error) {
+			return nil, false, loadErr
+		},
+		AttachContext: func(session_runtime.Location, string) error {
+			t.Fatal("task-state load failure must stop before context attachment")
+			return nil
+		},
+		SwitchTasks:       func(string, []dto.TaskRecord) {},
+		ClearSubagentTree: func() {},
+		RestoreAnchors:    func(string) {},
+		RefreshRuntime:    func(string) {},
+		PublishSnapshot:   func(uint64, string) {},
+		PublishRuntime:    func() {},
+		RefreshCatalog:    func() {},
+		TouchResident:     func(string) {},
+		TouchContent:      func(string) {},
+	})
+	if err := component.Publish("session-a", session_runtime.Location{}, model.SessionRecord{}, true, 1, "prompt"); !errors.Is(err, loadErr) {
+		t.Fatalf("Publish error = %v, want task load error", err)
+	}
+}

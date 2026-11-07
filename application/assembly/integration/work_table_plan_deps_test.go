@@ -70,7 +70,7 @@ func TestServicePlanSyncExposesDAGDependencies(t *testing.T) {
 	ComponentsFor(service).Execution.WorkTable.RefreshFromSources()
 
 	byID := map[string]model.WorkItem{}
-	for _, row := range viewSnapshot(t, ComponentsFor(service).Session.Snapshot).Runtime.WorkTable {
+	for _, row := range serviceWorkTableRows(service) {
 		byID[row.ID] = row
 	}
 	if len(byID) != 3 {

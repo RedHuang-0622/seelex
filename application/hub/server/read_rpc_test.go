@@ -23,6 +23,8 @@ type fakeReads struct {
 	total   int
 	seqOf   map[uint64]int
 	lastLim int
+	// view 是宿主视图（protocol.Snapshot 的 JSON）测试桩：nil = 老宿主没带视图。
+	view []byte
 }
 
 func newFakeReads(count int) *fakeReads {
@@ -51,6 +53,7 @@ func (f *fakeReads) Snapshot(_ context.Context, sessionID string, limit int) (ap
 		SessionID: sessionID, Limit: limit, WindowSize: limit,
 		Rows:    append([]contracthub.ConversationRow(nil), f.rows[from:]...),
 		HasMore: from > 0, SeamFound: false,
+		View: f.view,
 	}, nil
 }
 
@@ -78,6 +81,26 @@ func (f *fakeReads) History(_ context.Context, sessionID string, beforeSeq uint6
 		Rows:    append([]contracthub.ConversationRow(nil), f.rows[from:to+1]...),
 		HasMore: from > 0, SeamFound: seamFound,
 	}, nil
+}
+
+func (f *fakeReads) Events(_ context.Context, sessionID string, afterSeq uint64, limit int, kinds []string) (contracthub.SessionEventsResult, error) {
+	result := contracthub.SessionEventsResult{SessionID: sessionID, NextAfterSeq: afterSeq}
+	for index := range f.rows {
+		seq := uint64(index + 1)
+		if seq <= afterSeq {
+			continue
+		}
+		if len(result.Events) >= limit {
+			result.HasMore = true
+			break
+		}
+		result.Events = append(result.Events, contracthub.SessionEventRow{
+			SourceSeq: seq, Kind: "user_input",
+			Payload: []byte(fmt.Sprintf(`{"seq":%d}`, seq)),
+		})
+		result.NextAfterSeq = seq
+	}
+	return result, nil
 }
 
 // 判据 3：snapshot 的条数与板子的窗口口径一致（两边都是 200）。
@@ -176,6 +199,24 @@ func TestSessionHistoryPagesOverlapWithoutGaps(t *testing.T) {
 		pages[1].Rows[0].RowSeq, pages[1].Rows[len(pages[1].Rows)-1].RowSeq,
 		pages[2].Rows[0].RowSeq, pages[2].Rows[len(pages[2].Rows)-1].RowSeq,
 		pages[1].Rows[len(pages[1].Rows)-1].RowSeq, pages[2].Rows[len(pages[2].Rows)-1].RowSeq)
+}
+
+func TestSessionEventsReadsAfterSourceSeq(t *testing.T) {
+	h := newHarness(t)
+	reads := newFakeReads(6)
+	h.server.opts.Reads = reads
+	c := h.dialAndHello()
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID: "sess-events", State: contracthub.SessionStateDormant,
+	})
+	result := decodeResult[contracthub.SessionEventsResult](t,
+		c.mustRequest(contracthub.MethodSessionEvents, contracthub.SessionEventsParams{
+			SessionID: "sess-events", AfterSeq: 3, Limit: 2,
+		}))
+	if len(result.Events) != 2 || result.Events[0].SourceSeq != 4 ||
+		result.Events[1].SourceSeq != 5 || result.NextAfterSeq != 5 || !result.HasMore {
+		t.Fatalf("session.events result = %+v", result)
+	}
 }
 
 // 判据（W4 起）：没注入只读端口 = 走宿主隧道；这个会话没有已注册宿主时

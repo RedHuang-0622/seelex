@@ -236,8 +236,10 @@ func (service *Service) assembleConversationSessionApplication(sessionRecords ap
 		SnapshotOf: service.components.sessionQuery.SnapshotOf,
 		Records:    sessionRecords,
 		Agents:     agents,
-		SubmitToSession: func(ctx context.Context, sessionID, text string) error {
-			return service.components.submitApplication.SubmitToSession(ctx, sessionID, text)
+		SubmitToSession: func(ctx context.Context, sessionID, text, clientMsgID string) (dto.ChatReceipt, error) {
+			return service.components.submitApplication.SubmitToSessionWithReceipt(
+				ctx, sessionID, text, clientMsgID,
+			)
 		},
 		SnapshotUnavailable: ErrSessionSnapshotUnavailable,
 	})
@@ -337,6 +339,16 @@ func (service *Service) assembleSubmitApplication() {
 		// 这里立刻解引用，闭包把它推迟到提交那一刻。
 		Submit: func(ctx context.Context, sessionID, text string, images []dto.ComposerImage) error {
 			return service.components.conversationTurn.submission.SubmitForWithImages(ctx, sessionID, text, images)
+		},
+		SubmitReceipt: func(
+			ctx context.Context,
+			sessionID, text string,
+			images []dto.ComposerImage,
+			clientMsgID string,
+		) (dto.ChatReceipt, error) {
+			return service.components.conversationTurn.submission.SubmitForWithImagesReceipt(
+				ctx, sessionID, text, images, clientMsgID,
+			)
 		},
 	})
 }
@@ -582,6 +594,12 @@ func (service *Service) assembleFrontendSnapshotApplication() {
 		},
 		EnrichRows: func(rows []model.SessionInfo) []model.SessionInfo {
 			return service.components.view.EnrichDirectoryRowsLocked(rows)
+		},
+		Boards: func(sessionID string) []model.BoardSnapshot {
+			if service.components.workTableRuntime == nil {
+				return nil
+			}
+			return service.components.workTableRuntime.BoardsSnapshot(sessionID)
 		},
 	})
 	service.components.frontendSnapshot.BindToolResultBudget(view_state.NewToolResultBudget(view_state.ToolResultBudgetDeps{

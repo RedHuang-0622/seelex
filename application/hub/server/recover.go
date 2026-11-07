@@ -1,28 +1,15 @@
 package server
 
 import (
-	"context"
 	"fmt"
 	"time"
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-// 本文件是**崩溃接管**（wi-p2-recover）：新宿主拿到 epoch+1 的那一刻，把上一任
-// 留在时间线上的"没有结局的回合"补成 `turn.interrupted`。
-//
-// 分工（为什么由板做，而不是新宿主自己做）：
-//   - 判据"崩溃检测"只有一条 —— 租约到期（D28 的 30s），不看 PID、不看连接（D10）；
-//     这件事的唯一权威是 store，而板是问 store 的那一方。
-//   - 补写必须**恰好一次**，且必须早于新宿主的第一个回合。授予 epoch 与补写放在
-//     同一条 register 路径上（补写完成才回执），新宿主才知道"我能写了"，于是它
-//     不可能抢在补写前面写自己的 turn.started。
-//   - 旧宿主已经死了，它没法再上报任何事实；板手里有同一份事件库，是唯一能
-//     把"这一轮没人给它写结局"落成事实的地方。**不假装成功、也不静默丢弃**：
-//     写 `interrupted`，并带上原因与"由第几任接管"。
-//
-// 归属判据（不误伤新宿主刚起的回合）：turn.started 的载荷里带**起跑时的 epoch**，
-// 只补 `epoch < 本次授予的 epoch` 的回合（`epoch == 0` 的老数据按可能未完成处理）。
+// 本文件只保留 hub 侧的接管观察记录。会话恢复的唯一写者是拿到写权后的
+// sessiond：它读取本机 in-flight 标记，先本地落盘 interrupted，再走 live lane。
+// hub 不再读取旧 journal 判定 open turn，也不替宿主补写会话事实。
 
 // takeoverRecord 是一次接管的事实（测试与运维读面：判据 1/2 的证据）。
 type takeoverRecord struct {
@@ -40,13 +27,8 @@ type takeoverRecord struct {
 	Note string `json:"note,omitempty"`
 }
 
-// recoverAfterTakeover 补写未完成回合，并留一条可核对的日志。
-//
-// 失败**不影响** register 的回执：写权已经在 store 里授予了，这时候回错误只会让
-// 新宿主以为自己没拿到写权（于是不敢写），而旧回合依然没有结局。所以失败只记
-// 日志并把原因写进 takeoverRecord.Note —— 让运维看得见，而不是让它悄悄消失。
-func (s *Server) recoverAfterTakeover(
-	ctx context.Context,
+// noteTakeover 记录一次写者更换，并解释恢复职责已经下移到 sessiond。
+func (s *Server) noteTakeover(
 	lease contracthub.Lease,
 	previous contracthub.Lease,
 	revoked int,
@@ -61,54 +43,10 @@ func (s *Server) recoverAfterTakeover(
 		PreviousExpires: previous.ExpiresAt.UTC(),
 		RevokedTargets:  revoked,
 		At:              now,
+		Note:            "会话恢复由新 sessiond 读取本机 in-flight 标记完成；hub 不读旧 journal、不补写会话事实",
 	}
-	switch {
-	case s.opts.Journal == nil:
-		record.Note = "事件库未装配：无法判定上一任有没有没跑完的回合（host.append 同样会被拒）"
-	case s.opts.Push == nil:
-		record.Note = "推送扇出器未装配：补写的 interrupted 只能落盘、无法送达观察者"
-	}
-	if record.Note != "" {
-		s.logf(label+" session=%s：epoch %d → %d；%s",
-			record.SessionID, record.PreviousEpoch, record.NewEpoch, record.Note)
-		s.recordTakeover(record)
-		return record
-	}
-
-	events, err := s.opts.Journal.Tail(ctx, lease.SessionID)
-	if err != nil {
-		record.Note = "读时间线失败，未补写 interrupted: " + err.Error()
-		s.logf(label+" session=%s：%s", record.SessionID, record.Note)
-		s.recordTakeover(record)
-		return record
-	}
-	plan, planErr := s.residency.PlanTakeoverRecovery(events, previous, lease, now)
-	if planErr != nil {
-		record.Note = "补写 payload 编码失败: " + planErr.Error()
-		s.logf(label+" session=%s：%s", record.SessionID, record.Note)
-		s.recordTakeover(record)
-		return record
-	}
-	if len(plan.Events) == 0 {
-		record.Note = "时间线上没有未完成回合（上一任跑完或被中断过），无需补写"
-		s.logf(label+" session=%s：epoch %d → %d；%s；%s",
-			record.SessionID, record.PreviousEpoch, record.NewEpoch, record.Note, s.revokeNote(revoked))
-		s.recordTakeover(record)
-		return record
-	}
-
-	record.Interrupted = append(record.Interrupted, plan.Interrupted...)
-	// 复用 host.append 的同一条路径：先落盘、再扇出（顺序不在这里另写一份）。
-	if _, refused := s.appendHostEvents(ctx, lease.UPID, plan.Events); refused != nil {
-		record.Note = "补写 interrupted 失败（回合仍无结局，需人工核对）: " + refused.Message
-		record.Interrupted = nil
-		s.logf(label+" session=%s：%s", record.SessionID, record.Note)
-		s.recordTakeover(record)
-		return record
-	}
-	s.logf(label+" session=%s：epoch %d → %d；补写 interrupted %v（%s）；%s",
-		record.SessionID, record.PreviousEpoch, record.NewEpoch, record.Interrupted,
-		contracthub.TurnInterruptedReasonHostCrashed, s.revokeNote(revoked))
+	s.logf(label+" session=%s：epoch %d → %d；%s；%s",
+		record.SessionID, record.PreviousEpoch, record.NewEpoch, record.Note, s.revokeNote(revoked))
 	s.recordTakeover(record)
 	return record
 }

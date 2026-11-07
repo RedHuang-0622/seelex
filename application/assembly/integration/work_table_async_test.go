@@ -356,5 +356,8 @@ func TestAsyncBackfillStaysBounded(t *testing.T) {
 func serviceWorkTableRows(service *Service) []model.WorkItem {
 	service.ViewMu.RLock()
 	defer service.ViewMu.RUnlock()
+	if len(service.Core.Snapshot.Runtime.Boards) > 0 {
+		return model.ComposeWorkItems(service.Core.Snapshot.Runtime.Boards)
+	}
 	return model.CloneWorkItems(service.Core.Snapshot.Runtime.WorkTable)
 }

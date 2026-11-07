@@ -47,9 +47,10 @@ type EngineHandle any
 // QueuedInput 是输入队列元素（Q_i）：seq 有序，Payload 不透明（执行内核
 // 的 chatRequest），保持会话域解耦。
 type QueuedInput struct {
-	Seq     uint64
-	Text    string
-	Payload any
+	Seq          uint64
+	Text         string
+	ClientMsgIDs []string
+	Payload      any
 }
 
 // InputQueue 是会话输入队列（Q_i）：seq 递增、线程隔离、只属本会话。
@@ -66,12 +67,22 @@ func NewInputQueue() *InputQueue {
 
 // Enqueue 追加一条输入并分配递增 seq。
 func (queue *InputQueue) Enqueue(text string, payload any) QueuedInput {
+	return queue.EnqueueWithClientMsgIDs(text, nil, payload)
+}
+
+// EnqueueWithClientMsgIDs appends one queued input while preserving the stable
+// client submission identities that created it.
+func (queue *InputQueue) EnqueueWithClientMsgIDs(text string, clientMsgIDs []string, payload any) QueuedInput {
 	if queue == nil {
 		return QueuedInput{} // nil 句柄：不 panic、丢弃输入（B1）
 	}
 	queue.mu.Lock()
 	queue.seq++
-	item := QueuedInput{Seq: queue.seq, Text: text, Payload: payload}
+	item := QueuedInput{
+		Seq: queue.seq, Text: text,
+		ClientMsgIDs: append([]string(nil), clientMsgIDs...),
+		Payload:      payload,
+	}
 	queue.items = append(queue.items, item)
 	queue.mu.Unlock()
 	return item

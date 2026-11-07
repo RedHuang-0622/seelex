@@ -66,7 +66,7 @@ func TestWorkTableRaceConcurrentMutations(t *testing.T) {
 	wg.Wait()
 
 	snapshot := viewSnapshot(t, ComponentsFor(service).Session.Snapshot)
-	table := snapshot.Runtime.WorkTable
+	table := model.ComposeWorkItems(snapshot.Runtime.Boards)
 	if len(table) < 3 { // 3 todo（注册表为唯一 task 源；plan 节点需经被动同步入表）
 		t.Fatalf("work table rows = %d, want >= 3", len(table))
 	}

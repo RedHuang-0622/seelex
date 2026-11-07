@@ -35,9 +35,9 @@ type Options struct {
 	// Index 是会话索引（派生数据）。冷启动重建要靠它知道"有哪几条时间线要看"。
 	// nil = 没有可重建的对象（重建会如实记一条失败读数，不假装成功）。
 	Index apphub.SessionIndex
-	// Journal 是会话事件库（盘上真相）。nil = 这块板没有真相来源：
-	// 未结案的审批与作业只能活在内存里，重启即失真——这必须能被读面看见。
-	Journal apphub.EventJournal
+	// EventHistory is the read-only legacy event history used for migration and
+	// orphan reconstruction. nil = this board has no legacy durable read source.
+	EventHistory apphub.EventLogReader
 	// Push 是观察者扇出面。nil = 审批事实只能落盘、无法推送（观察者下次 replay 补齐）。
 	Push *apphub.Fanout
 	// Now 注入时钟；nil 用 time.Now。

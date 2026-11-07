@@ -110,7 +110,9 @@ func (service *Service) assembleConversationTurnComponents() {
 				return nil, nil
 			}
 			userOrigin := model.MessageOriginOf(promotion.UserEvent)
-			mainOrigin := model.MessageOrigin{RoleName: model.RoleNameMain, RoleSessionID: sessionID, RoundID: promotion.UserEvent.RoundID}
+			mainOrigin := applicationconversation.AssistantMessageOrigin(
+				sessionID, promotion.RequestID, promotion.UserEvent,
+			)
 			if active {
 				return service.components.view.AppendMessageWithOriginLocked("user", promotion.Request.DisplayInput, nil, userOrigin),
 					service.components.view.AppendMessageWithOriginLocked("assistant", "", nil, mainOrigin)
@@ -281,6 +283,7 @@ func (service *Service) assembleConversationTurnComponents() {
 		PublishEvent: func(kind event.EventKind, revision uint64, requestID, sessionID string, payload any) {
 			service.publishSessionEvent(kind, revision, requestID, sessionID, payload)
 		},
+		ResetLiveBarrier: service.resetLivePublishError,
 		Dispatch: func(ctx context.Context, sessionID, requestID string, request applicationconversation.Request) {
 			go runner.Run(ctx, sessionID, requestID, request)
 		},
@@ -396,11 +399,13 @@ func (service *Service) assembleConversationTurnComponents() {
 			service.publishSessionEvent(kind, revision, requestID, sessionID, payload)
 		},
 		RecordOutcome: func(sessionID, name string, status dto.ToolEventStatus, toolErr error) {
-			service.toolRecords.RecordOutcome(
-				sessionID, name, applicationtoolrecord.Failed(status), applicationtoolrecord.ErrorText(toolErr),
-			)
+			service.toolRecords.RecordOutcome(sessionID, name, applicationtoolrecord.Failed(status), applicationtoolrecord.ErrorText(toolErr))
 		},
-		RefreshWorkTable: service.components.workTableRuntime.RefreshFromSources,
+		RefreshWorkTable:    func() { service.components.workTableRuntime.RefreshFromSources() },
+		PersistToolBoundary: service.persistDraftSnapshotBoundary,
+		NotePersistedFact: func(sessionID string, fact dto.PersistedFact) error {
+			return service.components.workTableRuntime.NotePersistedFact(sessionID, fact)
+		},
 		NotifyProjectBoard: func(name string, toolErr error, sessionID string) {
 			if sink := service.projectBoardSink(); sink != nil {
 				sink.OnToolComplete(name, toolErr, sessionID)

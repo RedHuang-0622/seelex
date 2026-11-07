@@ -34,6 +34,7 @@ import (
 	"fmt"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
 // hostSessionReads 是 `apphub.SessionReads` 的隧道实现（板侧）。
@@ -43,6 +44,7 @@ type hostSessionReads struct {
 
 // 端口一致性的编译期断言：形状一旦漂开，先崩装配而不是运行期悄悄不再满足端口。
 var _ apphub.SessionReads = hostSessionReads{}
+var _ apphub.SessionEventReader = hostSessionReads{}
 
 // Snapshot 读最新 limit 行（由该会话的宿主执行）。
 func (reads hostSessionReads) Snapshot(ctx context.Context, sessionID string, limit int) (apphub.SessionContent, error) {
@@ -56,6 +58,31 @@ func (reads hostSessionReads) History(ctx context.Context, sessionID string, bef
 	return reads.read(ctx, apphub.UnitMethodSessionHistory, apphub.SessionReadInvokeParams{
 		SessionID: sessionID, BeforeSeq: beforeSeq, Limit: limit,
 	})
+}
+
+// Events reads durable transcript rows from the owning sessiond.
+func (reads hostSessionReads) Events(
+	ctx context.Context,
+	sessionID string,
+	afterSeq uint64,
+	limit int,
+	kinds []string,
+) (contracthub.SessionEventsResult, error) {
+	if reads.server == nil {
+		return contracthub.SessionEventsResult{}, fmt.Errorf("hub: %s 没有装配隧道（server 句柄为空）", apphub.UnitMethodSessionEvents)
+	}
+	raw, err := reads.server.InvokeHost(ctx, sessionID, apphub.UnitMethodSessionEvents,
+		apphub.SessionReadInvokeParams{
+			SessionID: sessionID, AfterSeq: afterSeq, Kinds: kinds, Limit: limit,
+		})
+	if err != nil {
+		return contracthub.SessionEventsResult{}, err
+	}
+	var result contracthub.SessionEventsResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return contracthub.SessionEventsResult{}, fmt.Errorf("hub: 宿主回执不是 session.events 形状: %w", err)
+	}
+	return result, nil
 }
 
 // read 是两种读法共用的那一次往返（参数形状、解回执、错误原样上抛都只有这一处）。

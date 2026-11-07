@@ -66,6 +66,7 @@ type serviceComponents struct {
 	roleSessions                 contract.RoleSessionsPort
 	conversationQueue            *applicationconversation.QueueApplication
 	conversationTurnState        *conversationTurnState
+	draftSnapshots               *applicationexecution.DraftCursorRuntime
 	conversationStreamRuntime    *applicationconversation.StreamRuntime
 	sessionLifecycle             *applicationsession.LifecycleApplication
 	interactions                 *sessionInteractionComponents

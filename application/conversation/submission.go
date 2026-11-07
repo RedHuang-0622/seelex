@@ -13,6 +13,11 @@ type TurnStarter interface {
 	StartFor(ctx context.Context, sessionID string, request Request) error
 }
 
+// TurnAdmissionStarter is the optional receipt-preserving turn boundary.
+type TurnAdmissionStarter interface {
+	StartForAdmission(ctx context.Context, sessionID string, request Request) (dto.ChatReceipt, error)
+}
+
 // SubmissionDeps supplies request policy and the view transition needed only
 // when the currently viewed draft is materialized.
 type SubmissionDeps struct {
@@ -66,11 +71,41 @@ func (application *SubmissionApplication) SubmitForWithImages(
 	sessionID, input string,
 	images []dto.ComposerImage,
 ) error {
-	return application.deps.Start.StartFor(ctx, sessionID, application.requestFor(sessionID, input, images))
+	_, err := application.SubmitForWithImagesReceipt(ctx, sessionID, input, images, "")
+	return err
+}
+
+// SubmitForWithImagesReceipt submits one explicit-session input and returns the
+// owner's admission identity. The old SubmitForWithImages method stays an error
+// wrapper so non-receipt callers do not acquire a parallel submit path.
+func (application *SubmissionApplication) SubmitForWithImagesReceipt(
+	ctx context.Context,
+	sessionID, input string,
+	images []dto.ComposerImage,
+	clientMsgID string,
+) (dto.ChatReceipt, error) {
+	request := application.requestFor(sessionID, input, images).WithClientMsgIDs(clientMsgID)
+	if starter, ok := application.deps.Start.(TurnAdmissionStarter); ok {
+		return starter.StartForAdmission(ctx, sessionID, request)
+	}
+	if err := application.deps.Start.StartFor(ctx, sessionID, request); err != nil {
+		return dto.ChatReceipt{}, err
+	}
+	return dto.ChatReceipt{
+		Accepted: true, SessionID: sessionID, ClientMsgID: requestClientMsgID(request),
+		State: dto.RecoveryLive,
+	}, nil
 }
 
 func (application *SubmissionApplication) requestFor(sessionID, input string, images []dto.ComposerImage) Request {
 	request := application.deps.Request.NewRequestWithImages(input, application.deps.Layers(), images)
 	request.Budget = application.deps.BudgetFor(application.deps.EffortFor(sessionID))
 	return request
+}
+
+func requestClientMsgID(request Request) string {
+	if len(request.ClientMsgIDs) == 0 {
+		return ""
+	}
+	return request.ClientMsgIDs[len(request.ClientMsgIDs)-1]
 }

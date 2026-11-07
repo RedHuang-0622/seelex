@@ -21,12 +21,6 @@ type BusyRestoreReport struct {
 	At        time.Time `json:"at"`
 }
 
-// RecoveryPlan is the canonical interrupted-turn append plan for a takeover.
-type RecoveryPlan struct {
-	Events      []contracthub.HostEvent
-	Interrupted []string
-}
-
 // Clone deep-copies a busy rebuild report.
 func (r BusyRestoreReport) Clone() BusyRestoreReport {
 	clone := r
@@ -53,14 +47,6 @@ type SessionResidency interface {
 	Prompt(sessionID, decisionID string) *contracthub.InteractionView
 	Report() BusyRestoreReport
 	Restore(ctx context.Context)
-	AppendFact(ctx context.Context, sessionID, kind string, payload any) bool
-	EmitApprovalFact(ctx context.Context, sessionID, kind string, payload any) bool
-	PlanTakeoverRecovery(
-		events []contracthub.JournalEvent,
-		previous contracthub.Lease,
-		granted contracthub.Lease,
-		now time.Time,
-	) (RecoveryPlan, error)
 	LRUCandidates(ctx context.Context, liveSessionIDs []string, attached map[string]bool) []LRUCandidate
 	EvictionState(ctx context.Context, sessionID string) (contracthub.SessionEntry, []contracthub.BusyReason, error)
 	MarkDormant(ctx context.Context, sessionID string)

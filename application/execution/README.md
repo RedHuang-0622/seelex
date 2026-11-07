@@ -33,6 +33,8 @@ GUI/headless 的消费方窄端口、assembly 组件快照与看板装配入口�
 - `kernel/board`：ProjectBoardSink、TeamworkPlanSource 与看板读写的唯一 owner。
 - `subagent.go`：子代理恢复、fork、详情与树清理。
 - `completion.go`：异步作业与 teammate 作业终态触发。
+- `draft_cursor.go`：每会话 draft 双指针与单次持久化串行门。
+- `taskstate.go`：TaskRecord 聚合持久化窄端口与 Load/Persist 适配。
 - `role_activity.go`：`RoleActivityApplication`，负责任务归属、状态分类、
   ToolRecord stage 与实时事件发布，不拥有 ToolRecord 状态或 EventHub。
 - `toolhooks/`：Seele Tool Hook 适配、稳定 ID 配对与诊断。
@@ -113,6 +115,23 @@ go test ./application/... -count=1
 - `func TestCompletionPrunesRemovedAsyncHandles(t *testing.T)`
 - `func TestCompletionTriggersTeamworkJobWithNamespacedKey(t *testing.T)`
 - `func TestCompletionIgnoresNonTerminalAndOrphanJobs(t *testing.T)`
+
+### draft_cursor.go
+
+- `func NewDraftCursorRuntime() *DraftCursorRuntime` — NewDraftCursorRuntime constructs the cursor registry.
+- `func (runtime *DraftCursorRuntime) Begin(sessionID, batchID string, left uint64) *draftCursorTurn` — Begin starts or replaces one session's cursor.
+- `func (runtime *DraftCursorRuntime) Current(sessionID string) *draftCursorTurn` — Current returns the active cursor.
+- `func (runtime *DraftCursorRuntime) End(sessionID, batchID string)` — End closes the matching cursor.
+- `func (current *draftCursorTurn) Persist( sessionID string, persist func(string, uint64) (uint64, dto.PersistedFact, bool, error), ) (dto.PersistedFact, bool, error)` — Persist serializes one write and advances only on success.
+
+### draft_cursor_test.go
+
+- `func TestDraftCursorSerializesAndAdvances(t *testing.T)`
+
+### taskstate.go
+
+- `func LoadTaskState(ctx context.Context, store TaskStateStore, sessionID string) ([]dto.TaskRecord, bool, error)` — LoadTaskState returns one session's durable TaskRecord aggregate.
+- `func PersistTaskState( ctx context.Context, store TaskStateStore, sessionID string, records []dto.TaskRecord, persistedSeq uint64, ) error` — PersistTaskState writes one whole aggregate at the supplied watermark.
 
 ### project_board.go
 

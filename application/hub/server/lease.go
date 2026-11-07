@@ -254,14 +254,14 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	}
 	// 授予成功：先记路由（这条连接被告知持有这一版），再通知被顶掉的旧连接。
 	// 顺序不能反：撤销推送要基于"新租约已落盘"这个事实，而不是基于"我打算授予"。
-	revoked := s.bindHost(conn, lease, now)
+	revoked := s.bindHost(conn, lease, params.ProjectID, now)
 	s.pushLeaseRevoked(revoked, lease)
 	s.noteHostRegistered(ctx, lease)
 	// 子进程：写权已经在它自己的会话名下（上面这一行就是全部，两套模型不存在），
 	// 这里只是把**归属**登记到父会话——路由链（hostlink.go 的同一张路由表）
 	// 与索引投影（m0 §6.3）各写一格，二者都不参与"谁是写者"的判定。
 	if parent != nil {
-		s.bindSubsessionHost(conn, lease, *parent, now)
+		s.bindSubsessionHost(conn, lease, params.ProjectID, *parent, now)
 		s.upsertSubsession(ctx, parent.sessionID, childSubsessionIdentity(*parent, lease))
 		s.residency.NoteSubsessionIdentified(parent.sessionID, parent.subID, true)
 		s.logf("host.register 子进程：child_session=%s parent=%s sub=%s epoch=%d pid=%d",
@@ -279,11 +279,17 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 		HeartbeatIntervalMS: HeartbeatInterval.Milliseconds(),
 		ServerTime:          now.Format(time.RFC3339Nano),
 	}
-	// 崩溃接管：只有"新的一届"（请求带 0，store 分配了新期号）才可能换了写者。
-	// 同一段运行的幂等续约会走到这里但找不到未完成回合（补写是幂等的：
-	// interrupted 一旦落盘，那一轮就结案了），所以不需要额外的去重状态。
+	if s.settings != nil {
+		snapshot, err := s.settings.Snapshot()
+		if err == nil {
+			result.SettingsVersion = snapshot.Version
+			result.Settings = snapshot.Values
+		}
+	}
+	// 崩溃接管：hub 只记录这次换了写者，不读取或补写会话事实。新 sessiond
+	// 在 register 回执后用本机 in-flight 标记完成恢复；hub 再补一条会与它双写。
 	if upid.Epoch == 0 {
-		record := s.recoverAfterTakeover(ctx, lease, previous, len(revoked))
+		record := s.noteTakeover(lease, previous, len(revoked))
 		result.InterruptedTurns = record.Interrupted
 	}
 	s.logf("host.register ok: session=%s epoch=%d pid=%d takeover=%v interrupted=%v",
@@ -364,6 +370,54 @@ func handleHostAppend(ctx context.Context, s *Server, _ *connState, frame contra
 		return nil, refusal
 	}
 	return s.appendHostEvents(ctx, upid, params.Events)
+}
+
+// handleHostEventPublish is the live path: fencing still applies, but no
+// journal write or durable seq allocation occurs.
+func handleHostEventPublish(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	arbiter, refused := s.leaseArbiter()
+	if refused != nil {
+		return nil, refused
+	}
+	var params contracthub.HostEventPublishParams
+	if err := frame.DecodeParams(&params); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "host.event.publish 参数无法解析: "+err.Error(),
+			`参数形如 {"upid":{...},"events":[{"kind":"item.delta","source_seq":12,"payload":{}}]}`)
+	}
+	upid := params.UPID.Normalize()
+	if err := upid.Validate(); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "host.event.publish 的 upid 非法: "+err.Error(),
+			"实时发布必须带完整 UPID：只带 session_id 分不清是哪一任宿主在写")
+	}
+	if refusal := s.fenceWrite(ctx, arbiter, upid); refusal != nil {
+		return nil, refusal
+	}
+	result, err := apphub.PublishHostLiveEvents(ctx, s.opts.Push, upid, params.Events, s.opts.Now().UTC())
+	if err == nil {
+		live := make([]contracthub.HostEvent, 0, len(params.Events))
+		for _, event := range params.Events {
+			live = append(live, contracthub.HostEvent{
+				Kind: event.Kind, At: event.At, Payload: event.Payload,
+			})
+		}
+		s.noteLiveFacts(ctx, upid.SessionID, live)
+		// 纯观测面：SEELEX_LIVE_EVENT_PROBE=1 时逐事件打一行有界诊断；未设时空转。
+		s.probeLiveEventPublish(upid, params.Events, result.DeliverySeq)
+		return &result, nil
+	}
+	var failure *apphub.HostPublishFailure
+	if errors.As(err, &failure) {
+		switch failure.Kind {
+		case apphub.HostPublishEmpty, apphub.HostPublishInvalidEvent:
+			return nil, protocolError(LocalCodeBadFrame, "host.event.publish 的事件不合法: "+failure.Error(),
+				"检查 kind 与 payload JSON")
+		case apphub.HostPublishMissing:
+			return nil, protocolError(LocalCodePublishFailed, failure.Error(),
+				"检查 push 扇出器装配")
+		}
+	}
+	return nil, protocolError(LocalCodePublishFailed, err.Error(),
+		"检查会话 lane 与连接状态后重试；已进入 lane 的事件不会因本次错误撤回")
 }
 
 // fenceWrite 判定"这次写入是否由当前写者发起"。
@@ -489,7 +543,8 @@ type revokedHost struct {
 //     （写权没变，推撤销会让一个健康的宿主停写）；
 //   - 不同运行：旧的那条被推翻 → 收 `lease_revoked`；
 //   - 同一连接重复 register（幂等续约）：自己不算"其它连接"。
-func (s *Server) bindHost(conn *connState, lease contracthub.Lease, now time.Time) []revokedHost {
+func (s *Server) bindHost(conn *connState, lease contracthub.Lease, projectID string, now time.Time) []revokedHost {
+	s.markDriverAsHostConn(conn)
 	s.hostMu.Lock()
 	defer s.hostMu.Unlock()
 	if s.hosts == nil {
@@ -516,6 +571,7 @@ func (s *Server) bindHost(conn *connState, lease contracthub.Lease, now time.Tim
 	binding := entries[conn]
 	binding.upid = lease.UPID
 	binding.lastSeenAt = now
+	binding.projectID = strings.TrimSpace(projectID)
 	entries[conn] = binding
 	return revoked
 }
@@ -560,6 +616,9 @@ func (s *Server) dropHost(conn *connState) {
 	// 留一行"看起来还在承载"的幽灵比没有这一行更坏（读的人会去找一个不存在的 pid）。
 	for _, sessionID := range emptied {
 		s.forgetHost(sessionID)
+	}
+	if len(emptied) > 0 {
+		s.signalIdleHub()
 	}
 }
 

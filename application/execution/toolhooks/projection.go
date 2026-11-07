@@ -2,6 +2,7 @@ package toolhooks
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -43,6 +44,8 @@ type ProjectionDeps struct {
 	PublishEvent               func(kind event.EventKind, revision uint64, requestID, sessionID string, payload any)
 	RecordOutcome              func(sessionID, name string, status dto.ToolEventStatus, toolErr error)
 	RefreshWorkTable           func()
+	PersistToolBoundary        func(ctx context.Context, sessionID, toolCallID string) (dto.PersistedFact, error)
+	NotePersistedFact          func(sessionID string, fact dto.PersistedFact) error
 	NotifyProjectBoard         func(name string, toolErr error, sessionID string)
 	PublishRuntime             func(sessionID, requestID string)
 }
@@ -50,11 +53,14 @@ type ProjectionDeps struct {
 // ProjectionApplication owns tool start/complete projection ordering.
 type ProjectionApplication struct {
 	deps ProjectionDeps
+
+	boundaryMu   sync.Mutex
+	boundaryErrs map[string]error
 }
 
 // NewProjection constructs the tool projection application.
 func NewProjection(deps ProjectionDeps) *ProjectionApplication {
-	return &ProjectionApplication{deps: deps}
+	return &ProjectionApplication{deps: deps, boundaryErrs: make(map[string]error)}
 }
 
 // Start projects one running tool call.
@@ -171,8 +177,54 @@ func (application *ProjectionApplication) Complete(
 	if assistant != nil {
 		application.deps.PublishEvent(event.EventMessageAdded, revision, requestID, sessionID, *assistant)
 	}
+	if application.deps.PersistToolBoundary != nil {
+		fact, err := application.deps.PersistToolBoundary(ctx, sessionID, id)
+		if err != nil {
+			application.recordBoundaryError(sessionID, fmt.Errorf("persist tool boundary %s: %w", id, err))
+		} else {
+			application.clearBoundaryError(sessionID)
+			if application.deps.NotePersistedFact != nil {
+				if noteErr := application.deps.NotePersistedFact(sessionID, fact); noteErr != nil {
+					application.recordBoundaryError(sessionID, fmt.Errorf("persist task state after tool %s: %w", id, noteErr))
+				}
+			}
+		}
+	}
 	application.deps.RefreshWorkTable()
 	application.deps.NotifyProjectBoard(name, toolErr, sessionID)
 	application.deps.PublishRuntime(sessionID, requestID)
 	emit("toolhook.complete.event.done")
+}
+
+// BoundaryError reports a failed durable tool boundary for a session.
+func (application *ProjectionApplication) BoundaryError(sessionID string) error {
+	if application == nil {
+		return nil
+	}
+	application.boundaryMu.Lock()
+	defer application.boundaryMu.Unlock()
+	return application.boundaryErrs[sessionID]
+}
+
+// ResetBoundaryError starts a new turn with a clean barrier state.
+func (application *ProjectionApplication) ResetBoundaryError(sessionID string) {
+	application.clearBoundaryError(sessionID)
+}
+
+func (application *ProjectionApplication) recordBoundaryError(sessionID string, err error) {
+	application.boundaryMu.Lock()
+	if application.boundaryErrs == nil {
+		application.boundaryErrs = make(map[string]error)
+	}
+	application.boundaryErrs[sessionID] = err
+	application.boundaryMu.Unlock()
+}
+
+func (application *ProjectionApplication) clearBoundaryError(sessionID string) {
+	if application == nil {
+		return
+	}
+	application.boundaryMu.Lock()
+	delete(application.boundaryErrs, sessionID)
+	application.boundaryMu.Unlock()
 }

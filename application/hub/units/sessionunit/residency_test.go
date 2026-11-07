@@ -275,15 +275,3 @@ func TestRestoreWithoutJournalIsHonest(t *testing.T) {
 		t.Fatalf("Report 必须回副本，外部改写不许污染读数")
 	}
 }
-
-// TestAppendFactWithoutJournalIsNotDurable 落盘端口缺席时必须如实回 false（不许把"记了一下"说成"记住了"）。
-func TestAppendFactWithoutJournalIsNotDurable(t *testing.T) {
-	t.Parallel()
-	r := newResidency()
-	if r.AppendFact(t.Context(), "s-9", contracthub.HostEventApprovalOpened, map[string]string{"decision_id": "dec-1"}) {
-		t.Fatalf("没有事件库时 AppendFact 必须返回 false（回执里的 durable 说的是盘面）")
-	}
-	if r.EmitApprovalFact(t.Context(), "s-9", contracthub.HostEventApprovalOpened, map[string]string{"decision_id": "dec-1"}) {
-		t.Fatalf("落盘失败时 EmitApprovalFact 必须返回 false，不许只推不落")
-	}
-}

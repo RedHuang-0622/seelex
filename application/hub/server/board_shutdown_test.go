@@ -75,6 +75,7 @@ func TestBoardShutdownDrainsEveryHostThenClosesDrainedAll(t *testing.T) {
 			t.Fatalf("host.deregister 被拒: %v", frame.Error)
 		}
 	}
+	driver.close()
 
 	select {
 	case <-h.server.Drained():
@@ -142,10 +143,45 @@ func TestBoardShutdownWithoutHostsIsAcceptedAndDrained(t *testing.T) {
 	if len(receipt.Hosts) != 0 {
 		t.Fatalf("没有宿主时回执的 hosts 应为空：%v", receipt.Hosts)
 	}
+	driver.close()
 	select {
 	case <-h.server.Drained():
 	case <-time.After(2 * time.Second):
 		t.Fatal("没有宿主时空板子也该立刻宣布收尾完成")
+	}
+}
+
+func TestBoardShutdownWaitReturnsAfterHostsDrain(t *testing.T) {
+	h, clock := newLeaseHarness(t)
+	driver := h.dialAndHello()
+	host := h.dialAndHello()
+	upid := mustRegister(t, host, hostRun("s-wait", 0, clock.Now())).Lease.UPID.Normalize()
+
+	result := make(chan contracthub.Frame, 1)
+	go func() {
+		result <- driver.request(contracthub.MethodBoardShutdown, map[string]any{
+			"mode": "drain", "timeout_ms": 2000, "wait": true,
+		})
+	}()
+	if frame := host.read(); frame.Method != contracthub.MethodHostDrain {
+		t.Fatalf("host got %q, want %q", frame.Method, contracthub.MethodHostDrain)
+	}
+	select {
+	case frame := <-result:
+		t.Fatalf("wait=true returned before host exited: %+v", frame)
+	case <-time.After(120 * time.Millisecond):
+	}
+	host.request(contracthub.MethodHostDrained, contracthub.HostDrainedParams{
+		UPID: upid, AckedSeq: 1, Reason: "wait test",
+	})
+	host.request(contracthub.MethodHostDeregister, map[string]any{"upid": upid})
+	select {
+	case frame := <-result:
+		if frame.Error != nil {
+			t.Fatalf("board.shutdown(wait=true): %v", frame.Error)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("board.shutdown(wait=true) did not return after host drain")
 	}
 }
 

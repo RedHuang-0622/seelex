@@ -2,10 +2,12 @@ package table
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 
 	"github.com/RedHuang-0622/seelex/application/event"
+	"github.com/RedHuang-0622/seelex/application/execution/board/boardset"
 	taskcontext "github.com/RedHuang-0622/seelex/application/execution/taskcontext"
 	viewstate "github.com/RedHuang-0622/seelex/application/session/viewstate"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -25,8 +27,9 @@ type RuntimeDeps struct {
 	Limits                           func() worktable.Limits
 	CloseTerminalSubagentToolRecords func([]dto.SubAgentTreeNode)
 	SubAgentTree                     func() []dto.SubAgentTreeNode
-	PublishWorkTable                 func(worktable.WorkTableUpdate, protocol.WorkTableEvent)
+	PublishBoardChanged              func(uint64, protocol.BoardChanged)
 	PublishSessionEvent              func(event.EventKind, uint64, string, string, any) event.Event
+	PersistTaskState                 func(context.Context, string, []dto.TaskRecord, uint64) error
 	HandleLifecycleFault             func(any)
 	TriggerAsync                     func(map[string]struct{}) int
 	TriggerTeamwork                  func(map[string]struct{}) int
@@ -41,7 +44,9 @@ type RuntimeDeps struct {
 // consumers. It is intentionally independent from application/assembly.
 type Runtime struct {
 	deps          RuntimeDeps
-	publisher     *Application
+	boards        *boardset.Registry
+	persistMu     sync.Mutex
+	persisted     map[string]uint64
 	lifecycleStop chan struct{}
 	lifecycleOnce sync.Once
 	// continuationEvents 是回合休止点 → 续跑门的唤醒信号（缓冲区只为吸收突发：
@@ -58,46 +63,49 @@ func NewRuntime(deps RuntimeDeps) *Runtime {
 	return &Runtime{
 		continuationEvents: continuationEvents,
 		deps:               deps,
-		publisher: New(Deps{
-			SubAgentTree: deps.SubAgentTree,
-			Publish:      deps.PublishWorkTable,
-		}),
+		boards:             boardset.NewRegistry(deps.Limits),
+		persisted:          make(map[string]uint64),
 	}
 }
 
-// Close stops the latest-wins publisher after flushing its final update.
+// NotePersistedFact advances one session's durable board watermark. The value
+// comes from the existing draft/message writer; board code never invents it.
+func (runtime *Runtime) NotePersistedFact(sessionID string, fact dto.PersistedFact) error {
+	if runtime == nil || strings.TrimSpace(sessionID) == "" || fact.PersistedSeq == 0 {
+		return nil
+	}
+	runtime.persistMu.Lock()
+	if fact.PersistedSeq > runtime.persisted[sessionID] {
+		runtime.persisted[sessionID] = fact.PersistedSeq
+	}
+	runtime.persistMu.Unlock()
+	return runtime.persistTaskState(sessionID)
+}
+
+func (runtime *Runtime) persistedSeq(sessionID string) uint64 {
+	if runtime == nil {
+		return 0
+	}
+	runtime.persistMu.Lock()
+	defer runtime.persistMu.Unlock()
+	return runtime.persisted[sessionID]
+}
+
+// Close stops every domain board actor.
 func (runtime *Runtime) Close() {
-	if runtime == nil || runtime.publisher == nil {
+	if runtime == nil {
 		return
 	}
-	runtime.publisher.Close()
+	if runtime.boards != nil {
+		runtime.boards.Close()
+	}
 }
 
 // RefreshLocked rebuilds the WorkTable projection while the caller holds the
 // shared view write lock. Both inputs must have been sampled outside that lock.
 func (runtime *Runtime) RefreshLocked(tasks []dto.TaskRecord, asyncRuns []dto.AsyncRunRecord) {
-	if runtime == nil || runtime.deps.Core == nil {
-		return
-	}
-	rows, batches := BuildRows(RowInputs{
-		Plan:         runtime.deps.Core.Snapshot.Runtime.Plan,
-		Tasks:        tasks,
-		SubAgentTree: runtime.deps.Core.Snapshot.Runtime.SubAgentTree,
-		AsyncRuns:    asyncRuns,
-		Limits:       runtime.limits(),
-	})
-	runtime.deps.Core.Snapshot.Runtime.WorkTable = rows
-	runtime.deps.Core.Snapshot.Runtime.WorkTableBatches = batches
-}
-
-// Publish sends one immutable table snapshot to the latest-wins publisher.
-func (runtime *Runtime) Publish(revision uint64, requestID string, items []protocol.WorkItem, batches []protocol.WorkTableBatch) {
-	if runtime == nil || runtime.publisher == nil {
-		return
-	}
-	runtime.publisher.Send(worktable.WorkTableUpdate{
-		Revision: revision, RequestID: requestID, Items: items, Batches: batches,
-	})
+	// WorkTable is a frontend composition over domain boards now.
+	_, _ = tasks, asyncRuns
 }
 
 // PublishTaskChanged publishes one task.changed increment.
@@ -110,6 +118,26 @@ func (runtime *Runtime) PublishTaskChanged(record dto.TaskRecord, revision uint6
 	}
 	item := runtime.WorkItemForRecord(record, sessionID)
 	runtime.publishSessionEvent(event.EventTaskChanged, revision, requestID, sessionID, protocol.TaskChangedEvent{TaskID: item.ID, Task: item})
+	if err := runtime.persistTaskState(sessionID); err != nil && runtime.deps.HandleLifecycleFault != nil {
+		runtime.deps.HandleLifecycleFault(err)
+	}
+}
+
+// persistTaskState snapshots the session's whole TaskRecord aggregate at the
+// current durable watermark. Revision allocation belongs to the injected
+// persistence adapter; this runtime only supplies domain facts.
+func (runtime *Runtime) persistTaskState(sessionID string) error {
+	if runtime == nil || runtime.deps.PersistTaskState == nil ||
+		strings.TrimSpace(sessionID) == "" || runtime.deps.Core == nil ||
+		runtime.deps.Core.Deps.Runtime == nil {
+		return nil
+	}
+	records := runtime.deps.Core.Deps.Runtime.TaskSnapshotFor(sessionID)
+	return runtime.deps.PersistTaskState(
+		context.Background(), sessionID,
+		append([]dto.TaskRecord(nil), records...),
+		runtime.persistedSeq(sessionID),
+	)
 }
 
 // PublishTaskDeltas samples runtime facts outside the lock, rebuilds the
@@ -121,13 +149,17 @@ func (runtime *Runtime) PublishTaskDeltas() {
 	tasks := runtime.deps.Core.Deps.Runtime.TaskSnapshot()
 	asyncRuns := runtime.AsyncRuns()
 	runtime.deps.Core.ViewMu.Lock()
+	plan := worktable.ClonePlanForSync(runtime.deps.Core.Snapshot.Runtime.Plan)
 	runtime.RefreshLocked(tasks, asyncRuns)
-	revision := runtime.deps.View.BumpLocked()
-	requestID := runtime.deps.Core.Snapshot.Chat.RequestID
-	items := protocol.CloneWorkItems(runtime.deps.Core.Snapshot.Runtime.WorkTable)
-	batches := protocol.CloneWorkTableBatches(runtime.deps.Core.Snapshot.Runtime.WorkTableBatches)
+	runtime.deps.View.BumpLocked()
+	sessionID := runtime.deps.Core.Snapshot.Session.ID
+	conversationRevision := runtime.deps.Core.Snapshot.ConversationRevision
 	runtime.deps.Core.ViewMu.Unlock()
-	runtime.Publish(revision, requestID, items, batches)
+	changes, err := runtime.boards.ApplyTasks(
+		context.Background(), sessionID, tasks, asyncRuns, plan,
+		conversationRevision, runtime.persistedSeq(sessionID), conversationRevision,
+	)
+	runtime.publishBoardResult(changes, err)
 }
 
 // SyncFromSources synchronizes the active session's Plan and subagent tree.
@@ -313,7 +345,17 @@ func (runtime *Runtime) RefreshSubagents() {
 	if runtime.deps.CloseTerminalSubagentToolRecords != nil {
 		runtime.deps.CloseTerminalSubagentToolRecords(tree)
 	}
-	runtime.RefreshFromSources()
+	revision, sessionID := uint64(0), ""
+	runtime.deps.Core.ViewMu.RLock()
+	revision = runtime.deps.Core.Snapshot.ConversationRevision
+	sessionID = runtime.deps.Core.Snapshot.Session.ID
+	runtime.deps.Core.ViewMu.RUnlock()
+	runtime.SyncFromSourcesFor(sessionID)
+	tasks := runtime.deps.Core.Deps.Runtime.TaskSnapshot()
+	changes, err := runtime.boards.ApplySubagents(
+		context.Background(), sessionID, tree, tasks, revision, runtime.persistedSeq(sessionID), revision,
+	)
+	runtime.publishBoardResult(changes, err)
 }
 
 // RefreshFromSources synchronizes Plan/subagent sources and publishes the
@@ -349,7 +391,7 @@ func (runtime *Runtime) StartLifecycleConsumers() {
 			TeamworkEvents:       switching.TeamworkJobEvents(hostRuntime),
 			TeamworkBoardEvents:  switching.TeamworkBoardEvents(hostRuntime),
 			Refresh:              runtime.RefreshFromSources,
-			RefreshTeamworkBoard: runtime.RefreshRuntimeProjection,
+			RefreshTeamworkBoard: runtime.RefreshTeamworkBoard,
 			TriggerAsync: func(triggered map[string]struct{}) int {
 				if runtime.deps.AsyncTriggerEnabled != nil && !runtime.deps.AsyncTriggerEnabled() {
 					return 0
@@ -397,33 +439,60 @@ func (runtime *Runtime) SafeLifecycleCall(call func()) {
 	call()
 }
 
-// RefreshRuntimeProjection reruns the runtime projection and publishes runtime,
-// WorkTable and task increments.
-//
-// 它是**运行时事实变了就重算一次并下发**的那一份实现（名字不带 Todo）：团队看板
-// （runtime_teamwork_board 的唤醒）与 todo 变更走的是同一条路——两份实现晚早会不一致，
-// 而"看板停在旧帧"正是漏走这条路的样子。
+// RefreshRuntimeProjection reruns the runtime projection and publishes every
+// derived domain board. Full refreshes are reserved for explicit global
+// reconciliation.
 func (runtime *Runtime) RefreshRuntimeProjection() {
+	runtime.refreshRuntimeProjection(true, true)
+}
+
+// refreshRuntimeProjection is the single runtime-projection implementation.
+// Domain wakeups select only the boards whose source facts changed.
+func (runtime *Runtime) refreshRuntimeProjection(includeTasks, includeTeamwork bool) {
 	if runtime == nil || runtime.deps.Core == nil || runtime.deps.View == nil {
 		return
 	}
 	projection := runtime.deps.View.CollectRuntimeProjection(context.Background())
+	tasks := runtime.deps.Core.Deps.Runtime.TaskSnapshot()
+	asyncRuns := runtime.AsyncRuns()
 	runtime.deps.Core.ViewMu.Lock()
 	runtime.deps.View.ApplyRuntimeProjectionLocked(projection)
 	revision := runtime.deps.View.BumpLocked()
 	requestID := runtime.deps.Core.Snapshot.Chat.RequestID
 	sessionID := runtime.deps.Core.Snapshot.Session.ID
-	items := protocol.CloneWorkItems(runtime.deps.Core.Snapshot.Runtime.WorkTable)
-	batches := protocol.CloneWorkTableBatches(runtime.deps.Core.Snapshot.Runtime.WorkTableBatches)
+	conversationRevision := runtime.deps.Core.Snapshot.ConversationRevision
+	plan := worktable.ClonePlanForSync(runtime.deps.Core.Snapshot.Runtime.Plan)
+	teamwork := protocol.CloneTeamworkBoardView(runtime.deps.Core.Snapshot.Runtime.TeamworkBoard)
 	runtime.deps.Core.ViewMu.Unlock()
 	if runtime.deps.RuntimeSnapshot != nil {
 		runtime.publishSessionEvent(event.EventRuntimeChanged, revision, requestID, sessionID, runtime.deps.RuntimeSnapshot())
 	}
-	runtime.Publish(revision, requestID, items, batches)
+	if includeTasks {
+		changes, err := runtime.boards.ApplyTasks(
+			context.Background(), sessionID, tasks, asyncRuns, plan,
+			conversationRevision, runtime.persistedSeq(sessionID), conversationRevision,
+		)
+		runtime.publishBoardResult(changes, err)
+	}
+	if includeTeamwork {
+		changes, err := runtime.boards.ApplyTeamwork(
+			context.Background(), sessionID, teamwork, conversationRevision,
+			runtime.persistedSeq(sessionID), conversationRevision,
+		)
+		runtime.publishBoardResult(changes, err)
+	}
 }
 
-// RefreshAfterTodoChange 是 todo 变更后的同名入口（委托给上面那一份实现）。
-func (runtime *Runtime) RefreshAfterTodoChange() { runtime.RefreshRuntimeProjection() }
+// RefreshTeamworkBoard refreshes only the teamwork board after team_* facts.
+func (runtime *Runtime) RefreshTeamworkBoard() {
+	runtime.refreshRuntimeProjection(false, true)
+}
+
+// RefreshAfterTodoChange refreshes the runtime todo projection and only the
+// Todo/Task boards after a direct todo status edit. Teamwork is not woken.
+func (runtime *Runtime) RefreshAfterTodoChange() {
+	runtime.refreshRuntimeProjection(true, false)
+}
 
 // AsyncRuns returns the host async execution projection.
 func (runtime *Runtime) AsyncRuns() []dto.AsyncRunRecord {
@@ -445,4 +514,73 @@ func (runtime *Runtime) publishSessionEvent(kind event.EventKind, revision uint6
 		return event.Event{}
 	}
 	return runtime.deps.PublishSessionEvent(kind, revision, requestID, sessionID, payload)
+}
+
+func (runtime *Runtime) publishBoardChanges(changes []protocol.BoardChanged) {
+	if runtime == nil {
+		return
+	}
+	revision := runtime.currentViewRevision()
+	for _, change := range changes {
+		if snapshot, err := runtime.boards.Snapshot(context.Background(), change.SessionID, change.Board); err == nil {
+			runtime.mergeBoardSnapshot(snapshot)
+		}
+		if runtime.deps.PublishBoardChanged != nil {
+			runtime.deps.PublishBoardChanged(revision, protocol.CloneBoardChanged(change))
+		}
+	}
+}
+
+// currentViewRevision returns the envelope revision expected by the frontend
+// staleness filter. BoardChanged.Revision is local to one domain board and must
+// not be reused here: its small sequence number would be mistaken for a stale
+// view event after the first snapshot.
+func (runtime *Runtime) currentViewRevision() uint64 {
+	if runtime == nil || runtime.deps.Core == nil {
+		return 0
+	}
+	runtime.deps.Core.ViewMu.RLock()
+	defer runtime.deps.Core.ViewMu.RUnlock()
+	return runtime.deps.Core.Snapshot.Revision
+}
+
+func (runtime *Runtime) publishBoardResult(changes []protocol.BoardChanged, err error) {
+	if err != nil && !errors.Is(err, boardset.ErrBoardClosed) && runtime != nil && runtime.deps.HandleLifecycleFault != nil {
+		runtime.deps.HandleLifecycleFault(err)
+	}
+	runtime.publishBoardChanges(changes)
+}
+
+func (runtime *Runtime) mergeBoardSnapshot(snapshot protocol.BoardSnapshot) {
+	if runtime == nil || runtime.deps.Core == nil {
+		return
+	}
+	runtime.deps.Core.ViewMu.Lock()
+	boards := runtime.deps.Core.Snapshot.Runtime.Boards
+	replaced := false
+	for index := range boards {
+		if boards[index].Board == snapshot.Board {
+			boards[index] = protocol.CloneBoardSnapshot(snapshot)
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		boards = append(boards, protocol.CloneBoardSnapshot(snapshot))
+	}
+	runtime.deps.Core.Snapshot.Runtime.Boards = boards
+	runtime.deps.Core.ViewMu.Unlock()
+}
+
+// BoardsSnapshot returns the immutable domain-board set for one session. It is
+// the cold snapshot source used by the frontend WorkTableView composition.
+func (runtime *Runtime) BoardsSnapshot(sessionID string) []protocol.BoardSnapshot {
+	if runtime == nil || runtime.boards == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	snapshots, err := runtime.boards.SnapshotAll(context.Background(), sessionID)
+	if err != nil {
+		return nil
+	}
+	return protocol.CloneBoardSnapshots(snapshots)
 }

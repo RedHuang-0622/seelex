@@ -2,198 +2,94 @@
 
 ## 生态位
 
-`application/execution/table` 拥有 WorkTable runtime：Plan/子代理源同步、task
-注册表投影、`worktable.changed` latest-wins 发布、生命周期消费者、Todo 刷新和请求
-尾部 TraceBlock。主要调用方是 `application/assembly` 的装配与回合链路；行投影判据仍由
-`kernel/worktable` 唯一拥有。
+WorkTable runtime 与会话执行投影的装配层。主要调用方是 `application/assembly`；
+它把 Plan、task、async、subagent 与 teamwork 事实同步到各自领域 owner，再由
+`application/execution/board/boardset` 产生 `board.changed`。
 
-## 职责
+## 职责与非职责
 
-- 包装 `kernel/worktable.WorkTablePublisher`；
-- 维护上一次成功下发子代理树的签名；
-- 在共享视图锁内重建 WorkTable，并在锁外发布不可变行/批次；
-- 同步 Plan/子代理生命周期到各会话 task scope；
-- 启动、停止并守护 subagent/task/async/teamwork 消费者；
-- 将表格行、批次头和变化后的子代理树组装成 `model.WorkTableEvent`；
-- 在关闭时排空并发布尾态；
-- 在关闭后保持 `Send` 安全返回。
-- 从不可变任务/后台执行/teammate 输入生成有界请求尾部 TraceBlock。
-- 消费 async/teamwork 信号并执行 refresh、completion trigger 与 pending 补扫。
-- 统一启动/停止 subagent、task 与 async/teamwork 三类 consumer。
-- 对 WorkItem 行、批次与单 task 依赖补齐做统一委托。
-- 以 identity alias/一行转发暴露 core 仍需的 Limits、WorkTableUpdate、clone、
-  merge、build、status 与 evidence 截断入口。
+职责：
 
-## 非职责
+- 同步 Plan、子代理生命周期和 task scope；
+- 驱动 Todo/Task/Subagent/Teamwork 四个独立 Board actor；
+- 合并最新 Board snapshot 到 session runtime 的 `Boards`；
+- 维护 async/teamwork/subagent/task 生命周期消费者；
+- 在 task 变更和持久水位推进时提交会话级 TaskRecord 聚合；
+- 生成有界 `TraceBlock`，并发布 `task.changed` 兼容单行增量。
 
-- 不构建 WorkItem 行、排序、批次或证据截断；这些归 `kernel/worktable`；
-- 不拥有 Agent 执行、持久化或 SessionUnit；Runtime、Engine、Task 与视图锁由窄
-  `RuntimeDeps` 提供；
-- 不拥有事件 Hub、revision 或 session ID，只经注入回调发布；
-- 不 import `application/assembly`，不持完整 `Service`。
+非职责：
 
-## 核心契约
+- 不拥有统一后端 WorkTable，也不发布 `worktable.changed`；
+- 不构建 WorkItem 行、批次或证据截断；这些属于 `kernel/worktable`；
+- 不持久化会话，不 import `application/assembly`，不直接操作 GUI/TUI。
 
-```go
-type Deps struct {
-    SubAgentTree func() []dto.SubAgentTreeNode
-    Publish      func(worktable.WorkTableUpdate, model.WorkTableEvent)
-}
+## 文件结构
 
-type RuntimeDeps struct {
-    Core         *kernelstate.Core
-    Tasks        *taskcontext.Coordinator
-    View         *viewstate.Coordinator
-    Limits       func() Limits
-    // session/task 读面、发布、故障守护与 async trigger 回调
-}
+- `runtime.go`：Board 组合、水位、生命周期和公开 runtime 入口；
+- `trace.go`、`projection.go`：TraceBlock 与单行投影；
+- `consumer.go`、`continuation.go`、`lifecycle.go`：异步消费者与生命周期；
+- `../board/`：四个领域 Board、共享 foundation 和 `boardset`。
 
-type TraceInputs struct {
-    SessionID, ViewSessionID string
-    Tasks                    []dto.TaskRecord
-    AsyncRuns                []dto.AsyncRunRecord
-    TeamworkRuns             []dto.TeamworkJobCompletionRecord
-    Limits                   worktable.Limits
-}
+## 核心实现
 
-type AsyncConsumerDeps struct {
-    AsyncEvents, TeamworkEvents, Stop <-chan struct{}
-    Refresh       func()
-    TriggerAsync  func(map[string]struct{}) int
-    TriggerTeamwork func(map[string]struct{}) int
-    SafeCall      func(func())
-    RetryDelay    time.Duration
-}
-```
+`Runtime` 持有每会话 `boardset.Registry`。来源同步完成后调用
+`ApplyTasks`、`ApplySubagents` 或 `ApplyTeamwork`；Registry 返回的
+`[]BoardChanged` 由注入的 `PublishBoardChanged` 进入 Application event。
 
-`SubAgentTree` 与 `Publish` 在 publisher goroutine 中调用。宿主负责在回调内获取
-`ViewMu` 读锁、克隆树并取得当前 session ID；该包不直接触碰 core 锁。
+事件 envelope 的 revision 取会话视图 revision；`BoardChanged.Revision` 只表示
+单个领域 Board 的本地序号。两者不能混用：前端按会话 revision 丢弃陈旧事件，
+把 Board 本地从 1 开始的序号当 envelope revision 会让普通 Todo/Task 更新被误判
+为陈旧，只有后续整份快照或 subagent 刷新时才重新显形。
 
-文件结构：
-
-- `application.go`：publisher、latest-wins 与 payload 去重；
-- `runtime.go`：WorkTable 源同步、投影、发布、生命周期与 Todo 刷新；
-- `trace.go`：TraceBlock 输入投影；
-- `consumer.go`：async/teamwork consumer 与补扫；
-- `lifecycle.go`：三路 consumer 的启动、停止与 start-once；
-- `projection.go`：行/批次输入与单 task 依赖补齐；
-- `facade.go`：Middle worktable 类型 alias 与纯函数一行转发；
-- `*_test.go`：各切片的包内 parity。
+`PersistedSeq` 只来自既有 message/draft 写入返回的水位，Board actor 不自行生成。
+同一 content fingerprint 在持久水位前进时仍会发布一次 watermark-only 更新。
+`NotePersistedFact` 同时触发 TaskRecord 聚合同步落盘；快照失败作为边界错误返回，
+不会被下一帧 live event 清除。直接 task 变更的异步落盘失败进入生命周期故障面，
+不能静默停在“界面已显示、磁盘未保存”。
 
 ## 数据流
 
-1. `Runtime.RefreshLocked` 在 core 的视图锁内重建 WorkTable；
-2. publisher 汇聚突发更新，只保留最新一份；
-3. publisher 读取当前子代理树签名；
-4. 签名变化时附带树快照；签名不变时省略树字段；
-5. 宿主发布 `worktable.changed`；
-6. core 关闭时调用 `Runtime.Close` / `StopLifecycleConsumers`，发布尾态并停止 goroutine。
-7. `BuildTraceBlock` 只接收宿主已取好的不可变输入，按会话过滤终态任务并限制整块行数。
-8. `AsyncConsumer` 在单个 goroutine 中等待 async/teamwork 信号，处理 pending 补扫；
-   `Stop` 关闭时停止 timer 并返回。
+```text
+task/plan/subagent/teamwork sources
+  -> Runtime sync
+  -> boardset Registry
+  -> Todo/Task/Subagent/Teamwork actor
+  -> board.changed
+  -> frontend WorkTableView composition
+```
+
+## 依赖方向
+
+允许依赖 Board owner、`contract/dto`、`contract/protocol`、`kernel/worktable`、
+session viewstate 与 lifecycle 端口。禁止依赖 GUI/TUI、store 或完整 Service。
 
 ## 并发与错误语义
 
-publisher 内部是单 goroutine；`lastTreeSig` 只在该 goroutine 读写，无需额外锁。
-`Send` 保留 middle 层的阻塞/关闭语义；`Close` 幂等由底层 publisher 保证。
+Registry 锁只负责创建/查找每会话 Board set；每个 Board actor 独占自己的串行投影。
+重启后的 Registry 返回 closed 错误，不会在关闭后重新创建 actor。领域 actor 错误会
+上抛到 `HandleLifecycleFault`，不再静默吞掉。
 
-## 扩展与 Review
+## 扩展方式
 
-- 行投影或异步打点规则必须扩展 `kernel/worktable`，不得复制到本包；
-- 新增 payload 字段时所有真实前端 reducer 必须同步验证；
-- Review 时检查宿主回调是否在锁外做慢 I/O、树签名是否只比较内容、
-  关闭后 `Send` 是否仍安全。
+新增 Board 先建立独立 owner 包，再加入 boardset；新增来源必须只触发对应 Board。
+共享契约只放 `contract/dto` 或 `contract/protocol`。
+
+## Review 指南
+
+- 是否又引入后端统一 WorkTable owner 或 `worktable.changed`；
+- `active_seq` 与 `persisted_seq` 是否分别来自 transcript 和持久写入；
+- `TaskRecord` 聚合同步是否仍只经注入端口，且失败是否显式上抛；
+- Todo/Task/Subagent/Teamwork 是否互相串刷新；
+- actor 错误、关闭路径和持久化降级是否显式可见。
 
 ## 测试与验证
 
 ```text
-go test ./application/execution/table -count=1
-go test ./application/assembly -run 'WorkTable|RefreshWorkTable|Todo|Shutdown|Fault' -count=1
+go test ./application/execution/table ./application/execution/board/... -count=1
+go test ./application/assembly/integration -run 'WorkTable|Board' -count=1
 ```
 
 ## 文件与函数索引
 
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。
 > 刷新方式：`python scripts/gen_core_readme_index.py`。
-
-### application.go
-
-- `func New(deps Deps) *Application` — New constructs the WorkTable publishing application.
-- `func (application *Application) Send(update worktable.WorkTableUpdate)` — Send submits one table update to the latest-wins coalescer.
-- `func (application *Application) Close()` — Close publishes the latest tail and stops the publisher goroutine.
-- `func (application *Application) publish(update worktable.WorkTableUpdate)`
-
-### application_test.go
-
-- `func TestApplicationCoalescesAndOnlyResendsChangedTree(t *testing.T)`
-- `func TestApplicationCloseDrainsTailAndSendAfterCloseIsSafe(t *testing.T)`
-- `func receivePayload(t *testing.T, published <-chan model.WorkTableEvent) model.WorkTableEvent`
-
-### consumer.go
-
-- `func NewAsyncConsumer(deps AsyncConsumerDeps) *AsyncConsumer` — NewAsyncConsumer constructs one lifecycle consumer.
-- `func (consumer *AsyncConsumer) Run()` — Run blocks until both signal sources are absent or Stop closes.
-
-### consumer_test.go
-
-- `func TestAsyncConsumerDispatchesSignalsAndStops(t *testing.T)`
-- `func TestAsyncConsumerRetriesPendingCompletions(t *testing.T)`
-- `func TestAsyncConsumerWithoutSignalsReturns(t *testing.T)`
-
-### lifecycle.go
-
-- `func NewLifecycle(deps LifecycleDeps) *Lifecycle` — NewLifecycle constructs the WorkTable lifecycle consumers.
-- `func (lifecycle *Lifecycle) Start()` — Start launches each configured consumer once.
-- `func (lifecycle *Lifecycle) consumeSubagentLifecycle()`
-- `func (lifecycle *Lifecycle) consumeTaskChanges()`
-- `func (lifecycle *Lifecycle) safeCall(call func())`
-
-### lifecycle_test.go
-
-- `func TestLifecycleDispatchesSubagentAndTaskSignals(t *testing.T)`
-- `func TestLifecycleWithoutSignalsDoesNotStartWorkers(t *testing.T)`
-
-### projection.go
-
-- `func BuildRows(input RowInputs) ([]model.WorkItem, []model.WorkTableBatch)` — BuildRows delegates to the unique row/batch projection implementation.
-- `func WorkItemForRecord(record dto.TaskRecord, plan *model.PlanState, limits worktable.Limits) model.WorkItem` — WorkItemForRecord adds Plan adjacency dependencies to one task-change row.
-
-### projection_test.go
-
-- `func TestBuildRowsDelegatesRowAndBatchProjection(t *testing.T)`
-- `func TestWorkItemForRecordWithoutPlanLeavesDependencies(t *testing.T)`
-
-### runtime.go
-
-- `func NewRuntime(deps RuntimeDeps) *Runtime` — NewRuntime constructs the WorkTable runtime.
-- `func (runtime *Runtime) Close()` — Close stops the latest-wins publisher after flushing its final update.
-- `func (runtime *Runtime) RefreshLocked(tasks []dto.TaskRecord, asyncRuns []dto.AsyncRunRecord)` — RefreshLocked rebuilds the WorkTable projection while the caller holds the
-- `func (runtime *Runtime) Publish(revision uint64, requestID string, items []protocol.WorkItem, batches []protocol.WorkTableBatch)` — Publish sends one immutable table snapshot to the latest-wins publisher.
-- `func (runtime *Runtime) PublishTaskChanged(record dto.TaskRecord, revision uint64, requestID, sessionID string)` — PublishTaskChanged publishes one task.changed increment.
-- `func (runtime *Runtime) PublishTaskDeltas()` — PublishTaskDeltas samples runtime facts outside the lock, rebuilds the
-- `func (runtime *Runtime) SyncFromSources()` — SyncFromSources synchronizes the active session's Plan and subagent tree.
-- `func (runtime *Runtime) SyncFromSourcesFor(sessionID string)` — SyncFromSourcesFor projects one session's Plan and owned subagent nodes into
-- `func (runtime *Runtime) SessionActivePlanLocked(sessionID string) *protocol.PlanState` — SessionActivePlanLocked returns the active or background session's Plan
-- `func (runtime *Runtime) syncPlanNodeTask(sessionID string, node protocol.PlanNode, parentID string)`
-- `func (runtime *Runtime) syncSubagentTask(sessionID string, node dto.SubAgentTreeNode, parentID string)`
-- `func (runtime *Runtime) WorkItemForRecord(record dto.TaskRecord, sessionID string) protocol.WorkItem` — WorkItemForRecord maps one task record and fills Plan adjacency dependencies.
-- `func (runtime *Runtime) TraceBlock() string` — TraceBlock returns the active session's provider-only WorkTable trace block.
-- `func (runtime *Runtime) TraceBlockFor(sessionID string) string` — TraceBlockFor returns one session's unfinished task and async execution
-- `func (runtime *Runtime) RefreshSubagents()` — RefreshSubagents updates the tree snapshot and synchronizes terminal tool
-- `func (runtime *Runtime) RefreshFromSources()` — RefreshFromSources synchronizes Plan/subagent sources and publishes the
-- `func (runtime *Runtime) StartLifecycleConsumers()` — StartLifecycleConsumers starts the WorkTable signal consumers once.
-- `func (runtime *Runtime) StopLifecycleConsumers()` — StopLifecycleConsumers closes the lifecycle signals once.
-- `func (runtime *Runtime) SafeLifecycleCall(call func())` — SafeLifecycleCall routes consumer panics to the lifecycle fault guard.
-- `func (runtime *Runtime) RefreshAfterTodoChange()` — RefreshAfterTodoChange reruns the runtime projection and publishes runtime,
-- `func (runtime *Runtime) AsyncRuns() []dto.AsyncRunRecord` — AsyncRuns returns the host async execution projection.
-- `func (runtime *Runtime) limits() worktable.Limits`
-- `func (runtime *Runtime) publishSessionEvent(kind event.EventKind, revision uint64, requestID, sessionID string, payload any) event.Event`
-
-### trace.go
-
-- `func BuildTraceBlock(input TraceInputs) string` — BuildTraceBlock renders the session-scoped request-tail work table.
-
-### trace_test.go
-
-- `func TestBuildTraceBlockFiltersAndBounds(t *testing.T)`
-- `func TestBuildTraceBlockEmpty(t *testing.T)`

@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -92,6 +93,18 @@ func (s *Server) resolveHostCall(frame contracthub.Frame) bool {
 // 未绑定宿主 → `ErrHostNotBound`；宿主没注册该方法 → 宿主回的 METHOD_NOT_IMPLEMENTED
 // 原样上抛；超时 → 明确说"宿主没回答"而不是返回零值。
 func (s *Server) InvokeHost(ctx context.Context, sessionID, method string, params any) (json.RawMessage, error) {
+	return s.invokeHost(ctx, sessionID, method, params, nil)
+}
+
+func (s *Server) invokeHost(
+	ctx context.Context,
+	sessionID, method string,
+	params any,
+	actor *contracthub.HostInvokeActor,
+) (json.RawMessage, error) {
+	if err := s.ensureHostForInvoke(ctx, sessionID, method); err != nil {
+		return nil, err
+	}
 	conn, _, ok := s.hostConn(sessionID)
 	if !ok || conn == nil || conn.writer == nil {
 		return nil, apphub.ErrHostNotBound
@@ -114,7 +127,7 @@ func (s *Server) InvokeHost(ctx context.Context, sessionID, method string, param
 	}
 	frame, err := contracthub.NewRequestFrame(id, contracthub.MethodHostInvoke,
 		contracthub.HostInvokeParams{
-			Method: method, Params: raw, TimeoutMS: hostTimeout.Milliseconds(),
+			Method: method, Params: raw, Actor: actor, TimeoutMS: hostTimeout.Milliseconds(),
 		})
 	if err != nil {
 		return nil, err
@@ -140,6 +153,30 @@ func (s *Server) InvokeHost(ctx context.Context, sessionID, method string, param
 	case <-timer.C:
 		return nil, fmt.Errorf("%w（%s 等会话 %q 的回执超时 %s）", ErrHostNoReply, method, sessionID, timeout)
 	}
+}
+
+// ensureHostForInvoke is the single activation gate for driver-facing owner
+// calls. Reads, chat admission and hot loads all pass here before touching the
+// host connection: an indexed session is not assumed to have a live sessiond.
+func (s *Server) ensureHostForInvoke(ctx context.Context, sessionID, method string) error {
+	if _, _, bound := s.hostConn(sessionID); bound {
+		return nil
+	}
+	if strings.TrimSpace(sessionID) == "" {
+		return apphub.ErrHostNotBound
+	}
+	if s.opts.Launcher == nil {
+		return apphub.ErrHostNotBound
+	}
+	_, err := s.Wake(ctx, sessionID, "host.invoke:"+method)
+	return err
+}
+
+func hostUnavailableError(err error) bool {
+	return errors.Is(err, apphub.ErrHostNotBound) ||
+		errors.Is(err, ErrNoLauncher) ||
+		errors.Is(err, ErrWakeTimeout) ||
+		errors.Is(err, ErrHostNoReply)
 }
 
 // encodeInvokeParams 把调用方给的字面参数编成一段 JSON；nil 表示无参。

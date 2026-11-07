@@ -12,13 +12,12 @@
 团队看板和 todo 状态更新。Runtime 与 teamwork board reader 仍是具体能力提供方；
 Service 入口只保留一行转发。
 
-`worktable.changed` 既是表格增量，也是子代理树的送达通道：树内容变化时
-随包附带 `subagent_tree`（清空时显式空数组），前端详情入口据此把工作表格行
-解析成弹窗节点，避免"行先到、树未到"时详情打不开。
+后端不再发布统一 `worktable.changed`。Runtime 驱动
+`application/execution/board/boardset` 产生按领域拆分的 `board.changed`；
+Subagent Board 的 payload 携带树（清空时显式空数组），前端据此把行解析成详情节点。
 
-AP-115C1 起，latest-wins publisher 与树 payload 去重已迁入
-[`application/execution/table`](../execution/table/README.md)；assembly 只保留树快照、
-session ID 和事件发布回调。
+旧的 latest-wins publisher 与树 payload 去重已删除；assembly 只保留树快照、
+session ID 和 Board event 发布回调。
 AP-115C2a 起，TraceBlock 的过滤、排序、预算与 async/teamwork 提示也由该包生成。
 AP-115C2b1 起，async/teamwork 信号 consumer 和补扫 timer 由该包管理。
 AP-115C2b2 起，subagent/task consumer 与三路 start-once 也由该包管理。
@@ -117,4 +116,8 @@ running 的假行。因此后台行的生命完全跟着登记表：派发出现
 ### async_completion.go
 
 - `func (service *Service) sessionIdleForAsyncTrigger(sessionID string) bool` — sessionIdleForAsyncTrigger reports whether a session can start a completion
+- `func (service *Service) goalContinuationGate() *applicationexecution.ContinuationApplication` — goalContinuationGate 返回**缓存的**续跑 gate 实例（Service 上只有一份）。
+- `func (service *Service) pauseGoalContinuation(sessionID string) error` — pauseGoalContinuation / continueGoalContinuation 是 **pull 通道**的写入口
+- `func (service *Service) continueGoalContinuation(sessionID string) error` — continueGoalContinuation 见 pauseGoalContinuation。
+- `func (service *Service) writeGoalContinuation(sessionID string, pause bool) error`
 - `func (service *Service) continuationGate() *applicationexecution.ContinuationApplication` — continuationGate 组装续跑 gate。

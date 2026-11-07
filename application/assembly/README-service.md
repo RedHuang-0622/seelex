@@ -59,6 +59,11 @@ ToolRecord 的开关、flush、看板和命令退出码入口也由 compat 直�
 `application/execution/toolrecord.Application`；assembly 只保留草稿可写判据、
 主代理 outcome 与全量 shutdown flush 三个 host adapter。
 
+`ExternalPorts.TaskStates` 是会话级 TaskRecord 聚合的窄持久化端口：
+Application 只传 session ID 和快照，project/session key 解析与具体文件落点由
+组合根持有的 `store/task` owner 完成。冷恢复优先消费该端口，动态宿主未注入时
+保持旧 `SessionRecord.Tasks` 回退语义。
+
 AP-068 新增 `schedulerApplication`，集中定时任务创建、编辑、取消的默认参数、
 workspace/plugin/执行参数校验顺序与成功后的 runtime 投影刷新。
 三条旧入口只保留一行转发。
@@ -75,7 +80,7 @@ AP-069 把 `RefreshRuntimeSnapshot` 的 projection 锁边界与发布顺序移�
 
 ### components.go
 
-- `func ComponentsFor(service *Service) Components`
+- `func ComponentsFor(service *Service) componentgraph.Components` — ComponentsFor 把内部组件图映射成对外只读投影。
 
 ### service.go
 
@@ -178,11 +183,6 @@ AP-069 把 `RefreshRuntimeSnapshot` 的 projection 锁边界与发布顺序移�
 ### service_assembler_session_query.go
 
 - `func (service *Service) assembleSessionReadApplications(historyWindowAssembler applicationhistory.WindowAssembler)`
-
-### service_components.go
-
-- `func (port *ProjectBoardSinkPort) Store(sink board.ProjectBoardSink)`
-- `func (port *ProjectBoardSinkPort) load() board.ProjectBoardSink`
 
 ### service_input.go
 

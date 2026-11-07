@@ -116,5 +116,7 @@ assembly 兼容转发与宿主判据的边界说明。
 
 - `func NewToolHookBridge() *ToolHookBridge` — NewToolHookBridge constructs the Seele-to-Application hook adapter.
 - `func (bridge *ToolHookBridge) Bind(service *Service)` — Bind installs the current Service as the hook host.
+- `func (bridge *ToolHookBridge) ResetToolBoundary(sessionID string)` — ResetToolBoundary clears the per-turn barrier failure marker.
+- `func (bridge *ToolHookBridge) ToolBoundaryError(sessionID string) error` — ToolBoundaryError reports a failed durable tool boundary.
 - `func (bridge *ToolHookBridge) SetDiagnosticObserver(observer ToolHookDiagnosticObserver)` — SetDiagnosticObserver installs optional metadata-only hook diagnostics.
 - `func (bridge *ToolHookBridge) Hooks() *session.LoopHooks` — Hooks returns Seele loop hooks.

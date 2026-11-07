@@ -2,16 +2,17 @@ package integration
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	assembly "github.com/RedHuang-0622/seelex/application/assembly"
 )
 
 // TestVisibleMessageSeqIsScopedPerSession 钉住可见消息派号的会话作用域：
-// 会话 A 跑过若干轮之后新建会话 B，B 的第一条可见消息必须是 `message-1`——
-// 而不是接着 A 的号往下派（旧实现是进程级单计数器，B 会从 message-137 这种号
-// 开始；而恢复路径的 ID 由本会话事件 seq 派生，两套空间不一致会让同一消息跨
-// 重启换 ID）。2026-09-11 修复。
+// 会话 A 跑过若干轮之后新建会话 B，B 的第一条可见消息使用 B 自己 transcript
+// 事件坐标，而不是接着 A 的号往下派。首个可见行未必是 message-1，因为会话
+// 起始可能有不可见 internal 行；关键是 ID 必须与 B 的持久事件坐标一致，
+// 这样实时 delta、队列晋升与冷恢复不会各自派号。
 func TestVisibleMessageSeqIsScopedPerSession(t *testing.T) {
 	service := newTestService(t, &fakeEngine{})
 	components := assembly.ComponentsFor(service)
@@ -52,7 +53,17 @@ func TestVisibleMessageSeqIsScopedPerSession(t *testing.T) {
 		t.Fatal("session B conversation is empty")
 	}
 	firstB := snapshotB.Conversation[0].ID
-	if firstB != "message-1" {
-		t.Fatalf("新建会话的首条消息 ID = %q，want message-1（派号必须按会话独立，旧实现是进程级全局计数器）", firstB)
+	var firstUserSeq uint64
+	for _, event := range components.Execution.Tasks.TranscriptFor(snapshotB.Session.ID) {
+		if event.Role == "user" && event.Seq > 0 {
+			firstUserSeq = event.Seq
+			break
+		}
+	}
+	if firstUserSeq == 0 {
+		t.Fatal("session B has no visible user transcript coordinate")
+	}
+	if want := fmt.Sprintf("message-%d", firstUserSeq); firstB != want {
+		t.Fatalf("新建会话的首条消息 ID = %q，want 本会话事件坐标 %q", firstB, want)
 	}
 }

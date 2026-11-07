@@ -3,9 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
-	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -21,7 +19,10 @@ func handleWorkspaceWrite(ctx context.Context, s *Server, conn *connState, frame
 	if err := params.Validate(); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "workspace.write 参数非法: "+err.Error(), "检查 op")
 	}
-	raw, refusal := s.invokeOwner(ctx, params.SessionID, contracthub.MethodWorkspaceWrite, apphub.UnitMethodWorkspaceWrite, params)
+	raw, refusal := s.invokeOwnerWithActor(
+		ctx, params.SessionID, contracthub.MethodWorkspaceWrite,
+		apphub.UnitMethodWorkspaceWrite, params, hostInvokeActor(conn),
+	)
 	if refusal != nil {
 		return nil, refusal
 	}
@@ -29,57 +30,88 @@ func handleWorkspaceWrite(ctx context.Context, s *Server, conn *connState, frame
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, protocolError(LocalCodeReadFailed, "workspace.write 回执非法: "+err.Error(), "宿主必须回对应字段")
 	}
-	if workspaceWriteIsMutation(params.Op) {
-		auditSeq, auditErr := s.recordWorkspaceAudit(ctx, conn, params)
-		if auditErr != nil {
-			return nil, protocolError(contracthub.ErrCodeCapabilityMissing,
-				"workspace.write 已执行，但板侧审计未落盘: "+auditErr.Error(),
-				"不要盲目重试；先检查 hub journal 装配与磁盘，再人工核对刚才的工作区操作")
+	if workspaceSettingsMutation(params.Op) {
+		scopes := workspaceSettingsScopes(params, result, s.projectIDForSession(params.SessionID))
+		if len(scopes) == 0 {
+			result.SettingsError = "workspace.write succeeded but no project scope was available for the settings delta"
+		} else {
+			for _, scopeID := range scopes {
+				if _, err := s.commitSettingsDelta(ctx, params.SessionID,
+					dto.SettingsProject, scopeID, workspaceSettingsPatch(params)); err != nil {
+					// The workspace mutation already happened. Returning a protocol
+					// failure would invite callers to retry a non-idempotent write;
+					// report the settings degradation on the successful result.
+					result.SettingsError = appendError(result.SettingsError, err)
+				}
+			}
 		}
-		result.AuditSeq = auditSeq
 	}
 	return &result, nil
 }
 
-func workspaceWriteIsMutation(op string) bool {
+func workspaceSettingsMutation(op string) bool {
 	switch op {
 	case contracthub.WorkspaceWriteOpCreate, contracthub.WorkspaceWriteOpBind,
-		contracthub.WorkspaceWriteOpUnbind, contracthub.WorkspaceWriteOpWriteFile,
-		contracthub.WorkspaceWriteOpSetEnv, contracthub.WorkspaceWriteOpDeleteEnv,
-		contracthub.WorkspaceWriteOpDefaultEnv, contracthub.WorkspaceWriteOpCreateBatch:
+		contracthub.WorkspaceWriteOpUnbind, contracthub.WorkspaceWriteOpSetEnv,
+		contracthub.WorkspaceWriteOpDeleteEnv, contracthub.WorkspaceWriteOpDefaultEnv,
+		contracthub.WorkspaceWriteOpCreateBatch:
 		return true
 	default:
 		return false
 	}
 }
 
-func (s *Server) recordWorkspaceAudit(ctx context.Context, conn *connState, params contracthub.WorkspaceWriteParams) (uint64, error) {
-	if s == nil || s.opts.Journal == nil {
-		return 0, fmt.Errorf("hub journal is not assembled")
+func workspaceSettingsPatch(params contracthub.WorkspaceWriteParams) map[string]any {
+	return map[string]any{
+		"op": params.Op, "project_id": params.ProjectID, "workspace_id": params.WorkspaceID,
+		"name": params.Name, "rel_path": params.RelPath,
 	}
-	payload := contracthub.WorkspaceAuditPayload{
-		SessionID: params.SessionID, Op: params.Op, ProjectID: params.ProjectID,
-		WorkspaceID: params.WorkspaceID, RelPath: params.RelPath, Name: params.Name,
-		At: s.opts.Now().UTC().Format(time.RFC3339Nano),
+}
+
+func workspaceSettingsScopes(
+	params contracthub.WorkspaceWriteParams,
+	result contracthub.WorkspaceWriteResult,
+	sessionProject string,
+) []string {
+	values := make([]string, 0, 4)
+	switch params.Op {
+	case contracthub.WorkspaceWriteOpCreateBatch:
+		if result.Created != nil {
+			for _, created := range result.Created.Workspaces {
+				values = append(values, created.ID)
+			}
+		}
+	default:
+		values = append(values, result.WorkspaceID)
+		if result.Environment != nil {
+			values = append(values, result.Environment.WorkspaceID)
+		}
+		values = append(values, params.ProjectID, sessionProject, params.WorkspaceID)
 	}
-	if conn != nil && conn.hello != nil {
-		payload.DriverID = conn.hello.DriverID
-		payload.DriverKind = conn.hello.Kind
+	seen := make(map[string]struct{}, len(values))
+	scopes := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, exists := seen[value]; exists {
+			continue
+		}
+		seen[value] = struct{}{}
+		scopes = append(scopes, value)
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return 0, err
+	return scopes
+}
+
+func appendError(previous string, err error) string {
+	if err == nil {
+		return previous
 	}
-	seqs, err := s.opts.Journal.Append(ctx, []apphub.JournalEntry{{
-		SessionID: params.SessionID, Kind: "workspace.changed", At: s.opts.Now().UTC(), Payload: raw,
-	}})
-	if err != nil {
-		return 0, err
+	if previous == "" {
+		return err.Error()
 	}
-	if len(seqs) != 1 {
-		return 0, fmt.Errorf("journal returned %d seqs for one audit entry", len(seqs))
-	}
-	return seqs[0], nil
+	return previous + "; " + err.Error()
 }
 
 func handleMediaAttach(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {

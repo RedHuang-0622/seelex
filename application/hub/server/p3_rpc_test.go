@@ -40,31 +40,43 @@ func TestP3PolicyRoutesReachRegisteredHost(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		seen := make(chan string, 1)
+		wantMethods := []string{tc.method}
+		if tc.method == contracthub.MethodPolicyWrite {
+			wantMethods = append(wantMethods, apphub.UnitMethodSettingsApply)
+		}
+		seen := make(chan string, len(wantMethods))
 		go func(tc struct {
 			method string
 			params any
 			result any
 		}) {
-			frame, err := host.next(5 * time.Second)
-			if err != nil {
-				seen <- "read:" + err.Error()
-				return
-			}
-			var invoke contracthub.HostInvokeParams
-			_ = frame.DecodeParams(&invoke)
-			seen <- invoke.Method
-			resultFrame, resultErr := contracthub.NewResultFrame(frame.ID, tc.result)
-			if resultErr == nil {
-				_ = host.writer.WriteFrame(resultFrame)
+			for index := 0; index < len(wantMethods); index++ {
+				frame, err := host.next(5 * time.Second)
+				if err != nil {
+					seen <- "read:" + err.Error()
+					return
+				}
+				var invoke contracthub.HostInvokeParams
+				_ = frame.DecodeParams(&invoke)
+				seen <- invoke.Method
+				result := tc.result
+				if invoke.Method == apphub.UnitMethodSettingsApply {
+					result = map[string]any{"version": 1, "values": map[string]any{}}
+				}
+				resultFrame, resultErr := contracthub.NewResultFrame(frame.ID, result)
+				if resultErr == nil {
+					_ = host.writer.WriteFrame(resultFrame)
+				}
 			}
 		}(tc)
 		reply := driver.request(tc.method, tc.params)
 		if reply.Failed() {
 			t.Fatalf("%s rejected: %+v", tc.method, reply.Error)
 		}
-		if got := <-seen; got != tc.method {
-			t.Fatalf("host.invoke method = %q, want %q", got, tc.method)
+		for _, want := range wantMethods {
+			if got := <-seen; got != want {
+				t.Fatalf("host.invoke method = %q, want %q", got, want)
+			}
 		}
 	}
 }
@@ -91,7 +103,7 @@ func TestPolicyWritePublishesChangedNotification(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sub.Close() })
 	s := &Server{opts: Options{Push: fanout, Now: func() time.Time { return fixedNow }}}
-	s.publishPolicyChanged("s-policy", contracthub.PolicyOpSetPermissionTier)
+	s.publishPolicyChanged("s-policy", contracthub.PolicyOpSetPermissionTier, "session", "s-policy", 1)
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -108,7 +120,8 @@ func TestPolicyWritePublishesChangedNotification(t *testing.T) {
 		if err := json.Unmarshal(params.Payload, &payload); err != nil {
 			t.Fatal(err)
 		}
-		if payload.SessionID != "s-policy" || payload.Op != contracthub.PolicyOpSetPermissionTier {
+		if payload.SessionID != "s-policy" || payload.Op != contracthub.PolicyOpSetPermissionTier ||
+			payload.Scope != "session" || payload.ScopeID != "s-policy" || payload.Version != 1 {
 			t.Fatalf("payload = %+v", payload)
 		}
 		return

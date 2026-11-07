@@ -1,6 +1,7 @@
 package assembly
 
 import (
+	"encoding/json"
 	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
 	applicationtoolrecord "github.com/RedHuang-0622/seelex/application/execution/toolrecord"
 	inputdispatch "github.com/RedHuang-0622/seelex/application/input/dispatch"
@@ -33,6 +34,9 @@ type serviceState struct {
 	// toolRecords owns the per-session accumulators, leaf stages, switch, snapshot
 	// port and flush error. Host callbacks make draft and view policy explicit.
 	toolRecords *applicationtoolrecord.Application
+	// taskStates is the optional durable owner for the session-scoped
+	// TaskRecord aggregate. nil preserves minimal-host and legacy behavior.
+	taskStates applicationexecution.TaskStateStore
 
 	// draft 是"新建会话"草稿槽位（Core.ViewMu 保护）：早分配 SID 的草稿
 	// （HasSession=false，不建引擎 bundle）持有真实会话 ID 与工作区绑定；
@@ -50,6 +54,17 @@ type serviceState struct {
 	// 宿主能力（视图锁、快照写面、引擎与档位读数）经 `serviceKnobsHost` 注入；
 	// 加锁次序仍是 视图锁 → 组件锁（只单向），见该组件与适配的注释。
 	knobs *limit.Knobs
+
+	// livePublishMu protects per-session live-lane failures until the next turn
+	// starts. A failed tool event must not be cleared by a later event in the
+	// same boundary.
+	livePublishMu  sync.Mutex
+	livePublishErr map[string]error
+
+	settingsMu      sync.RWMutex
+	settingsVersion uint64
+	settingsValues  json.RawMessage
+	settingsScopes  map[string]json.RawMessage
 }
 
 type lifecycleRuntimeState struct {

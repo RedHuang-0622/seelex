@@ -19,7 +19,7 @@ type UnifiedDeps struct {
 	SnapshotOf          func(string) (protocol.SessionSnapshot, error)
 	Records             SessionRecordsPort
 	Agents              contract.AgentConversationPort
-	SubmitToSession     func(context.Context, string, string) error
+	SubmitToSession     func(context.Context, string, string, string) (dto.ChatReceipt, error)
 	SnapshotUnavailable error
 }
 
@@ -106,10 +106,18 @@ func (adapter mainConversation) Chat(ctx context.Context, ref dto.ConversationSe
 	if strings.TrimSpace(request.Message) == "" {
 		return dto.ChatReceipt{}, errors.New("conversation: message is required")
 	}
-	if err := adapter.application.deps.SubmitToSession(ctx, ref.SessionID, request.Message); err != nil {
+	receipt, err := adapter.application.deps.SubmitToSession(
+		ctx, ref.SessionID, request.Message, strings.TrimSpace(request.ClientMsgID),
+	)
+	if err != nil {
 		return dto.ChatReceipt{}, err
 	}
-	return dto.ChatReceipt{Accepted: true, SessionID: ref.SessionID, State: dto.RecoveryLive}, nil
+	receipt.SessionID = ref.SessionID
+	receipt.ClientMsgID = strings.TrimSpace(request.ClientMsgID)
+	if receipt.State == "" {
+		receipt.State = dto.RecoveryLive
+	}
+	return receipt, nil
 }
 
 func (adapter mainConversation) Recover(_ context.Context, ref dto.ConversationSessionRef) (dto.SessionRecovery, error) {

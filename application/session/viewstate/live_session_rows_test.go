@@ -51,3 +51,36 @@ func TestWithLiveSessionRowsSkipsDerivedSubagentSessions(t *testing.T) {
 		}
 	}
 }
+
+func TestEnrichDirectoryRowsFillsMissingNameFromTitleTable(t *testing.T) {
+	const sessionID = "s-existing-title"
+	domain := session.NewDomain()
+	defer domain.Close()
+	unit, err := session.NewSessionUnit(sessionID)
+	if err != nil {
+		t.Fatalf("NewSessionUnit: %v", err)
+	}
+	domain.Register(unit)
+
+	coordinator := NewCoordinator(Deps{
+		Core:  state.New(contract.Dependencies{}),
+		Units: domain,
+		TitleForSession: func(id string) string {
+			if id == sessionID {
+				return "Previous session title"
+			}
+			return ""
+		},
+	})
+	rows := coordinator.EnrichDirectoryRowsLocked([]model.SessionInfo{
+		{ID: sessionID},
+		{ID: "s-explicit-name", Name: "Keep this title"},
+	})
+
+	if rows[0].Name != "Previous session title" {
+		t.Fatalf("missing directory name = %q, want title-table fallback", rows[0].Name)
+	}
+	if rows[1].Name != "Keep this title" {
+		t.Fatalf("explicit directory name was overwritten: %q", rows[1].Name)
+	}
+}

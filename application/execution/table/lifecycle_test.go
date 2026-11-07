@@ -60,3 +60,43 @@ func TestLifecycleDispatchesSubagentAndTaskSignals(t *testing.T) {
 func TestLifecycleWithoutSignalsDoesNotStartWorkers(t *testing.T) {
 	NewLifecycle(LifecycleDeps{}).Start()
 }
+
+func TestAsyncConsumerRefreshesOnlyTheChangedBoardDomain(t *testing.T) {
+	asyncEvents := make(chan struct{}, 1)
+	teamworkBoardEvents := make(chan struct{}, 1)
+	stop := make(chan struct{})
+	taskRefresh := make(chan struct{}, 1)
+	teamRefresh := make(chan struct{}, 1)
+	go NewAsyncConsumer(AsyncConsumerDeps{
+		AsyncEvents:          asyncEvents,
+		TeamworkBoardEvents:  teamworkBoardEvents,
+		Stop:                 stop,
+		Refresh:              func() { taskRefresh <- struct{}{} },
+		RefreshTeamworkBoard: func() { teamRefresh <- struct{}{} },
+	}).Run()
+	defer close(stop)
+
+	asyncEvents <- struct{}{}
+	select {
+	case <-taskRefresh:
+	case <-time.After(time.Second):
+		t.Fatal("task/async signal did not refresh task boards")
+	}
+	select {
+	case <-teamRefresh:
+		t.Fatal("task/async signal also refreshed teamwork board")
+	default:
+	}
+
+	teamworkBoardEvents <- struct{}{}
+	select {
+	case <-teamRefresh:
+	case <-time.After(time.Second):
+		t.Fatal("teamwork signal did not refresh teamwork board")
+	}
+	select {
+	case <-taskRefresh:
+		t.Fatal("teamwork signal also refreshed task boards")
+	default:
+	}
+}

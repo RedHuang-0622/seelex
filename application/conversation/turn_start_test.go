@@ -188,6 +188,77 @@ func TestTurnStartApplicationQueuesRunningSessionBeforeDraining(t *testing.T) {
 	}
 }
 
+func TestTurnStartAdmissionReturnsClientIdentityAndQueueIndex(t *testing.T) {
+	unit, err := sessioncase.NewSessionUnit("session-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit.SetChatState(model.ChatState{Running: true, RequestID: "turn-running"}, nil)
+	application, _ := newTurnStartTestApplication(t, &turnStartTestView{}, unit)
+
+	receipt, err := application.StartForAdmission(context.Background(), "session-a",
+		applicationconversation.Request{DisplayInput: "queued"}.WithClientMsgIDs("client-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !receipt.Accepted || !receipt.Queued || receipt.ClientMsgID != "client-1" || receipt.QueueIndex != 0 {
+		t.Fatalf("queued admission = %+v", receipt)
+	}
+	pending := unit.PendingRequests()
+	if len(pending) != 1 || len(pending[0].ClientMsgIDs) != 1 || pending[0].ClientMsgIDs[0] != "client-1" {
+		t.Fatalf("queue lost client identity: %+v", pending)
+	}
+	items := unit.QueueItemProjection()
+	if len(items) != 1 || len(items[0].ClientMsgIDs) != 1 || items[0].ClientMsgIDs[0] != "client-1" {
+		t.Fatalf("chat queue projection lost client identity: %+v", items)
+	}
+}
+
+func TestTurnStartAdmissionReturnsTurnIDForIdleSubmission(t *testing.T) {
+	unit, err := sessioncase.NewSessionUnit("session-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	process := &turnStartTestProcess{}
+	application, _ := newTurnStartTestApplication(t, &turnStartTestView{}, unit)
+	// newTurnStartTestApplication uses an internal process; swap it through a
+	// focused application below so the accepted turn identity is observable.
+	var mu sync.RWMutex
+	queue := applicationconversation.NewQueue(applicationconversation.QueueDeps{
+		TurnState: applicationconversation.NewTurnState(),
+		Requests: applicationconversation.NewRequestApplication(applicationconversation.RequestDeps{
+			ParseModelEnvelope: func(string) (string, int, bool) { return "", 0, false },
+			WrapModelInput:     func(display, _ string) string { return display },
+		}),
+	})
+	application = applicationconversation.NewTurnStart(applicationconversation.TurnStartDeps{
+		ViewMu: &mu, Lifecycle: func() (bool, bool) { return false, false },
+		SessionUnit:        func(string) *sessioncase.SessionUnit { return unit },
+		IsActive:           func(string) bool { return false },
+		IsRestoringLocked:  func(string) bool { return false },
+		IsCompactingLocked: func(string) bool { return false },
+		Queue:              queue, Process: process, View: &turnStartTestView{},
+		TitleFor:       func(input string) model.SessionTitle { return model.SessionTitle{Value: input} },
+		SetSessionChat: func(string, model.ChatState) {}, PublishChatState: func(string) {},
+		SetCurrentTaskBatch: func(string, string) {}, PublishRuntimeProjections: func() {},
+		DiscardMailbox: func(string) {},
+		PublishEvent:   func(event.EventKind, uint64, string, string, any) {},
+		Dispatch:       func(context.Context, string, string, applicationconversation.Request) {},
+	})
+
+	request := applicationconversation.Request{DisplayInput: "hello"}.WithClientMsgIDs("client-2")
+	receipt, err := application.StartForAdmission(context.Background(), "session-a", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !receipt.Accepted || receipt.Queued || receipt.ClientMsgID != "client-2" || receipt.TurnID != "turn-a" {
+		t.Fatalf("idle admission = %+v", receipt)
+	}
+	if len(process.request.ClientMsgIDs) != 1 || process.request.ClientMsgIDs[0] != "client-2" {
+		t.Fatalf("turn process lost client identity: %+v", process.request)
+	}
+}
+
 func TestTurnStartApplicationDrainsRecoveredInputBeforeStarting(t *testing.T) {
 	unit, err := sessioncase.NewSessionUnit("session-a")
 	if err != nil {

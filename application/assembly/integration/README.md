@@ -2016,8 +2016,8 @@ go test ./application/assembly/integration -count=1
 - `func TestUpdateWorkItemStatusTodoThreeStates(t *testing.T)` — TestUpdateWorkItemStatusTodoThreeStates 走完整 Service 路径：
 - `func TestUpdateWorkItemStatusRejectsInvalid(t *testing.T)`
 - `func TestRefreshWorkTableSnapshotPublishesSubagentRows(t *testing.T)` — TestRefreshWorkTableSnapshotPublishesSubagentRows 验证被动触发：
-- `func waitForWorkTableEvent(t testing.TB, subscription protocol_event.Subscription) model.WorkTableEvent`
-- `func TestWorkTableEventCarriesSubagentTreeOnChange(t *testing.T)` — TestWorkTableEventCarriesSubagentTreeOnChange 验证详情入口的数据面：子代理
+- `func waitForBoardChanged(t testing.TB, subscription protocol_event.Subscription, board model.BoardKind) model.BoardChanged`
+- `func TestSubagentBoardCarriesTreeOnChange(t *testing.T)` — TestSubagentBoardCarriesTreeOnChange 验证详情入口的数据面：子代理
 
 ### workspace_file_usecase_test.go
 

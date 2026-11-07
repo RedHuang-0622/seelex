@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"context"
+	"strings"
 
 	"github.com/RedHuang-0622/seelex/application/prompt"
 	sessioncase "github.com/RedHuang-0622/seelex/application/session/state"
@@ -83,7 +84,24 @@ func (application *TurnProcessApplication) BeginLocked(
 	request Request,
 	options StartOptions,
 ) (context.Context, string, model.TranscriptEvent) {
-	requestID := application.deps.NextRequestID()
+	return application.BeginWithRequestIDLocked(parent, sessionID, unit, request, options, "")
+}
+
+// BeginWithRequestIDLocked starts a turn with a caller-owned request ID. The
+// host direct path uses the hub turn_id so snapshots, events and persistence all
+// share one identity.
+func (application *TurnProcessApplication) BeginWithRequestIDLocked(
+	parent context.Context,
+	sessionID string,
+	unit TurnUnit,
+	request Request,
+	options StartOptions,
+	requestID string,
+) (context.Context, string, model.TranscriptEvent) {
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" {
+		requestID = application.deps.NextRequestID()
+	}
 	// 新回合清续跑闸位：层二回到 continue、停止位清零——上一轮的 ⏸ 与"用户按过停止"
 	// 都不继承到这一轮（I2 在读侧判定保证，这里只是不让存档里堆着过期的位；
 	// 续跑账**不清**，它是跨回合的幂等/计数事实）。docs/arch/goal-auto-continue.md §2.8.4。
@@ -110,6 +128,7 @@ func (application *TurnProcessApplication) BeginLocked(
 	}
 	userEvent := application.deps.Tasks.AppendTranscriptEventLocked(model.TranscriptEvent{
 		TaskID: requestID, Role: "user", Content: request.DisplayInput,
+		ClientMsgIDs: append([]string(nil), request.ClientMsgIDs...),
 		// 图片随这条 user 行落盘：它是这句话的一部分（用户发了"这句 + 这几张图"），
 		// 冷恢复/回读据此才能把图重新摆在用户消息下面。
 		Images: request.Images,

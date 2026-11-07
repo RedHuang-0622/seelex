@@ -339,10 +339,52 @@ func (service *Service) activeQueuedChatRequestsLocked() []chatRequest {
 // publishSessionEvent 发布事件；装配的 EventHub 支持会话路由时携带
 // sessionID，否则退化为普通 Publish。
 func (service *Service) publishSessionEvent(kind protocol_event.EventKind, revision uint64, requestID, sessionID string, payload any) protocol_event.Event {
+	var published protocol_event.Event
 	if hub, ok := service.Events.(protocol_event.SessionAwareHub); ok {
-		return hub.PublishSession(kind, revision, requestID, sessionID, payload)
+		published = hub.PublishSession(kind, revision, requestID, sessionID, payload)
+	} else {
+		published = service.Events.Publish(kind, revision, requestID, payload)
 	}
-	return service.Events.Publish(kind, revision, requestID, payload)
+	if service.Deps.LiveEvents != nil && published.Kind != "" {
+		if err := service.Deps.LiveEvents.PublishLive(published); err != nil {
+			service.recordLivePublishError(sessionID, err)
+		}
+	}
+	return published
+}
+
+func (service *Service) recordLivePublishError(sessionID string, err error) {
+	if service == nil || err == nil {
+		return
+	}
+	service.livePublishMu.Lock()
+	if service.livePublishErr == nil {
+		service.livePublishErr = make(map[string]error)
+	}
+	if service.livePublishErr[sessionID] == nil {
+		service.livePublishErr[sessionID] = err
+	}
+	service.livePublishMu.Unlock()
+}
+
+// resetLivePublishError clears the live-lane barrier at turn start.
+func (service *Service) resetLivePublishError(sessionID string) {
+	if service == nil {
+		return
+	}
+	service.livePublishMu.Lock()
+	delete(service.livePublishErr, sessionID)
+	service.livePublishMu.Unlock()
+}
+
+// livePublishError reports the first failed live-lane publish in this turn.
+func (service *Service) livePublishError(sessionID string) error {
+	if service == nil {
+		return nil
+	}
+	service.livePublishMu.Lock()
+	defer service.livePublishMu.Unlock()
+	return service.livePublishErr[sessionID]
 }
 
 // publishViewSessionChanged 通告权威视图会话已被应用内部切换（进程级事件、

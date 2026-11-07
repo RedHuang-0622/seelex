@@ -12,7 +12,8 @@ Engine/queue 恢复、workspace 绑定与锁内激活。主要调用方是 core 
 - 并行读取 record 与 transcript，按需回退 legacy history；
 - 重建 transcript 与 provider history；
 - 恢复 Engine 历史、durable queue 与 system prompt；
-- 应用 workspace 绑定、epoch、active、tier、title 顺序。
+- 应用 workspace 绑定、epoch、active、tier、title 顺序；持久 record 标题存在时
+  只写这一份，history 猜名仅用于没有持久标题的旧会话，避免尾部窗口覆盖首问。
 
 非职责：
 
@@ -30,7 +31,8 @@ Engine/queue 恢复、workspace 绑定与锁内激活。主要调用方是 core 
 - `task.go`：Task/Plan/checkpoint/compaction 恢复。
 - `view.go`：record/legacy 可见窗口构造与安装。
 - `commit.go`：锁内 pending-tail、ChatState、Plan、workspace 与 revision。
-- `publish.go`：锁外 context、Runtime、Snapshot 与 LRU 发布。
+- `publish.go`：锁外 context、Runtime、Snapshot 与 LRU 发布；激活前优先加载
+  持久 TaskRecord 聚合，缺失时才回退 `SessionRecord.Tasks`。
 - `*_external_test.go`：`package cold_test` 的 stage 行为、失败语义与顺序测试；
   不读取 assembly 私有字段。
 
@@ -43,6 +45,8 @@ Engine/queue 恢复、workspace 绑定与锁内激活。主要调用方是 core 
 
 `ReadApplication` 并行读取 record 与 transcript；调用方保证后续 View 写面在正确
 锁内。错误包装、legacy fallback、Engine replace 与 queue 恢复顺序保持迁移前语义。
+TaskRecord 聚合加载发生在 context attach 之前；加载失败直接终止恢复，不留下
+“context 已挂、task 仍为空”的半恢复状态。
 
 ## 测试与验证
 
@@ -100,6 +104,8 @@ go test ./application/... -count=1
 - `func TestSessionColdPublishActivatesRuntimeAndLRU(t *testing.T)`
 - `func TestSessionColdPublishNonActiveStillAttachesAndTouches(t *testing.T)`
 - `func TestSessionColdPublishStopsOnContextError(t *testing.T)`
+- `func TestSessionColdPublishPrefersDurableTaskAggregate(t *testing.T)`
+- `func TestSessionColdPublishStopsBeforeContextOnTaskLoadError(t *testing.T)`
 
 ### read.go
 

@@ -10,6 +10,7 @@ import (
 type PublishDeps struct {
 	SetGlobalPrompt   func(prompt string)
 	AttachContext     func(location session_runtime.Location, sessionID string) error
+	LoadTasks         func(sessionID string) ([]dto.TaskRecord, bool, error)
 	SwitchTasks       func(sessionID string, tasks []dto.TaskRecord)
 	ClearSubagentTree func()
 	RestoreAnchors    func(sessionID string)
@@ -43,11 +44,23 @@ func (application *PublishApplication) Publish(
 	if mayActivate {
 		application.deps.SetGlobalPrompt(systemPrompt)
 	}
+	tasks := record.Tasks
+	if mayActivate {
+		if application.deps.LoadTasks != nil {
+			loaded, found, err := application.deps.LoadTasks(sessionID)
+			if err != nil {
+				return err
+			}
+			if found {
+				tasks = loaded
+			}
+		}
+	}
 	if err := application.deps.AttachContext(location, sessionID); err != nil {
 		return err
 	}
 	if mayActivate {
-		application.deps.SwitchTasks(sessionID, record.Tasks)
+		application.deps.SwitchTasks(sessionID, tasks)
 		application.deps.ClearSubagentTree()
 		application.deps.RestoreAnchors(sessionID)
 		application.deps.RefreshRuntime(sessionID)

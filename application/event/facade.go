@@ -28,7 +28,7 @@ const (
 	EventSubagentToolCompleted = kernelevent.EventSubagentToolCompleted
 	EventRuntimeChanged        = kernelevent.EventRuntimeChanged
 	EventChatChanged           = kernelevent.EventChatChanged
-	EventWorkTableChanged      = kernelevent.EventWorkTableChanged
+	EventBoardChanged          = kernelevent.EventBoardChanged
 	EventTaskChanged           = kernelevent.EventTaskChanged
 	EventInteractionOpened     = kernelevent.EventInteractionOpened
 	EventInteractionClosed     = kernelevent.EventInteractionClosed

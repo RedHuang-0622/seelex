@@ -57,9 +57,12 @@ func (application *ActivationApplication) PrepareLocked(
 	unit := application.deps.UnitFor(sessionID)
 	unit.SetCancel(nil)
 	application.deps.ApplyStoredTier(sessionID, storedTier)
-	application.deps.SetTitle(sessionID, model.SessionTitle{Value: name, Source: "legacy_history"})
-	if hasRecord {
+	// 持久标题存在时只写一次 record 标题。history 可能只是尾部窗口，
+	// 其第一条 user 消息不一定是会话第一问，不得先写穿再让首写锁把它固化。
+	if hasRecord && record.Title.Value != "" {
 		application.deps.SetTitle(sessionID, record.Title)
+	} else if name != "" {
+		application.deps.SetTitle(sessionID, model.SessionTitle{Value: name, Source: "legacy_history"})
 	}
 	return ActivationResult{MayActivate: mayActivate, Name: name, Unit: unit}
 }

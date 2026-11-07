@@ -154,6 +154,21 @@ func TestAdaptEngineMessageMapsToolCalls(t *testing.T) {
 	}
 }
 
+func TestAdaptEngineMessageMapsToolOutputIdentity(t *testing.T) {
+	const output = `{"items":[{"text":"inspect","done":false}],"total":1}`
+	message := adaptEngineMessage(contract.EngineMessage{
+		Role: "tool", ToolCallID: "call-1", Name: "todo_status",
+		Content: output, ContentSet: true,
+	}, nil, hidingDisplay)
+	if message.Tool == nil {
+		t.Fatal("tool output row lost its tool identity; the GUI will render it as raw JSON")
+	}
+	if message.Tool.ID != "call-1" || message.Tool.Name != "todo_status" ||
+		message.Tool.Result != output || message.Tool.Status != dto.ToolEventSuccess {
+		t.Fatalf("tool output = %#v, want call-1/todo_status/result/success", message.Tool)
+	}
+}
+
 // TestIsVisibleHistoryMessageJudgesDisplayedUserContent 钉住可见性判据：system 恒
 // 不可见；user 以**归一化后**的正文判空；assistant/tool 恒可见（正文由投影清空，
 // 行本身仍占位，否则工具卡片与其结果会丢）。

@@ -543,7 +543,7 @@ Role Account / Permission / Inheritance（AP-065～067）的应用判据已迁�
 | 包 | 生态位 |
 |---|---|
 | [../../kernel/react/](../../kernel/react/README.md) | 流式批次管道（`StreamBatcher`）与 `<think>` 可见输出剥离（M5-R7 归位，包名 `chat`） |
-| [../../kernel/worktable/](../../kernel/worktable/README.md) | worktable.changed CSP 汇聚发布器（latest-wins、背压、关闭排空尾态） |
+| [../../kernel/worktable/](../../kernel/worktable/README.md) | WorkItem/批次/trace 的纯投影与格式规则；不发事件、不持 publisher |
 | [../../backend/engine/input/](../../backend/engine/input/README.md) | 命令注册表与输入路由（M5-R7 归位，包名 `input_router`） |
 | [../../kernel/contextcontrol/](../../kernel/contextcontrol/README.md) | 窗口策略配置加载（M5-R7 归位，包名 `context_control`；plan 原写与本包同目录，一目录两包不成立，按"一包一目录"落成子目录） |
 | [../../kernel/session/](../../kernel/session/README.md) | 会话持久化/目录/项目绑定协调器（M5-R7 归位，包名 `session_runtime`） |
@@ -618,6 +618,10 @@ transcript 按会话顺序重建。这样恢复前后的上下文前缀字节一
 ## Snapshot/Event 协议
 
 每次状态变化先在锁内 bump revision，再在锁外 Publish。Snapshot 可独立重建全部 UI；Event 只负责低延迟增量。Message ID 由 Service 生成并在 history prepend 时保持稳定。
+
+`board.changed` 的 envelope revision 与会话视图 revision 对齐；
+payload 内的 `revision` 只表示对应领域 Board 的本地序号。前端对 envelope 做
+陈旧判据，对 payload revision 只做投影记录，两者不能共用同一个数。
 
 Event 自 M1 起携带 `session_id` 路由键（`EventHub.PublishSession`），
 `SubscribeSession` 可按会话过滤订阅；Snapshot 的会话归属由
@@ -858,28 +862,34 @@ Application 只做窄转发，不实现 sequencer、floor、draft 删除或 comp
 
 ## 工作表格（Work Table）
 
-工作表格是右侧工作台的统一读模型：`buildWorkTable`（纯函数，锁内构建）把
+工作表格是右侧工作台的统一读视图：领域 Board 从 task/plan/async/subagent/teamwork
+来源生成 `board.changed`，前端再组合 `WorkTableView`。`buildWorkTable` 纯函数仍把
 `Runtime.Plan` / `Runtime.TodoItems` / `Engine.SubAgentTree()` 归一为扁平
 `WorkItem` 行（phase/task/status/assignee/dependencies/attachments + trace），
 行数与 trace 有界（`work_table_rows` / `plan_node_events` / `evidence_chars`）。
-增量经 `worktable.changed` 发布，payload 只带表格（CSP 汇聚发布器
-latest-wins，避免整份 runtime 深拷贝与 JSON）。`UpdateWorkItemStatus` v1 仅
+增量按 Todo/Task/Subagent/Teamwork 领域分别发布，不再产生后端统一 WorkTable；
+`UpdateWorkItemStatus` v1 仅
 支持 todo 三态（pending/doing/done），经 `RuntimePort.SetTodoStatus` 落到
 todoState mailbox actor（Actor + Mailbox 并发安全）；plan/subagent 状态由
 执行器权威管理，手动更新返回明确错误。
 
 子代理生命周期是被动数据源：`fork_subagents` 注册/节点完成时，
 `seelebridge` 树 observer 触发 `Service.RefreshWorkTableSnapshot`
-（锁外取树 → 锁内重建 → 发布 `worktable.changed`），无需模型调用任何工具；
+（锁外取树 → 锁内同步 → 发布 subagent `board.changed`），无需模型调用任何工具；
 done 节点有界保留（`subagentTreeRetainDone`），工作表格持续展示已完成
 任务，直到显式清空。
 
 task 体系：`backend/tool/task/task.go`（`TaskRegistry` actor）是唯一权威源（Actor + Mailbox，
 保护粒度=task），todolist 融合为 kind=todo 的 task；主动 `taskadd` 与被动
 plan/subagent 生命周期同步都落到注册表；`syncTasksFromSources`（锁外外部
-端口）做幂等同步，`publishTaskDeltas` 发布 `task.changed`（逐任务）与
-`worktable.changed`（结构）；retry 计数、B6 子代理装配 task_id、SessionRecord
+端口）做幂等同步，`publishTaskDeltas` 发布 `task.changed` 与领域
+`board.changed`；retry 计数、B6 子代理装配 task_id、SessionRecord
 快照复用 stack 存储均在此体系内。
+
+装配顺序注意：conversation turn 先于 `workTableRuntime` 构造。需要调用
+WorkTable runtime 的闭包必须在**调用时**解析 `service.components.workTableRuntime`；
+提前保存方法值会固定当时的 nil receiver，使普通工具完成后的 Board 刷新变成
+静默空操作。当前工具完成刷新与持久水位回调都采用延迟解析并要求非 nil。
 
 工作表格的作用域是**项目/全局**（跨会话台账），不是会话粒度：投影数据源
 `RuntimePort.TaskSnapshot()` 合并实时注册表（当前会话）与各会话 scope 分区，

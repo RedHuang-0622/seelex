@@ -11,7 +11,8 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-// JournalEntry 是一条要落盘的宿主事件。
+// JournalEntry is a legacy host-event row used only by migration tests and
+// read-compatibility fixtures. Production hub code no longer appends it.
 //
 // 它是**事实**（回合真的发生过什么），所以先落盘再扇出：
 //   - 落盘成功 → 分配推送 seq 并 Publish；
@@ -42,30 +43,15 @@ func (e JournalEntry) Validate() error {
 
 var contractMissingSessionID = fmt.Errorf("missing session_id")
 
-// EventJournal 是宿主事件的持久化端口（写权真相的落点）。
-//
-// **nil = 未装配**：hub 不知道数据根时不落盘，此时 host.append 必须显式拒绝
-// （METHOD_NOT_IMPLEMENTED），绝不"先在内存里排着、以后再落"——那等于把
-// "已 append" 做成一句会和盘上事实分叉的话。
-type EventJournal interface {
-	// Append 落盘一批事件，返回与 entries 等长的落盘序号（同一会话内单调递增）。
-	// 返回错误时调用方**不得**推送其中任何一条。
-	Append(ctx context.Context, entries []JournalEntry) ([]uint64, error)
-	// LastSeq 返回某会话最后一条落盘序号（0 = 还没有）。
-	LastSeq(ctx context.Context, sessionID string) (uint64, error)
-	// Tail 返回某会话已落盘的全部宿主事件（按落盘 seq 升序）。
-	//
-	// 存在的理由只有一个：**崩溃接管要知道哪些回合没有结局**（wi-p2-recover）。
-	// 判定必须有读面，否则接管方只能"猜上一任跑没跑完"，而猜错的两种方向
-	// 一次是不可逆的（把半截输出当成功 / 把完整回合抹成中断）。
-	//
-	// 实现纪律：只返回**本端口写进去的**行（同一份日志里其它子系统的执行事实
-	// 不属于回合时间线，跳过即可）；读不出来必须返回错误，不得返回空切片冒充
-	// "这个会话没有事件"——后者会让接管方以为"不用标 interrupted"。
+// EventLogReader is the read-only compatibility view over legacy host events.
+// It exists for historical migration and orphan-approval reconstruction; it is
+// not an event writer and the hub never appends through it.
+type EventLogReader interface {
+	// Tail returns legacy host events for one session in durable seq order.
 	Tail(ctx context.Context, sessionID string) ([]contracthub.JournalEvent, error)
 }
 
-// MemoryJournal 是 EventJournal 的内存实现。
+// MemoryJournal is an in-memory legacy reader plus test seeding helper.
 //
 // 生态位：**只给测试与本地自检用**，不是生产落盘。生产由 boot 装配
 // store 事件库实现（见 boot/hub.go）。它仍然严格实现"返回错误则一条都不接受"
@@ -84,7 +70,7 @@ func NewMemoryJournal() *MemoryJournal {
 	return &MemoryJournal{seqs: make(map[string]uint64), rows: make(map[string][]JournalEntry)}
 }
 
-// Append 实现 EventJournal。
+// Append is retained only for legacy-fixture setup.
 func (m *MemoryJournal) Append(_ context.Context, entries []JournalEntry) ([]uint64, error) {
 	if len(entries) == 0 {
 		return nil, nil

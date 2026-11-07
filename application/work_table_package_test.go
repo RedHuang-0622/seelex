@@ -9,13 +9,16 @@ import (
 	"testing"
 )
 
-func TestWorkTablePublisherIsExtractedFromCore(t *testing.T) {
+func TestWorkTableDomainProjectionIsExtractedFromCore(t *testing.T) {
 	applicationDir := sourceApplicationDir(t)
-	for _, name := range []string{"application.go", "runtime.go", "trace.go", "consumer.go", "lifecycle.go", "projection.go"} {
+	for _, name := range []string{"runtime.go", "trace.go", "consumer.go", "continuation.go", "lifecycle.go", "projection.go"} {
 		path := filepath.Join(applicationDir, "execution", "table", name)
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("application/execution/table/%s is required: %v", name, err)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(applicationDir, "execution", "table", "application.go")); !os.IsNotExist(err) {
+		t.Fatalf("application/execution/table/application.go must stay removed after the unified WorkTable publisher retirement: err=%v", err)
 	}
 
 	statePath := filepath.Join(applicationDir, "assembly", "service_state.go")

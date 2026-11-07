@@ -46,7 +46,7 @@ const (
 	EventSubagentToolCompleted = event.EventSubagentToolCompleted
 	EventRuntimeChanged        = event.EventRuntimeChanged
 	EventChatChanged           = event.EventChatChanged
-	EventWorkTableChanged      = event.EventWorkTableChanged
+	EventBoardChanged          = event.EventBoardChanged
 	EventTaskChanged           = event.EventTaskChanged
 	EventTeamChanged           = event.EventTeamChanged
 	EventTeammateToolStarted   = event.EventTeammateToolStarted

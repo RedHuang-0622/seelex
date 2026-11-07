@@ -343,6 +343,9 @@ durable queue 恢复/回填和 system prompt 写入顺序。Snapshot/View 安装
 
 `Session cold task application` 集中 transcript seq、record/context compaction 事实、
 retainedFrom、Task/Plan/checkpoint 恢复，以及无 record 时清空任务状态。
+TaskRecord 聚合的冷恢复由 cold publish 在 context 挂接前完成：优先读取
+`ExternalPorts.TaskStates`，只有持久聚合缺失时才回退 `SessionRecord.Tasks`；
+读取失败终止恢复，避免 Todo/Task 在 sessiond 换代后静默清空。
 
 ### 冷加载 View 构造与安装（AP-044 首个切片，已实现）
 
@@ -354,6 +357,8 @@ retainedFrom、Task/Plan/checkpoint 恢复，以及无 record 时清空任务状
 
 `Session cold publish application` 固定全局 prompt 回退、context 四栈挂接、active
 task/subagent 运行面切换、runtime 发布、catalog 刷新和 resident/content LRU。
+active task 运行面切换前先加载会话级 TaskRecord 聚合，保证空内存注册表不会覆盖
+磁盘上的 Todo/Task 事实。
 
 ### 冷加载锁内收口（AP-046 首个切片，已实现）
 
@@ -619,12 +624,14 @@ ToolRecord host adapter 与 subagent/teammate 终态收口位于
 `Accumulator` 与叶子 `Stage` 已归 ToolRecord 包，
 `store/record` 已退场；存储只消费整份快照端口。
 
-### WorkTable Publisher 包（AP-115C1，已实现）
+### 领域 Board 与 WorkTableView（v20，已实现）
 
-`worktable.changed` 的 latest-wins 发布器、子代理树 payload 签名去重与关闭尾态
-迁入 [`application/execution/table`](execution/table/README.md)。assembly 只保留
-过滤后的树快照、session ID 和 EventHub 回调；WorkItem 行/批次/打点判据仍在
-`kernel/worktable`。
+后端统一 WorkTable publisher 与 `worktable.changed` 已删除。
+[`application/execution/table`](execution/table/README.md) 驱动
+`application/execution/board/boardset` 的四个领域 actor，发布
+Todo/Task/Subagent/Teamwork 各自的 `board.changed`。assembly 只保留来源快照、
+session ID 和 EventHub 回调；WorkItem 行/批次/打点纯函数仍在 `kernel/worktable`，
+跨领域 `WorkTableView` 由 GUI/TUI 冷快照和增量 reducer 组合。
 
 该包的输入投影切片进一步承接请求尾部 TraceBlock 的会话过滤、稳定排序、行预算和
 async/teamwork 读法提示；assembly 只采集不可变输入并调用 `BuildTraceBlock`。
@@ -633,6 +640,8 @@ completion trigger、safe-call 和 stop 控制。
 subagent/task consumer 与三路 start-once 生命周期同样由该包编排。
 WorkItem 行、批次和 task-change 依赖补齐也已统一委托 `BuildRows` /
 `WorkItemForRecord`，行构建算法仍只在 `kernel/worktable`。
+task-change consumer 同时提交整份 TaskRecord 聚合；持久水位推进也会触发同一
+聚合落盘，失败进入显式边界错误，不会让 Board 显示成功而恢复链静默落后。
 
 ### 基础命令注册包（AP-115D1，已实现）
 

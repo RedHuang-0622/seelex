@@ -17,6 +17,8 @@
 - 单个 ChatTurn 从输入准备到 commit/finalize 的应用编排。
 - 单个持久回合的 artifact → session → compaction 跨聚合写序。
 - 统一 main/subagent/teammate 会话的 View、Chat、Recover 路由。
+- 回合起点的用户行采用 transcript 事件坐标作为稳定 ID；流式助手占位统一使用
+  `turn:<request_id>:assistant`，不借用用户行或视图展示序号。
 
 ## 非职责
 
@@ -31,7 +33,8 @@
 - `submission.go`：`SubmissionApplication`；拥有一次输入到 Request/Budget、
   当前 draft materialization 与显式后台 session 提交的边界。
 - `turn_start.go`：`TurnStartApplication`；唯一拥有 restoring/compacting 延后、
-  running 入队、恢复队列排空、turn 起点投影与启动发布顺序。
+  running 入队、恢复队列排空、turn 起点投影与启动发布顺序，并给出起点用户行
+  的 transcript 坐标和流式助手占位的稳定身份。
 - `turn_budget.go`：`TurnBudgetFinalizerApplication`；唯一定义预算耗尽后的
   text-only `+1` 收尾输入并编排 prepare/stream/cleanup。
 - `turn_error.go`：`TurnErrorApplication`；按权威 Task 状态分类取消、provider
@@ -355,7 +358,8 @@ go test ./application/... -count=1
 - `func (application *TurnStartApplication) StartFor(ctx context.Context, sessionID string, request Request) error` — StartFor starts or queues one request for an explicit session.
 - `func (application *TurnStartApplication) startLocked( ctx context.Context, sessionID string, request Request, ) error`
 - `func (application *TurnStartApplication) ensureTitleLocked(sessionID string, active bool, input string)`
-- `func (application *TurnStartApplication) appendTurnMessagesLocked( sessionID string, active bool, input string, userEvent model.TranscriptEvent, ) (model.Message, model.Message)`
+- `func AssistantMessageOrigin(sessionID, requestID string, userEvent model.TranscriptEvent) model.MessageOrigin` — AssistantMessageOrigin returns the one stable identity used by an accepted
+- `func (application *TurnStartApplication) appendTurnMessagesLocked( sessionID string, requestID string, active bool, input string, userEvent model.TranscriptEvent, ) (model.Message, model.Message)`
 - `func (application *TurnStartApplication) publishStart( sessionID, requestID string, revision uint64, user, assistant model.Message, userEvent model.TranscriptEvent, )`
 
 ### turn_start_test.go

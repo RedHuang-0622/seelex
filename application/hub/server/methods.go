@@ -29,12 +29,17 @@ var methodHandlers = map[string]methodHandler{
 	// 收完事实由推送面 + `--exit-when-drained` 的进程退出告知。
 	contracthub.MethodBoardShutdown: handleBoardShutdown,
 
+	// 会话挂接（v23，B3）：一次原子 Attach = 基线 + 水位 + 补读页 + 宿主期号，
+	// 编排既有读面（见 attach_rpc.go），不新增第二份读形状。
+	contracthub.MethodSessionAttach: handleSessionAttach,
+
 	// 宿主面（wi-p1-lease）：写权申请 / 续租 / 写闸门 / 交还。
 	// 接的是 application/hub.LeaseArbiter，epoch 真相仍在 store（D9）。
-	contracthub.MethodHostRegister:   handleHostRegister,
-	contracthub.MethodHostHeartbeat:  handleHostHeartbeat,
-	contracthub.MethodHostAppend:     handleHostAppend,
-	contracthub.MethodHostDeregister: handleHostDeregister,
+	contracthub.MethodHostRegister:     handleHostRegister,
+	contracthub.MethodHostHeartbeat:    handleHostHeartbeat,
+	contracthub.MethodHostAppend:       handleHostAppend,
+	contracthub.MethodHostEventPublish: handleHostEventPublish,
+	contracthub.MethodHostDeregister:   handleHostDeregister,
 
 	// 观察者面（wi-p1-push-rpc）：注册 + 逐连接推送循环 / 推进游标 / 幂等注销。
 	// 接的是 application/hub.Fanout（扇出器），推送帧由连接自己的循环写出去。
@@ -62,6 +67,7 @@ var methodHandlers = map[string]methodHandler{
 	// 子进程进度上行（wi-m2-progress-hub）：单向 push、按 (sub_id, seq) 幂等，
 	// 不进 pending 表、不参与计数（§6.2/§6.3）。落点是索引行里的可选 subsessions 摘要。
 	contracthub.MethodHostSubsessionProgress: handleHostSubsessionProgress,
+	contracthub.MethodHostSubsessionReclaim:  handleHostSubsessionReclaim,
 
 	// 宿主收尾语义：先 drained 再 deregister（判据 6 的顺序证据）。
 	contracthub.MethodHostDrained: handleHostDrained,
@@ -115,6 +121,8 @@ var methodHandlers = map[string]methodHandler{
 	// 前两个只读会话内容端口；interaction.answer 只路由到宿主（板不解释业务）。
 	contracthub.MethodSessionSnapshot:   handleSessionSnapshot,
 	contracthub.MethodSessionHistory:    handleSessionHistory,
+	contracthub.MethodSessionEvents:     handleSessionEvents,
+	contracthub.MethodFrontendClose:     handleFrontendClose,
 	contracthub.MethodInteractionAnswer: handleInteractionAnswer,
 
 	// 孤儿审批的人工处置口（wi-p5-orphan，ProtoVersion=5）：列出 + 处置。

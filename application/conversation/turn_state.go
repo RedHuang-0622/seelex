@@ -33,8 +33,15 @@ func (*TurnStateApplication) BeginLocked(unit ChatStateUnit, requestID string) {
 // ProjectQueueLocked projects queued inputs into ChatState.
 func (*TurnStateApplication) ProjectQueueLocked(unit QueueProjectionUnit) ([]string, int) {
 	displays, count := unit.QueueProjection()
+	items := []model.ChatQueueItem(nil)
+	if projection, ok := unit.(interface {
+		QueueItemProjection() []model.ChatQueueItem
+	}); ok {
+		items = projection.QueueItemProjection()
+	}
 	unit.UpdateChat(func(chat *model.ChatState) {
 		chat.InputQueue = displays
+		chat.InputQueueItems = items
 		chat.QueuedCount = count
 	}, nil)
 	return displays, count

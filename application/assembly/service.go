@@ -82,6 +82,7 @@ type ExternalPorts struct {
 	HostSessionForToolCall func(context.Context) string
 	Goal                   *applicationgoal.Coordinator
 	ReviewProcessor        applicationreview.ProcessorFactory
+	TaskStates             applicationexecution.TaskStateStore
 }
 
 func New(deps contract.Dependencies, ports ExternalPorts) (*Service, error) {
