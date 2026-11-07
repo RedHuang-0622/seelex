@@ -789,6 +789,72 @@ test("styles.css 消费邻接中介类：交界圆角与间距归零，外侧角
   }
 });
 
+// 工具调用分类图标：kind → 图标键的一张表 + 查表函数（components.js），
+// 前端不猜工具名前缀；kind 缺省 / 未知 / 空串一律回退 terminal。
+// 断言特征路径子串 = ICONS 各键独有的 path 签名，避免依赖完整 SVG 文本。
+const KIND_ICON_SIGNATURES = {
+  read: "m21 21-4.3-4.3",           // search
+  write: "M21.174 6.812",           // pen-line
+  bash: "m5 7 4 4-4 4",             // terminal
+  computer: "M14 4.1 12 6",         // mouse-pointer-click
+  async: "M17 22v-4.172",           // hourglass
+  web: "a14.5 14.5 0 0 0 0 20",     // globe
+  plugin: "M15.39 4.39"             // puzzle
+};
+
+function toolSymbolForKind(kind) {
+  const tool = { id: `call-${kind || "none"}`, name: "some_tool", arguments: "{}" };
+  if (kind !== undefined) tool.kind = kind;
+  const model = renderConversationModel([
+    { id: `t-${kind || "none"}`, role: "tool", tool },
+    { id: `t-end-${kind || "none"}`, role: "tool_result", tool: { id: `call-${kind || "none"}`, name: "some_tool", result: "ok" } }
+  ]);
+  const item = model.items.find(entry => entry.html.includes(`data-tool-id="call-${kind || "none"}"`));
+  assert.ok(item, `kind=${kind} 的工具行必须渲染出来`);
+  const symbol = item.html.match(/<span class="tool-symbol">([\s\S]*?)<\/span>/);
+  assert.ok(symbol, `kind=${kind} 的工具行必须有 tool-symbol 图标位`);
+  return symbol[1];
+}
+
+test("七种工具类别各渲染对应的分类图标", () => {
+  for (const [kind, signature] of Object.entries(KIND_ICON_SIGNATURES)) {
+    assert.match(
+      toolSymbolForKind(kind),
+      new RegExp(signature.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+      `kind=${kind} 应渲染出签名 ${signature} 对应的分类图标`
+    );
+  }
+});
+
+test("未知 kind 与缺省 kind 回退 terminal 图标", () => {
+  for (const kind of ["mystery", "", undefined]) {
+    assert.match(
+      toolSymbolForKind(kind),
+      /m5 7 4 4-4 4/,
+      `kind=${JSON.stringify(kind)} 应回退 terminal 图标`
+    );
+  }
+  // 未知 kind 不得误命中任何一张分类图标签名。
+  const unknown = toolSymbolForKind("mystery");
+  for (const [kind, signature] of Object.entries(KIND_ICON_SIGNATURES)) {
+    if (kind === "bash") continue;
+    assert.doesNotMatch(unknown, new RegExp(signature.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  }
+});
+
+test("工具域分组行显示该域最新一次调用的类别图标", () => {
+  const model = renderConversationModel([
+    { id: "g-1", role: "tool", tool: { id: "call-g1", name: "some_tool", arguments: "{}", kind: "web" } },
+    { id: "g-2", role: "tool", tool: { id: "call-g2", name: "some_tool", arguments: "{}", kind: "write" } }
+  ]);
+  const group = model.items.find(item => item.meta.kind === "tool" && item.html.includes('data-tool-count="2"'));
+  assert.ok(group, "连续两次调用必须并成工具域分组行");
+  // 分组行展示 current（最新一次）的类别：write → pen-line。
+  const symbol = group.html.match(/<span class="tool-symbol">([\s\S]*?)<\/span>/);
+  assert.ok(symbol, "分组行必须有 tool-symbol 图标位");
+  assert.match(symbol[1], /M21\.174 6\.812/, "分组行应渲染最新成员的 write 分类图标");
+});
+
 test("收束态工具行只显示工具类型，不带行框、命令、状态和元数据", async () => {
   const rules = cssRules(await readFile(new URL("./styles.css", import.meta.url), "utf8"));
   const summaryRule = rules.find(rule =>

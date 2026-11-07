@@ -96,6 +96,9 @@ export function agentConversationMessages(page = {}) {
           id: clean(record.tool_call_id),
           name: clean(record.tool_name) || "tool",
           arguments: clean(record.content),
+          // tool_kind 是工具能力/权限类别（判据在后端 registry，见 dto.ConversationRecord），
+          // 透传给 components.js 的分类图标查表；缺省回退由 toolKindIcon 兜底。
+          toolKind: clean(record.tool_kind),
           status: toolStatus(record)
         }
       });
@@ -113,6 +116,8 @@ export function agentConversationMessages(page = {}) {
           result: clean(record.content),
           error: clean(record.error),
           status: toolStatus(record),
+          // tool_result 与 tool_call 两帧同值：结果行也带类别，图标不因合帧而丢。
+          toolKind: clean(record.tool_kind),
           truncated: record.truncated === true
         }
       });

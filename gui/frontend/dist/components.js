@@ -49,8 +49,37 @@ const ICONS = {
   star: '<path d="m12 4 2.5 5.1 5.5.8-4 3.9.95 5.5L12 16.7l-4.95 2.6.95-5.5-4-3.9 5.5-.8z" fill="currentColor" stroke="none"/>',
   "star-outline": '<path d="m12 4 2.5 5.1 5.5.8-4 3.9.95 5.5L12 16.7l-4.95 2.6.95-5.5-4-3.9 5.5-.8z"/>',
   user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>',
-  layer: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>'
+  layer: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+  // 工具调用分类图标（pen-line / mouse-pointer-click / hourglass / globe / puzzle）：
+  // 供下方 TOOL_KIND_ICONS 按 tool.kind 查表使用，终端、搜索两键复用上面的既有条目。
+  // 路径为 lucide（ISC）的离线 stroke 子集，风格与上表一致（24 viewBox、currentColor）。
+  "pen-line": '<path d="M13 21h8"/><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+  "mouse-pointer-click": '<path d="M14 4.1 12 6"/><path d="m5.1 8-2.9-.8"/><path d="m6 12-1.9 2"/><path d="M7.2 2.2 8 5.1"/><path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z"/>',
+  hourglass: '<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  puzzle: '<path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/>'
 };
+
+// TOOL_KIND_ICONS 是「工具类别 → 图标」的唯一判据表：类别由后端在工具事件上以
+// tool.kind 声明一次（词表 "read" | "write" | "bash" | "computer" | "async" |
+// "web" | "plugin" | ""），前端只查表消费，不做工具名前缀猜测。类别只换形状、
+// 不换颜色——颜色通道留给状态（running/done/failed，见 statusMeta），两通道正交。
+// kind 缺省 / 未知 / 空串一律回退 terminal（未知回退，不是第二判据）。
+const TOOL_KIND_ICONS = {
+  read: "search",
+  write: "pen-line",
+  bash: "terminal",
+  computer: "mouse-pointer-click",
+  async: "hourglass",
+  web: "globe",
+  plugin: "puzzle"
+};
+const TOOL_KIND_FALLBACK_ICON = "terminal";
+
+// toolKindIcon 查表：返回该工具类别应显示的 ICONS 键名。
+function toolKindIcon(kind) {
+  return TOOL_KIND_ICONS[kind] || TOOL_KIND_FALLBACK_ICON;
+}
 
 // Google Material Symbols Rounded 的离线路径子集。运行期没有网络，图标不引 CDN；
 // 这里只登记团队看板实际使用的语义图标。路径数据来自 google/material-design-icons
@@ -430,6 +459,7 @@ export function buildConversationItems(messages = []) {
           messageID: String(message.id || ""),
           id: "",
           name: placeholderName,
+          toolKind: "",
           input: "",
           output: "工具结果缺少关联身份",
           error: "工具结果缺少关联身份",
@@ -458,6 +488,7 @@ export function buildConversationItems(messages = []) {
         target.status = tool.error ? "error" : (tool.status || "success");
         target.duration = tool.duration || target.duration;
         target.outputAttached = true;
+        target.toolKind = target.toolKind || tool.kind || "";
         target.resultRef = tool.result_ref || "";
         target.truncated = Boolean(tool.truncated);
         target.totalChars = Number(tool.total_chars) || 0;
@@ -470,6 +501,9 @@ export function buildConversationItems(messages = []) {
       messageID: String(message.id || ""),
       id: tool.id || "",
       name: tool.name || "tool",
+      // toolKind 透传后端声明的工具类别（tool.kind 词表见 TOOL_KIND_ICONS）；
+      // item.kind 是渲染行类型（"tool"/"message"），两者互不相干。
+      toolKind: tool.kind || "",
       input: tool.arguments || "",
       output: tool.error || tool.result || (isOutput ? message.content || "" : ""),
       error: tool.error || "",
@@ -695,6 +729,8 @@ function renderToolDomainList(members, payloads) {
 // renderToolCall 渲染一条工具调用：summary 是与左栏会话行同族的单行摘要，
 // details 展开后才是入参/出参抽屉。摘要与抽屉共用一个 key，展开态由浏览器原生
 // <details> 保存，增量重绘时由 conversation-view 的 UI state 原样恢复。
+// 摘要行图标按 tool.toolKind（后端声明的工具类别）查 TOOL_KIND_ICONS 显示分类
+// 图标；kind 缺省 / 未知回退 terminal。分组行取 current（最新一次）成员的类别。
 function renderToolCall(tool, key, above = false, below = false, payloads = new Map(), toolCount = 1, nodeKey = key, domainMembers = null) {
   const status = statusMeta(tool.status, tool.error);
   const joined = joinedAttrs(above, below);
@@ -723,7 +759,7 @@ function renderToolCall(tool, key, above = false, below = false, payloads = new 
   return `<details class="tool-run ${status.className} tool-call-row${isDomain ? " tool-domain" : ""}${joined.className}" data-conversation-key="${escapeHtml(nodeKey)}" data-trajectory-key="${escapeHtml(key)}" data-tool-id="${escapeHtml(tool.id || key)}" data-tool-count="${toolCount}"${isDomain ? ' data-tool-domain="true"' : ""} data-wheel-kind="tools" data-wheel-label="${escapeHtml(wheelLabel)}" aria-busy="${running ? "true" : "false"}"${joined.dataAttrs}>
     <summary class="tool-call-summary" title="${running ? `正在运行 ${escapeHtml(tool.name)}` : `${escapeHtml(tool.name)} ${escapeHtml(status.label)}`}${toolCount > 1 ? `；最近 1/${toolCount} 次工具调用` : ""}；展开查看入参和出参">
       <span class="tool-call-caret" aria-hidden="true"></span>
-      <span class="tool-symbol">${icon("terminal", 13)}</span>
+      <span class="tool-symbol">${icon(toolKindIcon(tool.toolKind), 13)}</span>
       <span class="tool-name-cluster"><strong class="chat-chip-name tool-call-name" data-tool-label="${escapeHtml(tool.name)}" data-motion-purpose="feedback" data-motion-trigger="state-change" data-motion-phase="${running ? "running" : status.phase}">${escapeHtml(tool.name)}</strong>${toolCount > 1 ? `<span class="tool-group-count" title="这一工具域共 ${toolCount} 次调用；此处只显示最新一次">${toolCount}</span>` : ""}</span>
       ${invocation ? `<span class="tool-command">${escapeHtml(invocation)}</span>` : '<span class="tool-command"></span>'}
       <span class="tool-state">${icon(status.icon, 11)} ${status.label}</span>
