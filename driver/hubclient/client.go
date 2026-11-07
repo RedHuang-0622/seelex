@@ -219,9 +219,20 @@ func (c *Client) setErr(err error) {
 // 两个上限取先到的那个：调用方 `ctx`（前端/驱动给的 deadline）与
 // `Options.CallTimeout`（防"对端活着但不回"的兜底）。
 func (c *Client) call(ctx context.Context, method string, params any) (contracthub.Frame, error) {
+	return c.callWithTimeout(ctx, method, params, 0)
+}
+
+// callWithTimeout 是 call 的显式超时变体：timeout<=0 用 CallTimeout。
+// 生命周期方法（resume/delete/archive）可能触发"先唤醒 sessiond 再执行"，
+// 板侧 waitBind 预算（20s）长于缺省 CallTimeout（15s）——按缺省走必然在
+// 唤醒完成前超时（症状：休眠会话删不掉、resume 反复"未唤醒"）。
+func (c *Client) callWithTimeout(ctx context.Context, method string, params any, timeout time.Duration) (contracthub.Frame, error) {
 	if ctx == nil {
 		// nil 不是"永不取消"：本地内部调用（握手、注销）不传 ctx，用 Background。
 		ctx = context.Background()
+	}
+	if timeout <= 0 {
+		timeout = c.opts.CallTimeout
 	}
 	c.mu.Lock()
 	c.nextID++
@@ -252,9 +263,9 @@ func (c *Client) call(ctx context.Context, method string, params any) (contracth
 		// 而 `forget` 之后迟到的回执由 readLoop 丢弃——两种都不会泄漏。
 		c.forget(id)
 		return contracthub.Frame{}, fmt.Errorf("%s 等回执被取消: %w", method, ctx.Err())
-	case <-time.After(c.opts.CallTimeout):
+	case <-time.After(timeout):
 		c.forget(id)
-		return contracthub.Frame{}, fmt.Errorf("%s 等回执超时（%s）", method, c.opts.CallTimeout)
+		return contracthub.Frame{}, fmt.Errorf("%s 等回执超时（%s）", method, timeout)
 	}
 }
 
@@ -653,3 +664,8 @@ func (c *Client) Close() error {
 	}
 	return nil
 }
+
+// LifecycleWakeBudget 是可能触发"先唤醒 sessiond 再执行"的生命周期方法
+// （session.resume / session.delete / session.archive）的回执预算：板侧
+// waitBind 上限 20s，缺省 CallTimeout（15s）必然在唤醒完成前超时。
+const LifecycleWakeBudget = 35 * time.Second

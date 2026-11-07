@@ -51,7 +51,7 @@ func (c *Client) CreateSession(ctx context.Context, request port.CreateSessionRe
 // 只翻译回执：驱动不得自己补"等注册"这类动作（那份逻辑在板与宿主之间）。
 func (c *Client) ResumeSession(ctx context.Context, sessionID string) (port.ResumeSessionReceipt, error) {
 	params := contracthub.SessionRefParams{SessionID: sessionID}
-	reply, err := c.call(ctx, contracthub.MethodSessionResume, params)
+	reply, err := c.callWithTimeout(ctx, contracthub.MethodSessionResume, params, LifecycleWakeBudget)
 	if err != nil {
 		return port.ResumeSessionReceipt{}, err
 	}

@@ -25,12 +25,13 @@ func (c *Client) ForkLatest(ctx context.Context, parentID string) (string, error
 }
 
 func (c *Client) Delete(ctx context.Context, sessionID string) error {
-	_, err := c.call(ctx, contracthub.MethodSessionDelete, contracthub.SessionDeleteParams{SessionID: sessionID})
+	// 休眠会话删除要先唤醒 sessiond（waitBind 20s）——用唤醒预算，不用缺省 15s。
+	_, err := c.callWithTimeout(ctx, contracthub.MethodSessionDelete, contracthub.SessionDeleteParams{SessionID: sessionID}, LifecycleWakeBudget)
 	return err
 }
 
 func (c *Client) Archive(ctx context.Context, sessionID string) error {
-	_, err := c.call(ctx, contracthub.MethodSessionArchive, contracthub.SessionArchiveParams{SessionID: sessionID})
+	_, err := c.callWithTimeout(ctx, contracthub.MethodSessionArchive, contracthub.SessionArchiveParams{SessionID: sessionID}, LifecycleWakeBudget)
 	return err
 }
 
