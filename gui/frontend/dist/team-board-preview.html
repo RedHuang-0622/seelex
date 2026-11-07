@@ -39,51 +39,48 @@
 <header class="page-head">
   <h1>团队看板 · 静态原型（里程碑格栅 + 三种详情页）</h1>
   <p>渲染件：<code>gui/frontend/dist/team-board-view.js</code>（纯函数，不碰 DOM）；本页只注入 <code>TEAM_BOARD_CSS</code> 与夹具。</p>
-  <p>侧边栏只报<b>最小可读集</b>：一块里程碑 = 抬头行（名字 / 状态 / 进度 / 屏障 / 跨度 / 内容摘要）+ 名下<b>每件工作项各占一行</b>（一行一件事、一行恒一格）；teammate 一行一位。细节在<b>详情页</b>里（里程碑 / Work Item / teammate 三种页，Work Item 页被另外两种复用），看板行本身就可点。</p>
+  <p>侧边栏只报<b>最小可读集</b>（2026-11-07 注意力分层口径：工作台零小字）：一块里程碑 = 抬头行（状态图标 / 名字 / 依赖徽标 / 进度环 / n/m）+ 名下<b>每件工作项各占一行</b>（行首 identicon 头像 + 事项名 + 行尾状态图标，条内零文字零图标）；成员排 = 头像 + 状态点 + 队列徽标，零文字。被撤下的小字全在悬停 title 与<b>详情页</b>里（里程碑 / Work Item / teammate 三种页，Work Item 页被另外两种复用），看板行本身就可点。</p>
   <p>横轴 = <b>依赖槽位</b>（不是时间）：1 格 = 1 层依赖，一件工作项占 1 格；槽位由 <code>depends_on</code> 算出（<code>slot = max(end(deps))</code>，finish→start），同槽并行 = 不同行的同一列。<b>不画箭头</b>：依赖在详情页的「依赖」页签里逐条列全。</p>
   <div class="legend">
-    <span><b>格子描边 = 状态</b></span>
+    <span><b>条内零文字零图标，描边 / 填充 / 虚实 = 状态</b></span>
     <span class="sw"><i style="border: 1px solid var(--status-running); background: transparent"></i>running</span>
-    <span class="sw"><i style="border: 1px solid var(--status-done); background: transparent"></i>done</span>
+    <span class="sw"><i style="border: 1px solid var(--status-done); background: var(--status-done)"></i>done（实心）</span>
     <span class="sw"><i style="border: 1px solid var(--status-info); background: transparent"></i>review</span>
-    <span class="sw"><i style="border: 1px solid var(--status-failed); background: transparent"></i>failed / interrupted（可重派）</span>
+    <span class="sw"><i style="border: 2px solid var(--status-failed); background: transparent"></i>failed / interrupted（可重派）</span>
     <span class="sw"><i style="border: 1px dashed var(--status-idle); background: transparent"></i>pending</span>
     <span>|</span>
-    <span><b>3px 左沿 + 色点 = 归属</b>（身份色族，颜色由 role 名哈希决定）</span>
-    <span class="sw"><i style="background: var(--role-0)"></i>第 1 位</span>
-    <span class="sw"><i style="background: var(--role-1)"></i>第 2 位</span>
-    <span class="sw"><i style="background: var(--role-2)"></i>第 3 位</span>
+    <span><b>行首头像 = 归属</b>（identicon，由 role 名哈希决定；条上不再画身份左沿）</span>
   </div>
 </header>
 
 <main class="grid">
   <section class="panel narrow">
     <h2>设计里程碑链 · 右栏宽度（360px）</h2>
-    <div class="note">3 里程碑（m-design → m-impl → m-verify 屏障串行）+ 6 工作项；含一条 failed+interrupted（红 · 可重派）。窄栏由容器查询把格子压小。</div>
+    <div class="note">3 里程碑（m-design → m-impl → m-verify 屏障串行）+ 6 工作项；含一条 failed+interrupted（红 · 可重派）。窄栏由容器查询把左列压小。</div>
     <div class="board-host" data-fixture="chain" data-board="chain-360"></div>
   </section>
 
   <section class="panel wide">
     <h2>同一条链 · 宽栏（720px）</h2>
-    <div class="note">同一份夹具、同一套渲染函数：一块一个里程碑（抬头行读名字 / 状态 / 进度 / 屏障 / 跨度，名下每件工作项各一行，右列读它在第几层）。</div>
+    <div class="note">同一份夹具、同一套渲染函数：一块一个里程碑（抬头行读状态图标 / 名字 / 依赖徽标 / 进度环 / n/m，名下每件工作项各一行，右列读它在第几层；条内零文字）。</div>
     <div class="board-host" data-fixture="chain" data-board="chain-720"></div>
   </section>
 
   <section class="panel narrow">
     <h2>真实快照 · 右栏宽度</h2>
-    <div class="note">数据 = teamwork 模块的一份投影：3 里程碑串行 + 3 工作项，m-verify 未解锁（左侧色栏转虚线 + 降透明度 + 🔒）。</div>
+    <div class="note">数据 = teamwork 模块的一份投影：3 里程碑串行 + 3 工作项，m-verify 未解锁（左侧色栏转虚线 + 锁图标 + 整块降透明）。</div>
     <div class="board-host" data-fixture="real" data-board="real-360"></div>
   </section>
 
   <section class="panel wide">
     <h2>五状态 × 两通道正交 · 宽栏</h2>
-    <div class="note">一块里程碑里的五件工作项（五行一格）：done（绿）/ review（蓝）/ failed+interrupted（红）/ running（黄）/ pending（虚线）。描边说状态、填充与色点说归属。</div>
+    <div class="note">一块里程碑里的五件工作项（五行一格）：done（绿实心）/ review（蓝）/ failed+interrupted（红，描边加粗）/ running（黄）/ pending（灰虚线）。描边与填充说状态，行首头像说归属。</div>
     <div class="board-host" data-fixture="mixed" data-board="mixed-720"></div>
   </section>
 
   <section class="panel wide">
     <h2>同槽并行 + 空里程碑 · 宽栏</h2>
-    <div class="note">用户 sketch：<code>c→d</code>、<code>b→a</code>、<code>d→a</code> → 量到 <b>b 槽 0 / c 槽 0 / d 槽 1 / a 槽 2</b>（同槽并行是合法的：两行落在同一列，各自一格、互不遮挡）。m-empty 名下没有工作项 → 只写「尚未排活」，不画任何几何。</div>
+    <div class="note">用户 sketch：<code>c→d</code>、<code>b→a</code>、<code>d→a</code> → 量到 <b>b 槽 0 / c 槽 0 / d 槽 1 / a 槽 2</b>（同槽并行是合法的：两行落在同一列，各自一格、互不遮挡）。m-empty 名下没有工作项 → 汇总条退场，只留「尚未排活」。</div>
     <div class="board-host" data-fixture="sketch" data-board="sketch-720"></div>
   </section>
 </main>

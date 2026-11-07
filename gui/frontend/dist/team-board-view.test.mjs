@@ -290,19 +290,19 @@ test("(timeline) 依赖槽位甘特轴：一格一层，不把执行时间读成
   assert.match(html, /class="icon material-icon"/, "锁 / 状态 / 成员入口使用 Material 图标");
 });
 
-test("(members) teammate 一行一位：身份头像 + 名字 + 状态在同一行，不套卡片", () => {
+test("(members) teammate 成员排：头像 + 状态点 + 队列徽标在同一行，不套卡片、零文字", () => {
   const html = renderTeamQueue(TIME_PLAN);
   assert.match(html, /class="team-roster-row is-running"/);
   assert.match(html, /class="team-roster-avatar"/);
-  assert.match(html, /class="team-roster-body"/);
-  assert.match(html, /class="team-roster-work"/);
-  assert.match(html, /class="icon material-icon"/);
-  assert.match(html, /team-roster-wt[^>]*>[\s\S]*?class="icon material-icon"[\s\S]*?<\/svg><span>seelex\/exec<\/span>/);
-  // 没有卡片外壳：行本身不带 border/radius 以外的"卡片"类名。
-  assert.doesNotMatch(html, /team-member-card|team-member-main|team-member-workload/);
+  assert.match(html, /class="team-roster-dot" data-s="running"/, "状态点仍在（running 染 running 色）");
   // 头像必须是生成的 SVG 身份图，而不是通用 person 图标。
   assert.match(html, /class="identicon"/);
   assert.doesNotMatch(html, /class="team-roster-avatar"><svg class="icon material-icon"/, "头像不许再用通用 person 图标");
+  // 没有卡片外壳：行本身不带 border/radius 以外的"卡片"类名。
+  assert.doesNotMatch(html, /team-member-card|team-member-main|team-member-workload/);
+  // 零文字（2026-11-07 口径）：被撤下的小字进头像 title。
+  assert.doesNotMatch(html, /team-roster-body|team-roster-name|team-roster-state"|team-roster-work/);
+  assert.match(html, /data-team-member-open="exec"[^>]*title="[^"]*@exec[^"]*"/, "归属与负担在头像 title 里");
 });
 
 // ── 侧边栏 ①：里程碑格栅（只画里程碑；WI 编号 / 内容摘要 / 一格一层）────────────
@@ -333,59 +333,59 @@ test("① 一行一件事：一行恒有且只有一个格子，宽度恒等于�
   assert.match(html, /class="team-gantt-summary-bar"/, "里程碑汇总条有明确标签与进度");
 });
 
-test("① 里程碑行读得到 id / 名字 / 状态 / 进度 / 跨度 / 内容摘要", () => {
+test("① 里程碑抬头行读得到状态图标 / 名字 / 依赖徽标 / 进度环 / n/m（id 与摘要进 tooltip）", () => {
   const html = renderTeamGantt(MS_PLAN);
   assert.match(html, /data-milestone-id="m-build"[^>]*data-status="active"[^>]*data-eff="running"[^>]*data-locked="false"[^>]*data-layer="0"[^>]*data-sum-start="0"[^>]*data-sum-end="3"[^>]*data-empty="false"[^>]*data-items="3"/);
   assert.match(html, /data-milestone-id="m-ship"[^>]*data-status="pending"[^>]*data-eff="pending"[^>]*data-locked="true"/);
-  assert.match(html, /data-team-ms-open="m-build"[^>]*>m-build · 构建</);
-  assert.match(html, /data-team-ms-open="m-ship"[^>]*>m-ship · 发布</);
-  // 进度 = 名下工作项的 done/total（不是"这个人几件事"）。
+  // 抬头可读文字只有人类名字；id 在入口的 data-tip 里（点开才是详情页抬头的那两格）。
+  assert.match(html, /data-team-ms-open="m-build"[^>]*data-tip="打开里程碑详情页：m-build/);
+  assert.match(html, /team-gantt-group-name[^>]*>构建</);
+  assert.match(html, /team-gantt-group-name[^>]*>发布</);
+  // 进度 = 名下工作项的 done/total（不是"这个人几件事"），数字 + 进度环同源。
   assert.match(html, /title="名下工作项：1 已完成 \/ 共 3">1\/3</);
   assert.match(html, /title="名下工作项：0 已完成 \/ 共 1">0\/1</);
-  // 名下工作项**一件一行**（行序 = 里程碑内拓扑序），每行读得到编号 / 名字 / 状态 / 归属；
-  // 抬头行不再有 WI 编号串（那正是"所有工作项挤在一行"的旧址）。
+  assert.match(html, /class="team-gantt-ring"/, "抬头有进度环");
+  // 名下工作项**一件一行**（行序 = 里程碑内拓扑序），每行读得到名字 / 状态 / 归属头像；
   const build = html.slice(html.indexOf('data-milestone-id="m-build"'), html.indexOf('data-milestone-id="m-ship"'));
   assert.deepEqual([...build.matchAll(/<button type="button" class="team-dag-wi-open is-openable" data-team-page-open="item:([^"]+)"/g)].map(m => m[1]),
     ["wi-req", "wi-impl", "wi-test"]);
-  assert.match(build, /team-dag-wi-name" title="实现">实现</, "行里读得到工作项名字");
+  assert.match(build, /team-dag-wi-open[^>]*>实现</, "行里读得到工作项名字");
   assert.match(build, /依赖槽 1/, "行内读得到依赖槽位（任务条 title：位置是几何事实，不占左列）");
   assert.doesNotMatch(build, /team-dag-ms-wis/, "抬头行的编号串已退场");
-  // 里程碑内容是**整句正文**：左列一行只够十来个汉字，所以它不进左列（不再占第二行），
-  // 而是挂在里程碑入口的悬停说明里，正文归详情页。
-  assert.match(html, /class="team-dag-ms-open[^>]*data-tip="[^"]*· 内容：构建通过：四件工作项全部落地"/);
-  assert.doesNotMatch(html, /team-dag-ms-summary/, "内容摘要不再占左列的第二行");
+  // 里程碑内容是**整句正文**：挂在里程碑入口的悬停说明里，正文归详情页。
+  assert.match(html, /data-team-ms-open="m-build"[^>]*data-tip="[^"]*· 内容：构建通过：四件工作项全部落地"/);
+  assert.doesNotMatch(html, /team-dag-ms-summary|team-dag-ms-meta/, "抬头第二行 meta / 内容摘要已退场");
 });
 
-test("① 左列只读「这是什么」：编号 + 名字 + 状态图标 + 归属，长的都让给别处", () => {
-  // 用户口径（2026-10-30）：甘特图左侧文字太多。左列 236px（窄栏 188px）要回答的只有一个
-  // 问题——"这一行是什么"。状态词与依赖槽位置不在这里：状态由任务条写，位置在任务条 title
-  // 与详情页里。
+test("① 左列只读「这是什么」：头像 + 名字 + 状态图标；编号 / 归属 / 状态词都让给别处", () => {
+  // 注意力分层口径（2026-11-07）：左列要回答的只有一个问题——"这一行是什么"。可读文字只剩
+  // 事项名；编号在 tooltip 与详情页，归属由行首 identicon 头像承担，状态词在图标 aria-label 里。
   const html = renderTeamGantt(MS_PLAN);
   const labelStart = html.indexOf('<div class="team-gantt-item-label">');
   const label = html.slice(labelStart, html.indexOf('<div class="team-gantt-item-plot', labelStart));
-  assert.match(label, /data-team-page-open="item:wi-req"/, "左列读得到编号（可点开详情页）");
-  assert.match(label, /team-dag-wi-name" title="需求澄清">需求澄清</, "左列读得到名字");
-  assert.doesNotMatch(label, /team-gantt-item-position/, "依赖槽位置不再占左列");
-  assert.doesNotMatch(label, /依赖槽 /, "左列不写依赖槽文案");
-  assert.doesNotMatch(label, /team-gantt-bar-state/, "状态词不重复到左列（任务条里已经有一份）");
+  assert.match(label, /data-identicon="agent:pm"/, "行首是归属头像（可点开详情页的入口仍是这一行）");
+  assert.match(label, /data-team-page-open="item:wi-req"[^>]*>需求澄清</, "左列可读文字 = 名字（可点开详情页）");
+  // 可见文字只有事项名：编号 / 归属 / 状态词 / 位置都只在属性（tooltip、aria）与详情页里。
+  assert.equal(label.replace(/<[^>]+>/g, "").trim(), "需求澄清", "左列可见文字只有事项名");
+  assert.doesNotMatch(label, /team-gantt-item-position|team-gantt-item-role|team-gantt-bar-state/, "旧左列文字结构退场");
   // 状态在左列只剩图标：语义必须仍在（role=img + aria-label + title），不是"删掉了事"。
   assert.match(label, /class="team-gantt-item-state" data-eff="done" role="img" aria-label="已完成" title="工作项状态：done"/);
-  assert.match(label, /class="team-gantt-item-role" title="归属：@pm"/, "左列仍读得到归属");
-  // 被移走的两项信息仍在原处可读：任务条 title（悬停全文）+ 详情页。
+  // 被移走的信息仍在原处可读：任务条 title（悬停全文，含编号 / 归属 / 位置 / 进度口径）+ 详情页。
   assert.match(html, /title="wi-req · 需求澄清 · 已完成 · 100% · @pm · 依赖槽 0"/);
 });
 
-test("① 屏障：Material 锁图标 + 等谁；没声明屏障的那一块不写「等」", () => {
+test("① 屏障：locked 里程碑 = 锁图标；依赖徽标 = link 图标 + 个数（全文进 title）", () => {
   const html = renderTeamGantt(MS_PLAN);
   const build = html.slice(html.indexOf('data-milestone-id="m-build"'), html.indexOf('data-milestone-id="m-ship"'));
   const ship = html.slice(html.indexOf('data-milestone-id="m-ship"'));
-  // 屏障标记只画图标：词在 aria-label / title 里（236px 的左列放不下「图标 + 三个字的词」，
-  // 而那一排词正是读名字之前要跨过的第一道噪音）。
-  assert.match(build, /class="team-dag-lock is-open" role="img" aria-label="屏障已放行"/);
-  assert.doesNotMatch(build, /等 /, "没有屏障的那一块不写「等」");
+  // 抬头行图标即状态（2026-11-07）：active 且已放行 = 状态图标（进行中），不再是锁；
+  // locked = lock。materialIcon 只输出路径不输出键名，判据落在 data-eff + aria-label 上。
+  assert.match(build, /class="team-gantt-item-state" data-eff="running" role="img" aria-label="进行中"/);
+  assert.doesNotMatch(build, /team-dag-lock/, "已放行的 active 里程碑不再画锁");
   assert.match(ship, /class="team-dag-lock" role="img" aria-label="屏障未放行"/);
-  assert.match(ship, /等 m-build/);
-  assert.match(ship, /屏障：这些里程碑全完成才放行/);
+  // 依赖徽标只画 link 图标 + 个数；"等 X 全部完成才放行"全文在 title 与详情页。
+  assert.match(ship, /team-dag-ms-dep-badge" title="屏障：等 m-build 全部完成才放行"/);
+  assert.doesNotMatch(ship, /team-dag-ms-deps/, "deps 文字（旧第二行）退场");
 });
 
 test("① 里程碑行序 = 屏障拓扑序（数组序倒着声明也一样）", () => {
@@ -396,9 +396,11 @@ test("① 里程碑行序 = 屏障拓扑序（数组序倒着声明也一样）"
   assert.match(html, /data-milestone-id="m2"[^>]*data-layer="1"/);
 });
 
-test("① 刻度尺：横轴写的是依赖槽位（不是时间），刻度 0..slots", () => {
+test("① 刻度尺：横轴写的是依赖槽位（不是时间），刻度 0..slots，零文字 + info 图标", () => {
   const html = renderTeamGantt(MS_PLAN);
-  assert.match(html, /横轴 = 依赖槽位（非时间）· 1 格 = 1 层依赖/);
+  // basis 文案收进 info 图标的 title / aria-label（2026-11-07 口径：刻度尺零文字）。
+  assert.match(html, /title="横轴 = 依赖槽位（非时间）· 1 格 = 1 层依赖"/);
+  assert.doesNotMatch(html, /里程碑 \/ 工作项|状态 · 成员 · 依赖槽/, "刻度尺左列文字退场");
   const ticks = [...html.matchAll(/data-tick="([^"]+)"/g)].map(match => Number(match[1]));
   assert.deepEqual(ticks.map(value => Math.round(value * 3)), [0, 1, 2, 3], "slots = 3");
   assert.match(html, /style="--team-gantt-columns:3"/);
@@ -457,22 +459,27 @@ test("(c) 空里程碑：只写「尚未排活」，不画任何几何", () => {
   assert.doesNotMatch(emptyGroup, /team-gantt-summary-bar/, "空里程碑不画汇总条");
 });
 
-test("(d) 两条颜色通道正交：甘特条描边吃状态令牌，teammate 色只走左沿 + 色点", () => {
+test("(d) 两条颜色通道正交：甘特条只吃状态令牌（描边/填充/虚实），归属走行首头像", () => {
   const html = renderTeamGantt(MS_PLAN);
   const bar = html.match(/<span class="team-gantt-bar" data-eff="([^"]+)" data-item="([^"]+)" style="([^"]*)"/);
   assert.ok(bar);
-  assert.doesNotMatch(bar[3], /status-/, "填充只写归属色变量，状态色由 data-eff 交给 CSS");
+  assert.doesNotMatch(bar[3], /status-|role-/, "条上只写几何变量，状态色与身份色都由别的通道承担");
   assert.match(TEAM_BOARD_CSS, /\.team-board \[data-eff="running"\]\s*\{\s*--row-line:\s*var\(--status-running\)/);
-  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\s*\{[^}]*border-left:\s*3px solid var\(--team-dag-role-color/);
   // 五状态各一条（描边只引既有令牌）；pending 另加虚线。
   assert.match(TEAM_BOARD_CSS, /\.team-board \[data-eff="done"\]\s*\{\s*--row-line:\s*var\(--status-done\)/);
   assert.match(TEAM_BOARD_CSS, /\.team-board \[data-eff="review"\]\s*\{\s*--row-line:\s*var\(--status-info\)/);
   assert.match(TEAM_BOARD_CSS, /\.team-board \[data-eff="failed"\]\s*\{\s*--row-line:\s*var\(--status-failed\)/);
   assert.match(TEAM_BOARD_CSS, /\.team-board \[data-eff="pending"\]\s*\{\s*--row-line:\s*var\(--status-idle\)/);
-  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\[data-eff="pending"\]\s*\{\s*border-style:\s*dashed/);
+  // 条内零文字后的状态通道（2026-11-07）：done 实心 / pending 虚线透明底 / failed 描边加粗。
+  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\[data-eff="done"\]\s*\{[^}]*background:\s*var\(--row-line/);
+  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\[data-eff="pending"\]\s*\{[^}]*border-style:\s*dashed/);
+  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\[data-eff="pending"\]\s*\{[^}]*background:\s*transparent/);
+  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\[data-eff="failed"\]\s*\{[^}]*border-width:\s*2px/);
+  // 身份左沿退场：条不再承载归属，行首头像承担（同一 role 的头像跨行一致，见 (e)）。
+  assert.equal(/border-left:\s*3px solid var\(--team-dag-role-color/.test(TEAM_BOARD_CSS), false);
 });
 
-test("(e) 同一位 teammate 的颜色跨格一致、跨重渲染不变；不同位不同色", () => {
+test("(e) 同一位 teammate 的头像跨行一致、跨重渲染不变；不同位不同图", () => {
   const plan = {
     milestones: [{ id: "m", name: "M" }],
     work_items: [
@@ -484,14 +491,14 @@ test("(e) 同一位 teammate 的颜色跨格一致、跨重渲染不变；不同
   const first = renderTeamGantt(plan);
   const second = renderTeamGantt(plan);
   assert.equal(first, second, "同一份输入连渲两次逐字节相同");
-  const skin = id => first.match(new RegExp(`class="team-gantt-bar(?: is-wrapped)?" data-eff="[^"]+" data-item="${id}" style="([^"]*)"`))[1];
-  assert.equal(skin("x1"), skin("x3"), "同一位 teammate 的格色相同");
-  assert.notEqual(skin("x1"), skin("x2"), "不同位不同色");
+  const avatar = (html, id) => html.match(new RegExp(`data-item="${id}"[\\s\\S]*?data-identicon="([^"]+)"`))[1];
+  assert.equal(avatar(first, "x1"), avatar(first, "x3"), "同一位 teammate 的头像相同");
+  assert.notEqual(avatar(first, "x1"), avatar(first, "x2"), "不同位不同图");
 });
 
-test("(f) 身份色槽由 role 名哈希决定：跨刷新/跨顺序稳定，不再按登记序漂移", () => {
+test("(f) 身份由 role 名哈希决定：跨刷新/跨顺序稳定，不再按登记序漂移", () => {
   // 上一版用"首次进入渲染的次序"登记色槽，于是计划里增减一位就把后面所有人的颜色整体挤一位。
-  // 现在色槽只吃 role 名（identicon 的 SHA-256 摘要），与调用顺序、列表长度、会话号都无关。
+  // 现在身份只吃 role 名（identicon 的 SHA-256 摘要），与调用顺序、列表长度、会话号都无关。
   const first = renderTeamGantt({
     milestones: [{ id: "m", name: "M" }],
     work_items: [{ id: "w1", milestone: "m", role: "alpha", name: "甲" }],
@@ -503,14 +510,10 @@ test("(f) 身份色槽由 role 名哈希决定：跨刷新/跨顺序稳定，不
       { id: "w1", milestone: "m", role: "alpha", name: "甲" },
     ],
   });
-  const skin = (html) => html.match(/data-item="w1"[^>]*style="([^"]*)"/)[1];
-  assert.equal(skin(first), skin(afterOther), "前面多了一位，alpha 的颜色不许变");
-  // 同一 role 的色点与任务条左沿引同一个令牌。
-  const html = renderTeamGantt({
-    milestones: [{ id: "m", name: "M" }],
-    work_items: [{ id: "w1", milestone: "m", role: "alpha", name: "甲" }],
-  });
-  assert.match(html, /--team-dag-role-color:var\(--role-\d\)/);
+  const avatar = (html) => html.match(/data-item="w1"[\s\S]*?data-identicon="([^"]+)"/)[1];
+  assert.equal(avatar(first), avatar(afterOther), "前面多了一位，alpha 的身份不许变");
+  // 同一 role 的身份令牌（--role-*，成员排仍在用）由 roleSlotOf 单点折算。
+  assert.match(renderTeamQueue({ members: [{ role: "alpha", status: "free" }] }), /--team-dag-role-color:var\(--role-\d\)/);
   assert.equal(roleSlotOf("alpha"), roleSlotOf("alpha"));
   assert.ok(roleSlotOf("alpha") >= 0 && roleSlotOf("alpha") < 6);
   assert.equal(roleSlotOf(""), 0, "空 role 有确定的落点，不是随机的");
@@ -547,16 +550,14 @@ test("(f2) 同槽并行 = 两行同一列（工作项不被切开，也不会互
 
 // ── 侧边栏 ②：teammate 条目（一行一位）+ 会话入口 ─────────────────────────
 
-test("③ teammate 行：名字 / 状态 / 负责几件事 / 工作区 / 权责", () => {
+test("③ teammate 成员排（零文字）：头像入口 / 队列徽标 / title 全文，一位一位", () => {
   const html = renderTeamQueue(MS_PLAN);
   assert.equal((html.match(/class="team-roster-row/g) || []).length, 3, "一位一行");
   assert.match(html, /data-team-member-open="exec"[^>]*data-tip="打开 exec 的详情页/);
-  assert.match(html, /title="负责 2 件事：已完成 0 件 · 1 件在跑"[\s\S]*?<span class="team-roster-count">2 件<\/span>/);
-  assert.match(html, /title="负责 1 件事：已完成 1 件"[\s\S]*?<span class="team-roster-count">1 件 · 1 完成<\/span>/);
-  assert.match(html, /class="team-roster-wt" title="seelex\/exec">[\s\S]*?<span>seelex\/exec<\/span>/);
-  // 权责不再是一枚彩色 chip：等宽次级文字 + shield 图标。
-  assert.match(html, /<span class="team-roster-policy" title="工具权责：readonly">[\s\S]*?<span>只读<\/span><\/span>/);
-  assert.doesNotMatch(html, /class="chip team-policy/);
+  // 被撤下的小字全在头像 title 里（2026-11-07 口径）：负担 / 队列 / 工作区 / 权责。
+  assert.match(html, /title="[^"]*@exec[^"]*负责 2 件事：已完成 0 件 · 1 件在跑[^"]*队列 1 件[^"]*工作区 seelex\/exec[^"]*"/);
+  assert.match(html, /title="[^"]*@test_case[^"]*工具权责 只读[^"]*"/);
+  assert.match(html, /class="team-roster-queue" title="队列 1 件">1<\/span>/, "队列数 = 未完成工作项数");
   assert.match(html, /在编 3 位/);
   // 侧边栏不再铺开装配 / 队列明细 / 回执：那些都在详情页里。
   assert.doesNotMatch(html, /team-member-assembly|team-queue-item|team-member-message/);
@@ -589,9 +590,9 @@ test("③ 成员类型只有一个判据：role=user 是 Human，其余在编 te
 
 test("③ teammate 会话入口只指向「这件事自己的会话」，绝不回退到员工的历史角色会话", () => {
   const html = renderTeamQueue(MS_PLAN);
-  // exec 有在跑的工作项（带 session_id）→ 挂入口；pm / test_case 没有 → 不挂。
+  // exec 有在跑的工作项（带 session_id）→ 挂入口（图标 + aria-label，零文字）；pm / test_case 没有 → 不挂。
   assert.match(html, /data-team-role-open="exec" data-team-role-session="s-v-model-exec-wi-wi-impl" data-team-item="wi-impl"/);
-  assert.match(html, /class="team-roster-session is-openable"[\s\S]*?<span>会话<\/span><\/button>/);
+  assert.match(html, /class="team-roster-session is-openable"[^>]*aria-label="打开 exec 此刻那件事的会话"/);
   assert.doesNotMatch(html, /data-team-role-open="pm"/);
   assert.doesNotMatch(html, /s-v-model-pm/, "没有自己的会话时连长期角色会话号都不写进去");
   assert.doesNotMatch(html, /s-v-model-exec"/, "入口不是长期角色会话号");
@@ -1147,7 +1148,7 @@ test("(r2) teammate 详情整合 prompt / 插件能力 / limit / 权限，并复
 
 // ── 任务条：不透明 / 进度层 / 文字层（本次改造的核心验收项）────────────────────
 
-test("任务条恒为不透明：opacity 不承担任何状态语义", () => {
+test("任务条恒为不透明：opacity 不表达工作项状态（locked 降透明是唯一显式例外）", () => {
   const html = renderTeamGantt(MS_PLAN);
   // 五态的状态色仍然只有一处判据（--row-line），样式里不许再出现第二套状态色算术。
   for (const eff of ["done", "running", "review", "failed", "pending"]) {
@@ -1156,14 +1157,16 @@ test("任务条恒为不透明：opacity 不承担任何状态语义", () => {
       `${eff} 的状态色必须仍只由 --row-line 一处映射`,
     );
   }
-  // 组件级 opacity 只允许是 1（显式声明"不许用透明度表达状态"）。
+  // 组件级 opacity：任务条与汇总条各自只有一条 opacity: 1；唯一的例外是未解锁里程碑的
+  // 整块降透明（.55，显式声明在 locked 门上——那是屏障门，不是工作项状态）。
   const opacityDecls = [...TEAM_BOARD_CSS.matchAll(/opacity:\s*([^;}]+)/g)].map((match) => match[1].trim());
-  assert.deepEqual(opacityDecls, ["1", "1"], "任务条与汇总条各自只有一条 opacity: 1");
+  assert.deepEqual(opacityDecls, ["1", "1", ".55"], "bar / summary 恒 1，locked 降透明是唯一例外");
+  assert.match(TEAM_BOARD_CSS, /\.team-gantt-group\[data-locked="true"\] \.team-gantt-bar[^{]*\{\s*opacity:\s*\.55/);
   assert.equal(/\.team-gantt-bar-fill\s*\{/.test(TEAM_BOARD_CSS), false, "上一版那条 opacity: .1 的恒宽填充层已删除（注释里保留出处，不算规则）");
   assert.equal(html.includes("team-gantt-bar-label"), false);
 });
 
-test("itemProgress：只有 done/pending 是真实分数，其余状态不编造百分比", () => {
+test("itemProgress：只有 done/pending 是真实分数，其余状态不编造百分比（真实分数留在 tooltip）", () => {
   assert.deepEqual(itemProgress({ status: "done" }), { kind: "exact", value: 1 });
   assert.deepEqual(itemProgress({ status: "pending" }), { kind: "exact", value: 0 });
   assert.deepEqual(itemProgress({ status: "" }), { kind: "exact", value: 0 }, "空状态读成 pending");
@@ -1171,48 +1174,42 @@ test("itemProgress：只有 done/pending 是真实分数，其余状态不编造
     assert.deepEqual(itemProgress({ status }), { kind: "none", value: 0 }, `${status} 没有进度事实`);
   }
   const html = renderTeamGantt(MS_PLAN);
-  // done → 进度层满宽；pending → 进度层 0 宽。宽度只由 --progress 一处给值。
-  assert.match(html, /data-progress="exact"[^>]*>\s*<span class="team-gantt-bar-progress" style="--progress:1">/);
-  assert.match(html, /data-progress="exact"[^>]*>\s*<span class="team-gantt-bar-progress" style="--progress:0">/);
-  // 无分数的状态：连进度层节点都不出现（不留 0 宽空壳），也不写百分数。
-  const running = html.slice(html.indexOf('data-item="wi-impl"'), html.indexOf('data-item="wi-test"'));
-  assert.match(running, /data-progress="none"/);
-  assert.doesNotMatch(running, /team-gantt-bar-progress/);
-  assert.doesNotMatch(running, /team-gantt-bar-percent/);
+  // 条内零文字（2026-11-07 口径）：进度层 / 百分数节点都不再渲染——done 实心、pending 虚线
+  // 已表达两个端点，running/review/failed 本来就没有进度事实（纪律不变，去向改为 tooltip）。
+  assert.doesNotMatch(html, /team-gantt-bar-progress|team-gantt-bar-percent|data-progress=/);
+  // 真实分数仍在悬停全文里：done=100%、pending=0%。
+  assert.match(html, /title="wi-req · 需求澄清 · 已完成 · 100% · @pm · 依赖槽 0"/);
+  assert.match(html, /title="wi-test · 用例跟进 · 待开始 · 0% · @test_case · 依赖槽 2"/);
 });
 
-test("进度层与文字层分离：条体不透明、文字压在进度之上、状态由描边与状态词表达", () => {
-  assert.ok(TEAM_BOARD_CSS.includes("opacity: 1; border: 1px solid var(--bar-edge"), "条体不透明且形状由状态描边给出");
+test("条内零文字零图标：状态全由描边/填充/虚实表达，行尾图标替状态词", () => {
+  // 条体形状由状态描边给出；五个状态同一几何。
+  assert.ok(TEAM_BOARD_CSS.includes("height: 16px"), "五个状态同一几何高度");
   assert.ok(TEAM_BOARD_CSS.includes("border-radius: var(--r-sm)"), "任务条圆角走 token（4–6px 档）");
-  assert.ok(TEAM_BOARD_CSS.includes("height: 24px"), "五个状态同一几何高度");
-  assert.ok(TEAM_BOARD_CSS.includes(".team-gantt-bar-progress { position: absolute; inset: 0 auto 0 0; width: calc(var(--progress, 0) * 100%)"));
-  assert.ok(TEAM_BOARD_CSS.includes(".team-gantt-bar-content { position: relative; z-index: var(--layer-local-1, 1);"));
-  assert.ok(TEAM_BOARD_CSS.includes("font-size: var(--text-xs)"), "任务条文字走 11px token，不再写 9.5px");
+  assert.ok(TEAM_BOARD_CSS.includes(".team-gantt-summary-progress { position: absolute; inset: 0 auto 0 0; width: calc(var(--progress, 0) * 100%)"));
+  assert.ok(TEAM_BOARD_CSS.includes("font-size: var(--text-xs)"), "小字字号走 token");
   // 整个看板 CSS 里不再有裸像素字号：四档自造小字（9 / 9.5 / 10 / 10.5px）已收口到 token。
   assert.equal(/font-size:\s*[0-9.]+px/.test(TEAM_BOARD_CSS), false, "看板 CSS 不许再写裸像素字号");
-  // 状态词 + 图标在左表（有空间），任务条里只放状态词与百分数。
+  // 行尾状态图标语义不降级（role=img + aria-label + title）。
   const html = renderTeamGantt(MS_PLAN);
   assert.match(html, /class="team-gantt-item-state" data-eff="(done|pending|running|review|failed)"/);
-  // 取"这一条任务条"的范围按它自己的闭合取：拿后面的 `</span></span>` 当终点会随左列
-  // 形状漂移（左列一改，切片就吃到下一行的图标，断言变成假红/假绿）。
-  const barStart = html.indexOf('<span class="team-gantt-bar"');
-  const barHtml = html.slice(barStart, html.indexOf("</div>", barStart));
-  assert.doesNotMatch(barHtml, /material-icon/, "任务条里不再塞图标（会把文字挤掉）");
 });
 
-test("没有归属的任务条左沿是中性色：不借用任何 member 的身份色", () => {
+test("没有归属的行不画头像：身份通道在无主体时退场，条上也不再有身份变量", () => {
   const html = renderTeamGantt({
     milestones: [{ id: "m", name: "M" }],
     work_items: [{ id: "u1", milestone: "m", name: "还没人接活", status: "pending" }],
   });
-  assert.match(html, /data-item="u1" style="[^"]*--team-dag-role-color:var\(--border-strong\)/);
-  assert.doesNotMatch(html, /data-item="u1"[^>]*--team-dag-role-color:var\(--role-/, "未指派不许落到某个身份色槽");
-  // 有归属时仍然是身份色族。
+  const labelStart = html.indexOf('data-item="u1"');
+  const label = html.slice(html.lastIndexOf("<div", labelStart), html.indexOf('<div class="team-gantt-item-plot', labelStart));
+  assert.doesNotMatch(label, /identicon/, "未指派的工作项没有头像");
+  assert.doesNotMatch(html, /data-item="u1"[^>]*--team-dag-role-color/, "条上不再承载身份变量（未指派不许落到某个身份色槽）");
+  // 有归属时行首是身份头像。
   const owned = renderTeamGantt({
     milestones: [{ id: "m", name: "M" }],
     work_items: [{ id: "u2", milestone: "m", role: "backend", name: "有主", status: "pending" }],
   });
-  assert.match(owned, /data-item="u2" style="[^"]*--team-dag-role-color:var\(--role-\d\)/);
+  assert.match(owned, /data-identicon="agent:backend"/, "有归属就有头像");
 });
 
 test("任务条带悬停全文：编号 / 名字 / 状态 / 归属 / 位置都在 title 里", () => {
@@ -1546,6 +1543,10 @@ function barMix(block, name) {
 }
 
 test("任务条鲜明度：底色 / 填充 / 描边三档的对比度由 token 现算，两轴都过线", () => {
+  // 2026-11-07 口径：条内零文字，文字对比度两条断言随文字层一起退役；形状可见性的判据不变
+  //   · 描边 vs 纸面 ≥2.9：五个状态的形状全靠它（含 pending 虚线）；
+  //   · 汇总条底色 vs 纸面 ≥1.18、填充 vs 纸面 ≥1.6、底↔填台阶 1.3–2.2：进度读得出来；
+  //   · done 工作条 = 实心状态色：状态色本身对纸面 ≥2.9（"有个条"不能靠猜）。
   const lightRoot = STYLES.match(/:root\s*\{([\s\S]*?)\n\}/)[1];
   const darkRoot = STYLES.match(/:root\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/)[1];
   const boardBase = boardCssBlock(TEAM_BOARD_CSS, ".team-board [data-eff] {");
@@ -1578,7 +1579,6 @@ test("任务条鲜明度：底色 / 填充 / 描边三档的对比度由 token �
     const surface = parseColorValue(boardToken(root, "--surface"));
     const panel = parseColorValue(boardToken(root, "--panel"));
     const panelSolid = parseColorValue(boardToken(root, "--panel-solid"));
-    const ink = parseColorValue(boardToken(root, "--text-bright"));
     // 纸面 = 看板滚动容器的真实底色（--panel-solid 以 .97 盖在 --panel 上，要合成）
     const paper = compositeOver(panel, panelSolid);
 
@@ -1588,14 +1588,6 @@ test("任务条鲜明度：底色 / 填充 / 描边三档的对比度由 token �
       const fill = mixWith(line, surface, progressMix);
       const edge = mixWith(line, parseColorValue(boardToken(root, "--text-strong")), edgePercent);
 
-      assert.ok(
-        contrastRatio(ink, body) >= 4.5,
-        `${mode} ${status}：条上文字压在底色上只有 ${contrastRatio(ink, body).toFixed(2)}:1（要 ≥4.5）`
-      );
-      assert.ok(
-        contrastRatio(ink, fill) >= 4.5,
-        `${mode} ${status}：条上文字压在填充上只有 ${contrastRatio(ink, fill).toFixed(2)}:1（要 ≥4.5；深色基座靠把填充收到 ${darkProgressPercent} 才过得去）`
-      );
       assert.ok(
         contrastRatio(edge, paper) >= 2.9,
         `${mode} ${status}：描边对纸面只有 ${contrastRatio(edge, paper).toFixed(2)}:1（形状全靠它，要 ≥2.9）`
@@ -1610,6 +1602,79 @@ test("任务条鲜明度：底色 / 填充 / 描边三档的对比度由 token �
       );
       const step = contrastRatio(body, fill);
       assert.ok(step >= 1.3 && step <= 2.2, `${mode} ${status}：底色↔填充的台阶 ${step.toFixed(2)}:1 不在 1.3–2.2`);
+      // done 工作条是实心状态色（新口径），状态色本身必须对纸面可辨。
+      if (status === "--status-done") {
+        assert.ok(
+          contrastRatio(line, paper) >= 2.9,
+          `${mode} done：实心条 = 状态色本身，对纸面只有 ${contrastRatio(line, paper).toFixed(2)}:1（要 ≥2.9）`
+        );
+      }
     }
   }
+});
+
+// ── 注意力分层（2026-11-07 静态稿口径）：工作台零小字，细节进 tooltip 与详情页 ──
+//
+// 口径事实源：teammate-glance-board.html（用户认可的静态稿）。工作台只回答"安危 / 大概"，
+// 小字全部退到悬停与二级页；本组用例钉住四件事：条内零文字、行首头像、里程碑抬头新形状、
+// 成员排无文字。几何 / 槽位 / 幂等的既有断言原样保留（上面各条不动）。
+
+test("（新口径）甘特条内零文字零图标：状态全由描边/填充/虚实表达", () => {
+  const html = renderTeamGantt(MS_PLAN);
+  const barStart = html.indexOf('<span class="team-gantt-bar"');
+  const barHtml = html.slice(barStart, html.indexOf("</div>", barStart));
+  const text = barHtml.replace(/<[^>]+>/g, "");
+  assert.equal(text.trim(), "", "条内不得有任何文字节点（状态词/百分数退到 tooltip 与详情页）");
+  assert.doesNotMatch(barHtml, /material-icon|<svg/, "条内不得有图标");
+  assert.doesNotMatch(html, /team-gantt-bar-progress|team-gantt-bar-percent/, "进度层/百分数节点退场（done 实心 / pending 虚线已表达端点）");
+  assert.doesNotMatch(TEAM_BOARD_CSS, /\.team-gantt-bar-content|\.team-gantt-bar-state|\.team-gantt-bar-percent/, "文字层样式随文字一起退场");
+});
+
+test("（新口径）工作项行：行首 identicon 头像 + 事项名 + 行尾状态图标；id/角色名/状态词退场", () => {
+  const html = renderTeamGantt(MS_PLAN);
+  const labelStart = html.indexOf('<div class="team-gantt-item-label">');
+  const label = html.slice(labelStart, html.indexOf('<div class="team-gantt-item-plot', labelStart));
+  assert.match(label, /data-identicon="agent:pm"/, "行首必须是成员 identicon 头像（算法不改）");
+  assert.match(label, /data-team-page-open="item:wi-req"[^>]*>需求澄清</, "唯一可读文字是事项名（可点进详情页）");
+  assert.match(label, /class="team-gantt-item-state" data-eff="done" role="img" aria-label="已完成" title="工作项状态：done"/, "行尾状态图标语义不降级");
+  // 可见文字只有事项名：编号 / 归属（@pm）/ 状态词都退到属性（tooltip、aria）与详情页。
+  assert.equal(label.replace(/<[^>]+>/g, "").trim(), "需求澄清", "行内可见文字只有事项名");
+  assert.doesNotMatch(label, /team-gantt-item-role|team-dag-wi-name/, "角色名文字结构退场（归属由头像承担）");
+  assert.match(html, /title="wi-req · 需求澄清 · 已完成 · 100% · @pm · 依赖槽 0"/, "悬停全文仍在任务条 title 里");
+});
+
+test("（新口径）里程碑抬头：状态图标 + 名字 + 依赖徽标 + 进度环 + n/m；id/deps 文字/摘要退场", () => {
+  const html = renderTeamGantt(MS_PLAN);
+  const build = html.slice(html.indexOf('data-milestone-id="m-build"'), html.indexOf('data-milestone-id="m-ship"'));
+  const ship = html.slice(html.indexOf('data-milestone-id="m-ship"'));
+  assert.match(build, /data-team-ms-open="m-build"[^>]*data-tip="打开里程碑详情页：m-build/, "id 进 tooltip");
+  assert.match(build, /team-gantt-group-name[^>]*>构建</, "抬头可读文字是人类名字（加粗）");
+  assert.match(build, /class="team-gantt-item-state" data-eff="running" role="img" aria-label="进行中"/, "active 里程碑抬头 = 状态图标（进行中），不再是锁");
+  assert.doesNotMatch(build, /team-dag-lock/);
+  assert.match(ship, /class="team-dag-lock" role="img" aria-label="屏障未放行"/, "locked 里程碑抬头 = lock 图标");
+  assert.match(ship, /team-dag-ms-dep-badge" title="屏障：等 m-build 全部完成才放行">[\s\S]*?<\/svg>1</, "依赖徽标 = link 图标 + 个数");
+  assert.doesNotMatch(html, /team-dag-ms-deps|>等 m-build</, "deps 文字退场（全文在 title 与详情页）");
+  assert.match(build, /class="team-gantt-ring"/, "抬头有进度环（小 SVG donut）");
+  assert.match(build, /title="名下工作项：1 已完成 \/ 共 3">1\/3</, "done/total 数字仍在");
+  assert.doesNotMatch(build, /team-dag-ms-meta/, "抬头第二行 meta 退场");
+  assert.match(html, /data-tip="[^"]*· 内容：构建通过：四件工作项全部落地/, "内容摘要挂在 tooltip");
+});
+
+test("（新口径）刻度尺只留数字刻度 + 一个 info 图标（basis 文案进 title/aria-label）", () => {
+  const html = renderTeamGantt(MS_PLAN);
+  assert.doesNotMatch(html, /里程碑 \/ 工作项|状态 · 成员 · 依赖槽/, "刻度尺左列文字退场");
+  assert.match(html, /class="team-gantt-ruler-info" role="img" aria-label="横轴 = 依赖槽位（非时间）· 1 格 = 1 层依赖" title="横轴 = 依赖槽位（非时间）· 1 格 = 1 层依赖"/);
+  assert.equal((html.match(/team-gantt-ruler-info/g) || []).length, 1, "只有一个信息图标");
+});
+
+test("（新口径）成员排：identicon 头像 + 状态点 + 队列徽标，无文字（信息进 title）", () => {
+  const html = renderTeamQueue(MS_PLAN);
+  assert.match(html, /data-identicon="agent:exec"/, "头像仍是 identicon 算法");
+  assert.match(html, /class="team-roster-dot" data-s="running"/, "状态点仍在");
+  assert.match(html, /class="team-roster-queue"[^>]*>1</, "队列数小徽标");
+  assert.doesNotMatch(html, /team-roster-name|team-roster-state|team-roster-work|team-roster-bar|team-roster-pct|team-roster-body/, "旧文字行的整套结构退场");
+  const at = html.indexOf('data-role="exec"');
+  const row = html.slice(html.lastIndexOf("<li", at), html.indexOf("</li>", at));
+  assert.match(row.replace(/<[^>]+>/g, "").trim(), /^\d*$/, "成员行可见文字只有队列徽标的数字（其余全在 title）");
+  assert.match(row, /title="[^"]*@exec[^"]*队列 1 件[^"]*点击打开详情页"/, "信息全在 title");
 });
