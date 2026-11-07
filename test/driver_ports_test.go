@@ -7,7 +7,7 @@ package test
 //	  1) hello → session.list 返回盘上已有的会话（列表有内容）；
 //	  2) observer.register → 先收 synced；
 //	  3) turn.on → 宿主收到 host.deliver（输入逐字一致）、回执 accepted；
-//	  4) 宿主 host.append 的三个回合事件按 seq 升序推到驱动端。
+//	  4) 宿主 host.event.publish 的三个回合事件按 seq 升序推到驱动端。
 //
 // 这里不做进程内直连：判据要求"驱动只经帧拿数据"，进程内直连证明不了这件事。
 
@@ -251,11 +251,17 @@ func (h *fakeHost) register(sessionID string) contracthub.UPID {
 	return result.Lease.UPID
 }
 
-// appendEvents 落盘并扇出若干宿主事件。
-func (h *fakeHost) appendEvents(upid contracthub.UPID, events ...contracthub.HostEvent) {
+// publishEvents sends sessiond-owned facts through the live lane.
+func (h *fakeHost) publishEvents(upid contracthub.UPID, events ...contracthub.HostEvent) {
 	h.t.Helper()
-	if _, err := h.call(contracthub.MethodHostAppend, contracthub.HostAppendParams{UPID: upid, Events: events}); err != nil {
-		h.t.Fatalf("host.append 失败: %v", err)
+	live := make([]contracthub.HostLiveEvent, 0, len(events))
+	for _, event := range events {
+		live = append(live, contracthub.HostLiveEvent{Kind: event.Kind, At: event.At, Payload: event.Payload})
+	}
+	if _, err := h.call(contracthub.MethodHostEventPublish, contracthub.HostEventPublishParams{
+		UPID: upid, Events: live,
+	}); err != nil {
+		h.t.Fatalf("host.event.publish 失败: %v", err)
 	}
 }
 
@@ -392,7 +398,7 @@ func TestDriverPortsOverHubPipe(t *testing.T) {
 	t.Logf("turn.on → accepted turn_id=%s，宿主收到 host.deliver text=%q", receipt.TurnID, deliver.Input.Text)
 
 	// ---- 判据 1d：三个回合事件按 seq 升序推到驱动端 ----
-	host.appendEvents(upid,
+	host.publishEvents(upid,
 		contracthub.HostEvent{Kind: contracthub.HostEventTurnStarted,
 			Payload: mustJSON(t, contracthub.TurnStartedPayload{TurnID: receipt.TurnID, Epoch: upid.Epoch})},
 		contracthub.HostEvent{Kind: contracthub.HostEventItemDelta,

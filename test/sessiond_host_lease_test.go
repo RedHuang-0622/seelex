@@ -126,7 +126,10 @@ func TestSessiondHostGracefulExitDrainsThenDeregisters(t *testing.T) {
 	if len(kinds) == 0 {
 		t.Fatalf("回合没有跑完，无法验证退出顺序")
 	}
-	lastStored := journal.LastSeqOf(sessionID)
+	lastDelivery := uint64(0)
+	if len(seqs) > 0 {
+		lastDelivery = seqs[len(seqs)-1]
+	}
 
 	if err := host.Shutdown("测试：优雅退出"); err != nil {
 		t.Fatalf("优雅退出失败: %v", err)
@@ -140,8 +143,8 @@ func TestSessiondHostGracefulExitDrainsThenDeregisters(t *testing.T) {
 	if len(drained) != 1 {
 		t.Fatalf("应有 1 条 drained 记录，实际 %d", len(drained))
 	}
-	if drained[0].AckedSeq != lastStored {
-		t.Fatalf("drained 的 acked_seq 应为最后落盘序号 %d，实际 %d", lastStored, drained[0].AckedSeq)
+	if drained[0].AckedSeq != lastDelivery {
+		t.Fatalf("drained 的 acked_seq 应为最后 lane 投递序号 %d，实际 %d", lastDelivery, drained[0].AckedSeq)
 	}
 	if _, err := arbiter.Current(context.Background(), sessionID); err == nil {
 		t.Fatalf("deregister 后租约必须已交还（Current 仍返回有效租约）")

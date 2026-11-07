@@ -109,6 +109,10 @@ func TestBoardShutdownProcessDrainsHostAndExitsHub(t *testing.T) {
 	}
 	t.Logf("采样 ②（board.shutdown 回执）：accepted=%v hosts=%v mode=%s",
 		receipt.Accepted, receipt.Hosts, receipt.Mode)
+	// 前端是 hub 的最后一个本地驱动连接：frontend 先断，hub 才能最后退出。
+	if err := driver.Close(); err != nil {
+		t.Fatalf("前端关闭驱动连接: %v", err)
+	}
 
 	// 宿主先退、板后退——都只靠级联，不靠编排面兜底。
 	waitGone(t, "会话宿主", hostPID, 20*time.Second)

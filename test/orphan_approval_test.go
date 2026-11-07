@@ -24,7 +24,9 @@ import (
 	"github.com/RedHuang-0622/seelex/driver/hubclient"
 	"github.com/RedHuang-0622/seelex/driver/port"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
+	"github.com/RedHuang-0622/seelex/store"
 	storedecision "github.com/RedHuang-0622/seelex/store/decision"
+	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
 // orphanScene 是一份"宿主已死 + 盘上未结案"的现场。
@@ -103,8 +105,8 @@ func startOrphanHub(t *testing.T, scene orphanScene, bootID string) *hubHandle {
 // buildOrphanScene 造现场：三条会话各有盘上落好的行；宿主机（fakeHost）分别为
 // A 与 B 开出待批卡，然后**宿主进程消失**（连接关掉、板子停掉）。
 //
-// C 的卡用 host.append 直接落一条 45 天前的 approval.opened：模拟"很久以前的一笔，
-// 宿主早就没了"。它存在的唯一目的就是证明"时间不会让孤儿自己消失"。
+// 三张卡都先由夹具写入会话本地事实源，再向 hub 报 live 派生态。C 的开点时间
+// 回拨 45 天，用来证明"时间不会让孤儿自己消失"。
 func buildOrphanScene(t *testing.T) orphanScene {
 	t.Helper()
 	scene := orphanScene{
@@ -130,18 +132,24 @@ func buildOrphanScene(t *testing.T) orphanScene {
 
 	upidVoid := host.register(scene.sessions["void"])
 	scene.openers["void"] = upidVoid
+	seedApprovalFact(t, scene.dataRoot, upidVoid, "dec-orphan-void",
+		orphanCard("dec-orphan-void", "允许删除 build/cache 吗？"), time.Now().UTC())
 	if _, err := host.call(contracthub.MethodHostApprovalOpen, map[string]any{
 		"upid": upidVoid, "decision_id": "dec-orphan-void",
 		"interaction": orphanCard("dec-orphan-void", "允许删除 build/cache 吗？"),
+		"durable":     true,
 	}); err != nil {
 		t.Fatalf("host.approval.open（void 会话）: %v", err)
 	}
 
 	upidReattach := host.register(scene.sessions["reattach"])
 	scene.openers["reattach"] = upidReattach
+	seedApprovalFact(t, scene.dataRoot, upidReattach, "dec-orphan-reattach",
+		orphanCard("dec-orphan-reattach", "允许覆盖 dist/ 产物吗？"), time.Now().UTC())
 	if _, err := host.call(contracthub.MethodHostApprovalOpen, map[string]any{
 		"upid": upidReattach, "decision_id": "dec-orphan-reattach",
 		"interaction": orphanCard("dec-orphan-reattach", "允许覆盖 dist/ 产物吗？"),
+		"durable":     true,
 	}); err != nil {
 		t.Fatalf("host.approval.open（reattach 会话）: %v", err)
 	}
@@ -149,20 +157,9 @@ func buildOrphanScene(t *testing.T) orphanScene {
 	// C：一条 **45 天前**的开点事实（宿主早已不在）。
 	upidStale := host.register(scene.sessions["stale"])
 	scene.openers["stale"] = upidStale
-	stalePayload, err := json.Marshal(contracthub.ApprovalEventPayload{
-		DecisionID:  "dec-orphan-stale",
-		Epoch:       upidStale.Epoch,
-		HostUPID:    &upidStale,
-		Interaction: intPtr(orphanCard("dec-orphan-stale", "允许清空 45 天前的临时目录吗？")),
-	})
-	if err != nil {
-		t.Fatalf("编码 45 天前的审批载荷: %v", err)
-	}
-	host.appendEvents(upidStale, contracthub.HostEvent{
-		Kind:    contracthub.HostEventApprovalOpened,
-		At:      time.Now().UTC().Add(-45 * 24 * time.Hour),
-		Payload: stalePayload,
-	})
+	seedApprovalFact(t, scene.dataRoot, upidStale, "dec-orphan-stale",
+		orphanCard("dec-orphan-stale", "允许清空 45 天前的临时目录吗？"),
+		time.Now().UTC().Add(-45*24*time.Hour))
 
 	// —— 宿主死了：连接关掉、板子停掉（进程内的 busy 记账与投影随之全没）——
 	_ = host.conn.Close()
@@ -170,7 +167,34 @@ func buildOrphanScene(t *testing.T) orphanScene {
 	return scene
 }
 
-func intPtr(view contracthub.InteractionView) *contracthub.InteractionView { return &view }
+func seedApprovalFact(
+	t *testing.T,
+	dataRoot string,
+	upid contracthub.UPID,
+	decisionID string,
+	card contracthub.InteractionView,
+	at time.Time,
+) {
+	t.Helper()
+	allowMultiProcess := true
+	stores, err := store.OpenStores(dataRoot, storeroot.Settings{AllowMultiProcess: &allowMultiProcess})
+	if err != nil {
+		t.Fatalf("打开会话事实库: %v", err)
+	}
+	defer func() { _ = stores.Close() }()
+	payload, err := json.Marshal(contracthub.ApprovalEventPayload{
+		DecisionID: decisionID, Epoch: upid.Epoch, HostUPID: &upid, Interaction: &card,
+	})
+	if err != nil {
+		t.Fatalf("编码审批事实: %v", err)
+	}
+	if _, err := store.NewEventStore(stores.Router).AppendHostFactWorkspace(
+		context.Background(), "", upid.SessionID,
+		store.HostFact{Kind: contracthub.HostEventApprovalOpened, At: at.UTC(), Payload: payload},
+	); err != nil {
+		t.Fatalf("模拟 sessiond 落盘审批事实: %v", err)
+	}
+}
 
 // busyReasonsOf 读 session.list 里某条会话的 busy 理由（"会话还在不在被人等"的读数）。
 func busyReasonsOf(t *testing.T, client *hubclient.Client, sessionID string) []string {

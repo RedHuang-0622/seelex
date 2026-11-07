@@ -168,6 +168,9 @@ func TestResidencyLifecycleSessionSurvivesDriverDeath(t *testing.T) {
 		t.Fatalf("重开前端后承载 pid 从 %d 变成 %d：会话被重开了（不是 resume）", hostPID, again.PID)
 	}
 	t.Logf("采样 ② 复核：会话 pid 仍为 %d，hub pid 仍为 %d", again.PID, hubPID)
+	if err := secondDriver.Close(); err != nil {
+		t.Fatalf("关闭最后一个测试驱动连接: %v", err)
+	}
 
 	// —— 级联收尾：走完之后两类进程都不该还在 ——
 	if err := supervisor.ShutdownCascade(ctx, boot.ShutdownDrain, boot.DefaultCascadeTimeout); err != nil {

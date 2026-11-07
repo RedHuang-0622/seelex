@@ -174,18 +174,36 @@ func TestApprovalOpenedReachesDriverAsPush(t *testing.T) {
 		t.Fatalf("observer.register: %v", err)
 	}
 
-	// 宿主侧：一笔真待批上报（板侧此前只落盘、不推送）。
+	// Host side: this mirrors the real sessiond order. The owning host writes
+	// the durable fact, then publishes the live notification, and only then
+	// updates the hub's derived residency state.
 	host := dialFakeHost(t, pipePath, stateDir)
 	upid := host.register(sessionID)
+	card := contracthub.InteractionView{
+		ID: "dec-push-1", Question: "允许写主工作区吗？", Risk: "high", ToolName: "bash",
+		Preview: "git commit -m x",
+		Options: []contracthub.InteractionOption{{ID: "approve", Label: "同意"}, {ID: "deny", Label: "拒绝"}},
+	}
+	seedApprovalFact(t, dataRoot, upid, "dec-push-1", card, time.Now().UTC())
 	if _, err := host.call(contracthub.MethodHostApprovalOpen, map[string]any{
 		"upid": upid, "decision_id": "dec-push-1",
-		"interaction": contracthub.InteractionView{
-			ID: "dec-push-1", Question: "允许写主工作区吗？", Risk: "high", ToolName: "bash",
-			Preview: "git commit -m x",
-			Options: []contracthub.InteractionOption{{ID: "approve", Label: "同意"}, {ID: "deny", Label: "拒绝"}},
-		},
+		"interaction": card, "durable": true,
 	}); err != nil {
 		t.Fatalf("host.approval.open: %v", err)
+	}
+	openPayload, err := json.Marshal(contracthub.ApprovalEventPayload{
+		DecisionID: "dec-push-1", Epoch: upid.Epoch, Interaction: &card, HostUPID: &upid,
+	})
+	if err != nil {
+		t.Fatalf("编码 approval.opened: %v", err)
+	}
+	if _, err := host.call(contracthub.MethodHostEventPublish, contracthub.HostEventPublishParams{
+		UPID: upid,
+		Events: []contracthub.HostLiveEvent{{
+			Kind: contracthub.HostEventApprovalOpened, Payload: openPayload,
+		}},
+	}); err != nil {
+		t.Fatalf("host.event.publish(approval.opened): %v", err)
 	}
 
 	event := waitApprovalPush(t, pushes, contracthub.HostEventApprovalOpened, 10*time.Second)
@@ -208,9 +226,23 @@ func TestApprovalOpenedReachesDriverAsPush(t *testing.T) {
 
 	// 结案也要推（否则驱动侧的卡永远不消失）：同一笔上报 closed。
 	if _, err := host.call(contracthub.MethodHostApprovalClosed, map[string]any{
-		"upid": upid, "decision_id": "dec-push-1", "option_id": "approve",
+		"upid": upid, "decision_id": "dec-push-1", "option_id": "approve", "durable": true,
 	}); err != nil {
 		t.Fatalf("host.approval.closed: %v", err)
+	}
+	closePayload, err := json.Marshal(contracthub.ApprovalEventPayload{
+		DecisionID: "dec-push-1", OptionID: "approve", Epoch: upid.Epoch,
+	})
+	if err != nil {
+		t.Fatalf("编码 approval.closed: %v", err)
+	}
+	if _, err := host.call(contracthub.MethodHostEventPublish, contracthub.HostEventPublishParams{
+		UPID: upid,
+		Events: []contracthub.HostLiveEvent{{
+			Kind: contracthub.HostEventApprovalClosed, Payload: closePayload,
+		}},
+	}); err != nil {
+		t.Fatalf("host.event.publish(approval.closed): %v", err)
 	}
 	closedEvent := waitApprovalPush(t, pushes, contracthub.HostEventApprovalClosed, 10*time.Second)
 	closedPayload := approvalViewFromPayload(t, closedEvent.Payload)
@@ -239,12 +271,14 @@ func TestApprovalProjectionRebuiltAfterHubRestart(t *testing.T) {
 	before := dialApprovalDriver(t, pipePath, stateDir, "seelex-tui", "tui")
 	host1 := dialFakeHost(t, pipePath, stateDir)
 	upid1 := host1.register(sessionID)
+	card := contracthub.InteractionView{
+		ID: "dec-restart-1", Question: "允许删除临时目录吗？", Risk: "medium", ToolName: "bash",
+		Options: []contracthub.InteractionOption{{ID: "approve", Label: "同意"}, {ID: "deny", Label: "拒绝"}},
+	}
+	seedApprovalFact(t, dataRoot, upid1, "dec-restart-1", card, time.Now().UTC())
 	if _, err := host1.call(contracthub.MethodHostApprovalOpen, map[string]any{
 		"upid": upid1, "decision_id": "dec-restart-1",
-		"interaction": contracthub.InteractionView{
-			ID: "dec-restart-1", Question: "允许删除临时目录吗？", Risk: "medium", ToolName: "bash",
-			Options: []contracthub.InteractionOption{{ID: "approve", Label: "同意"}, {ID: "deny", Label: "拒绝"}},
-		},
+		"interaction": card, "durable": true,
 	}); err != nil {
 		t.Fatalf("host.approval.open: %v", err)
 	}

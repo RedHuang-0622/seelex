@@ -163,7 +163,7 @@ func TestTUIDriverPortsEndToEnd(t *testing.T) {
 	// ---- 判据 2b：推送 → 事件 → 回合运行态 → 重取快照 ----
 	// `turn.started` 是**唯一**让 TUI 进入运行态的事实来源（D16）；板的快照只给
 	// 会话进程级状态。这一步也把 `turn.off` 从"接了但按不到"变成可按下。
-	host.appendEvents(upid, contracthub.HostEvent{
+	host.publishEvents(upid, contracthub.HostEvent{
 		Kind: contracthub.HostEventTurnStarted, At: time.Now().UTC(),
 		Payload: []byte(`{"turn_id":"turn-1"}`),
 	})
@@ -183,7 +183,7 @@ func TestTUIDriverPortsEndToEnd(t *testing.T) {
 		t.Fatalf("宿主没有收到 host.interrupt（got %q ok=%v）", interrupted.Method, ok)
 	}
 	// 回合结束也以事件为准：`turn.interrupted` 之后运行态必须落回 false。
-	host.appendEvents(upid, contracthub.HostEvent{
+	host.publishEvents(upid, contracthub.HostEvent{
 		Kind: contracthub.HostEventTurnInterrupted, At: time.Now().UTC(),
 		Payload: []byte(`{"turn_id":"turn-1","reason":"interrupt"}`),
 	})
@@ -220,7 +220,7 @@ func TestTUIDriverPortsEndToEnd(t *testing.T) {
 	}
 	// 板不推审批事实（P5 遗留），所以这里推一条通知叫醒驱动重取快照——
 	// 这正是"事件到达只做叫醒"的那条纪律。
-	host.appendEvents(upid, contracthub.HostEvent{
+	host.publishEvents(upid, contracthub.HostEvent{
 		Kind: contracthub.HostEventNotice, At: time.Now().UTC(),
 		Payload: []byte(`{"text":"待批"}`),
 	})

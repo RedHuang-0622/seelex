@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
 	"github.com/RedHuang-0622/seelex/boot"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
@@ -48,6 +50,7 @@ func (c *crashTurn) RunTurn(_ context.Context, _ string, turnID, _ string, emit 
 type sessionTimeline struct {
 	kinds    []string
 	seqs     []uint64
+	sources  []uint64
 	payloads []json.RawMessage
 }
 
@@ -77,6 +80,7 @@ func (d *testDriver) drainBySession(seed map[string]*sessionTimeline, timeout ti
 		var params struct {
 			SessionID string          `json:"session_id"`
 			Seq       uint64          `json:"seq"`
+			SourceSeq uint64          `json:"source_seq"`
 			Kind      string          `json:"kind"`
 			Payload   json.RawMessage `json:"payload"`
 		}
@@ -94,6 +98,7 @@ func (d *testDriver) drainBySession(seed map[string]*sessionTimeline, timeout ti
 		}
 		entry.kinds = append(entry.kinds, hostEvent.Kind)
 		entry.seqs = append(entry.seqs, params.Seq)
+		entry.sources = append(entry.sources, params.SourceSeq)
 		entry.payloads = append(entry.payloads, hostEvent.Payload)
 		if stop != nil && stop(out) {
 			return out
@@ -207,6 +212,7 @@ func TestSessiondHostCrashTakeoverMarksInterruptedAndKeepsTimelineContinuous(t *
 			host, err := boot.RunHost(boot.HostOptions{
 				PipePath: fixture.pipe, StateDir: fixture.stateDir, SessionID: sessions[index],
 				DataRoot: fixture.dataRoot, Turn: &scriptedTurn{deltas: []string{"续"}},
+				Inflight:          boot.FileInflightStore{DataRoot: fixture.dataRoot},
 				HeartbeatInterval: 5 * time.Second,
 				Out:               io.Discard, ErrOut: io.Discard,
 			})
@@ -283,25 +289,15 @@ func TestSessiondHostCrashTakeoverMarksInterruptedAndKeepsTimelineContinuous(t *
 		assertContiguous(t, "接管后时间线 "+sessionID, entry.seqs)
 	}
 
-	// 判据 3 的另一半：**盘上**的序号也连续，且条数与推送一致（先落盘后推）。
+	// hub 不再持有会话事件副本；恢复事实由新 sessiond 本地落盘后发布。
 	for _, sessionID := range sessions {
-		stored, err := fixture.hub.Journal().Tail(context.Background(), sessionID)
+		stored, err := fixture.hub.LegacyEvents().Tail(context.Background(), sessionID)
 		if err != nil {
 			t.Fatalf("读会话 %s 的落盘时间线失败: %v", sessionID, err)
 		}
-		if len(stored) != len(after[sessionID].kinds) {
-			t.Fatalf("会话 %s 落盘 %d 条与推送 %d 条不一致（先落盘后推）",
-				sessionID, len(stored), len(after[sessionID].kinds))
+		if len(stored) != 0 {
+			t.Fatalf("hub journal 必须保持为空，实际有 %d 条", len(stored))
 		}
-		seqs := make([]uint64, 0, len(stored))
-		for index, event := range stored {
-			if event.Kind != after[sessionID].kinds[index] {
-				t.Fatalf("会话 %s 第 %d 条落盘 kind=%s 与推送 %s 不符",
-					sessionID, index+1, event.Kind, after[sessionID].kinds[index])
-			}
-			seqs = append(seqs, event.Seq)
-		}
-		assertContiguous(t, "落盘时间线 "+sessionID, seqs)
 	}
 
 	// 接管记录：每次接管都有前/后期号与补写的回合（判据 1/2 的运维证据）。
@@ -325,8 +321,8 @@ func TestSessiondHostCrashTakeoverMarksInterruptedAndKeepsTimelineContinuous(t *
 			t.Fatalf("会话 %s 的接管记录期号不符：%d → %d（期望 %d → %d）",
 				sessionID, view.previous, view.current, crashEpoch[index], crashEpoch[index]+1)
 		}
-		if len(view.interrupted) != 1 || view.interrupted[0] != turnIDs[index] {
-			t.Fatalf("会话 %s 的接管记录应补写回合 %s：%+v", sessionID, turnIDs[index], view.interrupted)
+		if len(view.interrupted) != 0 {
+			t.Fatalf("hub 不再补写会话事实，接管记录不应声明 interrupted：%+v", view.interrupted)
 		}
 		if view.revoked != 0 {
 			t.Fatalf("会话 %s 的旧宿主已经死了（连接已摘），不该有 lease_revoked 收件人", sessionID)
@@ -337,10 +333,6 @@ func TestSessiondHostCrashTakeoverMarksInterruptedAndKeepsTimelineContinuous(t *
 	if !strings.Contains(logs, "未推 host.lease_revoked") {
 		t.Fatalf("接管日志没有解释为何不推 lease_revoked：\n%s", tail(logs, 3000))
 	}
-	if !strings.Contains(logs, "补写 interrupted") {
-		t.Fatalf("接管日志没有记录补写事实上：\n%s", tail(logs, 3000))
-	}
-
 	// 判据 4：接管后 resume 同一会话，接着跑完一个新回合（时间线继续往下接）。
 	for index, sessionID := range sessions {
 		fixture.deliverTurn(driver, sessionID, fmt.Sprintf("msg-resume-%d", index), "接管之后继续")
@@ -364,17 +356,12 @@ func TestSessiondHostCrashTakeoverMarksInterruptedAndKeepsTimelineContinuous(t *
 		}
 		// 续跑回合的推送 seq 必须接在崩溃时间线之后（不重来、不跳号）。
 		assertContiguous(t, "续跑后时间线 "+sessionID, entry.seqs)
-		stored, err := fixture.hub.Journal().Tail(context.Background(), sessionID)
+		stored, err := fixture.hub.LegacyEvents().Tail(context.Background(), sessionID)
 		if err != nil {
 			t.Fatalf("读会话 %s 的落盘时间线失败: %v", sessionID, err)
 		}
-		seqs := make([]uint64, 0, len(stored))
-		for _, event := range stored {
-			seqs = append(seqs, event.Seq)
-		}
-		assertContiguous(t, "续跑后落盘时间线 "+sessionID, seqs)
-		if stored[len(stored)-1].Kind != contracthub.HostEventTurnCompleted {
-			t.Fatalf("会话 %s 落盘时间线的最后一条应为 completed，实际 %s", sessionID, stored[len(stored)-1].Kind)
+		if len(stored) != 0 {
+			t.Fatalf("续跑后 hub journal 仍必须为空，实际有 %d 条", len(stored))
 		}
 	}
 
@@ -429,7 +416,7 @@ func TestSessiondHostTakeoverDoesNotTouchFinishedTurns(t *testing.T) {
 	if second.Upid().Epoch != firstEpoch+1 {
 		t.Fatalf("接管后 epoch 应为 %d，实际 %d", firstEpoch+1, second.Upid().Epoch)
 	}
-	stored, err := fixture.hub.Journal().Tail(context.Background(), sessionID)
+	stored, err := fixture.hub.LegacyEvents().Tail(context.Background(), sessionID)
 	if err != nil {
 		t.Fatalf("读落盘时间线失败: %v", err)
 	}
@@ -444,6 +431,139 @@ func TestSessiondHostTakeoverDoesNotTouchFinishedTurns(t *testing.T) {
 	}
 	t.Logf("负向判据：epoch %d → %d，时间线保持 %d 条且无 interrupted",
 		firstEpoch, second.Upid().Epoch, len(stored))
+}
+
+// TestLegacyJournalTakeoverDoesNotDuplicateSessiondInterrupted 钉住单写者：
+// 旧版本把未结回合留在 hub journal 时，新 sessiond 的 in-flight 恢复仍是唯一
+// 的 interrupted 写者。hub 不能再基于旧 journal 发布第二条同义事件。
+func TestLegacyJournalTakeoverDoesNotDuplicateSessiondInterrupted(t *testing.T) {
+	clock := &fakeClock{at: time.Now().UTC()}
+	journal := apphub.NewMemoryJournal()
+	arbiter := leaseArbiterOn(t, t.TempDir()).WithClock(clock.Now)
+	fixture := newSessionFixture(t, journal, arbiter, clock.Now)
+
+	driver := dialTestDriver(t, fixture.pipe, fixture.stateDir, "driver-recover-legacy")
+	driver.registerObserver("obs-recover-legacy")
+	const sessionID = "s-recover-legacy-journal"
+	const turnID = "turn-legacy-open"
+
+	old := fixture.startHost(sessionID, &scriptedTurn{})
+	oldEpoch := old.Upid().Epoch
+	if err := old.Kill("制造旧 journal 与 in-flight 同时存在的接管现场"); err != nil {
+		t.Fatalf("kill old host: %v", err)
+	}
+	waitHostUnrouted(t, driver, sessionID)
+
+	payload, err := json.Marshal(contracthub.TurnStartedPayload{TurnID: turnID, Epoch: oldEpoch})
+	if err != nil {
+		t.Fatalf("marshal legacy turn.started: %v", err)
+	}
+	if _, err := journal.Append(context.Background(), []apphub.JournalEntry{{
+		SessionID: sessionID, Kind: contracthub.HostEventTurnStarted,
+		At: clock.Now().UTC(), Payload: payload,
+	}}); err != nil {
+		t.Fatalf("seed legacy hub journal: %v", err)
+	}
+	if err := (boot.FileInflightStore{DataRoot: fixture.dataRoot}).RecordStart(
+		context.Background(),
+		boot.InflightMark{
+			SessionID: sessionID, TurnID: turnID, Epoch: oldEpoch,
+			PID: os.Getpid(), StartedAt: time.Now().Add(-time.Minute).UTC(), At: clock.Now().UTC(),
+		},
+	); err != nil {
+		t.Fatalf("seed in-flight marker: %v", err)
+	}
+
+	clock.Advance(31 * time.Second)
+	recovered, err := boot.RunHost(boot.HostOptions{
+		PipePath: fixture.pipe, StateDir: fixture.stateDir, SessionID: sessionID,
+		DataRoot: fixture.dataRoot, Turn: &scriptedTurn{},
+		Inflight:          boot.FileInflightStore{DataRoot: fixture.dataRoot},
+		HeartbeatInterval: 5 * time.Second,
+		Out:               io.Discard, ErrOut: io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("recover host: %v", err)
+	}
+	defer func() { _ = recovered.Shutdown("用例结束") }()
+	go func() { _ = recovered.Serve() }()
+
+	timelines := driver.drainBySession(nil, 750*time.Millisecond, func(timelines map[string]*sessionTimeline) bool {
+		entry := timelines[sessionID]
+		if entry == nil {
+			return false
+		}
+		count := 0
+		for _, kind := range entry.kinds {
+			if kind == contracthub.HostEventTurnInterrupted {
+				count++
+			}
+		}
+		return count >= 2
+	})
+	entry := timelines[sessionID]
+	if entry == nil {
+		t.Fatal("接管后没有收到 interrupted")
+	}
+	interrupted := 0
+	for _, kind := range entry.kinds {
+		if kind == contracthub.HostEventTurnInterrupted {
+			interrupted++
+		}
+	}
+	if interrupted != 1 {
+		t.Fatalf("同一未结回合只能发布一条 interrupted，实际 %d 条：%v", interrupted, entry.kinds)
+	}
+	if recovered.Upid().Epoch != oldEpoch+1 {
+		t.Fatalf("recovered epoch = %d, want %d", recovered.Upid().Epoch, oldEpoch+1)
+	}
+}
+
+// TestSessiondRecoveryFailureBlocksRegistrationUse 钉住恢复是启动写屏障：
+// 本地落盘失败时 RunHost 必须失败，不能带着未结案的旧回合继续接新活。
+func TestSessiondRecoveryFailureBlocksRegistrationUse(t *testing.T) {
+	clock := &fakeClock{at: time.Now().UTC()}
+	arbiter := leaseArbiterOn(t, t.TempDir()).WithClock(clock.Now)
+	fixture := newSessionFixture(t, apphub.NewMemoryJournal(), arbiter, clock.Now)
+	const sessionID = "s-recover-persist-failure"
+
+	old := fixture.startHost(sessionID, &scriptedTurn{})
+	oldEpoch := old.Upid().Epoch
+	if err := old.Kill("制造恢复失败现场"); err != nil {
+		t.Fatalf("kill old host: %v", err)
+	}
+	driver := dialTestDriver(t, fixture.pipe, fixture.stateDir, "driver-recover-failure")
+	waitHostUnrouted(t, driver, sessionID)
+	if err := (boot.FileInflightStore{DataRoot: fixture.dataRoot}).RecordStart(
+		context.Background(),
+		boot.InflightMark{
+			SessionID: sessionID, TurnID: "turn-unfinished", Epoch: oldEpoch,
+			PID: os.Getpid(), StartedAt: time.Now().Add(-time.Minute).UTC(), At: clock.Now().UTC(),
+		},
+	); err != nil {
+		t.Fatalf("seed in-flight marker: %v", err)
+	}
+	clock.Advance(31 * time.Second)
+
+	_, err := boot.RunHost(boot.HostOptions{
+		PipePath: fixture.pipe, StateDir: fixture.stateDir, SessionID: sessionID,
+		DataRoot: fixture.dataRoot, Turn: &scriptedTurn{},
+		Inflight: boot.FileInflightStore{DataRoot: fixture.dataRoot},
+		Persist: func(contracthub.HostEvent) (uint64, error) {
+			return 0, fmt.Errorf("injected host fact persistence failure")
+		},
+		HeartbeatInterval: 5 * time.Second,
+		Out:               io.Discard, ErrOut: io.Discard,
+	})
+	if err == nil {
+		t.Fatal("recovery persistence failure must stop RunHost")
+	}
+	if !strings.Contains(err.Error(), "恢复上一任未完成回合失败") {
+		t.Fatalf("recovery failure = %v", err)
+	}
+	if _, exists, readErr := boot.ReadInflight(fixture.dataRoot, sessionID); readErr != nil || !exists {
+		t.Fatalf("failed recovery must preserve the in-flight marker: exists=%v err=%v", exists, readErr)
+	}
 }
 
 // takeoverRecordView 是本文件从接管记录里取的那几格（避免把内部类型搬进测试断言）。

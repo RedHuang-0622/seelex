@@ -141,6 +141,7 @@ ROOT_GROUPS = (
     VolumeSpec("skill", "Skill 指令信封编解码", ("skill",)),
     VolumeSpec("tool", "工具事件钩子与诊断", ("tool",)),
     VolumeSpec("work-table", "后台作业面与工作表格投影：执行登记表的只读投影、请求尾部打点块（在途行 + 待取回的完成行）、作业终态为**空闲**会话触发对话、项目看板的派生投影（按会话落盘 + 按需读取面）", ("work_table", "async", "project_board")),
+    VolumeSpec("turn-authority", "会话回合写入屏障、host turn 事务与 versioned settings materialized view", ("host_turn", "settings_")),
     VolumeSpec("context", "上下文控制相关集成测试", ("context",), ("environment_context.go", "environment_context_test.go")),
     VolumeSpec("task", "任务执行集成测试", ("task",)),
     VolumeSpec("subagent", "子代理投影集成测试", ("subagent",)),

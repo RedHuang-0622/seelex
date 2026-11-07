@@ -256,10 +256,11 @@ func TestSessiondHostProcessColdStartMemoryAndTurn(t *testing.T) {
 		t.Fatalf("回合没有终止事件：%v", kinds)
 	}
 
-	// 落盘证据：会话事件库里有与推送逐条对应的事实。
-	stored, paths := countStoredEvents(t, dataRoot)
-	if stored != len(kinds) {
-		t.Errorf("落盘条数 %d 与推送条数 %d 不一致（先落盘后推的判据）；文件=%v", stored, len(kinds), paths)
+	// 落盘证据：message event source 有真实内容行。实时 item.delta 与持久行
+	// 不再一一对应，不能再用推送条数反推持久条数。
+	stored, paths := countStoredMessageRows(t, dataRoot)
+	if stored < 1 {
+		t.Errorf("message event source 没有落盘内容行；文件=%v", paths)
 	}
 
 	t.Logf("判据 2 冷启动三组 = %v ms，中位数 = %d ms", cold, median)
@@ -281,11 +282,11 @@ func waitForFile(t *testing.T, path string, timeout time.Duration) bool {
 	return false
 }
 
-// countStoredEvents 数数据根下**全部**会话事件库的行数（落盘证据）。
+// countStoredMessageRows 数数据根下 message_*.jsonl 的行数（唯一恢复源证据）。
 //
 // 会话目录名是 `session-<hash(sessionID)>`（store 的布局），不包含会话 ID 字面量，
 // 所以这里按文件名 + 内容过滤，而不是按路径里的 ID 猜。
-func countStoredEvents(t *testing.T, dataRoot string) (int, []string) {
+func countStoredMessageRows(t *testing.T, dataRoot string) (int, []string) {
 	t.Helper()
 	found := 0
 	var paths []string
@@ -293,10 +294,8 @@ func countStoredEvents(t *testing.T, dataRoot string) (int, []string) {
 		if err != nil || info == nil || info.IsDir() {
 			return nil
 		}
-		// 会话事件库的文件名是 store 的既有约定（framework-events.json，JSONL 行日志；
-		// 老数据可能是 events.json 数组，首次追加时迁移）。两种都认。
 		base := filepath.Base(path)
-		if !strings.HasPrefix(base, "framework-events.json") && base != "events.jsonl" {
+		if !strings.HasPrefix(base, "message_") || !strings.HasSuffix(base, ".jsonl") {
 			return nil
 		}
 		data, readErr := os.ReadFile(path)

@@ -10,6 +10,7 @@ import (
 	event "github.com/RedHuang-0622/seelex/application/event"
 	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
 	boot "github.com/RedHuang-0622/seelex/boot"
+	sessiondapp "github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	host "github.com/RedHuang-0622/seelex/internal/host"
 
 	// 复现：A、B 两个会话同时在运行。视图先后停在 A；B 在后台跑一轮
@@ -106,6 +107,7 @@ func newToolInlineHarness(t *testing.T, AccountsPath, projectRoot string, toolTi
 		st.Boards,
 		st.RolePermissions,
 		st.RoleSessions,
+		sessiondapp.NewSessionTaskStateStore(st.TaskStates, workspaces),
 		launchFlags.StorePath,
 	)
 	if err != nil {

@@ -87,8 +87,8 @@ func TestHubServerStaysPureTransport(t *testing.T) {
 }
 
 // TestHubServerBusinessLogicStaysOutOfTransport 钉住从 server 下沉的判据：
-// recovery 只负责 IO/路由，候选由 sessionunit 生成；append 只负责协议映射，
-// persist-then-publish 由 application/hub 的唯一实现执行。
+// takeover 只记录观察面，恢复由 sessiond 完成；append 只负责协议映射，
+// persist-then-publish 由唯一的事实写者执行。
 func TestHubServerBusinessLogicStaysOutOfTransport(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -98,7 +98,7 @@ func TestHubServerBusinessLogicStaysOutOfTransport(t *testing.T) {
 	}{
 		{
 			file:     "application/hub/server/recover.go",
-			function: "recoverAfterTakeover",
+			function: "noteTakeover",
 			forbidden: []string{
 				"contracthub.OpenTurns(",
 				"json.Marshal(",

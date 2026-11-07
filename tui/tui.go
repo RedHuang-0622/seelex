@@ -22,6 +22,7 @@ const maxPasteChars = 200 // 超过此字符数视为粘贴
 type Model struct {
 	deps           Dependencies
 	snapshot       protocol.Snapshot
+	boards         map[protocol.BoardKind]protocol.BoardSnapshot
 	subscription   event.Subscription
 	textarea       textarea.Model
 	viewport       viewport.Model

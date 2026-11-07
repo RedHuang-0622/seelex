@@ -62,6 +62,7 @@ func portLedger() []portLedgerRow {
 		// —— sessionunit ——
 		{(*port.Catalog)(nil), "sessionunit", portWired, "session.list"},
 		{(*port.Reads)(nil), "sessionunit", portWired, "session.snapshot / session.history"},
+		{(*port.EventReads)(nil), "sessionunit", portWired, "session.events（after_seq 缺口恢复）"},
 		{(*port.SessionLifecycle)(nil), "sessionunit", portWired, "session.create / resume / evict / pin|unpin"},
 		{(*port.DraftStarter)(nil), "sessionunit", portNeverBound,
 			"线上形状是 SessionLifecycle.CreateSession（不同形不合并，见 driver/port/session.go 的命名纪律）"},
@@ -186,6 +187,7 @@ func portLedger() []portLedgerRow {
 var driverPortGrades = map[string]portLevel{
 	"Catalog":               portCritical,
 	"Reads":                 portCritical,
+	"EventReads":            portOptional,
 	"Turns":                 portCritical,
 	"Answers":               portCritical,
 	"Observations":          portCritical,

@@ -16,6 +16,8 @@ import (
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/boot"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/store"
+	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
 // 判据 1（无窗口下跑完一个完整回合 + 事件经观察者收到且时间线连续）与
@@ -76,7 +78,7 @@ func (l *syncLog) String() string {
 }
 
 // newSessionFixture 起一个真 hub（带数据根与租约）。
-func newSessionFixture(t *testing.T, journal apphub.EventJournal, leases apphub.LeaseArbiter, now func() time.Time) *sessionFixture {
+func newSessionFixture(t *testing.T, journal apphub.EventLogReader, leases apphub.LeaseArbiter, now func() time.Time) *sessionFixture {
 	t.Helper()
 	root := t.TempDir()
 	stateDir := filepath.Join(root, "state")
@@ -90,8 +92,8 @@ func newSessionFixture(t *testing.T, journal apphub.EventJournal, leases apphub.
 	logs := &syncLog{}
 	hub, err := boot.RunHub(boot.HubOptions{
 		Version: "test", StateDir: stateDir, PipePath: pipe,
-		StorePath: filepath.Join(dataRoot, "sessions"),
-		Journal:   journal, Leases: leases, Now: now, Out: logs,
+		StorePath:    filepath.Join(dataRoot, "sessions"),
+		EventHistory: journal, Leases: leases, Now: now, Out: logs,
 	})
 	if err != nil {
 		t.Fatalf("起 hub 失败: %v", err)
@@ -173,15 +175,9 @@ func TestSessiondHostRunsTurnAndPushesContinuousTimeline(t *testing.T) {
 			t.Fatalf("推送 seq 必须从 1 连续：got=%v", seqs)
 		}
 	}
-	// 判据 4 的另一面：落盘顺序与推送顺序逐条一致（先落盘，后推）。
-	stored := journal.Order()
-	if len(stored) != len(want) {
-		t.Fatalf("落盘条数与推送不符：stored=%v pushed=%v", stored, kinds)
-	}
-	for index, row := range stored {
-		if !strings.HasSuffix(row, "|"+want[index]) {
-			t.Fatalf("第 %d 条落盘事实与推送不一致：stored=%v pushed=%v", index+1, stored, kinds)
-		}
+	// 唯一事实源在 sessiond；hub 的内存 journal 必须保持为空。
+	if stored := journal.Order(); len(stored) != 0 {
+		t.Fatalf("hub 不得再拥有会话事件副本：stored=%v", stored)
 	}
 	// 标记的清理发生在**终止事件落盘之后**（顺序：先有结局，再擦现场），
 	// 所以这里给它一个有界窗口，而不是立刻断言。
@@ -202,11 +198,11 @@ func TestSessiondHostRunsTurnAndPushesContinuousTimeline(t *testing.T) {
 	t.Logf("事件序列（seq → kind）：%v / %v；turn_id=%s", seqs, kinds, result.TurnID)
 }
 
-// TestSessiondHostAppendDoesNotPushWhenJournalFails 是判据 4 的用例：
-// 人为让落盘失败时，观察者**一条都收不到**；恢复后 seq 从 1 起（没有幽灵事件位）。
-func TestSessiondHostAppendDoesNotPushWhenJournalFails(t *testing.T) {
+// TestSessiondHostLiveLaneIgnoresLegacyJournalFailure locks the fast path: a
+// legacy hub journal failure cannot block or suppress sessiond live events.
+func TestSessiondHostLiveLaneIgnoresLegacyJournalFailure(t *testing.T) {
 	journal := apphub.NewMemoryJournal()
-	journal.FailNext = 64 // 让这一整个回合的每次 append 都失败
+	journal.FailNext = 64
 	fixture := newSessionFixture(t, journal, leaseArbiterOn(t, t.TempDir()), nil)
 	const sessionID = "s-p2-order"
 
@@ -218,37 +214,96 @@ func TestSessiondHostAppendDoesNotPushWhenJournalFails(t *testing.T) {
 	kinds, seqs := driver.collectEvents(700*time.Millisecond, func(kinds []string) bool {
 		return len(kinds) > 0
 	})
-	if len(kinds) != 0 {
-		t.Fatalf("落盘失败时观察者不得先看到事件：pushed=%v seqs=%v", kinds, seqs)
+	if len(kinds) == 0 {
+		t.Fatal("legacy hub journal 失败不得阻断 sessiond live lane")
 	}
 	if stored := journal.Order(); len(stored) != 0 {
-		t.Fatalf("落盘失败时事件库不得留下任何行：%v", stored)
+		t.Fatalf("hub journal 不得被写入：%v", stored)
+	}
+	for index := 1; index < len(seqs); index++ {
+		if seqs[index] != seqs[index-1]+1 {
+			t.Fatalf("同一会话 live lane seq 必须连续：%v", seqs)
+		}
+	}
+}
+
+// TestSessiondHostFactsPersistBeforePublishWithSourceSeq 钉住审批/作业等
+// sessiond 本地事实：先写本地事件库取得持久 seq，再以同一 source_seq 进入
+// hub lane；不能以 seq=0 落盘或发布。
+func TestSessiondHostFactsPersistBeforePublishWithSourceSeq(t *testing.T) {
+	fixture := newSessionFixture(t, apphub.NewMemoryJournal(), leaseArbiterOn(t, t.TempDir()), nil)
+	const sessionID = "s-p2-durable-host-facts"
+
+	allowMultiProcess := true
+	stores, err := store.OpenStores(fixture.dataRoot, storeroot.Settings{
+		AllowMultiProcess: &allowMultiProcess,
+	})
+	if err != nil {
+		t.Fatalf("open host fact store: %v", err)
+	}
+	defer func() { _ = stores.Close() }()
+	facts := store.NewEventStore(stores.Router)
+
+	driver := dialTestDriver(t, fixture.pipe, fixture.stateDir, "driver-host-facts")
+	driver.registerObserver("obs-host-facts")
+	host, err := boot.RunHost(boot.HostOptions{
+		PipePath: fixture.pipe, StateDir: fixture.stateDir, SessionID: sessionID,
+		DataRoot: fixture.dataRoot, Turn: &scriptedTurn{},
+		Inflight: boot.FileInflightStore{DataRoot: fixture.dataRoot},
+		Persist: func(event contracthub.HostEvent) (uint64, error) {
+			return facts.AppendHostFactWorkspace(context.Background(), "", sessionID, store.HostFact{
+				Kind: event.Kind, At: event.At, Payload: event.Payload,
+			})
+		},
+		Out: io.Discard, ErrOut: io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("run host: %v", err)
+	}
+	defer func() { _ = host.Shutdown("测试结束") }()
+	go func() { _ = host.Serve() }()
+
+	if err := host.ReportJobStarted("job-1", "bash", "first"); err != nil {
+		t.Fatalf("report first job: %v", err)
+	}
+	if err := host.ReportJobStarted("job-2", "bash", "second"); err != nil {
+		t.Fatalf("report second job: %v", err)
+	}
+	timelines := driver.drainBySession(nil, 2*time.Second, func(timelines map[string]*sessionTimeline) bool {
+		entry := timelines[sessionID]
+		return entry != nil && len(entry.kinds) >= 2
+	})
+	entry := timelines[sessionID]
+	if entry == nil || len(entry.sources) < 2 {
+		t.Fatalf("live host facts = %+v", entry)
 	}
 
-	// 恢复落盘：同一会话再跑一轮，推送必须从 seq=1 起（失败那次没有占位）。
-	journal.FailNext = 0
-	fixture.deliverTurn(driver, sessionID, "msg-ok", "这一轮必须成功")
-	kinds, seqs = driver.collectEvents(10*time.Second, func(kinds []string) bool {
-		return len(kinds) > 0 && contracthub.IsTerminalTurnEvent(kinds[len(kinds)-1])
-	})
-	if len(kinds) == 0 {
-		t.Fatalf("落盘恢复后应收到事件")
+	rows, err := stores.Router.ReadFrameworkEventsWorkspace(context.Background(), "", sessionID)
+	if err != nil {
+		t.Fatalf("read durable host facts: %v", err)
 	}
-	if seqs[0] != 1 {
-		t.Fatalf("落盘失败的那批不得占用推送 seq：first=%d seqs=%v", seqs[0], seqs)
+	if len(rows) != 2 {
+		t.Fatalf("durable host facts = %d, want 2: %+v", len(rows), rows)
 	}
-	if stored := journal.Order(); len(stored) != len(kinds) {
-		t.Fatalf("落盘条数应等于推送条数：stored=%d pushed=%d", len(stored), len(kinds))
+	for index, row := range rows {
+		if row.Seq == 0 {
+			t.Fatalf("host fact %d persisted with seq=0", index)
+		}
+		if index > 0 && row.Seq <= rows[index-1].Seq {
+			t.Fatalf("host fact seq is not increasing: %d then %d", rows[index-1].Seq, row.Seq)
+		}
+		if entry.sources[index] != row.Seq {
+			t.Fatalf("live source_seq[%d] = %d, durable seq = %d", index, entry.sources[index], row.Seq)
+		}
 	}
-	t.Logf("落盘失败轮 pushed=0；恢复轮 seqs=%v kinds=%v", seqs, kinds)
 }
 
 // jsonRaw 是测试内的 JSON 编码小工具。
 func jsonRaw(value any) ([]byte, error) { return json.Marshal(value) }
 
-// TestSessiondHostRejectsOversizedAppendWithNoPush 是一条负向判据：
-// 事件种类不在词表内时，板必须显式拒绝且不落盘、不推送。
-func TestSessiondHostRejectsUnknownEventKindWithoutPersisting(t *testing.T) {
+// TestSessiondHostRejectsEmptyLiveEventKind 是一条负向判据：
+// live lane 的 kind 缺失时，板必须显式拒绝且不推送。
+func TestSessiondHostRejectsEmptyLiveEventKind(t *testing.T) {
 	journal := apphub.NewMemoryJournal()
 	fixture := newSessionFixture(t, journal, leaseArbiterOn(t, t.TempDir()), nil)
 	const sessionID = "s-p2-bad-kind"
@@ -257,14 +312,14 @@ func TestSessiondHostRejectsUnknownEventKindWithoutPersisting(t *testing.T) {
 	driver.registerObserver("obs-bad")
 	host := fixture.startHost(sessionID, &scriptedTurn{})
 
-	_, err := driver.call(contracthub.MethodHostAppend, contracthub.HostAppendParams{
+	_, err := driver.call(contracthub.MethodHostEventPublish, contracthub.HostEventPublishParams{
 		UPID: host.Upid(),
-		Events: []contracthub.HostEvent{{
-			Kind: "turn.exploded", Payload: []byte(`{"x":1}`),
+		Events: []contracthub.HostLiveEvent{{
+			Kind: "", Payload: []byte(`{"x":1}`),
 		}},
 	})
 	if err == nil {
-		t.Fatalf("未知事件种类必须被显式拒绝")
+		t.Fatalf("空事件种类必须被显式拒绝")
 	}
 	t.Logf("拒绝码：%s / %s", contracthub.ErrorCodeOf(err), err.Error())
 	if stored := journal.Order(); len(stored) != 0 {

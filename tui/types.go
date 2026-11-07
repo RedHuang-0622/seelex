@@ -26,7 +26,22 @@ func (model *Model) readSnapshot() protocol.Snapshot {
 		model.uiError = "读取会话快照失败：" + err.Error()
 		return model.snapshot
 	}
+	model.composeSnapshotBoards(&snapshot)
 	return snapshot
+}
+
+func (model *Model) composeSnapshotBoards(snapshot *protocol.Snapshot) {
+	model.boards = nil
+	if snapshot == nil || len(snapshot.Runtime.Boards) == 0 {
+		return
+	}
+	model.boards = make(map[protocol.BoardKind]protocol.BoardSnapshot, len(snapshot.Runtime.Boards))
+	for _, board := range snapshot.Runtime.Boards {
+		if board.Board.IsKnown() {
+			model.boards[board.Board] = board
+		}
+	}
+	snapshot.Runtime.WorkTable = protocol.ComposeWorkItems(snapshot.Runtime.Boards)
 }
 
 // currentSuggestions 读补全候选（D21：目录没装配时 owner 会报错）。

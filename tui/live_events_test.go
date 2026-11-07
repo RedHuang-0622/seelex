@@ -44,3 +44,63 @@ func TestTUILiveTurnAndToolEventsApplyWithoutSnapshot(t *testing.T) {
 		t.Fatalf("tool event = %+v", model.snapshot.Conversation[2])
 	}
 }
+
+func TestTUILiveBoardChangedComposesWorkTable(t *testing.T) {
+	model := Model{snapshot: protocol.Snapshot{Session: protocol.SessionState{ID: "s-board"}}}
+	payload, _ := json.Marshal(protocol.BoardChanged{
+		SessionID: "s-board", Board: protocol.BoardTodo, Revision: 1,
+		Mutation: protocol.BoardMutationReset,
+		Rows:     []protocol.WorkItem{{ID: "todo:1", Task: "todo", Status: "doing"}},
+	})
+	if !model.applyLiveEvent(kernelevent.Event{
+		SessionID: "s-board", Kind: kernelevent.EventBoardChanged, Payload: payload,
+	}) {
+		t.Fatal("board.changed was not applied")
+	}
+	payload, _ = json.Marshal(protocol.BoardChanged{
+		SessionID: "s-board", Board: protocol.BoardTask, Revision: 2,
+		Mutation: protocol.BoardMutationReset,
+		Rows:     []protocol.WorkItem{{ID: "task:1", Task: "task", Status: "running"}},
+	})
+	if !model.applyLiveEvent(kernelevent.Event{
+		SessionID: "s-board", Kind: kernelevent.EventBoardChanged, Payload: payload,
+	}) {
+		t.Fatal("task board.changed was not applied")
+	}
+	if len(model.snapshot.Runtime.WorkTable) != 2 ||
+		model.snapshot.Runtime.WorkTable[0].ID != "todo:1" ||
+		model.snapshot.Runtime.WorkTable[1].ID != "task:1" {
+		t.Fatalf("work table = %+v", model.snapshot.Runtime.WorkTable)
+	}
+}
+
+func TestTUISnapshotComposesDomainBoardsAndResetsSessionState(t *testing.T) {
+	model := Model{snapshot: protocol.Snapshot{
+		Session: protocol.SessionState{ID: "s-cold"},
+		Runtime: protocol.RuntimeState{Boards: []protocol.BoardSnapshot{
+			{
+				SessionID: "s-cold", Board: protocol.BoardTask, Revision: 1,
+				Rows: []protocol.WorkItem{{ID: "task:1", Task: "cold", Status: "running"}},
+			},
+			{
+				SessionID: "s-cold", Board: protocol.BoardTodo, Revision: 1,
+				Rows: []protocol.WorkItem{{ID: "todo:1", Task: "cold", Status: "pending"}},
+			},
+		}},
+	}}
+	model.composeSnapshotBoards(&model.snapshot)
+	if len(model.snapshot.Runtime.WorkTable) != 2 ||
+		model.snapshot.Runtime.WorkTable[0].ID != "todo:1" ||
+		model.snapshot.Runtime.WorkTable[1].ID != "task:1" {
+		t.Fatalf("cold work table = %+v", model.snapshot.Runtime.WorkTable)
+	}
+	if len(model.boards) != 2 {
+		t.Fatalf("cold boards = %+v", model.boards)
+	}
+
+	next := protocol.Snapshot{Session: protocol.SessionState{ID: "s-next"}}
+	model.composeSnapshotBoards(&next)
+	if len(model.boards) != 0 {
+		t.Fatalf("session switch retained stale boards: %+v", model.boards)
+	}
+}

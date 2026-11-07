@@ -366,7 +366,7 @@ func TestSessiondHostRecoverAfterRealKill(t *testing.T) {
 				sessionID, interrupted, turnIDs[index])
 		}
 		assertContiguous(t, "接管后时间线 "+sessionID, entry.seqs)
-		stored, err := fixture.hub.Journal().Tail(context.Background(), sessionID)
+		stored, err := fixture.hub.LegacyEvents().Tail(context.Background(), sessionID)
 		if err != nil {
 			t.Fatalf("读会话 %s 的落盘时间线失败: %v", sessionID, err)
 		}

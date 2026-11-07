@@ -14,6 +14,7 @@ import (
 	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
 	"github.com/RedHuang-0622/seelex/backend/limit/gate"
 	boot "github.com/RedHuang-0622/seelex/boot"
+	sessiondapp "github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	host "github.com/RedHuang-0622/seelex/internal/host"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
@@ -308,6 +309,7 @@ func newFullChainHarnessWithLimits(t *testing.T, AccountsPath, projectRoot strin
 		st.Boards,
 		st.RolePermissions,
 		st.RoleSessions,
+		sessiondapp.NewSessionTaskStateStore(st.TaskStates, workspaces),
 		launchFlags.StorePath,
 	)
 	if err != nil {

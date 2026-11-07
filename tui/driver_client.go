@@ -423,7 +423,7 @@ func (h *DriverClient) Submit(ctx context.Context, text string) error {
 		h.logf("→ conversation.chat session=%s chars=%d", sessionID, len(text))
 		receipt, err := h.ports.Conversation.Chat(ctx,
 			dto.ConversationSessionRef{Kind: dto.ConversationMain, SessionID: sessionID},
-			dto.ConversationChatRequest{Message: text},
+			dto.ConversationChatRequest{Message: text, ClientMsgID: h.nextMsgID("chat")},
 		)
 		if err != nil {
 			h.logf("✗ conversation.chat 失败: %v", err)

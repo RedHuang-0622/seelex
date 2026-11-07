@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
@@ -89,15 +90,39 @@ func (model *Model) applyLiveEvent(envelope kernelevent.Event) bool {
 		}
 		model.snapshot.Runtime = runtime
 		return true
-	case kernelevent.EventWorkTableChanged:
-		var update protocol.WorkTableEvent
-		if json.Unmarshal(envelope.Payload, &update) != nil {
+	case kernelevent.EventBoardChanged:
+		var changed protocol.BoardChanged
+		if json.Unmarshal(envelope.Payload, &changed) != nil || !changed.Board.IsKnown() {
 			return false
 		}
-		model.snapshot.Runtime.WorkTable = update.Items
-		model.snapshot.Runtime.WorkTableBatches = update.Batches
-		if update.SubAgentTree != nil {
-			model.snapshot.Runtime.SubAgentTree = update.SubAgentTree
+		if model.boards == nil {
+			model.boards = make(map[protocol.BoardKind]protocol.BoardSnapshot)
+			for _, board := range model.snapshot.Runtime.Boards {
+				if board.Board.IsKnown() {
+					model.boards[board.Board] = board
+				}
+			}
+		}
+		model.boards[changed.Board] = protocol.ApplyBoardChanged(model.boards[changed.Board], changed)
+		boards := make([]protocol.BoardSnapshot, 0, len(model.boards))
+		for _, kind := range protocol.BoardKinds() {
+			if board, ok := model.boards[kind]; ok {
+				boards = append(boards, board)
+			}
+		}
+		model.snapshot.Runtime.Boards = boards
+		model.snapshot.Runtime.WorkTable = protocol.ComposeWorkItems(boards)
+		if changed.Board == protocol.BoardSubagent {
+			var tree []dto.SubAgentTreeNode
+			if json.Unmarshal(changed.Payload, &tree) == nil {
+				model.snapshot.Runtime.SubAgentTree = tree
+			}
+		}
+		if changed.Board == protocol.BoardTeamwork {
+			var team dto.TeamworkBoardView
+			if json.Unmarshal(changed.Payload, &team) == nil {
+				model.snapshot.Runtime.TeamworkBoard = &team
+			}
 		}
 		return true
 	case kernelevent.EventTaskChanged:
