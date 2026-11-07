@@ -104,6 +104,10 @@ type Options struct {
 	// SubsessionReclaimer owns hub-side cleanup requested by a team owner.
 	// nil makes host.subsession.reclaim explicitly unavailable.
 	SubsessionReclaimer apphub.SubsessionReclaimer
+	// SessionDataDeleter deletes a session's persisted data hub-side（休眠会话
+	// 删除不走唤醒）。nil = 无 store 装配，session.delete 对休眠会话回
+	// HOST_UNREACHABLE（与旧行为一致）。
+	SessionDataDeleter apphub.SessionDataDeleter
 	// ManageFrontendLifecycle enables hub-owned frontend close/kill and the
 	// sessiond -> frontend -> hub global shutdown order.
 	ManageFrontendLifecycle bool
@@ -219,6 +223,7 @@ type Server struct {
 	residency        apphub.SessionResidency
 	settings         apphub.SettingsOwner
 	reclaimer        apphub.SubsessionReclaimer
+	dataDeleter      apphub.SessionDataDeleter
 	manageFrontends  bool
 	frontendKiller   func(pid int) error
 	frontends        map[*connState]frontendBinding
@@ -310,6 +315,7 @@ func New(opts Options) (*Server, error) {
 	s.residency = opts.SessionResidency
 	s.settings = opts.Settings
 	s.reclaimer = opts.SubsessionReclaimer
+	s.dataDeleter = opts.SessionDataDeleter
 	s.manageFrontends = opts.ManageFrontendLifecycle
 	s.frontendKiller = opts.FrontendKiller
 	s.frontends = make(map[*connState]frontendBinding)

@@ -3,6 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
@@ -24,14 +27,53 @@ func handleSessionFork(ctx context.Context, s *Server, _ *connState, frame contr
 	return &contracthub.SessionForkResult{ChildSessionID: child}, nil
 }
 
+// handleSessionDelete 是 `session.delete`（B-删除改设计）：删除是**管理操作**，
+// 不为它唤醒 sessiond。三步：
+//  1. 会话若挂着活宿主 → 先淘汰（busy = 有回合在跑，显式拒绝；淘汰会 drain/kill
+//     那个再无用处的 sessiond 进程）；无宿主则幂等跳过；
+//  2. 持久数据由 hub 直接删（SessionDataDeleter，按 project 作用域删会话目录）
+//     ——宿主侧删除要在进程内装配后才能做，等于为一个删除拉起整个宿主；
+//  3. 移除索引行（派生数据，重启后扫盘也不会再出现它）。
+//
+// 数据删除端未装配（无 store）时：运行中会话仍可走宿主侧删除；休眠会话显式
+// 回 HOST_UNREACHABLE，不假装删掉。
 func handleSessionDelete(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params contracthub.SessionDeleteParams
 	if err := frame.DecodeParams(&params); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "session.delete 参数无法解析: "+err.Error(), "检查 session_id")
 	}
-	_, refusal := s.invokeOwner(ctx, params.SessionID, contracthub.MethodSessionDelete, apphub.UnitMethodSessionDelete, params)
-	if refusal != nil {
-		return nil, refusal
+	sessionID := strings.TrimSpace(params.SessionID)
+	if sessionID == "" {
+		return nil, protocolError(contracthub.ErrCodeSessionNotFound, "session.delete 缺少 session_id",
+			"删除必须指名会话：板不会替你猜一个")
+	}
+	if _, _, bound := s.hostBindingOf(sessionID); bound {
+		// 运行中：宿主先清自己的进程内状态与存储目录，随后由本流程淘汰进程。
+		if _, refusal := s.invokeOwner(ctx, sessionID, contracthub.MethodSessionDelete, apphub.UnitMethodSessionDelete, params); refusal != nil {
+			return nil, refusal
+		}
+		if err := s.evict(ctx, sessionID, apphub.EvictionRequested); err != nil {
+			var busy *SessionBusyError
+			if errors.As(err, &busy) {
+				return nil, protocolError(contracthub.ErrCodeSessionBusy,
+					busy.Error(), busyRemedy(busy.Reasons))
+			}
+			return nil, protocolError(contracthub.ErrCodeHostUnreachable, "删除后淘汰宿主失败: "+err.Error(),
+				"宿主可能已经退出；存储已删除，租约到期由 TTL 兜底")
+		}
+	} else if s.dataDeleter != nil {
+		if err := s.dataDeleter.DeleteSessionData(ctx, sessionID); err != nil {
+			return nil, protocolError(LocalCodeReadFailed, "删除会话存储失败: "+err.Error(),
+				"存储目录可能被占用；重试或手工检查数据根")
+		}
+	} else {
+		return nil, protocolError(contracthub.ErrCodeHostUnreachable,
+			fmt.Sprintf("会话 %q 当前没有已注册宿主，且板未装配存储删除端", sessionID),
+			"休眠会话删除需要 hub 装配 --store-path（SessionDataDeleter）")
+	}
+	if err := s.opts.Index.Remove(ctx, sessionID); err != nil {
+		return nil, protocolError(LocalCodeReadFailed, "删除索引行失败: "+err.Error(),
+			"索引是派生数据；存储已删除，重启后扫盘自愈")
 	}
 	return map[string]any{"deleted": true}, nil
 }

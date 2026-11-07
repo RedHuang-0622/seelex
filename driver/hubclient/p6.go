@@ -25,8 +25,8 @@ func (c *Client) ForkLatest(ctx context.Context, parentID string) (string, error
 }
 
 func (c *Client) Delete(ctx context.Context, sessionID string) error {
-	// 休眠会话删除要先唤醒 sessiond（waitBind 20s）——用唤醒预算，不用缺省 15s。
-	_, err := c.callWithTimeout(ctx, contracthub.MethodSessionDelete, contracthub.SessionDeleteParams{SessionID: sessionID}, LifecycleWakeBudget)
+	// 删除是 hub 侧管理操作（休眠会话不唤醒 sessiond），走缺省超时。
+	_, err := c.call(ctx, contracthub.MethodSessionDelete, contracthub.SessionDeleteParams{SessionID: sessionID})
 	return err
 }
 

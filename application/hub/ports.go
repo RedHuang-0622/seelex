@@ -185,6 +185,15 @@ type SubsessionReclaimer interface {
 	ReclaimSubsession(ctx context.Context, mainSessionID, targetSessionID, reason string) error
 }
 
+// SessionDataDeleter 是 hub 直接删除会话持久数据的窄端口（B-删除改设计）：
+// 删除休眠会话**不得唤醒 sessiond**——为一个删除拉起整个宿主进程是凭空的
+// 性能热点。实现方（组合根）持有 store 的 Router 与工作区绑定，负责按
+// project 作用域删掉会话目录。运行中会话仍路由给宿主自己清理（它持有
+// 进程内视图/工作区状态），hub 随后淘汰该宿主进程。
+type SessionDataDeleter interface {
+	DeleteSessionData(ctx context.Context, sessionID string) error
+}
+
 // ErrOrphanLedgerNotWired 表示板子没有装配决策账本：此时 `orphan.dispose` 一律
 // 显式回错，**不得**只改内存状态——"处置没入账"等于没处置（重启即复活，
 // 而人会以为自己处理过了）。
