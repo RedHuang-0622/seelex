@@ -117,7 +117,12 @@ import {
 } from "./explorer-pages.js";
 import { REFRESH_STATUS, createExplorerRefresh } from "./explorer-refresh.js";
 import { createPerfHooks } from "./perf-hooks.js";
-import { createLiveDiag } from "./live-diag.js";
+import {
+  createLiveDiag,
+  isLiveDiagProbeBuild,
+  LIVE_DIAG_PROBE_STORAGE_KEY,
+  liveDiagProbeVisible,
+} from "./live-diag.js";
 import { createTerminalPanel } from "./terminal-panel.js";
 import {
   agentConversationKey,
@@ -135,6 +140,7 @@ mountComposerTemplate(document.getElementById("composer"));
 
 const state = {
   info: null,
+  mainSubmissionInFlight: false,
   commandTrigger: "/",
   commandSuggestions: [],
   commandSelected: 0,
@@ -181,6 +187,7 @@ const elements = Object.fromEntries([
   "file-save-modal", "file-save-title", "file-save-message", "file-save-keep", "file-save-discard", "file-save-cancel",
   "runtime-button", "runtime-modal", "runtime-close", "settings-button", "settings-modal", "settings-close", "settings-nav", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "role-settings-status", "permission-role-board", "ssh-env-list", "ssh-env-add", "ssh-env-name", "ssh-env-host", "ssh-env-port", "ssh-env-user", "ssh-env-remote-root", "ssh-env-password", "ssh-env-default", "ssh-env-save", "ssh-env-delete", "ssh-env-status", "environment-editor-modal", "environment-editor-title", "environment-editor-note", "environment-editor-close", "environment-editor-cancel", "environment-editor-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status", "ssh-userspace-modal", "ssh-userspace-close", "ssh-userspace-cancel", "ssh-userspace-paths", "ssh-userspace-save", "ssh-userspace-status", "theme-picker", "mode-picker", "inline-suggestions",
   "tool-record-enabled-setting", "tool-record-setting-status",
+  "live-diag-probe-setting-section", "live-diag-probe-enabled-setting",
   "command-button", "command-modal", "command-close", "command-triggers", "command-search", "command-results",
   // 文件引用（J-1b）：草稿 chip 条 + `+` 加号的候选面板。
   "composer-file-refs", "file-button", "composer-file-picker", "composer-file-close", "composer-file-search", "composer-file-results",
@@ -651,6 +658,46 @@ window.__seelexPerf = perfHooks;
 const liveDiag = createLiveDiag();
 window.__seelexLiveDiag = liveDiag;
 
+// 仅探针构建可见性角标（app-version 文本以 "probe-" 开头）：把 live-diag 挂进
+// 标题栏拖拽区，供 Computer Use 不开 DevTools 就能读事件是否到达并投影。
+// 用户可在「设置 → 应用 → 调试」关闭挂载；诊断对象本身仍留在 window.__seelexLiveDiag。
+// 幂等：已挂不重插，关闭时只移除 DOM，不销毁计数器。
+function mountLiveDiagProbe() {
+  const version = elements["app-version"]?.textContent || "";
+  const probeBuild = isLiveDiagProbeBuild(version);
+  const section = elements["live-diag-probe-setting-section"];
+  const checkbox = elements["live-diag-probe-enabled-setting"];
+  let preference = null;
+  try {
+    preference = localStorage.getItem(LIVE_DIAG_PROBE_STORAGE_KEY);
+  } catch {
+    // WebView 禁用了存储时仍按默认显示，不能让设置读取反过来藏掉探针。
+  }
+  const visible = liveDiagProbeVisible(version, preference);
+  section?.classList.toggle("hidden", !probeBuild);
+  if (checkbox) {
+    checkbox.checked = visible;
+    checkbox.disabled = !probeBuild;
+  }
+  if (!visible) {
+    liveDiag.badge.remove();
+    return;
+  }
+  const host = document.querySelector(".titlebar-drag");
+  if (!host || liveDiag.badge.parentElement === host) return;
+  host.appendChild(liveDiag.badge);
+}
+
+elements["live-diag-probe-enabled-setting"]?.addEventListener("change", event => {
+  const visible = Boolean(event.target.checked);
+  try {
+    localStorage.setItem(LIVE_DIAG_PROBE_STORAGE_KEY, visible ? "on" : "off");
+  } catch {
+    // 存储失败时仍立即应用本次显隐；下次启动回到默认显示。
+  }
+  mountLiveDiagProbe();
+});
+
 // 顶栏即标题栏（exe 走 Wails `Frameless`，系统标题栏已经整条不存在）：
 // 最小化 / 最大化-还原 / 关闭三个键由 UI 自己提供，接线与"最大化↔还原"的
 // 图形状态都在 window-controls.js 里。没有 Wails 窗口运行时（浏览器预览）时
@@ -699,6 +746,9 @@ const client = createGUIClient({
   onIncremental: handleIncremental,
   // 缺口增量补取：宿主从重放窗口按 delivery_seq 补事件，补不齐才重拉快照。
   replay: sinceSeq => invoke("ReplayEvents", sinceSeq),
+  // Durable recovery reads the sessiond message event source after the last
+  // applied source_seq. This survives hub restart and replay-window eviction.
+  sessionEvents: (sessionID, afterSeq, limit) => invoke("SessionEvents", sessionID, afterSeq, limit, null),
   // 应用回执：告诉宿主哪些序号已经落地，宿主因此不必用轮询猜自己漏没漏事件。
   onApplied: reportAppliedEvents,
   onDiag: stats => liveDiag.update(stats),
@@ -1128,10 +1178,18 @@ function render(snapshot, options = {}) {
   perfHooks.markRender(performance.now() - started);
 }
 
+// CONVERSATION_INCREMENTAL_KINDS 是唯一一组会重绘对话尾、排队条和 composer
+// 控制面的增量事件。chat.changed 必须在这里：它虽然只替换 ChatState，但
+// running/queued_count 的每个方向都会改变用户当下能看到的运行反馈。
+const CONVERSATION_INCREMENTAL_KINDS = new Set([
+  "turn.started", "item.delta", "message.added", "message.delta",
+  "tool.started", "tool.completed", "chat.changed", "submission.pending"
+]);
+
 function renderIncremental(snapshot, kind, payload, options = {}) {
   if (!snapshot) return;
   const started = performance.now();
-  if (["turn.started", "item.delta", "message.added", "message.delta", "tool.started", "tool.completed"].includes(kind)) {
+  if (CONVERSATION_INCREMENTAL_KINDS.has(kind)) {
     const conversationRender = chatView.renderConversation(
       snapshot.conversation || [],
       snapshot.chat || {},
@@ -1149,7 +1207,9 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     renderTrajectory(snapshot);
     // 新用户输入会多出一条索引刻度（助手增量不动索引），按指纹去重后拉取。
     if (kind === "message.added") refreshInputIndex(snapshot);
-    if (kind !== "message.delta" && kind !== "item.delta") renderProject(snapshot);
+    if (kind !== "message.delta" && kind !== "item.delta" && kind !== "chat.changed" && kind !== "submission.pending") {
+      renderProject(snapshot);
+    }
     // 工具记录只被"一次工具调用"改变：完成帧到了才拉一次看板（会话级读数，
     // 不进快照；见 renderToolRecordPanel 的口径说明）。
     if (kind === "tool.completed") renderToolRecordPanel();
@@ -1173,16 +1233,17 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     if (isViewActive(dockState, "trajectory")) refreshPromptInjection();
     return;
   }
-  if (kind === "worktable.changed") {
-    refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
-    renderWorkTable(snapshot.runtime?.work_table, snapshot.runtime?.work_table_batches);
-    return;
-  }
   if (kind === "task.changed") {
     refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
     renderWorkTable(snapshot.runtime?.work_table, snapshot.runtime?.work_table_batches);
     // 任务级变更可能带动激活 skill 变化；轨迹子页激活时刷新前缀注入层。
     if (isViewActive(dockState, "trajectory")) refreshPromptInjection();
+    return;
+  }
+  if (kind === "board.changed") {
+    refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
+    renderWorkTable(snapshot.runtime?.work_table, snapshot.runtime?.work_table_batches);
+    if (payload?.board === "teamwork") renderTeam(snapshot);
     return;
   }
   if (kind === "compaction.progress") {
@@ -1221,7 +1282,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
 }
 
 // ── 表格三轴事件的尾随合并（缓冲）────────────────────────────
-// runtime.changed / worktable.changed / task.changed 三条事件都把工作表格整块
+// runtime.changed / board.changed / task.changed 三条事件都会影响工作台重绘。
 // 重绘一遍（批次条重排、变更行 replaceWith、新行插入带动滚动位置跳变）。任务
 // 突发时（子代理每状态迁移都打点）逐条重绘在视觉上就是"表格总在跳"。这里做
 // ~120ms 尾随合并：窗口内只重绘一次，且始终用最新快照（latest-wins）——渲染是
@@ -1231,7 +1292,9 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
 // 失效重取路径，compaction.progress 的中间关一旦按 latest-wins 合并就再也看不见
 // "走到哪一关"。合并只改变"什么时候重绘"，不改变快照应用与回执水位
 // （reportAppliedEvents 仍在 client-state 里逐事件推进）。
-const BUFFERED_INCREMENTAL_KINDS = new Set(["runtime.changed", "worktable.changed", "task.changed"]);
+const BUFFERED_INCREMENTAL_KINDS = new Set([
+  "runtime.changed", "board.changed", "task.changed"
+]);
 let bufferedIncrementalSnapshot = null;
 let bufferedIncrementalKinds = new Set();
 let bufferedIncrementalTimer = null;
@@ -1254,11 +1317,11 @@ function flushBufferedIncrementals() {
   bufferedIncrementalSnapshot = null;
   bufferedIncrementalKinds = new Set();
   if (!snapshot) return;
-  // 单次重绘取并集里最强的一类：runtime.changed ⊇ task.changed ⊇ worktable.changed
+  // 单次重绘取并集里最强的一类：runtime.changed ⊇ task.changed ⊇ board.changed
   // （都含 plan 详情 + 工作表格；runtime 那一支还带账户/插件/技能/项目面）。
   const kind = kinds.has("runtime.changed")
     ? "runtime.changed"
-    : kinds.has("task.changed") ? "task.changed" : "worktable.changed";
+    : kinds.has("task.changed") ? "task.changed" : "board.changed";
   renderIncremental(snapshot, kind);
 }
 
@@ -1268,6 +1331,11 @@ function flushBufferedIncrementals() {
 // - 其它边界先 flush 正文，再立即提交自己的结构变化，避免工具结果跨过尾字。
 // Snapshot/Event 的应用、revision 与回执水位仍由 client-state 按原顺序处理。
 function handleIncremental(snapshot, kind, payload) {
+  // 本地乐观提交只改变已经应用过的视图投影，不打断正在到达的流式帧。
+  if (kind === "submission.pending") {
+    renderIncrementalBuffered(snapshot, kind, payload, { streamPhase: streamCadence.phase() });
+    return;
+  }
   if (kind === "message.delta" || kind === "item.delta") {
     streamCadence.push({ snapshot, kind, payload });
     return;
@@ -4382,7 +4450,7 @@ let nodeDetailLastSignature = "";
 
 // resolveNodeForDetail 解析详情弹窗的节点数据：优先 Plan DSL（活跃 Plan 的
 // 权威投影）；fork 子代理节点在 Plan 已清除时回退到子代理树投影；树同样
-// 没到（工作表格行先到：同批次还有子代理在跑，行经 worktable.changed/
+// 没到（工作表格行先到：同批次还有子代理在跑，行经 board.changed/
 // task.changed 到达，而树只由整份快照与 runtime.changed 携带）时用行自身
 // 兜底，最后退回"仅身份"的节点——详情入口不再静默失败（2026-09-13 回归）。
 // 会话记录/上下文/功能打点始终由 SubagentSessionDetail 数据面承载。
@@ -4784,6 +4852,7 @@ function setSettingsPage(page) {
 async function openSettings() {
   setModal("settings-modal", true);
   setSettingsPage("roles");
+  mountLiveDiagProbe();
   renderThemePicker();
   // 角色设置：账号下拉与 plugin 下拉来自最近一份快照，权限向量先读一次权威值
   // （读不到就进"预览态"，见 syncRoleSettings）。
@@ -5419,6 +5488,24 @@ function hideInlineSuggestions() {
   elements["inline-suggestions"].classList.add("hidden");
 }
 
+function nextClientSubmissionID() {
+  const random = globalThis.crypto?.randomUUID?.();
+  if (random) return `submit-${random}`;
+  return `submit-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function renderMainSubmissionPending(active) {
+  const snapshot = client.current();
+  if (!snapshot) return;
+  const chat = { ...(snapshot.chat || {}), activation_pending: Boolean(active) };
+  renderIncremental(
+    { ...snapshot, chat },
+    "submission.pending",
+    { activating: Boolean(active) },
+    { streamPhase: streamCadence.phase() }
+  );
+}
+
 elements.composer.addEventListener("submit", async event => {
   event.preventDefault();
   const sent = elements.prompt.value;
@@ -5427,9 +5514,13 @@ elements.composer.addEventListener("submit", async event => {
   // 否则用户把截图拖进来按 Enter 会得到"什么都没发生"——图还在框里，消息没发出去。
   const imageRefs = composerAttachments.map(item => String(item?.ref || "")).filter(Boolean);
   if (!text && imageRefs.length === 0) return;
+  if (state.mainSubmissionInFlight) return;
+  state.mainSubmissionInFlight = true;
   // 提交瞬间先关闭浮层，别让候选面板跨过 RPC 往返继续撑着布局。
   hideInlineSuggestions();
   closeFilePicker();
+  let optimisticClientMsgID = "";
+  renderMainSubmissionPending(true);
   try {
     // 提交路由：普通对话显式钉给**当前视图会话**（SubmitToSession），sigil
     // 输入交回后端路由器（规则见 composer-input.js composerSubmitPlan）。这样
@@ -5441,7 +5532,16 @@ elements.composer.addEventListener("submit", async event => {
     // 对话区因此能在消息下面画出缩略图（否则图只进了随图队列，用户自己再也
     // 看不到自己发了什么）。
     const plan = composerSubmitPlan({ text, viewedSessionID: client.current()?.session?.id, imageRefs });
-    await invoke(plan.rpc, ...plan.args);
+    if (plan.rpc === "SubmitToSession") {
+      optimisticClientMsgID = nextClientSubmissionID();
+      client.beginSubmission(optimisticClientMsgID, text);
+    }
+    const receipt = plan.rpc === "SubmitToSession"
+      ? await invoke("SubmitToSessionWithReceipt", ...plan.args, optimisticClientMsgID)
+      : await invoke(plan.rpc, ...plan.args);
+    if (plan.rpc === "SubmitToSession" && receipt?.accepted !== true) {
+      throw new Error("会话未接受这条输入");
+    }
     // 图片**确实**随这次提交送出去了才清缩略图条：sigil 输入走的是后端路由器
     // （命令/插件/技能），那条路不吃图片，图必须留在框里（下方给提示），
     // 不能一边说"没发出去"一边把 chip 清掉。
@@ -5460,7 +5560,13 @@ elements.composer.addEventListener("submit", async event => {
     // 装配只剩 goal / teamwork 的自动通道，事实变化由后端的 team.changed 事件通告
     // （前端只拿它热更新开着的角色会话读面，见 renderIncremental）。
     await refresh({ scroll: "bottom" });
-  } catch (error) { showToast(error); }
+  } catch (error) {
+    if (optimisticClientMsgID) client.cancelSubmission(optimisticClientMsgID);
+    showToast(error);
+  } finally {
+    state.mainSubmissionInFlight = false;
+    renderMainSubmissionPending(false);
+  }
   elements.prompt.focus();
 });
 
@@ -7827,6 +7933,7 @@ async function initialise() {
     state.info = info;
     elements["app-title"].textContent = info.title || "Seelex";
     elements["app-version"].textContent = info.version || "dev";
+    mountLiveDiagProbe();
     await refresh({ scroll: "bottom" });
     // 底部权限芯片读的是主代理权限向量（后端回执），首帧必须先拉一次——
     // 否则在用户打开设置面板之前，芯片会一直显示"未选"这个假读数。

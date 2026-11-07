@@ -13,6 +13,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	"github.com/RedHuang-0622/seelex/driver/port"
 	"github.com/RedHuang-0622/seelex/gui/terminal"
 	"github.com/RedHuang-0622/seelex/middle/protocol/model"
 )
@@ -115,6 +116,11 @@ type Bridge struct {
 	// 迟到事件会污染新订阅从 1 重计的 delivery_seq 水位；渲染层已幂等容忍，
 	// 此处把污染源收窄到最小）。
 	relayGen uint64
+	// sessionCursors 是**每会话**回执游标记忆（mu 保护，B3c）：键是事件所属
+	// 会话，值是渲染层已确认该会话到哪条 seq。重订阅把它作为 FromCursor 带回，
+	// 板上（B1 起）按 per-session 游标补播重放环——"关旧订阅 → 建新订阅"之间
+	// 的空窗由此闭合。它是内存态：进程重启后从 0 重新挂接，板上事实仍在。
+	sessionCursors map[string]uint64
 	// terminals 是下栏终端的会话管理器（termMu 保护，惰性创建）。它刻意**不**
 	// 属于会话状态：终端是用户本地 shell，与 Snapshot/revision/订阅换代无关。
 	terminals *terminal.Manager
@@ -155,7 +161,7 @@ func NewBridge(deps Dependencies, options Options) (*Bridge, error) {
 	if title == "" {
 		title = "Seelex"
 	}
-	return &Bridge{deps: deps, info: AppInfo{Title: title, Version: options.Version, Project: discoverProject(options.ProjectRoot)}, appearancePath: strings.TrimSpace(options.AppearancePath)}, nil
+	return &Bridge{deps: deps, info: AppInfo{Title: title, Version: options.Version, Project: discoverProject(options.ProjectRoot)}, appearancePath: strings.TrimSpace(options.AppearancePath), sessionCursors: map[string]uint64{}}, nil
 }
 
 // SetQuitHandler 接上"退出"的唯一入口（`trayMenu.Quit`）。
@@ -339,11 +345,14 @@ func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter,
 func (bridge *Bridge) subscribeViewLocked() viewStream {
 	sessionID := bridge.viewSnapshot().Session.ID
 	bridge.subscribedSessionID = sessionID
+	// 记忆游标（B3c）：本会话渲染层确认到哪，重订阅就从哪补播（板按 per-session
+	// 游标回放重放环）。首次打开 / 进程重启 = 0，与旧行为一致。
+	fromCursor := bridge.sessionCursors[sessionID]
 	// W2 片 3：删掉进程内回退，只剩帧通道。注册失败**不能**静默退回——那样界面
 	// 看起来在实时刷新，其实收的是本地订阅，运维永远发现不了。这里把原因说出来，
 	// 并交回一条只会推一次 `resync.required` 的死流：渲染层据此整份重拉、停在快照态，
 	// 不装成"还活着"。（W3 会把这条抬成启动期关键失败：拒绝启动并点名。）
-	stream, err := openFrameViewStream(bridge.loopContext(), bridge.deps.Observations, sessionID, eventSubscriptionBuffer)
+	stream, err := openFrameViewStream(bridge.loopContext(), bridge.deps.Observations, sessionID, eventSubscriptionBuffer, fromCursor)
 	if err != nil {
 		log.Printf("seelex: observer.register 失败（事件通道不可用）：%v", err)
 		return newUnavailableViewStream(err)
@@ -388,7 +397,10 @@ func (bridge *Bridge) resubscribe() {
 	emit := bridge.emitFn
 	subscription := bridge.subscribeViewLocked()
 	bridge.sub = subscription
-	bridge.ackedSeq = 0
+	// 回执水位从记忆游标起步（B3c）：渲染层对该会话已确认到 cursor；新订阅补播
+	// 的只是 cursor 之后的区间。清零会让 catchUpRenderer 把"补播中的区间"当成
+	// 渲染层落后而无限重推。
+	bridge.ackedSeq = bridge.sessionCursors[bridge.subscribedSessionID]
 	bridge.resendTries = 0
 	bridge.stopResendLocked()
 	bridge.mu.Unlock()
@@ -455,6 +467,15 @@ func (bridge *Bridge) AckEvents(seq uint64) {
 	bridge.ackedSeq = seq
 	bridge.resendTries = 0
 	stream := bridge.sub
+	// 每会话游标记忆（B3c）：键取事件归属会话（与 observer.ack 同一口径），值是
+	// 渲染层已确认的 seq（本条回执），只前进。重订阅把它作为 FromCursor 带回，
+	// 切换空窗由板侧重放环闭合。注意记的是**回执值**而非流的 lastSeq：后者可能
+	// 已投递未确认，按它记忆会把没应用过的区间当已应用跳过。
+	if stream != nil {
+		if cursorSession, _ := stream.Cursor(); cursorSession != "" && seq > bridge.sessionCursors[cursorSession] {
+			bridge.sessionCursors[cursorSession] = seq
+		}
+	}
 	bridge.mu.Unlock()
 	// 回执要**同时**回给传输层：进程内订阅那边是空操作，帧通道那边是
 	// `observer.ack`（板据此释放重放窗口）。只更新本地水位会让板一直替我们
@@ -474,6 +495,42 @@ func (bridge *Bridge) ReplayEvents(sinceSeq uint64) application.ReplayResult {
 		return application.ReplayResult{}
 	}
 	return subscription.ReplaySince(sinceSeq)
+}
+
+// SessionEvents reads durable transcript rows after a source seq for
+// delivery-gap recovery. Unlike ReplayEvents, this source survives hub restart.
+func (bridge *Bridge) SessionEvents(
+	sessionID string,
+	afterSeq uint64,
+	limit int,
+	kinds []string,
+) (port.EventPage, error) {
+	if bridge == nil || bridge.deps.EventReads == nil {
+		return port.EventPage{}, errors.New("gui: session.events reader is not assembled")
+	}
+	return bridge.deps.EventReads.Events(bridge.requestContext(), sessionID, afterSeq, limit, kinds)
+}
+
+// AttachSession 是渲染层的原子挂接口（`session.attach`，v23，B3）：一次调用带回
+// 基线一屏 + 宿主视图现场 + source_seq 水位 + 书签之后的持久补读页 + 宿主期号。
+//
+// 渲染层把 (host_epoch, watermark) 与本地缓存一起记住；下次切回该会话时把它作
+// 为书签传回来——期号对不上回执会显式 resync=full，渲染层据此整份重装基线而不
+// 拼增量。它与订阅游标（sessionCursors）互补：游标闭订阅空窗，attach 闭快照与
+// 增量之间的拼缝。
+func (bridge *Bridge) AttachSession(
+	sessionID string,
+	afterSourceSeq, knownHostEpoch uint64,
+	limit int,
+) (port.Attachment, error) {
+	if bridge == nil {
+		return port.Attachment{}, errors.New("gui: bridge 未装配")
+	}
+	attacher, ok := bridge.deps.EventReads.(port.Attacher)
+	if !ok {
+		return port.Attachment{}, errors.New("gui: session.attach 未装配（读面不支持挂接）")
+	}
+	return attacher.Attach(bridge.requestContext(), sessionID, afterSourceSeq, knownHostEpoch, limit)
 }
 
 // armResend 武装一次"等回执"的重推：同一时刻至多一个待触发定时器，
@@ -700,6 +757,31 @@ func (bridge *Bridge) SubmitToSession(sessionID, text string, imageRefs []string
 		return err
 	}
 	return bridge.deps.SessionSubmit.SubmitToSessionWithImages(ctx, sessionID, text, images)
+}
+
+// SubmitToSessionWithReceipt submits one input with a stable client identity
+// and returns the owner's acceptance receipt. Owners that only implement the
+// historical submit port still work through a minimal accepted receipt.
+func (bridge *Bridge) SubmitToSessionWithReceipt(
+	sessionID, text string,
+	imageRefs []string,
+	clientMsgID string,
+) (dto.ChatReceipt, error) {
+	ctx := bridge.requestContext()
+	images, err := bridge.resolveComposerImages(ctx, sessionID, imageRefs)
+	if err != nil {
+		return dto.ChatReceipt{}, err
+	}
+	if submitter, ok := bridge.deps.SessionSubmit.(SessionReceiptSubmitter); ok {
+		return submitter.SubmitToSessionWithImagesReceipt(ctx, sessionID, text, images, clientMsgID)
+	}
+	if err := bridge.deps.SessionSubmit.SubmitToSessionWithImages(ctx, sessionID, text, images); err != nil {
+		return dto.ChatReceipt{}, err
+	}
+	return dto.ChatReceipt{
+		Accepted: true, SessionID: sessionID, ClientMsgID: clientMsgID,
+		State: dto.RecoveryLive,
+	}, nil
 }
 
 // resolveComposerImages 把输入框的 ref 列表解析成提交随行的图片元数据。

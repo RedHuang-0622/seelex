@@ -60,7 +60,7 @@ func livePipePath(t *testing.T) string {
 // echoTurn 是**脚本回合**：唯一的替身（真模型要账号与网络，与本判据无关）。
 //
 // 它做三件事：把收到的输入记下来（判据 3 的第一半）、吐一条带原文的增量、正常收尾。
-// 增量经宿主 `emit` → `host.append` → 事件库落盘，所以"这段话真的到了宿主进程"与
+// 增量经宿主 `host.event.publish` → live lane，所以"这段话真的到了宿主进程"与
 // "它产出的行能读回来"是**同一条**证据链。
 type echoTurn struct {
 	received chan string
@@ -291,6 +291,10 @@ func TestGUISplitDependenciesAgainstRealBoardAndSessiond(t *testing.T) {
 
 	// —— 判据 3：一句话真的落到 sessiond ——
 	const sentence = "你好，split GUI"
+	beforeJournal, err := rig.stores.Router.ReadFrameworkEventsWorkspace(context.Background(), "", liveSessionID)
+	if err != nil {
+		t.Fatalf("read framework event baseline: %v", err)
+	}
 	if err := rig.deps.SessionSubmit.SubmitToSession(ctx, liveSessionID, sentence); err != nil {
 		t.Fatalf("turn.on 提交失败: %v", err)
 	}
@@ -313,20 +317,14 @@ func TestGUISplitDependenciesAgainstRealBoardAndSessiond(t *testing.T) {
 			return false, ctx.Err()
 		}
 	})
-	// 宿主产出的那一轮必须能在**会话事件时间线**里查到：这说明它不只"收到了"，
-	// 而是真把这个回合的事件落到了盘上（宿主事件进 `framework-events.json`，
-	// 与可见消息行是两套落点——消息行由引擎写，脚本回合不写）。
-	waitFor(t, "会话事件时间线里查得到这一轮", func(context.Context) (bool, error) {
+	// 实时事件不得让 hub 再写一份 framework-events：持久事实只允许由
+	// sessiond/Application 的既有恢复链产生。
+	waitFor(t, "hub journal 不因实时事件增长", func(context.Context) (bool, error) {
 		entries, err := rig.stores.Router.ReadFrameworkEventsWorkspace(context.Background(), "", liveSessionID)
 		if err != nil {
 			return false, err
 		}
-		for _, entry := range entries {
-			if strings.Contains(string(entry.Payload), sentence) {
-				return true, nil
-			}
-		}
-		return false, nil
+		return len(entries) == len(beforeJournal), nil
 	})
 
 	// —— 判据 4：没接的格说清缺什么 ——

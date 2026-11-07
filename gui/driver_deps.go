@@ -92,7 +92,8 @@ type DriverPortSet struct {
 	// Catalog 是 `session.list`：列会话。
 	Catalog port.Catalog
 	// Reads 是 `session.snapshot` / `session.history`：把对话画出来的两格。
-	Reads port.Reads
+	Reads      port.Reads
+	EventReads port.EventReads
 	// Lifecycle 是 `session.create|resume|evict|pin|unpin` 的命令面。
 	Lifecycle port.SessionLifecycle
 	// Turns 是 `turn.on` / `turn.off`：提交与中止。
@@ -156,12 +157,26 @@ type DriverView struct {
 	mu sync.Mutex
 	// view 是**视图缓存**：视图会话 + 翻页窗口（tail/older/more/窗口口径）。
 	// 规则在 `driver/boardview` 一份——TUI 的 `tui.DriverClient` 用的是同一份（那个包的
-	// 注释里是逐条抽出来的行为清单 B1..B11 与两边明确保留的差异 D1..D9）。
+	// 注释里是逐条抽出来的行为清单 B1..B12 与两边明确保留的差异 D1..D9）。
 	// 本类型只剩"视图会话的入口（Select）/ 幂等键序号"这两件 GUI 自己的事。
 	view boardview.Cache
 	// seq 是驱动本地幂等键的序号（turn.on / interaction.answer 的 client_msg_id）。
-	seq              uint64
+	seq uint64
+	// bookmarks 是**每会话挂接书签**（B3/B4，mu 保护）：键是会话，值是该会话
+	// 最近一次 attach 回执的 (host_epoch, watermark)。watermark 是 source_seq
+	// 坐标（持久 transcript 行号）——与 Bridge.sessionCursors 的推送 seq 是两条
+	// 坐标轴，永不互相比较。后台同步（B4）按它做增量补读；内存上界由
+	// syncBackgroundOnce 的目标数上界与 prune 维持。
+	bookmarks        map[string]*sessionBookmark
 	inputSuggestions []dto.Suggestion
+}
+
+// sessionBookmark 是一个会话的挂接书签（字段语义见 DriverView.bookmarks）。
+type sessionBookmark struct {
+	hostEpoch   uint64
+	watermark   uint64
+	lastAttempt time.Time
+	failed      bool
 }
 
 // SessionID 读当前视图会话（驱动本地状态；回调闭包用）。
@@ -212,9 +227,10 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		driverID = "seelex-gui"
 	}
 	view := &DriverView{
-		driverID: driverID,
-		reads:    ports.Reads,
-		report:   opts.Report,
+		driverID:  driverID,
+		reads:     ports.Reads,
+		report:    opts.Report,
+		bookmarks: map[string]*sessionBookmark{},
 	}
 	view.view.Select(opts.InitialSessionID)
 	goals := port.Goals(newUnwiredGoals())
@@ -330,6 +346,7 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 			workspace: ports.WorkspaceReadActions,
 		},
 		History:        &driverHistory{view: view},
+		EventReads:     ports.EventReads,
 		SessionCatalog: &driverSessionCatalog{view: view, catalog: ports.Catalog},
 		SessionSubmit:  sessionSubmit,
 		Submission: &driverSubmission{
@@ -541,13 +558,63 @@ func (v *DriverView) snapshotLocked(ctx context.Context) (protocol.Snapshot, err
 		return protocol.Snapshot{}, errors.New(
 			"gui: 驱动侧还没有视图会话（视图会话是前端本地状态，split 形态下由 DriverView.Select 给出）")
 	}
-	snapshot, err := v.reads.Snapshot(ctx, sessionID, 0)
+	// B3：读面支持挂接时一律走 `session.attach`——一次带回基线 + 水位 + 补读页 +
+	// 宿主期号，书签（B4）就地推进。旧 `session.snapshot` 只保留给没接 attach 的
+	// 测试替身/旧装配（删除里程碑：读面全部具备 Attacher 后收掉，见
+	// docs/2026-11-07-hot-session-attach/plan.md 兼容台账）。
+	attacher, canAttach := v.reads.(port.Attacher)
+	if !canAttach {
+		snapshot, err := v.reads.Snapshot(ctx, sessionID, 0)
+		if err != nil {
+			return protocol.Snapshot{}, err
+		}
+		// 最新一页进门、更早段按它裁剪：规则在视图缓存里（boardview B6/B7），与 TUI 同一份。
+		v.view.ApplySnapshot(snapshot)
+		return projectDriverSnapshot(snapshot, &v.view), nil
+	}
+	var afterSeq, knownEpoch uint64
+	if bookmark := v.bookmarks[sessionID]; bookmark != nil {
+		afterSeq, knownEpoch = bookmark.watermark, bookmark.hostEpoch
+	}
+	attachment, err := attacher.Attach(ctx, sessionID, afterSeq, knownEpoch, 0)
 	if err != nil {
 		return protocol.Snapshot{}, err
 	}
+	if bookmark := v.bookmarks[sessionID]; bookmark != nil {
+		bookmark.lastAttempt = time.Now()
+		bookmark.failed = false
+	}
+	if attachment.Resync == resyncFull {
+		// 宿主换代：本地缓存（含已翻的旧页）不可核验，整份重装（boardview Select 清段）。
+		v.view.Select(sessionID)
+	}
 	// 最新一页进门、更早段按它裁剪：规则在视图缓存里（boardview B6/B7），与 TUI 同一份。
-	v.view.ApplySnapshot(snapshot)
-	return projectDriverSnapshot(snapshot, &v.view), nil
+	v.view.ApplySnapshot(attachment.Snapshot)
+	// 书签之后的持久行接进窗口尾部（boardview B12；与基线窗口的交叠由 Seq 去重吸收）。
+	v.view.ExtendTail(attachment.CatchupRows)
+	if v.bookmarks == nil {
+		v.bookmarks = map[string]*sessionBookmark{}
+	}
+	v.bookmarks[sessionID] = &sessionBookmark{
+		hostEpoch:   attachment.HostEpoch,
+		watermark:   bookmarkWatermark(attachment),
+		lastAttempt: time.Now(),
+	}
+	return projectDriverSnapshot(attachment.Snapshot, &v.view), nil
+}
+
+// resyncFull 是 contract 层 `ResyncAttachFull` 的本地字面量：本包不 import
+// contract/hub（投影层只认 port 形状），值随协议 v23 冻结。
+const resyncFull = "full"
+
+// bookmarkWatermark 取挂接回执里最靠后的 source_seq：watermark（基线覆盖到的
+// 行号）与补读页的 NextAfterSeq 取大——两者同一条坐标轴，取大才不丢进度。
+func bookmarkWatermark(attachment port.Attachment) uint64 {
+	watermark := attachment.Watermark
+	if attachment.Catchup != nil && attachment.Catchup.NextAfterSeq > watermark {
+		watermark = attachment.Catchup.NextAfterSeq
+	}
+	return watermark
 }
 
 // projectDriverSnapshot 是 split 形态下**唯一**的快照投影点。
@@ -612,9 +679,21 @@ func projectDriverSnapshot(snapshot port.Snapshot, view *boardview.Cache) protoc
 	return projected
 }
 
-// mergeProjectedConversation keeps the sessiond's rich rows (tool payloads,
-// reasoning, images and edit metadata) while preserving older paged rows that
-// only the board cache still has.
+// mergeProjectedConversation 用持久 Rows 搭骨架——可见窗口、顺序、最终 ID/EventSeq
+// 全部以它为准；sessiond 的富 View（tool payloads、reasoning、images、edit
+// metadata）只有证明"是同一语义行"时才提供元数据。板上缓存仍持有的旧分页行
+// 原样保留，never 会把窗口外的 unmatched 富行追加进会话。
+//
+// 同一语义行的判定按有界证据从紧到松对齐：
+//  1. 持久 ID 精确命中富行；
+//  2. 持久 ID 去除 append 后缀，命中富逻辑 ID（同一逻辑事件落多行时的编号差）；
+//  3. EventSeq 相等；
+//  4. tool-like 双方 + 结果 payload 逐字相同；
+//  5. assistant 双方 + 正文逐字相同。
+//
+// 每条富行至多为一条持久行供血（consumed 对齐）：live append 后两边各自编号，
+// 同一持久 id 甚至可能指向另一角色的占位行；不做消费检查时，后一条
+// todo_done/write_file 的结果会偷走前一条行的卡片或被错误换血。
 func mergeProjectedConversation(pageRows, richRows []protocol.Message) []protocol.Message {
 	if len(richRows) == 0 {
 		return pageRows
@@ -622,34 +701,90 @@ func mergeProjectedConversation(pageRows, richRows []protocol.Message) []protoco
 	if len(pageRows) == 0 {
 		return richRows
 	}
-	richByID := make(map[string]protocol.Message, len(richRows))
-	richBySeq := make(map[uint64]protocol.Message, len(richRows))
-	for _, row := range richRows {
+	consumed := make([]bool, len(richRows))
+	richByID := make(map[string]int, len(richRows))
+	richBySeq := make(map[uint64]int, len(richRows))
+	for index, row := range richRows {
 		if row.ID != "" {
-			richByID[row.ID] = row
+			richByID[row.ID] = index
 		}
 		if row.EventSeq > 0 {
-			richBySeq[row.EventSeq] = row
+			richBySeq[row.EventSeq] = index
 		}
+	}
+	match := func(row protocol.Message) (int, bool) {
+		proof := func(index int) bool {
+			return index >= 0 && index < len(richRows) &&
+				!consumed[index] && compatibleProjectedRows(row, richRows[index])
+		}
+		// ID 精确命中：最强证据，直接采用。
+		if index, ok := richByID[row.ID]; row.ID != "" && ok && proof(index) {
+			return index, true
+		}
+		// append 去后缀：一个逻辑事件拆多行时，持久行为 `...-0`，富视图保留
+		// 逻辑 ID。仅凭后缀不能换行，仍要角色/payload 证据兜底。
+		if baseID := projectedAppendBaseID(row.ID); baseID != row.ID {
+			if index, ok := richByID[baseID]; ok && proof(index) {
+				return index, true
+			}
+		}
+		// EventSeq 对齐：富视图带序时是最便宜的次强证据。
+		if row.EventSeq > 0 {
+			if index, ok := richBySeq[row.EventSeq]; ok && proof(index) {
+				return index, true
+			}
+		}
+		return pairProjectedRowByPayload(row, richRows, consumed)
 	}
 	merged := make([]protocol.Message, 0, len(pageRows)+len(richRows))
 	for _, row := range pageRows {
-		if rich, ok := richByID[row.ID]; ok && row.ID != "" && compatibleProjectedRows(row, rich) {
-			merged = append(merged, withProjectedIdentity(rich, row))
+		if index, ok := match(row); ok {
+			consumed[index] = true
+			merged = append(merged, withProjectedIdentity(richRows[index], row))
 			continue
 		}
-		baseID := projectedAppendBaseID(row.ID)
-		if rich, ok := richByID[baseID]; ok && baseID != "" && compatibleProjectedRows(row, rich) {
-			merged = append(merged, withProjectedIdentity(rich, row))
-			continue
-		}
-		if rich, ok := richBySeq[row.EventSeq]; ok && row.EventSeq > 0 && compatibleProjectedRole(row.Role, rich.Role) {
-			merged = append(merged, withProjectedIdentity(rich, row))
-			continue
-		}
+		// 对不上的持久行必须留在窗口里——它承担顺序/ID/内容底线；
+		// 丢弃会让这一行从前端消失，绝不允许。
 		merged = append(merged, row)
 	}
 	return merged
+}
+
+// pairProjectedRowByPayload 是有界对齐的最后防线：live append 后富视图与持久
+// rows 各自编号，ID/EventSeq 都可能对不上；此时只在两种可证明的情形下配对——
+//   - tool-like 行：双方角色都在 tool/tool_result 家族、结果 payload 逐字相同。
+//     空内容不算证据，否则空的 tool-call 行会互相冒认。
+//   - assistant 行：正文逐字相同。流式占位行（空正文）不参与。
+//
+// 富行被前面的持久行消费后不可复用，防止同 payload 的多轮结果串行。
+// 用户/系统等其余角色不在此猜——宁可留 lossy 行，不可张冠李戴。
+func pairProjectedRowByPayload(row protocol.Message, richRows []protocol.Message, consumed []bool) (int, bool) {
+	content := strings.TrimSpace(row.Content)
+	if content == "" {
+		return 0, false
+	}
+	if projectedToolLikeRole(row.Role) {
+		for index, rich := range richRows {
+			if consumed[index] || !projectedToolLikeRole(rich.Role) {
+				continue
+			}
+			if strings.TrimSpace(rich.Content) == content {
+				return index, true
+			}
+		}
+		return 0, false
+	}
+	if row.Role == "assistant" {
+		for index, rich := range richRows {
+			if consumed[index] || rich.Role != "assistant" {
+				continue
+			}
+			if strings.TrimSpace(rich.Content) == content {
+				return index, true
+			}
+		}
+	}
+	return 0, false
 }
 
 // projectedAppendBaseID removes the durable append suffix used when one
@@ -670,26 +805,40 @@ func projectedAppendBaseID(id string) string {
 	return id[:index]
 }
 
+// projectedToolLikeRole 判定 tool/tool_result 这对同族身份角色；"能不能同时算
+// tool 侧"只有一个判据，写在这一处。
+func projectedToolLikeRole(role string) bool {
+	return role == "tool" || role == "tool_result"
+}
+
+// compatibleProjectedRows 判定富行与持久行是否可证明为同一语义行。角色相等
+// 即兼容；持久 tool-call 行以 assistant 空正文落库、富视图渲染为 tool 卡的特
+// 例也视为同一行；其余跨 tool/tool_result 的情形必须结果 payload 逐字一致——
+// live append 后两侧独立编号，仅凭角色家族兼容会把下一条结果的错误换到自己头上。
 func compatibleProjectedRows(page, rich protocol.Message) bool {
-	if compatibleProjectedRole(page.Role, rich.Role) {
+	if page.Role == rich.Role {
 		return true
 	}
 	// A persisted tool-call row has provider role assistant and empty content;
 	// the sessiond view exposes the same row as role tool with the tool payload.
 	// Treating it as a role mismatch drops the card and leaves its result as raw
 	// text in the conversation.
-	return page.Role == "assistant" && strings.TrimSpace(page.Content) == "" &&
-		rich.Role == "tool" && rich.Tool != nil
+	if page.Role == "assistant" && strings.TrimSpace(page.Content) == "" &&
+		rich.Role == "tool" && rich.Tool != nil {
+		return true
+	}
+	if compatibleProjectedRole(page.Role, rich.Role) {
+		return strings.TrimSpace(page.Content) != "" &&
+			strings.TrimSpace(page.Content) == strings.TrimSpace(rich.Content)
+	}
+	return false
 }
 
 func compatibleProjectedRole(pageRole, richRole string) bool {
 	if pageRole == richRole {
 		return true
 	}
-	toolLike := func(role string) bool {
-		return role == "tool" || role == "tool_result"
-	}
-	return toolLike(pageRole) && toolLike(richRole)
+	return projectedToolLikeRole(pageRole) && projectedToolLikeRole(richRole)
 }
 
 func withProjectedIdentity(rich, page protocol.Message) protocol.Message {
@@ -894,8 +1043,20 @@ func (a *driverSessionSubmit) SubmitToSession(ctx context.Context, sessionID, te
 // 假成功（`turn.on` 的 Attachments 是字符串引用，图片附件要 `media.attach`，那条
 // 方法板上今天没有）。
 func (a *driverSessionSubmit) SubmitToSessionWithImages(ctx context.Context, sessionID, text string, images []dto.ComposerImage) error {
+	_, err := a.SubmitToSessionWithImagesReceipt(ctx, sessionID, text, images, "")
+	return err
+}
+
+// SubmitToSessionWithImagesReceipt is the single GUI submit implementation for
+// both old and receipt-preserving call sites.
+func (a *driverSessionSubmit) SubmitToSessionWithImagesReceipt(
+	ctx context.Context,
+	sessionID, text string,
+	images []dto.ComposerImage,
+	clientMsgID string,
+) (dto.ChatReceipt, error) {
 	if len(images) > 0 {
-		return &UnwiredError{
+		return dto.ChatReceipt{}, &UnwiredError{
 			Grid:   "带图提交（SubmitToSessionWithImages）｜port.SessionSubmitter",
 			Reason: "缺 media.attach：板上没有图片附件通道，turn.on 只收文本；把图片丢掉照发会让用户以为模型看见了图",
 		}
@@ -904,25 +1065,31 @@ func (a *driverSessionSubmit) SubmitToSessionWithImages(ctx context.Context, ses
 		sessionID = a.view.SessionID()
 	}
 	if sessionID == "" {
-		return errors.New("gui: 驱动侧还没有视图会话，不知道该把这句话发给谁")
+		return dto.ChatReceipt{}, errors.New("gui: 驱动侧还没有视图会话，不知道该把这句话发给谁")
 	}
 	if a.conversation != nil {
 		receipt, err := a.conversation.Chat(ctx,
 			dto.ConversationSessionRef{Kind: dto.ConversationMain, SessionID: sessionID},
-			dto.ConversationChatRequest{Message: text},
+			dto.ConversationChatRequest{Message: text, ClientMsgID: clientMsgID},
 		)
 		if err != nil {
-			return fmt.Errorf("gui: conversation.chat 提交失败: %w", err)
+			return dto.ChatReceipt{}, fmt.Errorf("gui: conversation.chat 提交失败: %w", err)
 		}
 		if !receipt.Accepted {
-			return errors.New("gui: conversation.chat 未被受理")
+			return dto.ChatReceipt{}, errors.New("gui: conversation.chat 未被受理")
 		}
-		return nil
+		return receipt, nil
 	}
 	if a.turns == nil {
-		return errors.New("gui: split 形态下没有 conversation.chat / turn.on 提交面（端口缺失）")
+		return dto.ChatReceipt{}, errors.New("gui: split 形态下没有 conversation.chat / turn.on 提交面（端口缺失）")
 	}
-	return a.startTurn(ctx, sessionID, text)
+	if err := a.startTurn(ctx, sessionID, text); err != nil {
+		return dto.ChatReceipt{}, err
+	}
+	return dto.ChatReceipt{
+		Accepted: true, SessionID: sessionID, ClientMsgID: clientMsgID,
+		State: dto.RecoveryLive,
+	}, nil
 }
 
 // startTurn 走后端 turn.on 路由。普通对话优先走 conversation.chat（由 Application

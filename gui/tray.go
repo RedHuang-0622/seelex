@@ -1,7 +1,15 @@
 package gui
 
-// tray.go 是托盘菜单的**语义**（wi-p4-gui-tray）：只有三个动作——
-// 显示窗口 / 看状态 / 退出。真实图标与消息循环在 tray_systray.go
+import "os"
+
+const hubOwnsTrayEnv = "SEELEX_HUB_OWNS_TRAY"
+
+// hubOwnsTray reports the split topology where the long-lived hub owns the
+// system tray and the GUI is only a closable window/frontend.
+func hubOwnsTray() bool { return os.Getenv(hubOwnsTrayEnv) == "1" }
+
+// tray.go 是托盘菜单的**语义**（wi-p4-gui-tray）：显示窗口 / 看状态 /
+// 关闭当前前端 / 全局退出。真实图标与消息循环在 tray_systray.go
 // （`//go:build gui`），本文件不带构建标签，所以菜单语义能在 `go test ./gui`
 // 里被钉死：托盘"退出"必须经过 closeCoordinator，不许另开一条退出口。
 //
@@ -56,6 +64,15 @@ func (menu *trayMenu) Quit() {
 		return
 	}
 	menu.closer.QuitFromTray()
+}
+
+// CloseFrontend closes only this local frontend. The hub revokes the online
+// frontend connection and terminates its process after the receipt is written.
+func (menu *trayMenu) CloseFrontend() {
+	if menu == nil || menu.closer == nil {
+		return
+	}
+	menu.closer.CloseCurrentFrontend()
 }
 
 // Status 是菜单里给用户看的那一行状态（后台运行中 / N 个回合在跑 / 退出中）。

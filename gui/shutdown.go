@@ -265,7 +265,7 @@ func (coordinator *closeCoordinator) shutdownCascade() {
 	ctx, cancel := context.WithTimeout(context.Background(), cascadeTimeout)
 	defer cancel()
 	receipt, err := residency.Shutdown(ctx, port.ShutdownRequest{
-		Mode: port.ShutdownDrain, Timeout: cascadeTimeout,
+		Mode: port.ShutdownDrain, Timeout: cascadeTimeout, Wait: true,
 	})
 	if err != nil {
 		// 板子收不到命令：宿主会随着它的进程退出被租约 TTL 兜底收走（D10），
@@ -334,6 +334,37 @@ func (coordinator *closeCoordinator) QuitFromTray() {
 		return
 	}
 	coordinator.completeClose()
+}
+
+// CloseCurrentFrontend asks the hub to revoke this frontend and kill this
+// process only. Other frontends and sessiond hosts remain alive.
+func (coordinator *closeCoordinator) CloseCurrentFrontend() {
+	coordinator.mu.Lock()
+	residency := coordinator.residency
+	diag := coordinator.diagnosticsLocked()
+	coordinator.mu.Unlock()
+	if residency == nil {
+		coordinator.QuitFromTray()
+		return
+	}
+	coordinator.setStatus("正在关闭当前前端…")
+	ctx, cancel := context.WithTimeout(context.Background(), cascadeTimeout)
+	receipt, err := residency.CloseFrontend(ctx)
+	cancel()
+	if err != nil || !receipt.Accepted {
+		if err != nil {
+			fmt.Fprintf(diag, "seelex: hub 关闭当前前端失败（%v），仅本地退出，不触发全局收尾\n", err)
+		}
+		// frontend.close is the only operation allowed to terminate one
+		// frontend. If its receipt fails, falling back to global shutdown would
+		// cross the ownership boundary and kill sessiond/hub. Close only this
+		// process; the hub's idle lifecycle will collect an unused hub.
+		coordinator.completeClose()
+		return
+	}
+	// Hub kills after writing the receipt. Keep a local fallback so a failed OS
+	// kill cannot leave an unclosable frontend.
+	time.AfterFunc(2*time.Second, coordinator.completeClose)
 }
 
 // drain 是"开始收尾"的唯一实现：拒新活 → 有活会话就后台等 idle（返回 true，

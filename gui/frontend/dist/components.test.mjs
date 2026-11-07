@@ -10,9 +10,11 @@ const markdownSource = (await readFile(new URL("./markdown.js", import.meta.url)
   .replace('"./html-embed.js"', `"${embedURL}"`)
   .replace('"./file-reference.js"', `"${fileReferenceURL}"`);
 const markdownURL = `data:text/javascript;base64,${Buffer.from(markdownSource).toString("base64")}`;
+const toolPresentersURL = new URL("./tool-presenters.js", import.meta.url).href;
 const componentSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
-  .replace('"./markdown.js"', `"${markdownURL}"`);
-const { renderChatActivity, renderConversationComponent, renderConversationLoading, renderConversationModel, renderMessageQueue, messageRoleClass, roleIdentity, DRAFT_ROW_KEY, COMPACTION_FRONTIER_KEY, materialIcon } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
+  .replace('"./markdown.js"', `"${markdownURL}"`)
+  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`);
+const { renderChatActivity, renderConversationComponent, renderConversationLoading, renderConversationModel, renderMessageQueue, renderToolIODetail, messageRoleClass, roleIdentity, DRAFT_ROW_KEY, COMPACTION_FRONTIER_KEY, materialIcon } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 
 test("materialIcon uses the offline Google Material Symbols path pipeline", () => {
   const html = materialIcon("lock", 14);
@@ -145,6 +147,9 @@ test("renders runtime activity only from active chat state", () => {
   assert.match(html, /class="runtime-activity"/);
   assert.match(html, /data-shimmer-text="Thinking…"/);
   assert.match(html, /aria-busy="true"/);
+  const activating = renderChatActivity({ running: false, activation_pending: true });
+  assert.match(activating, /正在确认会话宿主…/);
+  assert.match(activating, /aria-busy="true"/);
 });
 
 test("会话切换使用局部骨架而不是空白或通用 spinner", () => {
@@ -193,6 +198,22 @@ test("renders queued inputs as one-line rows", () => {
   assert.match(html, /data-tip="&lt;script&gt;alert\(1\)&lt;\/script&gt;"/);
 });
 
+test("renders the identity-preserving queue projection without showing client ids", () => {
+  const html = renderMessageQueue({
+    running: true,
+    queued_count: 2,
+    input_queue: ["server", "optimistic"],
+    input_queue_items: [
+      { content: "server", client_msg_ids: ["client-server"] },
+      { content: "optimistic", client_msg_ids: ["client-pending"], optimistic: true }
+    ]
+  });
+  assert.match(html, /data-client-msg-ids="client-server"/);
+  assert.match(html, /data-client-msg-ids="client-pending"/);
+  assert.match(html, /data-optimistic="true"/);
+  assert.equal(html.includes("client-pending</"), false, "client identity is metadata, not visible queue text");
+});
+
 test("appends activity after conversation without changing tool payloads", () => {
   const rendered = renderConversationComponent(
     [{ role: "assistant", content: "answer" }],
@@ -223,11 +244,11 @@ test("uses stable message and tool keys for incremental rendering", () => {
   assert.doesNotMatch(model.items[1].html, /conversation-axis/);
 });
 
-test("renders one-line tool calls with an expandable IN/OUT drawer and trajectory jump", () => {
+test("unknown tools keep the generic IN/OUT fallback and trajectory jump", () => {
   const model = renderConversationModel([
-    { id: "tool-start", role: "tool", tool: { id: "call-big", name: "bash", arguments: "{}" } },
+    { id: "tool-start", role: "tool", tool: { id: "call-big", name: "custom_tool", arguments: "{\"path\":\"a\"}" } },
     { id: "tool-end", role: "tool_result", tool: {
-      id: "call-big", name: "bash", result: "preview",
+      id: "call-big", name: "custom_tool", result: "preview",
       result_ref: "tr-abc123", truncated: true, total_chars: 9000
     } }
   ]);
@@ -248,7 +269,7 @@ test("renders one-line tool calls with an expandable IN/OUT drawer and trajector
   assert.doesNotMatch(item.html, /class="io-collapse"/);
   assert.match(item.html, /data-tool-id="call-big"/);
   assert.match(item.html, /class="tool-command"/);
-  assert.equal(model.payloads.get("tool:call-big-in"), "{}");
+  assert.equal(model.payloads.get("tool:call-big-in"), '{\n  "path": "a"\n}');
   assert.equal(model.payloads.get("tool:call-big-out"), "preview");
 });
 
@@ -262,7 +283,83 @@ test("keeps the closed tool summary to a single line with status", () => {
   assert.match(item.html, /class="tool-call-summary"/);
   assert.match(item.html, /class="tool-state">.*已完成/);
   assert.match(item.html, /class="tool-call-drawer"/);
-  assert.match(item.html, /data-copy/);
+  assert.match(item.html, /data-tool-presenter="true"/);
+  assert.doesNotMatch(item.html, /入参 JSON|出参 JSON|data-copy/);
+});
+
+test("tool presenters render semantic results and keep raw JSON in trajectory only", () => {
+  const cases = [
+    {
+      name: "get_time",
+      input: "{}",
+      output: '"2026-11-06 12:34:56"',
+      expected: /2026-11-06 12:34:56/,
+      forbidden: /&quot;2026-11-06 12:34:56&quot;|入参 JSON|出参 JSON/,
+    },
+    {
+      name: "todo_status",
+      input: "{}",
+      output: '{"items":[{"text":"inspect","done":true},{"text":"implement","done":false}],"done":1,"total":2}',
+      expected: /1\/2 已完成[\s\S]*inspect[\s\S]*implement/,
+      forbidden: /入参 JSON|出参 JSON/,
+    },
+    {
+      name: "task_add",
+      input: '{"goal":"ship recovery"}',
+      output: '{"task_id":"task:9","status":"pending","created":true,"duplicate":false,"hint":"registered"}',
+      expected: /ship recovery[\s\S]*task:9[\s\S]*pending[\s\S]*已创建/,
+      forbidden: /入参 JSON|出参 JSON/,
+    },
+    {
+      name: "read_file",
+      input: '{"path":"README.md"}',
+      output: "# Title\nsecond line",
+      expected: /读取文件[\s\S]*README\.md[\s\S]*# Title/,
+      forbidden: /入参 JSON|出参 JSON/,
+    },
+    {
+      name: "grep_search",
+      input: '{"pattern":"needle"}',
+      output: "src/a.go:1:needle\nsrc/b.go:2:needle",
+      expected: /搜索[\s\S]*needle[\s\S]*匹配\/输出行/,
+      forbidden: /入参 JSON|出参 JSON/,
+    },
+    {
+      name: "glob",
+      input: '{"pattern":"**/*.go"}',
+      output: "a.go\nb.go",
+      expected: /查找文件[\s\S]*\*\*\/\*\.go[\s\S]*结果行/,
+      forbidden: /入参 JSON|出参 JSON/,
+    },
+    {
+      name: "bash",
+      input: '{"command":"go test ./..."}',
+      output: "ok example",
+      expected: /命令[\s\S]*go test \.\/\.\.\.[\s\S]*ok example/,
+      forbidden: /入参 JSON|出参 JSON/,
+    },
+  ];
+  for (const item of cases) {
+    const html = renderConversationModel([
+      { id: `start-${item.name}`, role: "tool", tool: { id: `call-${item.name}`, name: item.name, arguments: item.input } },
+      { id: `end-${item.name}`, role: "tool_result", tool: {
+        id: `call-${item.name}`, name: item.name, result: item.output, status: "success"
+      } }
+    ]).items.find(entry => entry.meta?.kind === "tool")?.html || "";
+    assert.match(html, /data-tool-presenter="true"/, item.name);
+    assert.match(html, item.expected, item.name);
+    assert.doesNotMatch(html, item.forbidden, item.name);
+  }
+  const raw = renderToolIODetail({
+    input: '{"path":"README.md"}',
+    output: '{"ok":true}',
+    inputKey: "in",
+    outputKey: "out",
+    mode: "drawer",
+    defaultOpen: true,
+  });
+  assert.match(raw, /入参 JSON/);
+  assert.match(raw, /出参 JSON/);
 });
 
 test("keeps restored tool steps in message order instead of piling tools then replies", () => {

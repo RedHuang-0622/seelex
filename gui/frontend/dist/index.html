@@ -561,6 +561,14 @@
               </label>
               <div id="release-window-status" class="muted"></div>
             </div>
+            <div class="settings-section hidden" id="live-diag-probe-setting-section">
+              <div class="section-title">调试</div>
+              <p class="settings-note">仅探针构建（版本号以 <code>probe-</code> 开头）提供。关闭后不再占用顶栏；诊断数据仍可通过 <code>window.__seelexLiveDiag</code> 读取。</p>
+              <label class="settings-field sched-toggle">
+                <input id="live-diag-probe-enabled-setting" type="checkbox">
+                <span>显示顶部会话新鲜度探针</span>
+              </label>
+            </div>
             <div class="settings-section">
               <div class="section-title">工具记录</div>
               <p class="settings-note">开启后每次工具调用（含失败）都累加进会话自己的 <code>tool-record.jsonl</code>，供「状态 → 工具记录」看；关掉不删已记读数。</p>

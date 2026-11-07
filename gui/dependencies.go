@@ -24,6 +24,9 @@ package gui
 // `docs/2026-11-09-residency-and-startup/w1-contract-census.md`。
 
 import (
+	"context"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -74,6 +77,17 @@ type SessionSSH = port.SessionSSH
 
 // SessionSubmitter 向**指定**会话提交输入（owner：`application/session` 的 SubmitApplication）。
 type SessionSubmitter = port.SessionSubmitter
+
+// SessionReceiptSubmitter is the receipt-preserving extension of the session
+// submit port. Older submit-only owners remain supported by Bridge.
+type SessionReceiptSubmitter interface {
+	SubmitToSessionWithImagesReceipt(
+		ctx context.Context,
+		sessionID, text string,
+		images []dto.ComposerImage,
+		clientMsgID string,
+	) (dto.ChatReceipt, error)
+}
 
 // TurnControl 是回合与进程级活动面（owner：`application/lifecycle`）。
 type TurnControl = port.TurnControl
@@ -162,6 +176,8 @@ type Dependencies struct {
 	History History
 	// ViewSnapshot：S3 视图快照读数。
 	ViewSnapshot ViewSnapshot
+	// EventReads is the durable gap-recovery reader (`session.events`).
+	EventReads port.EventReads
 	// ViewEvents：S3 视图事件订阅（全量 / 按会话 / 带重放窗口）。
 	// Observations 是板侧观察者帧通道（`observer.register/ack`，W2）。非 nil 时
 	// Bridge 的事件管道走帧（跨进程可用）；nil 时退回进程内订阅（mono 的历史路径，片 3 删）。

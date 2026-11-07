@@ -4,7 +4,7 @@ const INCREMENTAL_KINDS = new Set([
   "message.added", "message.delta", "tool.started", "tool.completed",
   "subagent.changed", "subagent.tool.started", "subagent.tool.completed",
   "teammate.tool.started", "teammate.tool.completed",
-  "chat.changed", "runtime.changed", "worktable.changed", "task.changed",
+  "chat.changed", "runtime.changed", "board.changed", "task.changed",
   "interaction.opened", "interaction.closed", "team.changed", "compaction.progress",
   "turn.started", "item.delta"
 ]);
@@ -33,6 +33,7 @@ export function validateSnapshot(snapshot) {
   if (!snapshot || typeof snapshot !== "object") throw new Error("GUI snapshot 无效");
   assertProtocol(snapshot.protocol_version, "Snapshot");
   if (!Array.isArray(snapshot.conversation)) throw new Error("GUI snapshot 缺少 conversation");
+  composeSnapshotBoards(snapshot, snapshot.runtime?.boards);
   return snapshot;
 }
 
@@ -68,8 +69,18 @@ export function applyEvent(snapshot, event, lastSeq = 0, snapshotRevisionFloor =
     return { snapshot, lastSeq, needsRefresh: true, gap: true, gapSeq: Math.max(lastSeq, seq) };
   }
   if (lastSeq && seq <= lastSeq) return { snapshot, lastSeq, needsRefresh: false };
-  if (!snapshot || !INCREMENTAL_KINDS.has(event.kind)) return refreshResult(snapshot, seq);
   const revision = Number(event.revision || 0);
+  if (!snapshot || !INCREMENTAL_KINDS.has(event.kind)) {
+    // A full-snapshot notification is only useful while it can advance the
+    // applied revision. Once an already-newer snapshot is loaded, delayed
+    // notices must be consumed without launching another load; otherwise a
+    // tool-heavy turn turns every queued notice into a refresh storm.
+    if (event.kind === "snapshot.changed" && revision &&
+      revision <= Number(snapshotRevisionFloor || 0)) {
+      return { snapshot, lastSeq: seq, needsRefresh: false };
+    }
+    return refreshResult(snapshot, seq);
+  }
   if (revision && revision <= Number(snapshotRevisionFloor || 0)) {
     return { snapshot, lastSeq: seq, needsRefresh: false };
   }
@@ -122,6 +133,20 @@ function applyIncremental(snapshot, event, payload) {
     return true;
   }
   case "message.added":
+    if (!payload?.id) return false;
+    // `turn.started` paints a provisional user row before persistence. The
+    // authoritative user row for the same request replaces that placeholder;
+    // keeping both is what made the first message reappear at the conversation
+    // tail after a queued turn was promoted.
+    if (payload.role === "user" && event.request_id) {
+      const provisionalID = `turn:${event.request_id}:user`;
+      snapshot.conversation = (snapshot.conversation || [])
+        .filter(message => message?.id !== provisionalID);
+    }
+    if (historyWindowed(snapshot) && !hasMessage(snapshot.conversation, payload.id)) return true;
+    snapshot.conversation = upsertMessage(snapshot.conversation, payload);
+    flushPendingDeltasForSnapshot(snapshot, payload.id);
+    return true;
   case "tool.started":
   case "tool.completed":
     if (!payload?.id) return false;
@@ -159,23 +184,10 @@ function applyIncremental(snapshot, event, payload) {
   case "runtime.changed":
     if (!payload || typeof payload !== "object") return false;
     snapshot.runtime = payload;
+    composeSnapshotBoards(snapshot, payload.boards);
     return true;
-  case "worktable.changed":
-    if (!payload || !Array.isArray(payload.items)) return false;
-    snapshot.runtime.work_table = payload.items;
-    // batches 是可选增量（批次头：标签/时间/各类计数）；缺失时保留既有
-    // 批次（task.changed 单行增量不携带 batches）。
-    if (Array.isArray(payload.batches)) {
-      snapshot.runtime.work_table_batches = payload.batches;
-    }
-    // subagent_tree 是可选增量（树生命周期：fork/完成/恢复/清空随表格增量
-    // 下发）：详情入口要先在本地把工作表格行解析成节点，而树此前只由整份
-    // 快照与 runtime.changed 携带——同一批次还有子代理在跑时行先到、树未到，
-    // 详情会打不开（2026-09-13 回归）。缺失/null 保留既有树，空数组表示清空。
-    if (Array.isArray(payload.subagent_tree)) {
-      snapshot.runtime.subagent_tree = payload.subagent_tree;
-    }
-    return true;
+  case "board.changed":
+    return applyBoardChanged(snapshot, payload);
   case "task.changed":
     if (!payload?.task || !payload.task_id || typeof payload.task !== "object") return false;
     {
@@ -209,6 +221,87 @@ function applyIncremental(snapshot, event, payload) {
   }
 }
 
+const BOARD_ORDER = ["todo", "task", "subagent"];
+
+function applyBoardChanged(snapshot, payload) {
+  if (!payload || !BOARD_ORDER.includes(payload.board) && payload.board !== "teamwork") return false;
+  if (!Array.isArray(payload.rows) && payload.mutation !== "reset") return false;
+  const boards = snapshot.boards && typeof snapshot.boards === "object"
+    ? { ...snapshot.boards }
+    : Object.fromEntries((Array.isArray(snapshot.runtime?.boards) ? snapshot.runtime.boards : [])
+      .filter(board => board && typeof board === "object" && board.board)
+      .map(board => [String(board.board), board]));
+  const previous = boards[payload.board] && typeof boards[payload.board] === "object" ? boards[payload.board] : {};
+  const rows = applyBoardRows(
+    Array.isArray(previous.rows) ? previous.rows : [],
+    payload.mutation,
+    Array.isArray(payload.rows) ? payload.rows : []
+  );
+  boards[payload.board] = {
+    ...previous,
+    session_id: String(payload.session_id || previous.session_id || ""),
+    board: String(payload.board),
+    batch_id: String(payload.batch_id || previous.batch_id || ""),
+    revision: Number(payload.revision || 0),
+    active_seq: Number(payload.active_seq || 0),
+    persisted_seq: Number(payload.persisted_seq || 0),
+    rows,
+    payload: payload.payload ?? previous.payload
+  };
+  snapshot.boards = boards;
+  if (payload.board === "subagent" && Array.isArray(payload.payload)) {
+    snapshot.runtime.subagent_tree = payload.payload;
+  }
+  if (payload.board === "teamwork") {
+    snapshot.runtime.teamwork_board = payload.payload || null;
+  }
+  composeSnapshotBoards(snapshot, boards);
+  return true;
+}
+
+function composeSnapshotBoards(snapshot, source) {
+  const boards = source && typeof source === "object" && !Array.isArray(source)
+    ? source
+    : Object.fromEntries((Array.isArray(source) ? source : [])
+      .filter(board => board && typeof board === "object" && board.board)
+      .map(board => [String(board.board), board]));
+  if (Object.keys(boards).length === 0) return;
+  const composed = [];
+  const seen = new Set();
+  for (const board of BOARD_ORDER) {
+    for (const row of Array.isArray(boards[board]?.rows) ? boards[board].rows : []) {
+      const id = String(row?.id || "");
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      composed.push(row);
+    }
+  }
+  snapshot.runtime = snapshot.runtime && typeof snapshot.runtime === "object" ? snapshot.runtime : {};
+  snapshot.runtime.work_table = composed;
+  snapshot.runtime.board_watermarks = Object.fromEntries(
+    Object.entries(boards).map(([kind, board]) => [kind, {
+      revision: Number(board?.revision || 0),
+      active_seq: Number(board?.active_seq || 0),
+      persisted_seq: Number(board?.persisted_seq || 0)
+    }])
+  );
+  snapshot.boards = boards;
+}
+
+function applyBoardRows(previous, mutation, rows) {
+  if (mutation === "reset") return [...rows];
+  if (mutation === "remove") {
+    const remove = new Set(rows.map(row => String(row?.id || "")).filter(Boolean));
+    return previous.filter(row => !remove.has(String(row?.id || "")));
+  }
+  const byID = new Map(previous.map(row => [String(row?.id || ""), row]));
+  for (const row of rows) {
+    const id = String(row?.id || "");
+    if (id) byID.set(id, row);
+  }
+  return [...byID.values()];
+}
+
 function appendMessageDelta(snapshot, payload) {
   if (!payload?.message_id) return false;
   const hasDelta = typeof payload.delta === "string";
@@ -222,6 +315,10 @@ function appendMessageDelta(snapshot, payload) {
     snapshot._pending_deltas.push({ ...payload });
     return true;
   }
+  // 上游身份防线：delta 的 message_id 命中用户行时必须拒写。用户行不是流式
+  // 目标；身份漂移的正文既不能污染用户气泡，也不得按增量失败触发整份刷新，
+  // 故按"已消费但无写入"处理（身份修正由 message.added 的权威角色负责）。
+  if (snapshot.conversation[index]?.role === "user") return true;
   const messages = [...snapshot.conversation];
   const next = { ...messages[index] };
   if (hasDelta) next.content = (messages[index].content || "") + payload.delta;
@@ -260,6 +357,15 @@ function upsertMessage(messages, message) {
 function flushPendingDeltasForSnapshot(snapshot, messageID) {
   const index = (snapshot.conversation || []).findIndex(current => current.id === messageID);
   if (index < 0) return;
+  // 身份防线（缓冲路径）：此刻揭晓的目标行是用户行，则此前身份未知被缓冲的
+  // delta 属于错误身份，整体丢弃——不得在 flush 时写进用户正文。
+  if (snapshot.conversation[index]?.role === "user") {
+    const kept = (Array.isArray(snapshot._pending_deltas) ? snapshot._pending_deltas : [])
+      .filter(delta => delta.message_id !== messageID);
+    if (kept.length === 0) delete snapshot._pending_deltas;
+    else snapshot._pending_deltas = kept;
+    return;
+  }
   const target = { ...snapshot.conversation[index] };
   const pending = snapshot._pending_deltas;
   if (!Array.isArray(pending)) return;

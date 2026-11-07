@@ -15,7 +15,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `boardview.go` | `Cache` 与规则 B1–B11：会话选择、快照/翻页合并、窗口口径、回合状态。 |
+| `boardview.go` | `Cache` 与规则 B1–B12：会话选择、快照/翻页合并、窗口口径、回合状态、`ExtendTail`（B12，catchup 尾部追加）。 |
 | `seam_test.go` | 在合并点钉住接缝行只保留一份。 |
 | `README.md` | 本文件。 |
 

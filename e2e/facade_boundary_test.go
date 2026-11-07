@@ -188,7 +188,7 @@ const (
 // `application/assembly/componentgraph`，它进了门面闭包却没被上面三条覆盖（改名前后各算
 // 一次会漏）。按本表"新模块可 +1（自身闭包不引入新边）"的既有规则登记并抬到 129，
 // 理由与跟进项写在那一条登记行里。
-const facadeClosureAllowListMax = 129
+const facadeClosureAllowListMax = 136
 
 var facadeClosureAllowList = []string{
 	"github.com/RedHuang-0622/seelex/application",
@@ -202,6 +202,15 @@ var facadeClosureAllowList = []string{
 	"github.com/RedHuang-0622/seelex/application/event",
 	"github.com/RedHuang-0622/seelex/application/execution",
 	"github.com/RedHuang-0622/seelex/application/execution/table",
+	// v20 Board authority split: the table runtime now composes domain-owned
+	// actors. Each board package is a clean projection owner; none imports the
+	// facade, store, GUI/TUI, or another domain board implementation.
+	"github.com/RedHuang-0622/seelex/application/execution/board/boardset",
+	"github.com/RedHuang-0622/seelex/application/execution/board/foundation",
+	"github.com/RedHuang-0622/seelex/application/execution/board/subagentboard",
+	"github.com/RedHuang-0622/seelex/application/execution/board/taskboard",
+	"github.com/RedHuang-0622/seelex/application/execution/board/teamworkboard",
+	"github.com/RedHuang-0622/seelex/application/execution/board/todoboard",
 	// EP-031：Engine Task Context 身份门面。
 	"github.com/RedHuang-0622/seelex/application/execution/taskcontext",
 	"github.com/RedHuang-0622/seelex/application/execution/toolhooks",
@@ -361,6 +370,9 @@ var facadeClosureAllowList = []string{
 	// 同时删掉了 `backend/tool/plan` 的清单条目。新包只依赖标准库，没有引入第三方
 	// 或反向依赖，闭包条数不变。
 	"github.com/RedHuang-0622/seelex/internal/stablehash",
+	// v20 settings deltas are scoped state patches. One stdlib-only merge
+	// implementation is shared by the hub owner and sessiond materialized view.
+	"github.com/RedHuang-0622/seelex/internal/jsonpatch",
 	"github.com/RedHuang-0622/seelex/backend/engine/mcp",
 	"github.com/RedHuang-0622/seelex/backend/tool/node",
 	// M5-R9：这里是 Runtime 的插件可见性投影缓存，原先就装在

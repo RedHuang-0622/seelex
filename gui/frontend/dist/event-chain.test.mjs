@@ -18,8 +18,10 @@ const markdownSource = (await readFile(new URL("./markdown.js", import.meta.url)
   .replace('"./html-embed.js"', `"${embedURL}"`)
   .replace('"./file-reference.js"', `"${fileReferenceURL}"`);
 const markdownURL = `data:text/javascript;base64,${Buffer.from(markdownSource).toString("base64")}`;
+const toolPresentersURL = new URL("./tool-presenters.js", import.meta.url).href;
 const componentSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
-  .replace('"./markdown.js"', `"${markdownURL}"`);
+  .replace('"./markdown.js"', `"${markdownURL}"`)
+  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`);
 const { renderConversationModel } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 const treeForkURL = `data:text/javascript;base64,${Buffer.from(await readFile(new URL("./tree-fork.js", import.meta.url), "utf8")).toString("base64")}`;
 const planSource = (await readFile(new URL("./plan-dsl.js", import.meta.url), "utf8"))
@@ -97,6 +99,7 @@ test("relays mocked seelex:event subagent activity through the GUI client reduce
   const initial = {
     protocol_version: 1,
     revision: 1,
+    session: { id: "s-1" },
     conversation: [],
     conversation_window: 50,
     total_messages: 0,
@@ -145,7 +148,7 @@ test("relays mocked seelex:event subagent activity through the GUI client reduce
   assert.match(renderedPlan, /SUCCESS/);
 });
 
-test("relays worktable.changed without falling back to a snapshot reload", async () => {
+test("relays board.changed without falling back to a snapshot reload", async () => {
   const listeners = new Map();
   const runtime = {
     EventsOn(name, listener) { listeners.set(name, listener); },
@@ -172,19 +175,17 @@ test("relays worktable.changed without falling back to a snapshot reload", async
   await client.refresh();
 
   await runtime.emit("seelex:event", {
-    protocol_version: 1, seq: 1, delivery_seq: 1, revision: 2, kind: "worktable.changed",
+    protocol_version: 1, seq: 1, delivery_seq: 1, revision: 2, kind: "board.changed",
     payload: {
-      items: [
-        { id: "plan:n1", phase: "plan", task: "调研", status: "running", kind: "plan" },
-        { id: "todo:0", phase: "tasklist", task: "写测试", status: "doing", kind: "todo" },
-        { id: "subagent:s1", phase: "subagent", task: "g", status: "running", kind: "subagent" }
-      ]
+      session_id: "s-1", board: "todo", revision: 1, active_seq: 2, persisted_seq: 1,
+      mutation: "reset",
+      rows: [{ id: "todo:0", phase: "tasklist", task: "写测试", status: "doing", kind: "todo" }]
     }
   });
 
   const current = client.current();
-  assert.equal(loads, 1, "worktable.changed must not trigger a Snapshot reload");
-  assert.deepEqual(incrementals, ["worktable.changed"]);
-  assert.equal(current.runtime.work_table.length, 3);
-  assert.equal(current.runtime.work_table[1].status, "doing");
+  assert.equal(loads, 1, "board.changed must not trigger a Snapshot reload");
+  assert.deepEqual(incrementals, ["board.changed"]);
+  assert.equal(current.runtime.work_table.length, 1);
+  assert.equal(current.runtime.work_table[0].status, "doing");
 });

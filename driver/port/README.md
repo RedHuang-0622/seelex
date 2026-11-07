@@ -4,7 +4,10 @@
 
 ## 职责
 
-- 声明端口接口：`Catalog`（会话列表）、`Turns`（`turn.on` / `turn.off`）、`Observations`（观察者注册 / ack）、`Reads`（快照 / 历史翻页）、`Answers`（裁决待决项）、`OrphanDisposals`（孤儿审批读与处置）。
+- 声明端口接口：`Catalog`（会话列表）、`Turns`（`turn.on` / `turn.off`）、
+  `Observations`（观察者注册 / ack）、`Reads`（快照 / 历史翻页）、`Answers`
+  （裁决待决项）、`Residency`（单个 frontend 关闭与全局 shutdown）、
+  `OrphanDisposals`（孤儿审批读与处置）。
 - 提供**只读投影 DTO**：`SessionSummary`、`Row`、`Window`、`Interaction`、`Push`、`HostEventView`、`OrphanApproval` 等。字段够驱动渲染与判定用，不承诺与 `application.Snapshot` 一一对应。
 - 固化两条判定口径：回执的 `Accepted` 只表示「板受理了」；回合真实起止只认 `event` 推送里的 `turn.started` / `turn.completed|interrupted|failed`（D16）。
 

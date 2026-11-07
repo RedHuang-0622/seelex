@@ -8,7 +8,11 @@ const componentsSource = await readFile(new URL("./components.js", import.meta.u
 const markdownSource = (await readFile(new URL("./markdown.js", import.meta.url), "utf8"))
   .replace('"./html-embed.js"', `"${new URL("./html-embed.js", import.meta.url).href}"`)
   .replace('"./file-reference.js"', `"${new URL("./file-reference.js", import.meta.url).href}"`);
-const componentsURL = dataURL(componentsSource.replace('"./markdown.js"', `"${dataURL(markdownSource)}"`));
+const componentsURL = dataURL(
+  componentsSource
+    .replace('"./markdown.js"', `"${dataURL(markdownSource)}"`)
+    .replace('"./tool-presenters.js"', `"${new URL("./tool-presenters.js", import.meta.url).href}"`),
+);
 const boardSource = (await readFile(new URL("./tool-record-board.js", import.meta.url), "utf8")).replace(
   '"./components.js"',
   `"${componentsURL}"`,

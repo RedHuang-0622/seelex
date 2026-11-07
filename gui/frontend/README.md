@@ -69,8 +69,8 @@ flowchart TB
 
 | 文件 | 职责 |
 |---|---|
-| `dist/app.js` | DOM 绑定、Bridge 调用、工作区/session/runtime/settings 编排；一级导航（聊天 / 定时任务 / 插件管理）、任务列表列、中栏定时编辑器与项目 temp list 的视图状态也在这一层，不复制后端业务状态。 |
-| `dist/client-state.js` | Snapshot/Event reducer、delivery_seq gap 和 resync；`acceptBaseline` 是**订阅换代基线**入口（`seelex:ready` 才走它：新订阅 `delivery_seq` 从 1 重计，已应用水位必须归零——不看会话 id 变没变）；保留桌面进程段（`processContext`）——会话粒度基线到达时与进程段合并渲染，session-only 的 `runtime.changed` 不抖动账户/插件/技能/模型等进程面板（G3 收口）。 |
+| `dist/app.js` | DOM 绑定、Bridge 调用、工作区/session/runtime/settings 编排；一级导航（聊天 / 定时任务 / 插件管理）、任务列表列、中栏定时编辑器与项目 temp list 的视图状态也在这一层，不复制后端业务状态。仅探针构建（`app-version` 文本以 `probe-` 开头）把 `liveDiag.badge` 幂等插入标题栏 `.titlebar-drag`（`mountLiveDiagProbe`，在 `Info` 落定版本后调用），供 Computer Use 免 DevTools 观察 message.delta 是否到达并投影；「设置 → 应用 → 调试」可关闭该挂载，偏好记在 `seelex.live-diag.visible`，关闭后诊断数据仍从 `window.__seelexLiveDiag` 读取。其它构建完全不挂载。 |
+| `dist/client-state.js` | Snapshot/Event reducer、delivery_seq gap 和 resync；`acceptBaseline` 是**订阅换代基线**入口（`seelex:ready` 才走它：新订阅 `delivery_seq` 从 1 重计，已应用水位必须归零——不看会话 id 变没变）；保留桌面进程段（`processContext`）——会话粒度基线到达时与进程段合并渲染，session-only 的 `runtime.changed` 不抖动账户/插件/技能/模型等进程面板（G3 收口）。Live turn 的 `chat.changed(running=false)` 只进入 `terminalSeen`，必须在较新权威快照中按 `client_msg_id` / durable message id 确认用户行和非空助手行后才撤 overlay；仅剩文本相同的旧轮次不能充当确认。`item.delta` 画 `turn:<turn_id>:assistant` 临时行，`message.delta` 则按载荷携带的真实 assistant `message_id` 在 liveTurn 下立即可见建行、同 id 连续追加（身份取自 `message_id`，不用正文猜；overlay 按重复 id 过滤与权威行收敛，不复制第二条投影；增量路径与整份刷新共用同一 overlay 出口）。队列晋升不保证再发一次 raw `turn.started`：新请求的首个权威 user `message.added` 会替换已 terminal 的旧 liveTurn，新轮 delta 因此不会继续被旧 request id 挡住。`protocol.js` 同时用权威 user 行替换 `turn:<request_id>:user` 临时行；已落在当前 revision floor 内的延迟 `snapshot.changed` 只推进 delivery 水位，不再重复整份拉取，避免长工具回合出现刷新风暴。乐观提交只由真实 `message.added` / 权威队列认领：载荷带 `client_msg_ids` 时按 ID 认领（`projectOptimisticSubmissions` 的 authorityIDs + `turn.started` 的本地领取），完全漏带 client 身份且本会话内恰好只有一条同正文 pending 时，`message.added(user)` 才按正文一对一认领并删除该 pending（同文多条不认领，不存在"全局第一条同文"；认领登记进 `durableUser`，之后的权威快照即使仍不带 client ID 也不会把 pending 再追加到回答底部，`conversation-pending-submission-regression.test.mjs` 钉住）。`message.delta` 的 `message_id` 命中用户行时整体拒写（`deltaHitsUserRow` 是唯一判据，协议层权威路径 / 缓冲 flush 路径与 liveTurn 自举、overlay 路径共用：不污染用户正文、不另造无身份幽灵行、身份揭晓为用户行时丢弃缓冲 delta），这是对上游身份漂移的前端防线，不替代上游发送正确 ID。空闲提交遇到 `running=true` 仍留在正文，`turn.started` 会领取同文 pending，避免输入消失或重复。**流式诊断探针**（纯诊断，不改分发语义，绝不记录 delta 正文）：`onDiag` 收到的诊断对象额外携带 `deltaEvents`/`deltaChars`（message.delta 收到次数/字符累计，进入 `applyEventFlow` 即计）、`lastKind`/`lastDeliverySeq`（最近一个事件）、`lastMessageID`/`lastDeltaChars`（最近一笔 delta 的身份与字符数）、`lastDeltaHitConversation`/`lastDeltaHitLiveTurn`（应用前该 `message_id` 在权威 conversation / `liveTurn.rows` 是否已有——探针先于 `rememberLiveTurnEvent` 建行，携带"应用前"语义），由 `client-state-stream-probe.test.mjs` 钉住。 |
 | `dist/runtime-events.js` | Wails `EventsOn` 就绪探测、幂等绑定与 ready/event 转发（ready 走 `acceptBaseline`）。 |
 | `dist/window-controls.js` | **窗口三键**（最小化 / 最大化-还原 / 关闭）的接线与状态：exe 走 Wails `Frameless` 之后系统标题栏整条不存在，这三个能力只能由 UI 自己提供。判据一句话——只有真桌面（`window.runtime` 同时具备 `WindowMinimise` / `WindowToggleMaximise` / `WindowIsMaximised` / `Quit`）才接线，浏览器预览与单测里三键整块保持 `hidden`，不留点了没反应的假按钮；关闭走 `Quit`（Go 侧 `OnBeforeClose` 的优雅关闭挂在那条路径上，另起退出路径等于绕过它）。最大化↔还原的图形切换只改按钮的 `data-state`（两个图标都在 DOM 里，由 CSS 决定显示哪个），双击标题栏空白处等价于切换，按钮上的双击不算。契约测试见 `window-controls.test.mjs`，顶栏结构面见 `brand-and-topbar.test.mjs`。 |
 | `dist/motion.js` | 呈现层动效工具：唯一的 `prefersReducedMotion()`、数字滚动、滚动边缘、增量入场，以及 CSS token 对应的命名 JS 兜底时长；不改业务状态。 |
@@ -86,7 +86,15 @@ flowchart TB
 | `dist/compaction-format.js` | 压缩记录的展示口径（纯函数、零依赖）：原因/来源标签、被压区间（`compactionRangeText`）、分界标注（`compactionCutLabel`）——右栏「上下文压缩」条目与轨迹压缩轨/详情共用同一份，避免同一条记录两种读法。区间只取记录里已有的边界字段，绝不用 `messages_before`（装配前的引擎历史条数）冒充消息条数。还有门禁进度的累计与耗时文案：`mergeCompactionProgress`（把一帧 `compaction.progress` 并进本轮，判轮次边界、累加逐关耗时、终局沿用最后一条 running 的序号，见 `dist/compaction-format.test.mjs`）与 `compactionGateDurationText`（不足 1ms 写 `<1ms`，不写 `0ms` 也不凑成 1ms）。 |
 | `dist/context-summary.js` | 右栏「状态」子页的「上下文压缩」条目：**一行元数据摘要**——**seq 徽标**（= 压缩版本号，复用 `components.js renderSeqBadge`：goal 看板 active seq 与压缩条目共用同一件）+ 「栈顶」标记 + 原因；时间/来源/被压区间/估算进 hover `title`（右栏实测量级 ~280px，摊进行里必然堆叠换行）。右侧**一枚**动作按钮「查看帧正文」→ 打开可调大小的帧正文弹框（`#compaction-frame-modal`，正文按 `frame_ref` 分页读回，与轨迹详情同一容器与分页组件 `data-compact-frame-load`）——**不做行内展开**（行内 `compaction-stack-detail` 路径已下线）。「栈顶」是唯一标明"谁在前沿"的标记（非栈顶行压暗）。**压缩失败**在同一张表里排一条痕（`failed=true`：失败色 + 「失败」标记 + 原因跨整行 + 动作列写「上下文原样」，无区间/无帧），因为它不是一次压缩——但它必须查得到（此前只活在 6 秒的瞬态进度条里）。条目上方还有一轮压缩的门禁过程：**逐关耗时清单是唯一展现**（不再借 Plan 面板的轨道）——整轮只有几十毫秒，条只会瞬时满格，能看见串行工作的只有这份清单（每关一行 + 该关实测毫秒；起手帧那一关还没有数字，写「进行中」而不编耗时）。静态原型见 `dist/compaction-preview.html`（真渲染件 + 真样式，六格夹具）。 |
 | `dist/trajectory-view.js` | 轨迹视图组件：对话区「轨迹」子页的上下文轴、轴详情、过滤条、摘要，以及 DevTools Network 式主从区。顶部轴底部和记录表/详情之间各有可拖拽分隔条（键盘方向键也可调），高度/宽度落本地偏好；轴上横向拖拽框选范围会过滤下方记录，抬起后可用“清除选区”恢复。右侧 inspector 的工具入参/出参默认展开以填满详情区，各面板头部可点叉号收起、再次点标题重新展开；内容层使用弹簧抽屉，已手动关闭的 key 会在同一记录的增量刷新中保持关闭。THINK 仍默认收起。轴仍支持滚轮翻页、Shift+滚轮调页大小，以及 `loadMore` 回读。 |
-| `dist/components.js` | message/tool/queue 等纯渲染组件。连续工具调用组成三级工具域：收束态只显示最新一条的**工具类型**，命令、状态、耗时和体积都不占行；展开工具域后列出该段全部工具条目；再展开单条工具才显示一个圆角容器里的上下两个 IN/OUT 滚动区。`renderToolIODetail` 是对话与轨迹 inspector 共用的唯一入参/出参渲染件，`mode="drawer"` 时切为点击展开。正文 article 不画外框；对话区不显示 Think，只在轨迹 inspector 保留 THINK。消息头（EXEC/轮次/时间）和路由行（agent/model）不再渲染。running 只让工具名字段播放文字 Shimmer；对话尾部按状态显示带 Shimmer 的 `Thinking… / Loading… / Loading tool…`，不再显示转圈或活动线。 |
+| `dist/components.js` | message/tool/queue 等纯渲染组件。连续工具调用组成三级工具域：收束态只显示最新一条的**工具类型**，命令、状态、耗时和体积都不占行；展开工具域后列出该段全部工具条目；再展开单条工具才显示对应详情。主对话先查 `tool-presenters.js` 的 presenter registry，已知工具显示时间、checklist、任务身份或结构化摘要；未注册工具回退通用 IN/OUT。`renderToolIODetail` 在轨迹 inspector 的 `mode="drawer"` 下展示完整原始 IN/OUT，因此已知工具的原始 JSON 不进入主对话。正文 article 不画外框；对话区不显示 Think，只在轨迹 inspector 保留 THINK。消息头（EXEC/轮次/时间）和路由行（agent/model）不再渲染。running 只让工具名字段播放文字 Shimmer；对话尾部按状态显示带 Shimmer 的 `Thinking… / Loading… / Loading tool…`，不再显示转圈或活动线。 |
+
+生产 split 形态由 hub-owned tray 提供常驻入口：`打开 Seelex 窗口`、`关闭当前 GUI`、
+`收掉全部会话宿主` 与 `完全关闭 Seelex`。GUI 收到 `SEELEX_HUB_OWNS_TRAY=1` 后
+不创建第二个 systray，关窗即结束该 frontend，hub/sessiond 继续运行。单独启动
+GUI 时仍保留原有 systray 语义：`关闭当前前端` 只终止自己；`全局退出` 依次关闭
+全部 sessiond、全部 frontend，最后关闭 hub。Windows、Linux 与 macOS 共用这些
+协议动作，不按进程名复制第二套业务。
+| `dist/tool-presenters.js` | 主对话工具语义 presenter registry。presenter 只返回 `{title, summary, stats, details, checklist, preview}` 等纯数据，由 `components.js` 统一 escape 与渲染。内置 `get_time`、Todo 状态/生命周期、`task_add`、`read_file`、`grep_search`、`glob`、`bash` / `bash_bg` 结构化执行信封，以及 `read_batch` / `bg_manage` / `jobs_manage` / `fork_subagents` 作业视图；作业句柄、状态、摘要进入语义视图，原始 JSON 只留在轨迹。未注册工具保留通用 IN/OUT；历史脏快照中缺少 tool 身份的 `tool_output` 只显示“工具结果缺少关联身份”错误卡，不得把 payload 当消息正文。 |
 | `dist/html-embed.js` | 会话内 HTML 渲染块：`seelex-html`（别名 `html-preview`）围栏 → **沙箱 iframe**（`sandbox="allow-scripts"`，**无 `allow-same-origin`**）+ srcdoc 内嵌 CSP（`default-src 'none'`、断网、仅 data: 图片）+ 源码压缩；`title=`/`height=` 参数，高度钳制 120–640px；`interactive=1` 表示这一块自愿驱动会话（说明牌同步显示）。**跨帧动作协议**住在这里（标签、`data-seelex-action`/`data-seelex-payload`、动作表、注入脚本）；**换肤接收端**也在这里（`applyTheme`：只认父窗口、只写 `--sx-*`、二次校验名字与值）。**颜色不写死**（2026-10-29）：块内只有一组 `--sx-*` token，缺省深色 + `prefers-color-scheme: light` 兜底，真值由 `embed-theme.js` 推进来；另有一层**内置组件**（`article`/`button`/`table`/`progress`/`details`/`code`/`mark` + `.sx-card`/`.sx-btn`/`.sx-chip`/`.sx-row`/`.sx-stack`/`.sx-meter`），全部装在 `:where()` 里（特异性 0，作者样式永远优先）。零 import，测试按 data: URL 内联它。普通 ```html 仍是源码块。**另一条读者**（F-7）：文件预览的 HTML 只读态复用同一套沙箱口径（`buildHtmlPreviewDocument` / `renderSandboxFrame`，**不带跨帧桥**——预览一份磁盘上的 HTML 不该能驱动会话；也因此没有换肤通道，只有 `prefers-color-scheme` 兜底）。 |
 | `dist/embed-bridge.js` | 会话内 HTML 渲染块的**动作通道宿主侧判据**（iframe → 宿主 · postMessage）：解析 → 动作白名单（`ask-agent` / `fill-composer` / `copy-text` / `open-source`）→ 载荷上限 → 块级自愿（driving 动作要求围栏 `interactive=1`）→ 滑动窗口限流与同正文去重。身份按 **`event.source`** 比对（沙箱 iframe 是 opaque origin，`event.origin` 恒为 `"null"`，按 origin 判等于不判）；有后果的动作还要求块内 1.5s 内的**真实手势**（帧内脚本按 `event.isTrusted` 记时，`onload`/timer 自动重放被丢）。落点在 `app.js`：复制 / 写输入框（不发送）/ 走 `SubmitToSession` 发一条请求 / 展开该块源码。纯函数，含 `embed-bridge.test.mjs`。 |
 | `dist/theme.js` | 换肤加载层（**两轴**：深浅 × 皮肤）：读 `themes/manifest.json` → 归一化 → 切 `<html data-theme>`（深浅）与皮肤 `<link>`（品牌）；id 限 `[a-z0-9-]`、路径只允许 `themes/<id>.css`（防路径逃逸）；皮肤记 `localStorage["seelex.skin"]`、深浅记 `localStorage["seelex.mode"]`。 |
@@ -232,6 +240,11 @@ Workbench 快照或进程制品）；会话粒度基线（`capabilities.session_
 3. seq 缺口先向宿主 `ReplayEvents` 增量补取；补不齐、协议不兼容或未知状态才触发完整 Snapshot resync。
 4. render functions 根据 state 投影 DOM；所有 mutation 通过 Bridge 返回 Application。
 
+主输入框的 admission RPC 在途时（sessiond 可能正被 hub 唤醒）只允许一个提交：
+前端立即画乐观 user 行，并在对话尾与 composer 状态显示“正在确认会话宿主…”，
+重复 Enter 不会生成第二条同文提交。RPC 成功或失败后统一清除该临时阶段；
+`chat.running` 仍只由后端 `chat.changed` 宣告，不能把“正在激活”伪装成已开始执行。
+
 权限档位控件不维护本地状态：composer chip（`#perm-toggle`，位置沿用原"全权"chip，尾部 `▾` 表示可下拉）显示当前档短名，**点击就地展开芯片下拉**（`#perm-menu`，位于 `<div class="perm-picker">` 内、向上展开的一层浮层）；条目由 `permission-tier.js:permissionTierMenuItems` 给出，与运行状态弹窗里的列表**同源**（同一份后端目录 `snapshot.runtime.permission_tiers` + 同一份生效档 `snapshot.runtime.permission_tier`）。点一条即调用 `Bridge.SetPermissionTier`，按返回的**生效档位**渲染芯片并重新拉取 Snapshot；`applyPermissionTier` 是唯一提交路径，下拉与弹窗列表共用。键盘：`↑/↓` 循环（纯函数 `nextTierIndex`）、`Enter`/空格提交、`Esc` 或点击浮层外关闭；`aria-expanded`/`aria-haspopup` 由 `togglePermissionMenu` 维护。运行状态弹窗里的「权限档位（本会话）」列表保留为总览口。后端同时发布完整 `runtime.changed` 供连续事件链更新。旧 `full_access` 保留为派生位（`full` 档 ⇒ true）。
 
 事件是状态更新的唯一快路径。渲染层每应用一批事件就向宿主回报应用水位
@@ -255,23 +268,26 @@ Workbench 快照或进程制品）；会话粒度基线（`capabilities.session_
 本订阅的投递水位（等于甚至小于渲染层已应用水位），先走去重判定会把它当迟到事件
 吞掉——整份重拉永不发生，视图停在旧内容上。
 
-右侧工作台由内联摘要统一接管：数据源 `snapshot.runtime.work_table`
-+ `snapshot.runtime.work_table_batches`（权威投影）与
-`worktable.changed`/`task.changed` 增量（`worktable.changed` 附加 `batches`
-批次头、并在子代理树内容变化时附带 `subagent_tree`；两者都是可选增量，
-缺失时保留既有值，空数组表示树已清空）。摘要按三个信息语言分区：Todo 是打点表，
+右侧工作台由内联摘要统一接管：冷快照先读取 `snapshot.runtime.boards`，
+再由前端组合出 `runtime.work_table`；实时增量来自 `board.changed` 与
+`task.changed`。`board.changed` 只更新一个领域 Board，并携带
+`revision/active_seq/persisted_seq`；Teamwork 独立渲染，不混入主 WorkTableView。
+`runtime.changed` 到达时也必须用 payload 中的 `boards` 重新组合
+`work_table`；后端不再生成统一 WorkTable，直接替换 runtime 会让刚更新的表格
+退回空表。
+摘要按三个信息语言分区：Todo 是打点表，
 Task 与 Subagent 是同一套后台长任务行；Todo 空态始终可读，Task/Subagent 无内容时退场。
 Todo 三态更新仍走 `Bridge.UpdateWorkItemStatus`，Task/Subagent 行保留详情入口。
 
 todo 项（kind=todo）进入工作表格的 `tasklist` 阶段；三态（pending/doing/
 done）只读权威 `work_table` 状态，行内按钮经 `Bridge.UpdateWorkItemStatus`
-回写后端（成功路径发布 `runtime.changed` + `worktable.changed`），渲染不做
+回写后端（成功路径发布 `runtime.changed` + `board.changed`），渲染不做
 本地猜测。状态迁移按 kind 限定（todo 仅三态；task/plan/subagent 维持通用
 迁移），非法状态由后端拒绝。
 Plan DSL（`plan-dsl.js`）保留为节点详情弹窗的数据面：`refreshPlanDetailData`
 只算 DSL 不改面板 DOM。详情入口按 Plan DSL → 子代理树 → 工作表格行
 （`workItemToDetailNode`）→ 仅身份节点逐级兜底打开：同一批次还有子代理在跑
-时，行会先经 `worktable.changed`/`task.changed` 到达，而树只由整份快照与
+时，行会先经 `board.changed`/`task.changed` 到达，而树只由整份快照与
 `runtime.changed` 携带，早期版本在这种时序下会静默不弹窗；弹窗只保留三块
 数据面——会话记录 / 上下文 / 功能打点，全部由 `SubagentSessionDetail` 单一
 权威载荷提供（第一视角流式通道 `SubagentDetailStreamStart/Stop` 与
@@ -282,7 +298,7 @@ Plan DSL（`plan-dsl.js`）保留为节点详情弹窗的数据面：`refreshPla
 
 task 即 worktable 条目（单一注册表 actor，保护粒度=task）：主动 `taskadd`
 工具、被动 plan/subagent 生命周期同步都落到同一数据面；增量事件
-`task.changed` 按 task_id 单行 upsert，`worktable.changed` 保持整表替换；
+`task.changed` 按 task_id 单行 upsert，`board.changed` 按领域 upsert/remove/reset；
 retry 状态展示 `RETRY n`（retry_count）。
 
 ## 一级导航与任务列表
@@ -824,7 +840,7 @@ background:transparent }`` 这类规则特异性高于自绘控件的类规则�
 节点详情弹窗（会话、上下文快照、节点时间线、工具输入/结果/错误与功能打点
 表——tasklist 的 `task_check_node` 检查点和子代理工具活动由同一事件投影
 驱动）。reducer 采用路径级结构共享（`mapPlanNodePath`）：未命中分支复用原
-对象，不整树深拷贝；`worktable.changed` 只替换 `runtime.work_table`。
+对象，不整树深拷贝；WorkView 组合只重建领域 Board 对应的行。
 
 详情弹窗另有「上下文」标签：展示 `SubagentSessionDetail` 返回的子代理结构化上下文快照（Goal/Progress/Findings/Decisions/Constraints/PendingWork/MessageCount/TokenEstimate，运行中实时导出、结束后快照），与会话记录、工具活动共同构成运行过程的可核验证据面；快照只含公开证据，不含 prompt 原文或秘密。
 
@@ -836,7 +852,7 @@ Plan 渲染是树状布局（不是扁平 DAG）：`plan-dsl.js` 的 `layoutPlan
 内存态，不落盘；权威 Snapshot 增量携带）。行显示状态着色（running/done/
 failed）、goal、Assignee 与 parent dependency；行「详情」打开节点详情弹窗。
 子代理生命周期是被动数据源：fork 注册/完成由后端 observer 自动发布
-`worktable.changed`，不依赖模型调用任何工具；完成的子代理有界保留（
+`board.changed{subagent}`，不依赖模型调用任何工具；完成的子代理有界保留（
 `subagentTreeRetainDone`，超限清最旧），直到 `ClearSubagentTree` 显式清空。
 fork 子代理不在活跃 Plan 里时（计划已清除）详情弹窗回退到子代理树投影
 数据，会话记录/上下文仍由 `SubagentSessionDetail` 承载。
@@ -902,8 +918,9 @@ applied 水位——否则新会话 `delivery_seq=1..N` 会被误判为重复静
 在基线直到下一次整份刷新或再切换一次。配套 `protocol.test.mjs` 断言视图外事件
 丢弃但不推进水位。
 `work-table.test.mjs` 覆盖工作表格归一化、多维表格渲染（含转义）、todo 三态
-控件与打点表；`protocol.test.mjs` 断言 `worktable.changed` 只替换
-`runtime.work_table`（plan 对象引用不变）且子代理事件复用未命中分支节点
+控件与打点表；`board-domains.test.mjs` 断言四个领域的增量组合与水位传播，
+`protocol.test.mjs` 覆盖旧 `worktable.changed` 已退出增量白名单；
+子代理事件复用未命中分支节点
 （结构共享，无整树深拷贝）。`git-log-view.test.mjs` 覆盖提交记录归一化
 （提交行/畸形载荷）、parents 泳道布局（merge 分叉与 join 收口）、SVG 分叉渲染、
 截断与泳道上限提示、全部文本 escape 与复制回调，以及两层下钻（提交详情归一化与

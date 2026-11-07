@@ -2,8 +2,7 @@ import { escapeHtml } from "./components.js";
 import { markEntering, rollNumber, syncScrollEdges } from "./motion.js";
 
 // ── 工作表格（Work Table）视图 ──────────────────────────────
-// 数据源：snapshot.runtime.work_table（权威投影，plan 节点 / todolist 项 /
-// fork 子代理归一为 WorkItem 行）与 worktable.changed 增量。
+// 数据源：snapshot.runtime.work_table（由 domain boards 组合出的 WorkTableView）。
 //
 // 归一化只做两件事：逐字段防畸形（workTableView），以及**按稳定标识归并同一
 // 子代理的多个台账身份**（mergeSubagentRows：source_id 认人，状态取最新事件，

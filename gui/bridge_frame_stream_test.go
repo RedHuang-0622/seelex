@@ -93,3 +93,39 @@ func TestBridgeRelaysFrameStreamWhenObservationsBound(t *testing.T) {
 		t.Fatalf("ack 游标 = %d, want 5（键应为事件所属会话 %q）", got, sessionID)
 	}
 }
+
+// 判据（B3c）：重订阅必须带上**记忆里的每会话游标**。旧的实现把 ackedSeq 清零、
+// 注册时也不带 FromCursor —— "关旧订阅 → 建新订阅"的空窗里发布的事件从此无人补
+// （切换丢消息的 GUI 侧根因）。记忆游标后，板上（B1 起）按 per-session 游标补播
+// 重放环，空窗闭合。
+func TestBridgeResubscribeCarriesRememberedSessionCursor(t *testing.T) {
+	app := newFakeApplication()
+	// 给假快照一个真会话：游标按事件所属会话记。
+	app.snapshot.Session.ID = "s-cursor"
+	deps := app.deps()
+	fake := newFakeObservations()
+	deps.Observations = fake
+
+	bridge, err := NewBridge(deps, Options{})
+	if err != nil {
+		t.Fatalf("NewBridge: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	emitter := newFrameEmitter()
+	bridge.Start(ctx, emitter.emit)
+	defer bridge.Stop()
+
+	fake.pushes <- eventPush(t, "s-cursor", 5, string(application.EventMessageAdded), `{"id":"m-1"}`)
+	if item := emitter.next(t); item.Seq != 5 {
+		t.Fatalf("渲染层应先收到 seq=5：%+v", item)
+	}
+	bridge.AckEvents(5)
+
+	// 同会话重订阅（激活门重试 / 视图对齐都会走这里）。
+	bridge.resubscribe()
+	last := fake.observed[len(fake.observed)-1]
+	if last.FromCursor != 5 {
+		t.Fatalf("重订阅 FromCursor = %d，期望 5（记忆的每会话回执游标）", last.FromCursor)
+	}
+}

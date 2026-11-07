@@ -43,6 +43,8 @@
 //	B11 回合态折叠：只认 `event` 推送里解得出的宿主事件；`turn.started` →
 //	    `running=true` + `turn_id`；终态（`IsTerminalTurnEvent`）→ `false` + `""`；
 //	    跨会话的帧不改当前视图（当前会话非空、帧自带会话非空、两者不等 → 忽略）。
+//	B12 尾部追加（B3 catchup 合并）：`ExtendTail` 把书签之后的持久行接在 tail
+//	    末尾，`Seq` 严格大于窗口末行才收（重复补读/与实时交叠只进一次）。
 //	    交回"发生了什么"，让前端记它自己那行日志（日志文案两边不同）。
 //
 // ── 明确**不合并**的地方（差异，不是漏项）─────────────────────────────────
@@ -206,6 +208,34 @@ func (c *Cache) MergePage(page port.HistoryPage) int {
 	}
 	var added int
 	c.older, added = mergeOlder(page.Rows, c.older, c.tail)
+	return added
+}
+
+// ExtendTail 把晚于窗口末尾的行追加进最新一页（B12，B3 catchup 合并的唯一入口）。
+//
+// 场景：`session.attach` 的补读页是书签之后的持久行——它们晚于基线快照的窗口，
+// 属于 tail 的新尾巴。只接 `Seq` 严格大于窗口末行（含去重：重复补读/补读与实时
+// 事件交叠时，同一条行只进一次）；乱序进来的旧行丢掉（catchup 语义保证升序，
+// 乱序 = 调用方 bug，宁可丢也不把窗口排乱）。
+//
+// 交回真正追加的行数。
+func (c *Cache) ExtendTail(rows []port.Row) int {
+	if c == nil || len(rows) == 0 {
+		return 0
+	}
+	ceiling := uint64(0)
+	if len(c.tail) > 0 {
+		ceiling = c.tail[len(c.tail)-1].Seq
+	}
+	added := 0
+	for _, row := range rows {
+		if row.Seq <= ceiling {
+			continue
+		}
+		c.tail = append(c.tail, row)
+		ceiling = row.Seq
+		added++
+	}
 	return added
 }
 

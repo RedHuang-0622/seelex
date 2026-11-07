@@ -17,7 +17,8 @@ export function createChatView(elements, conversationView) {
   // 「压缩」轨。
   function renderConversation(messages, chat, scrollMode = "auto", hasMoreHistory = false, restoring = false, switching = false, draft = "", compactions = [], revision = 0, streamPhase = "receiving") {
     const draftText = String(draft ?? "");
-    const active = messages.length > 0 || draftText.trim() !== "" || chat.running || (chat.input_queue || []).length > 0 || restoring || switching;
+    const active = messages.length > 0 || draftText.trim() !== "" || chat.running ||
+      chat.activation_pending || (chat.input_queue || []).length > 0 || restoring || switching;
     elements["empty-state"].classList.toggle("hidden", active);
     elements["empty-state"].hidden = active;
     if (elements["empty-state"].style) elements["empty-state"].style.display = active ? "none" : "";
@@ -34,7 +35,7 @@ export function createChatView(elements, conversationView) {
       {
         scrollMode,
         hasMoreHistory,
-        streaming: Boolean(chat.running),
+        streaming: Boolean(chat.running || chat.activation_pending),
         streamPhase,
         revision,
         conversationCount: messages.length,
@@ -65,7 +66,8 @@ export function createChatView(elements, conversationView) {
   function renderControls(snapshot, switching = false) {
     const restoring = snapshot.session?.status === "restoring";
     const running = Boolean(snapshot.chat?.running);
-    elements.composer.setAttribute("aria-busy", restoring || switching || running ? "true" : "false");
+    const activating = Boolean(snapshot.chat?.activation_pending);
+    elements.composer.setAttribute("aria-busy", restoring || switching || running || activating ? "true" : "false");
     if (restoring) {
       elements["composer-status"].textContent = "正在恢复会话…";
       elements["send-button"].disabled = true;
@@ -82,15 +84,18 @@ export function createChatView(elements, conversationView) {
     const queued = Number(snapshot.chat?.queued_count || 0);
     elements["composer-status"].textContent = inputLocked
       ? "正在切换会话…"
-      : running ? queued ? `执行中 · ${queued} 排队` : "执行中" : "就绪";
-    elements["send-button"].disabled = inputLocked;
+      : activating ? "正在确认会话宿主…"
+        : running ? queued ? `执行中 · ${queued} 排队` : "执行中" : "就绪";
+    elements["send-button"].disabled = inputLocked || activating;
     elements.prompt.disabled = inputLocked;
-    elements["send-button"].title = inputLocked ? "正在切换会话" : running ? "加入队列" : "发送";
+    elements["send-button"].title = inputLocked ? "正在切换会话"
+      : activating ? "正在确认会话宿主" : running ? "加入队列" : "发送";
     elements["send-button"].setAttribute("aria-label", elements["send-button"].title);
     elements.prompt.placeholder = inputLocked
       ? "正在切换会话…"
-      : running ? "继续输入，Enter 加入队列" : "描述任务，输入 / 查看命令，# 切换插件，$ 召回 Skill";
-    elements.composer.classList.toggle("is-running", running);
+      : activating ? "正在确认会话宿主…"
+        : running ? "继续输入，Enter 加入队列" : "描述任务，输入 / 查看命令，# 切换插件，$ 召回 Skill";
+    elements.composer.classList.toggle("is-running", running || activating);
     elements["stop-button"].classList.toggle("hidden", !running);
     // 历史栏：还有更早历史 / 正在回看更早历史（下方有更新的内容）时都常驻，
     // 用户因此既能继续向上翻，也能一键回到最新。

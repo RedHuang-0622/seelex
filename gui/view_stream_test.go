@@ -88,7 +88,7 @@ func readEvent(t *testing.T, events <-chan application.Event) application.Event 
 
 func TestFrameViewStreamForwardsEventFrames(t *testing.T) {
 	fake := newFakeObservations()
-	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4)
+	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4, 0)
 	if err != nil {
 		t.Fatalf("openFrameViewStream: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestFrameViewStreamForwardsEventFrames(t *testing.T) {
 
 func TestFrameViewStreamTurnsGapIntoResyncRequired(t *testing.T) {
 	fake := newFakeObservations()
-	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4)
+	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4, 0)
 	if err != nil {
 		t.Fatalf("openFrameViewStream: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestFrameViewStreamTurnsGapIntoResyncRequired(t *testing.T) {
 
 func TestFrameViewStreamIgnoresSyncedFrame(t *testing.T) {
 	fake := newFakeObservations()
-	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4)
+	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4, 0)
 	if err != nil {
 		t.Fatalf("openFrameViewStream: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestFrameViewStreamIgnoresSyncedFrame(t *testing.T) {
 
 func TestFrameViewStreamReplayUsesFromCursorAndHonoursGap(t *testing.T) {
 	fake := newFakeObservations()
-	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4)
+	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4, 0)
 	if err != nil {
 		t.Fatalf("openFrameViewStream: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestFrameViewStreamReplayUsesFromCursorAndHonoursGap(t *testing.T) {
 
 func TestFrameViewStreamAckForwardsSessionCursor(t *testing.T) {
 	fake := newFakeObservations()
-	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4)
+	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4, 0)
 	if err != nil {
 		t.Fatalf("openFrameViewStream: %v", err)
 	}
@@ -186,7 +186,7 @@ func TestFrameViewStreamAckForwardsSessionCursor(t *testing.T) {
 
 func TestFrameViewStreamCloseReleasesObserverOnce(t *testing.T) {
 	fake := newFakeObservations()
-	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4)
+	stream, err := openFrameViewStream(context.Background(), fake, "s-1", 4, 0)
 	if err != nil {
 		t.Fatalf("openFrameViewStream: %v", err)
 	}

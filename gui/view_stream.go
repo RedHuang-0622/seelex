@@ -48,6 +48,8 @@ type viewStream interface {
 	Watermark() uint64
 	ReplaySince(sinceSeq uint64) application.ReplayResult
 	Ack(seq uint64)
+	// Cursor 返回（事件归属会话，回执游标）：Bridge 维护每会话游标记忆用（B3c）。
+	Cursor() (string, uint64)
 	Close()
 }
 
@@ -78,13 +80,17 @@ type frameViewStream struct {
 
 // openFrameViewStream 注册一个观察者并按会话筛选，返回帧流。
 //
+// fromCursor 是本会话记忆中的回执游标（B3c）：非零时板按 per-session 游标补播
+// 重放环，"关旧订阅 → 建新订阅"之间的空窗由此闭合；0 = 无记忆（首次打开），
+// 与旧行为一致。
+//
 // queueCap 同时用作板侧队列容量与本地转发缓冲：两个容量都设成"渲染层一次能追上的
 // 量"，队满由板推 `gap`（或本地塞 `local.gap`），上层据此整份重拉快照。
-func openFrameViewStream(ctx context.Context, observations port.Observations, sessionID string, queueCap int) (viewStream, error) {
+func openFrameViewStream(ctx context.Context, observations port.Observations, sessionID string, queueCap int, fromCursor uint64) (viewStream, error) {
 	if queueCap < 1 {
 		queueCap = 1
 	}
-	options := port.ObservationOptions{Kind: "gui", QueueCap: queueCap}
+	options := port.ObservationOptions{Kind: "gui", QueueCap: queueCap, FromCursor: fromCursor}
 	if sessionID != "" {
 		options.SessionIDs = []string{sessionID}
 	}
@@ -115,18 +121,26 @@ func (stream *frameViewStream) Watermark() uint64 {
 
 // Ack 把渲染层回执回给板（`observer.ack`）：板据此释放重放窗口。
 func (stream *frameViewStream) Ack(seq uint64) {
-	stream.cursorMu.Lock()
-	sessionID := stream.lastSessionID
-	stream.cursorMu.Unlock()
-	if sessionID == "" {
-		sessionID = stream.sessionID
-	}
+	sessionID, _ := stream.Cursor()
 	if sessionID == "" {
 		// 连归属都没有（草稿期空会话 + 事件也没带 session）：没有可记的游标。
 		// 不编一个空键回给板——那会让板的游标表里多一条无主记录。
 		return
 	}
 	_ = stream.observations.Ack(context.Background(), map[string]uint64{sessionID: seq})
+}
+
+// Cursor 返回本流最近归属的会话与其回执游标（B3c）：Bridge 据此维护每会话
+// 游标记忆，重订阅时作为 FromCursor 带回。会话键与 Ack 同一口径：优先最近一条
+// 事件所属会话，草稿期回退注册筛选值。
+func (stream *frameViewStream) Cursor() (string, uint64) {
+	stream.cursorMu.Lock()
+	defer stream.cursorMu.Unlock()
+	sessionID := stream.lastSessionID
+	if sessionID == "" {
+		sessionID = stream.sessionID
+	}
+	return sessionID, stream.lastSeq
 }
 
 func (stream *frameViewStream) Close() {
@@ -298,3 +312,6 @@ func (stream *unavailableViewStream) ReplaySince(uint64) application.ReplayResul
 
 func (stream *unavailableViewStream) Ack(uint64) {}
 func (stream *unavailableViewStream) Close()     { stream.once.Do(func() {}) }
+
+// Cursor 死流没有归属也没有游标：空键让 Bridge 的游标记忆跳过它。
+func (stream *unavailableViewStream) Cursor() (string, uint64) { return "", 0 }

@@ -292,7 +292,7 @@ func TestFrameStreamCursorIsReadableWhileEventsFlow(t *testing.T) {
 	app := &replayAwareFakeApplication{
 		sessionAwareFakeApplication: &sessionAwareFakeApplication{fakeApplication: newFakeApplication()},
 	}
-	stream, err := openFrameViewStream(context.Background(), app.deps().Observations, "", 8)
+	stream, err := openFrameViewStream(context.Background(), app.deps().Observations, "", 8, 0)
 	if err != nil {
 		t.Fatalf("openFrameViewStream: %v", err)
 	}

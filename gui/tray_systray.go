@@ -87,7 +87,8 @@ func (tray *systrayTray) onReady() {
 	statusItem := systray.AddMenuItem(status, "当前状态")
 	statusItem.Disable()
 	systray.AddSeparator()
-	quit := systray.AddMenuItem("退出", "等会话收尾后退出 Seelex（不硬杀）")
+	closeFrontend := systray.AddMenuItem("关闭当前前端", "由 hub 吊销本前端连接并终止本进程；会话继续在后台运行")
+	quit := systray.AddMenuItem("全局退出", "先关闭全部 sessiond，再关闭全部 frontend，最后由 hub 退出")
 
 	// 左键单击图标 = 显示窗口：比"先右键、再点显示"少一步，是托盘应用的常识。
 	systray.SetOnClick(func(systray.IMenu) { tray.menu.Show() })
@@ -97,6 +98,7 @@ func (tray *systrayTray) onReady() {
 	tray.mu.Unlock()
 
 	show.Click(func() { tray.menu.Show() })
+	closeFrontend.Click(func() { tray.menu.CloseFrontend() })
 	quit.Click(func() { tray.menu.Quit() })
 
 	tray.started.Store(true)

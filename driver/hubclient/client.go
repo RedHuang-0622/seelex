@@ -110,6 +110,8 @@ var (
 	_ port.Turns        = (*Client)(nil)
 	_ port.Observations = (*Client)(nil)
 	_ port.Reads        = (*Client)(nil)
+	_ port.EventReads   = (*Client)(nil)
+	_ port.Attacher     = (*Client)(nil)
 	_ port.Answers      = (*Client)(nil)
 	_ port.Subagents    = (*Client)(nil)
 	// v7 起：整台机器收工（board.shutdown）。Close 仍然只断连接、**不**级联。
@@ -157,8 +159,12 @@ func (c *Client) handshake() error {
 		InstallID   string               `json:"install_id"`
 		DriverID    string               `json:"driver_id,omitempty"`
 		Kind        string               `json:"kind,omitempty"`
+		PID         int                  `json:"pid,omitempty"`
 		ExpectedHub *contracthub.HubUPID `json:"expected_hub,omitempty"`
-	}{InstallID: c.opts.InstallID, DriverID: c.opts.DriverID, Kind: c.opts.Kind, ExpectedHub: c.opts.ExpectedHub}
+	}{
+		InstallID: c.opts.InstallID, DriverID: c.opts.DriverID, Kind: c.opts.Kind,
+		PID: os.Getpid(), ExpectedHub: c.opts.ExpectedHub,
+	}
 	// 握手没有调用方 ctx（`Dial` 不收它）：这里等的是一次本进程发起的
 	// hello，用 background，超时仍由 `Options.CallTimeout` 兜住。
 	reply, err := c.call(context.Background(), contracthub.MethodHello, params)
@@ -583,7 +589,8 @@ func (c *Client) Shutdown(ctx context.Context, request port.ShutdownRequest) (po
 	params := struct {
 		Mode      string `json:"mode,omitempty"`
 		TimeoutMS int64  `json:"timeout_ms,omitempty"`
-	}{Mode: string(mode)}
+		Wait      bool   `json:"wait,omitempty"`
+	}{Mode: string(mode), Wait: request.Wait}
 	if request.Timeout > 0 {
 		params.TimeoutMS = request.Timeout.Milliseconds()
 	}
@@ -601,6 +608,21 @@ func (c *Client) Shutdown(ctx context.Context, request port.ShutdownRequest) (po
 	}
 	return port.ShutdownReceipt{
 		Accepted: result.Accepted, Hosts: result.Hosts, Mode: port.ShutdownMode(result.Mode),
+	}, nil
+}
+
+// CloseFrontend requests hub-owned termination of this frontend only.
+func (c *Client) CloseFrontend(ctx context.Context) (port.FrontendCloseReceipt, error) {
+	reply, err := c.call(ctx, contracthub.MethodFrontendClose, contracthub.FrontendCloseParams{})
+	if err != nil {
+		return port.FrontendCloseReceipt{}, err
+	}
+	var result contracthub.FrontendCloseResult
+	if err := reply.DecodeResult(&result); err != nil {
+		return port.FrontendCloseReceipt{}, fmt.Errorf("frontend.close 回执无法解析: %w", err)
+	}
+	return port.FrontendCloseReceipt{
+		Accepted: result.Accepted, FrontendID: result.FrontendID, PID: result.PID,
 	}, nil
 }
 

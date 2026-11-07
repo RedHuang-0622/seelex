@@ -110,6 +110,52 @@ type Reads interface {
 	History(ctx context.Context, sessionID string, beforeSeq uint64, limit int) (HistoryPage, error)
 }
 
+// DurableEvent is one transcript row used for gap recovery. DeliverySeq is not
+// present: it belongs to the live lane, while SourceSeq is the durable cursor.
+type DurableEvent struct {
+	SourceSeq uint64          `json:"source_seq"`
+	Kind      string          `json:"kind,omitempty"`
+	At        time.Time       `json:"at,omitempty"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
+}
+
+// EventPage is one bounded page from the durable session event source.
+type EventPage struct {
+	SessionID    string         `json:"session_id"`
+	Events       []DurableEvent `json:"events"`
+	NextAfterSeq uint64         `json:"next_after_seq"`
+	HasMore      bool           `json:"has_more"`
+}
+
+// EventReads is the optional durable recovery reader.
+type EventReads interface {
+	Events(ctx context.Context, sessionID string, afterSeq uint64, limit int, kinds []string) (EventPage, error)
+}
+
+// Attachment is one atomic `session.attach`（v23）回执：驱动回会话的挂接结果。
+//
+// Snapshot 与 session.snapshot 同形状（基线一屏 + 宿主视图现场）；Watermark 是
+// source_seq 坐标的拼缝（基线已覆盖到它，Catchup 从它之后开始）；HostEpoch 是
+// 当前宿主期号，驱动把它随本地缓存一起记住，下次挂接带回——期号对不上时回执
+// 显式 Resync="full"，本地缓存必须整份重装。形状全部复用既有投影（Snapshot /
+// EventPage），不定义第二份行形状。
+type Attachment struct {
+	Snapshot  Snapshot
+	HostEpoch uint64
+	Watermark uint64
+	Catchup   *EventPage
+	// CatchupRows 是 Catchup 的行投影（TranscriptEvent payload → Row，由
+	// hubclient 统一转换，消费者不再各自解码一次）。Catchup 保留原始页是为了
+	// 需要推进书签的调用方（NextAfterSeq）；需要渲染行的走这里。
+	CatchupRows []Row
+	Resync      string
+}
+
+// Attacher is the optional atomic attach reader（B3）。
+type Attacher interface {
+	Attach(ctx context.Context, sessionID string, afterSourceSeq, knownHostEpoch uint64, limit int) (Attachment, error)
+}
+
 // Answers 是人裁决面（owner：板子的审批路由 + 宿主的审批 broker）。
 type Answers interface {
 	AnswerInteraction(ctx context.Context, request AnswerRequest) (AnswerReceipt, error)

@@ -366,6 +366,81 @@ func TestMergeProjectedConversationKeepsToolSemanticsAcrossDurableIDDrift(t *tes
 	}
 }
 
+// TestMergeProjectedConversationPairsLiveToolRowsAfterAppendIdentityDrift
+// reproduces a real switch-back snapshot: durable store rows carry the visible
+// order, while the sessiond View carries the tool identity. Once live append
+// rows are added, the two projections number messages independently and the
+// same durable id can even point at a different role in the rich view. Exact
+// content/role alignment must still recover the tool result; falling through to
+// the lossy durable row would paint the raw JSON envelope as assistant text.
+func TestMergeProjectedConversationPairsLiveToolRowsAfterAppendIdentityDrift(t *testing.T) {
+	const (
+		doneOne  = `{"done":1,"items":[{"done":true,"text":"first"}],"total":2}`
+		doneTwo  = `{"done":2,"items":[{"done":true,"text":"first"},{"done":true,"text":"second"}],"total":2}`
+		writeOne = `{"env":"local","execution_surface":"local","path":"src/release_check.py","replacements":1,"status":"ok"}`
+	)
+	pageRows := []protocol.Message{
+		{ID: "message-38", Role: "tool", Content: doneOne, EventSeq: 38},
+		{ID: "message-39", Role: "tool", Content: doneTwo, EventSeq: 39},
+		{ID: "message-40-0", Role: "assistant", Content: "实现前先固定约束。", EventSeq: 40},
+		{ID: "message-41", Role: "tool", Content: writeOne, EventSeq: 41},
+		{ID: "message-42-0", Role: "assistant", Content: "现在补测试。", EventSeq: 42},
+	}
+	richRows := []protocol.Message{
+		{ID: "message-37", Role: "tool", Tool: &protocol.ToolCall{
+			ID: "call-todo-1", Name: "todo_done", Arguments: `{"item":"first"}`,
+			Status: dto.ToolEventSuccess,
+		}},
+		{ID: "message-38", Role: "tool_result", Content: doneOne, Tool: &protocol.ToolCall{
+			ID: "call-todo-1", Name: "todo_done", Result: doneOne, Status: dto.ToolEventSuccess,
+		}},
+		// The transient assistant placeholder happens to reuse the durable id
+		// later assigned to the second todo result.
+		{ID: "message-39", Role: "assistant"},
+		{ID: "message-40", Role: "tool", Tool: &protocol.ToolCall{
+			ID: "call-todo-2", Name: "todo_done", Arguments: `{"item":"second"}`,
+			Status: dto.ToolEventSuccess,
+		}},
+		{ID: "message-41", Role: "tool_result", Content: doneTwo, Tool: &protocol.ToolCall{
+			ID: "call-todo-2", Name: "todo_done", Result: doneTwo, Status: dto.ToolEventSuccess,
+		}},
+		{ID: "message-42", Role: "assistant", Content: "实现前先固定约束。"},
+		{ID: "message-43", Role: "tool", Tool: &protocol.ToolCall{
+			ID: "call-write-1", Name: "write_file",
+			Arguments: `{"path":"src/release_check.py"}`,
+			Status:    dto.ToolEventSuccess,
+		}},
+		{ID: "message-44", Role: "tool_result", Content: writeOne, Tool: &protocol.ToolCall{
+			ID: "call-write-1", Name: "write_file", Result: writeOne, Status: dto.ToolEventSuccess,
+		}},
+		{ID: "message-45", Role: "assistant", Content: "现在补测试。"},
+	}
+
+	merged := mergeProjectedConversation(pageRows, richRows)
+	if len(merged) != len(pageRows) {
+		t.Fatalf("visible durable window length changed: got %d, want %d: %+v", len(merged), len(pageRows), merged)
+	}
+	wantIDs := []string{"message-38", "message-39", "message-40-0", "message-41", "message-42-0"}
+	wantRoles := []string{"tool_result", "tool_result", "assistant", "tool_result", "assistant"}
+	wantTools := []string{"todo_done", "todo_done", "", "write_file", ""}
+	for index := range pageRows {
+		if merged[index].ID != wantIDs[index] || merged[index].Role != wantRoles[index] {
+			t.Fatalf("row %d identity/semantics = {id:%q role:%q content:%q}, want {id:%q role:%q}",
+				index, merged[index].ID, merged[index].Role, merged[index].Content, wantIDs[index], wantRoles[index])
+		}
+		toolName := ""
+		if merged[index].Tool != nil {
+			toolName = merged[index].Tool.Name
+		}
+		if toolName != wantTools[index] {
+			t.Fatalf("row %d tool = %q, want %q: %+v", index, toolName, wantTools[index], merged[index])
+		}
+		if merged[index].Role == "tool" && strings.Contains(merged[index].Content, `"done"`) {
+			t.Fatalf("row %d leaked a lossy durable tool payload as visible text: %+v", index, merged[index])
+		}
+	}
+}
+
 func TestDriverSnapshotSelectsMostRecentSessionWhenViewStartsEmpty(t *testing.T) {
 	reads := &stubReads{snapshot: port.Snapshot{SessionID: "sess-new", Rows: []port.Row{}}}
 	catalog := &stubCatalog{summaries: []port.SessionSummary{

@@ -250,10 +250,35 @@ application 在事件投递端判定，Bridge 不保存 `currentSessionID` 副�
 当前水位的 `resync.required`，让渲染层整份重拉并把水位抬到该处。运行期因此不再
 需要"每秒轮询 Snapshot"的兜底对账。
 
+每会话游标记忆与原子挂接（B3，2026-11-07）：Bridge 在内存里维护
+`sessionCursors`（事件所属会话 → 渲染层已确认的 seq）。重订阅把记忆游标作为
+`FromCursor` 带回（板按 per-session 游标补播重放环）——"关旧订阅 → 建新订阅"
+之间的空窗由此闭合；`ackedSeq` 同步从记忆游标起步，不再清零。渲染层另可用
+`Bridge.AttachSession`（`session.attach`，v23）做原子挂接：一次带回基线一屏 +
+宿主视图现场 + source_seq 水位 + 书签后的持久补读页 + 宿主期号；缓存期号与当前
+宿主不一致时回执显式 `resync=full`，渲染层整份重装基线。设计事实源见
+[docs/2026-11-07-hot-session-attach/plan.md](../docs/2026-11-07-hot-session-attach/plan.md)。
+
+快照读与书签（B3c-4）：`DriverView.snapshotLocked` 在读面具备 `port.Attacher`
+时一律走 `session.attach`——书签 `(watermark, hostEpoch)` 记在
+`DriverView.bookmarks`（source_seq 坐标，与 `sessionCursors` 的推送 seq 是两条
+坐标轴），基线经既有 `ApplySnapshot` 安装，补读行经 boardview B12 `ExtendTail`
+接进窗口尾部，`resync=full` 时整份重装（含丢掉已翻旧页）。旧 `session.snapshot`
+路径只保留给无 Attacher 的替身（删除里程碑见设计文档兼容台账）。
+
+后台同步（B4，`session_background.go`）：装配处（`split_frontend_gui.go`）对
+`DriverView.StartBackgroundSync(ctx)` 启动每会话书签轮询——每 5s 对 ≤8 个非当前
+会话按书签 Attach，把 watermark 推到最新；失败进 60s 退避，书签表上界 32 按
+lastAttempt LRU 裁剪。**只推进书签、不缓存行数据**：行渲染永远走 attach 基线
+一条投影路径。淘汰失效不用专门订阅——会话被 LRU 淘汰后 attach 回 `resync=full`
+或 `HOST_UNREACHABLE`（前者就地换书签，后者退避），正确性已覆盖；板侧的
+`{"kind":"evicted"}` board_event 广播（lru.go 已有）当前会话过滤订阅收不到
+@board 流，消费留待订阅模型需要它时再接。
+
 子代理 `subagent.changed`、`subagent.tool.started`、`subagent.tool.completed` 与其他 Application Event 使用同一 relay，不在 Bridge 内改写 payload。`tool_full_chain_test.go` 从 `Bridge.Submit` 进入，覆盖 ToolHookBridge → Application/EventHub → Bridge emitter → `seelex:event`，并验证 `Bridge.SetFullAccess(true)` 会释放既有审批、投影 Snapshot、relay `runtime.changed`。
 
-工作表格增量 `worktable.changed` 使用同一 relay（payload 只带表格投影，不整份
-runtime）；`Bridge.UpdateWorkItemStatus(id, status)` 只做参数透传，业务校验在
+工作台领域增量 `board.changed` 使用同一 relay（payload 只带一个领域 Board，
+不整份 runtime）；`Bridge.UpdateWorkItemStatus(id, status)` 只做参数透传，业务校验在
 application 层（v1 仅支持 `todo:` 前缀行的 pending/doing/done）。已知问题：
 todo 行 ID 的号不是清单索引，而回写按索引解析它（
 `docs/devlog/2026-09-19-worktable-global-scope.md` §7.5）。
@@ -396,10 +421,22 @@ headless RPC）。
 
 ## 关闭语义
 
-Wails `BeforeClose` 首次触发时调用 `BeginGracefulShutdown`，后台等待
-`WaitForIdle`。空闲判定是**进程级**的（生产 Application 经可选端口
-`AnyChatRunning` 报告）：视图会话空闲而后台会话仍在跑时同样进入 drain，
-全部会话与已接受队列完成后再允许窗口退出。重复关闭不得启动多个 waiter。
+生产 split 形态由 hub 持有唯一托盘；GUI 收到
+`SEELEX_HUB_OWNS_TRAY=1` 后不再启动 systray，关窗直接结束 GUI frontend，
+hub 与 sessiond 继续运行。hub 托盘负责 `打开 Seelex 窗口`、`关闭当前 GUI`、
+`收掉全部会话宿主` 与 `完全关闭 Seelex`；完全关闭按 sessiond → 全部 frontend
+→ hub 的顺序收尾。
+
+单独启动 GUI（没有 hub-owned tray）时保留既有便携语义：关窗只隐藏，GUI 自己的
+托盘提供 `关闭当前前端` 与 `全局退出`。两条形态共用同一 `frontend.close` /
+`board.shutdown` 协议，不按进程名判断业务。
+
+如果 `frontend.close` 的 RPC 失败，本进程只做本地退出并留痕，绝不回退成
+`board.shutdown`；没有 sessiond 时 hub 会随最后一个 frontend 离开而自退。
+
+全局退出请求使用 `board.shutdown(wait=true)`，frontend 在本进程退出前等到所有在线
+sessiond 消失；随后 hub 吊销并终止所有在线 frontend，最后关闭自身。mono/无 hub
+形态仍走本地 `BeginGracefulShutdown`、`WaitForIdle` 与超时取消兜底。
 
 等待超时（默认 5s）表示工具、审批或 Provider 未收敛：此时调用
 `CancelAllChats` 取消**全部**运行中会话（不只视图会话——后台会话同样占用

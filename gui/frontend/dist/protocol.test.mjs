@@ -277,94 +277,13 @@ test("applies runtime and interaction events", () => {
   assert.equal(closed.snapshot.interaction, null);
 });
 
-test("applies worktable.changed without deep-cloning the plan", () => {
-  const current = {
-    ...snapshot(),
-    runtime: {
-      model: "test",
-      plan: { status: "running", progress: 0, nodes: [{ id: "n1", status: "running" }], edges: [] },
-      work_table: [{ id: "plan:n1", phase: "plan", task: "旧", status: "pending" }]
-    }
-  };
-  const result = applyEvent(current, {
+test("removed worktable.changed is no longer an incremental kind", () => {
+  const result = applyEvent(snapshot(), {
     protocol_version: 1, delivery_seq: 1, revision: 2, kind: "worktable.changed",
-    payload: { items: [
-      { id: "plan:n1", phase: "plan", task: "新", status: "running", trace: [{ status: "running", operation: "node.lifecycle" }] },
-      { id: "todo:0", phase: "tasklist", task: "a", status: "doing" }
-    ], batches: [
-      { id: "chat-1", label: "2026-08-23 09:15", created_at: "2026-08-23T09:15:00Z", counts: { all: 2, todo: 1, plan: 1 } }
-    ] }
+    payload: { items: [{ id: "todo:0" }] }
   });
-  assert.equal(result.needsRefresh, false);
-  assert.equal(result.changed, "worktable.changed");
-  assert.equal(result.snapshot.runtime.work_table.length, 2);
-  assert.equal(result.snapshot.runtime.work_table[0].task, "新");
-  assert.equal(result.snapshot.runtime.work_table_batches.length, 1);
-  assert.equal(result.snapshot.runtime.work_table_batches[0].id, "chat-1");
-  // 结构共享：worktable.changed 只替换 work_table，plan 对象引用不变（无深拷贝）。
-  assert.equal(result.snapshot.runtime.plan, current.runtime.plan);
-  assert.equal(current.runtime.work_table[0].task, "旧");
-});
-
-test("worktable.changed without batches keeps existing batch headers", () => {
-  const current = {
-    ...snapshot(),
-    runtime: {
-      work_table: [],
-      work_table_batches: [{ id: "chat-1", label: "批次A", counts: { all: 0 } }]
-    }
-  };
-  const result = applyEvent(current, {
-    protocol_version: 1, delivery_seq: 1, revision: 2, kind: "worktable.changed",
-    payload: {
-      items: [{ id: "task:1", phase: "task", task: "t", status: "pending", kind: "task", batch_id: "chat-1" }]
-    }
-  });
-  assert.equal(result.needsRefresh, false);
-  assert.equal(result.snapshot.runtime.work_table.length, 1);
-  assert.equal(result.snapshot.runtime.work_table_batches.length, 1);
-  assert.equal(result.snapshot.runtime.work_table_batches[0].id, "chat-1");
-});
-
-test("worktable.changed carries subagent tree only when the payload includes it", () => {
-  const current = {
-    ...snapshot(),
-    runtime: {
-      work_table: [],
-      subagent_tree: [{ id: "main", status: "running", children: [{ id: "old", status: "running" }] }]
-    }
-  };
-  // 带树：子代理树随表格增量刷新（运行中"行先到、树未到"的修复面）。
-  const withTree = applyEvent(current, {
-    protocol_version: 1, delivery_seq: 1, revision: 2, kind: "worktable.changed",
-    payload: {
-      items: [{ id: "subagent:s1", phase: "subagent", task: "调研", status: "running", kind: "subagent", source_id: "s1" }],
-      subagent_tree: [{ id: "main", status: "running", children: [{ id: "s1", status: "running", goal: "调研" }] }]
-    }
-  });
-  assert.equal(withTree.needsRefresh, false);
-  assert.equal(withTree.snapshot.runtime.subagent_tree[0].children[0].id, "s1");
-  // 结构共享：树以外不变，且旧快照未被就地改写。
-  assert.equal(current.runtime.subagent_tree[0].children[0].id, "old");
-
-  // 缺省 / null：保留既有树（表格增量不一定携带树）。
-  for (const payload of [
-    { items: [] },
-    { items: [], subagent_tree: null }
-  ]) {
-    const kept = applyEvent(withTree.snapshot, {
-      protocol_version: 1, delivery_seq: 2, revision: 3, kind: "worktable.changed", payload
-    });
-    assert.equal(kept.needsRefresh, false);
-    assert.equal(kept.snapshot.runtime.subagent_tree[0].children[0].id, "s1");
-  }
-
-  // 空数组：树已清空（后端 ClearSubagentTree / 会话切换的显式增量）。
-  const cleared = applyEvent(withTree.snapshot, {
-    protocol_version: 1, delivery_seq: 3, revision: 4, kind: "worktable.changed",
-    payload: { items: [], subagent_tree: [] }
-  });
-  assert.deepEqual(cleared.snapshot.runtime.subagent_tree, []);
+  assert.equal(result.needsRefresh, true);
+  assert.equal(result.changed, undefined);
 });
 
 test("applies task.changed as a single-row upsert", () => {
@@ -466,6 +385,47 @@ test("sessions.changed is process-level and forces a refresh", () => {
   }, 0);
   assert.equal(result.needsRefresh, true);
   assert.equal(result.dropped, undefined);
+});
+
+test("snapshot.changed already covered by the current revision does not reload again", () => {
+  const current = { ...snapshot(), revision: 10, session: { id: "session-a" } };
+  const result = applyEvent(current, {
+    protocol_version: 1,
+    delivery_seq: 27,
+    revision: 10,
+    session_id: "session-a",
+    kind: "snapshot.changed"
+  }, 26, 10);
+
+  assert.equal(
+    result.needsRefresh,
+    false,
+    "a delayed snapshot notification at the applied revision must not trigger another full load"
+  );
+  assert.equal(result.lastSeq, 27, "the covered notification still belongs to the applied event window");
+
+  const newer = applyEvent(current, {
+    protocol_version: 1,
+    delivery_seq: 28,
+    revision: 11,
+    session_id: "session-a",
+    kind: "snapshot.changed"
+  }, result.lastSeq, 10);
+  assert.equal(newer.needsRefresh, true, "a genuinely newer snapshot must still be loaded");
+
+  const terminal = applyEvent(current, {
+    protocol_version: 1,
+    delivery_seq: 28,
+    revision: 10,
+    session_id: "session-a",
+    kind: "turn.completed",
+    payload: { turn_id: "turn-1" }
+  }, result.lastSeq, 10);
+  assert.equal(
+    terminal.needsRefresh,
+    true,
+    "terminal lifecycle events still reconcile even when their host revision is already covered"
+  );
 });
 
 // 窗口投影属于后端 view_state：reducer 只追加消息，不再本地截断或推算

@@ -10,8 +10,10 @@ const markdownSource = (await readFile(new URL("./markdown.js", import.meta.url)
   .replace('"./html-embed.js"', `"${embedURL}"`)
   .replace('"./file-reference.js"', `"${fileReferenceURL}"`);
 const markdownURL = `data:text/javascript;base64,${Buffer.from(markdownSource).toString("base64")}`;
+const toolPresentersURL = new URL("./tool-presenters.js", import.meta.url).href;
 const componentSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
-  .replace('"./markdown.js"', `"${markdownURL}"`);
+  .replace('"./markdown.js"', `"${markdownURL}"`)
+  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`);
 const { renderConversationModel } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 
 import {
@@ -97,6 +99,6 @@ test("T3.8 many consecutive tool calls collapse to one summary with all entries 
   assert.match(html, /data-conversation-key="tool:call-0"/);
   assert.match(html, /data-conversation-key="tool:call-39"/);
   assert.equal((html.match(/data-tool-id="call-\d+"/g) || []).length, 41, "外层最新摘要 + 40 条域内条目");
-  assert.match(html, /io-panel/);
+  assert.match(html, /data-tool-presenter="true"/);
   assert.match(html, /tool-call-drawer/);
 });

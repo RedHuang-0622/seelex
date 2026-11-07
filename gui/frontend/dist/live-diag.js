@@ -4,11 +4,21 @@
 // delta 缓冲都可能是瓶颈。本模块只展示计数与最近水位，点击展开明细；
 // 不参与任何业务状态（纯诊断，无后端依赖）。
 
+export const LIVE_DIAG_PROBE_STORAGE_KEY = "seelex.live-diag.visible";
+
+export function isLiveDiagProbeBuild(version) {
+  return String(version ?? "").startsWith("probe-");
+}
+
+export function liveDiagProbeVisible(version, storedPreference) {
+  return isLiveDiagProbeBuild(version) && storedPreference !== "off";
+}
+
 export function createLiveDiag() {
   const badge = document.createElement("span");
   badge.className = "live-diag-badge";
   badge.setAttribute("role", "status");
-  badge.title = "会话新鲜度诊断：ev=事件 inc=增量 刷=整份刷新 gap=缺口 rp=补取 buf=缓冲 delta seq=水位（点击看明细）";
+  badge.title = "会话新鲜度诊断：ev=事件 inc=增量 刷=整份刷新 gap=缺口 rp=补取 buf=缓冲 Δ=delta 收到次数/字符累计 kind@seq=最近事件与投递水位 seq=已应用水位（点击看明细）";
   badge.textContent = "…";
   let latest = null;
 
@@ -17,6 +27,8 @@ export function createLiveDiag() {
       (stats.gaps ? ` · gap ${stats.gaps}` : "") +
       (stats.replays ? ` · rp ${stats.replays}` : "") +
       (stats.buffered ? ` · buf ${stats.buffered}` : "") +
+      ` · Δ ${stats.deltaEvents ?? 0}/${stats.deltaChars ?? 0}` +
+      ` · ${stats.lastKind ?? "-"}@${stats.lastDeliverySeq ?? 0}` +
       ` · seq ${stats.lastSeq}`;
   }
 
@@ -27,6 +39,9 @@ export function createLiveDiag() {
 
   return {
     badge,
+    // latest() 返回最近一次 update 收到的完整诊断对象（含 delta 探针字段），
+    // 供控制台与探针取值；更新前为 null。
+    get latest() { return latest; },
     update(stats) {
       latest = { ...stats, at: Date.now() };
       badge.textContent = label(latest);

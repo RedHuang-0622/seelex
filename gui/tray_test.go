@@ -7,7 +7,8 @@ package gui
 //     BeginGracefulShutdown、不起 finishWhenIdle）；托盘状态行写出"N 个回合在跑"；
 //  3. 托盘"退出"：唯一的真退出口，收尾（等 idle → 超时才取消 → quit）只在这里发生；
 //  4. 托盘没起来（P2 起）：关窗**仍然只隐藏**——"藏死"由二次启动唤回 +\n//     窗口内"退出 Seelex"按钮兜底（后者走同一个 trayMenu.Quit）；
-//  5. 菜单动作只有两个：显示窗口、退出。
+//  5. 菜单动作：显示窗口、关闭当前前端（hub 吊销并杀本进程）、全局退出
+//     （sessiond → 所有 frontend → hub）。
 
 import (
 	"sync"
@@ -322,5 +323,16 @@ func TestTrayStatusRunningCountsRunningSessions(t *testing.T) {
 	// 读面缺位（N=0）也必须有话说：只剩"有回合在跑"，不许显示"0 个回合在跑"。
 	if got := trayStatusRunning(0); got == "" || got == trayStatusRunning(2) {
 		t.Fatalf("trayStatusRunning(0) = %q，want 不带数字的兜底文案", got)
+	}
+}
+
+func TestHubOwnedTrayModeIsExplicit(t *testing.T) {
+	t.Setenv(hubOwnsTrayEnv, "1")
+	if !hubOwnsTray() {
+		t.Fatal("hub-owned tray mode should disable the GUI systray")
+	}
+	t.Setenv(hubOwnsTrayEnv, "")
+	if hubOwnsTray() {
+		t.Fatal("ordinary GUI launch keeps its standalone tray")
 	}
 }

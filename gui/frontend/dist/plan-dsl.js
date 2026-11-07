@@ -1085,7 +1085,7 @@ export function subagentTreeNodeToDSL(treeNode) {
 // workItemToDetailNode 把工作表格行映射成详情弹窗可渲染的 DSL 节点：
 // 详情入口优先用 Plan DSL / 子代理树投影解析节点，但两者都只由整份快照与
 // runtime.changed 携带；同一批次还有子代理在跑时，表格行会先经
-// worktable.changed / task.changed 到达（见 app.js resolveNodeForDetail 的
+// board.changed / task.changed 到达（见 app.js resolveNodeForDetail 的
 // 兜底）。用行自身兜底即可照常打开弹窗——会话记录/上下文/功能打点仍由
 // SubagentSessionDetail 数据面提供，行只提供身份与展示标签；渲染层统一
 // escape。

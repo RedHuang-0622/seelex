@@ -57,6 +57,10 @@ type fakeTurn struct {
 	idleGate  chan struct{}
 }
 
+func (*fakeTurn) BeginGracefulShutdown(context.Context) {}
+func (*fakeTurn) AnyChatRunning(context.Context) bool   { return false }
+func (*fakeTurn) CancelAllChats(context.Context)        {}
+
 func (fake *fakeTurn) CancelChat(requestID string) (bool, error) {
 	fake.cancelled = requestID
 	return true, nil

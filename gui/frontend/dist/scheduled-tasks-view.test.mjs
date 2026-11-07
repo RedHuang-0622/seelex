@@ -10,8 +10,10 @@ const markdownSource = (await readFile(new URL("./markdown.js", import.meta.url)
   .replace('"./html-embed.js"', `"${embedURL}"`)
   .replace('"./file-reference.js"', `"${fileReferenceURL}"`);
 const markdownURL = `data:text/javascript;base64,${Buffer.from(markdownSource).toString("base64")}`;
+const toolPresentersURL = new URL("./tool-presenters.js", import.meta.url).href;
 const componentsSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
-  .replace('"./markdown.js"', `"${markdownURL}"`);
+  .replace('"./markdown.js"', `"${markdownURL}"`)
+  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`);
 const componentsURL = `data:text/javascript;base64,${Buffer.from(componentsSource).toString("base64")}`;
 const source = (await readFile(new URL("./scheduled-tasks-view.js", import.meta.url), "utf8"))
   .replace('"./components.js"', `"${componentsURL}"`);

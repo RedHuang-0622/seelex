@@ -70,8 +70,12 @@ func Run(deps Dependencies, config Options) error {
 	closer := newCloseCoordinator(deps.Turn, func() { runtime.Quit(bridge.requestContext()) })
 	window := &wailsWindow{ctx: bridge.requestContext}
 	menu := newTrayMenu(window, closer)
-	tray := newSystrayTray(menu)
-	window.tray = tray
+	externalTray := hubOwnsTray()
+	var tray *systrayTray
+	if !externalTray {
+		tray = newSystrayTray(menu)
+		window.tray = tray
+	}
 	closer.attachWindow(window)
 	// 驱动面的收工口（P2）：nil = 没有板子，退出只断连接（mono / 板子没起）。
 	// 有它时"托盘退出"才是一次真级联（板把宿主收干净 → 本进程再退）。
@@ -90,9 +94,11 @@ func Run(deps Dependencies, config Options) error {
 			return countRunningSessions(deps.SessionCatalog.ListSessions(context.Background()))
 		})
 	}
-	// 托盘独立 goroutine：Wails 占主线程，systray 自己也要一套消息循环。
-	tray.Start()
-	defer tray.Stop()
+	if tray != nil {
+		// 独立 goroutine：Wails 占主线程，systray 自己也要一套消息循环。
+		tray.Start()
+		defer tray.Stop()
+	}
 
 	instanceID := config.InstanceID
 	if instanceID == "" {
@@ -107,7 +113,7 @@ func Run(deps Dependencies, config Options) error {
 		MinHeight: 640,
 		// StartHidden = `--tray` 启动：没有窗口，只有托盘图标（P6 常驻形态的
 		// 前身）。窗口仍然被创建（WebView 与 Bridge 要活着），只是不显示。
-		StartHidden: config.StartHidden,
+		StartHidden: config.StartHidden && !externalTray,
 		// 单实例锁：第二个进程被命名互斥体挡住后自行退出（Wails 内部 os.Exit(0)），
 		// 并把参数发给首实例；首实例只做一件事——把窗口叫回前台。
 		// 没有它的话第二个进程会去抢同一份 store / 管道，两个窗口各写一份状态。
@@ -145,8 +151,16 @@ func Run(deps Dependencies, config Options) error {
 		},
 		// 启动配置警告已经由 bootstrap 写入会话可见区。这里不再使用原生
 		// 原生对话框：它会形成阻塞模态框，配置异常时旧会话看起来“打不开”。
-		OnDomReady:    func(context.Context) {},
-		OnBeforeClose: func(context.Context) bool { return closer.BeforeClose() },
+		OnDomReady: func(context.Context) {},
+		OnBeforeClose: func(context.Context) bool {
+			if externalTray {
+				// GUI is a window/frontend only when the hub owns the tray.
+				// Closing it disconnects this frontend; sessiond and the hub
+				// remain alive and can be reopened from the hub menu.
+				return false
+			}
+			return closer.BeforeClose()
+		},
 		OnShutdown: func(context.Context) {
 			tray.Stop()
 			bridge.Stop()

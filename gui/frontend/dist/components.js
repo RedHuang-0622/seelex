@@ -1,4 +1,5 @@
 import { renderMarkdown } from "./markdown.js";
+import { presentTool } from "./tool-presenters.js";
 
 const ICONS = {
   command: '<path d="M4 6h16M4 12h10M4 18h7"/><path d="m17 16 3 2-3 2"/>',
@@ -269,7 +270,7 @@ export function renderConversationModel(messages = [], chat = {}, draft = "", an
   const activity = renderChatActivity(chat, streamPhase, { hasRunningTool });
   if (activity) {
     const key = "chat:activity";
-    rendered.push({ key, html: `<div class="chat-activity-tail" data-conversation-key="${key}" data-wheel-kind="system" data-wheel-label="${escapeHtml(chat.running ? "执行中" : "等待发送")}">${activity}</div>` });
+    rendered.push({ key, html: `<div class="chat-activity-tail" data-conversation-key="${key}" data-wheel-kind="system" data-wheel-label="${escapeHtml(chat.running ? "执行中" : chat.activation_pending ? "启动会话宿主" : "等待发送")}">${activity}</div>` });
   }
   return { items: rendered, payloads };
 }
@@ -280,11 +281,13 @@ export function renderConversationModel(messages = [], chat = {}, draft = "", an
 // #message-queue（输入框正上方），不进对话滚动区。
 export function renderChatActivity(chat = {}, streamPhase = "receiving", options = {}) {
   const running = Boolean(chat.running);
-  if (!running) return "";
+  const activating = Boolean(chat.activation_pending);
+  if (!running && !activating) return "";
   const hasRunningTool = Boolean(options.hasRunningTool);
   const receiving = streamPhase === "receiving" && !hasRunningTool;
-  const label = hasRunningTool ? "Loading tool…" : (receiving ? "Thinking…" : "Loading…");
-  return `<section class="runtime-activity" role="status" aria-live="polite" aria-busy="true" data-motion-purpose="feedback" data-motion-trigger="state-change" data-motion-phase="${receiving ? "receiving" : "waiting"}">
+  const label = activating ? "正在确认会话宿主…"
+    : hasRunningTool ? "Loading tool…" : (receiving ? "Thinking…" : "Loading…");
+  return `<section class="runtime-activity" role="status" aria-live="polite" aria-busy="true" data-motion-purpose="feedback" data-motion-trigger="state-change" data-motion-phase="${activating ? "waiting" : receiving ? "receiving" : "waiting"}">
     <strong class="runtime-activity-copy loading-shimmer" data-shimmer-text="${label}">${label}</strong>
   </section>`;
 }
@@ -315,10 +318,13 @@ export function renderConversationLoading(mode = "switching") {
 // 拖动把手与 ↑/↓ 动作都只携带纯数据（data-queue-drag / data-queue-action + 下标），
 // 由渲染层（app.js）统一委托到 Bridge，组件本身不持有 invoke 依赖。
 export function renderMessageQueue(chat = {}) {
-  const queue = Array.isArray(chat.input_queue) ? chat.input_queue : [];
+  const items = Array.isArray(chat.input_queue_items)
+    ? chat.input_queue_items
+    : (Array.isArray(chat.input_queue) ? chat.input_queue : []).map(content => ({ content }));
+  const queue = items.map(item => typeof item === "string" ? item : item?.content ?? "");
   if (!queue.length) return "";
   return `<section class="message-queue" aria-label="等待发送的消息">
-    ${queue.map((input, index) => renderQueuedMessage(input, index, queue.length)).join("")}
+    ${queue.map((input, index) => renderQueuedMessage(input, index, queue.length, items[index])).join("")}
   </section>`;
 }
 
@@ -347,12 +353,14 @@ export function queueDragTarget(from, hoverIndex, length, after = false) {
 // paintTip 换成 <br>），撤回后原文回到输入框继续编辑。
 // 动作按钮只携带纯数据（data-queue-action/index），由渲染层（app.js）统一委托到
 // Bridge，组件本身不持有 invoke 依赖。
-function renderQueuedMessage(input, index, length) {
+function renderQueuedMessage(input, index, length, item = null) {
   const label = String(index + 1).padStart(2, "0");
   const row = queueRowText(input);
+  const clientIDs = Array.isArray(item?.client_msg_ids) ? item.client_msg_ids.join(" ") : "";
+  const optimistic = item?.optimistic === true;
   const move = (action, disabled) => `<button type="button" class="queue-action" data-queue-action="${action}" data-queue-index="${index}"
         title="${action === "up" ? "上移" : "下移"}" aria-label="${action === "up" ? "上移" : "下移"}排队 ${label}"${disabled ? " disabled" : ""}>${icon(action === "up" ? "arrow-up" : "arrow-down", 13)}</button>`;
-  return `<article class="queued-message" data-queue-index="${index}" aria-label="排队 ${label}，等待发送">
+  return `<article class="queued-message${optimistic ? " is-optimistic" : ""}" data-queue-index="${index}"${clientIDs ? ` data-client-msg-ids="${escapeHtml(clientIDs)}"` : ""}${optimistic ? ' data-optimistic="true"' : ""} aria-label="排队 ${label}，等待发送">
       <span class="queued-drag-handle" draggable="true" data-queue-drag="${index}" title="拖拽调整排队顺序" aria-label="拖拽调整排队 ${label} 的顺序">${icon("grip", 13)}</span>
       <span class="queued-message-lead" aria-hidden="true">${icon("corner-down-right", 14)}</span>
       <span class="queued-message-text"${row.tip ? ` data-tip="${escapeHtml(row.tip)}"` : ""}>${escapeHtml(row.line)}</span>
@@ -407,6 +415,33 @@ export function buildConversationItems(messages = []) {
   for (const [messageIndex, message] of messages.entries()) {
     if (isInternalConversationMessage(message)) continue;
     if (!message.tool) {
+      // 历史快照可能残留没有 tool 身份的工具输出正文（role=tool/tool_result 或
+      // kind=tool_output）。它从不是对话消息：渲染成安全的 error 工具占位卡，
+      // 原始 payload 只留在轨迹数据，绝不外溢进对话区。
+      const orphanRole = String(message.role || "").trim().toLowerCase();
+      const orphanKind = String(message.kind || "").trim().toLowerCase();
+      if (orphanKind === "tool_output" || orphanRole === "tool" || orphanRole === "tool_result") {
+        const placeholderName = orphanRole === "tool_result" ? "tool_result"
+          : orphanRole === "tool" ? "tool"
+          : orphanKind === "tool_output" ? "tool_output" : "tool";
+        items.push({
+          kind: "tool",
+          key: `tool-orphan:${message.id || messageIndex}`,
+          messageID: String(message.id || ""),
+          id: "",
+          name: placeholderName,
+          input: "",
+          output: "工具结果缺少关联身份",
+          error: "工具结果缺少关联身份",
+          status: "error",
+          duration: 0,
+          outputAttached: false,
+          resultRef: "",
+          truncated: false,
+          totalChars: 0
+        });
+        continue;
+      }
       // messageID：分界行要按事件序号与消息行对位（判据见 compaction-format.js 的
       // messageOrdinal / conversationCompactionAnchor），
       // 因此每条渲染行都带上自己的消息 id，不靠渲染层回查 messages。
@@ -671,17 +706,20 @@ function renderToolCall(tool, key, above = false, below = false, payloads = new 
   const wheelLabel = `${tool.name} · ${status.label}${invocation ? ` · ${invocation}` : ""}${groupLabel}`;
   const metrics = [formatDuration(tool.duration), chatChipSize(tool)].filter(Boolean).join(" · ");
   const isDomain = Array.isArray(domainMembers) && domainMembers.length > 1;
+  const presented = isDomain ? null : presentTool(tool);
   const drawer = isDomain
     ? renderToolDomainList(domainMembers, payloads)
-    : renderToolIODetail({
-      input: tool.input,
-      output: tool.output,
-      inputKey,
-      outputKey,
-      record: tool,
-      statusClass: status.className,
-      payloads
-    });
+    : presented
+      ? renderToolPresenter(presented)
+      : renderToolIODetail({
+        input: tool.input,
+        output: tool.output,
+        inputKey,
+        outputKey,
+        record: tool,
+        statusClass: status.className,
+        payloads
+      });
   return `<details class="tool-run ${status.className} tool-call-row${isDomain ? " tool-domain" : ""}${joined.className}" data-conversation-key="${escapeHtml(nodeKey)}" data-trajectory-key="${escapeHtml(key)}" data-tool-id="${escapeHtml(tool.id || key)}" data-tool-count="${toolCount}"${isDomain ? ' data-tool-domain="true"' : ""} data-wheel-kind="tools" data-wheel-label="${escapeHtml(wheelLabel)}" aria-busy="${running ? "true" : "false"}"${joined.dataAttrs}>
     <summary class="tool-call-summary" title="${running ? `正在运行 ${escapeHtml(tool.name)}` : `${escapeHtml(tool.name)} ${escapeHtml(status.label)}`}${toolCount > 1 ? `；最近 1/${toolCount} 次工具调用` : ""}；展开查看入参和出参">
       <span class="tool-call-caret" aria-hidden="true"></span>
@@ -702,9 +740,39 @@ function renderToolCall(tool, key, above = false, below = false, payloads = new 
   </details>`;
 }
 
-// renderToolIODetail 是对话工具抽屉与轨迹 inspector 共用的唯一 IN/OUT 渲染件：
-// 可解析 JSON 时格式化，超长输出走 result_ref 分页读回；复制与展开只改展示，
-// 完整 payload 写入调用方提供的 Map。
+// renderToolPresenter renders the bounded semantic view returned by
+// tool-presenters.js. The presenter supplies data only; escaping and markup stay
+// here so a tool-specific formatter cannot inject HTML.
+function renderToolPresenter(view) {
+  const title = escapeHtml(view.title || "工具结果");
+  const summary = String(view.summary || "").trim();
+  const stats = (view.stats || []).map(stat =>
+    `<div class="tool-presenter-stat"><span>${escapeHtml(stat.label)}</span><strong>${escapeHtml(stat.value)}</strong></div>`
+  ).join("");
+  const details = (view.details || []).map(detail =>
+    `<div class="tool-presenter-detail"><span>${escapeHtml(detail.label)}</span><p>${escapeHtml(detail.value)}</p></div>`
+  ).join("");
+  const checklist = (view.checklist || []).map(item =>
+    `<li class="${item.done ? "is-done" : ""}">${icon(item.done ? "check" : "circle", 12)}<span>${escapeHtml(item.text)}</span></li>`
+  ).join("");
+  const checklistBlock = checklist ? `<ul class="tool-checklist">${checklist}</ul>` : "";
+  const preview = String(view.preview || "").trim()
+    ? `<pre class="tool-presenter-preview">${escapeHtml(view.preview)}</pre>`
+    : "";
+  return `<section class="tool-presenter" data-tool-presenter="true" aria-label="${title}">
+    <header class="tool-presenter-head"><span>${title}</span><small>完整入参与出参请在轨迹页查看</small></header>
+    ${summary ? `<p class="tool-presenter-summary">${escapeHtml(summary)}</p>` : ""}
+    ${stats ? `<div class="tool-presenter-stats">${stats}</div>` : ""}
+    ${details}
+    ${checklistBlock}
+    ${preview}
+  </section>`;
+}
+
+// renderToolIODetail is the raw IN/OUT renderer for the trajectory inspector and
+// the generic fallback for tools without a presenter. Recognized conversation
+// tools use renderToolPresenter above, so their raw JSON exists only in the
+// trajectory view.
 export function renderToolIODetail({
   input,
   output,
@@ -796,17 +864,46 @@ function toolLimitText(value, maxChars, maxLines) {
   return { preview, truncated, hidden: Math.max(text.length - preview.length, 0), total: text.length };
 }
 
+// structuredInvocationSummary 翻译已知结构化工具的入参形态：列表和作业操作
+// payload 必须折成单句人话，绝不允许 JSON.stringify 整对象进折叠摘要。
+// 返回空串表示该入参不属于已识别的已知形态，调用方退回通用摘要路径。
+// 判据按工具名 + 关键入参键共同锚定，未知工具不进入任何分支。
+function structuredInvocationSummary(name, parsed) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "";
+  if (name === "read_batch" && Array.isArray(parsed.paths)) {
+    return `读取 ${parsed.paths.length} 个路径`;
+  }
+  if (name === "bg_manage" || name === "jobs_manage") {
+    if (parsed.op === undefined && parsed.handle === undefined && !Array.isArray(parsed.handles)) return "";
+    const op = String(parsed.op ?? "").trim();
+    const handle = String(parsed.handle ?? "").trim();
+    const handles = Array.isArray(parsed.handles) ? `${parsed.handles.length} 个句柄` : "";
+    const tail = [handle, handles].filter(Boolean).join(" · ");
+    return [op, tail].filter(Boolean).join(" · ");
+  }
+  if (name === "fork_subagents" && Array.isArray(parsed.subagents)) {
+    return `派发 ${parsed.subagents.length} 个子代理`;
+  }
+  return "";
+}
+
 function toolInvocationSummary(tool) {
   const raw = String(tool.input || "").trim();
   if (!raw) return "";
   let summary = raw;
   try {
     const parsed = JSON.parse(raw);
-    summary = String(
-      parsed?.command || parsed?.cmd || parsed?.path || parsed?.file_path ||
-      parsed?.pattern || parsed?.query || parsed?.url || ""
-    ).trim();
-    if (!summary && parsed && typeof parsed === "object") summary = JSON.stringify(parsed);
+    const name = String(tool.name || "").trim().toLowerCase();
+    summary = structuredInvocationSummary(name, parsed);
+    if (!summary) {
+      summary = String(
+        parsed?.command || parsed?.cmd || parsed?.path || parsed?.file_path ||
+        parsed?.pattern || parsed?.query || parsed?.url || ""
+      ).trim();
+    }
+    if (!summary && parsed && typeof parsed === "object" && Object.keys(parsed).length > 0) {
+      summary = JSON.stringify(parsed);
+    }
   } catch {
     // Non-JSON tool arguments remain visible as their original compact text.
   }

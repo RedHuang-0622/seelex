@@ -4,8 +4,8 @@ package gui
 //
 // 三条不变量（本文件逐条钉住）：
 //  1. **关窗恒隐藏**：`OnBeforeClose` 永远不入收尾，永远不接级联——托盘在不在都一样；
-//  2. **托盘"退出"是唯一级联入口**：它必须先 `Residency.Shutdown(drain, 8s)`，再走
-//     本进程收尾；连点两次也只级联一次；
+//  2. **全局退出**必须先 `Residency.Shutdown(drain, 8s, wait=true)`，再走本进程收尾；
+//     连点两次也只级联一次；`关闭当前前端` 只调用 `Residency.CloseFrontend`；
 //  3. **无托盘时的退出按钮走同一个入口**（R6）：`Bridge.QuitSeelex` → 同一个
 //     `trayMenu.Quit`，不是第二条退出语义。
 
@@ -24,13 +24,25 @@ import (
 
 // fakeResidency 记录"整台机器收工"被调用的次数与参数。
 type fakeResidency struct {
-	mu       sync.Mutex
-	calls    int
-	lastReq  port.ShutdownRequest
-	receipt  port.ShutdownReceipt
-	err      error
-	callTime time.Time
+	mu         sync.Mutex
+	calls      int
+	closeCalls int
+	lastReq    port.ShutdownRequest
+	receipt    port.ShutdownReceipt
+	err        error
+	closeErr   error
+	callTime   time.Time
 }
+
+type closeCurrentTurn struct{}
+
+func (*closeCurrentTurn) BeginGracefulShutdown(context.Context) {}
+func (*closeCurrentTurn) AnyChatRunning(context.Context) bool   { return false }
+func (*closeCurrentTurn) CancelAllChats(context.Context)        {}
+func (*closeCurrentTurn) CancelChat(context.Context, string) (bool, error) {
+	return false, nil
+}
+func (*closeCurrentTurn) WaitForIdle(context.Context) error { return nil }
 
 func (fake *fakeResidency) Shutdown(_ context.Context, request port.ShutdownRequest) (port.ShutdownReceipt, error) {
 	fake.mu.Lock()
@@ -42,6 +54,58 @@ func (fake *fakeResidency) Shutdown(_ context.Context, request port.ShutdownRequ
 		fake.receipt = port.ShutdownReceipt{Accepted: true, Hosts: []string{"s-1"}, Mode: request.Mode}
 	}
 	return fake.receipt, fake.err
+}
+
+func (fake *fakeResidency) CloseFrontend(context.Context) (port.FrontendCloseReceipt, error) {
+	fake.mu.Lock()
+	fake.closeCalls++
+	closeErr := fake.closeErr
+	fake.mu.Unlock()
+	if closeErr != nil {
+		return port.FrontendCloseReceipt{}, closeErr
+	}
+	return port.FrontendCloseReceipt{Accepted: true, FrontendID: "gui", PID: 123}, nil
+}
+
+func TestCloseCurrentFrontendDoesNotShutdownSessiondOrHub(t *testing.T) {
+	fake := &fakeResidency{}
+	quit := make(chan struct{}, 1)
+	coordinator := newCloseCoordinator(&closeCurrentTurn{}, func() { quit <- struct{}{} })
+	coordinator.attachResidency(fake)
+	coordinator.CloseCurrentFrontend()
+	fake.mu.Lock()
+	shutdownCalls, closeCalls := fake.calls, fake.closeCalls
+	fake.mu.Unlock()
+	if shutdownCalls != 0 || closeCalls != 1 {
+		t.Fatalf("shutdownCalls=%d closeCalls=%d", shutdownCalls, closeCalls)
+	}
+	select {
+	case <-quit:
+		t.Fatal("hub-managed close must let hub kill the process, not immediately run global quit")
+	default:
+	}
+}
+
+func TestCloseCurrentFrontendFailureNeverFallsBackToGlobalQuit(t *testing.T) {
+	fake := &fakeResidency{closeErr: errors.New("hub unavailable")}
+	quit := make(chan struct{}, 1)
+	coordinator := newCloseCoordinator(&closeCurrentTurn{}, func() { quit <- struct{}{} })
+	coordinator.attachResidency(fake)
+
+	coordinator.CloseCurrentFrontend()
+	fake.mu.Lock()
+	shutdownCalls, closeCalls := fake.calls, fake.closeCalls
+	fake.mu.Unlock()
+	if shutdownCalls != 0 || closeCalls != 1 {
+		t.Fatalf("shutdownCalls=%d closeCalls=%d；hub RPC 失败不得改走全局退出", shutdownCalls, closeCalls)
+	}
+	select {
+	case <-quit:
+		// The local frontend process still closes; what matters is that no
+		// board.shutdown / sessiond cascade was issued first.
+	default:
+		t.Fatal("hub RPC 失败后当前前端仍应本地收口")
+	}
 }
 
 func (fake *fakeResidency) snapshot() (int, port.ShutdownRequest) {
@@ -73,6 +137,9 @@ func TestTrayQuitCascadesBeforeLocalQuit(t *testing.T) {
 		}
 		if request.Timeout != cascadeTimeout {
 			t.Fatalf("级联预算 = %s，want %s", request.Timeout, cascadeTimeout)
+		}
+		if !request.Wait {
+			t.Fatal("全局退出必须等 sessiond 收完再关闭 frontend")
 		}
 		residency.mu.Lock()
 		cascadeAt := residency.callTime

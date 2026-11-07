@@ -189,6 +189,9 @@ const (
 type ShutdownRequest struct {
 	Mode    ShutdownMode
 	Timeout time.Duration
+	// Wait asks the board to return only after all claimed sessiond hosts are
+	// gone. It never waits for frontend/hub teardown.
+	Wait bool
 }
 
 // ShutdownReceipt 是受理回执：Accepted 只表示"板认领了这批收尾"，
@@ -206,6 +209,15 @@ type ShutdownReceipt struct {
 // 因此实现方只允许"把这条命令发出去并把回执翻译回来"，不得自己循环宿主。
 type Residency interface {
 	Shutdown(ctx context.Context, request ShutdownRequest) (ShutdownReceipt, error)
+	// CloseFrontend asks the hub to revoke this caller connection and terminate
+	// its frontend process. Other frontends and sessiond hosts are untouched.
+	CloseFrontend(ctx context.Context) (FrontendCloseReceipt, error)
+}
+
+type FrontendCloseReceipt struct {
+	Accepted   bool
+	FrontendID string
+	PID        int
 }
 
 // Catalog 是会话列表的读面（owner：板子的会话索引）。

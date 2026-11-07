@@ -137,6 +137,83 @@ test("keeps the live user turn and assistant reply across an authoritative refre
   );
 });
 
+test("idle submission paints immediately and authoritative message.added replaces the temporary row", async () => {
+  const rendered = [];
+  const client = createGUIClient({
+    loadSnapshot: async () => ({
+      protocol_version: 1, revision: 1, session: { id: "session-submit" },
+      conversation: [], chat: { running: false }, runtime: {}
+    }),
+    onSnapshot() {},
+    onIncremental: (snapshot, kind) => rendered.push({ snapshot, kind }),
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+
+  assert.equal(client.beginSubmission("client-idle-1", "hello"), true);
+  assert.deepEqual(client.current().conversation.map(message => ({
+    id: message.id, content: message.content, client_msg_ids: message.client_msg_ids
+  })), [{
+    id: "client:client-idle-1", content: "hello", client_msg_ids: ["client-idle-1"]
+  }]);
+  assert.equal(rendered.at(-1).kind, "submission.pending");
+
+  await client.handleEvent({
+    protocol_version: 1, seq: 2, delivery_seq: 1, revision: 2, request_id: "turn-1",
+    kind: "message.added",
+    payload: {
+      id: "user-authoritative-1", role: "user", content: "hello",
+      client_msg_ids: ["client-idle-1"]
+    }
+  });
+  assert.deepEqual(client.current().conversation.map(message => message.id), ["user-authoritative-1"]);
+});
+
+test("running submission appears in the queue immediately and authority clears the optimistic marker", async () => {
+  const client = createGUIClient({
+    loadSnapshot: async () => makeSnapshot(1, "streaming"),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+
+  client.beginSubmission("client-queued-1", "next");
+  assert.deepEqual(client.current().chat.input_queue_items, [{
+    client_msg_ids: ["client-queued-1"], content: "next", optimistic: true
+  }]);
+  assert.equal(client.current().chat.queued_count, 1);
+
+  await client.handleEvent({
+    protocol_version: 1, seq: 2, delivery_seq: 1, revision: 2,
+    kind: "chat.changed",
+    payload: {
+      running: true, request_id: "chat-1", queued_count: 1,
+      input_queue: ["next"],
+      input_queue_items: [{ client_msg_ids: ["client-queued-1"], content: "next" }]
+    }
+  });
+  assert.deepEqual(client.current().chat.input_queue_items, [{
+    client_msg_ids: ["client-queued-1"], content: "next"
+  }]);
+  assert.equal(client.current().chat.input_queue_items[0].optimistic, undefined);
+});
+
+test("failed submission withdraws only its optimistic row", async () => {
+  const client = createGUIClient({
+    loadSnapshot: async () => makeSnapshot(1, "streaming"),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+
+  client.beginSubmission("client-failed-1", "retry me");
+  client.cancelSubmission("client-failed-1");
+  assert.deepEqual(client.current().chat.input_queue_items, []);
+  assert.equal(client.current().chat.queued_count, 0);
+});
+
 test("reloads a snapshot when an event sequence has a gap", async () => {
   let loads = 0;
   const snapshots = [];

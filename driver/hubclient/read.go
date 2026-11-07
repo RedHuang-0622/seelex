@@ -2,11 +2,13 @@ package hubclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -64,6 +66,34 @@ func (c *Client) History(ctx context.Context, sessionID string, beforeSeq uint64
 	}, nil
 }
 
+// Events reads a bounded durable transcript page for gap recovery.
+func (c *Client) Events(
+	ctx context.Context,
+	sessionID string,
+	afterSeq uint64,
+	limit int,
+	kinds []string,
+) (port.EventPage, error) {
+	params := contracthub.SessionEventsParams{
+		SessionID: sessionID, AfterSeq: afterSeq, Limit: limit, Kinds: append([]string(nil), kinds...),
+	}
+	if err := params.Validate(); err != nil {
+		return port.EventPage{}, err
+	}
+	reply, err := c.call(ctx, contracthub.MethodSessionEvents, params)
+	if err != nil {
+		return port.EventPage{}, err
+	}
+	var result contracthub.SessionEventsResult
+	if err := reply.DecodeResult(&result); err != nil {
+		return port.EventPage{}, fmt.Errorf("session.events 回执无法解析: %w", err)
+	}
+	return port.EventPage{
+		SessionID: result.SessionID, Events: durableEventsOf(result.Events),
+		NextAfterSeq: result.NextAfterSeq, HasMore: result.HasMore,
+	}, nil
+}
+
 // AnswerInteraction 裁决一条待决项（`interaction.answer`）。
 //
 // 回执只表示板子受理并转给了宿主（与 `turn.on` 同一取向，D16）：待决项真的消失
@@ -92,6 +122,82 @@ func (c *Client) AnswerInteraction(ctx context.Context, request port.AnswerReque
 		OptionID:      result.OptionID,
 		Seq:           result.Seq,
 	}, nil
+}
+
+// Attach 一次原子挂接（`session.attach`，v23）。
+//
+// afterSourceSeq 是驱动本地缓存的书签（0 = 无可信缓存，走整份基线）；
+// knownHostEpoch 是缓存建立时的宿主期号（0 = 未知）。回执里的 Snapshot 与
+// session.snapshot 同形状，Watermark/Catchup 是基线与增量的拼缝，Resync 非空
+// 表示旧缓存必须整份重装。它只读、幂等：切换会话时用一次 Attach 取代
+// "关旧订阅 → 拉快照 → 开新订阅"三段式里的"拉快照"段，切换空窗由订阅游标
+// （FromCursor）与补读页共同闭合。
+func (c *Client) Attach(
+	ctx context.Context,
+	sessionID string,
+	afterSourceSeq, knownHostEpoch uint64,
+	limit int,
+) (port.Attachment, error) {
+	params := contracthub.SessionAttachParams{
+		SessionID: sessionID, AfterSourceSeq: afterSourceSeq,
+		KnownHostEpoch: knownHostEpoch, Limit: limit,
+	}
+	if err := params.Validate(); err != nil {
+		return port.Attachment{}, err
+	}
+	reply, err := c.call(ctx, contracthub.MethodSessionAttach, params)
+	if err != nil {
+		return port.Attachment{}, err
+	}
+	var result contracthub.SessionAttachResult
+	if err := reply.DecodeResult(&result); err != nil {
+		return port.Attachment{}, fmt.Errorf("session.attach 回执无法解析: %w", err)
+	}
+	attachment := port.Attachment{
+		Snapshot: snapshotOf(contracthub.SessionSnapshotResult{
+			SessionID:   result.SessionID,
+			State:       result.State,
+			Title:       result.Title,
+			Rows:        result.Rows,
+			Window:      result.Window,
+			Interaction: result.Interaction,
+			GeneratedAt: result.GeneratedAt,
+			View:        result.View,
+		}),
+		HostEpoch: result.HostEpoch,
+		Watermark: result.Watermark,
+		Resync:    result.Resync,
+	}
+	if result.Catchup != nil {
+		page := port.EventPage{
+			SessionID:    result.Catchup.SessionID,
+			Events:       durableEventsOf(result.Catchup.Events),
+			NextAfterSeq: result.Catchup.NextAfterSeq,
+			HasMore:      result.Catchup.HasMore,
+		}
+		attachment.Catchup = &page
+		attachment.CatchupRows = rowsOfDurableEvents(page.Events)
+	}
+	return attachment, nil
+}
+
+// rowsOfDurableEvents 把持久事件行投影成会话行（payload 的唯一事实源形状是
+// `protocol.TranscriptEvent`；解码失败的行跳过——一条坏行不许拖垮整页补读）。
+// 字段与应用层 `sessionContentOf` 的投影同源：Seq→RowSeq、MessageID→RowID、
+// Role/Content 直搬，不存在第二份语义。
+func rowsOfDurableEvents(events []port.DurableEvent) []port.Row {
+	rows := make([]port.Row, 0, len(events))
+	for _, event := range events {
+		var decoded protocol.TranscriptEvent
+		if len(event.Payload) > 0 && json.Unmarshal(event.Payload, &decoded) != nil {
+			continue
+		}
+		rows = append(rows, port.Row{
+			Seq: decoded.Seq, ID: decoded.MessageID,
+			Role: decoded.Role, Content: decoded.Content, At: event.At,
+		})
+	}
+	return rows
 }
 
 // CodeOf 取一条错误的线上错误码；不是协议错误时返回空串。
@@ -156,4 +262,17 @@ func windowOf(window contracthub.ReadWindow) port.Window {
 		SeamFound:     window.SeamFound,
 		NextBeforeSeq: window.NextBeforeSeq,
 	}
+}
+
+// durableEventsOf 是持久事件行的唯一转换点：`session.events` 与
+// `session.attach` 的补读页共用同一份形状转换，不各写一份。
+func durableEventsOf(rows []contracthub.SessionEventRow) []port.DurableEvent {
+	events := make([]port.DurableEvent, 0, len(rows))
+	for _, event := range rows {
+		events = append(events, port.DurableEvent{
+			SourceSeq: event.SourceSeq, Kind: event.Kind, At: event.At,
+			Payload: append(json.RawMessage(nil), event.Payload...),
+		})
+	}
+	return events
 }
