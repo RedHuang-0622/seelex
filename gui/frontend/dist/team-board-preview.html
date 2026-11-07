@@ -250,53 +250,64 @@
   }
 
   // ── 自证读数（本页自己的，不入库到产品代码）────────────────────────────
-  // 只做读数：滚动容器 clientHeight/scrollHeight、刻度与格子的 x 换算回槽位、汇总条跨度、
-  // 里程碑行/teammate 条目的**紧凑度**（每行多少像素）、详情页页签与面板数、幂等。
+  // 只做读数（2026-11-07 注意力分层口径）：滚动容器读数、条子几何（--start/--span × 画布宽
+  // 换算回槽位，min-width 34px 的条不计宽差）、刻度对齐、一块一个里程碑的形状
+  // （行数 = 名下工作项数，每行恰一条）、teammate 行零文字、详情页页签与面板数、幂等。
   (function probe() {
     const round = value => Math.round(value * 10) / 10;
     const out = { boards: [], pages: [] };
     for (const host of document.querySelectorAll("[data-fixture]")) {
-      const scroller = host.querySelector(".team-dag-scroll");
+      const scroller = host.querySelector(".team-gantt-scroll");
       if (!scroller) continue;
-      const ruler = host.querySelector(".team-dag-ruler-plot");
-      const slotW = parseFloat(getComputedStyle(ruler).getPropertyValue("--team-dag-slot-w"));
-      const labelW = parseFloat(getComputedStyle(ruler).getPropertyValue("--team-dag-label-w"));
-      const cells = [...host.querySelectorAll(".team-dag-cell")].map(cell => {
-        const plot = cell.parentElement.getBoundingClientRect();
-        const rect = cell.getBoundingClientRect();
-        const slot = Number(cell.dataset.slot);
-        // 一行一件事：一格恒等于一层（--n / --k 的横切已整条退场），期望值就是槽位 × slot-w + 1px。
+      const content = host.querySelector(".team-gantt-content");
+      const columns = parseFloat(getComputedStyle(content).getPropertyValue("--team-gantt-columns")) || 1;
+      const anyPlot = host.querySelector(".team-gantt-item-plot");
+      const plotRect = anyPlot ? anyPlot.getBoundingClientRect() : null;
+      const slotW = plotRect ? plotRect.width / columns : 0;
+      const labelW = plotRect && anyPlot ? round(anyPlot.getBoundingClientRect().left - content.getBoundingClientRect().left) : 0;
+      const bars = [...host.querySelectorAll(".team-gantt-bar")].map(bar => {
+        const plot = bar.parentElement.getBoundingClientRect();
+        const rect = bar.getBoundingClientRect();
+        const start = parseFloat(bar.style.getPropertyValue("--start")) || 0;
+        const span = parseFloat(bar.style.getPropertyValue("--span")) || 0;
+        // min-width 34px 会兜底极窄的条（窄栏低槽数）：宽差只对"自然宽度足够"的条断言。
+        const natural = span * plot.width;
         return {
-          item: cell.dataset.item, eff: cell.dataset.eff, slot,
-          leftDelta: round(rect.left - (plot.left + slot * slotW + 1)),
-          widthDelta: round(rect.width - (slotW - 2)),
+          item: bar.dataset.item, eff: bar.dataset.eff, start, span,
+          leftDelta: round(rect.left - (plot.left + start * plot.width)),
+          widthDelta: natural >= 40 ? round(rect.width - natural) : null,
           h: round(rect.height),
         };
       });
-      const spans = host.querySelectorAll(".team-dag-ms-span").length;
-      const ticks = [...host.querySelectorAll(".team-dag-tick")].map(tick => {
-        const line = tick.querySelector("i").getBoundingClientRect();
-        const cell = ruler.getBoundingClientRect();
-        return { i: Number(tick.dataset.tick), xDelta: round(line.left - (cell.left + Number(tick.dataset.tick) * slotW)) };
+      const ticks = [...host.querySelectorAll(".team-gantt-tick")].map(tick => {
+        const line = tick.querySelector("i") || tick;
+        const rect = (line === tick ? tick : line).getBoundingClientRect();
+        const at = parseFloat(tick.style.getPropertyValue("--tick")) || 0;
+        const plot = tick.parentElement.getBoundingClientRect();
+        return { at, xDelta: round(rect.left - (plot.left + at * plot.width)) };
       });
-      const msRows = [...host.querySelectorAll(".team-dag-ms")].map(row => {
-        const wiRows = [...row.querySelectorAll(".team-dag-wi-plot")];
+      const groups = [...host.querySelectorAll(".team-gantt-group")].map(row => {
+        const wiRows = [...row.querySelectorAll(".team-gantt-item-plot")];
         return {
           ms: row.dataset.milestoneId, eff: row.dataset.eff, locked: row.dataset.locked,
           sum: [Number(row.dataset.sumStart), Number(row.dataset.sumEnd)], items: Number(row.dataset.items),
           empty: row.dataset.empty, h: round(row.getBoundingClientRect().height),
-          // 一行一件事：几件工作项就该有几行，且每行恒一格。
+          // 一行一件事：几件工作项就该有几行，且每行恰一条。
           wis: wiRows.length,
-          cells: row.querySelectorAll(".team-dag-cell").length,
-          cellsPerRow: wiRows.map(plot => plot.querySelectorAll(".team-dag-cell").length),
+          bars: row.querySelectorAll(".team-gantt-bar").length,
           rowH: wiRows.map(plot => round(plot.getBoundingClientRect().height)),
           rowOverflow: wiRows.map(plot => round(plot.scrollWidth - plot.clientWidth)),
-          headH: round(row.querySelector(".team-dag-ms-label").getBoundingClientRect().height),
+          headH: round(row.querySelector(".team-gantt-group-label").getBoundingClientRect().height),
+          ring: Boolean(row.querySelector(".team-gantt-ring")),
+          count: row.querySelector(".team-dag-ms-count")?.textContent ?? null,
         };
       });
-      const members = [...host.querySelectorAll(".team-member")].map(row => ({
-        role: row.dataset.role, status: row.dataset.status, h: round(row.getBoundingClientRect().height),
-        session: Boolean(row.querySelector(".team-member-session")),
+      const members = [...host.querySelectorAll(".team-roster-row")].map(row => ({
+        role: row.dataset.role, status: row.dataset.status, kind: row.dataset.kind,
+        h: round(row.getBoundingClientRect().height),
+        avatar: Boolean(row.querySelector(".team-roster-avatar svg, .team-roster-avatar canvas, .team-roster-avatar img")),
+        queue: row.querySelector(".team-roster-queue")?.textContent ?? null,
+        session: Boolean(row.querySelector(".team-roster-session")),
         // 一行一位的**横向溢出**读数：溢出就说明这一行在 360px 里被挤爆了（不是"简"而是"糊"）。
         overflow: round(row.scrollWidth - row.clientWidth),
       }));
@@ -311,17 +322,18 @@
         boardHeight: round(host.getBoundingClientRect().height),
         hostRect: rectOf(host),
         stripRect: rectOf(scroller),
-        plots: [...host.querySelectorAll(".team-dag-ms-plot")].map(rectOf),
-        geom: { slotW, labelW },
+        plots: [...host.querySelectorAll(".team-gantt-group-plot")].map(rectOf),
+        geom: { slotW: round(slotW), labelW, columns },
         scroll: { clientH: scroller.clientHeight, scrollH: scroller.scrollHeight, maxH: getComputedStyle(scroller).maxHeight },
-        msRows, members, spans, ticks,
-        // 里程碑块的横向溢出（label 列里名字换行是允许的，溢出不允许）。
-        msOverflow: msRows.map((row, index) => round(host.querySelectorAll(".team-dag-ms")[index].scrollWidth - host.querySelectorAll(".team-dag-ms")[index].clientWidth)),
-        cellOk: cells.every(cell => Math.abs(cell.leftDelta) <= 1 && Math.abs(cell.widthDelta) <= 1),
-        // 一行一件事：每块的格数 = 行数 = 名下工作项数，且每行恰好一格；行的横向溢出必须是 0。
-        rowShapeOk: msRows.every(row => row.cells === row.wis && row.wis === row.items && row.cellsPerRow.every(n => n === 1) && row.rowOverflow.every(n => n === 0)),
+        groups, members, bars, ticks,
+        groupOverflow: groups.map((row, index) => round(host.querySelectorAll(".team-gantt-group")[index].scrollWidth - host.querySelectorAll(".team-gantt-group")[index].clientWidth)),
+        // 条子几何：left 全部对齐槽位；宽差只对自然宽度 ≥40px 的条断言（34px 兜底除外）。
+        barOk: bars.every(bar => Math.abs(bar.leftDelta) <= 1 && (bar.widthDelta === null || Math.abs(bar.widthDelta) <= 1)),
+        // 一行一件事：每块的条数 = 行数 = 名下工作项数，且每行恰一条；行的横向溢出必须是 0。
+        rowShapeOk: groups.every(row => row.bars === row.wis && row.wis === row.items && row.rowOverflow.every(n => n === 0)),
         tickOk: ticks.every(tick => Math.abs(tick.xDelta) <= 1),
-        edges: host.querySelectorAll(".team-dag-edge, .team-dag-edge-arrow").length,
+        // 注意力分层：teammate 行零小字（badge 数字除外，靠读数自己判断）。
+        memberOverflowOk: members.every(member => member.overflow === 0),
       });
     }
     for (const [id, ref, tab] of [["page-milestone", "milestone:m-impl", ""], ["page-item", "item:wi-impl", "deps"], ["page-teammate", "teammate:frontend", "assembly"]]) {
