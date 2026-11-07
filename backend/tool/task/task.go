@@ -235,7 +235,7 @@ func (registry *TaskRegistry) apply(command taskCommand) {
 }
 
 // emitChange 把变更后的 task 投递到输出 channel（CSP）：非阻塞；满则丢弃
-// 并计数——task.changed 只是增量，worktable.changed 整表安全网兜底；绝不
+// 并计数——task.changed 只是增量，Board snapshot/reset 是安全网兜底；绝不
 // 让 actor 因消费者慢而阻塞（避免服务路径/子代理会话锁环路死锁）。
 func (registry *TaskRegistry) emitChange(record TaskRecord) {
 	copyRecord := record

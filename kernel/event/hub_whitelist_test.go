@@ -15,7 +15,7 @@ func TestKindWhitelistClassification(t *testing.T) {
 		EventSnapshotChanged, EventMessageAdded, EventMessageDelta,
 		EventToolStarted, EventToolCompleted, EventSubagentChanged,
 		EventSubagentToolStarted, EventSubagentToolCompleted,
-		EventRuntimeChanged, EventChatChanged, EventWorkTableChanged,
+		EventRuntimeChanged, EventChatChanged,
 		EventTaskChanged, EventInteractionOpened, EventInteractionClosed,
 		EventError, EventTeamChanged,
 	} {

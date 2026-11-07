@@ -249,36 +249,6 @@ func FormatWorkDuration(duration time.Duration) string {
 	return fmt.Sprintf("%.2fs", ms/1000)
 }
 
-// SubagentTreePayloadSignature 生成子代理树投影的内容签名，用于判断
-// worktable.changed 是否需要随包携带树。签名覆盖身份/状态/会话号与各文本
-// 字段、上下文计数的长度，既能识别投影内容变化，也避免为比较把整棵树
-// 序列化一遍（树是运行期唯一较重的投影，表格增量本身要保持轻量）。
-func SubagentTreePayloadSignature(nodes []dto.SubAgentTreeNode) string {
-	var builder strings.Builder
-	var walk func(items []dto.SubAgentTreeNode)
-	walk = func(items []dto.SubAgentTreeNode) {
-		fmt.Fprintf(&builder, "%d:", len(items))
-		for _, node := range items {
-			fmt.Fprintf(&builder, "%s|%s|%s|%s|%d|%d|%d|%d|%d;",
-				node.ID, node.Status, node.SessionID, node.MainSessionID,
-				len(node.Goal), len(node.Summary), len(node.Error),
-				node.StartedAt.UnixNano(), node.EndedAt.UnixNano())
-			if node.Context != nil {
-				fmt.Fprintf(&builder, "ctx:%d|%d|%d|%d|%d|",
-					len(node.Context.Goal), node.Context.MessageCount, node.Context.TokenEstimate,
-					len(node.Context.Progress), len(node.Context.Findings))
-				for _, finding := range node.Context.Findings {
-					fmt.Fprintf(&builder, "%d|", len(finding))
-				}
-			}
-			builder.WriteString(";")
-			walk(node.Children)
-		}
-	}
-	walk(nodes)
-	return builder.String()
-}
-
 func TaskStatusForNode(status model.NodeStatus) dto.TaskStatus {
 	switch status {
 	case model.NodeRunning, model.NodeWorktreeCreating, model.NodeRebasing, model.NodeMerging, model.NodeQueued:

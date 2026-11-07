@@ -106,7 +106,9 @@ flowchart LR
 （G5）：worker 在锁外做 SessionPort/WorkspacePort I/O，锁内只换内存态，
 发布 Snapshot 镜像时另取 ViewMu 短临界区；锁序 ViewMu → catalogMu，不反向。
 标题读写（`SessionTitleFor`/`SetSessionTitleLocked`）不再要求调用方持有
-ViewMu。
+ViewMu。自动标题是**首写事实**：非空标题一旦进入内存标题表，后续回合、
+目录刷新和冷恢复传入的 `first_request` / `legacy_history` 不得覆盖；空标题
+仍可清理复用草稿槽。用户手动改名走 `SessionMeta.alias`，不经过自动标题表。
 
 **会话标题的三层解析**（`sessionCatalogProject`；由上到下，只在上一层缺失时才走
 下一层）：

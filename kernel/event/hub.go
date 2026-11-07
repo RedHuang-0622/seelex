@@ -25,7 +25,7 @@ const (
 	// EventChatChanged 下发会话权威聊天运行态（ChatState 载荷）：运行/排队是
 	// 后端口径，客户端不得从"收到增量事件"反推。
 	EventChatChanged       EventKind = "chat.changed"
-	EventWorkTableChanged  EventKind = "worktable.changed"
+	EventBoardChanged      EventKind = "board.changed"
 	EventTaskChanged       EventKind = "task.changed"
 	EventInteractionOpened EventKind = "interaction.opened"
 	EventInteractionClosed EventKind = "interaction.closed"

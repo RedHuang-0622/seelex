@@ -4,7 +4,8 @@
 
 ## 职责
 
-- 解析命令行：`--version`、`--health`、`--state-dir`、`--pipe-path`、`--store-path`、`--debug-endpoint`。
+- 解析命令行：`--version`、`--health`、`--state-dir`、`--pipe-path`、`--store-path`、
+  `--debug-endpoint`、`--tray`、`--gui-binary`、`--plugins-dir`。
 - 把退出码做成脚本可依赖的契约：`0` 正常 / `2` 参数或装配错误 / `3` 运行时未接线 / `4` 本机已有另一个 hub（**不改动** endpoint）。
 - `--version` 与 `--health` 走 `hubapp.WriteVersion` / `hubapp.HubSelfCheck`，因此版本与 `seelex_tui` / `seelex_gui` 同源。
 
@@ -18,7 +19,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `main.go` | 全部内容：flag 解析、`Version`/`Health` 分支、`RunHub` → `Serve` → `Shutdown`、退出码映射、`usage` 文案 |
+| `main.go` | flag 解析、`Version`/`Health` 分支、`RunHub` → hub-owned tray / `Serve` → `Shutdown`、退出码映射、`usage` 文案 |
 
 ## 数据流
 

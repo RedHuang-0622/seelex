@@ -52,6 +52,7 @@ type TeamworkBackend struct {
 	// NewTeamworkJobOutputs）。可选：未注入 = Spec.OutputPath 留空，框架自建输出文件
 	// 并按框架语义在销项 / 驱逐 / Close 时删除。
 	JobOutputs teamwork.JobOutputs
+	Sessions   teamwork.SessionResetter // nil = in-process; split hosts inject hub routing
 	// KeyFor 把会话 ID 解析成存储作用域键（project_id + session_id）。
 	KeyFor func(sessionID string) (dto.SessionKey, bool)
 	// MaxTeammates 是产品级 role 数上限（兼容旧名）。
@@ -178,7 +179,7 @@ func (r *Runtime) coordinatorForKey(key dto.SessionKey) (*teamwork.Coordinator, 
 		Jobs:                       manager,
 		Workers:                    r,
 		Worktrees:                  r,
-		Sessions:                   r,
+		Sessions:                   teamworkSessionResetter(backend, r),
 		Boards:                     r,
 		JobOutputs:                 backend.JobOutputs,
 		Spaces:                     r,

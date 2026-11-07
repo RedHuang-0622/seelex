@@ -5,7 +5,7 @@
     "backend/engine/assemble/runtime_history.go",
     "boot/hubapp/hub.go",
     "boot/hubapp/hub_index.go",
-    "boot/hubapp/hub_journal.go",
+    "boot/hubapp/hub_legacy_events.go",
     "boot/monoapp/app.go",
     "boot/sessiondapp/application.go",
     "boot/sessiondapp/assembly_exports.go",

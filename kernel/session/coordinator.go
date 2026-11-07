@@ -142,13 +142,39 @@ func (c *Coordinator) SessionTitleFor(sessionID string) model.SessionTitle {
 }
 
 // SetSessionTitleLocked 设置指定会话标题（标题表由 catalogMu 保护；调用方
-// 持有 ViewMu 时同样安全——锁序 ViewMu → catalogMu）。标题同时写穿到会话存储
+// 持有 ViewMu 时同样安全——锁序 ViewMu → catalogMu）。自动标题是首写事实：
+// 已有非空标题时，后续 first_request/legacy_history 只读不覆盖；空标题仍可
+// 清理草稿槽。手动改名走 SessionMeta.alias，不经过这条自动标题通道。标题同时写穿到会话存储
 // （message head 的目录枚举面）：标题是会话级展示事实，不落盘就只能靠目录
 // 刷新读会话正文重建。
 func (c *Coordinator) SetSessionTitleLocked(sessionID string, title model.SessionTitle) {
 	c.catalogMu.Lock()
 	if c.catalogTitles == nil {
 		c.catalogTitles = make(map[string]model.SessionTitle)
+	}
+	if current, ok := c.catalogTitles[sessionID]; ok && current.Value != "" {
+		// 自动标题一旦确定就是稳定展示事实。后续回合、目录刷新和冷恢复
+		// 传入的 first_request/legacy_history 不得覆盖它；用户显式改名仍走
+		// SessionMeta.alias。空标题继续放行，用于清理复用的草稿槽。
+		if title.Value == "" {
+			c.catalogTitles[sessionID] = title
+			c.forgetTitleBackfillLocked(sessionID)
+			c.catalogMu.Unlock()
+			return
+		}
+		if title.Value != current.Value {
+			c.catalogMu.Unlock()
+			return
+		}
+		if title.Value == current.Value {
+			// 同一显示值可把临时 legacy_history 升级为持久来源，但不重复落盘。
+			if current.Source == "legacy_history" && title.Source != "" && title.Source != "legacy_history" {
+				c.catalogTitles[sessionID] = title
+			}
+			c.forgetTitleBackfillLocked(sessionID)
+			c.catalogMu.Unlock()
+			return
+		}
 	}
 	c.catalogTitles[sessionID] = title
 	// 权威标题到达：丢弃该会话的回填探针记忆（回填只补"老数据没有标题"，

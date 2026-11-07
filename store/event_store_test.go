@@ -3,11 +3,13 @@ package store
 import (
 	"context"
 	"encoding/json"
-	storesession "github.com/RedHuang-0622/seelex/store/session"
 	"path/filepath"
 	"testing"
+	"time"
 
 	frameworkevent "github.com/RedHuang-0622/Seele/event"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
 // TestFrameworkEventLogRoundTrip 验证执行事实事件库
@@ -233,6 +235,75 @@ func TestEventStoreLoadRange(t *testing.T) {
 	all, err := store.LoadRange(context.Background(), "sess-range", 0, 0)
 	if err != nil || len(all) != 5 {
 		t.Fatalf("full range = %d err=%v, want 5", len(all), err)
+	}
+}
+
+// TestEventStoreHostFactsShareOneMonotonicSeqSpace 钉住 sessiond 本地事实的
+// 持久序号契约：host fact 不能以 seq=0 落盘，也不能与同一会话的 execution
+// fact 重号。恢复与孤儿审计都依赖这个序号定位事件。
+func TestEventStoreHostFactsShareOneMonotonicSeqSpace(t *testing.T) {
+	router := newTestRouter(t)
+	writer := NewEventStore(router)
+	ctx := context.Background()
+	const projectID = "project-host-facts"
+	const sessionID = "session-host-facts"
+	router.SetWorkspace(projectID)
+
+	appendExecution := func(sequence uint64) {
+		t.Helper()
+		if err := writer.Append(ctx, frameworkevent.Event{
+			ID: "evt", Sequence: sequence, Source: "workplan.runner",
+			Type: frameworkevent.TypeLifecycle, Status: frameworkevent.StatusRunning,
+			Locations: []frameworkevent.Location{{
+				Kind: "agent.runtime", IDs: map[string]string{"session_id": sessionID},
+			}},
+		}); err != nil {
+			t.Fatalf("append execution seq %d: %v", sequence, err)
+		}
+	}
+	appendHostFact := func(kind string) uint64 {
+		t.Helper()
+		seq, err := writer.AppendHostFactWorkspace(ctx, projectID, sessionID, HostFact{
+			Kind: kind, At: time.Now().UTC(), Payload: json.RawMessage(`{"handle":"job-1"}`),
+		})
+		if err != nil {
+			t.Fatalf("append host fact %s: %v", kind, err)
+		}
+		return seq
+	}
+
+	appendExecution(7)
+	if got := appendHostFact(contracthub.HostEventJobStarted); got != 8 {
+		t.Fatalf("first host fact seq = %d, want 8", got)
+	}
+	appendExecution(12)
+	if got := appendHostFact(contracthub.HostEventJobFinished); got != 13 {
+		t.Fatalf("second host fact seq = %d, want 13", got)
+	}
+
+	entries, err := router.ReadFrameworkEventsWorkspace(ctx, projectID, sessionID)
+	if err != nil {
+		t.Fatalf("read event log: %v", err)
+	}
+	if len(entries) != 4 {
+		t.Fatalf("event log rows = %d, want 4", len(entries))
+	}
+	seen := map[uint64]bool{}
+	for _, entry := range entries {
+		if entry.Seq == 0 {
+			t.Fatalf("host fact persisted with seq=0: %+v", entry)
+		}
+		if seen[entry.Seq] {
+			t.Fatalf("duplicate durable seq %d in %+v", entry.Seq, entries)
+		}
+		seen[entry.Seq] = true
+	}
+	var started contracthub.HostEvent
+	if err := json.Unmarshal(entries[1].Payload, &started); err != nil {
+		t.Fatalf("decode first host fact: %v", err)
+	}
+	if started.Kind != contracthub.HostEventJobStarted {
+		t.Fatalf("first host fact kind = %q, want %q", started.Kind, contracthub.HostEventJobStarted)
 	}
 }
 

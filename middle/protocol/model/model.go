@@ -87,7 +87,6 @@ type (
 	VisibleOutputStream        = protocol.VisibleOutputStream
 	WorkItem                   = protocol.WorkItem
 	WorkTableBatch             = protocol.WorkTableBatch
-	WorkTableEvent             = protocol.WorkTableEvent
 	WorkTracePoint             = protocol.WorkTracePoint
 	WorkspaceConnection        = protocol.WorkspaceConnection
 	WorkspaceConnectionChange  = protocol.WorkspaceConnectionChange

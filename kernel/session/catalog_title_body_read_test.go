@@ -331,3 +331,26 @@ func TestSetSessionTitleWritesThrough(t *testing.T) {
 		t.Fatalf("内存标题表 = %q, want 空（清标题仍生效）", got)
 	}
 }
+
+// 自动标题是首写事实：首次生成后，后续回合/恢复即使再次提交非空标题也不得
+// 覆盖。用户手动改名走 SessionMeta.alias，不经过这条自动标题通道。
+func TestSetSessionTitleLockedKeepsFirstAutomaticTitle(t *testing.T) {
+	sessions := &catalogProbeSessions{
+		forkTestSessions: &forkTestSessions{},
+	}
+	coordinator := newCatalogProbeCoordinator(t, sessions)
+
+	coordinator.SetSessionTitleLocked("s-title", model.SessionTitle{
+		Value: "你有 computer use 的能力吗？", Source: "first_request",
+	})
+	coordinator.SetSessionTitleLocked("s-title", model.SessionTitle{
+		Value: "做完了，没啥分享的", Source: "first_request",
+	})
+
+	if got := coordinator.SessionTitleFor("s-title").Value; got != "你有 computer use 的能力吗？" {
+		t.Fatalf("SessionTitleFor = %q, want first automatic title", got)
+	}
+	if len(sessions.savedTitles) != 1 || !strings.HasSuffix(sessions.savedTitles[0], "=你有 computer use 的能力吗？") {
+		t.Fatalf("title writes = %v, want only the first automatic title", sessions.savedTitles)
+	}
+}

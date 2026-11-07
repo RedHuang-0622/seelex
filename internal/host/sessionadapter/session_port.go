@@ -516,15 +516,19 @@ func (port SessionPort) DiscardPendingMessageTailWorkspace(projectID, sessionID 
 }
 
 // AppendDraftSnapshotWorkspace 把 transcript 后缀映射成 message 事件行并写入
-// 草稿尾；返回实际追加行数。
-func (port SessionPort) AppendDraftSnapshotWorkspace(projectID, sessionID string, events []model.TranscriptEvent) (int, bool, error) {
+// 草稿尾；返回实际追加行数与最后一条持久 seq。
+func (port SessionPort) AppendDraftSnapshotWorkspace(projectID, sessionID string, events []model.TranscriptEvent) (dto.PersistedFact, bool, error) {
 	if port.Manager == nil || port.Manager.Router() == nil {
-		return 0, false, nil
+		return dto.PersistedFact{}, false, nil
 	}
 	rows, ok, err := port.Manager.Router().AppendMessageDraftWorkspace(
 		projectID, sessionID, storeTranscriptEvents(events),
 	)
-	return len(rows), ok, err
+	fact := dto.PersistedFact{Written: len(rows)}
+	if len(rows) > 0 {
+		fact.PersistedSeq = rows[len(rows)-1].Seq
+	}
+	return fact, ok, err
 }
 
 // pendingTailDTO 把存储层报告映射成跨层 DTO（正文行本身不跨层：应用侧只需要

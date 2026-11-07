@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -25,6 +26,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
@@ -95,6 +97,118 @@ func (reads *SessionReads) Snapshot(ctx context.Context, sessionID string, limit
 // History 读"以 before_seq 为最后一行"的一页（含接缝行；before_seq=0 = 最新一页）。
 func (reads *SessionReads) History(ctx context.Context, sessionID string, beforeSeq uint64, limit int) (SessionPage, error) {
 	return reads.page(ctx, sessionID, beforeSeq, limit, true)
+}
+
+// Events reads a bounded durable transcript page after a source seq. It is the
+// recovery source for frontend gaps; volatile item.delta is never stored here.
+func (reads *SessionReads) Events(
+	ctx context.Context,
+	sessionID string,
+	afterSeq uint64,
+	limit int,
+	kinds []string,
+) (contracthub.SessionEventsResult, error) {
+	if reads == nil || reads.router == nil {
+		return contracthub.SessionEventsResult{}, errors.New("session storage: session reads are not assembled")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return contracthub.SessionEventsResult{}, errors.New("session storage: session events need a session id")
+	}
+	if limit <= 0 {
+		return contracthub.SessionEventsResult{}, fmt.Errorf("%w: limit=%d", ErrSessionReadLimitRequired, limit)
+	}
+	if err := ctx.Err(); err != nil {
+		return contracthub.SessionEventsResult{}, err
+	}
+	projectID := ""
+	if reads.lookup != nil {
+		if resolved, ok := reads.lookup(sessionID); ok {
+			projectID = strings.TrimSpace(resolved)
+		}
+	}
+	from := afterSeq + 1
+	if from == 0 {
+		from = 1
+	}
+	allowed := make(map[string]struct{}, len(kinds))
+	for _, kind := range kinds {
+		if kind = strings.TrimSpace(kind); kind != "" {
+			allowed[kind] = struct{}{}
+		}
+	}
+	result := contracthub.SessionEventsResult{
+		SessionID: sessionID, Events: make([]contracthub.SessionEventRow, 0, limit), NextAfterSeq: afterSeq,
+	}
+	if len(allowed) == 0 {
+		rows, err := reads.router.LoadEventRangeWorkspace(projectID, sessionID, from, from+uint64(limit))
+		if err != nil {
+			return contracthub.SessionEventsResult{}, err
+		}
+		return appendSessionEventRows(result, rows, nil, limit, false)
+	}
+
+	// Filtered reads must keep scanning raw rows until the page is full or the
+	// event source ends. Otherwise a sparse kind filter falsely reports
+	// has_more=false after only the first raw window.
+	const rawChunk = 256
+	scanFrom := from
+	for {
+		chunk, err := reads.router.LoadEventRangeWorkspace(
+			projectID, sessionID, scanFrom, scanFrom+rawChunk-1,
+		)
+		if err != nil {
+			return contracthub.SessionEventsResult{}, err
+		}
+		if len(chunk) == 0 {
+			return result, nil
+		}
+		next, err := appendSessionEventRows(result, chunk, allowed, limit, len(chunk) == rawChunk)
+		if err != nil {
+			return contracthub.SessionEventsResult{}, err
+		}
+		result = next
+		if result.HasMore || len(result.Events) >= limit {
+			return result, nil
+		}
+		scanFrom = chunk[len(chunk)-1].Seq + 1
+		if len(chunk) < rawChunk {
+			return result, nil
+		}
+	}
+}
+
+func appendSessionEventRows(
+	result contracthub.SessionEventsResult,
+	rows []Event,
+	allowed map[string]struct{},
+	limit int,
+	remainingRaw bool,
+) (contracthub.SessionEventsResult, error) {
+	for _, row := range rows {
+		if allowed != nil {
+			if _, ok := allowed[row.Kind]; !ok {
+				result.NextAfterSeq = row.Seq
+				continue
+			}
+		}
+		if len(result.Events) >= limit {
+			result.HasMore = true
+			return result, nil
+		}
+		payload, err := json.Marshal(row)
+		if err != nil {
+			return contracthub.SessionEventsResult{}, err
+		}
+		result.Events = append(result.Events, contracthub.SessionEventRow{
+			SourceSeq: row.Seq, Kind: row.Kind, At: row.CreatedAt, Payload: payload,
+		})
+		result.NextAfterSeq = row.Seq
+	}
+	if remainingRaw {
+		result.HasMore = true
+	}
+	return result, nil
 }
 
 // page 是两种读法共用的实现（seam=false 时忽略 beforeSeq，只取尾部）。

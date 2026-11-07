@@ -14,6 +14,7 @@ import (
 	storerole "github.com/RedHuang-0622/seelex/store/role"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
+	storetask "github.com/RedHuang-0622/seelex/store/task"
 	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
@@ -26,6 +27,7 @@ type Stores struct {
 	Artifacts       *storeartifact.Store
 	Context         *storecontext.Store
 	Boards          *storeboard.SessionStore
+	TaskStates      *storetask.Store
 	Teamwork        *storeteamwork.Store
 	Roles           *storerole.Store
 	RolePermissions *storerole.PermissionStore
@@ -79,6 +81,7 @@ func OpenStoresScoped(defaultPath string, scope *storesession.WriteScope, limits
 		Artifacts:       layout.artifacts,
 		Context:         layout.contexts,
 		Boards:          layout.boards,
+		TaskStates:      storetask.New(layout.layout),
 		Teamwork:        layout.teamwork,
 		Roles:           layout.roles,
 		RolePermissions: rolePermissions,

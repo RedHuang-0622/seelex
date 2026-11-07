@@ -198,16 +198,28 @@ func readSessionTitle(dir string) (title string, updatedAt time.Time) {
 	return head.Meta.Summary, updatedAt.UTC()
 }
 
-// readSessionLastSeq 从事件库内容读该会话最大的已落盘 seq。
-//
-// 读整份文件而不是只看尾行，是**刻意的**：同一份 `framework-events.json` 里
-// 有两个写者（宿主事件按 max+1 落盘，运行时执行事实按自己的 Sequence 落盘），
-// 尾行不保证是最大号。取全局最大值才能保证"新 seq 严格大于重启前最大值"。
-// 代价是每会话一次 O(字节) 读；重建只在 hub 启动时发生一次。
-//
-// 回退口径与 `ReadFrameworkEvents` 逐字一致：现布局文件存在时不碰 v1 遗留
-// `events.json`（迁移在首次追加时已完成），只有文件缺失时才去 generation-* 找。
+// readSessionLastSeq reads the published message-head watermark. The message
+// event source is authoritative; framework-events.json is only a legacy
+// fallback for directories that predate a published message head.
 func readSessionLastSeq(dir string) (uint64, string) {
+	path := filepath.Join(dir, "metadata", "message.json")
+	data, err := storeroot.ReadSharedFile(path)
+	if err == nil {
+		var envelope moduleHeadFile
+		if err := json.Unmarshal(data, &envelope); err != nil {
+			return 0, fmt.Sprintf("message head 损坏（无法确定 last_seq，按 fail-closed 不索引该会话）：%v", err)
+		}
+		head, err := decodeHeadPayload[messageHead](envelope)
+		if err != nil {
+			return 0, fmt.Sprintf("message head payload 损坏（无法确定 last_seq，按 fail-closed 不索引该会话）：%v", err)
+		}
+		return head.LastSeq, ""
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return 0, fmt.Sprintf("读 message head 失败（无法确定 last_seq，按 fail-closed 不索引该会话）：%v", err)
+	}
+
+	// Legacy fallback: old split data may have only the event log.
 	entries, present, err := readEventLogFilePresent(filepath.Join(dir, frameworkEventLogFile))
 	if err != nil {
 		return 0, fmt.Sprintf("事件库损坏（无法确定 last_seq，按 fail-closed 不索引该会话）：%v", err)

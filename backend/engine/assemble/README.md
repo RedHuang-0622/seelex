@@ -12,6 +12,12 @@
 主要调用方：根目录组合根（`main.go`）、`application/assembly` 经
 `contract` 端口消费、`gui`/`tui` 只经 Application 间接使用。
 
+Teamwork 的 `SessionResetter` 可由组合根覆盖：mono 未注入时继续使用 Runtime 的
+进程内复位；split sessiond 注入 hub-routed resetter，使 `team_close` 的跨会话
+回收经过 hub 的团队绑定校验。teammate 子进程记录装饰层只消费
+`application.event(message.delta)`（并兼容一个版本的 `item.delta`），因此生产正文
+会进入 `ResultJSON`/`Summary`，不会出现“模型有输出、终态记录为空”。
+
 ## 迁移状态：这是 **staging**（未收敛）
 
 本包是 M4-J1 的落点：`seelebridge/` 根包（52 个生产文件 13,373 行 + 121 个用例）整体搬到这里，

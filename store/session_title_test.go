@@ -80,6 +80,40 @@ func TestSessionTitleDurableThroughMessageHead(t *testing.T) {
 	}
 }
 
+// 会话标题只在首次生成时写入；后续消息、冷恢复和刷新不得自动覆盖。
+// 用户手动改名走 SessionMeta.alias，不通过这条自动标题写穿路径。
+func TestSessionTitleAutoWriteDoesNotOverwriteExistingTitle(t *testing.T) {
+	root := t.TempDir()
+	router, err := NewRouter(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = router.Close() })
+
+	const projectID = "project-title"
+	const sessionID = "sess-title-stable"
+	const firstTitle = "你有 computer use 的能力吗？"
+	const laterTitle = "做完了，没啥分享的"
+
+	if err := router.SaveCommitWorkspace(projectID, sessionID, Commit{
+		Events: []Event{{Seq: 1, Role: "user", Content: firstTitle}},
+	}); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	store := NewSessionGranularStore(router)
+	if err := store.SaveSessionTitle(projectID, sessionID, firstTitle); err != nil {
+		t.Fatalf("save initial title: %v", err)
+	}
+	if err := store.SaveSessionTitle(projectID, sessionID, laterTitle); err != nil {
+		t.Fatalf("save later title: %v", err)
+	}
+
+	got, ok, err := store.SessionTitle(projectID, sessionID)
+	if err != nil || !ok || got != firstTitle {
+		t.Fatalf("SessionTitle = %q ok=%v err=%v, want stable first title %q", got, ok, err, firstTitle)
+	}
+}
+
 // TestSessionTitleSurvivesMessageHeadRebuild：message head 自愈重建（分片
 // 可重建 head，但标题只在 head 里）必须带回标题，否则一次修复就抹掉会话
 // 标题，目录刷新退回读正文。

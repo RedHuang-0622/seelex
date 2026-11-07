@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	frameworkevent "github.com/RedHuang-0622/Seele/event"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -25,6 +26,11 @@ type EventLogEntry = dto.EventLogEntry
 type EventStore struct {
 	router *Router
 	mu     sync.Mutex
+	// hostFactSeq caches the largest execution/host fact sequence observed for
+	// a session. hostFactSeqLoaded distinguishes "observed this process" from
+	// "read the existing append-only log"; the first host fact read hydrates it.
+	hostFactSeq       map[string]uint64
+	hostFactSeqLoaded map[string]bool
 	// resolverMu 只保护 workspaceResolver 的读写：Append 持有 mu 时会经
 	// projectFor 读它，复用 mu 会自死锁。
 	// workspaceResolver 返回会话绑定的 workspace（项目作用域）ID；nil 时
@@ -37,7 +43,11 @@ type EventStore struct {
 
 // NewEventStore 创建会话级执行事实事件库（惰性追加，不预读）。
 func NewEventStore(router *Router) *EventStore {
-	return &EventStore{router: router}
+	return &EventStore{
+		router:            router,
+		hostFactSeq:       make(map[string]uint64),
+		hostFactSeqLoaded: make(map[string]bool),
+	}
 }
 
 // SetWorkspaceResolver 注入会话绑定项目解析器（boot 装配点：从
@@ -84,10 +94,112 @@ func (store *EventStore) Append(ctx context.Context, event frameworkevent.Event)
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	return store.router.AppendFrameworkEventWorkspace(ctx, store.projectFor(sessionID), sessionID, EventLogEntry{
+	err = store.router.AppendFrameworkEventWorkspace(ctx, store.projectFor(sessionID), sessionID, EventLogEntry{
 		Seq:     event.Sequence,
 		Payload: payload,
 	})
+	if err == nil {
+		store.noteSequenceLocked(sessionID, event.Sequence)
+	}
+	return err
+}
+
+// HostFact is one sessiond-owned host event persisted in the execution-fact
+// log. Its durable sequence shares the session's event-sequence space with
+// framework execution facts so recovery readers can order both without guessing.
+type HostFact struct {
+	Kind    string
+	At      time.Time
+	Payload json.RawMessage
+}
+
+// AppendHostFactWorkspace appends one host fact under an explicit project
+// scope and returns the durable sequence assigned by this writer. Sequence
+// allocation and append share store.mu, so concurrent host facts cannot race
+// to the same row.
+func (store *EventStore) AppendHostFactWorkspace(
+	ctx context.Context,
+	projectID, sessionID string,
+	fact HostFact,
+) (uint64, error) {
+	if store == nil || store.router == nil {
+		return 0, fmt.Errorf("event store: host fact writer is not assembled")
+	}
+	if sessionID == "" {
+		return 0, fmt.Errorf("event store: host fact needs a session id")
+	}
+	if fact.Kind == "" {
+		return 0, fmt.Errorf("event store: host fact kind is empty")
+	}
+	if len(fact.Payload) > 0 && !json.Valid(fact.Payload) {
+		return 0, fmt.Errorf("event store: host fact payload is not valid JSON")
+	}
+	raw, err := json.Marshal(struct {
+		Kind    string          `json:"kind"`
+		At      time.Time       `json:"at,omitempty"`
+		Payload json.RawMessage `json:"payload,omitempty"`
+	}{
+		Kind: fact.Kind, At: fact.At.UTC(), Payload: fact.Payload,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("event store: encode host fact: %w", err)
+	}
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	last, err := store.sequenceLocked(ctx, projectID, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	seq := last + 1
+	if err := store.router.AppendFrameworkEventWorkspace(ctx, projectID, sessionID, EventLogEntry{
+		Seq: seq, Payload: raw,
+	}); err != nil {
+		return 0, fmt.Errorf("event store: append host fact (session=%s seq=%d): %w", sessionID, seq, err)
+	}
+	store.hostFactSeq[sessionID] = seq
+	store.hostFactSeqLoaded[sessionID] = true
+	return seq, nil
+}
+
+func (store *EventStore) sequenceLocked(
+	ctx context.Context,
+	projectID, sessionID string,
+) (uint64, error) {
+	if store.hostFactSeq == nil {
+		store.hostFactSeq = make(map[string]uint64)
+	}
+	last := store.hostFactSeq[sessionID]
+	if store.hostFactSeqLoaded[sessionID] {
+		return last, nil
+	}
+	entries, err := store.router.ReadFrameworkEventsWorkspace(ctx, projectID, sessionID)
+	if err != nil {
+		return 0, fmt.Errorf("event store: read host fact sequence tail: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.Seq > last {
+			last = entry.Seq
+		}
+	}
+	if store.hostFactSeqLoaded == nil {
+		store.hostFactSeqLoaded = make(map[string]bool)
+	}
+	store.hostFactSeq[sessionID] = last
+	store.hostFactSeqLoaded[sessionID] = true
+	return last, nil
+}
+
+func (store *EventStore) noteSequenceLocked(sessionID string, seq uint64) {
+	if store == nil || seq == 0 {
+		return
+	}
+	if store.hostFactSeq == nil {
+		store.hostFactSeq = make(map[string]uint64)
+	}
+	if seq > store.hostFactSeq[sessionID] {
+		store.hostFactSeq[sessionID] = seq
+	}
 }
 
 // Load 读取会话级事件库（按 Seq 排序，追加顺序）。

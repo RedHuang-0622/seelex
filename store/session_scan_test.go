@@ -33,26 +33,26 @@ func newScanTestRoot(t *testing.T) (*Stores, string) {
 	return stores, filepath.Join(dataRoot, "sessions-json")
 }
 
-// seedSession 用**真实写入路径**造一个会话：一条消息行（建布局 + message head）
-// + 标题 + 若干条已落盘的执行事实事件。
+// seedSession uses the real message write path so last_seq comes from the
+// published message head, which is now the single event authority.
 func seedSession(t *testing.T, stores *Stores, sessionID, title string, eventSeqs []uint64) {
 	t.Helper()
-	rows := []Event{{
-		Seq: 1, Kind: EventKindUserInput, Role: "user",
-		Content: "你好", CreatedAt: time.Now().UTC(),
-	}}
+	count := len(eventSeqs)
+	if count == 0 {
+		count = 1
+	}
+	rows := make([]Event, 0, count)
+	for seq := 1; seq <= count; seq++ {
+		rows = append(rows, Event{
+			Seq: uint64(seq), Kind: EventKindUserInput, Role: "user",
+			Content: fmt.Sprintf("row-%d", seq), CreatedAt: time.Now().UTC(),
+		})
+	}
 	if err := NewCommitWriter(stores.Router).WriteMessages(context.Background(), "", sessionID, rows); err != nil {
 		t.Fatalf("写消息行 %s: %v", sessionID, err)
 	}
 	if _, err := stores.Router.SetSessionTitleWorkspace("", sessionID, title); err != nil {
 		t.Fatalf("写标题 %s: %v", sessionID, err)
-	}
-	for _, seq := range eventSeqs {
-		err := stores.Router.AppendFrameworkEventWorkspace(context.Background(), "", sessionID,
-			EventLogEntry{Seq: seq, Payload: json.RawMessage(`{"kind":"turn.started"}`)})
-		if err != nil {
-			t.Fatalf("落盘事件 %s seq=%d: %v", sessionID, seq, err)
-		}
 	}
 }
 
@@ -90,7 +90,7 @@ func TestSessionScannerReadsIdentityAndLastSeqFromContent(t *testing.T) {
 	}{
 		"sess-a": {"会话甲", 3},
 		"sess-b": {"会话乙", 7},
-		"sess-c": {"会话丙", 0},
+		"sess-c": {"会话丙", 1},
 	}
 	if len(byID) != len(want) {
 		t.Fatalf("扫描到 %d 个会话，期望 %d 个: %+v", len(byID), len(want), byID)
@@ -104,7 +104,7 @@ func TestSessionScannerReadsIdentityAndLastSeqFromContent(t *testing.T) {
 			t.Errorf("%s 标题=%q want %q", sessionID, got.Title, expected.title)
 		}
 		if got.LastSeq != expected.lastSeq {
-			t.Errorf("%s last_seq=%d want %d（必须取事件库内容的最大值）", sessionID, got.LastSeq, expected.lastSeq)
+			t.Errorf("%s last_seq=%d want %d（必须取 message head 发布点）", sessionID, got.LastSeq, expected.lastSeq)
 		}
 		if got.UpdatedAt.IsZero() {
 			t.Errorf("%s updated_at 为零（应取自 message head / guide）", sessionID)
@@ -135,6 +135,10 @@ func TestSessionScannerFallsBackToLegacyDefaultProjectEventLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspaces.BindSession(sessionID, workspace.ID)
+	if err := os.Remove(filepath.Join(root, "project-"+storeroot.Hash(workspace.ID),
+		"session-"+storeroot.Hash(sessionID), "metadata", "message.json")); err != nil {
+		t.Fatalf("remove message head to exercise legacy fallback: %v", err)
+	}
 	for _, seq := range []uint64{1, 2, 3, 4, 5} {
 		if err := stores.Router.AppendFrameworkEventWorkspace(context.Background(), "", sessionID,
 			EventLogEntry{Seq: seq, Payload: json.RawMessage(`{"kind":"turn.started"}`)}); err != nil {
@@ -192,23 +196,17 @@ func TestSessionScannerIsolatesCorruptDirectory(t *testing.T) {
 	t.Logf("坏目录: path=%s reason=%s", scan.Failures[0].Path, scan.Failures[0].Reason)
 }
 
-// TestSessionScannerRefusesSessionWithCorruptEventLog —— last_seq 读不出来时
+// TestSessionScannerRefusesSessionWithCorruptMessageHead —— last_seq 读不出来时
 // **不索引**该会话：给一个 0 当起点会让重启后的新事件号与盘上旧号相撞。
-func TestSessionScannerRefusesSessionWithCorruptEventLog(t *testing.T) {
+func TestSessionScannerRefusesSessionWithCorruptMessageHead(t *testing.T) {
 	stores, root := newScanTestRoot(t)
 	seedSession(t, stores, "sess-events-bad", "事件库要坏", []uint64{1, 2, 3})
 	seedSession(t, stores, "sess-fine", "正常", []uint64{1})
 
 	dir := filepath.Join(root, "project-"+storeroot.Hash(""), "session-"+storeroot.Hash("sess-events-bad"))
-	eventsPath := filepath.Join(dir, frameworkEventLogFile)
-	data, err := os.ReadFile(eventsPath)
-	if err != nil {
-		t.Fatalf("读事件库: %v", err)
-	}
-	// 在中间插一条坏行（最后一行是崩溃残尾的容忍规则，不适用于这里）。
-	corrupt := strings.Replace(string(data), "\n", "\n这不是 JSON\n", 1)
-	if err := os.WriteFile(eventsPath, []byte(corrupt), 0o600); err != nil {
-		t.Fatalf("写坏事件库: %v", err)
+	messagePath := filepath.Join(dir, "metadata", "message.json")
+	if err := os.WriteFile(messagePath, []byte("{ broken"), 0o600); err != nil {
+		t.Fatalf("写坏 message head: %v", err)
 	}
 
 	scan, err := NewSessionScanner(root).ScanSessions(context.Background())
@@ -217,7 +215,7 @@ func TestSessionScannerRefusesSessionWithCorruptEventLog(t *testing.T) {
 	}
 	byID := scanByID(t, scan)
 	if _, indexed := byID["sess-events-bad"]; indexed {
-		t.Fatalf("事件库损坏的会话被索引了：last_seq 不可确定时必须不索引")
+		t.Fatalf("message head 损坏的会话被索引了：last_seq 不可确定时必须不索引")
 	}
 	if len(scan.Failures) != 1 || !strings.Contains(scan.Failures[0].Reason, "last_seq") {
 		t.Fatalf("失败原因没有说明 last_seq 不可确定: %+v", scan.Failures)

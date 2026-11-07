@@ -138,10 +138,11 @@ func (store *storeEngine) readMessageHead(key Key) (messageHead, error) {
 	return decodeHeadPayload[messageHead](headFile)
 }
 
-// setMessageTitleStored 把会话标题写进 message head 的目录枚举面
+// setMessageTitleStored 把首个自动标题写进 message head 的目录枚举面
 // （head.Meta.Summary）：标题是会话级展示事实，随 head 一次原子发布落盘，
 // 不打开任何分片、不新增 metadata 文件。head 还不存在时补一个空 head
-// （与 EnsureIndexed 同口径：让会话可被目录枚举）。
+// （与 EnsureIndexed 同口径：让会话可被目录枚举）。已有非空标题时本函数
+// 幂等 no-op；用户手动改名走 SessionMeta.alias，不复用这条自动通道。
 //
 // commit_id 沿用上一次提交凭据：改名/补标题不是一次执行提交，不得让会话
 // generation（current_generation = layout:<commit_id>，fork 血缘来源）漂移。
@@ -158,6 +159,11 @@ func (store *storeEngine) setMessageTitleStored(key Key, title string) error {
 	head, err := store.readMessageHead(key)
 	if err != nil {
 		return err
+	}
+	// 自动标题是首写事实：已有非空标题时，后续回合/回填/冷恢复不得覆盖。
+	// 用户手动改名走 SessionMeta.alias，不经过 message head 的 Summary。
+	if strings.TrimSpace(head.Meta.Summary) != "" {
+		return nil
 	}
 	if head.Meta.Summary == title && head.Meta.SessionID == key.SessionID {
 		return nil // 幂等：标题未变不重复发布 head

@@ -48,6 +48,40 @@ func sessionReadsFixture(t *testing.T, rows int, projectID, sessionID string) (*
 	return NewSessionReads(stores.Router, nil), stores
 }
 
+func TestSessionReadsEventsPagesDurableRowsAfterSourceSeq(t *testing.T) {
+	reads, _ := sessionReadsFixture(t, 6, "", "sess-events")
+	page, err := reads.Events(context.Background(), "sess-events", 3, 2, nil)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if len(page.Events) != 2 || page.Events[0].SourceSeq != 4 || page.Events[1].SourceSeq != 5 {
+		t.Fatalf("events = %+v", page.Events)
+	}
+	if !page.HasMore || page.NextAfterSeq != 5 {
+		t.Fatalf("page metadata = %+v", page)
+	}
+}
+
+func TestSessionReadsEventsKindFilterScansPastSparseRows(t *testing.T) {
+	reads, _ := sessionReadsFixture(t, 6, "", "sess-events-kinds")
+	first, err := reads.Events(context.Background(), "sess-events-kinds", 0, 2, []string{"user_input"})
+	if err != nil {
+		t.Fatalf("first Events: %v", err)
+	}
+	if len(first.Events) != 2 || first.Events[0].SourceSeq != 1 ||
+		first.Events[1].SourceSeq != 3 || !first.HasMore || first.NextAfterSeq != 4 {
+		t.Fatalf("first filtered page = %+v", first)
+	}
+	second, err := reads.Events(context.Background(), "sess-events-kinds", first.NextAfterSeq, 2, []string{"user_input"})
+	if err != nil {
+		t.Fatalf("second Events: %v", err)
+	}
+	if len(second.Events) != 1 || second.Events[0].SourceSeq != 5 ||
+		second.HasMore || second.NextAfterSeq != 6 {
+		t.Fatalf("second filtered page = %+v", second)
+	}
+}
+
 // TestSessionReadsHistoryPagesShareSeamRow 是滚动修复那条协议保证的存储侧判据：
 // 相邻两页的"上一页首行"就是"下一页末行"（重叠恰好是接缝行，不是零重叠）。
 func TestSessionReadsHistoryPagesShareSeamRow(t *testing.T) {

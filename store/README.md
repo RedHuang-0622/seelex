@@ -18,11 +18,18 @@ into provider history. 会话存储只有**一种形态**（jsonl + json v8）�
 新后端须按 `Repository`/`stackJournal` 接口重写。
 
 **M10 装配边界**：`store.OpenStores` 一次打开数据根并返回 typed `Stores`
-（Router、Artifact、Context、Board、Teamwork、Role、RolePermissions、
+（Router、Artifact、Context、Board、TaskStates、Teamwork、Role、RolePermissions、
 ToolRecord、WorkUnits、Media）。组合根只把具体 owner 或消费方窄端口注入调用方；
 `BoardsFor*`、`TeamworkFor`、`ToolRecordFor` 与 `MediaStoreOf` 的运行期能力发现已删除。
 仍直接 import 根 `store` 的生产文件按 allowlist ratchet 管理，已从 19 收紧到 8；
 由 `e2e/TestStoreDDDM10FacadeGate` 的 allowlist ratchet 钉住，只许收缩。
+
+**TaskRecord 聚合通道（2026-11-06）**：`Stores.TaskStates` 是
+[`store/task`](task/README.md) 的唯一生产入口。每个会话在
+`<sessionRoot>/task-state.jsonl` 追加完整 `TaskStateSnapshot`；最后一条完整行是
+当前任务聚合。Append-only 历史允许 watermark-only 更新与残尾跳过，但不把
+Board、聊天正文或 `SessionRecord.Tasks` 当作第二事实源。根 `store` 只装配这个
+领域 owner，不解释 Todo 顺序或 Task 状态机。
 
 **写权租约的 epoch 行（wi-p0-lease）**：`LeaseEpochStore`（[`lease_epoch.go`](lease_epoch.go)）
 把"每会话一个单调 epoch + 当前持有者"持久在 `<sessions-json 根>/lease/session-<hash>/lease_epoch.json`，
@@ -104,7 +111,8 @@ JSON v8 会话路径、guide、module head 信封/checksum 与模块锁身份由
 | [README-storage.md](README-storage.md) | `json_layout`/`module_heads`/`fork_store`/`router_storage`/`stores`/`workunit_roots` | 存储引擎底座、组合根 owner 与作用域适配 |
 | [README-misc.md](README-misc.md) | 兜底卷：无前缀归属的测试文件 | 跨卷用例与基础回归 |
 
-领域包入口：[`board/README.md`](board/README.md) 是看板追加、折叠、压实、路径锁与
+领域包入口：[`task/README.md`](task/README.md) 是会话级 TaskRecord 聚合快照 owner；
+[`board/README.md`](board/README.md) 是看板追加、折叠、压实、路径锁与
 `BOARD.md` 渲染的唯一 owner；[`memory/README.md`](memory/README.md) 是**长期记忆**
 （项目记忆 / 全局记忆）追加式账本、确定性 `MEMORY.md` 渲染与词法检索的唯一 owner；
 [`internal/layout/README.md`](internal/layout/README.md)
@@ -202,6 +210,8 @@ flowchart LR
   T-R2/T-R3/T-LC/T-FK/T-WM/T-EV/T-SR/T-BL/T-CFG）。
 - 会话标题是 head 的目录枚举面（`head.Meta.Summary`）：`SetSessionTitleWorkspace`/
   `SessionTitleWorkspace` 提供写穿面与 header-only 只读面（不打开任何分片）。
+  自动标题只允许首次写入：head 已有非空 `Summary` 时，后续回合、回填或冷恢复
+  的标题写穿是幂等 no-op；用户手动改名走 `SessionMeta.alias`，不改写这里。
   标题写穿上线前落盘的会话没有标题，应用侧需要重建"用户第一问"时用
   `FirstUserInputsWorkspace`/`SessionGranularStore.FirstUserInputs`：**有界读**
   ——只打开首个消息分片（`Shards[0]`，且必须从 seq 1 起，否则说明首问已被 LRU
@@ -600,10 +610,14 @@ tmp 并显式报错。原因：Windows 上目标文件被任何句柄打开即�
 
 - **放置**：`<sessionRoot>/framework-events.json`，**逐行日志**（一条事实 = 一行
   `EventLogEntry`：`seq` + `payload`）。
-- **项目归属**：新写入必须使用会话绑定的 project 目录；hub 的 host journal 先解析
-  session→workspace 再写。冷启动扫描若发现旧 split 版本把日志放在默认
+- **写者**：生产写入只来自 sessiond（execution facts 与 host facts）。hub 只保留
+  只读 legacy reader，用于迁移、旧 busy 与孤儿审批兼容，不再 Append。
+- **项目归属**：新写入必须使用会话绑定的 project 目录。冷启动扫描若发现旧 split
+  版本把日志放在默认
   `project-<hash("")>`，会按同一 `session-<hash>` 目录合并读取最大 `seq`，避免
   `last_seq` 假归零。
+- **host fact seq**：`EventStore.AppendHostFactWorkspace` 与 execution fact 共用
+  会话事件序号空间；分配与追加在同一 `store.mu` 临界区，返回实际持久 `source_seq`。
 - **写形态 = 真追加**：`AppendFrameworkEvent` 以 `O_APPEND|O_CREATE` 写一行就返回，
   **不读旧内容、不重写整份文件** —— 临界区长度与事件库体积解耦（锁面审计 §2.9
   记的「读整份 → merge → 原子整文件重写」已移除；旧形态下每追加一条的代价随库

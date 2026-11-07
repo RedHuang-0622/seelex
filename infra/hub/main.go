@@ -44,6 +44,9 @@ func main() {
 	storePath := fs.String("store-path", "", "数据根里的会话目录（与主程序 -store 同口径）；给定后 hub 才仲裁写权租约")
 	debugEndpoint := fs.String("debug-endpoint", "", "debug 监听地址（只环回，如 127.0.0.1:0）；缺省不开 debug 面")
 	exitWhenDrained := fs.Bool("exit-when-drained", false, "一次 board.shutdown 收尾完成（在册宿主清零）后本进程自退（P2 级联的最后一步）")
+	trayMode := fs.Bool("tray", false, "由 hub 持有系统托盘：打开 GUI、管理 sessiond、关闭前端或完全退出")
+	guiBinary := fs.String("gui-binary", "", "托盘打开 GUI 的 exe；空则 SEELEX_GUI_BIN 或 hub 同目录")
+	pluginsDir := fs.String("plugins-dir", "", "托盘启动 GUI 时传给 -plugins 的插件根；空则沿用环境变量")
 	fs.Usage = usage(fs)
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
@@ -62,6 +65,9 @@ func main() {
 		StorePath:       *storePath,
 		DebugEndpoint:   *debugEndpoint,
 		ExitWhenDrained: *exitWhenDrained,
+		Tray:            *trayMode,
+		GUIBinary:       *guiBinary,
+		PluginsDir:      *pluginsDir,
 	}
 
 	switch {
@@ -109,6 +115,10 @@ func main() {
 		}
 	}()
 
+	tray := hubapp.NewHubTray(app)
+	tray.Start()
+	defer tray.Stop()
+
 	if err := app.Serve(); err != nil {
 		fmt.Fprintf(os.Stderr, "seelex-hub: %v\n", err)
 		if errors.Is(err, hubapp.ErrRuntimeNotWired) {
@@ -140,13 +150,16 @@ func usage(fs *flag.FlagSet) func() {
   --exit-when-drained
                     一次 board.shutdown 把在册宿主收干净之后，本进程自退（托盘"退出"的
                     级联最后一步）。关掉它 = 只收宿主、板继续常驻（本阶段的回滚口径）
+  --tray            hub 持有系统托盘：打开 GUI、关闭 GUI、收掉 sessiond 或完全退出
+  --gui-binary      托盘打开 GUI 的 exe；空则 SEELEX_GUI_BIN / hub 同目录
+  --plugins-dir     托盘启动 GUI 时传给 -plugins 的插件根
 
 退出码:
   0 正常 / 2 参数或装配错误 / 3 运行时未接线 / 4 本机已有另一个 hub（未改动 endpoint）
 
 说明:
   P1 已接线：单实例锁、endpoint 发现、hello 握手、session.list / session.create /
-  board.state，以及 host.register / host.heartbeat / host.append / host.deregister
+  board.state，以及 host.register / host.heartbeat / host.event.publish / host.deregister
   （写权租约：LEASE_HELD / EPOCH_STALE / host.lease_revoked）。
   其余契约方法显式回 METHOD_NOT_IMPLEMENTED。
 `)
