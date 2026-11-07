@@ -649,7 +649,7 @@ function renderMilestoneRow(frame) {
   const headTip = `打开里程碑详情页：${escapeHtml(frame.id)}（基本信息 / Work Item / 成员 / 依赖 / 动态）${contentTip}`;
   const name = String(frame.name || "").trim() || frame.id;
   const summaryBar = frame.window
-    ? `<span class="team-gantt-summary-bar" data-eff="${escapeHtml(eff)}" style="--start:${frame.window.offset};--span:${frame.window.span};--progress:${ratio}" title="里程碑进度：名下 ${frame.total} 件工作项已完成 ${frame.done} 件（${percent}%）">
+    ? `<span class="team-gantt-summary-bar" data-eff="${escapeHtml(eff)}" style="--slot:${frame.sum.s + 1};--slot-span:${Math.max(1, frame.sum.e - frame.sum.s)};--progress:${ratio}" title="里程碑进度：名下 ${frame.total} 件工作项已完成 ${frame.done} 件（${percent}%）">
           <span class="team-gantt-summary-progress"></span>
         </span>`
     : '<span class="team-gantt-empty-plot">尚未排活</span>';
@@ -759,7 +759,7 @@ function renderWorkItemRow(frame, row) {
   const avatar = role ? `<span class="team-gantt-item-avatar">${memberAvatar(role, 18)}</span>` : "";
   // 行内唯一可读文字 = 事项名；没有名字的工作项退回 id（按钮不能没有可读名）。
   const displayName = name || id;
-  const bar = `<span class="team-gantt-bar" data-eff="${escapeHtml(eff)}" data-item="${escapeHtml(id)}" style="--start:${row.offset};--span:${row.span}" title="${escapeHtml(tip)}"></span>`;
+  const bar = `<span class="team-gantt-bar" data-eff="${escapeHtml(eff)}" data-item="${escapeHtml(id)}" style="--slot:${row.slot + 1}" title="${escapeHtml(tip)}"></span>`;
   const attrs = `data-item="${escapeHtml(id)}" data-slot="${row.slot}"`;
   return `<div class="team-gantt-item-row" ${attrs} data-eff="${escapeHtml(eff)}">
       <div class="team-gantt-item-label">
@@ -1642,14 +1642,36 @@ export function renderTeamQueue(plan) {
         </button>
         ${sessionChip}
       </li>`;
-  }).join("");
+  });
   const humans = members.filter(member => memberKindOf(String(member.role || "")) === "human").length;
   const agents = members.length - humans;
-  return `<section class="team-section" data-team-queue>
+  // 3×2 网格翻页（2026-11-07 真机口径）：竖排一位一行在侧边栏里太占高。一页 6 位
+  // （3 列 × 2 行），多于 6 位出页脚 ‹ n/m ›（data-team-queue-goto 由 app.js 的看板
+  // 委托接管，页面切换走原生 scroll-snap，渲染件不持状态）；一页以内不付翻页税。
+  const pages = [];
+  for (let index = 0; index < rows.length; index += TEAM_ROSTER_PAGE_SIZE) {
+    pages.push(rows.slice(index, index + TEAM_ROSTER_PAGE_SIZE));
+  }
+  const pageList = pages.map((page, index) =>
+    `<div class="team-roster-page${index === 0 ? " is-current" : ""}" data-page="${index}"><ul class="team-roster">${page.join("")}</ul></div>`
+  ).join("");
+  const pager = pages.length > 1
+    ? `<div class="team-roster-pager">
+        <button type="button" class="team-roster-pager-btn is-openable" data-team-queue-goto="-1" aria-label="上一页成员">${icon("chevron_left", 14)}</button>
+        <span class="team-roster-pager-count" data-team-queue-count>1/${pages.length}</span>
+        <button type="button" class="team-roster-pager-btn is-openable" data-team-queue-goto="1" aria-label="下一页成员">${icon("chevron_right", 14)}</button>
+      </div>`
+    : "";
+  return `<section class="team-section" data-team-queue data-page="0">
       <div class="team-section-title"><span class="team-section-icon">${materialIcon("group", 14)}</span><span>团队成员</span><span class="team-section-count" title="在编 ${members.length} 位：Agent ${agents} 位${humans ? ` · Human ${humans} 位` : ""}">${members.length}</span><span class="team-section-hint">Agent ${agents}${humans ? ` · Human ${humans}` : ""} · 点头像看详情</span></div>
-      <ul class="team-roster">${rows}</ul>
+      <div class="team-roster-viewport"><div class="team-roster-pages">${pageList}</div></div>
+      ${pager}
     </section>`;
 }
+
+// TEAM_ROSTER_PAGE_SIZE 是成员排一页的人数（3 列 × 2 行）。maxMembers 默认 6 = 恰好一页，
+// 多于它才出页脚；这也是 preview 页 probe 与 app.js 共同默认的形状。
+export const TEAM_ROSTER_PAGE_SIZE = 6;
 
 // TEAMMATE_LIVE_PAGE_SIZE 是 WorkItemExecution 的进度页大小；正文由统一的
 // ConversationView 读取，不再从这里维护第二套实时消息/翻页渲染。
@@ -1823,9 +1845,11 @@ export const TEAM_BOARD_CSS = `
 .team-dag-ms-dep-badge .icon { width: 10px; height: 10px; }
 .team-gantt-ring { flex: none; width: 15px; height: 15px; }
 .team-dag-ms-count { flex: none; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-mid); font-variant-numeric: tabular-nums; }
-.team-gantt-group-plot, .team-gantt-item-plot { position: relative; min-width: 0; background-image: linear-gradient(to right, var(--border-hairline) 1px, transparent 1px); background-size: calc(100% / var(--team-gantt-columns, 1)) 100%; }
+/* 格子（plot）自己就是网格：列边界由背景线画出，条是格子里按 --slot 占位的单元。
+   2026-11-07 真机口径：进度条不再单独画一块浮在格子里——**格子的填色和边框就是条**。 */
+.team-gantt-group-plot, .team-gantt-item-plot { display: grid; grid-template-columns: repeat(var(--team-gantt-columns, 1), 1fr); position: relative; min-width: 0; background-image: linear-gradient(to right, var(--border-hairline) 1px, transparent 1px); background-size: calc(100% / var(--team-gantt-columns, 1)) 100%; }
 .team-gantt-group-plot { min-height: 34px; }
-.team-gantt-summary-bar { position: absolute; top: 50%; left: calc(var(--start) * 100%); width: calc(var(--span) * 100%); height: 12px; overflow: hidden; transform: translateY(-50%); opacity: 1; border: 1px solid var(--bar-edge, var(--border-strong)); border-radius: 999px; background: var(--bar-surface, var(--surface-2)); }
+.team-gantt-summary-bar { grid-row: 1; grid-column: var(--slot) / span var(--slot-span, 1); min-height: 34px; box-sizing: border-box; overflow: hidden; opacity: 1; border: 1px solid var(--bar-edge, var(--border-strong)); border-radius: 0; background: var(--bar-surface, var(--surface-2)); }
 /* 进度层：宽度 = 真实 done/total。它不是「装饰淡色」，是唯一表达「这块做到几成」的东西。 */
 .team-gantt-summary-progress { position: absolute; inset: 0 auto 0 0; width: calc(var(--progress, 0) * 100%); background: var(--bar-progress, var(--surface-3)); }
 .team-gantt-empty-plot { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--faint); font-size: var(--text-xs); }
@@ -1847,10 +1871,11 @@ export const TEAM_BOARD_CSS = `
 .team-gantt-item-plot:hover { background-color: color-mix(in srgb, var(--text-strong) 4%, transparent); }
 /* 甘特条 = 纯几何（2026-11-07 静态稿口径）：条内零文字零图标，状态全由描边 / 填充 / 虚实
    表达——done 实心、running/review 描边+浅底、failed 描边加粗、pending 虚线透明底。
-   条长 = 依赖槽位（--start / --span），五个状态同一几何，行高不因状态变化；条体恒定
-   不透明（透明度恒为 1），状态不借透明度表达。归属不再走条（旧 3px 身份左沿退场）：
-   行首头像承担身份，条只说状态。 */
-.team-gantt-bar { position: absolute; top: 50%; left: calc(var(--start) * 100%); box-sizing: border-box; width: calc(var(--span) * 100%); min-width: 34px; height: 16px; transform: translateY(-50%); opacity: 1; border: 1.5px solid var(--bar-edge, var(--row-line, var(--border-strong))); border-radius: var(--r-sm); background: var(--bar-surface, var(--surface-2)); transition: box-shadow var(--duration-fast) var(--ease-out); }
+   2026-11-07 真机口径升级：条不再是一块独立浮起的胶囊，**就是它那个表格单元**——
+   grid-column 按 --slot 占位，height:100% 铺满格子，填色与描边长在单元格上；列边界
+   与格线逐像素重合，五个状态同一几何，行高不因状态变化。条体恒定不透明（透明度恒为 1），
+   状态不借透明度表达。归属不再走条（旧 3px 身份左沿退场）：行首头像承担身份，条只说状态。 */
+.team-gantt-bar { grid-row: 1; grid-column: var(--slot) / span var(--slot-span, 1); box-sizing: border-box; min-height: 34px; height: 100%; opacity: 1; border: 1.5px solid var(--bar-edge, var(--row-line, var(--border-strong))); border-radius: 0; background: var(--bar-surface, var(--surface-2)); transition: box-shadow var(--duration-fast) var(--ease-out); }
 .team-gantt-bar[data-eff="done"] { border-color: var(--row-line, var(--border-strong)); background: var(--row-line, var(--border-strong)); }
 .team-gantt-bar[data-eff="pending"] { border-style: dashed; background: transparent; }
 .team-gantt-bar[data-eff="failed"] { border-width: 2px; }
@@ -1910,9 +1935,19 @@ export const TEAM_BOARD_CSS = `
    一位一个可点头像：identicon 承担身份（算法不改），状态点说在不在跑，队列徽标说压了
    几件事；全部小字进头像 title（状态 / 负担 / 队列 / 工作区 / 权责 / 类型），Agent 与
    Human 同一套行（不做两套组件体系）。 */
+/* 成员排 = 3×2 网格翻页（2026-11-07 真机口径）：一页 6 位，横向 scroll-snap 翻页，
+   页脚 ‹ n/m › 由 app.js 的看板委托接管（data-team-queue-goto）。一页以内不出页脚。 */
+.team-roster-viewport { min-width: 0; }
+.team-roster-pages { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth; scrollbar-width: none; }
+.team-roster-pages::-webkit-scrollbar { display: none; }
+.team-roster-page { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
+.team-roster-page .team-roster { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 4px; }
 .team-roster { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; min-width: 0; }
-.team-roster-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 7px 4px 5px; border-radius: var(--r-sm); transition: background-color var(--duration-fast) var(--ease-out); }
-.team-roster-row + .team-roster-row { border-top: 1px solid var(--border-hairline); }
+.team-roster-row { display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; padding: 7px 2px 5px; border-radius: var(--r-sm); transition: background-color var(--duration-fast) var(--ease-out); }
+.team-roster-pager { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding-top: 4px; font-size: var(--text-xs); color: var(--text-dim); }
+.team-roster-pager-btn { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--text-mid); cursor: pointer; }
+.team-roster-pager-btn:hover { border-color: var(--border-strong); color: var(--text-strong); }
+.team-roster-pager-count { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-mid); font-variant-numeric: tabular-nums; min-width: 24px; text-align: center; }
 .team-roster-row:hover { background: color-mix(in srgb, var(--text-strong) 4%, transparent); }
 .team-roster-member { position: relative; flex: none; display: inline-flex; align-items: center; padding: 0; border: 0; background: none; cursor: pointer; }
 .team-roster-avatar { display: inline-flex; flex: none; width: 24px; height: 24px; }

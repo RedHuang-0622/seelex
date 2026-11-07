@@ -3709,6 +3709,27 @@ function bindTeamBoardActions() {
       openTeamPage("teammate", openMember.dataset.teamMemberOpen);
       return;
     }
+    // 成员排 3×2 网格的页脚 ‹ › （data-team-queue-goto = ±1）：翻页状态就记在
+    // section[data-team-queue] 的 data-page 上（重渲后回第一页，渲染件保持无状态），
+    // 页面切换走原生 scroll-snap 滚动 + is-current 标记 + 页码文本同步。
+    const goto = event.target.closest?.("[data-team-queue-goto]");
+    if (goto) {
+      const queue = goto.closest("[data-team-queue]");
+      const pages = queue?.querySelector(".team-roster-pages");
+      if (queue && pages) {
+        const total = pages.children.length;
+        const current = Math.min(Math.max(Number(queue.dataset.page || 0), 0), total - 1);
+        const next = Math.min(Math.max(current + Number(goto.dataset.teamQueueGoto), 0), total - 1);
+        queue.dataset.page = String(next);
+        pages.scrollTo({ left: next * pages.clientWidth, behavior: "smooth" });
+        for (const [index, page] of [...pages.children].entries()) {
+          page.classList.toggle("is-current", index === next);
+        }
+        const count = queue.querySelector("[data-team-queue-count]");
+        if (count) count.textContent = `${next + 1}/${total}`;
+      }
+      return;
+    }
     const openRole = event.target.closest?.("[data-team-role-open]");
     if (!openRole?.dataset.teamRoleOpen) return;
     // 在编行同理：有"此刻那件事"就开那件事的会话（data-team-item 由渲染件按当前工作项写）。

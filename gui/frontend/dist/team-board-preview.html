@@ -268,14 +268,13 @@
       const bars = [...host.querySelectorAll(".team-gantt-bar")].map(bar => {
         const plot = bar.parentElement.getBoundingClientRect();
         const rect = bar.getBoundingClientRect();
-        const start = parseFloat(bar.style.getPropertyValue("--start")) || 0;
-        const span = parseFloat(bar.style.getPropertyValue("--span")) || 0;
-        // min-width 34px 会兜底极窄的条（窄栏低槽数）：宽差只对"自然宽度足够"的条断言。
-        const natural = span * plot.width;
+        // 条 = 格子本身（--slot 占位，铺满整格）：期望 left = 画布左 + (slot-1)×格宽，
+        // 期望宽 = 格宽（plot.width / 列数）。
+        const slot = parseFloat(bar.style.getPropertyValue("--slot")) || 1;
         return {
-          item: bar.dataset.item, eff: bar.dataset.eff, start, span,
-          leftDelta: round(rect.left - (plot.left + start * plot.width)),
-          widthDelta: natural >= 40 ? round(rect.width - natural) : null,
+          item: bar.dataset.item, eff: bar.dataset.eff, slot,
+          leftDelta: round(rect.left - (plot.left + (slot - 1) * plot.width / columns)),
+          widthDelta: round(rect.width - plot.width / columns),
           h: round(rect.height),
         };
       });
@@ -327,8 +326,8 @@
         scroll: { clientH: scroller.clientHeight, scrollH: scroller.scrollHeight, maxH: getComputedStyle(scroller).maxHeight },
         groups, members, bars, ticks,
         groupOverflow: groups.map((row, index) => round(host.querySelectorAll(".team-gantt-group")[index].scrollWidth - host.querySelectorAll(".team-gantt-group")[index].clientWidth)),
-        // 条子几何：left 全部对齐槽位；宽差只对自然宽度 ≥40px 的条断言（34px 兜底除外）。
-        barOk: bars.every(bar => Math.abs(bar.leftDelta) <= 1 && (bar.widthDelta === null || Math.abs(bar.widthDelta) <= 1)),
+        // 条子几何：条 = 格子本身，left 与宽都必须与所在列逐像素重合。
+        barOk: bars.every(bar => Math.abs(bar.leftDelta) <= 1 && Math.abs(bar.widthDelta) <= 1),
         // 一行一件事：每块的条数 = 行数 = 名下工作项数，且每行恰一条；行的横向溢出必须是 0。
         rowShapeOk: groups.every(row => row.bars === row.wis && row.wis === row.items && row.rowOverflow.every(n => n === 0)),
         tickOk: ticks.every(tick => Math.abs(tick.xDelta) <= 1),

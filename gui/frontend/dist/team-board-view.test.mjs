@@ -415,9 +415,13 @@ test("② 甘特条的 x/宽只有槽位比例变量，像素几何由 CSS 给",
     assert.doesNotMatch(style, /px/, `渲染件不写像素（几何只有 CSS 一份）：${style}`);
     assert.doesNotMatch(style, /width|height|left|top/, `渲染件不写定位：${style}`);
   }
-  assert.match(html, /class="team-gantt-bar" data-eff="done" data-item="wi-req" style="--start:0;--span:0\.333/);
-  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\s*\{[^}]*left:\s*calc\(var\(--start\)\s*\*\s*100%\)/);
-  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\s*\{[^}]*width:\s*calc\(var\(--span\)\s*\*\s*100%\)/);
+  assert.match(html, /class="team-gantt-bar" data-eff="done" data-item="wi-req" style="--slot:1"/);
+  // 2026-11-07 真机口径：条 = 表格单元本身。格子（plot）自己就是网格，条是格子里的
+  // 占位单元——填色与描边直接长在单元格上，不再浮一个独立小块出来。
+  assert.match(TEAM_BOARD_CSS, /\.team-gantt-item-plot\s*\{[^}]*display:\s*grid/);
+  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\s*\{[^}]*grid-column:\s*var\(--slot\)/);
+  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\s*\{[^}]*height:\s*100%/);
+  assert.doesNotMatch(TEAM_BOARD_CSS, /\.team-gantt-bar\s*\{[^}]*position:\s*absolute/, "条不许再绝对定位浮在格子里");
 });
 
 test("(a) 槽位 = max(end(deps))（finish→start 紧贴前驱右端）；倒序声明也一样", () => {
@@ -445,7 +449,7 @@ test("(b) 跨度 = 名下工作项的 min(slot)..max(end)：事实在 model 里�
   assert.deepEqual(ship.sum, { s: 0, e: 1, empty: false });
   const html = renderTeamGantt(MS_PLAN);
   assert.ok(build.window);
-  assert.match(html, /class="team-gantt-summary-bar"[^>]*--start:0;--span:1;--progress:0\.33/, "汇总条覆盖这一块的依赖槽位跨度");
+  assert.match(html, /class="team-gantt-summary-bar"[^>]*--slot:1;--slot-span:3;--progress:0\.33/, "汇总条按列占位覆盖这一块的依赖槽位跨度");
 });
 
 test("(c) 空里程碑：只写「尚未排活」，不画任何几何", () => {
@@ -541,9 +545,9 @@ test("(f2) 同槽并行 = 两行同一列（工作项不被切开，也不会互
     assert.equal((row.split("</div>")[0].match(/class="team-gantt-bar(?: is-wrapped)?" data-eff=/g) || []).length, 1, "一行恒一条");
   }
   const bar = id => html.match(new RegExp(`class="team-gantt-bar(?: is-wrapped)?" data-eff="[^"]*" data-item="${id}" style="([^"]*)"`));
-  assert.match(bar("z1")[1], /--start:0;--span:0\.5/);
-  assert.match(bar("z2")[1], /--start:0\.5;--span:0\.5/);
-  assert.match(bar("z3")[1], /--start:0\.5;--span:0\.5/);
+  assert.match(bar("z1")[1], /--slot:1/);
+  assert.match(bar("z2")[1], /--slot:2/);
+  assert.match(bar("z3")[1], /--slot:2/);
   assert.match(html, /依赖槽 1 · 同槽 2 件并行/, "同槽只报在提示里，不横切任务");
   assert.doesNotMatch(html, /--k:|--n:/);
 });
@@ -563,6 +567,23 @@ test("③ teammate 成员排（零文字）：头像入口 / 队列徽标 / titl
   assert.doesNotMatch(html, /team-member-assembly|team-queue-item|team-member-message/);
   assert.equal(renderTeamQueue({ members: [] }), "");
   assert.equal(renderTeamQueue({ plan: MS_PLAN }), "", "没有在编成员 = 这一节退场");
+});
+
+test("③b 成员排 3×2 网格翻页：一页六位，多于六位出页脚 ‹ n/m ›，横向 snap", () => {
+  const members = Array.from({ length: 8 }, (_, index) => ({ role: `role${index}`, status: "free" }));
+  const html = renderTeamQueue({ members });
+  assert.equal((html.match(/class="team-roster-page(?: is-current)?"/g) || []).length, 2, "8 位 = 两页（一页 3×2=6 位）");
+  assert.equal((html.match(/class="team-roster-row/g) || []).length, 8, "8 位都在（翻页不裁人）");
+  assert.match(html, /data-team-queue-goto="-1"/, "页脚上一页按钮");
+  assert.match(html, /data-team-queue-goto="1"/, "页脚下一页按钮");
+  assert.match(html, /data-team-queue-count>1\/2</, "页码从第一页起");
+  assert.match(html, /data-page="0"[^>]*class="team-roster-page is-current"|class="team-roster-page is-current" data-page="0"/, "当前页有标记");
+  assert.match(TEAM_BOARD_CSS, /\.team-roster-page \.team-roster\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*1fr\)/);
+  assert.match(TEAM_BOARD_CSS, /\.team-roster-pages\s*\{[^}]*scroll-snap-type:\s*x\s*mandatory/);
+  // 六位以内（默认 maxMembers=6）不出页脚：网格直接摆满，不为小队付翻页税。
+  const small = renderTeamQueue(MS_PLAN);
+  assert.doesNotMatch(small, /data-team-queue-goto/);
+  assert.match(small, /class="team-roster-page(?: is-current)?"/, "单页也走同一网格结构");
 });
 
 test("③ 每位成员的头像由稳定身份生成：同一位跨渲染一致，不同位不同图", () => {
