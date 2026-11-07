@@ -2,12 +2,16 @@ package assemble
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	frameworktools "github.com/RedHuang-0622/Seele/tools"
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
+	"github.com/RedHuang-0622/Seele/types"
 
+	seelectxtokens "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/tokens"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/backend/tool/task"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -113,6 +117,13 @@ func (r *Runtime) AssignEmployeePermissions(roles []dto.RoleSpec) error {
 }
 
 // EmployeePermissions 读回装配期分配过的员工权限（巡检/诊断面）。
+// ToolKindOf 满足 contract 的工具类别判据端口（见 contract.ToolKindOfFor）：
+// 判据本体唯一落在 backend/tool/registry.KindOf，本方法只做同身份委托，
+// 不复制任何前缀判断；未知名回空串。
+func (r *Runtime) ToolKindOf(toolName string) string {
+	return toolreg.KindOf(toolName)
+}
+
 func (r *Runtime) EmployeePermissions() []toolreg.EmployeePermission {
 	if r == nil || r.permission == nil {
 		return nil
@@ -421,3 +432,32 @@ func sameToolCatalog(left, right []Tool) bool {
 // isProjectScopedTool 是工具注册域 `ProjectScopedToolName` 的**同身份别名**：名单只有一份
 // （与注册面同一份常量，P21-31 归位），两处各写一遍迟早漂移。
 var isProjectScopedTool = toolreg.ProjectScopedToolName
+
+// Tool 是**折叠后的可见工具条目**（目录/冻结目录/计量层共用的形状）。
+type Tool struct {
+	Name        string
+	Description string
+	// SchemaTokens 是 wire 参数 schema 的 token 估算（M2/P2）：summarizeTools
+	// 在目录折叠处就地序列化 Parameters 计数，随冻结目录缓存——计量层不再用
+	// 常数近似 schema，也不必回头找引擎要 schema 原文。
+	SchemaTokens int
+}
+
+// summarizeTools 把引擎可见工具折成目录条目：参数 schema 在折叠处一次序列化
+// （M2/P2）——wire 上的 schema 字节就是这份 Parameters 的 JSON，token 估算随
+// 目录缓存，不再被丢弃。
+func summarizeTools(tools []types.Tool) []Tool {
+	result := make([]Tool, 0, len(tools))
+	for _, tool := range tools {
+		encoded, err := json.Marshal(tool.Function.Parameters)
+		if err != nil {
+			encoded = nil
+		}
+		result = append(result, Tool{
+			Name: tool.Function.Name, Description: tool.Function.Description,
+			SchemaTokens: seelectxtokens.Count(string(encoded)),
+		})
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
+	return result
+}

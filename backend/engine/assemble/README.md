@@ -1710,6 +1710,7 @@ content never enters engine history, the visible conversation, or storage.
 - `func (r *Runtime) SetRoleSessionOwnerResolver(resolver func(sessionID string) (string, bool))` — SetRoleSessionOwnerResolver 注入"角色会话（员工/评审者）→ 宿主主会话"的读面：
 - `func (r *Runtime) AssignEmployeePermissions(roles []dto.RoleSpec) error` — AssignEmployeePermissions 实现 contract.EmployeePermissionPort：在**装配期**把
 - `func (r *Runtime) EmployeePermissions() []toolreg.EmployeePermission` — EmployeePermissions 读回装配期分配过的员工权限（巡检/诊断面）。
+- `func (r *Runtime) ToolKindOf(toolName string) string` — ToolKindOf 满足 contract 的工具类别判据端口（见 contract.ToolKindOfFor）：
 - `func (r *Runtime) bashDiagnosticMiddleware() frameworktools.Middleware` — bashDiagnosticMiddleware marks entry to and exit from the framework tool
 - `func (r *Runtime) ensureDockerForRuntime(ctx context.Context) error` — ensureDockerForRuntime 是 tools 域的接线面：按 limits 配置执行自动恢复
 - `func (r *Runtime) observeBash(event toolreg.BashDiagnosticEvent)` — observeBash 投递 scoped bash 诊断事件（工具调用不可被诊断改变；观察者

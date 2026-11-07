@@ -28,6 +28,9 @@ writer、Store 和 fork 复制共用该常量，避免字符串命名空间漂�
 `engine_capabilities.go` 集中适配 routed/resident engine、session prompt、
 working-history release、activate/unload/bundle release、session-backed 与
 per-session execution 等可选能力；组合根不再各自复制 type assertion 和回退策略。
+`ToolKindOfFor` 是工具能力/权限类别（kind）判据的注入口：判据本体唯一落在
+[`backend/tool/registry`](../backend/tool/registry/README.md) 的 `KindOf`，
+引擎实现只做同身份委托；未实现时投影 Kind 回退空串（旧事件无 kind 的兼容态）。
 
 `contract/protocol/event_units.go` 是完整协议轮次与段落边界的唯一实现；
 `contract/dto/queue_item.go` 是 durable queue 的只读恢复 DTO。Store 与 backend
@@ -193,6 +196,7 @@ go test ./contract -run 'TestBM00' -count=1
 - `func SetSystemPromptFor(engine ChatEngine, sessionID, prompt string) bool` — SetSystemPromptFor writes a session prompt when the engine supports it.
 - `func SupportsSystemPromptFor(engine ChatEngine) bool` — SupportsSystemPromptFor reports whether session-routed prompt writes are
 - `func ActivateSession(engine ChatEngine, sessionID string) (bool, error)` — ActivateSession creates the explicit engine bundle when supported.
+- `func ToolKindOfFor(runtime RuntimePort) func(string) string` — ToolKindOfFor 返回引擎 runtime 的工具类别判据函数（唯一判据在
 - `func UnloadSession(engine ChatEngine, sessionID string) (bool, error)` — UnloadSession unloads one resident session bundle when supported.
 - `func ReleaseSessionBundle(engine ChatEngine, sessionID string) bool` — ReleaseSessionBundle releases one resident engine bundle.
 - `func SessionBacked(engine ChatEngine) bool` — SessionBacked reports whether the engine owns a reentrant session-backed

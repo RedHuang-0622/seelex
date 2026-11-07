@@ -192,3 +192,28 @@ func TestRoleWorkScopeIsPerRound(t *testing.T) {
 		t.Fatalf("只有员工做工那两轮该出声，实际 %d 帧", reported)
 	}
 }
+
+// TestRoleToolActivityCarriesToolKind 钉住：员工回合工具活动的 kind 来自
+// backend/tool/registry 的唯一判据（started/completed 两帧同值），前端按类别
+// 显示图标时不需要第二份前缀判断。
+func TestRoleToolActivityCarriesToolKind(t *testing.T) {
+	runtime := newTestRuntime(t)
+	defer runtime.Shutdown()
+	var got []dto.RoleToolActivity
+	runtime.SetRoleToolCallback(func(event dto.RoleToolActivity) { got = append(got, event) })
+	scope := roleWorkScope{MainSessionID: "s-main", RoleName: "impl", RoleSessionID: "role-impl"}
+	ctx := withRoleWorkScope(context.Background(), scope)
+	hooks := runtime.roleLoopHooks()
+	hooks.OnToolStart(ctx, session.ToolCallInfo{Turn: 1, Name: "read_file", Arguments: "{}"})
+	hooks.OnToolStart(ctx, session.ToolCallInfo{Turn: 2, Name: "bash", Arguments: "{}"})
+
+	if len(got) != 2 {
+		t.Fatalf("两次工具调用应发两帧，得到 %d 帧：%+v", len(got), got)
+	}
+	if want := toolreg.KindOf("read_file"); got[0].Kind != want {
+		t.Fatalf("read_file 的 kind 应为判据给的 %q，得到 %q：%+v", want, got[0].Kind, got[0])
+	}
+	if want := toolreg.KindOf("bash"); got[1].Kind != want {
+		t.Fatalf("bash 的 kind 应为判据给的 %q，得到 %q：%+v", want, got[1].Kind, got[1])
+	}
+}

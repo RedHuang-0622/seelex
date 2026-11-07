@@ -50,6 +50,10 @@ type Deps struct {
 	// AsyncOutputTail 返回作业输出文件末尾的**有界窗口**（同 `RuntimePort.AsyncOutputTail`）：
 	// 不推进游标、不消费输出。未注入 = 作业行详情没有输出正文（只有读数）。
 	AsyncOutputTail func(handle string, maxBytes int) dto.AsyncOutputTail
+	// ToolKindOf 是工具能力/权限类别（kind）的判据端口：唯一判据在
+	// backend/tool/registry.KindOf，装配处经 contract.ToolKindOfFor 注入。
+	// 本包不复制判据；未注入（nil）⇒ 详情消息 Kind 回退空串（兼容态）。
+	ToolKindOf func(toolName string) string
 }
 
 // ViewPort 是 Snapshot revision bump 的窄接口。
@@ -67,6 +71,8 @@ type Coordinator struct {
 	// asyncRuns / asyncOutputTail 是后台作业行的两个只读入口（见 async_job_detail.go）。
 	asyncRuns       func() []dto.AsyncRunRecord
 	asyncOutputTail func(handle string, maxBytes int) dto.AsyncOutputTail
+	// toolKindOf 是工具类别判据端口（唯一判据在 backend/tool/registry.KindOf）。
+	toolKindOf func(toolName string) string
 }
 
 // NewCoordinator 构造 subagentview 协调器。
@@ -77,6 +83,7 @@ func NewCoordinator(deps Deps) *Coordinator {
 		commitToolRecord:  deps.CommitToolRecord,
 		asyncRuns:         deps.AsyncRuns,
 		asyncOutputTail:   deps.AsyncOutputTail,
+		toolKindOf:        deps.ToolKindOf,
 	}
 }
 
@@ -468,8 +475,13 @@ func (c *Coordinator) adaptSubagentConversation(messages []contract.EngineMessag
 		}
 		message := model.Message{Role: msg.Role, Content: content}
 		if msg.Name != "" || msg.ToolCallID != "" {
+			toolKind := ""
+			if c.toolKindOf != nil {
+				toolKind = c.toolKindOf(msg.Name)
+			}
 			message.Tool = &model.ToolCall{
 				ID: msg.ToolCallID, Name: msg.Name, Status: dto.ToolEventSuccess,
+				Kind: toolKind,
 			}
 		}
 		adapted = append(adapted, message)

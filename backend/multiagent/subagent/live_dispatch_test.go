@@ -164,3 +164,15 @@ func TestLiveDispatcherStageAndToolEventProjection(t *testing.T) {
 		t.Fatalf("Duration → DurationMS 换算不对：%d", tool.Tool.DurationMS)
 	}
 }
+
+// TestToolEventToDTOCarriesKind 钉住：运行态事件上的 kind（来自 registry 唯一判据）
+// 必须原样投进实时流 DTO——实时推送面与详情面同一类别，不许在这里丢失或重算。
+func TestToolEventToDTOCarriesKind(t *testing.T) {
+	projected := ToolEventToDTO(SubagentToolEvent{
+		ID: "tool-1", NodeID: "node-a", Name: "write_file", Kind: "write",
+		Status: dto.ToolEventRunning,
+	})
+	if projected.Kind != "write" {
+		t.Fatalf("实时流 DTO 必须携带运行态事件的 kind，得到 %q", projected.Kind)
+	}
+}

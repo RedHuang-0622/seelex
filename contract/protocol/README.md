@@ -17,7 +17,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `state.go` | Snapshot、会话、消息、Runtime、Plan、WorkItem 与 clone helper。 |
+| `state.go` | Snapshot、会话、消息、Runtime、Plan、WorkItem 与 clone helper。`ToolCall.Kind` 是工具能力/权限类别（`read|write|bash|computer|async|web|plugin`，空 = 未知；判据唯一在 `backend/tool/registry.KindOf`，经 `contract.ToolKindOfFor` 注入主会话投影）。 |
 | `context.go` | Task checkpoint、transcript 与 active skill 投影。 |
 | `fork.go` | 会话 fork 请求与血缘 DTO。 |
 | `event_units.go` | 完整协议轮次切分、Event 段落边界与 fork cut 的唯一实现。 |

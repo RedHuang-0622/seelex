@@ -33,6 +33,10 @@ type RoleToolActivity struct {
 	Status string `json:"status,omitempty"`
 	Result string `json:"result,omitempty"`
 	Error  string `json:"error,omitempty"`
+	// Kind 是工具能力/权限类别（read | write | bash | computer | async | web |
+	// plugin；空 = 未知，前端按空回退）。判据唯一落在 backend/tool/registry.KindOf，
+	// 本结构只携带判据的读数，不复制判据。旧事件无 kind ⇒ 空串，wire 逐字兼容。
+	Kind string `json:"kind,omitempty"`
 	// StartedAt 是这一轮工具调用的开始时刻；Duration 只在 completed 帧上有意义。
 	StartedAt time.Time     `json:"started_at,omitempty"`
 	Duration  time.Duration `json:"duration,omitempty"`

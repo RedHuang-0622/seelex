@@ -55,6 +55,20 @@ type Service struct {
 	components serviceComponents
 }
 
+// toolKindOf 解析工具能力/权限类别（kind）的判据端口：唯一判据在
+// backend/tool/registry.KindOf，经 contract.ToolKindOfFor 从引擎 runtime 取值。
+// nil 安全：未装配引擎（极简宿主）时返回恒空串函数，投影 Kind 回退兼容态
+// （旧事件无 kind）。消费方只调用本函数取 kind，不自写判据。
+func (service *Service) toolKindOf() func(string) string {
+	if service == nil || service.Deps.Runtime == nil {
+		return func(string) string { return "" }
+	}
+	if kindOf := contract.ToolKindOfFor(service.Deps.Runtime); kindOf != nil {
+		return kindOf
+	}
+	return func(string) string { return "" }
+}
+
 // projectBoardSink 在锁内只复制接口值；外部同步器不得在装配锁下执行。
 // 注入可发生在两个回合之间，工具完成段只消费这份快照。
 func (service *Service) projectBoardSink() board.ProjectBoardSink {

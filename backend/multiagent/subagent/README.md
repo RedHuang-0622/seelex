@@ -215,6 +215,7 @@ go build ./...
 - `func TestLiveDispatcherHistoryPageKeepsWindowBound(t *testing.T)`
 - `func TestLiveDispatcherRecordAssistantNeedsSubscriber(t *testing.T)`
 - `func TestLiveDispatcherStageAndToolEventProjection(t *testing.T)`
+- `func TestToolEventToDTOCarriesKind(t *testing.T)` — TestToolEventToDTOCarriesKind 钉住：运行态事件上的 kind（来自 registry 唯一判据）
 
 ### resume_units.go
 
@@ -390,6 +391,7 @@ go build ./...
 ### tool_events.go
 
 - `func NewToolEventState() *ToolEventState` — NewToolEventState 构造子代理工具事件分发器。
+- `func (s *ToolEventState) SetToolKindOf(kindOf func(toolName string) string)` — SetToolKindOf 注入工具类别判据（唯一判据在 backend/tool/registry.KindOf）。
 - `func (s *ToolEventState) SetCallback(callback func(SubagentToolEvent))` — SetCallback 注入子代理工具活动观察者。主代理工具仍由 ToolHookBridge
 - `func (s *ToolEventState) Subscribe(fn func(SubagentToolEvent)) func()` — Subscribe 注册额外的工具事件观察者（多消费者：main 的 SetCallback 之外，
 - `func (s *ToolEventState) Publish(event SubagentToolEvent)` — Publish 派发一条子代理工具事件（无观察者则丢弃）。
@@ -398,3 +400,4 @@ go build ./...
 ### tool_events_test.go
 
 - `func TestToolEventStateMultiObserver(t *testing.T)` — TestToolEventStateMultiObserver 验证工具事件多观察者：
+- `func TestMiddlewareStampsToolKindFromPort(t *testing.T)` — TestMiddlewareStampsToolKindFromPort 钉住「子代理工具事件的 kind 来自注入的判据

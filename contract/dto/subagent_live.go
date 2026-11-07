@@ -106,15 +106,19 @@ func (s *ToolEventStatus) UnmarshalJSON(data []byte) error {
 
 // SubagentTool 是子代理工具调用的实时投影（含结果预览）。
 type SubagentTool struct {
-	ID         string          `json:"id"`
-	NodeID     string          `json:"node_id"`
-	Name       string          `json:"name"`
-	Arguments  string          `json:"arguments,omitempty"`
-	Result     string          `json:"result,omitempty"`
-	Error      string          `json:"error,omitempty"`
-	Status     ToolEventStatus `json:"status"` // running | success | error
-	StartedAt  time.Time       `json:"started_at,omitempty"`
-	DurationMS int64           `json:"duration_ms,omitempty"`
+	ID        string          `json:"id"`
+	NodeID    string          `json:"node_id"`
+	Name      string          `json:"name"`
+	Arguments string          `json:"arguments,omitempty"`
+	Result    string          `json:"result,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	Status    ToolEventStatus `json:"status"` // running | success | error
+	// Kind 是工具能力/权限类别（read | write | bash | computer | async | web |
+	// plugin；空 = 未知，前端按空回退）。判据唯一落在 backend/tool/registry.KindOf，
+	// 本结构只携带判据的读数，不复制判据。旧事件无 kind ⇒ 空串，wire 逐字兼容。
+	Kind       string    `json:"kind,omitempty"`
+	StartedAt  time.Time `json:"started_at,omitempty"`
+	DurationMS int64     `json:"duration_ms,omitempty"`
 }
 
 // SubagentToolEvent 是子代理工具调用的有界活动投影（详情数据面；runtime 事件
@@ -129,6 +133,10 @@ type SubagentToolEvent struct {
 	Result    string          `json:"result,omitempty"`
 	Error     string          `json:"error,omitempty"`
 	Status    ToolEventStatus `json:"status"`
-	StartedAt time.Time       `json:"started_at,omitempty"`
-	Duration  time.Duration   `json:"duration,omitempty"`
+	// Kind 是工具能力/权限类别（read | write | bash | computer | async | web |
+	// plugin；空 = 未知，前端按空回退）。判据唯一落在 backend/tool/registry.KindOf，
+	// 本结构只携带判据的读数，不复制判据。旧事件无 kind ⇒ 空串，wire 逐字兼容。
+	Kind      string        `json:"kind,omitempty"`
+	StartedAt time.Time     `json:"started_at,omitempty"`
+	Duration  time.Duration `json:"duration,omitempty"`
 }

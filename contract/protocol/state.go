@@ -235,6 +235,11 @@ type ToolCall struct {
 	// 的形状，所以字段本身是枚举、读回按词折一次——转换点 `ToolCallStatusOfRecord`。
 	Status   dto.ToolEventStatus `json:"status"`
 	Duration time.Duration       `json:"duration,omitempty"`
+	// Kind 是工具能力/权限类别（read | write | bash | computer | async | web |
+	// plugin；空 = 未知，前端按空回退）。判据唯一落在 backend/tool/registry.KindOf，
+	// 经 contract 能力端口（ToolKindOfFor）注入到主会话投影；本结构只携带判据的
+	// 读数，不复制判据。旧存档/旧事件无 kind ⇒ 空串，wire 逐字兼容。
+	Kind string `json:"kind,omitempty"`
 	// ResultRef 是完整工具输出的归档引用（仅当输出超过快照截断阈值时
 	// 设置）：快照里的 Result 只含预览，前端"加载完整输出"经
 	// ToolResultContent 按此 ref 分页读回。空 = 输出未截断（Result 即全文）。
@@ -319,7 +324,11 @@ type RuntimeState struct {
 	Tokens          string                   `json:"tokens"`
 	// ContextCache 是 L1 前缀复用读面。只报告本地复用命中量，不冒充
 	// provider usage / cached_tokens。
-	ContextCache      *dto.ContextCacheView      `json:"context_cache,omitempty"`
+	ContextCache *dto.ContextCacheView `json:"context_cache,omitempty"`
+	// ContextUsage 是上下文分段占用读面（四区 + 工具 schema + board 粗估；
+	// 缓存命中读数刻意不在内）。owner：kernel/context；投影路径与
+	// ContextCache 相同（viewstate 收集，未装配时留空，前端整块退场）。
+	ContextUsage      *dto.ContextUsageView      `json:"context_usage,omitempty"`
 	Replan            ReplanMonitor              `json:"replan"`
 	Plan              *PlanState                 `json:"plan,omitempty"`
 	Plugins           []PluginInfo               `json:"plugins,omitempty"`            // 完整插件列表（含描述）
@@ -868,6 +877,10 @@ const (
 type Tool struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
+	// SchemaTokens 是 wire 参数 schema 的 token 估算（M2/P2）：随工具目录
+	// 一次序列化、随冻结目录缓存；CountFixed 用它替换「64 token/工具常数」
+	// 的 schema 近似。`json:"-"`：宿主侧计量事实，不进前端 visible_tools。
+	SchemaTokens int `json:"-"`
 }
 type SkillInfo struct {
 	Name        string `json:"name"`

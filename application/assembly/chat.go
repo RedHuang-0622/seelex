@@ -201,7 +201,7 @@ func (service *Service) appendHistoryLockedFor(sessionID string, history []contr
 			}
 		}
 		for _, call := range historyMessage.ToolCalls {
-			service.components.view.AppendMessageWithOriginLockedFor(sessionID, "tool", "", &model.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments, Status: dto.ToolEventSuccess}, origin)
+			service.components.view.AppendMessageWithOriginLockedFor(sessionID, "tool", "", &model.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments, Status: dto.ToolEventSuccess, Kind: service.toolKindOf()(call.Name)}, origin)
 		}
 		if historyMessage.Role == "tool" {
 			visible, ref, truncated, totalChars := service.boundToolResultForSnapshot(historyMessage.Name, historyMessage.Content)
@@ -209,6 +209,7 @@ func (service *Service) appendHistoryLockedFor(sessionID string, history []contr
 				ID: historyMessage.ToolCallID, Name: historyMessage.Name,
 				Result: visible, Status: dto.ToolEventSuccess,
 				ResultRef: ref, Truncated: truncated, TotalChars: totalChars,
+				Kind: service.toolKindOf()(historyMessage.Name),
 			}, origin)
 		}
 	}

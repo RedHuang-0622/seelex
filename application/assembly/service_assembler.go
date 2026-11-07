@@ -298,6 +298,10 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		// 「会话 → 只读投影」，转发与缓存的责任留给桥（未装配 teamwork 时
 		// TeamworkBoardViewFor 走类型断言失败分支返回 nil）。
 		Teamwork: teamworkBoardViewPort{service: service},
+		// 上下文分段占用读面（四区 + 工具 schema + board 粗估）：owner 是
+		// context 域协调器；本服务构造顺序 view 先于 context，端口取值延迟到
+		// 投影收集时（与 Goals/Teamwork 同一懒取姿势）。
+		ContextUsage: contextUsageViewPort{service: service},
 		RefreshWorkTableLocked: func(tasks []dto.TaskRecord, asyncRuns []dto.AsyncRunRecord) {
 			if runtime := service.components.workTableRuntime; runtime != nil {
 				runtime.RefreshLocked(tasks, asyncRuns)
@@ -505,6 +509,14 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 				},
 			}, sessionID)
 		},
+		// board 粗估的行集来源（usage_view.go；nil 安全——运行面未装配时
+		// board 段诚实缺席）。
+		Boards: func(sessionID string) []model.BoardSnapshot {
+			if runtime := service.components.workTableRuntime; runtime != nil {
+				return runtime.BoardsSnapshot(sessionID)
+			}
+			return nil
+		},
 		CompactionIndex: compactionIndex,
 	})
 	service.components.providerRecovery = context_runtime.NewRecovery(context_runtime.RecoveryDeps{
@@ -544,6 +556,9 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 			}
 			return service.Deps.Runtime.AsyncOutputTail(handle, maxBytes)
 		},
+		// 工具类别判据端口：详情会话里的工具消息 kind 取 backend/tool/registry
+		// 的唯一判据（经 contract.ToolKindOfFor 注入，本包不复制判据）。
+		ToolKindOf: service.toolKindOf(),
 	})
 	service.assembleSubagentApplication()
 	service.components.input = assembler.ports.InputRouter(contract.InputRouteHandlers{

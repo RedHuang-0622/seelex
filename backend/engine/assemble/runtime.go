@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -373,10 +372,6 @@ func (r *Runtime) SetTurnArchiver(archiver seelexctx.TurnArchiver) {
 
 // Account 账号路由摘要（域本体在 account/）。
 type Account = account.Account
-type Tool struct {
-	Name        string
-	Description string
-}
 
 func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	planDecisionTimeout := cfg.PlanDecisionTimeout
@@ -514,6 +509,9 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 			return r.toolEvents.Subscribe(fn)
 		},
 	})
+	// 工具类别判据端口：子代理工具事件的 kind 取 backend/tool/registry.KindOf
+	// （唯一判据；域包不复制前缀判断，见 ToolEventState.SetToolKindOf）。
+	r.toolEvents.SetToolKindOf(toolreg.KindOf)
 	// 媒体域（待随图队列 + 会话媒体分区读写法）：宿主就是本 Runtime——它只经
 	// media.Host 的两格读面（HistoryRouter / SessionProjectID）回看状态。
 	r.media = toolmedia.New(r)
@@ -975,15 +973,5 @@ func (r *Runtime) PerSessionExecution() bool { return true }
 // UnbindProjectRoot makes filesystem and shell tools fail closed until a
 // project is selected.
 func (r *Runtime) UnbindProjectRoot() { r.projectScope.Unbind() }
-func summarizeTools(tools []types.Tool) []Tool {
-	result := make([]Tool, 0, len(tools))
-	for _, tool := range tools {
-		result = append(result, Tool{
-			Name: tool.Function.Name, Description: tool.Function.Description,
-		})
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
-	return result
-}
 
 type runtimeBudgetProvider struct{ runtime *Runtime }

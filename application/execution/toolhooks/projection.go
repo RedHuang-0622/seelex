@@ -44,10 +44,14 @@ type ProjectionDeps struct {
 	PublishEvent               func(kind event.EventKind, revision uint64, requestID, sessionID string, payload any)
 	RecordOutcome              func(sessionID, name string, status dto.ToolEventStatus, toolErr error)
 	RefreshWorkTable           func()
-	PersistToolBoundary        func(ctx context.Context, sessionID, toolCallID string) (dto.PersistedFact, error)
-	NotePersistedFact          func(sessionID string, fact dto.PersistedFact) error
-	NotifyProjectBoard         func(name string, toolErr error, sessionID string)
-	PublishRuntime             func(sessionID, requestID string)
+	// ToolKindOf 是工具能力/权限类别（kind）的判据端口：唯一判据在
+	// backend/tool/registry.KindOf，装配处经 contract.ToolKindOfFor 从引擎取值注入。
+	// 本投影不自写判据；未注入（nil）⇒ 完成帧 Kind 回退空串（旧事件无 kind 的兼容态）。
+	ToolKindOf          func(toolName string) string
+	PersistToolBoundary func(ctx context.Context, sessionID, toolCallID string) (dto.PersistedFact, error)
+	NotePersistedFact   func(sessionID string, fact dto.PersistedFact) error
+	NotifyProjectBoard  func(name string, toolErr error, sessionID string)
+	PublishRuntime      func(sessionID, requestID string)
 }
 
 // ProjectionApplication owns tool start/complete projection ordering.
@@ -145,9 +149,13 @@ func (application *ProjectionApplication) Complete(
 	emit("toolhook.complete.task.done")
 	status, errorText := application.deps.ToolStatus(name, toolErr)
 	visibleContent, resultRef, truncated, totalChars := application.deps.BoundToolResult(name, result)
+	toolKind := ""
+	if application.deps.ToolKindOf != nil {
+		toolKind = application.deps.ToolKindOf(name)
+	}
 	application.deps.MutateTool(sessionID, id, &model.ToolCall{
 		ID: id, Name: name, Result: visibleContent, Error: errorText,
-		Status: status, Duration: duration,
+		Status: status, Duration: duration, Kind: toolKind,
 		ResultRef: resultRef, Truncated: truncated, TotalChars: totalChars,
 	})
 	application.deps.MirrorActiveView()

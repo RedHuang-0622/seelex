@@ -49,10 +49,13 @@ type ConversationRecord struct {
 	Reasoning  string                 `json:"reasoning_content,omitempty"`
 	ToolName   string                 `json:"tool_name,omitempty"`
 	ToolCallID string                 `json:"tool_call_id,omitempty"`
-	Status     string                 `json:"status,omitempty"`
-	Error      string                 `json:"error,omitempty"`
-	At         time.Time              `json:"at,omitempty"`
-	Truncated  bool                   `json:"truncated,omitempty"`
+	// ToolKind 是工具能力/权限类别（kind 词表见 backend/tool/registry.KindOf 的判据；
+	// 这里只承载，不判据。旧数据无值时前端回退默认图标）。
+	ToolKind  string    `json:"tool_kind,omitempty"`
+	Status    string    `json:"status,omitempty"`
+	Error     string    `json:"error,omitempty"`
+	At        time.Time `json:"at,omitempty"`
+	Truncated bool      `json:"truncated,omitempty"`
 }
 
 // ConversationViewRequest is shared by all three adapters. Limit<=0 uses the

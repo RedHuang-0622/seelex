@@ -32,6 +32,30 @@ func TestMainRecordsPreserveOrderAndToolRows(t *testing.T) {
 	}
 }
 
+// TestMainRecordsCarryToolKind：kind 判据的唯一落点在 backend/tool/registry，这里只
+// 钉"记录承载"——tool_call 与 tool_result 两帧同值，旧消息（Tool.Kind 为空）不编造。
+func TestMainRecordsCarryToolKind(t *testing.T) {
+	records := MainRecords([]protocol.Message{
+		{
+			ID: "a1", Role: "assistant",
+			Tool: &protocol.ToolCall{ID: "call-1", Name: "computer_click", Kind: "computer", Status: dto.ToolEventSuccess},
+		},
+		{
+			ID: "a2", Role: "assistant",
+			Tool: &protocol.ToolCall{ID: "call-2", Name: "bash", Status: dto.ToolEventSuccess},
+		},
+	})
+	if len(records) != 4 { // [assistant a1, tool_call(computer), assistant a2, tool_call(bash)]
+		t.Fatalf("records = %#v", records)
+	}
+	if records[1].ToolKind != "computer" {
+		t.Fatalf("tool_call ToolKind = %q, want computer", records[1].ToolKind)
+	}
+	if records[3].ToolKind != "" {
+		t.Fatalf("legacy frame ToolKind = %q, want empty (不编造类别)", records[3].ToolKind)
+	}
+}
+
 func TestMainRecoveryClassifiesLiveColdAndInterrupted(t *testing.T) {
 	if got := MainRecovery(protocol.SessionSnapshot{Resident: true}); got != dto.RecoveryLive {
 		t.Fatalf("live = %q", got)
