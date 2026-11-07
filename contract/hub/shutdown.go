@@ -9,6 +9,8 @@ package hub
 //  1. **回执不等收尾**：板受理之后立刻回 `{accepted, hosts[], mode}`。等它收完
 //     再回，驱动就会卡在一条 RPC 上——而托盘的"退出"必须立刻让人看到反应。
 //     真实的收尾事实由推送面告知（逐条 `host.drained`，最后是板自己退出）。
+//     `wait=true` 是调用方显式请求的同步屏障：只等 sessiond 全部退出，仍不等待
+//     frontend/hub 生命周期；用于保证关窗发生在会话宿主收完之后。
 //  2. **不新增错误码**：形状不对回既有的 `CAPABILITY_MISSING` + remedy；
 //     `errors.go` 仍然是 13 个（"只加不删"包含"不因为新命令加新码"）。
 //  3. **幂等**：板已经在收尾时再收到一次，照旧回 `accepted=true` 与当前在册宿主，
@@ -35,6 +37,10 @@ type BoardShutdownParams struct {
 	Mode string `json:"mode,omitempty"`
 	// TimeoutMS 留空/<=0 = DefaultShutdownTimeoutMS。
 	TimeoutMS int `json:"timeout_ms,omitempty"`
+	// Wait makes the RPC return only after all claimed hosts are gone (or have
+	// been killed by the bounded timeout). Default false preserves the accepted
+	// receipt semantics.
+	Wait bool `json:"wait,omitempty"`
 }
 
 // Normalized 归一化请求，并对词表外的 mode 显式失败（不把未知口径当 drain）。
@@ -51,7 +57,7 @@ func (p BoardShutdownParams) Normalized() (BoardShutdownParams, bool) {
 	if timeout <= 0 {
 		timeout = DefaultShutdownTimeoutMS
 	}
-	return BoardShutdownParams{Mode: mode, TimeoutMS: timeout}, true
+	return BoardShutdownParams{Mode: mode, TimeoutMS: timeout, Wait: p.Wait}, true
 }
 
 // BoardShutdownResult 是 `board.shutdown` 的回执。

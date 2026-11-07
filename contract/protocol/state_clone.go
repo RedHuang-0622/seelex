@@ -89,6 +89,7 @@ func CloneRuntimeState(runtime RuntimeState) RuntimeState {
 	}
 	copyRuntime.SubAgentTree = cloneSubAgentTree(runtime.SubAgentTree)
 	copyRuntime.WorkTable = CloneWorkItems(runtime.WorkTable)
+	copyRuntime.Boards = CloneBoardSnapshots(runtime.Boards)
 	copyRuntime.WorkTableBatches = CloneWorkTableBatches(runtime.WorkTableBatches)
 	copyRuntime.TeamworkBoard = CloneTeamworkBoardView(runtime.TeamworkBoard)
 	return copyRuntime

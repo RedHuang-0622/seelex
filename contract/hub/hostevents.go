@@ -218,8 +218,9 @@ type HostAppendParams struct {
 // 落盘序号是真相（重启后仍在），推送 seq 是本进程的投递计数（重启从 1 起）。
 // 宿主拿到它只用于"确认这一段确实落了盘"，不拿它当推送序号。
 type HostAppendResult struct {
-	Accepted  int      `json:"accepted"`
-	StoredSeq []uint64 `json:"stored_seq"`
+	Accepted    int      `json:"accepted"`
+	StoredSeq   []uint64 `json:"stored_seq,omitempty"`
+	DeliverySeq []uint64 `json:"delivery_seq,omitempty"`
 }
 
 // HostInput 是一次回合的用户输入。

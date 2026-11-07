@@ -100,17 +100,22 @@ type SessionRecovery struct {
 
 // ConversationChatRequest is one user turn. WaitMS<=0 uses the adapter default.
 type ConversationChatRequest struct {
-	Message string `json:"message"`
-	WaitMS  int    `json:"wait_ms,omitempty"`
+	Message     string `json:"message"`
+	WaitMS      int    `json:"wait_ms,omitempty"`
+	ClientMsgID string `json:"client_msg_id,omitempty"`
 }
 
 // ChatReceipt is the bounded chat result. When TimedOut is true, JobHandle is
 // the durable in-process handle for fetching the eventual reply.
 type ChatReceipt struct {
-	Accepted  bool                 `json:"accepted"`
-	SessionID string               `json:"session_id,omitempty"`
-	JobHandle string               `json:"job_handle,omitempty"`
-	Reply     string               `json:"reply,omitempty"`
-	TimedOut  bool                 `json:"timed_out,omitempty"`
-	State     SessionRecoveryState `json:"state,omitempty"`
+	Accepted    bool                 `json:"accepted"`
+	SessionID   string               `json:"session_id,omitempty"`
+	ClientMsgID string               `json:"client_msg_id,omitempty"`
+	TurnID      string               `json:"turn_id,omitempty"`
+	Queued      bool                 `json:"queued,omitempty"`
+	QueueIndex  int                  `json:"queue_index"`
+	JobHandle   string               `json:"job_handle,omitempty"`
+	Reply       string               `json:"reply,omitempty"`
+	TimedOut    bool                 `json:"timed_out,omitempty"`
+	State       SessionRecoveryState `json:"state,omitempty"`
 }

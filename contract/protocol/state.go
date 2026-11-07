@@ -284,12 +284,13 @@ type PerfStats struct {
 	Revision uint64 `json:"revision"`
 }
 type ChatState struct {
-	Running     bool      `json:"running"`
-	RequestID   string    `json:"request_id,omitempty"`
-	StartedAt   time.Time `json:"started_at,omitempty"`
-	Error       string    `json:"error,omitempty"`
-	QueuedCount int       `json:"queued_count"`          // 排队中的输入数
-	InputQueue  []string  `json:"input_queue,omitempty"` // 排队消息内容（TUI 显示用）
+	Running         bool            `json:"running"`
+	RequestID       string          `json:"request_id,omitempty"`
+	StartedAt       time.Time       `json:"started_at,omitempty"`
+	Error           string          `json:"error,omitempty"`
+	QueuedCount     int             `json:"queued_count"`                // 排队中的输入数
+	InputQueue      []string        `json:"input_queue,omitempty"`       // 字符串兼容投影（TUI/旧客户端）
+	InputQueueItems []ChatQueueItem `json:"input_queue_items,omitempty"` // 带 client_msg_ids 的权威队列投影
 }
 type RuntimeState struct {
 	Model      string `json:"model"`
@@ -344,6 +345,9 @@ type RuntimeState struct {
 	// fork 子代理 → 扁平 WorkItem 行，含任务打点 trace）。有界（行数上限
 	// limits.work_table_rows，trace 上限 limits.plan_node_events）。
 	WorkTable []WorkItem `json:"work_table,omitempty"`
+	// Boards are the authoritative domain projections used to compose
+	// WorkTableView in the frontend.
+	Boards []BoardSnapshot `json:"boards,omitempty"`
 	// WorkTableBatches 是工作表格的批次分片头（按 CreatedAt 升序；空批次
 	// 归入「早期任务」置底）。前端按 batch_id 分组渲染。
 	WorkTableBatches []WorkTableBatch `json:"work_table_batches,omitempty"`
@@ -785,20 +789,6 @@ type WorkTableBatch struct {
 	Counts    map[string]int `json:"counts"`
 }
 
-// WorkTableEvent 是 worktable.changed 增量的 payload（表格 + 批次头 +
-// 可选子代理树增量，不整份 runtime）。
-//
-// SubAgentTree 是"树内容变化时才随包下发"的增量（nil = 本次不带、前端保留
-// 既有树；空数组 = 树已清空）。详情入口在前端要先把行解析成节点（Plan DSL
-// 或子代理树投影），而树只由整份快照与 runtime.changed 携带；同一批次还有
-// 子代理在跑时，表格行已经通过本事件到达、树却还没到，详情点开会静默失败
-// （2026-09-13 回归），因此树跟随表格增量一起送达。
-type WorkTableEvent struct {
-	Items        []WorkItem             `json:"items"`
-	Batches      []WorkTableBatch       `json:"batches,omitempty"`
-	SubAgentTree []dto.SubAgentTreeNode `json:"subagent_tree"`
-}
-
 // TaskChangedEvent 是 task.changed 增量的 payload：单个 task 的内部变更
 // （状态/打点/retry），Task 是 WorkItem 同构快照。
 type TaskChangedEvent struct {
@@ -1096,6 +1086,7 @@ type SessionRuntime struct {
 	// WorkTable 是工作台统一工作表格的权威投影（本会话槽）。
 	WorkTable        []WorkItem       `json:"work_table,omitempty"`
 	WorkTableBatches []WorkTableBatch `json:"work_table_batches,omitempty"`
+	Boards           []BoardSnapshot  `json:"boards,omitempty"`
 	// TeamworkBoard 是本会话团队看板的只读投影（计划 + 作业行 + 审计流水；
 	// 未装配 teamwork 或该会话没有计划时为 nil，前端整块退场）。
 	// 契约：docs/arch/team-board-gui-tui-contract.md。

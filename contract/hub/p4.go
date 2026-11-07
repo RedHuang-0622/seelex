@@ -61,6 +61,12 @@ type WorkspaceWriteResult struct {
 	Environment *protocol.WorkspaceEnvironmentInfo `json:"environment,omitempty"`
 	Created     *dto.WorkspaceCreateBatchResult    `json:"created,omitempty"`
 	AuditSeq    uint64                             `json:"audit_seq,omitempty"`
+	// WorkspaceID is the authoritative project/workspace identity produced by
+	// create/bind. Settings propagation uses this rather than guessing from an
+	// empty request field after the side effect has happened.
+	WorkspaceID   string `json:"workspace_id,omitempty"`
+	AuditError    string `json:"audit_error,omitempty"`
+	SettingsError string `json:"settings_error,omitempty"`
 }
 
 // WorkspaceAuditPayload records the board-side decision context without file
@@ -74,6 +80,7 @@ type WorkspaceAuditPayload struct {
 	WorkspaceID string `json:"workspace_id,omitempty"`
 	RelPath     string `json:"rel_path,omitempty"`
 	Name        string `json:"name,omitempty"`
+	Created     int    `json:"created,omitempty"`
 	At          string `json:"at"`
 }
 

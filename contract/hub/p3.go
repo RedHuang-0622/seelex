@@ -74,16 +74,21 @@ func WorkspaceWriteAllowedByTier(tier string) bool {
 }
 
 type PolicyResult struct {
-	BoolValue   *bool    `json:"bool_value,omitempty"`
-	StringValue string   `json:"string_value,omitempty"`
-	IntValue    int      `json:"int_value,omitempty"`
-	Strings     []string `json:"strings,omitempty"`
-	Explicit    *bool    `json:"explicit,omitempty"`
-	Account     string   `json:"account,omitempty"`
-	AccountSet  *bool    `json:"account_set,omitempty"`
+	BoolValue       *bool    `json:"bool_value,omitempty"`
+	StringValue     string   `json:"string_value,omitempty"`
+	IntValue        int      `json:"int_value,omitempty"`
+	Strings         []string `json:"strings,omitempty"`
+	Explicit        *bool    `json:"explicit,omitempty"`
+	Account         string   `json:"account,omitempty"`
+	AccountSet      *bool    `json:"account_set,omitempty"`
+	SettingsVersion uint64   `json:"settings_version,omitempty"`
+	SettingsError   string   `json:"settings_error,omitempty"`
 }
 
 type PolicyChangedPayload struct {
 	SessionID string `json:"session_id"`
 	Op        string `json:"op"`
+	Scope     string `json:"scope,omitempty"`
+	ScopeID   string `json:"scope_id,omitempty"`
+	Version   uint64 `json:"version,omitempty"`
 }

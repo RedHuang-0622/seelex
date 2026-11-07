@@ -160,4 +160,29 @@ package hub
 //   - v18：`media.attach` 改为有界分块上传：`upload_id/offset/finish`，
 //     单帧 512 KiB、总图 5 MiB；sessiond 拼接后只在 finished 帧调用媒体 owner。
 //     旧的一帧整图形状不再兼容，两侧必须同版本。**只加不删**。
-const ProtoVersion = 18
+//
+//   - v19：会话事件所有权迁移。新增 `host.event.publish`（宿主实时事件只进
+//     会话 lane，不写 hub 事件库）与 `session.events`（从 sessiond 的持久
+//     message 事件源按 source_seq 有界补读）；新增 board live payload 与双水位
+//     source_seq/persisted_seq。
+//
+//   - v20：workspace 审计下移到 sessiond，并给 `host.invoke` 增加由 hub 注入的
+//     actor 元数据。`workspace.write` 回执新增权威 workspace ID 与显式的
+//     audit/settings 降级字段；旧端不得把这些缺失静默当成成功。`host.append`
+//     从本版起只返回迁移错误，会话事实与 host facts 的唯一写者是 sessiond。
+//
+//   - v21：新增 `host.subsession.reclaim`。team owner 停止 teammate/WorkItem
+//     作业后，只能把待回收 session 交给 hub；hub 按持久团队计划与绑定账本校验
+//     归属，再在无写权域中幂等回收。旧端认不出该名字时必须显式失败。**只加不删**。
+//
+//   - v22：新增 `frontend.close`。hub 按 hello 在线身份吊销调用方 frontend
+//     连接，并在回执出线后终止其 PID；`board.shutdown` 同样按 sessiond →
+//     frontend → hub 的全局顺序收尾。**只加不删**。
+//
+//   - v23：新增 `session.attach`（B3，形状见 attach.go）。驱动回会话改为一次
+//     原子挂接：回执同时带基线一屏 + 宿主视图现场 + 水位（source_seq 坐标）+
+//     书签之后的持久补读页 + 当前宿主期号；缓存期号不匹配时回执显式要求整份
+//     重装（resync=full）。升版理由与 v2 同一把尺：旧板子认不出这个方法名，
+//     必须让它显式回 UNKNOWN_METHOD，而不是让驱动退回三段式切换还自以为成功。
+//     **只加不删**：既有方法、帧字段、错误码零改动。
+const ProtoVersion = 23

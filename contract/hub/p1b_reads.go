@@ -43,8 +43,10 @@ type AccountListResult struct {
 
 // AccountSelectResult acknowledges the account selected by the host owner.
 type AccountSelectResult struct {
-	Name     string `json:"name"`
-	Selected bool   `json:"selected"`
+	Name            string `json:"name"`
+	Selected        bool   `json:"selected"`
+	SettingsVersion uint64 `json:"settings_version,omitempty"`
+	SettingsError   string `json:"settings_error,omitempty"`
 }
 
 // Workspace read operation identities.

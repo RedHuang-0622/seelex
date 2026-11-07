@@ -1,11 +1,15 @@
 package hub
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // HostRegisterParams is the single wire shape for host.register.
 type HostRegisterParams struct {
-	UPID   UPID                `json:"upid"`
-	Parent *SubsessionIdentity `json:"parent,omitempty"`
+	UPID      UPID                `json:"upid"`
+	ProjectID string              `json:"project_id,omitempty"`
+	Parent    *SubsessionIdentity `json:"parent,omitempty"`
 }
 
 // Validate checks the host identity and optional parent identity.
@@ -23,15 +27,17 @@ func (p HostRegisterParams) Validate() error {
 
 // HostRegisterResult is the single wire shape for a host.register reply.
 type HostRegisterResult struct {
-	Lease               Lease    `json:"lease"`
-	Registered          bool     `json:"registered"`
-	EpochAssigned       bool     `json:"epoch_assigned"`
-	PreviousEpoch       uint64   `json:"previous_epoch,omitempty"`
-	Takeover            bool     `json:"takeover,omitempty"`
-	InterruptedTurns    []string `json:"interrupted_turns,omitempty"`
-	LeaseTTLMS          int64    `json:"lease_ttl_ms"`
-	HeartbeatIntervalMS int64    `json:"heartbeat_interval_ms"`
-	ServerTime          string   `json:"server_time"`
+	Lease               Lease           `json:"lease"`
+	Registered          bool            `json:"registered"`
+	EpochAssigned       bool            `json:"epoch_assigned"`
+	PreviousEpoch       uint64          `json:"previous_epoch,omitempty"`
+	Takeover            bool            `json:"takeover,omitempty"`
+	InterruptedTurns    []string        `json:"interrupted_turns,omitempty"`
+	LeaseTTLMS          int64           `json:"lease_ttl_ms"`
+	HeartbeatIntervalMS int64           `json:"heartbeat_interval_ms"`
+	ServerTime          string          `json:"server_time"`
+	SettingsVersion     uint64          `json:"settings_version,omitempty"`
+	Settings            json.RawMessage `json:"settings,omitempty"`
 }
 
 // Validate checks a granted lease when registration succeeded.

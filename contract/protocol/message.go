@@ -8,6 +8,7 @@
 package model
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -17,6 +18,10 @@ type Message struct {
 	ID      string `json:"id"`
 	Role    string `json:"role"`
 	Content string `json:"content,omitempty"`
+	// ClientMsgIDs 是促成这条用户消息的前端提交身份。普通提交通常只有一个；
+	// 多条排队输入在同一回合晋升合并时保留全部身份，前端据此撤掉对应乐观行
+	// 而不按正文文本猜测。
+	ClientMsgIDs []string `json:"client_msg_ids,omitempty"`
 	// EventSeq 是这条可见消息对应的持久事件行序号（0 = 旧数据/消息不在完整
 	// 段落中）。编辑与 fork 只认这个后端事实，不按前端窗口位置猜。
 	EventSeq uint64 `json:"event_seq,omitempty"`
@@ -69,6 +74,11 @@ const (
 // 属于哪个角色会话、哪一轮哪一单元。零值 = 单 agent 会话的旧数据，前端
 // 按 provider role 文案回退（AGENT/SYSTEM），因此生产者只在有归属时填写。
 type MessageOrigin struct {
+	// ID 是可选的消息身份。非空时可见消息必须使用它，而不是由视图维护的
+	// 展示序号另派一个 ID；transcript 行使用自己的事件序号坐标，助手流式
+	// 占位使用本轮稳定身份。这样 live delta 不会因不可见事件造成 seq 空洞
+	// 而撞到持久 user 行。
+	ID            string
 	RoleName      string
 	RoleSessionID string
 	RoundID       uint64
@@ -84,6 +94,9 @@ type MessageOrigin struct {
 	// 旁路数据——放在这里，两个 append 点（起始 / 队列晋升）都只用照抄一次，
 	// 不会出现"实时行没图、冷恢复有图"的两套观感。
 	Images []dto.ComposerImage
+	// ClientMsgIDs 与 Message.ClientMsgIDs 同源：用户提交身份随可见消息、
+	// transcript 与冷恢复一起走，不能在视图投影时丢失。
+	ClientMsgIDs []string
 }
 
 // MessageOriginOf 把一条 transcript 事件行映射成可见消息的归属（含随行图片）。
@@ -92,9 +105,14 @@ type MessageOrigin struct {
 // 从**同一条事件行**推出同一份归属。映射各写一遍的话，每加一个字段（比如这次的
 // 用户图片）就必然会漏掉其中一边——"实时行有图、晋升后没图"正是这么长出来的。
 func MessageOriginOf(event TranscriptEvent) MessageOrigin {
+	id := event.MessageID
+	if id == "" && event.Seq > 0 {
+		id = fmt.Sprintf("message-%d", event.Seq)
+	}
 	return MessageOrigin{
+		ID:       id,
 		RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
 		RoundID: event.RoundID, UnitSeq: event.UnitSeq, EventSeq: event.Seq,
-		Images: event.Images,
+		Images: event.Images, ClientMsgIDs: append([]string(nil), event.ClientMsgIDs...),
 	}
 }

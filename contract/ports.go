@@ -493,13 +493,17 @@ type RolePromptPort interface {
 // 2026-10-12 J-1a 起不再注入（员工入职面板退场）；nil 时应用层返回可展示错误，
 // 角色回合回退内置提示词（见 backend/engine/assemble/runtime_role_prompt.go）。
 type Dependencies struct {
-	Engine     ChatEngine
-	Runtime    RuntimePort
-	Plugins    PluginPort
-	Skills     SkillPort
-	Sessions   SessionPort
-	Workspace  WorkspacePort
-	Events     event.Hub
+	Engine    ChatEngine
+	Runtime   RuntimePort
+	Plugins   PluginPort
+	Skills    SkillPort
+	Sessions  SessionPort
+	Workspace WorkspacePort
+	Events    event.Hub
+	// LiveEvents is the optional synchronous real-time sink. When present, a
+	// session event is published to the host lane before the producing
+	// application call returns; nil keeps local EventHub-only behavior.
+	LiveEvents LiveEventPublisher
 	Approval   ApprovalBroker
 	RolePrompt RolePromptPort
 	// EmployeePermissions 是"装配员工时分配员工权限"的写面：员工权限与用户权限
@@ -533,6 +537,12 @@ type Dependencies struct {
 	// 它是装配期常量而不是每轮现算：系统提示是**稳定前缀**，同一进程内必须逐字节稳定，
 	// 否则前缀缓存与压缩边界每轮都会变。
 	EnvironmentSection string
+}
+
+// LiveEventPublisher publishes one already-projected application event to the
+// sessiond live lane. Implementations must return only after lane admission.
+type LiveEventPublisher interface {
+	PublishLive(event.Event) error
 }
 
 // ToolRecordSnapshotStore 把一个会话的工具记录读数落进**会话自己的**存储。

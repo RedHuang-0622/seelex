@@ -101,6 +101,20 @@ type TaskRecord struct {
 	Trace        []TaskTracePoint `json:"trace,omitempty"`
 }
 
+// TaskStateSnapshot is the durable task aggregate for one session. Revision is
+// monotonic within that session; PersistedSeq ties the snapshot to the message
+// event watermark used when it was written.
+type TaskStateSnapshot struct {
+	Version      int          `json:"version"`
+	Revision     uint64       `json:"revision"`
+	PersistedSeq uint64       `json:"persisted_seq"`
+	Records      []TaskRecord `json:"records"`
+	UpdatedAt    time.Time    `json:"updated_at,omitempty"`
+}
+
+// TaskStateVersion is the current TaskStateSnapshot schema version.
+const TaskStateVersion = 1
+
 // TaskSpec 是 task 创建入参（主动 taskadd 或被动生命周期装配）。
 type TaskSpec struct {
 	ID           string   `json:"id,omitempty"` // 主动留空 → 按 kind 生成进程内唯一的 task:<n> / todo:<n>

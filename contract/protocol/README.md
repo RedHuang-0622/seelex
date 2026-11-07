@@ -32,6 +32,11 @@
 契约枚举直接复用 `contract/dto`，不维护第二份词表。clone helper 保持原实现的
 切片、map、指针与嵌套节点深拷贝语义。
 
+可见消息 ID 与 transcript 事件坐标必须同源：`MessageOriginOf` 优先使用事件行
+已有的 `MessageID`，否则由事件 `Seq` 生成 `message-<seq>`。不可见 internal
+事件不会让实时 delta 与持久 user 行各自派号；助手流式占位使用独立的
+`turn:<request_id>:assistant` 身份，由最终 `message.added` 的持久 ID 收敛。
+
 ## 数据流
 
 领域协调器构造本包值类型，Application 组装 Snapshot，`middle/protocol/event`
@@ -102,7 +107,7 @@ go test ./contract -run 'TestBM00' -count=1
 
 ### message.go
 
-- `func MessageOriginOf(event TranscriptEvent) MessageOrigin` — MessageOriginOf 把一条 transcript 事件行映射成可见消息的归属（含随行图片）。
+- `func MessageOriginOf(event TranscriptEvent) MessageOrigin` — MessageOriginOf 把一条 transcript 事件行映射成可见消息的稳定 ID、事件坐标与归属（含随行图片）。
 
 ### state.go
 

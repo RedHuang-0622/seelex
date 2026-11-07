@@ -41,10 +41,12 @@ type AccountDraft struct {
 // 名字必须回传：账号名由账号档里的位置推导（`agent-1`、`agent-2`…），界面不能
 // 自己猜——猜错了后面"选中账号/改窗口/查余额"全会打到不存在的账号上。
 type AccountAddResult struct {
-	Name     string `json:"name"`
-	Role     string `json:"role"`
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
+	Name            string `json:"name"`
+	Role            string `json:"role"`
+	Provider        string `json:"provider"`
+	Model           string `json:"model"`
+	SettingsVersion uint64 `json:"settings_version,omitempty"`
+	SettingsError   string `json:"settings_error,omitempty"`
 }
 
 // AccountDetails 是账号编辑窗口可读的非秘密字段。APIKey 永不回传；界面只在
@@ -57,6 +59,8 @@ type AccountDetails struct {
 	BaseURL         string `json:"base_url"`
 	ReasoningEffort string `json:"reasoning_effort"`
 	APIKeySet       bool   `json:"api_key_set"`
+	SettingsVersion uint64 `json:"settings_version,omitempty"`
+	SettingsError   string `json:"settings_error,omitempty"`
 }
 
 // AccountUpdate 是账号编辑的输入。Name 与 Role 是身份，不允许借编辑改名或搬家；

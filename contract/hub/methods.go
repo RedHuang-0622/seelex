@@ -34,6 +34,11 @@ const (
 	// 翻页必须含接缝行（相邻页重叠 ≥1 行），否则驱动没有行身份可钉视口。
 	MethodSessionSnapshot = "session.snapshot"
 	MethodSessionHistory  = "session.history"
+	MethodSessionEvents   = "session.events"
+	// 驱动 → 板：会话挂接（v23 新增，见 attach.go）。一次 RPC = 基线 + 水位 +
+	// 补读页 + 宿主期号，取代"先关旧订阅 → 拉快照 → 再建新订阅"的三段式。
+	MethodSessionAttach = "session.attach"
+	MethodFrontendClose = "frontend.close"
 
 	// 驱动 → 板：孤儿审批的人工处置（v4 新增，见 orphan.go）。
 	//
@@ -105,6 +110,7 @@ const (
 	MethodHostRegister        = "host.register"
 	MethodHostHeartbeat       = "host.heartbeat"
 	MethodHostAppend          = "host.append"
+	MethodHostEventPublish    = "host.event.publish"
 	MethodHostApprovalOpen    = "host.approval.open"
 	MethodHostApprovalClosed  = "host.approval.closed"
 	MethodHostSubsessionSpawn = "host.subsession.spawned"
@@ -116,6 +122,10 @@ const (
 	// 幂等口径是载荷里的 (sub_id, seq)。定名不用 host.subagent.progress：
 	// 与上面两个生命周期方法同族才是同一批事实（§4.3 第 2 条）。
 	MethodHostSubsessionProgress = "host.subsession.progress"
+	// MethodHostSubsessionReclaim lets a team owner ask the hub to remove a
+	// sibling session after jobs are stopped. The hub validates the target
+	// against the persisted team plan/bindings before deleting anything.
+	MethodHostSubsessionReclaim = "host.subsession.reclaim"
 
 	MethodHostDrained    = "host.drained"
 	MethodHostDeregister = "host.deregister"
@@ -180,6 +190,9 @@ func DriverToBoardMethods() []string {
 		MethodBoardShutdown,
 		MethodSessionSnapshot,
 		MethodSessionHistory,
+		MethodSessionEvents,
+		MethodSessionAttach,
+		MethodFrontendClose,
 		MethodOrphanList,
 		MethodOrphanDispose,
 		MethodExecutionSubagentList,
@@ -242,6 +255,7 @@ func HostToBoardMethods() []string {
 		MethodHostRegister,
 		MethodHostHeartbeat,
 		MethodHostAppend,
+		MethodHostEventPublish,
 		MethodHostApprovalOpen,
 		MethodHostApprovalClosed,
 		MethodHostSubsessionSpawn,
@@ -249,6 +263,7 @@ func HostToBoardMethods() []string {
 		MethodHostDrained,
 		MethodHostDeregister,
 		MethodHostSubsessionProgress,
+		MethodHostSubsessionReclaim,
 	}
 }
 
