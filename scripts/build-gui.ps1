@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # Seelex Windows GUI build and package script.
 # Usage:
 #   .\scripts\build-gui.ps1 [-Version "v0.0.2"] [-BuildKind Publish|Dev]
