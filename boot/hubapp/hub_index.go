@@ -62,7 +62,7 @@ func reindexIndexFromStore(storePath string, index apphub.SessionIndex, seeder a
 	if strings.TrimSpace(storePath) == "" {
 		return apphub.ReindexReport{}, nil
 	}
-	// 与 resolveLeases/buildHostEventJournal 同一口径：repository.root =
+	// 与 resolveLeases/buildLegacyEventReader 同一口径：repository.root =
 	// `<dataRoot>/sessions-json`（用 Config.Normalize 求，不自己拼）。
 	config, err := storesession.Config{}.Normalize(filepath.Dir(storePath))
 	if err != nil {

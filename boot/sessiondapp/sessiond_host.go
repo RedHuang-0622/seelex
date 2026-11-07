@@ -17,7 +17,7 @@ import (
 
 // 本文件是 `seelex-sessiond` 的宿主主循环（wi-p2-host）：
 // 起进程 → 连板 → host.register（带 upid + epoch）→ heartbeat（10s，兼续租）
-// → 收 host.deliver 跑既有 EnginePort 回合、事件经 host.append 上行
+// → 收 host.deliver 跑既有 EnginePort 回合、事件经 host.event.publish 上行
 // → 退出时 host.drained + host.deregister。
 //
 // 三个不变式（验收判据直接测它们）：
@@ -46,6 +46,8 @@ type TurnRunner interface {
 type InflightStore interface {
 	// RecordStart 在回合真正开始前落盘标记。
 	RecordStart(ctx context.Context, mark InflightMark) error
+	// Read returns the surviving marker from a previous host incarnation.
+	Read(ctx context.Context, sessionID string) (InflightMark, bool, error)
 	// Clear 在回合终止事件落盘后删掉标记。
 	Clear(ctx context.Context, sessionID, turnID string) error
 }
@@ -68,6 +70,8 @@ type HostOptions struct {
 	StateDir string
 	// SessionID 是本进程承载的会话（一会话一进程）。
 	SessionID string
+	// ProjectID is the durable project binding for project-scoped settings.
+	ProjectID string
 	// DataRoot 是 in-flight 标记的落点（`<dataRoot>/sessiond/inflight/`）。
 	DataRoot string
 	// Turn 是回合执行器（必填）。
@@ -83,6 +87,10 @@ type HostOptions struct {
 	// 未注册 → METHOD_NOT_IMPLEMENTED——隧道不等于任意透传。
 	Invocations map[string]InvokeHandler
 	Inflight    InflightStore
+	// Persist appends one sessiond-owned durable fact before live publication
+	// and returns the store-assigned durable seq. nil keeps lightweight
+	// in-memory tests and does not create a hub journal.
+	Persist func(event contracthub.HostEvent) (uint64, error)
 	// ResolveApproval applies one user decision to the host-owned approval
 	// broker. nil means this host cannot resolve interactions.
 	ResolveApproval func(decisionID, optionID string) error
@@ -127,13 +135,15 @@ type SessiondHost struct {
 	upid   contracthub.UPID
 	lease  contracthub.Lease
 
-	mu       sync.Mutex
-	running  string
-	cancel   context.CancelFunc
-	draining bool
-	stopped  bool
-	stale    bool
-	ackedSeq uint64
+	mu              sync.Mutex
+	running         string
+	cancel          context.CancelFunc
+	draining        bool
+	stopped         bool
+	stale           bool
+	ackedSeq        uint64
+	settingsVersion uint64
+	settings        json.RawMessage
 
 	// subsessions 是**子进程面**（nil = 本进程不委派）：由 Serve 按装配开关接上
 	// （见 attachSubsessions）。它是"谁还没收尸"的唯一登记簿——Shutdown 路径靠它
@@ -204,6 +214,8 @@ func RunHost(opts HostOptions) (*SessiondHost, error) {
 	}
 	host.lease = lease
 	host.upid = lease.UPID.Normalize()
+	host.settingsVersion = reply.SettingsVersion
+	host.settings = append(json.RawMessage(nil), reply.Settings...)
 	fmt.Fprintf(opts.Out, "sessiond 已注册：session=%s epoch=%d pid=%d\n",
 		host.upid.SessionID, host.upid.Epoch, host.upid.PID)
 	// 接管读数是判据 1 的证据：两个 epoch 值由宿主自己打出来，运维不必去翻板子的日志。
@@ -216,6 +228,18 @@ func RunHost(opts HostOptions) (*SessiondHost, error) {
 	fmt.Fprintf(opts.Out, "冷启动：进程启动 → host.register 完成 %dms（register RTT %dms）\n",
 		time.Since(opts.StartedAt).Milliseconds(),
 		opts.Now().Sub(registerStart).Milliseconds())
+	// The new writer closes the previous incarnation's unfinished turn before
+	// any fresh event can appear. The marker lives under the sessiond data root,
+	// so the hub never has to scan a second event store to discover it.
+	if err := host.recoverInflightAfterRegister(reply); err != nil {
+		// Recovery is a write barrier: a host that cannot close the previous
+		// turn must not start heartbeats, run new turns, or claim it is usable.
+		_ = host.client.call(contracthub.MethodHostDeregister, contracthub.HostDeregisterParams{
+			UPID: host.upid, Reason: "in-flight recovery failed",
+		}, nil)
+		_ = client.Close()
+		return nil, fmt.Errorf("boot: 恢复上一任未完成回合失败: %w", err)
+	}
 	// 会话首个事件：装配回执（含 --spec 的 spec_hash）。失败不阻断启动，但要出声：
 	// 首事件是审计面的起点，静默丢掉等于"这次装配没有凭证"。
 	if len(opts.FirstEvent) > 0 {
@@ -232,11 +256,46 @@ func RunHost(opts HostOptions) (*SessiondHost, error) {
 	return host, nil
 }
 
+func (h *SessiondHost) recoverInflightAfterRegister(reply contracthub.HostRegisterResult) error {
+	if h == nil || h.opts.Inflight == nil {
+		return nil
+	}
+	mark, exists, err := h.opts.Inflight.Read(context.Background(), h.opts.SessionID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	if strings.TrimSpace(mark.TurnID) != "" {
+		if err := h.emit(contracthub.HostEventTurnInterrupted, contracthub.TurnInterruptedPayload{
+			TurnID:           mark.TurnID,
+			Epoch:            mark.Epoch,
+			Reason:           contracthub.TurnInterruptedReasonHostCrashed,
+			PreviousEpoch:    reply.PreviousEpoch,
+			RecoveredByEpoch: h.Upid().Epoch,
+			RecoveredAt:      h.opts.Now().UTC(),
+		}); err != nil {
+			return err
+		}
+		fmt.Fprintf(h.opts.Out, "sessiond 恢复未完成回合：session=%s turn=%s epoch %d → %d\n",
+			h.opts.SessionID, mark.TurnID, mark.Epoch, h.Upid().Epoch)
+	}
+	return h.opts.Inflight.Clear(context.Background(), h.opts.SessionID, mark.TurnID)
+}
+
 // Upid 返回本宿主的身份（拿到 epoch 之后的值；心跳会更新 epoch，故加锁）。
 func (h *SessiondHost) Upid() contracthub.UPID {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.upid
+}
+
+// Settings returns the hub-provided materialized settings snapshot.
+func (h *SessiondHost) Settings() (uint64, json.RawMessage) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.settingsVersion, append(json.RawMessage(nil), h.settings...)
 }
 
 // Lease 返回当前租约（诊断用；心跳续租会更新它，故加锁）。
@@ -249,7 +308,7 @@ func (h *SessiondHost) Lease() contracthub.Lease {
 // register 申请写权（epoch=0 = 让 store 分配）。
 func (h *SessiondHost) register() (contracthub.Lease, contracthub.HostRegisterResult, error) {
 	var result contracthub.HostRegisterResult
-	params := contracthub.HostRegisterParams{UPID: h.upid}
+	params := contracthub.HostRegisterParams{UPID: h.upid, ProjectID: h.opts.ProjectID}
 	// **子进程要报 parent 块**（wi-m2-progress-producer）：hub 只认这一块来把"这条
 	// 连接"挂到父会话名下的归属链上。没有它，hub 会把本连接当成一个**独立的父会话**
 	// （`hostOrigin` 走 `return hostSessionID` 那一支），于是本进程推进去的每一帧
@@ -540,33 +599,41 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 	}
 	// 起跑时把**期号**打进 turn.started：崩溃接管靠它区分"上一任留下的没结局回合"
 	// 与"接管方自己刚起的回合"（见 contract/hub.OpenTurns）。
-	_ = h.emit(contracthub.HostEventTurnStarted, contracthub.TurnStartedPayload{
+	var liveErr error
+	if err := h.publishLive(contracthub.HostEventTurnStarted, contracthub.TurnStartedPayload{
 		TurnID: turnID, Epoch: h.Upid().Epoch, Input: params.Input.Text,
-	})
+	}, 0); err != nil {
+		liveErr = err
+	}
 	err := h.opts.Turn.RunTurn(ctx, h.upid.SessionID, turnID, params.Input.Text,
 		func(event contracthub.HostEvent) {
 			if event.At.IsZero() {
 				event.At = h.opts.Now()
 			}
-			_ = h.emit(event.Kind, json.RawMessage(event.Payload))
+			if publishErr := h.publishLive(event.Kind, json.RawMessage(event.Payload), 0); publishErr != nil && liveErr == nil {
+				liveErr = publishErr
+			}
 		})
+	if err == nil {
+		err = liveErr
+	}
 	switch {
 	case h.isStale():
-		_ = h.emit(contracthub.HostEventTurnInterrupted, contracthub.TurnInterruptedPayload{
+		_ = h.publishLive(contracthub.HostEventTurnInterrupted, contracthub.TurnInterruptedPayload{
 			TurnID: turnID, Epoch: h.Upid().Epoch,
 			Reason: contracthub.TurnInterruptedReasonLeaseRevoked,
-		})
+		}, 0)
 	case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
-		_ = h.emit(contracthub.HostEventTurnInterrupted, contracthub.TurnInterruptedPayload{
+		_ = h.publishLive(contracthub.HostEventTurnInterrupted, contracthub.TurnInterruptedPayload{
 			TurnID: turnID, Epoch: h.Upid().Epoch,
 			Reason: contracthub.TurnInterruptedReasonInterrupted,
-		})
+		}, 0)
 	case err != nil:
-		_ = h.emit(contracthub.HostEventTurnFailed, map[string]any{
+		_ = h.publishLive(contracthub.HostEventTurnFailed, map[string]any{
 			"turn_id": turnID, "error": err.Error(),
-		})
+		}, 0)
 	default:
-		_ = h.emit(contracthub.HostEventTurnCompleted, map[string]any{"turn_id": turnID})
+		_ = h.publishLive(contracthub.HostEventTurnCompleted, map[string]any{"turn_id": turnID}, 0)
 	}
 	if h.opts.Inflight != nil {
 		if clearErr := h.opts.Inflight.Clear(context.Background(), h.upid.SessionID, turnID); clearErr != nil {
@@ -587,8 +654,13 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 // 板子据此把会话钉成 awaiting_approval：淘汰会让这个决策点从界面上消失，
 // 而人根本不知道自己错过了一个要拍板的事。
 func (h *SessiondHost) ReportApprovalOpen(decisionID string) error {
+	if err := h.emit(contracthub.HostEventApprovalOpened, contracthub.ApprovalEventPayload{
+		DecisionID: decisionID, Epoch: h.Upid().Epoch, HostUPID: &h.upid,
+	}); err != nil {
+		return err
+	}
 	return h.client.call(contracthub.MethodHostApprovalOpen,
-		map[string]any{"upid": h.upid, "decision_id": decisionID}, nil)
+		map[string]any{"upid": h.upid, "decision_id": decisionID, "durable": true}, nil)
 }
 
 // ReportApprovalOpenWithPrompt 上报决策点**并带上它的可读投影**
@@ -599,17 +671,30 @@ func (h *SessiondHost) ReportApprovalOpen(decisionID string) error {
 // 带投影后 `session.snapshot` 就能直接渲染成一张可拍板的卡，
 // `interaction.answer` 也有了合法选项表可校验。
 func (h *SessiondHost) ReportApprovalOpenWithPrompt(decisionID string, prompt *contracthub.InteractionView) error {
+	if err := h.emit(contracthub.HostEventApprovalOpened, contracthub.ApprovalEventPayload{
+		DecisionID: decisionID, Epoch: h.Upid().Epoch, Interaction: prompt, HostUPID: &h.upid,
+	}); err != nil {
+		return err
+	}
 	params := map[string]any{"upid": h.upid, "decision_id": decisionID}
 	if prompt != nil {
 		params["interaction"] = prompt
 	}
+	params["durable"] = true
 	return h.client.call(contracthub.MethodHostApprovalOpen, params, nil)
 }
 
 // ReportApprovalClosed 上报决策点结案（host.approval.closed）。
 func (h *SessiondHost) ReportApprovalClosed(decisionID, optionID string) error {
+	if err := h.emit(contracthub.HostEventApprovalClosed, contracthub.ApprovalEventPayload{
+		DecisionID: decisionID, OptionID: optionID, Epoch: h.Upid().Epoch,
+	}); err != nil {
+		return err
+	}
 	return h.client.call(contracthub.MethodHostApprovalClosed,
-		map[string]any{"upid": h.upid, "decision_id": decisionID, "option_id": optionID}, nil)
+		map[string]any{
+			"upid": h.upid, "decision_id": decisionID, "option_id": optionID, "durable": true,
+		}, nil)
 }
 
 // ReportSubsessionSpawned 上报"我名下起了一个子会话"（host.subsession.spawned），
@@ -742,11 +827,11 @@ func (h *SessiondHost) reapSubsessions(reason string, deadline time.Duration) er
 	return nil
 }
 
-// ReportJobStarted 上报一个后台作业起跑（`job.started`，经 host.append 落盘）。
+// ReportJobStarted 上报一个后台作业起跑（`job.started`，sessiond 本地落盘后实时发布）。
 //
 // 为什么走事件而不走心跳的 busy_reasons：心跳是 10 秒一次的快照，短于一个心跳周期的
 // 作业在控制板上**完全看不见**；而且它只是"忙/不忙"一个位，说不清是哪个作业。
-// 走 host.append 还有两个附带好处：先落盘后推（事实不会只存在于一次推送里），
+// 本地先落盘再走 live lane 还有两个附带好处：事实不会只存在于一次推送里，
 // 并且板重启后能从时间线把"没收口的作业"折回来。
 func (h *SessiondHost) ReportJobStarted(handle, kind, title string) error {
 	return h.emit(contracthub.HostEventJobStarted, contracthub.JobEventPayload{
@@ -782,11 +867,42 @@ func (h *SessiondHost) interrupt(turnID string) {
 	}
 }
 
-// emit 把一条事实交给板（append → 落盘 → 扇出）。
-//
-// 失败时只记日志并（对写权类错误）标记 stale：本进程不会自己重试写盘——
-// 重试会把"顺序"变成"尽力而为"，而时间线的顺序正是判据要的东西。
+// emit persists a sessiond-owned fact, then publishes it through the live lane.
+// The hub is never asked to persist the fact.
 func (h *SessiondHost) emit(kind string, payload any) error {
+	_, err := h.emitFact(kind, payload)
+	return err
+}
+
+// emitFact is the durable-first form used by callers that need the assigned
+// source seq (approval recovery, workspace audit).
+func (h *SessiondHost) emitFact(kind string, payload any) (uint64, error) {
+	if h.isStale() {
+		return 0, ErrLeaseRevoked
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return 0, err
+	}
+	var sourceSeq uint64
+	if h.opts.Persist != nil {
+		sourceSeq, err = h.opts.Persist(contracthub.HostEvent{
+			Kind: kind, At: h.opts.Now(), Payload: raw,
+		})
+		if err != nil {
+			fmt.Fprintf(h.opts.ErrOut, "[sessiond] persist(%s) 失败: %v\n", kind, err)
+			return 0, err
+		}
+	}
+	if err := h.publishLive(kind, json.RawMessage(raw), sourceSeq); err != nil {
+		return sourceSeq, err
+	}
+	return sourceSeq, nil
+}
+
+// publishLive sends a volatile event through the hub session lane. The hub
+// assigns delivery_seq; sourceSeq remains the durable transcript coordinate.
+func (h *SessiondHost) publishLive(kind string, payload any, sourceSeq uint64) error {
 	if h.isStale() {
 		return ErrLeaseRevoked
 	}
@@ -794,20 +910,23 @@ func (h *SessiondHost) emit(kind string, payload any) error {
 	if err != nil {
 		return err
 	}
-	event := contracthub.HostEvent{Kind: kind, At: h.opts.Now(), Payload: raw}
-	var result contracthub.HostAppendResult
-	if err := h.client.call(contracthub.MethodHostAppend,
-		contracthub.HostAppendParams{UPID: h.upid, Events: []contracthub.HostEvent{event}}, &result); err != nil {
+	event := contracthub.HostLiveEvent{
+		Kind: kind, At: h.opts.Now(), SourceSeq: sourceSeq, Payload: raw,
+	}
+	var result contracthub.HostEventPublishResult
+	if err := h.client.call(contracthub.MethodHostEventPublish,
+		contracthub.HostEventPublishParams{UPID: h.upid, Events: []contracthub.HostLiveEvent{event}},
+		&result); err != nil {
 		if isProtocolCode(err, contracthub.ErrCodeEpochStale) || isProtocolCode(err, contracthub.ErrCodeLeaseHeld) {
 			h.markStale()
 			return ErrLeaseRevoked
 		}
-		fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.append(%s) 失败: %v\n", kind, err)
+		fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.event.publish(%s) 失败: %v\n", kind, err)
 		return err
 	}
-	if len(result.StoredSeq) > 0 {
+	if len(result.DeliverySeq) > 0 {
 		h.mu.Lock()
-		h.ackedSeq = result.StoredSeq[len(result.StoredSeq)-1]
+		h.ackedSeq = result.DeliverySeq[len(result.DeliverySeq)-1]
 		h.mu.Unlock()
 	}
 	return nil
@@ -955,7 +1074,7 @@ func (h *SessiondHost) handleInvoke(frame contracthub.Frame) {
 			"板只该转它自己方法表里有的方法；新增 unit 方法要先在宿主侧注册")
 		return
 	}
-	ctx := context.Background()
+	ctx := withInvocationActor(context.Background(), params.Actor)
 	cancel := func() {}
 	if params.TimeoutMS > 0 {
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(params.TimeoutMS)*time.Millisecond)

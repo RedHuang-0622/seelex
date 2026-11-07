@@ -95,3 +95,32 @@ func (l *orphanLedger) RecordOrphanDispose(_ context.Context, request apphub.Orp
 	}
 	return disposeID, nil
 }
+
+// ListOrphanDispositions replays durable human decisions over legacy
+// approval.opened facts. The event journal remains historical evidence; the
+// ledger is the only write path for new orphan dispositions.
+func (l *orphanLedger) ListOrphanDispositions(
+	_ context.Context,
+	sessionID string,
+) ([]apphub.OrphanDisposition, error) {
+	if l == nil || l.ledger == nil {
+		return nil, apphub.ErrOrphanLedgerNotWired
+	}
+	rows, err := l.ledger.ReadAll()
+	if err != nil {
+		return nil, err
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	out := make([]apphub.OrphanDisposition, 0)
+	for _, row := range rows {
+		if row.Kind != dto.DecisionKindOrphanDispose ||
+			strings.TrimSpace(row.Actor.Session) != sessionID {
+			continue
+		}
+		out = append(out, apphub.OrphanDisposition{
+			DecisionID: strings.TrimSpace(row.Ref),
+			Action:     row.Chosen,
+		})
+	}
+	return out, nil
+}

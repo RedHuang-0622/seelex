@@ -23,6 +23,7 @@ func ConfigureTeamwork(
 	boards *storeboard.SessionStore,
 	workspaces *storeworkspace.Repo,
 	limits limit.Limits,
+	sessionResetter seeteamwork.SessionResetter,
 ) error {
 	if runtime == nil {
 		return fmt.Errorf("teamwork: runtime is not assembled")
@@ -37,6 +38,7 @@ func ConfigureTeamwork(
 		Store:                      seeteamwork.NewPlanStore(repository),
 		Boards:                     boards,
 		JobOutputs:                 seeteamwork.NewOutputStore(repository, keyFor),
+		Sessions:                   sessionResetter,
 		KeyFor:                     keyFor,
 		MaxTeammates:               limits.Team.MaxTeammates,
 		MaxJobs:                    limits.Team.MaxJobs,

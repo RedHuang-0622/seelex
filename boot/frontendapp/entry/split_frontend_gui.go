@@ -80,6 +80,9 @@ func splitServeFrontend(ctx context.Context, frontend string, opts SplitOptions)
 	}
 	// 断连接即退出的语义（W7）：defer 关的是这条驱动连接，会话在板侧照旧。
 	defer attached.Close()
+	// 会话书签的后台同步（B4）：ctx 取消（进程退出）即停。只推进书签不缓存行，
+	// 淘汰失效由 attach 的 resync/HOST_UNREACHABLE 退避兜底（gui/session_background.go）。
+	attached.View.StartBackgroundSync(ctx)
 	return gui.Run(attached.Deps, gui.Options{
 		Title:          "Seelex",
 		Version:        opts.Version,
@@ -180,6 +183,7 @@ func splitGUIDependencies(ports DriverPorts, driverID string, report func(string
 	deps, view := gui.DriverDependencies(gui.DriverPortSet{
 		Catalog:               ports.Catalog,
 		Reads:                 ports.Reads,
+		EventReads:            ports.EventReads,
 		Lifecycle:             ports.Lifecycle,
 		Turns:                 ports.Turns,
 		Answers:               ports.Answers,

@@ -44,6 +44,10 @@ func (reader *fakeSessionPageReader) History(_ context.Context, sessionID string
 	return reader.content, reader.err
 }
 
+func (reader *fakeSessionPageReader) Events(_ context.Context, sessionID string, afterSeq uint64, limit int, kinds []string) (contracthub.SessionEventsResult, error) {
+	return contracthub.SessionEventsResult{SessionID: sessionID, NextAfterSeq: afterSeq}, reader.err
+}
+
 var _ SessionPageReader = (*fakeSessionPageReader)(nil)
 
 type fakeFrontendSnapshotProvider struct {
@@ -101,9 +105,9 @@ func TestSessionReadInvocationsWithoutReaderIsNotImplemented(t *testing.T) {
 	}
 }
 
-// TestSessionReadInvocationsKeepTheTwoUnitMethods 钉住两格方法面：注册名、参数校验口径
+// TestSessionReadInvocationsKeepTheThreeUnitMethods 钉住三格方法面：注册名、参数校验口径
 // （缺 session_id / 非正 limit / 参数无法解析）、透传给读法的参数、回执原样交回。
-func TestSessionReadInvocationsKeepTheTwoUnitMethods(t *testing.T) {
+func TestSessionReadInvocationsKeepTheThreeUnitMethods(t *testing.T) {
 	want := apphub.SessionContent{
 		SessionID: "s-1",
 		Title:     "标题",
@@ -118,13 +122,17 @@ func TestSessionReadInvocationsKeepTheTwoUnitMethods(t *testing.T) {
 	reader := &fakeSessionPageReader{content: want}
 	invoke := sessionReadInvocations(reader)
 
-	for _, method := range []string{apphub.UnitMethodSessionSnapshot, apphub.UnitMethodSessionHistory} {
+	for _, method := range []string{
+		apphub.UnitMethodSessionSnapshot,
+		apphub.UnitMethodSessionHistory,
+		apphub.UnitMethodSessionEvents,
+	} {
 		if _, ok := invoke[method]; !ok {
 			t.Fatalf("方法表缺少 %s", method)
 		}
 	}
-	if len(invoke) != 2 {
-		t.Fatalf("方法表应当只有两格（快照 / 历史），得到 %d 格", len(invoke))
+	if len(invoke) != 3 {
+		t.Fatalf("方法表应当有三格（快照 / 历史 / 事件），得到 %d 格", len(invoke))
 	}
 
 	ctx := context.Background()

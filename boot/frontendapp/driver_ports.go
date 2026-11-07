@@ -35,6 +35,8 @@ type DriverPorts struct {
 	Catalog port.Catalog
 	// Reads 是 `session.snapshot` / `session.history`：把对话画出来的两格。
 	Reads port.Reads
+	// EventReads is the durable gap-recovery reader (`session.events`).
+	EventReads port.EventReads
 	// Lifecycle 是会话生命周期的**命令面**：`session.create` / `session.resume` /
 	// `session.evict` / `session.pin|unpin`。每条都回一份可判读的事实（索引行 /
 	// epoch / 淘汰后状态），不把回执压成 error——跨进程之后驱动问不到 owner 内部。
@@ -147,6 +149,8 @@ var driverPortGrades = []driverPortGrade{
 		breaks: "session.list 列会话/选会话", isSet: func(p DriverPorts) bool { return p.Catalog != nil }},
 	{name: "reads", unit: "sessionunit", level: driverPortCritical,
 		breaks: "session.snapshot/session.history 把对话画出来", isSet: func(p DriverPorts) bool { return p.Reads != nil }},
+	{name: "eventreads", unit: "sessionunit", level: driverPortOptional,
+		breaks: "session.events 缺口恢复退化为整份快照", isSet: func(p DriverPorts) bool { return p.EventReads != nil }},
 	{name: "lifecycle", unit: "sessionunit", level: driverPortOptional,
 		breaks: "session.create/resume/evict/pin 新建·唤醒·淘汰·置顶四个按键不出现",
 		isSet:  func(p DriverPorts) bool { return p.Lifecycle != nil }},
@@ -280,6 +284,7 @@ func DriverPortsFromClient(client *hubclient.Client) DriverPorts {
 	return DriverPorts{
 		Catalog:               client,
 		Reads:                 client,
+		EventReads:            client,
 		Lifecycle:             client,
 		Turns:                 client,
 		Answers:               client,
@@ -319,6 +324,7 @@ func DriverPortsFromClient(client *hubclient.Client) DriverPorts {
 var (
 	_ port.Catalog               = (*hubclient.Client)(nil)
 	_ port.Reads                 = (*hubclient.Client)(nil)
+	_ port.EventReads            = (*hubclient.Client)(nil)
 	_ port.SessionLifecycle      = (*hubclient.Client)(nil)
 	_ port.Turns                 = (*hubclient.Client)(nil)
 	_ port.Answers               = (*hubclient.Client)(nil)

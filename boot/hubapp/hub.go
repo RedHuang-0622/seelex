@@ -13,6 +13,7 @@ import (
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
+	settingsowner "github.com/RedHuang-0622/seelex/application/hub/settings"
 	"github.com/RedHuang-0622/seelex/application/hub/units/boardunit"
 	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit"
 	"github.com/RedHuang-0622/seelex/application/hub/units/subagentunit"
@@ -64,10 +65,12 @@ type HubOptions struct {
 	StorePath string
 	// Leases 直接注入仲裁实现（测试/装配方用）；非空时优先于 StorePath。
 	Leases apphub.LeaseArbiter
-	// Journal 是宿主事件库（wi-p2-host 的落盘点）。非空时优先于 StorePath；
-	// 空 + StorePath 非空 → 由 buildHostEventJournal 装配（store 事件库）。
-	// 两者都空 = 不落盘：host.append 一律显式拒绝（先落盘后推是硬约束）。
-	Journal apphub.EventJournal
+	// EventHistory is the read-only legacy host-event source used for migration
+	// and orphan compatibility. Explicit injection is for tests.
+	EventHistory apphub.EventLogReader
+	// Settings is the versioned settings owner. Explicit injection is for tests;
+	// production leaves it nil and RunHub loads the state-file-backed owner.
+	Settings apphub.SettingsOwner
 	// Push 直接注入推送扇出器（测试/装配方用）；空则装配一个默认的
 	// `application/hub.Fanout`（P1 的推送状态只在本进程内存里，重启即空）。
 	Push *apphub.Fanout
@@ -110,6 +113,12 @@ type HubOptions struct {
 	// （supervisor 只能强杀板子——那正是"退了一半"）。关掉它就回到 P1 的形状
 	// （收宿主、板继续常驻），这是本阶段的回滚口径。
 	ExitWhenDrained bool
+	// Tray makes the hub own the long-lived system tray. The GUI becomes a
+	// closable frontend window and is launched/reopened by this process.
+	Tray bool
+	// GUIBinary and PluginsDir are used only by the hub-owned tray.
+	GUIBinary  string
+	PluginsDir string
 }
 
 // HubApp 是一次 hub 装配的产物。
@@ -117,20 +126,19 @@ type HubOptions struct {
 // P1 的能力边界写在 Health().Notes 与 hello 回执里：索引 + 握手 + 路由 + 观察者推送
 // （wi-p1-push-rpc）+ 写权租约已接线，会话宿主（P2）还没有。
 type HubApp struct {
-	opts      HubOptions
-	stateDir  string
-	installID string
-	hub       contracthub.HubUPID
-	lock      *instanceLock
-	endpoint  HubEndpoint
-	index     apphub.SessionIndex
-	leases    apphub.LeaseArbiter
-	push      *apphub.Fanout
-	journal   apphub.EventJournal
-	// journalStores 是本进程打开的事件库句柄（Shutdown 要关它）；
-	// 注入式 Journal 时为空（句柄归注入方）。
-	journalStores *store.Stores
-	server        *hubsrv.Server
+	opts         HubOptions
+	stateDir     string
+	installID    string
+	hub          contracthub.HubUPID
+	lock         *instanceLock
+	endpoint     HubEndpoint
+	index        apphub.SessionIndex
+	leases       apphub.LeaseArbiter
+	push         *apphub.Fanout
+	eventHistory apphub.EventLogReader
+	// eventHistoryStores is the shared store handle opened for legacy reads.
+	eventHistoryStores *store.Stores
+	server             *hubsrv.Server
 
 	shutdownOnce sync.Once
 	shutdownErr  error
@@ -240,16 +248,31 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	if push == nil {
 		push = apphub.NewFanout(apphub.FanoutOptions{Now: opts.Now})
 	}
-	journal, journalStores, err := resolveJournal(opts)
+	eventHistory, eventHistoryStores, err := resolveLegacyEvents(opts)
 	if err != nil {
 		_ = listener.Close()
 		release()
 		return nil, err
 	}
-	editFork, err := newHubEditForkFromStores(journalStores, opts.StorePath)
+	editFork, err := newHubEditForkFromStores(eventHistoryStores, opts.StorePath)
 	if err != nil {
-		if journalStores != nil {
-			_ = journalStores.Close()
+		if eventHistoryStores != nil {
+			_ = eventHistoryStores.Close()
+		}
+		_ = listener.Close()
+		release()
+		return nil, err
+	}
+	var reclaimTeams hubReclaimTeamStore
+	var reclaimSessions hubReclaimSessionStore
+	if eventHistoryStores != nil {
+		reclaimTeams = eventHistoryStores.Teamwork
+		reclaimSessions = eventHistoryStores.Router
+	}
+	subsessionReclaimer, err := newHubSubsessionReclaimer(reclaimTeams, reclaimSessions, opts.StorePath)
+	if err != nil {
+		if eventHistoryStores != nil {
+			_ = eventHistoryStores.Close()
 		}
 		_ = listener.Close()
 		release()
@@ -273,16 +296,32 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	if opts.HistoryWindow == 0 {
 		opts.HistoryWindow = limit.Get().HistoryWindow
 	}
+	settingsOwner := opts.Settings
+	if settingsOwner == nil {
+		settingsOwner, err = settingsowner.NewPersistent(filepath.Join(stateDir, "hub-settings.json"))
+		if err != nil {
+			_ = listener.Close()
+			if eventHistoryStores != nil {
+				_ = eventHistoryStores.Close()
+			}
+			release()
+			return nil, err
+		}
+	}
 	serving, err := hubsrv.New(hubsrv.Options{
-		Hub:      hubUPID,
-		Index:    index,
-		Leases:   leases,
-		Push:     push,
-		Journal:  journal,
-		Limits:   opts.Limits,
-		Launcher: opts.Launcher,
-		Reads:    reads,
-		EditFork: editFork,
+		Hub:                     hubUPID,
+		Index:                   index,
+		Leases:                  leases,
+		Push:                    push,
+		Settings:                settingsOwner,
+		EventHistory:            eventHistory,
+		Limits:                  opts.Limits,
+		Launcher:                opts.Launcher,
+		Reads:                   reads,
+		EditFork:                editFork,
+		SubsessionReclaimer:     subsessionReclaimer,
+		ManageFrontendLifecycle: true,
+		FrontendKiller:          killFrontendProcess,
 		// 读面的窗口口径从这里进服务端：入口（infra/hub）把它从 kernel/limit 的
 		// limits.history_window 读进来，服务端只认这一个数。
 		HistoryWindow: opts.HistoryWindow,
@@ -296,7 +335,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		Now:             opts.Now,
 		Out:             opts.Out,
 		SessionResidency: sessionunit.New(sessionunit.Options{
-			Index: index, Journal: journal, Push: push, Now: opts.Now,
+			Index: index, EventHistory: eventHistory, Push: push, Now: opts.Now,
 			Logf: func(format string, args ...any) {
 				if opts.Out != nil {
 					fmt.Fprintf(opts.Out, format+"\n", args...)
@@ -320,15 +359,15 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	app := &HubApp{
 		opts: opts, stateDir: stateDir, installID: installID, hub: hubUPID,
 		lock: lock, endpoint: endpoint, index: index, leases: leases, push: push,
-		journal: journal, journalStores: journalStores, server: serving,
+		eventHistory: eventHistory, eventHistoryStores: eventHistoryStores, server: serving,
 	}
 	fmt.Fprintf(opts.Out, "seelex-hub 就绪：pipe=%s pid=%d proto=v%d install=%s\n",
 		pipePath, endpoint.PID, endpoint.ProtoVersion, installID)
 	fmt.Fprintf(opts.Out, "单实例锁：%s；发现文件：%s\n", lock.Describe(), HubEndpointPath(stateDir))
-	if journal != nil {
-		fmt.Fprintf(opts.Out, "事件库：store 会话事件库（host.append 落盘后才推）\n")
+	if eventHistory != nil {
+		fmt.Fprintf(opts.Out, "事件历史：store 只读兼容（迁移/孤儿审批；hub 不写会话事件）\n")
 	} else {
-		fmt.Fprintf(opts.Out, "事件库：未装配（host.append 会显式回 METHOD_NOT_IMPLEMENTED；用 --store-path 装配）\n")
+		fmt.Fprintf(opts.Out, "事件历史：未装配（孤儿审批历史读面不可用；用 --store-path 装配）\n")
 	}
 	// 读面走哪条路由必须回显：这是"这块板的 session.snapshot 读的是谁"
 	// 的现场判据，与 hello.features.read_api 同一个事实的两个读法（W4）。
@@ -419,8 +458,8 @@ func (a *HubApp) Shutdown() error {
 		if a.stateDir != "" {
 			failures = append(failures, RemoveHubEndpoint(a.stateDir))
 		}
-		if a.journalStores != nil {
-			failures = append(failures, a.journalStores.Close())
+		if a.eventHistoryStores != nil {
+			failures = append(failures, a.eventHistoryStores.Close())
 		}
 		if a.lock != nil {
 			failures = append(failures, a.lock.Release())
@@ -442,14 +481,46 @@ func (a *HubApp) HubUPID() contracthub.HubUPID { return a.hub }
 // 方法面一律走协议（否则会绕开 fencing 与协议语义）。
 func (a *HubApp) Server() *hubsrv.Server { return a.server }
 
+// LiveSessionIDs returns the sessiond hosts currently claimed by the board.
+func (a *HubApp) LiveSessionIDs() []string {
+	if a == nil || a.server == nil {
+		return nil
+	}
+	return a.server.LiveSessionIDs()
+}
+
+// CloseFrontends closes connected frontends without stopping the board or its
+// sessiond hosts.
+func (a *HubApp) CloseFrontends(reason string) {
+	if a != nil && a.server != nil {
+		a.server.CloseManagedFrontends(reason)
+	}
+}
+
+// StopSessiondHosts drains or kills all claimed sessiond hosts while keeping
+// the board available for a later GUI launch.
+func (a *HubApp) StopSessiondHosts(force bool, timeoutMS int) ([]string, error) {
+	if a == nil || a.server == nil {
+		return nil, errors.New("boot: hub is not assembled")
+	}
+	return a.server.StopManagedHosts(force, timeoutMS)
+}
+
+// RequestFullShutdown requests the same bounded lifecycle used by
+// board.shutdown and waits for sessiond hosts to drain.
+func (a *HubApp) RequestFullShutdown(mode string, timeoutMS int) error {
+	if a == nil || a.server == nil {
+		return errors.New("boot: hub is not assembled")
+	}
+	_, err := a.server.RequestDefaultShutdown(mode, timeoutMS)
+	return err
+}
+
 // Index 返回装配进来的会话索引（P2 起宿主注册要往里写行）。
 func (a *HubApp) Index() apphub.SessionIndex { return a.index }
 
-// Journal 返回装配的事件库（nil = 未装配）。
-//
-// 读面用途仅限诊断与判据：崩溃接管的"时间线无空洞"要能从盘上复核（`Tail`），
-// 而不是只看推送过什么。写面仍然只走协议（host.append），不从装配层直插。
-func (a *HubApp) Journal() apphub.EventJournal { return a.journal }
+// LegacyEvents returns the read-only legacy event source (nil = absent).
+func (a *HubApp) LegacyEvents() apphub.EventLogReader { return a.eventHistory }
 
 // HubSelfCheck 只做参数与身份校验：不抢单实例锁、不发布 endpoint、不起监听端。
 //

@@ -38,6 +38,7 @@ import (
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/application/assembly"
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
@@ -55,6 +56,7 @@ type SessionPageReader interface {
 	Snapshot(ctx context.Context, sessionID string, limit int) (apphub.SessionContent, error)
 	// History 读以 before_seq 为末尾的一页（含接缝行；before_seq=0 = 最新一页）。
 	History(ctx context.Context, sessionID string, beforeSeq uint64, limit int) (apphub.SessionContent, error)
+	Events(ctx context.Context, sessionID string, afterSeq uint64, limit int, kinds []string) (contracthub.SessionEventsResult, error)
 }
 
 // FrontendSnapshotProvider is the sessiond's complete application-owned view.
@@ -98,6 +100,24 @@ func sessionReadInvocations(reader SessionPageReader, snapshotters ...FrontendSn
 			func(ctx context.Context, params apphub.SessionReadInvokeParams) (apphub.SessionContent, error) {
 				return reader.History(ctx, params.SessionID, params.BeforeSeq, params.Limit)
 			}),
+		apphub.UnitMethodSessionEvents: func(ctx context.Context, raw json.RawMessage) (any, error) {
+			var params apphub.SessionReadInvokeParams
+			if len(raw) > 0 {
+				if err := json.Unmarshal(raw, &params); err != nil {
+					return nil, fmt.Errorf("boot: session.events 参数无法解析: %w", err)
+				}
+			}
+			if strings.TrimSpace(params.SessionID) == "" {
+				return nil, fmt.Errorf("boot: session.events 缺少 session_id")
+			}
+			if params.Limit <= 0 {
+				return nil, fmt.Errorf("boot: session.events 需要正的 limit")
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return reader.Events(ctx, params.SessionID, params.AfterSeq, params.Limit, params.Kinds)
+		},
 	}
 }
 

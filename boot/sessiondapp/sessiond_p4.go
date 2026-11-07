@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/RedHuang-0622/seelex/application/assembly"
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
@@ -12,7 +14,12 @@ import (
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
-func SessionP4Invocations(sessionAssembly *SessionAssembly) map[string]InvokeHandler {
+type WorkspaceFactEmitter func(context.Context, contracthub.HostEvent) (uint64, error)
+
+func SessionP4Invocations(
+	sessionAssembly *SessionAssembly,
+	audit WorkspaceFactEmitter,
+) map[string]InvokeHandler {
 	if sessionAssembly == nil || sessionAssembly.Application == nil {
 		return nil
 	}
@@ -21,7 +28,7 @@ func SessionP4Invocations(sessionAssembly *SessionAssembly) map[string]InvokeHan
 	workspace := components.Workspace.Switch
 	projects := components.Workspace.Projects
 	if workspace != nil || projects != nil {
-		out[apphub.UnitMethodWorkspaceWrite] = workspaceWriteHandler(workspace, projects)
+		out[apphub.UnitMethodWorkspaceWrite] = workspaceWriteHandler(workspace, projects, audit)
 	}
 	if sessionAssembly.Runtime != nil {
 		media := sessionAssembly.Runtime.ComposerMedia()
@@ -68,7 +75,7 @@ func SessionP4Invocations(sessionAssembly *SessionAssembly) map[string]InvokeHan
 }
 
 type workspaceActionOwner interface {
-	CreateWorkspace(string, string, string) error
+	CreateWorkspaceAndBind(string, string, string) (protocol.WorkspaceInfo, error)
 	BindWorkspace(string) error
 	UnbindWorkspace() error
 	Tree(string, int) (dto.TreeListing, error)
@@ -77,8 +84,12 @@ type workspaceActionOwner interface {
 	WriteFile(string, string) (dto.FileWriteResult, error)
 }
 
-func workspaceWriteHandler(owner workspaceActionOwner, projects workspaceProjectOwner) InvokeHandler {
-	return func(_ context.Context, raw json.RawMessage) (any, error) {
+func workspaceWriteHandler(
+	owner workspaceActionOwner,
+	projects workspaceProjectOwner,
+	audit WorkspaceFactEmitter,
+) InvokeHandler {
+	return func(ctx context.Context, raw json.RawMessage) (any, error) {
 		var params contracthub.WorkspaceWriteParams
 		if err := json.Unmarshal(raw, &params); err != nil {
 			return nil, err
@@ -86,72 +97,155 @@ func workspaceWriteHandler(owner workspaceActionOwner, projects workspaceProject
 		if err := params.Validate(); err != nil {
 			return nil, err
 		}
+		var result contracthub.WorkspaceWriteResult
+		var err error
 		switch params.Op {
 		case contracthub.WorkspaceWriteOpCreate:
 			if owner == nil {
 				return nil, fmt.Errorf("workspace.write(create): owner unavailable")
 			}
-			return contracthub.WorkspaceWriteResult{}, owner.CreateWorkspace(params.Name, params.RootPath, params.GitRemote)
+			var info protocol.WorkspaceInfo
+			info, err = owner.CreateWorkspaceAndBind(params.Name, params.RootPath, params.GitRemote)
+			result.WorkspaceID = info.ID
 		case contracthub.WorkspaceWriteOpBind:
 			if owner == nil {
 				return nil, fmt.Errorf("workspace.write(bind): owner unavailable")
 			}
-			return contracthub.WorkspaceWriteResult{}, owner.BindWorkspace(params.WorkspaceID)
+			err = owner.BindWorkspace(params.WorkspaceID)
+			result.WorkspaceID = params.WorkspaceID
 		case contracthub.WorkspaceWriteOpUnbind:
 			if owner == nil {
 				return nil, fmt.Errorf("workspace.write(unbind): owner unavailable")
 			}
-			return contracthub.WorkspaceWriteResult{}, owner.UnbindWorkspace()
+			err = owner.UnbindWorkspace()
 		case contracthub.WorkspaceWriteOpTree:
 			if owner == nil {
 				return nil, fmt.Errorf("workspace.write(tree): owner unavailable")
 			}
 			value, err := owner.Tree(params.RelPath, params.Depth)
-			return contracthub.WorkspaceWriteResult{Tree: &value}, err
+			result.Tree = &value
+			return finishWorkspaceWrite(ctx, params, result, err, audit)
 		case contracthub.WorkspaceWriteOpCount:
 			if owner == nil {
 				return nil, fmt.Errorf("workspace.write(count): owner unavailable")
 			}
 			value, err := owner.FileCount()
-			return contracthub.WorkspaceWriteResult{Count: &value}, err
+			result.Count = &value
+			return finishWorkspaceWrite(ctx, params, result, err, audit)
 		case contracthub.WorkspaceWriteOpFile:
 			if owner == nil {
 				return nil, fmt.Errorf("workspace.write(file): owner unavailable")
 			}
 			value, err := owner.FileContent(params.RelPath, params.Limit)
-			return contracthub.WorkspaceWriteResult{File: &value}, err
+			result.File = &value
+			return finishWorkspaceWrite(ctx, params, result, err, audit)
 		case contracthub.WorkspaceWriteOpWriteFile:
 			if owner == nil {
 				return nil, fmt.Errorf("workspace.write(write_file): owner unavailable")
 			}
-			value, err := owner.WriteFile(params.RelPath, params.Content)
-			return contracthub.WorkspaceWriteResult{Write: &value}, err
+			value, callErr := owner.WriteFile(params.RelPath, params.Content)
+			result.Write = &value
+			err = callErr
 		case contracthub.WorkspaceWriteOpSetEnv:
 			if projects == nil || params.Change == nil {
 				return nil, fmt.Errorf("workspace.write(set_env): project owner or change unavailable")
 			}
-			value, err := projects.SetWorkspaceEnvironment(params.ProjectID, params.Name, *params.Change)
-			return contracthub.WorkspaceWriteResult{Environment: &value}, err
+			value, callErr := projects.SetWorkspaceEnvironment(params.ProjectID, params.Name, *params.Change)
+			result.Environment = &value
+			result.WorkspaceID = value.WorkspaceID
+			err = callErr
 		case contracthub.WorkspaceWriteOpDeleteEnv:
 			if projects == nil {
 				return nil, fmt.Errorf("workspace.write(delete_env): project owner unavailable")
 			}
-			return contracthub.WorkspaceWriteResult{}, projects.DeleteWorkspaceEnvironment(params.ProjectID, params.Name)
+			err = projects.DeleteWorkspaceEnvironment(params.ProjectID, params.Name)
+			result.WorkspaceID = params.ProjectID
 		case contracthub.WorkspaceWriteOpDefaultEnv:
 			if projects == nil {
 				return nil, fmt.Errorf("workspace.write(default_env): project owner unavailable")
 			}
-			return contracthub.WorkspaceWriteResult{}, projects.SetDefaultWorkspaceEnvironment(params.ProjectID, params.Name)
+			err = projects.SetDefaultWorkspaceEnvironment(params.ProjectID, params.Name)
+			result.WorkspaceID = params.ProjectID
 		case contracthub.WorkspaceWriteOpCreateBatch:
 			if projects == nil {
 				return nil, fmt.Errorf("workspace.write(create_batch): project owner unavailable")
 			}
-			value, err := projects.CreateWorkspaces(params.Requests)
-			return contracthub.WorkspaceWriteResult{Created: &value}, err
+			value, callErr := projects.CreateWorkspaces(params.Requests)
+			result.Created = &value
+			if len(value.Workspaces) == 1 {
+				result.WorkspaceID = value.Workspaces[0].ID
+			}
+			err = callErr
 		default:
 			return nil, fmt.Errorf("workspace.write: unknown op %q", params.Op)
 		}
+		return finishWorkspaceWrite(ctx, params, result, err, audit)
 	}
+}
+
+func finishWorkspaceWrite(
+	ctx context.Context,
+	params contracthub.WorkspaceWriteParams,
+	result contracthub.WorkspaceWriteResult,
+	writeErr error,
+	audit WorkspaceFactEmitter,
+) (any, error) {
+	if writeErr != nil {
+		return result, writeErr
+	}
+	if !workspaceAuditMutation(params.Op) {
+		return result, nil
+	}
+	actor := InvocationActor(ctx)
+	created := 0
+	if result.Created != nil {
+		created = len(result.Created.Workspaces)
+	}
+	workspaceID := firstNonEmpty(result.WorkspaceID, params.WorkspaceID, params.ProjectID)
+	at := time.Now().UTC()
+	payload := contracthub.WorkspaceAuditPayload{
+		SessionID: params.SessionID, Op: params.Op,
+		DriverID: actor.DriverID, DriverKind: actor.DriverKind,
+		ProjectID: params.ProjectID, WorkspaceID: workspaceID,
+		RelPath: params.RelPath, Name: params.Name, Created: created,
+		At: at.Format(time.RFC3339Nano),
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		result.AuditError = "encode workspace audit: " + err.Error()
+		return result, nil
+	}
+	if audit == nil {
+		result.AuditError = "workspace audit sink is not assembled"
+		return result, nil
+	}
+	seq, err := audit(ctx, contracthub.HostEvent{Kind: "workspace.changed", At: at, Payload: raw})
+	result.AuditSeq = seq
+	if err != nil {
+		result.AuditError = err.Error()
+	}
+	return result, nil
+}
+
+func workspaceAuditMutation(op string) bool {
+	switch op {
+	case contracthub.WorkspaceWriteOpCreate, contracthub.WorkspaceWriteOpBind,
+		contracthub.WorkspaceWriteOpUnbind, contracthub.WorkspaceWriteOpWriteFile,
+		contracthub.WorkspaceWriteOpSetEnv, contracthub.WorkspaceWriteOpDeleteEnv,
+		contracthub.WorkspaceWriteOpDefaultEnv, contracthub.WorkspaceWriteOpCreateBatch:
+		return true
+	default:
+		return false
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 type workspaceProjectOwner interface {

@@ -21,7 +21,8 @@ package sessiondapp
 //     `--spec` 的读入即删（`resolveTeammateWiring`）、父侧写 spec 的那一份形状
 //     （`teammateSpecFor`）、主会话坐标的折算（`UPID.Key()` 第一段）、第 4 条里的真二进制；
 //   - 替身：前三条里的回合**正文**（模型调用不在用例里；`recordTestTurn` 只按生产帧形状
-//     ——`host.item_delta`——吐两段增量）。判据是"记录怎么写"，不是"模型说了什么"。
+//     ——`application.event(message.delta)`——吐两段增量）。判据是"记录怎么写"，不是
+//     "模型说了什么"。
 
 import (
 	"context"
@@ -63,11 +64,22 @@ type recordTestTurn struct {
 func (t *recordTestTurn) RunTurn(_ context.Context, _, turnID, _ string, emit func(contracthub.HostEvent)) error {
 	t.calls++
 	for _, delta := range t.deltas {
-		payload, marshalErr := json.Marshal(map[string]any{"turn_id": turnID, "delta": delta})
+		payload, marshalErr := json.Marshal(map[string]any{
+			"message_id": "turn:" + turnID + ":assistant",
+			"delta":      delta,
+		})
 		if marshalErr != nil {
 			continue
 		}
-		emit(contracthub.HostEvent{Kind: contracthub.HostEventItemDelta, Payload: payload})
+		envelope, marshalErr := json.Marshal(contracthub.ApplicationEventPayload{
+			Kind:      "message.delta",
+			RequestID: turnID,
+			Payload:   payload,
+		})
+		if marshalErr != nil {
+			continue
+		}
+		emit(contracthub.HostEvent{Kind: contracthub.HostEventApplication, Payload: envelope})
 	}
 	return t.err
 }

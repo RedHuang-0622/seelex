@@ -30,6 +30,11 @@ type FileInflightStore struct {
 	DataRoot string
 }
 
+// Read implements InflightStore for the file-backed marker.
+func (s FileInflightStore) Read(_ context.Context, sessionID string) (InflightMark, bool, error) {
+	return ReadInflight(s.DataRoot, sessionID)
+}
+
 // InflightPath 返回某会话的标记路径（恢复方与测试共用同一处算法）。
 func InflightPath(dataRoot, sessionID string) string {
 	safe := strings.Map(func(r rune) rune {

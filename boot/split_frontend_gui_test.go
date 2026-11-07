@@ -121,7 +121,7 @@ func TestSplitGUIDependenciesRefusesMissingCriticalPorts(t *testing.T) {
 // splitEchoTurn 是**脚本回合**（唯一替身：真模型要账号与网络，与本判据无关）。
 //
 // 它做三件事：记下收到的输入（判据 3 的第一半）、吐一条带原文的增量（事件经宿主的
-// `host.append` 落盘并扇出给观察者）、正常收尾。
+// `host.event.publish` 扇出给观察者）、正常收尾。
 type splitEchoTurn struct {
 	received chan string
 	mu       sync.Mutex

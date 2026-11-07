@@ -13,6 +13,8 @@ import (
 	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit"
 	"github.com/RedHuang-0622/seelex/application/hub/units/subagentunit"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/store"
+	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
 // 本文件是 wi-p4-busy-durable 在**真盘**上的判据：busy 事实（未结案审批 / 未收口作业）
@@ -27,25 +29,31 @@ import (
 // writeBusyFacts 用**真 store 事件库**写下一笔待批与一个未收口作业。
 func writeBusyFacts(t *testing.T, storePath, sessionID string) {
 	t.Helper()
-	journal, stores, err := buildHostEventJournal(storePath)
+	allowMultiProcess := true
+	stores, err := store.OpenStores(filepath.Dir(storePath), storeroot.Settings{
+		AllowMultiProcess: &allowMultiProcess,
+	})
 	if err != nil {
-		t.Fatalf("装配事件库: %v", err)
+		t.Fatalf("装配 store: %v", err)
 	}
 	defer func() { _ = stores.Close() }()
+	facts := store.NewEventStore(stores.Router)
 	approvalPayload, _ := json.Marshal(map[string]any{"decision_id": "d-store-1", "epoch": 1})
 	jobPayload, _ := json.Marshal(map[string]any{"handle": "bt-store-1", "kind": "process", "title": "长作业"})
-	if _, err := journal.Append(context.Background(), []apphub.JournalEntry{
-		{SessionID: sessionID, Kind: contracthub.HostEventApprovalOpened, At: time.Now().UTC(), Payload: approvalPayload},
-		{SessionID: sessionID, Kind: contracthub.HostEventJobStarted, At: time.Now().UTC(), Payload: jobPayload},
-	}); err != nil {
-		t.Fatalf("写 busy 事实: %v", err)
+	for _, fact := range []store.HostFact{
+		{Kind: contracthub.HostEventApprovalOpened, At: time.Now().UTC(), Payload: approvalPayload},
+		{Kind: contracthub.HostEventJobStarted, At: time.Now().UTC(), Payload: jobPayload},
+	} {
+		if _, err := facts.AppendHostFactWorkspace(context.Background(), "", sessionID, fact); err != nil {
+			t.Fatalf("写 busy 事实: %v", err)
+		}
 	}
 }
 
 // restoreFromStore 用**新的事件库实例**（新进程的等价物）装配一块板并读它的重建读数。
-func restoreFromStore(t *testing.T, storePath, sessionID string) (*hubsrv.Server, apphub.EventJournal) {
+func restoreFromStore(t *testing.T, storePath, sessionID string) (*hubsrv.Server, apphub.EventLogReader) {
 	t.Helper()
-	journal, stores, err := buildHostEventJournal(storePath)
+	journal, stores, err := buildLegacyEventReader(storePath)
 	if err != nil {
 		t.Fatalf("重开事件库: %v", err)
 	}
@@ -65,12 +73,12 @@ func restoreFromStore(t *testing.T, storePath, sessionID string) (*hubsrv.Server
 			InstallID: "install-busy-durable", PID: 1, StartedAt: time.Now().UTC(),
 			BootID: "boot-busy", ProtoVersion: contracthub.ProtoVersion,
 		},
-		Index:    index,
-		Journal:  journal,
-		Listener: listener,
-		Out:      nil,
+		Index:        index,
+		EventHistory: journal,
+		Listener:     listener,
+		Out:          nil,
 		SessionResidency: sessionunit.New(sessionunit.Options{
-			Index: index, Journal: journal,
+			Index: index, EventHistory: journal,
 		}),
 		BoardPresence:      &boardunit.Presence{},
 		SubagentProjection: subagentunit.Projection{},

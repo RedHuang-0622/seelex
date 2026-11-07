@@ -9,6 +9,18 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
+func hostInvokeTurnContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	// conversation.chat returns an acceptance receipt; the turn it starts is
+	// asynchronous and must outlive the host.invoke RPC. handleInvoke cancels its
+	// per-call context as soon as the receipt is produced, so deriving the turn
+	// context from it cancels every remotely submitted turn before the stream
+	// starts. Values (not request cancellation) stay attached for diagnostics.
+	return context.WithoutCancel(ctx)
+}
+
 // SessionP2Invocations registers the existing conversation owner methods as
 // host units. It only lifts and shifts calls; queue ordering, edit/fork
 // atomicity, search budgets and recovery classification stay in their owners.
@@ -94,7 +106,7 @@ func SessionP2Invocations(sessionAssembly *SessionAssembly) map[string]InvokeHan
 			if err := params.Validate(); err != nil {
 				return nil, err
 			}
-			return conversation.Chat(ctx, params.Ref, params.Request)
+			return conversation.Chat(hostInvokeTurnContext(ctx), params.Ref, params.Request)
 		}
 		out[apphub.UnitMethodConversationRecover] = func(ctx context.Context, raw json.RawMessage) (any, error) {
 			var params contracthub.ConversationRecoverParams

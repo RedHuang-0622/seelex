@@ -251,10 +251,11 @@ func Run(opts Options) (*App, error) {
 	})
 	// teamwork 编排面：leader 的团队工具 + jobs_manage 与 split sessiond 共用
 	// 同一个装配函数，避免两套宿主在工具注册上漂移。
-	if err := sessiondapp.ConfigureTeamwork(runtime, st.Teamwork, st.Boards, wsRepo, runtimeLimits); err != nil {
+	if err := sessiondapp.ConfigureTeamwork(runtime, st.Teamwork, st.Boards, wsRepo, runtimeLimits, nil); err != nil {
 		return nil, boot.fail(fmt.Errorf("装配 teamwork 编排面失败: %w", err))
 	}
-	app, err := sessiondapp.InitApplication(appEngine, runtime, pluginManager, sessionManager, skillRegistry, wsRepo, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, flags.StorePath)
+	taskStates := sessiondapp.NewSessionTaskStateStore(st.TaskStates, wsRepo)
+	app, err := sessiondapp.InitApplication(appEngine, runtime, pluginManager, sessionManager, skillRegistry, wsRepo, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, taskStates, flags.StorePath)
 	if err != nil {
 		return nil, boot.fail(err)
 	}

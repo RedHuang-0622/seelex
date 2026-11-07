@@ -462,28 +462,34 @@ func (r *lruRig) wake(sessionID string) {
 	}
 }
 
-// waitJournal 等某会话盘上的事件达到某个条件（避免用睡眠猜时序）。
-func (r *lruRig) waitJournal(sessionID string, timeout time.Duration, done func([]contracthub.JournalEvent) bool) []contracthub.JournalEvent {
+// waitPushSeq waits for the per-session live lane to reach a watermark.
+func (r *lruRig) waitPushSeq(sessionID string, want uint64, timeout time.Duration) uint64 {
 	r.t.Helper()
 	deadline := time.Now().Add(timeout)
 	for {
-		events, err := r.app.Journal().Tail(context.Background(), sessionID)
-		if err != nil {
-			r.t.Fatalf("读会话 %q 时间线: %v", sessionID, err)
-		}
-		if done(events) {
-			return events
+		if seq := r.app.Push().LastSeq(sessionID); seq >= want {
+			return seq
 		}
 		if time.Now().After(deadline) {
-			r.t.Fatalf("等会话 %q 的时间线超时（当前 %d 条）", sessionID, len(events))
+			r.t.Fatalf("等会话 %q 的 live seq 超时（当前 %d，want %d）",
+				sessionID, r.app.Push().LastSeq(sessionID), want)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-func lastKindIs(kind string) func([]contracthub.JournalEvent) bool {
-	return func(events []contracthub.JournalEvent) bool {
-		return len(events) > 0 && events[len(events)-1].Kind == kind
+func (r *lruRig) waitBusy(sessionID string, want bool, timeout time.Duration) {
+	r.t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		entry := entryOf(r.t, r.client.list(), sessionID)
+		if entry.Busy() == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			r.t.Fatalf("等会话 %q busy=%v 超时：%+v", sessionID, want, entry)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -587,7 +593,7 @@ func TestLruBusyReasonsBlockEviction(t *testing.T) {
 				rig.client.ok(contracthub.MethodTurnOn, map[string]any{
 					"session_id": sessionID, "client_msg_id": "busy-turn", "input": map[string]any{"text": "跑起来"},
 				}, nil)
-				rig.waitJournal(sessionID, 5*time.Second, lastKindIs(contracthub.HostEventTurnStarted))
+				rig.waitBusy(sessionID, true, 5*time.Second)
 			},
 		},
 		{
@@ -700,7 +706,7 @@ func TestLruRunningSessionDoesNotConsumeIdleCapacity(t *testing.T) {
 		"client_msg_id": "running-turn",
 		"input":         map[string]any{"text": "保持运行"},
 	}, nil)
-	rig.waitJournal(runningID, 5*time.Second, lastKindIs(contracthub.HostEventTurnStarted))
+	rig.waitBusy(runningID, true, 5*time.Second)
 
 	idleIDs := []string{"s-idle-1", "s-idle-2", "s-idle-3", "s-idle-4"}
 	for _, sessionID := range idleIDs {
@@ -721,7 +727,7 @@ func TestLruRunningSessionDoesNotConsumeIdleCapacity(t *testing.T) {
 		t.Fatalf("运行中的 %q 没有标记为 busy：%+v", runningID, entryOf(t, entries, runningID))
 	}
 
-	rig.waitJournal(runningID, 10*time.Second, lastKindIs(contracthub.HostEventTurnCompleted))
+	rig.waitBusy(runningID, false, 10*time.Second)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		if evictions := rig.app.Server().Evictions(); len(evictions) == 1 {
@@ -790,17 +796,20 @@ func TestLruWakeAfterEvictionContinuesTimeline(t *testing.T) {
 	rig.createSession(sessionID)
 	rig.wake(sessionID)
 
-	// 第一回合：真进程跑完，事件落盘（turn.started + 3×item.delta + turn.completed = 5 条）。
+	// 第一回合：真进程跑完，sessiond 通过 live lane 发布
+	// turn.started + 3×item.delta + turn.completed。
 	rig.client.ok(contracthub.MethodTurnOn, map[string]any{
 		"session_id": sessionID, "client_msg_id": "turn-1", "input": map[string]any{"text": "第一轮"},
 	}, nil)
-	first := rig.waitJournal(sessionID, 20*time.Second, lastKindIs(contracthub.HostEventTurnCompleted))
-	if len(first) != 5 {
-		t.Fatalf("第一回合应落盘 5 条事件（started+3 delta+completed），实际 %d 条", len(first))
+	firstSeq := rig.waitPushSeq(sessionID, 5, 20*time.Second)
+	rig.waitBusy(sessionID, false, 10*time.Second)
+	if firstSeq != 5 {
+		t.Fatalf("第一回合 live lane seq = %d, want 5", firstSeq)
 	}
-	// 判据 5 的前半：推送 seq 与盘上条数一致（推了但没落 = 谎话，落了没推 = 驱动缺帧）。
-	if pushed := rig.app.Push().LastSeq(sessionID); pushed != uint64(len(first)) {
-		t.Fatalf("推送 seq=%d，盘上 %d 条：淘汰前就有丢/多推", pushed, len(first))
+	if legacy, err := rig.app.LegacyEvents().Tail(context.Background(), sessionID); err != nil {
+		t.Fatal(err)
+	} else if len(legacy) != 0 {
+		t.Fatalf("hub legacy history must stay read-only: %+v", legacy)
 	}
 
 	// 显式淘汰。容量淘汰已有独立判据；这里只验证淘汰后的写盘与唤醒链，
@@ -816,16 +825,8 @@ func TestLruWakeAfterEvictionContinuesTimeline(t *testing.T) {
 	if _, bound := rig.app.Server().HostBindingOf(sessionID); bound {
 		t.Fatalf("淘汰后宿主还在路由表里")
 	}
-	// 判据 5：淘汰不许丢已经推送的 append。
-	afterEvict, err := rig.app.Journal().Tail(context.Background(), sessionID)
-	if err != nil {
-		t.Fatalf("淘汰后读时间线: %v", err)
-	}
-	if len(afterEvict) != len(first) {
-		t.Fatalf("淘汰丢弃了已推送的 append：淘汰前 %d 条，淘汰后 %d 条", len(first), len(afterEvict))
-	}
-	if pushed := rig.app.Push().LastSeq(sessionID); pushed != uint64(len(afterEvict)) {
-		t.Fatalf("淘汰后推送 seq=%d，盘上 %d 条", pushed, len(afterEvict))
+	if pushed := rig.app.Push().LastSeq(sessionID); pushed != firstSeq {
+		t.Fatalf("淘汰 changed live seq: %d -> %d", firstSeq, pushed)
 	}
 
 	// turn.on 直接唤醒（驱动不需要先 session.resume）：epoch+1 的新宿主，续写时间线。
@@ -833,11 +834,8 @@ func TestLruWakeAfterEvictionContinuesTimeline(t *testing.T) {
 	rig.client.ok(contracthub.MethodTurnOn, map[string]any{
 		"session_id": sessionID, "client_msg_id": "turn-2", "input": map[string]any{"text": "淘汰后继续"},
 	}, nil)
-	// 等"新回合跑完"：判据是**比淘汰前更长**且最后一条是 completed
-	// （只看最后一条会立刻命中上一轮留下的 completed，那是假同步）。
-	timeline := rig.waitJournal(sessionID, 30*time.Second, func(events []contracthub.JournalEvent) bool {
-		return len(events) > len(first) && events[len(events)-1].Kind == contracthub.HostEventTurnCompleted
-	})
+	secondSeq := rig.waitPushSeq(sessionID, firstSeq+5, 30*time.Second)
+	rig.waitBusy(sessionID, false, 10*time.Second)
 	snapshots := rig.app.Server().WakeRecords()
 	if len(snapshots) != wakesBefore+1 {
 		t.Fatalf("turn.on 应再唤醒一次（淘汰后），实际唤醒记录 %d 条（此前 %d 条）", len(snapshots), wakesBefore)
@@ -852,39 +850,13 @@ func TestLruWakeAfterEvictionContinuesTimeline(t *testing.T) {
 	if woken.PID == 0 {
 		t.Fatalf("唤醒记录里没有 PID：这不是真进程")
 	}
-	// 时间线接上：落盘 seq 必须严格连续（1..N），一条洞都不许有。
-	for index, event := range timeline {
-		if event.Seq != uint64(index+1) {
-			t.Fatalf("时间线在 %d 处有洞：seq=%d want %d（%v）",
-				index, event.Seq, index+1, seqsOf(timeline))
-		}
+	if legacy, err := rig.app.LegacyEvents().Tail(context.Background(), sessionID); err != nil {
+		t.Fatal(err)
+	} else if len(legacy) != 0 {
+		t.Fatalf("wake wrote a second hub history: %+v", legacy)
 	}
-	if len(timeline) <= len(first) {
-		t.Fatalf("唤醒后时间线没有增长（%d ≤ %d）", len(timeline), len(first))
-	}
-	// 新回合跑完了，而且旧回合的事件还在（不是重建了一份新的）。
-	completed := 0
-	for _, event := range timeline {
-		if event.Kind == contracthub.HostEventTurnCompleted {
-			completed++
-		}
-	}
-	if completed != 2 {
-		t.Fatalf("时间线里应有 2 个完成回合，实际 %d 个", completed)
-	}
-	if pushed := rig.app.Push().LastSeq(sessionID); pushed != uint64(len(timeline)) {
-		t.Fatalf("唤醒后推送 seq=%d，盘上 %d 条", pushed, len(timeline))
-	}
-	t.Logf("判据 4/5：epoch %d→%d（pid=%d），时间线 %d→%d 条且 seq 连续",
-		evictions[0].Epoch, woken.Epoch, woken.PID, len(first), len(timeline))
-}
-
-func seqsOf(events []contracthub.JournalEvent) []uint64 {
-	seqs := make([]uint64, 0, len(events))
-	for _, event := range events {
-		seqs = append(seqs, event.Seq)
-	}
-	return seqs
+	t.Logf("判据 4/5：epoch %d→%d（pid=%d），live seq %d→%d 连续增长",
+		evictions[0].Epoch, woken.Epoch, woken.PID, firstSeq, secondSeq)
 }
 
 // dumpLruLogs 在失败时把 hub 与各宿主进程的日志打出来（真进程判据排障的唯一线索）。

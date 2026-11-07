@@ -37,6 +37,8 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 | `subsession_*.go` | 子进程装配、身份、进度、回读与收尸。 |
 | `sessiond_teammate.go` / `sessiond_spec.go` | teammate spec 与装配收窄。 |
 | `sessiond_record.go` / `sessiond_reads.go` / `sessiond_rows.go` | 会话记录、只读面和行投影。 |
+| `task_state.go` | 会话 TaskRecord 聚合端口：解析 project/session key，维护 revision 与幂等写入。 |
+| `hub_session_resetter.go` | split 宿主的 team_close 会话回收适配：绑定宿主连接后调用 `host.subsession.reclaim`。 |
 | `runtime.go` / `application.go` / `tools.go` / `permission.go` | 主程序与 sessiond 共用的唯一装配实现。 |
 | `sock_exports.go` / `assembly_exports.go` | 根 boot 与 supervisor 所需的窄导出面。 |
 | `integration/` | 需要真 hub 的跨进程/宿主集成用例，不属于生产闭包。 |
@@ -46,12 +48,25 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 - `RunSessiond` 是入口唯一装配点；入口只解析 flag 并调用它。
 - `host.resolve` 把用户裁决交给宿主 owner 的审批 broker，审批不以板侧记账代替执行。
 - `SessiondHost` 的写权只认租约与 epoch；收到 `EPOCH_STALE` 或 `lease_revoked` 后停止写入。
-- 事件经 `host.append` 先落盘再推送；宿主不直接写 hub 内存。
+- 会话事件由 Application/message store 落盘；实时通知经 `host.event.publish` 入 lane，
+  hub 不再替宿主持久化事件。
+- Todo/Task 领域状态由 `store/task` 的 `task-state.jsonl` 恢复；工具边界与
+  task changed 都把同一聚合水位交给 Application，不在聊天正文或前端猜任务。
+- 审批、作业、notice 与 workspace 审计走同一个 `HostFactWriter`：先取得本地
+  `source_seq`，再发布 live event。workspace mutation 回执携带 `audit_seq`，
+  审计失败以 `audit_error` 显式降级，不把已提交操作伪装成可重试失败。
+- register 回执携带 hub settings snapshot；delta 版本断档时 hub 再下发完整
+  `settings.snapshot`。sessiond 只持有本地 materialized settings 版本。
 - `session.edit_and_fork` 在 split 形态下先只做 resolve/validate，并回传
   `fork_request`；child 的跨会话写入与宿主切换由 hub 完成，父宿主不在自己的写权
   域里直接创建另一个会话。
-- `turn.started` / `item.delta` 是低延迟时间线；工具、子代理、团队与结构变化经
+- `turn.started` / `message.delta` 是低延迟时间线；工具、子代理、团队与结构变化经
   `application.event` 信封转发，内层 payload 必须保持原始 JSON（不能被二次 base64 编码）。
+- teammate/WorkItem 会话只由 hub 回收：sessiond 的 `SessionResetter` 提交
+  `host.subsession.reclaim`，不再尝试在自己的 D11 写权域里删除兄弟会话。
+- `conversation.chat` 是受理型 `host.invoke`：它启动的异步回合必须与单次 RPC
+  的 cancel/deadline 生命周期分离。否则 handler 返回时的 `defer cancel()` 会在
+  runner 进入 model stream 前取消整个回合。
 - 子进程层级只在 `childEnv` 累加；父退出先 Kill 再有界 Wait。
 - `RuntimeLimits` 是最近一次 Runtime 装配的只读快照；主程序与 sessiond 共用同一实现。
 - `ConfigureTeamwork` 在 `RegisterBuiltins` 之后注入 PlanStore/KeyFor，并注册
@@ -65,7 +80,7 @@ infra/sessiond argv
   -> RunSessiond / normalizeSessiond
   -> host dial + hello + register(lease)
   -> attach subsessions + heartbeat
-  -> Serve: host.deliver -> TurnRunner -> host.append
+  -> Serve: host.deliver -> TurnRunner -> message store / task-state / host.event.publish
   -> Shutdown: drained -> deregister -> close
 ```
 

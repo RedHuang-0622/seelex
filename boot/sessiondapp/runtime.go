@@ -113,6 +113,14 @@ type Store struct {
 	*store.Stores
 }
 
+func sessionProjectID(assembly *SessionAssembly) string {
+	if assembly == nil || assembly.Store == nil || assembly.Store.Stores == nil ||
+		assembly.Store.WorkUnits == nil {
+		return ""
+	}
+	return assembly.Store.WorkUnits.ProjectID()
+}
+
 func InitStore(storePath string) (*Store, error) {
 	return InitStoreScoped(storePath, nil)
 }

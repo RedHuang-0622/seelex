@@ -6,7 +6,9 @@
 
 ## 职责与非职责
 
-职责：EnsureHub、EnsureHost、ShutdownCascade、二进制探测、endpoint 兼容检查和诊断。
+职责：启动时先探测用户 state dir，复用在线 hub，缺失才初始化；按需拉起 sessiond；
+全局收尾通过 hub 完成 sessiond → frontend → hub 的顺序；并提供二进制探测、
+endpoint 兼容检查和诊断。
 Windows 上 hub/sessiond 等后台子进程统一经 `internal/winhide` 启动，不弹控制台窗口。
 非职责：不持有会话业务状态、不执行回合、不装配 Application。
 
@@ -28,7 +30,8 @@ Windows 上 hub/sessiond 等后台子进程统一经 `internal/winhide` 启动�
 
 ## 并发与错误语义
 
-顺序固定为 host → board；每步有界，超时后才强杀；级联顺序只存在于 infra/supervisor。
+启动顺序固定为 frontend 进程进入 → 复用/初始化 hub → 按需 sessiond。全局收尾顺序固定
+为 online sessiond → 所有 frontend → hub；每步有界，超时才强杀。
 
 ## 测试与验证
 

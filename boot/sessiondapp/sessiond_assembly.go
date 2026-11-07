@@ -53,8 +53,12 @@ type SessionAssembly struct {
 	// Progress 是本进程的子进程进度上报器（wi-m2-progress-emit）：工具活动 →
 	// `host.subsession.progress`。**装配时就建、就注入**（见 RunSessionAssembly 里那一行），
 	// 上报口等宿主 register 之后再接（那一刻还没有连接，接早了只能接个空）。
-	Progress   *SubsessionProgressReporter
-	closeStack []func()
+	Progress *SubsessionProgressReporter
+	// LiveEvents is the synchronous application-event sink bound after
+	// host.register.
+	LiveEvents       *LiveBridge
+	TeamworkResetter *HubSessionResetter
+	closeStack       []func()
 }
 
 // Close 按装配逆序释放（后装的先关）。
@@ -79,6 +83,19 @@ type EngineTurnRunner struct {
 	// draft forever: workspace bindings stay view-only and the first turn writes
 	// rows under a session whose status was never materialized.
 	Prepare func(sessionID, input string) error
+	// HostTurn is the Application-owned host turn transaction. nil keeps the
+	// lightweight test fallback; production always wires it.
+	HostTurn HostTurnApplication
+}
+
+// HostTurnApplication executes a host turn through the existing Application
+// transaction while the actual engine stream remains host-owned.
+type HostTurnApplication interface {
+	RunHostTurn(
+		ctx context.Context,
+		sessionID, turnID, input string,
+		stream func(context.Context, string, string, func(string)) (string, error),
+	) error
 }
 
 // RunTurn 跑一个回合：确保会话引擎就位 → ChatStreamFor → 增量经 emit 上行 →
@@ -95,15 +112,33 @@ func (r *EngineTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input
 	if err := r.Engine.ActivateSession(sessionID); err != nil {
 		return fmt.Errorf("boot: 激活会话 %q 失败: %w", sessionID, err)
 	}
+	if r.HostTurn != nil {
+		return r.HostTurn.RunHostTurn(ctx, sessionID, turnID, input,
+			func(streamCtx context.Context, streamSessionID, _ string, onChunk func(string)) (string, error) {
+				return r.Engine.ChatStreamFor(streamSessionID, streamCtx, input, onChunk)
+			},
+		)
+	}
 	onChunk := func(chunk string) {
 		if chunk == "" {
 			return
 		}
-		payload, err := json.Marshal(contracthub.ItemDeltaPayload{TurnID: turnID, Delta: chunk})
+		payload, err := json.Marshal(event.MessageDelta{
+			MessageID: "turn:" + turnID + ":assistant",
+			Delta:     chunk,
+		})
 		if err != nil {
 			return
 		}
-		emit(contracthub.HostEvent{Kind: contracthub.HostEventItemDelta, Payload: payload})
+		envelope, err := json.Marshal(contracthub.ApplicationEventPayload{
+			Kind:      "message.delta",
+			RequestID: turnID,
+			Payload:   payload,
+		})
+		if err != nil {
+			return
+		}
+		emit(contracthub.HostEvent{Kind: contracthub.HostEventApplication, Payload: envelope})
 	}
 	startedAt := time.Now().UTC()
 	reply, turnErr := r.Engine.ChatStreamFor(sessionID, ctx, input, onChunk)
@@ -198,6 +233,7 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 		return fail(err)
 	}
 	out.Store = st
+	out.TeamworkResetter = NewHubSessionResetter(sessionID)
 	out.Plugins = pluginManager
 	out.Skills = skillRegistry
 	out.closeStack = append(out.closeStack, func() { _ = st.Close() })
@@ -205,6 +241,7 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	runtime.AttachMediaStore(st.Media)
 	runtime.AttachSubSessionStore(st.WorkUnits)
 	events := event.NewEventHub()
+	out.LiveEvents = NewLiveBridge()
 	approval := limitapproval.NewApprovalBroker(events)
 	// 起始档位停在 manual：宿主进程不替人做权限决定（自动档要等 HITL 的 checkpoint）。
 	if err := SetupPermissionGate(runtime, approval, dto.PermissionTierManual); err != nil {
@@ -227,7 +264,8 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	if err != nil {
 		return fail(err)
 	}
-	if err := ConfigureTeamwork(runtime, st.Teamwork, st.Boards, workspaces, runtimeLimits); err != nil {
+	taskStates := NewSessionTaskStateStore(st.TaskStates, workspaces)
+	if err := ConfigureTeamwork(runtime, st.Teamwork, st.Boards, workspaces, runtimeLimits, out.TeamworkResetter); err != nil {
 		return fail(err)
 	}
 	// A host started for an existing session must hydrate its Application view
@@ -247,8 +285,10 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 		return fail(fmt.Errorf("boot: activate host session %q: %w", sessionID, err))
 	}
 	app, err := InitApplication(engine, runtime, pluginManager, sessionManager, skillRegistry,
-		workspaces, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, storePath,
-		InitialSessionOptions{SessionID: sessionID, Draft: !hasPersistedHistory})
+		workspaces, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, taskStates, storePath,
+		InitialSessionOptions{
+			SessionID: sessionID, Draft: !hasPersistedHistory, LiveEvents: out.LiveEvents,
+		})
 	if err != nil {
 		return fail(err)
 	}

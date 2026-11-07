@@ -438,15 +438,36 @@ func (t *subsessionRecordTurnRunner) RunTurn(ctx context.Context, sessionID, tur
 	forward := emit
 	if emit != nil {
 		forward = func(event contracthub.HostEvent) {
-			if event.Kind == contracthub.HostEventItemDelta {
-				text.add(itemDeltaText(event.Payload))
-			}
+			text.add(hostEventDeltaText(event))
 			emit(event)
 		}
 	}
 	err := t.Inner.RunTurn(ctx, sessionID, turnID, input, forward)
 	t.Record.noteRound(text.String(), err)
 	return err
+}
+
+// hostEventDeltaText extracts body deltas from the current production
+// application.event(message.delta) frame and the one-version legacy
+// item.delta compatibility frame.
+func hostEventDeltaText(event contracthub.HostEvent) string {
+	switch event.Kind {
+	case contracthub.HostEventItemDelta:
+		return itemDeltaText(event.Payload)
+	case contracthub.HostEventApplication:
+		var envelope contracthub.ApplicationEventPayload
+		if err := json.Unmarshal(event.Payload, &envelope); err != nil {
+			return ""
+		}
+		switch envelope.Kind {
+		case "message.delta", "item.delta":
+			return itemDeltaText(envelope.Payload)
+		default:
+			return ""
+		}
+	default:
+		return ""
+	}
 }
 
 // deltaText 是并发安全的增量缓冲：`emit` 可能被流式回调从别的 goroutine 调用

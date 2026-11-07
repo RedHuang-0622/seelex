@@ -34,6 +34,7 @@ func hostTurnRunner(assembly *SessionAssembly) *EngineTurnRunner {
 	runner := &EngineTurnRunner{Engine: assembly.Engine}
 	if assembly.Application != nil {
 		components := appassembly.ComponentsFor(assembly.Application)
+		runner.HostTurn = assembly.Application
 		if components.Session.DraftSubmission != nil {
 			runner.Prepare = components.Session.DraftSubmission.Materialize
 		}

@@ -8,12 +8,14 @@ import (
 
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/application/assembly"
+	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	"github.com/RedHuang-0622/seelex/backend/limit/overlay"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
+	"github.com/RedHuang-0622/seelex/contract"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/host"
 	"github.com/RedHuang-0622/seelex/internal/startup"
@@ -22,6 +24,42 @@ import (
 	storerole "github.com/RedHuang-0622/seelex/store/role"
 	"github.com/RedHuang-0622/seelex/store/workspace"
 )
+
+// HostFactWriter persists sessiond-owned host events into the shared
+// append-only event log. It lives here so boot/sessiondapp does not add another
+// root-store import edge.
+type HostFactWriter interface {
+	Append(event contracthub.HostEvent) (uint64, error)
+}
+
+type hostFactWriter struct {
+	store     *store.EventStore
+	projectID string
+	sessionID string
+}
+
+// NewHostFactWriter returns one writer per sessiond process so its sequence
+// cache remains stable across approval, job, and workspace audit writes.
+func (assembly *SessionAssembly) NewHostFactWriter(sessionID string) HostFactWriter {
+	if assembly == nil || assembly.Store == nil || assembly.Store.Router == nil {
+		return nil
+	}
+	return &hostFactWriter{
+		store:     store.NewEventStore(assembly.Store.Router),
+		projectID: sessionProjectID(assembly),
+		sessionID: sessionID,
+	}
+}
+
+func (writer *hostFactWriter) Append(event contracthub.HostEvent) (uint64, error) {
+	if writer == nil || writer.store == nil {
+		return 0, fmt.Errorf("sessiond host fact writer is not assembled")
+	}
+	return writer.store.AppendHostFactWorkspace(
+		context.Background(), writer.projectID, writer.sessionID,
+		store.HostFact{Kind: event.Kind, At: event.At, Payload: event.Payload},
+	)
+}
 
 func InitSessionManager(router *store.Router, eng *host.EnginePort) *host.SessionManager {
 	manager := host.NewSessionManager().WithRouter(router)
@@ -39,8 +77,9 @@ func InitSessionManager(router *store.Router, eng *host.EnginePort) *host.Sessio
 }
 
 type InitialSessionOptions struct {
-	SessionID string
-	Draft     bool
+	SessionID  string
+	Draft      bool
+	LiveEvents contract.LiveEventPublisher
 }
 
 func InitApplication(
@@ -51,6 +90,7 @@ func InitApplication(
 	boards *storeboard.SessionStore,
 	rolePermissions *storerole.PermissionStore,
 	roleSessions *store.RoleSessionAdapter,
+	taskStates applicationexecution.TaskStateStore,
 	// storePath 是数据根（`-store` 解析后的值）：运行期上限覆盖层与工具记录
 	// 计数开关都落在它下面的 runtime-limits.json，所以它是**显式输入**而不是
 	// 包级变量的隐含读取。
@@ -96,15 +136,19 @@ func InitApplication(
 		return ids
 	})
 	ports := ServicePorts(host.RuntimePort{Runtime: runtime})
+	ports.TaskStates = taskStates
+	var liveEvents contract.LiveEventPublisher
 	if len(initialSession) > 0 {
 		ports.InitialSessionID = initialSession[0].SessionID
 		ports.InitialDraft = initialSession[0].Draft
+		liveEvents = initialSession[0].LiveEvents
 	}
 	service, err := assembly.New(application.Dependencies{
 		Engine: eng, Runtime: host.RuntimePort{Runtime: runtime},
 		Plugins: host.PluginPort{Manager: plugins}, Skills: host.SkillPort{Registry: skills},
 		Sessions: sessionPort, Workspace: host.WorkspacePort{Repo: workspaces},
 		Events: events, Approval: approval,
+		LiveEvents: liveEvents,
 		// 员工提示词的一次有界优化（Agent Team 入职面板）：实现方是 Runtime
 		// 主 completer；未配置账号/completer 时应用层返回可展示错误。
 		RolePrompt: runtime,
@@ -207,6 +251,16 @@ func (reader storeSessionPageReader) History(ctx context.Context, sessionID stri
 		return apphub.SessionContent{}, err
 	}
 	return sessionContentOf(page), nil
+}
+
+func (reader storeSessionPageReader) Events(
+	ctx context.Context,
+	sessionID string,
+	afterSeq uint64,
+	limit int,
+	kinds []string,
+) (contracthub.SessionEventsResult, error) {
+	return reader.reads.Events(ctx, sessionID, afterSeq, limit, kinds)
 }
 
 // sessionContentOf 是端口投影的唯一实现（字段逐个搬，不重算语义）。

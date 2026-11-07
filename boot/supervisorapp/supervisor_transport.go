@@ -48,7 +48,7 @@ func supervisorWireOrder(order supervisor.Order) (string, any, error) {
 			return "", nil, fmt.Errorf("boot: board.shutdown 的口径 %q 不在词表内（只接受 drain|force）", order.Mode)
 		}
 		return contracthub.MethodBoardShutdown, contracthub.BoardShutdownParams{
-			Mode: mode, TimeoutMS: order.TimeoutMS,
+			Mode: mode, TimeoutMS: order.TimeoutMS, Wait: true,
 		}, nil
 	default:
 		return "", nil, fmt.Errorf("boot: 未知动作 %q（动作词表在 infra/supervisor/actions.go，"+

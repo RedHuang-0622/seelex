@@ -89,10 +89,6 @@ type SessiondApp struct {
 	assembly *SessionAssembly
 	host     *SessiondHost
 
-	eventMu   sync.Mutex
-	eventStop func()
-	eventDone chan struct{}
-
 	shutdownOnce sync.Once
 	shutdownErr  error
 }
@@ -249,12 +245,30 @@ func (a *SessiondApp) Serve() error {
 	// （身份栏不在这里、也不在这之后被改写——见 sessiond_record.go 的纪律 3）。
 	turn = record.wrapTurn(turn)
 
+	var hostFacts HostFactWriter
+	if assembly.Store != nil && assembly.Store.Router != nil {
+		hostFacts = assembly.NewHostFactWriter(a.opts.SessionID)
+	}
+	var liveHost *SessiondHost
+	workspaceAudit := func(ctx context.Context, event contracthub.HostEvent) (uint64, error) {
+		if liveHost == nil {
+			return 0, errors.New("sessiond workspace audit sink is not bound")
+		}
+		return liveHost.emitFact(event.Kind, event.Payload)
+	}
 	host, err := RunHost(HostOptions{
 		PipePath: a.opts.PipePath, StateDir: a.opts.StateDir,
 		SessionID: a.opts.SessionID, DataRoot: dataRoot,
+		ProjectID:  sessionProjectID(assembly),
 		Turn:       turn,
 		FirstEvent: firstEvent,
 		Inflight:   FileInflightStore{DataRoot: dataRoot},
+		Persist: func(event contracthub.HostEvent) (uint64, error) {
+			if assembly.Store == nil || assembly.Store.Router == nil {
+				return 0, errors.New("sessiond durable event sink is not assembled")
+			}
+			return hostFacts.Append(event)
+		},
 		ResolveApproval: func(decisionID, optionID string) error {
 			if assembly.Approval == nil {
 				return errors.New("approval broker is unavailable")
@@ -274,9 +288,10 @@ func (a *SessiondApp) Serve() error {
 			SessionP1BInvocations(assembly),
 			SessionP2Invocations(assembly),
 			SessionP3Invocations(assembly),
-			SessionP4Invocations(assembly),
+			SessionP4Invocations(assembly, workspaceAudit),
 			SessionP5Invocations(assembly),
 			SessionP6Invocations(assembly),
+			SessionSettingsInvocations(assembly),
 		),
 		// 子进程身份（wi-m2-progress-producer）：子会话进程在 register 时带 `parent` 块，
 		// hub 才认得出"这条连接是我父会话派出来的那一个"。不带，本进程推进去的每一帧
@@ -295,6 +310,7 @@ func (a *SessiondApp) Serve() error {
 		// 注册后接线作业上报口：作业起/止立刻变成板上的 busy 事实（先落盘，再推），
 		// 并把"注册前就在跑的作业"补报一遍（宿主重连时板子不会漏掉它们）。
 		AfterRegister: func(host *SessiondHost) error {
+			liveHost = host
 			if err := a.wireJobReporter(host, assembly); err != nil {
 				return err
 			}
@@ -307,9 +323,18 @@ func (a *SessiondApp) Serve() error {
 			if err := a.wireApprovalReporter(host, assembly); err != nil {
 				return err
 			}
-			// 工具/子代理/团队等应用层事件必须跨进程送到板；raw turn.started /
-			// item.delta 只承载文本时间线，不能替代这些语义事件。
-			a.wireApplicationEvents(host, assembly)
+			// Application events now use the synchronous live bridge. The old
+			// asynchronous EventHub subscriber would duplicate every frame.
+			if assembly.LiveEvents != nil {
+				assembly.LiveEvents.Bind(host)
+			}
+			if assembly.TeamworkResetter != nil {
+				assembly.TeamworkResetter.Bind(host)
+			}
+			version, values := host.Settings()
+			if assembly.Application != nil {
+				assembly.Application.ApplySettingsSnapshot(version, values)
+			}
 			return nil
 		},
 	})
@@ -515,8 +540,8 @@ func subsessionReadbackFace(wired bool) string {
 	return "未接线：本进程没有会话记录存储，子退出后读不到结果（如实报未接线，不当成功）"
 }
 
-// wireJobReporter 把作业生命周期接到宿主的**唯一上报口**（host.append → job.started /
-// job.finished），并补报注册前就在跑的作业。
+// wireJobReporter 把作业生命周期接到宿主的唯一上报口（本地持久化 → live lane），
+// 并补报注册前就在跑的作业。
 //
 // 两条纪律：
 //  1. 串行：起/止两条事实必须按发生顺序落到时间线上，所以上报走同一把锁；
@@ -584,7 +609,6 @@ func (a *SessiondApp) wireSubsessionProgress(host subsessionProgressSender, asse
 func (a *SessiondApp) Shutdown() error {
 	a.shutdownOnce.Do(func() {
 		var failures []error
-		a.stopApplicationEvents()
 		if a.host != nil {
 			failures = append(failures, a.host.Shutdown("宿主进程退出"))
 			a.host = nil
@@ -596,38 +620,6 @@ func (a *SessiondApp) Shutdown() error {
 		a.shutdownErr = errors.Join(failures...)
 	})
 	return a.shutdownErr
-}
-
-// wireApplicationEvents forwards the session's semantic application events over
-// the same host.append path as turn facts. Raw item.delta remains the durable
-// text stream; this channel carries tool/subagent/team/runtime transitions that
-// the GUI reducer already knows how to apply.
-func (a *SessiondApp) wireApplicationEvents(host *SessiondHost, assembly *SessionAssembly) {
-	if host == nil || assembly == nil || assembly.Events == nil {
-		return
-	}
-	sessionID := a.opts.SessionID
-	subscription := assembly.Events.SubscribeFiltered(func(event kernelevent.Event) bool {
-		return event.SessionID == sessionID && forwardApplicationEventKind(event.Kind)
-	}, 1024)
-	done := make(chan struct{})
-	a.eventMu.Lock()
-	a.eventStop = subscription.Close
-	a.eventDone = done
-	a.eventMu.Unlock()
-	go func() {
-		defer close(done)
-		for event := range subscription.Events {
-			payload, err := encodeApplicationEvent(event)
-			if err != nil {
-				fmt.Fprintf(a.opts.ErrOut, "[sessiond] application event encode failed kind=%s: %v\n", event.Kind, err)
-				continue
-			}
-			if err := host.emit(contracthub.HostEventApplication, payload); err != nil {
-				fmt.Fprintf(a.opts.ErrOut, "[sessiond] application event forward failed kind=%s: %v\n", event.Kind, err)
-			}
-		}
-	}()
 }
 
 // encodeApplicationEvent keeps the application payload as raw JSON when the
@@ -643,19 +635,6 @@ func encodeApplicationEvent(event kernelevent.Event) (json.RawMessage, error) {
 	})
 }
 
-func (a *SessiondApp) stopApplicationEvents() {
-	a.eventMu.Lock()
-	stop, done := a.eventStop, a.eventDone
-	a.eventStop, a.eventDone = nil, nil
-	a.eventMu.Unlock()
-	if stop != nil {
-		stop()
-	}
-	if done != nil {
-		<-done
-	}
-}
-
 func forwardApplicationEventKind(kind kernelevent.EventKind) bool {
 	switch kind {
 	case kernelevent.EventSnapshotChanged,
@@ -668,7 +647,7 @@ func forwardApplicationEventKind(kind kernelevent.EventKind) bool {
 		kernelevent.EventSubagentToolStarted,
 		kernelevent.EventSubagentToolCompleted,
 		kernelevent.EventRuntimeChanged,
-		kernelevent.EventWorkTableChanged,
+		kernelevent.EventBoardChanged,
 		kernelevent.EventTaskChanged,
 		kernelevent.EventInteractionOpened,
 		kernelevent.EventInteractionClosed,

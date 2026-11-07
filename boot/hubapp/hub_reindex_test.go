@@ -40,10 +40,17 @@ func seedReindexSessions(t *testing.T, dataRoot string, seeds []reindexSeed) {
 		t.Fatalf("OpenStores: %v", err)
 	}
 	for _, seed := range seeds {
-		rows := []store.Event{{
-			Seq: 1, Kind: store.EventKindUserInput, Role: "user",
-			Content: "你好", CreatedAt: time.Now().UTC(),
-		}}
+		count := len(seed.eventSeqs)
+		if count == 0 {
+			count = 1
+		}
+		rows := make([]store.Event, 0, count)
+		for seq := 1; seq <= count; seq++ {
+			rows = append(rows, store.Event{
+				Seq: uint64(seq), Kind: store.EventKindUserInput, Role: "user",
+				Content: fmt.Sprintf("row-%d", seq), CreatedAt: time.Now().UTC(),
+			})
+		}
 		if err := store.NewCommitWriter(stores.Router).WriteMessages(context.Background(), "", seed.sessionID, rows); err != nil {
 			t.Fatalf("写消息行 %s: %v", seed.sessionID, err)
 		}
@@ -200,28 +207,21 @@ func registerObserver(t *testing.T, writer *contracthub.FrameWriter, reader *con
 	return syncedParams.Cursors
 }
 
-// appendAndPublish 走宿主的真实顺序：**先落盘、再推**（host.append 的硬约束）。
-// 断言落盘 seq 与推送 seq 都等于 wantSeq —— 这两个计数器必须一起从盘上最大值续起。
+// appendAndPublish publishes a sessiond-owned fact through the live lane and
+// asserts the source/delivery coordinate split.
 func appendAndPublish(t *testing.T, app *HubApp, writer *contracthub.FrameWriter, reader *contracthub.FrameReader,
-	sessionID string, wantSeq uint64) uint64 {
+	sessionID string, wantStored, wantDelivery uint64) uint64 {
 	t.Helper()
-	journal := app.Journal()
-	if journal == nil {
-		t.Fatalf("hub 未装配事件库：先落盘后推是硬约束，测试不能绕过")
-	}
-	payload := json.RawMessage(fmt.Sprintf(`{"turn_id":"turn-%d","reason":"test"}`, wantSeq))
-	stored, err := journal.Append(context.Background(), []apphub.JournalEntry{{
-		SessionID: sessionID, Kind: contracthub.HostEventTurnStarted,
-		At: time.Now().UTC(), Payload: payload,
-	}})
+	at := time.Now().UTC()
+	payload := json.RawMessage(fmt.Sprintf(`{"turn_id":"turn-%d","reason":"test"}`, wantStored))
+	wire, err := json.Marshal(contracthub.HostEvent{
+		Kind: contracthub.HostEventTurnStarted, At: at, Payload: payload,
+	})
 	if err != nil {
-		t.Fatalf("落盘事件: %v", err)
-	}
-	if len(stored) != 1 || stored[0] != wantSeq {
-		t.Fatalf("落盘 seq=%v want [%d]（事件库也要从盘上最大值续起）", stored, wantSeq)
+		t.Fatal(err)
 	}
 	if _, err := app.Push().Publish(context.Background(), apphub.Event{
-		SessionID: sessionID, Kind: apphub.PushKindEvent, At: time.Now().UTC(), Payload: payload,
+		SessionID: sessionID, SourceSeq: wantStored, Kind: apphub.PushKindEvent, At: at, Payload: wire,
 	}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -236,8 +236,11 @@ func appendAndPublish(t *testing.T, app *HubApp, writer *contracthub.FrameWriter
 	if params.SessionID != sessionID {
 		t.Fatalf("event.session_id=%q want %q", params.SessionID, sessionID)
 	}
-	if params.Seq != wantSeq {
-		t.Fatalf("event.seq=%d want %d（推送 seq 必须严格接在盘上最大值之后）", params.Seq, wantSeq)
+	if params.Seq != wantDelivery {
+		t.Fatalf("event.seq=%d want delivery=%d（delivery seq 与 journal seq 不同源）", params.Seq, wantDelivery)
+	}
+	if params.SourceSeq != wantStored {
+		t.Fatalf("event.source_seq=%d want %d", params.SourceSeq, wantStored)
 	}
 	return params.Seq
 }
@@ -267,7 +270,7 @@ func TestHubReindexColdStartAndSeqContinuity(t *testing.T) {
 	if count != 3 {
 		t.Fatalf("session.list 返回 %d 条，期望 3 条: %+v", count, lastSeqs)
 	}
-	for sessionID, want := range map[string]uint64{"sess-one": 3, "sess-two": 7, "sess-three": 0} {
+	for sessionID, want := range map[string]uint64{"sess-one": 3, "sess-two": 7, "sess-three": 1} {
 		if got := lastSeqs[sessionID]; got != want {
 			t.Fatalf("%s last_seq=%d want %d（必须与盘上一致）", sessionID, got, want)
 		}
@@ -282,19 +285,13 @@ func TestHubReindexColdStartAndSeqContinuity(t *testing.T) {
 	if len(state.IndexErrors) != 0 {
 		t.Fatalf("健康数据根不应有索引错误: %+v", state.IndexErrors)
 	}
-	if journal := first.Journal(); journal != nil {
-		if seq, err := journal.LastSeq(context.Background(), "sess-two"); err != nil || seq != 7 {
-			t.Fatalf("事件库 last_seq=%d err=%v want 7（落盘 seq 也要从盘上续起）", seq, err)
-		}
-	}
-
 	// 观察者按"盘上最大值"重连：重启后没有可补的历史，只允许 synced + 后续新事件。
 	cursors := registerObserver(t, writer, reader, "obs-before-restart", "sess-two", 7)
 	if got := cursors["sess-two"]; got != 7 {
 		t.Fatalf("synced.cursors[sess-two]=%d want 7（游标必须停在声明的 from_cursor）", got)
 	}
 	// 判据 2 的前半：重启**前**也要接在盘上最大值之后（7 → 8）。
-	if seq := appendAndPublish(t, first, writer, reader, "sess-two", 8); seq != 8 {
+	if seq := appendAndPublish(t, first, writer, reader, "sess-two", 8, 8); seq != 8 {
 		t.Fatalf("冷启动后首条推送 seq=%d want 8", seq)
 	}
 
@@ -308,26 +305,28 @@ func TestHubReindexColdStartAndSeqContinuity(t *testing.T) {
 
 	lastSeqs, count = listSessions(t, writer2, reader2)
 	// 重启前落盘过一条（seq=8），重启后从盘上读回的就是它：索引不是内存残留。
-	if count != 3 || lastSeqs["sess-two"] != 8 {
-		t.Fatalf("重启后索引不符: count=%d last=%+v（sess-two 期望 8）", count, lastSeqs)
+	if count != 3 || lastSeqs["sess-two"] != 7 {
+		t.Fatalf("重启后索引不符: count=%d last=%+v（sess-two 期望 message head=7）", count, lastSeqs)
 	}
 
 	// 判据 3：按"重启前已确认到的最大 seq"(=8) 重连——重播环里没有 8，
 	// 首帧只能是 synced（registerObserver 已经断言），不许把 8 再吐一遍。
-	cursors = registerObserver(t, writer2, reader2, "obs-after-restart", "sess-two", 8)
-	if got := cursors["sess-two"]; got != 8 {
-		t.Fatalf("重连后游标=%d want 8", got)
+	cursors = registerObserver(t, writer2, reader2, "obs-after-restart", "sess-two", 7)
+	if got := cursors["sess-two"]; got != 7 {
+		t.Fatalf("重连后游标=%d want 7", got)
 	}
-	// 判据 2：重启后的新事件 seq 严格大于重启前最大值（逐条断言 9 → 10 → 11）。
-	previous := uint64(8)
-	for _, want := range []uint64{9, 10, 11} {
-		got := appendAndPublish(t, second, writer2, reader2, "sess-two", want)
+	// Delivery seq resumes from the message-head seed; journal seq remains
+	// independent and continues from its own stored history.
+	previous := uint64(7)
+	for _, wantDelivery := range []uint64{8, 9, 10} {
+		wantStored := wantDelivery + 1
+		got := appendAndPublish(t, second, writer2, reader2, "sess-two", wantStored, wantDelivery)
 		if got <= previous {
 			t.Fatalf("重启后 seq=%d 没有严格大于前值 %d: 观察者会把它当旧事件丢掉", got, previous)
 		}
 		previous = got
 	}
-	t.Logf("seq 时间线: 盘上 7 → 重启前 8 → 重启后 9/10/11（严格递增，重连不重复旧事件）")
+	t.Logf("seq 时间线: message=7；重启前 delivery=8；重启后 delivery=8/9/10，journal=9/10/11")
 	t.Logf("索引重建日志:\n%s", log.String())
 }
 
