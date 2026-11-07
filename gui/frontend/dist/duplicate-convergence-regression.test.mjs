@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { createGUIClient } from "./client-state.js";
+
+function liveSnapshot(revision, { conversation = [], running = false } = {}) {
+  return {
+    protocol_version: 1,
+    revision,
+    session: { id: "session-dup" },
+    conversation,
+    chat: { running },
+    runtime: {}
+  };
+}
+
+const INPUT = "你好啊，你是谁";
+const STREAMED = "我是运行在这个 Seele 代理环境里的 AI 助手。";
+const FINAL = "我是运行在这个 Seele 代理环境里的 AI 助手。具体说几点。";
+
+// 变体 1:身份无漂移——所有事件 request_id === turn_id。
+async function runTurn({ drift }) {
+  const finalSnapshot = liveSnapshot(9, {
+    conversation: [
+      { id: "message-4", role: "user", content: INPUT },
+      { id: "message-5", role: "assistant", content: FINAL }
+    ],
+    running: false
+  });
+  let calls = 0;
+  const client = createGUIClient({
+    loadSnapshot: async () => (++calls === 1 ? liveSnapshot(1) : finalSnapshot),
+    onSnapshot() {},
+    onIncremental() {},
+    sessionEvents: async () => ({ events: [] }),
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+  const rid = drift ? "req-promotion-9" : "turn-2";
+  await client.handleEvent({ protocol_version: 1, delivery_seq: 1, revision: 2,
+    request_id: "turn-2", session_id: "session-dup",
+    kind: "turn.started", payload: { turn_id: "turn-2", input: INPUT } });
+  await client.handleEvent({ protocol_version: 1, delivery_seq: 2, revision: 3,
+    request_id: "turn-2", session_id: "session-dup",
+    kind: "message.delta", payload: { message_id: "turn:turn-2:assistant", delta: STREAMED } });
+  await client.handleEvent({ protocol_version: 1, delivery_seq: 3, revision: 4,
+    request_id: rid, session_id: "session-dup",
+    kind: "message.added", payload: { id: "message-4", role: "user", content: INPUT } });
+  await client.handleEvent({ protocol_version: 1, delivery_seq: 4, revision: 5,
+    request_id: rid, session_id: "session-dup",
+    kind: "message.added", payload: { id: "message-5", role: "assistant", content: FINAL } });
+  await client.handleEvent({ protocol_version: 1, delivery_seq: 5, revision: 6,
+    request_id: "turn-2", session_id: "session-dup",
+    kind: "chat.changed", payload: { running: false } });
+  // 终局权威快照(turn.completed → snapshot.changed → refresh)。
+  client.setCurrentSnapshotForTest?.();
+  await client.refresh();
+  return client.current().conversation.map(m => `${m.role}:${m.id}:${m.content}`);
+}
+
+test("无漂移:回合完成后 assistant 只画一条", async () => {
+  const rows = await runTurn({ drift: false });
+  const assistantRows = rows.filter(r => r.startsWith("assistant:"));
+  const userRows = rows.filter(r => r.startsWith("user:"));
+  assert.equal(userRows.length, 1, `user 行数 ${userRows.length}: ${rows.join(" | ")}`);
+  assert.equal(assistantRows.length, 1, `assistant 行数 ${assistantRows.length}: ${rows.join(" | ")}`);
+});
+
+test("request_id 漂移:回合完成后 user/assistant 各只画一条", async () => {
+  const rows = await runTurn({ drift: true });
+  const assistantRows = rows.filter(r => r.startsWith("assistant:"));
+  const userRows = rows.filter(r => r.startsWith("user:"));
+  assert.equal(userRows.length, 1, `user 行数 ${userRows.length}: ${rows.join(" | ")}`);
+  assert.equal(assistantRows.length, 1, `assistant 行数 ${assistantRows.length}: ${rows.join(" | ")}`);
+});
+
+// 病灶 A:loading 时用户输入重复——raw 路径的持久用户行不带 client_msg_ids,
+// pending 提交永远等不到认领,乐观行与持久行同屏。
+test("loading 时未认领的 pending 不与持久用户行重复", async () => {
+  const client = createGUIClient({
+    loadSnapshot: async () => liveSnapshot(3, {
+      conversation: [{ id: "turn-s-1#input", role: "user", content: "帮我看看日志" }]
+    }),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+  client.beginSubmission("client-1", "帮我看看日志");
+  assert.equal(
+    client.current().conversation.filter(m => m.role === "user" && m.content === "帮我看看日志").length,
+    1, "提交后乐观行 + 持久行同 id 内容只应画一条"
+  );
+});
+
+// 病灶 B:输出完成时 assistant 重复——raw 路径(item.delta→turn.completed)没有
+// message.added;持久正文与流式草稿存在空白差异时,逐字节 includes 判"未到位",
+// overlay 把流式行再画一遍(截图里的双份回答)。
+test("turn 完成后权威快照(空白规范差异)应收回流式行", async () => {
+  const STREAMED = "我是运行在这个 Seele 代理环境里的 AI 助手。\n\n具体说几点:";
+  const DURABLE = "我是运行在这个 Seele 代理环境里的 AI 助手。\n具体说几点:";
+  let call = 0;
+  const client = createGUIClient({
+    loadSnapshot: async () => {
+      call += 1;
+      return call === 1
+        ? liveSnapshot(1)
+        : liveSnapshot(9, {
+            conversation: [
+              { id: "turn-s-1#input", role: "user", content: "你好啊,你是谁" },
+              { id: "turn-s-1#reply", role: "assistant", content: DURABLE }
+            ],
+            running: false
+          });
+    },
+    onSnapshot() {},
+    onIncremental() {},
+    sessionEvents: async () => ({ events: [] }),
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+  await client.handleEvent({ protocol_version: 1, delivery_seq: 1, revision: 2,
+    request_id: "turn-s-1", session_id: "session-dup",
+    kind: "turn.started", payload: { turn_id: "turn-s-1", input: "你好啊,你是谁" } });
+  await client.handleEvent({ protocol_version: 1, delivery_seq: 2, revision: 3,
+    request_id: "turn-s-1", session_id: "session-dup",
+    kind: "item.delta", payload: { turn_id: "turn-s-1", delta: STREAMED } });
+  await client.handleEvent({ protocol_version: 1, delivery_seq: 3, revision: 4,
+    request_id: "turn-s-1", session_id: "session-dup",
+    kind: "turn.completed", payload: { turn_id: "turn-s-1" } });
+  await client.refresh();
+
+  const assistantRows = client.current().conversation.filter(m => m.role === "assistant");
+  assert.equal(assistantRows.length, 1,
+    `assistant 行数 ${assistantRows.length}: ${client.current().conversation.map(m => m.id).join(" | ")}`);
+  assert.match(assistantRows[0]?.content || "", /具体说几点/);
+});

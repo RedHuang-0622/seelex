@@ -552,6 +552,17 @@ export function createGUIClient(options) {
       for (const id of item?.client_msg_ids || []) authorityIDs.add(String(id));
     }
     // 只有真实 message.added 的 client_msg_id 或权威 queue item 认领后才撤 pending。
+    // 例外（陈旧回声回收）：空闲态（不 running、无 liveTurn）下权威里已有同文
+    // 用户行——raw 路径（turn.started/item.delta/turn.completed，无 message.added）
+    // 的持久行不带 client_msg_ids，认领永远不会到来；此时 pending 是上一轮的
+    // 回声，保留只会把用户输入画成两条。运行中绝不按内容回收（队列语义）。
+    if (!chat.running && !liveTurn) {
+      const durableUserTexts = new Set((base.conversation || [])
+        .filter(message => message?.role === "user" && !message?.optimistic_client_msg_id)
+        .map(message => String(message?.content || "")));
+      pendingSubmissions = pendingSubmissions.filter(item =>
+        item.sessionID !== base.session?.id || !durableUserTexts.has(item.text));
+    }
     pendingSubmissions = pendingSubmissions.filter(item =>
       item.sessionID === base.session?.id && !authorityIDs.has(item.clientMsgID)
     );
@@ -596,6 +607,13 @@ export function createGUIClient(options) {
 // 身份 = request_id === turnID 的 message.added 绑定的真实 id / client_msg_ids；
 // 正文相等只在没有任何身份（旧数据）时兜底，且必须排除回合开始基线里的旧行，
 // 否则重发同一 prompt 时旧 user/旧 assistant 会把新 liveTurn 误判为已持久化。
+// normalizeText 折叠空白后取齐两端：流式草稿与持久正文在空白上可能不同
+// （markdown 规范化、换行合并），逐字节比较会把"已到位"误判成"未到位"，
+// 于是 overlay 把流式行再画一遍——完成时刻的回答重复。
+function normalizeText(value) {
+  return String(value || "").replace(/\s+/g, " ").trim();
+}
+
 function liveUserMatch(message, liveTurn) {
   if (message?.role !== "user" || !liveTurn.durableUser) return false;
   if (String(message?.id || "") === liveTurn.durableUser.id) return true;
@@ -630,8 +648,22 @@ function assistantSettledRow(message, liveTurn) {
   }
   const streamed = streamedAssistantContent(liveTurn);
   return streamed.trim() !== "" &&
-    durable.includes(streamed) &&
+    normalizeText(durable).includes(normalizeText(streamed)) &&
     !liveTurn.baselineIDs.has(String(message?.id || ""));
+}
+
+// contentCoveredByAuthority 判定乐观行正文是否已被权威投影覆盖（空白规范化后）。
+// 身份漂移（request_id / message_id 对不上）时，这是防止同一回合画两遍的
+// 内容兜底：权威行包含流式/乐观全文 = 同一事实，绝不复制第二条。
+// excludeIDs（回合开始基线）必须排除：重复 prompt 时旧行的内容可能覆盖新回合
+// 尚未流完的前缀——旧行不是确认，吞掉新行会让本轮回答凭空消失。
+function contentCoveredByAuthority(authoritative, role, content, excludeIDs) {
+  const text = normalizeText(content);
+  if (text === "") return false;
+  return (authoritative || []).some(message =>
+    message?.role === role &&
+    !(excludeIDs && excludeIDs.has(String(message?.id || ""))) &&
+    normalizeText(message?.content).includes(text));
 }
 
 // overlayLiveTurn 把乐观回合行叠到权威快照上，并按 durable 身份去重：
@@ -663,6 +695,10 @@ function overlayLiveTurn(candidate, liveTurn) {
         // 权威投影（turn.started / item.delta 的 reducer）已画出同 id 临时行时
         // 以权威版本为准，不复制第二条投影。
         if (presentIDs.has(rowID)) continue;
+        // 内容兜底（身份漂移防线）：权威里已有覆盖本行正文的同角色行时，
+        // 不再追加第二条——assistantSettledRow 的身份/基线判定可能因
+        // request_id / message_id 漂移而失效，这里按内容终止重复。
+        if (contentCoveredByAuthority(authoritative, row.role, row.content, liveTurn.baselineIDs)) continue;
         conversation.push({ ...row });
         continue;
       }
@@ -683,6 +719,9 @@ function overlayLiveTurn(candidate, liveTurn) {
         }
         continue;
       }
+      // 内容兜底（同上）：持久 id 行的 id 与权威漂移时，按内容终止重复。
+      if (row.role === "assistant" &&
+        contentCoveredByAuthority(authoritative, row.role, row.content)) continue;
       conversation.push({ ...row });
     }
   return { ...candidate, conversation };
