@@ -120,8 +120,11 @@ func (fake *hubObservations) Observe(_ context.Context, options port.Observation
 		window = fake.replayLimit
 	}
 	sessionID := ""
-	if len(options.SessionIDs) == 1 {
-		sessionID = options.SessionIDs[0]
+	for _, candidate := range options.SessionIDs {
+		if candidate != boardStreamID {
+			sessionID = candidate
+			break
+		}
 	}
 	fake.mu.Lock()
 	fake.replayRequests++

@@ -135,3 +135,36 @@ test("turn 完成后权威快照(空白规范差异)应收回流式行", async (
     `assistant 行数 ${assistantRows.length}: ${client.current().conversation.map(m => m.id).join(" | ")}`);
   assert.match(assistantRows[0]?.content || "", /具体说几点/);
 });
+
+// 板级事实旁路:board.event 不进会话管线(水位/overlay 不动),交给 onBoardEvent。
+test("board.event 走旁路并交给 onBoardEvent", async () => {
+  const boardEvents = [];
+  const client = createGUIClient({
+    loadSnapshot: async () => liveSnapshot(1, {
+      conversation: [{ id: "message-1", role: "user", content: "已有内容" }]
+    }),
+    onSnapshot() {},
+    onIncremental() {},
+    onBoardEvent: payload => boardEvents.push(payload),
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+  const before = JSON.stringify(client.current().conversation);
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 1, seq: 7,
+    kind: "board.event", session_id: "s-deleted",
+    payload: { kind: "deleted", session_id: "s-deleted" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 2, seq: 8,
+    kind: "board.event", session_id: "s-deleted",
+    payload: JSON.stringify({ kind: "deleted", session_id: "s-deleted" })
+  });
+  assert.deepEqual(boardEvents, [
+    { kind: "deleted", session_id: "s-deleted" },
+    { kind: "deleted", session_id: "s-deleted" }
+  ], "board.event 的载荷要交给 onBoardEvent（字符串与对象两种到达形状都收）");
+  assert.equal(JSON.stringify(client.current().conversation), before,
+    "板级事件不得改动会话投影");
+  assert.equal(client.appliedSeq(), 0, "板级 seq 是 @board 流坐标，不得推进会话回执水位");
+});

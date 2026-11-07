@@ -20,6 +20,7 @@ package gui
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -27,6 +28,10 @@ import (
 	"github.com/RedHuang-0622/seelex/driver/boardview"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
+
+// boardStreamID 是板级事实在扇出器里的保留流键（与 application/hub 的
+// boardStreamSessionID 同值：板级事件不属于任何会话时间线）。
+const boardStreamID = "@board"
 
 const (
 	// replayRegistrationBudget 是"同步补取"那次一次性注册的时间上界。
@@ -92,7 +97,9 @@ func openFrameViewStream(ctx context.Context, observations port.Observations, se
 	}
 	options := port.ObservationOptions{Kind: "gui", QueueCap: queueCap, FromCursor: fromCursor}
 	if sessionID != "" {
-		options.SessionIDs = []string{sessionID}
+		// @board 是板级事实保留流（deleted/evicted/resumed）：GUI 必须收得到，
+		// 否则别的会话被删除/淘汰时本前端的会话条目与本地缓存永远不知道要清。
+		options.SessionIDs = []string{sessionID, boardStreamID}
 	}
 	pushes, err := observations.Observe(ctx, options)
 	if err != nil {
@@ -226,6 +233,12 @@ func (stream *frameViewStream) pump(ctx context.Context) {
 				if envelope, ok := eventOfPush(push); ok {
 					stream.emit(envelope)
 				}
+			case port.PushBoardEvent:
+				// 板级事实（deleted/evicted/resumed）透传给渲染层；seq 是 @board
+				// 流自己的单调序号，游标记忆按 sessionID="@board" 单独记。
+				if envelope, ok := boardEventOfPush(push); ok {
+					stream.emit(envelope)
+				}
 			}
 		}
 	}
@@ -315,3 +328,31 @@ func (stream *unavailableViewStream) Close()     { stream.once.Do(func() {}) }
 
 // Cursor 死流没有归属也没有游标：空键让 Bridge 的游标记忆跳过它。
 func (stream *unavailableViewStream) Cursor() (string, uint64) { return "", 0 }
+
+// boardEventOfPush 把 `board_event` 帧翻成应用事件（Kind="board.event"）：
+// payload 原样透传（{kind:"deleted"|"evicted"|"resumed", session_id, ...}），
+// SessionID 取载荷里的真实会话键（不是 @board 保留流键），供渲染层与
+// Bridge 的本地缓存清理按会话定位。
+func boardEventOfPush(push port.Push) (application.Event, bool) {
+	var params struct {
+		Payload json.RawMessage `json:"payload"`
+	}
+	if len(push.Params) == 0 || json.Unmarshal(push.Params, &params) != nil || len(params.Payload) == 0 {
+		return application.Event{}, false
+	}
+	var payload struct {
+		Kind      string `json:"kind"`
+		SessionID string `json:"session_id"`
+	}
+	if json.Unmarshal(params.Payload, &payload) != nil || payload.Kind == "" {
+		return application.Event{}, false
+	}
+	return application.Event{
+		ProtocolVersion: application.ProtocolVersion,
+		Seq:             push.Seq,
+		DeliverySeq:     push.Seq,
+		SessionID:       payload.SessionID,
+		Kind:            application.EventBoardEvent,
+		Payload:         params.Payload,
+	}, true
+}

@@ -93,7 +93,7 @@ func TestFrameViewStreamForwardsEventFrames(t *testing.T) {
 		t.Fatalf("openFrameViewStream: %v", err)
 	}
 	defer stream.Close()
-	if len(fake.observed) != 1 || len(fake.observed[0].SessionIDs) != 1 || fake.observed[0].SessionIDs[0] != "s-1" {
+	if len(fake.observed) != 1 || len(fake.observed[0].SessionIDs) != 2 || fake.observed[0].SessionIDs[0] != "s-1" || fake.observed[0].SessionIDs[1] != boardStreamID {
 		t.Fatalf("注册参数没带会话筛选：%+v", fake.observed)
 	}
 	fake.pushes <- eventPush(t, "s-1", 12, string(application.EventMessageAdded), `{"running":true}`)

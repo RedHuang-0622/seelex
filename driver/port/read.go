@@ -3,6 +3,7 @@ package port
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -150,6 +151,10 @@ type Attachment struct {
 	CatchupRows []Row
 	Resync      string
 }
+
+// ErrAttachSessionNotFound 表示挂接目标会话已不存在（已被删除）。
+// DriverView 据此清理该会话的本地书签——书签是派生缓存，会话没了就该退场。
+var ErrAttachSessionNotFound = errors.New("attach: session not found")
 
 // Attacher is the optional atomic attach reader（B3）。
 type Attacher interface {

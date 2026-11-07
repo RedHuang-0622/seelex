@@ -75,6 +75,11 @@ func handleSessionDelete(ctx context.Context, s *Server, _ *connState, frame con
 		return nil, protocolError(LocalCodeReadFailed, "删除索引行失败: "+err.Error(),
 			"索引是派生数据；存储已删除，重启后扫盘自愈")
 	}
+	// 删除完成的事实走板级事件广播（@board 保留流）：**所有**前端据此清理各自
+	// 的会话条目与本地缓存——不是只有发起删除的那一个。
+	s.publishBoardEvent(contracthub.MethodBoardEvent, sessionID, map[string]any{
+		"kind": "deleted", "session_id": sessionID,
+	})
 	return map[string]any{"deleted": true}, nil
 }
 

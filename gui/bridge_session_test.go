@@ -81,8 +81,11 @@ func (fake *sessionAwareFakeApplication) deps() Dependencies {
 	observations.subscribeErr = fake.subscribeErr
 	observations.onRegister = func(options port.ObservationOptions) {
 		sessionID := ""
-		if len(options.SessionIDs) == 1 {
-			sessionID = options.SessionIDs[0]
+		for _, candidate := range options.SessionIDs {
+			if candidate != boardStreamID {
+				sessionID = candidate
+				break
+			}
 		}
 		fake.subscribeMu.Lock()
 		fake.subscribeIDs = append(fake.subscribeIDs, sessionID)

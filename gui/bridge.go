@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -233,10 +234,14 @@ func (bridge *Bridge) Start(ctx context.Context, emit EventEmitter) {
 	loopContext := bridge.installRequestContext(ctx)
 	bridge.emitFn = emit
 	bridge.running = true
-	subscription := bridge.subscribeViewLocked()
+	// 同一份快照只读一遍（订阅对齐不变量 G2/B3c 的读面成本口径）：这份 snapshot
+	// 同时决定订阅键、被记入 subscribedSessionID，并作为新 relay 首帧 seelex:ready
+	// 的权威基线原样投递——比较/订阅/基线三处复用，不跨时刻拼接。
+	snapshot := bridge.viewSnapshot()
+	subscription := bridge.subscribeViewLocked(snapshot)
 	bridge.sub = subscription
 	bridge.mu.Unlock()
-	bridge.startRelay(loopContext, emit, subscription, bridge.nextRelayGeneration())
+	bridge.startRelay(loopContext, emit, subscription, bridge.nextRelayGeneration(), snapshot)
 }
 
 // installRequestContext 安装进程级 ctx，返回 relay 用的 loopContext。
@@ -286,12 +291,14 @@ func (bridge *Bridge) relayIsCurrent(gen uint64) bool {
 
 // startRelay 启动一个订阅的转发 goroutine（relay 生命周期随 bridge.ctx
 // 取消或 resubscribe 换代；gen 是本次订阅的代际，被取代后 relay 不得再投递）。
-func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter, subscription viewStream, gen uint64) {
+// baseline 是建立本订阅那一刻读到的权威快照：首帧 seelex:ready 原样投递它，
+// 不再重读一遍（订阅键与基线必须是同一份一致视图，见 subscribeViewLocked）。
+func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter, subscription viewStream, gen uint64, baseline application.Snapshot) {
 	bridge.wg.Add(1)
 	go func() {
 		defer bridge.wg.Done()
 		if emit != nil {
-			emit(loopContext, "seelex:ready", bridge.viewSnapshot())
+			emit(loopContext, "seelex:ready", baseline)
 		}
 		for {
 			select {
@@ -314,6 +321,16 @@ func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter,
 				if event.Kind == application.EventViewSessionChanged {
 					bridge.syncSubscriptionToView()
 					return
+				}
+				if event.Kind == application.EventBoardEvent {
+					// 板级事实（@board 流）不走会话匹配检查——它的 SessionID 是
+					// 载荷里的会话键，不是订阅键，落进下面的漂移检查会误触发
+					// 重订阅。先清本地缓存，再原样交给渲染层（会话条目清理）。
+					bridge.applyBoardEventLocked(&event)
+					if emit != nil {
+						emit(loopContext, eventName, event)
+					}
+					continue
 				}
 				if emit != nil {
 					emit(loopContext, eventName, event)
@@ -338,12 +355,16 @@ func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter,
 // 指针"判定）。草稿期 sid 为空时保留跟随视图过渡口径（G4 早分配 SID 后
 // 彻底消失）；调用方必须持有 bridge.mu。
 //
+// snapshot 由调用方传入而非在这里重读：它就是"订阅对齐那一刻"的一致视图，
+// 调用方（Start / resubscribeWithSnapshot）已经用它做过对齐判定，订阅键与
+// relay 首帧基线复用同一份（同一份快照只读一遍）。
+//
 // 先申请带重放窗口的会话级订阅：缓冲写满时事件不丢，落后的渲染层可以按
 // delivery_seq 增量补取而不是整份重拉快照（C4）。后两档是**运行期错误**回退
 // （owner 拒绝会话级订阅 / 拒绝重放窗口时），不是能力探测：有没有这些能力只由
 // 装配表说话，缺 owner 是装配错误（见 dependencies.go 的 ViewEvents）。
-func (bridge *Bridge) subscribeViewLocked() viewStream {
-	sessionID := bridge.viewSnapshot().Session.ID
+func (bridge *Bridge) subscribeViewLocked(snapshot application.Snapshot) viewStream {
+	sessionID := snapshot.Session.ID
 	bridge.subscribedSessionID = sessionID
 	// 记忆游标（B3c）：本会话渲染层确认到哪，重订阅就从哪补播（板按 per-session
 	// 游标回放重放环）。首次打开 / 进程重启 = 0，与旧行为一致。
@@ -370,7 +391,18 @@ func (bridge *Bridge) subscribedIDLocked() string {
 // resubscribe 在视图会话切换后重建事件订阅（G2：切换即重订阅，新订阅从
 // 当前权威快照基线开始，replay/ack 游标随新订阅重置）。旧订阅立即关闭，
 // 渲染层按 delivery_seq 去重，因此切换瞬间可能重复/跳号由新订阅窗口承接。
+//
+// 调用方手里没有现成快照时走这里（relay 会话键漂移路径）：读一次权威快照，
+// 再交给 resubscribeWithSnapshot；手里已有对齐用快照的调用方
+// （syncSubscriptionToView）直接走 resubscribeWithSnapshot，避免读两遍。
 func (bridge *Bridge) resubscribe() {
+	bridge.resubscribeWithSnapshot(bridge.viewSnapshot())
+}
+
+// resubscribeWithSnapshot 用调用方给定的快照重建事件订阅：这份 snapshot 既是
+// 对齐判定用的那份，也是新订阅的键与 relay 首帧 seelex:ready 的基线——同一份
+// 一致视图贯穿整个换代，不跨时刻重读拼接。
+func (bridge *Bridge) resubscribeWithSnapshot(snapshot application.Snapshot) {
 	bridge.resubMu.Lock()
 	defer bridge.resubMu.Unlock()
 
@@ -395,7 +427,7 @@ func (bridge *Bridge) resubscribe() {
 	}
 	loopContext := bridge.loopContext()
 	emit := bridge.emitFn
-	subscription := bridge.subscribeViewLocked()
+	subscription := bridge.subscribeViewLocked(snapshot)
 	bridge.sub = subscription
 	// 回执水位从记忆游标起步（B3c）：渲染层对该会话已确认到 cursor；新订阅补播
 	// 的只是 cursor 之后的区间。清零会让 catchUpRenderer 把"补播中的区间"当成
@@ -405,7 +437,7 @@ func (bridge *Bridge) resubscribe() {
 	bridge.stopResendLocked()
 	bridge.mu.Unlock()
 	// 换代：旧 relay 在下次取事件时发现代际过期即退出，不投递余量事件。
-	bridge.startRelay(loopContext, emit, subscription, bridge.nextRelayGeneration())
+	bridge.startRelay(loopContext, emit, subscription, bridge.nextRelayGeneration(), snapshot)
 }
 
 // syncSubscriptionToView 把事件订阅键对齐到应用的权威视图会话。应用可能在
@@ -414,6 +446,9 @@ func (bridge *Bridge) resubscribe() {
 // 永远沉默，渲染层停在 restoring 空壳（输入区禁用、消息发不出去）。调用方
 // 为 relay（收到 view.session.changed 进程级事件）与视图命令成功路径；订阅
 // 已对齐时不做任何事（幂等，无锁空转成本以外无副作用）。
+//
+// 权威快照只读一遍：比较用它与对齐用它是同一份——不一致时把这份快照直接交给
+// resubscribeWithSnapshot 作为订阅键与 ready 基线，不再重读第二遍。
 func (bridge *Bridge) syncSubscriptionToView() {
 	bridge.mu.Lock()
 	if !bridge.running {
@@ -422,10 +457,11 @@ func (bridge *Bridge) syncSubscriptionToView() {
 	}
 	subscribed := bridge.subscribedSessionID
 	bridge.mu.Unlock()
-	if subscribed == bridge.viewSnapshot().Session.ID {
+	snapshot := bridge.viewSnapshot()
+	if subscribed == snapshot.Session.ID {
 		return
 	}
-	bridge.resubscribe()
+	bridge.resubscribeWithSnapshot(snapshot)
 }
 
 // Stop cancels the event relay and waits until its goroutine has exited. It is
@@ -531,6 +567,29 @@ func (bridge *Bridge) AttachSession(
 		return port.Attachment{}, errors.New("gui: session.attach 未装配（读面不支持挂接）")
 	}
 	return attacher.Attach(bridge.requestContext(), sessionID, afterSourceSeq, knownHostEpoch, limit)
+}
+
+// applyBoardEvent 清理板级事实涉及的本地缓存（B4 删除联动）：
+//   - kind=deleted：该会话已从存储与索引消失——丢掉游标记忆与后台书签
+//     （SessionCursors / DriverView.bookmarks 由各自 owner 清）；
+//   - kind=evicted：宿主被 LRU 淘汰——游标记忆保留（source_seq 跨宿主仍单调），
+//     后台书签由 poller 的退避兜底。
+func (bridge *Bridge) applyBoardEventLocked(event *application.Event) {
+	var payload struct {
+		Kind      string `json:"kind"`
+		SessionID string `json:"session_id"`
+	}
+	if len(event.Payload) == 0 || json.Unmarshal(event.Payload, &payload) != nil {
+		return
+	}
+	if payload.Kind != "deleted" || payload.SessionID == "" {
+		return
+	}
+	bridge.mu.Lock()
+	if bridge.sessionCursors != nil {
+		delete(bridge.sessionCursors, payload.SessionID)
+	}
+	bridge.mu.Unlock()
 }
 
 // armResend 武装一次"等回执"的重推：同一时刻至多一个待触发定时器，

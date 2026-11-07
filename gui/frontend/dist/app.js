@@ -752,6 +752,13 @@ const client = createGUIClient({
   // 应用回执：告诉宿主哪些序号已经落地，宿主因此不必用轮询猜自己漏没漏事件。
   onApplied: reportAppliedEvents,
   onDiag: stats => liveDiag.update(stats),
+  // 板级事实（@board）：别的会话被删除/淘汰时，本前端的会话条目与目录要收敛。
+  onBoardEvent: payload => {
+    if (!payload || typeof payload !== "object") return;
+    if (payload.kind === "deleted" && payload.session_id) {
+      refresh({ scroll: false }).catch(showToast);
+    }
+  },
   onError: showToast
 });
 const bindRuntimeEvents = createRuntimeEventBinder({ client, onError: showToast });

@@ -589,7 +589,7 @@ func TestDriverObservationsCarryGUIIdentity(t *testing.T) {
 	deps := testDependenciesWithObservations(t, observations, "seelex-gui")
 
 	if _, err := deps.Observations.Observe(context.Background(), port.ObservationOptions{
-		Kind: "gui", QueueCap: 64, SessionIDs: []string{"sess-1"},
+		Kind: "gui", QueueCap: 64, SessionIDs: []string{"sess-1", boardStreamID},
 	}); err != nil {
 		t.Fatalf("Observe: %v", err)
 	}
@@ -600,7 +600,7 @@ func TestDriverObservationsCarryGUIIdentity(t *testing.T) {
 	if got.ObserverID != "seelex-gui" || got.DriverID != "seelex-gui" {
 		t.Fatalf("observer.register 身份 = observer:%q driver:%q，期望都带 seelex-gui；空身份会被 hubclient 拒绝，GUI 只能停在旧快照", got.ObserverID, got.DriverID)
 	}
-	if got.Kind != "gui" || got.QueueCap != 64 || len(got.SessionIDs) != 1 || got.SessionIDs[0] != "sess-1" {
+	if got.Kind != "gui" || got.QueueCap != 64 || len(got.SessionIDs) != 2 || got.SessionIDs[0] != "sess-1" || got.SessionIDs[1] != boardStreamID {
 		t.Fatalf("observer.register 其它字段被改坏：%+v", got)
 	}
 }

@@ -147,6 +147,11 @@ func (c *Client) Attach(
 	}
 	reply, err := c.call(ctx, contracthub.MethodSessionAttach, params)
 	if err != nil {
+		// 会话已删除：翻译成端口哨兵，驱动据此清理本地书签（派生缓存随
+		// 会话退场），而不是让后台同步对着一个不存在的会话永久退避。
+		if CodeOf(err) == contracthub.ErrCodeSessionNotFound {
+			return port.Attachment{}, fmt.Errorf("%w: %v", port.ErrAttachSessionNotFound, err)
+		}
 		return port.Attachment{}, err
 	}
 	var result contracthub.SessionAttachResult

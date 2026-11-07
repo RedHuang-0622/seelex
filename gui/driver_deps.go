@@ -578,6 +578,11 @@ func (v *DriverView) snapshotLocked(ctx context.Context) (protocol.Snapshot, err
 	}
 	attachment, err := attacher.Attach(ctx, sessionID, afterSeq, knownEpoch, 0)
 	if err != nil {
+		// 会话已删除（hub 删除广播的另一半）：本地书签是派生缓存，随会话退场。
+		// 后台同步与下次误访问都会干净地停在"会话不存在"，不留下永久退避。
+		if errors.Is(err, port.ErrAttachSessionNotFound) {
+			delete(v.bookmarks, sessionID)
+		}
 		return protocol.Snapshot{}, err
 	}
 	if bookmark := v.bookmarks[sessionID]; bookmark != nil {

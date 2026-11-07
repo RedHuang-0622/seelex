@@ -176,6 +176,17 @@ export function createGUIClient(options) {
   }
 
   async function applyEventFlow(event) {
+    // 板级事实（@board 保留流）不走会话事件管线：它的 seq 是 @board 流自己的
+    // 单调序号，落进 lastEventSeq/overlay 会污染会话水位。原样交给
+    // onBoardEvent（会话条目/本地缓存清理），应用回执跳过。
+    if (event.kind === "board.event") {
+      let payload = event.payload;
+      if (typeof payload === "string" && payload !== "") {
+        try { payload = JSON.parse(payload); } catch { payload = null; }
+      }
+      options.onBoardEvent?.(payload);
+      return;
+    }
     rememberStreamProbe(event);
     reportDiag({ events: diag.events + 1 });
     rememberLiveTurnEvent(event);

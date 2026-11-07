@@ -65,6 +65,10 @@ const (
 	// 当前视图会话有自己的 snapshot.changed；**后台会话**没有视图订阅，因此
 	// 由这条进程级事件通知所有订阅者重拉权威快照，目录行按单元重新富化。
 	EventSessionsChanged EventKind = "sessions.changed"
+	// EventBoardEvent 是板级事实（@board 保留流）的前端事件形状：payload 为
+	// {kind:"deleted"|"evicted"|"resumed", session_id, ...}。kind 词表随板级
+	// 事件逐个补。
+	EventBoardEvent EventKind = "board.event"
 )
 
 // processClassKinds 是进程级 kind 白名单（G2/M2）：此类事件不带会话归属

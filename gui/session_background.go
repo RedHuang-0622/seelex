@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"time"
 
@@ -114,7 +115,11 @@ func (v *DriverView) syncBackgroundOnce(ctx context.Context) {
 		attachment, err := attacher.Attach(ctx, item.id, item.watermark, item.epoch, 0)
 		v.mu.Lock()
 		if bookmark := v.bookmarks[item.id]; bookmark != nil {
-			if err != nil {
+			if errors.Is(err, port.ErrAttachSessionNotFound) {
+				// 会话已删除（删除广播的另一半证据链）：书签随会话退场，
+				// 不留下对着不存在会话的永久退避轮询。
+				delete(v.bookmarks, item.id)
+			} else if err != nil {
 				// 书签坐标是 store 的 source_seq：宿主不在了它依然有效，留着
 				// （只标失败进退避），宿主回来后从原地续读。
 				bookmark.failed = true

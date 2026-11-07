@@ -186,6 +186,8 @@ python scripts/check_gui_ports.py
 
 会改变会话目录的命令（`BeginNewSession`/`DeleteSession`/`ArchiveSession`/`ForkSessionLatest`/`EditUserMessageAndFork`/`SetSessionMeta`）在返回前调用 `settleCatalog()`：等 `Application.WaitCatalogRefresh` 的目录刷新回执（预算 `sessionCatalogSettleTimeout`），使 renderer 紧接着重拉的 `Snapshot()` 已携带权威列表。等待超时不算失败也不向上报错——命令本身已成功，未收敛的列表由 worker 发布的 `snapshot.changed` 补齐，前端不得为此回填旧列表。
 
+一次会话切换（`BeginNewSession` / `ResumeSession` 成功后的订阅对齐）只读一遍视图快照：`syncSubscriptionToView` 读一次权威快照做会话键比较，不一致时把**同一份**快照交给 `resubscribeWithSnapshot`——它同时充当订阅键（G2）与新 relay 首帧 `seelex:ready` 的权威基线（B3c），比较/订阅/基线三处复用，不跨时刻重读拼接（`Start` 与 relay 会话键漂移路径同理：各自只读一次，贯穿订阅建立全程）。回归钉子见 `bridge_snapshot_once_test.go`。
+
 `ArchiveSession` 的目录收敛按目标会话所在项目做范围刷新：归档行从该项目格子
 过滤（record 状态 archived 是唯一标记，不存在全局数组上的归档位），其它项目
 列表与数据五片不受影响。
@@ -600,10 +602,11 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (bridge *Bridge) Start(ctx context.Context, emit EventEmitter)` — Start begins relaying the initial snapshot and subsequent Application events
 - `func (bridge *Bridge) nextRelayGeneration() uint64` — nextRelayGeneration 分配一个新的 relay 代际序号（调用方不需要持有 mu）。
 - `func (bridge *Bridge) relayIsCurrent(gen uint64) bool` — relayIsCurrent 报告指定代际是否仍是当前 relay（未被更新的 resubscribe
-- `func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter, subscription application.Subscription, gen uint64)` — startRelay 启动一个订阅的转发 goroutine（relay 生命周期随 bridge.ctx
-- `func (bridge *Bridge) subscribeViewLocked() application.Subscription` — subscribeViewLocked 按**显式当前视图 sid** 订阅事件流（G2：订阅键含
+- `func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter, subscription viewStream, gen uint64, baseline application.Snapshot)` — startRelay 启动一个订阅的转发 goroutine（relay 生命周期随 bridge.ctx
+- `func (bridge *Bridge) subscribeViewLocked(snapshot application.Snapshot) viewStream` — subscribeViewLocked 按**显式当前视图 sid** 订阅事件流（G2：订阅键含
 - `func (bridge *Bridge) subscribedIDLocked() string` — subscribedIDLocked 返回当前订阅的会话键（无订阅时为空串）。
 - `func (bridge *Bridge) resubscribe()` — resubscribe 在视图会话切换后重建事件订阅（G2：切换即重订阅，新订阅从
+- `func (bridge *Bridge) resubscribeWithSnapshot(snapshot application.Snapshot)` — resubscribeWithSnapshot 用调用方给定的快照重建事件订阅：这份 snapshot 既是
 - `func (bridge *Bridge) syncSubscriptionToView()` — syncSubscriptionToView 把事件订阅键对齐到应用的权威视图会话。应用可能在
 - `func (bridge *Bridge) Stop()` — Stop cancels the event relay and waits until its goroutine has exited. It is
 - `func (bridge *Bridge) AckEvents(seq uint64)` — AckEvents 是渲染层的应用回执（C4）：seq 是它已经应用过的最后一个
@@ -762,6 +765,10 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func TestBridgeSessionAwareAPIsRouteToApplication(t *testing.T)`
 - `func TestBridgeRelaySubscribesToViewOnce(t *testing.T)` — TestBridgeRelaySubscribesToViewOnce 验证订阅键含显式当前视图 sid（G2）：
 - `func TestBridgeRelaysCompactionProgressToRenderer(t *testing.T)` — TestBridgeRelaysCompactionProgressToRenderer 钉住 GUI 这一段中继不吞门禁进度。
+
+### bridge_snapshot_once_test.go
+
+- `func TestBridgeViewSwitchReadsSnapshotOnce(t *testing.T)` — bridge_snapshot_once_test.go — "一次会话切换只读一遍快照"的回归钉子。
 
 ### bridge_test.go
 
