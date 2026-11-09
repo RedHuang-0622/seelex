@@ -35,6 +35,63 @@
     "provider": "example-provider",
     "plugin": "default",
     "effort": "high",
-    "workspace_id": "ws-seelex"
+    "workspace_id": "ws-seelex",
+    "context_usage": {
+      "available": true,
+      "updated_at": "2026-11-07T12:00:00Z",
+      "window": 200000,
+      "budget": 179488,
+      "hard_line": 161539,
+      "target_line": 116667,
+      "safety_gap": 20000,
+      "output_reserve": 512,
+      "compact_seq": 2,
+      "estimated_prompt": 77020,
+      "actual_prompt": 75100,
+      "counter": "calibrated-script-v1",
+      "zones": [
+        {
+          "kind": "system",
+          "injected": true,
+          "tokens": 9800,
+          "messages": 3,
+          "source": "estimated"
+        },
+        {
+          "kind": "compacted",
+          "injected": true,
+          "tokens": 12400,
+          "messages": 2,
+          "source": "estimated"
+        },
+        {
+          "kind": "tool_schema",
+          "injected": true,
+          "tokens": 8650,
+          "source": "estimated"
+        },
+        {
+          "kind": "history",
+          "injected": true,
+          "tokens": 42300,
+          "messages": 38,
+          "source": "estimated"
+        },
+        {
+          "kind": "current_input",
+          "injected": true,
+          "tokens": 3870,
+          "messages": 1,
+          "source": "estimated"
+        },
+        {
+          "kind": "board",
+          "injected": false,
+          "tokens": 1500,
+          "messages": 5,
+          "source": "estimated"
+        }
+      ]
+    }
   }
 }

@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFile } from "node:fs/promises";
+
+// 渲染件测试：与 tool-record-board.test.mjs 同一手法（data: URL 替掉相对 import）。
+const dataURL = (source) => `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
+const componentsSource = await readFile(new URL("./components.js", import.meta.url), "utf8");
+const markdownSource = (await readFile(new URL("./markdown.js", import.meta.url), "utf8"))
+  .replace('"./html-embed.js"', `"${new URL("./html-embed.js", import.meta.url).href}"`)
+  .replace('"./file-reference.js"', `"${new URL("./file-reference.js", import.meta.url).href}"`);
+const componentsURL = dataURL(
+  componentsSource
+    .replace('"./markdown.js"', `"${dataURL(markdownSource)}"`)
+    .replace('"./tool-presenters.js"', `"${new URL("./tool-presenters.js", import.meta.url).href}"`),
+);
+const barSource = (await readFile(new URL("./context-usage-bar.js", import.meta.url), "utf8")).replace(
+  '"./components.js"',
+  `"${componentsURL}"`,
+);
+const { renderContextUsageBar } = await import(dataURL(barSource));
+
+const usage = () => ({
+  available: true,
+  window: 200000,
+  budget: 179488,
+  hard_line: 161539,
+  target_line: 116667,
+  safety_gap: 20000,
+  compact_seq: 2,
+  estimated: 77020,
+  actual_prompt: 75100,
+  counter: "calibrated-char",
+  zones: [
+    { kind: "system", tokens: 9000, messages: 3, injected: true, source: "estimated" },
+    { kind: "compacted", tokens: 4000, messages: 1, injected: true, source: "estimated" },
+    { kind: "tool_schema", tokens: 3200, injected: true, source: "estimated" },
+    { kind: "history", tokens: 60000, messages: 40, injected: true, source: "estimated" },
+    { kind: "current_input", tokens: 120, messages: 1, injected: true, source: "estimated" },
+    { kind: "board", tokens: 1500, messages: 5, injected: false, source: "estimated" },
+  ],
+});
+
+test("未装配 → 空串（调用方整块退场，不渲染空壳）", () => {
+  assert.equal(renderContextUsageBar(null), "");
+  assert.equal(renderContextUsageBar(undefined), "");
+  assert.equal(renderContextUsageBar({ available: false }), "");
+  assert.equal(renderContextUsageBar({ available: true, window: 0 }), "");
+});
+
+test("分段顺序是契约：后端给的序原样渲染，不重排不插段", () => {
+  const html = renderContextUsageBar(usage());
+  const order = [...html.matchAll(/class="context-usage-seg[^"]*" style="width:[^"]+%;background:#[0-9a-f]+" title="([^"]+)"/g)]
+    .map(m => m[1].split("｜")[0]);
+  assert.deepEqual(order, ["系统提示词", "压缩栈", "工具 schema", "历史", "draft 当轮", "board（粗估）（未注入，粗估）"]);
+});
+
+test("board 未注入段：斜纹 + 图例占比为 —（不计占用，2026-11-07 裁决）", () => {
+  const html = renderContextUsageBar(usage());
+  assert.match(html, /context-usage-seg is-hatched[^"]*" style="width:[^"]*%;background:#ec4899"/);
+  // 图例行：board 的占比格是占位符而不是数字。
+  assert.match(html, /<td>board（粗估）（未注入）<\/td>[\s\S]*?<td class="num">—<\/td>/);
+});
+
+test("压缩触发线按 HardLine/Window 定位，幻觉缓冲 = Window − HardLine", () => {
+  const html = renderContextUsageBar(usage());
+  assert.match(html, /context-usage-hardline" style="left:80\.770%/);
+  assert.match(html, /压缩触发线 80\.8%/);
+  // 幻觉缓冲 = 200000 − 161539 = 38461（19.2%）。
+  assert.match(html, /幻觉缓冲（触发线后空缺）[\s\S]*?<td class="num">19\.2%<\/td>[\s\S]*?<td class="num">38,461<\/td>/);
+});
+
+test("头行：已用占比只按已注入分段合计（board 粗估未计入）", () => {
+  const html = renderContextUsageBar(usage());
+  // 已注入合计 = 9000+4000+3200+60000+120 = 76320 → 38.2%。
+  assert.match(html, /已用 <strong>38\.2%<\/strong>/);
+  assert.match(html, /已用占比按已注入分段合计（board 粗估未计入）/);
+});
+
+test("缓存命中读数本期不展示：只渲染预留位文案（诚实口径）", () => {
+  const html = renderContextUsageBar(usage());
+  assert.match(html, /缓存命中读数：预留位（provider cached_tokens 未接线）/);
+  assert.doesNotMatch(html, /命中 \d/);
+});
+
+test("compact_seq 与估算/实测读数进头行", () => {
+  const html = renderContextUsageBar(usage());
+  assert.match(html, /compact_seq 2/);
+  assert.match(html, /估算 77,020 \/ 实测 75,100 tok · calibrated-char/);
+});

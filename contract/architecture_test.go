@@ -26,6 +26,7 @@ var backendEdgeBudget = map[string]string{
 	"backend/engine/assemble -> backend/engine/context/seelectx/provider":                   "装配根能力接线",
 	"backend/engine/assemble -> backend/engine/context/seelectx/search":                     "装配根能力接线",
 	"backend/engine/assemble -> backend/engine/context/seelectx/snapshot":                   "装配根能力接线",
+	"backend/engine/assemble -> backend/engine/context/seelectx/tokens":                     "工具 schema wire 估算（M2/P2：目录折叠处一次序列化计数，随冻结目录缓存）",
 	"backend/engine/assemble -> backend/engine/mcp":                                         "装配根能力接线",
 	"backend/engine/assemble -> backend/engine/mcp/mcpstack":                                "装配根能力接线",
 	"backend/engine/assemble -> backend/engine/obs":                                         "装配根能力接线",

@@ -19,6 +19,11 @@
 
 ## 职责与非职责
 
+- 做：**上下文分段用量读面**（`usage_view.go`，2026-11-07）——每次装配把四区分区、
+  预算各线与差分工具 schema 留存成覆盖式快照，`ContextUsageViewFor` 供 viewstate
+  投影进前端 `runtime.context_usage`。判据与报表读同一份记录；board 段是
+  active 行集粗估（未注入不计占用）；缓存命中与 provider cached_tokens 刻意不在
+  该读面（前者本期不展示、后者在 Seele vendor 层即缺失，均为用户裁决）。
 - 做：`PrepareExecutionContext`、`CompactTaskContext`、超限工具结果拒绝、
   `RemoveTaskContextCheckpoints`、`PrepareProviderHistory`。装配顺序为
   system → 累积 context（越线前 append-only 全量已定稿轮次）→ plan 尾部；
@@ -99,6 +104,8 @@ worktable 或环境表。
 | 文件 | 职责 |
 |---|---|
 | `ports.go` | `TaskPort`/`SessionPort`/`PromptPort`/`ViewPort`/`HistoryPort` + `Deps`。 |
+| `usage_view.go` | **上下文分段用量读面**（2026-11-07）：装配点留存当轮四区 + 预算各线 + 差分工具 schema（`recordContextUsage`，覆盖式每会话一份），`ContextUsageViewFor` 投影成 `dto.ContextUsageView`（分段顺序是契约：system → compacted → tool_schema → history → current_input → board）；board 段从 `Deps.Boards` 行集粗估、`Injected=false` 不计占用；缓存命中读数刻意不在内（裁决见 `docs/2026-11-07-context-usage-panel/plan.md` §5）。 |
+| `usage_view_test.go` | 分段顺序契约、board 段缺席/粗估（含 M2 行级信封）、未装配返回 nil、预算各线与装配同一份 ContextBudget。 |
 | `coordinator.go` | 上下文装配/压缩协调器与纯 helper（警告文本、checkpoint 判定）。 |
 | `history.go` | provider 历史归一化（`HistoryCoordinator`）。 |
 | `compaction_stack.go` | **装配层压缩推帧的接收侧**（P21「域方法随类型走」从 `backend/engine/assemble/runtime_compaction_index.go` 归位）：`CompactionStack` + `CompactionStackDeps`（四个函数值读取面由装配点注入）+ `Push` / `Readback` / `SummaryAvailable` + 两个帧降级助手（`frameLocalDegrade` / `frameSummaryNote`）。调用侧（`compaction_index.go`）与端口（`ports.go` 的 `CompactionIndexPort`）本来就在本包，接收侧回归后这一域不再跨包往返。 |

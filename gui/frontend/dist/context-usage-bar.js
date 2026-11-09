@@ -1,0 +1,149 @@
+import { escapeHtml } from "./components.js";
+
+// context-usage-bar.js — **会话上下文用量**占比条的纯渲染件（横向堆叠柱 + 图例表）。
+//
+// 生态位：数据源 = 快照 `runtime.context_usage`（会话粒度，回合级派生投影；
+// owner 是 kernel/context，经 viewstate 投影随 snapshot.changed 到达——零 RPC、
+// 零轮询）。app.js 只做搬运（从快照取数 + innerHTML），排布、配色、比例、文案
+// 全在这里——渲染件可单测，面板不重算事实。设计与裁决见
+// docs/2026-11-07-context-usage-panel/plan.md。
+//
+// 图形口径（2026-11-07 裁决）：
+//   - 总宽 = 上下文窗口 Window；分段顺序是**契约**（system → compacted →
+//     tool_schema → history → current_input → board），前端不重排、不插段；
+//   - board 段未注入（Injected=false）：斜纹渲染 + 图例不计占比——粗估可见，
+//     不计入占用与压缩触发线判定；
+//   - 剩余上下文、压缩触发线（HardLine）、幻觉缓冲（SafetyGap）不进 zones，
+//     由本渲染件从 Window/Budget/HardLine **推导**（同一公式，唯一实现仍在
+//     DTO 字段语义里；这里只做一次除法换算成宽度）；
+//   - 缓存命中读数本期不展示（裁决）：只留一行预留位。
+//
+// 颜色：分段按 kind 固定配色（与工具记录看板同一饱和度系）；同一 kind 每次
+// 同色，词表改了颜色跟着变——那是"分段词表改了"的可视信号。
+
+const ZONE_COLORS = {
+  system: "#8b5cf6",
+  compacted: "#14b8a6",
+  tool_schema: "#f59e0b",
+  history: "#3b82f6",
+  current_input: "#22c55e",
+  board: "#ec4899",
+};
+const ZONE_LABELS = {
+  system: "系统提示词",
+  compacted: "压缩栈",
+  tool_schema: "工具 schema",
+  history: "历史",
+  current_input: "draft 当轮",
+  board: "board（粗估）",
+};
+const HARD_COLOR = "#ef4444";
+// 占比 ≥ 8% 的段才在段内直标文字（右栏窄，小段标了也放不下）。
+const INLINE_LABEL_SHARE = 0.08;
+
+export const CONTEXT_USAGE_CSS = `
+.context-usage-view { display: flex; flex-direction: column; gap: 8px; }
+.context-usage-head { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--text-muted, #6b7280); font-variant-numeric: tabular-nums; }
+.context-usage-head strong { color: var(--text, inherit); font-weight: 500; }
+.context-usage-barwrap { position: relative; padding-top: 14px; }
+.context-usage-bar { display: flex; height: 22px; border-radius: 4px; overflow: hidden; background: var(--surface-muted, rgba(128,128,128,.14)); position: relative; }
+.context-usage-seg { min-width: 1px; position: relative; }
+.context-usage-seg.is-hatched { background-image: repeating-linear-gradient(45deg, transparent 0 3px, rgba(128,128,128,.28) 3px 5px); }
+.context-usage-seg-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 10px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.35); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+.context-usage-hardline { position: absolute; top: 14px; bottom: 0; width: 2px; background: ${HARD_COLOR}; }
+.context-usage-hardlabel { position: absolute; top: 0; transform: translateX(-50%); font-size: 10px; color: ${HARD_COLOR}; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.context-usage-lines { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11px; color: var(--text-muted, #6b7280); font-variant-numeric: tabular-nums; }
+.context-usage-legend { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.context-usage-legend th { text-align: left; font-weight: 400; color: var(--text-muted, #6b7280); font-size: 11px; padding: 2px 6px; border-bottom: 1px solid var(--border, #2a2f3a); }
+.context-usage-legend td { padding: 2px 6px; border-bottom: 1px solid var(--border, #2a2f3a); }
+.context-usage-legend .num { text-align: right; }
+.context-usage-swatch { display: inline-block; width: 12px; height: 9px; border-radius: 2px; vertical-align: -1px; }
+.context-usage-swatch.is-hatched { background-image: repeating-linear-gradient(45deg, transparent 0 3px, rgba(128,128,128,.4) 3px 5px); }
+`;
+
+const percent = (tokens, window) => (tokens / window * 100).toFixed(1) + "%";
+const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+
+// renderContextUsageBar 渲染整块读面：头（窗口/已用/compact_seq）+ 占比条 +
+// 触发线 + 预留位行 + 图例表（部分｜颜色｜占比｜tokens）。usage 为空 → ""，
+// 调用方整块退场（未装配 = 结构事实，不渲染空壳）。
+export function renderContextUsageBar(usage) {
+  if (!usage || !usage.available || !(Number(usage.window) > 0)) return "";
+  const window = Number(usage.window);
+  const zones = Array.isArray(usage.zones) ? usage.zones : [];
+  const injected = zones.filter(zone => zone.injected !== false);
+  const used = injected.reduce((sum, zone) => sum + Number(zone.tokens || 0), 0);
+  const hardLine = Math.min(Math.max(Number(usage.hard_line || 0), 0), window);
+  const remaining = Math.max(0, hardLine - used);
+  const safety = Math.max(0, window - hardLine);
+  const usedShare = used / window;
+
+  const segments = zones.map(zone => {
+    const tokens = Number(zone.tokens || 0);
+    const share = tokens / window;
+    const kind = zone.kind || "";
+    const color = ZONE_COLORS[kind] || "#94a3b8";
+    const uninjected = zone.injected === false;
+    const label = `${ZONE_LABELS[kind] || kind}${uninjected ? "（未注入，粗估）" : ""}`;
+    const inline = !uninjected && share >= INLINE_LABEL_SHARE
+      ? `<span class="context-usage-seg-label">${escapeHtml(percent(tokens, window))}</span>`
+      : "";
+    return `<div class="context-usage-seg${uninjected ? " is-hatched" : ""}" style="width:${(share * 100).toFixed(3)}%;background:${color}" title="${escapeHtml(label)}｜${fmt(tokens)} tok（${percent(tokens, window)}）${uninjected ? "｜粗估可见，不计占用与触发线判定" : ""}">${inline}</div>`;
+  }).join("");
+  const hatch = safety > 0
+    ? `<div class="context-usage-seg is-hatched" style="width:${(safety / window * 100).toFixed(3)}%" title="幻觉缓冲（触发线后空缺）｜${fmt(safety)} tok（${percent(safety, window)}）"></div>`
+    : "";
+
+  const legendRows = zones.map(zone => {
+    const tokens = Number(zone.tokens || 0);
+    const uninjected = zone.injected === false;
+    const kind = zone.kind || "";
+    const color = ZONE_COLORS[kind] || "#94a3b8";
+    return `<tr>
+      <td>${escapeHtml(ZONE_LABELS[kind] || kind)}${uninjected ? "（未注入）" : ""}</td>
+      <td><span class="context-usage-swatch${uninjected ? " is-hatched" : ""}" style="background:${color}"></span></td>
+      <td class="num">${uninjected ? "—" : escapeHtml(percent(tokens, window))}</td>
+      <td class="num">${fmt(tokens)}${uninjected ? "*" : ""}</td>
+    </tr>`;
+  }).join("") + `
+    <tr>
+      <td>剩余上下文</td>
+      <td><span class="context-usage-swatch" style="background:transparent;border:1px solid var(--border,#2a2f3a)"></span></td>
+      <td class="num">${escapeHtml(percent(remaining, window))}</td>
+      <td class="num">${fmt(remaining)}</td>
+    </tr>
+    <tr>
+      <td>幻觉缓冲（触发线后空缺）</td>
+      <td><span class="context-usage-swatch is-hatched" style="background:var(--surface-muted,rgba(128,128,128,.2))"></span></td>
+      <td class="num">${escapeHtml(percent(safety, window))}</td>
+      <td class="num">${fmt(safety)}</td>
+    </tr>`;
+
+  const actual = Number(usage.actual_prompt || 0);
+  const compactSeq = Number(usage.compact_seq || 0);
+  return `<div class="context-usage-view">
+    <div class="context-usage-head">
+      <span>窗口 <strong>${fmt(window)}</strong> tok</span>
+      <span>已用 <strong>${escapeHtml(percent(used, window))}</strong>（${fmt(used)} tok）</span>
+      <span>剩到触发线 ${fmt(remaining)} tok</span>
+      ${compactSeq > 0 ? `<span>compact_seq ${fmt(compactSeq)}</span>` : ""}
+      <span>估算 ${fmt(usage.estimated)}${actual > 0 ? ` / 实测 ${fmt(actual)} tok` : " tok"}${usage.counter ? ` · ${escapeHtml(usage.counter)}` : ""}</span>
+    </div>
+    <div class="context-usage-barwrap">
+      <div class="context-usage-bar" role="img" aria-label="上下文分段占比：${escapeHtml(zones.map(zone =>
+        `${ZONE_LABELS[zone.kind] || zone.kind} ${percent(Number(zone.tokens || 0), window)}${zone.injected === false ? "（未注入粗估）" : ""}`
+      ).join("，"))}，剩余 ${percent(remaining, window)}，幻觉缓冲 ${percent(safety, window)}">${segments}${hatch}
+        ${hardLine > 0 ? `<div class="context-usage-hardline" style="left:${(hardLine / window * 100).toFixed(3)}%"></div>` : ""}
+      </div>
+      ${hardLine > 0 ? `<div class="context-usage-hardlabel" style="left:${(hardLine / window * 100).toFixed(3)}%">压缩触发线 ${percent(hardLine, window)}</div>` : ""}
+    </div>
+    <div class="context-usage-lines">
+      <span>已用占比按已注入分段合计（board 粗估未计入）</span>
+      <span>缓存命中读数：预留位（provider cached_tokens 未接线）</span>
+    </div>
+    <table class="context-usage-legend">
+      <thead><tr><th>部分</th><th>颜色</th><th class="num">占比</th><th class="num">tokens</th></tr></thead>
+      <tbody>${legendRows}</tbody>
+    </table>
+  </div>`;
+}

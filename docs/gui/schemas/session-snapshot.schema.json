@@ -73,6 +73,43 @@
             { "$ref": "plan.schema.json" },
             { "type": "null" }
           ]
+        },
+        "context_usage": {
+          "description": "会话上下文分段占用读面（回合级派生投影，owner = kernel/context；随 snapshot.changed 到达，零 RPC）。分段顺序是契约：system → compacted → tool_schema → history → current_input → board，前端不重排不插段；剩余上下文、压缩触发线与幻觉缓冲不进 zones，由前端从 window/hard_line 推导。board 段 injected=false 时是粗估（未注入可见，不计占用与触发线判定）。缓存命中读数刻意不在本视图（2026-11-07 裁决，见 docs/2026-11-07-context-usage-panel/plan.md §5.3）。",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["available", "window", "budget", "hard_line", "target_line", "safety_gap", "estimated_prompt", "zones"],
+          "properties": {
+            "available": { "type": "boolean" },
+            "updated_at": { "type": "string" },
+            "window": { "type": "integer", "minimum": 1 },
+            "budget": { "type": "integer", "minimum": 0 },
+            "hard_line": { "type": "integer", "minimum": 0 },
+            "target_line": { "type": "integer", "minimum": 0 },
+            "safety_gap": { "type": "integer", "minimum": 0 },
+            "output_reserve": { "type": "integer", "minimum": 0 },
+            "compact_seq": { "type": "integer", "minimum": 0 },
+            "estimated_prompt": { "type": "integer", "minimum": 0 },
+            "actual_prompt": { "type": "integer", "minimum": 0 },
+            "counter": { "type": "string" },
+            "zones": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "tokens", "injected"],
+                "properties": {
+                  "kind": {
+                    "enum": ["system", "compacted", "tool_schema", "history", "current_input", "board"]
+                  },
+                  "injected": { "type": "boolean" },
+                  "tokens": { "type": "integer", "minimum": 0 },
+                  "messages": { "type": "integer", "minimum": 0 },
+                  "source": { "type": "string" }
+                }
+              }
+            }
+          }
         }
       }
     }

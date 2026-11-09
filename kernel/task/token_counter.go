@@ -119,9 +119,15 @@ func (c *CalibratedTokenCounter) CountFixed(systemPrompt string, tools []model.T
 	}
 	for _, tool := range tools {
 		// Runtime exposes the stable name and description, while provider
-		// adapters add a function-schema envelope. Reserve enough protocol
-		// space for that schema even when its exact tokenizer is unavailable.
-		count += limit.Get().ToolTokenOverhead + c.CountText(tool.Name) + c.CountText(tool.Description) // limits.tool_token_overhead（默认 64）
+		// adapters add a function-schema envelope. The envelope reserve stays
+		// a constant (protocol framing, limits.tool_token_overhead 默认 64)；
+		// schema 本体按 wire 估算计入（M2/P2，生产者在目录折叠处序列化），
+		// 生产者未填（fake/stub/旧路径）时保持旧常数口径——未知 schema 的
+		// 保守缺省，不是第二份判据。
+		count += limit.Get().ToolTokenOverhead + c.CountText(tool.Name) + c.CountText(tool.Description)
+		if tool.SchemaTokens > 0 {
+			count += c.apply(tool.SchemaTokens)
+		}
 	}
 	return count
 }

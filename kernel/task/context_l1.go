@@ -246,3 +246,19 @@ func (coordinator *Coordinator) ForgetContextL1For(sessionID string) {
 	runtime.l1 = nil
 	runtime.l1Stats = ContextL1Stats{}
 }
+
+// ContextUsageFactsFor 返回上下文用量读面需要的执行态事实（compact seq 与
+// 最近一次真实 usage 的 prompt tokens）。锁内拷贝，活状态指针不外借——与
+// LastContextCompactionFor 同一锁纪律（ports.go 注释：读"最后一次记录"这类
+// 字段走拷贝，锁外读活指针会与写入撞车）。ok=false 表示该会话尚无执行纪元
+// （冷加载、刚清空）：读模型相应字段保持零值。
+func (coordinator *Coordinator) ContextUsageFactsFor(sessionID string) (compactedEpoch uint64, actualPromptTokens int, ok bool) {
+	coordinator.stateMu.Lock()
+	defer coordinator.stateMu.Unlock()
+	runtime := coordinator.sessionStateLocked(sessionID)
+	if runtime.taskExecution == nil {
+		return 0, 0, false
+	}
+	state := runtime.taskExecution
+	return state.CompactedEpoch, state.TokenAudit.ActualPromptTokens, true
+}

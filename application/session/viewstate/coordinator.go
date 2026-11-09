@@ -79,6 +79,13 @@ type Deps struct {
 	Teamwork interface {
 		TeamworkBoardViewFor(sessionID string) *dto.TeamworkBoardView
 	}
+	// ContextUsage 提供会话上下文分段占用读面（kernel/context owner；四区 +
+	// 工具 schema + board 粗估）。nil 时投影留空（未装配 context 协调器），
+	// 前端整块退场。裁决与口径见
+	// docs/2026-11-07-context-usage-panel/plan.md §5。
+	ContextUsage interface {
+		ContextUsageViewFor(sessionID string) *dto.ContextUsageView
+	}
 	// Limits 返回当前生效的运行时上限（窗口配置）。
 	Limits func() dto.ViewLimits
 	// InputSuggestions returns the process-owned completion catalog. It is a
@@ -107,6 +114,9 @@ type Coordinator struct {
 	}
 	teamwork interface {
 		TeamworkBoardViewFor(sessionID string) *dto.TeamworkBoardView
+	}
+	contextUsage interface {
+		ContextUsageViewFor(sessionID string) *dto.ContextUsageView
 	}
 	limits           func() dto.ViewLimits
 	inputSuggestions func() []dto.Suggestion
@@ -145,6 +155,7 @@ func NewCoordinator(deps Deps) *Coordinator {
 		titleForSession:        deps.TitleForSession,
 		goals:                  deps.Goals,
 		teamwork:               deps.Teamwork,
+		contextUsage:           deps.ContextUsage,
 		limits:                 deps.Limits,
 		inputSuggestions:       deps.InputSuggestions,
 		messageSeq:             make(map[string]uint64),
@@ -303,6 +314,11 @@ func (c *Coordinator) CollectRuntimeProjectionFor(ctx context.Context, sessionID
 			ContextCacheViewFor(string) *dto.ContextCacheView
 		}); ok {
 			projection.Runtime.ContextCache = cachePort.ContextCacheViewFor(sessionID)
+		}
+	}
+	if c.contextUsage != nil {
+		if usage := c.contextUsage.ContextUsageViewFor(sessionID); usage != nil {
+			projection.Runtime.ContextUsage = usage
 		}
 	}
 	if c.goals != nil {

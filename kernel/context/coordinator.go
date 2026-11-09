@@ -74,6 +74,16 @@ type Coordinator struct {
 	// 生命周期与 sessionStates 同口径——按会话键长期保留，条目上限即会话数。
 	pushMu    sync.Mutex
 	pushLocks map[string]*sync.Mutex
+
+	// usageMu 保护 lastUsage：每会话最近一次装配的用量快照（覆盖式；读取
+	// 面见 usage_view.go）。只在记录与读出两个极短临界区内持有，不与
+	// Core.ViewMu 嵌套。
+	usageMu   sync.Mutex
+	lastUsage map[string]contextUsageRecord
+
+	// boards 是 work board active 行集的只读注入口（board 粗估用；
+	// nil = 读面未装配，board 段诚实缺席）。
+	boards func(sessionID string) []model.BoardSnapshot
 }
 
 // compactionPushLock 返回指定会话的推帧串行锁（惰性创建）。
@@ -111,6 +121,7 @@ func NewCoordinator(deps Deps) *Coordinator {
 		history:             deps.History,
 		workTable:           deps.WorkTableTraceBlock,
 		environment:         deps.EnvironmentTraceBlock,
+		boards:              deps.Boards,
 		compactionIndex:     deps.CompactionIndex,
 		pendingForceCompact: make(map[string]bool),
 	}
@@ -1048,6 +1059,15 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	layout.SoftThreshold = budget.SoftThreshold
 	layout.HardThreshold = budget.HardThreshold
 	layout.Compacting = compacting
+	// 用量读面留存（覆盖式）：四区 + 预算各线 + 差分工具 schema 同一份事实，
+	// 读取面见 usage_view.go（判据与报表同一来源，不各算一份）。
+	c.recordContextUsage(sessionID, contextUsageRecord{
+		at:               time.Now(),
+		zones:            layout.Zones,
+		toolSchemaTokens: c.tasks.CountFixedTokens(systemPrompt, tools) - c.tasks.CountFixedTokens(systemPrompt, nil),
+		budget:           budget,
+		estimated:        estimated,
+	})
 	progress.gate(CompactionGateAssemble, fmt.Sprintf("assembled=%d stream=%d fixed=%d target=%d autonomous=%t %s",
 		estimated, valve(estimated), fixedTokens, target, autonomous, layout.ZonesTerse()))
 	// 物理窗口兜底：固定装配不进阀门，但整条请求仍不能超过 provider 真能收下的量

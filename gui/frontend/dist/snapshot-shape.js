@@ -24,7 +24,18 @@ export const SESSION_RUNTIME_KEYS = Object.freeze([
   "active_skills",
   "work_table",
   "work_table_batches",
-  "teamwork_board"
+  "teamwork_board",
+  // 以下四个键在 Go SessionRuntime（state.go）里早已存在，此前键表漏登
+  // （漂移修复，2026-11-07）：它们一直按「未知键归会话侧」的保守口径落在
+  // session 桶里，登记不改变行为，只是把归属写成契约。
+  "reasoning_effort",
+  "loop_limit",
+  "boards",
+  // L1 前缀复用读面与上下文分段占用读面：会话粒度回合级投影（owner =
+  // kernel/{task,context}，viewstate 收集；口径与裁决见
+  // docs/2026-11-07-context-usage-panel/plan.md §5）。
+  "context_cache",
+  "context_usage"
 ]);
 
 // PROCESS_RUNTIME_KEYS 是 model.ProcessRuntime 的 JSON 键：进程单例原件

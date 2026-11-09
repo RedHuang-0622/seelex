@@ -20,12 +20,26 @@ localStorage 记忆）。历史检索保留在右栏子页之下的「更多」�
 
 | 子页 | 内容 | 数据源 |
 |---|---|---|
-| **状态** | 项目状态表（键值两列：状态/会话/消息/任务/待审批/文件数）+ 概要 + **上下文压缩**（都在同一个折叠区里，压缩块紧跟概要）+ **账户栏**（状态一栏之下）+ **Agent Team（已随 2026-10-12 J-1a 退场，见下）** | `snapshot.chat/task/conversation`、`runtime`（含 `runtime.accounts` / `runtime.account`） |
+| **状态** | 项目状态表（键值两列：状态/会话/消息/任务/待审批/文件数）+ 概要 + **上下文压缩**（都在同一个折叠区里，压缩块紧跟概要）+ **上下文用量**（2026-11-07，横向堆叠柱 + 图例表）+ **装配端口 · 请求额度** + **工具记录** + **账户栏**（状态一栏之下）+ **Agent Team（已随 2026-10-12 J-1a 退场，见下）** | `snapshot.chat/task/conversation`、`runtime`（含 `runtime.accounts` / `runtime.account`、`runtime.context_usage`） |
 | **工作台** | 「目标」面板 + 工作表格入口 + 定时任务面板 | `runtime.goal_skill_active`、`runtime.active_skills`、`task`、`work_table`、`scheduled_tasks` |
 | **资源管理器** | 左：文件预览抽屉（点工作树或工作区更改的文件行打开）；右：三个平级子页 工作树 / 提交记录 / 工作区更改（页签切换、激活态持久化，各自滚动、各自刷新按钮）；提交记录可再下钻两层（提交详情 → 该提交内的文件内容） | `Bridge.WorkspaceFileContent`、`Bridge.WorkspaceTree/FileCount`、`Bridge.WorkspaceGitLog`、`Bridge.WorkspaceChanges`、`Bridge.WorkspaceGitCommitDetail`、`Bridge.WorkspaceGitCommitFileContent` |
 
 项目标题（`project-heading`）与「历史检索」折叠区跨子页常驻，不属于任何子页。
 状态子页自上而下：`状态`（折叠区里依次是状态表 / 概要 / **上下文压缩**）→ `账户` → `Agent Team`。
+
+### 上下文用量（状态子页，2026-11-07）
+
+横向堆叠柱 + 图例表（部分｜颜色｜占比｜tokens）：一眼看清会话上下文花在哪。
+数据随快照到达（`runtime.context_usage`，会话粒度回合级投影，owner =
+`kernel/context`，viewstate 收集）——零 RPC、零轮询；未装配时整块退场。
+
+- 分段顺序是**契约**（system → compacted → tool_schema → history → current_input →
+  board），前端不重排不插段；剩余、压缩触发线（`hard_line`）与幻觉缓冲
+  （`safety_gap`）由渲染件从 Window 推导，不进 zones。
+- board 段未注入时斜纹渲染、图例占比为「—」（粗估可见，不计占用与触发线判定）。
+- 缓存命中读数本期不展示（2026-11-07 裁决），渲染件留预留位。
+- 同子页的「工具记录」与它同会话同时间窗：柱状图看上下文花在哪，工具记录看
+  调用与失败原因。设计与裁决：`docs/2026-11-07-context-usage-panel/plan.md`。
 
 ### 上下文压缩（状态子页）
 

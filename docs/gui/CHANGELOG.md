@@ -2,6 +2,28 @@
 
 本文件记录会改变模块边界、跨模块契约、兼容性、持久化或运行流程的重要设计。纯文字修正不记录。
 
+## 2026-11-07
+
+### Added
+
+- **上下文用量读面（runtime.context_usage）+「上下文用量」面板**：会话上下文的
+  分段占用随快照到达（会话粒度回合级投影，owner = `kernel/context`，viewstate
+  收集，与 `context_cache` 同一条投影线）——横向堆叠柱渲染在右栏状态子页，
+  零 RPC、零轮询。分段顺序是契约（system → compacted → tool_schema → history
+  → current_input → board），预算各线（窗口/预算/触发线/目标线/幻觉缓冲）取自
+  装配同一份 ContextBudget；board 段未注入时斜纹粗估、不计占用与触发线判定；
+  缓存命中读数本期不展示（只留预留位）。用户裁决：传输走快照投影（单写者读
+  模型，不走存储读写）、口径会话粒度、缓存命中暂缓、board 直接粗估——见
+  `docs/2026-11-07-context-usage-panel/plan.md` §11。前端归属表
+  `snapshot-shape.js` 同步登记 `context_usage`，并顺带补齐早已存在但漏登的
+  `context_cache`/`boards`/`reasoning_effort`/`loop_limit`（漂移修复）。
+- **M2 计量精度（同日追加）**：工具信封从「64 token/工具常数」换为「信封预留 +
+  wire schema 实测估算」——`summarizeTools` 在冻结目录折叠处一次序列化
+  Parameters 计成 `Tool.SchemaTokens`（随目录缓存），经 `model.Tool.SchemaTokens`
+  （`json:"-"`，不进前端 wire）透传给 `CountFixed`；生产者未填时逐字回退旧常数
+  口径。board 粗估加行级信封（+4/行）。依赖边
+  `assemble → seelectx/tokens` 显式登记进冻结依赖预算。
+
 ## 2026-10-30
 
 ### Changed

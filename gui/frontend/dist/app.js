@@ -54,6 +54,7 @@ import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamBo
 import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
+import { renderContextUsageBar, CONTEXT_USAGE_CSS } from "./context-usage-bar.js";
 import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js";
 // 提交侧的装配（按会话插件）规整：**只 trim + 丢空项，不去重**（重复由后端显式拒绝）。
 import { escapePluginSourceText, pluginSourceBadge } from "./plugin-source.js";
@@ -183,6 +184,7 @@ const elements = Object.fromEntries([
   "team-page-modal", "team-page-close", "team-page-modal-title", "team-page-view",
   "right-tabs", "goal-section", "goal-badge", "goal-view", "goal-detail-modal", "goal-detail-close", "goal-detail-title", "goal-detail-view", "team-board-section", "team-board-badge", "team-board-view", "code-panes", "code-pane-tabs", "git-repo-tabs", "code-pane-worktree", "code-pane-gitlog", "git-log-view", "git-log-count", "code-pane-changes", "changes-view", "changes-count",
   "tool-record-section", "tool-record-view", "tool-record-total",
+  "context-usage-section", "context-usage-view", "context-usage-share",
   "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail",
   "file-save-modal", "file-save-title", "file-save-message", "file-save-keep", "file-save-discard", "file-save-cancel",
   "runtime-button", "runtime-modal", "runtime-close", "settings-button", "settings-modal", "settings-close", "settings-nav", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "role-settings-status", "permission-role-board", "ssh-env-list", "ssh-env-add", "ssh-env-name", "ssh-env-host", "ssh-env-port", "ssh-env-user", "ssh-env-remote-root", "ssh-env-password", "ssh-env-default", "ssh-env-save", "ssh-env-delete", "ssh-env-status", "environment-editor-modal", "environment-editor-title", "environment-editor-note", "environment-editor-close", "environment-editor-cancel", "environment-editor-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status", "ssh-userspace-modal", "ssh-userspace-close", "ssh-userspace-cancel", "ssh-userspace-paths", "ssh-userspace-save", "ssh-userspace-status", "theme-picker", "mode-picker", "inline-suggestions",
@@ -2120,6 +2122,7 @@ function renderProject(snapshot) {
       : "当前没有绑定项目";
   }
   renderProjectStatus(snapshot, running);
+  renderContextUsagePanel(snapshot);
   // 概要区不再放那句英文作用域说明：用户口径是「概要有且仅有压缩栈表格」，而它说的
   // 两件事（哪个工作区、能不能跑）分别由项目名/根路径与上面的状态行承载。
   repaintCompactions(compactions);
@@ -2150,6 +2153,46 @@ function renderProjectStatus(snapshot, running) {
       <span role="cell" class="status-value" title="${escapeHtml(title)}">${escapeHtml(value)}</span>
     </div>`).join("")}
   </div>`;
+}
+
+// ── 会话上下文用量（2026-11-07）──────────────────────────────────────────────
+// 数据随快照到达（runtime.context_usage，会话粒度回合级投影；owner =
+// kernel/context，viewstate 收集；裁决见 docs/2026-11-07-context-usage-panel/
+// plan.md）。零 RPC：快照渲染即重画。未装配（快照无此键）→ 整块 hidden，
+// 不留空壳。右栏的「工具记录」与它同会话同时间窗：柱状图看上下文花在哪，
+// 工具记录看调用与失败原因（同一读面的两半）。
+let contextUsageStyleInjected = false;
+
+function renderContextUsagePanel(snapshot) {
+  const section = elements["context-usage-section"];
+  const host = elements["context-usage-view"];
+  if (!section || !host) return;
+  const usage = snapshot.runtime?.context_usage;
+  if (!usage?.available) {
+    section.classList.add("hidden");
+    host.innerHTML = "";
+    return;
+  }
+  if (!contextUsageStyleInjected) {
+    // 样式与渲染件同源（CONTEXT_USAGE_CSS 一处给出），注入一次即可。
+    const style = document.createElement("style");
+    style.id = "context-usage-styles";
+    style.textContent = CONTEXT_USAGE_CSS;
+    document.head.appendChild(style);
+    contextUsageStyleInjected = true;
+  }
+  section.classList.remove("hidden");
+  host.classList.remove("muted");
+  host.innerHTML = renderContextUsageBar(usage);
+  const badge = elements["context-usage-share"];
+  if (badge) {
+    // 占比只按已注入分段合计（board 粗估不计占用——渲染件同一条口径）。
+    const window = Number(usage.window || 0);
+    const used = (usage.zones || []).reduce(
+      (sum, zone) => sum + (zone.injected === false ? 0 : Number(zone.tokens || 0)), 0
+    );
+    badge.textContent = window > 0 ? `${(used / window * 100).toFixed(1)}%` : "—";
+  }
 }
 
 function fileCountLabel() {

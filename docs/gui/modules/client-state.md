@@ -93,6 +93,16 @@ auto < preserve < anchor < bottom
 
 只有接受权威 Snapshot 时更新 `snapshotRevisionFloor`。同一业务修改可能发布多个相同 revision 的合法事件，因此普通 event reducer 不能把当前 snapshot revision 直接当 floor。
 
+### 会话侧 runtime 键归属（snapshot-shape.js）
+
+联合快照 `runtime` 经 `splitRuntime` 按 `snapshot-shape.js` 归属表拆成
+session/process 两桶；归属表之外的未来键按保守口径落 session 桶。
+`context_usage`（会话上下文分段占用读面，2026-11-07）与其兄弟键
+`context_cache`/`boards`/`reasoning_effort`/`loop_limit` 已正式登记进
+`SESSION_RUNTIME_KEYS`——此前它们一直靠"未知键归会话"的保守口径落在 session
+桶，登记不改行为，只把归属写成契约。消费方拿会话侧读面一律走
+`sessionRuntimeOf(...)`，不要直接戳 `snapshot.runtime.*`。
+
 ## 5. 典型竞态
 
 ### Snapshot 先包含 delta，event 后到

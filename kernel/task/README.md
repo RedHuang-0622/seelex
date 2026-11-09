@@ -88,7 +88,7 @@
 | `task_service.go` | `TaskService` 终态判定/打点工具 + Plan 投影读取。 |
 | `task_context_state.go` | transcript/checkpoint/result-ref/token 审计协调器。 |
 | `session_context_maintenance.go` | 会话级上下文维护身份（冷加载/刚清空会话的显式压缩入口）+ `StatusIdle`。 |
-| `token_counter.go` | 校准 token 计数器与上下文预算。 |
+| `token_counter.go` | 校准 token 计数器与上下文预算。`CountFixed` 的工具信封口径（M2/P2）：信封预留常数（`limits.tool_token_overhead`）+ name + description + wire schema 实测估算（`Tool.SchemaTokens`，生产者在工具目录折叠处序列化）；`SchemaTokens==0`（fake/stub/旧生产者）逐字回退旧常数口径——保守缺省，不是第二份判据。 |
 | `context_l1.go` | L1 派生快照、命中统计、连续水位增量复用。 |
 | `context_draft_actor.go` | 会话级 draft actor 的持久化适配与 ack。 |
 | `context_epochs.go` | memory/tools append-only 纪元表、fold、catalog 冻结、哨兵。 |

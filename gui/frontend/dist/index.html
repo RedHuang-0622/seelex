@@ -349,6 +349,20 @@
           <summary class="collapse-summary"><span class="collapse-chevron" aria-hidden="true"></span><span>装配端口 · 请求额度</span><span id="endpoint-quota-count" class="badge">0</span></summary>
           <div id="endpoint-quota-view" class="endpoint-quota-view muted"></div>
         </details>
+        <!-- 会话上下文用量（2026-11-07）：数据随快照到达（runtime.context_usage，
+             会话粒度回合级投影，owner = kernel/context；裁决与口径见
+             docs/2026-11-07-context-usage-panel/plan.md）。横向堆叠柱 + 图例表：
+             分段顺序是契约（system → compacted → tool_schema → history →
+             current_input → board）；board 段未注入时斜纹粗估、不计占用；
+             压缩触发线与幻觉缓冲由渲染件从 Window/HardLine 推导。缓存命中读数
+             本期不展示（裁决），渲染件留预留位。未装配（快照无此键）→ 整块
+             hidden，不留空壳。渲染件 = context-usage-bar.js，app.js 只搬运。
+             下面的「工具记录」与它同会话同时间窗（遥相呼应：柱状图看上下文
+             花在哪，工具记录看调用与失败原因）。 -->
+        <details class="collapse-section hidden" id="context-usage-section">
+          <summary class="collapse-summary"><span class="collapse-chevron" aria-hidden="true"></span><span>上下文用量</span><span id="context-usage-share" class="badge">—</span></summary>
+          <div id="context-usage-view" class="context-usage-view muted"></div>
+        </details>
         <!-- 工具记录（2026-10-15）：读数按会话存在会话自己的存储里（<会话目录>/tool-record.jsonl，
              一回合批量写一次），与 TUI 的 Alt+T 面板同源（同一份 ToolRecordBoard DTO）。
              柱形图一根柱子一个工具（上成功下失败），点柱子出失败原因饼图；**看板只读**——

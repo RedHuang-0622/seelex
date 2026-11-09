@@ -207,4 +207,8 @@ type Deps struct {
 	// EnvironmentTraceBlock 返回项目工作环境块（名称、local/ssh 与地址）。
 	// 它追加在当前输入之后，避免高频变化的项目配置污染 system 前缀。
 	EnvironmentTraceBlock func(sessionID string) string
+	// Boards 返回指定会话的 board 快照（work board active 行集，board 粗估
+	// 用，见 usage_view.go）。nil = 读面未装配：ContextUsageViewFor 的 board
+	// 段诚实缺席，不产出零值占位。
+	Boards func(sessionID string) []model.BoardSnapshot
 }
