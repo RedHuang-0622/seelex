@@ -516,6 +516,69 @@ test("a failing TerminalOpen reports the error and does not leak a view", async 
   assert.match(errors[0], /no usable shell/);
 });
 
+// ── 开终端的可见性时序（底部空白带回归）─────────────────────────────────
+// 根因：openTerminal 曾在 display:none 容器里 term.open(view)+fit——xterm 渲染层
+// 在隐藏容器里量到 0×0 字符格，fit 静默失效（proposeDimensions 直接 return），
+// 终端停在出厂默认 80×24，行数远小于面板高度，底部留出一条 70-100px 空白带。
+// 契约：控制器必须先把面板（dock reveal）与终端视图（is-active）亮出来，
+// 再创建实例并 fit；隐藏容器里的量测一律无效。
+
+test("dock 模式开终端：先 reveal 亮面板，再创建实例（顺序即契约）", async () => {
+  const events = [];
+  let sawRevealBeforeCreate = false;
+  const panel = createTerminalPanel({
+    host: new FakeElement("section"),
+    body: new FakeElement("div"),
+    tabsHost: new FakeElement("div"),
+    resizeHandle: new FakeElement("div"),
+    collapseButton: new FakeElement("button"),
+    dockControlled: true,
+    reveal: () => events.push("reveal"),
+    dismiss: () => events.push("dismiss"),
+    invoke: () => Promise.resolve({ id: "t1", title: "pwsh", running: true }),
+    onError: () => {},
+    storage: { getItem: () => null, setItem: () => {} },
+    createTerminal: () => {
+      // reveal 必须发生在实例创建之前：创建实例 = 开始量测，量测时面板必须可见
+      sawRevealBeforeCreate = events.includes("reveal");
+      events.push("create");
+      return createFakeTerminal();
+    },
+    createFit: () => ({ fit() {} }),
+    viewport: () => 900
+  });
+  await panel.newTerminal();
+  assert.equal(sawRevealBeforeCreate, true,
+    `实例创建时必须已 reveal（实际事件序：${events.join(" → ")}）`);
+  assert.deepEqual(events, ["reveal", "create"]);
+});
+
+test("term.open(view) 时视图必须已按 is-active 显示（隐藏容器量不到字符格）", async () => {
+  let classAtOpen = null;
+  const panel = createTerminalPanel({
+    host: new FakeElement("section"),
+    body: new FakeElement("div"),
+    tabsHost: new FakeElement("div"),
+    resizeHandle: new FakeElement("div"),
+    collapseButton: new FakeElement("button"),
+    invoke: () => Promise.resolve({ id: "t1", title: "pwsh", running: true }),
+    onError: () => {},
+    storage: { getItem: () => null, setItem: () => {} },
+    createTerminal: () => ({
+      ...createFakeTerminal(),
+      open(host) {
+        classAtOpen = host.classList.value;
+      }
+    }),
+    createFit: () => ({ fit() {} }),
+    viewport: () => 900
+  });
+  await panel.newTerminal();
+  assert.ok(classAtOpen !== null, "term.open 必须被调用");
+  assert.ok(classAtOpen.split(/\s+/).includes("is-active"),
+    `term.open 时视图类为 "${classAtOpen}"，缺少 is-active（display:none 容器会让 fit 静默失效）`);
+});
+
 // ── 回滚行数：设置项（默认 2000）────────────────────────────────────────
 
 test("回滚行数：默认 2000，开标签即生效，改动立刻作用到已打开的标签", async () => {

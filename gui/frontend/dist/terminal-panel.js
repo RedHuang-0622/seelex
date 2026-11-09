@@ -317,6 +317,12 @@ export function createTerminalPanel(options) {
     state.collapsed = false;
     persist();
     applyLayout();
+    // 停靠模式下先把终端页亮出来再建实例：面板 display:none 时 xterm 的渲染层
+    // 会量到 0×0 字符格并停在 0 尺寸（之后不再自愈），fit 也静默失效，终端从此
+    // 固定在出厂默认 80×24 —— 行数远小于面板高度，底部留出一条空白带。
+    // reveal 可能经 app.js 的 runViewActivation 回到 open()：starting 计数挡住
+    // 重入（open 的 newTerminal 分支只在 starting === 0 时走），不会重复开终端。
+    if (dockControlled) reveal();
     // 组件已就绪（常态：第二次起开终端、以及注入了工厂的调用方）→ 同步开终端，
     // 保持既有同步语义（调用方可以立刻按 id 收事件）；只有"第一次真的开终端"
     // 需要先注入 vendor，才走 then 分支。注入失败落到 onError（与组件缺失同路）。
@@ -329,9 +335,9 @@ export function createTerminalPanel(options) {
   }
 
   function newTerminal() {
-    const opening = startTerminal();
-    if (dockControlled) reveal();
-    return opening;
+    // reveal 由 startTerminal 统一负责（且必须在建实例之前）：dock 未亮出终端页
+    // 时面板 display:none，先建实例会让 xterm 在隐藏容器里量测（见 startTerminal）。
+    return startTerminal();
   }
 
   // openTerminal 是原来的开终端主体（建实例 → 挂载 → startSession）。
@@ -348,6 +354,12 @@ export function createTerminalPanel(options) {
       view = document.createElement("div");
       view.className = "terminal-view";
       body.appendChild(view);
+      // 建实例前先点亮视图：.terminal-view 默认 display:none（is-active 由
+      // applyVisibility 管理），而 xterm 只在 open() 那一刻量字符格、此后不再
+      // 自愈——隐藏容器里量到 0×0，fit 静默失效，终端停在默认 80×24，底部留出
+      // 空白带。新会话马上就是当前标签，这里先按 is-active 显示，登记后仍由
+      // applyVisibility 统一收敛；TerminalOpen 失败时 cleanupView 会整体移除。
+      view.classList.add("is-active");
       term.open(view);
       fit?.fit();
       return startSession(term, fit, view);
@@ -479,11 +491,14 @@ export function createTerminalPanel(options) {
     let opening = null;
     if (!sessions.size && starting === 0) {
       opening = newTerminal();
+      // reveal 已由 startTerminal 在建实例前完成（顺序即契约，见 startTerminal）。
     } else {
+      // 已有会话的重开路径：先把 dock 页亮出来，再 refit——可见之后量到的
+      // 尺寸才是面板的真实高度。
+      if (dockControlled) reveal();
       refit();
       focusActive();
     }
-    if (dockControlled) reveal();
     return opening;
   }
 
