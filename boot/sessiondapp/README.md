@@ -67,6 +67,13 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 - `conversation.chat` 是受理型 `host.invoke`：它启动的异步回合必须与单次 RPC
   的 cancel/deadline 生命周期分离。否则 handler 返回时的 `defer cancel()` 会在
   runner 进入 model stream 前取消整个回合。
+- **提交链身份透传（WP-1）**：板上按 `client_msg_id` 幂等收下的 `turn.on` 身份随
+  `host.deliver` 的 `HostDeliverParams.ClientMsgID` 进宿主，`runTurn` 经 ctx
+  （`WithTurnClientMsgIDs`）交给 `TurnRunner`，`EngineTurnRunner` 读出后作为
+  `clientMsgIDs` 参塞进 `HostTurnApplication.RunHostTurn` → Application 的
+  `Request.ClientMsgIDs`（最终落在用户行的 `client_msg_ids`）。透传上用 ctx 而不是
+  接口增参，与场景标记（`subagentsession.WithSceneToolEvents`）同一机制：装饰层零
+  改写、缺席零空编——`RunDeliveredTurn` 自起回合没有 id；宿主侧永不重造身份。
 - 子进程层级只在 `childEnv` 累加；父退出先 Kill 再有界 Wait。
 - `RuntimeLimits` 是最近一次 Runtime 装配的只读快照；主程序与 sessiond 共用同一实现。
 - `ConfigureTeamwork` 在 `RegisterBuiltins` 之后注入 PlanStore/KeyFor，并注册

@@ -434,13 +434,13 @@ func (port SessionPort) LifecycleRecoverWorkspace(projectID, sessionID string) (
 	return port.Manager.Router().LifecycleRecoverWorkspace(projectID, sessionID)
 }
 
-// QueueEnqueueWorkspace 把一条排队输入镜像落盘（durable queue 写入侧：
-// 会话运行中接受的输入先入队，失败时由存储层回草稿）。
-func (port SessionPort) QueueEnqueueWorkspace(projectID, sessionID, requestID, content string) error {
+// QueueEnqueueWorkspace 把一条排队输入（连同提交身份）镜像落盘（durable
+// queue 写入侧：会话运行中接受的输入先入队，失败时由存储层回草稿）。
+func (port SessionPort) QueueEnqueueWorkspace(projectID, sessionID, requestID, content string, clientMsgIDs []string) error {
 	if port.Manager == nil || port.Manager.Router() == nil {
 		return nil
 	}
-	return port.Manager.Router().QueueEnqueueWorkspace(projectID, sessionID, requestID, content)
+	return port.Manager.Router().QueueEnqueueWorkspace(projectID, sessionID, requestID, content, clientMsgIDs)
 }
 
 // QueueMarkConsumedWorkspace 实现 durable queue 的「消费凭据」写入侧：

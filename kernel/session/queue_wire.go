@@ -14,8 +14,8 @@ import (
 // 应用侧行为与没有 durable queue 时完全一致（队列语义是纯增强，不改变本轮仍
 // 走得通的路径）。
 type SessionQueuePort interface {
-	// QueueEnqueueWorkspace 把排队输入镜像落盘（先队列后草稿）。
-	QueueEnqueueWorkspace(projectID, sessionID, requestID, content string) error
+	// QueueEnqueueWorkspace 把排队输入（连同提交身份）镜像落盘（先队列后草稿）。
+	QueueEnqueueWorkspace(projectID, sessionID, requestID, content string, clientMsgIDs []string) error
 	// QueueMarkConsumedWorkspace 提升批次时把全部待发项标记为该轮消费。
 	QueueMarkConsumedWorkspace(projectID, sessionID, turnID string) error
 	// QueueConfirmConsumedWorkspace 该轮已发布 → 消费项出队。
@@ -38,14 +38,14 @@ func (c *Coordinator) queuePort() (SessionQueuePort, bool) {
 	return port, true
 }
 
-// QueueEnqueueInput 把一条排队输入镜像到 durable queue（失败不回滚内存队列：
-// durable queue 是崩溃兜底，不是权威；权威始终是会话域队列）。
-func (c *Coordinator) QueueEnqueueInput(location Location, sessionID, content string) error {
+// QueueEnqueueInput 把一条排队输入（连同提交身份）镜像到 durable queue（失败
+// 不回滚内存队列：durable queue 是崩溃兜底，不是权威；权威始终是会话域队列）。
+func (c *Coordinator) QueueEnqueueInput(location Location, sessionID, content string, clientMsgIDs []string) error {
 	port, ok := c.queuePort()
 	if !ok {
 		return nil
 	}
-	return port.QueueEnqueueWorkspace(location.WorkspaceID, sessionID, "", content)
+	return port.QueueEnqueueWorkspace(location.WorkspaceID, sessionID, "", content, clientMsgIDs)
 }
 
 // QueueMarkConsumedInput 提升批次为下一轮时标记消费。

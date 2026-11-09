@@ -53,7 +53,7 @@ type QueueDeps struct {
 	BumpRevision     func() uint64
 	PublishSnapshot  func(revision uint64, sessionID string)
 	PublishChatState func(sessionID string)
-	DurableEnqueue   func(sessionID, input string) error
+	DurableEnqueue   func(sessionID, input string, clientMsgIDs []string) error
 	Debug            func(format string, args ...any)
 	NewRequest       func(input string, layers []prompt.PromptLayer) Request
 	SessionUnit      func(sessionID string) QueueUnit
@@ -144,7 +144,7 @@ func (application *QueueApplication) AfterEnqueue(sessionID string, revision uin
 	if application.deps.DurableEnqueue == nil {
 		return
 	}
-	if err := application.deps.DurableEnqueue(sessionID, request.DisplayInput); err != nil && application.deps.Debug != nil {
+	if err := application.deps.DurableEnqueue(sessionID, request.DisplayInput, request.ClientMsgIDs); err != nil && application.deps.Debug != nil {
 		application.deps.Debug("durable queue enqueue session=%s err=%v", sessionID, err)
 	}
 }
@@ -183,9 +183,13 @@ func (application *QueueApplication) RecoverInputs(
 		if content == "" {
 			continue
 		}
+		// 身份随行：落盘行带的 client_msg_id 幂等键原样挂回请求。旧数据无身份
+		// 时 WithClientMsgIDs 收到空切片 = no-op，读端退化为现状（前端一对一
+		// 正文认领），不在这里造第二判据。
 		unit.Enqueue(sessioncase.QueuedRequest{
 			DisplayInput: content,
-			Payload:      application.deps.NewRequest(content, layers),
+			ClientMsgIDs: append([]string(nil), item.ClientMsgIDs...),
+			Payload:      application.deps.NewRequest(content, layers).WithClientMsgIDs(item.ClientMsgIDs...),
 		})
 		enqueued++
 	}

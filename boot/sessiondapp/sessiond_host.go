@@ -35,8 +35,32 @@ var ErrLeaseRevoked = errors.New("boot: 写权已被撤销")
 //
 // 生产实现是 EnginePort（见 sessiond_assembly.go）；测试实现是脚本引擎。
 // emit 由宿主注入：回合内的每条事实都经它 append 上行（宿主不直接写盘、不直接推）。
+//
+// 提交身份（WP-1：前端生成的 client_msg_id）经 ctx 透传（`WithTurnClientMsgIDs` /
+// `TurnClientMsgIDsFromContext`）而不是接口增参：这一层的每个**装饰层**（记录、teammate
+// 装配、场景标记）与每个测试替身都伏在这份签名上，ctx 与同层的场景标记
+// （`subagentsession.WithSceneToolEvents`）是同一机制——透传零改写、缺席零空编。
 type TurnRunner interface {
 	RunTurn(ctx context.Context, sessionID, turnID, input string, emit func(contracthub.HostEvent)) error
+}
+
+// turnIdentityKey 是 ctx 上的提交身份键（包私有，写读各一处）。
+type turnIdentityKey struct{}
+
+// WithTurnClientMsgIDs 把这一次回合的提交身份放进 ctx。空 id 不放（缺席语义：
+// 宿主不自起回合的身份，也不空编——EngineTurnRunner 侧读不到 = Request 不带）。
+func WithTurnClientMsgIDs(ctx context.Context, clientMsgID string) context.Context {
+	id := strings.TrimSpace(clientMsgID)
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, turnIdentityKey{}, []string{id})
+}
+
+// TurnClientMsgIDsFromContext 读回回合的提交身份（没有 = nil = 缺席）。
+func TurnClientMsgIDsFromContext(ctx context.Context) []string {
+	ids, _ := ctx.Value(turnIdentityKey{}).([]string)
+	return ids
 }
 
 // InflightStore 记录"有一个回合正在跑"（供 wi-p2-recover 判定未完成项）。
@@ -605,7 +629,10 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 	}, 0); err != nil {
 		liveErr = err
 	}
-	err := h.opts.Turn.RunTurn(ctx, h.upid.SessionID, turnID, params.Input.Text,
+	// 提交身份透传（WP-1）：板上按 client_msg_id 幂等收下的这一个 id 原样交给回合
+	// 执行器（自起回合没有 id——缺席语义，宿主侧不空编，见 WithTurnClientMsgIDs）。
+	err := h.opts.Turn.RunTurn(WithTurnClientMsgIDs(ctx, params.ClientMsgID),
+		h.upid.SessionID, turnID, params.Input.Text,
 		func(event contracthub.HostEvent) {
 			if event.At.IsZero() {
 				event.At = h.opts.Now()

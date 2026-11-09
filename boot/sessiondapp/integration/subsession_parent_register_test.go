@@ -28,6 +28,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -55,6 +56,8 @@ type recordedTurn struct {
 	SessionID string
 	TurnID    string
 	Input     string
+	// ClientMsgIDs 是宿主 runTurn 注进 ctx 的提交身份（WP-1 宿主腿判据读数）。
+	ClientMsgIDs []string
 }
 
 // recordingTurnRunner 是宿主侧回合执行器的记录型替身：只记下"我收到了这一轮"，不产事件。
@@ -71,9 +74,12 @@ func newRecordingTurnRunner() *recordingTurnRunner {
 	return &recordingTurnRunner{arrived: make(chan recordedTurn, 8)}
 }
 
-func (r *recordingTurnRunner) RunTurn(_ context.Context, sessionID, turnID, input string,
+func (r *recordingTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input string,
 	_ func(contracthub.HostEvent)) error {
-	turn := recordedTurn{SessionID: sessionID, TurnID: turnID, Input: input}
+	turn := recordedTurn{
+		SessionID: sessionID, TurnID: turnID, Input: input,
+		ClientMsgIDs: TurnClientMsgIDsFromContext(ctx),
+	}
 	r.mu.Lock()
 	r.calls = append(r.calls, turn)
 	r.mu.Unlock()
@@ -478,5 +484,81 @@ func TestSubsessionIdentityMappingIsContractShaped(t *testing.T) {
 	})
 	if identity := noParent.SubsessionIdentity(); identity != nil {
 		t.Fatalf("缺 parent_upid 时不该带 parent 块，实际 %+v", identity)
+	}
+}
+
+// TestTurnOnClientMsgIDsReachTheHostTurnRunner —— WP-1 提交链身份的宿主腿判据：
+// 板上幂等收下的 `turn.on` client_msg_id 必须随 `host.deliver` 一路进宿主回合入口
+// （TurnRunner 收到的 ctx），同一会话两条**同文**提交 = TurnRunner 层读到两个不同 id；
+// 中间任何一环不得丢、也不得由宿主侧重造。
+func TestTurnOnClientMsgIDsReachTheHostTurnRunner(t *testing.T) {
+	ctxRig := newParentBlockRig(t)
+
+	acceptTurnOn := func(msgID string) contracthub.TurnOnResult {
+		var result contracthub.TurnOnResult
+		ctxRig.rig.client.ok(contracthub.MethodTurnOn, map[string]any{
+			"session_id":    parentBlockParentSession,
+			"client_msg_id": msgID,
+			"input":         map[string]any{"text": "一模一样的两句话"},
+		}, &result)
+		return result
+	}
+
+	// 第一条：正常受理。
+	first := acceptTurnOn("wp1-submit-a")
+	if !first.Accepted || first.TurnID == "" {
+		t.Fatalf("第一条 turn.on 没被受理：%+v", first)
+	}
+	gotFirst := ctxRig.parentTurn.waitTurn(t, "第一条 turn.on → host.deliver")
+	if gotFirst.TurnID != first.TurnID || gotFirst.Input != "一模一样的两句话" {
+		t.Fatalf("第一条送达读数 = %+v，回执 %+v", gotFirst, first)
+	}
+
+	// 第二条（同文）：宿主收尾前 deliver 会撞 busy（受理≠运行），重试交付见 deliverSecondTurn。
+	gotSecond, secondMsgID := deliverSecondTurn(t, ctxRig)
+
+	// 判据本体：TurnRunner 层拿到的 id 与线上 client_msg_id 逐字相同、两条不同。
+	wantIDs := []string{"wp1-submit-a", secondMsgID}
+	for index, got := range []recordedTurn{gotFirst, gotSecond} {
+		want := wantIDs[index]
+		if len(got.ClientMsgIDs) != 1 || got.ClientMsgIDs[0] != want {
+			t.Fatalf("第 %d 条宿主回合收到的提交身份 = %+v，want [%q]（宿主腿丢了/改写了 id）",
+				index+1, got.ClientMsgIDs, want)
+		}
+	}
+	if first.TurnID == gotSecond.TurnID {
+		t.Fatalf("两条提交是同一个 turn_id（=%s）：板侧幂等把第二封当重放烧了", first.TurnID)
+	}
+}
+
+// deliverSecondTurn 送出同文的第二条提交（全新 client_msg_id）并等它到达 TurnRunner。
+//
+// 为什么是"重试 + 每个 id 只用一次"：D16 的受理≠运行——宿主上一轮收尾前 deliver 写到
+// 了忙着的宿主，会被 `beginTurn` 显式拒掉（busy notice），而板侧幂等表已经把这次受理
+// （连同这个 id）记档了。宿主真正空闲的那次投递才会被 TurnRunner 记下：所以每次重试
+// 都带新 id，轮询直到 arrived 上出现新读数（上限 5 秒）。
+func deliverSecondTurn(t *testing.T, ctxRig *parentBlockRig) (recordedTurn, string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for attempt := 1; ; attempt++ {
+		msgID := fmt.Sprintf("wp1-submit-b-%d", attempt)
+		var result contracthub.TurnOnResult
+		ctxRig.rig.client.ok(contracthub.MethodTurnOn, map[string]any{
+			"session_id":    parentBlockParentSession,
+			"client_msg_id": msgID,
+			"input":         map[string]any{"text": "一模一样的两句话"},
+		}, &result)
+		if !result.Accepted {
+			t.Fatalf("同文第二条 turn.on 没被受理（attempt=%d）：%+v", attempt, result)
+		}
+		select {
+		case got := <-ctxRig.parentTurn.arrived:
+			return got, msgID
+		case <-time.After(300 * time.Millisecond):
+			if time.Now().After(deadline) {
+				t.Fatalf("5 秒内没等到同文第二条进 TurnRunner（宿主一直没收下投递）")
+			}
+			// 上一发撞上了收尾中的宿主（受理≠运行）：换新 id 再试。
+		}
 	}
 }

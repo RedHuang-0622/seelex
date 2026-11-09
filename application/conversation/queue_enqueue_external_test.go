@@ -51,7 +51,7 @@ func TestQueueAfterEnqueuePublishesThenMirrorsDurably(t *testing.T) {
 		PublishChatState: func(sessionID string) {
 			calls = append(calls, "chat")
 		},
-		DurableEnqueue: func(sessionID, input string) error {
+		DurableEnqueue: func(sessionID, input string, clientMsgIDs []string) error {
 			calls = append(calls, "durable")
 			return durableErr
 		},
@@ -98,6 +98,44 @@ func TestQueueDrainLockedCombinesPendingBeforeCurrentRequest(t *testing.T) {
 	}
 	if len(unit.PendingRequests()) != 0 {
 		t.Fatalf("pending requests remain: %+v", unit.PendingRequests())
+	}
+}
+
+// TestQueueRecoverInputsCarriesDurableClientMsgIDs 钉住崩溃恢复的身份贯通：
+// 落盘队列行带的 client_msg_id 幂等键，重灌回内存队列后必须原样随行——
+// 丢了它，恢复晋升出的用户行在前端无法被乐观回显认领（重复输入的根因之一）。
+func TestQueueRecoverInputsCarriesDurableClientMsgIDs(t *testing.T) {
+	unit, err := sessioncase.NewSessionUnit("session-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.RWMutex
+	queue := applicationconversation.NewQueue(applicationconversation.QueueDeps{
+		ViewMu:    &mu,
+		TurnState: applicationconversation.NewTurnState(),
+		IsActive:  func(string) bool { return true },
+		MirrorChatState: func(string, model.ChatState) {
+		},
+		BumpRevision:     func() uint64 { return 1 },
+		PublishSnapshot:  func(uint64, string) {},
+		PublishChatState: func(string) {},
+		NewRequest: func(input string, layers []prompt.PromptLayer) applicationconversation.Request {
+			return applicationconversation.Request{DisplayInput: strings.TrimSpace(input), Skills: layers}
+		},
+		SessionUnit: func(string) applicationconversation.QueueUnit { return unit },
+	})
+
+	queue.RecoverInputs("session-a", []dto.QueueItem{
+		{Content: "恢复的输入", ClientMsgIDs: []string{"client-msg-1"}},
+	}, nil)
+
+	pending := unit.PendingRequests()
+	if len(pending) != 1 {
+		t.Fatalf("pending = %+v, want 1 行", pending)
+	}
+	ids := pending[0].ClientMsgIDs
+	if len(ids) != 1 || ids[0] != "client-msg-1" {
+		t.Fatalf("重灌后身份丢失：pending[0].ClientMsgIDs = %v, want [client-msg-1]", ids)
 	}
 }
 

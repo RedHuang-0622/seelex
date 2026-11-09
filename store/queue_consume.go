@@ -41,14 +41,15 @@ type QueueRecoveryReport = dto.QueueRecoveryReport
 
 func queueItemView(item queueItem) QueueItem {
 	return QueueItem{
-		Seq:       item.Seq,
-		ItemID:    item.ItemID,
-		RequestID: item.RequestID,
-		TurnID:    item.ConsumedBy,
-		Content:   item.Content,
-		State:     string(item.State),
-		SendCount: item.SendCount,
-		CreatedAt: item.CreatedAt,
+		Seq:          item.Seq,
+		ItemID:       item.ItemID,
+		RequestID:    item.RequestID,
+		TurnID:       item.ConsumedBy,
+		Content:      item.Content,
+		ClientMsgIDs: append([]string(nil), item.ClientMsgIDs...),
+		State:        string(item.State),
+		SendCount:    item.SendCount,
+		CreatedAt:    item.CreatedAt,
 	}
 }
 
@@ -203,12 +204,12 @@ func joinQueueContent(contents []string) string {
 
 // ---------- 仓库层（布局门控） ----------
 
-// queueEnqueueWorkspace 把一条排队输入写入 lifecycle 队列（布局门控）。
-func (repository *jsonRepository) queueEnqueueWorkspace(key Key, requestID, content string) (bool, error) {
+// queueEnqueueWorkspace 把一条排队输入（连同提交身份）写入 lifecycle 队列（布局门控）。
+func (repository *jsonRepository) queueEnqueueWorkspace(key Key, requestID, content string, clientMsgIDs []string) (bool, error) {
 	if !repository.active(key) {
 		return false, nil
 	}
-	if err := repository.layout.queueEnqueue(key, requestID, content); err != nil {
+	if err := repository.layout.queueEnqueue(key, requestID, content, clientMsgIDs); err != nil {
 		return true, err
 	}
 	return true, nil

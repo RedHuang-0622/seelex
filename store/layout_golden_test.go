@@ -159,7 +159,7 @@ func TestSessionLayoutGolden(t *testing.T) {
 	if err := repository.layout.saveDraft(key, "draft content"); err != nil {
 		t.Fatalf("save draft: %v", err)
 	}
-	if err := repository.layout.queueEnqueue(key, "request-1", "queued content"); err != nil {
+	if err := repository.layout.queueEnqueue(key, "request-1", "queued content", nil); err != nil {
 		t.Fatalf("queue enqueue: %v", err)
 	}
 

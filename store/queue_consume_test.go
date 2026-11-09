@@ -38,8 +38,36 @@ func publishTurnRow(t *testing.T, store *storeEngine, key Key, turnID string) {
 
 func mustEnqueue(t *testing.T, store *storeEngine, key Key, requestID, content string) {
 	t.Helper()
-	if err := store.queueEnqueue(key, requestID, content); err != nil {
+	if err := store.queueEnqueue(key, requestID, content, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestQueueEnqueuePersistsClientMsgIDsAndRecoverCarriesThem 钉住身份贯通的
+// 存储面：入队时携带的 client_msg_id 幂等键必须落盘，恢复报告必须原样带回
+// （崩溃恢复的输入靠它在前端被乐观回显认领）。
+func TestQueueEnqueuePersistsClientMsgIDsAndRecoverCarriesThem(t *testing.T) {
+	store, key := queueFixture(t)
+	if err := store.queueEnqueue(key, "", "恢复的输入", []string{"client-msg-1", "client-msg-2"}); err != nil {
+		t.Fatal(err)
+	}
+
+	items := queueSnapshot(t, store, key)
+	if len(items) != 1 || len(items[0].ClientMsgIDs) != 2 ||
+		items[0].ClientMsgIDs[0] != "client-msg-1" || items[0].ClientMsgIDs[1] != "client-msg-2" {
+		t.Fatalf("落盘行身份丢失：%+v", items)
+	}
+
+	if err := store.queueMarkConsumed(key, "turn-1"); err != nil {
+		t.Fatal(err)
+	}
+	report, err := store.queueRecoverItems(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Resent) != 1 || len(report.Resent[0].ClientMsgIDs) != 2 ||
+		report.Resent[0].ClientMsgIDs[0] != "client-msg-1" {
+		t.Fatalf("恢复报告身份丢失：%+v", report.Resent)
 	}
 }
 

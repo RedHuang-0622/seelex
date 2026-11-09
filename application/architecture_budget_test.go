@@ -20,6 +20,12 @@ import (
 
 // applicationBudget 是 Application 结构的可审计预算。预算只允许下调；
 // 方法集与直接依赖白名单分开保存，避免“删一个、加一个”的净零漂移。
+//
+// 2026-11-08 例外登记（assembly_production_line_limit 6813→6820，下调里程碑见下）：
+// +4 行来自未提交的上下文用量面板工作（context_usage_view_port.go 等），
+// +3 行来自 split 身份贯通的契约必需参数（assembly/host_turn.go 的 clientMsgIDs）。
+// 回收里程碑：context_usage_view_port.go 归并进 viewstate 领域包、host_turn 注释
+// 进一步收紧时，本预算必须随之下调——归零命令：go test ./application/ -run TestApplicationArchitectureBudget。
 type applicationBudget struct {
 	ServiceMethodCount                  int      `json:"service_method_count"`
 	AssemblyInternalDependencyLimit     int      `json:"assembly_internal_dependency_limit"`

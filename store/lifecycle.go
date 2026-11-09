@@ -326,10 +326,6 @@ func nextQueueSeq(items []queueItem) uint64 {
 	return queueMaxSeq(items) + 1
 }
 
-func newQueueItem(state lifecycleState, requestID, content string) queueItem {
-	return storesession.NewQueueRow(state, requestID, content, time.Now().UTC())
-}
-
 // draftToQueue 草稿 D → 入队（同一次 lifecycle 提交：queue 含 D，draft
 // 清空）。T-LC-01。
 func (store *storeEngine) draftToQueue(key Key, content string) error {
@@ -369,8 +365,8 @@ func (store *storeEngine) draftDirectSend(key Key, content string) error {
 	return store.publishLifecycleLocked(key, "lc-"+storeroot.RandomID(), state)
 }
 
-// queueEnqueue 队尾入队（草稿直发失败/外部入队）。
-func (store *storeEngine) queueEnqueue(key Key, requestID, content string) error {
+// queueEnqueue 队尾入队（草稿直发失败/外部入队），携带提交身份落盘。
+func (store *storeEngine) queueEnqueue(key Key, requestID, content string, clientMsgIDs []string) error {
 	store.mu(key, moduleLifecycle).Lock()
 	defer store.mu(key, moduleLifecycle).Unlock()
 	state, err := store.readLifecycleStateLocked(key)
@@ -378,7 +374,7 @@ func (store *storeEngine) queueEnqueue(key Key, requestID, content string) error
 		return err
 	}
 	var changed bool
-	state, changed = storesession.Enqueue(state, requestID, content, time.Now().UTC())
+	state, changed = storesession.EnqueueWithIDs(state, requestID, content, clientMsgIDs, time.Now().UTC())
 	if !changed {
 		return nil
 	}

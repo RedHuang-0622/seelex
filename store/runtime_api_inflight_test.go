@@ -113,7 +113,7 @@ func TestRuntimeEntriesKeepOKFalseOnClosedRouter(t *testing.T) {
 			return ok, err
 		}},
 		{"QueueEnqueueWorkspace", func() (bool, error) {
-			return false, router.QueueEnqueueWorkspace(projectID, sessionID, "req", "content")
+			return false, router.QueueEnqueueWorkspace(projectID, sessionID, "req", "content", nil)
 		}},
 		{"QueueMarkConsumedWorkspace", func() (bool, error) {
 			return false, router.QueueMarkConsumedWorkspace(projectID, sessionID, "turn")

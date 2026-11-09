@@ -499,6 +499,63 @@ func TestDriverDependenciesRoutesConversationAndSigilsThroughApplicationOwner(t 
 	}
 }
 
+// TestSubmitReceiptKeepsFrontendClientMsgIDUntilTurnOn（WP-1 提交链身份红测）：
+// 同一视图会话两条**同文**提交必须把前端生成的 client_msg_id 一路带到 turn.on 的
+// wire 参数上——中间层只透传，不得改写或重造（重造会让第二封"一模一样的信"在板上
+// 幂等表里命中第一封的键，被当成重放烧掉）。
+func TestSubmitReceiptKeepsFrontendClientMsgIDUntilTurnOn(t *testing.T) {
+	turns := &stubTurns{accepted: true}
+	deps, _ := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: &stubReads{}, Lifecycle: &stubLifecycle{},
+		Turns: turns, Answers: &stubAnswers{},
+	}, DriverOptions{DriverID: "seelex-gui", InitialSessionID: "sess-wp1"})
+	ctx := context.Background()
+
+	ids := []string{"submit-e2e1f5b0", "submit-77aa9e21"}
+	for want, id := range ids {
+		receipt, err := deps.SessionSubmit.(*driverSessionSubmit).
+			SubmitToSessionWithImagesReceipt(ctx, "sess-wp1", "一模一样的两句话", nil, id)
+		if err != nil {
+			t.Fatalf("第 %d 条提交: %v", want+1, err)
+		}
+		if !receipt.Accepted || receipt.ClientMsgID != id {
+			t.Fatalf("第 %d 条回执 = %+v，want Accepted=true ClientMsgID=%q", want+1, receipt, id)
+		}
+	}
+	if len(turns.started) != 2 {
+		t.Fatalf("turn.on 发出 %d 次，期望 2 次", len(turns.started))
+	}
+	for want, id := range ids {
+		if got := turns.started[want].ClientMsgID; got != id {
+			t.Fatalf("第 %d 条 turn.on 的 ClientMsgID = %q，前端传入 %q（被中间层改写/重造）", want+1, got, id)
+		}
+	}
+}
+
+// TestTurnOnWithoutClientMsgIDStillHasAnId（缺席.Reverse）：没有前端身份的遗留提交
+// （sigil 桥、未升级调用方）不得把幂等键整个丢掉——缺省回退驱动本地键即可上板，但
+// 绝不回 `sessionID+":submit"` 那种静态值（同文第二次提交会被板上按下重放火烧）。
+func TestTurnOnWithoutClientMsgIDStillHasAnId(t *testing.T) {
+	turns := &stubTurns{accepted: true}
+	deps, _ := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: &stubReads{}, Lifecycle: &stubLifecycle{},
+		Turns: turns, Answers: &stubAnswers{},
+	}, DriverOptions{DriverID: "seelex-gui", InitialSessionID: "sess-wp1"})
+	ctx := context.Background()
+
+	if err := deps.SessionSubmit.(*driverSessionSubmit).
+		SubmitToSessionWithImages(ctx, "sess-wp1", "没有身份的老调用方", nil); err != nil {
+		t.Fatalf("SubmitToSessionWithImages: %v", err)
+	}
+	if len(turns.started) != 1 {
+		t.Fatalf("turn.on 发出 %d 次，期望 1 次", len(turns.started))
+	}
+	got := turns.started[0].ClientMsgID
+	if got == "" || strings.Contains(got, ":submit") {
+		t.Fatalf("缺 id 提交的幂等键 = %q，期望驱动本地键（非空且不是静态值）", got)
+	}
+}
+
 func TestDriverDependenciesPrefersConversationOwnerOverRawTurnSubmitter(t *testing.T) {
 	raw := &stubRawSessionSubmitter{}
 	conversation := &stubConversation{receipt: dto.ChatReceipt{Accepted: true, SessionID: "sess-1"}}

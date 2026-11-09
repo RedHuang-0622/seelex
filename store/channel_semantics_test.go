@@ -150,10 +150,10 @@ func TestStackChannelActiveWholeReplacement(t *testing.T) {
 // 留，文件始终是完整的当前队列快照。
 func TestQueueFileWholeReplacement(t *testing.T) {
 	store, key := lifecycleFixture(t)
-	if err := store.queueEnqueue(key, "req-1", "Q1"); err != nil {
+	if err := store.queueEnqueue(key, "req-1", "Q1", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.queueEnqueue(key, "req-2", "Q2"); err != nil {
+	if err := store.queueEnqueue(key, "req-2", "Q2", nil); err != nil {
 		t.Fatal(err)
 	}
 	path := store.lifecycleQueuePath(key)

@@ -40,10 +40,10 @@ func TestLifecycleDraftToQueueAtomic(t *testing.T) {
 // TestLifecycleQueueFIFO 对应 T-LC-02：Q1 阻塞时 Q2 不插队；Q1 成功后 Q2 才发。
 func TestLifecycleQueueFIFO(t *testing.T) {
 	store, key := lifecycleFixture(t)
-	if err := store.queueEnqueue(key, "req-1", "Q1"); err != nil {
+	if err := store.queueEnqueue(key, "req-1", "Q1", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.queueEnqueue(key, "req-2", "Q2"); err != nil {
+	if err := store.queueEnqueue(key, "req-2", "Q2", nil); err != nil {
 		t.Fatal(err)
 	}
 	front, ok := store.queueFront(key)
@@ -89,7 +89,7 @@ func TestLifecycleDirectSendQueueEmpty(t *testing.T) {
 // D → D 入队尾，不插队。
 func TestLifecycleDirectSendQueueNonEmptyEnqueueTail(t *testing.T) {
 	store, key := lifecycleFixture(t)
-	if err := store.queueEnqueue(key, "req-1", "Q1"); err != nil {
+	if err := store.queueEnqueue(key, "req-1", "Q1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.draftDirectSend(key, "D"); err != nil {
@@ -111,7 +111,7 @@ func TestLifecycleDirectSendQueueNonEmptyEnqueueTail(t *testing.T) {
 // 草稿，队列移除该项。
 func TestLifecycleQueueSendFailedReturnsDraft(t *testing.T) {
 	store, key := lifecycleFixture(t)
-	if err := store.queueEnqueue(key, "req-1", "Q1"); err != nil {
+	if err := store.queueEnqueue(key, "req-1", "Q1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.queueSendFront(key); err != nil {
@@ -149,7 +149,7 @@ func TestLifecycleDirectSendFailedReturnsDraft(t *testing.T) {
 // 未发布 → 重启后该项重发一次。
 func TestLifecycleAlreadySentNotPublishedResends(t *testing.T) {
 	store, key := lifecycleFixture(t)
-	if err := store.queueEnqueue(key, "req-1", "Q1"); err != nil {
+	if err := store.queueEnqueue(key, "req-1", "Q1", nil); err != nil {
 		t.Fatal(err)
 	}
 	item, err := store.queueSendFront(key)
@@ -176,7 +176,7 @@ func TestLifecycleAlreadySentNotPublishedResends(t *testing.T) {
 // 发，队列出队。
 func TestLifecyclePublishedMessageDequeues(t *testing.T) {
 	store, key := lifecycleFixture(t)
-	if err := store.queueEnqueue(key, "req-1", "Q1"); err != nil {
+	if err := store.queueEnqueue(key, "req-1", "Q1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.queueSendFront(key); err != nil {
@@ -207,7 +207,7 @@ func TestLifecyclePublishedMessageDequeues(t *testing.T) {
 // 记录被拒绝。
 func TestLifecycleIllegalStateTransitionRejected(t *testing.T) {
 	store, key := lifecycleFixture(t)
-	if err := store.queueEnqueue(key, "req-1", "Q1"); err != nil {
+	if err := store.queueEnqueue(key, "req-1", "Q1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.queueConfirmSent(key, "req-1"); err == nil {
@@ -481,7 +481,7 @@ func TestLifecycleFactsLiveInDesignedFiles(t *testing.T) {
 	if err := store.saveDraft(key, "机密草稿正文"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.queueEnqueue(key, "req-1", "队列正文"); err != nil {
+	if err := store.queueEnqueue(key, "req-1", "队列正文", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(store.lifecycleDraftPath(key)); err != nil {
@@ -512,7 +512,7 @@ func TestLifecycleFactsLiveInDesignedFiles(t *testing.T) {
 // （§2.0 规则 4）：事实不因为「数据已写、head 未发布」而丢失。
 func TestLifecycleHeadLagRepairsFromData(t *testing.T) {
 	store, key := lifecycleFixture(t)
-	if err := store.queueEnqueue(key, "req-1", "Q1"); err != nil {
+	if err := store.queueEnqueue(key, "req-1", "Q1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.saveDraft(key, "D"); err != nil {
@@ -541,7 +541,7 @@ func TestLifecycleHeadLagRepairsFromData(t *testing.T) {
 // TestLifecycleQueueCrashTailDropped 断言 queue.jsonl 的未换行残尾按未提交丢弃。
 func TestLifecycleQueueCrashTailDropped(t *testing.T) {
 	store, key := lifecycleFixture(t)
-	if err := store.queueEnqueue(key, "req-1", "Q1"); err != nil {
+	if err := store.queueEnqueue(key, "req-1", "Q1", nil); err != nil {
 		t.Fatal(err)
 	}
 	path := store.lifecycleQueuePath(key)

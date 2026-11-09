@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
@@ -321,21 +322,50 @@ func (c *Client) SubmitToSession(ctx context.Context, sessionID, text string) er
 	return c.SubmitToSessionWithImages(ctx, sessionID, text, nil)
 }
 
+// SubmitToSessionWithImages 是无回执的遗留提交面：身份缺席时回退静态键并打点。
+// 有调用方身份的提交一律走 SubmitToSessionWithImagesReceipt（静态值在那里唯一）。
 func (c *Client) SubmitToSessionWithImages(ctx context.Context, sessionID, text string, images []dto.ComposerImage) error {
+	_, err := c.SubmitToSessionWithImagesReceipt(ctx, sessionID, text, images, "")
+	return err
+}
+
+// SubmitToSessionWithImagesReceipt 是带回执的提交面（提交链身份 WP-1）：
+//
+// clientMsgID 由**输入的产生方**（前端/提交面）生成，本包只透传进 `turn.on` 的
+// client_msg_id，不改写；板上的幂等表按这个 id 去重。调用方没给（遗留面）才回退
+// 静态键 `sessionID+":submit"` 并打点——同会话两条同文的遗留提交会命中同一个幂等键
+// （第二封被当成第一封的重放），所以回退必须显式可见，不许悄悄沿用。
+//
+// 形状与 `gui.SessionReceiptSubmitter` 逐格一致（split GUI 的桥面用类型断言透传 id；
+// 断言不写 gui 的接口是因为依赖方向是 gui → 本包，形状钉在 p4_test.go）。
+func (c *Client) SubmitToSessionWithImagesReceipt(
+	ctx context.Context,
+	sessionID, text string,
+	images []dto.ComposerImage,
+	clientMsgID string,
+) (dto.ChatReceipt, error) {
 	attachments := make([]string, 0, len(images))
 	for _, image := range images {
 		attachments = append(attachments, image.Ref)
 	}
+	id := strings.TrimSpace(clientMsgID)
+	if id == "" {
+		id = sessionID + ":submit"
+		fmt.Fprintf(c.opts.Out,
+			"[hubclient] turn.on 没有 client_msg_id，回退静态幂等键 %q（同会话同文重投会命中板上去重表）\n", id)
+	}
 	receipt, err := c.StartTurn(ctx, port.TurnRequest{
-		SessionID: sessionID, ClientMsgID: sessionID + ":submit", Text: text, Attachments: attachments,
+		SessionID: sessionID, ClientMsgID: id, Text: text, Attachments: attachments,
 	})
 	if err != nil {
-		return err
+		return dto.ChatReceipt{}, err
 	}
 	if !receipt.Accepted {
-		return fmt.Errorf("turn.on was not accepted")
+		return dto.ChatReceipt{}, fmt.Errorf("turn.on was not accepted")
 	}
-	return nil
+	return dto.ChatReceipt{
+		Accepted: true, SessionID: sessionID, ClientMsgID: id, State: dto.RecoveryLive,
+	}, nil
 }
 
 func decodeResult[T any](reply contracthub.Frame, method string) (T, error) {

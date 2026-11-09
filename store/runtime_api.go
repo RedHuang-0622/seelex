@@ -175,11 +175,11 @@ func (router *Router) DiscardPendingMessageTailWorkspace(projectID, sessionID st
 	return report, supported, err
 }
 
-// QueueEnqueueWorkspace 把一条排队输入镜像落盘（durable queue 写入侧；
-// 同 requestID 重放幂等）。非 v8 无操作。
-func (router *Router) QueueEnqueueWorkspace(projectID, sessionID, requestID, content string) error {
+// QueueEnqueueWorkspace 把一条排队输入（连同提交身份）镜像落盘（durable
+// queue 写入侧；同 requestID 重放幂等）。非 v8 无操作。
+func (router *Router) QueueEnqueueWorkspace(projectID, sessionID, requestID, content string, clientMsgIDs []string) error {
 	ok, err := router.withJSONRepositoryAt(projectID, func(repository *jsonRepository, projectID string) error {
-		_, inner := repository.queueEnqueueWorkspace(Key{ProjectID: projectID, SessionID: sessionID}, requestID, content)
+		_, inner := repository.queueEnqueueWorkspace(Key{ProjectID: projectID, SessionID: sessionID}, requestID, content, clientMsgIDs)
 		return inner
 	})
 	if !ok {

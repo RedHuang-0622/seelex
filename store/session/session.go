@@ -261,15 +261,18 @@ type DraftItem struct {
 // QueueRow is the private durable lifecycle row. The public projection is
 // contract/dto.QueueItem; root/session code converts at the boundary.
 type QueueRow struct {
-	Seq        uint64         `json:"seq"`
-	ItemID     string         `json:"item_id"`
-	RequestID  string         `json:"request_id,omitempty"`
-	Content    string         `json:"content"`
-	State      QueueState     `json:"state"`
-	CreatedAt  time.Time      `json:"created_at"`
-	SendCount  int            `json:"send_count,omitempty"`
-	Payload    map[string]any `json:"payload,omitempty"`
-	ConsumedBy string         `json:"consumed_by,omitempty"`
+	Seq       uint64 `json:"seq"`
+	ItemID    string `json:"item_id"`
+	RequestID string `json:"request_id,omitempty"`
+	Content   string `json:"content"`
+	// ClientMsgIDs 随行落盘的提交身份（幂等键）：崩溃恢复重灌时原样带回，
+	// 旧数据无字段 = 身份缺失按现状退化。见 dto.QueueItem.ClientMsgIDs。
+	ClientMsgIDs []string       `json:"client_msg_ids,omitempty"`
+	State        QueueState     `json:"state"`
+	CreatedAt    time.Time      `json:"created_at"`
+	SendCount    int            `json:"send_count,omitempty"`
+	Payload      map[string]any `json:"payload,omitempty"`
+	ConsumedBy   string         `json:"consumed_by,omitempty"`
 }
 
 // LifecycleState is the file-authoritative draft/queue projection.
@@ -403,6 +406,12 @@ func NextQueueSeq(items []QueueRow) uint64 {
 
 // NewQueueRow creates one queued row with deterministic identity.
 func NewQueueRow(state LifecycleState, requestID, content string, now time.Time) QueueRow {
+	return NewQueueRowWithIDs(state, requestID, content, nil, now)
+}
+
+// NewQueueRowWithIDs creates one queued row with deterministic identity and the
+// submission identities (client_msg_id) that must survive crash recovery.
+func NewQueueRowWithIDs(state LifecycleState, requestID, content string, clientMsgIDs []string, now time.Time) QueueRow {
 	seq := NextQueueSeq(state.Queue)
 	itemID := "q:" + requestID
 	if requestID == "" {
@@ -410,18 +419,24 @@ func NewQueueRow(state LifecycleState, requestID, content string, now time.Time)
 	}
 	return QueueRow{
 		Seq: seq, ItemID: itemID, RequestID: requestID,
-		Content: content, State: QueueQueued, CreatedAt: now,
+		ClientMsgIDs: append([]string(nil), clientMsgIDs...),
+		Content:      content, State: QueueQueued, CreatedAt: now,
 	}
 }
 
 // Enqueue appends one item unless the same requestID is already queued.
 func Enqueue(state LifecycleState, requestID, content string, now time.Time) (LifecycleState, bool) {
+	return EnqueueWithIDs(state, requestID, content, nil, now)
+}
+
+// EnqueueWithIDs appends one queued row carrying its submission identities.
+func EnqueueWithIDs(state LifecycleState, requestID, content string, clientMsgIDs []string, now time.Time) (LifecycleState, bool) {
 	for _, item := range state.Queue {
 		if requestID != "" && item.RequestID == requestID {
 			return state, false
 		}
 	}
-	state.Queue = append(state.Queue, NewQueueRow(state, requestID, content, now))
+	state.Queue = append(state.Queue, NewQueueRowWithIDs(state, requestID, content, clientMsgIDs, now))
 	return state, true
 }
 

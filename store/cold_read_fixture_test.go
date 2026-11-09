@@ -399,7 +399,7 @@ func seedColdReadSession(t *testing.T, root string) {
 	if err := repository.layout.saveDraft(key, coldReadDraftText); err != nil {
 		t.Fatalf("写入草稿：%v", err)
 	}
-	if err := repository.layout.queueEnqueue(key, coldReadQueueRequest, coldReadQueueText); err != nil {
+	if err := repository.layout.queueEnqueue(key, coldReadQueueRequest, coldReadQueueText, nil); err != nil {
 		t.Fatalf("写入队列：%v", err)
 	}
 

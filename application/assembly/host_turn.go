@@ -10,9 +10,12 @@ import (
 // RunHostTurn executes a host-delivered turn through the existing Application
 // turn transaction. The engine remains injected by the host; admission,
 // projection, draft persistence, outcome and final commit stay in Application.
+// clientMsgIDs 是宿主透传的提交身份（板按 turn.on 幂等收下后原样送达）：
+// 只透传进 Request（落在用户行 client_msg_ids），不改写、缺席不编。
 func (service *Service) RunHostTurn(
 	ctx context.Context,
 	sessionID, turnID, input string,
+	clientMsgIDs []string,
 	stream func(context.Context, string, string, func(string)) (string, error),
 ) error {
 	if service == nil || service.components.conversationTurn == nil {
@@ -22,7 +25,7 @@ func (service *Service) RunHostTurn(
 	request := applicationconversation.Request{
 		DisplayInput: input,
 		ModelInput:   input,
-	}
+	}.WithClientMsgIDs(clientMsgIDs...)
 	hostCtx, err := service.components.conversationTurn.start.StartHost(
 		ctx, strings.TrimSpace(sessionID), strings.TrimSpace(turnID), request,
 	)

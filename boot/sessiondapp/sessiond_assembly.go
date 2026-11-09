@@ -90,10 +90,14 @@ type EngineTurnRunner struct {
 
 // HostTurnApplication executes a host turn through the existing Application
 // transaction while the actual engine stream remains host-owned.
+//
+// clientMsgIDs 是宿主 ctx（`WithTurnClientMsgIDs`）透传上来的提交身份：
+// 缺席 = nil（Request 不带 id），不空编。
 type HostTurnApplication interface {
 	RunHostTurn(
 		ctx context.Context,
 		sessionID, turnID, input string,
+		clientMsgIDs []string,
 		stream func(context.Context, string, string, func(string)) (string, error),
 	) error
 }
@@ -114,6 +118,7 @@ func (r *EngineTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input
 	}
 	if r.HostTurn != nil {
 		return r.HostTurn.RunHostTurn(ctx, sessionID, turnID, input,
+			TurnClientMsgIDsFromContext(ctx),
 			func(streamCtx context.Context, streamSessionID, _ string, onChunk func(string)) (string, error) {
 				return r.Engine.ChatStreamFor(streamSessionID, streamCtx, input, onChunk)
 			},

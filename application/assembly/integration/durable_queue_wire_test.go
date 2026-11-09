@@ -33,7 +33,7 @@ type queueRecordingSessions struct {
 	resent    []store.QueueItem
 }
 
-func (s *queueRecordingSessions) QueueEnqueueWorkspace(_, _, _, content string) error {
+func (s *queueRecordingSessions) QueueEnqueueWorkspace(_, _, _, content string, _ []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.enqueued = append(s.enqueued, content)

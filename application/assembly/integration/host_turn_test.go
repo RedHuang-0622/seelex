@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -16,7 +17,7 @@ func TestRunHostTurnReusesApplicationTurnAndCommit(t *testing.T) {
 	sessionID := viewSnapshot(t, componentsOf(service).Session.Snapshot).Session.ID
 
 	err := service.RunHostTurn(
-		context.Background(), sessionID, "host-turn-1", "hello host",
+		context.Background(), sessionID, "host-turn-1", "hello host", nil,
 		func(_ context.Context, gotSessionID, input string, onChunk func(string)) (string, error) {
 			if gotSessionID != sessionID || input != "hello host" {
 				t.Fatalf("stream got session=%q input=%q", gotSessionID, input)
@@ -48,6 +49,66 @@ func TestRunHostTurnReusesApplicationTurnAndCommit(t *testing.T) {
 	}
 }
 
+// TestRunHostTurnCarriesClientMsgIDs —— WP-1 提交链身份的宿主入口判据：
+// `RunHostTurn` 收到的 clientMsgIDs 必须原样落到用户行上（`client_msg_ids`），
+// 两条同文提交 = 两个不同 id；不传（nil）则缺席、不空编静态值。
+func TestRunHostTurnCarriesClientMsgIDs(t *testing.T) {
+	sessions := &trackingSessions{}
+	service := newTestService(t, &fakeEngine{}, withTestSessions(sessions))
+	sessionID := viewSnapshot(t, componentsOf(service).Session.Snapshot).Session.ID
+	stream := func(text string) func(context.Context, string, string, func(string)) (string, error) {
+		return func(_ context.Context, gotSessionID, input string, onChunk func(string)) (string, error) {
+			if gotSessionID != sessionID || input != text {
+				t.Fatalf("stream got session=%q input=%q", gotSessionID, input)
+			}
+			onChunk("ok")
+			return "ok", nil
+		}
+	}
+
+	// 同文两条提交，身份各异：用户行必须逐字转发。
+	ids := []string{"submit-host-a", "submit-host-b"}
+	for want, id := range ids {
+		err := service.RunHostTurn(
+			context.Background(), sessionID, fmt.Sprintf("host-id-turn-%d", want+1),
+			"一模一样的两句话", []string{id}, stream("一模一样的两句话"),
+		)
+		if err != nil {
+			t.Fatalf("第 %d 条 RunHostTurn: %v", want+1, err)
+		}
+	}
+
+	snapshot := viewSnapshot(t, componentsOf(service).Session.Snapshot)
+	// 两条提交各占一问一答；用户行在偶数位。
+	for want, id := range ids {
+		row := snapshot.Conversation[want*2]
+		if row.Role != "user" || row.Content != "一模一样的两句话" {
+			t.Fatalf("第 %d 条用户行 = %+v", want+1, row)
+		}
+		if len(row.ClientMsgIDs) != 1 || row.ClientMsgIDs[0] != id {
+			t.Fatalf("第 %d 条用户行的提交身份 = %+v，want [%q]（宿主入口丢了/改写了 id）",
+				want+1, row.ClientMsgIDs, id)
+		}
+	}
+
+	// 缺席判据：不带 id 的宿主回合，用户行不空编。
+	err := service.RunHostTurn(
+		context.Background(), sessionID, "host-id-absent", "没有身份的一轮", nil,
+		stream("没有身份的一轮"),
+	)
+	if err != nil {
+		t.Fatalf("缺席 RunHostTurn: %v", err)
+	}
+	snapshot = viewSnapshot(t, componentsOf(service).Session.Snapshot)
+	row := snapshot.Conversation[4]
+	if row.Role != "user" || row.Content != "没有身份的一轮" {
+		t.Fatalf("缺席用户行 = %+v", row)
+	}
+	if len(row.ClientMsgIDs) != 0 {
+		t.Fatalf("缺席回合的用户行凭空长出了提交身份：%+v", row.ClientMsgIDs)
+	}
+}
+
 func TestRunHostTurnPersistsToolBoundaryBeforeNextIteration(t *testing.T) {
 	sessions := &draftSnapshotSessions{}
 	service := newTestService(t, &fakeEngine{}, withTestSessions(sessions))
@@ -55,7 +116,7 @@ func TestRunHostTurnPersistsToolBoundaryBeforeNextIteration(t *testing.T) {
 	projection := componentsOf(service).Conversation.TurnProjection
 
 	err := service.RunHostTurn(
-		context.Background(), sessionID, "host-tool-turn", "run a tool",
+		context.Background(), sessionID, "host-tool-turn", "run a tool", nil,
 		func(ctx context.Context, gotSessionID, input string, onChunk func(string)) (string, error) {
 			projection.Start(ctx, "read_file", "call-host-1", `{"path":"x"}`)
 			projection.Complete(ctx, "read_file", "call-host-1", `{"path":"x"}`, "ok", nil, time.Millisecond, nil)
@@ -100,7 +161,7 @@ func TestRunHostTurnStopsBoundaryWhenLivePublishFails(t *testing.T) {
 	projection := componentsOf(service).Conversation.TurnProjection
 
 	err := service.RunHostTurn(
-		context.Background(), sessionID, "host-live-fail", "run a tool",
+		context.Background(), sessionID, "host-live-fail", "run a tool", nil,
 		func(ctx context.Context, _, _ string, _ func(string)) (string, error) {
 			projection.Start(ctx, "read_file", "call-live-fail", `{}`)
 			projection.Complete(ctx, "read_file", "call-live-fail", `{}`, "ok", nil, time.Millisecond, nil)

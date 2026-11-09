@@ -213,8 +213,8 @@ func (service *Service) assembleConversationQueueApplication() {
 			service.publishSessionEvent(EventSnapshotChanged, revision, "", sessionID, nil)
 		},
 		PublishChatState: service.publishChatStateFor,
-		DurableEnqueue: func(sessionID, input string) error {
-			return service.components.sessions.QueueEnqueueInput(service.components.sessions.LocateSession(sessionID), sessionID, input)
+		DurableEnqueue: func(sessionID, input string, clientMsgIDs []string) error {
+			return service.components.sessions.QueueEnqueueInput(service.components.sessions.LocateSession(sessionID), sessionID, input, clientMsgIDs)
 		},
 		Debug:      runChatDebug,
 		NewRequest: service.components.conversationTurnState.NewRequest,

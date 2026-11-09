@@ -1088,7 +1088,7 @@ func (a *driverSessionSubmit) SubmitToSessionWithImagesReceipt(
 	if a.turns == nil {
 		return dto.ChatReceipt{}, errors.New("gui: split 形态下没有 conversation.chat / turn.on 提交面（端口缺失）")
 	}
-	if err := a.startTurn(ctx, sessionID, text); err != nil {
+	if err := a.startTurn(ctx, sessionID, text, clientMsgID); err != nil {
 		return dto.ChatReceipt{}, err
 	}
 	return dto.ChatReceipt{
@@ -1100,13 +1100,24 @@ func (a *driverSessionSubmit) SubmitToSessionWithImagesReceipt(
 // startTurn 走后端 turn.on 路由。普通对话优先走 conversation.chat（由 Application
 // 统一物化草稿/派生标题/排队）；sigil 命令则必须走这里，让 sessiond 的输入路由器
 // 识别 / # $，而不是把命令正文送进模型。
-func (a *driverSessionSubmit) startTurn(ctx context.Context, sessionID, text string) error {
+//
+// clientMsgID 是前端（或提交面）生成的提交身份（WP-1）：这里只透传进 turn.on 的
+// client_msg_id，不改写；没有调用方身份的遗留提交（sigil 桥）才回退驱动本地键并
+// 打点——绝不静默重造，也不回静态值（同文第二次提交会被板上幂等表当重放烧掉）。
+func (a *driverSessionSubmit) startTurn(ctx context.Context, sessionID, text, clientMsgID string) error {
 	if a.turns == nil {
 		return errors.New("gui: split 形态下没有 turn.on 提交面（端口缺失）")
 	}
+	id := strings.TrimSpace(clientMsgID)
+	if id == "" {
+		id = a.view.nextClientMsgID("turn")
+		if a.view.report != nil {
+			a.view.report("turn.on 提交没有前端身份，回退驱动本地幂等键 " + id)
+		}
+	}
 	receipt, err := a.turns.StartTurn(ctx, port.TurnRequest{
 		SessionID:   sessionID,
-		ClientMsgID: a.view.nextClientMsgID("turn"),
+		ClientMsgID: id,
 		Text:        text,
 	})
 	if err != nil {
