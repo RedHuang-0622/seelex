@@ -361,7 +361,11 @@ func (s *SubsessionSpawner) Spawn(ctx context.Context, req workunit.SubsessionSp
 	if subID == "" {
 		return nil, errors.New("boot: 起 subsession 缺少 SubSessionID（记录/看板/进程命名三处必须同一个键）")
 	}
-	spec, err := teammateSpecFor(req, parent)
+	parentWorkspaceID := ""
+	if s.opts.WorkUnits != nil {
+		parentWorkspaceID = strings.TrimSpace(s.opts.WorkUnits.ProjectID())
+	}
+	spec, err := teammateSpecFor(req, parent, parentWorkspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -652,7 +656,7 @@ func (s *SubsessionSpawner) closeTree() {
 //
 // 逐项都是**搬运**，不新造语义：成员表那一行（`dto.TeamMember`，契约层已有）平铺成
 // `TeammateSpec` 的内嵌段，场地/执行面两段只填"派工现场已经有读数"的那几格。
-func teammateSpecFor(req workunit.SubsessionSpawnRequest, parent contracthub.UPID) (TeammateSpec, error) {
+func teammateSpecFor(req workunit.SubsessionSpawnRequest, parent contracthub.UPID, parentWorkspaceID string) (TeammateSpec, error) {
 	if req.Kind != workunit.KindSubagent && req.Kind != workunit.KindTeammate {
 		return TeammateSpec{}, fmt.Errorf("boot: 起 subsession 的 kind=%q 非法（只接受 subagent|teammate）", req.Kind)
 	}
@@ -679,6 +683,9 @@ func teammateSpecFor(req workunit.SubsessionSpawnRequest, parent contracthub.UPI
 		// 而它手上没有这一格（反推 `<role>-<itemID>` 在角色名含 `-` 时会算错）。
 		// 空 = 非 Work Item 口径（子进程那边就空着，不占位）。
 		WorkItemID: strings.TrimSpace(req.WorkItemID),
+		// 父当前项目格：子进程在任何 store 写入前据此设置 Router 写作用域，
+		// 保证父侧 readbackPlanFor 与子的落盘目录同源。
+		ParentWorkspaceID: strings.TrimSpace(parentWorkspaceID),
 		// subsession **必须显式 0**：单层分工是这套模型的边界（D2）。
 		MaxSubsessions: 0,
 	}

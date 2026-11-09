@@ -145,6 +145,9 @@ assistant 消息字节。
   limit 与权限向量的只读聚合。
 - `runtime_teamwork_items.go`：WorkItem worktree 使用 `BeginNamedStrict`，失败返回
   `approval_required` typed error；只有显式 `workspace=main` 才走已批准主工作区。
+- `runtime_teamwork.go` / `runtime_teamwork_repository.go`：`team_plan` 持久化前调用 `worktree.EnsureRepository`。
+  已绑定项目不是 Git 仓库时自动初始化并建立基线提交；已有仓库不改 HEAD。未绑定
+  会话仍由 teamwork 作用域门禁拒绝，不开放无根 teammate/bash。
 - `runtime_role_turn.go`：teammate 的 WorkItem Session 通过共享 AgentSessionFactory
   挂独立 DurableHistory；工具失败返回策略在 hook 上计连续显式失败并在阈值处取消本轮。
   冷会话在下一轮前注入该 WorkItem 自己最近一次快照；工具开始/收口时增量刷新记录，
@@ -311,6 +314,11 @@ ctx 取会话键（`tools.Deps.SessionKey` = telemetry 会话 ID），只解析�
 把文件写进别的项目。**尚未按会话路由的消费方**：子代理 worktree 与 PathGuard 仍读
 进程默认根（`worktree_manager` 的 `Root` 闭包），因此
 `Runtime.PerSessionExecution()` 仍返回 false。
+
+teammate 跨进程委派时，`workerSiteWorktree` 复用这里的同一份判据：Work Item
+注册表命中则返回其绝对现场，否则回退主会话项目根。该结果写入
+`SubsessionSpawnRequest.Worktree`，与进程内 `bindWorkerProjectRoot` 使用同一个
+`workItemScenePath` / `ProjectScope.RootFor`，不在 spec 路径另造一套命名或路径映射。
 
 二者不能互相替代：scope 防越界，gate 表达策略。
 
@@ -1440,6 +1448,7 @@ content never enters engine history, the visible conversation, or storage.
 - `func (r *Runtime) teamworkEnabled() bool` — teamworkEnabled 报告 leader 编排是否已装配（工具注册的前置条件）。
 - `func (r *Runtime) coordinatorFor(ctx context.Context) (*teamwork.Coordinator, error)` — coordinatorFor 取（必要时建）当前会话的 Coordinator。
 - `func (r *Runtime) coordinatorForKey(key dto.SessionKey) (*teamwork.Coordinator, error)` — coordinatorForKey 取（必要时建）某个会话作用域键对应的 Coordinator。
+- `func (r *Runtime) ensureTeamworkRepository(coordinator *teamwork.Coordinator) error` — ensureTeamworkRepository 在 team_plan 落盘前保证已绑定项目具备 worktree 基线。
 - `func teamworkJobLimit(maxJobs int) int` — teamworkJobLimit 把"未配置"折成域内出厂值。role 数与 job 数不相乘、
 - `func (r *Runtime) registerTeamworkTools()` — registerTeamworkTools 注册 leader 编排面（RegisterBuiltins 内调用；未装配 backend
 - `func (r *Runtime) afterTeamworkMutation(ctx context.Context)` — afterTeamworkMutation 是"团队计划变过一次"之后的固定两步：失效看板缓存 + 推进存档

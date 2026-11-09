@@ -294,7 +294,7 @@ func (r *Runtime) teamPlanHandler(ctx context.Context, argsJSON string) (string,
 	if err != nil {
 		return "", err
 	}
-	if err := coordinator.SetPlan(ctx, plan); err != nil {
+	if err := r.setTeamPlan(ctx, plan, coordinator); err != nil {
 		return "", fmt.Errorf("team_plan: %w", err)
 	}
 	r.afterTeamworkMutation(ctx)

@@ -12,7 +12,7 @@ import (
 
 func TestRunSessionAssemblyPluginSwitchCompletes(t *testing.T) {
 	t.Setenv("SEELEX_PLUGINS", filepath.Join(testutil.RepoRoot(), "plugins"))
-	assembly, err := RunSessionAssembly(filepath.Join(t.TempDir(), "sessions"), "sess-plugin-switch")
+	assembly, err := RunSessionAssembly(filepath.Join(t.TempDir(), "sessions"), "sess-plugin-switch", "")
 	if err != nil {
 		t.Fatal(err)
 	}

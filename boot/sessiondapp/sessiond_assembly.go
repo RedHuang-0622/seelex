@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,6 +180,17 @@ func (r *EngineTurnRunner) recordConversationRows(
 	return nil
 }
 
+// probeOut 是冷启动分段探针的唯一出口。生产里本进程的 stderr 被 hub 的启动器
+// 接进 `<数据根>/logs/sessiond-launch-<日>.log`（hub 单写者），所以这里只写
+// stderr、不另开日志文件；测试替换这个变量来断言行格式。
+var probeOut io.Writer = os.Stderr
+
+// probeStage 打一行分段耗时：`[probe] stage=<name> ms=<int>`。
+// 纯观测：不改阶段顺序、不改错误语义，写失败也不影响装配（Fprintf 的错误被丢弃）。
+func probeStage(stage string, start time.Time) {
+	fmt.Fprintf(probeOut, "[probe] stage=%s ms=%d\n", stage, time.Since(start).Milliseconds())
+}
+
 // sessionHostRuntimeLimits 返回会话宿主生效的 runtime 块：**强制**打开
 // allow_multi_process（D11）。
 //
@@ -197,7 +209,12 @@ func sessionHostRuntimeLimits(base limit.RuntimeLimits) limit.RuntimeLimits {
 // storePath 是**数据根下的 sessions 目录**（`-store` 解析后的值，与 boot.Run 同口径）。
 // sessionID 是本进程承载的会话：写权边界（D11）由它定——宿主只写自己那个会话，
 // 跨会话破坏性操作（删/淘汰/退役/保留策略）一律交给 hub（见 store/writescope.go）。
-func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
+func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*SessionAssembly, error) {
+	// 冷启动分段探针（观测先行）：每个既有装配阶段一行 `[probe] stage=<name> ms=<n>`。
+	// 阶段顺序、错误语义与探针引入前逐字节一致——这里只插表，不动任何分支。
+	assemblyStart := time.Now()
+	stageMark := assemblyStart
+	fmt.Fprintf(probeOut, "[probe] stage=start session=%s\n", sessionID)
 	if _, err := os.Stat(filepath.Dir(storePath)); err != nil {
 		return nil, fmt.Errorf("boot: 会话数据根不可用: %w", err)
 	}
@@ -212,6 +229,7 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	if err != nil {
 		return fail(err)
 	}
+	probeStage("runtime", stageMark)
 	out.Runtime = runtime
 	out.closeStack = append(out.closeStack, runtime.Shutdown)
 	// 子进程进度上报点（wi-m2-progress-emit）：**装配面就把工具活动回调接上**。
@@ -227,15 +245,25 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	// 一致性由 per-session lease + epoch 补上（D12），不靠数据根文件锁。
 	// 关着它的话，hub 先起就会把宿主锁在门外——那不是"更安全"，是"跑不起来"。
 	runtimeLimits.Runtime = sessionHostRuntimeLimits(runtimeLimits.Runtime)
+	stageMark = time.Now()
 	runtime.RegisterBuiltins()
 	skillRegistry := InitSkillSystem()
+	probeStage("skills", stageMark)
+	stageMark = time.Now()
 	pluginManager, _, err := InitPluginSystem(runtime, skillRegistry, "")
 	if err != nil {
 		return fail(err)
 	}
+	probeStage("plugins", stageMark)
+	stageMark = time.Now()
 	st, err := InitStoreScoped(storePath, storesession.SessionScope(sessionID))
 	if err != nil {
 		return fail(err)
+	}
+	if parentWorkspaceID = strings.TrimSpace(parentWorkspaceID); parentWorkspaceID != "" {
+		// Store 根一建出来就对齐写作用域，早于 Application、记录与任何领域写入。
+		// 子进程的转录、workunit 与父侧回读因此落在同一个 project 格。
+		st.Router.SetWorkspace(parentWorkspaceID)
 	}
 	out.Store = st
 	out.TeamworkResetter = NewHubSessionResetter(sessionID)
@@ -245,6 +273,8 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	runtime.AttachHistoryRouter(st.Router)
 	runtime.AttachMediaStore(st.Media)
 	runtime.AttachSubSessionStore(st.WorkUnits)
+	probeStage("store", stageMark)
+	stageMark = time.Now()
 	events := event.NewEventHub()
 	out.LiveEvents = NewLiveBridge()
 	approval := limitapproval.NewApprovalBroker(events)
@@ -265,6 +295,8 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 		return fail(err)
 	}
 	sessionManager := InitSessionManager(st.Router, engine)
+	probeStage("engine", stageMark)
+	stageMark = time.Now()
 	workspaces, err := InitWorkspaceRepo(storePath)
 	if err != nil {
 		return fail(err)
@@ -273,6 +305,7 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	if err := ConfigureTeamwork(runtime, st.Teamwork, st.Boards, workspaces, runtimeLimits, out.TeamworkResetter); err != nil {
 		return fail(err)
 	}
+	probeStage("workspace", stageMark)
 	// A host started for an existing session must hydrate its Application view
 	// before host.register. Treating "the new EnginePort has no in-memory
 	// history yet" as a draft leaves the authoritative view empty: the board
@@ -282,6 +315,7 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	if err != nil {
 		return fail(fmt.Errorf("boot: inspect persisted session %q: %w", sessionID, err))
 	}
+	probeStage("history_inspect", stageMark)
 	// Application 以 Engine.SessionID() 作为它的初始视图身份。激活 CLI
 	// --session-id 指定的会话必须发生在 InitApplication 之前，否则它会误以为
 	// 当前没有会话而随机生成另一份草稿 ID；Hub 随后按 CLI ID 路由
@@ -289,6 +323,8 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	if err := engine.ActivateSession(sessionID); err != nil {
 		return fail(fmt.Errorf("boot: activate host session %q: %w", sessionID, err))
 	}
+	probeStage("activate", stageMark)
+	stageMark = time.Now()
 	app, err := InitApplication(engine, runtime, pluginManager, sessionManager, skillRegistry,
 		workspaces, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, taskStates, storePath,
 		InitialSessionOptions{
@@ -297,6 +333,7 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 	if err != nil {
 		return fail(err)
 	}
+	probeStage("application", stageMark)
 	out.Application = app
 	out.Engine = engine
 	out.Events = events
@@ -312,9 +349,11 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 		if err := engine.UnloadSession(sessionID); err != nil {
 			return fail(fmt.Errorf("boot: reset empty host bundle for %q: %w", sessionID, err))
 		}
+		stageMark = time.Now()
 		if err := assembly.ComponentsFor(app).Session.Resume.Resume(sessionID); err != nil {
 			return fail(fmt.Errorf("boot: resume persisted host session %q: %w", sessionID, err))
 		}
+		probeStage("resume", stageMark)
 	}
 	components := assembly.ComponentsFor(app)
 	runtime.ApplyDeps(assemble.RuntimeDeps{
@@ -322,11 +361,14 @@ func RunSessionAssembly(storePath, sessionID string) (*SessionAssembly, error) {
 		SchedulerObserver:       components.Runtime.Runtime.Refresh,
 	})
 	RegisterScheduledTaskCapability(runtime)
+	stageMark = time.Now()
 	if restored, skipped, restoreErr := runtime.RestoreScheduledTasks(); restoreErr != nil {
 		fmt.Fprintf(os.Stderr, "scheduled tasks: restore failed: %v\n", restoreErr)
 	} else if restored > 0 || skipped > 0 {
 		fmt.Fprintf(os.Stderr, "scheduled tasks: restored=%d skipped=%d\n", restored, skipped)
 	}
+	probeStage("scheduled", stageMark)
+	probeStage("total", assemblyStart)
 	// 审批 broker 挂在装配产物上：宿主上报口（wireApprovalReporter）要用它
 	// 追加一个**叠加**观察面（GUI 记账占着主槽位）。这里只是把既有的那一个
 	// 引用交出去，不重建、不换实现。

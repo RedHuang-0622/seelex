@@ -246,7 +246,7 @@ func (plan subsessionReadbackPlan) read(subID string, exit workunit.SubsessionEx
 		// 用 Save（= Store.Write）而不是 MarkTerminal：后者对不存在的记录按设计显式报错
 		// （终态是证据，不许凭空造一条没有历史的记录"当作已收口"）。
 		out.Scene = subsessionSceneMissing
-		written, writeErr := plan.writeMinimalTerminal(out.SubID, subsessionBackfillError("子进程在写出结果前退出", exit), now)
+		written, writeErr := plan.writeMinimalTerminal(out.SubID, subsessionBackfillError("子进程退出", exit), now)
 		if writeErr != nil {
 			out.Scene = subsessionSceneStoreFailure
 			out.Err = fmt.Errorf("boot: 子未写记录，父补写最小终态也失败（环境故障，与「子没写」不同）: %w", writeErr)

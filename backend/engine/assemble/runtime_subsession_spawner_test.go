@@ -238,6 +238,10 @@ func TestRunWorkerWithoutSpawnerKeepsInProcessPath(t *testing.T) {
 // 等它退出，然后按端口上那份回读把结果折回父回合——子写的是成功，父回合就是成功。
 func TestRunWorkerWithSpawnerDelegates(t *testing.T) {
 	runtime := newTestRuntime(t)
+	mainRoot := t.TempDir()
+	if err := runtime.BindProjectRoot(mainRoot); err != nil {
+		t.Fatalf("BindProjectRoot: %v", err)
+	}
 	onDisk := onDiskSubsessionRecord(t, storeworkunit.Record{
 		SchemaVersion: storeworkunit.SchemaVersion,
 		SessionID:     "arch-wi-m1-port",
@@ -277,8 +281,9 @@ func TestRunWorkerWithSpawnerDelegates(t *testing.T) {
 	if got.Member.RoleName != "arch" || got.Member.ToolsPolicy != "read_write" || got.Member.Plugins == nil {
 		t.Errorf("成员行（权限/插件/提示词）没有随请求带过去：%+v", got.Member)
 	}
-	if got.Worktree != `C:\tmp\seelex\arch-wi-m1-port` {
-		t.Errorf("Worktree = %q，想要原样透传", got.Worktree)
+	if !strings.EqualFold(filepath.Clean(got.Worktree), filepath.Clean(mainRoot)) {
+		t.Errorf("Worktree = %q，想要主会话项目根 %q（请求里的值是指派名口径，不能原样当绝对路径）",
+			got.Worktree, mainRoot)
 	}
 	if spawner.process.waitN != 1 {
 		t.Errorf("委派后必须 Wait 一次收尸，实际 %d 次", spawner.process.waitN)

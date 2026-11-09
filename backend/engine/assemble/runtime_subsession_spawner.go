@@ -141,6 +141,9 @@ func (r *Runtime) runDelegatedWorker(ctx context.Context, spawner workunit.Subse
 //   - 读到记录且记录是成功：那一份结果，由 runDelegatedWorker 交给父回合的出口。
 func (r *Runtime) delegateWorkerSubsession(ctx context.Context, spawner workunit.SubsessionSpawner, request teamwork.WorkerRequest, mainSessionID string) (workerSubsessionResult, error) {
 	spawnRequest := workerSubsessionSpawnRequest(request, mainSessionID)
+	// teamwork 域的 WorkerRequest.Worktree 是**指派名**；跨进程 spec 要的是现场绝对路径。
+	// 这里复用进程内绑根的同一条判据（workItemScenePath + 主会话根回落），不另写映射。
+	spawnRequest.Worktree = r.workerSiteWorktree(request, mainSessionID)
 	// 子进程拿到的系统提示与进程内那条路**同一份组装**（角色提示词 + 作业纪律）：
 	// 换进程不改口径——否则"收尾前必须提交"这类纪律会在委派路径上悄悄消失，
 	// 而消失的方式是"子进程看起来跑完了，但没按员工的口径收尾"。

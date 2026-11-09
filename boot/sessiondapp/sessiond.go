@@ -189,7 +189,11 @@ func (a *SessiondApp) Serve() error {
 	if strings.TrimSpace(a.opts.StorePath) == "" {
 		return errors.New("boot: 宿主缺少 -store（数据根）：不落盘的宿主等于把会话做成一次性的")
 	}
-	assembly, err := RunSessionAssembly(a.opts.StorePath, a.opts.SessionID)
+	assembly, err := RunSessionAssembly(
+		a.opts.StorePath,
+		a.opts.SessionID,
+		a.wiring.Execution.ParentWorkspaceID,
+	)
 	if err != nil {
 		return err
 	}

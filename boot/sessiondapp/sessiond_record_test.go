@@ -124,7 +124,7 @@ func newRecordRig(t *testing.T) *recordRig {
 			RoleName: recordRoleName, ToolsPolicy: ToolsPolicyReadOnly,
 			SystemPrompt: "你是 impl", Plugins: []string{"backend"},
 		},
-	}, parent)
+	}, parent, "")
 	if err != nil {
 		t.Fatalf("teammateSpecFor: %v", err)
 	}

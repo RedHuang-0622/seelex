@@ -67,6 +67,23 @@ func (r *Runtime) workItemScenePath(role, workItemID, worktreeName string) strin
 	return strings.TrimSpace(info.Path)
 }
 
+// workerSiteWorktree 把一次 worker 派工折成子进程 spec 要的**绝对现场路径**。
+//
+// 判据与 bindWorkerProjectRoot 同源：先取 Work Item 现场；没有现场时回落主会话
+// 项目根。空串只表示父侧本身没有项目根——不是“让子进程猜宿主根”。
+func (r *Runtime) workerSiteWorktree(request teamwork.WorkerRequest, mainSessionID string) string {
+	if r == nil {
+		return ""
+	}
+	if scenePath := r.workItemScenePath(request.Role, request.WorkItemID, request.Worktree); scenePath != "" {
+		return scenePath
+	}
+	if r.projectScope == nil {
+		return ""
+	}
+	return strings.TrimSpace(r.projectScope.RootFor(strings.TrimSpace(mainSessionID)))
+}
+
 // noteSceneFallback 把"这一轮没有现场、退回主会话根"记成一条**可见痕迹**：
 // 一条进程日志（运维在控制台/日志里就能看见）+ 一条 B 类摘要（durable，与统一事件库
 // 同库落盘，Kind=scene / Status=failed——它不是成功，是降级）。

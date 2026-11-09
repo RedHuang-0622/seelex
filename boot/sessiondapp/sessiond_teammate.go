@@ -201,7 +201,8 @@ func (w TeammateWiring) firstEventPayload() map[string]any {
 //	   等于"装配没生效但开机成功"，最难查的一种失灵）；
 //	② 清单规整（重复/超限显式拒绝，用 dto.NormalizePlugins 那一份口径）；
 //	③ 技能目录段接进本会话的 system prompt（空集合时字节逐字不变）；
-//	④ 回显一行装配读数（人不用去猜 spec 里到底装了哪些插件）。
+//	④ 有现场时绑定本进程默认项目根（子进程无法从宿主内存继承）；
+//	⑤ 回显一行装配读数（人不用去猜 spec 里到底装了哪些插件）。
 func (a *SessiondApp) applyTeammateWiring(assembly *SessionAssembly) error {
 	plugins, err := normalizeTeammatePlugins(a.wiring.Plugins)
 	if err != nil {
@@ -218,6 +219,14 @@ func (a *SessiondApp) applyTeammateWiring(assembly *SessionAssembly) error {
 	if prompt != "" {
 		// 提示词是会话级事实（不是每轮事实）：钉一次，回合内不再重算。
 		assembly.Engine.SetSystemPromptFor(a.opts.SessionID, prompt)
+	}
+	if worktree := strings.TrimSpace(a.wiring.Site.Worktree); worktree != "" {
+		if assembly.Runtime == nil {
+			return errors.New("boot: teammate 有现场但 Runtime 未装配，无法绑定项目根")
+		}
+		if err := assembly.Runtime.BindProjectRoot(worktree); err != nil {
+			return fmt.Errorf("boot: teammate 现场项目根绑定失败（%s）: %w", worktree, err)
+		}
 	}
 	fmt.Fprintf(a.opts.Out,
 		"teammate 装配生效：role_name=%s tools=%s plugins=[%s] prompt_bytes=%d spec_hash=%s\n",
@@ -344,11 +353,12 @@ func wiringFromSpec(spec TeammateSpec) TeammateWiring {
 		ModelPolicy:      spec.ModelPolicy,
 		Site:             spec.Site,
 		Execution: TeammateExecution{
-			Surface:        strings.TrimSpace(spec.Execution.Surface),
-			SessionID:      strings.TrimSpace(spec.Execution.SessionID),
-			ParentUPID:     strings.TrimSpace(spec.Execution.ParentUPID),
-			WorkItemID:     strings.TrimSpace(spec.Execution.WorkItemID),
-			MaxSubsessions: spec.Execution.MaxSubsessions,
+			Surface:           strings.TrimSpace(spec.Execution.Surface),
+			SessionID:         strings.TrimSpace(spec.Execution.SessionID),
+			ParentUPID:        strings.TrimSpace(spec.Execution.ParentUPID),
+			WorkItemID:        strings.TrimSpace(spec.Execution.WorkItemID),
+			ParentWorkspaceID: strings.TrimSpace(spec.Execution.ParentWorkspaceID),
+			MaxSubsessions:    spec.Execution.MaxSubsessions,
 		},
 		Lease: spec.Lease,
 		Task: TeammateTask{

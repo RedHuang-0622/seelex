@@ -30,7 +30,10 @@ const SpecHashPrefix = "sha256:"
 
 // TeammateSite 是 spec 的**场地**段（一会话一 worktree / 站点保留期，见规格 D19）。
 type TeammateSite struct {
-	// Worktree 是本员工的产地（worktree 绝对路径）；空 = 与宿主同一个产地。
+	// Worktree 是本员工的产地（worktree 绝对路径）；空 = 不绑定项目根。
+	//
+	// 子进程与宿主不共享内存，旧注释“空 = 与宿主同一个产地”无法兑现。派工方有项目根时
+	// 必须显式写绝对路径；空只保留给旧 spec 的兼容行为。
 	Worktree string `json:"worktree,omitempty"`
 	// RetainDays 是产地保留天数（`limits.site.retain_days`，出厂 7）；0 = 用出厂值。
 	RetainDays int `json:"retain_days,omitempty"`
@@ -55,6 +58,11 @@ type TeammateExecution struct {
 	// MaxSubsessions 是本员工允许派生的子会话数。**subsession 必须为 0**：
 	// 嵌套两层之后"谁在替谁干活"就没有单一归属了（D2 的显式拒绝）。
 	MaxSubsessions int `json:"max_subsessions,omitempty"`
+	// ParentWorkspaceID 是父会话当前项目格（Router.Workspace()）。
+	//
+	// 子进程必须在任何 store 写入前把 Router 对齐到这一格，否则自己的记录会落到空项目，
+	// 父侧按真实项目格回读时只能看到“子未写记录”。空 = 旧 spec，保持原有不猜行为。
+	ParentWorkspaceID string `json:"parent_workspace_id,omitempty"`
 }
 
 // TeammateLease 是 spec 的**租约**段：写权的预期身份（读完即删之后，这段是"派工

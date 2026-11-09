@@ -38,7 +38,7 @@ func TestRunSessionAssemblyRestoresTaskStateAcrossTwoGenerations(t *testing.T) {
 	workspaces.BindSession(sessionID, workspace.ID)
 	seedPersistedSession(t, dataRoot, workspace.ID, sessionID)
 
-	first, err := RunSessionAssembly(storePath, sessionID)
+	first, err := RunSessionAssembly(storePath, sessionID, "")
 	if err != nil {
 		t.Fatalf("first RunSessionAssembly: %v", err)
 	}
@@ -112,7 +112,7 @@ func waitForTaskStateFile(t *testing.T, dataRoot string) {
 
 func restoreAndAssertTasks(t *testing.T, storePath, sessionID, batchID string) *SessionAssembly {
 	t.Helper()
-	assembly, err := RunSessionAssembly(storePath, sessionID)
+	assembly, err := RunSessionAssembly(storePath, sessionID, "")
 	if err != nil {
 		t.Fatalf("RunSessionAssembly restore: %v", err)
 	}

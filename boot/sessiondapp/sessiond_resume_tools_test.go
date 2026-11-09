@@ -66,7 +66,7 @@ func TestRunSessionAssemblyResumesPersistedHistoryBeforeRegister(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assembly, err := RunSessionAssembly(storePath, sessionID)
+	assembly, err := RunSessionAssembly(storePath, sessionID, "")
 	if err != nil {
 		t.Fatalf("RunSessionAssembly: %v", err)
 	}

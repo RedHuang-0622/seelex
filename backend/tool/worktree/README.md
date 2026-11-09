@@ -71,6 +71,7 @@ stateDiagram-v2
 | 文件 | 职责 |
 |---|---|
 | `worktree_manager.go` | `WorktreeManager`、`WorktreeManagerDeps`、`NodeWorktree`/`NodeWorktreeInfo`、`GitRunner`/`CleanupWorktree`/`ConflictFilesIn` |
+| `repository.go` | `EnsureRepository`：teammate 绑定项目缺少 Git 时的初始化与基线提交；已有仓库不改 HEAD |
 | `worktree_manager_test.go` | fakeGit 驱动的机械动作单元测试（建 / 单次收尾 / 释放） |
 | `worktree_prune_test.go` | 残留回收（`Prune`）与幽灵现场（`Restore`）判据 |
 | `worktree_prune_schedule_test.go` | 残留回收**不上热路径**（`SchedulePrune` 立刻返回 / 节流 / 创建窗口护栏） |
@@ -79,6 +80,11 @@ stateDiagram-v2
 ## 核心实现
 
 `WorktreeManager` 内部单锁保护 `nodeID → NodeWorktree` 注册表；git 执行经可注入的 `git` 字段（默认 `GitRunner`，测试替换为 fakeGit）。
+
+teammate 的 `team_plan` 在项目已绑定但尚未初始化 Git 时调用 `EnsureRepository`：
+已有仓库零写入；非仓库先 `git init`，再按项目 `.gitignore` 执行 `git add -A`
+并建立一个可派生 worktree 的基线提交。初始化只在 teamwork 开启点发生，不改变
+普通 subagent 的严格失败语义。
 
 `Finish` 流程（**一次**，不重试）：`branchBehindBase` → 落后则 rebase（冲突报错保留现场）→
 `commitCountSince` 判定 → 无提交且干净则 `cleanup`；无提交但有改动 → `ErrUncommittedChanges`
@@ -193,6 +199,10 @@ go test ./backend/workunit/ ./backend/engine/assemble/ -count=1
 - `func BenchmarkJudgmentWorktreePathEqual(b *testing.B)`
 - `func BenchmarkJudgmentParseWorktreeList(b *testing.B)`
 - `func BenchmarkJudgmentCleanupWorktreeWith(b *testing.B)`
+
+### repository.go
+
+- `func EnsureRepository(root string) error` — EnsureRepository 保证项目根是有 HEAD 的 Git 工作区；已有仓库零写入，非仓库初始化后建立一次基线提交。
 
 ### worktree_manager.go
 

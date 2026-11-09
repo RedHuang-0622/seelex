@@ -14,7 +14,7 @@ func TestRunSessionAssemblyKeepsHostSessionIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	const sessionID = "s-host-identity"
-	assembly, err := RunSessionAssembly(storePath, sessionID)
+	assembly, err := RunSessionAssembly(storePath, sessionID, "")
 	if err != nil {
 		t.Fatalf("RunSessionAssembly: %v", err)
 	}

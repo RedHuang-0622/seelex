@@ -30,8 +30,8 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 |---|---|
 | `sessiond.go` | `SessiondOptions`、`SessiondApp`、入口装配与 Serve/Shutdown。 |
 | `sessiond_host.go` / `hostsock.go` | 宿主注册、心跳、事件上行、命令收件箱与回执关联。 |
-| `sessiond_assembly.go` | 无窗口会话宿主的 Runtime/Store/Application 装配。 |
-| `teamwork_assembly.go` | mono/split 共用的 teamwork 后端装配与边界参数注入。 |
+| `sessiond_assembly.go` | 无窗口会话宿主的 Runtime/Store/Application 装配；内含冷启动分段探针（`probeStage`）。 |
+| `teamwork_assembly.go` | backend mono 与 split 宿主共用的 teamwork 后端装配与边界参数注入。 |
 | `sessiond_idle.go` | 空闲休眠策略；不关闭连接、不主动退出。 |
 | `sessiond_inflight.go` | 在途回合标记与恢复读数。 |
 | `subsession_*.go` | 子进程装配、身份、进度、回读与收尸。 |
@@ -46,6 +46,13 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 ## 核心实现
 
 - `RunSessiond` 是入口唯一装配点；入口只解析 flag 并调用它。
+- 冷启动分段探针（观测先行）：`RunSessionAssembly` 对每个既有装配阶段打一行
+  `[probe] stage=<name> ms=<n>`（阶段序：`start` / `runtime` / `skills` / `plugins` /
+  `store` / `engine` / `workspace` / `history_inspect` / `activate` / `application` /
+  `resume` / `scheduled` / `total`）。输出走 `probeOut`（生产 = 本进程 stderr），
+  由 hub 侧启动器汇进 `<数据根>/logs/sessiond-launch-<YYYYMMDD>.log`，与宿主 stdout
+  的"冷启动：进程启动 → host.register 完成"读数落同一份文件。探针只观测：
+  不改阶段顺序、不改错误语义；`logs/` 属用户数据区，禁止任何清理逻辑。
 - `host.resolve` 把用户裁决交给宿主 owner 的审批 broker，审批不以板侧记账代替执行。
 - `SessiondHost` 的写权只认租约与 epoch；收到 `EPOCH_STALE` 或 `lease_revoked` 后停止写入。
 - 会话事件由 Application/message store 落盘；实时通知经 `host.event.publish` 入 lane，
@@ -64,6 +71,12 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   `application.event` 信封转发，内层 payload 必须保持原始 JSON（不能被二次 base64 编码）。
 - teammate/WorkItem 会话只由 hub 回收：sessiond 的 `SessionResetter` 提交
   `host.subsession.reclaim`，不再尝试在自己的 D11 写权域里删除兄弟会话。
+- teammate 派工的 `site.worktree` 必须是绝对现场路径；子进程装配时用它与既有
+  `Runtime.BindProjectRoot` 绑定 bash/glob 等工具根，使 `workspace=main` 也能看到
+  主会话项目，worktree 模式则落在该 Work Item 的现场。
+- `execution.parent_workspace_id` 随 spec 传播父会话当前项目格。子进程在 Application、
+  记录与领域写入之前调用 `Router.SetWorkspace`，因此子转录、workunit 记录和父侧
+  `readbackPlanFor` 使用同一个 project/session 坐标，不再错误落到空项目格。
 - `conversation.chat` 是受理型 `host.invoke`：它启动的异步回合必须与单次 RPC
   的 cancel/deadline 生命周期分离。否则 handler 返回时的 `defer cancel()` 会在
   runner 进入 model stream 前取消整个回合。
@@ -126,6 +139,7 @@ T1 的 `TestSessiondHasNoHubServerDependency` 对此做传递闭包断言。
 
 ```text
 go test ./boot/sessiondapp -count=1 -timeout=120s
+go test ./boot/sessiondapp -run TestProbeStageLineFormat -count=1 -v
 go test ./boot/sessiondapp/integration -count=1 -timeout=120s
 go test ./test -run TestSessiondHasNoHubServerDependency -count=1
 ```

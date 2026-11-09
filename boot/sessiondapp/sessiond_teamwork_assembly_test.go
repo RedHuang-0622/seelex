@@ -10,7 +10,7 @@ func TestRunSessionAssemblyRegistersTeamworkToolsInSplitHost(t *testing.T) {
 	t.Setenv("SEELEX_PLUGINS", filepath.Join("..", "..", "plugins"))
 	dataRoot := t.TempDir()
 	storePath := filepath.Join(dataRoot, "sessions")
-	assembly, err := RunSessionAssembly(storePath, "s-teamwork-host")
+	assembly, err := RunSessionAssembly(storePath, "s-teamwork-host", "")
 	if err != nil {
 		t.Fatalf("RunSessionAssembly: %v", err)
 	}
