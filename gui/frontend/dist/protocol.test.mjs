@@ -104,6 +104,35 @@ test("host turn.started and item.delta paint immediately before the final snapsh
     "终局必须刷新权威快照，让临时流式行替换成持久 message_id");
 });
 
+test("authoritative user row replaces provisional row even when request_id drifts", () => {
+  const base = snapshot();
+  base.session = { id: "session-a" };
+  const started = applyEvent(base, {
+    protocol_version: 1,
+    delivery_seq: 1,
+    revision: 2,
+    request_id: "turn-live",
+    session_id: "session-a",
+    kind: "turn.started",
+    payload: { turn_id: "turn-live", input: "只应显示一次" }
+  });
+  const added = applyEvent(started.snapshot, {
+    protocol_version: 1,
+    delivery_seq: 2,
+    revision: 3,
+    request_id: "request-promoted-with-drift",
+    session_id: "session-a",
+    kind: "message.added",
+    payload: { id: "message-67", role: "user", content: "只应显示一次" }
+  }, started.lastSeq, 1);
+
+  assert.deepEqual(
+    added.snapshot.conversation.filter(message => message.role === "user").map(message => message.id),
+    ["message-67"],
+    "用户权威行必须收编 chat.request_id 指向的临时 turn user 行，不能因 envelope request_id 漂移保留两份"
+  );
+});
+
 test("applies reasoning_content deltas without touching visible content", () => {
   const delta = applyEvent(snapshot(), {
     protocol_version: 1, delivery_seq: 11, revision: 3, request_id: "chat-1", kind: "message.delta",

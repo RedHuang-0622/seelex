@@ -135,13 +135,18 @@ function applyIncremental(snapshot, event, payload) {
   case "message.added":
     if (!payload?.id) return false;
     // `turn.started` paints a provisional user row before persistence. The
-    // authoritative user row for the same request replaces that placeholder;
-    // keeping both is what made the first message reappear at the conversation
-    // tail after a queued turn was promoted.
-    if (payload.role === "user" && event.request_id) {
-      const provisionalID = `turn:${event.request_id}:user`;
+    // authoritative user row replaces every provisional identity belonging to
+    // the same live request. Envelope request_id can drift on queued promotion,
+    // so event.request_id alone leaves turn:<turn_id>:user behind.
+    if (payload.role === "user") {
+      const turnIDs = new Set([
+        event.request_id,
+        payload.turn_id,
+        payload.request_id,
+        snapshot.chat?.request_id
+      ].map(value => String(value || "").trim()).filter(Boolean));
       snapshot.conversation = (snapshot.conversation || [])
-        .filter(message => message?.id !== provisionalID);
+        .filter(message => !turnIDs.has(String(message?.id || "").replace(/^turn:/, "").replace(/:user$/, "")));
     }
     if (historyWindowed(snapshot) && !hasMessage(snapshot.conversation, payload.id)) return true;
     snapshot.conversation = upsertMessage(snapshot.conversation, payload);

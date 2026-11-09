@@ -152,6 +152,42 @@ test("gap 重放中的权威用户行必须收编乐观提交", async () => {
   );
 });
 
+test("request_id 漂移时权威用户行收编 turn 临时行", async () => {
+  const client = createGUIClient({
+    loadSnapshot: async () => liveSnapshot(1),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+  assert.equal(client.beginSubmission("client-live-user", "只应显示一次"), true);
+
+  await client.handleEvent({
+    protocol_version: 1,
+    delivery_seq: 1,
+    revision: 2,
+    request_id: "turn-live-user",
+    session_id: "session-dup",
+    kind: "turn.started",
+    payload: { turn_id: "turn-live-user", input: "只应显示一次" }
+  });
+  await client.handleEvent({
+    protocol_version: 1,
+    delivery_seq: 2,
+    revision: 3,
+    request_id: "promoted-request-drifted",
+    session_id: "session-dup",
+    kind: "message.added",
+    payload: { id: "message-67", role: "user", content: "只应显示一次" }
+  });
+
+  assert.deepEqual(
+    client.current().conversation.filter(message => message.role === "user").map(message => `${message.id}:${message.content}`),
+    ["message-67:只应显示一次"],
+    "envelope request_id 漂移不得让 turn 临时用户行留在权威用户行旁边"
+  );
+});
+
 // 病灶 B:输出完成时 assistant 重复——raw 路径(item.delta→turn.completed)没有
 // message.added;持久正文与流式草稿存在空白差异时,逐字节 includes 判"未到位",
 // overlay 把流式行再画一遍(截图里的双份回答)。

@@ -44,6 +44,12 @@ Event kinds 白名单只包含 reducer 能安全归并的类型。`snapshot.chan
 条事件并发落地会让水位和 snapshot 交叉写坏。链本身吞掉失败，一次抛错不会永久卡
 住后续事件。
 
+`message.added(user)` 收编 `turn:<turn_id>:user` 临时行时，不能只认 event envelope
+的 `request_id`。队列晋升/累计上下文路径可能让 envelope request_id、payload
+turn_id 与当前 `chat.request_id` 发生漂移；reducer 用这组身份共同匹配并删除临时
+user 行，否则 loading 阶段会同时显示临时行和权威 user 行。这里只按轮次身份收敛，
+不按正文文本猜。
+
 ### 3.1 缺口增量补取（replay）
 
 `applyEvent` 判定缺口时，客户端先调用宿主的 `replay(sinceSeq)`（桌面实现
