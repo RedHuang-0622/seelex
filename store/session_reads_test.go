@@ -195,6 +195,52 @@ func TestReadsTreatMissingSessionDirectoryAsEmpty(t *testing.T) {
 	}
 }
 
+// TestSessionReadsEventsTreatMissingSessionDirectoryAsEmpty 钉住 Events 读法与
+// page 读法（TestReadsTreatMissingSessionDirectoryAsEmpty）同一取向：刚建、
+// 还没有任何提交的会话（盘上没有会话目录）读事件 = 空页（0 行、has_more=false），
+// 不报 fs.ErrNotExist（"file does not exist"）。hub `session.events` 对新会话的
+// 补读路径正建立在这条判据上；kinds 过滤与不过滤都必须过同一判据。
+func TestSessionReadsEventsTreatMissingSessionDirectoryAsEmpty(t *testing.T) {
+	reads, _ := sessionReadsFixture(t, 3, "", "sess-real")
+	page, err := reads.Events(context.Background(), "sess-fresh", 0, 10, nil)
+	if err != nil {
+		t.Fatalf("空会话 Events(不过滤): %v", err)
+	}
+	if len(page.Events) != 0 || page.HasMore || page.NextAfterSeq != 0 {
+		t.Fatalf("空会话事件页 = %+v，期望 0 行/has_more=false", page)
+	}
+	filtered, err := reads.Events(context.Background(), "sess-fresh", 0, 10, []string{EventKindUserInput})
+	if err != nil {
+		t.Fatalf("空会话 Events(过滤): %v", err)
+	}
+	if len(filtered.Events) != 0 || filtered.HasMore {
+		t.Fatalf("空会话过滤事件页 = %+v，期望 0 行/has_more=false", filtered)
+	}
+}
+
+// TestSessionReadsEventsRefusesToGuessProject 是 Events 对"不返回假空页"判据的
+// 复用证明：会话在 project-a 里而绑定表说默认项目 → 显式 ErrSessionReadProjectMismatch，
+// 与 page 读法同一答案；会话只在默认项目目录而绑定表指到别处 → 盘上唯一可构造
+// Key 的位置就是默认项目，直接读那里（复用 pageElsewhere 的兜底语义）。
+func TestSessionReadsEventsRefusesToGuessProject(t *testing.T) {
+	const sessionID = "sess-events-project"
+	reads, _ := sessionReadsFixture(t, 7, "project-a", sessionID)
+	if _, err := reads.Events(context.Background(), sessionID, 0, 5, nil); !errors.Is(err, ErrSessionReadProjectMismatch) {
+		t.Fatalf("绑定表与盘上目录不一致时 Events 错误 = %v，期望 ErrSessionReadProjectMismatch", err)
+	}
+	// 会话真实落在默认项目目录，但绑定表指到别处：读默认项目，交回真实行。
+	const defaultSession = "sess-events-default"
+	defaultReads, _ := sessionReadsFixture(t, 5, "", defaultSession)
+	defaultBound := NewSessionReads(defaultReads.router, func(string) (string, bool) { return "project-b", true })
+	page, err := defaultBound.Events(context.Background(), defaultSession, 0, 5, nil)
+	if err != nil {
+		t.Fatalf("绑定表缺失时 Events: %v", err)
+	}
+	if len(page.Events) != 5 || page.Events[0].SourceSeq != 1 {
+		t.Fatalf("默认项目兜底读 = %+v，期望前 5 行", page.Events)
+	}
+}
+
 // TestSessionReadsRefusesToGuessProject 是"不返回假空页"的判据：会话在
 // project-a 里，而绑定表说它在默认项目 → 显式报 ErrSessionReadProjectMismatch。
 func TestSessionReadsRefusesToGuessProject(t *testing.T) {

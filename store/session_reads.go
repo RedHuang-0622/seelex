@@ -1,7 +1,12 @@
-// 本文件是 hub 驱动只读面（`session.snapshot` / `session.history`）的**存储侧读数**
-// （wi-p4-store-reads）。端口形状在 `application/hub/ports.go`（SessionReads /
-// SessionContent），线上形状在 `contract/hub/read.go`；本文件只回答"盘上有什么"：
-// 按 `row_seq` 反向取一页、相邻页**含接缝行**、被 LRU 淘汰的前缀以摘要行承接。
+// 本文件是 hub 驱动只读面（`session.snapshot` / `session.history` /
+// `session.events`）的**存储侧读数**（wi-p4-store-reads）。端口形状在
+// `application/hub/ports.go`（SessionReads / SessionContent），线上形状在
+// `contract/hub/read.go`；本文件只回答"盘上有什么"：按 `row_seq` 反向取一页、
+// 相邻页**含接缝行**、被 LRU 淘汰的前缀以摘要行承接。
+//
+// "会话的已落盘行落在盘上哪个作用域"（含"刚建、还没有任何提交 = 空读"）由
+// locateSessionRows 统一回答——page（pageAt/pageElsewhere）与 Events 两条读法
+// 共用同一判据，判据只出现这一处。
 //
 // 三条纪律：
 //  1. 窗口口径**不在本层**：limit 由调用方按 `contracthub.NormalizeReadLimit` 收敛
@@ -127,6 +132,21 @@ func (reads *SessionReads) Events(
 			projectID = strings.TrimSpace(resolved)
 		}
 	}
+	// 会话行的落点判据只有一处（locateSessionRows，与 page/pageAt/pageElsewhere
+	// 同一答案）：刚建、还没有任何提交的会话（盘上没有会话目录）= 空页，
+	// 不把"目录缺失"的 fs.ErrNotExist（"file does not exist"）当作调用失败
+	// 抛给 hub —— 那正是前端补读新会话事件炸出 INVOKE_FAILED 的根因。
+	// 分片真缺失（head 存在但分片被并发清理删掉）不经过这条分支：
+	// locateSessionRows 判 here 之后才读，withPublishedHead 的
+	// "重试一次后仍失败就原样上抛"语义完整保留。
+	location, err := reads.locateSessionRows(sessionID, projectID)
+	if err != nil {
+		return contracthub.SessionEventsResult{}, err
+	}
+	if location == sessionRowsInDefault {
+		// 盘上唯一可构造 Key 的位置是默认项目目录：改读那里。
+		projectID = ""
+	}
 	from := afterSeq + 1
 	if from == 0 {
 		from = 1
@@ -139,6 +159,9 @@ func (reads *SessionReads) Events(
 	}
 	result := contracthub.SessionEventsResult{
 		SessionID: sessionID, Events: make([]contracthub.SessionEventRow, 0, limit), NextAfterSeq: afterSeq,
+	}
+	if location == sessionRowsNowhere {
+		return result, nil
 	}
 	if len(allowed) == 0 {
 		rows, err := reads.router.LoadEventRangeWorkspace(projectID, sessionID, from, from+uint64(limit))
@@ -243,6 +266,95 @@ func (reads *SessionReads) page(ctx context.Context, sessionID string, beforeSeq
 	return reads.pageElsewhere(ctx, sessionID, projectID, beforeSeq, limit, seam)
 }
 
+// sessionRowsLocation 是"这个会话的已落盘行落在盘上哪个作用域"的判据结果
+// （page 与 Events 两条读法共用）。
+type sessionRowsLocation int
+
+const (
+	// sessionRowsHere：会话目录就在绑定表指出的作用域里。
+	sessionRowsHere sessionRowsLocation = iota
+	// sessionRowsNowhere：整个数据根都没有它的会话目录（刚建、还没有任何提交）。
+	sessionRowsNowhere
+	// sessionRowsInDefault：只出现在默认项目目录（盘上唯一可构造 Key 的位置）。
+	sessionRowsInDefault
+	// sessionRowsElsewhere：出现在无法构造 Key 的项目目录，err 携带
+	// ErrSessionReadProjectMismatch。
+	sessionRowsElsewhere
+)
+
+// locateSessionRows 回答"这个会话的已落盘内容在盘上哪个作用域"，是 page
+// （pageAt/pageElsewhere）与 Events 共用的**唯一判据落点**（AGENTS.md §8：
+// 同一判据 = 一处函数）：
+//
+//   - "这里"的判定复用 `jsonRepository.active` —— 那正是 `ReadEventRange`
+//     返回 fs.ErrNotExist 的同一开关，两条读法不许对"会话有没有落盘内容"
+//     给出不同答案；
+//   - 绑定作用域里没有时扫数据根（pageElsewhere 原三种结局）："一处都没有"
+//     = nowhere；只在默认项目目录 = inDefault；落在别的项目目录 = elsewhere
+//     显式报错，绝不冒充空读。
+//
+// err != nil 只在真实 IO 错误与 elsewhere 时出现。
+func (reads *SessionReads) locateSessionRows(sessionID, projectID string) (sessionRowsLocation, error) {
+	here := false
+	err := reads.router.withRepositoryAt(projectID, func(repository Repository, resolvedProjectID string) error {
+		jsonRepository, ok := repository.(*jsonRepository)
+		if !ok {
+			return errors.New("session storage: session reads require the json session layout")
+		}
+		here = jsonRepository.active(Key{ProjectID: resolvedProjectID, SessionID: sessionID})
+		return nil
+	})
+	if err != nil {
+		return sessionRowsHere, err
+	}
+	if here {
+		return sessionRowsHere, nil
+	}
+	// 绑定作用域里没有会话目录：扫一遍数据根，把原因说清楚。
+	repository, ok := reads.router.jsonRepository()
+	if !ok {
+		return sessionRowsNowhere, nil
+	}
+	want := "session-" + storeroot.Hash(sessionID)
+	resolvedDir := filepath.Join(repository.root, "project-"+storeroot.Hash(projectID))
+	var found []string
+	entries, err := os.ReadDir(repository.root)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			// 全新安装：连数据根都还没有 → 空会话。
+			return sessionRowsNowhere, nil
+		}
+		return sessionRowsHere, err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "project-") {
+			continue
+		}
+		directory := filepath.Join(repository.root, entry.Name())
+		if directory == resolvedDir {
+			continue
+		}
+		if _, statErr := os.Stat(filepath.Join(directory, want)); statErr == nil {
+			found = append(found, entry.Name())
+		}
+	}
+	switch len(found) {
+	case 0:
+		return sessionRowsNowhere, nil
+	case 1:
+		if found[0] == "project-"+storeroot.Hash("") {
+			return sessionRowsInDefault, nil
+		}
+		return sessionRowsElsewhere, fmt.Errorf(
+			"%w：会话 %q 绑定表说在 project %q，盘上却在 %s（项目目录名是 project-<hash>，无法反推出 projectID）",
+			ErrSessionReadProjectMismatch, sessionID, projectID, found[0])
+	default:
+		return sessionRowsElsewhere, fmt.Errorf(
+			"%w：会话 %q 绑定表说在 project %q，盘上却在多个项目目录 %v",
+			ErrSessionReadProjectMismatch, sessionID, projectID, found)
+	}
+}
+
 // pageAt 在指定项目作用域里读一页；found=false 表示该作用域里没有这个会话目录。
 func (reads *SessionReads) pageAt(ctx context.Context, sessionID, projectID string, beforeSeq uint64, limit int, seam bool) (SessionPage, bool, error) {
 	found := false
@@ -315,58 +427,35 @@ func (reads *SessionReads) pageAt(ctx context.Context, sessionID, projectID stri
 	return page, found, nil
 }
 
-// pageElsewhere 处理"绑定表指的目录里没有这个会话"：扫一遍数据根，把原因说清楚。
+// pageElsewhere 处理"绑定表指的目录里没有这个会话"：目录扫描与三种结局的
+// 判据在 locateSessionRows（page 与 Events 共用的唯一落点），本函数只把判据
+// 结果翻成 page 语义。
 //
-// 三种结局：
-//   - 一处都没有 → 这个数据根里确实没有它的行（刚建、还没有任何提交，或索引陈旧）：
-//     交回**空页**，不冒充"会话不存在"（会话是否存在是板子索引的判据）；
-//   - 恰好落在默认项目目录（`project-<Hash("")>`）→ 直接读那里：那是**盘上唯一**
-//     的位置，默认项目的 projectID 是 ""，能构造出 Key，不算猜；
-//   - 落在别的项目目录（可能多处）→ ErrSessionReadProjectMismatch：hash 不可逆，
+// 结局：
+//   - nowhere（一处都没有）→ 交回**空页**，不冒充"会话不存在"（会话是否存在
+//     是板子索引的判据）；
+//   - inDefault（恰好落在默认项目目录 `project-<Hash("")>`）→ 直接读那里：
+//     那是**盘上唯一**的位置，默认项目的 projectID 是 ""，能构造出 Key，不算猜；
+//   - elsewhere（落在别的项目目录）→ ErrSessionReadProjectMismatch：hash 不可逆，
 //     读不出来就必须说"读不出来"，不能拿空页顶。
 func (reads *SessionReads) pageElsewhere(ctx context.Context, sessionID, projectID string, beforeSeq uint64, limit int, seam bool) (SessionPage, error) {
 	empty := SessionPage{SessionID: sessionID, ProjectID: projectID, Rows: []Event{}}
-	repository, ok := reads.router.jsonRepository()
-	if !ok {
-		return empty, nil
-	}
-	want := "session-" + storeroot.Hash(sessionID)
-	resolvedDir := filepath.Join(repository.root, "project-"+storeroot.Hash(projectID))
-	var found []string
-	entries, err := os.ReadDir(repository.root)
+	// 目录扫描判据在 locateSessionRows（page 与 Events 共用的唯一落点）。
+	location, err := reads.locateSessionRows(sessionID, projectID)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			// 全新安装：连数据根都还没有 → 空会话。
-			return empty, nil
-		}
+		// 真实 IO 错误与 ErrSessionReadProjectMismatch（elsewhere）都从这里上抛。
 		return SessionPage{}, err
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "project-") {
-			continue
-		}
-		directory := filepath.Join(repository.root, entry.Name())
-		if directory == resolvedDir {
-			continue
-		}
-		if _, statErr := os.Stat(filepath.Join(directory, want)); statErr == nil {
-			found = append(found, entry.Name())
-		}
-	}
-	switch len(found) {
-	case 0:
+	switch location {
+	case sessionRowsNowhere:
 		return empty, nil
-	case 1:
-		if found[0] == "project-"+storeroot.Hash("") {
-			page, _, err := reads.pageAt(ctx, sessionID, "", beforeSeq, limit, seam)
-			return page, err
-		}
-		return SessionPage{}, fmt.Errorf(
-			"%w：会话 %q 绑定表说在 project %q，盘上却在 %s（项目目录名是 project-<hash>，无法反推出 projectID）",
-			ErrSessionReadProjectMismatch, sessionID, projectID, found[0])
+	case sessionRowsInDefault:
+		pageInDefault, _, pageErr := reads.pageAt(ctx, sessionID, "", beforeSeq, limit, seam)
+		return pageInDefault, pageErr
 	default:
-		return SessionPage{}, fmt.Errorf(
-			"%w：会话 %q 绑定表说在 project %q，盘上却在多个项目目录 %v",
-			ErrSessionReadProjectMismatch, sessionID, projectID, found)
+		// sessionRowsHere 理论上到不了（pageAt 的 stat 已确认该作用域没有会话
+		// 目录，locateSessionRows 的 active 判定只会更严）；防御性按空页兜底，
+		// 不冒充其它作用域的答案。
+		return empty, nil
 	}
 }

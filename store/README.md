@@ -87,10 +87,12 @@ JSON v8 会话路径、guide、module head 信封/checksum 与模块锁身份由
 （fork 的显式项目作用域读写）、`internal/host`（DTO ↔ 存储映射）与
 `gui`/`headless`（目录与元数据读面）。
 
-驱动只读面（hub 的 `session.snapshot` / `session.history`）走本包的
+驱动只读面（hub 的 `session.snapshot` / `session.history` / `session.events`）走本包的
 [`session_reads.go`](session_reads.go)：按 `row_seq` 反向取"以某行为末行"的一页
 （**含接缝行**，相邻页必然重叠 >=1 行），窗口口径只由调用方从
-`limits.history_window` 收敛后传入（本层不写缺省值）。
+`limits.history_window` 收敛后传入（本层不写缺省值）。"会话的已落盘行落在盘上
+哪个作用域"——含"刚建、还没有任何提交 = 空读（不报 fs.ErrNotExist）"——由该文件
+的 `locateSessionRows` 统一判定，page 与 Events 两条读法共用同一判据。
 
 ## 分卷 README（根包按文件前缀）
 
