@@ -131,6 +131,12 @@ export function createGUIClient(options) {
     if (liveTurn) {
       if (!candidate.chat?.running && durableTurnAcked(candidate, liveTurn)) {
         liveTurn = null;
+      } else if (!candidate.chat?.running && liveTurn.terminalSeen &&
+        !liveTurnProtectsUnsettledRows(candidate, liveTurn)) {
+        // 终态后的第二放行口（liveTurn 生命周期终态不变式）：回合已收尾且
+        // overlay 里没有尚未落进权威投影的行时，overlay 不再保护任何流式
+        // 内容，滞留只会阻挡空闲回收，此时放行。
+        liveTurn = null;
       } else {
         candidate = withLiveTurnOverlay(candidate);
       }
@@ -341,6 +347,12 @@ export function createGUIClient(options) {
     }
     if (event?.kind === "turn.started" && payload?.turn_id) {
       const turnID = String(payload.turn_id);
+      // 重放不重置认领：宿主重放窗口会把已应用的 turn.started 再送一遍
+      // （applyEvent 按 delivery_seq 丢弃，但 rememberLiveTurnEvent 先于丢弃
+      // 运行）。同 turn 的重放若重建 liveTurn，会把 durable 身份清空、把回合
+      // 开始基线换成"此刻的全表"，权威确认与空闲回收从此失效；只有新
+      // turnID（真正的换代）才允许重建。
+      if (liveTurn && liveTurn.turnID === turnID) return;
       const inputText = typeof payload.input === "string" ? payload.input : "";
       // 本地临时投影之间的领取：turn.started 已被宿主受理，可从 pendingSubmissions
       // 认领一条"同会话、正文等于本轮输入"的最早 pending（含提交时就
@@ -352,8 +364,9 @@ export function createGUIClient(options) {
       // 本地领取，不构成持久 ack；durable 确认仍只认真实 message id / client_msg_id。
       let claimed = null;
       if (inputText !== "") {
+        const normalizedInput = normalizeText(inputText);
         const index = pendingSubmissions.findIndex(item =>
-          item.sessionID === sessionID && item.text === inputText);
+          item.sessionID === sessionID && normalizeText(item.text) === normalizedInput);
         if (index >= 0) claimed = pendingSubmissions.splice(index, 1)[0];
       }
       // request_id === turnID 的 message.added 带来的权威身份：持久确认只认这些
@@ -432,9 +445,10 @@ export function createGUIClient(options) {
           // client ID，也不会把 pending 再追加到回答底部）。同文多条的连发
           // 重试不满足一对一，不认领，绝不使用"全局第一条同文"。
           if (clientMsgIDs.length === 0) {
+            const normalizedContent = normalizeText(payload.content);
             const matches = pendingSubmissions.filter(item =>
               item.sessionID === liveTurn.sessionID &&
-              item.text === String(payload.content || ""));
+              normalizeText(item.text) === normalizedContent);
             if (matches.length === 1) {
               clientMsgIDs.push(matches[0].clientMsgID);
               pendingSubmissions = pendingSubmissions.filter(item => item !== matches[0]);
@@ -467,16 +481,17 @@ export function createGUIClient(options) {
   }
 
   // durableTurnAcked 判定权威快照是否已把本轮乐观行收编为持久事实：
-  // 用户行按 message.added（request_id === turnID）带来的真实 id / client_msg_ids
-  // 确认；没有权威身份（旧数据）才退回正文相等，且排除回合开始基线中的旧行。
-  // 助手行同样身份优先，正文兜底必须覆盖已完成流式内容且排除旧行。
+  // 用户行按身份确认（liveRowOnAuthority，唯一判定）；只有自举回合
+  // （turn.started 缺席、无乐观用户行可守护）才豁免用户侧确认，只等助手行
+  // 到位。助手行同样身份优先，正文兜底必须覆盖已完成流式内容且排除旧行。
   // running=false 与该确认同时成立才允许清 liveTurn；仅 running=false（快照里
-  // 还看不到行，即收尾通知先于最终持久提交）或仅正文相等都不足以清行。
+  // 还看不到行，即收尾通知先于最终持久提交）不足以清行。
   function durableTurnAcked(candidate, liveTurn) {
     const messages = candidate.conversation || [];
-    const userAcked = liveTurn.durableUser
-      ? messages.some(message => liveUserMatch(message, liveTurn))
-      : messages.some(message => textUserMatch(message, liveTurn));
+    const protectsUserRow = normalizeText(liveTurn.input) !== "" ||
+      (liveTurn.rows || []).some(row => row?.role === "user");
+    const userAcked = !protectsUserRow ||
+      messages.some(message => userRowOnAuthority(message, liveTurn));
     if (!userAcked) return false;
     return messages.some(message => assistantSettledRow(message, liveTurn));
   }
@@ -574,19 +589,23 @@ export function createGUIClient(options) {
       for (const id of item?.client_msg_ids || []) authorityIDs.add(String(id));
     }
     // 只有真实 message.added 的 client_msg_id 或权威 queue item 认领后才撤 pending。
-    // 例外（陈旧回声回收）：空闲态（不 running、无 liveTurn）下权威里已有同文
-    // 用户行——raw 路径（turn.started/item.delta/turn.completed，无 message.added）
-    // 的持久行不带 client_msg_ids，认领永远不会到来；此时 pending 是上一轮的
-    // 回声，保留只会把用户输入画成两条。运行中绝不按内容回收（队列语义）。
-    if (!chat.running && !liveTurn) {
+    // 例外（陈旧回声回收）：空闲态（不 running、liveTurn 已清或已见回合终态）
+    // 下权威里已有同文用户行——raw 路径（turn.started/item.delta/turn.completed，
+    // 无 message.added）的持久行不带 client_msg_ids，认领永远不会到来；此时
+    // pending 是上一轮的回声，保留只会把用户输入画成两条。终态即放行是
+    // liveTurn 生命周期终态的一部分：终态钟响后不再让滞留的 liveTurn 阻挡
+    // 回收。运行中绝不按内容回收（队列语义边界，9f7dcb8a 判例不得回退）。
+    if (!chat.running && (!liveTurn || liveTurn.terminalSeen)) {
       const durableUserTexts = new Set((base.conversation || [])
         .filter(message => message?.role === "user" && !message?.optimistic_client_msg_id)
-        .map(message => String(message?.content || "")));
+        .map(message => normalizeText(message?.content)));
       pendingSubmissions = pendingSubmissions.filter(item =>
-        item.sessionID !== base.session?.id || !durableUserTexts.has(item.text));
+        item.sessionID !== base.session?.id ||
+        !durableUserTexts.has(normalizeText(item.text)));
     }
     pendingSubmissions = pendingSubmissions.filter(item =>
-      item.sessionID === base.session?.id && !authorityIDs.has(item.clientMsgID)
+      item.sessionID === base.session?.id &&
+      !claimPendingByIdentity(authorityIDs, item.clientMsgID)
     );
 
     const conversation = (base.conversation || []).filter(message => !message?.optimistic_client_msg_id);
@@ -636,6 +655,19 @@ function normalizeText(value) {
   return String(value || "").replace(/\s+/g, " ").trim();
 }
 
+// claimPendingByIdentity 是提交认领的唯一身份判定入口：pending 提交是否被
+// 权威事实认领，只看 client_msg_id 命中权威集合（权威行/权威队列/client 载荷
+// 采集到的任何 ID 集合），绝不按正文猜身份。正文相等只在完全没有任何身份
+// （旧数据）时按 userRowTextMatch 兜底。
+function claimPendingByIdentity(authorityIDs, messageID) {
+  const id = String(messageID || "").trim();
+  if (id === "") return false;
+  for (const candidate of authorityIDs) {
+    if (String(candidate) === id) return true;
+  }
+  return false;
+}
+
 function liveUserMatch(message, liveTurn) {
   if (message?.role !== "user" || !liveTurn.durableUser) return false;
   if (String(message?.id || "") === liveTurn.durableUser.id) return true;
@@ -644,11 +676,47 @@ function liveUserMatch(message, liveTurn) {
   return liveTurn.durableUser.clientMsgIDs.some(clientMsgID => ids.includes(clientMsgID));
 }
 
-function textUserMatch(message, liveTurn) {
-  return Boolean(liveTurn.input) &&
-    message?.role === "user" &&
-    String(message?.content || "") === liveTurn.input &&
+// userRowTextMatch 是"完全没有权威身份"时的正文兜底，同一正文判据实现只此
+// 一处（AGENTS §8.3），经 normalizeText 折叠空白——流式输入与持久正文在空白
+// 上可能不同（markdown 规范化、换行合并），逐字节比较会把"已收编"误判成
+// "未收编"。被替换的原 textUserMatch（逐字节）已删除。回合开始基线里的旧行
+// 必须排除：重复 prompt 时旧行正文可能命中新回合输入（9f7dcb8a 判例）。
+function userRowTextMatch(message, liveTurn) {
+  if (normalizeText(liveTurn.input) === "") return false;
+  return message?.role === "user" &&
+    normalizeText(message?.content) === normalizeText(liveTurn.input) &&
     !liveTurn.baselineIDs.has(String(message?.id || ""));
+}
+
+// userRowOnAuthority 是权威用户行认领乐观回合行的唯一判定，权威确认
+// （durableTurnAcked）与 overlay 去重（overlayLiveTurn）共用，保证确认与去重
+// 不会给出两套答案。优先级：durable 身份（message.added 带来的真实 id /
+// client_msg_ids）→ 无 durable 身份时权威行 client_msg_ids 命中提交链身份
+// （turn.started 认领的 clientMsgID）→ 两者全无（旧数据）才退回正文兜底。
+function userRowOnAuthority(message, liveTurn) {
+  if (message?.role !== "user") return false;
+  if (liveTurn.durableUser) return liveUserMatch(message, liveTurn);
+  if (liveTurn.submissionClientMsgID &&
+    claimPendingByIdentity(
+      (Array.isArray(message?.client_msg_ids) ? message.client_msg_ids : []),
+      liveTurn.submissionClientMsgID)) {
+    return true;
+  }
+  return userRowTextMatch(message, liveTurn);
+}
+
+// liveTurnProtectsUnsettledRows 判定终态后的 overlay 是否仍有未落进权威投影
+// 的行需要守护：行不在权威里、或权威同行是空占位（最终正文未持久化）时不
+// 得清 liveTurn，否则流式正文会在收尾通知与持久提交之间凭空消失。
+function liveTurnProtectsUnsettledRows(candidate, liveTurn) {
+  const authorityByID = new Map((candidate.conversation || [])
+    .map(message => [String(message?.id || ""), message]));
+  return (liveTurn.rows || []).some(row => {
+    const id = String(row?.id || "");
+    if (id === "") return false;
+    const authority = authorityByID.get(id);
+    return !authority || String(authority?.content || "").trim() === "";
+  });
 }
 
 function streamedAssistantContent(liveTurn) {
@@ -700,9 +768,7 @@ function contentCoveredByAuthority(authoritative, role, content, excludeIDs) {
 // 以快照权威版本为准，跳过不插）。
 function overlayLiveTurn(candidate, liveTurn) {
   const authoritative = candidate.conversation || [];
-  const userPresent = liveTurn.durableUser
-    ? authoritative.some(message => liveUserMatch(message, liveTurn))
-    : authoritative.some(message => textUserMatch(message, liveTurn));
+  const userPresent = authoritative.some(message => userRowOnAuthority(message, liveTurn));
   const assistantRowID = `turn:${liveTurn.turnID}:assistant`;
   const assistantSettled = authoritative.some(message => assistantSettledRow(message, liveTurn));
   const presentIDs = new Set(authoritative
