@@ -87,7 +87,7 @@ func (a *App) fail(err error) error {
 	return err
 }
 
-// Serve 跑前端（tui/gui/headless/backend）——前端形态是入口选择，装配与它无关。
+// Serve 跑前端（mono 形态只剩 backend 诊断台；tui/gui/headless 已迁 split 驱动面）。
 func (a *App) Serve() error {
 	return StartFrontend(a.Flags, a.Application, a.Runtime, a.BackendOutput, a.StartupWarning, a.Version)
 }
@@ -115,9 +115,6 @@ func Run(opts Options) (*App, error) {
 		boot.BackendOutput = output
 		boot.Trace = console.NewEventLogger(output, time.Now)
 		boot.Trace.LogStage("startup.flags.parsed")
-	}
-	if frontend == "gui" && !guiAvailable() {
-		return nil, boot.fail(fmt.Errorf(`当前二进制未包含 GUI；请使用 go run -tags "gui,desktop,production" . -frontend gui`))
 	}
 	// 拓扑形态先校验**再装配**：split 形态下装配整个引擎既慢，也会在日志里留下
 	// "看起来启动过"的假现场（而 split 的全部意义就是前端进程里没有引擎）。

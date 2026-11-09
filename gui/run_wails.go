@@ -77,7 +77,7 @@ func Run(deps Dependencies, config Options) error {
 		window.tray = tray
 	}
 	closer.attachWindow(window)
-	// 驱动面的收工口（P2）：nil = 没有板子，退出只断连接（mono / 板子没起）。
+	// 驱动面的收工口（P2）：nil = 没有板子，退出只断连接（板子没起）。
 	// 有它时"托盘退出"才是一次真级联（板把宿主收干净 → 本进程再退）。
 	closer.attachResidency(deps.Residency)
 	// 无托盘形态的唯一出口：窗口内"退出 Seelex"按钮 → Bridge.QuitSeelex → 同一个

@@ -13,7 +13,7 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 - 解析并校验 sessiond 角色、装配参数和 teammate spec。
 - 建立 host 到 hub 的连接、注册租约、发送心跳和事件。
 - 装配 Runtime、Store、Application、权限门、工具和插件。
-- 通过 `ConfigureTeamwork` 注入团队计划/审计、看板存档和作业输出面；mono 与
+- 通过 `ConfigureTeamwork` 注入团队计划/审计、看板存档和作业输出面；backend mono 与
   split 宿主共用这一处装配，避免 `team_*` 只在其中一种拓扑注册。
 - 执行宿主回合、维护 in-flight 标记和子会话生命周期。
 - 提供空闲休眠与父进程存活监控；这些路径不产生 sessiond 自退。

@@ -2,13 +2,13 @@
 
 ## 生态位
 
-`boot/frontendapp` 持有 split 前端共享的驱动端口装配与平台拨号，不包含完整 mono
-引擎装配。具体前端启动在其 `entry` 子包。
+`boot/frontendapp` 持有 split 前端共享的驱动端口装配与平台拨号（2026-11-08 起
+split 是全部前端的唯一形态）。具体前端启动在其 `entry` 子包。
 
 ## 职责与非职责
 
 职责：DriverPorts、拨号、双工拆分、端口分级。非职责：不 import Application owner、
-Backend、Store 或 Kernel 实现，不决定 mono 的引擎装配。
+Backend、Store 或 Kernel 实现，不装配进程内引擎。
 
 ## 文件结构与核心实现
 

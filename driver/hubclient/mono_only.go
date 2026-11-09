@@ -8,14 +8,21 @@ package hubclient
 // 哪天其中任一格悄悄接上，那条用例立刻变红，逼着同一批里把端口实现、`boot.DriverPorts`
 // 字段、关键/边缘定性与台账一起补齐，而不是"线上有了但没人知道"。
 //
+// 2026-11-08 mono 前端形态退役后的现状：宽接口的唯一实现者是 **split GUI 的组合式
+// 实现**（`gui/driver_deps.go` 的 `driverSwitches`/`driverWorkspaceCatalog`/
+// `driverRoleSettings`/`driverWorkspaceActions`：驱动侧视图 + 窄动作子集拼出宽面），
+// `RoleSettings` 另由本包 `Client` 线上实现（p3.go 编译期断言）。"mono 独占实现者"
+// 的旧叙事已失真；台账保留的是另一半事实——**完整宽接口的方法集仍未作为线上方法
+// 交付**，本文件名保留只为与判据用例同名对账。
+//
 // 三处对照（写作时的事实，逐格可核）：
 //
 //	| 面 | 端口声明 | 板侧 handler | 线上方法 | 本包实现 | 结论 |
 //	|---|---|---|---|---|---|
-//	| `Switches`（8 方法） | `driver/port/policy.go` | `handlePolicyRead/Write` | `policy.read/write` | `SwitchActions` 实现显式会话子集 | **已上线；宽接口仍由前端绑定当前会话** |
+//	| `Switches`（8 方法） | `driver/port/policy.go` | `handlePolicyRead/Write` | `policy.read/write` | `SwitchActions` 实现显式会话子集 | **已上线；宽接口由 split GUI 组合实现** |
 //	| `RoleSettings`（12 方法） | `driver/port/policy.go` | 同上 | 同上 | 实现本接口 | **已上线** |
-//	| `WorkspaceCatalog`（11 方法） | `driver/port/workspace.go` | `handleWorkspaceRead` | `workspace.read` | **只读子集经 WorkspaceReadActions 实现** | **部分上线；写面仍是 mono 专有** |
-//	| `WorkspaceActions`（7 方法） | `driver/port/workspace.go` | `handleWorkspaceRead/Write` | `workspace.read/write` | `WorkspaceWriteActions` 实现显式会话子集 | **已上线；宽接口由前端绑定当前会话** |
+//	| `WorkspaceCatalog`（11 方法） | `driver/port/workspace.go` | `handleWorkspaceRead` | `workspace.read` | **只读子集经 WorkspaceReadActions 实现** | **部分上线；写方法未上线** |
+//	| `WorkspaceActions`（7 方法） | `driver/port/workspace.go` | `handleWorkspaceRead/Write` | `workspace.read/write` | `WorkspaceWriteActions` 实现显式会话子集 | **已上线；宽接口由 split GUI 组合实现** |
 //
 // 口径（C3）：**不新增协议方法**。plan §1/§3 给这两组留的线上形状是
 // `policy.{read,write}`(+`policy.changed`)、`workspace.read{op}` / `workspace.write{op}`，
@@ -36,7 +43,8 @@ import "github.com/RedHuang-0622/seelex/driver/port"
 // MonoOnlyFace 是一格"端口已声明、线上还没有方法"的面。
 type MonoOnlyFace struct {
 	// Iface 是该接口的 typed nil 指针（`(*port.Switches)(nil)`）：只用来取 reflect 类型，
-	// 不是可调用的实现——本包**没有**任何一个类型实现这四个接口。
+	// 不是可调用的实现——本台账钉的是"完整方法集未上线"，实现者（本包 Client 的
+	// RoleSettings、split GUI 的组合式实现）不在此列出。
 	Iface any
 	// Name 是接口名，与 `driver/port` 里的类型名逐字一致（判据用例按它报错）。
 	Name string

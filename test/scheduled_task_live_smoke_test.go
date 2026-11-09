@@ -5,11 +5,8 @@ package test
 import (
 	"context"
 	"github.com/RedHuang-0622/seelex/application"
-	applicationassembly "github.com/RedHuang-0622/seelex/application/assembly"
 	"github.com/RedHuang-0622/seelex/backend/engine/assemble"
-	"github.com/RedHuang-0622/seelex/boot/monoapp"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	"github.com/RedHuang-0622/seelex/gui"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,9 +15,11 @@ import (
 )
 
 // TestManualSmokeRealAccountScheduledPromptChain 是**真实 API** 上的定时任务链路
-// 冒烟：GUI Bridge（前端 invoke("ScheduleTask", spec) 的同一落点）→ application
-// 端口 → seelebridge 调度器 → 注入的 prompt 执行器（application.Submit）→ 真实
-// provider 的一轮对话 → 回到快照与面板数据源。
+// 冒烟：application 调度器 owner（GUI 面板 invoke("ScheduleTask", spec) 的同一落点，
+// 2026-11-08 mono 前端退役后由本测试直连 owner 面）→ seelebridge 调度器 → 注入的
+// prompt 执行器（application.Submit）→ 真实 provider 的一轮对话 → 回到快照与面板
+// 数据源。GUI 桥边界的真机覆盖由 docs/2026-11-07-split-only-transport/ 的 WP-4
+// 十阶段冒烟（guidev 实机）接棒。
 //
 // 为什么用 1 分钟周期：调度器的最小周期是 30s（minScheduledInterval），而"周期
 // 真的按周期滚动"只能在**真的等过一个周期**之后才谈得上。1 分钟是能在一次冒烟里
@@ -50,22 +49,14 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 
 	// 工具超时给足：这一轮里模型只回一句话，但排队 + 流式 + 落盘都要时间。
 	harness := newFullChainHarness(t, AccountsPath, projectRoot, 90*time.Second)
-	bridge, err := gui.NewBridge(
-		monoapp.GUIDependencies(applicationassembly.ComponentsFor(harness.app), harness.runtime),
-		gui.Options{Title: "Seelex 定时任务冒烟"},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	scheduler := harness.components.Runtime.Scheduler
 	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Minute)
 	defer cancel()
-	bridge.Start(ctx, func(context.Context, string, any) {})
-	defer bridge.Stop()
 
 	marker := "周期任务冒烟-" + time.Now().Format("150405")
 	prompt := "只回复这一行，不要调用任何工具：" + marker
 
-	created, err := bridge.ScheduleTask(assemble.ScheduledTaskSpec{
+	created, err := scheduler.ScheduleTask(ctx, assemble.ScheduledTaskSpec{
 		Name: "冒烟·每分钟", Kind: assemble.ScheduledTaskPrompt,
 		Prompt: prompt, Interval: time.Minute, Enabled: true,
 	})
@@ -83,15 +74,15 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 	if delay < 50*time.Second || delay > 70*time.Second {
 		t.Fatalf("首个触发点在 %v 之后，want ≈ 1 分钟", delay)
 	}
-	if !scheduledTaskVisible(liveBridgeSnapshot(t, bridge).Runtime.ScheduledTasks, created.ID) {
-		t.Fatalf("面板数据源里看不到刚建的任务：%+v", liveBridgeSnapshot(t, bridge).Runtime.ScheduledTasks)
+	if !scheduledTaskVisible(harnessSnapshot(t, harness).Runtime.ScheduledTasks, created.ID) {
+		t.Fatalf("面板数据源里看不到刚建的任务：%+v", harnessSnapshot(t, harness).Runtime.ScheduledTasks)
 	}
 
 	// 判据 2 + 3：等它真的触发，并等真实模型把这一轮跑完。
 	deadlineFirstRun := time.Now().Add(3 * time.Minute)
 	var fired assemble.ScheduledTaskStatus
 	for {
-		snapshot := liveBridgeSnapshot(t, bridge)
+		snapshot := harnessSnapshot(t, harness)
 		for _, task := range snapshot.Runtime.ScheduledTasks {
 			if task.ID == created.ID && task.RunCount >= 1 {
 				fired = task
@@ -101,7 +92,7 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadlineFirstRun) {
-			t.Fatalf("1 分钟周期任务在 3 分钟内没有触发：%+v", liveBridgeSnapshot(t, bridge).Runtime.ScheduledTasks)
+			t.Fatalf("1 分钟周期任务在 3 分钟内没有触发：%+v", harnessSnapshot(t, harness).Runtime.ScheduledTasks)
 		}
 		time.Sleep(2 * time.Second)
 	}
@@ -111,9 +102,9 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 	// 判据 3（落点）：每次触发默认**新建会话**，任务快照的 last_session_id 就是
 	// 那一次真正落到的会话；它必须不是创建任务时用户正在看的那个会话。
 	if fired.LastSessionID == "" {
-		t.Fatalf("触发没有记录落点会话（last_session_id 为空）：%+v", fired)
+		t.Fatalf("触发没有记录落点会话（last_session_id 为空）：%v", fired)
 	}
-	if fired.LastSessionID == liveBridgeSnapshot(t, bridge).Session.ID {
+	if fired.LastSessionID == harnessSnapshot(t, harness).Session.ID {
 		t.Fatalf("触发落到了用户当前会话 %q，want 新建会话", fired.LastSessionID)
 	}
 
@@ -122,14 +113,14 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 	}
 	// 触发那一下异步提交到**新会话**，模型回答可能还在路上：再等一小会直到那个
 	// 会话里出现提示词。
-	conversation := waitForConversationMarker(t, ctx, bridge, fired.LastSessionID, marker, 90*time.Second)
+	conversation := waitForConversationMarker(t, harness, fired.LastSessionID, marker, 90*time.Second)
 	if !strings.Contains(conversation, marker) {
 		t.Fatalf("提示词没有进触发新建的会话 %s：%q", fired.LastSessionID, conversation)
 	}
 	t.Logf("新会话 %s 里已看到提示词与回复：%s", fired.LastSessionID, tailLine(conversation))
 
 	// 判据 4：跑完之后下一个周期在等着（周期语义，不是"跑一次就停"）。
-	status := scheduledTaskByID(liveBridgeSnapshot(t, bridge).Runtime.ScheduledTasks, created.ID)
+	status := scheduledTaskByID(harnessSnapshot(t, harness).Runtime.ScheduledTasks, created.ID)
 	if status == nil {
 		t.Fatal("跑完之后任务从面板数据源里消失了")
 	}
@@ -152,7 +143,7 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 	// 判据 5：**编辑**走真实链路（GUI Bridge 的同一落点 UpdateScheduledTask）：
 	// ID 不变、定义整体替换、下次运行按新定义重算，运行账目保留。
 	renamed := "冒烟·每分钟（已编辑 " + time.Now().Format("150405") + "）"
-	edited, err := bridge.UpdateScheduledTask(created.ID, assemble.ScheduledTaskSpec{
+	edited, err := scheduler.UpdateScheduledTask(ctx, created.ID, assemble.ScheduledTaskSpec{
 		Name: renamed, Kind: assemble.ScheduledTaskPrompt,
 		Prompt: prompt + "（编辑后）", Interval: time.Minute, Enabled: true,
 	})
@@ -162,7 +153,7 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 	if edited.ID != created.ID || edited.Name != renamed {
 		t.Fatalf("编辑结果不对：id=%s name=%s（want id=%s name=%s）", edited.ID, edited.Name, created.ID, renamed)
 	}
-	current := scheduledTaskByID(liveBridgeSnapshot(t, bridge).Runtime.ScheduledTasks, created.ID)
+	current := scheduledTaskByID(harnessSnapshot(t, harness).Runtime.ScheduledTasks, created.ID)
 	if current == nil || current.Name != renamed {
 		t.Fatalf("面板数据源没有跟上编辑：%+v", current)
 	}
@@ -176,40 +167,38 @@ func TestManualSmokeRealAccountScheduledPromptChain(t *testing.T) {
 		current.ID, current.Name, current.RunCount, current.NextRunAt.Format(time.RFC3339))
 
 	// 判据 6：取消即从面板数据源消失（别让它继续每分钟烧一次真实 API）。
-	if err := bridge.CancelScheduledTask(created.ID); err != nil {
+	if err := scheduler.CancelScheduledTask(created.ID); err != nil {
 		t.Fatalf("取消任务失败：%v", err)
 	}
-	if scheduledTaskVisible(liveBridgeSnapshot(t, bridge).Runtime.ScheduledTasks, created.ID) {
+	if scheduledTaskVisible(harnessSnapshot(t, harness).Runtime.ScheduledTasks, created.ID) {
 		t.Fatal("取消之后任务仍在面板数据源里")
 	}
 	t.Logf("=== 真实 API 定时任务链路冒烟通过（创建 → 排期 → 触发 → 新建会话 → 周期滚动 → 编辑 → 取消）===")
 }
 
-func liveBridgeSnapshot(t *testing.T, bridge *gui.Bridge) application.Snapshot {
+// harnessSnapshot 读权威视图快照（GUI 面板数据的同一数据源：视图协调器）。
+func harnessSnapshot(t *testing.T, harness fullChainHarness) application.Snapshot {
 	t.Helper()
-	snapshot, err := bridge.Snapshot()
+	snapshot, err := harness.components.Session.Snapshot.Snapshot()
 	if err != nil {
-		t.Fatalf("读取 GUI Bridge 快照失败: %v", err)
+		t.Fatalf("读取视图快照失败: %v", err)
 	}
 	return snapshot
 }
 
 // waitForConversationMarker 等到**指定会话**里出现标记（提示词原文或助手回复），
-// 返回拼起来的会话文本。轮询的是 Bridge.SnapshotOf——前端读的同一份会话快照
-// （定时触发默认新建会话，正文不在当前视图会话里）。
-func waitForConversationMarker(t *testing.T, ctx context.Context, bridge *gui.Bridge, sessionID, marker string, budget time.Duration) string {
+// 返回拼起来的会话文本。轮询的是会话目录 owner 的 SnapshotOf——前端读的同一份
+// 会话快照（定时触发默认新建会话，正文不在当前视图会话里）。
+func waitForConversationMarker(t *testing.T, harness fullChainHarness, sessionID, marker string, budget time.Duration) string {
 	t.Helper()
 	deadline := time.Now().Add(budget)
 	conversation := ""
 	for {
-		if snapshot, err := bridge.SnapshotOf(sessionID); err == nil {
+		if snapshot, err := harness.components.Session.Query.SnapshotOf(sessionID); err == nil {
 			conversation = sessionConversationText(snapshot)
 		}
 		if strings.Contains(conversation, marker) {
 			return conversation
-		}
-		if ctx.Err() != nil {
-			t.Fatalf("等待会话出现提示词时上下文结束：%v", ctx.Err())
 		}
 		if time.Now().After(deadline) {
 			return conversation

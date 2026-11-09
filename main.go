@@ -58,10 +58,9 @@ func run() error {
 	// 让 split 走 Run 再报错，等于把引擎装起来只为了说一句"我用不着它"。
 	//
 	// 解释点是 `boot.ResolveTopology`（不是 ParseTopology）：`-topology` 没给时
-	// 按前端取缺省——tui 的缺省形态是 split（它在 W8 第二步之后已经没有进程内
-	// 装配表了），gui / headless / backend 仍缺省 mono。"到底给没给"由
-	// `startup.TopologyExplicit` 从 flag 包的事实里取（`-topology=mono` 与"没给"
-	// 的值一样，语义不一样）。
+	// 按前端取缺省——tui 与 gui 的缺省形态都是 split（二者的进程内装配表已随
+	// 2026-11-08 mono 前端形态退役删除：前端进程不再自带引擎；裸拉 exe / 双击
+	// 不落单体），headless / backend 仍缺省 mono（backend 只有 mono 有装配表）。
 	topology, topologyErr := shared.ResolveTopology(launchFlags.Topology, launchFlags.FrontendMode, startup.TopologyExplicit(flag.CommandLine))
 	if topologyErr != nil {
 		return topologyErr

@@ -54,7 +54,7 @@ func TestResolveTopologyDefaultsTUIToSplit(t *testing.T) {
 	}{
 		{"没给 -topology，前端 tui（缺省调用 seelex）", "mono", "tui", false, TopologySplit},
 		{"没给 -topology，前端 TUI（大小写不该决定形态）", "mono", "TUI", false, TopologySplit},
-		{"没给 -topology，前端 gui", "mono", "gui", false, TopologyMono},
+		{"没给 -topology，前端 gui（2026-11-07 裁决：与 tui 一样缺省 split，裸拉不落单体）", "mono", "gui", false, TopologySplit},
 		{"没给 -topology，前端 headless", "mono", "headless", false, TopologyMono},
 		{"没给 -topology，前端 backend", "mono", "backend", false, TopologyMono},
 		{"显式 -topology=mono + tui：照办 mono（随后点名拒绝，不许被悄悄改拓扑）", "mono", "tui", true, TopologyMono},

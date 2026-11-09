@@ -26,7 +26,9 @@ func ParseTopology(value string) (Topology, error) {
 }
 
 // ResolveTopology applies the frontend-specific default only when the flag was
-// not explicitly supplied.
+// not explicitly supplied. gui 与 tui 一样缺省 split（2026-11-07 用户裁决：解耦
+// 形态是本机主形态，裸拉 exe / 双击不得再落单体；-topology=mono 逃生口保留）；
+// headless / backend 维持 mono 缺省（无人值守/宿主装配表语义不变）。
 func ResolveTopology(raw, frontend string, explicit bool) (Topology, error) {
 	topology, err := ParseTopology(raw)
 	if err != nil {
@@ -35,7 +37,8 @@ func ResolveTopology(raw, frontend string, explicit bool) (Topology, error) {
 	if explicit {
 		return topology, nil
 	}
-	if strings.EqualFold(strings.TrimSpace(frontend), "tui") {
+	frontend = strings.TrimSpace(frontend)
+	if strings.EqualFold(frontend, "tui") || strings.EqualFold(frontend, "gui") {
 		return TopologySplit, nil
 	}
 	return topology, nil

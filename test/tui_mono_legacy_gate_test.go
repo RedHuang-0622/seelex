@@ -72,7 +72,10 @@ var legacyTUIMonoSkipDirs = map[string]bool{
 // legacyTUIMonoScanned 是"扫到就算进过面"的必检文件：门禁的覆盖面本身要有判据，
 // 否则一条路径写错（改名、挪目录）就变成"零命中 = 绿"。
 var legacyTUIMonoScanned = []string{
-	"boot/monoapp/frontend_tui.go",
+	// "boot/monoapp/frontend_tui.go" 已随 2026-11-08 mono 前端退役删除；
+	// TUI 驱动形态入口的现 owner 是 boot 根 compat 面（frontendapp_compat_nogui.go），
+	// 必检清单跟着代码走。
+	"boot/frontendapp_compat_nogui.go",
 	"boot/monoapp/frontend.go",
 	"boot/frontendapp/entry/split_frontend_tui.go",
 	"boot/frontendapp/entry/split_frontend_gui.go",

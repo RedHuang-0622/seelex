@@ -28,10 +28,10 @@
 
 | 文件 | 职责 |
 |---|---|
-| `monoapp/app.go` | mono `Options`、`App`、`Run`、`Serve`、逆序清理与失败收尾。 |
+| `monoapp/app.go` | backend mono 的 `Options`、`App`、`Run`、`Serve`、逆序清理与失败收尾（mono 前端只剩 backend 诊断台）。 |
 | `sessiondapp/` | 会话宿主组合根与 Runtime/Store/Application/权限/工具的唯一共用装配实现。 |
 | `hubapp/hub_index.go` | hub 驱动只读面的装配接缝：store 行读数 → 板侧 `SessionReads` 端口。 |
-| `monoapp/frontend*.go` | mono 前端模式分派及各宿主依赖装配。 |
+| `monoapp/frontend*.go` | backend 诊断台的分派与装配；gui/headless/tui 的 mono 装配已退役（2026-11-08，只走 split 驱动面）。 |
 | `frontendapp/split_driver_ports.go` | split 前端共用的关键/边缘端口健全性检查。 |
 | `frontendapp/entry/split_headless.go` | headless 的 split 装配与无窗口驱动入口。 |
 | `frontendapp/entry/split_tui_dependencies.go` | TUI 的 split 字段搬运；端口到界面形状的适配在 `tui` 包。 |

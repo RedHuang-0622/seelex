@@ -179,8 +179,9 @@ type Dependencies struct {
 	// EventReads is the durable gap-recovery reader (`session.events`).
 	EventReads port.EventReads
 	// ViewEvents：S3 视图事件订阅（全量 / 按会话 / 带重放窗口）。
-	// Observations 是板侧观察者帧通道（`observer.register/ack`，W2）。非 nil 时
-	// Bridge 的事件管道走帧（跨进程可用）；nil 时退回进程内订阅（mono 的历史路径，片 3 删）。
+	// Observations 是板侧观察者帧通道（`observer.register/ack`，W2）。构造期就
+	// 拒绝 nil（bridge.go）——mono 的进程内回退已随 mono 前端形态退役（2026-11-08）删除，
+	// 帧通道是 GUI 事件的唯一来源。
 	Observations port.Observations
 
 	// SessionCatalog：S4 会话目录/记录读面与目录收敛等待。
@@ -238,7 +239,7 @@ type Dependencies struct {
 	// SessionSSH：会话固定环境与放权。
 	SessionSSH SessionSSH
 	// Residency 是"整台机器收工"的口（v7 `board.shutdown`）。nil = 没有板子
-	// （mono 形态 / 板子没起）：退出只断连接，不级联。
+	// （split 板子没起）：退出只断连接，不级联。
 	//
 	// 它是**唯一**从驱动面接进 GUI 的端口（P2 只接这一格）：窗口内其它面仍走本地
 	// owner，逐面迁移是后续工作。接这一格不为渲染，只为"托盘退出 = 唯一真退出"。
