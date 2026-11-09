@@ -154,6 +154,21 @@ func TestAdaptEngineMessageMapsToolCalls(t *testing.T) {
 	}
 }
 
+func TestAdaptEngineMessagesExpandsEveryToolCallInOneAssistantEvent(t *testing.T) {
+	messages := adaptEngineMessages(contract.EngineMessage{
+		Role: "assistant", Content: "并行调用",
+		ToolCalls: []contract.EngineToolCall{
+			{ID: "call-1", Name: "bash", Arguments: `{"command":"pwd"}`},
+			{ID: "call-2", Name: "bash", Arguments: `{"command":"git status"}`},
+		},
+	}, nil, hidingDisplay)
+	if len(messages) != 3 || messages[0].Role != "assistant" ||
+		messages[1].Tool == nil || messages[1].Tool.ID != "call-1" ||
+		messages[2].Tool == nil || messages[2].Tool.ID != "call-2" {
+		t.Fatalf("expanded messages = %+v，want assistant + call-1 + call-2", messages)
+	}
+}
+
 func TestAdaptEngineMessageMapsToolOutputIdentity(t *testing.T) {
 	const output = `{"items":[{"text":"inspect","done":false}],"total":1}`
 	message := adaptEngineMessage(contract.EngineMessage{

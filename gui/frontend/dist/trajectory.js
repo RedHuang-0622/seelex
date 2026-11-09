@@ -141,6 +141,21 @@ export function buildTrajectory(messages = []) {
       }
     }
 
+    // 同一 tool.id 只代表一次框架调用。旧现场可能把 live start 与冷加载
+    // start 各写一份；身份相同就合并到已存在记录，不能再插一条孤立 start。
+    if (!isOutput && tool.id && pendingByID.has(tool.id)) {
+      const existing = pendingByID.get(tool.id);
+      existing.input = existing.input || tool.arguments || "";
+      existing.toolName = existing.toolName || tool.name || "tool";
+      existing.name = existing.name || tool.name || "tool";
+      existing.reasoning = existing.reasoning || message.reasoning_content || "";
+      existing.startedAt = existing.startedAt || createdAt;
+      if (!existing.outputAttached) {
+        existing.status = tool.status === "running" || tool.status === "pending" ? "running" : "success";
+      }
+      continue;
+    }
+
     push({
       kind: "tool",
       key: `tool:${tool.id || message.id || index}`,
@@ -163,6 +178,12 @@ export function buildTrajectory(messages = []) {
     });
   }
   return records;
+}
+
+// durableMessageCount follows the snapshot window coordinate: system guidance
+// rows occupy the render array but not total_messages / history_offset.
+export function durableMessageCount(messages = []) {
+  return (Array.isArray(messages) ? messages : []).filter(message => message?.role !== "system").length;
 }
 
 // renderTrajectoryWindowInfo 声明轨迹的窗口边界：轨迹由可见会话窗口派生（长会话

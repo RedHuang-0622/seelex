@@ -311,18 +311,18 @@ func (service *Service) assembleConversationTurnComponents() {
 		},
 		IsActiveLocked: service.isActiveSessionLocked,
 		Flush:          service.components.conversationStreamRuntime.FlushStreamBatcherFor,
-		EnsureToolTranscript: func(sessionID, name, id, arguments string) {
-			service.components.tasks.EnsureToolCallTranscriptLocked(sessionID, name, id, arguments)
+		EnsureToolTranscript: func(sessionID, name, id, arguments string) applicationtoolhooks.ToolCallProjection {
+			return service.components.tasks.EnsureToolCallTranscriptLocked(sessionID, name, id, arguments)
 		},
 		AttributeNarration: func(sessionID, name, id, arguments, streamed string) {
 			service.components.tasks.AttributeToolNarrationLocked(sessionID,
 				model.TranscriptToolCall{ID: id, Name: name, Arguments: arguments}, streamed)
 		},
 		StreamedAssistantText: service.components.conversationStreamRuntime.StreamedAssistantTextLocked,
-		AppendToolLocked: func(sessionID, name, id, arguments string, active bool) model.Message {
+		AppendToolLocked: func(sessionID, name, id, arguments, messageID string, active bool) model.Message {
 			tool := &model.ToolCall{ID: id, Name: name, Arguments: arguments, Status: dto.ToolEventRunning, Kind: service.toolKindOf()(name)}
 			origin := model.MessageOrigin{
-				RoleName: model.RoleNameMain, RoleSessionID: sessionID,
+				ID: messageID, RoleName: model.RoleNameMain, RoleSessionID: sessionID,
 				RoundID: service.components.tasks.RoleRoundFor(sessionID),
 			}
 			if active {
@@ -356,11 +356,10 @@ func (service *Service) assembleConversationTurnComponents() {
 			})
 			return arguments
 		},
-		RecordToolTranscript: func(sessionID, name, id, arguments, result string, toolErr error) string {
-			providerResult, _ := service.components.tasks.RecordToolTranscriptLocked(
+		RecordToolTranscript: func(sessionID, name, id, arguments, result string, toolErr error) applicationtoolhooks.ToolResultProjection {
+			return service.components.tasks.RecordToolTranscriptProjectionLocked(
 				sessionID, name, id, arguments, result, toolErr,
 			)
-			return providerResult
 		},
 		ObserveTool: service.components.tasks.ObserveTool,
 		ToolStatus: func(name string, toolErr error) (dto.ToolEventStatus, string) {
@@ -387,13 +386,13 @@ func (service *Service) assembleConversationTurnComponents() {
 		},
 		MirrorActiveView: service.components.view.MirrorActiveViewLocked,
 		RecordReadFile:   service.components.view.RecordReadFileForSessionLocked,
-		AppendToolResultLocked: func(sessionID, name, id, content, errorText string, status dto.ToolEventStatus, duration time.Duration, ref string, truncated bool, totalChars int) model.Message {
+		AppendToolResultLocked: func(sessionID, name, id, messageID, content, errorText string, status dto.ToolEventStatus, duration time.Duration, ref string, truncated bool, totalChars int) model.Message {
 			return *service.components.view.AppendMessageWithOriginLockedFor(sessionID, "tool_result", content, &model.ToolCall{
 				ID: id, Name: name, Result: content, Error: errorText, Status: status,
 				Duration: duration, ResultRef: ref, Truncated: truncated, TotalChars: totalChars,
 				Kind: service.toolKindOf()(name),
 			}, model.MessageOrigin{
-				RoleName: model.RoleNameMain, RoleSessionID: sessionID,
+				ID: messageID, RoleName: model.RoleNameMain, RoleSessionID: sessionID,
 				RoundID: service.components.tasks.RoleRoundFor(sessionID),
 			})
 		},

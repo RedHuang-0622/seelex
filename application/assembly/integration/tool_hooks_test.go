@@ -8,6 +8,7 @@ import (
 	seelsession "github.com/RedHuang-0622/seelex/backend/multiagent/subagent"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
+	session_runtime "github.com/RedHuang-0622/seelex/kernel/session"
 	"strings"
 	"testing"
 	"time"
@@ -74,6 +75,52 @@ func TestToolHookBridgeAssignsUniqueStableIDs(t *testing.T) {
 	if len(ids) != 2 || ids[0] == ids[1] {
 		t.Fatalf("tool IDs = %v, want two unique IDs", ids)
 	}
+}
+
+// 实时工具行与冷加载投影必须使用同一套 transcript 坐标。否则整份刷新
+// (snapshot.changed) 会把同一 tool call 以 message-N 和 message-seq-index
+// 两套身份各画一次，轨迹里留下重复的 start 行。
+func TestToolHookBridgeUsesTranscriptCoordinatesAcrossLiveAndColdProjection(t *testing.T) {
+	service := newLegacyTestService(t, &fakeEngine{})
+	defer service.components.lifecycleApplication.Shutdown()
+	bridge := assembly.NewToolHookBridge()
+	bridge.Bind(service.Service)
+	info := session.ToolCallInfo{Turn: 1, Name: "bash", Arguments: `{"command":"pwd"}`}
+
+	bridge.Hooks().OnToolStart(context.Background(), info)
+	bridge.Hooks().OnToolComplete(context.Background(), info)
+
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
+	live := toolRowsByRole(snapshot.Conversation, "tool", "tool_result")
+	cold := session_runtime.ProjectConversationEvents(
+		service.components.tasks.TranscriptFor(snapshot.Session.ID),
+		session_runtime.ConversationProjectionPolicy{},
+	)
+	coldTools := toolRowsByRole(cold, "tool", "tool_result")
+	if len(live) != 2 || len(coldTools) != 2 {
+		t.Fatalf("live tools=%d cold tools=%d，want 2/2\nlive=%+v\ncold=%+v", len(live), len(coldTools), live, coldTools)
+	}
+	for index := range live {
+		if live[index].ID != coldTools[index].ID || live[index].Tool.ID != coldTools[index].Tool.ID {
+			t.Fatalf("row %d identity drift: live=%s/%s cold=%s/%s",
+				index, live[index].ID, live[index].Tool.ID,
+				coldTools[index].ID, coldTools[index].Tool.ID)
+		}
+	}
+}
+
+func toolRowsByRole(messages []model.Message, roles ...string) []model.Message {
+	allowed := make(map[string]struct{}, len(roles))
+	for _, role := range roles {
+		allowed[role] = struct{}{}
+	}
+	rows := make([]model.Message, 0, len(messages))
+	for _, message := range messages {
+		if _, ok := allowed[message.Role]; ok && message.Tool != nil {
+			rows = append(rows, message)
+		}
+	}
+	return rows
 }
 
 func TestToolCompletionPopulatesBoardSnapshot(t *testing.T) {

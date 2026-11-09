@@ -12,6 +12,8 @@
 - 冷恢复的 read/history/restore/workspace/activation/task/view/commit/publish 编排；
 - durable conversation 分页、可见窗口安装与正文 LRU 触发；
 - provider history 到可见消息的适配与可见性判据。
+- 一个 assistant 事件带多个 tool calls 时展开为多条 tool 行；tool output 必须
+  保留 `tool_call_id` 身份，不允许退化成无身份正文。
 
 ## 非职责
 
@@ -114,7 +116,9 @@ go test ./application/... -count=1
 - `func (service *Runtime) installVisibleHistory( sessionID string, page applicationhistory.Page, window int, mode applicationhistory.InstallMode, assembler applicationhistory.WindowAssembler, ) error` — installVisibleHistory 安装一页可见历史：写会话可见投影（事实源）→ 收敛
 - `func (service *Runtime) visibleWindowFirstRow(sessionID string, assembler applicationhistory.WindowAssembler) model.Message` — visibleWindowFirstRow 返回目标会话可见窗口的首条 durable 行——前置一页要接在它
 - `func (service *Runtime) adaptEngineMessage(msg contract.EngineMessage) model.Message`
-- `func adaptEngineMessage(msg contract.EngineMessage, stripThoughtBlocks func(string) string, display func(string) string) model.Message`
+- `func (service *Runtime) adaptEngineMessages(msg contract.EngineMessage) []model.Message`
+- `func adaptEngineMessage(msg contract.EngineMessage, stripThoughtBlocks func(string) string, display func(string) string) model.Message` — 兼容单行调用方，优先返回工具投影行。
+- `func adaptEngineMessages(msg contract.EngineMessage, stripThoughtBlocks func(string) string, display func(string) string) []model.Message` — 展开同一 assistant 事件内的全部 tool calls，并保留 tool output 身份。
 - `func isVisibleHistoryMessage(message contract.EngineMessage, display func(string) string) bool`
 - `func (service *Runtime) AdaptEngineMessage(msg contract.EngineMessage) model.Message` — AdaptEngineMessage exposes the history message projection to core tests and
 - `func (service *Runtime) IsVisibleHistoryMessage(message contract.EngineMessage) bool` — IsVisibleHistoryMessage exposes the history visibility predicate.

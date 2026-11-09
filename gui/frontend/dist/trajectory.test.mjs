@@ -14,6 +14,7 @@ import {
   axisPageWindow,
   axisWheelStep,
   buildTrajectory,
+  durableMessageCount,
   filterTrajectory,
   trajectoryStats,
   trajectoryKindLabel,
@@ -150,6 +151,18 @@ test("merges tool_result by tool id and marks error status", () => {
   assert.equal(records[0].status, "error");
   assert.equal(records[0].output, "permission denied");
   assert.equal(records[0].input, '{"command":"ls"}');
+});
+
+test("duplicate starts with the same tool id collapse to one trajectory record", () => {
+  const records = buildTrajectory([
+    { id: "live-start", role: "tool", tool: { id: "call-dup", name: "bash", arguments: "{\"command\":\"pwd\"}", status: "running" } },
+    { id: "cold-start", role: "tool", tool: { id: "call-dup", name: "bash", arguments: "{\"command\":\"pwd\"}", status: "success" } },
+    { id: "result", role: "tool_result", tool: { id: "call-dup", name: "bash", result: "/repo", status: "success" } }
+  ]);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].toolID, "call-dup");
+  assert.equal(records[0].status, "success");
+  assert.equal(records[0].output, "/repo");
 });
 
 test("carries result_ref truncation metadata for oversized outputs", () => {
@@ -920,6 +933,16 @@ test("trajectory window bar states which slice is loaded", () => {
   assert.match(complete, /已加载 <strong>12<\/strong> 条消息/);
   assert.doesNotMatch(complete, /data-trajectory-load-earlier/);
   assert.doesNotMatch(complete, /更早的回合尚未加载/);
+});
+
+test("window count follows durable coordinates and excludes system rows", () => {
+  const conversation = [
+    { id: "s1", role: "system", content: "startup" },
+    { id: "u1", role: "user", content: "hi" },
+    { id: "t1", role: "tool", tool: { id: "call-1", name: "bash" } },
+    { id: "a1", role: "assistant", content: "ok" }
+  ];
+  assert.equal(durableMessageCount(conversation), 3);
 });
 
 test("renders context axis empty state", () => {

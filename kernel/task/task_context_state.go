@@ -617,35 +617,79 @@ func iterationNarrationDelta(events []model.TranscriptEvent, target int, streame
 	return streamed[len(attributed):], true
 }
 
-// EnsureToolCallTranscriptLocked 保证工具调用宣告已入指定会话 transcript
-// （缺失时补一条 assistant 事件；调用方持有 Core.ViewMu）。
-func (c *Coordinator) EnsureToolCallTranscriptLocked(sessionID, name, fallbackID, arguments string) {
-	c.stateMu.Lock()
-	defer c.stateMu.Unlock()
-	c._EnsureToolCallTranscriptLocked(sessionID, name, fallbackID, arguments)
+// ToolCallProjection 是工具调用在 transcript 与可见会话之间的共享身份：
+// CallID 是 provider/框架的真实调用 id，MessageID 是冷投影会派出的稳定行 id。
+// 实时行必须使用同一对坐标，否则整份刷新会把同一次调用当成两条消息。
+type ToolCallProjection struct {
+	CallID    string
+	MessageID string
 }
 
-func (c *Coordinator) _EnsureToolCallTranscriptLocked(sessionID, name, fallbackID, arguments string) {
+// ToolResultProjection 是工具结果事件的可见投影身份。
+type ToolResultProjection struct {
+	Content   string
+	ResultRef string
+	CallID    string
+	MessageID string
+}
+
+// EnsureToolCallTranscriptLocked 保证工具调用宣告已入指定会话 transcript
+// （缺失时补一条 assistant 事件；调用方持有 Core.ViewMu），并返回冷/热共享身份。
+func (c *Coordinator) EnsureToolCallTranscriptLocked(sessionID, name, fallbackID, arguments string) ToolCallProjection {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	return c._EnsureToolCallTranscriptLocked(sessionID, name, fallbackID, arguments)
+}
+
+func (c *Coordinator) _EnsureToolCallTranscriptLocked(sessionID, name, fallbackID, arguments string) ToolCallProjection {
 	st := c.sessionStateLocked(sessionID)
 	for _, call := range st.pendingProviderCalls {
 		if call.Name == name && call.Arguments == arguments {
-			return
+			return ToolCallProjection{
+				CallID: call.ID, MessageID: transcriptToolCallMessageID(st.transcript, call.ID),
+			}
 		}
 	}
 	call := model.TranscriptToolCall{ID: fallbackID, Name: name, Arguments: arguments}
 	st.pendingProviderCalls = append(st.pendingProviderCalls, call)
-	c.appendTranscriptEventLocked(st, model.TranscriptEvent{Role: "assistant", ToolCalls: []model.TranscriptToolCall{call}})
+	event := c.appendTranscriptEventLocked(st, model.TranscriptEvent{Role: "assistant", ToolCalls: []model.TranscriptToolCall{call}})
+	return ToolCallProjection{CallID: call.ID, MessageID: transcriptToolCallMessageID([]model.TranscriptEvent{event}, call.ID)}
+}
+
+// transcriptToolCallMessageID mirrors ProjectConversationEvents: one assistant
+// transcript event carrying a tool-calls batch expands to one visible row per
+// call with the event sequence and batch index encoded in the row identity.
+func transcriptToolCallMessageID(events []model.TranscriptEvent, callID string) string {
+	if callID == "" {
+		return ""
+	}
+	for eventIndex := len(events) - 1; eventIndex >= 0; eventIndex-- {
+		event := events[eventIndex]
+		for callIndex, call := range event.ToolCalls {
+			if call.ID == callID {
+				return fmt.Sprintf("message-%d-%d", event.Seq, callIndex)
+			}
+		}
+	}
+	return ""
 }
 
 // RecordToolTranscriptLocked 记录指定会话工具结果事件（错误呈现/超限引用；
 // 返回可见内容与结果引用；调用方持有 Core.ViewMu）。
 func (c *Coordinator) RecordToolTranscriptLocked(sessionID, name, fallbackID, arguments, result string, toolErr error) (string, string) {
-	c.stateMu.Lock()
-	defer c.stateMu.Unlock()
-	return c._RecordToolTranscriptLocked(sessionID, name, fallbackID, arguments, result, toolErr)
+	projection := c.RecordToolTranscriptProjectionLocked(sessionID, name, fallbackID, arguments, result, toolErr)
+	return projection.Content, projection.ResultRef
 }
 
-func (c *Coordinator) _RecordToolTranscriptLocked(sessionID, name, fallbackID, arguments, result string, toolErr error) (string, string) {
+// RecordToolTranscriptProjectionLocked 与 RecordToolTranscriptLocked 同义，但把
+// canonical call id 与 result 的 transcript message id 一并返回给实时投影。
+func (c *Coordinator) RecordToolTranscriptProjectionLocked(sessionID, name, fallbackID, arguments, result string, toolErr error) ToolResultProjection {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	return c._RecordToolTranscriptProjectionLocked(sessionID, name, fallbackID, arguments, result, toolErr)
+}
+
+func (c *Coordinator) _RecordToolTranscriptProjectionLocked(sessionID, name, fallbackID, arguments, result string, toolErr error) ToolResultProjection {
 	st := c.sessionStateLocked(sessionID)
 	callID := fallbackID
 	for index, call := range st.pendingProviderCalls {
@@ -675,11 +719,14 @@ func (c *Coordinator) _RecordToolTranscriptLocked(sessionID, name, fallbackID, a
 		providerContent = c.oversizedWarning(name, model.WireToolResultRef(callID))
 		st.resultRefsByToolCallID[callID] = resultRef
 	}
-	c.appendTranscriptEventLocked(st, model.TranscriptEvent{
+	event := c.appendTranscriptEventLocked(st, model.TranscriptEvent{
 		Role: "tool", Content: content, ProviderContent: providerContent,
 		ToolCallID: callID, Name: name, ResultRef: resultRef,
 	})
-	return content, resultRef
+	return ToolResultProjection{
+		Content: content, ResultRef: resultRef, CallID: callID,
+		MessageID: fmt.Sprintf("message-%d", event.Seq),
+	}
 }
 
 // frameworkToolErrorContent 返回框架在 wire 上为**失败工具**发出的正文：

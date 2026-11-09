@@ -808,6 +808,9 @@ background:transparent }`` 这类规则特异性高于自绘控件的类规则�
 先按响应类型分类（输入 / LLM / 工具 / 错误 / 系统 / 通知；`role=system` 与
 `kind=system` 独立成「系统」轨），工具请求与 `tool_result`
 按 tool id 配对为一行（IN/OUT、状态、耗时、大小、`result_ref` 截断读回）；
+同一 `tool.id` 的重复 start（旧 live/cold 投影残留）只保留一条，不能膨胀工具域；
+窗口信息使用 durable 坐标，`role=system` 引导行不参与「已加载窗口 / 会话共」
+的比较；
 过滤条按类型筛选并带计数，展开详情复用 `io-panel` 交互契约（复制/展开/
 `ToolResultContent` 分页读回）。轨迹数据纯前端派生，不新增后端契约；子页
 未激活时只缓存数据面（懒渲染），增量事件到达时重新投影。顶部上下文轴在

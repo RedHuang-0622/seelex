@@ -11,6 +11,8 @@ runtime 投影和发布顺序，assembly Host adapter 只提供现有状态机�
 
 - 为并发 tool calls 分配稳定唯一 ID；
 - 按 turn/name/arguments 将 start 与 complete 配对；
+- 开始/完成帧用 kernel task 返回的 canonical `call_id` 与 transcript
+  `message_id` 投影；桥分配的 hook id 只用于 FIFO 配对，不得冒充持久身份；
 - 串联 LLM complete、tool start/complete 和 iteration complete；
 - 固定 tool start/complete 的 active/background、request fallback、结果归档和事件顺序；
 - 完成帧经注入的 `ToolKindOf` 判据端口携带工具能力/权限类别（kind）——判据唯一在
@@ -61,6 +63,8 @@ type Deps struct {
    Application `HandleToolStart`。
 2. Seele 调用 `OnToolComplete`；`Bridge` 取出同键 FIFO ID，并调用
    Application `HandleToolComplete`，后者负责工具消息、transcript、Runtime 与事件投影。
+   `ProjectionApplication` 随后把 transcript 解析出的真实 call id / message id
+   交给 start/result 两个可见行，保证整份刷新前后身份一致。
 3. Session-backed 引擎在每次 ReAct 迭代结束时先应用 budget，再检查排队输入；
    非 Session-backed 路径在继续前修复 provider history，失败时记录 context failure 并停止。
 
@@ -120,6 +124,7 @@ go test ./application/assembly -run 'ToolHook|HandleTool|IterationComplete' -cou
 - `func NewProjection(deps ProjectionDeps) *ProjectionApplication` — NewProjection constructs the tool projection application.
 - `func (application *ProjectionApplication) Start(ctx context.Context, name, id, arguments string)` — Start projects one running tool call.
 - `func (application *ProjectionApplication) Complete( ctx context.Context, name, id, arguments, result string, toolErr error, duration time.Duration, observe func(string), )` — Complete projects one finished tool call and its post-lock side effects.
+- `func TestProjectionUsesCanonicalToolIdentityForStartAndCompletion(t *testing.T)` — 实时 start/complete 必须使用 canonical call id 与 transcript message id。
 
 ### projection_test.go
 

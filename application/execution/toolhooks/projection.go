@@ -13,6 +13,11 @@ import (
 	task_context "github.com/RedHuang-0622/seelex/kernel/task"
 )
 
+type (
+	ToolCallProjection   = task_context.ToolCallProjection
+	ToolResultProjection = task_context.ToolResultProjection
+)
+
 // ProjectionDeps supplies the state owners and host operations consumed by the
 // tool projection use case. Branches and ordering stay in the application.
 type ProjectionDeps struct {
@@ -22,23 +27,23 @@ type ProjectionDeps struct {
 	CurrentSessionIDLocked     func() string
 	IsActiveLocked             func(sessionID string) bool
 	Flush                      func(sessionID string)
-	EnsureToolTranscript       func(sessionID, name, id, arguments string)
+	EnsureToolTranscript       func(sessionID, name, id, arguments string) task_context.ToolCallProjection
 	AttributeNarration         func(sessionID, name, id, arguments, streamed string)
 	StreamedAssistantText      func(sessionID string) string
-	AppendToolLocked           func(sessionID, name, id, arguments string, active bool) model.Message
+	AppendToolLocked           func(sessionID, name, id, arguments, messageID string, active bool) model.Message
 	BumpRevision               func() uint64
 	CurrentRequestID           func() string
 	BackgroundRequestID        func(sessionID string) string
 	CollectProjection          func(sessionID string) view_state.RuntimeStateProjection
 	ToolArguments              func(sessionID, id string) string
-	RecordToolTranscript       func(sessionID, name, id, arguments, result string, toolErr error) string
+	RecordToolTranscript       func(sessionID, name, id, arguments, result string, toolErr error) task_context.ToolResultProjection
 	ObserveTool                func(observation task_context.ToolObservation)
 	ToolStatus                 func(name string, toolErr error) (dto.ToolEventStatus, string)
 	BoundToolResult            func(name, content string) (visible, ref string, truncated bool, totalChars int)
 	MutateTool                 func(sessionID, id string, tool *model.ToolCall)
 	MirrorActiveView           func()
 	RecordReadFile             func(sessionID, arguments string)
-	AppendToolResultLocked     func(sessionID, name, id, content, errorText string, status dto.ToolEventStatus, duration time.Duration, ref string, truncated bool, totalChars int) model.Message
+	AppendToolResultLocked     func(sessionID, name, id, messageID, content, errorText string, status dto.ToolEventStatus, duration time.Duration, ref string, truncated bool, totalChars int) model.Message
 	AppendAssistantPlaceholder func(sessionID string) *model.Message
 	ApplyProjection            func(sessionID string, projection view_state.RuntimeStateProjection)
 	PublishEvent               func(kind event.EventKind, revision uint64, requestID, sessionID string, payload any)
@@ -60,11 +65,18 @@ type ProjectionApplication struct {
 
 	boundaryMu   sync.Mutex
 	boundaryErrs map[string]error
+
+	callMu sync.Mutex
+	calls  map[string]projectedToolCall
+}
+
+type projectedToolCall struct {
+	arguments string
 }
 
 // NewProjection constructs the tool projection application.
 func NewProjection(deps ProjectionDeps) *ProjectionApplication {
-	return &ProjectionApplication{deps: deps, boundaryErrs: make(map[string]error)}
+	return &ProjectionApplication{deps: deps, boundaryErrs: make(map[string]error), calls: make(map[string]projectedToolCall)}
 }
 
 // Start projects one running tool call.
@@ -81,11 +93,21 @@ func (application *ProjectionApplication) Start(ctx context.Context, name, id, a
 	if sessionID == "" {
 		sessionID = application.deps.CurrentSessionIDLocked()
 	}
-	application.deps.EnsureToolTranscript(sessionID, name, id, arguments)
+	transcript := application.deps.EnsureToolTranscript(sessionID, name, id, arguments)
+	callID, messageID := id, ""
+	if transcript.CallID != "" {
+		callID = transcript.CallID
+	}
+	if transcript.MessageID != "" {
+		messageID = transcript.MessageID
+	}
+	application.callMu.Lock()
+	application.calls[projectedToolCallKey(sessionID, id)] = projectedToolCall{arguments: arguments}
+	application.callMu.Unlock()
 	application.deps.AttributeNarration(
-		sessionID, name, id, arguments, application.deps.StreamedAssistantText(sessionID),
+		sessionID, name, callID, arguments, application.deps.StreamedAssistantText(sessionID),
 	)
-	message := application.deps.AppendToolLocked(sessionID, name, id, arguments, active)
+	message := application.deps.AppendToolLocked(sessionID, name, callID, arguments, messageID, active)
 	revision := uint64(0)
 	if active {
 		revision = application.deps.BumpRevision()
@@ -133,10 +155,20 @@ func (application *ProjectionApplication) Complete(
 	active := application.deps.IsActiveLocked(sessionID)
 	emit("toolhook.complete.lock.done")
 	if arguments == "" {
-		arguments = application.deps.ToolArguments(sessionID, id)
+		application.callMu.Lock()
+		arguments = application.calls[projectedToolCallKey(sessionID, id)].arguments
+		application.callMu.Unlock()
+		if arguments == "" {
+			arguments = application.deps.ToolArguments(sessionID, id)
+		}
 	}
 	emit("toolhook.complete.transcript.start")
-	providerResult := application.deps.RecordToolTranscript(sessionID, name, id, arguments, result, toolErr)
+	transcript := application.deps.RecordToolTranscript(sessionID, name, id, arguments, result, toolErr)
+	providerResult := transcript.Content
+	callID := id
+	if transcript.CallID != "" {
+		callID = transcript.CallID
+	}
 	emit("toolhook.complete.transcript.done")
 	emit("toolhook.complete.task.start")
 	requestID := application.deps.CurrentRequestID()
@@ -153,8 +185,8 @@ func (application *ProjectionApplication) Complete(
 	if application.deps.ToolKindOf != nil {
 		toolKind = application.deps.ToolKindOf(name)
 	}
-	application.deps.MutateTool(sessionID, id, &model.ToolCall{
-		ID: id, Name: name, Result: visibleContent, Error: errorText,
+	application.deps.MutateTool(sessionID, callID, &model.ToolCall{
+		ID: callID, Name: name, Result: visibleContent, Error: errorText,
 		Status: status, Duration: duration, Kind: toolKind,
 		ResultRef: resultRef, Truncated: truncated, TotalChars: totalChars,
 	})
@@ -167,7 +199,7 @@ func (application *ProjectionApplication) Complete(
 		content = errorText
 	}
 	message := application.deps.AppendToolResultLocked(
-		sessionID, name, id, content, errorText, status, duration, resultRef, truncated, totalChars,
+		sessionID, name, callID, transcript.MessageID, content, errorText, status, duration, resultRef, truncated, totalChars,
 	)
 	assistant := application.deps.AppendAssistantPlaceholder(sessionID)
 	emit("toolhook.complete.runtime.start")
@@ -186,7 +218,7 @@ func (application *ProjectionApplication) Complete(
 		application.deps.PublishEvent(event.EventMessageAdded, revision, requestID, sessionID, *assistant)
 	}
 	if application.deps.PersistToolBoundary != nil {
-		fact, err := application.deps.PersistToolBoundary(ctx, sessionID, id)
+		fact, err := application.deps.PersistToolBoundary(ctx, sessionID, callID)
 		if err != nil {
 			application.recordBoundaryError(sessionID, fmt.Errorf("persist tool boundary %s: %w", id, err))
 		} else {
@@ -201,7 +233,14 @@ func (application *ProjectionApplication) Complete(
 	application.deps.RefreshWorkTable()
 	application.deps.NotifyProjectBoard(name, toolErr, sessionID)
 	application.deps.PublishRuntime(sessionID, requestID)
+	application.callMu.Lock()
+	delete(application.calls, projectedToolCallKey(sessionID, id))
+	application.callMu.Unlock()
 	emit("toolhook.complete.event.done")
+}
+
+func projectedToolCallKey(sessionID, hookID string) string {
+	return sessionID + "\x00" + hookID
 }
 
 // BoundaryError reports a failed durable tool boundary for a session.

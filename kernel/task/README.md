@@ -29,6 +29,11 @@
   落盘前回填：`BackfillAssistantReasoning` 用引擎历史补齐 transcript 的
   reasoning 草稿，`MergeToolNarration` 把只进过视图的工具轮说明正文并入
   tool_call 事件（重启恢复的轨迹保留工具轮间的 LLM 输出与草稿）。
+- 做：**工具可见行的 transcript 身份**。`EnsureToolCallTranscriptLocked` 返回
+  框架真实 `call_id` 与冷投影会使用的 `message-<eventSeq>-<callIndex>`；
+  `RecordToolTranscriptProjectionLocked` 返回结果行的 `message-<eventSeq>`。
+  实时视图必须使用这两个坐标，整份刷新才能按同一身份替换，而不是把同一工具
+  调用画成 live/cold 两条 start。
 - 做：**累积上下文起点与可选尺子的尾窗收敛**。`TaskExecutionState.ContextRetainedFrom`
   记录上一次压缩覆盖到的 transcript 绝对事件下标（0 = 尚未压缩），压缩判据与
   累积装配只从该起点往后看，跨回合由 `continuationTaskExecutionState` 继承
@@ -501,10 +506,11 @@ go test -race ./kernel/context/draft ./kernel/task -count=1
 - `func (c *Coordinator) matchingPendingCallIDLocked(st *sessionTaskRuntime, call model.TranscriptToolCall) string` — matchingPendingCallIDLocked 返回本轮宣告里与该工具调用匹配的**框架真实调用
 - `func emptyToolCallEventIndex(events []model.TranscriptEvent, callID string) int` — emptyToolCallEventIndex 返回承载指定工具调用、且正文为空的 assistant 事件
 - `func iterationNarrationDelta(events []model.TranscriptEvent, target int, streamed string) (string, bool)` — iterationNarrationDelta 返回本次迭代新增的说明正文：streamed 去掉"本轮在
-- `func (c *Coordinator) EnsureToolCallTranscriptLocked(sessionID, name, fallbackID, arguments string)` — EnsureToolCallTranscriptLocked 保证工具调用宣告已入指定会话 transcript
-- `func (c *Coordinator) _EnsureToolCallTranscriptLocked(sessionID, name, fallbackID, arguments string)`
+- `func (c *Coordinator) EnsureToolCallTranscriptLocked(sessionID, name, fallbackID, arguments string) ToolCallProjection` — EnsureToolCallTranscriptLocked 保证工具调用宣告已入指定会话 transcript
+- `func (c *Coordinator) _EnsureToolCallTranscriptLocked(sessionID, name, fallbackID, arguments string) ToolCallProjection`
 - `func (c *Coordinator) RecordToolTranscriptLocked(sessionID, name, fallbackID, arguments, result string, toolErr error) (string, string)` — RecordToolTranscriptLocked 记录指定会话工具结果事件（错误呈现/超限引用；
-- `func (c *Coordinator) _RecordToolTranscriptLocked(sessionID, name, fallbackID, arguments, result string, toolErr error) (string, string)`
+- `func (c *Coordinator) RecordToolTranscriptProjectionLocked(sessionID, name, fallbackID, arguments, result string, toolErr error) ToolResultProjection` — RecordToolTranscriptProjectionLocked 与 RecordToolTranscriptLocked 同义，但把
+- `func (c *Coordinator) _RecordToolTranscriptProjectionLocked(sessionID, name, fallbackID, arguments, result string, toolErr error) ToolResultProjection`
 - `func frameworkToolErrorContent(err error) string` — frameworkToolErrorContent 返回框架在 wire 上为**失败工具**发出的正文：
 - `func defaultToolResultLimit() int` — defaultToolResultLimit 返回工具结果字符预算（seelex.yaml limits 段
 - `func DefaultToolResultLimit() int` — DefaultToolResultLimit 返回工具结果字符预算（导出面；根包兼容包装用）。

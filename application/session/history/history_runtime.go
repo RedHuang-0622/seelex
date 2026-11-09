@@ -423,7 +423,7 @@ func (service *Runtime) loadConversationPage(workspaceID, sessionID string, offs
 		if !isVisibleHistoryMessage(msg, service.displayUserInput) {
 			continue
 		}
-		page.Rows = append(page.Rows, service.adaptEngineMessage(msg))
+		page.Rows = append(page.Rows, service.adaptEngineMessages(msg)...)
 	}
 	page.RawRows = len(history)
 	page.DiskTotal = count
@@ -514,14 +514,40 @@ func (service *Runtime) visibleWindowFirstRow(sessionID string, assembler applic
 }
 
 func (service *Runtime) adaptEngineMessage(msg contract.EngineMessage) model.Message {
+	messages := service.adaptEngineMessages(msg)
+	for _, message := range messages {
+		if message.Tool != nil {
+			return message
+		}
+	}
+	if len(messages) > 0 {
+		return messages[0]
+	}
+	return model.Message{}
+}
+
+func (service *Runtime) adaptEngineMessages(msg contract.EngineMessage) []model.Message {
 	strip := func(value string) string { return value }
 	if service.components.conversationStreams != nil {
 		strip = service.components.conversationStreams.StripThoughtBlocks
 	}
-	return adaptEngineMessage(msg, strip, service.displayUserInput)
+	return adaptEngineMessages(msg, strip, service.displayUserInput)
 }
 
 func adaptEngineMessage(msg contract.EngineMessage, stripThoughtBlocks func(string) string, display func(string) string) model.Message {
+	messages := adaptEngineMessages(msg, stripThoughtBlocks, display)
+	for _, message := range messages {
+		if message.Tool != nil {
+			return message
+		}
+	}
+	if len(messages) > 0 {
+		return messages[0]
+	}
+	return model.Message{}
+}
+
+func adaptEngineMessages(msg contract.EngineMessage, stripThoughtBlocks func(string) string, display func(string) string) []model.Message {
 	content := msg.Content
 	if msg.Role == "user" {
 		content = display(content)
@@ -532,12 +558,29 @@ func adaptEngineMessage(msg contract.EngineMessage, stripThoughtBlocks func(stri
 		content = ""
 	}
 	message := model.Message{Role: msg.Role, Content: content, ReasoningContent: msg.ReasoningContent}
-	for _, toolCall := range msg.ToolCalls {
+	if msg.Role == "tool" && msg.ToolCallID != "" {
+		message.Role = "tool_result"
 		message.Tool = &model.ToolCall{
-			ID: toolCall.ID, Name: toolCall.Name, Arguments: toolCall.Arguments, Status: dto.ToolEventSuccess,
+			ID: msg.ToolCallID, Name: msg.Name, Result: content, Status: dto.ToolEventSuccess,
 		}
+		return []model.Message{message}
 	}
-	return message
+	if msg.Role != "assistant" || len(msg.ToolCalls) == 0 {
+		return []model.Message{message}
+	}
+	messages := make([]model.Message, 0, len(msg.ToolCalls)+1)
+	if content != "" || msg.ReasoningContent != "" {
+		messages = append(messages, message)
+	}
+	for _, toolCall := range msg.ToolCalls {
+		messages = append(messages, model.Message{
+			Role: "tool",
+			Tool: &model.ToolCall{
+				ID: toolCall.ID, Name: toolCall.Name, Arguments: toolCall.Arguments, Status: dto.ToolEventSuccess,
+			},
+		})
+	}
+	return messages
 }
 
 func isVisibleHistoryMessage(message contract.EngineMessage, display func(string) string) bool {

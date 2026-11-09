@@ -273,6 +273,17 @@ test("unknown tools keep the generic IN/OUT fallback and trajectory jump", () =>
   assert.equal(model.payloads.get("tool:call-big-out"), "preview");
 });
 
+test("duplicate starts with the same tool id do not inflate the tool domain", () => {
+  const model = renderConversationModel([
+    { id: "live-start", role: "tool", tool: { id: "call-dup", name: "bash", arguments: "{\"command\":\"pwd\"}", status: "running" } },
+    { id: "cold-start", role: "tool", tool: { id: "call-dup", name: "bash", arguments: "{\"command\":\"pwd\"}", status: "success" } },
+    { id: "result", role: "tool_result", tool: { id: "call-dup", name: "bash", result: "/repo", status: "success" } }
+  ], { running: false });
+  const toolItems = model.items.filter(item => item.html?.includes('data-tool-id="call-dup"'));
+  assert.equal(toolItems.length, 1);
+  assert.match(toolItems[0].html, /data-tool-count="1"/);
+});
+
 test("keeps the closed tool summary to a single line with status", () => {
   const model = renderConversationModel([
     { id: "tool-start", role: "tool", tool: { id: "call-small", name: "read_file", arguments: "{}" } },

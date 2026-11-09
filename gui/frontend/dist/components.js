@@ -498,6 +498,18 @@ export function buildConversationItems(messages = []) {
         continue;
       }
     }
+    // tool.id 是框架调用身份。旧快照可能同时含 live start 与冷加载 start；
+    // 同身份只保留第一条可见行，等待 result 合并，不把重复 start 计入工具域。
+    if (!isOutput && tool.id && pendingByID.has(tool.id)) {
+      const existing = pendingByID.get(tool.id);
+      existing.input = existing.input || tool.arguments || "";
+      existing.toolKind = existing.toolKind || tool.kind || "";
+      if (!existing.outputAttached) {
+        existing.status = tool.status || "pending";
+        existing.duration = tool.duration || existing.duration;
+      }
+      continue;
+    }
     const item = {
       kind: "tool",
       key: `tool:${tool.id || message.id || messageIndex}`,

@@ -29,7 +29,7 @@ import { branchOriginModel } from "./branch-origin.js";
 import { createEmbedActionGate, resolveEmbedAction } from "./embed-bridge.js";
 import { createEmbedThemeRelay } from "./embed-theme.js";
 import { createTrajectoryView } from "./trajectory-view.js";
-import { buildTrajectory } from "./trajectory.js";
+import { buildTrajectory, durableMessageCount } from "./trajectory.js";
 import { createComposerKnobs, REASONING_EFFORT_LEVELS, REASONING_EFFORT_LABELS } from "./composer-knobs.js";
 import { approvalRiskLabel } from "./interaction-risk.js";
 import { approvalCardHtml, approvalCardMissingHtml } from "./interaction-card.js";
@@ -1413,7 +1413,7 @@ function renderTrajectory(snapshot, active = isViewActive(dockState, "trajectory
     // 轨迹基于"已加载的可见窗口"：把窗口边界显式告诉视图，长会话才不会让人
     // 以为轨迹丢了早期内容；hasMore 时提供"加载更早"入口。
     window: {
-      messages: (snapshot.conversation || []).length,
+      messages: durableMessageCount(snapshot.conversation || []),
       total: Number(snapshot.total_messages || 0),
       hasMore: Boolean(snapshot.has_more_history)
     }
