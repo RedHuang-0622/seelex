@@ -25,14 +25,18 @@ import (
 // 端口回答"这次调用为什么失败"，协议码回答"回给对端的 error.code 是什么"；
 // P1 的 RPC 层负责把前者映射到后者（LEASE_HELD / EPOCH_STALE / SESSION_NOT_FOUND …）。
 var (
-	ErrSessionNotFound  = errors.New("hub: session not found")
-	ErrLeaseHeld        = errors.New("hub: lease held by another upid")
-	ErrLeaseStale       = errors.New("hub: lease epoch is stale")
-	ErrLeaseNotFound    = errors.New("hub: no lease for session")
-	ErrObserverNotFound = errors.New("hub: observer not found")
-	ErrObserverExists   = errors.New("hub: observer already registered")
-	ErrHostNotBound     = errors.New("hub: session has no bound host")
-	ErrHostConflict     = errors.New("hub: session already bound to another upid")
+	ErrSessionNotFound = errors.New("hub: session not found")
+	// ErrSessionDataNotFound 表示索引所指会话尚无持久数据（典型为 index-only
+	// 草稿）。它与 ErrSessionNotFound 不同：会话身份存在，只是数据门禁为空，
+	// 删除流程应继续移除索引行。
+	ErrSessionDataNotFound = errors.New("hub: session has no persisted data")
+	ErrLeaseHeld           = errors.New("hub: lease held by another upid")
+	ErrLeaseStale          = errors.New("hub: lease epoch is stale")
+	ErrLeaseNotFound       = errors.New("hub: no lease for session")
+	ErrObserverNotFound    = errors.New("hub: observer not found")
+	ErrObserverExists      = errors.New("hub: observer already registered")
+	ErrHostNotBound        = errors.New("hub: session has no bound host")
+	ErrHostConflict        = errors.New("hub: session already bound to another upid")
 )
 
 // SessionIndex 是控制板里的会话索引（派生数据：与 store 不一致时以 store 为准）。

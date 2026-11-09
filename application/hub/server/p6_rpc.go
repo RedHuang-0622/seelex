@@ -47,6 +47,17 @@ func handleSessionDelete(ctx context.Context, s *Server, _ *connState, frame con
 		return nil, protocolError(contracthub.ErrCodeSessionNotFound, "session.delete 缺少 session_id",
 			"删除必须指名会话：板不会替你猜一个")
 	}
+	// 索引准入先于任何宿主/存储动作：它回答"删除目标是否存在"。没有这一道，
+	// 未知 ID 会一路落到静态删除器并被误报成 READ_FAILED。
+	if _, err := s.opts.Index.Get(ctx, sessionID); err != nil {
+		if errors.Is(err, apphub.ErrSessionNotFound) {
+			return nil, protocolError(contracthub.ErrCodeSessionNotFound,
+				fmt.Sprintf("会话 %q 不存在", sessionID),
+				"先刷新会话列表；索引是删除管理的准入事实")
+		}
+		return nil, protocolError(LocalCodeReadFailed, "读取会话索引失败: "+err.Error(),
+			"索引是派生数据；先修复索引读取，再重试删除")
+	}
 	if _, _, bound := s.hostBindingOf(sessionID); bound {
 		// 运行中：宿主先清自己的进程内状态与存储目录，随后由本流程淘汰进程。
 		if _, refusal := s.invokeOwner(ctx, sessionID, contracthub.MethodSessionDelete, apphub.UnitMethodSessionDelete, params); refusal != nil {
@@ -62,7 +73,8 @@ func handleSessionDelete(ctx context.Context, s *Server, _ *connState, frame con
 				"宿主可能已经退出；存储已删除，租约到期由 TTL 兜底")
 		}
 	} else if s.dataDeleter != nil {
-		if err := s.dataDeleter.DeleteSessionData(ctx, sessionID); err != nil {
+		if err := s.dataDeleter.DeleteSessionData(ctx, sessionID); err != nil &&
+			!errors.Is(err, apphub.ErrSessionDataNotFound) {
 			return nil, protocolError(LocalCodeReadFailed, "删除会话存储失败: "+err.Error(),
 				"存储目录可能被占用；重试或手工检查数据根")
 		}

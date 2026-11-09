@@ -56,6 +56,9 @@
 `host.append` 保留为 v19 兼容方法名，但 v20 起只返回显式迁移错误，既不落盘也不发布。
 `host.subsession.reclaim` 只委托给注入的 `SubsessionReclaimer`：目标必须属于主会话的
 持久团队计划或绑定账本，删除与解绑由 hub 的无写权作用域完成。
+`session.delete` 先过索引准入，再按活宿主/静态数据两条路径删除。休眠会话的
+`ErrSessionDataNotFound` 只表示“索引存在但尚未物化持久数据”，它通过数据门禁并继续
+`Index.Remove`；未知会话仍回 `SESSION_NOT_FOUND`，读盘/身份/删除失败回 `READ_FAILED`。
 `frontend.close` 只关闭调用方：先停推送/观察者并断连接，再调用 `FrontendKiller` 终止
 hello 上报的 PID。`board.shutdown(wait=true)` 的全局顺序固定为在线 sessiond 全部退出 →
 所有在线 frontend 被吊销并终止 → hub 最后退出。
