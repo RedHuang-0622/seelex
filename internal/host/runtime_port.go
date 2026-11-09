@@ -164,7 +164,7 @@ func (port RuntimePort) VisibleTools(ctx context.Context) []model.Tool {
 	tools := port.Runtime.VisibleTools(ctx)
 	result := make([]model.Tool, 0, len(tools))
 	for _, tool := range tools {
-		result = append(result, model.Tool{Name: tool.Name, Description: tool.Description})
+		result = append(result, model.Tool{Name: tool.Name, Description: tool.Description, SchemaTokens: tool.SchemaTokens})
 	}
 	return result
 }
