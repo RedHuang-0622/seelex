@@ -21,9 +21,9 @@ import {
   renderTrajectoryRow
 } from "./trajectory.js";
 
-function toolPair(id, name, status = "success", duration = 1_200_000_000, totalChars = 9000) {
+function toolPair(id, name, status = "success", duration = 1_200_000_000, totalChars = 9000, argumentsJSON = "{}") {
   return [
-    { id: `${id}-start`, role: "tool", tool: { id, name, arguments: "{}", status: "running" }, created_at: "2026-08-25T10:00:02Z" },
+    { id: `${id}-start`, role: "tool", tool: { id, name, arguments: argumentsJSON, status: "running" }, created_at: "2026-08-25T10:00:02Z" },
     { id: `${id}-end`, role: "tool_result", content: "preview", tool: { id, name, result: "preview", status, duration, total_chars: totalChars, truncated: true }, created_at: "2026-08-25T10:00:03Z" }
   ];
 }
@@ -71,6 +71,18 @@ test("T3.7 error tool keeps consistent state across views", () => {
   assert.match(row, /500ms/);
   assert.match(chip, /128 B/);
   assert.match(row, /128 B/);
+});
+
+test("T3.7 running and completed tool rows both expose the same invocation in conversation and trajectory", () => {
+  const command = '{"command":"Get-ChildItem -Force | Select-Object Name"}';
+  const messages = toolPair("call-bash", "bash", "success", 500_000_000, 128, command);
+  const chipEntry = findConversationToolEntry(renderConversationModel(messages), "tool:call-bash");
+  assert.ok(chipEntry);
+  const tool = buildTrajectory(messages).find((record) => record.kind === "tool");
+  const row = renderTrajectoryRow(tool, tool.key, new Map());
+
+  assert.match(chipEntry.html, /class="tool-command"[^>]*>Get-ChildItem -Force/);
+  assert.match(row, /class="trajectory-invocation"[^>]*>Get-ChildItem -Force/);
 });
 
 test("T3.8 empty conversation renders without tool rows", () => {

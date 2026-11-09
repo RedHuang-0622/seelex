@@ -1585,6 +1585,15 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   background: transparent;
 }
 .tool-domain-list .tool-call-summary:hover { background: var(--surface-2); }
+.tool-domain[open] .tool-domain-list .tool-call-row:not([open]) > .tool-call-summary {
+  grid-template-columns: 8px 14px minmax(5.5rem, max-content) minmax(0, 1fr) auto auto;
+}
+.tool-domain[open] .tool-domain-list .tool-call-row:not([open]) > .tool-call-summary .tool-command,
+.tool-domain[open] .tool-domain-list .tool-call-row:not([open]) > .tool-call-summary .tool-state,
+.tool-domain[open] .tool-domain-list .tool-call-row:not([open]) > .tool-call-summary .tool-meta {
+  display: block;
+}
+.tool-command.is-missing { color: var(--faint); font-style: italic; }
 .tool-domain-list .tool-call-drawer {
   margin-top: 0;
   border: 0;
@@ -1873,7 +1882,25 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .trajectory-kind.is-tool { color: var(--muted); }
 .trajectory-kind.is-error { color: var(--status-failed); }
 .trajectory-kind.is-notice, .trajectory-kind.is-system { color: var(--faint); }
-.trajectory-name { overflow: hidden; color: var(--text-soft); text-overflow: ellipsis; white-space: nowrap; }
+.trajectory-name {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+  overflow: hidden;
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+.trajectory-name-label { flex: none; }
+.trajectory-invocation {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--faint);
+  font: 500 10px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trajectory-invocation.is-missing { font-style: italic; }
 .trajectory-status { font: 750 10px var(--font-mono); text-align: right; }
 .trajectory-status.is-success,
 .trajectory-status.is-running { color: var(--muted); }

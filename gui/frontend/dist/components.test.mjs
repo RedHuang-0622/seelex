@@ -501,6 +501,25 @@ test("consecutive tools expose the latest summary, then all calls, then each cal
   assert.equal(two.items.find(item => item.meta?.kind === "tool")?.key, tools[0].key, "工具域 key 必须稳定，才能做滚动更新而不是重建");
 });
 
+test("expanded tool domains render every member's invocation and mark missing input", async () => {
+  const model = renderConversationModel([
+    { id: "tool-1", role: "tool", tool: { id: "call-1", name: "read_file", arguments: "{\"path\":\"a.go\"}", status: "success" } },
+    { id: "tool-2", role: "tool", tool: { id: "call-2", name: "bash", arguments: "{\"command\":\"pwd\"}", status: "running" } },
+    { id: "tool-3", role: "tool", tool: { id: "call-3", name: "grep_search", status: "success" } }
+  ]);
+  const html = model.items.find(item => item.meta?.kind === "tool")?.html || "";
+  assert.match(html, /class="tool-command"[^>]*>a\.go/);
+  assert.match(html, /class="tool-command"[^>]*>pwd/);
+  assert.match(html, /class="tool-command is-missing"[^>]*>入参未记录/);
+
+  const css = await readFile(new URL("./styles.css", import.meta.url), "utf8");
+  const layoutRule = css.match(/\.tool-domain\[open\][^{]*\.tool-domain-list[^{]*\.tool-call-row:not\(\[open\]\)[^{]*\.tool-call-summary\s*\{[^}]*grid-template-columns:[^}]*\}/s)?.[0] || "";
+  const visibilityRule = css.match(/\.tool-domain\[open\][^{]*\.tool-domain-list[^{]*\.tool-call-row:not\(\[open\]\)[^{]*\.tool-command[^{]*\{[^}]*display:\s*block[^}]*\}/s)?.[0] || "";
+  assert.match(layoutRule, /grid-template-columns:/, "展开工具域后，子工具行必须使用完整摘要列");
+  assert.match(visibilityRule, /\.tool-state/, "展开工具域后，子工具状态也必须可见");
+  assert.match(visibilityRule, /\.tool-meta/, "展开工具域后，子工具耗时和体积也必须可见");
+});
+
 test("正文使用无外框 article", async () => {
   const css = await readFile(new URL("./styles.css", import.meta.url), "utf8");
   assert.match(

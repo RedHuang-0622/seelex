@@ -751,10 +751,11 @@ function renderToolCall(tool, key, above = false, below = false, payloads = new 
   const joined = joinedAttrs(above, below);
   const running = status.phase === "running";
   const invocation = toolInvocationSummary(tool);
+  const invocationLabel = invocation || "入参未记录";
   const inputKey = `${key}-in`;
   const outputKey = `${key}-out`;
   const groupLabel = toolCount > 1 ? ` · 最近 1/${toolCount}` : "";
-  const wheelLabel = `${tool.name} · ${status.label}${invocation ? ` · ${invocation}` : ""}${groupLabel}`;
+  const wheelLabel = `${tool.name} · ${status.label} · ${invocationLabel}${groupLabel}`;
   const metrics = [formatDuration(tool.duration), chatChipSize(tool)].filter(Boolean).join(" · ");
   const isDomain = Array.isArray(domainMembers) && domainMembers.length > 1;
   const presented = isDomain ? null : presentTool(tool);
@@ -776,7 +777,7 @@ function renderToolCall(tool, key, above = false, below = false, payloads = new 
       <span class="tool-call-caret" aria-hidden="true"></span>
       <span class="tool-symbol">${icon(toolKindIcon(tool.toolKind), 13)}</span>
       <span class="tool-name-cluster"><strong class="chat-chip-name tool-call-name" data-tool-label="${escapeHtml(tool.name)}" data-motion-purpose="feedback" data-motion-trigger="state-change" data-motion-phase="${running ? "running" : status.phase}">${escapeHtml(tool.name)}</strong>${toolCount > 1 ? `<span class="tool-group-count" title="这一工具域共 ${toolCount} 次调用；此处只显示最新一次">${toolCount}</span>` : ""}</span>
-      ${invocation ? `<span class="tool-command">${escapeHtml(invocation)}</span>` : '<span class="tool-command"></span>'}
+      <span class="tool-command${invocation ? "" : " is-missing"}" title="${escapeHtml(invocation ? invocation : "这条工具调用没有记录入参")}">${escapeHtml(invocationLabel)}</span>
       <span class="tool-state">${icon(status.icon, 11)} ${status.label}</span>
       <span class="tool-meta">${escapeHtml(metrics)}</span>
     </summary>
@@ -938,10 +939,10 @@ function structuredInvocationSummary(name, parsed) {
   return "";
 }
 
-function toolInvocationSummary(tool) {
+export function toolInvocationSummary(tool) {
   const raw = String(tool.input || "").trim();
   if (!raw) return "";
-  let summary = raw;
+  let summary = "";
   try {
     const parsed = JSON.parse(raw);
     const name = String(tool.name || "").trim().toLowerCase();
@@ -952,12 +953,10 @@ function toolInvocationSummary(tool) {
         parsed?.pattern || parsed?.query || parsed?.url || ""
       ).trim();
     }
-    if (!summary && parsed && typeof parsed === "object" && Object.keys(parsed).length > 0) {
-      summary = JSON.stringify(parsed);
-    }
   } catch {
     // Non-JSON tool arguments remain visible as their original compact text.
   }
+  if (!summary) summary = raw;
   summary = summary.replace(/\s+/g, " ").trim();
   return summary.length > 180 ? `${summary.slice(0, 177)}…` : summary;
 }

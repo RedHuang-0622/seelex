@@ -950,6 +950,32 @@ test("renders context axis empty state", () => {
   assert.match(html, /context-axis-empty/);
 });
 
+test("tool rows render invocation summaries in both historical and running states", () => {
+  const command = '{"command":"Get-ChildItem -Force | Select-Object Name"}';
+  const running = buildTrajectory([
+    { id: "live-start", role: "tool", tool: { id: "call-live", name: "bash", arguments: command, status: "running" } }
+  ])[0];
+  const completed = buildTrajectory([
+    toolStart("call-done", "bash", command),
+    toolEnd("call-done", "bash", "ok")
+  ])[0];
+
+  for (const record of [running, completed]) {
+    const html = renderTrajectoryRow(record, record.key, new Map());
+    assert.match(html, /class="trajectory-invocation"/);
+    assert.match(html, /Get-ChildItem -Force/);
+  }
+});
+
+test("tool rows say when input was not recorded instead of inventing a command", () => {
+  const record = buildTrajectory([
+    { id: "missing-input", role: "tool", tool: { id: "call-missing", name: "bash", status: "success" } }
+  ])[0];
+  const html = renderTrajectoryRow(record, record.key, new Map());
+  assert.match(html, /class="trajectory-invocation is-missing"[^>]*>入参未记录/);
+  assert.doesNotMatch(html, /trajectory-invocation[^>]*>[^<]*bash/);
+});
+
 test("row rendering keeps duration and size columns", () => {
   const payloads = new Map();
   const records = buildTrajectory([

@@ -17,7 +17,7 @@ import {
   compactionRangeText,
   compactionReasonLabel
 } from "./compaction-format.js";
-import { renderToolIODetail } from "./components.js";
+import { renderToolIODetail, toolInvocationSummary } from "./components.js";
 
 // 既有调用方从本模块取区间渲染（口径的唯一实现在 compaction-format.js）。
 export { compactionRangeText };
@@ -945,6 +945,8 @@ export function renderTrajectoryRow(record, key, payloads, selected = false) {
   const statusLabel = statusLabelOf(record.status);
   const duration = record.duration ? formatDuration(record.duration) : (record.status === "running" ? "运行中" : "");
   const size = trajectorySize(record);
+  const invocation = record.kind === "tool" ? toolInvocationSummary(record) : "";
+  const invocationLabel = invocation || (record.kind === "tool" ? "入参未记录" : "");
   const input = prettyValue(record.input);
   const output = prettyValue(record.output);
   const inputKey = `${key}-in`;
@@ -959,7 +961,7 @@ export function renderTrajectoryRow(record, key, payloads, selected = false) {
     <span class="trajectory-row-main" role="row">
       <time datetime="${escapeHtml(record.startedAt || "")}">${escapeHtml(formatTime(record.startedAt))}</time>
       <span class="trajectory-kind is-${escapeHtml(record.kind)}">${trajectoryKindIcon(record.kind)}${escapeHtml(trajectoryKindLabel(record.kind))}</span>
-      <strong class="trajectory-name" title="${escapeHtml(record.name)}">${escapeHtml(record.name)}</strong>
+      <strong class="trajectory-name" title="${escapeHtml(record.name)}"><span class="trajectory-name-label">${escapeHtml(record.name)}</span>${invocationLabel ? `<span class="trajectory-invocation${invocation ? "" : " is-missing"}" title="${escapeHtml(invocation ? invocation : "这条工具调用没有记录入参")}">${escapeHtml(invocationLabel)}</span>` : ""}</strong>
       <span class="trajectory-status ${statusClass}">${escapeHtml(statusLabel)}</span>
       <span class="trajectory-duration">${escapeHtml(duration)}</span>
       <span class="trajectory-size">${escapeHtml(size)}</span>
