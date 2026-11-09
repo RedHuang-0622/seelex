@@ -22,6 +22,10 @@ owner、观察者、debug 面、hub-owned tray 和关闭顺序。托盘只管理
 - `hub_edit_fork.go`：`session.edit_and_fork` 的板侧写臂。父 sessiond 返回
   resolve/validate 后的 fork plan；这里用板的全权 store scope 写 child 与 context，
   绑定父工作区，避免 sessiond 越过 D11 写另一个会话。
+- `hub_session_delete.go`：休眠会话的持久数据删除端。绑定存在时走显式项目作用域；
+  未绑定时按 session 哈希定位并核验目录身份。无持久数据返回
+  `application/hub.ErrSessionDataNotFound`，由 RPC 层作为 index-only 的合法通过态，
+  与真实读盘、身份或删除错误分开。
 - `hub_debug*.go`：debug 监听与单次线协议调用。
 - `hub_launch.go`：拉起 sessiond 的启动器；`HubHostLauncher` 装配点把子进程
   stdout/stderr 接进 `hub_launch_log.go` 的启动日志（数据根取 `--store-path` 的父目录）。
