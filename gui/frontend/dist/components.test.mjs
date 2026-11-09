@@ -885,22 +885,22 @@ test("工具域分组行显示该域最新一次调用的类别图标", () => {
   assert.match(symbol[1], /M21\.174 6\.812/, "分组行应渲染最新成员的 write 分类图标");
 });
 
-test("收束态工具行只显示工具类型，不带行框、命令、状态和元数据", async () => {
+test("收束态工具行显示类型与入参摘要，不带行框、状态和元数据", async () => {
   const rules = cssRules(await readFile(new URL("./styles.css", import.meta.url), "utf8"));
   const summaryRule = rules.find(rule =>
     rule.selector.split(",").map(part => part.trim()).includes(".tool-call-row:not([open]) > .tool-call-summary")
   );
   assert.ok(summaryRule, "收束态摘要必须有单独的布局规则");
-  assert.match(summaryRule.body, /grid-template-columns:\s*8px\s+14px\s+minmax\(0,\s*1fr\)/);
+  assert.match(summaryRule.body, /grid-template-columns:\s*8px\s+14px\s+minmax\(5\.5rem,\s*max-content\)\s+minmax\(0,\s*1fr\)/);
   assert.match(summaryRule.body, /border-color:\s*transparent/);
   assert.match(summaryRule.body, /background:\s*transparent/);
 
   const hiddenRule = rules.find(rule =>
     rule.selector.includes(".tool-call-row:not([open])") &&
-    rule.selector.includes(".tool-command") &&
     rule.selector.includes(".tool-state") &&
     rule.selector.includes(".tool-meta")
   );
-  assert.ok(hiddenRule, "收束态必须统一隐藏工具名之后的内容");
+  assert.ok(hiddenRule, "收束态必须隐藏工具名与入参之后的状态/元数据");
+  assert.doesNotMatch(hiddenRule.selector, /\.tool-command/, "入参摘要必须留在收束态可见");
   assert.match(hiddenRule.body, /display:\s*none/);
 });

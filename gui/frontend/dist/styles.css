@@ -1380,7 +1380,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   background: transparent;
 }
 .tool-call-row:not([open]) > .tool-call-summary {
-  grid-template-columns: 8px 14px minmax(0, 1fr);
+  grid-template-columns: 8px 14px minmax(5.5rem, max-content) minmax(0, 1fr);
   border-color: transparent;
   background: transparent;
 }
@@ -1388,7 +1388,6 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   border-color: transparent;
   background: color-mix(in srgb, var(--surface-2) 72%, transparent);
 }
-.tool-call-row:not([open]) > .tool-call-summary .tool-command,
 .tool-call-row:not([open]) > .tool-call-summary .tool-state,
 .tool-call-row:not([open]) > .tool-call-summary .tool-meta {
   display: none;
