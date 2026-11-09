@@ -172,7 +172,7 @@ const elements = Object.fromEntries([
   // 顶栏即标题栏：窗口三键与它们的宿主（无 Wails 运行时时整块保持 hidden）。
   "window-controls", "window-min", "window-max", "window-close",
   "session-list", "session-count", "new-session",
-  "plugin-list", "plugin-count", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-skill-count", "account-list", "account-count", "endpoint-quota-view", "endpoint-quota-count", "conversation", "trajectory",
+  "plugin-list", "plugin-count", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-skill-count", "account-list", "account-count", "endpoint-quota-view", "endpoint-quota-count", "conversation", "conversation-tabs", "trajectory",
   "empty-state", "composer", "prompt", "composer-status", "stop-button", "send-button", "branch-origin",
   "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "work-section", "work-count", "workbench-summary-view", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "history-search-section", "history-search-form", "history-search-input", "history-search-view", "history-search-count", "skill-list", "history-bar",
   "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins",
@@ -312,9 +312,6 @@ function readDockState() {
 }
 
 let dockState = readDockState();
-// 主视图页签条已删：主视图只剩「对话」。旧 localStorage 里若存过 main=trajectory，
-// 页签没了就再也切不回来（对话区还被隐藏着），所以入口处强制归位到对话。
-dockState.active.main = "conversation";
 
 function persistDockState() {
   try {
@@ -324,17 +321,15 @@ function persistDockState() {
   }
 }
 
-// dockTabBar 取某一栏的页签宿主。主视图的页签条已删（用户口径 2026-10-31：
-// 「对话 / 轨迹」那一排不要了），所以 main 没有宿主——调用方一律按"可能没有"
-// 处理（renderTabBar / bindDockTabs 都在缺宿主时整块跳过）。
+// dockTabBar 取某一栏的页签宿主：中栏恢复「对话 / 轨迹」两个会话页签，右栏
+// 继续承载状态、工作台、资源管理器与终端。
 function dockTabBar(region) {
-  return region === "main" ? null : elements["right-tabs"];
+  return region === "main" ? elements["conversation-tabs"] : elements["right-tabs"];
 }
 
 function renderTabBar(region) {
   const bar = dockTabBar(region);
-  // 主视图页签条已删（用户口径 2026-10-31：那一排「对话 / 轨迹」不要了），
-  // main 区域因此没有页签宿主；缺宿主就整块跳过，不建空壳也不报错。
+  // 宿主缺失时整块跳过，保持浏览器预览与裁剪构建的容错。
   if (!bar) return;
   const className = region === "main" ? "conversation-tab" : "right-tab";
   bar.innerHTML = dockState.layout[region].map(view => {

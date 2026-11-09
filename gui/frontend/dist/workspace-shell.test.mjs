@@ -63,6 +63,25 @@ test("left navigation is a standalone rail beside the task list", () => {
   assert.doesNotMatch(app, /seelex\.left-nav\.collapsed/, "导航已固定为图标窄轨，不再记忆折叠状态");
 });
 
+test("conversation and trajectory tabs are restored above the middle workspace", () => {
+  const tabs = html.match(/<nav[^>]+id="conversation-tabs"[^>]*><\/nav>/)?.[0] || "";
+  assert.ok(tabs, "中栏顶部必须恢复「对话 / 轨迹」页签宿主");
+  assert.match(tabs, /role="tablist"/);
+  assert.match(tabs, /aria-label="对话区视图"/);
+  const workspaceStart = html.indexOf('<main class="workspace">');
+  const tabsStart = html.indexOf(tabs);
+  const mainHostStart = html.indexOf('id="main-host"');
+  assert.ok(workspaceStart >= 0 && tabsStart > workspaceStart && tabsStart < mainHostStart,
+    "页签宿主必须在 workspace 顶部、主视图内容之前");
+
+  assert.match(app, /"conversation-tabs"/, "app.js 必须取得中栏页签宿主");
+  assert.match(app, /region === "main" \? elements\["conversation-tabs"\] : elements\["right-tabs"\]/,
+    "主区域页签必须真正接回 dockTabBar");
+  assert.doesNotMatch(app, /dockState\.active\.main = "conversation"/,
+    "不能在入口强制把主视图锁死为对话，否则轨迹页签仍切不过去");
+  assert.match(app, /bindDockTabs\("main"\)/, "主区域页签必须绑定点击与键盘切换");
+});
+
 test("left navigation stays mode-owned black or white, not skin-owned", () => {
   assert.match(css, /--left-nav-bg:\s*#ffffff/, "浅色导航必须是纯白");
   assert.match(
