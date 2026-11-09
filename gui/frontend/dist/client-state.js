@@ -88,6 +88,14 @@ export function createGUIClient(options) {
     return liveTurn ? overlayLiveTurn(base, liveTurn) : base;
   }
 
+  // projectEventSnapshot 是事件投影的唯一下游出口：实时事件与 gap 重放都必须
+  // 先更新 liveTurn/pending 的本地身份，再经同一份 overlay + 乐观提交投影落地。
+  // 重放若只调 protocol.applyEvent，会绕过 pending 认领，把乐观用户行和权威
+  // 用户行同时留在会话里。
+  function projectEventSnapshot(value) {
+    return projectOptimisticSubmissions(withLiveTurnOverlay(mergeProcessContext(value)));
+  }
+
   async function refresh(request = {}) {
     refreshQueued = true;
     refreshScroll = mergeScrollMode(refreshScroll, requestedScrollMode(request));
@@ -220,7 +228,7 @@ export function createGUIClient(options) {
       reportApplied();
       return;
     }
-    snapshot = projectOptimisticSubmissions(withLiveTurnOverlay(mergeProcessContext(result.snapshot)));
+    snapshot = projectEventSnapshot(result.snapshot);
     if (Number(event.source_seq || 0) > lastSourceSeq) {
       lastSourceSeq = Number(event.source_seq || 0);
     }
@@ -501,10 +509,13 @@ export function createGUIClient(options) {
     catch { return false; }
     if (!outcome || !outcome.covered || !Array.isArray(outcome.events)) return false;
     for (const item of outcome.events) {
+      // 重放与实时投递是同一事实的两个到达路径：liveTurn 身份、pending 认领
+      // 和最终投影必须共用同一入口，不能在这里退化成裸 applyEvent。
+      rememberLiveTurnEvent(item);
       const step = applyEvent(snapshot, item, lastEventSeq, snapshotRevisionFloor);
       if (step.error || step.needsRefresh) return false;
       lastEventSeq = step.lastSeq;
-      snapshot = withLiveTurnOverlay(mergeProcessContext(step.snapshot));
+      snapshot = projectEventSnapshot(step.snapshot);
       if (step.changed) options.onIncremental(snapshot, step.changed, step.payload);
     }
     return true;

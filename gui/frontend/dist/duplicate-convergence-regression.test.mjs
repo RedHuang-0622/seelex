@@ -93,6 +93,65 @@ test("loading 时未认领的 pending 不与持久用户行重复", async () => 
   );
 });
 
+test("gap 重放中的权威用户行必须收编乐观提交", async () => {
+  const client = createGUIClient({
+    loadSnapshot: async () => liveSnapshot(1),
+    onSnapshot() {},
+    onIncremental() {},
+    replay: async () => ({
+      covered: true,
+      events: [
+        {
+          protocol_version: 1,
+          delivery_seq: 2,
+          revision: 2,
+          request_id: "turn-replay-dup",
+          session_id: "session-dup",
+          kind: "turn.started",
+          payload: { turn_id: "turn-replay-dup", input: "咋说" }
+        },
+        {
+          protocol_version: 1,
+          delivery_seq: 3,
+          revision: 3,
+          request_id: "turn-replay-dup",
+          session_id: "session-dup",
+          kind: "message.added",
+          payload: { id: "user-replay-dup", role: "user", content: "咋说" }
+        }
+      ]
+    }),
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+  await client.handleEvent({
+    protocol_version: 1,
+    delivery_seq: 1,
+    revision: 2,
+    session_id: "session-dup",
+    kind: "message.added",
+    payload: { id: "user-earlier", role: "user", content: "早先输入" }
+  });
+  assert.equal(client.beginSubmission("client-replay-dup", "咋说"), true);
+
+  // delivery_seq=3 出现缺口，宿主用 2..3 的重放窗口补齐。
+  await client.handleEvent({
+    protocol_version: 1,
+    delivery_seq: 3,
+    revision: 4,
+    request_id: "turn-replay-dup",
+    session_id: "session-dup",
+    kind: "message.added",
+    payload: { id: "user-replay-dup", role: "user", content: "咋说" }
+  });
+
+  assert.deepEqual(
+    client.current().conversation.map(message => `${message.role}:${message.content}`),
+    ["user:早先输入", "user:咋说"],
+    "gap 重放必须走与实时事件相同的乐观提交收编出口，不能把 pending 与权威行同时保留"
+  );
+});
+
 // 病灶 B:输出完成时 assistant 重复——raw 路径(item.delta→turn.completed)没有
 // message.added;持久正文与流式草稿存在空白差异时,逐字节 includes 判"未到位",
 // overlay 把流式行再画一遍(截图里的双份回答)。

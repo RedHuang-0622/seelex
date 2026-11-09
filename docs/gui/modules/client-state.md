@@ -52,6 +52,11 @@ Event kinds 白名单只包含 reducer 能安全归并的类型。`snapshot.chan
 `covered=false`（窗口已淘汰、宿主不支持补取）或补取途中又不一致，才整份重拉并
 把水位落到 `gapSeq`。
 
+重放事件与实时事件必须经过同一份本地身份与投影出口：先更新 `liveTurn` / pending
+认领，再执行 overlay 与 `projectOptimisticSubmissions`。重放若只调用
+`protocol.applyEvent`，会绕过 pending 收编，使乐观用户行和重放出的权威用户行同时
+留在会话里，表现为 loading 阶段的用户输入重复。
+
 每次应用结束（含重拉后）客户端向宿主回报应用水位（`Bridge.AckEvents`）。宿主
 因此不需要用轮询猜自己漏没漏事件；重复投递由第 3 步的去重规则吸收。
 
@@ -118,6 +123,8 @@ event 先提高客户端 revision；慢 Snapshot 返回更低 revision 时被拒
 - `protocol.test.mjs:17-92`：版本、add/delta、seq gap、未知事件、旧事件、同 revision、runtime/interaction。
 - `client-state.test.mjs`：无刷新 delta、gap refresh、旧 Snapshot、delta replay、
   缺口增量补取（不重拉）、补不齐时回落权威快照并落到 `gapSeq`、一次应用失败不卡死事件链。
+- `duplicate-convergence-regression.test.mjs`：gap 重放中的权威用户行必须收编
+  乐观提交，不得与 pending 投影同屏。
 - 测试不需要 WebView、Wails 或 DOM。
 
 ## 8. 审查清单
