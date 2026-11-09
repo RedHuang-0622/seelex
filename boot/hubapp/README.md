@@ -23,7 +23,15 @@ owner、观察者、debug 面、hub-owned tray 和关闭顺序。托盘只管理
   resolve/validate 后的 fork plan；这里用板的全权 store scope 写 child 与 context，
   绑定父工作区，避免 sessiond 越过 D11 写另一个会话。
 - `hub_debug*.go`：debug 监听与单次线协议调用。
-- `hub_launch.go`：拉起 sessiond 的启动器。
+- `hub_launch.go`：拉起 sessiond 的启动器；`HubHostLauncher` 装配点把子进程
+  stdout/stderr 接进 `hub_launch_log.go` 的启动日志（数据根取 `--store-path` 的父目录）。
+- `hub_launch_log.go`：sessiond 启动观测的落盘面——`<数据根>/logs/sessiond-launch-<YYYYMMDD>.log`
+  按天滚动的追加日志。**hub 是唯一写者**（子进程输出经 exec 管道由 hub 的拷贝
+  goroutine 写入，不存在 Windows 多进程交叉写坏），日志里能看到每次 launch 标记、
+  sessiondapp 的分段探针行（`[probe] stage=<name> ms=<n>`，见 `boot/sessiondapp`
+  README）与宿主"冷启动：进程启动 → host.register 完成"读数。logs/ 属用户数据区：
+  本文件只有追加动作，**没有任何清理/轮转删除逻辑**；拿不到数据根（hub 未带
+  `--store-path`）或日志建不了时显式降级为旧行为（输出丢弃），观测面故障不堵唤醒路。
 - `tray.go`：split 常驻形态的 hub 托盘；打开 GUI 时注入 hub state、hub/sessiond
   binary 与 `SEELEX_HUB_OWNS_TRAY=1`，使 GUI 只作为可关闭窗口前端。
 
@@ -49,6 +57,7 @@ owner、观察者、debug 面、hub-owned tray 和关闭顺序。托盘只管理
 
 ```text
 go test ./boot/hubapp -count=1 -timeout=180s
+go test ./boot/hubapp -run TestSessiondLaunchLog -count=1 -v
 go test ./test -run TestHubHasNoFrontendOrEngineDependencies -count=1
 ```
 

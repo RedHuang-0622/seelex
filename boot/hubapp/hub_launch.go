@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/boot/shared"
@@ -32,10 +35,12 @@ type SessiondLauncherOptions struct {
 	PipePath string
 	// Env 覆盖子进程环境（nil = 继承当前进程）。
 	Env []string
-	// Out / ErrOut 是子进程 stdout/stderr 的去处（nil = 丢弃：常驻进程的输出
-	// 不该把 hub 的控制台刷满；排障时用日志文件）。
-	Out    *os.File
-	ErrOut *os.File
+	// Out / ErrOut 是子进程 stdout/stderr 的去处（nil = 丢弃）。生产装配指向
+	// sessiondLaunchLog（数据根下按天滚动的启动日志，hub 是唯一写者）：宿主的
+	// 装配回显、分段探针行（`[probe] …`）与"冷启动：进程启动 → host.register"读数
+	// 都靠它落盘，GUI 分发路径才有现场可查。
+	Out    io.Writer
+	ErrOut io.Writer
 }
 
 // SessiondLauncher 是 apphub.HostLauncher 的真进程实现。
@@ -84,6 +89,12 @@ func (l *SessiondLauncher) Launch(_ context.Context, request apphub.LaunchReques
 	if l.opts.Env != nil {
 		command.Env = l.opts.Env
 	}
+	// 启动观测（最小实现）：每次 Launch 在日志里落一行，把"这一段冷启动读数
+	// 属于哪个会话"钉在时间线上。只观测，不参与控制流。
+	if l.opts.ErrOut != nil {
+		fmt.Fprintf(l.opts.ErrOut, "[probe] launch ts=%s session=%s binary=%s\n",
+			time.Now().Format(time.RFC3339Nano), sessionID, l.opts.Binary)
+	}
 	if l.opts.Out != nil {
 		command.Stdout = l.opts.Out
 	}
@@ -104,15 +115,38 @@ func (l *SessiondLauncher) Launch(_ context.Context, request apphub.LaunchReques
 // 返回 nil 不报错：hub 可以"只能被驱动用、不能自己拉宿主"（例如手工起了宿主
 // 的排障场景），此时唤醒会显式回 HOST_UNREACHABLE 而不是默默什么都不做。
 func HubHostLauncher(opts HubOptions) apphub.HostLauncher {
+	// 宿主输出落盘（冷启动观测）：数据根 = StorePath 的父目录，与 LedgerRoot
+	// 的取法同一口径。拿不到数据根（hub 没带 --store-path）就维持旧行为（丢弃），
+	// 日志建不了也只降级——观测面坏了不能把唤醒路堵死。
+	var sessiondOut io.Writer
+	logRoot := ""
+	if strings.TrimSpace(opts.StorePath) != "" {
+		logRoot = filepath.Dir(opts.StorePath)
+		launchLog := newSessiondLaunchLog(logRoot)
+		if err := launchLog.open(); err != nil {
+			fmt.Fprintf(orStdout(opts.Out), "宿主启动器：%v（子进程输出继续丢弃，冷启动读数只进 hub 控制台）\n", err)
+		} else {
+			sessiondOut = launchLog
+		}
+	}
 	launcher, err := NewSessiondLauncher(SessiondLauncherOptions{
 		Binary:    opts.SessiondBinary,
 		StorePath: opts.StorePath,
 		StateDir:  opts.StateDir,
 		PipePath:  opts.PipePath,
+		Out:       sessiondOut,
+		ErrOut:    sessiondOut,
 	})
 	if err != nil {
 		fmt.Fprintf(orStdout(opts.Out), "宿主启动器：%v（本板不能唤醒已淘汰会话，turn.on 会显式回 HOST_UNREACHABLE）\n", err)
 		return nil
+	}
+	if sessiondOut != nil {
+		fmt.Fprintf(sessiondOut, "[probe] hub-launcher ts=%s binary=%s log_root=%s\n",
+			time.Now().Format(time.RFC3339Nano), launcher.opts.Binary, logRoot)
+		fmt.Fprintf(orStdout(opts.Out), "宿主启动器：%s（唤醒走真进程，drain 后等待 host.register；输出日志 <数据根>/logs/sessiond-launch-<日>.log）\n",
+			launcher.opts.Binary)
+		return launcher
 	}
 	fmt.Fprintf(orStdout(opts.Out), "宿主启动器：%s（唤醒走真进程，drain 后等待 host.register）\n",
 		launcher.opts.Binary)
