@@ -30,7 +30,12 @@ type fakeApplication struct {
 	// snapshotMu 保护 snapshot：Bridge 中继 goroutine 持续 Snapshot()，
 	// 测试主 goroutine 的切换方法会改写它（-race 下必须互斥）。
 	snapshotMu sync.RWMutex
-	submitted  string
+	// snapshotCalls 记录视图快照读面（deps.ViewSnapshot.Snapshot，生产实现是
+	// session.attach + account.list + session.list + workspace.read 四条串行 RPC）
+	// 被调用的总次数（snapshotMu 保护）。"一次会话切换只读一遍快照"的读次数
+	// 断言用它对账（见 bridge_snapshot_once_test.go）。
+	snapshotCalls int
+	submitted     string
 	// submittedImages 是最近一次带图提交随行的图片元数据（桥面解析后交给 owner
 	// 的那一份）；纯文本提交留空。
 	submittedImages []dto.ComposerImage
@@ -141,9 +146,11 @@ func newFakeApplication() *fakeApplication {
 }
 
 func (fake *fakeApplication) Snapshot(_ context.Context) (application.Snapshot, error) {
-	fake.snapshotMu.RLock()
-	defer fake.snapshotMu.RUnlock()
-	return fake.snapshot, nil
+	fake.snapshotMu.Lock()
+	fake.snapshotCalls++
+	snapshot := fake.snapshot
+	fake.snapshotMu.Unlock()
+	return snapshot, nil
 }
 func (*fakeApplication) BeginGracefulShutdown(_ context.Context) {}
 func (*fakeApplication) WaitForIdle(context.Context) error       { return nil }
