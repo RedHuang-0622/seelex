@@ -1,6 +1,6 @@
 //go:build windows
 
-package hubapp
+package localhub
 
 import (
 	"errors"

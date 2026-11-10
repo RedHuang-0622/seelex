@@ -25,12 +25,6 @@ import (
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
-// ErrHubAlreadyRunning 是「本机已经有一个 hub」的显式判据。
-//
-// 第二个 hub 必须**立刻失败**而不是抢锁等待：它一旦启动就会覆盖
-// hub.endpoint.json，把已经连着的驱动指向一根没人听的管道。
-var ErrHubAlreadyRunning = errors.New("boot: 本机已有另一个 hub 在运行")
-
 // HubOptions 是 seelex-hub 一次装配的全部输入。
 //
 // 入口只把「参数 + 构建期版本」装进来，其余判断都在这里——这样第二个入口（或
@@ -176,7 +170,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 
 	bootID := opts.BootID
 	if bootID == "" {
-		bootID = currentBootID()
+		bootID = CurrentBootID()
 	}
 	if bootID == "" {
 		release()
@@ -552,7 +546,7 @@ func HubSelfCheck(opts HubOptions) (Health, error) {
 	}
 	bootID := opts.BootID
 	if bootID == "" {
-		bootID = currentBootID()
+		bootID = CurrentBootID()
 	}
 	if bootID == "" {
 		return Health{}, errors.New("boot: 无法确定本机 boot_id")

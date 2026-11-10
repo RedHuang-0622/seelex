@@ -2,7 +2,12 @@
 
 package boot
 
-// split_headless_test.go 钉住 headless 的 split 装配只吃统一端口。
+// split_headless_test.go 钉住 split+headless 的真板真宿主链路。
+//
+// 装配级判据（统一端口、关键缺失拒绝）随 M1（docs/2026-11-10-gui-slimming/plan.md）
+// 迁入 entry 包（boot/frontendapp/entry/split_headless_test.go，随被测函数归位）；
+// 这里保留依赖 boot 测试现场（startTestHub / RunHost / SessionReadInvocations）
+// 的跨进程判据，走导出面 `entry.SplitAttachHeadless`——不再经 test_facade 转发。
 
 import (
 	"context"
@@ -11,88 +16,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	frontendentry "github.com/RedHuang-0622/seelex/boot/frontendapp/entry"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
-	"github.com/RedHuang-0622/seelex/driver/port"
 	"github.com/RedHuang-0622/seelex/store"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
-
-type splitHeadlessCatalog struct{}
-
-func (splitHeadlessCatalog) ListSessions(context.Context) ([]port.SessionSummary, error) {
-	return []port.SessionSummary{{SessionID: "sess-headless", Title: "headless"}}, nil
-}
-
-type splitHeadlessReads struct{}
-
-func (splitHeadlessReads) Snapshot(context.Context, string, int) (port.Snapshot, error) {
-	return port.Snapshot{SessionID: "sess-headless"}, nil
-}
-
-func (splitHeadlessReads) History(context.Context, string, uint64, int) (port.HistoryPage, error) {
-	return port.HistoryPage{}, nil
-}
-
-type splitHeadlessTurns struct{}
-
-func (splitHeadlessTurns) StartTurn(context.Context, port.TurnRequest) (port.TurnReceipt, error) {
-	return port.TurnReceipt{Accepted: true}, nil
-}
-
-func (splitHeadlessTurns) StopTurn(context.Context, port.StopRequest) (port.StopReceipt, error) {
-	return port.StopReceipt{Accepted: true}, nil
-}
-
-type splitHeadlessAnswers struct{}
-
-func (splitHeadlessAnswers) AnswerInteraction(context.Context, port.AnswerRequest) (port.AnswerReceipt, error) {
-	return port.AnswerReceipt{Accepted: true}, nil
-}
-
-type splitHeadlessObservations struct{}
-
-func (splitHeadlessObservations) Observe(context.Context, port.ObservationOptions) (<-chan port.Push, error) {
-	return make(chan port.Push), nil
-}
-
-func (splitHeadlessObservations) Ack(context.Context, map[string]uint64) error { return nil }
-
-func TestSplitHeadlessDependenciesUseUnifiedPorts(t *testing.T) {
-	deps, view, err := splitHeadlessDependencies(DriverPorts{
-		Catalog:      splitHeadlessCatalog{},
-		Reads:        splitHeadlessReads{},
-		Turns:        splitHeadlessTurns{},
-		Answers:      splitHeadlessAnswers{},
-		Observations: splitHeadlessObservations{},
-	}, nil)
-	if err != nil {
-		t.Fatalf("关键端口齐全却装配失败：%v", err)
-	}
-	if deps.Snapshot == nil || deps.Submission == nil || deps.Catalog == nil || deps.Interaction == nil {
-		t.Fatalf("split headless 的关键格不齐：%+v", deps)
-	}
-	if view == nil {
-		t.Fatal("split headless 没有交出驱动侧视图状态")
-	}
-}
-
-func TestSplitHeadlessRefusesMissingCriticalPorts(t *testing.T) {
-	_, _, err := splitHeadlessDependencies(DriverPorts{}, nil)
-	if err == nil {
-		t.Fatal("空端口也装配成功：关键缺失必须拒绝启动")
-	}
-	for _, want := range []string{"catalog", "reads", "turns", "answers", "observations"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("拒绝文案没点名 %q：%v", want, err)
-		}
-	}
-}
 
 type splitHeadlessEchoTurn struct {
 	received chan string
@@ -178,7 +111,7 @@ func TestSplitHeadlessReachesTheSessiondRow(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	attached, err := attachSplitHeadless(ctx, SplitOptions{
+	attached, err := frontendentry.SplitAttachHeadless(ctx, SplitOptions{
 		StateDir: stateDir, PipePath: pipePath, Version: "split-headless-test", Out: io.Discard,
 	})
 	if err != nil {
@@ -210,11 +143,3 @@ func TestSplitHeadlessReachesTheSessiondRow(t *testing.T) {
 		t.Fatalf("45s 内宿主没有收到这一轮：headless 输入没有跨过板子")
 	}
 }
-
-var (
-	_ port.Catalog      = splitHeadlessCatalog{}
-	_ port.Reads        = splitHeadlessReads{}
-	_ port.Turns        = splitHeadlessTurns{}
-	_ port.Answers      = splitHeadlessAnswers{}
-	_ port.Observations = splitHeadlessObservations{}
-)

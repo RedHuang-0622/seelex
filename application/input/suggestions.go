@@ -5,7 +5,6 @@ package input
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -101,40 +100,15 @@ func (application *Application) Suggestions(value string) ([]Suggestion, error) 
 		}
 		all = append(all, application.deps.SkillSuggestions()...)
 	}
-	return filterSuggestions(prefix, all), nil
+	return dto.FilterSuggestions(prefix, all), nil
 }
 
 // SuggestionsFromCatalog applies the same filter and ordering to a catalog
 // carried by a frontend snapshot.
-func SuggestionsFromCatalog(value string, all []Suggestion) []Suggestion {
-	_, prefix, ok := Parse(value)
-	if !ok || strings.Contains(prefix, " ") || len(all) == 0 {
-		return nil
-	}
-	return filterSuggestions(prefix, all)
-}
-
-func filterSuggestions(prefix string, all []Suggestion) []Suggestion {
-	lower := strings.ToLower(prefix)
-	filtered := all[:0]
-	for _, suggestion := range all {
-		if lower == "" || strings.HasPrefix(strings.ToLower(suggestion.Text), lower) {
-			filtered = append(filtered, suggestion)
-		}
-	}
-	priority := map[string]int{
-		SuggestionKindCommand: 0,
-		SuggestionKindSkill:   1,
-		SuggestionKindPlugin:  2,
-	}
-	sort.SliceStable(filtered, func(i, j int) bool {
-		if priority[filtered[i].Kind] != priority[filtered[j].Kind] {
-			return priority[filtered[i].Kind] < priority[filtered[j].Kind]
-		}
-		return filtered[i].Text < filtered[j].Text
-	})
-	return append([]Suggestion(nil), filtered...)
-}
+//
+// 实现随 M4 下沉 contract/dto.FilterSuggestions（语法与词表本就在 dto）；
+// 本别名是包内与外部调用方的兼容面，调用点直连后删除。
+var SuggestionsFromCatalog = dto.FilterSuggestions
 
 // Catalog returns a stable copy of the complete command/skill/plugin directory.
 // Snapshot producers use it to carry completion candidates to split drivers;

@@ -1,9 +1,13 @@
+//go:build !gui
+
 package entry
 
 // split_tui_dependencies.go 是组合根到 TUI 的唯一字段搬运。
 //
-// 关键/边缘端口分级在 boot；端口到界面形状的适配在 tui。该文件不依赖构建标签，
-// 因为 gui 产物里也可能同时启动 TUI 观察者做双观察者判据。
+// 关键/边缘端口分级在 boot；端口到界面形状的适配在 tui。
+// 只在非 gui 产物编译（决议 2026-11-10，docs/2026-11-10-gui-slimming/plan.md）：
+// 每个前端产物只含自己，gui 产物不再携带 TUI 观察者——原"双观察者判据"的
+// gui 侧已改为第二个通用驱动观察者（boot/split_frontend_gui_test.go）。
 
 import (
 	"fmt"

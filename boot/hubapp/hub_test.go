@@ -141,7 +141,7 @@ func TestHubTakesOverStaleEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读新 endpoint: %v", err)
 	}
-	if current.PID != os.Getpid() || current.BootID != currentBootID() {
+	if current.PID != os.Getpid() || current.BootID != CurrentBootID() {
 		t.Fatalf("endpoint 未被接管: %+v", current)
 	}
 	if !strings.Contains(log.String(), "接管陈旧 endpoint") {

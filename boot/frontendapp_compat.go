@@ -34,15 +34,3 @@ func DialDriver(ctx context.Context, options DriverDialOptions) (*hubclient.Clie
 	}
 	return frontendapp.DialDriver(ctx, options)
 }
-
-func SplitAttachHeadless(ctx context.Context, opts SplitOptions) (frontendentry.HeadlessAttachment, error) {
-	supervisor, err := EnsureSplitBoard(ctx, opts)
-	if err != nil {
-		return frontendentry.HeadlessAttachment{}, err
-	}
-	if strings.TrimSpace(opts.StateDir) == "" {
-		opts.StateDir = DefaultHubStateDir()
-	}
-	opts.PipePath = supervisor.HubPipe()
-	return frontendentry.SplitAttachHeadless(ctx, opts)
-}

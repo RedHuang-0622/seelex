@@ -16,7 +16,7 @@ M1-A，本包从 `application/contract/` 归位到仓库顶层 `contract/`。包
 
 - `contract/dto`：稳定枚举、跨层纯 DTO 与词表；
 - `contract/hub`：控制板/驱动/宿主的线协议契约（UPID、Lease、Observation、SessionEntry、13 个错误码、方法表、JSONL 帧），只依赖 stdlib；
-- `contract/protocol`：Snapshot/事件 payload/会话记录等版本化 wire 形状（BM-002 从
+- `contract/protocol`：Snapshot/**事件信封（Event/EventKind/ReplayResult 与全部 kind 词表，M4 起权威在此；kernel/event 保留 Hub 与分类判据并做同身份别名）**/会话记录等版本化 wire 形状（BM-002 从
   `middle/protocol/model` 下沉，旧路径保留同身份 alias）。
 
 `command.go` 定义 Application 命令入站面使用的 `Command` / `CommandResult`；

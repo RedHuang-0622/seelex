@@ -28,7 +28,7 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/seelex/boot/frontendapp"
-	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
+	"github.com/RedHuang-0622/seelex/boot/shared"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -74,7 +74,7 @@ func Diagnose(ctx context.Context, options DiagnoseOptions) error {
 	fmt.Fprintf(out, "  板：state_dir=%s\n", stateDir)
 	fmt.Fprintf(out, "      发现文件 %s\n", HubEndpointPath(stateDir))
 	fmt.Fprintf(out, "  本进程：版本 %s，协议 v%d\n",
-		sessiondapp.OrUnknown(options.Version), contracthub.ProtoVersion)
+		shared.OrUnknown(options.Version), contracthub.ProtoVersion)
 
 	// 第一步：发现文件。它答"板子在哪"——这是现场最常见的第一个岔路，三种情况
 	// 必须给人**不同**的下一步（板子没起 / 旧板子留下的残档 / 文件坏了），

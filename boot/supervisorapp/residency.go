@@ -29,7 +29,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/infra/supervisor"
@@ -248,12 +247,12 @@ func (s *Supervisor) EnsureHost(ctx context.Context) error {
 
 // startHost 起一个 `--role=session` 的会话宿主进程（只起，不等注册、不管幂等）。
 func (s *Supervisor) startHost(sessionID string) (*exec.Cmd, error) {
-	binary, err := sessiondapp.ResolveSessiondBinary(s.opts.SessiondBinary)
+	binary, err := startup.ResolveSessiondBinary(s.opts.SessiondBinary)
 	if err != nil {
 		return nil, fmt.Errorf("%w：%v", ErrNoSessiondBinary, err)
 	}
 	args := []string{
-		"--role=" + sessiondapp.SessiondRoleSession,
+		"--role=" + shared.SessiondRoleSession,
 		"--session-id=" + sessionID,
 		"--state-dir=" + s.opts.StateDir,
 	}

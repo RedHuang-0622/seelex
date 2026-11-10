@@ -25,7 +25,12 @@ Windows 上 hub/sessiond 等后台子进程统一经 `internal/winhide` 启动�
 
 ## 依赖方向
 
-允许 hubapp、frontendapp、sessiond 的窄连接 API、contract、infra/supervisor。
+M2（docs/2026-11-10-gui-slimming/plan.md）后只允许：frontendapp（含 entry）、
+`internal/hostlink`（板连接）、`internal/localhub`（endpoint/锁/install id）、
+`internal/proclive`（判活）、`boot/shared`（角色/诊断词表）、`internal/startup`
+（二进制发现）、contract、driver/hubclient、infra/supervisor、`internal/winhide`。
+**禁止** boot/hubapp、boot/sessiondapp、boot/monoapp——编排面拉起这些进程但不
+链接它们（门禁 `TestSupervisorappHasNoImplementationClosure`，两套标签口径）。
 禁止把前端或 sessiond 的业务类型复制进本包。
 
 ## 并发与错误语义

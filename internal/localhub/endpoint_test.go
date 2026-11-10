@@ -1,4 +1,4 @@
-package hubapp
+package localhub
 
 import (
 	"errors"
@@ -188,7 +188,7 @@ func TestEndpointStatusOnSelfIsLive(t *testing.T) {
 		Pipe:         `\\.\pipe\seelex-hub-test`,
 		PID:          os.Getpid(),
 		StartedAt:    startedAt,
-		BootID:       currentBootID(),
+		BootID:       CurrentBootID(),
 		ProtoVersion: contracthub.ProtoVersion,
 	}
 	status := endpoint.Status(time.Now())

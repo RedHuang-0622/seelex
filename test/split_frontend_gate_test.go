@@ -153,3 +153,59 @@ func TestSplitGateIsNotVacuous(t *testing.T) {
 		}
 	}
 }
+
+// ---- GUI 瘦身 M0 红测（docs/2026-11-10-gui-slimming/plan.md）----
+//
+// 上面的 AST 门禁管“split 入口源码不得 import owner 层”；这里补的是 GUI 瘦身的
+// 另一半：gui 标签下 frontend entry 的**闭包**不得回流 TUI/headless 实现——
+// import 可以经转发间接回流，闭包判据才钉得住。
+
+// frontendEntryGUIForbiddenRoots 是 gui 标签下 entry 闭包不得携带的前端实现根。
+var frontendEntryGUIForbiddenRoots = []string{
+	seelexModulePath + "/tui",
+	seelexModulePath + "/headless",
+}
+
+// TestFrontendEntryGUIBuildExcludesTUIAndHeadless 是 M1 的退出判据。当前红：
+// test_facade.go、split_tui_dependencies.go、tui_loop.go 都是无标签生产文件，
+// gui 产物闭包含 tui、tui/splash、headless。
+func TestFrontendEntryGUIBuildExcludesTUIAndHeadless(t *testing.T) {
+	deps := goListDeps(t, seelexModulePath+"/boot/frontendapp/entry", "gui", "desktop", "production")
+	offenders := collectForbiddenDeps(deps, frontendEntryGUIForbiddenRoots)
+	if len(offenders) > 0 {
+		t.Fatalf("gui 标签的 frontendapp/entry 闭包回流 TUI/headless 实现（M1 待切断，方案 docs/2026-11-10-gui-slimming/plan.md）：\n%s",
+			strings.Join(offenders, "\n"))
+	}
+}
+
+// TestTestFacadeNotInGUIProduct 是 M1 的文件级 tripwire：test_facade.go 用生产
+// 文件名（无 _test.go 后缀、无构建标签）为包级验收测试搬运 TUI/headless 依赖。
+// 要么删除，要么改成真正的测试文件；只要它还在以生产身份 import 这两个包，
+// GUI 产物就带着观察者实现。
+func TestTestFacadeNotInGUIProduct(t *testing.T) {
+	t.Parallel()
+
+	const relative = "boot/frontendapp/entry/test_facade.go"
+	path := filepath.FromSlash(relative)
+	if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
+		return // M1 删除后的期望形态
+	}
+	file, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+	if parseErr != nil {
+		t.Fatalf("解析 %s: %v", relative, parseErr)
+	}
+	imports := make([]string, 0, len(file.Imports))
+	for _, imported := range file.Imports {
+		spec, unquoteErr := strconv.Unquote(imported.Path.Value)
+		if unquoteErr != nil {
+			t.Fatalf("%s 的 import 字面量 %s 不可解: %v", relative, imported.Path.Value, unquoteErr)
+		}
+		imports = append(imports, spec)
+	}
+	offenders := collectForbiddenDeps(imports, frontendEntryGUIForbiddenRoots)
+	if len(offenders) > 0 {
+		t.Fatalf("%s 以生产文件身份 import %v：GUI 产物被塞回 TUI/headless。"+
+			"相关测试应移入 entry 包测试文件或专用夹具（M1，方案 docs/2026-11-10-gui-slimming/plan.md）",
+			relative, offenders)
+	}
+}

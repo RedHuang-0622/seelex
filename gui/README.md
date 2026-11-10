@@ -2,9 +2,28 @@
 
 ## 生态位
 
-`gui` 是 Wails/WebView 桌面适配器。它复用 `application.Service`，负责 Go/JavaScript 边界、事件转发、目录选择和关闭协调，不拥有聊天、session、project 或 Plan 业务状态。
+`gui` 是 Wails/WebView 桌面适配器，负责 Go/JavaScript 边界、事件转发、目录选择和关闭协调，不拥有聊天、session、project 或 Plan 业务状态。
 
-主要调用方：组合根 `main.go`（`-frontend gui`）与 `gui/frontend/dist` 前端模块。
+主要调用方：GUI 产品组合根 `infra/gui`（`seelex_gui.exe`）与 `gui/frontend/dist` 前端模块。
+
+## 依赖边界（M4，2026-11-11）
+
+`docs/2026-11-10-gui-slimming/plan.md` 落地后的事实（门禁
+`test/runtime_topology_baseline_test.go` 的 `TestGUIClosureIsContractOnly` 钉着）：
+
+- **split 驱动形态（GUI 产品形态）**：本包只消费 `contract/*`（wire 契约：Snapshot/
+  SessionInfo/ToolResultPage/Event/ReplayResult 等）与 `driver/port`（窄端口）、
+  `driver/boardview`；生产文件**不得 import `application`**。
+- 事件信封权威在 `contract/protocol/event.go`；`kernel/event` 只保留 Hub/订阅/
+  分类判据，对 wire 类型做同身份别名。
+- mono 形态（通用 `seelex` 入口）仍经 `application.Service` 进程内装配——那是
+  通用入口的路径，不在 GUI 产品闭包里。
+- 产品组合根是 `infra/gui`（构建目标见 `scripts/build-dev.sh`，回滚变量
+  `SEELEX_GUI_BUILD_PACKAGE=.`）。M4 后真产物约 14.7 MiB（基线 33.20 MiB，-56%；
+  口径差异见 `docs/2026-11-10-gui-slimming/baseline.md`）。
+
+历史描述（mono 进程内装配的 `application.Service` 复用）保留在下文架构章节，
+代表通用入口路径；split 形态的装配走 `gui.DriverDependencies`（`driver_deps.go`）。
 
 发行布局把前端分成两层：启动核心（HTML/CSS/业务 JS）嵌入可执行文件，
 约 5.4 MiB 的离线 vendor（mermaid/pdf.js/docx-preview/xterm/highlight）放在

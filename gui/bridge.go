@@ -12,11 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/port"
 	"github.com/RedHuang-0622/seelex/gui/terminal"
-	"github.com/RedHuang-0622/seelex/middle/protocol/model"
 )
 
 const eventName = "seelex:event"
@@ -293,7 +292,7 @@ func (bridge *Bridge) relayIsCurrent(gen uint64) bool {
 // 取消或 resubscribe 换代；gen 是本次订阅的代际，被取代后 relay 不得再投递）。
 // baseline 是建立本订阅那一刻读到的权威快照：首帧 seelex:ready 原样投递它，
 // 不再重读一遍（订阅键与基线必须是同一份一致视图，见 subscribeViewLocked）。
-func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter, subscription viewStream, gen uint64, baseline application.Snapshot) {
+func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter, subscription viewStream, gen uint64, baseline protocol.Snapshot) {
 	bridge.wg.Add(1)
 	go func() {
 		defer bridge.wg.Done()
@@ -318,11 +317,11 @@ func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter,
 				// 渲染层停在 restoring 空壳（输入区禁用）。该进程级事件不是给
 				// 渲染层的内容，而是订阅对齐信号——重建后新订阅的 seelex:ready
 				// 会把权威基线重投给渲染层。
-				if event.Kind == application.EventViewSessionChanged {
+				if event.Kind == protocol.EventViewSessionChanged {
 					bridge.syncSubscriptionToView()
 					return
 				}
-				if event.Kind == application.EventBoardEvent {
+				if event.Kind == protocol.EventBoardEvent {
 					// 板级事实（@board 流）不走会话匹配检查——它的 SessionID 是
 					// 载荷里的会话键，不是订阅键，落进下面的漂移检查会误触发
 					// 重订阅。先清本地缓存，再原样交给渲染层（会话条目清理）。
@@ -363,7 +362,7 @@ func (bridge *Bridge) startRelay(loopContext context.Context, emit EventEmitter,
 // delivery_seq 增量补取而不是整份重拉快照（C4）。后两档是**运行期错误**回退
 // （owner 拒绝会话级订阅 / 拒绝重放窗口时），不是能力探测：有没有这些能力只由
 // 装配表说话，缺 owner 是装配错误（见 dependencies.go 的 ViewEvents）。
-func (bridge *Bridge) subscribeViewLocked(snapshot application.Snapshot) viewStream {
+func (bridge *Bridge) subscribeViewLocked(snapshot protocol.Snapshot) viewStream {
 	sessionID := snapshot.Session.ID
 	bridge.subscribedSessionID = sessionID
 	// 记忆游标（B3c）：本会话渲染层确认到哪，重订阅就从哪补播（板按 per-session
@@ -402,7 +401,7 @@ func (bridge *Bridge) resubscribe() {
 // resubscribeWithSnapshot 用调用方给定的快照重建事件订阅：这份 snapshot 既是
 // 对齐判定用的那份，也是新订阅的键与 relay 首帧 seelex:ready 的基线——同一份
 // 一致视图贯穿整个换代，不跨时刻重读拼接。
-func (bridge *Bridge) resubscribeWithSnapshot(snapshot application.Snapshot) {
+func (bridge *Bridge) resubscribeWithSnapshot(snapshot protocol.Snapshot) {
 	bridge.resubMu.Lock()
 	defer bridge.resubMu.Unlock()
 
@@ -523,12 +522,12 @@ func (bridge *Bridge) AckEvents(seq uint64) {
 // ReplayEvents 供渲染层在 delivery_seq 跳号时主动增量补取（C4）：返回窗口内
 // 晚于 sinceSeq 的事件。Covered=false 表示窗口已不覆盖（或宿主订阅没有窗口），
 // 调用方必须整份重拉快照。
-func (bridge *Bridge) ReplayEvents(sinceSeq uint64) application.ReplayResult {
+func (bridge *Bridge) ReplayEvents(sinceSeq uint64) protocol.ReplayResult {
 	bridge.mu.Lock()
 	subscription, running := bridge.sub, bridge.running
 	bridge.mu.Unlock()
 	if !running {
-		return application.ReplayResult{}
+		return protocol.ReplayResult{}
 	}
 	return subscription.ReplaySince(sinceSeq)
 }
@@ -574,7 +573,7 @@ func (bridge *Bridge) AttachSession(
 //     （SessionCursors / DriverView.bookmarks 由各自 owner 清）；
 //   - kind=evicted：宿主被 LRU 淘汰——游标记忆保留（source_seq 跨宿主仍单调），
 //     后台书签由 poller 的退避兜底。
-func (bridge *Bridge) applyBoardEventLocked(event *application.Event) {
+func (bridge *Bridge) applyBoardEventLocked(event *protocol.Event) {
 	var payload struct {
 		Kind      string `json:"kind"`
 		SessionID string `json:"session_id"`
@@ -644,10 +643,10 @@ func (bridge *Bridge) catchUpRenderer() {
 	}
 	// 窗口补不齐：显式要求整份重拉，并把本订阅水位交给渲染层作为新基准
 	// （渲染层应用后按该值回执，缺口到此收敛）。
-	emit(loopContext, eventName, application.Event{
-		ProtocolVersion: application.ProtocolVersion,
+	emit(loopContext, eventName, protocol.Event{
+		ProtocolVersion: protocol.ProtocolVersion,
 		DeliverySeq:     watermark,
-		Kind:            application.EventResyncRequired,
+		Kind:            protocol.EventResyncRequired,
 	})
 	bridge.armResend()
 }
@@ -695,7 +694,7 @@ func (bridge *Bridge) settleCatalog() {
 }
 
 // Snapshot 是 Wails 暴露给前端的渲染基线读法（D21：可能 reject）。
-func (bridge *Bridge) Snapshot() (application.Snapshot, error) {
+func (bridge *Bridge) Snapshot() (protocol.Snapshot, error) {
 	return bridge.deps.ViewSnapshot.Snapshot(bridge.requestContext())
 }
 
@@ -704,92 +703,13 @@ func (bridge *Bridge) Snapshot() (application.Snapshot, error) {
 // 日志并退化成零值——渲染基线缺席时宁可画空壳，也不能 panic。
 //
 // Wails 暴露的那一条不走这里：`Bridge.Snapshot` 把 error 原样交给前端（D21）。
-func (bridge *Bridge) viewSnapshot() application.Snapshot {
+func (bridge *Bridge) viewSnapshot() protocol.Snapshot {
 	snapshot, err := bridge.deps.ViewSnapshot.Snapshot(bridge.requestContext())
 	if err != nil {
 		log.Printf("gui: 读取视图快照失败（零值兜底）：%v", err)
-		return application.Snapshot{}
+		return protocol.Snapshot{}
 	}
 	return snapshot
-}
-
-// SubagentSessionDetail 返回子代理节点详情（会话记录 + 上下文快照 +
-// 功能打点；条目详情弹窗唯一的数据面）。
-func (bridge *Bridge) SubagentSessionDetail(nodeID string) (*application.SubagentDetail, error) {
-	return bridge.deps.Subagents.Detail(bridge.requestContext(), nodeID)
-}
-
-// ClearSubagentTree 清空子代理树（工作区「子代理」分区清空按钮）。
-func (bridge *Bridge) ClearSubagentTree() error {
-	return bridge.deps.Subagents.ClearTree(bridge.requestContext())
-}
-
-// UpdateWorkItemStatus 更新工作表格任务状态（参数透传；业务校验在
-// application 层，Bridge 不维护状态）。
-func (bridge *Bridge) UpdateWorkItemStatus(id, status string) error {
-	return bridge.deps.WorkItems.UpdateWorkItemStatus(bridge.requestContext(), id, status)
-}
-
-func (bridge *Bridge) Submit(text string) error {
-	// 提交前先把订阅对齐到权威视图会话：异步冷恢复失败回退后，Bridge 的
-	// 订阅键可能仍钉在失败目标上（会话级事件流已沉默），若用户此刻成功发
-	// 出消息，运行结果将永远不回显。
-	bridge.syncSubscriptionToView()
-	return bridge.deps.Submission.Submit(bridge.requestContext(), text)
-}
-
-func (bridge *Bridge) BeginNewSession() error {
-	bridge.switchMu.Lock()
-	defer bridge.switchMu.Unlock()
-	if err := bridge.deps.Draft.Begin(bridge.requestContext()); err != nil {
-		return err
-	}
-	bridge.settleCatalog()
-	// 对齐而非"前后会话不同才重订阅"：应用可能已在此前异步回退过视图
-	// （冷恢复失败），订阅键与权威视图会话一致才是硬不变量。
-	bridge.syncSubscriptionToView()
-	return nil
-}
-
-func (bridge *Bridge) ResumeSession(sessionID string) error {
-	bridge.switchMu.Lock()
-	defer bridge.switchMu.Unlock()
-	if err := bridge.deps.Resume.Resume(bridge.requestContext(), sessionID); err != nil {
-		return err
-	}
-	bridge.syncSubscriptionToView()
-	return nil
-}
-
-// ForkSessionLatest 从会话最新完整轮次分支出新会话并切换（Wails 前端会话
-// 树「分支」按钮数据源；返回子会话 ID）。
-func (bridge *Bridge) ForkSessionLatest(sessionID string) (string, error) {
-	bridge.switchMu.Lock()
-	defer bridge.switchMu.Unlock()
-	childID, err := bridge.deps.Fork.ForkLatest(bridge.requestContext(), sessionID)
-	if err != nil {
-		return "", err
-	}
-	bridge.settleCatalog()
-	bridge.syncSubscriptionToView()
-	return childID, nil
-}
-
-// EditUserMessageAndFork 是最小 GUI 写面：一次 RPC 内完成编辑源消息的分叉与
-// 修改后输入提交。请求里的 operation_id 由前端稳定生成，后端负责双击幂等。
-func (bridge *Bridge) EditUserMessageAndFork(parentSessionID string, request model.EditUserMessageForkRequest) (model.EditUserMessageForkResult, error) {
-	bridge.switchMu.Lock()
-	defer bridge.switchMu.Unlock()
-	if bridge.deps.MessageEdit == nil {
-		return model.EditUserMessageForkResult{}, errors.New("gui: MessageEdit 未装配")
-	}
-	result, err := bridge.deps.MessageEdit.EditUserMessageAndFork(bridge.requestContext(), parentSessionID, request)
-	if err != nil {
-		return model.EditUserMessageForkResult{}, err
-	}
-	bridge.settleCatalog()
-	bridge.syncSubscriptionToView()
-	return result, nil
 }
 
 // CancelChat 取消当前视图会话的运行中回合。request_id 可能滞后一个事件 tick，
@@ -799,48 +719,6 @@ func (bridge *Bridge) EditUserMessageAndFork(parentSessionID string, request mod
 // 把 `error` 交给前端（Wails 侧表现为 promise reject），由调用点给人话提示。
 func (bridge *Bridge) CancelChat(requestID string) (bool, error) {
 	return bridge.deps.Turn.CancelChat(bridge.requestContext(), requestID)
-}
-
-// SubmitToSession 向指定会话提交输入（会话级保护 API；与视图会话无关）。
-// 会话作用域的解析与保护在 owner 里，桥面只补 request context。
-//
-// imageRefs 是输入框里挂着的那几张图（`AttachComposerImage` 返回的 ref）。它们属于
-// **这一条输入**：这里把它们解析成展示元数据随提交一起下发，图片因此落进这条用户
-// 消息（前端在消息下面画缩略图），而不是"发出去之后谁也看不见"的旁路状态。
-// 解析失败（ref 不在本会话媒体分区）就整条失败——宁可让用户重拍，也不写一条指着
-// 打不开的图的消息。
-func (bridge *Bridge) SubmitToSession(sessionID, text string, imageRefs []string) error {
-	ctx := bridge.requestContext()
-	images, err := bridge.resolveComposerImages(ctx, sessionID, imageRefs)
-	if err != nil {
-		return err
-	}
-	return bridge.deps.SessionSubmit.SubmitToSessionWithImages(ctx, sessionID, text, images)
-}
-
-// SubmitToSessionWithReceipt submits one input with a stable client identity
-// and returns the owner's acceptance receipt. Owners that only implement the
-// historical submit port still work through a minimal accepted receipt.
-func (bridge *Bridge) SubmitToSessionWithReceipt(
-	sessionID, text string,
-	imageRefs []string,
-	clientMsgID string,
-) (dto.ChatReceipt, error) {
-	ctx := bridge.requestContext()
-	images, err := bridge.resolveComposerImages(ctx, sessionID, imageRefs)
-	if err != nil {
-		return dto.ChatReceipt{}, err
-	}
-	if submitter, ok := bridge.deps.SessionSubmit.(SessionReceiptSubmitter); ok {
-		return submitter.SubmitToSessionWithImagesReceipt(ctx, sessionID, text, images, clientMsgID)
-	}
-	if err := bridge.deps.SessionSubmit.SubmitToSessionWithImages(ctx, sessionID, text, images); err != nil {
-		return dto.ChatReceipt{}, err
-	}
-	return dto.ChatReceipt{
-		Accepted: true, SessionID: sessionID, ClientMsgID: clientMsgID,
-		State: dto.RecoveryLive,
-	}, nil
 }
 
 // resolveComposerImages 把输入框的 ref 列表解析成提交随行的图片元数据。
@@ -854,52 +732,6 @@ func (bridge *Bridge) resolveComposerImages(ctx context.Context, sessionID strin
 		return nil, fmt.Errorf("图片附件未装配（当前宿主不支持）")
 	}
 	return media.ResolveUserImages(ctx, sessionID, refs)
-}
-
-// ReorderQueuedInput 调换目标会话排队输入的顺序（队列条目的 ↑/↓ 操作）。
-// 只作用于排队中的输入；越界/非运行态/会话不存在由 application 层给出明确
-// 错误，Bridge 只做透传（空 sessionID = 当前视图会话）。
-func (bridge *Bridge) ReorderQueuedInput(sessionID string, from, to int) error {
-	return bridge.deps.Queue.ReorderQueuedInput(bridge.requestContext(), sessionID, from, to)
-}
-
-// RecallQueuedInput 撤回目标会话的一条排队输入，返回其展示原文（渲染层把
-// 原文写回 composer 重新编辑）。只作用于排队中的输入；越界/非运行态/会话
-// 不存在由 application 层给出明确错误，Bridge 只做透传。
-func (bridge *Bridge) RecallQueuedInput(sessionID string, index int) (string, error) {
-	return bridge.deps.Queue.RecallQueuedInput(bridge.requestContext(), sessionID, index)
-}
-
-// SnapshotOf 返回指定会话的权威会话快照（G3：SessionSnapshot，进程级目录
-// 与能力清单不在其中；经 capabilities.session_snapshot 声明）。
-func (bridge *Bridge) SnapshotOf(sessionID string) (application.SessionSnapshot, error) {
-	return bridge.deps.SessionCatalog.SnapshotOf(bridge.requestContext(), sessionID)
-}
-
-// ListSessions 返回权威会话目录（C1 冷读宿主面；与会话树同一数据源）。
-func (bridge *Bridge) ListSessions() []application.SessionInfo {
-	return bridge.deps.SessionCatalog.ListSessions(bridge.requestContext())
-}
-
-// SessionInputIndex 返回指定会话的全量用户输入索引（对话区右侧索引数据源：
-// 只索引用户输入，覆盖整会话含尚未加载到前端的早期轮次；只带摘要不带正文）。
-// 索引语义由 owner 给出（未驻留会话同样可用），桥面只做透传。
-func (bridge *Bridge) SessionInputIndex(sessionID string) (model.SessionInputIndex, error) {
-	return bridge.deps.SessionCatalog.SessionInputIndex(bridge.requestContext(), sessionID)
-}
-
-// GetSessionTranscript 按 Seq 区间读取会话事件日志（C1；未驻留会话同样
-// 可用，(0,0) = 全量）。
-func (bridge *Bridge) GetSessionTranscript(sessionID string, fromSeq, toSeq uint64) ([]application.TranscriptEvent, error) {
-	return bridge.deps.SessionCatalog.GetSessionTranscript(bridge.requestContext(), sessionID, fromSeq, toSeq)
-}
-
-func (bridge *Bridge) ResolveInteraction(id, optionID string) error {
-	return bridge.deps.Interaction.Resolve(bridge.requestContext(), id, optionID)
-}
-
-func (bridge *Bridge) SelectAccount(name string) error {
-	return bridge.deps.Accounts.SelectAccount(bridge.requestContext(), name)
 }
 
 func (bridge *Bridge) SwitchEffort(level string) error {
@@ -920,109 +752,6 @@ func (bridge *Bridge) SetLoopLimit(limit int) error {
 	return bridge.deps.Switches.SetLoopLimit(bridge.requestContext(), limit)
 }
 
-// GoalPause 下发目标面板的 ⏸（`data-goal-pause`）：**pull 通道**，只写暂停位。
-//
-// 与"打断这一轮"是两件事：当前正在跑的回合照常跑完，只是轮边界不再自动续
-// （要停主会话这一轮是 composer 的停止键，走 CancelChat）。返回 error = 没写成功
-// （无 active goal / 续跑能力未装配 / 该目标自己关掉了续跑），前端据此提示，
-// 状态刷新由既有 Snapshot 事件做——桥面不回视图。
-func (bridge *Bridge) GoalPause() error {
-	return bridge.deps.Goals.GoalPause(bridge.requestContext())
-}
-
-// GoalContinue 下发 ⟳（`data-goal-continue`）：只把层二清回 continue 位，
-// **不**立即起一轮；真正的续跑由下一次轮边界决定（退避/上限照旧生效）。
-func (bridge *Bridge) GoalContinue() error {
-	return bridge.deps.Goals.GoalContinue(bridge.requestContext())
-}
-
-// SetSessionReleaseWindow 改「受保护集之外最多保留几个已加载会话」（设置弹窗 →
-// 会话驻留），返回**真正生效**的窗口。
-//
-// 窗口是**现读**的进程级 limits（释放面每次决策读一次），所以这一步之后即刻生效：
-// 不重启、不重建任何 LRU 结构。落盘由后端自己的 ReleaseWindowStore 负责（宿主没
-// 装配时只本次运行有效）；写盘失败时后端整步不改内存，返回值因此只是错误，前端把
-// 控件回滚到最后一份权威值是诚实的。
-func (bridge *Bridge) SetSessionReleaseWindow(window int) (int, error) {
-	return bridge.deps.Switches.SetSessionReleaseWindow(bridge.requestContext(), window)
-}
-
-// SessionReleaseWindow 读当前生效的会话驻留窗口（弹窗打开时读一次；与
-// SetSessionReleaseWindow 同一份权威，前端不另存一份"我以为的值"）。
-func (bridge *Bridge) SessionReleaseWindow() int {
-	return bridge.deps.Switches.SessionReleaseWindow(bridge.requestContext())
-}
-
-// SetAccountWindow 改一个账号的上下文窗口（设置 → 账号）。window <= 0 = 清掉该账号
-// 的覆盖（回落到 config/seelex.yaml 的 limits.context_window）。
-//
-// 返回值是**真正生效**的窗口：前端采纳它，不假定请求值生效（与 SetSessionReleaseWindow
-// 同一条口径——后端可能归一化/拒绝，界面显示的必须是生效的那个）。
-func (bridge *Bridge) SetAccountWindow(name string, window int) (int, error) {
-	return bridge.deps.Accounts.SetAccountWindow(bridge.requestContext(), name, window)
-}
-
-// AccountWindowPresets 返回界面挡位（token，升序）——**后端下发**，前端不自己写死
-// 一份（与权限档位、effort 档位同一条口径：档位表只有一处，改它不用改两处）。
-func (bridge *Bridge) AccountWindowPresets() []int {
-	return application.AccountWindowPresets()
-}
-
-// AccountRoles 返回角色卡下账户新增/编辑的角色词表。
-//
-// 与 AccountWindowPresets 同一姿势：**后端下发**，前端不写死一份。
-func (bridge *Bridge) AccountRoles() []string {
-	return application.AccountRoles()
-}
-
-// AddAccount 在角色卡下新增账号：写账号档 + 热注册进运行时。
-//
-// 返回**生效的账号名**（`agent-2` 这种由账号档位置推导的名字）——界面必须采纳它，
-// 因为下一步"选中它/改窗口/查余额"都按名字打；自己猜下一个序号会在并发添加或
-// 账号档被人手改过时错位。
-//
-// 错误语义：校验或落盘失败 ⇒ 什么都没变；已落盘但热注册失败 ⇒ 错误里会写明
-// "重启后生效"，此时账号档确实改了（界面不要报成"添加失败"让用户重复加）。
-func (bridge *Bridge) AddAccount(draft application.AccountDraft) (application.AccountAddResult, error) {
-	return bridge.deps.Accounts.AddAccount(bridge.requestContext(), draft)
-}
-
-// AccountDetails 读取编辑账户窗口需要的非秘密字段（密钥永不回传）。
-func (bridge *Bridge) AccountDetails(name string) (application.AccountDetails, error) {
-	return bridge.deps.Accounts.AccountDetails(bridge.requestContext(), strings.TrimSpace(name))
-}
-
-// UpdateAccount 原位更新账户；api_key 留空保留原密钥。
-func (bridge *Bridge) UpdateAccount(update application.AccountUpdate) (application.AccountDetails, error) {
-	return bridge.deps.Accounts.UpdateAccount(bridge.requestContext(), update)
-}
-
-// DeleteAccount 删除账户并返回被删条目的非秘密回执。
-func (bridge *Bridge) DeleteAccount(name string) (application.AccountDetails, error) {
-	return bridge.deps.Accounts.DeleteAccount(bridge.requestContext(), strings.TrimSpace(name))
-}
-
-// AccountBalance 查一个账号此刻的余额（角色卡账户行）。
-//
-// 余额是**快照**：不进快照、不缓存，点一次查一次（供应商侧一次账单请求，读的是
-// 当下真实值）。供应商没有余额接口时返回一句可展示的原话（ErrBalanceUnsupported
-// 的措辞），而不是猜一个 URL。
-func (bridge *Bridge) AccountBalance(name string) (application.AccountBalance, error) {
-	return bridge.deps.Accounts.AccountBalance(bridge.requestContext(), name)
-}
-
-func (bridge *Bridge) SwitchPlugin(name string) error {
-	return bridge.deps.Switches.SwitchPlugin(bridge.requestContext(), name)
-}
-
-func (bridge *Bridge) LoadMoreHistory(limit int) error {
-	return bridge.deps.History.LoadMoreHistory(bridge.requestContext(), limit)
-}
-
-func (bridge *Bridge) LoadLatestHistory() error {
-	return bridge.deps.History.LoadLatestHistory(bridge.requestContext())
-}
-
 // SetWindowAppearance 落盘"当前皮肤 + 由它派生的窗口材质"。前端在换肤回流时调用
 // （材质由 window-treatment.js 的责任链确认），run_wails 在**下次建窗时**读回它决定
 // 窗口要不要走透明/亚克力——Wails 没有运行时开关，所以换毛玻璃皮肤需要重启才生效。
@@ -1036,73 +765,8 @@ func (bridge *Bridge) SetWindowAppearance(skin, treatment string) error {
 	})
 }
 
-func (bridge *Bridge) Suggestions(input string) ([]application.Suggestion, error) {
+func (bridge *Bridge) Suggestions(input string) ([]dto.Suggestion, error) {
 	return bridge.deps.Completion.Suggestions(bridge.requestContext(), input)
-}
-
-func (bridge *Bridge) DeleteSession(sessionID string) error {
-	if err := bridge.deps.Delete.Delete(bridge.requestContext(), sessionID); err != nil {
-		return err
-	}
-	bridge.settleCatalog()
-	return nil
-}
-
-// ArchiveSession 归档指定会话（C2）：转发 application 门控，成功后等目录
-// 收敛再返回，使 renderer 重拉的快照已过滤归档行。
-func (bridge *Bridge) ArchiveSession(sessionID string) error {
-	if err := bridge.deps.Archive.Archive(bridge.requestContext(), sessionID); err != nil {
-		return err
-	}
-	bridge.settleCatalog()
-	return nil
-}
-
-// SetSessionMeta 写会话展示元数据（置顶/别名/排序位）。参数保持扁平供 renderer
-// 调用；写成功后由 application 唤醒目录刷新，并在返回前等一轮收敛，使前端
-// 重拉的快照已按新排序与别名呈现。
-func (bridge *Bridge) SetSessionMeta(sessionID string, pinned bool, alias string, sortOrder int) error {
-	if err := bridge.deps.Meta.SetSessionMeta(bridge.requestContext(), sessionID, application.SessionMeta{
-		Pinned: pinned, Alias: alias, SortOrder: sortOrder,
-	}); err != nil {
-		return err
-	}
-	bridge.settleCatalog()
-	return nil
-}
-
-func (bridge *Bridge) CreateWorkspace(name, rootPath, gitRemote string) error {
-	return bridge.deps.WorkspaceActions.CreateWorkspace(bridge.requestContext(), name, rootPath, gitRemote)
-}
-
-// CreateWorkspaces 批量登记项目（不绑定当前会话）；前端在确认 temp list 后一次提交。
-func (bridge *Bridge) CreateWorkspaces(requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error) {
-	return bridge.deps.WorkspaceCatalog.CreateWorkspaces(bridge.requestContext(), requests)
-}
-
-func (bridge *Bridge) BindWorkspace(workspaceID string) error {
-	return bridge.deps.WorkspaceActions.BindWorkspace(bridge.requestContext(), workspaceID)
-}
-
-// UnbindWorkspace 解绑当前视图会话/草稿的工作区（D21：解绑要写视图投影，失败必须
-// 让前端看见——静默失败会让界面继续显示旧工作区）。
-func (bridge *Bridge) UnbindWorkspace() error {
-	return bridge.deps.WorkspaceActions.UnbindWorkspace(bridge.requestContext())
-}
-
-// SetFullAccess 切换全权模式并返回**真正生效的值**：前端据此渲染开关，
-// 不再取反本地旧状态（旧状态滞后时取反会把"开启"点成"关闭"）。
-//
-// D21：档位要写盘，失败时这里返回 error，前端不再把"没生效"画成"关掉了"。
-func (bridge *Bridge) SetFullAccess(on bool) (bool, error) {
-	return bridge.deps.Switches.SetFullAccess(bridge.requestContext(), on)
-}
-
-// SetPermissionTier 切换视图会话的权限档位（manual/edit/auto/full）并返回**真正
-// 生效的档位**：前端据此渲染当前档，不再猜方向。未识别的档位 id 报错（前端展示
-// 后端错误，不静默改档）。会话级归属（G4）：只影响当前视图会话。
-func (bridge *Bridge) SetPermissionTier(tier string) (string, error) {
-	return bridge.deps.Switches.SetPermissionTier(bridge.requestContext(), tier)
 }
 
 // ── 设置 → 角色设置（权限向量 / 默认 plugin）─────────────────────────────
@@ -1132,206 +796,17 @@ const sessionSelfRole = string(dto.RoleAgent)
 //
 // 桥面照抄角色设置面的做法（端口在 dependencies.go 里由装配表绑定）。
 
-// WorkspaceEnvironments 读指定项目的环境表与默认环境名。
-func (bridge *Bridge) WorkspaceEnvironments(projectID string) ([]model.WorkspaceEnvironmentInfo, string, error) {
-	if bridge.deps.WorkspaceCatalog == nil {
-		return nil, "", errors.New("gui: WorkspaceCatalog 未装配")
-	}
-	return bridge.deps.WorkspaceCatalog.WorkspaceEnvironments(bridge.requestContext(), strings.TrimSpace(projectID))
-}
-
-// SetWorkspaceEnvironment 写一个项目环境（口令三态；Delete=true 则删除）。
-func (bridge *Bridge) SetWorkspaceEnvironment(projectID, name string, change model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error) {
-	if bridge.deps.WorkspaceCatalog == nil {
-		return model.WorkspaceEnvironmentInfo{}, errors.New("gui: WorkspaceCatalog 未装配")
-	}
-	return bridge.deps.WorkspaceCatalog.SetWorkspaceEnvironment(bridge.requestContext(), strings.TrimSpace(projectID), name, change)
-}
-
-// DeleteWorkspaceEnvironment 删除一个项目环境（连同它的口令）。
-func (bridge *Bridge) DeleteWorkspaceEnvironment(projectID, name string) error {
-	if bridge.deps.WorkspaceCatalog == nil {
-		return errors.New("gui: WorkspaceCatalog 未装配")
-	}
-	return bridge.deps.WorkspaceCatalog.DeleteWorkspaceEnvironment(bridge.requestContext(), strings.TrimSpace(projectID), name)
-}
-
-// SetDefaultWorkspaceEnvironment 指定项目默认环境（空串 = 取消默认）。
-func (bridge *Bridge) SetDefaultWorkspaceEnvironment(projectID, name string) error {
-	if bridge.deps.WorkspaceCatalog == nil {
-		return errors.New("gui: WorkspaceCatalog 未装配")
-	}
-	return bridge.deps.WorkspaceCatalog.SetDefaultWorkspaceEnvironment(bridge.requestContext(), strings.TrimSpace(projectID), name)
-}
-
-// SessionSSHState 读当前视图会话的固定工作环境。
-func (bridge *Bridge) SessionSSHState() (model.SessionSSHInfo, error) {
-	if bridge.deps.SessionSSH == nil {
-		return model.SessionSSHInfo{}, errors.New("gui: SessionSSH 未装配")
-	}
-	return bridge.deps.SessionSSH.State(bridge.requestContext(), bridge.viewSnapshot().Session.ID)
-}
-
-// SetSessionSSHEnv 首次固定当前视图会话的工作环境。绑定后不可修改或清空；
-// 换环境必须新建会话。
-func (bridge *Bridge) SetSessionSSHEnv(projectID, env string) (model.SessionSSHInfo, error) {
-	if bridge.deps.SessionSSH == nil {
-		return model.SessionSSHInfo{}, errors.New("gui: SessionSSH 未装配")
-	}
-	return bridge.deps.SessionSSH.SetEnv(bridge.requestContext(), bridge.viewSnapshot().Session.ID, strings.TrimSpace(projectID), env)
-}
-
-// SetSessionSSHAllowed 是旧会话放权状态的兼容写面；新流程以固定环境为准。
-func (bridge *Bridge) SetSessionSSHAllowed(envs []string) (model.SessionSSHInfo, error) {
-	if bridge.deps.SessionSSH == nil {
-		return model.SessionSSHInfo{}, errors.New("gui: SessionSSH 未装配")
-	}
-	return bridge.deps.SessionSSH.SetAllowed(bridge.requestContext(), bridge.viewSnapshot().Session.ID, envs)
-}
-
-// PermissionVector 读当前视图会话自持角色的**生效**权限向量：登记优先，缺失按五级
-// 链路解析（user_allow > agent_dispatch > session_default > global_default）。
-//
-// 返回的是解析结果（允许的标签，规范组序），不含 `!` 否定项——否定项是层内表达，
-// 不是"当前能力"。错误如实返回（未装配登记能力 = 显式错误，前端因此标"未生效"而
-// 不是把空向量画成"什么都没开"）。
-func (bridge *Bridge) PermissionVector() ([]string, error) {
-	sessionID := bridge.viewSnapshot().Session.ID
-	return bridge.deps.RoleSettings.RolePermissionVector(bridge.requestContext(), sessionID, sessionSelfRole)
-}
-
-// PermissionRoles 列出权限面板的「按角色」行：角色名 + 名下账号 + 该角色的默认向量。
-//
-// 角色名取自**账号名前缀**（agent-1 → agent），判据与 internal/model.AccountRoleFromName
-// 同一条：界面上的角色就是 accounts.yaml 里 roles.* 的那几个词，不另造一套名字，
-// 否则"面板上的角色"与"配置里的角色"会成为两份对不上的事实。
-//
-// 一次调用读回全部角色（面板打开时只要一次往返），每行的向量都带 explicit：
-// explicit=false 表示这个角色没定过默认，此时 Vector 是链路解析结果（只读预览）。
-func (bridge *Bridge) PermissionRoles() ([]dto.PermissionRoleInfo, error) {
-	snapshot := bridge.viewSnapshot()
-	order, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	out := make([]dto.PermissionRoleInfo, 0, len(order))
-	for _, role := range order {
-		info, err := permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, info)
-	}
-	return out, nil
-}
-
-// RoleDefaultVector 读一个角色的默认向量（explicit=false 时 Vector 是链路解析结果）。
-func (bridge *Bridge) RoleDefaultVector(role string) (dto.PermissionRoleInfo, error) {
-	role = strings.TrimSpace(role)
-	if role == "" {
-		return dto.PermissionRoleInfo{}, errors.New("permission roles: role must not be empty")
-	}
-	snapshot := bridge.viewSnapshot()
-	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-}
-
-// SetRoleDefaultVector 写一个角色的默认向量，并返回**落盘后读回**的那一行。
-//
-// 与 SetPermissionVector 同一条口径：前端采纳返回值，不假定请求值生效——写进去的
-// 是"默认"，而生效值还要和三态规整（`!tag`、重复项）对一遍。
-func (bridge *Bridge) SetRoleDefaultVector(role string, tags []string) (dto.PermissionRoleInfo, error) {
-	role = strings.TrimSpace(role)
-	if role == "" {
-		return dto.PermissionRoleInfo{}, errors.New("permission roles: role must not be empty")
-	}
-	sessionID := bridge.viewSnapshot().Session.ID
-	if err := bridge.deps.RoleSettings.SetRoleDefaultVector(bridge.requestContext(), sessionID, role, tags); err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	snapshot := bridge.viewSnapshot()
-	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, sessionID, role, groups[role])
-}
-
-// SetRoleAccount 设置某个角色优先使用的账号，并返回落盘后读回的整行。
-// 账号必须来自同名角色组；跨角色账号会让下一次回合使用错误凭据。
-func (bridge *Bridge) SetRoleAccount(role, account string) (dto.PermissionRoleInfo, error) {
-	role, account = strings.TrimSpace(role), strings.TrimSpace(account)
-	if role == "" || account == "" {
-		return dto.PermissionRoleInfo{}, errors.New("permission roles: role and account are required")
-	}
-	snapshot := bridge.viewSnapshot()
-	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	valid := false
-	for _, candidate := range groups[role] {
-		if candidate.Name == account {
-			valid = true
-			break
-		}
-	}
-	if !valid {
-		return dto.PermissionRoleInfo{}, fmt.Errorf("permission roles: account %q does not belong to role %q", account, role)
-	}
-	if err := bridge.deps.RoleSettings.SetRoleAccount(bridge.requestContext(), snapshot.Session.ID, role, account); err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-}
-
-// SetRoleInheritance 切换 subagent / teammate 是否继承 mainagent 的默认权限。
-func (bridge *Bridge) SetRoleInheritance(role string, inherit bool) (dto.PermissionRoleInfo, error) {
-	role = strings.TrimSpace(role)
-	snapshot := bridge.viewSnapshot()
-	if err := bridge.deps.RoleSettings.SetRoleInheritMainAgent(bridge.requestContext(), snapshot.Session.ID, role, inherit); err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-}
-
-// SetRoleSSHUserSpaces 写角色在远端项目根之外的路径允许范围。
-func (bridge *Bridge) SetRoleSSHUserSpaces(role string, paths []string) (dto.PermissionRoleInfo, error) {
-	role = strings.TrimSpace(role)
-	snapshot := bridge.viewSnapshot()
-	if err := bridge.deps.RoleSettings.SetRoleSSHUserSpaces(bridge.requestContext(), snapshot.Session.ID, role, paths); err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-}
-
-// SetRoleSessionSSHUserSpaces 写当前会话中单个 agent role 的 SSH 路径覆盖。
-func (bridge *Bridge) SetRoleSessionSSHUserSpaces(role string, paths []string) (dto.PermissionRoleInfo, error) {
-	role = strings.TrimSpace(role)
-	snapshot := bridge.viewSnapshot()
-	if err := bridge.deps.RoleSettings.SetRoleSessionSSHUserSpaces(bridge.requestContext(), snapshot.Session.ID, role, paths); err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-}
-
-// SetRoleSessionPermission 写本会话里某个 agent role 的显式权限覆盖。
-// 它只影响当前会话，不改变角色的跨会话默认。
-func (bridge *Bridge) SetRoleSessionPermission(role string, tags []string) (dto.PermissionRoleInfo, error) {
-	role = strings.TrimSpace(role)
-	snapshot := bridge.viewSnapshot()
-	if err := bridge.deps.RoleSettings.SetRolePermissionVector(bridge.requestContext(), snapshot.Session.ID, role, tags); err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-}
-
 // permissionRoleGroups 把账号列表按角色归并：返回角色顺序（按账号出现顺序，稳定）
 // 与角色 → 账号列表。
-func permissionRoleGroups(accounts []model.AccountInfo) ([]string, map[string][]model.AccountInfo) {
+func permissionRoleGroups(accounts []protocol.AccountInfo) ([]string, map[string][]protocol.AccountInfo) {
 	order := make([]string, 0, len(accounts)+len(dto.AccountRoleVocabulary()))
-	groups := map[string][]model.AccountInfo{}
+	groups := map[string][]protocol.AccountInfo{}
 	// 四个标准 agent role 是权限板的固定骨架：即使某个角色今天没有账号，用户仍要能
 	// 先配置它的默认权限，再从该角色卡添加账号。账号只是角色的子项，不能反过来决定
 	// 角色是否存在。
 	for _, role := range dto.AccountRoleVocabulary() {
 		order = append(order, role)
-		groups[role] = []model.AccountInfo{}
+		groups[role] = []protocol.AccountInfo{}
 	}
 	for _, account := range accounts {
 		role := strings.TrimSpace(account.Role)
@@ -1341,7 +816,7 @@ func permissionRoleGroups(accounts []model.AccountInfo) ([]string, map[string][]
 		}
 		if _, ok := groups[role]; !ok {
 			order = append(order, role)
-			groups[role] = []model.AccountInfo{}
+			groups[role] = []protocol.AccountInfo{}
 		}
 		groups[role] = append(groups[role], account)
 	}
@@ -1350,7 +825,7 @@ func permissionRoleGroups(accounts []model.AccountInfo) ([]string, map[string][]
 
 // permissionRoleInfoFor 组装权限面板的一行：账号名 + 展示用供应商/模型 + 生效默认向量。
 // 供应商/模型取第一个未禁用账号（只做展示，任何判定都不看它）。
-func permissionRoleInfoFor(ctx context.Context, settings RoleSettings, sessionID, role string, accounts []model.AccountInfo) (dto.PermissionRoleInfo, error) {
+func permissionRoleInfoFor(ctx context.Context, settings RoleSettings, sessionID, role string, accounts []protocol.AccountInfo) (dto.PermissionRoleInfo, error) {
 	info := dto.PermissionRoleInfo{Role: role}
 	for _, account := range accounts {
 		info.Accounts = append(info.Accounts, account.Name)
@@ -1399,49 +874,6 @@ func permissionRoleInfoFor(ctx context.Context, settings RoleSettings, sessionID
 	return info, nil
 }
 
-// SetPermissionVector 提交当前视图会话自持角色的**整组**权限标签（不是增删单格：
-// 一次写入 = 一次完整状态，后端不用猜这次是加还是减），并返回落盘后的生效向量。
-//
-// 返回值是**真正生效**的那个（规整后的），前端采纳它而不是假定请求值生效——与
-// SetPermissionTier / SetSessionReleaseWindow 同一条口径。
-func (bridge *Bridge) SetPermissionVector(tags []string) ([]string, error) {
-	sessionID := bridge.viewSnapshot().Session.ID
-	if err := bridge.deps.RoleSettings.SetRolePermissionVector(bridge.requestContext(), sessionID, sessionSelfRole, tags); err != nil {
-		return nil, err
-	}
-	return bridge.deps.RoleSettings.RolePermissionVector(bridge.requestContext(), sessionID, sessionSelfRole)
-}
-
-// SetDefaultPlugin 设"这个会话默认装载的 plugin"。
-//
-// 诚实边界（不假装写成）：默认 plugin 的**持久化落点今天还不存在**——角色设置存储
-// 只承载权限向量；进程启动恒激活 "default"（wiring/bootstrap.ActivateDefaultPlugin）。
-// 因此这里显式报出缺落点，而不是把它实现成"现在就切一次 plugin"：SwitchPlugin 会
-// 重建提示栈并清空当前对话（且运行中会话直接拒绝），那是另一件事，共用入口等于让
-// 用户在设置弹窗里意外丢历史。落点补齐后本方法改为写配置即可，语义不变。
-func (bridge *Bridge) SetDefaultPlugin(name string) error {
-	if strings.TrimSpace(name) == "" {
-		return errors.New("默认 plugin 名不能为空")
-	}
-	return errors.New("默认 plugin 还没有持久化落点：角色设置存储今天只承载权限向量；" +
-		"要立刻切换请用 SwitchPlugin（会重建提示栈并清空当前对话）")
-}
-
-func (bridge *Bridge) ScheduleTask(spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error) {
-	return bridge.deps.Schedules.ScheduleTask(bridge.requestContext(), spec)
-}
-
-// UpdateScheduledTask 编辑既有定时/周期任务（同一份 spec 形状；任务 ID 是操作键，
-// 名称只做展示）。
-func (bridge *Bridge) UpdateScheduledTask(id string, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error) {
-	return bridge.deps.Schedules.UpdateScheduledTask(bridge.requestContext(), id, spec)
-}
-
-// CancelScheduledTask 取消并移除定时/周期任务。
-func (bridge *Bridge) CancelScheduledTask(id string) error {
-	return bridge.deps.Schedules.CancelScheduledTask(bridge.requestContext(), id)
-}
-
 // ── 角色会话读面（团队看板用）────────────────────────────────────────
 //
 // 2026-10-12（J-1a）：本段原本是 Agent Team 子页的数据源（成员表 / 角色 CRUD /
@@ -1459,57 +891,6 @@ func (bridge *Bridge) roleSessionTarget(sessionID string) string {
 	return bridge.viewSnapshot().Session.ID
 }
 
-// AgentTeamRoleSnapshot 读取某个角色会话的只读观察面（成员行「查看会话」/ 团队看板
-// 「员工会话」入口）：EXEC（main）与 ADVISOR（tl）等角色各自有独立会话，前端据此把
-// 两个 agent 的真实行分开显示，而不是把角色正文混进主会话。只读，不写任何状态。
-//
-// 方法名**保留不改**（2026-10-12 J-1a 的显式口径）：前端 `gui/frontend/dist/app.js`
-// 按这个名字调 RPC，改名等于给并行条目制造一次无谓联动。它是**通用角色会话只读
-// 观察面**，与已经退场的 Agent Team 装配面无关。
-//
-// 2026-10-12 起 `role_session_id` 必填，调用方自己给：此前"只带 role_name"的回退是
-// 从成员表（`AgentTeamView`）反解角色会话号——那张成员表已随装配面退场，回退没有
-// 事实来源，所以这里**不再有回退**（缺号即报错，不再猜）。
-func (bridge *Bridge) AgentTeamRoleSnapshot(sessionID, roleName, roleSessionID string) (dto.RoleSnapshot, error) {
-	if bridge.deps.RoleSessions == nil {
-		return dto.RoleSnapshot{}, errors.New("当前 Application 未装配角色会话读面")
-	}
-	roleName = strings.TrimSpace(roleName)
-	if roleName == "" {
-		return dto.RoleSnapshot{}, errors.New("角色名不能为空")
-	}
-	session := bridge.roleSessionTarget(sessionID)
-	if session == "" {
-		return dto.RoleSnapshot{}, errors.New("当前没有可查看的角色会话")
-	}
-	roleSessionID = strings.TrimSpace(roleSessionID)
-	if roleSessionID == "" {
-		return dto.RoleSnapshot{}, fmt.Errorf("角色 %s 还没有独立会话（role_session_id 必填）", roleName)
-	}
-	return bridge.deps.RoleSessions.RoleSnapshot(bridge.requestContext(), session, roleName, roleSessionID)
-}
-
-// TeammateSessionLive 读取**当前 teammate 会话**的实时只读投影（"这件事的会话此刻在
-// 说什么"）——团队看板里点开一个工作项/一位 teammate 时用它，而不是读会话库。
-//
-// 为什么要单开一个读面（2026-10-04 用户口径：查看 teammate 的会话"全是历史会话"）：
-// 员工的角色会话是落盘的长期历史（跨工作项、跨轮次）；而一 Work Item 有**自己的会话**
-// （一 Work Item 一套 Session + worktree），那一轮活是**进程内执行面**（刻意不接
-// DurableHistory）——从会话库读它只会读到主会话的历史。
-//
-// 只读，不写任何状态；会话不在本进程里 → Running=false 的视图（调用方据此如实说明，
-// 而不是假装"看到的是空的当前会话"）。
-func (bridge *Bridge) TeammateSessionLive(roleSessionID string) (dto.TeammateSessionLiveView, error) {
-	return bridge.teammateSessionLive(roleSessionID, 0, 0, false)
-}
-
-// TeammateSessionLivePage 是同一份读数的**分页读法**（有界窗口 + 分页）：前端"翻页"用
-// 它（offset 从该会话第一条算起；limit<=0 → 后端默认页大小）。与 TeammateSessionLive
-// 共用同一份裁剪/分页判据，桥只做参数归一与转发，不缓存、不推导第二份事实。
-func (bridge *Bridge) TeammateSessionLivePage(roleSessionID string, offset, limit int) (dto.TeammateSessionLiveView, error) {
-	return bridge.teammateSessionLive(roleSessionID, offset, limit, true)
-}
-
 // teammateSessionLive 是上面两个读法的共同实现（同一份参数归一：只读、不写任何状态）。
 func (bridge *Bridge) teammateSessionLive(roleSessionID string, offset, limit int, paginated bool) (dto.TeammateSessionLiveView, error) {
 	if bridge.deps.WorkItems == nil {
@@ -1525,161 +906,14 @@ func (bridge *Bridge) teammateSessionLive(roleSessionID string, offset, limit in
 	return bridge.deps.WorkItems.SessionLive(bridge.requestContext(), roleSessionID), nil
 }
 
-// WorkItemExecution is the single server read for WorkItem details and the
-// teammate WorkItem progress/session page.
-func (bridge *Bridge) WorkItemExecution(mainSessionID, itemID string, offset, limit int) (dto.WorkItemExecutionView, error) {
-	if bridge.deps.WorkItems == nil {
-		return dto.WorkItemExecutionView{}, errors.New("当前 Application 未装配工作项读面")
-	}
-	return bridge.deps.WorkItems.WorkItemExecution(bridge.requestContext(), strings.TrimSpace(mainSessionID), strings.TrimSpace(itemID), dto.ConversationViewRequest{
-		Offset: offset, Limit: limit,
-	})
-}
-
-// TeammateInspection returns prompt, plugin, limit, and permission details.
-func (bridge *Bridge) TeammateInspection(mainSessionID, role string) (dto.TeammateInspectionView, error) {
-	if bridge.deps.WorkItems == nil {
-		return dto.TeammateInspectionView{}, errors.New("当前 Application 未装配工作项读面")
-	}
-	return bridge.deps.WorkItems.TeammateInspection(bridge.requestContext(), strings.TrimSpace(mainSessionID), strings.TrimSpace(role))
-}
-
-func (bridge *Bridge) ConversationView(ref dto.ConversationSessionRef, offset, limit int) (dto.SessionRecordPage, error) {
-	if bridge.deps.Conversation == nil {
-		return dto.SessionRecordPage{}, errors.New("当前 Application 未装配统一会话读面")
-	}
-	return bridge.deps.Conversation.View(bridge.requestContext(), ref, dto.ConversationViewRequest{Offset: offset, Limit: limit})
-}
-
-func (bridge *Bridge) ConversationChat(ref dto.ConversationSessionRef, message string, waitMS int) (dto.ChatReceipt, error) {
-	if bridge.deps.Conversation == nil {
-		return dto.ChatReceipt{}, errors.New("当前 Application 未装配统一会话写面")
-	}
-	return bridge.deps.Conversation.Chat(bridge.requestContext(), ref, dto.ConversationChatRequest{Message: message, WaitMS: waitMS})
-}
-
-func (bridge *Bridge) RecoverConversation(ref dto.ConversationSessionRef) (dto.SessionRecovery, error) {
-	if bridge.deps.Conversation == nil {
-		return dto.SessionRecovery{}, errors.New("当前 Application 未装配统一会话恢复面")
-	}
-	return bridge.deps.Conversation.Recover(bridge.requestContext(), ref)
-}
-
-// ── Agent Team 装配面已退场（2026-10-12 J-1a）
-//
-// 这一段原本是团队库 / 员工库 / 全局母本 / 员工提示词的窄转发（GUI「团队库」「员工库」
-// 两张表与「普及搭配到全局」的数据源），随 Agent Team 用户面整条删除。
-// 会话角色基座（RoleSessionID / 角色 draft / floor / RoleSnapshot）与团队看板
-// （teamwork）**不在**这一段，它们仍在。
-// SearchHistory 检索会话历史聊天记录（压缩栈索引 → 真实记录；
-// Wails 前端历史检索面板数据源，返回门面再导出的 `application.SearchResult`）。
-func (bridge *Bridge) SearchHistory(query string, limit int) (application.SearchResult, error) {
-	return bridge.deps.HistorySearch.SearchHistory(bridge.requestContext(), query, limit)
-}
-
-// WorkspaceTree 转发工作树目录列表（参数与业务校验在 application 层）。
-func (bridge *Bridge) WorkspaceTree(relPath string, depth int) (dto.TreeListing, error) {
-	return bridge.deps.WorkspaceActions.Tree(bridge.requestContext(), relPath, depth)
-}
-
-// WorkspaceFileCount 转发工作区文件统计。
-func (bridge *Bridge) WorkspaceFileCount() (dto.TreeCount, error) {
-	return bridge.deps.WorkspaceActions.FileCount(bridge.requestContext())
-}
-
-// WorkspaceGitRepos 转发「工作区内 git 仓库发现」（仓库标签栏数据源；扫描边界、
-// 剪枝与预算在 workspace 域内保证，应用层只做端口断言与文案回落）。
-func (bridge *Bridge) WorkspaceGitRepos() (dto.GitReposResult, error) {
-	return bridge.deps.WorkspaceCatalog.WorkspaceGitRepos(bridge.requestContext())
-}
-
-// WorkspaceGitLog 转发指定仓库的 git 提交记录（repo 相对工作区根，"." = 工作
-// 区根；最近 limit 条提交 + 父提交拓扑；只读元数据，不含 diff/文件内容；
-// 非 git 仓库返回 Result.Error）。
-func (bridge *Bridge) WorkspaceGitLog(repo string, limit int) (dto.GitLogResult, error) {
-	return bridge.deps.WorkspaceCatalog.GitLog(bridge.requestContext(), repo, limit)
-}
-
-// WorkspaceChanges 转发指定仓库的未提交改动（repo 口径同 WorkspaceGitLog；暂存/
-// 未暂存/未跟踪/冲突；只读元数据——路径与状态字符，不含 diff/文件内容；
-// 非 git 仓库返回 Result.Error 供面板显示错误态）。
-func (bridge *Bridge) WorkspaceChanges(repo string, limit int) (dto.WorkspaceChangesResult, error) {
-	return bridge.deps.WorkspaceCatalog.Changes(bridge.requestContext(), repo, limit)
-}
-
-// WorkspaceDiff 转发指定仓库的**只读 unified diff** 拉取（HITL 证据面 H1）：
-// 审批卡与 review chip 共用这一条通道。repo 口径同 WorkspaceChanges；targets 是
-// 工作区相对路径（+ 可选原路径，重命名两侧都要给才配得上对）。可见性边界
-// （containment / 忽略目录 / 敏感文件名）与字节·行数预算在 workspace 层统一裁决：
-// 被拦下的条目计入 Result.Filtered（面板显式说"另有 N 条未展示"），超预算的条目
-// 置 Truncated（不静默截半截）。**diff 正文不进快照**，只有按需拉取这一条路。
-func (bridge *Bridge) WorkspaceDiff(repo string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error) {
-	return bridge.deps.WorkspaceCatalog.Diff(bridge.requestContext(), repo, query)
-}
-
-// WorkspaceGitCommitDetail 转发指定仓库某个提交的改动文件清单（提交记录「点开
-// 某一条」数据源；只读元数据——状态/路径/重命名原路径/±行数，不含 diff 或文件
-// 内容；非 git 仓库返回 Result.Error 供面板显示错误态）。
-func (bridge *Bridge) WorkspaceGitCommitDetail(repo, hash string, limit int) (dto.GitCommitDetail, error) {
-	return bridge.deps.WorkspaceCatalog.CommitDetail(bridge.requestContext(), repo, hash, limit)
-}
-
-// WorkspaceGitCommitFileContent 转发指定仓库"某文件在某个提交时的内容"读取
-// （提交记录「点开某个文件」数据源；字节来自 git 对象库，可见性边界与工作树
-// 预览同一条；只读受控字节，不进快照，也不写回工作区）。
-func (bridge *Bridge) WorkspaceGitCommitFileContent(repo, hash, relPath string, limit int64) (dto.FileContent, error) {
-	return bridge.deps.WorkspaceCatalog.CommitFileContent(bridge.requestContext(), repo, hash, relPath, limit)
-}
-
-// WorkspaceFileContent 转发工作树文件预览读取（containment/敏感过滤/上限
-// 在 application + workspace 层保证；只读受控字节，不进快照）。
-func (bridge *Bridge) WorkspaceFileContent(relPath string, limit int64) (dto.FileContent, error) {
-	return bridge.deps.WorkspaceActions.FileContent(bridge.requestContext(), relPath, limit)
-}
-
-// WorkspaceWriteFile 转发工作树文件写入（「文件详情」面板的编辑保存）：用户
-// 自己按下的保存，是用户动作而不是主代理动作——不经过权限档位与执行选择页面；
-// 可见性边界、二进制拒绝与原子发布在 application + workspace 层保证。
-func (bridge *Bridge) WorkspaceWriteFile(relPath, content string) (dto.FileWriteResult, error) {
-	return bridge.deps.WorkspaceActions.WriteFile(bridge.requestContext(), relPath, content)
-}
-
-// ToolResultContent 按 result_ref 分页读回完整工具输出（快照被截断的
-// 工具输出，"加载完整输出"数据源；参数透传，业务校验在 application 层）。
-func (bridge *Bridge) ToolResultContent(resultRef string, offset, limit int) (application.ToolResultPage, error) {
-	return bridge.deps.References.ToolResultContent(bridge.requestContext(), resultRef, offset, limit)
-}
-
 // PerfStats 返回性能追踪钩子的后端数据面（无内容指标：快照载荷体积/
 // 会话规模/归档体积，供前端渲染进程对照）。
-func (bridge *Bridge) PerfStats() (application.PerfStats, error) {
+func (bridge *Bridge) PerfStats() (protocol.PerfStats, error) {
 	return bridge.deps.Perf.PerfStats(bridge.requestContext())
 }
 
-// ToolRecordBoard 返回工具记录看板（会话级读数：当前视图会话自己的累计）。
-//
-// 走"按需拉取"而不是快照：快照是**会话作用域**的可重放状态，把进程级计数塞进去会
-// 让"重放一份会话快照"听起来像"重放这台机器的计数"（与 PerfStats 同一条理由）。
-func (bridge *Bridge) ToolRecordBoard() application.ToolRecordBoard {
-	if bridge.deps.ToolRecords == nil {
-		return application.ToolRecordBoard{}
-	}
-	return bridge.deps.ToolRecords.Board(bridge.requestContext())
-}
-
-// SetToolRecordEnabled 开关工具记录计数（设置里那一个开关；返回生效值）。
-//
-// 未装配记录面的宿主显式报错（而不是静默返回 false）：用户按了开关却什么都没发生，
-// 比"这个宿主不支持"更坏。
-func (bridge *Bridge) SetToolRecordEnabled(enabled bool) (bool, error) {
-	if bridge.deps.ToolRecords == nil {
-		return false, fmt.Errorf("工具记录未装配（宿主不支持计数开关）")
-	}
-	return bridge.deps.ToolRecords.SetEnabled(bridge.requestContext(), enabled)
-}
-
 // PromptLayers 返回当前会话注入的 prompt 前缀层（轨迹视图数据源）。
-func (bridge *Bridge) PromptLayers() []application.PromptLayer {
+func (bridge *Bridge) PromptLayers() []dto.PromptLayer {
 	if bridge == nil || bridge.deps.Prompts == nil {
 		return nil
 	}

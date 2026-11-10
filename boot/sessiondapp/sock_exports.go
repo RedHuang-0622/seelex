@@ -6,29 +6,8 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-// HostConnOptions is the exported connection shape used by the supervisor.
-type HostConnOptions = hostConnOptions
-
-// HostConn is the exported sessiond-to-hub connection.
-type HostConn = hostConn
-
-// HostHelloInfo is the exported compatibility-matrix input.
-type HostHelloInfo = hostHelloInfo
-
-// DialHost connects to a hub and completes the host hello handshake.
-func DialHost(opts HostConnOptions) (*HostConn, error) {
-	return dialHub(opts)
-}
-
-// Call sends one request and waits for its correlated reply.
-func (c *hostConn) Call(method string, params, out any) error {
-	return c.call(method, params, out)
-}
-
-// Hello returns the compatibility facts captured during the handshake.
-func (c *hostConn) Hello() HostHelloInfo {
-	return c.hello
-}
+// sock_exports.go —— SessiondHost 的导出面（连接/回合的兼容别名见 hostsock_compat.go，
+// 实现在 internal/hostlink）。
 
 // Heartbeat sends one lease-renewing heartbeat.
 func (h *SessiondHost) Heartbeat() error {

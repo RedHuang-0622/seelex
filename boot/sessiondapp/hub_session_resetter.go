@@ -70,7 +70,7 @@ func (h *SessiondHost) ReclaimSubsession(
 		return contracthub.HostSubsessionReclaimResult{}, err
 	}
 	var result contracthub.HostSubsessionReclaimResult
-	if err := h.client.call(contracthub.MethodHostSubsessionReclaim, params, &result); err != nil {
+	if err := h.client.Call(contracthub.MethodHostSubsessionReclaim, params, &result); err != nil {
 		if isProtocolCode(err, contracthub.ErrCodeEpochStale) || isProtocolCode(err, contracthub.ErrCodeLeaseHeld) {
 			h.markStale()
 		}

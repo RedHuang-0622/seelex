@@ -1,27 +1,34 @@
-package boot
+//go:build !gui
 
-// tui_hub_ports_test.go —— **D7 分级的真话**：关键格缺 = 拒绝启动并点名，边缘格缺 = 降级但说原因。
+package entry
+
+// split_tui_dependencies_test.go —— TUI 驱动装配的分级行为（D7）。
 //
-// 这里钉的不是"装配函数会不会返回 error"（那是 `err != nil` 级的空判据：把关键当边缘、
-// 把边缘当关键、只报一句"端口缺失"都能过）。三条用例各自钉住判据的**内容**：
+// 原件在 boot 包（split_tui_ports_test.go 的三条 + split_frontend_test.go 的
+// 降级判据），随 M1（docs/2026-11-10-gui-slimming/plan.md）随被测函数迁入
+// entry：它们测的是 `splitTUIDependencies`（entry 未导出函数），留在 boot 只能
+// 靠 test_facade 转发——test_facade 已随 M1 删除。
+//
+// 三条分级行为（D7 的真话）：
 //
 //  1. 关键格（Catalog）置空 → 拒绝启动，且错误文本点名**哪一格 / 哪个 unit / 做不到什么**。
 //     为什么必须点名：装配期的人手上只有这一句话，说不出"缺 session.list 就列不出会话"，
-//     他就只能去猜是不是产物版本不对（兼容矩阵在 boot/residency.go）。
-//  2. 边缘格（Lifecycle）置空 → **不许**拒绝启动（那是把边缘当关键），但**必须**留下降级痕迹
-//     （帧日志一行 + Out 一行，生产 Out 是 stderr）：D7 对边缘的要求是"兜底顶着，但说出原因"。
+//     他就只能去猜是不是产物版本不对。
+//  2. 边缘格（Lifecycle）置空 → **不许**拒绝启动（那是把边缘当关键），但**必须**留下降级痕迹。
 //  3. 全空（`DriverPortsFromClient(nil)`，生产里也真会出现）→ 五格**全部**被点名后拒绝启动，
-//     且边缘格的名字**不许**混进这条致命消息里（两份清单混成一张，调用方就只能二选一：
-//     要么对边缘也拒绝启动，要么对关键也继续跑）。
+//     且边缘格的名字**不许**混进这条致命消息里。
 //
 // 假端口用"内嵌接口 + 不赋值"：方法集满足，但调用会 panic——本文件不调用它们，
 // 只验装配期的分级行为（分级发生在任何一次线上调用之前）。
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"strings"
 	"testing"
 
+	. "github.com/RedHuang-0622/seelex/boot/frontendapp"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -121,12 +128,56 @@ func TestAllCriticalEmptyRefusesStartup(t *testing.T) {
 		}
 	}
 	// 反向：边缘格的**分级条目**不许混进这条致命消息（混了就把边缘当关键，边缘缺失也会拒绝启动）。
-	// 判据用"名字（"这个形状，而不是裸名字：消息里本来就带 `boot/residency.go` 这种路径，
-	// 裸子串会把一句正常的排查提示判成误报。
 	for _, optional := range []string{"lifecycle", "orphans", "residency", "subagents"} {
 		if strings.Contains(err.Error(), optional+"（") {
 			t.Errorf("边缘格 %q 被写进了关键拒绝消息：关键/边缘两份清单不许混：%v", optional, err)
 		}
 	}
 	t.Logf("零端口 → 拒绝启动并点名五格：%v", err)
+}
+
+// TestSplitTUIDependenciesDegradeWithReasonsInsteadOfNilOwners 钉住"降级要说原因，
+// 不许交 nil owner"（原件：boot/split_frontend_test.go）。
+//
+// `splitTUIDependencies` 曾经（合表之前）把四格填成 `monoXxx{owner: nil}`——零值
+// components 下那两个适配器会在第一次按键时解引用 nil owner 直接 panic。
+// "看起来装配好了"比"明说没有"危险得多。
+func TestSplitTUIDependenciesDegradeWithReasonsInsteadOfNilOwners(t *testing.T) {
+	deps, client, err := splitTUIDependencies(DriverPorts{
+		Catalog:      splitHeadlessCatalog{},
+		Reads:        splitHeadlessReads{},
+		Turns:        splitHeadlessTurns{},
+		Answers:      splitHeadlessAnswers{},
+		Observations: splitHeadlessObservations{},
+	}, SplitOptions{Out: io.Discard})
+	if err != nil {
+		t.Fatalf("关键端口齐全却装配失败：%v", err)
+	}
+	if client == nil {
+		t.Fatal("TUI 驱动客户端没有创建")
+	}
+
+	// 两格 TUI 没有 nil 判据的端口：必须交得出一个**会报错**的实现。
+	if deps.Completion == nil {
+		t.Fatalf("Completion 交了 nil：tui/types.go 的 currentSuggestions 直接调用它，按 Tab 会 panic")
+	}
+	if _, err := deps.Completion.Suggestions(context.Background(), ""); err == nil {
+		t.Fatalf("TUI split Completion.Suggestions 返回了 nil error：TUI 当前没有快照目录承载面，必须说清原因")
+	} else if !strings.Contains(err.Error(), "split") {
+		t.Fatalf("补全的降级原因没说清是 split 形态的限制：%v", err)
+	}
+	if deps.Effort == nil {
+		t.Fatalf("Effort 交了 nil：tui/tui.go 的档位键直接调用它，按 Ctrl+E 会 panic")
+	}
+	if err := deps.Effort.SwitchEffort(context.Background(), "cycle"); err == nil {
+		t.Fatalf("SwitchEffort 返回了 nil error：split 形态下档位没有线上方法，必须说清原因")
+	}
+
+	// 两格 TUI 有显式 nil 判据的端口：nil 就是本形态的正确值（面板自述"未装配"后退场）。
+	if deps.Queue != nil {
+		t.Fatalf("Queue 不是 nil：split 形态下它没有来源，填任何实现都是装饰")
+	}
+	if deps.ToolRecord != nil {
+		t.Fatalf("ToolRecord 不是 nil：同上")
+	}
 }

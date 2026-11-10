@@ -24,7 +24,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/application"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/boardview"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
@@ -49,9 +49,9 @@ const (
 //   - `ReplaySince`：`ReplayEvents` 与 `catchUpRenderer` 的增量补取；
 //   - `Ack`：把渲染层回执回给传输层（进程内是空操作，板上是 `observer.ack`）。
 type viewStream interface {
-	Events() <-chan application.Event
+	Events() <-chan protocol.Event
 	Watermark() uint64
-	ReplaySince(sinceSeq uint64) application.ReplayResult
+	ReplaySince(sinceSeq uint64) protocol.ReplayResult
 	Ack(seq uint64)
 	// Cursor 返回（事件归属会话，回执游标）：Bridge 维护每会话游标记忆用（B3c）。
 	Cursor() (string, uint64)
@@ -64,7 +64,7 @@ type frameViewStream struct {
 	sessionID    string
 	queueCap     int
 	pushes       <-chan port.Push
-	events       chan application.Event
+	events       chan protocol.Event
 	// cursorMu 保护下面两个游标：它们由 pump goroutine 写（emit），由
 	// Bridge.catchUpRenderer / Bridge.AckEvents 从别的 goroutine 读（Watermark / Ack）。
 	// 无锁读写会同时坏两件事：-race 直接报 DATA RACE；以及 catchUpRenderer 可能读到
@@ -111,14 +111,14 @@ func openFrameViewStream(ctx context.Context, observations port.Observations, se
 		sessionID:    sessionID,
 		queueCap:     queueCap,
 		pushes:       pushes,
-		events:       make(chan application.Event, queueCap),
+		events:       make(chan protocol.Event, queueCap),
 		cancel:       cancel,
 	}
 	go stream.pump(streamContext)
 	return stream, nil
 }
 
-func (stream *frameViewStream) Events() <-chan application.Event { return stream.events }
+func (stream *frameViewStream) Events() <-chan protocol.Event { return stream.events }
 
 func (stream *frameViewStream) Watermark() uint64 {
 	stream.cursorMu.Lock()
@@ -172,7 +172,7 @@ func (stream *frameViewStream) Close() {
 //
 // 补不齐（收到 `gap`）时 `Covered=false`——上层必须整份重拉快照，这一点与
 // `legacyViewStream` 的口径完全一致。
-func (stream *frameViewStream) ReplaySince(sinceSeq uint64) application.ReplayResult {
+func (stream *frameViewStream) ReplaySince(sinceSeq uint64) protocol.ReplayResult {
 	options := port.ObservationOptions{Kind: "gui.replay", QueueCap: stream.queueCap, FromCursor: sinceSeq}
 	if stream.sessionID != "" {
 		options.SessionIDs = []string{stream.sessionID}
@@ -183,14 +183,14 @@ func (stream *frameViewStream) ReplaySince(sinceSeq uint64) application.ReplayRe
 	defer cancel()
 	pushes, err := stream.observations.Observe(ctx, options)
 	if err != nil {
-		return application.ReplayResult{}
+		return protocol.ReplayResult{}
 	}
-	result := application.ReplayResult{Covered: true}
+	result := protocol.ReplayResult{Covered: true}
 	for push := range pushes {
 		switch push.Method {
 		case port.PushGap, port.PushLocalGap:
 			// 窗口不再覆盖：补得多少都不算数，调用方必须整份重拉。
-			return application.ReplayResult{}
+			return protocol.ReplayResult{}
 		case port.PushSynced:
 			return result
 		case port.PushEvent:
@@ -199,7 +199,7 @@ func (stream *frameViewStream) ReplaySince(sinceSeq uint64) application.ReplayRe
 			}
 		}
 		if ctx.Err() != nil {
-			return application.ReplayResult{}
+			return protocol.ReplayResult{}
 		}
 	}
 	return result
@@ -208,7 +208,7 @@ func (stream *frameViewStream) ReplaySince(sinceSeq uint64) application.ReplayRe
 // pump 把帧翻成应用事件交给 relay。
 //
 // 三种帧的处理口径（与板侧语义一一对应）：
-//   - `event`：翻成 `application.Event`（载荷原样透传，不在这里解释）；
+//   - `event`：翻成 `protocol.Event`（载荷原样透传，不在这里解释）；
 //   - `gap` / `local.gap`：**显著**投一条 `resync.required`，渲染层据此整份重拉——
 //     不许当成普通事件跳过，否则界面会静默停在旧状态；
 //   - `synced` / 其它：只是传输层信号，不投给渲染层。
@@ -222,9 +222,9 @@ func (stream *frameViewStream) pump(ctx context.Context) {
 				return
 			}
 			if boardview.IsGapPush(push) {
-				stream.emit(application.Event{
-					ProtocolVersion: application.ProtocolVersion,
-					Kind:            application.EventResyncRequired,
+				stream.emit(protocol.Event{
+					ProtocolVersion: protocol.ProtocolVersion,
+					Kind:            protocol.EventResyncRequired,
 				})
 				continue
 			}
@@ -245,16 +245,16 @@ func (stream *frameViewStream) pump(ctx context.Context) {
 }
 
 // emit 投递一条事件并把游标推进到它的 seq（游标只增不减）。
-func (stream *frameViewStream) emit(envelope application.Event) {
+func (stream *frameViewStream) emit(envelope protocol.Event) {
 	stream.advanceCursor(envelope)
 	select {
 	case stream.events <- envelope:
 	default:
 		// 本地缓冲满：与板侧同一条纪律——丢最新、把缺口**显式**说出来。
 		select {
-		case stream.events <- application.Event{
-			ProtocolVersion: application.ProtocolVersion,
-			Kind:            application.EventResyncRequired,
+		case stream.events <- protocol.Event{
+			ProtocolVersion: protocol.ProtocolVersion,
+			Kind:            protocol.EventResyncRequired,
 		}:
 		default:
 		}
@@ -262,7 +262,7 @@ func (stream *frameViewStream) emit(envelope application.Event) {
 }
 
 // advanceCursor 推进游标（cursorMu 保护；见字段注释）。
-func (stream *frameViewStream) advanceCursor(envelope application.Event) {
+func (stream *frameViewStream) advanceCursor(envelope protocol.Event) {
 	stream.cursorMu.Lock()
 	defer stream.cursorMu.Unlock()
 	if envelope.Seq > stream.lastSeq {
@@ -277,19 +277,19 @@ func (stream *frameViewStream) advanceCursor(envelope application.Event) {
 //
 // 解不出来返回 false（由调用方计入"无法解释的帧"）：`HostEvent` 已经是端口侧的
 // 唯一解码口径，这里不再补一套宽松解析。
-func eventOfPush(push port.Push) (application.Event, bool) {
+func eventOfPush(push port.Push) (protocol.Event, bool) {
 	projected, ok := boardview.EventOfPush(push)
 	if !ok {
-		return application.Event{}, false
+		return protocol.Event{}, false
 	}
-	return application.Event{
-		ProtocolVersion: application.ProtocolVersion,
+	return protocol.Event{
+		ProtocolVersion: protocol.ProtocolVersion,
 		Seq:             projected.Seq,
 		DeliverySeq:     projected.DeliverySeq,
 		Revision:        projected.Revision,
 		RequestID:       projected.RequestID,
 		SessionID:       projected.SessionID,
-		Kind:            application.EventKind(projected.Kind),
+		Kind:            protocol.EventKind(projected.Kind),
 		Payload:         projected.Payload,
 	}, true
 }
@@ -300,27 +300,27 @@ func eventOfPush(push port.Push) (application.Event, bool) {
 // 或关通道——那会让 relay 退出，界面既不报错也不更新，是最难查的一种坏法。推一条
 // resync.required 至少让渲染层整份重拉快照、把界面钉在"这是快照态"上，而不是假装还在实时。
 type unavailableViewStream struct {
-	events chan application.Event
+	events chan protocol.Event
 	once   sync.Once
 }
 
 // newUnavailableViewStream 交回死流；reason 只用于日志（调用方负责说出来）。
 func newUnavailableViewStream(reason error) viewStream {
-	stream := &unavailableViewStream{events: make(chan application.Event, 1)}
-	stream.events <- application.Event{
-		ProtocolVersion: application.ProtocolVersion,
-		Kind:            application.EventResyncRequired,
+	stream := &unavailableViewStream{events: make(chan protocol.Event, 1)}
+	stream.events <- protocol.Event{
+		ProtocolVersion: protocol.ProtocolVersion,
+		Kind:            protocol.EventResyncRequired,
 	}
 	_ = reason
 	return stream
 }
 
-func (stream *unavailableViewStream) Events() <-chan application.Event { return stream.events }
-func (stream *unavailableViewStream) Watermark() uint64                { return 0 }
+func (stream *unavailableViewStream) Events() <-chan protocol.Event { return stream.events }
+func (stream *unavailableViewStream) Watermark() uint64             { return 0 }
 
 // ReplaySince 永远补不齐：没有事件通道就没有窗口，调用方必须整份重拉。
-func (stream *unavailableViewStream) ReplaySince(uint64) application.ReplayResult {
-	return application.ReplayResult{}
+func (stream *unavailableViewStream) ReplaySince(uint64) protocol.ReplayResult {
+	return protocol.ReplayResult{}
 }
 
 func (stream *unavailableViewStream) Ack(uint64) {}
@@ -333,26 +333,26 @@ func (stream *unavailableViewStream) Cursor() (string, uint64) { return "", 0 }
 // payload 原样透传（{kind:"deleted"|"evicted"|"resumed", session_id, ...}），
 // SessionID 取载荷里的真实会话键（不是 @board 保留流键），供渲染层与
 // Bridge 的本地缓存清理按会话定位。
-func boardEventOfPush(push port.Push) (application.Event, bool) {
+func boardEventOfPush(push port.Push) (protocol.Event, bool) {
 	var params struct {
 		Payload json.RawMessage `json:"payload"`
 	}
 	if len(push.Params) == 0 || json.Unmarshal(push.Params, &params) != nil || len(params.Payload) == 0 {
-		return application.Event{}, false
+		return protocol.Event{}, false
 	}
 	var payload struct {
 		Kind      string `json:"kind"`
 		SessionID string `json:"session_id"`
 	}
 	if json.Unmarshal(params.Payload, &payload) != nil || payload.Kind == "" {
-		return application.Event{}, false
+		return protocol.Event{}, false
 	}
-	return application.Event{
-		ProtocolVersion: application.ProtocolVersion,
+	return protocol.Event{
+		ProtocolVersion: protocol.ProtocolVersion,
 		Seq:             push.Seq,
 		DeliverySeq:     push.Seq,
 		SessionID:       payload.SessionID,
-		Kind:            application.EventBoardEvent,
+		Kind:            protocol.EventBoardEvent,
 		Payload:         params.Payload,
 	}, true
 }

@@ -3,6 +3,7 @@ package sessiondapp
 import (
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
+	"github.com/RedHuang-0622/seelex/boot/shared"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/startup"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
@@ -44,10 +45,9 @@ func ResolveSessiondBinary(explicit string) (string, error) {
 	return startup.ResolveSessiondBinary(explicit)
 }
 
-// OrUnknown replaces an empty string with a diagnostic placeholder.
-func OrUnknown(value string) string {
-	return orUnknown(value)
-}
+// OrUnknown replaces an empty string with a diagnostic placeholder
+// （实现随 M2 下沉 boot/shared.OrUnknown，词表 contract/protocol.Unknown）。
+var OrUnknown = shared.OrUnknown
 
 // WiringFromSpec materializes a teammate's effective wiring from its spec.
 func WiringFromSpec(spec TeammateSpec) TeammateWiring {

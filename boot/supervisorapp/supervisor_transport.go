@@ -8,7 +8,7 @@ import (
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/infra/supervisor"
-	storeroot "github.com/RedHuang-0622/seelex/store/root"
+	"github.com/RedHuang-0622/seelex/internal/proclive"
 )
 
 // supervisor_transport.go —— 编排面的**传输面**：把动作翻译成线上形状、连板子、
@@ -126,7 +126,7 @@ type pidHandle struct {
 
 func (h pidHandle) PID() int { return h.pid }
 
-func (h pidHandle) Alive() bool { return storeroot.ProcessAlive(h.pid) }
+func (h pidHandle) Alive() bool { return proclive.Alive(h.pid) }
 
 func (h pidHandle) Kill() error { return h.process.Kill() }
 

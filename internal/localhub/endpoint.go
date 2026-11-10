@@ -1,4 +1,4 @@
-package hubapp
+package localhub
 
 import (
 	"encoding/json"
@@ -238,7 +238,7 @@ func defaultEndpointProbe(now time.Time) endpointProbe {
 		now = time.Now()
 	}
 	return endpointProbe{
-		BootID:    currentBootID(),
+		BootID:    CurrentBootID(),
 		Now:       now,
 		Alive:     processAlive,
 		StartedAt: processStartedAt,

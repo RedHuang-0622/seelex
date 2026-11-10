@@ -6,14 +6,20 @@ import (
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/boot/frontendapp"
-	"github.com/RedHuang-0622/seelex/boot/hubapp"
-	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/driver/hubclient"
+	"github.com/RedHuang-0622/seelex/internal/hostlink"
+	"github.com/RedHuang-0622/seelex/internal/localhub"
 )
 
-type hostConnOptions = sessiondapp.HostConnOptions
-type hostHelloInfo = sessiondapp.HostHelloInfo
+// dependencies.go —— 编排面的依赖接线。
+//
+// M2（docs/2026-11-10-gui-slimming/plan.md）之后这里只认识零业务 leaf
+// （hostlink/localhub/shared）与前端装配面（frontendapp）：编排面只编排进程，
+// 不链接 hub/sessiond 实现。
+
+type hostConnOptions = hostlink.ConnOptions
+type hostHelloInfo = hostlink.HelloInfo
 type DriverPorts = frontendapp.DriverPorts
 type DriverDialOptions = frontendapp.DriverDialOptions
 type Topology = shared.Topology
@@ -30,15 +36,15 @@ var (
 )
 
 var (
-	dialHub             = sessiondapp.DialHost
-	acquireInstanceLock = hubapp.AcquireInstanceLock
-	DeriveInstallID     = hubapp.DeriveInstallID
+	dialHub             = hostlink.Dial
+	acquireInstanceLock = localhub.AcquireInstanceLock
+	DeriveInstallID     = localhub.DeriveInstallID
 
-	ReadHubEndpoint       = hubapp.ReadHubEndpoint
-	HubEndpointPath       = hubapp.HubEndpointPath
-	DefaultHubStateDir    = hubapp.DefaultHubStateDir
-	ErrHubEndpointMissing = hubapp.ErrHubEndpointMissing
-	ErrHubAlreadyRunning  = hubapp.ErrHubAlreadyRunning
+	ReadHubEndpoint       = localhub.ReadHubEndpoint
+	HubEndpointPath       = localhub.HubEndpointPath
+	DefaultHubStateDir    = localhub.DefaultHubStateDir
+	ErrHubEndpointMissing = localhub.ErrHubEndpointMissing
+	ErrHubAlreadyRunning  = localhub.ErrHubAlreadyRunning
 )
 
 func DialDriver(ctx context.Context, options DriverDialOptions) (*hubclient.Client, error) {

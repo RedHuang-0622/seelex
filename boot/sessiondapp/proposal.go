@@ -23,6 +23,7 @@ import (
 
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 
+	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
@@ -304,12 +305,9 @@ func digestText(value string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-func orUnknown(value string) string {
-	if strings.TrimSpace(value) == "" {
-		return model.Unknown
-	}
-	return value
-}
+// orUnknown 是诊断占位词的包内旧名（实现随 M2 下沉 boot/shared.OrUnknown，
+// 词表 contract/protocol.Unknown）。
+var orUnknown = shared.OrUnknown
 
 func firstLine(value string) string {
 	if index := strings.IndexAny(value, "\r\n"); index >= 0 {

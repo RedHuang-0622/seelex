@@ -1,6 +1,6 @@
 //go:build !windows
 
-package hubapp
+package localhub
 
 import (
 	"os"
@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/store/root"
+	"github.com/RedHuang-0622/seelex/internal/proclive"
 )
 
 // currentBootID 读内核给出的启动标识。
@@ -16,7 +16,7 @@ import (
 // Linux 有 `/proc/sys/kernel/random/boot_id`（内核生成、跨重启必变），是首选；
 // 拿不到时退到「now - /proc/uptime」截断到分钟（与 Windows 侧同一口径）。
 // 两者都不可用时返回空串——调用方会把它当「无法证明不是重启」，按陈旧处理。
-func currentBootID() string {
+func CurrentBootID() string {
 	if payload, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
 		if id := strings.TrimSpace(string(payload)); id != "" {
 			return "boot-" + id
@@ -34,8 +34,8 @@ func currentBootID() string {
 	return ""
 }
 
-// processAlive 复用 `store/root.ProcessAlive`（signal 0 探测，EPERM 视为存活）。
-func processAlive(pid int) bool { return root.ProcessAlive(pid) }
+// processAlive 复用 `store/proclive.Alive`（signal 0 探测，EPERM 视为存活）。
+func processAlive(pid int) bool { return proclive.Alive(pid) }
 
 // processStartedAt 从 /proc/<pid>/stat 的第 22 个字段（starttime，单位 clock tick）
 // 加上 /proc/stat 的 btime 还原进程创建时间。

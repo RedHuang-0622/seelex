@@ -77,7 +77,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/boardview"
@@ -492,7 +491,7 @@ func (completion *driverCompletion) Suggestions(_ context.Context, value string)
 	if completion == nil || completion.view == nil {
 		return nil, errors.New("gui: completion view is not assembled")
 	}
-	return application.FilterInputSuggestions(value, completion.view.InputSuggestions()), nil
+	return dto.FilterSuggestions(value, completion.view.InputSuggestions()), nil
 }
 
 // ensureViewSession selects the most recently active catalog row when the GUI

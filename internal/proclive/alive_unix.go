@@ -1,6 +1,6 @@
 //go:build !windows
 
-package root
+package proclive
 
 import (
 	"errors"
@@ -8,9 +8,9 @@ import (
 	"syscall"
 )
 
-// ProcessAlive 用 signal 0 探测 pid。EPERM 说明进程存在但不属于当前用户，
+// Alive 用 signal 0 探测 pid。EPERM 说明进程存在但不属于当前用户，
 // 同样按存活处理（否则会把别人的活跃会话数据根误判为陈旧锁）。
-func ProcessAlive(pid int) bool {
+func Alive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}

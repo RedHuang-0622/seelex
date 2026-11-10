@@ -28,6 +28,9 @@ ROOT = Path(__file__).resolve().parents[1]
 GUI_DIR = ROOT / "gui"
 FRONTEND_DIR = GUI_DIR / "frontend" / "dist"
 EVENT_DIRS = (
+    # 权威词表（M4 起）：contract/protocol/event.go。
+    ROOT / "contract" / "protocol",
+    # 兼容别名面（同身份别名不匹配字面正则，保留目录以备旧格式回归时仍被抓到）。
     ROOT / "kernel" / "event",
     ROOT / "middle" / "protocol" / "event",
 )

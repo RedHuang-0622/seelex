@@ -102,7 +102,7 @@ jobs:
           - { part: tui,      os: ubuntu-latest,  pkg: ".",                tags: "" }
           - { part: hub,      os: ubuntu-latest,  pkg: "./infra/hub",      tags: "" }
           - { part: sessiond, os: ubuntu-latest,  pkg: "./infra/sessiond", tags: "" }
-          - { part: gui,      os: windows-latest, pkg: ".",                tags: "gui,desktop,production" }
+          - { part: gui,      os: windows-latest, pkg: "./infra/gui",        tags: "gui,desktop,production" }
 
     runs-on: ${{ matrix.os }}
 

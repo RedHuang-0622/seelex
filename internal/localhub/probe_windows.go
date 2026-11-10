@@ -1,13 +1,13 @@
 //go:build windows
 
-package hubapp
+package localhub
 
 import (
 	"time"
 
 	"golang.org/x/sys/windows"
 
-	"github.com/RedHuang-0622/seelex/store/root"
+	"github.com/RedHuang-0622/seelex/internal/proclive"
 )
 
 // currentBootID 用「开机时长」反推本次启动的时刻，作为这台机器的启动标识。
@@ -16,15 +16,15 @@ import (
 // 会让所有残留 endpoint 都变成"陈旧"（于是 PID 复用检测反而不起作用）；用开机
 // 时刻则在整次开机内恒定、重启后必变。截断到分钟是为了吸收两次调用之间的抖动
 // （GetTickCount64 是毫秒级，跨分钟边界会差 60 秒，那会把本机误判成重启过）。
-func currentBootID() string {
+func CurrentBootID() string {
 	boot := time.Now().Add(-windows.DurationSinceBoot()).UTC().Truncate(time.Minute)
 	return "boot-" + boot.Format(time.RFC3339)
 }
 
-// processAlive 复用数据根锁那套判活口径（`store/root.ProcessAlive`）：
+// processAlive 复用数据根锁那套判活口径（`internal/proclive.Alive`）：
 // 不看 PID 是否被占用，而是问内核「这个进程终结了没」。仓内已有这条实现，
 // 不另造第二套（实施规格 §3.5 明确要求）。
-func processAlive(pid int) bool { return root.ProcessAlive(pid) }
+func processAlive(pid int) bool { return proclive.Alive(pid) }
 
 // processStartedAt 返回 pid 的进程创建时间。它是「PID 复用」的判据：
 // PID 会复用，进程创建时间不会。

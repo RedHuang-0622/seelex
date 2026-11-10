@@ -258,7 +258,7 @@ func RunHost(opts HostOptions) (*SessiondHost, error) {
 	if err := host.recoverInflightAfterRegister(reply); err != nil {
 		// Recovery is a write barrier: a host that cannot close the previous
 		// turn must not start heartbeats, run new turns, or claim it is usable.
-		_ = host.client.call(contracthub.MethodHostDeregister, contracthub.HostDeregisterParams{
+		_ = host.client.Call(contracthub.MethodHostDeregister, contracthub.HostDeregisterParams{
 			UPID: host.upid, Reason: "in-flight recovery failed",
 		}, nil)
 		_ = client.Close()
@@ -345,7 +345,7 @@ func (h *SessiondHost) register() (contracthub.Lease, contracthub.HostRegisterRe
 		}
 		params.Parent = &identity
 	}
-	if err := h.client.call(contracthub.MethodHostRegister, params, &result); err != nil {
+	if err := h.client.Call(contracthub.MethodHostRegister, params, &result); err != nil {
 		return contracthub.Lease{}, result, fmt.Errorf("boot: host.register 失败: %w", err)
 	}
 	if !result.Registered {
@@ -390,7 +390,7 @@ func (h *SessiondHost) heartbeat() error {
 	// 板子把它投影到 board.state 的 hosts[].phase：人只读一份回执就能回答
 	// "这个会话现在到底在干什么、能不能安全退出"。
 	var result contracthub.HostHeartbeatResult
-	if err := h.client.call(contracthub.MethodHostHeartbeat, params, &result); err != nil {
+	if err := h.client.Call(contracthub.MethodHostHeartbeat, params, &result); err != nil {
 		return err
 	}
 	h.mu.Lock()
@@ -431,7 +431,7 @@ func (h *SessiondHost) Serve() error {
 	for {
 		select {
 		case <-h.client.Done():
-			return h.client.closedErr()
+			return h.client.Err()
 		case frame := <-h.client.Inbound():
 			if err := h.handleInbound(frame); err != nil {
 				return err
@@ -686,7 +686,7 @@ func (h *SessiondHost) ReportApprovalOpen(decisionID string) error {
 	}); err != nil {
 		return err
 	}
-	return h.client.call(contracthub.MethodHostApprovalOpen,
+	return h.client.Call(contracthub.MethodHostApprovalOpen,
 		map[string]any{"upid": h.upid, "decision_id": decisionID, "durable": true}, nil)
 }
 
@@ -708,7 +708,7 @@ func (h *SessiondHost) ReportApprovalOpenWithPrompt(decisionID string, prompt *c
 		params["interaction"] = prompt
 	}
 	params["durable"] = true
-	return h.client.call(contracthub.MethodHostApprovalOpen, params, nil)
+	return h.client.Call(contracthub.MethodHostApprovalOpen, params, nil)
 }
 
 // ReportApprovalClosed 上报决策点结案（host.approval.closed）。
@@ -718,7 +718,7 @@ func (h *SessiondHost) ReportApprovalClosed(decisionID, optionID string) error {
 	}); err != nil {
 		return err
 	}
-	return h.client.call(contracthub.MethodHostApprovalClosed,
+	return h.client.Call(contracthub.MethodHostApprovalClosed,
 		map[string]any{
 			"upid": h.upid, "decision_id": decisionID, "option_id": optionID, "durable": true,
 		}, nil)
@@ -762,7 +762,7 @@ func (h *SessiondHost) ReportSubsessionProgress(progress contracthub.SubsessionP
 	if err := progress.Validate(); err != nil {
 		return err
 	}
-	return h.client.call(contracthub.MethodHostSubsessionProgress, progress, nil)
+	return h.client.Call(contracthub.MethodHostSubsessionProgress, progress, nil)
 }
 
 // reportSubsession 是两个上报点的**唯一 encode 处**（方法名不同，载荷同一份）。
@@ -778,7 +778,7 @@ func (h *SessiondHost) reportSubsession(method string, identity contracthub.Subs
 			method, err)
 		params.Sub = contracthub.SubsessionIdentity{}
 	}
-	return h.client.call(method, params, nil)
+	return h.client.Call(method, params, nil)
 }
 
 // attachSubsessions 把**子进程面**接到宿主（nil = 不接 = 本进程不委派）。
@@ -941,7 +941,7 @@ func (h *SessiondHost) publishLive(kind string, payload any, sourceSeq uint64) e
 		Kind: kind, At: h.opts.Now(), SourceSeq: sourceSeq, Payload: raw,
 	}
 	var result contracthub.HostEventPublishResult
-	if err := h.client.call(contracthub.MethodHostEventPublish,
+	if err := h.client.Call(contracthub.MethodHostEventPublish,
 		contracthub.HostEventPublishParams{UPID: h.upid, Events: []contracthub.HostLiveEvent{event}},
 		&result); err != nil {
 		if isProtocolCode(err, contracthub.ErrCodeEpochStale) || isProtocolCode(err, contracthub.ErrCodeLeaseHeld) {
@@ -1011,7 +1011,7 @@ func (h *SessiondHost) drainLocked(deadline time.Duration, reason string) error 
 		}
 	}
 	failures = append(failures, h.sendDrained(reason))
-	if err := h.client.call(contracthub.MethodHostDeregister,
+	if err := h.client.Call(contracthub.MethodHostDeregister,
 		contracthub.HostDeregisterParams{UPID: h.upid, Reason: reason}, nil); err != nil &&
 		!errors.Is(err, ErrHubClosed) {
 		failures = append(failures, fmt.Errorf("boot: host.deregister 失败: %w", err))
@@ -1028,7 +1028,7 @@ func (h *SessiondHost) sendDrained(reason string) error {
 	h.mu.Lock()
 	acked := h.ackedSeq
 	h.mu.Unlock()
-	if err := h.client.call(contracthub.MethodHostDrained, contracthub.HostDrainedParams{
+	if err := h.client.Call(contracthub.MethodHostDrained, contracthub.HostDrainedParams{
 		UPID: h.upid, AckedSeq: acked, Reason: reason,
 	}, nil); err != nil && !errors.Is(err, ErrHubClosed) {
 		return fmt.Errorf("boot: host.drained 失败: %w", err)

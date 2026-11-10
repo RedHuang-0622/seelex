@@ -1,9 +1,13 @@
+//go:build !gui
+
 package entry
 
 // split_headless.go 是 split 形态下 headless 的唯一装配点。
 //
 // headless 是无窗口参考消费者：拨号板 → 折统一端口 → headless.DriverDependencies
 // → 现有回环 RPC/SSE 服务。它不装配 application/backend/store，也不会打开窗口。
+// 只在非 gui 产物编译（决议 2026-11-10，docs/2026-11-10-gui-slimming/plan.md）：
+// gui 产物不承载 headless，由通用 seelex / 独立产物承担。
 
 import (
 	"context"
@@ -21,9 +25,6 @@ type splitHeadlessAttachment struct {
 	View   *headless.DriverView
 	client *hubclient.Client
 }
-
-// HeadlessAttachment is the exported attachment diagnostics/type name.
-type HeadlessAttachment = splitHeadlessAttachment
 
 func (a splitHeadlessAttachment) Close() {
 	if a.client != nil {

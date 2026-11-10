@@ -2,7 +2,7 @@
 
 package entry
 
-// split_frontend_gui.go —— `-tags gui` 产物里 split 形态的 GUI/headless 装配与 TUI 拒绝。
+// split_frontend_gui.go —— `-tags gui` 产物里 split 形态的 GUI 装配与 TUI/headless 拒绝。
 //
 // 变更（wi-m9-gui-split）：本轮之前这一支对 "gui" 直接 `splitFrontendNotWired` 拒绝，
 // 理由是"GUI 的装配表右值全是进程内 owner"。`wi-m9-gui-port-deps` 交出了端口支撑的
@@ -22,8 +22,9 @@ package entry
 //     `gui.Dependencies`，**不**调 `gui.Run`。判据因此能在不开窗口（桌面纪律）的前提下
 //     钉住"装配成功"，窗口只在 `splitServeFrontend` 的最后一行才出现。
 //
-// headless 与 GUI 共用同一套端口装配；backend 仍然拒绝，`splitFrontendNotWired`
-// 的文案继续"说清缺什么 + 可回滚的下一步"。mono + gui 不受本文件影响（mono 走
+// 决议 2026-11-10（docs/2026-11-10-gui-slimming/plan.md）：gui 产物只装 GUI，
+// 不再承载 headless / TUI。backend 仍然拒绝，`splitFrontendNotWired` 的文案继续
+// "说清缺什么 + 可回滚的下一步"。mono + gui 不受本文件影响（mono 走
 // `startGUI` 的进程内装配），mono + tui 的点名拒绝在 `boot/frontend.go`。
 
 import (
@@ -33,7 +34,6 @@ import (
 	. "github.com/RedHuang-0622/seelex/boot/frontendapp"
 	"github.com/RedHuang-0622/seelex/driver/hubclient"
 	"github.com/RedHuang-0622/seelex/gui"
-	"github.com/RedHuang-0622/seelex/headless"
 	"github.com/RedHuang-0622/seelex/internal/startup"
 )
 
@@ -42,10 +42,11 @@ const splitGUIDriverID = "seelex-gui"
 
 // splitWiredFrontends 是 gui 产物里 split 形态**真的装配**的前端清单。
 //
-// 今天有 gui 与 headless。它是分发与判据共用的**同一份**清单：`splitServeFrontend` 按它放行，
-// `TestSplitGUIProductWiresReferenceFrontends` 按它断言"其余形态一律拒绝"——加一个形态就要改这里一处，
-// 而不是在两张表里各写一遍（D17 的"一件事只有一处"）。
-var splitWiredFrontends = []string{"gui", "headless"}
+// 决议 2026-11-10 后只剩 gui：每个前端产物只含自己，headless 由通用 seelex /
+// 独立产物承担。它是分发与判据共用的**同一份**清单：`splitServeFrontend` 按它放行，
+// `TestSplitGUIProductWiresReferenceFrontends` 按它断言"其余形态一律拒绝"——
+// 加一个形态就要改这里一处，而不是在两张表里各写一遍（D17 的"一件事只有一处"）。
+var splitWiredFrontends = []string{"gui"}
 
 // splitFrontendWired 报告这个形态在 gui 产物里是否已迁到驱动面。
 func splitFrontendWired(frontend string) bool {
@@ -60,19 +61,14 @@ func splitFrontendWired(frontend string) bool {
 // splitServeFrontend 按前端形态分发（split 形态的服务面，gui 产物这一份）。
 func splitServeFrontend(ctx context.Context, frontend string, opts SplitOptions) error {
 	if !splitFrontendWired(frontend) {
-		if frontend == "tui" {
+		switch frontend {
+		case "tui":
 			return errSplitTUIUnavailable()
+		case "headless":
+			return errSplitHeadlessUnavailable()
 		}
 		// backend：驱动迁移还没做，照旧点名拒绝（不静默按 mono 跑）。
 		return splitFrontendNotWired(frontend)
-	}
-	if frontend == "headless" {
-		attached, err := SplitAttachHeadless(ctx, opts)
-		if err != nil {
-			return err
-		}
-		defer attached.Close()
-		return headless.Run(attached.Deps)
 	}
 	attached, err := SplitAttachGUI(ctx, opts)
 	if err != nil {
@@ -98,8 +94,11 @@ func PreflightSplitFrontend(frontend string) error {
 	if splitFrontendWired(frontend) {
 		return nil
 	}
-	if frontend == "tui" {
+	switch frontend {
+	case "tui":
 		return errSplitTUIUnavailable()
+	case "headless":
+		return errSplitHeadlessUnavailable()
 	}
 	return splitFrontendNotWired(frontend)
 }
@@ -108,6 +107,13 @@ func PreflightSplitFrontend(frontend string) error {
 func errSplitTUIUnavailable() error {
 	return fmt.Errorf(`当前二进制未包含 TUI（gui 标签产物只装 GUI）；` +
 		`split 形态的 TUI 请用不带 "gui" 标签的二进制（-topology=split -frontend tui）`)
+}
+
+// errSplitHeadlessUnavailable 是"本产物没有 headless"的唯一说法（决议 2026-11-10：
+// headless 由通用 seelex / 独立产物承担，gui 产物不承载）。
+func errSplitHeadlessUnavailable() error {
+	return fmt.Errorf(`当前二进制未包含 headless（gui 标签产物只装 GUI）；` +
+		`split 形态的 headless 请用不带 "gui" 标签的二进制（-topology=split -frontend headless）`)
 }
 
 // splitGUIAttachment 是一次 split+gui 装配的结果。

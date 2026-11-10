@@ -1,0 +1,1 @@
+{"events":[{"protocol_version":1,"seq":7,"delivery_seq":3,"revision":42,"request_id":"req-golden","session_id":"sess-golden","kind":"message.delta","payload":{"message_id":"m-golden","delta":"hi"}}],"covered":true}

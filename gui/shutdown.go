@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/application"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -50,10 +50,10 @@ func trayStatusRunning(running int) string {
 }
 
 // countRunningSessions 数会话目录里处于 running 的行数（托盘状态行的 N）。
-func countRunningSessions(sessions []application.SessionInfo) int {
+func countRunningSessions(sessions []protocol.SessionInfo) int {
 	running := 0
 	for _, session := range sessions {
-		if session.Status == application.SessionStatusRunning {
+		if session.Status == protocol.SessionStatusRunning {
 			running++
 		}
 	}
