@@ -11,6 +11,13 @@ import (
 
 type RuntimePort struct{ Runtime *assemble.Runtime }
 
+// ToolKindOf 转发引擎的工具类别判据端口（唯一判据在 backend/tool/registry.KindOf）：
+// RuntimePort 不实现它时，contract.ToolKindOfFor 对本壳类型断言失败，
+// 主会话投影拿到的判据为 nil，前端工具图标全部回退 terminal。
+func (port RuntimePort) ToolKindOf(toolName string) string {
+	return port.Runtime.ToolKindOf(toolName)
+}
+
 func (port RuntimePort) Model() string         { return port.Runtime.Model() }
 func (port RuntimePort) Provider() string      { return port.Runtime.Provider() }
 func (port RuntimePort) ContextWindow() int    { return port.Runtime.ContextWindow() }
