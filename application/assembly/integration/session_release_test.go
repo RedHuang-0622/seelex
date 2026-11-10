@@ -262,6 +262,43 @@ func TestSessionReleaseWindowKeepsOnlyPreviousSession(t *testing.T) {
 	}
 }
 
+func TestSessionReleaseWindowCanReloadEvictedSession(t *testing.T) {
+	restore := withSessionReleaseWindow(1)
+	defer restore()
+	restoreWindow := withHistoryWindow(4)
+	defer restoreWindow()
+
+	store := newMultiPagedStore(map[string]int{
+		"sess-a": 10,
+		"sess-b": 10,
+		"sess-c": 10,
+	})
+	engine := newReleaseAwareEngine()
+	service := newLegacyTestService(t, engine, withTestSessions(store))
+	defer service.components.lifecycleApplication.Shutdown()
+
+	for _, sessionID := range []string{"sess-a", "sess-b", "sess-c"} {
+		if err := service.components.sessionResume.Resume(sessionID); err != nil {
+			t.Fatalf("resume %s: %v", sessionID, err)
+		}
+	}
+	waitEngineReleased(t, engine, "sess-a")
+	if engine.HasSession("sess-a") {
+		t.Fatal("sess-a should have left the resident window")
+	}
+
+	if err := service.components.sessionResume.Resume("sess-a"); err != nil {
+		t.Fatalf("reload evicted sess-a: %v", err)
+	}
+	if !engine.HasSession("sess-a") {
+		t.Fatal("previously evicted session did not reload into the engine")
+	}
+	assertContentWindow(t, service, "sess-a", 6, 4)
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Session.ID; got != "sess-a" {
+		t.Fatalf("reloaded view session = %q, want sess-a", got)
+	}
+}
+
 // TestSessionReleaseWindowProtectsBusySession：运行中会话是受保护集，即使它是最旧
 // 的驻留会话也不释放；窗口按"受保护集之外"计数（留着最近的那一个空闲会话）。
 func TestSessionReleaseWindowProtectsBusySession(t *testing.T) {

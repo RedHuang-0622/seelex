@@ -92,8 +92,34 @@ func (runtime *Runtime) ReconcileResident() {
 	})
 }
 
+// PruneResidentOrderLocked reconciles the engine order with sessions that
+// actually own a resident engine. Sessions loaded before the LRU order existed
+// are adopted at the tail as the oldest entries so they count against the
+// resident window instead of escaping eviction forever.
+func (runtime *Runtime) PruneResidentOrderLocked() int {
+	runtime.residentOrder = runtime.deps.Port.Prune(
+		runtime.residentOrder,
+		runtime.ResidentLoadedLocked,
+		runtime.deps.Units.UnitIDs(),
+	)
+	return len(runtime.residentOrder)
+}
+
+// ResidentLoadedLocked reports whether this session has both the unit marker
+// and a real engine bundle. The two facts must agree before the session counts
+// against the resident window.
+func (runtime *Runtime) ResidentLoadedLocked(sessionID string) bool {
+	unit := runtime.deps.Units.Unit(sessionID)
+	if unit == nil || !unit.Resident() {
+		return false
+	}
+	engine, ok := runtime.deps.Core.Deps.Engine.(residentEngine)
+	return ok && engine.HasSession(sessionID)
+}
+
 // ResidentSnapshotLocked returns one coherent resident eviction reading.
 func (runtime *Runtime) ResidentSnapshotLocked() applicationsession.EvictionSnapshot {
+	runtime.PruneResidentOrderLocked()
 	engine, ok := runtime.deps.Core.Deps.Engine.(residentEngine)
 	if !ok {
 		return applicationsession.EvictionSnapshot{}

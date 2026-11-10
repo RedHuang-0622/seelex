@@ -24,13 +24,18 @@
 ## 文件结构
 
 - `runtime.go`：两层 LRU 状态、快照、驱逐、正文回读入口与受保护集；
-- `snapshot_test.go`：快照不别名底层顺序的并发回归；
+- `snapshot_test.go`：快照不别名底层顺序的并发回归，以及引擎层收养历史驻留会话；
 
 ## 核心实现
 
 `RuntimeDeps` 只接收共享状态内核、Session/View owner、Middle residency port、
 上限读数和 flush/release/reload/catalog 回调。`Runtime` 自己拥有两个顺序切片；
 所有读写与 core 的共享视图锁约定一致，Middle 判据在锁外运行。
+
+两层在使用序读取前都必须先与真实占用收敛。正文层按“会话单元持有正文”收养历史
+加载项；引擎层按“单元 `Resident` 标记 ∧ 引擎 `HasSession`”收养更早加载、尚未进入
+`residentOrder` 的会话，并把这些收养项放在队尾（最旧）。否则升级前已加载的空闲
+会话既不占窗口额度，也永远不会被 LRU 选中，表现为窗口超出但所有会话都不在运行。
 
 ## 数据流
 
@@ -72,6 +77,8 @@ go test ./application/... -count=1
 - `func (runtime *Runtime) TouchResident(sessionID string)` — TouchResident records resident use and reconciles the resident layer.
 - `func (runtime *Runtime) MarkResidentRecentLocked(sessionID string, resident bool)` — MarkResidentRecentLocked moves a resident session to the MRU end.
 - `func (runtime *Runtime) ReconcileResident()` — ReconcileResident evicts resident engines until the configured window is met.
+- `func (runtime *Runtime) PruneResidentOrderLocked() int` — PruneResidentOrderLocked reconciles the engine order with sessions that
+- `func (runtime *Runtime) ResidentLoadedLocked(sessionID string) bool` — ResidentLoadedLocked reports whether this session has both the unit marker
 - `func (runtime *Runtime) ResidentSnapshotLocked() applicationsession.EvictionSnapshot` — ResidentSnapshotLocked returns one coherent resident eviction reading.
 - `func (runtime *Runtime) SessionBusy(unit *sessionstate.SessionUnit) bool` — SessionBusy reports whether a session must not be released.
 - `func sessionBusyState(unit *sessionstate.SessionUnit) switching.BusyState`
@@ -123,4 +130,7 @@ go test ./application/... -count=1
 - `func (snapshotPort) WaitCatalogRefresh(context.Context, applicationsession.CatalogRefresher) error`
 - `func (snapshotPort) Evict(applicationsession.EvictionDeps)`
 - `func (snapshotPort) Archive(applicationsession.ArchiveUseCaseDeps, string) error`
+- `func (reconcileSnapshotPort) Evict(applicationsession.EvictionDeps)`
 - `func TestEvictionSnapshotsDoNotAliasOrderBackingArray(t *testing.T)`
+- `func TestResidentSnapshotAdoptsPreviouslyLoadedIdleSessions(t *testing.T)`
+- `func TestResidentReconcileEvictsAdoptedIdleSessionWhenOverWindow(t *testing.T)`

@@ -119,6 +119,11 @@ func (s *Server) awaitDrained(hosts []string, timeoutMS int, caller *connState) 
 				s.recordShutdownKill(sessionID, timeout)
 			}
 			s.logf("board.shutdown：到点（%s），兜底 kill 了 %d 个宿主", timeout, len(remaining))
+			// The timeout branch is still a completed shutdown attempt. Announce
+			// quiescence so --exit-when-drained can terminate the hub even when a
+			// host never deregisters after the forced kill.
+			s.markHostsDrained()
+			s.closeAllManagedFrontends("board.shutdown: 超时兜底", caller)
 			return
 		case <-tick.C:
 			if len(s.liveSessionIDs()) == 0 {

@@ -129,6 +129,12 @@ func TestBoardShutdownKillsUnresponsiveHostAndLeavesTrace(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	driver.close()
+	select {
+	case <-h.server.Drained():
+	case <-time.After(2 * time.Second):
+		t.Fatal("超时兜底强杀后 Drained() 未关闭：全局退出会永远卡在 hub 不退出")
+	}
 }
 
 // TestBoardShutdownWithoutHostsIsAcceptedAndDrained —— 判据 3：空板子也要能收工。

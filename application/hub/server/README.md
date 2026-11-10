@@ -62,6 +62,9 @@
 `frontend.close` 只关闭调用方：先停推送/观察者并断连接，再调用 `FrontendKiller` 终止
 hello 上报的 PID。`board.shutdown(wait=true)` 的全局顺序固定为在线 sessiond 全部退出 →
 所有在线 frontend 被吊销并终止 → hub 最后退出。
+`board.shutdown` 的 drain 预算耗尽后，兜底 `host.kill` 与失败留痕仍属于一次完成的收工：
+板子随后必须宣布 `hostsDrained` 并关闭受管 frontend。不能只在正常 drained 分支置位，
+否则未响应宿主被强杀后 `--exit-when-drained` 会永远等不到退出信号。
 最后一个 frontend 主动关闭或被断开后，如果没有在册 sessiond，hub 也退出，避免留下
 没有控制入口的常驻进程；只要仍有 sessiond，hub 就保持在线供后续 frontend 复用。
 

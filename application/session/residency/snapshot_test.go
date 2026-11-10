@@ -84,6 +84,26 @@ func (snapshotPort) Archive(applicationsession.ArchiveUseCaseDeps, string) error
 	return nil
 }
 
+type reconcileSnapshotPort struct{ snapshotPort }
+
+func (reconcileSnapshotPort) Evict(deps applicationsession.EvictionDeps) {
+	middleresidency.EvictUntilWithinLimit(middleresidency.EvictionDeps{
+		Snapshot: func() middleresidency.EvictionSnapshot {
+			snapshot := deps.Snapshot()
+			return middleresidency.EvictionSnapshot{
+				Order:       snapshot.Order,
+				Protect:     snapshot.Protect,
+				Occupied:    snapshot.Occupied,
+				Protected:   snapshot.Protected,
+				LegacyLimit: snapshot.LegacyLimit,
+				Window:      snapshot.Window,
+			}
+		},
+		Evict:        deps.Evict,
+		OnEvictError: deps.OnEvictError,
+	})
+}
+
 func TestEvictionSnapshotsDoNotAliasOrderBackingArray(t *testing.T) {
 	engine := snapshotEngine{"session-a": true, "session-b": true}
 	kernel := state.New(contract.Dependencies{Engine: engine})
@@ -129,5 +149,93 @@ func TestEvictionSnapshotsDoNotAliasOrderBackingArray(t *testing.T) {
 	runtime.ForgetResidentLocked("session-a")
 	if content.Order[0] != "session-a" || resident.Order[0] != "session-a" {
 		t.Fatalf("snapshot mutated after order write: content=%v resident=%v", content.Order, resident.Order)
+	}
+}
+
+func TestResidentSnapshotAdoptsPreviouslyLoadedIdleSessions(t *testing.T) {
+	engine := snapshotEngine{"session-a": true, "session-b": true}
+	kernel := state.New(contract.Dependencies{Engine: engine})
+	units := sessionstate.NewDomain()
+	for _, sessionID := range []string{"session-a", "session-b"} {
+		unit, err := sessionstate.NewSessionUnit(sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unit.SetResident(true)
+		units.Register(unit)
+	}
+	view := viewstate.NewCoordinator(viewstate.Deps{
+		Core:            kernel,
+		Units:           units,
+		Limits:          func() dto.ViewLimits { return dto.ViewLimits{} },
+		TitleForSession: func(string) string { return "" },
+		DraftView:       func() (string, string) { return "", "" },
+	})
+	runtime := NewRuntime(RuntimeDeps{
+		Core: kernel, Units: units, View: view, Port: snapshotPort{},
+		ResidentSessionLimit: func() int { return 0 },
+		LoadedContentLimit:   func() int { return 0 },
+		ReleaseWindow:        func() int { return 1 },
+	})
+	// session-a was loaded before the resident order existed: the engine and
+	// unit still own memory, but only session-b appears in the LRU order.
+	runtime.residentOrder = []string{"session-b"}
+
+	kernel.ViewMu.Lock()
+	snapshot := runtime.ResidentSnapshotLocked()
+	kernel.ViewMu.Unlock()
+
+	if !snapshot.Occupied["session-a"] || !snapshot.Occupied["session-b"] {
+		t.Fatalf("resident occupants = %v, want previously loaded session-a adopted", snapshot.Occupied)
+	}
+	if len(snapshot.Order) != 2 || snapshot.Order[0] != "session-b" || snapshot.Order[1] != "session-a" {
+		t.Fatalf("resident order = %v, want session-b then adopted session-a as oldest", snapshot.Order)
+	}
+}
+
+func TestResidentReconcileEvictsAdoptedIdleSessionWhenOverWindow(t *testing.T) {
+	engine := snapshotEngine{"session-a": true, "session-b": true}
+	kernel := state.New(contract.Dependencies{Engine: engine})
+	units := sessionstate.NewDomain()
+	for _, sessionID := range []string{"session-a", "session-b"} {
+		unit, err := sessionstate.NewSessionUnit(sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unit.SetResident(true)
+		units.Register(unit)
+	}
+	view := viewstate.NewCoordinator(viewstate.Deps{
+		Core:            kernel,
+		Units:           units,
+		Limits:          func() dto.ViewLimits { return dto.ViewLimits{} },
+		TitleForSession: func(string) string { return "" },
+		DraftView:       func() (string, string) { return "", "" },
+	})
+	var evicted []string
+	runtime := NewRuntime(RuntimeDeps{
+		Core: kernel, Units: units, View: view, Port: reconcileSnapshotPort{},
+		ResidentSessionLimit: func() int { return 0 },
+		LoadedContentLimit:   func() int { return 0 },
+		ReleaseWindow:        func() int { return 1 },
+		ReleaseResident: func(sessionID string) error {
+			delete(engine, sessionID)
+			if unit := units.Unit(sessionID); unit != nil {
+				unit.SetResident(false)
+			}
+			evicted = append(evicted, sessionID)
+			return nil
+		},
+		RequestCatalogRefresh: func() {},
+	})
+	runtime.residentOrder = []string{"session-b"}
+
+	runtime.ReconcileResident()
+
+	if len(evicted) != 1 || evicted[0] != "session-a" {
+		t.Fatalf("evicted = %v, want only the adopted oldest idle session-a", evicted)
+	}
+	if engine.HasSession("session-a") || !engine.HasSession("session-b") {
+		t.Fatalf("engine after reconcile = %v, want b retained and a released", engine)
 	}
 }
