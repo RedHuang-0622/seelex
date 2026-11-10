@@ -82,6 +82,7 @@ test("relays a completed main-agent tool result through the GUI reducer and rend
   assert.equal(current.runtime.full_access, true, "authoritative full-access state must reach the frontend");
   assert.ok(tool, "completed tool row must remain in the conversation");
   assert.match(tool.html, /class="tool-call-summary"/);
+  assert.match(tool.html, /class="tool-command"[^>]*>pwd/, "tool completion must not erase the invocation captured by tool.started");
   assert.match(tool.html, /data-trajectory-key="tool:tool-1"/);
   assert.match(tool.html, /data-tool-trajectory="tool:tool-1"/);
   assert.match(tool.html, /tool-run is-success/);
