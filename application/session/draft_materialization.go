@@ -17,17 +17,21 @@ type DraftMaterializationSource struct {
 // DraftMaterializationDeps supplies workspace, engine, title and publication
 // capabilities.
 type DraftMaterializationDeps struct {
-	Snapshot                  func() DraftMaterializationSource
-	BindWorkspace             func(workspace *model.WorkspaceInfo) error
-	OpenEngine                func(draftID string, workspace *model.WorkspaceInfo) (string, error)
-	Title                     func(firstQuestion string) model.SessionTitle
-	Commit                    func(newID string, title model.SessionTitle) uint64
-	SwitchTasks               func(sessionID string)
-	PublishRuntimeProjections func()
-	PublishSnapshot           func(revision uint64, sessionID string)
-	RefreshCatalog            func()
-	FlushToolRecord           func(sessionID string)
-	TouchResident             func(sessionID string)
+	Snapshot      func() DraftMaterializationSource
+	BindWorkspace func(workspace *model.WorkspaceInfo) error
+	OpenEngine    func(draftID string, workspace *model.WorkspaceInfo) (string, error)
+	Title         func(firstQuestion string) model.SessionTitle
+	// Commit consumes the draft and records its title. adopted reports whether
+	// the view still belonged to this draft when the commit ran; a background
+	// materialization must not overwrite a later user selection.
+	Commit                     func(newID string, title model.SessionTitle) (revision uint64, adopted bool)
+	SwitchTasks                func(sessionID string)
+	PublishRuntimeProjections  func()
+	PublishSnapshot            func(revision uint64, sessionID string)
+	PublishSessionStateChanged func(sessionID string)
+	RefreshCatalog             func()
+	FlushToolRecord            func(sessionID string)
+	TouchResident              func(sessionID string)
 }
 
 // DraftMaterializationApplication coordinates first-request materialization.
@@ -57,14 +61,19 @@ func (application *DraftMaterializationApplication) Materialize(firstQuestion st
 		return err
 	}
 	title := application.deps.Title(firstQuestion)
-	revision := application.deps.Commit(newID, title)
-	if application.deps.SwitchTasks != nil {
-		application.deps.SwitchTasks(newID)
-	}
-	application.deps.PublishRuntimeProjections()
-	application.deps.PublishSnapshot(revision, newID)
-	application.deps.RefreshCatalog()
+	revision, adopted := application.deps.Commit(newID, title)
 	application.deps.FlushToolRecord(newID)
 	application.deps.TouchResident(newID)
+	if adopted {
+		if application.deps.SwitchTasks != nil {
+			application.deps.SwitchTasks(newID)
+		}
+		application.deps.PublishRuntimeProjections()
+		application.deps.PublishSnapshot(revision, newID)
+	}
+	if application.deps.PublishSessionStateChanged != nil {
+		application.deps.PublishSessionStateChanged(newID)
+	}
+	application.deps.RefreshCatalog()
 	return nil
 }

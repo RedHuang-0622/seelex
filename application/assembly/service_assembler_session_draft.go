@@ -55,18 +55,24 @@ func (service *Service) assembleSessionDraftComponents() {
 				FinalizedAt: time.Now(),
 			}
 		},
-		Commit: func(newID string, title model.SessionTitle) uint64 {
+		Commit: func(newID string, title model.SessionTitle) (uint64, bool) {
 			workspaceProjection := service.components.workspace.Projection()
 			service.ViewMu.Lock()
 			service.draft = nil
+			service.components.sessions.SetSessionTitleLocked(newID, title)
+			adopted := service.Core.Snapshot.Session.Draft && service.Core.Snapshot.Session.ID == newID
+			revision := uint64(0)
+			if !adopted {
+				service.ViewMu.Unlock()
+				return revision, false
+			}
 			service.Core.Snapshot.Session = model.SessionState{ID: newID, Name: title.Value}
 			service.sessions.SetActive(newID)
-			service.components.sessions.SetSessionTitleLocked(newID, title)
 			service.components.tasks.ResetPlanStateLocked()
 			service.applyWorkspaceProjectionLocked(workspaceProjection)
-			revision := service.components.view.BumpLocked()
+			revision = service.components.view.BumpLocked()
 			service.ViewMu.Unlock()
-			return revision
+			return revision, true
 		},
 		SwitchTasks: func(newID string) {
 			service.Deps.Runtime.SwitchSessionTasks(newID, nil)
@@ -75,6 +81,7 @@ func (service *Service) assembleSessionDraftComponents() {
 		PublishSnapshot: func(revision uint64, sessionID string) {
 			service.publishSessionEvent(EventSnapshotChanged, revision, "", sessionID, nil)
 		},
+		PublishSessionStateChanged: service.publishSessionStateChanged,
 		RefreshCatalog: func() {
 			service.components.sessions.RequestCatalogRefresh()
 		},

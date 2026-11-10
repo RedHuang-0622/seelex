@@ -88,9 +88,9 @@ func TestDraftMaterializationOrdersFirstInput(t *testing.T) {
 			calls = append(calls, "title:"+input)
 			return model.SessionTitle{Value: input}
 		},
-		Commit: func(id string, title model.SessionTitle) uint64 {
+		Commit: func(id string, title model.SessionTitle) (uint64, bool) {
 			calls = append(calls, "commit:"+id+":"+title.Value)
-			return 5
+			return 5, true
 		},
 		SwitchTasks:               func(sessionID string) { calls = append(calls, "tasks:"+sessionID) },
 		PublishRuntimeProjections: func() { calls = append(calls, "runtime") },
@@ -100,15 +100,53 @@ func TestDraftMaterializationOrdersFirstInput(t *testing.T) {
 				t.Fatalf("snapshot publication = %d/%q, want 5/session-a", revision, sessionID)
 			}
 		},
-		RefreshCatalog:  func() { calls = append(calls, "catalog") },
-		FlushToolRecord: func(string) { calls = append(calls, "flush") },
-		TouchResident:   func(string) { calls = append(calls, "resident") },
+		PublishSessionStateChanged: func(sessionID string) { calls = append(calls, "sessions:"+sessionID) },
+		RefreshCatalog:             func() { calls = append(calls, "catalog") },
+		FlushToolRecord:            func(string) { calls = append(calls, "flush") },
+		TouchResident:              func(string) { calls = append(calls, "resident") },
 	})
 
 	if err := component.Materialize("hello"); err != nil {
 		t.Fatalf("Materialize: %v", err)
 	}
-	want := "snapshot,bind,open:draft-a,title:hello,commit:session-a:hello,tasks:session-a,runtime,snapshot,catalog,flush,resident"
+	want := "snapshot,bind,open:draft-a,title:hello,commit:session-a:hello,flush,resident,tasks:session-a,runtime,snapshot,sessions:session-a,catalog"
+	if got := strings.Join(calls, ","); got != want {
+		t.Fatalf("calls = %s, want %s", got, want)
+	}
+}
+
+func TestDraftMaterializationDoesNotPublishViewWhenIntentMoved(t *testing.T) {
+	var calls []string
+	component := applicationsession.NewDraftMaterialization(applicationsession.DraftMaterializationDeps{
+		Snapshot: func() applicationsession.DraftMaterializationSource {
+			return applicationsession.DraftMaterializationSource{Draft: true, DraftID: "draft-a"}
+		},
+		BindWorkspace: func(*model.WorkspaceInfo) error { return nil },
+		OpenEngine: func(string, *model.WorkspaceInfo) (string, error) {
+			return "session-a", nil
+		},
+		Title: func(input string) model.SessionTitle {
+			return model.SessionTitle{Value: input}
+		},
+		Commit: func(id string, title model.SessionTitle) (uint64, bool) {
+			calls = append(calls, "commit:"+id+":"+title.Value)
+			return 0, false
+		},
+		SwitchTasks:               func(string) { calls = append(calls, "tasks") },
+		PublishRuntimeProjections: func() { calls = append(calls, "runtime") },
+		PublishSnapshot:           func(uint64, string) { calls = append(calls, "snapshot") },
+		PublishSessionStateChanged: func(sessionID string) {
+			calls = append(calls, "sessions:"+sessionID)
+		},
+		RefreshCatalog:  func() { calls = append(calls, "catalog") },
+		FlushToolRecord: func(string) { calls = append(calls, "flush") },
+		TouchResident:   func(string) { calls = append(calls, "resident") },
+	})
+
+	if err := component.Materialize("background question"); err != nil {
+		t.Fatalf("Materialize: %v", err)
+	}
+	want := "commit:session-a:background question,flush,resident,sessions:session-a,catalog"
 	if got := strings.Join(calls, ","); got != want {
 		t.Fatalf("calls = %s, want %s", got, want)
 	}

@@ -28,6 +28,9 @@ core、conversation、policy、admin 与 cold/session 组件直接消费本包�
   （`EnrichDirectoryRowsLocked`）在逐行 enrich 时对 `Name` 为空的行从
   `TitleForSession` 标题表回填目录标题——新建会话会让目录行重建、旧会话
   丢成 ID 展示；已有目录标题或用户 alias 一律不覆盖。
+- 做：首请求物化后的会话在第一条 message 落盘前就补入目录：条件是会话已有标题且
+  已登记驻留，状态不必先变成 running。标题来自首请求、驻留由物化提交同步登记，
+  因此侧栏不再等待 durable `seq=1` 才从 session ID 变成标题。
 - 做：调用 `application/session/state.ProjectVisibleStatus` 做唯一状态投影，
   本包不维护第二套 idle/running/queued/awaiting_approval 判据。
 - 做：前端 Snapshot 的 wire 形状兜底。消息编辑注解会通过 typed-nil 复制空会话，

@@ -52,6 +52,40 @@ func TestWithLiveSessionRowsSkipsDerivedSubagentSessions(t *testing.T) {
 	}
 }
 
+func TestWithLiveSessionRowsIncludesMaterializedFirstRequestBeforeCommit(t *testing.T) {
+	const titledID = "seelex-first-request-title"
+	const untitledID = "seelex-idle-no-title"
+	domain := session.NewDomain()
+	defer domain.Close()
+
+	for _, id := range []string{titledID, untitledID} {
+		unit, err := session.NewSessionUnit(id)
+		if err != nil {
+			t.Fatalf("NewSessionUnit(%q): %v", id, err)
+		}
+		if id == titledID {
+			unit.SetResident(true)
+		}
+		domain.Register(unit)
+	}
+
+	coordinator := NewCoordinator(Deps{
+		Core:  state.New(contract.Dependencies{}),
+		Units: domain,
+		TitleForSession: func(sessionID string) string {
+			if sessionID == titledID {
+				return "第一条消息立即生成标题"
+			}
+			return ""
+		},
+	})
+	rows := coordinator.WithLiveSessionRowsLocked(nil)
+
+	if len(rows) != 1 || rows[0].ID != titledID || rows[0].Name != "第一条消息立即生成标题" {
+		t.Fatalf("live rows = %+v, want only the titled materialized session", rows)
+	}
+}
+
 func TestEnrichDirectoryRowsFillsMissingNameFromTitleTable(t *testing.T) {
 	const sessionID = "s-existing-title"
 	domain := session.NewDomain()

@@ -76,15 +76,23 @@ func (c *Coordinator) WithLiveSessionRowsLocked(rows []protocol.SessionInfo) []p
 		if _, ok := listed[sessionID]; ok {
 			continue
 		}
-		switch c.SessionStatusLocked(sessionID) {
+		status := c.SessionStatusLocked(sessionID)
+		name := ""
+		if c.titleForSession != nil {
+			name = c.titleForSession(sessionID)
+		}
+		unit := c.units.Unit(sessionID)
+		switch status {
 		case protocol.SessionStatusRunning, protocol.SessionStatusQueued, protocol.SessionStatusAwaitingApproval:
 		default:
-			continue
+			// A materialized first-request session has a title before its first
+			// durable seq exists. Surface it immediately; otherwise the row is
+			// missing until the turn starts or the first message commits.
+			if name == "" || unit == nil || !unit.Resident() {
+				continue
+			}
 		}
-		row := protocol.SessionInfo{ID: sessionID, UpdatedAt: time.Now()}
-		if c.titleForSession != nil {
-			row.Name = c.titleForSession(sessionID)
-		}
+		row := protocol.SessionInfo{ID: sessionID, Name: name, UpdatedAt: time.Now()}
 		live = append(live, row)
 	}
 	if len(live) == 0 {

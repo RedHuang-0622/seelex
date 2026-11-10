@@ -41,6 +41,9 @@ Middle 只提供纯切换、历史和驻留策略。
 - `draft_submission.go`：未物化草稿的显式提交激活。
 - `draft_entry.go`：`/new` 的旧会话保存、清理与 draft shell 安装。
 - `draft_materialization.go`：首请求物化、标题、commit、task 台账会话切换与发布顺序。
+  `Commit` 在视图锁内同时报告“草稿是否仍是最后一次用户选择”：引擎加载期间切到别的
+  会话后，物化仍在后台完成并登记标题，但不得把视图抢回新会话，也不发布不属于当前
+  视图的 task/runtime/snapshot。
 - `attach.go`：`AttachApplication`，唯一拥有 hot attach 的锁外准备、锁内会话投影
   与锁外发布顺序；冷恢复和草稿物化继续共享同一把过渡锁及 `ViewMu → Unit` 锁序。
 - `resume.go`：hot/restoring/cold 会话选择分支。
