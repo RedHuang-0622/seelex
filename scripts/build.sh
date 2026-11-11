@@ -61,7 +61,8 @@ for platform in "${!TARGETS[@]}"; do
     mkdir -p "$outdir"
 
     CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
-        go build -trimpath -ldflags="-s -w -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$VERSION" -o "$binpath" .
+        go build -trimpath -ldflags="-s -w -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$VERSION" \
+        -o "$binpath" "${SEELEX_MONO_BUILD_PACKAGE:-./infra/mono}"
 
     # runtime files: example config + permission/runtime yaml live under config/
     mkdir -p "$outdir/config"

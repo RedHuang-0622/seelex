@@ -5,9 +5,12 @@
 #   gui/icons/seelex-logo.png   ← 品牌源图（唯一事实，改图标只改这里）
 #   gui/icons/seelex.ico        ← 多尺寸 ICO（16/24/32/48/64/128/256），入库
 #   gui/frontend/dist/assets/seelex-logo.png ← 前端品牌位用的小图（128，入库）
-#   rsrc_windows_amd64.syso     ← windres 产物，仓库根目录，Go 在 windows/amd64
-#                                 构建时自动链接（该目标会写进 exe 的图标资源，
-#                                 快捷方式 / 任务栏 / 资源管理器都取它）
+#   infra/mono/rsrc_windows_amd64.syso、infra/tui/rsrc_windows_amd64.syso
+#                              ← windres 产物，放在各组合根包目录（根包已随
+#                                 2026-11-11 tui-slimming M3b 退役；Go 在
+#                                 windows/amd64 构建时按**包目录**自动链接 syso，
+#                                 该目标会写进 exe 的图标资源，快捷方式 / 任务栏 /
+#                                 资源管理器都取它）
 #
 # 用法：
 #   scripts/make-icon.sh              重新生成 .ico、前端小图与 .syso
@@ -27,7 +30,6 @@ SRC="gui/icons/seelex-logo.png"
 ICO="gui/icons/seelex.ico"
 RC="gui/icons/icon.rc"
 WEB="gui/frontend/dist/assets/seelex-logo.png"
-SYSO="rsrc_windows_amd64.syso"
 
 MODE="${1:-}"
 
@@ -73,12 +75,21 @@ PY
 fi
 
 if ! command -v windres >/dev/null 2>&1; then
-  echo "[icon] windres not found: 跳过 $SYSO（exe 将没有自定义图标，其余功能不受影响）"
+  echo "[icon] windres not found: 跳过 mono/tui 两份 syso（exe 将没有自定义图标，其余功能不受影响）"
   exit 0
 fi
 
-windres "$RC" -O coff -o "$SYSO" --include-dir "$(dirname "$RC")"
-echo "[icon] wrote $SYSO"
+# mono 组合根（seelex.exe 的构建入口 ./infra/mono）必须有图标资源：syso 按包目录
+# 自动链接，产物路径跟着构建入口走（根包退役后旧仓库根 syso 是死资源，已删）。
+MONO_SYSO="infra/mono/rsrc_windows_amd64.syso"
+windres "$RC" -O coff -o "$MONO_SYSO" --include-dir "$(dirname "$RC")"
+echo "[icon] wrote $MONO_SYSO"
+
+# TUI 组合根（seelex_tui.exe 的构建入口 ./infra/tui，-tags tui）同理。现状两个
+# 产物本来就共用同一图标，两份内容等价。
+TUI_SYSO="infra/tui/rsrc_windows_amd64.syso"
+windres "$RC" -O coff -o "$TUI_SYSO" --include-dir "$(dirname "$RC")"
+echo "[icon] wrote $TUI_SYSO"
 
 # 启动器（D18 转发壳）**也必须**带自己的图标资源：
 # 用户双击的是它，资源管理器显示的是**它自己的**资源，而不是它转发过去的
@@ -86,3 +97,8 @@ echo "[icon] wrote $SYSO"
 LAUNCHER_SYSO="infra/legacy-launcher/rsrc_windows_amd64.syso"
 windres "$RC" -O coff -o "$LAUNCHER_SYSO" --include-dir "$(dirname "$RC")"
 echo "[icon] wrote $LAUNCHER_SYSO"
+
+# split 启动项也是用户直接双击的对象，必须有同一份品牌图标资源。
+STARTUP_SYSO="infra/startup-launcher/rsrc_windows_amd64.syso"
+windres "$RC" -O coff -o "$STARTUP_SYSO" --include-dir "$(dirname "$RC")"
+echo "[icon] wrote $STARTUP_SYSO"

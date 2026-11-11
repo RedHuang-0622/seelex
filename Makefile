@@ -9,6 +9,9 @@ POWERSHELL ?= powershell.exe
 LOCAL_CONFIG ?= config/accounts.yaml
 SMOKE_TARGET ?=
 CONFIRMED ?=
+# mono 全形态通用产物（seelex.exe）的组合根；M3b（docs/2026-11-11-tui-slimming）
+# 起根包 main 退役，构建指向 infra/mono。旧值 `.`（根包）是回滚点。
+SEELEX_MONO_BUILD_PACKAGE ?= ./infra/mono
 GUI_PACKAGE := seelex-v$(ARCHIVE_VERSION)-windows-amd64-gui
 ARCHIVE_DIR := $(DIST)/archive
 GUI_ARCHIVE := $(ARCHIVE_DIR)/$(GUI_PACKAGE).zip
@@ -52,7 +55,7 @@ build:
 		mkdir -p "$$outdir"; \
 		echo "  GOOS=$$os GOARCH=$$arch -> $$out"; \
 		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch \
-			go build -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$(VERSION)" -o "$$out" . || exit 1; \
+			go build -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$(VERSION)" -o "$$out" $(SEELEX_MONO_BUILD_PACKAGE) || exit 1; \
 	done
 	@echo "[build] 完成"
 

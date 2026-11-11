@@ -3,11 +3,16 @@
 # 五产物构建（wi-p4-build / P3 launcher，实施规格 D6 / D18）
 # ----------------------------------------------------------------------------
 # 产物真身一律落 dist/bin/（scripts/build-layout.ps1 的 P0 "bin" 分区）：
-#   seelex.exe           启动壳（supervisor 入口；无 gui 标签 = 与 TUI 同一份主程序）
-#   seelex_tui.exe       TUI 控制台（默认 build tag，`!gui`）
-#   seelex_gui.exe       GUI（-tags gui,desktop,production + -H windowsgui）
+#   seelex.exe           全形态通用产物（mono 组合根 ./infra/mono，无标签：
+#                        mono headless/backend + split-headless；M3b 起根包退役）
+#   seelex_tui.exe       TUI 控制台（build tag `tui`，组合根 ./infra/tui）
+#   seelex_gui.exe       GUI（-tags gui,desktop,production + -H windowsgui，
+#                        组合根 ./infra/gui）
 #   seelex-hub.exe       常驻 hub
 #   seelex-sessiond.exe  会话执行体
+#   seelex_gui_split.exe / seelex_tui_split.exe
+#                        guidev 根目录 split 启动项的源产物（同一份
+#                        infra/startup-launcher 编译两次）
 # 旧路径 dist/dev/seelex.exe、dist/seelex-gui-dev/seelex-gui.exe 仍按原路径产出
 # （过渡期两个版本周期），但**不再是同一份字节的复制**：它们是 D18 的薄启动器
 # （infra/legacy-launcher），打印一行迁移提示后把 argv/环境/工作目录/退出码原样
@@ -16,13 +21,16 @@
 # 壳里没有任何业务逻辑，因此**不存在版本漂移**，也不需要重新编译四个产物。
 #
 # 产物组（post-commit 按本次提交触及的路径只建受影响的那组，见 .githooks/post-commit）：
-#   launcher  -> seelex（启动壳；P3 起与 services 同属"编排面"，改 main.go/infra/supervisor 才重建）
-#   tui       -> seelex_tui（+ 旧路径 dist/dev/seelex.exe）
+#   launcher  -> seelex（全形态通用产物；P3 起与 services 同属"编排面"，
+#                改 infra/mono 或它装配的 boot 层才重建）
+#   tui       -> seelex_tui（tags=tui；+ 旧路径 dist/dev/seelex.exe）
 #   services  -> seelex-hub + seelex-sessiond
 #   gui       -> seelex_gui（+ 旧路径 dist/seelex-gui-dev/seelex-gui.exe，
 #                以及包内 config/ 与 plugins/ 同步）
+#   startup   -> split 启动项 exe（guidev 根的 Seelex GUI/TUI (Split).exe）
 #
-# 用法：scripts/build-dev.sh [all|launcher|tui|services|gui ...]（all = launcher tui hub sessiond gui）
+# 用法：scripts/build-dev.sh [all|launcher|tui|services|gui|startup ...]
+#       （all = launcher tui hub sessiond gui startup）
 #       环境变量 SEELEX_BUILD_PARTS="services,gui" 等价；不传 = all。
 #       未知组直接非 0 退出（静默忽略会把"只建服务端"变成"什么都没建"）。
 #
@@ -69,11 +77,11 @@ parse_parts() {
       all)
         # P3：launcher 进 all —— seelex.exe 是 supervisor 入口，缺了它"五产物
         # 逐字同版"这条判据就永远只看得到四个。
-        PARTS=(launcher tui hub sessiond gui)
+        PARTS=(launcher tui hub sessiond gui startup)
         return 0
         ;;
-      launcher | tui | hub | sessiond | gui) ;;
-      *) die "未知产物组：$p（可用：all|launcher|tui|hub|sessiond|services|gui）" ;;
+      launcher | tui | hub | sessiond | gui | startup) ;;
+      *) die "未知产物组：$p（可用：all|launcher|tui|hub|sessiond|services|gui|startup）" ;;
     esac
     seen=0
     if ((${#PARTS[@]})); then
@@ -319,28 +327,38 @@ stage_launcher() {
   fi
 }
 
-install_launcher() { # install_launcher <目标产物名> <旧路径>
-  local name="$1"
-  local dest="$2"
-  local stage="$LAUNCHER_TMP/$name.exe"
+install_copy() { # install_copy <源文件> <目标> <显示名>
+  local src="$1" dest="$2" label="$3"
   mkdir -p "$(dirname "$dest")"
-  if [[ -f "$dest" ]] && cmp -s "$stage" "$dest"; then
+  if [[ -f "$dest" ]] && cmp -s "$src" "$dest"; then
     return
   fi
-  if ! cp -f "$stage" "$dest" 2>/dev/null; then
-    echo "[build-dev] 警告：${dest#"$ROOT"/} 无法覆盖（旧路径的 exe 可能正在运行）；dist/bin 里的产物已是最新" >&2
+  if ! cp -f "$src" "$dest" 2>/dev/null; then
+    echo "[build-dev] 警告：${dest#"$ROOT"/} 无法覆盖（$label 可能正在运行）；dist/bin 里的产物已是最新" >&2
   fi
 }
 
+install_launcher() { # install_launcher <目标产物名> <旧路径>
+  install_copy "$LAUNCHER_TMP/$1.exe" "$2" "旧路径 exe"
+}
+
+install_startup_items() {
+  local dest="$ROOT/dist/seelex-gui-dev"
+  install_copy "$BIN_DIR/seelex_gui_split.exe" "$dest/Seelex GUI (Split).exe" "GUI 启动项"
+  install_copy "$BIN_DIR/seelex_tui_split.exe" "$dest/Seelex TUI (Split).exe" "TUI 启动项"
+}
+
 if want launcher; then
-  # 启动壳：与 TUI 同一份主程序、无 gui 标签。它是"编排面"的入口（supervisor），
-  # 因此**不带** -H windowsgui：它要能把读数和错误打到控制台上。
-  build_stage "seelex" "$BIN_DIR/seelex.exe" "$LDFLAGS_BASE" .
+  # 全形态通用产物（mono 组合根）：形态路由在装配**之前**解析。它仍是"编排面"
+  # 的入口之一，因此**不带** -H windowsgui：它要能把读数和错误打到控制台上。
+  build_stage "seelex" "$BIN_DIR/seelex.exe" "$LDFLAGS_BASE" "${SEELEX_MONO_BUILD_PACKAGE:-./infra/mono}"
   BUILT+=("seelex")
 fi
 
 if want tui; then
-  build_stage "seelex_tui" "$BIN_DIR/seelex_tui.exe" "$LDFLAGS_BASE" .
+  # **必须带 -tags tui**：标签矩阵 M1 后 tui entry 文件族只被 `tui` 标签编译，
+  # no-tags 下该入口编出来的是 headless-only wired（这是与 GUI 侧同构的关键差异）。
+  build_stage "seelex_tui" "$BIN_DIR/seelex_tui.exe" "$LDFLAGS_BASE" -tags tui "${SEELEX_TUI_BUILD_PACKAGE:-./infra/tui}"
   stage_launcher seelex_tui
   BUILT+=("seelex_tui")
 fi
@@ -356,9 +374,17 @@ if want sessiond; then
 fi
 
 if want gui; then
-  build_stage "seelex_gui" "$BIN_DIR/seelex_gui.exe" "$LDFLAGS_GUI" -tags "gui,desktop,production" .
+  build_stage "seelex_gui" "$BIN_DIR/seelex_gui.exe" "$LDFLAGS_GUI" -tags "gui,desktop,production" "${SEELEX_GUI_BUILD_PACKAGE:-./infra/gui}"
   stage_launcher seelex_gui
   BUILT+=("seelex_gui")
+fi
+
+if want startup; then
+  build_stage "seelex_gui_split" "$BIN_DIR/seelex_gui_split.exe" \
+    "-s -w -X main.startupMode=gui -H windowsgui" ./infra/startup-launcher
+  build_stage "seelex_tui_split" "$BIN_DIR/seelex_tui_split.exe" \
+    "-s -w -X main.startupMode=tui" ./infra/startup-launcher
+  BUILT+=("seelex_gui_split" "seelex_tui_split")
 fi
 
 publish_all
@@ -370,6 +396,9 @@ if want gui; then
   sync_package_config
   sync_package_plugins
   install_launcher seelex_gui "$ROOT/dist/seelex-gui-dev/seelex-gui.exe"
+fi
+if want startup; then
+  install_startup_items
 fi
 
 echo "[build-dev] done: ${BUILT[*]} -> dist/bin/（旧路径 dist/dev/seelex.exe、dist/seelex-gui-dev/seelex-gui.exe 已换成 D18 转发壳）"

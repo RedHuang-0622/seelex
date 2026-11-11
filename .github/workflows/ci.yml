@@ -59,6 +59,9 @@ jobs:
       - name: 运行测试
         run: go test ./... -v -count=1 -timeout=120s
 
+      - name: TUI 标签测试（tui 产物口径；决策 5：split_frontend_process_test 等随 tui 标签跑）
+        run: go test -tags tui ./test/ -run TestSplitFrontend -count=1 -timeout=300s
+
       - name: 检查硬编码密钥
         run: |
           ! grep -rn '"sk-\|"password"\|"token"\|"secret"' --include="*.go" . \
@@ -91,17 +94,18 @@ jobs:
 
   # ---- 按领域拆的构建 job（与本地 scripts/build-jobs.sh 的 job 名一致）----
   # 每个 job 只编自己那一份产物：哪一块坏了看 job 名就知道，不用翻"全量构建"的日志。
-  # 本地构建用 scripts/build-jobs.sh 按依赖图只建受影响的 job；CI 四个都编，
-  # 因为 CI 的职责是证明"四份都能独立编出来"，而不是省时间。
+  # 本地构建用 scripts/build-jobs.sh 按依赖图只建受影响的 job；CI 五个都编，
+  # 因为 CI 的职责是证明"全部产物都能独立编出来"，而不是省时间。
   build-parts:
     name: build-${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: tui,      os: ubuntu-latest,  pkg: ".",                tags: "" }
-          - { part: hub,      os: ubuntu-latest,  pkg: "./infra/hub",      tags: "" }
-          - { part: sessiond, os: ubuntu-latest,  pkg: "./infra/sessiond", tags: "" }
+          - { part: launcher, os: ubuntu-latest, pkg: "./infra/mono",         tags: "" }
+          - { part: tui,      os: ubuntu-latest, pkg: "./infra/tui",         tags: "tui" }
+          - { part: hub,      os: ubuntu-latest, pkg: "./infra/hub",         tags: "" }
+          - { part: sessiond, os: ubuntu-latest, pkg: "./infra/sessiond",    tags: "" }
           - { part: gui,      os: windows-latest, pkg: "./infra/gui",        tags: "gui,desktop,production" }
 
     runs-on: ${{ matrix.os }}

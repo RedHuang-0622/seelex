@@ -8,7 +8,8 @@
 
 职责：启动时先探测用户 state dir，复用在线 hub，缺失才初始化；按需拉起 sessiond；
 全局收尾通过 hub 完成 sessiond → frontend → hub 的顺序；并提供二进制探测、
-endpoint 兼容检查和诊断。
+endpoint 兼容检查和诊断。产品入口面（`ServeGUI` / `ServeTUI`）只做产品校验
+（前端形态 + 拓扑），装配与拉起复用 `SplitServe`，不复制装配知识。
 Windows 上 hub/sessiond 等后台子进程统一经 `internal/winhide` 启动，不弹控制台窗口。
 非职责：不持有会话业务状态、不执行回合、不装配 Application。
 
@@ -18,6 +19,11 @@ Windows 上 hub/sessiond 等后台子进程统一经 `internal/winhide` 启动�
 - `supervisor_*.go`：驱动侧零编排适配、线上动作翻译和进程句柄。
 - `diagnose.go`：只读端口诊断。
 - `split.go`：保证板可用后调用 frontendapp/entry。
+- `gui.go`：`ServeGUI`——GUI 产物的入口面：只校验前端==gui、拓扑==split，装配复用 `SplitServe`。
+- `tui.go`：`ServeTUI`——TUI 产物的入口面（与 `ServeGUI` 逐字对称）：只校验前端==tui、
+  拓扑==split（tui 缺省 split 由 `shared.ResolveTopology` 给出），装配与拉起全部复用
+  `SplitServe`；调用方是 `infra/tui` 组合根（M3 接线，
+  docs/2026-11-11-tui-slimming/plan.md）。mono 产物不经它（走 bootstrap.Run）。
 
 ## 数据流
 
@@ -47,4 +53,4 @@ go test ./test -run "TestSupervisor|TestSplitFrontend|TestRuntimeTopologyBaselin
 
 ## 文件与函数索引
 
-核心入口：`NewSupervisor`、`EnsureHub`、`EnsureHost`、`ShutdownCascade`、`Diagnose`、`SplitServe`。
+核心入口：`NewSupervisor`、`EnsureHub`、`EnsureHost`、`ShutdownCascade`、`Diagnose`、`SplitServe`、`ServeGUI`、`ServeTUI`。

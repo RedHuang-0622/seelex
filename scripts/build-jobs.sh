@@ -8,10 +8,13 @@
 # 而 infra/hub 或 gui/ 一动，只命中自己。表只有一张，而且是 `go list` 现算的。
 #
 # job ↔ 产物（名字与 scripts/build-dev.sh 的 parts 一致）：
-#   tui      → dist/bin/seelex_tui.exe       根包 `.`
-#   hub      → dist/bin/seelex-hub.exe       ./infra/hub
-#   sessiond → dist/bin/seelex-sessiond.exe  ./infra/sessiond
-#   gui      → dist/bin/seelex_gui.exe       根包 `.`，tags=gui,desktop,production
+#   launcher  → dist/bin/seelex.exe           ./infra/mono（mono/seelex；全形态通用产物）
+#   tui       → dist/bin/seelex_tui.exe       ./infra/tui（回滚：SEELEX_TUI_BUILD_PACKAGE=.），tags=tui
+#   hub       → dist/bin/seelex-hub.exe       ./infra/hub
+#   sessiond  → dist/bin/seelex-sessiond.exe  ./infra/sessiond
+#   gui       → dist/bin/seelex_gui.exe       ./infra/gui（回滚：SEELEX_GUI_BUILD_PACKAGE=.），tags=gui,desktop,production
+#   startup   → dist/bin/seelex_{gui,tui}_split.exe
+#                                            ./infra/startup-launcher（同一源码两种模式）
 #
 # 非 Go 输入不进依赖图，用一张**小**显式表（见 classify 里各分支）：
 #   gui/**                        → 只影响 gui（前端资源不在 Go 依赖里）
@@ -125,16 +128,20 @@ go_files="$(printf '%s' "$go_files" | grep -vE '^$' || true)"
 
 # ---------------------------------------------------------------- 依赖图
 declare -A JOB_PKG=(
-  [tui]="."
+  [launcher]="./infra/mono"
+  [tui]="./infra/tui"
   [hub]="./infra/hub"
   [sessiond]="./infra/sessiond"
-  [gui]="."
+  [gui]="./infra/gui"
+  [startup]="./infra/startup-launcher"
 )
 declare -A JOB_TAGS=(
-  [tui]=""
+  [launcher]=""
+  [tui]="tui"
   [hub]=""
   [sessiond]=""
   [gui]="gui,desktop,production"
+  [startup]=""
 )
 
 # 粗粒度回退：没有 Go 工具链（或 go list 不可用）时，只能按**路径**判，判不准就判全部。
@@ -151,7 +158,7 @@ fallback_jobs() {
     esac
   done <<<"$changed"
   if ((has_other)); then
-    printf "tui hub sessiond gui"
+    printf "launcher tui hub sessiond gui startup"
     return
   fi
   local out=""
@@ -164,7 +171,7 @@ fallback_jobs() {
 affected=""
 
 if ((need_all)); then
-  affected="tui hub sessiond gui"
+  affected="launcher tui hub sessiond gui startup"
 elif [[ -z "$GO_BIN" ]]; then
   echo "[build-jobs] 没有 go，退化为按路径判定（判不准就判全部）" >&2
   affected="$(fallback_jobs)"
@@ -211,10 +218,10 @@ elif [[ -n "$go_files" ]]; then
 
   if ((unmapped)); then
     echo "[build-jobs] 有改动文件落在非 Go 包目录，按全部产物处理" >&2
-    affected="tui hub sessiond gui"
+    affected="launcher tui hub sessiond gui startup"
   else
     # 每个 job 的依赖集合 ∩ 改动包
-    for job in tui hub sessiond gui; do
+    for job in launcher tui hub sessiond gui startup; do
       pkg="${JOB_PKG[$job]}"
       tags="${JOB_TAGS[$job]}"
       deps="$("$GO_BIN" list -deps -e -tags "$tags" -f '{{.ImportPath}}' "$pkg" 2>/dev/null || true)"
@@ -224,6 +231,13 @@ elif [[ -n "$go_files" ]]; then
       fi
     done
   fi
+fi
+
+# internal/launcher 同时供 split 启动项和两条旧路径转发壳使用。依赖图只能把
+# startup job 判出来，所以这里把旧路径所属的 tui/gui 一并重建，避免转发壳停旧版。
+if [[ " $affected " == *" startup "* ]] &&
+  printf '%s\n' "$go_files" | grep -q '^internal/launcher/'; then
+  affected="$affected tui gui"
 fi
 
 # gui 的前端资源改动也算 gui 受影响
@@ -266,8 +280,7 @@ fi
 #   - bin/ 四产物 + VERSION：有变化才覆盖（cmp 比对）；
 #   - plugins/（含各 plugin 的 SKILL.md）：经 sync-dev-plugins.ps1 只覆盖不删
 #     （本机自加目录原样保留）；
-#   - 启动项「启动 GUI.bat」/「启动 TUI.bat」：**create-if-missing**——缺了才建，
-#     用户改过的启动项永不被覆盖；
+#   - split 启动项 exe：从 dist/bin 的源产物覆盖为 guidev 根的正式文件名；
 #   - 用户数据（.seelex/、config/、local/）与启动项之外的一切：**一次都不碰**。
 sync_guidev() {
   local dest="$ROOT/dist/seelex-gui-dev"
@@ -305,29 +318,28 @@ sync_guidev_plugins() {
     || echo "[build-jobs] plugins 同步失败（保留 guidev 现有 plugins/ 不动）" >&2
 }
 
-# sync_guidev_startup 确保双击启动项存在。**create-if-missing**：文件已在（用户可能
-# 自己改过参数）就跳过——sync 永远不覆盖启动项。内容全 ASCII，避免 cmd 代码页问题。
+# sync_guidev_startup 把 dist/bin 的启动项源产物同步成 guidev 根目录正式 exe 名。
 sync_guidev_startup() {
   local dest="$ROOT/dist/seelex-gui-dev"
-  if [[ ! -f "$dest/启动 GUI.bat" ]]; then
-    cat > "$dest/启动 GUI.bat" <<'BAT'
-@echo off
-rem Seelex GUI, split topology (hub + sessiond are started by the GUI itself).
-rem Data dir = this folder (.seelex). Close via window X or tray exit.
-cd /d "%~dp0"
-start "" "%~dp0bin\seelex_gui.exe" -topology split
-BAT
-    echo "[build-jobs] startup: 创建 启动 GUI.bat"
-  fi
-  if [[ ! -f "$dest/启动 TUI.bat" ]]; then
-    cat > "$dest/启动 TUI.bat" <<'BAT'
-@echo off
-rem Seelex TUI (split topology is TUI's default). Data dir = this folder.
-cd /d "%~dp0"
-start "Seelex TUI" "%~dp0bin\seelex_tui.exe" -topology split
-BAT
-    echo "[build-jobs] startup: 创建 启动 TUI.bat"
-  fi
+  local src target label
+  while IFS='|' read -r src target label; do
+    [[ -n "$src" ]] || continue
+    if [[ ! -f "$ROOT/dist/bin/$src" ]]; then
+      echo "[build-jobs] startup: 缺 dist/bin/$src（先跑 scripts/build-dev.sh startup）" >&2
+      continue
+    fi
+    if [[ -f "$dest/$target" ]] && cmp -s "$ROOT/dist/bin/$src" "$dest/$target"; then
+      continue
+    fi
+    if cp -f "$ROOT/dist/bin/$src" "$dest/$target" 2>/dev/null; then
+      echo "[build-jobs] startup: $target"
+    else
+      echo "[build-jobs] startup 同步失败（可能正被占用）：$target" >&2
+    fi
+  done <<'STARTUP'
+seelex_gui_split.exe|Seelex GUI (Split).exe|GUI
+seelex_tui_split.exe|Seelex TUI (Split).exe|TUI
+STARTUP
 }
 
 if ((SYNC_GUIDEV)); then

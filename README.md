@@ -37,7 +37,7 @@ Seelex 由两个公开层次组成：[Seele](https://github.com/RedHuang-0622/Se
 git clone https://github.com/RedHuang-0622/seelex.git
 cd seelex
 go test ./... -count=1 -timeout=120s
-go build .
+go build ./infra/mono
 ~~~
 
 上述验证不需要真实模型账号；连接模型并执行 Tool Calling、ReAct 或 Multi-Agent Plan 时才需要本地 <code>config/accounts.yaml</code>。
@@ -683,34 +683,45 @@ roles:
 
 具体兼容性取决于 endpoint 是否支持项目所需的流式响应、工具调用和对应模型参数。Seelex 不对所有 OpenAI-compatible 服务作统一兼容承诺。
 
-### 3. 运行 TUI
+### 3. 产物入口与组合根
+
+仓库根**不再有 `main` 包**（docs/2026-11-11-tui-slimming M3b 根包退役）；每个产物从自己的组合根构建：
+
+| 产物 | 组合根 | 构建标签 |
+|---|---|---|
+| `seelex.exe`（全形态通用：mono headless/backend + split-headless） | `infra/mono` | 无 |
+| `seelex_tui.exe`（TUI 控制台） | `infra/tui` | `-tags tui` |
+| `seelex_gui.exe`（桌面 GUI） | `infra/gui` | `-tags gui,desktop,production` |
+| `seelex-hub.exe` / `seelex-sessiond.exe`（split 服务端） | `infra/hub` / `infra/sessiond` | 无 |
+
+### 4. 运行 TUI
 
 直接运行：
 
 ~~~bash
-go run .
+go run -tags tui ./infra/tui
 ~~~
 
 或构建本地二进制：
 
 ~~~bash
-go build -o seelex .
-./seelex
+go build -o seelex_tui ./infra/tui
+./seelex_tui
 ~~~
 
 Windows：
 
 ~~~powershell
-go build -o seelex.exe .
-.\seelex.exe
+go build -o seelex_tui.exe ./infra/tui
+.\seelex_tui.exe
 ~~~
 
-### 4. 运行 GUI
+### 5. 运行 GUI
 
 GUI 需要显式 build tags：
 
 ~~~bash
-go run -tags "gui,desktop,production" . -frontend gui
+go run -tags "gui,desktop,production" ./infra/gui -frontend gui
 ~~~
 
 Windows 开发构建也可以使用：
@@ -719,7 +730,7 @@ Windows 开发构建也可以使用：
 # 单个 GUI exe，产物落 P5 暂存分区 dist/stage-gui/
 go build -tags "gui,desktop,production" -trimpath `
   -ldflags "-s -w -H windowsgui -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=dev -X github.com/RedHuang-0622/seelex/internal/buildinfo.DefaultFrontend=gui" `
-  -o dist/stage-gui/seelex-gui.exe .
+  -o dist/stage-gui/seelex-gui.exe ./infra/gui
 
 # 完整 GUI 发布包（zip + sha256，只含 example 配置）
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-gui.ps1 -BuildKind Publish -Version v0.1.1
@@ -742,22 +753,22 @@ ABI 由构建 tag 决定，装错发行版会直接起不来：默认 <code>webk
 
 GUI 使用系统 WebView，当前仍处于 Alpha 阶段。日常开发和问题排查建议优先使用 TUI。
 
-### 5. 其他前端（headless / backend）
+### 6. 其他前端（headless / backend 走 mono 产物）
 
 headless 在同一 Application Assembly 上起回环 RPC，供脚本化驱动与端到端测试使用，监听端口由 <code>SEELEX_HEADLESS_PORT</code> 指定：
 
 ~~~bash
-SEELEX_HEADLESS_PORT=0 go run . -frontend headless
+SEELEX_HEADLESS_PORT=0 go run ./infra/mono -frontend headless
 ~~~
 
 backend 是诊断控制台：带启动阶段日志、工具钩子与事件记录器，可以直接喂一个提示词并等待终态，适合定位冷启动、装配与工具链问题：
 
 ~~~bash
-go run . -frontend backend -backend-prompt "列出当前项目结构" -backend-log .seelex/backend.log
+go run ./infra/mono -frontend backend -backend-prompt "列出当前项目结构" -backend-log .seelex/backend.log
 ~~~
 
 构建脚本与 Makefile 会先校验 `dist/` 根只有规范分区（P1–P5）。若根下出现游离产物
-（例如手写 `go build -o dist\seelex-gui-pprof.exe .`），构建会以 `unexpected entry
+（例如手写 `go build -o dist\seelex-gui-pprof.exe ./infra/gui`），构建会以 `unexpected entry
 under dist/ (layout drift)` 中止；把产物改到 `dist/dev/`、`dist/stage-gui/` 等分区，
 或移走游离文件后重跑即可。分区总表见 [`.claude/build-convention.md`](.claude/build-convention.md)。
 
@@ -887,7 +898,7 @@ $env:SEELEX_COMPUTER_DESKTOP_PROBE=1; go test ./backend/tool/computer -run RealD
 # 真实 API 冒烟：走完整应用链路（模型自己调用 computer_screenshot → 截图随下一次
 # 请求送入 → 回答必须命中真实前台窗口标题）。⚠️ 会把当前屏幕画面发给 provider。
 $env:SEELEX_SMOKE_ACCOUNTS='config/accounts.yaml'
-go test -tags computerlive . -run TestComputerUseLiveSmoke -count=1 -v -timeout=15m
+go test -tags computerlive ./test/ -run TestComputerUseLiveSmoke -count=1 -v -timeout=15m
 
 # 说明：原 Agent Team（goal-a2a）真机探针 TestRealAPITeamWorkComputerUseLiveProbe
 # 已随 J-1a 退场删除（旧 team.* 用户面与 goal 自动装配一并退场）。当前团队/角色

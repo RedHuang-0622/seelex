@@ -1,5 +1,8 @@
-// Seelex assembles the Seele agent framework with product-level plugins,
-// skills, session storage, and the terminal UI.
+// Seelex mono 产品组合根：全形态通用产物（headless/backend 装配表唯一所在）。
+//
+// 本文件整体承接根包 main.go（逐字迁移，import 与函数身份不变）：
+// 构建脚本接线（SEELEX_MONO_BUILD_PACKAGE）在 M3b 落地；旧值 `.`（根包）是回滚点——
+// 回滚 = 构建目标指回根包 main.go（根包在 M3b 之前仍并存可构建）。
 package main
 
 import (

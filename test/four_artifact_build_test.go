@@ -72,6 +72,37 @@ func TestFourArtifactBuildScript(t *testing.T) {
 	}
 }
 
+// TestSplitStartupItemsAreEXE 锁住用户可见的 split 启动项形态：guidev 根目录
+// 交付两个正式 exe，而不是运行时生成 .bat。构建脚本必须把编译模式和目标名
+// 都交给同一个 infra/startup-launcher，避免再抄一份进程启动逻辑。
+func TestSplitStartupItemsAreEXE(t *testing.T) {
+	t.Parallel()
+	buildDev := readRepoFile(t, "scripts/build-dev.sh")
+	buildJobs := readRepoFile(t, "scripts/build-jobs.sh")
+
+	for _, token := range []string{
+		`./infra/startup-launcher`,
+		`seelex_gui_split.exe`,
+		`seelex_tui_split.exe`,
+		`main.startupMode=gui`,
+		`main.startupMode=tui`,
+		`Seelex GUI (Split).exe`,
+		`Seelex TUI (Split).exe`,
+	} {
+		if !strings.Contains(buildDev, token) {
+			t.Errorf("scripts/build-dev.sh 缺少 split exe 启动项令牌 %q", token)
+		}
+	}
+	for _, token := range []string{`seelex_gui_split`, `seelex_tui_split`, `Seelex GUI (Split).exe`, `Seelex TUI (Split).exe`} {
+		if !strings.Contains(buildJobs, token) {
+			t.Errorf("scripts/build-jobs.sh 缺少 split exe 同步令牌 %q", token)
+		}
+	}
+	if strings.Contains(buildJobs, `启动 GUI.bat`) || strings.Contains(buildJobs, `启动 TUI.bat`) {
+		t.Error("scripts/build-jobs.sh 仍在生成 .bat 启动项；guidev 交付面应使用 exe")
+	}
+}
+
 func TestPostCommitBuildGroups(t *testing.T) {
 	t.Parallel()
 	hook := readRepoFile(t, ".githooks/post-commit")
