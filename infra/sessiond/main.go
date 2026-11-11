@@ -15,6 +15,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"github.com/RedHuang-0622/seelex/internal/buildinfo"
+	"github.com/RedHuang-0622/seelex/internal/pprofhook"
 )
 
 const (
@@ -61,6 +62,9 @@ func main() {
 		}
 		os.Exit(exitUsage)
 	}
+	// pprof 构建钩子（-tags pprof）：Go 侧采样端口，与 hub/tui/gui 共用
+	// internal/pprofhook；装在装配之前，保证 sessiond 启动段（spawn→装配→register）也在采样窗里。
+	pprofhook.Start()
 	// 阈值解析放在 boot（唯一来源）：入口只把字符串递进去，并在解析失败时显式退出。
 	idleSuspendPolicy, idleErr := sessiondapp.ParseIdleSuspend(*idleSuspend)
 	if idleErr != nil {

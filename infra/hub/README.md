@@ -1,6 +1,6 @@
 ## 生态位
 
-`infra/hub` 是 Seelex 控制板（`seelex-hub`）的**产物入口**：单实例常驻，承载会话索引、路由、写权租约与观察者扇出。它只做「解析参数 → 交给装配根 → 跑起来」，真正装配在 `boot/hubapp/hub.go`（`hubapp.HubOptions` / `hubapp.RunHub`）。调用方是运维脚本、GUI/TUI 的驱动拨号（连它的管道）以及验收用例。
+`infra/hub` 是 Seelex 控制板（`seelex-hub`）的**产物入口**：单实例常驻，承载会话索引、路由、写权租约与观察者扇出。它只做「解析参数 → 交给装配根 → 跑起来」（`-tags pprof` 构建时经 `internal/pprofhook.Start()` 开 Go 采样端口，`SEELEX_PPROF_ADDR` 可覆盖、`:0` 随机端口实际地址打日志），真正装配在 `boot/hubapp/hub.go`（`hubapp.HubOptions` / `hubapp.RunHub`）。调用方是运维脚本、GUI/TUI 的驱动拨号（连它的管道）以及验收用例。
 
 ## 职责
 

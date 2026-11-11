@@ -22,7 +22,7 @@
 ## 文件结构
 
 - `main.go`：五步入口；版本与诊断分支复用根入口同一套 helper。
-- `main_pprof.go` / `main_pprof_stub.go`：pprof 构建钩子（与根入口同一份实现）。
+- `main.go` 经 `internal/pprofhook.Start()` 接 pprof 构建钩子（与 hub/sessiond/gui 单实现共用，tag `pprof` 门禁）。
 
 ## 数据流与依赖方向
 

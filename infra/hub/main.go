@@ -14,6 +14,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/boot/hubapp"
 	"github.com/RedHuang-0622/seelex/internal/buildinfo"
+	"github.com/RedHuang-0622/seelex/internal/pprofhook"
 )
 
 // 退出码是脚本可依赖的契约：
@@ -34,6 +35,10 @@ func main() {
 	if len(os.Args) >= 2 && os.Args[1] == "debug" {
 		os.Exit(runDebug(os.Args[2:], os.Stdout, os.Stderr))
 	}
+
+	// pprof 构建钩子（-tags pprof）：Go 侧采样端口，与 sessiond/tui/gui 共用
+	// internal/pprofhook；debug rpc 子命令短命进程不监听（分流在前）。
+	pprofhook.Start()
 
 	fs := flag.NewFlagSet("seelex-hub", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)

@@ -1,6 +1,6 @@
 ## 生态位
 
-`infra/sessiond` 是 Seelex 会话宿主（`seelex-sessiond`）的**产物入口**：一会话一进程；`--role=subsession` 时复用同一二进制承载 subagent / teammate（实施规格 D2）。它只解析参数、交给装配根 `boot/sessiondapp/sessiond.go`（`sessiondapp.SessiondOptions` / `sessiondapp.RunSessiond`）、跑起来。调用方是控制板（板为该会话拉起宿主）与验收用例（`test/sessiond_process_test.go` 起真进程）。
+`infra/sessiond` 是 Seelex 会话宿主（`seelex-sessiond`）的**产物入口**：一会话一进程；`--role=subsession` 时复用同一二进制承载 subagent / teammate（实施规格 D2）。它只解析参数、交给装配根 `boot/sessiondapp/sessiond.go`（`-tags pprof` 构建时经 `internal/pprofhook.Start()` 在装配前开 Go 采样端口，启动段全程可采样）（`sessiondapp.SessiondOptions` / `sessiondapp.RunSessiond`）、跑起来。调用方是控制板（板为该会话拉起宿主）与验收用例（`test/sessiond_process_test.go` 起真进程）。
 
 ## 职责
 

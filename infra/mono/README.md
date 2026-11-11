@@ -24,7 +24,7 @@ split-tui/split-gui。
 ## 文件结构
 
 - `main.go`：五步入口 + 拓扑分流（与根包 main.go 逐字同源）。
-- `main_pprof.go` / `main_pprof_stub.go`：pprof 构建钩子（与根入口同一份实现）。
+- 本产物不接 pprof 观测面（2026-11-12 用户裁决：现场只看 split；hub/sessiond/tui/gui 经 internal/pprofhook 接入）。
 
 ## 数据流与依赖方向
 
@@ -63,4 +63,4 @@ main 并存、行为逐字一致）。根包退役属 M3b。
 ### main.go
 
 - `func main()` — 入口：run 失败即以非零码退出。
-- `func run() error` — run 只做入口该做的事情：解析参数 → pprof 构建钩子 → 版本查询 → 装配（bootstrap）→ 跑前端 → 关机。
+- `func run() error` — run 只做入口该做的事情：解析参数 → 版本查询 → 装配（bootstrap）→ 跑前端 → 关机（不接 pprof，见上）。

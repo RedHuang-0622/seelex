@@ -18,6 +18,7 @@ import (
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/boot/supervisorapp"
 	"github.com/RedHuang-0622/seelex/internal/buildinfo"
+	"github.com/RedHuang-0622/seelex/internal/pprofhook"
 	"github.com/RedHuang-0622/seelex/internal/startup"
 )
 
@@ -41,8 +42,8 @@ func main() {
 // 本文件只持有日志句柄（defer 关闭），不复制任何装配知识。
 func run() error {
 	flag.Parse()
-	// pprof 构建钩子（-tags pprof）：与根入口同一份实现（main_pprof.go / stub）。
-	startPprofHook()
+	// pprof 构建钩子（-tags pprof）：与 hub/sessiond/gui 共用 internal/pprofhook。
+	pprofhook.Start()
 	if launchFlags.ShowVersion {
 		// 与 seelex-hub / seelex-sessiond 走同一个 helper（boot.WriteVersion）：
 		// 四产物 --version 都是「Version 一行 + proto vN 一行」。

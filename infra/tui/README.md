@@ -30,7 +30,7 @@ ServeTUI）。装配顺序、进程编排、级联收尾全部复用 `boot/super
   ServeTUI 的 Out 落数据根下 `logs/tui-frontend-<YYYYMMDD>.log`（按天滚动，
   与 sessiond-launch-<日>.log 同族命名）；`-store` 缺失或打开失败退
   `io.Discard`，**绝不退回 stderr/stdout**。文件句柄由 `run` 持有（defer 关闭）。
-- `main_pprof.go` / `main_pprof_stub.go`：pprof 构建钩子（与根入口同一份实现）。
+- `main.go` 经 `internal/pprofhook.Start()` 接 pprof 构建钩子（与 hub/sessiond/gui 单实现共用，tag `pprof` 门禁）。
 
 ## 数据流与依赖方向
 

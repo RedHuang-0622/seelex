@@ -37,9 +37,8 @@ func main() {
 // 任何装配知识——第二个入口（不同 build tag / 不同前端形态）可以直接复用 Run。
 func run() error {
 	flag.Parse()
-	// pprof 构建钩子（-tags pprof）：Go 侧采样端口，默认 127.0.0.1:6060，
-	// 与 GUI 前端性能钩子（window.__seelexPerf / PerfStats）配合做内存对照。
-	startPprofHook()
+	// mono 不接 pprof 观测面（2026-11-12 用户裁决：现场只看 split；hub/sessiond/tui/gui
+	// 经 internal/pprofhook 接入，mono 产物无此钩子）。
 	if launchFlags.ShowVersion {
 		// 与 seelex-hub / seelex-sessiond 走同一个 helper（boot.WriteVersion）：
 		// 四产物 --version 都是「Version 一行 + proto vN 一行」，脚本可以直接逐字比对。
