@@ -35,6 +35,12 @@
 - `func TestBrandLogoShippedPerDeliveryFolder(t *testing.T)` — TestBrandLogoShippedPerDeliveryFolder 钉住"品牌图每个交付文件夹各存一份"。
 - `func TestNoLegacyBuildDirsInSources(t *testing.T)`
 
+### four_artifact_build_test.go
+
+- `func TestFourArtifactBuildScript(t *testing.T)` — TestFourArtifactBuildScript 锁定四产物构建、失败保护与过渡启动器的可执行护栏。
+- `func TestPostCommitBuildGroups(t *testing.T)` — TestPostCommitBuildGroups 锁定 post-commit 按路径选择产物组。
+- `func TestSplitStartupItemsAreEXE(t *testing.T)` — TestSplitStartupItemsAreEXE 锁定 guidev 的 GUI/TUI split 启动项交付为 exe。
+
 ### icon_resource_test.go
 
 - `func TestWindowsIconResourcePipeline(t *testing.T)`

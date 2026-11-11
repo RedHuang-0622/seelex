@@ -1,5 +1,5 @@
-// Package launcher 是过渡薄启动器（D18）的**纯判定部分**：解析属于启动器自己的开关、
-// 找出 dist/bin 里真正要跑的那个产物、按旧路径推断目标、打印用法。
+// Package launcher 承载两类薄启动器的可复用部分：D18 旧路径转发壳的开关与目标
+// 判定，以及 guidev split 启动项的路径规则与进程装配。
 //
 // 为什么单独成包而不是留在 `infra/legacy-launcher`：`test/infra_imports_test.go` 的
 // `TestInfraFilesStayThin` 规定 infra 下每个文件 ≤ 200 行——那条门禁的意图是

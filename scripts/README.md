@@ -50,16 +50,16 @@ tmp/build/                          流程中间态（可整体删除）
 | `build-layout.ps1` | **目录分区单一真源**：所有 PS 脚本从这里取路径，含 dist 根守卫。 |
 | `build.ps1` | Windows/PowerShell 跨平台构建+归档（P1 + P3，保留 P2）。 |
 | `build.sh` | POSIX 构建入口（P1 + P3，保留 P2）。 |
-| `build-dev.sh` | **四产物构建**（wi-p4-build，D6/D18）：`dist/bin/{seelex_tui,seelex_gui,seelex-hub,seelex-sessiond}.exe`；旧路径 `dist/dev/seelex.exe`、`dist/seelex-gui-dev/seelex-gui.exe` 拿到的是 **D18 薄启动器**（`infra/legacy-launcher`：打印迁移提示后把 argv/环境/工作目录/退出码原样转发给 `dist/bin`，不再是字节副本）。支持只建一组：`scripts/build-dev.sh [all\|tui\|services\|gui]` 或 `SEELEX_BUILD_PARTS=services`（post-commit 靠它分开触发）。先编译到 `*.new.<pid>` 暂存、全部成功才一起发布；任一产物失败即非 0 退出并**保留上次成功产物**。**linked worktree 里默认跳过**（判据：`git rev-parse --git-dir` 与 `--git-common-dir` 指向不同目录；`[[ -d .git ]]` 在 worktree 里恒为假——那里 `.git` 是文件）；确实要在工作树里构建时用 `SEELEX_BUILD_IN_WORKTREE=1`。 |
-| `build-jobs.sh` | **模块级增量构建**：按 Go 依赖图算出"这次改动会让哪些产物变"（`tui`/`hub`/`sessiond`/`gui`），只建受影响的 job，再按需把产物 + VERSION 同步进 `dist/seelex-gui-dev/bin/`。判定不靠手写路径表——表会腐烂，`go list -deps` 不会；没有 Go 工具链时退化为按路径粗判（判不准就判全部）。post-commit 走的就是这条路线。 |
-| `build-dev-selftest.sh` | `build-dev.sh` 的 hermetic 自测（临时"仓库" + 假 Go）：四产物齐、旧路径是转发壳（不是产物副本）、分组只动自己那组、失败注入后旧产物字节不变且不留 `*.new.*`、未知组/无 Go 工具链必须非 0 且点名，以及 **linked worktree 三态**（worktree 里跳过且 `dist/bin` 不动 / 主工作区照常构建 / `SEELEX_BUILD_IN_WORKTREE=1` 强制构建）。改构建脚本后必须跑。 |
+| `build-dev.sh` | **四产物 + split 启动项构建**（D6/D18）：`dist/bin/{seelex_tui,seelex_gui,seelex-hub,seelex-sessiond}.exe`；`startup` 组用同一份 `infra/startup-launcher` 编译 `seelex_{gui,tui}_split.exe`，并落成 guidev 根的 `Seelex GUI (Split).exe` / `Seelex TUI (Split).exe`。旧路径 `dist/dev/seelex.exe`、`dist/seelex-gui-dev/seelex-gui.exe` 仍是 **D18 薄启动器**。支持 `scripts/build-dev.sh [all\|tui\|services\|gui\|startup]` 或 `SEELEX_BUILD_PARTS=...`。先暂存、全部成功才一起发布；失败保留上次成功产物。linked worktree 默认跳过，强制构建用 `SEELEX_BUILD_IN_WORKTREE=1`。 |
+| `build-jobs.sh` | **模块级增量构建**：按 Go 依赖图算出受影响的 `tui`/`hub`/`sessiond`/`gui`/`startup` job，再按需把产物、VERSION、插件载荷与两份 split 启动项 exe 同步进 `dist/seelex-gui-dev/`。启动项不再在同步阶段生成 `.bat`。 |
+| `build-dev-selftest.sh` | `build-dev.sh` 的 hermetic 自测（临时"仓库" + 假 Go）：四产物、两个 split exe 启动项、旧路径转发壳、`services`/`gui`/`startup` 分组隔离、失败注入后旧产物字节不变且不留 `*.new.*`、未知组/无 Go 工具链必须非 0，以及 linked worktree 三态。改构建脚本后必须跑。 |
 | `version-surface-check.sh` | **四产物 `--version` 一致守卫（P0 判据）**：对 `dist/bin` 下的四个真 exe 各跑一次 `--version`，要求每个都是两行（`Version` / `proto vN`）且四条**逐字相同**；`--build` 先跑 `scripts/build-dev.sh all` 再比对（CI/手工验收用），`--expect <ver>` 额外钉 Version 行。两个坑写在脚本头：`seelex_gui` 是 `-H windowsgui`，stdout 必须重定向到文件才读得到；输出要 CRLF→LF 归一。改任何入口的版本输出或 `boot.WriteVersion` 格式后必须跑。 |
 | `hooks-selftest.sh` | `.githooks` 的自测（hermetic：临时仓库 + 假构建命令；覆盖 BOM/CRLF/未格式化/禁入路径/真实配置，以及 post-commit 的**跳过 + 分组**决策：只动 `infra/hub\|sessiond` → `parts=services`、只动 `gui/` → `parts=gui`、共享代码 → `parts=all`）。改钩子后必须跑。 |
 | `build-gui.ps1` | Wails GUI 发布包（Publish/Dev），产物只进 `dist/archive/`。 |
 | `build-linux-gui.sh` | **Linux GUI 构建入口（P6）**：Docker（默认 `ubuntu:22.04` + `webkit2_40`）/ `--native` / `--pack-only`，产物落 `dist/linux-amd64-gui/` 并归档到 `dist/archive/`。 |
 | `seelex-flow.ps1` | 分阶段构建/部署/回滚/发布流程（Stage → Smoke → Deploy → Release，另可单独 `-Stage SyncPlugins`）。 |
 | `sync-dev-plugins.ps1` | 把仓库 `plugins/` 的随包载荷刷进 P2 运行树（`dist/seelex-gui-dev/plugins/`）：只覆盖、不删本机自加目录；Deploy 会自动调用它。 |
-| `make-icon.sh` | 图标资源链：品牌图 → 多尺寸 `.ico` + 前端品牌图，再 `windres` 成根目录 `rsrc_windows_amd64.syso`（缺 Pillow/windres 时降级跳过，不挡构建）。 |
+| `make-icon.sh` | 图标资源链：品牌图 → 多尺寸 `.ico` + 前端品牌图，再 `windres` 成根目录、旧路径转发壳与 split 启动项三处 `.syso`（缺 Pillow/windres 时降级跳过，不挡构建）。 |
 | `sync-claudecode-account.ps1` | 从本机 Claude Code 设置生成 local account 配置。 |
 | `gen_core_readme_index.py` | 全仓 README「文件与函数索引」生成器（**只写已定案树**；分卷包 = `application/assembly`、`test/`、`store/`，其余单 README 包按目录自动发现）。`--check` 只报漂移不写文件（有漂移 exit 1，可作门禁）；`--only <import-path>…` 只刷指定包——搬迁中/收口中的树（`application/assembly/**`、`backend/engine/**`、`backend/tool/**`、`middle/**` 里非登记包）默认跳过并登记，树静默后用 `--only` 一次补齐。store 分卷原先另有一个独立生成脚本，已并入本脚本（分卷登记与提取逻辑只留一份）。 |
 | `check_readme_refs.py` | README 漂移检查：链接目标与正文路径字面量是否还存在（`--strict` 可用于门禁）。 |

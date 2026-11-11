@@ -7,9 +7,9 @@
 # 事故的现场复现，用来证明我们的暂存+发布顺序真的挡住了它。
 #
 # 判据（wi-p4-build 验收里能自动化的几条）：
-#   1) all 组一次建出 dist/bin 四产物；两条旧路径拿到的是 **D18 转发壳**
+#   1) all 组一次建出 dist/bin 四产物 + 两个 split 启动项；两条旧路径拿到的是 **D18 转发壳**
 #      （infra/legacy-launcher），不是产物的字节副本；
-#   2) services / gui 分组**只动自己那组**，别的产物字节不变；
+#   2) services / gui / startup 分组**只动自己那组**，别的产物字节不变；
 #   3) 任一产物失败 -> 非 0 退出、四产物字节全不变、不留 *.new.* 暂存；
 #   4) 未知组 / 没有 Go 工具链 -> 非 0 退出且把原因说清楚（不许静默成功）；
 #   5) linked worktree（`.git` 是**文件**）里默认跳过构建、dist/bin 不动；
@@ -49,7 +49,7 @@ if [[ -z "$out" ]]; then
   echo "fake-go: 缺少 -o" >&2
   exit 2
 fi
-printf 'FAKE pkg=%s tag=%s\n' "$pkg" "${FAKE_GO_TAG:-none}" >"$out"
+printf 'FAKE pkg=%s tag=%s args=%s\n' "$pkg" "${FAKE_GO_TAG:-none}" "$*" >"$out"
 if [[ -n "${FAKE_GO_FAIL:-}" && "$pkg" == *"${FAKE_GO_FAIL}"* ]]; then
   # 先写半成品再失败：模拟"编译器已经落了一半字节"的现场。
   printf 'HALF-BUILT' >>"$out"
@@ -172,10 +172,27 @@ else
   bad "parts/services-rebuilt" "rc=$rc（hub/sessiond 应重建）"
   sed 's/^/  /' "$BUILD_LOG"
 fi
-if same_as_snapshot seelex_tui seelex_gui; then
+
+# 3b) split 启动项：两份 exe 来自 startup-launcher，分别注入 gui/tui，
+#     guidev 根使用正式文件名而不是 .bat。
+startup_ok() {
+  local bin="$1" mode="$2" visible="$3"
+  [[ -s "$bin" && -s "$FAKE_REPO/dist/seelex-gui-dev/$visible" ]] || return 1
+  grep -q 'infra/startup-launcher' "$bin" || return 1
+  grep -q "startupMode=$mode" "$bin" || return 1
+  cmp -s "$bin" "$FAKE_REPO/dist/seelex-gui-dev/$visible" || return 1
+}
+if startup_ok "$BIN/seelex_gui_split.exe" gui "Seelex GUI (Split).exe" &&
+  startup_ok "$BIN/seelex_tui_split.exe" tui "Seelex TUI (Split).exe"; then
+  ok "all/split-startup-exe"
+else
+  bad "all/split-startup-exe" "split 启动项不是两份正式 exe，或模式注入/同步不正确"
+  sed 's/^/  /' "$BUILD_LOG"
+fi
+if same_as_snapshot seelex_tui seelex_gui seelex_gui_split seelex_tui_split; then
   ok "parts/services-leaves-tui-gui"
 else
-  bad "parts/services-leaves-tui-gui" "只改服务端却动了 tui/gui 产物"
+  bad "parts/services-leaves-tui-gui" "只改服务端却动了 tui/gui/startup 产物"
 fi
 
 # ── 5) gui 组：只动 GUI ─────────────────────────────────────────────────────
@@ -194,6 +211,22 @@ else
   bad "parts/gui-leaves-consoles-and-services" "只改 gui 却动了 tui/hub/sessiond 产物"
 fi
 
+# ── 5b) startup 组：只动两个启动项 ──────────────────────────────────────────
+snapshot
+run_build startup FAKE_GO_TAG=v3-startup
+rc=$?
+if [[ $rc -eq 0 ]] && changed_vs_snapshot seelex_gui_split seelex_tui_split; then
+  ok "parts/startup-rebuilt"
+else
+  bad "parts/startup-rebuilt" "rc=$rc（两个 split 启动项应重建）"
+  sed 's/^/  /' "$BUILD_LOG"
+fi
+if same_as_snapshot seelex_tui seelex_gui seelex-hub seelex-sessiond; then
+  ok "parts/startup-leaves-frontends-and-services"
+else
+  bad "parts/startup-leaves-frontends-and-services" "只改启动项却动了前端或服务端产物"
+fi
+
 # ── 6) 失败注入：非 0 退出、旧产物一个都不动、不留暂存 ──────────────────────
 snapshot
 run_build services FAKE_GO_TAG=v4 FAKE_GO_FAIL=/infra/sessiond
@@ -209,7 +242,7 @@ else
   bad "fail/names-failing-artifact" "日志没有点名失败的产物"
   sed 's/^/  /' "$BUILD_LOG"
 fi
-if same_as_snapshot seelex_tui seelex_gui seelex-hub seelex-sessiond; then
+if same_as_snapshot seelex_tui seelex_gui seelex-hub seelex-sessiond seelex_gui_split seelex_tui_split; then
   ok "fail/keeps-previous-artifacts"
 else
   bad "fail/keeps-previous-artifacts" "失败后 dist/bin 里有产物被替换（半成品发布了）"

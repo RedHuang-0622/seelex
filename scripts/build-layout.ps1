@@ -20,7 +20,8 @@ function Get-SeelexLayout {
     #   linux-amd64-gui/        P6 Linux GUI delivery tree (seelex-gui cgo build;
     #                           built on a Linux host: Docker ubuntu:22.04 or the
     #                           Ubuntu VM - it cannot be cross-built on Windows)
-    #   seelex-gui-dev/         P2 dev GUI baseline (USER DATA - never cleaned)
+    #   seelex-gui-dev/         P2 dev GUI baseline (USER DATA - never cleaned);
+    #                           also holds bin/ and the split startup exe items
     #   archive/                P3 versioned release archives (*.zip|*.tar.gz|*.sha256)
     #   dev/                    P4 post-commit quick builds
     #   stage-gui/              P5 GUI staging area (flow Stage output; the
