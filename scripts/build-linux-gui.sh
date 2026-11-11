@@ -126,10 +126,12 @@ if [[ "$MODE" == "native" ]]; then
   fi
   log "native 构建 ($PC_VER, tags=$TAG) -> $OUTBIN"
   export GOFLAGS=-mod=vendor GOPROXY=off
+  # GUI 产物组合根：根包 main 已退役（docs/2026-11-11-tui-slimming/plan.md M3）；
+  # SEELEX_GUI_BUILD_PACKAGE 仅作回滚点（与 build-dev.sh 同语义）。
   CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build \
     -tags "gui,desktop,production,$TAG" -trimpath \
     -ldflags "-s -w -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$VERSION -X github.com/RedHuang-0622/seelex/internal/buildinfo.DefaultFrontend=gui" \
-    -o "$OUTBIN" . || { log "构建失败"; exit 1; }
+    -o "$OUTBIN" "${SEELEX_GUI_BUILD_PACKAGE:-./infra/gui}" || { log "构建失败"; exit 1; }
   file "$OUTBIN" || true
   "$OUTBIN" -version || { log "-version 探针失败"; exit 1; }
   pack
@@ -219,7 +221,7 @@ docker run "${DOCKER_ARGS[@]}" \
     CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build \
       -tags "gui,desktop,production,${TAG}" -trimpath -buildvcs=false \
       -ldflags "-s -w -buildid= -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=${VERSION} -X github.com/RedHuang-0622/seelex/internal/buildinfo.DefaultFrontend=gui" \
-      -o /out/seelex-gui .
+      -o /out/seelex-gui "${SEELEX_GUI_BUILD_PACKAGE:-./infra/gui}"
     echo "--- ABI ---"
     readelf -d /out/seelex-gui | grep NEEDED
     /out/seelex-gui -version

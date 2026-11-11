@@ -58,9 +58,12 @@ if (Test-Path $StageRoot) {
 New-Item -ItemType Directory -Force -Path (Join-Path $StageRoot "config") | Out-Null
 
 $binary = Join-Path $StageRoot "seelex-gui.exe"
+# GUI 产物组合根：根包 main 已退役（docs/2026-11-11-tui-slimming/plan.md M3），
+# 构建源固定 ./infra/gui；SEELEX_GUI_BUILD_PACKAGE 仅作回滚点（与 build-dev.sh 同语义）。
+$GuiBuildPkg = if ($env:SEELEX_GUI_BUILD_PACKAGE) { $env:SEELEX_GUI_BUILD_PACKAGE } else { "./infra/gui" }
 go build -C $Root -tags "gui,desktop,production" -trimpath -buildvcs=false `
     -ldflags "-s -w -buildid= -H windowsgui -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$Version -X github.com/RedHuang-0622/seelex/internal/buildinfo.DefaultFrontend=gui" `
-    -o $binary .
+    -o $binary $GuiBuildPkg
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
