@@ -39,7 +39,10 @@ func (model Model) midPanelH() int {
 		height++ // ● receiving
 	}
 	if n := len(model.snapshot.Chat.InputQueue); n > 0 {
-		height += 1 + min(n, 10) // queue: 标题 + 条目
+		height += 1 + min(n, queueVisibleCap) // queue: 标题 + 条目
+		if n > queueVisibleCap {
+			height++ // 截断提示行（与 renderQueue 的渲染行数同一口径）
+		}
 	}
 	if model.uiError != "" {
 		height++
@@ -226,6 +229,11 @@ func (model Model) renderStatusBar() string {
 	spacing := max(model.mainWidth()-lipgloss.Width(left)-lipgloss.Width(right)-4, 1)
 	return StyleStatus.Render(left + strings.Repeat(" ", spacing) + right)
 }
+
+// queueVisibleCap 是队列面板的渲染条数上限（P2：全量遍历 InputQueue 曾把
+// 帧底冲出屏幕；预算 midPanelH 与渲染共用这一个常量，口径只有一处）。
+const queueVisibleCap = 10
+
 func (model Model) renderQueue() string {
 	queue := model.snapshot.Chat.InputQueue
 	if len(queue) == 0 {
@@ -236,10 +244,18 @@ func (model Model) renderQueue() string {
 		hint = "  ·  ↑↓ 选择 · Shift+↑↓ 调换 · Alt+R 撤回 · Esc 退出"
 	}
 	selected := model.queueSelection()
+	// 渲染窗口封顶 queueVisibleCap 条：只读态固定队首；焦点态窗口跟随选中行
+	//（封顶后 ↑↓ 仍可达任意一条，选中行不许"选了但看不见"）。
+	start := 0
+	if model.queueFocus && selected >= queueVisibleCap {
+		start = selected - queueVisibleCap + 1
+	}
+	end := min(start+queueVisibleCap, len(queue))
 	var b strings.Builder
 	b.WriteString(StyleMuted.Render("  queue:" + hint))
 	b.WriteString("\n")
-	for i, q := range queue {
+	for i := start; i < end; i++ {
+		q := queue[i]
 		line := fmt.Sprintf("  %d. ", i+1)
 		disp := strings.ReplaceAll(q, "\n", " ")
 		if len(disp) > 60 {
@@ -258,7 +274,17 @@ func (model Model) renderQueue() string {
 		b.WriteString(style.Render(prefix + fmt.Sprintf("%d. ", i+1) + disp))
 		b.WriteString("\n")
 	}
+	if hidden := len(queue) - (end - start); hidden > 0 {
+		b.WriteString(StyleMuted.Render("  " + truncatedListHint(hidden)))
+		b.WriteString("\n")
+	}
 	return b.String()
+}
+
+// truncatedListHint 是面板列表截断的统一提示词（Plan 节点树与队列表共用
+// 同一份词表，不许各写各的文案）。
+func truncatedListHint(hidden int) string {
+	return fmt.Sprintf("· 另有 %d 条未列出", hidden)
 }
 
 func (model Model) renderInteraction() string {

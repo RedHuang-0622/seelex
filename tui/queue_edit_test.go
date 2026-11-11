@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -212,5 +213,47 @@ func TestRenderQueueHighlightsSelection(t *testing.T) {
 	}
 	if !strings.Contains(focused, "Alt+R 撤回") {
 		t.Fatalf("focused queue must advertise the queue shortcuts: %q", focused)
+	}
+}
+
+// TestRenderQueueCapsAtTenEntries T2：renderQueue 对 25 条排队，渲染 ≤ 12 行
+// （标题 + 10 条 + "另有 N 条"）。全量遍历曾把帧底（输入框 + 快捷栏）冲出屏幕。
+func TestRenderQueueCapsAtTenEntries(t *testing.T) {
+	queue := make([]string, 25)
+	for i := range queue {
+		queue[i] = fmt.Sprintf("条目 %d", i+1)
+	}
+	app := newQueueFakeApp(queue)
+	model := NewModel(app.deps())
+	model.showLogo = false
+
+	got := renderedLines(model.renderQueue())
+	if got > 12 {
+		t.Fatalf("renderQueue 渲染 %d 行 > 上限 12 行（25 条排队全量展开冲掉输入框）", got)
+	}
+	if !strings.Contains(model.renderQueue(), "另有 15 条未列出") {
+		t.Fatalf("封顶后必须提示被折叠的条数：\n%s", model.renderQueue())
+	}
+}
+
+// TestRenderQueueFollowsSelectionInFocus 队列焦点下渲染窗口跟随选中行：
+// 封顶后 ↑↓ 仍可达任意一条，选中行必须可见（不许出现"选了但看不见"）。
+func TestRenderQueueFollowsSelectionInFocus(t *testing.T) {
+	queue := make([]string, 25)
+	for i := range queue {
+		queue[i] = fmt.Sprintf("条目 %d", i+1)
+	}
+	app := newQueueFakeApp(queue)
+	model := NewModel(app.deps())
+	model.showLogo = false
+	model.queueFocus = true
+	model.queueSel = 24
+
+	got := model.renderQueue()
+	if !strings.Contains(got, "▸ 25. 条目 25") {
+		t.Fatalf("焦点下选中行必须可见：\n%s", got)
+	}
+	if renderedLines(got) > 12 {
+		t.Fatalf("焦点态渲染 %d 行 > 上限 12 行", renderedLines(got))
 	}
 }

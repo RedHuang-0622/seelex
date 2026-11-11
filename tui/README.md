@@ -58,7 +58,7 @@ Snapshot/Event，会话归属由 application 投递端判定，TUI 不自行判�
 | `driver_events.go` | hub 推送帧到 TUI 事件通道的唯一投影：`event/gap`、回合运行态与帧日志。 |
 | `driver_deps.go` | 把组合根交来的统一端口折成 `Dependencies`；未上线的补全/档位等格显式报原因。 |
 | `dialog.go` | Interaction/account/session 等选择面板。 |
-| `plan.go` | 按 Effort 和终端宽度渲染 Plan 生命周期。 |
+| `plan.go` | 按 Effort 和终端宽度渲染 Plan 生命周期。high/max 渲染行数受 `PlanPanelHeight` 预算硬约束（P2 修复：节点树先展开成行清单，超预算折叠成"另有 N 条"，label 超宽按主列宽截断）。 |
 | `goalteam.go` | 目标治理（Alt+G）与团队看板（Alt+T）的只读面板：投影 + 面板键 + 团队读面的异步取值。Agent Team 成员表读面已随退场删除（2026-10-12 J-1a）。注意力四层判据（🔔/⟳/✔/·）也在这里：`attentionTierOf` 一族是唯一判据，团队看板与侧栏共用。 |
 | `tool_record_panel.go` | Alt+T 面板下半段的**工具记录看板**（2026-10-15）：读 `Application.ToolRecordBoard()`（可选读面 + 类型断言，未装配整块退场），与 GUI「状态 → 工具记录」同源；成功与失败都记（开关关着或没记过时整块退场）。 |
 | `subagents.go` | **子代理读面**（Alt+S，2026-11-09）：唯一数据源是驱动回执 `execution.subagent_list`（`contract/hub.SubagentListResult`，与 `board.state` 的 `sessions[].subsessions` 同源同形）。列表逐格取 `SubsessionSummary`（身份六格 + state + seq），详情就是选中那一行的摘要（state / seq / updated_at，**不走**已砍的 `host.query{op:"subagent.detail"}`）；读面是拉——面板开着时按 3s 节拍与"事件叫醒"重读，`subsessions` 为 `[]` 是常态并给明确空态文案，未装配读端时说"未装配"（两件事不混）。 |
@@ -127,6 +127,13 @@ TUI local state 只包含光标、viewport、输入框、suggestion 和布局信
   `Runtime.ScheduledTasks` 投影（与 GUI 定时任务面板同源）。回执是"最近一次读"：
   读失败清空列表并说清"这不是「没有任务」"。TUI 没有任务写路径（写面由
   DriverClient 原样投影，界面无按键）。
+- 帧底渲染预算（P2 修复，2026-11-12）：`midPanelH()` 扣掉的高度与面板渲染
+  行数共用同一口径——队列渲染封顶 `queueVisibleCap`（10）条，超出折叠成
+  "另有 N 条未列出"（`truncatedListHint`，与 Plan 面板共用同一份提示词）；
+  队列焦点下窗口跟随选中行（封顶后 ↑↓ 仍可达任意一条）。Plan 面板
+  high/max 渲染行数受 `PlanPanelHeight` 预算硬约束（`planFoldLines` 是唯一
+  折叠判据），节点 label 超宽按主列宽截断。任何面板不许再"全量遍历渲染、
+  预算另算一套"。
 - 分页：`pgup`（viewport 到顶且还有更早历史时取更早一页）、`home` 同上；
   `end` 在窗口已锚定在更早历史（回看中）时回到最新一页
   （`LoadLatestHistory`）——后端分页在回看期间不再把窗口拽回尾部，这是
@@ -141,6 +148,9 @@ TUI local state 只包含光标、viewport、输入框、suggestion 和布局信
 - Event 丢失时是否能从 Snapshot 恢复，而不是永久错位。
 - 宽度计算使用 display width，中文/emoji 不应破坏布局。
 - Plan status icon、interaction option 和 session ID 是否与 Application model 一致。
+- 面板渲染行数是否仍受 `PlanPanelHeight` / `midPanelH` 预算硬约束（P2）：
+  新增节点/队列渲染路径不许重新引入"全量遍历 + 预算另算"——渲染与预算的
+  口径漂移会再次把帧底（输入框 + 快捷栏）冲出屏幕。
 - 不要在 TUI 新增只对终端生效的业务状态。
 - 侧栏（M5）：三块看板的数据源必须与 GUI 同源同形（任务=`schedule.list`、
   子代理=`subagents.go` 同一份回执、队友=`Runtime.TeamworkBoard`），不得开第二条读路；
@@ -288,10 +298,16 @@ go test ./tui/... -count=1
 - `func progressBar(fraction float64, width int) string` — progressBar 渲染一个水平进度条 [████░░░░]。
 - `func PlanPanel(plan *application.PlanState, effort string, termWidth int) string` — PlanPanel 根据 effort 渲染 Plan 面板。无活跃 Plan 时返回空字符串。
 - `func PlanPanelHeight(plan *application.PlanState, effort string) int` — PlanPanelHeight 返回 plan 面板占用的行数（用于 convHeight 计算）。
+- `type planLine` — planLine 是节点树展开后的一个渲染行：节点与其 Children 各占一行，缩进层级由 depth 表达，是否 Children 行决定竖线/深缩进的画法。
+- `func planRenderLines(p *application.PlanState) []planLine` — planRenderLines 把整棵节点树展开成渲染行清单（节点行 + Children 行各一行）。
+- `func planFoldLines(lines []planLine, budget int) ([]planLine, int)` — planFoldLines 按节点行预算折叠行清单：可见行 + 被折叠数。
+- `func planElapsedOf(line planLine) string` — planElapsedOf 归一化节点耗时显示（空 = "—"），high/max 两行渲染器共用。
 - `func renderPlanLite(p *application.PlanState, _ int) string` — ── Lite ─────────────────────────────────────────────────────
 - `func renderPlanMedium(p *application.PlanState, width int) string` — ── Medium ───────────────────────────────────────────────────
-- `func renderPlanHigh(p *application.PlanState, width int) string` — ── High ─────────────────────────────────────────────────────
-- `func renderPlanMax(p *application.PlanState, width int) string` — ── Max ──────────────────────────────────────────────────────
+- `func renderPlanHigh(p *application.PlanState, width int) string` — 带缩进的节点树 + 状态列；行数受预算硬约束，label 超宽按主列宽截断。
+- `func renderPlanHighLine(line planLine, width int) string` — renderPlanHighLine 渲染 high 密度的一行：缩进 + 图标 + label + 耗时。
+- `func renderPlanMax(p *application.PlanState, width int) string` — 全宽表格风格，带边框、token、重试统计；行数受预算硬约束（同 high）。
+- `func renderPlanMaxLine(line planLine) string` — renderPlanMaxLine 渲染 max 表格的一行；label 列固定宽 20 / 16（子行）。
 - `func styleStatusText(status application.NodeStatus) lipgloss.Style` — styleStatusText 给节点状态上色（参数是**契约枚举**：读状态词的地方只许引常量，
 - `func completedCount(nodes []application.PlanNode) int`
 
@@ -431,7 +447,8 @@ go test ./tui/... -count=1
 - `func (model Model) renderConversation() string`
 - `func effortBadge(effort string) string`
 - `func (model Model) renderStatusBar() string`
-- `func (model Model) renderQueue() string`
+- `func (model Model) renderQueue() string` — 渲染窗口封顶 queueVisibleCap 条：只读态固定队首；焦点态窗口跟随选中行。
+- `func truncatedListHint(hidden int) string` — truncatedListHint 是面板列表截断的统一提示词（Plan 节点树与队列表共用同一份词表）。
 - `func (model Model) renderInteraction() string`
 - `func (model Model) renderShortcuts() string`
 - `func (model *Model) syncView()`

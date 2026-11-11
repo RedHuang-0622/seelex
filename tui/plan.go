@@ -122,10 +122,21 @@ func PlanPanelHeight(plan *protocol.PlanState, effort string) int {
 			h = 18
 		}
 		return h
-	case "high", "max":
+	case "high":
 		h := 2 + len(plan.Nodes) + 1
 		if h > 30 {
 			h = 30
+		}
+		return h
+	case "max":
+		// max 的固定行（顶边框/统计/分隔/表头/底边框）至少 5 行：预算必须容纳
+		// 渲染的固定部分，否则"渲染 ≤ 预算"这条硬约束在空计划上不可满足。
+		h := 2 + len(plan.Nodes) + 1
+		if h > 30 {
+			h = 30
+		}
+		if h < 5 {
+			h = 5
 		}
 		return h
 	default:
@@ -196,12 +207,76 @@ func renderPlanMedium(p *protocol.PlanState, width int) string {
 	return b.String()
 }
 
+// ── High / Max 共用的树展开与预算折叠 ────────────────────────
+//
+// P2 修复：渲染行数受 PlanPanelHeight 的预算硬约束。此前 renderPlanHigh /
+// renderPlanMax 全量遍历节点、Children 行完全不计入预算，带 Children 的
+// 多节点计划把帧底（输入框 + 快捷栏）冲出屏幕。现在节点树先展开成行清单，
+// 超出预算的行折叠成"另有 N 条"（宁少勿溢，对齐 sidebar 的列表截断模式）。
+
+// planLine 是节点树展开后的一个渲染行：节点与其 Children 各占一行，
+// 缩进层级由 depth 表达，是否 Children 行决定竖线/深缩进的画法。
+type planLine struct {
+	depth   int
+	child   bool
+	label   string
+	status  protocol.NodeStatus
+	elapsed string
+}
+
+// planRenderLines 把整棵节点树展开成渲染行清单（节点行 + Children 行各一行）。
+// high / max 两个渲染器消费同一份清单——行数判据只有一处，不会各算各的。
+func planRenderLines(p *protocol.PlanState) []planLine {
+	var lines []planLine
+	for i := range p.Nodes {
+		n := &p.Nodes[i]
+		lines = append(lines, planLine{
+			depth: n.Depth, label: n.Label, status: n.Status, elapsed: n.Elapsed,
+		})
+		for _, child := range n.Children {
+			lines = append(lines, planLine{
+				depth: n.Depth, child: true,
+				label: child.Label, status: child.Status, elapsed: child.Elapsed,
+			})
+		}
+	}
+	return lines
+}
+
+// planFoldLines 按节点行预算折叠行清单：可见行 + 被折叠数。budget 是扣除
+// 固定行后的节点行额度；行清单超预算时，提示行占掉额度的最后一行
+// （不截断时提示行不出现，预算内的行完整可见）。负预算按 0 处理。
+func planFoldLines(lines []planLine, budget int) (visible []planLine, hidden int) {
+	if budget < 0 {
+		budget = 0
+	}
+	if len(lines) <= budget {
+		return lines, 0
+	}
+	if budget == 0 {
+		return nil, len(lines)
+	}
+	return lines[:budget-1], len(lines) - (budget - 1)
+}
+
+// planElapsedOf 归一化节点耗时显示（空 = "—"），high/max 两行渲染器共用。
+func planElapsedOf(line planLine) string {
+	if line.elapsed == "" {
+		return "—"
+	}
+	return line.elapsed
+}
+
 // ── High ─────────────────────────────────────────────────────
-// 带缩进的节点树 + 状态列
+// 带缩进的节点树 + 状态列；行数受预算硬约束，label 超宽按主列宽截断。
 func renderPlanHigh(p *protocol.PlanState, width int) string {
 	done := completedCount(p.Nodes)
 	total := len(p.Nodes)
 	var b strings.Builder
+
+	// 节点行预算 = 面板预算 - 固定行（标题/分隔/进度条）；行清单超预算时
+	// 提示行占掉额度的最后一行（见 planFoldLines）。
+	lines, hidden := planFoldLines(planRenderLines(p), PlanPanelHeight(p, "high")-3)
 
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("250"))
 	icon := planStatusIcon(p.Status)
@@ -216,42 +291,13 @@ func renderPlanHigh(p *protocol.PlanState, width int) string {
 	b.WriteString(sep.Render(" " + strings.Repeat("─", sepWidth)))
 	b.WriteString("\n")
 
-	for i, n := range p.Nodes {
-		indent := ""
-		if n.Depth > 0 {
-			indent = strings.Repeat("  ", n.Depth)
-		}
-		icon := planNodeIcon(n.Status)
-		color := planNodeColor(n.Status)
-		elapsed := n.Elapsed
-		if elapsed == "" {
-			elapsed = "—"
-		}
-		nodeStyle := lipgloss.NewStyle().Foreground(color)
-		b.WriteString(fmt.Sprintf("  %s%s %s  %s\n",
-			indent,
-			nodeStyle.Render(icon),
-			nodeStyle.Render(n.Label),
-			lipgloss.NewStyle().Foreground(lipgloss.Color("242")).Render(elapsed)))
-
-		for _, child := range p.Nodes[i].Children {
-			cIndent := "  │  "
-			if n.Depth > 0 {
-				cIndent = indent + "  │  "
-			}
-			cIcon := planNodeIcon(child.Status)
-			cColor := planNodeColor(child.Status)
-			cElapsed := child.Elapsed
-			if cElapsed == "" {
-				cElapsed = "—"
-			}
-			cStyle := lipgloss.NewStyle().Foreground(cColor)
-			b.WriteString(fmt.Sprintf("  %s%s %s  %s\n",
-				cIndent,
-				cStyle.Render(cIcon),
-				cStyle.Render(child.Label),
-				lipgloss.NewStyle().Foreground(lipgloss.Color("242")).Render(cElapsed)))
-		}
+	for _, line := range lines {
+		b.WriteString(renderPlanHighLine(line, width))
+	}
+	if hidden > 0 {
+		b.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("242")).
+			Render("  " + truncatedListHint(hidden)))
+		b.WriteString("\n")
 	}
 
 	bar := progressBar(p.Progress, min(sepWidth, 40))
@@ -259,8 +305,23 @@ func renderPlanHigh(p *protocol.PlanState, width int) string {
 	return b.String()
 }
 
+// renderPlanHighLine 渲染 high 密度的一行：缩进 + 图标 + label + 耗时。
+// label 超出主列剩余宽度时截断（truncateWidth 显示宽感知，宽字符安全）。
+func renderPlanHighLine(line planLine, width int) string {
+	indent := strings.Repeat("  ", line.depth)
+	if line.child {
+		indent += "  │  "
+	}
+	elapsed := planElapsedOf(line)
+	nodeStyle := lipgloss.NewStyle().Foreground(planNodeColor(line.status))
+	prefix := "  " + indent + nodeStyle.Render(planNodeIcon(line.status)) + " "
+	suffix := "  " + lipgloss.NewStyle().Foreground(lipgloss.Color("242")).Render(elapsed)
+	limit := width - lipgloss.Width(prefix) - lipgloss.Width(suffix)
+	return prefix + nodeStyle.Render(truncateWidth(line.label, limit)) + suffix + "\n"
+}
+
 // ── Max ──────────────────────────────────────────────────────
-// 全宽表格风格，带边框、token、重试统计
+// 全宽表格风格，带边框、token、重试统计；行数受预算硬约束（同 high）。
 func renderPlanMax(p *protocol.PlanState, width int) string {
 	done := completedCount(p.Nodes)
 	total := len(p.Nodes)
@@ -268,6 +329,9 @@ func renderPlanMax(p *protocol.PlanState, width int) string {
 
 	border := lipgloss.NewStyle().Foreground(lipgloss.Color("237"))
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("250"))
+
+	// 节点行预算 = 面板预算 - 固定行（顶边框/统计/分隔/表头/底边框）。
+	lines, hidden := planFoldLines(planRenderLines(p), PlanPanelHeight(p, "max")-5)
 
 	b.WriteString(border.Render(fmt.Sprintf(" ╔═ %s %s: %s ═══════════════════════════╗",
 		planStatusIcon(p.Status), planModeLabel(p), p.Name)))
@@ -284,44 +348,41 @@ func renderPlanMax(p *protocol.PlanState, width int) string {
 	b.WriteString("\n")
 	b.WriteString(fmt.Sprintf(" ║  %-24s %-7s %-8s║\n", "Step", "Status", "Time"))
 
-	for _, n := range p.Nodes {
-		icon := planNodeIcon(n.Status)
-		color := planNodeColor(n.Status)
-		elapsed := n.Elapsed
-		if elapsed == "" {
-			elapsed = "—"
-		}
-		nodeStyle := lipgloss.NewStyle().Foreground(color)
-		indent := ""
-		if n.Depth > 0 {
-			indent = strings.Repeat(" ", n.Depth*2)
-		}
-		b.WriteString(fmt.Sprintf(" ║  %s%s %-20s %-7s %-8s║\n",
-			indent,
-			nodeStyle.Render(icon),
-			nodeStyle.Render(n.Label),
-			styleStatusText(n.Status).Render(n.Status.String()),
-			elapsed))
-
-		for _, child := range n.Children {
-			cIcon := planNodeIcon(child.Status)
-			cColor := planNodeColor(child.Status)
-			cElapsed := child.Elapsed
-			if cElapsed == "" {
-				cElapsed = "—"
-			}
-			cIndent := indent + "    "
-			b.WriteString(fmt.Sprintf(" ║  %s│  %s %-16s %-7s %-8s║\n",
-				cIndent,
-				lipgloss.NewStyle().Foreground(cColor).Render(cIcon),
-				lipgloss.NewStyle().Foreground(cColor).Render(child.Label),
-				styleStatusText(child.Status).Render(child.Status.String()),
-				cElapsed))
-		}
+	for _, line := range lines {
+		b.WriteString(renderPlanMaxLine(line))
+	}
+	if hidden > 0 {
+		b.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("242")).
+			Render(" ║  " + truncatedListHint(hidden)))
+		b.WriteString("\n")
 	}
 
 	b.WriteString(border.Render(fmt.Sprintf(" ╚═%s╝", strings.Repeat("═", min(55, width-10)))))
 	return b.String()
+}
+
+// renderPlanMaxLine 渲染 max 表格的一行；label 列固定宽 20 / 16（子行），
+// 超宽截断保证行宽不随 label 内容失控。
+func renderPlanMaxLine(line planLine) string {
+	indent := strings.Repeat(" ", line.depth*2)
+	if line.child {
+		indent += "    "
+	}
+	elapsed := planElapsedOf(line)
+	nodeStyle := lipgloss.NewStyle().Foreground(planNodeColor(line.status))
+	status := styleStatusText(line.status).Render(line.status.String())
+	if line.child {
+		return fmt.Sprintf(" ║  %s│  %s %-16s %-7s %-8s║\n",
+			indent,
+			nodeStyle.Render(planNodeIcon(line.status)),
+			nodeStyle.Render(truncateWidth(line.label, 16)),
+			status, elapsed)
+	}
+	return fmt.Sprintf(" ║  %s%s %-20s %-7s %-8s║\n",
+		indent,
+		nodeStyle.Render(planNodeIcon(line.status)),
+		nodeStyle.Render(truncateWidth(line.label, 20)),
+		status, elapsed)
 }
 
 // styleStatusText 给节点状态上色（参数是**契约枚举**：读状态词的地方只许引常量，

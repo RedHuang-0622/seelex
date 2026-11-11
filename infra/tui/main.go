@@ -13,6 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/boot/supervisorapp"
@@ -35,8 +36,9 @@ func main() {
 	}
 }
 
-// run 只做入口该做的事情：解析参数 → pprof 构建钩子 → 版本/诊断查询 → ServeTUI。
-// 装配顺序与关机在 supervisorapp（split 形态的收尾走级联），本文件不持有任何装配知识。
+// run 只做入口该做的事情：解析参数 → pprof 构建钩子 → 版本/诊断查询 → 日志
+// 出口 → ServeTUI。装配顺序与关机在 supervisorapp（split 形态的收尾走级联），
+// 本文件只持有日志句柄（defer 关闭），不复制任何装配知识。
 func run() error {
 	flag.Parse()
 	// pprof 构建钩子（-tags pprof）：与根入口同一份实现（main_pprof.go / stub）。
@@ -48,11 +50,19 @@ func run() error {
 	}
 	if launchFlags.Diagnose {
 		// 诊断可读化：只连板子、只读端口，不装配引擎——TUI 产物同样适用。
+		// 诊断在 altscreen 之外直写 stdout（读数给人看），不属于日志出口链路。
 		return supervisorapp.Diagnose(context.Background(), supervisorapp.DiagnoseOptions{
 			Version: buildinfo.Version,
 			Out:     os.Stdout,
 		})
 	}
+	// P2 修复：TUI 终端循环跑在 tea.WithAltScreen() 下，日志 Out 直写 stderr 会
+	// 与已画帧共用终端缓冲，流式回合期间帧底被滚动日志持续冲掉。TUI 产物链路
+	// 的全部日志 Out（驱动帧日志 + hub/sessiond 子进程输出）落数据根下的
+	// logs/tui-frontend-<日>.log（见 frontend_log.go）；数据根不可得或打开失败
+	// 退 io.Discard——绝不退回 stderr/stdout。句柄由本入口持有，退出时关闭。
+	logOut, closeLog := tuiFrontendOut(launchFlags.StorePath, time.Now)
+	defer closeLog()
 	return supervisorapp.ServeTUI(context.Background(), launchFlags, buildinfo.Version,
-		startup.TopologyExplicit(flag.CommandLine), os.Stderr)
+		startup.TopologyExplicit(flag.CommandLine), logOut)
 }
