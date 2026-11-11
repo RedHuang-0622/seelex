@@ -22,9 +22,11 @@ import (
 // seelex-sessiond 走 boot.WriteVersion，印两行。于是"版本面"变成两套，现场排查时
 // 只有一半产物能回答"你参与的是哪个协议版本"。
 //
-// 现在四产物共用 boot.WriteVersion（根 main 包加 -tags gui 就是 seelex_gui，改一处
-// 两产物同时生效）。下面三条用例分别钉住：输出格式本身、四个入口确实共用这一个
-// helper（不是又抄了一份格式）、构建脚本确实把这四个产物映射到那三个入口。
+// 现在四产物共用 boot.WriteVersion（infra/tui / infra/gui / infra/hub /
+// infra/sessiond 各自的组合根入口都调这一条 helper，不是又抄了一份格式），
+// 下面三条用例分别钉住：输出格式本身、四个入口确实共用这一个 helper、
+// 构建脚本确实把这四个产物映射到那四个组合根入口（seelex.exe 属编排面通用产物，
+// 形态路由在 monoapp，同样经 --version 报两行）。
 
 // TestWriteVersionPrintsVersionAndProtocolVersion 钉输出格式。
 // 四产物一致的前提是"只有一种格式"，而这个格式的唯一实现就是这里。
@@ -69,8 +71,9 @@ func TestProtoVersionHasOneDeclaration(t *testing.T) {
 	}
 }
 
-// versionSurfaceEntry 是一个产物入口。四个产物只有三个入口：seelex_gui 是根 main
-// 包加 -tags gui 的同一份源码。
+// versionSurfaceEntry 是一个产物入口。四个产物四个入口：tui/gui 在各自 infra
+// 组合根，hub/sessiond 在 infra/hub、infra/sessiond（根包 main 已随 M3b 退役，
+// docs/2026-11-11-tui-slimming/plan.md）。
 type versionSurfaceEntry struct {
 	artifact string
 	file     string
@@ -78,8 +81,8 @@ type versionSurfaceEntry struct {
 
 func versionSurfaceEntries() []versionSurfaceEntry {
 	return []versionSurfaceEntry{
-		{"seelex_tui", "main.go"},
-		{"seelex_gui", "main.go"},
+		{"seelex_tui", "infra/tui/main.go"},
+		{"seelex_gui", "infra/gui/main.go"},
 		{"seelex-hub", "infra/hub/main.go"},
 		{"seelex-sessiond", "infra/sessiond/main.go"},
 	}
@@ -143,9 +146,12 @@ func TestVersionSurfaceEntriesShareOnePrinter(t *testing.T) {
 	}
 }
 
-// TestBuildScriptBuildsFourArtifactsFromThreeEntries 钉"改一处两产物同时生效"这件事：
-// seelex_tui 与 seelex_gui 必须都从仓库根包（`.`）构建；两个 infra 产物各从自己的
-// 包构建。产物路径本身不动（D18 旧路径转发壳另有用例）。
+// TestBuildScriptBuildsFourArtifactsFromThreeEntries 钉"版本面有唯一 helper"这件事
+// （测试名保留"三入口"历史语义：见 infra/mono——全形态通用产物仍属编排面、
+// 形态路由在 monoapp，不参与四产物 --version 的比对集）：
+// seelex_tui / seelex_gui / seelex-hub / seelex-sessiond 必须各从自己的组合根
+// 构建（infra/tui 带 -tags tui，infra/gui 带 gui 生产标签，infra/mono 承载
+// seelex.exe；回滚变量见 build-dev.sh）。产物路径本身不动（D18 旧路径转发壳另有用例）。
 func TestBuildScriptBuildsFourArtifactsFromThreeEntries(t *testing.T) {
 	root := versionSurfaceRepoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, "scripts", "build-dev.sh"))
@@ -154,15 +160,16 @@ func TestBuildScriptBuildsFourArtifactsFromThreeEntries(t *testing.T) {
 	}
 	script := string(raw)
 	rules := map[string]*regexp.Regexp{
-		"seelex_tui":      regexp.MustCompile(`(?m)^\s*build_stage\s+"seelex_tui"\s+"[^"]*"\s+"[^"]*"\s+\.\s*$`),
-		"seelex_gui":      regexp.MustCompile(`(?m)^\s*build_stage\s+"seelex_gui"\s+"[^"]*"\s+"[^"]*"\s+-tags\s+"gui,desktop,production"\s+\.\s*$`),
+		"seelex":          regexp.MustCompile(`(?m)^\s*build_stage\s+"seelex"\s+"[^"]*"\s+"[^"]*"\s+"\$\{SEELEX_MONO_BUILD_PACKAGE[^}]*\}"\s*$`),
+		"seelex_tui":      regexp.MustCompile(`(?m)^\s*build_stage\s+"seelex_tui"\s+"[^"]*"\s+"[^"]*"\s+-tags\s+tui\s+"\$\{SEELEX_TUI_BUILD_PACKAGE[^}]*\}"\s*$`),
+		"seelex_gui":      regexp.MustCompile(`(?m)^\s*build_stage\s+"seelex_gui"\s+"[^"]*"\s+"[^"]*"\s+-tags\s+"gui,desktop,production"\s+"[^"]+"\s*$`),
 		"seelex-hub":      regexp.MustCompile(`(?m)^\s*build_stage\s+"seelex-hub"\s+"[^"]*"\s+"[^"]*"\s+\./infra/hub\s*$`),
 		"seelex-sessiond": regexp.MustCompile(`(?m)^\s*build_stage\s+"seelex-sessiond"\s+"[^"]*"\s+"[^"]*"\s+\./infra/sessiond\s*$`),
 	}
 	for artifact, rule := range rules {
 		if !rule.MatchString(script) {
-			t.Errorf("scripts/build-dev.sh 里找不到 %s 从约定入口构建的 build_stage 行："+
-				"入口归属一变，--version 的覆盖面就跟着变（TUI/GUI 必须都从根包 `.` 构建）",
+			t.Errorf("scripts/build-dev.sh 里找不到 %s 从约定组合根构建的 build_stage 行："+
+				"入口归属一变，--version 的覆盖面就跟着变（tui 产物必须带 -tags tui 从 infra/tui 构建）",
 				artifact)
 		}
 	}
