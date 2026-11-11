@@ -6,21 +6,23 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/RedHuang-0622/seelex/kernel/event"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
-type applicationEventMsg struct{ event event.Event }
+type applicationEventMsg struct{ event protocol.Event }
 type submitResultMsg struct{ err error }
 type loadMoreMsg struct{ err error }
 type tickMsg time.Time
 
-func waitApplicationEvent(subscription event.Subscription) tea.Cmd {
+// waitApplicationEvent 挂起等待下一条事件（events 由 Dependencies.Events 交回，
+// 生产者不关通道，见 dependencies.go 的 EventReader 注释）。
+func waitApplicationEvent(events <-chan protocol.Event) tea.Cmd {
 	return func() tea.Msg {
-		event, ok := <-subscription.Events
+		envelope, ok := <-events
 		if !ok {
 			return applicationEventMsg{}
 		}
-		return applicationEventMsg{event: event}
+		return applicationEventMsg{event: envelope}
 	}
 }
 

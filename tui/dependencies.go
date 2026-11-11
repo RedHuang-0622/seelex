@@ -6,10 +6,8 @@ package tui
 // `contract/*`），本文件只做再导出与装配表。这样 GUI/TUI/headless 三方共用同一批签名，
 // 不再各自刻一份同形接口——那是"第二份实现"的入口。
 //
-// **两处例外**，都在下面的注释里写明原因：
+// **一处例外**，在下面的注释里写明原因：
 //
-//   - `EventReader`：三条订阅返回 `kernel/event.Subscription`（活对象，`driver/port`
-//     不许 import `kernel`）→ 等 W2 接板侧 `observer.register/ack` 通道；
 //   - `TurnStopper`：`*tui.DriverClient` 目前只接了 `turn.off` 一格（`CancelChat`），
 //     即 `port.TurnControl` 的**窄投影**。等板上收口方法补齐、驱动客户端
 //     实现整个 `port.TurnControl` 之后，这里退化为别名。
@@ -19,8 +17,8 @@ package tui
 import (
 	"context"
 
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/port"
-	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
 // SnapshotReader 是当前视图会话的快照读数（owner：session/viewstate 的快照用例；
@@ -53,6 +51,17 @@ type EffortSwitcher = port.Switches
 // ToolRecordReader 是工具记录看板与开关面（owner：`application/execution/toolrecord`）。
 type ToolRecordReader = port.ToolRecords
 
+// ScheduledTaskReader 是**后台定时/周期任务读面**（M5 侧栏三看板，2026-11-11）。
+//
+// 整张 alias 到 `port.ScheduledTaskActions`（List/Schedule/Update/CancelScheduledTaskFor，
+// 线上方法 = `schedule.list` / `schedule.edit`）：TUI 本波只消费 List 一格（侧栏
+// 「后台异步任务」的全量对账），但同一 owner 的第二份窄接口就是第二份声明——
+// 与 `EffortSwitcher` 同一条口径，声明取整张面，消费只按键取。
+//
+// 允许为 nil：驱动没接 `scheduleunit` 格时（装配表没给），面板给出"未装配"
+// 自述而不是空壳（判据同 Subagents / ToolRecord 的退场口径）。
+type ScheduledTaskReader = port.ScheduledTaskActions
+
 // SubagentLister 是**子代理读面**（`execution.subagent_list`，2026-11-09）。
 //
 // 形状逐字对齐契约回执 `contract/hub.SubagentListResult`，不自造 DTO：列表格取自
@@ -65,14 +74,26 @@ type SubagentLister = port.Subagents
 
 // EventReader 是视图事件订阅（唯一 owner：session/viewstate 的视图协调器）。
 //
-// **没有搬**：`event.Subscription` 是 `kernel/event` 的活对象（channel + 三个闭包），
-// `driver/port` 的传递闭包门禁不许 import `kernel`（`test/driver_imports_test.go`）。
-// 跨进程形态是板侧既有的 `observer.register/ack` + `event/gap/replay/synced` 帧，
-// 见 WORK-PLAN W2。
+// M4（docs/2026-11-11-tui-slimming）起**已经搬走**：旧形状返回 `kernel/event`
+// 的 `Subscription` 活对象，把 kernel 拖进了 tui 产物闭包。现在事件信封直接用
+// `contract/protocol.Event`（wire 威权的同身份别名，golden 钉住字节级 JSON，
+// GUI 侧同一口径），订阅面收缩成消费方自己的窄端口——一条只读事件通道 + 显式
+// 回执。板侧观察（`observer.register/ack`、gap/replay/synced 帧）仍归
+// `driver/port.Observations`，由驱动客户端在订阅方法内部消费（`driver_events.go`）。
+//
+// **取消/关闭语义**（替换活对象后必须显式说清）：
+//   - 通道**只生产、不关闭**：驱动侧 pump 断流后停在最后一帧不关通道（忙等防护，
+//     见 driver_events.go 的 pump 注释）；测试假实现同样不关。TUI 没有退订动作，
+//     通道随 Model 生命周期存在，进程退出即随进程回收——旧 Subscription.Close
+//     在 TUI 里从来没人调过，这里是把"事实上没人关"写成契约，不是新语义。
+//   - `AckEvents` 在每条事件**应用之后**由 `tui.Model.Update` 调用（投递水位
+//     = delivery_seq），让板释放重放窗口；语义与旧形状逐字一致。
+//   - 订阅**只注册一次**：`Subscribe` 与 `SubscribeSession` 共用同一份通道
+//     （hubclient 每连接只允许一个观察者，注册次数语义逐字保留）。
 type EventReader interface {
-	Subscribe(buffer int) event.Subscription
+	Subscribe(buffer int) <-chan protocol.Event
 	// SubscribeSession 订阅指定会话；空 sessionID = 跟随当前视图会话。
-	SubscribeSession(sessionID string, buffer int) (event.Subscription, error)
+	SubscribeSession(sessionID string, buffer int) (<-chan protocol.Event, error)
 	// AckEvents 回执已应用的投递水位，让板释放重放窗口。
 	AckEvents(sessionID string, deliverySeq uint64)
 }
@@ -110,4 +131,7 @@ type Dependencies struct {
 	// Subagents 允许为 nil：驱动尚未接上 `execution.subagent_list` 时（装配表没给），
 	// 面板给出"未装配"的自述而不是空壳（判据同 ToolRecord 的退场口径）。
 	Subagents SubagentLister
+	// ScheduledTasks 允许为 nil：同上（M5 侧栏「后台异步任务」的 schedule.list 读格，
+	// 只增不改既有格）。
+	ScheduledTasks ScheduledTaskReader
 }

@@ -14,7 +14,6 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
-	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
 const maxPasteChars = 200 // 超过此字符数视为粘贴
@@ -23,7 +22,7 @@ type Model struct {
 	deps           Dependencies
 	snapshot       protocol.Snapshot
 	boards         map[protocol.BoardKind]protocol.BoardSnapshot
-	subscription   event.Subscription
+	subscription   <-chan protocol.Event
 	textarea       textarea.Model
 	viewport       viewport.Model
 	suggMode       bool
@@ -56,6 +55,15 @@ type Model struct {
 	subsessSel     int
 	subsessErr     string
 	subsessLoading bool
+	// 侧栏三看板（sidebar.go，M5）：sidebarOpen 是手动折叠位（F2），sidebarPage 是
+	// 当前页；sidebarTasks/Err/Loading 是「后台异步任务」页的最近一次读回执
+	// （不缓存旧值：读失败清空列表，口径同 subsessions）。子代理页与队友页
+	// 不另持状态——分别复用上面的 subsessions 与会话快照。
+	sidebarOpen         bool
+	sidebarPage         string
+	sidebarTasks        []dto.ScheduledTaskStatus
+	sidebarTasksErr     string
+	sidebarTasksLoading bool
 	// historyAnchor 是自动翻页的视口守恒锚点（history.go）：请求发出时记下，
 	// 下一页回来后按它平移视口。nil = 没有待守恒的翻页。
 	historyAnchor *historyAnchor
@@ -76,6 +84,13 @@ func NewModel(deps Dependencies) Model {
 		subscription = deps.Events.Subscribe(256)
 	}
 	model := Model{deps: deps, subscription: subscription, textarea: input, histIdx: -1, showLogo: true, textareaHeight: 1}
+	// 侧栏默认展开、落在「后台异步任务」页；读端已装配时先置 loading，
+	// 首帧给"正在读取"而不是误读成"没有任务"（读到结果前不装作已对账）。
+	model.sidebarOpen = true
+	model.sidebarPage = sidebarPageTasks
+	if deps.ScheduledTasks != nil {
+		model.sidebarTasksLoading = true
+	}
 	model.snapshot = model.readSnapshot()
 	return model
 }
@@ -86,25 +101,29 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch message := message.(type) {
 	case tea.WindowSizeMsg:
 		model.width, model.height = message.Width, message.Height
-		model.textarea.SetWidth(max(message.Width-4, 1))
+		model.syncSidebarLayout()
 		model = model.autoResizeTextarea()
 		height := model.convHeight()
 		if !model.ready {
-			model.viewport = viewport.New(message.Width, height)
+			model.viewport = viewport.New(model.mainWidth(), height)
 			model.ready = true
 		} else {
-			model.viewport.Width, model.viewport.Height = message.Width, height
+			model.viewport.Width, model.viewport.Height = model.mainWidth(), height
 		}
 		model.syncView()
-		return model, nil
+		// 侧栏第一次拿到真实宽度后可能才够格出现在屏上：按当前页排一次读
+		// （宽度不够或页没有读面时返回 nil）。
+		updated, command := model.refreshSidebarActive()
+		return updated, command
 	case tea.KeyMsg:
 		newModel, cmd := model.handleKey(message)
 		if m, ok := newModel.(Model); ok {
+			m.syncSidebarLayout()
 			newModel = m.autoResizeTextarea()
 		}
 		return newModel, cmd
 	case applicationEventMsg:
-		if message.event.Kind == event.EventExitRequested {
+		if message.event.Kind == protocol.EventExitRequested {
 			model.quitting = true
 			return model, tea.Quit
 		}
@@ -122,8 +141,10 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		// 的分支。成员表读面与它的发布点（会话团队装配面）都已退场，而团队看板
 		// （teamwork）随 `runtime.changed` 的权威投影进入本地模型，所以不再需要
 		// 一条面板专用的重取命令。
-		// 子代理面板开着：事件只当"叫醒"，重读一次板上那份摘要投影（读面是拉）。
-		if refresh := model.subagentRefreshOnEvent(); refresh != nil {
+		// 面板/侧栏开着：事件只当"叫醒"，重读一次板上那份投影（读面是拉）。
+		// 子代理页（Alt+S 面板或侧栏）重读 subagent_list；侧栏任务页对账
+		// schedule.list（Batch 把两边的 nil 过滤掉）。
+		if refresh := tea.Batch(model.subagentRefreshOnEvent(), model.sidebarRefreshOnEvent()); refresh != nil {
 			if model.snapshot.Chat.Running {
 				return model, tea.Batch(refresh, waitApplicationEvent(model.subscription), tickEvery(3*time.Second))
 			}
@@ -139,8 +160,9 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		model.syncView()
 		return model, nil
 	case subagentTickMsg:
-		// 面板自己的节拍：还开着就再读一次并续拍；关掉即停（不留空转的定时器）。
-		if model.panel != panelSubagents {
+		// 面板自己的节拍：还开着（面板或侧栏子代理页可见）就再读一次并续拍；
+		// 都关掉即停（不留空转的定时器）。
+		if model.panel != panelSubagents && !model.sidebarShowsSubagents() {
 			return model, nil
 		}
 		refresh := model.refreshSubagents()
@@ -148,6 +170,21 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return model, nil
 		}
 		return model, tea.Batch(refresh, subagentTickEvery())
+	case sidebarTaskListMsg:
+		model = model.applySidebarTaskList(message)
+		model.syncView()
+		return model, nil
+	case sidebarTickMsg:
+		// 侧栏任务页自己的节拍：开着且当前页有读面就再读一次并续拍；
+		// 关掉或切到没有 IO 的页即停（不留空转的定时器）。
+		if !model.sidebarVisible() {
+			return model, nil
+		}
+		updated, refresh := model.refreshSidebarActive()
+		if refresh == nil {
+			return updated, nil
+		}
+		return updated, tea.Batch(refresh, sidebarTickEvery())
 	case tickMsg:
 		model.syncView()
 		if model.snapshot.Chat.Running {
@@ -204,6 +241,11 @@ func (model Model) handleKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	// 只读面板的开关键先于运行态/审批态处理：它不改任何后端状态。
 	if handled, updated, command := model.handlePanelKey(message); handled {
+		return updated, command
+	}
+	// 侧栏三看板（M5）：开合与切页同样不改后端状态，且只认 F2/Tab/Esc/Alt+N，
+	// 其余键全部让位（审批/队列/输入的键位不受影响）。
+	if handled, updated, command := model.handleSidebarKey(message); handled {
 		return updated, command
 	}
 	if model.snapshot.Interaction != nil {

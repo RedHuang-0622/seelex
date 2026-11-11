@@ -26,6 +26,7 @@ flowchart TB
         CONV["conversation / input / status"]
         PLANP["plan：按 Effort 与终端宽度渲染"]
         GT["goalteam：Alt+G 目标治理 / Alt+T 团队看板"]
+        SB["sidebar：F2 侧栏三看板（任务/子代理/队友）"]
         SUG["suggest：/ # $ 前缀建议"]
         SPL["splash：启动画面"]
     end
@@ -38,6 +39,7 @@ flowchart TB
     VIEW --> CONV
     VIEW --> PLANP
     VIEW --> GT
+    VIEW --> SB
     VIEW --> SUG
     SPL --> INIT
 ```
@@ -57,9 +59,10 @@ Snapshot/Event，会话归属由 application 投递端判定，TUI 不自行判�
 | `driver_deps.go` | 把组合根交来的统一端口折成 `Dependencies`；未上线的补全/档位等格显式报原因。 |
 | `dialog.go` | Interaction/account/session 等选择面板。 |
 | `plan.go` | 按 Effort 和终端宽度渲染 Plan 生命周期。 |
-| `goalteam.go` | 目标治理（Alt+G）与团队看板（Alt+T）的只读面板：投影 + 面板键 + 团队读面的异步取值。Agent Team 成员表读面已随退场删除（2026-10-12 J-1a）。 |
+| `goalteam.go` | 目标治理（Alt+G）与团队看板（Alt+T）的只读面板：投影 + 面板键 + 团队读面的异步取值。Agent Team 成员表读面已随退场删除（2026-10-12 J-1a）。注意力四层判据（🔔/⟳/✔/·）也在这里：`attentionTierOf` 一族是唯一判据，团队看板与侧栏共用。 |
 | `tool_record_panel.go` | Alt+T 面板下半段的**工具记录看板**（2026-10-15）：读 `Application.ToolRecordBoard()`（可选读面 + 类型断言，未装配整块退场），与 GUI「状态 → 工具记录」同源；成功与失败都记（开关关着或没记过时整块退场）。 |
 | `subagents.go` | **子代理读面**（Alt+S，2026-11-09）：唯一数据源是驱动回执 `execution.subagent_list`（`contract/hub.SubagentListResult`，与 `board.state` 的 `sessions[].subsessions` 同源同形）。列表逐格取 `SubsessionSummary`（身份六格 + state + seq），详情就是选中那一行的摘要（state / seq / updated_at，**不走**已砍的 `host.query{op:"subagent.detail"}`）；读面是拉——面板开着时按 3s 节拍与"事件叫醒"重读，`subsessions` 为 `[]` 是常态并给明确空态文案，未装配读端时说"未装配"（两件事不混）。 |
+| `sidebar.go` | **侧栏三看板**（M5，2026-11-11）：主对话列右侧的固定窄列（F2 折叠、Tab/Alt+N 切页），三块数据与 GUI 同源同形——后台定时/周期任务（`ScheduledTaskReader` = 整张 `port.ScheduledTaskActions`，只消费 `schedule.list` 一格；`schedule.*` 结构事件不经前端事件面，前端载体是 `runtime.changed` 携带的 `Runtime.ScheduledTasks`，侧栏用 runtime.changed 叫醒 + 3s 对账）、子代理（复用 `subagents.go` 的同一份回执）、队友（`Snapshot.Runtime.TeamworkBoard`）。三档布局（<90 隐藏 / 90-115 单页轮换 / ≥116 三节堆叠），键位只认 F2/Tab/Esc/Alt+1..3，审批/队列/输入全部让位；纯投影 + 只读。 |
 | `suggest_view.go` | `/`、`#`、`$` suggestions。 |
 | `state.go` / `types.go` | UI cell、message 和内部状态。 |
 | `styles.go` | Lipgloss 主题。 |
@@ -112,6 +115,18 @@ TUI local state 只包含光标、viewport、输入框、suggestion 和布局信
   （`host.subsession.progress`）不进事件库，视图只认板上那一行摘要，因此不做本地累加。
   `↑↓` 选行（详情跟手）、`esc` 关闭。`Subsessions` 为 `[]` 是常态（明确空态文案），
   读端没装配时说"未装配"——"没有子代理"与"读面没接线"是两句话，不混。
+- 侧栏三看板（M5，2026-11-11）：`F2` 开合（折叠时主区占满整宽）、`Tab` 轮换页面
+  （suggMode 时让位给建议）、`esc` 关闭、`alt+1/2/3` 跳页（后台任务 / 子代理 / 队友；
+  字符画里的 [1][2][3] 只是视觉标签，裸数字是输入框正文，不能当切页键）。三档布局：
+  终端宽 < 90 侧栏整列隐藏；90–115 只显示当前页；≥ 116 三节纵向堆叠同屏。
+  键位让位：待批选择与队列焦点在前时侧栏什么都不认。
+- 后台任务页读 `schedule.list`（端口 `Dependencies.ScheduledTasks` = 整张
+  `port.ScheduledTaskActions`，TUI 只消费 List 一格）：打开/切页/`runtime.changed`
+  叫醒时各读一次 + 3s 节拍对账。注意 `schedule.registered/cancelled/fired` 是
+  store 结构事件、不经前端事件面；前端可见载体是 `runtime.changed` 携带的
+  `Runtime.ScheduledTasks` 投影（与 GUI 定时任务面板同源）。回执是"最近一次读"：
+  读失败清空列表并说清"这不是「没有任务」"。TUI 没有任务写路径（写面由
+  DriverClient 原样投影，界面无按键）。
 - 分页：`pgup`（viewport 到顶且还有更早历史时取更早一页）、`home` 同上；
   `end` 在窗口已锚定在更早历史（回看中）时回到最新一页
   （`LoadLatestHistory`）——后端分页在回看期间不再把窗口拽回尾部，这是
@@ -127,6 +142,11 @@ TUI local state 只包含光标、viewport、输入框、suggestion 和布局信
 - 宽度计算使用 display width，中文/emoji 不应破坏布局。
 - Plan status icon、interaction option 和 session ID 是否与 Application model 一致。
 - 不要在 TUI 新增只对终端生效的业务状态。
+- 侧栏（M5）：三块看板的数据源必须与 GUI 同源同形（任务=`schedule.list`、
+  子代理=`subagents.go` 同一份回执、队友=`Runtime.TeamworkBoard`），不得开第二条读路；
+  注意力四层判据只能在 `attentionTierOf` 一族（goalteam.go）出现一次；
+  键位让位（审批/队列/suggMode/裸数字）与三档布局的常量口径是否仍然成立；
+  `View()` 双栏下主区所有宽度必须走 `mainWidth()`，漏一处就会在折叠时溢出。
 
 ## 测试
 
@@ -161,7 +181,14 @@ go test ./tui/... -count=1
 - `func (model Model) textLimit() int` — textLimit 是面板正文按终端宽度换算的展示上限（中文按 1 rune 计，宽度安全余量 6）。
 - `func oneLine(text string, limit int) string` — oneLine 把多行文本压成一行并按 rune 截断（面板是单行块的堆叠，不能有裸换行）。
 - `func fallback(value, placeholder string) string` — fallback 取非空值（面板上的空字段显示为占位符而不是空白）。
-- `func goalBadge(snapshot application.Snapshot) string` — goalBadge 是状态行的 goal 短标记（与 GUI 的 GOAL badge 同口径：有活跃治理
+- `func rosterMember(member dto.TeamworkMemberView) bool` — rosterMember 是"这位成员要不要逐行列出"的唯一判据：名下有未完成的队列，
+- `func attentionTierOf(status string) attentionTier` — attentionTierOf 把一条状态词折成注意力层。它消费的是**同一份词面**：
+- `func attentionGatePrefix(gate string) bool` — attentionGatePrefix 判断一个卡点是否属于"要人动手"的类别。
+- `func itemAttentionTier(item dto.TeamworkWorkItemView) attentionTier` — itemAttentionTier 把一个工作项折成注意力层：中断（状态说在跑、句柄已作废，
+- `func teammateAttentionTier(member dto.TeamworkMemberView, items []dto.TeamworkWorkItemView) attentionTier` — teammateAttentionTier 把一位在编 teammate 折成注意力层：取它自身状态与名下
+- `func (tier attentionTier) symbol() string` — symbol 是该层的行首标记（🔔/⟳/✔/·）。
+- `func (tier attentionTier) label() string` — label 是该层的中文短语（提请注意/运行中/已完成/空闲）。
+- `func goalBadge(snapshot protocol.Snapshot) string` — goalBadge 是状态行的 goal 短标记（与 GUI 的 GOAL badge 同口径：有活跃治理
 
 ### goalteam_test.go
 
@@ -179,7 +206,7 @@ go test ./tui/... -count=1
 
 ### live_events.go
 
-- `func (model *Model) applyLiveEvent(envelope event.Event) bool` — applyLiveEvent folds GUI/TUI shared semantic events into the local projection; a snapshot is only requested when the event is not incrementally representable or an explicit resync is required.
+- `func (model *Model) applyLiveEvent(envelope protocol.Event) bool` — applyLiveEvent folds GUI/TUI shared semantic events into the local projection; a snapshot is only requested when the event is not incrementally representable or an explicit resync is required.
 - `func upsertLiveMessage(messages []protocol.Message, message protocol.Message) []protocol.Message`
 - `func liveMessageIndex(messages []protocol.Message, id string) int`
 - `func liveWorkItemIndex(items []protocol.WorkItem, id string) int`
@@ -211,6 +238,47 @@ go test ./tui/... -count=1
 - `func TestSubagentPanelSurfacesReadFailure(t *testing.T)` — 读失败不是"没有子代理"：错误原文要可见。
 - `func TestSubagentPanelDropsResultFromAnotherSession(t *testing.T)` — 会话切换后旧读数不许画到新会话上。
 
+### sidebar.go
+
+- `func fetchScheduledTasks(reader ScheduledTaskReader, sessionID string) tea.Cmd` — fetchScheduledTasks 发一次 `schedule.list`（IO 只在 Cmd 里，Update 不做阻塞调用）。
+- `func sidebarTickEvery() tea.Cmd` — sidebarTickEvery 排下一次刷新节拍。节奏复用 subagentRefreshEvery（3s），
+- `func (model Model) sidebarColumnActive() bool` — sidebarColumnActive 报告终端宽度够不够放下侧栏列。
+- `func (model Model) sidebarStacked() bool` — sidebarStacked 报告当前是否三块纵向堆叠同屏（宽终端形态）。
+- `func (model Model) sidebarVisible() bool` — sidebarVisible 报告侧栏此刻是否真的在屏上（开 + 宽度够）。
+- `func (model Model) mainWidth() int` — mainWidth 是主对话列的宽度：侧栏在屏上时让出 sidebarWidth 列，
+- `func (model Model) handleSidebarKey(message tea.KeyMsg) (bool, tea.Model, tea.Cmd)` — handleSidebarKey 处理侧栏的按键。handled=false 表示该键不属于侧栏
+- `func sidebarNextPage(page string) string` — sidebarNextPage 是 Tab 轮换的下一页（固定顺序循环）。
+- `func (model Model) openSidebar() (Model, tea.Cmd)` — openSidebar 打开侧栏并按当前页拉一次（IO 在 Cmd 里）。
+- `func (model Model) refreshSidebarActive() (Model, tea.Cmd)` — refreshSidebarActive 按"当前页"决定要不要读（teamwork 页没有 IO 读面）。
+- `func (model Model) sidebarRefreshOnEvent() tea.Cmd` — sidebarRefreshOnEvent 是"有事件到达时要不要再读一次任务表"的唯一判据：
+- `func (model Model) applySidebarTaskList(message sidebarTaskListMsg) Model` — applySidebarTaskList 把一次 `schedule.list` 读数落到侧栏状态上。
+- `func (model *Model) syncSidebarLayout()` — syncSidebarLayout 在侧栏开合或终端宽度变化后对齐主区宽度：viewport 与输入框
+- `func (model Model) sidebarView() string` — sidebarView 渲染侧栏整列（空串 = 不在屏上，主区占满）。
+- `func (model Model) sidebarRowBudget(sections int) int` — sidebarRowBudget 按屏高给出每节可列的行数：整屏减去状态行/分隔线/输入框等
+- `func (model Model) sidebarTabStrip() string` — sidebarTabStrip 是页签行：三页的键位标签（[1]任务 [2]子代理 [3]队友）。
+- `func (model Model) sidebarSection(page string, w, budget int) []string` — sidebarSection 渲染一节的行集合（标题 + 内容行）。
+- `func (model Model) sidebarTaskSection(w, budget int) []string` — sidebarTaskSection 渲染「后台异步任务」一节（schedule.list 读回执投影）。
+- `func sortSidebarTasks(tasks []dto.ScheduledTaskStatus) []dto.ScheduledTaskStatus` — sortSidebarTasks 是任务行的排序：注意力层降序，同层按下次触发时间升序
+- `func sidebarNextRunKey(task dto.ScheduledTaskStatus) time.Time` — sidebarNextRunKey 给出排序用的下次触发时间；没排期的给一个遥远的未来值，
+- `func taskAttentionTier(task dto.ScheduledTaskStatus) attentionTier` — taskAttentionTier 把一条定时/周期任务折成注意力层。
+- `func taskTierDetail(task dto.ScheduledTaskStatus, tier attentionTier) string` — taskTierDetail 是任务行的状态短语。它与 taskAttentionTier 同一层口径：
+- `func (model Model) sidebarTaskLine(task dto.ScheduledTaskStatus, w int) string` — sidebarTaskLine 渲染一行任务：符号 + 名称 + 状态短语。
+- `func (model Model) sidebarSubagentSection(w, budget int) []string` — sidebarSubagentSection 渲染「子代理」一节。
+- `func sidebarSubagentLine(summary contracthub.SubsessionSummary, selected bool, w int) string` — sidebarSubagentLine 渲染一行子代理：选中标记 + 注意力符号 + 身份（角色优先，
+- `func (model Model) sidebarTeamSection(w, budget int) []string` — sidebarTeamSection 渲染「队友」一节（Snapshot.Runtime.TeamworkBoard 投影）。
+- `func (model Model) sidebarMemberLine(member dto.TeamworkMemberView, w int) string` — sidebarMemberLine 渲染一行队友。
+- `func tierStyle(tier attentionTier) lipgloss.Style` — tierStyle 把注意力层映到行样式：🔔 红、⟳ 琥珀、✔ 绿、· 灰。样式是
+- `func truncateWidth(text string, limit int) string` — truncateWidth 按显示宽度截断一行（CJK 按 2 列计；一行放不下时以 … 收尾）。
+
+### sidebar_test.go
+
+- `func TestSidebarTaskPageReadReceiptLifecycle(t *testing.T)` — TestSidebarTaskPageReadReceiptLifecycle —— 任务页回执生命周期：排序（注意力层
+- `func TestSidebarKeyBoundaries(t *testing.T)` — TestSidebarKeyBoundaries —— 键位边界：F2 开合、Esc 关闭、Alt+N/Tab 切页且让位、
+- `func TestSidebarSubagentPageReusesPanelReceipt(t *testing.T)` — TestSidebarSubagentPageReusesPanelReceipt —— 子代理页复用 Alt+S 面板的同一份
+- `func TestSidebarTeamPageAttentionTiers(t *testing.T)` — TestSidebarTeamPageAttentionTiers —— 队友页：成员与名下工作项的注意力聚合，
+- `func TestDriverClientScheduledTaskListProjection(t *testing.T)` — TestDriverClientScheduledTaskListProjection —— 驱动读面投影：预设会话解析 +
+- `func TestSidebarViewOnlyLayout(t *testing.T)` — TestSidebarViewOnlyLayout —— 宽终端堆叠三节、中档单页；侧栏在屏上时主区收窄
+
 ### plan.go
 
 - `func planNodeIcon(status application.NodeStatus) string`
@@ -231,8 +299,8 @@ go test ./tui/... -count=1
 
 - `func newQueueFakeApp(queue []string) *queueFakeApp`
 - `func (app *queueFakeApp) Snapshot() application.Snapshot`
-- `func (app *queueFakeApp) Subscribe(buffer int) application.Subscription`
-- `func (app *queueFakeApp) SubscribeSession(sessionID string, buffer int) (application.Subscription, error)`
+- `func (app *queueFakeApp) Subscribe(buffer int) <-chan protocol.Event`
+- `func (app *queueFakeApp) SubscribeSession(sessionID string, buffer int) (<-chan protocol.Event, error)`
 - `func (*queueFakeApp) Submit(context.Context, string) error`
 - `func (app *queueFakeApp) CancelChat(id string) bool`
 - `func (*queueFakeApp) Suggestions(string) []application.Suggestion`
@@ -257,7 +325,7 @@ go test ./tui/... -count=1
 
 ### stream.go
 
-- `func waitApplicationEvent(subscription application.Subscription) tea.Cmd`
+- `func waitApplicationEvent(events <-chan protocol.Event) tea.Cmd`
 - `func submitInput(submission Submitter, input string) tea.Cmd`
 - `func loadMoreHistory(history HistoryPager, limit int) tea.Cmd`
 - `func loadLatestHistory(history HistoryPager) tea.Cmd`
@@ -315,8 +383,8 @@ go test ./tui/... -count=1
 
 - `func newFakeApp() *fakeApp`
 - `func (app *fakeApp) Snapshot() application.Snapshot`
-- `func (app *fakeApp) Subscribe(buffer int) application.Subscription`
-- `func (app *fakeApp) SubscribeSession(sessionID string, buffer int) (application.Subscription, error)`
+- `func (app *fakeApp) Subscribe(buffer int) <-chan protocol.Event`
+- `func (app *fakeApp) SubscribeSession(sessionID string, buffer int) (<-chan protocol.Event, error)`
 - `func (app *fakeApp) Submit(_ context.Context, input string) error`
 - `func (app *fakeApp) CancelChat(id string) bool`
 - `func (*fakeApp) Suggestions(string) []application.Suggestion`
@@ -381,16 +449,21 @@ go test ./tui/... -count=1
 - `func (h *DriverClient) LoadMoreHistory(ctx context.Context, limit int) error` — 向前翻一页并合并接缝。
 - `func (h *DriverClient) LoadLatestHistory(ctx context.Context) error` — 回到最新一页。
 - `func (h *DriverClient) SubagentList(ctx context.Context, sessionID string) (contracthub.SubagentListResult, error)` — 读某会话的子代理摘要。
+- `func (h *DriverClient) ListScheduledTasksFor(ctx context.Context, sessionID string) ([]dto.ScheduledTaskStatus, error)` — 读定时/周期任务登记表（`schedule.list`）。
+- `func (h *DriverClient) ScheduleTaskFor(ctx context.Context, sessionID string, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error)` — 整张 `port.ScheduledTaskActions` 的其余三格（`schedule.edit`）。TUI 本波没有
+- `func (h *DriverClient) UpdateScheduledTaskFor(ctx context.Context, sessionID, id string, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error)`
+- `func (h *DriverClient) CancelScheduledTaskFor(ctx context.Context, sessionID, id string) error`
+- `func (h *DriverClient) scheduledTaskWrite(ctx context.Context, sessionID, method string, call func(string) (*dto.ScheduledTaskStatus, error)) (*dto.ScheduledTaskStatus, error)` — scheduledTaskWrite 是 schedule.edit 三格共用的投影壳：边缘端口缺失照实报，
 - `func (h *DriverClient) Submit(ctx context.Context, text string) error` — 走 `turn.on` 提交输入。
 - `func (h *DriverClient) Resolve(ctx context.Context, interactionID, optionID string) error` — 走 `interaction.answer` 裁决待批项。
 - `func (h *DriverClient) CancelChat(ctx context.Context, requestID string) (bool, error)` — 走 `turn.off` 中止回合。
 
 ### driver_events.go
 
-- `func (h *DriverClient) Subscribe(buffer int) event.Subscription` — 订阅全部推送。
-- `func (h *DriverClient) SubscribeSession(_ string, buffer int) (event.Subscription, error)` — 注册观察者并交回事件通道。
-- `func (h *DriverClient) pump(pushes <-chan port.Push, out chan<- event.Event)` — 把 hub 推送翻成 TUI 事件。
-- `func (h *DriverClient) eventOf(push port.Push) (event.Event, bool)` — 用共享投影把单条 `event` 帧包装成 TUI 事件。
+- `func (h *DriverClient) Subscribe(buffer int) <-chan protocol.Event` — 订阅全部推送。
+- `func (h *DriverClient) SubscribeSession(_ string, buffer int) (<-chan protocol.Event, error)` — 注册观察者并交回事件通道。
+- `func (h *DriverClient) pump(pushes <-chan port.Push, out chan<- protocol.Event)` — 把 hub 推送翻成 TUI 事件。
+- `func (h *DriverClient) eventOf(push port.Push) (protocol.Event, bool)` — 用共享投影把单条 `event` 帧包装成 TUI 事件。
 - `func (h *DriverClient) trackTurn(push port.Push)` — 从回合事件更新共享视图状态。
 
 ### driver_deps.go

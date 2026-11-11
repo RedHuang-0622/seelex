@@ -1,7 +1,7 @@
 package tui
 
 // tui_hub_events.go 是 TUI 的**事件端口**（`observer.register` 那一格）：
-// 推送帧 → `event.Subscription`。
+// 推送帧 → `protocol.Event` 事件通道。
 //
 // 三条纪律：
 //  1. **事件先落地**：推送翻成统一事件交给 TUI；文本、工具、运行态与交互由
@@ -10,34 +10,42 @@ package tui
 //     `Subscribe` 与 `SubscribeSession` 共用同一份通道。
 //  3. **慢消费者丢事件不丢帧**：队列满时丢这条事件并记日志——读循环一堵，板子
 //     那边的连接会因为写超时被判"对端不读"而摘订阅（P3 的背压判据）。
+//
+// 事件信封取 `contract/protocol.Event`（wire 威权；M4 起 TUI 不再经 `kernel/event`
+// 的活对象 Subscription，取消/关闭语义见 `dependencies.go` 的 EventReader 注释）。
 
 import (
 	"context"
 
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/boardview"
 	"github.com/RedHuang-0622/seelex/driver/port"
-	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
 // Subscribe 订阅推送（跟随全部会话）。
-func (h *DriverClient) Subscribe(buffer int) event.Subscription {
-	subscription, err := h.SubscribeSession("", buffer)
+func (h *DriverClient) Subscribe(buffer int) <-chan protocol.Event {
+	events, err := h.SubscribeSession("", buffer)
 	if err != nil {
 		h.logf("✗ observer.register 失败: %v", err)
-		return event.Subscription{Events: make(chan event.Event)}
+		// 与旧形状逐字等价：给一条**永不投递也不关闭**的通道，等待方停在那里
+		// （关通道会让等待循环立即再读一次，变成忙等——见 pump 注释）。
+		return make(chan protocol.Event)
 	}
-	return subscription
+	return events
 }
 
 // SubscribeSession 注册观察者（`observer.register`）并交回事件通道。
 //
 // sessionID 在这里**不过滤**：TUI 传空串的语义是"跟随当前视图会话"，而驱动侧
 // 没有进程内视图，跟着板上全部会话收帧、由每帧自带的 session_id 归属才对。
-func (h *DriverClient) SubscribeSession(_ string, buffer int) (event.Subscription, error) {
+//
+// **一次注册**：非 nil 的 h.events = 观察者已在板侧注册，直接交回同一份通道
+// （hubclient 每连接只允许一个观察者，第二次 Observe 会被拒绝）。
+func (h *DriverClient) SubscribeSession(_ string, buffer int) (<-chan protocol.Event, error) {
 	h.subMu.Lock()
 	defer h.subMu.Unlock()
-	if h.subscription.Events != nil {
-		return h.subscription, nil
+	if h.events != nil {
+		return h.events, nil
 	}
 	if buffer < 1 {
 		buffer = 1
@@ -47,13 +55,13 @@ func (h *DriverClient) SubscribeSession(_ string, buffer int) (event.Subscriptio
 		ObserverID: h.opts.DriverID, DriverID: h.opts.DriverID, Kind: "tui",
 	})
 	if err != nil {
-		return event.Subscription{}, err
+		return nil, err
 	}
 	h.logf("← observer.register 已订阅（synced 帧随后到达）")
-	events := make(chan event.Event, buffer)
-	h.subscription = event.Subscription{Events: events}
+	events := make(chan protocol.Event, buffer)
+	h.events = events
 	go h.pump(pushes, events)
-	return h.subscription, nil
+	return h.events, nil
 }
 
 // AckEvents advances the board observer cursor after the TUI has applied the
@@ -69,18 +77,19 @@ func (h *DriverClient) AckEvents(sessionID string, deliverySeq uint64) {
 
 // pump 把推送帧翻成事件。
 //
-// 通道**不关闭**：TUI 的等待循环在通道关闭后会立刻再读一次（读到零值事件 →
-// 重取快照 → 再读），关通道等于把它变成忙等。连接断了驱动就停在最后一帧，
-// 自动重连与"断线提示"是 P6 的事。
-func (h *DriverClient) pump(pushes <-chan port.Push, out chan<- event.Event) {
+// 通道**不关闭**（取消/关闭语义：谁都不关这条通道——TUI 的等待循环在通道关闭后
+// 会立刻再读一次（读到零值事件 → 重取快照 → 再读），关通道等于把它变成忙等。
+// 连接断了驱动就停在最后一帧，自动重连与"断线提示"是 P6 的事；进程退出随进程
+// 回收，没有单独的退订路径）。
+func (h *DriverClient) pump(pushes <-chan port.Push, out chan<- protocol.Event) {
 	for push := range pushes {
 		h.logf("← %s session=%s seq=%d", push.Method, push.SessionID, push.Seq)
 		if boardview.IsGapPush(push) {
 			h.logf("  推送缺口：按快照重取补齐（不做本地增量续传）")
-			h.emit(out, push, event.Event{
+			h.emit(out, push, protocol.Event{
 				Seq:       push.Seq,
 				SessionID: push.SessionID,
-				Kind:      event.EventResyncRequired,
+				Kind:      protocol.EventResyncRequired,
 			})
 			continue
 		}
@@ -94,7 +103,7 @@ func (h *DriverClient) pump(pushes <-chan port.Push, out chan<- event.Event) {
 	h.logf("推送流结束（连接已断）：驱动停在最后一帧")
 }
 
-func (h *DriverClient) emit(out chan<- event.Event, push port.Push, envelope event.Event) {
+func (h *DriverClient) emit(out chan<- protocol.Event, push port.Push, envelope protocol.Event) {
 	select {
 	case out <- envelope:
 	default:
@@ -103,18 +112,18 @@ func (h *DriverClient) emit(out chan<- event.Event, push port.Push, envelope eve
 	}
 }
 
-func (h *DriverClient) eventOf(push port.Push) (event.Event, bool) {
+func (h *DriverClient) eventOf(push port.Push) (protocol.Event, bool) {
 	projected, ok := boardview.EventOfPush(push)
 	if !ok {
-		return event.Event{}, false
+		return protocol.Event{}, false
 	}
-	return event.Event{
+	return protocol.Event{
 		Seq:         projected.Seq,
 		DeliverySeq: projected.DeliverySeq,
 		Revision:    projected.Revision,
 		RequestID:   projected.RequestID,
 		SessionID:   projected.SessionID,
-		Kind:        event.EventKind(projected.Kind),
+		Kind:        protocol.EventKind(projected.Kind),
 		Payload:     projected.Payload,
 	}, true
 }

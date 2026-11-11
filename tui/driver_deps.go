@@ -22,19 +22,24 @@ type DriverPortSet struct {
 	Observations port.Observations
 	Subagents    port.Subagents
 	Conversation port.ConversationSessions
+	// ScheduledTasks 是 M5 侧栏「后台异步任务」的 scheduleunit 读格（只增不改
+	// 既有格）：TUI 只消费 List 一格，写面（Schedule/Update/Cancel）由
+	// DriverClient 原样投影、界面暂无按键路径。
+	ScheduledTasks port.ScheduledTaskActions
 }
 
 // DriverDependencies 建立 TUI 驱动客户端和它的界面依赖表。
 func DriverDependencies(ports DriverPortSet, options DriverOptions) (Dependencies, *DriverClient) {
 	client := NewDriverClient(ports, options)
 	return Dependencies{
-		Snapshot:    client,
-		Events:      client,
-		Submission:  client,
-		Interaction: client,
-		Lifecycle:   client,
-		History:     client,
-		Subagents:   client,
+		Snapshot:       client,
+		Events:         client,
+		Submission:     client,
+		Interaction:    client,
+		Lifecycle:      client,
+		History:        client,
+		Subagents:      client,
+		ScheduledTasks: client,
 		Completion: driverUnwiredCompletion{reason: driverUnwiredReason(
 			"输入补全（port.Completion）", "application/input.Application",
 			"补全列表在 split 形态下暂无来源（按 Tab 会在这里收到原因）")},

@@ -7,14 +7,26 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
-	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
 )
+
+// messageDeltaPayload 是 `message.delta` 事件的载荷解码形状（wire 上的
+// message_id / delta / reasoning_content 三格）。这份 Go 声明只活在**唯一消费点**
+// （本文件）：信封威权在 contract/protocol，载荷威权随发布端
+// （application → kernel/event.MessageDelta 别名），contract/ 不在本波车道内，
+// 因此这里按消费方窄形状各声明一次，json tag 与发布端逐字一致——漂移由
+// live_events_test.go 的解码钉子拦住。
+type messageDeltaPayload struct {
+	MessageID string `json:"message_id"`
+	Delta     string `json:"delta"`
+	// ReasoningContent 在回合结束时整段送达（聊天区一行带过，轨迹区完整查看）。
+	ReasoningContent string `json:"reasoning_content,omitempty"`
+}
 
 // applyLiveEvent folds the same semantic events consumed by the GUI into the
 // TUI snapshot. A full snapshot remains the recovery boundary; ordinary stream,
 // tool, runtime and interaction updates do not issue session.snapshot calls.
-func (model *Model) applyLiveEvent(envelope kernelevent.Event) bool {
-	if model == nil || envelope.Kind == kernelevent.EventResyncRequired {
+func (model *Model) applyLiveEvent(envelope protocol.Event) bool {
+	if model == nil || envelope.Kind == protocol.EventResyncRequired {
 		return false
 	}
 	if envelope.SessionID != "" && model.snapshot.Session.ID != "" &&
@@ -22,7 +34,7 @@ func (model *Model) applyLiveEvent(envelope kernelevent.Event) bool {
 		return true
 	}
 	switch envelope.Kind {
-	case kernelevent.EventKind(contracthub.HostEventTurnStarted):
+	case protocol.EventKind(contracthub.HostEventTurnStarted):
 		var payload contracthub.TurnStartedPayload
 		if json.Unmarshal(envelope.Payload, &payload) != nil || payload.TurnID == "" {
 			return false
@@ -36,7 +48,7 @@ func (model *Model) applyLiveEvent(envelope kernelevent.Event) bool {
 			})
 		}
 		return true
-	case kernelevent.EventKind(contracthub.HostEventItemDelta):
+	case protocol.EventKind(contracthub.HostEventItemDelta):
 		var payload contracthub.ItemDeltaPayload
 		if json.Unmarshal(envelope.Payload, &payload) != nil || payload.TurnID == "" || payload.Delta == "" {
 			return false
@@ -51,15 +63,15 @@ func (model *Model) applyLiveEvent(envelope kernelevent.Event) bool {
 			model.snapshot.Conversation[index].Content += payload.Delta
 		}
 		return true
-	case kernelevent.EventMessageAdded, kernelevent.EventToolStarted, kernelevent.EventToolCompleted:
+	case protocol.EventMessageAdded, protocol.EventToolStarted, protocol.EventToolCompleted:
 		var message protocol.Message
 		if json.Unmarshal(envelope.Payload, &message) != nil || message.ID == "" {
 			return false
 		}
 		model.snapshot.Conversation = upsertLiveMessage(model.snapshot.Conversation, message)
 		return true
-	case kernelevent.EventMessageDelta:
-		var payload kernelevent.MessageDelta
+	case protocol.EventMessageDelta:
+		var payload messageDeltaPayload
 		if json.Unmarshal(envelope.Payload, &payload) != nil || payload.MessageID == "" {
 			return false
 		}
@@ -76,21 +88,21 @@ func (model *Model) applyLiveEvent(envelope kernelevent.Event) bool {
 			model.snapshot.Conversation[index].ReasoningContent = payload.ReasoningContent
 		}
 		return true
-	case kernelevent.EventChatChanged:
+	case protocol.EventChatChanged:
 		var chat protocol.ChatState
 		if json.Unmarshal(envelope.Payload, &chat) != nil {
 			return false
 		}
 		model.snapshot.Chat = chat
 		return true
-	case kernelevent.EventRuntimeChanged:
+	case protocol.EventRuntimeChanged:
 		var runtime protocol.RuntimeState
 		if json.Unmarshal(envelope.Payload, &runtime) != nil {
 			return false
 		}
 		model.snapshot.Runtime = runtime
 		return true
-	case kernelevent.EventBoardChanged:
+	case protocol.EventBoardChanged:
 		var changed protocol.BoardChanged
 		if json.Unmarshal(envelope.Payload, &changed) != nil || !changed.Board.IsKnown() {
 			return false
@@ -125,7 +137,7 @@ func (model *Model) applyLiveEvent(envelope kernelevent.Event) bool {
 			}
 		}
 		return true
-	case kernelevent.EventTaskChanged:
+	case protocol.EventTaskChanged:
 		var update protocol.TaskChangedEvent
 		if json.Unmarshal(envelope.Payload, &update) != nil || update.TaskID == "" {
 			return false
@@ -137,7 +149,7 @@ func (model *Model) applyLiveEvent(envelope kernelevent.Event) bool {
 			model.snapshot.Runtime.WorkTable[index] = update.Task
 		}
 		return true
-	case kernelevent.EventSubagentChanged:
+	case protocol.EventSubagentChanged:
 		var update protocol.SubagentEvent
 		if json.Unmarshal(envelope.Payload, &update) != nil || update.NodeID == "" {
 			return false
@@ -156,14 +168,14 @@ func (model *Model) applyLiveEvent(envelope kernelevent.Event) bool {
 		}
 		model.snapshot.Runtime.Plan.Progress = update.Progress
 		return true
-	case kernelevent.EventInteractionOpened:
+	case protocol.EventInteractionOpened:
 		var interaction protocol.Interaction
 		if json.Unmarshal(envelope.Payload, &interaction) != nil || interaction.ID == "" {
 			return false
 		}
 		model.snapshot.Interaction = &interaction
 		return true
-	case kernelevent.EventInteractionClosed:
+	case protocol.EventInteractionClosed:
 		model.snapshot.Interaction = nil
 		return true
 	default:

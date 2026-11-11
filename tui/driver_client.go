@@ -11,8 +11,8 @@ package tui
 // 的分级表，一份。
 //
 // 为什么适配器只能在装配层：`tui.Dependencies` 的端口形状是 TUI 自己的历史形状
-// （`Snapshot() protocol.Snapshot` 无 ctx 无 error、`Subscribe` 返回
-// `event.Subscription`），而 `driver/port` 是线上形状（每帧一次调用、错误显式）。
+// （`Snapshot() protocol.Snapshot` 无 ctx 无 error、`Subscribe` 返回事件通道），
+// 而 `driver/port` 是线上形状（每帧一次调用、错误显式）。
 // 形状差异属于装配知识，`tui` 与 `driver/*` 两边都不该认识对方的类型。
 //
 // 四条纪律：
@@ -44,7 +44,6 @@ import (
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/boardview"
 	"github.com/RedHuang-0622/seelex/driver/port"
-	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
 // DriverOptions 是一次 TUI 驱动会话的输入。
@@ -80,8 +79,10 @@ type DriverClient struct {
 	last        protocol.Snapshot
 	msgSeq      uint64
 
-	subMu        sync.Mutex
-	subscription event.Subscription
+	subMu sync.Mutex
+	// events 是本连接唯一的事件通道（`Dependencies.Events` 交回的那条）：
+	// 非 nil = 观察者已注册（一次注册，见 driver_events.go）。
+	events chan protocol.Event
 
 	logMu sync.Mutex
 	lines []string
@@ -92,17 +93,23 @@ type DriverClient struct {
 // 交出的第七个端口，一并钉住：少实现一个方法就编译不过，而不是等用户按到 Alt+S。
 type driverClientPorts interface {
 	Snapshot(ctx context.Context) (protocol.Snapshot, error)
-	Subscribe(buffer int) event.Subscription
-	SubscribeSession(sessionID string, buffer int) (event.Subscription, error)
+	Subscribe(buffer int) <-chan protocol.Event
+	SubscribeSession(sessionID string, buffer int) (<-chan protocol.Event, error)
 	Submit(ctx context.Context, text string) error
 	Resolve(ctx context.Context, interactionID, optionID string) error
 	CancelChat(ctx context.Context, requestID string) (bool, error)
 	LoadMoreHistory(ctx context.Context, limit int) error
 	LoadLatestHistory(ctx context.Context) error
 	SubagentList(ctx context.Context, sessionID string) (contracthub.SubagentListResult, error)
+	ListScheduledTasksFor(ctx context.Context, sessionID string) ([]dto.ScheduledTaskStatus, error)
 }
 
 var _ driverClientPorts = (*DriverClient)(nil)
+
+// 编译期断言：DriverClient 交出的定时任务读面是整张 `port.ScheduledTaskActions`
+// （Dependencies.ScheduledTasks 的形状，见 dependencies.go 的 alias 注释）——
+// 少实现一格就编译不过，而不是等用户在侧栏里按到一个不存在的方法。
+var _ port.ScheduledTaskActions = (*DriverClient)(nil)
 
 // NewDriverClient 装配 TUI 对统一端口的消费视图。关键/边缘端口分级由组合根在
 // 调用前判定；本函数只构造前端本地视图，不替 hub 再做一次装配裁决。
@@ -408,6 +415,89 @@ func subagentSummaryLine(subsessions []contracthub.SubsessionSummary) string {
 		parts = append(parts, fmt.Sprintf("%s/%s/seq=%d", summary.SubID, state, summary.Seq))
 	}
 	return strings.Join(parts, " ")
+}
+
+// ListScheduledTasksFor 读定时/周期任务登记表（`schedule.list`）。
+//
+// 它是 `tui.ScheduledTaskReader`（整张 `port.ScheduledTaskActions`）的线上实现里
+// 侧栏「后台异步任务」消费的那一格（M5，2026-11-11）。口径与 `SubagentList` 同一条：
+//   - **边缘端口缺失**：如实报一句"未装配"，不当成空列表（空列表 = 没有定时任务，
+//     是合法常态；两者在面板上是两种文案）；
+//   - **会话名可以留空**：侧栏可能在还没取到快照时被打开，空名按 `enterSession`
+//     的同一口径解析，而不是把空串发给板子换回一条 BAD_FRAME；
+//   - **不缓存**：每次读都是 `schedule.list` 的全量对账（板上这份快照里就是
+//     全局登记表），本地不落第二份事实；
+//   - **错误原样交回**："板子不在了"与"没有定时任务"必须画成两种文案。
+func (h *DriverClient) ListScheduledTasksFor(ctx context.Context, sessionID string) ([]dto.ScheduledTaskStatus, error) {
+	if h.ports.ScheduledTasks == nil {
+		return nil, errors.New(
+			"boot: 后台任务面板未装配（这块板子/这次装配没有 schedule.list 端口）")
+	}
+	if strings.TrimSpace(sessionID) == "" {
+		resolved, err := h.enterSession(ctx)
+		if err != nil {
+			h.logf("✗ schedule.list 无法确定会话: %v", err)
+			return nil, err
+		}
+		sessionID = resolved
+	}
+	h.logf("→ schedule.list session=%s", sessionID)
+	tasks, err := h.ports.ScheduledTasks.ListScheduledTasksFor(ctx, sessionID)
+	if err != nil {
+		h.logf("✗ schedule.list 失败 session=%s: %v", sessionID, err)
+		return nil, err
+	}
+	h.logf("← schedule.list session=%s tasks=%d", sessionID, len(tasks))
+	return tasks, nil
+}
+
+// ScheduleTaskFor / UpdateScheduledTaskFor / CancelScheduledTaskFor 是整张
+// `port.ScheduledTaskActions` 的其余三格（`schedule.edit`）。TUI 本波没有
+// 写路径（侧栏是只读面，与 GUI 定时任务弹窗不是同一块 UI），这里只做**原样
+// 投影**：会话解析与帧日志口径同 List，业务语义全部留在板上 owner——
+// 终端里不新增只对终端生效的任务事实。
+func (h *DriverClient) ScheduleTaskFor(ctx context.Context, sessionID string, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error) {
+	return h.scheduledTaskWrite(ctx, sessionID, "schedule.create", func(sessionID string) (*dto.ScheduledTaskStatus, error) {
+		return h.ports.ScheduledTasks.ScheduleTaskFor(ctx, sessionID, spec)
+	})
+}
+
+func (h *DriverClient) UpdateScheduledTaskFor(ctx context.Context, sessionID, id string, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error) {
+	return h.scheduledTaskWrite(ctx, sessionID, "schedule.update", func(sessionID string) (*dto.ScheduledTaskStatus, error) {
+		return h.ports.ScheduledTasks.UpdateScheduledTaskFor(ctx, sessionID, id, spec)
+	})
+}
+
+func (h *DriverClient) CancelScheduledTaskFor(ctx context.Context, sessionID, id string) error {
+	_, err := h.scheduledTaskWrite(ctx, sessionID, "schedule.cancel", func(sessionID string) (*dto.ScheduledTaskStatus, error) {
+		return nil, h.ports.ScheduledTasks.CancelScheduledTaskFor(ctx, sessionID, id)
+	})
+	return err
+}
+
+// scheduledTaskWrite 是 schedule.edit 三格共用的投影壳：边缘端口缺失照实报，
+// 空会话按 enterSession 解析，帧日志一行一帧。
+func (h *DriverClient) scheduledTaskWrite(ctx context.Context, sessionID, method string, call func(string) (*dto.ScheduledTaskStatus, error)) (*dto.ScheduledTaskStatus, error) {
+	if h.ports.ScheduledTasks == nil {
+		return nil, errors.New(
+			"boot: 定时任务写面未装配（这块板子/这次装配没有 schedule.edit 端口）")
+	}
+	if strings.TrimSpace(sessionID) == "" {
+		resolved, err := h.enterSession(ctx)
+		if err != nil {
+			h.logf("✗ %s 无法确定会话: %v", method, err)
+			return nil, err
+		}
+		sessionID = resolved
+	}
+	h.logf("→ %s session=%s", method, sessionID)
+	task, err := call(sessionID)
+	if err != nil {
+		h.logf("✗ %s 失败 session=%s: %v", method, sessionID, err)
+		return nil, err
+	}
+	h.logf("← %s session=%s accepted", method, sessionID)
+	return task, nil
 }
 
 // Submit submits one input through conversation.chat when the owner port is

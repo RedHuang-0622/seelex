@@ -20,7 +20,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
-	"github.com/RedHuang-0622/seelex/kernel/event"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // fakeSubagents 是一份可控的驱动读端：按调用次序交回预备好的回执。
@@ -221,7 +221,7 @@ func TestSubagentPanelRefreshesWhenProjectionAdvances(t *testing.T) {
 	}
 
 	// 一条事件到达 = "叫醒"：面板重新读一次板上那份摘要（视图不自己累加 seq）。
-	updated, command := model.Update(applicationEventMsg{event: event.Event{Kind: event.EventSnapshotChanged}})
+	updated, command := model.Update(applicationEventMsg{event: protocol.Event{Kind: protocol.EventSnapshotChanged}})
 	model, ok := updated.(Model)
 	if !ok {
 		t.Fatalf("Update 返回的不是 Model: %T", updated)

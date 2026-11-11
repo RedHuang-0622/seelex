@@ -11,12 +11,13 @@ import (
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
-	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
 type fakeApp struct {
-	snapshot     protocol.Snapshot
-	hub          *event.EventHub
+	snapshot protocol.Snapshot
+	// events 是事件源：假实现不经过 EventHub（M4 起 tui 包不再 import
+	// kernel/event），直接持有事件通道，测试往里塞 protocol.Event 即可。
+	events       chan protocol.Event
 	submitted    string
 	resolved     string
 	cancelled    string
@@ -26,12 +27,15 @@ type fakeApp struct {
 }
 
 func newFakeApp() *fakeApp {
-	return &fakeApp{snapshot: protocol.Snapshot{Runtime: protocol.RuntimeState{Model: "model"}}, hub: event.NewEventHub()}
+	return &fakeApp{
+		snapshot: protocol.Snapshot{Runtime: protocol.RuntimeState{Model: "model"}},
+		events:   make(chan protocol.Event, 256),
+	}
 }
 func (app *fakeApp) Snapshot(context.Context) (protocol.Snapshot, error) { return app.snapshot, nil }
-func (app *fakeApp) Subscribe(buffer int) event.Subscription             { return app.hub.Subscribe(buffer) }
-func (app *fakeApp) SubscribeSession(sessionID string, buffer int) (event.Subscription, error) {
-	return app.hub.SubscribeSession(sessionID, buffer), nil
+func (app *fakeApp) Subscribe(buffer int) <-chan protocol.Event          { return app.events }
+func (app *fakeApp) SubscribeSession(sessionID string, buffer int) (<-chan protocol.Event, error) {
+	return app.events, nil
 }
 func (*fakeApp) AckEvents(string, uint64) {}
 func (app *fakeApp) Submit(_ context.Context, input string) error {
@@ -289,7 +293,7 @@ func TestApplicationEventRefreshesSnapshot(t *testing.T) {
 	app := newFakeApp()
 	model := NewModel(app.deps())
 	app.snapshot.Runtime.Model = "updated"
-	updated, command := model.Update(applicationEventMsg{event: event.Event{Kind: event.EventRuntimeChanged}})
+	updated, command := model.Update(applicationEventMsg{event: protocol.Event{Kind: protocol.EventRuntimeChanged}})
 	model = updated.(Model)
 	if model.snapshot.Runtime.Model != "updated" || command == nil {
 		t.Fatalf("event refresh model=%q command=%v", model.snapshot.Runtime.Model, command)
@@ -298,7 +302,7 @@ func TestApplicationEventRefreshesSnapshot(t *testing.T) {
 
 func TestExitEventQuits(t *testing.T) {
 	model := NewModel(newFakeApp().deps())
-	updated, command := model.Update(applicationEventMsg{event: event.Event{Kind: event.EventExitRequested}})
+	updated, command := model.Update(applicationEventMsg{event: protocol.Event{Kind: protocol.EventExitRequested}})
 	if !updated.(Model).quitting || command == nil {
 		t.Fatal("exit event did not request quit")
 	}

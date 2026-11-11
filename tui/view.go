@@ -55,6 +55,16 @@ func (model Model) View() string {
 	if model.showLogo {
 		return splash.Render(model.width, model.height, model.snapshot.Runtime.Model)
 	}
+	// 双栏布局（M5）：主对话列照常整屏渲染，侧栏（三看板）在屏上时占掉右侧
+	// sidebarWidth 列（主区各处宽度以 mainWidth() 为准）；不在屏上时主区占满。
+	main := model.mainView()
+	if sidebar := model.sidebarView(); sidebar != "" {
+		return lipgloss.JoinHorizontal(lipgloss.Top, main, sidebar)
+	}
+	return main
+}
+
+func (model Model) mainView() string {
 	var builder strings.Builder
 	builder.WriteString(model.renderStatusBar())
 	builder.WriteString("\n")
@@ -62,7 +72,7 @@ func (model Model) View() string {
 		builder.WriteString(panel)
 		builder.WriteString("\n")
 	}
-	if panel := PlanPanel(model.snapshot.Runtime.Plan, model.snapshot.Runtime.Effort, model.width); panel != "" {
+	if panel := PlanPanel(model.snapshot.Runtime.Plan, model.snapshot.Runtime.Effort, model.mainWidth()); panel != "" {
 		builder.WriteString(panel)
 		builder.WriteString("\n")
 	}
@@ -79,7 +89,7 @@ func (model Model) View() string {
 	}
 	builder.WriteString(model.viewport.View())
 	builder.WriteString("\n")
-	builder.WriteString(StyleSep.Render(strings.Repeat("─", model.width)))
+	builder.WriteString(StyleSep.Render(strings.Repeat("─", model.mainWidth())))
 	builder.WriteString("\n")
 	if model.snapshot.Chat.Running {
 		elapsed := time.Since(model.snapshot.Chat.StartedAt).Round(100 * time.Millisecond)
@@ -94,10 +104,10 @@ func (model Model) View() string {
 	if model.suggMode {
 		suggestions := currentSuggestions(&model)
 		if len(suggestions) > 0 {
-			builder.WriteString(renderSuggestions(suggestions, model.suggIdx, model.suggOffset, model.width, model.textarea.Value()))
+			builder.WriteString(renderSuggestions(suggestions, model.suggIdx, model.suggOffset, model.mainWidth(), model.textarea.Value()))
 		}
 	}
-	builder.WriteString(StyleInputBox.Width(max(model.width-2, 1)).Render(model.renderInputLine()))
+	builder.WriteString(StyleInputBox.Width(max(model.mainWidth()-2, 1)).Render(model.renderInputLine()))
 	builder.WriteString("\n")
 	builder.WriteString(model.renderShortcuts())
 	return builder.String()
@@ -160,7 +170,7 @@ func (model Model) renderInputLine() string {
 }
 
 func (model Model) renderConversation() string {
-	return renderConversation(model.snapshot.Conversation, model.width)
+	return renderConversation(model.snapshot.Conversation, model.mainWidth())
 }
 
 func effortBadge(effort string) string {
@@ -213,7 +223,7 @@ func (model Model) renderStatusBar() string {
 	}
 	right := strings.Join(parts, "  ")
 	left := StyleBanner.Render(" ◆ Seele") + StyleMuted.Render(fmt.Sprintf("  %s", model.snapshot.Runtime.Model))
-	spacing := max(model.width-lipgloss.Width(left)-lipgloss.Width(right)-4, 1)
+	spacing := max(model.mainWidth()-lipgloss.Width(left)-lipgloss.Width(right)-4, 1)
 	return StyleStatus.Render(left + strings.Repeat(" ", spacing) + right)
 }
 func (model Model) renderQueue() string {
@@ -296,6 +306,13 @@ func (model Model) renderShortcuts() string {
 	// （按下去只会得到一行"未装配"）。
 	if hint := subagentHintLine(model); hint != "" {
 		items = append(items, hint)
+	}
+	// 侧栏（M5）的页脚 hint：写实际键位（F2），字符画里的 [1][2][3] 只是视觉标签，
+	// 裸数字是输入框正文，不能当切页键宣传。
+	if model.sidebarOpen {
+		items = append(items, "F2 fold")
+	} else {
+		items = append(items, "F2 sidebar")
 	}
 	var builder strings.Builder
 	for index, item := range items {

@@ -293,7 +293,7 @@ func (model Model) teamBoardLines() []string {
 	}
 	// teammate 段：名字 / 状态 / 负责的工作项名称队列（看板要回答"这个人手上还有什么"）。
 	for _, member := range board.Members {
-		if len(member.Queue) == 0 && member.Status == "" {
+		if !rosterMember(member) {
 			continue
 		}
 		queue := "空"
@@ -311,6 +311,13 @@ func (model Model) teamBoardLines() []string {
 		lines = append(lines, StyleMuted.Render("  ·  句柄投影可能过期（jobs I-4：句柄只在内存，进程重启后作废）"))
 	}
 	return lines
+}
+
+// rosterMember 是"这位成员要不要逐行列出"的唯一判据：名下有未完成的队列，
+// 或状态位有值。团队看板（teamBoardLines）与侧栏队友节（sidebarTeamSection）
+// 共用这一份口径——同一判据在第二处出现即视为缺陷。
+func rosterMember(member dto.TeamworkMemberView) bool {
+	return len(member.Queue) > 0 || member.Status != ""
 }
 
 // rosterText 是在编一行：有产品级上限时写「在编 n/max」（看板要能区分"正常"与"顶到上限"），
@@ -400,4 +407,114 @@ func goalBadge(snapshot protocol.Snapshot) string {
 		return "goal"
 	}
 	return ""
+}
+
+// ---------------------------------------------------------------------------
+// 注意力分层（M5 侧栏三看板引入，Alt+T 团队看板同样消费）。
+//
+// 分层口径（docs/2026-11-11-tui-slimming/plan.md 的侧栏段）：🔔 提请注意 >
+// ⟳ 运行中 > ✔ 已完成 > · 空闲。状态词表只有一份：工作项/定时任务用
+// dto（pending/running/review/done/failed），子代理用 contract/hub
+// （queued/running/done/failed）——两处词面天然重合，判据就写在同一处函数里，
+// 渲染方（teamBoardLines、sidebarView）只按层取符号与提示，不再各自折算一遍。
+// ---------------------------------------------------------------------------
+
+// attentionTier 是注意力四层，值越大越要提请人注意（排序按数值比较）。
+type attentionTier int
+
+const (
+	attentionIdle attentionTier = iota
+	attentionDone
+	attentionRunning
+	attentionNeedsAttention
+)
+
+// attentionTierOf 把一条状态词折成注意力层。它消费的是**同一份词面**：
+// dto.TeamworkItem*（工作项/定时任务）与 contracthub.SubsessionState*（子代理）
+// 都落在 pending/running/review/done/failed/queued 这组词上，因此一张表够用；
+// 两域同名词（failed/running/done）只保留一份常量引用——同一个词不写两次。
+// 不认识的词按空闲画——渲染层不猜状态。
+func attentionTierOf(status string) attentionTier {
+	switch strings.TrimSpace(status) {
+	case dto.TeamworkItemFailed: // = hub.SubsessionStateFailed（同词）
+		return attentionNeedsAttention
+	case dto.TeamworkItemRunning: // = hub.SubsessionStateRunning（同词）
+		return attentionRunning
+	case dto.TeamworkItemDone, dto.TeamworkItemReview: // dto done = hub.SubsessionStateDone（同词）
+		return attentionDone
+	default:
+		return attentionIdle
+	}
+}
+
+// attentionGatePrefix 判断一个卡点是否属于"要人动手"的类别。
+//
+// 卡点词表唯一判据在 backend/multiagent/teamwork（ItemGate，`<前缀>:<中文>`）：
+// 这里的**前缀**消费同那一处词表的类别段——review（等你裁决）/ merge
+// （改动未合并待处置）/ failed（待人工处置）需要 leader 动手，其余
+// （done / job / gate / ready）是等待或无需动作。用前缀而不是整句匹配，
+// 中文措辞变化不会漂移这个判据。
+func attentionGatePrefix(gate string) bool {
+	prefix := gate
+	if idx := strings.Index(gate, ":"); idx >= 0 {
+		prefix = gate[:idx]
+	}
+	switch prefix {
+	case "review", "merge", "failed":
+		return true
+	default:
+		return false
+	}
+}
+
+// itemAttentionTier 把一个工作项折成注意力层：中断（状态说在跑、句柄已作废，
+// 可重派）与"要人动手"的卡点直接提请注意，其余按状态词折算。
+func itemAttentionTier(item dto.TeamworkWorkItemView) attentionTier {
+	if item.Interrupted || attentionGatePrefix(item.Gate) {
+		return attentionNeedsAttention
+	}
+	return attentionTierOf(item.Status)
+}
+
+// teammateAttentionTier 把一位在编 teammate 折成注意力层：取它自身状态与名下
+// 工作项里的最高层。归属判据与后端看板投影同一条（backend/multiagent/teamwork
+// 的 board_view：item.Role 与 member.Role 严格相等，emp_<role> 不做模糊匹配）。
+func teammateAttentionTier(member dto.TeamworkMemberView, items []dto.TeamworkWorkItemView) attentionTier {
+	tier := attentionTierOf(member.Status)
+	for _, item := range items {
+		if item.Role == member.Role {
+			if owned := itemAttentionTier(item); owned > tier {
+				tier = owned
+			}
+		}
+	}
+	return tier
+}
+
+// symbol 是该层的行首标记（🔔/⟳/✔/·）。
+func (tier attentionTier) symbol() string {
+	switch tier {
+	case attentionNeedsAttention:
+		return "🔔"
+	case attentionRunning:
+		return "⟳"
+	case attentionDone:
+		return "✔"
+	default:
+		return "·"
+	}
+}
+
+// label 是该层的中文短语（提请注意/运行中/已完成/空闲）。
+func (tier attentionTier) label() string {
+	switch tier {
+	case attentionNeedsAttention:
+		return "提请注意"
+	case attentionRunning:
+		return "运行中"
+	case attentionDone:
+		return "已完成"
+	default:
+		return "空闲"
+	}
 }

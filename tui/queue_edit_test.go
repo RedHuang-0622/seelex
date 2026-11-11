@@ -9,14 +9,13 @@ import (
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
-	"github.com/RedHuang-0622/seelex/kernel/event"
 )
 
 // queueFakeApp 是队列编辑面的 TUI 假实现：装配 fakeApp 同款端口，外加
 // QueueEditor（顺序事实源在应用层，假实现只记录调用）。
 type queueFakeApp struct {
 	snapshot   protocol.Snapshot
-	hub        *event.EventHub
+	events     chan protocol.Event
 	reorders   [][2]int
 	recalled   int
 	recallText string
@@ -31,18 +30,16 @@ func newQueueFakeApp(queue []string) *queueFakeApp {
 			Runtime: protocol.RuntimeState{Model: "model"},
 			Chat:    protocol.ChatState{Running: true, RequestID: "chat-1", InputQueue: queue, QueuedCount: len(queue)},
 		},
-		hub: event.NewEventHub(),
+		events: make(chan protocol.Event, 256),
 	}
 }
 
 func (app *queueFakeApp) Snapshot(context.Context) (protocol.Snapshot, error) {
 	return app.snapshot, nil
 }
-func (app *queueFakeApp) Subscribe(buffer int) event.Subscription {
-	return app.hub.Subscribe(buffer)
-}
-func (app *queueFakeApp) SubscribeSession(sessionID string, buffer int) (event.Subscription, error) {
-	return app.hub.SubscribeSession(sessionID, buffer), nil
+func (app *queueFakeApp) Subscribe(buffer int) <-chan protocol.Event { return app.events }
+func (app *queueFakeApp) SubscribeSession(sessionID string, buffer int) (<-chan protocol.Event, error) {
+	return app.events, nil
 }
 func (*queueFakeApp) AckEvents(string, uint64)             {}
 func (*queueFakeApp) Submit(context.Context, string) error { return nil }

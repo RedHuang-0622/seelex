@@ -93,10 +93,10 @@ func (model Model) refreshSubagents() tea.Cmd {
 }
 
 // subagentRefreshOnEvent 是"有事件到达时要不要再读一次"的唯一判据：
-// 面板开着 + 读端已装配 → 重读。进度不进事件库（§6.3），因此事件只当"叫醒"，
-// 真正的新读数仍然来自板上那一行摘要——视图不自己累加 seq/state。
+// 面板或侧栏子代理页可见 + 读端已装配 → 重读。进度不进事件库（§6.3），因此事件
+// 只当"叫醒"，真正的新读数仍然来自板上那一行摘要——视图不自己累加 seq/state。
 func (model Model) subagentRefreshOnEvent() tea.Cmd {
-	if model.panel != panelSubagents {
+	if model.panel != panelSubagents && !model.sidebarShowsSubagents() {
 		return nil
 	}
 	return model.refreshSubagents()
