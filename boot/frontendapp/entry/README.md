@@ -3,29 +3,53 @@
 ## 生态位
 
 具体 split 前端启动层：把已解析的驱动端口装配成 TUI、GUI 或 headless。
-主要调用方：根入口（`-topology=split`）与 `boot` 的 compat 导出面。
+主要调用方：根入口 / `infra` 组合根（`-topology=split`）与 `boot` 的 compat 导出面
+（TUI 入口：`boot/frontendapp_compat_tui.go`，`tui` 标签）。
 
 ## 职责与非职责
 
 职责：具体前端分发、拨号、模型/依赖构造和前端循环启动。非职责：不保证板子存在、
 不实现 DriverPorts、不装配进程内引擎 owner。
 
-**产品边界（决议 2026-11-10，docs/2026-11-10-gui-slimming/plan.md）**：每个前端
-产物只含自己——`gui` 标签产物只装配 GUI（TUI/headless 显式拒绝并给出可回滚的
-下一步）；TUI/headless 由不带 `gui` 标签的产物承担。
+**产品边界（决议 1：每个前端产物只含自己）**：`gui` 标签产物只装配 GUI；
+`tui` 标签产物只装配 TUI；无标签 mono 产物的 split 形态只装配 headless（root 包退役后
+mono 产物见 infra/mono（规划，M3））。其余形态显式拒绝并给出可回滚的下一步。
+
+## 三标签矩阵（M1，docs/2026-11-11-tui-slimming/plan.md）
+
+| 文件 | 构建标签 | 产物 | wired 清单 |
+|---|---|---|---|
+| `split_frontend_gui.go`（含测试） | `gui` | seelex_gui（`-tags gui,desktop,production`） | [gui] |
+| `split_frontend_tui.go`（含测试） | `tui` | seelex_tui（`-tags tui`；M3 起组合根 infra/tui，规划） | [tui] |
+| `tui_loop.go`（`StartTUI`） | `tui` | 同上 | — |
+| `split_tui_dependencies.go`（含测试） | `tui` | 同上 | — |
+| `split_headless.go`（含测试） | `!gui && !tui` | seelex（无标签 mono 产物；M3 起组合根 infra/mono，规划） | [headless] |
+| `split_frontend.go`（共享） | 无 | 全部 | — |
+
+三个标签集编译期互斥（`-tags tui` 时 `!gui && !tui` 文件不编译；no-tags 时 `tui` 文件
+不编译；gui 标签时两者皆不编译），跨集同名符号安全。三份 `splitWiredFrontends` /
+`splitFrontendWired` / `splitServeFrontend` / `PreflightSplitFrontend` 结构相似是
+**标签互斥的产物语义**（放行面与拒绝文案只在各自标签文件里成立），不许抽成共享判据。
 
 ## 文件结构与核心实现
 
-- `split_frontend.go`：split 分发（形态无关，无构建标签）。
-- `split_frontend_tui.go`（`!gui`）：TUI 装配与 headless 分发。
-- `split_frontend_gui.go`（`gui`）：GUI 装配；`splitWiredFrontends` 是放行面的
-  唯一清单，TUI/headless/backend 各有"说清缺什么"的拒绝文案。
-- `split_headless.go`（`!gui`）：headless 装配。
-- `split_tui_dependencies.go`（`!gui`）：DriverPorts 到 TUI 形状。
-- `tui_loop.go`（`!gui`）：终端循环。
+- `split_frontend.go`：split 分发（形态无关，无构建标签）；`splitFrontendNotWired`
+  是"尚未迁到驱动面"（backend）的唯一说法。
+- `split_frontend_tui.go`（`tui`）：TUI 装配与 headless/gui 拒绝；
+  `splitWiredFrontends = []string{"tui"}`，TUIDriverModel / SplitAttachTUI /
+  attachSplitTUI / splitTUIDriverID 在这里或同标签的依赖文件。
+- `tui_loop.go`（`tui`）：终端循环（`StartTUI`）。
+- `split_tui_dependencies.go`（`tui`）：DriverPorts 到 TUI 形状（唯一驱动装配表）。
+- `split_headless.go`（`!gui && !tui`）：headless 装配与 tui/gui 拒绝；
+  `splitWiredFrontends = []string{"headless"}`。
+- `split_frontend_gui.go`（`gui`）：GUI 装配；
+  `splitWiredFrontends = []string{"gui"}`，TUI/headless/backend 各有
+  "说清缺什么"的拒绝文案。
 
-构建标签纪律：`gui` 产物的闭包不得出现 `tui`/`headless`
-（门禁：`test/split_frontend_gate_test.go` 的闭包判据 + `TestTestFacadeNotInGUIProduct`）。
+构建标签纪律：`gui` 产物的闭包不得出现 `tui`/`headless`；`tui` 产物的闭包不得出现
+`gui`/`headless`；无标签产物不得编入 TUI 形态专属文件
+（门禁：`test/split_frontend_gate_test.go` 的三标签互斥判据 +
+`test/runtime_topology_baseline_test.go` 的 supervisorapp tui 口径 + `TestTestFacadeNotInGUIProduct`）。
 
 ## 数据流与依赖
 
@@ -36,23 +60,28 @@ supervisor → pipe/state-dir → entry → frontendapp.DialDriver → concrete 
 ## 并发与 Review
 
 连接只由一次前端运行持有；GUI 不在装配阶段开窗口。Review 时确认 no-engine split
-边界与构建标签归属（改动放行面清单必须同步判据）。
+边界与构建标签归属（改动放行面清单必须同步判据；三份同形结构的 dispatch/
+Preflight 属产物语义复制，不许合并）。
 
 ## 测试与验证
 
 ```text
-go test ./boot/frontendapp/entry ./boot -count=1                 # !gui 形态（TUI/headless 装配分级）
-go test -tags "gui" ./boot/frontendapp/entry ./boot -count=1     # gui 形态（放行面 + 真板 rig）
-go test ./test -run "TestSplit|TestTUI|TestHeadless" -count=1
-go build -tags "gui,desktop,production" ./boot/frontendapp/entry
-go list -deps -tags "gui,desktop,production" ./boot/frontendapp/entry | grep -E "seelex/(tui|headless)"   # 必须为空
+go test ./boot/frontendapp/entry -count=1                             # 无标签：headless 装配分级
+go test -tags tui ./boot/frontendapp/entry -count=1                   # tui：驱动装配分级（TestSplitTUIDependenciesDegrade…）
+go test -tags "gui" ./boot/frontendapp/entry -count=1                 # gui：放行面 + 关键端口分级
+go test ./boot -count=1                                               # 无标签：真板 rig（SplitAttachHeadless 链路）
+go test ./test -run "TestSplit|TestTUI|TestHeadless" -count=1         # 三标签互斥门禁（M3/M4 两格按方案仍红）
+go test -tags tui ./test -run "TestTUIMonoLegacyGate|TestSplitFrontendProcess|TestTUIDriver|TestSubsessionReadSurface" -count=1
+go build ./... && go build -tags tui ./... && go build -tags "gui,desktop,production" ./...
+go list -tags "gui,desktop,production" -deps ./boot/frontendapp/entry | grep -E "seelex/(tui|headless)"   # 必须为空
 ```
 
-测试归属：装配函数的单元判据随被测函数放本包（`split_tui_dependencies_test.go`、
-`split_headless_test.go`、`split_frontend_gui_test.go`）；依赖 boot 测试现场
-（startTestHub/RunHost）的真板 rig 判据留在 `boot` 包，走导出面。
+测试归属：装配函数的单元判据随被测函数与**标签**放本包（`split_tui_dependencies_test.go`
+走 `tui`、`split_headless_test.go` 走 `!gui && !tui`、`split_frontend_gui_test.go` 走
+`gui`）；依赖 boot 测试现场（startTestHub/RunHost）的真板 rig 判据留在 `boot` 包，
+走导出面。
 
 ## 文件与函数索引
 
-入口：`StartSplit`、`SplitAttachTUI`（!gui）、`SplitAttachGUI`（gui）、
-`SplitAttachHeadless`（!gui）、`StartTUI`（!gui）。
+入口：`StartSplit`、`SplitAttachTUI`（tui）、`SplitAttachGUI`（gui）、
+`SplitAttachHeadless`（!gui && !tui）、`StartTUI`（tui）。

@@ -4,8 +4,10 @@
 
 `boot` 是 Seelex 唯一的进程级组合根。它把已解析的启动参数、构建期版本、运行时、
 存储、Application 组件、工具注册和前端宿主装配成一台可运行实例；主要调用方是
-根目录 `main.go` 与 hub 入口。会话宿主组合根自 T1 起位于 `boot/sessiondapp`，
-`infra/sessiond` 不再经过本包，因此不会把 hub server 或前端实现拖进宿主闭包。
+`infra` 各产物组合根（infra/mono / infra/tui / infra/gui，根目录 main.go 已随
+docs/2026-11-11-tui-slimming M3b 退役）与 hub 入口。会话宿主组合根自 T1 起位于
+`boot/sessiondapp`，`infra/sessiond` 不再经过本包，因此不会把 hub server 或前端
+实现拖进宿主闭包。
 
 ## 职责与非职责
 
@@ -35,6 +37,8 @@
 | `frontendapp/split_driver_ports.go` | split 前端共用的关键/边缘端口健全性检查。 |
 | `frontendapp/entry/split_headless.go` | headless 的 split 装配与无窗口驱动入口。 |
 | `frontendapp/entry/split_tui_dependencies.go` | TUI 的 split 字段搬运；端口到界面形状的适配在 `tui` 包。 |
+| `frontendapp_compat_tui.go` | boot 根对 TUI 驱动入口的 compat 面（`tui` 标签）：`TUIDriverModel` / `SplitAttachTUI` 复用 entry 唯一装配；原 `frontendapp_compat_nogui.go`，标签矩阵 M1 改名换标签（docs/2026-11-11-tui-slimming/plan.md）。 |
+| `supervisorapp/tui.go` | `ServeTUI`：tui 产物的入口面（infra/tui 组合根，M3 接线）——只校验前端==tui、拓扑==split，装配与拉起复用 `SplitServe`（与 `supervisorapp/gui.go` 的 `ServeGUI` 逐字对称）。 |
 
 编译标签只决定某个前端实现是否可用；启动语义仍以本包唯一装配流程为准。
 
@@ -52,7 +56,7 @@
 ## 数据流与生命周期
 
 ```text
-main.go
+infra/* 组合根 main.go（mono / tui / gui）
   -> internal/startup.BindFlags / flag.Parse
   -> boot.Run(Options)
      -> startup mode + path chain
@@ -172,33 +176,35 @@ go build -tags "gui,desktop,production" ./...
 - `func guiAvailable() bool`
 - `func guiDependencies(components assembly.Components) gui.Dependencies` — guiDependencies 是桌面宿主的装配表：一行一个端口，右值是拥有该用例的组件指针。
 - `func startGUI(service *application.Service, startupWarning, version string) error` — startGUI 拥有 GUI 形态的构造与关闭顺序：headless 冒烟控制面（只在
-- `func startTUI(*application.Service) error` — GUI 产物专注桌面形态；TUI 使用不带 gui 标签的独立二进制。
+- `func startTUI(*application.Service) error` — GUI 产物专注桌面形态；TUI 走 tui 标签产物（infra/tui 组合根，docs/2026-11-11-tui-slimming M1 标签矩阵）。
 
 ### frontend_ports.go
 
 - `func headlessDependencies(components assembly.Components) headless.Dependencies`
 - `func consoleDependencies(components assembly.Components) console.Dependencies`
 
-### frontend_tui.go
+### frontendapp_compat_tui.go
 
-- `func guiAvailable() bool`
-- `func startGUI(*application.Service, string, string) error`
-- `func tuiDependencies(components assembly.Components) tui.Dependencies` — tuiDependencies 是 TUI 的装配表：一行一个端口，右值是拥有该用例的组件指针。
-- `func InitTUI(service *application.Service) tui.Model`
-- `func startTUI(service *application.Service) error`
-- `func StartTUI(model tui.Model) error`
+> 标签矩阵 M1（docs/2026-11-11-tui-slimming/plan.md）：原 `frontendapp_compat_nogui.go`
+> 改名为本文件并换标签 `!gui` → `tui`；函数身份逐字不变。已退役的 `boot/frontend_tui.go`
+> （mono 侧 TUI 装配：`tuiDependencies` / `InitTUI` / `startTUI` / `StartTUI`）从索引移除，
+> 这些标识符不许回来（`test/tui_mono_legacy_gate_test.go` 钉着）——mono 产物不再装配
+> TUI 驱动入口。
 
-### split_driver_ports.go
+- `func TUIDriverModel(stateDir string, out io.Writer) (tui.Model, *tui.DriverClient, error)` — TUIDriverModel 用已在跑的板子装配 TUI 模型（只属 tui 产物）。
+- `func SplitAttachTUI(ctx context.Context, opts SplitOptions) (tui.Model, *tui.DriverClient, error)` — SplitAttachTUI 保证板子在并把 TUI 装成驱动形态（只属 tui 产物）。
+
+### frontendapp/split_driver_ports.go
 
 - `func splitPortReadiness(frontend string, ports DriverPorts, report func(string)) error` — 检查 split 前端关键端口并上报边缘降级。
 
-### split_headless.go
+### frontendapp/entry/split_headless.go
 
 - `func (a splitHeadlessAttachment) Close()` — 断开 headless 的驱动连接。
 - `func SplitAttachHeadless(ctx context.Context, opts SplitOptions) (splitHeadlessAttachment, error)` — 保证板子在并装配 headless。
 - `func attachSplitHeadless(ctx context.Context, opts SplitOptions) (splitHeadlessAttachment, error)` — 拨号、折端口并构造 headless 依赖。
 - `func splitHeadlessDependencies(ports DriverPorts, report func(string)) (headless.Dependencies, *headless.DriverView, error)` — 把统一端口折成 headless 前端依赖。
 
-### split_tui_dependencies.go
+### frontendapp/entry/split_tui_dependencies.go
 
 - `func splitTUIDependencies(ports DriverPorts, opts SplitOptions) (tui.Dependencies, *tui.DriverClient, error)` — 把统一端口交给 TUI 并建立唯一驱动客户端。

@@ -1,8 +1,11 @@
-//go:build !gui
+//go:build !gui && !tui
 
 package boot
 
 // split_headless_test.go 钉住 split+headless 的真板真宿主链路。
+//
+// 标签矩阵（docs/2026-11-11-tui-slimming/plan.md M2）：`!gui` → `!gui && !tui`——
+// headless 真板 rig 只属无标签产物侧（tui 标签下 SplitAttachHeadless 不在闭包里）。
 //
 // 装配级判据（统一端口、关键缺失拒绝）随 M1（docs/2026-11-10-gui-slimming/plan.md）
 // 迁入 entry 包（boot/frontendapp/entry/split_headless_test.go，随被测函数归位）；

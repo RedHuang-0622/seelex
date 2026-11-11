@@ -20,6 +20,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -103,21 +104,21 @@ func TestSplitEntryFilesStayOutOfOwnerLayers(t *testing.T) {
 func TestMainRoutesSplitBeforeAssembling(t *testing.T) {
 	t.Parallel()
 
-	source, readErr := os.ReadFile("main.go")
+	source, readErr := os.ReadFile("infra/mono/main.go")
 	if readErr != nil {
-		t.Fatalf("读 main.go: %v", readErr)
+		t.Fatalf("读 infra/mono/main.go: %v", readErr)
 	}
 	text := string(source)
 	splitAt := strings.Index(text, "supervisorapp.SplitServe(")
 	runAt := strings.Index(text, "monoapp.Run(monoapp.Options{")
 	if splitAt < 0 {
-		t.Fatalf("main.go 没有调用 supervisorapp.SplitServe：split 形态无处可去")
+		t.Fatalf("infra/mono/main.go 没有调用 supervisorapp.SplitServe：split 形态无处可去")
 	}
 	if runAt < 0 {
-		t.Fatalf("main.go 没有装配根调用（monoapp.Run）：本判据的参照点没了，先看是不是入口改名了")
+		t.Fatalf("infra/mono/main.go 没有装配根调用（monoapp.Run）：本判据的参照点没了，先看是不是入口改名了")
 	}
 	if splitAt > runAt {
-		t.Fatalf("main.go 里 boot.SplitServe 出现在 monoapp.Run 之后：split 会先把引擎装配起来再说自己不用它")
+		t.Fatalf("infra/mono/main.go 里 boot.SplitServe 出现在 monoapp.Run 之后：split 会先把引擎装配起来再说自己不用它")
 	}
 }
 
@@ -208,4 +209,80 @@ func TestTestFacadeNotInGUIProduct(t *testing.T) {
 			"相关测试应移入 entry 包测试文件或专用夹具（M1，方案 docs/2026-11-10-gui-slimming/plan.md）",
 			relative, offenders)
 	}
+}
+
+// ---- TUI 瘦身 M0 红测（docs/2026-11-11-tui-slimming/plan.md，M0 任务 2）----
+//
+// 三标签产物互斥：gui 标签那条（上方 TestFrontendEntryGUIBuildExcludesTUIAndHeadless）
+// 已由 GUI 瘦身落地；这里补 TUI 产物（tui 标签）与 mono 产物（无标签）两条口径。
+// 运行方式：均无标签跑（`go test ./test/ ...`）；`go list` 的标签在断言内部显式给出。
+
+// frontendEntryTUIForbiddenRoots 是 tui 标签下 entry 闭包不得携带的兄弟前端实现根
+// （决议 1：每个前端产物只含自己，plan.md 不变量 2）。
+var frontendEntryTUIForbiddenRoots = []string{
+	seelexModulePath + "/gui",
+	seelexModulePath + "/headless",
+}
+
+// TestFrontendEntryTUIBuildExcludesGUIAndHeadless 是 M1 的退出判据。当前红：
+// split_headless.go 是 `!gui` 文件，tui 标签产物闭包含 headless（tui、tui/splash
+// 属 TUI 自身装配，一律放行；门禁按 root 前缀只拦 gui/headless）。
+func TestFrontendEntryTUIBuildExcludesGUIAndHeadless(t *testing.T) {
+	deps := goListDeps(t, seelexModulePath+"/boot/frontendapp/entry", "tui")
+	offenders := collectForbiddenDeps(deps, frontendEntryTUIForbiddenRoots)
+	if len(offenders) > 0 {
+		t.Fatalf("tui 标签的 frontendapp/entry 闭包回流 gui/headless 实现（M1 待切断，方案 docs/2026-11-11-tui-slimming/plan.md）：\n%s\n"+
+			"指引：把 entry 的 TUI 形态文件改 `//go:build tui`、split_headless.go 改 `!gui && !tui`，让 headless 离开 tui 产物闭包",
+			strings.Join(offenders, "\n"))
+	}
+}
+
+// tuiFormAssemblyFiles 是 TUI 形态专属的 entry 生产文件（mono 产物不得编译它们）。
+// 按**文件归属**判定而不是按包名 `tui`：no-tags（mono）闭包本来就要含 ./tui 包类型，
+// 任务迁移（M1 把这三个文件改 `//go:build tui`）后判据自然消失、门禁正常转绿。
+var tuiFormAssemblyFiles = []string{
+	"split_frontend_tui.go",
+	"tui_loop.go",
+	"split_tui_dependencies.go",
+}
+
+// TestFrontendEntryMonoBuildExcludesTUIAssemblyFiles 是 M1 的 mono 侧退出判据：
+// 无标签产物（mono/H 全家桶，plan.md 标签矩阵第三行）只含 headless 装配，不得
+// 编进 TUI 形态专属文件。M0 时刻红：三个 TUI 形态文件都是 `!gui`，无标签构建全部
+// 编入。当前通过 `go list -f` 直读 entry 包的无标签编译文件面（闭包级判据对
+// 文件形态不敏感，文件归属才钉得住）。
+func TestFrontendEntryMonoBuildExcludesTUIAssemblyFiles(t *testing.T) {
+	const target = seelexModulePath + "/boot/frontendapp/entry"
+	out, err := exec.Command("go", "list", "-f", "{{.GoFiles}}", target).CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -f %s: %v\n%s", target, err, out)
+	}
+	goFiles := parseGoFileList(string(out))
+	if len(goFiles) == 0 {
+		t.Fatalf("%s 无标签 GoFiles 为空：go list 结果异常，门禁不得静默通过", target)
+	}
+	compiled := make(map[string]struct{}, len(goFiles))
+	for _, f := range goFiles {
+		compiled[f] = struct{}{}
+	}
+	var offenders []string
+	for _, f := range tuiFormAssemblyFiles {
+		if _, ok := compiled[f]; ok {
+			offenders = append(offenders, f)
+		}
+	}
+	if len(offenders) > 0 {
+		t.Fatalf("无标签（mono）产物编入了 TUI 形态专属文件 %v（M1 待门控，方案 docs/2026-11-11-tui-slimming/plan.md）。"+
+			"指引：把上述文件改 `//go:build tui`，mono 产物只保留 headless 装配",
+			strings.Join(offenders, ", "))
+	}
+}
+
+// parseGoFileList 解析 `go list -f {{.GoFiles}}` 的单行方括号列表。
+func parseGoFileList(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	raw = strings.TrimPrefix(raw, "[")
+	raw = strings.TrimSuffix(raw, "]")
+	fields := strings.Fields(raw)
+	return fields
 }

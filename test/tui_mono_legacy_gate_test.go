@@ -73,9 +73,10 @@ var legacyTUIMonoSkipDirs = map[string]bool{
 // 否则一条路径写错（改名、挪目录）就变成"零命中 = 绿"。
 var legacyTUIMonoScanned = []string{
 	// "boot/monoapp/frontend_tui.go" 已随 2026-11-08 mono 前端退役删除；
-	// TUI 驱动形态入口的现 owner 是 boot 根 compat 面（frontendapp_compat_nogui.go），
+	// TUI 驱动形态入口的现 owner 是 boot 根 compat 面（M1 标签矩阵随
+	// frontendapp_compat_nogui.go → frontendapp_compat_tui.go 重命名且门改 `tui`），
 	// 必检清单跟着代码走。
-	"boot/frontendapp_compat_nogui.go",
+	"boot/frontendapp_compat_tui.go",
 	"boot/monoapp/frontend.go",
 	"boot/frontendapp/entry/split_frontend_tui.go",
 	"boot/frontendapp/entry/split_frontend_gui.go",
@@ -83,7 +84,7 @@ var legacyTUIMonoScanned = []string{
 	"boot/supervisorapp/residency.go",
 	"tui/driver_client.go",
 	"headless/driver_deps.go",
-	"main.go",
+	"infra/mono/main.go",
 	"scripts/start.sh",
 }
 

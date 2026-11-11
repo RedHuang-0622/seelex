@@ -1,11 +1,13 @@
-//go:build !gui
+//go:build !gui && !tui
 
 package entry
 
 // split_headless_test.go 钉住 headless 的 split 装配只吃统一端口。
 //
-// 原件在 boot 包，随 M1（docs/2026-11-10-gui-slimming/plan.md）随被测函数
-// `splitHeadlessDependencies`（entry 未导出函数）迁入 entry。真进程链路判据
+// 标签随 split_headless.go 走 `!gui && !tui`（M1 标签矩阵；tui 产物不编译本文件，
+// TUI 驱动装配的分级行为判据随被测函数留 `split_tui_dependencies_test.go`，
+// 同 `tui` 标签）。原件在 boot 包，随 M1（docs/2026-11-10-gui-slimming/plan.md）
+// 随被测函数 `splitHeadlessDependencies`（entry 未导出函数）迁入 entry。真进程链路判据
 // （TestSplitHeadlessReachesTheSessiondRow）仍留在 boot：它依赖 boot 的
 // startTestHub / RunHost 测试现场，且走的是导出面 `entry.SplitAttachHeadless`。
 

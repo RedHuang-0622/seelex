@@ -1,9 +1,11 @@
-//go:build !gui
+//go:build tui
 
 package entry
 
 // split_tui_dependencies_test.go —— TUI 驱动装配的分级行为（D7）。
 //
+// 标签随被测函数 `splitTUIDependencies` 走 `tui`（M1 标签矩阵：
+// docs/2026-11-11-tui-slimming/plan.md——"测试随被测函数/标签走"纪律）。
 // 原件在 boot 包（split_tui_ports_test.go 的三条 + split_frontend_test.go 的
 // 降级判据），随 M1（docs/2026-11-10-gui-slimming/plan.md）随被测函数迁入
 // entry：它们测的是 `splitTUIDependencies`（entry 未导出函数），留在 boot 只能
@@ -29,6 +31,7 @@ import (
 	"testing"
 
 	. "github.com/RedHuang-0622/seelex/boot/frontendapp"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -144,11 +147,11 @@ func TestAllCriticalEmptyRefusesStartup(t *testing.T) {
 // "看起来装配好了"比"明说没有"危险得多。
 func TestSplitTUIDependenciesDegradeWithReasonsInsteadOfNilOwners(t *testing.T) {
 	deps, client, err := splitTUIDependencies(DriverPorts{
-		Catalog:      splitHeadlessCatalog{},
-		Reads:        splitHeadlessReads{},
-		Turns:        splitHeadlessTurns{},
-		Answers:      splitHeadlessAnswers{},
-		Observations: splitHeadlessObservations{},
+		Catalog:      splitTUIDepsCatalog{},
+		Reads:        splitTUIDepsReads{},
+		Turns:        splitTUIDepsTurns{},
+		Answers:      splitTUIDepsAnswers{},
+		Observations: splitTUIDepsObservations{},
 	}, SplitOptions{Out: io.Discard})
 	if err != nil {
 		t.Fatalf("关键端口齐全却装配失败：%v", err)
@@ -181,3 +184,112 @@ func TestSplitTUIDependenciesDegradeWithReasonsInsteadOfNilOwners(t *testing.T) 
 		t.Fatalf("ToolRecord 不是 nil：同上")
 	}
 }
+
+// —— 上面最后一条判据用的假端口（关键五格的最小空实现）——
+//
+// 「为什么像却不并」：本文件编译于 `tui` 标签，split_headless_test.go（同包）编译于
+// `!gui && !tui`——两个标签集互斥，包内 fixture 不可能被两个标签集同时看到；
+// 这五个假端口只能贴在各自的测试文件里（同包同名会冲突）。它们是**测试夹具**不是装配
+// 判据（装配判据只有 splitTUIDependencies 一份），同名化也不行（同包同名会冲突）。
+
+type splitTUIDepsCatalog struct{}
+
+func (splitTUIDepsCatalog) ListSessions(context.Context) ([]port.SessionSummary, error) {
+	return []port.SessionSummary{}, nil
+}
+
+type splitTUIDepsReads struct{}
+
+func (splitTUIDepsReads) Snapshot(context.Context, string, int) (port.Snapshot, error) {
+	return port.Snapshot{}, nil
+}
+
+func (splitTUIDepsReads) History(context.Context, string, uint64, int) (port.HistoryPage, error) {
+	return port.HistoryPage{}, nil
+}
+
+type splitTUIDepsTurns struct{}
+
+func (splitTUIDepsTurns) StartTurn(context.Context, port.TurnRequest) (port.TurnReceipt, error) {
+	return port.TurnReceipt{Accepted: true}, nil
+}
+
+func (splitTUIDepsTurns) StopTurn(context.Context, port.StopRequest) (port.StopReceipt, error) {
+	return port.StopReceipt{Accepted: true}, nil
+}
+
+type splitTUIDepsAnswers struct{}
+
+func (splitTUIDepsAnswers) AnswerInteraction(context.Context, port.AnswerRequest) (port.AnswerReceipt, error) {
+	return port.AnswerReceipt{Accepted: true}, nil
+}
+
+type splitTUIDepsObservations struct{}
+
+func (splitTUIDepsObservations) Observe(context.Context, port.ObservationOptions) (<-chan port.Push, error) {
+	return make(chan port.Push), nil
+}
+
+func (splitTUIDepsObservations) Ack(context.Context, map[string]uint64) error { return nil }
+
+type fakeScheduledActions struct{}
+
+func (fakeScheduledActions) ListScheduledTasksFor(context.Context, string) ([]dto.ScheduledTaskStatus, error) {
+	return []dto.ScheduledTaskStatus{}, nil
+}
+
+func (fakeScheduledActions) ScheduleTaskFor(context.Context, string, dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error) {
+	return nil, nil
+}
+
+func (fakeScheduledActions) UpdateScheduledTaskFor(context.Context, string, string, dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error) {
+	return nil, nil
+}
+
+func (fakeScheduledActions) CancelScheduledTaskFor(context.Context, string, string) error { return nil }
+
+// TestSplitTUIScheduledTasksEdgePort —— M5 侧栏任务读格：驱动客户端**总是**接到
+// （整张 `port.ScheduledTaskActions` 的 alias，不开第二份窄口）；装配表没给
+// `ScheduledTaskActions` 时，客户端在 List 调用点如实报"未装配"——边缘不当关键，
+// 也与 Subagents 的既有口径一致（未装配 = 调用点报错 + 面板自述，不是 nil 装饰）。
+func TestSplitTUIScheduledTasksEdgePort(t *testing.T) {
+	five := func() DriverPorts {
+		return DriverPorts{
+			Catalog:      splitTUIDepsCatalog{},
+			Reads:        splitTUIDepsReads{},
+			Turns:        splitTUIDepsTurns{},
+			Answers:      splitTUIDepsAnswers{},
+			Observations: splitTUIDepsObservations{},
+		}
+	}
+	deps, _, err := splitTUIDependencies(five(), SplitOptions{Out: io.Discard})
+	if err != nil {
+		t.Fatalf("关键端口齐全却装配失败：%v", err)
+	}
+	if deps.ScheduledTasks == nil {
+		t.Fatal("驱动客户端应始终接到任务读格（未装配语义由客户端在调用点说出）")
+	}
+	if _, err := deps.ScheduledTasks.ListScheduledTasksFor(context.Background(), "sess-a"); err == nil ||
+		!strings.Contains(err.Error(), "未装配") {
+		t.Fatalf("装配表没给 ScheduledTaskActions 时应报\"未装配\"，实得 %v", err)
+	}
+
+	ports := five()
+	ports.ScheduledTaskActions = fakeScheduledActions{}
+	_, client2, err := splitTUIDependencies(ports, SplitOptions{Out: io.Discard})
+	if err != nil {
+		t.Fatalf("给出 ScheduledTaskActions 后装配失败：%v", err)
+	}
+	if _, err := client2.ListScheduledTasksFor(context.Background(), "sess-a"); err != nil {
+		t.Fatalf("装配表给了 ScheduledTaskActions，List 却失败：%v", err)
+	}
+}
+
+// 编译期断言：假端口真的满足那些接口（写错一个方法名就该在这里红，而不是在装配期）。
+var (
+	_ port.Catalog      = splitTUIDepsCatalog{}
+	_ port.Reads        = splitTUIDepsReads{}
+	_ port.Turns        = splitTUIDepsTurns{}
+	_ port.Answers      = splitTUIDepsAnswers{}
+	_ port.Observations = splitTUIDepsObservations{}
+)

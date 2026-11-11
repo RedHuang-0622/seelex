@@ -59,6 +59,8 @@ func TestRuntimeTopologyPredicate(t *testing.T) {
 		guiChild    = seelexModulePath + "/gui/window"
 		guidance    = seelexModulePath + "/guidance"
 		tui         = seelexModulePath + "/tui"
+		tuiSplash   = seelexModulePath + "/tui/splash"
+		monoapp     = seelexModulePath + "/boot/monoapp"
 		headless    = seelexModulePath + "/headless"
 		hubclient   = seelexModulePath + "/driver/hubclient"
 		boardview   = seelexModulePath + "/driver/boardview"
@@ -93,6 +95,12 @@ func TestRuntimeTopologyPredicate(t *testing.T) {
 			filter: frontendForbiddenDeps,
 			in:     []string{contract, driverPort, gui, guiChild, application, backend, store, kernel},
 			want:   []string{application, backend, store, kernel},
+		},
+		{
+			name:   "tuiProduct",
+			filter: tuiProductForbiddenDeps,
+			in:     []string{contract, driverPort, tui, tuiSplash, monoapp, gui, headless},
+			want:   []string{monoapp, gui, headless},
 		},
 	}
 
@@ -171,6 +179,9 @@ func TestFrontendHasNoOwnerOrEngineDependencies(t *testing.T) {
 //  2. gui 标签（GUI 产物口径）：在 1 的基础上还不得含 tui/headless（M1 后 gui
 //     标签的 entry 闭包已无 TUI/headless）。application 系在 gui 标签下经 ./gui
 //     进入，由 TestGUIClosureIsContractOnly（M4）收口。
+//  3. tui 标签（TUI 产物口径，docs/2026-11-11-tui-slimming/plan.md M1）：在 1 的
+//     基础上还不得含 gui/headless。当前红：entry 的 `!gui` 文件（split_headless.go）
+//     使 headless 进入 tui 标签闭包，M1 标签矩阵落地后转绿。
 func TestSupervisorappHasNoImplementationClosure(t *testing.T) {
 	const target = seelexModulePath + "/boot/supervisorapp"
 	alwaysForbidden := []string{
@@ -178,21 +189,28 @@ func TestSupervisorappHasNoImplementationClosure(t *testing.T) {
 		seelexModulePath + "/boot/sessiondapp",
 		seelexModulePath + "/boot/monoapp",
 	}
+	// productForbidden 由各前端产物加自己的兄弟形态：gui 口径加 tui/headless，
+	// tui 口径加 gui/headless（决议 1：每个前端产物只含自己）。
 	guiForbidden := append(append([]string{}, alwaysForbidden...),
 		seelexModulePath+"/tui", seelexModulePath+"/headless")
+	tuiForbidden := append(append([]string{}, alwaysForbidden...),
+		seelexModulePath+"/gui", seelexModulePath+"/headless")
 
 	deps := goListDeps(t, target)
 	assertNoForbiddenDeps(t, target, deps, alwaysForbidden)
 
 	guiDeps := goListDeps(t, target, "gui", "desktop", "production")
 	assertNoForbiddenDeps(t, target+"（gui 标签）", guiDeps, guiForbidden)
+
+	tuiDeps := goListDeps(t, target, "tui")
+	assertNoForbiddenDeps(t, target+"（tui 标签）", tuiDeps, tuiForbidden)
 }
 
 func assertNoForbiddenDeps(t *testing.T, target string, deps, forbiddenRoots []string) {
 	t.Helper()
 	offenders := collectForbiddenDeps(deps, forbiddenRoots)
 	if len(offenders) > 0 {
-		t.Fatalf("%s 闭包携带被编排进程的实现（M2 待清除，方案 docs/2026-11-10-gui-slimming/plan.md）：\n%s",
+		t.Fatalf("%s 闭包携带被编排进程的实现（待清除，方案 docs/2026-11-10-gui-slimming/plan.md 与 docs/2026-11-11-tui-slimming/plan.md）：\n%s",
 			target, strings.Join(offenders, "\n"))
 	}
 }
@@ -238,7 +256,8 @@ var guiProductForbiddenRoots = []string{
 // internal(4)、middle/protocol/model(1) 经 application 别名层进入闭包。
 func TestGUIClosureIsContractOnly(t *testing.T) {
 	deps := goListDeps(t, seelexModulePath+"/gui", "gui", "desktop", "production")
-	assertClosureWithinAllowlist(t, "gui", moduleInternalDeps(deps), guiClosureAllowlist)
+	assertClosureWithinAllowlist(t, "gui", moduleInternalDeps(deps), guiClosureAllowlist,
+		"docs/2026-11-10-gui-slimming/plan.md（M4 验收清单）")
 }
 
 // TestGUIProductEntryHasNoSiblingFrontends 是 M3/M5 的退出判据：GUI 产物组合根
@@ -253,8 +272,81 @@ func TestGUIProductEntryHasNoSiblingFrontends(t *testing.T) {
 	}
 }
 
-// TestClosureGateIsNotVacuous 是 GUI 门禁的变异自证：谓词、允许表、闭包锚点
-// 任何一个被掏空（空表、改名、谓词被绕过），都必须在这里先红。
+// ---- TUI 瘦身目标门禁（docs/2026-11-11-tui-slimming/plan.md，M0 红测）----
+//
+// 与 GUI 门禁同构（口径完全镜像，不与 GUI 判据共享实现：两个产物的禁区与运行
+// 标签各自独立）。M0 时刻如实红着，随 M1-M4 收敛，全绿即 TUI 瘦身的结构验收。
+// 运行方式：本节测试均无标签跑（`go test ./test/ ...`）；`tui` 产物口径的
+// supervisorapp 断言归入 TestSupervisorappHasNoImplementationClosure，两条车道
+// （无标签 / `-tags tui`）都应可执行。
+
+// tuiClosureAllowlist 是 ./tui 生产闭包的目标允许集（plan.md M0 任务 1 / M4 验收）：
+// contract 三包 + driver 窄面 + tui 自身。**不含 kernel/event**——当前真实闭包含它
+// （活对象 Subscription，M4 处理），所以对应门禁现在红、M4 转绿。
+// 扩表必须先修订方案并说明理由，不许为了让门禁变绿而悄悄加包。
+var tuiClosureAllowlist = []string{
+	seelexModulePath + "/contract/dto",
+	seelexModulePath + "/contract/hub",
+	seelexModulePath + "/contract/protocol",
+	seelexModulePath + "/driver/boardview",
+	seelexModulePath + "/driver/port",
+	seelexModulePath + "/tui",
+	seelexModulePath + "/tui/splash",
+}
+
+// tuiProductEntryTarget 是 TUI 产物组合根：M3（docs/2026-11-11-tui-slimming/plan.md）
+// 落地 infra/tui 并切换产物构建目标后，seelex_tui.exe 只从 infra/tui 构建。
+// 当前 infra/tui 尚不存在 → go list 失败即红，M3 转绿。
+const tuiProductEntryTarget = seelexModulePath + "/infra/tui"
+
+// tuiProductForbiddenRoots 是 TUI 产物闭包不得携带的兄弟产物与进程实现根
+// （monoapp/hubapp/sessiondapp/headless/gui 五亲属）。M3a 上报①口径对齐后
+// （计划文件 docs/2026-11-11-tui-slimming/workpackages/M3b-switch-retire.md），
+// application/backend/store **不在此禁区**——internal/startup 静态携带
+// backend/engine/plugin、backend/engine/skill、backend/limit/overlay、store/root
+// 是入选口依赖（GUI 产物同构，非本批回归），已登记 baseline.md 已知偏差，
+// 依赖倒置重构留后续批，不许像本批这样以扩门禁掩盖。
+var tuiProductForbiddenRoots = []string{
+	seelexModulePath + "/boot/hubapp",
+	seelexModulePath + "/boot/monoapp",
+	seelexModulePath + "/boot/sessiondapp",
+	seelexModulePath + "/gui",
+	seelexModulePath + "/headless",
+}
+
+// tuiProductForbiddenDeps 是 TUI 产物组合根闭包约束的谓词（命名对齐
+// hubForbiddenDeps/sessiondForbiddenDeps 风格）。
+func tuiProductForbiddenDeps(deps []string) []string {
+	return collectForbiddenDeps(deps, tuiProductForbiddenRoots)
+}
+
+// TestTUIClosureIsContractOnly 是 M4 的退出判据：./tui 的 no-tags 仓库内部闭包
+// 只含 contract 三包 + driver 窄面 + tui 自身。M0 时刻红：kernel/event 尚在
+// 闭包内（tui/driver_events.go 的 Subscription 适配消费它）。
+func TestTUIClosureIsContractOnly(t *testing.T) {
+	deps := goListDeps(t, seelexModulePath+"/tui")
+	assertClosureWithinAllowlist(t, "tui", moduleInternalDeps(deps), tuiClosureAllowlist,
+		"docs/2026-11-11-tui-slimming/plan.md（M4 验收清单）")
+}
+
+// TestTUIProductEntryHasNoSiblingFrontends 是 M3 的退出判据：TUI 产物组合根
+// 不携带 mono/hub/sessiond 组合根与兄弟前端（gui/headless）。求解与 GUI 版
+// TestGUIProductEntryHasNoSiblingFrontends 同构（GUI 版带 gui,desktop,production
+// 生产标签）：这里同样按自己产物的运行标签 `-tags tui` 求解——标签矩阵 M1 后
+// tui entry 文件族只在 tui 标签下编译，无标签求解看到的不是产物真实闭包。
+// application/backend/store 不在禁区（internal/startup 入选口依赖，已知偏差登记
+// baseline.md，见 tuiProductForbiddenRoots 注释）。
+func TestTUIProductEntryHasNoSiblingFrontends(t *testing.T) {
+	deps := goListDeps(t, tuiProductEntryTarget, "tui")
+	offenders := tuiProductForbiddenDeps(deps)
+	if len(offenders) > 0 {
+		t.Fatalf("TUI 产物组合根 %s 闭包携带兄弟产物/进程实现（M3 待清除，方案 docs/2026-11-11-tui-slimming/plan.md）：\n%s",
+			tuiProductEntryTarget, strings.Join(offenders, "\n"))
+	}
+}
+
+// TestClosureGateIsNotVacuous 是 GUI/TUI 两套门禁的变异自证：谓词、允许表、闭包
+// 锚点任何一个被掏空（空表、改名、谓词被绕过），都必须在这里先红。
 func TestClosureGateIsNotVacuous(t *testing.T) {
 	t.Parallel()
 
@@ -274,6 +366,33 @@ func TestClosureGateIsNotVacuous(t *testing.T) {
 	if offenders := collectForbiddenDeps(rootPolluted, guiProductForbiddenRoots); len(offenders) != 1 ||
 		offenders[0] != seelexModulePath+"/boot/sessiondapp" {
 		t.Fatalf("collectForbiddenDeps 未抓到合成 sessiondapp 违禁：%v", offenders)
+	}
+
+	// TUI 侧的非空证明：允许集为空 = 门禁静默通过；谓词对允许集自身必须放行、
+	// 对合成违禁项必须抓到；产出端谓词与 GUI 版共用 collectForbiddenDeps，但
+	// 禁区表是 TUI 自己的（五亲属，不含 application/backend/store——见
+	// tuiProductForbiddenRoots 的已知偏差注释），单独证明。
+	if len(tuiClosureAllowlist) == 0 {
+		t.Fatalf("tuiClosureAllowlist 为空：空允许集会让门禁静默通过，先恢复允许集")
+	}
+	if offenders := packagesOutsideAllowlist(tuiClosureAllowlist, tuiClosureAllowlist); len(offenders) != 0 {
+		t.Fatalf("packagesOutsideAllowlist 把 TUI 允许集自身判为违禁：%v", offenders)
+	}
+	tuiPolluted := append(tuiClosureAllowlist[:len(tuiClosureAllowlist):len(tuiClosureAllowlist)],
+		seelexModulePath+"/kernel/event")
+	if offenders := packagesOutsideAllowlist(tuiPolluted, tuiClosureAllowlist); len(offenders) != 1 ||
+		offenders[0] != seelexModulePath+"/kernel/event" {
+		t.Fatalf("packagesOutsideAllowlist 未抓到合成 kernel/event 违禁：%v", offenders)
+	}
+	tuiRootPolluted := []string{
+		seelexModulePath + "/contract/dto",
+		seelexModulePath + "/headless",
+		seelexModulePath + "/boot/sessiondapp",
+	}
+	if offenders := tuiProductForbiddenDeps(tuiRootPolluted); len(offenders) != 2 ||
+		offenders[0] != seelexModulePath+"/headless" ||
+		offenders[1] != seelexModulePath+"/boot/sessiondapp" {
+		t.Fatalf("tuiProductForbiddenDeps 未按禁区表抓到合成违禁：%v", offenders)
 	}
 }
 
@@ -306,7 +425,7 @@ func moduleInternalDeps(deps []string) []string {
 
 // assertClosureWithinAllowlist 断言内部闭包落在允许集内；失败时按顶层目录分组
 // 给出计数与完整清单，让每个违禁包都能被单独指认。
-func assertClosureWithinAllowlist(t *testing.T, name string, deps, allow []string) {
+func assertClosureWithinAllowlist(t *testing.T, name string, deps, allow []string, planRef string) {
 	t.Helper()
 	if len(deps) == 0 {
 		t.Fatalf("%s 闭包为空：go list 结果异常，门禁不得静默通过", name)
@@ -333,8 +452,8 @@ func assertClosureWithinAllowlist(t *testing.T, name string, deps, allow []strin
 	}
 	sort.Strings(groups)
 	t.Fatalf("%s 生产闭包含 %d 个允许集之外的仓库内部包（分组：%s）。\n违禁清单：\n%s\n\n"+
-		"目标允许集见 docs/2026-11-10-gui-slimming/plan.md（M4 验收清单）；扩表必须先修订方案并说明理由。",
-		name, len(offenders), strings.Join(groups, ", "), strings.Join(offenders, "\n"))
+		"目标允许集见 %s；扩表必须先修订方案并说明理由。",
+		name, len(offenders), strings.Join(groups, ", "), strings.Join(offenders, "\n"), planRef)
 }
 
 // hubForbiddenDeps 是 hub 目标闭包约束：控制板不得把执行引擎、前端实现或驱动实现
