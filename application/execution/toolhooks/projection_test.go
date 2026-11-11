@@ -113,64 +113,6 @@ type toolhooksMessage struct {
 	messageID string
 }
 
-// TestProjectionCompleteStampsToolKindFromPort 钉住：完成帧的 ToolCall.Kind 来自
-// 装配注入的判据端口（唯一判据在 backend/tool/registry.KindOf，投影不自写判据）；
-// 未装配端口时 Kind 回退空串（wire 兼容：旧事件无 kind）。
-func TestProjectionCompleteStampsToolKindFromPort(t *testing.T) {
-	newProjection := func(kindOf func(string) string) (*ProjectionApplication, **model.ToolCall) {
-		var mutated *model.ToolCall
-		projection := NewProjection(ProjectionDeps{
-			Lock:                 &sync.Mutex{},
-			SessionIDFromContext: func(context.Context) string { return "session-a" },
-			IsActiveLocked:       func(string) bool { return true },
-			Flush:                func(string) {},
-			CollectProjection:    func(string) view_state.RuntimeStateProjection { return view_state.RuntimeStateProjection{} },
-			RecordToolTranscript: func(string, string, string, string, string, error) ToolResultProjection {
-				return ToolResultProjection{MessageID: "message-2", CallID: "call-1"}
-			},
-			CurrentRequestID: func() string { return "turn-a" },
-			ObserveTool:      func(task_context.ToolObservation) {},
-			ToolStatus:       func(string, error) (dto.ToolEventStatus, string) { return dto.ToolEventSuccess, "" },
-			BoundToolResult:  func(string, string) (string, string, bool, int) { return "ok", "", false, 0 },
-			MutateTool:       func(_ string, _ string, tool *model.ToolCall) { mutated = tool },
-			MirrorActiveView: func() {},
-			AppendToolResultLocked: func(string, string, string, string, string, string, dto.ToolEventStatus, time.Duration, string, bool, int) model.Message {
-				return model.Message{}
-			},
-			AppendAssistantPlaceholder: func(string) *model.Message { return nil },
-			ApplyProjection:            func(string, view_state.RuntimeStateProjection) {},
-			BumpRevision:               func() uint64 { return 1 },
-			PublishEvent:               func(event.EventKind, uint64, string, string, any) {},
-			RecordOutcome:              func(string, string, dto.ToolEventStatus, error) {},
-			RefreshWorkTable:           func() {},
-			NotifyProjectBoard:         func(string, error, string) {},
-			PublishRuntime:             func(string, string) {},
-			ToolKindOf:                 kindOf,
-		})
-		return projection, &mutated
-	}
-
-	stub := func(name string) string {
-		if name == "bash" {
-			return "bash"
-		}
-		return "web"
-	}
-	projection, mutated := newProjection(stub)
-	projection.Complete(context.Background(), "bash", "call-1", "{}", "ok", nil, time.Millisecond, nil)
-	if mutated == nil || *mutated == nil {
-		t.Fatal("Complete 必须经 MutateTool 更新完成帧")
-	}
-	if (*mutated).Kind != "bash" {
-		t.Fatalf("完成帧的 Kind 必须取自注入的判据端口，得到 %q", (*mutated).Kind)
-	}
-
-	projection2, mutated2 := newProjection(nil)
-	projection2.Complete(context.Background(), "bash", "call-2", "{}", "ok", nil, time.Millisecond, nil)
-	if mutated2 == nil || *mutated2 == nil {
-		t.Fatal("Complete 必须经 MutateTool 更新完成帧")
-	}
-	if (*mutated2).Kind != "" {
-		t.Fatalf("未装配判据端口时 Kind 应回退空串，得到 %q", (*mutated2).Kind)
-	}
-}
+// 注意：历史上的 TestProjectionCompleteStampsToolKindFromPort 已随 Kind 字段退役
+// 删除（2026-11-11）——完成帧不再承载任何工具分类读数，分类判据唯一在权限
+// 路由组表，前端按工具名查快照目录。

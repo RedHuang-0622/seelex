@@ -561,10 +561,8 @@ func (r *Runtime) reportRoleToolStart(ctx context.Context, info session.ToolCall
 		Name:          info.Name,
 		Arguments:     truncateRunes(info.Arguments, roleToolActivityLimit),
 		Status:        dto.ToolEventRunning.String(),
-		// Kind 取自 backend/tool/registry 的唯一判据（本包不复制前缀判断）。
-		Kind:      toolreg.KindOf(info.Name),
-		StartedAt: time.Now(),
-		Turn:      info.Turn,
+		StartedAt:     time.Now(),
+		Turn:          info.Turn,
 	})
 }
 
@@ -594,8 +592,6 @@ func (r *Runtime) reportRoleToolComplete(ctx context.Context, info session.ToolC
 		Status:        status.String(),
 		Result:        truncateRunes(info.Result, roleToolActivityLimit),
 		Error:         message,
-		// Kind 与 started 帧同源同值（同一次调用的两帧同一类别，判据唯一在 registry）。
-		Kind: toolreg.KindOf(info.Name),
 		// 开始时刻由耗时反推：框架的 ToolComplete 只补 Result/Error/Duration
 		// （见 session.ToolCallInfo），没有开始时刻可取——不编造一个"现在"。
 		StartedAt: time.Now().Add(-info.Duration),

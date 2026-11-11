@@ -210,10 +210,5 @@ func TestRoleToolActivityCarriesToolKind(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("两次工具调用应发两帧，得到 %d 帧：%+v", len(got), got)
 	}
-	if want := toolreg.KindOf("read_file"); got[0].Kind != want {
-		t.Fatalf("read_file 的 kind 应为判据给的 %q，得到 %q：%+v", want, got[0].Kind, got[0])
-	}
-	if want := toolreg.KindOf("bash"); got[1].Kind != want {
-		t.Fatalf("bash 的 kind 应为判据给的 %q，得到 %q：%+v", want, got[1].Kind, got[1])
-	}
+	// 注意：RoleToolActivity.Kind 已退役（2026-11-11）——活动帧不再承载分类读数。
 }

@@ -14,11 +14,11 @@ read/grep/glob/write/edit/bash 工具族（`Router`）、内联工具 provider
   做工具调度前的权限检查（allow/deny/ask）；`async_*.go` / `job_*.go` 承载 **作业执行域**
   （子进程调用系契约，受 `limits.async_exec.enabled` 管辖；出厂配置 **true**，
   结构零值仍 false = 旧配置缺这段时能力不出现）。
-- `tool_kind.go` 承载**工具能力/权限类别（kind）的唯一判据**：`KindOf(toolName)`
-  把工具名族归类为 `read | write | bash | computer | async | web | plugin`
-  （空 = 未知），供全部对外投影（`dto.SubagentToolEvent` / `dto.SubagentTool` /
-  `dto.RoleToolActivity` / `protocol.ToolCall.Kind`）取值——判据只许这一处，
-  消费方不自写前缀判断。
+- 注意：本包**不再承载**任何工具分类判据（`tool_kind.go` 的 `KindOf` 已退役，
+  2026-11-11）。工具分类判据唯一落在权限路由组表
+  （[`backend/limit/policy`](../../limit/policy/README.md) 的
+  `RoutePermissionGroup`）；对外投影不携带分类读数，前端按工具名查 runtime
+  快照的 `tool_permission_groups` 目录取权限组。
 - 非职责：MCP 工具生命周期（归 mcp 域）、plan 工具族（归 plan 域）。
 
 ## 与其它域的关系
@@ -1157,16 +1157,11 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func TestObserveDoesNotAdvanceCursor(t *testing.T)` — TestObserveDoesNotAdvanceCursor 钉住"观察只读 / 取回消费"这对性质。
 - `func TestJobContractToolFaceRoutingTable(t *testing.T)` — TestJobContractToolFaceRoutingTable 是"工具名 → 路由组"这张表的验收钩子。
 
-### tool_kind.go
+### 已退役文件
 
-- `func KindOf(toolName string) string` — KindOf 给出工具名的能力类别（对外投影统一从这里取 kind）。
-
-### tool_kind_test.go
-
-- `func TestKindOfComputerPrefixFamily(t *testing.T)`
-- `func TestKindOfKindWordsAreTheContractVocabulary(t *testing.T)`
-- `func TestKindOfSevenFamilies(t *testing.T)`
-- `func TestKindOfUnknownToolIsEmpty(t *testing.T)`
+- `tool_kind.go` / `tool_kind_test.go`（2026-11-11 删除）：kind 词表是权限路由组表
+  之外的第二判据，按「一份判据 = 一处函数」退场；工具 → 权限组目录读数由引擎侧
+  `assemble.Runtime.ToolPermissionGroups` 直接路由组表派生。
 
 ### tool_meta_test.go
 

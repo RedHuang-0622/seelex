@@ -15,7 +15,7 @@ const asModule = source => `data:text/javascript;base64,${Buffer.from(source).to
 const componentsURL = asModule(
   (await read("./components.js"))
     .replace('"./markdown.js"', '"data:text/javascript,export%20const%20renderMarkdown%3D(s)%3D%3Es%3B"')
-    .replace('"./tool-presenters.js"', `"${new URL("./tool-presenters.js", import.meta.url).href}"`)
+    .replace('"./tool-presenters.js"', `"${new URL("./tool-presenters.js", import.meta.url).href}"`).replace('"./tool-permission-icon.js"', `"${new URL("./tool-permission-icon.js", import.meta.url).href}"`)
 );
 const view = await import(asModule((await read("diff-view.js")).replace('"./components.js"', `"${componentsURL}"`)));
 

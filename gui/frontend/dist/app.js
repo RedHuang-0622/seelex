@@ -34,6 +34,7 @@ import { createComposerKnobs, REASONING_EFFORT_LEVELS, REASONING_EFFORT_LABELS }
 import { approvalRiskLabel } from "./interaction-risk.js";
 import { approvalCardHtml, approvalCardMissingHtml } from "./interaction-card.js";
 import { nextTierIndex } from "./permission-tier.js";
+import { setToolPermissionGroups } from "./tool-permission-icon.js";
 import {
   planToDSL, renderNodeDetail, setNodeDetailConversation, bindNodeDetailTabs, subagentTreeNodeToDSL, workItemToDetailNode
 } from "./plan-dsl.js";
@@ -722,6 +723,9 @@ const client = createGUIClient({
     // 权威快照已经包含全部正文；丢弃 cadence 中尚未提交的旧帧，避免基线之后
     // 又被一帧更旧的流式快照覆盖。
     streamCadence.reset();
+    // 「工具名 → 权限组」目录随快照整份下发（进程级，与 permission_tiers 同层）：
+    // 每次快照重设一次（幂等），工具图标的权限组判定全靠它（tool-permission-icon.js）。
+    setToolPermissionGroups(snapshot?.runtime?.tool_permission_groups);
     // 视图会话切换 = Bridge 重建订阅：宿主侧 ack 游标随新订阅从 0 重计，
     // 渲染层的待发回执水位也必须跟着复位，否则旧会话的高水位会把新订阅的
     // 回执吞掉（seq <= ackPendingSeq 直接 return），Bridge 误判渲染层落后并

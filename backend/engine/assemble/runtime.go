@@ -509,9 +509,6 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 			return r.toolEvents.Subscribe(fn)
 		},
 	})
-	// 工具类别判据端口：子代理工具事件的 kind 取 backend/tool/registry.KindOf
-	// （唯一判据；域包不复制前缀判断，见 ToolEventState.SetToolKindOf）。
-	r.toolEvents.SetToolKindOf(toolreg.KindOf)
 	// 媒体域（待随图队列 + 会话媒体分区读写法）：宿主就是本 Runtime——它只经
 	// media.Host 的两格读面（HistoryRouter / SessionProjectID）回看状态。
 	r.media = toolmedia.New(r)

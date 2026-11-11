@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { setToolPermissionGroups } from "./tool-permission-icon.js";
+
 const embedURL = `data:text/javascript;base64,${Buffer.from(await readFile(new URL("./html-embed.js", import.meta.url), "utf8")).toString("base64")}`;
 // markdown.js 现在也 import ./file-reference.js（引用 chip 的渲染）：data: URL 模块
 // 解析不了相对路径，两个 specifier 都要换成可解析的 URL。
@@ -11,9 +13,11 @@ const markdownSource = (await readFile(new URL("./markdown.js", import.meta.url)
   .replace('"./file-reference.js"', `"${fileReferenceURL}"`);
 const markdownURL = `data:text/javascript;base64,${Buffer.from(markdownSource).toString("base64")}`;
 const toolPresentersURL = new URL("./tool-presenters.js", import.meta.url).href;
+const toolPermissionIconURL = new URL("./tool-permission-icon.js", import.meta.url).href;
 const componentSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
   .replace('"./markdown.js"', `"${markdownURL}"`)
-  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`);
+  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`)
+  .replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`);
 const { renderChatActivity, renderConversationComponent, renderConversationLoading, renderConversationModel, renderMessageQueue, renderToolIODetail, messageRoleClass, roleIdentity, DRAFT_ROW_KEY, COMPACTION_FRONTIER_KEY, materialIcon } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 
 test("materialIcon uses the offline Google Material Symbols path pipeline", () => {
@@ -819,70 +823,80 @@ test("styles.css 消费邻接中介类：交界圆角与间距归零，外侧角
   }
 });
 
-// 工具调用分类图标：kind → 图标键的一张表 + 查表函数（components.js），
-// 前端不猜工具名前缀；kind 缺省 / 未知 / 空串一律回退 terminal。
+// 工具调用图标：**权限组** → 形状（tool-permission-icon.js 的唯一展示判据表）。
+// 渲染层按工具名查快照下发的 tool_permission_groups 目录，前端不猜工具名前缀；
+// 未分封 / 目录缺失 / 未知组一律回退 terminal。
 // 断言特征路径子串 = ICONS 各键独有的 path 签名，避免依赖完整 SVG 文本。
-const KIND_ICON_SIGNATURES = {
-  read: "m21 21-4.3-4.3",           // search
-  write: "M21.174 6.812",           // pen-line
-  bash: "m5 7 4 4-4 4",             // terminal
-  computer: "M14 4.1 12 6",         // mouse-pointer-click
-  async: "M17 22v-4.172",           // hourglass
-  web: "a14.5 14.5 0 0 0 0 20",     // globe
-  plugin: "M15.39 4.39"             // puzzle
+const GROUP_ICON_SIGNATURES = {
+  ro: "m21 21-4.3-4.3",           // search
+  rw: "M21.174 6.812",            // pen-line
+  rw_session: "M21.174 6.812",    // pen-line
+  rw_desktop: "M14 4.1 12 6",     // mouse-pointer-click
+  bash: "m5 7 4 4-4 4",           // terminal
+  ctl: "M17 22v-4.172",           // hourglass
+  adm: "M15.39 4.39"              // puzzle
 };
 
-function toolSymbolForKind(kind) {
-  const tool = { id: `call-${kind || "none"}`, name: "some_tool", arguments: "{}" };
-  if (kind !== undefined) tool.kind = kind;
+function toolSymbolForGroup(group, name = "some_tool") {
+  setToolPermissionGroups({ [name]: group });
   const model = renderConversationModel([
-    { id: `t-${kind || "none"}`, role: "tool", tool },
-    { id: `t-end-${kind || "none"}`, role: "tool_result", tool: { id: `call-${kind || "none"}`, name: "some_tool", result: "ok" } }
+    { id: `t-${name}-${group}`, role: "tool", tool: { id: `call-${name}-${group}`, name, arguments: "{}" } },
+    { id: `t-end-${name}-${group}`, role: "tool_result", tool: { id: `call-${name}-${group}`, name, result: "ok" } }
   ]);
-  const item = model.items.find(entry => entry.html.includes(`data-tool-id="call-${kind || "none"}"`));
-  assert.ok(item, `kind=${kind} 的工具行必须渲染出来`);
+  const item = model.items.find(entry => entry.html.includes(`data-tool-id="call-${name}-${group}"`));
+  assert.ok(item, `group=${group} 的工具行必须渲染出来`);
   const symbol = item.html.match(/<span class="tool-symbol">([\s\S]*?)<\/span>/);
-  assert.ok(symbol, `kind=${kind} 的工具行必须有 tool-symbol 图标位`);
+  assert.ok(symbol, `group=${group} 的工具行必须有 tool-symbol 图标位`);
   return symbol[1];
 }
 
-test("七种工具类别各渲染对应的分类图标", () => {
-  for (const [kind, signature] of Object.entries(KIND_ICON_SIGNATURES)) {
+test("权限组各渲染对应的分类图标", () => {
+  for (const [group, signature] of Object.entries(GROUP_ICON_SIGNATURES)) {
     assert.match(
-      toolSymbolForKind(kind),
+      toolSymbolForGroup(group, `tool_${group}`),
       new RegExp(signature.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
-      `kind=${kind} 应渲染出签名 ${signature} 对应的分类图标`
+      `group=${group} 应渲染出签名 ${signature} 对应的图标`
     );
   }
 });
 
-test("未知 kind 与缺省 kind 回退 terminal 图标", () => {
-  for (const kind of ["mystery", "", undefined]) {
-    assert.match(
-      toolSymbolForKind(kind),
-      /m5 7 4 4-4 4/,
-      `kind=${JSON.stringify(kind)} 应回退 terminal 图标`
-    );
-  }
-  // 未知 kind 不得误命中任何一张分类图标签名。
-  const unknown = toolSymbolForKind("mystery");
-  for (const [kind, signature] of Object.entries(KIND_ICON_SIGNATURES)) {
-    if (kind === "bash") continue;
-    assert.doesNotMatch(unknown, new RegExp(signature.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+test("未分封名与目录缺失回退 terminal 图标", () => {
+  // 未分封：目录里没有这个名字。
+  setToolPermissionGroups({ bash: "bash" });
+  assert.match(toolSymbolForGroup(undefined, "some_server__some_tool"), /m5 7 4 4-4 4/);
+  // 未知组词（目录读数超出前端词表）同样回退。
+  assert.match(toolSymbolForGroup("future_group", "weird_tool"), /m5 7 4 4-4 4/);
+  // 目录缺失（旧后端）整块回退；回退态不得误命中任何一张组图标签名。
+  setToolPermissionGroups(null);
+  const fallback = (() => {
+    const model = renderConversationModel([
+      { id: "t-fallback", role: "tool", tool: { id: "call-fallback", name: "edit_file", arguments: "{}" } },
+      { id: "t-end-fallback", role: "tool_result", tool: { id: "call-fallback", name: "edit_file", result: "ok" } }
+    ]);
+    const item = model.items.find(entry => entry.html.includes('data-tool-id="call-fallback"'));
+    const symbol = item.html.match(/<span class="tool-symbol">([\s\S]*?)<\/span>/);
+    assert.ok(symbol, "回退态工具行必须有 tool-symbol 图标位");
+    return symbol[1];
+  })();
+  assert.match(fallback, /m5 7 4 4-4 4/);
+  for (const [group, signature] of Object.entries(GROUP_ICON_SIGNATURES)) {
+    if (group === "bash") continue;
+    assert.doesNotMatch(fallback, new RegExp(signature.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
 });
 
-test("工具域分组行显示该域最新一次调用的类别图标", () => {
+test("工具域分组行显示该域最新一次调用的组图标", () => {
+  setToolPermissionGroups({ read_file: "ro", edit_file: "rw" });
   const model = renderConversationModel([
-    { id: "g-1", role: "tool", tool: { id: "call-g1", name: "some_tool", arguments: "{}", kind: "web" } },
-    { id: "g-2", role: "tool", tool: { id: "call-g2", name: "some_tool", arguments: "{}", kind: "write" } }
+    { id: "g-1", role: "tool", tool: { id: "call-g1", name: "read_file", arguments: "{}" } },
+    { id: "g-2", role: "tool", tool: { id: "call-g2", name: "edit_file", arguments: "{}" } }
   ]);
   const group = model.items.find(item => item.meta.kind === "tool" && item.html.includes('data-tool-count="2"'));
   assert.ok(group, "连续两次调用必须并成工具域分组行");
-  // 分组行展示 current（最新一次）的类别：write → pen-line。
+  // 分组行展示 current（最新一次）成员的名字判组：edit_file → rw → pen-line。
   const symbol = group.html.match(/<span class="tool-symbol">([\s\S]*?)<\/span>/);
   assert.ok(symbol, "分组行必须有 tool-symbol 图标位");
-  assert.match(symbol[1], /M21\.174 6\.812/, "分组行应渲染最新成员的 write 分类图标");
+  assert.match(symbol[1], /M21\.174 6\.812/, "分组行应渲染最新成员的权限组图标");
 });
 
 test("收束态工具行显示类型与入参摘要，不带行框、状态和元数据", async () => {
@@ -891,7 +905,7 @@ test("收束态工具行显示类型与入参摘要，不带行框、状态和�
     rule.selector.split(",").map(part => part.trim()).includes(".tool-call-row:not([open]) > .tool-call-summary")
   );
   assert.ok(summaryRule, "收束态摘要必须有单独的布局规则");
-  assert.match(summaryRule.body, /grid-template-columns:\s*8px\s+14px\s+minmax\(5\.5rem,\s*max-content\)\s+minmax\(0,\s*1fr\)/);
+  assert.match(summaryRule.body, /grid-template-columns:\s*14px\s+minmax\(5\.5rem,\s*max-content\)\s+minmax\(0,\s*1fr\)/);
   assert.match(summaryRule.body, /border-color:\s*transparent/);
   assert.match(summaryRule.body, /background:\s*transparent/);
 

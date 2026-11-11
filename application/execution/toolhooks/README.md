@@ -15,9 +15,11 @@ runtime 投影和发布顺序，assembly Host adapter 只提供现有状态机�
   `message_id` 投影；桥分配的 hook id 只用于 FIFO 配对，不得冒充持久身份；
 - 串联 LLM complete、tool start/complete 和 iteration complete；
 - 固定 tool start/complete 的 active/background、request fallback、结果归档和事件顺序；
-- 完成帧经注入的 `ToolKindOf` 判据端口携带工具能力/权限类别（kind）——判据唯一在
-  [`backend/tool/registry`](../../../backend/tool/registry/README.md) 的 `KindOf`，
-  本投影不自写判据，未装配端口时 Kind 回退空串；
+- 完成帧**不携带**任何工具分类读数（历史上的 `ToolKindOf` 端口已退役，
+  2026-11-11）：分类判据唯一落在权限路由组表
+  （[`backend/limit/policy`](../../../backend/limit/policy/README.md) 的
+  `RoutePermissionGroup`），前端按工具名查 runtime 快照下发的
+  `tool_permission_groups` 目录取权限组；
 - 维护 Seele loop 的迭代闸门：ReAct budget、排队输入、provider history 修复与失败记录；
 - 提供可选、metadata-only 的 hook 诊断事件，观察者 panic 不得穿过 hook 边界。
 
@@ -85,7 +87,7 @@ type Deps struct {
 
 - 新的 hook 回调先作为 `Deps` 窄端口加入，再在 `Hooks` 中固定顺序；
 - 不得在 `Bridge` 内复制工具权限、结果截断、事件 revision 或持久化判据；
-- `ToolKindOf` 判据只许经端口注入（单源在 registry `KindOf`），投影内不许出现前缀判断；
+- 投影内不许出现任何工具分类判据（单源在权限路由组表，前端查快照目录）；
 - Review 时重点检查 start/complete 是否保持唯一 owner、诊断是否泄露参数/结果、
   迭代闸门是否在 session-backed 路径错误地执行历史修复。
 

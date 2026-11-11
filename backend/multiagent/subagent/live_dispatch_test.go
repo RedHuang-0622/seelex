@@ -165,14 +165,5 @@ func TestLiveDispatcherStageAndToolEventProjection(t *testing.T) {
 	}
 }
 
-// TestToolEventToDTOCarriesKind 钉住：运行态事件上的 kind（来自 registry 唯一判据）
-// 必须原样投进实时流 DTO——实时推送面与详情面同一类别，不许在这里丢失或重算。
-func TestToolEventToDTOCarriesKind(t *testing.T) {
-	projected := ToolEventToDTO(SubagentToolEvent{
-		ID: "tool-1", NodeID: "node-a", Name: "write_file", Kind: "write",
-		Status: dto.ToolEventRunning,
-	})
-	if projected.Kind != "write" {
-		t.Fatalf("实时流 DTO 必须携带运行态事件的 kind，得到 %q", projected.Kind)
-	}
-}
+// 注意：历史上的 TestToolEventToDTOCarriesKind 已随 SubagentToolEvent.Kind 退役
+// 删除（2026-11-11）——实时流 DTO 不再承载分类读数，前端按 Name 查快照目录。

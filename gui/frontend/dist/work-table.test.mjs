@@ -11,9 +11,10 @@ const markdownSource = (await readFile(new URL("./markdown.js", import.meta.url)
   .replace('"./file-reference.js"', `"${fileReferenceURL}"`);
 const markdownURL = `data:text/javascript;base64,${Buffer.from(markdownSource).toString("base64")}`;
 const toolPresentersURL = new URL("./tool-presenters.js", import.meta.url).href;
+const toolPermissionIconURL = new URL("./tool-permission-icon.js", import.meta.url).href;
 const componentsSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
   .replace('"./markdown.js"', `"${markdownURL}"`)
-  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`);
+  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`).replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`);
 const componentsURL = `data:text/javascript;base64,${Buffer.from(componentsSource).toString("base64")}`;
 const springMotionURL = `data:text/javascript;base64,${Buffer.from(await readFile(new URL("./spring-motion.js", import.meta.url), "utf8")).toString("base64")}`;
 const motionSource = (await readFile(new URL("./motion.js", import.meta.url), "utf8"))

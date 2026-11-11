@@ -103,20 +103,21 @@ func PerSessionExecution(runtime RuntimePort) bool {
 	return ok && provider.PerSessionExecution()
 }
 
-// toolKindSource 是「工具能力/权限类别判据」的可选引擎能力：判据本体唯一落在
-// backend/tool/registry.KindOf，引擎实现只做同身份委托；本接口让主会话投影
-// 取 kind 不必依赖任何 backend 包（依赖倒置：端口由消费方定义，装配处满足）。
-type toolKindSource interface {
-	ToolKindOf(toolName string) string
+// toolPermissionGroupsSource 是「工具 → 权限组」目录的可选引擎能力：判据本体
+// 唯一落在 backend/limit/policy 的路由组表（DefaultPermissionGroupList +
+// RoutePermissionGroup），引擎实现只做同身份委托；本接口让 runtime 快照取目录
+// 不必依赖任何 backend 包（依赖倒置：端口由消费方定义，装配处满足）。
+type toolPermissionGroupsSource interface {
+	ToolPermissionGroups() map[string]string
 }
 
-// ToolKindOfFor 返回引擎 runtime 的工具类别判据函数（唯一判据在
-// backend/tool/registry.KindOf）；runtime 未实现该能力（或为 nil）时返回 nil，
-// 投影侧按"未装配 ⇒ Kind 空串"回退，wire 与旧事件逐字兼容。
-func ToolKindOfFor(runtime RuntimePort) func(string) string {
-	source, ok := runtime.(toolKindSource)
+// ToolPermissionGroupsFor 返回引擎 runtime 的「工具名 → 权限组」目录读数
+// （判据唯一在 backend/limit/policy 路由组表）；runtime 未实现该能力（或为 nil）
+// 时返回 nil，投影侧按"未装配 ⇒ 目录缺省"回退，前端整块走默认图标。
+func ToolPermissionGroupsFor(runtime RuntimePort) map[string]string {
+	source, ok := runtime.(toolPermissionGroupsSource)
 	if !ok || source == nil {
 		return nil
 	}
-	return source.ToolKindOf
+	return source.ToolPermissionGroups()
 }

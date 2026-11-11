@@ -1,0 +1,66 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  setToolPermissionGroups,
+  toolPermissionGroup,
+  toolPermissionIcon
+} from "./tool-permission-icon.js";
+
+// tool-permission-icon.test.mjs — 钉住「工具名 → 权限组 → 图标」的前端消费口径：
+// 目录是唯一数据源（后端权限路由组表的读数），前端不复制任何名字判断；
+// 未分封名 / 目录缺失 / 未知组一律回退 terminal。
+
+test("组词表按权限组语义映射图标", () => {
+  setToolPermissionGroups({
+    read_file: "ro",
+    grep_search: "ro",
+    write_file: "rw",
+    edit_file: "rw",
+    todo_done: "rw",
+    compact_context: "rw_session",
+    computer_click: "rw_desktop",
+    bash: "bash",
+    task_complete: "ctl",
+    switch_plugin: "adm"
+  });
+  assert.equal(toolPermissionIcon("read_file"), "search");
+  assert.equal(toolPermissionIcon("edit_file"), "pen-line");
+  assert.equal(toolPermissionIcon("todo_done"), "pen-line");
+  assert.equal(toolPermissionIcon("compact_context"), "pen-line");
+  assert.equal(toolPermissionIcon("computer_click"), "mouse-pointer-click");
+  assert.equal(toolPermissionIcon("bash"), "terminal");
+  assert.equal(toolPermissionIcon("task_complete"), "hourglass");
+  assert.equal(toolPermissionIcon("switch_plugin"), "puzzle");
+});
+
+test("未分封名与未知组回退 terminal，不猜类别", () => {
+  setToolPermissionGroups({ bash: "bash" });
+  assert.equal(toolPermissionIcon("some_server__some_tool"), "terminal");
+  assert.equal(toolPermissionIcon("definitely_not_a_tool"), "terminal");
+  assert.equal(toolPermissionIcon(""), "terminal");
+  // 未知组词（目录读数超出前端词表）同样回退，不崩。
+  setToolPermissionGroups({ weird_tool: "future_group" });
+  assert.equal(toolPermissionIcon("weird_tool"), "terminal");
+});
+
+test("目录缺失（旧后端 / 未收到）时整块回退", () => {
+  setToolPermissionGroups(null);
+  assert.equal(toolPermissionGroup("edit_file"), "");
+  assert.equal(toolPermissionIcon("edit_file"), "terminal");
+  setToolPermissionGroups(undefined);
+  assert.equal(toolPermissionIcon("bash"), "terminal");
+  // 数组形态不是合法目录，同样视为未收到。
+  setToolPermissionGroups(["bash"]);
+  assert.equal(toolPermissionIcon("bash"), "terminal");
+});
+
+test("重复设置幂等，后到覆盖先到", () => {
+  setToolPermissionGroups({ edit_file: "rw" });
+  assert.equal(toolPermissionIcon("edit_file"), "pen-line");
+  setToolPermissionGroups({ edit_file: "ro" });
+  assert.equal(toolPermissionGroup("edit_file"), "ro");
+  assert.equal(toolPermissionIcon("edit_file"), "search");
+  setToolPermissionGroups({ edit_file: "rw" });
+  assert.equal(toolPermissionIcon("edit_file"), "pen-line");
+});

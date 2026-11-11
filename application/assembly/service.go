@@ -55,18 +55,15 @@ type Service struct {
 	components serviceComponents
 }
 
-// toolKindOf 解析工具能力/权限类别（kind）的判据端口：唯一判据在
-// backend/tool/registry.KindOf，经 contract.ToolKindOfFor 从引擎 runtime 取值。
-// nil 安全：未装配引擎（极简宿主）时返回恒空串函数，投影 Kind 回退兼容态
-// （旧事件无 kind）。消费方只调用本函数取 kind，不自写判据。
-func (service *Service) toolKindOf() func(string) string {
+// toolPermissionGroups 解析「工具名 → 权限组」目录（图标等前端分类的唯一数据源）：
+// 判据唯一落在 backend/limit/policy 的权限路由组表，经 contract.ToolPermissionGroupsFor
+// 从引擎 runtime 取值。nil 安全：未装配引擎（极简宿主）时返回 nil，投影按
+// "目录缺省"处理（前端整块回退默认图标）。消费方只调用本函数取目录，不自写判据。
+func (service *Service) toolPermissionGroups() map[string]string {
 	if service == nil || service.Deps.Runtime == nil {
-		return func(string) string { return "" }
+		return nil
 	}
-	if kindOf := contract.ToolKindOfFor(service.Deps.Runtime); kindOf != nil {
-		return kindOf
-	}
-	return func(string) string { return "" }
+	return contract.ToolPermissionGroupsFor(service.Deps.Runtime)
 }
 
 // projectBoardSink 在锁内只复制接口值；外部同步器不得在装配锁下执行。

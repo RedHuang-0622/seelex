@@ -1,26 +1,41 @@
 package assemble
 
-// runtime_tool_kind_test.go — 钉住「Runtime 满足 contract 的工具类别判据端口」：
-// Runtime.ToolKindOf 只是 backend/tool/registry.KindOf（唯一判据）的同身份委托，
-// 本包不复制任何前缀判断；未知名回空串。
+// runtime_tool_kind_test.go — 钉住「Runtime 满足 contract 的工具→权限组目录端口」：
+// Runtime.ToolPermissionGroups 的判据唯一落在 backend/limit/policy 的路由组表
+// （RoutePermissionGroup，LMRW），本包不复制任何名字判断；未分封名不在目录。
 
 import (
 	"testing"
-
-	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 )
 
-func TestRuntimeToolKindOfDelegatesToRegistryCriterion(t *testing.T) {
+func TestRuntimeToolPermissionGroupsRoutesByPermissionTable(t *testing.T) {
 	runtime := newTestRuntime(t)
 	defer runtime.Shutdown()
 
-	if got, want := runtime.ToolKindOf("read_file"), toolreg.KindOf("read_file"); got != want || want != "read" {
-		t.Fatalf("Runtime.ToolKindOf(read_file) = %q, want 判据给的 %q", got, want)
+	catalog := runtime.ToolPermissionGroups()
+	if catalog == nil {
+		t.Fatal("目录不应为 nil（判据在路由组表，读数恒可得）")
 	}
-	if got, want := runtime.ToolKindOf("bash"), toolreg.KindOf("bash"); got != want || want != "bash" {
-		t.Fatalf("Runtime.ToolKindOf(bash) = %q, want 判据给的 %q", got, want)
+	// 组表精确名的最终归属（LMRW：ssh 声明名被后置 ro/rw 覆盖）。
+	want := map[string]string{
+		"read_file":       "ro",
+		"web_search":      "ro",
+		"edit_file":       "rw",
+		"todo_done":       "rw",
+		"bash":            "bash",
+		"computer_click":  "rw_desktop",
+		"task_complete":   "ctl",
+		"switch_plugin":   "adm",
+		"compact_context": "rw_session",
 	}
-	if got := runtime.ToolKindOf("definitely_not_a_tool"); got != "" {
-		t.Fatalf("未知名应回空串，得到 %q", got)
+	for name, group := range want {
+		if got := catalog[name]; got != group {
+			t.Fatalf("catalog[%s] = %q, want %q（判据 = 权限路由组表）", name, got, group)
+		}
+	}
+	for _, name := range []string{"definitely_not_a_tool", "some_server__some_tool"} {
+		if group, ok := catalog[name]; ok {
+			t.Fatalf("未分封名 %q 不应在目录（得到 %q）", name, group)
+		}
 	}
 }

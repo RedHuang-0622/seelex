@@ -11,11 +11,12 @@ import (
 
 type RuntimePort struct{ Runtime *assemble.Runtime }
 
-// ToolKindOf 转发引擎的工具类别判据端口（唯一判据在 backend/tool/registry.KindOf）：
-// RuntimePort 不实现它时，contract.ToolKindOfFor 对本壳类型断言失败，
-// 主会话投影拿到的判据为 nil，前端工具图标全部回退 terminal。
-func (port RuntimePort) ToolKindOf(toolName string) string {
-	return port.Runtime.ToolKindOf(toolName)
+// ToolPermissionGroups 转发引擎的「工具名 → 权限组」目录读数（判据唯一在
+// backend/limit/policy 路由组表）：RuntimePort 不实现它时，
+// contract.ToolPermissionGroupsFor 对本壳类型断言失败，runtime 快照目录缺省，
+// 前端工具图标全部回退 terminal（组合根断链的历史病灶，转发必须显式）。
+func (port RuntimePort) ToolPermissionGroups() map[string]string {
+	return port.Runtime.ToolPermissionGroups()
 }
 
 func (port RuntimePort) Model() string         { return port.Runtime.Model() }

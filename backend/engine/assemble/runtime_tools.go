@@ -12,6 +12,7 @@ import (
 	"github.com/RedHuang-0622/Seele/types"
 
 	seelectxtokens "github.com/RedHuang-0622/seelex/backend/engine/context/seelectx/tokens"
+	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/backend/tool/task"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -116,14 +117,32 @@ func (r *Runtime) AssignEmployeePermissions(roles []dto.RoleSpec) error {
 	return r.permission.SetEmployeePermissions(permissions)
 }
 
-// EmployeePermissions 读回装配期分配过的员工权限（巡检/诊断面）。
-// ToolKindOf 满足 contract 的工具类别判据端口（见 contract.ToolKindOfFor）：
-// 判据本体唯一落在 backend/tool/registry.KindOf，本方法只做同身份委托，
-// 不复制任何前缀判断；未知名回空串。
-func (r *Runtime) ToolKindOf(toolName string) string {
-	return toolreg.KindOf(toolName)
+// ToolPermissionGroups 返回「工具名 → 权限组」目录读数（contract
+// 的 toolPermissionGroupsSource 能力面，经 ToolPermissionGroupsFor 取值）：
+// 判据唯一落在 backend/limit/policy 的路由组表——候选名取组表里**非 glob** 的
+// Match 精确名（含 GroupSSH 的声明名；最终归属由 RoutePermissionGroup 的
+// LMRW 裁决，被 ro/rw 后置覆盖的名字不会误归 ssh），逐名路由一次得到权限组。
+// 未分封名（动态 MCP 工具等）不在目录：路由本来就不命中，前端按缺省回退。
+// 本方法不做名字前缀猜测、不读注册面——注册面工具必须分封进组表
+// （test 的 tool_meta_declaration_test.go 点名），组表精确名即全量第一方面。
+func (r *Runtime) ToolPermissionGroups() map[string]string {
+	groups := policy.DefaultPermissionGroupList()
+	out := make(map[string]string)
+	for _, group := range groups {
+		for _, pattern := range group.Match {
+			name := strings.TrimSpace(pattern)
+			if name == "" || strings.Contains(name, "*") {
+				continue
+			}
+			if routed, ok := policy.RoutePermissionGroup(groups, name); ok {
+				out[name] = routed.Name
+			}
+		}
+	}
+	return out
 }
 
+// EmployeePermissions 读回装配期分配过的员工权限（巡检/诊断面）。
 func (r *Runtime) EmployeePermissions() []toolreg.EmployeePermission {
 	if r == nil || r.permission == nil {
 		return nil

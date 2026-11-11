@@ -276,6 +276,11 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		CurrentLoopLimit:       service.knobs.LoopLimit,
 		CurrentFullAccess:      service.fullAccessForSession,
 		CurrentPermissionTier:  service.permissionTierForSession,
+		// 「工具名 → 权限组」目录（runtime 快照 tool_permission_groups 的数据源，
+		// 前端工具图标判定唯一数据面）：判据唯一在权限路由组表，经
+		// contract.ToolPermissionGroupsFor 注入，本包不复制判据；未装配引擎时
+		// 为 nil，投影目录缺省、前端整块回退默认图标。
+		ToolPermissionGroups: func() map[string]string { return service.toolPermissionGroups() },
 		CurrentSessionID: func() string {
 			return service.sessions.ActiveID()
 		},
@@ -556,9 +561,6 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 			}
 			return service.Deps.Runtime.AsyncOutputTail(handle, maxBytes)
 		},
-		// 工具类别判据端口：详情会话里的工具消息 kind 取 backend/tool/registry
-		// 的唯一判据（经 contract.ToolKindOfFor 注入，本包不复制判据）。
-		ToolKindOf: service.toolKindOf(),
 	})
 	service.assembleSubagentApplication()
 	service.components.input = assembler.ports.InputRouter(contract.InputRouteHandlers{

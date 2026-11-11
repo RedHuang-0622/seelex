@@ -23,11 +23,8 @@ type SubagentToolEvent = dto.SubagentToolEvent
 type ToolEventState struct {
 	mu       sync.RWMutex
 	callback func(SubagentToolEvent)
-	// kindOf 是工具能力/权限类别（kind）的判据端口：唯一判据在
-	// backend/tool/registry.KindOf，由引擎装配处（Runtime）注入。
-	// 本包不复制前缀判断（依赖预算 ratchet 也不允许新增这条边）；
-	// 未注入（nil）⇒ 事件 Kind 回退空串（旧事件无 kind 的兼容态）。
-	kindOf      func(toolName string) string
+	// 注意：本结构刻意不携带工具分类判据——SubagentToolEvent 的 Kind 已退役
+	// （2026-11-11），工具分类唯一判据在权限路由组表，前端按 Name 查快照目录。
 	seq         atomic.Uint64
 	observerSeq int64
 	observers   map[int64]func(SubagentToolEvent)
@@ -36,16 +33,6 @@ type ToolEventState struct {
 // NewToolEventState 构造子代理工具事件分发器。
 func NewToolEventState() *ToolEventState {
 	return &ToolEventState{observers: make(map[int64]func(SubagentToolEvent))}
-}
-
-// SetToolKindOf 注入工具类别判据（唯一判据在 backend/tool/registry.KindOf）。
-func (s *ToolEventState) SetToolKindOf(kindOf func(toolName string) string) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.kindOf = kindOf
-	s.mu.Unlock()
 }
 
 // SetCallback 注入子代理工具活动观察者。主代理工具仍由 ToolHookBridge
@@ -172,24 +159,13 @@ func (s *ToolEventState) Middleware() tools.Middleware {
 			}
 			startedAt := time.Now()
 			id := fmt.Sprintf("subtool-%d", s.seq.Add(1))
-			toolKind := ""
-			s.mu.RLock()
-			kindOf := s.kindOf
-			s.mu.RUnlock()
-			if kindOf != nil {
-				toolKind = kindOf(name)
-			}
 			s.Publish(SubagentToolEvent{
 				ID: id, NodeID: nodeID, Name: name, Arguments: argsJSON,
-				// Kind 来自注入的判据端口（唯一判据在 backend/tool/registry.KindOf）。
-				Kind:   toolKind,
 				Status: dto.ToolEventRunning, StartedAt: startedAt,
 			})
 			result, err := next.Execute(ctx, argsJSON)
 			completed := SubagentToolEvent{
 				ID: id, NodeID: nodeID, Name: name, Arguments: argsJSON,
-				// Kind 与 started 帧同源同值（同一次调用的两帧同一类别）。
-				Kind:   toolKind,
 				Result: result, Status: dto.ToolEventSuccess, StartedAt: startedAt,
 				Duration: time.Since(startedAt),
 			}

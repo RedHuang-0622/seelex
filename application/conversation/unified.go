@@ -191,13 +191,13 @@ func MainRecords(messages []protocol.Message) []dto.ConversationRecord {
 		records = append(records, dto.ConversationRecord{
 			ID: toolID + ":call", Kind: dto.ConversationRecordToolCall, Role: "assistant",
 			Content: message.Tool.Arguments, ToolName: message.Tool.Name, ToolCallID: message.Tool.ID,
-			Status: string(message.Tool.Status), ToolKind: message.Tool.Kind, At: message.CreatedAt,
+			Status: string(message.Tool.Status), At: message.CreatedAt,
 		})
 		if strings.TrimSpace(message.Tool.Result) != "" || strings.TrimSpace(message.Tool.Error) != "" {
 			records = append(records, dto.ConversationRecord{
 				ID: toolID + ":result", Kind: dto.ConversationRecordToolResult, Role: "tool",
 				Content: message.Tool.Result, Error: message.Tool.Error, ToolName: message.Tool.Name,
-				ToolCallID: message.Tool.ID, Status: string(message.Tool.Status), ToolKind: message.Tool.Kind,
+				ToolCallID: message.Tool.ID, Status: string(message.Tool.Status),
 				At: message.CreatedAt,
 			})
 		}

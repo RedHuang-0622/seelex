@@ -235,11 +235,11 @@ type ToolCall struct {
 	// 的形状，所以字段本身是枚举、读回按词折一次——转换点 `ToolCallStatusOfRecord`。
 	Status   dto.ToolEventStatus `json:"status"`
 	Duration time.Duration       `json:"duration,omitempty"`
-	// Kind 是工具能力/权限类别（read | write | bash | computer | async | web |
-	// plugin；空 = 未知，前端按空回退）。判据唯一落在 backend/tool/registry.KindOf，
-	// 经 contract 能力端口（ToolKindOfFor）注入到主会话投影；本结构只携带判据的
-	// 读数，不复制判据。旧存档/旧事件无 kind ⇒ 空串，wire 逐字兼容。
-	Kind string `json:"kind,omitempty"`
+	// 注意：本结构刻意**不带**任何工具分类字段（历史上的 Kind 已退役）。工具的
+	// 分类判据唯一落在权限路由组表（backend/limit/policy.RoutePermissionGroup），
+	// 前端按工具名查 runtime 快照下发的 `tool_permission_groups` 目录取权限组——
+	// 不在每条事件/存档行上重复携带判据读数（历史重建路径漏填即漂移，2026-11-11
+	// 退役）。旧存档行里的 "kind" 键由 JSON 反序列化自然忽略，wire 逐字兼容。
 	// ResultRef 是完整工具输出的归档引用（仅当输出超过快照截断阈值时
 	// 设置）：快照里的 Result 只含预览，前端"加载完整输出"经
 	// ToolResultContent 按此 ref 分页读回。空 = 输出未截断（Result 即全文）。
@@ -319,9 +319,16 @@ type RuntimeState struct {
 	// PermissionTiers 是档位目录（进程级只读原件，前端据此渲染可选列表；
 	// 后端下发避免前后端各写一套档位名）。
 	PermissionTiers []dto.PermissionTierInfo `json:"permission_tiers,omitempty"`
-	VisibleTools    []Tool                   `json:"visible_tools"`
-	Skills          []SkillInfo              `json:"skills"`
-	Tokens          string                   `json:"tokens"`
+	// ToolPermissionGroups 是「工具名 → 权限组」目录（进程级只读读数，与
+	// permission_tiers 同层下发）。词表 = dto 权限组（ro | rw | rw_session |
+	// rw_desktop | ctl | adm | bash | ssh），判据唯一落在 backend/limit/policy
+	// 的路由组表（经 contract.ToolPermissionGroupsFor 从引擎取值注入投影），
+	// 本结构只承载读数、不复制判据；未分封的动态工具（MCP `server__tool` 等）
+	// 不在目录，前端按缺省回退默认图标。目录缺失（旧后端）⇒ 前端整块回退。
+	ToolPermissionGroups map[string]string `json:"tool_permission_groups,omitempty"`
+	VisibleTools         []Tool            `json:"visible_tools"`
+	Skills               []SkillInfo       `json:"skills"`
+	Tokens               string            `json:"tokens"`
 	// ContextCache 是 L1 前缀复用读面。只报告本地复用命中量，不冒充
 	// provider usage / cached_tokens。
 	ContextCache *dto.ContextCacheView `json:"context_cache,omitempty"`

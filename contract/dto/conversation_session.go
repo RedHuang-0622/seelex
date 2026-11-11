@@ -49,9 +49,10 @@ type ConversationRecord struct {
 	Reasoning  string                 `json:"reasoning_content,omitempty"`
 	ToolName   string                 `json:"tool_name,omitempty"`
 	ToolCallID string                 `json:"tool_call_id,omitempty"`
-	// ToolKind 是工具能力/权限类别（kind 词表见 backend/tool/registry.KindOf 的判据；
-	// 这里只承载，不判据。旧数据无值时前端回退默认图标）。
-	ToolKind  string    `json:"tool_kind,omitempty"`
+	// 注意：本结构刻意**不带**工具分类字段（历史上的 ToolKind 已退役，2026-11-11）。
+	// 分类判据唯一在权限路由组表（backend/limit/policy.RoutePermissionGroup），
+	// 前端按 ToolName 查 runtime 快照的 tool_permission_groups 目录取权限组。
+	// 旧落盘行里的 "tool_kind" 键由 JSON 反序列化自然忽略。
 	Status    string    `json:"status,omitempty"`
 	Error     string    `json:"error,omitempty"`
 	At        time.Time `json:"at,omitempty"`

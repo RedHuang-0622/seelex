@@ -333,9 +333,7 @@ func ToolEventToDTO(event SubagentToolEvent) dto.SubagentTool {
 	return dto.SubagentTool{
 		ID: event.ID, NodeID: event.NodeID, Name: event.Name,
 		Arguments: event.Arguments, Result: event.Result, Error: event.Error,
-		// Kind 原样转发（判据读数已在 tool_events.go 的发布点取定，这里不重算）。
 		Status: event.Status, StartedAt: event.StartedAt,
-		Kind:       event.Kind,
 		DurationMS: event.Duration.Milliseconds(),
 	}
 }

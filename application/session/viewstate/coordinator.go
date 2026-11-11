@@ -39,6 +39,11 @@ type Deps struct {
 	// CurrentPermissionTier 返回指定会话生效的权限档位（G4：会话选择优先，
 	// 未选择回退进程默认档位）。它是 CurrentFullAccess 的档位化形态。
 	CurrentPermissionTier func(sessionID string) string
+	// ToolPermissionGroups 返回「工具名 → 权限组」目录（进程级读数；runtime
+	// 快照 tool_permission_groups 的数据源，前端工具图标判定唯一数据面）。
+	// 判据唯一在权限路由组表（引擎侧实现，装配处经 contract 端口注入）；
+	// nil 时投影目录缺省，前端整块回退默认图标。
+	ToolPermissionGroups func() map[string]string
 	// CurrentReasoningEffort / CurrentLoopLimit 返回 composer 底部两条独立拉条的
 	// **进程级**读数（推理强度 / 循环次数）。刻意**不分会话**：引擎的循环上限只有
 	// 一份、账号池的思考强度也只有一个（一账号一个 ChatClient），按会话返回会是
@@ -120,8 +125,10 @@ type Coordinator struct {
 	}
 	limits           func() dto.ViewLimits
 	inputSuggestions func() []dto.Suggestion
-	draftView        func() (sessionID, workspaceID string)
-	titleForSession  func(sessionID string) string
+	// toolPermissionGroups 是「工具名 → 权限组」目录读数（进程级；Deps 注入）。
+	toolPermissionGroups func() map[string]string
+	draftView            func() (sessionID, workspaceID string)
+	titleForSession      func(sessionID string) string
 	// messageSeq 是**每会话独立**的可见消息派号（键 = 会话 ID；所有读写都在
 	// Core.ViewMu 下，与其它 *Locked 方法同一临界区）。此前是进程级单计数器：
 	// 会话 A 跑过之后新建会话 B，B 的第一条消息会接着 A 的号（例如 message-137），
@@ -158,6 +165,7 @@ func NewCoordinator(deps Deps) *Coordinator {
 		contextUsage:           deps.ContextUsage,
 		limits:                 deps.Limits,
 		inputSuggestions:       deps.InputSuggestions,
+		toolPermissionGroups:   deps.ToolPermissionGroups,
 		messageSeq:             make(map[string]uint64),
 		sessionViewIntent:      make(map[string]uint64),
 		restoring:              make(map[string]struct{}),
@@ -306,6 +314,11 @@ func (c *Coordinator) CollectRuntimeProjectionFor(ctx context.Context, sessionID
 	}
 	if c.inputSuggestions != nil {
 		projection.Runtime.InputSuggestions = append([]dto.Suggestion(nil), c.inputSuggestions()...)
+	}
+	// 「工具名 → 权限组」目录：进程级读数随快照整份下发（与 PermissionTiers
+	// 同层）；未注入（极简宿主/测试桩）时缺省，前端整块回退默认图标。
+	if c.toolPermissionGroups != nil {
+		projection.Runtime.ToolPermissionGroups = c.toolPermissionGroups()
 	}
 	if c.tasks != nil {
 		projection.Runtime.ActiveSkills = append([]string(nil), c.activeSkillIDsFor(sessionID)...)

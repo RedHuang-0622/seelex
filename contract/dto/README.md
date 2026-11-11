@@ -36,8 +36,8 @@
 | `scene_scope.go` | `SceneScope`：后台工作现场/子代理的执行作用域（SceneID / 角色 / 分支 / 工作区 / TaskID），ctx 携带；各读者只取自己需要的字段。原 Plan 节点 `NodeScope` 已退役。 |
 | `scheduler.go` | `ScheduledTaskKind` / `PeriodUnit` 定时与周期任务契约。 |
 | `subagent.go` | 子代理树只读投影（状态、节点、紧凑上下文）。 |
-| `subagent_live.go` | `SubagentLiveEvent`：节点第一视角实时推送（stage / tool / assistant）；`SubagentTool` / `SubagentToolEvent`：子代理工具调用投影，`Kind` 字段是工具能力/权限类别（`read|write|bash|computer|async|web|plugin`，空 = 未知；判据唯一在 `backend/tool/registry.KindOf`）；`SubagentLiveHistoryPage`：同一份回放窗口的**分页一页**（`scope_id/offset/limit/total/has_more/events`，窗口上限见 `seelebridge.RuntimeConfig.SubagentLiveWindow`）。 |
-| `role_tool_activity.go` | `RoleToolActivity`：**员工回合**（teammate 在做工）一次工具调用的实时活动投影（会话级事件 `teammate.tool.started/completed` 的载荷）；`Kind` 字段是工具能力/权限类别（词表与判据同 `SubagentToolEvent`，唯一在 `backend/tool/registry.KindOf`）。 |
+| `subagent_live.go` | `SubagentLiveEvent`：节点第一视角实时推送（stage / tool / assistant）；`SubagentTool` / `SubagentToolEvent`：子代理工具调用投影（刻意不带工具分类字段，`Kind` 已退役 2026-11-11，判据唯一在权限路由组表、前端按 Name 查快照目录）；`SubagentLiveHistoryPage`：同一份回放窗口的**分页一页**（`scope_id/offset/limit/total/has_more/events`，窗口上限见 `seelebridge.RuntimeConfig.SubagentLiveWindow`）。 |
+| `role_tool_activity.go` | `RoleToolActivity`：**员工回合**（teammate 在做工）一次工具调用的实时活动投影（会话级事件 `teammate.tool.started/completed` 的载荷）；（`Kind` 字段已退役 2026-11-11，词表与判据同权限路由组表口径，前端按 Name 查快照目录。） |
 | `teammate_session_live.go` | `TeammateSessionLiveView`：**当前 teammate 会话**的实时只读投影（默认页 + `offset/limit/total/has_more` 分页；只投影 user/assistant 两类）。 |
 | `subagent_recovery.go` | 子代理中断恢复的只读投影。 |
 | `tree.go` | 工作树（Work Tree）只读元数据：只含路径/名称/类型/大小/计数，绝不携带文件内容。 |

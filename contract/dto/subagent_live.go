@@ -113,10 +113,9 @@ type SubagentTool struct {
 	Result    string          `json:"result,omitempty"`
 	Error     string          `json:"error,omitempty"`
 	Status    ToolEventStatus `json:"status"` // running | success | error
-	// Kind 是工具能力/权限类别（read | write | bash | computer | async | web |
-	// plugin；空 = 未知，前端按空回退）。判据唯一落在 backend/tool/registry.KindOf，
-	// 本结构只携带判据的读数，不复制判据。旧事件无 kind ⇒ 空串，wire 逐字兼容。
-	Kind       string    `json:"kind,omitempty"`
+	// 注意：本结构刻意**不带**工具分类字段（历史上的 Kind 已退役，2026-11-11）。
+	// 分类判据唯一在权限路由组表（backend/limit/policy.RoutePermissionGroup），
+	// 前端按 Name 查 runtime 快照的 tool_permission_groups 目录取权限组。
 	StartedAt  time.Time `json:"started_at,omitempty"`
 	DurationMS int64     `json:"duration_ms,omitempty"`
 }
@@ -133,10 +132,7 @@ type SubagentToolEvent struct {
 	Result    string          `json:"result,omitempty"`
 	Error     string          `json:"error,omitempty"`
 	Status    ToolEventStatus `json:"status"`
-	// Kind 是工具能力/权限类别（read | write | bash | computer | async | web |
-	// plugin；空 = 未知，前端按空回退）。判据唯一落在 backend/tool/registry.KindOf，
-	// 本结构只携带判据的读数，不复制判据。旧事件无 kind ⇒ 空串，wire 逐字兼容。
-	Kind      string        `json:"kind,omitempty"`
+	// 注意：本结构刻意**不带**工具分类字段（同 SubagentTool，Kind 已退役）。
 	StartedAt time.Time     `json:"started_at,omitempty"`
 	Duration  time.Duration `json:"duration,omitempty"`
 }

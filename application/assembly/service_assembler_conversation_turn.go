@@ -320,7 +320,7 @@ func (service *Service) assembleConversationTurnComponents() {
 		},
 		StreamedAssistantText: service.components.conversationStreamRuntime.StreamedAssistantTextLocked,
 		AppendToolLocked: func(sessionID, name, id, arguments, messageID string, active bool) model.Message {
-			tool := &model.ToolCall{ID: id, Name: name, Arguments: arguments, Status: dto.ToolEventRunning, Kind: service.toolKindOf()(name)}
+			tool := &model.ToolCall{ID: id, Name: name, Arguments: arguments, Status: dto.ToolEventRunning}
 			origin := model.MessageOrigin{
 				ID: messageID, RoleName: model.RoleNameMain, RoleSessionID: sessionID,
 				RoundID: service.components.tasks.RoleRoundFor(sessionID),
@@ -369,8 +369,6 @@ func (service *Service) assembleConversationTurnComponents() {
 			return dto.ToolEventError, service.components.errorPresentation.PresentToolError(name, toolErr)
 		},
 		BoundToolResult: service.boundToolResultForSnapshot,
-		// ToolKindOf 注入工具类别判据端口（唯一判据在 backend/tool/registry.KindOf）。
-		ToolKindOf: service.toolKindOf(),
 		MutateTool: func(sessionID, id string, update *model.ToolCall) {
 			service.components.view.SessionViewMutateLocked(sessionID, func(view *sessioncase.View) {
 				for index := len(view.Conversation) - 1; index >= 0; index-- {
@@ -378,7 +376,6 @@ func (service *Service) assembleConversationTurnComponents() {
 					if tool != nil && tool.ID == id {
 						tool.Status, tool.Result, tool.Error, tool.Duration = update.Status, update.Result, update.Error, update.Duration
 						tool.ResultRef, tool.Truncated, tool.TotalChars = update.ResultRef, update.Truncated, update.TotalChars
-						tool.Kind = update.Kind
 						return
 					}
 				}
@@ -390,7 +387,6 @@ func (service *Service) assembleConversationTurnComponents() {
 			return *service.components.view.AppendMessageWithOriginLockedFor(sessionID, "tool_result", content, &model.ToolCall{
 				ID: id, Name: name, Result: content, Error: errorText, Status: status,
 				Duration: duration, ResultRef: ref, Truncated: truncated, TotalChars: totalChars,
-				Kind: service.toolKindOf()(name),
 			}, model.MessageOrigin{
 				ID: messageID, RoleName: model.RoleNameMain, RoleSessionID: sessionID,
 				RoundID: service.components.tasks.RoleRoundFor(sessionID),

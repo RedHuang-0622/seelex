@@ -52,12 +52,12 @@ test("agent records use the main conversation model, including paired tools", ()
       { id: "m3", kind: "assistant", role: "assistant", content: "先读取文件。" },
       {
         id: "m4", kind: "tool_call", role: "assistant",
-        tool_name: "read_file", tool_call_id: "call-1", tool_kind: "read",
+        tool_name: "read_file", tool_call_id: "call-1",
         content: "{\"path\":\"README.md\"}", status: "requested"
       },
       {
         id: "m5", kind: "tool_result", role: "tool",
-        tool_name: "read_file", tool_call_id: "call-1", tool_kind: "read",
+        tool_name: "read_file", tool_call_id: "call-1",
         content: "README body", status: "success"
       },
       {
@@ -70,10 +70,11 @@ test("agent records use the main conversation model, including paired tools", ()
   assert.equal(messages.some(message => String(message.content).includes("internal prompt")), false);
   assert.equal(messages.find(message => message.id === "m2").role, "user");
   assert.equal(messages.find(message => message.id === "m4").tool.id, "call-1");
-  assert.equal(messages.find(message => message.id === "m4").tool.toolKind, "read");
+  // 分类图标不在记录上携带（tool_kind 已退役）：映射只保工具名，渲染层按 name
+  // 查快照目录（tool-permission-icon.js）。
+  assert.equal(messages.find(message => message.id === "m4").tool.name, "read_file");
   assert.equal(messages.find(message => message.id === "m5").role, "tool_result");
-  assert.equal(messages.find(message => message.id === "m5").tool.toolKind, "read");
-  assert.equal(messages.find(message => message.id === "m6").tool.toolKind, "", "旧记录无 tool_kind 时回退空串");
+  assert.equal(messages.find(message => message.id === "m6").tool.name, "bash");
 });
 
 test("one shared panel renders the conversation body and a per-session composer", () => {

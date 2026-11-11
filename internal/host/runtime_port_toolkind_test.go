@@ -11,12 +11,13 @@ import (
 	"github.com/RedHuang-0622/seelex/internal/host"
 )
 
-// TestRuntimePortExposesToolKindOf 钉住组合根转发壳的 ToolKindOf 断链：
-// application/assembly 的 toolKindOf() 经 contract.ToolKindOfFor(service.Deps.Runtime)
-// 取判据，RuntimePort 若不转发 ToolKindOf，类型断言失败 → 判据为 nil → kind 恒空串，
-// 前端所有工具图标回退 terminal。判据本体唯一在 backend/tool/registry.KindOf，
-// 本测试只验证转发链路，不复制判据。
-func TestRuntimePortExposesToolKindOf(t *testing.T) {
+// TestRuntimePortExposesToolPermissionGroups 钉住组合根转发壳的目录断链：
+// application/assembly 的 toolPermissionGroups() 经
+// contract.ToolPermissionGroupsFor(service.Deps.Runtime) 取目录，RuntimePort 若
+// 不转发 ToolPermissionGroups，类型断言失败 → 目录为 nil → 前端所有工具图标
+// 回退 terminal（组合根断链的历史病灶，转发必须显式）。判据本体唯一在
+// backend/limit/policy 路由组表，本测试只验证转发链路，不复制判据。
+func TestRuntimePortExposesToolPermissionGroups(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "accounts.yaml")
 	config := []byte("roles:\n  agent:\n    - model: test-model\n      base_url: http://localhost\n      api_key: test-only\n")
 	if err := os.WriteFile(configPath, config, 0o644); err != nil {
@@ -31,14 +32,14 @@ func TestRuntimePortExposesToolKindOf(t *testing.T) {
 	defer runtime.Shutdown()
 
 	port := host.RuntimePort{Runtime: runtime}
-	kindOf := contract.ToolKindOfFor(port)
-	if kindOf == nil {
-		t.Fatal("contract.ToolKindOfFor(host.RuntimePort) = nil：RuntimePort 未转发 ToolKindOf，判据断链")
+	catalog := contract.ToolPermissionGroupsFor(port)
+	if catalog == nil {
+		t.Fatal("contract.ToolPermissionGroupsFor(host.RuntimePort) = nil：RuntimePort 未转发 ToolPermissionGroups，目录断链")
 	}
-	if got := kindOf("bash"); got != "bash" {
-		t.Fatalf("kindOf(bash) = %q, want bash", got)
+	if got := catalog["bash"]; got != "bash" {
+		t.Fatalf("catalog[bash] = %q, want bash", got)
 	}
-	if got := kindOf("computer_click"); got != "computer" {
-		t.Fatalf("kindOf(computer_click) = %q, want computer", got)
+	if got := catalog["edit_file"]; got != "rw" {
+		t.Fatalf("catalog[edit_file] = %q, want rw（LMRW：ssh 声明名被 rw 覆盖）", got)
 	}
 }
