@@ -5,7 +5,11 @@
 ## 职责
 
 - 在一条**已连上**的双工字节流上完成 `hello` 握手，并比对 `proto_version` 与 `expected_hub`（认错板子比连不上更危险）。
-- 命令面同步调用：命令-回执按 `id` 配对，超时抛错（缺省 15s）。
+- 命令面同步调用：命令-回执按 `id` 配对，超时抛错（缺省 15s）；可能触发
+  "先唤醒 sessiond 再执行"的方法（`session.resume` / `session.delete` /
+  `session.archive` / `conversation.chat` / `turn.on`）改用唤醒预算
+  `LifecycleWakeBudget`（35s）——板侧 waitBind 预算 20s > 缺省 15s，按缺省走必然
+  在唤醒完成前超时（症状：休眠会话删不掉、对休眠会话发消息 HOST_UNREACHABLE）。
 - 推送面异步投递：单读循环、`(session_id, seq)` 去重（D15 允许至少一次）、队满丢**最新**并合成一条 `local.gap`。
 - `frontend.close` / `board.shutdown`：单个关闭只吊销调用方；全局关闭使用
   `wait=true`，让 hub 先收 sessiond，再收 frontend，最后退出自身。
@@ -23,7 +27,7 @@
 | 文件 | 职责 |
 |---|---|
 | `client.go` | `Options` / `Link` / `Client`：握手、命令-回执配对、读循环、去重、队满丢最新 + `local.gap`、`ListSessions` / `StartTurn` / `StopTurn` / `Observe` / `Ack` / `Close` |
-| `read.go` | 只读面 `Snapshot` / `History` / `Attach`（v23 原子挂接，含补读页→行投影 `rowsOfDurableEvents`） / `Events` / `AnswerInteraction` + `CodeOf(err)` 取线上错误码 |
+| `read.go` | 只读面 `Snapshot` / `History` / `Attach`（v23 原子挂接，v24 增 `noWake` 参数透传 `no_wake`；含补读页→行投影 `rowsOfDurableEvents`） / `Events` / `AnswerInteraction` + `CodeOf(err)` 取线上错误码 |
 | `orphan.go` | `orphan.list` / `orphan.dispose` 的客户端 |
 | `p1_reads.go` | tool/reference/role、账户读/选择与 `workspace.read` 的会话路由客户端。 |
 

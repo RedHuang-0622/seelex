@@ -23,7 +23,7 @@
 | 文件 | 职责 |
 |---|---|
 | `port.go` | 列表 / 回合 / 观察者三面 + 推送模型（`Push`、`HostEventView`、`PushLocalGap`） |
-| `read.go` | 只读三面（`Reads` / `Answers`）+ `Row` / `Window` / `Interaction` |
+| `read.go` | 只读三面（`Reads` / `Answers`）+ 原子挂接（`Attacher`，`Attach` 的 `noWake` 参数声明"后台轮询不拉起宿主"）+ `Row` / `Window` / `Interaction` / `Attachment` |
 | `orphan.go` | 孤儿审批面（`OrphanDisposals` + `OrphanBasis` / `OrphanDisposeReceipt`，契约 v4） |
 
 ## 核心实现

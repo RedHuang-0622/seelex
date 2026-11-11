@@ -124,7 +124,7 @@ func (c *Client) AnswerInteraction(ctx context.Context, request port.AnswerReque
 	}, nil
 }
 
-// Attach 一次原子挂接（`session.attach`，v23）。
+// Attach 一次原子挂接（`session.attach`，v23；v24 增 noWake）。
 //
 // afterSourceSeq 是驱动本地缓存的书签（0 = 无可信缓存，走整份基线）；
 // knownHostEpoch 是缓存建立时的宿主期号（0 = 未知）。回执里的 Snapshot 与
@@ -132,15 +132,19 @@ func (c *Client) AnswerInteraction(ctx context.Context, request port.AnswerReque
 // 表示旧缓存必须整份重装。它只读、幂等：切换会话时用一次 Attach 取代
 // "关旧订阅 → 拉快照 → 开新订阅"三段式里的"拉快照"段，切换空窗由订阅游标
 // （FromCursor）与补读页共同闭合。
+//
+// noWake=true = 后台书签轮询：宿主未绑定时板子不拉起宿主进程，直接回
+// HOST_UNREACHABLE（防"唤醒↔淘汰"死循环）；前台（用户回到会话）传 false。
 func (c *Client) Attach(
 	ctx context.Context,
 	sessionID string,
 	afterSourceSeq, knownHostEpoch uint64,
 	limit int,
+	noWake bool,
 ) (port.Attachment, error) {
 	params := contracthub.SessionAttachParams{
 		SessionID: sessionID, AfterSourceSeq: afterSourceSeq,
-		KnownHostEpoch: knownHostEpoch, Limit: limit,
+		KnownHostEpoch: knownHostEpoch, Limit: limit, NoWake: noWake,
 	}
 	if err := params.Validate(); err != nil {
 		return port.Attachment{}, err

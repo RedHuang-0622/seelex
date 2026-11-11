@@ -575,7 +575,8 @@ func (v *DriverView) snapshotLocked(ctx context.Context) (protocol.Snapshot, err
 	if bookmark := v.bookmarks[sessionID]; bookmark != nil {
 		afterSeq, knownEpoch = bookmark.watermark, bookmark.hostEpoch
 	}
-	attachment, err := attacher.Attach(ctx, sessionID, afterSeq, knownEpoch, 0)
+	// 前台快照路径：noWake=false——用户正在看这个会话，宿主不在时必须照常唤醒。
+	attachment, err := attacher.Attach(ctx, sessionID, afterSeq, knownEpoch, 0, false)
 	if err != nil {
 		// 会话已删除（hub 删除广播的另一半）：本地书签是派生缓存，随会话退场。
 		// 后台同步与下次误访问都会干净地停在"会话不存在"，不留下永久退避。

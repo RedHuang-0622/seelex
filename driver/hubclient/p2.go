@@ -118,7 +118,11 @@ func (c *Client) Chat(
 	if err := params.Validate(); err != nil {
 		return dto.ChatReceipt{}, err
 	}
-	reply, err := c.call(ctx, contracthub.MethodConversationChat, params)
+	// conversation.chat 可能触发"先唤醒 sessiond 再投递"（宿主不在时板侧走激活门）：
+	// 板侧 waitBind 预算 20s > 缺省 CallTimeout 15s，按缺省走必然在唤醒完成前
+	// 超时（用户对休眠会话发消息得到 HOST_UNREACHABLE）。走唤醒预算，理由与
+	// session.resume / session.delete / session.archive 同一（见 LifecycleWakeBudget）。
+	reply, err := c.callWithTimeout(ctx, contracthub.MethodConversationChat, params, LifecycleWakeBudget)
 	if err != nil {
 		return dto.ChatReceipt{}, err
 	}

@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// session.attach（v23 新增）：驱动回会话的**一次原子挂接**。
+// session.attach（v23 新增，v24 扩展）：驱动回会话的**一次原子挂接**。
 //
 // 它取代的是"先关旧订阅 → 拉快照 → 再建新订阅"的三段式：三段之间是**没人负责的
 // 空窗**，空窗里产生的事件永久丢失（切换丢消息、迟到补显的根）。Attach 把三段
@@ -28,6 +28,12 @@ type SessionAttachParams struct {
 	KnownHostEpoch uint64 `json:"known_host_epoch,omitempty"`
 	// Limit 是基线一屏的窗口上限（<=0 用板子的 limits.history_window）。
 	Limit int `json:"limit,omitempty"`
+	// NoWake 是请求方的唤醒声明（v24 新增，可选；缺省 false = 既有前台语义）：
+	// true 表示这是**后台书签轮询**——宿主未绑定时板子不得拉起宿主进程，直接回
+	// HOST_UNREACHABLE。被 LRU 淘汰的会话若被后台轮询唤醒复活，板上会出现
+	// "唤醒↔淘汰"死循环（epoch 持续攀升、进程堆积）；用户真正回到该会话时走
+	// 前台 attach（NoWake=false），照常唤醒。
+	NoWake bool `json:"no_wake,omitempty"`
 }
 
 // Validate 校验参数形状。

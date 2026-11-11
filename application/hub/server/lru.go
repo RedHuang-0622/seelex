@@ -195,8 +195,13 @@ func (s *Server) sweep(ctx context.Context) {
 	decisions := apphub.SelectEvictions(s.candidates(ctx), s.opts.Now().UTC(), s.limits())
 	for _, decision := range decisions {
 		if err := s.evictLocked(ctx, decision.SessionID, decision.Cause); err != nil {
-			// 淘汰失败不改判据：留一行日志，下次决策点再来。
-			s.logf("淘汰未完成：session=%s cause=%s err=%v", decision.SessionID, decision.Cause, err)
+			// 淘汰失败不改判据：留一行日志，下次决策点再来。pid 若可取
+			// （宿主仍在路由表里）一并记，现场排查不用再对一遍路由表。
+			pid := 0
+			if upid, _, bound := s.hostBindingOf(decision.SessionID); bound {
+				pid = upid.PID
+			}
+			s.logf("淘汰未完成：session=%s cause=%s pid=%d err=%v", decision.SessionID, decision.Cause, pid, err)
 		}
 	}
 }
@@ -244,7 +249,13 @@ func (s *Server) evictLocked(ctx context.Context, sessionID string, cause apphub
 	}
 	if !drained {
 		// 3) 最后手段：kill（立即死、不 drained）。租约留给 TTL，绝不等它"应该写完了"。
-		_ = s.KillHost(sessionID, "淘汰超时或 drain 失败")
+		// kill 失败不再裸吞（v24，RC-2 观测面）：吞掉后"淘汰失败但进程还活着"只能靠
+		// epoch 攀升倒推——把 session / epoch / reason 留在日志里，现场一查便知。
+		const killReason = "淘汰超时或 drain 失败"
+		if killErr := s.KillHost(sessionID, killReason); killErr != nil {
+			s.logf("淘汰兜底 kill 未送达：session=%s epoch=%d reason=%s err=%v",
+				sessionID, upid.Epoch, killReason, killErr)
+		}
 		s.waitUnbind(ctx, sessionID, 2*time.Second)
 	}
 	// 4) 主动交还写权（保留 epoch，下一次授予 +1）。持有者已经 deregister 时

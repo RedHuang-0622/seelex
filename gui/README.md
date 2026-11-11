@@ -289,12 +289,15 @@ application 在事件投递端判定，Bridge 不保存 `currentSessionID` 副�
 
 后台同步（B4，`session_background.go`）：装配处（`split_frontend_gui.go`）对
 `DriverView.StartBackgroundSync(ctx)` 启动每会话书签轮询——每 5s 对 ≤8 个非当前
-会话按书签 Attach，把 watermark 推到最新；失败进 60s 退避，书签表上界 32 按
+会话按书签 Attach（v24 `noWake=true`：宿主未绑定时板子**不拉起宿主进程**，直接回
+`HOST_UNREACHABLE`；否则被 LRU 淘汰的会话会被轮询唤醒复活，hub 陷入"唤醒↔淘汰"
+死循环），把 watermark 推到最新；失败进 60s 退避，书签表上界 32 按
 lastAttempt LRU 裁剪。**只推进书签、不缓存行数据**：行渲染永远走 attach 基线
-一条投影路径。淘汰失效不用专门订阅——会话被 LRU 淘汰后 attach 回 `resync=full`
-或 `HOST_UNREACHABLE`（前者就地换书签，后者退避），正确性已覆盖；板侧的
-`{"kind":"evicted"}` board_event 广播（lru.go 已有）当前会话过滤订阅收不到
-@board 流，消费留待订阅模型需要它时再接。
+一条投影路径。前台挂接（`snapshotLocked` / `Bridge.AttachSession`，用户回到会话）
+保持 `noWake=false`，宿主不在时照常唤醒。淘汰失效不用专门订阅——会话被 LRU
+淘汰后 attach 回 `resync=full` 或 `HOST_UNREACHABLE`（前者就地换书签，后者退避），
+正确性已覆盖；板侧的 `{"kind":"evicted"}` board_event 广播（lru.go 已有）当前
+会话过滤订阅收不到 @board 流，消费留待订阅模型需要它时再接。
 
 子代理 `subagent.changed`、`subagent.tool.started`、`subagent.tool.completed` 与其他 Application Event 使用同一 relay，不在 Bridge 内改写 payload。`tool_full_chain_test.go` 从 `Bridge.Submit` 进入，覆盖 ToolHookBridge → Application/EventHub → Bridge emitter → `seelex:event`，并验证 `Bridge.SetFullAccess(true)` 会释放既有审批、投影 Snapshot、relay `runtime.changed`。
 

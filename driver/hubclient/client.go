@@ -223,9 +223,10 @@ func (c *Client) call(ctx context.Context, method string, params any) (contracth
 }
 
 // callWithTimeout 是 call 的显式超时变体：timeout<=0 用 CallTimeout。
-// 生命周期方法（resume/delete/archive）可能触发"先唤醒 sessiond 再执行"，
-// 板侧 waitBind 预算（20s）长于缺省 CallTimeout（15s）——按缺省走必然在
-// 唤醒完成前超时（症状：休眠会话删不掉、resume 反复"未唤醒"）。
+// 生命周期方法（resume/delete/archive）与可能触发唤醒的投递面（conversation.chat
+// / turn.on）可能先"唤醒 sessiond 再执行"，板侧 waitBind 预算（20s）长于缺省
+// CallTimeout（15s）——按缺省走必然在唤醒完成前超时（症状：休眠会话删不掉、
+// resume 反复"未唤醒"、对休眠会话发消息 HOST_UNREACHABLE）。
 func (c *Client) callWithTimeout(ctx context.Context, method string, params any, timeout time.Duration) (contracthub.Frame, error) {
 	if ctx == nil {
 		// nil 不是"永不取消"：本地内部调用（握手、注销）不传 ctx，用 Background。
@@ -459,7 +460,10 @@ func (c *Client) StartTurn(ctx context.Context, request port.TurnRequest) (port.
 	}{SessionID: request.SessionID, ClientMsgID: request.ClientMsgID}
 	params.Input.Text = request.Text
 	params.Input.Attachments = request.Attachments
-	reply, err := c.call(ctx, contracthub.MethodTurnOn, params)
+	// turn.on 可能触发"先唤醒 sessiond 再投递"（hostlink 对宿主不在的会话先 Wake）：
+	// 板侧 waitBind 预算 20s > 缺省 CallTimeout 15s——按缺省走必然在唤醒完成前超时。
+	// 走唤醒预算，理由与 session.resume / session.delete / session.archive 同一。
+	reply, err := c.callWithTimeout(ctx, contracthub.MethodTurnOn, params, LifecycleWakeBudget)
 	if err != nil {
 		return port.TurnReceipt{}, err
 	}
@@ -665,7 +669,7 @@ func (c *Client) Close() error {
 	return nil
 }
 
-// LifecycleWakeBudget 是可能触发"先唤醒 sessiond 再执行"的生命周期方法
-// （session.resume / session.delete / session.archive）的回执预算：板侧
-// waitBind 上限 20s，缺省 CallTimeout（15s）必然在唤醒完成前超时。
+// LifecycleWakeBudget 是可能触发"先唤醒 sessiond 再执行"的方法
+// （session.resume / session.delete / session.archive / conversation.chat / turn.on）
+// 的回执预算：板侧 waitBind 上限 20s，缺省 CallTimeout（15s）必然在唤醒完成前超时。
 const LifecycleWakeBudget = 35 * time.Second

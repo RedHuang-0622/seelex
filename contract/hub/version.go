@@ -185,4 +185,10 @@ package hub
 //     重装（resync=full）。升版理由与 v2 同一把尺：旧板子认不出这个方法名，
 //     必须让它显式回 UNKNOWN_METHOD，而不是让驱动退回三段式切换还自以为成功。
 //     **只加不删**：既有方法、帧字段、错误码零改动。
-const ProtoVersion = 23
+//
+//   - v24：`session.attach` 参数新增可选 `no_wake`（bool，缺省 false）。true =
+//     后台书签轮询：宿主未绑定时板子直接回 HOST_UNREACHABLE，**不得**拉起宿主
+//     进程——被 LRU 淘汰的会话若被轮询唤醒复活，会出现"唤醒↔淘汰"死循环。
+//     可选字段新增、向后兼容；旧驱动不带该字段时语义与 v23 完全一致（前台，
+//     照常唤醒）。**只加不删**。
+const ProtoVersion = 24

@@ -384,7 +384,7 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 		}
 	}
 	if len(seen) != 87 {
-		t.Fatalf("方法总数 = %d，期望 87（v23 新增 session.attach）", len(seen))
+		t.Fatalf("方法总数 = %d，期望 87（v23 新增 session.attach；v24 只加可选参数 no_wake，方法总数不变）", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")

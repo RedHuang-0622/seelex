@@ -565,7 +565,8 @@ func (bridge *Bridge) AttachSession(
 	if !ok {
 		return port.Attachment{}, errors.New("gui: session.attach 未装配（读面不支持挂接）")
 	}
-	return attacher.Attach(bridge.requestContext(), sessionID, afterSourceSeq, knownHostEpoch, limit)
+	// 前台路径（用户回到会话）：noWake=false，宿主不在时照常唤醒。
+	return attacher.Attach(bridge.requestContext(), sessionID, afterSourceSeq, knownHostEpoch, limit, false)
 }
 
 // applyBoardEvent 清理板级事实涉及的本地缓存（B4 删除联动）：

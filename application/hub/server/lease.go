@@ -242,6 +242,7 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	// `Current` 的契约是过期也把旧行交回来（配 ErrLeaseNotFound），所以这里既能
 	// 拿到 PreviousEpoch，也能拿到"它已经过期了"这件事。
 	previous, _ := arbiter.Current(ctx, upid.SessionID)
+	previous = s.previousHostReadout(ctx, previous, upid.SessionID)
 	candidate := contracthub.Lease{
 		SessionID: upid.SessionID,
 		Epoch:     upid.Epoch,
@@ -465,9 +466,9 @@ type hostDeregisterResult struct {
 
 // handleHostDeregister 交还写权（保留 epoch，下一次授予继续 +1）。
 //
-// 进程**崩溃**不走这里：崩溃由租约到期接管（D10），不靠 PID 判活、也不靠
-// "连接断了就放权"——连接断掉可能只是网络/管道故障，静默放权会让两个宿主都
-// 以为自己能写。所以断连时本文件只摘掉路由，不释放租约。
+// 进程**崩溃**不走这里：崩溃由连接 EOF → dropHost 主动释放租约（v24，RC-2）与
+// TTL 到期接管兜底，不靠 PID 判活。释放租约不影响写权安全——旧宿主复活继续写
+// 会被 EPOCH_STALE fencing 拦住（fencing 论证见 dropHost 注释）。
 func handleHostDeregister(ctx context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	arbiter, refused := s.leaseArbiter()
 	if refused != nil {
@@ -506,6 +507,34 @@ func (s *Server) leaseArbiter() (apphub.LeaseArbiter, *contracthub.ProtocolError
 			"hub 启动时用 --store-path 指向数据根（sessions-json 的上层目录）：没有持久 epoch 就不该仲裁写权")
 	}
 	return s.opts.Leases, nil
+}
+
+// previousHostReadout 取"上一任是谁"的解释性读数（RC-2 释放租约后的归属兜底）。
+//
+// 主读数是 store 的 `Current`：过期租约也把旧行交回来，足够解释"上一任是谁"。
+// v24 起宿主异常死亡会在断连时主动 Release（dropHost，RC-2）——Release 保留
+// epoch 但清掉 Holder，`Current` 读不出持有者，而崩溃恢复的期号归属
+// （interrupted.previous_epoch、takeover 判定，判据见 test/sessiond_recover_test.go）
+// 需要这个事实。此时退回**索引行**：noteHostRegistered 在每次授予成功时把
+// UPID 写进索引（持久），断连释放不清它（MarkDormant 只在 deregister/evict
+// 路径调用）。
+//
+// 边界：读数仍只用于**解释**与"是否接管"的判定，不参与授予——授予的唯一依据
+// 仍是 Acquire（D9）。索引行缺席或 epoch=0（首次注册、deregister 后已 dormant）
+// 时如实交回 Current 的零值：干净的交还本来就该按"非接管"解释。
+func (s *Server) previousHostReadout(ctx context.Context, current contracthub.Lease, sessionID string) contracthub.Lease {
+	if current.Epoch > 0 || s.opts.Index == nil {
+		return current
+	}
+	entry, err := s.opts.Index.Get(ctx, sessionID)
+	if err != nil || entry.UPID.Epoch == 0 || entry.UPID.SessionID != sessionID {
+		return current
+	}
+	return contracthub.Lease{
+		SessionID: sessionID,
+		Epoch:     entry.UPID.Epoch,
+		UPID:      entry.UPID,
+	}
 }
 
 // leaseRevokedNotice 是推给旧持有者的 `host.lease_revoked` 载荷。
@@ -596,22 +625,54 @@ func (s *Server) touchHost(conn *connState, lease contracthub.Lease, now time.Ti
 }
 
 // dropHost 摘掉一条连接的全部路由（连接结束 / 主动 deregister）。
+//
+// 摘路由之后，对"因此不再有任何绑定"的每个会话**主动释放写权租约**（v24，RC-2）：
+// 宿主进程异常死亡时连接 EOF 走到这里，若只摘路由，租约要等 TTL（30s）过期才
+// 允许接管——期间每次唤醒的新宿主吃 LEASE_HELD 自退，用户输入 20s 内必然
+// HOST_UNREACHABLE。主动释放把"新宿主多久能接管"从 ~30s 压到立即。
+//
+// 为什么释放是安全的（fencing 论证）：租约是**活性记账，不是写权归属真相**——
+// "谁在写"的每一次判定都由 store 在写入时现场 fence（fenceWrite 读 Current）。
+// 释放后旧宿主若仍活着继续写：store 读不到有效租约（fail-closed）或读到更新的
+// epoch，一律 EPOCH_STALE 拒绝。所以释放租约只影响"新宿主多久能接管"，
+// 不影响写权安全；静默放权会造出双写的那条老路（D10）靠的正是 fencing 而不是
+// "租约还挂着"。
+//
+// 为什么用 Background：调用点遍布 serveConn（无 ctx）、sendHostFrame 失败路径与
+// deregister handler，穿 ctx 要改一串无收益的签名；Release 是一次本地 store 写
+// （有界、快），取消语义对"活性记账的注销"没有意义。
+//
+// deregister 路径（handleHostDeregister）先 Release 再 dropHost——这里会拿到
+// "租约已释放/无持有者"，按正常结局处理，不算错误。
 func (s *Server) dropHost(conn *connState) {
 	if conn == nil {
 		return
 	}
 	s.hostMu.Lock()
+	// orphaned 只在"会话因此不再有任何绑定"时成对收集（sessionID, upid）：
+	// 还有别的连接挂着（例如换连接重注册的瞬间）说明写权路由还在，不释放。
+	// upid 必须在删除绑定**之前**捕获：删完就查不到了，而 Release 要带完整 UPID。
+	type orphanedLease struct {
+		sessionID string
+		upid      contracthub.UPID
+	}
 	emptied := make([]string, 0, 2)
+	orphaned := make([]orphanedLease, 0, 2)
 	for sessionID, entries := range s.hosts {
-		if _, tracked := entries[conn]; tracked {
+		if binding, tracked := entries[conn]; tracked {
 			delete(entries, conn)
 			if len(entries) == 0 {
 				delete(s.hosts, sessionID)
 				emptied = append(emptied, sessionID)
+				orphaned = append(orphaned, orphanedLease{sessionID: sessionID, upid: binding.upid})
 			}
 		}
 	}
 	s.hostMu.Unlock()
+	// 断连释放租约（RC-2）。
+	for _, lease := range orphaned {
+		s.releaseOrphanedLease(context.Background(), lease.sessionID, lease.upid)
+	}
 	// 承载可观测（P0）：这条连接走了、而且这个会话不再有别的连接 → 登记行也走。
 	// 留一行"看起来还在承载"的幽灵比没有这一行更坏（读的人会去找一个不存在的 pid）。
 	for _, sessionID := range emptied {
@@ -619,6 +680,32 @@ func (s *Server) dropHost(conn *connState) {
 	}
 	if len(emptied) > 0 {
 		s.signalIdleHub()
+	}
+}
+
+// releaseOrphanedLease 释放一版因连接断开而失去持有者的写权租约。
+//
+// EPOCH_STALE / 无持有者 = 正常结局（宿主已主动交还，或已被下一任接管），只记
+// 日志：deregister 路径先 Release 再 dropHost，这里必然命中该分支。其余失败也只
+// 记日志不回错误——调用方是连接收尾路径，没有"回给谁"；真正兜底的是 TTL。
+func (s *Server) releaseOrphanedLease(ctx context.Context, sessionID string, upid contracthub.UPID) {
+	arbiter, refused := s.leaseArbiter()
+	if refused != nil || arbiter == nil {
+		// 未装配仲裁（无 --store-path）：没有租约可放，不是错误。
+		return
+	}
+	err := arbiter.Release(ctx, upid)
+	switch {
+	case err == nil:
+		s.logf("断连释放租约：session=%s epoch=%d pid=%d（下一任可用 epoch=0 立即接管）",
+			sessionID, upid.Epoch, upid.PID)
+	case errors.Is(err, apphub.ErrLeaseStale), errors.Is(err, apphub.ErrLeaseNotFound):
+		// 已被接管或已交还：正常结局。
+		s.logf("断连释放租约跳过（租约已交还或已被接管）：session=%s epoch=%d: %v",
+			sessionID, upid.Epoch, err)
+	default:
+		s.logf("断连释放租约失败（TTL 兜底，接管延后到租约到期）：session=%s epoch=%d: %v",
+			sessionID, upid.Epoch, err)
 	}
 }
 

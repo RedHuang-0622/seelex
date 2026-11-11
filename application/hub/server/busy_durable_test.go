@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -213,7 +214,12 @@ func TestOpenJobIsReassertedByOwningHostAfterHubRestart(t *testing.T) {
 	if err := before.server.Close(); err != nil {
 		t.Fatalf("关板 A: %v", err)
 	}
-	if err := leases.Release(context.Background(), upid); err != nil {
+	// v24 起连接收尾（dropHost）会主动释放租约（RC-2），这里的显式交还通常命中
+	// "已释放"；容忍该结局——判据的本意是"B 板上宿主 B 能注册"，下面的
+	// mustRegister 会抓住 LEASE_HELD。显式 Release 保留为兜底（例如释放语义
+	// 再调整时不至于漏）。
+	if err := leases.Release(context.Background(), upid); err != nil &&
+		!errors.Is(err, apphub.ErrLeaseNotFound) && !errors.Is(err, apphub.ErrLeaseStale) {
 		t.Fatalf("交还旧宿主租约: %v", err)
 	}
 

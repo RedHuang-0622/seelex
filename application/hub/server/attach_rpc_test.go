@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -101,4 +103,62 @@ func TestSessionAttachUnknownSessionIsNotFound(t *testing.T) {
 	c := h.dialAndHello()
 	expectCode(t, c.request(contracthub.MethodSessionAttach,
 		contracthub.SessionAttachParams{SessionID: "no-such"}), contracthub.ErrCodeSessionNotFound)
+}
+
+// launchCounter 统计 Wake→Launch 次数（判据：NoWake 不得拉起进程）。
+type launchCounter struct {
+	mu       sync.Mutex
+	launches int
+}
+
+func (c *launchCounter) launcher() apphub.HostLauncher {
+	return activationLauncher(func(_ context.Context, _ apphub.LaunchRequest) error {
+		c.mu.Lock()
+		c.launches++
+		c.mu.Unlock()
+		return nil
+	})
+}
+
+func (c *launchCounter) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.launches
+}
+
+// TestSessionAttachNoWakeDoesNotLaunchHost —— 后台书签轮询（no_wake=true）在宿主
+// 未绑定时必须显式回 HOST_UNREACHABLE，**不得**拉起宿主进程：被 LRU 淘汰的会话
+// 若被轮询唤醒复活，就会形成"唤醒↔淘汰"死循环（epoch 持续攀升、进程堆积）。
+func TestSessionAttachNoWakeDoesNotLaunchHost(t *testing.T) {
+	launches := &launchCounter{}
+	h := newHarnessWithOptions(t, Options{Index: attachIndex(t, 7), Reads: newFakeReads(120),
+		Launcher: launches.launcher(), WakeTimeout: 2 * time.Second,
+		Now: func() time.Time { return fixedNow }})
+	c := h.dialAndHello()
+
+	expectCode(t, c.request(contracthub.MethodSessionAttach, contracthub.SessionAttachParams{
+		SessionID: "sess-attach", NoWake: true,
+	}), contracthub.ErrCodeHostUnreachable)
+	if n := launches.count(); n != 0 {
+		t.Fatalf("no_wake=true 拉起了宿主 %d 次，期望 0（后台轮询不唤醒）", n)
+	}
+}
+
+// TestSessionAttachForegroundStillWakes —— 前台挂接（no_wake 缺省 false）保持既有
+// 语义：宿主不在时照常 Wake 拉起。判据只看"确实拉起了"（launches==1）；不注入
+// Reads 才走真实宿主隧道读面（注入内存桩会绕过激活门）。唤醒的完整结果
+// （waitBind → 注册 → 读回）由激活门判据（host_activation_test.go）覆盖。
+func TestSessionAttachForegroundStillWakes(t *testing.T) {
+	launches := &launchCounter{}
+	h := newHarnessWithOptions(t, Options{Index: attachIndex(t, 7),
+		Launcher: launches.launcher(), WakeTimeout: 2 * time.Second,
+		Now: func() time.Time { return fixedNow }})
+	c := h.dialAndHello()
+
+	expectCode(t, c.request(contracthub.MethodSessionAttach, contracthub.SessionAttachParams{
+		SessionID: "sess-attach",
+	}), contracthub.ErrCodeHostUnreachable)
+	if n := launches.count(); n != 1 {
+		t.Fatalf("前台挂接拉起宿主 %d 次，期望 1（用户回到会话必须照常唤醒）", n)
+	}
 }

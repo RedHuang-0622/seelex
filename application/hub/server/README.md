@@ -128,11 +128,16 @@ v9 / v10 / v11 的 goal、P1 只读与账户/工作区读面沿用 `host.invoke`
 `METHOD_NOT_IMPLEMENTED`。`account.*` 回执只允许非秘密投影；`workspace.read`
 只接只读 op，工作区写仍在后续受限批次。
 
-`session.attach`（v23，`attach_rpc.go`）是既有读面的**编排**而非第二份读面：一次
-回执 = `session.snapshot` 形状的基线一屏与宿主视图现场 + source_seq 水位（视图的
-`conversation_revision`，视图缺席退回基线最大行号）+ 书签后经 `session.events`
-的持久补读页 + 索引里的宿主期号；缓存期号与当前宿主不一致时显式 `resync=full`
-并停发补读页。它只读、不申请租约，也不在任何全局锁内等待宿主回话。
+`session.attach`（v23，`attach_rpc.go`；v24 增 `no_wake`）是既有读面的**编排**而非
+第二份读面：一次回执 = `session.snapshot` 形状的基线一屏与宿主视图现场 + source_seq
+水位（视图的 `conversation_revision`，视图缺席退回基线最大行号）+ 书签后经
+`session.events` 的持久补读页 + 索引里的宿主期号；缓存期号与当前宿主不一致时显式
+`resync=full` 并停发补读页。它只读、不申请租约，也不在任何全局锁内等待宿主回话。
+`no_wake=true`（后台书签轮询，v24）是唯一例外闸门：路由表里没有活宿主时**不进**
+激活门、不拉起宿主进程，直接回 `HOST_UNREACHABLE`——被 LRU 淘汰的会话若被轮询
+唤醒复活，会出现"唤醒↔淘汰"死循环。该分支放在 `sessionEntry` 之后，保住
+`SESSION_NOT_FOUND` 优先于 `HOST_UNREACHABLE` 的错误码判据；前台挂接
+（缺省 false）照常经激活门唤醒。
 
 ## 租约仲裁（`wi-p1-lease`，决策 D9/D12/D28）
 
@@ -158,7 +163,17 @@ epoch 的真相**只在 store**（`<dataRoot>/sessions-json/lease/session-<hash>
 
 接管与撤销：竞争方用 `epoch=0` 申请即得 store 的 `旧值+1`；**授予的那一刻**向同会话
 仍在连着的旧持有者推 `host.lease_revoked`（载荷含 `revoked_epoch`/`current_epoch`/`reason`）。
-断连不释放租约（断线可能只是管道坏了）；崩溃由 TTL 到期接管，**不用 PID 判活**。
+断连（EOF / 写失败 / 换连接之外的收尾）由 `dropHost` 对"不再有任何绑定"的会话
+**主动释放租约**（v24，RC-2）：接管从"干等 TTL 30s"变为立即。释放是安全的，
+因为租约只是**活性记账不是归属真相**——旧宿主若仍活着继续写，`fenceWrite` 现场
+读 store（读不到有效租约 fail-closed，或读到更新的 epoch）必然 EPOCH_STALE 拒绝；
+释放只影响"新宿主多久能接管"，不影响写权安全。`Release` 返回 EPOCH_STALE /
+无持有者（deregister 已先交还，或已被接管）按正常结局记日志不算错误。崩溃
+接管仍**不用 PID 判活**；未装配仲裁（无 `--store-path`）时释放是空操作。
+释放只清 Holder 不清 epoch 行，`Current` 因此读不出持有者——崩溃恢复的期号
+归属（`interrupted.previous_epoch`）由 `previousHostReadout` 退回**持久索引行**
+兜底（`noteHostRegistered` 每次授予成功写入、断连释放不清它）；该读数仍只用于
+解释与"是否接管"判定，授予的唯一依据仍是 Acquire。
 
 ## 运行时诊断探针（`SEELEX_LIVE_EVENT_PROBE`，纯观测面）
 

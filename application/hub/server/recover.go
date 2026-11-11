@@ -102,9 +102,10 @@ func (s *Server) Takeovers() []takeoverRecord {
 
 // takeoverWasTakenOver 判断一次授予是否**换了一任**（而不是首次注册或幂等续约）。
 //
-// 判据只看两个从 store 读来的数：上一次的 epoch（> 0）与这一次拿到的是不是它 +1。
-// 这不是"猜有没有崩溃"：崩溃的判据仍然是租约到期；本函数只决定日志该怎么写、
-// 以及要不要把"接管"这个结论交给宿主。
+// 判据只看两个数：上一次的 epoch（> 0）与这一次拿到的是不是它 +1。上一次的
+// 读数以 store 的 Current 为主；断连已释放租约时由持久索引行兜底（见
+// previousHostReadout）。这不是"猜有没有崩溃"：崩溃的判据仍然是租约到期；
+// 本函数只决定日志该怎么写、以及要不要把"接管"这个结论交给宿主。
 func takeoverWasTakenOver(previous contracthub.Lease, granted contracthub.Lease) bool {
 	return previous.Epoch > 0 && granted.Epoch == previous.Epoch+1
 }

@@ -8,7 +8,7 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-// 本文件是 `session.attach`（v23，B3）在板侧的实现：驱动回会话的**一次原子挂接**。
+// 本文件是 `session.attach`（v23，B3；v24 增 no_wake）在板侧的实现：驱动回会话的**一次原子挂接**。
 //
 // 它是既有读面的**编排**，不是第二份读面：
 //
@@ -41,6 +41,18 @@ func handleSessionAttach(ctx context.Context, s *Server, _ *connState, frame con
 	entry, protocol := s.sessionEntry(ctx, params.SessionID, "session.attach")
 	if protocol != nil {
 		return nil, protocol
+	}
+	// 后台书签轮询的唤醒闸门（v24 no_wake）：请求方声明"宿主不在就别拉起"。
+	// 判据只有一条——路由表里没有这条会话的活宿主。它放在 sessionEntry 之后，
+	// 保住"会话不存在 = SESSION_NOT_FOUND"优先于"宿主不可达"的错误码判据；
+	// 放在 reads.Snapshot 之前，是因为读面穿过宿主隧道时会先过激活门
+	// （ensureHostForInvoke→Wake），到那里再拦就晚了——进程已经拉起来了。
+	if params.NoWake {
+		if _, _, bound := s.hostConn(params.SessionID); !bound {
+			return nil, protocolError(contracthub.ErrCodeHostUnreachable,
+				"会话 "+params.SessionID+" 当前没有在线宿主（no_wake=true 不拉起宿主进程）",
+				"后台书签轮询不拉起宿主：本次失败按轮询退避处理；用户真正回到该会话时走前台 attach（no_wake 缺省 false）照常唤醒")
+		}
 	}
 	epoch := entry.UPID.Epoch
 	reads := s.sessionReads()

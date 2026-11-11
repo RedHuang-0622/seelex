@@ -156,9 +156,14 @@ type Attachment struct {
 // DriverView 据此清理该会话的本地书签——书签是派生缓存，会话没了就该退场。
 var ErrAttachSessionNotFound = errors.New("attach: session not found")
 
-// Attacher is the optional atomic attach reader（B3）。
+// Attacher is the optional atomic attach reader（B3；v24 增 noWake）。
+//
+// noWake 是请求方的唤醒声明：true = 后台书签轮询——宿主未绑定时板子不得拉起
+// 宿主进程，直接回 HOST_UNREACHABLE（被 LRU 淘汰的会话若被轮询唤醒复活，板上
+// 会出现"唤醒↔淘汰"死循环）；false（前台：用户回到会话）照常唤醒。单一方法的
+// 布尔参数，不为后台轮询造第二个近似方法。
 type Attacher interface {
-	Attach(ctx context.Context, sessionID string, afterSourceSeq, knownHostEpoch uint64, limit int) (Attachment, error)
+	Attach(ctx context.Context, sessionID string, afterSourceSeq, knownHostEpoch uint64, limit int, noWake bool) (Attachment, error)
 }
 
 // Answers 是人裁决面（owner：板子的审批路由 + 宿主的审批 broker）。

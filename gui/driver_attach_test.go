@@ -20,6 +20,7 @@ type attachCall struct {
 	sessionID string
 	afterSeq  uint64
 	epoch     uint64
+	noWake    bool
 }
 
 func (r *attachReads) Snapshot(context.Context, string, int) (port.Snapshot, error) {
@@ -31,11 +32,11 @@ func (r *attachReads) History(_ context.Context, _ string, beforeSeq uint64, _ i
 	return port.HistoryPage{Window: port.Window{NextBeforeSeq: beforeSeq}}, nil
 }
 
-func (r *attachReads) Attach(_ context.Context, sessionID string, afterSourceSeq, knownHostEpoch uint64, _ int) (port.Attachment, error) {
+func (r *attachReads) Attach(_ context.Context, sessionID string, afterSourceSeq, knownHostEpoch uint64, _ int, noWake bool) (port.Attachment, error) {
 	if r.err != nil {
 		return port.Attachment{}, r.err
 	}
-	r.attaches = append(r.attaches, attachCall{sessionID: sessionID, afterSeq: afterSourceSeq, epoch: knownHostEpoch})
+	r.attaches = append(r.attaches, attachCall{sessionID: sessionID, afterSeq: afterSourceSeq, epoch: knownHostEpoch, noWake: noWake})
 	return r.result, nil
 }
 
@@ -190,5 +191,42 @@ func TestDriverViewBackgroundSyncCapsTargets(t *testing.T) {
 	view.syncBackgroundOnce(context.Background())
 	if len(reads.attaches) != 8 {
 		t.Fatalf("后台挂接 %d 次，期望 ≤8", len(reads.attaches))
+	}
+}
+
+// 判据（RC-1）：后台书签轮询的 Attach 必须带 noWake=true——被 LRU 淘汰的会话
+// 若被轮询唤醒复活，hub 会出现"唤醒↔淘汰"死循环（epoch 攀升、进程堆积）。
+func TestDriverViewBackgroundSyncAttachesWithNoWake(t *testing.T) {
+	reads := &attachReads{result: attachTestSnapshot()}
+	view := &DriverView{reads: reads}
+	view.view.Select("s-current")
+	view.bookmarks = map[string]*sessionBookmark{}
+	view.bookmarks["s-a"] = &sessionBookmark{hostEpoch: 7, watermark: 100}
+
+	view.syncBackgroundOnce(context.Background())
+
+	if len(reads.attaches) != 1 {
+		t.Fatalf("后台挂接 %d 次，期望 1", len(reads.attaches))
+	}
+	if !reads.attaches[0].noWake {
+		t.Fatal("后台同步的 Attach 没带 noWake=true（会把被淘汰的会话唤醒复活）")
+	}
+}
+
+// 判据（RC-1 的另一半）：前台挂接（用户回到会话的 snapshot 路径）保持 noWake=false
+// ——宿主不在时照常唤醒，用户面前必须能拉起会话。
+func TestDriverViewForegroundAttachDoesNotSetNoWake(t *testing.T) {
+	reads := &attachReads{result: attachTestSnapshot()}
+	view := &DriverView{reads: reads}
+	view.Select("s-attach")
+
+	if _, err := view.snapshot(context.Background()); err != nil {
+		t.Fatalf("前台快照失败：%v", err)
+	}
+	if len(reads.attaches) != 1 {
+		t.Fatalf("前台挂接 %d 次，期望 1", len(reads.attaches))
+	}
+	if reads.attaches[0].noWake {
+		t.Fatal("前台挂接不许带 noWake=true（用户回到会话必须照常唤醒）")
 	}
 }

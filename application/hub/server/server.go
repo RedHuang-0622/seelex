@@ -503,8 +503,10 @@ func (s *Server) serveConn(conn io.ReadWriteCloser) {
 		}))
 	state := &connState{writer: writer, conn: conn}
 	defer s.detachDriverConn(state)
-	// 连接结束：只摘路由，**不释放租约**。断线可能只是管道坏了，静默放权会让
-	// 两个宿主都以为自己能写；租约到期由 TTL 负责（D10）。
+	// 连接结束：摘路由；对"不再有任何绑定"的会话主动释放租约（v24，RC-2）。
+	// 静默放权会造双写的那条老路靠 fencing 关死：释放后旧宿主继续写必然
+	// EPOCH_STALE（fenceWrite 现场读 store），租约只是活性记账不是归属真相
+	// （论证见 lease.go dropHost 注释）；不释放的代价是接管要干等 TTL。
 	defer s.dropHost(state)
 	// 连接结束（EOF / 写错 / 被 Shutdown 打断）必须关掉订阅：残留观察者会让板
 	// 一直往一个没人读的队列里丢事件，而且观察者表会永远不归零。

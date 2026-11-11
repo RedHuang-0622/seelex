@@ -18,7 +18,7 @@
 | `sessionid.go` | 根会话/派生执行会话的线上身份判据；`session.list` 隐藏派生行，索引仍保留路由项。 |
 | `host.go` | `host.register` / `host.heartbeat` 的请求与回执唯一线上形状，带 Validate。 |
 | `eventchannel.go` | `host.event.publish` 与 `session.events` 的实时/持久事件边界形状。 |
-| `attach.go` | `session.attach`（v23）：驱动回会话的一次原子挂接——回执 = 基线一屏 + 宿主视图现场 + source_seq 水位 + 书签后持久补读页 + 宿主期号；缓存期号不匹配显式 `resync=full`。 |
+| `attach.go` | `session.attach`（v23；v24 增可选 `no_wake`）：驱动回会话的一次原子挂接——回执 = 基线一屏 + 宿主视图现场 + source_seq 水位 + 书签后持久补读页 + 宿主期号；缓存期号不匹配显式 `resync=full`。`no_wake=true`（后台书签轮询）时宿主未绑定不拉起宿主进程，直接回 `HOST_UNREACHABLE`。 |
 | `reclaim.go` | `host.subsession.reclaim`：team owner 请求 hub 校验并回收一个成员/工作项会话。 |
 | `frontend.go` | `frontend.close`：frontend 请求 hub 吊销自身连接并终止对应 PID。 |
 | `lease.go` | 宿主租约时长与续租节奏的唯一常量：`LeaseTTL`、`HeartbeatInterval`。 |
@@ -52,6 +52,10 @@
   计划与绑定账本校验归属后执行幂等回收。
 - v22 新增 `frontend.close`；hub 以 hello 上报的 frontend 身份与 PID 作为唯一关闭目标，
   单个关闭不影响其他 frontend/sessiond。
+- v24 `session.attach` 参数新增可选 `no_wake`（bool，缺省 false）：true = 后台书签
+  轮询，宿主未绑定时板子直接回 `HOST_UNREACHABLE`、**不得**拉起宿主进程——被 LRU
+  淘汰的会话若被轮询唤醒复活，板上会出现"唤醒↔淘汰"死循环。可选字段新增、向后
+  兼容；旧驱动不带该字段时语义与 v23 完全一致（前台，照常唤醒）。
 - v9 新增 `goal.pause` / `goal.continue`；v10 批量新增
   `tool_record.board`、`reference.tool_result`、`role_session.read`；v11 新增
   `account.list/select/balance` 与 `workspace.read`。这些方法都只经

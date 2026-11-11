@@ -112,7 +112,10 @@ func (v *DriverView) syncBackgroundOnce(ctx context.Context) {
 		if err := ctx.Err(); err != nil {
 			return
 		}
-		attachment, err := attacher.Attach(ctx, item.id, item.watermark, item.epoch, 0)
+		// noWake=true（v24）：后台书签轮询不许把宿主不在的会话唤醒复活——被 LRU
+		// 淘汰的会话若被本轮询拉起，hub 会出现"唤醒↔淘汰"死循环（epoch 攀升、
+		// 进程堆积）。用户回到会话时走前台 attach（noWake=false）照常唤醒。
+		attachment, err := attacher.Attach(ctx, item.id, item.watermark, item.epoch, 0, true)
 		v.mu.Lock()
 		if bookmark := v.bookmarks[item.id]; bookmark != nil {
 			if errors.Is(err, port.ErrAttachSessionNotFound) {

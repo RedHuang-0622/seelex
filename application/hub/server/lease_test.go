@@ -476,3 +476,86 @@ func readFrameWithTimeout(t *testing.T, reader *contracthub.FrameReader, budget 
 		return contracthub.Frame{}
 	}
 }
+
+// releaseCountingArbiter 在真实 store 仲裁器外统计 Release 调用：
+// 断连释放租约的证据要看"释放确实发生了"，只看下一任能不能注册是不够的
+// （TTL 到期也能让注册成功，那不是本判据）。
+type releaseCountingArbiter struct {
+	apphub.LeaseArbiter
+	mu       sync.Mutex
+	releases []contracthub.UPID
+}
+
+func (a *releaseCountingArbiter) Release(ctx context.Context, upid contracthub.UPID) error {
+	a.mu.Lock()
+	a.releases = append(a.releases, upid)
+	a.mu.Unlock()
+	return a.LeaseArbiter.Release(ctx, upid)
+}
+
+// waitUnboundHost 等服务端把断连连接的宿主路由摘干净（EOF 处理是异步的）。
+func waitUnboundHost(t *testing.T, h *harness, sessionID string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, _, bound := h.server.hostBindingOf(sessionID); !bound {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("断连后 5s 宿主路由仍未摘除")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestDropHostReleasesLeaseSoNextHostTakesOverImmediately —— 宿主进程异常死亡
+// （连接 EOF）后，hub 必须主动释放该会话的写权租约：下一任宿主用 epoch=0 立即
+// 拿到 旧+1，而不是等 TTL（30s）过期。旧宿主若仍活着继续写，写入会被 fencing
+// 拒绝（store 读不到有效租约 → fail-closed）——释放租约只影响"新宿主多久能接管"，
+// 不影响写权安全（fencing 论证见 lease.go dropHost 注释）。
+func TestDropHostReleasesLeaseSoNextHostTakesOverImmediately(t *testing.T) {
+	clock := newFakeClock(time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC))
+	epochs := store.NewLeaseEpochStore(t.TempDir())
+	arbiter := &releaseCountingArbiter{LeaseArbiter: store.NewLeaseArbiter(epochs).WithClock(clock.Now)}
+	h := newHarnessWith(t, apphub.NewMemoryIndex(), arbiter, clock.Now)
+
+	sessionID := "session-drop-release"
+	first := h.dialAndHello()
+	granted := mustRegister(t, first, hostRun(sessionID, 0, clock.Now().Add(-time.Minute)))
+	if granted.Lease.Epoch != 1 {
+		t.Fatalf("首次注册应得 epoch=1，实得 %+v", granted)
+	}
+
+	// 宿主死亡 = 连接断开（EOF 路径，不是 deregister）。
+	first.close()
+	waitUnboundHost(t, h, sessionID)
+
+	// 立即为同会话注册下一任宿主（epoch=0 请求，时钟未推进）：修复前这里
+	// LEASE_HELD（租约还剩 ~30s），修复后立即拿到 epoch=2。
+	second := h.dialAndHello()
+	taken := decodeResult[contracthub.HostRegisterResult](t, second.mustRequest(
+		contracthub.MethodHostRegister, map[string]any{"upid": hostRun(sessionID, 0, clock.Now())}))
+	if !taken.Registered || taken.Lease.Epoch != granted.Lease.Epoch+1 {
+		t.Fatalf("断连后的接管注册应立即得到 epoch=%d，实得 %+v", granted.Lease.Epoch+1, taken)
+	}
+	// 期号归属不因释放而丢失：register 回执必须仍能报出崩溃那一任的 epoch
+	// （interrupted.previous_epoch 的来源；读数兜底见 previousHostReadout）。
+	if taken.PreviousEpoch != granted.Lease.Epoch || !taken.Takeover {
+		t.Fatalf("接管归属不符：previous=%d takeover=%v，期望 previous=%d takeover=true",
+			taken.PreviousEpoch, taken.Takeover, granted.Lease.Epoch)
+	}
+
+	// 释放证据：dropHost 对"不再有任何绑定"的会话主动 Release（upid 是断连前绑定的那版）。
+	arbiter.mu.Lock()
+	defer arbiter.mu.Unlock()
+	found := false
+	for _, upid := range arbiter.releases {
+		if upid.SessionID == sessionID && upid.Epoch == granted.Lease.Epoch {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("断连没有触发租约释放（期望 Release(session=%s epoch=%d)），实际释放：%+v",
+			sessionID, granted.Lease.Epoch, arbiter.releases)
+	}
+}
