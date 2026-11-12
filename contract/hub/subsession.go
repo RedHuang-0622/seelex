@@ -279,10 +279,12 @@ func (p SubsessionProgress) Key() string {
 
 // SubagentListParams 是 `execution.subagent_list`（驱动 → 板，纯读，幂等）的参数（§4.1）。
 //
-// 只按会话过滤，不接受"业务参数"：列表与详情读的是同一份索引投影（有界、可重放），
+// 只按会话过滤，不接受"业务参数"：列表读的是板侧索引投影（有界、可重放），
 // 摘要的增量由 `host.subsession.progress` 推送维护。
 // 旧稿曾写"随步骤增长的详情走 host.query 的 op subagent.detail"——那条通道已被砍（2026-11-02），
-// 代码里不存在，详情同样走这份投影，不要恢复。
+// 不要恢复；详情的线上通道是正式协议方法 `execution.subagent_detail`（v25，见下方
+// SubagentDetailParams）：板按 session_id 走 host.invoke 隧道转发归属宿主，
+// 会话记录/上下文/打点与 async 作业输出尾只有宿主进程有，索引投影里没有。
 type SubagentListParams struct {
 	SessionID string `json:"session_id"`
 }
@@ -315,6 +317,37 @@ func (r SubagentListResult) Validate() error {
 		if err := summary.Validate(); err != nil {
 			return fmt.Errorf("hub: execution.subagent_list result subsessions[%d]: %w", index, err)
 		}
+	}
+	return nil
+}
+
+// SubagentDetailParams 是 `execution.subagent_detail`（v25，驱动 → 板，纯读，幂等）的参数。
+//
+// 两段身份分工不同：`session_id` 只做**隧道路由**（板按它查归属宿主，host.invoke
+// 转发——与 session.snapshot 同一条 W4 隧道），宿主侧判据不读它；`node_id` 是
+// 宿主侧的行身份（`async:<句柄>` 后台作业行 / 子代理节点 id），板不解释、原样透传。
+//
+// 回执**不另定义 DTO**：就是 `contract/protocol.SubagentDetail` 的 JSON 原样
+// （conversation/tool_events/context/worktree/.../async 六块，见 state.go:666）。
+// 板侧 handler 对回执只透传不拆（`session.snapshot` 的 View 字段同一 opaque 先例），
+// 驱动侧解码进同一类型——"宿主回什么"与"驱动解什么"没有第二份声明可以漂开。
+// 纯读、幂等：宿主不在线时板先 Wake（与 snapshot 同一前置），读不到行回的是
+// 宿主侧的"不在册"详情（Found=false），不是错误——语义由宿主判据定，协议只搬运。
+type SubagentDetailParams struct {
+	SessionID string `json:"session_id"`
+	NodeID    string `json:"node_id"`
+}
+
+// Validate 校验详情参数：会话 ID 与节点 ID 都必填（空会让板替驱动猜归属，
+// 这条读面没有那个语义；空 node_id 在宿主侧必然查不到行，不如本地显式拒）。
+func (p SubagentDetailParams) Validate() error {
+	if strings.TrimSpace(p.SessionID) == "" {
+		return fmt.Errorf("hub: execution.subagent_detail session_id=%q: %w",
+			p.SessionID, ErrMissingSubsessionListID)
+	}
+	if strings.TrimSpace(p.NodeID) == "" {
+		return fmt.Errorf("hub: execution.subagent_detail node_id=%q: %w",
+			p.NodeID, ErrMissingSubsessionListID)
 	}
 	return nil
 }

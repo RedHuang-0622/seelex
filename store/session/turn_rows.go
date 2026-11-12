@@ -29,6 +29,9 @@ type TurnConversation struct {
 	TurnID string
 	Input  string
 	Reply  string
+	// ClientMsgIDs 是促成这一轮的前端提交身份（幂等键）：只落在用户行上，
+	// 快照/冷恢复据此按身份认领前端乐观行（M1）。缺席 = 旧调用方，不空编。
+	ClientMsgIDs []string
 	// ReplyKnown=false 表示这一轮没有拿到答复（失败/中断）：只落用户那一行，
 	// 免得"用户说了话"这件事跟着失败一起消失。
 	ReplyKnown bool
@@ -95,6 +98,10 @@ func turnRow(turn TurnConversation, role, content string, at time.Time, suffix s
 		RoleName:      roleName,
 		RoleSessionID: turn.SessionID,
 		CreatedAt:     at.UTC(),
+	}
+	// 提交身份只随用户行落盘：助手行没有提交身份，空编反而制造假身份。
+	if role == "user" {
+		row.ClientMsgIDs = append([]string(nil), turn.ClientMsgIDs...)
 	}
 	row.Kind = EventKindOf(row)
 	row.TokenCount = ProjectedRowTokens(content)

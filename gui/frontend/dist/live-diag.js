@@ -18,7 +18,7 @@ export function createLiveDiag() {
   const badge = document.createElement("span");
   badge.className = "live-diag-badge";
   badge.setAttribute("role", "status");
-  badge.title = "会话新鲜度诊断：ev=事件 inc=增量 刷=整份刷新 gap=缺口 rp=补取 buf=缓冲 Δ=delta 收到次数/字符累计 kind@seq=最近事件与投递水位 seq=已应用水位（点击看明细）";
+  badge.title = "会话新鲜度诊断：ev=事件 inc=增量 刷=整份刷新 gap=缺口 rp=补取 buf=缓冲 Δ=delta 收到次数/字符累计 kind@seq=最近事件与投递水位 seq=已应用水位 drop=视图外拒收 prov=临时用户行被权威清理 pend=乐观提交最老存活（点击看明细）";
   badge.textContent = "…";
   let latest = null;
 
@@ -27,6 +27,9 @@ export function createLiveDiag() {
       (stats.gaps ? ` · gap ${stats.gaps}` : "") +
       (stats.replays ? ` · rp ${stats.replays}` : "") +
       (stats.buffered ? ` · buf ${stats.buffered}` : "") +
+      (stats.dropped ? ` · drop ${stats.dropped}` : "") +
+      (stats.provisionalRemoved ? ` · prov ${stats.provisionalRemoved}` : "") +
+      (stats.pendingAliveMs ? ` · pend ${stats.pendingAliveMs}ms` : "") +
       ` · Δ ${stats.deltaEvents ?? 0}/${stats.deltaChars ?? 0}` +
       ` · ${stats.lastKind ?? "-"}@${stats.lastDeliverySeq ?? 0}` +
       ` · seq ${stats.lastSeq}`;

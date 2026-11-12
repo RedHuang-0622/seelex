@@ -133,6 +133,97 @@ test("authoritative user row replaces provisional row even when request_id drift
   );
 });
 
+test("payload turn_id is the single identity source across overlapping turns (M2)", () => {
+  const base = snapshot();
+  base.session = { id: "session-a" };
+  // 第一轮 raw turn.started 画出 turn:T1:user。
+  const turn1 = applyEvent(base, {
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T1", session_id: "session-a",
+    kind: "turn.started", payload: { turn_id: "T1", input: "看看这个仓库，是干啥的" }
+  });
+  // 下一轮已经开跑（chat.request_id 已指向 T2）时，第一轮的权威用户行才到：
+  // 四头猜测集合（envelope/payload/chat.request_id 混拼）此时漏掉 turn:T1:user，
+  // 同一句话画成两个气泡。载荷 turn_id 是唯一身份源——只清自己那一轮的临时行。
+  const turn2 = applyEvent(turn1.snapshot, {
+    protocol_version: 1, delivery_seq: 2, revision: 3, request_id: "T2", session_id: "session-a",
+    kind: "turn.started", payload: { turn_id: "T2", input: "评价下工程纪律" }
+  });
+  const added1 = applyEvent(turn2.snapshot, {
+    protocol_version: 1, delivery_seq: 3, revision: 4, request_id: "T2", session_id: "session-a",
+    kind: "message.added",
+    payload: { id: "message-9", role: "user", content: "看看这个仓库，是干啥的", turn_id: "T1", client_msg_ids: ["cmid-1"] }
+  }, turn2.lastSeq, 2);
+  const added2 = applyEvent(added1.snapshot, {
+    protocol_version: 1, delivery_seq: 4, revision: 5, request_id: "T2", session_id: "session-a",
+    kind: "message.added",
+    payload: { id: "message-10", role: "user", content: "评价下工程纪律", turn_id: "T2", client_msg_ids: ["cmid-2"] }
+  }, added1.lastSeq, 2);
+
+  assert.deepEqual(
+    added2.snapshot.conversation.filter(message => message.role === "user").map(message => message.id),
+    ["message-9", "message-10"],
+    "载荷 turn_id 必须清掉各自轮次的 turn:*:user 临时行，跨轮交错不得残留第二个气泡"
+  );
+  assert.equal(added1.provisionalRemoved, 1, "第一轮临时行应被清理一次");
+  assert.equal(added2.provisionalRemoved, 1, "第二轮临时行应被清理一次");
+});
+
+test("user row without payload turn_id falls back to the envelope request_id (old hosts)", () => {
+  const base = snapshot();
+  base.session = { id: "session-a" };
+  const started = applyEvent(base, {
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T3", session_id: "session-a",
+    kind: "turn.started", payload: { turn_id: "T3", input: "旧宿主回退" }
+  });
+  const added = applyEvent(started.snapshot, {
+    protocol_version: 1, delivery_seq: 2, revision: 3, request_id: "T3", session_id: "session-a",
+    kind: "message.added",
+    payload: { id: "message-11", role: "user", content: "旧宿主回退" }
+  }, started.lastSeq, 1);
+  assert.deepEqual(
+    added.snapshot.conversation.filter(message => message.role === "user").map(message => message.id),
+    ["message-11"],
+    "旧宿主载荷缺 turn_id 时退回信封 request_id，仍然只留一个气泡"
+  );
+});
+
+test("late out-of-order durable rows insert by event order instead of appending (M3)", () => {
+  const base = snapshot();
+  base.session = { id: "session-a" };
+  base.conversation = [
+    { id: "message-1", role: "assistant", content: "开头", event_seq: 1 }
+  ];
+  // 乱序现场（红框）：最终回复先到（seq 3），更早跑的工具行（seq 2）后到。
+  // 无序追加会把工具行画在回复后面；按 event_seq 归位才与轨迹/刷新一致。
+  const reply = applyEvent(base, {
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T1", session_id: "session-a",
+    kind: "message.added",
+    payload: { id: "message-3", role: "assistant", content: "最终回复", event_seq: 3 }
+  }, 0, 1);
+  const tool = applyEvent(reply.snapshot, {
+    protocol_version: 1, delivery_seq: 2, revision: 3, request_id: "T1", session_id: "session-a",
+    kind: "tool.started",
+    payload: { id: "message-2", role: "tool", kind: "tool_call", tool: { id: "call-1", name: "bash" }, event_seq: 2 }
+  }, reply.lastSeq, 1);
+  assert.deepEqual(
+    tool.snapshot.conversation.map(message => message.id),
+    ["message-1", "message-2", "message-3"],
+    "迟到的持久行必须按 event_seq 归位，不许追加到更晚的行后面"
+  );
+
+  // 临时行（当前回合的流式正文）仍贴尾：它的身份没有持久序号，永远代表"最新"。
+  const streaming = applyEvent(tool.snapshot, {
+    protocol_version: 1, delivery_seq: 3, revision: 4, request_id: "T1", session_id: "session-a",
+    kind: "item.delta",
+    payload: { turn_id: "T1", delta: "流式" }
+  }, tool.lastSeq, 1);
+  assert.equal(
+    streaming.snapshot.conversation.at(-1).id,
+    "turn:T1:assistant",
+    "临时流式行保持贴尾，不参与持久序号排序"
+  );
+});
+
 test("applies reasoning_content deltas without touching visible content", () => {
   const delta = applyEvent(snapshot(), {
     protocol_version: 1, delivery_seq: 11, revision: 3, request_id: "chat-1", kind: "message.delta",

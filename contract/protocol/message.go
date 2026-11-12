@@ -18,6 +18,10 @@ type Message struct {
 	ID      string `json:"id"`
 	Role    string `json:"role"`
 	Content string `json:"content,omitempty"`
+	// TurnID 是促成这条消息的回合号（与事件信封 request_id 同源同值）：
+	// 用户行与 assistant 占位行携带它，前端据此用**单一身份源**清理
+	// turn:<turn_id>:user 临时行（M2；旧宿主载荷缺省时前端退回信封 request_id）。
+	TurnID string `json:"turn_id,omitempty"`
 	// ClientMsgIDs 是促成这条用户消息的前端提交身份。普通提交通常只有一个；
 	// 多条排队输入在同一回合晋升合并时保留全部身份，前端据此撤掉对应乐观行
 	// 而不按正文文本猜测。

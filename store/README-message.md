@@ -6,6 +6,8 @@ message/event 事件行、段落投影与 wire 装配
 
 覆盖：`message_rows*.go`、`structural_events*.go`、`event_store*.go`、`event_range*.go`、`paragraphs*.go`、`wire_assembler*.go`、`provider_wire*.go`；未归属文件由覆盖自检拦下。
 
+用户行（`user_input`）携带的 `client_msg_ids` 是前端乐观行认领的唯一身份键（M1 起随行落盘、随行读回）；宿主直跑回合的用户行同样带它（`store/session` 的 `TurnConversation.ClientMsgIDs`，只落用户行）。旧数据无此字段照旧（omitempty）。
+
 ## 文件与函数索引
 
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。

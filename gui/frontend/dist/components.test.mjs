@@ -18,7 +18,7 @@ const componentSource = (await readFile(new URL("./components.js", import.meta.u
   .replace('"./markdown.js"', `"${markdownURL}"`)
   .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`)
   .replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`);
-const { renderChatActivity, renderConversationComponent, renderConversationLoading, renderConversationModel, renderMessageQueue, renderToolIODetail, messageRoleClass, roleIdentity, DRAFT_ROW_KEY, COMPACTION_FRONTIER_KEY, materialIcon } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
+const { renderChatActivity, renderConversationComponent, renderConversationLoading, renderConversationModel, renderMessageQueue, renderToolIODetail, messageRoleClass, roleIdentity, DRAFT_ROW_KEY, COMPACTION_FRONTIER_KEY, materialIcon, messageRenderCacheStats } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 
 test("materialIcon uses the offline Google Material Symbols path pipeline", () => {
   const html = materialIcon("lock", 14);
@@ -917,4 +917,59 @@ test("收束态工具行显示类型与入参摘要，不带行框、状态和�
   assert.ok(hiddenRule, "收束态必须隐藏工具名与入参之后的状态/元数据");
   assert.doesNotMatch(hiddenRule.selector, /\.tool-command/, "入参摘要必须留在收束态可见");
   assert.match(hiddenRule.body, /display:\s*none/);
+});
+
+// ── M5：行级渲染缓存 ─────────────────────────────────────────────────────────
+test("行级缓存：指纹未变的行复用 HTML，正文变化立即重渲染（M5）", async () => {
+  const messages = [
+    { id: "message-1", role: "user", content: "看看这个仓库，是干啥的" },
+    { id: "message-2", role: "assistant", content: "## 仓库综述\n\n一句话定位。" }
+  ];
+  const before = messageRenderCacheStats();
+  const first = renderConversationModel(messages.slice(), {}, "", null);
+  const afterFirst = messageRenderCacheStats();
+  assert.ok(afterFirst.misses >= before.misses + 2, "首轮两行都应走渲染（miss）");
+
+  // 同一页再渲染：全部命中缓存，HTML 字符串与首轮逐行相同。
+  const second = renderConversationModel(messages.slice(), {}, "", null);
+  const afterSecond = messageRenderCacheStats();
+  assert.ok(afterSecond.hits >= afterFirst.hits + 2, "指纹未变的行必须命中缓存");
+  assert.deepEqual(
+    second.items.map(item => item.html),
+    first.items.map(item => item.html),
+    "缓存命中必须返回与首轮逐字节相同的 HTML"
+  );
+
+  // 正文增长（流式）：该行立即 miss 并渲染出正文，邻接行不受影响。
+  const grown = renderConversationModel(
+    [messages[0], { ...messages[1], content: messages[1].content + " 追加。" }],
+    {}, "", null
+  );
+  const grownAssistant = grown.items.find(item => item.meta.kind === "message" && item.meta.role === "assistant");
+  assert.match(grownAssistant.html, /追加。/, "正文变化必须立即反映到渲染结果");
+  const third = renderConversationModel(messages.slice(), {}, "", null);
+  assert.deepEqual(
+    third.items.map(item => item.html),
+    first.items.map(item => item.html),
+    "正文回退后缓存返回原 HTML（指纹含正文哈希）"
+  );
+});
+
+test("行级缓存：payloads 副作用在命中时也必须登记（复制动作可用）（M5）", async () => {
+  const messages = [{ id: "message-9", role: "user", content: "复制我" }];
+  const first = renderConversationModel(messages.slice(), {}, "", null);
+  const second = renderConversationModel(messages.slice(), {}, "", null);
+  const copyKey = "message-copy:" + second.items.find(item => item.meta.kind === "message").key;
+  assert.equal(first.payloads.get(copyKey), "复制我", "首轮登记 copy payload");
+  assert.equal(second.payloads.get(copyKey), "复制我", "缓存命中轮也必须登记 copy payload（点击动作读本次 payloads）");
+});
+
+test("行级缓存：容量有界，超出后淘汰最旧条目（M5）", async () => {
+  const stats = messageRenderCacheStats();
+  assert.ok(stats.max > 0, "缓存必须声明容量上限");
+  for (let index = 0; index < stats.max + 40; index++) {
+    renderConversationModel([{ id: `message-fill-${index}`, role: "assistant", content: `填充 ${index}` }], {}, "", null);
+  }
+  const after = messageRenderCacheStats();
+  assert.ok(after.size <= after.max, `缓存必须封顶（size=${after.size} > max=${after.max}）`);
 });

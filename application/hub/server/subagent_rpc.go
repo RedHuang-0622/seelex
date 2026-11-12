@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"strings"
 
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // 本文件是 `execution.subagent_list`（驱动 → 板，纯读、幂等）在板侧的落点。
@@ -14,7 +16,8 @@ import (
 // （`contract/hub/board.go` 的可选投影，阶段 2 已把身份 + `Seq` + `State` 填进去）。
 // 三条不许（docs/2026-11-09-subsession-dataflow §6.3/§6.4 的分界线）：
 //   - **不建第二份子会话索引**：索引投影已经是唯一一份，多一份就得谈同步；
-//   - **不向 worker 现场问**：列表走投影、详情走 `host.query{op:"subagent.detail"}` 的推送增量。
+//   - **不向 worker 现场问**：列表走投影、详情走 `execution.subagent_detail` 的
+//     host.invoke 隧道（v25）。
 //     现场问会让一次翻列表变成 N 次跨进程往返，且宿主不在线时列表直接不可读；
 //   - **不扫事件库**（`host.append` 时间线）：高频读数不该扫时间线，那是"回放一遍历史换列表"。
 //
@@ -30,10 +33,14 @@ import (
 // 索引重建报告），而这里是**单个会话**的一次有界读（Get 一行就够）。
 // 合并会让"翻一个会话的子代理"变成"先把整块板扫一遍"，而驱动要的只是这一行。
 //
-// 线上现状（wi-m4-rest-faces 记账）：这是 `subagentunit` **唯一**一条驱动可调的方法，
-// 三处对照齐全（契约 / 本文件的 handler / `driver/hubclient` 的 `(*Client).SubagentList`），
-// 客户端侧台账在 `driver/hubclient/rest_faces.go` 的 `Subagents` 一格，判据在
-// `test/driver_rest_faces_test.go`。同 unit 的 `SubagentInspector`（本进程记录与清理）不在线上。
+// 线上现状（wi-m4-rest-faces 记账）：`subagentunit` 现在有两格线上读面——
+// 列表（本文件 handleExecutionSubagentList，读索引投影）与详情
+// （handleExecutionSubagentDetail，走 host.invoke 隧道到归属宿主；数据 owner 是
+// sessiond 应用层的 subagentview.Coordinator）。三处对照齐全（契约 / 本文件的
+// handler / `driver/hubclient` 的 `(*Client).SubagentList|SubagentDetail`），
+// 客户端侧台账在 `driver/hubclient/rest_faces.go`，判据在
+// `test/driver_rest_faces_test.go`。同 unit 的 `SubagentInspector.ClearTree`
+// （本进程写面）仍不在线上。
 
 // handleExecutionSubagentList 按会话读子代理列表。
 //
@@ -77,5 +84,44 @@ func handleExecutionSubagentList(ctx context.Context, s *Server, _ *connState,
 	}
 	// 不在这里调 result.Validate()：索引行在 Put 时已经逐条校验过摘要（`SessionEntry.Validate`），
 	// 再校验一遍既拿不到新信息，还会把"索引里有一行坏数据"变成这条读面的失败。
+	return &result, nil
+}
+
+// handleExecutionSubagentDetail 是 `execution.subagent_detail`（v25，驱动 → 板，
+// 纯读、幂等）在板侧的落点：**纯路由，不做任何详情判据**。
+//
+// 与 handleExecutionSubagentList 的分工：列表读板侧索引投影（宿主不在线也可读）；
+// 详情的数据只在归属宿主进程里（会话记录/上下文/打点/async 输出尾），所以这条
+// 读面走 `s.invokeOwner`——session.snapshot 的 W4 隧道同一把尺（宿主不在线先
+// Wake，未绑定/激活失败显式 HOST_UNREACHABLE，宿主回的错误原样上抛）。
+//
+// 板对回执只做**形状核**（解得开 protocol.SubagentDetail 就回，解不开显式
+// READ_FAILED），不做任何字段裁剪："不在册"（Found=false）是宿主判据给的答案，
+// 板不把它翻译成错误——详情弹窗要如实显示"不在册"，不是打开失败。
+func handleExecutionSubagentDetail(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	var params contracthub.SubagentDetailParams
+	if err := frame.DecodeParams(&params); err != nil {
+		return nil, protocolError(LocalCodeBadFrame,
+			"execution.subagent_detail 参数无法解析: "+err.Error(),
+			`参数形如 {"session_id":"s-...","node_id":"async:bt-2"}`)
+	}
+	params.SessionID = strings.TrimSpace(params.SessionID)
+	params.NodeID = strings.TrimSpace(params.NodeID)
+	if err := params.Validate(); err != nil {
+		return nil, protocolError(LocalCodeBadFrame,
+			"execution.subagent_detail 参数非法: "+err.Error(),
+			`参数形如 {"session_id":"s-...","node_id":"async:bt-2"}；node_id 由宿主侧判据解释，板不裁剪`)
+	}
+	raw, refusal := s.invokeOwner(ctx, params.SessionID, contracthub.MethodExecutionSubagentDetail,
+		apphub.UnitMethodSubagentDetail, params)
+	if refusal != nil {
+		return nil, refusal
+	}
+	var result protocol.SubagentDetail
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, protocolError(LocalCodeReadFailed,
+			"execution.subagent_detail 回执非法: "+err.Error(),
+			"宿主必须回 protocol.SubagentDetail 形状的 JSON")
+	}
 	return &result, nil
 }

@@ -293,6 +293,11 @@ func (application *TurnStartApplication) publishStart(
 	user, assistant model.Message,
 	userEvent model.TranscriptEvent,
 ) {
+	// 回合身份随载荷走（M2）：前端清理 turn:<turn_id>:user 临时行只认载荷
+	// turn_id 这一个身份源，信封与载荷必须同值——四头猜测集合会在跨轮交错
+	// 时漏掉上一轮的临时行，把同一句话画成两个气泡。
+	user.TurnID = requestID
+	assistant.TurnID = requestID
 	application.deps.SetCurrentTaskBatch(sessionID, requestID)
 	application.deps.PublishRuntimeProjections()
 	application.deps.DiscardMailbox(sessionID)

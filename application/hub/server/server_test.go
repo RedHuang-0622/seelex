@@ -473,6 +473,7 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"conversation.chat",
 		"conversation.recover",
 		"conversation.view",
+		"execution.subagent_detail",
 		"execution.subagent_list",
 		"frontend.close",
 		"goal.continue",

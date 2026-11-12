@@ -352,6 +352,7 @@
 - `func (p SubsessionProgress) Validate() error` — Validate 校验 progress：sub_id 必填、seq 必须为正（0 与"未赋值"无法区分，
 - `func (p SubsessionProgress) Key() string` — Key 是去重键 (sub_id, seq) 的规范化字符串（日志与观察者去重共用一处口径）。
 - `func (p SubagentListParams) Validate() error` — Validate 校验列表参数：会话 ID 必填（空 = 让板子猜"全部会话"，这条读面没有那个语义）。
+- `func (p SubagentDetailParams) Validate() error` — Validate 校验详情参数：会话 ID 与节点 ID 都必填（session_id 只做隧道路由，node_id 由宿主判据解释）。
 - `func (r SubagentListResult) Validate() error` — Validate 校验列表回执：会话 ID 必填，每一条摘要自身必须合法。
 - `func (s SubsessionSummary) Validate() error` — Validate 校验摘要：`sub_id` 必填（没有它就无法去重、无法按 id 移除），
 

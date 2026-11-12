@@ -27,9 +27,9 @@ func TestProtoVersionRejectsOldClientsWithVersionUnsupported(t *testing.T) {
 	// 它认得所有帧、只缺 `subsessions` 这一格投影，正是"半懂也放行"的典型：
 	// 放行的话，v5 板子会把"三个在跑的子代理"渲染成"没有子代理"，比直接报版本错
 	// 更难查。所以这里同时钉住"上一档被拒"与"当前档可用"两侧。
-	const previous = 23
+	const previous = 24
 	if hub.ProtoVersion != previous+1 {
-		t.Fatalf("ProtoVersion = %d，期望 %d（v24 = session.attach 新增可选 no_wake：后台轮询不拉起宿主；"+
+		t.Fatalf("ProtoVersion = %d，期望 %d（v25 = 新增 execution.subagent_detail：详情读面过界，"+
 			"升版要同时改 version.go 版本史与本测试的两侧断言）",
 			hub.ProtoVersion, previous+1)
 	}
@@ -54,9 +54,10 @@ func TestProtoVersionRejectsOldClientsWithVersionUnsupported(t *testing.T) {
 	// 本版本帧正常：沿用项（快照 / 孤儿处置）与**本版新上线的那一面**都要能过。
 	currentVersion := strconv.Itoa(hub.ProtoVersion)
 	for _, method := range []string{
-		hub.MethodSessionSnapshot,       // v2 起就有的读面
-		hub.MethodOrphanList,            // v5
-		hub.MethodExecutionSubagentList, // v6：子代理读列表
+		hub.MethodSessionSnapshot,         // v2 起就有的读面
+		hub.MethodOrphanList,              // v5
+		hub.MethodExecutionSubagentList,   // v6：子代理读列表
+		hub.MethodExecutionSubagentDetail, // v25：子代理/后台作业详情读面
 	} {
 		if _, err := hub.DecodeFrame([]byte(`{"v":` + currentVersion + `,"id":"c2","method":"` +
 			method + `","params":{"session_id":"s1"}}`)); err != nil {

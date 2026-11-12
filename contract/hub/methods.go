@@ -56,6 +56,15 @@ const (
 	// （docs/2026-11-09-subsession-dataflow §4.3 第 3 条）。纯读、幂等。
 	MethodExecutionSubagentList = "execution.subagent_list"
 
+	// 驱动 → 板：子代理/后台作业**详情**读面（v25 新增，见 subsession.go）。
+	//
+	// 与 subagent_list 同一单元（subagentunit）的另一格：列表读板侧索引投影，
+	// 详情走 host.invoke 隧道落到归属 sessiond 的应用层（subagentview
+	// Coordinator）——会话记录/上下文/打点与 async 作业输出尾只在宿主进程里。
+	// 纯读、幂等；node_id 是宿主侧的行身份（`async:<句柄>` / 子代理节点 id），
+	// 板不解释。
+	MethodExecutionSubagentDetail = "execution.subagent_detail"
+
 	// 驱动 → 板：目标面板 pull 通道的暂停/继续写位（v9 新增）。
 	// 只写续跑位，不打断当前回合、不立即发行；真实状态由下一个快照刷新。
 	MethodGoalPause    = "goal.pause"
@@ -196,6 +205,7 @@ func DriverToBoardMethods() []string {
 		MethodOrphanList,
 		MethodOrphanDispose,
 		MethodExecutionSubagentList,
+		MethodExecutionSubagentDetail,
 		MethodGoalPause,
 		MethodGoalContinue,
 		MethodToolRecordBoard,

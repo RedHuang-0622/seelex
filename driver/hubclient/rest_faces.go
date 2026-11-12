@@ -17,7 +17,7 @@ package hubclient
 //	| `Prompts`(1) | 同上 | 同上 | 同上 | 无 | **永不过界**（plan §1 #20） |
 //	| `PerfReader`(1) | 同上 | 同上 | 同上 | 无 | **永不过界**（plan §1 #21） |
 //	| `Subagents`(1) | `driver/port/subagent.go` | `handleExecutionSubagentList` | `execution.subagent_list`（v7 起就在） | **实现**（`subagent.go`） | **已上线** |
-//	| `SubagentInspector`(2) | `driver/port/subagent_inspect.go` | 无（也不该有） | 无，且**永不会有** | 无 | **永不过界**（本进程记录，D19） |
+//	| `SubagentInspector`(2) | `driver/port/subagent_inspect.go` | Detail 走 `handleExecutionSubagentDetail`（v25）；ClearTree 无（也不该有） | `execution.subagent_detail`（v25，Live 子集）；`execution.subagent_clear` 永不会有 | Detail 经窄面 `SubagentDetailReader` **实现**（`subagent.go`）；ClearTree 无 | **部分上线**（Live/LiveIface 口径；清理写面永不过界） |
 //	| `Goals`(2) | `driver/port/goal.go` | 无 | 无（plan 留 `goal.{pause,continue}`） | 无 | **mono 专有，待 W4** |
 //	| `ComposerMedia`(4) | `driver/port/media.go` | `media.*` | `media.{attach,resolve,read}` | **MediaActions 实现** | **三格已上线；MediaFilePath 永不过界** |
 //	| `SessionSSH`(3) | `driver/port/ssh.go` | `ssh.user_spaces/set` | `ssh.{user_spaces,set}` | 实现本接口 | 已上线（只含非秘密状态） |
@@ -180,9 +180,9 @@ func RestFaces() []RestFace {
 			Grade:       "portWired",
 			Online:      []string{"execution.subagent_list"},
 			Debt: "面板的\"进度\"不是第二条驱动方法：`host.subsession.progress`（host→board）把 " +
-				"state/seq 维护进同一份索引投影，所以列表与详情是同一份读数；**详情面还没有线上方法**" +
-				"（plan 提过 `host.query{op:\"subagent.detail\"}`，今天未落地），" +
-				"SubagentInspector 读的是本进程记录，两者不许合并",
+				"state/seq 维护进同一份索引投影，所以列表与详情是同一份读数；详情读面已在 v25 过界" +
+				"（`execution.subagent_detail`，见下一格 SubagentInspector 的 Live 子集），" +
+				"SubagentInspector 读的是本进程清理面，两者不许合并",
 		},
 		{
 			Iface:       (*port.SubagentInspector)(nil),
@@ -193,9 +193,13 @@ func RestFaces() []RestFace {
 			PortMethods: 2,
 			State:       RestFaceEdge,
 			Grade:       "portNeverBound",
-			Planned:     []string{"execution.subagent_detail", "execution.subagent_clear"},
-			Debt: "本进程的子代理树记录与清理（D19）；ClearTree 有副作用且无回执——" +
-				"清了多少条在界面上不可见，这是本格唯一的已知欠账",
+			Live:        []string{"execution.subagent_detail"},
+			LiveIface:   (*port.SubagentDetailReader)(nil),
+			Planned:     []string{"execution.subagent_clear"},
+			Debt: "v25 起详情读已过界（窄面 SubagentDetailReader，Live 子集口径；数据 owner = " +
+				"sessiond 应用层 subagentview.Coordinator，判据零复制）。本格剩下的 ClearTree 是" +
+				"写面、有副作用且无回执——清了多少条在界面上不可见，这是本格唯一的已知欠账；" +
+				"板上没有 execution.subagent_clear，split 形态下显式不接线",
 		},
 		{
 			Iface:       (*port.GoalActions)(nil),

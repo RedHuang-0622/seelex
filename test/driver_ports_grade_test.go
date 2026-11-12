@@ -168,8 +168,10 @@ func portLedger() []portLedgerRow {
 
 		// —— subagentunit ——
 		{(*port.Subagents)(nil), "subagentunit", portWired, "execution.subagent_list"},
+		{(*port.SubagentDetailReader)(nil), "subagentunit", portWired,
+			"execution.subagent_detail（v25：详情读过界，板按 session_id 隧道到归属宿主）"},
 		{(*port.SubagentInspector)(nil), "subagentunit", portNeverBound,
-			"本进程记录（D19）；线上 subagent_list 是板侧投影，两个概念不合并"},
+			"GUI 内部详情/清理面：Detail 已由 split 装配转发到 SubagentDetailReader（v25）；ClearTree 是写面、板上没有 execution.subagent_clear，两个概念不合并"},
 
 		// —— 永不过界（plan §1 的四个"不搬"）——
 		{(*port.Completion)(nil), "—", portNeverBound,
@@ -195,6 +197,7 @@ var driverPortGrades = map[string]portLevel{
 	"Orphans":               portOptional,
 	"Residency":             portOptional,
 	"Subagents":             portOptional,
+	"SubagentDetail":        portOptional,
 	"GoalActions":           portOptional,
 	"ToolRecordActions":     portOptional,
 	"ReferenceActions":      portOptional,

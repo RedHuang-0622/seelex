@@ -257,7 +257,7 @@ export function renderConversationModel(messages = [], chat = {}, draft = "", an
         ? renderToolCall(item.current, item.current.key, joinedAbove, joinedBelow, payloads, item.members.length, item.key, item.members)
       : item.kind === "tool"
         ? renderToolCall(item, key, joinedAbove, joinedBelow, payloads)
-        : renderMessage(item.message, key, joinedAbove, joinedBelow, payloads);
+        : cachedMessageHTML(item.message, key, joinedAbove, joinedBelow, payloads);
     const meta = item.kind === "message"
       ? {
         kind: "message",
@@ -606,6 +606,77 @@ function renderMessageBody(message, role, key = "") {
   const content = message.content || "";
   const options = { rowKey: String(key || "") };
   return role === "user" ? markdown(content, { ...options, fileRefs: true }) : markdown(content, options);
+}
+
+// ── 行级渲染缓存（M5）────────────────────────────────────────────────────────
+// renderMessageBody 的 markdown 渲染是快照/增量重应用的热点：每条事件、每帧
+// cadence 都会重建整页模型，长会话一页上百行、单行正文上万字符。缓存按"行
+// 指纹"存 HTML：指纹未变的行直接复用上一次的字符串，配合 conversation-view 的
+// keyed diff（html 相同 → 不 patch），整页刷新的渲染成本从 O(全部行正文) 降到
+// O(变化行正文)。指纹必须覆盖 renderMessage 读取的全部输入（正文/推理/归属/
+// 图片/可编辑态/邻接状态/行 key）；markdown() 对 (content, rowKey) 是纯函数
+// （embed key = <行 key>#<n>，确定性），缓存不改变任何身份。
+const messageHTMLCache = new Map();
+const MESSAGE_HTML_CACHE_MAX = 600;
+const messageHTMLCacheCounters = { hits: 0, misses: 0 };
+
+function contentFingerprint(value) {
+  const text = String(value ?? "");
+  let hash = 5381;
+  for (let index = 0; index < text.length; index++) {
+    hash = ((hash << 5) + hash + text.charCodeAt(index)) | 0;
+  }
+  return `${text.length}:${hash}`;
+}
+
+function messageHTMLFingerprint(message, key, above, below) {
+  const images = message?.role === "user" ? messageImages(message) : [];
+  const imageSignature = images
+    .map(image => `${String(image.ref)}|${String(image.name)}|${Number(image.width) || 0}|${Number(image.height) || 0}`)
+    .join(",");
+  return [
+    String(key), String(message?.role || ""),
+    contentFingerprint(message?.content), contentFingerprint(message?.reasoning_content),
+    String(message?.role_name || ""), Number(message?.round_id || 0), Number(message?.unit_seq || 0),
+    String(message?.config_role || ""), String(message?.config_model || ""), String(message?.config_provider || ""),
+    message?.editable === true ? "e" : "n", Number(message?.event_seq || 0),
+    String(message?.edit_disabled_reason || ""), above ? "a" : "-", below ? "b" : "-", imageSignature
+  ].join("~");
+}
+
+// cachedMessageHTML 返回 renderMessage 的缓存结果。payloads 的副作用（用户行
+// copyKey）不参与缓存：命中时也必须重新登记，点击动作读的是本次调用的 payloads。
+function cachedMessageHTML(message, key, above, below, payloads) {
+  const fingerprint = messageHTMLFingerprint(message, key, above, below);
+  const cached = messageHTMLCache.get(fingerprint);
+  if (cached !== undefined) {
+    messageHTMLCache.delete(fingerprint);
+    messageHTMLCache.set(fingerprint, cached);
+    messageHTMLCacheCounters.hits += 1;
+    const content = String(message?.content ?? "");
+    if (message?.role === "user" && content.trim() !== "") {
+      payloads.set(`message-copy:${key}`, content);
+    }
+    return cached;
+  }
+  const html = renderMessage(message, key, above, below, payloads);
+  messageHTMLCacheCounters.misses += 1;
+  if (messageHTMLCache.size >= MESSAGE_HTML_CACHE_MAX) {
+    messageHTMLCache.delete(messageHTMLCache.keys().next().value);
+  }
+  messageHTMLCache.set(fingerprint, html);
+  return html;
+}
+
+// messageRenderCacheStats 是渲染缓存的诊断面（live-diag 同款口径：只读、
+// 不参与业务状态）：供测试与控制台核对命中率与容量边界。
+export function messageRenderCacheStats() {
+  return {
+    size: messageHTMLCache.size,
+    hits: messageHTMLCacheCounters.hits,
+    misses: messageHTMLCacheCounters.misses,
+    max: MESSAGE_HTML_CACHE_MAX
+  };
 }
 
 function renderMessage(message, key, above = false, below = false, payloads = new Map()) {

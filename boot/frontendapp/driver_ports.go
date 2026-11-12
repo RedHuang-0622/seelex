@@ -63,6 +63,10 @@ type DriverPorts struct {
 
 	// Subagents 是 `execution.subagent_list`：Alt+S 面板的列表。
 	Subagents port.Subagents
+	// SubagentDetail 是 `execution.subagent_detail`（v25）：子代理/后台作业行的
+	// 详情读面（工作台「后台任务」与子代理详情弹窗的三块数据面）。sessionID 是
+	// 隧道路由键；ClearTree（清理写面）仍不过界，split 下显式报未接线。
+	SubagentDetail port.SubagentDetailReader
 
 	// GoalActions is the explicit-session protocol shape behind port.Goals.
 	GoalActions           port.GoalActions
@@ -169,6 +173,9 @@ var driverPortGrades = []driverPortGrade{
 	{name: "subagents", unit: "subagentunit", level: driverPortOptional,
 		breaks: "execution.subagent_list 子代理面板退场（面板自述未装配，其余照常）",
 		isSet:  func(p DriverPorts) bool { return p.Subagents != nil }},
+	{name: "subagentdetail", unit: "subagentunit", level: driverPortOptional,
+		breaks: "execution.subagent_detail 子代理/后台作业详情弹窗退场（弹窗停在「未接线」说明，其余照常）",
+		isSet:  func(p DriverPorts) bool { return p.SubagentDetail != nil }},
 	{name: "goalactions", unit: "goalroute", level: driverPortOptional,
 		breaks: "目标面板的暂停/继续按钮退场（其余照常）",
 		isSet:  func(p DriverPorts) bool { return p.GoalActions != nil }},
@@ -292,6 +299,7 @@ func DriverPortsFromClient(client *hubclient.Client) DriverPorts {
 		Observations:          client,
 		Residency:             client,
 		Subagents:             client,
+		SubagentDetail:        client,
 		GoalActions:           client,
 		ToolRecordActions:     client,
 		ReferenceActions:      client,
@@ -332,6 +340,7 @@ var (
 	_ port.Observations          = (*hubclient.Client)(nil)
 	_ port.Residency             = (*hubclient.Client)(nil)
 	_ port.Subagents             = (*hubclient.Client)(nil)
+	_ port.SubagentDetailReader  = (*hubclient.Client)(nil)
 	_ port.GoalActions           = (*hubclient.Client)(nil)
 	_ port.ToolRecordActions     = (*hubclient.Client)(nil)
 	_ port.ReferenceActions      = (*hubclient.Client)(nil)

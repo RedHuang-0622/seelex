@@ -195,6 +195,7 @@ func splitGUIDependencies(ports DriverPorts, driverID string, report func(string
 		Answers:               ports.Answers,
 		Observations:          ports.Observations,
 		Residency:             ports.Residency,
+		SubagentDetail:        ports.SubagentDetail,
 		GoalActions:           ports.GoalActions,
 		ToolRecordActions:     ports.ToolRecordActions,
 		ReferenceActions:      ports.ReferenceActions,

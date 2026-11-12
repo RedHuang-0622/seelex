@@ -288,6 +288,7 @@ func (a *SessiondApp) Serve() error {
 		Invocations: mergeInvokeHandlers(
 			sessionReadInvocationsOf(assembly, a.opts.StorePath),
 			SessionGoalInvocations(assembly),
+			SessionSubagentDetailInvocations(assembly),
 			SessionP1Invocations(assembly),
 			SessionP1BInvocations(assembly),
 			SessionP2Invocations(assembly),

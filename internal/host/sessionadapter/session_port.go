@@ -864,6 +864,9 @@ func storeTranscriptEvents(events []model.TranscriptEvent) []store.Event {
 			RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
 			RoundID: event.RoundID, UnitSeq: event.UnitSeq,
 			ConfigRole: event.ConfigRole, ConfigModel: event.ConfigModel, ConfigProvider: event.ConfigProvider,
+			// ClientMsgIDs 随行落盘：它是前端乐观行认领的唯一身份键，快照/冷恢复
+			// 的权威用户行没有它，认领就退化为正文猜测（M1）。
+			ClientMsgIDs: append([]string(nil), event.ClientMsgIDs...),
 		}
 	}
 	return stored
@@ -886,6 +889,8 @@ func adaptTranscriptEvents(events []store.Event) []model.TranscriptEvent {
 			RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
 			RoundID: event.RoundID, UnitSeq: event.UnitSeq,
 			ConfigRole: event.ConfigRole, ConfigModel: event.ConfigModel, ConfigProvider: event.ConfigProvider,
+			// ClientMsgIDs 读回：冷恢复/快照投影据此把身份带给前端（M1）。
+			ClientMsgIDs: append([]string(nil), event.ClientMsgIDs...),
 		}
 	}
 	return adapted

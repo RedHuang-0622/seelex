@@ -35,7 +35,8 @@ package gui
 //	Meta            ← Lifecycle.SetSessionPinned session.pin/unpin            部分接（只置顶位）
 //	Observations    ← Observations             observer.register/ack          已接（补驱动身份，换代先注销）
 //	Residency       ← Residency                board.shutdown                 已接（原样交端口）
-//	Subagents       ← —（板上只有 execution.subagent_list 的**读面**）          未接（见下）
+//	SubagentDetail  ← SubagentDetail           execution.subagent_detail      已接（v25 详情读，隧道到归属宿主）
+//	Subagents       ← —（Detail 的线上通道是上一格；ClearTree 是写面不过界）      未接（见下）
 //	Accounts/Switches/Goals/RoleSettings/Completion/Prompts/Perf/MessageEdit/
 //	Queue/Conversation/HistorySearch/References/WorkspaceCatalog/WorkspaceActions/
 //	Composer/Schedules/WorkItems/RoleSessions/ToolRecords/SessionSSH/
@@ -44,13 +45,14 @@ package gui
 //
 // 三条必须说清的判断（不是"暂时没空"，是判据）：
 //
-//  1. **`Subagents` 这一格接不上**：GUI 的 `Subagents` 是 `port.SubagentInspector`
-//     （`Detail`/`ClearTree`，读的是**宿主本进程**的子代理树记录），而板上今天有的
-//     是 `execution.subagent_list`（`port.Subagents` 读面）。两者方法集不同，`driver/port`
-//     的 `subagent_inspect.go` 已写明"两个概念两处声明、不互相顶替"。所以要 GUI 的
-//     子代理面板在 split 形态下真能用，需要**新增一格** `Dependencies.SubagentList
-//     port.Subagents`（要动 `bridge.go` 与生产装配表），不在本批。因此 `DriverPortSet`
-//     **不收** `port.Subagents`：收下一个没有落点的端口就是装饰字段（D17）。
+//  1. **`Subagents` 的 `Detail` 已过界、`ClearTree` 不过界**：GUI 的 `Subagents` 是
+//     `port.SubagentInspector`（`Detail`/`ClearTree`）。v25 起详情的线上通道是
+//     `execution.subagent_detail`（本表 `SubagentDetail` 一格，sessionID 是隧道路由键）；
+//     `ClearTree` 是写面、有副作用且无回执，板上没有 `execution.subagent_clear`，
+//     split 形态下保持显式未接线。所以 `DriverPortSet` 收的是窄面 `SubagentDetailReader`
+//     而不是 `port.SubagentInspector`：收下一个半数方法没有落点的宽接口就是装饰字段（D17）。
+//     弹窗回退链：`SubagentDetail`（线上）→ `Subagents.Detail`（mono 测试回退）→
+//     unwired 显式报错。
 //  2. **`Orphans` 同理**：板上确实有 `orphan.list/dispose`，但 `gui.Dependencies` **没有**
 //     这一格（GUI 的孤儿卡走视图事件通道），所以装配器也不收它。
 //  3. **没有 error 通道的格**（`Switches.SessionReleaseWindow` / `ToolRecords.Board|Enabled`
@@ -103,6 +105,9 @@ type DriverPortSet struct {
 	Observations port.Observations
 	// Residency 是 `board.shutdown`：托盘退出的唯一真退出。
 	Residency port.Residency
+	// SubagentDetail 是 `execution.subagent_detail`（v25）：子代理/后台作业详情
+	// 的线上窄面（sessionID 是隧道路由键）。nil = 老板子，弹窗回退 unwired 并如实报错。
+	SubagentDetail port.SubagentDetailReader
 	// GoalActions is the explicit-session goal write shape.
 	GoalActions           port.GoalActions
 	ToolRecordActions     port.ToolRecordActions
@@ -377,6 +382,7 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		Schedules:        schedules,
 		WorkItems:        workItems,
 		Subagents:        newUnwiredSubagentInspector(),
+		SubagentDetail:   ports.SubagentDetail,
 		RoleSessions:     roleSessions,
 		ToolRecords:      toolRecords,
 		SessionSSH:       sessionSSH,

@@ -217,7 +217,7 @@ record 只读基线；`Bridge.GetSessionTranscript(sessionID, fromSeq, toSeq)` �
 Seq 区间读事件日志（`(0,0)` = 全量）。三者均不要求目标会话加载引擎。
 
 子代理详情数据面（G7）：弹窗只保留三块权威面——会话记录 / 上下文 / 功能打点，
-全部来自 `Bridge.SubagentSessionDetail(nodeID)`（`SubagentDetail` 载荷：截断会话
+全部来自 `Bridge.SubagentSessionDetail(nodeID, sessionID)`（v25：sessionID 是隧道路由键，板按它把请求转发到归属 sessiond 的 subagentview.Coordinator——split 形态下详情数据只在宿主进程里；`SubagentDetail` 载荷：截断会话
 + 上下文快照 + 工作项打点）。原先驱动「第一视角」的
 `SubagentDetailStreamStart/Stop` + `seelex:subagent_live` 订阅、以及
 `nodeDetailPollTimer` 2s 轮询都已删除（`TestEmbeddedFrontendExists` 的禁流式/
@@ -640,7 +640,7 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (bridge *Bridge) Info() AppInfo`
 - `func (bridge *Bridge) settleCatalog()` — settleCatalog 在会改变会话目录的命令返回前等一轮目录刷新，使前端紧接着
 - `func (bridge *Bridge) Snapshot() application.Snapshot`
-- `func (bridge *Bridge) SubagentSessionDetail(nodeID string) (*application.SubagentDetail, error)` — SubagentSessionDetail 返回子代理节点详情（会话记录 + 上下文快照 +
+- `func (bridge *Bridge) SubagentSessionDetail(nodeID, sessionID string) (*application.SubagentDetail, error)` — SubagentSessionDetail 返回子代理节点详情（会话记录 + 上下文快照 +
 - `func (bridge *Bridge) ClearSubagentTree() error` — ClearSubagentTree 清空子代理树（工作区「子代理」分区清空按钮）。
 - `func (bridge *Bridge) UpdateWorkItemStatus(id, status string) error` — UpdateWorkItemStatus 更新工作表格任务状态（参数透传；业务校验在
 - `func (bridge *Bridge) Submit(text string) error`

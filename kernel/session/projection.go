@@ -48,6 +48,9 @@ func ProjectConversationEvents(events []protocol.TranscriptEvent, policy Convers
 			// 图片是这条行的一部分：随行复制，前端据此在用户消息下面画出缩略图。
 			// 冷恢复走的就是这条投影——不复制的话，实时行有图、重启后没图。
 			Images: event.Images,
+			// 提交身份是这条用户行的一部分：随行复制，快照/冷恢复的权威行据此
+			// 按身份认领前端乐观行——不复制的话，实时行有身份、冷恢复没身份（M1）。
+			ClientMsgIDs: event.ClientMsgIDs,
 		}
 		switch event.Role {
 		case "assistant":

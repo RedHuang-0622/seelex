@@ -661,13 +661,15 @@ func (u unwiredWorkItems) UpdateWorkItemStatus(a0 context.Context, a1 string, a2
 }
 
 // —— 子代理详情/清理（Subagents） ——
-// 缺 port.SubagentInspector 的 owner：它读的是本进程的子代理树记录与清理，owner 在宿主侧；板上只有 execution.subagent_list（读面 port.Subagents），两者方法集不同、不互相顶替
+// v25 起这一格只剩两个兜底身份：ClearTree 是写面不过界（板上没有 execution.subagent_clear，
+// 清理判据与回执语义都留在本进程），Detail 已迁线上窄面 SubagentDetail
+// （driver/port/subagent_detail.go）——桥先走那一格，只有装配面没提供它时才落到这里。
 type unwiredSubagentInspector struct{ unwiredGrid }
 
 var _ port.SubagentInspector = unwiredSubagentInspector{}
 
 func newUnwiredSubagentInspector() unwiredSubagentInspector {
-	return unwiredSubagentInspector{unwiredGrid: unwiredGrid{grid: "子代理详情/清理（Subagents）｜port.SubagentInspector", reason: "缺 port.SubagentInspector 的 owner：它读的是本进程的子代理树记录与清理，owner 在宿主侧；板上只有 execution.subagent_list（读面 port.Subagents），两者方法集不同、不互相顶替"}}
+	return unwiredSubagentInspector{unwiredGrid: unwiredGrid{grid: "子代理详情/清理（Subagents）｜port.SubagentInspector", reason: "详情读已迁线上窄面 port.SubagentDetailReader（execution.subagent_detail）；这一格只剩 ClearTree——它是写面、有副作用且无回执，板上没有 execution.subagent_clear，split 形态下显式不接线"}}
 }
 
 func (u unwiredSubagentInspector) Detail(a0 context.Context, a1 string) (v0 *protocol.SubagentDetail, err error) {

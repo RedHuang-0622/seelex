@@ -77,6 +77,10 @@ var methodHandlers = map[string]methodHandler{
 	// ——不自建第二份索引、不向 worker 现场问、不扫事件库（§6.3/§6.4）。
 	contracthub.MethodExecutionSubagentList: handleExecutionSubagentList,
 
+	// v25 子代理/后台作业详情（纯读幂等）：板只做路由，数据在归属宿主的
+	// subagentview.Coordinator（host.invoke 隧道，session.snapshot 同一条 W4 尺）。
+	contracthub.MethodExecutionSubagentDetail: handleExecutionSubagentDetail,
+
 	// v9 goal pull-channel writes: board routes to the sessiond owner.
 	contracthub.MethodGoalPause:    handleGoalPause,
 	contracthub.MethodGoalContinue: handleGoalContinue,

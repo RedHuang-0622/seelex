@@ -191,4 +191,13 @@ package hub
 //     进程——被 LRU 淘汰的会话若被轮询唤醒复活，会出现"唤醒↔淘汰"死循环。
 //     可选字段新增、向后兼容；旧驱动不带该字段时语义与 v23 完全一致（前台，
 //     照常唤醒）。**只加不删**。
-const ProtoVersion = 24
+//
+//   - v25：新增 `execution.subagent_detail`（形状见 subsession.go 的
+//     SubagentDetailParams）。split 形态下工作台「后台任务」（`async:<句柄>`）与
+//     子代理节点行的详情弹窗此前没有数据来源：详情数据（会话记录/上下文/打点/
+//     async 输出尾）只存在于归属 sessiond 进程里，板上没有对应读面。本方法按
+//     session.snapshot 的 W4 隧道先例把读面过界：板按 session_id 转发归属宿主，
+//     回执 = protocol.SubagentDetail JSON 原样。升版理由与 v23 同一把尺：旧板认
+//     不出方法名，必须让它显式回 UNKNOWN_METHOD，而不是让驱动把"详情读不到"
+//     误当成"节点没有详情"。**只加不删**。
+const ProtoVersion = 25

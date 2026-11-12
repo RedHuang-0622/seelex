@@ -52,6 +52,10 @@ func (application *TurnPublisherApplication) Publish(publication Publication) {
 	if !publication.Promotion.Promoted {
 		return
 	}
+	// 回合身份随载荷走（M2，与 publishStart 同一口径）：载荷 turn_id 是前端
+	// 清理临时行的唯一身份源，信封与载荷必须同值。
+	publication.NextUser.TurnID = publication.Promotion.RequestID
+	publication.NextAssistant.TurnID = publication.Promotion.RequestID
 	application.deps.PublishEvent(
 		event.EventMessageAdded, publication.Revision, publication.Promotion.RequestID,
 		publication.SessionID, *publication.NextUser,

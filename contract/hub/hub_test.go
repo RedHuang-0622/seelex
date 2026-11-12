@@ -331,7 +331,7 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			"session.snapshot", "session.history", "session.events", "session.attach",
 			"frontend.close",
 			"orphan.list", "orphan.dispose",
-			"execution.subagent_list",
+			"execution.subagent_list", "execution.subagent_detail",
 			"goal.pause", "goal.continue",
 			"tool_record.board", "reference.tool_result", "role_session.read",
 			"account.list", "account.select", "account.balance", "workspace.read",
@@ -383,8 +383,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 87 {
-		t.Fatalf("方法总数 = %d，期望 87（v23 新增 session.attach；v24 只加可选参数 no_wake，方法总数不变）", len(seen))
+	if len(seen) != 88 {
+		t.Fatalf("方法总数 = %d，期望 88（v23 新增 session.attach；v24 只加可选参数 no_wake；v25 新增 execution.subagent_detail）", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")
@@ -559,6 +559,7 @@ func TestSubsessionProgressAndSubagentListDirections(t *testing.T) {
 	}{
 		{hub.MethodHostSubsessionProgress, "host.subsession.progress", hub.DirectionHostToBoard},
 		{hub.MethodExecutionSubagentList, "execution.subagent_list", hub.DirectionDriverToBoard},
+		{hub.MethodExecutionSubagentDetail, "execution.subagent_detail", hub.DirectionDriverToBoard},
 	}
 	for _, one := range cases {
 		if one.method != one.literal {

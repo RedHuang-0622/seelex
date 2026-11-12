@@ -22,6 +22,8 @@ export function createGUIClient(options) {
   // terminal_seen；liveTurn 在权威快照确认本轮用户行与非空助手持久行之前一律
   // overlay，防止"收尾通知先于最终持久提交"时把流式行从视图里清掉。
   let liveTurn = null;
+  // 终态兜底是否已经跑过（M4）：每回合至多一次"权威未收编"的主动对账。
+  let terminalReconcileDone = false;
   // pendingSubmissions 是**视图层临时事实**：提交一旦发出就立刻画出声音，
   // 等权威 message.added 或 chat.input_queue_items 带上同一 client_msg_id 后撤掉。
   // 它不参与重放、不落盘，也不能用正文文本相等冒充身份。
@@ -40,12 +42,23 @@ export function createGUIClient(options) {
     deltaEvents: 0, deltaChars: 0,
     lastKind: "", lastDeliverySeq: 0,
     lastMessageID: "", lastDeltaChars: 0,
-    lastDeltaHitConversation: false, lastDeltaHitLiveTurn: false
+    lastDeltaHitConversation: false, lastDeltaHitLiveTurn: false,
+    // 重复气泡/终态吞帧定位探针（纯诊断，不改分发语义）：
+    // dropped = 视图外拒收事件数（belongsToView false），lastDropped 记双方
+    // session id —— 订阅键与视图会话漂移时这里立刻显形；
+    // provisionalRemoved = message.added(user) 清理掉的 turn:*:user 临时行
+    // 条数 —— 权威行到位但临时行残留是重复气泡的直接信号；
+    // pendingAliveMs = 最老乐观提交存活时长 ——迟迟不被认领的 pending 就是
+    // 滞留的重复气泡。
+    dropped: 0, lastDropped: "", provisionalRemoved: 0, pendingAliveMs: 0
   };
 
   function reportDiag(extra = {}) {
     Object.assign(diag, extra);
     diag.lastSeq = lastEventSeq;
+    diag.pendingAliveMs = pendingSubmissions.length
+      ? Math.max(...pendingSubmissions.map(item => Math.max(0, Date.now() - (item.submittedAt || 0))))
+      : 0;
     options.onDiag?.({ ...diag });
   }
 
@@ -101,19 +114,27 @@ export function createGUIClient(options) {
     refreshScroll = mergeScrollMode(refreshScroll, requestedScrollMode(request));
     if (refreshPromise) return refreshPromise;
     refreshPromise = runRefreshLoop();
-    try { await refreshPromise; }
+    try { return await refreshPromise; }
     finally { refreshPromise = null; }
   }
 
+  // runRefreshLoop 返回本轮刷新是否真的落地了快照（M4 水位判据的输入）：
+  // acceptSnapshot 拒收（候选 revision 比当前视图还旧）或 loadSnapshot 抛错
+  // 都算"没有落地"，调用方据此不得推进 applied 水位。
   async function runRefreshLoop() {
+    let accepted = true;
     while (refreshQueued) {
       refreshQueued = false;
       const scrollMode = refreshScroll;
       refreshScroll = "auto";
       try {
-        acceptSnapshot(await options.loadSnapshot(), scrollMode);
-      } catch (error) { options.onError(error); }
+        accepted = acceptSnapshot(await options.loadSnapshot(), scrollMode) && accepted;
+      } catch (error) {
+        options.onError(error);
+        accepted = false;
+      }
     }
+    return accepted;
   }
 
   function acceptSnapshot(value, scrollMode = "bottom") {
@@ -214,6 +235,12 @@ export function createGUIClient(options) {
       // 视图外迟到事件：既不推进 applied 水位也不回报宿主。回报会把宿主
       // ackedSeq 抬到新订阅不可能达到的旧订阅序号，且旧订阅事件在此订阅
       // 内永不再来，bridge 会误以为渲染层已经全部落地而停止补投。
+      // 诊断照记：订阅键与视图会话漂移时，这里给出双方 session id。
+      reportDiag({
+        dropped: diag.dropped + 1,
+        lastDropped: `${String(event?.kind || "")}@${Number(event?.delivery_seq || 0)} ` +
+          `ev_sid=${String(event?.session_id || "")} view_sid=${String(snapshot?.session?.id || "")}`
+      });
       return;
     }
     if (result.gap) {
@@ -222,15 +249,40 @@ export function createGUIClient(options) {
       if (await replayGap(result.gapSeq)) {
         reportDiag({ replays: diag.replays + 1 });
         reportApplied();
+        // 补齐刷新落地后若终态已见而 liveTurn 仍活着（权威没收编本轮行），
+        // 终态兜底主动对账——缺口补齐路径同样可能吞掉终态后的持久行（M4）。
+        if (liveTurn?.terminalSeen) {
+          await reconcileTerminalTurn();
+        }
         return;
       }
+      // 补不齐（重放窗口已不覆盖）：水位抬到 gapSeq。这与 sessionEvents 补齐
+      // 路径的"只准已应用才抬"是**两种情形，刻意不并**（AGENTS §8-2）：窗口
+      // 补不回来的帧宿主不会再重推（ReplaySince 未覆盖时宿主改发
+      // resync.required），水位抬过后管道继续走，缺口内容由随后的 resync
+      // 整份刷新收编、自愈；刷新失败时 onError 已显式报错，不会静默分叉。
       lastEventSeq = result.gapSeq;
-    } else {
+    } else if (!result.needsRefresh) {
       lastEventSeq = result.lastSeq;
     }
     if (result.needsRefresh) {
       reportDiag({ refreshes: diag.refreshes + 1 });
-      await refresh({ scroll: "auto" });
+      const accepted = await refresh({ scroll: "auto" });
+      if (accepted !== false) {
+        // 水位只准 ack 已应用内容（M4）：整份刷新被 revision floor 拒收时本次
+        // 没有落地任何内容，不推进水位也不回执——宿主按回执差值重推缺口帧
+        // 或再次 resync，而不是误认为渲染层已经全部落地（那正是终态帧被吞、
+        // 视图停在 running 的来源）。
+        lastEventSeq = Math.max(lastEventSeq, Number(result.gapSeq ?? result.lastSeq ?? 0));
+        // 终态兜底（M4）：刷新落地后 liveTurn 仍带着 terminalSeen，说明权威
+        // 投影始终没把本轮持久行收进来（收尾通知先于持久提交、且后续
+        // snapshot.changed 被吞的窗口）。主动按 durable 源对账一次并再刷新；
+        // 仍不满足就把"内容未同步"交给 onTurnUnsettled 变成可见状态，
+        // 不再无限 Loading。
+        if (liveTurn?.terminalSeen) {
+          await reconcileTerminalTurn();
+        }
+      }
       reportApplied();
       return;
     }
@@ -239,6 +291,9 @@ export function createGUIClient(options) {
       lastSourceSeq = Number(event.source_seq || 0);
     }
     if (result.changed) {
+      if (result.changed === "message.added" && result.provisionalRemoved) {
+        diag.provisionalRemoved += result.provisionalRemoved;
+      }
       options.onIncremental(snapshot, result.changed, result.payload);
       reportDiag({ incrementals: diag.incrementals + 1 });
       if (result.changed === "message.delta" && bufferedDeltaMissing(event, snapshot)) {
@@ -315,6 +370,26 @@ export function createGUIClient(options) {
         ? [{ id: `turn:${turnID}:user`, role: "user", content: input }]
         : []
     };
+    // 新回合重置终态兜底：每个回合各自有一次"权威未收编"的对账机会（M4）。
+    terminalReconcileDone = false;
+  }
+
+  // reconcileTerminalTurn 是终态兜底（M4）：终态帧已见、但刷新后的权威投影
+  // 仍未收编本轮持久行时（收尾通知先于最终持久提交、且后续 snapshot.changed
+  // 被吞的窗口），主动按 durable 源对账一次并整份刷新。刷新若仍收编不了
+  // （liveTurn 仍活着），交给 onTurnUnsettled 把"内容未同步"变成可见状态，
+  // 不再无限 Loading。每回合至多兜底一次（terminalReconcileDone）。
+  async function reconcileTerminalTurn() {
+    if (terminalReconcileDone) return;
+    terminalReconcileDone = true;
+    if (options.sessionEvents && snapshot?.session?.id) {
+      try { await options.sessionEvents(snapshot.session.id, lastSourceSeq, 200); }
+      catch { /* 对账读失败由随后的整份刷新兜底 */ }
+    }
+    await refresh({ scroll: "auto" });
+    if (liveTurn?.terminalSeen) {
+      options.onTurnUnsettled?.({ turnID: liveTurn.turnID, sessionID: liveTurn.sessionID });
+    }
   }
 
   function rememberLiveTurnEvent(event) {
@@ -510,6 +585,11 @@ export function createGUIClient(options) {
           }
           // Durable rows prove the recovery source advanced. Reconcile the
           // composed board/body view once from the owning sessiond.
+          // 水位抬到 gapSeq：sessionEvents 返回的行是**持久事实**——缺口帧的
+          // 内容已落盘，陈旧快照竞态（刷新被 revision floor 拒收）只造成暂时
+          // 投影滞后，下一条被接受的权威快照必然带回这些行；宿主据此不必重推
+          // 这段。若被吞的缺口帧里含终态帧（视图从此再无事件到达），由下面的
+          // 终态兜底（reconcileTerminalTurn）主动对账，不会静默卡死。
           lastEventSeq = Math.max(lastEventSeq, Number(gapSeq || 0));
           await refresh({ scroll: "auto" });
           return true;
@@ -547,6 +627,8 @@ export function createGUIClient(options) {
     if (!pendingSubmissions.some(item => item.clientMsgID === id)) {
       pendingSubmissions.push({
         clientMsgID: id, text: content, sessionID,
+        // submittedAt 只服务诊断探针（pendingAliveMs），不参与认领判据。
+        submittedAt: Date.now(),
         // 提交时权威是否已在运行：queuedAtStart=true 的提交跟着权威队列走；
         // 空闲提交（queuedAtStart=false）在权威认领前必须保持 conversation
         // 用户行，即使随后的 chat.changed(running=true) 带来空权威队列。

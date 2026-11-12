@@ -44,6 +44,7 @@ func TestConversationTurnPublisherPublishesSnapshotWithoutPromotion(t *testing.T
 
 func TestConversationTurnPublisherReportsErrorBeforePromotedBatch(t *testing.T) {
 	var calls []string
+	publishedMessages := map[string]model.Message{}
 	publisher := applicationconversation.NewTurnPublisher(applicationconversation.TurnPublisherDeps{
 		PublishChatState: func(sessionID string) {
 			calls = append(calls, "chat:"+sessionID)
@@ -53,6 +54,7 @@ func TestConversationTurnPublisherReportsErrorBeforePromotedBatch(t *testing.T) 
 			switch value := payload.(type) {
 			case model.Message:
 				call += ":" + value.ID
+				publishedMessages[value.ID] = value
 			case map[string]string:
 				call += ":" + value["message"]
 			}
@@ -90,5 +92,13 @@ func TestConversationTurnPublisherReportsErrorBeforePromotedBatch(t *testing.T) 
 	}
 	if strings.Join(calls, ",") != strings.Join(want, ",") {
 		t.Fatalf("calls = %v, want %v", calls, want)
+	}
+	// M2：晋升批次的载荷必须带回合身份（与信封一致），前端据此用单一身份源
+	// 清理 turn:*:user 临时行，不靠四头猜测集合。
+	for _, id := range []string{"user-b", "assistant-b"} {
+		message := publishedMessages[id]
+		if message.TurnID != "turn-b" {
+			t.Fatalf("晋升批次 message.added(id=%s) 载荷 turn_id = %q，want turn-b", id, message.TurnID)
+		}
 	}
 }

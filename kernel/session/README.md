@@ -58,7 +58,8 @@ durable queue 的恢复端口只返回 `contract/dto.QueueItem` /
 `ProjectConversationEvents` 是 message 行到可见 conversation 的唯一投影。
 Store 只返回原始事件、head 与 lifecycle 事实；Kernel、Host 和 Fork 共用这一
 函数，正文/reasoning、多个 tool call、tool result、群聊归属、路由字段和消息
-ID 不再各写一份。
+ID 不再各写一份。用户行的提交身份（`client_msg_ids`）随行投影：快照/冷恢复的
+权威行据此按身份认领前端乐观行，不退化成正文猜测（M1）。
 
 ### 时序图：持久化一次会话
 

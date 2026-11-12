@@ -86,10 +86,12 @@ func NewTurnRowWriter(router *store.Router) *TurnRowWriter {
 
 // AppendTurn 落这一轮的行（幂等：同一 turn_id 重复投递不重复写）。
 //
+// clientMsgIDs 是宿主 ctx 透传的前端提交身份：只随用户行落盘，缺席 = 旧调用方。
+//
 // 项目归属在这里解析（绑定优先 → 数据实际所在 → 未关联/默认项目）：落错项目格
 // 不是"少一行"，而是同一会话多出一份点不开的幽灵目录。
 func (writer *TurnRowWriter) AppendTurn(
-	sessionID, turnID, input, reply string, replyKnown bool, startedAt, finishedAt time.Time,
+	sessionID, turnID, input, reply string, clientMsgIDs []string, replyKnown bool, startedAt, finishedAt time.Time,
 ) error {
 	if writer == nil || writer.router == nil {
 		return nil
@@ -100,7 +102,8 @@ func (writer *TurnRowWriter) AppendTurn(
 	}
 	_, err := store.AppendTurnConversation(writer.router, projectID, storesession.TurnConversation{
 		SessionID: sessionID, TurnID: turnID, Input: input, Reply: reply,
-		ReplyKnown: replyKnown, StartedAt: startedAt, FinishedAt: finishedAt,
+		ClientMsgIDs: append([]string(nil), clientMsgIDs...),
+		ReplyKnown:   replyKnown, StartedAt: startedAt, FinishedAt: finishedAt,
 	})
 	return err
 }

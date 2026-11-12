@@ -752,6 +752,11 @@ const client = createGUIClient({
   sessionEvents: (sessionID, afterSeq, limit) => invoke("SessionEvents", sessionID, afterSeq, limit, null),
   // 应用回执：告诉宿主哪些序号已经落地，宿主因此不必用轮询猜自己漏没漏事件。
   onApplied: reportAppliedEvents,
+  // 终态兜底的可见面（M4）：回合已收尾、主动对账后权威投影仍未收编本轮行时，
+  // 把"内容未同步"说给人听（存储已落盘，重开会话即可看到），不再无限 Loading。
+  onTurnUnsettled: ({ turnID }) => {
+    showToast({ message: `回合 ${turnID || ""} 已结束，但内容未同步到界面——存储已落盘，重开会话即可看到`.trim() });
+  },
   onDiag: stats => liveDiag.update(stats),
   // 板级事实（@board）：别的会话被删除/淘汰时，本前端的会话条目与目录要收敛。
   onBoardEvent: payload => {
@@ -4593,6 +4598,13 @@ function subagentConversationRef(nodeID, node = null) {
   });
 }
 
+// nodeDetailSessionID 返回详情读的路由键（v25：板按 session_id 把请求转发到归属
+// sessiond——详情数据只在宿主进程里，会话记录/打点/async 输出尾板上都没有）。
+// 路由键 = 当前视图会话：工作台行已按视图会话过滤，plan/子代理节点也归属它。
+function nodeDetailSessionID() {
+  return String(client.current()?.session?.id || "");
+}
+
 // refreshNodeDetail 拉取一次子代理详情（三块数据面）并渲染。
 async function refreshNodeDetail(nodeID, generation = nodeDetailGeneration) {
   let detail = null;
@@ -4606,7 +4618,7 @@ async function refreshNodeDetail(nodeID, generation = nodeDetailGeneration) {
       ? loadAgentConversation(activeNodeAgentRef, { force: true })
       : Promise.resolve(null);
     [detail] = await Promise.all([
-      Promise.race([invoke("SubagentSessionDetail", nodeID), timeout]),
+      Promise.race([invoke("SubagentSessionDetail", nodeID, nodeDetailSessionID()), timeout]),
       agentConversation
     ]);
   } catch (error) {

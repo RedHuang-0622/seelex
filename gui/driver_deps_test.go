@@ -898,7 +898,9 @@ func TestDriverDependenciesUnwiredGridsNameThePortAndRPC(t *testing.T) {
 		{"WorkItems", "port.WorkItems", "work_item.", func() error {
 			return deps.WorkItems.UpdateWorkItemStatus(ctx, "item-1", "done")
 		}},
-		{"Subagents", "port.SubagentInspector", "execution.subagent_list", func() error {
+		{"Subagents", "port.SubagentInspector", "execution.subagent_clear", func() error {
+			// v25：Detail 的线上通道是窄面 SubagentDetailReader（本用例没给端口，
+			// 桥/兜底落到这一格）；ClearTree 是写面，split 下仍显式未接线。
 			_, err := deps.Subagents.Detail(ctx, "node-1")
 			return err
 		}},
@@ -1058,6 +1060,7 @@ func TestDriverDependenciesLeavesNoGridNil(t *testing.T) {
 	}
 }
 
+// assertUnwired 断言一个错误确实是未接线错误，且文案点名了缺的来源。
 func assertUnwired(t *testing.T, err error, want string) {
 	t.Helper()
 	if err == nil {
@@ -1070,4 +1073,59 @@ func assertUnwired(t *testing.T, err error, want string) {
 	if !strings.Contains(err.Error(), want) {
 		t.Fatalf("错误文案要含 %q，实际 %q", want, err.Error())
 	}
+}
+
+// stubSubagentDetailReader 记录路由键与节点 id（v25 组合判据的探针）。
+type stubSubagentDetailReader struct {
+	sessionID string
+	nodeID    string
+	detail    *protocol.SubagentDetail
+}
+
+func (stub *stubSubagentDetailReader) SubagentDetail(_ context.Context, sessionID, nodeID string) (*protocol.SubagentDetail, error) {
+	stub.sessionID, stub.nodeID = sessionID, nodeID
+	return stub.detail, nil
+}
+
+// TestDriverDependenciesRoutesSubagentDetailThroughOnlineReader 是 v25 的组合判据：
+// split 装配下详情读走线上窄面 `port.SubagentDetailReader`（sessionID 透传成隧道路由键），
+// `Subagents.ClearTree` 仍显式未接线（写面不过界）。它同时钉住 nil 兜底：
+// 窄面缺席（老板子）时依赖格是 nil——那是"没有板子提供"，桥会回退
+// `Subagents.Detail`（unwired 桩），不是 nil panic。
+func TestDriverDependenciesRoutesSubagentDetailThroughOnlineReader(t *testing.T) {
+	reader := &stubSubagentDetailReader{detail: &protocol.SubagentDetail{Goal: "gofmt check on tracked Go files"}}
+	deps, _ := DriverDependencies(DriverPortSet{
+		Reads:          &stubReads{},
+		Catalog:        &stubCatalog{},
+		Turns:          &stubTurns{},
+		Answers:        &stubAnswers{},
+		Lifecycle:      &stubLifecycle{},
+		SubagentDetail: reader,
+	}, DriverOptions{DriverID: "seelex-gui"})
+
+	detail, err := deps.SubagentDetail.SubagentDetail(context.Background(), "sess-1", "async:bt-2")
+	if err != nil {
+		t.Fatalf("线上窄面读详情: %v", err)
+	}
+	if detail == nil || detail.Goal != "gofmt check on tracked Go files" {
+		t.Fatalf("详情没有穿过窄面：%+v", detail)
+	}
+	if reader.sessionID != "sess-1" || reader.nodeID != "async:bt-2" {
+		t.Fatalf("路由键/节点 id 没透传：sessionID=%q nodeID=%q", reader.sessionID, reader.nodeID)
+	}
+
+	err = deps.Subagents.ClearTree(context.Background())
+	assertUnwired(t, err, "execution.subagent_clear")
+
+	// nil 兜底：窄面缺席时 deps.SubagentDetail 就是 nil（optional 格，同 Observations），
+	// 桥按回退链落到 Subagents.Detail（unwired 显式报错），不存在 nil panic。
+	bare, _ := DriverDependencies(DriverPortSet{
+		Reads: &stubReads{}, Catalog: &stubCatalog{}, Turns: &stubTurns{},
+		Answers: &stubAnswers{}, Lifecycle: &stubLifecycle{},
+	}, DriverOptions{DriverID: "seelex-gui"})
+	if bare.SubagentDetail != nil {
+		t.Fatal("没给端口的装配不应编出窄面（D17：恒 nil 装饰字段）")
+	}
+	_, err = bare.Subagents.Detail(context.Background(), "async:bt-2")
+	assertUnwired(t, err, "port.SubagentDetailReader")
 }

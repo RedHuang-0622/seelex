@@ -150,7 +150,8 @@ func (r *EngineTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input
 	reply, turnErr := r.Engine.ChatStreamFor(sessionID, ctx, input, onChunk)
 	// 行落盘在回合结论之前做：先有"这一轮说过什么"，再谈"这一轮成没成"。
 	// 落行失败要显式上抛（回合将以 turn.failed 收尾），不许把它吞成"跑完了但盘上没有"。
-	if rowsErr := r.recordConversationRows(sessionID, turnID, input, reply, startedAt, turnErr); rowsErr != nil {
+	// 提交身份随行：宿主 ctx 里的 client_msg_id 原样落进用户行（M1）。
+	if rowsErr := r.recordConversationRows(ctx, sessionID, turnID, input, reply, startedAt, turnErr); rowsErr != nil {
 		if turnErr != nil {
 			return fmt.Errorf("%w（且会话行落盘失败: %v）", turnErr, rowsErr)
 		}
@@ -164,13 +165,14 @@ func (r *EngineTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input
 
 // recordConversationRows 把这一轮投影成会话行（幂等：turn_id 是提交凭据）。
 func (r *EngineTurnRunner) recordConversationRows(
-	sessionID, turnID, input, reply string, startedAt time.Time, turnErr error,
+	ctx context.Context, sessionID, turnID, input, reply string, startedAt time.Time, turnErr error,
 ) error {
 	if r.Rows == nil {
 		return nil
 	}
 	err := r.Rows.AppendTurn(
 		sessionID, turnID, input, reply,
+		TurnClientMsgIDsFromContext(ctx),
 		turnErr == nil && strings.TrimSpace(reply) != "",
 		startedAt, time.Now().UTC(),
 	)

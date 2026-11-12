@@ -605,3 +605,138 @@ test("draft sessions drop the previous session's task and read files", async () 
   assert.equal(draft.read_files, undefined, "草稿会话不得显示上一个会话的已读文件");
   assert.equal(rendered.at(-1).task, undefined, "onSnapshot 拿到的必须是同一份已归一快照");
 });
+
+// ── M4：水位语义 ──────────────────────────────────────────────────────────
+// 症状（第三轮输出被吞 + Loading 卡死）：缺口补取/resync 把 lastEventSeq 抬过
+// 未应用内容的帧并回执宿主，宿主据此停止补投，终态帧永不到达。
+// 三条路径三种证据，语义刻意不并（AGENTS §8-2）：
+//   · sessionEvents 补齐：durable 行证明内容已落盘 → 抬水位；陈旧竞态由持久
+//     源自愈；若被吞帧含终态帧，终态兜底 reconcileTerminalTurn 主动对账。
+//   · resync.required：没有内容证据 → 整份刷新被拒（候选更旧）就不抬水位，
+//     宿主按回执差值重试，直到刷新真正落地。
+//   · 重放窗口补不齐：帧宿主不会再重推（改发 resync），抬水位保管道，
+//     缺口内容由随后的 resync 收编、自愈。
+
+test("durable gap refill advances the watermark on durable proof even when its snapshot lost the race (M4)", async () => {
+  let loads = 0;
+  const applied = [];
+  const client = createGUIClient({
+    loadSnapshot: async () => {
+      loads += 1;
+      // 第二次（缺口补取途中）读到比当前视图更旧的快照：revision floor 拒收。
+      // durable 行已证明缺口内容落盘：水位照样抬（宿主不必重推），投影由
+      // 下一条被接受的权威快照收敛。
+      return loads === 1 ? makeSnapshot(5, "A") : makeSnapshot(4, "stale");
+    },
+    sessionEvents: async () => ({ events: [{ source_seq: 2, kind: "llm", content: "row" }] }),
+    onSnapshot() {},
+    onIncremental() {},
+    onApplied: seq => applied.push(seq),
+    onError: error => { throw error; }
+  });
+
+  await client.refresh();
+  await client.handleEvent({
+    protocol_version: 1, seq: 1, delivery_seq: 1, revision: 6, request_id: "chat-1", kind: "message.delta",
+    payload: { message_id: "assistant-1", delta: "B" }
+  });
+  assert.equal(client.appliedSeq(), 1);
+
+  // delivery_seq 3 形成缺口（2 丢失）：durable 对账行存在 → 抬到 3。
+  await client.handleEvent({
+    protocol_version: 1, seq: 3, delivery_seq: 3, revision: 8, request_id: "chat-1", kind: "message.delta",
+    payload: { message_id: "assistant-1", delta: "D" }
+  });
+  assert.equal(client.appliedSeq(), 3, "durable 行证明内容已落盘：水位抬到 gapSeq，宿主不再重推");
+  // 宿主按旧水位重推的帧被水位去重（幂等），不再重复应用。
+  await client.handleEvent({
+    protocol_version: 1, seq: 2, delivery_seq: 2, revision: 7, request_id: "chat-1", kind: "message.delta",
+    payload: { message_id: "assistant-1", delta: "C" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, seq: 3, delivery_seq: 3, revision: 8, request_id: "chat-1", kind: "message.delta",
+    payload: { message_id: "assistant-1", delta: "D" }
+  });
+  assert.equal(client.appliedSeq(), 3, "重推帧按水位去重，不产生重复应用");
+  assert.ok(applied.at(-1) <= 3);
+});
+
+test("rejected resync.required does not advance the applied watermark (M4)", async () => {
+  let loads = 0;
+  const client = createGUIClient({
+    loadSnapshot: async () => {
+      loads += 1;
+      return loads === 1 ? makeSnapshot(5, "A") : makeSnapshot(4, "stale");
+    },
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+
+  await client.refresh();
+  await client.handleEvent({ protocol_version: 1, delivery_seq: 4, kind: "resync.required" });
+  assert.equal(client.appliedSeq(), 0,
+    "resync 指令的整份刷新被 revision floor 拒收时，水位不得前进到宿主水位——内容没落地就不能 ack");
+});
+
+test("terminal seen with unsettled authority rows forces one durable reconcile (M4)", async () => {
+  let loads = 0;
+  let sessionEventsCalls = 0;
+  const client = createGUIClient({
+    loadSnapshot: async () => {
+      loads += 1;
+      if (loads === 1) return makeSnapshot(1, "A");
+      if (loads === 2) {
+        // 终态刷新先于最终持久提交：权威快照还没带本轮行（收尾窗口）。
+        return {
+          protocol_version: 1,
+          revision: 5,
+          session: { id: "session-a" },
+          conversation: [],
+          chat: { running: false },
+          runtime: {}
+        };
+      }
+      // 强制对账后的权威快照：用户行与助手行都已在（running=false），
+      // liveTurn 应被收编清空。
+      return {
+        protocol_version: 1,
+        revision: 9,
+        session: { id: "session-a" },
+        conversation: [
+          { id: "message-2", role: "user", content: "看看这个仓库，是干啥的" },
+          { id: "message-3", role: "assistant", content: "这是仓库综述" }
+        ],
+        chat: { running: false },
+        runtime: {}
+      };
+    },
+    sessionEvents: async () => {
+      sessionEventsCalls += 1;
+      return { events: [{ source_seq: 3 }] };
+    },
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+
+  await client.refresh();
+  await client.handleEvent({
+    protocol_version: 1, seq: 1, delivery_seq: 1, revision: 2, request_id: "T1", kind: "turn.started",
+    payload: { turn_id: "T1", input: "看看这个仓库，是干啥的" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, seq: 2, delivery_seq: 2, revision: 3, request_id: "T1", kind: "message.delta",
+    // 生产口径：message.delta 携带的就是权威投影将使用的真实持久 id（message-N），
+    // 不是临时 turn:* id。
+    payload: { message_id: "message-3", delta: "流式中" }
+  });
+  // 终态帧到达，但权威快照里还没有本轮持久行（收尾通知先于持久提交的窗口）。
+  await client.handleEvent({
+    protocol_version: 1, seq: 3, delivery_seq: 3, revision: 4, request_id: "T1", kind: "turn.completed",
+    payload: { turn_id: "T1" }
+  });
+  assert.ok(sessionEventsCalls >= 1, "终态已见但权威行未到位时，必须主动按 durable 源对账一次");
+  assert.equal(client.current().conversation.length, 2, "对账后的权威快照收编本轮行");
+  assert.equal(client.current().session.id, "session-a");
+});

@@ -24,9 +24,10 @@ import (
 )
 
 // TurnRowWriter 是宿主回合的会话行写口（`internal/host.TurnRowWriter` 实现它）。
+// clientMsgIDs 是宿主 ctx 透传的前端提交身份：只随用户行落盘（M1）。
 // nil = 不落行，那正是 W7 的缺陷形状。
 type TurnRowWriter interface {
-	AppendTurn(sessionID, turnID, input, reply string, replyKnown bool, startedAt, finishedAt time.Time) error
+	AppendTurn(sessionID, turnID, input, reply string, clientMsgIDs []string, replyKnown bool, startedAt, finishedAt time.Time) error
 }
 
 // hostTurnRunner 产出宿主跑回合用的执行体（真进程与会话行用例共用这一处装配）。
