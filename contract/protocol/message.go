@@ -101,6 +101,10 @@ type MessageOrigin struct {
 	// ClientMsgIDs 与 Message.ClientMsgIDs 同源：用户提交身份随可见消息、
 	// transcript 与冷恢复一起走，不能在视图投影时丢失。
 	ClientMsgIDs []string
+	// TurnID 与 Message.TurnID 同源（M2 单一身份源）：回合号随可见行走，前端
+	// overlay 据此认出"快照权威行就是本轮那一行"。与 ClientMsgIDs 同一条纪律：
+	// 身份不能在视图投影时丢失。生产者只填 user 行（回合的提交行）。
+	TurnID string
 }
 
 // MessageOriginOf 把一条 transcript 事件行映射成可见消息的归属（含随行图片）。
@@ -118,5 +122,6 @@ func MessageOriginOf(event TranscriptEvent) MessageOrigin {
 		RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
 		RoundID: event.RoundID, UnitSeq: event.UnitSeq, EventSeq: event.Seq,
 		Images: event.Images, ClientMsgIDs: append([]string(nil), event.ClientMsgIDs...),
+		TurnID: event.TaskID,
 	}
 }

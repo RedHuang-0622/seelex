@@ -27,6 +27,21 @@ type ConversationProjectionPolicy struct {
 // 输出行投影为 tool_result。ID、EventSeq、kind、群聊归属和路由字段全部随行
 // 保留，避免冷恢复、fork 与实时视图出现三套规则。
 func ProjectConversationEvents(events []protocol.TranscriptEvent, policy ConversationProjectionPolicy) []protocol.Message {
+	// 工具结果配对预扫：transcript 里一条 tool_call 的终局只有"后面的
+	// tool_output 行到了/没到"两种。没有结果行的调用（回合被杀、结果行丢失）
+	// 在历史上是"状态未知"，投成 success 是在撒谎——轨迹页/对话页会把它当
+	// 已完成（2026-11-12 事故：被中断回合的调用在历史里谎报成功）。这里按
+	// tool_call_id 配一次（与前端 pendingByID 同一键），只认显式结果行。
+	answered := make(map[string]bool)
+	for _, event := range events {
+		if event.ToolCallID == "" {
+			continue
+		}
+		if event.Role == "tool" || event.Role == "tool_result" ||
+			event.Kind == protocol.TranscriptEventKindToolOutput {
+			answered[event.ToolCallID] = true
+		}
+	}
 	messages := make([]protocol.Message, 0, len(events))
 	for _, event := range events {
 		if event.Role == "system" && !policy.IncludeSystem {
@@ -51,6 +66,11 @@ func ProjectConversationEvents(events []protocol.TranscriptEvent, policy Convers
 			// 提交身份是这条用户行的一部分：随行复制，快照/冷恢复的权威行据此
 			// 按身份认领前端乐观行——不复制的话，实时行有身份、冷恢复没身份（M1）。
 			ClientMsgIDs: event.ClientMsgIDs,
+			// 回合身份是这条用户行的另一份随行事实（M2 单一身份源）：快照权威行
+			// 据此被前端认出"就是本轮那一行"，不再按正文兜底（正文兜底会被回合
+			// 基线排除，"快照先行 + 无 client_msg_ids"窗口里就是双渲染）。旧数据
+			// TaskID 为空时字段缺席，前端退回既有识别链。
+			TurnID: event.TaskID,
 		}
 		switch event.Role {
 		case "assistant":
@@ -70,7 +90,8 @@ func ProjectConversationEvents(events []protocol.TranscriptEvent, policy Convers
 						ID: fmt.Sprintf("message-%d-%d", event.Seq, callIndex), Role: "tool",
 						EventSeq: event.Seq, Kind: protocol.TranscriptEventKindToolCall, CreatedAt: event.CreatedAt,
 						Tool: &protocol.ToolCall{
-							ID: call.ID, Name: call.Name, Arguments: call.Arguments, Status: dto.ToolEventSuccess,
+							ID: call.ID, Name: call.Name, Arguments: call.Arguments,
+							Status: toolCallHistoryStatus(call.ID, answered),
 						},
 						RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
 						RoundID: event.RoundID, UnitSeq: event.UnitSeq,
@@ -88,6 +109,16 @@ func ProjectConversationEvents(events []protocol.TranscriptEvent, policy Convers
 		messages = append(messages, message)
 	}
 	return messages
+}
+
+// toolCallHistoryStatus 是"历史里一条 tool_call 没有结果行时是什么状态"的唯一
+// 判据：配到结果行 = success（错误语义由结果行携带）；没配到 = unknown。空 id
+// 的旧数据无法可靠配对，维持既有的 success 兜底（与投影前的行为一致）。
+func toolCallHistoryStatus(callID string, answered map[string]bool) dto.ToolEventStatus {
+	if callID != "" && !answered[callID] {
+		return dto.ToolEventUnknown
+	}
+	return dto.ToolEventSuccess
 }
 
 // messageKindForEvent 把事件类别映射为可见消息的多线谱类别；旧数据 Kind

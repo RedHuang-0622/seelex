@@ -331,6 +331,11 @@ func (broker *ApprovalBroker) Shutdown() {
 	}
 }
 
+// remove 是超时/兜底路径的结案。与 Resolve/ResolveAllFor 的结案语义同一条
+// 纪律：观察面没接走（fanout 无人接）时必须退回 events 广播 interaction.closed
+// ——否则超时结案对下游（hub 驻留/前端卡片）静默，残留的可点审批卡一点就是
+// SESSION_NOT_FOUND（2026-11-14 QA run3）。选项内容同 Resolve：路径只报
+// "结案了"，选了什么由裁决路径自己报。
 func (broker *ApprovalBroker) remove(id string) {
 	broker.mu.Lock()
 	pending, ok := broker.pending[id]
@@ -340,7 +345,7 @@ func (broker *ApprovalBroker) remove(id string) {
 		delete(broker.pending, id)
 	}
 	broker.mu.Unlock()
-	if ok {
-		broker.fanoutApproval(sessionID, id, nil)
+	if ok && !broker.fanoutApproval(sessionID, id, nil) && broker.events != nil {
+		broker.events.Publish(EventInteractionClosed, 0, id, nil)
 	}
 }

@@ -497,6 +497,10 @@ func (c *Coordinator) AppendMessageWithOriginLockedFor(sessionID, role, content 
 			RoleName: origin.RoleName, RoleSessionID: origin.RoleSessionID,
 			RoundID: origin.RoundID, UnitSeq: origin.UnitSeq,
 			ClientMsgIDs: append([]string(nil), origin.ClientMsgIDs...),
+			// 回合身份与提交身份同一条纪律（M2 单一身份源）：随行复制，快照权威行
+			// 据此被前端认出"就是本轮那一行"，overlay 不再按正文兜底补第二条
+			// turn:*:user 临时行。旧 origin 无 TurnID 时字段缺席，前端退回既有链。
+			TurnID: origin.TurnID,
 			// 用户行随行的图片跟着行走（同 origin）：可见消息是事件行的投影，
 			// 图片是内容的一部分，不该在"视图"这一层丢掉。
 			Images: origin.Images,
