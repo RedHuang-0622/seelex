@@ -238,23 +238,18 @@ func (c *Coordinator) SubagentDetail(nodeID string) (*model.SubagentDetail, erro
 			toolEvents = append([]model.SubagentToolEvent(nil), node.ToolEvents...)
 		}
 	}
-	// 工作台行（kind=subagent，key=subagent:<nodeID>）：回填 Assignee/
-	// Participants/打点与任务状态兜底。
+	// 工作台行：按**节点身份**取任意 kind 的行（subagent:<id>、task:<n>、plan:<id>
+	// 都可能打开详情）。旧判据只认 kind=subagent，于是 task/todo 行打开详情时
+	// 三条查找全落空，末尾直接报 “has no conversation”——用户看到的是 INVOKE_FAILED
+	// 红字，而不是“这个节点本来就没有会话记录”（2026-11-14 现场 task:1）。
+	// 归属/Goal/状态/打点都能由这一行回填；有没有会话由下面的 conversation 判据
+	// 单独表达，不再用“查不到会话”冒充实则“不是会话节点”。
 	var workRow *model.WorkItem
 	for index := range c.Snapshot.Runtime.WorkTable {
 		item := &c.Snapshot.Runtime.WorkTable[index]
-		if item.Kind == "subagent" && item.SourceID == nodeID {
+		if item.ID == nodeID || item.SourceID == nodeID || item.ID == "subagent:"+nodeID {
 			workRow = item
 			break
-		}
-	}
-	if workRow == nil {
-		for index := range c.Snapshot.Runtime.WorkTable {
-			item := &c.Snapshot.Runtime.WorkTable[index]
-			if item.ID == "subagent:"+nodeID {
-				workRow = item
-				break
-			}
 		}
 	}
 	if status == model.NodeUnknown && workRow != nil {
@@ -275,6 +270,15 @@ func (c *Coordinator) SubagentDetail(nodeID string) (*model.SubagentDetail, erro
 		if summary == "" {
 			summary = strings.TrimSpace(treeNode.Error)
 		}
+	} else if workRow != nil {
+		// 没有子代理树节点（task/todo 行、或树投影尚未到达）时，工作行自己就是
+		// 归属事实：Goal/会话/耗时/描述都从它回填，详情不必因为"没有会话"而失败。
+		goal = workRow.Task
+		sessionID = workRow.SessionID
+		summary = strings.TrimSpace(workRow.Description)
+		if elapsed == "" {
+			elapsed = workRow.Elapsed
+		}
 	}
 	var nodeError string
 	if treeNode != nil {
@@ -282,11 +286,18 @@ func (c *Coordinator) SubagentDetail(nodeID string) (*model.SubagentDetail, erro
 	}
 	c.ViewMu.RUnlock()
 
-	conversation, ok := c.Deps.Engine.NodeSessionConversation(nodeID)
+	var conversation []contract.EngineMessage
+	var ok bool
+	if c.Deps.Engine != nil {
+		conversation, ok = c.Deps.Engine.NodeSessionConversation(nodeID)
+	}
 	if !ok && status == model.NodeUnknown && treeNode == nil && workRow == nil {
 		return nil, fmt.Errorf("subagent detail: node %q has no conversation", nodeID)
 	}
-	contextSnap, _ := c.Deps.Engine.NodeContextSnapshot(nodeID)
+	var contextSnap *dto.ContextSnapshot
+	if c.Deps.Engine != nil {
+		contextSnap, _ = c.Deps.Engine.NodeContextSnapshot(nodeID)
+	}
 	var assignee string
 	var participants []string
 	var trace []model.WorkTracePoint

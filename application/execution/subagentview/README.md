@@ -15,6 +15,10 @@
   不在 Plan 快照也可展示）、Stages（第一视角历史，详情中途打开也能补全）、
   Trace（功能打点）、Timeline（阶段 + 打点推导的事件时间线）。GUI 打开
   详情后低频权威刷新 + live 事件即时刷新双通道，各 tab 独立更新。
+- `SubagentDetail` 的工作行查找按**节点身份**命中任意 kind（subagent/task/todo），
+  因此工作表格的 `task:<n>` 行也能打开详情并回填 Goal/状态/Assignee/Trace；
+  没有会话的节点返回空 `conversation`（前端渲染"该节点暂无会话消息"），
+  不再把"不是会话节点"表达成 `has no conversation` 错误（2026-11-14 现场）。
 - 不做：fork/merge-back 执行（seelebridge 负责）。
 
 ## 依赖方向
