@@ -488,6 +488,14 @@ export function createGUIClient(options) {
       }
       if (attempt >= retries) break;
     }
+    // 失败/中断回合不弹"稍后会自动落定"：这类回合没有待收编的助手正文，
+    // 权威投影永远不会吸收一条不存在的行。错误带（chat.error / 终态事件）已经
+    // 把事实说明白；再挂一条"存储已落盘，稍后会自动稳定"是在说假话
+    // （2026-11-14 现场：provider 400 之后横幅仍在承诺自动恢复）。
+    if (liveTurn?.outcome === "failed" || liveTurn?.outcome === "interrupted" ||
+      String(snapshot?.chat?.error || "").trim() !== "") {
+      return;
+    }
     // 宽限窗耗尽仍未收编：横幅如实出现（rowsVisible 按画面事实分叉文案）。
     // rowsVisible 是横幅的事实输入：liveTurn 此刻是否仍持有**非空**本轮正文。
     // 持有 = overlay 正在把内容画在界面上（权威投影只是没收编）——横幅再说
@@ -719,6 +727,11 @@ export function createGUIClient(options) {
     if (["turn.completed", "turn.interrupted", "turn.failed"].includes(event.kind)) {
       if (!liveTurn.terminalSeen) terminalSeenAt = Date.now();
       liveTurn.terminalSeen = true;
+      // 终态结论随回合记下：失败/中断没有"待收编的助手正文"，M4 不得把它们
+      // 当成"内容已产生但投影慢"去弹收编横幅（2026-11-14 现场：400 失败回合
+      // 右下角出现"稍后会自动落定"，但那条助手行永远不会存在）。
+      if (event.kind === "turn.failed") liveTurn.outcome = "failed";
+      if (event.kind === "turn.interrupted") liveTurn.outcome = "interrupted";
     }
   }
 

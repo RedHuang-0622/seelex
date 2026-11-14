@@ -92,13 +92,49 @@ export function countGenuineArrivals(newItems, previousMessageSignatures) {
   const signatures = previousMessageSignatures instanceof Set
     ? previousMessageSignatures
     : new Set();
+  let messageArrivals = 0;
   let swapped = 0;
   for (const item of items) {
+    // 只数**消息行**：运行时活动带 / 草稿行 / 压缩分界不是"新内容到达"。
+    // 旧口径用 items.length 连活动带一起数——回合开始活动带出现就凑够 1-2 条，
+    // 触发入场淡入（用户报告的"开始闪一下"）。
     if (!item?.message) continue;
+    messageArrivals += 1;
     const signature = `${item.message.role}\u0000${normalizeText(item.message?.content)}`;
     if (signatures.has(signature)) swapped += 1;
   }
-  return items.length - swapped;
+  return messageArrivals - swapped;
+}
+
+// identitySwapCandidate 找出"同一事实换身份"时**应当领养的旧行 key**：
+// 收编瞬间 liveTurn 的临时行（turn:<turnID>:user / :assistant）被权威持久行
+// （message:<id>）替换——key 换了、内容没变。旧实现走 replaceWith 整行重建，
+// 即使不播动画也会重绘一次（用户报告的"结束闪一下"）。
+//
+// 判据（唯一实现）：
+//   - 新行必须是持久 message 行，旧行必须是 turn:* 临时行；
+//   - 角色相同，正文指纹相同（assistant 允许旧流式正文是新正文的前缀：最终
+//     持久正文可能补上最后一个未作为 delta 下发的分片）；
+//   - 候选必须**唯一**；同文多行（重复 prompt）不领养，宁可重建也不认错行。
+export function identitySwapCandidate(item, removedKeys, previousItems) {
+  if (!item?.message || !String(item?.key || "").startsWith("message:")) return "";
+  const nextText = normalizeText(item.message.content);
+  if (nextText === "") return "";
+  const role = item.message.role;
+  let found = "";
+  for (const key of removedKeys || []) {
+    if (!String(key).startsWith("turn:")) continue;
+    const previous = previousItems?.get?.(key);
+    if (!previous || previous.role !== role) continue;
+    const previousText = normalizeText(previous.text);
+    if (previousText === "") continue;
+    const same = previousText === nextText ||
+      (role === "assistant" && nextText.startsWith(previousText));
+    if (!same) continue;
+    if (found !== "") return ""; // 多个候选 → 不领养
+    found = key;
+  }
+  return found;
 }
 
 // conversationRenderSignature 是"对话区是否真的变了"的幂等签名（append-only
@@ -146,6 +182,9 @@ export function createConversationView(container, options = {}) {
   // 新内容到达，入场动画会把同文行整行闪一遍（2026-11-14 用户报告的对话区
   // 刷新闪屏）。会话切换时随 htmlByKey 一并清空。
   let previousMessageSignatures = new Set();
+  // 上一帧每行 key → {role, text}：身份换装领养（identitySwapCandidate）要按
+  // key 找到"被替换掉的临时行"正文。会话切换时随 htmlByKey 一并清空。
+  let previousItemsByIdentity = new Map();
   // 行级重建计数（诊断面，读法见 dataset.renderStats）。
   const renderStats = { last: { patched: 0, replaced: 0, appended: 0 }, total: { patched: 0, replaced: 0, appended: 0, renders: 0 } };
   const sentinel = document.createElement("div");
@@ -357,6 +396,7 @@ export function createConversationView(container, options = {}) {
         // full row rebuild, never a keyed patch.
         htmlByKey.clear();
         previousMessageSignatures = new Set();
+        previousItemsByIdentity = new Map();
         for (const node of container.querySelectorAll?.("[data-conversation-key]") || []) {
           embedBuffer.release(node);
           node.remove();
@@ -383,7 +423,8 @@ export function createConversationView(container, options = {}) {
         streaming: Boolean(options.streaming),
         streamPhase,
         embedBuffer,
-        animateEnter
+        animateEnter,
+        previousItems: previousItemsByIdentity
       }) || { patched: 0, replaced: 0, appended: 0 };
       // 行级重建计数暴露给诊断面（AX/控制台可读）：本帧与累计两套读数，
       // "收尾还有一次刷新"从此有硬读数可查（patched 是增量，replaced 是整行重建）。
@@ -452,6 +493,11 @@ export function createConversationView(container, options = {}) {
       previousMessageSignatures = new Set(
         model.items.filter(item => item.message)
           .map(item => `${item.message.role}\u0000${normalizeText(item.message?.content)}`)
+      );
+      // 行身份基线（供下一帧身份领养）：只记消息行，key 必须是本帧实际使用的 key。
+      previousItemsByIdentity = new Map(
+        model.items.filter(item => item.message)
+          .map(item => [item.key, { role: item.message.role, text: item.message.content }])
       );
       const previousProbe = globalThis.__SEELEX_CONVERSATION_PROBE__;
       globalThis.__SEELEX_CONVERSATION_PROBE__ = {
@@ -597,14 +643,58 @@ function reconcile(container, items, htmlByKey, payloads, buffers = {}) {
     .filter(node => node.dataset.conversationKey)
     .map(node => [node.dataset.conversationKey, node]));
   const desired = new Set();
+  // 身份换装待领养的旧 key：本帧不再出现、且上一帧有内容指纹的临时行。
+  // 领养成功就把旧节点挂到新 key 上（只 patch body/actions），不再整行重建。
+  const removedKeys = new Set([...existing.keys()]);
+  for (const item of items) removedKeys.delete(item.key);
   const sentinel = container.querySelector("[data-conversation-sentinel]");
   let cursor = sentinel ? sentinel.nextElementSibling : container.firstElementChild;
   for (const item of items) {
     desired.add(item.key);
     let node = existing.get(item.key);
+    let adoptedRow = false;
+    if (!node) {
+      const adoptKey = identitySwapCandidate(item, removedKeys, buffers.previousItems);
+      if (adoptKey) {
+        const adopted = existing.get(adoptKey);
+        if (adopted) {
+          const adoptedHTML = htmlByKey.get(adoptKey) || "";
+          adopted.dataset.conversationKey = String(item.key);
+          existing.delete(adoptKey);
+          existing.set(item.key, adopted);
+          htmlByKey.delete(adoptKey);
+          htmlByKey.set(item.key, adoptedHTML);
+          removedKeys.delete(adoptKey);
+          node = adopted;
+          adoptedRow = true;
+        }
+      }
+    }
     const hadNode = Boolean(node);
     let fresh = false;
-    if (!node || htmlByKey.get(item.key) !== item.html) {
+    if (adoptedRow) {
+      // 领养行：外壳属性就地同步（key/route/round 等），body/actions 局部 patch。
+      // 结构不兼容（例如图片条出现/消失）时才退回整行替换。
+      const replacement = elementFromHTML(item.html);
+      copyMessageRowAttributes(node, replacement);
+      if (canAdoptMessageRow(node, replacement) &&
+        patchMessageBody(node, replacement, payloads, embedBuffer, { streaming })) {
+        stats.patched += 1;
+        stats.patchedKeys.push(String(item.key).slice(0, 28));
+      } else {
+        const wasCursor = node === cursor;
+        const uiState = captureUIState(node);
+        embedBuffer?.adopt(node, replacement, { streaming });
+        node.replaceWith(replacement);
+        restoreUIState(replacement, uiState, payloads);
+        if (wasCursor) cursor = replacement;
+        node = replacement;
+        stats.replaced += 1;
+        stats.replacedKeys.push(String(item.key).slice(0, 28));
+      }
+      htmlByKey.set(item.key, item.html);
+      fresh = true;
+    } else if (!node || htmlByKey.get(item.key) !== item.html) {
       const replacement = elementFromHTML(item.html);
       const patched = Boolean(node && canPatchMessageBody(htmlByKey.get(item.key), item.html));
       if (patched) {
@@ -627,7 +717,9 @@ function reconcile(container, items, htmlByKey, payloads, buffers = {}) {
       } else {
         // 新出现的条目（新消息 / 一次新的工具过程）入场一次：keyed reconcile
         // 只在**首次插入**时挂类，后续流式替换不重播（否则工具面板会一直闪）。
-        if (buffers.animateEnter !== false && item.meta?.kind !== "loading") {
+        // 流式期间一律不播：append-only 语义下，回合开始新出现的助手行/活动带
+        // 是增量追加，不是页面切入——淡入会被用户感知为"开始闪一下"。
+        if (buffers.animateEnter !== false && item.meta?.kind !== "loading" && !streaming) {
           markEntering(replacement, "is-entering-row");
         }
         embedBuffer?.adopt(null, replacement, { streaming });
@@ -732,6 +824,31 @@ export function canPatchMessageBody(previousHtml, nextHtml) {
   };
   return trimActions(previousHtml, previous, previousActions) ===
     trimActions(nextHtml, next, nextActions);
+}
+
+// copyMessageRowAttributes 把新行的外壳属性同步到被领养的原节点（class、
+// data-conversation-key、route/round/wheel 等）。领养要的是"同一行换身份"，
+// 这些属性本来就该跟着权威行更新，但不需要换节点。
+function copyMessageRowAttributes(node, replacement) {
+  if (!node?.setAttribute || !replacement?.attributes) return;
+  for (const attribute of replacement.attributes) {
+    node.setAttribute(attribute.name, attribute.value);
+  }
+}
+
+// canAdoptMessageRow 判定领养行能否只做局部 patch：body 必须两边都有；
+// 图片条（在 body 之外）必须同有同无且内容一致——图片条出现/消失是结构变化，
+// 只 patch body 会把它漏掉，此时退回整行替换。
+function canAdoptMessageRow(node, replacement) {
+  if (!node?.querySelector || !replacement?.querySelector) return false;
+  if (!node.querySelector(".message-body") || !replacement.querySelector(".message-body")) {
+    return false;
+  }
+  const previousImages = node.querySelector(".message-images");
+  const nextImages = replacement.querySelector(".message-images");
+  if (Boolean(previousImages) !== Boolean(nextImages)) return false;
+  if (previousImages && previousImages.innerHTML !== nextImages.innerHTML) return false;
+  return true;
 }
 
 // patchMessageActions 原地换掉操作按钮块（内容面状态：可编辑/不可编辑）。

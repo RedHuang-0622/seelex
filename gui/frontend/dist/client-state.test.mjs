@@ -744,3 +744,46 @@ test("terminal seen with unsettled authority rows forces one durable reconcile (
   assert.equal(client.current().conversation.length, 2, "对账后的权威快照收编本轮行");
   assert.equal(client.current().session.id, "session-a");
 });
+
+test("失败回合不弹“稍后会自动落定”横幅（错误面已说明，不存在待收编正文）", async () => {
+  const unsettled = [];
+  const client = createGUIClient({
+    loadSnapshot: async () => ({
+      protocol_version: 1,
+      revision: 1,
+      session: { id: "session-a" },
+      // 用户行已持久化；助手行因为 provider 400 永远不会存在。
+      conversation: [{ id: "message-2", role: "user", content: "咋说？" }],
+      chat: { running: false, error: "HTTP 400 invalid_request_error" },
+      runtime: {}
+    }),
+    onSnapshot() {},
+    onIncremental() {},
+    terminalChatWaitMs: 0,
+    terminalReconcileRetries: 0,
+    onTurnUnsettled: payload => unsettled.push(payload),
+    onError: error => { throw error; }
+  });
+
+  await client.refresh();
+  await client.handleEvent({
+    protocol_version: 1, seq: 1, delivery_seq: 1, revision: 2, request_id: "T1", kind: "turn.started",
+    payload: { turn_id: "T1", input: "咋说？" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, seq: 2, delivery_seq: 2, revision: 3, request_id: "T1", kind: "message.delta",
+    payload: { message_id: "message-3", delta: "流式中" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, seq: 3, delivery_seq: 3, revision: 4, request_id: "T1", kind: "chat.changed",
+    payload: { running: false, error: "HTTP 400 invalid_request_error" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, seq: 4, delivery_seq: 4, revision: 5, request_id: "T1", kind: "turn.failed",
+    payload: { turn_id: "T1", error: "HTTP 400 invalid_request_error" }
+  });
+  await new Promise(resolve => setTimeout(resolve, 60));
+
+  assert.equal(unsettled.length, 0,
+    "失败/中断回合没有待收编的助手正文，横幅不得承诺“稍后自动落定”");
+});

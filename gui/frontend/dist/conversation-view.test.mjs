@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import {
   canPatchMessageBody,
   conversationRenderProbe,
+  countGenuineArrivals,
+  identitySwapCandidate,
   incrementalHistoryLimit,
   settleConversationTailAtSessionBoundary,
   shouldRepaintConversationBoundary,
@@ -246,4 +248,75 @@ test("编辑分叉请求字段使用后端 JSON 契约的 snake_case", async () 
   assert.match(source, /operation_id:\s*currentEditor\.operationID/);
   const request = source.slice(source.indexOf("options.editFork({"), source.indexOf("});", source.indexOf("options.editFork({")));
   assert.doesNotMatch(request, /targetEventSeq:|expectedRevision:|operationId:/);
+});
+
+// ---------------------------------------------------------------------------
+// 开始/结束闪屏（2026-11-14 用户报告"这个会话在开始和结束时都会闪一下"）
+//
+// 两个残留来源：
+//  1. 开始：运行时活动带（Thinking…/Loading…）没有 meta.message，旧口径用
+//     items.length 计数，把"活动带出现"也算成 1-2 条真到达 → 触发入场淡入；
+//  2. 结束：收编时 turn:* 临时行被 message:<id> 换 key，旧实现 replaceWith
+//     整行重建（即使不播动画也会重绘一次）。
+// 判据分别收敛到 countGenuineArrivals / identitySwapCandidate，渲染层据此
+// 只数消息行、并在流式期间不播入场、换装时领养原节点。
+// ---------------------------------------------------------------------------
+
+test("活动带/草稿等非消息行不算新到达（开始时不再触发入场淡入）", () => {
+  const previous = new Set(["user\u0000在吗"]);
+  const arrivals = countGenuineArrivals([
+    { key: "turn:turn-1:user", message: { role: "user", content: "在吗" }, html: "<div>user</div>" },
+    { key: "chat:activity", html: "<div>Thinking…</div>" }
+  ], previous);
+  assert.equal(arrivals, 0,
+    "同文用户行是换装、活动带不是消息——两条都不该算真到达");
+});
+
+test("identitySwapCandidate：同文换 key 领养原节点，唯一候选才认", () => {
+  const previousItems = new Map([
+    ["turn:turn-1:user", { role: "user", text: "帮我看日志" }],
+    ["turn:turn-1:assistant", { role: "assistant", text: "先说结论" }]
+  ]);
+  const user = identitySwapCandidate(
+    { key: "message:message-2", message: { role: "user", content: "帮我看日志" } },
+    new Set(["turn:turn-1:user"]),
+    previousItems
+  );
+  assert.equal(user, "turn:turn-1:user", "同文用户行必须领养，结束时不整行重建");
+
+  const assistant = identitySwapCandidate(
+    { key: "message:message-3", message: { role: "assistant", content: "先说结论：没问题" } },
+    new Set(["turn:turn-1:assistant"]),
+    previousItems
+  );
+  assert.equal(assistant, "turn:turn-1:assistant", "assistant 最终正文补尾时仍领养原节点");
+
+  const rename = identitySwapCandidate(
+    { key: "message:message-4", message: { role: "user", content: "另一句话" } },
+    new Set(["turn:turn-1:user"]),
+    previousItems
+  );
+  assert.equal(rename, "", "正文不同不得冒认");
+
+  const ambiguous = identitySwapCandidate(
+    { key: "message:message-5", message: { role: "user", content: "同一句" } },
+    new Set(["turn:a:user", "turn:b:user"]),
+    new Map([
+      ["turn:a:user", { role: "user", text: "同一句" }],
+      ["turn:b:user", { role: "user", text: "同一句" }]
+    ])
+  );
+  assert.equal(ambiguous, "", "同文多行无法确定身份时必须放弃领养");
+});
+
+test("流式期间不播入场动画（开始/结束都不闪）", async () => {
+  const source = await readFile(new URL("./conversation-view.js", import.meta.url), "utf8");
+  assert.match(
+    source,
+    /animateEnter\s*!==\s*false[\s\S]{0,120}!streaming[\s\S]{0,60}markEntering\(replacement,\s*"is-entering-row"\)/,
+    "markEntering 必须被 !streaming 守住——回合开始的新行是增量追加，不是页面切入"
+  );
+  assert.match(source, /identitySwapCandidate\(/, "渲染层必须接身份领养判据");
+  assert.match(source, /adopted\.dataset\.conversationKey\s*=\s*String\(item\.key\)/,
+    "领养后必须把原节点改挂到持久 key 上，而不是 replaceWith");
 });

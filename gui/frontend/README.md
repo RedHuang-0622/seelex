@@ -136,6 +136,19 @@ GUI 时仍保留原有 systray 语义：`关闭当前前端` 只终止自己；`
 | `dist/dock-layout.js` | 子页停靠布局纯函数：对话/轨迹与状态/工作台/资源管理器五个子页在主视图与右栏的分区、排序、激活与置换演算（`normalizeDockState`/`swapViews`），不含 DOM、存储或 Bridge 调用，由 `app.js` 消费。 |
 | `dist/*.test.mjs` | Node 内置 test runner 契约测试。`trajectory.test.mjs` 覆盖轨迹响应类型分类、配对、过滤、统计、上下文轴分轨布局、前缀注入轨与压缩刻度、轴详情与转义安全。 |
 
+## 流式收编与动效（2026-11-14 闪屏收口）
+
+- **只数消息行**：`countGenuineArrivals` 用消息行数（不是 `items.length`）判定"真到达"；
+  运行时活动带（Thinking…/Loading…）、草稿、压缩分界出现都不再触发入场动画。
+- **流式期间不播入场**：`markEntering` 被 `!streaming` 守住——回合开始新出现的助手行是
+  append-only 增量追加，不是页面切入；淡入会被感知为"开始闪一下"。
+- **身份领养而非重建**：收编瞬间 `turn:<turnID>:user/assistant` → `message:<id>` 且角色 +
+  规范化正文一致（assistant 允许旧文是新文前缀、候选唯一）时，`identitySwapCandidate`
+  返回旧 key，reconcile 把原 DOM 节点改挂到持久 key、只 patch body/actions——结束时不
+  整行 `replaceWith`，不再"结束闪一下"。
+- **失败回合不弹收编横幅**：`turn.failed/interrupted`（或 `chat.error` 在场）没有待收编的
+  助手正文，`reconcileTerminalTurn` 直接返回，不再承诺"存储已落盘，稍后会自动稳定"。
+
 ## 会话内 HTML 渲染块的渲染时序（帧缓冲）
 
 `seelex-html` 围栏渲染的是 `<iframe sandbox="allow-scripts" srcdoc=…>`。**帧的重建成本不是零**：新帧要重新解析 srcdoc、重排版、重算字体，重建期间那块区域是空的——流式输出时每帧都在重建，于是看起来一直在闪。所以渲染规则不是"内容变了就重建"，而是：
