@@ -136,6 +136,18 @@ GUI 时仍保留原有 systray 语义：`关闭当前前端` 只终止自己；`
 | `dist/dock-layout.js` | 子页停靠布局纯函数：对话/轨迹与状态/工作台/资源管理器五个子页在主视图与右栏的分区、排序、激活与置换演算（`normalizeDockState`/`swapViews`），不含 DOM、存储或 Bridge 调用，由 `app.js` 消费。 |
 | `dist/*.test.mjs` | Node 内置 test runner 契约测试。`trajectory.test.mjs` 覆盖轨迹响应类型分类、配对、过滤、统计、上下文轴分轨布局、前缀注入轨与压缩刻度、轴详情与转义安全。 |
 
+## 会话切换耗时与角色表空态（2026-11-14）
+
+- **切换在途不启动资源管理器 git 扫描**：`syncExplorerData` 看到
+  `state.resumingSessionID` 直接返回。`WorkspaceGitRepos` 是 20k 目录预算的 BFS +
+  git 子进程，和 `ResumeSession` 抢同一条宿主调用链会把切换拖慢；切完由
+  `resumeSessionFromList` 的 `finally` 补一次数据面，旧根内容在切换期间保持不变。
+- **角色表空态说真话**：设置 →「角色与权限」的角色行来自 `accounts.yaml` 的
+  `roles.*`（经快照 `runtime.accounts` 下发）。临时目录只放 exe、没有
+  `config/accounts.yaml` 时角色表为空；`syncPermissionRoles` 现在把原因写进
+  `role-settings-status`（含检查项），不再静默留白。权限芯片菜单里的
+  「按 Agent role 管理本会话权限」是同一份角色表的会话入口。
+
 ## 流式收编与动效（2026-11-14 闪屏收口）
 
 - **只数消息行**：`countGenuineArrivals` 用消息行数（不是 `items.length`）判定"真到达"；

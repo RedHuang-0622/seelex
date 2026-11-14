@@ -2256,6 +2256,10 @@ function fileCountLabel() {
 // - 同一根、同一状态重复 render：不重复拉（render 每次快照到达都会跑）。
 // 子页未激活也照常刷新——数据面是缓存，激活时会再整批刷新一次（runViewActivation）。
 function syncExplorerData(snapshot, running) {
+  // 会话切换在途：资源管理器的仓库发现/日志/改动都是 git 子进程（秒级 IO），
+  // 不能和 ResumeSession 抢同一条宿主调用链。切完由 resumeSessionFromList 的
+  // finally 补一次；这里直接返回，旧根数据面保持不变。
+  if (state.resumingSessionID) return;
   const rootPath = snapshot.current_workspace?.root_path || "";
   // 预览的文件属于旧工作区时：抽屉内容失效，随数据面一起清空。
   if (previewPaneOpen && rootPath !== previewRoot) closeFilePreview();
@@ -2564,6 +2568,9 @@ async function resumeSessionFromList(sessionID) {
       chatView.renderControls(latest);
       // 失败文案写在解锁之后：renderControls 会重写 composer-status。
       if (failureMessage) elements["composer-status"].textContent = failureMessage;
+      // 切换期间 syncExplorerData 被守卫跳过：此刻才补一次资源管理器数据面
+      // （git 扫描不再挡住 ResumeSession）。
+      syncExplorerData(latest, Boolean(latest.chat?.running));
     } else {
       rerenderSessions();
     }
@@ -7411,13 +7418,22 @@ function renderPermissionRoleRows() {
 }
 
 async function syncPermissionRoles() {
+  let failure = "";
   try {
     const rows = await invoke("PermissionRoles");
     permissionRoleRows = Array.isArray(rows) ? rows.filter(row => row && row.role) : [];
   } catch (error) {
     permissionRoleRows = [];
+    failure = `读不到角色表：${error?.message || String(error)}`;
   }
   renderPermissionRoleRows();
+  // 角色表来自 accounts.yaml 的 roles.*（经快照 runtime.accounts 下发）。临时目录
+  // 里只放 exe、没有 config/accounts.yaml 时这里会是空表——以前静默留白，用户只能
+  // 猜“角色管理不见了”；现在把原因与检查项写出来。
+  if (failure) setAccountWindowsStatus(failure);
+  else if (permissionRoleRows.length === 0) {
+    setAccountWindowsStatus("没有可展示的角色：当前快照没有账号（检查启动目录下 config/accounts.yaml 是否随包存在）。");
+  }
 }
 
 function roleBoardTarget(event, attribute) {
