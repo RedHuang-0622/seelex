@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"github.com/RedHuang-0622/Seele/session"
+	"github.com/RedHuang-0622/Seele/types"
 	"github.com/RedHuang-0622/seelex/application/assembly"
 	"github.com/RedHuang-0622/seelex/application/execution/subagentview"
 	seelsession "github.com/RedHuang-0622/seelex/backend/multiagent/subagent"
@@ -74,6 +75,91 @@ func TestToolHookBridgeAssignsUniqueStableIDs(t *testing.T) {
 	}
 	if len(ids) != 2 || ids[0] == ids[1] {
 		t.Fatalf("tool IDs = %v, want two unique IDs", ids)
+	}
+}
+
+// 同一轮并发发起多条参数完全相同的工具调用时，每条 start 都必须领取自己的
+// provider call ID。按“工具名 + 参数”反复命中第一条会让三个不同调用共享同一
+// 可见行身份，现场表现为同一条命令在轨迹尾部出现三次且都停在 running。
+func TestToolHookBridgeKeepsIdenticalConcurrentCallsDistinct(t *testing.T) {
+	service := newLegacyTestService(t, &fakeEngine{})
+	defer service.components.lifecycleApplication.Shutdown()
+	const requestID = "identical-concurrent-tools"
+	sessionID := service.Core.Snapshot.Session.ID
+	arguments := `{"command":"git diff -- application/conversation/turn_publication.go"}`
+	calls := []types.ToolCall{
+		{ID: "call-identical-0", Type: "function", Function: types.ToolCallFunction{Name: "bash", Arguments: arguments}},
+		{ID: "call-identical-1", Type: "function", Function: types.ToolCallFunction{Name: "bash", Arguments: arguments}},
+		{ID: "call-identical-2", Type: "function", Function: types.ToolCallFunction{Name: "bash", Arguments: arguments}},
+	}
+
+	service.ViewMu.Lock()
+	service.Core.Snapshot.Chat = model.ChatState{Running: true, RequestID: requestID}
+	service.components.tasks.BeginTask(requestID, "identical tools", "high", nil, model.TaskCheckpoint{})
+	service.ViewMu.Unlock()
+
+	bridge := assembly.NewToolHookBridge()
+	bridge.Bind(service.Service)
+	hooks := bridge.Hooks()
+	hooks.OnLLMComplete(withSessionID(context.Background(), sessionID), session.LLMInfo{ToolCalls: calls})
+	for range calls {
+		hooks.OnToolStart(withSessionID(context.Background(), sessionID), session.ToolCallInfo{
+			Turn: 0, Name: "bash", Arguments: arguments,
+		})
+	}
+
+	liveStarts := toolRowsByRole(viewSnapshot(t, service.components.frontendSnapshot).Conversation, "tool")
+	if len(liveStarts) != len(calls) {
+		t.Fatalf("live tool rows = %d, want %d: %+v", len(liveStarts), len(calls), liveStarts)
+	}
+	rowIDs := make(map[string]struct{}, len(liveStarts))
+	callIDs := make(map[string]struct{}, len(liveStarts))
+	for _, row := range liveStarts {
+		rowIDs[row.ID] = struct{}{}
+		callIDs[row.Tool.ID] = struct{}{}
+	}
+	if len(rowIDs) != len(calls) || len(callIDs) != len(calls) {
+		t.Fatalf("identical concurrent calls shared identities: rows=%+v row_ids=%v call_ids=%v", liveStarts, rowIDs, callIDs)
+	}
+	for range calls {
+		hooks.OnToolComplete(withSessionID(context.Background(), sessionID), session.ToolCallInfo{
+			Turn: 0, Name: "bash", Arguments: arguments, Result: "ok", Duration: time.Millisecond,
+		})
+	}
+
+	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
+	liveStarts = toolRowsByRole(snapshot.Conversation, "tool")
+	liveResults := toolRowsByRole(snapshot.Conversation, "tool_result")
+	if len(liveStarts) != len(calls) || len(liveResults) != len(calls) {
+		t.Fatalf("completed live rows = starts %d results %d, want %d/%d", len(liveStarts), len(liveResults), len(calls), len(calls))
+	}
+	resultIDs := make(map[string]struct{}, len(liveResults))
+	for _, row := range liveResults {
+		resultIDs[row.Tool.ID] = struct{}{}
+	}
+	for _, row := range liveStarts {
+		if row.Tool.Status != dto.ToolEventSuccess {
+			t.Fatalf("start row %s/%s status = %s, want success", row.ID, row.Tool.ID, row.Tool.Status)
+		}
+		if _, ok := resultIDs[row.Tool.ID]; !ok {
+			t.Fatalf("start row %s/%s has no result with the same call ID", row.ID, row.Tool.ID)
+		}
+	}
+
+	cold := session_runtime.ProjectConversationEvents(
+		service.components.tasks.TranscriptFor(sessionID),
+		session_runtime.ConversationProjectionPolicy{},
+	)
+	coldStarts := toolRowsByRole(cold, "tool")
+	coldResults := toolRowsByRole(cold, "tool_result")
+	if len(coldStarts) != len(calls) || len(coldResults) != len(calls) {
+		t.Fatalf("cold rows = starts %d results %d, want %d/%d", len(coldStarts), len(coldResults), len(calls), len(calls))
+	}
+	for index := range liveStarts {
+		if liveStarts[index].ID != coldStarts[index].ID || liveStarts[index].Tool.ID != coldStarts[index].Tool.ID {
+			t.Fatalf("row %d identity drift: live=%s/%s cold=%s/%s",
+				index, liveStarts[index].ID, liveStarts[index].Tool.ID, coldStarts[index].ID, coldStarts[index].Tool.ID)
+		}
 	}
 }
 

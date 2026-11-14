@@ -77,6 +77,26 @@ func TestRegistryTakeIsOnceAndSessionScoped(t *testing.T) {
 	}
 }
 
+func TestRegistryEnsureRestoresMissingRefsWithoutDuplicatingPending(t *testing.T) {
+	registry := NewRegistry()
+	registry.Add("s1", pngAttachment("already pending"))
+	registry.Ensure("s1", []Attachment{
+		{Ref: "media:abc", Label: "same ref"},
+		{Ref: "media:restored", Label: "restored"},
+	})
+
+	taken := registry.Take("s1")
+	if len(taken) != 2 {
+		t.Fatalf("Ensure 后待随图 = %d, want 2: %+v", len(taken), taken)
+	}
+	if len(taken[0].File.Data) == 0 {
+		t.Fatal("Ensure 不应覆盖已有带字节附件")
+	}
+	if taken[1].Ref != "media:restored" || len(taken[1].File.Data) != 0 {
+		t.Fatalf("恢复附件 = %+v，want ref-only", taken[1])
+	}
+}
+
 func TestWrapperAttachesPendingImageExactlyOnce(t *testing.T) {
 	next := &recordingCompleter{reply: types.Message{Role: "assistant"}.WithText("ok")}
 	registry := NewRegistry()

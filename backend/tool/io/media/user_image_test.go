@@ -259,6 +259,44 @@ func TestResolveUserImagesBuildsMessageMetadata(t *testing.T) {
 	_ = stores
 }
 
+// TestEnsureUserImagesRestoresPendingQueueAfterHostEviction pins the split
+// restart boundary: durable bytes survive host eviction, while the in-memory
+// pending queue does not. Re-submitting the durable ref must restore the queue
+// exactly once so the next model request still sees the image.
+func TestEnsureUserImagesRestoresPendingQueueAfterHostEviction(t *testing.T) {
+	media, _ := userImageFixture(t)
+	ctx := context.Background()
+	image, err := media.AttachUserImage(ctx, dto.ComposerImageRequest{
+		SessionID: "sess-a", Name: "shot", MimeType: "image/png", Data: []byte("png-bytes"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = media.pending.Take("sess-a") // 模拟宿主淘汰：进程内队列消失，磁盘字节仍在。
+
+	images, err := media.EnsureUserImages(ctx, "sess-a", []string{image.Ref, image.Ref})
+	if err != nil {
+		t.Fatalf("EnsureUserImages: %v", err)
+	}
+	if len(images) != 1 || images[0].Ref != image.Ref {
+		t.Fatalf("metadata = %+v", images)
+	}
+	if got := media.pending.Len("sess-a"); got != 1 {
+		t.Fatalf("恢复后的待随图 = %d, want 1", got)
+	}
+	// 同一条 turn.on 重投或已有内存附件时，Ensure 不得重复挂图。
+	if _, err := media.EnsureUserImages(ctx, "sess-a", []string{image.Ref}); err != nil {
+		t.Fatal(err)
+	}
+	if got := media.pending.Len("sess-a"); got != 1 {
+		t.Fatalf("重复 Ensure 后待随图 = %d, want 1", got)
+	}
+	pending := media.pending.Take("sess-a")
+	if len(pending) != 1 || pending[0].Ref != image.Ref || len(pending[0].File.Data) != 0 {
+		t.Fatalf("恢复附件 = %+v，want ref-only（字节由 Loader 读盘）", pending)
+	}
+}
+
 // TestReadUserImageReturnsBytesForThumbnail 钉住对话区缩略图的读面：按 (会话, ref)
 // 读回**原字节**并给出 MIME（渲染层拼 data URL 用）；跨会话读不到。
 func TestReadUserImageReturnsBytesForThumbnail(t *testing.T) {

@@ -16,6 +16,7 @@ import (
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/boot/shared"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
 )
@@ -263,8 +264,14 @@ func (a *SessiondApp) Serve() error {
 	host, err := RunHost(HostOptions{
 		PipePath: a.opts.PipePath, StateDir: a.opts.StateDir,
 		SessionID: a.opts.SessionID, DataRoot: dataRoot,
-		ProjectID:  sessionProjectID(assembly),
-		Turn:       turn,
+		ProjectID: sessionProjectID(assembly),
+		Turn:      turn,
+		ResolveImages: func(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerImage, error) {
+			if assembly.Runtime == nil || assembly.Runtime.ComposerMedia() == nil {
+				return nil, errors.New("会话媒体面未装配")
+			}
+			return assembly.Runtime.ComposerMedia().EnsureUserImages(ctx, sessionID, refs)
+		},
 		FirstEvent: firstEvent,
 		Inflight:   FileInflightStore{DataRoot: dataRoot},
 		Persist: func(event contracthub.HostEvent) (uint64, error) {

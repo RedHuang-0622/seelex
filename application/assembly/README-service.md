@@ -84,6 +84,7 @@ AP-069 把 `RefreshRuntimeSnapshot` 的 projection 锁边界与发布顺序移�
 
 ### service.go
 
+- `func (service *Service) toolPermissionGroups() map[string]string` — toolPermissionGroups 解析「工具名 → 权限组」目录（图标等前端分类的唯一数据源）：
 - `func (service *Service) projectBoardSink() board.ProjectBoardSink` — projectBoardSink 在锁内只复制接口值；外部同步器不得在装配锁下执行。
 - `func New(deps contract.Dependencies, ports ExternalPorts) (*Service, error)`
 

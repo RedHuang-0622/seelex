@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/seelex/contract"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
 )
 
@@ -17,7 +18,7 @@ func TestRunHostTurnReusesApplicationTurnAndCommit(t *testing.T) {
 	sessionID := viewSnapshot(t, componentsOf(service).Session.Snapshot).Session.ID
 
 	err := service.RunHostTurn(
-		context.Background(), sessionID, "host-turn-1", "hello host", nil,
+		context.Background(), sessionID, "host-turn-1", "hello host", nil, nil,
 		func(_ context.Context, gotSessionID, input string, onChunk func(string)) (string, error) {
 			if gotSessionID != sessionID || input != "hello host" {
 				t.Fatalf("stream got session=%q input=%q", gotSessionID, input)
@@ -49,6 +50,42 @@ func TestRunHostTurnReusesApplicationTurnAndCommit(t *testing.T) {
 	}
 }
 
+// TestRunHostTurnPersistsImagesOnUserRow pins the split delivery contract:
+// turn.on attachments are resolved by sessiond and passed into the same
+// Application request as the text. The resulting user row must carry the image
+// metadata, otherwise the model may consume bytes while the transcript shows a
+// text-only message.
+func TestRunHostTurnPersistsImagesOnUserRow(t *testing.T) {
+	service := newTestService(t, &fakeEngine{})
+	sessionID := viewSnapshot(t, componentsOf(service).Session.Snapshot).Session.ID
+	images := []dto.ComposerImage{{
+		Ref: "media:host-image", Name: "shot.png", MimeType: "image/png", Bytes: 42,
+	}}
+
+	err := service.RunHostTurn(
+		context.Background(), sessionID, "host-image-turn", "看看这张图", images, []string{"submit-image"},
+		func(_ context.Context, gotSessionID, input string, onChunk func(string)) (string, error) {
+			if gotSessionID != sessionID || input != "看看这张图" {
+				t.Fatalf("stream got session=%q input=%q", gotSessionID, input)
+			}
+			onChunk("看到了")
+			return "看到了", nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("RunHostTurn: %v", err)
+	}
+
+	snapshot := viewSnapshot(t, componentsOf(service).Session.Snapshot)
+	if len(snapshot.Conversation) < 2 {
+		t.Fatalf("conversation = %+v", snapshot.Conversation)
+	}
+	row := snapshot.Conversation[0]
+	if row.Role != "user" || len(row.Images) != 1 || row.Images[0].Ref != "media:host-image" {
+		t.Fatalf("带图用户行 = %+v", row)
+	}
+}
+
 // TestRunHostTurnCarriesClientMsgIDs —— WP-1 提交链身份的宿主入口判据：
 // `RunHostTurn` 收到的 clientMsgIDs 必须原样落到用户行上（`client_msg_ids`），
 // 两条同文提交 = 两个不同 id；不传（nil）则缺席、不空编静态值。
@@ -71,7 +108,7 @@ func TestRunHostTurnCarriesClientMsgIDs(t *testing.T) {
 	for want, id := range ids {
 		err := service.RunHostTurn(
 			context.Background(), sessionID, fmt.Sprintf("host-id-turn-%d", want+1),
-			"一模一样的两句话", []string{id}, stream("一模一样的两句话"),
+			"一模一样的两句话", nil, []string{id}, stream("一模一样的两句话"),
 		)
 		if err != nil {
 			t.Fatalf("第 %d 条 RunHostTurn: %v", want+1, err)
@@ -93,7 +130,7 @@ func TestRunHostTurnCarriesClientMsgIDs(t *testing.T) {
 
 	// 缺席判据：不带 id 的宿主回合，用户行不空编。
 	err := service.RunHostTurn(
-		context.Background(), sessionID, "host-id-absent", "没有身份的一轮", nil,
+		context.Background(), sessionID, "host-id-absent", "没有身份的一轮", nil, nil,
 		stream("没有身份的一轮"),
 	)
 	if err != nil {
@@ -116,7 +153,7 @@ func TestRunHostTurnPersistsToolBoundaryBeforeNextIteration(t *testing.T) {
 	projection := componentsOf(service).Conversation.TurnProjection
 
 	err := service.RunHostTurn(
-		context.Background(), sessionID, "host-tool-turn", "run a tool", nil,
+		context.Background(), sessionID, "host-tool-turn", "run a tool", nil, nil,
 		func(ctx context.Context, gotSessionID, input string, onChunk func(string)) (string, error) {
 			projection.Start(ctx, "read_file", "call-host-1", `{"path":"x"}`)
 			projection.Complete(ctx, "read_file", "call-host-1", `{"path":"x"}`, "ok", nil, time.Millisecond, nil)
@@ -161,7 +198,7 @@ func TestRunHostTurnStopsBoundaryWhenLivePublishFails(t *testing.T) {
 	projection := componentsOf(service).Conversation.TurnProjection
 
 	err := service.RunHostTurn(
-		context.Background(), sessionID, "host-live-fail", "run a tool", nil,
+		context.Background(), sessionID, "host-live-fail", "run a tool", nil, nil,
 		func(ctx context.Context, _, _ string, _ func(string)) (string, error) {
 			projection.Start(ctx, "read_file", "call-live-fail", `{}`)
 			projection.Complete(ctx, "read_file", "call-live-fail", `{}`, "ok", nil, time.Millisecond, nil)

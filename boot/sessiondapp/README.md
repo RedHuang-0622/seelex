@@ -87,6 +87,12 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   `Request.ClientMsgIDs`（最终落在用户行的 `client_msg_ids`）。透传上用 ctx 而不是
   接口增参，与场景标记（`subagentsession.WithSceneToolEvents`）同一机制：装饰层零
   改写、缺席零空编——`RunDeliveredTurn` 自起回合没有 id；宿主侧永不重造身份。
+  - **带图提交**：`turn.on.input.attachments` 里的媒体 ref 由 `runTurn` 在启动
+    回合前按目标会话解析为 `dto.ComposerImage`，并幂等恢复本进程的待随图队列
+    （宿主淘汰后队列会丢，图片字节仍从会话媒体分区按 ref 重载），经 ctx 交给
+    `EngineTurnRunner`，再进入 `HostTurnApplication.RunHostTurn` 的
+    `Request.Images` 并落到 user 事件行。媒体面缺失或任一 ref 解析失败时整轮
+    `turn.failed`，绝不把附件丢掉后按纯文本继续。
 - 子进程层级只在 `childEnv` 累加；父退出先 Kill 再有界 Wait。
 - `RuntimeLimits` 是最近一次 Runtime 装配的只读快照；主程序与 sessiond 共用同一实现。
 - `ConfigureTeamwork` 在 `RegisterBuiltins` 之后注入 PlanStore/KeyFor，并注册

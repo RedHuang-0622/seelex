@@ -38,6 +38,9 @@
 - `deliverPush` 先按 `(session_id, seq)` 去重，再「满则丢最新」——丢最旧会在流中间挖洞，而洞是驱动无法察觉的。
 - `fail` / `sendPush` 用 `sendMu` 保护「往通道写」与「关通道」这对操作，避免 `send on closed channel`。
 - `Snapshot` / `History` / `AnswerInteraction` / `DisposeOrphan` 先跑契约的 `Validate()`：本地就能判死的参数不发给板子，否则「驱动写错了」会看起来像「板子坏了」。
+- `SubmitToSessionWithImages` 把已落盘图片的 ref 按顺序写进
+  `turn.on.input.attachments`；sessiond 用同一会话媒体分区解析成
+  `dto.ComposerImage` 后写入 Application 请求与用户行。带图提交不会退回只发正文。
 - `Reads.History` 的 `beforeSeq` 含接缝行，翻页把当前页第一行的 `Seq` 传回去即可。
 - `CodeOf` 按线上错误码分支（`SESSION_NOT_FOUND` 重读列表、`HOST_UNREACHABLE` 等宿主重连、`VERSION_UNSUPPORTED` 换二进制）；靠消息文本分支一定会被措辞漂移打穿。
 

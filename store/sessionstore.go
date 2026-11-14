@@ -1101,6 +1101,12 @@ func (repository *jsonRepository) AppendFrameworkEvent(_ context.Context, key Ke
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
 	directory := repository.sessionDir(key)
+	// 刻意**不写 guide.json 身份栏**：只有执行事实、没有 message 提交的目录
+	// 不是"会话"——扫描器按 fail-closed 拒绝索引缺身份栏的目录（session_scan.go
+	// 三条硬纪律），旧版迁移现场（宿主事件落在默认 project 分片、身份在绑定
+	// project）也依赖这一口径（TestSessionScannerFallsBackToLegacyDefaultProjectEventLog）。
+	// 这类目录的消费面是删除：hub 删除身份读法会回退到事件内容核身份
+	// （boot/hubapp/hub_session_delete.go readStoredSessionID），孤儿可删、别家不碰。
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return err
 	}

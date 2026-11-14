@@ -56,8 +56,10 @@ type InteractionResolver interface {
 // SessionSubmitter 向**指定**会话提交输入（唯一 owner：`application/session`
 // 的 SubmitApplication）；与视图会话无关，因此显式带 sessionID。
 //
-// SubmitToSessionWithImages 是同一个 owner 的带图入口：图片元数据由端口按会话
-// 媒体分区解析后传入，随这条输入一起落进用户消息（对话区据此画出缩略图）。
+// SubmitToSessionWithImages 是同一个 owner 的带图入口。mono 实现接收媒体 owner
+// 解析出的元数据；split 实现把 ref 带到 `turn.on.attachments`，由目标 sessiond
+// 在同一会话媒体分区解析，随这条输入一起落进用户消息。任何实现都不得在没有
+// 图片通道时降级成纯文本提交。
 //
 // 注意与 `Submitter`（`local.go`）的分界：那一个是"提交给**当前视图**会话"，
 // 视图会话是前端本地状态，永不过界（plan §1 第 17 行）。

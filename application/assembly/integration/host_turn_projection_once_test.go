@@ -55,7 +55,7 @@ func TestHostTurnAssistantContentDeliveredOnce(t *testing.T) {
 	sessionID := viewSnapshot(t, componentsOf(service).Session.Snapshot).Session.ID
 
 	err := service.RunHostTurn(
-		context.Background(), sessionID, "host-dup-turn", "你好啊，你是谁", nil,
+		context.Background(), sessionID, "host-dup-turn", "你好啊，你是谁", nil, nil,
 		func(ctx context.Context, gotSessionID, input string, onChunk func(string)) (string, error) {
 			onChunk("我是运行在这个 Seele 代理环境里的 AI 助手。")
 			onChunk("具体说几点：")

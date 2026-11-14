@@ -21,7 +21,8 @@ GUI 的输入框图片附件（拖拽 / 粘贴）经 `gui.Bridge` → `Runtime.C
 - **做**：① 归属解析——把一次媒体读写判给"执行这次动作的那个会话"（`ProjectIDFor`）；
   ② 媒体分区分读写——`StoreMedia` / `LoadMedia`；③ 待随图队列——`Attach` / `AttachPending` /
   `PendingCount`，以及把它接上 Completer 链的 `Wrap`；④ 用户输入框附上来的图片
-  ——`AttachUserImage` / `ResolveUserImages` / `ReadUserImage` / `MediaFilePath`
+  ——`AttachUserImage` / `ResolveUserImages` / `EnsureUserImages` /
+  `ReadUserImage` / `MediaFilePath`
   （GUI 拖拽 / 粘贴的唯一落点 + 发出去之后的展示面，2026-10-30）。
 - **不做**：不决定包装挂在链的哪一层（那是装配器的拓扑判断）；不判断"该不该给模型看图"
   （授权在权限门）；不落非媒体数据；不缓存字节（字节在会话媒体分区，队列只存附件投影）；
@@ -38,6 +39,7 @@ GUI 的输入框图片附件（拖拽 / 粘贴）经 `gui.Bridge` → `Runtime.C
 | `AttachUserImage` | 用户从输入框附上来的图片（拖拽 / 粘贴）：按 MIME 白名单（png/jpeg/webp/gif/bmp）校验并把扩展名归一，落进该会话媒体分区后挂进随图队列。**会话由请求显式给出**（同一时刻可能有多个会话在跑，图属于用户正在编辑的那个） |
 | `MediaFilePath` | 某条已落盘媒体在该会话分区里的真实文件位置——GUI「点开缩略图，用系统默认查看器看原图」用。路径只在宿主进程内消费，不回渲染层 |
 | `ResolveUserImages` | 提交一条带图消息时，把输入框交上来的 ref 列表解析成**展示元数据**（`dto.ComposerImage`：ref/name/mime/bytes/尺寸），随这次输入写进用户消息行。判据只有一条：ref 必须在**该会话自己**的媒体分区里；有一条不存在就整条失败（消息里少一张图比"标了图打不开"更难被发现）。只读 meta 文件，不读图本体 |
+| `EnsureUserImages` | split 的 `turn.on` 到达 sessiond 时，解析 refs 并幂等恢复本进程待随图队列：宿主在看图与发送之间被淘汰后，队列会丢而磁盘字节仍在；缺失 ref 以 ref-only 形式重新入队，`Wrapper` 再经 `LoadMedia` 读回字节。已有同 ref 不重复挂载 |
 | `ReadUserImage` | 按 (会话, ref) 读回一张已落盘图片的**字节**（base64 + MIME），给对话区的缩略图用——渲染层拿不到路径，只能经宿主读。只读、归属解析与写入面同一份 |
 | `ProjectIDFor` | 归属三级解析：会话绑定 → `model.SceneScope.WorkspaceID` → 默认项目 `""`。刻意不读 Router 的活跃写作用域、不用主会话兜底（并行子代理执行期间视图可能已切走） |
 | `Wrap` | 把 `imageattach.Wrapper`（`Next` + `Pending` + `Loader: LoadMedia` + 可选 Stream/StreamEvents）**返回**给调用方装配，自身不持有 Completer |
@@ -53,6 +55,10 @@ GUI 的输入框图片附件（拖拽 / 粘贴）经 `gui.Bridge` → `Runtime.C
        └─ SessionMedia.AttachUserImage → storeMedia(显式会话) + attach(显式会话)
   └─ SubmitToSession(sessionID, text, refs) → SessionMedia.ResolveUserImages
        └─ 解析结果随这条输入写进用户消息（protocol.TranscriptEvent.Images）
+split 提交（turn.on）
+  └─ sessiond.turnContext → SessionMedia.EnsureUserImages
+       ├─ 解析 refs 为同一条用户消息的元数据
+       └─ 按会话幂等恢复 pending；队列里已有该 ref 时不重复挂载
   └─ OpenComposerImage(sessionID, ref) → SessionMedia.MediaFilePath → gui.openWithSystemViewer(默认查看器)
   └─ ComposerImageData(sessionID, ref) → SessionMedia.ReadUserImage → 渲染层缩略图（data URL）
 装配器（assemble.NewRuntime，拓扑序第 3.1 步）
@@ -69,6 +75,10 @@ GUI 的输入框图片附件（拖拽 / 粘贴）经 `gui.Bridge` → `Runtime.C
 用户消息里的 `images` 回答"用户发的哪句话配了哪几张图"。后者在**提交那一刻**由
 `ResolveUserImages` 定死（ref → 展示元数据），随 `Request` 走完整条队列并落进 user 事件行，
 因此排队晋升、冷恢复、fork 之后都能把图摆回它该在的那条消息下面。
+
+split 形态还多一条恢复事实：`media.attach` 之后宿主可能被淘汰，进程内 pending
+队列随之消失。`turn.on` 的 ref 仍是耐久凭据；`EnsureUserImages` 在回合入口恢复
+ref-only 附件，避免“用户行有图、模型请求却没图”的第二个假成功。
 
 ## 依赖方向
 
@@ -140,6 +150,9 @@ go test ./backend/engine/assemble/... ./backend/tool/computer/... -count=1
 |---|---|---|
 | `AttachUserImage` | `func (m *SessionMedia) AttachUserImage(ctx context.Context, request dto.ComposerImageRequest) (dto.ComposerImage, error)` | 把用户从输入框附上来的图片落进该会话媒体分区并挂进随图队列 |
 | `MediaFilePath` | `func (m *SessionMedia) MediaFilePath(ctx context.Context, sessionID, ref string) (string, error)` | 返回已落盘媒体的真实文件位置（系统默认查看器打开原图用） |
+| `ResolveUserImages` | `func (m *SessionMedia) ResolveUserImages(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerImage, error)` | 把输入框/提交 ref 解析为用户消息的展示元数据 |
+| `EnsureUserImages` | `func (m *SessionMedia) EnsureUserImages(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerImage, error)` | 解析 refs，并幂等恢复当前宿主的待随图队列 |
+| `ReadUserImage` | `func (m *SessionMedia) ReadUserImage(ctx context.Context, sessionID, ref string) (dto.ComposerImageData, error)` | 按会话和 ref 读回缩略图字节 |
 
 ### media_test.go
 
@@ -158,4 +171,5 @@ go test ./backend/engine/assemble/... ./backend/tool/computer/... -count=1
 | `TestAttachUserImageStoresIntoSessionPartitionAndQueuesOnce` | 用户图片：落在该会话分区、入队只进本会话、扩展名按 MIME 归一、原图位置可交给系统查看器 |
 | `TestAttachUserImageRejectsUnsupportedInput` | 非图片 / svg / 空内容 / 缺会话一律显式失败，且**不落盘** |
 | `TestAttachUserImageKeepsJPEGNameAndQueuesBytePayload` | 第二个 MIME 走同一条路径；队列里的 `FilePart` 是 image 种类且能过发射前校验 |
+| `TestEnsureUserImagesRestoresPendingQueueAfterHostEviction` | 宿主淘汰后按耐久 ref 恢复 ref-only 待随图，重复提交不重复挂载 |
 | `TestMediaFilePathRejectsMissingFacts` | 缺会话 / 缺 ref / 未装配存储都报错（不编路径） |

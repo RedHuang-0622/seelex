@@ -15,7 +15,8 @@
 
 ## 职责与非职责
 
-- 做：会话级待随图队列（`Registry`）；发请求前把队列挂上（`Wrapper`）；`Take` 即清空。
+- 做：会话级待随图队列（`Registry`）；发请求前把队列挂上（`Wrapper`）；`Take` 即清空；
+  `Ensure` 在宿主被淘汰后用耐久 ref 幂等恢复缺失附件。
 - 不做：不截图、不落盘、不管媒体配额与回收（归 `store` 媒体分区与
   `CollectMedia`）。
 
@@ -36,6 +37,7 @@ flowchart LR
 
     subgraph QUEUE["imageattach.Registry（会话级队列）"]
         ADD["Add(sessionID, Attachment{Ref, Label, File})"]
+        ENSURE["Ensure(sessionID, refs missing after host eviction)"]
         TAKE["Take(sessionID)"]
         LOAD["Loader 按 ref 按需读取"]
     end
@@ -80,6 +82,8 @@ sequenceDiagram
 ## 并发、存储与错误语义
 
 - `Registry` 自持 `sync.Mutex`；`pending` 按会话 ID 分桶，不同会话互不干扰。
+- `Add` 保留显式重复附件的行为；`Ensure` 只在恢复路径按同会话 ref 去重，
+  避免 `turn.on` 重投把同一张图挂两遍。
 - `Attachment.Ref` 非空而 `File` 为空时按需 `Loader` 加载；ref 读不到且没有本体时
   触发 `OnDrop` 回调，不静默吞掉。
 - `Stream` / `StreamEvents` 未装配时，流式调用退化为「一次同步 Complete + 单块回调」，
@@ -113,6 +117,7 @@ go test ./seelebridge/... -count=1
 
 - `func NewRegistry() *Registry` — NewRegistry 构造一个空队列。
 - `func (r *Registry) Add(sessionID string, attachment Attachment)` — Add 把一张待随图挂到指定会话。
+- `func (r *Registry) Ensure(sessionID string, attachments []Attachment)` — Ensure 只补充该会话尚不存在的 ref，供宿主淘汰后的恢复路径使用。
 - `func (r *Registry) Take(sessionID string) []Attachment` — Take 取出并清空该会话的待随图；没有待随图时返回 nil。
 - `func (r *Registry) Len(sessionID string) int` — Len 返回该会话待随图数量（诊断与断言用）。
 
@@ -132,6 +137,7 @@ go test ./seelebridge/... -count=1
 - `func (c *recordingStreamCompleter) CompleteStream( _ context.Context, messages []types.Message, _ []types.Tool, onChunk func(string), ) (string, string, []types.ToolCall, error)`
 - `func pngAttachment(label string) Attachment`
 - `func TestRegistryTakeIsOnceAndSessionScoped(t *testing.T)`
+- `func TestRegistryEnsureRestoresMissingRefsWithoutDuplicatingPending(t *testing.T)`
 - `func TestWrapperAttachesPendingImageExactlyOnce(t *testing.T)`
 - `func TestWrapperLoadsImageByRef(t *testing.T)`
 - `func TestWrapperDropsUnresolvableAttachmentWithoutBreakingRequest(t *testing.T)`

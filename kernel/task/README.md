@@ -32,6 +32,10 @@
 - 做：**工具可见行的 transcript 身份**。`EnsureToolCallTranscriptLocked` 返回
   框架真实 `call_id` 与冷投影会使用的 `message-<eventSeq>-<callIndex>`；
   `RecordToolTranscriptProjectionLocked` 返回结果行的 `message-<eventSeq>`。
+  hook 桥分配的临时 ID 在 start 时领取一条尚待处理的 provider call，并把
+  `临时 ID -> provider call` 关系保存在会话状态里；同名同参数并发调用也各自
+  领取不同 call，complete 按该关系回收。参数匹配只作为无领取记录时的旧路径
+  兜底，不能再让三条相同命令共享同一个可见行身份。
   实时视图必须使用这两个坐标，整份刷新才能按同一身份替换，而不是把同一工具
   调用画成 live/cold 两条 start。
 - 做：**累积上下文起点与可选尺子的尾窗收敛**。`TaskExecutionState.ContextRetainedFrom`
@@ -508,6 +512,7 @@ go test -race ./kernel/context/draft ./kernel/task -count=1
 - `func iterationNarrationDelta(events []model.TranscriptEvent, target int, streamed string) (string, bool)` — iterationNarrationDelta 返回本次迭代新增的说明正文：streamed 去掉"本轮在
 - `func (c *Coordinator) EnsureToolCallTranscriptLocked(sessionID, name, fallbackID, arguments string) ToolCallProjection` — EnsureToolCallTranscriptLocked 保证工具调用宣告已入指定会话 transcript
 - `func (c *Coordinator) _EnsureToolCallTranscriptLocked(sessionID, name, fallbackID, arguments string) ToolCallProjection`
+- `func providerCallClaimedLocked(st *sessionTaskRuntime, callID string) bool`
 - `func (c *Coordinator) RecordToolTranscriptLocked(sessionID, name, fallbackID, arguments, result string, toolErr error) (string, string)` — RecordToolTranscriptLocked 记录指定会话工具结果事件（错误呈现/超限引用；
 - `func (c *Coordinator) RecordToolTranscriptProjectionLocked(sessionID, name, fallbackID, arguments, result string, toolErr error) ToolResultProjection` — RecordToolTranscriptProjectionLocked 与 RecordToolTranscriptLocked 同义，但把
 - `func (c *Coordinator) _RecordToolTranscriptProjectionLocked(sessionID, name, fallbackID, arguments, result string, toolErr error) ToolResultProjection`

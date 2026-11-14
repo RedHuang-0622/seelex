@@ -163,3 +163,7 @@ RawHistoryFor → engine.History()`）——同 goroutine 抢自己已持有的�
 
 - `func compactionRangeLabel(result ContextCompactionResult) string`
 - `func compactionRecordNote(result ContextCompactionResult) string`
+
+### context_usage_view_port.go
+
+- `func (port contextUsageViewPort) ContextUsageViewFor(sessionID string) *dto.ContextUsageView`

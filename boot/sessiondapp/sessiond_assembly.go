@@ -98,6 +98,7 @@ type HostTurnApplication interface {
 	RunHostTurn(
 		ctx context.Context,
 		sessionID, turnID, input string,
+		images []dto.ComposerImage,
 		clientMsgIDs []string,
 		stream func(context.Context, string, string, func(string)) (string, error),
 	) error
@@ -119,6 +120,7 @@ func (r *EngineTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input
 	}
 	if r.HostTurn != nil {
 		return r.HostTurn.RunHostTurn(ctx, sessionID, turnID, input,
+			turnImagesFromContext(ctx),
 			TurnClientMsgIDsFromContext(ctx),
 			func(streamCtx context.Context, streamSessionID, _ string, onChunk func(string)) (string, error) {
 				return r.Engine.ChatStreamFor(streamSessionID, streamCtx, input, onChunk)

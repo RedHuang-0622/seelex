@@ -69,6 +69,61 @@ func seedReindexSessions(t *testing.T, dataRoot string, seeds []reindexSeed) {
 	}
 }
 
+// transcriptSeed 是一个只写转录行、不写会话头标题的种子：模拟标题写穿缺口
+// （标题在回合开始时设置，首次提交尚未建布局时写穿被跳过，回合失败的会话没有
+// 后续 record 落盘补写）——QA 2026-11-13 发现 3 的盘面形状：有转录、无标题。
+type transcriptSeed struct {
+	sessionID string
+	rows      []store.Event
+}
+
+// seedTranscriptOnlySessions 用真实写入路径（CommitWriter.WriteMessages）落转录行，
+// 不经过 SetSessionTitleWorkspace，然后关闭数据根。
+func seedTranscriptOnlySessions(t *testing.T, dataRoot string, seeds []transcriptSeed) {
+	t.Helper()
+	allowMultiProcess := true
+	stores, err := store.OpenStores(dataRoot, storeroot.Settings{AllowMultiProcess: &allowMultiProcess})
+	if err != nil {
+		t.Fatalf("OpenStores: %v", err)
+	}
+	for _, seed := range seeds {
+		rows := make([]store.Event, 0, len(seed.rows))
+		for index, row := range seed.rows {
+			row.Seq = uint64(index + 1)
+			row.CreatedAt = time.Now().UTC()
+			rows = append(rows, row)
+		}
+		if err := store.NewCommitWriter(stores.Router).WriteMessages(context.Background(), "", seed.sessionID, rows); err != nil {
+			t.Fatalf("写消息行 %s: %v", seed.sessionID, err)
+		}
+	}
+	if err := stores.Close(); err != nil {
+		t.Fatalf("关数据根: %v", err)
+	}
+}
+
+// listSessionTitles 读 session.list，返回 session_id → 索引行标题。
+func listSessionTitles(t *testing.T, writer *contracthub.FrameWriter, reader *contracthub.FrameReader) map[string]string {
+	t.Helper()
+	frame, err := contracthub.NewRequestFrame("c-list-titles", contracthub.MethodSessionList, map[string]any{})
+	if err != nil {
+		t.Fatalf("构造 session.list: %v", err)
+	}
+	reply := writeAndRead(t, writer, reader, frame)
+	var listed struct {
+		Sessions []contracthub.SessionEntry `json:"sessions"`
+		Count    int                        `json:"count"`
+	}
+	if err := reply.DecodeResult(&listed); err != nil {
+		t.Fatalf("解 session.list: %v", err)
+	}
+	titles := make(map[string]string, len(listed.Sessions))
+	for _, entry := range listed.Sessions {
+		titles[entry.SessionID] = entry.Title
+	}
+	return titles
+}
+
 // sessionDirOf 返回某个会话在数据根里的落点（目录名是 hash，测试要能直接改坏它）。
 func sessionDirOf(dataRoot, sessionID string) string {
 	return filepath.Join(dataRoot, "sessions-json", "project-"+storeroot.Hash(""), "session-"+storeroot.Hash(sessionID))
@@ -376,5 +431,71 @@ func TestHubReindexKeepsGoingOnCorruptDirectory(t *testing.T) {
 		t.Fatalf("重建摘要不符: %+v", state.Reindex)
 	}
 	t.Logf("坏目录在 board.state 可见: path=%s reason=%s", state.IndexErrors[0].Path, state.IndexErrors[0].Reason)
+	t.Logf("索引重建日志:\n%s", log.String())
+}
+
+// TestHubReindexRebuildsTitleFromTranscript —— QA 2026-11-13 发现 3（会话标题
+// 不持久）：盘上会话头（metadata/message.json 的 head.Meta.Summary）没有标题的
+// 会话，冷启动重建索引时必须从转录首条用户输入把标题重建出来，否则侧栏重启后
+// 回退"未命名会话"。同时钉住三条边界：
+//
+//  1. 会话头已有标题的会话不得被转录重建覆盖（运行期写穿仍是权威首写事实）；
+//  2. 伪装成 role=user 的内部注入行（`<!-- seelex:` 前缀）不充当标题——判据
+//     在 store 侧 FirstUserInputs，与写入端 classifyTranscriptEventKind 同一条；
+//  3. 截断口径与运行期目录同一份（session_runtime.SessionTitle：首行 48 rune）。
+func TestHubReindexRebuildsTitleFromTranscript(t *testing.T) {
+	stateDir := t.TempDir()
+	dataRoot := t.TempDir()
+	storePath := filepath.Join(dataRoot, "sessions")
+	seedReindexSessions(t, dataRoot, []reindexSeed{
+		{sessionID: "sess-head-title", title: "盘上已有的标题", eventSeqs: []uint64{1, 2}},
+	})
+	seedTranscriptOnlySessions(t, dataRoot, []transcriptSeed{
+		{
+			sessionID: "sess-no-title",
+			rows: []store.Event{{
+				Kind: store.EventKindUserInput, Role: "user",
+				Content: "冷启动重建：这一问应当成为侧栏标题",
+			}},
+		},
+		{
+			// 旧行形状：kind 为空、伪装 role=user 的注入行——标题必须跳过它。
+			sessionID: "sess-injection-first",
+			rows: []store.Event{
+				{Role: "user", Content: "<!-- seelex:skill-context:v1 display=abc -->\n技能正文"},
+				{Kind: store.EventKindUserInput, Role: "user", Content: "真正的第一问"},
+			},
+		},
+		{
+			sessionID: "sess-long-input",
+			rows: []store.Event{{
+				Kind: store.EventKindUserInput, Role: "user",
+				Content: strings.Repeat("长", 60),
+			}},
+		},
+		{sessionID: "sess-no-transcript"},
+	})
+
+	var log bytes.Buffer
+	options := testHubOptions(t, stateDir, nil)
+	options.StorePath = storePath
+	options.Out = &log
+	startTestHub(t, options)
+	writer, reader, _, closeConn := dialTestHub(t, stateDir)
+	defer closeConn()
+
+	titles := listSessionTitles(t, writer, reader)
+	want := map[string]string{
+		"sess-head-title":      "盘上已有的标题",
+		"sess-no-title":        "冷启动重建：这一问应当成为侧栏标题",
+		"sess-injection-first": "真正的第一问",
+		"sess-long-input":      strings.Repeat("长", 47) + "…",
+		"sess-no-transcript":   "",
+	}
+	for sessionID, wantTitle := range want {
+		if got := titles[sessionID]; got != wantTitle {
+			t.Fatalf("会话 %s 索引行标题=%q want %q", sessionID, got, wantTitle)
+		}
+	}
 	t.Logf("索引重建日志:\n%s", log.String())
 }

@@ -16,14 +16,26 @@ owner、观察者、debug 面、hub-owned tray 和关闭顺序。托盘只管理
 - `hub.go`：HubApp 生命周期。
 - `hub_endpoint.go` / `hub_lock_*` / `hub_probe_*`：发现与单实例。
 - `hub_index.go` / `hub_legacy_events.go` / `hub_decision.go`：hub 侧只读兼容与
-  设置版本装配。
+  设置版本装配。`hub_index.go` 的冷启动重建（wi-p3-reindex）在扫描之后对
+  "会话头没有标题"的行从转录首条用户输入重建索引行标题
+  （`transcriptTitleRebuilder`：读 = `SessionGranularStore.FirstUserInputs`
+  有界读首个消息分片、注入行过滤在 store 侧；项目作用域 =
+  `ResolveProjectForSession`（绑定 → 数据实际所在 → 未关联）；截断 =
+  `session_runtime.SessionTitle` 首行 48 rune——判据全部复用运行期实现，
+  不写第二份）。只读：标题留在索引行（派生数据），不回写会话头——写穿
+  仍是 sessiond 的职责。回合失败的会话（有转录、无标题，QA 2026-11-13 发现 3）
+  由此在重启后不再回退"未命名会话"。
 - `hub_legacy_events.go` 只读历史 `framework-events.json`，用于迁移、旧 busy 与
   孤儿审批兼容；不提供 Append，也不在 register 时补写 `turn.interrupted`。
 - `hub_edit_fork.go`：`session.edit_and_fork` 的板侧写臂。父 sessiond 返回
   resolve/validate 后的 fork plan；这里用板的全权 store scope 写 child 与 context，
   绑定父工作区，避免 sessiond 越过 D11 写另一个会话。
 - `hub_session_delete.go`：休眠会话的持久数据删除端。绑定存在时走显式项目作用域；
-  未绑定时按 session 哈希定位并核验目录身份。无持久数据返回
+  未绑定时按 session 哈希定位并核验目录身份——身份一律**从内容读**
+  （guide.json → system.json → message.json → framework-events.json 事件载荷；
+  事件库只认"恰好一个不同 session_id"的目录，多个 = 无共识 = 拒绝），2026-11-12
+  定时任务孤儿目录（只有执行事实、没有 message 提交、无身份栏）据此可删，别家
+  旅程（内容身份不符）绝不触碰。无持久数据返回
   `application/hub.ErrSessionDataNotFound`，由 RPC 层作为 index-only 的合法通过态，
   与真实读盘、身份或删除错误分开。
 - `hub_debug*.go`：debug 监听与单次线协议调用。

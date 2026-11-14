@@ -37,6 +37,7 @@ type turnOnRecord struct {
 	SessionID   string
 	ClientMsgID string
 	Text        string
+	Attachments []string
 }
 
 // fakeHub 是内存双工的调试板子：hello 全受理，turn.on 收档并回 accepted。
@@ -83,7 +84,8 @@ func newP4Rig(t *testing.T) *p4Rig {
 					SessionID   string `json:"session_id"`
 					ClientMsgID string `json:"client_msg_id"`
 					Input       struct {
-						Text string `json:"text"`
+						Text        string   `json:"text"`
+						Attachments []string `json:"attachments"`
 					} `json:"input"`
 				}
 				if err := frame.DecodeParams(&params); err != nil {
@@ -93,7 +95,7 @@ func newP4Rig(t *testing.T) *p4Rig {
 				select {
 				case turn <- turnOnRecord{
 					SessionID: params.SessionID, ClientMsgID: params.ClientMsgID,
-					Text: params.Input.Text,
+					Text: params.Input.Text, Attachments: append([]string(nil), params.Input.Attachments...),
 				}:
 				case <-time.After(5 * time.Second):
 					t.Error("turn.on 读档队列塞满（测试发起了超过容量的提交）")
@@ -149,9 +151,13 @@ func TestP4ReceiptCarriesCallerClientMsgID(t *testing.T) {
 	rig := newP4Rig(t)
 
 	ids := []string{"submit-fakehub-a", "submit-fakehub-b"}
+	images := []dto.ComposerImage{
+		{Ref: "media:first", Name: "first.png"},
+		{Ref: "media:second", Name: "second.jpg"},
+	}
 	for want, id := range ids {
 		receipt, err := rig.client.SubmitToSessionWithImagesReceipt(
-			context.Background(), "sess-p4", "一模一样的两句话", nil, id)
+			context.Background(), "sess-p4", "一模一样的两句话", images, id)
 		if err != nil {
 			t.Fatalf("第 %d 条提交: %v", want+1, err)
 		}
@@ -165,6 +171,10 @@ func TestP4ReceiptCarriesCallerClientMsgID(t *testing.T) {
 		if got.SessionID != "sess-p4" || got.ClientMsgID != id {
 			t.Fatalf("第 %d 条线上读数 = %+v，want client_msg_id=%q（被本包改写/重造）",
 				want+1, got, id)
+		}
+		if len(got.Attachments) != 2 ||
+			got.Attachments[0] != "media:first" || got.Attachments[1] != "media:second" {
+			t.Fatalf("第 %d 条 turn.on 附件 = %v，图片 ref 被丢掉或改序", want+1, got.Attachments)
 		}
 	}
 }

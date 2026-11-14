@@ -569,6 +569,11 @@ func (c *Coordinator) _AttributeToolNarration(sessionID string, call model.Trans
 // 宣告事件用的是框架的真实 ID —— 不解析就找不到要归位的事件。
 func (c *Coordinator) matchingPendingCallIDLocked(st *sessionTaskRuntime, call model.TranscriptToolCall) string {
 	for _, pending := range st.pendingProviderCalls {
+		if call.ID != "" && pending.ID == call.ID && pending.Name == call.Name {
+			return call.ID
+		}
+	}
+	for _, pending := range st.pendingProviderCalls {
 		if pending.Name != call.Name || (call.Arguments != "" && pending.Arguments != call.Arguments) {
 			continue
 		}
@@ -643,17 +648,40 @@ func (c *Coordinator) EnsureToolCallTranscriptLocked(sessionID, name, fallbackID
 
 func (c *Coordinator) _EnsureToolCallTranscriptLocked(sessionID, name, fallbackID, arguments string) ToolCallProjection {
 	st := c.sessionStateLocked(sessionID)
-	for _, call := range st.pendingProviderCalls {
-		if call.Name == name && call.Arguments == arguments {
+	if fallbackID != "" {
+		if call, ok := st.claimedProviderCalls[fallbackID]; ok {
 			return ToolCallProjection{
 				CallID: call.ID, MessageID: transcriptToolCallMessageID(st.transcript, call.ID),
 			}
 		}
 	}
+	for _, call := range st.pendingProviderCalls {
+		if call.Name != name || call.Arguments != arguments || providerCallClaimedLocked(st, call.ID) {
+			continue
+		}
+		if fallbackID != "" {
+			st.claimedProviderCalls[fallbackID] = call
+		}
+		return ToolCallProjection{
+			CallID: call.ID, MessageID: transcriptToolCallMessageID(st.transcript, call.ID),
+		}
+	}
 	call := model.TranscriptToolCall{ID: fallbackID, Name: name, Arguments: arguments}
 	st.pendingProviderCalls = append(st.pendingProviderCalls, call)
+	if fallbackID != "" {
+		st.claimedProviderCalls[fallbackID] = call
+	}
 	event := c.appendTranscriptEventLocked(st, model.TranscriptEvent{Role: "assistant", ToolCalls: []model.TranscriptToolCall{call}})
 	return ToolCallProjection{CallID: call.ID, MessageID: transcriptToolCallMessageID([]model.TranscriptEvent{event}, call.ID)}
+}
+
+func providerCallClaimedLocked(st *sessionTaskRuntime, callID string) bool {
+	for _, claimed := range st.claimedProviderCalls {
+		if claimed.ID == callID {
+			return true
+		}
+	}
+	return false
 }
 
 // transcriptToolCallMessageID mirrors ProjectConversationEvents: one assistant
@@ -692,13 +720,27 @@ func (c *Coordinator) RecordToolTranscriptProjectionLocked(sessionID, name, fall
 func (c *Coordinator) _RecordToolTranscriptProjectionLocked(sessionID, name, fallbackID, arguments, result string, toolErr error) ToolResultProjection {
 	st := c.sessionStateLocked(sessionID)
 	callID := fallbackID
-	for index, call := range st.pendingProviderCalls {
-		if call.Name != name || (arguments != "" && call.Arguments != arguments) {
-			continue
+	claimed := false
+	if claimedCall, ok := st.claimedProviderCalls[fallbackID]; ok {
+		callID = claimedCall.ID
+		claimed = true
+		delete(st.claimedProviderCalls, fallbackID)
+		for index, call := range st.pendingProviderCalls {
+			if call.ID == claimedCall.ID {
+				st.pendingProviderCalls = append(st.pendingProviderCalls[:index], st.pendingProviderCalls[index+1:]...)
+				break
+			}
 		}
-		callID = call.ID
-		st.pendingProviderCalls = append(st.pendingProviderCalls[:index], st.pendingProviderCalls[index+1:]...)
-		break
+	}
+	if !claimed {
+		for index, call := range st.pendingProviderCalls {
+			if call.Name != name || (arguments != "" && call.Arguments != arguments) {
+				continue
+			}
+			callID = call.ID
+			st.pendingProviderCalls = append(st.pendingProviderCalls[:index], st.pendingProviderCalls[index+1:]...)
+			break
+		}
 	}
 	content := result
 	// providerContent 非空 = 该事件的 wire 正文与视图呈现不同，必须分开记录。

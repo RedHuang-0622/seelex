@@ -40,3 +40,41 @@ func TestToolProjectionIdentityUsesTranscriptCoordinates(t *testing.T) {
 			result, calls[0].ID, event.Seq+1)
 	}
 }
+
+func TestIdenticalConcurrentToolProjectionClaimsDistinctProviderCalls(t *testing.T) {
+	const sessionID = "session-identical-tool-identity"
+	coordinator := providerContentCoordinator()
+	coordinator.currentSessionID = func() string { return sessionID }
+	arguments := `{"command":"git diff -- application/conversation/turn_publication.go"}`
+	calls := []model.TranscriptToolCall{
+		{ID: "call-identical-0", Name: "bash", Arguments: arguments},
+		{ID: "call-identical-1", Name: "bash", Arguments: arguments},
+		{ID: "call-identical-2", Name: "bash", Arguments: arguments},
+	}
+
+	coordinator.stateMu.Lock()
+	state := coordinator.sessionStateLocked(sessionID)
+	event := coordinator.appendTranscriptEventLocked(state, model.TranscriptEvent{
+		Role: "assistant", ToolCalls: calls,
+	})
+	state.pendingProviderCalls = append(state.pendingProviderCalls, calls...)
+	coordinator.stateMu.Unlock()
+
+	for index, call := range calls {
+		hookID := fmt.Sprintf("tool-%d", index+1)
+		got := coordinator.EnsureToolCallTranscriptLocked(sessionID, call.Name, hookID, call.Arguments)
+		wantMessageID := fmt.Sprintf("message-%d-%d", event.Seq, index)
+		if got.CallID != call.ID || got.MessageID != wantMessageID {
+			t.Fatalf("call %d projection = %+v, want call_id=%q message_id=%q", index, got, call.ID, wantMessageID)
+		}
+	}
+	for index, call := range calls {
+		hookID := fmt.Sprintf("tool-%d", index+1)
+		result := coordinator.RecordToolTranscriptProjectionLocked(
+			sessionID, call.Name, hookID, call.Arguments, "ok", nil,
+		)
+		if result.CallID != call.ID {
+			t.Fatalf("call %d result claimed %q, want %q", index, result.CallID, call.ID)
+		}
+	}
+}

@@ -72,7 +72,7 @@ go test ./application/assembly/integration -run 'RunHostTurn' -count=1
 
 ### host_turn.go
 
-- `func (service *Service) RunHostTurn( ctx context.Context, sessionID, turnID, input string, stream func(context.Context, string, string, func(string)) (string, error), ) error` — RunHostTurn executes a host-delivered turn through the existing Application
+- `func (service *Service) RunHostTurn( ctx context.Context, sessionID, turnID, input string, images []dto.ComposerImage, clientMsgIDs []string, stream func(context.Context, string, string, func(string)) (string, error), ) error` — RunHostTurn executes a host-delivered turn through the existing Application transaction.
 
 ### settings_delta_test.go
 

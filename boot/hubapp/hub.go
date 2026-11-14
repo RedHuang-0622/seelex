@@ -287,7 +287,19 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	reads := opts.Reads
 	// 索引重建（wi-p3-reindex）：必须在服务端装配**之前**，否则第一条 session.list
 	// 会看到空索引、第一条推送会从 seq=1 重来。顺带把扇出器的 seq 起点抬到盘上事实。
-	index, err = prepareIndex(opts, index, push)
+	// 无标题会话的转录标题重建（QA 2026-11-13 发现 3）复用已打开的 store 读面；
+	// 没开 store（显式注入 EventHistory 的测试装配）时跳过，标题行为与修复前一致。
+	var titleRebuilder *transcriptTitleRebuilder
+	if eventHistoryStores != nil {
+		titleRebuilder, err = newTranscriptTitleRebuilder(eventHistoryStores.Router, opts.StorePath)
+		if err != nil {
+			_ = eventHistoryStores.Close()
+			_ = listener.Close()
+			release()
+			return nil, err
+		}
+	}
+	index, err = prepareIndex(opts, index, push, titleRebuilder)
 	if err != nil {
 		_ = listener.Close()
 		release()

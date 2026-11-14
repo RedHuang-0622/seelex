@@ -64,6 +64,44 @@ func (r *Registry) Add(sessionID string, attachment Attachment) {
 	r.pending[sessionID] = append(r.pending[sessionID], attachment)
 }
 
+// Ensure adds only refs that are not already pending for the session. It is
+// used when a durable turn.on attachment restores the process-local queue after
+// host eviction; Add remains the direct producer path and preserves repeated
+// explicit attachments.
+func (r *Registry) Ensure(sessionID string, attachments []Attachment) {
+	if r == nil || len(attachments) == 0 {
+		return
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pending == nil {
+		r.pending = map[string][]Attachment{}
+	}
+	seen := make(map[string]struct{}, len(r.pending[sessionID])+len(attachments))
+	for _, pending := range r.pending[sessionID] {
+		if ref := strings.TrimSpace(pending.Ref); ref != "" {
+			seen[ref] = struct{}{}
+		}
+	}
+	for _, attachment := range attachments {
+		ref := strings.TrimSpace(attachment.Ref)
+		if ref != "" {
+			if _, exists := seen[ref]; exists {
+				continue
+			}
+			seen[ref] = struct{}{}
+		}
+		if attachment.CreatedAt.IsZero() {
+			attachment.CreatedAt = time.Now()
+		}
+		r.pending[sessionID] = append(r.pending[sessionID], attachment)
+	}
+}
+
 // Take 取出并清空该会话的待随图；没有待随图时返回 nil。
 func (r *Registry) Take(sessionID string) []Attachment {
 	if r == nil {

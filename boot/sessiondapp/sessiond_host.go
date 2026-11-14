@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/hubwire"
 )
@@ -63,6 +64,24 @@ func TurnClientMsgIDsFromContext(ctx context.Context) []string {
 	return ids
 }
 
+// turnImagesKey carries the resolved composer images from the host delivery
+// boundary to EngineTurnRunner. The TurnRunner signature stays focused on the
+// text stream; the Application request and its persisted user row receive the
+// same image metadata through this context value.
+type turnImagesKey struct{}
+
+func withTurnImages(ctx context.Context, images []dto.ComposerImage) context.Context {
+	if len(images) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, turnImagesKey{}, append([]dto.ComposerImage(nil), images...))
+}
+
+func turnImagesFromContext(ctx context.Context) []dto.ComposerImage {
+	images, _ := ctx.Value(turnImagesKey{}).([]dto.ComposerImage)
+	return images
+}
+
 // InflightStore 记录"有一个回合正在跑"（供 wi-p2-recover 判定未完成项）。
 //
 // 崩溃恢复读它：进程被杀时 marker 还在 ⇒ 那一轮要标 interrupted，
@@ -100,6 +119,10 @@ type HostOptions struct {
 	DataRoot string
 	// Turn 是回合执行器（必填）。
 	Turn TurnRunner
+	// ResolveImages resolves turn.on attachment refs in the target session's
+	// media partition. Attachments must never degrade into text-only delivery:
+	// a missing resolver or a bad ref fails the turn before the model runs.
+	ResolveImages func(context.Context, string, []string) ([]dto.ComposerImage, error)
 	// FirstEvent 是**注册成功后立刻上行**的一条事件（会话首个事件）。
 	//
 	// 存在的唯一理由：`--spec` 读完即删（D21），删掉之后"这次到底装了什么"的
@@ -629,18 +652,21 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 	}, 0); err != nil {
 		liveErr = err
 	}
-	// 提交身份透传（WP-1）：板上按 client_msg_id 幂等收下的这一个 id 原样交给回合
-	// 执行器（自起回合没有 id——缺席语义，宿主侧不空编，见 WithTurnClientMsgIDs）。
-	err := h.opts.Turn.RunTurn(WithTurnClientMsgIDs(ctx, params.ClientMsgID),
-		h.upid.SessionID, turnID, params.Input.Text,
-		func(event contracthub.HostEvent) {
-			if event.At.IsZero() {
-				event.At = h.opts.Now()
-			}
-			if publishErr := h.publishLive(event.Kind, json.RawMessage(event.Payload), 0); publishErr != nil && liveErr == nil {
-				liveErr = publishErr
-			}
-		})
+	// 提交身份与附件解析都从同一条 host.deliver 边界进入回合；解析失败时
+	// 不调用 TurnRunner，回合以 turn.failed 收尾，绝不降级成纯文本假成功。
+	turnCtx, err := h.turnContext(ctx, params)
+	if err == nil {
+		err = h.opts.Turn.RunTurn(turnCtx,
+			h.upid.SessionID, turnID, params.Input.Text,
+			func(event contracthub.HostEvent) {
+				if event.At.IsZero() {
+					event.At = h.opts.Now()
+				}
+				if publishErr := h.publishLive(event.Kind, json.RawMessage(event.Payload), 0); publishErr != nil && liveErr == nil {
+					liveErr = publishErr
+				}
+			})
+	}
 	if err == nil {
 		err = liveErr
 	}
@@ -674,6 +700,23 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 	}
 	h.mu.Unlock()
 	return err
+}
+
+func (h *SessiondHost) turnContext(ctx context.Context, params contracthub.HostDeliverParams) (context.Context, error) {
+	// 提交身份透传（WP-1）：板上按 client_msg_id 幂等收下的这一个 id 原样交给
+	// 回合执行器（自起回合没有 id——缺席语义，宿主侧不空编）。
+	turnCtx := WithTurnClientMsgIDs(ctx, params.ClientMsgID)
+	if len(params.Input.Attachments) == 0 {
+		return turnCtx, nil
+	}
+	if h.opts.ResolveImages == nil {
+		return turnCtx, errors.New("turn.on 带附件，但宿主没有媒体解析面")
+	}
+	images, err := h.opts.ResolveImages(ctx, h.upid.SessionID, params.Input.Attachments)
+	if err != nil {
+		return turnCtx, fmt.Errorf("turn.on 附件解析失败: %w", err)
+	}
+	return withTurnImages(turnCtx, images), nil
 }
 
 // ReportApprovalOpen 上报"有一个决策点在等人"（host.approval.open）。

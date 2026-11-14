@@ -155,7 +155,14 @@ sequenceDiagram
 
 - 是否仍由 actor 单 goroutine 持有全部可变状态（不再新增互斥锁）；
 - `Drain` 是否只在锁外/ ChatStream 边界调用；
-- overflow 是否"计数不丢"（不能悄悄丢消息）。
+- overflow 是否"计数不丢"（不能悄悄丢消息）；
+- `SetToolKindOf` 已随 `SubagentToolEvent.Kind` 退役删除（2026-11-11）：工具事件
+  不再承载分类读数，判据唯一在权限路由组表，前端按 Name 查快照目录；
+- 运行期落盘是否只在节点会话身份就绪（子会话 ID 已注册）后发生：fork 派发先建
+  worktree 现场（`NoteWorktree`）再注册会话，注册前的投影会被
+  [store/workunit](../../../store/workunit/README.md) 的 main+sub 判据拒绝——
+  `persistLocked` 跳过、注册后的下一次 persist 全量补写，不许恢复"先落盘再被拒"的
+  旧路径（2026-11-13 QA 现场：persist node session "qa-echo2"）。
 
 ## 测试与验证
 
@@ -215,7 +222,6 @@ go build ./...
 - `func TestLiveDispatcherHistoryPageKeepsWindowBound(t *testing.T)`
 - `func TestLiveDispatcherRecordAssistantNeedsSubscriber(t *testing.T)`
 - `func TestLiveDispatcherStageAndToolEventProjection(t *testing.T)`
-- `func TestToolEventToDTOCarriesKind(t *testing.T)` — TestToolEventToDTOCarriesKind 钉住：运行态事件上的 kind（来自 registry 唯一判据）
 
 ### resume_units.go
 
@@ -281,6 +287,7 @@ go build ./...
 - `func waitForRecordState(t *testing.T, st *storeworkunit.SessionStore, mainID string, predicate func(storeworkunit.Record) bool) storeworkunit.Record` — waitForRecordState 轮询等待首条记录满足 predicate（阶段/结果/终态落盘）。
 - `func TestSubagentSessionsLifecyclePersistConclusionDelete(t *testing.T)` — TestSubagentSessionsLifecyclePersistConclusionDelete 验证生命周期策略：
 - `func TestSubagentSessionsRestoreRebuildsDetail(t *testing.T)` — TestSubagentSessionsRestoreRebuildsDetail 验证重启后可从残留记录重建
+- `func TestSubagentSessionsPersistBeforeRegisterSkipsUntilIdentityReady(t *testing.T)` — TestSubagentSessionsPersistBeforeRegisterSkipsUntilIdentityReady 验证 fork 派发序
 - `func TestSubagentSessionsPersistFailedOutcome(t *testing.T)` — TestSubagentSessionsPersistFailedOutcome 验证失败节点同样收敛：
 
 ### subagent_sessions.go
@@ -293,9 +300,6 @@ go build ./...
 - `func (s *SubagentSessions) handle(cmd subagentSessionCmd)`
 - `func (s *SubagentSessions) finalizeLocked(nodeID string)` — finalizeLocked 节点结束时收敛持久化（actor goroutine 内调用）：
 - `func (s *SubagentSessions) restoreLocked(record storeworkunit.Record)` — restoreLocked 从持久化记录重建节点的详情数据面（actor goroutine 内调用）：
-- `func (s *SubagentSessions) persistLocked(nodeID string)` — persistLocked 把节点的当前内存态投影为 Record 并落盘
-- `func (s *SubagentSessions) refreshLiveHistoryLocked(nodeID string, sess *frameworkSession.Session) []types.Message` — refreshLiveHistoryLocked 刷新并返回运行中节点的当前历史（actor goroutine 内
-- `func (s *SubagentSessions) buildRecordLocked(nodeID string) storeworkunit.Record` — buildRecordLocked 把节点当前内存态投影为 Record（actor goroutine 内调用）。
 - `func (s *SubagentSessions) reply(cmd subagentSessionCmd, reply subagentSessionReply)`
 - `func (s *SubagentSessions) send(cmd subagentSessionCmd) bool` — send 投递命令并等待 actor 处理（带超时；actor 关闭后快速返回 false）。
 - `func (s *SubagentSessions) Register(nodeID string, sess *frameworkSession.Session, goal string)` — Register 注册运行中的子代理会话与节点目标（goal 供 ContextSnapshot 导出复用）。
@@ -320,6 +324,12 @@ go build ./...
 - `func (s *SubagentSessions) Restore(records []storeworkunit.Record)` — Restore 从持久化记录重建节点会话的详情数据面（重启/恢复锚点；
 - `func (s *SubagentSessions) Configure(writer *storeworkunit.Writer, mainID, projectID func() string, sink func(string, storeworkunit.Record))` — Configure 装配/替换节点会话记录的**写入链**（Router 就绪后注入；幂等）。
 - `func (s *SubagentSessions) Close()` — Close 关闭命令通道并等待 actor 退出（幂等）。
+
+### subagent_sessions_persist.go
+
+- `func (s *SubagentSessions) persistLocked(nodeID string)` — persistLocked 把节点的当前内存态投影为 Record 并落盘
+- `func (s *SubagentSessions) refreshLiveHistoryLocked(nodeID string, sess *frameworkSession.Session) []types.Message` — refreshLiveHistoryLocked 刷新并返回运行中节点的当前历史（actor goroutine 内
+- `func (s *SubagentSessions) buildRecordLocked(nodeID string) storeworkunit.Record` — buildRecordLocked 把节点当前内存态投影为 Record（actor goroutine 内调用）。
 
 ### subagent_sessions_stream_test.go
 
@@ -391,14 +401,14 @@ go build ./...
 ### tool_events.go
 
 - `func NewToolEventState() *ToolEventState` — NewToolEventState 构造子代理工具事件分发器。
-- （`SetToolKindOf` 已随 `SubagentToolEvent.Kind` 退役删除，2026-11-11：工具事件
-  不再承载分类读数，判据唯一在权限路由组表，前端按 Name 查快照目录。）
 - `func (s *ToolEventState) SetCallback(callback func(SubagentToolEvent))` — SetCallback 注入子代理工具活动观察者。主代理工具仍由 ToolHookBridge
 - `func (s *ToolEventState) Subscribe(fn func(SubagentToolEvent)) func()` — Subscribe 注册额外的工具事件观察者（多消费者：main 的 SetCallback 之外，
 - `func (s *ToolEventState) Publish(event SubagentToolEvent)` — Publish 派发一条子代理工具事件（无观察者则丢弃）。
-- `func (s *ToolEventState) Middleware() tools.Middleware` — Middleware 从 SceneScope 识别子代理调用并投影 started/completed。
+- `func WithSceneToolEvents(ctx context.Context, nodeID string) context.Context` — WithSceneToolEvents 把本回合标成"场景内活动"，并指定事件挂在哪个节点上。
+- `func SceneToolEventsNodeID(ctx context.Context) (string, bool)` — SceneToolEventsNodeID 读回 WithSceneToolEvents 放的节点 ID（未标记 = ("", false)）。
+- `func sceneToolEventNodeID(ctx context.Context) string` — sceneToolEventNodeID 回答"这次工具调用属于哪个场景节点"（空 = 不投影）。
+- `func (s *ToolEventState) Middleware() tools.Middleware` — Middleware 从 SceneScope（或场景标记）识别子代理调用并投影 started/completed。
 
 ### tool_events_test.go
 
 - `func TestToolEventStateMultiObserver(t *testing.T)` — TestToolEventStateMultiObserver 验证工具事件多观察者：
-- `func TestMiddlewareStampsToolKindFromPort(t *testing.T)` — TestMiddlewareStampsToolKindFromPort 钉住「子代理工具事件的 kind 来自注入的判据

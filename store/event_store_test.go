@@ -3,12 +3,15 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	frameworkevent "github.com/RedHuang-0622/Seele/event"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	storeroot "github.com/RedHuang-0622/seelex/store/root"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
@@ -316,4 +319,42 @@ func eventLogEntry(seq uint64, status frameworkevent.Status) EventLogEntry {
 		panic(err)
 	}
 	return EventLogEntry{Seq: seq, Payload: payload}
+}
+
+// TestFrameworkEventAppendDoesNotConjureSession 把 2026-11-12 定时任务僵尸
+// 会话事故的设计口径钉住：AppendFrameworkEvent 为一个还没有任何会话存储的 key
+// 建目录时**只落事件库、不写 guide.json 身份栏**——只有执行事实、没有 message
+// 提交的目录不是"会话"，扫描器按 fail-closed 拒绝索引它（旧版迁移现场：
+// 宿主事件落默认 project 分片、身份在绑定 project，依赖这一口径）。它的消费面
+// 是删除：hub 删除按事件内容核身份后可删，孤儿不会永久堆积成"删不掉的裸 id"。
+func TestFrameworkEventAppendDoesNotConjureSession(t *testing.T) {
+	config := storesession.Config{Path: filepath.Join(t.TempDir(), "json")}
+	repository, err := Open(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repository.Close()
+	key := Key{ProjectID: "project", SessionID: "sched-session"}
+
+	if err := repository.AppendFrameworkEvent(context.Background(), key, eventLogEntry(1, frameworkevent.StatusRunning)); err != nil {
+		t.Fatal(err)
+	}
+
+	sessionDir := filepath.Join(config.Path,
+		"project-"+storeroot.Hash(key.ProjectID), "session-"+storeroot.Hash(key.SessionID))
+	if _, err := os.Stat(filepath.Join(sessionDir, "metadata", "guide.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("执行事实写手不得创建 guide.json 身份栏（只有执行事实的目录不是会话）：%v", err)
+	}
+
+	// 扫描面维持 fail-closed：无身份栏目录进 Failures，不产生索引行。
+	scan, err := NewSessionScanner(config.Path).ScanSessions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scan.Sessions) != 0 {
+		t.Fatalf("执行事实孤儿目录被索引成了会话：%+v", scan.Sessions)
+	}
+	if len(scan.Failures) != 1 {
+		t.Fatalf("Failures = %+v, want 1 条（缺 guide.json）", scan.Failures)
+	}
 }

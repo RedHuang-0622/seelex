@@ -66,12 +66,15 @@ type Coordinator struct {
 
 // sessionTaskRuntime 是单个会话的任务/plan 运行时状态（M2 分片单元）。
 type sessionTaskRuntime struct {
-	sessionID              string
-	taskExecution          *TaskExecutionState
-	taskService            *TaskService // 当前任务的 TaskService（与 taskExecution 同生命周期）
-	transcript             []model.TranscriptEvent
-	transcriptSeq          uint64
-	pendingProviderCalls   []model.TranscriptToolCall
+	sessionID            string
+	taskExecution        *TaskExecutionState
+	taskService          *TaskService // 当前任务的 TaskService（与 taskExecution 同生命周期）
+	transcript           []model.TranscriptEvent
+	transcriptSeq        uint64
+	pendingProviderCalls []model.TranscriptToolCall
+	// claimedProviderCalls 把 hook 合成的临时 ID 固定到一条 provider call。
+	// 同名同参数的并发调用不能靠参数再次反查，否则所有 start 都会命中第一条。
+	claimedProviderCalls   map[string]model.TranscriptToolCall
 	pendingToolResults     []model.StoredToolResult
 	toolResultRefs         []model.ToolResultRef
 	resultRefsByToolCallID map[string]string
@@ -108,6 +111,7 @@ type sessionTaskRuntime struct {
 func newSessionTaskRuntime(sessionID string) *sessionTaskRuntime {
 	return &sessionTaskRuntime{
 		sessionID:              sessionID,
+		claimedProviderCalls:   make(map[string]model.TranscriptToolCall),
 		resultRefsByToolCallID: make(map[string]string),
 		replanInFlight:         make(map[string]struct{}),
 	}
@@ -799,6 +803,7 @@ func (c *Coordinator) _RestoreSessionTaskLockedFor(sessionID string, restored Re
 	st.taskCheckpoints = append([]model.TaskCheckpoint(nil), restored.Checkpoints...)
 	st.toolResultRefs = append([]model.ToolResultRef(nil), restored.ToolResults...)
 	st.pendingProviderCalls = nil
+	st.claimedProviderCalls = make(map[string]model.TranscriptToolCall)
 	st.pendingToolResults = nil
 	st.resultRefsByToolCallID = make(map[string]string)
 	st.continuation = restored.Continuation
@@ -836,5 +841,6 @@ func (c *Coordinator) _ResetForNewSessionLocked() {
 	st.toolResultRefs = nil
 	st.pendingToolResults = nil
 	st.pendingProviderCalls = nil
+	st.claimedProviderCalls = make(map[string]model.TranscriptToolCall)
 	st.resultRefsByToolCallID = make(map[string]string)
 }

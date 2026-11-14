@@ -1,7 +1,10 @@
 package session
 
 import (
+	"bytes"
 	"errors"
+	"log"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,6 +157,65 @@ func TestSubagentSessionsRestoreRebuildsDetail(t *testing.T) {
 	}
 	if result := restored.Result("n2"); result == nil || result.Summary != "done-ok" {
 		t.Fatalf("restored result = %+v", result)
+	}
+}
+
+// TestSubagentSessionsPersistBeforeRegisterSkipsUntilIdentityReady 验证 fork 派发序
+// （AgentNode.Run：先 beginNodeWorktree→NoteWorktree 建现场，后 RegisterNodeSession）
+// 下节点会话身份未就绪的持久化语义：
+//
+//   - 注册前（子会话 ID 还不存在）不落盘、不报错——记录文件名由 main+sub 两个 ID 拼成，
+//     此时落盘必然被 store 拒（2026-11-13 QA 现场：persist node session "qa-echo2"）；
+//   - 注册后的下一次 persist 按**全量投影**补写，worktree 现场一并落盘（幂等，不丢数据）。
+func TestSubagentSessionsPersistBeforeRegisterSkipsUntilIdentityReady(t *testing.T) {
+	nodeStore := newTestNodeSessionStore(t)
+	subagents := NewSubagentSessions(nil,
+		WithNodeSessionStore(nodeStore),
+		WithMainSessionID(func() string { return "sess_main" }),
+	)
+	defer subagents.Close()
+
+	// persistLocked 是 best-effort（失败只记日志）：用日志输出断言"不许报错"。
+	// 捕获手法与 application/assembly/integration/chat_error_surface_test.go 同型。
+	var logs bytes.Buffer
+	previousOutput, previousFlags, previousPrefix := log.Writer(), log.Flags(), log.Prefix()
+	log.SetOutput(&logs)
+	log.SetFlags(0)
+	log.SetPrefix("")
+	defer func() {
+		log.SetOutput(previousOutput)
+		log.SetFlags(previousFlags)
+		log.SetPrefix(previousPrefix)
+	}()
+
+	// fork 派发序：节点会话还没创建/注册，worktree 现场先到（身份未就绪）。
+	subagents.NoteWorktree("node-wt", storeworkunit.WorktreeRecord{
+		Path: "wt-path", Branch: "seelex/node-wt", MainBranch: "main",
+	})
+	// actor 串行：同步 Session 查询排在 NoteWorktree 之后，返回即证明
+	// NoteWorktree（含 persistLocked）已被处理完。
+	if sess := subagents.Session("node-wt"); sess != nil {
+		t.Fatalf("unregistered node session lookup = %+v, want nil", sess)
+	}
+	if got := logs.String(); strings.Contains(got, "persist node session") {
+		t.Fatalf("identity-not-ready persist must be skipped, not attempted: log = %q", got)
+	}
+	// 半条身份的记录也不许进主会话索引。
+	if records, err := nodeStore.List("", "sess_main"); err != nil || len(records) != 0 {
+		t.Fatalf("records before register = %+v err=%v, want none", records, err)
+	}
+
+	// 注册后的下一次 persist 补写全量记录：worktree 现场不丢。
+	sess := newTestSubagentSession(t, "node-wt")
+	subagents.Register("node-wt", sess, "goal-wt")
+	record := waitForRecordState(t, nodeStore, "sess_main", func(record storeworkunit.Record) bool {
+		return record.Worktree.Path == "wt-path"
+	})
+	if record.SessionID != "node-wt" || record.Status != "running" {
+		t.Fatalf("backfilled record = %+v", record)
+	}
+	if got := logs.String(); strings.Contains(got, "persist node session") {
+		t.Fatalf("backfill persist must not log errors: log = %q", got)
 	}
 }
 

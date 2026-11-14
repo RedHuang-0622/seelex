@@ -200,6 +200,32 @@ func (m *SessionMedia) ResolveUserImages(ctx context.Context, sessionID string, 
 	return images, nil
 }
 
+// EnsureUserImages resolves composer refs and guarantees they are present in
+// this host's next-request image queue.
+//
+// media.attach normally queues the bytes immediately, but the host may be
+// evicted while the user is still editing. The bytes remain durable in the
+// session media partition, while the process-local pending queue disappears.
+// At turn.on time we therefore re-enqueue missing refs (ref-only; Wrapper's
+// loader reads the durable bytes) and rely on Registry's per-session ref
+// de-duplication when the original attachment is still pending.
+func (m *SessionMedia) EnsureUserImages(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerImage, error) {
+	images, err := m.ResolveUserImages(ctx, sessionID, refs)
+	if err != nil || len(images) == 0 {
+		return images, err
+	}
+	attachments := make([]imageattach.Attachment, 0, len(images))
+	for _, image := range images {
+		attachments = append(attachments, imageattach.Attachment{
+			Ref: image.Ref, Label: image.Name,
+		})
+	}
+	if m != nil && m.pending != nil {
+		m.pending.Ensure(sessionID, attachments)
+	}
+	return images, nil
+}
+
 // ReadUserImage 读回一张已落盘图片的字节，供渲染层画缩略图。
 //
 // 它是**只读**通道（与 AttachUserImage 的写入面分开）：渲染层手上只有 ref，
