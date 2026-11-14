@@ -314,6 +314,11 @@ type WorktreeManager struct {
 	pruneMu   sync.Mutex
 	pruneLast time.Time
 
+	// 后台认领（见 ScheduleAdopt）：closed 关掉新的排程，adoptWG 让 Close 等
+	// 在途认领收工（认领要起 git 子进程，不能和进程退出抢）。
+	closed  bool
+	adoptWG sync.WaitGroup
+
 	closeOnce sync.Once
 }
 
@@ -399,6 +404,75 @@ func (w *WorktreeManager) SchedulePrune() {
 	}
 }
 
+// ScheduleAdopt 把"认领团队现场"整体排到后台：调用方（会话热挂载）不等 git。
+//
+// 判据顺序仍是 Restore → Adopt → Prune：调度时先把每个现场路径登记进
+// `beginning`（Prune 的创建窗口护栏）——即使后台回收先跑，也会跳过这些路径；
+// 后台逐个 Adopt 完成后释放护栏，再 SchedulePrune。认领失败只记警告：现场不是
+// 会话内容，不能让它阻塞一次切换（2026-11-14 用户口径）。
+func (w *WorktreeManager) ScheduleAdopt(sessionID string, nodeIDs []string) {
+	if w == nil || len(nodeIDs) == 0 {
+		return
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	root := w.rootFor(sessionID)
+	if root == "" {
+		w.SchedulePrune()
+		return
+	}
+	type scene struct{ nodeID, path string }
+	scenes := make([]scene, 0, len(nodeIDs))
+	for _, raw := range nodeIDs {
+		nodeID := strings.TrimSpace(raw)
+		if nodeID == "" {
+			continue
+		}
+		path := w.scenePath(root, nodeID)
+		if !w.isManagedPath(root, path) {
+			continue
+		}
+		w.claimSceneCreation(path)
+		scenes = append(scenes, scene{nodeID: nodeID, path: path})
+	}
+	if len(scenes) == 0 {
+		w.SchedulePrune()
+		return
+	}
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		for _, scene := range scenes {
+			w.releaseSceneCreation(scene.path)
+		}
+		return
+	}
+	w.adoptWG.Add(1)
+	w.mu.Unlock()
+	go func() {
+		defer w.adoptWG.Done()
+		defer func() {
+			for _, scene := range scenes {
+				w.releaseSceneCreation(scene.path)
+			}
+		}()
+		adopted := 0
+		for _, scene := range scenes {
+			if w.AdoptScene(SceneRequest{NodeID: scene.nodeID, SessionKey: sessionID}) != nil {
+				adopted++
+				continue
+			}
+			if info, err := os.Stat(scene.path); err == nil && info.IsDir() {
+				log.Printf("[worktree] 现场认领失败（node=%s path=%s）：按警告跳过，不影响会话切换",
+					scene.nodeID, scene.path)
+			}
+		}
+		if adopted > 0 {
+			log.Printf("seelex: 认领团队现场 %d 个（后台，来源：团队计划 + 绑定账本）", adopted)
+		}
+		w.SchedulePrune()
+	}()
+}
+
 // pruneLoop 是后台回收的唯一消费者：串行执行 Prune 并把结果记成日志。
 // Prune 的结论（删了哪些孤儿、留了哪些脏现场）原本由调用方打印；改动只把等待挪走，
 // 读数照旧留痕，只是落在 GC 自己的线程上。
@@ -425,14 +499,19 @@ func (w *WorktreeManager) pruneLoop() {
 	}
 }
 
-// Close 幂等关闭：先停后台回收（跑完手上那一次就退出），再停收尾单写者并等它收工。
+// Close 幂等关闭：先停后台回收（跑完手上那一次就退出），再等后台认领收工，
+// 最后停收尾单写者并等它收工。
 func (w *WorktreeManager) Close() {
 	if w == nil {
 		return
 	}
 	w.closeOnce.Do(func() {
+		w.mu.Lock()
+		w.closed = true
+		w.mu.Unlock()
 		close(w.pruneStop)
 		<-w.pruneDone
+		w.adoptWG.Wait()
 		if w.finishActor != nil {
 			w.finishActor.Close()
 			w.finishActor.Wait()
@@ -785,11 +864,14 @@ func (w *WorktreeManager) claimSceneCreation(path string) func() {
 	w.mu.Lock()
 	w.beginning[path] = struct{}{}
 	w.mu.Unlock()
-	return func() {
-		w.mu.Lock()
-		delete(w.beginning, path)
-		w.mu.Unlock()
-	}
+	return func() { w.releaseSceneCreation(path) }
+}
+
+// releaseSceneCreation 结束一个创建窗口（与 claimSceneCreation 同一份集合）。
+func (w *WorktreeManager) releaseSceneCreation(path string) {
+	w.mu.Lock()
+	delete(w.beginning, path)
+	w.mu.Unlock()
 }
 
 // sceneBeingCreated 报告某路径是否正处在创建窗口（`worktree add` 已发起、尚未在册）。

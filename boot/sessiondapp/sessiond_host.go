@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/hubwire"
@@ -538,6 +539,12 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 		// 板 → 宿主：一条单元调用（v8 的传输隧道，见 contract/hub/invoke.go）。
 		// 认不认这个方法由**宿主侧注册表**决定：没注册就明确回 METHOD_NOT_IMPLEMENTED，
 		// 绝不猜语义、也绝不回一个空结果假装成功。
+		// workspace.read 的 git 扫描/日志/改动是百毫秒到秒级：脱离帧循环执行，
+		// 否则一次扫描会把 host.deliver 与下一次会话切换一起堵在后面
+		// （2026-11-14 切换变慢现场）。回执按 frame.ID 配对，异步不改变协议语义。
+		if h.dispatchAsyncInvoke(frame) {
+			return nil
+		}
 		h.handleInvoke(frame)
 		return nil
 	case contracthub.MethodHostLeaseRevoked:
@@ -1128,6 +1135,32 @@ func (h *SessiondHost) markStale() {
 // 参数与结果都是原始 JSON：形状属于该 unit，协议不为它背书（见 contract/hub/invoke.go）。
 // 返回 error 表示"这个方法认领了但这次失败"——会回成错误帧，不会被当成空结果。
 type InvokeHandler func(ctx context.Context, params json.RawMessage) (any, error)
+
+// asyncInvokeMethod 报告某条 host.invoke 是否应脱离帧循环执行。
+// 目前只放 workspace.read：它的 ops 都是只读（tree/file/repos/git_log/changes/
+// commit/diff/catalog），但会起 git 子进程；一次扫描（GitRepos 是 20k 目录预算
+// 的 BFS）足以把 host.deliver 与下一次会话切换堵在帧循环后面。
+func asyncInvokeMethod(method string) bool {
+	return method == apphub.UnitMethodWorkspaceRead
+}
+
+// dispatchAsyncInvoke 判断并投递一条异步 invoke：为 goroutine 复制 params
+// （帧缓冲可能被读循环复用），返回 true 表示已投递、调用方不得再同步执行。
+func (h *SessiondHost) dispatchAsyncInvoke(frame contracthub.Frame) bool {
+	var params contracthub.HostInvokeParams
+	if err := frame.DecodeParams(&params); err != nil {
+		return false
+	}
+	if !asyncInvokeMethod(params.Method) {
+		return false
+	}
+	async := contracthub.Frame{
+		V: frame.V, ID: frame.ID, Method: frame.Method,
+		Params: append(json.RawMessage(nil), frame.Params...),
+	}
+	go h.handleInvoke(async)
+	return true
+}
 
 // handleInvoke 处理一条 host.invoke：查注册表 → 执行 → 回执。
 func (h *SessiondHost) handleInvoke(frame contracthub.Frame) {

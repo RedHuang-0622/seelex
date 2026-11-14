@@ -116,6 +116,8 @@ teammate 的 `team_plan` 在项目已绑定但尚未初始化 Git 时调用 `Ens
 
 **`Prune` 不上热路径（`SchedulePrune`）**：`Prune` 要起两个 git 子进程（`worktree list --porcelain` + `worktree prune`，各自还带 60s 超时），本机实测空闲 216ms、与并发 git 活动撞车时 263-547ms。它原来同步挂在会话热挂载链路里（`RestoreSubagentAnchors` → `Prune`），**实测一次热切换 95%+ 的时间就花在这一步**（热切均值 656.8ms、最大 1.862s；同期会话内容装载是亚毫秒级）。因此生产路径只调 `SchedulePrune`：排到后台线程、立刻返回；通道容量 1 = 合并（已有待办就丢弃后来的请求），距上次回收不足 `pruneInterval`（30s）也不排队——切十次会话只产生一次回收。`Prune` 本身仍是同步原语（测试要直接观察判定顺序与回收结论），**只有"什么时候跑"变了，"跑之前谁必须在册"没变**。
 
+**认领也不上热路径（`ScheduleAdopt`）**：`Adopt` 每个现场要起 `worktree list --porcelain`、`rev-parse` 与 `merge-base`（团队现场多时叠加到秒级），同样属于 git 而不是上下文。会话**视图挂载**改调 `ScheduleAdopt(sessionID, nodeIDs)`：同步只做名单读取与**创建窗口预登记**（`beginning`），git 认领与随后的 `SchedulePrune` 都在后台线程；`Prune` 即使在认领前跑也会跳过这些预登记路径，顺序不变量不变。认领失败只记警告（现场不是会话内容，不能阻塞切换）。需要"返回时现场已在册"的路径（`workunit.AdoptScenes`、重启回灌）仍走同步的 `RestoreSubagentAnchors`。
+
 **三个生命周期修正**：
 
 - `Restore` 不再登记**目录已不存在**的路径：否则 `Info` 会报一个不存在的路径、`team_close` 收口步 2 会对着它跑 `git status` 而失败（幽灵条目）。
@@ -250,6 +252,7 @@ go test ./backend/workunit/ ./backend/engine/assemble/ -count=1
 - `func (w *WorktreeManager) sceneRegistered(path string) bool` — sceneRegistered 报告某个 worktree 路径是否是本管理器**在册**的现场
 - `func (w *WorktreeManager) Prune() (PruneResult, error)` — Prune 回收**孤儿 worktree**：磁盘上仍是本仓库的 worktree（路径符合本管理器的
 - `func (w *WorktreeManager) SchedulePrune()` — SchedulePrune 把一次残留回收**排到后台**，立即返回（合并 + `pruneInterval` 节流）。生产路径（会话热挂载）只走它，绝不直接调 `Prune`——那会把两个 git 子进程塞进用户的切换等待里。
+- `func (w *WorktreeManager) ScheduleAdopt(sessionID string, nodeIDs []string)` — ScheduleAdopt 把"认领团队现场"整体排到后台：调用方（会话热挂载）不等 git。
 - `func (w *WorktreeManager) claimSceneCreation(path string) func()` — claimSceneCreation 登记一个「正在创建」的现场路径，返回释放函数；创建窗口内 Prune 跳过它。
 - `func (w *WorktreeManager) listWorktrees(root string) ([]worktreeEntry, error)` — listWorktrees 列出本仓库的全部 worktree（main + 各现场）。
 - `func parseWorktreeList(out string) []worktreeEntry` — parseWorktreeList 解析 `git worktree list --porcelain` 的读数——**worktree 清单
@@ -349,6 +352,13 @@ go test ./backend/workunit/ ./backend/engine/assemble/ -count=1
 - `func TestSchedulePruneRunsOffTheCallerPath(t *testing.T)` — ① `SchedulePrune` 立刻返回：后台卡在 git 上时调用方也不等（把 git 换成阻塞的 fake 才抓得住）；
 - `func TestSchedulePruneThrottlesWithinInterval(t *testing.T)` — ② 节流窗口内既不排队也不碰 git（切十次会话只产生一次回收）；
 - `func TestPruneSkipsSceneBeingCreated(t *testing.T)` — ③ 正在创建、又干净又不在册的现场不是孤儿；窗口一结束（仍不在册）照旧被回收——护栏不是"永远跳过"。
+
+### worktree_adopt_schedule_test.go
+
+钉住「团队现场认领不占会话切换线程」：`ScheduleAdopt` 立刻返回（git 留给后台），调度时预登记创建窗口，后台最终把现场认领在册；认领失败只记警告，不影响切换。
+
+- `func TestScheduleAdoptRunsOffTheCallerPath(t *testing.T)` — 调用方不等 git；后台在 git 阻塞解除后完成认领并登记。
+- `func TestScheduleAdoptPreClaimsBeforePrune(t *testing.T)` — 认领期间现场在创建窗口护栏里，`Prune` 不会把它当孤儿。
 
 ### worktree_registration_bench_test.go
 

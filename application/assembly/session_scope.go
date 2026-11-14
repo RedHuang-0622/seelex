@@ -79,6 +79,20 @@ func (service *Service) bindSessionProjectRoot(sessionID string) {
 	}
 }
 
+// restoreSubagentAnchorsForView 是视图装载面的锚点恢复唯一入口：支持异步的
+// Runtime 走 ScheduleSubagentAnchors（记录/结论/树同步，worktree/git 后台），
+// 否则回退同步的 RestoreSubagentAnchors。worktree 不属于上下文，不该让切换等 git。
+func (service *Service) restoreSubagentAnchorsForView(sessionID string) {
+	if service == nil || service.Deps.Runtime == nil {
+		return
+	}
+	if scheduler, ok := service.Deps.Runtime.(contract.SubagentAnchorScheduler); ok {
+		_ = scheduler.ScheduleSubagentAnchors(sessionID)
+		return
+	}
+	_ = service.Deps.Runtime.RestoreSubagentAnchors(sessionID)
+}
+
 // writeSessionSystemPrompt 把当前 prompt 栈显式写入目标会话。
 func (service *Service) writeSessionSystemPrompt(sessionID string) {
 	if service == nil || service.Deps.Engine == nil || service.promptStack == nil {

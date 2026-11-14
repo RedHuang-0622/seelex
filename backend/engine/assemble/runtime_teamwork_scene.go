@@ -65,3 +65,13 @@ func (r *Runtime) adoptTeamworkScenes(sessionID string) int {
 	}
 	return adopted
 }
+
+// scheduleTeamworkSceneAdoption 是**视图挂载面**的认领：名单同步读出来（一次计划 +
+// 账本读），git 认领与回收交给 worktree 管理器的后台队列（ScheduleAdopt）。调用方
+// 不再等 git——worktree 不属于上下文，不该挡住会话切换。
+func (r *Runtime) scheduleTeamworkSceneAdoption(sessionID string) {
+	if r == nil || r.worktreeMgr == nil {
+		return
+	}
+	r.worktreeMgr.ScheduleAdopt(sessionID, r.teamSceneNodeIDs(sessionID))
+}

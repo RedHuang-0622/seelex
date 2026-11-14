@@ -83,6 +83,11 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 - `conversation.chat` 是受理型 `host.invoke`：它启动的异步回合必须与单次 RPC
   的 cancel/deadline 生命周期分离。否则 handler 返回时的 `defer cancel()` 会在
   runner 进入 model stream 前取消整个回合。
+- `workspace.read` 是**异步派发**的 `host.invoke`：它的 ops（tree/file/repos/
+  git_log/changes/commit/diff/catalog）都是只读，但会起 git 子进程（仓库发现是
+  20k 目录预算的 BFS）。它不能占帧循环——否则一次扫描会把 `host.deliver` 与下一次
+  会话切换一起堵在后面。回执按 `frame.ID` 配对，异步不改变协议语义；写方法与
+  `host.deliver` 仍同步保序。
 - **提交链身份透传（WP-1）**：板上按 `client_msg_id` 幂等收下的 `turn.on` 身份随
   `host.deliver` 的 `HostDeliverParams.ClientMsgID` 进宿主，`runTurn` 经 ctx
   （`WithTurnClientMsgIDs`）交给 `TurnRunner`，`EngineTurnRunner` 读出后作为

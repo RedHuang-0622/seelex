@@ -85,8 +85,21 @@ func (r *Runtime) persistSubagentConclusion(mainSessionID string, record storewo
 //  3. 已完成节点：主会话事件库的结论事件（seelex.subagent.result）→ 重建树节点（含
 //     subSessionID），application 工作表格刷新后认领回填 subagent:<节点会话ID>，不再停留 main。
 //
-// 无存储装配时 no-op（保持既有纯内存行为）。
+// 本方法保持**同步**语义（workunit 回灌依赖"返回时现场已在册"）：团队现场的 git 认领
+// 与残留回收都在返回前完成。视图热挂载请用 `ScheduleSubagentAnchors`——那边只同步
+// 记录/结论/树，git 部分排到后台，切换不等 git。
 func (r *Runtime) RestoreSubagentAnchors(sessionID string) error {
+	return r.restoreSubagentAnchors(sessionID, false)
+}
+
+// ScheduleSubagentAnchors 是**视图挂载面**的恢复入口：记录、结论与子代理树同步恢复
+// （它们决定工作台/树投影），团队现场认领与 Prune 排到后台（见
+// WorktreeManager.ScheduleAdopt）。worktree/git 不属于上下文，不该让一次会话切换等它。
+func (r *Runtime) ScheduleSubagentAnchors(sessionID string) error {
+	return r.restoreSubagentAnchors(sessionID, true)
+}
+
+func (r *Runtime) restoreSubagentAnchors(sessionID string, asyncScenes bool) error {
 	if r == nil || sessionID == "" {
 		return nil
 	}
@@ -108,22 +121,22 @@ func (r *Runtime) RestoreSubagentAnchors(sessionID string) error {
 	// 恢复链，于是工作表格上会长出 `subagent:<role>-<itemID> interrupted` 的假行）。
 	r.restoreUnitRecords(sessionID, records)
 	if r.worktreeMgr != nil {
-		// 团队现场（teammate / Work Item 级）**不在**子代理节点记录里（`NoteWorktree`
-		// 全仓只有 `beginNodeWorktree` 一处调用点），必须从团队计划 + 绑定账本认领回来。
-		// 这一步夹在 `Restore` 与 `Prune` 之间是**判据的一部分**：`Prune` 的判据是
-		// "不在册 + 干净"，认领晚了现场就已经被当孤儿删掉了（见
-		// worktree.WorktreeManager.Prune 与 runtime_teamwork_scene.go）。
-		if adopted := r.adoptTeamworkScenes(sessionID); adopted > 0 {
-			log.Printf("seelex: 认领团队现场 %d 个（来源：团队计划 + 绑定账本）", adopted)
+		if asyncScenes {
+			// 视图挂载：现场认领是 git 子进程（list/rev-parse/merge-base），排后台；
+			// ScheduleAdopt 在排程时先登记创建窗口，Prune 不会把尚未认领的现场当孤儿。
+			r.scheduleTeamworkSceneAdoption(sessionID)
+		} else {
+			// 团队现场（teammate / Work Item 级）**不在**子代理节点记录里（`NoteWorktree`
+			// 全仓只有 `beginNodeWorktree` 一处调用点），必须从团队计划 + 绑定账本认领回来。
+			// 这一步夹在 `Restore` 与 `Prune` 之间是**判据的一部分**：`Prune` 的判据是
+			// "不在册 + 干净"，认领晚了现场就已经被当孤儿删掉了（见
+			// worktree.WorktreeManager.Prune 与 runtime_teamwork_scene.go）。
+			if adopted := r.adoptTeamworkScenes(sessionID); adopted > 0 {
+				log.Printf("seelex: 认领团队现场 %d 个（来源：团队计划 + 绑定账本）", adopted)
+			}
+			// 现场登记之后再清残留（顺序是判据的一部分）。
+			r.worktreeMgr.SchedulePrune()
 		}
-		// 现场登记之后再清残留：恢复得到的现场不在册就会被误判成孤儿（顺序是判据的一部分，
-		// 见 WorktreeManager.Prune）。
-		//
-		// **回收排到后台**：Prune 要起两个 git 子进程（实测空闲 216ms、并发 git 活动下
-		// 263-547ms），而这里正处在会话热挂载路径上——实测一次热切换 95%+ 的时间就花在
-		// 它身上，会话内容装载本身是亚毫秒级。它是一次 GC、产物只有一行日志，没有理由让
-		// 用户等（见 WorktreeManager.SchedulePrune）。
-		r.worktreeMgr.SchedulePrune()
 	}
 	conclusions, err := loadSubagentConclusions(context.Background(), router, projectID, sessionID)
 	if err != nil {

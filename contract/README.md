@@ -128,6 +128,7 @@ flowchart LR
 | `RoleSessionPort` | R2/R4 群聊角色会话：建角色会话、role draft 读写与 sequencer sync、顺序设置、角色 backup、snapshot/wire 观察面 | `internal/host.SessionPort`（同时实现 `SessionPort`） |
 | `SchedulePort` | 定时任务式插话的 `schedule.registered` / `schedule.cancelled` / `schedule.fired` 事件登记 | 同上 |
 | `RoleTurnPort` | 角色（员工）回合执行体：在角色自己的会话上跑一次带工具的有界回合，并保证主体类按 `ToolsPolicy` 落地 | `backend/engine/assemble` 的 `Runtime.RunRoleTurn`（经 `Dependencies.RoleTurn` 注入） |
+| `SubagentAnchorScheduler` | 视图挂载面的子代理锚点恢复：记录/结论/树同步，团队现场 worktree/git 认领排后台 | `backend/engine/assemble` 的 `Runtime.ScheduleSubagentAnchors`（未实现时调用方回退同步 `RestoreSubagentAnchors`） |
 
 这些端口是**可选能力**：`application/assembly` 用类型断言在 `Deps.Sessions` 上发现前两者，
 `RoleTurnPort` 经 `Dependencies` 显式注入，

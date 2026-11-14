@@ -255,6 +255,13 @@ type RuntimePort interface {
 	SearchHistory(context.Context, string, int) (dto.SearchResult, error)
 }
 
+// SubagentAnchorScheduler 是 RuntimePort 的**可选**视图挂载面：记录/结论/树同步
+// 恢复，团队现场的 git 认领与回收排后台（worktree 不属于上下文，不该让会话切换
+// 等 git）。未实现时调用方回退到同步的 RestoreSubagentAnchors。
+type SubagentAnchorScheduler interface {
+	ScheduleSubagentAnchors(sessionID string) error
+}
+
 // TeamworkBoardProjection 是**窄可选**能力面：Runtime 提供某会话的团队看板只读投影
 // （计划 + 作业行 + 审计流水）。
 //
