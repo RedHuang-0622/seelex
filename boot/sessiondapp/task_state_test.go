@@ -125,3 +125,31 @@ func TestSessionTaskStateAdapterResumesRevisionFromDisk(t *testing.T) {
 		t.Fatalf("post-restart revision = %d, want 8", got)
 	}
 }
+
+// TestSessionTaskStateAdapterUnboundSessionIsEphemeral 钉住产品裁决
+// （2026-11-14）：未绑定项目的会话没有台账归属，task/todo 只存在内存，不落盘。
+//
+// 旧行为对非空 records 返回 error，经 PublishTaskChanged → fault-guard repanic
+// 直接杀死 sessiond：一次 task_add 就让会话永久失去回执、之后每次请求都 400。
+// 未绑定会话本就按临时会话对待，Save 必须是 no-op，而不是错误。
+func TestSessionTaskStateAdapterUnboundSessionIsEphemeral(t *testing.T) {
+	underlying := &recordingTaskStatePersistence{}
+	adapter := &sessionTaskStateStore{
+		states: underlying,
+		resolve: func(string) (dto.SessionKey, bool) {
+			return dto.SessionKey{}, false // 未绑定项目
+		},
+		revisions:  make(map[string]uint64),
+		persisted:  make(map[string]uint64),
+		signatures: make(map[string]string),
+	}
+	snapshot := dto.TaskStateSnapshot{Records: []dto.TaskRecord{
+		{ID: "task:1", Kind: "task", Task: "probe: teamwork scope check"},
+	}}
+	if err := adapter.Save(context.Background(), "s-unbound", snapshot); err != nil {
+		t.Fatalf("未绑定会话的台账必须按临时数据处理（no-op），不能报错: %v", err)
+	}
+	if len(underlying.saves) != 0 {
+		t.Fatalf("未绑定会话不得落盘: %+v", underlying.saves)
+	}
+}

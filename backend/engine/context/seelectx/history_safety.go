@@ -41,8 +41,14 @@ func interruptedToolResultContent(name string) string {
 }
 
 // SanitizeProviderToolProtocol 是 wire 出口的 tool 配对协议规整：剔除没有
-// assistant 宣告的孤儿结果与重复结果、把乱序结果搬回声明的相邻结果块，
-// **不合成占位**（见 repairToolPairing 的 fabricate=false 口径）。
+// assistant 宣告的孤儿结果与重复结果、把乱序结果搬回声明的相邻结果块。
+//
+// 首次宣告且缺回执的调用默认**不合成占位**（活跃 ReAct 里它可能只是还没执行）；
+// 唯一的例外是"废弃宣告"——声明之后已经出现新的 user 消息，那一轮不可能还在跑，
+// 缺回执只可能是记录残缺（会话在工具轮被中断/宿主崩溃，2026-11-14 未绑定会话
+// task_add 现场）。这类声明必须补占位，否则历史永久带着非法形状，之后每次请求
+// 都被 provider 400（insufficient tool messages following tool_calls message）。
+// 判据见 repairToolPairing 的 lastUserRow。
 //
 // 自定义装配器（不经 seelexctx.NewAssembler 的出口：节点子代理的
 // ScopeAssembler 直接委托 DefaultRequestAssembler）必须在出口调用它，
@@ -260,6 +266,16 @@ func indexToolCallPairing(history []types.Message) toolCallPairing {
 // 不修改入参。
 func repairToolPairing(history []types.Message, fabricate bool) []types.Message {
 	pairing := indexToolCallPairing(history)
+	// lastUserRow 是最后一轮用户输入的位置。声明在它之前 ⇒ 后续用户消息已经
+	// 把那一轮跨过去了，工具不可能还在执行；缺回执只可能是记录残缺。wire 出口
+	// 的保守口径（fabricate=false）对这类"废弃宣告"必须补占位，否则历史永久
+	// 非法，之后每次请求都被 provider 400。
+	lastUserRow := -1
+	for index := range history {
+		if history[index].Role == "user" {
+			lastUserRow = index
+		}
+	}
 	prepared := make([]types.Message, 0, len(history)+2)
 	// pendingPlaceholders 缓存"本轮缺结果的合成占位"：provider 要求结果块紧跟
 	// 声明，占位若插在真结果之前会把真结果挤到非相邻位置，等于把本来合法的请求
@@ -329,7 +345,9 @@ func repairToolPairing(history []types.Message, fabricate bool) []types.Message 
 			if pairing.resultsOf[index][position] >= 0 {
 				continue
 			}
-			if !fabricate && pairing.occurrences[index][position] == 0 {
+			if !fabricate && pairing.occurrences[index][position] == 0 && index > lastUserRow {
+				// 最后一条 user 消息之后的首次宣告仍按"可能正在执行"保守处理；
+				// 它之前的宣告已被新一轮用户输入跨过（废弃宣告），必须补占位。
 				continue
 			}
 			content := interruptedToolResultContent(pairing.names[call.ID])

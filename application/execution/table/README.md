@@ -44,8 +44,10 @@ WorkTable runtime 与会话执行投影的装配层。主要调用方是 `applic
 `PersistedSeq` 只来自既有 message/draft 写入返回的水位，Board actor 不自行生成。
 同一 content fingerprint 在持久水位前进时仍会发布一次 watermark-only 更新。
 `NotePersistedFact` 同时触发 TaskRecord 聚合同步落盘；快照失败作为边界错误返回，
-不会被下一帧 live event 清除。直接 task 变更的异步落盘失败进入生命周期故障面，
-不能静默停在“界面已显示、磁盘未保存”。
+不会被下一帧 live event 清除。直接 task 变更（`PublishTaskChanged`）的异步落盘失败
+**不再进入生命周期故障面**：内存台账有效，本回合继续，失败以日志显式降级——把用户
+操作面的持久化问题交给 fault-guard repanic 会让一次 `task_add` 直接杀死会话
+（2026-11-14 未绑定会话现场）。fatal 只保留给真正破坏状态机的 panic。
 
 ## 数据流
 

@@ -139,3 +139,65 @@ func TestAssemblerDropsUnpairableCallDeclarations(t *testing.T) {
 		}
 	}
 }
+
+// TestAssemblerFillsAbandonedDeclarationAtWire 钉住“废弃宣告”的 wire 出口修复。
+//
+// 现场形状（2026-11-14）：未绑定会话里 assistant 同批宣告 todo_status + task_add，
+// task_add 触发宿主崩溃，只有 todo_status 落下回执；之后用户又发了消息，历史
+// 永久带着“2 个宣告、1 个回执”。provider 按宣告条数数回执，每次请求都 400
+// （insufficient tool messages following tool_calls message）。
+//
+// 判据：声明之后已经出现新的 user 消息 ⇒ 那一轮不可能还在执行（活跃 ReAct 的
+// 声明只会在最后一条 user 之后），缺回执只能是记录残缺，必须补合成占位。
+func TestAssemblerFillsAbandonedDeclarationAtWire(t *testing.T) {
+	history := []types.Message{
+		textMessage("user", "看一下 teamwork 能力"),
+		{Role: "assistant", ToolCalls: []types.ToolCall{
+			{ID: "call-ok", Function: types.ToolCallFunction{Name: "todo_status"}},
+			{ID: "call-lost", Function: types.ToolCallFunction{Name: "task_add"}},
+		}},
+		resultMessage("call-ok", "todo_status", "[]"),
+		textMessage("user", "咋说？"),
+		textMessage("user", "咋说？"),
+	}
+	assembled, err := NewAssembler(AssemblerOptions{}).Assemble(context.Background(), seelectx.AssemblyRequest{
+		WorkingHistory: history,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProviderToolProtocol(t, assembled.Messages)
+	found := false
+	for _, message := range assembled.Messages {
+		if message.Role != "tool" || message.ToolCallID != "call-lost" {
+			continue
+		}
+		found = true
+		if !strings.HasPrefix(messageContent(message), interruptedToolResultPrefix) {
+			t.Fatalf("废弃宣告的回执必须是合成占位（明示可能没执行）：%q", messageContent(message))
+		}
+	}
+	if !found {
+		t.Fatalf("废弃宣告 call-lost 缺回执，wire 出口必须补占位：%s", roleShape(assembled.Messages))
+	}
+}
+
+// TestAssemblerKeepsActiveTailUnfabricated 钉住保守边界：最后一条 user 消息之后的
+// 首次宣告仍可能正在执行（活跃 ReAct 中间态），wire 出口不得替它宣布“结果丢了”。
+func TestAssemblerKeepsActiveTailUnfabricated(t *testing.T) {
+	history := []types.Message{
+		textMessage("user", "读一下文件"),
+		callMessage("c1", "read_file"),
+	}
+	assembled, err := NewAssembler(AssemblerOptions{}).Assemble(context.Background(), seelectx.AssemblyRequest{
+		WorkingHistory: history,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range assembled.Messages {
+		if message.Role == "tool" && strings.HasPrefix(messageContent(message), interruptedToolResultPrefix) {
+			t.Fatalf("活跃 ReAct 的尾部宣告不得补占位：%s", roleShape(assembled.Messages))
+		}
+	}
+}

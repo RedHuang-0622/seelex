@@ -134,9 +134,12 @@ merge_frame → PushCompact（装配层推帧走 `seelebridge.PushCompactionFram
 
 **孪生实现必须同步改**：provider 的 tool 配对协议在两处各有一份实现——应用侧
 `application/assembly/context_runtime/history.go:RepairInterruptedToolChains`（请求前，缺结果一律补占位）
-与本包 `history_safety.go:repairToolPairing`（wire 出口，`SanitizeProviderToolProtocol` 保守不补占位，
-但**重复宣告**一类照补：那不是"可能正在执行"的调用，而是已经拿到过回执的调用的重发）。包依赖方向
-不允许共用一份代码，因此改动必须成对；两侧出口不变量由
+与本包 `history_safety.go:repairToolPairing`（wire 出口，`SanitizeProviderToolProtocol` 默认保守不补占位）。
+wire 出口的唯一例外是**废弃宣告**：声明行出现在最后一条 user 消息之前，说明后续用户输入已经把那一轮
+跨过去了，工具不可能还在执行，缺回执只可能是记录残缺（会话在工具轮被中断/宿主崩溃），必须补合成占位；
+否则历史永久非法、之后每次请求都被 provider 400（2026-11-14 未绑定会话 task_add 现场）。最后一条
+user 之后的首次宣告仍按"可能正在执行"保守处理；**重复宣告**一类照补（已拿到过回执的调用的重发）。
+包依赖方向不允许共用一份代码，因此改动必须成对；两侧出口不变量由
 `seelexctx/wire_protocol_safety_test.go:assertProviderToolProtocol` 全量断言（逐条声明的相邻回执、
 孤儿、乱序、重复、空 ID）。
 

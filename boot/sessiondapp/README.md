@@ -59,6 +59,9 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   hub 不再替宿主持久化事件。
 - Todo/Task 领域状态由 `store/task` 的 `task-state.jsonl` 恢复；工具边界与
   task changed 都把同一聚合水位交给 Application，不在聊天正文或前端猜任务。
+  未绑定项目的会话没有台账归属：task/todo 只存在内存（工作台与工具照常可用），
+  `Save` 是 no-op，重启后从空开始——未绑定会话按临时会话对待，存储层不得用
+  错误表达这条产品语义（2026-11-14 裁决）。
 - 审批、作业、notice 与 workspace 审计走同一个 `HostFactWriter`：先取得本地
   `source_seq`，再发布 live event。workspace mutation 回执携带 `audit_seq`，
   审计失败以 `audit_error` 显式降级，不把已提交操作伪装成可重试失败。

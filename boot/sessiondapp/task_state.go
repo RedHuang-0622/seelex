@@ -88,10 +88,12 @@ func (store *sessionTaskStateStore) Save(ctx context.Context, sessionID string, 
 	}
 	key, ok := store.key(sessionID)
 	if !ok {
-		if len(snapshot.Records) == 0 {
-			return nil
-		}
-		return errors.New("task state store: session has no project binding")
+		// 未绑定项目的会话没有任务台账归属。task/todo 是**会话级临时状态**：
+		// 内存台账照常工作（工作台可看、工具可读写），但不落盘——重启后从空
+		// 开始。这不是错误：把它返回给调用方曾让一次 task_add 经 fault-guard
+		// 直接杀死会话（2026-11-14 现场）。产品裁决见
+		// docs/devlog 与本次修复记录；Load 对同一会话同样返回“未找到”。
+		return nil
 	}
 	signature, err := taskRecordsSignature(snapshot.Records)
 	if err != nil {

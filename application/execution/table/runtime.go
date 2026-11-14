@@ -3,6 +3,7 @@ package table
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"sync"
 
@@ -118,8 +119,12 @@ func (runtime *Runtime) PublishTaskChanged(record dto.TaskRecord, revision uint6
 	}
 	item := runtime.WorkItemForRecord(record, sessionID)
 	runtime.publishSessionEvent(event.EventTaskChanged, revision, requestID, sessionID, protocol.TaskChangedEvent{TaskID: item.ID, Task: item})
-	if err := runtime.persistTaskState(sessionID); err != nil && runtime.deps.HandleLifecycleFault != nil {
-		runtime.deps.HandleLifecycleFault(err)
+	if err := runtime.persistTaskState(sessionID); err != nil {
+		// 台账落盘失败是用户操作面的持久化问题（未绑定项目、磁盘占用、锁），
+		// 不是破坏会话状态机的致命故障：内存台账仍然有效，本回合必须继续。
+		// 交给 fault-guard repanic 会让一次 task_add 直接杀死整个会话
+		// （2026-11-14 未绑定会话现场：工具无回执、后续请求全部 400）。
+		log.Printf("[task-state] 会话 %s 任务台账落盘失败（内存台账继续可用）: %v", sessionID, err)
 	}
 }
 
