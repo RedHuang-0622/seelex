@@ -62,6 +62,10 @@ type RuntimeConfig struct {
 	PlanDecisionTimeout       time.Duration
 	AccountsPath              string // LLM 账号配置路径
 	StorePath                 string // 会话存储目录（空 = 不持久化）
+	// UnboundSandboxRoot 是未绑定会话的 bash 回退沙箱根（数据根旁，如
+	// <dataRoot>/sandbox）。空 = 未绑定会话维持 fail-closed（旧行为）。
+	// 2026-11-14 用户裁决：权限允许即可执行，未绑定项目时回退到会话级沙箱。
+	UnboundSandboxRoot string
 	// ScheduledTasksPath 是定时任务定义的**全局** JSONL 路径（空 = 不持久化：
 	// 任务只活在进程内）。它是进程级通道，与项目/会话存储刻意分开。
 	ScheduledTasksPath  string
@@ -175,17 +179,20 @@ type Runtime struct {
 	roleUserSpaces   func(sessionID, role string) []string
 
 	projectScope *security.ProjectScope
-	filesystem   fs.FileSystem             // 文件系统 actor（写路径分片串行化，filesystem_actor.go）
-	sandbox      security.CommandSandbox   // shell 执行隔离端口（security/sandbox.go；默认 native cwd-gate）
-	dockerProbe  docker.Prober             // docker 守护进程探测/启动（零值 → 真实实现；测试注入）
-	node         *seenode.Coordinator      // 节点协调器（node/ 域）：会话注册/fork 树/task 打点/plan 阶段/Blocks
-	worktreeMgr  *worktree.WorktreeManager // 子代理 worktree 生命周期组件（worktree/ 域）
-	forkTool     *fork.Tool                // fork_subagents 执行编排（fork/ 域）
-	forkMu       sync.Mutex
-	forkActive   map[string]int     // 会话 → 进行中的 fork 数（ForkBegin/ForkEnd 维护）
-	tasks        *task.TaskRegistry // task 注册表 actor（task/；todolist 融合为 kind=todo 的 task）
-	scheduler    *schedule.State    // 定时周期任务 actor（scheduler/ 域）
-	toolEvents   *subagentsession.ToolEventState
+	// unboundSandboxRoot 是未绑定会话的 bash 回退沙箱根（数据根旁）；空 =
+	// fail-closed（2026-11-14 用户裁决：权限允许即可执行，未绑定项目回退沙箱）。
+	unboundSandboxRoot string
+	filesystem         fs.FileSystem             // 文件系统 actor（写路径分片串行化，filesystem_actor.go）
+	sandbox            security.CommandSandbox   // shell 执行隔离端口（security/sandbox.go；默认 native cwd-gate）
+	dockerProbe        docker.Prober             // docker 守护进程探测/启动（零值 → 真实实现；测试注入）
+	node               *seenode.Coordinator      // 节点协调器（node/ 域）：会话注册/fork 树/task 打点/plan 阶段/Blocks
+	worktreeMgr        *worktree.WorktreeManager // 子代理 worktree 生命周期组件（worktree/ 域）
+	forkTool           *fork.Tool                // fork_subagents 执行编排（fork/ 域）
+	forkMu             sync.Mutex
+	forkActive         map[string]int     // 会话 → 进行中的 fork 数（ForkBegin/ForkEnd 维护）
+	tasks              *task.TaskRegistry // task 注册表 actor（task/；todolist 融合为 kind=todo 的 task）
+	scheduler          *schedule.State    // 定时周期任务 actor（scheduler/ 域）
+	toolEvents         *subagentsession.ToolEventState
 	// live 是**子代理第一视角实时流分发器**（P21-2「域方法随类型走」下沉到
 	// `backend/multiagent/subagent` 的 `LiveDispatcher`）：状态、广播循环、事件源接线与
 	// 分页读法都在域包，本层只持有句柄并做一行薄转发。
@@ -421,13 +428,14 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		heartbeatInterval = time.Duration(cfg.Limits.WithDefaults().HeartbeatIntervalSec) * time.Second
 	}
 	r := &Runtime{
-		pool:         pool,
-		model:        first.Model,
-		MCPStack:     mcpstack.New(mcpStackOpts...),
-		projectScope: security.NewProjectScope(),
-		filesystem:   fs.NewFileSystemActor(),
-		sandbox:      security.NewNativeProjectCWD(),
-		tasks:        task.NewTaskRegistry(),
+		pool:               pool,
+		model:              first.Model,
+		MCPStack:           mcpstack.New(mcpStackOpts...),
+		projectScope:       security.NewProjectScope(),
+		unboundSandboxRoot: cfg.UnboundSandboxRoot,
+		filesystem:         fs.NewFileSystemActor(),
+		sandbox:            security.NewNativeProjectCWD(),
+		tasks:              task.NewTaskRegistry(),
 		// 定时任务定义走**全局** JSONL（与项目/会话存储分开；空路径 = 不持久化）。
 		scheduler:           schedule.NewStateWithStore(storeschedule.NewFileStore(cfg.ScheduledTasksPath)),
 		toolEvents:          subagentsession.NewToolEventState(),
@@ -455,6 +463,23 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		bundles:           make(map[string]*sessionBundle),
 		sessionWorkspaces: make(map[string]string),
 		startupWarnings:   startupWarnings,
+	}
+
+	// 未绑定会话的 bash 回退沙箱（2026-11-14 用户裁决）：权限允许即可执行。
+	// 回退根 = <UnboundSandboxRoot>/<会话键>（惰性创建）；会话键经清洗后作为
+	// 目录名。来源未注册（空路径）时维持 fail-closed。
+	if cfg.UnboundSandboxRoot != "" {
+		r.projectScope.SetUnboundFallback(func(sessionKey string) (string, error) {
+			safe := sanitizeScopeKey(sessionKey)
+			if safe == "" {
+				return "", fmt.Errorf("session key cannot form a sandbox directory")
+			}
+			dir := filepath.Join(cfg.UnboundSandboxRoot, safe)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return "", err
+			}
+			return dir, nil
+		})
 	}
 	// task 台账域（跨会话工作表格 + 会话 scope 分区 + 会话级批次）：宿主就是
 	// task 注册表本身——它结构上满足 LedgerHost（见该包的编译期钉子），所以
@@ -972,3 +997,22 @@ func (r *Runtime) PerSessionExecution() bool { return true }
 func (r *Runtime) UnbindProjectRoot() { r.projectScope.Unbind() }
 
 type runtimeBudgetProvider struct{ runtime *Runtime }
+
+// sanitizeScopeKey 把会话键清洗成可作目录名的安全片段：仅保留字母数字与
+// . _ -，其余（含路径分隔符）替换为下划线；超长截断。空键返回空串。
+func sanitizeScopeKey(sessionKey string) string {
+	var b []byte
+	for _, r := range sessionKey {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+			r == '.', r == '_', r == '-':
+			b = append(b, byte(r))
+		default:
+			b = append(b, '_')
+		}
+		if len(b) > 120 {
+			break
+		}
+	}
+	return string(b)
+}

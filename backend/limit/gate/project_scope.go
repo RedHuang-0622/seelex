@@ -15,11 +15,15 @@ import (
 // read_file/write_file/bash 只解析自己的项目根；会话键为空（""）是进程默认
 // 根（当前视图会话），供未声明会话键的调用面回退。
 //
-// It deliberately has no fallback root: an unbound scope cannot access the
-// process working directory.
+// 未绑定回退（2026-11-14 用户裁决）：会话键与进程默认根都未绑定时，若装配层
+// 注册了 UnboundFallback（回退根来源），则按来源解析该会话的**沙箱工作目录**
+// 并自动绑定（惰性、每会话一格）——权限允许的 bash 在沙箱内照常可执行，路径
+// 围栏（withinRoot）原样生效；来源未注册时维持 fail-closed（旧行为）。回退根
+// 由装配层指向数据根旁的沙箱目录（绝不指向会话存储/进程 CWD）。
 type ProjectScope struct {
-	mu    sync.RWMutex
-	roots map[string]scopeRoot
+	mu              sync.RWMutex
+	roots           map[string]scopeRoot
+	unboundFallback func(sessionKey string) (string, error)
 }
 
 // scopeRoot 是一个已解析的项目根（原始绝对路径 + 真实路径，后者用于
@@ -33,6 +37,15 @@ type scopeRoot struct {
 const DefaultScopeKey = ""
 
 func NewProjectScope() *ProjectScope { return &ProjectScope{roots: make(map[string]scopeRoot)} }
+
+// SetUnboundFallback 注册"未绑定会话"的回退根来源（装配层一次性调用）。来源返回
+// 该会话的沙箱工作目录（调用方负责创建），ProjectScope 惰性 BindFor 缓存。
+// nil = 维持 fail-closed。
+func (scope *ProjectScope) SetUnboundFallback(source func(sessionKey string) (string, error)) {
+	scope.mu.Lock()
+	defer scope.mu.Unlock()
+	scope.unboundFallback = source
+}
 
 func (scope *ProjectScope) Bind(rootPath string) error {
 	return scope.BindFor(DefaultScopeKey, rootPath)
@@ -224,14 +237,34 @@ func (scope *ProjectScope) ResolveWorkdirFor(sessionKey, path string) (string, e
 }
 
 // rootsFor 返回会话键对应的根：该键已绑定用该键，否则回退进程默认根（旧会话
-// 与未声明会话键的调用面保持原语义）；两者都没有则 fail closed。
+// 与未声明会话键的调用面保持原语义）；两者都没有时若装配层注册了未绑定回退
+// 来源，则解析该会话的沙箱工作目录并自动绑定（惰性一次，此后走正常绑定读数）；
+// 来源未注册或解析失败维持 fail closed。
 func (scope *ProjectScope) rootsFor(sessionKey string) (string, string, error) {
 	scope.mu.RLock()
-	defer scope.mu.RUnlock()
-	if resolved, ok := scope.roots[sessionKey]; ok {
+	resolved, ok := scope.roots[sessionKey]
+	if !ok {
+		resolved, ok = scope.roots[DefaultScopeKey]
+	}
+	scope.mu.RUnlock()
+	if ok {
 		return resolved.root, resolved.realRoot, nil
 	}
-	if resolved, ok := scope.roots[DefaultScopeKey]; ok {
+	// 未绑定：回退来源（权限允许即可用；回退根 = 会话级沙箱，保持路径围栏）
+	if scope.unboundFallback != nil {
+		path, err := scope.unboundFallback(sessionKey)
+		if err != nil {
+			return "", "", fmt.Errorf("project scope: resolve unbound fallback root: %w", err)
+		}
+		if err := scope.BindFor(sessionKey, path); err != nil {
+			return "", "", fmt.Errorf("project scope: bind unbound fallback root: %w", err)
+		}
+		scope.mu.RLock()
+		defer scope.mu.RUnlock()
+		resolved, ok = scope.roots[sessionKey]
+		if !ok {
+			return "", "", fmt.Errorf("project scope: unbound fallback root did not bind for %q", sessionKey)
+		}
 		return resolved.root, resolved.realRoot, nil
 	}
 	return "", "", fmt.Errorf("project scope: no project is bound to this session")
