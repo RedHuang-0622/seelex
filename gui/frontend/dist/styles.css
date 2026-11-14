@@ -1141,6 +1141,12 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
    reduced-motion=static-activity-line
 */
 .runtime-activity-copy { color: var(--status-info); }
+/* 终态失败的持续失败带（renderChatActivity 按 chat.error 渲染）：状态色取
+   --status-failed，不参与 busy shimmer（见 role=alert 分支不带 aria-busy）。 */
+.runtime-activity.is-error .runtime-activity-copy { color: var(--status-failed); }
+/* 持久错误行（role="error" → class="message error"）：正文用失败状态色，
+   与系统行的弱化灰（.message.system）区分开——它是"这轮失败了"的事实行。 */
+.message.error .message-body { color: var(--status-failed); font-size: var(--text-sm); }
 .loading-shimmer,
 .tool-run.is-running > .tool-call-summary .tool-call-name {
   position: relative;

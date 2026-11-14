@@ -68,3 +68,56 @@ export function sessionTitleFromMessages(messages = []) {
   }
   return "";
 }
+
+// ── 会话身份展示判据与标题记忆（QA 2026-11-13 二轮 M3）──────────
+//
+// sessionDisplayTitle 是"会话身份展示面"的无标题判据**唯一份**（AGENTS §8-3）：
+// 别名 > 目录行名 > 本地标题记忆 > "未命名会话"。裸 session id 不进任何展示
+// 正文，短 id 只属于 tooltip/调试面（2026-11-12 口径）。所有展示点——侧栏
+// sessionRow、状态面板「会话」行、删除确认框、工作台认领人——都必须收敛到
+// 这一个函数，不得再写第二份 `|| 兜底词`。
+export function sessionDisplayTitle(session = {}, cachedTitle = "") {
+  const alias = String(session?.meta?.alias || "").trim();
+  if (alias) return alias;
+  const name = String(session?.name || "").trim();
+  if (name) return name;
+  const cached = String(cachedTitle || "").trim();
+  if (cached) return cached;
+  return "未命名会话";
+}
+
+// 标题记忆是**数据通路**，不是第二份判据：hub 运行期索引行标题不回填
+// （session.create 传空 title、host.register 等不覆盖），目录行名在本次 hub
+// 生命周期内可能一直是空的；而快照 Title 只随宿主隧道发给当前会话。于是
+// "切走会话后"目录行名仍为空，侧栏行会回退成"未命名会话"（QA 2026-11-13
+// 二轮发现 3）。按 session id 记忆"最近一次已知标题"——来源：目录行名 /
+// 当前会话名 / 首条真实用户行，任何来源先到先记——展示时由
+// sessionDisplayTitle 统一兜底。
+const SESSION_TITLE_MEMORY_LIMIT = 300;
+const sessionTitleMemory = new Map();
+
+// rememberSessionTitle 记住一个会话最近一次已知标题；空 id / 空标题不入记忆，
+// 有界 FIFO（Map 迭代序 = 插入序，重写已有键不改序，最老条目先出）。
+export function rememberSessionTitle(sessionID, title) {
+  const id = String(sessionID || "").trim();
+  const value = String(title || "").trim();
+  if (!id || !value) return;
+  sessionTitleMemory.set(id, value);
+  if (sessionTitleMemory.size > SESSION_TITLE_MEMORY_LIMIT) {
+    sessionTitleMemory.delete(sessionTitleMemory.keys().next().value);
+  }
+}
+
+// sessionTitleFromMemory 查记忆；未知 id 返回空串（由 sessionDisplayTitle 兜底）。
+export function sessionTitleFromMemory(sessionID) {
+  return sessionTitleMemory.get(String(sessionID || "").trim()) || "";
+}
+
+// rememberSessionFacts 把一次会话目录渲染拿到的全部已知标题喂进记忆：目录行名
+// 逐行记，当前会话再记一次渲染期派生的标题（快照名或首条真实用户行）。
+export function rememberSessionFacts(sessions = [], currentID = "", currentTitle = "") {
+  for (const session of Array.isArray(sessions) ? sessions : []) {
+    rememberSessionTitle(session?.id, session?.name);
+  }
+  rememberSessionTitle(currentID, currentTitle);
+}

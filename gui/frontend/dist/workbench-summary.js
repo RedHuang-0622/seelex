@@ -1,4 +1,5 @@
 import { escapeHtml } from "./components.js";
+import { sessionDisplayTitle } from "./sidebar.js";
 import { workItemStatusLabel, workItemStatusToken, workTableView } from "./work-table.js";
 
 const TODO_NEXT = { pending: "doing", doing: "done", done: "pending" };
@@ -25,6 +26,7 @@ export function renderWorkbenchSummary(items, options = {}) {
     return true;
   });
   const viewSessionID = String(options.viewSessionID || "");
+  const sessionTitle = typeof options.sessionTitle === "function" ? options.sessionTitle : null;
   const scoped = viewSessionID
     ? rows.filter(row => !row.session_id || row.session_id === viewSessionID)
     : rows;
@@ -33,8 +35,8 @@ export function renderWorkbenchSummary(items, options = {}) {
   const subagents = scoped.filter(row => row.kind === "subagent");
   return `<div class="workbench-summary-board" data-workbench-summary>
     ${renderTodoSection(todos)}
-    ${tasks.length ? renderLongRunSection("Task", "后台任务", tasks) : ""}
-    ${subagents.length ? renderLongRunSection("Subagent", "后台子代理", subagents) : ""}
+    ${tasks.length ? renderLongRunSection("Task", "后台任务", tasks, sessionTitle) : ""}
+    ${subagents.length ? renderLongRunSection("Subagent", "后台子代理", subagents, sessionTitle) : ""}
   </div>`;
 }
 
@@ -64,17 +66,32 @@ function renderTodoSection(rows) {
   </section>`;
 }
 
-function renderLongRunSection(kind, label, rows) {
+function renderLongRunSection(kind, label, rows, sessionTitle) {
   return `<section class="workbench-block workbench-run-block" data-workbench-section="${kind.toLowerCase()}">
     <header class="workbench-block-head"><div><span class="workbench-kicker">${escapeHtml(kind.toUpperCase())}</span><h3>${escapeHtml(label)}</h3></div><span class="workbench-block-count">${rows.length} 项</span></header>
-    <ol class="workbench-run-list">${rows.map(renderLongRunRow).join("")}</ol>
+    <ol class="workbench-run-list">${rows.map(row => renderLongRunRow(row, sessionTitle)).join("")}</ol>
   </section>`;
 }
 
-function renderLongRunRow(row) {
+// assigneeDisplay 把台账认领人写成展示文案（QA 2026-11-13 M3）：main:/subagent:
+// 是台账身份前缀，后面跟的是会话身份 id——展示面换成标题记忆里的人话标题；
+// 认领人自己的标题解析不出时退归属会话标题（row.session_id，同一判据），都
+// 没有回"未命名会话"。**底层数据键保持 id 不变**（row.assignee / row.session_id
+// 原样），只改展示文案；非 id 形态的认领人（人名）原样展示。
+function assigneeDisplay(row, sessionTitle) {
+  const assignee = String(row?.assignee || "").trim();
+  if (!assignee) return "";
+  const match = assignee.match(/^(?:main|subagent):(.+)$/);
+  if (!match) return assignee;
+  const resolve = typeof sessionTitle === "function" ? sessionTitle : () => "";
+  return sessionDisplayTitle({}, resolve(match[1]) || resolve(row?.session_id));
+}
+
+function renderLongRunRow(row, sessionTitle) {
   const status = workItemStatusToken(row.status);
   const traces = Array.isArray(row.trace) ? row.trace : [];
-  const assignee = row.assignee ? `<span>${escapeHtml(row.assignee)}</span>` : "";
+  const assigneeText = assigneeDisplay(row, sessionTitle);
+  const assignee = assigneeText ? `<span>${escapeHtml(assigneeText)}</span>` : "";
   const elapsed = row.elapsed ? `<span>${escapeHtml(row.elapsed)}</span>` : "";
   return `<li class="workbench-run-row is-${escapeHtml(status)}" data-workbench-row="${escapeHtml(row.id)}">
     <span class="workbench-run-rail" aria-hidden="true"><i></i></span>
@@ -106,7 +123,10 @@ export function createWorkbenchSummaryView(container, options = {}) {
     items = workTableView(nextItems);
     const sessionID = typeof options.viewSessionID === "function" ? options.viewSessionID() : "";
     container.classList.remove("muted");
-    container.innerHTML = renderWorkbenchSummary(items, { viewSessionID: sessionID });
+    container.innerHTML = renderWorkbenchSummary(items, {
+      viewSessionID: sessionID,
+      sessionTitle: typeof options.sessionTitle === "function" ? options.sessionTitle : null
+    });
     hydrateTraceNumbers(container);
   }
 

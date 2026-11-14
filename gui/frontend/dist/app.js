@@ -32,6 +32,7 @@ import { createTrajectoryView } from "./trajectory-view.js";
 import { buildTrajectory, durableMessageCount } from "./trajectory.js";
 import { createComposerKnobs, REASONING_EFFORT_LEVELS, REASONING_EFFORT_LABELS } from "./composer-knobs.js";
 import { approvalRiskLabel } from "./interaction-risk.js";
+import { conversationRenderSignature } from "./conversation-view.js";
 import { approvalCardHtml, approvalCardMissingHtml } from "./interaction-card.js";
 import { nextTierIndex } from "./permission-tier.js";
 import { setToolPermissionGroups } from "./tool-permission-icon.js";
@@ -95,7 +96,16 @@ import {
 import { createStreamCadence } from "./stream-cadence.js";
 import { SPRING_PRESETS, animateSpring } from "./spring-motion.js";
 import { flashResizePill, hideResizePill, showResizePill } from "./resize-pill.js";
-import { duplicateSuffix, titleSuffix, readTitleTails, writeTitleTails, sessionTitleFromMessages } from "./sidebar.js";
+import {
+  duplicateSuffix,
+  rememberSessionFacts,
+  sessionDisplayTitle,
+  sessionTitleFromMemory,
+  titleSuffix,
+  readTitleTails,
+  writeTitleTails,
+  sessionTitleFromMessages
+} from "./sidebar.js";
 import {
   DOCK_STORAGE_KEY,
   VIEW_META,
@@ -753,9 +763,17 @@ const client = createGUIClient({
   // 应用回执：告诉宿主哪些序号已经落地，宿主因此不必用轮询猜自己漏没漏事件。
   onApplied: reportAppliedEvents,
   // 终态兜底的可见面（M4）：回合已收尾、主动对账后权威投影仍未收编本轮行时，
-  // 把"内容未同步"说给人听（存储已落盘，重开会话即可看到），不再无限 Loading。
-  onTurnUnsettled: ({ turnID }) => {
-    showToast({ message: `回合 ${turnID || ""} 已结束，但内容未同步到界面——存储已落盘，重开会话即可看到`.trim() });
+  // 把状态说给人听，不再无限 Loading。文案按 rowsVisible（overlay 此刻是否仍
+  // 拿着本轮正文）分叉——内容正在界面上时说"未同步"是假话（QA 2026-11-13
+  // 发现 3）；两个分支都承认"稍后会自动补齐"（本轮 QA 实测内容 30-50s 后迟到
+  // 自行恢复，只叫用户重开会话同样与实际不符）。
+  onTurnUnsettled: ({ turnID, rowsVisible }) => {
+    const turn = turnID || "";
+    showToast({
+      message: (rowsVisible
+        ? `回合 ${turn} 已结束：这轮内容正在界面上（实时投影），权威投影还没收编——存储已落盘，稍后会自动落定；若没有，重开会话即可看到`
+        : `回合 ${turn} 已结束，内容尚未同步到界面——存储已落盘，稍后会自动补齐；若没有，重开会话即可看到`).trim()
+    });
   },
   onDiag: stats => liveDiag.update(stats),
   // 板级事实（@board）：别的会话被删除/淘汰时，本前端的会话条目与目录要收敛。
@@ -796,6 +814,9 @@ function reportAppliedEvents(seq) {
 }
 const workbenchSummaryView = createWorkbenchSummaryView(elements["workbench-summary-view"], {
   viewSessionID: () => client.current()?.session?.id || "",
+  // 认领人解析源（QA 2026-11-13 M3）：工作台 SUBAGENT 行的 main:/subagent: 台账
+  // 身份按标题记忆换成人话标题，数据键保持 id 不变。
+  sessionTitle: sessionTitleFromMemory,
   onStatus: async (id, status) => {
     try {
       await invoke("UpdateWorkItemStatus", id, status);
@@ -1169,10 +1190,22 @@ function render(snapshot, options = {}) {
   renderRuntime(snapshot.runtime || {});
   renderPlugins(snapshot.runtime || {});
   renderAccounts(snapshot.runtime || {});
-  const conversationRender = chatView.render(snapshot, options.scrollMode, Boolean(state.resumingSessionID), composerDraftPageText(snapshot), streamCadence.phase());
-  publishConversationProbe(conversationRender);
-  refreshInputIndex(snapshot);
-  renderTrajectory(snapshot);
+  // append-only 幂等校验（2026-11-14 用户裁决）：对话区签名与上一帧一致时
+  // 跳过对话区/轨迹/索引的整份重渲——refresh 拉回的快照内容一致时重渲一遍
+  // 纯属浪费（"插入一次就刷新一次组件"的实感来源）。右栏/会话列表等面板
+  // 照跑（它们的输入面不进签名，宁可多跑不可漏画）。对话面一变即恢复渲染。
+  const conversationSignature = conversationRenderSignature(snapshot);
+  const conversationUnchanged = conversationSignature === state.lastConversationSignature;
+  if (conversationUnchanged) {
+    state.renderSkippedByIdempotent = (state.renderSkippedByIdempotent || 0) + 1;
+  }
+  state.lastConversationSignature = conversationSignature;
+  const conversationRender = conversationUnchanged
+    ? null
+    : chatView.render(snapshot, options.scrollMode, Boolean(state.resumingSessionID), composerDraftPageText(snapshot), streamCadence.phase());
+  if (conversationRender) publishConversationProbe(conversationRender);
+  if (!conversationUnchanged) refreshInputIndex(snapshot);
+  if (!conversationUnchanged) renderTrajectory(snapshot);
   refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
   renderWorkTable(snapshot.runtime?.work_table, snapshot.runtime?.work_table_batches);
   renderGoal(snapshot);
@@ -1353,6 +1386,14 @@ function handleIncremental(snapshot, kind, payload) {
     streamCadence.push({ snapshot, kind, payload });
     return;
   }
+  if (kind === "error") {
+    // 终态失败的一次性提示（2026-11-13 QA 发现 4b）：provider 连不上时 UI 此前
+    // 长时间无任何错误呈现（错误只在日志）。正文取载荷 message（宿主的可见失败
+    // 原因）；持续呈现由对话尾部的失败带负责（renderChatActivity 按 chat.error
+    // 渲染），这里不 return——默认路径继续 flush + 重渲染，失败带立即出现。
+    const message = String(payload?.message || "").trim();
+    showToast({ message: message !== "" ? message : "回合失败（原因见对话区与轨迹）" });
+  }
   if (kind === "chat.changed" && !snapshot.chat?.running) {
     streamCadence.terminal({ snapshot, kind, payload });
     return;
@@ -1411,7 +1452,9 @@ const streamCadence = createStreamCadence({
 function renderTrajectory(snapshot, active = isViewActive(dockState, "trajectory")) {
   if (!snapshot) return;
   const compactions = Array.isArray(snapshot.task?.context_compactions) ? snapshot.task.context_compactions : [];
-  trajectoryView.render(buildTrajectory(snapshot.conversation || []), state.trajectoryFilter, active, {
+  // turnRunning 随快照进入轨迹派生：回合在跑时未配对调用保持"运行中"，
+  // 回合结束仍未配对的收敛为已中断（判据与对话页同源，settledToolStatus）。
+  trajectoryView.render(buildTrajectory(snapshot.conversation || [], { turnRunning: snapshot.chat?.running === true }), state.trajectoryFilter, active, {
     prefixLayers: promptLayersCache || [],
     compactions,
     // 轨迹基于"已加载的可见窗口"：把窗口边界显式告诉视图，长会话才不会让人
@@ -2143,7 +2186,9 @@ function renderProjectStatus(snapshot, running) {
   // 标签与数值排成自由布局，窄栏里还会错位；表格行则始终对齐。
   const rows = [
     ["状态", running ? "Agent 执行中" : "Ready"],
-    ["会话", snapshot.session?.draft ? "待发送" : shortSessionID(snapshot.session?.id || "—")],
+    // 「会话」行展示的是会话身份的人话标题（QA 2026-11-13 M3）：裸 session id
+    // 不进状态面板正文；标题缺省时由共享判据回退"未命名会话"。
+    ["会话", snapshot.session?.draft ? "待发送" : sessionDisplayTitle(snapshot.session, sessionTitleFromMemory(snapshot.session?.id))],
     ["消息", String(snapshot.conversation?.length || 0)],
     ["任务", snapshot.task ? snapshot.task.status : "idle"],
     ["待审批", pendingApprovals > 0 ? `${pendingApprovals} 项` : "0"],
@@ -2262,6 +2307,11 @@ function renderSessions(sessions, current, capabilities, sessionWorkspaces, work
   // boundary arrives, use the current conversation's first real user row so the
   // selected row never flashes a raw session ID.
   const currentName = current.name || sessionTitleFromMessages(client.current()?.conversation || []);
+  // 标题记忆（数据通路，判据在 sidebar.sessionDisplayTitle）：hub 运行期索引行
+  // 标题不回填，切走后目录行名可能仍是空——渲染前把本次拿到的全部已知标题
+  // （目录行名 + 当前会话名/首条用户行）喂进记忆，行展示靠它兜住"切走回退"
+  // （QA 2026-11-13 二轮发现 3）。
+  rememberSessionFacts(sessions, currentID, currentName);
   const workspaceNames = new Map(workspaces.map(workspace => [workspace.id, workspace.name]));
   const workspaceNameCounts = new Map();
   for (const workspace of workspaces) {
@@ -2528,7 +2578,10 @@ async function deleteSessionFromList(sessionID) {
     showToast("不能删除当前会话");
     return;
   }
-  if (!confirm(`确认删除会话 ${shortSessionID(sessionID)}？`)) return;
+  // 确认文案用人话标题（QA 2026-11-13 M3）：标题 = 侧栏行同源判据（别名/行名/
+  // 标题记忆），裸 session id 不进确认框。
+  const row = sessionListSnapshot().sessions.find(session => session?.id === sessionID) || {};
+  if (!confirm(`确认删除会话「${sessionDisplayTitle(row, sessionTitleFromMemory(sessionID))}」？`)) return;
   try {
     await invoke("DeleteSession", sessionID);
     await refresh({ scroll: false });
@@ -2757,7 +2810,11 @@ function sessionRow(session, currentID, nameIndex = 1) {
     : "当前会话";
   const tokens = session.token_count ? `${session.token_count} tokens` : "";
   const tip = [updated, tokens].filter(Boolean).join(" · ");
-  const display = resuming ? "恢复中…" : (session.meta?.alias || session.name || shortSessionID(session.id));
+  // 无标题回退走共享判据 sessionDisplayTitle（2026-11-12 口径 + QA 2026-11-13
+  // M3 收敛）：别名 > 行名 > 本地标题记忆 > "未命名会话"。定时任务创建后没跑成、
+  // GUI 启动的草稿槽位都可能没有标题，切走后索引行名也可能仍为空——裸 session
+  // id 既读不懂也点不开，只属于 tooltip/调试面，不进条目正文。
+  const display = resuming ? "恢复中…" : sessionDisplayTitle(session, sessionTitleFromMemory(session.id));
   const label = display + titleSuffix(nameIndex);
   const statusChip = session.status && session.status !== "idle"
     ? `<span class="session-status is-${escapeHtml(session.status)}">${sessionStatusLabel(session.status)}</span>`
@@ -4834,8 +4891,30 @@ function renderInteraction(interaction) {
   ).join("");
   elements["interaction-options"].querySelectorAll("button").forEach(button => {
     button.addEventListener("click", async () => {
+      // 残卡卫兵（2026-11-14 QA run3 SESSION_NOT_FOUND）：点击前先对**当前
+      // 客户端快照**核对这张卡还是不是待决项——审批可能已超时结案（broker
+      // 超时不等下一帧快照），残卡上的按钮不能再把一笔已结案的裁决发给板子
+      // （那会弹"没有待决项（可能已经结案）"的报错 toast）。卡已不在待决
+      // 位 → 关卡 + 一句状态说明，不发起调用。
+      const currentInteraction = client.current()?.interaction;
+      if (!currentInteraction || currentInteraction.id !== interaction.id) {
+        renderInteraction(null);
+        showToast("该审批已结束（可能已超时或已在别处处理），无需再操作");
+        return;
+      }
       try { await invoke("ResolveInteraction", interaction.id, button.dataset.option); await refresh({ scroll: false }); }
-      catch (error) { showToast(error); }
+      catch (error) {
+        // 板子明确说"没有待决项"（结案竞态：点击与超时结案同时发生）——
+        // 这是状态说明不是故障：关卡 + 一句话，不再以报错 toast 吓人。
+        // 板子显式拒绝的语义原样保留（绝不静默当成"已同意"）。
+        const message = String(error?.message || error || "");
+        if (message.includes("没有待决项")) {
+          renderInteraction(null);
+          showToast("该审批已结束（可能已超时或已在别处处理），无需再操作");
+          return;
+        }
+        showToast(error);
+      }
     });
   });
   // 弹窗打开时聚焦首个选项按钮（审批等待中强制可见交互入口）。
@@ -5820,10 +5899,30 @@ async function beginNewSession() {
   catch (error) { showToast(error); }
 }
 
-async function bindWorkspaceAndStart(workspaceID) {
-  state.resumingSessionID = "__workspace-bind__";
+// ── 切换在途的呈现开关（新建任务会话 / 绑工作区共用同一对）──────────────
+// enter：点击瞬间就拆掉旧会话正文换 switching 骨架并锁输入——切换的第一帧
+// 就给出反馈，长会话的整树拆除发生在等待窗口的最前面；守卫（resumingSessionID）
+// 置位后，等待窗口里旧会话的流式增量经 renderIncremental 的 switching 分支也
+// 全部落到骨架行上，不再按 50ms cadence 逐帧全量重绘长会话。
+// exit：清守卫并按最终权威快照恢复正文、输入区与侧栏（失败时同样恢复）。
+function enterSessionSwitchLoading() {
+  state.resumingSessionID = "__switching__";
   publishConversationProbe(chatView.renderSessionLoading("switching"));
   chatView.renderControls(client.current(), true);
+}
+
+function exitSessionSwitchLoading() {
+  state.resumingSessionID = "";
+  const latest = client.current();
+  if (latest) {
+    publishConversationProbe(chatView.render(latest, "bottom", false, composerDraftPageText(latest), streamCadence.phase()));
+    chatView.renderControls(latest);
+    rerenderSessions();
+  }
+}
+
+async function bindWorkspaceAndStart(workspaceID) {
+  enterSessionSwitchLoading();
   try {
     closeNewSessionModal();
     // 新会话默认未关联工作区：BeginNewSession 会清空上一个会话继承的项目
@@ -5835,13 +5934,7 @@ async function bindWorkspaceAndStart(workspaceID) {
   } catch (error) {
     showToast(error);
   } finally {
-    state.resumingSessionID = "";
-    const latest = client.current();
-    if (latest) {
-      publishConversationProbe(chatView.render(latest, "bottom", false, composerDraftPageText(latest), streamCadence.phase()));
-      chatView.renderControls(latest);
-      rerenderSessions();
-    }
+    exitSessionSwitchLoading();
   }
 }
 
@@ -5902,8 +5995,18 @@ function renderNewSessionWorkspaces() {
 }
 
 elements["new-session-task"].addEventListener("click", async () => {
-  closeNewSessionModal();
-  await beginNewSession();
+  // 与工作区路径同一套切换呈现：骨架与输入锁在点击瞬间生效，等待
+  // BeginNewSession 的窗口里旧会话正文已换成骨架，流式增量不再逐帧
+  // 全量重绘长会话（复用 renderIncremental 的 switching 分支）。
+  enterSessionSwitchLoading();
+  try {
+    closeNewSessionModal();
+    await beginNewSession();
+  } catch (error) {
+    showToast(error);
+  } finally {
+    exitSessionSwitchLoading();
+  }
 });
 
 elements["new-session-workspace"].addEventListener("click", () => {

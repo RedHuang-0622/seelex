@@ -6,7 +6,7 @@ const INCREMENTAL_KINDS = new Set([
   "teammate.tool.started", "teammate.tool.completed",
   "chat.changed", "runtime.changed", "board.changed", "task.changed",
   "interaction.opened", "interaction.closed", "team.changed", "compaction.progress",
-  "turn.started", "item.delta"
+  "turn.started", "item.delta", "error"
 ]);
 
 // PROCESS_KINDS 是进程级事件（G2/M2）：不带会话归属（session_id 必空），
@@ -189,8 +189,17 @@ function applyIncremental(snapshot, event, payload, stats = {}) {
     return appendMessageDelta(snapshot, payload);
   case "chat.changed":
     // 运行态只有后端能说：ChatState 整体替换，客户端不自造 running/request_id。
+    // 终态失败（ChatState.Error）随这份载荷就位，对话尾部由 renderChatActivity
+    // 按"非运行 + error 在场"呈现。
     if (!payload || typeof payload !== "object") return false;
     snapshot.chat = payload;
+    return true;
+  case "error":
+    // 终态失败通知（contract/protocol EventError，载荷 {message}）：权威状态已由
+    // 它前面的 chat.changed（整份 ChatState 含 error 字段，turn_publication.Publish
+    // 的发布序）带到，这条本体是"给人看的一次性失败原因"，不是快照失效信号——
+    // 按 team.changed 同口径透传 kind（onIncremental 弹提示），不打穿成整份重拉。
+    if (!payload || typeof payload !== "object") return false;
     return true;
   case "subagent.changed":
     return applySubagentChanged(snapshot, payload);
@@ -222,6 +231,16 @@ function applyIncremental(snapshot, event, payload, stats = {}) {
       else tasks[index] = payload.task;
       snapshot.runtime.work_table = tasks;
     }
+    return true;
+  // 终态三兄弟改增量 applied（2026-11-14 用户裁决 append-only）：终态行已由
+  // message.added 增量收编，chat.changed(running=false) 已把运行反馈画好——
+  // turn.completed/interrupted/failed 只带 turn_id，触发整份刷新是幂等浪费
+  // （每次回合尾全量 RPC + 十几项重渲 = "插入一次刷新一次组件"的实感来源）。
+  // 收编对账由 M4 宽限轮询兜底（scheduleTerminalReconcile），不再依赖终态帧
+  // 触发整份刷新。
+  case "turn.completed":
+  case "turn.interrupted":
+  case "turn.failed":
     return true;
   case "interaction.opened":
     snapshot.interaction = payload || null;
@@ -355,6 +374,13 @@ function appendMessageDelta(snapshot, payload) {
 
 function hasMessage(messages, id) {
   return (Array.isArray(messages) ? messages : []).some(message => message?.id === id);
+}
+
+// normalizeText 把正文折叠空白后取齐两端（唯一实现；client-state.js 复用这一份）：
+// 流式输入与持久正文在空白上可能不同（markdown 规范化、换行合并），逐字节比较
+// 会把"同一句话"误判成两句话。
+export function normalizeText(value) {
+  return String(value || "").replace(/\s+/g, " ").trim();
 }
 
 // historyWindowed 判定可见窗口是否已离开尾部（后端分页锚定在更早位置）：

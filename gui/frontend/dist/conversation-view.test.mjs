@@ -181,10 +181,22 @@ test("会话容器暴露 aria-busy / stream phase，局部 patch 不替换整条
 
 test("会话整批装载不播放逐行入场，只有后续增量行才动画", async () => {
   const source = await readFile(new URL("./conversation-view.js", import.meta.url), "utf8");
+  // 判据已抽成纯函数 shouldAnimateEnter（2026-11-14 换装排除）：整批装载
+  // （arrivalCount>2 / repaintBoundary）不入场，只有 1-2 条真到达才动画。
   assert.match(
     source,
-    /animateEnter:\s*!repaintBoundary\s*&&[\s\S]{0,160}newItemCount\s*<=\s*2/,
-    "会话边界 / 历史批量装载必须关闭逐行入场，只有小批增量才动画",
+    /shouldAnimateEnter\(\{[\s\S]{0,80}repaintBoundary/,
+    "会话边界必须进入入场动画判据（整批装载不逐行入场）",
+  );
+  assert.match(
+    source,
+    /arrivalCount[\s\S]{0,40}<=\s*2/,
+    "只有 1-2 条真到达才播入场（批量装载/换会话不逐行入场）",
+  );
+  assert.match(
+    source,
+    /countGenuineArrivals\(/,
+    "入场计数必须经 countGenuineArrivals 排除同文换 key 的身份换装行（收编闪屏）",
   );
   assert.match(
     source,

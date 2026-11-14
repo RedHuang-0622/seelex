@@ -973,3 +973,43 @@ test("行级缓存：容量有界，超出后淘汰最旧条目（M5）", async 
   const after = messageRenderCacheStats();
   assert.ok(after.size <= after.max, `缓存必须封顶（size=${after.size} > max=${after.max}）`);
 });
+
+// ── 2026-11-12 事故回归：对话页工具卡片永久"正在运行" ──────────────────
+// 回合结束后（chat.running=false）仍处于 pending/running 且没有挂上结果的
+// 工具行必须收敛为已中断；回合在跑或结果已配对的保持原状。
+// settledToolStatus 是这条判据的唯一实现（components.js 导出，trajectory.js
+// 同一份导入），两页不许各写一份。
+test("settledToolStatus：回合结束后未配对的运行中调用收敛为已中断", async () => {
+  const { settledToolStatus } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
+  assert.equal(settledToolStatus("running", { outputAttached: false, turnRunning: false }), "interrupted");
+  assert.equal(settledToolStatus("pending", { outputAttached: false, turnRunning: false }), "interrupted");
+  assert.equal(settledToolStatus("running", { outputAttached: false, turnRunning: true }), "running", "回合在跑：保持运行中");
+  assert.equal(settledToolStatus("running", { outputAttached: true, turnRunning: false }), "running", "已配对结果：原状态说话");
+  assert.equal(settledToolStatus("success", { outputAttached: false, turnRunning: false }), "success", "终态不改动");
+  assert.equal(settledToolStatus("", {}), "");
+});
+
+test("buildConversationItems：冷历史里未配对的运行中工具行渲染为已中断", async () => {
+  const { renderConversationModel } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
+  const messages = [
+    { id: "m2", role: "assistant", created_at: "2026-11-12T21:06:45+08:00", tool: { id: "call-orphan", name: "bash", arguments: "{}", status: "running" } }
+  ];
+  const model = renderConversationModel(messages, { running: false }, "", null);
+  const html = model.items.map(item => item.html).join("");
+  assert.match(html, /已中断/, "回合已结束还转圈的工具卡必须显示已中断");
+  assert.doesNotMatch(html, /正在运行/);
+
+  const live = renderConversationModel(messages, { running: true }, "", null);
+  assert.match(live.items.map(item => item.html).join(""), /正在运行/, "回合在跑：保持正在运行");
+});
+
+test("statusMeta：unknown（历史投影的状态未知）渲染为终态而不是已完成", async () => {
+  const { renderConversationModel } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
+  const messages = [
+    { id: "m2", role: "assistant", created_at: "2026-11-12T21:06:45+08:00", tool: { id: "call-x", name: "bash", arguments: "{}", status: "unknown" } }
+  ];
+  const model = renderConversationModel(messages, { running: false }, "", null);
+  const html = model.items.map(item => item.html).join("");
+  assert.match(html, /状态未知/, "Go 投影的 unknown 必须呈现'状态未知'");
+  assert.doesNotMatch(html, /已完成/, "unknown 不是完成态，不许谎报已完成");
+});

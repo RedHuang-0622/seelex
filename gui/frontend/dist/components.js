@@ -244,7 +244,8 @@ function joinedAttrs(above = false, below = false) {
 // 没压缩过、或分界不在本页），只决定「以上已压缩」那一行的落点。
 export function renderConversationModel(messages = [], chat = {}, draft = "", anchor = null, streamPhase = "receiving") {
   const payloads = new Map();
-  const items = insertCompactionFrontier(buildConversationItems(messages), anchor);
+  const items = insertCompactionFrontier(
+    buildConversationItems(messages, { turnRunning: chat?.running === true }), anchor);
   const grouped = groupConversationItems(items);
   const rendered = grouped.map((item, index) => {
     const key = item.key || `${item.kind}-${index}`;
@@ -295,6 +296,16 @@ export function renderConversationModel(messages = [], chat = {}, draft = "", an
 export function renderChatActivity(chat = {}, streamPhase = "receiving", options = {}) {
   const running = Boolean(chat.running);
   const activating = Boolean(chat.activation_pending);
+  // 终态失败的持续呈现（2026-11-13 QA 发现 4b）：非运行 + chat.error 在场 =
+  // 后端已终态失败（ChatState.Error，随 chat.changed 整份到达，下一回合的
+  // chat.changed 不带 error 即清）。对话尾部必须有一块 role=alert 的失败带，
+  // 不能只靠一闪而过的 toast——错误生命周期归后端，前端不自造清除时机。
+  const failure = !running && !activating ? String(chat.error || "").trim() : "";
+  if (failure !== "") {
+    return `<section class="runtime-activity is-error" role="alert" data-motion-purpose="feedback" data-motion-trigger="state-change">
+      <strong class="runtime-activity-copy runtime-activity-error">${escapeHtml(failure)}</strong>
+    </section>`;
+  }
   if (!running && !activating) return "";
   const hasRunningTool = Boolean(options.hasRunningTool);
   const receiving = streamPhase === "receiving" && !hasRunningTool;
@@ -420,7 +431,22 @@ export function queueMoveTarget(action, index, length) {
   return { from: index, to };
 }
 
-export function buildConversationItems(messages = []) {
+// settledToolStatus 是"没有结果的工具调用什么时候必须停止转圈"的唯一判据，
+// 对话页（buildConversationItems）与轨迹页（buildTrajectory）共用这一份：
+//   - 回合还在跑（turnRunning=true）→ 保持运行中（调用可能真的在执行）；
+//   - 结果已配对（outputAttached=true）→ 原状态说话（success/error 不改写）；
+//   - 其余（回合已结束、结果从没到）→ interrupted（已中断）。2026-11-12 事故：
+//     被杀回合的调用在对话页/轨迹页永久显示"运行中"，用户无法判断卡死还是已结束。
+// terminal 状态（success/error/cancelled/interrupted/unknown…）一律原样返回。
+export function settledToolStatus(status, { outputAttached = true, turnRunning = false } = {}) {
+  const value = String(status ?? "").trim().toLowerCase();
+  if (value !== "running" && value !== "pending") return value;
+  if (outputAttached || turnRunning) return value;
+  return "interrupted";
+}
+
+export function buildConversationItems(messages = [], options = {}) {
+  const turnRunning = options.turnRunning === true;
   const items = [];
   // 配对键 = 框架 tool-call id（tool.started 与 tool_result 同源）；不按名字回退
   // 猜配对，否则同名并发工具会被并成一行。
@@ -509,6 +535,15 @@ export function buildConversationItems(messages = []) {
     };
     items.push(item);
     if (item.id) pendingByID.set(item.id, item);
+  }
+  // 配对全部结束后统一收敛：没有结果行、回合也已结束的调用停在已中断，
+  // 不再永久"正在运行"（判据唯一在 settledToolStatus，轨迹页同源）。
+  for (const item of items) {
+    if (item.kind !== "tool") continue;
+    item.status = settledToolStatus(item.status, {
+      outputAttached: item.outputAttached === true,
+      turnRunning
+    });
   }
   return items;
 }
@@ -750,7 +785,7 @@ function renderUserMessageActions(message, key, payloads) {
   return `<div class="message-actions" role="group" aria-label="用户消息操作">
     <button type="button" class="message-action" data-copy="${escapeHtml(copyKey)}" title="复制原文" aria-label="复制这条用户消息">${icon("copy", 14)}<span>复制</span></button>
     <button type="button" class="message-action" data-edit-message="${escapeHtml(key)}" data-event-seq="${eventSeq}" data-edit-disabled="${editable ? "false" : "true"}" title="${escapeHtml(editTitle)}" aria-label="${editable ? "编辑这条用户消息并分叉" : escapeHtml(`不能编辑：${editTitle}`)}" aria-disabled="${editable ? "false" : "true"}">${icon("edit", 14)}<span>${editable ? "编辑" : "不可编辑"}</span></button>
-  </div>`;
+  </div><!--/seelex-message-actions-->`;
 }
 
 // messageRoleClass 给群聊归属加一层视觉分区（CSS class 后缀）：同一轮对话里
@@ -1019,8 +1054,17 @@ function chatChipSize(tool) {
 
 function statusMeta(status, error) {
   if (error || status === "error" || status === "failed") return { phase: "error", label: "失败", icon: "error", className: "is-error" };
-  if (status === "cancelled" || status === "canceled" || status === "aborted" || status === "interrupted") {
+  if (status === "cancelled" || status === "canceled" || status === "aborted") {
     return { phase: "cancelled", label: "已取消", icon: "stop", className: "is-cancelled" };
+  }
+  // interrupted 是 settledToolStatus 给"回合已结束、结果从没到"的终态；
+  // unknown 是 Go 历史投影（kernel/session 投影）给"没有结果行"的终态。
+  // 两者都不是完成态，绝不落进"已完成"。
+  if (status === "interrupted") {
+    return { phase: "cancelled", label: "已中断", icon: "stop", className: "is-cancelled" };
+  }
+  if (status === "unknown") {
+    return { phase: "cancelled", label: "状态未知", icon: "stop", className: "is-cancelled" };
   }
   if (isToolRunningStatus(status)) return { phase: "running", label: "正在运行", icon: "source", className: "is-running" };
   return { phase: "success", label: "已完成", icon: "check", className: "is-success" };

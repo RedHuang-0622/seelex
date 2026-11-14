@@ -1,5 +1,10 @@
-import { applyEvent, validateSnapshot } from "./protocol.js";
+import { applyEvent, normalizeText, validateSnapshot } from "./protocol.js";
 import { PROCESS_TOP_KEYS, classifySnapshot, processContextOf, processRuntimeOf, stripDraftSessionFacts } from "./snapshot-shape.js";
+
+// CLAIMED_SUBMISSIONS_LIMIT 是已认领提交身份记忆的条数上界（FIFO）：它只是把
+// 一笔提交身份的存活期从"被认领"延长到"turn.started 回取"为止，正常回合内
+// 至多一两笔在册；上界只为防御 turn.started 长期缺席的异常流。
+const CLAIMED_SUBMISSIONS_LIMIT = 8;
 
 export function createGUIClient(options) {
   let snapshot = null;
@@ -24,10 +29,27 @@ export function createGUIClient(options) {
   let liveTurn = null;
   // 终态兜底是否已经跑过（M4）：每回合至多一次"权威未收编"的主动对账。
   let terminalReconcileDone = false;
+  // 本轮 terminalSeen 首次置位的时刻（收编延迟打点用）：终态→权威收编的
+  // 耗时是判断"闪屏/横幅是否良性"的关键读数（2026-11-14 用户复核）。
+  let terminalSeenAt = null;
+  // 终态对账定时器句柄（scheduleTerminalReconcile；新回合/切会话时清除）。
+  let reconcileTimer = null;
   // pendingSubmissions 是**视图层临时事实**：提交一旦发出就立刻画出声音，
   // 等权威 message.added 或 chat.input_queue_items 带上同一 client_msg_id 后撤掉。
   // 它不参与重放、不落盘，也不能用正文文本相等冒充身份。
   let pendingSubmissions = [];
+  // claimedSubmissions 是**已认领提交的身份记忆**（client_msg_id → 正文）：
+  // pending 被权威认领（快照先带回本轮用户行 / 权威队列条目）后就地从 pending
+  // 移入这里。为什么需要它：turn.started 的本地领取只查 pending——权威快照若在
+  // turn.started **之前**就认领了 pending（mid-turn 快照带回本轮用户行），领取
+  // 扑空，liveTurn 与权威行之间的身份链（client_msg_id）断裂，overlay 认不出
+  // 快照行就是本轮用户行（正文兜底又被回合基线排除），会补出第二条同文的
+  // turn:*:user 临时行——QA 2026-11-13 的 loading 期双渲染。这里保留最近几笔
+  // 已认领身份（FIFO 有界），turn.started 扑空时按"同会话 + 规范化正文相等 +
+  // 最后一笔"回取；回合终态即清空（终态后不再有本轮身份可回取），会话切换
+  // 与 pending 一并清空。它只是把同一笔提交身份的**存活期**延长到 turn.started
+  // 为止，不构成持久 ack（持久确认仍只认真实 message id / client_msg_ids）。
+  let claimedSubmissions = [];
   // 事件应用串行化：缺口补取与快照重拉都是异步的，两条事件并发落地会把
   // lastEventSeq 与 snapshot 交叉写坏。
   let eventChain = Promise.resolve();
@@ -49,8 +71,14 @@ export function createGUIClient(options) {
     // provisionalRemoved = message.added(user) 清理掉的 turn:*:user 临时行
     // 条数 —— 权威行到位但临时行残留是重复气泡的直接信号；
     // pendingAliveMs = 最老乐观提交存活时长 ——迟迟不被认领的 pending 就是
-    // 滞留的重复气泡。
-    dropped: 0, lastDropped: "", provisionalRemoved: 0, pendingAliveMs: 0
+    // 滞留的重复气泡；
+    // terminalReconciles = 终态对账次数，terminalReconcileRefreshes = 对账内
+    // 刷新次数，unsettledShown = "权威未收编"横幅次数，terminalToAbsorbMs =
+    // 终态→权威收编耗时（宽限窗内收编=常态竞争，横幅=真停滞；2026-11-14
+    // 用户报告的对话区闪屏据此定位是横幅还是换装动画）。
+    dropped: 0, lastDropped: "", provisionalRemoved: 0, pendingAliveMs: 0,
+    terminalReconciles: 0, terminalReconcileRefreshes: 0,
+    unsettledShown: 0, terminalToAbsorbMs: null
   };
 
   function reportDiag(extra = {}) {
@@ -152,12 +180,14 @@ export function createGUIClient(options) {
     if (liveTurn) {
       if (!candidate.chat?.running && durableTurnAcked(candidate, liveTurn)) {
         liveTurn = null;
+        noteTurnAbsorbed();
       } else if (!candidate.chat?.running && liveTurn.terminalSeen &&
         !liveTurnProtectsUnsettledRows(candidate, liveTurn)) {
         // 终态后的第二放行口（liveTurn 生命周期终态不变式）：回合已收尾且
         // overlay 里没有尚未落进权威投影的行时，overlay 不再保护任何流式
         // 内容，滞留只会阻挡空闲回收，此时放行。
         liveTurn = null;
+        noteTurnAbsorbed();
       } else {
         candidate = withLiveTurnOverlay(candidate);
       }
@@ -165,7 +195,15 @@ export function createGUIClient(options) {
     // 会话事实按会话身份认：草稿会话没有任务面/已读文件，快照里若还带着（宿主
     // 镜像滞后），这里就地把它们去掉——压缩记录挂在 task 上，不去掉就会在全新
     // 会话的右栏「上下文压缩」里显示成当前会话的事实（见 stripDraftSessionFacts）。
-    if (previousSessionID !== candidate.session?.id) pendingSubmissions = [];
+    if (previousSessionID !== candidate.session?.id) {
+      pendingSubmissions = [];
+      claimedSubmissions = [];
+      terminalSeenAt = null;
+      if (reconcileTimer !== null) {
+        globalThis.clearTimeout(reconcileTimer);
+        reconcileTimer = null;
+      }
+    }
     snapshot = projectOptimisticSubmissions(stripDraftSessionFacts(mergeProcessContext(candidate)));
     snapshotRevisionFloor = Number(candidate.revision || 0);
     // Bridge 在视图会话切换时重建订阅：新订阅的 delivery_seq 从 1 重新计，
@@ -252,7 +290,7 @@ export function createGUIClient(options) {
         // 补齐刷新落地后若终态已见而 liveTurn 仍活着（权威没收编本轮行），
         // 终态兜底主动对账——缺口补齐路径同样可能吞掉终态后的持久行（M4）。
         if (liveTurn?.terminalSeen) {
-          await reconcileTerminalTurn();
+          scheduleTerminalReconcile();
         }
         return;
       }
@@ -280,7 +318,7 @@ export function createGUIClient(options) {
         // 仍不满足就把"内容未同步"交给 onTurnUnsettled 变成可见状态，
         // 不再无限 Loading。
         if (liveTurn?.terminalSeen) {
-          await reconcileTerminalTurn();
+          scheduleTerminalReconcile();
         }
       }
       reportApplied();
@@ -361,6 +399,7 @@ export function createGUIClient(options) {
       input,
       submissionClientMsgID,
       terminalSeen: false,
+      chatTerminatedSeen: false,
       durableUser: null,
       durableAssistant: null,
       baselineIDs: new Set((snapshot?.conversation || [])
@@ -372,24 +411,94 @@ export function createGUIClient(options) {
     };
     // 新回合重置终态兜底：每个回合各自有一次"权威未收编"的对账机会（M4）。
     terminalReconcileDone = false;
+    terminalSeenAt = null;
+    if (reconcileTimer !== null) {
+      globalThis.clearTimeout(reconcileTimer);
+      reconcileTimer = null;
+    }
   }
 
-  // reconcileTerminalTurn 是终态兜底（M4）：终态帧已见、但刷新后的权威投影
-  // 仍未收编本轮持久行时（收尾通知先于最终持久提交、且后续 snapshot.changed
-  // 被吞的窗口），主动按 durable 源对账一次并整份刷新。刷新若仍收编不了
-  // （liveTurn 仍活着），交给 onTurnUnsettled 把"内容未同步"变成可见状态，
-  // 不再无限 Loading。每回合至多兜底一次（terminalReconcileDone）。
-  async function reconcileTerminalTurn() {
+  // noteTurnAbsorbed 记录"本轮已被权威投影收编"的打点（终态→收编延迟）。
+  function noteTurnAbsorbed() {
+    if (terminalSeenAt !== null) {
+      diag.terminalToAbsorbMs = Math.max(0, Date.now() - terminalSeenAt);
+      terminalSeenAt = null;
+      reportDiag();
+    }
+  }
+
+  // scheduleTerminalReconcile 排定终态兜底（M4 触发时机纪律，2026-11-14 用户
+  // 复核"对话区闪屏+横幅"）：后端发布序是 turn.completed（runChat 流末，
+  // **先于**最终提交）→ Commit（落盘+投影）→ chat.changed(running=false) /
+  // snapshot.changed（Publish，**后于**提交）。因此：
+  // 1. 对账**不能**在 turn.completed 到达时立刻弹横幅——此刻刷新拿到的快照
+  //    必然缺最终行，横幅是误报，紧随其后的收编换装叠成"对话区闪屏"；
+  // 2. 对账也**不能阻塞事件链**去等提交信号——chat.changed 本身排在事件链
+  //    队列里，链内等待会死锁；
+  // 3. 正确形态：链外**轮询**（terminalChatPollMs，默认 300ms 一刷）直接探测
+  //    收编——提交落地即刻吸收，不依赖 chat.changed 的中继时序；整个宽限期
+  //    terminalChatWaitMs（默认 8s，覆盖真环境的提交+中继间隔，仍远小于
+  //    run2 P1 的 30-50s 真停滞）内未收编才对账+横幅（吞帧/真停滞保护）。
+  // 每回合至多排一次（terminalReconcileDone）。
+  function scheduleTerminalReconcile() {
     if (terminalReconcileDone) return;
     terminalReconcileDone = true;
+    diag.terminalReconciles = (diag.terminalReconciles || 0) + 1;
+    eventChain = eventChain.then(() => reconcileTerminalTurn()).catch(() => {});
+  }
+
+  // reconcileTerminalTurn 在**链尾**执行：先轮询探测收编（提交落地即刻吸收，
+  // 打点 terminalToAbsorbMs），宽限期（terminalChatWaitMs）耗尽仍未收编才
+  // 横幅（rowsVisible 按画面事实分叉文案，QA 2026-11-13 发现 3 的诚实口径
+  // 不变）；其后的 terminalReconcileRetries × terminalReconcileDelayMs 重试
+  // 覆盖 chat.changed 吞帧与慢提交的尾巴。
+  async function reconcileTerminalTurn() {
+    if (!liveTurn || !liveTurn.terminalSeen) {
+      noteTurnAbsorbed();
+      return;
+    }
     if (options.sessionEvents && snapshot?.session?.id) {
       try { await options.sessionEvents(snapshot.session.id, lastSourceSeq, 200); }
       catch { /* 对账读失败由随后的整份刷新兜底 */ }
     }
-    await refresh({ scroll: "auto" });
-    if (liveTurn?.terminalSeen) {
-      options.onTurnUnsettled?.({ turnID: liveTurn.turnID, sessionID: liveTurn.sessionID });
+    const waitMs = Math.max(0, Number(options.terminalChatWaitMs ?? 8000));
+    const pollMs = Math.max(50, Number(options.terminalChatPollMs ?? 300));
+    const waitStart = Date.now();
+    while (liveTurn && liveTurn.terminalSeen) {
+      if (Date.now() - waitStart >= waitMs) break;
+      await new Promise(resolve => setTimeout(resolve, pollMs));
+      await refresh({ scroll: "auto" });
+      diag.terminalReconcileRefreshes = (diag.terminalReconcileRefreshes || 0) + 1;
+      reportDiag();
+      if (!liveTurn || !liveTurn.terminalSeen) {
+        noteTurnAbsorbed();
+        return;
+      }
     }
+    const retries = Math.max(0, Number(options.terminalReconcileRetries ?? 2));
+    const delay = Math.max(0, Number(options.terminalReconcileDelayMs ?? 500));
+    for (let attempt = 0; ; attempt += 1) {
+      if (attempt > 0) await new Promise(resolve => setTimeout(resolve, delay));
+      await refresh({ scroll: "auto" });
+      diag.terminalReconcileRefreshes = (diag.terminalReconcileRefreshes || 0) + 1;
+      reportDiag();
+      if (!liveTurn || !liveTurn.terminalSeen) {
+        noteTurnAbsorbed();
+        return;
+      }
+      if (attempt >= retries) break;
+    }
+    // 宽限窗耗尽仍未收编：横幅如实出现（rowsVisible 按画面事实分叉文案）。
+    // rowsVisible 是横幅的事实输入：liveTurn 此刻是否仍持有**非空**本轮正文。
+    // 持有 = overlay 正在把内容画在界面上（权威投影只是没收编）——横幅再说
+    // "未同步到界面"就是假话（QA 2026-11-13 发现 3）。空占位行不算可见。
+    const rowsVisible = (liveTurn.rows || []).some(row =>
+      String(row?.content || "").trim() !== "");
+    diag.unsettledShown = (diag.unsettledShown || 0) + 1;
+    reportDiag();
+    options.onTurnUnsettled?.({
+      turnID: liveTurn.turnID, sessionID: liveTurn.sessionID, rowsVisible
+    });
   }
 
   function rememberLiveTurnEvent(event) {
@@ -443,6 +552,19 @@ export function createGUIClient(options) {
         const index = pendingSubmissions.findIndex(item =>
           item.sessionID === sessionID && normalizeText(item.text) === normalizedInput);
         if (index >= 0) claimed = pendingSubmissions.splice(index, 1)[0];
+        // pending 扑空时回取身份记忆：权威快照可能已在 turn.started 之前认领了
+        // 这笔提交（mid-turn 快照带回本轮用户行）。按"最后一笔同会话同文"回取
+        // ——最后一笔是该回合用户行最晚落地的身份，也是重复 prompt 时最不容易
+        // 认错的一笔（旧行的身份已被更早的回合消耗，见下方终态清空）。
+        if (!claimed) {
+          for (let scan = claimedSubmissions.length - 1; scan >= 0; scan -= 1) {
+            const item = claimedSubmissions[scan];
+            if (item.sessionID === sessionID && normalizeText(item.text) === normalizedInput) {
+              claimed = claimedSubmissions.splice(scan, 1)[0];
+              break;
+            }
+          }
+        }
       }
       // request_id === turnID 的 message.added 带来的权威身份：持久确认只认这些
       // 真实 id / client_msg_ids；正文相等只作旧数据兜底。base 行在 helper 内
@@ -453,6 +575,16 @@ export function createGUIClient(options) {
     if (!liveTurn) return;
     if (eventTurnID && eventTurnID !== liveTurn.turnID) return;
     const turnID = liveTurn.turnID;
+    // 终态对账调度挂在“提交已完成”信号上（2026-11-14 append-only 改造）：
+    // turn.completed 先于 Commit、chat.changed 后于 Commit——chat.changed 到达
+    // 即可调度（scheduleTerminalReconcile 每回合一次，链尾轮询收编）。turn.completed
+    // 也挂（吞帧双保险），但**都不触发整份刷新**——刷新已从终态帧路径移除。
+    if (event.kind === "chat.changed" && payload && payload.running === false) {
+      scheduleTerminalReconcile();
+    }
+    if (["turn.completed", "turn.interrupted", "turn.failed"].includes(event.kind)) {
+      scheduleTerminalReconcile();
+    }
     if (event.kind === "item.delta" && typeof payload?.delta === "string" && payload.delta !== "") {
       const id = `turn:${turnID}:assistant`;
       const index = liveTurn.rows.findIndex(row => row.id === id);
@@ -495,17 +627,37 @@ export function createGUIClient(options) {
       ["message.added", "tool.started", "tool.completed"].includes(event.kind) &&
       payload?.id) {
       const index = liveTurn.rows.findIndex(row => row.id === payload.id);
-      if (index < 0) liveTurn.rows.push({ ...payload });
-      else liveTurn.rows[index] = {
-        ...liveTurn.rows[index],
-        ...payload,
-        // 空占位 added/tool 事件不得清空已流式累积的正文；权威非空正文胜出。
-        content: String(payload?.content || "").trim() !== ""
-          ? String(payload.content)
-          : liveTurn.rows[index].content
-      };
+      if (index < 0) {
+        // M2：持久用户行到位 → turn:*:user 临时行**原位转正**（key 换权威 id、
+        // 位置不动）——顺序就是会话语义：用户行留在 assistant 流式行之前。
+        // "移除+尾部 push"会把用户行排到 assistant 之后（流式错位渲染，
+        // 2026-11-14 用户报告）；"不处理"则临时行+持久行并存（headless 回放
+        // #17 实证的双行）。转正与 protocol.js 的 snapshot 侧清理同一语义
+        // 同一时机，diag.provisionalRemoved 照旧计数。
+        const provisionalUserID = `turn:${turnID}:user`;
+        const provisionalIndex = payload.role === "user"
+          ? liveTurn.rows.findIndex(row => row.id === provisionalUserID)
+          : -1;
+        if (provisionalIndex >= 0) {
+          liveTurn.rows[provisionalIndex] = { ...payload };
+          diag.provisionalRemoved += 1;
+        } else {
+          liveTurn.rows.push({ ...payload });
+        }
+      } else {
+        liveTurn.rows[index] = {
+          ...liveTurn.rows[index],
+          ...payload,
+          // 空占位 added/tool 事件不得清空已流式累积的正文；权威非空正文胜出。
+          content: String(payload?.content || "").trim() !== ""
+            ? String(payload.content)
+            : liveTurn.rows[index].content
+        };
+      }
       if (event.kind === "message.added") {
         if (payload.role === "user") {
+          // （原位转正已在上方通用插入完成；此处只登记 durable 身份与提交链
+          // 确认，不再动行序。）
           const clientMsgIDs = (Array.isArray(payload.client_msg_ids) ? payload.client_msg_ids : [])
             .map(value => String(value)).filter(Boolean);
           // turn.started 已领取的本地提交 id 参与权威确认：宿主受理的那个提交
@@ -527,6 +679,14 @@ export function createGUIClient(options) {
             if (matches.length === 1) {
               clientMsgIDs.push(matches[0].clientMsgID);
               pendingSubmissions = pendingSubmissions.filter(item => item !== matches[0]);
+              // 同一笔身份进记忆：turn.started 若在此之后才到（迟到重放），领取
+              // 仍能接回身份链（与 authorityIDs 认领路径同一出口语义）。
+              claimedSubmissions.push({
+                clientMsgID: matches[0].clientMsgID, text: matches[0].text, sessionID: matches[0].sessionID
+              });
+              if (claimedSubmissions.length > CLAIMED_SUBMISSIONS_LIMIT) {
+                claimedSubmissions = claimedSubmissions.slice(-CLAIMED_SUBMISSIONS_LIMIT);
+              }
             }
           }
           // 身份归属修正：同回合若曾把该 id 当 assistant 记入 durable 身份
@@ -546,11 +706,18 @@ export function createGUIClient(options) {
       return;
     }
     // terminal 只标记收尾事实，不在这里清行：清除必须等权威快照确认持久化。
+    // chat.changed(running=false) 是"提交已完成"的信号（后端 Publish 在 Commit
+    // 之后发布），单独记入 chatTerminatedSeen——终态对账（M4）只认它；
+    // turn.completed 早于 Commit，只置 terminalSeen（吸收判定用），不能当
+    // 对账起点（此刻刷新必然缺最终行，QA 2026-11-14 闪屏根因）。
     if (event.kind === "chat.changed" && payload && payload.running === false) {
+      if (!liveTurn.terminalSeen) terminalSeenAt = Date.now();
       liveTurn.terminalSeen = true;
+      liveTurn.chatTerminatedSeen = true;
       return;
     }
     if (["turn.completed", "turn.interrupted", "turn.failed"].includes(event.kind)) {
+      if (!liveTurn.terminalSeen) terminalSeenAt = Date.now();
       liveTurn.terminalSeen = true;
     }
   }
@@ -681,14 +848,66 @@ export function createGUIClient(options) {
       const durableUserTexts = new Set((base.conversation || [])
         .filter(message => message?.role === "user" && !message?.optimistic_client_msg_id)
         .map(message => normalizeText(message?.content)));
-      pendingSubmissions = pendingSubmissions.filter(item =>
-        item.sessionID !== base.session?.id ||
-        !durableUserTexts.has(normalizeText(item.text)));
+      const surviving = [];
+      for (const item of pendingSubmissions) {
+        if (item.sessionID !== base.session?.id ||
+          !durableUserTexts.has(normalizeText(item.text))) {
+          surviving.push(item);
+          continue;
+        }
+        // 陈旧回声回收同样要进身份记忆：这条权威行就是这笔提交的用户行（只是
+        // 持久行不带 client_msg_ids、按身份的认领永远不会来）。迟到的
+        // turn.started（重放窗口/事件迟到）领取时才能接回身份链，否则 reducer
+        // 会为同一段输入再画一条 turn:*:user 临时行——相邻两行同文
+        // （QA 2026-11-13 M2）。回收本身（撤乐观行）不变：运行中绝不按内容回收
+        // 的队列语义边界原样保留。
+        claimedSubmissions.push({ clientMsgID: item.clientMsgID, text: item.text, sessionID: item.sessionID });
+        if (claimedSubmissions.length > CLAIMED_SUBMISSIONS_LIMIT) {
+          claimedSubmissions = claimedSubmissions.slice(-CLAIMED_SUBMISSIONS_LIMIT);
+        }
+      }
+      pendingSubmissions = surviving;
     }
-    pendingSubmissions = pendingSubmissions.filter(item =>
-      item.sessionID === base.session?.id &&
-      !claimPendingByIdentity(authorityIDs, item.clientMsgID)
-    );
+    // 身份认领：被权威认领的 pending 就地移入 claimedSubmissions（身份记忆），
+    // 而不是直接丢弃——turn.started 迟到时还要靠它接回身份链（见上）。
+    const stillPending = [];
+    for (const item of pendingSubmissions) {
+      if (item.sessionID !== base.session?.id) {
+        stillPending.push(item);
+        continue;
+      }
+      if (claimPendingByIdentity(authorityIDs, item.clientMsgID)) {
+        claimedSubmissions.push({ clientMsgID: item.clientMsgID, text: item.text, sessionID: item.sessionID });
+        if (claimedSubmissions.length > CLAIMED_SUBMISSIONS_LIMIT) {
+          claimedSubmissions = claimedSubmissions.slice(-CLAIMED_SUBMISSIONS_LIMIT);
+        }
+        continue;
+      }
+      // 当前回合行认领自己的空闲提交（M2 快照先行窗口）：权威里已有
+      // turn_id === chat.request_id 的本轮用户行、且恰有一条**空闲提交**
+      // （queuedAtStart=false）正文同文时，该行就是这条提交的回合行——
+      // 认领，撤乐观行。为什么不走"运行中按内容回收"（9f7dcb8a 边界）：
+      // 那条判例禁的是把滞留回声/队列提交按正文错认——这里被认领的只能是
+      // 空闲提交（它必然就是当前回合的输入；运行中再提交的都是
+      // queuedAtStart=true，永远不在认领之列），且行身份有 turn_id 钉死
+      // 到当前回合，不是裸正文匹配。
+      if (chat.running && !item.queuedAtStart) {
+        const requestTurnID = String(chat.request_id || "");
+        if (requestTurnID !== "" &&
+          (base.conversation || []).some(message =>
+            message?.role === "user" && !message?.optimistic_client_msg_id &&
+            String(message?.turn_id || "") === requestTurnID &&
+            normalizeText(message?.content) === normalizeText(item.text))) {
+          claimedSubmissions.push({ clientMsgID: item.clientMsgID, text: item.text, sessionID: item.sessionID });
+          if (claimedSubmissions.length > CLAIMED_SUBMISSIONS_LIMIT) {
+            claimedSubmissions = claimedSubmissions.slice(-CLAIMED_SUBMISSIONS_LIMIT);
+          }
+          continue;
+        }
+      }
+      stillPending.push(item);
+    }
+    pendingSubmissions = stillPending;
 
     const conversation = (base.conversation || []).filter(message => !message?.optimistic_client_msg_id);
     const optimisticQueue = [];
@@ -730,13 +949,6 @@ export function createGUIClient(options) {
 // 身份 = request_id === turnID 的 message.added 绑定的真实 id / client_msg_ids；
 // 正文相等只在没有任何身份（旧数据）时兜底，且必须排除回合开始基线里的旧行，
 // 否则重发同一 prompt 时旧 user/旧 assistant 会把新 liveTurn 误判为已持久化。
-// normalizeText 折叠空白后取齐两端：流式草稿与持久正文在空白上可能不同
-// （markdown 规范化、换行合并），逐字节比较会把"已到位"误判成"未到位"，
-// 于是 overlay 把流式行再画一遍——完成时刻的回答重复。
-function normalizeText(value) {
-  return String(value || "").replace(/\s+/g, " ").trim();
-}
-
 // claimPendingByIdentity 是提交认领的唯一身份判定入口：pending 提交是否被
 // 权威事实认领，只看 client_msg_id 命中权威集合（权威行/权威队列/client 载荷
 // 采集到的任何 ID 集合），绝不按正文猜身份。正文相等只在完全没有任何身份
@@ -774,7 +986,10 @@ function userRowTextMatch(message, liveTurn) {
 // （durableTurnAcked）与 overlay 去重（overlayLiveTurn）共用，保证确认与去重
 // 不会给出两套答案。优先级：durable 身份（message.added 带来的真实 id /
 // client_msg_ids）→ 无 durable 身份时权威行 client_msg_ids 命中提交链身份
-// （turn.started 认领的 clientMsgID）→ 两者全无（旧数据）才退回正文兜底。
+// （turn.started 认领的 clientMsgID）→ 权威行 turn_id 命中本轮（M2 单一身份
+// 源，contract/protocol/message.go；raw/恢复路径的行没有 client_msg_ids，
+// turn_id 是唯一可靠身份——QA 2026-11-14 C1/B2/A4 loading 期闪现）→ 两者全无
+// （旧数据）才退回正文兜底。
 function userRowOnAuthority(message, liveTurn) {
   if (message?.role !== "user") return false;
   if (liveTurn.durableUser) return liveUserMatch(message, liveTurn);
@@ -784,6 +999,8 @@ function userRowOnAuthority(message, liveTurn) {
       liveTurn.submissionClientMsgID)) {
     return true;
   }
+  const rowTurnID = String(message?.turn_id || "");
+  if (rowTurnID !== "" && rowTurnID === String(liveTurn.turnID || "")) return true;
   return userRowTextMatch(message, liveTurn);
 }
 
@@ -850,13 +1067,26 @@ function contentCoveredByAuthority(authoritative, role, content, excludeIDs) {
 // 以快照权威版本为准，跳过不插）。
 function overlayLiveTurn(candidate, liveTurn) {
   const authoritative = candidate.conversation || [];
-  const userPresent = authoritative.some(message => userRowOnAuthority(message, liveTurn));
+  // 本轮真实用户行是否已在权威投影里（身份判定，排除 turn:*:user 临时行本身）。
+  // turn.started 的 reducer 会先画出 turn:<turn_id>:user 临时行（raw 路径的唯一
+  // 用户行投影）；但当权威快照**先于** turn.started 带回了本轮真实用户行
+  // （mid-turn 快照 / 富视图窗口），临时行就成了它的第二份投影——不去掉就是
+  // 相邻两行同文（QA 2026-11-13 M2）。真实行按身份（durable id / client_msg_id）
+  // 认定，正文兜底沿用 userRowOnAuthority 的既有链。
+  const provisionalUserID = `turn:${liveTurn.turnID}:user`;
+  const realUserPresent = authoritative.some(message =>
+    !message?.optimistic_client_msg_id &&
+    userRowOnAuthority(message, liveTurn) && String(message?.id || "") !== provisionalUserID);
+  const userPresent = realUserPresent ||
+    authoritative.some(message => userRowOnAuthority(message, liveTurn));
   const assistantRowID = `turn:${liveTurn.turnID}:assistant`;
   const assistantSettled = authoritative.some(message => assistantSettledRow(message, liveTurn));
   const presentIDs = new Set(authoritative
     .map(message => String(message?.id || ""))
     .filter(Boolean));
-    const conversation = [...authoritative];
+    const conversation = [...realUserPresent
+      ? authoritative.filter(message => String(message?.id || "") !== provisionalUserID)
+      : authoritative];
     for (const row of liveTurn.rows) {
       const rowID = String(row?.id || "");
       if (rowID.startsWith("turn:")) {

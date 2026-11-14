@@ -717,6 +717,8 @@ test("terminal seen with unsettled authority rows forces one durable reconcile (
     },
     onSnapshot() {},
     onIncremental() {},
+    terminalChatWaitMs: 0,
+    terminalReconcileRetries: 0,
     onError: error => { throw error; }
   });
 
@@ -736,6 +738,8 @@ test("terminal seen with unsettled authority rows forces one durable reconcile (
     protocol_version: 1, seq: 3, delivery_seq: 3, revision: 4, request_id: "T1", kind: "turn.completed",
     payload: { turn_id: "T1" }
   });
+  // 对账已排到链尾（chatWait=0）：排空链再断言。
+  await new Promise(resolve => setTimeout(resolve, 40));
   assert.ok(sessionEventsCalls >= 1, "终态已见但权威行未到位时，必须主动按 durable 源对账一次");
   assert.equal(client.current().conversation.length, 2, "对账后的权威快照收编本轮行");
   assert.equal(client.current().session.id, "session-a");

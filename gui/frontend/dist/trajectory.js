@@ -17,7 +17,7 @@ import {
   compactionRangeText,
   compactionReasonLabel
 } from "./compaction-format.js";
-import { renderToolIODetail, toolInvocationSummary } from "./components.js";
+import { renderToolIODetail, settledToolStatus, toolInvocationSummary } from "./components.js";
 
 // 既有调用方从本模块取区间渲染（口径的唯一实现在 compaction-format.js）。
 export { compactionRangeText };
@@ -77,7 +77,8 @@ export function trajectoryKindIcon(kind, size = 13) {
 //   role=error      → error  错误响应
 //   role=system     → system 系统消息（SYSTEM）
 //   其它/未知       → notice 兜底
-export function buildTrajectory(messages = []) {
+export function buildTrajectory(messages = [], options = {}) {
+  const turnRunning = options.turnRunning === true;
   const records = [];
   // 配对键 = 框架 tool-call id：tool.started 与 tool_result 携带同一个 id（恢复
   // 历史同样取 toolCall.ID）。按名字回退会把同名并发工具错配成一行，属于前端
@@ -134,6 +135,7 @@ export function buildTrajectory(messages = []) {
         target.output = tool.error || tool.result || message.content || "";
         target.status = tool.error ? "error" : (tool.status === "error" || tool.status === "failed" ? "error" : "success");
         target.duration = tool.duration || target.duration;
+        target.outputAttached = true;
         target.resultRef = tool.result_ref || "";
         target.truncated = Boolean(tool.truncated);
         target.totalChars = Number(tool.total_chars) || 0;
@@ -172,9 +174,20 @@ export function buildTrajectory(messages = []) {
         : (tool.status === "running" || tool.status === "pending" ? "running" : "success"),
       duration: tool.duration || 0,
       startedAt: createdAt,
+      outputAttached: isOutput || Boolean(tool.result || tool.error),
       resultRef: tool.result_ref || "",
       truncated: Boolean(tool.truncated),
       totalChars: Number(tool.total_chars) || 0
+    });
+  }
+  // 配对全部结束后统一收敛（判据唯一在 components.settledToolStatus，对话页
+  // 同源）：没有结果行、回合也已结束的调用停在已中断，不再永久 RUN
+  // （2026-11-12 事故：轨迹页四条早期工具调用永远转圈）。
+  for (const record of records) {
+    if (record.kind !== "tool") continue;
+    record.status = settledToolStatus(record.status, {
+      outputAttached: record.outputAttached === true,
+      turnRunning
     });
   }
   return records;
@@ -1112,6 +1125,7 @@ function statusClassName(status) {
   if (status === "error" || status === "failed") return "is-error";
   if (status === "running" || status === "pending") return "is-running";
   if (status === "success") return "is-success";
+  if (status === "interrupted" || status === "cancelled" || status === "canceled" || status === "unknown") return "is-info";
   return "is-info";
 }
 
@@ -1119,6 +1133,11 @@ function statusLabelOf(status) {
   if (status === "error" || status === "failed") return "ERR";
   if (status === "running" || status === "pending") return "RUN";
   if (status === "success") return "OK";
+  // settledToolStatus 的终态（回合结束仍未配对的调用）与 Go 历史投影的
+  // unknown：轨迹行给短码，详情面板同码（不谎报 OK，也不再永久 RUN）。
+  if (status === "interrupted") return "STOP";
+  if (status === "cancelled" || status === "canceled") return "STOP";
+  if (status === "unknown") return "UNK";
   return "—";
 }
 

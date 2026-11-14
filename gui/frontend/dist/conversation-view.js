@@ -3,6 +3,7 @@ import { createEmbedFrameBuffer } from "./embed-buffering.js";
 import { hydrateMessageImages } from "./message-images.js";
 import { markEntering, prefersReducedMotion } from "./motion.js";
 import { animateSpring } from "./spring-motion.js";
+import { normalizeText } from "./protocol.js";
 
 const BOTTOM_THRESHOLD = 72;
 // AUTO_HISTORY_STEP_DIVISOR 决定「滚到顶自动翻更早」一次读回多少行：窗口的
@@ -81,6 +82,53 @@ export function conversationRenderProbe({
   };
 }
 
+// countGenuineArrivals 从"本帧新 key 行"里扣除**身份换装**行：内容与上一帧
+// 已有行完全一致（role+规范化正文同指纹）、只是换了 key 的行（M2 收编瞬间
+// turn:*:user → message-N）是同一事实换了身份，不是新内容到达。
+// 为什么不比 html：行 html 内嵌 key/元数据，换 key 必然 html 不同——按内容
+// 指纹判，normalizeText 与 client-state 同源（判据单一实现）。
+export function countGenuineArrivals(newItems, previousMessageSignatures) {
+  const items = Array.isArray(newItems) ? newItems : [];
+  const signatures = previousMessageSignatures instanceof Set
+    ? previousMessageSignatures
+    : new Set();
+  let swapped = 0;
+  for (const item of items) {
+    if (!item?.message) continue;
+    const signature = `${item.message.role}\u0000${normalizeText(item.message?.content)}`;
+    if (signatures.has(signature)) swapped += 1;
+  }
+  return items.length - swapped;
+}
+
+// conversationRenderSignature 是"对话区是否真的变了"的幂等签名（append-only
+// 渲染路径，2026-11-14 用户裁决）：快照内容一致时跳过整份对话区渲染——
+// snapshot.changed / 兜底刷新拉回的快照若与当前帧一致，重渲一遍纯属浪费
+// （"插入一次就刷新一次组件"的实感来源）。签名覆盖对话区可见面：每行的
+// id/role/正文长度 + 行序 + chat 运行态 + 队列深度 + 交互卡身份。行序参与
+// 签名（append-only 语义下错位也是变化）。
+export function conversationRenderSignature(snapshot) {
+  const rows = Array.isArray(snapshot?.conversation) ? snapshot.conversation : [];
+  const parts = [];
+  for (const message of rows) {
+    parts.push(`${message?.id || ""}|${message?.role || ""}|${String(message?.content || "").length}`);
+  }
+  const chat = snapshot?.chat || {};
+  parts.push(`running=${Boolean(chat.running)}`);
+  parts.push(`queued=${Number(chat.queued_count || 0)}`);
+  parts.push(`interaction=${snapshot?.interaction?.id || ""}`);
+  return `${snapshot?.session?.id || ""}#${parts.join("|")}`;
+}
+
+// shouldAnimateEnter 是入场动画的唯一判据：真到达 1-2 行才播（新内容出现的
+// 既有体验）；0 条真到达（纯换装帧）与批量到达（翻页/换会话整帧）不播。
+export function shouldAnimateEnter({ repaintBoundary, existingKeyCount, arrivalCount }) {
+  return !repaintBoundary &&
+    Number(existingKeyCount || 0) > 0 &&
+    Number(arrivalCount || 0) > 0 &&
+    Number(arrivalCount || 0) <= 2;
+}
+
 export function createConversationView(container, options = {}) {
   const htmlByKey = new Map();
   let payloads = new Map();
@@ -93,6 +141,13 @@ export function createConversationView(container, options = {}) {
   let activeHadContent = false;
   let previousStreaming = false;
   let editor = null;
+  // 上一帧的消息内容指纹（role+规范化正文）：识别「身份换装」——同文行换了
+  // key（M2 收编：turn:*:user → message-N）。换装是同一事实换了身份，不是
+  // 新内容到达，入场动画会把同文行整行闪一遍（2026-11-14 用户报告的对话区
+  // 刷新闪屏）。会话切换时随 htmlByKey 一并清空。
+  let previousMessageSignatures = new Set();
+  // 行级重建计数（诊断面，读法见 dataset.renderStats）。
+  const renderStats = { last: { patched: 0, replaced: 0, appended: 0 }, total: { patched: 0, replaced: 0, appended: 0, renders: 0 } };
   const sentinel = document.createElement("div");
   sentinel.className = "conversation-sentinel";
   sentinel.dataset.conversationSentinel = "top";
@@ -301,6 +356,7 @@ export function createConversationView(container, options = {}) {
         // expanded states under colliding IDs. A session boundary is therefore a
         // full row rebuild, never a keyed patch.
         htmlByKey.clear();
+        previousMessageSignatures = new Set();
         for (const node of container.querySelectorAll?.("[data-conversation-key]") || []) {
           embedBuffer.release(node);
           node.remove();
@@ -313,17 +369,41 @@ export function createConversationView(container, options = {}) {
           .filter(Boolean)
       );
       const newItemCount = model.items.filter(item => !existingKeys.has(item.key)).length;
+      const newItems = model.items.filter(item => !existingKeys.has(item.key));
+      const arrivalCount = countGenuineArrivals(newItems, previousMessageSignatures);
+      const animateEnter = shouldAnimateEnter({
+        repaintBoundary, existingKeyCount: existingKeys.size, arrivalCount
+      });
       // 流式标记：会话还在跑的时候一帧都不许新建（见 embed-buffering.js 的
       // shouldDeferMount）。chat-view.js 传的是 chat.running。
       embedBuffer.setStreaming(Boolean(options.streaming));
       container.setAttribute?.("aria-busy", options.streaming ? "true" : "false");
       container.dataset.streamPhase = streamPhase;
-      reconcile(container, model.items, htmlByKey, payloads, {
+      const reconcileStats = reconcile(container, model.items, htmlByKey, payloads, {
         streaming: Boolean(options.streaming),
         streamPhase,
         embedBuffer,
-        animateEnter: !repaintBoundary && existingKeys.size > 0 && newItemCount > 0 && newItemCount <= 2
-      });
+        animateEnter
+      }) || { patched: 0, replaced: 0, appended: 0 };
+      // 行级重建计数暴露给诊断面（AX/控制台可读）：本帧与累计两套读数，
+      // "收尾还有一次刷新"从此有硬读数可查（patched 是增量，replaced 是整行重建）。
+      renderStats.last = reconcileStats;
+      renderStats.total.patched += reconcileStats.patched;
+      renderStats.total.replaced += reconcileStats.replaced;
+      renderStats.total.renders += 1;
+      container.dataset.renderStats =
+        `last:p${reconcileStats.patched}/r${reconcileStats.replaced}` +
+        `;total:p${renderStats.total.patched}/r${renderStats.total.replaced}/n${renderStats.total.renders}` +
+        `;rk:${(reconcileStats.replacedKeys || []).join(",") || "-"}` +
+        `;pk:${(reconcileStats.patchedKeys || []).join(",") || "-"}`;
+      // 同一读数也进轮轴的可访问名（AX 可读面：计算机使用的黑盒验收靠它取数，
+      // data-* 在纯 div 上不进 AX 树）。
+      const statsRail = (container.parentElement || container)
+        .querySelector('[aria-label^="会话内用户输入索引"]');
+      if (statsRail) {
+        statsRail.setAttribute("aria-label",
+          `会话内用户输入索引：rs last:p${reconcileStats.patched}/r${reconcileStats.replaced} total:p${renderStats.total.patched}/r${renderStats.total.replaced}/n${renderStats.total.renders} rk:${(reconcileStats.replacedKeys || []).join(",") || "-"} pk:${(reconcileStats.patchedKeys || []).join(",") || "-"}`);
+      }
       // 用户消息随行图片：结构渲染完就把 ref 注水成可显示的缩略图。注水按 ref
       // 缓存（message-images.js），流式期间每帧调一次也不会重复打 RPC；第一次
       // 进会话/换会话时同理。
@@ -367,6 +447,12 @@ export function createConversationView(container, options = {}) {
       });
       probe.maxRowKey = tallestRow.key;
       probe.gapAfterKey = largestGap.afterKey;
+      probe.animateEnter = animateEnter;
+      // 指纹随本帧落定：下一帧的换装判定拿它当基线。
+      previousMessageSignatures = new Set(
+        model.items.filter(item => item.message)
+          .map(item => `${item.message.role}\u0000${normalizeText(item.message?.content)}`)
+      );
       const previousProbe = globalThis.__SEELEX_CONVERSATION_PROBE__;
       globalThis.__SEELEX_CONVERSATION_PROBE__ = {
         current: probe,
@@ -385,6 +471,11 @@ export function createConversationView(container, options = {}) {
       }
       // 几何来自 DOM：加载更早历史/增量新消息/换行后线表自动重建。
       wheel.refresh();
+      // 收尾不播动画（2026-11-14 用户裁决 append-only）：streaming→idle 的
+      // 转换本身不是内容变化——最后一行的 opacity/位移 spring 被用户感知为
+      // "最后输出完了还有一次刷新/闪屏"。终态呈现由 keyed 渲染的幂等 diff
+      // 完成（内容没变行不动），animateThinkingUpdate 保留（它只清 thinking
+      // 折叠态，不动正文行）。
       followsTail = isNearBottom(container);
       if (repaintBoundary && shouldFollowTail(options.scrollMode || "auto", before.followsTail)) {
         const settleTail = () => settleConversationTailAtSessionBoundary(container, true);
@@ -499,6 +590,9 @@ async function handleAction(event, getPayloads, options) {
 function reconcile(container, items, htmlByKey, payloads, buffers = {}) {
   const embedBuffer = buffers.embedBuffer;
   const streaming = Boolean(buffers.streaming);
+  // 行级重建统计（诊断，2026-11-14 "收尾闪现一次"定位）：patched = 只换 body；
+  // replaced = 整行 replaceWith（key 换代或外壳变化）；appended = 新行入场。
+  const stats = { patched: 0, replaced: 0, appended: 0, replacedKeys: [], patchedKeys: [] };
   const existing = new Map([...container.children]
     .filter(node => node.dataset.conversationKey)
     .map(node => [node.dataset.conversationKey, node]));
@@ -517,6 +611,8 @@ function reconcile(container, items, htmlByKey, payloads, buffers = {}) {
         // 流式正文更新只替换稳定消息的 body；外壳、操作按钮、reasoning 展开态
         // 和焦点所在的 article 身份都保留，绝不按 token 重建整条消息。
         patchMessageBody(node, replacement, payloads, embedBuffer, { streaming });
+        stats.patched += 1;
+        stats.patchedKeys.push(String(item.key).slice(0, 28));
       } else if (node) {
         const wasCursor = node === cursor;
         const uiState = captureUIState(node);
@@ -526,6 +622,8 @@ function reconcile(container, items, htmlByKey, payloads, buffers = {}) {
         node.replaceWith(replacement);
         restoreUIState(replacement, uiState, payloads);
         if (wasCursor) cursor = replacement;
+        stats.replaced += 1;
+        stats.replacedKeys.push(String(item.key).slice(0, 28));
       } else {
         // 新出现的条目（新消息 / 一次新的工具过程）入场一次：keyed reconcile
         // 只在**首次插入**时挂类，后续流式替换不重播（否则工具面板会一直闪）。
@@ -556,6 +654,7 @@ function reconcile(container, items, htmlByKey, payloads, buffers = {}) {
     cursor = next;
   }
   for (const key of [...htmlByKey.keys()]) if (!desired.has(key)) htmlByKey.delete(key);
+  return stats;
 }
 
 function animateToolDomainUpdate(node) {
@@ -580,14 +679,12 @@ function animateThinkingUpdate(node) {
 }
 
 function settleCompletedTurn(container) {
+  // 收尾不再对最后一行播 spring 动画（2026-11-14 用户裁决 append-only）：
+  // streaming→idle 转换不是内容变化，opacity/位移动画被感知为"输出完了又刷
+  // 一次"。终态呈现由 keyed 渲染幂等 diff 完成；thinking 折叠态清理保留。
   if (!container || prefersReducedMotion()) return;
   const assistant = [...container.querySelectorAll(".message.assistant")].at(-1);
   if (!assistant) return;
-  const body = assistant.querySelector(".message-body") || assistant;
-  animateSpring(body, "settle", [
-    { opacity: .86, transform: "translateY(4px)" },
-    { opacity: 1, transform: "translateY(0)" }
-  ], { fill: "none" });
   animateThinkingUpdate(assistant);
 }
 
@@ -600,17 +697,52 @@ function messageBodyBounds(html) {
   return { start, end, endMarker: end + "<!--/seelex-message-body-->".length };
 }
 
-// canPatchMessageBody 只比较 body 以外的稳定外壳。同一 message key 的 content 增长
-// 可以走局部 patch；角色、元数据、操作按钮或邻接状态改变时仍走 keyed 替换。
+// messageActionsBounds 界定用户行的操作按钮块（`.message-actions`，以
+// `<!--/seelex-message-actions-->` 收尾）。它的可编辑态随回合收尾变化
+// （流式期「不可编辑」→ 收尾后「编辑」），是**内容面的状态**而不是行身份——
+// 不该引发整行重建（2026-11-14 收尾刷新定谳：rk:message:message-2）。
+function messageActionsBounds(html) {
+  const value = String(html || "");
+  const start = value.indexOf('<div class="message-actions"');
+  if (start < 0) return null;
+  const endMarker = "<!--/seelex-message-actions-->";
+  const end = value.indexOf(endMarker, start);
+  if (end < 0) return null;
+  return { start, end, endMarker: end + endMarker.length };
+}
+
+// canPatchMessageBody 只比较 body 与 actions 以外的稳定外壳。同一 message key 的
+// content 增长可以走局部 patch；actions 块的差异单独放行（由 patchMessageActions
+// 原地换掉那两个按钮）；角色/元数据/邻接状态改变时仍走 keyed 替换。
 export function canPatchMessageBody(previousHtml, nextHtml) {
   const previous = messageBodyBounds(previousHtml);
   const next = messageBodyBounds(nextHtml);
   if (!previous || !next) return false;
   const previousStart = String(previousHtml).slice(0, previous.start);
   const nextStart = String(nextHtml).slice(0, next.start);
-  const previousEnd = String(previousHtml).slice(previous.endMarker);
-  const nextEnd = String(nextHtml).slice(next.endMarker);
-  return previousStart === nextStart && previousEnd === nextEnd;
+  if (previousStart !== nextStart) return false;
+  const previousActions = messageActionsBounds(previousHtml);
+  const nextActions = messageActionsBounds(nextHtml);
+  // actions 存在性必须一致（一边有、一边没有 = 结构变化，走整行替换）。
+  if (Boolean(previousActions) !== Boolean(nextActions)) return false;
+  const trimActions = (html, bodyBounds, actions) => {
+    if (!actions) return String(html).slice(bodyBounds.endMarker);
+    return String(html).slice(bodyBounds.endMarker, actions.start) +
+      String(html).slice(actions.endMarker);
+  };
+  return trimActions(previousHtml, previous, previousActions) ===
+    trimActions(nextHtml, next, nextActions);
+}
+
+// patchMessageActions 原地换掉操作按钮块（内容面状态：可编辑/不可编辑）。
+// 只重建这两个按钮，不动整行 DOM——收尾不再触发用户行整行重建。
+function patchMessageActions(node, replacement) {
+  const currentActions = node.querySelector?.(".message-actions");
+  const nextActions = replacement?.querySelector?.(".message-actions");
+  if (!currentActions || !nextActions) return false;
+  if (currentActions.innerHTML === nextActions.innerHTML) return false;
+  currentActions.replaceWith(nextActions);
+  return true;
 }
 
 function patchMessageBody(node, replacement, payloads, embedBuffer, options = {}) {
@@ -620,6 +752,9 @@ function patchMessageBody(node, replacement, payloads, embedBuffer, options = {}
   const uiState = captureUIState(node);
   embedBuffer?.adopt(node, replacement, { streaming: Boolean(options.streaming) });
   currentBody.replaceChildren(...nextBody.childNodes);
+  // 操作按钮的可编辑态随回合收尾变化：原地换这两个按钮（同一行身份、同一位置），
+  // 不重建整行（收尾不再闪一下）。
+  patchMessageActions(node, replacement);
   restoreUIState(node, uiState, payloads);
   return true;
 }

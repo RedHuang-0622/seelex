@@ -1036,3 +1036,36 @@ test("轨迹视图接线：左侧 listbox 选择驱动右侧 inspector", async (
   assert.match(source, /--trajectory-axis-height/);
   assert.match(source, /--trajectory-results-width/);
 });
+
+// ── 2026-11-12 事故回归：历史工具调用永久"运行中" ──────────────────────
+// 回合被杀/结果丢失时，transcript 留下没有 tool_result 的 tool_call。轨迹页
+// 必须把它们收敛成终态（interrupted），不能在回合已结束（turnRunning=false）
+// 之后还一直转 RUN；结果已配对、或回合仍在跑（turnRunning=true）的保持原状。
+test("buildTrajectory：回合结束后未配对的工具调用收敛为已中断", () => {
+  const messages = [
+    { id: "m1", role: "user", content: "搜下面试 skill", created_at: "2026-11-12T21:06:36+08:00" },
+    { id: "m2", role: "assistant", created_at: "2026-11-12T21:06:45+08:00", tool: { id: "call-a", name: "bash", arguments: "{\"cmd\":\"ls\"}", status: "success" } },
+    { id: "m3", role: "tool_result", created_at: "2026-11-12T21:07:35+08:00", tool: { id: "call-a", name: "bash", result: "{\"exit_code\":0}", status: "success", duration: 49000 } },
+    { id: "m4", role: "assistant", created_at: "2026-11-12T21:08:30+08:00", tool: { id: "call-b", name: "bash", arguments: "{\"cmd\":\"curl\"}", status: "running" } },
+    { id: "m5", role: "assistant", created_at: "2026-11-12T21:10:43+08:00", tool: { id: "call-c", name: "bash", arguments: "{}", status: "success" } },
+    { id: "m6", role: "tool_result", created_at: "2026-11-12T21:10:45+08:00", tool: { id: "call-c", name: "bash", result: "ok", status: "success", duration: 2100 } }
+  ];
+
+  const cold = buildTrajectory(messages, { turnRunning: false });
+  const byTool = new Map(cold.filter(r => r.kind === "tool").map(r => [r.toolID, r]));
+  assert.equal(byTool.get("call-a").status, "success");
+  assert.equal(byTool.get("call-b").status, "interrupted", "没有结果行且回合已结束：必须收敛为已中断，不能永远 RUN");
+  assert.equal(byTool.get("call-c").status, "success");
+
+  const live = buildTrajectory(messages, { turnRunning: true });
+  const liveByTool = new Map(live.filter(r => r.kind === "tool").map(r => [r.toolID, r]));
+  assert.equal(liveByTool.get("call-b").status, "running", "回合还在跑：保持运行中");
+});
+
+test("buildTrajectory：旧签名（无 options）保持兼容，未配对调用收敛为已中断", () => {
+  const messages = [
+    { id: "m1", role: "assistant", tool: { id: "call-x", name: "bash", status: "pending" } }
+  ];
+  const records = buildTrajectory(messages);
+  assert.equal(records[0].status, "interrupted");
+});

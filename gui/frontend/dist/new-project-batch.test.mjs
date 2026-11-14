@@ -32,7 +32,9 @@ test("project creation has a routable session before the split write", () => {
 
 test("binding a project refreshes the authoritative workspace projection", () => {
   const bindBlock = app.match(/async function bindWorkspaceAndStart\(workspaceID\)[\s\S]*?\n\}/)?.[0] || "";
-  const loading = bindBlock.indexOf('chatView.renderSessionLoading("switching")');
+  // 加载态经由共用开关 enterSessionSwitchLoading（内部含 renderSessionLoading
+  // 与切换在途守卫，见 new-session-switch-loading.test.mjs）。
+  const loading = bindBlock.indexOf("enterSessionSwitchLoading()");
   const begin = bindBlock.indexOf("await beginNewSession()");
   const bind = bindBlock.indexOf("await invoke(\"BindWorkspace\"");
   const refresh = bindBlock.indexOf("await refresh(");
