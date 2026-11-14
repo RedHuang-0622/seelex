@@ -12,7 +12,9 @@ runtime 投影和发布顺序，assembly Host adapter 只提供现有状态机�
 - 为并发 tool calls 分配稳定唯一 ID；
 - 按 turn/name/arguments 将 start 与 complete 配对；
 - 开始/完成帧用 kernel task 返回的 canonical `call_id` 与 transcript
-  `message_id` 投影；桥分配的 hook id 只用于 FIFO 配对，不得冒充持久身份；
+  `message_id` 投影；桥分配的 hook id 只用于 FIFO 配对，并在内核侧领取一条
+  待处理 provider call。相同 name/arguments 的并发调用仍各自对应不同 call，
+  不得冒充持久身份或共享可见行；
 - 串联 LLM complete、tool start/complete 和 iteration complete；
 - 固定 tool start/complete 的 active/background、request fallback、结果归档和事件顺序；
 - 完成帧**不携带**任何工具分类读数（历史上的 `ToolKindOf` 端口已退役，
@@ -66,7 +68,8 @@ type Deps struct {
 2. Seele 调用 `OnToolComplete`；`Bridge` 取出同键 FIFO ID，并调用
    Application `HandleToolComplete`，后者负责工具消息、transcript、Runtime 与事件投影。
    `ProjectionApplication` 随后把 transcript 解析出的真实 call id / message id
-   交给 start/result 两个可见行，保证整份刷新前后身份一致。
+   交给 start/result 两个可见行。内核按 start 时的 hook ID 保留领取关系，
+   即使多个调用同名同参数，也不会把它们的 start/complete 错配到同一身份。
 3. Session-backed 引擎在每次 ReAct 迭代结束时先应用 budget，再检查排队输入；
    非 Session-backed 路径在继续前修复 provider history，失败时记录 context failure 并停止。
 
