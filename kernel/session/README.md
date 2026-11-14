@@ -61,6 +61,12 @@ Store 只返回原始事件、head 与 lifecycle 事实；Kernel、Host 和 Fork
 ID 不再各写一份。用户行的提交身份（`client_msg_ids`）随行投影：快照/冷恢复的
 权威行据此按身份认领前端乐观行，不退化成正文猜测（M1）。
 
+历史投影的工具状态只说真话（2026-11-12 口径）：tool_call 行按 tool_call_id 与
+同流里的 tool_output 行配对——配到的投 `success`（错误语义由结果行携带、前端
+按行合并），没配到的（回合被杀、结果行丢失）投 `unknown`，不再谎报成功；判据
+唯一在 `toolCallHistoryStatus`。"没有终态的调用在界面上如何收敛"（已中断）
+是呈现层判据，唯一实现在前端 `settledToolStatus`（对话页与轨迹页同源）。
+
 ### 时序图：持久化一次会话
 
 ```mermaid
@@ -187,6 +193,7 @@ context 的 `forked_from` 原始 JSON，重启后仍能恢复血缘；store 不�
 - `func (c *Coordinator) userInputResultRefLocked(sessionID, content string) string`
 - `func (c *Coordinator) conversationFromTranscriptLocked(events []model.TranscriptEvent) []model.Message` — conversationFromTranscriptLocked 从指定会话 transcript 事件重建可见对话
 - `func messageKindForEvent(event model.TranscriptEvent) string` — messageKindForEvent 把事件类别映射为可见消息的多线谱类别；旧数据 Kind 为空时
+- `func toolCallHistoryStatus(callID string, answered map[string]bool) dto.ToolEventStatus` — toolCallHistoryStatus 是"历史里一条 tool_call 没有结果行时是什么状态"的唯一
 - `func (c *Coordinator) engineHistoryFor(sessionID string) []contract.EngineMessage` — engineHistoryFor 返回指定会话引擎历史（会话路由引擎用 HistoryFor；无会话
 - `func (c *Coordinator) SessionRecordLocked(sessionID string, tasks []dto.TaskRecord) model.SessionRecord` — SessionRecordLocked 构建当前会话的归档 record（调用方持有 Core.ViewMu；
 - `func (c *Coordinator) LoadSessionCompactionRecords(location Location, sessionID string) ([]model.ContextCompaction, bool, error)` — LoadSessionCompactionRecords 读取该会话的持久压缩记录（可选能力：未装配该

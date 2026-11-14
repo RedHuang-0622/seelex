@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -269,9 +270,20 @@ func TestDriverDependenciesWiresCatalogAndSnapshot(t *testing.T) {
 	}
 }
 
+// TestDriverSnapshotWithoutViewSessionIsAnError：生命周期端口未装配时，启动
+// 兜底进不了草稿（Draft.Begin 报 Unwired），视图保持为空——此时快照必须报错
+// 并点名缺什么，而不是返回"这个会话什么都没有"的空快照。（端口已装配时启动
+// 会自动进入新草稿，见 TestDriverSnapshotStartsDraftSessionWhenViewStartsEmpty。）
 func TestDriverSnapshotWithoutViewSessionIsAnError(t *testing.T) {
 	reads := &stubReads{snapshot: port.Snapshot{SessionID: "sess-1"}}
-	deps := testDependencies(t, reads, &stubCatalog{}, &stubTurns{}, &stubAnswers{}, &stubLifecycle{}, "")
+	reports := &reportRecorder{}
+	deps, view := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: reads,
+		Turns: &stubTurns{}, Answers: &stubAnswers{},
+	}, DriverOptions{DriverID: "seelex-gui", Report: reports.record})
+	if view == nil {
+		t.Fatalf("DriverDependencies 没有交出驱动侧视图状态")
+	}
 
 	snapshot, err := deps.ViewSnapshot.Snapshot(context.Background())
 	if err == nil {
@@ -282,6 +294,9 @@ func TestDriverSnapshotWithoutViewSessionIsAnError(t *testing.T) {
 	}
 	if reads.snapshotSession != "" {
 		t.Fatalf("没有视图会话时不该向板子发读请求（发了用的是什么会话？）")
+	}
+	if len(reports.messages) == 0 {
+		t.Fatalf("草稿入口未接上（缺 SessionLifecycle）却没有任何上报：启动进不了新会话这件事不能静默")
 	}
 }
 
@@ -441,11 +456,15 @@ func TestMergeProjectedConversationPairsLiveToolRowsAfterAppendIdentityDrift(t *
 	}
 }
 
-func TestDriverSnapshotSelectsMostRecentSessionWhenViewStartsEmpty(t *testing.T) {
-	reads := &stubReads{snapshot: port.Snapshot{SessionID: "sess-new", Rows: []port.Row{}}}
+// TestDriverSnapshotStartsDraftSessionWhenViewStartsEmpty：split GUI 启动时视图
+// 为空，第一屏必须是**新草稿会话**，而不是自动唤醒最近活跃的历史会话。旧兜底
+// （按 LastActiveAt 挑最新行并 resume）让"重启后总是回到上一次退出时的会话"；
+// 用户口径是重启即新会话，历史会话留给侧栏由用户显式恢复（目录仍完整列出，
+// 只是不再决定初始视图）。
+func TestDriverSnapshotStartsDraftSessionWhenViewStartsEmpty(t *testing.T) {
+	reads := &stubReads{snapshot: port.Snapshot{Rows: []port.Row{}}}
 	catalog := &stubCatalog{summaries: []port.SessionSummary{
 		{SessionID: "sess-old", Title: "旧会话", LastActiveAt: time.Date(2026, 11, 4, 1, 0, 0, 0, time.UTC)},
-		{SessionID: "sess-new", Title: "新会话", LastActiveAt: time.Date(2026, 11, 5, 1, 0, 0, 0, time.UTC)},
 	}}
 	lifecycle := &stubLifecycle{}
 	deps, view := DriverDependencies(DriverPortSet{
@@ -457,14 +476,204 @@ func TestDriverSnapshotSelectsMostRecentSessionWhenViewStartsEmpty(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.SessionID() != "sess-new" || reads.snapshotSession != "sess-new" {
-		t.Fatalf("split GUI 没有自动选中最近会话：view=%q read=%q", view.SessionID(), reads.snapshotSession)
+	if len(lifecycle.created) != 1 {
+		t.Fatalf("启动应新建一个草稿会话，实际 session.create %d 次：%+v", len(lifecycle.created), lifecycle.created)
 	}
-	if len(snapshot.Sessions) != 2 {
+	draftID := lifecycle.created[0].SessionID
+	if view.SessionID() != draftID || reads.snapshotSession != draftID {
+		t.Fatalf("启动视图应选中新草稿 %q：view=%q read=%q", draftID, view.SessionID(), reads.snapshotSession)
+	}
+	for _, resumed := range lifecycle.resumed {
+		if resumed == "sess-old" {
+			t.Fatal("启动不得唤醒历史会话（sess-old 被 session.resume）")
+		}
+	}
+	if len(snapshot.Sessions) != 1 {
 		t.Fatalf("初始快照目录 = %+v", snapshot.Sessions)
 	}
-	if len(lifecycle.resumed) == 0 {
-		t.Fatal("自动选中的冷会话没有被 session.resume 唤醒；随后只能得到 HOST_UNREACHABLE")
+}
+
+// ── 草稿入口身份（QA 2026-11-13 发现 4：一发两会话）────────────────────────────
+//
+// QA 实测：一次发送落两个会话目录，两个 sid 都出自 driverDraft.Begin 的铸造点。
+// 根因是 ensureViewSession（每次快照读都调）与 Begin 的 create/resume 窗口
+// （resume 要拉起 sessiond 进程，~1s）之间没有任何串行化：窗口内任何并发快照
+// 轮询都会再走一次 Begin ⇒ 再铸一个 sid ⇒ 双身份。以下两条判据分别钉住
+// "并发窗口只许一个 Begin"与"失败重试复用已铸造的槽"。
+
+// syncReads 是并发安全的读面替身：把请求的 sessionID 原样折回快照（并发
+// 快照轮询判据专用；stubReads 的记账字段不是并发安全的）。
+type syncReads struct {
+	mu sync.Mutex
+}
+
+func (s *syncReads) Snapshot(_ context.Context, sessionID string, _ int) (port.Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return port.Snapshot{SessionID: sessionID}, nil
+}
+
+func (s *syncReads) History(_ context.Context, sessionID string, _ uint64, _ int) (port.HistoryPage, error) {
+	return port.HistoryPage{SessionID: sessionID}, nil
+}
+
+// gatedLifecycle 的 resume 进入后阻塞到放行：模拟 session.resume 拉起 sessiond
+// 进程的真实时延（QA 实测 ~1s），并发快照轮询因此能稳定撞进 Begin 的窗口。
+type gatedLifecycle struct {
+	mu      sync.Mutex
+	created []string
+	resumed []string
+	release chan struct{}
+}
+
+func (g *gatedLifecycle) CreateSession(_ context.Context, request port.CreateSessionRequest) (port.CreateSessionReceipt, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.created = append(g.created, request.SessionID)
+	return port.CreateSessionReceipt{Created: true}, nil
+}
+
+func (g *gatedLifecycle) ResumeSession(_ context.Context, sessionID string) (port.ResumeSessionReceipt, error) {
+	g.mu.Lock()
+	g.resumed = append(g.resumed, sessionID)
+	g.mu.Unlock()
+	if g.release != nil {
+		<-g.release
+	}
+	return port.ResumeSessionReceipt{SessionID: sessionID, State: "active"}, nil
+}
+
+func (g *gatedLifecycle) EvictSession(context.Context, string) (port.EvictSessionReceipt, error) {
+	return port.EvictSessionReceipt{}, nil
+}
+
+func (g *gatedLifecycle) SetSessionPinned(_ context.Context, _ string, pinned bool) (port.PinReceipt, error) {
+	return port.PinReceipt{Pinned: pinned}, nil
+}
+
+// TestDriverSnapshotRacesEnterExactlyOneDraftSession：并发快照轮询撞进 Begin 的
+// create/resume 窗口时，整场只允许一个 Begin、一个铸造 sid。判据对齐 sessiond 侧
+// 同语义实现（kernel/sessionpolicy/draft.go 的草稿槽：一份进入新草稿的意图 =
+// 一个早分配 SID；application/session/draft_entry.go 的 `state.Draft → nil`）。
+func TestDriverSnapshotRacesEnterExactlyOneDraftSession(t *testing.T) {
+	lifecycle := &gatedLifecycle{release: make(chan struct{})}
+	deps, view := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: &syncReads{}, Lifecycle: lifecycle,
+		Turns: &stubTurns{}, Answers: &stubAnswers{},
+	}, DriverOptions{DriverID: "seelex-gui"})
+
+	const racers = 8
+	start := make(chan struct{})
+	results := make(chan error, racers)
+	for i := 0; i < racers; i++ {
+		go func() {
+			<-start
+			snapshot, err := deps.ViewSnapshot.Snapshot(context.Background())
+			if err != nil {
+				results <- err
+				return
+			}
+			if snapshot.Session.ID == "" {
+				results <- errors.New("并发快照返回了空视图会话")
+				return
+			}
+			results <- nil
+		}()
+	}
+	close(start)
+	// 给所有 racer 时间撞进 Begin 的窗口（resume 阻塞中，没有任何 racer 能在
+	// 放行前完成 Begin），再统一放行。
+	time.Sleep(100 * time.Millisecond)
+	close(lifecycle.release)
+
+	for i := 0; i < racers; i++ {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatalf("并发快照不应失败: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("并发快照 10s 内没有返回")
+		}
+	}
+	if len(lifecycle.created) != 1 {
+		t.Fatalf("并发快照轮询只允许一个 Begin（QA 2026-11-13 发现 4：一发两会话），实际 session.create %d 次：%v",
+			len(lifecycle.created), lifecycle.created)
+	}
+	if view.SessionID() != lifecycle.created[0] {
+		t.Fatalf("视图应停在唯一草稿 %q：view=%q", lifecycle.created[0], view.SessionID())
+	}
+}
+
+// TestDriverDraftBeginRetryAfterFailureReusesMintedDraftSlot：Begin 在铸造之后
+// 失败（如 resume 拉不起宿主）时，下一次快照轮询的重试必须复用已铸造的草稿
+// 槽 sid——既不新铸 sid、也不重复 create（板对重复 session.create 显式拒绝）。
+// 否则每次失败重试都遗弃一个 dormant 孤儿行，这正是"一发两会话"的另一条来路。
+func TestDriverDraftBeginRetryAfterFailureReusesMintedDraftSlot(t *testing.T) {
+	lifecycle := &stubLifecycle{resumeErr: errors.New("板暂不可达")}
+	deps, view := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: &syncReads{}, Lifecycle: lifecycle,
+		Turns: &stubTurns{}, Answers: &stubAnswers{},
+	}, DriverOptions{DriverID: "seelex-gui"})
+
+	if _, err := deps.ViewSnapshot.Snapshot(context.Background()); err == nil {
+		t.Fatal("resume 失败时快照应当报错（保持空视图）")
+	}
+	if len(lifecycle.created) != 1 {
+		t.Fatalf("第一次 Begin 只应铸造一个 sid，实际 session.create %d 次：%v", len(lifecycle.created), lifecycle.created)
+	}
+	minted := lifecycle.created[0].SessionID
+	if view.SessionID() != "" {
+		t.Fatalf("Begin 失败后视图应保持为空：view=%q", view.SessionID())
+	}
+
+	if _, err := deps.ViewSnapshot.Snapshot(context.Background()); err == nil {
+		t.Fatal("resume 仍失败时快照应继续报错")
+	}
+	if len(lifecycle.created) != 1 {
+		t.Fatalf("重试必须复用已铸造的草稿槽 sid（不得新铸/重复 create），实际 session.create %d 次：%v",
+			len(lifecycle.created), lifecycle.created)
+	}
+	if len(lifecycle.resumed) != 2 || lifecycle.resumed[0] != minted || lifecycle.resumed[1] != minted {
+		t.Fatalf("两次 Begin 都应 resume 同一个草稿 sid %q：%v", minted, lifecycle.resumed)
+	}
+}
+
+// TestDriverDraftBeginSuccessThenNextBeginMintsFreshSession：槽只覆盖"尚未落地
+// 的意图"。Begin 成功进入视图后槽即消费，下一次显式 Begin（新建会话按钮）仍铸
+// 新会话——按钮幂等由前端自己的 session.draft 门负责（app.js
+// dispatchSessionListAction），驱动不重复第二份判定。
+func TestDriverDraftBeginSuccessThenNextBeginMintsFreshSession(t *testing.T) {
+	lifecycle := &stubLifecycle{}
+	deps, view := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: &syncReads{}, Lifecycle: lifecycle,
+		Turns: &stubTurns{}, Answers: &stubAnswers{},
+	}, DriverOptions{DriverID: "seelex-gui"})
+
+	if _, err := deps.ViewSnapshot.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(lifecycle.created) != 1 {
+		t.Fatalf("启动兜底应建一个草稿，实际 %d 次：%v", len(lifecycle.created), lifecycle.created)
+	}
+	first := lifecycle.created[0].SessionID
+	if view.SessionID() != first {
+		t.Fatalf("启动视图应停在首个草稿 %q：view=%q", first, view.SessionID())
+	}
+
+	if err := deps.Draft.Begin(context.Background()); err != nil {
+		t.Fatalf("显式新建会话: %v", err)
+	}
+	if len(lifecycle.created) != 2 {
+		t.Fatalf("成功进入草稿后，下一次显式 Begin 仍应铸新会话，实际 session.create %d 次：%v",
+			len(lifecycle.created), lifecycle.created)
+	}
+	second := lifecycle.created[1].SessionID
+	if second == first {
+		t.Fatal("显式新建会话不得复用已成功进入视图的草稿 sid")
+	}
+	if view.SessionID() != second {
+		t.Fatalf("显式 Begin 后视图应切到新草稿 %q：view=%q", second, view.SessionID())
 	}
 }
 
@@ -576,19 +785,81 @@ func TestDriverDependenciesPrefersConversationOwnerOverRawTurnSubmitter(t *testi
 	}
 }
 
-type stubRawSessionSubmitter struct{ calls int }
+type stubRawSessionSubmitter struct {
+	calls  int
+	text   string
+	images []dto.ComposerImage
+	ids    []string
+}
 
-func (submitter *stubRawSessionSubmitter) SubmitToSession(context.Context, string, string) error {
+func (submitter *stubRawSessionSubmitter) SubmitToSession(_ context.Context, _ string, text string) error {
 	submitter.calls++
+	submitter.text = text
 	return nil
 }
 
-func (submitter *stubRawSessionSubmitter) SubmitToSessionWithImages(context.Context, string, string, []dto.ComposerImage) error {
+func (submitter *stubRawSessionSubmitter) SubmitToSessionWithImages(
+	_ context.Context,
+	_ string,
+	text string,
+	images []dto.ComposerImage,
+) error {
 	submitter.calls++
+	submitter.text = text
+	submitter.images = append([]dto.ComposerImage(nil), images...)
 	return nil
 }
 
-func TestDriverDependenciesSubmitRefusesToDropImages(t *testing.T) {
+func (submitter *stubRawSessionSubmitter) SubmitToSessionWithImagesReceipt(
+	_ context.Context,
+	sessionID, text string,
+	images []dto.ComposerImage,
+	clientMsgID string,
+) (dto.ChatReceipt, error) {
+	submitter.calls++
+	submitter.text = text
+	submitter.images = append([]dto.ComposerImage(nil), images...)
+	submitter.ids = append(submitter.ids, clientMsgID)
+	return dto.ChatReceipt{
+		Accepted: true, SessionID: sessionID, ClientMsgID: clientMsgID,
+		State: dto.RecoveryLive,
+	}, nil
+}
+
+// TestDriverDependenciesSubmitCarriesImagesThroughSessionSubmitter 钉住 split GUI
+// 的带图提交必须交给真正持有 media ref 的 SessionSubmitter。conversation.chat
+// 只承载正文；把图丢掉再“成功”会让用户以为模型看见了图。
+func TestDriverDependenciesSubmitCarriesImagesThroughSessionSubmitter(t *testing.T) {
+	turns := &stubTurns{accepted: true}
+	conversation := &stubConversation{receipt: dto.ChatReceipt{Accepted: true, SessionID: "sess-1"}}
+	raw := &stubRawSessionSubmitter{}
+	deps, _ := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: &stubReads{}, Lifecycle: &stubLifecycle{},
+		Turns: turns, Answers: &stubAnswers{}, Conversation: conversation,
+		SessionSubmitter: raw,
+	}, DriverOptions{DriverID: "seelex-gui", InitialSessionID: "sess-1"})
+
+	images := []dto.ComposerImage{{Ref: "media:img-1", Name: "shot.png"}}
+	receipt, err := deps.SessionSubmit.(SessionReceiptSubmitter).
+		SubmitToSessionWithImagesReceipt(context.Background(), "sess-1", "看图", images, "submit-images-1")
+	if err != nil {
+		t.Fatalf("带图提交: %v", err)
+	}
+	if !receipt.Accepted || receipt.ClientMsgID != "submit-images-1" {
+		t.Fatalf("带图回执 = %+v", receipt)
+	}
+	if raw.calls != 1 || raw.text != "看图" || len(raw.images) != 1 || raw.images[0].Ref != "media:img-1" {
+		t.Fatalf("SessionSubmitter 没收到完整带图输入：calls=%d text=%q images=%+v", raw.calls, raw.text, raw.images)
+	}
+	if len(turns.started) != 0 {
+		t.Fatalf("带图提交被发到了 turn.on：图片会静默丢掉，模型看不见图而用户以为看见了")
+	}
+	if len(conversation.chats) != 0 {
+		t.Fatalf("带图提交被发到了只收正文的 conversation.chat：图片会静默丢掉")
+	}
+}
+
+func TestDriverDependenciesSubmitRefusesImagesWithoutSubmitter(t *testing.T) {
 	turns := &stubTurns{accepted: true}
 	conversation := &stubConversation{receipt: dto.ChatReceipt{Accepted: true, SessionID: "sess-1"}}
 	deps, _ := DriverDependencies(DriverPortSet{
@@ -597,13 +868,11 @@ func TestDriverDependenciesSubmitRefusesToDropImages(t *testing.T) {
 	}, DriverOptions{DriverID: "seelex-gui", InitialSessionID: "sess-1"})
 
 	err := deps.SessionSubmit.SubmitToSessionWithImages(context.Background(), "sess-1", "看图",
-		[]dto.ComposerImage{{Ref: "img-1"}})
-	assertUnwired(t, err, "media.attach")
-	if len(turns.started) != 0 {
-		t.Fatalf("带图提交被发到了 turn.on：图片会静默丢掉，模型看不见图而用户以为看见了")
-	}
-	if len(conversation.chats) != 0 {
-		t.Fatalf("带图提交被发到了 conversation.chat：图片会静默丢掉")
+		[]dto.ComposerImage{{Ref: "media:img-1"}})
+	assertUnwired(t, err, "SessionSubmitter")
+	if len(turns.started) != 0 || len(conversation.chats) != 0 {
+		t.Fatalf("没有带图 owner 时仍把正文发走：turn.on=%d conversation.chat=%d",
+			len(turns.started), len(conversation.chats))
 	}
 }
 

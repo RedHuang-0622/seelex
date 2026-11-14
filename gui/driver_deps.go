@@ -10,7 +10,7 @@ package gui
 //
 // `boot` 已经 import `gui`（`boot/frontend_gui.go`），所以 `gui` **不能**反过来 import
 // `boot`——那是编译期的环。因此这里收的是 `DriverPortSet`：`boot.DriverPorts` 里
-// GUI 用得上的**七格**（最小镜像，字段名与那边逐字一致，装配处就是七行字段搬运：
+// GUI 用得上的端口最小镜像（字段名与那边逐字一致，装配处就是字段搬运：
 // `gui.DriverDependencies(gui.DriverPortSet{Catalog: p.Catalog, …}, opts)`）。
 //
 // 为什么不收 `*hubclient.Client`（那样更省事）：装配器的输入该是**端口**而不是某个
@@ -27,7 +27,8 @@ package gui
 //	  · GetSessionTranscript ← —               板上没有按 (from,to) 区间读的办法   未接
 //	  · SessionInputIndex   ← —                          板上没有 session.input_index 未接
 //	  · WaitCatalogRefresh  ← —                          目录收敛是本进程语义     未接
-//	SessionSubmit   ← Conversation.Chat        conversation.chat              已接（Application 路由）
+//	SessionSubmit   ← Conversation.Chat        conversation.chat              已接（纯文本 Application 路由）
+//	                ← SessionSubmitter         turn.on.attachments            已接（带图 refs；宿主解析并恢复随图）
 //	Submission      ← Conversation.Chat        conversation.chat（视图会话）   已接（Application 路由）
 //	Turn            ← Turns.StopTurn           turn.off                       部分接（见下）
 //	Interaction     ← Answers.AnswerInteraction interaction.answer             已接
@@ -37,9 +38,10 @@ package gui
 //	Residency       ← Residency                board.shutdown                 已接（原样交端口）
 //	SubagentDetail  ← SubagentDetail           execution.subagent_detail      已接（v25 详情读，隧道到归属宿主）
 //	Subagents       ← —（Detail 的线上通道是上一格；ClearTree 是写面不过界）      未接（见下）
+//	Composer        ← MediaActions             media.attach/resolve/read      已接（输入框图片）
 //	Accounts/Switches/Goals/RoleSettings/Completion/Prompts/Perf/MessageEdit/
 //	Queue/Conversation/HistorySearch/References/WorkspaceCatalog/WorkspaceActions/
-//	Composer/Schedules/WorkItems/RoleSessions/ToolRecords/SessionSSH/
+//	Schedules/WorkItems/RoleSessions/ToolRecords/SessionSSH/
 //	Draft/Fork/Delete/Archive 的其余格、Meta 的别名与排序位
 //	                ← —                        板上没有对应 RPC                未接（桩见 driver_stubs.go）
 //
@@ -74,7 +76,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -309,6 +310,7 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 	}
 	sessionSubmit := SessionSubmitter(&driverSessionSubmit{
 		view: view, turns: ports.Turns, conversation: conversationOwner,
+		raw: ports.SessionSubmitter,
 	})
 	// A raw SessionSubmitter is usually the hub client's turn.on compatibility
 	// surface. When conversation.chat is wired, it must lose: turn.on bypasses
@@ -342,12 +344,16 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		observations = &driverObservations{base: ports.Observations, driverID: driverID}
 	}
 
+	// 草稿入口只有一份实现（driverDraft.Begin）：ViewSnapshot 的启动兜底与
+	// Dependencies.Draft（新建会话按钮）共用同一实例。
+	draft := &driverDraft{view: view, lifecycle: ports.Lifecycle}
+
 	return Dependencies{
 		// —— 已接：板上有方法，形状对得上（适配器只做投影/本地状态）——
 		ViewSnapshot: &driverViewSnapshot{
 			view: view, accounts: ports.AccountViewActions,
 			catalog: ports.Catalog, lifecycle: ports.Lifecycle,
-			workspace: ports.WorkspaceReadActions,
+			draft: draft, workspace: ports.WorkspaceReadActions,
 		},
 		History:        &driverHistory{view: view},
 		EventReads:     ports.EventReads,
@@ -386,7 +392,7 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		RoleSessions:     roleSessions,
 		ToolRecords:      toolRecords,
 		SessionSSH:       sessionSSH,
-		Draft:            &driverDraft{view: view, lifecycle: ports.Lifecycle},
+		Draft:            draft,
 		Fork:             fork,
 		Delete:           deleter,
 		Archive:          archiver,
@@ -438,6 +444,7 @@ type driverViewSnapshot struct {
 	accounts  port.AccountViewActions
 	catalog   port.Catalog
 	lifecycle port.SessionLifecycle
+	draft     DraftStarter
 	workspace port.WorkspaceReadActions
 }
 
@@ -500,50 +507,20 @@ func (completion *driverCompletion) Suggestions(_ context.Context, value string)
 	return dto.FilterSuggestions(value, completion.view.InputSuggestions()), nil
 }
 
-// ensureViewSession selects the most recently active catalog row when the GUI
-// starts without a local selection. The selection itself remains frontend-local;
-// session.list only supplies the candidates.
+// ensureViewSession 在 GUI 启动还没有本地选择时进入一个**新草稿会话**（与
+// 新建会话按钮同一条 driverDraft.Begin 序列），而不是唤醒最近活跃的历史会话。
+// 旧兜底按 LastActiveAt 挑最新行并 resume，结果是"重启后总是回到上一次退出
+// 时的会话"；用户口径是重启即新会话——历史会话留在侧栏目录里，由用户显式
+// 恢复（session.list 只供候选展示，不再决定初始视图）。Begin 失败（如板上
+// 不可达）时保持空视图并上报，下一次快照重试。
 func (a *driverViewSnapshot) ensureViewSession(ctx context.Context) {
-	if a.view.SessionID() != "" || a.catalog == nil {
+	if a.view.SessionID() != "" || a.draft == nil {
 		return
 	}
-	summaries, err := a.catalog.ListSessions(ctx)
-	if err != nil {
+	if err := a.draft.Begin(ctx); err != nil {
 		if a.view.report != nil {
-			a.view.report("session.list 失败（无法自动选中最近会话）：" + err.Error())
+			a.view.report("启动进入新会话失败（保持空视图，下一次快照重试）：" + err.Error())
 		}
-		return
-	}
-	if len(summaries) == 0 {
-		return
-	}
-	activityOf := func(summary port.SessionSummary) time.Time {
-		if !summary.LastActiveAt.IsZero() {
-			return summary.LastActiveAt
-		}
-		return summary.UpdatedAt
-	}
-	ordered := append([]port.SessionSummary(nil), summaries...)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		return activityOf(ordered[i]).After(activityOf(ordered[j]))
-	})
-	for _, candidate := range ordered {
-		if strings.TrimSpace(candidate.SessionID) == "" {
-			continue
-		}
-		if a.lifecycle != nil {
-			if _, err := a.lifecycle.ResumeSession(ctx, candidate.SessionID); err != nil {
-				if a.view.report != nil {
-					a.view.report(fmt.Sprintf(
-						"session.resume 失败（候选 %s 未唤醒，继续下一个）：%v",
-						candidate.SessionID, err,
-					))
-				}
-				continue
-			}
-		}
-		a.view.Select(candidate.SessionID)
-		return
 	}
 }
 
@@ -1035,6 +1012,7 @@ type driverSessionSubmit struct {
 	view         *DriverView
 	turns        port.Turns
 	conversation port.ConversationSessions
+	raw          SessionSubmitter
 }
 
 var _ SessionSubmitter = (*driverSessionSubmit)(nil)
@@ -1043,16 +1021,15 @@ func (a *driverSessionSubmit) SubmitToSession(ctx context.Context, sessionID, te
 	return a.SubmitToSessionWithImages(ctx, sessionID, text, nil)
 }
 
-// SubmitToSessionWithImages goes through conversation.chat when that owner is
-// wired. conversation.chat reaches Application Submission, which owns draft
-// materialization, title derivation and the in-flight queue. turn.on remains a
-// compatibility fallback for older assemblies, but it is not the GUI owner
-// path: host.deliver rejects a busy host and never reaches the application
-// queue.
+// SubmitToSessionWithImages goes through conversation.chat for text when that
+// owner is wired. conversation.chat reaches Application Submission, which owns
+// draft materialization, title derivation and the in-flight queue.
 //
-// 为什么不能把图片丢掉照发：用户看到"发了一张图"，模型却没看见——那是最坏的一种
-// 假成功（`turn.on` 的 Attachments 是字符串引用，图片附件要 `media.attach`，那条
-// 方法板上今天没有）。
+// Images take the SessionSubmitter path instead: conversation.chat only carries
+// text, while SessionSubmitter maps the already-uploaded media refs onto
+// turn.on.attachments. Every image must have been attached through media.attach
+// first, so the host can resolve the refs into this user row and the model sees
+// the same bytes. Dropping images and reporting success is never an option.
 func (a *driverSessionSubmit) SubmitToSessionWithImages(ctx context.Context, sessionID, text string, images []dto.ComposerImage) error {
 	_, err := a.SubmitToSessionWithImagesReceipt(ctx, sessionID, text, images, "")
 	return err
@@ -1066,17 +1043,31 @@ func (a *driverSessionSubmit) SubmitToSessionWithImagesReceipt(
 	images []dto.ComposerImage,
 	clientMsgID string,
 ) (dto.ChatReceipt, error) {
-	if len(images) > 0 {
-		return dto.ChatReceipt{}, &UnwiredError{
-			Grid:   "带图提交（SubmitToSessionWithImages）｜port.SessionSubmitter",
-			Reason: "缺 media.attach：板上没有图片附件通道，turn.on 只收文本；把图片丢掉照发会让用户以为模型看见了图",
-		}
-	}
 	if sessionID == "" {
 		sessionID = a.view.SessionID()
 	}
 	if sessionID == "" {
 		return dto.ChatReceipt{}, errors.New("gui: 驱动侧还没有视图会话，不知道该把这句话发给谁")
+	}
+	if len(images) > 0 {
+		if a.raw == nil {
+			return dto.ChatReceipt{}, &UnwiredError{
+				Grid:   "带图提交（SubmitToSessionWithImages）｜port.SessionSubmitter",
+				Reason: "缺 port.SessionSubmitter 的 owner：没有能把 media refs 带到 turn.on.attachments 的提交面",
+			}
+		}
+		if receiptSubmitter, ok := a.raw.(SessionReceiptSubmitter); ok {
+			return receiptSubmitter.SubmitToSessionWithImagesReceipt(
+				ctx, sessionID, text, images, clientMsgID,
+			)
+		}
+		if err := a.raw.SubmitToSessionWithImages(ctx, sessionID, text, images); err != nil {
+			return dto.ChatReceipt{}, err
+		}
+		return dto.ChatReceipt{
+			Accepted: true, SessionID: sessionID, ClientMsgID: clientMsgID,
+			State: dto.RecoveryLive,
+		}, nil
 	}
 	if a.conversation != nil {
 		receipt, err := a.conversation.Chat(ctx,
@@ -1263,32 +1254,105 @@ func (a *driverResume) Resume(ctx context.Context, sessionID string) error {
 	return nil
 }
 
+// draftBeginFlight 是一次进行中的 Begin。并发调用方（ensureViewSession 的快照
+// 轮询、新建会话按钮）等在 done 上共享同一份结果，而不是各自再铸一个 sid。
+type draftBeginFlight struct {
+	done chan struct{}
+	err  error
+}
+
+// driverDraft 是草稿入口的唯一实现（ViewSnapshot 的启动兜底与 Dependencies.Draft
+// 共用）。QA 2026-11-13 发现 4（一发两会话）的根因在这里：Begin 的 create/resume
+// 窗口（resume 要拉起 sessiond 进程，~1s）内任何并发快照轮询都会再走一次 Begin。
+// 两条约束钉住身份：
+//
+//  1. 单飞：同时只允许一个 Begin 在跑，并发调用方等在同一个 flight 上共享结果；
+//  2. 草稿槽：铸造发生在**意图落地之前**——slotSession 是已铸造但尚未成功进入
+//     视图的 sid，失败重试复用它（create 已成功则只补 resume），成功进入视图即
+//     消费。判据与 sessiond 侧同语义实现对齐（kernel/sessionpolicy/draft.go 的
+//     草稿槽：一份进入新草稿的意图 = 一个早分配 SID；application/session/
+//     draft_entry.go 的 `state.Draft → nil`），驱动侧只覆盖"意图尚未落地"的窗口，
+//     不复判宿主物化状态——成功之后的幂等判定由前端的 session.draft 门负责，
+//     这里不造第二份。
 type driverDraft struct {
 	view      *DriverView
 	lifecycle port.SessionLifecycle
+
+	mu          sync.Mutex
+	inFlight    *draftBeginFlight
+	slotSession string
+	slotCreated bool
 }
 
 var _ DraftStarter = (*driverDraft)(nil)
 
 func (d *driverDraft) Begin(ctx context.Context) error {
+	d.mu.Lock()
+	if flight := d.inFlight; flight != nil {
+		d.mu.Unlock()
+		select {
+		case <-flight.done:
+			return flight.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	flight := &draftBeginFlight{done: make(chan struct{})}
+	d.inFlight = flight
+	slotSession, slotCreated := d.slotSession, d.slotCreated
+	d.mu.Unlock()
+
+	err := d.runBegin(ctx, &slotSession, &slotCreated)
+
+	d.mu.Lock()
+	d.inFlight = nil
+	if err == nil {
+		// 意图已落地（视图已切到该 sid）：槽消费掉，下一次显式 Begin（新建会话
+		// 按钮）照旧铸新会话。
+		d.slotSession, d.slotCreated = "", false
+	} else {
+		// 铸造之后失败：槽里留着这个 sid，下一次快照轮询的重试复用它，
+		// 不遗弃 dormant 孤儿行。
+		d.slotSession, d.slotCreated = slotSession, slotCreated
+	}
+	d.mu.Unlock()
+	flight.err = err
+	close(flight.done)
+	return err
+}
+
+// runBegin 走 create → resume → Select。铸造只发生在槽为空的那条路径上；
+// create 已成功的槽跳过 create 只补 resume（板对重复 session.create 显式拒绝）。
+func (d *driverDraft) runBegin(ctx context.Context, slotSession *string, slotCreated *bool) error {
 	if d.lifecycle == nil {
 		return &UnwiredError{
 			Grid: "新草稿（Begin）｜port.DraftStarter", Reason: "缺 port.SessionLifecycle：板上没有 session.create 命令面",
 		}
 	}
-	sessionID := "s-" + randomToken()
-	if _, err := d.lifecycle.CreateSession(ctx, port.CreateSessionRequest{
-		SessionID: sessionID, State: "dormant",
-	}); err != nil {
-		return err
+	if *slotSession == "" {
+		*slotSession = "s-" + randomToken()
+		*slotCreated = false
+	}
+	if !*slotCreated {
+		if _, err := d.lifecycle.CreateSession(ctx, port.CreateSessionRequest{
+			SessionID: *slotSession, State: "dormant",
+		}); err != nil {
+			// create 本身失败：槽作废，下一次重试铸新 sid。只有"create 已成功、
+			// resume 拉不起"的槽才值得复用（孤儿 sid 已在板上占行）；create 未见
+			// 分晓时复用同一 sid，若那次 create 实际已落板，重复 session.create
+			// 会被板显式拒绝，重试反而永久卡死。
+			*slotSession, *slotCreated = "", false
+			return err
+		}
+		*slotCreated = true
 	}
 	// session.create 只建立 dormant 索引行；真正的执行体由 session.resume 经 hub
 	// 拉起 sessiond 并注册宿主。先 resume 再切视图，避免界面切到一条没有宿主的会话后
 	// 第一次 session.snapshot 就返回 HOST_UNREACHABLE。
-	if _, err := d.lifecycle.ResumeSession(ctx, sessionID); err != nil {
+	if _, err := d.lifecycle.ResumeSession(ctx, *slotSession); err != nil {
 		return err
 	}
-	d.view.Select(sessionID)
+	d.view.Select(*slotSession)
 	return nil
 }
 

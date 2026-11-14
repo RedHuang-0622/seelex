@@ -1890,7 +1890,17 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 	if !strings.Contains(string(index), `id="session-list"`) || !strings.Contains(string(script), "renderSessions") {
 		t.Fatal("embedded frontend does not include the session list")
 	}
-	if !strings.Contains(string(script), `session.name || shortSessionID(session.id)`) ||
+	// 无标题回退是「未命名会话」（2026-11-12 口径，QA 2026-11-13 M3 复核生效）：
+	// 裸 session id 只属于 tooltip/调试面，不进侧栏条目正文；动作键仍用完整 id。
+	// QA 2026-11-13 M3 整改后判据收敛为 sidebar.sessionDisplayTitle 一份
+	// （别名 > 行名 > 标题记忆 > "未命名会话"），sessionRow 委托它并喂入标题
+	// 记忆兜住"切走会话标题回退"。
+	sidebar, err := embeddedFrontend.ReadFile("frontend/dist/sidebar.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(script), `sessionDisplayTitle(session, sessionTitleFromMemory(session.id))`) ||
+		!strings.Contains(string(sidebar), `"未命名会话"`) ||
 		!strings.Contains(string(script), `data-session="${escapeHtml(session.id)}"`) {
 		t.Fatal("session list must render display names while keeping IDs as action keys")
 	}
@@ -2128,7 +2138,12 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 	if strings.Contains(string(script), `session-draft-row`) || strings.Contains(string(script), `尚未创建 Session ID`) {
 		t.Fatal("an unmaterialized draft must not create a row in the session list")
 	}
-	if !strings.Contains(string(script), `session.name || shortSessionID(session.id)`) {
+	// 无标题回退「未命名会话」（2026-11-12 口径）：裸 session id 不进条目正文。
+	// QA 2026-11-13 M3 整改后判据唯一份在 sidebar.sessionDisplayTitle（别名 >
+	// 行名 > 标题记忆 > "未命名会话"），sessionRow 委托它并查标题记忆。
+	// （sidebar.js 内容已在本函数上方读入，这里直接复用。）
+	if !strings.Contains(string(script), `sessionDisplayTitle(session, sessionTitleFromMemory(session.id))`) ||
+		!strings.Contains(string(sidebar), `"未命名会话"`) {
 		t.Fatal("materialized session rows must show display names while retaining ID-only action keys")
 	}
 	if !strings.Contains(html, `id="command-modal"`) || !strings.Contains(string(script), "updateInlineSuggestions") {

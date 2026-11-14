@@ -205,6 +205,8 @@ python scripts/check_gui_ports.py
 
 会改变会话目录的命令（`BeginNewSession`/`DeleteSession`/`ArchiveSession`/`ForkSessionLatest`/`EditUserMessageAndFork`/`SetSessionMeta`）在返回前调用 `settleCatalog()`：等 `Application.WaitCatalogRefresh` 的目录刷新回执（预算 `sessionCatalogSettleTimeout`），使 renderer 紧接着重拉的 `Snapshot()` 已携带权威列表。等待超时不算失败也不向上报错——命令本身已成功，未收敛的列表由 worker 发布的 `snapshot.changed` 补齐，前端不得为此回填旧列表。
 
+启动视图选择（2026-11-12 用户口径修正）：split GUI 启动时视图为空，首帧 `Snapshot` 经 `ensureViewSession` 进入**新草稿会话**——与新会话按钮共用同一份 `driverDraft.Begin`（`session.create` → `session.resume` → `view.Select`），不再按 `LastActiveAt` 自动唤醒最近活跃的历史会话（旧兜底会让"重启总是回到上一次退出时的会话"）。历史会话完整保留在目录里，由用户显式恢复；生命周期端口未装配时保持空视图并上报，快照照常报错。`Begin` 对身份有两条约束（2026-11-13 QA 发现 4"一发两会话"的修复）：**单飞**——同时只允许一个 Begin 在跑，并发快照轮询（启动兜底与 Bridge.Start 同窗）等在同一个 flight 上共享结果；**草稿槽**——铸造只发生在意图落地之前，失败重试复用已铸造的 sid（create 已成功只补 resume，板对重复 `session.create` 显式拒绝），成功进入视图即消费槽（下一次显式 Begin 照旧铸新会话；"已在草稿则幂等"的按钮判定仍由前端 `session.draft` 门负责，不复制第二份）。判据与 sessiond 侧同语义实现对齐（`kernel/sessionpolicy` 的草稿槽：一份进入新草稿的意图 = 一个早分配 SID）。回归钉子：`TestDriverSnapshotStartsDraftSessionWhenViewStartsEmpty`、`TestDriverSnapshotRacesEnterExactlyOneDraftSession`、`TestDriverDraftBeginRetryAfterFailureReusesMintedDraftSlot`（driver_deps_test.go），真进程级 `TestGUIDraftFirstTurnEventsArriveLive`（driver_draft_first_turn_live_test.go：并发快照 vs Bridge.Start 只装配一个宿主 + 草稿首/次回合事件 10s 内到渲染层）。
+
 一次会话切换（`BeginNewSession` / `ResumeSession` 成功后的订阅对齐）只读一遍视图快照：`syncSubscriptionToView` 读一次权威快照做会话键比较，不一致时把**同一份**快照交给 `resubscribeWithSnapshot`——它同时充当订阅键（G2）与新 relay 首帧 `seelex:ready` 的权威基线（B3c），比较/订阅/基线三处复用，不跨时刻重读拼接（`Start` 与 relay 会话键漂移路径同理：各自只读一次，贯穿订阅建立全程）。回归钉子见 `bridge_snapshot_once_test.go`。
 
 `ArchiveSession` 的目录收敛按目标会话所在项目做范围刷新：归档行从该项目格子
@@ -1292,14 +1294,16 @@ deps, view := gui.DriverDependencies(gui.DriverPortSet{
 
 `ports` 来自 `boot.DriverPortsFromClient(client)`（唯一折端口入口）。`gui` 不能 import
 `boot`（boot 已经 import gui），所以参数是 `DriverPortSet`——`boot.DriverPorts` 里 GUI
-用得上的七格的最小镜像，装配处做七行字段搬运。
+用得上的端口最小镜像，装配处做字段搬运。
 
 文件头那张表是**格 → 端口 → 板上 RPC → 状态**的对账依据，逐格说明三件事：
 
 - **已接**：`ViewSnapshot`（session.snapshot 的有损投影）、`History`（session.history +
   驱动侧翻页窗口）、`SessionCatalog.ListSessions/SnapshotOf`、`SessionSubmit` /
-  `Submission`（conversation.chat；普通输入和 `/` `#` `$` 都经 Application 路由，
-  `turn.on` 只保留兼容回退）、`Turn.CancelChat`（turn.off）、`Interaction`
+  `Submission`（纯文本与 `/` `#` `$` 经 conversation.chat 到 Application；
+  `SubmitToSessionWithImages` 经 `port.SessionSubmitter` 把已由 `media.attach`
+  落盘的 ref 带进 `turn.on.attachments`，由目标 sessiond 解析并写入用户行。
+  `turn.on` 仅在纯文本兼容装配中作为回退）、`Turn.CancelChat`（turn.off）、`Interaction`
   （interaction.answer）、`Resume`（session.resume）、`Meta` 的置顶位（session.pin）、
   `Observations`、`Residency`、`Draft`（session.create + session.resume）。观察者注册由
   装配器补 `observer_id/driver_id`；视图会话切换时先 `observer.unregister` 再注册新
@@ -1311,7 +1315,7 @@ deps, view := gui.DriverDependencies(gui.DriverPortSet{
   `session.snapshot.runtime.input_suggestions` 的权威候选目录，在驱动内复用
   `application/input` 的前缀过滤与排序；没有新增补全 RPC；
 - **未接**（`gui/driver_stubs.go`）：账号/旋钮/目标/角色设定/Prompts/Perf/消息编辑/
-  队列/统一会话/历史检索/引用/工作区/媒体/定时任务/工作项/子代理详情/角色会话/工具台账/
+  队列/统一会话/历史检索/引用/工作区/定时任务/工作项/子代理详情/角色会话/工具台账/
   SSH/分叉/删除/归档的剩余语义——桩方法返回 `*gui.UnwiredError`，文案点名缺哪个端口、对应
   板上哪条 RPC（或"板上没有这条 RPC"）。**没有 error 通道**的六个读法只能回零值，由
   `noteUnwiredOnce` 各打一行原因，不静默。
