@@ -1319,11 +1319,14 @@ content never enters engine history, the visible conversation, or storage.
 
 ### runtime_subagent_recovery.go
 
+`ScheduleSubagentAnchors` 支持**诊断开关** `SEELEX_SYNC_WORKTREE_ON_ATTACH=1`：把视图挂载的团队现场认领强制回同步路径（等价旧行为），只用于墙钟对照（串行 vs 并行，见 `test/session_switch_wallclock_bench_test.go` 与 [docs/test/2026-11-17-cold-switch-wallclock.md](../../docs/test/2026-11-17-cold-switch-wallclock.md)）；生产默认不设。
+
 - `func (r *Runtime) AttachSubSessionStore(st *store.NodeSessionStore)` — AttachSubSessionStore 装配子代理会话记录持久化（Router 就绪后注入）：
 - `func (r *Runtime) sessionProjectIDFor(sessionID string) string` — sessionProjectIDFor 返回会话绑定的项目 ID（无绑定 = 默认项目 ""）。角色/
 - `func (r *Runtime) persistSubagentConclusion(mainSessionID string, record store.NodeSessionRecord)` — persistSubagentConclusion 把子代理最终结论写入主会话事件库
 - `func (r *Runtime) RestoreSubagentAnchors(sessionID string) error` — RestoreSubagentAnchors 从持久化重建目标会话的恢复锚点。**按记录快照里的身份分派策略**
 - `func (r *Runtime) ScheduleSubagentAnchors(sessionID string) error` — ScheduleSubagentAnchors 是**视图挂载面**的恢复入口：记录、结论与子代理树同步恢复
+- `func (r *Runtime) restoreSubagentAnchors(sessionID string, asyncScenes bool) error` — restoreSubagentAnchors 是两条恢复入口的共用本体：asyncScenes 决定团队现场认领走后台（视图挂载）还是同步（workunit 回灌）。
 - `func (r *Runtime) recordBelongsToCurrentMain(record store.NodeSessionRecord) bool` — recordBelongsToCurrentMain 判定一条持久化子代理记录是否属于**当前活着的**
 - `func loadSubagentConclusions(ctx context.Context, router *store.Router, projectID, sessionID string) ([]store.NodeSessionRecord, error)` — loadSubagentConclusions 从主会话事件库读取子代理最终结论事件。
 

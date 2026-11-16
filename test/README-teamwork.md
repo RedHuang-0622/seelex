@@ -26,6 +26,8 @@ teamwork / 子代理装配：headless 冒烟、插件装配与 worktree 生命�
 - `func (p *teamworkSmokeProvider) leaderIndex() int`
 - `func truncateBodyForLog(body string) string` — truncateBodyForLog 只截请求体前一段进日志（诊断用；正文可能很长）。
 - `func newTeamworkSmoke(t *testing.T, provider *teamworkSmokeProvider) *teamworkSmoke` — newTeamworkSmoke 装配真实链路：真实 store / 工作区 / 引擎端口 / application，
+- `func newTeamworkSmokeAt(t *testing.T, provider *teamworkSmokeProvider, tempDir string) *teamworkSmoke` — newTeamworkSmokeAt 是同一装配的**指定数据根**版本：墙钟对照要"关掉一个、用同一份
+- `func initGitRepoAt(t *testing.T, root string)` — initGitRepoAt 是"在指定目录造真实 git 基线仓库"的唯一实现：冒烟与墙钟对照共用
 - `func (s *teamworkSmoke) persistedItem(ctx context.Context, itemID string) (storeteamwork.WorkItem, bool)` — persistedItem 读**落盘**的计划里这一项（取证用：与看板投影分开读）。
 - `func (s *teamworkSmoke) startProjectSession(t *testing.T, ctx context.Context) string` — startProjectSession 建一个绑定到项目工作区的会话（KeyFor 才有解）。
 - `func (s *teamworkSmoke) waitBoard(t *testing.T, sessionID string, ready func(*dto.TeamworkBoardView) bool) *dto.TeamworkBoardView` — waitBoard 轮询看板直到条件满足（真实链路里投影是异步刷新的事件驱动）。

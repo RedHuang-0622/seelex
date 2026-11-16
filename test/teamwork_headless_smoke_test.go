@@ -383,12 +383,18 @@ type teamworkSmoke struct {
 // 并按组合根的方式注入 teamwork 编排面（wiring/bootstrap 的 SetTeamworkBackend 那一段）。
 func newTeamworkSmoke(t *testing.T, provider *teamworkSmokeProvider) *teamworkSmoke {
 	t.Helper()
+	return newTeamworkSmokeAt(t, provider, t.TempDir())
+}
+
+// newTeamworkSmokeAt 是同一装配的**指定数据根**版本：墙钟对照要"关掉一个、用同一份
+// store 再开一个"（新进程 = 空 worktree 注册表），数据根必须由调用方给。
+func newTeamworkSmokeAt(t *testing.T, provider *teamworkSmokeProvider, tempDir string) *teamworkSmoke {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		provider.serve(t, w, r)
 	}))
 	t.Cleanup(server.Close)
 
-	tempDir := t.TempDir()
 	AccountsPath := filepath.Join(tempDir, "accounts.yaml")
 	accounts := "roles:\n  agent:\n    - model: test-model\n      base_url: " + server.URL +
 		"\n      api_key: test-key\n"
@@ -644,6 +650,17 @@ func (s *teamworkSmoke) toolResultMatching(name, needle string) string {
 func initSmokeGitRepo(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
+	initGitRepoAt(t, root)
+	return root
+}
+
+// initGitRepoAt 是"在指定目录造真实 git 基线仓库"的唯一实现：冒烟与墙钟对照共用
+// （后者要在多次重启之间复用同一个仓库根）。
+func initGitRepoAt(t *testing.T, root string) {
+	t.Helper()
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, args := range [][]string{
 		{"init", "-b", "main"},
 		{"config", "user.email", "smoke@seelex.local"},
@@ -662,7 +679,6 @@ func initSmokeGitRepo(t *testing.T) string {
 	if err := runGit(root, "commit", "-m", "base"); err != nil {
 		t.Fatal(err)
 	}
-	return root
 }
 
 func runGit(root string, args ...string) error {

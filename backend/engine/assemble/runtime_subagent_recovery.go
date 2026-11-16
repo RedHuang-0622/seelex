@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
 	"strings"
 	"time"
 
@@ -95,7 +96,13 @@ func (r *Runtime) RestoreSubagentAnchors(sessionID string) error {
 // ScheduleSubagentAnchors 是**视图挂载面**的恢复入口：记录、结论与子代理树同步恢复
 // （它们决定工作台/树投影），团队现场认领与 Prune 排到后台（见
 // WorktreeManager.ScheduleAdopt）。worktree/git 不属于上下文，不该让一次会话切换等它。
+//
+// 诊断开关 SEELEX_SYNC_WORKTREE_ON_ATTACH=1 把这一步强制回同步路径：只用于墙钟
+// 对照（串行 vs 并行），生产默认不设。它只改"视图挂载等不等 git"，不改恢复内容。
 func (r *Runtime) ScheduleSubagentAnchors(sessionID string) error {
+	if os.Getenv("SEELEX_SYNC_WORKTREE_ON_ATTACH") == "1" {
+		return r.RestoreSubagentAnchors(sessionID)
+	}
 	return r.restoreSubagentAnchors(sessionID, true)
 }
 
