@@ -53,7 +53,9 @@
 - `turn_commit.go`：persist/outcome/promote/mirror 的锁内串联。
 - `turn_finalize.go`：commit result 到 publication。
 - `turn_publication.go`：`chat.changed` / snapshot / error / message 事件发布。
-- `turn_tail.go`：解锁后的 consumed 标记、下一轮、release 与 tool-record flush。
+- `turn_tail.go`：解锁后的 consumed 标记、下一轮、release 与 tool-record flush；
+  v2 起在 Publish 与 StartNext 之间发一次回合收尾评估点（`OnTurnBoundary`：
+  兑换 ready 物料 + 过线触发异步压缩调度，stale 回合不进 tail 天然不评估）。
 - `turn_execution.go`：会话执行策略同步。
 - `reasoning.go`：历史推理步骤提取、可见步骤配对和 legacy fallback。
 - `stream.go`：`StreamOutputPort`、可见输出与 batcher 的消费方契约。
@@ -405,6 +407,7 @@ go test ./application/... -count=1
 
 - `func NewTurnTail(deps TurnTailDeps) *TurnTailApplication` — NewTurnTail constructs the tail application.
 - `func (application *TurnTailApplication) Complete(location session_runtime.Location, publication Publication, nextContext context.Context)` — Complete settles promoted input, publishes, starts the next turn and flushes.
+- OnTurnBoundary（TurnTailDeps 回调）：回合收尾评估点（被动压缩异步化 v2，D13-b）——在 Publish 之后、StartNext 之前调用，此刻本回合引擎调用已归零、提升轮尚未派发，是边界兑换（若 ready）与过线触发调度（若 idle）的干净窗口。nil = 异步压缩通道未装配。
 
 ### turn_tail_test.go
 

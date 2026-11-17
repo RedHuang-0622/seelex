@@ -186,6 +186,26 @@ type SessionLocator interface {
 	LocateSessionResolved(sessionID string) (session_runtime.Location, bool)
 }
 
+// CompactionGatePort 是异步压缩制备与显式压缩的互斥窄端口（消费方
+// context_runtime 定义；实现是 application/conversation/context 的
+// CompactionGate，composition root 注入）。gate 内部自取 Core.ViewMu，
+// 调用点不得持锁（与显式路径同一锁纪律）。
+//
+// 双身份语义（v2 精校修正 #4）：gate 维护「显式压缩」与「异步制备」两个
+// 身份——显式身份触发回合启动避让（turn_start 的 IsCompactingLocked），
+// 异步身份不触发（D5 无感：Phase A 期间用户回合照常提交）；显式 Acquire
+// 等待两类身份都空闲（防双份摘要 LLM），异步 TryAcquire 只要求显式空闲
+// （D4：拿不到 → 本次不启动，下回合收尾再判）。
+type CompactionGatePort interface {
+	// TryAcquireAsyncCompaction 非阻塞申请异步制备身份：false = 显式压缩
+	// 正占用（本次不启动）。
+	TryAcquireAsyncCompaction(sessionID string) bool
+	// ReleaseAsyncCompaction 释放异步制备身份并唤醒显式等待者。
+	ReleaseAsyncCompaction(sessionID string)
+	// ExplicitCompactionBusy 报告显式压缩是否正占用该会话（兑换前校验用）。
+	ExplicitCompactionBusy(sessionID string) bool
+}
+
 // Deps 是 context_runtime 的装配输入。
 type Deps struct {
 	Core     *state.Core
@@ -211,4 +231,8 @@ type Deps struct {
 	// 用，见 usage_view.go）。nil = 读面未装配：ContextUsageViewFor 的 board
 	// 段诚实缺席，不产出零值占位。
 	Boards func(sessionID string) []model.BoardSnapshot
+	// CompactionGate 是异步压缩制备与显式压缩的互斥端口（见
+	// CompactionGatePort）。nil = 未装配：异步压缩整条通道不启用（回合收尾
+	// 触发与边界兑换都直接跳过），同步压缩与显式 /compact 照常。
+	CompactionGate CompactionGatePort
 }

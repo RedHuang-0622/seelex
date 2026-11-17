@@ -45,3 +45,17 @@ type ContextUsageZone struct {
 	// estimated；provider 真值口径（cached_tokens）在 M3 前不存在。
 	Source string `json:"source,omitempty"`
 }
+
+// CompactionLatencyStats 是被动压缩（自动路径）兑换时延的聚合读面：有界样本
+// 环上的 p50/p90/p99，按 total 口径（触发 → 兑换完成）。分段（prepare /
+// swap_wait / total）的逐轮耗时走完成日志，不进这份 wire——快照只暴露一组，
+// 避免上下文面板膨胀。owner：kernel/context（压缩域）。
+//
+// 显式 /compact 语义不同、刻意不进分布（会污染 p99）；空样本时 Samples=0、
+// 三个分位为 0，前端按 "—" 渲染。
+type CompactionLatencyStats struct {
+	Samples int   `json:"samples"`
+	P50MS   int64 `json:"p50_ms"`
+	P90MS   int64 `json:"p90_ms"`
+	P99MS   int64 `json:"p99_ms"`
+}

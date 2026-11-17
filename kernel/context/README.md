@@ -108,6 +108,10 @@ worktable 或环境表。
 | `usage_view_test.go` | 分段顺序契约、board 段缺席/粗估（含 M2 行级信封）、未装配返回 nil、预算各线与装配同一份 ContextBudget。 |
 | `coordinator.go` | 上下文装配/压缩协调器与纯 helper（警告文本、checkpoint 判定）。 |
 | `history.go` | provider 历史归一化（`HistoryCoordinator`）。 |
+| `compaction_state.go` | **被动压缩异步化 v2 的显式状态机**（D6 唯一去重判据）：`compactionPhase`（idle/scheduled/preparing/ready/swapping）+ `asyncCompactionMaterial`（区间锚/版本快照/摘要三元组）+ 全迁移方法（`tryTakeAsyncSlot`/`beginPrepareAsync`/`completePrepareAsync`/`failPrepareAsync`/`beginSwapAsync`/`finishSwapAsync`/`cancelSwapAsync`，独立 `asyncMu` 短锁）；调度入口 `MaybeScheduleAsyncCompaction`（过线触发 + gate TryAcquire + 状态机去重）、兑换入口 `BeginAsyncSwapIfReady`（D14 校验 + 维护身份/当前纪元 + 锚定重演）、触发估算 `estimateAsyncCompactionTrigger`（L1 快路径）+ 阀门单一实现 `valveTokens`；`swapping` 是兑换重演防递归的内部态。状态不进快照、不加事件。 |
+| `compaction_state_test.go` | 状态机全迁移链、失败回 idle、Stale 丢物料、非 idle 触发 skip（D6）、计时锚点。 |
+| `compaction_latency.go` | **自动路径兑换时延的有界样本环**（D9/D10）：`latencyRecorder`（128 条滚动，prepare/swap_wait/total 三段）+ `percentileSorted` 最近邻分位纯函数；显式 /compact 不进环（打点侧保证）。与 `CompactionGateTiming` 不并：门禁是单轮瞬态进度口径，本环是跨轮聚合指标口径。 |
+| `compaction_latency_test.go` | 分位边界（空/单样本/1..100）、环容量滚动、total 口径聚合。 |
 | `compaction_stack.go` | **装配层压缩推帧的接收侧**（P21「域方法随类型走」从 `backend/engine/assemble/runtime_compaction_index.go` 归位）：`CompactionStack` + `CompactionStackDeps`（四个函数值读取面由装配点注入）+ `Push` / `Readback` / `SummaryAvailable` + 两个帧降级助手（`frameLocalDegrade` / `frameSummaryNote`）。调用侧（`compaction_index.go`）与端口（`ports.go` 的 `CompactionIndexPort`）本来就在本包，接收侧回归后这一域不再跨包往返。 |
 | `compaction_stack_test.go` | 降级码与原因（去首尾空白、无证据不编原因）、探针跟摘要器走、未绑定存储/未装配 runtime 的两种装配缺口文案 |
 | `wiring.go` | **上下文面的判据**（P21-17 从 `backend/engine/assemble/runtime_context.go` 归位，plan §2.5）：`ReplayInputTokens`（旋钮零值语义：未配置才走窗口 3/4）、`NewCompactionSummarizer`（三条 nil 出口各带理由文案）、`WindowTailBudget`（读尾预算 + 轮数回退）、`CoverHistoryGap` + `GapCoverageDeps`（**没有压缩基线就不补真空区**）、`RelatedMemoryBlocks`（候选 → 词法选取 → 渲染；无命中不注入）。装配层只留组件工厂（把宿主 limits/completer/会话上下文存储接成构造参数） |
@@ -297,6 +301,41 @@ go test ./application/assembly/context_runtime -count=1
 - `func (r CompactionIndexReceipt) hasModelSummary() bool` — hasModelSummary 报告回执里有没有**模型**读后感：只有 replay 才算一次成功的
 - `func (c *Coordinator) compactionSummaryAvailable() bool` — compactionSummaryAvailable 探测这次压缩能不能拿到模型读后感。索引面未装配、
 - `func overflowEvents(events []model.TranscriptEvent, from, to int) []model.TranscriptEvent` — overflowEvents 截取被折出保留窗口的 transcript 区间（events[from:to]）。
+
+### compaction_latency.go
+
+- `const latencyRingCapacity = 128` — latencyRingCapacity 是自动路径延迟样本的有界环容量：足够覆盖一次长会话的压缩频次，又不会让 Stats 的排序代价无界增长。
+- `type latencySample struct` — latencySample 是一次自动压缩兑换的分段耗时（毫秒）。分段口径（D11）：prepare = 触发 → Phase A 完成（判据 + 摘要）；swap_wait = Ready → Swapped（等兑换边界 + 兑换本身）；total = 触发 → 兑换完成。
+- `type latencyRecorder struct` — latencyRecorder 是被动压缩（自动路径）的跨轮聚合计时器：有界样本环 + 分位读面。它刻意不与 CompactionGateTiming 合并——后者是**单轮瞬态**的门禁分段（服务进度条，轮次结束即丢），本 recorder 是**跨轮聚合**的延迟分布（服务 runtime 指标与完成日志），两者生命周期与消费方都不同。
+- `func (r *latencyRecorder) Record(prepareMS, swapWaitMS, totalMS int64)` — Record 追加一条样本；环满后滚动覆盖最旧的。
+- `func (r *latencyRecorder) Stats() dto.CompactionLatencyStats` — Stats 返回 total 口径的 p50/p90/p99 与样本数（快照 wire 只暴露这一组；prepare / swap_wait 的分段耗时走完成日志，不进 wire）。
+- `func percentileSorted(sorted []int64, pct float64) int64` — percentileSorted 在升序样本上取最近邻百分位（index = ceil(p/100·n)−1）：确定性口径，单样本时三个分位恒等于该样本，空样本返回 0。
+
+### compaction_state.go
+
+- `type compactionPhase string` — 被动压缩异步化的显式状态机（D6：唯一去重判据，owner = kernel/context）。迁移图（预决 §4）：idle ──过线触发(D1/D2)──> scheduled ──gate 拿到(D4)──> preparing preparing ──Phase A 完成──> ready preparing ──失败(D7)──>（Failed 瞬态轨迹）──> idle ready ──边界兑换成功(D13+D14)──>（swapping 内部态）──> idle ready ──D14 任一不满足──>（Stale 瞬态轨迹）──> idle scheduled/preparing/ready ──新触发──> 跳过（不重复起 LLM、不排队第二份）swapping 是兑换重演期间的内部防重入态：兑换复用 compactTaskContextFor，重演会再次进入装配入口的 BeginAsyncSwapIfReady——此刻状态机必须回答"不在 ready"，否则无限递归。它不在预决图上，Swapped 后自动回 idle。锁纪律：asyncMu 独立短锁，只保护 asyncStates；所有迁移方法各自取锁，调用点不得持有 Core.ViewMu（与 pendingCompactMu 同一口径，避免嵌套）。物料（摘要章节/区间锚）只存在于 ready 期间：兑换取走副本或丢弃即释放。状态不进快照、不加事件；可见面仍走 compaction.progress（D8）。
+- `type asyncCompactionMaterial struct` — asyncCompactionMaterial 是 Phase A 制备、Phase B 兑换的物料包：全部是制备时刻的**只读值快照**（D3：Phase A 不改任何状态）。
+- `type compactionState struct` — compactionState 是每会话一份的状态机实例。
+- `func (c *Coordinator) asyncStateFor(sessionID string) *compactionState` — asyncStateFor 返回（惰性创建）会话的状态机实例。调用方持有 asyncMu。
+- `func (c *Coordinator) peekAsyncPhase(sessionID string) compactionPhase` — peekAsyncPhase 读当前相位（只读，短锁）。
+- `func (c *Coordinator) tryTakeAsyncSlot(sessionID string) bool` — tryTakeAsyncSlot 尝试 idle → scheduled（占槽并锚定 total 起点）：false = 相位非 idle，触发被状态机去重跳过（D6）。
+- `func (c *Coordinator) abortScheduleAsync(sessionID string)` — abortScheduleAsync 撤销一次 scheduled 占槽（gate 没拿到，D4：本次不启动）。
+- `func (c *Coordinator) beginPrepareAsync(sessionID string) bool` — beginPrepareAsync scheduled → preparing（Phase A goroutine 开跑时）。
+- `func (c *Coordinator) completePrepareAsync(sessionID string, material asyncCompactionMaterial) bool` — completePrepareAsync preparing → ready，物料定格（readyAt = swap_wait 起点）。
+- `func (c *Coordinator) failPrepareAsync(sessionID string)` — failPrepareAsync preparing → idle（D7：Failed 是瞬态轨迹，自动回 idle，下回合收尾线仍过线自然重触发，无定时重试风暴）。
+- `func (c *Coordinator) beginSwapAsync(sessionID string) (asyncCompactionMaterial, bool)` — beginSwapAsync ready → swapping，交出物料副本。false = 相位非 ready（含 swapping 自身：防兑换重演递归）。
+- `func (c *Coordinator) finishSwapAsync(sessionID string, ok bool)` — finishSwapAsync swapping → idle：ok=true = 兑换完成（Swapped 自动回），ok=false = D14 失败/Stale 丢弃。物料已在 beginSwap 时取走，这里只归位。时延打点由兑换路径负责（它手里有各段锚点），状态机不重复记。
+- `func (c *Coordinator) MaybeScheduleAsyncCompaction(sessionID string)` — MaybeScheduleAsyncCompaction 是回合收尾评估点（D1）：过线且状态机空闲且 gate 空闲时，后台启动 Phase A 制备。
+- `type asyncPrepareSnapshot struct` — asyncPrepareSnapshot 是 Phase A 开始时刻的只读取材：兑换物料与摘要重放都以这份快照为准（判据评估与制备之间 transcript 可能增长，以制备时刻锚定，兑换时 D14 校验兜底）。
+- `func (c *Coordinator) snapshotForAsyncPrepare(sessionID string) (asyncPrepareSnapshot, bool)` — snapshotForAsyncPrepare 在 ViewMu 短锁内取齐 Phase A 的只读材料（D3：Phase A 不改任何状态）。
+- `func (c *Coordinator) runAsyncPrepare(sessionID string)` — runAsyncPrepare 是 Phase A：估算判据已过线（调度前判过），这里只做重活——摘要 LLM 实测读数（锁外，走账号池既有租约，D5）——并制备物料。
+- `func (c *Coordinator) estimateAsyncCompactionTrigger(sessionID string) (valve, softLine int, ok bool)` — estimateAsyncCompactionTrigger 是回合收尾的快速 token 估算（D1：L1 命中不全量重扫）：返回阀门口径判据量与 compactionSoftLine。ok=false 表示会话还没有可评估的执行状态（冷加载等），本轮不触发。
+- `func (c *Coordinator) BeginAsyncSwapIfReady(sessionID, requestID string) bool` — BeginAsyncSwapIfReady 是边界兑换入口（D13：装配入口 / 回合收尾评估点，先到先兑）。
+- `func (c *Coordinator) releaseMaintenanceIdentity(sessionID, requestID string)` — releaseMaintenanceIdentity 撤销维护身份（End 需要调用方持 ViewMu）。
+- `func (c *Coordinator) asyncSwapGuard(sessionID string, material asyncCompactionMaterial) (string, string)` — asyncSwapGuard 是兑换前的 D14 有效性校验（ViewMu 短锁）。返回 (deferReason, staleReason)：defer = 暂时让位（物料回 ready），stale = 永久失效（物料丢弃）。
+- `func (c *Coordinator) cancelSwapAsync(sessionID string, material asyncCompactionMaterial)` — cancelSwapAsync swapping → ready：兑换让位（显式占用 / 身份失配 / 维护身份拿不到），物料还原，下一边界再兑。
+- `func (c *Coordinator) CompactionLatencyStats() dto.CompactionLatencyStats` — CompactionLatencyStats 返回自动路径兑换时延的聚合读面（D10-b）：进程级样本环（跨会话聚合——压缩是全局行为，分位统计需要样本量；口径与"只记自动路径"见 latencyRecorder）。
+- `func valveTokens(total, fixedTokens int) int` — valveTokens 是压缩阀门口径的唯一实现（判据单实现纪律）：判据量 = 整条请求估算 − 固定装配（引擎级 system 前缀 + 工具 schema）。
 
 ### compaction_progress.go
 

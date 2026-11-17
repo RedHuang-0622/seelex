@@ -307,6 +307,8 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		// context 域协调器；本服务构造顺序 view 先于 context，端口取值延迟到
 		// 投影收集时（与 Goals/Teamwork 同一懒取姿势）。
 		ContextUsage: contextUsageViewPort{service: service},
+		// 被动压缩兑换时延读面（进程级样本环；与 ContextUsage 同一懒取姿势）。
+		CompactionLatency: contextUsageViewPort{service: service},
 		RefreshWorkTableLocked: func(tasks []dto.TaskRecord, asyncRuns []dto.AsyncRunRecord) {
 			if runtime := service.components.workTableRuntime; runtime != nil {
 				runtime.RefreshLocked(tasks, asyncRuns)
@@ -523,6 +525,10 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 			return nil
 		},
 		CompactionIndex: compactionIndex,
+		// 异步压缩制备与显式压缩的互斥端口（CompactionGatePort）：gate 实例
+		// 已在上方构造（显式路径共用同一实例）。nil = 未装配时 kernel 侧异步
+		// 压缩整条通道不启用。
+		CompactionGate: service.components.contextCompactionGate,
 	})
 	service.components.providerRecovery = context_runtime.NewRecovery(context_runtime.RecoveryDeps{
 		Core:                kernel,

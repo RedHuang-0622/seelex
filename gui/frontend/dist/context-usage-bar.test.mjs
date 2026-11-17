@@ -87,3 +87,18 @@ test("compact_seq 与估算/实测读数进头行", () => {
   assert.match(html, /compact_seq 2/);
   assert.match(html, /估算 77,020 \/ 实测 75,100 tok · calibrated-char/);
 });
+
+test("压缩耗时行：p50/p90/p99 + 样本数（runtime.context_compaction_stats）", () => {
+  const html = renderContextUsageBar(usage(), { samples: 12, p50_ms: 1234, p90_ms: 5678, p99_ms: 91011 });
+  assert.match(html, /压缩耗时 p50 <strong>1,234<\/strong> \/ p90 <strong>5,678<\/strong> \/ p99 <strong>91,011<\/strong> ms（12 样本，自动路径）/);
+});
+
+test("压缩耗时行：stats 存在但空样本 → —（防御性契约；wire 正常不带空样本）", () => {
+  const html = renderContextUsageBar(usage(), { samples: 0, p50_ms: 0, p90_ms: 0, p99_ms: 0 });
+  assert.match(html, /压缩耗时：—（暂无自动路径样本）/);
+});
+
+test("压缩耗时行：stats 未到（旧快照/未装配）→ 不渲染该行", () => {
+  const html = renderContextUsageBar(usage(), undefined);
+  assert.doesNotMatch(html, /压缩耗时/);
+});

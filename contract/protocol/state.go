@@ -335,14 +335,20 @@ type RuntimeState struct {
 	// ContextUsage 是上下文分段占用读面（四区 + 工具 schema + board 粗估；
 	// 缓存命中读数刻意不在内）。owner：kernel/context；投影路径与
 	// ContextCache 相同（viewstate 收集，未装配时留空，前端整块退场）。
-	ContextUsage      *dto.ContextUsageView      `json:"context_usage,omitempty"`
-	Replan            ReplanMonitor              `json:"replan"`
-	Plan              *PlanState                 `json:"plan,omitempty"`
-	Plugins           []PluginInfo               `json:"plugins,omitempty"`            // 完整插件列表（含描述）
-	Accounts          []AccountInfo              `json:"accounts,omitempty"`           // 账号池
-	TodoItems         []dto.TodoItem             `json:"todo_items,omitempty"`         // todolist 清单（GUI 待办面板）
-	ScheduledTasks    []dto.ScheduledTaskStatus  `json:"scheduled_tasks,omitempty"`    // 定时周期任务（GUI 定时任务面板）
-	ScheduledCommands []dto.ScheduledCommandInfo `json:"scheduled_commands,omitempty"` // 白名单命令（新建弹窗下拉）
+	ContextUsage *dto.ContextUsageView `json:"context_usage,omitempty"`
+	// ContextCompactionStats 是被动压缩（自动路径）兑换时延的聚合读面
+	// （p50/p90/p99，total 口径；进程级样本环、跨会话聚合）。owner：
+	// kernel/context；投影路径与 ContextUsage 相同（viewstate 收集）。空样本
+	// 不出 wire（前端 "—"）。显式 /compact 刻意不进分布——显式语义与自动
+	// 路径不同，混入会污染 p99。
+	ContextCompactionStats *dto.CompactionLatencyStats `json:"context_compaction_stats,omitempty"`
+	Replan                 ReplanMonitor               `json:"replan"`
+	Plan                   *PlanState                  `json:"plan,omitempty"`
+	Plugins                []PluginInfo                `json:"plugins,omitempty"`            // 完整插件列表（含描述）
+	Accounts               []AccountInfo               `json:"accounts,omitempty"`           // 账号池
+	TodoItems              []dto.TodoItem              `json:"todo_items,omitempty"`         // todolist 清单（GUI 待办面板）
+	ScheduledTasks         []dto.ScheduledTaskStatus   `json:"scheduled_tasks,omitempty"`    // 定时周期任务（GUI 定时任务面板）
+	ScheduledCommands      []dto.ScheduledCommandInfo  `json:"scheduled_commands,omitempty"` // 白名单命令（新建弹窗下拉）
 	// InputSuggestions 是进程级输入补全目录（命令 / Skill / 插件）。它随快照
 	// 下发，split 驱动据此在本地过滤，不新增一条跨进程 RPC；候选目录的 owner
 	// 仍是 sessiond 的 Application/input。

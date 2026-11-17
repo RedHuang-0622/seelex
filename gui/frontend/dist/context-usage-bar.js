@@ -67,7 +67,12 @@ const fmt = (n) => Number(n || 0).toLocaleString("en-US");
 // renderContextUsageBar 渲染整块读面：头（窗口/已用/compact_seq）+ 占比条 +
 // 触发线 + 预留位行 + 图例表（部分｜颜色｜占比｜tokens）。usage 为空 → ""，
 // 调用方整块退场（未装配 = 结构事实，不渲染空壳）。
-export function renderContextUsageBar(usage) {
+//
+// stats（可选）是被动压缩兑换时延聚合（runtime.context_compaction_stats，
+// 进程级样本环；owner = kernel/context）：在说明行区渲染一行
+// 「压缩耗时 p50/p90/p99（N 样本）」。stats 存在但 samples≤0 → "—"（wire
+// 正常不带空样本；这个分支是防御性契约）。
+export function renderContextUsageBar(usage, stats) {
   if (!usage || !usage.available || !(Number(usage.window) > 0)) return "";
   const window = Number(usage.window);
   const zones = Array.isArray(usage.zones) ? usage.zones : [];
@@ -121,6 +126,11 @@ export function renderContextUsageBar(usage) {
 
   const actual = Number(usage.actual_prompt || 0);
   const compactSeq = Number(usage.compact_seq || 0);
+  const latencyLine = stats && Number(stats.samples) > 0
+    ? `<span>压缩耗时 p50 <strong>${fmt(stats.p50_ms)}</strong> / p90 <strong>${fmt(stats.p90_ms)}</strong> / p99 <strong>${fmt(stats.p99_ms)}</strong> ms（${fmt(stats.samples)} 样本，自动路径）</span>`
+    : stats
+      ? `<span>压缩耗时：—（暂无自动路径样本）</span>`
+      : "";
   return `<div class="context-usage-view">
     <div class="context-usage-head">
       <span>窗口 <strong>${fmt(window)}</strong> tok</span>
@@ -140,6 +150,7 @@ export function renderContextUsageBar(usage) {
     <div class="context-usage-lines">
       <span>已用占比按已注入分段合计（board 粗估未计入）</span>
       <span>缓存命中读数：预留位（provider cached_tokens 未接线）</span>
+      ${latencyLine}
     </div>
     <table class="context-usage-legend">
       <thead><tr><th>部分</th><th>颜色</th><th class="num">占比</th><th class="num">tokens</th></tr></thead>

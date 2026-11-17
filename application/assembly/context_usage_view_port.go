@@ -18,3 +18,13 @@ func (port contextUsageViewPort) ContextUsageViewFor(sessionID string) *dto.Cont
 	}
 	return port.service.components.context.ContextUsageViewFor(sessionID)
 }
+
+// CompactionLatencyStats 把被动压缩（自动路径）的兑换时延聚合读面折成
+// viewstate 的窄端口（owner 是 kernel/context，见 compaction_state.go；
+// 进程级样本环，跨会话聚合——本类型只做延迟转发，不缓存、不加工）。
+func (port contextUsageViewPort) CompactionLatencyStats() dto.CompactionLatencyStats {
+	if port.service == nil || port.service.components.context == nil {
+		return dto.CompactionLatencyStats{}
+	}
+	return port.service.components.context.CompactionLatencyStats()
+}

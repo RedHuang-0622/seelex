@@ -14,7 +14,12 @@ type TurnTailDeps struct {
 	StartNext               func(ctx context.Context, sessionID, requestID string, request Request)
 	ReconcileSessionRelease func()
 	FlushToolRecord         func(sessionID string)
-	Debug                   func(format string, args ...any)
+	// OnTurnBoundary 是回合收尾评估点（被动压缩异步化 v2，D13-b）：在 Publish
+	// 之后、StartNext 之前调用——此刻本回合引擎调用已归零、提升轮尚未派发，
+	// 是边界兑换（若 ready）与过线触发调度（若 idle）的干净窗口。stale 回合
+	// 不进 tail，天然不评估。nil = 异步压缩通道未装配。
+	OnTurnBoundary func(sessionID string)
+	Debug          func(format string, args ...any)
 }
 
 // TurnTailApplication owns the asynchronous post-lock tail.
@@ -47,6 +52,12 @@ func (application *TurnTailApplication) Complete(location session_runtime.Locati
 		}
 	}
 	application.deps.Publish(publication)
+	// 回合收尾评估点：先兑换（上一轮制备的 ready 物料，D13-b），再评估调度
+	// （本轮对话流过软线则后台起 Phase A，D1）。都在 StartNext 之前——此刻
+	// 引擎空闲、提升轮未派发，Phase A 与下一回合并发正是无感并发目标（D5）。
+	if application.deps.OnTurnBoundary != nil {
+		application.deps.OnTurnBoundary(publication.SessionID)
+	}
 	if publication.Promotion.Promoted {
 		application.deps.StartNext(nextContext, publication.SessionID, publication.Promotion.RequestID, publication.Promotion.Request)
 	}

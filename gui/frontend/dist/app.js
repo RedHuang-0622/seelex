@@ -2232,7 +2232,9 @@ function renderContextUsagePanel(snapshot) {
   }
   section.classList.remove("hidden");
   host.classList.remove("muted");
-  host.innerHTML = renderContextUsageBar(usage);
+  // 压缩耗时行（runtime.context_compaction_stats，进程级样本环；owner =
+  // kernel/context）：与用量同面板展示，零 RPC。
+  host.innerHTML = renderContextUsageBar(usage, snapshot.runtime?.context_compaction_stats);
   const badge = elements["context-usage-share"];
   if (badge) {
     // 占比只按已注入分段合计（board 粗估不计占用——渲染件同一条口径）。

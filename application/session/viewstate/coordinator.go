@@ -91,6 +91,12 @@ type Deps struct {
 	ContextUsage interface {
 		ContextUsageViewFor(sessionID string) *dto.ContextUsageView
 	}
+	// CompactionLatency 提供被动压缩（自动路径）兑换时延的聚合读面
+	// （进程级样本环，跨会话聚合；owner 是 kernel/context）。nil 时投影留空，
+	// 前端 "—"。
+	CompactionLatency interface {
+		CompactionLatencyStats() dto.CompactionLatencyStats
+	}
 	// Limits 返回当前生效的运行时上限（窗口配置）。
 	Limits func() dto.ViewLimits
 	// InputSuggestions returns the process-owned completion catalog. It is a
@@ -122,6 +128,9 @@ type Coordinator struct {
 	}
 	contextUsage interface {
 		ContextUsageViewFor(sessionID string) *dto.ContextUsageView
+	}
+	compactionLatency interface {
+		CompactionLatencyStats() dto.CompactionLatencyStats
 	}
 	limits           func() dto.ViewLimits
 	inputSuggestions func() []dto.Suggestion
@@ -163,6 +172,7 @@ func NewCoordinator(deps Deps) *Coordinator {
 		goals:                  deps.Goals,
 		teamwork:               deps.Teamwork,
 		contextUsage:           deps.ContextUsage,
+		compactionLatency:      deps.CompactionLatency,
 		limits:                 deps.Limits,
 		inputSuggestions:       deps.InputSuggestions,
 		toolPermissionGroups:   deps.ToolPermissionGroups,
@@ -332,6 +342,12 @@ func (c *Coordinator) CollectRuntimeProjectionFor(ctx context.Context, sessionID
 	if c.contextUsage != nil {
 		if usage := c.contextUsage.ContextUsageViewFor(sessionID); usage != nil {
 			projection.Runtime.ContextUsage = usage
+		}
+	}
+	if c.compactionLatency != nil {
+		if stats := c.compactionLatency.CompactionLatencyStats(); stats.Samples > 0 {
+			copyStats := stats
+			projection.Runtime.ContextCompactionStats = &copyStats
 		}
 	}
 	if c.goals != nil {

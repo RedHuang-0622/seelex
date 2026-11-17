@@ -84,6 +84,21 @@ type Coordinator struct {
 	// boards 是 work board active 行集的只读注入口（board 粗估用；
 	// nil = 读面未装配，board 段诚实缺席）。
 	boards func(sessionID string) []model.BoardSnapshot
+
+	// asyncMu 保护 asyncStates：每会话一个显式压缩状态机（被动压缩异步化
+	// v2 的唯一去重判据，D6；状态机本体见 compaction_state.go）。独立短锁，
+	// 不与 Core.ViewMu 构成嵌套；所有迁移方法各自取锁。
+	asyncMu     sync.Mutex
+	asyncStates map[string]*compactionState
+
+	// latencies 是自动路径兑换时延的有界样本环（D9：只记自动路径——异步
+	// 兑换 + 装配内兜底；显式 /compact 不进环，打点侧保证）。
+	latencies latencyRecorder
+
+	// compactionGate 是异步制备与显式压缩的互斥端口（kernel 只定义消费面，
+	// 实现是 application/conversation/context 的 CompactionGate，composition
+	// root 注入）。nil = 未装配：异步压缩整条通道不启用，回合照常。
+	compactionGate CompactionGatePort
 }
 
 // compactionPushLock 返回指定会话的推帧串行锁（惰性创建）。
@@ -123,6 +138,7 @@ func NewCoordinator(deps Deps) *Coordinator {
 		environment:         deps.EnvironmentTraceBlock,
 		boards:              deps.Boards,
 		compactionIndex:     deps.CompactionIndex,
+		compactionGate:      deps.CompactionGate,
 		pendingForceCompact: make(map[string]bool),
 	}
 }
@@ -570,12 +586,29 @@ type prepareOptions struct {
 	maintenanceCompact bool
 	// decision 是出参：非 nil 时由装配过程回填压缩判据事实（见 compactDecision）。
 	decision *compactDecision
+	// ── 异步兑换通道（被动压缩异步化 v2）─────────────────────────────────
+	// 四个字段全部是 Phase B 兑换重演的注入面（零值 = 自动/显式路径行为
+	// 逐位不变）；owner 见 compaction_state.go。
+	// swapAnchor 是兑换的折区间锚点（Phase A 制备时刻的 transcript 长度）：
+	// >0 时装配走锚定分支（锚点之后尾部事件全部保留），且禁用 autonomous
+	// 兜底（防 compressedTo 被 :1048 改写破坏区间与摘要物料的一致性）。
+	swapAnchor int
+	// precomputed 三元组是 Phase A 实测读数闸的产出：非空时跳过 readback
+	// LLM 调用（同一次压缩只有一次模型调用，D3）。
+	precomputedSummary       string
+	precomputedSummarySource string
+	precomputedSummaryNote   string
 }
 
 // compactionOrigin 判定一轮压缩的来源：自动路径（软/硬阈值、自主压缩）记 auto，
 // 显式要求（/compact、compact_context）记 explicit；回合已收尾时的显式要求记
 // explicit_after_turn——记录门槛按它放行，否则「回合之间压缩」在前端彻底不可见。
+// 异步兑换（swapAnchor>0）是被动压缩的延迟提交，origin 保持 auto：它不是用户
+// 显式要求；记录门槛对维护身份放行 auto（见 task_context_state 的门槛注释）。
 func compactionOrigin(options prepareOptions, state *task_context.TaskExecutionState) string {
+	if options.swapAnchor > 0 {
+		return model.CompactionOriginAuto
+	}
 	if !options.forceCompact {
 		return model.CompactionOriginAuto
 	}
@@ -600,6 +633,11 @@ func compactionSoftLine(budget task_context.ContextBudget) int {
 
 func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentInput string, options prepareOptions) (out string, err error) {
 	memoryQuery := currentInput
+	// 异步兑换先于显式登记消费（D13-a 装配入口边界）：ready 物料在这里先兑，
+	// 兑换后的低水位让本轮装配判据自然落线下。递归防护由状态机 swapping 态
+	// 提供（兑换重演再次进入此处时 beginSwapAsync 返回 false）。显式登记的
+	// 消费不受影响：重演 forceCompact=true，下方 if 分支不会取走登记。
+	c.BeginAsyncSwapIfReady(sessionID, requestID)
 	// 显式压缩的「下一条消息兑现」：没有执行纪元时登记的强压在这里取走，
 	// 本次装配即按显式路径压缩（先压后发，压缩对本条消息立即生效）。
 	if !options.forceCompact && c.consumePendingForceCompact(sessionID) {
@@ -763,11 +801,12 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	// 这里直接用入口那份 fixedTokens，不再重复计数。
 	// valve 把"整条请求估算"换算成阀门口径（扣掉固定装配）。用完即算，
 	// 不缓存：estimated 在压缩分支里会被替换，缓存值会变成压缩前的旧数。
+	// valve 把"整条请求估算"换算成阀门口径（扣掉固定装配）。用完即算，
+	// 不缓存：estimated 在压缩分支里会被替换，缓存值会变成压缩前的旧数。
+	// 判据实现单一化：比例与扣减逻辑在包级 valveTokens（触发判据与装配判据
+	// 共用，禁止第二份）。
 	valve := func(total int) int {
-		if value := total - fixedTokens; value > 0 {
-			return value
-		}
-		return 0
+		return valveTokens(total, fixedTokens)
 	}
 	// 对话流里 transcript 之外的那部分（当轮输入等）：保留窗口只覆盖 transcript
 	// 一侧，落点校验要把这部分加回来才与阀门同口径。
@@ -896,7 +935,13 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	// 为什么压不成"的唯一持久证据，而"读数闸报了什么"无法从记录的其它字段反推：只写
 	// 一个 no_model_summary，读者拿不到下一步该查什么的线索（用户口径 2026-10-04）。
 	readbackError := ""
-	if fold && !ineffectiveCompact && !noSummary && len(accumulated) > 0 {
+	if options.precomputedSummary != "" {
+		// 异步兑换重演：摘要物料已在 Phase A 实测取得（D3），这里直接带下去，
+		// 不再调用模型——同一次压缩只有一次模型调用。
+		precomputedSummary = options.precomputedSummary
+		precomputedSource = options.precomputedSummarySource
+		precomputedNote = options.precomputedSummaryNote
+	} else if fold && !ineffectiveCompact && !noSummary && len(accumulated) > 0 {
 		// 重放素材与推帧同源（同一个实现 replayMaterialFor）：引擎历史为空**或只剩
 		// system 前缀、没有对话正文**时改取本次装配的 fullContext。判据与成因见
 		// replay_material.go 的文件注释（2026-10-12 现场：素材非空却无正文，模型
@@ -1009,6 +1054,23 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	if l1Hit && !compacting {
 		assembled = append([]contract.EngineMessage(nil), contextL1.Messages...)
 		estimated = rawTokens
+	} else if options.swapAnchor > 0 {
+		// 异步兑换锚定装配（v2 Phase B）：折区间锚定在 Phase A 制备时刻的
+		// transcript 边界——摘要物料只覆盖 [retainedFrom..swapAnchor]，锚点
+		// 之后（制备期间增长）的尾部事件**全部保留**（D5：append-only 保证
+		// 折区间内容未变，尾部原样在历史里）。retainedWindowFrom 返回锚点
+		// 相对偏移，compressedTo（:1048 处推导）因此自然等于锚点。
+		anchorOffset := options.swapAnchor - retainedFrom - discardedEvents
+		if anchorOffset < 0 {
+			anchorOffset = 0
+		}
+		if anchorOffset > len(windowEvents) {
+			anchorOffset = len(windowEvents)
+		}
+		assembled = append(RetainedSystemOnly(systems),
+			task_context.TranscriptEventMessages(windowEvents[anchorOffset:])...)
+		retainedWindowFrom = anchorOffset
+		estimated = c.tasks.CountRequestTokens(systemPrompt, assembled, currentInput, tools)
 	} else {
 		assembled, retainedWindowFrom, estimated = c.fitExecutionHistory(
 			systemPrompt, systems, planMessage, windowEvents,
@@ -1037,7 +1099,10 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	// （system/plan/工具）贴着硬线：折掉少量 transcript 既换不来余量、又丢掉
 	// 完整前缀——不是兜底，是误伤（运行中/冷恢复只剩最后一轮的现场）。
 	autonomous := false
-	if !noSummary && (valve(estimated) > budget.Budget || (compacting && valve(estimated) > budget.HardThreshold)) {
+	// 锚定兑换禁用自主压缩兜底：autonomous=true 会把 compressedTo 改写成
+	// len(transcript)（:1049-1051），破坏「折区间 = 摘要物料覆盖区间」的锚定
+	// 契约。锚定场景下 estimated 本就该低于线（兑换正是为降水位）。
+	if options.swapAnchor == 0 && !noSummary && (valve(estimated) > budget.Budget || (compacting && valve(estimated) > budget.HardThreshold)) {
 		if compressed, compressedTokens, ok := c.compressExecutionHistory(systemPrompt, systems, summary, planMessage, currentInput, tools, budget); ok && compressedTokens < estimated {
 			assembled, estimated, autonomous = compressed, compressedTokens, true
 		}

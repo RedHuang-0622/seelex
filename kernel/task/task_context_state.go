@@ -1157,8 +1157,12 @@ func (c *Coordinator) _RecordContextCompactionLocked(requestID string, compactio
 	// 并按会话落盘），只因为"记录只在 Running 时写"就查无实据，前端便完全看不到
 	// 压缩（2026-09-23 实测：回合之间的 /compact 必落 compacted_without_record）。
 	// 自动路径保持原口径：收尾后不补记，避免把上一回合的收尾状态误标成
-	// "该回合压缩过"。
-	if state.Status != model.TurnProgressing && !model.ExplicitCompactionOrigin(compaction.Origin) {
+	// "该回合压缩过"。例外是**会话级维护身份**（SessionMaintenanceRequestPrefix）：
+	// 它是被动压缩异步兑换（v2 Phase B）等维护动作的显式载体，不是上一回合的
+	// 收尾状态残留——其 auto origin 记录放行，否则兑换落盘后冷恢复的
+	// ContextRetainedFrom 还原链断裂。
+	if state.Status != model.TurnProgressing && !model.ExplicitCompactionOrigin(compaction.Origin) &&
+		!strings.HasPrefix(state.RequestID, SessionMaintenanceRequestPrefix) {
 		return false
 	}
 	state.ContextCompactions = append(state.ContextCompactions, compaction)

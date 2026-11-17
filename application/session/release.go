@@ -30,9 +30,14 @@ type ReleaseDeps struct {
 	ReleaseFull       func(sessionID string)
 	ForgetOrders      func(sessionID string)
 	ReleaseToolRecord func(sessionID string)
-	RequestRefresh    func()
-	ReconcileResident func()
-	ReconcileContent  func()
+	// DropAsyncCompaction 丢弃该会话的异步压缩状态机条目（被动压缩异步化
+	// v2：物料随会话一起释放）。任意模式都跑——Idle 逐出后冷恢复的会话
+	// 从 idle 重新开始；Full 删除后条目必须零残留（后台 Phase A 因条目
+	// 缺席而放弃，不复活脏条目）。nil = 通道未装配。
+	DropAsyncCompaction func(sessionID string)
+	RequestRefresh      func()
+	ReconcileResident   func()
+	ReconcileContent    func()
 }
 
 // ReleaseApplication owns the release guard, flush and ordered cleanup
@@ -81,6 +86,9 @@ func (application *ReleaseApplication) Release(sessionID string, mode ReleaseMod
 	}
 	if application.deps.ReleaseContent != nil {
 		application.deps.ReleaseContent(sessionID)
+	}
+	if application.deps.DropAsyncCompaction != nil {
+		application.deps.DropAsyncCompaction(sessionID)
 	}
 	if mode == ReleaseFull && application.deps.ReleaseFull != nil {
 		application.deps.ReleaseFull(sessionID)

@@ -91,6 +91,9 @@ func (service *Service) assembleSessionReleaseApplication() {
 		ReleaseBundle:  func(sessionID string) { contract.ReleaseSessionBundle(service.Deps.Engine, sessionID) },
 		ForgetGoal:     func(sessionID string) { service.components.goal.ForgetSession(sessionID) },
 		ReleaseContent: func(sessionID string) { service.components.residencyRuntime.ReleaseContentMemory(sessionID) },
+		// 异步压缩状态机条目随会话释放（删除后零残留；Idle 逐出后冷恢复
+		// 从 idle 重新开始）。owner 是 kernel/context（compaction_state.go）。
+		DropAsyncCompaction: func(sessionID string) { service.components.context.DropAsyncCompactionState(sessionID) },
 		ReleaseFull: func(sessionID string) {
 			service.ViewMu.Lock()
 			service.sessions.Remove(sessionID)

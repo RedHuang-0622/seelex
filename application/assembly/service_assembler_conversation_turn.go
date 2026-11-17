@@ -89,6 +89,12 @@ func (service *Service) assembleConversationTurnComponents() {
 		FlushToolRecord: func(sessionID string) {
 			service.toolRecords.Flush(sessionID)
 		},
+		// 回合收尾评估点（被动压缩异步化 v2）：先兑换 ready 物料（D13-b），
+		// 再过线触发调度（D1）。gate 未装配 / 状态机非 idle 时内部自然跳过。
+		OnTurnBoundary: func(sessionID string) {
+			service.components.context.BeginAsyncSwapIfReady(sessionID, "")
+			service.components.context.MaybeScheduleAsyncCompaction(sessionID)
+		},
 		Debug: runChatDebug,
 	})
 
