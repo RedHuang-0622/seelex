@@ -100,7 +100,10 @@ func (application *Application) Suggestions(value string) ([]Suggestion, error) 
 		}
 		all = append(all, application.deps.SkillSuggestions()...)
 	}
-	return dto.FilterSuggestions(prefix, all), nil
+	// 传**完整输入值**而不是裸 prefix：dto.FilterSuggestions 的契约是对整个输入
+	// 重新 Parse（裸前缀解析失败会整体返回 nil——2026-11-18 冒烟红测根因）。
+	// 上面已做过同样的 Parse 校验，这里重入是同一判据、同一实现，不产生漂移。
+	return dto.FilterSuggestions(value, all), nil
 }
 
 // SuggestionsFromCatalog applies the same filter and ordering to a catalog

@@ -112,7 +112,7 @@ go test ./application/... -count=1
 - `func Parse(value string) (trigger, prefix string, ok bool)` — Parse splits an input sigil from its candidate prefix.
 - `func HasSigilPrefix(value string) bool` — HasSigilPrefix reports whether input starts with an authoritative sigil.
 - `func SigilOf(value string) string` — SigilOf returns the leading sigil, or an empty string for ordinary input.
-- `func (application *Application) Suggestions(value string) []Suggestion` — Suggestions combines candidates from the domain directories, filters by the
+- `func (application *Application) Suggestions(value string) ([]Suggestion, error)` — Suggestions combines candidates from the domain directories, filters by the
 - `func (application *Application) SigilMigrationHint(used, name string) string` — SigilMigrationHint explains the correct sigil when a name exists in another
 - `func (application *Application) UnknownCommandNotice(name string) string` — UnknownCommandNotice reports an unknown command and adds only applicable,
 - `func (application *Application) commandCounterpart(name string) string` — commandCounterpart finds the closest registered command. Prefix and
