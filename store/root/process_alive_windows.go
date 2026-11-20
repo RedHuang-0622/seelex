@@ -1,6 +1,6 @@
 //go:build windows
 
-package proclive
+package root
 
 import (
 	"errors"
@@ -14,7 +14,7 @@ const (
 	stillActive                    = 259
 )
 
-// Alive 判断 pid 是否仍属于某个存活进程。
+// ProcessAlive 判断 pid 是否仍属于某个存活进程。
 //
 // 不能用 os.FindProcess + Release：它们只做一次 OpenProcess。Windows 的进程对象在
 // 「进程已经终结、但还有别的进程握着它的句柄」时依然可以被打开（PID 也仍被占用），
@@ -28,7 +28,11 @@ const (
 //   - OpenProcess 拒绝访问 → 属于别的用户或更高完整性的进程，按「活着」保守处理
 //     （与 unix 的 EPERM 一致：宁可拒绝启动，也不抢别人正在写的同一数据根）；
 //   - 其余错误（如 pid 不存在）→ 死。
-func Alive(pid int) bool {
+//
+// 实现唯一（AGENTS §8）：原 internal/proclive，2026-11-18 按判据归属下沉到本包
+// （判活只为锁陈旧判定服务，I6 要求底座闭包不得带 internal/*；调用方
+// internal/localhub 与 boot/supervisorapp 走本包导出面）。
+func ProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}

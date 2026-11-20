@@ -29,8 +29,9 @@ docs/2026-11-10-gui-slimming/plan.md）。
 ## 依赖方向
 
 允许：Go 标准库、`contract/hub`（协议版本校验）、`internal/fsretry`、
-`internal/hubwire`（InstallID）、`internal/proclive`（判活）。
-禁止：application/backend/store、boot/*、driver/*。
+`internal/hubwire`（InstallID）、`store/root`（判活 `ProcessAlive`；机制基座，
+闭包纯标准库，2026-11-18 原 `internal/proclive` 下沉至此）。
+禁止：`store` 的业务实现面（Router/领域包）、boot/*、driver/*。
 
 ## Review 指南
 

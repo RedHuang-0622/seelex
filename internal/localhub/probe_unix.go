@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/internal/proclive"
+	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
 // currentBootID 读内核给出的启动标识。
@@ -34,8 +34,8 @@ func CurrentBootID() string {
 	return ""
 }
 
-// processAlive 复用 `store/proclive.Alive`（signal 0 探测，EPERM 视为存活）。
-func processAlive(pid int) bool { return proclive.Alive(pid) }
+// processAlive 复用 `store/root.ProcessAlive`（signal 0 探测，EPERM 视为存活）。
+func processAlive(pid int) bool { return storeroot.ProcessAlive(pid) }
 
 // processStartedAt 从 /proc/<pid>/stat 的第 22 个字段（starttime，单位 clock tick）
 // 加上 /proc/stat 的 btime 还原进程创建时间。
