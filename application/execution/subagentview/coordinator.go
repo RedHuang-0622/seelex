@@ -135,11 +135,8 @@ func (c *Coordinator) HandleSubagentToolEventFor(ownerSessionID string, e dto.Su
 	if e.Status == dto.ToolEventRunning {
 		kind = event.EventSubagentToolStarted
 	}
-	if hub, ok := c.Events.(event.SessionAwareHub); ok {
-		hub.PublishSession(kind, revision, requestID, sessionID, e)
-	} else {
-		c.Events.Publish(kind, revision, requestID, e)
-	}
+	// 探测+回退判据唯一实现在 event.PublishWithSession（原本地断言已收敛）。
+	event.PublishWithSession(c.Events, kind, revision, requestID, sessionID, e)
 }
 
 // CloseToolRecordUnit 是**节点收口**：把它这一轮的读数一次性提交给主会话累计

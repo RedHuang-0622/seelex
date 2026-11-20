@@ -47,3 +47,7 @@ const (
 func NewEventHub() *EventHub {
 	return kernelevent.NewEventHub()
 }
+
+// PublishWithSession 是 kernel/event.PublishWithSession 的同身份转发（唯一实现
+// 在 kernel/event；本包只做 Application 面的身份别名）。
+var PublishWithSession = kernelevent.PublishWithSession

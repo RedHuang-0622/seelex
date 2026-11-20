@@ -825,11 +825,8 @@ func (c *Coordinator) AddNotice(notice string) {
 	revision := c.BumpLocked()
 	sessionID := c.Snapshot.Session.ID
 	c.ViewMu.Unlock()
-	if hub, ok := c.Events.(event.SessionAwareHub); ok {
-		hub.PublishSession(event.EventMessageAdded, revision, "", sessionID, message)
-	} else {
-		c.Events.Publish(event.EventMessageAdded, revision, "", message)
-	}
+	// 探测+回退判据唯一实现在 event.PublishWithSession（原本地断言已收敛）。
+	event.PublishWithSession(c.Events, event.EventMessageAdded, revision, "", sessionID, message)
 }
 
 // ResetConversation 清空可见会话并注入 CLI 标识与通知。
@@ -844,9 +841,6 @@ func (c *Coordinator) ResetConversation(notice string) {
 	revision := c.BumpLocked()
 	sessionID := c.Snapshot.Session.ID
 	c.ViewMu.Unlock()
-	if hub, ok := c.Events.(event.SessionAwareHub); ok {
-		hub.PublishSession(event.EventSnapshotChanged, revision, "", sessionID, nil)
-	} else {
-		c.Events.Publish(event.EventSnapshotChanged, revision, "", nil)
-	}
+	// 探测+回退判据唯一实现在 event.PublishWithSession（原本地断言已收敛）。
+	event.PublishWithSession(c.Events, event.EventSnapshotChanged, revision, "", sessionID, nil)
 }

@@ -196,6 +196,10 @@ node --test gui/frontend/dist/event-chain.test.mjs
 - `func (subscriber *eventSubscriber) deliveredWatermark() uint64` — deliveredWatermark 返回已分配的最大 delivery_seq（0 = 尚未投递任何事件）。
 - `func (subscriber *eventSubscriber) close()`
 
+### session_publish.go
+
+- `func PublishWithSession(hub Hub, kind EventKind, revision uint64, requestID, sessionID string, payload any) Event` — PublishWithSession 按 SessionAwareHub 能力发布事件：有扩展走会话路由键，无扩展回退普通 Publish。
+
 ### hub_whitelist_test.go
 
 - `func TestKindWhitelistClassification(t *testing.T)` — TestKindWhitelistClassification（G2/M2）：白名单之外的 kind 都是会话类；

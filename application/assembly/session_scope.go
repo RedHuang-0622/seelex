@@ -351,14 +351,10 @@ func (service *Service) activeQueuedChatRequestsLocked() []chatRequest {
 }
 
 // publishSessionEvent 发布事件；装配的 EventHub 支持会话路由时携带
-// sessionID，否则退化为普通 Publish。
+// sessionID，否则退化为普通 Publish。探测+回退判据唯一实现在
+// kernel/event.PublishWithSession（原 `.(SessionAwareHub)` 断言已收敛）。
 func (service *Service) publishSessionEvent(kind protocol_event.EventKind, revision uint64, requestID, sessionID string, payload any) protocol_event.Event {
-	var published protocol_event.Event
-	if hub, ok := service.Events.(protocol_event.SessionAwareHub); ok {
-		published = hub.PublishSession(kind, revision, requestID, sessionID, payload)
-	} else {
-		published = service.Events.Publish(kind, revision, requestID, payload)
-	}
+	published := protocol_event.PublishWithSession(service.Events, kind, revision, requestID, sessionID, payload)
 	if service.Deps.LiveEvents != nil && published.Kind != "" {
 		if err := service.Deps.LiveEvents.PublishLive(published); err != nil {
 			service.recordLivePublishError(sessionID, err)

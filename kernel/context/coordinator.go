@@ -1446,11 +1446,8 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 		options.decision.Gates = progress.GateTimings()
 	}
 	if recorded || failureRecorded {
-		if hub, ok := c.Events.(event.SessionAwareHub); ok {
-			hub.PublishSession(event.EventSnapshotChanged, revision, requestID, sessionID, nil)
-		} else {
-			c.Events.Publish(event.EventSnapshotChanged, revision, requestID, nil)
-		}
+		// 探测+回退判据唯一实现在 event.PublishWithSession（原本地断言已收敛）。
+		event.PublishWithSession(c.Events, event.EventSnapshotChanged, revision, requestID, sessionID, nil)
 	}
 	// 普通命中由 ResumeContextL1 在追加 delta 时已经提交；只有真正重建（首轮、
 	// 冷加载、键变化、压缩边界）才在这里登记新前缀。L1 是派生数据，登记失败
