@@ -2,6 +2,7 @@ package approval
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -10,15 +11,27 @@ import (
 )
 
 // capturingHub 记录 broker 发布的事件（测试桩，只实现 Hub）。
+// broker 的 Request/Resolve 会在不同 goroutine 各自 Publish（生产 EventHub
+// 自带 publishMu；测试桩必须等价并发安全，否则 -race 下测试自身先红）。
 type capturingHub struct {
+	mu   sync.Mutex
 	kind []kernelevent.EventKind
 	id   []string
 }
 
 func (hub *capturingHub) Publish(kind kernelevent.EventKind, _ uint64, requestID string, _ any) kernelevent.Event {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
 	hub.kind = append(hub.kind, kind)
 	hub.id = append(hub.id, requestID)
 	return kernelevent.Event{}
+}
+
+// snapshot 返回已发布事件的并发安全只读副本（测试断言与轮询统一走这里）。
+func (hub *capturingHub) snapshot() ([]kernelevent.EventKind, []string) {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	return append([]kernelevent.EventKind(nil), hub.kind...), append([]string(nil), hub.id...)
 }
 
 func (hub *capturingHub) Subscribe(_ int) kernelevent.Subscription {
@@ -59,15 +72,16 @@ func TestTimeoutPublishesInteractionClosed(t *testing.T) {
 		t.Fatal("审批未按超时返回")
 	}
 
+	kinds, ids := hub.snapshot()
 	closed := 0
-	for index, kind := range hub.kind {
-		if kind == kernelevent.EventInteractionClosed && hub.id[index] == "appr-timeout-1" {
+	for index, kind := range kinds {
+		if kind == kernelevent.EventInteractionClosed && ids[index] == "appr-timeout-1" {
 			closed++
 		}
 	}
 	if closed != 1 {
 		t.Fatalf("超时结案必须发布一次 interaction.closed（观察面未接走时走 events 兜底），实际 %d 次；事件=%v",
-			closed, hub.kind)
+			closed, kinds)
 	}
 }
 
@@ -89,7 +103,8 @@ func TestResolvePublishesInteractionClosedWithoutObservers(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if len(hub.kind) > 0 {
+		kinds, _ := hub.snapshot()
+		if len(kinds) > 0 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -102,9 +117,10 @@ func TestResolvePublishesInteractionClosedWithoutObservers(t *testing.T) {
 	}
 	<-done
 
+	kinds, ids := hub.snapshot()
 	closed := 0
-	for index, kind := range hub.kind {
-		if kind == kernelevent.EventInteractionClosed && hub.id[index] == "appr-resolve-1" {
+	for index, kind := range kinds {
+		if kind == kernelevent.EventInteractionClosed && ids[index] == "appr-resolve-1" {
 			closed++
 		}
 	}
