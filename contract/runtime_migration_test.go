@@ -21,6 +21,7 @@ var runtimeAssemblyInventory = map[string]string{
 	"runtime_agent_conversation.go":     "application/conversation",
 	"runtime_async.go":                  "wiring/runtime",
 	"runtime_bundle.go":                 "wiring/runtime",
+	"runtime_build.go":                  "wiring/runtime",
 	"runtime_compaction_index.go":       "wiring/runtime",
 	"runtime_computer.go":               "wiring/runtime",
 	"runtime_context.go":                "wiring/runtime",

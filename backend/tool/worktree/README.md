@@ -206,7 +206,7 @@ go test ./backend/workunit/ ./backend/engine/assemble/ -count=1
 
 - `func EnsureRepository(root string) error` — EnsureRepository 保证项目根是有 HEAD 的 Git 工作区；已有仓库零写入，非仓库初始化后建立一次基线提交。
 
-### worktree_manager.go
+### worktree_errors.go
 
 - `func (e *WorktreeCreateError) Error() string`
 - `func (e *WorktreeCreateError) Unwrap() error`
@@ -221,6 +221,9 @@ go test ./backend/workunit/ ./backend/engine/assemble/ -count=1
 - `func (e *mergeBlockedError) Error() string`
 - `func (e *mergeBlockedError) Unwrap() error`
 - `func isMergeBlockedEvidence(stderr string, callErr error) bool` — isMergeBlockedEvidence 判定一次失败的 git 调用是否属于「主工作区挡路」。
+
+### worktree_manager.go
+
 - `func NewWorktreeManager(deps WorktreeManagerDeps) *WorktreeManager`
 - `func (w *WorktreeManager) handleFinish(command finishCommand)` — handleFinish 是 finishActor 的唯一消费者：串行执行一次收尾并把结果回给投递方。
 - `func (w *WorktreeManager) submitFinish(ctx context.Context, nodeID string, wt *NodeWorktree) error` — submitFinish 把一次收尾投给单写者并等结果。

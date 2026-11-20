@@ -25,7 +25,7 @@ Teamwork 的 `SessionResetter` 可由组合根覆盖：mono 未注入时继续�
 消失（可验证、可回滚），再按域把内容下沉到 `backend/{engine,tool,multiagent}`。因此本包今天
 比它的终局**臃肿得多**——按
 [plan.md](../../../docs/2026-10-15-architecture-reshape/plan.md) §2.5，终局只留四个文件：
-`runtime.go`（拓扑装配 + 逆序关机）、`runtime_bundle.go`、`runtime_deps.go`、`runtime_live.go`。
+`runtime.go`（拓扑装配 + 逆序关机）、`runtime_build.go`（`NewRuntime` 构造器单独成块）、`runtime_bundle.go`、`runtime_deps.go`、`runtime_live.go`。
 
 已下沉的域（每片一个 commit，行为零变化）：
 
@@ -812,6 +812,10 @@ content never enters engine history, the visible conversation, or storage.
 - `func (s runtimeCompactStacks) CompactStackSnapshot() []store.CompactFrame`
 - `func (s runtimeCompactStacks) PushCompact(frame store.CompactFrame) error`
 
+### runtime_build.go
+
+- `func NewRuntime(cfg RuntimeConfig) (*Runtime, error)`
+
 ### runtime_account.go
 
 - `func (r *Runtime) accountSelector(ctx context.Context, messages []types.Message, tools []types.Tool) accountpool.AcquireRequest` — accountSelector 是主链路共享的账号选择器闭包（委托 account.Manager.Selector）。
@@ -1319,7 +1323,7 @@ content never enters engine history, the visible conversation, or storage.
 
 ### runtime_subagent_recovery.go
 
-`ScheduleSubagentAnchors` 支持**诊断开关** `SEELEX_SYNC_WORKTREE_ON_ATTACH=1`：把视图挂载的团队现场认领强制回同步路径（等价旧行为），只用于墙钟对照（串行 vs 并行，见 `test/session_switch_wallclock_bench_test.go` 与 [docs/test/2026-11-17-cold-switch-wallclock.md](../../docs/test/2026-11-17-cold-switch-wallclock.md)）；生产默认不设。
+`ScheduleSubagentAnchors` 支持**诊断开关** `SEELEX_SYNC_WORKTREE_ON_ATTACH=1`：把视图挂载的团队现场认领强制回同步路径（等价旧行为），只用于墙钟对照（串行 vs 并行，见 `test/session_switch_wallclock_bench_test.go` 与 [docs/test/2026-11-17-cold-switch-wallclock.md](../../../docs/test/2026-11-17-cold-switch-wallclock.md)）；生产默认不设。
 
 - `func (r *Runtime) AttachSubSessionStore(st *store.NodeSessionStore)` — AttachSubSessionStore 装配子代理会话记录持久化（Router 就绪后注入）：
 - `func (r *Runtime) sessionProjectIDFor(sessionID string) string` — sessionProjectIDFor 返回会话绑定的项目 ID（无绑定 = 默认项目 ""）。角色/
