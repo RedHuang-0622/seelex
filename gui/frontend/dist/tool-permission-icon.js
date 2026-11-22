@@ -2,20 +2,20 @@
 //
 // 判据唯一落在后端权限路由组表（backend/limit/policy.RoutePermissionGroup，
 // LMRW glob 路由）；后端把判据读数整份下发进 runtime 快照的
-// `tool_permission_groups`（与 permission_tiers 同层，进程级目录），本模块只在
+// `tool_permission_groups`（与 permission_profiles 同层，进程级目录），本模块只在
 // 快照到达时收一次，渲染层按工具名查组、按组查图标。前端不复制任何"工具名
 // 前缀猜测"——目录里没有的名字（未分封的动态 MCP 工具、旧后端）一律回退
 // terminal，与"未分封按框架默认走审批"的诚实口径一致。
 
 // GROUP_ICONS 是「权限组 → 图标」的唯一展示判据表：组词表 = contract/dto 的
-// 权限组（ro | rw | rw_session | rw_desktop | ctl | adm | bash | ssh）。
-// ssh 是**通道能力**（按执行面判定，不接管名字路由），不会作为组出现在目录里，
-// 因此不设条目；组注释的语义即图标语义：
+// 权限组（ro | rw | rw_session | rw_desktop | ctl | adm | bash | sched）。
+// 组注释的语义即图标语义：
 //   - ro 不改共享状态 → search（只读/检索）；
 //   - rw / rw_session 都写（项目文件 / 本会话工作台）→ pen-line；
 //   - rw_desktop 写共享外设 → mouse-pointer-click；
 //   - bash 执行命令 → terminal；
 //   - ctl 叫停 loop / 派生 / 治理 → hourglass（编排控制流）；
+//   - sched 定时任务运维（调度台账）→ calendar_month（时间/日程语义）；
 //   - adm 改能力面本身（插件 / MCP / 模式开关）→ puzzle。
 const GROUP_ICONS = {
   ro: "search",
@@ -24,6 +24,7 @@ const GROUP_ICONS = {
   rw_desktop: "mouse-pointer-click",
   bash: "terminal",
   ctl: "hourglass",
+  sched: "calendar_month",
   adm: "puzzle"
 };
 

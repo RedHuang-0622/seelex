@@ -22,6 +22,7 @@ test("组词表按权限组语义映射图标", () => {
     computer_click: "rw_desktop",
     bash: "bash",
     task_complete: "ctl",
+    scheduled_task_manage: "sched",
     switch_plugin: "adm"
   });
   assert.equal(toolPermissionIcon("read_file"), "search");
@@ -31,7 +32,26 @@ test("组词表按权限组语义映射图标", () => {
   assert.equal(toolPermissionIcon("computer_click"), "mouse-pointer-click");
   assert.equal(toolPermissionIcon("bash"), "terminal");
   assert.equal(toolPermissionIcon("task_complete"), "hourglass");
+  // 定时任务运维（调度台账）走日程图标，与 ctl 的编排沙漏分开。
+  assert.equal(toolPermissionIcon("scheduled_task_manage"), "calendar_month");
   assert.equal(toolPermissionIcon("switch_plugin"), "puzzle");
+});
+
+// 组集合的唯一事实是后端：contract/dto.PermissionGroup* + backend/limit/policy 的
+// DefaultPermissionGroupList。2026-11-22 的现状是 8 个组（ssh 已随远端能力删除；
+// ro / rw / rw_session / rw_desktop / ctl / sched / adm / bash），这里逐个钉图标，
+// 防止新增组只加后端不加前端（图标静默退化成 terminal）。
+test("后端当前每个路由组都有专用图标（旧 ssh 组不得残留）", () => {
+  const groups = ["ro", "rw", "rw_session", "rw_desktop", "ctl", "sched", "adm", "bash"];
+  setToolPermissionGroups(Object.fromEntries(groups.map(group => [`tool_of_${group}`, group])));
+  assert.deepEqual(
+    groups.map(group => toolPermissionIcon(`tool_of_${group}`)),
+    ["search", "pen-line", "pen-line", "mouse-pointer-click", "hourglass", "calendar_month", "puzzle", "terminal"]
+  );
+  // 已删除的 ssh 通道组不再是合法组词：读到它（旧后端残留目录）按未知组回退。
+  setToolPermissionGroups({ old_ssh_tool: "ssh" });
+  assert.equal(toolPermissionGroup("old_ssh_tool"), "ssh");
+  assert.equal(toolPermissionIcon("old_ssh_tool"), "terminal");
 });
 
 test("未分封名与未知组回退 terminal，不猜类别", () => {
