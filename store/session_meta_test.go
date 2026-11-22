@@ -1,7 +1,9 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -98,70 +100,158 @@ func TestSessionMetaStoreConcurrentSets(t *testing.T) {
 	}
 }
 
-// TestSessionMetaStorePermissionTierIsolation：会话级权限档位与展示元数据共用一份
-// 项目 blob，但两个写面必须互不覆盖：置顶写入/清除都不得动档位；档位写入/清除也
-// 不得动置顶与排序位。档位是"跨重启记住用户这一 session 的权限设置"的存储面。
-func TestSessionMetaStorePermissionTierIsolation(t *testing.T) {
+// TestSessionMetaStorePermissionProfileIsolation：会话级权限模式与展示元数据共用
+// 一份项目 blob，但两个写面必须互不覆盖：置顶写入/清除都不得动模式；模式写入/清除
+// 也不得动置顶与排序位。模式是"跨重启记住用户这一 session 的权限设置"的存储面。
+func TestSessionMetaStorePermissionProfileIsolation(t *testing.T) {
 	router := newSessionGranularRouter(t)
 	meta := NewSessionMetaStore(router)
 
-	if _, err := meta.SetPermissionTier("project-tier", "sess-a", "full"); err != nil {
-		t.Fatalf("set tier: %v", err)
+	if _, err := meta.SetPermissionProfile("project-profile", "sess-a", "full"); err != nil {
+		t.Fatalf("set profile: %v", err)
 	}
-	if tier, err := meta.PermissionTier("project-tier", "sess-a"); err != nil || tier != "full" {
-		t.Fatalf("tier = %q err=%v, want full", tier, err)
+	if profile, err := meta.PermissionProfile("project-profile", "sess-a"); err != nil || profile != "full" {
+		t.Fatalf("profile = %q err=%v, want full", profile, err)
 	}
 
-	// 展示写入保留档位。
-	if _, err := meta.Set("project-tier", "sess-a", SessionDisplayMeta{Pinned: true, SortOrder: 2}); err != nil {
+	// 展示写入保留模式。
+	if _, err := meta.Set("project-profile", "sess-a", SessionDisplayMeta{Pinned: true, SortOrder: 2}); err != nil {
 		t.Fatalf("set display meta: %v", err)
 	}
-	metas, err := meta.Meta("project-tier")
+	metas, err := meta.Meta("project-profile")
 	if err != nil {
 		t.Fatalf("meta read: %v", err)
 	}
-	if got := metas["sess-a"]; got.PermissionTier != "full" || !got.Pinned || got.SortOrder != 2 {
-		t.Fatalf("meta after display write = %+v, want tier kept + display written", got)
+	if got := metas["sess-a"]; got.PermissionProfile != "full" || !got.Pinned || got.SortOrder != 2 {
+		t.Fatalf("meta after display write = %+v, want profile kept + display written", got)
 	}
 
-	// 清展示字段（零值）不得删除带档位的条目。
-	if _, err := meta.Set("project-tier", "sess-a", SessionDisplayMeta{}); err != nil {
+	// 清展示字段（零值）不得删除带模式的条目。
+	if _, err := meta.Set("project-profile", "sess-a", SessionDisplayMeta{}); err != nil {
 		t.Fatalf("clear display meta: %v", err)
 	}
-	metas, err = meta.Meta("project-tier")
+	metas, err = meta.Meta("project-profile")
 	if err != nil {
 		t.Fatalf("meta read: %v", err)
 	}
-	if got := metas["sess-a"]; got.PermissionTier != "full" || got.Pinned || got.Alias != "" || got.SortOrder != 0 {
-		t.Fatalf("meta after display clear = %+v, want tier kept + display zeroed", got)
+	if got := metas["sess-a"]; got.PermissionProfile != "full" || got.Pinned || got.Alias != "" || got.SortOrder != 0 {
+		t.Fatalf("meta after display clear = %+v, want profile kept + display zeroed", got)
 	}
 
-	// 档位写入保留展示字段。
-	if _, err := meta.Set("project-tier", "sess-a", SessionDisplayMeta{Alias: "排查"}); err != nil {
+	// 模式写入保留展示字段。
+	if _, err := meta.Set("project-profile", "sess-a", SessionDisplayMeta{Alias: "排查"}); err != nil {
 		t.Fatalf("set alias: %v", err)
 	}
-	if _, err := meta.SetPermissionTier("project-tier", "sess-a", "auto"); err != nil {
-		t.Fatalf("set tier again: %v", err)
+	if _, err := meta.SetPermissionProfile("project-profile", "sess-a", "auto_high"); err != nil {
+		t.Fatalf("set profile again: %v", err)
 	}
-	metas, err = meta.Meta("project-tier")
+	metas, err = meta.Meta("project-profile")
 	if err != nil {
 		t.Fatalf("meta read: %v", err)
 	}
-	if got := metas["sess-a"]; got.PermissionTier != "auto" || got.Alias != "排查" {
-		t.Fatalf("meta after tier rewrite = %+v, want alias kept + tier updated", got)
+	if got := metas["sess-a"]; got.PermissionProfile != "auto_high" || got.Alias != "排查" {
+		t.Fatalf("meta after profile rewrite = %+v, want alias kept + profile updated", got)
 	}
 
-	// 清档位：条目仍有别名 → 留下；别名也清掉 → 条目消失（不留空记录）。
-	if _, err := meta.SetPermissionTier("project-tier", "sess-a", ""); err != nil {
-		t.Fatalf("clear tier: %v", err)
+	// 清模式：条目仍有别名 → 留下；别名也清掉 → 条目消失（不留空记录）。
+	if _, err := meta.SetPermissionProfile("project-profile", "sess-a", ""); err != nil {
+		t.Fatalf("clear profile: %v", err)
 	}
-	if metas, err = meta.Meta("project-tier"); err != nil || metas["sess-a"].Alias != "排查" || metas["sess-a"].PermissionTier != "" {
-		t.Fatalf("meta after tier clear = %+v err=%v, want alias kept", metas, err)
+	if metas, err = meta.Meta("project-profile"); err != nil || metas["sess-a"].Alias != "排查" || metas["sess-a"].PermissionProfile != "" {
+		t.Fatalf("meta after profile clear = %+v err=%v, want alias kept", metas, err)
 	}
-	if _, err := meta.Set("project-tier", "sess-a", SessionDisplayMeta{}); err != nil {
+	if _, err := meta.Set("project-profile", "sess-a", SessionDisplayMeta{}); err != nil {
 		t.Fatalf("clear everything: %v", err)
 	}
-	if metas, err = meta.Meta("project-tier"); err != nil || len(metas) != 0 {
+	if metas, err = meta.Meta("project-profile"); err != nil || len(metas) != 0 {
 		t.Fatalf("meta after full clear = %+v err=%v, want empty", metas, err)
+	}
+}
+
+// TestSessionMetaStoreAllowDesktopIsolation：「允许操作电脑」是独立开关——写它不动
+// 模式，写模式也不动它；缺省为 false。
+func TestSessionMetaStoreAllowDesktopIsolation(t *testing.T) {
+	router := newSessionGranularRouter(t)
+	meta := NewSessionMetaStore(router)
+
+	if allow, err := meta.PermissionAllowDesktop("project-desktop", "sess-a"); err != nil || allow {
+		t.Fatalf("default allowDesktop = %v err=%v, want false", allow, err)
+	}
+	if _, err := meta.SetPermissionAllowDesktop("project-desktop", "sess-a", true); err != nil {
+		t.Fatalf("set allow desktop: %v", err)
+	}
+	if _, err := meta.SetPermissionProfile("project-desktop", "sess-a", "plan"); err != nil {
+		t.Fatalf("set profile: %v", err)
+	}
+	metas, err := meta.Meta("project-desktop")
+	if err != nil {
+		t.Fatalf("meta read: %v", err)
+	}
+	if got := metas["sess-a"]; !got.PermissionAllowDesktop || got.PermissionProfile != "plan" {
+		t.Fatalf("meta = %+v, want desktop on + profile plan", got)
+	}
+	if _, err := meta.SetPermissionProfile("project-desktop", "sess-a", "full"); err != nil {
+		t.Fatalf("set profile again: %v", err)
+	}
+	metas, err = meta.Meta("project-desktop")
+	if err != nil {
+		t.Fatalf("meta read: %v", err)
+	}
+	if got := metas["sess-a"]; !got.PermissionAllowDesktop || got.PermissionProfile != "full" {
+		t.Fatalf("profile write touched desktop: %+v", got)
+	}
+	if _, err := meta.SetPermissionAllowDesktop("project-desktop", "sess-a", false); err != nil {
+		t.Fatalf("clear allow desktop: %v", err)
+	}
+	metas, err = meta.Meta("project-desktop")
+	if err != nil {
+		t.Fatalf("meta read: %v", err)
+	}
+	if got := metas["sess-a"]; got.PermissionAllowDesktop || got.PermissionProfile != "full" {
+		t.Fatalf("desktop clear touched profile: %+v", got)
+	}
+}
+
+// TestSessionMetaStorePermissionProfileReadsLegacyTier：旧会话只有 permission_tier
+// 时，读面把它原样返回（由消费方经唯一映射函数折算成模式）；写入模式后旧键消失，
+// 不会再产生第二份状态。
+func TestSessionMetaStorePermissionProfileReadsLegacyTier(t *testing.T) {
+	router := newSessionGranularRouter(t)
+	meta := NewSessionMetaStore(router)
+
+	// 直接落一份"旧格式"blob（模拟历史会话）：只有 permission_tier。
+	legacy := map[string]SessionDisplayMeta{
+		"sess-legacy": {PermissionTier: "auto"},
+	}
+	payload, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatalf("marshal legacy: %v", err)
+	}
+	if err := router.SaveSessionDisplayMetaWorkspace("project-legacy", payload); err != nil {
+		t.Fatalf("save legacy blob: %v", err)
+	}
+
+	if profile, err := meta.PermissionProfile("project-legacy", "sess-legacy"); err != nil || profile != "auto" {
+		t.Fatalf("legacy read = %q err=%v, want raw legacy tier auto（映射由消费方注入）", profile, err)
+	}
+
+	// 写入模式：只写 permission_profile，旧 permission_tier 被清空。
+	if _, err := meta.SetPermissionProfile("project-legacy", "sess-legacy", "auto_high"); err != nil {
+		t.Fatalf("set profile: %v", err)
+	}
+	metas, err := meta.Meta("project-legacy")
+	if err != nil {
+		t.Fatalf("meta read: %v", err)
+	}
+	entry := metas["sess-legacy"]
+	if entry.PermissionProfile != "auto_high" || entry.PermissionTier != "" {
+		t.Fatalf("meta after write = %+v, want profile written and legacy tier cleared", entry)
+	}
+	raw, err := router.LoadSessionDisplayMetaWorkspace("project-legacy")
+	if err != nil {
+		t.Fatalf("load raw blob: %v", err)
+	}
+	if strings.Contains(string(raw), `"permission_tier"`) {
+		t.Fatalf("写入仍产生 legacy permission_tier：%s", string(raw))
 	}
 }
