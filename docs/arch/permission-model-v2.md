@@ -1,6 +1,6 @@
 # 权限模型 v2：两个旋钮 + 路由组自带判据
 
-状态：**部分实施**（S0/S1 已实施；**S2 判定接线已实施**；**S3a 主体层 / 位运算 / 向量层已删除**：2026-11-22，三个本地 checkpoint commit；S3b 档位与规则表、S4 前端、S5 迁移未实施）　决策日期：2026-11-22
+状态：**部分实施**（S0/S1 已实施；**S2 判定接线已实施**；**S3a 主体层 / 位运算 / 向量层已删除**：2026-11-22，三个本地 checkpoint commit；**S3b 规则表层 / TierVector / Checker 壳 / 提权归属读面已删除**：2026-11-22，四个本地 checkpoint commit；S4 前端、S5 迁移未实施）　决策日期：2026-11-22
 触发：用户裁决「就路由组直接决定权限判据，什么主体啊越复杂越出错。调研 zcode、codex 怎么做的，我们直接抄。当前的权限不是退役而是完全的删除然后替换，做出破坏性的更新。」
 
 ---
@@ -407,7 +407,7 @@ registry.Use(gate.Middleware())
 | **S0 契约切换** | `SandboxMode` / `ApprovalPolicy`（三档）/ `Risk` / `Effect` / `Decl` / `Mandate` 落 `contract/dto`；四模式预设表；旧档位→新模式映射表；旧配置键"忽略并告警"的读取口径 | 契约测试：词表封闭（未知值拒绝）、映射表覆盖四个旧档、**每个 Effect 位都在沙箱允许表里有定义** |
 | **S1 路由重构** | 删中央 Match 表；工具注册自带 `Decl`（按包聚合）；未声明启动期报错；`toolClassOverrides` 与 `ToolKindForGroup` 删除；前端目录由注册面生成 | `TestUndeclaredToolFailsAtStartup` 绿；`TestEveryRegisteredToolHasDecl` 绿；全量 `go build` 三种 tag 绿 |
 | **S2 判定接线** | `Judge` 唯一实现；`deny>ask>allow`；`AlwaysAsk` 三条不可绕过用例；两旋钮矩阵 | §4.2 的 4×6 矩阵全绿；`grep -c "func Judge"` == 1 |
-| **S3 删旧** | 按 §0.4 分层删：主体层 → 位 → 向量 → 档位 → 规则表 → 提权面；每层编译 + checkpoint | 每层 `go build ./...` 绿；删除台账（文件:行 → 新位置）齐；`grep` 关键词零命中 |
+| **S3 删旧**（✅ S3a/S3b；档位键读面留 S4） | 按 §0.4 分层删：主体层 → 位 → 向量 → 档位 → 规则表 → 提权面；每层编译 + checkpoint | 每层 `go build ./...` 绿；删除台账（文件:行 → 新位置）齐；`grep` 关键词零命中 |
 | **S4 前端** | 四模式单选 + "允许操作电脑"开关；删角色权限面板与两个桥方法；图标按新组集合 | `node --test` 全绿；wiring 守卫绿；真机点选四模式行为与矩阵一致 |
 | **S5 文档与迁移** | `agent-permission-subjects.md` 整份替换；README/release notes 破坏性说明；旧配置告警实测 | 文档链接检查；用旧配置启动一次，确认"忽略 + 告警一次" |
 
