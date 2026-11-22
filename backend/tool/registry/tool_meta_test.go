@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	frameworktools "github.com/RedHuang-0622/Seele/tools"
-	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 )
 
 // DeclaredToolMeta 是打点 K-0 的**声明路径**：工具名 → 簇属，事实源是路由组表。
@@ -63,35 +62,7 @@ func TestDeclaredToolMetaKeepsBitsZero(t *testing.T) {
 	}
 }
 
-// TestSanitizeMetaDropsUnknownGroups 是 K-0 的**安全侧**守卫用例。
-//
-// 场景：用户用 seelex.yaml 的 permission.groups 换掉了默认组表
-// （mergePermissionConfig 是替换语义），于是工具声明的簇名在本次配置里不存在。
-// 此时若把声明原样交给 checker，DecideForMeta 查不到组 ⇒ 所需位退化成 0 ⇒
-// **放行**（一次静默放权）。sanitizeMeta 必须把不存在的簇摘掉，让判定退回按名字
-// 路由（未分封 ⇒ 默认 ask，也就是 K-0 之前的行为）。
-func TestSanitizeMetaDropsUnknownGroups(t *testing.T) {
-	state := &PermissionGate{}
-	state.Set(policy.DefaultPermissionConfig(), nil)
-
-	declared := frameworktools.ToolMeta{Kind: frameworktools.ToolKindWrite, Groups: []string{policy.GroupRW}}
-	if got := state.sanitizeMeta(declared); len(got.Groups) != 1 || got.Groups[0] != policy.GroupRW {
-		t.Fatalf("簇在配置里存在时不该被摘掉：%+v", got)
-	}
-
-	// 换一份"只有 ro 组"的配置（模拟用户的 permission.groups 替换）。
-	narrowed := policy.DefaultPermissionConfig()
-	narrowed.Groups = []toolspermission.PermissionGroup{{
-		Name: policy.GroupRO, Mode: policy.BitRead, Default: toolspermission.ActionAllow,
-		Match: []string{"read_file"},
-	}}
-	state.Set(narrowed, nil)
-
-	got := state.sanitizeMeta(declared)
-	if len(got.Groups) != 0 || got.Bits != 0 {
-		t.Fatalf("配置里没有 rw 组时必须摘掉该声明，得到 %+v", got)
-	}
-	if got.Kind != frameworktools.ToolKindWrite {
-		t.Fatalf("摘掉簇不应连 Kind 一起丢：%+v", got)
-	}
-}
+// TestSanitizeMetaDropsUnknownGroups 随位运算层在权限 v2 S3a 删除：它守的是旧
+// checker 的"声明簇必须在本次配置里"这条读法（查不到组 ⇒ required 退化成 0 ⇒
+// 静默放行）。判定 v2 不看 meta.Groups，只吃声明 + 两旋钮，sanitizeMeta 因此没有
+// 作用对象（函数同批删除）。

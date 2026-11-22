@@ -1,5 +1,7 @@
 package policy
 
+// Deprecated: 判定已切到 defaultpolicy（权限 v2 S2；S3 删除本层的判定参与面）。
+
 // policy.go —— 权限**判据**（主体 × 路由组 × 位 × 动作）的单一落点。
 //
 // 2026-10-16 从 seelebridge/tools/permission_policy.go 的前半段归位（M2-C4，行为零变化）：
@@ -12,7 +14,7 @@ package policy
 //	主体（谁在调用）   root（主代理 / entry 节点 / goalplan 节点，uid 0）
 //	                   sub（子代理：plan kind:agent 节点 / fork_subagents 派生）
 //	                   emp_ro / emp_rw（员工：由 dto.RoleSpec.ToolsPolicy 决定）
-//	路由组（哪一族）   ro / rw / rw_session / rw_desktop / ctl / adm / bash（按名字 glob 路由）
+//	路由组（哪一族）   ro / rw / rw_session / rw_desktop / ctl / sched / adm / bash（按名字 glob 路由）
 //	位（rwx）          组给 mode，主体给 grant；位齐 → 组默认动作，位缺 → 不可路由
 //	动作              组默认 allow/ask；rules 做最细粒度覆盖（LMRW 最后匹配胜出）
 //
@@ -46,7 +48,7 @@ import (
 //	主体（谁在调用）   root（主代理 / entry 节点 / goalplan 节点，uid 0）
 //	                   sub（子代理：plan kind:agent 节点 / fork_subagents 派生）
 //	                   emp_ro / emp_rw（员工：由 dto.RoleSpec.ToolsPolicy 决定）
-//	路由组（哪一族）   ro / rw / rw_session / rw_desktop / ctl / adm / bash（按名字 glob 路由）
+//	路由组（哪一族）   ro / rw / rw_session / rw_desktop / ctl / sched / adm / bash（按名字 glob 路由）
 //	位（rwx）          组给 mode，主体给 grant；位齐 → 组默认动作，位缺 → 不可路由
 //	动作              组默认 allow/ask；rules 做最细粒度覆盖（LMRW 最后匹配胜出）
 //
@@ -92,47 +94,11 @@ const (
 	GroupCTL       = dto.PermissionGroupCTL       // 叫停 loop 簇：结束 / 挂起 / 派生 / 装载执行结构
 	GroupADM       = dto.PermissionGroupADM       // 属主簇：改变能力面本身（仅 root）
 	GroupBash      = dto.PermissionGroupBash      // 命令执行：bash / bash_bg / bg_manage
-	// GroupSSH 是**唯一的远端能力**：允许把调用打到会话固定环境对应的远端执行面。
-	// 远端根内/外由该能力下的路径白名单细分，不再拆成第二枚权限。
-	GroupSSH = dto.PermissionGroupSSH
+	// GroupSched 是**定时任务运维**窄组：建 / 改 / 启停 / 删 / 立即运行定时任务。
+	// 它与 ctl 分开：ctl 承载的是"谁有权编排、谁有权对外发言"的控制面，sched 只
+	// 改调度台账本身（任务定义与节奏），不写项目文件、不写会话工作台。
+	GroupSched = dto.PermissionGroupSched
 )
-
-// RemoteFaceGroupBits 返回"按面判定"两组的组位（判据单点）。
-//
-// 用函数而不是在调用点各写一遍字面量：位值必须与组表里的 Mode 一致，唯一的算法是
-// "问这张表"，第二份写法迟早漂移。
-func RemoteFaceGroupBits(groups []toolspermission.PermissionGroup, name string) (uint8, bool) {
-	for _, group := range groups {
-		if group.Name == name {
-			return group.Mode, true
-		}
-	}
-	return 0, false
-}
-
-// RemoteFaceToolsFromGroups 从路由组表里读出"真的有远端执行面"的工具名清单。
-//
-// **单一事实源仍然是组表**（GroupSSH 的 Match 那一栏）：registry 的
-// RemoteFaceToolNames 就是调这里，因此"哪些工具能打到远端"只写得下一处。名单写错或
-// 漏写会让"选了 ssh 但 handler 跑本地"重新变成可能，所以这份派生必须跟着组表走。
-func RemoteFaceToolsFromGroups(groups []toolspermission.PermissionGroup) []string {
-	for _, group := range groups {
-		if group.Name != GroupSSH {
-			continue
-		}
-		out := make([]string, 0, len(group.Match))
-		for _, name := range group.Match {
-			// 组表允许 glob（`*`），但"远端面清单"要的是具体工具名：通配形态在这里
-			// 直接跳过，宁可漏（消费点自己补）也不要猜出一串不存在的工具。
-			if strings.Contains(name, "*") || strings.TrimSpace(name) == "" {
-				continue
-			}
-			out = append(out, name)
-		}
-		return out
-	}
-	return nil
-}
 
 // 位的 resource 限定口径（rw 必须落在哪片资源上）。
 const (
@@ -156,31 +122,6 @@ const (
 // 命令、ctl 改循环控制流、adm 改能力面本身。adm 是内部组，不进入公开权限标签。
 func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 	return []toolspermission.PermissionGroup{
-		// ── SSH 远端能力（单组）────────────────────────────────────────────
-		//
-		// 为什么放在表头：路由是 LMRW（最后匹配胜出），这两组**不接管任何工具的名字
-		// 路由**——同一支 read_file / bash 既能跑本地也能跑远端，名字里没有这个信息，
-		// 名字路由再怎么排也分不出这两件事。真正的判据在"已定的执行面"上（决策段
-		// 写进 ctx，路径门读它，见 registry 的 path_gate_face.go）：
-		//
-		//	远端面本身        → 要 ssh 位（x）
-		//	远端面上走出远端根 → 仍用同一 ssh 位；路径白名单是它的配置细节
-		//
-		// 那 Match 这一栏在这里是什么？**声明远端执行面的工具清单**：组的 Match 是
-		// "这一族能力会落在哪些工具上"的唯一写法，registry 的 RemoteFaceToolNames()
-		// 直接从这里派生（见本文件的 RemoteFaceToolsFromGroups）。放在表头恰好让
-		// ro / rw 在后面覆盖掉这些名字，从而"声明了但不改路由"——既保住本地行为
-		// 逐字不变，也不新增第二张表。
-		{
-			Name:    GroupSSH,
-			Mode:    BitExecute,
-			Default: toolspermission.ActionAllow,
-			Match: []string{
-				// 与 registry.RemoteFaceToolNames() 是同一份数据（它从这一栏派生）。
-				// 新增远端面工具时改这里一处，选择器的消费者闸门跟着变。
-				"read_file", "write_file", "edit_file", "bash", "bash_bg", "bg_manage",
-			},
-		},
 		{
 			Name:    GroupRO,
 			Mode:    BitRead,
@@ -209,6 +150,17 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// 归 ro：只读本会话项目根 / agent 数据根下的记忆账本，不改共享状态、
 				// 不写任何文件；写入面（memory_write / memory_delete）在 rw 簇。
 				"memory_read", "memory_search",
+				// scheduled_task_board（2026-11-22）：**全局**定时任务看板（只读）。
+				// 归 ro：任务定义本来就是全局单一份（<数据根>/.seelex/scheduled-tasks.jsonl，
+				// 不按会话/项目分区），所有主体都有读位、免审批——"所有 agent 都能看
+				// 全局看板"就是这一条。它只读快照与运行记录，不改共享状态、不写文件；
+				// 写入面 scheduled_task_manage 在 sched 窄组（只改调度台账，与 ctl 分开）。
+				"scheduled_task_board",
+				// media_parse（2026-11-21，v26 Dot-IM）：把媒体 ref 读回成模型可读
+				// 文本（text/*、json；图片只回元数据）。归 ro：只读会话媒体分区、
+				// 有界截断，不写任何文件、不改任何共享状态（vision 解析走既有
+				// Attachments 通道，本工具不重复读图）。
+				"media_parse",
 				// skill_activate（2026-10-31 改档）：把当前插件的**一个技能**注入本会话的
 				// skill 层，等价于"按目录翻开一页说明"——读的是技能目录，改的只有本会话
 				// 的 ActiveSkills，不碰项目文件、不扩工具面、不改任何跨会话共享状态。
@@ -277,7 +229,30 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// Work Item 口径（2026-10-03）：排活 / 调整 / 验收 / 判失败 / 中断恢复。
 				// 与上面同族——它们改的都是"团队顺序与结论"，员工与子代理一律断位。
 				"team_work", "team_item", "team_accept", "team_fail", "team_recover", "team_items",
+				// im_send（2026-11-21，v26 Dot-IM）：Dot master 的 IM 发送面。归 ctl
+				// 而非 rw：它不写项目与会话的任何持久事实（正文经 dot.send 事件过
+				// 板落盘，工具本身零写），是"会话对外发一条消息"的循环控制面——
+				// 与 team_message（员工对话发送）同族；master 主体（root）默认
+				// allow，员工/子代理断位（不该替 Dot 发消息）。
+				"im_send",
 			},
+		},
+		{
+			// sched（定时任务运维，2026-11-22）：建 / 改 / 启停 / 删 / 立即运行的
+			// 写入口 scheduled_task_manage。**与 ctl 分开成独立窄组**：worker agent
+			// 就是 seelex agent 的 session，master 与 worker 都要能管理自动化任务
+			// （用户裁决），但 ctl 还承载 fork_subagents / team_* / im_send 这些控制
+			// 面——放宽 ctl 会连带把"谁有权编排、谁有权对外发言"开放给子代理，是
+			// 控制面越权。因此这里只开"改调度台账"这一件事：不写项目文件、不写
+			// 会话工作台，组位 x（能执行这一类运维动作）。
+			//
+			// 位置在 ctl 之后、adm 之前：路由是 LMRW（最后匹配胜出），窄组必须排在
+			// 宽组之后才不会被 ctl 抢走匹配（同时 scheduled_task_manage 已从 ctl 的
+			// Match 删除，归属只有这一处）。
+			Name:    GroupSched,
+			Mode:    BitExecute,
+			Default: toolspermission.ActionAllow,
+			Match:   []string{"scheduled_task_manage"},
 		},
 		{
 			Name:    GroupADM,
@@ -303,8 +278,7 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 //
 // root 全位（含 desktop / session）；sub 拿满项目写位但 ctl/adm 断位、无共享外设位；
 // 员工按 ToolsPolicy 两档（只读 / 读+项目写），ctl/adm 与共享外设同样断位。
-//
-// `ssh`（x）是唯一的远端能力位；默认给所有主体，向量里的 `!ssh` 会真正拦住。
+// sched（定时任务运维）是窄组：root / sub / emp_rw 有 x 位，emp_ro 保持 0 位。
 func DefaultPermissionSubjects() map[toolspermission.Subject]toolspermission.SubjectGrant {
 	root := toolspermission.SubjectGrant{Bits: map[string]toolspermission.GrantBit{
 		GroupRO:        {Bits: BitRead},
@@ -313,31 +287,36 @@ func DefaultPermissionSubjects() map[toolspermission.Subject]toolspermission.Sub
 		GroupRWDesktop: {Bits: BitRead | BitWrite, Resources: []string{ResourceDesktop}},
 		GroupCTL:       {Bits: BitExecute},
 		GroupADM:       {Bits: BitAll},
-		GroupSSH:       {Bits: BitExecute},
 		GroupBash:      {Bits: BitExecute},
+		// 定时任务运维：master（root）能建 / 改 / 启停 / 删 / 立即运行。
+		GroupSched: {Bits: BitExecute},
 	}}
 	sub := toolspermission.SubjectGrant{Bits: map[string]toolspermission.GrantBit{
 		GroupRO:   {Bits: BitRead},
 		GroupRW:   {Bits: BitRead | BitWrite, Resources: []string{ResourceProject}},
 		GroupCTL:  {Bits: 0},
 		GroupADM:  {Bits: 0},
-		GroupSSH:  {Bits: BitExecute},
 		GroupBash: {Bits: BitExecute},
+		// worker（子代理）同样要能管理自动化任务：给 sched 的 x 位，但 ctl 仍断位
+		// ——只开"调度台账运维"这一件事，不开编排/对外发言的控制面。
+		GroupSched: {Bits: BitExecute},
 	}}
 	employeeRO := toolspermission.SubjectGrant{Bits: map[string]toolspermission.GrantBit{
 		GroupRO:  {Bits: BitRead},
 		GroupRW:  {Bits: 0},
 		GroupCTL: {Bits: 0},
 		GroupADM: {Bits: 0},
-		GroupSSH: {Bits: BitExecute},
+		// 只读员工保持只读：定时任务写入口断位（这是本批的取舍）。
+		GroupSched: {Bits: 0},
 	}}
 	employeeRW := toolspermission.SubjectGrant{Bits: map[string]toolspermission.GrantBit{
 		GroupRO:   {Bits: BitRead},
 		GroupRW:   {Bits: BitRead | BitWrite, Resources: []string{ResourceProject}},
 		GroupCTL:  {Bits: 0},
 		GroupADM:  {Bits: 0},
-		GroupSSH:  {Bits: BitExecute},
 		GroupBash: {Bits: BitExecute},
+		// 可写员工与 worker 同口径：能管理定时任务。
+		GroupSched: {Bits: BitExecute},
 	}}
 	return map[toolspermission.Subject]toolspermission.SubjectGrant{
 		SubjectForClass(SubjectClassRoot):       root,
@@ -398,6 +377,10 @@ func SubjectForClass(class SubjectClass) toolspermission.Subject {
 		return toolspermission.Subject(toolspermission.SubjectRoot)
 	}
 }
+
+// GrantCoversGroup 随位运算层在权限 v2 S3a 删除：它的调用方（Enforce 的
+// worker 裁决与 ToolFaceForSubject）同批删除；判定 v2 不再读"主体授权条目的位
+// 是否覆盖组 Mode"。
 
 // ClassForToolsPolicy 把员工的 ToolsPolicy 口径映射成主体类：
 // readonly → emp_ro；readwrite → emp_rw；full / inherit(空) / 未识别 → root（继承宿主默认）。

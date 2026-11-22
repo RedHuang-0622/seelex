@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	frameworktools "github.com/RedHuang-0622/Seele/tools"
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -102,54 +101,19 @@ func (state *PermissionGate) roleSessionClass(sessionID string) policy.SubjectCl
 	return policy.ClassForToolsPolicy(toolsPolicy)
 }
 
-// configSnapshot 取当前权限配置快照（Enforcer 用它做路由/分封判断）。
+// configSnapshot 取当前权限配置快照（模式/声明读面的装配期输入）。
 func (state *PermissionGate) configSnapshot() toolspermission.PermissionConfig {
 	state.mu.RLock()
 	defer state.mu.RUnlock()
 	return state.cfg
 }
 
-// policyReady 报告分组与主体表是否已装配。未装配（旧的仅 rules 配置、或只测
-// 规则的用例）时不启用主体类策略，完全落回框架的位/规则判定。
-func (state *PermissionGate) policyReady(cfg toolspermission.PermissionConfig) bool {
-	return len(cfg.Groups) > 0 && len(cfg.Subjects) > 0
-}
-
-// sanitizeMeta 把"本次配置里不存在的簇"从工具自带的簇属里摘掉（打点 K-0 的
-// 配套守卫，不是可选项）。
+// policyReady / sanitizeMeta 随位运算层在 S3a 删除：
+//   - policyReady 的唯一用途是"分组 + 主体表已装配才启用主体类策略"；
+//   - sanitizeMeta 的唯一用途是把"本次配置里不存在的簇"从 meta 里摘掉，防止
+//     旧 checker 的 DecideForMeta 把查不到的组读成 required=0 而静默放行。
 //
-// 为什么必须摘：checker 的 DecideForMeta 在 meta.Groups 非空时走声明路径——
-// 它按**组名**在当前配置的组表里查那个组；查不到时 required 停留在 meta.Bits，
-// 而 seelex 的声明刻意把 Bits 留 0（"所需位"只有一个事实源：组 Mode）⇒ required
-// 为 0 ⇒ 跳过位检查，**判定结果直接落成 allow**。于是"用户用 seelex.yaml 的
-// permission.groups 换掉默认组表"这类配置会得到一次静默放权（bash 在组表里
-// 找不到 rw 就不再要位、也不再问人）。
-//
-// 摘掉之后（Groups/Bits 归零、Kind 保留）判定落回**按名字路由**，也就是 K-0
-// 之前的老路：组表里没有 → 未分封 → 默认 ask。语义边界因此是安全的：声明只在
-// 它真的存在于本次配置时生效，声明与配置不一致时退回更保守的那条路。
-//
-// 保留 Kind 的理由：control 类的"仅 root 可路由"是**框架级**约束（
-// permission/middleware.go），与组表是否存在无关；它收窄而不放权，摘掉反而更松。
-func (state *PermissionGate) sanitizeMeta(meta frameworktools.ToolMeta) frameworktools.ToolMeta {
-	if len(meta.Groups) == 0 {
-		return meta
-	}
-	state.mu.RLock()
-	known := state.groupNames
-	kept := make([]string, 0, len(meta.Groups))
-	for _, group := range meta.Groups {
-		if known[group] {
-			kept = append(kept, group)
-		}
-	}
-	state.mu.RUnlock()
-	if len(kept) == 0 {
-		return frameworktools.ToolMeta{Kind: meta.Kind}
-	}
-	meta.Groups = kept
-	return meta
-}
+// 判定 v2 不看 meta.Groups（只吃声明 + 两旋钮），两条守卫都失去了作用对象。
 
 // enforceClass 已由 Enforce 的向量判定取代（见 registry_state.go）。此处只保留
 // "把一次调用解析成权限向量"的**唯一**入口。
@@ -160,98 +124,40 @@ func (state *PermissionGate) sanitizeMeta(meta frameworktools.ToolMeta) framewor
 // （会话级角色登记、设置面板）仍在 application/policy 与 store/role，属 S3b 的
 // 前端退场范围，不再被执行门消费。
 
-// decideFor / visibleFor 是框架 checker 的只读查询（checker 自身线程安全）。
-// checker 未装配时按"放行且可见"处理，与框架 evaluate 的 nil-checker 分支一致。
-func (state *PermissionGate) decideFor(subject toolspermission.Subject, name string, meta frameworktools.ToolMeta, argsJSON string) (toolspermission.CheckResult, bool) {
-	state.mu.RLock()
-	checker := state.checker
-	state.mu.RUnlock()
-	if checker == nil {
-		return toolspermission.ResultAllow, true
-	}
-	return checker.DecideForMeta(subject, name, meta, argsJSON)
-}
-
-func (state *PermissionGate) visibleFor(subject toolspermission.Subject, name string, meta frameworktools.ToolMeta) bool {
-	state.mu.RLock()
-	checker := state.checker
-	state.mu.RUnlock()
-	if checker == nil {
-		return true
-	}
-	return checker.VisibleForMeta(subject, name, meta)
-}
-
-// ToolFaceFor 回答"主体类的工具面上有没有这个工具"（可见性口径的静态版，供
-// 工具列表过滤用；判定口径与框架 checker 的断位一致：按名字路由到组，主体持有
-// 覆盖组 mode 的位即视为在面上）。
+// decideFor / visibleFor / ToolFaceFor / ToolFaceForSubject 随位运算层在 S3a 删除：
+//   - decideFor/visibleFor 是旧 checker 的直接查询口，唯一调用方是 Enforce 与
+//     workerVerdict（两者同批删除）；
+//   - ToolFaceFor / ToolFaceForSubject 用"主体条目位覆盖组 Mode"回答可见性，位表与
+//     主体条目同批删除。
 //
-// 与 Enforcer 的关系：Enforcer 在**调用时**判定（位齐放行 / 位缺提权），本方法在
-// **列工具时**判定。两者读同一份 PermissionConfig，因此"面上没有的工具有人调用"
-// 只可能来自配置变更（TTL 内）或未分封的动态工具，仍由 Enforcer 兜住。
-//
-// 三条口径：
-//   - 未装配权责模型（只有旧 rules 的配置 / 只测规则的用例）→ 一律在面上，
-//     与 Enforcer 的 policyReady 同口径，不给旧配置新增限制；
-//   - 未分封（不匹配任何路由组，如动态 MCP 工具）→ 员工面上不出现：员工侧位缺
-//     落成"直接拒绝 + 结构化理由"（执行面零人类审批），把未分封的工具摆进面上
-//     等于每次调用都白拒一次。要给员工开放，先在权限配置里分封（permission.groups）；
-//   - 分封但位缺（如 emp_ro 的 rw/ctl/adm）→ 不在面上：工具面就是"授权范围内的
-//     能力清单"，位缺的能力不摆出来。
-func (state *PermissionGate) ToolFaceFor(class policy.SubjectClass, toolName string) bool {
-	return state.ToolFaceForSubject(policy.SubjectForClass(class), toolName)
-}
+// 工具面因此只剩一个入口（下面的 ToolFaceForContext）：它读工具声明与 mandate
+// 沙箱，与 defaultpolicy.Judge 共用同一张 Effect 允许表——面与判定不再各算一次位。
 
-// ToolFaceForSubject 是工具面的**主体版**判定：把主体（root / sub / emp_ro /
-// emp_rw / emp_<角色>）在授权表里的位，与该工具所属路由组要求的位对齐。
+// ToolFaceForContext 回答"本次调用的执行面是否允许这个工具的声明副作用"。
 //
-// 与类版（ToolFaceFor）的关系：类版只认共享的三档主体，适合作"批量按类"的旧调用；
-// 员工执行面要的是主体版——同一档位的两个员工可以有不同能力面（装配期各自的分配）。
-func (state *PermissionGate) ToolFaceForSubject(subject toolspermission.Subject, toolName string) bool {
-	if state == nil {
-		return true
-	}
-	cfg := state.configSnapshot()
-	if !state.policyReady(cfg) {
-		return true
-	}
-	group, routed := policy.RoutePermissionGroup(cfg.Groups, toolName)
-	if !routed {
-		return false
-	}
-	grant, ok := cfg.Subjects[subject]
-	if !ok {
-		return true
-	}
-	return policy.GrantCoversGroup(grant, group)
-}
-
-// ToolFaceForContext 是工具面过滤的入口：按 ctx 解析主体类（节点作用域 → 角色
-// 会话登记 → root，与 Enforcer 的 classFor 同一份解析），只对员工
-// （emp_ro / emp_rw）收窄工具面；root（主代理 / entry / goalplan）、sub（子代理）
-// 与未登记会话一律返回 true——它们的可见性口径仍由 tools/policy.go 的既有规则
-// 决定，本方法不新增限制。
+// 权限 v2 S3a 起判据只有两份输入：**工具声明**（Decl.Effect）与**mandate 沙箱档**
+// （ctx 里的 delegatedPlane.Sandbox，派发时按 ToolsPolicy 钉死）。它与 Judge 的
+// `Sandbox.Allows(deck.Effect)` 是同一条判据，因此"列出来但一调就拒"不会出现在
+// 声明层面（路径越界/危险命令仍由 Judge 在调用期判，那属于目标而不是能力）。
 //
-// 员工侧的主体解析走与判定同一条路（resolveEmployeeSubject）：员工执行面在 ctx 里
-// 带了角色名时，工具面按**这个员工自己的主体**算，而不是按共享的三档类——否则
-// "给某个员工单独分配的能力面"在列工具时会被抹平（分配生效了，模型却看不到）。
+// 未被委派的 ctx（主代理 / Dot master / 普通子代理）一律返回 true：它们的可见性由
+// tools.Policy 的节点作用域、目标面与插件面决定，本方法不新增限制。
 func (state *PermissionGate) ToolFaceForContext(ctx context.Context, toolName string) bool {
 	if state == nil {
 		return true
 	}
-	cfg := state.configSnapshot()
-	if !state.policyReady(cfg) {
+	plane, ok := delegatedPlaneFromContext(ctx)
+	if !ok || plane.Sandbox == "" {
+		// 未被委派 / 派工单没有收窄（继承宿主默认）：可见性由节点作用域、目标面与
+		// 插件面决定，本方法不新增限制。
 		return true
 	}
-	class := state.classFor(ctx)
-	switch class {
-	case policy.SubjectClassEmployeeRO, policy.SubjectClassEmployeeRW:
-	default:
-		return true
+	decl, declared := state.declLookup(toolName)
+	if !declared {
+		// 未声明 = Judge 也会 deny（fail-closed）：不摆进被委派者的工具面。
+		return false
 	}
-	// 员工的能力面 = 它自己的主体条目（权限 v2 S3a 起向量链已删除，这里退回按
-	// 主体位覆盖的读法；S3b 把整个"按组/位收窄工具面"退场前，它是唯一剩余读面）。
-	return state.ToolFaceForSubject(state.resolveEmployeeSubject(ctx, class), toolName)
+	return plane.Sandbox.Allows(decl.Effect, false)
 }
 
 // EmployeeSubjectPrefix 是"员工主体"的命名前缀：**一个员工 = 一个主体**，

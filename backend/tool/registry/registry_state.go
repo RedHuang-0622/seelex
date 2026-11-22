@@ -471,10 +471,10 @@ func (state *PermissionGate) effectiveTierLocked(sessionID string) string {
 
 // checkerForLocked 选 checker（调用方持锁）：**一律 base 表**。
 //
-// 档位不再复制规则表（旧实现的 tierCheckers 已删除）：档位是向量预设，由
-// Enforce 用 policy.TierCells 展开后判定；规则层只剩一份（deny/ask 的最细粒度
-// 覆盖），因此这里没有"按档位选表"这回事了。
-func (state *PermissionGate) checkerForLocked(_ string, _ policy.SubjectClass) *toolspermission.PermissionChecker {
+// 档位不再复制规则表：规则层只剩一份（deny/ask 的最细粒度覆盖），因此这里没有
+// "按档位选表"这回事。checker 本身只服务框架的位/规则链；判定 v2（S3a 起）走
+// defaultpolicy.Judge，Enforcer 恒为 nil（见 gate）。
+func (state *PermissionGate) checkerForLocked() *toolspermission.PermissionChecker {
 	return state.checker
 }
 
@@ -497,14 +497,8 @@ func (state *PermissionGate) Middleware(approvalTimeout time.Duration) framework
 			// 被委派执行面（sub / emp_*，含继承档）：执行面零人类审批——gate 不装
 			// Approval，越界只落成拒绝（见 permission_worker_gate.go）。
 			delegated := delegatedExecutionPlane(ctx, class)
-			// 簇属守卫只服务**旧层**（Enforcer/Checker 的组路由）：判定的 v2 输入是
-			// 声明表 + 两旋钮，不看 meta.Groups。保留它直到 S3 删除旧层，避免旧读面
-			// 在迁移期读到"配置里不存在的组"。用局部量：闭包参数被同一工具的多路
-			// 并发调用共享，就地改写会成数据竞争（sanitize 幂等，但仍不该共享写）。
-			declared := state.sanitizeMeta(meta)
 			// 主体解析：员工执行面在 ctx 里带了角色名 → 落到这个员工自己的主体
-			// （emp_<角色>）；其余落回主体类对应的共享主体。判定表只有一份，
-			// 因此"给员工分配了什么权限"与"调用时按什么判"是同一条路径。
+			// （emp_<角色>）；其余落回主体类对应的共享主体。
 			subject := state.resolveEmployeeSubject(ctx, class)
 			ctx = withSubjectClass(ctx, class)
 			ctx = toolspermission.WithEngine(ctx, toolspermission.Engine(subject))
@@ -515,10 +509,11 @@ func (state *PermissionGate) Middleware(approvalTimeout time.Duration) framework
 			if approvalSessionID := state.approvalSessionFor(sessionID); approvalSessionID != "" {
 				ctx = toolspermission.WithSessionID(ctx, approvalSessionID)
 			}
-			// 判定吃**原始参数 JSON**：权限 v2 的 Env 按声明里的 PathArgs 抽目标、
-			// 按 Effect 读 command 入参（permission_judge.go），不再需要"把 bash 的
-			// 命令本体替换掉整串 JSON"那层归一化（那是给已退场的规则 patterns 用的）。
-			if err := state.gate(approvalTimeout, class, sessionID, delegated).Decide(ctx, name, declared, argsJSON); err != nil {
+			// 判定吃**原始参数 JSON** 与**原始簇属**：权限 v2 的 Env 按声明里的
+			// PathArgs 抽目标、按 Effect 读 command 入参（permission_judge.go）；
+			// meta 只保留框架的 AlwaysAsk/Kind 语义，不再按配置组表裁剪（组/位已不
+			// 参与判定，sanitizeMeta 随旧层在 S3a 删除）。
+			if err := state.gate(approvalTimeout, sessionID, delegated).Decide(ctx, name, meta, argsJSON); err != nil {
 				return "", refusalForDelegatedPlane(delegated, subject, class, name, err)
 			}
 			return next.Execute(ctx, argsJSON)
@@ -546,12 +541,9 @@ func (state *PermissionGate) Middleware(approvalTimeout time.Duration) framework
 // Approval==nil → DenialError），位缺（违权）本来就走 denyOrPrompt 的拒绝分支
 // ——即"越权操作直接拒绝"，绝不挂起等一个不会有人回答的选择页面，也不把审批卡
 // 文案带进被委派者的上下文（结构化理由见 permission_worker_gate.go）。
-func (state *PermissionGate) gate(approvalTimeout time.Duration, class policy.SubjectClass, sessionID string, delegated bool) *toolspermission.Gate {
+func (state *PermissionGate) gate(approvalTimeout time.Duration, sessionID string, delegated bool) *toolspermission.Gate {
 	state.mu.RLock()
-	// checker 按"主体类 + 会话档位"选：root 用本会话档位的规则表（edit/auto 剪掉
-	// 若干 ask），sub/员工一律用 base 表（档位不改变任何主体的位）。checker 与审批
-	// 处理器在调用瞬间快照，因此 Set 重建 checker 不会让在途调用落在旧表或 nil 上。
-	checker, handler := state.checkerForLocked(sessionID, class), state.handler
+	checker, handler := state.checkerForLocked(), state.handler
 	state.mu.RUnlock()
 	if delegated {
 		handler = nil
@@ -560,7 +552,8 @@ func (state *PermissionGate) gate(approvalTimeout time.Duration, class policy.Su
 		Checker: checker,
 		// 判定（权限 v2 S2）：Policy 是唯一判据，Judge 不返回 pass ⇒ Enforcer 与
 		// Checker 都到不了。Enforcer 刻意置 nil：两条判据并存会让"谁说了算"取决于
-		// 代码顺序（AGENTS.md §8「同一件事不许有第二份实现」）。
+		// 代码顺序（AGENTS.md §8「同一件事不许有第二份实现」）。位运算层的
+		// BitEnforcer 实现（Enforce）已随 S3a 删除，框架侧也没有第二份判据了。
 		Policy:            state.judgePolicy(sessionID, delegated),
 		Approval:          handler,
 		Timeout:           approvalTimeout, // limits.approval_timeout；<=0 时框架取默认
@@ -568,12 +561,8 @@ func (state *PermissionGate) gate(approvalTimeout time.Duration, class policy.Su
 	}
 }
 
-// Enforce（框架权限位挂载点）与委派面 ask-first 判据在 permission_enforce.go：
-// 文件预算纪律（TestBM001FileSizeBudget）下的整块搬出，只改位置与委派/执行面的
-// 两条新裁决（2026-11-22 用户拍板，详见该文件头注）。
-
-// workerVerdict（员工档免审批裁决）与它的判据注释在 permission_worker_gate.go：
-// 文件预算纪律（TestBM001FileSizeBudget）下的整块搬出，只改位置不改逻辑。
+// 被委派执行面的入口判定与结构化拒绝在 permission_worker_gate.go（delegatedExecutionPlane
+// / AccessRefusal / refusalForDelegatedPlane）；判定本体在 permission_judge.go。
 
 func (state *PermissionGate) sessionFromContext(ctx context.Context) string {
 	if state == nil {

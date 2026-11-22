@@ -106,6 +106,10 @@ type TeammateWiring struct {
 	// Task 是 spec 带下来的**这一轮正文**（阶段 4：派工方把活交到子进程手上）。
 	// 零值 = 没有活可跑（子进程按既有口径等 host.deliver）。
 	Task TeammateTask
+	// Dot 是 spec 带下来的 **Dot master 身份**（v26 C-5）。零值 = 本进程不是
+	// master；非零 = role=session 的 master 宿主（pinned 自我声明 + im_send
+	// 路由身份的来源）。它与 Role/Plugins/SystemPrompt 共用同一份装配面。
+	Dot DotIdentity
 	// SpecHash 是 `--spec` 的 sha256（"读过的那一份"的唯一凭证，写进会话首事件）。
 	SpecHash string
 	// FromSpec 表示这份生效面来自 `--spec`（不是单体 flag）。
@@ -114,10 +118,15 @@ type TeammateWiring struct {
 	IgnoredFlags []string
 }
 
-// IsZero 报告这份装配是否为空（非 teammate 的宿主没有装配面）。
+// IsZero 报告这份装配是否为空（非 teammate/master 的宿主没有装配面）。
 func (w TeammateWiring) IsZero() bool {
 	return w.RoleName == "" && w.ToolsPolicy == "" && len(w.Plugins) == 0 &&
 		w.SpecHash == "" && w.SystemPrompt == ""
+}
+
+// IsMaster 报告这份装配是否为 Dot master 身份（role=session + spec.dot）。
+func (w TeammateWiring) IsMaster() bool {
+	return !w.Dot.IsZero()
 }
 
 // pluginAssembler 是"按会话装配插件"的最小依赖面（`*assemble.Runtime` 满足它）。
@@ -128,16 +137,17 @@ type pluginAssembler interface {
 	WithPluginAssembly(ctx context.Context, plugins []string) context.Context
 }
 
-// turnContext 把"这一轮是谁"（权限轴）与"这一轮装哪些能力包"（能力轴）放进 ctx。
+// turnContext 把"这一轮是谁的派工单"（权限轴）与"这一轮装哪些能力包"（能力轴）
+// 放进 ctx。
 //
-// 与 `Runtime.runRoleRound` 的顺序逐字一致：先主体（WithEmployeeGrant），再装配
-// （WithPluginAssembly）。顺序不是风格问题——`toolreg.Policy.Filter` 就是按这个顺序
-// 收窄的（先权限面，最后才是插件面），反过来的话插件面就不再是"只做减法"。
+// 与 `Runtime.runRoleRound` 的顺序逐字一致：先委派面（WithDelegatedExecution），再
+// 装配（WithPluginAssembly）。顺序不是风格问题——`toolreg.Policy.Filter` 就是按这个
+// 顺序收窄的（先执行面，最后才是插件面），反过来的话插件面就不再是"只做减法"。
 func (w TeammateWiring) turnContext(ctx context.Context, runtime pluginAssembler) context.Context {
 	if w.IsZero() {
 		return ctx
 	}
-	ctx = toolreg.WithEmployeeGrant(ctx, w.RoleName, w.ToolsPolicy, w.PermissionGroups)
+	ctx = toolreg.WithDelegatedExecution(ctx, w.RoleName, w.ToolsPolicy)
 	if runtime == nil {
 		// 没有 Runtime 时**不猜**装配面：插件集合需要插件定义才能收窄，凭空
 		// WithRolePlugins 会让"名字不存在"从显式失灵变成静默放宽。
@@ -155,11 +165,14 @@ func (w TeammateWiring) systemPrompt(registry *skill.Registry) string {
 //
 // 它只放**可核对的事实**：谁、什么档、装了什么、spec 的哈希。提示词正文与权限
 // 明细不进事件——首事件是给审计看的一条事实，不是 spec 的第二份副本。
-func (w TeammateWiring) firstEventPayload() map[string]any {
+//
+// role/memberKind 由调用方给（subsession=teammate、session=dot master）：装配面
+// 是同一份，身份栏按承载者落款。
+func (w TeammateWiring) firstEventPayload(role, memberKind string) map[string]any {
 	payload := map[string]any{
 		"kind":          "assembly",
-		"role":          SessiondRoleSubsession,
-		"member_kind":   SessiondKindTeammate,
+		"role":          role,
+		"member_kind":   memberKind,
 		"role_name":     w.RoleName,
 		"tools_policy":  w.ToolsPolicy,
 		"plugins":       append([]string(nil), w.Plugins...),
@@ -169,6 +182,9 @@ func (w TeammateWiring) firstEventPayload() map[string]any {
 	}
 	if w.SpecHash != "" {
 		payload["spec_hash"] = w.SpecHash
+	}
+	if !w.Dot.IsZero() {
+		payload["dot"] = map[string]any{"id": w.Dot.ID, "name": w.Dot.Name, "pinned": true}
 	}
 	if len(w.PermissionGroups) > 0 {
 		groups := make(map[string]uint8, len(w.PermissionGroups))
@@ -203,10 +219,13 @@ func (w TeammateWiring) firstEventPayload() map[string]any {
 //	③ 技能目录段接进本会话的 system prompt（空集合时字节逐字不变）；
 //	④ 有现场时绑定本进程默认项目根（子进程无法从宿主内存继承）；
 //	⑤ 回显一行装配读数（人不用去猜 spec 里到底装了哪些插件）。
+//
+// 装配面按主体语义落款：master（IsMaster）与 teammate 共用①-⑤，只有回显的
+// 主体名不同——那是一次回显读数，不是分支判据。
 func (a *SessiondApp) applyTeammateWiring(assembly *SessionAssembly) error {
 	plugins, err := normalizeTeammatePlugins(a.wiring.Plugins)
 	if err != nil {
-		return fmt.Errorf("boot: teammate 插件清单非法: %w", err)
+		return fmt.Errorf("boot: %s 插件清单非法: %w", wiringSubjectLabel(a.wiring), err)
 	}
 	for _, name := range plugins {
 		if _, err := PluginByName(assembly.Plugins.All(), name); err != nil {
@@ -222,17 +241,25 @@ func (a *SessiondApp) applyTeammateWiring(assembly *SessionAssembly) error {
 	}
 	if worktree := strings.TrimSpace(a.wiring.Site.Worktree); worktree != "" {
 		if assembly.Runtime == nil {
-			return errors.New("boot: teammate 有现场但 Runtime 未装配，无法绑定项目根")
+			return errors.New("boot: 有现场但 Runtime 未装配，无法绑定项目根")
 		}
 		if err := assembly.Runtime.BindProjectRoot(worktree); err != nil {
-			return fmt.Errorf("boot: teammate 现场项目根绑定失败（%s）: %w", worktree, err)
+			return fmt.Errorf("boot: %s 现场项目根绑定失败（%s）: %w", wiringSubjectLabel(a.wiring), worktree, err)
 		}
 	}
 	fmt.Fprintf(a.opts.Out,
-		"teammate 装配生效：role_name=%s tools=%s plugins=[%s] prompt_bytes=%d spec_hash=%s\n",
-		a.wiring.RoleName, a.wiring.ToolsPolicy, strings.Join(plugins, ","),
-		len([]rune(prompt)), orDash(a.wiring.SpecHash))
+		"%s 装配生效：role_name=%s tools=%s plugins=[%s] prompt_bytes=%d spec_hash=%s\n",
+		wiringSubjectLabel(a.wiring), a.wiring.RoleName, a.wiring.ToolsPolicy,
+		strings.Join(plugins, ","), len([]rune(prompt)), orDash(a.wiring.SpecHash))
 	return nil
+}
+
+// wiringSubjectLabel 是装配回显的主体落款（master vs teammate；只进回显与错误文案）。
+func wiringSubjectLabel(wiring TeammateWiring) string {
+	if wiring.IsMaster() {
+		return "dot master"
+	}
+	return "teammate"
 }
 
 // pluginNames 把已装插件折成一行（拒绝文案里要点名"这边有什么"）。
@@ -266,6 +293,26 @@ func (r *TeammateTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, inp
 	return r.Inner.RunTurn(r.Wiring.turnContext(ctx, r.Runtime), sessionID, turnID, input, emit)
 }
 
+// MasterTurnRunner 是 Dot master 回合的执行器：**只带能力轴**（插件装配），
+// 不带员工权限轴——master 是 root 主体（plan §3.2：工具面差异走装配表，不走
+// 实现分支；root 的权限向量就是它的默认，不需要每回合再授一次）。
+type MasterTurnRunner struct {
+	Inner   TurnRunner
+	Plugins []string
+	Runtime pluginAssembler
+}
+
+// RunTurn 跑一轮：ctx 上只带能力轴（本轮装配的插件集合）。
+func (r *MasterTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input string, emit func(contracthub.HostEvent)) error {
+	if r == nil || r.Inner == nil {
+		return errors.New("boot: dot master 回合缺少执行器")
+	}
+	if len(r.Plugins) == 0 || r.Runtime == nil {
+		return r.Inner.RunTurn(ctx, sessionID, turnID, input, emit)
+	}
+	return r.Inner.RunTurn(r.Runtime.WithPluginAssembly(ctx, r.Plugins), sessionID, turnID, input, emit)
+}
+
 // assemblyMode 与团队域回执同一套字面量：空集 = inherit-host（不覆盖），非空 = replace。
 func assemblyMode(plugins []string) string {
 	if len(plugins) == 0 {
@@ -287,6 +334,41 @@ func assemblyMode(plugins []string) string {
 //   - subsession **不得再嵌套**（本进程已是 subsession，或 spec 要求派生）。
 func resolveTeammateWiring(opts SessiondOptions) (TeammateWiring, error) {
 	var wiring TeammateWiring
+	// master 路径（v26 C-5）：role=session + --spec 且 spec 带 dot 段 = Dot master
+	// 宿主。身份包（role_name/plugins/system_prompt）与员工同机制（plan §4：同一
+	// 机制），差别只在：master 是 root 主体（不套员工权限轴）、宿主自我钉住（C-3）、
+	// 不带 Task/Lease/Parent（那是 subsession 的派工语义）。
+	if opts.Role == SessiondRoleSession {
+		if opts.SpecPath == "" {
+			return wiring, nil
+		}
+		spec, hash, err := LoadTeammateSpec(opts.SpecPath)
+		if err != nil {
+			return wiring, err
+		}
+		if spec.Dot.IsZero() {
+			return wiring, fmt.Errorf(
+				"boot: --role=session 的 --spec 只允许 Dot master 形态（spec.dot.id 必填；" +
+					"员工装配请走 --role=subsession）：文件保留以便修正")
+		}
+		if strings.TrimSpace(spec.Execution.ParentUPID) != "" {
+			return wiring, fmt.Errorf("boot: master spec 不得带 parent_upid（顶层会话没有父）")
+		}
+		if strings.TrimSpace(spec.Task.Input) != "" || spec.Task.TurnID != "" || spec.Task.BudgetMS != 0 {
+			return wiring, fmt.Errorf("boot: master spec 不得带 task 段（master 等待 IM 驱动投递，不是一进程一活）")
+		}
+		if !spec.Lease.ExpiresAt.IsZero() || spec.Lease.UPID != "" || spec.Lease.Epoch != 0 {
+			return wiring, fmt.Errorf("boot: master spec 不得带 lease 段（写权由 hub 在 register 时授予）")
+		}
+		wiring = wiringFromSpec(spec)
+		wiring.SpecHash = hash
+		wiring.FromSpec = true
+		wiring.IgnoredFlags = listExplicitWiring(opts)
+		if err := validateMasterWiring(&wiring); err != nil {
+			return wiring, err
+		}
+		return wiring, nil
+	}
 	if opts.Role != SessiondRoleSubsession || opts.Kind != SessiondKindTeammate {
 		return wiring, nil
 	}
@@ -370,11 +452,30 @@ func wiringFromSpec(spec TeammateSpec) TeammateWiring {
 			// "子未收口"的补终态，而不是子自己写下的"超预算"）。
 			BudgetMS: spec.Task.BudgetMS,
 		},
+		Dot: DotIdentity{
+			ID:   strings.TrimSpace(spec.Dot.ID),
+			Name: strings.TrimSpace(spec.Dot.Name),
+		},
 	}
 	if wiring.Execution.ParentUPID == "" {
 		wiring.Execution.ParentUPID = strings.TrimSpace(spec.Execution.ParentUPID)
 	}
 	return wiring
+}
+
+// validateMasterWiring 是 master 装配面的语义校验（与 validateTeammateWiring 的
+// 差别只有主体语义：master 是 root，不设员工权限轴与工具档位——那两格在 master
+// spec 里没有意义，给了也不读）。
+func validateMasterWiring(wiring *TeammateWiring) error {
+	if wiring.RoleName == "" {
+		return fmt.Errorf("boot: master spec 缺少 role_name（用 Dot 展示名；提示词与称呼按它落地）")
+	}
+	plugins, err := normalizeTeammatePlugins(wiring.Plugins)
+	if err != nil {
+		return fmt.Errorf("boot: master spec 插件清单非法: %w", err)
+	}
+	wiring.Plugins = plugins
+	return nil
 }
 
 // validateTeammateWiring 是装配面的全部语义校验（错误文案指出"哪一项、为什么不许"）。

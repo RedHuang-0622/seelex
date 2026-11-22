@@ -311,9 +311,11 @@ func (r *Runtime) runRoleRound(ctx context.Context, spec roleRoundSpec) (string,
 	}
 	r.bindRoleProjectRoot(strings.TrimSpace(spec.MainSessionID), roleSessionID)
 
-	// 按构造把角色主体放进 ctx：不依赖任何反查（roleSessionClass 的索引可能冷），
-	// 且工具面按这个角色自己的主体算（同档位的两个角色可以有不同能力面）。
-	turnCtx := toolreg.WithEmployeeGrant(ctx, roleName, spec.ToolsPolicy, spec.PermissionGroups)
+	// 按构造把委派面放进 ctx：不依赖任何反查（角色会话索引可能冷），且 mandate 的
+	// 沙箱档随派工单确定（readonly → read_only，其余 → workspace_write）。
+	// 权限 v2 S3a：员工主体条目（WithEmployeeGrant）随主体层删除，这一行是它的
+	// 语义替代——被委派面仍需要"零审批卡 + 沙箱档"两条事实。
+	turnCtx := toolreg.WithDelegatedExecution(ctx, roleName, spec.ToolsPolicy)
 	// 能力轴也按构造放进本轮 ctx（与主体类同一个姿势）：工具可见性每轮从 ctx
 	// 现算，**不在句柄上缓存"当前装配"**——两个 teammate 并发回合时，缓存会被
 	// 后写的那份覆盖（并发丢失更新的另一面）。
@@ -325,16 +327,6 @@ func (r *Runtime) runRoleRound(ctx context.Context, spec roleRoundSpec) (string,
 		turnCtx = dto.WithSceneScope(turnCtx, dto.SceneScope{
 			SceneID: roleSessionID, Role: spec.AccountRole, BranchID: roleSessionID,
 		})
-		if mainSessionID := strings.TrimSpace(spec.MainSessionID); mainSessionID != "" {
-			turnCtx = toolreg.WithTransportBinding(turnCtx, toolreg.TransportBinding{
-				ProjectID: r.sessionWorkspaceID(mainSessionID),
-				Env:       r.sessionSSHEnvFor(mainSessionID),
-			})
-		}
-		turnCtx = toolreg.WithRemoteUserSpaces(
-			turnCtx,
-			r.roleUserSpacesFor(spec.MainSessionID, string(spec.AccountRole)),
-		)
 	}
 
 	// 在飞标记挂到**本轮**的 ctx 上：检测在上方（进函数处），标记在这里——ChatStream

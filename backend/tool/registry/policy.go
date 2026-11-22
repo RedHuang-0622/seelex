@@ -20,10 +20,11 @@ type PolicyDeps struct {
 	//
 	// nil = 不做插件收窄（与 PluginFilter nil 同义：原样返回）。
 	PluginFace func(ctx context.Context, tools []types.Tool) []types.Tool
-	// ToolFace 回答"本次调用的主体在该工具上有没有位"（员工工具面口径）：由
-	// backend/tool/registry 的 PermissionGate.ToolFaceForContext 提供——它按 ctx 解析
-	// 主体类（root / sub / emp_ro / emp_rw），只对员工收窄，root 与 sub 一律返回
-	// true。nil = 不做员工收窄（测试桩 / 未装配权责模型的宿主）。
+	// ToolFace 回答"本次调用的执行面是否允许这个工具的声明副作用"：由
+	// backend/tool/registry 的 PermissionGate.ToolFaceForContext 提供。权限 v2
+	// （S3a）起它只读**工具声明 + mandate 沙箱**（与 defaultpolicy.Judge 同一张
+	// Effect 允许表），不再读主体位/路由组；未被委派的 ctx 一律返回 true。
+	// nil = 不做执行面收窄（测试桩 / 未装配权限门的宿主）。
 	ToolFace func(ctx context.Context, toolName string) bool
 }
 
@@ -34,10 +35,10 @@ type PolicyDeps struct {
 // Dispatch 侧由 agent/bridge.RegistryRuntime 复核同一策略，隐藏工具返回
 // ErrToolNotVisible。
 //
-// 第二类例外是**员工（角色会话）的主体工具面**：这类会话的主体不是 root 而是
-// dto.RoleSpec.ToolsPolicy 决定的 emp_ro / emp_rw，面上只出现它位上有的工具
-// （判据经 PolicyDeps.ToolFace 委托给权限门的 ToolFaceForContext，读的是同一份
-// PermissionConfig）。root / sub / 未登记会话不受影响。
+// 第二类例外是**被委派执行面**：worker / teammate 的 mandate 把沙箱钉在派工单上
+// （readonly → read_only，其余 → workspace_write），工具面按"声明副作用是否被这个
+// 沙箱允许"收窄（判据经 PolicyDeps.ToolFace 委托给权限门的 ToolFaceForContext，
+// 与 defaultpolicy.Judge 共用 SandboxMode.Allows）。主代理/子代理不受影响。
 type Policy struct {
 	deps PolicyDeps
 }
@@ -77,11 +78,9 @@ func (p *Policy) Filter(ctx context.Context, tools []types.Tool) []types.Tool {
 			(name != "goal_begin" && name != "goal_done" && !p.goalActive())) {
 			continue
 		}
-		// 员工工具面（权责模型 P1）：角色会话里的成员按 ToolsPolicy 分档
-		// （readonly → emp_ro / readwrite → emp_rw），面上只出现它位上有的工具。
-		// 位缺不是"藏起来就完事"：调用侧仍有权限门的执行选择页面兜住提权，这里
-		// 只是不让员工看见自己没授权的工具（对齐断位不在 PATH 上的口径）。
-		// root / sub / 未登记会话由 ToolFace 一律返回 true，不新增限制。
+		// 被委派执行面的工具面（权限 v2 S3a）：按"声明副作用 ∈ mandate 沙箱允许集"
+		// 收窄，与 defaultpolicy.Judge 同一张 Effect 允许表——面与判定同源，不再各算
+		// 一次位。未被委派的 ctx 由 ToolFace 一律返回 true，不新增限制。
 		if p.deps.ToolFace != nil && !p.deps.ToolFace(ctx, name) {
 			continue
 		}

@@ -24,6 +24,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin/visibility"
 	"github.com/RedHuang-0622/seelex/backend/engine/schedule"
 	"github.com/RedHuang-0622/seelex/backend/limit/gate"
+	"github.com/RedHuang-0622/seelex/backend/limit/sandbox"
 	subagentsession "github.com/RedHuang-0622/seelex/backend/multiagent/subagent"
 	"github.com/RedHuang-0622/seelex/backend/tool/fork"
 	"github.com/RedHuang-0622/seelex/backend/tool/io/fs"
@@ -86,6 +87,20 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	if heartbeatInterval <= 0 {
 		heartbeatInterval = time.Duration(cfg.Limits.WithDefaults().HeartbeatIntervalSec) * time.Second
 	}
+	// 沙箱装配（2026-11-20 沙箱改造 M6）：档位与 provider 来自 seele.yaml limits.sandbox；
+	// 解析错误 fail fast（拼写错误的档位不允许被当成"没配"）。
+	// 平台 provider 全量登记（各自带 build-tag 桩）：非本平台的桩 Probe 恒败，
+	// Manager 的 auto 裁决按探测跳过它们——登记表是"可用能力"的完整清单。
+	// strict + auto 的裁决序：AppContainer（真实 FS/网络隔离）优先于 restricted
+	// （只有特权剥离），native 恒在末位（cwd_gate 兜底，永不冒充 strict）。
+	sandboxManager, sandboxErr := sandbox.NewManager(sandbox.Config{
+		Mode:     cfg.Limits.Sandbox.Mode,
+		Provider: cfg.Limits.Sandbox.Provider,
+	}, sandbox.NewRestricted(), sandbox.NewAppContainer(), sandbox.NewBwrap(), sandbox.NewSeatbelt())
+	if sandboxErr != nil {
+		return nil, fmt.Errorf("seelex: 沙箱装配: %w", sandboxErr)
+	}
+
 	r := &Runtime{
 		pool:               pool,
 		model:              first.Model,
@@ -93,7 +108,7 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		projectScope:       security.NewProjectScope(),
 		unboundSandboxRoot: cfg.UnboundSandboxRoot,
 		filesystem:         fs.NewFileSystemActor(),
-		sandbox:            security.NewNativeProjectCWD(),
+		sandboxRunner:      toolreg.NewSandboxRunnerPort(sandboxManager),
 		tasks:              task.NewTaskRegistry(),
 		// 定时任务定义走**全局** JSONL（与项目/会话存储分开；空路径 = 不持久化）。
 		scheduler:           schedule.NewStateWithStore(storeschedule.NewFileStore(cfg.ScheduledTasksPath)),
@@ -123,6 +138,10 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		sessionWorkspaces: make(map[string]string),
 		startupWarnings:   startupWarnings,
 	}
+
+	// 权限 v2（S2）：判定读的路径事实与工具 handler 同源（worktree / 会话项目根 +
+	// resolveScopedPath）。装配顺序上必须在 projectScope 就位之后注入。
+	r.permission.Paths = toolreg.PathFactsFor(r.scopedToolsDeps())
 
 	// 未绑定会话的 bash 回退沙箱（2026-11-14 用户裁决）：权限允许即可执行。
 	// 回退根 = <UnboundSandboxRoot>/<会话键>（惰性创建）；会话键经清洗后作为
@@ -201,17 +220,11 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	// ── 拓扑序装配链（config→account→registry→completer→agent→plan→node→…）──
 	// 2. 工具注册表：WithCallTimeout 保留工具超时语义；权限门控作为 middleware。
 	// 路径门在权限门之前（P1）：越界路径直接拒，不先弹一次没用的审批。
-	// 传输选择在权限门**之后**、诊断之前（越权/被拒的调用不白连一次远端）。
-	r.registry = toolreg.NewRegistryState(cfg.ToolCallTimeout, r.permission, approvalTimeout,
+	r.registry = toolreg.NewRegistryState(cfg.ToolCallTimeout, r.permission, approvalTimeout, cfg.Limits.Sandbox.Mode,
 		toolreg.PathGate(toolreg.Deps{
 			ProjectScope: r.projectScope,
 			SessionKey:   seetelemetry.SessionIDFromContext,
-			// 远端面判据接权限门本体（唯一 ssh 能力位）
-			// （同一个 callVector），路径门在远端面上用它拒掉没有位的调用
-			// （见 registry 的 path_gate_face.go）。不接这一格 = 这道闸门没装。
-			FacePermission: r.permission.FacePermission,
 		}),
-		r.transportSelector(),
 		r.toolEvents.Middleware(), r.bashDiagnosticMiddleware())
 
 	// 3. Completer / StreamCompleter（共享账号选择器，无 api.ChatClient 强转）
@@ -254,11 +267,9 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 			}
 			return false
 		},
-		// 员工工具面：主体类解析与权限门同源（同一份 PermissionConfig + 同一个
-		// 角色会话读面），只对 emp_ro / emp_rw 生效。这里传闭包而不是
-		// r.permission.ToolFaceForContext 的方法值：方法值会把接收者在装配时
-		// 定住，一旦装配顺序调整（permission 后置）就会静默失效；闭包每次调用
-		// 现取字段，且 ToolFaceForContext 自带 nil 防护。
+		// 被委派执行面的工具面（权限 v2 S3a）：只读"工具声明 + mandate 沙箱"，
+		// 与 defaultpolicy.Judge 同一张 Effect 允许表。这里传闭包而不是方法值：
+		// 闭包每次调用现取字段，且 ToolFaceForContext 自带 nil 防护。
 		ToolFace: func(ctx context.Context, toolName string) bool {
 			return r.permission.ToolFaceForContext(ctx, toolName)
 		},

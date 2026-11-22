@@ -1,0 +1,268 @@
+package registry
+
+// permission_judge.go —— 权限 v2（S2）：把**判定**切到上游 `defaultpolicy.Judge`。
+//
+// 事实源：docs/arch/permission-model-v2.md §1.4（声明/调用期）、§2.3（数据流）、
+// §4.2（矩阵）、§5（验证）；里程碑见 docs/arch/permission-v2-program.md §2.3。
+//
+// 本文件只做**接线**，不实现判据：Judge（Effect 允许表 / 可写根 / 逃逸 / AlwaysAsk /
+// 审批旋钮）与词表全部在上游 `tools/permission/defaultpolicy`。这里回答三个问题：
+//
+//	Decl  工具是什么（静态声明表 + 运行时动态叠加层，唯一读面是 RegistryState.ToolDecl）
+//	Env   这次调用在哪（会话模式 / mandate、可写根、实际目标、命令正文）
+//	谁来断  主代理面 → Judge；被委派面 → Judge + Ask 折成 Deny（执行面没有人类在环）
+//
+// 与旧层的关系（S2 的硬约束）：旧的 Enforce / 组表 / 主体表 / 档位向量**不删**，
+// 但不再参与判定——`gate()` 把 `Enforcer` 置 nil，`Policy` 永远返回 allow/ask/deny
+// （Judge 从不返回 pass），因此 Checker 与 Enforcer 都到不了。S3 才删旧层。
+//
+// 两条不可退让的行为：
+//   - 被委派面零审批卡：Judge 的 ask 在 delegated 面折成 deny，由 Middleware 的
+//     AccessRefusal 落成结构化理由（permission_worker_gate.go）。
+//   - AlwaysAsk 结构性不可绕过：Judge 自己返回 ask（不依赖框架 lift），delegated
+//     面照样折成 deny。
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
+	"github.com/RedHuang-0622/Seele/tools/permission/defaultpolicy"
+	"github.com/RedHuang-0622/seelex/backend/limit/policy"
+)
+
+// modeForTier 把会话档位（manual/edit/auto/full）折算成上游四模式。
+//
+// 档位 id 是既有持久化键（contract/dto.PermissionTier*），四个模式是产品面；
+// 映射表只有上游一份（defaultpolicy.MigrateLegacyTier），下游不再抄第二份。
+//
+// 未识别档位按 ModeConfirm（最保守的"变更前确认"）处理：档位写入侧已挡非法值，
+// 这里只是防御——拿不到用户选过的档时绝不放宽。
+func modeForTier(tier string) defaultpolicy.Mode {
+	mode, err := defaultpolicy.MigrateLegacyTier(tier)
+	if err != nil {
+		return defaultpolicy.ModeConfirm
+	}
+	return mode
+}
+
+// delegatedDenyAsk 是**被委派执行面**的策略外壳：把 Judge 的 ask 折成 deny。
+//
+// 为什么需要它（而不是依赖 Approval==nil）：执行面零审批卡是产品不变量，不能
+// 只靠"恰好没装审批处理器"这条装配细节。折成 deny 之后，无论宿主是否误装
+// Approval，被委派者都不会开出一张卡；拒绝理由（reason code）原样保留，最终由
+// Middleware 的 AccessRefusal 落成一行结构化结论。
+type delegatedDenyAsk struct {
+	inner toolspermission.Policy
+}
+
+// Decide 实现 permission.Policy。
+func (p delegatedDenyAsk) Decide(ctx context.Context, call toolspermission.Call) toolspermission.Decision {
+	decision := p.inner.Decide(ctx, call)
+	if decision.Outcome == toolspermission.ActionAsk {
+		return toolspermission.Decision{Outcome: toolspermission.ActionDeny, Reason: decision.Reason}
+	}
+	return decision
+}
+
+// judgePolicy 组装本调用的判定插件：主代理面就是 Judge，被委派面再套一层
+// "ask → deny"。
+func (state *PermissionGate) judgePolicy(sessionID string, delegated bool) toolspermission.Policy {
+	judge := defaultpolicy.Judge{
+		Decl: state.declLookup,
+		Env:  state.judgeEnv(sessionID, delegated),
+	}
+	if delegated {
+		return delegatedDenyAsk{inner: judge}
+	}
+	return judge
+}
+
+// declLookup 是"工具 → 声明"的唯一读面：优先用注册表注入的读面（静态表 + 动态
+// 叠加层，见 RegistryState.ToolDecl），未注入时退回静态表（纯判定装配 / 测试桩）。
+func (state *PermissionGate) declLookup(name string) (defaultpolicy.Decl, bool) {
+	state.mu.RLock()
+	resolver := state.Declarations
+	state.mu.RUnlock()
+	if resolver != nil {
+		return resolver(name)
+	}
+	return policy.LookupToolDecl(name)
+}
+
+// judgeEnv 返回本调用的 Env 解析器。class / sessionID / delegated 在 Middleware
+// 入口已经确定，闭包捕获它们——Judge 的 EnvFunc 契约要求确定性、无副作用，且
+// 不允许自己再去猜"这是谁在调用"。
+func (state *PermissionGate) judgeEnv(sessionID string, delegated bool) defaultpolicy.EnvFunc {
+	return func(ctx context.Context, call toolspermission.Call) defaultpolicy.Env {
+		env := state.knobsFor(ctx, sessionID, delegated)
+		env.Roots = state.writableRoots(ctx)
+
+		decl, ok := state.declLookup(call.Name)
+		if !ok {
+			// Judge 已在 Env 之前因"未声明"拒绝；这里只是不猜目标。
+			return env
+		}
+		env.Command = commandArgFor(decl, call.ArgsJSON)
+		env.Opaque = len(decl.PathArgs) == 0 &&
+			decl.Effect&(defaultpolicy.FSWrite|defaultpolicy.Proc) != 0
+		if decl.Effect&defaultpolicy.Proc != 0 {
+			// 命令正文里的逃逸构造（子壳 / 解释器 / 下载即执行）在任何模式都拒绝：
+			// Judge 自己也会用同一分类器，这里把宿主的结论先写进 Env，语义一致。
+			escapes, destructive := defaultpolicy.ClassifyExec(env.Command)
+			switch {
+			case escapes:
+				env.Escapes = true
+			case destructive && delegated:
+				// 被委派面没有人类：mandate 的 Approval=never 会让 Judge 在风险判定
+				// **之前**就 allow，于是 `rm -rf /` 这类破坏性命令会被放行。旧实现靠
+				// 规则层的硬 deny 兜住；规则层已在 S2 退场，这里补上等价边界——
+				// 破坏性命令在被委派面按"逃逸"处理：沙箱拒绝 + 结构化理由，零审批卡。
+				env.Escapes = true
+			}
+		}
+		if len(decl.PathArgs) > 0 {
+			targets, escaped := state.resolveTargets(ctx, decl, call.ArgsJSON)
+			env.Targets = targets
+			if escaped {
+				// 路径解析失败（越界 / 无法落到项目根）就是宿主的逃逸证据：
+				// 不猜"大概在里面"，直接交给 Judge 的 escapes 分支拒绝。
+				env.Escapes = true
+			}
+		}
+		return env
+	}
+}
+
+// modeFor 解析会话当前的四模式。优先级（高 → 低）：
+//
+//  1. 旧配置 PermissionConfig.Mode=full_access：这是文档里的"整套权限系统关闭"
+//     开关（S5 迁移前继续有效），按完全访问表达，逐字保留旧语义；
+//  2. S4 注入的模式读面（ModeFor）；
+//  3. 既有档位读面（PermissionTierFor）经 MigrateLegacyTier 折算。
+func (state *PermissionGate) modeFor(sessionID string) defaultpolicy.Mode {
+	if state.configSnapshot().Mode == toolspermission.ModeFullAccess {
+		return defaultpolicy.ModeFull
+	}
+	state.mu.RLock()
+	reader := state.ModeFor
+	state.mu.RUnlock()
+	if reader != nil {
+		if mode := reader(sessionID); mode.Valid() {
+			return mode
+		}
+		return defaultpolicy.ModeConfirm
+	}
+	return modeForTier(state.PermissionTierFor(sessionID))
+}
+
+// knobsFor 回答"这次调用按哪两个旋钮判"：
+//
+//	主代理面  会话模式（PermissionTierFor → MigrateLegacyTier → PresetFor）
+//	被委派面  mandate：沙箱档取自派工单（delegatedPlane.Sandbox），Approval=never
+//
+// 被委派面的沙箱档在派发时钉死（readonly → read_only，其余 → workspace_write），
+// 与工具面（ToolFaceForContext）读同一份值：把只读员工面写成"能写"、或判定放行
+// 只读员工的写，都是语义漂移。
+//
+// 网络开关（AllowNet）当前没有产品入口，恒 false：workspace_write 不含 Net，
+// read_only 永不含 Net，只有 full_access 显式全放。
+func (state *PermissionGate) knobsFor(ctx context.Context, sessionID string, delegated bool) defaultpolicy.Env {
+	if delegated {
+		// mandate 是**派发时的授权契约**（docs/arch/permission-model-v2.md §1.4）：
+		// 沙箱内全权、零审批；越界由 Judge 的可写根 / 效果表拒绝。
+		sandbox := defaultpolicy.SandboxWorkspaceWrite
+		if plane, ok := delegatedPlaneFromContext(ctx); ok && plane.Sandbox != "" {
+			sandbox = plane.Sandbox
+		}
+		return defaultpolicy.Env{
+			Sandbox:  sandbox,
+			Approval: defaultpolicy.ApprovalNever,
+			AllowNet: false,
+		}
+	}
+	preset, err := defaultpolicy.PresetFor(state.modeFor(sessionID))
+	if err != nil {
+		// PresetFor 只对闭集之外的模式报错；modeFor 已归一到闭集，这里防御性地
+		// 落到最保守的一档。
+		preset, _ = defaultpolicy.PresetFor(defaultpolicy.ModeConfirm)
+	}
+	return defaultpolicy.Env{
+		Sandbox:  preset.Sandbox,
+		Approval: preset.Approval,
+		AllowNet: false,
+	}
+}
+
+// writableRoots 返回本次调用的可写根（绝对路径）。来源与工具 handler 同一份：
+// worktree 节点用 SceneScope.WorkspaceID；其余按会话键取项目根（PathFactsFor）。
+//
+// 未接线（Paths == nil）时返回空：Judge 对"声明了写目标但没有任何可写根"的调用
+// fail-closed（deny），绝不把"不知道根在哪"读成"随便写"。
+func (state *PermissionGate) writableRoots(ctx context.Context) []string {
+	state.mu.RLock()
+	paths := state.Paths
+	state.mu.RUnlock()
+	if paths == nil || paths.Roots == nil {
+		return nil
+	}
+	return paths.Roots(ctx)
+}
+
+// resolveTargets 把声明的路径参数抽成**实际目标**并解析成绝对路径。
+//
+// 解析走与工具 handler 完全相同的实现（resolveScopedPath），因此"判定以为它要写
+// 哪里"与"它真的写了哪里"不会分叉。任一目标解析失败即 escaped=true。
+func (state *PermissionGate) resolveTargets(ctx context.Context, decl defaultpolicy.Decl, argsJSON string) ([]string, bool) {
+	raw := pathArgsTargets(decl.PathArgs, argsJSON)
+	if len(raw) == 0 {
+		return nil, false
+	}
+	forWrite := decl.Effect&defaultpolicy.FSWrite != 0
+	if !forWrite {
+		// 读目标只是信息：Judge 只在 workspace_write × FSWrite 下用 Targets 做根校验，
+		// 而读路径的严格解析（文件必须存在）会把"读一个将要创建的文件"变成策略拒绝。
+		// 读路径的边界由路径门与工具 handler 自己承担。
+		return raw, false
+	}
+	state.mu.RLock()
+	paths := state.Paths
+	state.mu.RUnlock()
+	if paths == nil || paths.Resolve == nil {
+		// 未接线：交给 Judge 按"不是绝对路径 / 不在根内"拒绝（fail-closed）。
+		return raw, false
+	}
+	resolved := make([]string, 0, len(raw))
+	escaped := false
+	for _, target := range raw {
+		absolute, err := paths.Resolve(ctx, target, forWrite)
+		if err != nil {
+			escaped = true
+			continue
+		}
+		resolved = append(resolved, absolute)
+	}
+	return resolved, escaped
+}
+
+// commandArgFor 取 Proc 类工具的命令正文（只有声明含 Proc 时才读 command 入参；
+// 其它工具一律空，避免把无关入参当成"命令"去分类）。
+func commandArgFor(decl defaultpolicy.Decl, argsJSON string) string {
+	if decl.Effect&defaultpolicy.Proc == 0 {
+		return ""
+	}
+	var input struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal([]byte(argsJSON), &input) != nil {
+		return ""
+	}
+	return strings.TrimSpace(input.Command)
+}
+
+// 编译期断言：被委派面的策略外壳仍是上游契约的实现。
+var _ toolspermission.Policy = delegatedDenyAsk{}
+
+// 编译期钉子：Judge 必须仍是上游 Policy（声明切换时立刻编译失败）。
+var _ toolspermission.Policy = defaultpolicy.Judge{}

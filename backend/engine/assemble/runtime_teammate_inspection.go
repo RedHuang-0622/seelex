@@ -169,8 +169,8 @@ func (r *Runtime) inspectPermissionVector(role string, member storeteamwork.Memb
 		})
 	}
 	sort.Slice(view.Grants, func(i, j int) bool { return view.Grants[i].Group < view.Grants[j].Group })
-	// The final tool face is the plugin face intersected with the role's
-	// permission face. The registry remains the permission decision source.
+	// 工具面 = 插件面 ∩ 被委派执行面的 Effect 允许集（权限 v2 S3a：读的是工具声明
+	// 与 mandate 沙箱，不再读主体位/路由组）。registry 仍是权限判定的唯一来源。
 	if len(plugins) > 0 {
 		seen := map[string]struct{}{}
 		for _, plugin := range plugins {
@@ -178,7 +178,7 @@ func (r *Runtime) inspectPermissionVector(role string, member storeteamwork.Memb
 				seen[tool] = struct{}{}
 			}
 		}
-		grantCtx := toolreg.WithEmployeeGrant(context.Background(), role, member.ToolsPolicy, groups)
+		grantCtx := toolreg.WithDelegatedExecution(context.Background(), role, member.ToolsPolicy)
 		for tool := range seen {
 			if r == nil || r.permission == nil || r.permission.ToolFaceForContext(grantCtx, tool) {
 				view.EffectiveTools = append(view.EffectiveTools, tool)

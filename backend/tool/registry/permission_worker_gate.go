@@ -1,10 +1,10 @@
 package registry
 
-// 权限 v2（S2）现状：`delegatedExecutionPlane` / `AccessRefusal` /
-// `refusalForDelegatedPlane` 仍是**在用**的（Middleware 与拒绝落点）；
-// `workerVerdict` / `delegatedMandateVerdict` / `delegatedAuthoredCells` 只被已退役的
-// `Enforce` 调用——S2 起被委派面的判据是 mandate + `delegatedDenyAsk`
-// （permission_judge.go），这三个函数随旧层在 S3 删除。
+// 权限 v2（S3a）现状：本文件只剩 `delegatedExecutionPlane` / `AccessRefusal` /
+// `refusalForDelegatedPlane` 三个**在用**符号（Middleware 的入口判定与拒绝落点）。
+// 位运算层的 `workerVerdict` / `delegatedMandateVerdict` / `delegatedAuthoredCells`
+// 已随退役的 `Enforce` 删除——被委派面的判据是 mandate + `delegatedDenyAsk`
+// （permission_judge.go）。
 
 // permission_worker_gate.go —— **被委派执行面**（worker / teammate / subagent）的
 // 裁决落点：免人类审批、越界即结构化拒绝。
@@ -16,30 +16,84 @@ package registry
 // 2026-11-22 用户裁决把它扩成**完整口径**：审批点搬到委派面（fork_subagents /
 // team_plan / team_dispatch 由 root 问人），执行面**零卡**：
 //   - 授权面内 → 免审批放行（沙箱继续承担真实边界）；
-//   - 范围外（显式 `!tag` / 主体平面没给的族 / 断位）→ **拒绝**，不再落审批卡；
+//   - 范围外（声明效果/可写根/逃逸/AlwaysAsk）→ **拒绝**，不再落审批卡；
 //   - 拒绝以 AccessRefusal 作为工具结果回给被委派者（结构化一句话），审批卡文案
 //     只留在人类通道，绝不进入 worker/teammate 的上下文。
 //
-// 范围外的判据有两条（都收在本文件）：
-//   - 员工档（emp_ro / emp_rw）→ workerVerdict：主体授权平面给位就放行，否则拒绝；
-//   - 继承宿主默认档（ToolsPolicy 空 / full，主体类落成 root）→
-//     delegatedMandateVerdict：宿主档位不是派发给它的授权，按
-//     policy.DelegatedMandateAllows 的默认 mandate（沙箱内允许 ro / rw / bash /
-//     sched；ctl / adm / rw_desktop 不给）判，显式授予优先、显式 `!tag` 不翻案。
-//
-// 为什么单独成文件：Enforce（permission_enforce.go）已到文件预算（contract 的
-// TestBM001FileSizeBudget，「要长大先拆」），而这一组判据是独立的裁决面——只消费
-// 配置主体授权平面与调用身份，不碰 Enforce 的向量/规则状态。
+// 判定本身在 permission_judge.go（defaultpolicy.Judge + delegatedDenyAsk）；本文件
+// 只回答"这次调用是不是被委派面"以及"拒绝长什么样"。
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	frameworktools "github.com/RedHuang-0622/Seele/tools"
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
+	"github.com/RedHuang-0622/Seele/tools/permission/defaultpolicy"
 	"github.com/RedHuang-0622/seelex/backend/limit/policy"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
+
+// delegatedPlaneCtxKey 携带"本次调用属于被委派执行面"这一事实。
+//
+// 权限 v2 S3a 起它取代旧的员工主体 ctx（emp_<角色> + 逐格位）：主体层删除后仍必须
+// 回答两件事——"这次调用是不是委派面"（零审批卡）与"派工单钉的沙箱档是什么"
+// （readonly 员工不得写/执行）。两件都是**派发时的契约**，因此随 ctx 按构造传入，
+// 不靠会话号反查。
+type delegatedPlaneCtxKey struct{}
+
+// delegatedPlane 是一次调用里已确定的委派面事实。
+type delegatedPlane struct {
+	// RoleName 只用于诊断/拒绝文案（不再参与判定）。
+	RoleName string
+	// Sandbox 是 mandate 的沙箱档：判定（Judge 的 Env）与工具面（Effect 允许表）
+	// 读同一份值。空串 = 派工单未收窄（继承宿主默认：mandate 取 workspace_write，
+	// 工具面不裁剪）。
+	Sandbox defaultpolicy.SandboxMode
+}
+
+// WithDelegatedExecution 把"这一轮是谁的派工单"放进 ctx：角色回合 / teammate 回合
+// 在起手就知道了，无须下游按会话号反查（反查索引可能冷启动未命中）。
+//
+// toolsPolicy 用注册表里的派工口径（readonly / readwrite / full|空=继承宿主默认）；
+// readonly 折叠成 read_only 沙箱（不写盘、不执行命令），其余折叠成 workspace_write。
+func WithDelegatedExecution(ctx context.Context, roleName, toolsPolicy string) context.Context {
+	return context.WithValue(ctx, delegatedPlaneCtxKey{}, delegatedPlane{
+		RoleName: strings.TrimSpace(roleName),
+		Sandbox:  delegatedSandboxFor(toolsPolicy),
+	})
+}
+
+// delegatedSandboxFor 是"旧派工口径 → mandate 沙箱档"的唯一映射。
+//
+//	readonly   → read_only        不写盘、不执行命令（只允许 FSRead）
+//	readwrite  → workspace_write  沙箱内读/写/执行
+//	其余（空 / full / 未识别）→ ""（继承宿主默认）
+//
+// "" 不是一种沙箱，而是"派工单没有收窄"：判定的 mandate 仍取 workspace_write
+// （沙箱内全权），工具面也不按 Effect 裁剪——与旧口径里"继承档按宿主默认判、
+// 工具面不收窄"逐字同义。写入侧 ValidToolPolicy 已挡掉未知值，这里只是防御。
+func delegatedSandboxFor(toolsPolicy string) defaultpolicy.SandboxMode {
+	switch strings.ToLower(strings.TrimSpace(toolsPolicy)) {
+	case dto.ToolPolicyReadonly:
+		return defaultpolicy.SandboxReadOnly
+	case dto.ToolPolicyReadWrite:
+		return defaultpolicy.SandboxWorkspaceWrite
+	default:
+		return ""
+	}
+}
+
+// delegatedPlaneFromContext 取 ctx 里的委派面事实（没有 → 不是委派面）。
+func delegatedPlaneFromContext(ctx context.Context) (delegatedPlane, bool) {
+	if ctx == nil {
+		return delegatedPlane{}, false
+	}
+	plane, ok := ctx.Value(delegatedPlaneCtxKey{}).(delegatedPlane)
+	return plane, ok
+}
 
 // delegatedExecutionPlane 报告本次调用是否落在**被委派执行面**上：
 //
@@ -54,6 +108,9 @@ import (
 func delegatedExecutionPlane(ctx context.Context, class policy.SubjectClass) bool {
 	switch class {
 	case policy.SubjectClassSub, policy.SubjectClassEmployeeRO, policy.SubjectClassEmployeeRW:
+		return true
+	}
+	if _, ok := delegatedPlaneFromContext(ctx); ok {
 		return true
 	}
 	_, ok := employeeFromContext(ctx)
@@ -123,66 +180,7 @@ func refusalForDelegatedPlane(delegated bool, subject toolspermission.Subject, c
 	}
 }
 
-// workerVerdict 是 worker/teammate（员工档）向量**沉默**组的裁决。
-//
-// 判据只有一条：**主体授权平面**（cfg.Subjects 里这个主体类的行）给足了这一组的
-// 位 → 免审批放行；平面没给 → **拒绝**（2026-11-22 起不再落执行选择页面：执行面
-// 没有人类在环，卡只会污染上下文或阻塞回合）。边界仍由 git worktree + agent 沙盒
-// （ExecutionGateway / SandboxRunner / ProjectScope）在放行之后承担。
-//
-// 两个刻意不并（AGENTS.md §8.2"像却不并"）：
-//   - 与 ToolFaceForSubject 的位读法同形，但主体条目缺失的语义相反——工具面是
-//     "面上没条目就不收窄"（宽松），这里是"平面上没条目就不放行"（收紧）；
-//   - 与主体位覆盖的三态读法同源，但那条契约要区分"判过/没判过"，这里只要
-//     二值裁决。
-func (state *PermissionGate) workerVerdict(cfg toolspermission.PermissionConfig, class policy.SubjectClass, group toolspermission.PermissionGroup) (toolspermission.Action, bool) {
-	if class != policy.SubjectClassEmployeeRO && class != policy.SubjectClassEmployeeRW {
-		return toolspermission.ActionDeny, true
-	}
-	if group.Name != "" {
-		if grant, ok := cfg.Subjects[policy.SubjectForClass(class)]; ok && policy.GrantCoversGroup(grant, group) {
-			return toolspermission.ActionAllow, true
-		}
-	}
-	return toolspermission.ActionDeny, true
-}
-
-// delegatedMandateVerdict 是**继承宿主默认**（ToolsPolicy 空 / full）的被委派
-// 执行面的裁决落点：主体类落成 root，但调用面不是主代理——宿主的会话档位是主代理
-// 自己的选择，不是派发给它的授权。
-//
-// 判据顺序（权限 v2 S3a 删掉向量层之后，只剩三条）：
-//
-//  1. 显式 deny 规则（危险命令）→ 拒绝，mandate 不越过它；
-//  2. 沉默 → mandate 地板（policy.DelegatedMandateAllows）：沙箱内的写/执行面放行，
-//     ctl / adm / rw_desktop 拒绝；
-//  3. 其余（未分封、mandate 之外的组）→ 拒绝。
-//
-// 为什么不落回框架：这里的 subject 仍是 root（继承档按宿主身份判），框架的 root
-// 主体条目含 ctl / adm / rw_desktop，落回它等于把主代理的能力面借给被委派者——
-// 那正是本批要关掉的越权通路。执行面没有人类可问，因此也不返回 ActionAsk。
-func (state *PermissionGate) delegatedMandateVerdict(
-	ctx context.Context,
-	cfg toolspermission.PermissionConfig,
-	class policy.SubjectClass,
-	subject toolspermission.Subject,
-	name string,
-	meta frameworktools.ToolMeta,
-	argsJSON string,
-) (toolspermission.Action, bool) {
-	// 1) 危险命令：显式 deny 规则最硬，先判（沙箱之前就拦）。
-	if result, _ := state.decideFor(subject, name, meta, argsJSON); result == toolspermission.ResultDeny {
-		return toolspermission.ActionDeny, true
-	}
-	group, routed := policy.RoutePermissionGroup(cfg.Groups, name)
-	if !routed {
-		// 未分封 / 不可路由：执行面直接拒绝（不落回宿主 root 平面）。
-		return toolspermission.ActionDeny, true
-	}
-	// 2) 沉默 → 默认 mandate 地板（沙箱内全权）。
-	if policy.DelegatedMandateAllows(class, group.Name) {
-		return toolspermission.ActionAllow, true
-	}
-	// 3) mandate 之外的族（ctl / adm / rw_desktop）：拒绝且零审批卡。
-	return toolspermission.ActionDeny, true
-}
+// workerVerdict / delegatedMandateVerdict 随位运算层在权限 v2 S3a 删除：两者唯一的
+// 调用方是已退役的 Enforce（`gate()` 早已把 Enforcer 置 nil），判据读的是
+// cfg.Subjects 的位覆盖与 mandate 组名单——两条都属本层删除面。被委派面的判定现在是
+// `permission_judge.go` 的 delegatedDenyAsk（mandate = Sandbox × Approval 两旋钮）。
