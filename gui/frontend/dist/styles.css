@@ -4188,22 +4188,13 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
    内容：沿用 .settings-field 的网格与字号，只把间距收一点。 */
 .settings-field.role-settings-row { gap: 8px; }
 .settings-label { color: var(--faint); font-size: var(--text-sm); }
-/* 权限向量的一排多选标签：选中态用主色实心（aria-pressed 同步给读屏）。 */
-.perm-vector { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 权限标签：选中态用主色实心（aria-pressed 同步给读屏）。 */
 .perm-tag { padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--r-lg); color: var(--muted); background: transparent; font: 12px var(--font-mono); cursor: pointer; }
 .perm-tag:hover { border-color: var(--border-strong); color: var(--text); }
 .perm-tag.is-on { border-color: var(--accent); color: var(--on-accent); background: var(--accent); }
 /* 显式拒绝：不是「没选」，是「明确不给」。用虚线框 + 删除线，和「给」一眼分开。 */
 .perm-tag.is-denied { border-style: dashed; border-color: var(--danger, #c0392b); color: var(--danger, #c0392b); text-decoration: line-through; }
 .perm-tag.is-denied:hover { border-color: var(--danger, #c0392b); color: var(--danger, #c0392b); }
-/* 权限芯片下拉里的标签排 + 一行说明（芯片下拉与设置面板共用同一组标签样式）。 */
-.perm-tag-row { display: flex; flex-wrap: wrap; gap: 6px; }
-.perm-menu-head { padding: 2px 2px 8px; color: var(--muted); font: 12px var(--font-mono); }
-.perm-menu-hint { padding: 8px 2px 2px; color: var(--muted); font: 12px var(--font-mono); line-height: 1.5; }
-.perm-menu-action { margin-top: 7px; padding: 7px 8px; border: 1px solid var(--border); border-radius: var(--r-md); color: var(--text); background: var(--surface-2); text-align: left; font: 11px var(--font-mono); cursor: pointer; }
-.perm-menu-action:hover,
-.perm-menu-action:focus-visible { border-color: var(--accent); outline: none; }
-.perm-vector { display: flex; flex-direction: column; gap: 4px; }
 .period-row { display: flex; align-items: center; gap: 8px; }
 .period-prefix { flex: none; color: var(--muted); font-size: var(--text-sm); }
 .period-row input { width: 84px; text-align: right; }
@@ -4551,27 +4542,20 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .session-status.is-archived { color: var(--status-idle); background: color-mix(in srgb, var(--status-idle) 12%, transparent); }
 .session-row.is-draft .session-draft .entry-name { color: var(--accent); }
 
-/* ---------- 15. Permission chip ---------- */
-.perm-chip { display: inline-flex; align-items: center; height: 27px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r-md); color: var(--faint); background: var(--surface); cursor: pointer; font: 700 10px var(--font-mono); letter-spacing: .04em; transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
-.perm-chip.is-on { border-color: var(--border-done); color: var(--status-done); background: var(--tint-done); }
-
-/* ---------- 16b. 权限档芯片下拉（就地切档，不开大面板） ---------- */
-.perm-picker { position: relative; display: inline-flex; }
-.perm-chip .perm-caret { margin-left: 3px; font-size: 8px; opacity: .75; }
-.perm-chip.is-open { border-color: var(--border-done); background: var(--surface-2); }
-/* 浮层向上展开：芯片在 composer 底部，向下会被输入区盖住。 */
-/* 弹层向左对齐芯片（`left: 0` + `right: auto`），不再右对齐：权限芯片坐在输入框
-   最左端，而 .workspace 是 overflow: hidden 的裁切容器——右对齐会让 210px 宽的
-   弹层向左伸出工作区左沿，被整段裁掉（现场：前 3 个字与整枚档位名消失，只剩
-   后半句描述）。左对齐时弹层向右铺开，永远落在工作区内。 */
-.perm-menu { position: absolute; bottom: calc(100% + 6px); left: 0; right: auto; z-index: var(--layer-inflow); display: grid; gap: 2px; min-width: 210px; padding: 5px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-sm); }
-.perm-menu[hidden] { display: none; }
-.perm-menu-item { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1px 8px; padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text); text-align: left; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
-.perm-menu-item:hover, .perm-menu-item:focus-visible { border-color: var(--border-done); background: var(--surface-2); outline: none; }
-.perm-menu-item.is-active { border-color: var(--border-done); background: var(--tint-done); }
-.perm-menu-label { font: 700 10.5px var(--font-mono); letter-spacing: .04em; }
-.perm-menu-mark { color: var(--status-done); }
-.perm-menu-desc { grid-column: 1 / -1; color: var(--faint); font-size: var(--text-xs); line-height: 1.4; }
+/* ---------- 15. Permission profile（权限 v2 S4b：四模式单选 + 桌面开关） ----------
+   位置沿用 S3c 移走的权限芯片（composer 工具行）：四个互斥短名 + 一枚收窄开关。
+   选中态用 done 色系（与运行完成/已装配同一视觉族）；开关在非 full 模式下只降
+   对比度、不 disabled——它始终可编辑，代表"完全访问是否包含操作电脑"。 */
+.perm-profiles { display: inline-flex; align-items: center; gap: 3px; }
+.perm-profile-chip { display: inline-flex; align-items: center; height: 27px; padding: 0 7px; border: 1px solid var(--border); border-radius: var(--r-md); color: var(--faint); background: var(--surface); cursor: pointer; font: 700 10px var(--font-mono); letter-spacing: .04em; transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.perm-profile-chip:hover, .perm-profile-chip:focus-visible { border-color: var(--border-strong); color: var(--text); outline: none; }
+.perm-profile-chip.is-on { border-color: var(--border-done); color: var(--status-done); background: var(--tint-done); }
+.perm-profile-chip:disabled { opacity: .55; cursor: progress; }
+.perm-desktop-toggle { display: inline-flex; align-items: center; gap: 4px; height: 27px; padding: 0 7px; border: 1px solid var(--border); border-radius: var(--r-md); color: var(--muted); background: var(--surface); cursor: pointer; user-select: none; font: 10px var(--font-mono); white-space: nowrap; }
+.perm-desktop-toggle input { width: 12px; height: 12px; margin: 0; accent-color: var(--status-done); cursor: pointer; }
+/* 非 full 模式下开关"不生效但可预先声明"：虚线框 + 降一档字色，不用 disabled。 */
+.perm-desktop-toggle.is-inactive { border-style: dashed; color: var(--faint); }
+.perm-plan-hint { margin: 0 0 6px; padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--r-md); color: var(--muted); background: var(--surface-2); font: 11px var(--font-mono); line-height: 1.4; }
 
 /* ---------- 15b. Tracebench display role ---------- */
 /* 测量字（display）只作用于标签与数字；中文标题靠重量分层，不做字距游戏。 */
@@ -4585,7 +4569,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 /* ---------- 16. Motion & accessibility ---------- */
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; }
-  .syringe-piston, .plan-board-bar, .reasoning-chevron, .side-more-summary::before, .collapse-chevron, .session-group-chevron, .plan-dot, .plan-node-card, .perm-chip { transition: none !important; }
+  .syringe-piston, .plan-board-bar, .reasoning-chevron, .side-more-summary::before, .collapse-chevron, .session-group-chevron, .plan-dot, .plan-node-card, .perm-profile-chip { transition: none !important; }
 }
 
 /* ---------- 17. Responsive ---------- */
@@ -5952,7 +5936,6 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   font-size: 10.5px;
   white-space: nowrap;
 }
-.app-shell .perm-chip { min-height: var(--control-h-sm); padding: 0 10px; font-size: 11px; }
 
 /* ---------- 13.2 输入类控件同高 ---------- */
 .app-shell input[type="text"],
@@ -6143,7 +6126,6 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .team-block { gap: 6px; }
 
 /* 18.4 请求中 / 锁定态（避免"点了没反应"或"点了就变"的错觉） */
-.perm-chip.is-pending,
 .text-button.is-pending { opacity: .5; cursor: progress; }
 .app-shell #plugin-list.is-switching { opacity: .6; pointer-events: none; }
 .effort-control.is-locked { opacity: .72; }
@@ -6448,7 +6430,8 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 .app-shell .account-row,
 .app-shell .text-button,
 .app-shell .icon-button,
-.app-shell .perm-chip {
+.app-shell .perm-profile-chip,
+.app-shell .perm-desktop-toggle {
   transition:
     transform var(--dur-fast) var(--ease-out),
     box-shadow var(--dur-fast) var(--ease-out),
@@ -6467,8 +6450,8 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   transition-duration: var(--duration-micro);
 }
 
-/* 开关态：按下即"陷进去"（全权 / 已装配 / 已置顶） */
-.perm-chip.is-on,
+/* 开关态：按下即"陷进去"（完全访问 / 已装配 / 已置顶） */
+.perm-profile-chip.is-on,
 .effort-control.is-locked { box-shadow: var(--press-shadow); }
 
 /* 主按钮像一片压出来的黄铜：顶部一道高光 + 轻投影，按下变成内阴影 */
@@ -6485,7 +6468,8 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   .app-shell .account-row,
   .app-shell .text-button,
   .app-shell .icon-button,
-  .app-shell .perm-chip,
+  .app-shell .perm-profile-chip,
+  .app-shell .perm-desktop-toggle,
   .ui-tooltip { transition: none; animation: none; }
   .app-shell button:active:not(:disabled),
   .app-shell .account-row:active:not(:disabled) { transform: none; }
@@ -7134,8 +7118,8 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 .primary-button:hover { filter: brightness(1.08); }
 .primary-button:active { transform: translateY(1px) scale(.96); }
 
-/* i) 权限档位：胶囊 + 正常字重（语义色仍由 is-on 决定） */
-.perm-chip {
+/* i) 权限模式：胶囊 + 正常字重（语义色仍由 is-on 决定） */
+.perm-profile-chip {
   height: 28px;
   padding: 0 11px;
   border-radius: 999px;
