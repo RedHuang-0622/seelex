@@ -212,9 +212,8 @@ func (p *InlineProvider) upsert(entry frameworktools.ToolEntry) {
 //     侥幸没暴露）。
 type PermissionGate struct {
 	mu      sync.RWMutex
-	checker *toolspermission.PermissionChecker
 	handler toolspermission.ApprovalHandler
-	// cfg 是最近一次 Set 的权限配置快照（模式 + 声明读面的装配期输入）。
+	// cfg 是最近一次 Set 的权限配置快照（判定只读其中的 Mode）。
 	cfg toolspermission.PermissionConfig
 	// RoleSessionOwner 把"角色会话（员工/评审者）"折算成**宿主主会话**：审批请求按
 	// 宿主主会话归属呈现，复用现有审批面板（视图单格 + 目录 awaiting_approval +
@@ -257,25 +256,16 @@ type PermissionGate struct {
 	ModeFor func(sessionID string) defaultpolicy.Mode
 }
 
-// Set 装配权限配置与审批处理器。checker 只承载 base 规则：档位不再复制规则表
-// （向量预设见 policy.TierVector），因此 Set 只是"换表 + 重建 checker"，不再
-// 需要把装配期的员工分配重放进共享表（那条重放路径已收掉：显式分配存在
-// employeePermissions 里，判定时只读）。
+// Set 装配权限配置与审批处理器。
+//
+// 权限 v2 S3b：Checker 壳已删除（判定只走 Policy=defaultpolicy.Judge，Enforcer
+// 恒为 nil，Judge 从不返回 pass），因此这里只保存配置快照与审批处理器；配置里
+// 判定实际读取的只有 `Mode`（见 modeFor / configSnapshot）。
 func (state *PermissionGate) Set(cfg toolspermission.PermissionConfig, handler toolspermission.ApprovalHandler) {
 	state.mu.Lock()
 	state.handler = handler
 	state.cfg = cfg
-	state.rebuildLocked()
 	state.mu.Unlock()
-}
-
-// rebuildLocked 重建 base checker（调用方持锁）。
-//
-// 这是 checker 装配的**唯一**落点：cfg 一变就整体重建。checker 只服务框架的
-// 位/规则链（判定 v2 走 defaultpolicy.Judge，Enforcer 恒为 nil）；不需要再维护
-// "本次配置里的组名集合"（sanitizeMeta 已随位运算层删除）。
-func (state *PermissionGate) rebuildLocked() {
-	state.checker = toolspermission.NewPermissionChecker(state.cfg)
 }
 
 // 员工权限的写面 / 读面与"角色会话 → 口径"解析器随主体层在权限 v2 S3a 删除：
@@ -383,15 +373,6 @@ func (state *PermissionGate) effectiveTierLocked(sessionID string) string {
 	return dto.PermissionTierManual
 }
 
-// checkerForLocked 选 checker（调用方持锁）：**一律 base 表**。
-//
-// 档位不再复制规则表：规则层只剩一份（deny/ask 的最细粒度覆盖），因此这里没有
-// "按档位选表"这回事。checker 本身只服务框架的位/规则链；判定 v2（S3a 起）走
-// defaultpolicy.Judge，Enforcer 恒为 nil（见 gate）。
-func (state *PermissionGate) checkerForLocked() *toolspermission.PermissionChecker {
-	return state.checker
-}
-
 // Middleware 把一次工具调用接到框架 permission.Gate 上：**判定只有一个来源**
 // （权限 v2 S2 起是 `Policy: defaultpolicy.Judge`，见 permission_judge.go）。
 // harness 提供：SessionFromContext（会话归属）、Paths（可写根与目标解析）、
@@ -437,11 +418,13 @@ func (state *PermissionGate) Middleware(approvalTimeout time.Duration) framework
 // policyArgsFor 已随"规则 patterns 参与判定"退场（权限 v2 S2：判定只读声明 +
 // 两个旋钮，见 permission_judge.go）。函数体删除，调用点改为直接传原始参数 JSON。
 
-// gate 组装框架判定器：checker 与审批处理器在调用瞬间快照，因此 Set 重建
-// checker 不会让在途调用落在旧表或 nil 上。
+// gate 组装框架判定器：审批处理器在调用瞬间快照，因此 Set 不会让在途调用落在
+// 已释放的处理器上。
 //
-// checker 一律是 base 表（没有"按主体类/档位选表"这回事）：判定 v2 由 Policy 里的
-// defaultpolicy.Judge 完成，checker 只作为框架位/规则链的兼容壳存在。
+// 权限 v2 S3b：Checker 壳已删除。Policy 是唯一判据，Judge 从不返回 pass ⇒ 框架
+// 不会回落到 Checker/Enforcer；两者都置零值（nil），"谁说了算"不取决于代码顺序
+// （AGENTS.md §8「同一件事不许有第二份实现」）。位运算层的 BitEnforcer 实现
+// （Enforce）已随 S3a 删除，框架侧也没有第二份判据了。
 //
 // DenyWithoutPrompt：seelex 的 deny 是用户显式配置的拒绝，维持"直接拒绝"的
 // 语义（返回可 errors.Is 归类的英文错误：策略拒绝 / 不在该 engine 的命名
@@ -456,17 +439,12 @@ func (state *PermissionGate) Middleware(approvalTimeout time.Duration) framework
 // permission_worker_gate.go）。
 func (state *PermissionGate) gate(approvalTimeout time.Duration, sessionID string, delegated bool) *toolspermission.Gate {
 	state.mu.RLock()
-	checker, handler := state.checkerForLocked(), state.handler
+	handler := state.handler
 	state.mu.RUnlock()
 	if delegated {
 		handler = nil
 	}
 	return &toolspermission.Gate{
-		Checker: checker,
-		// 判定（权限 v2 S2）：Policy 是唯一判据，Judge 不返回 pass ⇒ Enforcer 与
-		// Checker 都到不了。Enforcer 刻意置 nil：两条判据并存会让"谁说了算"取决于
-		// 代码顺序（AGENTS.md §8「同一件事不许有第二份实现」）。位运算层的
-		// BitEnforcer 实现（Enforce）已随 S3a 删除，框架侧也没有第二份判据了。
 		Policy:            state.judgePolicy(sessionID, delegated),
 		Approval:          handler,
 		Timeout:           approvalTimeout, // limits.approval_timeout；<=0 时框架取默认

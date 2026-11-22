@@ -83,8 +83,8 @@ flowchart TB
    （`fork_subagents` / `team_plan` / `team_dispatch`）就靠它表达"任何模式都先问人"。
 
 **接线点**：`registry_state.go` 的 `gate()` 设 `Policy: state.judgePolicy(...)` 并把
-`Enforcer` **置 nil**——两条判据并存会让"谁说了算"取决于代码顺序（AGENTS.md §8）。
-`Checker` 仅保留给审批通道的 "always" 台账，判不到（Judge 从不返回 pass）。
+`Checker` / `Enforcer` **都留 nil**——两条判据并存会让"谁说了算"取决于代码顺序
+（AGENTS.md §8）；Judge 从不返回 pass，框架不会回落到它们。
 
 ### 旧判定层（S3a 已删除）
 
@@ -100,7 +100,8 @@ flowchart TB
   执行面，与 `Judge` 共用 `SandboxMode.Allows`；
 - `WithDelegatedExecution`：派工单在 ctx 上的载体（角色名 + 沙箱档）。
 
-档位预设与规则表属 S3b，仍以 `backend/limit/policy` 的读面存在，但判定不读它们。
+档位预设与规则表已随权限 v2 S3b（2026-11-22）删除；判定不读它们，档位键的读面
+（`PermissionTierFor` / `sessionTier`）保留到 S4 与四模式入口同批替换。
 
 ## 核心实现
 
@@ -835,9 +836,7 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func (p *InlineProvider) ProviderName() string` — ProviderName 返回内联 provider 名称。
 - `func (p *InlineProvider) Tools() []frameworktools.ToolEntry` — Tools 返回全部内联工具（只读拷贝）。
 - `func (p *InlineProvider) upsert(entry frameworktools.ToolEntry)`
-- `func (state *PermissionGate) Set(cfg toolspermission.PermissionConfig, handler toolspermission.ApprovalHandler)` — Set 装配权限配置与审批处理器。checker 只承载 base 规则（判定 v2 走 Judge）
-- `func (state *PermissionGate) gate(approvalTimeout time.Duration, sessionID string, delegated bool) *toolspermission.Gate` — gate 组装框架判定器：Policy=Judge、Enforcer 置 nil，checker/审批处理器在调用瞬间快照。
-- `func (state *PermissionGate) rebuildLocked()` — rebuildLocked 重建 base checker（调用方持锁）。
+- `func (state *PermissionGate) Set(cfg toolspermission.PermissionConfig, handler toolspermission.ApprovalHandler)` — Set 装配权限配置与审批处理器（只保存快照；Checker 壳已在 S3b 删除）。
 - `func (state *PermissionGate) SetRoleSessionOwnerResolver(resolver func(sessionID string) (string, bool))` — SetRoleSessionOwnerResolver 注入"角色会话（员工/评审者）→ 宿主主会话"的读面：
 - `func (state *PermissionGate) approvalSessionFor(sessionID string) string` — approvalSessionFor 把调用会话折算成**审批呈现归属**：注入了读面且命中时用宿主
 - `func (state *PermissionGate) SetPermissionTierFor(sessionID, tier string) error` — SetPermissionTierFor 设置指定会话的**权限档位**（空会话 ID = 进程级默认）。
@@ -848,9 +847,8 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func (state *PermissionGate) FullAccess() bool` — FullAccess 返回进程级默认是否 full 档（兼容读面）。
 - `func (state *PermissionGate) FullAccessFor(sessionID string) bool` — FullAccessFor 返回指定会话生效的档位是否等价旧 full_access（兼容读面；会话级
 - `func (state *PermissionGate) effectiveTierLocked(sessionID string) string` — effectiveTierLocked 解析生效的档位（调用方持锁）：会话级选择优先，未选择回退
-- `func (state *PermissionGate) checkerForLocked() *toolspermission.PermissionChecker` — checkerForLocked 选 checker（调用方持锁）：**一律 base 表**。
 - `func (state *PermissionGate) Middleware(approvalTimeout time.Duration) frameworktools.MetaMiddleware` — Middleware 把一次工具调用接到框架 permission.Gate 上：**判定完全交给框架**
-- `func (state *PermissionGate) gate(approvalTimeout time.Duration, sessionID string, delegated bool) *toolspermission.Gate` — gate 组装框架判定器：checker 与审批处理器在调用瞬间快照，因此 Set 重建
+- `func (state *PermissionGate) gate(approvalTimeout time.Duration, sessionID string, delegated bool) *toolspermission.Gate` — gate 组装框架判定器：Policy=Judge、Checker/Enforcer 置 nil，审批处理器在调用瞬间快照。
 - `func (state *PermissionGate) sessionFromContext(ctx context.Context) string`
 
 ### role_plugins.go

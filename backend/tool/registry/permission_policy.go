@@ -1,7 +1,7 @@
 package registry
 
 // Deprecated: 判定已切到 defaultpolicy（权限 v2 S2）；S3a 已删除主体层 / 位运算 /
-// 向量层在本文件的参与面，S3b 继续删档位与规则表。
+// 向量层在本文件的参与面，S3b 已删除规则表、档位向量与 Checker 壳。
 
 // permission_policy.go —— 权限**执行门**（PermissionGate）在判定之外的两个读面：
 // 配置快照与被委派执行面的工具面。

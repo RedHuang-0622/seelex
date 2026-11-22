@@ -16,7 +16,8 @@ package registry
 // 主体层 / 位运算 / 向量层——`Enforce`、`ToolFaceForSubject`、`callVector` 一类的
 // 判据面都不在了。`gate()` 的 `Enforcer` 恒为 nil，`Policy` 永远返回
 // allow/ask/deny（Judge 从不返回 pass），因此 Checker 与 Enforcer 都到不了。
-// 档位预置与规则表属 S3b。
+// 规则表、`TierVector` 与 Checker 壳已在 S3b 删除；档位键的读面保留到 S4 与
+// 四模式入口同批替换。
 //
 // 两条不可退让的行为：
 //   - 被委派面零审批卡：Judge 的 ask 在 delegated 面折成 deny，由 Middleware 的
