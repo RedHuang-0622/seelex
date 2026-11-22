@@ -15,8 +15,8 @@ package policy
 //     档位不会被自动纳入审查。
 //
 // 历史实现（本文件保留的只剩预设表与读面）：档位就是**一组能力标签**（= 路由组名，
-// 词表在 contract/dto）。权限 v2 S3a 起"展开成组→位"的判定面（vector.go 的
-// CellsForVector）已删除：判定改由上游 defaultpolicy.Judge 的两旋钮承担，档位只是
+// 词表在 contract/dto）。权限 v2 S3a 起"展开成组→位"的格位表已删除：判定改由上游
+// defaultpolicy.Judge 的两旋钮承担，档位只是
 // 旧持久化键的读面，经 MigrateLegacyTier 折算成模式。下面的预设表与 TierVector 在
 // S3b（档位写面退场）之前仍被诊断/迁移用例读取，不再参与判定。
 

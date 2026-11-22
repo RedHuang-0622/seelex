@@ -154,7 +154,7 @@ func (port SessionPort) SetRolePermissionVector(sessionID, role string, vector [
 //	user_allow      会话内"用户点过头"的台账今天不存在（审批是即时决定，不落会话台账）
 //	agent_dispatch  随员工主体层删除：派活时的逐格权限不再被装配成主体条目
 //	session_default 随员工档位派生删除（原判据是 EmployeeGroupsForPolicy）
-//	global_default  随默认主体授权表删除（原判据是 DefaultPermissionSubjects）
+//	global_default  随默认主体授权表删除（原判据是"主体 → 组 → 位"的默认表）
 //	role_default    仍在：权限面板里给这个角色定的"默认拿什么"（store 登记）
 //
 // 已知边界（写在这里，免得下一个人以为漏了）：S3b 会把整个角色权限面板退场，

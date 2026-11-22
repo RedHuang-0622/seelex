@@ -77,7 +77,7 @@ func mergedPermissionConfig(t *testing.T) toolspermission.PermissionConfig {
 // 否则子代理侧会把它当成违权直接拒绝，员工侧会变成每次提权。
 func TestEveryRegisteredToolIsRouted(t *testing.T) {
 	cfg := mergedPermissionConfig(t)
-	// 权限 v2 S3a：主体表（SubjectGrant）已删除，只要求分组表仍覆盖全量工具名。
+	// 权限 v2 S3a：主体授权表（组 → 位）已删除，只要求分组表仍覆盖全量工具名。
 	if len(cfg.Groups) == 0 {
 		t.Fatalf("分组表必须已装配：groups=%d", len(cfg.Groups))
 	}

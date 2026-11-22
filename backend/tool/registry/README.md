@@ -4,7 +4,11 @@
 
 承载 scoped 工具路由与工具注册表状态：受项目根限制的
 read/grep/glob/write/edit/bash 工具族（`Router`）、内联工具 provider
-（`RegistryState.AddInline`）、权限门控（`PermissionGate`）。主要调用方：
+（`RegistryState.AddInline`）、权限门控（`PermissionGate`）、**执行网关**
+（`ExecutionGateway` + `execution_gateway.go`/`execution_intent.go`，2026-11-20
+沙箱改造：进程类工具 bash/bash_bg 的执行必经它——probe → strict fail-closed →
+启动沙箱 provider → 统一生命周期；沙箱能力摘要随 bash 回执 `execution` 字段与
+审批卡 `Interaction.Execution` 上报）。主要调用方：
 `runtime.go`（RegisterBuiltins、seelexVisibilityPolicy）。
 
 ## 职责与非职责
@@ -35,116 +39,68 @@ flowchart LR
     GATE --> REG
 ```
 
-## 权限判定链（主体 × 路由组 × 位）
+## 权限判定链（v2：声明 + 两旋钮；S2 已实施）
+
+权限 v2（2026-11-22 起）把判定收敛成**一个函数 + 两个旋钮**：工具自带声明
+（Effect / Risk / AlwaysAsk / PathArgs）+ 会话模式（沙箱 × 审批）。判据在上游
+`tools/permission/defaultpolicy`（`Judge`），本包只做三件事：提供**声明读面**
+（`RegistryState.ToolDecl`）、提供**调用期事实**（`Env`：根 / 目标 / 命令），以及
+把被委派面的 ask 折成 deny。
 
 ```mermaid
 flowchart TB
-    CALL["一次工具调度"] --> CTX["从执行 ctx 取会话与主体<br/>SessionFromContext / WithEngine"]
-    CTX --> CLASS{"主体类"}
-    CLASS -->|root<br/>主代理 / plan entry / goalplan| ROOT["读本会话档位向量<br/>TierVector / TierCells"]
-    CLASS -->|sub<br/>节点子代理| BASE1["读 base 表（无 ctl / adm 位）"]
-    CLASS -->|emp_ro / emp_rw<br/>角色员工| BASE2["读 base 表 + 角色权责"]
-    ROOT --> GROUP["按工具名 glob 路由到组<br/>ro / rw / rw_session / rw_desktop / ctl / adm / bash / ssh"]
-    BASE1 --> GROUP
-    BASE2 --> GROUP
-    GROUP --> BITS{"该主体有位？"}
-    BITS -->|缺位| NOWAY["该工具对该主体不可路由（≈ 不在 PATH）"]
-    BITS -->|有位| RULES["LMRW 规则：最后匹配胜出"]
-    RULES --> ACT{"判定"}
-    ACT -->|allow| RUN["执行"]
-    ACT -->|ask| APV["人工审批（approval.Broker）"]
-    ACT -->|deny| BLOCK["硬拒（危险命令在任何档位都拦）"]
+    CALL["一次工具调度<br/>Registry.Dispatch"] --> MW["PermissionGate.Middleware<br/>解析会话 / 派工单 / delegated"]
+    MW --> DECL["声明读面<br/>RegistryState.ToolDecl<br/>静态表 + 动态叠加层"]
+    MW --> ENV["调用期事实（permission_judge.go）<br/>Sandbox/Approval · Roots · Targets · Command · Escapes · Opaque"]
+    DECL --> JUDGE["上游 defaultpolicy.Judge<br/>（唯一判据）"]
+    ENV --> JUDGE
+    JUDGE -->|allow| RUN["执行工具"]
+    JUDGE -->|ask（主代理面）| APV["既有审批通道<br/>（Gate.Approval）"]
+    JUDGE -->|ask（被委派面）| DELEG["delegatedDenyAsk：ask → deny"]
+    JUDGE -->|deny| BLOCK["拒绝（EPERM）"]
+    DELEG --> REF["AccessRefusal<br/>结构化理由，零审批卡"]
 ```
 
-**这一层的分工（2026-10-16 M2-C1/C4 后）**：图上"路由组表 / base 表 / 档位向量 /
-工具簇属声明 / 壳类别"这些**判据**已归位 `backend/limit/policy`
-（`DefaultPermissionGroupList` / `DefaultPermissionSubjects` / `TierVector` /
-`DeclaredToolMeta` / `ShellKind`），本包只保留**执行门**（`PermissionGate` 的
-类解析、可见性、工具面、员工主体解析与缓存）与注册表；审批落
-`backend/limit/approval` 的 broker（本包只注入超时并消费）。判据改在 policy 改，
-执行顺序改在本包改——两件事不要混。
+**Env 各字段的来源**（每项都只有一处提供者）：
 
-## 传输选择（执行面 = local / ssh）
-
-`transport.go` + `transport_decision.go` + `transport_selector.go` + `ssh_transport.go`：
-把"这条命令在哪台机器上跑"从各个 handler 的入参里提出来，做成**一个接口 + 一个 ctx
-读面 + 一个两段中间件**。
-
-```mermaid
-flowchart LR
-    CALL["一次工具调度"] --> EVENT["event"]
-    EVENT --> DEC["**TransportDecisionStage**<br/>只读决策：配置 + 探针缓存 → local / ssh"]
-    DEC --> PG["pathGate（**按已定执行面取根**）"]
-    PG --> PERM["permission"]
-    PERM --> SEL["**TransportDialStage**<br/>建连：探针费 / 拨号 / 降级 / 报错"]
-    SEL --> DIAG["diagnostic"]
-    DIAG --> H["handler"]
-    DEC -.写入 ctx.TransportDecision.-> PG
-    SEL -.写入 ctx.TransportSelection.-> H
-    H -.TransportFromContext.-> EXEC["ssh：*sshTransport（backend/tool/ssh）<br/>local：Transport=nil（既有本地路径）"]
-```
-
-- **选择拆成两段**（`transport_decision.go`，同一份中间件装在两处，靠 ctx 段标记区分）：
-  - **决策段**：event 之后、`pathGate` **之前**。只读项目连接配置 + 探针缓存，
-    **绝不建连、不发网络包**（未探 ≠ 通，照旧降级 local 并留痕）。这一段存在的唯一
-    理由：路径门要"按面取根"，而旧链序里"走不走远端"要等权限门之后才知道；
-  - **建连段**：permission **之后**、diagnostic 之前。真正的探测/拨号在这里——
-    被拒的调用因此不白探、不白连，显式指名不可用的报错也不会顶掉权限拒绝。
-- **选择规则**（`resolveTransportDecision` 判面 + `bindTransportSelection` 落地，顺序即
-  优先级）：会话未固定命名环境 → local；固定环境无地址 → local；固定环境有地址 →
-  ssh（探针或建连失败即报错，**不偷偷切回本地**）。环境与显式 `transport` 冲突时
-  拒绝执行。环境名由宿主从会话绑定注入，模型入参不暴露也不能覆盖。判据只有一处：
-  决策段给结论，建连段只落地。
-- **错误码固定词表**：`SSH_UNREACHABLE` / `SSH_AUTH_FAILED` / `SSH_HOST_UNTRUSTED` /
-  `SSH_TIMEOUT` / `SSH_ENV_DISABLED` / `SSH_ENV_UNKNOWN` / `SSH_ENV_CONFLICT`；映射表只有一张
-  （`transportCodeForProbeClass`，输入是 `backend/tool/ssh` 的 `Class*`）。权限拒绝
-  unwrap 到 `ErrPermissionDenied` 且不带任何码，见 `IsTransportErrorCode` 的用例。
-- **留痕**：`TransportTrace{Degraded, Reason, ProbeClass, ...}`（不含命令、不含凭据）。
-  降级必带 reason——否则"为什么这次在本机跑"无从追查。
-- **消费者闸门**：`TransportSelectorDeps.Consumers` 空 ⇒ 中间件返回 nil（链上逐字
-  等于旧行为）。把 ssh 写进 ctx 而 handler 不读，就是"说走远端其实跑了本地"，比不选
-  更危险；因此消费者名单与真实消费点必须同一个提交里改。名单唯一一份：
-  `RemoteFaceToolNames()`（read_file / write_file / edit_file / bash / bash_bg / bg_manage）。
-
-### 远端工具面（`remote_face.go` + `ssh_transport.go`）
-
-| 工具 | 远端实现 | 回执里的执行面两格 |
+| 字段 | 主代理面 | 被委派面（sub / 带派工单的员工 / 继承档） |
 |---|---|---|
-| `read_file` | `Transport.Read`（远端 base64 流回，行窗口在本端切） | 有（信封里的 `content` + `execution_surface` + `env`） |
-| `write_file` | `Transport.Write`（内容走内容通道） | 有 |
-| `edit_file` | `Transport.Edit`（读-替换-写，替换判据与本地面同源） | 有 |
-| `bash` | `Transport.Exec`（命令正文与 `stdin` 数据都走内容通道） | 有（另带 `status` / `truncated` / `still_running` / `handle` / `log_path`） |
-| `bash_bg` | `Transport.Start`（远端脱钩作业，返回 `ssh:` 句柄） | 有 |
-| `bg_manage` | `Transport.Manage`（observe / fetch / kill / done） | 有 |
+| `Sandbox` / `Approval` | 会话模式：`PermissionTierFor` → `MigrateLegacyTier` → `PresetFor`（`ModeFor` 是 S4 的注入钩子） | **mandate**：`workspace_write` × `never` |
+| `Roots` | `PathFactsFor` → `scopedRootFor`（worktree 节点根 / 会话项目根） | 同左（派发时 worktree 就是节点根） |
+| `Targets` | `Decl.PathArgs` 经 `pathArgsTargets` 抽出 → `resolveScopedPath` 解析成绝对路径（与 handler 同一实现；解析失败即 `Escapes`） | 同左 |
+| `Command` | 声明含 `Proc` 时取入参 `command` | 同左 |
+| `Escapes` | `ClassifyExec(cmd)` 的 escapes + 路径解析失败 | 同左 |
+| `Opaque` | `PathArgs` 为空且 Effect 含 `FSWrite`/`Proc` | 同左 |
+| `AllowNet` | 宿主网络策略开关（当前无产品入口 → 恒 false） | 同左 |
 
-四条硬约束（判据都在用例里）：
+**两条不可退让的行为**：
 
-1. **远端路径不过 shell 词法**：`backend/tool/ssh` 用 base64 承载路径，远端解码进
-   shell 变量（`files_test.go` 断言命令正文里没有路径原文）；
-2. **命令 + stdin 数据是两个字段**：`TransportRequest.Stdin` 与 `Command` 正交，
-   数据不拼进命令正文（`TestRemoteBashSendsCommandAndStdinSeparatelyAndKeepsWorkdir`）；
-3. **命令正文里的路径不做猜测式改写**：远端面上的 `path` / `workdir` 原样送给对端，
-   本层不做 `ProjectScope` 解析（这是本地作用域的判据）；
-4. **超时 / 截断 / 仍在跑分开**：`status`、`truncated`、`still_running` 三格互不顶替，
-   仍在跑时必须有 `handle` + `log_path`（否则不说"稍后取回"）。
+1. **被委派面零审批卡**：`Gate` 不为被委派面装 `Approval`，并且 `delegatedDenyAsk`
+   在**策略层**把 ask 折成 deny（不依赖"恰好没装 handler"这条装配细节）；拒绝由
+   `permission_worker_gate.go` 的 `AccessRefusal` 落成一行结构化理由。
+2. **AlwaysAsk 结构性不可绕过**：`Decl.AlwaysAsk` 由 Judge 自己返回 ask（框架
+   `Gate.lift` 只是第二道保险）；被委派面同样折成 deny。委派点
+   （`fork_subagents` / `team_plan` / `team_dispatch`）就靠它表达"任何模式都先问人"。
 
-**远端作业句柄**是 `ssh:<base64url(dir)>` 族（`backend/tool/ssh/job.go`），与本机
-作业表的 `bt-` / `bs-` / `bteam-` **语法上互不相认**：把本机句柄交给远端面只会得到
-"该用哪张表"的显式错误，不会静默命中一条无关作业。
+**接线点**：`registry_state.go` 的 `gate()` 设 `Policy: state.judgePolicy(...)` 并把
+`Enforcer` **置 nil**——两条判据并存会让"谁说了算"取决于代码顺序（AGENTS.md §8）。
+`Checker` 仅保留给审批通道的 "always" 台账，判不到（Judge 从不返回 pass）。
 
-**边界（如实记录）**：
+### 旧判定层（S3a 已删除）
 
-- **SSH 只有一枚能力**：路径门先按已定执行面取根（`path_gate_face.go`）——本地面按
-  项目根判、越界直接拒；远端面不做本地根判定，但远端项目根之外的绝对路径必须落在
-  当前 agent role 的 SSH 路径白名单里，否则以 `PERM_SSH_PATH_DENIED` 拒绝。白名单是
-  `ssh` 能力的作用范围，不是第二枚权限。
-- **远端项目根未知**：连接配置读面只有 host/port/user，没有"远端工作目录"，所以
-  `SSHEndpoint.RemoteRoot` 恒为空；等它有了值，路径门判据一行不动（只多一个比对根）。
-- **远端无并发写互斥**：本地 `fs.FileSystem` 的 per-path actor 是进程内锁，跨机器不
-  成立；远端写只保证"原子替换"，不保证两个并发远端写之间的顺序。
-- **远端 `edit_file` 是两趟往返**（读 + 写），读与写之间远端文件可能被别处改动。
-- **`read_batch` / `grep_search` / `glob` 仍只有本地面**：不在消费者名单里，因此选择器
-  对它们一个判断都不做。
+2026-10-16 至 2026-11-22 的判定实现（`permission_enforce.go` 的 `Enforce`、
+`permission_policy.go` 的 `classFor`/`callVector`/`ToolFaceForSubject`、
+`backend/limit/policy` 的组表主体表 / 档位向量 / 组名单 mandate）已在权限 v2 S3a
+（2026-11-22）**整层删除**：验收口径是 `grep` 这些符号零命中（`RolePermissionVector`
+的持久化/展示链除外，属 S3b 的前端退场面）。保留下来的只有三样：
+
+- `delegatedExecutionPlane` / `AccessRefusal` / `refusalForDelegatedPlane`
+  （`permission_worker_gate.go`）：被委派面的入口判定与结构化拒绝；
+- `ToolFaceForContext`（`permission_policy.go`）：按**工具声明 + mandate 沙箱**收窄
+  执行面，与 `Judge` 共用 `SandboxMode.Allows`；
+- `WithDelegatedExecution`：派工单在 ctx 上的载体（角色名 + 沙箱档）。
+
+档位预设与规则表属 S3b，仍以 `backend/limit/policy` 的读面存在，但判定不读它们。
 
 ## 核心实现
 
@@ -170,7 +126,7 @@ flowchart LR
   把这两条并成一条，要么后台命令被回执后的 ctx 杀掉，要么前台命令再也停不下来。
 - `RegistryState`：framework registry 包装 + `InlineProvider` 累积
   RegisterTool 产品工具（重名覆盖、快照重建）。
-- `PermissionGate`：middleware 闭包捕获，运行时原子更新。**权限档位按会话解析**（`SetPermissionTierFor` / `PermissionTierFor` / `effectiveTierLocked`，空会话 ID = 进程级默认面）：middleware 由执行 ctx 取会话（`SessionFromContext`）后按"主体类 + 会话档位向量"选 checker——root 读本会话 `TierVector` / `TierCells`，`sub`/`emp_*` 一律读 base 表；`full` 档的执行门短路**只对 root**（`Enforce` 条件 `class == root`），所以 A 会话切档不会放行 B 会话、员工越权也不会被 `full` 档连带放行（回归见 `permission_tiers_test.go`、`permission_session_isolation_test.go`、`permission_state_test.go`）。`SetFullAccess*` / `FullAccessFor` 保留为兼容壳（⇔ `full`/`manual` 档）。
+- `PermissionGate`：middleware 闭包捕获，运行时原子更新。**权限档位按会话解析**（`SetPermissionTierFor` / `PermissionTierFor` / `effectiveTierLocked`，空会话 ID = 进程级默认面）：middleware 由执行 ctx 取会话（`SessionFromContext`），把模式经 `MigrateLegacyTier` 折算成两旋钮交给 Judge；checker 一律是 base 表（权限 v2 起没有"按主体类/档位选表"）。被委派面由 `delegatedExecutionPlane` 识别（派工单 ctx 标记或 SubAgent 场景作用域），零审批卡。`SetFullAccess*` / `FullAccessFor` 保留为兼容壳（⇔ `full`/`manual` 档）。
 - `computer/`（子包）：桌面 computer use 原语 + Seelex 侧工具族（`computer_*`）；
   工具面只依赖注入闭包（注册面/媒体分区/随图队列），原语平台无关桩保持跨平台
   可编译。输入注入类工具对子代理不可见（见 `policy.go` 的
@@ -287,14 +243,16 @@ string 只会让每个调用点多做一次编解码往返；框架的 `ToolHand
   `Router.Register` 登记它们、装配层的 `RegisterTool` 拒绝在作用域表就绪后再注册同名工具——
   两处各写一份就会漂移（新加的项目作用域工具被晚注册顶掉，或莫名其妙被拒）。
 - `path_gate.go`：**路径门前移**（P1 / M2-C5）——把 ProjectScope 越界检查放在权限门
-  **之前**（事件 → 执行面决策 → 路径门 → 权限门 → 建连 → 诊断 → handler），越界路径
-  直接拒、不先弹审批。路径根解析与 handler 同源（`resolveScopedPath`，含 SceneScope
-  worktree 根）；本文件只维护"哪个工具的哪个入参是路径"的表（`path` / `paths[]` /
-  `workdir`）与按面分派。
-- `path_gate_face.go`：路径门**按已定执行面取根**——本地面按项目根判（越界直接拒）；
-  远端面不做本地根判定（远端路径属对端命名空间），只把"本地根容不下"的绝对路径记成
-  `RemotePathHandoff`，并交给同一 `ssh` 能力下的路径白名单裁定；远端面上相对路径
-  不按本地根判。
+  **之前**（事件 → 路径门 → 权限门 → 诊断 → handler），越界路径直接拒、不先弹审批。
+  路径根解析与 handler 同源（`resolveScopedPath`，含 SceneScope worktree 根）；
+  本文件只维护"哪个工具的哪个入参是路径"的表（`path` / `paths[]` / `workdir`）。
+- `tool_decl.go`：**权限 v2（S1）工具声明启动门禁 + 动态声明叠加层**。
+  `ValidateToolDeclarations` 在装配完成时校验"每个已注册工具都有
+  `defaultpolicy.Decl`"，缺失即返回点名工具的错误（`RunSessionAssembly` 据此中止启动，
+  fail-closed）；`DeclareProviderTools` / `DeclareDynamicTool` 给运行时挂载的 provider
+  （MCP 等）登记保守声明（`Proc` / `Dangerous`）并打一条日志，不静默放行。
+  静态声明表只有一份，在 `backend/limit/policy/decls.go`；本文件只补"静态表里没有"的
+  动态工具，静态命中优先。
 - `job_run.go` / `job_subagent.go`：等待预算、子代理作业的登记与被动收尾入口。
 - `async_exec.go`：句柄表与状态机（`running/done/failed/killed`）、载荷渲染。
 - `async_run.go`：派发、`awaitAsync` 收尾、进程树与输出目录回收。
@@ -381,7 +339,8 @@ permission middleware → handler → 诊断/遥测钩子。
 ## 依赖方向
 
 允许依赖：`fs`、`security`、`internal/model`、`framework tools`、
-`framework types`。禁止依赖：seelebridge 根包及其它域。
+`framework types`、`framework tools/permission/defaultpolicy`（v2 声明词表）、
+`backend/limit/policy`（静态声明表与保守声明）。禁止依赖：seelebridge 根包及其它域。
 
 ## 并发、存储、安全
 
@@ -406,7 +365,10 @@ PowerShell，放行也执行失败）。命令面因此只剩 `bash` 与 `bash_b
 
 新增 scoped 工具：扩展 `Router.Register`；新增内联产品工具：`AddInline`（簇属由
 `backend/limit/policy.DeclaredToolMeta` 按路由组表自动填，新工具名必须先在**路由组表**里分封，否则
-`RegistryState.UndeclaredTools()` 会把它列出来）。新增作业类型：实现 `JobTool`
+`RegistryState.UndeclaredTools()` 会把它列出来）。**v2 声明同样必需**：静态工具要在
+`backend/limit/policy/decls.go` 的声明表里补一行，否则 `ValidateToolDeclarations`
+会让启动失败；运行时动态注册的工具必须走 `DeclareProviderTools`（注册适配器），
+不得绕过声明直接 `Registry.Register`。新增作业类型：实现 `JobTool`
 （`Add` + `Status`/`Fetch`/`Kill`/`Done`，管理动作委派 `jobManager`）并把执行体接进
 `asyncRun`——派发回执必须在自己的单元内完成配对，不得引入"迟到补记"写回历史中段的链路。
 
@@ -425,12 +387,25 @@ PowerShell，放行也执行失败）。命令面因此只剩 `bash` 与 `bash_b
   `kill`；`finish`/`CompleteJob` 必须以"状态非 running 即返回"守住"只迁移一次"。
 - 摘要与投影都必须按**字节**封顶（末行按字符截断再拼进摘要，混着算会悄悄超限）。
 - 开关新增一处生效就要同步三处（schema / 注册 / handler），且关闭态必须报错而非降级。
+- **声明不能漏**：任何新增注册路径都要回答"这个工具在 `policy/decls.go` 里吗"。
+  动态 provider 必须经 `DeclareProviderTools` 登记保守声明——绕过它注册的工具
+  会在装配完成时被 `ValidateToolDeclarations` 点名（fail-closed，不是运行期降级）。
 
 ## 测试与验证
 
 `go test ./backend/tool/registry/...`（router_test、permission_state_test、
 async_exec_test：回执不含输出、增量拼接恰好一次、跨会话拒绝、未知句柄报错、去重只在
 在途、在途上限、驱逐连带删日志、截断不报短写、wait_ms 归一、开关三处同步、权限组）。
+
+权限 v2（S2）的判定验收在 `permission_judge_test.go`（经**真实 registry**）：
+`TestJudgeMatrixMainPlane`（4 模式 × 动作矩阵）、`TestDelegatedPlaneNeverOpensApprovalCard`
+（被委派面零卡 + 沙箱外 `AccessRefusal`）、`TestAlwaysAskCannotBeBypassedInFullMode` /
+`TestAlwaysAskDelegatedPlaneDenies`、`TestJudgeSandboxEscapeDeniedInEveryMode`、
+`TestDelegationPointsAskThroughAlwaysAsk`、`TestJudgeIgnoresLegacyRuleTableAndEnforcer`
+（只有一条判定）。被保留的旧层用例只剩会话隔离/状态/档位目录三组。
+
+声明启动门禁的行为用例在 `backend/engine/assemble`（`TestUndeclaredToolFailsAtStartup` /
+`TestRegisteredToolsAllDeclared`），源码侧判据在 `test/`（`TestEveryRegisteredToolHasDecl`）。
 真实 API 的形态与经济性冒烟（opt-in，不进 CI）：
 
 ```text
@@ -680,8 +655,6 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 ### job_tools.go
 
 - `func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, error)` — scopedJobManage 是 Manage 的唯一工具入口。
-- `func hasRemoteJobHandle(handles []string) bool` — hasRemoteJobHandle 报告句柄表里有没有远端作业句柄（`ssh:` 族）。
-- `func jobManageRemote(ctx context.Context, transport Transport, op JobOp, handle string, waitMS int) (string, error)` — jobManageRemote 是 bg_manage 的远端面：四个 op 转给远端作业面，回执自报执行面。
 - `func markedJobPayload(ctx context.Context, tool string, payload []byte) string` — markedJobPayload 给**本地**作业回执补上执行面两格（保持原键不动，加法式改动）。
 - `func requireOwnedJobHandles(handles []string) error` — requireOwnedJobHandles 校验每个句柄都属于**本表**拥有的命名空间（后台工具作业 / 子代理作业）。
 - `func requestedHandles(input jobManageInput) []string` — requestedHandles 把 handle / handles 两个入参合并成一份去重后的句柄表
@@ -701,57 +674,14 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func readBatchDescription() string` — readBatchDescription 说明"派发即返回"与"结果走取回"，并把它与 read_file 的
 - `func decodeJobReceipt(payload []byte) JobHandle` — decodeJobReceipt 从受理回执字节里取回句柄与落点。
 
-### path_face_permission_test.go
-
-- `func newFaceGate(t *testing.T) *PermissionGate`
-- `func faceCtx(sessionID string) context.Context`
-- `func faceDepsWithGate(gateway *PermissionGate, scope *security.ProjectScope, sessionID string) Deps`
-- `func remoteDecisionContext(ctx context.Context, remoteRoot string) context.Context`
-- `func runPathGate(t *testing.T, gated frameworktools.MetaMiddleware, ctx context.Context, tool, args string) (bool, error, RemotePathHandoff, bool)`
-- `func grantedSSHContext(sessionID string, paths []string) context.Context`
-- `func TestSSHCapabilityCoversRemoteRootAndAllowlist(t *testing.T)`
-- `func TestSSHRevocationBlocksRemoteFace(t *testing.T)`
-- `func TestLocalFaceIsStillBoundToProjectRoot(t *testing.T)`
-- `func TestConcurrentSSHRolesDoNotPollute(t *testing.T)`
-- `func TestFacePermissionDepsNilKeepsLegacyBehavior(t *testing.T)`
-- `func errString(err error) string`
-
-### path_face_root_test.go
-
-- `func boundScope(t *testing.T, sessionID string) (*security.ProjectScope, string, string)` — boundScope 绑一个会话根，并返回（scope, 根目录, 本地根之外的绝对路径）。
-- `func faceDeps(scope *security.ProjectScope, sessionID string) Deps`
-- `func sshDecisionContext(ctx context.Context) context.Context` — sshDecisionContext 造一个"决策段已经选中 ssh"的 ctx（决策段的产出形状）。
-- `func localDecisionContext(ctx context.Context) context.Context` — localDecisionContext 造一个"决策落在本地（降级）"的 ctx。
-- `func TestPathGateJudgesByDecidedFace(t *testing.T)` — TestPathGateJudgesByDecidedFace：同一个远端绝对路径，按决策的面得到相反结论。
-- `func TestPathGateRemoteFaceKeepsRelativePathsUnjudged(t *testing.T)` — TestPathGateRemoteFaceKeepsRelativePathsUnjudged：远端面上相对路径不按本地根判。
-- `func TestFixedSSHEnvironmentNotRejectedByLocalRoot(t *testing.T)` — TestFixedSSHEnvironmentNotRejectedByLocalRoot 是端到端判据：会话固定 SSH 环境后，
-- `func TestUnboundSessionStillJudgesLocalFace(t *testing.T)` — TestUnboundSessionStillJudgesLocalFace：未固定命名环境 → local，越界路径直接拒。
-- `func TestExplicitSSHUnavailableStillErrorsWithoutDowngrade(t *testing.T)` — TestExplicitSSHUnavailableStillErrorsWithoutDowngrade：显式指名而不可用 → 报错，
-- `func TestDecisionStageNeitherProbesNorDials(t *testing.T)` — TestDecisionStageNeitherProbesNorDials：决策段只读——显式指名 + 未探时也不当场探，
-- `func TestExplicitSSHPaysProbeInDialStage(t *testing.T)` — TestExplicitSSHPaysProbeInDialStage：探针费在建连段付——通了才建连，挂了就报错。
-
 ### path_gate.go
 
 - `func PathGate(deps Deps) frameworktools.MetaMiddleware` — PathGate 返回路径检查中间件。scope 为 nil 时返回 nil（未装配 = 不启用）。
-- `func pathGateTargets(toolName, argsJSON string) []pathTarget` — pathGateTargets 是"工具名 → 路径入参"的唯一清单。没有路径语义的工具返回 nil，
-
-### path_gate_face.go
-
-- `func pathGateFace(ctx context.Context, argsJSON string) PathGateFace` — pathGateFace 取本次判定的执行面（顺序即优先级）。
-- `func pathGateRemoteRoot(ctx context.Context) string` — pathGateRemoteRoot 返回本次判定要用的远端项目根（空 = 未知）。
-- `func localPathRoot(deps Deps, ctx context.Context) string` — localPathRoot 返回本地面判定的项目根（纯读，不做任何文件系统访问）。
-- `func WithRemoteUserSpaces(ctx context.Context, paths []string) context.Context`
-- `func remoteUserSpacesFromContext(ctx context.Context) (remoteUserSpacesContext, bool)`
-- `func RemoteUserSpacesFromContext(ctx context.Context) ([]string, bool)` — RemoteUserSpacesFromContext 读回本轮的 SSH 路径允许范围。
-- `func WithRemotePathHandoff(ctx context.Context, handoff RemotePathHandoff) context.Context` — WithRemotePathHandoff 把交接事务写进 ctx（权限门/诊断可读）。
-- `func RemotePathHandoffFromContext(ctx context.Context) (RemotePathHandoff, bool)` — RemotePathHandoffFromContext 读回这次调用的远端路径交接（没有则 ok=false）。
-- `func remoteEscapeCandidates(deps Deps, ctx context.Context, remoteRoot string, targets []pathTarget) []string` — remoteEscapeCandidates 筛出"远端根/本地根都不包含"的绝对路径（纯字符串判定）。
-- `func remotePathIsAbs(candidate string) bool` — remotePathIsAbs 报告路径是不是"远端面上看得懂的绝对路径"。
-- `func remotePathInside(root, candidate string) bool` — remotePathInside 判"candidate 是否落在 root 内"（远端路径用远端语义）。
-- `func (e *FacePermissionError) Error() string`
-- `func FacePermissionErrorCode(err error) string` — FacePermissionErrorCode 返回按面判定的错误码（不是这类错误 → 空串）。
-- `func IsFacePermissionError(err error, groups ...string) bool` — IsFacePermissionError 报告 err 是否是按面判定的拒绝（可传组名做进一步区分）。
-- `func requireRemoteFacePermission(deps Deps, ctx context.Context, candidates []string) error` — requireRemoteFacePermission 是远端面的同一道 SSH 能力门 + 路径白名单。
+- `func pathGateTargets(toolName, argsJSON string) []pathTarget` — pathGateTargets 是"工具名 → 路径入参"的清单（本工具真正要检查的入参）。
+- `func pathArgsTargets(pathArgs []string, argsJSON string) []string` — pathArgsTargets 按声明的路径参数名从 argsJSON 抽出原始目标路径（唯一实现）。
+- `func appendStringTargets(targets []string, raw json.RawMessage) []string` — appendStringTargets 追加字符串或字符串数组入参里的非空路径。
+- `func appendFieldTargets(targets []string, raw json.RawMessage, field string) []string` — appendFieldTargets 追加对象数组里某个字符串字段的非空值。
+- `func pathTargetsForArgs(pathArgs []string, argsJSON string, write bool) []pathTarget` — pathTargetsForArgs 把抽取结果折成路径门的检查项。
 
 ### path_gate_test.go
 
@@ -760,82 +690,54 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func TestPathGateCoversBatchAndBashWorkdir(t *testing.T)` — TestPathGateCoversBatchAndBashWorkdir：路径入参表不漏（read_batch 的每个
 - `func quoteJSON(value string) string` — quoteJSON 只用于用例拼路径字面量（Windows 反斜杠必须转义）。
 
-### permission_employee_binding_test.go
+### path_facts.go
 
-- `func TestEmployeeClassInContextInterceptsWrite(t *testing.T)` — TestEmployeeClassInContextInterceptsWrite：ctx 里的员工主体类是拦截的唯一依据，
-- `func TestEmployeeClassInContextMatchesIndexPath(t *testing.T)` — TestEmployeeClassInContextMatchesIndexPath：两条路（按构造注入 / 按会话号反查）
+- `func scopedRootFor(deps Deps, ctx context.Context) string` — scopedRootFor 是"这次调用落在哪个根"的唯一判据（worktree / 会话项目根 / 进程默认根）。
+- `func scopeKeyFor(deps Deps, ctx context.Context) string` — scopeKeyFor 解析执行 ctx 的会话键。
+- `type PathFacts struct { Roots func(ctx context.Context) []string; Resolve func(ctx context.Context, path string, forWrite bool) (string, error) }` — PathFacts 是权限判定需要的路径事实：可写根 + 目标解析（与 handler 同一实现）。
+- `func PathFactsFor(deps Deps) *PathFacts` — PathFactsFor 从工具 Deps 构造权限门的路径事实（唯一构造入口）。
 
-### permission_employee_grant_test.go
+### permission_judge.go
 
-- `func employeeCtx(roleSessionID, roleName, policy string) context.Context` — employeeCtx 造一个"员工执行面"的工具调度 ctx：起手带着角色名与权责档
-- `func TestEmployeeSubjectNameNormalizes(t *testing.T)` — TestEmployeeSubjectNameNormalizes：主体名会写进配置文件当键，必须可读、稳定，
-- `func TestEmployeePermissionsAssignCapabilitiesBeyondTiers(t *testing.T)` — TestEmployeePermissionsAssignCapabilitiesBeyondTiers：显式分组位可以给出档位
-- `func TestEmployeeAssignedGroupsOverrideTierOnEnforcement(t *testing.T)` — TestEmployeeAssignedGroupsOverrideTierOnEnforcement：分配的分组位在判定时生效
-- `func TestEmployeeWithoutAssignmentFallsBackToTier(t *testing.T)` — TestEmployeeWithoutAssignmentFallsBackToTier：没被单独分配过的员工按档位默认
-- `func TestSetEmployeePermissionsValidatesInput(t *testing.T)` — TestSetEmployeePermissionsValidatesInput：装配路径宁可显式失败，也不要静默写一条
-- `func TestAssignedEmployeePermissionsSurviveConfigRefresh(t *testing.T)` — TestAssignedEmployeePermissionsSurviveConfigRefresh：装配是运行时行为，配置可能在
-- `func TestInheritHostDefaultEmployeeKeepsRootJudgement(t *testing.T)` — TestInheritHostDefaultEmployeeKeepsRootJudgement：空口径（继承宿主默认）的员工不写
+- `func modeForTier(tier string) defaultpolicy.Mode` — modeForTier 把会话档位（manual/edit/auto/full）折算成上游四模式。
+- `type delegatedDenyAsk struct { inner toolspermission.Policy }` — delegatedDenyAsk 是**被委派执行面**的策略外壳：把 Judge 的 ask 折成 deny。
+- `func (p delegatedDenyAsk) Decide(ctx context.Context, call toolspermission.Call) toolspermission.Decision` — Decide 实现 permission.Policy。
+- `func (state *PermissionGate) judgePolicy(sessionID string, delegated bool) toolspermission.Policy` — judgePolicy 组装本调用的判定插件：主代理面就是 Judge，被委派面再套一层 ask→deny。
+- `func (state *PermissionGate) declLookup(name string) (defaultpolicy.Decl, bool)` — declLookup 是"工具 → 声明"的唯一读面（注册表注入的静态表 + 动态叠加层）。
+- `func (state *PermissionGate) judgeEnv(sessionID string, delegated bool) defaultpolicy.EnvFunc` — judgeEnv 返回本调用的 Env 解析器（可写根 / 目标 / 命令 / 逃逸 / opaque）。
+- `func (state *PermissionGate) modeFor(sessionID string) defaultpolicy.Mode` — modeFor 解析会话当前的四模式（旧配置 full_access > ModeFor > 档位映射）。
+- `func (state *PermissionGate) knobsFor(ctx context.Context, sessionID string, delegated bool) defaultpolicy.Env` — knobsFor 回答"这次调用按哪两个旋钮判"（会话模式 / mandate）。
+- `func (state *PermissionGate) writableRoots(ctx context.Context) []string` — writableRoots 返回本次调用的可写根（绝对路径）。
+- `func (state *PermissionGate) resolveTargets(ctx context.Context, decl defaultpolicy.Decl, argsJSON string) ([]string, bool)` — resolveTargets 把声明的路径参数抽成实际目标并解析成绝对路径（失败即 escaped）。
+- `func commandArgFor(decl defaultpolicy.Decl, argsJSON string) string` — commandArgFor 取 Proc 类工具的命令正文。
 
-### permission_face_test.go
+### permission_judge_test.go
 
-- `func employeeFaceTools() []string` — employeeFaceTools 是抽样工具清单：覆盖 ro / rw / rw_session / rw_desktop /
-- `func TestEmployeeToolFaceFollowsToolsPolicy(t *testing.T)`
-- `func TestEmployeeToolFaceLeavesRootAndSubagentAlone(t *testing.T)`
-- `func TestEmployeeToolFaceFailsOpenWithoutPolicyModel(t *testing.T)`
-- `func TestPolicyFilterAppliesEmployeeFace(t *testing.T)` — TestPolicyFilterAppliesEmployeeFace 是跨层验收：可见性策略（tools/policy.go）
-- `func toolList(names ...string) []types.Tool` — toolList 造工具清单（与 policy_test.go 的 planTool 同形，只是批量）。
-
-### permission_framework_gate_test.go
-
-- `func sessionScopedGate(sessionID string, cfg toolspermission.PermissionConfig, approval toolspermission.ApprovalHandler) *PermissionGate` — sessionScopedGate 造一个按调用 ctx 解析会话归属的门，模拟 seelebridge 的装配。
-- `func TestPermissionGateDeniesWithFrameworkError(t *testing.T)` — TestPermissionGateDeniesWithFrameworkError 钉住接入后的拒绝口径：策略拒绝走
-- `func TestPermissionGateRoutesByToolDeclaredClusters(t *testing.T)` — TestPermissionGateRoutesByToolDeclaredClusters 钉住接入后真正拿到的新能力：
-- `func TestPermissionGateApprovalRequestFilledByFramework(t *testing.T)` — TestPermissionGateApprovalRequestFilledByFramework 钉住接入后审批请求由框架
-
-### permission_inherit_test.go
-
-- `func inheritEmployeeCtx(roleSessionID, roleName string) context.Context` — inheritEmployeeCtx 造一个"继承宿主默认"的员工回合 ctx：与角色回合执行体
-- `func TestInheritEmployeeInheritsFullToolFace(t *testing.T)` — TestInheritEmployeeInheritsFullToolFace：继承口径的员工工具面 = 全量
-- `func TestInheritEmployeeCallsGoThroughMiddlewareReview(t *testing.T)` — TestInheritEmployeeCallsGoThroughMiddlewareReview：继承口径下"面上有"不等于
-- `func TestEmployeeApprovalAttributedToOwnerSession(t *testing.T)` — TestEmployeeApprovalAttributedToOwnerSession：审批请求按宿主主会话归属
-- `func TestEmployeeApprovalOwnershipDoesNotChangeJudgement(t *testing.T)` — TestEmployeeApprovalOwnershipDoesNotChangeJudgement：折算只改"审批弹在哪"，
+- `func newJudgeProbe(t *testing.T, root, tier string, mode func(string) defaultpolicy.Mode, approvalChoice string) *judgeProbe` — newJudgeProbe 造一条真实装配：ProjectScope 绑定 root，声明读面由 NewRegistryState 注入。
+- `func verdict(err error, ran, approvals int) string` — verdict 把"错误 / 执行次数 / 卡数"折成矩阵里的三态。
+- `func delegatedProbeCtx(sessionID string) context.Context` — delegatedProbeCtx 造一个被委派执行面 ctx（派工单 + 会话号）。
+- `func assertAccessRefusal(t *testing.T, err error, tool, reason string)` — assertAccessRefusal 断言拒绝是结构化 AccessRefusal，且不夹带审批卡文案。
+- `func TestJudgeMatrixMainPlane(t *testing.T)` — TestJudgeMatrixMainPlane 是 4 模式 × 动作矩阵（真实 registry）。
+- `func TestJudgeTierMappingDrivesModes(t *testing.T)` — TestJudgeTierMappingDrivesModes 钉住旧档位 → 四模式的迁移表。
+- `func TestRegistryApprovalRequestFilledByFramework(t *testing.T)` — TestRegistryApprovalRequestFilledByFramework：ask 仍走既有审批通道，请求由框架填齐。
+- `func TestJudgeAskExecutesAfterApproval(t *testing.T)` — 主代理面 ask 批准后恰好执行一次、一张卡。
+- `func TestAlwaysAskCannotBeBypassedInFullMode(t *testing.T)` — full_access × never 仍然问一次（结构性 AlwaysAsk）。
+- `func TestAlwaysAskDelegatedPlaneDenies(t *testing.T)` — 同一个标记在被委派面折成拒绝（AccessRefusal）。
+- `func TestJudgeSandboxEscapeDeniedInEveryMode(t *testing.T)` — 逃逸构造在任何模式都被拒。
+- `func TestDelegatedPlaneNeverOpensApprovalCard(t *testing.T)` — 被委派面任何调用都不产生审批卡：沙箱内放行、沙箱外拒绝。
+- `func TestDelegatedPlaneIgnoresHostMode(t *testing.T)` — 宿主模式不传染给被委派面（mandate 优先）。
+- `func TestDelegationPointsAskThroughAlwaysAsk(t *testing.T)` — 委派点在任何档位都先问人；被委派面不得二次转授。
+- `func TestJudgeIgnoresLegacyRuleTableAndEnforcer(t *testing.T)` — 旧规则表 / Enforcer 不再参与判定（过渡期语义）。
+- `func TestDelegatedPlaneConcurrentJudgementsStayIndependent(t *testing.T)` — 两个会话并发判定互不污染。
+- `func TestDelegatedDenyAskMapsAskToDeny(t *testing.T)` — 外壳在策略层把 ask 折成 deny 的结构证据。
+- `func TestJudgeUsesInjectedDeclarations(t *testing.T)` — 声明读面由注册表注入；动态工具拿到保守声明。
+- `func TestJudgeResolvesWriteTargetsAgainstProjectRoot(t *testing.T)` — 判定目标与 handler 同源（根内绝对路径 / 根外即逃逸）。
+- `func TestPathArgsTargetsCoversDeclaredForms(t *testing.T)` — 路径参数抽取覆盖三种声明形态。
 
 ### permission_policy.go
 
-- `func withSubjectClass(ctx context.Context, class policy.SubjectClass) context.Context`
-- `func subjectClassFromContext(ctx context.Context) (policy.SubjectClass, bool)`
-- `func (state *PermissionGate) classFor(ctx context.Context) policy.SubjectClass` — classFor 解析本次调用的主体类：节点作用域（子代理）优先，其次是角色会话登记
-- `func (state *PermissionGate) roleSessionClass(sessionID string) policy.SubjectClass` — roleSessionClass 查"这个会话是不是员工角色会话"，是则按 ToolsPolicy 给类。
-- `func (state *PermissionGate) configSnapshot() toolspermission.PermissionConfig` — configSnapshot 取当前权限配置快照（Enforcer 用它做路由/分封判断）。
-- `func (state *PermissionGate) policyReady(cfg toolspermission.PermissionConfig) bool` — policyReady 报告分组与主体表是否已装配。未装配（旧的仅 rules 配置、或只测
-- `func (state *PermissionGate) sanitizeMeta(meta frameworktools.ToolMeta) frameworktools.ToolMeta` — sanitizeMeta 把"本次配置里不存在的簇"从工具自带的簇属里摘掉（打点 K-0 的
-- `func (state *PermissionGate) callVector(ctx context.Context) (policy.PermissionVectorCells, string, bool)` — callVector 解析本次调用的权限向量并展开成"组 → 位"格位表。
-- `func (state *PermissionGate) employeeVector(sessionID string, identity employeeIdentity) []string` — employeeVector 给出一个员工的**生效权限向量**（唯一一条方向：显式分配优先，
-- `func (state *PermissionGate) decideFor(subject toolspermission.Subject, name string, meta frameworktools.ToolMeta, argsJSON string) (toolspermission.CheckResult, bool)` — decideFor / visibleFor 是框架 checker 的只读查询（checker 自身线程安全）。
-- `func (state *PermissionGate) visibleFor(subject toolspermission.Subject, name string, meta frameworktools.ToolMeta) bool`
-- `func (state *PermissionGate) ToolFaceFor(class policy.SubjectClass, toolName string) bool` — ToolFaceFor 回答"主体类的工具面上有没有这个工具"（可见性口径的静态版，供
-- `func (state *PermissionGate) ToolFaceForSubject(subject toolspermission.Subject, toolName string) bool` — ToolFaceForSubject 是工具面的**主体版**判定：把主体（root / sub / emp_ro /
-- `func (state *PermissionGate) ToolFaceForContext(ctx context.Context, toolName string) bool` — ToolFaceForContext 是工具面过滤的入口：按 ctx 解析主体类（节点作用域 → 角色
-- `func (state *PermissionGate) FacePermission(ctx context.Context, group string) (bool, bool)` — FacePermission 回答"本次调用在 SSH 能力组上位齐吗"。
-- `func EmployeeSubjectName(roleName string) string` — EmployeeSubjectName 把角色名规范化成员工主体名：小写，非 [a-z0-9_-] 归一为 '_'。
-- `func employeeSubjectHash(roleName string) string` — employeeSubjectHash 是角色原文的稳定短哈希（8 位十六进制）：只在归一化丢信息时
-- `func EmployeeSubject(roleName string) (toolspermission.Subject, bool)` — EmployeeSubject 返回员工的主体 id（不是员工 → ok=false）。
-- `func EmployeeGroupsForPolicy(toolsPolicy string) map[string]uint8` — EmployeeGroupsForPolicy 把 ToolsPolicy 档位派生成逐组位（与 emp_ro / emp_rw
-- `func EmployeeGrantFor(toolsPolicy string) toolspermission.SubjectGrant` — EmployeeGrantFor 把 ToolsPolicy 档位派生成框架授权条目（未识别口径 → root 位，
-- `func (permission EmployeePermission) Grant() (toolspermission.SubjectGrant, error)` — Grant 把一次员工权限分配落成框架授权条目。
-- `func grantFromEmployeeGroups(groups map[string]uint8) toolspermission.SubjectGrant` — grantFromEmployeeGroups 把逐组位落成授权条目，并按组补齐 resource 限定
-- `func employeeResourcesFor(group string) []string`
-- `func WithEmployeeSubjectClass(ctx context.Context, toolsPolicy string) context.Context` — WithEmployeeSubjectClass 把"已经确定的员工主体类"放进 ctx：角色回合执行体
-- `func WithEmployeeSubject(ctx context.Context, roleName, toolsPolicy string) context.Context` — WithEmployeeSubject 把"员工是谁"放进 ctx：角色回合执行体（员工自己的工具回合）
-- `func WithEmployeeGrant(ctx context.Context, roleName, toolsPolicy string, groups map[string]uint8) context.Context` — WithEmployeeGrant 是 WithEmployeeSubject 的**逐格装配版**：除了角色名与档位，还带上
-- `func WithEmployeeAccountRole(ctx context.Context, accountRole string) context.Context` — WithEmployeeAccountRole 给员工执行 ctx 补上权限面板使用的 agent role。
-- `func ClassForEmployeeGrant(toolsPolicy string, groups map[string]uint8) policy.SubjectClass` — ClassForEmployeeGrant 把（档位 + 显式格子）映射成员工主体类。
-- `func cloneEmployeeGroups(groups map[string]uint8) map[string]uint8` — cloneEmployeeGroups 复制一份权限格子（ctx 里的身份不该与调用方的 map 共享可变状态）。
-- `func employeeFromContext(ctx context.Context) (employeeIdentity, bool)` — employeeFromContext 取 ctx 里的员工身份（没有 → 不是员工执行面）。
-- `func (state *PermissionGate) resolveEmployeeSubject(ctx context.Context, class policy.SubjectClass) toolspermission.Subject` — resolveEmployeeSubject 解析本次调用的**授权主体**：
-- `func employeeIdentityBits(identity employeeIdentity) map[string]uint8` — employeeIdentityBits 把员工身份**纯读**地落成"组 → 位"：显式格子优先，否则按档位
-- `func (state *PermissionGate) explicitEmployeePermission(roleName string) (EmployeePermission, bool)` — explicitEmployeePermission 取该角色在装配期的显式分配（大小写不敏感，与主体命名
-- `func employeePermissionBits(permission EmployeePermission) (map[string]uint8, bool)` — employeePermissionBits 取显式分配的格位（未分配 → ok=false）。
+- `func (state *PermissionGate) configSnapshot() toolspermission.PermissionConfig` — configSnapshot 取当前权限配置快照（模式/声明读面的装配期输入）。
+- `func (state *PermissionGate) ToolFaceForContext(ctx context.Context, toolName string) bool` — ToolFaceForContext 回答"本次调用的执行面是否允许这个工具的声明副作用"（声明 Effect × mandate 沙箱；未被委派/未收窄 → true）。
 
 ### permission_session_isolation_test.go
 
@@ -857,61 +759,11 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func TestPermissionGateFullAccessShortCircuitsBeforeChecker(t *testing.T)` — TestPermissionGateFullAccessShortCircuitsBeforeChecker：全权开启后，权限
 - `func TestPermissionGateFullAccessBeforeSetIsNotLost(t *testing.T)` — TestPermissionGateFullAccessBeforeSetIsNotLost：全权请求早于权限配置装配
 
-### permission_subject_test.go
-
-- `func subagentCtx() context.Context` — subagentCtx 造一个子代理工具调度 ctx（plan kind:agent 节点 / fork 派生同形）。
-- `func employeeGate(sessionID, toolsPolicy string, approval toolspermission.ApprovalHandler) *PermissionGate` — employeeGate 造一个员工会话的权限门：sessionID 是角色会话，解析器给出 ToolsPolicy。
-- `func callTool(t *testing.T, state *PermissionGate, ctx context.Context, name string) (error, int)` — callTool 走一次完整工具调用（无参），返回错误与被调用次数。
-- `func callToolArgs(t *testing.T, state *PermissionGate, ctx context.Context, name, argsJSON string) (error, int)` — callToolArgs 走一次带参工具调用，返回错误与被调用次数。
-- `func TestSubagentOutOfAuthorityIsDeniedWithoutPrompt(t *testing.T)` — TestSubagentOutOfAuthorityIsDeniedWithoutPrompt：子代理碰 ctl / adm / 共享外设
-- `func TestSubagentAuthorizedCallsRunWithoutPrompt(t *testing.T)` — TestSubagentAuthorizedCallsRunWithoutPrompt：子代理位齐 → 放行，且"规则要求
-- `func TestSubagentHardDenyStaysDenied(t *testing.T)` — TestSubagentHardDenyStaysDenied：显式 deny 规则对子代理同样硬（位齐也不放行）。
-- `func TestBashPatternRulesAreLive(t *testing.T)` — TestBashPatternRulesAreLive：命令行工具的规则 patterns 按命令本体匹配（否则
-- `func TestEmployeeMissingBitGoesToApprovalPage(t *testing.T)` — TestEmployeeMissingBitGoesToApprovalPage：员工位缺（违权）→ 走执行选择页面提权，
-- `func TestEmployeePageDenialKeepsCallDenied(t *testing.T)` — TestEmployeePageDenialKeepsCallDenied：员工在页面上拒绝 → 调用被拒（提权不是自动放行）。
-- `func TestEmployeeToolsPolicyMapsToSubjectClass(t *testing.T)` — TestEmployeeToolsPolicyMapsToSubjectClass：ToolsPolicy 口径 → 主体类。
-- `func TestSubjectClassFromContext(t *testing.T)` — TestSubjectClassFromContext：同一份配置下，主体类由 ctx（节点作用域 / 角色会话）
-- `func TestEmployeePolicyResolverCached(t *testing.T)` — TestEmployeePolicyResolverCached：角色会话解析结果按 TTL 缓存，且换解析器即作废。
-- `func TestSubagentKeepsBitsUnderSessionFullAccess(t *testing.T)` — TestSubagentKeepsBitsUnderSessionFullAccess：子代理不因会话全权而获得 ctl/adm
-- `func TestSubagentVisibleToolsAreAuthorized(t *testing.T)` — TestSubagentVisibleToolsAreAuthorized：可见性名单与位断言一致——子代理看得见的
-- `func TestRoutePermissionGroupIsLastMatchWins(t *testing.T)` — TestRoutePermissionGroupIsLastMatchWins：路由 LMRW（最后匹配胜出）与分组不重叠。
-
-### permission_teammate_test.go
-
-- `func TestTeammateInGrantRunsDirectlyAndOutOfGrantGoesToTheEscalationPage(t *testing.T)`
-- `func TestTeammateEscalationDeniedKeepsTheCallDenied(t *testing.T)` — TestTeammateEscalationDeniedKeepsTheCallDenied：越权提权页面上选拒绝 → 调用被拒
-- `func TestTeammateCapabilityFaceStaysClosedUnderFullTier(t *testing.T)` — TestTeammateCapabilityFaceStaysClosedUnderFullTier：满档（full）也不连带放行员工的
-
 ### permission_tiers_test.go
 
-- `func tierMatrixConfig() toolspermission.PermissionConfig` — tierMatrixConfig 是判定矩阵用的权责配置（默认分组 + 主体 + 规则；不叠加
-- `func TestTierDecisionMatrix(t *testing.T)` — TestTierDecisionMatrix 逐档位钉住 root 的代表性判定（执行门级）。
-- `func TestTierVectorPresetsMonotone(t *testing.T)` — TestTierVectorPresetsMonotone 钉住预设的两条不变量：
 - `func TestTierCatalogMirrorsDTO(t *testing.T)` — TestTierCatalogMirrorsDTO 钉住档位目录（id 序 + 标签齐全），前端按它渲染列表。
 - `func TestSetPermissionTierRejectsUnknown(t *testing.T)` — TestSetPermissionTierRejectsUnknown 钉住写入侧校验：非法档位报错且不改变当前档。
-- `func tierProbe(approvals *int, ran *int) *PermissionGate` — tierProbe 构造带会话归属 + 员工角色识别的探针门（默认权责配置）。
-- `func runTierTool(state *PermissionGate, ctx context.Context, name, args string, ran *int) error` — runTierTool 执行一次工具调用，返回错误并统计真正执行次数。
-- `func TestTierRootAutoRunsWithoutApproval(t *testing.T)` — TestTierRootAutoRunsWithoutApproval 钉住 auto 档对 root 的效果：命令直跑、
-- `func TestTierDoesNotBypassEmployeeBoundary(t *testing.T)` — TestTierDoesNotBypassEmployeeBoundary 钉住**主体边界**：
-- `func TestTierDoesNotBypassSubagentBoundary(t *testing.T)` — TestTierDoesNotBypassSubagentBoundary 钉住子代理边界：档位不改变子代理的
-- `func TestTierSessionIsolation(t *testing.T)` — TestTierSessionIsolation 钉住会话隔离：A 切 full 不替 B 放行；显式 deny 规则
-- `func TestTierSurvivesConfigReinstall(t *testing.T)` — TestTierSurvivesConfigReinstall 钉住 Set 重建 checker 不丢会话档位
 
-### permission_vector_test.go
-
-- `func vectorGate(t *testing.T, resolver func(sessionID, role string) ([]string, bool, error)) *PermissionGate` — vectorGate 造一个装配了默认权责配置、并注入"读面"的探针门。
-- `func TestPermissionVectorTakesOverJudgement(t *testing.T)` — TestPermissionVectorTakesOverJudgement：① 判定前解析 (会话, 角色) 的向量，
-- `func TestEmployeePermissionVectorUsesAccountRoleNotMemberName(t *testing.T)`
-- `func TestMainAgentRolePermissionAllowSkipsApproval(t *testing.T)`
-- `func TestMainAgentBashPermissionAllowSkipsApproval(t *testing.T)` — TestMainAgentBashPermissionAllowSkipsApproval 钉住用户实际勾选 Bash 后的产品
-- `func TestMainAgentWriteDoesNotGrantBashApproval(t *testing.T)` — TestMainAgentWriteDoesNotGrantBashApproval 钉住两枚权限已经真正分开：只有
-- `func TestLegacyAdminPermissionMigratesToBash(t *testing.T)` — TestLegacyAdminPermissionMigratesToBash 钉住旧配置兼容：历史角色向量里的
-- `func TestMainAgentFullAccessBypassesBashApprovalEvenWithNarrowRoleVector(t *testing.T)`
-- `func TestPermissionVectorClaimsDoNotTouchSharedTable(t *testing.T)` — TestPermissionVectorClaimsDoNotTouchSharedTable：② 判定不再写共享主体表——
-- `func TestPermissionVectorConcurrentRolesDoNotPollute(t *testing.T)` — TestPermissionVectorConcurrentRolesDoNotPollute：④ 两个不同角色并发调用，
-- `func TestUnregisteredRoleFallbackMatchesExplicitAssignment(t *testing.T)` — TestUnregisteredRoleFallbackMatchesExplicitAssignment：④ 读面没定过（未登记、
-- `func TestEmployeeReadwriteFallbackIncludesBash(t *testing.T)` — TestEmployeeReadwriteFallbackIncludesBash 钉住没有角色向量时的 readwrite
-- `func TestTierPresetIsVectorNotRulePruning(t *testing.T)` — TestTierPresetIsVectorNotRulePruning：③ 档位是向量预设——执行面按 TierVector
 
 ### policy.go
 
@@ -956,9 +808,25 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func TestBothChainsCallTheSingleAssembly(t *testing.T)`
 - `func readPackageFile(t *testing.T, name string) string`
 
+### permission_worker_gate.go
+
+- `type delegatedPlane struct { RoleName string; Sandbox defaultpolicy.SandboxMode }` — delegatedPlane 是一次调用里已确定的委派面事实（派工单）。
+- `func WithDelegatedExecution(ctx context.Context, roleName, toolsPolicy string) context.Context` — WithDelegatedExecution 把"这一轮是谁的派工单"放进 ctx（readonly → read_only，其余 → workspace_write）。
+- `func delegatedSandboxFor(toolsPolicy string) defaultpolicy.SandboxMode` — delegatedSandboxFor 是"旧派工口径 → mandate 沙箱档"的唯一映射。
+- `func delegatedPlaneFromContext(ctx context.Context) (delegatedPlane, bool)` — delegatedPlaneFromContext 取 ctx 里的委派面事实。
+- `func delegatedExecutionPlane(ctx context.Context) bool` — delegatedExecutionPlane 报告本次调用是否落在被委派执行面上（派工单标记或 SubAgent 场景作用域）。
+- `func permissionPlaneSubject(delegated bool) toolspermission.Subject` — permissionPlaneSubject 是框架侧的粗粒度 engine id（root / delegated）。
+- `type AccessRefusal struct { Tool string; Subject string; Reason string; Cause error }` — AccessRefusal 是被委派执行面的结构化拒绝。
+- `const AccessRefusalReasonNotInExecutionFace = "not_in_execution_face"`
+- `const AccessRefusalReasonOutsideGrant = "outside_grant"`
+- `func (refusal *AccessRefusal) Error() string` — Error 是回给被委派者的一行结构化结论。
+- `func (refusal *AccessRefusal) Unwrap() error` — Unwrap 让 errors.Is 仍能命中框架的 ErrPermissionDenied / ErrToolNotVisible。
+- `func refusalForDelegatedPlane(delegated bool, subject toolspermission.Subject, tool string, err error) error` — refusalForDelegatedPlane 把权限门返回的错误在被委派执行面上折成结构化拒绝。
+
 ### registry_state.go
 
-- `func NewRegistryState(timeout time.Duration, permission *PermissionGate, approvalTimeout time.Duration, pathGate frameworktools.MetaMiddleware, transportMiddleware frameworktools.MetaMiddleware, eventMiddleware, diagnosticMiddleware frameworktools.Middleware) *RegistryState` — NewRegistryState 构造带超时/权限门/传输选择/事件与诊断中间件的工具注册表。
+- `func NewRegistryState(timeout time.Duration, permission *PermissionGate, approvalTimeout time.Duration, sandboxMode string, pathGate frameworktools.MetaMiddleware, eventMiddleware, diagnosticMiddleware frameworktools.Middleware) *RegistryState` — NewRegistryState 构造带超时/权限门/计划执行面/事件与诊断中间件的注册表，并给权限门注入声明读面。
+- `func (state *PermissionGate) SetDeclResolver(resolver func(name string) (defaultpolicy.Decl, bool))` — SetDeclResolver 注入"工具 → 声明"的读面（权限 v2 S2）。
 - `func asMetaMiddleware(mw frameworktools.Middleware) frameworktools.MetaMiddleware` — asMetaMiddleware 把不吃簇属的普通中间件提升为 MetaMiddleware（忽略 meta）。
 - `func (s *RegistryState) AddInline( name, description string, inputSchema map[string]interface{}, handler func(context.Context, string) (string, error), )` — AddInline 注册一个普通产品工具（等价旧 holder.RegisterInline，重名覆盖）。
 - `func (s *RegistryState) noteUndeclared(name string)` — noteUndeclared 记下"没有簇属声明"的工具名（幂等）。
@@ -968,12 +836,9 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func (p *InlineProvider) ProviderName() string` — ProviderName 返回内联 provider 名称。
 - `func (p *InlineProvider) Tools() []frameworktools.ToolEntry` — Tools 返回全部内联工具（只读拷贝）。
 - `func (p *InlineProvider) upsert(entry frameworktools.ToolEntry)`
-- `func (state *PermissionGate) Set(cfg toolspermission.PermissionConfig, handler toolspermission.ApprovalHandler)` — Set 装配权限配置与审批处理器。checker 只承载 base 规则：档位不再复制规则表
-- `func (state *PermissionGate) rebuildLocked()` — rebuildLocked 重建 base checker 与组名集合（调用方持锁）。
-- `func (state *PermissionGate) SetEmployeePermissions(permissions []EmployeePermission) error` — SetEmployeePermissions 把**装配期分配的员工权限**并入权责表：每个员工得到自己的
-- `func (state *PermissionGate) EmployeePermissions() []EmployeePermission` — EmployeePermissions 返回装配期分配过的员工权限（快照，供巡检/诊断读取）。
-- `func (state *PermissionGate) SetRolePermissionVectorResolver(resolver func(sessionID, role string) ([]string, bool, error))` — SetRolePermissionVectorResolver 注入 (会话, 角色) → **生效权限向量**的读面
-- `func (state *PermissionGate) SetRoleSessionPolicyResolver(resolver func(sessionID string) (string, bool))` — SetRoleSessionPolicyResolver 注入"角色会话 → 员工权限口径（ToolsPolicy）"解析器。
+- `func (state *PermissionGate) Set(cfg toolspermission.PermissionConfig, handler toolspermission.ApprovalHandler)` — Set 装配权限配置与审批处理器。checker 只承载 base 规则（判定 v2 走 Judge）
+- `func (state *PermissionGate) gate(approvalTimeout time.Duration, sessionID string, delegated bool) *toolspermission.Gate` — gate 组装框架判定器：Policy=Judge、Enforcer 置 nil，checker/审批处理器在调用瞬间快照。
+- `func (state *PermissionGate) rebuildLocked()` — rebuildLocked 重建 base checker（调用方持锁）。
 - `func (state *PermissionGate) SetRoleSessionOwnerResolver(resolver func(sessionID string) (string, bool))` — SetRoleSessionOwnerResolver 注入"角色会话（员工/评审者）→ 宿主主会话"的读面：
 - `func (state *PermissionGate) approvalSessionFor(sessionID string) string` — approvalSessionFor 把调用会话折算成**审批呈现归属**：注入了读面且命中时用宿主
 - `func (state *PermissionGate) SetPermissionTierFor(sessionID, tier string) error` — SetPermissionTierFor 设置指定会话的**权限档位**（空会话 ID = 进程级默认）。
@@ -984,42 +849,10 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func (state *PermissionGate) FullAccess() bool` — FullAccess 返回进程级默认是否 full 档（兼容读面）。
 - `func (state *PermissionGate) FullAccessFor(sessionID string) bool` — FullAccessFor 返回指定会话生效的档位是否等价旧 full_access（兼容读面；会话级
 - `func (state *PermissionGate) effectiveTierLocked(sessionID string) string` — effectiveTierLocked 解析生效的档位（调用方持锁）：会话级选择优先，未选择回退
-- `func (state *PermissionGate) checkerForLocked(_ string, _ policy.SubjectClass) *toolspermission.PermissionChecker` — checkerForLocked 选 checker（调用方持锁）：**一律 base 表**。
+- `func (state *PermissionGate) checkerForLocked() *toolspermission.PermissionChecker` — checkerForLocked 选 checker（调用方持锁）：**一律 base 表**。
 - `func (state *PermissionGate) Middleware(approvalTimeout time.Duration) frameworktools.MetaMiddleware` — Middleware 把一次工具调用接到框架 permission.Gate 上：**判定完全交给框架**
-- `func policyArgsFor(name, argsJSON string) string` — policyArgsFor 给判定换一份"模式匹配用参数"。命令行类工具（bash）的规则写的是
-- `func (state *PermissionGate) gate(approvalTimeout time.Duration, class policy.SubjectClass, sessionID string) *toolspermission.Gate` — gate 组装框架判定器：checker 与审批处理器在调用瞬间快照，因此 Set 重建
-- `func (state *PermissionGate) Enforce(ctx context.Context, subject toolspermission.Subject, meta frameworktools.ToolMeta, name, argsJSON string) (toolspermission.Action, bool)` — Enforce 实现框架 permission.BitEnforcer：在**位/组/规则之前**用权限向量接管判定。
+- `func (state *PermissionGate) gate(approvalTimeout time.Duration, sessionID string, delegated bool) *toolspermission.Gate` — gate 组装框架判定器：checker 与审批处理器在调用瞬间快照，因此 Set 重建
 - `func (state *PermissionGate) sessionFromContext(ctx context.Context) string`
-
-### remote_face.go
-
-- `func RemoteFaceToolNames() []string` — RemoteFaceToolNames 是**真的有远端面**的工具名单（唯一一份）。
-- `func executionFaceFields(ctx context.Context) map[string]any` — executionFaceFields 是回执里"这是哪台机器"的两格（判据只此一处）。
-- `func receiptJSON(tool string, fields map[string]any) (string, error)` — receiptJSON 把回执渲染成字符串（本地与远端共用同一套渲染）。
-- `func withExecutionFace(ctx context.Context, fields map[string]any) map[string]any` — withExecutionFace 给一份"已经有形状"的回执补上执行面两格（本地回执的加法式改动）。
-- `func readFileRemote(ctx context.Context, transport Transport, input scopedReadFileInput) (string, error)` — readFileRemote 是 read_file 的远端回执。
-- `func writeFileRemote(ctx context.Context, transport Transport, input scopedWriteFileInput) (string, error)`
-- `func editFileRemote(ctx context.Context, transport Transport, input scopedEditFileInput) (string, error)`
-- `func bashRemote(ctx context.Context, transport Transport, command, stdinData, workdir string, budget time.Duration) (string, error)` — bashRemote 是 bash 的远端回执。
-- `func bashLocalReceipt(ctx context.Context, result scopedBashResult) (string, error)` — bashLocalReceipt 是 bash 的**本地**回执：历史三键（stdout / stderr / exit_code）不动，
-
-### remote_face_test.go
-
-- `func remoteFaceRouter(t *testing.T) *Router` — remoteFaceRouter 造一个只够远端面判据用的 Router（本地依赖给最小可用值）。
-- `func jsonString(t *testing.T, value string) string` — jsonString 把任意字符串折成 JSON 字面量（引号、换行、非 ASCII 全部按 JSON 规则转义）。
-- `func decodeReceipt(t *testing.T, payload string) map[string]any` — decodeReceipt 把工具回执解成字段表（远端回执是 JSON）。
-- `func requireFace(t *testing.T, fields map[string]any, surface, env string)` — requireFace 断言回执里的执行面与环境名两格。
-- `func TestRemoteReadFileUsesRemoteFaceAndKeepsPathVerbatim(t *testing.T)`
-- `func TestLocalReadFileStillReturnsRawContent(t *testing.T)`
-- `func TestRemoteWriteFileCarriesContentAsDataField(t *testing.T)`
-- `func TestRemoteEditFileReportsReplacements(t *testing.T)`
-- `func TestRemoteBashSendsCommandAndStdinSeparatelyAndKeepsWorkdir(t *testing.T)`
-- `func TestRemoteBashSeparatesTimeoutTruncationAndStillRunning(t *testing.T)`
-- `func TestLocalBashReceiptMarksSurface(t *testing.T)`
-- `func TestRemoteBashBackgroundUsesRemoteStartAndKeepsReceiptShape(t *testing.T)`
-- `func TestRemoteBgManageRoutesRemoteHandles(t *testing.T)`
-- `func TestJobHandlesDoNotCrossSurfaces(t *testing.T)`
-- `func TestPathGateLetsExplicitSSHPathsThrough(t *testing.T)`
 
 ### role_plugins.go
 
@@ -1043,7 +876,7 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func (r *Router) sessionKey(ctx context.Context) string` — sessionKey 返回执行 ctx 的会话键；未注入解析面时返回空键（进程默认根）。
 - `func (r *Router) Register()` — registerProjectScopedTools overrides the Seele builtin filesystem tools.
 - `func (r *Router) scopedReadFile(ctx context.Context, argsJSON string) (string, error)`
-- `func windowLines(content string, startLine, endLine int) (string, int, error)` — windowLines 是 read_file 的**行窗口判据**（本地面与远端面同一份）。
+- `func windowLines(content string, startLine, endLine int) (string, int, error)` — windowLines 是 read_file 的**行窗口判据**。
 - `func (r *Router) scopedGrep(ctx context.Context, argsJSON string) (string, error)`
 - `func (r *Router) scopedGlob(ctx context.Context, argsJSON string) (string, error)`
 - `func (r *Router) walkTimeout() time.Duration` — walkTimeout 返回 glob/grep 目录遍历超时（limits.walk_timeout，默认 30s；
@@ -1118,34 +951,6 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func containsString(values []string, want string) bool`
 - `func bashAllowListForTest(kind policy.ShellKind) []string` — bashAllowListForTest 取某档壳下的 bash 免打断模式。
 
-### ssh_env_decision_test.go
-
-- `func environmentDecisionDeps(enabled bool) TransportSelectorDeps`
-- `func TestNamedLocalEnvironmentStaysLocalWithoutProbe(t *testing.T)`
-- `func TestNamedSSHEnvironmentSelectsRemoteBeforeProbe(t *testing.T)`
-- `func TestEnvironmentAndTransportConflictIsRejected(t *testing.T)`
-- `func TestUnknownEnvironmentDoesNotFallBack(t *testing.T)`
-- `func TestUnboundSessionStaysLocalEvenWithProjectEndpoint(t *testing.T)`
-- `func TestTransportBindingKeepsProjectForUnboundSession(t *testing.T)`
-- `func TestTransportSelectionUsesEnvironmentKindEndToEnd(t *testing.T)`
-- `func TestToolEnvironmentArgumentCannotOverrideSessionBinding(t *testing.T)`
-- `func BenchmarkResolveTransportDecisionWithEnvironment(b *testing.B)`
-
-### ssh_transport.go
-
-- `func NewSSHTransport(backend *seelessh.Backend, endpoint string) Transport` — NewSSHTransport 把 ssh 包的执行面包成工具层的 Transport（backend 为 nil 时返回 nil）。
-- `func (t *sshTransport) Kind() TransportKind` — Kind 返回 ssh。
-- `func (t *sshTransport) Exec(ctx context.Context, req TransportRequest) (TransportOutput, error)` — Exec 执行一次命令（命令正文与 stdin 数据都走内容通道）。
-- `func (t *sshTransport) Start(ctx context.Context, req TransportRequest) (TransportManageOutput, error)` — Start 派发一条远端后台作业并立即返回 `ssh:` 句柄。
-- `func (t *sshTransport) Read(ctx context.Context, req TransportReadRequest) (TransportReadOutput, error)` — Read 读一个远端文件并按行窗口切好（窗口判据与本地面同一份：windowLines）。
-- `func (t *sshTransport) Write(ctx context.Context, req TransportWriteRequest) (TransportWriteOutput, error)` — Write 覆盖写一个远端文件（内容走内容通道）。
-- `func (t *sshTransport) Edit(ctx context.Context, req TransportEditRequest) (TransportEditOutput, error)` — Edit 在远端文件里做"全部出现处替换"。
-- `func (t *sshTransport) Manage(ctx context.Context, req TransportManageRequest) (TransportManageOutput, error)` — Manage 管理远端作业（observe / fetch / kill / done）。
-- `func fillRemoteState(out TransportManageOutput, state seelessh.JobState) TransportManageOutput` — fillRemoteState 把远端状态读数填进回执（状态词与"还在跑"的判定只此一处）。
-- `func (t *sshTransport) faceError(err error) error` — faceError 把 ssh 底座错误归一成工具层错误。
-- `func (t *sshTransport) connectError(err error) error` — connectError 把底座错误归一成固定码 + 探针分类。
-- `func ssClassifyFailure(err error) string` — ssClassifyFailure 把 backend/tool/ssh 的三层错误（CodeError / DialError /
-
 ### stop_foreground_run_test.go
 
 - `func buildCommandForTest(t *testing.T, root string) (command, marker string)` — buildCommandForTest 在临时目录里放好两个脚本，返回一条构建式长命令与它的标记文件。
@@ -1163,97 +968,24 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
   之外的第二判据，按「一份判据 = 一处函数」退场；工具 → 权限组目录读数由引擎侧
   `assemble.Runtime.ToolPermissionGroups` 直接路由组表派生。
 
+### tool_decl.go
+
+- `func (s *RegistryState) ToolDecl(name string) (defaultpolicy.Decl, bool)` — ToolDecl 返回某已注册工具的事实声明：静态表优先，其次是动态叠加层。
+- `func (s *RegistryState) DeclareDynamicTool(name string) (defaultpolicy.Decl, bool)` — DeclareDynamicTool 给一个运行时注册的工具登记保守声明。
+- `func (s *RegistryState) DeclareProviderTools(provider frameworktools.ToolProvider) []string` — DeclareProviderTools 给一个运行时挂载的 provider 里的每个工具登记保守声明。
+- `func (s *RegistryState) RegisteredToolNames() []string` — RegisteredToolNames 返回当前注册表快照里的全部工具名（稳定排序）。
+- `func (s *RegistryState) ValidateToolDeclarations() error` — ValidateToolDeclarations 校验"每个已注册工具都有声明"。
+
+### tool_decl_test.go
+
+- `func (p declProbeProvider) ProviderName() string`
+- `func (p declProbeProvider) Tools() []frameworktools.ToolEntry`
+- `func TestDynamicProviderGetsConservativeDecl(t *testing.T)` — TestDynamicProviderGetsConservativeDecl 钉住 MCP 适配路径（权限 v2 S1）：
+- `func TestStaticDeclWinsOverDynamic(t *testing.T)` — TestStaticDeclWinsOverDynamic 钉住单一事实源：静态表已覆盖的名字走静态声明，
+- `func TestUndeclaredRegisteredProviderFailsValidation(t *testing.T)` — TestUndeclaredRegisteredProviderFailsValidation 钉住 fail-closed：
+
 ### tool_meta_test.go
 
 - `func TestDeclaredToolMetaFollowsRouteTable(t *testing.T)` — DeclaredToolMeta 是打点 K-0 的**声明路径**：工具名 → 簇属，事实源是路由组表。
 - `func TestDeclaredToolMetaKeepsBitsZero(t *testing.T)` — TestDeclaredToolMetaKeepsBitsZero 钉住"所需位只有一个事实源"：声明的 Bits 必须
 - `func TestSanitizeMetaDropsUnknownGroups(t *testing.T)` — TestSanitizeMetaDropsUnknownGroups 是 K-0 的**安全侧**守卫用例。
-
-### transport.go
-
-- `func (s TransportSelection) Local() bool` — Local 报告这次调用是否走本地执行面。
-- `func (s TransportSelection) ExecutionSurface() string` — ExecutionSurface 返回回执里的执行面标识（"local" / "ssh"）。
-- `func (s TransportSelection) EnvLabel() string` — EnvLabel 返回回执里的环境名；没有选择（未装配选择器）时按本地报。
-- `func trimmedOrString(value, fallback string) string` — trimmedOrString 是"空则取 fallback"（本文件与选择器共用一处，别各写一份）。
-- `func WithTransportSelection(ctx context.Context, selection TransportSelection) context.Context` — WithTransportSelection 把一次调用的执行面写进 ctx。
-- `func TransportSelectionFromContext(ctx context.Context) (TransportSelection, bool)` — TransportSelectionFromContext 读回这次调用的执行面（含理由，供诊断/审计）。
-- `func TransportFromContext(ctx context.Context) (Transport, bool)` — TransportFromContext 只读执行面这一格：ok=false 表示"没有远端传输可用，按本地
-- `func ExecutionFace(ctx context.Context) (surface, env string)` — ExecutionFace 返回回执里**必须**自报的两格：执行面（local\|ssh）与环境名。
-- `func RemoteTransport(ctx context.Context) (Transport, bool)` — RemoteTransport 返回"这次调用的远端执行面"（ok=false = 走本地既有路径）。
-- `func (e *TransportError) Error() string`
-- `func (e *TransportError) Unwrap() error`
-- `func transportErr(code, format string, args ...any) error` — transportErr 造一个带固定码的传输错误。
-- `func TransportErrorCode(err error) string` — TransportErrorCode 返回错误的传输码；不是传输错误时返回空串。
-- `func IsTransportErrorCode(err error, codes ...string) bool` — IsTransportErrorCode 报告 err 是否携带给定码之一（空列表 = 只要是一个固定码即可）。
-- `func NewTransportTraceLog(max int) *TransportTraceLog` — NewTransportTraceLog 造一个容量为 max 的留痕（max<=0 取默认 64）。
-- `func (log *TransportTraceLog) RecordTransportTrace(entry TransportTrace)` — RecordTransportTrace 追加一条（满了丢最旧的一条：留痕是诊断辅助，不是账本）。
-- `func (log *TransportTraceLog) Entries() []TransportTrace` — Entries 返回留痕快照（只读拷贝）。
-- `func (log *TransportTraceLog) Degradations() []TransportTrace` — Degradations 只返回降级/失败那几条（"该走远端却走了本地"是最需要被看见的一类）。
-
-### transport_decision.go
-
-- `func (d TransportDecision) Remote() bool` — Remote 报告这次的路径命名空间在远端（= 走过 ssh 那一支，或调用方指名了 ssh）。
-- `func WithTransportBinding(ctx context.Context, binding TransportBinding) context.Context` — WithTransportBinding 把一个固定环境绑定到执行 ctx。
-- `func TransportBindingFromContext(ctx context.Context) (TransportBinding, bool)` — TransportBindingFromContext 读回固定环境绑定。
-- `func WithTransportDecision(ctx context.Context, decision TransportDecision) context.Context` — WithTransportDecision 把一次调用的执行面决策写进 ctx。
-- `func TransportDecisionFromContext(ctx context.Context) (TransportDecision, bool)` — TransportDecisionFromContext 读回这次调用的执行面决策（诊断/路径门/建连段共用）。
-- `func withTransportStage(ctx context.Context, stage transportStage) context.Context`
-- `func transportStageFromContext(ctx context.Context) transportStage`
-- `func TransportDecisionStage(middleware frameworktools.MetaMiddleware) frameworktools.MetaMiddleware` — TransportDecisionStage 把传输中间件包装成**决策段**（装在路径门之前）。
-- `func TransportDialStage(middleware frameworktools.MetaMiddleware) frameworktools.MetaMiddleware` — TransportDialStage 把传输中间件包装成**建连段**（权限门之后、诊断之前）。
-- `func resolveTransportDecision( ctx context.Context, deps TransportSelectorDeps, toolName string, explicit bool, explicitKind TransportKind, env string, ) TransportDecision` — resolveTransportDecision 是"这次走哪个面"的**唯一判据**（顺序即优先级，勿重排）。
-
-### transport_fake_test.go
-
-- `func (f *fakeTransport) Kind() TransportKind`
-- `func (f *fakeTransport) Calls() int` — Calls 返回六个能力面被调用的总次数（选择器用例用"零调用"钉住"权限拒绝不连远端"）。
-- `func (f *fakeTransport) record()`
-- `func (f *fakeTransport) Exec(_ context.Context, req TransportRequest) (TransportOutput, error)`
-- `func (f *fakeTransport) Start(_ context.Context, req TransportRequest) (TransportManageOutput, error)`
-- `func (f *fakeTransport) Read(_ context.Context, req TransportReadRequest) (TransportReadOutput, error)`
-- `func (f *fakeTransport) Write(_ context.Context, req TransportWriteRequest) (TransportWriteOutput, error)`
-- `func (f *fakeTransport) Edit(_ context.Context, req TransportEditRequest) (TransportEditOutput, error)`
-- `func (f *fakeTransport) Manage(_ context.Context, req TransportManageRequest) (TransportManageOutput, error)`
-- `func (f *fakeTransport) execCalls() []TransportRequest`
-- `func (f *fakeTransport) startCalls() []TransportRequest`
-- `func (f *fakeTransport) readCalls() []TransportReadRequest`
-- `func (f *fakeTransport) writeCalls() []TransportWriteRequest`
-- `func (f *fakeTransport) editCalls() []TransportEditRequest`
-- `func (f *fakeTransport) manageCalls() []TransportManageRequest`
-- `func sshContext(transport Transport, projectID, env string) context.Context` — sshContext 造一个"这次调用已选中 ssh"的执行 ctx（选择器的产出形状）。
-
-### transport_selector.go
-
-- `func (e SSHEndpoint) Addr() string` — Addr 返回 host:port 形态（端口缺省 22）。
-- `func (e SSHEndpoint) Label() string` — Label 返回环境名：有名字用名字，否则 user@host:port（回执 env 一格的判据只此一处）。
-- `func (e SSHEndpoint) Configured() bool` — Configured 报告这个端点是否真的被配置过（没配主机 = 未配）。
-- `func TransportConsumers(names ...string) map[string]struct` — TransportConsumers 声明哪些工具会读执行面（空参数 = 直通）。
-- `func TransportSelector(deps TransportSelectorDeps) frameworktools.MetaMiddleware` — TransportSelector 返回传输选择中间件（**两段共用一份**，见文件头与 transport_decision.go）。
-- `func bindTransportSelection( ctx context.Context, deps TransportSelectorDeps, toolName string, decision TransportDecision, ) (TransportSelection, error)` — bindTransportSelection 是**建连段**：决策已定，这里只落地 + 留痕 + 报错。
-- `func dialTransport(ctx context.Context, deps TransportSelectorDeps, projectID string, endpoint SSHEndpoint) (Transport, error)` — dialTransport 建连（deps 没给建连面时按"不可用"处理：宁可降级并留痕，也不假装）。
-- `func transportCodeForProbeClass(class string) string` — transportCodeForProbeClass 把探针分类翻成**固定**错误码（唯一的映射表）。
-- `func errProbeClass(err error) string` — errProbeClass 从错误里取探针分类（ssh 适配器用 ProbeClassError 带过来）。
-- `func (e *ProbeClassError) Error() string`
-- `func (e *ProbeClassError) Unwrap() error`
-- `func probeDetailSuffix(detail string) string` — probeDetailSuffix 把探针的 Detail 收成一句可读后缀（空则不追加）。
-- `func trimmedOr(value, fallback string) string` — trimmedOr 返回去空白后的值，空则用 fallback。
-- `func WithExplicitTransport(ctx context.Context, kind TransportKind) context.Context` — WithExplicitTransport 让宿主/界面按会话显式指名传输（优先级高于工具入参）。
-- `func explicitTransport(ctx context.Context, argsJSON string) (TransportKind, bool)` — explicitTransport 解析"调用方有没有显式指名"：ctx 优先，其次工具入参。
-- `func explicitTransportFromArgs(argsJSON string) (TransportKind, bool)` — explicitTransportFromArgs 读工具入参里的 transport 字段（"auto" / 空 = 未指名）。
-- `func normalizeTransportKind(raw string) (TransportKind, bool)` — normalizeTransportKind 归一化指名取值；未指名/无法识别一律视为"没指名"。
-
-### transport_selector_test.go
-
-- `func newSelectorHarness() *selectorHarness`
-- `func (h *selectorHarness) deps() TransportSelectorDeps`
-- `func bindHarnessEnvironment(h *selectorHarness, deps TransportSelectorDeps, env string, kind TransportKind) TransportSelectorDeps` — bindHarnessEnvironment 模拟宿主从会话绑定注入固定环境；模型入参不参与这项装配。
-- `func (h *selectorHarness) run(t *testing.T, deps TransportSelectorDeps, argsJSON string) (TransportSelection, bool, error)` — run 走一遍中间件，并把 handler 看到的执行面原样带回来。
-- `func TestTransportSelectorSixCellMatrix(t *testing.T)` — TestTransportSelectorSixCellMatrix 钉住六格矩阵：选了哪一支、理由是什么、有没有留痕。
-- `func TestTransportSelectorExplicitLocalAlsoHonored(t *testing.T)` — TestTransportSelectorExplicitLocalAlsoHonored 显式指名 local 时尊重调用方（不探、不连、不算降级）。
-- `func TestTransportSelectorExplicitFromContext(t *testing.T)` — TestTransportSelectorExplicitFromContext ctx 指名优先于工具入参（宿主/界面按会话指定）。
-- `func TestTransportSelectorNonConsumerPassesThrough(t *testing.T)` — TestTransportSelectorNonConsumerPassesThrough 不是消费者的工具一个判断都不做。
-- `func TestTransportSelectorWithoutConsumersIsNil(t *testing.T)` — TestTransportSelectorWithoutConsumersIsNil 无消费者时返回 nil（链上逐字等于旧行为）。
-- `func TestTransportErrorsDistinguishableFromPermissionDenial(t *testing.T)` — TestTransportErrorsDistinguishableFromPermissionDenial 传输失败与权限拒绝在结构上可区分。
-- `func TestTransportSelectorConcurrentSessionsIsolated(t *testing.T)` — TestTransportSelectorConcurrentSessionsIsolated 并发两个会话各选各的：选择不互相污染。
-- `func TestRegistryStateTransportInsertionPoint(t *testing.T)` — TestRegistryStateTransportInsertionPoint 用真实 NewRegistryState 钉插入点：
-- `func TestTransportTraceJSONShape(t *testing.T)` — TestTransportTraceJSONShape 留痕形状固定（诊断/轨迹读取面按字段名取）。

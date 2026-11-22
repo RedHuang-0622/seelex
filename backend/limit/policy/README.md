@@ -2,66 +2,98 @@
 
 ## 生态位
 
-`policy` 是权限**判据**的**唯一落点**：谁在调用（主体类）、工具属于哪一族（路由组表）、
-每一族要哪些位与默认动作（规则表）、某档位授予哪些族（权限向量预设）、某个工具该声明
-什么簇属（声明路径）、以及"执行壳是什么类别"这份词表——这几件事上一共只有**一份**实现。
+`policy` 是权限**词表与声明**的单一落点：工具属于哪一族（路由组表）、每一族要哪些位与
+默认动作、某个工具该声明什么簇属（声明路径）、每个工具的权限**事实声明**
+（`Effect` / `Risk` / `AlwaysAsk` / `PathArgs`，权限 v2 判定的唯一事实来源），以及
+"执行壳是什么类别"这份词表——这几件事上一共只有**一份**实现。
 
 它是 limit 板块里"表最多、状态最少"的一层：只有词表与纯函数，没有注册表、没有审批、
 没有 IO。
 
+**权限 v2 的判定输入**：`decls.go` 的 `defaultpolicy.Decl` 是判定的事实来源，
+判据本体在上游 `tools/permission/defaultpolicy` 的 `Judge`（两旋钮：Sandbox × Approval）。
+2026-11-22 的 S3a 已删除本包的主体层 / 位运算 / 向量层（主体授权表、主体类映射、
+`GrantCoversGroup`、`vector.go`、组名单式 mandate），见
+`docs/arch/permission-model-v2.md` §4.1 的 S3 分层删除。仍在的遗留面：
+
+- 路由组表（`DefaultPermissionGroupList`）：工具 → 组的目录读面（前端图标 /
+  `ToolPermissionGroups` / 执行分类）；S3b 随前端退场。
+- 规则表（`PermissionRulesForShell`）与档位预设（`TierVector`）：框架 checker 的
+  rule 层与旧持久化键的读面；判定 v2 不读它们，S3b 删除。
+
 主要调用方：
 
-- `backend/tool/registry`（执行门 `PermissionGate` 的类解析、可见性、工具面与注册表；
-  判据搬走后它只调用 `policy.*`）；
-- `seelebridge` 根包与 `main.go`（装配期的配置表、壳类别、子代理/员工权限派生）；
-- `internal/host`、`application/*`（员工权限装配、工具声明的读面）。
+- `backend/tool/registry`（执行门 `PermissionGate`：声明读面、`routeGroup`/簇属、
+  被委派执行面的 Effect 允许集；判定走 `defaultpolicy.Judge`）；
+- `boot/sessiondapp`（装配期的配置表、壳类别、委派点 ask 规则）；
+- `application/*`、`internal/host`（工具声明的读面与档位目录转发）。
 
 ## 职责与非职责
 
-- 做：登记权责模型表（主体 × 路由组 × 位 × 动作）、按壳给规则表、按档位展开权限向量、
-  把节点作用域/工具策略映射成主体类、把工具名路由到路由组、派生工具簇属。
-- 不做：不持有任何运行期状态（角色会话的策略缓存、注册表、审批 broker、当前档位与
-  配置快照都在 `backend/tool/registry` 与消费方）；不做权限**判定**（判定委托给上游
-  Seele `permission.Gate`）；不做路径闸（`backend/limit/gate` 的 ProjectScope）；
-  不做 UI 词表（档位目录的唯一事实在 `contract/dto`，这里只转发）。
+- 做：持有权限事实声明表（`decls.go`，v2 判定输入）、路由组表与位常量（目录/分类的
+  过渡读面）、按壳给规则表、档位目录转发与向量预设、把工具名路由到路由组、派生工具
+  簇属、持有执行壳类别词表。
+- 不做：不持有任何运行期状态（注册表、审批 broker、当前档位与配置快照都在
+  `backend/tool/registry` 与消费方）；不做权限**判定**（判据是上游
+  `defaultpolicy.Judge`，本包只提供声明与词表）；不做路径闸（`backend/limit/gate` 的
+  ProjectScope）；不做 UI 词表（档位目录的唯一事实在 `contract/dto`，这里只转发）。
 
 ## 目录与文件结构
 
 | 文件 | 职责 |
 |---|---|
-| [`policy.go`](policy.go) | 主体类词表与位常量、路由组表、主体授权表、规则表（按壳折叠）、主体类映射、按名字路由、glob 匹配 |
-| [`tiers.go`](tiers.go) | 档位目录转发与向量预设（组位决定赋权；`deny` 规则永不碰） |
+| [`decls.go`](decls.go) | 权限 v2 的**工具事实声明表**（判定的唯一事实来源）：按注册包聚合的 `defaultpolicy.Decl`（Effect/Risk/AlwaysAsk/PathArgs）、静态查表、动态工具保守声明、缺失声明错误文案。委派点（`fork_subagents` / `team_plan` / `team_dispatch`）带 `AlwaysAsk` |
+| [`policy.go`](policy.go) | 路由组名与位常量、路由组表（LMRW）、规则表入口、按名字路由、glob 匹配 |
+| [`policy_shell.go`](policy_shell.go) | 按壳折叠的规则表（bash allowlist / 危险命令 deny）、委派点 ask 名单与合并入口、默认配置装配（不含主体表） |
+| [`tiers.go`](tiers.go) | 档位目录转发与向量预设（旧持久化键 → 模式映射的读面；不参与判定） |
 | [`tool_meta.go`](tool_meta.go) | 工具簇属的声明路径（路由组表 → `Kind`/`Groups`/`Resource`），未命中不猜 |
+| [`execution_class.go`](execution_class.go) | 工具/路由组的执行副作用分类（`dto.ExecutionClass`），供子代理并发分类读面 |
 | [`shellkind.go`](shellkind.go) | 执行壳类别词表（`ShellKind` / `ShellBash` / `ShellPowerShell` / `ShellCmd`） |
-| [`policy_test.go`](policy_test.go) | 把表本体钉住：组名/位/默认动作/顺序、档位目录单一来源 |
+| [`decls_test.go`](decls_test.go) | 钉住声明表结构、与路由组表同源、动态声明保守、查表返回副本 |
+| [`policy_test.go`](policy_test.go) | 钉住组名/位/默认动作/顺序、危险命令 deny 在最末、档位目录单一来源 |
+| [`execution_class_test.go`](execution_class_test.go) | 钉住组表与精确工具名都有分类、进程族分类、未知不猜 |
+
+已删除（权限 v2 S3a，2026-11-22）：`vector.go`（`PermissionVectorCells` /
+`CellsForVector` / `TagsForGroups` / `VectorForGroups` / `NormalizeVectorTag` /
+`EmployeeGroupsForClass`）、`mandate.go` 与 `mandate_test.go`（组名单式 mandate：
+`DelegatedMandateAllows` / `DelegatedMandateGroups`）、`policy.go` 里的主体层
+（`SubjectClass` 四常量、`DefaultPermissionSubjects`、`SubjectForClass`、
+`ClassForToolsPolicy`、`ClassForSceneScope`、`GrantCoversGroup`、`Resource*`）
+与 `TierCells`。
 
 ## 核心实现
 
 ```text
-DefaultPermissionGroupList()      → 8 个内部路由组（含内部 adm 与公开 bash；LMRW）
-DefaultPermissionSubjects()       → 主体 → 逐组位与 resource 限定
+DefaultPermissionGroupList()      → 8 个路由组（含内部 adm 与公开 bash/sched；LMRW）
 DefaultPermissionRules()          → 规则表（写类 ask、bash 白名单 allow、危险命令 deny）
 PermissionRulesForShell(kind)     → 同一张表按**实际壳**折叠 bash 白名单那一层
-（内部）bashAllowListForShell     → 该壳的免打断模式（共享槽 + 方言槽；只有
-                                    PermissionRulesForShell 的 bash allow 规则用它，
-                                    外部经那张规则表读同一份值）
-SubjectForClass(class)            → 主体类 → 框架主体 id
-ClassForToolsPolicy(toolsPolicy)  → ToolsPolicy 档位 → 员工主体类（未识别 = root）
-ClassForNodeScope(scope)          → 节点作用域 → 主体类（子代理 vs root）
-ClassForEmployeeGrant(...)        → 逐格授权 → 主体类（员工）
+（内部）bashAllowListForShell     → 该壳的免打断模式（共享槽 + 方言槽）
 RoutePermissionGroup(groups, name)→ 工具名 → 路由组（未命中 = 未分封）
 DeclaredToolMeta(name)            → 工具名 → 簇属声明（从路由组表派生，不新增第二张表）
 ToolKindForGroup(group)           → 组名 → 框架簇属类别
 DefaultPermissionTiers()          → 档位目录（唯一事实在 contract/dto）
-TierVector(tier)                   → 档位授予的公开权限组（edit 不含 bash，auto 含）
-TierCells(tier, groups)            → 档位向量展开成组位；缺组 = 断位
+TierVector(tier)                   → 档位授予的公开权限组（旧键读面，不参与判定）
+LookupToolDecl(name)               → 工具名 → defaultpolicy.Decl（静态表；未命中不猜）
+AllToolDeclRows() / DeclaredToolNames() → 声明表深拷贝 / 全部静态工具名（诊断与用例读面）
+DynamicToolDecl()                  → 运行时注册工具（MCP 等）的保守声明（Proc / Dangerous）
+MissingDeclError(missing)          → 未声明工具 → 启动失败错误（点名工具）
+ExecutionClassForTool(name)        → 工具名 → 执行副作用分类（组默认 → 工具级例外）
 ```
 
-搬迁口径（2026-10-16 M2-C4，来自 `seelebridge/tools`）：**判据正文逐字节未改**，
-只有三处名字变了——包名 `tools` ⇒ `policy`、四个位常量 `bitRead/bitWrite/bitExecute/
-bitAll` ⇒ `BitRead/BitWrite/BitExecute/BitAll`（它们要跨新边界），以及
-`ClassForToolsPolicy` 的形参 `policy` ⇒ `toolsPolicy`（同名会遮蔽包名）。表内容、
-顺序、模式字符串、错误文案一律照旧。
+### 被委派执行面的 mandate（权限 v2）
+
+S3a 起 mandate 不再是本包的组名单，而是**两旋钮**：`backend/tool/registry` 在派发时把
+派工单写进 ctx（`WithDelegatedExecution`），沙箱档只有一档映射：
+
+| ToolsPolicy | Sandbox | Approval | 效果 |
+|---|---|---|---|
+| `readonly` | `read_only` | `never` | 只允许 FSRead（不写盘、不执行命令） |
+| `readwrite` | `workspace_write` | `never` | 沙箱内读/写/执行；可写根之外仍拒 |
+| 空（继承）/ `full` | `workspace_write` | `never` | 同上，且工具面不按 Effect 裁剪 |
+
+网络（Net）与共享桌面（Desktop）不在 mandate 里（`AllowNet=false`），由上游
+`SandboxMode.Allows` 统一拒绝。危险命令的逃逸构造在任何模式都 deny（上游
+`ClassifyExec`）；被委派面没有人类可问，所以 `Ask` 一律折成 `Deny`。
 
 ## 数据流
 
@@ -70,47 +102,50 @@ config/seelex.yaml 的 permission 段 ──┐
                                       ├─→ DefaultPermission* / PermissionRulesForShell
 执行壳解析结果（tools.ResolveShellFact）┘        │
                                                 ├─→ backend/tool/registry 的 PermissionGate
-档位（dto.PermissionTier*）──→ TierVector/TierCells ┤   （判定仍委托框架 permission.Gate）
-                                                │
+档位（dto.PermissionTier*）──→ MigrateLegacyTier ─┘   （判定：defaultpolicy.Judge）
 工具名 ──→ RoutePermissionGroup ──→ DeclaredToolMeta ──→ 注册表条目的簇属
+工具名 ──→ LookupToolDecl / RegistryState.ToolDecl ──→ Judge 的 Decl（唯一判定输入）
 ```
 
 ## 依赖方向
 
 允许：`stdlib`、`github.com/RedHuang-0622/Seele/tools`、
-`Seele/tools/permission`、`contract/dto`。
+`Seele/tools/permission`、`Seele/tools/permission/defaultpolicy`（v2 词表）、`contract/dto`。
 
 禁止：任何 `seelebridge/*`、`application/*`、`seelexctx*`、`backend/tool*` 依赖。
-`ClassForNodeScope` 需要节点作用域形状，因此 `NodeScope` 的类型本体在 `contract/dto`
-（2026-10-16 下沉，原 `seelebridge/internal/model` 留 `type X = Y` 别名）——
-这条边是**契约层**，不是反向依赖；`backend/limit` 依赖 backend 内部包会破坏 plan §1.2
-的分层（而且 `seelebridge/internal/*` 本来就不允许被外部 import）。
 
 ## 并发、存储、安全或错误语义
 
-- **无状态**：本包没有可变包级变量；所有函数可并发调用（表是只读字面量）。
-- **安全语义**：本包持有的是"谁能做什么"的**表**。改表就是改安全边界，因此
-  `policy_test.go` 把组名/位/默认动作/顺序钉住；任何改动都应伴随用例改动。
+- **无状态**：本包没有可变包级变量；所有函数可并发调用（表是只读字面量，查表返回副本）。
+  运行时动态工具的声明**叠加层不在本包**（在 `backend/tool/registry`，随注册表实例存活）。
+- **安全语义**：本包持有的是"工具要什么能力"的**声明表**与目录表。改表就是改安全边界，
+  因此 `decls_test.go` / `policy_test.go` 把结构、同源性、顺序钉住；任何改动都应伴随用例改动。
 - **未知不猜**：`RoutePermissionGroup` 未命中 ⇒ 调用方按"未分封"处理；
-  `DeclaredToolMeta` 未命中 ⇒ 返回零值簇属（框架退回名字路由，与 K-0 之前一致），
-  不猜、不自造分组。未识别档位按 `manual` 处理（写入侧的规范化在 `dto` 已挡）。
+  `LookupToolDecl` 未命中 ⇒ `Judge` fail-closed deny（启动期校验也会点名）；
+  `DeclaredToolMeta` 未命中 ⇒ 返回零值簇属。未识别档位按 `manual` 处理。
 
 ## 扩展方式
 
-- 新增工具：改**路由组表**（`DefaultPermissionGroupList` 的 `Match`）即可——簇属声明
-  与路由是同一张表派生的，不要另加"工具 → 组"的第二张表。
-- 新增档位：先在 `contract/dto` 登记目录（前端按它渲染），再在 `tierPresets`
-  定义授予组；`deny` 规则不受档位影响。
+- 新增工具：在 `decls.go` 的声明表里按注册包补一行 `defaultpolicy.Decl`，**并且**
+  在 `DefaultPermissionGroupList` 的 `Match` 里分封（目录/执行分类仍读组表，S3b 前两处
+  都不是可选的）。未声明工具会让装配完成时的启动门禁失败
+  （`backend/tool/registry.ValidateToolDeclarations`）。
 - 新增执行壳：在 `shellkind.go` 加常量，并在 `bashAllowPatterns` 补方言槽。
+- 新增委派工具：加进 `DelegationAskTools`——规则表（经 `AppendDelegationAskRules`）
+  读这一份名单；同时给声明表补 `AlwaysAsk: true`（判定 v2 的结构性标记）。
+- 新增路由组：同步 `decls.go` 的声明、`execution_class.go` 的分类与
+  `backend/tool/registry` 的目录读面；组不再承载"谁能用"（那层已删除）。
 
 ## Review 指南
 
-- 最容易错的是"顺手多写一份表"：任何第二张"工具 → 组"或第二份档位目录都是缺陷。
-- 档位只通过 `TierVector` / `TierCells` 表达授予；另起一份规则剪裁表或触碰 deny 都是缺陷。
-- `ClassForNodeScope` 只按 `NodeID != "" && Role == dto.RoleSubAgent` 收窄，
-  与工具可见性判定同源；改动它等于改子代理的授权面。
-- 位的 resource 限定（project/session/desktop）与组 `Mode` 必须一致：
-  `DefaultPermissionSubjects` 与 `DefaultPermissionGroupList` 对同一组给同一个 resource。
+- 最容易错的是"顺手多写一份表"：任何第二张"工具 → 组"、第二份档位目录或第二份
+  "工具 → Effect" 都是缺陷。
+- 声明表只写**事实**（Effect/Risk/AlwaysAsk/PathArgs），不写判定结论；在声明里表达
+  "允许/拒绝"即越界。
+- 路由组表是 LMRW：新组必须排在会匹配同名工具的宽组之后；`bash` 组必须最后。
+- 危险命令的 deny 规则必须保持尾部连续块（`TestDenyRulesComeLast`）。
+- 委派面 ask 的唯一名单是 `DelegationAskTools`；同时声明表的 `AlwaysAsk` 是结构性
+  第二层，两处都必须有（缺一处会让"要不要派"在某个模式下被绕过）。
 - 表里的中文注释是判据的一部分（解释"为什么这条在这里"），改判据时同步改注释。
 
 ## 测试与验证
@@ -119,34 +154,66 @@ config/seelex.yaml 的 permission 段 ──┐
 gofmt -l backend/limit/policy
 go build ./...
 go vet ./...
-go test ./backend/limit/policy/ ./backend/tool/registry/ ./backend/limit/... -count=1
-go test ./e2e/ -count=1          # 模块清单与门面闭包 ratchet
+go test ./backend/limit/policy/ ./backend/tool/registry/ -count=1
+go test ./test/ -run 'TestEveryRegisteredTool|TestToolMetaDeclaration' -count=1
 ```
 
-判据层的消费侧用例在 `backend/tool/registry`（同包测试：权限主体、员工授权、档位向量、
-工具簇属、壳方言白名单），它们经 `policy.*` 的导出面覆盖同一份判据。
+判据层的消费侧用例在 `backend/tool/registry`（判定矩阵、被委派面零审批卡、声明读面），
+它们经 `policy.*` 的导出面覆盖同一份声明表。
 
 ## 文件与函数索引
 
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。
-> 刷新方式：`python scripts/gen_core_readme_index.py`。
+> S3a 删除的 `vector.go` / `mandate.go` 已从索引移除。
+
+### decls.go
+
+- `func DynamicToolDecl() defaultpolicy.Decl` — DynamicToolDecl 是**运行时注册工具**（MCP server 工具、由插件/第三方在装配后
+- `func buildToolDeclIndex()`
+- `func LookupToolDecl(name string) (defaultpolicy.Decl, bool)` — LookupToolDecl 返回某静态工具名的事实声明。
+- `func AllToolDeclRows() []ToolDeclRow` — AllToolDeclRows 返回声明表的深拷贝（诊断 / 用例 / 交付清单读面）。
+- `func DeclaredToolNames() []string` — DeclaredToolNames 返回声明表里的全部静态工具名（稳定排序的拷贝）。
+- `func MissingDeclError(missing []string) error` — MissingDeclError 把"已注册但未声明"的工具名折成启动失败错误。
+- `func cloneDecl(decl defaultpolicy.Decl) defaultpolicy.Decl`
+
+### decls_test.go
+
+- `func TestToolDeclTableIsWellFormed(t *testing.T)` — TestToolDeclTableIsWellFormed 钉住声明表本体（权限 v2 S1）：
+- `func TestDeclaredToolsAreRouted(t *testing.T)` — TestDeclaredToolsAreRouted 钉住"声明表与路由组表同源"：
+- `func TestEveryRoutedToolNameIsDeclared(t *testing.T)` — TestEveryRoutedToolNameIsDeclared 是上一条的反向：路由组表里的每个精确工具名
+- `func TestDynamicToolDeclIsConservative(t *testing.T)` — TestDynamicToolDeclIsConservative 钉住动态工具的保守口径：
+- `func TestLookupToolDeclReturnsCopy(t *testing.T)` — TestLookupToolDeclReturnsCopy 钉住读面不泄露表本体：调用方改 PathArgs
+
+### execution_class.go
+
+- `func ExecutionClassForTool(toolName string) dto.ExecutionClass` — ExecutionClassForTool 解析一个工具的执行副作用分类。
+- `func ExecutionClassOfGroup(groupName string) dto.ExecutionClass` — ExecutionClassOfGroup 返回路由组的默认分类（未登记组返回 unknown，不猜）。
+
+### execution_class_test.go
+
+- `func TestExecutionClassCoversAllGroups(t *testing.T)` — TestExecutionClassCoversAllGroups 钉住：路由组表里每个组都有默认分类。
+- `func TestExecutionClassCoversAllRoutedTools(t *testing.T)` — TestExecutionClassCoversAllRoutedTools 钉住：组表里每个**精确工具名**都能解析出
+- `func TestExecutionClassProcessFamily(t *testing.T)` — TestExecutionClassProcessFamily 钉住：进程副作用族落在 process 类——
+- `func TestExecutionClassStrictDenyUnknown(t *testing.T)` — TestExecutionClassStrictDenyUnknown 钉住：未分封的动态工具名（MCP/插件注入）
+- `func containsStar(value string) bool`
 
 ### policy.go
 
-- `func RemoteFaceGroupBits(groups []toolspermission.PermissionGroup, name string) (uint8, bool)` — RemoteFaceGroupBits 返回"按面判定"两组的组位（判据单点）。
-- `func RemoteFaceToolsFromGroups(groups []toolspermission.PermissionGroup) []string` — RemoteFaceToolsFromGroups 从路由组表里读出"真的有远端执行面"的工具名清单。
 - `func DefaultPermissionGroupList() []toolspermission.PermissionGroup` — DefaultPermissionGroupList 是默认路由组表：按工具名 glob 路由，组带对象 mode 与默认动作。
-- `func DefaultPermissionSubjects() map[toolspermission.Subject]toolspermission.SubjectGrant` — DefaultPermissionSubjects 是默认授权表：主体 → 各组位与 resource 限定。
 - `func DefaultPermissionRules() []toolspermission.PermissionRule` — DefaultPermissionRules 是默认的最细粒度覆盖层（args 级）：把"必须问人"和
-- `func bashAllowListForShell(kind ShellKind) []string` — bashAllowListForShell 折出这一档壳的免打断模式（共享槽 + 方言槽）。
-- `func PermissionRulesForShell(kind ShellKind) []toolspermission.PermissionRule` — PermissionRulesForShell 按**实际壳**给出同一张规则表。
-- `func DefaultPermissionConfig() toolspermission.PermissionConfig` — DefaultPermissionConfig 是 manual 模式的默认权责配置：分组 + 主体 + 缺位口径
-- `func PermissionConfigForShell(kind ShellKind) toolspermission.PermissionConfig` — PermissionConfigForShell 按**装配期解析出的实际壳**装配默认权责配置（组合根用它）。
-- `func SubjectForClass(class SubjectClass) toolspermission.Subject` — SubjectForClass 把主体类映射成框架授权主体 id（= 写入 ctx 的 engine id）。
-- `func ClassForToolsPolicy(policy string) SubjectClass` — ClassForToolsPolicy 把员工的 ToolsPolicy 口径映射成主体类：
-- `func ClassForSceneScope(scope dto.SceneScope) SubjectClass` — ClassForSceneScope 把工具调度 ctx 的节点作用域映射成主体类：带 NodeID 的
 - `func RoutePermissionGroup(groups []toolspermission.PermissionGroup, toolName string) (toolspermission.PermissionGroup, bool)` — RoutePermissionGroup 按名字 glob 路由到路由组（LMRW：最后匹配胜出）。
 - `func matchToolGlob(pattern, name string) bool` — matchToolGlob 与框架 permission.matchGlob 同语义：只有 `*` 通配，整串匹配。
+
+### policy_shell.go
+
+- `func bashAllowListForShell(kind ShellKind) []string` — bashAllowListForShell 折出这一档壳的免打断模式（共享槽 + 方言槽）。
+- `func DelegationAskTools() []string` — DelegationAskTools 返回委派面工具名单（稳定顺序的拷贝）。
+- `func IsDelegationAskTool(name string) bool` — IsDelegationAskTool 报告某工具是否属于委派面（"要不要派"的那一步）。
+- `func AppendDelegationAskRules(rules []toolspermission.PermissionRule) []toolspermission.PermissionRule` — AppendDelegationAskRules 把委派点 ask 并进一张规则表，并保持"尾部 deny 块"不变式：
+- `func DelegationAskRules() []toolspermission.PermissionRule` — DelegationAskRules 把委派面名单折成规则表里的最细粒度覆盖（逐工具 ActionAsk）。
+- `func PermissionRulesForShell(kind ShellKind) []toolspermission.PermissionRule` — PermissionRulesForShell 按**实际壳**给出同一张规则表。
+- `func DefaultPermissionConfig() toolspermission.PermissionConfig` — DefaultPermissionConfig 是 manual 模式的默认权责配置：分组 + 缺位口径
+- `func PermissionConfigForShell(kind ShellKind) toolspermission.PermissionConfig` — PermissionConfigForShell 按**装配期解析出的实际壳**装配默认权责配置（组合根用它）。
 
 ### policy_test.go
 
@@ -155,29 +222,12 @@ go test ./e2e/ -count=1          # 模块清单与门面闭包 ratchet
 - `func TestTierCatalogHasSingleSource(t *testing.T)` — TestTierCatalogHasSingleSource 钉住"档位目录的唯一事实在 contract/dto"：
 - `func TestDeclaredToolMetaNeverGuesses(t *testing.T)` — TestDeclaredToolMetaNeverGuesses 钉住"派生不出来就不猜"：
 
-### ssh_groups_test.go
-
-- `func TestSSHIsOneRemoteCapability(t *testing.T)`
-- `func TestSSHVectorTagAndLegacyAliasMapToOneCapability(t *testing.T)`
-- `func TestSSHIsAvailableAcrossTierPresets(t *testing.T)`
-
 ### tiers.go
 
 - `func DefaultPermissionTiers() []dto.PermissionTierInfo` — DefaultPermissionTiers 返回档位目录（跨层词表的唯一事实在 dto）。
 - `func TierVector(tier string) []string` — TierVector 返回档位的权限向量预设（= 该档授予的组）。
-- `func TierCells(tier string, groups []toolspermission.PermissionGroup) PermissionVectorCells` — TierCells 把档位展开成"组 → 位"格位表（执行面直接读它做判定）。
 
 ### tool_meta.go
 
 - `func DeclaredToolMeta(name string) frameworktools.ToolMeta` — DeclaredToolMeta 返回某工具**声明的**簇属：按名字在默认路由组表里路由，
 - `func ToolKindForGroup(name string) frameworktools.ToolKind` — ToolKindForGroup 把路由组翻译成框架的簇属类别。
-
-### vector.go
-
-- `func CellsForVector(decision dto.PermissionVectorDecision, groups []toolspermission.PermissionGroup) PermissionVectorCells` — CellsForVector 把一次解析结论按本次配置的路由组表展开成格位。
-- `func (cells PermissionVectorCells) Covers(group string, required uint8) bool` — Covers 报告该组是否被授予（且位足够）。required 为 0 时按"组在表里且位非 0"判。
-- `func (cells PermissionVectorCells) ExplicitlyDenied(group string) bool` — ExplicitlyDenied 报告该组是否被**显式**否掉（`!tag`）：执行面据此直接拒绝，
-- `func TagsForGroups(bits map[string]uint8) []string` — TagsForGroups 把"组 → 位"投影成权限向量标签（规范组序）。
-- `func VectorForGroups(bits map[string]uint8) []string` — VectorForGroups 是 TagsForGroups 的语义别名（读起来更像"给这份格位一条向量"）。
-- `func NormalizeVectorTag(raw string) (string, bool)` — NormalizeVectorTag 把单个标签规整成规范形态（小写、去空白、保留单个 `!`）。
-- `func EmployeeGroupsForClass(class SubjectClass) map[string]uint8` — EmployeeGroupsForClass 把员工主体类（emp_ro / emp_rw）折成默认逐组位。

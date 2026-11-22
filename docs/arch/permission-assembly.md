@@ -1,17 +1,26 @@
 # 权限装配：用户组 × 权限类型（矩阵，不是阶梯）
 
-> 状态：**产品已实现角色权限向量；本文记录矩阵模型与落地边界**。2026-10-24 起 SSH 只有
-> 一枚能力，路径白名单不再作为独立权限；2026-10-25 起命令执行从 `rw` 拆为公开的
-> `bash` 能力，旧 `admin` / `adm` 读取时迁移为 `bash`。早期孤立 MVP 保留在
-> [`../2026-10-23-permission-assembly-mvp/`](../2026-10-23-permission-assembly-mvp/) 作为历史记录。
-> 日期：2026-10-23
-> 关联：[`ssh-tool-transport.md`](ssh-tool-transport.md)（环境路由与传输策略）、[`ssh-tool.md`](ssh-tool.md)（连接基座）
+> 状态：**历史设计记录（矩阵模型未采纳；主体/位/向量层已于 2026-11-22 S3a 删除）**。
+> 2026-10-25 起命令执行从 `rw` 拆为公开的 `bash` 能力，旧 `admin` / `adm` 读取时迁移为 `bash`。
+> **2026-11-22 用户裁决：SSH 原生能力已整体删除**——不再有 `ssh` 权限组、远端执行面、
+> 项目环境表与会话固定环境；SSH 改为 `plugins/default/ssh` 技能（宿主机 `ssh` 脚本）。
+> **2026-11-22 权限 v2 S3a**：主体授权表（root/sub/emp_ro/emp_rw）、逐格位、
+> 权限向量展开与 `TierCells` 已从代码删除——判定只吃工具声明 + 两旋钮
+> （`defaultpolicy.Judge`）。本文 §1 的"现状"是删除前的快照，§2–§8 是**未采纳的矩阵
+> 方案**（含 SSH，已不适用）；当前实现见
+> [`permission-model-v2.md`](permission-model-v2.md) 与 `backend/limit/policy/README.md`。
+> 下文 §2.2、§5 中与 `ssh` / 远端路径白名单相关的段落是**历史设计记录**，不再描述当前实现。
+> 早期孤立 MVP 保留在 [`../2026-10-23-permission-assembly-mvp/`](../2026-10-23-permission-assembly-mvp/) 作为历史记录。
+> 日期：2026-10-23（2026-11-22 修订）
 
-## 1. 现状（已核对到行）
+## 1. 现状（S3a 删除前的历史快照，已核对到行）
 
-| 事实 | 出处 |
+> 下表描述的是 2026-10-23 至 2026-11-22 的实现。S3a 之后 `DefaultPermissionSubjects`、
+> `SubjectClass`、`TierCells`、`vector.go` 均不存在；保留本表只为解释"为什么改成 v2"。
+
+| 事实 | 出处（S3a 前） |
 | --- | --- |
-| 主体 4 类：`root` / `sub` / `emp_ro` / `emp_rw` | `backend/limit/policy/policy.go:69-80` |
+| 主体 4 类：`root` / `sub` / `emp_ro` / `emp_rw` | `backend/limit/policy/policy.go:69-80`（已删除） |
 | 内部路由组 8 个：`ro` `rw` `rw_session` `rw_desktop` `ctl` `adm` `bash` `ssh`，每组带 `Mode`(所需位) + `Default`(allow/ask) + `Match`(工具名 glob) + `Resource` | `DefaultPermissionGroupList()`（同文件，唯一事实源） |
 | 用户权限标签 7 个：`read` `write` `session` `computeruse` `control` `bash` `ssh`；`adm` 只承载内部能力管理，不是用户可选项 | `contract/dto`、`gui/frontend/dist/role-settings.js` |
 | 位 3 个：`BitRead` / `BitWrite` / `BitExecute` / `BitAll` | `policy.go:105-108`、`contract/dto/permission.go` |

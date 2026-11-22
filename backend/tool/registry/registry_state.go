@@ -278,10 +278,9 @@ func (state *PermissionGate) rebuildLocked() {
 	state.checker = toolspermission.NewPermissionChecker(state.cfg)
 }
 
-// SetEmployeePermissions / EmployeePermissions / SetRoleSessionPolicyResolver 随主体层
-// 在权限 v2 S3a 删除：
-//   - 员工主体（emp_<角色>）与逐格授权（EmployeePermission）不再存在，装配期不再
-//     有"把员工写进授权表"这一步；
+// 员工权限的写面 / 读面与"角色会话 → 口径"解析器随主体层在权限 v2 S3a 删除：
+//   - 员工主体（emp_<角色>）与逐格授权不再存在，装配期不再有"把员工写进授权表"
+//     这一步；
 //   - 角色会话 → ToolsPolicy 的反查读面没有消费者（角色回合/teammate 回合按构造
 //     用 WithDelegatedExecution 把派工单带进 ctx）。
 

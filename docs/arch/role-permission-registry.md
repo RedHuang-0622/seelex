@@ -32,11 +32,10 @@
 | `rw_desktop` | 写簇：共享外设（一块桌面） | `computeruse` | 已实现 |
 | `ctl` | 叫停 loop 簇：结束 / 挂起 / 派生 / 装载执行结构 | `control` | 已实现 |
 | `bash` | 命令执行簇：`bash` / `bash_bg` / `bg_manage` | `Bash` | 已实现 |
-| `ssh` | 允许把工具调用打到远端执行面（独立于操作类型）；远程路径白名单属于该能力 | `ssh` | 已实现 |
 
 纪律：
 
-1. **规范名进存储，UI 别名只出不进**。别名是展示层的那一个词（`read/write/session/computeruse/control/bash/ssh`），前端渲染用；任何写入路径只接受规范名。别名表与规范表一对一，放在同一处，不散落。旧 `admin` / `ssh.userspace` 只作为读取兼容别名，写入分别归一到 `bash` / `ssh`。
+1. **规范名进存储，UI 别名只出不进**。别名是展示层的那一个词（`read/write/session/computeruse/control/bash`），前端渲染用；任何写入路径只接受规范名。别名表与规范表一对一，放在同一处，不散落。旧 `admin` 只作为读取兼容别名，写入归一到 `bash`；`ssh` / `ssh.userspace` 已随 SSH 原生能力删除。
 2. **未知标签必须报错，不许当 0 位**。既有判据已把这条写死在 `contract/dto/permission.go` 的 `ValidPermissionGroup` / `NormalizePermissionGroups`（注释里给了理由：一个拼写错误在运行时等价于"这一格没分配"，且没有报错面）。登记侧复用同一处校验，不另写一份白名单。
 3. **授予 = (Effect, Bits)**。`Bits` 为 0 时用该类型的既有 `Mode`（与矩阵的 `Grant` 同形）。
 4. **`0` 位 ≠ 未出现**。显式写 `{"rw": 0}` 是"这一族明确收回"，与"这一层没说话"是两件事——`NormalizePermissionGroups` 的注释已经把这条钉死，§3 的逐标签优先完全依赖它。
@@ -60,7 +59,7 @@ for label in vocabulary:
         vector[label] = deny          # 五层都没出现 = 缺格 = deny（与矩阵同义）
 ```
 
-**这不是"整份覆盖"。** 高层只接管它显式点到的标签，其余标签继续从低层取——否则"派发时只想加一条 ssh"会把 `ro` 也一起抹掉（见下面示例 B）。
+**这不是"整份覆盖"。** 高层只接管它显式点到的标签，其余标签继续从低层取——否则"派发时只想加一条 bash"会把 `ro` 也一起抹掉（见下面示例 B）。
 
 各层的事实源：
 
@@ -80,19 +79,19 @@ for label in vocabulary:
 | --- | --- |
 | `global_default` | `{ro: allow, rw: allow, ctl: ask}` |
 | `session_default` | `{rw: 0 位}`（本会话显式收回写） |
-| `role_default` | `{ssh: allow}` |
-| `agent_dispatch` | `{ssh: allow}` |
+| `role_default` | `{bash: allow}` |
+| `agent_dispatch` | `{bash: allow}` |
 | `user_allow` | `{rw: allow, scope: once}`（人类刚在审批页点了一次放行） |
 
-结果：`ro=allow`（global）、`rw=allow`（user_allow，`scope=once` 用完即弃、下一次回到 session 的 0 位）、`ctl=ask`（global）、`ssh=allow`（dispatch）、其余 deny。
+结果：`ro=allow`（global）、`rw=allow`（user_allow，`scope=once` 用完即弃、下一次回到 session 的 0 位）、`ctl=ask`（global）、`bash=allow`（dispatch）、其余 deny。
 
 要点：`user_allow` 必须带 `scope`（`once` / `session`）。不带作用域，§3 的"首个出现者"会把一次点头变成永久放行——那不是提高优先级，那是把审批面废掉。
 
 **示例 B：为什么不能整份覆盖**
 
-`global_default` 把八个标签全配齐；`agent_dispatch` 只写 `{ssh: allow}`。
+`global_default` 把七个标签全配齐；`agent_dispatch` 只写 `{bash: allow}`。
 
-- 正确（逐标签）：只有 `ssh` 被判成 dispatch 的决定，其余七个仍从 global 取。
+- 正确（逐标签）：只有 `bash` 被判成 dispatch 的决定，其余六个仍从 global 取。
 - 错误（整份覆盖）：其余七个变成"缺格"→ 全部 deny → 这个角色连 `ro` 都不剩。这类 bug 的症状是"派发一次之后员工突然什么都不能做"，而根因是一次覆盖。
 
 **示例 C：收紧的方向**
@@ -101,9 +100,16 @@ for label in vocabulary:
 
 ## 4. 登记的键与并发纪律
 
+> 2026-11-22 权限 v2 S3a 更新：本节批评的"员工权限表 / 主体 id 当键"实现已**整层删除**
+> （`employeePermissions`、`SetEmployeePermissions`、`ensureEmployeeSubject` 均不存在）。
+> 下面的缺陷表是历史记录；回归判据现在是"执行门不再消费角色向量"（见
+> `backend/tool/registry/README.md` 的 "旧判定层（S3a 已删除）"）。登记表
+> （`(sessionID, role)` 键、每份条目自带锁）仍由 `store/role` 与
+> `application/policy` 的权限面板使用，S3b 随面板退场再评估。
+
 ### 4.1 键是 `(sessionID, role)`
 
-**不许**用「角色名派生的主体 id」（现实现的 `emp_<role>`）当键。现实现的缺陷是可以逐行指出的：
+**不许**用「角色名派生的主体 id」（S3a 之前的 `emp_<role>`）当键。当时的缺陷可以逐行指出（历史）：
 
 | 事实 | 出处 |
 | --- | --- |
@@ -185,10 +191,9 @@ RoleSettings {
 
 `docs/arch/permission-assembly.md`（并行工作项交付）把权限表达成「行 = 用户组 × 列 = 权限类型」的矩阵，格 = `(Effect, Bits)`，缺格 = deny。本文的向量与它同词表、同格形状，差别只在**谁在问**。四条由关系推出的纪律：
 
-1. **不另立词表、不另立 `Effect` 取值**。向量标签集合必须能由 `dto.PermissionGroupNames()`（含单一 `ssh`）派生出全部；`Effect` 只有 `allow/ask/deny`。
+1. **不另立词表、不另立 `Effect` 取值**。向量标签集合必须能由 `dto.PermissionGroupNames()`派生出全部；`Effect` 只有 `allow/ask/deny`。
 2. **向量不能超出矩阵行**。登记表是矩阵的**子集筛选器**，不是旁路：一个标签若在该用户组的那一行里是缺格/deny，向量里给 allow 只能是错误（或被 §3 的高层显式放宽且可审计）。
 3. **缺格 = deny 在两层同义**（矩阵同一条），所以 §3 的"五层都没出现 → deny"不是新规则，是把它落到层叠上。
-4. **SSH 只有 `ssh` 标签**。`ssh.userspace` 是旧存储兼容别名，归一到 `ssh`；新写入与前端候选不得再产生第二枚 SSH 权限。路径白名单在 `ssh` 能力内按 agent role 配置。
 
 ## 8. 判据
 
@@ -203,7 +208,7 @@ RoleSettings {
 | A7 | 无裸写：登记 map 只在持锁临界区读写，`go test -race` 无 `concurrent map writes`；判定与审批不持锁 | `-race` + 锁序检查 |
 | A8 | 降级只降不放：任何读失败退默认或跳过单条，绝不退化成 root 全位 | 注入坏条目的用例 |
 | A9 | 快照一致：快照里的 `permission_vector` == 该会话生效向量（切会话 / 新建会话后即重算） | 快照对照用例 |
-| A10 | `ssh` 标签先词表后向量：词表未扩展时写 `ssh` 必须报错，不得静默 0 位 | 报错用例 |
+| A10 | 未知标签先词表后向量：词表未扩展时写该标签必须报错，不得静默 0 位 | 报错用例 |
 
 ## 9. 分期
 
@@ -222,8 +227,10 @@ RoleSettings {
 
 1. 词表有没有第二份？（`dto.PermissionGroupNames` 之外出现的标签列表都是缺陷）
 2. 优先级是否**逐标签**？凡是"整份替换"的实现都要找回来。
-3. 键里有没有 `sessionID`？只有 `emp_<role>` 的一律打回。
-4. 有没有在判定路径上写判定快照？（`ensureEmployeeSubject` 那一族）
+3. 键里有没有 `sessionID`？只有 `emp_<role>` 的一律打回（S3a 起该主体 id 本身已删除，
+   出现即回归）。
+4. 有没有在判定路径上写判定快照？（`ensureEmployeeSubject` 那一族；S3a 起执行门不再
+   读判定快照，出现即回归）
 5. 有没有"读失败 → root"的默认分支？
 6. `user_allow` 有没有 `scope`？没有就是永久放行。
 7. 快照与生效向量是否同源同值（切会话、新建会话两条路径都查）？

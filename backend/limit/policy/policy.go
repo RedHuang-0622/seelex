@@ -13,7 +13,7 @@ package policy
 //	档位读面  PermissionTierFor → MigrateLegacyTier：旧持久化键 → 四模式的映射。
 //
 // 已删除（S3a）：主体类与主体授权表（root/sub/emp_ro/emp_rw、emp_<角色> 主体）、
-// 逐格位授权、权限向量的展开（组 → 位）、位覆盖读法（GrantCoversGroup）、
+// 逐格位授权、权限向量的展开（组 → 位）、位覆盖读法、
 // 组名单式 mandate（mandate.go）。判定只回答"这个工具的声明副作用是否在当前
 // mandate/模式之内"——defaultpolicy.Judge + 两旋钮（见 backend/tool/registry）。
 //
@@ -220,7 +220,7 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 	}
 }
 
-// DefaultPermissionSubjects 随主体层在权限 v2 S3a 删除：主体 → 组 → 位的授权
+// 默认主体授权表随主体层在权限 v2 S3a 删除：主体 → 组 → 位的授权
 // 账本不再存在。判定只读工具声明 + 两旋钮（defaultpolicy.Judge），路由组表仍作为
 // 可见性/目录读面保留到 S3b（前端退场）。
 

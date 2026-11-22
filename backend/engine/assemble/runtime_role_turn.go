@@ -313,7 +313,7 @@ func (r *Runtime) runRoleRound(ctx context.Context, spec roleRoundSpec) (string,
 
 	// 按构造把委派面放进 ctx：不依赖任何反查（角色会话索引可能冷），且 mandate 的
 	// 沙箱档随派工单确定（readonly → read_only，其余 → workspace_write）。
-	// 权限 v2 S3a：员工主体条目（WithEmployeeGrant）随主体层删除，这一行是它的
+	// 权限 v2 S3a：员工主体条目（emp_<角色>）随主体层删除，这一行是它的
 	// 语义替代——被委派面仍需要"零审批卡 + 沙箱档"两条事实。
 	turnCtx := toolreg.WithDelegatedExecution(ctx, roleName, spec.ToolsPolicy)
 	// 能力轴也按构造放进本轮 ctx（与主体类同一个姿势）：工具可见性每轮从 ctx
