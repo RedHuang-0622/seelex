@@ -413,7 +413,7 @@ func (state *PermissionGate) Middleware(approvalTimeout time.Duration) framework
 			delegated := delegatedExecutionPlane(ctx)
 			// 权限 v2 S3a：员工主体（emp_<角色>）已删除。框架侧只需要一个粗粒度
 			// engine id（审批归属/控制类语义），与判定无关——判定只吃声明 + 两旋钮。
-			subject := permissionPlaneSubject(delegated)
+			subject := permissionPlaneSubject(ctx, delegated)
 			ctx = toolspermission.WithEngine(ctx, toolspermission.Engine(subject))
 			// 会话归属只供**审批呈现**使用：角色会话（员工/评审者）折算到宿主主会话
 			// （见 RoleSessionOwner），因此越权提权弹在宿主的面板上，而不是一个没有

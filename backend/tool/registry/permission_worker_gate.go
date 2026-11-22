@@ -111,13 +111,17 @@ func delegatedExecutionPlane(ctx context.Context) bool {
 }
 
 // permissionPlaneSubject 是框架侧的**粗粒度** engine id：主代理面 = root，被委派面 =
-// "delegated"。权限 v2 不按主体判定（判定只吃声明 + 两旋钮），这个 id 只保留给框架
-// 的审批归属与控制类语义；它刻意不携带员工身份（那层账本已删除）。
-func permissionPlaneSubject(delegated bool) toolspermission.Subject {
-	if delegated {
-		return toolspermission.Subject("delegated")
+// 派工单里的角色名（没有名字时退成 "delegated"）。权限 v2 不按主体判定（判定只吃
+// 声明 + 两旋钮），这个 id 只保留给框架的审批归属、拒绝文案与控制类语义；它刻意
+// 不携带"员工权限账本"（那层已删除）。
+func permissionPlaneSubject(ctx context.Context, delegated bool) toolspermission.Subject {
+	if !delegated {
+		return toolspermission.Subject(toolspermission.SubjectRoot)
 	}
-	return toolspermission.Subject(toolspermission.SubjectRoot)
+	if plane, ok := delegatedPlaneFromContext(ctx); ok && plane.RoleName != "" {
+		return toolspermission.Subject(plane.RoleName)
+	}
+	return toolspermission.Subject("delegated")
 }
 
 // AccessRefusal 是**被委派执行面**的结构化拒绝：它作为工具结果回给 worker /
