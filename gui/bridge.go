@@ -773,9 +773,8 @@ func (bridge *Bridge) Suggestions(input string) ([]dto.Suggestion, error) {
 // ── 设置 → 应用（默认 plugin）────────────────────────────────────────
 //
 // 前端 app.js 的 invoke("SetDefaultPlugin") 对应 Bridge.SetDefaultPlugin。
-// 权限 v2 S3c（2026-11-22）删除了角色权限向量的桥面（PermissionVector /
-// SetPermissionVector / PermissionRoles / RoleDefaultVector / SetRoleDefaultVector /
-// SetRoleSessionPermission / 继承）：判定唯一收敛到 defaultpolicy.Judge。
+// 权限 v2 S3c（2026-11-22）删除了角色权限面板的全部桥面（主代理向量读写 /
+// 按角色向量读写 / 本会话覆盖 / 继承）：判定唯一收敛到 defaultpolicy.Judge。
 
 // ── 会话 SSH（项目环境表 + 会话状态）─────────────────────────────────────────
 //
