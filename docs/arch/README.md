@@ -20,7 +20,7 @@
 | [`plan.md`](plan.md) | 上下文、Skill、Plugin 与 Seele 薄封装实现方案 |
 | [`design-decisions-mcp-storage.md`](design-decisions-mcp-storage.md) | MCP 中间件从 CAD 专属→通用→存储解耦的设计推演 |
 | [`mcp-call-chain-flowchart.md`](mcp-call-chain-flowchart.md) | Agent 调用 MCP 全链路函数流 + 熔断事件通道 |
-| [`agent-permission-subjects.md`](agent-permission-subjects.md) | 工具权责模型：主体（root/sub/emp_ro/emp_rw）× 路由组（ro/rw/rw_session/rw_desktop/ctl/adm）× 位（rwx）+ sudo；求值顺序、错误语义、当前实现与未落地部分 |
+| [`agent-permission-subjects.md`](agent-permission-subjects.md) | **已退役（2026-11-22）**：旧"主体 × 路由组 × 位 + sudo"模型的迁移映射与历史锚点；现行口径见 [`permission-model-v2.md`](permission-model-v2.md) |
 | [`context-improvement-plan.md`](context-improvement-plan.md) | Context 包拆分为 snapshot/provider/compactor/merger 方案 |
 | [`skill-effort-architecture.md`](skill-effort-architecture.md) | Effort system prompt 与 Skill 用户上下文的当前实现设计 |
 | [`agent-workbench-architecture.md`](agent-workbench-architecture.md) | DSL 对话卡片、Agent E2E、Workspace 沙盒与多会话并行总体架构 |
@@ -39,11 +39,12 @@
 | [`workunit-duplication-inventory.md`](workunit-duplication-inventory.md) | 只读盘点：同一件事在仓库里有几份实现（worktree / 会话 / 作业面），含归并建议与不确定项 |
 | [`seelex-project-board.md`](seelex-project-board.md) | 项目看板：会话级任务/里程碑的派生投影（`<项目根>/.seelex/board/<会话 ID>/{worktable,teamwork}.jsonl` + 汇总人读件 `BOARD.md`）与按需读取面；含行信封、`FoldProjectBoardRows`、同步器、装配门与按会话分目录契约（M1–M9 已落地） |
 | [`remote-agent-node-feasibility.md`](remote-agent-node-feasibility.md) | 远程 agent 节点（员工节点）可行性：依赖倒置的三处可用缝（`roleEngine` / workunit 作业端口 / 契约-装配分离）、暴露阶梯 L0–L3、跨进程缺口清单、三桌面后端能力对照（含 macOS `ScrollTargets=false` 与 Linux 非 ASCII 注入缺陷）、灰度/金丝雀的载体选择（VM 池 + 真机对照）。**评估，未改代码** |
-| [`ssh-tool-transport.md`](ssh-tool-transport.md) | SSH 工具族双传输：五个内置工具（read/write/edit/bash/bg_manage）如何同时具备本地与远端执行面。策略接口 + 责任链中间件（复用框架既有 `MetaMiddleware`）+ 按项目状态自适应选择 + SSH 专用工具错误码 + 连通性测试三时机。附孤立 MVP 实测结论（9/9）与两个缺口：非 ASCII 路径须 base64 承载、基座缺"命令 + stdin 数据"的表达。**设计稿 + 已跑 MVP，产品未改** |
-| [`permission-assembly.md`](permission-assembly.md) | 权限装配：把「主体 × 路由组 × 位 + 档位阶梯」改成**用户组 × 权限类型矩阵**，支持任意正交子集（`{ssh}`、`{rw, ssh}`）与默认拒绝；SSH 只有一枚 `ssh` 能力，项目根外路径由该能力下的 agent-role 白名单裁定。契约先行（`AssemblyPort`/`Gate`/`Requirement`）避免依赖倒置。角色权限向量已落地，早期矩阵 MVP 保留为历史验证。 |
-| [`ssh-tool.md`](ssh-tool.md) | 内置 SSH 工具（`ssh_*`）设计：从真实执行教训反推的硬规矩（命令走文件、非 ASCII 内联拒收、三形态返回）、Go 侧库支持现状（`x/crypto/ssh` 已 vendor；`knownhosts`/`agent` 未 vendor；SFTP 需新依赖）、四段独立超时、`known_hosts` 严格校验与显式首次信任、凭据进 OS 凭据库、项目内 host 注册表（稳定 `id` + 可变 `name` 与引用检查）、权限路由组与装配门、进程内 sshd 的验收判据。**设计稿 + 连接基座已落地**（`backend/tool/ssh`） |
+| [`permission-assembly.md`](permission-assembly.md) | 权限装配：把「主体 × 路由组 × 位 + 档位阶梯」改成**用户组 × 权限类型矩阵**，支持任意正交子集与默认拒绝。契约先行（`AssemblyPort`/`Gate`/`Requirement`）避免依赖倒置。角色权限向量已落地，早期矩阵 MVP 保留为历史验证。 |
 | [`agent-team-work-vs-market.md`](agent-team-work-vs-market.md) | Agent Team「team work」与市场常见多代理方案的机制差异、收益与数据依据（含实测/静态度量/外部未复核口径的分层标注与局限清单）。**席位制部分已于 2026-10-03 退场，按历史口径阅读** |
 | [`effort-system-design.md`](effort-system-design.md) | Effort 系统完整设计方案。**历史设计稿**：Effort Provider 扩展未实现；当前 Effort profile 与预算以 `application/prompt/effort.go` 为准，Skill 传输见 [`skill-effort-architecture.md`](skill-effort-architecture.md) |
+| [`permission-v2-program.md`](permission-v2-program.md) | **跨仓总览（部分实施）**：权限改造三阶段 P1 上游机制（`Policy/Chain/AlwaysAsk`，上游代码完成未发版）→ P2 默认体系（两旋钮 + Effect/Risk + 四模式，上游代码完成未发版）→ P3 下游应用（S0–S4 已实施；S5 迁移与文档进行中）；含版本矩阵、退出门与成本估算 |
+| [`permission-model-v2.md`](permission-model-v2.md) | 权限模型 v2（**破坏性替换，已实施 S0–S4**）：两个旋钮（`SandboxMode` × `ApprovalPolicy`）+ 工具自带声明（`Effect/Risk/AlwaysAsk/PathArgs`）+ 委派面 mandate + 四模式与「允许操作电脑」收窄开关；含 10 条缺陷与红测、里程碑与旧用例翻新清单、lint/性能/锁/race/上游接入口验证 |
+| [`seele-permission-pluggable.md`](seele-permission-pluggable.md) | **上游 Seele 提案（已实施，未发版）**：权限体系插件化——`Policy` 接口 + `Chain`（`deny>ask>allow>pass`）+ `ToolMeta.AlwaysAsk` 结构化不变量 + 合规测试套件；含 U0–U4 上游里程碑、D0–D4 默认体系与下游采纳顺序 |
 | [`permission-path-gating.md`](permission-path-gating.md) | Permission Gate 路径归属判定详细设计 |
 | [`role-permission-registry.md`](role-permission-registry.md) | 角色权限登记（目标设计）：权限向量词表（含 UI 别名）、五级优先级 `user_allow > agent_dispatch > session_default > role_default > global_default` 的逐标签语义、登记键 `(sessionID, role)` 与并发纪律、会话加载恢复顺序与降级、账号维度三格（`context_window`/`permission_vector`/`default_plugin`）、与权限矩阵的子集关系、判据 A1–A10 与分期 R0–R5 |
 | [`plan-executor.md`](plan-executor.md) | Plan Executor（plan 执行域组件）架构（已实现） |

@@ -13,6 +13,16 @@ and will take its own version when it lands.
 
 ## [Unreleased]
 
+### Changed（破坏性）
+
+- **权限体系整体替换：主体 × 路由组 × 位 + sudo → 四模式 + 工具声明 + mandate**（2026-11-22，P3 下游应用）
+  - 主代理面只剩四个模式：`confirm`（变更前确认）/ `auto_high`（自主编辑，高危再问）/ `plan`（只读提案）/ `full`（完全访问），外加「允许操作电脑」收窄开关（默认关）。
+  - 工具自带声明（`Effect/Risk/AlwaysAsk/PathArgs`）是唯一权限事实；未声明工具在**启动期**报错。被委派执行面（subagent / teammate / worker）按派工单 mandate 在沙箱内全权、**零审批卡**，越界返回结构化 `AccessRefusal`。
+  - **删除**：主体类与主体授权表、位运算 `BitEnforcer`、权限向量与角色权限面板全链、`TierVector`/档位目录、规则表层（`PermissionRulesForShell` / 委派 ask 规则）、sudo/提权页、`Gate.Checker`。
+  - **协议 v27 → v28**：删除 `switch.permission_tier`、`session.effective_permission_tier`；新增 `switch.permission_profile`、`switch.allow_desktop`、`session.effective_permission_profile`；快照 `permission_tier(s)` → `permission_profile` / `permission_profiles` / `allow_desktop`。旧驱动发旧 op 显式失败（UNKNOWN_METHOD），不得静默降级。
+  - **迁移**：旧档位 `manual/edit/auto/full` 读时映射为 `confirm/auto_high/auto_high/full` 并一次性写回；旧配置键 `permission.rules/groups/subjects/missing_bit` 容忍解析、不参与判定，启动告警一条。
+  - 设计见 [`docs/arch/permission-model-v2.md`](docs/arch/permission-model-v2.md) 与 [`docs/arch/permission-v2-program.md`](docs/arch/permission-v2-program.md)；旧模型文档 [`agent-permission-subjects.md`](docs/arch/agent-permission-subjects.md) 已退役为迁移映射。
+
 ### Added
 
 - **长期记忆有了工具面：`memory_write` / `memory_read` / `memory_search` / `memory_delete`**

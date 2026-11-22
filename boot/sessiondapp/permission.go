@@ -3,6 +3,7 @@ package sessiondapp
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"time"
 
@@ -39,6 +40,11 @@ func SetupPermissionGate(runtime permissionRuntime, approval application.Approva
 	if err != nil {
 		return err
 	}
+	// 迁移告警（权限 v2 S5）：旧键仍被 yaml 容忍解析，但不再参与判定。启动时配置
+	// 只读一次，因此这里至多告警一条，不需要额外的"已告警"状态。
+	if ignored := ignoredLegacyKeys(fileCfg); len(ignored) > 0 {
+		log.Printf("permission: 已忽略旧配置键 %v（权限改由四模式 + 工具声明判定；请从 seele.yaml 的 permission 段删除）", ignored)
+	}
 	runtime.SetPermissionConfig(MergePermissionConfig(cfg, fileCfg), NewPermissionBridge(approval))
 	if profile != "" && profile != string(dto.PermissionProfileConfirm) {
 		if err := runtime.SetPermissionProfileFor("", profile); err != nil {
@@ -51,15 +57,34 @@ func SetupPermissionGate(runtime permissionRuntime, approval application.Approva
 // MergePermissionConfig 把 seele.yaml 的 permission 段叠加到默认权责配置上：只合并
 // Mode，其余字段保持默认——规则 / 分组 / 主体 / 缺位口径都不再参与判定。
 //
-// 权限 v2 S3b：旧 `permission.rules` / `permission.subjects` / `permission.groups` /
-// `permission.missing_bit` 键仍被 yaml 容忍解析，**不报错、不参与判定**；"忽略并
-// 告警一次"的迁移口径属 S5（见 docs/arch/permission-model-v2.md §4.1）。
+// 权限 v2 S5：旧 `permission.rules` / `permission.subjects` / `permission.groups` /
+// `permission.missing_bit` 键仍被 yaml 容忍解析，**不报错、不参与判定**；启动时由
+// ignoredLegacyKeys 检出并在 SetupPermissionGate 里告警一条（见 §4.1 S5）。
 func MergePermissionConfig(base, override toolspermission.PermissionConfig) toolspermission.PermissionConfig {
 	merged := base
 	if override.Mode != "" {
 		merged.Mode = override.Mode
 	}
 	return merged
+}
+
+// ignoredLegacyKeys 列出配置文件里"仍然存在但已不参与判定"的旧键名（稳定顺序），
+// 供启动告警使用。只读配置快照，无副作用。
+func ignoredLegacyKeys(override toolspermission.PermissionConfig) []string {
+	var ignored []string
+	if len(override.Rules) > 0 {
+		ignored = append(ignored, "rules")
+	}
+	if len(override.Groups) > 0 {
+		ignored = append(ignored, "groups")
+	}
+	if len(override.Subjects) > 0 {
+		ignored = append(ignored, "subjects")
+	}
+	if override.MissingBit != "" {
+		ignored = append(ignored, "missing_bit")
+	}
+	return ignored
 }
 
 // LoadPermissionConfig 读取 seele.yaml 的 permission 段（权限专用文件）。权限 v2

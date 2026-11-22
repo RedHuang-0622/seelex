@@ -161,22 +161,39 @@ func (d Deps) PersistAllowDesktop(sessionID string, allow bool) error {
 // 折成四模式；未知/空值 fail-closed 到 confirm（返回非空值，因此 ApplyStored 会把它
 // 落进槽——脏值不会变成"看起来没选过"）。
 func (d Deps) Read(sessionID string) string {
+	profile, _ := d.readStored(sessionID)
+	return profile
+}
+
+// readStored 是 Read 的唯一实现，额外回报"这一条是旧档位折来的"（legacy 非空）：
+// RestoreFor 用它做一次性写回（doc §4.1 S5），避免把同样的判断再写一遍。
+func (d Deps) readStored(sessionID string) (profile, legacy string) {
 	if d.Settings == nil {
-		return ""
+		return "", ""
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return ""
+		return "", ""
 	}
 	raw, err := d.Settings.SessionPermissionProfile(sessionID)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return ""
+		return "", ""
 	}
-	return d.fold(raw)
+	if dto.ValidPermissionProfile(strings.ToLower(raw)) {
+		return strings.ToLower(raw), ""
+	}
+	// 只有"确实被映射成合法模式"的值才算 legacy：未知值虽然也会 fold 成 confirm
+	// 用于内存态，但**不得**写回覆盖用户数据（写回是持久的，fold 只是本次生效）。
+	if d.MapLegacy != nil {
+		if mapped, ok := d.MapLegacy(strings.ToLower(raw)); ok && dto.ValidPermissionProfile(mapped) {
+			return mapped, raw
+		}
+	}
+	return d.fold(raw), ""
 }
 
 // ReadAllowDesktop 读取该会话的「允许操作电脑」开关（未装配/读失败 = false）。
@@ -239,7 +256,15 @@ func (d Deps) ApplyProfile(sessionID, profile string, allowDesktop bool) {
 
 // RestoreFor 读回并落地该会话的模式与桌面开关（非锁内衔接场合的便捷入口）。
 func (d Deps) RestoreFor(sessionID string) {
-	d.ApplyStored(sessionID, d.Read(sessionID), d.ReadAllowDesktop(sessionID))
+	profile, legacy := d.readStored(sessionID)
+	d.ApplyStored(sessionID, profile, d.ReadAllowDesktop(sessionID))
+	if legacy != "" && profile != "" {
+		// 一次性迁移写回（doc §4.1 S5）：只有旧档位的会话在恢复时改写为模式；
+		// store 的 SetSessionPermissionProfile 同一次写入会清空 legacy 字段，因此
+		// 下一次启动不会再走这条分支。写失败不阻断恢复——内存态已经按映射值生效，
+		// 下一次启动重试即可。
+		_ = d.Persist(sessionID, profile)
+	}
 }
 
 // SyncViewLocked 把 sessionID 的**生效模式**重算进进程快照，保证「快照里的模式 ==

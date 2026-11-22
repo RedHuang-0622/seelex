@@ -465,7 +465,7 @@ registry.Use(gate.Middleware())
 | `backend/tool/registry/permission_framework_gate_test.go`（280） | **改写** ✅ S2（删 subject/位用例；ask 通道与 deny 口径迁入新矩阵文件） | 只留 judge 三态与 alwaysAsk；删 subject/位相关用例 |
 | `backend/tool/registry/permission_delegation_ask_test.go`（248） | **保留 + 升级** ✅ S2（语义迁入 `TestDelegationPointsAskThroughAlwaysAsk`，实现改为 `AlwaysAsk`） | 委派 ask 语义不变，实现从"规则表"改为 `AlwaysAsk` + 模式 |
 | `backend/tool/registry/permission_mandate_test.go`（228） | **保留 + 改写** ✅ S2（两旋钮 mandate 用例在 `permission_judge_test.go`） | mandate 从"组名单"改为 `Sandbox/Approval` 两旋钮 |
-| `backend/tool/registry/permission_sched_group_test.go`（151） | **保留 + 改断言** ✅ S2（组判定消失：`scheduled_task_manage` 的放行并入被委派面用例） | sched 仍存在，但组数从 9→6，断言的组名要换 |
+| `backend/tool/registry/permission_sched_group_test.go`（151） | **保留 + 改断言** ✅ S2（组判定消失：`scheduled_task_manage` 的放行并入被委派面用例） | sched 仍存在；组数实测为 **8**（`ro/rw/rw_session/rw_desktop/ctl/sched/adm/bash`，`ssh` 退役后 9→8），不是早期设想的 6。进一步收敛属**路由组重构**独立批次（需先定哪一族合并、对应工具图标与审查口径），S4 不擅自删有效组 |
 | `backend/tool/registry/permission_session_test.go` / `_isolation_test.go` / `_state_test.go` | **保留** ✅ S2 仍绿 | 测的是会话隔离与门状态，只改构造入参 |
 | `backend/limit/policy/policy_test.go`（`TestGroupTableShape`） | **改写** ⏳ S3 | 组表结构从"9 组 + Match"变"Effect 允许表 + 注册面声明" |
 | `backend/limit/policy/mandate_test.go` | **改写** ⏳ S3 | 判据表换成两旋钮 |
@@ -473,8 +473,8 @@ registry.Use(gate.Middleware())
 | `test/permission_config_test.go` | **改写** ✅ S2 部分（删 root 逐工具表/bash 白名单用例；被委派面改按 mandate 断言；配置键换代与告警留 S5） | 配置键换代；加"旧键忽略 + 告警一次"断言 |
 | `test/tool_meta_declaration_test.go` | **升级** ⏳ S5（S1 已落地启动期校验，测试作为双保险保留） | 从"测试期扫未分封"改为"启动期必定失败"的守门（保留测试作为双保险） |
 | `gui/frontend/dist/role-settings.test.mjs` | **删** ✅ S3c | 角色权限面板退场（同批删 `role-permission-board.test.mjs`） |
-| `gui/frontend/dist/permission-tier.test.mjs` | **改写** ⏳ S4 | 改名 `permission-profile.test.mjs`；断言四模式**不是**升序、互斥 |
-| `gui/frontend/dist/tool-permission-icon.test.mjs` | **改写** ⏳ S4 | 组集合 9→6；图标表跟着换 |
+| `gui/frontend/dist/permission-tier.test.mjs` | **改写** ✅ S4b | 已改名 `permission-profile.test.mjs`；断言四模式**不是**升序、互斥 |
+| `gui/frontend/dist/tool-permission-icon.test.mjs` | **改写** ✅ S4b | 图标按**当前 8 组**逐一钉住（含"旧 ssh 组不得残留"）；收敛到更少组留给路由组重构批次 |
 | `gui/dot_wiring_test.go`、`test/driver_ports_grade_test.go` | **保留 + 同步** ✅ S3c（端口台账 12→2 方法） | 桥方法与端口台账跟着删改 |
 
 ### 4.4 成本估算（实测标定）
