@@ -195,8 +195,8 @@ const elements = Object.fromEntries([
   "composer-file-refs", "file-button", "composer-file-picker", "composer-file-close", "composer-file-search", "composer-file-results",
   // 图片附件（拖拽 / 粘贴）：缩略图条（不打开的预览）。
   "composer-attachments",
-  // 权限 v2 S4b：四模式单选 + 「允许操作电脑」收窄开关。
-  "perm-profile-group", "allow-desktop",
+  // 权限 v2 S4b：四模式单选 + 「允许操作电脑」收窄开关 + 计划模式静态提示。
+  "perm-profile-group", "allow-desktop", "perm-plan-hint",
   "load-history", "latest-history", "interaction-modal", "interaction-risk", "interaction-title",
   "new-session-modal", "new-session-close", "new-session-task", "new-session-workspace", "new-session-back", "new-session-workspace-list", "new-session-pick-folder", "new-session-step-1", "new-session-step-2", "new-project-drafts", "new-project-create",
   "interaction-question", "interaction-preview", "interaction-diff", "interaction-options",
@@ -2935,6 +2935,8 @@ function renderPermissionControls(runtime) {
     host?.classList.toggle("is-applicable", applies);
     host?.classList.toggle("is-inactive", !applies);
   }
+  // 计划模式入口（S4b.3）：静态提示，只按当前模式显隐，不新增后端调用。
+  elements["perm-plan-hint"]?.classList.toggle("hidden", currentProfile(runtime) !== "plan");
 }
 
 // setPermissionChipsDisabled 在切模式请求在途时锁住单选，避免连点产生交错回执；

@@ -274,6 +274,9 @@
         <div class="composer-suggestion-overlay" data-main-only>
           <div id="inline-suggestions" class="command-suggestions inline-suggestions hidden" data-main-only></div>
         </div>
+        <!-- 计划模式入口（权限 v2 S4b）：静态提示，不新增后端调用。选中 plan 时
+             出现、切走即消失；显隐由 app.js 按快照 permission_profile 管理。 -->
+        <div id="perm-plan-hint" class="perm-plan-hint hidden" role="status" data-main-only>计划模式：只读提案，写入会被拒绝</div>
         <textarea id="prompt" rows="1" placeholder="描述任务，输入 / 查看命令，# 切换插件，$ 召回 Skill，@ 引用工作区文件"></textarea>
         <div class="composer-actions">
           <div class="composer-tools" data-main-only>
