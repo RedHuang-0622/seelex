@@ -35,21 +35,6 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 )
 
-// modeForTier 把会话档位（manual/edit/auto/full）折算成上游四模式。
-//
-// 档位 id 是既有持久化键（contract/dto.PermissionTier*），四个模式是产品面；
-// 映射表只有上游一份（defaultpolicy.MigrateLegacyTier），下游不再抄第二份。
-//
-// 未识别档位按 ModeConfirm（最保守的"变更前确认"）处理：档位写入侧已挡非法值，
-// 这里只是防御——拿不到用户选过的档时绝不放宽。
-func modeForTier(tier string) defaultpolicy.Mode {
-	mode, err := defaultpolicy.MigrateLegacyTier(tier)
-	if err != nil {
-		return defaultpolicy.ModeConfirm
-	}
-	return mode
-}
-
 // delegatedDenyAsk 是**被委派执行面**的策略外壳：把 Judge 的 ask 折成 deny。
 //
 // 为什么需要它（而不是依赖 Approval==nil）：执行面零审批卡是产品不变量，不能
@@ -69,17 +54,53 @@ func (p delegatedDenyAsk) Decide(ctx context.Context, call toolspermission.Call)
 	return decision
 }
 
+// desktopDeny 是**宿主策略外壳**：会话的「允许操作电脑」关着时，把声明含 Desktop
+// 效果的调用直接 deny。
+//
+// 它不是第五个模式，也不改上游判定：上游沙箱允许表里只有 full_access 含 Desktop，
+// 但产品要表达"完全访问但不操控电脑"（ModeFull + 开关关）。因此这一层在 Judge 之外
+// 收窄，与 delegatedDenyAsk 同层；组合顺序是 desktop 先于 ask→deny——Desktop 调用
+// 无论 Judge 会 allow 还是 ask，关闭时都直接拒绝，不会开卡。
+type desktopDeny struct {
+	inner toolspermission.Policy
+	decl  func(name string) (defaultpolicy.Decl, bool)
+}
+
+// Decide 实现 permission.Policy。
+func (p desktopDeny) Decide(ctx context.Context, call toolspermission.Call) toolspermission.Decision {
+	if decl, ok := p.decl(call.Name); ok && decl.Effect&defaultpolicy.Desktop != 0 {
+		return toolspermission.Decision{Outcome: toolspermission.ActionDeny, Reason: "desktop_not_allowed"}
+	}
+	return p.inner.Decide(ctx, call)
+}
+
 // judgePolicy 组装本调用的判定插件：主代理面就是 Judge，被委派面再套一层
-// "ask → deny"。
+// "ask → deny"；「允许操作电脑」关着时再外套 desktopDeny（被委派面同样受限）。
 func (state *PermissionGate) judgePolicy(sessionID string, delegated bool) toolspermission.Policy {
 	judge := defaultpolicy.Judge{
 		Decl: state.declLookup,
 		Env:  state.judgeEnv(sessionID, delegated),
 	}
+	var pol toolspermission.Policy = judge
 	if delegated {
-		return delegatedDenyAsk{inner: judge}
+		pol = delegatedDenyAsk{inner: judge}
 	}
-	return judge
+	if !state.allowDesktop(sessionID) {
+		pol = desktopDeny{inner: pol, decl: state.declLookup}
+	}
+	return pol
+}
+
+// allowDesktop 读会话的「允许操作电脑」开关：注入了读面就用注入的（组合根可覆盖），
+// 否则读本门的会话槽。两者都拿不到 = false（fail-closed）。
+func (state *PermissionGate) allowDesktop(sessionID string) bool {
+	state.mu.RLock()
+	reader := state.AllowDesktopFor
+	state.mu.RUnlock()
+	if reader != nil {
+		return reader(sessionID)
+	}
+	return state.AllowDesktopForSession(sessionID)
 }
 
 // declLookup 是"工具 → 声明"的唯一读面：优先用注册表注入的读面（静态表 + 动态
@@ -142,8 +163,9 @@ func (state *PermissionGate) judgeEnv(sessionID string, delegated bool) defaultp
 //
 //  1. 旧配置 PermissionConfig.Mode=full_access：这是文档里的"整套权限系统关闭"
 //     开关（S5 迁移前继续有效），按完全访问表达，逐字保留旧语义；
-//  2. S4 注入的模式读面（ModeFor）；
-//  3. 既有档位读面（PermissionTierFor）经 MigrateLegacyTier 折算。
+//  2. 注入的模式读面（ModeFor）——它是**唯一模式读面**；
+//  3. 未注入时按本门的会话选择折算：四模式原样、旧档位经
+//     policy.ProfileForLegacyTierMode（唯一映射实现）折成模式。
 func (state *PermissionGate) modeFor(sessionID string) defaultpolicy.Mode {
 	if state.configSnapshot().Mode == toolspermission.ModeFullAccess {
 		return defaultpolicy.ModeFull
@@ -157,12 +179,12 @@ func (state *PermissionGate) modeFor(sessionID string) defaultpolicy.Mode {
 		}
 		return defaultpolicy.ModeConfirm
 	}
-	return modeForTier(state.PermissionTierFor(sessionID))
+	return policy.ProfileForLegacyTierMode(state.PermissionProfileFor(sessionID))
 }
 
 // knobsFor 回答"这次调用按哪两个旋钮判"：
 //
-//	主代理面  会话模式（PermissionTierFor → MigrateLegacyTier → PresetFor）
+//	主代理面  会话模式（PermissionProfileFor → 四模式 / 旧档位经 ProfileForLegacyTierMode）
 //	被委派面  mandate：沙箱档取自派工单（delegatedPlane.Sandbox），Approval=never
 //
 // 被委派面的沙箱档在派发时钉死（readonly → read_only，其余 → workspace_write），
@@ -266,6 +288,9 @@ func commandArgFor(decl defaultpolicy.Decl, argsJSON string) string {
 
 // 编译期断言：被委派面的策略外壳仍是上游契约的实现。
 var _ toolspermission.Policy = delegatedDenyAsk{}
+
+// 编译期断言：桌面收窄外壳同样是上游 Policy（组合顺序变化时立刻编译失败）。
+var _ toolspermission.Policy = desktopDeny{}
 
 // 编译期钉子：Judge 必须仍是上游 Policy（声明切换时立刻编译失败）。
 var _ toolspermission.Policy = defaultpolicy.Judge{}

@@ -323,21 +323,30 @@ func (r *Runtime) FullAccessFor(sessionID string) bool {
 	return r.permission != nil && r.permission.FullAccessFor(sessionID)
 }
 
-// PermissionTier 返回进程级默认权限档位（装配/诊断面）。
-func (r *Runtime) PermissionTier() string {
+// PermissionProfile 返回进程级默认权限模式（装配/诊断面）。
+func (r *Runtime) PermissionProfile() string {
 	if r.permission == nil {
-		return dto.PermissionTierManual
+		return string(dto.PermissionProfileConfirm)
 	}
-	return r.permission.PermissionTier()
+	return r.permission.PermissionProfile()
 }
 
-// SetPermissionTierFor 按会话设置权限档位（G4 归属面）：执行门按工具调度 ctx
-// 的会话解析档位，A 会话的切档不替 B 会话放行。未识别的档位 id 报错。
-func (r *Runtime) SetPermissionTierFor(sessionID, tier string) error {
+// SetPermissionProfileFor 按会话设置权限模式（G4 归属面）：执行门按工具调度 ctx
+// 的会话解析模式，A 会话的切换不替 B 会话放行。只接受四模式 id。
+func (r *Runtime) SetPermissionProfileFor(sessionID, profile string) error {
 	if r.permission == nil {
 		return nil
 	}
-	return r.permission.SetPermissionTierFor(sessionID, tier)
+	return r.permission.SetPermissionProfileFor(sessionID, profile)
+}
+
+// SetAllowDesktopFor 按会话设置「允许操作电脑」开关（默认 false）。它不是第五个
+// 模式：关掉时判定层在 Judge 之外直接拒绝 Desktop 效果的调用。
+func (r *Runtime) SetAllowDesktopFor(sessionID string, allow bool) {
+	if r.permission == nil {
+		return
+	}
+	r.permission.SetAllowDesktopFor(sessionID, allow)
 }
 func (r *Runtime) VisibleTools(ctx context.Context) []Tool {
 	if sessionID := runtimeSessionID(ctx); sessionID != "" {

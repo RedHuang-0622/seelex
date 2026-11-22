@@ -201,9 +201,9 @@ func (p *InlineProvider) upsert(entry frameworktools.ToolEntry) {
 }
 
 // PermissionGate 是权限门控的可变状态：middleware 在注册表构造时闭包捕获
-// 它，Set/SetPermissionTier*（兼容壳 SetFullAccess*）运行时原子更新。
+// 它，Set/SetPermissionProfile*（兼容壳 SetFullAccess*）运行时原子更新。
 //
-// 权限档位（tier，full 档 = 旧的全权）是**会话级**的用户决定（application 侧
+// 权限模式（profile，full = 旧的全权）是**会话级**的用户决定（application 侧
 // 归属进 SessionUnit，G4）：执行面必须按工具调度 ctx 的会话归属解析，绝不能把
 // 它放进程级上——进程级只有一个格子有两个真实后果：
 //   - 污染：A 会话点全权 → B 会话的工具调用被静默放行（B 未同意）；
@@ -218,13 +218,16 @@ type PermissionGate struct {
 	// 角色会话 → 宿主主会话的审批归属读面（RoleSessionOwner）随权限 v2 S3b 删除：
 	// 被委派面（含角色会话）不产生审批卡，主代理面的审批会话直接用
 	// SessionFromContext 的原值。
-	// sessionTier 是会话级**权限档位**选择（键 = 会话 ID，值 = 档位 id）。空串键是
+	// sessionProfile 是会话级**权限模式**选择（键 = 会话 ID，值 = 四模式 id）。空串键是
 	// **进程级默认**（CLI -permission / 未做会话级选择的回退面）；未选择的会话回退
-	// 进程默认，不继承别的会话的档位。
+	// 进程默认，不继承别的会话的模式。
 	//
-	// 档位是旧持久化键，经 MigrateLegacyTier 折算成模式（判定只吃两旋钮）。
-	// 这里只剩一个字符串选择，不再有"按档位预构建的规则表"。
-	sessionTier map[string]string
+	// 旧档位值（manual/edit/auto/full）只在读时经 policy.ProfileForLegacyTierMode
+	// 折算（唯一映射实现）；写入只写四模式。
+	sessionProfile map[string]string
+	// sessionAllowDesktop 是会话级「允许操作电脑」开关（默认 false）。它不是第五个
+	// 模式，而是 judgePolicy 外层 desktopDeny 的判据。
+	sessionAllowDesktop map[string]bool
 	// SessionFromContext 从工具调度 ctx 提取会话归属（seelebridge 根包
 	// 注入 seelebridge 会话路由键；nil = 权限审批保持进程级空归属回退）。
 	SessionFromContext func(ctx context.Context) string
@@ -238,12 +241,15 @@ type PermissionGate struct {
 	// 的同一份 Deps 注入（toolreg.PathFactsFor），保证"判定以为它要写哪里"与
 	// "它真的写了哪里"同源。nil = 未接线：写目标的判定 fail-closed（无根即拒绝）。
 	Paths *PathFacts
-	// ModeFor 是"会话 → 上游四模式"的读面（权限 v2 S4 的迁移钩子）。
+	// ModeFor 是"会话 → 上游四模式"的**唯一模式读面**（权限 v2 M3 起）。
 	//
-	// nil = 按既有档位读面（PermissionTierFor）经 defaultpolicy.MigrateLegacyTier
-	// 折算——S2 的默认路径。S4 前端改成四模式后，由组合根注入"模式 → 会话"的读面，
-	// 旧档位映射随之退场；判定本身不变（一条 Judge）。
+	// nil = 按本门的会话选择折算：四模式原样、旧档位经 policy.ProfileForLegacyTierMode
+	// （唯一映射实现）。组合根注入时判定本身不变（一条 Judge）。
 	ModeFor func(sessionID string) defaultpolicy.Mode
+	// AllowDesktopFor 是"会话 → 是否允许操作电脑"的读面。
+	//
+	// nil = false（fail-closed）：所有 Desktop 效果的调用在 Judge 之外被拒绝。
+	AllowDesktopFor func(sessionID string) bool
 }
 
 // Set 装配权限配置与审批处理器。
@@ -272,67 +278,91 @@ func (state *PermissionGate) Set(cfg toolspermission.PermissionConfig, handler t
 //   - 主代理面的审批会话就是 SessionFromContext 的原值，不需要二次折算；
 //   - 该读面在仓库内没有任何组合根调用（grep 为 0），删除不改变运行期行为。
 
-// SetPermissionTierFor 设置指定会话的**权限档位**（空会话 ID = 进程级默认）。
-// 只影响该会话自己的工具调度，不触碰其它会话的档位。未识别的档位 id 报错且
-// **不改变**当前档位（写入侧显式失败，绝不把一次拼错静默落成 manual/full）。
-func (state *PermissionGate) SetPermissionTierFor(sessionID, tier string) error {
-	normalized, err := dto.NormalizePermissionTier(tier)
+// SetPermissionProfileFor 设置指定会话的**权限模式**（空会话 ID = 进程级默认）。
+// 只影响该会话自己的工具调度，不触碰其它会话的模式。只接受四模式 id（旧档位值
+// 由上层折算后再写）；未识别的值报错且**不改变**当前模式（写入侧显式失败，绝不把
+// 一次拼错静默落成 confirm/full）。
+func (state *PermissionGate) SetPermissionProfileFor(sessionID, profile string) error {
+	normalized, err := dto.NormalizePermissionProfile(profile)
 	if err != nil {
 		return err
 	}
 	state.mu.Lock()
-	if state.sessionTier == nil {
-		state.sessionTier = make(map[string]string)
+	if state.sessionProfile == nil {
+		state.sessionProfile = make(map[string]string)
 	}
-	state.sessionTier[sessionID] = normalized
+	state.sessionProfile[sessionID] = normalized
 	state.mu.Unlock()
 	return nil
 }
 
-// PermissionTierFor 返回指定会话生效的档位（会话级选择优先，未选择回退进程
+// SetAllowDesktopFor 设置指定会话的「允许操作电脑」开关（空会话 ID = 进程级默认）。
+// 它不改变模式；关掉时 judgePolicy 外层的 desktopDeny 直接拒绝 Desktop 调用。
+func (state *PermissionGate) SetAllowDesktopFor(sessionID string, allow bool) {
+	state.mu.Lock()
+	if state.sessionAllowDesktop == nil {
+		state.sessionAllowDesktop = make(map[string]bool)
+	}
+	state.sessionAllowDesktop[sessionID] = allow
+	state.mu.Unlock()
+}
+
+// PermissionProfileFor 返回指定会话生效的模式（会话级选择优先，未选择回退进程
 // 默认；与 middleware 同源解析，供探针/诊断读取）。
-func (state *PermissionGate) PermissionTierFor(sessionID string) string {
+func (state *PermissionGate) PermissionProfileFor(sessionID string) string {
 	state.mu.RLock()
 	defer state.mu.RUnlock()
-	return state.effectiveTierLocked(sessionID)
+	return state.effectiveProfileLocked(sessionID)
 }
 
-// PermissionTier 返回进程级默认档位（装配期捕获面；未做会话级选择的回退值）。
-func (state *PermissionGate) PermissionTier() string {
-	return state.PermissionTierFor("")
+// PermissionProfile 返回进程级默认模式（装配期捕获面；未做会话级选择的回退值）。
+func (state *PermissionGate) PermissionProfile() string {
+	return state.PermissionProfileFor("")
 }
 
-// SetFullAccess 是**兼容壳**：true → full 档、false → manual 档（进程级默认）。
+// AllowDesktopForSession 返回指定会话生效的「允许操作电脑」开关（默认 false）。
+func (state *PermissionGate) AllowDesktopForSession(sessionID string) bool {
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	if allow, ok := state.sessionAllowDesktop[sessionID]; ok {
+		return allow
+	}
+	return state.sessionAllowDesktop[""]
+}
+
+// SetFullAccess 是**兼容壳**：true → full 模式、false → confirm 模式（进程级默认）。
+// 它**不**自动打开「允许操作电脑」。
 func (state *PermissionGate) SetFullAccess(on bool) {
-	_ = state.SetPermissionTierFor("", dto.PermissionTierFromFullAccess(on))
+	_ = state.SetPermissionProfileFor("", dto.PermissionProfileFromFullAccess(on))
 }
 
-// SetFullAccessFor 是**兼容壳**：true → full 档、false → manual 档（指定会话）。
+// SetFullAccessFor 是**兼容壳**：true → full 模式、false → confirm 模式（指定会话）。
+// 它**不**自动打开「允许操作电脑」。
 func (state *PermissionGate) SetFullAccessFor(sessionID string, on bool) {
-	_ = state.SetPermissionTierFor(sessionID, dto.PermissionTierFromFullAccess(on))
+	_ = state.SetPermissionProfileFor(sessionID, dto.PermissionProfileFromFullAccess(on))
 }
 
-// FullAccess 返回进程级默认是否 full 档（兼容读面）。
+// FullAccess 返回进程级默认是否 full 模式（兼容读面）。
 func (state *PermissionGate) FullAccess() bool {
 	return state.FullAccessFor("")
 }
 
-// FullAccessFor 返回指定会话生效的档位是否等价旧 full_access（兼容读面；会话级
+// FullAccessFor 返回指定会话生效的模式是否等价旧 full_access（兼容读面；会话级
 // 选择优先，未选择回退进程默认）。
 func (state *PermissionGate) FullAccessFor(sessionID string) bool {
-	return dto.PermissionTierIsFullAccess(state.PermissionTierFor(sessionID))
+	return dto.PermissionProfileIsFullAccess(state.PermissionProfileFor(sessionID))
 }
 
-// effectiveTierLocked 解析生效的档位（调用方持锁）：会话级选择优先，未选择回退
-// 进程默认，都没有则 manual。空字符串值（未选择）与"没有条目"是同一件事。
-func (state *PermissionGate) effectiveTierLocked(sessionID string) string {
-	if tier, ok := state.sessionTier[sessionID]; ok && tier != "" {
-		return tier
+// effectiveProfileLocked 解析生效的模式（调用方持锁）：会话级选择优先，未选择回退
+// 进程默认，都没有则 confirm。空字符串值（未选择）与"没有条目"是同一件事。
+func (state *PermissionGate) effectiveProfileLocked(sessionID string) string {
+	if profile, ok := state.sessionProfile[sessionID]; ok && profile != "" {
+		return profile
 	}
-	if tier, ok := state.sessionTier[""]; ok && tier != "" {
-		return tier
+	if profile, ok := state.sessionProfile[""]; ok && profile != "" {
+		return profile
 	}
-	return dto.PermissionTierManual
+	return string(dto.PermissionProfileConfirm)
 }
 
 // Middleware 把一次工具调用接到框架 permission.Gate 上：**判定只有一个来源**

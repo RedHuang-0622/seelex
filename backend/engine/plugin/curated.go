@@ -40,6 +40,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"gopkg.in/yaml.v3"
 )
 
@@ -82,10 +83,13 @@ func curatedVerifiedLevelNames() string {
 	return CuratedVerifiedListingOnly + " / " + CuratedVerifiedFullText
 }
 
-// curatedPermissionTiers 是 preset 允许声明的权限档，与 wiring/config 的 `-permission`
-// 旗标同一组取值（manual/edit/auto/full）。档位是**宿主**给的，不是插件自带的。
+// curatedPermissionTiers 是 preset 允许声明的权限档。它是**旧插件 preset 词表**
+// （legacy: 仅读时映射）：权限 v2 M3 起产品面是四模式（confirm/auto_high/plan/full），
+// 但 plugins/curated.yaml 的既有 preset 仍写 manual/edit/auto/full；这里用 dto 的
+// legacy 常量而不是第二份字面量，后续 preset 迁移到 permission_profile 时整块删除。
 var curatedPermissionTiers = map[string]bool{
-	"manual": true, "edit": true, "auto": true, "full": true,
+	dto.PermissionTierManual: true, dto.PermissionTierEdit: true,
+	dto.PermissionTierAuto: true, dto.PermissionTierFull: true,
 }
 
 // CuratedSource 说明一条 entry 的来处：kind 是来源类型（builtin/vendored/…），

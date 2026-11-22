@@ -7,17 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/backend/limit/gate"
+	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	"github.com/RedHuang-0622/seelex/internal/winhide"
 )
 
 var (
@@ -80,9 +77,10 @@ type PromptOutcome struct {
 //
 // 入参是这一条任务的**归一后定义**（不是散装参数）：落点与装配都从它读，判据
 // 只有契约里这一份——
-//   - `SessionID` 非空 → 投递到该既有会话；空（**默认**）→ 新建会话发起；
+//   - `SessionMode=continue_task` → 投递到 `TargetSessionID` 那条**既有任务会话**
+//     （上下文与 worktree 不变）；`new_session`（**默认**）/空 → 新建会话发起；
 //   - `WorkspaceID` 非空 → 新会话装配到该工作区（项目根 + 会话记录落该项目分区）；
-//   - `PermissionTier` → 触发那次会话的权限档位（空已在归一里落成默认 full）；
+//   - `PermissionProfile` → 触发那次会话的权限模式（空已在归一里落成默认 confirm）；
 //   - `Plugins` → 这一轮的能力包装配（空 = 继承宿主当前激活插件）；
 //   - `ReasoningEffort` / `LoopLimit` → 触发那次会话的执行参数（思考强度 / 循环
 //     次数）。装配层在创建/编辑时就把默认值落进定义（默认档位的两条读数），所以
@@ -239,43 +237,6 @@ func (s *State) executeTask(t *task) {
 	s.observe()
 }
 
-// runCommand 执行白名单命令：argv 直传（不经 shell），cwd 固定，
-// 环境变量清洗（复用 security.ScrubEnvironment），带超时。
-func (s *State) runCommand(t *task) (string, error) {
-	s.mu.Lock()
-	command, ok := s.commands[t.spec.Command]
-	s.mu.Unlock()
-	if !ok {
-		return "", fmt.Errorf("命令 %q 不在白名单中", t.spec.Command)
-	}
-	if len(command.Argv) == 0 {
-		return "", fmt.Errorf("命令 %q 未配置可执行参数", command.Key)
-	}
-	timeout := command.TimeoutSec
-	if timeout <= 0 {
-		timeout = scheduledDefaultTimeout
-	}
-	runCtx, cancel := context.WithTimeout(s.ctx, time.Duration(timeout)*time.Second)
-	defer cancel()
-	execCmd := exec.CommandContext(runCtx, command.Argv[0], command.Argv[1:]...)
-	winhide.Apply(execCmd)
-	execCmd.Dir = command.WorkingDir
-	execCmd.Env = security.ScrubEnvironment(os.Environ())
-	security.ConfigureHiddenCommand(execCmd)
-	output, err := execCmd.CombinedOutput()
-	if err != nil {
-		message := fmt.Sprintf("命令 %q 退出失败: %v", command.Key, err)
-		if strings.TrimSpace(string(output)) != "" {
-			message += "\n" + tailText(string(output), scheduledResultTail)
-		}
-		return "", errors.New(message)
-	}
-	return string(output), nil
-}
-
-// runPrompt 调用注入的执行器触发一次 agent 会话（扩展点）：执行器按
-// "sessionID 空 = 新建会话（默认）/ 非空 = 投递既有会话"这条唯一判据落点，
-// 并把实际落点会话号随结果回传。
 func (s *State) runPrompt(t *task) (string, string, error) {
 	s.mu.Lock()
 	executor := s.executor
@@ -450,9 +411,9 @@ func (s *State) normalizeSpec(spec ScheduledTaskSpec) (normalizedSpec, error) {
 	default:
 		return normalizedSpec{}, fmt.Errorf("未知任务类型 %q", spec.Kind)
 	}
-	// 装配（触发那次会话/那一轮用什么权限档位与能力包）：档位空 = 默认 full，
+	// 装配（触发那次会话/那一轮用什么权限模式与能力包）：模式空 = 默认 confirm，
 	// 插件空 = 继承宿主；两者的非法取值都在这里显式拒绝（不静默降级、不静默去重）。
-	tier, err := scheduledPermissionTier(spec.PermissionTier)
+	profile, err := scheduledPermissionProfile(spec.PermissionProfile, spec.PermissionTier)
 	if err != nil {
 		return normalizedSpec{}, err
 	}
@@ -472,6 +433,12 @@ func (s *State) normalizeSpec(spec ScheduledTaskSpec) (normalizedSpec, error) {
 	if spec.LoopLimit < 0 {
 		return normalizedSpec{}, fmt.Errorf("循环次数不能为负（收到 %d）", spec.LoopLimit)
 	}
+	// 落点模式与目标会话：new_session（默认）每次新开；continue_task 继续既有任务
+	// 会话。旧定义只写 SessionID 时按 continue_task 归一（行为与历史一致）。
+	sessionMode, targetSessionID, err := normalizeScheduledSession(spec)
+	if err != nil {
+		return normalizedSpec{}, err
+	}
 	return normalizedSpec{
 		spec: ScheduledTaskSpec{
 			Name: name, Kind: spec.Kind, Interval: spec.Interval,
@@ -480,7 +447,8 @@ func (s *State) normalizeSpec(spec ScheduledTaskSpec) (normalizedSpec, error) {
 			RunAt:   spec.RunAt,
 			Command: strings.TrimSpace(spec.Command), Prompt: strings.TrimSpace(spec.Prompt),
 			SessionID: strings.TrimSpace(spec.SessionID), WorkspaceID: strings.TrimSpace(spec.WorkspaceID),
-			PermissionTier: tier, Plugins: plugins,
+			SessionMode: sessionMode, TargetSessionID: targetSessionID,
+			PermissionProfile: profile, Plugins: plugins,
 			ReasoningEffort: effort, LoopLimit: spec.LoopLimit,
 			Enabled: spec.Enabled,
 		},
@@ -489,16 +457,21 @@ func (s *State) normalizeSpec(spec ScheduledTaskSpec) (normalizedSpec, error) {
 	}, nil
 }
 
-// scheduledPermissionTier 归一任务声明的权限档位：空 = **默认 full access**。
+// scheduledPermissionProfile 归一任务声明的权限模式：空 = **默认 confirm**。
 //
-// 为什么与主会话的默认相反（主会话"空 = 手动"）：定时任务在后台跑，没有人在
-// 审批弹窗上点"同意"——默认手动等于每次触发都卡死在一次永远没人回答的审批上。
-// 这个默认只落在**这次任务新建的会话**上，不改进程默认档位、不影响其它会话。
-func scheduledPermissionTier(raw string) (string, error) {
-	if strings.TrimSpace(raw) == "" {
-		return dto.PermissionTierFull, nil
+// 为什么与"后台没人审批"不冲突：confirm 只让变更类动作走审批、只读免问；定时任务
+// 若声明 full 是用户显式选择。默认不再 full——"没人可问"不等于"全放行"。
+// 旧记录只有 permission_tier 时按同一映射（policy.ResolveProfileValue）读成模式。
+func scheduledPermissionProfile(profile, legacyTier string) (string, error) {
+	raw := strings.TrimSpace(profile)
+	if raw == "" {
+		raw = strings.TrimSpace(legacyTier) // legacy: 仅读时映射
 	}
-	return dto.NormalizePermissionTier(raw)
+	resolved, ok := policy.ResolveProfileValue(raw)
+	if !ok {
+		return "", &dto.PermissionProfileError{Profile: raw}
+	}
+	return resolved, nil
 }
 
 // applyDefinition 把归一后的定义写进任务本体与它的状态快照（创建、编辑、冷启动
@@ -520,8 +493,10 @@ func (t *task) applyDefinition(definition normalizedSpec, nextRun time.Time) {
 	status.Command = definition.spec.Command
 	status.Prompt = definition.spec.Prompt
 	status.SessionID = definition.spec.SessionID
+	status.SessionMode = definition.spec.SessionMode
+	status.TargetSessionID = definition.spec.TargetSessionID
 	status.WorkspaceID = definition.spec.WorkspaceID
-	status.PermissionTier = definition.spec.PermissionTier
+	status.PermissionProfile = definition.spec.PermissionProfile
 	status.Plugins = append([]string(nil), definition.spec.Plugins...)
 	status.ReasoningEffort = definition.spec.ReasoningEffort
 	status.LoopLimit = definition.spec.LoopLimit
@@ -729,8 +704,9 @@ func (t *task) statusSnapshot() ScheduledTaskStatus {
 		StartClock: t.status.StartClock, StartWeekday: t.status.StartWeekday,
 		RunAt: t.status.RunAt, OneShot: t.status.OneShot,
 		Prompt: t.status.Prompt, SessionID: t.status.SessionID,
+		SessionMode: t.status.SessionMode, TargetSessionID: t.status.TargetSessionID,
 		WorkspaceID: t.status.WorkspaceID, LastSessionID: t.status.LastSessionID,
-		PermissionTier: t.status.PermissionTier, Plugins: append([]string(nil), t.status.Plugins...),
+		PermissionProfile: t.status.PermissionProfile, Plugins: append([]string(nil), t.status.Plugins...),
 		ReasoningEffort: t.status.ReasoningEffort, LoopLimit: t.status.LoopLimit,
 		Enabled: t.status.Enabled, Running: t.status.Running,
 		NextRunAt: t.status.NextRunAt, LastRunAt: t.status.LastRunAt,

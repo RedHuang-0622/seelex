@@ -5,11 +5,14 @@ package policy
 
 // policy.go —— 路由组表（遗留判据的**词表**部分）。
 //
-// 权限 v2 S3b（2026-11-22）之后，本包只剩两类仍被消费的事实：
+// 权限 v2 M3（2026-11-22）之后，本包只剩两类仍被消费的事实：
 //
 //	路由组表  DefaultPermissionGroupList：工具名 → 组（LMRW）。仍是工具面目录
 //	          （前端图标 / ToolPermissionGroups）与执行分类的读面，随前端在 S4 退场。
-//	档位读面  PermissionTierFor → MigrateLegacyTier：旧持久化键 → 四模式的映射。
+//	旧档位映射 ProfileForLegacyTier / ResolveProfileValue（profile_migrate.go）：
+//	          旧持久化键与旧定时任务记录 → 四模式的**唯一**映射实现。
+//
+// 已删除（M3）：档位目录与预设表（DefaultPermissionTiers / TierPreset / tierPresets）。
 //
 // 已删除（S3a）：主体类与主体授权表（root/sub/emp_ro/emp_rw、emp_<角色> 主体）、
 // 逐格位授权、权限向量的展开（组 → 位）、位覆盖读法、

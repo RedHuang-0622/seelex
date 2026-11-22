@@ -27,7 +27,7 @@ func (port SessionPort) rolePermissionStore() *storerole.PermissionStore {
 
 // rolePermissionProject 解析会话归属的项目（登记的键是 (项目, 角色)）。
 //
-// 与 SetSessionMeta / SetSessionPermissionTier 同一条解析（granular 的
+// 与 SetSessionMeta / SetSessionPermissionProfile 同一条解析（granular 的
 // ResolveProjectForSession）：归属按"数据实际所在"定位，不按当前活跃写作用域猜。
 func (port SessionPort) rolePermissionProject(sessionID string) string {
 	if port.Manager == nil {

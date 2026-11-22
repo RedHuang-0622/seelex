@@ -36,6 +36,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"gopkg.in/yaml.v3"
 )
 
@@ -240,7 +241,7 @@ func upsertCuratedLocalPreset(document string, localPlugins []string) (string, e
 	preset := CuratedPreset{
 		Name:           CuratedLocalPreset,
 		Description:    "本机自建插件的装配路径（运行期发现后自动登记；不随发行包）",
-		PermissionTier: "manual",
+		PermissionTier: dto.PermissionTierManual,
 		Plugins:        append([]string(nil), localPlugins...),
 		Pending:        []CuratedPending{},
 	}

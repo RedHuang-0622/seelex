@@ -374,10 +374,11 @@ func (port memoryToolPort) Load(ctx context.Context, scope string) (storememory.
 
 // ScheduledPromptExecutor 是定时提示词任务的执行器。落点与装配都从任务定义读
 // （唯一一份判据在调度器契约里，本函数只实现它）：
-//   - SessionID 非空 → 投递到那个既有会话（显式绑定）；
-//   - SessionID 空（默认）→ **新建会话**发起，WorkspaceID 非空时把新会话装配到
-//     该工作区（项目根 + 会话绑定）；
-//   - PermissionTier / Plugins → 触发那次会话的权限档位与这一轮的能力包装配
+//   - `SessionMode=continue_task` → 投递到 `TargetSessionID` 那条**既有任务会话**
+//     （保持它的上下文与 worktree；归一后 target 一定非空）；
+//   - 其余（`new_session`，**默认**）→ **新建会话**发起，WorkspaceID 非空时把新会话
+//     装配到该工作区（项目根 + 会话绑定）；
+//   - PermissionProfile / Plugins → 触发那次会话的权限模式与这一轮的能力包装配
 //     （走 application.AssembleScheduledRun，两条路径共用）。
 //
 // 新建路径落到 application.StartScheduledSession：新会话在后台跑，不切用户的视图
@@ -389,7 +390,14 @@ func (port memoryToolPort) Load(ctx context.Context, scope string) (storememory.
 func ScheduledPromptExecutor(app *application.Service) assemble.ScheduledPromptExecutor {
 	components := appassembly.ComponentsFor(app)
 	return func(ctx context.Context, task assemble.ScheduledTaskSpec) (assemble.ScheduledPromptOutcome, error) {
-		if bound := strings.TrimSpace(task.SessionID); bound != "" {
+		// 落点判据只有一条（normalizeSpec 已把模式与目标会话归一）：continue_task
+		// 复用那条既有任务会话；其余一律新开。
+		if dto.ScheduledSessionMode(strings.TrimSpace(task.SessionMode)) == dto.ScheduledSessionModeContinue {
+			bound := strings.TrimSpace(task.TargetSessionID)
+			if bound == "" {
+				return assemble.ScheduledPromptOutcome{},
+					errors.New("定时任务落点模式为 continue_task，但没有目标会话（target_session_id）")
+			}
 			// 显式绑定会话：装配同样落到那个会话（任务声明什么，就用什么跑）。
 			assembled, err := components.Runtime.ScheduledRun.AssembleScheduledRun(ctx, bound, task)
 			if err != nil {
