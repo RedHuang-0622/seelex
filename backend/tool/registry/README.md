@@ -837,8 +837,6 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func (p *InlineProvider) Tools() []frameworktools.ToolEntry` — Tools 返回全部内联工具（只读拷贝）。
 - `func (p *InlineProvider) upsert(entry frameworktools.ToolEntry)`
 - `func (state *PermissionGate) Set(cfg toolspermission.PermissionConfig, handler toolspermission.ApprovalHandler)` — Set 装配权限配置与审批处理器（只保存快照；Checker 壳已在 S3b 删除）。
-- `func (state *PermissionGate) SetRoleSessionOwnerResolver(resolver func(sessionID string) (string, bool))` — SetRoleSessionOwnerResolver 注入"角色会话（员工/评审者）→ 宿主主会话"的读面：
-- `func (state *PermissionGate) approvalSessionFor(sessionID string) string` — approvalSessionFor 把调用会话折算成**审批呈现归属**：注入了读面且命中时用宿主
 - `func (state *PermissionGate) SetPermissionTierFor(sessionID, tier string) error` — SetPermissionTierFor 设置指定会话的**权限档位**（空会话 ID = 进程级默认）。
 - `func (state *PermissionGate) PermissionTierFor(sessionID string) string` — PermissionTierFor 返回指定会话生效的档位（会话级选择优先，未选择回退进程
 - `func (state *PermissionGate) PermissionTier() string` — PermissionTier 返回进程级默认档位（装配期捕获面；未做会话级选择的回退值）。

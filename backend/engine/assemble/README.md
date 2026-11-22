@@ -263,14 +263,17 @@ Deps 闭包或端口接口注入（`node.Coordinator`、`fork.Tool`、`tools.Rou
    `PlanNodeEvent`，订阅者（Application）实时更新 Plan 状态与前端快照。
 6. `Shutdown` 关闭 MCP、账号池和后台资源。
 
-权限门始终保存一份 `manual` 基线表。主会话档位是**权限向量预设**（`backend/limit/policy/tiers.go:TierVector`）：
-向量授予对应组位，`deny` 不受档位影响，因此 `rm -rf` 根目录、
-`dd if=* of=*`、`mkfs*` 在任何档位下都保持硬拦。`Runtime.SetPermissionTierFor(sessionID, tier)`
-按会话切换 `manual` / `edit` / `auto` / `full`；`full` 档的执行门短路**只对 root 主体成立**
-（`class == root`），所以子代理与员工不会因为主会话切到 full 而被连带放行，它们仍走
-审批提权。`SetFullAccess*` / `FullAccessFor` 保留为兼容壳（`true ⇔ full`、`false ⇔ manual`），
-`Runtime.FullAccess()` 仍可作为 `full` 档的派生读面。即使 CLI 以 `-permission full` 启动，
-composition root 也先装配 `manual` 规则和审批桥，再打开覆盖层，因此 GUI 可以安全切回。
+权限 v2（S2）起判定只有一份：`backend/tool/registry` 的 `PermissionGate` 把
+`permission.Gate.Policy` 设为上游 `defaultpolicy.Judge`（`Enforcer` 置 nil），
+`Env` 的可写根 / 目标解析由本包注入（`toolreg.PathFactsFor(r.scopedToolsDeps())`，
+与工具 handler 同一份 `ProjectScope` + `resolveScopedPath`）。主会话档位
+（`manual` / `edit` / `auto` / `full`）经 `MigrateLegacyTier` 折成四模式；旧配置
+`permission.mode: full_access`（"整套权限系统关闭"）仍按完全访问生效。
+`Runtime.SetPermissionTierFor(sessionID, tier)` 按会话切换；`full` 只对主代理面生效，
+被委派面（subagent / teammate / worker）按派发 mandate（`workspace_write × never` +
+worktree 根）判定，越界直接拒绝、零审批卡。`SetFullAccess*` / `FullAccessFor` 保留为
+兼容壳（`true ⇔ full`、`false ⇔ manual`）。**过渡期注意**：旧的组表 / 主体表 / 档位向量 /
+规则表已不参与判定（S3 删除），因此 `permission.rules` 里的 deny/ask 在 S2 期间是惰性的。
 
 主 Session 可通过 `AttachHistoryRouter` 独立装配 `store.DurableHistory`；指定恢复 ID 时 `NewMainSessionWithID` 同时用它作为框架 Session identity 和 durable key。该路径不读取或覆盖 `SessionContextStore` 的 application state blob。
 
@@ -1233,8 +1236,6 @@ content never enters engine history, the visible conversation, or storage.
 
 ### runtime_role_user_spaces.go
 
-- `func (r *Runtime) SetRoleUserSpacesProvider(provider func(sessionID, role string) []string)` — SetRoleUserSpacesProvider 注入“角色在远端用户空间允许访问的路径”读面。
-- `func (r *Runtime) roleUserSpacesFor(sessionID, role string) []string`
 
 ### runtime_routing_notice_test.go
 
@@ -1712,6 +1713,10 @@ content never enters engine history, the visible conversation, or storage.
 
 - `func TestNewRuntimeToleratesInvalidAccountsConfig(t *testing.T)` — TestNewRuntimeToleratesInvalidAccountsConfig 保证 accounts.yaml 损坏时
 
+### runtime_tool_decl.go
+
+- `func (r *Runtime) ValidateToolDeclarations() error` — ValidateToolDeclarations 是权限 v2（S1）的**启动门禁**：每个已注册工具都必须
+
 ### runtime_tool_failure_test.go
 
 - `func TestRoleToolHookCancelsAtWorkItemFailureThreshold(t *testing.T)`
@@ -1721,12 +1726,7 @@ content never enters engine history, the visible conversation, or storage.
 
 - `func (a mcpRegistryAdapter) Unregister(name string) error`
 - `func (a mcpRegistryAdapter) Register(provider frameworktools.ToolProvider) error`
-- `func (r *Runtime) SetPermissionConfig(cfg toolspermission.PermissionConfig, handler toolspermission.ApprovalHandler)` — SetPermissionConfig 安装权限门控：Mode + Groups + Subjects + Rules + ApprovalHandler。
-- `func (r *Runtime) SetRoleSessionPolicyResolver(resolver func(sessionID string) (string, bool))` — SetRoleSessionPolicyResolver 注入"角色会话（员工）→ ToolsPolicy"的读面：权限门据此
-- `func (r *Runtime) SetRolePermissionVectorResolver(resolver func(sessionID, role string) ([]string, bool, error))` — SetRolePermissionVectorResolver 注入 (会话, 角色) → **生效权限向量**的读面：
-- `func (r *Runtime) SetRoleSessionOwnerResolver(resolver func(sessionID string) (string, bool))` — SetRoleSessionOwnerResolver 注入"角色会话（员工/评审者）→ 宿主主会话"的读面：
-- `func (r *Runtime) AssignEmployeePermissions(roles []dto.RoleSpec) error` — AssignEmployeePermissions 实现 contract.EmployeePermissionPort：在**装配期**把
-- `func (r *Runtime) EmployeePermissions() []toolreg.EmployeePermission` — EmployeePermissions 读回装配期分配过的员工权限（巡检/诊断面）。
+- `func (r *Runtime) SetPermissionConfig(cfg toolspermission.PermissionConfig, handler toolspermission.ApprovalHandler)` — SetPermissionConfig 安装权限门控：保存配置快照与审批处理器（判定只读 Mode，规则表层已在 S3b 删除）。
 - `func (r *Runtime) ToolPermissionGroups() map[string]string` — ToolPermissionGroups 返回「工具名 → 权限组」目录读数（contract
   的 toolPermissionGroupsSource 能力面，经 ToolPermissionGroupsFor 取值）：
 - `func (r *Runtime) bashDiagnosticMiddleware() frameworktools.Middleware` — bashDiagnosticMiddleware marks entry to and exit from the framework tool
@@ -1756,31 +1756,10 @@ content never enters engine history, the visible conversation, or storage.
 
 - `func TestFrameworkMCPValidation(t *testing.T)`
 - `func TestRuntimeBuiltinsAndMCPEmptyState(t *testing.T)`
+- `func TestUndeclaredToolFailsAtStartup(t *testing.T)` — TestUndeclaredToolFailsAtStartup 是权限 v2（S1）的 fail-closed 判据：
+- `func TestRegisteredToolsAllDeclared(t *testing.T)` — TestRegisteredToolsAllDeclared 是上一条的对照：真实已装配的静态工具面
 - `func TestRuntimeProjectScopedToolsUseBoundProject(t *testing.T)`
 - `func hasSuitableBash() bool` — hasSuitableBash 报告是否存在可供 bash 工具使用的 POSIX bash（固定 Git 路径
-
-### runtime_transport.go
-
-- `func (r *Runtime) sessionWorkspaceID(sessionID string) string` — sessionWorkspaceID 返回会话绑定的工作区 ID（未绑定 = ""，即"没有项目归属"）。
-- `func (r *Runtime) transportSelector() frameworktools.MetaMiddleware` — transportSelector 装配传输中间件（**两段共用一份**；见 registry 的 transport_decision.go）。
-- `func transportEnabled() bool` — transportEnabled 报告这台宿主是否具备 SSH 执行能力（装配级开关）。
-- `func (r *Runtime) sshEndpointForProject(projectID string) (toolreg.SSHEndpoint, bool, error)` — sshEndpointForProject 读项目连接配置里的 SSH 端点（口令永远读不到，也不需要）。
-- `func (r *Runtime) transportEnvironmentForEnv(projectID, env string) (toolreg.TransportEnvironment, bool, error)` — transportEnvironmentForEnv 按会话固定环境名读项目环境表里的执行面。
-- `func (r *Runtime) SetSessionSSHEnvResolver(resolver func(sessionID, projectID string) string)` — SetSessionSSHEnvResolver 注入"会话当前环境"读面（装配期调用一次；nil = 没有缺省）。
-- `func (r *Runtime) sessionSSHEnvFor(sessionID string) string` — sessionSSHEnvFor 读会话当前限定的环境名（空 = 没有缺省）。
-- `func (r *Runtime) SetWorkspaceEnvironmentPort(port contract.WorkspaceEnvironmentPort)` — SetWorkspaceEnvironmentPort 注入项目连接/环境表读面（装配期调用一次）。
-- `func (r *Runtime) workspaceEnvironmentPort() contract.WorkspaceEnvironmentPort` — workspaceEnvironmentPort 读注入的环境表读面（nil = 未装配）。
-- `func (r *Runtime) workspaceConnectionPort() contract.WorkspaceConnectionPort` — workspaceConnectionPort 读注入的连接读面（同一份端口的窄视图）。
-- `func sshEndpoint(connection model.WorkspaceConnection) (toolreg.SSHEndpoint, bool, error)` — sshEndpoint 把连接配置折成选择器要的窄形状。
-- `func proberVerdict(prober *seelessh.Prober) func(context.Context, string, toolreg.SSHEndpoint) (toolreg.TransportProbeVerdict, bool)` — proberVerdict 把探针缓存的读面接到选择器（未探 = ok=false，选择器不替人探）。
-- `func probeNow(prober *seelessh.Prober) func(context.Context, string, toolreg.SSHEndpoint) toolreg.TransportProbeVerdict` — probeNow 是"显式指名者付的探测费"。
-- `func probeVerdict(result seelessh.ProbeResult) toolreg.TransportProbeVerdict` — probeVerdict 把探针结论翻成选择器词表（分类词表只有 ssh 包一份）。
-- `func dialSSH(_ context.Context, projectID string, endpoint toolreg.SSHEndpoint) (toolreg.Transport, error)` — dialSSH 是建连面：只在探针通过之后被调用。
-- `func sshSpecFor(projectID string, endpoint toolreg.SSHEndpoint) seelessh.Spec` — sshSpecFor 由端点折出一次连接的 Spec。
-
-### runtime_transport_remote_root_test.go
-
-- `func TestSSHEndpointCarriesRemoteRoot(t *testing.T)`
 
 ### runtime_unit_record_identity_test.go
 
@@ -1820,16 +1799,6 @@ content never enters engine history, the visible conversation, or storage.
 - `func textMessage(role, text string) types.Message`
 - `func TestWorkItemExecutionIsTheSingleProgressAndTranscriptRead(t *testing.T)` — TestWorkItemExecutionIsTheSingleProgressAndTranscriptRead 钉住 WorkItem 详情与
 - `func ptrText(value string) *string`
-
-### ssh_env_endpoint_test.go
-
-- `func (port *fakeEnvironmentPort) WorkspaceEnvironments(string) ([]model.WorkspaceEnvironmentInfo, string, error)`
-- `func (port *fakeEnvironmentPort) SetWorkspaceEnvironment(string, string, model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error)`
-- `func (port *fakeEnvironmentPort) DeleteWorkspaceEnvironment(string, string) error`
-- `func (port *fakeEnvironmentPort) SetDefaultWorkspaceEnvironment(string, string) error`
-- `func TestTransportEnvironmentForEnvResolvesNamedEnvironment(t *testing.T)`
-- `func TestTransportEnvironmentForEnvSkipsTableWhenEnvEmpty(t *testing.T)`
-- `func TestTransportEnvironmentForEnvWithoutPortIsNotConfigured(t *testing.T)`
 
 ### stage_preview_judgment_test.go
 

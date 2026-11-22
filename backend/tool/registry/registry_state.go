@@ -215,19 +215,9 @@ type PermissionGate struct {
 	handler toolspermission.ApprovalHandler
 	// cfg 是最近一次 Set 的权限配置快照（判定只读其中的 Mode）。
 	cfg toolspermission.PermissionConfig
-	// RoleSessionOwner 把"角色会话（员工/评审者）"折算成**宿主主会话**：审批请求按
-	// 宿主主会话归属呈现，复用现有审批面板（视图单格 + 目录 awaiting_approval +
-	// 会话快照），而不是落在一个没有面板的角色会话号上。
-	//
-	// 2026-11-22 起**被委派执行面零人类审批**（sub/emp_* 越界直接拒绝），因此员工
-	// 权限题不再有"需要人类点头"的调用点；这条折算只剩 root/剩余审批面的归属语义。
-	// 禁止把它重新变成"把 worker 的权限题搬给宿主判、再回传"的通道（那条路会污染
-	// 父上下文）。
-	//
-	// 由组合根（main.go，读角色注册表反查索引）注入；nil = 审批按调用会话原样归属。
-	// 它只影响**审批呈现归属**，不影响主体判定（判定读 SessionFromContext 的原始
-	// 会话号），因此"审批在哪个面板弹"与"按谁判"是两件互不干扰的事。
-	RoleSessionOwner func(sessionID string) (string, bool)
+	// 角色会话 → 宿主主会话的审批归属读面（RoleSessionOwner）随权限 v2 S3b 删除：
+	// 被委派面（含角色会话）不产生审批卡，主代理面的审批会话直接用
+	// SessionFromContext 的原值。
 	// sessionTier 是会话级**权限档位**选择（键 = 会话 ID，值 = 档位 id）。空串键是
 	// **进程级默认**（CLI -permission / 未做会话级选择的回退面）；未选择的会话回退
 	// 进程默认，不继承别的会话的档位。
@@ -274,41 +264,13 @@ func (state *PermissionGate) Set(cfg toolspermission.PermissionConfig, handler t
 //   - 角色会话 → ToolsPolicy 的反查读面没有消费者（角色回合/teammate 回合按构造
 //     用 WithDelegatedExecution 把派工单带进 ctx）。
 
-// SetRoleSessionOwnerResolver 注入"角色会话（员工/评审者）→ 宿主主会话"的读面：
-// 越权提权的审批按宿主主会话归属呈现在**现有审批面板**上（不新建面板、不改 UI）。
+// 角色会话 → 宿主主会话的审批归属读面（SetRoleSessionOwnerResolver /
+// approvalSessionFor / PermissionGate.RoleSessionOwner）随权限 v2 S3b 删除：
 //
-// 为什么必须折算（不是锦上添花）：角色会话（`goal-a2a-pm` / `advisor:<main>`）不是
-// 用户视图里的会话，application 侧的审批归属（observeInteraction）只把"视图会话
-// （或空归属）"的待批镜像进单格 Interaction——角色会话的待批既进不了单格，也没有
-// 对应的会话单元承载 awaiting_approval，于是对宿主**完全不可见**，只能等审批超时
-// 被拒。折算到宿主主会话后，面板/目录/会话快照三条既有读面原样复用。
-//
-// 传 nil = 审批按调用会话原样归属（旧行为；未接反查索引的宿主/桩不因此改变语义）。
-func (state *PermissionGate) SetRoleSessionOwnerResolver(resolver func(sessionID string) (string, bool)) {
-	state.mu.Lock()
-	state.RoleSessionOwner = resolver
-	state.mu.Unlock()
-}
-
-// approvalSessionFor 把调用会话折算成**审批呈现归属**：注入了读面且命中时用宿主
-// 主会话，否则原样返回调用会话——"查不到归属"要知道这不是"没有会话"，按会话归属
-// 的既有行为必须保持（后台会话待批仍按自己的会话归属，不冒充别人的）。
-func (state *PermissionGate) approvalSessionFor(sessionID string) string {
-	if strings.TrimSpace(sessionID) == "" {
-		return ""
-	}
-	state.mu.RLock()
-	resolver := state.RoleSessionOwner
-	state.mu.RUnlock()
-	if resolver == nil {
-		return sessionID
-	}
-	owner, ok := resolver(sessionID)
-	if !ok || strings.TrimSpace(owner) == "" {
-		return sessionID
-	}
-	return strings.TrimSpace(owner)
-}
+//   - 被委派面（sub / 角色会话 / teammate，含继承档）零人类审批，越界直接拒绝，
+//     不会开出需要呈现归属的审批卡；
+//   - 主代理面的审批会话就是 SessionFromContext 的原值，不需要二次折算；
+//   - 该读面在仓库内没有任何组合根调用（grep 为 0），删除不改变运行期行为。
 
 // SetPermissionTierFor 设置指定会话的**权限档位**（空会话 ID = 进程级默认）。
 // 只影响该会话自己的工具调度，不触碰其它会话的档位。未识别的档位 id 报错且
@@ -379,9 +341,8 @@ func (state *PermissionGate) effectiveTierLocked(sessionID string) string {
 // 人类审批处理器（主代理面用；被委派面不装）、会话级档位/模式。
 //
 // 会话归属与执行面随调度 ctx 透出：会话 ID 走 WithSessionID（审批请求据此路由回
-// 正确会话视图），粗粒度主体走 WithEngine（框架的 Engine id；权限 v2 不再按主体
-// 判定，它只保留给框架的审批/控制类语义）。会话 ID 在写进 ctx 前先按 RoleSessionOwner
-// 折算成宿主主会话（角色会话没有自己的审批面板）。
+// 正确会话视图，值就是 SessionFromContext 的原值），粗粒度主体走 WithEngine（框架
+// 的 Engine id；权限 v2 不再按主体判定，它只保留给框架的审批/控制类语义）。
 //
 // 全权/模式按调用 ctx 的会话归属解析（A 会话的选择不替 B 会话放行）：模式是用户
 // 的显式决定，不允许越会话传播。
@@ -396,12 +357,10 @@ func (state *PermissionGate) Middleware(approvalTimeout time.Duration) framework
 			// engine id（审批归属/控制类语义），与判定无关——判定只吃声明 + 两旋钮。
 			subject := permissionPlaneSubject(ctx, delegated)
 			ctx = toolspermission.WithEngine(ctx, toolspermission.Engine(subject))
-			// 会话归属只供**审批呈现**使用：角色会话（员工/评审者）折算到宿主主会话
-			// （见 RoleSessionOwner），因此越权提权弹在宿主的面板上，而不是一个没有
-			// 面板的角色会话号上。判定读的是 SessionFromContext 的原始会话（telemetry
-			// 键），所以"按谁判"与"审批弹在哪"互不干扰。
-			if approvalSessionID := state.approvalSessionFor(sessionID); approvalSessionID != "" {
-				ctx = toolspermission.WithSessionID(ctx, approvalSessionID)
+			// 会话归属只供**审批呈现**使用：主代理面的审批会话就是调用会话原值；
+			// 被委派面不装 Approval（见 gate），因此这里不需要任何折算。
+			if strings.TrimSpace(sessionID) != "" {
+				ctx = toolspermission.WithSessionID(ctx, sessionID)
 			}
 			// 判定吃**原始参数 JSON** 与**原始簇属**：权限 v2 的 Env 按声明里的
 			// PathArgs 抽目标、按 Effect 读 command 入参（permission_judge.go）；

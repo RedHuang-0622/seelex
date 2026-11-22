@@ -56,19 +56,9 @@ func (r *Runtime) SetPermissionConfig(cfg toolspermission.PermissionConfig, hand
 // "生效向量"（见 backend/tool/registry/permission_judge.go 的两旋钮）。向量的
 // 持久化与展示面（会话级角色登记、设置面板）仍在 application/policy。
 
-// SetRoleSessionOwnerResolver 注入"角色会话（员工/评审者）→ 宿主主会话"的读面：
-// 员工/评审者越权提权的审批按宿主主会话归属，复用**现有审批面板**（视图单格 +
-// 目录 awaiting_approval + 会话快照），而不是弹在一个用户看不见的角色会话号上。
-//
-// 不折算的后果是可复现的：继承全量工具的员工一旦撞上"规则要求问人"的工具
-// （write_file / edit_file / bash / adm 组 / 共享外设），审批请求没有面板承载，
-// 调用只能等到审批超时被拒——员工因此事实上拿不到 sudo 口令。
-// nil = 审批按调用会话原样归属（旧行为）。
-func (r *Runtime) SetRoleSessionOwnerResolver(resolver func(sessionID string) (string, bool)) {
-	if r.permission != nil {
-		r.permission.SetRoleSessionOwnerResolver(resolver)
-	}
-}
+// SetRoleSessionOwnerResolver 已随权限 v2 S3b 删除：被委派面（含角色会话）零人类
+// 审批，主代理面的审批会话就是调用会话原值，不再需要"角色会话 → 宿主主会话"的
+// 呈现归属折算。持久化/展示面属 S3c 的角色权限面板链。
 
 // ToolPermissionGroups 返回「工具名 → 权限组」目录读数（contract
 // 的 toolPermissionGroupsSource 能力面，经 ToolPermissionGroupsFor 取值）：
