@@ -56,7 +56,7 @@ Snapshot/Event，会话归属由 application 投递端判定，TUI 不自行判�
 | `stream.go` | Application event 到 Tea message 的桥接。 |
 | `driver_client.go` | split 形态的驱动客户端：`session.snapshot/history`、`turn.on/off`、`interaction.answer`、`execution.subagent_list` 投影到 TUI 依赖；视图缓存复用 `driver/boardview`。 |
 | `driver_events.go` | hub 推送帧到 TUI 事件通道的唯一投影：`event/gap`、回合运行态与帧日志。 |
-| `driver_deps.go` | 把组合根交来的统一端口折成 `Dependencies`；未上线的补全/档位等格显式报原因。 |
+| `driver_deps.go` | 把组合根交来的统一端口折成 `Dependencies`；未上线的补全/权限模式等格显式报原因。 |
 | `dialog.go` | Interaction/account/session 等选择面板。 |
 | `plan.go` | 按 Effort 和终端宽度渲染 Plan 生命周期。high/max 渲染行数受 `PlanPanelHeight` 预算硬约束（P2 修复：节点树先展开成行清单，超预算折叠成"另有 N 条"，label 超宽按主列宽截断）。 |
 | `goalteam.go` | 目标治理（Alt+G）与团队看板（Alt+T）的只读面板：投影 + 面板键 + 团队读面的异步取值。Agent Team 成员表读面已随退场删除（2026-10-12 J-1a）。注意力四层判据（🔔/⟳/✔/·）也在这里：`attentionTierOf` 一族是唯一判据，团队看板与侧栏共用。 |
@@ -488,8 +488,9 @@ go test ./tui/... -count=1
 - `func DriverDependencies(ports DriverPortSet, options DriverOptions) (Dependencies, *DriverClient)` — 建立驱动客户端与界面依赖表。
 - `func driverUnwiredReason(grid, owner, next string) string` — 生成未接线能力的统一原因。
 - `func (u driverUnwiredCompletion) Suggestions(context.Context, string) ([]dto.Suggestion, error)` — 报告补全端口未接线。
-- `func (u driverUnwiredSwitches) SetFullAccess(context.Context, bool) (bool, error)` — 报告档位端口未接线。
-- `func (u driverUnwiredSwitches) SetPermissionTier(context.Context, string) (string, error)` — 报告权限档位写面未接线。
+- `func (u driverUnwiredSwitches) SetFullAccess(context.Context, bool) (bool, error)` — 报告全权开关端口未接线。
+- `func (u driverUnwiredSwitches) SetPermissionProfile(context.Context, string) (string, error)`
+- `func (u driverUnwiredSwitches) SetAllowDesktop(context.Context, bool) (bool, error)`
 - `func (u driverUnwiredSwitches) SwitchEffort(context.Context, string) error` — 报告 effort 写面未接线。
 - `func (u driverUnwiredSwitches) SetReasoningEffort(context.Context, string) error` — 报告推理强度写面未接线。
 - `func (u driverUnwiredSwitches) SetLoopLimit(context.Context, int) error` — 报告循环上限写面未接线。

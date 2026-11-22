@@ -45,7 +45,7 @@ flowchart TB
     subgraph FACES["Bridge 暴露的调用面"]
         F1["聊天与会话：Submit / BeginNewSession / ResumeSession / ForkSessionLatest / EditUserMessageAndFork"]
         F2["审批：ResolveInteraction"]
-        F3["运行时：SetPermissionTier（权限档位）"]
+        F3["运行时：SetPermissionProfile（四模式） / SetAllowDesktop（允许操作电脑）"]
         F4["团队与目标：team.* / goal.*"]
         F5["文件：工作树列举与内容详情"]
     end
@@ -141,7 +141,7 @@ sequenceDiagram
   显式报不支持）。**路径不回到渲染层**：缩略图用渲染进程自己的 objectURL，"点开"才走
   后端定位文件。
 
-两个动作都是**用户动作**：不过权限档位、不进执行选择页面（与文件保存同一条口径）。
+两个动作都是**用户动作**：不触发权限审批、不进执行选择页面（与文件保存同一条口径）。
 端口 `gui.Dependencies.Composer`（形状由 GUI 自己声明）由组合根从
 `Runtime.ComposerMedia()` 注入——媒体域属于 backend，应用层不认识它，所以这一格是
 唯一不走 `Components` 的依赖（见 `boot/monoapp/frontend_gui.go`）。
@@ -406,17 +406,44 @@ Bridge 不保存 `currentSessionID` 副本。顺序的唯一事实是会话
 
 Bridge 方法只做参数转换和调用，不维护镜像业务状态。DSN 等敏感配置必须由 backend redaction 后再返回 renderer。
 
-**主会话权限档位（会话粒度，2026-09-16/17）**：`Bridge.SetPermissionTier(tier)`
-转发到 `Application.SetPermissionTier`，返回**真正生效**的档位（前端不得靠"取反本地
-旧状态"猜方向：快照滞后一格时会把"开启"点成"关闭"）；headless 上也暴露同名
-`SetPermissionTier` RPC（`headless/headless.go`），用例
-`gui/headless_permission_test.go:TestHeadlessSetPermissionTierDispatch`。档位目录由后端
-下发（`RuntimeState.permission_tiers`），前端只按序渲染；档位列表与 composer 芯片的
-纯解析口径抽在 `frontend/dist/permission-tier.js`（`node --test` 用例
-`frontend/dist/permission-tier.test.mjs`），app.js 只负责 DOM 写入。档位的**归属与落盘**
-不在 GUI：它由 `application/assembly` 按会话写入会话级设置并跨重启读回（见
-`store/README.md`），GUI 只是三个切换入口之一（chip/列表、CLI `/permission`、
-headless RPC）。
+**主会话权限模式与桌面开关（会话粒度）**：`Bridge.SetPermissionProfile(profile)` 转发到
+`Application.SetPermissionProfile`，返回**真正生效**的四模式（`confirm` / `auto_high` /
+`plan` / `full`；前端不得靠"取反本地旧状态"猜方向：快照滞后一格时会把模式画错）；旧档位
+值由后端折算，未识别值显式报错。`Bridge.SetAllowDesktop(on)` 是同一会话上的「允许操作
+电脑」收窄开关，**不是第五个模式**，同样返回真正生效值（`full` + 关闭 = 除电脑操作外全通）。
+headless 上也暴露同名 `SetPermissionProfile` / `SetAllowDesktop` RPC
+（`headless/driver_actions.go`），用例
+`gui/headless_permission_test.go:TestHeadlessSetPermissionProfileDispatch`。四模式目录由后端
+下发（`RuntimeState.permission_profiles`），前端只按序渲染；chip / 开关的纯解析口径抽在
+`frontend/dist/permission-profile.js`（`node --test` 用例
+`frontend/dist/permission-profile.test.mjs`），app.js 只负责 DOM 写入。模式与开关的**归属与
+落盘**不在 GUI：由 `application/assembly` 按会话写入会话级设置并跨重启读回（见
+`store/README.md`），GUI 只是三个切换入口之一（composer 四模式 chip + `#allow-desktop`
+开关、CLI `/permission`、headless RPC）。
+
+## masteragent 工作台（Dot 面板，v26/v26.1）
+
+左列「Agent」页是 masteragent（Dot）管理面：**按项目分组**的 Dot 列表（用户语义分组；
+空项目归「未分组」），行 = 展示名 + 绑定/运行态/busy 徽标 + 行尾动作键（启动/停止/
+绑定渠道/看板/删除）。数据是 **pull 式**（Dot 是数据根级实体，不走会话快照）：
+列表走 `Bridge.DotList()`，打开面板与每次变更后刷新；六个写动作是显式命令
+（`DotCreate/DotStart/DotStop/DotDelete/DotBindChannel/DotUnbindChannel`），失败 toast 出原文。
+
+主区在**当前会话是某个 masteragent 的 master 会话**（或它的任务/worker 会话）时，
+对话区上方挂**任务会话进程状态条**：`Bridge.DotBoard(dotID)` 读 master 快照的 View
+投影（`runtime.teamwork_board` / `scheduled_tasks`），按"进程行"渲染——任务行
+（权威状态词表直陈 + live ● / interrupted ⚠）、worker 段（在编 teammate 的
+干活中/空闲）、作业与定时任务段；行 hover 展开上下文（worktree / 卡点 / 下一步 /
+备注 / 时间），点击行经 `data-jump-session` 走 `resumeSessionFromList` 切换骨架
+跳进该会话；跳进任务会话后进程条**留住**（归属由"会话 id ∈ 所属 master 看板"判，
+本行高亮）。拉取在会话切换时触发、同一会话 3s 节流，⟳ 强制刷新；读不到（宿主未起）
+收起条，不挡会话区。桥面只是搬运：状态词表与任务判定都在板侧投影
+（`dto.TeamworkBoardView` / `dto.DotView`），前端不造第二份判据。
+
+防裸 id 纪律（GUI QA 三轮教训）：展示名遮蔽 id；会话/Dot id 只出现在
+`data-dot-id` / `data-dot-open` / `data-jump-session` 属性（事件委托的机器可读键），
+不进可见文本。接线守卫：`gui/dot_wiring_test.go`（渲染件 import/调用 + index.html
+落点 + 桥面九方法）；纯函数用例在 `gui/frontend/dist/dot-view.test.mjs`。
 
 ## 右栏终端（本地 PTY，2026-09-17；2026-11-05 迁入右栏）
 
@@ -687,27 +714,12 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (bridge *Bridge) CreateWorkspaces(requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error)` — CreateWorkspaces 批量登记项目（不绑定当前会话）；前端在确认 temp list 后一次提交。
 - `func (bridge *Bridge) BindWorkspace(workspaceID string) error`
 - `func (bridge *Bridge) UnbindWorkspace()`
-- `func (bridge *Bridge) SetFullAccess(on bool) bool` — SetFullAccess 切换全权模式并返回**真正生效的值**：前端据此渲染开关，
-- `func (bridge *Bridge) SetPermissionTier(tier string) (string, error)` — SetPermissionTier 切换视图会话的权限档位（manual/edit/auto/full）并返回**真正
-- `func (bridge *Bridge) WorkspaceEnvironments(projectID string) ([]model.WorkspaceEnvironmentInfo, string, error)` — WorkspaceEnvironments 读指定项目的环境表与默认环境名。
-- `func (bridge *Bridge) SetWorkspaceEnvironment(projectID, name string, change model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error)` — SetWorkspaceEnvironment 写一个项目环境（口令三态；Delete=true 则删除）。
-- `func (bridge *Bridge) DeleteWorkspaceEnvironment(projectID, name string) error` — DeleteWorkspaceEnvironment 删除一个项目环境（连同它的口令）。
-- `func (bridge *Bridge) SetDefaultWorkspaceEnvironment(projectID, name string) error` — SetDefaultWorkspaceEnvironment 指定项目默认环境（空串 = 取消默认）。
-- `func (bridge *Bridge) SessionSSHState() (model.SessionSSHInfo, error)` — SessionSSHState 读当前视图会话的固定工作环境。
-- `func (bridge *Bridge) SetSessionSSHEnv(projectID, env string) (model.SessionSSHInfo, error)` — SetSessionSSHEnv 首次固定当前视图会话的工作环境。绑定后不可修改或清空；
-- `func (bridge *Bridge) SetSessionSSHAllowed(envs []string) (model.SessionSSHInfo, error)` — SetSessionSSHAllowed 是旧会话放权状态的兼容写面；新流程以固定环境为准。
-- `func (bridge *Bridge) PermissionVector() ([]string, error)` — PermissionVector 读当前视图会话自持角色的**生效**权限向量：登记优先，缺失按五级
-- `func (bridge *Bridge) PermissionRoles() ([]dto.PermissionRoleInfo, error)` — PermissionRoles 列出权限面板的「按角色」行：角色名 + 名下账号 + 该角色的默认向量。
-- `func (bridge *Bridge) RoleDefaultVector(role string) (dto.PermissionRoleInfo, error)` — RoleDefaultVector 读一个角色的默认向量（explicit=false 时 Vector 是链路解析结果）。
-- `func (bridge *Bridge) SetRoleDefaultVector(role string, tags []string) (dto.PermissionRoleInfo, error)` — SetRoleDefaultVector 写一个角色的默认向量，并返回**落盘后读回**的那一行。
+- `func (bridge *Bridge) SetFullAccess(on bool) (bool, error)` — SetFullAccess 切换全权模式并返回**真正生效的值**：前端据此渲染开关，
+- `func (bridge *Bridge) SetPermissionProfile(profile string) (string, error)` — SetPermissionProfile 切换视图会话的权限模式（confirm / auto_high / plan / full，
+- `func (bridge *Bridge) SetAllowDesktop(on bool) (bool, error)` — SetAllowDesktop 切换视图会话的「允许操作电脑」收窄开关并返回**真正生效的值**。
 - `func (bridge *Bridge) SetRoleAccount(role, account string) (dto.PermissionRoleInfo, error)` — SetRoleAccount 设置某个角色优先使用的账号，并返回落盘后读回的整行。
-- `func (bridge *Bridge) SetRoleInheritance(role string, inherit bool) (dto.PermissionRoleInfo, error)` — SetRoleInheritance 切换 subagent / teammate 是否继承 mainagent 的默认权限。
-- `func (bridge *Bridge) SetRoleSSHUserSpaces(role string, paths []string) (dto.PermissionRoleInfo, error)` — SetRoleSSHUserSpaces 写角色在远端项目根之外的路径允许范围。
-- `func (bridge *Bridge) SetRoleSessionSSHUserSpaces(role string, paths []string) (dto.PermissionRoleInfo, error)` — SetRoleSessionSSHUserSpaces 写当前会话中单个 agent role 的 SSH 路径覆盖。
-- `func (bridge *Bridge) SetRoleSessionPermission(role string, tags []string) (dto.PermissionRoleInfo, error)` — SetRoleSessionPermission 写本会话里某个 agent role 的显式权限覆盖。
 - `func permissionRoleGroups(accounts []model.AccountInfo) ([]string, map[string][]model.AccountInfo)` — permissionRoleGroups 把账号列表按角色归并：返回角色顺序（按账号出现顺序，稳定）
-- `func permissionRoleInfoFor(settings RoleSettings, sessionID, role string, accounts []model.AccountInfo) (dto.PermissionRoleInfo, error)` — permissionRoleInfoFor 组装权限面板的一行：账号名 + 展示用供应商/模型 + 生效默认向量。
-- `func (bridge *Bridge) SetPermissionVector(tags []string) ([]string, error)` — SetPermissionVector 提交当前视图会话自持角色的**整组**权限标签（不是增删单格：
+- `func permissionRoleInfoFor(role string, accounts []model.AccountInfo, current string) dto.PermissionRoleInfo` — permissionRoleInfoFor 组装「按角色」的一行：账号名 + 展示用供应商/模型 + 当前账号。
 - `func (bridge *Bridge) SetDefaultPlugin(name string) error` — SetDefaultPlugin 设"这个会话默认装载的 plugin"。
 - `func (bridge *Bridge) ScheduleTask(spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error)`
 - `func (bridge *Bridge) UpdateScheduledTask(id string, spec dto.ScheduledTaskSpec) (*dto.ScheduledTaskStatus, error)` — UpdateScheduledTask 编辑既有定时/周期任务（同一份 spec 形状；任务 ID 是操作键，
@@ -835,8 +847,9 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (fake *fakeApplication) CreateWorkspaces(requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error)`
 - `func (fake *fakeApplication) BindWorkspace(workspaceID string) error`
 - `func (fake *fakeApplication) UnbindWorkspace()`
-- `func (fake *fakeApplication) SetFullAccess(on bool) bool`
-- `func (fake *fakeApplication) SetPermissionTier(tier string) (string, error)`
+- `func (fake *fakeApplication) SetFullAccess(_ context.Context, on bool) (bool, error)`
+- `func (fake *fakeApplication) SetPermissionProfile(_ context.Context, profile string) (string, error)`
+- `func (fake *fakeApplication) SetAllowDesktop(_ context.Context, on bool) (bool, error)`
 - `func (fake *fakeApplication) SubagentSessionDetail(string) (*application.SubagentDetail, error)`
 - `func (fake *fakeApplication) ScheduleTask(_ context.Context, spec assemble.ScheduledTaskSpec) (*assemble.ScheduledTaskStatus, error)`
 - `func (fake *fakeApplication) UpdateScheduledTask(_ context.Context, id string, spec assemble.ScheduledTaskSpec) (*assemble.ScheduledTaskStatus, error)`
@@ -873,10 +886,6 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (*fakeApplication) Chat(context.Context, dto.ConversationSessionRef, dto.ConversationChatRequest) (dto.ChatReceipt, error)`
 - `func (*fakeApplication) Recover(context.Context, dto.ConversationSessionRef) (dto.SessionRecovery, error)`
 - `func (*fakeApplication) RoleSnapshot(string, string, string) (dto.RoleSnapshot, error)`
-- `func (fake *fakeApplication) WorkspaceEnvironments(string) ([]model.WorkspaceEnvironmentInfo, string, error)`
-- `func (*fakeApplication) SetWorkspaceEnvironment(string, string, model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error)`
-- `func (*fakeApplication) DeleteWorkspaceEnvironment(string, string) error`
-- `func (*fakeApplication) SetDefaultWorkspaceEnvironment(string, string) error`
 - `func (fake *fakeApplication) Tree(relPath string, depth int) (dto.TreeListing, error)`
 - `func (fake *fakeApplication) FileCount() (dto.TreeCount, error)`
 - `func (fake *fakeApplication) FileContent(relPath string, limit int64) (dto.FileContent, error)`
@@ -894,9 +903,6 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (*fakeApplication) Board() application.ToolRecordBoard`
 - `func (*fakeApplication) Enabled() bool`
 - `func (*fakeApplication) SetEnabled(enabled bool) (bool, error)`
-- `func (*fakeApplication) State(string) (model.SessionSSHInfo, error)`
-- `func (*fakeApplication) SetAllowed(string, []string) (model.SessionSSHInfo, error)`
-- `func (*fakeApplication) SetEnv(string, string, string) (model.SessionSSHInfo, error)`
 - `func TestNewBridgeRequiresApplication(t *testing.T)`
 - `func TestBridgeDiscoversProjectSources(t *testing.T)`
 - `func TestBridgeDoesNotTreatLaunchDirectoryAsProject(t *testing.T)`
@@ -960,7 +966,7 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func waitEmitted(t *testing.T, events <-chan emittedEvent) emittedEvent`
 - `func TestBridgeUpdateWorkItemStatusForwardsAndReturnsErrors(t *testing.T)`
 - `func TestBridgeForwardsForkSession(t *testing.T)`
-- `func TestBridgeForwardsPermissionTier(t *testing.T)` — TestBridgeForwardsPermissionTier：权限档位切换必须原样转发到 application 并
+- `func TestBridgeForwardsPermissionProfile(t *testing.T)` — TestBridgeForwardsPermissionProfile：权限模式切换必须原样转发到 application 并
 
 ### bridge_view_drift_test.go
 
@@ -978,26 +984,17 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (fake fakeAccounts) AccountBalance(ctx context.Context, name string) (application.AccountBalance, error)`
 - `func (fake fakeAccounts) SelectAccount(ctx context.Context, name string) error`
 - `func (fake fakeAccounts) SetAccountWindow(ctx context.Context, name string, window int) (int, error)`
-- `func (fake fakeSwitches) SetFullAccess(on bool) bool`
-- `func (fake fakeSwitches) SetPermissionTier(tier string) (string, error)`
+- `func (fake fakeSwitches) SetFullAccess(ctx context.Context, on bool) (bool, error)`
+- `func (fake fakeSwitches) SetPermissionProfile(ctx context.Context, profile string) (string, error)`
+- `func (fake fakeSwitches) SetAllowDesktop(ctx context.Context, on bool) (bool, error)`
 - `func (fake fakeSwitches) SwitchEffort(level string) error`
 - `func (fake fakeSwitches) SetReasoningEffort(effort string) error`
 - `func (fake fakeSwitches) SetLoopLimit(limit int) error`
 - `func (fake fakeSwitches) SetSessionReleaseWindow(window int) (int, error)`
 - `func (fake fakeSwitches) SessionReleaseWindow() int`
 - `func (fake fakeSwitches) SwitchPlugin(ctx context.Context, name string) error`
-- `func (fake *fakeRoleSettings) RolePermissionVector(_, _ string) ([]string, error)`
-- `func (fake *fakeRoleSettings) SetRolePermissionVector(_, _ string, _ []string) error`
-- `func (fake *fakeRoleSettings) RoleDefaultVector(_, _ string) ([]string, bool, error)`
-- `func (fake *fakeRoleSettings) SetRoleDefaultVector(_, _ string, _ []string) error`
 - `func (fake *fakeRoleSettings) RoleAccount(_, _ string) (string, bool, error)`
 - `func (fake *fakeRoleSettings) SetRoleAccount(_, _, account string) error`
-- `func (fake *fakeRoleSettings) RoleInheritMainAgent(_, _ string) (bool, error)`
-- `func (fake *fakeRoleSettings) SetRoleInheritMainAgent(_, _ string, inherit bool) error`
-- `func (fake *fakeRoleSettings) RoleSSHUserSpaces(_, _ string) ([]string, error)`
-- `func (fake *fakeRoleSettings) RoleDefaultSSHUserSpaces(_, _ string) ([]string, error)`
-- `func (fake *fakeRoleSettings) SetRoleSSHUserSpaces(_, _ string, paths []string) error`
-- `func (fake *fakeRoleSettings) SetRoleSessionSSHUserSpaces(_, _ string, paths []string) error`
 - `func (fake fakeCompletion) Suggestions(value string) []application.Suggestion`
 - `func (fake fakeHistory) LoadMoreHistory(limit int) error`
 - `func (fake fakeHistory) LoadLatestHistory() error`
@@ -1055,7 +1052,7 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 
 ### headless_permission_test.go
 
-- `func TestHeadlessSetPermissionTierDispatch(t *testing.T)`
+- `func TestHeadlessSetPermissionProfileDispatch(t *testing.T)`
 
 ### headless_ports_test.go
 
@@ -1072,7 +1069,8 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (fake *fakeCatalog) SnapshotOf(string) (application.SessionSnapshot, error)` — SnapshotOf 未被任何 headless 用例驱动（目录读数面由 session/query 自己的用例覆盖），
 - `func (fake *fakeCatalog) WaitCatalogRefresh(ctx context.Context) error`
 - `func (fake *fakePerf) PerfStats() application.PerfStats`
-- `func (fake *fakePolicy) SetPermissionTier(tier string) (string, error)`
+- `func (fake *fakePolicy) SetPermissionProfile(profile string) (string, error)`
+- `func (fake *fakePolicy) SetAllowDesktop(on bool) (bool, error)`
 - `func newHeadlessTestOwners() *headlessTestOwners`
 
 ### headless_role_test.go
@@ -1115,7 +1113,6 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 
 - `func TestPermissionRoleGroupsUseExplicitAccountRole(t *testing.T)`
 - `func TestBridgeSetRoleAccountRejectsCrossRoleAccount(t *testing.T)`
-- `func TestBridgeSessionSSHPathsReturnSessionScope(t *testing.T)`
 
 ### review_request_bridge_test.go
 
@@ -1219,8 +1216,9 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (runtime *guiChainRuntime) SetFullAccessFor(sessionID string, on bool)`
 - `func (*guiChainRuntime) SetRuntimeVisibilityProjection(assemble.RuntimeVisibilityProjection)`
 - `func (*guiChainRuntime) SetParentEvidenceProjection(assemble.ParentEvidenceProjection)`
-- `func (runtime *guiChainRuntime) PermissionTier() string`
-- `func (runtime *guiChainRuntime) SetPermissionTierFor(sessionID, tier string) error`
+- `func (runtime *guiChainRuntime) PermissionProfile() string`
+- `func (runtime *guiChainRuntime) SetAllowDesktopFor(sessionID string, allow bool)`
+- `func (runtime *guiChainRuntime) SetPermissionProfileFor(sessionID, profile string) error`
 - `func (*guiChainRuntime) DrainSubagentContexts() []string`
 - `func (*guiChainRuntime) SetSubagentPolicy(dto.SubagentPolicy)`
 - `func (*guiChainRuntime) SetSubagentPolicyFor(string, dto.SubagentPolicy)`

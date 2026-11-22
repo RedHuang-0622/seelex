@@ -6,15 +6,22 @@
 **执行门 / 审批面 / 视图快照**三处的同步口径。
 
 权限 v2 M3（2026-11-22）把「档位（tier，manual/edit/auto/full）」整体替换为上游四模式
-（profile，confirm/auto_high/plan/full）；包名随语义从 `tier` 改为 `profile`。
+（profile，confirm/auto_high/plan/full）；包名随语义从 `kernel/limit/tier` 改为
+`kernel/limit/profile`。四模式与 `AllowDesktop` 收窄开关是**主代理面**的词表；被委派面
+（subagent / teammate / worker）不经过本包：执行门按 mandate `workspace_write × never`
+立项、零审批卡、越界以 `AccessRefusal` 回给被委派者。路由组表也不在这里，且不参与判定
+（见 `backend/limit/policy`）。
+
+旧档位只是**读取时**的映射：`MapLegacy` 由装配处注入唯一实现
+（`backend/limit/policy.ProfileForLegacyTier`），本包不复制 switch；`Read` 只读不写盘，
+一次性写回只发生在 `RestoreFor`（见「数据流」）。
 
 主要调用方：
 
 - `application/assembly`（门面：`SetPermissionProfile` / `SetFullAccess` 用例，以及切换路径）——
   经 `application/policy.ProfileDeps/ProfileGate` identity alias 装配宿主面后调用本包；
   门面侧只留一行转发与宿主适配；
-- 迁移前这些判据散在 `application/assembly/{session_permission_tier.go,session_scope.go,service_interaction.go}`，
-  2026-10-16 随 M5-R-limitc **接收者转移**到此处（plan §2.8）。
+- 已删除的 `kernel/limit/tier` 包时代，这些判据曾散在 legacy 文件 `application/assembly/{session_permission_tier.go,session_scope.go,service_interaction.go}`（已改名）；2026-10-16 随 M5-R-limitc **接收者转移**到此处（plan §2.8）。
 
 ## 职责与非职责
 
@@ -41,6 +48,7 @@
 |---|---|
 | `profile.go` | `Deps`（宿主面）+ `SettingStore` / `Units` / `View` / `Gate` 端口 + 全部判据与落地动作 |
 | `profile_test.go` | 端口契约用例（生效模式解析与回退、旧档位经注入映射折算、未知值 fail-closed、脏值落成 confirm、桌面开关默认 false、未装配端口的降级、非视图会话不写快照） |
+| `profile_writeback_test.go` | 一次性写回用例（只有 legacy 值恢复时写回一次、已是四模式不写、未知值不覆盖用户数据） |
 
 ## 核心实现
 
@@ -62,9 +70,11 @@
   → 门面写快照并发布 runtime.changed
 
 会话切换 / 冷加载恢复
-  Read（旧档位经 MapLegacy 折成模式；读不到按"未选择"）
+  Read（旧档位经 MapLegacy 折成模式；读不到按"未选择"；只读不写盘）
   → ApplyStored（未知值 fail-closed 到 confirm 并落槽；空值不写模式槽，但桌面开关与快照仍落地）
   → SyncViewLocked
+  → RestoreFor：只有"由 legacy 折来"的值才 Persist 写回一次（store 同一次写入清空
+     legacy 字段，下次启动不再走这条分支；写失败不阻断恢复，下次启动重试）
 ```
 
 ## 依赖方向
@@ -76,10 +86,11 @@
 ## 并发、存储与错误语义
 
 - 本包**无状态**：`Deps` 每次调用由宿主装配一次，方法本身不持锁、可并发调用（宿主端口各自持锁）。
-- `Read` **含磁盘读**：调用方不得持有宿主视图锁（否则与切换路径互锁）。
+- `Read` **含磁盘读、不写盘**：调用方不得持有宿主视图锁（否则与切换路径互锁）；一次性
+  写回只由 `RestoreFor` 在读完并落地后触发。
 - 存储语义：模式落"会话级用户设置"（项目级会话元数据 blob，键 `permission_profile` /
   `permission_allow_desktop`），不是 `SessionRecord`——后者在当前存储布局下写不进去也读不回来
-  （理由逐字记在门面文件头）。旧键 `permission_tier` 只读不写。
+  （理由逐字记在门面文件头）。旧键 `permission_tier` 是 legacy: 仅读时映射，不写回。
 - 错误语义：写盘失败**显式报错并保持原模式**；读失败按"未选择"处理（模式是增强项，不该阻断切换）。
 
 ## 扩展方式
@@ -122,3 +133,38 @@ go test ./backend/limit/approval/ -count=1                              # 审批
 - `func (d Deps) RestoreFor(sessionID string)` — RestoreFor 读回并落地该会话的模式与桌面开关（非锁内衔接场合的便捷入口）。
 - `func (d Deps) SyncViewLocked(sessionID string)` — SyncViewLocked 把 sessionID 的**生效模式**重算进进程快照。
 - `func (d Deps) SyncGateFor(sessionID string)` — SyncGateFor 按会话模式同步执行门（G4：chat 起点调用，保证每个会话都按自己的选择运行）。
+
+### profile_test.go
+
+- `func (units *fakeUnits) UnitPermissionProfile(sessionID string) (string, bool)`
+- `func (units *fakeUnits) SetUnitPermissionProfile(sessionID, profile string)`
+- `func (units *fakeUnits) UnitPermissionAllowDesktop(sessionID string) (bool, bool)`
+- `func (units *fakeUnits) SetUnitPermissionAllowDesktop(sessionID string, allow bool)`
+- `func (view *fakeView) ViewSessionID() string`
+- `func (view *fakeView) SnapshotSessionID() string`
+- `func (view *fakeView) WriteProfile(sessionID, profile string, allowDesktop bool)`
+- `func (settings *fakeSettings) SessionPermissionProfile(sessionID string) (string, error)`
+- `func (settings *fakeSettings) SessionPermissionAllowDesktop(sessionID string) (bool, error)`
+- `func (settings *fakeSettings) SetSessionPermissionProfile(sessionID, profile string) error`
+- `func (settings *fakeSettings) SetSessionPermissionAllowDesktop(sessionID string, allow bool) error`
+- `func (approval *fakeApproval) SetPermissionAutoApprovalFor(sessionID string, on bool)`
+- `func legacyMap(raw string) (string, bool)` — legacyMap 模拟装配处注入的唯一映射实现（生产是
+- `func TestEffectiveProfilePrefersSlotThenDefault(t *testing.T)` — TestEffectiveProfilePrefersSlotThenDefault：会话槽优先；未选择回退进程默认；
+- `func TestEffectiveProfileFoldsLegacySlotValue(t *testing.T)` — TestEffectiveProfileFoldsLegacySlotValue：会话槽里若是旧档位值，经注入映射折成
+- `func TestApplyProfileTouchesSlotGateAndApproval(t *testing.T)` — TestApplyProfileTouchesSlotGateAndApproval：一次落地写三处（槽 / 门 / 审批面），
+- `func TestApplyStoredFoldsDirtyValueAndMirrorsView(t *testing.T)` — TestApplyStoredFoldsDirtyValueAndMirrorsView：存储脏值 fail-closed 到 confirm 并
+- `func TestSyncViewLockedOnlyForViewSession(t *testing.T)` — TestSyncViewLockedOnlyForViewSession：只有当前视图会话会被写；空 ID 不写。
+- `func TestAllowDesktopDefaultsOffAndPersists(t *testing.T)` — TestAllowDesktopDefaultsOffAndPersists：「允许操作电脑」默认 false；持久化后读回。
+- `func TestPersistAndReadDegradeWithoutSettings(t *testing.T)` — TestPersistAndReadDegradeWithoutSettings：未装配端口 = 内存态降级（不报错、读回空）。
+- `func TestReadMapsLegacyTier(t *testing.T)` — TestReadMapsLegacyTier 覆盖"旧持久化只有 tier 时读出正确 profile"的端到端读面：
+
+### profile_writeback_test.go
+
+- `func (s *writeBackStore) SessionPermissionProfile(string) (string, error)`
+- `func (s *writeBackStore) SessionPermissionAllowDesktop(string) (bool, error)`
+- `func (s *writeBackStore) SetSessionPermissionProfile(_, value string) error`
+- `func (s *writeBackStore) SetSessionPermissionAllowDesktop(string, bool) error`
+- `func testLegacyMap(raw string) (string, bool)` — testLegacyMap 是测试替身：生产环境注入的是 policy.ProfileForLegacyTier
+- `func TestRestoreForWritesBackLegacyTierOnce(t *testing.T)`
+- `func TestRestoreForDoesNotWriteBackValidProfile(t *testing.T)`
+- `func TestRestoreForDoesNotWriteBackUnknownValue(t *testing.T)`

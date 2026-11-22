@@ -2,55 +2,58 @@
 
 ## 生态位
 
-`policy` 是权限**词表与声明**的单一落点：工具属于哪一族（路由组表）、每一族要哪些位与
-默认动作、某个工具该声明什么簇属（声明路径）、每个工具的权限**事实声明**
-（`Effect` / `Risk` / `AlwaysAsk` / `PathArgs`，权限 v2 判定的唯一事实来源），以及
-"执行壳是什么类别"这份词表——这几件事上一共只有**一份**实现。
+`policy` 是权限**词表与声明**的单一落点：每个工具的权限**事实声明**
+（`Effect` / `Risk` / `AlwaysAsk` / `PathArgs`，权限 v2 判定的唯一事实来源）、工具名
+到路由组的目录表（前端图标 / `ToolPermissionGroups` / 执行分类的读面，**不参与判定**）、
+旧档位到四模式的映射入口，以及"执行壳是什么类别"这份词表——这几件事上一共只有
+**一份**实现。
 
 它是 limit 板块里"表最多、状态最少"的一层：只有词表与纯函数，没有注册表、没有审批、
 没有 IO。
 
 **权限 v2 的判定输入**：`decls.go` 的 `defaultpolicy.Decl` 是判定的事实来源，
 判据本体在上游 `tools/permission/defaultpolicy` 的 `Judge`（两旋钮：Sandbox × Approval）。
-2026-11-22 的 S3a 已删除本包的主体层 / 位运算 / 向量层（主体授权表、主体类映射、
-`GrantCoversGroup`、`vector.go`、组名单式 mandate），S3b 又删除了规则表层（按壳折叠
-的 bash allowlist、写类工具 ask、危险命令 deny、委派点 ask 规则）与 `TierVector`
-读面，见 `docs/arch/permission-model-v2.md` §4.1 的 S3 分层删除。仍在的遗留面：
+主体层 / 位运算 / 权限向量 / 规则表层 / `TierVector` 已在 S3a/S3b 删除，见
+[`docs/arch/permission-model-v2.md`](../../../docs/arch/permission-model-v2.md) §4.1 的
+S3 分层删除。仍在的遗留面：
 
-- 路由组表（`DefaultPermissionGroupList`）：工具 → 组的目录读面（前端图标 /
-  `ToolPermissionGroups` / 执行分类）；随前端在 S4 退场。
-- 档位目录（`DefaultPermissionTiers`）与档位键占位（`tiers.go`）：旧持久化键 →
-  模式的映射读面；判定不读它们，S4 与四模式芯片同批替换。
+- 路由组表（`DefaultPermissionGroupList`）：工具 → 组的**目录**读面（前端图标 /
+  `ToolPermissionGroups` / 执行分类）；它是工具面的分类来源，不是允许/拒绝判据。
+- 旧档位映射（`profile_migrate.go`，legacy: 仅读时映射）：`permission_tier` 等历史
+  持久化键 → 四模式的唯一映射实现；写入一律只写 profile。
 
 主要调用方：
 
 - `backend/tool/registry`（执行门 `PermissionGate`：声明读面、`routeGroup`/簇属、
   被委派执行面的 Effect 允许集；判定走 `defaultpolicy.Judge`）；
-- `boot/sessiondapp`（装配期的配置表、壳类别、委派点 ask 规则）；
-- `application/*`、`internal/host`（工具声明的读面与档位目录转发）。
+- `boot/sessiondapp`（装配期的配置表、壳类别、委派面声明）；
+- `application/*`、`internal/host`（工具声明的读面与目录转发）；
+- 装配处把 `ProfileForLegacyTier` 注入 `kernel/limit/profile` 的 `MapLegacy` 与
+  `backend/engine/schedule` 的旧记录归一。
 
 ## 职责与非职责
 
-- 做：持有权限事实声明表（`decls.go`，v2 判定输入）、路由组表与位常量（目录/分类的
-  过渡读面）、档位目录转发、把工具名路由到路由组、派生工具簇属、持有执行壳类别词表。
-- 不做：不持有任何运行期状态（注册表、审批 broker、当前档位与配置快照都在
+- 做：持有权限事实声明表（`decls.go`，v2 判定输入）、路由组目录表与位常量（目录/分类
+  读面，不参与判定）、旧档位映射（`profile_migrate.go`）、把工具名路由到路由组、派生
+  工具簇属、持有执行壳类别词表。
+- 不做：不持有任何运行期状态（注册表、审批 broker、当前模式与配置快照都在
   `backend/tool/registry` 与消费方）；不做权限**判定**（判据是上游
   `defaultpolicy.Judge`，本包只提供声明与词表）；不做路径闸（`backend/limit/gate` 的
-  ProjectScope）；不做 UI 词表（档位目录的唯一事实在 `contract/dto`，这里只转发）。
+  ProjectScope）；不做 UI 词表（四模式目录的唯一事实在 `contract/dto`，本包只做旧值映射）。
 
 ## 目录与文件结构
 
 | 文件 | 职责 |
 |---|---|
 | [`decls.go`](decls.go) | 权限 v2 的**工具事实声明表**（判定的唯一事实来源）：按注册包聚合的 `defaultpolicy.Decl`（Effect/Risk/AlwaysAsk/PathArgs）、静态查表、动态工具保守声明、缺失声明错误文案。委派点（`fork_subagents` / `team_plan` / `team_dispatch`）带 `AlwaysAsk` |
-| [`policy.go`](policy.go) | 路由组名与位常量、路由组表（LMRW）、按名字路由、glob 匹配 |
-| [`policy_shell.go`](policy_shell.go) | 委派面 ask 名单与默认配置装配（规则表层已随 S3b 删除） |
-| [`tiers.go`](tiers.go) | 档位目录转发与档位键占位（旧持久化键 → 模式映射的读面；不参与判定） |
+| [`policy.go`](policy.go) | 路由组名与位常量（dto alias）、路由组目录表（LMRW）、按名字路由、glob 匹配；表只服务目录/分类，不是判据 |
+| [`policy_shell.go`](policy_shell.go) | 委派面名单（`DelegationAskTools`）与默认配置装配（规则表层已随 S3b 删除） |
+| [`profile_migrate.go`](profile_migrate.go) | 旧档位 → 四模式的**唯一映射**（`ProfileForLegacyTier` / `ProfileForLegacyTierMode` / `ProfileValueMode` / `ResolveProfileValue`；未知值 fail-closed 到 confirm） |
 | [`tool_meta.go`](tool_meta.go) | 工具簇属的声明路径（路由组表 → `Kind`/`Groups`/`Resource`），未命中不猜 |
 | [`execution_class.go`](execution_class.go) | 工具/路由组的执行副作用分类（`dto.ExecutionClass`），供子代理并发分类读面 |
 | [`shellkind.go`](shellkind.go) | 执行壳类别词表（`ShellKind` / `ShellBash` / `ShellPowerShell` / `ShellCmd`） |
 | [`decls_test.go`](decls_test.go) | 钉住声明表结构、与路由组表同源、动态声明保守、查表返回副本 |
-| [`policy_test.go`](policy_test.go) | 钉住组名/位/默认动作/顺序、档位目录单一来源 |
+| [`policy_test.go`](policy_test.go) | 钉住组名/位/默认动作/顺序、旧档位映射单一来源、簇属不猜 |
 | [`execution_class_test.go`](execution_class_test.go) | 钉住组表与精确工具名都有分类、进程族分类、未知不猜 |
 
 已删除（权限 v2 S3a，2026-11-22）：`vector.go`（`PermissionVectorCells` /
@@ -62,16 +65,19 @@
 与 `TierCells`。S3b（2026-11-22）再删规则表层：`DefaultPermissionRules` /
 `PermissionRulesForShell` / `DelegationAskRules` / `AppendDelegationAskRules`、
 按壳折叠的 bash allowlist（`bashAllowPatterns` / `bashAllowListForShell`）与
-`TierVector` 读面。
+已删除的 `TierVector` 读面。
 
 ## 核心实现
 
 ```text
-DefaultPermissionGroupList()      → 8 个路由组（含内部 adm 与公开 bash/sched；LMRW）
+DefaultPermissionGroupList()      → 8 个路由组（含内部 adm 与公开 bash/sched；LMRW；仅目录/分类）
 RoutePermissionGroup(groups, name)→ 工具名 → 路由组（未命中 = 未分封）
 DeclaredToolMeta(name)            → 工具名 → 簇属声明（从路由组表派生，不新增第二张表）
 ToolKindForGroup(group)           → 组名 → 框架簇属类别
-DefaultPermissionTiers()          → 档位目录（唯一事实在 contract/dto）
+ProfileForLegacyTier(tier)        → 旧档位 → 四模式（ok=false = 空/未知，唯一映射）
+ProfileForLegacyTierMode(tier)    → 旧档位 → 上游 Mode（未知 fail-closed 到 confirm）
+ProfileValueMode(value)           → 存储值（四模式或旧档位）→ 上游 Mode
+ResolveProfileValue(raw)          → 持久化值/用户输入 → 四模式 id（空 → confirm）
 DelegationAskTools()              → 委派面工具名单（声明表按它写 AlwaysAsk）
 DefaultPermissionConfig()         → manual 基线（Mode + 路由组 + 缺位口径；Rules 为空）
 LookupToolDecl(name)               → 工具名 → defaultpolicy.Decl（静态表；未命中不猜）
@@ -100,9 +106,9 @@ S3a 起 mandate 不再是本包的组名单，而是**两旋钮**：`backend/too
 
 ```text
 config/seelex.yaml 的 permission.mode ──→ MergePermissionConfig ──┐
-                                                                  ├─→ backend/tool/registry 的 PermissionGate
-档位（dto.PermissionTier*）──→ MigrateLegacyTier ──────────────────┘   （只读 Mode；判定：defaultpolicy.Judge）
-工具名 ──→ RoutePermissionGroup ──→ DeclaredToolMeta ──→ 注册表条目的簇属
+旧持久化值（permission_tier，legacy: 仅读时映射）──→ ResolveProfileValue ──┴─→ backend/tool/registry 的 PermissionGate
+                                                                       （只读 Mode；判定：defaultpolicy.Judge）
+工具名 ──→ RoutePermissionGroup ──→ DeclaredToolMeta ──→ 注册表条目的簇属（仅目录/分类）
 工具名 ──→ LookupToolDecl / RegistryState.ToolDecl ──→ Judge 的 Decl（唯一判定输入）
 ```
 
@@ -121,7 +127,11 @@ config/seelex.yaml 的 permission.mode ──→ MergePermissionConfig ──┐
   因此 `decls_test.go` / `policy_test.go` 把结构、同源性、顺序钉住；任何改动都应伴随用例改动。
 - **未知不猜**：`RoutePermissionGroup` 未命中 ⇒ 调用方按"未分封"处理；
   `LookupToolDecl` 未命中 ⇒ `Judge` fail-closed deny（启动期校验也会点名）；
-  `DeclaredToolMeta` 未命中 ⇒ 返回零值簇属。未识别档位按 `manual` 处理。
+  `DeclaredToolMeta` 未命中 ⇒ 返回零值簇属。旧档位/未知值经
+  `ResolveProfileValue` / `ProfileValueMode` 时，空值 → `confirm`、未知值由调用方显式
+  报错（`ProfileValueMode` fail-closed 到 `confirm`）。
+- **路由组表不是判据**：它只回答"这个工具归哪一族"，供图标、目录与并发分类；
+  allow/deny 只由 `defaultpolicy.Judge` + 工具声明决定。
 
 ## 扩展方式
 
@@ -136,14 +146,18 @@ config/seelex.yaml 的 permission.mode ──→ MergePermissionConfig ──┐
   ——判定只读后者（规则表已删除）。
 - 新增路由组：同步 `decls.go` 的声明、`execution_class.go` 的分类与
   `backend/tool/registry` 的目录读面；组不再承载"谁能用"（那层已删除）。
+- 新增/调整旧档位映射：只改 `profile_migrate.go`（唯一实现），不要在应用层、调度器或
+  前端再写一份 `switch`；四模式词表本身属于 `contract/dto`。
 
 ## Review 指南
 
-- 最容易错的是"顺手多写一份表"：任何第二张"工具 → 组"、第二份档位目录或第二份
+- 最容易错的是"顺手多写一份表"：任何第二张"工具 → 组"、第二份四模式目录或第二份
   "工具 → Effect" 都是缺陷。
 - 声明表只写**事实**（Effect/Risk/AlwaysAsk/PathArgs），不写判定结论；在声明里表达
   "允许/拒绝"即越界。
 - 路由组表是 LMRW：新组必须排在会匹配同名工具的宽组之后；`bash` 组必须最后。
+- 路由组表只服务目录/图标/执行分类；任何"按组 Allow/Deny"的新代码都是把第二份判据
+  带回来（判定只能走 `defaultpolicy.Judge` + 声明表）。
 - 委派面 ask 的唯一名单是 `DelegationAskTools`；声明表的 `AlwaysAsk` 是判定实际
   读取的结构性标记，两处都必须有（缺声明会让"要不要派"在某个模式下被绕过）。
 - 表里的中文注释是判据的一部分（解释"为什么这条在这里"），改判据时同步改注释。
@@ -155,7 +169,7 @@ gofmt -l backend/limit/policy
 go build ./...
 go vet ./...
 go test ./backend/limit/policy/ ./backend/tool/registry/ -count=1
-go test ./test/ -run 'TestEveryRegisteredTool|TestToolMetaDeclaration' -count=1
+go test ./test/ -run 'TestEveryRegisteredToolIsRouted|TestEveryRegisteredToolHasDecl' -count=1
 ```
 
 判据层的消费侧用例在 `backend/tool/registry`（判定矩阵、被委派面零审批卡、声明读面），
@@ -164,7 +178,7 @@ go test ./test/ -run 'TestEveryRegisteredTool|TestToolMetaDeclaration' -count=1
 ## 文件与函数索引
 
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。
-> S3a 删除的 `vector.go` / `mandate.go` 已从索引移除。
+> 刷新方式：`python scripts/gen_core_readme_index.py`。
 
 ### decls.go
 
@@ -212,12 +226,15 @@ go test ./test/ -run 'TestEveryRegisteredTool|TestToolMetaDeclaration' -count=1
 ### policy_test.go
 
 - `func TestGroupTableShape(t *testing.T)` — TestGroupTableShape 把**路由组表本体**钉住：组名、位、默认动作、顺序。
-- `func TestTierCatalogHasSingleSource(t *testing.T)` — TestTierCatalogHasSingleSource 钉住"档位目录的唯一事实在 contract/dto"：
+- `func TestLegacyTierMappingIsSingleSource(t *testing.T)` — TestLegacyTierMappingIsSingleSource 钉住"旧档位→四模式的映射只有一份"：
 - `func TestDeclaredToolMetaNeverGuesses(t *testing.T)` — TestDeclaredToolMetaNeverGuesses 钉住"派生不出来就不猜"：
 
-### tiers.go
+### profile_migrate.go
 
-- `func DefaultPermissionTiers() []dto.PermissionTierInfo` — DefaultPermissionTiers 返回档位目录（跨层词表的唯一事实在 dto）。
+- `func ProfileForLegacyTier(tier string) (string, bool)` — ProfileForLegacyTier 把旧档位名折成四模式 id。ok=false 表示空值/未知值。
+- `func ProfileForLegacyTierMode(tier string) defaultpolicy.Mode` — ProfileForLegacyTierMode 把旧档位名折成上游 Mode（判定层直接用它构造 Preset）。
+- `func ProfileValueMode(value string) defaultpolicy.Mode` — ProfileValueMode 把**存储值**（四模式 id 或旧档位名）折成上游 Mode：
+- `func ResolveProfileValue(raw string) (profile string, ok bool)` — ResolveProfileValue 把一个持久化/用户输入值折成四模式 id：
 
 ### tool_meta.go
 

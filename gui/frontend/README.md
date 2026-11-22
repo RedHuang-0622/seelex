@@ -44,7 +44,7 @@ flowchart TB
         WHEEL["conversation-wheel<br/>会话内用户输入索引"]
         TRAJ["trajectory<br/>Network 式响应日志与细水位轴"]
         PLANV["Plan / 团队 / 目标面板"]
-        PERM["permission-tier<br/>权限档位芯片与下拉"]
+        PERM["permission-profile<br/>四模式 chip + 允许操作电脑开关"]
     end
 
     BRIDGE["Wails Bridge（Go）"]
@@ -62,7 +62,7 @@ flowchart TB
     VIEWS -->|invoke| BRIDGE
 ```
 
-前端不维护业务镜像：权限档位、运行态、会话状态一律消费后端下发的权威字段；
+前端不维护业务镜像：权限模式与桌面开关、运行态、会话状态一律消费后端下发的权威字段；
 本地只保留光标、viewport、展开态与布局。
 
 ## 结构
@@ -126,27 +126,26 @@ GUI 时仍保留原有 systray 语义：`关闭当前前端` 只终止自己；`
 | `dist/read-sources.js` | **deprecated**（不再被 `app.js` 引用，右栏已由「工作树」接管；文件预览已落地）：从会话工具事件中收集成功完成的 `read_file` 路径。文件与测试保留供会话证据复用。 |
 | `dist/markdown.js` | 安全 Markdown、think block 和 URL 过滤。代码围栏与文件预览共用导出的 `highlightCodeHTML`：按语言调用本地 highlight.js，未知语言走自动识别，库缺席或高亮异常时回退为已转义纯文本；块底由 `styles.css` 统一为灰色、`--r-md` 圆角，token 色同时覆盖 `.message-body` 与 `.file-preview-content`。 |
 | `dist/knob-slider.js` | composer 运行参数拉条的**唯一**滑杆实现（拖动只预览 / 松手提交一次 / pending 守护 / 采纳后端返回的生效值 / 失败回滚到权威值 / 快照覆盖 / 运行中上锁）；三条差异只由停位表与 `data-*` 参数表达。 |
-| `dist/composer-knobs.js` | composer 两条**独立**运行参数拉条的停位表与装配：推理强度（`low/medium/high/max` 四档）与循环次数（`1..9999`，步长恒为 1）；各改一项，互不影响。权限面板的 `Bash` 是 shell 执行权限，与这两个运行参数无关。 |
+| `dist/composer-knobs.js` | composer 两条**独立**运行参数拉条的停位表与装配：推理强度（`low/medium/high/max` 四档）与循环次数（`1..9999`，步长恒为 1）；各改一项，互不影响。权限判定与这两个运行参数无关（权限唯一收敛在 `defaultpolicy.Judge`）。 |
 | `dist/release-window.js` | **会话驻留窗口**的取值面（设置弹窗「会话驻留」段）：`1..16` 的选项表 + 文案 + `normalizeReleaseWindow`（把不可信读数判成 `null`——区分"后端说了个数"与"这格没有权威读数"，不兜底成默认值）。边界与后端 `backend/limit` 的 `SessionReleaseWindowMin/Max` 同值，由 `settings-release-window.test.mjs` 逐值对账；DOM 与 `Bridge.SessionReleaseWindow` / `SetSessionReleaseWindow` 接线在 `app.js`。 |
 | `dist/account-admin.js` | **角色下账户**的判据层（纯函数，DOM/`Bridge` 接线在 `app.js`）：`accountDraftFromForm`（新增草稿；必填缺一不提交，可选字段留空即不发送）、`formatBalanceInfo`/`balanceReadingText`（余额读数 → 文案；「不可用」与「查不到」分开）。完整增改表单在二级弹窗 `#account-add-modal`，删除有独立确认弹窗；详情走 `AccountDetails`，更新走 `AccountUpdate`（API Key 留空保留原密钥），删除走 `DeleteAccount`。快照只携带 `api_key_set`，密钥明文不进入前端。 |
-| `dist/role-permission-board.js` | **Agent role 权限板**的纯渲染面：固定 goalplan / mainagent / subagent / teammate 四卡、可折叠详情、候选/确认双栏权限 chip、subagent/teammate 继承 chip、角色下账户/余额与增删改查入口。同一渲染件按作用域复用于“设置里的角色默认”和“会话里的本会话覆盖”；继承开启时只锁角色默认。上下文窗口嵌在具体账户条目里，因为它属于模型而不是角色。 |
 | `dist/protocol.js` | protocol version 校验、conversation window 和递归 Plan 增量 reducer；不判定事件所属会话（归属由 application 在投递端过滤）。`message.added(user)` 收编临时 `turn:<turn_id>:user` 走**单一身份源优先级链**（M2）：载荷 `turn_id`（新宿主与信封同值）在场即短路——每轮权威行只清自己那一轮的临时行，跨轮交错不会误删下一轮的队列临时行；载荷缺席（旧宿主）才沿信封 `request_id` → `chat.request_id` 兜底（晋升窗口里信封漂移时只有 `chat.request_id` 还认得临时行）。收编只按轮次身份，不按用户正文猜。持久行 upsert 按 `event_seq` 有序插入（M3）：迟到的 tool 事件（重放/补投/跨批迟到）回到它的 seq 位置，不许追加到更晚的行后面——那是"先跑的工具出现在最终回复之后"的直接来源；临时行（`turn:*` / `client:*`，无持久序号）保持贴尾。`error` 事件（contract `EventError`，载荷 `{message}`，2026-11-13 QA 发现 4b）按 `team.changed` 同口径**透传 kind**（在 `INCREMENTAL_KINDS` 里、reducer 不改快照）：权威失败状态已由它前面的 `chat.changed`（整份 ChatState 含 `error` 字段）带到，事件本体是"弹一次性提示"的通知，不打穿成整份重拉。 |
 | `dist/snapshot-shape.js` | 快照分型的字段归属契约（G3）：SessionRuntime/ProcessRuntime/顶层键所有权表、`splitRuntime`/`classifySnapshot`/`assertTypedShape`/`processContextOf` 纯函数。桌面仍收联合 Snapshot 时按表区分会话与进程字段；会话/进程制品到达后做泄漏校验（INV-G1 前端镜像）。另含「按会话身份认会话事实」的入口 `isDraftSession`/`stripDraftSessionFacts`：草稿会话（新建会话 / 卸载后就地新建）结构上没有任务面与已读文件，若宿主镜像还带着上一个会话的 `task`（压缩记录 `context_compactions` 挂在它上面）/`read_files`，在快照入口就地把它们去掉——用户口径「上下文压缩总是污染前端、在新开会话时带到新建会话」的渲染层闸门（`client-state.test.mjs` 钉住 `client.current()` 与 `onSnapshot` 拿到同一份已归一快照）。 |
 | `dist/sidebar.js` | 左栏纯显示工具：重名消歧编号（渲染期派生）。标题截断已删除——会话条目改成「标题段 + ⋯ 段」后由 CSS 省略号按栏宽截断，完整标题 + 时间 + token 走共享提示气泡（数据层砍字会让同前缀会话无法区分）。会话置顶/别名**不再**存 `localStorage` —— 它们属于会话展示元数据，由后端持久化并随快照 `session.meta` 下发，写入经 `Bridge.SetSessionMeta(sessionID, pinned, alias, sortOrder)`。**会话身份展示判据唯一份**（2026-11-14）：`sessionDisplayTitle(session, cachedTitle)`（别名 > 行名 > 标题记忆 > 「未命名会话」，逐级 trim）与标题记忆（`rememberSessionTitle`/`sessionTitleFromMemory`/`rememberSessionFacts`，有界 FIFO 300，空 id/空标题不入）都在这里——侧栏 `sessionRow`、状态面板「会话」行、删除确认框、工作台认领人展示全部委托这一份（`data-session` 等操作键保持 id，只改展示文案）。缓存补的窗口是"同进程内新建、索引行标题尚空"的会话切走后不回退；hub 冷启动 reindex 已从转录重建标题（boot/hubapp）。回归钉子：`session-title-display.test.mjs`（12 用例）+ `session-title-fallback.test.mjs`。 |
 | `dist/dock-layout.js` | 子页停靠布局纯函数：对话/轨迹与状态/工作台/资源管理器五个子页在主视图与右栏的分区、排序、激活与置换演算（`normalizeDockState`/`swapViews`），不含 DOM、存储或 Bridge 调用，由 `app.js` 消费。 |
 | `dist/*.test.mjs` | Node 内置 test runner 契约测试。`trajectory.test.mjs` 覆盖轨迹响应类型分类、配对、过滤、统计、上下文轴分轨布局、前缀注入轨与压缩刻度、轴详情与转义安全。 |
 
-## 会话切换耗时与角色表空态（2026-11-14）
+## 会话切换耗时与角色权限面板退场（2026-11-14 / 2026-11-22）
 
 - **切换在途不启动资源管理器 git 扫描**：`syncExplorerData` 看到
   `state.resumingSessionID` 直接返回。`WorkspaceGitRepos` 是 20k 目录预算的 BFS +
   git 子进程，和 `ResumeSession` 抢同一条宿主调用链会把切换拖慢；切完由
   `resumeSessionFromList` 的 `finally` 补一次数据面，旧根内容在切换期间保持不变。
-- **角色表空态说真话**：设置 →「角色与权限」的角色行来自 `accounts.yaml` 的
-  `roles.*`（经快照 `runtime.accounts` 下发）。临时目录只放 exe、没有
-  `config/accounts.yaml` 时角色表为空；`syncPermissionRoles` 现在把原因写进
-  `role-settings-status`（含检查项），不再静默留白。权限芯片菜单里的
-  「按 Agent role 管理本会话权限」是同一份角色表的会话入口。
+- **角色权限面板退场（权限 v2 S3c）**：`role-permission-board.js` / `role-settings.js`
+  及其测试、设置里的「角色与权限」页、运行状态里的向量只读镜像、输入框下方的权限
+  芯片与本会话覆盖弹窗全部删除。判定唯一收敛到 `defaultpolicy.Judge`（工具声明 +
+  两旋钮 + 被委派面 mandate），角色级权限向量不再有判定消费者。S4 会在同一位置
+  换成四模式单选；账户增删改/余额/窗口的入口随角色卡退场，桥调用仍在。
 
 ## 流式收编与动效（2026-11-14 闪屏收口）
 
@@ -271,7 +270,7 @@ Workbench 快照或进程制品）；会话粒度基线（`capabilities.session_
 重复 Enter 不会生成第二条同文提交。RPC 成功或失败后统一清除该临时阶段；
 `chat.running` 仍只由后端 `chat.changed` 宣告，不能把“正在激活”伪装成已开始执行。
 
-权限档位控件不维护本地状态：composer chip（`#perm-toggle`，位置沿用原"全权"chip，尾部 `▾` 表示可下拉）显示当前档短名，**点击就地展开芯片下拉**（`#perm-menu`，位于 `<div class="perm-picker">` 内、向上展开的一层浮层）；条目由 `permission-tier.js:permissionTierMenuItems` 给出，与运行状态弹窗里的列表**同源**（同一份后端目录 `snapshot.runtime.permission_tiers` + 同一份生效档 `snapshot.runtime.permission_tier`）。点一条即调用 `Bridge.SetPermissionTier`，按返回的**生效档位**渲染芯片并重新拉取 Snapshot；`applyPermissionTier` 是唯一提交路径，下拉与弹窗列表共用。键盘：`↑/↓` 循环（纯函数 `nextTierIndex`）、`Enter`/空格提交、`Esc` 或点击浮层外关闭；`aria-expanded`/`aria-haspopup` 由 `togglePermissionMenu` 维护。运行状态弹窗里的「权限档位（本会话）」列表保留为总览口。后端同时发布完整 `runtime.changed` 供连续事件链更新。旧 `full_access` 保留为派生位（`full` 档 ⇒ true）。
+权限模式控件不维护本地状态：composer 里是**四模式单选**（`#perm-profile-group`，`role="radiogroup"`，每个 chip 带 `data-permission-profile`）。选中态来自 `snapshot.runtime.permission_profile`，选项/标签/说明来自后端目录 `snapshot.runtime.permission_profiles`（前端**不自造**模式名）；纯计算口径抽在 `permission-profile.js`（`profileOrder` / `currentProfile` / `profileOptions` / `profileHint` / `desktopToggleAppliesTo`，`node --test` 用例 `permission-profile.test.mjs`），app.js 只负责 DOM 写入与提交。点一条即调用 `Bridge.SetPermissionProfile`，按返回的**生效模式**重绘并重新拉取 Snapshot；`setPermissionChipsDisabled` 在请求在途时锁住单选，避免连点产生交错回执。键盘 `←/→/↑/↓` 按 `profileOrder()` 循环移动焦点（顺序取同一份词表，不读 DOM 顺序），回车/空格由 chip 按钮原生提交。`#allow-desktop` 是作用在模式之上的**收窄开关**（`checked ← snapshot.runtime.allow_desktop`，缺字段 = false；不是第五个模式）：始终可编辑，只有 `full` 模式下真正影响桌面效果，`desktopToggleAppliesTo` 只改 `is-applicable` / `is-inactive` 观感；切换走 `Bridge.SetAllowDesktop`，失败时拨回快照值。`#perm-plan-hint` 是计划模式静态提示，只按 `currentProfile(runtime) === "plan"` 显隐，不新增后端调用。旧 `full_access` 保留为派生位（`full` 模式 ⇒ true）。
 
 事件是状态更新的唯一快路径。渲染层每应用一批事件就向宿主回报应用水位
 （`Bridge.AckEvents`，密集期按 150ms 合并）；`delivery_seq` 出现缺口时先向宿主
@@ -545,7 +544,7 @@ excel-grid 改成**一条回合一行**（行号 = seq，时间自上而下；�
   「会话权限」进入独立会话弹窗。选中权限表示直接放行，不再弹审批。账户增改走 `#account-add-modal`、删除走
   `#account-delete-modal`；继承 chip 只锁角色默认。
   项目工作环境表只在 `#project-settings-modal`，操作按项目 ID 进行，不依赖 session
-  binding；会话首次固定的工作环境在项目标题区独立入口。全局设置不含 SSH。
+  binding；SSH 与项目环境管理已随远端能力删除，不再有对应前端入口。
 - **对话里的 EXEC / ADVISOR 元数据（2026-10-28：视觉角标退场）**：两个 agent
   的 provider role 都是 `assistant`，`components.js` 仍保留 `role_name` / `round_id`
   供轮轴摘要、排序与测试使用，但对话正文不再显示 EXEC/ADVISOR、轮次、时间、
@@ -637,7 +636,7 @@ Go 侧执行之前就报
 - **命令任务（只在 API 面）**：白名单命令的 argv 固定、不经 shell 展开，前端无法注入任意命令；`snapshot.runtime.scheduled_commands` 仍是它的展示数据源。**弹窗入口已不再暴露它**（2026-10-07：本机 dev 包里白名单为空，命令类任务根本发布不了，留着只是让人多点一次）——要看它得走 `Bridge.ScheduleTask`/`Runtime.ScheduleTask` 的 `kind="command"`，后端能力与登记（`main.go` 的 `auto_get_jobs`）原样保留。脚本依赖（`.env`、`user_requirements.txt`、`city_list.json`、chromedriver）均按其自身目录解析，调度器只提供固定工作目录与超时。
 - **提示词任务（扩展点）**：提交后由后端注入的 executor 触发一次 agent 会话。落点默认**新建会话**（`session_id` 留空）：不打断用户正在看的会话，也不切视图指针；显式绑定会话时投递到那个会话。弹窗里的**工作区**下拉（`#sched-workspace`，选项来自快照的 `workspaces`，默认跟随当前会话绑定的工作区）决定新会话装配到哪个项目——空 = 不绑项目。每次触发的落点会话号回传在快照的 `last_session_id`。结果回传为「已提交/已新建会话 X 发起」状态字；异步会话的完整输出请从会话记录/事件库查询，这是当前实现的有意取舍。
 - **编辑既有任务（`data-sched-edit`）**：点击计划票据主体，在中栏打开**同一个编辑器**并填好那条任务（标题/提交按钮/启用勾的文案切成编辑态）。表单回填的唯一映射是 `scheduled-tasks-view.js` 的 `scheduledTaskFormFields(task)`，提交仍走 `buildScheduledTaskSpec` —— 两条腿都是纯函数、node 用例钉住来回。提交时按编辑态分派到 `Bridge.UpdateScheduledTask(id, spec)`：后端整体替换定义（ID 不变、运行账目保留）。`session_id` 面板上不编辑，但编辑提交会原样带回，改个名字不会顺手清掉绑定。
-- **装配（`#sched-permission` / `#sched-plugins`）**：任务定义里声明"这次触发用什么权限档位、装配哪些插件"。档位下拉的选项来自快照的 `runtime.permission_tiers`（后端下发，前端**不自造**档位名）、默认空 = 后端按 **full access** 处理（后台跑没人能在审批弹窗上点"同意"）；插件是**多选**，选项来自 `runtime.plugins`，空选 = 继承宿主当前激活插件。面板与表格用 `sched-chip-tier` / `sched-chip-plugins` 照实显示这条任务的装配（档位是安全相关的一格；取不到档位短名就退回显示 id）。两格都由 `renderScheduledAssemblyOptions` 填充、经 `buildScheduledTaskSpec` 原样送出，判据与默认值只在后端一份。
+- **装配（`#sched-permission` / `#sched-plugins`）**：任务定义里声明"这次触发用什么权限模式、装配哪些插件"。`#sched-permission` 的选项来自快照的 `runtime.permission_profiles`（后端下发，前端**不自造**模式名），默认空 = 后端按 **confirm** 处理（没人可问不等于全放行）；插件是**多选**，选项来自 `runtime.plugins`，空选 = 继承宿主当前激活插件。两格都由 `renderScheduledAssemblyOptions` 填充、经 `buildScheduledTaskSpec` 原样送出（载荷字段 `permission_profile` / `plugins`），判据与默认值只在后端一份；任务票据只展示节奏/名称/状态，装配在编辑弹窗里改。
 
 - **周期重复**：以「每 n 分钟/小时/天/周/月」表达（`period-row`：数值 + 单位下拉；
   提交时换算为 `interval` 纳秒并附带 `periodUnit`/`periodValue`）。month 由

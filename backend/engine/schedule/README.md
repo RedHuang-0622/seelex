@@ -110,7 +110,7 @@ prompt 任务的落点由**落点模式**决定（`PromptExecutor` 契约，实�
 
 | 字段 | 口径 |
 |---|---|
-| `PermissionTier` | 空 = **默认 full access**；非空必须是 `dto.PermissionTierIDs` 之一（未识别显式拒绝）。落到这次会话的档位槽 + 执行门 + 审批自动放行，并按会话级设置落盘 |
+| `PermissionProfile` | 任务触发那次会话的权限模式；空 = **默认 confirm**；非空必须是 `dto.NormalizePermissionProfile` 认得的四模式之一（未识别显式拒绝）。旧记录只有 `permission_tier` 时（legacy: 仅读时映射）经装配处注入的映射（`WithProfileResolver` ← `policy.ResolveProfileValue`）读取，写入只写 profile。落到这次会话的模式槽 + 执行门 + 审批自动放行，并按会话级设置落盘 |
 | `Plugins` | 空 = 不覆盖（继承宿主当前激活插件）；非空经 `dto.NormalizePlugins` 归一（去空白、重复显式拒绝、超上限显式拒绝），触发时带进这一轮的执行 ctx |
 | `ReasoningEffort` | 思考强度（provider wire 词表，经 `dto.NormalizeWireReasoningEffort` 归一；未识别显式拒绝，含账号配置侧的 `"session"`）。**空 = 未声明**：默认值由装配层按默认档位的读数落定（`prompt.DefaultEffortLevel`，见下）。触发时按会话记一笔，在该会话的**回合起点**下发一次（账号池是进程级共享的，只能这样按会话生效） |
 | `LoopLimit` | 循环次数（>= 1；负值显式拒绝）。**0 = 未声明**：默认值同上由装配层落。触发时钉在**那个会话自己的引擎**上（`contract.SessionLoopLimitPort`），不改进程默认值、不动别的会话 |
@@ -120,9 +120,10 @@ prompt 任务的落点由**落点模式**决定（`PromptExecutor` 契约，实�
 算一个合法取值"，装配层在**创建/编辑那一刻**把默认填进定义（面板上读到的值与触发时用的值同源），
 冷启动读回的老定义（没有这两格）由装配层在触发时按同一份判据兜底。
 
-为什么权限的默认是 full 而不是主会话的 manual：定时任务在后台跑，**没人在审批弹窗上
-点"同意"**——默认手动等于每次触发都卡死在一次永远没人回答的审批上。这条默认只落在
-这次任务新建的会话上，不改进程默认档位、不影响其它会话。
+为什么权限默认是 **confirm** 而不是 full：定时任务在后台跑、**没人在审批弹窗上点
+"同意"**，但"没人可问"不等于"全放行"——confirm 只让变更类动作走审批、只读免问；
+需要放行时由用户显式把任务声明成 `full`。这条默认只落在这次任务新建的会话上，不改进程
+默认模式、不影响其它会话。
 
 插件装配走的是 teammate 回合的**同一条原语**（`seeltools.WithRolePlugins` → 工具面
 每轮从 ctx 现算，`PluginFace` 收口）：不切宿主全局激活插件、不在任何句柄上缓存"当前
@@ -150,7 +151,7 @@ prompt 任务的落点由**落点模式**决定（`PromptExecutor` 契约，实�
   已停用、正在运行三条显式拒绝（停用态不进到期扫描，先启用再触发）。
 - `normalizeSpec` / `applyDefinition`：前者是"什么算一个合法任务定义"的唯一实现
   （trim + 锚点归一 + 周期搭配 + 最小周期 + 白名单/执行器 + 一次性语义 + 装配归一：
-  档位空落 full、插件经 `dto.NormalizePlugins`、思考强度经 `dto.NormalizeWireReasoningEffort`、
+  模式空落 confirm、插件经 `dto.NormalizePlugins`、思考强度经 `dto.NormalizeWireReasoningEffort`、
   负的循环次数显式拒），后者把归一
   结果写进任务本体与状态快照（创建、编辑、冷启动重建三处共用，避免"编辑后某几格还是旧值"）。
 - `contract.ScheduledTaskPersistence` / `store/schedule.FileStore`（2026-10-16 起；
@@ -204,7 +205,7 @@ JSONL 是 append-only 单写者通道（`store/schedule.FileStore` 的 `mu` 串�
   "状态快照和定义不一致"（面板显示旧值、排期按新值跑）。
 - 触发落点是否只有一条判据（sessionID 空 = 新建会话）；新建会话有没有顺手改掉
   用户当前视图或全局工程根。
-- 装配有没有越界：权限档位只落**那次会话**（不改进程默认），插件只进**这一轮 ctx**
+- 装配有没有越界：权限模式只落**那次会话**（不改进程默认），插件只进**这一轮 ctx**
   （不切宿主全局激活插件、不缓存），思考强度只按那次会话下发一次、循环次数只钉在那个
   会话的引擎上（都不改进程默认值）；未知插件名 / 未识别强度 / 负的循环次数是否在
   创建/编辑就被拒。
@@ -216,7 +217,8 @@ go test ./backend/engine/schedule/... -count=1
 ```
 
 - `schedule_test.go`：排期/锚点/白名单/重叠执行/执行器落点参数/编辑（整体替换、
-  与创建共用校验、ID 不变、账目保留）/装配（默认 full、插件归一、非法显式拒绝）/
+  与创建共用校验、ID 不变、账目保留）/装配（默认 confirm、legacy 旧值经映射、插件归一、
+  非法显式拒绝）/
   执行参数（空 = 未声明由装配层落默认、声明值归一、非法取值显式拒绝）。
 - `global_jsonl_test.go`：经 `State` 的全局单文件集成面——冷启动重建、取消墓碑、逐条跳过判据、
   编辑追加同 ID 定义行后的恢复、装配随定义恢复、残尾丢弃。
@@ -243,6 +245,7 @@ go test ./backend/engine/schedule/... -count=1
 
 - `func NewState() *State` — NewState 构造调度器状态（base ctx 用于停机时取消运行中任务）。
 - `func NewStateWithStore(store contract.ScheduledTaskPersistence) *State` — NewStateWithStore 构造带全局 JSONL 任务定义的调度器状态（store 为 nil =
+- `func (s *State) WithProfileResolver(resolve func(raw string) (string, bool)) *State` — WithProfileResolver 注入旧档位 → 四模式的映射（装配处统一给
 - `func (s *State) Start()` — Start 惰启动 ticker 循环（首次创建任务时调用；重复调用幂等）。
 - `func (s *State) loop()`
 - `func (s *State) tick(now time.Time)` — tick 找出到期任务，逐个独立 goroutine 执行（长任务不阻塞调度循环；
@@ -254,7 +257,7 @@ go test ./backend/engine/schedule/... -count=1
 - `func (s *State) Schedule(_ context.Context, spec ScheduledTaskSpec) (*ScheduledTaskStatus, error)` — Schedule 校验入参并创建任务（创建后立即排期；observer 通知投影）。
 - `func (s *State) Update(_ context.Context, id string, spec ScheduledTaskSpec) (*ScheduledTaskStatus, error)` — Update 用一份新定义覆盖既有任务（编辑入口）。
 - `func (s *State) normalizeSpec(spec ScheduledTaskSpec) (normalizedSpec, error)` — normalizeSpec 校验并归一创建/编辑入参，是"什么算一个合法任务定义"的**唯一**
-- `func scheduledPermissionTier(raw string) (string, error)` — scheduledPermissionTier 归一任务声明的权限档位：空 = **默认 full access**。
+- `func (s *State) scheduledPermissionProfile(profile, legacyTier string) (string, error)` — scheduledPermissionProfile 归一任务声明的权限模式：空 = **默认 confirm**。
 - `func (t *task) applyDefinition(definition normalizedSpec, nextRun time.Time)` — applyDefinition 把归一后的定义写进任务本体与它的状态快照（创建、编辑、冷启动
 - `func (s *State) CancelTask(id string) error` — CancelTask 取消并移除任务（运行中的执行不受影响，完成回写丢弃）。
 - `func (s *State) Restore() (int, int, error)` — Restore 从全局 JSONL 读回任务定义（冷启动重建），返回（恢复数, 跳过数）。

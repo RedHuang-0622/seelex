@@ -29,10 +29,10 @@
 | `projection.go` | `RuntimeVisibilityProjection`（application → runtime 的不可变可见性投影）、`GoalGovernanceView`（goal 治理只读投影）。 |
 | `agentteam.go` | `RoleKind` / `OrderPolicy` / `TeamKind` 等 A2A 角色工厂枚举与 `TeamSpec` / `RoleSpec`。 |
 | `rolesession.go` | R2/R4 群聊角色会话纯 DTO（`Event` / `RoleDraftRow` / `RoleSnapshot` 的应用层形状）。 |
-| `permission.go` | 权限装配词汇：公开标签（`read/write/session/computeruse/control/bash/ssh`）、内部 `adm` 路由组与位值；旧 `admin/adm` 读取迁移为 `bash`。 |
+| `permission.go` | 权限装配词汇：公开标签（`read/write/session/computeruse/control/bash`）、内部 `adm` 路由组与位值；旧 `admin/adm` 读取迁移为 `bash`。权限 v2 的唯一产品词表是 `PermissionProfile`（`confirm` / `auto_high` / `plan` / `full`）与 `PermissionProfiles()` 展示目录；`PermissionTierManual/Edit/Auto/Full` 是 **legacy: 仅读时映射** 的旧持久化键字面量，写入一律只写 profile（旧值由 `backend/limit/policy.ProfileForLegacyTier` 折算）。 |
 | `prompt_layer.go` | `PromptLayer`：system prompt / 活动 Skill 分层的跨层只读形状。`application/prompt` 以同身份 alias 复用，backend 任务域不反向依赖 Application。 |
 | `view_limits.go` | `ViewLimits`：中间层展示投影所需的 `HistoryWindow` / `PlanNodeEvents` / `EvidenceChars` 窄读数面。 |
-| `role_settings.go` | 角色设置（`RoleSettings`：账号 / 权限向量 / 默认 plugin）与**五级权限向量解析的唯一实现**（`RoleSettingsLayers` + `ResolvePermissionVector` / `ResolveRoleSettings`；层序 `user_allow > agent_dispatch > session_default > role_default > global_default`，`!tag` 表示这一层明确不给）。`PermissionRoleInfo` 同时携带生效/默认向量、`inherit_main_agent`、角色默认与当前会话的 SSH 路径白名单；subagent / teammate 的继承同时覆盖权限与单一 `ssh` 能力下的路径白名单。上下文窗口不属于角色设置，而是账号模型字段。 |
+| `role_settings.go` | 角色设置里**与权限向量无关**的契约：`RoleSettings`（账号 / 默认 plugin）与 `PermissionRoleInfo`（按角色一行的角色/账号/展示用 provider/model）。权限 v2 S3c 已删除权限向量、五层来源与继承字段：判定唯一收敛到 `defaultpolicy.Judge`，角色级权限向量不再有判定消费者。上下文窗口不属于角色设置，而是账号模型字段。 |
 | `scene_scope.go` | `SceneScope`：后台工作现场/子代理的执行作用域（SceneID / 角色 / 分支 / 工作区 / TaskID），ctx 携带；各读者只取自己需要的字段。原 Plan 节点 `NodeScope` 已退役。 |
 | `scheduler.go` | `ScheduledTaskKind` / `PeriodUnit` 定时与周期任务契约。 |
 | `subagent.go` | 子代理树只读投影（状态、节点、紧凑上下文）。 |
@@ -146,6 +146,11 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 - `func (s AsyncState) MarshalJSON() ([]byte, error)` — MarshalJSON 保住 wire 形状：JSON 里仍是 "running" 这样的词，不是枚举的整数值。
 - `func (s *AsyncState) UnmarshalJSON(data []byte) error` — UnmarshalJSON 读回对外词。认不得的词**报错**，不静默折成零值——那会把"读不懂"变成
 
+### completion.go
+
+- `func FilterSuggestions(value string, all []Suggestion) []Suggestion` — FilterSuggestions applies the authoritative parser and stable filtering
+- `func filterSuggestions(prefix string, all []Suggestion) []Suggestion`
+
 ### context_snapshot.go
 
 - `func (snap *ContextSnapshot) Format() string` — Format 将快照格式化为可注入 system prompt 的结构化文本。
@@ -161,6 +166,59 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 - `func (snap *ContextSnapshot) Validate() error` — Validate 检查必填字段。
 - `func Truncate(s string, maxLen int) string` — Truncate 截断字符串到指定长度。
 
+### conversation_chat_identity_test.go
+
+- `func TestConversationChatIdentityWireShape(t *testing.T)`
+
+### decision.go
+
+- `func DecisionKinds() []string` — DecisionKinds 返回接受的条目种类（稳定序：报告与校验共用一份）。
+- `func (entry DecisionEntry) Validate() error` — Validate 判定一行能不能进账本（缺字段直接拒绝，不许留空糊过去）。
+- `func checkProposalShape(entry DecisionEntry) error` — checkProposalShape 钉住 I2「无证据不请求」：开决策点必须自带影响面与证据。
+- `func checkDecisionWidth(entry DecisionEntry) error`
+- `func validateDecisionToken(label, value string) error` — validateDecisionToken 校验 ID/Ref/选项这类「键」：不许空、不许当路径用。
+- `func IsDecisionKind(kind string) bool` — IsDecisionKind 判定一个 kind 是否在本词表里。
+- `func isDecisionActorKind(kind string) bool`
+- `func isDecisionEvidenceGrade(grade string) bool`
+- `func DecisionImpactWeight(level string) (int, bool)` — DecisionImpactWeight 把影响档位折成权重（none=0 … critical=4）。
+- `func DecisionReversibilityFactor(reversibility string) (int, bool)` — DecisionReversibilityFactor 把可逆性折成乘数：越撤不回越该排前面。
+- `func DecisionScore(entry DecisionEntry) int` — DecisionScore 是「待你拍板」列的排序键 = 最坏影响权重 × 不可逆系数。
+- `func DecisionProposalDigest(entry DecisionEntry) string` — DecisionProposalDigest 算「当时看到的信息状态」的指纹（decision 条目用它绑定
+
+### decision_disposition.go
+
+- `func DecisionDispositions() []string` — DecisionDispositions 返回处置结论词表（稳定序：void 在前，与看板列顺序一致）。
+- `func IsDecisionDisposition(action string) bool` — IsDecisionDisposition 判断处置结论是否在词表内。
+
+### dot.go
+
+- `func DotStatuses() []string` — DotStatuses 返回状态词表（读面用）。
+- `func IsKnownDotStatus(status string) bool` — IsKnownDotStatus 判断状态是否在词表内。
+- `func (c DotChannel) Validate() error` — Validate 校验渠道绑定：平台与 chat id 必填。
+- `func NormalizeDotSpec(spec DotSpec) (DotSpec, error)` — NormalizeDotSpec 校验并规整 DotSpec：名字与词表必查，未知形状显式拒绝。
+
+### gitchanges_metadata_test.go
+
+- `func TestWorkspaceChangesResultStaysMetadataOnly(t *testing.T)`
+- `func TestWorkspaceDiffResultCarriesThePatchNotTheMetadata(t *testing.T)`
+- `func fieldNames(value reflect.Type) []string`
+- `func equalStrings(left, right []string) bool`
+
+### goal_continuation.go
+
+- `func (policy *GoalContinuationPolicy) Declares() bool` — Declares 报告这条策略是否真的声明了覆盖。nil 接收者与"两个字段都 nil"
+- `func ParseGoalSeq(goalID string) (int, bool)` — ParseGoalSeq 从 goal id `g-<n>` 解析会话内的 goal 序号（第几个 goal）。
+
+### goal_continuation_test.go
+
+- `func boolPtr(value bool) *bool`
+- `func intPtr(value int) *int`
+- `func TestGoalContinuationPolicyNilMeansInherit(t *testing.T)` — TestGoalContinuationPolicyNilMeansInherit 锁住"三态"：显式 false 必须留在
+- `func TestGoalContinuationControlViewWireShape(t *testing.T)` — TestGoalContinuationControlViewWireShape 锁住按钮判据视图的键名与"零值也下发"：
+- `func TestParseGoalSeq(t *testing.T)` — TestParseGoalSeq 锁住与前端 goalActiveSeq 同一口径的正则 `^g-(\d+)$`。
+- `func TestGoalFrameViewCarriesContinuationButtons(t *testing.T)` — TestGoalFrameViewCarriesContinuationButtons 锁住"按钮判据挂在每一帧上、渲染在
+- `func TestGoalRecordContinuationRoundTrip(t *testing.T)` — TestGoalRecordContinuationRoundTrip 锁住 per-goal 策略跟随 record 存档：
+
 ### goal_run_state.go
 
 - `func (state GoalRunState) Doing() bool` — Doing 报告层一是否为"在做一件未收口的目标"。
@@ -172,7 +230,7 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 ### goal_run_state_test.go
 
 - `func TestDeriveGoalRunStateLayerTwoOnlyUnderDoing(t *testing.T)`
-- `func TestDeriveGoalRunStatePauseDoesNotResidueAcrossGoals(t *testing.T)`
+- `func TestDeriveGoalRunStatePauseSticksUntilManualResume(t *testing.T)`
 - `func TestDeriveGoalRunStateRejectsUntrustedLayerOne(t *testing.T)`
 - `func TestGoalRunStateOfReadsGoalStackView(t *testing.T)`
 
@@ -217,14 +275,29 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 - `func ValidPermissionGroup(group string) bool` — ValidPermissionGroup 报告 group 是否是已知路由组。
 - `func NormalizePermissionGroups(groups map[string]uint8) (map[string]uint8, error)` — NormalizePermissionGroups 规整一份"逐格装配"的权限：校验组名与位值，返回**独立
 - `func CanonicalPermissionGroup(group string) string` — CanonicalPermissionGroup 把旧版保存值迁移到当前能力词表。
-- `func PermissionTiers() []PermissionTierInfo` — PermissionTiers 返回规范档位目录（升序 = 自动度递增；返回新切片，调用方
-- `func PermissionTierIDs() []string` — PermissionTierIDs 返回规范档位 id 序列（装配/校验/测试用）。
-- `func ValidPermissionTier(tier string) bool` — ValidPermissionTier 报告 tier 是否是已知档位 id。
-- `func NormalizePermissionTier(tier string) (string, error)` — NormalizePermissionTier 规整档位 id：空（未选择）→ manual（进程默认）；未识别
-- `func (e *PermissionTierError) Error() string`
-- `func PermissionTierFromFullAccess(on bool) string` — PermissionTierFromFullAccess 把旧的二元 full_access 口径映射成档位（兼容壳：
-- `func PermissionTierIsFullAccess(tier string) bool` — PermissionTierIsFullAccess 报告档位是否等价旧 full_access（诊断/兼容读面）。
+- `func PermissionProfiles() []PermissionProfileInfo` — PermissionProfiles 返回四模式展示目录。
+- `func PermissionProfileIDs() []string` — PermissionProfileIDs 返回四模式 id 序列（展示顺序，装配/校验/测试用）。
+- `func ValidPermissionProfile(profile string) bool` — ValidPermissionProfile 报告 profile 是否是四模式之一。
+- `func NormalizePermissionProfile(profile string) (string, error)` — NormalizePermissionProfile 规整四模式 id：空（未选择）→ confirm（最保守）；
+- `func (e *PermissionProfileError) Error() string`
+- `func PermissionProfileIsFullAccess(profile string) bool` — PermissionProfileIsFullAccess 报告 profile 是否等价旧 full_access。
+- `func PermissionProfileFromFullAccess(on bool) string` — PermissionProfileFromFullAccess 把旧二元口径映射成 profile（on → full，
 - `func (e *PermissionGroupError) Error() string`
+
+### permission_profile_test.go
+
+- `func TestPermissionProfileCatalogOrderIsNotAscending(t *testing.T)` — TestPermissionProfileCatalogOrderIsNotAscending 钉住四模式的**展示顺序**。
+- `func TestPermissionProfileValuesMatchUpstream(t *testing.T)` — TestPermissionProfileValuesMatchUpstream 钉住字面量：值必须逐字用上游
+- `func TestNormalizePermissionProfileFailsClosed(t *testing.T)` — TestNormalizePermissionProfileFailsClosed 覆盖归一语义：
+- `func TestPermissionProfileFromFullAccessDoesNotTouchDesktop(t *testing.T)` — TestPermissionProfileFromFullAccessDoesNotTouchDesktop 钉住二元兼容壳只表达
+
+### persisted_fact.go
+
+- `func (fact PersistedFact) Empty() bool` — Empty reports whether the write assigned no durable rows.
+
+### persisted_fact_test.go
+
+- `func TestPersistedFactEmpty(t *testing.T)`
 
 ### plan_run.go
 
@@ -267,31 +340,26 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 
 ### role_settings.go
 
-- `func PermissionLayerNames() []string` — PermissionLayerNames 返回五级来源的规范顺序（高→低）。
-- `func PermissionTags() []string` — PermissionTags 返回规范标签序（权限面板的"格子顺序"，也是解析结果的展示序）。
 - `func (settings RoleSettings) Empty() bool` — Empty 报告这份设置是否什么都没配（调用方据此跳过写入/覆盖）。
-- `func (layers RoleSettingsLayers) Ordered() []RoleSettings` — Ordered 返回按优先级高→低排列的五层（新切片，顺序即 PermissionLayerNames）。
-- `func (layers RoleSettingsLayers) PermissionVectors() [][]string` — PermissionVectors 返回五层的权限向量（顺序同上）。
-- `func ResolvePermissionVector(layers ...[]string) []string` — ResolvePermissionVector 按五级优先级解析权限向量：**逐标签取首个出现者**，
-- `func ResolvePermissionVectorDecision(layers ...[]string) PermissionVectorDecision` — ResolvePermissionVectorDecision 是五级优先级解析的**唯一实现**
-- `func ResolveRoleSettings(layers ...RoleSettings) RoleSettings` — ResolveRoleSettings 按五级优先级解析整份角色设置（高→低参数序）：
-- `func NormalizePermissionVector(vector []string) ([]string, error)` — NormalizePermissionVector 规整一份**写入侧**的权限向量：逐项取 `解析形态`
-- `func (err *PermissionVectorError) Error() string`
-- `func parsePermissionTag(raw string) (string, bool, bool)` — parsePermissionTag 把一项原文解析成 (标签, 是否允许)。第二个返回 false 表示这一项
-- `func sortPermissionTags(tags []string)` — sortPermissionTags 就地把标签按"规范序在前、未知项按字典序在后"排好。
-
-### role_settings_test.go
-
-- `func TestResolvePermissionVectorTable(t *testing.T)`
-- `func TestResolvePermissionVectorLayersOrder(t *testing.T)` — TestResolvePermissionVectorLayersOrder 钉住 RoleSettingsLayers.PermissionVectors
-- `func TestRoleDefaultIsIndependentOfGlobalDefault(t *testing.T)` — TestRoleDefaultIsIndependentOfGlobalDefault 钉住角色默认的真实位置：它可以压住
-- `func TestResolveRoleSettingsFirstNonEmptyWins(t *testing.T)`
-- `func TestNormalizePermissionVector(t *testing.T)`
 
 ### routing_notice.go
 
 - `func (n RoutingNotice) Message() string` — Message 把这条路由事实翻成一句给用户看的提示（B 类摘要 Detail 与文案同源）。
 - `func (n RoutingNotice) failureKindText() string` — failureKindText 把账号资格失败类别翻成一句中文（与 backend/engine/account 的
+
+### sandbox.go
+
+- `func SandboxModeFor(value string) (SandboxMode, error)` — SandboxModeFor 归一配置值：空/未配置 = cwd_gate（迁移期默认，行为不变）；
+- `func SandboxProviderFor(value string) (SandboxProviderName, error)` — SandboxProviderFor 归一 provider 配置值（空 = auto）。
+- `func (e *SandboxConfigError) Error() string`
+- `func (e *CapabilityError) Error() string`
+
+### sandbox_test.go
+
+- `func TestSandboxModeFor(t *testing.T)` — TestSandboxModeFor 钉住配置归一口径：空 = cwd_gate（迁移期默认、行为不变）；
+- `func TestSandboxProviderFor(t *testing.T)` — TestSandboxProviderFor 钉住 provider 词表与同样的 fail closed 口径。
+- `func TestCapabilityErrorShape(t *testing.T)` — TestCapabilityErrorShape 钉住结构化能力错误：strict fail closed 的唯一出口
+- `func TestExecutionSummaryStableFields(t *testing.T)` — TestExecutionSummaryStableFields 钉住执行摘要的最小字段集：provider/isolation/
 
 ### scene_scope.go
 
@@ -305,6 +373,15 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 - `func ParseScheduleRunStatus(text string) (ScheduleRunStatus, bool)` — ParseScheduleRunStatus 把对外词读回枚举；第二个返回值报告认不认得。
 - `func (s ScheduleRunStatus) MarshalJSON() ([]byte, error)` — MarshalJSON 保住 wire 形状：JSON 里仍是 "ok" 这样的词。
 - `func (s *ScheduleRunStatus) UnmarshalJSON(data []byte) error` — UnmarshalJSON 读回对外词；认不得的词报错，不动原值。
+
+### scheduled_session_mode.go
+
+- `func ScheduledSessionModes() []string` — ScheduledSessionModes 返回全部合法取值（错误提示与 GUI 下拉共用这一份词表）。
+- `func NormalizeScheduledSessionMode(raw string) (ScheduledSessionMode, error)` — NormalizeScheduledSessionMode 归一落点模式：空 = 默认 new_session；未识别的词
+
+### scheduled_session_mode_test.go
+
+- `func TestScheduledSessionModeWords(t *testing.T)` — TestScheduledSessionModeWords 钉住定时任务**落点模式**的词表与默认值：
 
 ### session_board.go
 
@@ -364,6 +441,13 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 - `func ParseToolEventStatus(text string) (ToolEventStatus, bool)` — ParseToolEventStatus 把对外词读回枚举；第二个返回值报告认不认得。
 - `func (s ToolEventStatus) MarshalJSON() ([]byte, error)` — MarshalJSON 保住 wire 形状：JSON 里仍是 "success" 这样的词。
 - `func (s *ToolEventStatus) UnmarshalJSON(data []byte) error` — UnmarshalJSON 读回对外词；认不得的词报错，不动原值。
+
+### suggestion.go
+
+- `func Sigils() []string` — Sigils 返回权威 sigil 顺序的副本。
+- `func Parse(value string) (trigger, prefix string, ok bool)` — Parse 拆出输入的前缀 sigil 与其余候选前缀。
+- `func HasSigilPrefix(value string) bool` — HasSigilPrefix 报告输入是否以权威 sigil 开头。
+- `func SigilOf(value string) string` — SigilOf 返回开头的 sigil；普通输入返回空串。
 
 ### task.go
 
