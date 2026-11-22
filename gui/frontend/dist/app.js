@@ -33,8 +33,7 @@ import { buildTrajectory, durableMessageCount } from "./trajectory.js";
 import { createComposerKnobs, REASONING_EFFORT_LEVELS, REASONING_EFFORT_LABELS } from "./composer-knobs.js";
 import { approvalRiskLabel } from "./interaction-risk.js";
 import { conversationRenderSignature } from "./conversation-view.js";
-import { approvalCardHtml, approvalCardMissingHtml } from "./interaction-card.js";
-import { nextTierIndex } from "./permission-tier.js";
+import { approvalCardHtml, approvalCardMissingHtml, executionSectionHtml } from "./interaction-card.js";
 import { setToolPermissionGroups } from "./tool-permission-icon.js";
 import {
   planToDSL, renderNodeDetail, setNodeDetailConversation, bindNodeDetailTabs, subagentTreeNodeToDSL, workItemToDetailNode
@@ -55,6 +54,7 @@ import { renderGoalDetail, renderGoalPanel } from "./goal-board-view.js";
 import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamBoard, renderTeamPage, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
 import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, renderDots, renderDotBoard, renderDotTaskStrip } from "./dot-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
 import { renderContextUsageBar, CONTEXT_USAGE_CSS } from "./context-usage-bar.js";
 import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js";
@@ -65,24 +65,11 @@ import { createThemeController, loadThemeManifest } from "./theme.js";
 import { resolveWindowTreatment } from "./window-treatment.js";
 import { bindTitlebarDoubleClick, createWindowControls } from "./window-controls.js";
 import { normalizeReleaseWindow, releaseWindowLabel, releaseWindowOptions } from "./release-window.js";
-import { ACCOUNT_WINDOW_CUSTOM, accountWindowLabel, normalizeAccountWindowInput } from "./account-window.js";
 // 角色卡下账户的增删改查与查余额：判据是纯函数，DOM 与 invoke 接线在本文件。
 import { accountDraftFromForm } from "./account-admin.js";
 // 装配端口 · 请求额度（D26）：链路 = 模型 → 端口 → 额度。渲染件只读现成端口数据，
 // 没有来源的读数在面板里标「未接线」；这里只负责拉数与事件委托。
 import { ENDPOINT_QUOTA_CSS, renderEndpointQuotaPanel } from "./endpoint-quota.js";
-// 角色设置四项的取值面：权限向量的标签表 / 归一化 / 开关 / lint，以及三个选择器的选项串。
-import {
-  normalizePermissionVector,
-  permissionVectorSummary,
-  permissionVectorLint,
-  renderPermissionVectorHTML,
-  rolePluginOptionsHTML,
-  cyclePermissionVector,
-} from "./role-settings.js";
-import {
-  rolePermissionBoardHTML,
-} from "./role-permission-board.js";
 import {
   bindHorizontalDragDelegate,
   bindHorizontalWheelDelegate,
@@ -186,8 +173,8 @@ const elements = Object.fromEntries([
   "plugin-list", "plugin-count", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-skill-count", "account-list", "account-count", "endpoint-quota-view", "endpoint-quota-count", "conversation", "conversation-tabs", "trajectory",
   "empty-state", "composer", "prompt", "composer-status", "stop-button", "send-button", "branch-origin",
   "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "work-section", "work-count", "workbench-summary-view", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "history-search-section", "history-search-form", "history-search-input", "history-search-view", "history-search-count", "skill-list", "history-bar",
-  "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins",
-  "project-name", "project-root", "project-status", "project-settings-button", "project-settings-modal", "project-settings-close", "project-settings-name", "session-environment-summary", "session-environment-select", "session-environment-confirm", "session-environment-status", "worktree-view", "file-count", "context-compactions",
+  "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-dots", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
+  "project-name", "project-root", "project-status", "worktree-view", "file-count", "context-compactions",
   "compaction-frame-modal", "compaction-frame-modal-close", "compaction-frame-modal-title", "compaction-frame-modal-meta", "compaction-frame-modal-view",
   "role-session-modal", "role-session-close", "role-session-modal-title", "role-session-view",
   // 团队详情页（里程碑 / Work Item / teammate 三种页共用一套壳）：壳与落点在这里登记，
@@ -198,7 +185,7 @@ const elements = Object.fromEntries([
   "context-usage-section", "context-usage-view", "context-usage-share",
   "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail",
   "file-save-modal", "file-save-title", "file-save-message", "file-save-keep", "file-save-discard", "file-save-cancel",
-  "runtime-button", "runtime-modal", "runtime-close", "settings-button", "settings-modal", "settings-close", "settings-nav", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "role-settings-status", "permission-role-board", "ssh-env-list", "ssh-env-add", "ssh-env-name", "ssh-env-host", "ssh-env-port", "ssh-env-user", "ssh-env-remote-root", "ssh-env-password", "ssh-env-default", "ssh-env-save", "ssh-env-delete", "ssh-env-status", "environment-editor-modal", "environment-editor-title", "environment-editor-note", "environment-editor-close", "environment-editor-cancel", "environment-editor-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status", "ssh-userspace-modal", "ssh-userspace-close", "ssh-userspace-cancel", "ssh-userspace-paths", "ssh-userspace-save", "ssh-userspace-status", "theme-picker", "mode-picker", "inline-suggestions",
+  "runtime-button", "runtime-modal", "runtime-close", "settings-button", "settings-modal", "settings-close", "settings-nav", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status", "theme-picker", "mode-picker", "inline-suggestions",
   "tool-record-enabled-setting", "tool-record-setting-status",
   "live-diag-probe-setting-section", "live-diag-probe-enabled-setting",
   "command-button", "command-modal", "command-close", "command-triggers", "command-search", "command-results",
@@ -206,7 +193,7 @@ const elements = Object.fromEntries([
   "composer-file-refs", "file-button", "composer-file-picker", "composer-file-close", "composer-file-search", "composer-file-results",
   // 图片附件（拖拽 / 粘贴）：缩略图条（不打开的预览）。
   "composer-attachments",
-  "load-history", "latest-history", "interaction-modal", "perm-toggle", "perm-menu", "interaction-risk", "interaction-title", "permission-tier-list",
+  "load-history", "latest-history", "interaction-modal", "interaction-risk", "interaction-title",
   "new-session-modal", "new-session-close", "new-session-task", "new-session-workspace", "new-session-back", "new-session-workspace-list", "new-session-pick-folder", "new-session-step-1", "new-session-step-2", "new-project-drafts", "new-project-create",
   "interaction-question", "interaction-preview", "interaction-diff", "interaction-options",
   // 改动弹层（H1）：review chip 与审批卡共用的 diff 落点之一（另一个是卡片内联的
@@ -217,15 +204,14 @@ const elements = Object.fromEntries([
   "toggle-left-panel", "toggle-right-panel",
   "message-queue",
   "terminal-panel", "terminal-body", "terminal-tabs", "terminal-collapse",
-  "terminal-new", "terminal-close", "terminal-hide", "terminal-button",
-  "session-permission-modal", "session-permission-close", "session-permission-board"
+  "terminal-new", "terminal-close", "terminal-hide", "terminal-button"
 ].map(id => [id, document.getElementById(id)]));
 
 // ── 左侧主导航 ───────────────────────────────────────────────
 // 一级导航与任务列表是两个独立纵列：导航只决定第二列显示哪种列表；
 // 页面切换与导航收缩只属于视图，不写快照。
-const LEFT_PAGE_IDS = { tasks: "left-page-tasks", scheduled: "left-page-scheduled", plugins: "left-page-plugins" };
-const LEFT_PAGE_LABELS = { tasks: "聊天", scheduled: "定时任务", plugins: "插件 Skill" };
+const LEFT_PAGE_IDS = { tasks: "left-page-tasks", scheduled: "left-page-scheduled", plugins: "left-page-plugins", dots: "left-page-dots" };
+const LEFT_PAGE_LABELS = { tasks: "聊天", scheduled: "定时任务", plugins: "插件 Skill", dots: "Agent 工作台" };
 const LEFT_PAGE_STORAGE_KEY = "seelex.left-page";
 
 function normalizeLeftPage(page) {
@@ -266,6 +252,8 @@ function showLeftPage(page, persist = true) {
     closeScheduledTaskDialog();
   }
   if (persist) storageSet(LEFT_PAGE_STORAGE_KEY, active);
+  // Dot 面板是 pull 式数据（数据根级实体，不走会话快照）：打开时主动刷新。
+  if (active === "dots") void refreshDotPanel();
 }
 
 elements["left-nav"]?.addEventListener("click", event => {
@@ -1219,6 +1207,9 @@ function render(snapshot, options = {}) {
   // 前端只需在快照渲染时按 request_id 幂等地补放一次（见 applyReviewRequest）。
   applyReviewRequest(snapshot);
   syncSessionChrome();
+  // masteragent 工作台（2026-11-21）：当前会话是某个 master 会话时，主区顶部挂
+  // 任务进程条（拉取在 syncDotTaskStrip 内部节流；非 master 会话收起）。
+  void syncDotTaskStrip();
   // 限高滚动块刚被重绘：补一次边缘阴影（增量/滚动期间由委托监听维护）。
   refreshScrollShadows();
   perfHooks.markRender(performance.now() - started);
@@ -2156,18 +2147,6 @@ function renderProject(snapshot) {
   const compactions = task?.context_compactions || [];
   elements["project-name"].textContent = workspace?.name || "No project selected";
   elements["project-root"].textContent = workspace?.root_path || "";
-  const projectSettingsButton = elements["project-settings-button"];
-  if (projectSettingsButton) {
-    projectSettingsButton.disabled = !workspace?.id;
-    projectSettingsButton.title = workspace?.id
-      ? `管理 ${workspace.name || "当前项目"} 的环境`
-      : "先选择一个项目，再管理环境";
-  }
-  if (elements["project-settings-name"]) {
-    elements["project-settings-name"].textContent = workspace?.id
-      ? `${workspace.name || "当前项目"} · ${workspace.root_path || ""}`
-      : "当前没有绑定项目";
-  }
   renderProjectStatus(snapshot, running);
   renderContextUsagePanel(snapshot);
   // 概要区不再放那句英文作用域说明：用户口径是「概要有且仅有压缩栈表格」，而它说的
@@ -2920,60 +2899,14 @@ function renderRuntime(runtime) {
     ["Tools", String(runtime.visible_tools?.length || 0)]
   ].map(([key, value]) => `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(value)}</dd>`).join("");
 
-  renderPermissionTier(runtime);
-
   // composer 两条独立拉条的权威读数（缺字段的旧投影/冷加载空 runtime 由组件自己忽略）。
   composerKnobs.setReasoningEffort(runtime.reasoning_effort);
   composerKnobs.setLoopLimit(runtime.loop_limit);
 }
 
-// 纯函数在 ./permission-tier.js（nextTierIndex 用来给标签做 ↑/↓ 循环）与
-// ./role-settings.js（标签表 / 三态 / lint），这里只做 DOM 写入。
-//
-// renderPermissionTier 渲染 composer 的**主代理权限向量**入口（2026-10-23 改口径）。
-//
-// 为什么不再是档位：档位（手动 / 改文件免问 / 命令免问 / 全权）只能"往松里拨一格"，
-// 表达不了"只给 SSH 不给写"或"明确拒掉 SSH"这类逐格点名——而权限装配已经是按组配的、
-// ssh 是唯一远端能力。所以底部这颗芯片渲染的是**本会话主代理的向量**，
-// 点开就地展开同一组标签（三态：空 / 给 / 显式拒绝），改一格立即整组提交。
-//
-// 芯片读的是 permissionVectorCommitted（后端回执），不读档位目录——两处各记一份就会漂移。
-function renderPermissionTier(runtime) {
-  renderPermissionVectorChip();
-  renderPermissionMenu(runtime);
-  // 运行状态弹窗里只放**只读镜像**：同一组标签在这里看一眼，改仍走芯片/设置面板
-  // （`inert` 让这排标签不可聚焦、不可点——不然会变成第二个“点了没反应”的入口）。
-  const host = elements["permission-tier-list"];
-  if (!host) return;
-  host.innerHTML = `<div class="perm-tag-row" inert>${renderPermissionVectorHTML(permissionVectorCommitted)}</div>`
-    + `<div class="perm-menu-hint">在输入框下方的权限芯片里修改（点一下给 / 两下拒 / 三下空）</div>`;
-}
-
-// renderPermissionVectorChip 芯片内容 = 主代理当前向量的一行读数（空向量说"未选"）。
-// 不再有"全权"这一档：全权 = 七个标签全给，那就是一行读数本身，不需要另设一枚芯片值。
-function renderPermissionVectorChip() {
-  const chip = elements["perm-toggle"];
-  if (!chip) return;
-  const summary = permissionVectorSummary(permissionVectorCommitted);
-  chip.classList.remove("is-on");
-  chip.dataset.permission = "vector";
-  chip.innerHTML = `${escapeHtml(summary)} <span class="perm-caret" aria-hidden="true">▾</span>`;
-}
-
-// renderPermissionMenu 把**同一组权限标签**写进芯片下拉：与设置面板共用
-// renderPermissionVectorHTML（一份标签表、一份三态渲染），lint 提示一并给出（只提示、不拦）。
-function renderPermissionMenu(runtime) {
-  const menu = elements["perm-menu"];
-  if (!menu) return;
-  const warnings = permissionVectorLint(permissionVectorCommitted);
-  const notes = warnings.length
-    ? `<div class="perm-menu-hint">${warnings.map(item => escapeHtml(item.message)).join("<br/>")}</div>`
-    : "";
-  menu.innerHTML = `<div class="perm-menu-head">主代理权限（本会话）· 点一下给 / 两下拒 / 三下空</div>`
-    + `<div class="perm-tag-row" role="group" aria-label="主代理权限向量">${renderPermissionVectorHTML(permissionVectorCommitted)}</div>`
-    + notes
-    + `<button type="button" class="perm-menu-action" data-open-session-permissions>按 Agent role 管理本会话权限</button>`;
-}
+// 权限 v2 S3c（2026-11-22）：角色权限面板与主代理权限向量芯片已退场——界面上的
+// 向量标签表 / 三态渲染 / lint 不再存在（判定收敛到声明 + 两旋钮，见
+// docs/arch/permission-model-v2.md）。S4 会在同一位置换成四模式单选。
 
 // renderPlugins 渲染左栏「插件 Skill」页的插件列表 + 该插件的 Skill 目录。
 //
@@ -3116,10 +3049,8 @@ function renderAccounts(runtime) {
   }).join("");
   elements["account-list"].innerHTML = `<div class="account-providers" role="group" aria-label="供应商">${providerRow}</div>
     <div class="account-models" role="group" aria-label="${escapeHtml(active)} 的模型">${rows}</div>`;
-  // 设置里的「角色设置 → 账号」下拉同源：快照一刷新就跟着重画（弹窗开着也不落队）。
+  // 设置里的「默认 plugin」下拉同源：快照一刷新就跟着重画（弹窗开着也不落队）。
   renderRoleSettingsOptions();
-  // 余额、窗口与账户操作都挂在角色卡里的账号行上。
-  renderPermissionRoleRows();
   // 装配端口面板与账户栏同源（模型/供应商/角色）：快照一刷新就跟着重画。
   renderEndpointQuota();
 }
@@ -4891,9 +4822,12 @@ function renderInteraction(interaction) {
   // 人先看"凭什么、最坏如何、怎么撤"，再点同意。提案缺席时显式写"本卡没有提案"，
   // 绝不拿 question/preview 凑一张看起来完整的卡（那是橡皮章审批的入口）。
   if (elements["interaction-card"]) {
+    // 执行面徽标（2026-11-21 沙箱改造 M-D）：提案卡下面摆"批准 = 命令 + 沙箱
+    // 组合"的执行面行；execution 缺席（非进程类/老数据）时为空串不渲染。
+    const executionSection = interaction.execution ? executionSectionHtml(interaction.execution) : "";
     elements["interaction-card"].innerHTML = interaction.proposal
-      ? approvalCardHtml(interaction.proposal)
-      : approvalCardMissingHtml();
+      ? approvalCardHtml(interaction.proposal) + executionSection
+      : approvalCardMissingHtml() + executionSection;
   }
   elements["interaction-options"].innerHTML = (interaction.options || []).map(option =>
     `<button data-option="${escapeHtml(option.id)}" class="${escapeHtml(option.style || "")}">${escapeHtml(option.label)}</button>`
@@ -5003,12 +4937,12 @@ function closeRuntime() {
   setModal("runtime-modal", false);
 }
 
-const SETTINGS_PAGES = ["roles", "application"];
+const SETTINGS_PAGES = ["application"];
 
 // setSettingsPage 只切换设置弹窗内部的页面，不触碰快照或业务状态。页面归属是
-// 结构契约：账户新增在二级弹窗，项目连接在项目设置，会话只保留放权。
+// 结构契约：账户新增在二级弹窗，项目连接在项目设置。
 function setSettingsPage(page) {
-  const target = SETTINGS_PAGES.includes(page) ? page : "roles";
+  const target = SETTINGS_PAGES.includes(page) ? page : "application";
   for (const button of elements["settings-nav"]?.querySelectorAll?.("[data-settings-page]") || []) {
     const active = button.dataset.settingsPage === target;
     button.classList.toggle("is-active", active);
@@ -5021,95 +4955,19 @@ function setSettingsPage(page) {
 
 async function openSettings() {
   setModal("settings-modal", true);
-  setSettingsPage("roles");
+  setSettingsPage("application");
   mountLiveDiagProbe();
   renderThemePicker();
-  // 角色设置：账号下拉与 plugin 下拉来自最近一份快照，权限向量先读一次权威值
-  // （读不到就进"预览态"，见 syncRoleSettings）。
-  await syncRoleSettings();
   // 会话驻留窗口：**进程级**读数，另拉一次（不进快照）；读不到只说明一句，不拖累
   // 别的分段。
   await syncReleaseWindowReading();
   // 工具记录开关：**进程级**设置（落数据根 runtime-limits.json），与上面那条同一条读法。
   await syncToolRecordSetting();
-  // 每账号上下文窗口：账号与生效值来自最近一份快照（后端已按优先级算好），挡位表另拉。
-  await syncAccountWindowReading();
-  await syncPermissionRoles();
-  // 账户：角色词表（宿主下发）+ 逐账号余额行。读数不进快照，点一次查一次。
+  // 账户：角色词表（宿主下发）。读数不进快照，点一次查一次。
   await syncAccountAdminForm();
 }
 
 function closeSettings() { setModal("settings-modal", false); }
-
-async function openSessionPermissions() {
-  if (!client.current()?.session?.id) {
-    showToast("当前没有可编辑的会话");
-    return;
-  }
-  setModal("session-permission-modal", true);
-  await syncPermissionRoles();
-}
-
-function closeSessionPermissions() {
-  setModal("session-permission-modal", false);
-}
-
-let sessionEnvironmentEnvs = [];
-let sessionEnvironmentDefault = "";
-let sessionEnvironmentCurrent = "";
-
-async function syncSessionEnvironment() {
-  const workspaceID = client.current()?.current_workspace?.id || "";
-  if (!workspaceID) {
-    sessionEnvironmentEnvs = [];
-    sessionEnvironmentDefault = "";
-    sessionEnvironmentCurrent = "";
-    renderSessionEnvironmentSection();
-    return;
-  }
-  sessionEnvironmentEnvs = sshEnvRows.slice();
-  sessionEnvironmentDefault = sshEnvDefault;
-  try {
-    const sessionState = await invoke("SessionSSHState");
-    sessionEnvironmentCurrent = String(sessionState?.current_env || "").trim();
-  } catch {
-    sessionEnvironmentCurrent = "";
-  }
-  renderSessionEnvironmentSection();
-}
-
-function sessionEnvironmentOptionLabel(item) {
-  return item.host
-    ? `${item.name} · SSH ${item.user || ""}@${item.host}${item.port ? ":" + item.port : ""}`
-    : `${item.name} · 本地`;
-}
-
-function renderSessionEnvironmentSection() {
-  const select = elements["session-environment-select"];
-  if (!select) return;
-  const hasSession = Boolean(client.current()?.session?.id);
-  const fixed = Boolean(sessionEnvironmentCurrent);
-  select.innerHTML = sessionEnvironmentEnvs.length
-    ? sessionEnvironmentEnvs.map(item => {
-      const selected = item.name === (sessionEnvironmentCurrent || sessionEnvironmentDefault);
-      return `<option value="${escapeHtml(item.name)}"${selected ? " selected" : ""}>${escapeHtml(sessionEnvironmentOptionLabel(item))}</option>`;
-    }).join("")
-    : '<option value="">项目还没有工作环境</option>';
-  select.disabled = fixed || !hasSession || !sessionEnvironmentEnvs.length;
-  if (elements["session-environment-confirm"]) {
-    elements["session-environment-confirm"].disabled = fixed || !hasSession || !sessionEnvironmentEnvs.length;
-    elements["session-environment-confirm"].textContent = fixed ? "已固定" : "固定此环境";
-  }
-  if (elements["session-environment-status"]) {
-    elements["session-environment-status"].textContent = !hasSession
-      ? "当前没有打开的会话；项目环境仍可维护，固定操作需在会话中完成。"
-      : fixed
-        ? `已固定为 ${sessionEnvironmentCurrent}；agent 与工具入参都不能切换，换环境请新建会话。`
-        : sessionEnvironmentEnvs.length
-          ? "固定后本会话、其 subagent/teammate 与后台工具都使用该环境。"
-          : "先在下方添加一个项目环境，再回到这里固定。";
-  }
-}
 
 let editingAccountName = "";
 
@@ -5183,22 +5041,6 @@ function openAccountDelete(name, role = "") {
 function closeAccountDelete() {
   deletingAccountName = "";
   setModal("account-delete-modal", false);
-}
-
-async function openProjectSettings() {
-  if (!client.current()?.current_workspace?.id) {
-    showToast("先选择一个项目，再管理环境");
-    return;
-  }
-  setModal("settings-modal", false);
-  setModal("project-settings-modal", true);
-  await syncWorkspaceEnvironments();
-  await syncSessionEnvironment();
-}
-
-function closeProjectSettings() {
-  closeEnvironmentEditor();
-  setModal("project-settings-modal", false);
 }
 
 // ── 皮肤（组件库 token 层）────────────────────────────────
@@ -6121,25 +5963,6 @@ elements["settings-nav"]?.addEventListener("click", event => {
 });
 elements["account-add-cancel"]?.addEventListener("click", closeAccountAdd);
 elements["account-add-cancel-footer"]?.addEventListener("click", closeAccountAdd);
-elements["project-settings-button"]?.addEventListener("click", () => { void openProjectSettings(); });
-elements["session-permission-close"]?.addEventListener("click", closeSessionPermissions);
-elements["session-environment-confirm"]?.addEventListener("click", async () => {
-  const select = elements["session-environment-select"];
-  const env = String(select?.value || "").trim();
-  if (!env) return;
-  if (elements["session-environment-confirm"]) elements["session-environment-confirm"].disabled = true;
-  if (elements["session-environment-status"]) elements["session-environment-status"].textContent = `正在固定 ${env}…`;
-  try {
-    const state = await invoke("SetSessionSSHEnv", currentWorkspaceID(), env);
-    sessionEnvironmentCurrent = String(state?.current_env || env);
-    renderSessionEnvironmentSection();
-    showToast(`本会话已固定工作环境：${sessionEnvironmentCurrent}`);
-  } catch (error) {
-    if (elements["session-environment-status"]) elements["session-environment-status"].textContent = `固定失败：${error?.message || error}`;
-    showToast(error);
-  }
-});
-elements["project-settings-close"]?.addEventListener("click", closeProjectSettings);
 elements["command-button"].addEventListener("click", () => openCommandPalette("/"));
 elements["command-close"].addEventListener("click", closeCommandPalette);
 
@@ -6427,7 +6250,7 @@ elements["scheduled-task-view"].addEventListener("click", async event => {
   }
 });
 
-for (const [modalID, close] of [["runtime-modal", closeRuntime], ["command-modal", closeCommandPalette], ["settings-modal", closeSettings], ["session-permission-modal", closeSessionPermissions], ["node-detail-modal", closeNodeDetail], ["new-session-modal", closeNewSessionModal], ["role-session-modal", closeRoleSessionDetail], ["team-page-modal", closeTeamPage], ["compaction-frame-modal", closeCompactionFrame]]) {
+for (const [modalID, close] of [["runtime-modal", closeRuntime], ["command-modal", closeCommandPalette], ["settings-modal", closeSettings], ["node-detail-modal", closeNodeDetail], ["new-session-modal", closeNewSessionModal], ["role-session-modal", closeRoleSessionDetail], ["team-page-modal", closeTeamPage], ["compaction-frame-modal", closeCompactionFrame]]) {
   elements[modalID].addEventListener("click", event => {
     if (event.target === elements[modalID]) close();
   });
@@ -6532,15 +6355,6 @@ document.addEventListener("keydown", event => {
       closeAccountAdd();
       return;
     }
-    if (!elements["environment-editor-modal"]?.classList.contains("hidden")) {
-      closeEnvironmentEditor();
-      return;
-    }
-    if (!elements["project-settings-modal"]?.classList.contains("hidden")) {
-      closeProjectSettings();
-      return;
-    }
-    closePermissionMenu();
     closeRuntime();
     closeCommandPalette();
     closeSettings();
@@ -6553,79 +6367,9 @@ document.addEventListener("keydown", event => {
 elements["account-add-modal"]?.addEventListener("click", event => {
   if (event.target === elements["account-add-modal"]) closeAccountAdd();
 });
-elements["project-settings-modal"]?.addEventListener("click", event => {
-  if (event.target === elements["project-settings-modal"]) closeProjectSettings();
-});
-elements["environment-editor-modal"]?.addEventListener("click", event => {
-  if (event.target === elements["environment-editor-modal"]) closeEnvironmentEditor();
-});
 
-// 权限芯片：点击**就地展开**主代理权限向量（不再是档位；档位只能往松里拨一格，
-// 表达不了“只给 SSH”或“明确拒掉 SSH”这类逐格点名）。
-elements["perm-toggle"].addEventListener("click", function(event) {
-  event.stopPropagation();
-  togglePermissionMenu();
-});
-
-// 下拉条目 = 主代理权限标签：点一下三态循环（空→给→拒→空），改完立刻整组提交。
-// 与设置面板的向量编辑走同一条提交路径（submitPermissionVector），不各写一份。
-elements["perm-menu"].addEventListener("click", async function(event) {
-  const tag = event.target?.closest?.("button[data-perm-type]");
-  if (!tag) {
-    if (event.target?.closest?.("[data-open-session-permissions]")) {
-      event.stopPropagation();
-      closePermissionMenu();
-      await openSessionPermissions();
-    }
-    return;
-  }
-  event.stopPropagation();
-  const next = cyclePermissionVector(permissionVectorDraft, tag.dataset.permType);
-  if (next.join(",") === permissionVectorDraft.join(",")) return;
-  permissionVectorDraft = next;
-  renderPermissionMenu(client.current()?.runtime || {});
-  await submitPermissionVector();
-});
-
-// 下拉键盘：↑/↓ 在标签间循环（nextTierIndex 是通用循环取模），Enter/空格 = 点一下。
-elements["perm-menu"].addEventListener("keydown", async function(event) {
-  if (!["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) return;
-  const items = Array.from(this.querySelectorAll("button[data-perm-type]"));
-  if (!items.length) return;
-  event.preventDefault();
-  const current = items.indexOf(document.activeElement);
-  if (event.key === "Enter" || event.key === " ") {
-    const target = current >= 0 ? items[current] : null;
-    if (!target) return;
-    permissionVectorDraft = cyclePermissionVector(permissionVectorDraft, target.dataset.permType);
-    renderPermissionMenu(client.current()?.runtime || {});
-    await submitPermissionVector();
-    return;
-  }
-  items[nextTierIndex(items.length, current, event.key === "ArrowDown" ? 1 : -1)]?.focus?.();
-});
-
-// 点浮层外部收下拉（与运行状态/命令面板同一"点外面就收"语义）。
-document.addEventListener("click", event => {
-  if (!event.target.closest?.("[data-perm-picker]")) closePermissionMenu();
-});
-
-// togglePermissionMenu 只做显隐与无障碍态；条目内容永远由后端投影重绘（renderPermissionMenu），
-// 所以打开时不需要再拉一次数据，也不会出现"前端记的选中态"。
-function togglePermissionMenu(force) {
-  const menu = elements["perm-menu"];
-  const chip = elements["perm-toggle"];
-  if (!menu || !chip) return;
-  const open = typeof force === "boolean" ? force : menu.hidden;
-  menu.hidden = !open;
-  chip.setAttribute("aria-expanded", open ? "true" : "false");
-  chip.classList.toggle("is-open", open);
-  if (open) menu.querySelector("button[data-perm-type]")?.focus?.();
-}
-
-function closePermissionMenu() {
-  togglePermissionMenu(false);
-}
+// 权限 v2 S3c：主代理权限向量芯片（perm-toggle / perm-menu）已退场；角色权限面板
+// 与本会话覆盖面板同批删除。S4 会在同一位置换成四模式单选。
 
 // ── 左右栏宽度拖拽 ─────────────────────────────────────────
 // ── 左右栏收起（用户需要让会话区占满屏） ────────────────────────────────────
@@ -7314,17 +7058,30 @@ elements["release-window"]?.addEventListener("change", async event => {
 
 renderReleaseWindowOptions();
 
-// ── 角色设置（设置 → 角色与权限）──────────────────────────────────────
-// 角色卡统一承载：角色默认权限 / 本会话覆盖 / 继承 / 账户 / 默认 plugin。
-// 上下文窗口不在这条角色链上：它属于具体账户模型，由账户行内的甜点上下文控件编辑。
-let permissionVectorCommitted = [];
-let permissionVectorDraft = [];
-let permissionVectorApplied = true;
+// ── 默认 plugin（设置 → 应用）────────────────────────────────────────
+//
+// 权限 v2 S3c（2026-11-22）：角色权限面板 / 角色默认权限 / 本会话覆盖 / 继承 /
+// 主代理权限向量芯片全部退场（判定收敛到声明 + 两旋钮）。这里只保留与权限无关的
+// 「默认 plugin」下拉；账户新增/删除的二级弹窗仍可被其他入口复用，但它们原先挂在
+// 角色卡账户行上的入口随面板退场，S4 重建前端时恢复。
 let defaultPluginCommitted = "";
 
 function setDefaultPluginStatus(text) {
   const node = elements["default-plugin-status"];
   if (node) node.textContent = text || "";
+}
+
+// rolePluginOptionsHTML 是「默认 plugin」下拉的选项串：名字 +（当前）标记。
+//
+// 随 role-settings.js 退场搬入本文件：那个模块的权限向量取值面已删除，只剩这一条
+// 与权限无关的选择器文案。
+function rolePluginOptionsHTML(plugins, current) {
+  const list = Array.isArray(plugins) ? plugins.filter(plugin => plugin && plugin.name) : [];
+  if (!list.length) return '<option value="">（读不到插件列表）</option>';
+  return list.map(plugin => {
+    const suffix = plugin.name === current ? "（当前）" : "";
+    return `<option value="${escapeHtml(plugin.name)}"${plugin.name === current ? " selected" : ""}>${escapeHtml(`${plugin.name}${suffix}`)}</option>`;
+  }).join("");
 }
 
 // renderRoleSettingsOptions 画默认 plugin 下拉。
@@ -7336,429 +7093,6 @@ function renderRoleSettingsOptions() {
     pluginHost.disabled = !plugins.length;
   }
 }
-
-async function syncRoleSettings() {
-  defaultPluginCommitted = "";
-  renderRoleSettingsOptions();
-  setDefaultPluginStatus("");
-  try {
-    permissionVectorCommitted = normalizePermissionVector(await invoke("PermissionVector"));
-    permissionVectorApplied = true;
-  } catch (error) {
-    permissionVectorCommitted = [];
-    permissionVectorApplied = false;
-  }
-  permissionVectorDraft = permissionVectorCommitted.slice();
-  // 芯片与下拉读的是同一份回执：主代理向量在下方设置面板与底部芯片之间只有一个真值。
-  renderPermissionVectorChip();
-  renderPermissionMenu(client.current()?.runtime || {});
-}
-
-// submitPermissionVector 提交整组标签（不是单个）：一次写入 = 一次完整状态，
-// 后端不用猜"这次是加还是减"。失败保留草稿并标未生效。
-async function submitPermissionVector() {
-  const wanted = normalizePermissionVector(permissionVectorDraft);
-  try {
-    const served = await invoke("SetPermissionVector", wanted);
-    const applied = normalizePermissionVector(Array.isArray(served) ? served : wanted);
-    permissionVectorCommitted = applied;
-    permissionVectorDraft = applied.slice();
-    permissionVectorApplied = true;
-  } catch (error) {
-    permissionVectorApplied = false;
-  }
-  renderPermissionVectorChip();
-  renderPermissionMenu(client.current()?.runtime || {});
-}
-
-// ── 角色默认权限（设置 → 角色设置 → 角色默认权限）────────────────────────────
-//
-// 与上面那格「权限向量」的区别（这是两块，不是一块的两份）：
-//   · 权限向量   = **这个会话**里主代理（root）显式登记的那一份（chip 也编辑它）；
-//   · 角色默认   = 按 role（agent / subagent / goalplan / teammate）各一份，**跨会话**
-//                  生效；会话里显式登记过的那一份永远压在这一层之上。
-// 角色名录来自 accounts.yaml 的 roles.*：后端按账号名前缀（agent-1 → agent）归并下发，
-// 界面不自己造别名，也不把"面板上的角色"与"配置里的角色"分成两份事实。
-let permissionRoleRows = [];
-const roleBoardDrafts = { default: new Map(), session: new Map() };
-const roleBoardExpanded = { default: new Set(["agent"]), session: new Set(["agent"]) };
-let pendingSSHUserSpace = null;
-
-function replacePermissionRoleRow(applied) {
-  if (!applied?.role) return;
-  const index = permissionRoleRows.findIndex(row => row.role === applied.role);
-  if (index >= 0) permissionRoleRows[index] = applied;
-  else permissionRoleRows.push(applied);
-  roleBoardDrafts.default.delete(applied.role);
-  roleBoardDrafts.session.delete(applied.role);
-}
-
-function renderPermissionRoleRows() {
-  const accounts = lastAccountsRuntime?.accounts || [];
-  const globalHost = elements["permission-role-board"];
-  if (globalHost) {
-    globalHost.innerHTML = rolePermissionBoardHTML(permissionRoleRows, {
-      mode: "default",
-      accounts,
-      balances: accountBalances,
-      defaultDrafts: roleBoardDrafts.default,
-      expanded: roleBoardExpanded.default,
-      windowPresets: accountWindowPresets,
-      windowReadings: accountWindowsCommitted,
-    });
-  }
-  const sessionHost = elements["session-permission-board"];
-  if (sessionHost) {
-    sessionHost.innerHTML = rolePermissionBoardHTML(permissionRoleRows, {
-      mode: "session",
-      accounts,
-      sessionDrafts: roleBoardDrafts.session,
-      expanded: roleBoardExpanded.session,
-      showAccounts: false,
-    });
-  }
-}
-
-async function syncPermissionRoles() {
-  let failure = "";
-  try {
-    const rows = await invoke("PermissionRoles");
-    permissionRoleRows = Array.isArray(rows) ? rows.filter(row => row && row.role) : [];
-  } catch (error) {
-    permissionRoleRows = [];
-    failure = `读不到角色表：${error?.message || String(error)}`;
-  }
-  renderPermissionRoleRows();
-  // 角色表来自 accounts.yaml 的 roles.*（经快照 runtime.accounts 下发）。临时目录
-  // 里只放 exe、没有 config/accounts.yaml 时这里会是空表——以前静默留白，用户只能
-  // 猜“角色管理不见了”；现在把原因与检查项写出来。
-  if (failure) setAccountWindowsStatus(failure);
-  else if (permissionRoleRows.length === 0) {
-    setAccountWindowsStatus("没有可展示的角色：当前快照没有账号（检查启动目录下 config/accounts.yaml 是否随包存在）。");
-  }
-}
-
-function roleBoardTarget(event, attribute) {
-  const node = event.target?.closest?.(`[${attribute}]`);
-  return node ? { node, value: node.getAttribute(attribute) || "" } : null;
-}
-
-async function submitRolePermission(mode, role, vector) {
-  const normalized = normalizePermissionVector(vector);
-  const method = mode === "session" ? "SetRoleSessionPermission" : "SetRoleDefaultVector";
-  try {
-    const applied = await invoke(method, role, normalized);
-    replacePermissionRoleRow(applied);
-    renderPermissionRoleRows();
-    const warnings = permissionVectorLint(normalized);
-    if (warnings.length) showToast(warnings.map(item => item.message).join("；"));
-  } catch (error) {
-    roleBoardDrafts[mode].delete(role);
-    showToast(error);
-    renderPermissionRoleRows();
-  }
-}
-
-function openSSHUserSpaceDialog(mode, role, toggle = true) {
-  const row = permissionRoleRows.find(item => item.role === role);
-  pendingSSHUserSpace = { mode, role, toggle };
-  if (elements["ssh-userspace-paths"]) {
-    const paths = mode === "session" ? row?.session_ssh_user_spaces : row?.default_ssh_user_spaces;
-    elements["ssh-userspace-paths"].value = (paths || []).join("\n");
-  }
-  if (elements["ssh-userspace-status"]) {
-    elements["ssh-userspace-status"].textContent = "路径会写入角色的 SSH 允许范围。";
-  }
-  setModal("ssh-userspace-modal", true);
-}
-
-function closeSSHUserSpaceDialog() {
-  pendingSSHUserSpace = null;
-  setModal("ssh-userspace-modal", false);
-}
-
-elements["permission-role-board"]?.addEventListener("click", event => { void handleRoleBoardClick(event); });
-elements["session-permission-board"]?.addEventListener("click", event => { void handleRoleBoardClick(event); });
-
-async function handleRoleBoardClick(event) {
-  const toggle = roleBoardTarget(event, "data-role-toggle");
-  if (toggle) {
-    const mode = toggle.node.closest("#session-permission-board") ? "session" : "default";
-    const set = roleBoardExpanded[mode];
-    if (set.has(toggle.value)) set.delete(toggle.value);
-    else set.add(toggle.value);
-    renderPermissionRoleRows();
-    return;
-  }
-  const add = roleBoardTarget(event, "data-role-perm-add");
-  if (add) {
-    const mode = add.node.dataset.board === "session" ? "session" : "default";
-    const role = add.node.dataset.role;
-    if (add.value === "ssh") {
-      openSSHUserSpaceDialog(mode, role);
-      return;
-    }
-    const row = permissionRoleRows.find(item => item.role === role);
-    const current = roleBoardDrafts[mode].get(role) ||
-      (mode === "session" ? row?.permission_vector : row?.default_permission_vector) || [];
-    const next = cyclePermissionVector(current, add.value);
-    roleBoardDrafts[mode].set(role, next);
-    await submitRolePermission(mode, role, next);
-    return;
-  }
-  const userSpaces = roleBoardTarget(event, "data-role-user-spaces");
-  if (userSpaces) {
-    const mode = userSpaces.node.dataset.board === "session" ? "session" : "default";
-    openSSHUserSpaceDialog(mode, userSpaces.value, false);
-    return;
-  }
-  const cycle = roleBoardTarget(event, "data-role-perm-cycle");
-  if (cycle) {
-    const mode = cycle.node.dataset.board === "session" ? "session" : "default";
-    const role = cycle.node.dataset.role;
-    const row = permissionRoleRows.find(item => item.role === role);
-    const current = roleBoardDrafts[mode].get(role) || (mode === "session" ? row?.permission_vector : row?.default_permission_vector) || [];
-    const next = cyclePermissionVector(current, cycle.value);
-    roleBoardDrafts[mode].set(role, next);
-    await submitRolePermission(mode, role, next);
-    return;
-  }
-  const inherit = roleBoardTarget(event, "data-role-inherit");
-  if (inherit) {
-    const row = permissionRoleRows.find(item => item.role === inherit.value);
-    try {
-      replacePermissionRoleRow(await invoke("SetRoleInheritance", inherit.value, !row?.inherit_main_agent));
-      renderPermissionRoleRows();
-    } catch (error) { showToast(error); }
-    return;
-  }
-  const pickAccount = roleBoardTarget(event, "data-role-account-pick");
-  if (pickAccount) {
-    try {
-      replacePermissionRoleRow(await invoke("SetRoleAccount", pickAccount.node.dataset.role, pickAccount.value));
-      renderPermissionRoleRows();
-    } catch (error) { showToast(error); }
-    return;
-  }
-  const balance = roleBoardTarget(event, "data-role-account-balance");
-  if (balance) {
-    await queryAccountBalance(balance.value);
-    return;
-  }
-  const editAccount = roleBoardTarget(event, "data-role-account-edit");
-  if (editAccount) {
-    await openAccountEdit(editAccount.value);
-    return;
-  }
-  const deleteAccount = roleBoardTarget(event, "data-role-account-delete");
-  if (deleteAccount) {
-    openAccountDelete(deleteAccount.value, deleteAccount.node.dataset.role || "");
-    return;
-  }
-  const addAccount = roleBoardTarget(event, "data-role-add-account");
-  if (addAccount) {
-    await openAccountAdd(addAccount.value);
-  }
-}
-
-elements["ssh-userspace-close"]?.addEventListener("click", closeSSHUserSpaceDialog);
-elements["ssh-userspace-cancel"]?.addEventListener("click", closeSSHUserSpaceDialog);
-elements["ssh-userspace-save"]?.addEventListener("click", async () => {
-  if (!pendingSSHUserSpace) return;
-  const { mode, role, toggle } = pendingSSHUserSpace;
-  const paths = String(elements["ssh-userspace-paths"]?.value || "").split(/\r?\n/).map(item => item.trim()).filter(Boolean);
-  try {
-    const method = mode === "session" ? "SetRoleSessionSSHUserSpaces" : "SetRoleSSHUserSpaces";
-    replacePermissionRoleRow(await invoke(method, role, paths));
-    if (toggle) {
-      const row = permissionRoleRows.find(item => item.role === role);
-      const current = roleBoardDrafts[mode].get(role) ||
-        (mode === "session" ? row?.permission_vector : row?.default_permission_vector) || [];
-      const next = cyclePermissionVector(current, "ssh");
-      roleBoardDrafts[mode].set(role, next);
-      await submitRolePermission(mode, role, next);
-    } else {
-      renderPermissionRoleRows();
-    }
-    closeSSHUserSpaceDialog();
-  } catch (error) {
-    if (elements["ssh-userspace-status"]) elements["ssh-userspace-status"].textContent = `保存失败：${error?.message || error}`;
-  }
-});
-
-// ── 工作环境（项目侧本地/SSH 环境表）────────────────────────────────
-//
-// 项目持有唯一事实源：环境名为空主机 = 本地执行，有主机 = SSH。会话首次固定环境后，
-// 适配器把它无感注入工具调用；环境清单作为请求尾部动态块，不进入 system 前缀。
-let sshEnvRows = [];       // 项目环境表读面（host 空 = local）
-let sshEnvDefault = "";    // 项目默认环境名
-let sshEnvAvailable = true;
-let environmentEditorMode = "add";
-let environmentEditorOriginalName = "";
-
-function setSSHEnvStatus(text) {
-  const status = elements["ssh-env-status"];
-  if (status) status.textContent = text || "";
-}
-
-function setEnvironmentEditorStatus(text) {
-  const status = elements["environment-editor-status"];
-  if (status) status.textContent = text || "";
-}
-
-// syncWorkspaceEnvironments 只拉项目连接表：调用方是项目设置。它不读取也不改写
-// 当前会话的放权状态，避免“项目连接”和“会话授权”两个作用域互相带状态。
-async function syncWorkspaceEnvironments() {
-  setSSHEnvStatus("");
-  try {
-    const [list, defaultEnv] = await invoke("WorkspaceEnvironments", currentWorkspaceID());
-    sshEnvRows = Array.isArray(list) ? list : [];
-    sshEnvDefault = String(defaultEnv || "");
-    sshEnvAvailable = true;
-  } catch (error) {
-    sshEnvRows = [];
-    sshEnvDefault = "";
-    sshEnvAvailable = false;
-  }
-  renderSSHEnvRows();
-}
-
-function renderSSHEnvRows() {
-  const host = elements["ssh-env-list"];
-  if (!host) return;
-  if (!sshEnvAvailable) {
-    host.innerHTML = '<span class="muted list-empty">读不到项目环境表（请先选择项目；环境属于项目，不依赖会话绑定）</span>';
-    return;
-  }
-  if (!sshEnvRows.length) {
-    host.innerHTML = '<span class="muted list-empty">这个项目还没有环境：点「添加环境」创建一个（例如 dev）。</span>';
-    return;
-  }
-  host.innerHTML = sshEnvRows.map(row => {
-    const address = [row.host, row.port ? `:${row.port}` : ""].filter(Boolean).join("");
-    const mode = row.host ? "ssh" : "local";
-    const flags = [mode, row.default ? "默认" : "", row.password_set ? "已设口令" : ""].filter(Boolean).join(" · ");
-    const account = row.host ? (row.user ? `${address} @${row.user}` : address) : "本地项目根";
-    return `<button type="button" class="ssh-env-row" data-ssh-env="${escapeHtml(row.name)}" title="点击调整 ${escapeHtml(row.name)}">
-      <strong>${escapeHtml(row.name)}</strong>
-      <span class="muted">${escapeHtml(account)}</span>
-      ${row.remote_root ? `<span class="muted">${escapeHtml(row.remote_root)}</span>` : ""}
-      ${flags ? `<em>${escapeHtml(flags)}</em>` : ""}
-    </button>`;
-  }).join("");
-}
-
-function openEnvironmentEditor(name = "") {
-  if (!client.current()?.current_workspace?.id) {
-    showToast("先选择一个项目，再管理环境");
-    return;
-  }
-  const found = name ? sshEnvRows.find(item => item.name === name) : null;
-  if (name && !found) {
-    showToast(`环境 ${name} 已不存在，请刷新后再试`);
-    return;
-  }
-  const editing = Boolean(found);
-  environmentEditorMode = editing ? "edit" : "add";
-  environmentEditorOriginalName = found?.name || "";
-  if (elements["environment-editor-title"]) {
-    elements["environment-editor-title"].textContent = editing ? `调整环境 · ${found.name}` : "添加环境";
-  }
-  if (elements["environment-editor-note"]) {
-    elements["environment-editor-note"].textContent = editing
-      ? "环境名是项目内的稳定主键；这里调整连接信息与默认环境。口令留空表示保持原值。"
-      : "创建后会在环境列表里出现；主机留空即本地环境。口令留空表示不设置口令。";
-  }
-  const nameInput = elements["ssh-env-name"];
-  if (nameInput) {
-    nameInput.value = found?.name || "";
-    nameInput.disabled = editing;
-  }
-  if (elements["ssh-env-host"]) elements["ssh-env-host"].value = found?.host || "";
-  if (elements["ssh-env-port"]) elements["ssh-env-port"].value = found?.port ? String(found.port) : "";
-  if (elements["ssh-env-user"]) elements["ssh-env-user"].value = found?.user || "";
-  if (elements["ssh-env-remote-root"]) elements["ssh-env-remote-root"].value = found?.remote_root || "";
-  if (elements["ssh-env-password"]) elements["ssh-env-password"].value = "";
-  if (elements["ssh-env-default"]) elements["ssh-env-default"].checked = Boolean(found?.default);
-  if (elements["ssh-env-delete"]) elements["ssh-env-delete"].hidden = !editing;
-  setEnvironmentEditorStatus("");
-  setModal("environment-editor-modal", true);
-}
-
-function closeEnvironmentEditor() {
-  setModal("environment-editor-modal", false);
-  environmentEditorMode = "add";
-  environmentEditorOriginalName = "";
-  setEnvironmentEditorStatus("");
-  if (elements["ssh-env-password"]) elements["ssh-env-password"].value = "";
-  if (elements["ssh-env-name"]) elements["ssh-env-name"].disabled = false;
-}
-
-async function refreshEnvironmentViews() {
-  await syncWorkspaceEnvironments();
-  await syncSessionEnvironment();
-}
-
-// submitSSHEnvironment 保存一个项目环境（口令留空 = 不改，是后端的三态语义）。
-async function submitSSHEnvironment() {
-  const name = String(elements["ssh-env-name"]?.value || "").trim();
-  if (!name) {
-    setEnvironmentEditorStatus("先填环境名（dev / test / prod 这类，字母数字 - _ .）。");
-    return;
-  }
-  const portText = String(elements["ssh-env-port"]?.value || "").trim();
-  const passwordText = String(elements["ssh-env-password"]?.value || "");
-  const change = {
-    Host: String(elements["ssh-env-host"]?.value || "").trim(),
-    Port: portText ? Number(portText) : 0,
-    User: String(elements["ssh-env-user"]?.value || "").trim(),
-    RemoteRoot: String(elements["ssh-env-remote-root"]?.value || "").trim(),
-    // 口令三态：null = 不改（留空就是"我没动它"），空串才表示清除。
-    Password: passwordText === "" ? null : passwordText,
-    MakeDefault: Boolean(elements["ssh-env-default"]?.checked),
-    Delete: false,
-  };
-  try {
-    const applied = await invoke("SetWorkspaceEnvironment", currentWorkspaceID(), name, change);
-    await refreshEnvironmentViews();
-    setSSHEnvStatus(applied && applied.host
-      ? `${name}：已保存 SSH 环境（${applied.host}${applied.port ? ":" + applied.port : ""}）`
-      : `${name}：已保存本地环境`);
-    closeEnvironmentEditor();
-  } catch (error) {
-    setEnvironmentEditorStatus(`保存 ${name} 失败：${error}`);
-    showToast(error);
-  }
-}
-
-elements["ssh-env-list"]?.addEventListener("click", event => {
-  const row = event.target?.closest?.("[data-ssh-env]");
-  if (!row) return;
-  const name = String(row.dataset.sshEnv || "");
-  openEnvironmentEditor(name);
-});
-
-elements["ssh-env-add"]?.addEventListener("click", () => openEnvironmentEditor());
-elements["ssh-env-save"]?.addEventListener("click", submitSSHEnvironment);
-elements["environment-editor-close"]?.addEventListener("click", closeEnvironmentEditor);
-elements["environment-editor-cancel"]?.addEventListener("click", closeEnvironmentEditor);
-
-elements["ssh-env-delete"]?.addEventListener("click", async () => {
-  const name = environmentEditorOriginalName;
-  if (environmentEditorMode !== "edit" || !name) {
-    setEnvironmentEditorStatus("只有已有环境可以删除。");
-    return;
-  }
-  try {
-    await invoke("DeleteWorkspaceEnvironment", currentWorkspaceID(), name);
-    await refreshEnvironmentViews();
-    setSSHEnvStatus(`${name}：已删除`);
-    closeEnvironmentEditor();
-  } catch (error) {
-    setEnvironmentEditorStatus(`删除 ${name} 失败：${error}`);
-    showToast(error);
-  }
-});
 
 elements["role-default-plugin"]?.addEventListener("change", async event => {
   const name = String(event.target.value || "").trim();
@@ -7773,105 +7107,6 @@ elements["role-default-plugin"]?.addEventListener("change", async event => {
     setDefaultPluginStatus(`未生效：桥面还没有 SetDefaultPlugin（待后端补方法），当前仍是 ${lastPluginsRuntime?.plugin || "未定"}。`);
   }
 });
-
-// ── 每账号上下文窗口（设置 → 角色设置 → 上下文窗口）─────────────────────
-// 权威在后端三跳：账号级覆盖（这里设的，落数据根 runtime-limits.json）>
-// config/seelex.yaml 的 limits.context_window > 账号档自报值——判定归
-// seelebridge 的 ContextWindowFor 一处。所以这里：
-//   · 账号列表与**当前生效值**都来自快照的 runtime.accounts（后端已把生效窗口随账号
-//     下发，前端不自己算优先级）；
-//   · 挡位表来自 invoke("AccountWindowPresets")（源头 seelexctx/window.go）；
-//   · 提交走 invoke("SetAccountWindow", name, value) 并**采纳后端返回的生效值**。
-//
-// accountWindowsCommitted 是"最后一份权威读数"（账号名 → 生效窗口）：提交失败时把
-// 控件回滚到它（后端写盘失败时整步不改内存，所以回滚是诚实的）。
-let accountWindowsCommitted = new Map();
-let accountWindowPresets = [];
-
-function setAccountWindowsStatus(text) {
-  const status = elements["role-settings-status"];
-  if (status) status.textContent = text || "";
-}
-
-// syncAccountWindowReading 打开弹窗时拉一次挡位表并重画（账号读数来自最近一份快照）。
-async function syncAccountWindowReading() {
-  try {
-    const presets = await invoke("AccountWindowPresets");
-    accountWindowPresets = Array.isArray(presets) ? presets.map(preset => Number(preset)) : [];
-  } catch (error) {
-    accountWindowPresets = [];
-    setAccountWindowsStatus("读不到挡位表（桥未就绪）；仍可用「自定义」填 token 数。");
-  }
-  renderPermissionRoleRows();
-}
-
-// submitAccountWindow 提交一个账号的窗口，然后**读回来一嘴**（用户口径的 send/ack）：
-//   1. 写：invoke("SetAccountWindow") 返回的只是写入那一刻的生效值；
-//   2. 拉：再走一次 refresh，拿一份新快照（账号列表里的 context_window 是后端算好的
-//      生效值：账号覆盖 > config limits.context_window > 账号档自报）；
-//   3. 核对：以**读回来的值**为准重画；写入值与读回值不一致就把差异说清楚
-//      （多半是被 limits.context_window 夹了，或者窗口 <= 0 = 取消覆盖回到账号档默认）。
-// 不拿请求值当结果——这正是"改完之后显示还是旧的"的根因。
-async function submitAccountWindow(name, window) {
-  try {
-    const applied = Number(await invoke("SetAccountWindow", name, window));
-    await refresh({ scroll: false });
-    const confirmed = accountWindowFromSnapshot(name);
-    accountWindowsCommitted.set(name, confirmed !== null ? confirmed : (applied > 0 ? applied : null));
-    renderPermissionRoleRows();
-    const shown = accountWindowsCommitted.get(name);
-    if (shown === null || shown === undefined) {
-      setAccountWindowsStatus(`${name}：已改，读回的是账号档默认（这一层没有覆盖）。`);
-      return;
-    }
-    const drift = applied > 0 && applied !== shown ? `（写入 ${accountWindowLabel(applied)}，读回 ${accountWindowLabel(shown)}：被上限夹过或按默认值落地）` : "";
-    setAccountWindowsStatus(`${name}：读回生效窗口 ${accountWindowLabel(shown)}${drift}`);
-  } catch (error) {
-    renderPermissionRoleRows(); // 回滚到最后一份权威读数（后端失败时整步不改）
-    setAccountWindowsStatus(`改 ${name} 的窗口失败：${error}`);
-    showToast(error);
-  }
-}
-
-// accountWindowFromSnapshot 从最近一份快照里读某个账号的生效窗口（读不到 → null）。
-function accountWindowFromSnapshot(name) {
-  const accounts = lastAccountsRuntime?.accounts || [];
-  const found = accounts.find(account => account && account.name === name);
-  const value = Number(found?.context_window);
-  return value > 0 ? value : null;
-}
-
-async function handleRoleBoardChange(event) {
-  const select = event.target?.closest?.("[data-role-account-window-select]");
-  if (select) {
-    const row = select.closest(".role-account-window");
-    const name = select.getAttribute("data-role-account-window-select") || "";
-    const input = row?.querySelector?.("[data-role-account-window-input]");
-    const custom = select.value === ACCOUNT_WINDOW_CUSTOM;
-    if (input) input.hidden = !custom;
-    if (custom) {
-      input?.focus();
-      return; // 等自定义输入框确认后再提交
-    }
-    await submitAccountWindow(name, normalizeAccountWindowInput(select.value));
-    return;
-  }
-  const input = event.target?.closest?.("[data-role-account-window-input]");
-  if (input) {
-    const name = input.getAttribute("data-role-account-window-input") || "";
-    const window = normalizeAccountWindowInput(input.value);
-    if (window === null) {
-      setAccountWindowsStatus("自定义窗口要填正整数（token 数，例如 500000）。");
-      renderPermissionRoleRows();
-      return;
-    }
-    await submitAccountWindow(name, window);
-  }
-}
-
-for (const id of ["permission-role-board", "session-permission-board"]) {
-  elements[id]?.addEventListener("change", event => { void handleRoleBoardChange(event); });
-}
 
 document.addEventListener("keydown", event => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
@@ -7950,7 +7185,6 @@ async function queryAccountBalance(name) {
   } catch (error) {
     accountBalances.set(name, { error: error?.message || String(error) });
   }
-  renderPermissionRoleRows();
   renderEndpointQuota();
 }
 
@@ -8040,7 +7274,6 @@ async function submitAccountAdd() {
       });
       if (elements["account-add-api-key"]) elements["account-add-api-key"].value = "";
       await refresh({ scroll: false });
-      await syncPermissionRoles();
       setAccountAddStatus(`已更新 ${result?.name || editingAccountName}。`);
       showToast(`账户 ${result?.name || editingAccountName} 已更新`);
     } catch (error) {
@@ -8068,7 +7301,6 @@ async function submitAccountAdd() {
     if (elements["account-add-api-key"]) elements["account-add-api-key"].value = "";
     if (elements["account-add-model"]) elements["account-add-model"].value = "";
     await refresh({ scroll: false });
-    await syncPermissionRoles();
     const summary = [result?.provider, result?.model].filter(Boolean).join(" / ");
     setAccountAddStatus(`已添加 ${result?.name || ""}${summary ? `（${summary}）` : ""}，已生效。`);
     showToast(`账户 ${result?.name || ""} 已添加并生效`);
@@ -8090,11 +7322,8 @@ elements["account-delete-confirm"]?.addEventListener("click", async () => {
     await invoke("DeleteAccount", name);
     accountBalances.delete(name);
     endpointDetails.delete(name);
-    accountWindowsCommitted.delete(name);
     await refresh({ scroll: false });
-    await syncPermissionRoles();
     closeAccountDelete();
-    setAccountWindowsStatus(`${name}：已删除。`);
     showToast(`账户 ${name} 已删除`);
   } catch (error) {
     if (elements["account-delete-status"]) elements["account-delete-status"].textContent = `删除失败：${error?.message || error}`;
@@ -8138,9 +7367,6 @@ async function initialise() {
     elements["app-version"].textContent = info.version || "dev";
     mountLiveDiagProbe();
     await refresh({ scroll: "bottom" });
-    // 底部权限芯片读的是主代理权限向量（后端回执），首帧必须先拉一次——
-    // 否则在用户打开设置面板之前，芯片会一直显示"未选"这个假读数。
-    await syncRoleSettings();
     // 面板上次是展开的就恢复展开（VS Code 同口径）：恢复时按需要新建一个终端。
     if (terminalPanel.state().open) terminalPanel.open();
   } catch (error) {
@@ -8149,3 +7375,255 @@ async function initialise() {
   }
 }
 initialise();
+
+// ── masteragent 工作台（v26.1，原 Dot 管理面板）──────────────────────
+// 用户拍板的布局（2026-11-21）：左列 = 按用户语义（项目）分组的 masteragent 列表；
+// 主区 = masteragent 会话区域 + 上方的任务会话进程运行状态条（hover 看上下文、
+// 点击跳进会话）。数据两格都是 pull 式（Dot 是数据根级实体，不走会话快照）：
+//   - 列表：Bridge.DotList()，打开面板 / 每次变更后刷新；
+//   - 进程条：Bridge.DotBoard(dotID)，当前会话是某个 masteragent 的 master 会话时
+//     挂在对话区上方；按会话切换 + 3s 节流重拉。
+// 写面六件事都是显式命令（create/start/stop/delete/bind/unbind），失败 toast 出原文。
+
+let dotPanelCreateOpen = false;
+// dotPanelDots 是最近一次 DotList 的缓存（进程条用它判断"当前会话是不是 master"）。
+let dotPanelDots = null;
+// 选中的 masteragent（localStorage 持久：重开应用回到上一个工作台）。
+const DOT_SELECTED_STORAGE_KEY = "seelex.dot-selected";
+let dotPanelSelectedID = storageGet(DOT_SELECTED_STORAGE_KEY) || "";
+// 进程条的节流读数（会话切换即重拉；同一会话 3s 内不重复拉）。
+let dotStripSessionID = "";
+let dotStripPulledAt = 0;
+const DOT_STRIP_PULL_INTERVAL_MS = 3000;
+// dotID → 最近一次成功拉的 board（归属判断用：跳进任务会话后，进程条要跟着留住
+// ——它归属哪个 masteragent 由"会话 id ∈ 该 master 看板的 work_items/members"判）。
+const dotStripBoards = new Map();
+
+async function refreshDotPanel() {
+  const view = elements["dot-view"];
+  if (!view) return;
+  try {
+    // DotList 回执 = contracthub.DotListResult（{dots, pinned_limit}）——Wails 只
+    // 序列化 ≤2 个返回值（bridge_wails_arity_test.go），多份读数必须收进回执 struct。
+    const result = await invoke("DotList");
+    const list = Array.isArray(result?.dots) ? result.dots : [];
+    const pinnedLimit = result?.pinned_limit ?? "—";
+    dotPanelDots = list;
+    elements["dot-count"].textContent = String(list.length);
+    view.innerHTML = renderDots(list, pinnedLimit, dotPanelSelectedID);
+  } catch (error) {
+    view.innerHTML = `<div class="dot-view muted">masteragent 列表读不到：${escapeHtmlText(error?.message || String(error))}</div>`;
+    elements["dot-count"].textContent = "0";
+  }
+  // 面板刷新后进程条也跟着对一次（当前会话可能刚变成/不再是一个 master 会话）。
+  void syncDotTaskStrip(true);
+}
+
+// selectDotPanelDot 记录选中态；bound 的 Dot 顺手跳进它的 master 会话（复用
+// resumeSessionFromList 的切换骨架：锁输入区 → ResumeSession → 权威快照重渲）。
+function selectDotPanelDot(dot) {
+  dotPanelSelectedID = String(dot?.id || "");
+  storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);
+  const masterSessionID = String(dot?.master_session_ref?.session_id || "");
+  if (dot?.status === "bound" && masterSessionID) {
+    void resumeSessionFromList(masterSessionID);
+    return true;
+  }
+  return false;
+}
+
+// syncDotTaskStrip 把主区顶部的任务进程条对齐到"当前会话是不是某个 masteragent 的
+// master 会话"：不是 → 收起；是 → 拉 DotBoard 渲染进程行。force 跳过节流（面板
+// 变更后 / 用户点刷新）。它只做只读拉取，失败静默收起——进程条是读数，不弹 toast。
+async function syncDotTaskStrip(force = false) {
+  const strip = elements["dot-task-strip"];
+  if (!strip) return;
+  // client 在模块后段才装配（const，TDZ）：初始化期存储页 = Agent 时 refreshDotPanel
+  // 会提前走进来——此处取不到会话就按"无会话"收起，绝不让读数条把面板加载炸掉。
+  let sessionID = "";
+  try {
+    sessionID = client.current()?.session?.id || "";
+  } catch {
+    sessionID = "";
+  }
+  if (!sessionID) {
+    strip.classList.add("hidden");
+    strip.innerHTML = "";
+    dotStripSessionID = "";
+    return;
+  }
+  const sessionChanged = sessionID !== dotStripSessionID;
+  if (!force && !sessionChanged && Date.now() - dotStripPulledAt < DOT_STRIP_PULL_INTERVAL_MS) {
+    return;
+  }
+  let dots = dotPanelDots;
+  if (!Array.isArray(dots) || dots.length === 0) {
+    try {
+      const [list] = await invoke("DotList");
+      dots = dotPanelDots = Array.isArray(list) ? list : [];
+    } catch {
+      strip.classList.add("hidden");
+      return;
+    }
+  }
+  const dot = dots.find(entry => entry?.master_session_ref?.session_id === sessionID)
+    // 不是 master 本体：看它是不是某个 master 看板里的任务/worker 会话（跳进任务
+    // 会话后进程条留住，显示所属 masteragent 的整体进程，本行高亮）。
+    ?? dots.find(entry => boardOwnsSession(dotStripBoards.get(entry?.id || ""), sessionID));
+  if (!dot) {
+    strip.classList.add("hidden");
+    strip.innerHTML = "";
+    dotStripSessionID = sessionID;
+    return;
+  }
+  try {
+    const board = await invoke("DotBoard", dot.id);
+    strip.innerHTML = renderDotTaskStrip(board, sessionID);
+    strip.classList.remove("hidden");
+    if (board?.board) dotStripBoards.set(dot.id, board);
+    dotStripSessionID = sessionID;
+    dotStripPulledAt = Date.now();
+  } catch {
+    // master 在但看板读不到（宿主未起等）：收起条，不挡会话区。
+    strip.classList.add("hidden");
+    strip.innerHTML = "";
+  }
+}
+
+// boardOwnsSession 回答"这份看板里有没有这个会话"（work item 行 / worker 的当前
+// 会话）。入参是 DotBoard 的**回执**（{dot, master, board}），取 .board 的投影面。
+// 只读缓存，不触发拉取——归属判断永远比进程条本身便宜。
+function boardOwnsSession(result, sessionID) {
+  const board = result?.board;
+  if (!board || !sessionID) return false;
+  const items = Array.isArray(board.work_items) ? board.work_items : [];
+  const members = Array.isArray(board.members) ? board.members : [];
+  return items.some(item => item?.session_id === sessionID)
+    || members.some(member => member?.current_session_id === sessionID);
+}
+
+function escapeHtmlText(value) {
+  return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+// renderDotCreateForm 是"新建 Dot"的内联表单（不新开 modal 壳：字段只有三个）。
+function renderDotCreateForm() {
+  return `<div id="dot-create-form" class="dot-create-form">
+    <input id="dot-create-name" type="text" placeholder="名字（如 atlas）" aria-label="Dot 名字" />
+    <input id="dot-create-plugin" type="text" placeholder="身份包（plugins/<名字>，可空）" aria-label="身份包" />
+    <input id="dot-create-project" type="text" placeholder="项目 ID（可空）" aria-label="项目 ID" />
+    <div class="dot-create-actions">
+      <button id="dot-create-submit" class="icon-button" type="button" title="创建">✔</button>
+      <button id="dot-create-cancel" class="icon-button" type="button" title="取消">✕</button>
+    </div>
+  </div>`;
+}
+
+function renderDotBindForm(dotID) {
+  return `<div class="dot-bind-form" data-bind-for="${escapeHtmlText(dotID)}">
+    <input class="dot-bind-platform" type="text" placeholder="平台（telegram）" aria-label="平台" value="telegram" />
+    <input class="dot-bind-chat" type="text" placeholder="chat id" aria-label="chat id" />
+    <input class="dot-bind-title" type="text" placeholder="备注（可空）" aria-label="备注" />
+    <div class="dot-create-actions">
+      <button class="icon-button dot-bind-submit" type="button" title="绑定">✔</button>
+      <button class="icon-button dot-bind-cancel" type="button" title="取消">✕</button>
+    </div>
+  </div>`;
+}
+
+elements["new-dot"]?.addEventListener("click", () => {
+  dotPanelCreateOpen = !dotPanelCreateOpen;
+  refreshDotPanel();
+});
+
+elements["dot-view"]?.addEventListener("click", async event => {
+  const target = event.target?.closest?.("[data-dot-action], .dot-bind-submit, .dot-bind-cancel");
+  const row = event.target?.closest?.("[data-dot-id]");
+  if (!target) {
+    // 行体点击（工作台 2026-11-21）：选中 masteragent；bound 的顺手跳进它的
+    // master 会话（复用 resumeSessionFromList 切换骨架）。没跳（未绑定）只重画选中态。
+    if (row) {
+      const dot = (dotPanelDots || []).find(entry => entry?.id === row.dataset.dotId);
+      if (dot && !selectDotPanelDot(dot)) await refreshDotPanel();
+    }
+    return;
+  }
+  const dotID = row?.dataset.dotId || "";
+  try {
+    if (target.classList?.contains("dot-bind-submit")) {
+      const form = target.closest(".dot-bind-form");
+      const spec = buildDotBindSpec({
+        id: dotID,
+        platform: form.querySelector(".dot-bind-platform")?.value,
+        chatID: form.querySelector(".dot-bind-chat")?.value,
+        title: form.querySelector(".dot-bind-title")?.value
+      });
+      if (!spec.chatID) throw new Error("chat id 不能为空");
+      await invoke("DotBindChannel", spec.id, spec.platform, spec.chatID, spec.title);
+    } else if (target.classList?.contains("dot-bind-cancel")) {
+      target.closest(".dot-bind-form")?.remove();
+      return;
+    } else {
+      const action = target.dataset.dotAction;
+      if (action === "start") {
+        await invoke("DotStart", dotID);
+        showToast({ message: "master 启动中（唤醒宿主后即可在 IM 里说话）" });
+      } else if (action === "stop") {
+        await invoke("DotStop", dotID);
+        showToast({ message: "master 已停止" });
+      } else if (action === "delete") {
+        await invoke("DotDelete", dotID);
+      } else if (action === "bind") {
+        target.closest(".dot-row")?.insertAdjacentHTML("afterend", renderDotBindForm(dotID));
+        return;
+      } else if (action === "board") {
+        // 任务运行看板（v26）：展开前先收起同行已有的展开面（再次点击 = 收起）。
+        const existing = target.closest(".dot-row")?.nextElementSibling;
+        if (existing?.classList?.contains("dot-board")) {
+          existing.remove();
+          return;
+        }
+        const board = await invoke("DotBoard", dotID);
+        target.closest(".dot-row")?.insertAdjacentHTML("afterend", renderDotBoard(board));
+        return;
+      }
+    }
+    await refreshDotPanel();
+  } catch (error) {
+    showToast(error);
+  }
+});
+
+// 任务进程条（主区顶部）的交互：点击行/「↗ 会话」跳进该任务会话（同一套切换
+// 骨架），⟳ 强制重拉（跳过 3s 节流）。行会随每次重拉重建，必须事件委托。
+elements["dot-task-strip"]?.addEventListener("click", async event => {
+  if (event.target?.closest?.("[data-strip-refresh]")) {
+    await syncDotTaskStrip(true);
+    return;
+  }
+  const jump = event.target?.closest?.("[data-jump-session]");
+  const sessionID = jump?.getAttribute("data-jump-session") || "";
+  if (sessionID) await resumeSessionFromList(sessionID);
+});
+
+// 新建表单的提交走委托（表单本体随刷新重建，监听挂在面板容器上）。
+elements["dot-section"]?.addEventListener("click", async event => {
+  if (event.target?.id === "dot-create-submit") {
+    try {
+      const spec = buildDotCreateSpec({
+        name: document.getElementById("dot-create-name")?.value,
+        plugin: document.getElementById("dot-create-plugin")?.value,
+        project: document.getElementById("dot-create-project")?.value
+      });
+      if (!spec.name) throw new Error("名字不能为空");
+      await invoke("DotCreate", spec.name, spec.plugin, spec.projectID);
+      dotPanelCreateOpen = false;
+      await refreshDotPanel();
+    } catch (error) {
+      showToast(error);
+    }
+  } else if (event.target?.id === "dot-create-cancel") {
+    dotPanelCreateOpen = false;
+    await refreshDotPanel();
+  }
+});

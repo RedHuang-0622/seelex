@@ -77,6 +77,10 @@
           <span class="left-nav-icon" data-icon="plugin" data-icon-size="16"></span>
           <span class="left-nav-copy">插件 Skill</span>
         </button>
+        <button class="left-nav-item" type="button" data-left-page="dots" title="Agent 工作台">
+          <span class="left-nav-icon" data-icon="send" data-icon-size="16"></span>
+          <span class="left-nav-copy">Agent</span>
+        </button>
       </nav>
     </aside>
 
@@ -106,6 +110,13 @@
         </section>
       </div>
 
+      <div id="left-page-dots" class="left-page hidden" role="tabpanel" data-left-page-panel="dots">
+        <section id="dot-section" class="left-page-section">
+          <div class="section-title"><span>masteragent</span><span id="dot-count" class="badge">0</span><button id="new-dot" class="icon-button subtle" type="button" title="新建 masteragent（Dot）" aria-label="新建 masteragent（Dot）" data-icon="plus"></button></div>
+          <p class="left-page-note">masteragent（Dot）= 常驻 master 会话 + IM 渠道绑定。点击行打开它的会话，主区上方是任务会话进程状态；渠道凭据在 config/im.yaml。</p>
+          <div id="dot-view" class="dot-view muted">读取中…</div>
+        </section>
+      </div>
       <div id="left-page-plugins" class="left-page hidden" role="tabpanel" data-left-page-panel="plugins">
         <section id="plugin-section" class="left-page-section">
           <div class="section-title"><span>插件</span><span id="plugin-count" class="badge">0</span></div>
@@ -122,6 +133,7 @@
         <div id="conversation-shell" class="conversation-shell">
           <div id="branch-origin" class="branch-origin hidden" role="status"></div>
           <div id="history-bar" class="history-bar hidden"><button id="load-history" class="icon-button history-button" type="button" title="加载更早消息" aria-label="加载更早消息" data-icon="message"></button><button id="latest-history" class="icon-button history-button is-latest hidden" type="button" title="回到最新消息" aria-label="回到最新消息" data-icon="send"></button></div>
+          <div id="dot-task-strip" class="dot-task-strip hidden" role="region" aria-label="任务会话进程状态"></div>
           <div class="conversation-body">
             <div id="conversation" class="conversation" aria-live="polite"></div>
           </div>
@@ -268,10 +280,6 @@
             <button id="file-button" class="icon-button composer-icon" type="button" title="添加文件引用（工作区相对路径）" aria-label="添加文件引用" aria-haspopup="dialog" aria-expanded="false" data-icon="plus"></button>
             <button id="command-button" class="icon-button composer-icon" type="button" title="命令面板 (Ctrl+K)" aria-label="命令面板 (Ctrl+K)" data-icon="command"></button>
             <button id="runtime-button" class="icon-button composer-icon" type="button" title="运行状态" aria-label="运行状态" data-icon="runtime"></button>
-            <div class="perm-picker" data-perm-picker>
-              <button id="perm-toggle" class="perm-chip" type="button" title="权限档位（点开就地切换）" aria-label="权限档位" aria-haspopup="menu" aria-expanded="false">手动</button>
-              <div id="perm-menu" class="perm-menu" data-perm-menu role="menu" aria-label="权限档位选择" hidden></div>
-            </div>
           </div>
           <span id="composer-status">READY</span>
           <!-- 思考强度：贴发送键的紧凑控件（推理强度是"这一问想多深"，属于 composer）。
@@ -313,7 +321,6 @@
       <section class="project-heading">
         <div class="project-heading-bar">
           <div class="section-title">项目</div>
-          <button id="project-settings-button" class="text-button project-settings-action" type="button" title="管理当前项目的环境" aria-label="打开环境管理">环境管理</button>
         </div>
         <h2 id="project-name">当前工作区</h2>
         <div id="project-root" class="project-root"></div>
@@ -488,10 +495,6 @@
     <div class="modal-card runtime-card">
       <div class="modal-header"><div><span class="eyebrow">运行</span><h2 id="runtime-modal-title">运行状态</h2></div><button id="runtime-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
       <div class="runtime-grid">
-        <section class="runtime-permission">
-          <div class="section-title">主代理权限（本会话）</div>
-          <div id="permission-tier-list" class="perm-vector" aria-label="主代理权限向量（只读）"></div>
-        </section>
         <section>
           <div class="section-title">Runtime</div>
           <dl id="runtime-details" class="details-grid"></dl>
@@ -530,21 +533,10 @@
       <div class="modal-header"><div><span class="eyebrow">设置</span><h2 id="settings-modal-title">设置</h2></div><button id="settings-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
       <div class="settings-layout">
         <nav id="settings-nav" class="settings-nav" aria-label="设置分类">
-          <button type="button" class="settings-nav-item is-active" data-settings-page="roles">角色与权限</button>
-          <button type="button" class="settings-nav-item" data-settings-page="application">应用</button>
+          <button type="button" class="settings-nav-item is-active" data-settings-page="application">应用</button>
         </nav>
         <div class="settings-pages">
-          <section class="settings-page" data-settings-page-panel="roles">
-            <div class="settings-section" id="role-settings-section">
-              <div class="section-title">Agent roles</div>
-              <p class="settings-note">这里只设置跨会话的角色默认权限；选中即直接放行，不再询问。当前会话覆盖从会话标题区打开；甜点上下文属于具体账户模型。</p>
-              <div id="permission-role-board" class="role-permission-board"></div>
-              <div id="role-settings-status" class="muted"></div>
-              <p class="settings-note permission-semantics-note"><strong>控制</strong>：结束/恢复执行、派生任务、调度团队；<strong>管理</strong>：装载或切换插件、Skill、MCP 与运行模式。两者正交；管理不包含授予权限，也不会自动包含控制。</p>
-            </div>
-          </section>
-
-          <section class="settings-page hidden" data-settings-page-panel="application">
+          <section class="settings-page" data-settings-page-panel="application">
             <div class="settings-section">
               <div class="section-title">能力面默认值</div>
               <p class="settings-note">只决定新会话默认装载哪个 plugin；权限仍由 agent role 与会话覆盖决定。</p>
@@ -629,13 +621,6 @@
     </div>
   </div>
 
-  <div id="session-permission-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="session-permission-title">
-    <div class="modal-card settings-card settings-card--wide session-permission-card">
-      <div class="modal-header"><div><span class="eyebrow">会话</span><h2 id="session-permission-title">本会话权限</h2><p class="settings-note">这里只覆盖当前会话；选中即直接放行，不再询问。跨会话默认权限在设置里。</p></div><button id="session-permission-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
-      <div id="session-permission-board" class="role-permission-board"></div>
-    </div>
-  </div>
-
   <div id="account-delete-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="account-delete-title">
     <div class="modal-card account-delete-card">
       <div class="modal-header"><div><span class="eyebrow">账户</span><h2 id="account-delete-title">删除账户</h2></div><button id="account-delete-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
@@ -645,78 +630,6 @@
         <button id="account-delete-confirm" type="button" class="primary danger">删除账户</button>
       </div>
       <div id="account-delete-status" class="muted"></div>
-    </div>
-  </div>
-
-  <div id="project-settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="project-settings-title">
-    <div class="modal-card project-settings-card">
-      <div class="modal-header"><div><span class="eyebrow">项目</span><h2 id="project-settings-title">环境管理</h2><p id="project-settings-name" class="settings-note">当前项目</p></div><button id="project-settings-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
-      <div class="settings-section" id="ssh-env-section">
-        <div class="section-title">本会话环境</div>
-        <p id="session-environment-summary" class="settings-note">环境决定本会话所有工具的本地/SSH 执行面。首次固定后不可切换；换环境请新建会话。</p>
-        <div class="environment-session-picker">
-          <select id="session-environment-select" aria-label="本会话工作环境"></select>
-          <button id="session-environment-confirm" type="button" class="primary">固定此环境</button>
-        </div>
-        <div id="session-environment-status" class="muted"></div>
-      </div>
-      <div class="settings-section">
-        <div class="section-title">项目环境</div>
-        <p class="settings-note">按环境名维护当前项目可用的本地或 SSH 执行面；主机留空即本地环境。点条目调整，添加环境使用二级弹窗。</p>
-        <div id="ssh-env-list" class="settings-field"></div>
-        <div class="settings-actions">
-          <button id="ssh-env-add" type="button" class="primary">添加环境</button>
-        </div>
-        <div id="ssh-env-status" class="muted"></div>
-      </div>
-    </div>
-  </div>
-
-  <div id="environment-editor-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="environment-editor-title">
-    <div class="modal-card environment-editor-card">
-      <div class="modal-header"><div><span class="eyebrow">环境</span><h2 id="environment-editor-title">添加环境</h2><p id="environment-editor-note" class="settings-note">主机留空即本地环境；口令留空表示保持原值。</p></div><button id="environment-editor-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
-      <label class="settings-field">环境名
-        <input id="ssh-env-name" type="text" placeholder="dev / test / prod" aria-label="环境名" autocomplete="off" spellcheck="false" />
-      </label>
-      <label class="settings-field">主机（留空 = 本地）
-        <input id="ssh-env-host" type="text" placeholder="如 10.0.0.8" aria-label="主机" autocomplete="off" spellcheck="false" />
-      </label>
-      <div class="environment-editor-grid">
-        <label class="settings-field">端口
-          <input id="ssh-env-port" type="number" placeholder="22" aria-label="端口" />
-        </label>
-        <label class="settings-field">用户
-          <input id="ssh-env-user" type="text" placeholder="远端用户" aria-label="用户" autocomplete="off" spellcheck="false" />
-        </label>
-      </div>
-      <label class="settings-field">远端项目根（可选）
-        <input id="ssh-env-remote-root" type="text" placeholder="/srv/project" aria-label="远端项目根" autocomplete="off" spellcheck="false" />
-      </label>
-      <label class="settings-field">口令（留空 = 不改）
-        <input id="ssh-env-password" type="password" placeholder="留空保持原值" aria-label="口令" autocomplete="off" />
-      </label>
-      <label class="ssh-env-default"><input id="ssh-env-default" type="checkbox" />设为项目默认环境</label>
-      <div id="environment-editor-status" class="muted"></div>
-      <div class="settings-actions">
-        <button id="ssh-env-delete" type="button" class="danger">删除</button>
-        <button id="environment-editor-cancel" type="button" class="secondary">取消</button>
-        <button id="ssh-env-save" type="button" class="primary">保存环境</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="ssh-userspace-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ssh-userspace-title">
-    <div class="modal-card ssh-userspace-card">
-      <div class="modal-header"><div><span class="eyebrow">SSH</span><h2 id="ssh-userspace-title">允许路径</h2></div><button id="ssh-userspace-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
-      <p class="settings-note">开启 SSH 前，列清远端项目根之外允许访问的 POSIX 绝对路径。路径是这个能力的作用范围，不是第二枚权限；只列出目录，不使用 <code>/</code>。</p>
-      <label class="settings-field">允许的路径（每行一个）
-        <textarea id="ssh-userspace-paths" rows="7" placeholder="/home/seelex/.cache&#10;/etc/nginx/conf.d"></textarea>
-      </label>
-      <div id="ssh-userspace-status" class="muted"></div>
-      <div class="settings-actions">
-        <button id="ssh-userspace-cancel" type="button" class="secondary">取消</button>
-        <button id="ssh-userspace-save" type="button" class="primary">保存路径并启用 SSH</button>
-      </div>
     </div>
   </div>
 

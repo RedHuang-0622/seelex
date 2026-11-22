@@ -21,11 +21,3 @@ test("切换结束后补一次资源管理器数据面", () => {
     "切换完成（清位）后必须补一次资源管理器刷新，不能让面板停在旧根"
   );
 });
-
-test("角色表为空时给出 accounts.yaml 检查提示", () => {
-  assert.match(
-    app,
-    /permissionRoleRows\.length === 0[\s\S]{0,220}config\/accounts\.yaml/,
-    "临时目录缺 accounts.yaml 时，设置面板要说明角色表为空的原因"
-  );
-});

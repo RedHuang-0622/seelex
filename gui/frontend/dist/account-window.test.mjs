@@ -33,34 +33,25 @@ test("取值面：短标签 / 挡位选项 / 自定义输入归一", () => {
   }
 });
 
-test("每账号上下文窗口落在所属角色卡内，不再单开全局账户表", async () => {
+test("每账号上下文窗口的界面入口随角色权限面板退场（权限 v2 S3c）", async () => {
   const html = await read("index.html");
+  const app = await read("app.js");
   const modal = html.match(/<div id="settings-modal"[\s\S]*?\n  <\/div>/);
   assert.ok(modal, "要找得到 #settings-modal");
   const body = modal[0];
-  // 2026-10-24 起账户属于角色；窗口控件由 role-permission-board 逐账号渲染。
-  assert.match(body, /id="role-settings-section"/, "角色页要在");
-  assert.match(body, /id="permission-role-board"/, "角色卡是唯一账户层级");
-  assert.doesNotMatch(body, /id="account-windows"|id="account-windows-status"/, "不再平铺全局账户表");
-  const board = await read("role-permission-board.js");
-  assert.match(board, /data-role-account-window-select=/, "账号行要在所属角色卡里渲染窗口控件");
-  // 优先级与来源的解说留在 app.js 的那一段注释里（弹窗只留一句必要说明）。
-  const app = await read("app.js");
-  assert.match(app, /limits\.context_window/, "要说明窗口的来源与优先级");
+  assert.doesNotMatch(body, /id="role-settings-section"/, "角色页已退场");
+  assert.doesNotMatch(body, /id="permission-role-board"/, "角色卡（账户行宿主）已退场");
+  assert.doesNotMatch(app, /data-role-account-window/);
+  assert.doesNotMatch(app, /role-permission-board/, "渲染模块与调用点都已删除");
+  // 纯取值面与后端挡位表仍在（下面两条用例继续钉）；接线等 S4 重建前端时恢复。
+  const valueSurface = await read("account-window.js");
+  assert.match(valueSurface, /export function accountWindowOptions/);
 });
 
-test("app.js 注册并接线：开弹窗拉挡位表、提交采纳生效值、失败回滚", async () => {
+test("app.js 不再接线上下文窗口（面板退场后无宿主）", async () => {
   const app = await read("app.js");
-  assert.match(app, /"default-plugin-status", "role-settings-status", "permission-role-board"/, "角色卡与状态落点都要注册");
-  assert.match(app, /from "\.\/account-window\.js"/, "取值面必须来自纯模块，而不是 app.js 里另抄一份");
-  assert.match(app, /await invoke\("AccountWindowPresets"\)/, "挡位表必须由后端下发");
-  assert.match(app, /syncAccountWindowReading\(\);/, "openSettings 要调它");
-  assert.match(app, /invoke\("SetAccountWindow", name, window\)/, "提交要透传账号名与整数");
-  assert.match(app, /for \(const id of \["permission-role-board", "session-permission-board"\]\)/, "角色卡与会话覆盖都用 change 事件委托");
-  // 失败回滚：catch 分支必须重画到最后一份权威读数，并露出错误。
-  const handler = app.match(/async function submitAccountWindow[\s\S]*?\n\}/);
-  assert.ok(handler, "要找得到 submitAccountWindow");
-  assert.match(handler[0], /catch \(error\)[\s\S]*renderPermissionRoleRows\(\)[\s\S]*showToast\(error\)/, "失败要回滚并露出来");
+  assert.doesNotMatch(app, /AccountWindowPresets/, "挡位表拉取随面板退场");
+  assert.doesNotMatch(app, /invoke\("SetAccountWindow"/, "提交随面板退场");
 });
 
 test("挡位表两端同源（contract/dto 是唯一事实源）", async () => {
