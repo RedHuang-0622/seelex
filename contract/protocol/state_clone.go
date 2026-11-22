@@ -66,7 +66,7 @@ func CloneRuntimeState(runtime RuntimeState) RuntimeState {
 	copyRuntime.Skills = append([]SkillInfo(nil), runtime.Skills...)
 	copyRuntime.Plugins = append([]PluginInfo(nil), runtime.Plugins...)
 	copyRuntime.Accounts = append([]AccountInfo(nil), runtime.Accounts...)
-	copyRuntime.PermissionTiers = append([]dto.PermissionTierInfo(nil), runtime.PermissionTiers...)
+	copyRuntime.PermissionProfiles = append([]dto.PermissionProfileInfo(nil), runtime.PermissionProfiles...)
 	copyRuntime.TodoItems = append([]dto.TodoItem(nil), runtime.TodoItems...)
 	copyRuntime.ActiveSkills = append([]string(nil), runtime.ActiveSkills...)
 	if runtime.ContextCache != nil {

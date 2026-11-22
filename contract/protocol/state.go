@@ -313,14 +313,19 @@ type RuntimeState struct {
 	// 与 ReasoningEffort 同一口径：档位切换会把它覆盖成该档默认（15/48/384/768），
 	// 拖拉条只改它自己。0 = 尚未确定（回退当前档位默认值）。
 	LoopLimit int `json:"loop_limit,omitempty"`
-	// PermissionTier 是本会话生效的权限档位（manual/edit/auto/full；主 agent 在
-	// 本会话的自动度）。FullAccess 保留为派生（tier==full），保前端与诊断兼容。
-	PermissionTier string `json:"permission_tier,omitempty"`
-	// PermissionTiers 是档位目录（进程级只读原件，前端据此渲染可选列表；
-	// 后端下发避免前后端各写一套档位名）。
-	PermissionTiers []dto.PermissionTierInfo `json:"permission_tiers,omitempty"`
+	// PermissionProfile 是本会话生效的权限模式（confirm / auto_high / plan / full；
+	// 主 agent 在本会话的自动度）。FullAccess 保留为派生（profile==full），保前端
+	// 与诊断兼容。
+	PermissionProfile string `json:"permission_profile,omitempty"`
+	// AllowDesktop 是「允许操作电脑」收窄开关（按会话持久化，默认 false）。
+	// 关掉时宿主在 Judge 之外把 Effect 含 Desktop 的调用直接拒绝；它不是第五个模式。
+	AllowDesktop bool `json:"allow_desktop,omitempty"`
+	// PermissionProfiles 是四模式目录（进程级只读原件，前端据此渲染可选列表；
+	// 顺序**非自动度升序**：confirm → auto_high → plan → full，后端下发避免前后端
+	// 各写一套模式名）。
+	PermissionProfiles []dto.PermissionProfileInfo `json:"permission_profiles,omitempty"`
 	// ToolPermissionGroups 是「工具名 → 权限组」目录（进程级只读读数，与
-	// permission_tiers 同层下发）。词表 = dto 权限组（ro | rw | rw_session |
+	// permission_profiles 同层下发）。词表 = dto 权限组（ro | rw | rw_session |
 	// rw_desktop | ctl | adm | bash | ssh），判据唯一落在 backend/limit/policy
 	// 的路由组表（经 contract.ToolPermissionGroupsFor 从引擎取值注入投影），
 	// 本结构只承载读数、不复制判据；未分封的动态工具（MCP `server__tool` 等）
@@ -949,26 +954,10 @@ type WorkspaceInfo struct {
 	Name      string `json:"name"`
 	RootPath  string `json:"root_path"`
 	GitRemote string `json:"git_remote,omitempty"`
-	// SSH / Git 是项目级连接配置的**非秘密摘要**（主机/端口/用户、git 账号名）。
-	// 口令永远不在这里：只以 SSHPasswordSet / GitPasswordSet 布尔出现。
-	SSH            *WorkspaceSSHInfo `json:"ssh,omitempty"`
+	// Git 是项目级 git 访问配置的**非秘密摘要**（账号名）。
+	// 口令永远不在这里：只以 GitPasswordSet 布尔出现。
 	Git            *WorkspaceGitInfo `json:"git,omitempty"`
-	SSHPasswordSet bool              `json:"ssh_password_set,omitempty"`
 	GitPasswordSet bool              `json:"git_password_set,omitempty"`
-}
-
-// WorkspaceSSHInfo 是项目级 SSH 端点的读面（无口令）。
-type WorkspaceSSHInfo struct {
-	Host string `json:"host"`
-	Port int    `json:"port"`
-	User string `json:"user"`
-	// RemoteRoot 是**远端工作目录**（= 远端项目根，对端 POSIX 绝对路径）。
-	//
-	// 它让路径门在远端面上有一个真正的根可比对（registry 的 SSHEndpoint.RemoteRoot
-	// 由它折出）：根内路径直接受 ssh 通道位约束，走出它才检查 SSH 路径白名单。
-	// 空 = 未知——此时路径门只能把"本地根也容不下的绝对路径"全算成越界候选
-	// （更保守，不是更松）。
-	RemoteRoot string `json:"remote_root,omitempty"`
 }
 
 // WorkspaceGitInfo 是项目级 git 访问配置的读面（无口令）。
@@ -978,74 +967,24 @@ type WorkspaceGitInfo struct {
 	Kind string `json:"kind,omitempty"`
 }
 
-// WorkspaceConnection 是连接配置的**权威读回**值（读写口共用这一个形状）。
+// WorkspaceConnection 是 git 连接配置的**权威读回**值（读写口共用这一个形状）。
 type WorkspaceConnection struct {
-	SSH            *WorkspaceSSHInfo `json:"ssh,omitempty"`
 	Git            *WorkspaceGitInfo `json:"git,omitempty"`
-	SSHPasswordSet bool              `json:"ssh_password_set"`
 	GitPasswordSet bool              `json:"git_password_set"`
 }
 
-// WorkspaceEnvironmentInfo 是项目侧**一个工作环境**的读面（无口令，只给布尔）。
-//
-// Host/User 都为空 = 本地环境（在项目根执行）；有端点 = SSH 环境。
-// 会话不持有连接字段，只持有名字（见 SessionSSHInfo）。
-type WorkspaceEnvironmentInfo struct {
-	WorkspaceID string `json:"workspace_id,omitempty"`
-	Name        string `json:"name"`
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	User        string `json:"user"`
-	RemoteRoot  string `json:"remote_root,omitempty"`
-	Note        string `json:"note,omitempty"`
-	PasswordSet bool   `json:"password_set"`
-	// Default 报告它是不是项目默认环境（会话没指定环境时落到这里）。
-	Default bool `json:"default"`
-}
-
-// WorkspaceEnvironmentChange 是环境的写面（口令三态：nil = 不改 / "" = 清除 / 写入）。
-type WorkspaceEnvironmentChange struct {
-	Host       string
-	Port       int
-	User       string
-	RemoteRoot string
-	Note       string
-	Password   *string
-	// MakeDefault 写完把这个环境设为项目默认（Delete=true 时忽略）。
-	MakeDefault bool
-	// Delete 删除这个环境（连同口令）；与其它字段互斥。
-	Delete bool
-}
-
-// SessionSSHInfo 是**会话级 SSH 状态**的读面：固定环境 + 旧版放权集合兼容字段。
-//
-// 不变式（在应用层强制，读侧再兜一次）：
-//   - AllowedEnvs ⊆ 项目环境表；
-//   - CurrentEnv 为空 = 未固定命名环境，工具在本地项目根执行；
-//   - CurrentEnv 首次由用户固定，之后 agent 与工具入参都不能修改或清空；
-//   - AllowedEnvs 仅为旧状态兼容保留，新链路不再以它作为 SSH 使用闸门。
-type SessionSSHInfo struct {
-	SessionID string `json:"session_id"`
-	// CurrentEnv 是会话首次绑定的固定工作环境；空 = 本地执行。绑定后不可切换。
-	CurrentEnv  string   `json:"current_env,omitempty"`
-	AllowedEnvs []string `json:"allowed_envs"`
-}
-
-// WorkspaceConnectionChange 是连接配置的写面。
+// WorkspaceConnectionChange 是 git 连接配置的写面。
 //
 // 口令三态由两个字段表达（**不要**用"空串"一个字段兼表两件事）：
 //
-//	SSHPassword 非空          → 写入（或轮换）
-//	ClearSSHPassword = true   → 清除
+//	GitPassword 非空          → 写入（或轮换）
+//	ClearGitPassword = true   → 清除
 //	两者都不给                → 保持原值
 //
 // UI 回填时拿不到旧口令，所以"保持原值"必须是默认行为，否则一次保存就会抹掉口令。
 type WorkspaceConnectionChange struct {
-	SSH *WorkspaceSSHInfo
 	Git *WorkspaceGitInfo
 
-	SSHPassword      string
-	ClearSSHPassword bool
 	GitPassword      string
 	ClearGitPassword bool
 }
@@ -1097,13 +1036,15 @@ type SessionRuntime struct {
 	// 与 ReasoningEffort 同一口径：档位切换会把它覆盖成该档默认（15/48/384/768），
 	// 拖拉条只改它自己。0 = 尚未确定（回退当前档位默认值）。
 	LoopLimit int `json:"loop_limit,omitempty"`
-	// PermissionTier 是本会话生效的权限档位（full_access 的档位化形态；full 档
-	// ⇔ full_access=true）。
-	PermissionTier string         `json:"permission_tier,omitempty"`
-	Tokens         string         `json:"tokens,omitempty"`
-	Replan         ReplanMonitor  `json:"replan"`
-	Plan           *PlanState     `json:"plan,omitempty"`
-	TodoItems      []dto.TodoItem `json:"todo_items,omitempty"`
+	// PermissionProfile 是本会话生效的权限模式（full_access 的档位化形态；
+	// full ⇔ full_access=true）。
+	PermissionProfile string `json:"permission_profile,omitempty"`
+	// AllowDesktop 是「允许操作电脑」开关的会话投影（默认 false）。
+	AllowDesktop bool           `json:"allow_desktop,omitempty"`
+	Tokens       string         `json:"tokens,omitempty"`
+	Replan       ReplanMonitor  `json:"replan"`
+	Plan         *PlanState     `json:"plan,omitempty"`
+	TodoItems    []dto.TodoItem `json:"todo_items,omitempty"`
 	// SubAgentTree 是 fork 子代理树的权威投影（本会话槽）。
 	SubAgentTree    []dto.SubAgentTreeNode  `json:"subagent_tree,omitempty"`
 	GoalSkillActive bool                    `json:"goal_skill_active,omitempty"`

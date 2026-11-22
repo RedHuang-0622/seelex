@@ -200,4 +200,31 @@ package hub
 //     回执 = protocol.SubagentDetail JSON 原样。升版理由与 v23 同一把尺：旧板认
 //     不出方法名，必须让它显式回 UNKNOWN_METHOD，而不是让驱动把"详情读不到"
 //     误当成"节点没有详情"。**只加不删**。
-const ProtoVersion = 25
+//
+//   - v26：Dot-IM 面（docs/2026-11-20-seelex-dot-im/plan.md C-1/C-2/C-3）。三件事：
+//     ① 新增 `dot.list` / `dot.edit`（形状见 dot.go）——Dot 管理面的读/写（op 词表
+//     create/delete/bind/unbind），旧板认不出方法名时必须显式回 UNKNOWN_METHOD；
+//     ② `HostInput` 新增可选 `dot` 段（DotTurnContext：渠道上下文 + 媒体引用，
+//     C-1/N3——媒体走 media.attach 上传后的 ref 引用，不内联内容）；旧驱动不带
+//     该字段时 turn.on/host.deliver 语义与 v25 逐字一致；
+//     ③ `host.register` 参数新增可选 `pinned`（bool，缺省 false）——Dot master
+//     宿主的自我钉住，判据复用既有 user_pinned 记账；旧宿主不带该字段时行为
+//     不变。**只加不删**。
+//
+//   - v27：删除 SSH 原生能力面（2026-11-22 用户裁决）。`ssh.set` /
+//     `ssh.user_spaces` 两个方法与 `workspace.read{op:envs}`、
+//     `workspace.write{op:set_env|delete_env|default_env}` 一并退场：远端执行、
+//     项目环境表与会话固定环境不再是 Seelex 的原生能力，SSH 改为
+//     `plugins/default/ssh` 技能脚本（直接调用宿主机 `ssh` 客户端）。这是本协议
+//     首次**删方法**：新旧两端不同版本时必须显式失败（未知方法 /
+//     UNKNOWN_METHOD），不得静默退回本地执行。
+//
+//   - v28：权限 v2 S4a——档位（tier）整体替换为上游四模式（profile）。policy 单元
+//     删除 `switch.permission_tier` / `session.effective_permission_tier`，新增
+//     `switch.permission_profile` / `switch.allow_desktop` /
+//     `session.effective_permission_profile`；快照运行态字段
+//     `permission_tier` / `permission_tiers` 改为 `permission_profile` /
+//     `permission_profiles`，并新增 `allow_desktop`。这是 v27 之后又一次**删方法
+//     语义**的破坏性变更：旧驱动发旧 op 必须显式失败（UNKNOWN_METHOD / unknown
+//     policy op），不得静默按 confirm 放行或忽略桌面开关。
+const ProtoVersion = 28

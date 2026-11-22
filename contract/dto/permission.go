@@ -120,51 +120,54 @@ func CanonicalPermissionGroup(group string) string {
 	}
 }
 
-// 主会话权限档位（tier）的 id：**旧持久化键**（主 agent 在本会话的自动度）。
+// PermissionProfile 是权限 v2 的**唯一产品词表**：上游 defaultpolicy.Mode 的四项
+// 预设（confirm / auto_high / plan / full）。
 //
-// 权限 v2 起档位不再是判定机制：它经 defaultpolicy.MigrateLegacyTier 折算成四模式
-// （manual→confirm / edit,auto→auto_high / full→full），判定只吃模式展开的两个旋钮
-// （Sandbox × Approval）。升序 = 自动度递增；`full` = 完全访问，但**危险命令的
-// 逃逸构造在任何模式 deny**（含 full）。
-//
-// 边界（产品决定，不是可选配置）：
-//   - 档位只作用在**主代理面**（会话模式）；被委派执行面按派工单的 mandate 判定，
-//     档位一字不改。
-//   - 档位是**会话粒度**（跟着 SessionUnit 的槽走，切会话即换档位）。
+// 它与旧档位（manual/edit/auto/full）不是并列的第二套产品面：旧档位只是历史
+// 持久化键，读时经 backend/limit/policy.NormalizeProfileValue 折算成这里的值，
+// 写入一律只写 profile。下游不得自造第五个模式名。
+type PermissionProfile string
+
 const (
-	PermissionTierManual = "manual" // 手动（默认）：变更前确认（workspace_write × all）
-	PermissionTierEdit   = "edit"   // 自动改文件：自主编辑（workspace_write × high）
-	PermissionTierAuto   = "auto"   // 自动执行：同样折算自主编辑（与 edit 同模式）
-	PermissionTierFull   = "full"   // 全权（免审）：完全访问（full_access × never）
+	// PermissionProfileConfirm 变更前确认：workspace_write × approval=all。
+	PermissionProfileConfirm PermissionProfile = "confirm"
+	// PermissionProfileAutoHigh 自主编辑：workspace_write × approval=high。
+	PermissionProfileAutoHigh PermissionProfile = "auto_high"
+	// PermissionProfilePlan 计划模式：read_only × approval=high（读更宽、写更严）。
+	PermissionProfilePlan PermissionProfile = "plan"
+	// PermissionProfileFull 完全访问：full_access × approval=never。
+	PermissionProfileFull PermissionProfile = "full"
 )
 
-// PermissionTierInfo 是一个档位的展示目录项（前端按序渲染可选列表；id 是
-// 唯一事实，标签/说明由后端下发，避免前后端各写一套档位名漂移）。
-type PermissionTierInfo struct {
+// PermissionProfileInfo 是四模式展示目录项（前端按序渲染；id 是唯一事实）。
+type PermissionProfileInfo struct {
 	ID          string `json:"id"`
 	Label       string `json:"label"`
 	Short       string `json:"short"`
 	Description string `json:"description"`
 }
 
-// PermissionTiers 返回规范档位目录（升序 = 自动度递增；返回新切片，调用方
-// 随自己的展示需要裁剪，不会改到词表本身）。
-func PermissionTiers() []PermissionTierInfo {
-	return []PermissionTierInfo{
-		{ID: PermissionTierManual, Label: "手动", Short: "手动",
-			Description: "只读、本会话工作台与控制流免审；项目写、Bash、桌面与能力管理都提权（默认）"},
-		{ID: PermissionTierEdit, Label: "自动改文件", Short: "改文件",
-			Description: "再授予项目写：文件写免审批；Bash、桌面与能力管理仍提权"},
-		{ID: PermissionTierAuto, Label: "自动执行", Short: "自动",
-			Description: "在改文件基础上再授予 Bash：命令免审批；危险命令仍硬拦"},
-		{ID: PermissionTierFull, Label: "全权", Short: "全权",
-			Description: "授予全部公开能力（含共享桌面）；Bash 仍受危险命令硬拦，只作用于主 agent"},
+// PermissionProfiles 返回四模式展示目录。
+//
+// **顺序不是自动度升序**：confirm → auto_high → plan → full。plan 排在
+// auto_high 之后，因为 plan 的读更宽（只读全开）而写更严（任何改动都拒绝），
+// 它不是"比 auto_high 更宽的自动度"，而是另一条轴上的预设。
+func PermissionProfiles() []PermissionProfileInfo {
+	return []PermissionProfileInfo{
+		{ID: string(PermissionProfileConfirm), Label: "变更前确认", Short: "确认",
+			Description: "项目写、命令与桌面操作都要先问；只读免审（默认）"},
+		{ID: string(PermissionProfileAutoHigh), Label: "自主编辑", Short: "自主",
+			Description: "项目文件写免问；高风险命令、桌面与对外操作仍先问"},
+		{ID: string(PermissionProfilePlan), Label: "计划模式", Short: "计划",
+			Description: "只读与提方案；任何改动、执行或桌面操作都拒绝"},
+		{ID: string(PermissionProfileFull), Label: "完全访问", Short: "完全",
+			Description: "全部能力放行；破坏性/逃逸构造仍由沙箱判据拦截（是否可操作电脑由独立开关决定）"},
 	}
 }
 
-// PermissionTierIDs 返回规范档位 id 序列（装配/校验/测试用）。
-func PermissionTierIDs() []string {
-	infos := PermissionTiers()
+// PermissionProfileIDs 返回四模式 id 序列（展示顺序，装配/校验/测试用）。
+func PermissionProfileIDs() []string {
+	infos := PermissionProfiles()
 	ids := make([]string, 0, len(infos))
 	for _, info := range infos {
 		ids = append(ids, info.ID)
@@ -172,55 +175,67 @@ func PermissionTierIDs() []string {
 	return ids
 }
 
-// ValidPermissionTier 报告 tier 是否是已知档位 id。
-func ValidPermissionTier(tier string) bool {
-	for _, info := range PermissionTiers() {
-		if info.ID == tier {
+// ValidPermissionProfile 报告 profile 是否是四模式之一。
+func ValidPermissionProfile(profile string) bool {
+	for _, info := range PermissionProfiles() {
+		if info.ID == profile {
 			return true
 		}
 	}
 	return false
 }
 
-// NormalizePermissionTier 规整档位 id：空（未选择）→ manual（进程默认）；未识别
-// → 报错。写入侧宁可显式失败，也不要静默落到一个用户没选的档位（fail-open 的
-// "全权"尤其不可接受）。
-func NormalizePermissionTier(tier string) (string, error) {
-	normalized := strings.ToLower(strings.TrimSpace(tier))
+// NormalizePermissionProfile 规整四模式 id：空（未选择）→ confirm（最保守）；
+// 未识别 → 报错。写入侧宁可显式失败，也不静默落到 full。
+func NormalizePermissionProfile(profile string) (string, error) {
+	normalized := strings.ToLower(strings.TrimSpace(profile))
 	if normalized == "" {
-		return PermissionTierManual, nil
+		return string(PermissionProfileConfirm), nil
 	}
-	if ValidPermissionTier(normalized) {
+	if ValidPermissionProfile(normalized) {
 		return normalized, nil
 	}
-	return "", &PermissionTierError{Tier: tier}
+	return "", &PermissionProfileError{Profile: profile}
 }
 
-// PermissionTierError 是档位 id 非法（承载原值，便于装配方/前端直接报出用户
-// 选的档位，而不是一句"参数非法"）。
-type PermissionTierError struct{ Tier string }
+// PermissionProfileError 是四模式 id 非法（承载原值，便于界面直接报出用户输入）。
+type PermissionProfileError struct{ Profile string }
 
-func (e *PermissionTierError) Error() string {
+func (e *PermissionProfileError) Error() string {
 	if e == nil {
-		return "权限档位非法"
+		return "权限模式非法"
 	}
-	return "权限档位 " + e.Tier + " 非法（取值见 dto.PermissionTierIDs）"
+	return "权限模式 " + e.Profile + " 非法（取值见 dto.PermissionProfileIDs）"
 }
 
-// PermissionTierFromFullAccess 把旧的二元 full_access 口径映射成档位（兼容壳：
-// SetFullAccess(true/false) ⇔ full/manual）。
-func PermissionTierFromFullAccess(on bool) string {
+// PermissionProfileIsFullAccess 报告 profile 是否等价旧 full_access。
+func PermissionProfileIsFullAccess(profile string) bool {
+	normalized, err := NormalizePermissionProfile(profile)
+	return err == nil && normalized == string(PermissionProfileFull)
+}
+
+// PermissionProfileFromFullAccess 把旧二元口径映射成 profile（on → full，
+// off → confirm）。
+func PermissionProfileFromFullAccess(on bool) string {
 	if on {
-		return PermissionTierFull
+		return string(PermissionProfileFull)
 	}
-	return PermissionTierManual
+	return string(PermissionProfileConfirm)
 }
 
-// PermissionTierIsFullAccess 报告档位是否等价旧 full_access（诊断/兼容读面）。
-func PermissionTierIsFullAccess(tier string) bool {
-	normalized, err := NormalizePermissionTier(tier)
-	return err == nil && normalized == PermissionTierFull
-}
+// legacy: 仅读时映射。四模式（PermissionProfile）是唯一写入/展示词表；下面的
+// 四个常量只是**旧持久化键的字面量**，只允许出现在“解析旧会话设置 / 旧定时任务
+// 记录 / 旧插件 preset”的迁移分支里。它们不是第二套产品面，也不再有目录、校验函数
+// 或归一函数——档位目录（PermissionTiers/Info/IDs/Normalize）已在权限 v2 M3 删除；
+// 旧值→模式的唯一映射实现在 backend/limit/policy.ProfileForLegacyTier
+// （调上游 defaultpolicy.MigrateLegacyTier：manual→confirm / edit,auto→auto_high /
+// full→full）。未知/空值 fail-closed 到 confirm。
+const (
+	PermissionTierManual = "manual" // legacy → confirm
+	PermissionTierEdit   = "edit"   // legacy → auto_high
+	PermissionTierAuto   = "auto"   // legacy → auto_high
+	PermissionTierFull   = "full"   // legacy → full
+)
 
 // PermissionGroupError 是权限格子规整失败（承载坏格子，便于装配方直接报出用户
 // 填错的那一格，而不是一句"参数非法"）。

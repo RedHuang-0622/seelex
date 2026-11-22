@@ -7,7 +7,8 @@ import (
 
 const (
 	PolicyOpFullAccess              = "switch.full_access"
-	PolicyOpSetPermissionTier       = "switch.permission_tier"
+	PolicyOpSetPermissionProfile    = "switch.permission_profile"
+	PolicyOpSetAllowDesktop         = "switch.allow_desktop"
 	PolicyOpEffort                  = "switch.effort"
 	PolicyOpReasoningEffort         = "switch.reasoning_effort"
 	PolicyOpLoopLimit               = "switch.loop_limit"
@@ -16,7 +17,12 @@ const (
 	PolicyOpPlugin                  = "switch.plugin"
 	PolicyOpRoleAccount             = "role.account"
 	PolicyOpSetRoleAccount          = "role.set_account"
-	PolicyOpEffectivePermissionTier = "session.effective_permission_tier"
+	// PolicyOpEffectivePermissionProfile 是只读生效模式查询（v28）。
+	//
+	// 权限 v2 M3 是**破坏性替换**：`switch.permission_tier` /
+	// `session.effective_permission_tier` 已从契约表消失，旧驱动发旧 op 会在这里
+	// 得到 unknown policy op，而不是被静默折算成 confirm。
+	PolicyOpEffectivePermissionProfile = "session.effective_permission_profile"
 )
 
 // PolicyParams is the grouped lift-and-shift request for the existing
@@ -35,10 +41,11 @@ func (p PolicyParams) Validate() error {
 		return fmt.Errorf("hub: policy operation requires session_id")
 	}
 	switch strings.TrimSpace(p.Op) {
-	case PolicyOpFullAccess, PolicyOpSetPermissionTier, PolicyOpEffort, PolicyOpReasoningEffort,
+	case PolicyOpFullAccess, PolicyOpSetPermissionProfile, PolicyOpSetAllowDesktop,
+		PolicyOpEffort, PolicyOpReasoningEffort,
 		PolicyOpLoopLimit, PolicyOpSetSessionReleaseWindow, PolicyOpSessionReleaseWindow,
 		PolicyOpPlugin, PolicyOpRoleAccount, PolicyOpSetRoleAccount,
-		PolicyOpEffectivePermissionTier:
+		PolicyOpEffectivePermissionProfile:
 	default:
 		return fmt.Errorf("hub: unknown policy op %q", p.Op)
 	}
@@ -48,23 +55,13 @@ func (p PolicyParams) Validate() error {
 	return nil
 }
 
-// WorkspaceWriteAllowedByTier maps the existing tier ladder to project-write
-// capability: manual lacks rw; edit/auto/full include rw.
-func WorkspaceWriteAllowedByTier(tier string) bool {
-	switch strings.TrimSpace(strings.ToLower(tier)) {
-	case "edit", "auto", "full":
-		return true
-	default:
-		return false
-	}
-}
-
 type PolicyResult struct {
 	BoolValue       *bool  `json:"bool_value,omitempty"`
 	StringValue     string `json:"string_value,omitempty"`
 	IntValue        int    `json:"int_value,omitempty"`
 	Account         string `json:"account,omitempty"`
 	AccountSet      *bool  `json:"account_set,omitempty"`
+	AllowDesktop    *bool  `json:"allow_desktop,omitempty"`
 	SettingsVersion uint64 `json:"settings_version,omitempty"`
 	SettingsError   string `json:"settings_error,omitempty"`
 }
