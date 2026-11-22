@@ -35,8 +35,8 @@ func TestP3PolicyRoutesReachRegisteredHost(t *testing.T) {
 		},
 		{
 			method: contracthub.MethodPolicyRead,
-			params: contracthub.PolicyParams{SessionID: sessionID, Op: contracthub.PolicyOpRolePermissionVector, Role: "impl"},
-			result: contracthub.PolicyResult{Strings: []string{"read"}},
+			params: contracthub.PolicyParams{SessionID: sessionID, Op: contracthub.PolicyOpRoleAccount, Role: "impl"},
+			result: contracthub.PolicyResult{Account: "impl-1"},
 		},
 	}
 	for _, tc := range cases {

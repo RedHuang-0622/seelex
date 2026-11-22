@@ -128,7 +128,6 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 	})
 	service.assembleExecutionApplication(assembler.ports.TeamworkBoardReader(service.Deps.Runtime))
 	service.assembleAdminApplication(assembler.ports.AccountWindow)
-	service.assembleSessionSSHApplication()
 	service.assembleRoleApplication()
 	service.assembleSchedulerApplications()
 	service.assembleRuntimeApplication()
@@ -500,22 +499,6 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 			}
 			return ""
 		},
-		EnvironmentTraceBlock: func(sessionID string) string {
-			return prompt.EnvironmentTraceBlockFor(prompt.EnvironmentTraceDeps{
-				ProjectEnvironments: service.components.sessionSSHApplication.ProjectEnvironments,
-				CurrentEnvironment: func(sessionID string) (string, error) {
-					state, err := service.components.sessionSSHApplication.State(context.Background(), sessionID)
-					return state.CurrentEnv, err
-				},
-				ProjectRoot: func(sessionID string) string {
-					if service.Deps.Workspace == nil {
-						return ""
-					}
-					workspace, _ := service.Deps.Workspace.SessionWorkspace(sessionID)
-					return workspace.RootPath
-				},
-			}, sessionID)
-		},
 		// board 粗估的行集来源（usage_view.go；nil 安全——运行面未装配时
 		// board 段诚实缺席）。
 		Boards: func(sessionID string) []model.BoardSnapshot {
@@ -657,15 +640,8 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 	// 需求变更（P1-1）：冷启动读回视图会话的权限档位。必须在运行时投影之前——
 	// 投影按会话读档位，恢复晚了首个快照会显示进程默认档位（重启即"丢设置"的观感）。
 	service.restorePermissionTierFor(service.currentViewSessionID())
-	// 会话加载处恢复"会话自持角色"（权责表 root 主体的主体名；与 gui/bridge.go 的
-	// sessionSelfRole 同值）的权限向量：**登记优先，缺失按五级链路解析**
-	//（user_allow > agent_dispatch > session_default > global_default）。
-	// 不写回盘、不缓存第二份向量（事实源在存储层的登记格，判据在 dto），因此这次调用
-	// 的作用是"装配缺口与坏配置在加载时暴露 + 把该会话的登记格热起来"；未装配登记能力的
-	// 宿主（CLI / 测试假实现 / headless）不因此启动失败，只有显式读面才报
-	// ErrRolePermissionsUnavailable。
-	_, _ = service.components.roleApplication.RestoreRolePermissions(service.currentViewSessionID(), []string{"root"})
-	// 角色账号与权限同属项目级默认；恢复失败不回滚会话打开（此时还没有回合）。
+	// 角色账号属于项目级默认；恢复失败不回滚会话打开（此时还没有回合）。
+	// 权限 v2 S3c 删除了这里的 RestoreRolePermissions（角色级权限向量不再有判定消费者）。
 	_ = service.components.roleApplication.RestoreRoleAccounts(service.currentViewSessionID())
 	if err := service.registerBuiltinCommands(); err != nil {
 		return nil, err

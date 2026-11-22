@@ -20,8 +20,8 @@ package hubclient
 //	| 面 | 端口声明 | 板侧 handler | 线上方法 | 本包实现 | 结论 |
 //	|---|---|---|---|---|---|
 //	| `Switches`（8 方法） | `driver/port/policy.go` | `handlePolicyRead/Write` | `policy.read/write` | `SwitchActions` 实现显式会话子集 | **已上线；宽接口由 split GUI 组合实现** |
-//	| `RoleSettings`（12 方法） | `driver/port/policy.go` | 同上 | 同上 | 实现本接口 | **已上线** |
-//	| `WorkspaceCatalog`（11 方法） | `driver/port/workspace.go` | `handleWorkspaceRead` | `workspace.read` | **只读子集经 WorkspaceReadActions 实现** | **部分上线；写方法未上线** |
+//	| `RoleSettings`（2 方法：角色默认账号） | `driver/port/policy.go` | 同上 | 同上 | 实现本接口 | **已上线** |
+//	| `WorkspaceCatalog`（7 方法） | `driver/port/workspace.go` | `handleWorkspaceRead` | `workspace.read` | **只读子集经 WorkspaceReadActions 实现** | **部分上线；写方法未上线** |
 //	| `WorkspaceActions`（7 方法） | `driver/port/workspace.go` | `handleWorkspaceRead/Write` | `workspace.read/write` | `WorkspaceWriteActions` 实现显式会话子集 | **已上线；宽接口由 split GUI 组合实现** |
 //
 // 口径（C3）：**不新增协议方法**。plan §1/§3 给这两组留的线上形状是
@@ -85,7 +85,7 @@ func MonoOnlyFaces() []MonoOnlyFace {
 			Name:        "RoleSettings",
 			Owner:       "application/policy（RoleApplication）",
 			Unit:        "policyunit",
-			PortMethods: 12,
+			PortMethods: 8,
 			Live:        []string{"policy.read", "policy.write"},
 			LiveIface:   (*port.RoleSettings)(nil),
 		},
@@ -94,7 +94,7 @@ func MonoOnlyFaces() []MonoOnlyFace {
 			Name:        "WorkspaceCatalog",
 			Owner:       "application/workspace（Application）",
 			Unit:        "workspaceunit",
-			PortMethods: 11,
+			PortMethods: 7,
 			Live:        []string{"workspace.read"},
 			LiveIface:   (*port.WorkspaceReadActions)(nil),
 		},

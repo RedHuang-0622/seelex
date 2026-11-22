@@ -2,10 +2,9 @@ package port
 
 // policy.go —— 策略旋钮面（owner：`application/policy`；板侧 unit：policyunit）。
 //
-// 两个接口在这里并排放，是因为它们的**不变量是同一张表的两面**：`Switches` 是
-// "当前生效值 + 即时旋钮"，`RoleSettings` 是同一张策略表的角色视图。plan §1 的
-// 判定把 `RoleSettings` 的 12 个读写压成 `policy.read/write` 两个协议方法，正是
-// 因为它们同源（不是 12 件事，是一个 state 的三个视图）。
+// 两个接口在这里并排放：`Switches` 是"当前生效值 + 即时旋钮"，`RoleSettings` 是
+// 角色设置里剩下的**账号默认**读写。plan §1 的判定把 `RoleSettings` 的读写压成
+// `policy.read/write` 两个协议方法，沿用同一层端口。
 //
 // **关键/边缘在这一个 unit 内是混合的**（plan §4 的对齐规则）：读关键、写边缘
 // （档位旋钮坏了只让那排按钮退场）。所以这里必须是两个接口而不是一个"全有或全无"
@@ -56,24 +55,11 @@ type Switches interface {
 // RoleSettings 是"设置 → 角色设置"的写读面（唯一 owner：`application/policy` 的
 // RoleApplication）。
 //
-// 三条读路径（PermissionVector / PermissionRoles / RoleDefaultVector）与六条写路径都
-// 只是把归一后的 (sessionID, role) 交给 owner：登记优先、缺失按五级链路解析这套判据
-// 在 owner 里，端口一格都不重算。
-//
-// 角色默认向量（RoleDefaultVector / SetRoleDefaultVector）是**跨会话**的那一份，会话
-// 登记压在它之上；explicit=false 表示这个角色没定过默认，此时 Vector 是链路解析结果。
-// 空 account = 未设置，由账号池按角色选择；空向量 = 显式不给任何能力。
+// 权限 v2 S3c（2026-11-22）删除了权限向量 / 角色默认向量 / 继承 mainagent 三条读写链：
+// 判定已唯一收敛到 `defaultpolicy.Judge`，角色级权限向量不再有判定消费者。这里保留
+// 的只有**角色默认账号**（启动期 `RestoreRoleAccounts` 消费；空 account = 未设置，
+// 由账号池按角色选择）。
 type RoleSettings interface {
-	RolePermissionVector(ctx context.Context, sessionID, role string) ([]string, error)
-	SetRolePermissionVector(ctx context.Context, sessionID, role string, vector []string) error
-	RoleDefaultVector(ctx context.Context, sessionID, role string) ([]string, bool, error)
-	SetRoleDefaultVector(ctx context.Context, sessionID, role string, vector []string) error
 	RoleAccount(ctx context.Context, sessionID, role string) (string, bool, error)
 	SetRoleAccount(ctx context.Context, sessionID, role, account string) error
-	RoleInheritMainAgent(ctx context.Context, sessionID, role string) (bool, error)
-	SetRoleInheritMainAgent(ctx context.Context, sessionID, role string, inherit bool) error
-	RoleSSHUserSpaces(ctx context.Context, sessionID, role string) ([]string, error)
-	RoleDefaultSSHUserSpaces(ctx context.Context, sessionID, role string) ([]string, error)
-	SetRoleSSHUserSpaces(ctx context.Context, sessionID, role string, paths []string) error
-	SetRoleSessionSSHUserSpaces(ctx context.Context, sessionID, role string, paths []string) error
 }

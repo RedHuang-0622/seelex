@@ -79,20 +79,6 @@ func (service *Service) assembleRoleApplication() {
 			port, _ := service.Deps.Runtime.(contract.AccountRoleSelectionPort)
 			return port
 		},
-		Registry: func() applicationpolicy.PermissionRegistryPort {
-			if service == nil || service.Deps.Sessions == nil {
-				return nil
-			}
-			port, _ := service.Deps.Sessions.(applicationpolicy.PermissionRegistryPort)
-			return port
-		},
-		Layers: func() applicationpolicy.PermissionLayerPort {
-			if service == nil || service.Deps.Sessions == nil {
-				return nil
-			}
-			port, _ := service.Deps.Sessions.(applicationpolicy.PermissionLayerPort)
-			return port
-		},
 	})
 }
 

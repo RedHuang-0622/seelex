@@ -78,6 +78,8 @@ func portLedger() []portLedgerRow {
 			"session.delete（与 evict 不同义）"},
 		{(*port.SessionArchiver)(nil), "sessionunit", portWired,
 			"session.archive"},
+		{(*port.Dots)(nil), "dotunit", portWired, "dot.list（v26；im 渠道路由 + GUI 面板读数）"},
+		{(*port.DotActions)(nil), "dotunit", portWired, "dot.edit（v26；create/delete/bind/unbind/start/stop 显式管理动作）"},
 		{(*port.SessionMetaWriter)(nil), "sessionunit", portWired,
 			"session.meta"},
 
@@ -112,7 +114,7 @@ func portLedger() []portLedgerRow {
 		{(*port.SwitchActions)(nil), "policyunit", portWired,
 			"policy.read / policy.write（显式 session_id 的既有旋钮方法）"},
 		{(*port.RoleSettings)(nil), "policyunit", portWired,
-			"policy.read / policy.write（RoleSettings 既有 12 方法）"},
+			"policy.read / policy.write（RoleSettings 既有 2 方法：角色默认账号）"},
 
 		// —— boardunit ——
 		{(*port.Observations)(nil), "boardunit", portWired, "observer.register / observer.ack"},
@@ -163,8 +165,6 @@ func portLedger() []portLedgerRow {
 			"线上显式会话形状是 RoleSessionActions"},
 		{(*port.RoleSessionActions)(nil), "roleunit", portWired,
 			"role_session.read"},
-		{(*port.SessionSSH)(nil), "sshunit", portWired,
-			"ssh.user_spaces / ssh.set（只含非秘密状态）"},
 
 		// —— subagentunit ——
 		{(*port.Subagents)(nil), "subagentunit", portWired, "execution.subagent_list"},
@@ -216,11 +216,12 @@ var driverPortGrades = map[string]portLevel{
 	"ScheduledTaskActions":  portOptional,
 	"SessionSubmitter":      portOptional,
 	"AccountActions":        portOptional,
-	"SessionSSH":            portOptional,
 	"SessionForker":         portOptional,
 	"SessionDeleter":        portOptional,
 	"SessionArchiver":       portOptional,
 	"SessionMetaWriter":     portOptional,
+	"Dots":                  portOptional,
+	"DotActions":            portOptional,
 }
 
 // TestDriverPortsLedgerMatchesWiring 钉住台账与现场的三向一致：

@@ -99,36 +99,11 @@ func applyPolicy(
 		return contracthub.PolicyResult{}, fmt.Errorf("policy: role owner is unavailable")
 	}
 	switch params.Op {
-	case contracthub.PolicyOpRolePermissionVector:
-		value, err := roles.RolePermissionVector(params.SessionID, params.Role)
-		return contracthub.PolicyResult{Strings: value}, err
-	case contracthub.PolicyOpSetRolePermissionVector:
-		return contracthub.PolicyResult{}, roles.SetRolePermissionVector(params.SessionID, params.Role, params.Strings)
-	case contracthub.PolicyOpRoleDefaultVector:
-		value, explicit, err := roles.RoleDefaultVector(params.SessionID, params.Role)
-		return contracthub.PolicyResult{Strings: value, Explicit: &explicit}, err
-	case contracthub.PolicyOpSetRoleDefaultVector:
-		return contracthub.PolicyResult{}, roles.SetRoleDefaultVector(params.SessionID, params.Role, params.Strings)
 	case contracthub.PolicyOpRoleAccount:
 		value, set, err := roles.RoleAccount(params.SessionID, params.Role)
 		return contracthub.PolicyResult{Account: value, AccountSet: &set}, err
 	case contracthub.PolicyOpSetRoleAccount:
 		return contracthub.PolicyResult{}, roles.SetRoleAccount(params.SessionID, params.Role, params.StringValue)
-	case contracthub.PolicyOpRoleInheritMainAgent:
-		value, err := roles.RoleInheritMainAgent(params.SessionID, params.Role)
-		return contracthub.PolicyResult{BoolValue: &value}, err
-	case contracthub.PolicyOpSetRoleInheritMainAgent:
-		return contracthub.PolicyResult{}, roles.SetRoleInheritMainAgent(params.SessionID, params.Role, params.BoolValue)
-	case contracthub.PolicyOpRoleSSHUserSpaces:
-		value, err := roles.RoleSSHUserSpaces(params.SessionID, params.Role)
-		return contracthub.PolicyResult{Strings: value}, err
-	case contracthub.PolicyOpRoleDefaultSSHUserSpaces:
-		value, err := roles.RoleDefaultSSHUserSpaces(params.SessionID, params.Role)
-		return contracthub.PolicyResult{Strings: value}, err
-	case contracthub.PolicyOpSetRoleSSHUserSpaces:
-		return contracthub.PolicyResult{}, roles.SetRoleSSHUserSpaces(params.SessionID, params.Role, params.Strings)
-	case contracthub.PolicyOpSetRoleSessionSSHSpaces:
-		return contracthub.PolicyResult{}, roles.SetRoleSessionSSHUserSpaces(params.SessionID, params.Role, params.Strings)
 	default:
 		return contracthub.PolicyResult{}, fmt.Errorf("policy: unknown op %q", params.Op)
 	}
@@ -148,16 +123,6 @@ type switchOwner interface {
 }
 
 type roleOwner interface {
-	RolePermissionVector(string, string) ([]string, error)
-	SetRolePermissionVector(string, string, []string) error
-	RoleDefaultVector(string, string) ([]string, bool, error)
-	SetRoleDefaultVector(string, string, []string) error
 	RoleAccount(string, string) (string, bool, error)
 	SetRoleAccount(string, string, string) error
-	RoleInheritMainAgent(string, string) (bool, error)
-	SetRoleInheritMainAgent(string, string, bool) error
-	RoleSSHUserSpaces(string, string) ([]string, error)
-	RoleDefaultSSHUserSpaces(string, string) ([]string, error)
-	SetRoleSSHUserSpaces(string, string, []string) error
-	SetRoleSessionSSHUserSpaces(string, string, []string) error
 }
