@@ -7,13 +7,13 @@ import (
 
 // role_plugins.go — 「按会话装配的插件集合」在 ctx 上的载体（能力轴）。
 //
-// 与 WithEmployeeGrant 同一姿势（见 runtime_role_turn.go 的"按构造授权"说明）：
+// 与 WithDelegatedExecution 同一姿势（见 runtime_role_turn.go 的"按构造授权"说明）：
 // 装配面在**起手那一刻**把这一轮的插件集合放进 ctx，工具可见性与技能目录都按它
 // 现算——不靠反查角色注册表，也不在 Policy 上缓存"当前装配"（缓存就是并发丢失
 // 更新的另一面：两个 teammate 并发回合时，后写的那份会覆盖先跑的那份）。
 //
-// 它**不是权限**：权限面按主体（emp_ro/emp_rw/root）算，插件只收窄插件面，两者
-// 在 Policy.Filter 里相交（见 PolicyDeps.PluginFace）。空集 = 不覆盖：调用方不
+// 它**不是权限**：执行面的能力边界按工具声明 + mandate 沙箱算，插件只收窄插件面，
+// 两者在 Policy.Filter 里相交（见 PolicyDeps.PluginFace）。空集 = 不覆盖：调用方不
 // 装配时闭包直接早退到宿主的插件过滤（与"插件缺失 = 今天的行为"逐字一致）。
 
 // rolePluginsKey 携带"本轮按会话装配的插件集合"。

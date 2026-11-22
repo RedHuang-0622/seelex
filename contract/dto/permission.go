@@ -25,12 +25,15 @@ const (
 	// PermissionGroupBash 是命令执行能力：bash / bash_bg / bg_manage。
 	// 它与文件写入分开，避免“能改文件”被误读成“能执行任意 shell”。
 	PermissionGroupBash = "bash"
-	// PermissionGroupSSH 是**通道能力**：允许把一次工具调用打到远端执行面。
+	// PermissionGroupSched 是**定时任务运维**窄组：创建 / 修改 / 启停 / 删除 /
+	// 立即运行定时任务（scheduled_task_manage）。
 	//
-	// 它与操作类型正交（ro/rw 说的是"改不改共享状态"，这一格说的是"在哪台机器上改"），
-	// 位取 x（执行：有这条路）。判据按**已定执行面**判，不按工具名路由——同一支
-	// read_file 既能跑本地也能跑远端，名字路由分不出这两件事。
-	PermissionGroupSSH = "ssh"
+	// 生态位：它改的是**调度台账**（任务定义与运行节奏），不是项目文件、不是会话
+	// 工作台、也不是团队循环控制流。之所以不与 ctl 同组：ctl 还承载 fork_subagents
+	// / team_* / im_send 这些"谁有权编排、谁有权对外发言"的控制面，放宽 ctl 等于
+	// 顺手把控制面开放给子代理；worker 要的是"管理自动化任务"这一件事，就该只开这
+	// 一件事。只读看板 scheduled_task_board 仍在 ro 组（所有主体都能看）。
+	PermissionGroupSched = "sched"
 )
 
 // 位值（r=4 / w=2 / x=1，与 Seele 权限框架的位口径同源）。
@@ -48,9 +51,9 @@ func PermissionGroupNames() []string {
 	return []string{
 		PermissionGroupRO, PermissionGroupRW, PermissionGroupRWSession,
 		PermissionGroupRWDesktop, PermissionGroupCTL, PermissionGroupBash,
-		// SSH 是单一远端能力；远端根内/外由该能力下的路径白名单细分，不再拆成
-		// 第二枚权限。追加在末尾保持既有组序稳定。
-		PermissionGroupSSH,
+		// sched（定时任务运维）同样追加在末尾：既有组序是装配面板的格子顺序，
+		// 新增窄组不重排老组。
+		PermissionGroupSched,
 	}
 }
 
@@ -102,16 +105,14 @@ func NormalizePermissionGroups(groups map[string]uint8) (map[string]uint8, error
 
 // CanonicalPermissionGroup 把旧版保存值迁移到当前能力词表。
 //
-// 2026-10-24 起 `ssh.userspace` 并入 `ssh`：权限只有一枚 SSH 钥匙，路径白名单
-// 只是该能力的装配细节。旧向量与旧权限表继续可读，写入侧统一落成 `ssh`。
+// 2026-11-22 起 `ssh.userspace` / `ssh` 随远端能力一并删除：未知组由
+// NormalizePermissionGroups 显式报错，不做静默降级。
 //
 // 2026-10-25 起用户侧 `admin` 改名为 `bash`：命令执行与文件写入分离。旧
 // `admin` / `adm` 继续可读，写入侧统一落成 `bash`；内部 adm 路由组仍承载能力面
 // 管理工具，但不进入公开权限标签表。
 func CanonicalPermissionGroup(group string) string {
 	switch strings.ToLower(strings.TrimSpace(group)) {
-	case "ssh.userspace":
-		return PermissionGroupSSH
 	case "admin", "adm":
 		return PermissionGroupBash
 	default:
@@ -119,24 +120,22 @@ func CanonicalPermissionGroup(group string) string {
 	}
 }
 
-// 主会话权限档位（tier）的 id：**主 agent（root 主体）在本会话的自动度档位**。
+// 主会话权限档位（tier）的 id：**旧持久化键**（主 agent 在本会话的自动度）。
 //
-// 档位不是新的权限机制，而是一份**权限向量预设**（见 backend/limit/policy 的
-// TierVector）：向量里有的路由组 = 该族工具免审批；没有的组 = 断位（执行面按
-// 主体类落成"提权 / 不可路由"）。升序 = 自动度递增；`full` 授予全部组，但
-// **危险命令的 deny 规则在任何档位下都硬拦**（含 full）。
+// 权限 v2 起档位不再是判定机制：它经 defaultpolicy.MigrateLegacyTier 折算成四模式
+// （manual→confirm / edit,auto→auto_high / full→full），判定只吃模式展开的两个旋钮
+// （Sandbox × Approval）。升序 = 自动度递增；`full` = 完全访问，但**危险命令的
+// 逃逸构造在任何模式 deny**（含 full）。
 //
 // 边界（产品决定，不是可选配置）：
-//   - 档位只作用在 root（主 agent）主体上；员工/子代理的授权面来自它们自己的
-//     权限向量（(会话, 角色) 的登记或五级链路），档位一字不改。
+//   - 档位只作用在**主代理面**（会话模式）；被委派执行面按派工单的 mandate 判定，
+//     档位一字不改。
 //   - 档位是**会话粒度**（跟着 SessionUnit 的槽走，切会话即换档位）。
-//   - 共享桌面（rw_desktop）只有 full 档才在向量里；内部 adm 路由组不属于
-//     公开权限向量。
 const (
-	PermissionTierManual = "manual" // 手动（默认）：完全按权责表问/放
-	PermissionTierEdit   = "edit"   // 自动改文件：write_file/edit_file 不再问人
-	PermissionTierAuto   = "auto"   // 自动执行：bash 不再问人（危险命令仍硬拦）
-	PermissionTierFull   = "full"   // 全权（免审）：本会话短路放行
+	PermissionTierManual = "manual" // 手动（默认）：变更前确认（workspace_write × all）
+	PermissionTierEdit   = "edit"   // 自动改文件：自主编辑（workspace_write × high）
+	PermissionTierAuto   = "auto"   // 自动执行：同样折算自主编辑（与 edit 同模式）
+	PermissionTierFull   = "full"   // 全权（免审）：完全访问（full_access × never）
 )
 
 // PermissionTierInfo 是一个档位的展示目录项（前端按序渲染可选列表；id 是

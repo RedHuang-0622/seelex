@@ -12,9 +12,11 @@ package registry
 //	Env   这次调用在哪（会话模式 / mandate、可写根、实际目标、命令正文）
 //	谁来断  主代理面 → Judge；被委派面 → Judge + Ask 折成 Deny（执行面没有人类在环）
 //
-// 与旧层的关系（S2 的硬约束）：旧的 Enforce / 组表 / 主体表 / 档位向量**不删**，
-// 但不再参与判定——`gate()` 把 `Enforcer` 置 nil，`Policy` 永远返回 allow/ask/deny
-// （Judge 从不返回 pass），因此 Checker 与 Enforcer 都到不了。S3 才删旧层。
+// 与旧层的关系：S2 只把判定切到 Judge（旧层代码保留、不再参与判定）；S3a 已删除
+// 主体层 / 位运算 / 向量层——`Enforce`、`ToolFaceForSubject`、`callVector` 一类的
+// 判据面都不在了。`gate()` 的 `Enforcer` 恒为 nil，`Policy` 永远返回
+// allow/ask/deny（Judge 从不返回 pass），因此 Checker 与 Enforcer 都到不了。
+// 档位预置与规则表属 S3b。
 //
 // 两条不可退让的行为：
 //   - 被委派面零审批卡：Judge 的 ask 在 delegated 面折成 deny，由 Middleware 的

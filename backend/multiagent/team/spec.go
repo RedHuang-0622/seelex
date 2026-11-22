@@ -133,9 +133,10 @@ func NormalizeRole(role dto.RoleSpec) (dto.RoleSpec, error) {
 
 // ValidToolPolicy 报告 tools_policy 是否落在枚举内（dto.ToolPolicy*）。
 //
-// 为什么必须在**写入侧**拦：运行时把未识别的 policy 一律映射成 root（全权，见
-// backend/tool/registry.ClassForToolsPolicy）——登记阶段的一个拼写错误（"read-only"、
-// "readOnly"、"read_only"）会静默升级成最高权限，而不是报错。NormalizeRole 是
+// 为什么必须在**写入侧**拦：运行时把未识别的 policy 一律按"继承宿主默认"处理
+// （见 backend/tool/registry 的 delegatedSandboxFor：只有 readonly / readwrite 收窄，
+// 其余都取 workspace_write）——登记阶段的一个拼写错误（"read-only"、"readOnly"、
+// "read_only"）会静默升级成最宽的本沙箱档，而不是报错。NormalizeRole 是
 // 装配 / 一步入职 / 员工库共用的唯一规整入口，在这里把注水挡在外面之后，"登记的
 // 事实"与"运行时能解释的事实"才是同一个集合：映射的 default 分支从此只表示
 // "继承 / 全权"，不再兜未知值。

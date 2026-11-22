@@ -513,10 +513,8 @@ type Dependencies struct {
 	LiveEvents LiveEventPublisher
 	Approval   ApprovalBroker
 	RolePrompt RolePromptPort
-	// EmployeePermissions 是"装配员工时分配员工权限"的写面：员工权限与用户权限
-	// 走同一张权责表（主体 × 路由组 × 位），区别只是主体名（emp_<角色名>）。
-	// 未装配（nil）时装配仍成功，只是不写员工权限条目（判定按档位默认派生）。
-	EmployeePermissions EmployeePermissionPort
+	// EmployeePermissions 随主体层在权限 v2 S3a 删除：员工不再被落成授权主体条目
+	// （emp_<角色名>），判定只吃工具声明 + 两旋钮。
 	// ReleaseWindowStore 是「会话驻留窗口」的落盘口：装了它，改窗口先写盘再改内存
 	// （写盘失败 ⇒ 整步不改，重启后的值与界面上的值始终一致）；nil = 界面上改的值
 	// 只在本次运行有效。
@@ -582,14 +580,4 @@ type ToolRecordStore interface {
 // config/seelex.yaml 的 limits 段之上。
 type ReleaseWindowStore interface {
 	SaveSessionReleaseWindow(window int) error
-}
-
-// EmployeePermissionPort 把"装配团队时写入的员工角色"翻译成**员工权限分配**。
-//
-// 为什么放在装配期：员工是在装配时进入团队的（这一刻才知道"谁在编、什么权责"），
-// 权限分配必须与它同一个动作——否则就会出现"已经在编、权限还没分配"的窗口，
-// 该窗口里员工回合按什么判都没有依据。实现方（seelebridge）把每个员工写成一个
-// 主体条目，与用户权限同表同形。
-type EmployeePermissionPort interface {
-	AssignEmployeePermissions(roles []dto.RoleSpec) error
 }

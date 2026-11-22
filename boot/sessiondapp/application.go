@@ -140,9 +140,8 @@ func InitApplication(
 		// 员工提示词的一次有界优化（Agent Team 入职面板）：实现方是 Runtime
 		// 主 completer；未配置账号/completer 时应用层返回可展示错误。
 		RolePrompt: runtime,
-		// 装配期分配员工权限（与用户权限同一张权责表）：装配团队时把在编员工落成
-		// 各自的主体条目 emp_<角色名>，员工回合的工具判定与工具面都按它生效。
-		EmployeePermissions: runtime,
+		// 装配期不分配员工权限（权限 v2 S3a）：员工主体条目与逐格授权已删除，
+		// 判定只吃工具声明 + 两旋钮。
 		// 会话驻留窗口的落盘口：设置弹窗改的值写进数据根 runtime-limits.json，
 		// 下次启动由 applyRuntimeLimitsOverlay 叠回 limits 之上。
 		ReleaseWindowStore: overlay.StoreFile{Path: startup.RuntimeLimitsPath(storePath)},

@@ -14,8 +14,9 @@ package sessiondapp
 //	  · `backend/engine/account/manager.go` 的 `nodeRequest`：`roleAccounts[scope.Role]`
 //	    → `leastBusyForRole` → `ResolveForBranch`，即**按角色选账户**：子会话回合的
 //	    选账号会从"默认"变成"按 subagent 角色"，池子/可用性直接影响回合能不能跑；
-//	  · `backend/tool/registry/policy.go` + `permission_policy.go`（→
-//	    `limit/policy.ClassForSceneScope`）：工具可见面与主体类会从 root 变 sub；
+//	  · `backend/tool/registry/policy.go`（工具可见面）与 `delegatedExecutionPlane`
+//	    （SceneScope 的 subagent 记号会让整轮被当成被委派执行面：零审批卡 + mandate
+//	    沙箱档）；
 //	  · `internal/stream/stream.go` 的路由通告标签会从 agent 变 subagent。
 //
 //	反过来说，本文件只放一枚**专用标记**（`subagent.WithSceneToolEvents`），

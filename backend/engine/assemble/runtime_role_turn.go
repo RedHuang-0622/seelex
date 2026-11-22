@@ -22,12 +22,12 @@ package assemble
 // 为什么必须有这一层（而不是让 application 直接调模型）：
 //   - 轮到一个角色发言时，它需要的是**一次真的会被权限门管辖的工具回合**——
 //     有会话（有历史、有项目根）、有工具面（readonly 的角色看不到写工具）、有
-//     主体（判定落在 emp_<角色> 上）。缺任何一样，角色就只是"发言权"而不是
+//     派工单（mandate 的沙箱档随 ctx 走）。缺任何一样，角色就只是"发言权"而不是
 //     "做工权"（见 docs/2026-09-16-ring-escape-permission-bearing/A2A-VALUE-REVIEW.md §1）。
-//   - 权责落地必须是**起点条件**而不是事后解析：本文件在起手把角色主体按构造
-//     放进 ctx（toolreg.WithEmployeeGrant），因此即使角色会话 → 权责的反向
-//     索引冷启动没查到，角色回合的工具调用照样按角色口径拦（"按构造授权"永远比
-//     "按反查授权"可靠）。
+//   - 派工单必须是**起点条件**而不是事后解析：本文件在起手把委派面按构造放进 ctx
+//     （toolreg.WithDelegatedExecution），因此即使角色会话 → 权责的反向索引冷启动
+//     没查到，角色回合的工具调用照样按派工单口径拦（"按构造授权"永远比"按反查授权"
+//     可靠）。
 //
 // 边界（诚实标注，不假装）：
 //   - 角色会话的引擎是**进程内**的（不接 DurableHistory）：角色历史与主会话/角色
@@ -35,12 +35,12 @@ package assemble
 //   - Progress 是"本轮产出了非空结论"的保守近似，不是"目标真的推进了"的度量；
 //   - 未装配 agent（无账号/completer）时显式报错，不静默返回空回合。
 //
-// 状态（A07，2026-10-15）：本层是**活动执行链，不是旧 Agent Team 退场面**。
+// 状态（A07，2026-10-15；权限 v2 S3a 2026-11-22 更新）：本层是**活动执行链**。
 // `runRoleRound` 的两个消费者（leader 派发的 worker 作业 / ADVISOR 评审）都活着，
-// 起手的 `AssignEmployeePermissions` + `WithEmployeeGrant`（按构造授权，落
-// `emp_<role>` 主体）是权限与审批归属的安全边界；`teammateToolFace` 的
-// `fork_subagents` 硬移除同理。业务上消失的只有"员工库登记 / 入职面板 / 席位轮转"
-// 这些**入口与调度**，不是角色执行与权限本身。
+// 起手的 `WithDelegatedExecution`（按构造携带派工单：零审批卡 + 沙箱档）是权限与
+// 审批归属的边界；`teammateToolFace` 的 `fork_subagents` 硬移除同理。员工主体条目
+// （emp_<role>）与逐格授权已随主体层删除。业务上消失的只有"员工库登记 / 入职面板 /
+// 席位轮转"这些**入口与调度**，不是角色执行与权限本身。
 
 import (
 	"context"
@@ -323,7 +323,9 @@ func (r *Runtime) runRoleRound(ctx context.Context, spec roleRoundSpec) (string,
 	// telemetry 标签写成角色会话：角色回合的 llm/tool 事件可按角色归因（审计面）。
 	turnCtx = obs.WithTelemetrySessionID(turnCtx, roleSessionID)
 	if spec.AccountRole != "" {
-		turnCtx = toolreg.WithEmployeeAccountRole(turnCtx, string(spec.AccountRole))
+		// AccountRole 仍要进 SceneScope（节点作用域按 agent role 收窄可见性）；
+		// WithEmployeeAccountRole 随员工主体层在 S3a 删除——权限判定不再按它解析
+		// 向量，派工单的沙箱档已由 WithDelegatedExecution 携带。
 		turnCtx = dto.WithSceneScope(turnCtx, dto.SceneScope{
 			SceneID: roleSessionID, Role: spec.AccountRole, BranchID: roleSessionID,
 		})
@@ -386,12 +388,11 @@ func (r *Runtime) runRoleRound(ctx context.Context, spec roleRoundSpec) (string,
 	return strings.TrimSpace(output), nil
 }
 
-// roleSessionFor 取（必要时开）角色会话的引擎，并在**开的那一刻**把这个角色的权限
-// 分配到权责表。
+// roleSessionFor 取（必要时开）角色会话的引擎。
 //
-// "开的同时分配"不是顺序上的巧合：角色是在这一刻进入执行面的（谁在编、什么权责
-// 到这一刻才随请求确定），权限分配必须与它同一个动作——否则会出现"已经在跑回合、
-// 权限还没分配"的窗口，该窗口里角色回合按什么判都没有依据。
+// 权限 v2 S3a：这里不再"开的同时分配员工权限"——员工主体（emp_<角色>）与逐格授权
+// 随主体层删除，权限判定只吃声明 + 两旋钮。派工单的沙箱档由 runRoleRound 在起手
+// 写进 ctx（WithDelegatedExecution），与会话引擎的开合无关。
 func (r *Runtime) roleSessionFor(spec roleRoundSpec) (*roleSessionHandle, error) {
 	state := r.roleTurnState()
 	roleSessionID := spec.RoleSessionID
@@ -402,17 +403,6 @@ func (r *Runtime) roleSessionFor(spec roleRoundSpec) (*roleSessionHandle, error)
 		return handle, nil
 	}
 	state.mu.Unlock()
-
-	// 分配角色权限（路径与装配期同一个：AssignEmployeePermissions）。口径不可分配
-	// （空/full/未识别且没有显式格子）时不写条目 = 真的继承宿主默认，不拿自造条目
-	// 冒充继承。
-	if err := r.AssignEmployeePermissions([]dto.RoleSpec{{
-		RoleName:         spec.RoleName,
-		ToolsPolicy:      spec.ToolsPolicy,
-		PermissionGroups: spec.PermissionGroups,
-	}}); err != nil {
-		return nil, fmt.Errorf("角色回合：分配角色权限失败: %w", err)
-	}
 
 	// 角色会话的落盘键在开会话这一刻钉成主会话的项目：角色回合跑在哪个视图
 	// 之上，与它自己的数据落在哪个项目，是两件事。DurableHistory 若按 Router

@@ -62,15 +62,14 @@ const DefaultTeamID = "goal-a2a"
 // 员工入职面板里"权限"一栏的取值集合，避免前后端各写一套字符串。
 //
 // 生效边界（事实，不是承诺）：权限登记的落点是角色注册表（session/team/
-// roles.json）；真正的工具拦截在 seelebridge 的 PermissionGate（按会话/全局）。
-// 登记值经两条路生效：① 装配期 Runtime.AssignEmployeePermissions 把在编员工落成
-// 各自的主体条目 emp_<角色名>；② 角色回合起点（Runtime.runRoleRound，由 leader 派发的
-// worker 作业与 ADVISOR 评审共用）按构造把主体放进 ctx。因此"改完注册表"对
-// **下一次员工回合**生效。
+// roles.json）；真正的工具拦截在 backend/tool/registry 的 PermissionGate。
+// 权限 v2 S3a 起，登记值经**一条**路生效：角色回合起点（Runtime.runRoleRound，由
+// leader 派发的 worker 作业与 ADVISOR 评审共用）按构造把派工单放进 ctx——
+// readonly → read_only 沙箱，readwrite / full / 继承 → workspace_write，Approval
+// 恒为 never（执行面零审批卡）。因此"改完注册表"对**下一次员工回合**生效。
 //
-// ToolsPolicy 只是**档位预设**（readonly/readwrite 两档可分配；空/full = 继承宿主
-// 默认）。要给某个员工逐格装配（例如"能写项目但碰不到共享桌面"），用
-// RoleSpec.PermissionGroups：显式格子在装配期优先于档位。
+// ToolsPolicy 只剩**沙箱档**语义（不再落成员工主体条目，也不再按位表判定）；
+// RoleSpec.PermissionGroups 的逐格装配面保留在登记与展示里，S3b 随前端面板退场。
 const (
 	ToolPolicyInherit   = ""         // 空 = 继承宿主默认
 	ToolPolicyReadonly  = "readonly" // 只读：不写文件、不执行命令

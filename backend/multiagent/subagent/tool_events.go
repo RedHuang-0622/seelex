@@ -91,8 +91,8 @@ func (s *ToolEventState) Publish(event SubagentToolEvent) {
 //
 // 它单独存在（而不复用 `dto.SceneScope`）是刻意的：`SceneScope.Role` 在别处有
 // 读者——账号路由（`backend/engine/account/manager.go` 的 `nodeRequest`）、工具
-// 可见性（`backend/tool/registry/policy.go`）、主体类（`backend/tool/registry/
-// permission_policy.go` → `policy.ClassForSceneScope`）、路由通告标签
+// 可见性（`backend/tool/registry/policy.go`）、被委派执行面判定
+// （`backend/tool/registry` 的 delegatedExecutionPlane）、路由通告标签
 // （`internal/stream/stream.go`）——往"隔离出去的子会话回合"里塞一个
 // `Role: RoleSubAgent` 会连着改掉那几处。这枚标记**只有本文件的读法一处**。
 type sceneToolEventsNodeKey struct{}

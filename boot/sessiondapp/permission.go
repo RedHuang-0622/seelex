@@ -51,12 +51,20 @@ func SetupPermissionGate(runtime permissionRuntime, approval application.Approva
 }
 
 // MergePermissionConfig 把 seele.yaml 的 permission 段叠加到默认权责配置上：只覆盖
-// 显式给出的字段，其余保持默认——分组表与主体授权表是产品口径（谁能用哪一族工具），
-// 不该因为一份只写了规则的旧配置就整块消失（那会让每个主体都变成"无授权"）。
+// 显式给出的字段，其余保持默认——分组表是产品口径（谁能用哪一族工具 / 前端目录），
+// 不该因为一份只写了规则的旧配置就整块消失。
+// 唯一强制保留的规则是委派点 ask（policy.DelegationAskRules），它追加在配置规则之后。
+//
+// 权限 v2 S3a：默认配置不再有主体授权表（Subjects 已删）。这里仍原样合并 override 的
+// Subjects（旧配置键**不报错**），但判定不读它——"旧键忽略并告警一次"属 S5 迁移，
+// 本批只保证不因旧键启动失败。
 func MergePermissionConfig(base, override toolspermission.PermissionConfig) toolspermission.PermissionConfig {
 	merged := base
 	if len(override.Rules) > 0 {
-		merged.Rules = override.Rules
+		// 委派点 ask 是产品决定（2026-11-22 用户裁决）：配置文件的规则整体替换默认
+		// 规则时，它必须被追加到**末尾**——LMRW 最后匹配胜出，同名配置规则不能把
+		// "fork_subagents / team_plan / team_dispatch 先问人"这条静默关掉。
+		merged.Rules = policy.AppendDelegationAskRules(append([]toolspermission.PermissionRule(nil), override.Rules...))
 	}
 	if len(override.Groups) > 0 {
 		merged.Groups = override.Groups
@@ -137,12 +145,24 @@ func NewPermissionBridge(broker application.ApprovalBroker) toolspermission.Appr
 		if err != nil {
 			return nil, err
 		}
+		// 计划执行面（2026-11-20 沙箱改造 M5）：权限中间件把"这次调用会以什么方式
+		// 落到宿主"写进 ctx；桥读出来附到卡上——人批准的是"命令 + 沙箱组合"。
+		// 没带（非进程类 / 老面）= 不渲染执行面行，不编一张假卡。
+		question := req.Preview
+		executionSummary := (*dto.ExecutionSummary)(nil)
+		if planned, ok := toolreg.PlannedExecutionFromContext(ctx.Context); ok {
+			if line := toolreg.PlannedExecutionQuestionLine(planned); line != "" {
+				question = req.Preview + "\n\n" + line
+			}
+			summary := planned.Summary
+			executionSummary = &summary
+		}
 		appReq := application.ApprovalRequest{
 			ID: req.ID,
 			// 波 4 approval 会话级归属：权限审批的会话 ID 由 seelebridge
 			// 权限中间件随调度 ctx 填充（registry_state.go）。
 			SessionID: req.SessionID,
-			Question:  req.Preview,
+			Question:  question,
 			Options:   host.ConvertPermissionOptions(req.Options),
 			Risk:      req.Risk,
 			ToolName:  req.ToolName,
@@ -152,6 +172,7 @@ func NewPermissionBridge(broker application.ApprovalBroker) toolspermission.Appr
 			Timeout:           req.Timeout,
 			PermissionRequest: true,
 			Proposal:          &proposal,
+			Execution:         executionSummary,
 		}
 		if err := appReq.Validate(); err != nil {
 			return nil, fmt.Errorf("权限门拒绝开卡：%w", err)

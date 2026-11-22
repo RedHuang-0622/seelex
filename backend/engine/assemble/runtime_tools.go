@@ -3,7 +3,6 @@ package assemble
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"strings"
 
@@ -53,15 +52,6 @@ func (r *Runtime) SetPermissionConfig(cfg toolspermission.PermissionConfig, hand
 	}
 }
 
-// SetRoleSessionPolicyResolver 注入"角色会话（员工）→ ToolsPolicy"的读面：权限门据此
-// 把员工角色会话里的工具调用判成 emp_ro / emp_rw 主体（缺位 → 执行选择页面提权）。
-// nil = 关闭员工主体识别（全部按 root 判）。读面按 TTL 缓存，每次工具调用不额外读盘。
-func (r *Runtime) SetRoleSessionPolicyResolver(resolver func(sessionID string) (string, bool)) {
-	if r.permission != nil {
-		r.permission.SetRoleSessionPolicyResolver(resolver)
-	}
-}
-
 // SetRolePermissionVectorResolver 已随权限向量层在 S3a 删除：判定不再消费
 // "生效向量"（见 backend/tool/registry/permission_judge.go 的两旋钮）。向量的
 // 持久化与展示面（会话级角色登记、设置面板）仍在 application/policy。
@@ -78,45 +68,6 @@ func (r *Runtime) SetRoleSessionOwnerResolver(resolver func(sessionID string) (s
 	if r.permission != nil {
 		r.permission.SetRoleSessionOwnerResolver(resolver)
 	}
-}
-
-// AssignEmployeePermissions 实现 contract.EmployeePermissionPort：在**装配期**把
-// 在编员工落成各自的主体条目 emp_<角色名>（员工权限与用户权限同一张权责表）。
-//
-// 口径：
-//   - readonly / readwrite → 按档位派生默认位（与 emp_ro / emp_rw 同口径）；
-//   - **显式权限格子**（RoleSpec.PermissionGroups 非空）→ 逐格分配，优先于档位；
-//     未列出的组 = 0 位（"这一族能力明确不开"，不是"继承默认"）；
-//   - 空（inherit）/ full / 未识别且**没有**显式格子 → **不写条目**：这类员工按
-//     宿主默认判（继承就是继承，不该被一条自造的员工条目改写成"另一套语义"）。
-//
-// 返回错误只在"角色名缺失 / 权限格子非法 / 既无可用档位又无显式格子"时发生。
-// 装配方必须显式处理：静默继续的结果是"看起来分配了、其实按宿主默认判"，这是
-// 权限面上最坏的一种沉默。
-func (r *Runtime) AssignEmployeePermissions(roles []dto.RoleSpec) error {
-	if r == nil || r.permission == nil {
-		return nil
-	}
-	permissions := make([]toolreg.EmployeePermission, 0, len(roles))
-	for _, role := range roles {
-		policy := strings.ToLower(strings.TrimSpace(role.ToolsPolicy))
-		groups, err := dto.NormalizePermissionGroups(role.PermissionGroups)
-		if err != nil {
-			return fmt.Errorf("员工 %q 的权限格子非法: %w", role.RoleName, err)
-		}
-		if len(groups) == 0 && toolreg.EmployeeGroupsForPolicy(policy) == nil {
-			continue
-		}
-		permissions = append(permissions, toolreg.EmployeePermission{
-			RoleName: role.RoleName,
-			Policy:   policy,
-			Groups:   groups,
-		})
-	}
-	if len(permissions) == 0 {
-		return nil
-	}
-	return r.permission.SetEmployeePermissions(permissions)
 }
 
 // ToolPermissionGroups 返回「工具名 → 权限组」目录读数（contract
@@ -141,14 +92,6 @@ func (r *Runtime) ToolPermissionGroups() map[string]string {
 		}
 	}
 	return out
-}
-
-// EmployeePermissions 读回装配期分配过的员工权限（巡检/诊断面）。
-func (r *Runtime) EmployeePermissions() []toolreg.EmployeePermission {
-	if r == nil || r.permission == nil {
-		return nil
-	}
-	return r.permission.EmployeePermissions()
 }
 
 // bashDiagnosticMiddleware marks entry to and exit from the framework tool

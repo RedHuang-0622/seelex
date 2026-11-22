@@ -66,11 +66,10 @@ func ToolKindForGroup(name string) frameworktools.ToolKind {
 		return frameworktools.ToolKindAdmin
 	case GroupBash:
 		return frameworktools.ToolKindWrite
-	case GroupSSH:
-		// 按面判定的两组**不改变工具的操作类型归类**：ssh 说的是"在哪台机器上改"，
-		// 不是"改什么"。返回零值（= 不归类）是诚实的答案——框架对非 control 类不作
-		// 额外限制，而这一族真正的判据在路径门里（按执行面 + 是否走出远端根）。
-		// 显式列出来，是为了让"新增组忘了归类"不能悄悄落进 default 分支。
+	case GroupSched:
+		// 定时任务运维不归类（零值）：它不改项目文件，也不能按 control 类处理——
+		// 框架对 Kind=control 的工具要求主体是 root，而 worker（sub）恰恰要能调用
+		// 这一族。归属由上面的组表表达（权限 v2 起不再有主体授权表 / 位判定）。
 		return ""
 	default:
 		return ""

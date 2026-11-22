@@ -6,16 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/RedHuang-0622/seelex/backend/limit/gate"
+	"github.com/RedHuang-0622/seelex/backend/limit/sandbox"
 	"github.com/RedHuang-0622/seelex/backend/tool/io/fs"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	"github.com/RedHuang-0622/seelex/internal/winhide"
 )
 
 // Deps is the runtime callback set injected by the root package (Runtime).
@@ -44,20 +44,22 @@ type Deps struct {
 	// AsyncBatchID 解析某会话当前的 chat 请求 ID（= 工作表格的批次键）。后台执行
 	// 派发时要盖上它，否则投影出来的行会掉进"早期任务"批次里，看不出是谁起的。
 	AsyncBatchID func(sessionID string) string
-	// FacePermission 回答"本次调用在 SSH 能力组上位齐吗"。第二个返回值报告判据是否接管：
-	// false = 不接管（配置未装配等）→ 调用方按旧行为处理。
-	//
-	// 为什么是函数值端口而不是直接拿 PermissionGate：路径门只要"给不给位"这一个答案，
-	// 不认识权限门的内部状态；而判据只有一份（PermissionGate.FacePermission 转发给
-	// 判定用的同一个 callVector），所以这里不会长出第二套"谁能干什么"。
-	//
-	// nil = 这道门没装（未装配）：路径门退回旧行为（远端面只留痕、不拒绝）。
-	FacePermission func(ctx context.Context, group string) (granted bool, decided bool)
+	// Sandbox 是**沙箱执行面**（组合根注入 backend/limit/sandbox.Manager；nil =
+	// NewRouter 内部构造默认 Manager）。进程类工具（bash/bash_bg）的执行必经
+	// 它——"router 必须调 sandbox"由 execution_gateway.go 的调用结构保证，
+	// 不再存在绕开执行链直接 exec.Command 的旁路。
+	Sandbox SandboxRunner
+	// SandboxMode 是沙箱强制档位（kernel/limit.Limits.Sandbox.Mode 解析后的值；
+	// 空 = cwd_gate 迁移期默认）。
+	SandboxMode string
 }
 
 // Router registers and executes the project-scoped tool family.
 type Router struct {
 	deps Deps
+	// gateway 是执行网关：进程类工具的统一执行入口（probe → fail-closed →
+	// start → wait），沙箱能力摘要的唯一来源。
+	gateway *ExecutionGateway
 	// async 是后台命令登记表（切片关闭时闲置）：句柄表、去重键、输出文件。
 	// 装在一次 Runtime 装配的 Router 上（RegisterBuiltins 只调一次）。
 	async *asyncRegistry
@@ -65,7 +67,30 @@ type Router struct {
 
 // NewRouter constructs the scoped tool router with injected deps.
 func NewRouter(deps Deps) *Router {
-	return &Router{deps: deps, async: newAsyncRegistry()}
+	runner, mode := sandboxRunnerFor(deps)
+	return &Router{
+		deps:    deps,
+		gateway: NewExecutionGateway(runner, mode),
+		async:   newAsyncRegistry(),
+	}
+}
+
+// sandboxRunnerFor 解析本 Router 的沙箱执行面与档位：生产路径由组合根注入
+// （Deps.Sandbox）；直接构造 Router 的旧用例/内嵌面拿默认 Manager（cwd_gate 档，
+// 行为不变）。装配错误在这里 fail fast，而不是静默裸跑。
+func sandboxRunnerFor(deps Deps) (SandboxRunner, dto.SandboxMode) {
+	if deps.Sandbox != nil {
+		mode, err := dto.SandboxModeFor(deps.SandboxMode)
+		if err != nil {
+			panic("registry: Deps.SandboxMode 非法: " + err.Error())
+		}
+		return deps.Sandbox, mode
+	}
+	manager, err := sandbox.NewManager(sandbox.Config{Mode: deps.SandboxMode})
+	if err != nil {
+		panic("registry: 默认沙箱 Manager 构造失败: " + err.Error())
+	}
+	return sandboxRunnerBridge{manager: manager}, manager.Mode()
 }
 
 // resolveNodePath 解析工具路径的根（口径见 resolveScopedPath）。
@@ -125,7 +150,8 @@ func (r *Router) Register() {
 	// 命令面 38 / 白名单外子命令 18 / 其它 7）——模型按"只读 ⇒ bash_read"的常识写命令，
 	// 判定按更窄的 POSIX 单命令口径拒绝。判定侧的另一半问题（白名单是 POSIX 词表、而
 	// 本机执行壳退化成 PowerShell）意味着这些命令就算放行也会执行失败。命令面的
-	// **免打断**由 `bash` 的 allow 模式表承担（见 permission_policy.go 的 bash 模式白名单），
+	// **免打断**由 `bash` 的 allow 模式表承担（见 backend/limit/policy 的
+	// bashAllowPatterns / PermissionRulesForShell；判定 v2 不读它），
 	// 只读文件读取走 read_file / grep_search / glob——工具面因此只剩两个 bash 名字。
 	r.deps.RegisterTool(BashToolName, bashDescription(), bashSchema(), r.scopedBash)
 	if allowBackground {
@@ -150,11 +176,6 @@ func (r *Router) scopedReadFile(ctx context.Context, argsJSON string) (string, e
 	}
 	if input.Path == "" {
 		return "", fmt.Errorf("read_file: path is required")
-	}
-	// 远端面：路径是**远端路径**，不做本地根解析（那是本地作用域的判据；远端由对端的
-	// 权限面负责，本层不猜）。回执带 execution_surface / env，见远端读的回执注释。
-	if transport, ok := RemoteTransport(ctx); ok {
-		return readFileRemote(ctx, transport, input)
 	}
 	path, err := r.resolveNodePath(ctx, input.Path, false)
 	if err != nil {
@@ -437,10 +458,6 @@ func (r *Router) scopedWriteFile(ctx context.Context, argsJSON string) (string, 
 	if input.Path == "" {
 		return "", fmt.Errorf("write_file: path is required")
 	}
-	// 远端面：路径是远端路径（不解析本地根），内容走内容通道（不经 shell 词法）。
-	if transport, ok := RemoteTransport(ctx); ok {
-		return writeFileRemote(ctx, transport, input)
-	}
 	path, err := r.resolveNodePath(ctx, input.Path, true)
 	if err != nil {
 		return "", err
@@ -450,9 +467,9 @@ func (r *Router) scopedWriteFile(ctx context.Context, argsJSON string) (string, 
 	if err := r.deps.FileSystem.Write(path, []byte(input.Content)); err != nil {
 		return "", fmt.Errorf("write_file: write %q: %w", input.Path, err)
 	}
-	return receiptJSON("write_file", withExecutionFace(ctx, map[string]any{
+	return receiptJSON("write_file", map[string]any{
 		"status": "ok", "path": input.Path, "size": len(input.Content),
-	}))
+	})
 }
 
 type scopedEditFileInput struct {
@@ -469,10 +486,6 @@ func (r *Router) scopedEditFile(ctx context.Context, argsJSON string) (string, e
 	if input.Path == "" || input.OldString == "" {
 		return "", fmt.Errorf("edit_file: path and old_string are required")
 	}
-	// 远端面：读-替换-写都在对端（替换判据与本地面同源：全部出现处替换 + 计数）。
-	if transport, ok := RemoteTransport(ctx); ok {
-		return editFileRemote(ctx, transport, input)
-	}
 	path, err := r.resolveNodePath(ctx, input.Path, true)
 	if err != nil {
 		return "", err
@@ -485,18 +498,17 @@ func (r *Router) scopedEditFile(ctx context.Context, argsJSON string) (string, e
 		}
 		return "", fmt.Errorf("edit_file: %q: %w", input.Path, err)
 	}
-	return receiptJSON("edit_file", withExecutionFace(ctx, map[string]any{
+	return receiptJSON("edit_file", map[string]any{
 		"status": "ok", "path": input.Path, "replacements": count,
-	}))
+	})
 }
 
 type scopedBashInput struct {
 	Command string `json:"command"`
 	Timeout int    `json:"timeout,omitempty"`
 	Workdir string `json:"workdir,omitempty"`
-	// Stdin 是**命令的 stdin 数据**（与 command 正交）。它存在的理由见
-	// TransportRequest.Stdin：数据拼进命令正文就要过 shell 词法与代码页，任何一处
-	// 漏转义都是静默改数据；远端面把它当作内容通道原样喂给进程。
+	// Stdin 是**命令的 stdin 数据**（与 command 正交）：数据拼进命令正文就要过
+	// shell 词法与代码页，任何一处漏转义都是静默改数据。
 	Stdin string `json:"stdin,omitempty"`
 	// Background 是**已废弃的旧入参**：它只被兼容解析，用来把老会话/老提示词送来的
 	// `background=true` 明确拒掉并指向 bash_bg。保留字段而不是删掉，是为了让这次拒绝
@@ -545,18 +557,12 @@ func (r *Router) scopedBash(ctx context.Context, argsJSON string) (output string
 		return "", fmt.Errorf("bash: background=true 已废弃；后台受管命令改用 bash_bg（派发即返回受理回执，取回/终止/销项走 bg_manage）")
 	}
 	if input.Command == "" {
-		return receiptJSON("bash", withExecutionFace(ctx, map[string]any{
+		return receiptJSON("bash", map[string]any{
 			"stdout": "", "stderr": "", "exit_code": 0,
-		}))
+		})
 	}
 	if err := r.auditSerialTimeout("bash", input.Timeout); err != nil {
 		return "", err
-	}
-	// 远端面：命令正文与 stdin 数据都走内容通道，workdir 原样交给对端（不本地解析——
-	// 命令里的路径改写属权限模式表，见 pathGateTargets 的注释）。
-	if transport, ok := RemoteTransport(ctx); ok {
-		r.observeBash(BashDiagnosticEvent{Stage: "bash.remote.start", Session: r.sessionKey(ctx)})
-		return bashRemote(ctx, transport, input.Command, input.Stdin, input.Workdir, r.scopedToolTimeout(input.Timeout))
 	}
 	r.observeBash(BashDiagnosticEvent{Stage: "bash.resolve.start"})
 	workdir, err := r.resolveNodePath(ctx, input.Workdir, false)
@@ -568,158 +574,115 @@ func (r *Router) scopedBash(ctx context.Context, argsJSON string) (output string
 	return r.executeScopedBash(ctx, input.Command, input.Stdin, input.Timeout, workdir)
 }
 
-// newExecProcessTree 建"整棵树可终止"的执行域（Windows Job Object / POSIX 进程组）。
-//
-// 做成变量只为一条用例：**"Job 建不出来"（受限环境 / 组策略）这条退化路径没法在真机上按需
-// 复现**（本机建得出来，走不到那一步），而"退化时同步链说什么"正是 U5 要钉的事实。
-// 生产路径与既有用例都不碰它；`&security.ProcessTree{}` 就是"Job 没建成"的真实形态。
-var newExecProcessTree = security.NewProcessTree
-
-// newProcessTreeCommand 组装一条"整棵树可终止"的命令——**进程树装配只有这一份**：
-// 同步链（executeScopedBash 及其重试）与后台链（async_run.startAsync）都转调它。
-//
-// exec.CommandContext 的默认取消只杀直接子进程（bash/powershell），它 fork 出来的孙
-// 进程照活：既继续产出（用户以为停了），又继续持有输出管道，于是 cmd.Wait 要等到孙进程
-// 自己退出才返回——"停止工具调用"就变成"点了停止还要再等几十秒"。进程树（Windows
-// Job Object / POSIX 进程组）覆盖整棵树，两条链同源。
-//
-// WaitDelay 是兜底：孙进程握管道而终止实现失效时，收尾仍能在预算内返回，不被按住。
-//
-// runCtx 由调用方给——**超时/取消策略有意不并**，两者语义不同：
-//   - 后台（startAsync）：`context.WithTimeout(context.WithoutCancel(ctx), asyncHardCap)`
-//     ——受理回执一返回，本次工具调用的 ctx 就失效，沿用它会把刚起的命令连带杀掉；
-//   - 同步（executeScopedBash）：`context.WithTimeout(ctx, r.scopedToolTimeout(...))`
-//     ——受本次工具调用预算约束、可被"停止"取消。
-//
-// 装配（树 + 起命令位 + 取消换整组终止 + WaitDelay）没有理由分家，策略有。
-func newProcessTreeCommand(runCtx context.Context, shell string, shellArgs []string, workdir string) (*exec.Cmd, *security.ProcessTree) {
-	tree := newExecProcessTree()
-	cmd := exec.CommandContext(runCtx, shell, shellArgs...)
-	// 起命令位与 argv[0] 对齐：exec 把裸名字（POSIX 上的 `bash`）解析成绝对路径写进 Path，
-	// 但 Args[0] 仍是调用方给的裸名字。两条链共用这一份装配，就在这里对齐一次——
-	// 不留"Windows 恰好一致、Linux 不一致"的平台差（process_tree_assembly_test.go 钉的就是这条）。
-	if len(cmd.Args) > 0 {
-		cmd.Args[0] = cmd.Path
-	}
-	winhide.Apply(cmd)
-	cmd.Dir = workdir
-	security.ConfigureHiddenCommand(cmd)
-	security.ConfigureProcessTree(cmd)
-	cmd.Cancel = func() error { return tree.Terminate() }
-	cmd.WaitDelay = asyncWaitDelay
-	return cmd, tree
-}
-
-// startWithProcessTree 起命令并把进程挂进树（两条链共用）。挂不上不放弃执行：派发
-// 已经发生，退化成"只杀直接子进程"比报错有用，差别由 tree.Degraded() 说得出。
-func startWithProcessTree(cmd *exec.Cmd, tree *security.ProcessTree) error {
-	if err := cmd.Start(); err != nil {
-		tree.Close()
-		return err
-	}
-	if cmd.Process != nil {
-		_ = tree.Attach(cmd.Process.Pid)
-	}
-	return nil
-}
-
 // executeScopedBash 是 bash 的同步执行路径：授权与路径解析已经在调用方完成，
-// 这里是"已经批准之后的执行"。
+// 这里是"已经批准之后的执行"。执行必经执行网关（2026-11-20 沙箱改造 M3）：
+// 2026-08-04 的回滚撤销的是"沙箱接口装配了但没人调用"的死字段——现在是真实
+// 接入（provider 按 Spec 实施并如实回报能力），strict 档能力不足 fail closed。
 func (r *Router) executeScopedBash(ctx context.Context, command, stdinData string, timeoutSec int, workdir string) (string, error) {
-	// 执行路径（2026-08-04 回滚）：沙箱接入被怀疑导致工具挂起，恢复 v1
-	// 直连 exec（cwd 门禁语义不变）；CommandSandbox 接口保留在 sandbox.go，
-	// 待定位挂起根因后再接入（接入时需 fail-fast，不得悄悄降级）。
 	shell, shellArgs := scopedBashCommand(command)
 	r.observeBash(BashDiagnosticEvent{Stage: "bash.command.prepared", Shell: filepath.Base(shell), Session: r.sessionKey(ctx)})
 	timeout := r.scopedToolTimeout(timeoutSec)
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd, tree := newProcessTreeCommand(runCtx, shell, shellArgs, workdir)
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	// stdin 数据：与命令正文正交（命令走 argv/脚本，数据走管道）。本地与远端同一条
-	// 契约；不给数据时不设 Stdin（不是给一个空管道——空管道会让交互式命令立即 EOF）。
-	if stdinData != "" {
-		cmd.Stdin = strings.NewReader(stdinData)
-	}
+	req := r.bashExecutionRequest(ctx, workdir, shell, shellArgs, stdinData, &stdout, &stderr)
 	r.observeBash(BashDiagnosticEvent{Stage: "bash.process.starting", Shell: filepath.Base(shell), Session: r.sessionKey(ctx)})
-	if err := startWithProcessTree(cmd, tree); err != nil {
+	result, err := r.gateway.Run(runCtx, req)
+	if err != nil {
+		if _, ok := err.(*dto.CapabilityError); ok {
+			// strict 能力不足：fail closed（这是结构化拒绝，不是执行失败）。
+			r.observeBash(BashDiagnosticEvent{Stage: "bash.process.start.error", Shell: filepath.Base(shell), Session: r.sessionKey(ctx), Err: err})
+			return "", fmt.Errorf("bash: %w", err)
+		}
 		r.observeBash(BashDiagnosticEvent{Stage: "bash.process.start.error", Shell: filepath.Base(shell), Session: r.sessionKey(ctx), Err: err})
 		return "", fmt.Errorf("bash: %w", err)
 	}
 	r.observeBash(BashDiagnosticEvent{Stage: "bash.process.started", Shell: filepath.Base(shell), Session: r.sessionKey(ctx)})
 	// 起命令之后的**唯一一处**退化读数（两条起命令点都读它）：树挂不上时把"终止只及直接
 	// 子进程"说出去，否则这件事对调用方不可见（③U5）。
-	r.noteProcessTreeDegraded(filepath.Base(shell), tree)
-	waitErr := cmd.Wait()
-	tree.Close()
-	if runCtx.Err() == context.DeadlineExceeded {
+	r.noteProcessTreeDegraded(filepath.Base(shell), result.Degraded)
+	if result.Exit.TimedOut {
 		r.observeBash(BashDiagnosticEvent{Stage: "bash.timeout", Shell: filepath.Base(shell), Session: r.sessionKey(ctx), Err: runCtx.Err()})
 		return "", fmt.Errorf("bash: timeout after %v", timeout)
 	}
-	if runCtx.Err() != nil {
+	if result.Exit.Canceled {
 		r.observeBash(BashDiagnosticEvent{Stage: "bash.canceled", Shell: filepath.Base(shell), Session: r.sessionKey(ctx), Err: runCtx.Err()})
 		return "", fmt.Errorf("bash: %w", runCtx.Err())
 	}
-	if errors.Is(waitErr, exec.ErrWaitDelay) {
-		// 进程自己已退出，只是输出管道被孙进程多握了一会儿：命令成了（与后台执行域同口径）。
-		waitErr = nil
-	}
-	exitCode := 0
-	if waitErr != nil {
-		if exitErr, ok := waitErr.(*exec.ExitError); ok {
-			exitCode = exitErr.ExitCode()
-		} else {
-			r.observeBash(BashDiagnosticEvent{Stage: "bash.process.wait.error", Shell: filepath.Base(shell), Session: r.sessionKey(ctx), Err: waitErr})
-			return "", fmt.Errorf("bash: %w", waitErr)
-		}
-	}
-	r.observeBash(BashDiagnosticEvent{Stage: "bash.process.exited", Shell: filepath.Base(shell), Session: r.sessionKey(ctx), ExitCode: exitCode})
-	result := scopedBashResult{Stdout: strings.TrimSpace(stdout.String()), Stderr: strings.TrimSpace(stderr.String()), ExitCode: exitCode}
+	r.observeBash(BashDiagnosticEvent{Stage: "bash.process.exited", Shell: filepath.Base(shell), Session: r.sessionKey(ctx), ExitCode: result.Exit.ExitCode})
+	bashResult := scopedBashResult{Stdout: strings.TrimSpace(stdout.String()), Stderr: strings.TrimSpace(stderr.String()), ExitCode: result.Exit.ExitCode}
 	// docker 自动恢复（根治，2026-08-07）：真实环境有 docker CLI 但 Docker
 	// Desktop 守护进程未运行时，命令失败并匹配 daemon-down 模式 → 自动启动
-	// 守护进程（limits.disable_docker_auto_start 可关）→ 就绪后重跑一次。
-	if result.ExitCode != 0 && !r.deps.DisableDockerAutoStart &&
-		r.deps.DockerDaemonDown(result.Stdout, result.Stderr) && r.deps.DockerCLIPath() != "" {
+	// 守护进程（limits.disable_docker_auto_start 可关）→ 就绪后重跑一次（同一条网关）。
+	if bashResult.ExitCode != 0 && !r.deps.DisableDockerAutoStart &&
+		r.deps.DockerDaemonDown(bashResult.Stdout, bashResult.Stderr) && r.deps.DockerCLIPath() != "" {
 		r.observeBash(BashDiagnosticEvent{Stage: "bash.docker.recovery", Shell: filepath.Base(shell), Session: r.sessionKey(ctx)})
 		startErr := r.deps.EnsureDocker(ctx)
 		if startErr == nil {
 			// 重跑（新超时上下文；原 runCtx 可能已耗尽）。
 			retryCtx, retryCancel := context.WithTimeout(ctx, timeout)
-			retryCmd, retryTree := newProcessTreeCommand(retryCtx, shell, shellArgs, workdir)
 			var retryOut, retryErrBuf bytes.Buffer
-			retryCmd.Stdout, retryCmd.Stderr = &retryOut, &retryErrBuf
-			if stdinData != "" {
-				retryCmd.Stdin = strings.NewReader(stdinData)
-			}
-			runErr := startWithProcessTree(retryCmd, retryTree)
-			if runErr == nil {
-				r.noteProcessTreeDegraded(filepath.Base(shell), retryTree)
-				runErr = retryCmd.Wait()
-				retryTree.Close()
-				if errors.Is(runErr, exec.ErrWaitDelay) {
-					runErr = nil
+			retryReq := r.bashExecutionRequest(ctx, workdir, shell, shellArgs, stdinData, &retryOut, &retryErrBuf)
+			retryResult, retryErr := r.gateway.Run(retryCtx, retryReq)
+			retryCancel()
+			if retryErr == nil {
+				r.noteProcessTreeDegraded(filepath.Base(shell), retryResult.Degraded)
+				if !retryResult.Exit.TimedOut && !retryResult.Exit.Canceled {
+					r.observeBash(BashDiagnosticEvent{Stage: "bash.docker.retry.ok", Shell: filepath.Base(shell)})
+					return bashLocalReceipt(ctx, scopedBashResult{
+						Stdout: strings.TrimSpace(retryOut.String()), Stderr: strings.TrimSpace(retryErrBuf.String()), ExitCode: 0,
+					}, retryResult.Summary)
 				}
 			}
-			retryCancel()
-			if runErr == nil {
-				r.observeBash(BashDiagnosticEvent{Stage: "bash.docker.retry.ok", Shell: filepath.Base(shell)})
-				return bashLocalReceipt(ctx, scopedBashResult{
-					Stdout: strings.TrimSpace(retryOut.String()), Stderr: strings.TrimSpace(retryErrBuf.String()), ExitCode: 0,
-				})
-			}
 			r.observeBash(BashDiagnosticEvent{Stage: "bash.docker.retry.failed", Shell: filepath.Base(shell)})
-			result.Stderr = strings.TrimSpace(retryErrBuf.String()) + r.deps.DockerHint(nil)
+			bashResult.Stderr = strings.TrimSpace(retryErrBuf.String()) + r.deps.DockerHint(nil)
 			if retryOut.Len() > 0 {
-				result.Stdout = strings.TrimSpace(retryOut.String())
+				bashResult.Stdout = strings.TrimSpace(retryOut.String())
 			}
-			result.ExitCode = 1
+			bashResult.ExitCode = 1
 		} else {
-			result.Stderr = strings.TrimSpace(result.Stderr) + r.deps.DockerHint(startErr)
-			result.ExitCode = 1
+			bashResult.Stderr = strings.TrimSpace(bashResult.Stderr) + r.deps.DockerHint(startErr)
+			bashResult.ExitCode = 1
 		}
 	}
-	return bashLocalReceipt(ctx, result)
+	return bashLocalReceipt(ctx, bashResult, result.Summary)
+}
+
+// bashExecutionRequest 组装 bash 工具的执行请求（同步链与 docker 重试共用一份，
+// 防止两条路径的字段漂移）。
+func (r *Router) bashExecutionRequest(ctx context.Context, workdir, shell string, shellArgs []string, stdinData string, stdout, stderr io.Writer) ExecutionRequest {
+	var stdin io.Reader
+	if stdinData != "" {
+		stdin = strings.NewReader(stdinData)
+	}
+	return ExecutionRequest{
+		Tool:              BashToolName,
+		Class:             classForTool(BashToolName),
+		SessionID:         r.sessionKey(ctx),
+		WorkspaceRoot:     r.workspaceRootFor(ctx),
+		WorkspaceRevision: r.workspaceRevisionFor(ctx),
+		Workdir:           workdir,
+		ShellPath:         shell,
+		ShellArgs:         shellArgs,
+		Stdin:             stdin,
+		Stdout:            stdout,
+		Stderr:            stderr,
+	}
+}
+
+// workspaceRevisionFor 解析作用根的绑定版本（M-C 审计锚；无 ProjectScope = 0）。
+func (r *Router) workspaceRevisionFor(ctx context.Context) uint64 {
+	if r.deps.ProjectScope == nil {
+		return 0
+	}
+	return r.deps.ProjectScope.RevisionFor(r.sessionKey(ctx))
+}
+
+// workspaceRootFor 解析本次执行的作用根：worktree 节点用节点根；其余按会话键取
+// 项目根，未绑定回退进程默认根。判据只在 scopedRootFor 一处（权限门 v2 的可写根
+// 读同一份，见 PathFactsFor）。
+func (r *Router) workspaceRootFor(ctx context.Context) string {
+	return scopedRootFor(r.deps, ctx)
 }
 
 func (r *Router) observeBash(event BashDiagnosticEvent) {
@@ -732,20 +695,20 @@ func (r *Router) observeBash(event BashDiagnosticEvent) {
 	r.deps.ObserveBash(event)
 }
 
-// noteProcessTreeDegraded 是同步链**唯一的退化读数落点**：树挂不上时，"这条命令的终止只及
-// 直接子进程"必须说得出口。
+// noteProcessTreeDegraded 是同步链**唯一的退化读数落点**：执行体报 Degraded 时，
+// "这条命令的终止只及直接子进程"必须说得出口。
 //
-// 为什么要有它（③U5）：装配早就只有一份（newProcessTreeCommand + startWithProcessTree），
-// 但读数只有后台链有——探针把 `Degraded` 折进 `AsyncRunInfo.Degraded`（工作表格那一栏）与
-// 观察行"· 进程树挂不上，终止只及直接子进程"（async_probe.go）。同步链过去把树放在局部变量
-// 里，从头到尾没人读过 `Degraded()`，于是同一件事对前台调用方**完全不可见**：命令照跑、
-// 输出照给，用户不知道"停止"打不到孙进程。
+// 为什么要有它（③U5）：装配早就只有一份（现在在 backend/limit/sandbox 的 native
+// provider），但读数只有后台链有——探针把 `Degraded` 折进 `AsyncRunInfo.Degraded`
+// （工作表格那一栏）与观察行"· 进程树挂不上，终止只及直接子进程"（async_probe.go）。
+// 同步链过去把树放在局部变量里，从头到尾没人读过 `Degraded()`，于是同一件事对前台
+// 调用方**完全不可见**：命令照跑、输出照给，用户不知道"停止"打不到孙进程。
 //
-// 判据只有一处（`tree.Degraded()`），两条链读的是同一棵树上的同一个事实；后台链不需要这条
-// 事件（它的读数比一行日志细），所以这里只服务同步链。不退化时一个字都不说——正常机器上
-// Job 建得出来，同步链的诊断阶段序列与从前一致。
-func (r *Router) noteProcessTreeDegraded(shell string, tree *security.ProcessTree) {
-	if r == nil || tree == nil || !tree.Degraded() {
+// 判据只有一处（执行体的 `Degraded()`），两条链读的是同一个事实；后台链不需要这条
+// 事件（它的读数比一行日志细），所以这里只服务同步链。不退化时一个字都不说——正常
+// 机器上 Job 建得出来，同步链的诊断阶段序列与从前一致。
+func (r *Router) noteProcessTreeDegraded(shell string, degraded bool) {
+	if r == nil || !degraded {
 		return
 	}
 	r.observeBash(BashDiagnosticEvent{Stage: bashProcessDegradedStage, Shell: shell})

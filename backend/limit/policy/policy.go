@@ -1,84 +1,30 @@
 package policy
 
-// Deprecated: 判定已切到 defaultpolicy（权限 v2 S2；S3 删除本层的判定参与面）。
+// Deprecated: 判定已切到 defaultpolicy（权限 v2 S2；S3a 已删除主体层 / 位运算 /
+// 向量层在本包的参与面；S3b 继续删档位预置与规则表）。
 
-// policy.go —— 权限**判据**（主体 × 路由组 × 位 × 动作）的单一落点。
+// policy.go —— 路由组表与规则表（遗留判据的**词表**部分）。
 //
-// 2026-10-16 从 seelebridge/tools/permission_policy.go 的前半段归位（M2-C4，行为零变化）：
-// 这里只留**纯判据与词表**；带状态的执行门（PermissionGate 及其 classFor /
-// decideFor / enforce* / visibleFor / ToolFaceFor*）与注册表仍留在 backend/tool/registry。
+// 权限 v2 S3a（2026-11-22）之后，本包只剩三类仍被消费的事实：
 //
-// 长期口径见 docs/2026-09-15-agent-permission-routing-groups/README.md §2；下面是
-// 它在 seelex 侧的可执行形态：
+//	路由组表  DefaultPermissionGroupList：工具名 → 组（LMRW）。仍是工具面目录
+//	          （前端图标 / ToolPermissionGroups）与执行分类的读面，S3b 再退场。
+//	规则表    PermissionRulesForShell：框架 checker 的 rule 层（判定 v2 不读它）。
+//	档位读面  PermissionTierFor → MigrateLegacyTier：旧持久化键 → 四模式的映射。
 //
-//	主体（谁在调用）   root（主代理 / entry 节点 / goalplan 节点，uid 0）
-//	                   sub（子代理：plan kind:agent 节点 / fork_subagents 派生）
-//	                   emp_ro / emp_rw（员工：由 dto.RoleSpec.ToolsPolicy 决定）
-//	路由组（哪一族）   ro / rw / rw_session / rw_desktop / ctl / sched / adm / bash（按名字 glob 路由）
-//	位（rwx）          组给 mode，主体给 grant；位齐 → 组默认动作，位缺 → 不可路由
-//	动作              组默认 allow/ask；rules 做最细粒度覆盖（LMRW 最后匹配胜出）
+// 已删除（S3a）：主体类与主体授权表（root/sub/emp_ro/emp_rw、emp_<角色> 主体）、
+// 逐格位授权、权限向量的展开（组 → 位）、位覆盖读法（GrantCoversGroup）、
+// 组名单式 mandate（mandate.go）。判定只回答"这个工具的声明副作用是否在当前
+// mandate/模式之内"——defaultpolicy.Judge + 两旋钮（见 backend/tool/registry）。
 //
-// 三条产品决定（不是可选配置）：
-//
-//  1. **子代理没有人类在环**：任何"需要问人"的调用（组默认 ask / 规则 ask / 位缺）
-//     一律**直接拒绝**，绝不落到执行选择页面上去挂起等待。子代理的授权范围由位
-//     表达（位齐 = 授权范围内），作用域另有 worktree / ProjectScope 收窄。
-//  2. **员工有宿主人类，且赋权即免审批**：位齐（在 leader 下发的权限范围内）→
-//     **直接执行**，不再落回 rules 的"问人"；位缺 / 未分封（权外）→ 走执行选择
-//     页面**提权**（人类的选择页 = sudo 口令，单次放行）。显式 deny 规则仍然硬，
-//     不因提权页面而变成可放开。
-//  3. **主代理完全落回框架**：组默认 + rules 的判定与接线前逐条一致，权责模型
-//     对 root 只增加"位必须齐"这一道（root 全位，等价于不增加）。
-//
-// 主体与框架 `permission.Engine` 是同一个 id：middleware 把主体写进 ctx
-// （WithEngine），checker 用它查授权表，backend/tool/registry 的 Enforcer 用同一身份做类策略。
+// 长期口径见 docs/2026-09-15-agent-permission-routing-groups/README.md §2；
+// 路由组（哪一族）= ro / rw / rw_session / rw_desktop / ctl / sched / adm / bash。
 
 import (
 	"strings"
 
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-)
-
-// permission_policy.go — 权责模型（主体 × 路由组 × 位 × 动作）的单一落点。
-//
-// 长期口径见 docs/2026-09-15-agent-permission-routing-groups/README.md §2；本文件是
-// 它在 seelex 侧的可执行形态：
-//
-//	主体（谁在调用）   root（主代理 / entry 节点 / goalplan 节点，uid 0）
-//	                   sub（子代理：plan kind:agent 节点 / fork_subagents 派生）
-//	                   emp_ro / emp_rw（员工：由 dto.RoleSpec.ToolsPolicy 决定）
-//	路由组（哪一族）   ro / rw / rw_session / rw_desktop / ctl / sched / adm / bash（按名字 glob 路由）
-//	位（rwx）          组给 mode，主体给 grant；位齐 → 组默认动作，位缺 → 不可路由
-//	动作              组默认 allow/ask；rules 做最细粒度覆盖（LMRW 最后匹配胜出）
-//
-// 三条产品决定（不是可选配置）：
-//
-//  1. **子代理没有人类在环**：任何"需要问人"的调用（组默认 ask / 规则 ask / 位缺）
-//     一律**直接拒绝**，绝不落到执行选择页面上去挂起等待。子代理的授权范围由位
-//     表达（位齐 = 授权范围内），作用域另有 worktree / ProjectScope 收窄。
-//  2. **员工有宿主人类，且赋权即免审批**：位齐（在 leader 下发的权限范围内）→
-//     **直接执行**，不再落回 rules 的"问人"；位缺 / 未分封（权外）→ 走执行选择
-//     页面**提权**（人类的选择页 = sudo 口令，单次放行）。显式 deny 规则仍然硬，
-//     不因提权页面而变成可放开。
-//  3. **主代理完全落回框架**：组默认 + rules 的判定与接线前逐条一致，权责模型
-//     对 root 只增加"位必须齐"这一道（root 全位，等价于不增加）。
-//
-// 主体与框架 `permission.Engine` 是同一个 id：middleware 把主体写进 ctx
-// （WithEngine），checker 用它查授权表，本文件的 Enforcer 用同一身份做类策略。
-
-// SubjectClass 是"谁在调用"的分类口径（Linux user 维度）。
-type SubjectClass string
-
-const (
-	// SubjectClassRoot 是主代理 / Plan entry 节点 / goalplan 节点：持全部位（uid 0 / sudo）。
-	SubjectClassRoot SubjectClass = SubjectClass(toolspermission.SubjectRoot)
-	// SubjectClassSub 是子代理：ro + rw(project)，ctl=0、adm=0、rw 不含 desktop/session。
-	SubjectClassSub SubjectClass = "sub"
-	// SubjectClassEmployeeRO 是 ToolsPolicy=readonly 的员工：只有读位。
-	SubjectClassEmployeeRO SubjectClass = "emp_ro"
-	// SubjectClassEmployeeRW 是 ToolsPolicy=readwrite 的员工：读位 + 项目写位。
-	SubjectClassEmployeeRW SubjectClass = "emp_rw"
 )
 
 // 路由组名（位与默认动作见 DefaultPermissionGroupList）。
@@ -274,57 +220,9 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 	}
 }
 
-// DefaultPermissionSubjects 是默认授权表：主体 → 各组位与 resource 限定。
-//
-// root 全位（含 desktop / session）；sub 拿满项目写位但 ctl/adm 断位、无共享外设位；
-// 员工按 ToolsPolicy 两档（只读 / 读+项目写），ctl/adm 与共享外设同样断位。
-// sched（定时任务运维）是窄组：root / sub / emp_rw 有 x 位，emp_ro 保持 0 位。
-func DefaultPermissionSubjects() map[toolspermission.Subject]toolspermission.SubjectGrant {
-	root := toolspermission.SubjectGrant{Bits: map[string]toolspermission.GrantBit{
-		GroupRO:        {Bits: BitRead},
-		GroupRW:        {Bits: BitRead | BitWrite, Resources: []string{ResourceProject}},
-		GroupRWSession: {Bits: BitRead | BitWrite, Resources: []string{ResourceSession}},
-		GroupRWDesktop: {Bits: BitRead | BitWrite, Resources: []string{ResourceDesktop}},
-		GroupCTL:       {Bits: BitExecute},
-		GroupADM:       {Bits: BitAll},
-		GroupBash:      {Bits: BitExecute},
-		// 定时任务运维：master（root）能建 / 改 / 启停 / 删 / 立即运行。
-		GroupSched: {Bits: BitExecute},
-	}}
-	sub := toolspermission.SubjectGrant{Bits: map[string]toolspermission.GrantBit{
-		GroupRO:   {Bits: BitRead},
-		GroupRW:   {Bits: BitRead | BitWrite, Resources: []string{ResourceProject}},
-		GroupCTL:  {Bits: 0},
-		GroupADM:  {Bits: 0},
-		GroupBash: {Bits: BitExecute},
-		// worker（子代理）同样要能管理自动化任务：给 sched 的 x 位，但 ctl 仍断位
-		// ——只开"调度台账运维"这一件事，不开编排/对外发言的控制面。
-		GroupSched: {Bits: BitExecute},
-	}}
-	employeeRO := toolspermission.SubjectGrant{Bits: map[string]toolspermission.GrantBit{
-		GroupRO:  {Bits: BitRead},
-		GroupRW:  {Bits: 0},
-		GroupCTL: {Bits: 0},
-		GroupADM: {Bits: 0},
-		// 只读员工保持只读：定时任务写入口断位（这是本批的取舍）。
-		GroupSched: {Bits: 0},
-	}}
-	employeeRW := toolspermission.SubjectGrant{Bits: map[string]toolspermission.GrantBit{
-		GroupRO:   {Bits: BitRead},
-		GroupRW:   {Bits: BitRead | BitWrite, Resources: []string{ResourceProject}},
-		GroupCTL:  {Bits: 0},
-		GroupADM:  {Bits: 0},
-		GroupBash: {Bits: BitExecute},
-		// 可写员工与 worker 同口径：能管理定时任务。
-		GroupSched: {Bits: BitExecute},
-	}}
-	return map[toolspermission.Subject]toolspermission.SubjectGrant{
-		SubjectForClass(SubjectClassRoot):       root,
-		SubjectForClass(SubjectClassSub):        sub,
-		SubjectForClass(SubjectClassEmployeeRO): employeeRO,
-		SubjectForClass(SubjectClassEmployeeRW): employeeRW,
-	}
-}
+// DefaultPermissionSubjects 随主体层在权限 v2 S3a 删除：主体 → 组 → 位的授权
+// 账本不再存在。判定只读工具声明 + 两旋钮（defaultpolicy.Judge），路由组表仍作为
+// 可见性/目录读面保留到 S3b（前端退场）。
 
 // DefaultPermissionRules 是默认的最细粒度覆盖层（args 级）：把"必须问人"和
 // "必须拒绝"的工具钉死，其余交给路由组的默认动作。
@@ -362,47 +260,6 @@ var bashAllowPatterns = struct {
 		"Get-Command *", "Get-Item *", "Select-String *", "Select-Object *", "Where-Object *",
 		"Test-Path *", "Measure-Object *"},
 	Cmd: []string{"dir *", "dir", "type *", "where *", "findstr *", "cd"},
-}
-
-// SubjectForClass 把主体类映射成框架授权主体 id（= 写入 ctx 的 engine id）。
-func SubjectForClass(class SubjectClass) toolspermission.Subject {
-	switch class {
-	case SubjectClassSub:
-		return toolspermission.Subject(SubjectClassSub)
-	case SubjectClassEmployeeRO:
-		return toolspermission.Subject(SubjectClassEmployeeRO)
-	case SubjectClassEmployeeRW:
-		return toolspermission.Subject(SubjectClassEmployeeRW)
-	default:
-		return toolspermission.Subject(toolspermission.SubjectRoot)
-	}
-}
-
-// GrantCoversGroup 随位运算层在权限 v2 S3a 删除：它的调用方（Enforce 的
-// worker 裁决与 ToolFaceForSubject）同批删除；判定 v2 不再读"主体授权条目的位
-// 是否覆盖组 Mode"。
-
-// ClassForToolsPolicy 把员工的 ToolsPolicy 口径映射成主体类：
-// readonly → emp_ro；readwrite → emp_rw；full / inherit(空) / 未识别 → root（继承宿主默认）。
-func ClassForToolsPolicy(policy string) SubjectClass {
-	switch strings.ToLower(strings.TrimSpace(policy)) {
-	case "readonly":
-		return SubjectClassEmployeeRO
-	case "readwrite":
-		return SubjectClassEmployeeRW
-	default:
-		return SubjectClassRoot
-	}
-}
-
-// ClassForSceneScope 把工具调度 ctx 的节点作用域映射成主体类：带 NodeID 的
-// RoleSubAgent 节点 = 子代理；其余（无作用域 / 主代理 / entry / goalplan）= root。
-// 口径与 tools/policy.go 的可见性判定同源（它同样只按 RoleSubAgent 收窄）。
-func ClassForSceneScope(scope dto.SceneScope) SubjectClass {
-	if scope.SceneID != "" && scope.Role == dto.RoleSubAgent {
-		return SubjectClassSub
-	}
-	return SubjectClassRoot
 }
 
 // RoutePermissionGroup 按名字 glob 路由到路由组（LMRW：最后匹配胜出）。

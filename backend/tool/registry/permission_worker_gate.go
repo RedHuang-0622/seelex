@@ -32,7 +32,6 @@ import (
 	frameworktools "github.com/RedHuang-0622/Seele/tools"
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 	"github.com/RedHuang-0622/Seele/tools/permission/defaultpolicy"
-	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
@@ -97,43 +96,46 @@ func delegatedPlaneFromContext(ctx context.Context) (delegatedPlane, bool) {
 
 // delegatedExecutionPlane 报告本次调用是否落在**被委派执行面**上：
 //
-//   - 子代理（sub 主体类）；
-//   - 员工主体类（emp_ro / emp_rw）——老调用面只带主体类、不带员工身份；
-//   - 带员工身份的执行面（teammate / worker，含 ToolsPolicy 为空/full 的"继承宿主
-//     默认"档——它们的 class 会落成 root，但 ctx 里的员工身份仍在）。
+//   - ctx 里有派工单（角色回合 / teammate 回合按构造用 WithDelegatedExecution 写入，
+//     含 ToolsPolicy 为空/full 的"继承宿主默认"档）；
+//   - 子代理（SceneScope 的 Role=subagent 且带节点/场景 ID）。
 //
-// 主代理 / Dot master 没有员工身份、class 也是 root，是唯一**有人类可问**的调用面
-// （委派点的 ask 与 root 自身的规则 ask 都落在它身上）。这是"审批点只在委派面"
-// 的判据单点。
-func delegatedExecutionPlane(ctx context.Context, class policy.SubjectClass) bool {
-	switch class {
-	case policy.SubjectClassSub, policy.SubjectClassEmployeeRO, policy.SubjectClassEmployeeRW:
-		return true
-	}
+// 主代理 / Dot master 两样都没有，是唯一**有人类可问**的调用面（委派点的 ask 与
+// root 自身的规则 ask 都落在它身上）。这是"审批点只在委派面"的判据单点。
+func delegatedExecutionPlane(ctx context.Context) bool {
 	if _, ok := delegatedPlaneFromContext(ctx); ok {
 		return true
 	}
-	_, ok := employeeFromContext(ctx)
-	return ok
+	scope := dto.SceneScopeFromContextOrEmpty(ctx)
+	return scope.SceneID != "" && scope.Role == dto.RoleSubAgent
+}
+
+// permissionPlaneSubject 是框架侧的**粗粒度** engine id：主代理面 = root，被委派面 =
+// "delegated"。权限 v2 不按主体判定（判定只吃声明 + 两旋钮），这个 id 只保留给框架
+// 的审批归属与控制类语义；它刻意不携带员工身份（那层账本已删除）。
+func permissionPlaneSubject(delegated bool) toolspermission.Subject {
+	if delegated {
+		return toolspermission.Subject("delegated")
+	}
+	return toolspermission.Subject(toolspermission.SubjectRoot)
 }
 
 // AccessRefusal 是**被委派执行面**的结构化拒绝：它作为工具结果回给 worker /
-// teammate / subagent，说明"哪一把工具、以什么主体、被哪条边界拒绝"，并明确
+// teammate / subagent，说明"哪一把工具、以什么执行面、被哪条边界拒绝"，并明确
 // **不转入人工审批**。它 Unwrap 到原始权限错误，因此 errors.Is(ErrPermissionDenied
 // / ErrToolNotVisible) 与工具记录的权限归类都不变。
 type AccessRefusal struct {
 	Tool    string
 	Subject string
-	Class   policy.SubjectClass
 	// Reason 是稳定的小写原因码（not_in_execution_face / outside_grant）。
 	Reason string
 	Cause  error
 }
 
-// AccessRefusalReasonNotInExecutionFace 表示工具不在该主体的执行面（断位/不可路由）。
+// AccessRefusalReasonNotInExecutionFace 表示工具不在该执行面（未声明/沙箱不允许）。
 const AccessRefusalReasonNotInExecutionFace = "not_in_execution_face"
 
-// AccessRefusalReasonOutsideGrant 表示这一族能力被显式收窄或未获授权。
+// AccessRefusalReasonOutsideGrant 表示这一族能力被 mandate 收窄或在可写根之外。
 const AccessRefusalReasonOutsideGrant = "outside_grant"
 
 // Error 是回给被委派者的**一行**结构化结论：不带审批卡文案、不带人类选项。
@@ -145,8 +147,8 @@ func (refusal *AccessRefusal) Error() string {
 	if refusal.Cause != nil {
 		cause = refusal.Cause.Error()
 	}
-	return fmt.Sprintf("permission denied (delegated execution): tool %q is outside the grant for subject %q (class %s, reason %s); refused inside the sandbox boundary, no human approval requested: %s",
-		refusal.Tool, refusal.Subject, refusal.Class, refusal.Reason, cause)
+	return fmt.Sprintf("permission denied (delegated execution): tool %q is outside the grant for subject %q (reason %s); refused inside the sandbox boundary, no human approval requested: %s",
+		refusal.Tool, refusal.Subject, refusal.Reason, cause)
 }
 
 // Unwrap 让 errors.Is 仍能命中框架的 ErrPermissionDenied / ErrToolNotVisible。
@@ -159,7 +161,7 @@ func (refusal *AccessRefusal) Unwrap() error {
 
 // refusalForDelegatedPlane 把权限门返回的错误在**被委派执行面**上折成结构化拒绝；
 // 其它错误（工具自身失败、root 侧的错误）原样透传。
-func refusalForDelegatedPlane(delegated bool, subject toolspermission.Subject, class policy.SubjectClass, tool string, err error) error {
+func refusalForDelegatedPlane(delegated bool, subject toolspermission.Subject, tool string, err error) error {
 	if !delegated || err == nil {
 		return err
 	}
@@ -174,7 +176,6 @@ func refusalForDelegatedPlane(delegated bool, subject toolspermission.Subject, c
 	return &AccessRefusal{
 		Tool:    tool,
 		Subject: string(subject),
-		Class:   class,
 		Reason:  reason,
 		Cause:   err,
 	}

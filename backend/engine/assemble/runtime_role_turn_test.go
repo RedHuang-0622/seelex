@@ -160,9 +160,10 @@ func employeeRoundInput(roleName, input string) string {
 		"<task>\n以 " + roleName + " 的身份完成这一轮：给出本轮的结论与下一步（≤800 字）。\n</task>"
 }
 
-// TestRoleTurnRunsOnRoleSessionAndAssignsEmployeePermission 钉住"开角色会话的同时
-// 分配该员工的权限"，并确认回合真的落在角色会话上（按角色提示 + 有界循环）。
-func TestRoleTurnRunsOnRoleSessionAndAssignsEmployeePermission(t *testing.T) {
+// TestRoleTurnRunsOnRoleSession 钉住回合真的落在角色会话上（按角色提示 + 有界循环
+// + 会话复用）。权限 v2 S3a 起不再"开会话的同时分配员工权限"（主体条目已删除），
+// 派工单的沙箱档改由 ctx 携带——见 TestRoleTurnDelegatedSandboxFollowsToolsPolicy。
+func TestRoleTurnRunsOnRoleSession(t *testing.T) {
 	runtime, engine, created := newRoleTurnRuntime(t)
 	note, err := runtime.runRoleRound(context.Background(), runtime.employeeSpec(
 		"sess-main", "pm", "goal-a2a-pm", dto.ToolPolicyReadonly,
@@ -195,21 +196,14 @@ func TestRoleTurnRunsOnRoleSessionAndAssignsEmployeePermission(t *testing.T) {
 		t.Fatalf("已开角色会话 = %v", ids)
 	}
 
-	// 开的同时分配权限：一条主体条目 emp_pm（与用户权限同一张表）。
-	permissions := runtime.EmployeePermissions()
-	if len(permissions) != 1 {
-		t.Fatalf("装配期员工权限 = %+v, want 一条 emp_pm", permissions)
-	}
-	if permissions[0].RoleName != "pm" || permissions[0].Policy != dto.ToolPolicyReadonly {
-		t.Fatalf("员工权限 = %+v, want {pm readonly}", permissions[0])
-	}
 }
 
-// TestRoleTurnContextYieldsEmployeeToolFace 钉住"按构造授权"：角色回合的 ctx 一
-// 进执行面就带着员工主体，工具面因此按**这个员工自己的主体**收窄——readonly 的
-// 员工看不到写工具，readwrite 的看得到。这条不依赖任何"角色会话 → 权责"反查
-// （那个索引可能冷启动没查到）。
-func TestRoleTurnContextYieldsEmployeeToolFace(t *testing.T) {
+// TestRoleTurnDelegatedSandboxFollowsToolsPolicy 钉住"派工口径 → mandate 沙箱档"：
+// 角色回合的 ctx 一进执行面就带着派工单（WithDelegatedExecution），工具面按
+// "声明副作用 ∈ 沙箱允许集"收窄——readonly 的员工看不到写工具，readwrite 看得到；
+// 空 / full 是"继承宿主默认"（不收窄），与旧口径逐字同义。这条不依赖任何
+// "角色会话 → 权责"反查。
+func TestRoleTurnDelegatedSandboxFollowsToolsPolicy(t *testing.T) {
 	runtime, engine, _ := newRoleTurnRuntime(t)
 	cases := []struct {
 		role      string
@@ -218,6 +212,8 @@ func TestRoleTurnContextYieldsEmployeeToolFace(t *testing.T) {
 	}{
 		{role: "reviewer", policy: dto.ToolPolicyReadonly, wantWrite: false},
 		{role: "worker", policy: dto.ToolPolicyReadWrite, wantWrite: true},
+		{role: "owner", policy: dto.ToolPolicyInherit, wantWrite: true},
+		{role: "boss", policy: dto.ToolPolicyFull, wantWrite: true},
 	}
 	for _, item := range cases {
 		engine.output = "本轮结论"
@@ -230,18 +226,18 @@ func TestRoleTurnContextYieldsEmployeeToolFace(t *testing.T) {
 	engine.mu.Lock()
 	ctxs := append([]context.Context(nil), engine.ctxs...)
 	engine.mu.Unlock()
-	if len(ctxs) != 2 {
-		t.Fatalf("回合数 = %d", len(ctxs))
+	if len(ctxs) != len(cases) {
+		t.Fatalf("回合数 = %d, want %d", len(ctxs), len(cases))
 	}
 
-	if !runtime.permission.ToolFaceForContext(ctxs[0], "read_file") {
-		t.Fatal("readonly 员工的读工具应在面上")
-	}
-	if runtime.permission.ToolFaceForContext(ctxs[0], "write_file") {
-		t.Fatal("readonly 员工的写工具不该在面上（工具面就是授权范围）")
-	}
-	if !runtime.permission.ToolFaceForContext(ctxs[1], "write_file") {
-		t.Fatal("readwrite 员工的写工具应在面上")
+	for index, item := range cases {
+		if !runtime.permission.ToolFaceForContext(ctxs[index], "read_file") {
+			t.Fatalf("%s(%q) 的读工具应在面上", item.role, item.policy)
+		}
+		if got := runtime.permission.ToolFaceForContext(ctxs[index], "write_file"); got != item.wantWrite {
+			t.Fatalf("%s(%q) 的写工具可见性 = %v, want %v（派工单沙箱档决定）",
+				item.role, item.policy, got, item.wantWrite)
+		}
 	}
 	// telemetry 会话标签写成角色会话：角色回合的 llm/tool 事件可按角色归因。
 	if got := seetelemetry.SessionIDFromContext(ctxs[1]); got != "goal-a2a-worker" {
@@ -300,21 +296,10 @@ func TestRoleTurnRejectsMissingIdentity(t *testing.T) {
 	}
 }
 
-// TestRoleTurnInheritedPolicyAssignsNothing：空/full 口径是"继承宿主默认"，
-// 必须真的是继承——不写一条自造的员工主体条目冒充继承。
-func TestRoleTurnInheritedPolicyAssignsNothing(t *testing.T) {
-	runtime, _, _ := newRoleTurnRuntime(t)
-	for _, policy := range []string{dto.ToolPolicyInherit, dto.ToolPolicyFull} {
-		if _, err := runtime.runRoleRound(context.Background(), runtime.employeeSpec(
-			"sess-main", "owner", "goal-a2a-owner", policy, "",
-		)); err != nil {
-			t.Fatalf("runRoleRound(%q): %v", policy, err)
-		}
-	}
-	if permissions := runtime.EmployeePermissions(); len(permissions) != 0 {
-		t.Fatalf("继承宿主默认的员工不该有自造主体条目：%+v", permissions)
-	}
-}
+// TestRoleTurnInheritedPolicyAssignsNothing 随主体层在权限 v2 S3a 删除：员工主体条目
+// （emp_<角色>）不再存在，"继承档不写自造条目"没有断言对象。继承档的可观察语义
+// （工具面不收窄、mandate 取 workspace_write）由
+// TestRoleTurnDelegatedSandboxFollowsToolsPolicy 的 inherit / full 两个用例覆盖。
 
 // TestReleaseRoleSessionsDropsEngines：角色会话是派生执行面，释放后重开即正确
 // （不释放就等于角色与进程同寿）。

@@ -7,9 +7,10 @@ package sessiondapp
 //  1. **解析**（resolveTeammateWiring）：`--spec` 与单体 flag 折成一份生效装配；
 //     `--spec` 在时以它为准，且**显式告警**被忽略的单参数（不静默合并）。
 //  2. **落进 ctx**（TeammateWiring.turnContext）：权限轴 = 既有
-//     `toolreg.WithEmployeeGrant`（与 `runRoleRound` 同一原语）；能力轴 = 既有
-//     `Runtime.WithPluginAssembly`（就是 `toolreg.WithRolePlugins`）。
-//     顺序即语义：权限面先算完，插件面只在最后做减法——**插件永不放宽权限**。
+//     `toolreg.WithDelegatedExecution`（派工单：零审批卡 + mandate 沙箱档，与
+//     `runRoleRound` 同一原语）；能力轴 = 既有 `Runtime.WithPluginAssembly`（就是
+//     `toolreg.WithRolePlugins`）。顺序即语义：执行面先算完，插件面只在最后做减法
+//     ——**插件永不放宽权限**。
 //  3. **落进提示词**（TeammateWiring.systemPrompt）：技能目录段用
 //     `assemble.TeammateSystemPrompt`（与角色回合同一个渲染函数），空集合时字节不变。
 //
