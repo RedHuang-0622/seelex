@@ -69,7 +69,8 @@ type fakeApplication struct {
 	accountBalanceRead application.AccountBalance
 	accountBalanceErr  error
 	selectedPlugin     string
-	selectedTier       string
+	selectedProfile    string
+	selectedDesktop    bool
 	loadedHistory      int
 	loadedLatest       bool
 	suggestionsInput   string
@@ -350,9 +351,13 @@ func (fake *fakeApplication) BindWorkspace(_ context.Context, workspaceID string
 }
 func (fake *fakeApplication) UnbindWorkspace(_ context.Context) error                { return nil }
 func (fake *fakeApplication) SetFullAccess(_ context.Context, on bool) (bool, error) { return on, nil }
-func (fake *fakeApplication) SetPermissionTier(_ context.Context, tier string) (string, error) {
-	fake.selectedTier = tier
-	return tier, nil
+func (fake *fakeApplication) SetPermissionProfile(_ context.Context, profile string) (string, error) {
+	fake.selectedProfile = profile
+	return profile, nil
+}
+func (fake *fakeApplication) SetAllowDesktop(_ context.Context, on bool) (bool, error) {
+	fake.selectedDesktop = on
+	return on, nil
 }
 func (fake *fakeApplication) SubagentSessionDetail(string) (*application.SubagentDetail, error) {
 	return nil, nil
@@ -1907,22 +1912,54 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 		!strings.Contains(string(script), "onDiag: stats => liveDiag.update(stats)") {
 		t.Fatal("GUI must wire the live freshness diagnostic badge (event/refresh/gap/buffer counters)")
 	}
-	// 权限 v2 S3c（2026-11-22）：底部权限芯片（读 PermissionVector / 写
-	// SetPermissionVector）与档位入口都已退场。S4 会在同一位置换成四模式单选，
-	// 届时再钉新面；现在钉"旧面不在"，避免空转链回流。
+	// 权限 v2 S4b（2026-11-22）：四模式单选 + 「允许操作电脑」开关是新的唯一入口。
+	// 旧面（权限向量 / 档位芯片 / 旧档位键）必须彻底退场，新的桥面与快照字段必须
+	// 真的被脚本消费——否则又会出现"桥方法在、界面不接"的空转链。
+	for _, want := range []string{
+		`invoke("SetPermissionProfile"`,
+		`invoke("SetAllowDesktop"`,
+		`permission_profile`,
+		`permission_profiles`,
+		`allow_desktop`,
+	} {
+		if !strings.Contains(string(script), want) {
+			t.Fatalf("四模式入口必须接线，脚本缺少 %q", want)
+		}
+	}
 	for _, gone := range []string{
-		`invoke("PermissionVector")`,
-		`invoke("SetPermissionVector"`,
-		`invoke("SetPermissionTier"`,
+		`PermissionVector`,
+		`SetPermissionVector`,
+		`SetPermissionTier`,
+		`permission_tier`,
 		`permissionVectorCommitted`,
 	} {
 		if strings.Contains(string(script), gone) {
-			t.Fatalf("permission vector chip / tier UI must be gone, found %q", gone)
+			t.Fatalf("permission vector / tier UI must be gone, found %q", gone)
 		}
 	}
-	// permission-tier.js 仍作为纯计算模块保留（S4 用），但 app.js 不再消费它。
+	// 四模式纯计算模块被 app.js 消费；旧 permission-tier.js 不得回流。
+	if !strings.Contains(string(script), `from "./permission-profile.js"`) {
+		t.Fatal("app.js must consume permission-profile.js (four-mode single source)")
+	}
 	if strings.Contains(string(script), `from "./permission-tier.js"`) {
 		t.Fatal("app.js must not consume permission-tier.js after the permission panel retirement")
+	}
+	// index.html 侧：四模式单选宿主 + 桌面开关 + 计划模式静态提示必须在模板里；
+	// 旧芯片 DOM（perm-toggle / perm-menu）不得回流。
+	for _, want := range []string{
+		`id="perm-profile-group"`,
+		`id="allow-desktop"`,
+		`id="perm-plan-hint"`,
+		`计划模式：只读提案，写入会被拒绝`,
+	} {
+		if !strings.Contains(string(index), want) {
+			t.Fatalf("index.html 缺少权限 v2 四模式入口节点 %q", want)
+		}
+	}
+	for _, gone := range []string{`id="perm-toggle"`, `id="perm-menu"`, `class="perm-picker"`} {
+		if strings.Contains(string(index), gone) {
+			t.Fatalf("旧权限芯片 DOM 必须不在，found %q", gone)
+		}
 	}
 	if !strings.Contains(string(script), `from "./perf-hooks.js"`) || !strings.Contains(string(script), `createPerfHooks`) || !strings.Contains(string(script), `invoke("PerfStats")`) || !strings.Contains(string(script), `invoke("ToolResultContent"`) {
 		t.Fatal("embedded frontend must wire performance hooks and result_ref loading")
@@ -2336,7 +2373,7 @@ func TestEmbeddedScheduledFormCarriesWorkspacePicker(t *testing.T) {
 	if !strings.Contains(body, `id="sched-workspace"`) {
 		t.Fatal("定时任务编辑器缺少工作区下拉：定时任务就没法装配工作区")
 	}
-	// 权限档位与插件装配同样在弹窗里可选（默认档位空 = 后端按 full access 处理）。
+	// 权限模式与插件装配同样在弹窗里可选（默认模式空 = 后端按 confirm 处理）。
 	// 执行参数（思考强度 / 循环次数）同理：留空 = 不声明，默认值由后端按默认档位落，
 	// 前端只把用户填的值原样送出去。
 	for _, want := range []string{`id="sched-permission"`, `id="sched-plugins"`, `id="sched-effort"`, `id="sched-loops"`} {
@@ -2356,9 +2393,9 @@ func TestEmbeddedScheduledFormCarriesWorkspacePicker(t *testing.T) {
 		t.Fatal("工作区下拉的选项要从快照的 workspaces 来（缺了它下拉永远是空的）")
 	}
 	if !strings.Contains(appSource, "renderScheduledAssemblyOptions") {
-		t.Fatal("权限档位/插件选项要从快照的下发目录来（前端不自造档位名与插件名）")
+		t.Fatal("权限模式/插件选项要从快照的下发目录来（前端不自造模式名与插件名）")
 	}
-	if !strings.Contains(appSource, "permissionTier: elements[\"sched-permission\"]") ||
+	if !strings.Contains(appSource, "permissionProfile: elements[\"sched-permission\"]") ||
 		!strings.Contains(appSource, "plugins: [...(elements[\"sched-plugins\"]") {
 		t.Fatal("提交时必须把两格装配递给 buildScheduledTaskSpec")
 	}
@@ -2966,21 +3003,27 @@ func TestBridgeForwardsForkSession(t *testing.T) {
 	}
 }
 
-// TestBridgeForwardsPermissionTier：权限档位切换必须原样转发到 application 并
-// 返回**真正生效的档位**（前端据此渲染当前档，不猜方向）。
-func TestBridgeForwardsPermissionTier(t *testing.T) {
+// TestBridgeForwardsPermissionProfile：权限模式切换必须原样转发到 application 并
+// 返回**真正生效的模式**（前端据此渲染当前模式，不猜方向）；桌面开关单独转发。
+func TestBridgeForwardsPermissionProfile(t *testing.T) {
 	t.Parallel()
 	fake := newFakeApplication()
 	bridge, err := NewBridge(fake.deps(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	effective, err := bridge.SetPermissionTier("auto")
+	effective, err := bridge.SetPermissionProfile("auto_high")
 	if err != nil {
-		t.Fatalf("SetPermissionTier: %v", err)
+		t.Fatalf("SetPermissionProfile: %v", err)
 	}
-	if effective != "auto" || fake.selectedTier != "auto" {
-		t.Fatalf("tier not forwarded: effective=%q selected=%q", effective, fake.selectedTier)
+	if effective != "auto_high" || fake.selectedProfile != "auto_high" {
+		t.Fatalf("profile not forwarded: effective=%q selected=%q", effective, fake.selectedProfile)
+	}
+	if enabled, err := bridge.SetAllowDesktop(true); err != nil || !enabled {
+		t.Fatalf("SetAllowDesktop = %v, %v", enabled, err)
+	}
+	if !fake.selectedDesktop {
+		t.Fatal("desktop switch not forwarded to application")
 	}
 }
 
