@@ -16,9 +16,9 @@ package policy
 //
 // 历史实现（本文件保留的只剩预设表与读面）：档位就是**一组能力标签**（= 路由组名，
 // 词表在 contract/dto）。权限 v2 S3a 起"展开成组→位"的格位表已删除：判定改由上游
-// defaultpolicy.Judge 的两旋钮承担，档位只是
-// 旧持久化键的读面，经 MigrateLegacyTier 折算成模式。下面的预设表与 TierVector 在
-// S3b（档位写面退场）之前仍被诊断/迁移用例读取，不再参与判定。
+// defaultpolicy.Judge 的两旋钮承担，档位只是旧持久化键的读面，经 MigrateLegacyTier
+// 折算成模式。S3b 又删除了 `TierVector`：档位的权限向量不再有消费者，本文件只保留
+// 档位目录转发与档位键占位，等 S4 与四模式芯片同批替换。
 
 // 因此档位之间只差"给了哪几族能力"，不再有第二份规则表。危险命令（bash 的 deny
 // 规则）与规则层的 ask 判定**不受档位影响**：deny 在任何档位下都硬拦（含 full，
@@ -43,46 +43,25 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
-// TierPreset 是一个档位的向量预设：授予的路由组（缺组 = 断位）。
-type TierPreset struct {
-	// Groups 是授予的路由组名（= 权限向量标签，唯一词表在 dto）。
-	Groups []string
-}
+// TierPreset 是档位键的占位（权限 v2 S3b）。
+//
+// 原来的 `Groups` 字段（授予的路由组 = 权限向量）只被 `TierVector` 读取；判定切到
+// 两旋钮后 TierVector 删除，字段随之删除。表体与键集合保留到 S4：四模式芯片替换
+// 档位入口时按这份键集合做迁移（见 docs/arch/permission-model-v2.md §4.1）。
+type TierPreset struct{}
 
 // DefaultPermissionTiers 返回档位目录（跨层词表的唯一事实在 dto）。
 func DefaultPermissionTiers() []dto.PermissionTierInfo {
 	return dto.PermissionTiers()
 }
 
-// tierPresets 是档位 → 向量的**唯一**预设表。
+// tierPresets 保留档位键集合（manual/edit/auto/full），值在 S3b 已无内容。
 //
-// 用有序切片而不是 map：档位目录的展示顺序由 dto 定，这里的顺序只影响"更宽的档
-// 在更后面"这一可读性，不参与判定。
+// 它不再被任何运行时读面消费；保留是为了让 S4 的四模式迁移有唯一的键清单，
+// 避免届时就地新建第二份枚举。
 var tierPresets = map[string]TierPreset{
-	dto.PermissionTierManual: {Groups: []string{GroupRO, GroupRWSession, GroupCTL, GroupSched}},
-	dto.PermissionTierEdit:   {Groups: []string{GroupRO, GroupRWSession, GroupCTL, GroupSched, GroupRW}},
-	dto.PermissionTierAuto:   {Groups: []string{GroupRO, GroupRWSession, GroupCTL, GroupSched, GroupRW, GroupBash}},
-	dto.PermissionTierFull: {
-		Groups: []string{
-			GroupRO, GroupRWSession, GroupCTL, GroupSched, GroupRW, GroupRWDesktop, GroupBash,
-		},
-	},
-}
-
-// TierVector 返回档位的权限向量预设（= 该档授予的组）。
-//
-// 未识别 / 空档位按 manual 处理（写入侧 NormalizePermissionTier 已挡，这里只是
-// 防御）：拿不到"用户选过的档"时回落到最窄的一档，绝不放宽。
-//
-// 返回新切片：调用方（执行面）可以随自己的需要拼接/加 `!tag`，不会改到预设本身。
-func TierVector(tier string) []string {
-	normalized, err := dto.NormalizePermissionTier(tier)
-	if err != nil {
-		normalized = dto.PermissionTierManual
-	}
-	preset, ok := tierPresets[normalized]
-	if !ok {
-		preset = tierPresets[dto.PermissionTierManual]
-	}
-	return append([]string(nil), preset.Groups...)
+	dto.PermissionTierManual: {},
+	dto.PermissionTierEdit:   {},
+	dto.PermissionTierAuto:   {},
+	dto.PermissionTierFull:   {},
 }
