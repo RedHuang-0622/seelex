@@ -4,8 +4,6 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"strings"
 	"testing"
-
-	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 )
 
 // 实际壳的**单一事实源**判据（2026-10-15 审计 D4）。
@@ -89,68 +87,5 @@ func TestShellDialectIsCarriedToTheModel(t *testing.T) {
 	}
 }
 
-// TestPermissionAllowListFollowsTheShellDialect：免打断白名单按方言分派，其余层只有一份。
-func TestPermissionAllowListFollowsTheShellDialect(t *testing.T) {
-	posix := policy.PermissionRulesForShell(policy.ShellBash)
-	powershell := policy.PermissionRulesForShell(policy.ShellPowerShell)
-
-	// 只有"免打断读命令"那一层的 patterns 变；ask / deny 层逐条相同（一份判据）。
-	if len(posix) != len(powershell) {
-		t.Fatalf("两组规则条数不同（层结构变了）：%d vs %d", len(posix), len(powershell))
-	}
-	for index := range posix {
-		if posix[index].ToolName != powershell[index].ToolName || posix[index].Action != powershell[index].Action {
-			t.Fatalf("第 %d 条规则的工具/动作不该随方言变：%+v vs %+v", index, posix[index], powershell[index])
-		}
-		if posix[index].Action != toolspermission.ActionAllow {
-			if strings.Join(posix[index].Patterns, ",") != strings.Join(powershell[index].Patterns, ",") {
-				t.Fatalf("第 %d 条是 ask/deny 层，不该随方言变：%v vs %v", index, posix[index].Patterns, powershell[index].Patterns)
-			}
-		}
-	}
-
-	powershellAllow := bashAllowListForTest(policy.ShellPowerShell)
-	for _, dead := range []string{"ls *", "cat *", "head *", "tail *", "which *", "df *", "du *", "printenv"} {
-		if containsString(powershellAllow, dead) {
-			t.Fatalf("PowerShell 宿主不该放行 POSIX 形态 %q：它会过闸即死（审计 D4）", dead)
-		}
-	}
-	for _, live := range []string{"Get-ChildItem*", "Select-String *", "Test-Path *"} {
-		if !containsString(powershellAllow, live) {
-			t.Fatalf("PowerShell 宿主应放行它的方言形态 %q", live)
-		}
-	}
-	// 共享槽（两种壳下都成立）与壳无关，必须两边都在。
-	for _, shared := range []string{"git *", "go test *"} {
-		if !containsString(powershellAllow, shared) || !containsString(bashAllowListForTest(policy.ShellBash), shared) {
-			t.Fatalf("共享模式 %q 在两种方言下都该放行", shared)
-		}
-	}
-	// 默认入口保持 POSIX 口径（用例与宿主机器无关）。
-	if got := policy.PermissionRulesForShell(policy.ShellBash); len(got) != len(policy.DefaultPermissionRules()) {
-		t.Fatalf("默认规则必须等价于 POSIX 方言")
-	}
-}
-
-func containsString(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
-}
-
-// bashAllowListForTest 取某档壳下的 bash 免打断模式。
-//
-// 判据（`bashAllowListForShell`）已随 M2-C4 归位 backend/limit/policy，本包只能经
-// **导出面**读同一份值：`PermissionRulesForShell` 的 bash allow 规则 Patterns 就是
-// 那张表的折叠结果——因此这里不是第二份判据，只是换一条读法（断言逐条不变）。
-func bashAllowListForTest(kind policy.ShellKind) []string {
-	for _, rule := range policy.PermissionRulesForShell(kind) {
-		if rule.ToolName == "bash" && rule.Action == toolspermission.ActionAllow {
-			return rule.Patterns
-		}
-	}
-	return nil
-}
+// bash_read 已删除（2026-10-15 用户裁决），命令面的免打断规则表也随权限 v2 S3b
+// 退场：这里只保证执行层与模型面读同一份壳事实（见上一条用例）。

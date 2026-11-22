@@ -1,26 +1,24 @@
-# Seelex 权责系统 — 最细粒度覆盖层（args / 单工具级）
+# Seelex 权限配置 — 权限 v2（两旋钮）
 #
-# 三层口径（可执行形态见 backend/tool/registry/permission_policy.go，长期说明见
-# docs/arch/agent-permission-subjects.md）：
-#   主体（谁在调用）：root（主代理 / entry / goalplan）、sub（子代理）、
-#                    emp_ro / emp_rw（员工，按 ToolsPolicy）
-#   路由组（哪一族）：ro / rw / rw_session / rw_desktop / ctl / adm（按工具名 glob 路由）
-#   位（rwx）：组给 mode，主体给 grant；位齐 → 组默认动作，位缺 → 不可路由
-#   动作：组默认 allow/ask；本文件的 rules 做最细粒度覆盖（LMRW，最后匹配胜出）
+# 权限 v2 S3b（2026-11-22）起，判定只读工具声明 + 两个旋钮（模式/档位 → Sandbox ×
+# Approval），见 backend/limit/policy/decls.go 与上游 defaultpolicy.Judge。
+# 本文件的 rules / groups / subjects / missing_bit 键仍会被容忍解析，但**不参与判定**
+# （“忽略并告警一次”的迁移口径属 S5）。目前只有 permission.mode 生效。
 #
-# 本文件只写"覆盖"：组默认 + 主体授权表在代码里（见 DefaultPermissionGroups /
-# DefaultPermissionSubjects）。字段缺失 = 保持默认，不再整体替换默认配置。
+# 三条产品口径（2026-11-22 用户裁决：审批点搬到委派面）：
+#   1. 委派面 ask first：主代理调用 fork_subagents / team_plan / team_dispatch 时先问人
+#      （任何档位都问；由声明表的 AlwaysAsk 结构性保证，本文件盖不掉）；
+#   2. 执行面零人类审批：子代理 / teammate / worker（含继承档）在授权面内全权执行，
+#      越界由沙箱边界 **直接拒绝** 并回结构化理由——不弹选择页面；
+#   3. 主代理按会话模式（档位）经两旋钮判定。
 #
-# 三条产品口径：
-#   1. 子代理没有人类在环：位缺（违权）/ 需要问人 → 直接拒绝，不弹选择页面；
-#   2. 员工有宿主人类：位缺 → 走执行选择页面提权（人类的选择页 = sudo 口令）；
-#   3. 主代理完全落回组默认 + 本文件规则（与历史逐条行为一致）。
+# 保留下面的 rules 段是为了让旧配置仍能启动；S5 迁移会移除/改写它。
 #
 # 顺序即语义：先兜底 ask，再安全 allow，最后危险 deny。
 
 permission:
-  # 缺位（主体没有该组位）= 不可路由（不可见）。子代理侧因此表现为直接拒绝，
-  # 员工侧由 Enforcer 改判成执行选择页面，主代理全位不受影响。
+  # 缺位（主体没有该组位）= 不可路由（不可见）。子代理/员工侧因此表现为直接拒绝，
+  # 主代理全位不受影响。
   missing_bit: ask
 
   rules:

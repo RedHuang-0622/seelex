@@ -87,7 +87,6 @@ var (
 	InitApplication                 = sessiondapp.InitApplication
 	SetupPermissionGate             = sessiondapp.SetupPermissionGate
 	MergePermissionConfig           = sessiondapp.MergePermissionConfig
-	DefaultManualRules              = sessiondapp.DefaultManualRules
 	LoadPermissionConfig            = sessiondapp.LoadPermissionConfig
 	NewPermissionBridge             = sessiondapp.NewPermissionBridge
 	ServicePorts                    = sessiondapp.ServicePorts

@@ -150,8 +150,7 @@ func (r *Router) Register() {
 	// 命令面 38 / 白名单外子命令 18 / 其它 7）——模型按"只读 ⇒ bash_read"的常识写命令，
 	// 判定按更窄的 POSIX 单命令口径拒绝。判定侧的另一半问题（白名单是 POSIX 词表、而
 	// 本机执行壳退化成 PowerShell）意味着这些命令就算放行也会执行失败。命令面的
-	// **免打断**由 `bash` 的 allow 模式表承担（见 backend/limit/policy 的
-	// bashAllowPatterns / PermissionRulesForShell；判定 v2 不读它），
+	// **免打断**规则表随权限 v2 S3b 删除（判定只走 Judge 的两旋钮），
 	// 只读文件读取走 read_file / grep_search / glob——工具面因此只剩两个 bash 名字。
 	r.deps.RegisterTool(BashToolName, bashDescription(), bashSchema(), r.scopedBash)
 	if allowBackground {

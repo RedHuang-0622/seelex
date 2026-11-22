@@ -51,7 +51,6 @@
 - `func TestParsePermissionMode(t *testing.T)`
 - `func TestReleaseVersionIsNotStale(t *testing.T)`
 - `func TestSafeFlagDefaults(t *testing.T)`
-- `func TestDefaultManualRulesAllowSafeControlPlaneTools(t *testing.T)`
 - `func (runtime *permissionRuntimeRecorder) SetPermissionConfig( config toolspermission.PermissionConfig, handler toolspermission.ApprovalHandler, )`
 - `func (runtime *permissionRuntimeRecorder) SetFullAccess(on bool)`
 - `func (runtime *permissionRuntimeRecorder) SetPermissionTierFor(_ string, tier string) error`

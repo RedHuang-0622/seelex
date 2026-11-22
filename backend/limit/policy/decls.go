@@ -1,0 +1,404 @@
+package policy
+
+// decls.go —— 工具**权限声明**（defaultpolicy.Decl）的单一落点（权限 v2 S1）。
+//
+// 方案事实源：docs/arch/permission-model-v2.md §1.4（声明：注册期填什么）与
+// docs/arch/permission-v2-program.md §2.3（S1 工具自带声明）。
+//
+// 声明只写**事实**，不写判定结论：
+//
+//	Effect    这一族操作需要哪种沙箱能力（FSRead / FSWrite / Proc / Net / Desktop）
+//	Risk      后果多严重（Routine / Dangerous / Irreversible）
+//	AlwaysAsk 结构性"必须问一次"（对外发送 / 发布 / 资金 / 删除用户数据）
+//	PathArgs  入参里哪几个字段是路径（调用期据此抽出实际目标）
+//
+// 为什么是"按包聚合的一张表"而不是 78 个注册点各写一遍：
+//   - 注册点只负责注册，不负责权限事实；同一包的同族工具共用一行，改一处两处都变；
+//   - 未声明的工具在装配完成时**启动失败**（见 backend/tool/registry 的
+//     ValidateToolDeclarations），所以"忘了声明"不会静默降级；
+//   - 本表是**静态工具面**的唯一事实；运行时注册的动态工具（MCP 等）由注册
+//     适配器登记保守声明（DynamicToolDecl），同样只有一份判据。
+//
+// 本文件只放纯数据与查表函数，不持有运行期状态（动态叠加层在 backend/tool/registry）。
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/RedHuang-0622/Seele/tools/permission/defaultpolicy"
+)
+
+// ToolDeclRow 是"一包一族共用一份声明"的一行。
+//
+// Tools 必须是**显式工具名**（不写 glob）：新增工具要么落进既有一行，要么
+// 被启动期校验点名——通配符会让"忘了声明的工具"继承同族声明而静默通过。
+type ToolDeclRow struct {
+	// Package 是注册点所在包（供 review 与交付清单按包分组，不参与判定）。
+	Package string
+	// Tools 是共用这一份声明的工具名（稳定顺序）。
+	Tools []string
+	// Decl 是这一族的事实声明。
+	Decl defaultpolicy.Decl
+}
+
+// toolDeclRows 是静态工具面的声明表（唯一一份）。
+//
+// 分组口径：一个注册包/一族同副作用工具一行；Effect / Risk 按工具真实副作用取，
+// 只读=Routine、项目读写=Routine、执行命令=Dangerous、不可逆或对外=Irreversible。
+// AlwaysAsk 只给"对外发送/发布/资金/删除用户数据"。
+var toolDeclRows = []ToolDeclRow{
+	// ── backend/tool/registry：项目作用域文件面与命令执行面 ──
+	{
+		Package: "backend/tool/registry",
+		Tools:   []string{"read_file", "grep_search", "glob"},
+		Decl: defaultpolicy.Decl{
+			Effect:   defaultpolicy.FSRead,
+			Risk:     defaultpolicy.Routine,
+			PathArgs: []string{"path"},
+		},
+	},
+	{
+		Package: "backend/tool/registry",
+		Tools:   []string{"write_file", "edit_file"},
+		Decl: defaultpolicy.Decl{
+			Effect:   defaultpolicy.FSWrite,
+			Risk:     defaultpolicy.Routine,
+			PathArgs: []string{"path"},
+		},
+	},
+	{
+		// 命令正文里的目标不可知（可含任意路径）：PathArgs 刻意留空——
+		// "目标不可知"由 Proc 轴 + 审批轴表达，不靠猜命令文本（见 §1.4）。
+		Package: "backend/tool/registry",
+		Tools:   []string{"bash", "bash_bg"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.Proc,
+			Risk:   defaultpolicy.Dangerous,
+		},
+	},
+	{
+		// 一批只读扇出作业：每个 path 都是真实目标，按数组参数名登记。
+		Package: "backend/tool/registry",
+		Tools:   []string{"read_batch"},
+		Decl: defaultpolicy.Decl{
+			Effect:   defaultpolicy.FSRead,
+			Risk:     defaultpolicy.Routine,
+			PathArgs: []string{"paths"},
+		},
+	},
+	{
+		// bg_manage 观测/取回/终止**本会话的作业**：管的是进程，不创建进程，
+		// 也不写项目文件。
+		Package: "backend/tool/registry",
+		Tools:   []string{"bg_manage"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.Proc,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+
+	// ── backend/tool/computer：共享桌面（观察 / 输入注入两档风险） ──
+	{
+		Package: "backend/tool/computer",
+		Tools:   []string{"computer_screenshot", "computer_windows", "computer_scroll_targets", "computer_wait"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.Desktop,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// 输入注入可以点到任何前台界面（含不可逆操作）：与观察面分开定级。
+		Package: "backend/tool/computer",
+		Tools:   []string{"computer_click", "computer_move", "computer_drag", "computer_scroll", "computer_type", "computer_keys", "computer_focus"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.Desktop,
+			Risk:   defaultpolicy.Dangerous,
+		},
+	},
+
+	// ── backend/tool/task：待办 / 任务台账（会话内状态，项目写簇） ──
+	{
+		Package: "backend/tool/task",
+		Tools: []string{
+			"todo_init", "todo_add", "todo_done", "todo_status",
+			"todolist_init", "todolist_add", "todolist_done", "todolist_status",
+			"task_add", "taskadd",
+			// 终态工具由 TaskTerminalProvider 注册（不经 RegisterTool），同一份声明。
+			"task_complete", "task_failed", "task_needs_user_decision", "task_check_node",
+		},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSWrite,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+
+	// ── backend/tool/memory：长期记忆账本 ──
+	{
+		Package: "backend/tool/memory",
+		Tools:   []string{"memory_read", "memory_search"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSRead,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		Package: "backend/tool/memory",
+		Tools:   []string{"memory_write"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSWrite,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// 删除长期记忆 = 删除用户数据：不可逆，且结构性要求问一次。
+		Package: "backend/tool/memory",
+		Tools:   []string{"memory_delete"},
+		Decl: defaultpolicy.Decl{
+			Effect:    defaultpolicy.FSWrite,
+			Risk:      defaultpolicy.Irreversible,
+			AlwaysAsk: true,
+		},
+	},
+
+	// ── backend/tool/schedule：定时任务看板 / 运维 ──
+	{
+		Package: "backend/tool/schedule",
+		Tools:   []string{"scheduled_task_board"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSRead,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// 写调度台账，并会在将来触发命令执行：按进程 + 危险定级。
+		Package: "backend/tool/schedule",
+		Tools:   []string{"scheduled_task_manage"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSWrite | defaultpolicy.Proc,
+			Risk:   defaultpolicy.Dangerous,
+		},
+	},
+
+	// ── backend/tool/websearch：出网搜索 ──
+	{
+		Package: "backend/tool/websearch",
+		Tools:   []string{"web_search"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.Net,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+
+	// ── backend/tool/review：请求 GUI 打开待审阅文件（只读浏览） ──
+	{
+		Package: "backend/tool/review",
+		Tools:   []string{"show_files"},
+		Decl: defaultpolicy.Decl{
+			Effect:   defaultpolicy.FSRead,
+			Risk:     defaultpolicy.Routine,
+			PathArgs: []string{"files[].path"},
+		},
+	},
+
+	// ── backend/engine/assemble：子代理派发与团队编排 ──
+	{
+		// 委派点 ask first（2026-11-22 用户裁决）：人类确认的是"要不要派"这一步，
+		// 任何模式（含完全访问）都不例外——"全权"是对执行面的授权，不是对"再派一个
+		// agent"的授权。权限 v2 S2 起由 AlwaysAsk 表达（旧规则表已在 S3b 删除）；
+		// 名单仍是 policy.DelegationAskTools。
+		Package: "backend/engine/assemble",
+		Tools:   []string{"fork_subagents", "team_plan", "team_dispatch"},
+		Decl: defaultpolicy.Decl{
+			Effect:    defaultpolicy.FSWrite | defaultpolicy.Proc,
+			Risk:      defaultpolicy.Dangerous,
+			AlwaysAsk: true,
+		},
+	},
+	{
+		Package: "backend/engine/assemble",
+		Tools:   []string{"jobs_manage"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.Proc,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		Package: "backend/engine/assemble",
+		Tools: []string{
+			"team_join", "team_milestone", "team_close",
+			"team_work", "team_item", "team_accept", "team_fail", "team_recover",
+			"team_items", "team_message",
+		},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSWrite,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// 团队上下文是只读面（Peek）：与其余 team_* 分开。
+		Package: "backend/engine/assemble",
+		Tools:   []string{"team_context"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSRead,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+
+	// ── boot/sessiondapp：产品工具面（引用读面 / 能力面 / goal / 看板 / IM） ──
+	{
+		Package: "boot/sessiondapp",
+		Tools: []string{
+			"read_tool_result", "read_plan", "read_compressed_turn", "search_history",
+			"project_board_read", "plugins_list", "skills_list", "mcp_list",
+			"goal_status", "get_time",
+			// skill_activate 读技能目录、只改本会话 ActiveSkills：不写项目文件，
+			// 计划模式（只读）下仍需可用。
+			"skill_activate",
+			"media_parse",
+		},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSRead,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// 写会话 / 项目派生状态：压缩记录、项目知识、goal 治理台账。
+		Package: "boot/sessiondapp",
+		Tools:   []string{"compact_context", "project_refresh", "goal_begin", "goal_update", "goal_done"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSWrite,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// ask_approve 不改任何持久事实（只发起一次向人的请求）：按最小能力
+		// FSRead 声明，保证只读模式（计划模式）下仍可用。
+		Package: "boot/sessiondapp",
+		Tools:   []string{"ask_approve"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSRead,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// 改变能力面本身：会装载插件/技能并可能拉起 MCP 子进程。
+		Package: "boot/sessiondapp",
+		Tools:   []string{"switch_plugin", "switch_mode", "plugins_reload"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.Proc,
+			Risk:   defaultpolicy.Dangerous,
+		},
+	},
+	{
+		// 冷启动 / 注册 MCP server：创建子进程。
+		Package: "boot/sessiondapp",
+		Tools:   []string{"mcp_create", "mcp_load"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.Proc,
+			Risk:   defaultpolicy.Dangerous,
+		},
+	},
+	{
+		// 脚手架写盘（plugin 目录 / SKILL.md）：可回退的项目写。
+		Package: "boot/sessiondapp",
+		Tools:   []string{"plugin_create", "skill_create"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSWrite,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// 对外发送 IM 消息：出网且不可撤回（对外），结构性要求问一次。
+		Package: "boot/sessiondapp",
+		Tools:   []string{"im_send"},
+		Decl: defaultpolicy.Decl{
+			Effect:    defaultpolicy.Net,
+			Risk:      defaultpolicy.Irreversible,
+			AlwaysAsk: true,
+		},
+	},
+}
+
+// DynamicToolDecl 是**运行时注册工具**（MCP server 工具、由插件/第三方在装配后
+// 注入的工具）的保守声明：宿主不知道它真正碰什么，按最坏情况收窄。
+//
+// 必须保守而不是"没声明就算了"：这些工具是模型可直接调用的能力，静默降级等于
+// 把权限判据交给工具自述。注册适配器登记时会打一条启动日志（不静默）。
+func DynamicToolDecl() defaultpolicy.Decl {
+	return defaultpolicy.Decl{
+		Effect: defaultpolicy.Proc,
+		Risk:   defaultpolicy.Dangerous,
+	}
+}
+
+var (
+	toolDeclIndexOnce sync.Once
+	toolDeclIndex     map[string]defaultpolicy.Decl
+)
+
+func buildToolDeclIndex() {
+	toolDeclIndex = make(map[string]defaultpolicy.Decl, len(toolDeclRows))
+	for _, row := range toolDeclRows {
+		for _, name := range row.Tools {
+			toolDeclIndex[name] = cloneDecl(row.Decl)
+		}
+	}
+}
+
+// LookupToolDecl 返回某静态工具名的事实声明。
+//
+// 未命中返回 false（调用方必须把它当作"未声明"，不许猜）。返回值是副本，
+// 调用方修改 PathArgs 不会污染表本体。
+func LookupToolDecl(name string) (defaultpolicy.Decl, bool) {
+	toolDeclIndexOnce.Do(buildToolDeclIndex)
+	decl, ok := toolDeclIndex[name]
+	if !ok {
+		return defaultpolicy.Decl{}, false
+	}
+	return cloneDecl(decl), true
+}
+
+// AllToolDeclRows 返回声明表的深拷贝（诊断 / 用例 / 交付清单读面）。
+func AllToolDeclRows() []ToolDeclRow {
+	rows := make([]ToolDeclRow, 0, len(toolDeclRows))
+	for _, row := range toolDeclRows {
+		copied := ToolDeclRow{Package: row.Package, Decl: cloneDecl(row.Decl)}
+		copied.Tools = append([]string(nil), row.Tools...)
+		rows = append(rows, copied)
+	}
+	return rows
+}
+
+// DeclaredToolNames 返回声明表里的全部静态工具名（稳定排序的拷贝）。
+func DeclaredToolNames() []string {
+	rows := AllToolDeclRows()
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		names = append(names, row.Tools...)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// MissingDeclError 把"已注册但未声明"的工具名折成启动失败错误。
+//
+// 文案必须点名工具：fail-closed 的价值在于**立即可见**，只报"有工具没声明"
+// 会让人重新翻源码找是哪几个。
+func MissingDeclError(missing []string) error {
+	names := append([]string(nil), missing...)
+	sort.Strings(names)
+	return fmt.Errorf(
+		"权限声明缺失（启动失败，fail-closed）：%d 个已注册工具没有 defaultpolicy.Decl：%s。"+
+			"请在 backend/limit/policy/decls.go 的声明表里按注册包补一行；"+
+			"运行时动态注册的工具（MCP 等）必须经注册适配器登记保守声明，不得静默",
+		len(names), strings.Join(names, ", "))
+}
+
+func cloneDecl(decl defaultpolicy.Decl) defaultpolicy.Decl {
+	if len(decl.PathArgs) > 0 {
+		decl.PathArgs = append([]string(nil), decl.PathArgs...)
+	}
+	return decl
+}

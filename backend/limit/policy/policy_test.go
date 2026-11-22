@@ -15,7 +15,7 @@ import (
 // seelebridge/tools 归位时逐字节未改（见 m2-record.md 的 M2-C4 证据），
 // 之后任何"顺手加一组/改一个位"都必须在用例里显式表态。
 //
-// 顺序也是判据：路由是 LMRW（最后匹配胜出），deny 规则必须排在最后。
+// 顺序也是判据：路由是 LMRW（最后匹配胜出），窄组必须排在会匹配同名工具的宽组之后。
 func TestGroupTableShape(t *testing.T) {
 	type want struct {
 		name    string
@@ -24,10 +24,6 @@ func TestGroupTableShape(t *testing.T) {
 		firstMa string // 该组的第一条 Match 模式（顺序也是口径）
 	}
 	cases := []want{
-		// 远端两格（2026-10-2x ssh 工作项）：按**面**判定，放在表头是有意的——路由是
-		// LMRW（最后匹配胜出），ro/rw 在它们后面覆盖同名工具，因此这两组"声明了远端面
-		// 工具清单，但不接管名字路由"。真实判据在路径门（按已定执行面 + 是否走出远端根）。
-		{GroupSSH, BitExecute, toolspermission.ActionAllow, "read_file"},
 		{GroupRO, BitRead, toolspermission.ActionAllow, "read_file"},
 		{GroupRW, BitRead | BitWrite, toolspermission.ActionAllow, "write_file"},
 		{GroupRWSession, BitRead | BitWrite, toolspermission.ActionAllow, "compact_context"},
@@ -35,6 +31,11 @@ func TestGroupTableShape(t *testing.T) {
 		// ctl 组的默认动作是 allow：叫停/挂起/派生对**root**是放行的（员工与子代理
 		// 在授权表里 ctl 位 = 0，所以它们仍然进不来）——这是迁移前的既有口径。
 		{GroupCTL, BitExecute, toolspermission.ActionAllow, "task_complete"},
+		// sched（2026-11-22）：定时任务运维的**窄组**。位取 x（能执行这一类运维
+		// 动作），默认 allow（授权者在位即免审批）；放在 ctl 之后、adm 之前——LMRW
+		// 下窄组必须排在会匹配同名工具的宽组之后。它只承载 scheduled_task_manage，
+		// 不放宽 ctl（fork_subagents / team_* / im_send 仍只属 ctl）。
+		{GroupSched, BitExecute, toolspermission.ActionAllow, "scheduled_task_manage"},
 		{GroupADM, BitAll, toolspermission.ActionAsk, "switch_plugin"},
 		{GroupBash, BitExecute, toolspermission.ActionAllow, "bash"},
 	}
@@ -55,32 +56,6 @@ func TestGroupTableShape(t *testing.T) {
 		}
 		if len(got.Match) == 0 || got.Match[0] != expect.firstMa {
 			t.Errorf("组 %s 的第一条模式 = %v，want 首条 %q", got.Name, got.Match, expect.firstMa)
-		}
-	}
-}
-
-// TestDenyRulesFormTrailingBlock 钉住"危险命令 deny 在最末"这条顺序判据：
-// 它在 TierVector 与框架的 LMRW 路由下都是硬拦的最后一层，因此 deny 必须构成
-// **尾部连续块**——中间夹一条 deny 会让它被后面的 ask/allow 覆盖掉。
-func TestDenyRulesComeLast(t *testing.T) {
-	rules := DefaultPermissionRules()
-	if len(rules) == 0 {
-		t.Fatal("规则表为空")
-	}
-	if rules[len(rules)-1].Action != toolspermission.ActionDeny {
-		t.Fatalf("最后一条规则 = %q（%s），want deny——deny 必须最后匹配",
-			rules[len(rules)-1].Action, rules[len(rules)-1].ToolName)
-	}
-	first := len(rules)
-	for index := len(rules) - 1; index >= 0; index-- {
-		if rules[index].Action != toolspermission.ActionDeny {
-			break
-		}
-		first = index
-	}
-	for index, rule := range rules[:first] {
-		if rule.Action == toolspermission.ActionDeny {
-			t.Errorf("第 %d 条 deny（%s）没有落在尾部 deny 段里：顺序即语义", index, rule.ToolName)
 		}
 	}
 }

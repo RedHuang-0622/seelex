@@ -3,19 +3,22 @@ package policy
 // Deprecated: 判定已切到 defaultpolicy（权限 v2 S2；S3a 已删除主体层 / 位运算 /
 // 向量层在本包的参与面；S3b 继续删档位预置与规则表）。
 
-// policy.go —— 路由组表与规则表（遗留判据的**词表**部分）。
+// policy.go —— 路由组表（遗留判据的**词表**部分）。
 //
-// 权限 v2 S3a（2026-11-22）之后，本包只剩三类仍被消费的事实：
+// 权限 v2 S3b（2026-11-22）之后，本包只剩两类仍被消费的事实：
 //
 //	路由组表  DefaultPermissionGroupList：工具名 → 组（LMRW）。仍是工具面目录
-//	          （前端图标 / ToolPermissionGroups）与执行分类的读面，S3b 再退场。
-//	规则表    PermissionRulesForShell：框架 checker 的 rule 层（判定 v2 不读它）。
+//	          （前端图标 / ToolPermissionGroups）与执行分类的读面，随前端在 S4 退场。
 //	档位读面  PermissionTierFor → MigrateLegacyTier：旧持久化键 → 四模式的映射。
 //
 // 已删除（S3a）：主体类与主体授权表（root/sub/emp_ro/emp_rw、emp_<角色> 主体）、
 // 逐格位授权、权限向量的展开（组 → 位）、位覆盖读法、
 // 组名单式 mandate（mandate.go）。判定只回答"这个工具的声明副作用是否在当前
 // mandate/模式之内"——defaultpolicy.Judge + 两旋钮（见 backend/tool/registry）。
+//
+// 已删除（S3b）：规则表层（DefaultPermissionRules / PermissionRulesForShell /
+// 按壳折叠的 bash allowlist / 危险命令 deny / 委派 ask 规则）——判定不读
+// PermissionConfig.Rules，委派点 ask 由 decls.go 的 AlwaysAsk 表达。
 //
 // 长期口径见 docs/2026-09-15-agent-permission-routing-groups/README.md §2；
 // 路由组（哪一族）= ro / rw / rw_session / rw_desktop / ctl / sched / adm / bash。
@@ -224,43 +227,9 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 // 账本不再存在。判定只读工具声明 + 两旋钮（defaultpolicy.Judge），路由组表仍作为
 // 可见性/目录读面保留到 S3b（前端退场）。
 
-// DefaultPermissionRules 是默认的最细粒度覆盖层（args 级）：把"必须问人"和
-// "必须拒绝"的工具钉死，其余交给路由组的默认动作。
-//
-// 顺序即语义：框架按 LMRW（最后匹配胜出）求值，所以 danger deny 放最后。
-// 命令行工具（bash）的 patterns 匹配的是**命令本身**（见 policyArgsFor）。
-//
-// 方言：本函数给的是 **POSIX 方言**那一份（历史默认；等价于
-// `PermissionRulesForShell(ShellBash)`）。组合根按装配期解析出的**实际壳**选方言——
-// 见 PermissionRulesForShell 与 shell_fact.go。
-func DefaultPermissionRules() []toolspermission.PermissionRule {
-	return PermissionRulesForShell(ShellBash)
-}
-
-// bashAllowPatterns 是"免打断的读命令"这一层的**唯一一份**表，按方言分槽。
-//
-// 为什么要按壳分派：这一层的模式匹配的是**命令文本**，它放行就意味着"这条命令不会
-// 需要人看着"。而同一个字符串在不同壳里是两回事——`ls -la` 在 Git Bash 下是列目录，
-// 在 PowerShell 下是**必然失败**（`-la` 不是 Get-ChildItem 的参数）。此前这张表写死
-// POSIX 形态，而本机 shell 可能已经是 PowerShell，于是命令"**过闸即死**"：白名单放行、
-// 执行失败、模型只拿到一条执行错误（审计 D4 实测 34.4% 的调用折在判定上）。
-//
-// 共享槽与方言槽分开：`git *` / `go test *` 这类两种壳下都成立的命令只写一份，
-// 方言差异只出现在"读写文件/搜索/环境"那几条上。
-var bashAllowPatterns = struct {
-	Shared     []string
-	POSIX      []string
-	PowerShell []string
-	Cmd        []string
-}{
-	Shared: []string{"git *", "echo *", "go test *", "go build *", "go vet *", "gofmt *"},
-	POSIX: []string{"ls *", "cat *", "head *", "tail *",
-		"pwd", "which *", "whoami", "date", "df *", "du *", "printenv"},
-	PowerShell: []string{"Get-ChildItem*", "Get-Content *", "Get-Location", "Get-Date",
-		"Get-Command *", "Get-Item *", "Select-String *", "Select-Object *", "Where-Object *",
-		"Test-Path *", "Measure-Object *"},
-	Cmd: []string{"dir *", "dir", "type *", "where *", "findstr *", "cd"},
-}
+// 默认规则表层随权限 v2 S3b 删除：写类工具 ask / bash allowlist / 危险命令 deny
+// 不再作为第二份判据存在。委派点 ask 由 decls.go 的 AlwaysAsk 表达，其余判定
+// 由上游 defaultpolicy.Judge 的两旋钮完成。
 
 // RoutePermissionGroup 按名字 glob 路由到路由组（LMRW：最后匹配胜出）。
 // 与框架 checker.routeLocked 同语义，供 Enforcer 在判定前回答"这个工具分封过吗"。

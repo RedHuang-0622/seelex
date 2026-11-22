@@ -81,23 +81,6 @@ func TestSafeFlagDefaults(t *testing.T) {
 	}
 }
 
-func TestDefaultManualRulesAllowSafeControlPlaneTools(t *testing.T) {
-	checker := toolspermission.NewPermissionChecker(toolspermission.PermissionConfig{
-		Mode: toolspermission.ModeManual, Rules: boot.DefaultManualRules(),
-	})
-	for _, name := range []string{
-		"todolist_init", "todolist_add", "todolist_done", "todolist_status",
-		"task_complete", "task_failed", "task_needs_user_decision",
-	} {
-		if result := checker.Check(name, `{}`); result != toolspermission.ResultAllow {
-			t.Fatalf("safe control-plane tool %q permission = %v, want allow", name, result)
-		}
-	}
-	if result := checker.Check("bash", `{"command":"pwd"}`); result != toolspermission.ResultAsk {
-		t.Fatalf("bash permission = %v, want ask in manual mode", result)
-	}
-}
-
 type permissionRuntimeRecorder struct {
 	config     toolspermission.PermissionConfig
 	handler    toolspermission.ApprovalHandler

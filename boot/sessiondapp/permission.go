@@ -25,18 +25,15 @@ type permissionRuntime interface {
 }
 
 // SetupPermissionGate 根据 -permission 标志安装权限门控与起始档位。
-// 起始先装 manual 权责基线（分组 + 主体 + 缺位口径 + 默认规则），config/seele.yaml
-// 的 permission 段按字段覆盖它（缺失/为空的字段保持默认，不再整体替换规则集）。
+// 起始装 manual 权责基线（路由组 + 缺位口径；规则表层已随权限 v2 S3b 删除），
+// config/seele.yaml 的 permission 段只覆盖 Mode（其余旧键容忍解析但不参与判定）。
 // 权限档位（manual/edit/auto/full）只作为进程级默认启用；运行期由 GUI/CLI 按会话切换。
 func SetupPermissionGate(runtime permissionRuntime, approval application.ApprovalBroker, mode string) error {
 	tier, err := startup.ParsePermissionMode(mode)
 	if err != nil {
 		return err
 	}
-	// 免打断的读命令白名单按**装配期解析出的实际壳**分派（2026-10-15 审计 D4）：
-	// 白名单是按命令文本匹配的，而同一个字符串在 POSIX 壳与 PowerShell 下是两回事——
-	// 写死 POSIX 形态会让 PowerShell 宿主上的命令"过闸即死"（放行 → 执行必失败）。
-	cfg := policy.PermissionConfigForShell(toolreg.ResolveShellFact().Kind)
+	cfg := policy.DefaultPermissionConfig()
 	fileCfg, err := LoadPermissionConfig(startup.EnsureConfigFile(bootseed.PermissionConfigName, bootseed.PermissionConfigPack()))
 	if err != nil {
 		return err
@@ -50,70 +47,24 @@ func SetupPermissionGate(runtime permissionRuntime, approval application.Approva
 	return nil
 }
 
-// MergePermissionConfig 把 seele.yaml 的 permission 段叠加到默认权责配置上：只覆盖
-// 显式给出的字段，其余保持默认——分组表是产品口径（谁能用哪一族工具 / 前端目录），
-// 不该因为一份只写了规则的旧配置就整块消失。
-// 唯一强制保留的规则是委派点 ask（policy.DelegationAskRules），它追加在配置规则之后。
+// MergePermissionConfig 把 seele.yaml 的 permission 段叠加到默认权责配置上：只合并
+// Mode，其余字段保持默认——规则 / 分组 / 主体 / 缺位口径都不再参与判定。
 //
-// 权限 v2 S3a：默认配置不再有主体授权表（Subjects 已删）。这里仍原样合并 override 的
-// Subjects（旧配置键**不报错**），但判定不读它——"旧键忽略并告警一次"属 S5 迁移，
-// 本批只保证不因旧键启动失败。
+// 权限 v2 S3b：旧 `permission.rules` / `permission.subjects` / `permission.groups` /
+// `permission.missing_bit` 键仍被 yaml 容忍解析，**不报错、不参与判定**；"忽略并
+// 告警一次"的迁移口径属 S5（见 docs/arch/permission-model-v2.md §4.1）。
 func MergePermissionConfig(base, override toolspermission.PermissionConfig) toolspermission.PermissionConfig {
 	merged := base
-	if len(override.Rules) > 0 {
-		// 委派点 ask 是产品决定（2026-11-22 用户裁决）：配置文件的规则整体替换默认
-		// 规则时，它必须被追加到**末尾**——LMRW 最后匹配胜出，同名配置规则不能把
-		// "fork_subagents / team_plan / team_dispatch 先问人"这条静默关掉。
-		merged.Rules = policy.AppendDelegationAskRules(append([]toolspermission.PermissionRule(nil), override.Rules...))
-	}
-	if len(override.Groups) > 0 {
-		merged.Groups = override.Groups
-	}
-	if len(override.Subjects) > 0 {
-		merged.Subjects = override.Subjects
-	}
-	if override.MissingBit != "" {
-		merged.MissingBit = override.MissingBit
-	}
 	if override.Mode != "" {
 		merged.Mode = override.Mode
 	}
 	return merged
 }
 
-// DefaultManualRules 是 manual 模式的默认白名单（seele.yaml 未配置规则时回退）。
-func DefaultManualRules() []toolspermission.PermissionRule {
-	return []toolspermission.PermissionRule{
-		{ToolName: "grep_search", Action: toolspermission.ActionAllow},
-		{ToolName: "read_file", Action: toolspermission.ActionAllow},
-		{ToolName: "glob", Action: toolspermission.ActionAllow},
-		{ToolName: "git_status", Action: toolspermission.ActionAllow},
-		{ToolName: "git_log", Action: toolspermission.ActionAllow},
-		{ToolName: "git_diff", Action: toolspermission.ActionAllow},
-		{ToolName: "get_time", Action: toolspermission.ActionAllow},
-		{ToolName: "mcp_load", Action: toolspermission.ActionAllow},
-		{ToolName: "switch_plugin", Action: toolspermission.ActionAllow},
-		{ToolName: "switch_mode", Action: toolspermission.ActionAllow},
-		{ToolName: "ask_approve", Action: toolspermission.ActionAllow},
-		{ToolName: "todolist_init", Action: toolspermission.ActionAllow},
-		{ToolName: "todolist_add", Action: toolspermission.ActionAllow},
-		{ToolName: "todolist_done", Action: toolspermission.ActionAllow},
-		{ToolName: "todolist_status", Action: toolspermission.ActionAllow},
-		{ToolName: "todo_init", Action: toolspermission.ActionAllow},
-		{ToolName: "todo_add", Action: toolspermission.ActionAllow},
-		{ToolName: "todo_done", Action: toolspermission.ActionAllow},
-		{ToolName: "todo_status", Action: toolspermission.ActionAllow},
-		{ToolName: "task_add", Action: toolspermission.ActionAllow},
-		{ToolName: "taskadd", Action: toolspermission.ActionAllow},
-		{ToolName: "task_complete", Action: toolspermission.ActionAllow},
-		{ToolName: "task_failed", Action: toolspermission.ActionAllow},
-		{ToolName: "task_needs_user_decision", Action: toolspermission.ActionAllow},
-	}
-}
-
-// LoadPermissionConfig 读取 seele.yaml 的 permission 段（权限专用文件）：rules /
-// groups / subjects / missing_bit / mode。文件缺失或 permission 段缺失 → 零值配置
-// （MergePermissionConfig 保持默认）；解析失败显式报错。
+// LoadPermissionConfig 读取 seele.yaml 的 permission 段（权限专用文件）。权限 v2
+// S3b 起只有 `mode` 参与装配；旧的 rules / groups / subjects / missing_bit 键仍被
+// 结构体接受（容忍解析、不报错、不参与判定，S5 改为忽略并告警一次）。文件缺失或
+// permission 段缺失 → 零值配置（MergePermissionConfig 保持默认）；解析失败显式报错。
 func LoadPermissionConfig(path string) (toolspermission.PermissionConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
