@@ -770,23 +770,12 @@ func (bridge *Bridge) Suggestions(input string) ([]dto.Suggestion, error) {
 	return bridge.deps.Completion.Suggestions(bridge.requestContext(), input)
 }
 
-// ── 设置 → 角色设置（权限向量 / 默认 plugin）─────────────────────────────
+// ── 设置 → 应用（默认 plugin）────────────────────────────────────────
 //
-// 前端 app.js 里的三处 invoke(...) 逐字对应下面三个方法：
-//
-//	invoke("PermissionVector")            读当前生效的一组权限标签
-//	invoke("SetPermissionVector", tags)   提交整组标签（一次写入 = 一次完整状态）
-//	invoke("SetDefaultPlugin", name)      设默认 plugin
-//
-// 作用对象是**当前视图会话**的**会话自持角色**：设置面板编辑的是"这个会话自己"的
-// 角色设置，所以会话 ID 与会话角色都由桥面解析，前端不传（它也不该知道）。
-
-// sessionSelfRole 是"会话自持角色"的规范名：权限向量按 (sessionID, role) 落键。
-// 主代理在账号角色词表里是 agent（界面显示 mainagent）；root 只是它的执行主体类。
-//
-// 同一个名字也用在 application/assembly/service_assembler.go 的会话加载处（恢复该角色的
-// 权限），两处必须一致——那里只能写字面量（core 不能反向 import gui），改名要一起改。
-const sessionSelfRole = string(dto.RoleAgent)
+// 前端 app.js 的 invoke("SetDefaultPlugin") 对应 Bridge.SetDefaultPlugin。
+// 权限 v2 S3c（2026-11-22）删除了角色权限向量的桥面（PermissionVector /
+// SetPermissionVector / PermissionRoles / RoleDefaultVector / SetRoleDefaultVector /
+// SetRoleSessionPermission / 继承）：判定唯一收敛到 defaultpolicy.Judge。
 
 // ── 会话 SSH（项目环境表 + 会话状态）─────────────────────────────────────────
 //
@@ -798,13 +787,12 @@ const sessionSelfRole = string(dto.RoleAgent)
 // 桥面照抄角色设置面的做法（端口在 dependencies.go 里由装配表绑定）。
 
 // permissionRoleGroups 把账号列表按角色归并：返回角色顺序（按账号出现顺序，稳定）
-// 与角色 → 账号列表。
+// 与角色 → 账号列表。SetRoleAccount 用它校验"账号属于同名角色组"。
 func permissionRoleGroups(accounts []protocol.AccountInfo) ([]string, map[string][]protocol.AccountInfo) {
 	order := make([]string, 0, len(accounts)+len(dto.AccountRoleVocabulary()))
 	groups := map[string][]protocol.AccountInfo{}
-	// 四个标准 agent role 是权限板的固定骨架：即使某个角色今天没有账号，用户仍要能
-	// 先配置它的默认权限，再从该角色卡添加账号。账号只是角色的子项，不能反过来决定
-	// 角色是否存在。
+	// 四个标准 agent role 是角色表的固定骨架：即使某个角色今天没有账号，它的账号组
+	// 仍然存在（空组），账号只是角色的子项，不能反过来决定角色是否存在。
 	for _, role := range dto.AccountRoleVocabulary() {
 		order = append(order, role)
 		groups[role] = []protocol.AccountInfo{}
@@ -824,55 +812,19 @@ func permissionRoleGroups(accounts []protocol.AccountInfo) ([]string, map[string
 	return order, groups
 }
 
-// permissionRoleInfoFor 组装权限面板的一行：账号名 + 展示用供应商/模型 + 生效默认向量。
+// permissionRoleInfoFor 组装「按角色」的一行：账号名 + 展示用供应商/模型 + 当前账号。
 // 供应商/模型取第一个未禁用账号（只做展示，任何判定都不看它）。
-func permissionRoleInfoFor(ctx context.Context, settings RoleSettings, sessionID, role string, accounts []protocol.AccountInfo) (dto.PermissionRoleInfo, error) {
-	info := dto.PermissionRoleInfo{Role: role}
+//
+// 权限 v2 S3c：权限向量字段已删除，这里不再读角色默认向量 / 生效向量 / 继承。
+func permissionRoleInfoFor(role string, accounts []protocol.AccountInfo, current string) dto.PermissionRoleInfo {
+	info := dto.PermissionRoleInfo{Role: role, Account: current}
 	for _, account := range accounts {
 		info.Accounts = append(info.Accounts, account.Name)
 		if !account.Disabled && info.Model == "" {
 			info.Provider, info.Model = account.Provider, account.Model
 		}
 	}
-	defaultVector, explicit, err := settings.RoleDefaultVector(ctx, sessionID, role)
-	if err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	effectiveVector, err := settings.RolePermissionVector(ctx, sessionID, role)
-	if err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	info.Vector = effectiveVector
-	if explicit {
-		info.DefaultVector = defaultVector
-	} else {
-		info.DefaultVector = []string{}
-	}
-	info.Explicit = explicit
-	info.InheritMainAgent, err = settings.RoleInheritMainAgent(ctx, sessionID, role)
-	if err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	info.SSHUserSpaces, err = settings.RoleSSHUserSpaces(ctx, sessionID, role)
-	if err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	info.DefaultSSHUserSpaces, err = settings.RoleDefaultSSHUserSpaces(ctx, sessionID, role)
-	if err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	info.SessionSSHUserSpaces = append([]string{}, info.SSHUserSpaces...)
-	account, _, err := settings.RoleAccount(ctx, sessionID, role)
-	if err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	for _, candidate := range info.Accounts {
-		if candidate == account {
-			info.Account = account
-			break
-		}
-	}
-	return info, nil
+	return info
 }
 
 // ── 角色会话读面（团队看板用）────────────────────────────────────────

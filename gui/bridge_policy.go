@@ -1,5 +1,7 @@
 package gui
 
+// Deprecated: 判定已切到 defaultpolicy（权限 v2 S2；S3 删除本层的判定参与面）。
+
 import (
 	"errors"
 	"fmt"
@@ -89,70 +91,12 @@ func (bridge *Bridge) SetPermissionTier(tier string) (string, error) {
 	return bridge.deps.Switches.SetPermissionTier(bridge.requestContext(), tier)
 }
 
-// PermissionVector 读当前视图会话自持角色的**生效**权限向量：登记优先，缺失按五级
-// 链路解析（user_allow > agent_dispatch > session_default > global_default）。
-//
-// 返回的是解析结果（允许的标签，规范组序），不含 `!` 否定项——否定项是层内表达，
-// 不是"当前能力"。错误如实返回（未装配登记能力 = 显式错误，前端因此标"未生效"而
-// 不是把空向量画成"什么都没开"）。
-func (bridge *Bridge) PermissionVector() ([]string, error) {
-	sessionID := bridge.viewSnapshot().Session.ID
-	return bridge.deps.RoleSettings.RolePermissionVector(bridge.requestContext(), sessionID, sessionSelfRole)
-}
-
-// PermissionRoles 列出权限面板的「按角色」行：角色名 + 名下账号 + 该角色的默认向量。
-//
-// 角色名取自**账号名前缀**（agent-1 → agent），判据与 internal/dto.AccountRoleFromName
-// 同一条：界面上的角色就是 accounts.yaml 里 roles.* 的那几个词，不另造一套名字，
-// 否则"面板上的角色"与"配置里的角色"会成为两份对不上的事实。
-//
-// 一次调用读回全部角色（面板打开时只要一次往返），每行的向量都带 explicit：
-// explicit=false 表示这个角色没定过默认，此时 Vector 是链路解析结果（只读预览）。
-func (bridge *Bridge) PermissionRoles() ([]dto.PermissionRoleInfo, error) {
-	snapshot := bridge.viewSnapshot()
-	order, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	out := make([]dto.PermissionRoleInfo, 0, len(order))
-	for _, role := range order {
-		info, err := permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, info)
-	}
-	return out, nil
-}
-
-// RoleDefaultVector 读一个角色的默认向量（explicit=false 时 Vector 是链路解析结果）。
-func (bridge *Bridge) RoleDefaultVector(role string) (dto.PermissionRoleInfo, error) {
-	role = strings.TrimSpace(role)
-	if role == "" {
-		return dto.PermissionRoleInfo{}, errors.New("permission roles: role must not be empty")
-	}
-	snapshot := bridge.viewSnapshot()
-	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-}
-
-// SetRoleDefaultVector 写一个角色的默认向量，并返回**落盘后读回**的那一行。
-//
-// 与 SetPermissionVector 同一条口径：前端采纳返回值，不假定请求值生效——写进去的
-// 是"默认"，而生效值还要和三态规整（`!tag`、重复项）对一遍。
-func (bridge *Bridge) SetRoleDefaultVector(role string, tags []string) (dto.PermissionRoleInfo, error) {
-	role = strings.TrimSpace(role)
-	if role == "" {
-		return dto.PermissionRoleInfo{}, errors.New("permission roles: role must not be empty")
-	}
-	sessionID := bridge.viewSnapshot().Session.ID
-	if err := bridge.deps.RoleSettings.SetRoleDefaultVector(bridge.requestContext(), sessionID, role, tags); err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	snapshot := bridge.viewSnapshot()
-	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, sessionID, role, groups[role])
-}
-
 // SetRoleAccount 设置某个角色优先使用的账号，并返回落盘后读回的整行。
 // 账号必须来自同名角色组；跨角色账号会让下一次回合使用错误凭据。
+//
+// 权限 v2 S3c 删除了角色权限面板的其余桥面（角色权限向量 / 角色默认向量 /
+// 本会话覆盖 / 继承 mainagent）：角色级权限向量不再有判定消费者。账号选择本身
+// 不是权限向量，保留这条写路径。
 func (bridge *Bridge) SetRoleAccount(role, account string) (dto.PermissionRoleInfo, error) {
 	role, account = strings.TrimSpace(role), strings.TrimSpace(account)
 	if role == "" || account == "" {
@@ -173,71 +117,13 @@ func (bridge *Bridge) SetRoleAccount(role, account string) (dto.PermissionRoleIn
 	if err := bridge.deps.RoleSettings.SetRoleAccount(bridge.requestContext(), snapshot.Session.ID, role, account); err != nil {
 		return dto.PermissionRoleInfo{}, err
 	}
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-}
-
-// SetRoleInheritance 切换 subagent / teammate 是否继承 mainagent 的默认权限。
-func (bridge *Bridge) SetRoleInheritance(role string, inherit bool) (dto.PermissionRoleInfo, error) {
-	role = strings.TrimSpace(role)
-	snapshot := bridge.viewSnapshot()
-	if err := bridge.deps.RoleSettings.SetRoleInheritMainAgent(bridge.requestContext(), snapshot.Session.ID, role, inherit); err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-}
-
-// SetRoleSSHUserSpaces 写角色在远端项目根之外的路径允许范围。
-func (bridge *Bridge) SetRoleSSHUserSpaces(role string, paths []string) (dto.PermissionRoleInfo, error) {
-	role = strings.TrimSpace(role)
-	snapshot := bridge.viewSnapshot()
-	if err := bridge.deps.RoleSettings.SetRoleSSHUserSpaces(bridge.requestContext(), snapshot.Session.ID, role, paths); err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-}
-
-// SetRoleSessionSSHUserSpaces 写当前会话中单个 agent role 的 SSH 路径覆盖。
-func (bridge *Bridge) SetRoleSessionSSHUserSpaces(role string, paths []string) (dto.PermissionRoleInfo, error) {
-	role = strings.TrimSpace(role)
-	snapshot := bridge.viewSnapshot()
-	if err := bridge.deps.RoleSettings.SetRoleSessionSSHUserSpaces(bridge.requestContext(), snapshot.Session.ID, role, paths); err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-}
-
-// SetRoleSessionPermission 写本会话里某个 agent role 的显式权限覆盖。
-// 它只影响当前会话，不改变角色的跨会话默认。
-func (bridge *Bridge) SetRoleSessionPermission(role string, tags []string) (dto.PermissionRoleInfo, error) {
-	role = strings.TrimSpace(role)
-	snapshot := bridge.viewSnapshot()
-	if err := bridge.deps.RoleSettings.SetRolePermissionVector(bridge.requestContext(), snapshot.Session.ID, role, tags); err != nil {
-		return dto.PermissionRoleInfo{}, err
-	}
-	_, groups := permissionRoleGroups(snapshot.Runtime.Accounts)
-	return permissionRoleInfoFor(bridge.requestContext(), bridge.deps.RoleSettings, snapshot.Session.ID, role, groups[role])
-}
-
-// SetPermissionVector 提交当前视图会话自持角色的**整组**权限标签（不是增删单格：
-// 一次写入 = 一次完整状态，后端不用猜这次是加还是减），并返回落盘后的生效向量。
-//
-// 返回值是**真正生效**的那个（规整后的），前端采纳它而不是假定请求值生效——与
-// SetPermissionTier / SetSessionReleaseWindow 同一条口径。
-func (bridge *Bridge) SetPermissionVector(tags []string) ([]string, error) {
-	sessionID := bridge.viewSnapshot().Session.ID
-	if err := bridge.deps.RoleSettings.SetRolePermissionVector(bridge.requestContext(), sessionID, sessionSelfRole, tags); err != nil {
-		return nil, err
-	}
-	return bridge.deps.RoleSettings.RolePermissionVector(bridge.requestContext(), sessionID, sessionSelfRole)
+	return permissionRoleInfoFor(role, groups[role], account), nil
 }
 
 // SetDefaultPlugin 设"这个会话默认装载的 plugin"。
 //
 // 诚实边界（不假装写成）：默认 plugin 的**持久化落点今天还不存在**——角色设置存储
-// 只承载权限向量；进程启动恒激活 "default"（wiring/bootstrap.ActivateDefaultPlugin）。
+// 只承载角色默认账号；进程启动恒激活 "default"（wiring/bootstrap.ActivateDefaultPlugin）。
 // 因此这里显式报出缺落点，而不是把它实现成"现在就切一次 plugin"：SwitchPlugin 会
 // 重建提示栈并清空当前对话（且运行中会话直接拒绝），那是另一件事，共用入口等于让
 // 用户在设置弹窗里意外丢历史。落点补齐后本方法改为写配置即可，语义不变。
@@ -245,6 +131,6 @@ func (bridge *Bridge) SetDefaultPlugin(name string) error {
 	if strings.TrimSpace(name) == "" {
 		return errors.New("默认 plugin 名不能为空")
 	}
-	return errors.New("默认 plugin 还没有持久化落点：角色设置存储今天只承载权限向量；" +
+	return errors.New("默认 plugin 还没有持久化落点：角色设置存储今天只承载角色默认账号；" +
 		"要立刻切换请用 SwitchPlugin（会重建提示栈并清空当前对话）")
 }

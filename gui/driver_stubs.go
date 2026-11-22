@@ -265,62 +265,12 @@ func newUnwiredRoleSettings() unwiredRoleSettings {
 	return unwiredRoleSettings{unwiredGrid: unwiredGrid{grid: "角色设置（RoleSettings）｜port.RoleSettings", reason: "缺 port.RoleSettings 的 owner：板上没有 policy.read / policy.write"}}
 }
 
-func (u unwiredRoleSettings) RolePermissionVector(a0 context.Context, a1 string, a2 string) (v0 []string, err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredRoleSettings) SetRolePermissionVector(a0 context.Context, a1 string, a2 string, a3 []string) (err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredRoleSettings) RoleDefaultVector(a0 context.Context, a1 string, a2 string) (v0 []string, v1 bool, err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredRoleSettings) SetRoleDefaultVector(a0 context.Context, a1 string, a2 string, a3 []string) (err error) {
-	err = u.unwiredError()
-	return
-}
-
 func (u unwiredRoleSettings) RoleAccount(a0 context.Context, a1 string, a2 string) (v0 string, v1 bool, err error) {
 	err = u.unwiredError()
 	return
 }
 
 func (u unwiredRoleSettings) SetRoleAccount(a0 context.Context, a1 string, a2 string, a3 string) (err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredRoleSettings) RoleInheritMainAgent(a0 context.Context, a1 string, a2 string) (v0 bool, err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredRoleSettings) SetRoleInheritMainAgent(a0 context.Context, a1 string, a2 string, a3 bool) (err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredRoleSettings) RoleSSHUserSpaces(a0 context.Context, a1 string, a2 string) (v0 []string, err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredRoleSettings) RoleDefaultSSHUserSpaces(a0 context.Context, a1 string, a2 string) (v0 []string, err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredRoleSettings) SetRoleSSHUserSpaces(a0 context.Context, a1 string, a2 string, a3 []string) (err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredRoleSettings) SetRoleSessionSSHUserSpaces(a0 context.Context, a1 string, a2 string, a3 []string) (err error) {
 	err = u.unwiredError()
 	return
 }
@@ -468,26 +418,6 @@ var _ port.WorkspaceCatalog = unwiredWorkspaceCatalog{}
 
 func newUnwiredWorkspaceCatalog() unwiredWorkspaceCatalog {
 	return unwiredWorkspaceCatalog{unwiredGrid: unwiredGrid{grid: "工作区查询（WorkspaceCatalog）｜port.WorkspaceCatalog", reason: "缺 port.WorkspaceCatalog 的 owner：板上没有 workspace.read"}}
-}
-
-func (u unwiredWorkspaceCatalog) WorkspaceEnvironments(a0 context.Context, a1 string) (v0 []protocol.WorkspaceEnvironmentInfo, v1 string, err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredWorkspaceCatalog) SetWorkspaceEnvironment(a0 context.Context, a1 string, a2 string, a3 protocol.WorkspaceEnvironmentChange) (v0 protocol.WorkspaceEnvironmentInfo, err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredWorkspaceCatalog) DeleteWorkspaceEnvironment(a0 context.Context, a1 string, a2 string) (err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredWorkspaceCatalog) SetDefaultWorkspaceEnvironment(a0 context.Context, a1 string, a2 string) (err error) {
-	err = u.unwiredError()
-	return
 }
 
 func (u unwiredWorkspaceCatalog) WorkspaceGitRepos(a0 context.Context) (v0 dto.GitReposResult, err error) {
@@ -718,31 +648,6 @@ func (u unwiredToolRecords) Enabled(a0 context.Context) (v0 bool) {
 }
 
 func (u unwiredToolRecords) SetEnabled(a0 context.Context, a1 bool) (v0 bool, err error) {
-	err = u.unwiredError()
-	return
-}
-
-// —— 会话固定环境（SessionSSH） ——
-// 缺 port.SessionSSH 的 owner：板上没有 ssh.user_spaces / ssh.set
-type unwiredSessionSSH struct{ unwiredGrid }
-
-var _ port.SessionSSH = unwiredSessionSSH{}
-
-func newUnwiredSessionSSH() unwiredSessionSSH {
-	return unwiredSessionSSH{unwiredGrid: unwiredGrid{grid: "会话固定环境（SessionSSH）｜port.SessionSSH", reason: "缺 port.SessionSSH 的 owner：板上没有 ssh.user_spaces / ssh.set"}}
-}
-
-func (u unwiredSessionSSH) State(a0 context.Context, a1 string) (v0 protocol.SessionSSHInfo, err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredSessionSSH) SetAllowed(a0 context.Context, a1 string, a2 []string) (v0 protocol.SessionSSHInfo, err error) {
-	err = u.unwiredError()
-	return
-}
-
-func (u unwiredSessionSSH) SetEnv(a0 context.Context, a1 string, a2 string, a3 string) (v0 protocol.SessionSSHInfo, err error) {
 	err = u.unwiredError()
 	return
 }

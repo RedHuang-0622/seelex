@@ -521,20 +521,6 @@ func (*fakeApplication) RoleSnapshot(context.Context, string, string, string) (d
 	return dto.RoleSnapshot{}, nil
 }
 
-func (fake *fakeApplication) WorkspaceEnvironments(context.Context, string) ([]model.WorkspaceEnvironmentInfo, string, error) {
-	return nil, "", nil
-}
-
-func (*fakeApplication) SetWorkspaceEnvironment(context.Context, string, string, model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error) {
-	return model.WorkspaceEnvironmentInfo{}, nil
-}
-
-func (*fakeApplication) DeleteWorkspaceEnvironment(context.Context, string, string) error { return nil }
-
-func (*fakeApplication) SetDefaultWorkspaceEnvironment(context.Context, string, string) error {
-	return nil
-}
-
 func (fake *fakeApplication) Tree(_ context.Context, relPath string, depth int) (dto.TreeListing, error) {
 	fake.treeRel, fake.treeDepth = relPath, depth
 	return fake.treeListing, fake.treeErr
@@ -609,18 +595,6 @@ func (*fakeApplication) Board(_ context.Context) application.ToolRecordBoard {
 func (*fakeApplication) Enabled(_ context.Context) bool { return false }
 
 func (*fakeApplication) SetEnabled(context.Context, bool) (bool, error) { return false, nil }
-
-func (*fakeApplication) State(context.Context, string) (model.SessionSSHInfo, error) {
-	return model.SessionSSHInfo{}, nil
-}
-
-func (*fakeApplication) SetAllowed(context.Context, string, []string) (model.SessionSSHInfo, error) {
-	return model.SessionSSHInfo{}, nil
-}
-
-func (*fakeApplication) SetEnv(context.Context, string, string, string) (model.SessionSSHInfo, error) {
-	return model.SessionSSHInfo{}, nil
-}
 
 func TestNewBridgeRequiresApplication(t *testing.T) {
 	t.Parallel()
@@ -1933,19 +1907,22 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 		!strings.Contains(string(script), "onDiag: stats => liveDiag.update(stats)") {
 		t.Fatal("GUI must wire the live freshness diagnostic badge (event/refresh/gap/buffer counters)")
 	}
-	// 底部权限芯片的读面已在 2026-10-23 改成**主代理权限向量**：芯片、芯片下拉、设置面板
-	// 三处读同一份后端回执（PermissionVector / SetPermissionVector）。档位（permission_tier /
-	// SetPermissionTier）只留在后端预设里，UI 不再暴露——所以这里同时钉"新面在"与"旧面不在"。
-	if strings.Contains(string(script), "let fullAccessOn") ||
-		!strings.Contains(string(script), `invoke("PermissionVector")`) ||
-		!strings.Contains(string(script), `invoke("SetPermissionVector"`) ||
-		strings.Contains(string(script), `invoke("SetPermissionTier"`) ||
-		!strings.Contains(string(script), "permissionVectorSummary(permissionVectorCommitted)") {
-		t.Fatal("底部权限芯片必须是主代理权限向量（PermissionVector / SetPermissionVector），档位入口已退场")
+	// 权限 v2 S3c（2026-11-22）：底部权限芯片（读 PermissionVector / 写
+	// SetPermissionVector）与档位入口都已退场。S4 会在同一位置换成四模式单选，
+	// 届时再钉新面；现在钉"旧面不在"，避免空转链回流。
+	for _, gone := range []string{
+		`invoke("PermissionVector")`,
+		`invoke("SetPermissionVector"`,
+		`invoke("SetPermissionTier"`,
+		`permissionVectorCommitted`,
+	} {
+		if strings.Contains(string(script), gone) {
+			t.Fatalf("permission vector chip / tier UI must be gone, found %q", gone)
+		}
 	}
-	// permission-tier.js 现在只剩"上下键循环取模"这一件纯计算（nextTierIndex），仍由模块提供。
-	if !strings.Contains(string(script), `from "./permission-tier.js"`) {
-		t.Fatal("芯片下拉的键盘循环要复用 ./permission-tier.js 的 nextTierIndex")
+	// permission-tier.js 仍作为纯计算模块保留（S4 用），但 app.js 不再消费它。
+	if strings.Contains(string(script), `from "./permission-tier.js"`) {
+		t.Fatal("app.js must not consume permission-tier.js after the permission panel retirement")
 	}
 	if !strings.Contains(string(script), `from "./perf-hooks.js"`) || !strings.Contains(string(script), `createPerfHooks`) || !strings.Contains(string(script), `invoke("PerfStats")`) || !strings.Contains(string(script), `invoke("ToolResultContent"`) {
 		t.Fatal("embedded frontend must wire performance hooks and result_ref loading")

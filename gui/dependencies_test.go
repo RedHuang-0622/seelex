@@ -84,7 +84,6 @@ func frontendDependencies(service *assembly.Service) Dependencies {
 		Subagents:    testMonoSubagentInspector{owner: components.Execution.Subagent},
 		RoleSessions: testMonoRoleSessionReader{owner: components.Policy.RoleSessions},
 		ToolRecords:  testMonoToolRecords{owner: components.Execution.ToolRecords},
-		SessionSSH:   components.Session.SSH,
 	}
 }
 
@@ -125,7 +124,6 @@ func (fake *fakeApplication) deps() Dependencies {
 		Subagents:        fake,
 		RoleSessions:     fake,
 		ToolRecords:      fake,
-		SessionSSH:       fake,
 	}
 }
 
@@ -199,29 +197,12 @@ func (fake fakeSwitches) SwitchPlugin(ctx context.Context, name string) error {
 
 // fakeRoleSettings 是 RoleSettings 端口的替身（owner：policy.RoleApplication）。
 //
-// 它自带状态而不转发到记录器：权限面板的用例问的是"写进去之后读回来的是什么"，
+// 它自带状态而不转发到记录器：角色设置的用例问的是"写进去之后读回来的是什么"，
 // 那份状态属于角色设置面本身，与宽门面上记录的调用轨迹是两回事。
+//
+// 权限 v2 S3c：权限向量 / 默认向量 / 继承已从端口删除，只剩角色默认账号。
 type fakeRoleSettings struct {
-	account      string
-	inherit      bool
-	userSpace    []string
-	defaultSpace []string
-}
-
-func (fake *fakeRoleSettings) RolePermissionVector(_ context.Context, _, _ string) ([]string, error) {
-	return []string{}, nil
-}
-
-func (fake *fakeRoleSettings) SetRolePermissionVector(_ context.Context, _, _ string, _ []string) error {
-	return nil
-}
-
-func (fake *fakeRoleSettings) RoleDefaultVector(_ context.Context, _, _ string) ([]string, bool, error) {
-	return []string{}, false, nil
-}
-
-func (fake *fakeRoleSettings) SetRoleDefaultVector(_ context.Context, _, _ string, _ []string) error {
-	return nil
+	account string
 }
 
 func (fake *fakeRoleSettings) RoleAccount(_ context.Context, _, _ string) (string, bool, error) {
@@ -230,34 +211,6 @@ func (fake *fakeRoleSettings) RoleAccount(_ context.Context, _, _ string) (strin
 
 func (fake *fakeRoleSettings) SetRoleAccount(_ context.Context, _, _, account string) error {
 	fake.account = account
-	return nil
-}
-
-func (fake *fakeRoleSettings) RoleInheritMainAgent(_ context.Context, _, _ string) (bool, error) {
-	return fake.inherit, nil
-}
-
-func (fake *fakeRoleSettings) SetRoleInheritMainAgent(_ context.Context, _, _ string, inherit bool) error {
-	fake.inherit = inherit
-	return nil
-}
-
-func (fake *fakeRoleSettings) RoleSSHUserSpaces(_ context.Context, _, _ string) ([]string, error) {
-	return append([]string{}, fake.userSpace...), nil
-}
-
-func (fake *fakeRoleSettings) RoleDefaultSSHUserSpaces(_ context.Context, _, _ string) ([]string, error) {
-	return append([]string{}, fake.defaultSpace...), nil
-}
-
-func (fake *fakeRoleSettings) SetRoleSSHUserSpaces(_ context.Context, _, _ string, paths []string) error {
-	fake.defaultSpace = append([]string{}, paths...)
-	fake.userSpace = append([]string{}, paths...)
-	return nil
-}
-
-func (fake *fakeRoleSettings) SetRoleSessionSSHUserSpaces(_ context.Context, _, _ string, paths []string) error {
-	fake.userSpace = append([]string{}, paths...)
 	return nil
 }
 
@@ -464,18 +417,6 @@ func (adapter testMonoQueue) RecallQueuedInput(_ context.Context, sessionID stri
 // ── workspaceunit 的测试内形状适配器（与 boot/mono_workspace_adapter.go 同构）─────
 type testMonoWorkspaceCatalog struct{ owner *workspaceapp.Application }
 
-func (adapter testMonoWorkspaceCatalog) WorkspaceEnvironments(_ context.Context, projectID string) ([]model.WorkspaceEnvironmentInfo, string, error) {
-	return adapter.owner.WorkspaceEnvironments(projectID)
-}
-func (adapter testMonoWorkspaceCatalog) SetWorkspaceEnvironment(_ context.Context, projectID, name string, change model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error) {
-	return adapter.owner.SetWorkspaceEnvironment(projectID, name, change)
-}
-func (adapter testMonoWorkspaceCatalog) DeleteWorkspaceEnvironment(_ context.Context, projectID, name string) error {
-	return adapter.owner.DeleteWorkspaceEnvironment(projectID, name)
-}
-func (adapter testMonoWorkspaceCatalog) SetDefaultWorkspaceEnvironment(_ context.Context, projectID, name string) error {
-	return adapter.owner.SetDefaultWorkspaceEnvironment(projectID, name)
-}
 func (adapter testMonoWorkspaceCatalog) WorkspaceGitRepos(_ context.Context) (dto.GitReposResult, error) {
 	return adapter.owner.WorkspaceGitRepos()
 }
@@ -525,41 +466,11 @@ func (adapter testMonoWorkspaceActions) WriteFile(_ context.Context, relPath, co
 // ── role/workitem/subagent/toolrecord/roleunit 的测试内形状适配器 ──────────────
 type testMonoRoleSettings struct{ owner *policy.RoleApplication }
 
-func (adapter testMonoRoleSettings) RolePermissionVector(_ context.Context, sessionID, role string) ([]string, error) {
-	return adapter.owner.RolePermissionVector(sessionID, role)
-}
-func (adapter testMonoRoleSettings) SetRolePermissionVector(_ context.Context, sessionID, role string, vector []string) error {
-	return adapter.owner.SetRolePermissionVector(sessionID, role, vector)
-}
-func (adapter testMonoRoleSettings) RoleDefaultVector(_ context.Context, sessionID, role string) ([]string, bool, error) {
-	return adapter.owner.RoleDefaultVector(sessionID, role)
-}
-func (adapter testMonoRoleSettings) SetRoleDefaultVector(_ context.Context, sessionID, role string, vector []string) error {
-	return adapter.owner.SetRoleDefaultVector(sessionID, role, vector)
-}
 func (adapter testMonoRoleSettings) RoleAccount(_ context.Context, sessionID, role string) (string, bool, error) {
 	return adapter.owner.RoleAccount(sessionID, role)
 }
 func (adapter testMonoRoleSettings) SetRoleAccount(_ context.Context, sessionID, role, account string) error {
 	return adapter.owner.SetRoleAccount(sessionID, role, account)
-}
-func (adapter testMonoRoleSettings) RoleInheritMainAgent(_ context.Context, sessionID, role string) (bool, error) {
-	return adapter.owner.RoleInheritMainAgent(sessionID, role)
-}
-func (adapter testMonoRoleSettings) SetRoleInheritMainAgent(_ context.Context, sessionID, role string, inherit bool) error {
-	return adapter.owner.SetRoleInheritMainAgent(sessionID, role, inherit)
-}
-func (adapter testMonoRoleSettings) RoleSSHUserSpaces(_ context.Context, sessionID, role string) ([]string, error) {
-	return adapter.owner.RoleSSHUserSpaces(sessionID, role)
-}
-func (adapter testMonoRoleSettings) RoleDefaultSSHUserSpaces(_ context.Context, sessionID, role string) ([]string, error) {
-	return adapter.owner.RoleDefaultSSHUserSpaces(sessionID, role)
-}
-func (adapter testMonoRoleSettings) SetRoleSSHUserSpaces(_ context.Context, sessionID, role string, paths []string) error {
-	return adapter.owner.SetRoleSSHUserSpaces(sessionID, role, paths)
-}
-func (adapter testMonoRoleSettings) SetRoleSessionSSHUserSpaces(_ context.Context, sessionID, role string, paths []string) error {
-	return adapter.owner.SetRoleSessionSSHUserSpaces(sessionID, role, paths)
 }
 
 type testMonoWorkItems struct {
