@@ -30,9 +30,9 @@ export function buildScheduledTaskSpec(fields) {
   // 会话绑定面板上不编辑：编辑既有任务时把原值原样带回（改个名字不该顺手
   // 把 API 侧设的绑定清掉）。新建路径这一格恒为空 = 默认新建会话。
   const sessionId = String(fields?.sessionId ?? "").trim();
-  // 装配：权限档位（空 = 后端默认 full access）与插件集合（空 = 继承宿主
-  // 当前激活插件）。两个都原样交给后端归一与校验，前端不替它猜。
-  const permissionTier = String(fields?.permissionTier ?? "").trim();
+  // 装配：权限模式（空 = 后端默认 confirm：后台没人能点审批）与插件集合（空 =
+  // 继承宿主当前激活插件）。两个都原样交给后端归一与校验，前端不替它猜。
+  const permissionProfile = String(fields?.permissionProfile ?? "").trim();
   const plugins = normalizePluginList(fields?.plugins);
   // 执行参数：思考强度（provider wire 词表）与循环次数。**留空 = 不声明**，由后端
   // 落成默认参数（默认档位的两条读数）——前端不替它猜默认值，两个入口（新建/编辑）
@@ -52,7 +52,7 @@ export function buildScheduledTaskSpec(fields) {
         name, kind: "prompt",
         interval: 0, periodUnit: "", periodValue: 0, startClock: "", startWeekday: 0,
         runAt: parsed.toISOString(), command: "", prompt, sessionId, workspaceId,
-        permissionTier, plugins, reasoningEffort, loopLimit, enabled: true
+        permissionProfile, plugins, reasoningEffort, loopLimit, enabled: true
       }
     };
   }
@@ -87,7 +87,7 @@ export function buildScheduledTaskSpec(fields) {
       runAt: null, // 见文件头：空串会让 Wails 的参数反序列化当场失败
       command: "", prompt, sessionId,
       workspaceId,
-      permissionTier, plugins, reasoningEffort, loopLimit,
+      permissionProfile, plugins, reasoningEffort, loopLimit,
       enabled: Boolean(fields?.enabled)
     }
   };
@@ -145,7 +145,7 @@ export function scheduledTaskFormFields(task) {
     enabled: value.enabled !== false,
     workspaceId: typeof value.workspace_id === "string" ? value.workspace_id.trim() : "",
     sessionId: typeof value.session_id === "string" ? value.session_id.trim() : "",
-    permissionTier: typeof value.permission_tier === "string" ? value.permission_tier.trim() : "",
+    permissionProfile: typeof value.permission_profile === "string" ? value.permission_profile.trim() : "",
     plugins: normalizePluginList(value.plugins),
     // 执行参数：任务里存的一定是触发时真正要用的两条（缺省已由后端落成默认档位的
     // 读数），所以编辑态照实填回表单；数字控件的值是字符串。

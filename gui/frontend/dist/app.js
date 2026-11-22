@@ -31,6 +31,8 @@ import { createEmbedThemeRelay } from "./embed-theme.js";
 import { createTrajectoryView } from "./trajectory-view.js";
 import { buildTrajectory, durableMessageCount } from "./trajectory.js";
 import { createComposerKnobs, REASONING_EFFORT_LEVELS, REASONING_EFFORT_LABELS } from "./composer-knobs.js";
+// 权限 v2 四模式的纯计算口径（顺序 / 当前态 / 目录标签 / 开关适用性）。
+import { currentProfile, desktopToggleAppliesTo, isValidProfile, profileHint, profileOptions } from "./permission-profile.js";
 import { approvalRiskLabel } from "./interaction-risk.js";
 import { conversationRenderSignature } from "./conversation-view.js";
 import { approvalCardHtml, approvalCardMissingHtml, executionSectionHtml } from "./interaction-card.js";
@@ -193,6 +195,8 @@ const elements = Object.fromEntries([
   "composer-file-refs", "file-button", "composer-file-picker", "composer-file-close", "composer-file-search", "composer-file-results",
   // 图片附件（拖拽 / 粘贴）：缩略图条（不打开的预览）。
   "composer-attachments",
+  // 权限 v2 S4b：四模式单选 + 「允许操作电脑」收窄开关。
+  "perm-profile-group", "allow-desktop",
   "load-history", "latest-history", "interaction-modal", "interaction-risk", "interaction-title",
   "new-session-modal", "new-session-close", "new-session-task", "new-session-workspace", "new-session-back", "new-session-workspace-list", "new-session-pick-folder", "new-session-step-1", "new-session-step-2", "new-project-drafts", "new-project-create",
   "interaction-question", "interaction-preview", "interaction-diff", "interaction-options",
@@ -721,7 +725,7 @@ const client = createGUIClient({
     // 权威快照已经包含全部正文；丢弃 cadence 中尚未提交的旧帧，避免基线之后
     // 又被一帧更旧的流式快照覆盖。
     streamCadence.reset();
-    // 「工具名 → 权限组」目录随快照整份下发（进程级，与 permission_tiers 同层）：
+    // 「工具名 → 权限组」目录随快照整份下发（进程级，与 permission_profiles 同层）：
     // 每次快照重设一次（幂等），工具图标的权限组判定全靠它（tool-permission-icon.js）。
     setToolPermissionGroups(snapshot?.runtime?.tool_permission_groups);
     // 视图会话切换 = Bridge 重建订阅：宿主侧 ack 游标随新订阅从 0 重计，
@@ -2902,11 +2906,47 @@ function renderRuntime(runtime) {
   // composer 两条独立拉条的权威读数（缺字段的旧投影/冷加载空 runtime 由组件自己忽略）。
   composerKnobs.setReasoningEffort(runtime.reasoning_effort);
   composerKnobs.setLoopLimit(runtime.loop_limit);
+  renderPermissionControls(runtime);
 }
 
-// 权限 v2 S3c（2026-11-22）：角色权限面板与主代理权限向量芯片已退场——界面上的
-// 向量标签表 / 三态渲染 / lint 不再存在（判定收敛到声明 + 两旋钮，见
-// docs/arch/permission-model-v2.md）。S4 会在同一位置换成四模式单选。
+// 权限 v2 S4b（2026-11-22）：S3c 移走权限芯片后，这里换成**四模式单选** +
+// 「允许操作电脑」收窄开关。三件事都从快照投影取值，前端不维护第二份判据：
+//   - 选中态 ← runtime.permission_profile（模块层 currentProfile 负责 fail-closed）；
+//   - 选项标签/说明 ← runtime.permission_profiles（后端目录，前端不写死中文名）；
+//   - 开关 checked ← runtime.allow_desktop（缺字段 = false）。
+// 开关**始终可编辑**：只有 full 模式下它才真的影响桌面效果，但用户需要知道
+// "完全访问是否包含操作电脑"，所以不按模式隐藏/禁用（只给一个 is-inactive 观感）。
+// 计划模式提示是静态文案（S4b.3），只按当前模式显隐，不新增后端调用。
+function renderPermissionControls(runtime) {
+  const group = elements["perm-profile-group"];
+  if (group) {
+    group.innerHTML = profileOptions(runtime).map(option => {
+      // title 用后端目录的 description（缺失时退回 label）；前端不补自造说明。
+      const hint = profileHint(option.id, runtime) || option.label;
+      return `<button type="button" class="perm-profile-chip${option.active ? " is-on" : ""}" role="radio" aria-checked="${String(option.active)}" data-permission-profile="${escapeHtml(option.id)}" title="${escapeHtml(hint)}">${escapeHtml(option.short)}</button>`;
+    }).join("");
+  }
+  const toggle = elements["allow-desktop"];
+  if (toggle) {
+    toggle.checked = Boolean(runtime?.allow_desktop);
+    // 观感跟随"开关是否真的起作用"，但 disabled 从不设置：其余模式下仍可预先声明。
+    const applies = desktopToggleAppliesTo(currentProfile(runtime));
+    const host = toggle.closest?.(".perm-desktop-toggle");
+    host?.classList.toggle("is-applicable", applies);
+    host?.classList.toggle("is-inactive", !applies);
+  }
+}
+
+// setPermissionChipsDisabled 在切模式请求在途时锁住单选，避免连点产生交错回执；
+// 请求结束后由随后的快照重绘恢复可点。
+function setPermissionChipsDisabled(disabled) {
+  for (const chip of elements["perm-profile-group"]?.querySelectorAll?.("button") || []) {
+    chip.disabled = Boolean(disabled);
+  }
+}
+
+// permissionProfilePending 是"切模式请求在途"的本地闸门（纯 UI，不进快照）。
+let permissionProfilePending = false;
 
 // renderPlugins 渲染左栏「插件 Skill」页的插件列表 + 该插件的 Skill 目录。
 //
@@ -5953,6 +5993,50 @@ elements["new-session-pick-folder"].addEventListener("click", async () => {
 
 elements["runtime-button"].addEventListener("click", openRuntime);
 elements["runtime-close"].addEventListener("click", closeRuntime);
+// 权限 v2 S4b：四模式单选（互斥）。点选走 Bridge.SetPermissionProfile，回执是
+// **真正生效**的模式：先按回执重绘（用户立刻看到结果），随后拉快照对齐服务端事实
+// （唯一事实源仍是快照投影）。切模式请求在途时锁住单选，避免连点交错。
+elements["perm-profile-group"]?.addEventListener("click", async event => {
+  const chip = event.target?.closest?.("[data-permission-profile]");
+  if (!chip || permissionProfilePending || chip.disabled) return;
+  const runtime = client.current()?.runtime || {};
+  const target = String(chip.dataset.permissionProfile || "");
+  if (!isValidProfile(target) || target === currentProfile(runtime)) return;
+  permissionProfilePending = true;
+  setPermissionChipsDisabled(true);
+  try {
+    const effective = await invoke("SetPermissionProfile", target);
+    renderPermissionControls(Object.assign({}, runtime, {
+      permission_profile: isValidProfile(effective) ? effective : target
+    }));
+    await refresh({ scroll: false });
+  } catch (error) {
+    showToast(error);
+  } finally {
+    permissionProfilePending = false;
+    setPermissionChipsDisabled(false);
+  }
+});
+// 「允许操作电脑」是作用在模式之上的收窄开关（不是第五个模式）：切换走
+// Bridge.SetAllowDesktop，回执是真正生效值。失败时把开关拨回快照里的值，界面
+// 不会停在"看起来已开启"。
+elements["allow-desktop"]?.addEventListener("change", async event => {
+  const toggle = event.currentTarget;
+  const wanted = Boolean(toggle.checked);
+  toggle.disabled = true;
+  try {
+    const enabled = await invoke("SetAllowDesktop", wanted);
+    renderPermissionControls(Object.assign({}, client.current()?.runtime || {}, {
+      allow_desktop: Boolean(enabled)
+    }));
+    await refresh({ scroll: false });
+  } catch (error) {
+    showToast(error);
+    renderPermissionControls(client.current()?.runtime || {});
+  } finally {
+    toggle.disabled = false;
+  }
+});
 // 改动弹层（H1）：与审批卡共用同一个渲染器，只是落点不同。
 elements["diff-modal-close"]?.addEventListener("click", closeDiffModal);
 elements["settings-button"].addEventListener("click", openSettings);
@@ -6085,21 +6169,21 @@ function renderScheduledWorkspaceOptions(preferredID) {
 }
 
 // renderScheduledAssemblyOptions 填两格装配选项：
-//   - 权限档位：选项来自快照的 runtime.permission_tiers（后端下发，前端不自造
-//     档位名——两处各写一套就会漂移）。目录为空（裸宿主/测试桩）时不加选项，
-//     提交的档位是空串 = 后端按默认 full access 处理。
+//   - 权限模式：选项来自快照的 runtime.permission_profiles（后端下发，前端不自造
+//     模式名——两处各写一套就会漂移）。目录为空（裸宿主/测试桩）时不加选项，
+//     提交的模式是空串 = 后端按默认 confirm 处理（后台没人能点审批）。
 //   - 插件装配：选项来自快照的 runtime.plugins；多选，空选 = 继承宿主当前激活
 //     插件。默认选中 preferred.plugins（编辑态 = 这条任务自己声明的那几个）。
 function renderScheduledAssemblyOptions(preferred) {
   const runtime = (client.current() || {}).runtime || {};
-  const tierSelect = elements["sched-permission"];
-  if (tierSelect) {
-    const tiers = Array.isArray(runtime.permission_tiers) ? runtime.permission_tiers : [];
-    tierSelect.innerHTML = [`<option value="">（默认：全权）</option>`]
-      .concat(tiers.map(tier => `<option value="${escapeHtml(tier.id)}">${escapeHtml(tier.label || tier.short || tier.id)}</option>`))
+  const profileSelect = elements["sched-permission"];
+  if (profileSelect) {
+    const profiles = Array.isArray(runtime.permission_profiles) ? runtime.permission_profiles : [];
+    profileSelect.innerHTML = [`<option value="">（默认：变更前确认）</option>`]
+      .concat(profiles.map(profile => `<option value="${escapeHtml(profile.id)}">${escapeHtml(profile.label || profile.short || profile.id)}</option>`))
       .join("");
-    const tier = String(preferred?.permissionTier || "");
-    tierSelect.value = tiers.some(item => item.id === tier) ? tier : "";
+    const profile = String(preferred?.permissionProfile || "");
+    profileSelect.value = profiles.some(item => item.id === profile) ? profile : "";
   }
   const pluginSelect = elements["sched-plugins"];
   if (pluginSelect) {
@@ -6169,7 +6253,7 @@ async function submitScheduledTask() {
     // 编辑态把原任务的会话绑定原样带回（面板不编辑它，也不该在保存时清掉）。
     sessionId: editingTaskID ? scheduledTaskByID(editingTaskID)?.session_id || "" : "",
     // 装配：档位空 = 后端默认 full access；插件空 = 继承宿主当前激活插件。
-    permissionTier: elements["sched-permission"]?.value || "",
+    permissionProfile: elements["sched-permission"]?.value || "",
     plugins: [...(elements["sched-plugins"]?.selectedOptions || [])].map(option => option.value),
     // 执行参数：留空 = 不声明（后端按默认档位落默认参数）；取值合法性由后端判。
     reasoningEffort: elements["sched-effort"]?.value || "",
@@ -6368,8 +6452,8 @@ elements["account-add-modal"]?.addEventListener("click", event => {
   if (event.target === elements["account-add-modal"]) closeAccountAdd();
 });
 
-// 权限 v2 S3c：主代理权限向量芯片（perm-toggle / perm-menu）已退场；角色权限面板
-// 与本会话覆盖面板同批删除。S4 会在同一位置换成四模式单选。
+// 权限 v2 S4b：S3c 退场的权限向量芯片 / 角色权限面板不再回来；同一位置现在由
+// renderPermissionControls 画四模式单选 + 「允许操作电脑」开关（见 renderRuntime）。
 
 // ── 左右栏宽度拖拽 ─────────────────────────────────────────
 // ── 左右栏收起（用户需要让会话区占满屏） ────────────────────────────────────

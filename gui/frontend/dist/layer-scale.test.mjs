@@ -175,7 +175,7 @@ test("曾经判反的三处：光标提示在模态之上、toast 最高、悬�
   const nested = layerOf(tokenOfDeclaration(zIndexOf(STYLES, "#role-session-modal")));
   const toast = layerOf(tokenOfDeclaration(zIndexOf(STYLES, ".toast")));
   const menu = layerOf(tokenOfDeclaration(zIndexOf(STYLES, ".session-menu")));
-  const inflow = layerOf(tokenOfDeclaration(zIndexOf(STYLES, ".perm-menu")));
+  const inflow = layerOf(tokenOfDeclaration(zIndexOf(STYLES, ".inline-suggestions")));
 
   assert.ok(tooltip > modal, `光标提示(${tooltip}) 必须在模态(${modal}) 之上：模态里的 title 也要看得见`);
   assert.ok(tooltip > nested, "光标提示也在二级模态之上");
@@ -215,8 +215,8 @@ test("面板骨架：可拖拽接缝 > 顶栏 > 粘性表头 > 内容", () => {
   }
 });
 
-test("就地浮层共用一层：权限菜单 / 输入建议 / composer 选择器 / 队列面板", () => {
-  for (const selector of [".perm-menu", ".inline-suggestions", ".composer-file-picker", ".message-queue-host"]) {
+test("就地浮层共用一层：输入建议 / composer 选择器 / 队列面板", () => {
+  for (const selector of [".inline-suggestions", ".composer-file-picker", ".message-queue-host"]) {
     const token = tokenOfDeclaration(zIndexOf(STYLES, selector));
     assert.equal(token, "--layer-inflow", `${selector} 属于"就地展开的浮层"那一层`);
   }

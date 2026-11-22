@@ -13,7 +13,10 @@
 export const SESSION_RUNTIME_KEYS = Object.freeze([
   "effort",
   "full_access",
-  "permission_tier",
+  // 权限 v2：会话生效的四模式（confirm/auto_high/plan/full）与「允许操作电脑」
+  // 收窄开关。旧档位键已随档位面在 S4a 删除，这里不再登记。
+  "permission_profile",
+  "allow_desktop",
   "tokens",
   "replan",
   "plan",
@@ -45,7 +48,11 @@ export const PROCESS_RUNTIME_KEYS = Object.freeze([
   "provider",
   "account",
   "plugin",
-  "permission_tiers",
+  // 权限 v2：四模式目录（进程级只读原件，前端据此渲染可选列表）；旧档位目录
+  // 键已删除。tool_permission_groups 与它同层（工具图标目录），
+  // 此前漏登会按未知键落到会话桶，这里一并登记。
+  "permission_profiles",
+  "tool_permission_groups",
   "visible_tools",
   "skills",
   "plugins",

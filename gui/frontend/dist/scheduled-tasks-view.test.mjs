@@ -354,41 +354,41 @@ test("restoring form fields tolerates missing or malformed task snapshots", () =
     assert.equal(fields.mode, "period");
     assert.equal(fields.workspaceId, "");
     assert.equal(fields.sessionId, "");
-    assert.equal(fields.permissionTier, "");
+    assert.equal(fields.permissionProfile, "");
     assert.deepEqual(fields.plugins, []);
     assert.match(fields.periodUnit, /^(minute|hour|day|week|month)$/);
   }
   assert.equal(scheduledTaskFormFields({ enabled: false }).enabled, false);
 });
 
-// ── 装配（权限档位 + 插件）───────────────────────────────────────────
-// 任务定义里声明"这次触发用什么权限档位、装配哪些插件"：档位空 = 后端按默认
-// full access 处理（后台跑没人能在审批弹窗上点"同意"），插件空 = 继承宿主当前
+// ── 装配（权限模式 + 插件）───────────────────────────────────────────
+// 任务定义里声明"这次触发用什么权限模式、装配哪些插件"：模式空 = 后端按默认
+// confirm 处理（后台跑没人能在审批弹窗上点"同意"），插件空 = 继承宿主当前
 // 激活插件。前端只负责把选择原样送出去，判据与默认值都在后端一份。
 
-test("carries the permission tier and plugin assembly on both modes", () => {
+test("carries the permission profile and plugin assembly on both modes", () => {
   const period = buildScheduledTaskSpec({
     name: "全权巡检", prompt: "巡检", mode: "period",
     periodValue: "1", periodUnit: "day", anchorNow: true,
-    permissionTier: "full", plugins: ["cad", "docs"]
+    permissionProfile: "full", plugins: ["cad", "docs"]
   }).spec;
-  assert.equal(period.permissionTier, "full");
+  assert.equal(period.permissionProfile, "full");
   assert.deepEqual(period.plugins, ["cad", "docs"]);
 
   const oneShot = buildScheduledTaskSpec({
     name: "定时发布", prompt: "发布", mode: "at",
     runAtValue: "2026-10-08T09:30", now: Date.parse("2026-10-07T10:00:00"),
-    permissionTier: "auto", plugins: ["code"]
+    permissionProfile: "auto_high", plugins: ["code"]
   }).spec;
-  assert.equal(oneShot.permissionTier, "auto");
+  assert.equal(oneShot.permissionProfile, "auto_high");
   assert.deepEqual(oneShot.plugins, ["code"]);
 
-  // 不选：档位空串（后端按 full 处理）、插件空数组（继承宿主）。
+  // 不选：模式空串（后端按 confirm 处理）、插件空数组（继承宿主）。
   const none = buildScheduledTaskSpec({
     name: "默认装配", prompt: "巡检", mode: "period",
     periodValue: "1", periodUnit: "hour"
   }).spec;
-  assert.equal(none.permissionTier, "");
+  assert.equal(none.permissionProfile, "");
   assert.deepEqual(none.plugins, []);
 });
 
@@ -400,13 +400,13 @@ test("normalizePluginList trims, drops blanks and de-duplicates but keeps order"
 
 test("restores the assembly back into form fields (edit leg)", () => {
   const fields = scheduledTaskFormFields(task({
-    kind: "prompt", prompt: "巡检", permission_tier: "edit", plugins: [" cad ", "docs", "cad"]
+    kind: "prompt", prompt: "巡检", permission_profile: "auto_high", plugins: [" cad ", "docs", "cad"]
   }));
-  assert.equal(fields.permissionTier, "edit");
+  assert.equal(fields.permissionProfile, "auto_high");
   assert.deepEqual(fields.plugins, ["cad", "docs"]);
   const { spec, error } = buildScheduledTaskSpec({ ...fields, now: Date.parse("2026-10-07T10:00:00") });
   assert.equal(error, undefined);
-  assert.equal(spec.permissionTier, "edit");
+  assert.equal(spec.permissionProfile, "auto_high");
   assert.deepEqual(spec.plugins, ["cad", "docs"]);
 });
 

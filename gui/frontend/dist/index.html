@@ -211,9 +211,9 @@
           </section>
           <aside class="scheduled-form-section scheduled-form-runtime">
             <div class="scheduled-form-title"><div><strong>运行装配</strong><small>权限、插件与执行参数</small></div></div>
-            <label class="settings-field">权限档位
+            <label class="settings-field">权限模式
               <select id="sched-permission">
-                <option value="">（默认：全权）</option>
+                <option value="">（默认：变更前确认）</option>
               </select>
             </label>
             <label class="settings-field">插件装配
@@ -280,6 +280,14 @@
             <button id="file-button" class="icon-button composer-icon" type="button" title="添加文件引用（工作区相对路径）" aria-label="添加文件引用" aria-haspopup="dialog" aria-expanded="false" data-icon="plus"></button>
             <button id="command-button" class="icon-button composer-icon" type="button" title="命令面板 (Ctrl+K)" aria-label="命令面板 (Ctrl+K)" data-icon="command"></button>
             <button id="runtime-button" class="icon-button composer-icon" type="button" title="运行状态" aria-label="运行状态" data-icon="runtime"></button>
+            <!-- 权限 v2 S4b：四模式互斥单选 + 「允许操作电脑」收窄开关，恢复在 S3c
+                 移走权限芯片的同一位置（composer 工具行）。选项标签来自快照的
+                 permission_profiles 目录，app.js 只做摆位与提交，不写死模式名。 -->
+            <div id="perm-profile-group" class="perm-profiles" role="radiogroup" aria-label="权限模式"></div>
+            <label id="perm-desktop-toggle" class="perm-desktop-toggle" title="完全访问模式下是否允许操作电脑">
+              <input id="allow-desktop" type="checkbox" aria-label="允许操作电脑" />
+              <span>允许操作电脑</span>
+            </label>
           </div>
           <span id="composer-status">READY</span>
           <!-- 思考强度：贴发送键的紧凑控件（推理强度是"这一问想多深"，属于 composer）。
