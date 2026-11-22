@@ -1,6 +1,6 @@
 # 权限模型 v2：两个旋钮 + 路由组自带判据
 
-状态：**部分实施**（S0/S1 已实施；**S2 判定接线已实施**；**S3a 主体层 / 位运算 / 向量层已删除**：2026-11-22，三个本地 checkpoint commit；**S3b 规则表层 / TierVector / Checker 壳 / 提权归属读面已删除**：2026-11-22，四个本地 checkpoint commit；S4 前端、S5 迁移未实施）　决策日期：2026-11-22
+状态：**部分实施**（S0/S1 已实施；**S2 判定接线已实施**；**S3a 主体层 / 位运算 / 向量层已删除**：2026-11-22，三个本地 checkpoint commit；**S3b 规则表层 / TierVector / Checker 壳 / 提权归属读面已删除**：2026-11-22，四个本地 checkpoint commit；**S3c 角色权限面板（权限向量）全链已删除**：2026-11-22；S4 前端、S5 迁移未实施）　决策日期：2026-11-22
 触发：用户裁决「就路由组直接决定权限判据，什么主体啊越复杂越出错。调研 zcode、codex 怎么做的，我们直接抄。当前的权限不是退役而是完全的删除然后替换，做出破坏性的更新。」
 
 ---
@@ -408,8 +408,14 @@ registry.Use(gate.Middleware())
 | **S1 路由重构** | 删中央 Match 表；工具注册自带 `Decl`（按包聚合）；未声明启动期报错；`toolClassOverrides` 与 `ToolKindForGroup` 删除；前端目录由注册面生成 | `TestUndeclaredToolFailsAtStartup` 绿；`TestEveryRegisteredToolHasDecl` 绿；全量 `go build` 三种 tag 绿 |
 | **S2 判定接线** | `Judge` 唯一实现；`deny>ask>allow`；`AlwaysAsk` 三条不可绕过用例；两旋钮矩阵 | §4.2 的 4×6 矩阵全绿；`grep -c "func Judge"` == 1 |
 | **S3 删旧**（✅ S3a/S3b；档位键读面留 S4） | 按 §0.4 分层删：主体层 → 位 → 向量 → 档位 → 规则表 → 提权面；每层编译 + checkpoint | 每层 `go build ./...` 绿；删除台账（文件:行 → 新位置）齐；`grep` 关键词零命中 |
-| **S4 前端** | 四模式单选 + "允许操作电脑"开关；删角色权限面板与两个桥方法；图标按新组集合 | `node --test` 全绿；wiring 守卫绿；真机点选四模式行为与矩阵一致 |
-| **S5 文档与迁移** | `agent-permission-subjects.md` 整份替换；README/release notes 破坏性说明；旧配置告警实测 | 文档链接检查；用旧配置启动一次，确认"忽略 + 告警一次" |
+| **S4 前端 + 档位→模式** | 四模式单选（`confirm` / `auto_high` / `plan` / `full`，显示顺序**非升序**：plan 排在 auto_high 之后，因为 plan 的读更宽、写更严）+「允许操作电脑」收窄开关 + 计划模式产品入口；档位层（`DefaultPermissionTiers`、`SetPermissionTier` 写面、`switch.permission_tier` 桥面、前端档位芯片）整体替换为 profile；旧档位值只留**读时映射**（`defaultpolicy.MigrateLegacyTier`） | `node --test` 全绿；wiring 守卫绿；真机点选四模式行为与 §4.2 矩阵一致；旧档位会话读出新模式且不回写错误值 |
+| **S5 文档与迁移** | `agent-permission-subjects.md` 整份替换；README/release notes 破坏性说明；旧配置告警实测；读到的旧档位值写回 profile | 文档链接检查；用旧配置启动一次，确认"忽略 + 告警一次" |
+
+> **Desktop 与「允许操作电脑」的边界（S4 必读）**：上游沙箱允许表里 `workspace_write` 只含
+> `FSRead|FSWrite|Proc`，`Desktop` **只有 `full_access` 才含**。因此"允许操作电脑"不是第五个
+> profile，而是作用在模式之上的**收窄开关**：关掉时宿主在 Judge 之前把 `Effect&Desktop != 0`
+> 的调用直接拒绝（与 `delegatedDenyAsk` 同层，属宿主策略，不改上游判定）。四个 profile 始终
+> 是上游 `AllModes()` 的四项，下游不得自造第五个名字。
 
 ### 4.2 新增测试设置
 
@@ -466,10 +472,10 @@ registry.Use(gate.Middleware())
 | `backend/limit/policy/permission_inherit/vector/tier` 相关（若存在同包副本） | **删** | 与 registry 侧重复，只留一处 |
 | `test/permission_config_test.go` | **改写** ✅ S2 部分（删 root 逐工具表/bash 白名单用例；被委派面改按 mandate 断言；配置键换代与告警留 S5） | 配置键换代；加"旧键忽略 + 告警一次"断言 |
 | `test/tool_meta_declaration_test.go` | **升级** ⏳ S5（S1 已落地启动期校验，测试作为双保险保留） | 从"测试期扫未分封"改为"启动期必定失败"的守门（保留测试作为双保险） |
-| `gui/frontend/dist/role-settings.test.mjs` | **删** | 角色权限面板退场 |
+| `gui/frontend/dist/role-settings.test.mjs` | **删** ✅ S3c | 角色权限面板退场（同批删 `role-permission-board.test.mjs`） |
 | `gui/frontend/dist/permission-tier.test.mjs` | **改写** ⏳ S4 | 改名 `permission-profile.test.mjs`；断言四模式**不是**升序、互斥 |
 | `gui/frontend/dist/tool-permission-icon.test.mjs` | **改写** ⏳ S4 | 组集合 9→6；图标表跟着换 |
-| `gui/dot_wiring_test.go`、`test/driver_ports_grade_test.go` | **保留 + 同步** ⏳ S3/S4 | 桥方法与端口台账跟着删改 |
+| `gui/dot_wiring_test.go`、`test/driver_ports_grade_test.go` | **保留 + 同步** ✅ S3c（端口台账 12→2 方法） | 桥方法与端口台账跟着删改 |
 
 ### 4.4 成本估算（实测标定）
 

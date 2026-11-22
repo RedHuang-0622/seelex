@@ -24,6 +24,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin/visibility"
 	"github.com/RedHuang-0622/seelex/backend/engine/schedule"
 	"github.com/RedHuang-0622/seelex/backend/limit/gate"
+	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"github.com/RedHuang-0622/seelex/backend/limit/sandbox"
 	subagentsession "github.com/RedHuang-0622/seelex/backend/multiagent/subagent"
 	"github.com/RedHuang-0622/seelex/backend/tool/fork"
@@ -111,7 +112,10 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		sandboxRunner:      toolreg.NewSandboxRunnerPort(sandboxManager),
 		tasks:              task.NewTaskRegistry(),
 		// 定时任务定义走**全局** JSONL（与项目/会话存储分开；空路径 = 不持久化）。
-		scheduler:           schedule.NewStateWithStore(storeschedule.NewFileStore(cfg.ScheduledTasksPath)),
+		// 旧档位记录的映射由装配处注入（唯一实现在 backend/limit/policy）：调度器
+		// 不反向依赖权限域。
+		scheduler: schedule.NewStateWithStore(storeschedule.NewFileStore(cfg.ScheduledTasksPath)).
+			WithProfileResolver(policy.ResolveProfileValue),
 		toolEvents:          subagentsession.NewToolEventState(),
 		subagentLiveWindow:  cfg.SubagentLiveWindow,
 		toolCallTimeout:     cfg.ToolCallTimeout,

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
@@ -54,7 +55,9 @@ func newSchedulerTestStateWithStore(t *testing.T, store contract.ScheduledTaskPe
 		schedulerTick = oldTick
 		minScheduledInterval = oldMin
 	})
-	return NewStateWithStore(store)
+	// 装配处注入的旧档位映射（生产路径在 backend/engine/assemble 注入；测试
+	// 夹具直接给同一份实现，保证"旧记录只有 permission_tier"的用例走真实映射）。
+	return NewStateWithStore(store).WithProfileResolver(policy.ResolveProfileValue)
 }
 
 // okPromptExecutor 是"总是成功"的提示词执行器桩（落点会话号由调用方给）。
@@ -413,9 +416,9 @@ func TestScheduledPromptTaskDelegatesToExecutor(t *testing.T) {
 	if gotTask.Prompt != "每隔一小时检查发布状态" || gotTask.SessionID != "sess_main" || gotTask.WorkspaceID != "ws_1" {
 		t.Fatalf("executor 收到的任务定义不对：%+v", gotTask)
 	}
-	// 装配随定义一起交给执行器（归一后的档位与插件）。
-	if gotTask.PermissionTier != dto.PermissionTierFull {
-		t.Fatalf("执行器收到的权限档位 = %q，want full（空档位的默认）", gotTask.PermissionTier)
+	// 装配随定义一起交给执行器（归一后的模式与插件）。
+	if gotTask.PermissionProfile != string(dto.PermissionProfileConfirm) {
+		t.Fatalf("执行器收到的权限模式 = %q，want confirm（空值的默认）", gotTask.PermissionProfile)
 	}
 	if status.LastResult != "submitted" {
 		t.Fatalf("last result = %q, want executor return", status.LastResult)
@@ -559,21 +562,21 @@ func TestScheduledTaskAssemblyDefaultsAndValidation(t *testing.T) {
 	defer state.Stop()
 	state.SetPromptExecutor(okPromptExecutor("ok"))
 
-	// 空装配：档位落 full，插件留空。
+	// 空装配：模式落 confirm，插件留空。
 	created, err := state.Schedule(context.Background(), ScheduledTaskSpec{
 		Name: "默认装配", Kind: ScheduledTaskPrompt, Prompt: "P", Interval: time.Hour, Enabled: true,
 	})
 	if err != nil {
 		t.Fatalf("Schedule: %v", err)
 	}
-	if created.PermissionTier != dto.PermissionTierFull {
-		t.Fatalf("空档位没有落成默认 full：%+v", created)
+	if created.PermissionProfile != string(dto.PermissionProfileConfirm) {
+		t.Fatalf("空模式没有落成默认 confirm：%+v", created)
 	}
 	if len(created.Plugins) != 0 {
 		t.Fatalf("空插件声明不该变成集合：%+v", created.Plugins)
 	}
 
-	// 显式装配：档位 + 插件（去空白）进快照。
+	// 显式装配：旧档位经唯一映射折算成模式 + 插件（去空白）进快照。
 	assembled, err := state.Update(context.Background(), created.ID, ScheduledTaskSpec{
 		Name: "显式装配", Kind: ScheduledTaskPrompt, Prompt: "P", Interval: time.Hour, Enabled: true,
 		PermissionTier: dto.PermissionTierEdit,
@@ -582,8 +585,8 @@ func TestScheduledTaskAssemblyDefaultsAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if assembled.PermissionTier != dto.PermissionTierEdit {
-		t.Fatalf("显式档位没有生效：%+v", assembled)
+	if assembled.PermissionProfile != string(dto.PermissionProfileAutoHigh) {
+		t.Fatalf("显式旧档位 edit 没有折成 auto_high：%+v", assembled)
 	}
 	if len(assembled.Plugins) != 2 || assembled.Plugins[0] != "cad" || assembled.Plugins[1] != "docs" {
 		t.Fatalf("插件装配没有归一进快照：%+v", assembled.Plugins)
@@ -599,7 +602,7 @@ func TestScheduledTaskAssemblyDefaultsAndValidation(t *testing.T) {
 		name string
 		spec ScheduledTaskSpec
 	}{
-		{"未知权限档位", ScheduledTaskSpec{PermissionTier: "root"}},
+		{"未知权限模式", ScheduledTaskSpec{PermissionProfile: "root"}},
 		{"插件重复声明", ScheduledTaskSpec{Plugins: []string{"cad", "cad"}}},
 		{"插件超过上限", ScheduledTaskSpec{Plugins: repeatNames(dto.MaxPluginsPerRole + 1)}},
 	}
@@ -607,7 +610,7 @@ func TestScheduledTaskAssemblyDefaultsAndValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := ScheduledTaskSpec{
 				Name: "非法装配", Kind: ScheduledTaskPrompt, Prompt: "P", Interval: time.Hour, Enabled: true,
-				PermissionTier: tc.spec.PermissionTier, Plugins: tc.spec.Plugins,
+				PermissionProfile: tc.spec.PermissionProfile, Plugins: tc.spec.Plugins,
 			}
 			if _, err := state.Schedule(context.Background(), spec); err == nil {
 				t.Fatalf("非法装配被接受：%+v", spec)
@@ -670,6 +673,138 @@ func TestScheduledTaskDisabledDoesNotRun(t *testing.T) {
 		if status.ID == created.ID && status.RunCount != 0 {
 			t.Fatalf("disabled task ran: %+v", status)
 		}
+	}
+}
+
+// TestScheduledTaskRunNowFiresAheadOfSchedule 钉住 run_now 的语义：它只改
+// "什么时候跑"（把这条任务的到期时刻拉到当前），执行与回写仍由既有的 tick +
+// executeTask 完成——不存在第二条"手动执行"路径。
+func TestScheduledTaskRunNowFiresAheadOfSchedule(t *testing.T) {
+	state := newSchedulerTestState(t)
+	defer state.Stop()
+	if err := state.RegisterCommand(helperCommand(t, t.TempDir())); err != nil {
+		t.Fatal(err)
+	}
+	created, err := state.Schedule(context.Background(), ScheduledTaskSpec{
+		Name: "立即运行", Kind: ScheduledTaskCommand, Command: "helper",
+		Interval: time.Hour, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.RunNow(created.ID); err != nil {
+		t.Fatal(err)
+	}
+	status := waitForStatus(t, state, created.ID, func(s ScheduledTaskStatus) bool {
+		return s.RunCount == 1 && !s.Running
+	})
+	if status.LastStatus != scheduledStatusOK {
+		t.Fatalf("run_now 的执行结果 = %q（want ok）: %+v", status.LastStatus, status)
+	}
+	// 周期任务的排期由同一次回写按定义重算（下一次仍是一小时后，不是"接着每秒跑"）。
+	if status.NextRunAt.IsZero() || time.Until(status.NextRunAt) < 30*time.Minute {
+		t.Fatalf("run_now 之后的下次运行时间没按定义重算: %+v", status.NextRunAt)
+	}
+}
+
+// TestScheduledTaskRunNowRejectsUnrunnableStates 钉住 run_now 的三条显式拒绝：
+// 空 ID / 不存在 / 已停用（停用态不进 tick 的到期扫描）；运行中的防重叠由
+// tick 的 running 标志兜底。
+func TestScheduledTaskRunNowRejectsUnrunnableStates(t *testing.T) {
+	state := newSchedulerTestState(t)
+	defer state.Stop()
+	if err := state.RegisterCommand(helperCommand(t, t.TempDir())); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.RunNow("  "); err == nil {
+		t.Fatal("空 ID 必须报错")
+	}
+	if err := state.RunNow("sched_missing"); err == nil {
+		t.Fatal("不存在的任务必须报错")
+	}
+	disabled, err := state.Schedule(context.Background(), ScheduledTaskSpec{
+		Name: "停用任务", Kind: ScheduledTaskCommand, Command: "helper",
+		Interval: time.Hour, Enabled: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.RunNow(disabled.ID); err == nil || !containsText(err.Error(), "停用") {
+		t.Fatalf("停用任务 run_now 必须显式拒绝并说明原因: %v", err)
+	}
+}
+
+// TestScheduledSessionModeNormalization 钉住任务定义的**落点模式**（session_mode）：
+// 词表封闭、默认 new_session、旧定义（只给 SessionID）按 continue_task 兼容，
+// 以及"模式与目标会话"这一对的合法性只有一处判据。
+func TestScheduledSessionModeNormalization(t *testing.T) {
+	state := newSchedulerTestState(t)
+	defer state.Stop()
+	state.SetPromptExecutor(okPromptExecutor("done"))
+	base := ScheduledTaskSpec{Name: "落点模式", Kind: ScheduledTaskPrompt, Prompt: "p", Interval: time.Hour, Enabled: true}
+
+	created, err := state.Schedule(context.Background(), base)
+	if err != nil {
+		t.Fatalf("默认定义被拒: %v", err)
+	}
+	var fresh ScheduledTaskStatus
+	for _, status := range state.Snapshot() {
+		if status.ID == created.ID {
+			fresh = status
+		}
+	}
+	if fresh.SessionMode != string(dto.ScheduledSessionModeNew) || fresh.TargetSessionID != "" {
+		t.Fatalf("默认模式 = %q / target %q（want new_session / 空）", fresh.SessionMode, fresh.TargetSessionID)
+	}
+
+	// 旧定义（只有 SessionID，没有 session_mode）：语义等同"继续这条会话"，
+	// 归一后 TargetSessionID 必须被填上，执行面才只有一条判据。
+	legacySpec := base
+	legacySpec.SessionID = "sess-legacy"
+	legacy, err := state.Schedule(context.Background(), legacySpec)
+	if err != nil {
+		t.Fatalf("旧定义被拒: %v", err)
+	}
+	if legacy.SessionMode != string(dto.ScheduledSessionModeContinue) || legacy.TargetSessionID != "sess-legacy" {
+		t.Fatalf("旧定义归一 = %q / %q（want continue_task / sess-legacy）", legacy.SessionMode, legacy.TargetSessionID)
+	}
+
+	// continue_task + target_session_id：合法，状态带上两格。
+	continueSpec := base
+	continueSpec.SessionMode = string(dto.ScheduledSessionModeContinue)
+	continueSpec.TargetSessionID = "sess-target"
+	continued, err := state.Schedule(context.Background(), continueSpec)
+	if err != nil {
+		t.Fatalf("continue_task 被拒: %v", err)
+	}
+	if continued.SessionMode != string(dto.ScheduledSessionModeContinue) || continued.TargetSessionID != "sess-target" {
+		t.Fatalf("continue_task 状态 = %q / %q", continued.SessionMode, continued.TargetSessionID)
+	}
+
+	rejected := []struct {
+		name string
+		spec ScheduledTaskSpec
+	}{
+		{"未知模式", ScheduledTaskSpec{SessionMode: "reuse"}},
+		{"continue_task 缺目标会话", ScheduledTaskSpec{SessionMode: string(dto.ScheduledSessionModeContinue)}},
+		{"new_session 却给了显式会话", ScheduledTaskSpec{
+			SessionMode: string(dto.ScheduledSessionModeNew), SessionID: "sess-legacy",
+		}},
+		{"目标会话两格冲突", ScheduledTaskSpec{
+			SessionMode:     string(dto.ScheduledSessionModeContinue),
+			TargetSessionID: "sess-a", SessionID: "sess-b",
+		}},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := base
+			spec.SessionMode = tc.spec.SessionMode
+			spec.TargetSessionID = tc.spec.TargetSessionID
+			spec.SessionID = tc.spec.SessionID
+			if _, err := state.Schedule(context.Background(), spec); err == nil {
+				t.Fatalf("非法落点被接受: %+v", spec)
+			}
+		})
 	}
 }
 

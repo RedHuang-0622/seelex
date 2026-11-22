@@ -35,29 +35,36 @@ func TestParseFrontendMode(t *testing.T) {
 	}
 }
 
-func TestParsePermissionMode(t *testing.T) {
+func TestParsePermissionProfile(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		input string
 		want  string
 	}{
-		{input: "manual", want: dto.PermissionTierManual},
-		{input: "edit", want: dto.PermissionTierEdit},
-		{input: " AUTO ", want: dto.PermissionTierAuto},
-		{input: "full", want: dto.PermissionTierFull},
-		// 旧别名：full_access → full 档。
-		{input: " FULL_ACCESS ", want: dto.PermissionTierFull},
+		// 四模式：唯一产品词表。
+		{input: "confirm", want: string(dto.PermissionProfileConfirm)},
+		{input: "auto_high", want: string(dto.PermissionProfileAutoHigh)},
+		{input: "plan", want: string(dto.PermissionProfilePlan)},
+		{input: "full", want: string(dto.PermissionProfileFull)},
+		// 旧档位：只留读时映射（manual→confirm / edit,auto→auto_high / full→full）。
+		{input: "manual", want: string(dto.PermissionProfileConfirm)},
+		{input: "edit", want: string(dto.PermissionProfileAutoHigh)},
+		{input: " AUTO ", want: string(dto.PermissionProfileAutoHigh)},
+		// 旧别名：full_access → full。
+		{input: " FULL_ACCESS ", want: string(dto.PermissionProfileFull)},
+		// 空 = 最保守一档。
+		{input: "  ", want: string(dto.PermissionProfileConfirm)},
 	} {
-		got, err := startup.ParsePermissionMode(test.input)
+		got, err := startup.ParsePermissionProfile(test.input)
 		if err != nil {
-			t.Fatalf("startup.ParsePermissionMode(%q): %v", test.input, err)
+			t.Fatalf("startup.ParsePermissionProfile(%q): %v", test.input, err)
 		}
 		if got != test.want {
-			t.Fatalf("startup.ParsePermissionMode(%q) = %q, want %q", test.input, got, test.want)
+			t.Fatalf("startup.ParsePermissionProfile(%q) = %q, want %q", test.input, got, test.want)
 		}
 	}
-	if _, err := startup.ParsePermissionMode("unsafe"); err == nil {
-		t.Fatal("ParsePermissionMode accepted an unsupported permission mode")
+	if _, err := startup.ParsePermissionProfile("unsafe"); err == nil {
+		t.Fatal("ParsePermissionProfile accepted an unsupported permission profile")
 	}
 }
 
@@ -73,8 +80,8 @@ func TestReleaseVersionIsNotStale(t *testing.T) {
 
 func TestSafeFlagDefaults(t *testing.T) {
 	t.Parallel()
-	if got := flag.Lookup("permission").DefValue; got != "manual" {
-		t.Fatalf("permission default = %q, want manual", got)
+	if got := flag.Lookup("permission").DefValue; got != "confirm" {
+		t.Fatalf("permission default = %q, want confirm（最保守一档）", got)
 	}
 	if got := flag.Lookup("frontend").DefValue; got != "tui" {
 		t.Fatalf("frontend default = %q, want tui", got)
@@ -85,7 +92,7 @@ type permissionRuntimeRecorder struct {
 	config     toolspermission.PermissionConfig
 	handler    toolspermission.ApprovalHandler
 	fullAccess []bool
-	tiers      []string
+	profiles   []string
 }
 
 func (runtime *permissionRuntimeRecorder) SetPermissionConfig(
@@ -100,8 +107,8 @@ func (runtime *permissionRuntimeRecorder) SetFullAccess(on bool) {
 	runtime.fullAccess = append(runtime.fullAccess, on)
 }
 
-func (runtime *permissionRuntimeRecorder) SetPermissionTierFor(_ string, tier string) error {
-	runtime.tiers = append(runtime.tiers, tier)
+func (runtime *permissionRuntimeRecorder) SetPermissionProfileFor(_ string, profile string) error {
+	runtime.profiles = append(runtime.profiles, profile)
 	return nil
 }
 
@@ -120,8 +127,8 @@ func TestFullAccessStartupKeepsManualPermissionBaseline(t *testing.T) {
 	if runtime.handler == nil {
 		t.Fatal("full-access startup discarded the manual approval bridge")
 	}
-	// 旧的 -permission full_access 现在落到 full 档（进程级默认）。
-	if len(runtime.tiers) != 1 || runtime.tiers[0] != dto.PermissionTierFull {
-		t.Fatalf("full-access startup tiers = %#v, want [full]", runtime.tiers)
+	// 旧的 -permission full_access 现在落到 full 模式（进程级默认）。
+	if len(runtime.profiles) != 1 || runtime.profiles[0] != string(dto.PermissionProfileFull) {
+		t.Fatalf("full-access startup profiles = %#v, want [full]", runtime.profiles)
 	}
 }

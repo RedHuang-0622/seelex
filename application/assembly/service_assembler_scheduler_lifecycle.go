@@ -44,6 +44,7 @@ func (service *Service) assembleSchedulerApplications() {
 		},
 		PersistProfile:     service.persistPermissionProfile,
 		ApplyStoredProfile: service.applyStoredPermissionProfile,
+		LegacyProfile:      service.permissionLegacyProfile,
 		SetLoopLimit: func(sessionID string, limit int) error {
 			pinner, ok := service.Deps.Engine.(contract.SessionLoopLimitPort)
 			if !ok {

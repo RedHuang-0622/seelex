@@ -179,7 +179,7 @@ func (state *PermissionGate) modeFor(sessionID string) defaultpolicy.Mode {
 		}
 		return defaultpolicy.ModeConfirm
 	}
-	return policy.ProfileForLegacyTierMode(state.PermissionProfileFor(sessionID))
+	return policy.ProfileValueMode(state.PermissionProfileFor(sessionID))
 }
 
 // knobsFor 回答"这次调用按哪两个旋钮判"：

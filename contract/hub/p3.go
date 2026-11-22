@@ -19,7 +19,7 @@ const (
 	PolicyOpSetRoleAccount          = "role.set_account"
 	// PolicyOpEffectivePermissionProfile 是只读生效模式查询（v28）。
 	//
-	// 权限 v2 M3 是**破坏性替换**（已删除旧 op）：`switch.permission_tier` /
+	// 权限 v2 S4a 是**破坏性替换**（已删除旧 op）：`switch.permission_tier` /
 	// `session.effective_permission_tier` 已从契约表消失，旧驱动发旧 op 会在这里
 	// 得到 unknown policy op，而不是被静默折算成 confirm。
 	PolicyOpEffectivePermissionProfile = "session.effective_permission_profile"

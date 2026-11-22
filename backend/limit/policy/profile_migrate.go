@@ -39,6 +39,18 @@ func ProfileForLegacyTierMode(tier string) defaultpolicy.Mode {
 	return mode
 }
 
+// ProfileValueMode 把**存储值**（四模式 id 或旧档位名）折成上游 Mode：
+// 四模式原样、旧档位经 ProfileForLegacyTierMode、未知/空 fail-closed 到 confirm。
+//
+// 判定门在未注入模式读面时用它读自己的会话槽（槽里可能是旧持久化值）。
+func ProfileValueMode(value string) defaultpolicy.Mode {
+	trimmed := strings.ToLower(strings.TrimSpace(value))
+	if dto.ValidPermissionProfile(trimmed) {
+		return defaultpolicy.Mode(trimmed)
+	}
+	return ProfileForLegacyTierMode(trimmed)
+}
+
 // ResolveProfileValue 把一个持久化/用户输入值折成四模式 id：
 //   - 空 → confirm（fail-closed 的最保守一档）；
 //   - 已是四模式 id → 原样（小写、去空白）；

@@ -50,9 +50,9 @@ func TestStartScheduledSessionCreatesNewSessionInWorkspace(t *testing.T) {
 	if workspaces.bindings[sessionID] != "project-1" {
 		t.Fatalf("新会话没有绑定工作区：bindings=%v", workspaces.bindings)
 	}
-	// 装配：权限档位落到**这个会话**（默认 full access），插件/权限不改进程默认。
-	if got := service.permissionTierForSession(sessionID); got != dto.PermissionTierFull {
-		t.Fatalf("定时会话的权限档位 = %q，want full（任务默认全权）", got)
+	// 装配：权限模式落到**这个会话**（默认 confirm，不再是全权），插件/权限不改进程默认。
+	if got := service.permissionProfileForSession(sessionID); got != string(dto.PermissionProfileConfirm) {
+		t.Fatalf("定时会话的权限模式 = %q，want confirm（任务默认不再是全权）", got)
 	}
 	if err := service.components.lifecycleApplication.WaitForIdle(context.Background()); err != nil {
 		t.Fatalf("定时会话没有回到 idle：%v", err)
@@ -195,7 +195,7 @@ func TestAssembleScheduledRunAppliesTierAndPlugins(t *testing.T) {
 	service.sessionUnitLocked(sessionID)
 	service.ViewMu.Unlock()
 
-	// 空档位（未归一的 spec 直接进来）：按默认 full access 兜住。
+	// 空模式（未归一的 spec 直接进来）：按默认 confirm 兜住。
 	ctx, err := service.components.scheduledRunApplication.AssembleScheduledRun(context.Background(), sessionID, assemble.ScheduledTaskSpec{Plugins: []string{"code"}})
 	if err != nil {
 		t.Fatalf("AssembleScheduledRun: %v", err)
@@ -203,8 +203,8 @@ func TestAssembleScheduledRunAppliesTierAndPlugins(t *testing.T) {
 	if ctx == nil {
 		t.Fatal("装配后必须返回可用的 ctx")
 	}
-	if got := service.permissionTierForSession(sessionID); got != dto.PermissionTierFull {
-		t.Fatalf("空档位没有兜成 full：%q", got)
+	if got := service.permissionProfileForSession(sessionID); got != string(dto.PermissionProfileConfirm) {
+		t.Fatalf("空模式没有兜成 confirm：%q", got)
 	}
 	if got := runtime.PluginAssembly(); len(got) != 1 || got[0] != "code" {
 		t.Fatalf("插件装配没有带进 ctx：%v", got)
@@ -238,28 +238,28 @@ func TestAssembleScheduledRunAppliesTierAndPlugins(t *testing.T) {
 		t.Fatalf("循环次数钉值泄漏到了别的会话：%d", got)
 	}
 
-	// 显式档位 + 空插件：档位照写，插件面不再装配（上一次的读数保持不变）。
+	// 显式旧档位 + 空插件：旧值折算成模式，插件面不再装配（上一次的读数保持不变）。
 	if _, err := service.components.scheduledRunApplication.AssembleScheduledRun(context.Background(), sessionID, assemble.ScheduledTaskSpec{
 		PermissionTier: dto.PermissionTierEdit,
 	}); err != nil {
 		t.Fatalf("AssembleScheduledRun: %v", err)
 	}
-	if got := service.permissionTierForSession(sessionID); got != dto.PermissionTierEdit {
-		t.Fatalf("显式档位没有落到会话：%q", got)
+	if got := service.permissionProfileForSession(sessionID); got != string(dto.PermissionProfileAutoHigh) {
+		t.Fatalf("显式旧档位没有折算成 auto_high 落到会话：%q", got)
 	}
 	if got := runtime.PluginAssembly(); len(got) != 1 || got[0] != "code" {
 		t.Fatalf("空插件声明不该触发新的装配：%v", got)
 	}
 
 	// 其它会话不受影响（装配是会话级决定，不进进程默认）。
-	if got := service.permissionTierForSession("another_session"); got != dto.PermissionTierManual {
+	if got := service.permissionProfileForSession("another_session"); got != string(dto.PermissionProfileConfirm) {
 		t.Fatalf("装配泄漏到了别的会话：%q", got)
 	}
 	if _, err := service.components.scheduledRunApplication.AssembleScheduledRun(context.Background(), "  ", assemble.ScheduledTaskSpec{}); err == nil {
 		t.Fatal("空会话 ID 必须报错")
 	}
-	if _, err := service.components.scheduledRunApplication.AssembleScheduledRun(context.Background(), sessionID, assemble.ScheduledTaskSpec{PermissionTier: "root"}); err == nil {
-		t.Fatal("未知档位必须报错（不静默降级）")
+	if _, err := service.components.scheduledRunApplication.AssembleScheduledRun(context.Background(), sessionID, assemble.ScheduledTaskSpec{PermissionProfile: "root"}); err == nil {
+		t.Fatal("未知模式必须报错（不静默降级）")
 	}
 }
 
@@ -337,11 +337,11 @@ func TestScheduledPluginsValidatedAgainstCatalog(t *testing.T) {
 	// 目录里有 code：创建放行，且装配随 spec 交给调度器。
 	if _, err := service.components.schedulerApplication.ScheduleTask(context.Background(), assemble.ScheduledTaskSpec{
 		Name: "带装配", Kind: assemble.ScheduledTaskPrompt, Prompt: "P", Interval: time.Hour,
-		PermissionTier: dto.PermissionTierAuto, Plugins: []string{"code"},
+		PermissionProfile: string(dto.PermissionProfileAutoHigh), Plugins: []string{"code"},
 	}); err != nil {
 		t.Fatalf("已知插件的任务被拒：%v", err)
 	}
-	if len(runtime.scheduledSpecs) != 1 || runtime.scheduledSpecs[0].PermissionTier != dto.PermissionTierAuto {
+	if len(runtime.scheduledSpecs) != 1 || runtime.scheduledSpecs[0].PermissionProfile != string(dto.PermissionProfileAutoHigh) {
 		t.Fatalf("装配没有随创建一起转发：%+v", runtime.scheduledSpecs)
 	}
 

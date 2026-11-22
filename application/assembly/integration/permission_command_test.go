@@ -2,16 +2,16 @@ package integration
 
 import (
 	"context"
-	"github.com/RedHuang-0622/seelex/backend/engine/input"
-	"github.com/RedHuang-0622/seelex/contract/dto"
 	"strings"
 	"testing"
+
+	"github.com/RedHuang-0622/seelex/backend/engine/input"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
-// 运行期 CLI/TUI 切档（P1-2）：wiring/bootstrap 的装配注释早就写着"运行期由 GUI/CLI 按会话
-// 切换"，但命令注册表里一直没有 /permission（只有 /effort），于是 headless/TUI 用户
-// 无法在运行期改档位。本文件钉住：命令存在、带描述、无参回显当前档 + 目录、带参走
-// SetPermissionTier 单一路径（含写入侧校验与大小写宽容）。
+// 运行期 CLI/TUI 切模式（权限 v2 M3）：命令存在、带描述、无参回显当前模式 + 四模式
+// 目录、带参走 SetPermissionProfile 单一路径（含写入侧校验、大小写宽容与旧档位折算
+// 回执）。
 
 func permissionCommandFor(t *testing.T, service *legacyTestService) interface {
 	Description() string
@@ -20,7 +20,7 @@ func permissionCommandFor(t *testing.T, service *legacyTestService) interface {
 	t.Helper()
 	command, ok := service.commands.Get("permission")
 	if !ok {
-		t.Fatal("/permission 未注册（CLI/TUI 运行期无法切档）")
+		t.Fatal("/permission 未注册（CLI/TUI 运行期无法切模式）")
 	}
 	if strings.TrimSpace(command.Description()) == "" {
 		t.Fatal("/permission 缺少描述（不会出现在 /help 里）")
@@ -46,8 +46,8 @@ func TestPermissionCommandRegisteredInHelp(t *testing.T) {
 	}
 }
 
-// TestPermissionCommandWithoutArgsShowsCurrentAndCatalog：无参回显当前档位 + 档位目录
-// （用户不知道有哪些档位时，不该只给一句"参数错误"）。
+// TestPermissionCommandWithoutArgsShowsCurrentAndCatalog：无参回显当前模式 + 四模式目录
+// （用户不知道有哪些模式时，不该只给一句"参数错误"）。
 func TestPermissionCommandWithoutArgsShowsCurrentAndCatalog(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
 	command := permissionCommandFor(t, service)
@@ -56,19 +56,19 @@ func TestPermissionCommandWithoutArgsShowsCurrentAndCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("/permission（无参）: %v", err)
 	}
-	if !strings.Contains(result.Notice, dto.PermissionTierManual) {
-		t.Fatalf("无参提示未回显当前档位：%q", result.Notice)
+	if !strings.Contains(result.Notice, string(dto.PermissionProfileConfirm)) {
+		t.Fatalf("无参提示未回显当前模式：%q", result.Notice)
 	}
-	for _, tier := range dto.PermissionTierIDs() {
-		if !strings.Contains(result.Notice, tier) {
-			t.Fatalf("无参提示缺少档位 %q：%q", tier, result.Notice)
+	for _, profile := range dto.PermissionProfileIDs() {
+		if !strings.Contains(result.Notice, profile) {
+			t.Fatalf("无参提示缺少模式 %q：%q", profile, result.Notice)
 		}
 	}
 }
 
-// TestPermissionCommandSwitchesTier：带参切档走 SetPermissionTier（会话槽 + 快照），
-// 未识别档位显式失败且**不改**档位。
-func TestPermissionCommandSwitchesTier(t *testing.T) {
+// TestPermissionCommandSwitchesProfile：带参切模式走 SetPermissionProfile（会话槽 + 快照），
+// 未识别值显式失败且**不改**模式；旧档位值折算并在回执里报告。
+func TestPermissionCommandSwitchesProfile(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
 	command := permissionCommandFor(t, service)
 	ctx := context.Background()
@@ -77,33 +77,45 @@ func TestPermissionCommandSwitchesTier(t *testing.T) {
 	if err != nil {
 		t.Fatalf("/permission full: %v", err)
 	}
-	if !strings.Contains(result.Notice, dto.PermissionTierFull) {
-		t.Fatalf("切档提示未回显生效档位：%q", result.Notice)
+	if !strings.Contains(result.Notice, string(dto.PermissionProfileFull)) {
+		t.Fatalf("切模式提示未回显生效模式：%q", result.Notice)
 	}
-	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.PermissionTier; got != dto.PermissionTierFull {
-		t.Fatalf("快照档位 = %q, want full", got)
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.PermissionProfile; got != string(dto.PermissionProfileFull) {
+		t.Fatalf("快照模式 = %q, want full", got)
 	}
 	viewSessionID := service.currentViewSessionID()
-	if got := service.permissionTierForSession(viewSessionID); got != dto.PermissionTierFull {
-		t.Fatalf("会话槽档位 = %q, want full", got)
+	if got := service.permissionProfileForSession(viewSessionID); got != string(dto.PermissionProfileFull) {
+		t.Fatalf("会话槽模式 = %q, want full", got)
 	}
 
 	// 大小写/空白宽容（终端输入常常不规整）。
-	if _, err := command.Execute(ctx, []string{"AUTO"}); err != nil {
-		t.Fatalf("/permission AUTO: %v", err)
+	if _, err := command.Execute(ctx, []string{"AUTO_HIGH"}); err != nil {
+		t.Fatalf("/permission AUTO_HIGH: %v", err)
 	}
-	if got := service.permissionTierForSession(viewSessionID); got != dto.PermissionTierAuto {
-		t.Fatalf("会话槽档位 = %q, want auto", got)
+	if got := service.permissionProfileForSession(viewSessionID); got != string(dto.PermissionProfileAutoHigh) {
+		t.Fatalf("会话槽模式 = %q, want auto_high", got)
 	}
 
-	// 未识别档位：显式失败，档位保持不变。
+	// 旧档位值：折算成模式，回执必须报告折算（旧值只留读时映射）。
+	result, err = command.Execute(ctx, []string{"edit"})
+	if err != nil {
+		t.Fatalf("/permission edit（旧档位）: %v", err)
+	}
+	if got := service.permissionProfileForSession(viewSessionID); got != string(dto.PermissionProfileAutoHigh) {
+		t.Fatalf("旧档位 edit 应折成 auto_high，got %q", got)
+	}
+	if !strings.Contains(result.Notice, "edit") || !strings.Contains(result.Notice, "折算") {
+		t.Fatalf("旧档位回执必须报告折算：%q", result.Notice)
+	}
+
+	// 未识别值：显式失败，模式保持不变。
 	if _, err := command.Execute(ctx, []string{"sudo"}); err == nil {
 		t.Fatal("/permission sudo 必须显式失败")
 	}
-	if got := service.permissionTierForSession(viewSessionID); got != dto.PermissionTierAuto {
-		t.Fatalf("非法档位不得改变会话档位：%q", got)
+	if got := service.permissionProfileForSession(viewSessionID); got != string(dto.PermissionProfileAutoHigh) {
+		t.Fatalf("非法值不得改变会话模式：%q", got)
 	}
-	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.PermissionTier; got != dto.PermissionTierAuto {
-		t.Fatalf("非法档位不得改变快照档位：%q", got)
+	if got := viewSnapshot(t, service.components.frontendSnapshot).Runtime.PermissionProfile; got != string(dto.PermissionProfileAutoHigh) {
+		t.Fatalf("非法值不得改变快照模式：%q", got)
 	}
 }

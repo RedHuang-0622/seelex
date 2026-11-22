@@ -12,8 +12,8 @@
 记录 → `contract/dto`），本包只认端口。
 周期重复（minute/hour/day/week/month 或固定 Interval）与一次性定时（RunAt）。
 
-宿主转发面：`Runtime` 的 9 个公开方法（`RestoreScheduledTasks` / `ScheduleTask` / `UpdateScheduledTask` /
-`CancelScheduledTask` / …）在 M5-R11-schedule 片从装配层 `ports.go`（该文件已删除）原样搬到该包的
+宿主转发面：`Runtime` 的 10 个公开方法（`RestoreScheduledTasks` / `ScheduleTask` / `UpdateScheduledTask` /
+`CancelScheduledTask` / `RunScheduledTaskNow` / …）在 M5-R11-schedule 片从装配层 `ports.go`（该文件已删除）原样搬到该包的
 `runtime_schedule.go`，只做 nil 守卫 + 逐行委托，**判据与状态全在本包**。
 
 任务**定义**落在一个**全局** JSONL 里（默认 `<store>/scheduled-tasks.jsonl`，
@@ -81,17 +81,27 @@ stateDiagram-v2
 `9:00` 这类短写接受并归一成 `09:00`。锚点的墙钟含义由
 `nextScheduledAt` → `advanceToAnchor` / `anchorOnDay` / `isoWeekday` 实现。
 
-### 触发落点（会话与工作区）
+### 触发落点（会话模式与工作区）
 
-prompt 任务的落点只有一条判据（`PromptExecutor` 契约，实现在装配根）：
+prompt 任务的落点由**落点模式**决定（`PromptExecutor` 契约，实现在装配根）：
 
 | `ScheduledTaskSpec` | 落点 |
 |---|---|
-| `SessionID` 为空（**默认**） | **新建一个会话**发起；`WorkspaceID` 非空时先把新会话装配到该工作区（项目绑定 + 按会话工具根） |
-| `SessionID` 非空 | 投递到那个既有会话（显式绑定） |
+| `SessionMode` 空 / `new_session`（**默认**） | **新建一个会话**发起；`WorkspaceID` 非空时先把新会话装配到该工作区（项目绑定 + 按会话工具根） |
+| `SessionMode=continue_task` | 投递到 `TargetSessionID` 那条**既有任务会话**（保持它的上下文与 worktree） |
+
+词表封闭（`dto.ScheduledSessionModes`）：`new_session` / `continue_task`；空 = `new_session`。
+`TargetSessionID` 是 `continue_task` 的落点，`new_session` 不接受它（"新开"与"指定会话"
+是互相矛盾的定义，显式拒绝而不是静默挑一个）。旧定义只写 `SessionID` 的，归一时按
+`continue_task` 解释（目标 = 那条会话），行为与历史一致——执行面因此只读
+`TargetSessionID`，不再按 `SessionID` 分支。
 
 每次触发把实际落点写进状态的 `LastSessionID`，面板与冒烟据此指认"跑到哪个会话去了"。
 新建会话在**后台**跑，不切用户正在看的视图指针；它自己的会话记录照常按会话存储纪律落盘。
+
+`TargetSessionID` **是否真实存在**不在调度器校验（本域不持有会话表）：目标会话不可用时，
+这次触发按失败记账（`last_status=failed` + `last_error`），看板 `history` 看得到——
+不静默成功、也不静默改投一个新会话。
 
 ### 触发装配（权限 / 插件 / 执行参数）
 
@@ -135,6 +145,9 @@ prompt 任务的落点只有一条判据（`PromptExecutor` 契约，实现在�
 - `Update`：**整体替换**既有任务的定义（PUT 语义：面板上是什么，任务就是什么），
   ID 不变、运行账目保留（`RunCount` / 上次结果 / 上次落点），下次运行按新定义重算。
   校验与创建**共用** `normalizeSpec` 这一份判据——不存在"创建时拦得住、编辑时漏得过"。
+- `RunNow`：把一条任务**立即**排入执行——只把到期时刻拉到当前，执行 / 状态回写 /
+  周期重算仍走既有的 tick → `executeTask`（不新增手动执行分支）。任务不存在、
+  已停用、正在运行三条显式拒绝（停用态不进到期扫描，先启用再触发）。
 - `normalizeSpec` / `applyDefinition`：前者是"什么算一个合法任务定义"的唯一实现
   （trim + 锚点归一 + 周期搭配 + 最小周期 + 白名单/执行器 + 一次性语义 + 装配归一：
   档位空落 full、插件经 `dto.NormalizePlugins`、思考强度经 `dto.NormalizeWireReasoningEffort`、
@@ -222,6 +235,10 @@ go test ./backend/engine/schedule/... -count=1
 - `func TestScheduledTaskRestoreSkipsWhatCannotRun(t *testing.T)` — TestScheduledTaskRestoreSkipsWhatCannotRun 钉住恢复的**逐条跳过**判据：
 - `func TestScheduledTaskRestoreSkipsPromptTasksWithoutExecutor(t *testing.T)` — TestScheduledTaskRestoreSkipsPromptTasksWithoutExecutor 钉住"执行器未装配 =
 
+### run_now.go
+
+- `func (s *State) RunNow(id string) error` — RunNow 把一条任务**立即**排入执行（下一次 tick 就会跑它），返回前只改
+
 ### schedule.go
 
 - `func NewState() *State` — NewState 构造调度器状态（base ctx 用于停机时取消运行中任务）。
@@ -290,9 +307,16 @@ go test ./backend/engine/schedule/... -count=1
 - `func repeatNames(n int) []string` — repeatNames 造 n 个互不相同的插件名（上限用例用）。
 - `func TestScheduledTaskCancelRemovesTask(t *testing.T)`
 - `func TestScheduledTaskDisabledDoesNotRun(t *testing.T)`
+- `func TestScheduledTaskRunNowFiresAheadOfSchedule(t *testing.T)` — TestScheduledTaskRunNowFiresAheadOfSchedule 钉住 run_now 的语义：它只改
+- `func TestScheduledTaskRunNowRejectsUnrunnableStates(t *testing.T)` — TestScheduledTaskRunNowRejectsUnrunnableStates 钉住 run_now 的三条显式拒绝：
+- `func TestScheduledSessionModeNormalization(t *testing.T)` — TestScheduledSessionModeNormalization 钉住任务定义的**落点模式**（session_mode）：
 - `func TestSchedulerShutdownStopsExecution(t *testing.T)`
 - `func containsText(haystack, needle string) bool`
 - `func TestNextScheduledAtAnchoredPeriods(t *testing.T)` — TestNextScheduledAtAnchoredPeriods 是锚点排期的表驱动钉子。
 - `func TestScheduledAnchorContractValidation(t *testing.T)` — TestScheduledAnchorContractValidation 钉住锚点与周期单位的搭配：
 - `func TestScheduledAnchoredTaskCarriesAnchor(t *testing.T)` — TestScheduledAnchoredTaskCarriesAnchor 钉住锚点真的进了状态快照：面板要按
 - `func TestScheduledTaskRunParamsNormalization(t *testing.T)` — TestScheduledTaskRunParamsNormalization 钉住"执行参数"（思考强度 / 循环次数）在
+
+### session_mode.go
+
+- `func normalizeScheduledSession(spec ScheduledTaskSpec) (string, string, error)` — normalizeScheduledSession 归一"这次触发落到哪条会话"——落点判据的**唯一一份**。

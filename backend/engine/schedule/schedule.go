@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
@@ -99,12 +98,16 @@ type State struct {
 	// 会话记录才走会话自己的存储纪律。
 	store    contract.ScheduledTaskPersistence
 	observer func() // 状态变化通知（main 注入 application 投影发布）
-	ctx      context.Context
-	cancel   context.CancelFunc
-	ticker   *time.Ticker
-	stopCh   chan struct{}
-	wg       sync.WaitGroup
-	stopped  bool
+	// resolveLegacyProfile 把旧档位（manual/edit/auto/full）折成四模式。由装配处
+	// 注入（唯一映射实现在 backend/limit/policy 调上游 MigrateLegacyTier）；nil =
+	// 只认四模式字面量，旧档位记录报错（fail-closed，不静默落到放行档）。
+	resolveLegacyProfile func(raw string) (string, bool)
+	ctx                  context.Context
+	cancel               context.CancelFunc
+	ticker               *time.Ticker
+	stopCh               chan struct{}
+	wg                   sync.WaitGroup
+	stopped              bool
 }
 
 // task 是调度器内部任务记录（快照 DTO 只读拷贝外发）。
@@ -131,6 +134,18 @@ func NewStateWithStore(store contract.ScheduledTaskPersistence) *State {
 		ctx:      ctx,
 		cancel:   cancel,
 	}
+}
+
+// WithProfileResolver 注入旧档位 → 四模式的映射（装配处统一给
+// policy.ResolveProfileValue）。返回自身，便于构造链式书写。
+func (s *State) WithProfileResolver(resolve func(raw string) (string, bool)) *State {
+	if s == nil {
+		return s
+	}
+	s.mu.Lock()
+	s.resolveLegacyProfile = resolve
+	s.mu.Unlock()
+	return s
 }
 
 // Start 惰启动 ticker 循环（首次创建任务时调用；重复调用幂等）。
@@ -413,7 +428,7 @@ func (s *State) normalizeSpec(spec ScheduledTaskSpec) (normalizedSpec, error) {
 	}
 	// 装配（触发那次会话/那一轮用什么权限模式与能力包）：模式空 = 默认 confirm，
 	// 插件空 = 继承宿主；两者的非法取值都在这里显式拒绝（不静默降级、不静默去重）。
-	profile, err := scheduledPermissionProfile(spec.PermissionProfile, spec.PermissionTier)
+	profile, err := s.scheduledPermissionProfile(spec.PermissionProfile, spec.PermissionTier)
 	if err != nil {
 		return normalizedSpec{}, err
 	}
@@ -461,17 +476,24 @@ func (s *State) normalizeSpec(spec ScheduledTaskSpec) (normalizedSpec, error) {
 //
 // 为什么与"后台没人审批"不冲突：confirm 只让变更类动作走审批、只读免问；定时任务
 // 若声明 full 是用户显式选择。默认不再 full——"没人可问"不等于"全放行"。
-// 旧记录只有 permission_tier 时按同一映射（policy.ResolveProfileValue）读成模式。
-func scheduledPermissionProfile(profile, legacyTier string) (string, error) {
+// 旧记录只有 permission_tier 时走装配处注入的映射（legacy: 仅读时映射）。
+func (s *State) scheduledPermissionProfile(profile, legacyTier string) (string, error) {
 	raw := strings.TrimSpace(profile)
 	if raw == "" {
 		raw = strings.TrimSpace(legacyTier) // legacy: 仅读时映射
 	}
-	resolved, ok := policy.ResolveProfileValue(raw)
-	if !ok {
-		return "", &dto.PermissionProfileError{Profile: raw}
+	if normalized, err := dto.NormalizePermissionProfile(raw); err == nil {
+		return normalized, nil
 	}
-	return resolved, nil
+	s.mu.Lock()
+	resolve := s.resolveLegacyProfile
+	s.mu.Unlock()
+	if resolve != nil {
+		if resolved, ok := resolve(raw); ok {
+			return resolved, nil
+		}
+	}
+	return "", &dto.PermissionProfileError{Profile: raw}
 }
 
 // applyDefinition 把归一后的定义写进任务本体与它的状态快照（创建、编辑、冷启动

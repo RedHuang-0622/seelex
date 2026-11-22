@@ -119,8 +119,13 @@ func newJudgeProbe(t *testing.T, root, tier string, mode func(string) defaultpol
 	}
 	probe.gate.Set(policy.DefaultPermissionConfig(), probe.handler)
 	if tier != "" {
-		if err := probe.gate.SetPermissionTierFor("", tier); err != nil {
-			t.Fatalf("设置档位 %q: %v", tier, err)
+		// 兼容旧用例的入参：先按唯一映射折成四模式（四模式 id 原样）。
+		profile := tier
+		if mapped, ok := policy.ProfileForLegacyTier(tier); ok {
+			profile = mapped
+		}
+		if err := probe.gate.SetPermissionProfileFor("", profile); err != nil {
+			t.Fatalf("设置模式 %q: %v", tier, err)
 		}
 	}
 	probe.provider = &judgeProbeProvider{names: judgeProbeTools}
@@ -213,7 +218,7 @@ func TestJudgeMatrixMainPlane(t *testing.T) {
 			"FSWrite/Routine（根外）":          "deny",
 			"Proc/Routine（目标不可知）":          "allow",
 			"Proc/Dangerous（命令）":           "allow",
-			"Desktop/Dangerous":            "allow",
+			"Desktop/Dangerous":            "deny",
 			"Net/Irreversible + AlwaysAsk": "ask",
 		},
 	}
@@ -235,9 +240,10 @@ func TestJudgeMatrixMainPlane(t *testing.T) {
 	}
 }
 
-// TestJudgeTierMappingDrivesModes 钉住旧档位 → 四模式的迁移表（S0 的迁移义务，
-// 文档 §1.4 / §4.2 D9）：映射只有上游 MigrateLegacyTier 一份，判定路径经它生效。
-func TestJudgeTierMappingDrivesModes(t *testing.T) {
+// TestJudgeLegacyTierMappingDrivesModes 钉住旧档位 → 四模式的迁移表（S0 的迁移义务，
+// 文档 §1.4 / §4.2 D9）：映射只有一处实现（policy.ProfileForLegacyTier，内部调上游
+// MigrateLegacyTier），判定路径经它生效。
+func TestJudgeLegacyTierMappingDrivesModes(t *testing.T) {
 	cases := []struct {
 		tier string
 		mode defaultpolicy.Mode
@@ -248,7 +254,7 @@ func TestJudgeTierMappingDrivesModes(t *testing.T) {
 		{dto.PermissionTierFull, defaultpolicy.ModeFull},
 	}
 	for _, tc := range cases {
-		if got := modeForTier(tc.tier); got != tc.mode {
+		if got := policy.ProfileForLegacyTierMode(tc.tier); got != tc.mode {
 			t.Fatalf("档位 %q → 模式 %q，want %q", tc.tier, got, tc.mode)
 		}
 	}
@@ -264,8 +270,53 @@ func TestJudgeTierMappingDrivesModes(t *testing.T) {
 		t.Fatalf("edit 档写文件 = %s, want allow（edit → auto_high）", got)
 	}
 	full := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "deny")
-	if got := verdict(full.call(ctx, "computer_click", `{}`)); got != "allow" {
-		t.Fatalf("full 档桌面输入 = %s, want allow（full → full_access）", got)
+	if got := verdict(full.call(ctx, "write_file", `{"path":"a.txt"}`)); got != "allow" {
+		t.Fatalf("full 档写文件 = %s, want allow（full → full_access）", got)
+	}
+}
+
+// TestDesktopSwitchGatesDesktopCallsEvenInFull：「允许操作电脑」是 Judge 之外的收窄
+// 开关——默认拒绝 Desktop 调用；开启后按 full 放行（其他模式仍受沙箱与审批约束）。
+func TestDesktopSwitchGatesDesktopCallsEvenInFull(t *testing.T) {
+	root := t.TempDir()
+	ctx := context.Background()
+
+	closed := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "deny")
+	if got := verdict(closed.call(ctx, "computer_click", `{}`)); got != "deny" {
+		t.Fatalf("full + 桌面开关关 = %s, want deny（不操控电脑）", got)
+	}
+	if got := verdict(closed.call(ctx, "write_file", `{"path":"a.txt"}`)); got != "allow" {
+		t.Fatalf("full + 桌面开关关，文件写 = %s, want allow（除电脑操作外都可）", got)
+	}
+
+	open := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "deny")
+	open.gate.SetAllowDesktopFor("", true)
+	if got := verdict(open.call(ctx, "computer_click", `{}`)); got != "allow" {
+		t.Fatalf("full + 桌面开关开 = %s, want allow（完全访问）", got)
+	}
+
+	// 计划模式下桌面仍拒绝（沙箱 read_only 不含 Desktop），开关不是"绕过模式"。
+	plan := newJudgeProbe(t, root, dto.PermissionTierManual, func(string) defaultpolicy.Mode {
+		return defaultpolicy.ModePlan
+	}, "deny")
+	plan.gate.SetAllowDesktopFor("", true)
+	if got := verdict(plan.call(ctx, "computer_click", `{}`)); got != "deny" {
+		t.Fatalf("plan + 桌面开关开 = %s, want deny（模式仍然收窄）", got)
+	}
+}
+
+// TestDesktopSwitchGatesDelegatedPlane：被委派面同样受桌面开关约束，且零审批卡。
+func TestDesktopSwitchGatesDelegatedPlane(t *testing.T) {
+	root := t.TempDir()
+	probe := newJudgeProbe(t, root, dto.PermissionTierFull, nil, "allow")
+	probe.gate.SetAllowDesktopFor("", false)
+	ctx := delegatedProbeCtx("sess-desktop-delegated")
+	err, ran, approvals := probe.call(ctx, "computer_click", `{}`)
+	if err == nil || ran != 0 {
+		t.Fatalf("被委派面桌面调用 err=%v ran=%d，want 拒绝且不执行", err, ran)
+	}
+	if approvals != 0 {
+		t.Fatalf("被委派面桌面调用开了 %d 张卡，want 0（execution plane has no human）", approvals)
 	}
 }
 
@@ -453,17 +504,25 @@ func TestDelegatedPlaneIgnoresHostMode(t *testing.T) {
 }
 
 // TestDelegationPointsAskThroughAlwaysAsk：委派点（fork / team_plan / team_dispatch）
-// 在任何档位都先问人——S2 起由 Decl.AlwaysAsk 表达（旧的规则表随 Enforcer 退场）。
+// 在任何模式都先问人——S2 起由 Decl.AlwaysAsk 表达（旧的规则表随 Enforcer 退场）。
 func TestDelegationPointsAskThroughAlwaysAsk(t *testing.T) {
 	root := t.TempDir()
-	for _, tier := range dto.PermissionTierIDs() {
-		probe := newJudgeProbe(t, root, tier, nil, "allow")
+	for _, profile := range dto.PermissionProfileIDs() {
+		probe := newJudgeProbe(t, root, profile, nil, "allow")
 		ctx := toolspermission.WithSessionID(context.Background(), "sess-delegator")
 		for _, tool := range policy.DelegationAskTools() {
 			err, ran, approvals := probe.call(ctx, tool, `{}`)
+			if profile == string(dto.PermissionProfilePlan) {
+				// 计划模式的沙箱是 read_only：执行/派生类工具在审批之前就被拒绝，
+				// 零审批卡（"先问人"在这里不成立，因为整个动作不被允许）。
+				if err == nil || ran != 0 || approvals != 0 {
+					t.Fatalf("[plan] %s 应被沙箱直接拒绝：err=%v ran=%d approvals=%d", tool, err, ran, approvals)
+				}
+				continue
+			}
 			if err != nil || ran != 1 || approvals != 1 {
 				t.Fatalf("[%s] %s 委派点必须问人一次：err=%v ran=%d approvals=%d",
-					tier, tool, err, ran, approvals)
+					profile, tool, err, ran, approvals)
 			}
 		}
 	}

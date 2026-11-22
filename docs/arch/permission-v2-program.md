@@ -1,6 +1,6 @@
 # 权限体系改造：跨仓三阶段总览（P1 机制 → P2 默认体系 → P3 下游应用）
 
-状态：**部分实施**（P1/P2 上游已落地；下游 S0/S1/S2 已实施；S3a 主体层 / 位运算 / 向量层已删除（2026-11-22）；S3b 规则表层 / TierVector / Checker 壳 / 提权归属读面已删除（2026-11-22）；S4/S5 未开始）　决策日期：2026-11-22
+状态：**部分实施**（P1/P2 上游已落地；下游 S0/S1/S2 已实施；S3a 主体层 / 位运算 / 向量层已删除（2026-11-22）；S3b 规则表层 / TierVector / Checker 壳 / 提权归属读面已删除（2026-11-22）；S3c 角色权限面板（权限向量）全链已删除（2026-11-22）；S4/S5 未开始）　决策日期：2026-11-22
 触发：用户裁决「这个破坏性更新是**上游首先支持权限设计体系插件化**，然后才是做出**默认的权限设置体系内容**，然后才是**下游应用的改动**，这是一个庞大任务的里程碑」。
 
 涉及仓库：
@@ -98,17 +98,19 @@ flowchart LR
 |---|---|---|
 | S0 | `go.mod` 升到 `v0.5.0`；删掉自研词表（改用上游 `defaultpolicy` 的类型）；`judgeAdapter` → `Policy`（一行接口） | 行为与 P2 默认体系一致；旧测试按计划翻新后全绿 |
 | S1 | 85 个 `RegisterTool` 点按包聚合补 `Decl`（Effect/Risk/AlwaysAsk/PathArgs）；未声明工具**启动期报错**；删中央 Match 表与例外表 | `TestEveryRegisteredToolHasDecl`；`TestUndeclaredToolFailsAtStartup`；三 tag 构建绿 |
-| S2 | 删旧层：主体 / 位 / 向量 / 档位 / 规则表 / 提权面；每层编译 + checkpoint | 每层 `go build ./...`；`grep` 零命中；删除台账齐 |
-| S3 | 前端：四模式单选 + "允许操作电脑"开关；删角色权限面板与 `PermissionRoles/PermissionVector` 桥面 | `node --test` 全绿；wiring 守卫绿 |
-| S4 | 迁移：旧配置键忽略并告警一次；旧档位映射写回；README/release notes 破坏性说明 | 用旧配置启动一次，确认忽略 + 一条告警 |
-| S5 | 真机：演示场景切模式行为变化；沙箱 provider 冒烟 | `SEELEX_DOT_IM_DEMO=1` 端到端 PASS；`strict` 档能力读数 |
+| S2 | 判定接线：`Gate.Policy = defaultpolicy.Judge`；`Enforcer` 置 nil；被委派面 ask→deny | 4×6 矩阵全绿；被委派面零审批卡 |
+| S3 | 删旧层（三层）：**S3a** 主体 / 位 / 向量；**S3b** 规则表 / Checker 壳 / TierVector / 提权归属；**S3c** 角色权限面板全链 | 每层 `go build ./...`；符号反查活引用 0；删除台账齐 |
+| S4 | 档位→四模式（**S4a** Go 端：契约/存储/应用/装配/调度器/驱动/桥 + proto 升版；**S4b** 前端：四模式芯片 + "允许操作电脑"收窄开关 + 计划模式入口 + 6 组图标） | `node --test` 全绿；wiring 守卫绿；旧档位读时映射正确 |
+| S5 | 迁移与文档：旧配置键忽略 + 告警一次；旧档位值写回；README/release notes 破坏性说明；真机复跑 | 旧配置启动一次确认忽略 + 一条告警；`SEELEX_DOT_IM_DEMO=1` 端到端 PASS |
 
 > 实施进度（2026-11-22）：按 `permission-model-v2.md` §4.1 的 S 编号，S0（依赖切换）、
-> S1（工具声明 + 启动期校验）、S2（判定切到 `defaultpolicy.Judge`）已完成。
-> 删旧层按模型文档的 S3 分两层实施：**S3a（主体层 / 位运算 / 向量层）已完成**——删除
-> 主体授权表、主体类、逐格授权、`Enforce`、`ToolFaceForSubject`、权限向量展开与组名单
-> mandate，`grep` 反向清零（`RolePermissionVector` 的持久化/展示链保留给 S3b）；
-> S3b（档位预置 / 规则表 / 提权面 / 前端）未开始。矩阵与实测记录见该文件 §4.3.1。
+> S1（工具声明 + 启动期校验）、S2（判定切到 `defaultpolicy.Judge`）、S3a（主体层 / 位运算 /
+> 向量层）、S3b（规则表 / Checker 壳 / TierVector / 提权归属读面）、S3c（角色权限面板全链）
+> 已完成并复验：160 个 Go 包 ok（仅 2 条既有 onlyoffice 红）、`go vet` 干净、`node --test`
+> 1242 绿。档位层（`DefaultPermissionTiers` / `SetPermissionTier` 写面 / 前端芯片）按计划
+> **留到 S4 与四模式入口同批替换**——在此之前它仍是 `modeFor` 的唯一模式来源，单独删除会让
+> 会话失去权限来源。S3c 已先行移除前端档位芯片，因此 S4b 必须尽快补上四模式入口。
+> 矩阵与实测记录见该文件 §4.3.1。
 
 ---
 

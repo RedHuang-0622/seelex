@@ -3,12 +3,13 @@ package policy_test
 import (
 	"context"
 	"errors"
+	"strings"
+	"testing"
+
 	policy "github.com/RedHuang-0622/seelex/application/policy"
 	"github.com/RedHuang-0622/seelex/application/session/viewstate"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
-	"strings"
-	"testing"
 )
 
 func TestPolicyApplicationDelegatesPolicyOperations(t *testing.T) {
@@ -34,10 +35,20 @@ func TestPolicyApplicationDelegatesPolicyOperations(t *testing.T) {
 			calls = append(calls, "get-window")
 			return 7
 		},
-		SetPermissionTier: func(tier string) (string, error) {
-			calls = append(calls, "tier:"+tier)
-			return tier, nil
+		CurrentViewSessionID: func() string { return "session-a" },
+		PersistProfile: func(sessionID, profile string) error {
+			calls = append(calls, "persist:"+profile)
+			return nil
 		},
+		SetUnitProfile:    func(string, string) {},
+		SetApprovalAuto:   func(string, bool) {},
+		SetRuntimeProfile: func(string, string) error { return nil },
+		EffectiveProfile: func(string) string {
+			calls = append(calls, "effective")
+			return string(dto.PermissionProfileFull)
+		},
+		ResolveApprovals: func(string) {},
+		PublishProfile:   func(string, string, bool) { calls = append(calls, "publish") },
 	})
 
 	skill, err := application.ActivateSkill("review")
@@ -59,121 +70,205 @@ func TestPolicyApplicationDelegatesPolicyOperations(t *testing.T) {
 	if enabled, err := application.SetFullAccess(true); !enabled || err != nil {
 		t.Fatal("SetFullAccess(true) must report enabled")
 	}
-	if got := len(calls); got != 6 {
-		t.Fatalf("calls = %v", calls)
+	want := "skill:review,reasoning:high,loop,set-window,get-window,persist:full,effective,publish"
+	if strings.Join(calls, ",") != want {
+		t.Fatalf("calls = %v, want %s", calls, want)
 	}
 }
 
-func TestPolicyApplicationFullAccessError(t *testing.T) {
-	tierErr := errors.New("persist failed")
+func TestPolicyApplicationFullAccessWritesProfileOnly(t *testing.T) {
+	// SetFullAccess 只表达模式：on→full / off→confirm；它**不**自动打开
+	// 「允许操作电脑」（桌面开关是独立写面，这条用例钉住"不会被顺手打开"）。
+	persistErr := errors.New("persist failed")
+	var persisted []string
+	desktopTouched := false
 	application := policy.NewSwitch(policy.SwitchDeps{
-		SetPermissionTier: func(tier string) (string, error) {
-			if tier != dto.PermissionTierFull {
-				t.Fatalf("tier = %q", tier)
+		CurrentViewSessionID: func() string { return "session-a" },
+		PersistProfile: func(sessionID, profile string) error {
+			if sessionID != "session-a" {
+				t.Fatalf("sessionID = %q", sessionID)
 			}
-			return "", tierErr
+			persisted = append(persisted, profile)
+			return nil
 		},
+		PersistAllowDesktop: func(string, bool) error {
+			desktopTouched = true
+			return nil
+		},
+		SetUnitProfile:      func(string, string) {},
+		SetUnitAllowDesktop: func(string, bool) {},
+		SetApprovalAuto:     func(string, bool) {},
+		SetRuntimeProfile:   func(string, string) error { return nil },
+		SetRuntimeDesktop:   func(string, bool) error { return nil },
+		EffectiveProfile:    func(string) string { return string(dto.PermissionProfileFull) },
+		ResolveApprovals:    func(string) {},
+		PublishProfile:      func(string, string, bool) {},
 	})
+	if enabled, err := application.SetFullAccess(true); !enabled || err != nil {
+		t.Fatalf("SetFullAccess(true) = %v, %v", enabled, err)
+	}
+	if desktopTouched {
+		t.Fatal("SetFullAccess 不得写「允许操作电脑」开关")
+	}
+	if len(persisted) != 1 || persisted[0] != string(dto.PermissionProfileFull) {
+		t.Fatalf("persisted = %v, want [full]", persisted)
+	}
 
-	if enabled, _ := application.SetFullAccess(true); enabled {
-		t.Fatal("SetFullAccess must report false on error")
+	// 写盘失败必须显式上抛，且不把"没生效"画成"关掉了"。
+	application = policy.NewSwitch(policy.SwitchDeps{
+		CurrentViewSessionID: func() string { return "session-a" },
+		PersistProfile:       func(string, string) error { return persistErr },
+	})
+	if enabled, err := application.SetFullAccess(true); enabled || !errors.Is(err, persistErr) {
+		t.Fatalf("SetFullAccess(true) on error = %v, %v", enabled, err)
 	}
 }
 
-func TestPolicyApplicationSetPermissionTierFullPath(t *testing.T) {
+func TestPolicyApplicationSetPermissionProfileFullPath(t *testing.T) {
 	var calls []string
 	application := policy.NewSwitch(policy.SwitchDeps{
 		CurrentViewSessionID: func() string { return "session-a" },
-		PersistTier: func(sessionID, tier string) error {
-			calls = append(calls, "persist:"+tier)
+		PersistProfile: func(sessionID, profile string) error {
+			calls = append(calls, "persist:"+profile)
 			return nil
 		},
-		SetUnitTier: func(sessionID, tier string) {
-			calls = append(calls, "unit:"+tier)
+		SetUnitProfile: func(sessionID, profile string) {
+			calls = append(calls, "unit:"+profile)
 		},
 		SetApprovalAuto: func(sessionID string, full bool) {
 			calls = append(calls, "approval-full:"+boolWord(full))
 		},
-		SetRuntimeTier: func(sessionID, tier string) error {
-			calls = append(calls, "runtime:"+tier)
+		SetRuntimeProfile: func(sessionID, profile string) error {
+			calls = append(calls, "runtime:"+profile)
 			return nil
 		},
-		EffectiveTier: func(sessionID string) string {
+		EffectiveProfile: func(sessionID string) string {
 			calls = append(calls, "effective")
-			return dto.PermissionTierFull
+			return string(dto.PermissionProfileFull)
 		},
+		EffectiveAllowDesktop: func(string) bool { return false },
 		ResolveApprovals: func(sessionID string) {
 			calls = append(calls, "resolve")
 		},
-		PublishTier: func(sessionID, tier string) {
-			calls = append(calls, "publish:"+tier)
+		PublishProfile: func(sessionID, profile string, allowDesktop bool) {
+			calls = append(calls, "publish:"+profile+":"+boolWord(allowDesktop))
 		},
 	})
 
-	effective, err := application.SetPermissionTier("full")
+	effective, foldedFrom, err := application.SetPermissionProfile("full")
 
-	if err != nil || effective != dto.PermissionTierFull {
-		t.Fatalf("SetPermissionTier = %q, %v", effective, err)
+	if err != nil || effective != string(dto.PermissionProfileFull) || foldedFrom != "" {
+		t.Fatalf("SetPermissionProfile = %q, %q, %v", effective, foldedFrom, err)
 	}
-	want := "persist:full,unit:full,approval-full:true,runtime:full,effective,resolve,publish:full"
+	want := "persist:full,unit:full,approval-full:true,runtime:full,effective,resolve,publish:full:false"
 	if strings.Join(calls, ",") != want {
 		t.Fatalf("calls = %v, want %s", calls, want)
 	}
 }
 
-func TestPolicyApplicationEffectivePermissionTierUsesSessionFallback(t *testing.T) {
+func TestPolicyApplicationSetPermissionProfileFoldsLegacyValue(t *testing.T) {
+	// 旧档位值走注入映射并回报折算（回执必须能说清"你给的 auto 按 auto_high 生效"）。
+	var persisted []string
 	application := policy.NewSwitch(policy.SwitchDeps{
-		EffectiveTier: func(sessionID string) string {
-			if sessionID != "session-a" {
-				t.Fatalf("sessionID = %q", sessionID)
+		CurrentViewSessionID: func() string { return "session-a" },
+		LegacyProfile: func(raw string) (string, bool) {
+			if raw == dto.PermissionTierAuto {
+				return string(dto.PermissionProfileAutoHigh), true
 			}
-			return dto.PermissionTierManual
+			return "", false
 		},
+		PersistProfile: func(_ string, profile string) error {
+			persisted = append(persisted, profile)
+			return nil
+		},
+		SetUnitProfile:        func(string, string) {},
+		SetApprovalAuto:       func(string, bool) {},
+		SetRuntimeProfile:     func(string, string) error { return nil },
+		EffectiveProfile:      func(string) string { return string(dto.PermissionProfileAutoHigh) },
+		EffectiveAllowDesktop: func(string) bool { return false },
+		ResolveApprovals:      func(string) {},
+		PublishProfile:        func(string, string, bool) {},
 	})
 
-	if got := application.EffectivePermissionTier(" session-a "); got != dto.PermissionTierManual {
-		t.Fatalf("EffectivePermissionTier = %q, want manual", got)
+	effective, foldedFrom, err := application.SetPermissionProfile(" AUTO ")
+	if err != nil || effective != string(dto.PermissionProfileAutoHigh) {
+		t.Fatalf("SetPermissionProfile(AUTO) = %q, %v", effective, err)
+	}
+	if foldedFrom != dto.PermissionTierAuto {
+		t.Fatalf("foldedFrom = %q，want auto（回执必须报出折算）", foldedFrom)
+	}
+	if len(persisted) != 1 || persisted[0] != string(dto.PermissionProfileAutoHigh) {
+		t.Fatalf("persisted = %v，写入只许写 profile", persisted)
 	}
 }
 
-func TestPolicyApplicationSetPermissionTierForExplicitSession(t *testing.T) {
+func TestPolicyApplicationSetPermissionProfileRejectsUnknown(t *testing.T) {
+	application := policy.NewSwitch(policy.SwitchDeps{
+		CurrentViewSessionID: func() string { return "session-a" },
+		PersistProfile:       func(string, string) error { t.Fatal("未知值不得写盘"); return nil },
+	})
+	if _, _, err := application.SetPermissionProfile("superuser"); err == nil {
+		t.Fatal("未知值必须显式失败")
+	}
+	if _, _, err := application.SetPermissionProfile(""); err == nil {
+		t.Fatal("空值在写侧必须显式失败（读取才回退 confirm）")
+	}
+}
+
+func TestPolicyApplicationEffectivePermissionProfileUsesSessionFallback(t *testing.T) {
+	application := policy.NewSwitch(policy.SwitchDeps{
+		EffectiveProfile: func(sessionID string) string {
+			if sessionID != "session-a" {
+				t.Fatalf("sessionID = %q", sessionID)
+			}
+			return string(dto.PermissionProfileConfirm)
+		},
+	})
+
+	if got := application.EffectivePermissionProfile(" session-a "); got != string(dto.PermissionProfileConfirm) {
+		t.Fatalf("EffectivePermissionProfile = %q, want confirm", got)
+	}
+}
+
+func TestPolicyApplicationSetPermissionProfileForExplicitSession(t *testing.T) {
 	var calls []string
 	application := policy.NewSwitch(policy.SwitchDeps{
-		PersistTier: func(sessionID, tier string) error {
-			calls = append(calls, "persist:"+sessionID+":"+tier)
+		PersistProfile: func(sessionID, profile string) error {
+			calls = append(calls, "persist:"+sessionID+":"+profile)
 			return nil
 		},
-		SetUnitTier: func(sessionID, tier string) {
-			calls = append(calls, "unit:"+sessionID+":"+tier)
+		SetUnitProfile: func(sessionID, profile string) {
+			calls = append(calls, "unit:"+sessionID+":"+profile)
 		},
 		SetApprovalAuto: func(sessionID string, full bool) {
 			calls = append(calls, "approval:"+sessionID+":"+boolWord(full))
 		},
-		SetRuntimeTier: func(sessionID, tier string) error {
-			calls = append(calls, "runtime:"+sessionID+":"+tier)
+		SetRuntimeProfile: func(sessionID, profile string) error {
+			calls = append(calls, "runtime:"+sessionID+":"+profile)
 			return nil
 		},
-		EffectiveTier: func(sessionID string) string {
+		EffectiveProfile: func(sessionID string) string {
 			calls = append(calls, "effective:"+sessionID)
-			return dto.PermissionTierAuto
+			return string(dto.PermissionProfileAutoHigh)
 		},
-		ResolveApprovals: func(string) {},
-		PublishTier: func(sessionID, tier string) {
-			calls = append(calls, "publish:"+sessionID+":"+tier)
+		EffectiveAllowDesktop: func(string) bool { return false },
+		ResolveApprovals:      func(string) {},
+		PublishProfile: func(sessionID, profile string, allowDesktop bool) {
+			calls = append(calls, "publish:"+sessionID+":"+profile+":"+boolWord(allowDesktop))
 		},
 	})
 
-	effective, err := application.SetPermissionTierFor(" session-route ", "auto")
-	if err != nil || effective != dto.PermissionTierAuto {
-		t.Fatalf("SetPermissionTierFor = %q, %v", effective, err)
+	effective, foldedFrom, err := application.SetPermissionProfileFor(" session-route ", "auto_high")
+	if err != nil || effective != string(dto.PermissionProfileAutoHigh) || foldedFrom != "" {
+		t.Fatalf("SetPermissionProfileFor = %q, %q, %v", effective, foldedFrom, err)
 	}
-	want := "persist:session-route:auto,unit:session-route:auto,approval:session-route:false,runtime:session-route:auto,effective:session-route,publish:session-route:auto"
+	want := "persist:session-route:auto_high,unit:session-route:auto_high,approval:session-route:false,runtime:session-route:auto_high,effective:session-route,publish:session-route:auto_high:false"
 	if strings.Join(calls, ",") != want {
 		t.Fatalf("calls = %v, want %s", calls, want)
 	}
 }
 
-func TestPolicyApplicationSetPermissionTierStopsOnPersistAndRuntimeErrors(t *testing.T) {
+func TestPolicyApplicationSetPermissionProfileStopsOnPersistAndRuntimeErrors(t *testing.T) {
 	persistErr := errors.New("persist")
 	runtimeErr := errors.New("runtime")
 	tests := []struct {
@@ -191,16 +286,16 @@ func TestPolicyApplicationSetPermissionTierStopsOnPersistAndRuntimeErrors(t *tes
 			unitCalled := false
 			application := policy.NewSwitch(policy.SwitchDeps{
 				CurrentViewSessionID: func() string { return "session-a" },
-				PersistTier:          func(string, string) error { return test.persistErr },
-				SetUnitTier:          func(string, string) { unitCalled = true },
+				PersistProfile:       func(string, string) error { return test.persistErr },
+				SetUnitProfile:       func(string, string) { unitCalled = true },
 				SetApprovalAuto:      func(string, bool) {},
-				SetRuntimeTier:       func(string, string) error { return test.runtimeErr },
-				EffectiveTier:        func(string) string { return dto.PermissionTierManual },
+				SetRuntimeProfile:    func(string, string) error { return test.runtimeErr },
+				EffectiveProfile:     func(string) string { return string(dto.PermissionProfileConfirm) },
 				ResolveApprovals:     func(string) {},
-				PublishTier:          func(string, string) {},
+				PublishProfile:       func(string, string, bool) {},
 			})
 
-			_, err := application.SetPermissionTier("auto")
+			_, _, err := application.SetPermissionProfile("auto_high")
 
 			if !errors.Is(err, test.want) {
 				t.Fatalf("error = %v, want %v", err, test.want)
@@ -212,22 +307,52 @@ func TestPolicyApplicationSetPermissionTierStopsOnPersistAndRuntimeErrors(t *tes
 	}
 }
 
-func TestPolicyApplicationSetPermissionTierDoesNotResolveNonFull(t *testing.T) {
+func TestPolicyApplicationSetPermissionProfileDoesNotResolveNonFull(t *testing.T) {
 	application := policy.NewSwitch(policy.SwitchDeps{
 		CurrentViewSessionID: func() string { return "session-a" },
-		PersistTier:          func(string, string) error { return nil },
-		SetUnitTier:          func(string, string) {},
+		PersistProfile:       func(string, string) error { return nil },
+		SetUnitProfile:       func(string, string) {},
 		SetApprovalAuto:      func(string, bool) {},
-		SetRuntimeTier:       func(string, string) error { return nil },
-		EffectiveTier:        func(string) string { return dto.PermissionTierAuto },
+		SetRuntimeProfile:    func(string, string) error { return nil },
+		EffectiveProfile:     func(string) string { return string(dto.PermissionProfileAutoHigh) },
 		ResolveApprovals: func(string) {
-			t.Fatal("非 full 档不得自动放行审批")
+			t.Fatal("非 full 模式不得自动放行审批")
 		},
-		PublishTier: func(string, string) {},
+		PublishProfile: func(string, string, bool) {},
 	})
 
-	if _, err := application.SetPermissionTier("auto"); err != nil {
+	if _, _, err := application.SetPermissionProfile("auto_high"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPolicyApplicationSetAllowDesktopWritesIndependentSwitch(t *testing.T) {
+	var calls []string
+	application := policy.NewSwitch(policy.SwitchDeps{
+		CurrentViewSessionID: func() string { return "session-a" },
+		PersistAllowDesktop: func(sessionID string, allow bool) error {
+			calls = append(calls, "persist:"+boolWord(allow))
+			return nil
+		},
+		SetUnitAllowDesktop: func(sessionID string, allow bool) {
+			calls = append(calls, "unit:"+boolWord(allow))
+		},
+		SetRuntimeDesktop: func(sessionID string, allow bool) error {
+			calls = append(calls, "runtime:"+boolWord(allow))
+			return nil
+		},
+		EffectiveProfile: func(string) string { return string(dto.PermissionProfileFull) },
+		PublishProfile: func(sessionID, profile string, allowDesktop bool) {
+			calls = append(calls, "publish:"+profile+":"+boolWord(allowDesktop))
+		},
+	})
+	got, err := application.SetAllowDesktop(true)
+	if err != nil || !got {
+		t.Fatalf("SetAllowDesktop(true) = %v, %v", got, err)
+	}
+	want := "persist:true,unit:true,runtime:true,publish:full:true"
+	if strings.Join(calls, ",") != want {
+		t.Fatalf("calls = %v, want %s", calls, want)
 	}
 }
 

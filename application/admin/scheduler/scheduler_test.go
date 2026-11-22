@@ -42,11 +42,11 @@ func TestRunAssemblyAppliesSessionContextBeforePlugins(t *testing.T) {
 	var calls []string
 	ctx, err := NewRun(RunDeps{
 		EnsureSessionUnit: func(string) { calls = append(calls, "unit") },
-		PersistTier: func(string, string) error {
+		PersistProfile: func(string, string) error {
 			calls = append(calls, "persist")
 			return nil
 		},
-		ApplyStoredTier: func(string, string) { calls = append(calls, "tier") },
+		ApplyStoredProfile: func(string, string) { calls = append(calls, "tier") },
 		SetLoopLimit: func(string, int) error {
 			calls = append(calls, "params")
 			return nil
