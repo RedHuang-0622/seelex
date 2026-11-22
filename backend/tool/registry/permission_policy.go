@@ -18,7 +18,7 @@ import (
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 )
 
-// configSnapshot 取当前权限配置快照（模式/声明读面的装配期输入）。
+// configSnapshot 取当前权限配置快照（判定只读其中的 Mode）。
 func (state *PermissionGate) configSnapshot() toolspermission.PermissionConfig {
 	state.mu.RLock()
 	defer state.mu.RUnlock()

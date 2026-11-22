@@ -387,7 +387,7 @@ func (state *PermissionGate) Middleware(approvalTimeout time.Duration) framework
 //
 // DenyWithoutPrompt：seelex 的 deny 是用户显式配置的拒绝，维持"直接拒绝"的
 // 语义（返回可 errors.Is 归类的英文错误：策略拒绝 / 不在该 engine 的命名
-// 空间）；只有 ask（无命中规则）才呈现执行选择页面。框架默认的"拒绝也走选择
+// 空间）；只有 Judge 判 ask 才呈现执行选择页面。框架默认的"拒绝也走选择
 // 页面"是另一套产品语义，要采纳时去掉这个开关即可。
 //
 // 被委派执行面（sub 子代理 / 带派工单的员工，含"继承宿主默认"档）没有人类在环：
