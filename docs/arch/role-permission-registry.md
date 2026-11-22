@@ -104,8 +104,8 @@ for label in vocabulary:
 > （`employeePermissions`、`SetEmployeePermissions`、`ensureEmployeeSubject` 均不存在）。
 > 下面的缺陷表是历史记录；回归判据现在是"执行门不再消费角色向量"（见
 > `backend/tool/registry/README.md` 的 "旧判定层（S3a 已删除）"）。登记表
-> （`(sessionID, role)` 键、每份条目自带锁）仍由 `store/role` 与
-> `application/policy` 的权限面板使用，S3b 随面板退场再评估。
+> （`(sessionID, role)` 键、每份条目自带锁）已随权限 v2 S3c（2026-11-22）删除：
+> 角色权限面板 / 向量 / 五层来源 / 继承全链退场，`store/role` 只保留角色默认账号。
 
 ### 4.1 键是 `(sessionID, role)`
 

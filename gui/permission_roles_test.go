@@ -51,25 +51,3 @@ func TestBridgeSetRoleAccountRejectsCrossRoleAccount(t *testing.T) {
 		t.Fatalf("角色账号回执 = %+v", info)
 	}
 }
-
-func TestBridgeSessionSSHPathsReturnSessionScope(t *testing.T) {
-	base := newFakeApplication()
-	base.snapshot.Session.ID = "sess-role-paths"
-	base.snapshot.Runtime.Accounts = []model.AccountInfo{{Name: "subagent-1", Role: "subagent"}}
-	settings := &fakeRoleSettings{defaultSpace: []string{"/srv/default"}}
-	deps := base.deps()
-	deps.RoleSettings = settings
-	bridge, err := NewBridge(deps, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := bridge.SetRoleSessionSSHUserSpaces("subagent", []string{"/srv/session"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(settings.userSpace, []string{"/srv/session"}) ||
-		!reflect.DeepEqual(info.SessionSSHUserSpaces, []string{"/srv/session"}) ||
-		!reflect.DeepEqual(info.DefaultSSHUserSpaces, []string{"/srv/default"}) {
-		t.Fatalf("session paths = %+v settings=%v default=%v", info, settings.userSpace, settings.defaultSpace)
-	}
-}
