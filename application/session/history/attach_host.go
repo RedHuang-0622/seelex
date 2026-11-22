@@ -12,24 +12,24 @@ import (
 // case. Blocking workspace and engine work is deliberately callback-based so
 // the runtime keeps the view lock strategy in one owner.
 type AttachHostDeps struct {
-	LookupSessionUnit         func(sessionID string) *sessionstate.SessionUnit
-	SetActive                 func(sessionID string)
-	AnyChatRunningLocked      func() bool
-	BindProjectRootIfSafe     func(sessionID, rootPath string) bool
-	SetWorkspaceWriteScope    func(workspaceID string)
-	ApplyStoredPermissionTier func(sessionID, tier string)
-	VisibleTask               func(sessionID string) *model.TaskState
-	ActivePlan                func(sessionID string) *model.PlanState
-	MirrorPlan                func(sessionID string, plan *model.PlanState)
-	MirrorApprovals           func(sessionID string)
-	ApplyWorkspace            func(workspace *model.WorkspaceInfo, projection switchworkspace.Projection)
-	SystemPrompt              func() string
-	WriteSessionPrompt        func(sessionID string)
-	WriteGlobalPrompt         func(prompt string)
-	PromptRoutesBySession     bool
-	PublishSnapshot           func(sessionID string, revision uint64)
-	PublishRuntimeProjections func()
-	RefreshCatalog            func()
+	LookupSessionUnit            func(sessionID string) *sessionstate.SessionUnit
+	SetActive                    func(sessionID string)
+	AnyChatRunningLocked         func() bool
+	BindProjectRootIfSafe        func(sessionID, rootPath string) bool
+	SetWorkspaceWriteScope       func(workspaceID string)
+	ApplyStoredPermissionProfile func(sessionID, tier string)
+	VisibleTask                  func(sessionID string) *model.TaskState
+	ActivePlan                   func(sessionID string) *model.PlanState
+	MirrorPlan                   func(sessionID string, plan *model.PlanState)
+	MirrorApprovals              func(sessionID string)
+	ApplyWorkspace               func(workspace *model.WorkspaceInfo, projection switchworkspace.Projection)
+	SystemPrompt                 func() string
+	WriteSessionPrompt           func(sessionID string)
+	WriteGlobalPrompt            func(prompt string)
+	PromptRoutesBySession        bool
+	PublishSnapshot              func(sessionID string, revision uint64)
+	PublishRuntimeProjections    func()
+	RefreshCatalog               func()
 }
 
 type attachHost struct {
@@ -98,8 +98,8 @@ func (host attachHost) WorkspaceProjection() (switchworkspace.Projection, bool) 
 	return host.runtime.components.workspace.Projection(), true
 }
 
-func (host attachHost) StoredPermissionTier(sessionID string) string {
-	return host.runtime.readStoredPermissionTier(sessionID)
+func (host attachHost) StoredPermissionProfile(sessionID string) string {
+	return host.runtime.readStoredPermissionProfile(sessionID)
 }
 
 func (host attachHost) SessionTitle(sessionID string) string {
@@ -116,9 +116,9 @@ func (host attachHost) Unit(sessionID string) *sessionstate.SessionUnit {
 	return host.runtime.sessionUnitLocked(sessionID)
 }
 
-func (host attachHost) ApplyStoredPermissionTier(sessionID, tier string) {
-	if host.deps.ApplyStoredPermissionTier != nil {
-		host.deps.ApplyStoredPermissionTier(sessionID, tier)
+func (host attachHost) ApplyStoredPermissionProfile(sessionID, tier string) {
+	if host.deps.ApplyStoredPermissionProfile != nil {
+		host.deps.ApplyStoredPermissionProfile(sessionID, tier)
 	}
 }
 

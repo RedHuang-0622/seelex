@@ -445,42 +445,55 @@ func (service *Service) assemblePolicySwitchApplication(skillActivation applicat
 		ReleaseWindow: func() int {
 			return switching.ReleaseWindow(service.releaseWindowDeps())
 		},
-		SetPermissionTier: func(tier string) (string, error) {
-			return service.components.policyApplication.SetPermissionTier(tier)
-		},
 		CurrentViewSessionID: service.currentViewSessionID,
-		PersistTier:          service.persistPermissionTier,
-		SetUnitTier: func(sessionID, tier string) {
+		PersistProfile:       service.persistPermissionProfile,
+		PersistAllowDesktop:  service.persistPermissionAllowDesktop,
+		SetUnitProfile: func(sessionID, profile string) {
 			service.ViewMu.Lock()
 			defer service.ViewMu.Unlock()
-			service.sessionUnitLocked(sessionID).SetPermissionTier(tier)
+			service.sessionUnitLocked(sessionID).SetPermissionProfile(profile)
+		},
+		SetUnitAllowDesktop: func(sessionID string, allow bool) {
+			service.ViewMu.Lock()
+			defer service.ViewMu.Unlock()
+			service.sessionUnitLocked(sessionID).SetPermissionAllowDesktop(allow)
 		},
 		SetApprovalAuto: func(sessionID string, full bool) {
 			if service.Approval != nil {
 				service.Approval.SetPermissionAutoApprovalFor(sessionID, full)
 			}
 		},
-		SetRuntimeTier: func(sessionID, tier string) error {
+		SetRuntimeProfile: func(sessionID, profile string) error {
 			if service.Deps.Runtime == nil {
 				return nil
 			}
-			return service.Deps.Runtime.SetPermissionTierFor(sessionID, tier)
+			return service.Deps.Runtime.SetPermissionProfileFor(sessionID, profile)
 		},
-		EffectiveTier: service.permissionTierForSession,
+		SetRuntimeDesktop: func(sessionID string, allow bool) error {
+			if service.Deps.Runtime == nil {
+				return nil
+			}
+			service.Deps.Runtime.SetAllowDesktopFor(sessionID, allow)
+			return nil
+		},
+		EffectiveProfile:      service.permissionProfileForSession,
+		EffectiveAllowDesktop: service.permissionAllowDesktopForSession,
 		ResolveApprovals: func(sessionID string) {
 			if service.Approval != nil {
 				service.Approval.ResolveAllFor(sessionID, contract.ApprovalDecision{OptionID: "allow"})
 			}
 		},
-		PublishTier: func(sessionID, effective string) {
+		PublishProfile: func(sessionID, effective string, allowDesktop bool) {
 			service.ViewMu.Lock()
-			service.Core.Snapshot.Runtime.PermissionTier = effective
-			service.Core.Snapshot.Runtime.FullAccess = dto.PermissionTierIsFullAccess(effective)
+			service.Core.Snapshot.Runtime.PermissionProfile = effective
+			service.Core.Snapshot.Runtime.AllowDesktop = allowDesktop
+			service.Core.Snapshot.Runtime.FullAccess = dto.PermissionProfileIsFullAccess(effective)
 			revision := service.components.view.BumpLocked()
 			runtime := model.CloneRuntimeState(service.Core.Snapshot.Runtime)
 			service.ViewMu.Unlock()
 			service.publishSessionEvent(EventRuntimeChanged, revision, "", sessionID, runtime)
 		},
+		LegacyProfile:  service.permissionLegacyProfile,
 		EnsureViewIdle: service.knobs.EnsureViewIdle,
 		CycleEffort: func() (string, error) {
 			return service.effortManager.Cycle()

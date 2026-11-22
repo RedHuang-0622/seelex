@@ -48,8 +48,10 @@ type MutationDeps struct {
 	Effort             func() string
 	SwitchEffort       func(context.Context, string) error
 	Permission         func() string
-	PermissionTiers    func() []dto.PermissionTierInfo
-	SetPermission      func(string) (string, error)
+	PermissionProfiles func() []dto.PermissionProfileInfo
+	// SetPermission 切本会话权限模式；第二个返回值非空 = 输入是旧档位值且已折算，
+	// 回执要把折算如实报出来。
+	SetPermission func(value string) (effective string, foldedFrom string, err error)
 }
 
 // Application registers the builtin read side of the command surface.
@@ -349,7 +351,7 @@ func (application *Application) mutationCommands() []contract.Command {
 			},
 		},
 		commandFunc{
-			name: "permission", description: "查看/切换本会话权限档位: /permission <manual|edit|auto|full>",
+			name: "permission", description: "查看/切换本会话权限模式: /permission <confirm|auto_high|plan|full>（旧档位 manual/edit/auto 可读并折算）",
 			execute: func(_ context.Context, args []string) (contract.CommandResult, error) {
 				if len(args) == 0 {
 					current := ""
@@ -357,14 +359,14 @@ func (application *Application) mutationCommands() []contract.Command {
 						current = deps.Permission()
 					}
 					var builder strings.Builder
-					builder.WriteString("当前档位（本会话）: " + current + "\n")
-					if deps.PermissionTiers != nil {
-						for _, tier := range deps.PermissionTiers() {
+					builder.WriteString("当前模式（本会话）: " + current + "\n")
+					if deps.PermissionProfiles != nil {
+						for _, profile := range deps.PermissionProfiles() {
 							marker := "  "
-							if tier.ID == current {
+							if profile.ID == current {
 								marker = "* "
 							}
-							fmt.Fprintf(&builder, "%s%-8s %s\n", marker, tier.ID, tier.Description)
+							fmt.Fprintf(&builder, "%s%-10s %s\n", marker, profile.ID, profile.Description)
 						}
 					}
 					return contract.CommandResult{Notice: builder.String()}, nil
@@ -372,11 +374,17 @@ func (application *Application) mutationCommands() []contract.Command {
 				if deps.SetPermission == nil {
 					return contract.CommandResult{}, nil
 				}
-				effective, err := deps.SetPermission(args[0])
+				effective, foldedFrom, err := deps.SetPermission(args[0])
 				if err != nil {
 					return contract.CommandResult{}, err
 				}
-				return contract.CommandResult{Notice: "本会话权限档位已切换为: " + effective}, nil
+				notice := "本会话权限模式已切换为: " + effective
+				if foldedFrom != "" {
+					// 旧档位只留读时映射：回执必须说明"你给的旧值按哪个模式生效了"，
+					// 否则用户会以为 auto 与 auto_high 是两件事。
+					notice = fmt.Sprintf("旧档位 %s 已折算为 %s（本会话权限模式已切换为: %s）", foldedFrom, effective, effective)
+				}
+				return contract.CommandResult{Notice: notice}, nil
 			},
 		},
 	}

@@ -15,13 +15,13 @@ type ActivationResult struct {
 
 // ActivationDeps supplies locked activation callbacks.
 type ActivationDeps struct {
-	ClearRestoring   func(sessionID string)
-	ViewIntent       func(sessionID string) uint64
-	TitleFromHistory func(history []contract.EngineMessage) string
-	SetActive        func(sessionID string)
-	UnitFor          func(sessionID string) *sessioncase.SessionUnit
-	ApplyStoredTier  func(sessionID, tier string)
-	SetTitle         func(sessionID string, title model.SessionTitle)
+	ClearRestoring     func(sessionID string)
+	ViewIntent         func(sessionID string) uint64
+	TitleFromHistory   func(history []contract.EngineMessage) string
+	SetActive          func(sessionID string)
+	UnitFor            func(sessionID string) *sessioncase.SessionUnit
+	ApplyStoredProfile func(sessionID, tier string)
+	SetTitle           func(sessionID string, title model.SessionTitle)
 }
 
 // ActivationApplication prepares a loaded session under the view lock.
@@ -42,7 +42,7 @@ func (application *ActivationApplication) PrepareLocked(
 	history []contract.EngineMessage,
 	record model.SessionRecord,
 	hasRecord bool,
-	storedTier string,
+	storedProfile string,
 ) ActivationResult {
 	mayActivate := application.deps.ViewIntent(sessionID) == epoch && snapshot.Session.ID == sessionID
 	application.deps.ClearRestoring(sessionID)
@@ -56,7 +56,7 @@ func (application *ActivationApplication) PrepareLocked(
 	}
 	unit := application.deps.UnitFor(sessionID)
 	unit.SetCancel(nil)
-	application.deps.ApplyStoredTier(sessionID, storedTier)
+	application.deps.ApplyStoredProfile(sessionID, storedProfile)
 	// 持久标题存在时只写一次 record 标题。history 可能只是尾部窗口，
 	// 其第一条 user 消息不一定是会话第一问，不得先写穿再让首写锁把它固化。
 	if hasRecord && record.Title.Value != "" {

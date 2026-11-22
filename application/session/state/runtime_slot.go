@@ -50,42 +50,64 @@ func (unit *SessionUnit) SetEffortLevel(level string) {
 	unit.mu.Unlock()
 }
 
-// PermissionTier 返回本会话的权限档位选择（ok=false = 未选择，回退进程
+// PermissionProfile 返回本会话的权限模式选择（ok=false = 未选择，回退进程
 // 默认）。G4：每个会话保存自己的选择，切换/新建后互不覆盖。
-func (unit *SessionUnit) PermissionTier() (tier string, ok bool) {
+func (unit *SessionUnit) PermissionProfile() (profile string, ok bool) {
 	if unit == nil {
 		return "", false
 	}
 	unit.mu.Lock()
 	defer unit.mu.Unlock()
-	return unit.permissionTier, unit.permissionTierSet
+	return unit.permissionProfile, unit.permissionProfileSet
 }
 
-// SetPermissionTier 写入本会话的权限档位选择（chat 起点按生效档位同步引擎门；
-// 未选择会话回退进程默认，不继承其它会话的遗留档位）。
-func (unit *SessionUnit) SetPermissionTier(tier string) {
+// SetPermissionProfile 写入本会话的权限模式选择（chat 起点按生效模式同步引擎门；
+// 未选择会话回退进程默认，不继承其它会话的遗留模式）。
+func (unit *SessionUnit) SetPermissionProfile(profile string) {
 	if unit == nil {
 		return
 	}
 	unit.mu.Lock()
-	unit.permissionTier = tier
-	unit.permissionTierSet = true
+	unit.permissionProfile = profile
+	unit.permissionProfileSet = true
 	unit.mu.Unlock()
 }
 
-// FullAccessMode 是档位的**兼容派生读面**（ok=false = 未选择，回退进程默认）：
-// full 档 ⇔ 旧的全权开启。便于既有调用/测试按二元口径读会话选择。
+// PermissionAllowDesktop 返回本会话的「允许操作电脑」开关（ok=false = 未选择，
+// 等价默认 false）。
+func (unit *SessionUnit) PermissionAllowDesktop() (allow bool, ok bool) {
+	if unit == nil {
+		return false, false
+	}
+	unit.mu.Lock()
+	defer unit.mu.Unlock()
+	return unit.permissionAllowDesktop, unit.permissionProfileSet
+}
+
+// SetPermissionAllowDesktop 写入本会话的「允许操作电脑」开关。
+func (unit *SessionUnit) SetPermissionAllowDesktop(allow bool) {
+	if unit == nil {
+		return
+	}
+	unit.mu.Lock()
+	unit.permissionAllowDesktop = allow
+	unit.mu.Unlock()
+}
+
+// FullAccessMode 是模式的**兼容派生读面**（ok=false = 未选择，回退进程默认）：
+// full 模式 ⇔ 旧的全权开启。便于既有调用/测试按二元口径读会话选择。
 func (unit *SessionUnit) FullAccessMode() (on bool, ok bool) {
-	tier, ok := unit.PermissionTier()
+	profile, ok := unit.PermissionProfile()
 	if !ok {
 		return false, false
 	}
-	return tier == dto.PermissionTierFull, true
+	return profile == string(dto.PermissionProfileFull), true
 }
 
-// SetFullAccessMode 是**兼容写面**：true → full 档、false → manual 档。
+// SetFullAccessMode 是**兼容写面**：true → full 模式、false → confirm 模式。
+// 它**不改**「允许操作电脑」开关（二者独立）。
 func (unit *SessionUnit) SetFullAccessMode(on bool) {
-	unit.SetPermissionTier(dto.PermissionTierFromFullAccess(on))
+	unit.SetPermissionProfile(dto.PermissionProfileFromFullAccess(on))
 }
 
 // SetRuntimeState 把一次运行时投影写入本会话槽（深拷贝：投影的 slice

@@ -55,6 +55,10 @@ type serviceState struct {
 	// 加锁次序仍是 视图锁 → 组件锁（只单向），见该组件与适配的注释。
 	knobs *limit.Knobs
 
+	// permissionLegacyProfile 是旧档位值→四模式的注入映射（组合根经
+	// ExternalPorts.PermissionLegacyProfile 提供唯一实现；nil = 不接受旧值）。
+	permissionLegacyProfile func(raw string) (string, bool)
+
 	// livePublishMu protects per-session live-lane failures until the next turn
 	// starts. A failed tool event must not be cleared by a later event in the
 	// same boundary.

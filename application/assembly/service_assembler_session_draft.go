@@ -155,14 +155,14 @@ func (service *Service) assembleSessionDraftComponents() {
 			}
 			return result
 		},
-		ReadTier: service.readStoredPermissionTier,
+		ReadProfile: service.readStoredPermissionProfile,
 		ClearWorkspaceBindings: func() {
 			if service.Deps.Runtime != nil {
 				service.unbindGlobalProjectRoot()
 			}
 			service.setWorkspaceWriteScope("")
 		},
-		EnterShell: func(slot applicationsession.DraftSlot, storedTier string) uint64 {
+		EnterShell: func(slot applicationsession.DraftSlot, storedProfile string) uint64 {
 			service.ViewMu.Lock()
 			service.enterDraftShellLocked(draftShellOptions{
 				sessionID:          slot.ID,
@@ -171,7 +171,7 @@ func (service *Service) assembleSessionDraftComponents() {
 				composerFromUnit:   true,
 				resetTitle:         true,
 				tier: func(sessionID string) {
-					service.applyStoredPermissionTier(sessionID, storedTier)
+					service.applyStoredPermissionProfile(sessionID, storedProfile)
 				},
 			})
 			revision := service.components.view.BumpLocked()

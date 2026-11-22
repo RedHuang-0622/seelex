@@ -34,9 +34,9 @@ type DraftEntryDeps struct {
 	ClearSkill                func()
 	DetachIdleContext         func()
 	PrepareDraftSlot          func() DraftSlot
-	ReadTier                  func(sessionID string) string
+	ReadProfile               func(sessionID string) string
 	ClearWorkspaceBindings    func()
-	EnterShell                func(slot DraftSlot, storedTier string) uint64
+	EnterShell                func(slot DraftSlot, storedProfile string) uint64
 	PublishRuntimeProjections func()
 	SwitchTasks               func(sessionID string)
 	ClearSubagentTree         func()
@@ -85,11 +85,11 @@ func (application *DraftEntryApplication) Begin() error {
 	}
 
 	slot := application.deps.PrepareDraftSlot()
-	storedTier := application.deps.ReadTier(slot.ID)
+	storedProfile := application.deps.ReadProfile(slot.ID)
 	if slot.Workspace == nil {
 		application.deps.ClearWorkspaceBindings()
 	}
-	revision := application.deps.EnterShell(slot, storedTier)
+	revision := application.deps.EnterShell(slot, storedProfile)
 	application.deps.PublishRuntimeProjections()
 	application.deps.SwitchTasks(slot.ID)
 	application.deps.ClearSubagentTree()

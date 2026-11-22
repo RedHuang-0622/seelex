@@ -13,20 +13,27 @@ import (
 
 // SwitchDeps supplies policy, effort, plugin and projection callbacks.
 type SwitchDeps struct {
-	ActivateSkill         func(name string) (model.SkillInfo, error)
-	SetReasoningEffort    func(effort string) error
-	SetLoopLimit          func(limit int) error
-	SetReleaseWindow      func(window int) (int, error)
-	ReleaseWindow         func() int
-	SetPermissionTier     func(tier string) (string, error)
-	CurrentViewSessionID  func() string
-	PersistTier           func(sessionID, tier string) error
-	SetUnitTier           func(sessionID, tier string)
+	ActivateSkill        func(name string) (model.SkillInfo, error)
+	SetReasoningEffort   func(effort string) error
+	SetLoopLimit         func(limit int) error
+	SetReleaseWindow     func(window int) (int, error)
+	ReleaseWindow        func() int
+	CurrentViewSessionID func() string
+	// PersistProfile / PersistAllowDesktop 写会话级设置（先落盘）。
+	PersistProfile        func(sessionID, profile string) error
+	PersistAllowDesktop   func(sessionID string, allow bool) error
+	SetUnitProfile        func(sessionID, profile string)
+	SetUnitAllowDesktop   func(sessionID string, allow bool)
 	SetApprovalAuto       func(sessionID string, full bool)
-	SetRuntimeTier        func(sessionID, tier string) error
-	EffectiveTier         func(sessionID string) string
+	SetRuntimeProfile     func(sessionID, profile string) error
+	SetRuntimeDesktop     func(sessionID string, allow bool) error
+	EffectiveProfile      func(sessionID string) string
+	EffectiveAllowDesktop func(sessionID string) bool
 	ResolveApprovals      func(sessionID string)
-	PublishTier           func(sessionID, effective string)
+	PublishProfile        func(sessionID, effective string, allowDesktop bool)
+	// LegacyProfile 把旧档位值折成四模式（装配处注入唯一实现
+	// backend/limit/policy.ProfileForLegacyTier）。nil = 不接受旧值。
+	LegacyProfile         func(raw string) (string, bool)
 	EnsureViewIdle        func(label string) (string, error)
 	CycleEffort           func() (string, error)
 	ApplyEffort           func(level string) error
@@ -88,71 +95,147 @@ func (application *SwitchApplication) SessionReleaseWindow() int {
 	return application.deps.ReleaseWindow()
 }
 
-// SetFullAccess maps full-access state to the permission tier.
+// SetFullAccess maps full-access state to the permission profile: on → full,
+// off → confirm.
 //
-// 它写盘（持久化档位 + 运行时档位 + 审批自动位），因此**真的会失败**：D21 之后
-// 失败不再被压成 `false`（那让"没生效"与"生效为关"变成同一件事），而是原样上报。
+// 它**不自动打开「允许操作电脑」**：完全访问只管判定旋钮（沙箱 × 审批），
+// 能否操控电脑是同一会话上的独立收窄开关（默认关）。
+//
+// 它写盘（持久化模式 + 运行时模式 + 审批自动位），因此**真的会失败**：失败不再被
+// 压成 `false`（那让"没生效"与"生效为关"变成同一件事），而是原样上报。
 func (application *SwitchApplication) SetFullAccess(on bool) (bool, error) {
 	if application == nil {
 		return false, errors.New("policy: nil service")
 	}
-	effective, err := application.deps.SetPermissionTier(dto.PermissionTierFromFullAccess(on))
+	effective, _, err := application.SetPermissionProfile(dto.PermissionProfileFromFullAccess(on))
 	if err != nil {
 		return false, err
 	}
-	return dto.PermissionTierIsFullAccess(effective), nil
+	return dto.PermissionProfileIsFullAccess(effective), nil
 }
 
-// SetPermissionTier persists and applies one permission tier.
-func (application *SwitchApplication) SetPermissionTier(tier string) (string, error) {
+// SetPermissionProfile persists and applies one permission profile to the view
+// session. It accepts the four profile ids and legacy tier names; the second
+// return value is the raw legacy value that was folded ("" = the input was
+// already a profile).
+func (application *SwitchApplication) SetPermissionProfile(value string) (string, string, error) {
 	if application == nil {
-		return "", errors.New("permission tier: nil service")
+		return "", "", errors.New("permission profile: nil service")
 	}
 	if application.deps.CurrentViewSessionID == nil {
-		return "", errors.New("permission tier: current view session is unavailable")
+		return "", "", errors.New("permission profile: current view session is unavailable")
 	}
-	return application.SetPermissionTierFor(application.deps.CurrentViewSessionID(), tier)
+	return application.SetPermissionProfileFor(application.deps.CurrentViewSessionID(), value)
 }
 
-// SetPermissionTierFor persists and applies one permission tier to an explicit
-// session. Split hosts use this form because their application view has not
-// necessarily activated the routed session yet.
-func (application *SwitchApplication) SetPermissionTierFor(sessionID, tier string) (string, error) {
+// SetPermissionProfileFor persists and applies one permission profile to an
+// explicit session. Split hosts use this form because their application view has
+// not necessarily activated the routed session yet.
+//
+// 语义（权限 v2 M3）：
+//   - 四模式 id 原样接受；
+//   - 旧档位值（manual/edit/auto/full）经装配处注入的映射折成模式，并在第二个
+//     返回值里报出被折算的原值——回执要能告诉用户"你给的 auto 已按 auto_high 生效"；
+//   - 未知值显式失败（写入侧绝不静默落到 full）。
+func (application *SwitchApplication) SetPermissionProfileFor(sessionID, value string) (string, string, error) {
 	if application == nil {
-		return "", errors.New("permission tier: nil service")
+		return "", "", errors.New("permission profile: nil service")
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return "", errors.New("permission tier: session_id is required")
+		return "", "", errors.New("permission profile: session_id is required")
 	}
-	normalized, err := dto.NormalizePermissionTier(tier)
+	normalized, foldedFrom, err := application.normalizeProfileInput(value)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if err := application.deps.PersistTier(sessionID, normalized); err != nil {
-		return "", err
+	if err := application.deps.PersistProfile(sessionID, normalized); err != nil {
+		return "", "", err
 	}
-	application.deps.SetUnitTier(sessionID, normalized)
-	full := dto.PermissionTierIsFullAccess(normalized)
+	application.deps.SetUnitProfile(sessionID, normalized)
+	full := dto.PermissionProfileIsFullAccess(normalized)
 	application.deps.SetApprovalAuto(sessionID, full)
-	if err := application.deps.SetRuntimeTier(sessionID, normalized); err != nil {
-		return "", err
+	if err := application.deps.SetRuntimeProfile(sessionID, normalized); err != nil {
+		return "", "", err
 	}
-	effective := application.deps.EffectiveTier(sessionID)
-	if effective == dto.PermissionTierFull {
+	effective := application.deps.EffectiveProfile(sessionID)
+	if effective == string(dto.PermissionProfileFull) {
 		application.deps.ResolveApprovals(sessionID)
 	}
-	application.deps.PublishTier(sessionID, effective)
-	return effective, nil
+	application.deps.PublishProfile(sessionID, effective, application.effectiveAllowDesktop(sessionID))
+	return effective, foldedFrom, nil
 }
 
-// EffectivePermissionTier returns the effective session tier, including the
+// SetAllowDesktop 切视图会话的「允许操作电脑」收窄开关并返回**真正生效**的值。
+//
+// 它不是第五个模式：关掉时宿主在 Judge 之外把 Desktop 效果的调用直接拒绝
+// （见 backend/tool/registry 的 desktopDeny）。
+func (application *SwitchApplication) SetAllowDesktop(on bool) (bool, error) {
+	if application == nil {
+		return false, errors.New("allow desktop: nil service")
+	}
+	if application.deps.CurrentViewSessionID == nil {
+		return false, errors.New("allow desktop: current view session is unavailable")
+	}
+	return application.SetAllowDesktopFor(application.deps.CurrentViewSessionID(), on)
+}
+
+// SetAllowDesktopFor 设置指定会话的「允许操作电脑」开关。
+func (application *SwitchApplication) SetAllowDesktopFor(sessionID string, on bool) (bool, error) {
+	if application == nil {
+		return false, errors.New("allow desktop: nil service")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return false, errors.New("allow desktop: session_id is required")
+	}
+	if err := application.deps.PersistAllowDesktop(sessionID, on); err != nil {
+		return false, err
+	}
+	application.deps.SetUnitAllowDesktop(sessionID, on)
+	if err := application.deps.SetRuntimeDesktop(sessionID, on); err != nil {
+		return false, err
+	}
+	application.deps.PublishProfile(sessionID, application.deps.EffectiveProfile(sessionID), on)
+	return on, nil
+}
+
+// EffectivePermissionProfile returns the effective session profile, including the
 // process-default fallback when the session has no explicit choice.
-func (application *SwitchApplication) EffectivePermissionTier(sessionID string) string {
-	if application == nil || application.deps.EffectiveTier == nil {
+func (application *SwitchApplication) EffectivePermissionProfile(sessionID string) string {
+	if application == nil || application.deps.EffectiveProfile == nil {
 		return ""
 	}
-	return application.deps.EffectiveTier(strings.TrimSpace(sessionID))
+	return application.deps.EffectiveProfile(strings.TrimSpace(sessionID))
+}
+
+// normalizeProfileInput 把用户输入折成四模式 id。
+//
+// 判据只有一处：四模式词表在 contract/dto；旧档位的映射在装配处注入（唯一实现
+// backend/limit/policy.ProfileForLegacyTier）。本函数只决定"先认模式、再问映射"，
+// 不复制任何映射表。
+func (application *SwitchApplication) normalizeProfileInput(value string) (profile string, foldedFrom string, err error) {
+	trimmed := strings.ToLower(strings.TrimSpace(value))
+	if trimmed == "" {
+		return "", "", &dto.PermissionProfileError{Profile: value}
+	}
+	if dto.ValidPermissionProfile(trimmed) {
+		return trimmed, "", nil
+	}
+	if application.deps.LegacyProfile != nil {
+		if mapped, ok := application.deps.LegacyProfile(trimmed); ok && dto.ValidPermissionProfile(mapped) {
+			return mapped, trimmed, nil
+		}
+	}
+	return "", "", &dto.PermissionProfileError{Profile: value}
+}
+
+// effectiveAllowDesktop 读当前生效的桌面开关（快照发布用；读面缺失 = false）。
+func (application *SwitchApplication) effectiveAllowDesktop(sessionID string) bool {
+	if application.deps.EffectiveAllowDesktop == nil {
+		return false
+	}
+	return application.deps.EffectiveAllowDesktop(sessionID)
 }
 
 // SwitchEffort applies a selected or cycled effort level.

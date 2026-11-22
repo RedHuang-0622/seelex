@@ -20,7 +20,7 @@ type AttachPreparationPort interface {
 	SwitchTasks(sessionID string)
 	RestoreSubagentAnchors(sessionID string)
 	WorkspaceProjection() (switchworkspace.Projection, bool)
-	StoredPermissionTier(sessionID string) string
+	StoredPermissionProfile(sessionID string) string
 }
 
 // AttachCommitPort mutates the shared snapshot while the view lock is held.
@@ -28,7 +28,7 @@ type AttachCommitPort interface {
 	SessionTitle(sessionID string) string
 	SetActive(sessionID string)
 	Unit(sessionID string) *sessioncase.SessionUnit
-	ApplyStoredPermissionTier(sessionID, tier string)
+	ApplyStoredPermissionProfile(sessionID, tier string)
 	SetSessionChat(sessionID string, chat model.ChatState)
 	MirrorActiveView()
 	VisibleTask(sessionID string) *model.TaskState
@@ -104,7 +104,7 @@ func (application *AttachApplication) Attach(sessionID string, epoch uint64, sna
 	application.deps.Preparation.SwitchTasks(sessionID)
 	application.deps.Preparation.RestoreSubagentAnchors(sessionID)
 	workspaceProjection, hasWorkspaceProjection := application.deps.Preparation.WorkspaceProjection()
-	storedTier := application.deps.Preparation.StoredPermissionTier(sessionID)
+	storedProfile := application.deps.Preparation.StoredPermissionProfile(sessionID)
 
 	application.deps.Lock.Lock()
 	// 视图归属的 CAS：领号之后若已经有人请求切到别处，本次不许落笔。判据与落笔在
@@ -113,7 +113,7 @@ func (application *AttachApplication) Attach(sessionID string, epoch uint64, sna
 		application.deps.Lock.Unlock()
 		return 0, nil
 	}
-	application.commitLocked(sessionID, storedTier, workspace, hasWorkspace, workspaceProjection, hasWorkspaceProjection, snapshot)
+	application.commitLocked(sessionID, storedProfile, workspace, hasWorkspace, workspaceProjection, hasWorkspaceProjection, snapshot)
 	systemPrompt := application.deps.Commit.SystemPrompt()
 	routedPrompt := application.deps.Commit.PromptRoutesBySession()
 	revision := application.deps.Commit.BumpRevision()
@@ -139,7 +139,7 @@ func (application *AttachApplication) Attach(sessionID string, epoch uint64, sna
 }
 
 func (application *AttachApplication) commitLocked(
-	sessionID, storedTier string,
+	sessionID, storedProfile string,
 	workspace *model.WorkspaceInfo,
 	hasWorkspace bool,
 	workspaceProjection switchworkspace.Projection,
@@ -150,7 +150,7 @@ func (application *AttachApplication) commitLocked(
 	snapshot.Session = model.SessionState{ID: sessionID, Name: name}
 	application.deps.Commit.SetActive(sessionID)
 	unit := application.deps.Commit.Unit(sessionID)
-	application.deps.Commit.ApplyStoredPermissionTier(sessionID, storedTier)
+	application.deps.Commit.ApplyStoredPermissionProfile(sessionID, storedProfile)
 	application.deps.Commit.SetSessionChat(sessionID, unit.ChatState())
 	application.deps.Commit.MirrorActiveView()
 	snapshot.Task = application.deps.Commit.VisibleTask(sessionID)

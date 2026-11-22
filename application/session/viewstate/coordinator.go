@@ -36,9 +36,12 @@ type Deps struct {
 	// CurrentFullAccess 返回指定会话生效的全权模式（G4：会话选择优先，
 	// 未选择回退进程默认/引擎门值）。
 	CurrentFullAccess func(sessionID string) bool
-	// CurrentPermissionTier 返回指定会话生效的权限档位（G4：会话选择优先，
-	// 未选择回退进程默认档位）。它是 CurrentFullAccess 的档位化形态。
-	CurrentPermissionTier func(sessionID string) string
+	// CurrentPermissionProfile 返回指定会话生效的权限模式（G4：会话选择优先，
+	// 未选择回退进程默认模式）。它是 CurrentFullAccess 的模式化形态。
+	CurrentPermissionProfile func(sessionID string) string
+	// CurrentAllowDesktop 返回指定会话的「允许操作电脑」开关（默认 false）。
+	// 它不是第五个模式，只是同一个会话上的收窄开关投影。
+	CurrentAllowDesktop func(sessionID string) bool
 	// ToolPermissionGroups 返回「工具名 → 权限组」目录（进程级读数；runtime
 	// 快照 tool_permission_groups 的数据源，前端工具图标判定唯一数据面）。
 	// 判据唯一在权限路由组表（引擎侧实现，装配处经 contract 端口注入）；
@@ -107,15 +110,16 @@ type Deps struct {
 // Coordinator 拥有用户可见快照、消息序列与事件修订号。
 type Coordinator struct {
 	*state.Core
-	units                  *session.Domain
-	currentEffort          func(string) string
-	currentFullAccess      func(string) bool
-	currentPermissionTier  func(string) string
-	currentReasoning       func() string
-	currentLoopLimit       func() int
-	currentSessionID       func() string
-	refreshWorkTableLocked func([]dto.TaskRecord, []dto.AsyncRunRecord)
-	tasks                  interface {
+	units                    *session.Domain
+	currentEffort            func(string) string
+	currentFullAccess        func(string) bool
+	currentPermissionProfile func(string) string
+	currentAllowDesktop      func(string) bool
+	currentReasoning         func() string
+	currentLoopLimit         func() int
+	currentSessionID         func() string
+	refreshWorkTableLocked   func([]dto.TaskRecord, []dto.AsyncRunRecord)
+	tasks                    interface {
 		ActiveSkillIDs() []string
 		GoalSkillActive() bool
 		RoleRoundFor(sessionID string) uint64
@@ -157,29 +161,30 @@ type Coordinator struct {
 // NewCoordinator 构造 view 域协调器。
 func NewCoordinator(deps Deps) *Coordinator {
 	return &Coordinator{
-		Core:                   deps.Core,
-		units:                  deps.Units,
-		currentEffort:          deps.CurrentEffort,
-		currentFullAccess:      deps.CurrentFullAccess,
-		currentPermissionTier:  deps.CurrentPermissionTier,
-		currentReasoning:       deps.CurrentReasoningEffort,
-		currentLoopLimit:       deps.CurrentLoopLimit,
-		currentSessionID:       deps.CurrentSessionID,
-		refreshWorkTableLocked: deps.RefreshWorkTableLocked,
-		tasks:                  deps.Tasks,
-		draftView:              deps.DraftView,
-		titleForSession:        deps.TitleForSession,
-		goals:                  deps.Goals,
-		teamwork:               deps.Teamwork,
-		contextUsage:           deps.ContextUsage,
-		compactionLatency:      deps.CompactionLatency,
-		limits:                 deps.Limits,
-		inputSuggestions:       deps.InputSuggestions,
-		toolPermissionGroups:   deps.ToolPermissionGroups,
-		messageSeq:             make(map[string]uint64),
-		sessionViewIntent:      make(map[string]uint64),
-		restoring:              make(map[string]struct{}),
-		restoreSig:             make(chan struct{}),
+		Core:                     deps.Core,
+		units:                    deps.Units,
+		currentEffort:            deps.CurrentEffort,
+		currentFullAccess:        deps.CurrentFullAccess,
+		currentPermissionProfile: deps.CurrentPermissionProfile,
+		currentAllowDesktop:      deps.CurrentAllowDesktop,
+		currentReasoning:         deps.CurrentReasoningEffort,
+		currentLoopLimit:         deps.CurrentLoopLimit,
+		currentSessionID:         deps.CurrentSessionID,
+		refreshWorkTableLocked:   deps.RefreshWorkTableLocked,
+		tasks:                    deps.Tasks,
+		draftView:                deps.DraftView,
+		titleForSession:          deps.TitleForSession,
+		goals:                    deps.Goals,
+		teamwork:                 deps.Teamwork,
+		contextUsage:             deps.ContextUsage,
+		compactionLatency:        deps.CompactionLatency,
+		limits:                   deps.Limits,
+		inputSuggestions:         deps.InputSuggestions,
+		toolPermissionGroups:     deps.ToolPermissionGroups,
+		messageSeq:               make(map[string]uint64),
+		sessionViewIntent:        make(map[string]uint64),
+		restoring:                make(map[string]struct{}),
+		restoreSig:               make(chan struct{}),
 	}
 }
 
@@ -300,24 +305,25 @@ func (c *Coordinator) CollectRuntimeProjectionFor(ctx context.Context, sessionID
 	projection := RuntimeStateProjection{
 		SessionID: sessionID,
 		Runtime: model.RuntimeState{
-			Model:             c.Deps.Runtime.Model(),
-			Provider:          c.Deps.Runtime.Provider(),
-			Plugin:            c.Deps.Runtime.ActivePlugin(),
-			Effort:            effort,
-			ReasoningEffort:   reasoningEffort,
-			LoopLimit:         loopLimit,
-			FullAccess:        c.fullAccessFor(sessionID),
-			PermissionTier:    c.permissionTierFor(sessionID),
-			PermissionTiers:   dto.PermissionTiers(),
-			VisibleTools:      append([]model.Tool(nil), c.Deps.Runtime.VisibleTools(ctx)...),
-			Skills:            append([]model.SkillInfo(nil), c.Deps.Skills.All()...),
-			Tokens:            c.tokenCountFor(sessionID),
-			Plugins:           append([]model.PluginInfo(nil), c.Deps.Plugins.All()...),
-			Accounts:          append([]model.AccountInfo(nil), c.Deps.Runtime.Accounts()...),
-			TodoItems:         append([]dto.TodoItem(nil), c.Deps.Runtime.TodoSnapshot()...),
-			ScheduledTasks:    append([]dto.ScheduledTaskStatus(nil), c.Deps.Runtime.ScheduledTasksSnapshot()...),
-			ScheduledCommands: append([]dto.ScheduledCommandInfo(nil), c.Deps.Runtime.ScheduledCommands()...),
-			SubAgentTree:      c.Deps.Engine.SubAgentTree(),
+			Model:              c.Deps.Runtime.Model(),
+			Provider:           c.Deps.Runtime.Provider(),
+			Plugin:             c.Deps.Runtime.ActivePlugin(),
+			Effort:             effort,
+			ReasoningEffort:    reasoningEffort,
+			LoopLimit:          loopLimit,
+			FullAccess:         c.fullAccessFor(sessionID),
+			PermissionProfile:  c.permissionProfileFor(sessionID),
+			AllowDesktop:       c.allowDesktopFor(sessionID),
+			PermissionProfiles: dto.PermissionProfiles(),
+			VisibleTools:       append([]model.Tool(nil), c.Deps.Runtime.VisibleTools(ctx)...),
+			Skills:             append([]model.SkillInfo(nil), c.Deps.Skills.All()...),
+			Tokens:             c.tokenCountFor(sessionID),
+			Plugins:            append([]model.PluginInfo(nil), c.Deps.Plugins.All()...),
+			Accounts:           append([]model.AccountInfo(nil), c.Deps.Runtime.Accounts()...),
+			TodoItems:          append([]dto.TodoItem(nil), c.Deps.Runtime.TodoSnapshot()...),
+			ScheduledTasks:     append([]dto.ScheduledTaskStatus(nil), c.Deps.Runtime.ScheduledTasksSnapshot()...),
+			ScheduledCommands:  append([]dto.ScheduledCommandInfo(nil), c.Deps.Runtime.ScheduledCommands()...),
+			SubAgentTree:       c.Deps.Engine.SubAgentTree(),
 		},
 		// 后台作业投影同样在锁外采样（Deps.Runtime.AsyncRunsSnapshot()）。
 		AsyncRuns: c.Deps.Runtime.AsyncRunsSnapshot(),
@@ -379,16 +385,24 @@ func (c *Coordinator) fullAccessFor(sessionID string) bool {
 	return c.Deps.Runtime.FullAccess()
 }
 
-// permissionTierFor 返回指定会话生效的权限档位（G4：会话选择优先；未选择时
-// 回退进程默认档位）。
-func (c *Coordinator) permissionTierFor(sessionID string) string {
-	if c.currentPermissionTier != nil {
-		return c.currentPermissionTier(sessionID)
+// permissionProfileFor 返回指定会话生效的权限模式（G4：会话选择优先；未选择时
+// 回退进程默认模式）。未知值 fail-closed 到 confirm。
+func (c *Coordinator) permissionProfileFor(sessionID string) string {
+	if c.currentPermissionProfile != nil {
+		return c.currentPermissionProfile(sessionID)
 	}
-	if tier := c.Deps.Runtime.PermissionTier(); tier != "" {
-		return tier
+	if profile := c.Deps.Runtime.PermissionProfile(); profile != "" {
+		return profile
 	}
-	return dto.PermissionTierManual
+	return string(dto.PermissionProfileConfirm)
+}
+
+// allowDesktopFor 返回指定会话的「允许操作电脑」开关（默认 false）。
+func (c *Coordinator) allowDesktopFor(sessionID string) bool {
+	if c.currentAllowDesktop != nil {
+		return c.currentAllowDesktop(sessionID)
+	}
+	return false
 }
 
 // tokenCountFor 返回指定会话的 token 计数（有 per-session 端口优先；

@@ -248,32 +248,37 @@ func (service *Service) syncSessionReasoningEffort(level string) int {
 	return service.knobs.PushSessionReasoningEffort(prompt.ReasoningEffortFor(level))
 }
 
-// permissionTierForSession 返回指定会话生效的权限档位（G4：Unit 内选择优先；
-// 未选择回退进程默认档位）。不持有 Core.ViewMu——Unit 自带锁，进程默认由
-// ApplicationRuntimeState.PermissionTierDefault 提供。
+// permissionProfileForSession 返回指定会话生效的权限模式（G4：Unit 内选择优先；
+// 未选择回退进程默认模式）。不持有 Core.ViewMu——Unit 自带锁，进程默认由
+// ApplicationRuntimeState.PermissionProfileDefault 提供。
 //
-// 判据本体在 `kernel/limit/tier.Deps.EffectiveTier`（M5-R-limitc 接收者转移）；
-// 本方法只是 core 内部调用点的转发，不再自己写一份解析。
-func (service *Service) permissionTierForSession(sessionID string) string {
-	return service.tierDeps().EffectiveTier(sessionID)
+// 判据本体在 `kernel/limit/profile.Deps.EffectiveProfile`（M5-R-limitc 接收者转移，
+// 权限 v2 M3 换语义）；本方法只是 core 内部调用点的转发，不再自己写一份解析。
+func (service *Service) permissionProfileForSession(sessionID string) string {
+	return service.profileDeps().EffectiveProfile(sessionID)
 }
 
-// fullAccessForSession 是档位的**兼容派生读面**：full 档 ⇔ 旧的全权开启。
+// permissionAllowDesktopForSession 返回指定会话的「允许操作电脑」开关（默认 false）。
+func (service *Service) permissionAllowDesktopForSession(sessionID string) bool {
+	return service.profileDeps().EffectiveAllowDesktop(sessionID)
+}
+
+// fullAccessForSession 是模式的**兼容派生读面**：full 模式 ⇔ 旧的全权开启。
 func (service *Service) fullAccessForSession(sessionID string) bool {
-	return service.tierDeps().FullAccessFor(sessionID)
+	return service.profileDeps().FullAccessFor(sessionID)
 }
 
-// syncFullAccessFor 按会话档位同步执行门（G4：chat 起点调用，保证每个
-// 会话都按自己的选择运行——后台/新会话不继承其它会话的遗留档位）。
+// syncFullAccessFor 按会话模式同步执行门（G4：chat 起点调用，保证每个
+// 会话都按自己的选择运行——后台/新会话不继承其它会话的遗留模式）。
 //
-// 门是**按会话解析**的（seelebridge PermissionGate.sessionTier）：本调用只写
-// 目标会话那一格，不会覆盖别的会话已生效的档位——历史缺陷正是「进程级单布尔
+// 门是**按会话解析**的（PermissionGate.sessionProfile）：本调用只写
+// 目标会话那一格，不会覆盖别的会话已生效的模式——历史缺陷正是「进程级单布尔
 // + 起点同步」，B 会话起跑会把 A 会话的全权关掉，用户看到「点了全权仍弹审批/
 // 仍被拒」。
 //
-// 口径本体在 `kernel/limit/tier.Deps.SyncGateFor`（M5-R-limitc）；本方法只转发。
+// 口径本体在 `kernel/limit/profile.Deps.SyncGateFor`（M5-R-limitc）；本方法只转发。
 func (service *Service) syncFullAccessFor(sessionID string) {
-	service.tierDeps().SyncGateFor(sessionID)
+	service.profileDeps().SyncGateFor(sessionID)
 }
 
 // anyChatRunningLocked 报告是否存在任意会话的运行中聊天。M1 单飞执行

@@ -117,6 +117,8 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		promptRuntimeState: promptRuntimeState{promptStack: promptStack},
 		sessions:           sessionDomain,
 		taskStates:         assembler.ports.TaskStates,
+		// 旧档位→四模式的注入映射（组合根提供唯一实现；nil = 不接受旧值）。
+		permissionLegacyProfile: assembler.ports.PermissionLegacyProfile,
 	}
 	service := &Service{serviceState: svcState}
 	service.components.draftSnapshots = applicationexecution.NewDraftCursorRuntime()
@@ -198,9 +200,9 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 	// 未选择时回退该默认，而不是读取其它会话遗留的引擎门状态（G4）。
 	if service.Deps.Runtime != nil {
 		service.FullAccessDefault = service.Deps.Runtime.FullAccess()
-		// 进程级权限档位默认同样在装配期捕获一次（配置/初始引擎门值），会话
+		// 进程级权限模式默认同样在装配期捕获一次（配置/初始引擎门值），会话
 		// 未选择时回退该默认（G4）。
-		service.PermissionTierDefault = service.Deps.Runtime.PermissionTier()
+		service.PermissionProfileDefault = service.Deps.Runtime.PermissionProfile()
 	}
 	service.components.tasks = task_context.NewCoordinator(task_context.Deps{
 		Core: kernel,
@@ -270,11 +272,12 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 	})
 	service.components.view = view_state.NewCoordinator(view_state.Deps{
 		Core: kernel, Units: sessionDomain,
-		CurrentEffort:          service.effortForSession,
-		CurrentReasoningEffort: service.knobs.ReasoningEfforts,
-		CurrentLoopLimit:       service.knobs.LoopLimit,
-		CurrentFullAccess:      service.fullAccessForSession,
-		CurrentPermissionTier:  service.permissionTierForSession,
+		CurrentEffort:            service.effortForSession,
+		CurrentReasoningEffort:   service.knobs.ReasoningEfforts,
+		CurrentLoopLimit:         service.knobs.LoopLimit,
+		CurrentFullAccess:        service.fullAccessForSession,
+		CurrentPermissionProfile: service.permissionProfileForSession,
+		CurrentAllowDesktop:      service.permissionAllowDesktopForSession,
 		// 「工具名 → 权限组」目录（runtime 快照 tool_permission_groups 的数据源，
 		// 前端工具图标判定唯一数据面）：判据唯一在权限路由组表，经
 		// contract.ToolPermissionGroupsFor 注入，本包不复制判据；未装配引擎时
@@ -404,7 +407,7 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 		Closed:              func() bool { return service.closed },
 		SessionUnit:         service.sessionUnitLocked,
 		PublishEvent:        service.publishSessionEvent,
-		StoredTier:          service.readStoredPermissionTier,
+		StoredProfile:       service.readStoredPermissionProfile,
 		DisplayInput:        DisplayUserInput,
 		ResetTurnState: func(unit *session.SessionUnit) {
 			service.components.conversationTurnState.ResetLocked(unit)
@@ -413,11 +416,11 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 			LookupSessionUnit: func(sessionID string) *session.SessionUnit {
 				return service.sessions.Unit(sessionID)
 			},
-			SetActive:                 service.sessions.SetActive,
-			BindProjectRootIfSafe:     service.bindProjectRootIfSafe,
-			SetWorkspaceWriteScope:    service.setWorkspaceWriteScope,
-			ApplyStoredPermissionTier: service.applyStoredPermissionTier,
-			VisibleTask:               service.components.tasks.VisibleTaskStateFor,
+			SetActive:                    service.sessions.SetActive,
+			BindProjectRootIfSafe:        service.bindProjectRootIfSafe,
+			SetWorkspaceWriteScope:       service.setWorkspaceWriteScope,
+			ApplyStoredPermissionProfile: service.applyStoredPermissionProfile,
+			VisibleTask:                  service.components.tasks.VisibleTaskStateFor,
 			ActivePlan: func(sessionID string) *model.PlanState {
 				return task_context.ActivePlanFromStack(
 					service.components.tasks.PlanStackFor(sessionID),
@@ -637,9 +640,9 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 	service.sessionUnitLocked(initialSessionID)
 	service.mirrorActiveChatLocked()
 	service.components.tasks.ImportEngineHistoryAsTranscriptLocked(service.Deps.Engine.History())
-	// 需求变更（P1-1）：冷启动读回视图会话的权限档位。必须在运行时投影之前——
-	// 投影按会话读档位，恢复晚了首个快照会显示进程默认档位（重启即"丢设置"的观感）。
-	service.restorePermissionTierFor(service.currentViewSessionID())
+	// 需求变更（P1-1）：冷启动读回视图会话的权限模式。必须在运行时投影之前——
+	// 投影按会话读模式，恢复晚了首个快照会显示进程默认模式（重启即"丢设置"的观感）。
+	service.restorePermissionProfileFor(service.currentViewSessionID())
 	// 角色账号属于项目级默认；恢复失败不回滚会话打开（此时还没有回合）。
 	// 权限 v2 S3c 删除了这里的 RestoreRolePermissions（角色级权限向量不再有判定消费者）。
 	_ = service.components.roleApplication.RestoreRoleAccounts(service.currentViewSessionID())

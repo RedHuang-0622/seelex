@@ -179,16 +179,21 @@ type SessionMetaPort interface {
 	SessionMeta(sessionID string) (model.SessionMeta, error)
 }
 
-// SessionSettingPort 是会话端口的可选扩展：读写**会话级用户设置**（当前唯一一项
-// 是主会话权限档位）。
+// SessionSettingPort 是会话端口的可选扩展：读写**会话级用户设置**（主会话权限
+// 模式与「允许操作电脑」开关）。
 //
 // 与 SessionMetaPort 共用同一份项目级 blob（物理存储同一处），但读面刻意分开：
 // 会话级设置不参与目录展示，也不该被展示元数据的写入（取消置顶/改别名）顺手清掉。
-// 未实现时应用层按"该会话从未选择"处理（档位退回内存态，不阻断切档）——最小宿主
-// 与测试桩因此不受影响。空档位 = 从未选择，运行时回退进程默认档位。
+// 未实现时应用层按"该会话从未选择"处理（模式退回内存态，不阻断切模式）——最小宿主
+// 与测试桩因此不受影响。空模式 = 从未选择，运行时回退进程默认模式。
+//
+// 旧档位值由消费方（kernel/limit/profile 注入的映射函数）折算成模式，本端口只做
+// 原样存取：`SessionPermissionProfile` 在只有旧 `permission_tier` 时返回旧值。
 type SessionSettingPort interface {
-	SessionPermissionTier(sessionID string) (string, error)
-	SetSessionPermissionTier(sessionID, tier string) error
+	SessionPermissionProfile(sessionID string) (string, error)
+	SetSessionPermissionProfile(sessionID, profile string) error
+	SessionPermissionAllowDesktop(sessionID string) (bool, error)
+	SetSessionPermissionAllowDesktop(sessionID string, allow bool) error
 }
 
 // SessionUnit 是会话资源单元骨架：S_i=(id,K,parent,E,V,Q,C,B)。
@@ -222,11 +227,14 @@ type SessionUnit struct {
 	// Effort 是该会话选择的 effort 级别（G4：归属进 Unit；未选择时为空，
 	// 回退进程级默认 effortManager.Current）。
 	Effort string
-	// permissionTier 是该会话的**权限档位**（G4：归属进 Unit；未选择时回退
-	// 进程默认——chat 起点按目标会话的生效档位同步门，后台会话不继承别的
-	// 会话的遗留档位）。档位取代旧的二元全权布尔：full 档 = 旧的全权。
-	permissionTier    string
-	permissionTierSet bool
+	// permissionProfile 是该会话的**权限模式**（G4：归属进 Unit；未选择时回退
+	// 进程默认——chat 起点按目标会话的生效模式同步门，后台会话不继承别的
+	// 会话的遗留模式）。四模式取代旧的档位阶梯：full = 旧的全权。
+	permissionProfile    string
+	permissionProfileSet bool
+	// permissionAllowDesktop 是该会话的「允许操作电脑」收窄开关（默认 false）。
+	// 它不是第五个模式：关掉时宿主在 Judge 之外拒绝 Desktop 效果的调用。
+	permissionAllowDesktop bool
 
 	// 聊天运行态（9.5 收口：原 ChatRuntime 平行容器已删除，直接收进单元；
 	// 执行态归 Seele loop，这里只留 seelex 侧的投影/取消/流/队列桥）。

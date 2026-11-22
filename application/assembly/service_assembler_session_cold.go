@@ -125,9 +125,9 @@ func (service *Service) assembleSessionColdComponents() sessionColdComponents {
 		TitleFromHistory: func(history []contract.EngineMessage) string {
 			return session_runtime.SessionTitleFromHistory(history, DisplayUserInput)
 		},
-		SetActive:       service.sessions.SetActive,
-		UnitFor:         service.sessionUnitLocked,
-		ApplyStoredTier: service.applyStoredPermissionTier,
+		SetActive:          service.sessions.SetActive,
+		UnitFor:            service.sessionUnitLocked,
+		ApplyStoredProfile: service.applyStoredPermissionProfile,
 		SetTitle: func(sessionID string, title model.SessionTitle) {
 			service.components.sessions.SetSessionTitleLocked(sessionID, title)
 		},

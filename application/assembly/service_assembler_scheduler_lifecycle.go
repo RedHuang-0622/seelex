@@ -42,8 +42,8 @@ func (service *Service) assembleSchedulerApplications() {
 			service.sessionUnitLocked(sessionID)
 			service.ViewMu.Unlock()
 		},
-		PersistTier:     service.persistPermissionTier,
-		ApplyStoredTier: service.applyStoredPermissionTier,
+		PersistProfile:     service.persistPermissionProfile,
+		ApplyStoredProfile: service.applyStoredPermissionProfile,
 		SetLoopLimit: func(sessionID string, limit int) error {
 			pinner, ok := service.Deps.Engine.(contract.SessionLoopLimitPort)
 			if !ok {

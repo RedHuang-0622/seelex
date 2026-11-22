@@ -77,10 +77,10 @@ func (service *Service) registerBuiltinCommands() error {
 			SwitchEffort: func(_ context.Context, level string) error {
 				return service.components.policyApplication.SwitchEffort(level)
 			},
-			Permission:      func() string { return service.permissionTierForSession(service.currentViewSessionID()) },
-			PermissionTiers: dto.PermissionTiers,
-			SetPermission: func(tier string) (string, error) {
-				return service.components.policyApplication.SetPermissionTier(tier)
+			Permission:         func() string { return service.permissionProfileForSession(service.currentViewSessionID()) },
+			PermissionProfiles: dto.PermissionProfiles,
+			SetPermission: func(value string) (string, string, error) {
+				return service.components.policyApplication.SetPermissionProfile(value)
 			},
 		},
 	}

@@ -94,6 +94,10 @@ type ExternalPorts struct {
 	Goal                   *applicationgoal.Coordinator
 	ReviewProcessor        applicationreview.ProcessorFactory
 	TaskStates             applicationexecution.TaskStateStore
+	// PermissionLegacyProfile 把旧档位值（manual/edit/auto/full）折成四模式
+	// （唯一实现见 backend/limit/policy.ProfileForLegacyTier；应用层不 import backend，
+	// 由组合根注入）。nil = 只接受四模式 id，旧值显式失败。
+	PermissionLegacyProfile func(raw string) (string, bool)
 }
 
 func New(deps contract.Dependencies, ports ExternalPorts) (*Service, error) {

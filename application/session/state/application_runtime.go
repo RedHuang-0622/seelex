@@ -12,11 +12,11 @@ import (
 // The application coordinator decides when to read or advance these values;
 // their storage and meaning belong here rather than in the assembly package.
 type ApplicationRuntimeState struct {
-	ChatSeq               uint64
-	DraftSeq              uint64
-	SessionIDSeq          atomic.Uint64
-	FullAccessDefault     bool
-	PermissionTierDefault string
+	ChatSeq                  uint64
+	DraftSeq                 uint64
+	SessionIDSeq             atomic.Uint64
+	FullAccessDefault        bool
+	PermissionProfileDefault string
 }
 
 // DraftSlot is the pre-materialized session shell. ID is the real session key

@@ -67,7 +67,7 @@ type RuntimeDeps struct {
 	Closed              func() bool
 	SessionUnit         func(string) *sessionstate.SessionUnit
 	PublishEvent        func(event.EventKind, uint64, string, string, any) event.Event
-	StoredTier          func(string) string
+	StoredProfile       func(string) string
 	DisplayInput        func(string) string
 	ResetTurnState      func(*sessionstate.SessionUnit)
 	AttachHost          AttachHostDeps
@@ -83,7 +83,7 @@ type Runtime struct {
 	closedValue    func() bool
 	sessionUnit    func(string) *sessionstate.SessionUnit
 	publishEvent   func(event.EventKind, uint64, string, string, any) event.Event
-	storedTier     func(string) string
+	storedProfile  func(string) string
 	displayInput   func(string) string
 	resetTurnState func(*sessionstate.SessionUnit)
 	attach         *appsession.AttachApplication
@@ -116,7 +116,7 @@ func NewRuntime(deps RuntimeDeps) *Runtime {
 		closedValue:    deps.Closed,
 		sessionUnit:    deps.SessionUnit,
 		publishEvent:   deps.PublishEvent,
-		storedTier:     deps.StoredTier,
+		storedProfile:  deps.StoredProfile,
 		displayInput:   deps.DisplayInput,
 		resetTurnState: deps.ResetTurnState,
 		planProjection: deps.PlanProjection,
@@ -150,11 +150,11 @@ func (runtime *Runtime) publishSessionEvent(kind event.EventKind, revision uint6
 	return runtime.publishEvent(kind, revision, requestID, sessionID, payload)
 }
 
-func (runtime *Runtime) readStoredPermissionTier(sessionID string) string {
-	if runtime == nil || runtime.storedTier == nil {
+func (runtime *Runtime) readStoredPermissionProfile(sessionID string) string {
+	if runtime == nil || runtime.storedProfile == nil {
 		return ""
 	}
-	return runtime.storedTier(sessionID)
+	return runtime.storedProfile(sessionID)
 }
 
 func (runtime *Runtime) displayUserInput(input string) string {

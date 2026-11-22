@@ -32,6 +32,6 @@ func (service *Service) switchViewToFreshDraftLocked() {
 		sessionID:              draftID,
 		keepWorkspace:          true,
 		keepProcessInteraction: true,
-		tier:                   func(sessionID string) { service.syncViewPermissionTierLocked(sessionID) },
+		tier:                   func(sessionID string) { service.syncViewPermissionProfileLocked(sessionID) },
 	})
 }

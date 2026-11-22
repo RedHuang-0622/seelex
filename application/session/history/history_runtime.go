@@ -168,7 +168,7 @@ func (service *Runtime) resumeSessionCold(sessionID string, activateEpoch uint64
 	workspaceProjection := service.components.workspace.Projection()
 	// 需求变更（P1-1）：冷加载读回目标会话的权限档位（含磁盘读，在锁外完成；
 	// 内存态落地在下面拿到会话单元之后）。
-	storedTier := service.readStoredPermissionTier(sessionID)
+	storedProfile := service.readStoredPermissionProfile(sessionID)
 
 	service.ViewMu.Lock()
 	activation := service.components.sessionColdActivation.PrepareLocked(
@@ -178,7 +178,7 @@ func (service *Runtime) resumeSessionCold(sessionID string, activateEpoch uint64
 		history,
 		record,
 		hasRecord,
-		storedTier,
+		storedProfile,
 	)
 	mayActivate := activation.MayActivate
 	resumedRuntime := activation.Unit

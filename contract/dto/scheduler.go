@@ -67,13 +67,25 @@ type ScheduledTaskSpec struct {
 	Prompt       string    // kind=prompt：提示词内容（非 secret，可进快照展示）
 	Enabled      bool
 	// SessionID 是显式的既有会话绑定；空 = **每次触发新建会话发起**（默认口径）。
+	// 它现在是 `SessionMode` / `TargetSessionID` 的**旧形态**：只给 SessionID 的
+	// 定义在归一时按 `continue_task` 解释（目标 = 这条会话），行为与历史一致。
 	SessionID string
+	// SessionMode 是触发时的落点模式：空 / new_session = 每次新开会话（默认）；
+	// continue_task = 继续 TargetSessionID 那条既有任务会话（上下文与 worktree 不变）。
+	// 归一后的取值见 ScheduledSessionModes；未知值显式拒绝。
+	SessionMode string
+	// TargetSessionID 是 continue_task 要落到的会话；new_session 不接受它。
+	// 旧定义只写 SessionID 时，归一会把它填成同一个值（执行面只有一条判据）。
+	TargetSessionID string
 	// WorkspaceID 是触发时新会话要装配的工作区（空 = 不绑项目）。
 	// 它只影响触发那次会话的项目装配；任务定义本身是全局资产，与项目无关。
 	WorkspaceID string
-	// PermissionTier 是触发时会话装配的权限档位（空 = **默认 full access**：
-	// 定时任务在后台跑，没人能在审批弹窗上点"同意"）。取值见 dto.PermissionTierIDs，
-	// 未识别的档位显式拒绝，不静默降级。
+	// PermissionProfile 是触发时会话装配的权限模式（空 = **默认 confirm**：
+	// 定时任务在后台跑，没人能在审批弹窗上点"同意"，因此默认取最保守一档而不是
+	// 旧的全权）。取值见 dto.PermissionProfileIDs，未识别的模式显式拒绝，不静默降级。
+	PermissionProfile string
+	// legacy: 仅读时映射。PermissionTier 是旧定时任务记录的权限档位（manual/edit/
+	// auto/full）；读到时经装配层注入的唯一映射折成 PermissionProfile，写入不再产生它。
 	PermissionTier string
 	// Plugins 是触发时这一轮的能力包装配（空 = 不覆盖，继承宿主当前激活插件）。
 	// 由 dto.NormalizePlugins 归一：去空白、重复声明显式拒绝、超上限显式拒绝。
@@ -91,36 +103,43 @@ type ScheduledTaskSpec struct {
 
 // ScheduledTaskStatus 是定时/周期任务只读快照（GUI 定时任务面板数据源）。
 type ScheduledTaskStatus struct {
-	ID           string            `json:"id"`
-	Name         string            `json:"name"`
-	Kind         string            `json:"kind"`
-	IntervalSec  int64             `json:"interval_seconds"`
-	PeriodUnit   string            `json:"period_unit,omitempty"`
-	PeriodValue  int               `json:"period_value,omitempty"`
-	StartClock   string            `json:"start_clock,omitempty"`   // 周期锚点 "HH:MM"（空 = 以创建时刻为锚点）
-	StartWeekday int               `json:"start_weekday,omitempty"` // 周周期锚点星期（ISO 1=周一 … 7=周日）
-	RunAt        time.Time         `json:"run_at,omitempty"`        // 一次性任务的预定执行时间（零值 = 周期任务）
-	OneShot      bool              `json:"one_shot,omitempty"`      // 是否一次性定时任务（执行后自动停用）
-	Command      string            `json:"command,omitempty"`
-	Prompt       string            `json:"prompt,omitempty"`
-	SessionID    string            `json:"session_id,omitempty"`
-	Enabled      bool              `json:"enabled"`
-	Running      bool              `json:"running"`
-	NextRunAt    time.Time         `json:"next_run_at,omitempty"`
-	LastRunAt    time.Time         `json:"last_run_at,omitempty"`
-	LastStatus   ScheduleRunStatus `json:"last_status,omitempty"`
-	LastResult   string            `json:"last_result,omitempty"`
-	LastError    string            `json:"last_error,omitempty"`
-	LogTail      []string          `json:"log_tail,omitempty"`
-	RunCount     int64             `json:"run_count"`
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Kind         string    `json:"kind"`
+	IntervalSec  int64     `json:"interval_seconds"`
+	PeriodUnit   string    `json:"period_unit,omitempty"`
+	PeriodValue  int       `json:"period_value,omitempty"`
+	StartClock   string    `json:"start_clock,omitempty"`   // 周期锚点 "HH:MM"（空 = 以创建时刻为锚点）
+	StartWeekday int       `json:"start_weekday,omitempty"` // 周周期锚点星期（ISO 1=周一 … 7=周日）
+	RunAt        time.Time `json:"run_at,omitempty"`        // 一次性任务的预定执行时间（零值 = 周期任务）
+	OneShot      bool      `json:"one_shot,omitempty"`      // 是否一次性定时任务（执行后自动停用）
+	Command      string    `json:"command,omitempty"`
+	Prompt       string    `json:"prompt,omitempty"`
+	SessionID    string    `json:"session_id,omitempty"`
+	// SessionMode / TargetSessionID 是触发落点：new_session（默认）每次新开会话；
+	// continue_task 继续 TargetSessionID 那条既有任务会话。
+	SessionMode     string            `json:"session_mode,omitempty"`
+	TargetSessionID string            `json:"target_session_id,omitempty"`
+	Enabled         bool              `json:"enabled"`
+	Running         bool              `json:"running"`
+	NextRunAt       time.Time         `json:"next_run_at,omitempty"`
+	LastRunAt       time.Time         `json:"last_run_at,omitempty"`
+	LastStatus      ScheduleRunStatus `json:"last_status,omitempty"`
+	LastResult      string            `json:"last_result,omitempty"`
+	LastError       string            `json:"last_error,omitempty"`
+	LogTail         []string          `json:"log_tail,omitempty"`
+	RunCount        int64             `json:"run_count"`
 	// WorkspaceID 是任务装配的工作区（空 = 无工作区）。
 	WorkspaceID string `json:"workspace_id,omitempty"`
 	// LastSessionID 是上一次触发真正落到的会话（空 = 未落会话/从未触发）。
 	// 每次触发默认新建会话，这一格让面板与冒烟能指认"跑到哪儿去了"。
 	LastSessionID string `json:"last_session_id,omitempty"`
-	// PermissionTier / Plugins 是这条任务声明的装配（触发时落到那次会话/那一轮）。
-	PermissionTier string   `json:"permission_tier,omitempty"`
-	Plugins        []string `json:"plugins,omitempty"`
+	// PermissionProfile / Plugins 是这条任务声明的装配（触发时落到那次会话/那一轮）。
+	PermissionProfile string   `json:"permission_profile,omitempty"`
+	Plugins           []string `json:"plugins,omitempty"`
+	// legacy: 仅读时映射。旧记录的 permission_tier 仍可读；写入侧只写
+	// permission_profile，不再产生这个键。
+	PermissionTier string `json:"permission_tier,omitempty"`
 	// ReasoningEffort / LoopLimit 是这条任务声明的执行参数（触发时落到那次会话：
 	// 强度下发到"跟随会话"的账号，循环次数钉在该会话的引擎上）。创建时缺省即落成
 	// 默认档位的读数，所以面板上读到的就是触发时真正用的值。

@@ -13,26 +13,6 @@ import (
 	switching "github.com/RedHuang-0622/seelex/kernel/sessionpolicy"
 )
 
-var ErrSessionSSHUnavailable = applicationsession.ErrSessionSSHUnavailable
-
-func (service *Service) assembleSessionSSHApplication() {
-	service.components.sessionSSHApplication = applicationsession.NewSSHApplication(applicationsession.SSHDeps{
-		Sessions: func() applicationsession.SessionSSHPort {
-			if service == nil || service.Deps.Sessions == nil {
-				return nil
-			}
-			port, _ := service.Deps.Sessions.(applicationsession.SessionSSHPort)
-			return port
-		},
-		Workspace: func() applicationsession.WorkspacePort {
-			if service == nil || service.Deps.Workspace == nil {
-				return nil
-			}
-			return service.Deps.Workspace
-		},
-	})
-}
-
 func (service *Service) assembleSessionMetaApplication() {
 	service.components.sessionMetaApplication = applicationsession.NewMetaApplication(applicationsession.MetaDeps{
 		Meta: service.metaDeps,
@@ -298,7 +278,7 @@ func (service *Service) assembleSessionRestoreComponents() sessionRestoreCompone
 				sessionID:     draftID,
 				keepWorkspace: true,
 				resetTitle:    true,
-				tier:          func(sessionID string) { service.syncViewPermissionTierLocked(sessionID) },
+				tier:          func(sessionID string) { service.syncViewPermissionProfileLocked(sessionID) },
 			})
 			return service.components.view.BumpLocked()
 		},
