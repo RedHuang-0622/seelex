@@ -1,5 +1,7 @@
 package policy
 
+// Deprecated: 判定已切到 defaultpolicy（权限 v2 S2；S3 删除本层的判定参与面）。
+
 // tiers.go —— 主会话权限档位（tier）在 seelex 侧的**向量预设**。
 //
 // 2026-10-16 从 seelebridge/tools/permission_tiers.go 归位（M2-C4）；
@@ -12,29 +14,32 @@ package policy
 //   - 档位与"位"脱钩：剪规则只改"问不问"，不改"有没有"，于是新能力面（组）进来时
 //     档位不会被自动纳入审查。
 //
-// 新实现（本文件）：档位就是**向量**——一组能力标签（= 路由组名，词表在
-// contract/dto）。判定面把向量展开成"组 → 位"（见 vector.go 的 CellsForVector）：
-//
-//	向量里有的组   → 该组位给足 → 该族工具免审批（赋权即免审批）
-//	向量里没有的组 → 断位 → 执行面按主体类落成"提权 / 不可路由"
-//	`!tag`         → 显式 deny → 直接拒绝（不给提权机会）
-//
+// 历史实现（本文件保留的只剩预设表与读面）：档位就是**一组能力标签**（= 路由组名，
+// 词表在 contract/dto）。权限 v2 S3a 起"展开成组→位"的判定面（vector.go 的
+// CellsForVector）已删除：判定改由上游 defaultpolicy.Judge 的两旋钮承担，档位只是
+// 旧持久化键的读面，经 MigrateLegacyTier 折算成模式。下面的预设表与 TierVector 在
+// S3b（档位写面退场）之前仍被诊断/迁移用例读取，不再参与判定。
+
 // 因此档位之间只差"给了哪几族能力"，不再有第二份规则表。危险命令（bash 的 deny
 // 规则）与规则层的 ask 判定**不受档位影响**：deny 在任何档位下都硬拦（含 full，
 // 这是旧实现 full=BypassAll 的一处收紧）。
 //
 // 分级（升序 = 自动度递增；id 是持久化键，不可改，语义由下面的预设表定义）：
 //
-//	manual  读 + 本会话工作台 + 控制流            项目写与命令仍提权
+//	manual  读 + 本会话工作台 + 控制流 + 定时任务运维   项目写与命令仍提权
 //	edit    再加项目写（rw）                      文件写免审批，命令仍提权
 //	auto    再加命令执行（bash）                  命令免审批，危险命令仍硬拦
-//	full    全部七组公开能力                      含共享桌面；仅危险命令硬拦
+//	full    全部公开组能力                        含共享桌面；仅危险命令硬拦
 //
 // 2026-10-25 起命令执行从 rw 拆到独立 bash 组，edit 与 auto 因此恢复可表达的
 // 产品差异；内部 adm 路由组不进入公开档位向量。
+//
+// 2026-11-22 起定时任务写入口从 ctl 拆到独立 sched 窄组。sched 跟随 ctl 进入
+// **所有**档位（含最窄的 manual）：它不是"更宽的自动度"，而是"我能不能管理自己
+// 的自动化任务"——从 ctl 移走后若只在 full 出现，等于主代理在默认档位下静默
+// 失去这项能力（行为回退），与用户裁决"master 也要有自动化任务管理"相反。
 
 import (
-	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
@@ -54,14 +59,12 @@ func DefaultPermissionTiers() []dto.PermissionTierInfo {
 // 用有序切片而不是 map：档位目录的展示顺序由 dto 定，这里的顺序只影响"更宽的档
 // 在更后面"这一可读性，不参与判定。
 var tierPresets = map[string]TierPreset{
-	// ssh（通道位）四档全给：把调用打到远端不是"更宽的自动度"，而是"这台机器在哪"
-	// ——它在档位之前就一直可达（连项目 + 探针通即走远端），档位不该顺手收窄它。
-	dto.PermissionTierManual: {Groups: []string{GroupRO, GroupRWSession, GroupCTL, GroupSSH}},
-	dto.PermissionTierEdit:   {Groups: []string{GroupRO, GroupRWSession, GroupCTL, GroupRW, GroupSSH}},
-	dto.PermissionTierAuto:   {Groups: []string{GroupRO, GroupRWSession, GroupCTL, GroupRW, GroupBash, GroupSSH}},
+	dto.PermissionTierManual: {Groups: []string{GroupRO, GroupRWSession, GroupCTL, GroupSched}},
+	dto.PermissionTierEdit:   {Groups: []string{GroupRO, GroupRWSession, GroupCTL, GroupSched, GroupRW}},
+	dto.PermissionTierAuto:   {Groups: []string{GroupRO, GroupRWSession, GroupCTL, GroupSched, GroupRW, GroupBash}},
 	dto.PermissionTierFull: {
 		Groups: []string{
-			GroupRO, GroupRWSession, GroupCTL, GroupRW, GroupRWDesktop, GroupBash, GroupSSH,
+			GroupRO, GroupRWSession, GroupCTL, GroupSched, GroupRW, GroupRWDesktop, GroupBash,
 		},
 	},
 }
@@ -82,12 +85,4 @@ func TierVector(tier string) []string {
 		preset = tierPresets[dto.PermissionTierManual]
 	}
 	return append([]string(nil), preset.Groups...)
-}
-
-// TierCells 把档位展开成"组 → 位"格位表（执行面直接读它做判定）。
-//
-// groups 是**本次配置**的路由组表：档位预设里提到的组如果在本次配置里不存在，
-// 展开时它自然不出现（与 CellsForVector 同口径，不另判一次）。
-func TierCells(tier string, groups []toolspermission.PermissionGroup) PermissionVectorCells {
-	return CellsForVector(dto.ResolvePermissionVectorDecision(TierVector(tier)), groups)
 }

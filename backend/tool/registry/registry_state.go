@@ -2,7 +2,6 @@ package registry
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"sort"
@@ -12,6 +11,7 @@ import (
 
 	frameworktools "github.com/RedHuang-0622/Seele/tools"
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
+	"github.com/RedHuang-0622/Seele/tools/permission/defaultpolicy"
 	"github.com/RedHuang-0622/Seele/types"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
@@ -27,6 +27,13 @@ type RegistryState struct {
 	// 才拦得住"新工具忘了分封、于是静默降级成按名字路由/默认审批"。
 	undeclaredMu sync.Mutex
 	undeclared   map[string]bool
+
+	// dynamicDecls 是**运行时注册工具**（MCP server 工具等）的保守声明叠加层
+	// （权限 v2 S1）：名字在装配期才存在，静态表无法预先登记。由注册适配器在
+	// 挂载 provider 时写入（DeclareProviderTools），并打一条日志——不静默。
+	// 静态表命中优先：叠加层只补"静态表里没有"的动态工具。
+	declMu       sync.RWMutex
+	dynamicDecls map[string]defaultpolicy.Decl
 }
 
 // NewRegistryState 构造带超时/权限门/传输选择/事件与诊断中间件的工具注册表。
@@ -35,42 +42,38 @@ type RegistryState struct {
 // ToolMeta），诊断留在普通链上。框架先套普通中间件、再按顺序套 Meta 中间件，因此
 // 实际嵌套是：
 //
-//	事件 → **执行面决策** → 路径门 → 权限门 → **建连（传输选择）** → 诊断 → handler
+//	事件 → 路径门 → 权限门 → 诊断 → handler
 //
-// 三处前移各自的理由：
-//   - 路径门在权限门之前（P1，越界路径直接拒，不先弹一次没用的审批）；
-//   - 执行面决策在路径门**之前**（决策段）：路径门要按面取根，而"这次走不走远端"
-//     在旧链序里要等权限门之后才知道——于是会话固定到 SSH 的调用被本地根误拒。决策
-//     段只读（配置 + 探针缓存），绝不建连，因此前移不改"被拒的调用不许对外握手"；
-//   - 传输选择（建连段）仍在权限门**之后**、诊断之前：越权/被拒的调用不白连一次
-//     远端，而诊断看到的是已经选完的那次调用。
-//
-// 决策段与建连段是**同一份中间件装在两处**（transportMiddleware），靠 ctx 段标记
-// 区分本次是哪一段（见 transport_decision.go 的 TransportDecisionStage/DialStage）：
-// 这样装配根的签名不变，而链序拿到了它需要的第三个身份。transport 为 nil 时链上
-// 逐字等于旧顺序。
-func NewRegistryState(timeout time.Duration, permission *PermissionGate, approvalTimeout time.Duration, pathGate frameworktools.MetaMiddleware, transportMiddleware frameworktools.MetaMiddleware, eventMiddleware, diagnosticMiddleware frameworktools.Middleware) *RegistryState {
-	return &RegistryState{Registry: frameworktools.NewRegistry(
+// 路径门在权限门之前（P1）：越界路径直接拒，不先弹一次没用的审批。
+func NewRegistryState(timeout time.Duration, permission *PermissionGate, approvalTimeout time.Duration, sandboxMode string, pathGate frameworktools.MetaMiddleware, eventMiddleware, diagnosticMiddleware frameworktools.Middleware) *RegistryState {
+	state := &RegistryState{Registry: frameworktools.NewRegistry(
 		frameworktools.WithCallTimeout(timeout),
 		frameworktools.WithMiddleware(diagnosticMiddleware),
 		frameworktools.WithMetaMiddleware(
 			asMetaMiddleware(eventMiddleware),
-			TransportDecisionStage(transportMiddleware),
+			// 计划执行面（沙箱改造 M5）：权限判定前写 ctx，审批卡据此渲染执行面。
+			PlannedExecutionStage(sandboxMode),
 			pathGate,
 			permission.Middleware(approvalTimeout),
-			TransportDialStage(transportMiddleware),
 		),
 	)}
+	// 权限 v2（S2）：判定读的声明表就是注册表自己的读面（静态表 + 动态叠加层）。
+	// 在注册表构造处注入，而不是让判定包反查注册表——依赖方向保持 registry → policy。
+	if permission != nil {
+		permission.SetDeclResolver(state.ToolDecl)
+	}
+	return state
 }
 
-// asMetaMiddleware 把不吃簇属的普通中间件提升为 MetaMiddleware（忽略 meta）。
-func asMetaMiddleware(mw frameworktools.Middleware) frameworktools.MetaMiddleware {
-	if mw == nil {
-		return nil
+// SetDeclResolver 注入"工具 → 声明"的读面（权限 v2 S2）。只在装配处调用；
+// 传 nil 退回静态声明表。
+func (state *PermissionGate) SetDeclResolver(resolver func(name string) (defaultpolicy.Decl, bool)) {
+	if state == nil {
+		return
 	}
-	return func(name string, _ frameworktools.ToolMeta, next frameworktools.ToolHandler) frameworktools.ToolHandler {
-		return mw(name, next)
-	}
+	state.mu.Lock()
+	state.Declarations = resolver
+	state.mu.Unlock()
 }
 
 // AddInline 注册一个普通产品工具（等价旧 holder.RegisterInline，重名覆盖）。
@@ -221,11 +224,14 @@ type PermissionGate struct {
 	RoleSessionPolicy func(sessionID string) (string, bool)
 	// rolePolicyCache 缓存 RoleSessionPolicy 的结果（含未命中），由 mu 保护。
 	rolePolicyCache map[string]rolePolicyCacheEntry
-	// RoleSessionOwner 把"角色会话（员工/评审者）"折算成**宿主主会话**：越权提权的
-	// 审批按宿主主会话归属呈现，复用现有审批面板（视图单格 + 目录 awaiting_approval
-	// + 会话快照），而不是落在一个没有面板的角色会话号上——那会让"需要人类点头的
-	// 工具"永远等不到人点，只能等到超时被拒（= 继承全量工具的员工的越权面事实上
-	// 没有 sudo 口令可用）。
+	// RoleSessionOwner 把"角色会话（员工/评审者）"折算成**宿主主会话**：审批请求按
+	// 宿主主会话归属呈现，复用现有审批面板（视图单格 + 目录 awaiting_approval +
+	// 会话快照），而不是落在一个没有面板的角色会话号上。
+	//
+	// 2026-11-22 起**被委派执行面零人类审批**（sub/emp_* 越界直接拒绝），因此员工
+	// 权限题不再有"需要人类点头"的调用点；这条折算只剩 root/剩余审批面的归属语义。
+	// 禁止把它重新变成"把 worker 的权限题搬给宿主判、再回传"的通道（那条路会污染
+	// 父上下文）。
 	//
 	// 由组合根（main.go，读角色注册表反查索引）注入；nil = 审批按调用会话原样归属。
 	// 它只影响**审批呈现归属**，不影响主体判定（判定读 SessionFromContext 的原始
@@ -239,13 +245,6 @@ type PermissionGate struct {
 	// 后自己判（详见 Enforce）。因此这里只剩一个字符串选择，不再有"按档位预构建的
 	// 规则表"——一份判据、一份表。
 	sessionTier map[string]string
-	// RolePermissionVector 是 (会话, 角色) → **生效权限向量**的读面，由组合根注入
-	// （实现方是 application/assembly 的 RolePermissionVector：登记优先、缺失按四级链路
-	// 解析）。nil = 没接上读面，员工侧按 ctx 身份自带的格子/档位派生（不落共享表）。
-	//
-	// 它取代了旧的"运行时把派生授权写回 cfg.Subjects 并重建 checker"那条路：
-	// 判定所需的格位在一次调用的局部量里算出来，共享表只读。
-	RolePermissionVector rolePermissionVectorResolver
 	// groupNames 是**当前配置**里存在的路由组名集合（rebuildLocked 时重建）。
 	// 用途见 sanitizeMeta：工具声明的簇若不在本次配置里，声明必须作废——否则
 	// checker 的 DecideForMeta 查不到组、所需位退化成 0，判定结果是**放行**。
@@ -260,6 +259,22 @@ type PermissionGate struct {
 	// 共享表写回 + 重建 checker 是旧的第二条判据（见 permission_policy.go 的
 	// employeeVector 注释）。
 	employeePermissions map[toolspermission.Subject]EmployeePermission
+	// Declarations 是权限 v2 的"工具 → 声明"读面（静态表 + 运行时动态叠加层），
+	// 由 NewRegistryState 注入 RegistryState.ToolDecl。
+	//
+	// nil = 未接注册表（纯判定装配 / 测试桩）：判定退回静态声明表（policy.LookupToolDecl），
+	// 运行时动态工具因此不可见——那类宿主本来也没有注册面，属于显式的装配错误。
+	Declarations func(name string) (defaultpolicy.Decl, bool)
+	// Paths 是权限判定需要的路径事实（可写根 + 目标解析）。由组合根按工具 handler
+	// 的同一份 Deps 注入（toolreg.PathFactsFor），保证"判定以为它要写哪里"与
+	// "它真的写了哪里"同源。nil = 未接线：写目标的判定 fail-closed（无根即拒绝）。
+	Paths *PathFacts
+	// ModeFor 是"会话 → 上游四模式"的读面（权限 v2 S4 的迁移钩子）。
+	//
+	// nil = 按既有档位读面（PermissionTierFor）经 defaultpolicy.MigrateLegacyTier
+	// 折算——S2 的默认路径。S4 前端改成四模式后，由组合根注入"模式 → 会话"的读面，
+	// 旧档位映射随之退场；判定本身不变（一条 Judge）。
+	ModeFor func(sessionID string) defaultpolicy.Mode
 }
 
 // Set 装配权限配置与审批处理器。checker 只承载 base 规则：档位不再复制规则表
@@ -344,23 +359,10 @@ func (state *PermissionGate) EmployeePermissions() []EmployeePermission {
 	return permissions
 }
 
-// SetRolePermissionVectorResolver 注入 (会话, 角色) → **生效权限向量**的读面
-// （application/assembly 的 RolePermissionVector：登记优先、缺失按四级链路解析）。
-//
-// 注入后，员工角色会话里的工具调用按这个向量判定（见 Enforce 的四条判据）；
-// 传 nil 关闭读面，员工侧只按 ctx 身份自带的格子/档位派生。
-func (state *PermissionGate) SetRolePermissionVectorResolver(resolver func(sessionID, role string) ([]string, bool, error)) {
-	if state == nil {
-		return
-	}
-	state.mu.Lock()
-	state.RolePermissionVector = resolver
-	state.mu.Unlock()
-}
-
 // SetRoleSessionPolicyResolver 注入"角色会话 → 员工权限口径（ToolsPolicy）"解析器。
 // 注入后，员工角色会话里的工具调用按 ToolsPolicy 判成 emp_ro / emp_rw 主体：
-// 位齐 → 组默认/规则，位缺（违权）→ 执行选择页面提权。传 nil 关闭员工主体识别。
+// 位齐 → 组默认/规则，位缺（违权）→ **直接拒绝并回结构化理由**（执行面零人类审批）。
+// 传 nil 关闭员工主体识别。
 func (state *PermissionGate) SetRoleSessionPolicyResolver(resolver func(sessionID string) (string, bool)) {
 	state.mu.Lock()
 	state.RoleSessionPolicy = resolver
@@ -476,27 +478,28 @@ func (state *PermissionGate) checkerForLocked(_ string, _ policy.SubjectClass) *
 	return state.checker
 }
 
-// Middleware 把一次工具调用接到框架 permission.Gate 上：**判定完全交给框架**
-// （工具自带簇属 → 位/组路由 → 规则），harness 只提供三件东西——授权表
-// （checker）、执行选择页面（ApprovalHandler）、会话级提权（Enforce）。
+// Middleware 把一次工具调用接到框架 permission.Gate 上：**判定只有一个来源**
+// （权限 v2 S2 起是 `Policy: defaultpolicy.Judge`，见 permission_judge.go）。
+// harness 提供：SessionFromContext（会话归属）、Paths（可写根与目标解析）、
+// 人类审批处理器（主代理面用；被委派面不装）、会话级档位/模式。
 //
-// 会话归属与**主体**随调度 ctx 透出：会话 ID 走 WithSessionID（审批请求据此
-// 路由回正确会话视图），主体走 WithEngine（框架据此查授权表）。主体由"谁在
-// 调用"解析（见 permission_policy.go）：子代理 = sub、员工角色会话 = emp_ro /
-// emp_rw、其余 = root。会话 ID 在写进 ctx 前先按 RoleSessionOwner 折算成宿主
-// 主会话（角色会话没有自己的审批面板）。
+// 会话归属与主体随调度 ctx 透出：会话 ID 走 WithSessionID（审批请求据此路由回
+// 正确会话视图），主体走 WithEngine（供审批归属与旧层读面使用）。会话 ID 在写进
+// ctx 前先按 RoleSessionOwner 折算成宿主主会话（角色会话没有自己的审批面板）。
 //
-// 全权短路同样按调用 ctx 的会话归属解析（A 会话的全权不替 B 会话放行；B 的
-// 起点同步也关不掉 A）：全权是用户的显式决定，不允许任何"还没轮到规则"的
-// 时序把它降级成询问或拒绝，也不允许它越会话传播。
+// 全权/模式按调用 ctx 的会话归属解析（A 会话的选择不替 B 会话放行）：模式是用户
+// 的显式决定，不允许越会话传播。
 func (state *PermissionGate) Middleware(approvalTimeout time.Duration) frameworktools.MetaMiddleware {
 	return func(name string, meta frameworktools.ToolMeta, next frameworktools.ToolHandler) frameworktools.ToolHandler {
 		return frameworktools.HandlerFunc(func(ctx context.Context, argsJSON string) (string, error) {
 			sessionID := state.sessionFromContext(ctx)
 			class := state.classFor(ctx)
-			// 簇属声明先过守卫：声明的簇不在本次配置的组表里 ⇒ 声明作废，判定退回
-			// 按名字路由（详见 sanitizeMeta）。这一步必须在 Enforce/Decide **之前**，
-			// 因为两个入口吃的都是这份 meta。用局部量：闭包参数被同一工具的多路
+			// 被委派执行面（sub / emp_*，含继承档）：执行面零人类审批——gate 不装
+			// Approval，越界只落成拒绝（见 permission_worker_gate.go）。
+			delegated := delegatedExecutionPlane(ctx, class)
+			// 簇属守卫只服务**旧层**（Enforcer/Checker 的组路由）：判定的 v2 输入是
+			// 声明表 + 两旋钮，不看 meta.Groups。保留它直到 S3 删除旧层，避免旧读面
+			// 在迁移期读到"配置里不存在的组"。用局部量：闭包参数被同一工具的多路
 			// 并发调用共享，就地改写会成数据竞争（sanitize 幂等，但仍不该共享写）。
 			declared := state.sanitizeMeta(meta)
 			// 主体解析：员工执行面在 ctx 里带了角色名 → 落到这个员工自己的主体
@@ -512,33 +515,19 @@ func (state *PermissionGate) Middleware(approvalTimeout time.Duration) framework
 			if approvalSessionID := state.approvalSessionFor(sessionID); approvalSessionID != "" {
 				ctx = toolspermission.WithSessionID(ctx, approvalSessionID)
 			}
-			if err := state.gate(approvalTimeout, class, sessionID).Decide(ctx, name, declared, policyArgsFor(name, argsJSON)); err != nil {
-				return "", err
+			// 判定吃**原始参数 JSON**：权限 v2 的 Env 按声明里的 PathArgs 抽目标、
+			// 按 Effect 读 command 入参（permission_judge.go），不再需要"把 bash 的
+			// 命令本体替换掉整串 JSON"那层归一化（那是给已退场的规则 patterns 用的）。
+			if err := state.gate(approvalTimeout, class, sessionID, delegated).Decide(ctx, name, declared, argsJSON); err != nil {
+				return "", refusalForDelegatedPlane(delegated, subject, class, name, err)
 			}
 			return next.Execute(ctx, argsJSON)
 		})
 	}
 }
 
-// policyArgsFor 给判定换一份"模式匹配用参数"。命令行类工具（bash）的规则写的是
-// **命令模式**（"git *" / "rm -rf /*"），而工具入参是 `{"command":"..."}` 的 JSON：
-// 直接拿整串 JSON 去匹配模式，等于规则里的 patterns 全部失效（只留下"匹配不上"
-// 的兜底规则）。这里把命令本体抽出来交给 checker，让 args 级能力白名单真正生效；
-// 真正传给工具的仍是原始 argsJSON。
-func policyArgsFor(name, argsJSON string) string {
-	switch name {
-	case "bash", "bash_bg":
-		var input struct {
-			Command string `json:"command"`
-		}
-		if err := json.Unmarshal([]byte(argsJSON), &input); err == nil {
-			if command := strings.TrimSpace(input.Command); command != "" {
-				return command
-			}
-		}
-	}
-	return argsJSON
-}
+// policyArgsFor 已随"规则 patterns 参与判定"退场（权限 v2 S2：判定只读声明 +
+// 两个旋钮，见 permission_judge.go）。函数体删除，调用点改为直接传原始参数 JSON。
 
 // gate 组装框架判定器：checker 与审批处理器在调用瞬间快照，因此 Set 重建
 // checker 不会让在途调用落在旧表或 nil 上。
@@ -552,117 +541,39 @@ func policyArgsFor(name, argsJSON string) string {
 // 空间）；只有 ask（无命中规则）才呈现执行选择页面。框架默认的"拒绝也走选择
 // 页面"是另一套产品语义，要采纳时去掉这个开关即可。
 //
-// 子代理（sub 主体）没有人类在环：Approval 置 nil，框架的 ask 分支直接返回
-// 拒绝（`approve` 里 Approval==nil → DenialError），位缺（违权）本来就走
-// denyOrPrompt 的拒绝分支——即"违权操作直接拒绝"，绝不挂起等一个不会有人回答
-// 的选择页面。
-func (state *PermissionGate) gate(approvalTimeout time.Duration, class policy.SubjectClass, sessionID string) *toolspermission.Gate {
+// 被委派执行面（sub 子代理 / emp_* 员工，含"继承宿主默认"档）没有人类在环：
+// delegated=true 时 Approval 置 nil，框架的 ask 分支直接返回拒绝（`approve` 里
+// Approval==nil → DenialError），位缺（违权）本来就走 denyOrPrompt 的拒绝分支
+// ——即"越权操作直接拒绝"，绝不挂起等一个不会有人回答的选择页面，也不把审批卡
+// 文案带进被委派者的上下文（结构化理由见 permission_worker_gate.go）。
+func (state *PermissionGate) gate(approvalTimeout time.Duration, class policy.SubjectClass, sessionID string, delegated bool) *toolspermission.Gate {
 	state.mu.RLock()
 	// checker 按"主体类 + 会话档位"选：root 用本会话档位的规则表（edit/auto 剪掉
 	// 若干 ask），sub/员工一律用 base 表（档位不改变任何主体的位）。checker 与审批
 	// 处理器在调用瞬间快照，因此 Set 重建 checker 不会让在途调用落在旧表或 nil 上。
 	checker, handler := state.checkerForLocked(sessionID, class), state.handler
 	state.mu.RUnlock()
-	if class == policy.SubjectClassSub {
+	if delegated {
 		handler = nil
 	}
 	return &toolspermission.Gate{
-		Checker:           checker,
+		Checker: checker,
+		// 判定（权限 v2 S2）：Policy 是唯一判据，Judge 不返回 pass ⇒ Enforcer 与
+		// Checker 都到不了。Enforcer 刻意置 nil：两条判据并存会让"谁说了算"取决于
+		// 代码顺序（AGENTS.md §8「同一件事不许有第二份实现」）。
+		Policy:            state.judgePolicy(sessionID, delegated),
 		Approval:          handler,
-		Enforcer:          state,
 		Timeout:           approvalTimeout, // limits.approval_timeout；<=0 时框架取默认
 		DenyWithoutPrompt: true,
 	}
 }
 
-// Enforce 实现框架 permission.BitEnforcer：在**位/组/规则之前**用权限向量接管判定。
-//
-// 判据（唯一一条，三态，见 policy.PermissionVectorCells）：
-//
-//  1. 显式 deny 规则永远硬（危险命令）→ 直接拒绝，任何主体、任何档位都不例外；
-//  2. 显式 `!tag`（用户/装配方说了不给这一族）→ 直接拒绝，不给提权机会；
-//  3. 断位（向量里没有这一族）→ 按主体类落成：子代理交回框架（不可路由/拒绝）、
-//     员工与 root 走执行选择页面提权（人类 sudo 口令）；
-//  4. 已授权 → 员工/子代理直接放行（赋权即免审批）；root 在其档位**不是 full** 时
-//     仍让规则层的 ask 求值（write_file / 命令黑名单这类"最细粒度覆盖"照旧生效），
-//     full 档只受第 1 条约束。
-//
-// 向量从哪来（permission_policy.go 的 callVector）：root = 会话档位的预设
-// （policy.TierVector）；员工 = (会话, 角色) 的生效向量（登记优先、缺失走四级链路；
-// 读面没接上时按 ctx 身份自带的格子/档位派生）。两者都是**这一层唯一的方向**：
-// 显式分配与运行时派生都不写共享主体表（旧的第二条判据已收掉）。
-func (state *PermissionGate) Enforce(ctx context.Context, subject toolspermission.Subject, meta frameworktools.ToolMeta, name, argsJSON string) (toolspermission.Action, bool) {
-	class := state.classFor(ctx)
-	cfg := state.configSnapshot()
-	if class == policy.SubjectClassRoot && state.FullAccessFor(state.sessionFromContext(ctx)) {
-		// full 档：**免审批**（不再问规则层），但危险命令的 deny 仍然硬拦——这是本轮
-		// 相对旧实现（full = BypassAll，连 deny 一起绕过）的收紧。
-		if result, _ := state.decideFor(subject, name, meta, argsJSON); result == toolspermission.ResultDeny {
-			return toolspermission.ActionDeny, true
-		}
-		return toolspermission.ActionAllow, true
-	}
-	if !state.policyReady(cfg) {
-		return "", false
-	}
-	if class == policy.SubjectClassSub {
-		// 子代理没有"角色登记"这一维，授权面仍由配置的主体表 + 位判定表达：
-		// 显式 deny 硬拦、位齐即授权（没有人类可问）、断位交回框架落成不可路由。
-		if result, _ := state.decideFor(subject, name, meta, argsJSON); result == toolspermission.ResultDeny {
-			return toolspermission.ActionDeny, true
-		}
-		if _, routed := policy.RoutePermissionGroup(cfg.Groups, name); !routed {
-			return "", false
-		}
-		if !state.visibleFor(subject, name, meta) {
-			return "", false
-		}
-		return toolspermission.ActionAllow, true
-	}
-	cells, tier, ok := state.callVector(ctx)
-	if !ok {
-		return "", false
-	}
-	// 1) 显式 deny 规则（危险命令）：最硬的一条，先判。
-	if result, _ := state.decideFor(subject, name, meta, argsJSON); result == toolspermission.ResultDeny {
-		return toolspermission.ActionDeny, true
-	}
-	group, routed := policy.RoutePermissionGroup(cfg.Groups, name)
-	// 2) 显式 `!tag`：调用方明确说了"这一族不给" → **不给规则层兜底的机会**，
-	//    直接走人类口令（root / 员工）；子代理没有人类可问 → 拒绝。
-	if routed && cells.ExplicitlyDenied(group.Name) {
-		if class == policy.SubjectClassSub {
-			return toolspermission.ActionDeny, true
-		}
-		return toolspermission.ActionAsk, true
-	}
-	// 3) 断位：向量里没有这一族（或这个工具在本次配置里没有分封）。
-	if !routed || !cells.Covers(group.Name, group.Mode) {
-		switch class {
-		case policy.SubjectClassSub:
-			// 子代理没有人类在环：交回框架，由它落成"不可路由/拒绝"。
-			return "", false
-		case policy.SubjectClassRoot:
-			// root 的向量外调用交回框架：规则层（ask/allow/deny 的最细粒度覆盖）照旧
-			// 说话。向量在这条路上只做**放宽**（授予的组免审），从不收窄主代理今天
-			// 走规则层能得到的东西——否则"默认档下一次 git status 也要点一次审批"。
-			return "", false
-		default:
-			return toolspermission.ActionAsk, true
-		}
-	}
-	// 4) 已授权。
-	if class == policy.SubjectClassSub {
-		// 子代理沿用既有口径：位齐即授权（没有人类可问，规则 ask 不落页面）。
-		return toolspermission.ActionAllow, true
-	}
-	// root：向量授予即免审批（档位的语义就是"这一族不再打断我"）。规则层只剩两种
-	// 声音——第 1 条的 deny（危险命令，硬拦）与**向量外**调用的 ask（第 3 条回落
-	// 框架），因此这里不再求值规则 ask：那是旧"按档位剪规则"的实现细节，剪法一变
-	// 判据就分叉。
-	_ = tier
-	return toolspermission.ActionAllow, true
-}
+// Enforce（框架权限位挂载点）与委派面 ask-first 判据在 permission_enforce.go：
+// 文件预算纪律（TestBM001FileSizeBudget）下的整块搬出，只改位置与委派/执行面的
+// 两条新裁决（2026-11-22 用户拍板，详见该文件头注）。
+
+// workerVerdict（员工档免审批裁决）与它的判据注释在 permission_worker_gate.go：
+// 文件预算纪律（TestBM001FileSizeBudget）下的整块搬出，只改位置不改逻辑。
 
 func (state *PermissionGate) sessionFromContext(ctx context.Context) string {
 	if state == nil {

@@ -35,7 +35,14 @@ func (a mcpRegistryAdapter) Register(provider frameworktools.ToolProvider) error
 	if a.runtime == nil || a.runtime.registry == nil || a.runtime.registry.Registry == nil {
 		return nil
 	}
-	return a.runtime.registry.Registry.Register(provider)
+	if err := a.runtime.registry.Registry.Register(provider); err != nil {
+		return err
+	}
+	// 权限 v2 S1：MCP 工具名在装配期才存在，静态声明表无法预先登记。
+	// 注册适配器是它们的"声明入口"——注册成功后按保守声明（Proc / Dangerous）
+	// 登记并打日志，不静默放行（见 backend/tool/registry/tool_decl.go）。
+	a.runtime.registry.DeclareProviderTools(provider)
+	return nil
 }
 
 // SetPermissionConfig 安装权限门控：Mode + Groups + Subjects + Rules + ApprovalHandler。
@@ -55,14 +62,9 @@ func (r *Runtime) SetRoleSessionPolicyResolver(resolver func(sessionID string) (
 	}
 }
 
-// SetRolePermissionVectorResolver 注入 (会话, 角色) → **生效权限向量**的读面：
-// 权限门据此判定员工的授权面（登记优先、缺失按四级链路解析）。decided=false 表示
-// "没定过"（执行面落回 ctx 身份派生）；传 nil 关闭读面。
-func (r *Runtime) SetRolePermissionVectorResolver(resolver func(sessionID, role string) ([]string, bool, error)) {
-	if r.permission != nil {
-		r.permission.SetRolePermissionVectorResolver(resolver)
-	}
-}
+// SetRolePermissionVectorResolver 已随权限向量层在 S3a 删除：判定不再消费
+// "生效向量"（见 backend/tool/registry/permission_judge.go 的两旋钮）。向量的
+// 持久化与展示面（会话级角色登记、设置面板）仍在 application/policy。
 
 // SetRoleSessionOwnerResolver 注入"角色会话（员工/评审者）→ 宿主主会话"的读面：
 // 员工/评审者越权提权的审批按宿主主会话归属，复用**现有审批面板**（视图单格 +
@@ -120,8 +122,7 @@ func (r *Runtime) AssignEmployeePermissions(roles []dto.RoleSpec) error {
 // ToolPermissionGroups 返回「工具名 → 权限组」目录读数（contract
 // 的 toolPermissionGroupsSource 能力面，经 ToolPermissionGroupsFor 取值）：
 // 判据唯一落在 backend/limit/policy 的路由组表——候选名取组表里**非 glob** 的
-// Match 精确名（含 GroupSSH 的声明名；最终归属由 RoutePermissionGroup 的
-// LMRW 裁决，被 ro/rw 后置覆盖的名字不会误归 ssh），逐名路由一次得到权限组。
+// Match 精确名，逐名路由一次得到权限组（LMRW 最后匹配胜出）。
 // 未分封名（动态 MCP 工具等）不在目录：路由本来就不命中，前端按缺省回退。
 // 本方法不做名字前缀猜测、不读注册面——注册面工具必须分封进组表
 // （test 的 tool_meta_declaration_test.go 点名），组表精确名即全量第一方面。
@@ -292,6 +293,10 @@ func (r *Runtime) scopedToolsDeps() toolreg.Deps {
 		DockerDaemonDown:       docker.IsDaemonDown,
 		DockerCLIPath:          docker.CLIPath,
 		DockerHint:             docker.Hint,
+		// 沙箱执行面（2026-11-20 沙箱改造）：进程类工具的统一执行入口；
+		// 档位来自 seele.yaml limits.sandbox.mode（装配期已 fail fast 解析）。
+		Sandbox:     r.sandboxRunner,
+		SandboxMode: r.limits.Sandbox.Mode,
 	}
 }
 

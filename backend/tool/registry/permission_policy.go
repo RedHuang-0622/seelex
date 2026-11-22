@@ -1,5 +1,7 @@
 package registry
 
+// Deprecated: 判定已切到 defaultpolicy（权限 v2 S2；S3 删除本层的判定参与面）。
+
 // permission_policy.go —— 权限**执行门**（PermissionGate）与员工主体解析的落点。
 //
 // 2026-10-16 M2-C4 后这个文件只留**带状态的执行面**：纯判据与词表（主体类、路由
@@ -152,95 +154,11 @@ func (state *PermissionGate) sanitizeMeta(meta frameworktools.ToolMeta) framewor
 // enforceClass 已由 Enforce 的向量判定取代（见 registry_state.go）。此处只保留
 // "把一次调用解析成权限向量"的**唯一**入口。
 
-// rolePermissionVectorResolver 是 (会话, 角色) → 生效权限向量的读面。
-//
-// 三个返回值的含义（缺一不可）：
-//   - vector：生效向量（允许项 + `!tag` 显式不给项，见 dto.ResolvePermissionVectorDecision）；
-//   - decided：**这一次解析是否真的定过**。false = 登记里没有、四级链路也没有任何
-//     一层表态 → 调用方落回 ctx 身份派生（装配期口径）。空切片 + decided=true 只能
-//     由"全是 `!tag`"表达（那才是"显式不给任何能力"），空切片 + decided=false 是
-//     "没定过"——三态纪律与口令的"写入/清除/保持"同款。
-//   - err：读面故障（存储未装配等）。按"没定过"处理，绝不当成"允许"。
-type rolePermissionVectorResolver func(sessionID, role string) ([]string, bool, error)
-
-// callVector 解析本次调用的权限向量并展开成"组 → 位"格位表。
-//
-// 唯一一条判定输入（这是本轮"权限向量接管判定"的落点）：
-//
-//	root   → 主代理 agent 角色的显式/会话向量；未登记时才回落到会话档位预设
-//	员工   → 显式分配（装配期，权威）＞ (会话, 角色) 的生效向量（登记优先、缺失走
-//	         四级链路）＞ ctx 身份自带的格子/档位派生
-//	子代理 → 不接管（ok=false）：它没有"角色登记"这一维，授权面仍由框架的
-//	         cfg.Subjects + 位判定表达（位缺 → 不可路由）
-//
-// ok=false 表示"本次不接管"，判定落回框架（与旧行为一致）。
-func (state *PermissionGate) callVector(ctx context.Context) (policy.PermissionVectorCells, string, bool) {
-	groups := state.configSnapshot().Groups
-	class := state.classFor(ctx)
-	switch class {
-	case policy.SubjectClassSub:
-		return policy.PermissionVectorCells{}, "", false
-	case policy.SubjectClassRoot:
-		state.mu.RLock()
-		resolver := state.RolePermissionVector
-		state.mu.RUnlock()
-		sessionID := state.sessionFromContext(ctx)
-		if resolver != nil {
-			if vector, decided, err := resolver(sessionID, string(dto.RoleAgent)); err == nil && decided {
-				return policy.CellsForVector(dto.ResolvePermissionVectorDecision(vector), groups), string(dto.RoleAgent), true
-			}
-		}
-		tier := state.PermissionTierFor(state.sessionFromContext(ctx))
-		return policy.TierCells(tier, groups), tier, true
-	}
-	identity, ok := employeeFromContext(ctx)
-	if !ok {
-		// 只有主体类、没有角色身份（WithEmployeeSubjectClass 的老调用面）：
-		// 按共享主体（emp_ro / emp_rw）在本次配置里的位派生向量，语义与旧实现一致。
-		grant, exists := state.configSnapshot().Subjects[policy.SubjectForClass(class)]
-		if !exists {
-			// 配置里连共享主体条目都没有（只测规则的用例 / 自定义配置）：按主体类
-			// 自己的派生口径给向量（readonly → ro；readwrite → ro+rw），与
-			// EmployeeGroupsForPolicy 同一份判据。
-			bits := policy.EmployeeGroupsForClass(class)
-			return policy.CellsForVector(dto.ResolvePermissionVectorDecision(policy.TagsForGroups(bits)), groups), "", true
-		}
-		bits := make(map[string]uint8, len(grant.Bits))
-		for group, entry := range grant.Bits {
-			bits[group] = entry.Bits
-		}
-		return policy.CellsForVector(dto.ResolvePermissionVectorDecision(policy.TagsForGroups(bits)), groups), "", true
-	}
-	vector := state.employeeVector(state.sessionFromContext(ctx), identity)
-	return policy.CellsForVector(dto.ResolvePermissionVectorDecision(vector), groups), "", true
-}
-
-// employeeVector 给出一个员工的**生效权限向量**（唯一一条方向：显式分配优先，
-// 登记/四级链路次之，运行时派生只读兜底）。
-func (state *PermissionGate) employeeVector(sessionID string, identity employeeIdentity) []string {
-	// 1) 装配期显式分配：它与用户权限同一张表，是"用户/leader 说过的话"，最硬。
-	if permission, ok := state.explicitEmployeePermission(identity.RoleName); ok {
-		if bits, ok := employeePermissionBits(permission); ok {
-			return policy.TagsForGroups(bits)
-		}
-	}
-	// 2) (会话, 角色) 的生效向量：登记优先、缺失按四级链路解析（判据在
-	// application/assembly + contract/dto；本包只消费结论）。
-	state.mu.RLock()
-	resolver := state.RolePermissionVector
-	state.mu.RUnlock()
-	permissionRole := strings.TrimSpace(identity.AccountRole)
-	if permissionRole == "" {
-		permissionRole = strings.TrimSpace(identity.RoleName)
-	}
-	if resolver != nil && permissionRole != "" {
-		if vector, decided, err := resolver(sessionID, permissionRole); err == nil && decided {
-			return vector
-		}
-	}
-	// 3) ctx 身份自带的格子/档位（装配期口径的兜底，纯读派生；不写共享表）。
-	return policy.TagsForGroups(employeeIdentityBits(identity))
-}
+// 权限向量读面（rolePermissionVectorResolver / callVector / employeeVector）已在
+// 权限 v2 S3a 删除：判定不再把"生效向量"展开成"组 → 位"，而是
+// defaultpolicy.Judge 的两旋钮（见 permission_judge.go）。向量的**持久化与展示**面
+// （会话级角色登记、设置面板）仍在 application/policy 与 store/role，属 S3b 的
+// 前端退场范围，不再被执行门消费。
 
 // decideFor / visibleFor 是框架 checker 的只读查询（checker 自身线程安全）。
 // checker 未装配时按"放行且可见"处理，与框架 evaluate 的 nil-checker 分支一致。
@@ -276,10 +194,10 @@ func (state *PermissionGate) visibleFor(subject toolspermission.Subject, name st
 //   - 未装配权责模型（只有旧 rules 的配置 / 只测规则的用例）→ 一律在面上，
 //     与 Enforcer 的 policyReady 同口径，不给旧配置新增限制；
 //   - 未分封（不匹配任何路由组，如动态 MCP 工具）→ 员工面上不出现：员工侧位缺
-//     落成"执行选择页面提权"，把未分封的工具摆进面上等于每次调用都顶一张页面
-//     给宿主人类。要给员工开放，先在权限配置里分封（permission.groups）；
+//     落成"直接拒绝 + 结构化理由"（执行面零人类审批），把未分封的工具摆进面上
+//     等于每次调用都白拒一次。要给员工开放，先在权限配置里分封（permission.groups）；
 //   - 分封但位缺（如 emp_ro 的 rw/ctl/adm）→ 不在面上：工具面就是"授权范围内的
-//     能力清单"，位缺的能力不摆出来（提权仍可通过选择页面发生）。
+//     能力清单"，位缺的能力不摆出来。
 func (state *PermissionGate) ToolFaceFor(class policy.SubjectClass, toolName string) bool {
 	return state.ToolFaceForSubject(policy.SubjectForClass(class), toolName)
 }
@@ -305,8 +223,7 @@ func (state *PermissionGate) ToolFaceForSubject(subject toolspermission.Subject,
 	if !ok {
 		return true
 	}
-	bits := grant.Bits[group.Name].Bits
-	return bits&group.Mode == group.Mode
+	return policy.GrantCoversGroup(grant, group)
 }
 
 // ToolFaceForContext 是工具面过滤的入口：按 ctx 解析主体类（节点作用域 → 角色
@@ -332,57 +249,9 @@ func (state *PermissionGate) ToolFaceForContext(ctx context.Context, toolName st
 	default:
 		return true
 	}
-	// 员工的能力面 = 它自己的权限向量（与 Enforce 同一份判据、同一份读面）：
-	// 未分封 / 显式 `!tag` / 断位 都不在面上；位齐才摆进来。
-	cells, _, ok := state.callVector(ctx)
-	if !ok {
-		return state.ToolFaceForSubject(state.resolveEmployeeSubject(ctx, class), toolName)
-	}
-	group, routed := policy.RoutePermissionGroup(cfg.Groups, toolName)
-	if !routed || cells.ExplicitlyDenied(group.Name) {
-		return false
-	}
-	return cells.Covers(group.Name, group.Mode)
-}
-
-// FacePermission 回答"本次调用在 SSH 能力组上位齐吗"。
-//
-// 这是路径门那道闸门的判据入口（Deps.FacePermission 直接接这个方法）。它与
-// Enforce/ToolFaceForContext 读的是**同一个** callVector，因此不会出现"权限门说
-// 有、路径门说没有"的两套结论。
-//
-// 第二个返回值的三态纪律（与 employeeVector 的 decided 同款）：
-//   - (true, true)  / (false, true)：判据接管了，结论就是给 / 不给；
-//   - (false, false)：判据**不接管**（配置未装配、主体表里没有这个主体）——调用方
-//     按旧行为处理，绝不把"不知道"读成"拒绝"，也不读成"允许"。
-func (state *PermissionGate) FacePermission(ctx context.Context, group string) (bool, bool) {
-	if state == nil || strings.TrimSpace(group) == "" {
-		return false, false
-	}
-	cfg := state.configSnapshot()
-	if !state.policyReady(cfg) {
-		return false, false
-	}
-	if cells, _, ok := state.callVector(ctx); ok {
-		// 向量给了这一格就是整族可用（CellsForVector 把组的 Mode 给足），
-		// 所以这里只问"有没有"，不另要位——组的位只有一个事实源（组表 Mode）。
-		return cells.Covers(group, 0), true
-	}
-	// 没有向量（子代理：它没有"角色登记"这一维）：落回框架主体表，与 Enforce 的
-	// 落回同源（框架按 cfg.Subjects[subject] 的组位判定）。
-	grant, exists := cfg.Subjects[policy.SubjectForClass(state.classFor(ctx))]
-	if !exists {
-		return false, false
-	}
-	entry, ok := grant.Bits[group]
-	if !ok {
-		return false, true
-	}
-	mode, known := policy.RemoteFaceGroupBits(cfg.Groups, group)
-	if !known || mode == 0 {
-		return entry.Bits != 0, true
-	}
-	return entry.Bits&mode == mode, true
+	// 员工的能力面 = 它自己的主体条目（权限 v2 S3a 起向量链已删除，这里退回按
+	// 主体位覆盖的读法；S3b 把整个"按组/位收窄工具面"退场前，它是唯一剩余读面）。
+	return state.ToolFaceForSubject(state.resolveEmployeeSubject(ctx, class), toolName)
 }
 
 // EmployeeSubjectPrefix 是"员工主体"的命名前缀：**一个员工 = 一个主体**，
@@ -466,15 +335,15 @@ func EmployeeGroupsForPolicy(toolsPolicy string) map[string]uint8 {
 	case "readonly":
 		return map[string]uint8{
 			policy.GroupRO: policy.BitRead, policy.GroupRW: 0, policy.GroupCTL: 0, policy.GroupADM: 0,
-			// 通道位（ssh）默认给：只读员工今天就能远端读（连项目 + 探针通即走远端），
-			policy.GroupSSH: policy.BitExecute,
+			// 只读员工保持只读：sched 断位。
+			policy.GroupSched: 0,
 		}
 	case "readwrite":
 		return map[string]uint8{
 			policy.GroupRO: policy.BitRead, policy.GroupRW: policy.BitRead | policy.BitWrite,
 			policy.GroupCTL: 0, policy.GroupADM: 0,
-			policy.GroupBash: policy.BitExecute,
-			policy.GroupSSH:  policy.BitExecute,
+			policy.GroupBash:  policy.BitExecute, // 可写员工能管理定时任务（sched x 位，与 emp_rw 主体表同口径）
+			policy.GroupSched: policy.BitExecute,
 		}
 	default:
 		return nil

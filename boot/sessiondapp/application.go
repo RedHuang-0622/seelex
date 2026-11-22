@@ -97,18 +97,6 @@ func InitApplication(
 	storePath string,
 	initialSession ...InitialSessionOptions,
 ) (*application.Service, error) {
-	// 项目侧的连接配置 / 多环境 SSH 表读面注入给 Runtime：执行面的决策段按会话
-	// 固定环境名解析本地/SSH 执行面；环境名由适配器注入，不来自模型工具参数。
-	// Router 不认识项目配置，真正的实现就是这里这个 workspace 仓库。
-	//
-	// 顺序说明：Runtime 在 InitRuntime 里先建好（它要读账号档与 limits），环境表
-	// 读面是**事后注入**的读面，所以这里是一个 setter 而不是构造参数——构造期注入
-	// 会把 Runtime 的创建顺序绑死在 workspace 仓库上。
-	runtime.SetWorkspaceEnvironmentPort(host.WorkspacePort{Repo: workspaces})
-	// 会话固定环境：读装配层的写穿缓存，不逐次回放会话 SSH 状态的 JSONL——
-	// 决策段跑在每一次工具调用上。
-	runtime.SetSessionSSHEnvResolver(host.SessionSSHEnvResolver(sessions.Router()))
-
 	sessionPort := host.SessionPort{
 		Manager: sessions, Runtime: runtime, Boards: boards,
 		RolePermissions: rolePermissions,
@@ -175,24 +163,8 @@ func InitApplication(
 	if err != nil {
 		return nil, err
 	}
-	// 权限向量接管：把 (会话, 角色) → 生效权限向量的读面接进执行门。
-	//
-	// 这是"判定的输入只有一条"的接线口：owner（application/policy 的 RoleApplication）
-	// 自己实现"登记优先、缺失按四级链路解析"，执行门只消费结论并按 policy 的格位表
-	// 判定。decided=false（没登记、也没有任何一层表态）留给执行门按 ctx 身份派生
-	// ——绝不在执行门里再造一份解析。
-	if runtime != nil {
-		roleOwner := assembly.ComponentsFor(service).Policy.Role
-		runtime.SetRolePermissionVectorResolver(func(sessionID, role string) ([]string, bool, error) {
-			vector, err := roleOwner.RolePermissionVector(sessionID, role)
-			if err != nil {
-				return nil, false, err
-			}
-			// 空向量 = "没有来源定过"（显式"全不给"由 `!tag` 向量表达，不是空集），
-			// 因此这里把它报成 decided=false，让执行门落回 ctx 身份派生。
-			return vector, len(vector) > 0, nil
-		})
-	}
+	// 权限向量接管（SetRolePermissionVectorResolver）已在权限 v2 S3a 删除：执行门
+	// 不再消费 (会话, 角色) 的生效向量，判定只吃声明 + 两旋钮（defaultpolicy.Judge）。
 	return service, nil
 }
 
