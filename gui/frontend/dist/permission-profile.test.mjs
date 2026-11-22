@@ -13,7 +13,6 @@ import {
   currentProfile,
   desktopToggleAppliesTo,
   isValidProfile,
-  profileCatalog,
   profileHint,
   profileOptions,
   profileOrder
@@ -42,10 +41,20 @@ test("only the four contract ids are valid", () => {
 });
 
 test("catalog comes from the backend projection and drops unusable entries", () => {
-  assert.deepEqual(profileCatalog({ permission_profiles: CATALOG }).map(item => item.id), ["confirm", "auto_high", "plan", "full"]);
-  assert.deepEqual(profileCatalog({}), []);
-  assert.deepEqual(profileCatalog({ permission_profiles: "nope" }), []);
-  assert.deepEqual(profileCatalog({ permission_profiles: [null, {}, { label: "缺 id" }] }), []);
+  // 目录只经 profileOptions / profileHint 两个对外口径读取；脏条目被丢掉的证据是
+  // "选项仍是四个固定 id、标签回退 id"，而不是漏出 undefined 标签。
+  assert.deepEqual(
+    profileOptions({ permission_profiles: CATALOG }).map(item => item.id),
+    ["confirm", "auto_high", "plan", "full"]
+  );
+  assert.deepEqual(profileOptions({}).map(item => item.id), ["confirm", "auto_high", "plan", "full"]);
+  assert.deepEqual(profileOptions({ permission_profiles: "nope" }).map(item => item.label), ["confirm", "auto_high", "plan", "full"]);
+  assert.deepEqual(
+    profileOptions({ permission_profiles: [null, {}, { label: "缺 id" }] }).map(item => item.label),
+    ["confirm", "auto_high", "plan", "full"],
+    "缺 id 的目录项不得变成空白标签"
+  );
+  assert.equal(profileHint("plan", { permission_profiles: [null, {}, { label: "缺 id" }] }), "");
 });
 
 test("current profile reads permission_profile and fails closed to confirm", () => {

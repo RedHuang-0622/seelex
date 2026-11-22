@@ -27,8 +27,9 @@ export function isValidProfile(profile) {
 }
 
 // profileCatalog 取后端下发的四模式目录（顺序 = 后端顺序）。非数组/缺 id 的条目
-// 一律丢弃：id 是唯一事实键，缺 id 的条目渲染出来也点不动。
-export function profileCatalog(runtime) {
+// 一律丢弃：id 是唯一事实键，缺 id 的条目渲染出来也点不动。**不导出**——目录只服务
+// profileOptions / profileHint 两个对外口径，避免消费方绕过它们各读一份。
+function profileCatalog(runtime) {
   const profiles = Array.isArray(runtime?.permission_profiles) ? runtime.permission_profiles : [];
   return profiles.filter(profile => profile && profile.id);
 }

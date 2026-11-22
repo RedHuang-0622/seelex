@@ -32,7 +32,7 @@ import { createTrajectoryView } from "./trajectory-view.js";
 import { buildTrajectory, durableMessageCount } from "./trajectory.js";
 import { createComposerKnobs, REASONING_EFFORT_LEVELS, REASONING_EFFORT_LABELS } from "./composer-knobs.js";
 // 权限 v2 四模式的纯计算口径（顺序 / 当前态 / 目录标签 / 开关适用性）。
-import { currentProfile, desktopToggleAppliesTo, isValidProfile, profileHint, profileOptions } from "./permission-profile.js";
+import { currentProfile, desktopToggleAppliesTo, isValidProfile, profileHint, profileOptions, profileOrder } from "./permission-profile.js";
 import { approvalRiskLabel } from "./interaction-risk.js";
 import { conversationRenderSignature } from "./conversation-view.js";
 import { approvalCardHtml, approvalCardMissingHtml, executionSectionHtml } from "./interaction-card.js";
@@ -6018,6 +6018,22 @@ elements["perm-profile-group"]?.addEventListener("click", async event => {
     permissionProfilePending = false;
     setPermissionChipsDisabled(false);
   }
+});
+// 单选组的键盘导航：←/→/↑/↓ 在四模式间循环移动焦点（radiogroup 的常规操作）。
+// 顺序取 permission-profile.js 的 profileOrder()（与视觉顺序同一份词表），不读
+// DOM 顺序，避免"DOM 顺序 / 契约顺序"两套判据。移动焦点不提交：回车/空格才切。
+elements["perm-profile-group"]?.addEventListener("keydown", event => {
+  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+  const chips = [...(elements["perm-profile-group"]?.querySelectorAll?.("[data-permission-profile]") || [])];
+  if (chips.length === 0) return;
+  const index = chips.indexOf(document.activeElement);
+  if (index < 0) return;
+  event.preventDefault();
+  const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+  const order = profileOrder();
+  const at = order.indexOf(chips[index].dataset.permissionProfile || "");
+  const nextID = order[(at + step + order.length) % order.length];
+  chips.find(chip => chip.dataset.permissionProfile === nextID)?.focus();
 });
 // 「允许操作电脑」是作用在模式之上的收窄开关（不是第五个模式）：切换走
 // Bridge.SetAllowDesktop，回执是真正生效值。失败时把开关拨回快照里的值，界面
