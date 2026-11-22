@@ -84,11 +84,20 @@ func (bridge *Bridge) SetFullAccess(on bool) (bool, error) {
 	return bridge.deps.Switches.SetFullAccess(bridge.requestContext(), on)
 }
 
-// SetPermissionTier 切换视图会话的权限档位（manual/edit/auto/full）并返回**真正
-// 生效的档位**：前端据此渲染当前档，不再猜方向。未识别的档位 id 报错（前端展示
-// 后端错误，不静默改档）。会话级归属（G4）：只影响当前视图会话。
-func (bridge *Bridge) SetPermissionTier(tier string) (string, error) {
-	return bridge.deps.Switches.SetPermissionTier(bridge.requestContext(), tier)
+// SetPermissionProfile 切换视图会话的权限模式（confirm / auto_high / plan / full，
+// 旧档位值会被折算）并返回**真正生效的模式**：前端据此渲染当前模式，不再猜方向。
+// 未识别的值报错（前端展示后端错误，不静默改模式）。会话级归属（G4）：只影响当前
+// 视图会话。
+func (bridge *Bridge) SetPermissionProfile(profile string) (string, error) {
+	return bridge.deps.Switches.SetPermissionProfile(bridge.requestContext(), profile)
+}
+
+// SetAllowDesktop 切换视图会话的「允许操作电脑」收窄开关并返回**真正生效的值**。
+//
+// 它不是第五个模式：关掉时宿主在 Judge 之外把 Desktop 效果的调用直接拒绝
+// （ModeFull + 关闭 = "除电脑操作外全通"）。
+func (bridge *Bridge) SetAllowDesktop(on bool) (bool, error) {
+	return bridge.deps.Switches.SetAllowDesktop(bridge.requestContext(), on)
 }
 
 // SetRoleAccount 设置某个角色优先使用的账号，并返回落盘后读回的整行。

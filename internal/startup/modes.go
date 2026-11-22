@@ -6,35 +6,35 @@ import (
 
 	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 
+	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 func ParseFrontendMode(value string) (string, error) {
 	mode := strings.ToLower(strings.TrimSpace(value))
 	switch mode {
-	case "tui", "gui", "headless", "backend":
+	case "tui", "gui", "headless", "backend", "im":
 		return mode, nil
 	default:
-		return "", fmt.Errorf("%q，允许值为 tui、gui、headless 或 backend", value)
+		return "", fmt.Errorf("%q，允许值为 tui、gui、headless、backend 或 im", value)
 	}
 }
 
-// ParsePermissionMode 解析 -permission 标志为**权限档位 id**（manual/edit/auto/
-// full；兼容旧别名 full_access → full）。空/缺省 → manual。
+// ParsePermissionProfile 解析 -permission 标志为**权限模式 id**（confirm /
+// auto_high / plan / full；兼容旧档位值与旧别名 full_access）。
 //
-// 档位取代旧的二元 manual/full_access：manual/edit/auto 是对 root 规则表的声明式
-// 覆盖，full 是执行门短路放行（= 旧 full_access）。
-func ParsePermissionMode(value string) (string, error) {
+// 四模式是唯一产品词表；旧档位（manual/edit/auto/full）只做读时映射——映射本身不在
+// 这里实现，而是复用 backend/limit/policy.ProfileForLegacyTier（唯一实现）。
+func ParsePermissionProfile(value string) (string, error) {
 	trimmed := strings.ToLower(strings.TrimSpace(value))
 	if trimmed == "" {
-		return dto.PermissionTierManual, nil
+		return string(dto.PermissionProfileConfirm), nil
 	}
 	if trimmed == string(toolspermission.ModeFullAccess) {
-		return dto.PermissionTierFull, nil
+		return string(dto.PermissionProfileFull), nil
 	}
-	tier, err := dto.NormalizePermissionTier(trimmed)
-	if err != nil {
-		return "", fmt.Errorf("%q，允许值为 manual、edit、auto、full（旧别名 full_access）", value)
+	if profile, ok := policy.ResolveProfileValue(trimmed); ok {
+		return profile, nil
 	}
-	return tier, nil
+	return "", fmt.Errorf("%q，允许值为 confirm、auto_high、plan、full（旧档位 manual/edit/auto/full 与别名 full_access 可读并折算）", value)
 }

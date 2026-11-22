@@ -110,17 +110,20 @@ type harnessRuntime struct {
 	plugin string
 }
 
-func (harnessRuntime) Model() string                                                       { return "scripted-e2e" }
-func (harnessRuntime) Provider() string                                                    { return "local" }
-func (harnessRuntime) Accounts() []application.AccountInfo                                 { return nil }
-func (harnessRuntime) SelectAccount(string) bool                                           { return false }
-func (harnessRuntime) VisibleTools(context.Context) []application.Tool                     { return nil }
-func (runtime harnessRuntime) ActivePlugin() string                                        { return runtime.plugin }
-func (harnessRuntime) FullAccess() bool                                                    { return false }
-func (harnessRuntime) SetFullAccess(bool)                                                  {}
-func (harnessRuntime) SetFullAccessFor(string, bool)                                       {}
-func (harnessRuntime) PermissionTier() string                                              { return dto.PermissionTierManual }
-func (harnessRuntime) SetPermissionTierFor(string, string) error                           { return nil }
+func (harnessRuntime) Model() string                                   { return "scripted-e2e" }
+func (harnessRuntime) Provider() string                                { return "local" }
+func (harnessRuntime) Accounts() []application.AccountInfo             { return nil }
+func (harnessRuntime) SelectAccount(string) bool                       { return false }
+func (harnessRuntime) VisibleTools(context.Context) []application.Tool { return nil }
+func (runtime harnessRuntime) ActivePlugin() string                    { return runtime.plugin }
+func (harnessRuntime) FullAccess() bool                                { return false }
+func (harnessRuntime) SetFullAccess(bool)                              {}
+func (harnessRuntime) SetFullAccessFor(string, bool)                   {}
+func (harnessRuntime) PermissionProfile() string {
+	return string(dto.PermissionProfileConfirm)
+}
+func (harnessRuntime) SetPermissionProfileFor(string, string) error                        { return nil }
+func (harnessRuntime) SetAllowDesktopFor(string, bool)                                     {}
 func (harnessRuntime) SetRuntimeVisibilityProjection(assemble.RuntimeVisibilityProjection) {}
 func (harnessRuntime) SetParentEvidenceProjection(assemble.ParentEvidenceProjection)       {}
 func (harnessRuntime) DrainSubagentContexts() []string                                     { return nil }

@@ -56,8 +56,11 @@ func (p PolicyParams) Validate() error {
 }
 
 type PolicyResult struct {
-	BoolValue       *bool  `json:"bool_value,omitempty"`
-	StringValue     string `json:"string_value,omitempty"`
+	BoolValue   *bool  `json:"bool_value,omitempty"`
+	StringValue string `json:"string_value,omitempty"`
+	// FoldedFrom 非空表示写侧收到的是旧档位值且已折算：它是原值，StringValue 是
+	// 真正生效的四模式 id（回执据此如实报告折算）。
+	FoldedFrom      string `json:"folded_from,omitempty"`
 	IntValue        int    `json:"int_value,omitempty"`
 	Account         string `json:"account,omitempty"`
 	AccountSet      *bool  `json:"account_set,omitempty"`

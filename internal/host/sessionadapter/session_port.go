@@ -69,24 +69,45 @@ func (port SessionPort) SessionMeta(sessionID string) (model.SessionMeta, error)
 	return adaptSessionMetaFromStore(metas[sessionID]), nil
 }
 
-// SessionPermissionTier 实现 session.SessionSettingPort：读单会话的权限档位设置
-// （空 = 该会话从未选择）。
-func (port SessionPort) SessionPermissionTier(sessionID string) (string, error) {
+// SessionPermissionProfile 实现 session.SessionSettingPort：读单会话的权限模式设置
+// （空 = 该会话从未选择；只有旧 permission_tier 时原样返回，由消费方折算）。
+func (port SessionPort) SessionPermissionProfile(sessionID string) (string, error) {
 	if port.Meta == nil {
 		return "", errors.New("session meta storage is not assembled")
 	}
 	projectID := port.granular().ResolveProjectForSession(sessionID)
-	return port.Meta.PermissionTier(projectID, sessionID)
+	return port.Meta.PermissionProfile(projectID, sessionID)
 }
 
-// SetSessionPermissionTier 实现 session.SessionSettingPort：写单会话的权限档位设置
-// （与展示元数据同一份项目级 blob，但只动档位字段）。
-func (port SessionPort) SetSessionPermissionTier(sessionID, tier string) error {
+// SetSessionPermissionProfile 实现 session.SessionSettingPort：写单会话的权限模式设置
+// （与展示元数据同一份项目级 blob，但只动模式字段；写入即清空旧档位键）。
+func (port SessionPort) SetSessionPermissionProfile(sessionID, profile string) error {
 	if port.Meta == nil {
 		return errors.New("session meta storage is not assembled")
 	}
 	projectID := port.granular().ResolveProjectForSession(sessionID)
-	_, err := port.Meta.SetPermissionTier(projectID, sessionID, tier)
+	_, err := port.Meta.SetPermissionProfile(projectID, sessionID, profile)
+	return err
+}
+
+// SessionPermissionAllowDesktop 实现 session.SessionSettingPort：读单会话的
+// 「允许操作电脑」开关（缺省 false）。
+func (port SessionPort) SessionPermissionAllowDesktop(sessionID string) (bool, error) {
+	if port.Meta == nil {
+		return false, errors.New("session meta storage is not assembled")
+	}
+	projectID := port.granular().ResolveProjectForSession(sessionID)
+	return port.Meta.PermissionAllowDesktop(projectID, sessionID)
+}
+
+// SetSessionPermissionAllowDesktop 实现 session.SessionSettingPort：写单会话的
+// 「允许操作电脑」开关（只动这一格）。
+func (port SessionPort) SetSessionPermissionAllowDesktop(sessionID string, allow bool) error {
+	if port.Meta == nil {
+		return errors.New("session meta storage is not assembled")
+	}
+	projectID := port.granular().ResolveProjectForSession(sessionID)
+	_, err := port.Meta.SetPermissionAllowDesktop(projectID, sessionID, allow)
 	return err
 }
 

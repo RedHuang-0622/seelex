@@ -113,9 +113,11 @@ type ScheduledTaskController interface {
 	CancelScheduledTask(ctx context.Context, id string) error
 }
 
-// PermissionTierSwitcher 切换运行期权限档位（owner：application/policy 的开关面）。
-type PermissionTierSwitcher interface {
-	SetPermissionTier(tier string) (string, error)
+// PermissionProfileSwitcher 切换运行期权限模式与「允许操作电脑」开关
+// （owner：application/policy 的开关面）。
+type PermissionProfileSwitcher interface {
+	SetPermissionProfile(profile string) (string, error)
+	SetAllowDesktop(on bool) (bool, error)
 	SwitchPlugin(ctx context.Context, name string) error
 }
 
@@ -195,7 +197,7 @@ type Dependencies struct {
 	Workspace     WorkspaceSwitcher
 	WorkspaceRead WorkspaceReader
 	Scheduled     ScheduledTaskController
-	Policy        PermissionTierSwitcher
+	Policy        PermissionProfileSwitcher
 	Perf          PerfReader
 	ToolRecords   ToolRecordController
 	Roles         RoleSessionStore

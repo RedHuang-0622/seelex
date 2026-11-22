@@ -43,8 +43,12 @@ func (u unwiredWorkspace) UnbindWorkspace() error {
 
 type unwiredPolicy struct{ view *DriverView }
 
-func (u unwiredPolicy) SetPermissionTier(string) (string, error) {
-	return "", headlessUnwired(u.view, "切换权限档位（SetPermissionTier）", "policy.write")
+func (u unwiredPolicy) SetPermissionProfile(string) (string, error) {
+	return "", headlessUnwired(u.view, "切换权限模式（SetPermissionProfile）", "policy.write")
+}
+
+func (u unwiredPolicy) SetAllowDesktop(bool) (bool, error) {
+	return false, headlessUnwired(u.view, "切换允许操作电脑（SetAllowDesktop）", "policy.write")
 }
 
 func (u unwiredPolicy) SwitchPlugin(context.Context, string) error {
@@ -176,12 +180,12 @@ func (u unwiredSubagents) Resume(context.Context, string, string) (dto.SubagentR
 }
 
 var (
-	_ SessionForker          = unwiredFork{}
-	_ WorkspaceSwitcher      = unwiredWorkspace{}
-	_ PermissionTierSwitcher = unwiredPolicy{}
-	_ PerfReader             = unwiredPerf{}
-	_ ToolRecordController   = unwiredToolRecords{}
-	_ RoleSessionStore       = unwiredRoles{}
-	_ GoalController         = unwiredGoal{}
-	_ SubagentRecovery       = unwiredSubagents{}
+	_ SessionForker             = unwiredFork{}
+	_ WorkspaceSwitcher         = unwiredWorkspace{}
+	_ PermissionProfileSwitcher = unwiredPolicy{}
+	_ PerfReader                = unwiredPerf{}
+	_ ToolRecordController      = unwiredToolRecords{}
+	_ RoleSessionStore          = unwiredRoles{}
+	_ GoalController            = unwiredGoal{}
+	_ SubagentRecovery          = unwiredSubagents{}
 )

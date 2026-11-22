@@ -28,12 +28,12 @@ func SessionP3Invocations(sessionAssembly *SessionAssembly) map[string]InvokeHan
 		if err := params.Validate(); err != nil {
 			return nil, err
 		}
-		if params.Op == contracthub.PolicyOpEffectivePermissionTier {
+		if params.Op == contracthub.PolicyOpEffectivePermissionProfile {
 			if switches == nil {
 				return nil, fmt.Errorf("policy: switch owner is unavailable")
 			}
 			return contracthub.PolicyResult{
-				StringValue: switches.EffectivePermissionTier(params.SessionID),
+				StringValue: switches.EffectivePermissionProfile(params.SessionID),
 			}, nil
 		}
 		return applyPolicy(ctx, params, switches, roles)
@@ -57,12 +57,18 @@ func applyPolicy(
 		}
 		value, err := switches.SetFullAccess(params.BoolValue)
 		return contracthub.PolicyResult{BoolValue: &value}, err
-	case contracthub.PolicyOpSetPermissionTier:
+	case contracthub.PolicyOpSetPermissionProfile:
 		if switches == nil {
 			return contracthub.PolicyResult{}, fmt.Errorf("policy: switch owner is unavailable")
 		}
-		value, err := switches.SetPermissionTierFor(params.SessionID, params.StringValue)
-		return contracthub.PolicyResult{StringValue: value}, err
+		value, foldedFrom, err := switches.SetPermissionProfileFor(params.SessionID, params.StringValue)
+		return contracthub.PolicyResult{StringValue: value, FoldedFrom: foldedFrom}, err
+	case contracthub.PolicyOpSetAllowDesktop:
+		if switches == nil {
+			return contracthub.PolicyResult{}, fmt.Errorf("policy: switch owner is unavailable")
+		}
+		value, err := switches.SetAllowDesktopFor(params.SessionID, params.BoolValue)
+		return contracthub.PolicyResult{BoolValue: &value, AllowDesktop: &value}, err
 	case contracthub.PolicyOpEffort:
 		if switches == nil {
 			return contracthub.PolicyResult{}, fmt.Errorf("policy: switch owner is unavailable")
@@ -111,9 +117,11 @@ func applyPolicy(
 
 type switchOwner interface {
 	SetFullAccess(bool) (bool, error)
-	SetPermissionTier(string) (string, error)
-	SetPermissionTierFor(string, string) (string, error)
-	EffectivePermissionTier(string) string
+	SetPermissionProfile(string) (string, string, error)
+	SetPermissionProfileFor(string, string) (string, string, error)
+	SetAllowDesktop(bool) (bool, error)
+	SetAllowDesktopFor(string, bool) (bool, error)
+	EffectivePermissionProfile(string) string
 	SwitchEffort(string) error
 	SetReasoningEffort(string) error
 	SetLoopLimit(int) error

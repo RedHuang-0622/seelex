@@ -32,16 +32,20 @@ import (
 )
 
 // Switches 是用户的策略旋钮（唯一 owner：`application/policy` 的 SwitchApplication）：
-// 权限档位（全权开关 / manual·edit·auto·full 档）与 composer 底部的选择
-// （推理强度 / 循环次数 / 会话驻留窗口 / effort / 插件切换）。
+// 权限模式（confirm/auto_high/plan/full +「允许操作电脑」收窄开关）与 composer
+// 底部的选择（推理强度 / 循环次数 / 会话驻留窗口 / effort / 插件切换）。
 //
 // 这些方法与 `Subscribe*` 不同：它们**不返回**活对象，全部是"设一下、读一下"，
 // 跨进程之后仍然是同形（值的传输没有语义损失）。
 type Switches interface {
-	// SetFullAccess 切全权档并返回**真正生效**的值。它写盘（持久化档位 + 运行时
-	// 档位 + 审批自动位），失败必须让调用方看见，所以带 error（D21）。
+	// SetFullAccess 切全权档并返回**真正生效**的值。它写盘（持久化模式 + 运行时
+	// 模式 + 审批自动位），失败必须让调用方看见，所以带 error（D21）。
+	// 它**不**自动打开「允许操作电脑」。
 	SetFullAccess(ctx context.Context, on bool) (bool, error)
-	SetPermissionTier(ctx context.Context, tier string) (string, error)
+	// SetPermissionProfile 切视图会话的权限模式并返回真正生效的模式（四模式 id）。
+	SetPermissionProfile(ctx context.Context, profile string) (string, error)
+	// SetAllowDesktop 切视图会话的「允许操作电脑」开关并返回真正生效的值。
+	SetAllowDesktop(ctx context.Context, on bool) (bool, error)
 	SwitchEffort(ctx context.Context, level string) error
 	SetReasoningEffort(ctx context.Context, effort string) error
 	SetLoopLimit(ctx context.Context, limit int) error

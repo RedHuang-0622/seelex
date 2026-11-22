@@ -200,7 +200,12 @@ func (u unwiredSwitches) SetFullAccess(a0 context.Context, a1 bool) (v0 bool, er
 	return
 }
 
-func (u unwiredSwitches) SetPermissionTier(a0 context.Context, a1 string) (v0 string, err error) {
+func (u unwiredSwitches) SetPermissionProfile(a0 context.Context, a1 string) (v0 string, err error) {
+	err = u.unwiredError()
+	return
+}
+
+func (u unwiredSwitches) SetAllowDesktop(a0 context.Context, a1 bool) (v0 bool, err error) {
 	err = u.unwiredError()
 	return
 }

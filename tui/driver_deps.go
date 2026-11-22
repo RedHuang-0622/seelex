@@ -72,8 +72,12 @@ func (u driverUnwiredSwitches) SetFullAccess(context.Context, bool) (bool, error
 	return false, fmt.Errorf("%s", u.reason)
 }
 
-func (u driverUnwiredSwitches) SetPermissionTier(context.Context, string) (string, error) {
+func (u driverUnwiredSwitches) SetPermissionProfile(context.Context, string) (string, error) {
 	return "", fmt.Errorf("%s", u.reason)
+}
+
+func (u driverUnwiredSwitches) SetAllowDesktop(context.Context, bool) (bool, error) {
+	return false, fmt.Errorf("%s", u.reason)
 }
 
 func (u driverUnwiredSwitches) SwitchEffort(context.Context, string) error {

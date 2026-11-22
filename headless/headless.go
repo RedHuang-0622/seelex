@@ -443,12 +443,18 @@ func (server *Server) dispatch(method string, args []json.RawMessage) (any, erro
 			return nil, err
 		}
 		return nil, server.deps.Interaction.Resolve(context.Background(), id, optionID)
-	case "SetPermissionTier":
-		tier, err := stringArg(0, "tier")
+	case "SetPermissionProfile":
+		profile, err := stringArg(0, "profile")
 		if err != nil {
 			return nil, err
 		}
-		return server.deps.Policy.SetPermissionTier(tier)
+		return server.deps.Policy.SetPermissionProfile(profile)
+	case "SetAllowDesktop":
+		allow, err := boolArg(0, "on")
+		if err != nil {
+			return nil, err
+		}
+		return server.deps.Policy.SetAllowDesktop(allow)
 	case "SwitchPlugin":
 		name, err := stringArg(0, "name")
 		if err != nil {

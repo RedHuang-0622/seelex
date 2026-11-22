@@ -31,12 +31,20 @@ func (d *driverSwitches) SetFullAccess(ctx context.Context, on bool) (bool, erro
 	return d.actions.SetFullAccessFor(ctx, id, on)
 }
 
-func (d *driverSwitches) SetPermissionTier(ctx context.Context, tier string) (string, error) {
+func (d *driverSwitches) SetPermissionProfile(ctx context.Context, profile string) (string, error) {
 	id, err := d.sessionID()
 	if err != nil {
 		return "", err
 	}
-	return d.actions.SetPermissionTierFor(ctx, id, tier)
+	return d.actions.SetPermissionProfileFor(ctx, id, profile)
+}
+
+func (d *driverSwitches) SetAllowDesktop(ctx context.Context, on bool) (bool, error) {
+	id, err := d.sessionID()
+	if err != nil {
+		return false, err
+	}
+	return d.actions.SetAllowDesktopFor(ctx, id, on)
 }
 
 func (d *driverSwitches) SwitchEffort(ctx context.Context, level string) error {

@@ -39,7 +39,6 @@ type AccountViewActions interface {
 // cannot accidentally bypass the future permission check and audit path.
 type WorkspaceReadActions interface {
 	WorkspaceCatalogFor(ctx context.Context, sessionID string) (WorkspaceCatalogSnapshot, error)
-	WorkspaceEnvironmentsFor(ctx context.Context, sessionID, projectID string) ([]protocol.WorkspaceEnvironmentInfo, string, error)
 	WorkspaceGitReposFor(ctx context.Context, sessionID string) (dto.GitReposResult, error)
 	GitLogFor(ctx context.Context, sessionID, repo string, limit int) (dto.GitLogResult, error)
 	WorkspaceChangesFor(ctx context.Context, sessionID, repo string, limit int) (dto.WorkspaceChangesResult, error)
@@ -67,7 +66,8 @@ type HistorySearchActions interface {
 // The methods and their semantics are otherwise identical to port.Switches.
 type SwitchActions interface {
 	SetFullAccessFor(ctx context.Context, sessionID string, on bool) (bool, error)
-	SetPermissionTierFor(ctx context.Context, sessionID, tier string) (string, error)
+	SetPermissionProfileFor(ctx context.Context, sessionID, profile string) (string, error)
+	SetAllowDesktopFor(ctx context.Context, sessionID string, on bool) (bool, error)
 	SwitchEffortFor(ctx context.Context, sessionID, level string) error
 	SetReasoningEffortFor(ctx context.Context, sessionID, effort string) error
 	SetLoopLimitFor(ctx context.Context, sessionID string, limit int) error

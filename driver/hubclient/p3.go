@@ -23,11 +23,23 @@ func (c *Client) SetFullAccessFor(ctx context.Context, sessionID string, on bool
 	return boolResult(result)
 }
 
-func (c *Client) SetPermissionTierFor(ctx context.Context, sessionID, tier string) (string, error) {
+func (c *Client) SetPermissionProfileFor(ctx context.Context, sessionID, profile string) (string, error) {
 	result, err := c.policy(ctx, contracthub.MethodPolicyWrite, contracthub.PolicyParams{
-		SessionID: sessionID, Op: contracthub.PolicyOpSetPermissionTier, StringValue: tier,
+		SessionID: sessionID, Op: contracthub.PolicyOpSetPermissionProfile, StringValue: profile,
 	})
 	return result.StringValue, err
+}
+
+// SetAllowDesktopFor 按会话切「允许操作电脑」收窄开关；回执缺 bool 时显式报错
+// （不把"没回执"当成"关掉了"）。
+func (c *Client) SetAllowDesktopFor(ctx context.Context, sessionID string, on bool) (bool, error) {
+	result, err := c.policy(ctx, contracthub.MethodPolicyWrite, contracthub.PolicyParams{
+		SessionID: sessionID, Op: contracthub.PolicyOpSetAllowDesktop, BoolValue: on,
+	})
+	if err != nil {
+		return false, err
+	}
+	return boolResult(result)
 }
 
 func (c *Client) SwitchEffortFor(ctx context.Context, sessionID, level string) error {

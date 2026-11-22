@@ -21,15 +21,16 @@ import (
 type permissionRuntime interface {
 	SetPermissionConfig(toolspermission.PermissionConfig, toolspermission.ApprovalHandler)
 	SetFullAccess(bool)
-	SetPermissionTierFor(sessionID, tier string) error
+	SetPermissionProfileFor(sessionID, profile string) error
 }
 
-// SetupPermissionGate 根据 -permission 标志安装权限门控与起始档位。
-// 起始装 manual 权责基线（路由组 + 缺位口径；规则表层已随权限 v2 S3b 删除），
+// SetupPermissionGate 根据 -permission 标志安装权限门控与起始模式。
+// 起始装 confirm 权责基线（路由组 + 缺位口径；规则表层已随权限 v2 S3b 删除），
 // config/seele.yaml 的 permission 段只覆盖 Mode（其余旧键容忍解析但不参与判定）。
-// 权限档位（manual/edit/auto/full）只作为进程级默认启用；运行期由 GUI/CLI 按会话切换。
+// 权限模式（confirm/auto_high/plan/full）只作为进程级默认启用；运行期由 GUI/CLI
+// 按会话切换。旧档位值（manual/edit/auto/full）经唯一映射折算成模式。
 func SetupPermissionGate(runtime permissionRuntime, approval application.ApprovalBroker, mode string) error {
-	tier, err := startup.ParsePermissionMode(mode)
+	profile, err := startup.ParsePermissionProfile(mode)
 	if err != nil {
 		return err
 	}
@@ -39,8 +40,8 @@ func SetupPermissionGate(runtime permissionRuntime, approval application.Approva
 		return err
 	}
 	runtime.SetPermissionConfig(MergePermissionConfig(cfg, fileCfg), NewPermissionBridge(approval))
-	if tier != "" && tier != dto.PermissionTierManual {
-		if err := runtime.SetPermissionTierFor("", tier); err != nil {
+	if profile != "" && profile != string(dto.PermissionProfileConfirm) {
+		if err := runtime.SetPermissionProfileFor("", profile); err != nil {
 			return err
 		}
 	}

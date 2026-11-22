@@ -15,6 +15,7 @@ import (
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	inputrouter "github.com/RedHuang-0622/seelex/backend/engine/input"
 	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
+	limitpolicy "github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	reviewtool "github.com/RedHuang-0622/seelex/backend/tool/review"
 	"github.com/RedHuang-0622/seelex/contract"
@@ -54,6 +55,9 @@ func ServicePorts(runtime contract.RuntimePort) assembly.ExternalPorts {
 		},
 		HostSessionForToolCall: assemble.HostSessionForToolCall,
 		Goal:                   host.NewGoalCoordinator(runtime),
+		// 旧档位→四模式的唯一映射实现由判据包提供，应用层只拿注入的函数
+		// （application 不 import backend）。
+		PermissionLegacyProfile: limitpolicy.ProfileForLegacyTier,
 		ReviewProcessor: func(host applicationreview.Host) applicationreview.RequestProcessor {
 			return reviewtool.NewRequests(host)
 		},

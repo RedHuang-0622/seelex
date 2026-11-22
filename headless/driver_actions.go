@@ -361,7 +361,7 @@ type driverPolicy struct {
 	actions port.SwitchActions
 }
 
-func (policy *driverPolicy) SetPermissionTier(tier string) (string, error) {
+func (policy *driverPolicy) SetPermissionProfile(profile string) (string, error) {
 	if policy == nil || policy.view == nil {
 		return "", errors.New("headless: policy view is not assembled")
 	}
@@ -369,7 +369,18 @@ func (policy *driverPolicy) SetPermissionTier(tier string) (string, error) {
 	if sessionID == "" {
 		return "", errors.New("headless: policy command requires a selected session")
 	}
-	return policy.actions.SetPermissionTierFor(context.Background(), sessionID, tier)
+	return policy.actions.SetPermissionProfileFor(context.Background(), sessionID, profile)
+}
+
+func (policy *driverPolicy) SetAllowDesktop(on bool) (bool, error) {
+	if policy == nil || policy.view == nil {
+		return false, errors.New("headless: policy view is not assembled")
+	}
+	sessionID := strings.TrimSpace(policy.view.SessionID())
+	if sessionID == "" {
+		return false, errors.New("headless: policy command requires a selected session")
+	}
+	return policy.actions.SetAllowDesktopFor(context.Background(), sessionID, on)
 }
 
 func (policy *driverPolicy) SwitchPlugin(ctx context.Context, name string) error {
@@ -383,4 +394,4 @@ func (policy *driverPolicy) SwitchPlugin(ctx context.Context, name string) error
 	return policy.actions.SwitchPluginFor(ctx, sessionID, name)
 }
 
-var _ PermissionTierSwitcher = (*driverPolicy)(nil)
+var _ PermissionProfileSwitcher = (*driverPolicy)(nil)

@@ -282,8 +282,8 @@ func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*Sessio
 	events := event.NewEventHub()
 	out.LiveEvents = NewLiveBridge()
 	approval := limitapproval.NewApprovalBroker(events)
-	// 起始档位停在 manual：宿主进程不替人做权限决定（自动档要等 HITL 的 checkpoint）。
-	if err := SetupPermissionGate(runtime, approval, dto.PermissionTierManual); err != nil {
+	// 起始模式停在 confirm：宿主进程不替人做权限决定（自动档要等 HITL 的 checkpoint）。
+	if err := SetupPermissionGate(runtime, approval, string(dto.PermissionProfileConfirm)); err != nil {
 		return fail(fmt.Errorf("boot: 权限门装配失败: %w", err))
 	}
 	toolHooks := assembly.NewToolHookBridge()
@@ -295,6 +295,11 @@ func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*Sessio
 		return fresh
 	}, runtime.Tracer())
 	RegisterProductTools(runtime, pluginManager, engine, approval, skillRegistry)
+	// 定时任务运维工具（board / manage）：注册在进程级 Runtime 上，主代理会话与
+	// worker 任务会话共用同一份工具表；可见性由权限路由组裁决（board=ro，所有
+	// 主体可读；manage=ctl，现由主代理持有）。状态仍是调度器那一份全局台账——下面
+	// 的 RegisterScheduledTaskCapability / RestoreScheduledTasks 装配的是同一个 scheduler。
+	RegisterScheduledTaskTools(runtime)
 	if err := ActivateDefaultPlugin(pluginManager, nil); err != nil {
 		return fail(err)
 	}
@@ -307,6 +312,14 @@ func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*Sessio
 	}
 	taskStates := NewSessionTaskStateStore(st.TaskStates, workspaces)
 	if err := ConfigureTeamwork(runtime, st.Teamwork, st.Boards, workspaces, runtimeLimits, out.TeamworkResetter); err != nil {
+		return fail(err)
+	}
+	// 权限 v2 S1 启动门禁（fail-closed）：到这里静态工具面已全部注册
+	// （RegisterBuiltins / RegisterProductTools / RegisterScheduledTaskTools /
+	// ConfigureTeamwork 的 team_* 与 jobs_manage），MCP 等动态 provider 也已经
+	// 在挂载适配器里登记了保守声明。任何一个已注册工具没有 defaultpolicy.Decl
+	// 都直接让装配失败并点名——不放行、不运行期降级。
+	if err := runtime.ValidateToolDeclarations(); err != nil {
 		return fail(err)
 	}
 	probeStage("workspace", stageMark)
