@@ -33,6 +33,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -53,7 +54,10 @@ var realPartitionRoot = filepath.Join(testutil.RepoRoot(), "plugins")
 
 // realPartitionNames 是当前划分（三份插件）。取值不是写死的期望，而是要被**交叉核对**的
 // 对象：`plugins/curated.yaml` 的 entries、运行时已定义集合都必须与它逐元素一致。
-var realPartitionNames = []string{"default", "hardware", "impeccable"}
+var realPartitionNames = []string{
+	"academic-writing", "default", "design-studio", "hardware", "impeccable",
+	"onlyoffice", "product", "prompt-studio", "software-engineering", "teaching", "video-studio",
+}
 
 // realPartitionToolNames 是一组与真划分相干的探针工具：hardware 的 include 字面量
 // （plugins/hardware/plugin.md: switch_plugin / switch_mode / get_time / read_file /
@@ -255,6 +259,7 @@ func TestAssemblyChainRealPartitionReceiptMatchesShippedPartition(t *testing.T) 
 	for _, entry := range catalog.Entries {
 		entries = append(entries, entry.Name)
 	}
+	sort.Strings(entries)
 	if !assemblyChainSameStrings(entries, realPartitionNames) {
 		t.Fatalf("curated.yaml 的 entries = %v，want 当前划分 %v", entries, realPartitionNames)
 	}

@@ -35,8 +35,6 @@ const (
 	UnitMethodAccountUpsert       = "account.upsert"
 	UnitMethodAccountDelete       = "account.delete"
 	UnitMethodAccountWindow       = "account.window"
-	UnitMethodSSHUserSpaces       = "ssh.user_spaces"
-	UnitMethodSSHSet              = "ssh.set"
 	UnitMethodSessionFork         = "session.fork"
 	UnitMethodSessionDelete       = "session.delete"
 	UnitMethodSessionArchive      = "session.archive"

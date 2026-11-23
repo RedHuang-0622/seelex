@@ -28,3 +28,39 @@
 go test ./internal/host/workspaceadapter ./internal/host/... ./boot/sessiondapp/...
 go build ./...
 ```
+
+## 文件与函数索引
+
+> 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。
+> 刷新方式：`python scripts/gen_core_readme_index.py`。
+
+### workspace.go
+
+- `func (port Port) Create(name, rootPath, gitRemote string) (model.WorkspaceInfo, error)`
+- `func (port Port) Get(id string) (model.WorkspaceInfo, error)`
+- `func (port Port) List() []model.WorkspaceInfo`
+- `func (port Port) Delete(id string) error`
+- `func (port Port) BindSession(sessionID, workspaceID string) error`
+- `func (port Port) UnbindSession(sessionID string) error`
+- `func (port Port) SessionWorkspace(sessionID string) (model.WorkspaceInfo, bool)`
+- `func (port Port) AllBindings() map[string]string`
+- `func (port Port) Refresh() error` — Refresh reloads the shared workspace index before cross-process readers
+- `func (port Port) DetectGitRemote(rootPath string) string`
+- `func (port Port) ListTree(root, relPath string, depth int) (dto.TreeListing, error)`
+- `func (port Port) CountFiles(root string) (dto.TreeCount, error)`
+- `func (port Port) GitLog(root string, limit int) (dto.GitLogResult, error)`
+- `func (port Port) GitChanges(root string, limit int) (dto.WorkspaceChangesResult, error)`
+- `func (port Port) GitCommitDetail(root, hash string, limit int) (dto.GitCommitDetail, error)`
+- `func (port Port) GitRepos(root string, limit int) (dto.GitReposResult, error)`
+- `func (port Port) ReadFile(root, relPath string, limit int64) (dto.FileContent, error)`
+- `func (port Port) GitCommitFileContent(root, hash, relPath string, limit int64) (dto.FileContent, error)`
+- `func (port Port) WriteFile(root, relPath string, content []byte) (dto.FileWriteResult, error)`
+- `func (port Port) adapt(item workspace.Info) model.WorkspaceInfo`
+- `func (port Port) WorkspaceConnection(id string) (model.WorkspaceConnection, error)`
+- `func (port Port) SetWorkspaceConnection(id string, change model.WorkspaceConnectionChange) (model.WorkspaceConnection, error)`
+- `func adaptConnection(conn workspace.Connection) model.WorkspaceConnection`
+- `func displayName(rootPath, fallback string) string`
+
+### workspace_test.go
+
+- `func TestPortRefreshSeesBindingsWrittenByAnotherProcess(t *testing.T)`

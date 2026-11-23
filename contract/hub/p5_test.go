@@ -7,11 +7,10 @@ import (
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 func TestP5ReadShapesCannotCarryCredentials(t *testing.T) {
-	for _, value := range []any{dto.AccountDetails{}, dto.AccountBalance{}, protocol.SessionSSHInfo{}} {
+	for _, value := range []any{dto.AccountDetails{}, dto.AccountBalance{}} {
 		encoded, err := json.Marshal(value)
 		if err != nil {
 			t.Fatal(err)

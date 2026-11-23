@@ -32,12 +32,10 @@ package sessiondapp
 //     监控（`subsession_parentwatch.go`：子自己发现父没了就 drain 退出）。
 //     两道都不是"新机制"，是仓库里已有能力的接线；Job 不可用时回显与逐次 spawn 的
 //     告警会**明说**只剩第 ② 道与 drain/Shutdown，不假装收得住强杀。
-//  4. **默认就委派**（`wi-m5-default-on` 起）：只有显式 `SEELEX_SUBSESSION_PROCESS=0` 才关
-//     （判据唯一一处：`sessiond.go` 的 `subsessionProcessEnabled`）。装配分两格，别混：
-//     **构造并安装**在本侧（`sessiond.go` 的 `attachSubsessionSpawner` →
-//     `install.SetSubsessionSpawner`），**注入引擎**在
-//     `backend/engine/assemble/runtime_deps.go` 的 `SetSubsessionSpawner`；任一处没接上就
-//     整体回退进程内。（阶段 4 收口）打开它不再等于"起了进程但读不到结果"。
+//  4. **强制跨进程（M2 起，无同进程回退）**：`SEELEX_SUBSESSION_PROCESS` 产品开关已退役。
+//     装配分两格：**构造并安装**在本侧（`sessiond.go` 的 `attachSubsessionSpawner` →
+//     `install.SetSubsessionSpawner`），**注入引擎**在 `SetSubsessionSpawner`；未装配时
+//     执行面显式返回 `workunit.ErrSubsessionSpawnerUnavailable`。
 
 import (
 	"context"
@@ -429,8 +427,8 @@ func (s *SubsessionSpawner) start(subID string, who subsessionWho, spec []byte, 
 	// 环境闸守的是"别人手工设出来的层数"，早拒守的是"我们自己的派生面"。
 	if s.opts.SelfIsSubsession {
 		return nil, fmt.Errorf(
-			"boot: subsession 不得再派生（本进程 role=%s）：需要更深的分工请回父会话派生（sub=%s）",
-			SessiondRoleSubsession, subID)
+			"%w: boot: subsession 不得再派生（本进程 role=%s）：需要更深的分工请回父会话派生（sub=%s）",
+			workunit.ErrNestedSubagentForbidden, SessiondRoleSubsession, subID)
 	}
 	specPath, err := s.writeSpecFile(subID, spec)
 	if err != nil {

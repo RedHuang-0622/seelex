@@ -1,11 +1,7 @@
 package gui
 
 import (
-	"errors"
-	"strings"
-
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 func (bridge *Bridge) CreateWorkspace(name, rootPath, gitRemote string) error {
@@ -25,63 +21,6 @@ func (bridge *Bridge) BindWorkspace(workspaceID string) error {
 // 让前端看见——静默失败会让界面继续显示旧工作区）。
 func (bridge *Bridge) UnbindWorkspace() error {
 	return bridge.deps.WorkspaceActions.UnbindWorkspace(bridge.requestContext())
-}
-
-// WorkspaceEnvironments 读指定项目的环境表与默认环境名。
-func (bridge *Bridge) WorkspaceEnvironments(projectID string) ([]protocol.WorkspaceEnvironmentInfo, string, error) {
-	if bridge.deps.WorkspaceCatalog == nil {
-		return nil, "", errors.New("gui: WorkspaceCatalog 未装配")
-	}
-	return bridge.deps.WorkspaceCatalog.WorkspaceEnvironments(bridge.requestContext(), strings.TrimSpace(projectID))
-}
-
-// SetWorkspaceEnvironment 写一个项目环境（口令三态；Delete=true 则删除）。
-func (bridge *Bridge) SetWorkspaceEnvironment(projectID, name string, change protocol.WorkspaceEnvironmentChange) (protocol.WorkspaceEnvironmentInfo, error) {
-	if bridge.deps.WorkspaceCatalog == nil {
-		return protocol.WorkspaceEnvironmentInfo{}, errors.New("gui: WorkspaceCatalog 未装配")
-	}
-	return bridge.deps.WorkspaceCatalog.SetWorkspaceEnvironment(bridge.requestContext(), strings.TrimSpace(projectID), name, change)
-}
-
-// DeleteWorkspaceEnvironment 删除一个项目环境（连同它的口令）。
-func (bridge *Bridge) DeleteWorkspaceEnvironment(projectID, name string) error {
-	if bridge.deps.WorkspaceCatalog == nil {
-		return errors.New("gui: WorkspaceCatalog 未装配")
-	}
-	return bridge.deps.WorkspaceCatalog.DeleteWorkspaceEnvironment(bridge.requestContext(), strings.TrimSpace(projectID), name)
-}
-
-// SetDefaultWorkspaceEnvironment 指定项目默认环境（空串 = 取消默认）。
-func (bridge *Bridge) SetDefaultWorkspaceEnvironment(projectID, name string) error {
-	if bridge.deps.WorkspaceCatalog == nil {
-		return errors.New("gui: WorkspaceCatalog 未装配")
-	}
-	return bridge.deps.WorkspaceCatalog.SetDefaultWorkspaceEnvironment(bridge.requestContext(), strings.TrimSpace(projectID), name)
-}
-
-// SessionSSHState 读当前视图会话的固定工作环境。
-func (bridge *Bridge) SessionSSHState() (protocol.SessionSSHInfo, error) {
-	if bridge.deps.SessionSSH == nil {
-		return protocol.SessionSSHInfo{}, errors.New("gui: SessionSSH 未装配")
-	}
-	return bridge.deps.SessionSSH.State(bridge.requestContext(), bridge.viewSnapshot().Session.ID)
-}
-
-// SetSessionSSHEnv 首次固定当前视图会话的工作环境。绑定后不可修改或清空；
-// 换环境必须新建会话。
-func (bridge *Bridge) SetSessionSSHEnv(projectID, env string) (protocol.SessionSSHInfo, error) {
-	if bridge.deps.SessionSSH == nil {
-		return protocol.SessionSSHInfo{}, errors.New("gui: SessionSSH 未装配")
-	}
-	return bridge.deps.SessionSSH.SetEnv(bridge.requestContext(), bridge.viewSnapshot().Session.ID, strings.TrimSpace(projectID), env)
-}
-
-// SetSessionSSHAllowed 是旧会话放权状态的兼容写面；新流程以固定环境为准。
-func (bridge *Bridge) SetSessionSSHAllowed(envs []string) (protocol.SessionSSHInfo, error) {
-	if bridge.deps.SessionSSH == nil {
-		return protocol.SessionSSHInfo{}, errors.New("gui: SessionSSH 未装配")
-	}
-	return bridge.deps.SessionSSH.SetAllowed(bridge.requestContext(), bridge.viewSnapshot().Session.ID, envs)
 }
 
 // WorkspaceTree 转发工作树目录列表（参数与业务校验在 application 层）。

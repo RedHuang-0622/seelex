@@ -108,3 +108,10 @@ require (
 	google.golang.org/grpc v1.83.1 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 )
+
+// 临时 replace（权限 v2 S0，2026-11-22）：上游 P1（机制）与 P2（默认体系）
+// 已落地但尚未提交发版，最新 tag 仍是 v0.3.6，下游无法 `go get v0.5.0`。
+// 删除台账见 docs/arch/permission-v2-program.md §3.1：**上游发布 v0.5.0 后必须删除
+// 本行**，并把上面的 require 升到真实版本号；校验命令
+// `go list -m github.com/RedHuang-0622/Seele` 应重新只打印模块版本、不带 `=>`。
+replace github.com/RedHuang-0622/Seele => G:/Program/go/Seele

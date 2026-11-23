@@ -40,8 +40,9 @@ type Input struct {
 
 // SubagentSpec 是单个子代理的派工规格。
 type SubagentSpec struct {
-	ID   string `json:"id"`
-	Goal string `json:"goal"`
+	ID      string `json:"id"`
+	Profile string `json:"profile,omitempty"`
+	Goal    string `json:"goal"`
 	// MaxLoops 是**这条子代理自己**的循环上限（可选；0 或缺失 = 本批默认，
 	// limits.plan_node_max_loops —— 配置层的"子代理节点循环上限"，默认 384）。
 	//

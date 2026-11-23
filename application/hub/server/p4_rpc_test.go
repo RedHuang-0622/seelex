@@ -12,11 +12,11 @@ import (
 
 func TestWorkspaceSettingsPatchStaysMetadataOnly(t *testing.T) {
 	patch := workspaceSettingsPatch(contracthub.WorkspaceWriteParams{
-		SessionID: "s-audit", Op: contracthub.WorkspaceWriteOpSetEnv,
+		SessionID: "s-audit", Op: contracthub.WorkspaceWriteOpWriteFile,
 		ProjectID: "p-1", Name: "TOKEN", RelPath: "src/main.go",
 		Content: "must-not-be-copied",
 	})
-	if patch["op"] != contracthub.WorkspaceWriteOpSetEnv || patch["project_id"] != "p-1" ||
+	if patch["op"] != contracthub.WorkspaceWriteOpWriteFile || patch["project_id"] != "p-1" ||
 		patch["name"] != "TOKEN" || patch["rel_path"] != "src/main.go" {
 		t.Fatalf("settings patch = %+v", patch)
 	}

@@ -175,7 +175,7 @@ func (broker *ApprovalBroker) Request(ctx context.Context, request ApprovalReque
 	if request.ID == "" {
 		request.ID = fmt.Sprintf("approval-%d", time.Now().UnixNano())
 	}
-	interaction := Interaction{ID: request.ID, SessionID: request.SessionID, Kind: "approval", Title: "操作审批", Question: request.Question, Risk: request.Risk, ToolName: request.ToolName, Preview: request.Preview, DiffPaths: append([]string(nil), request.DiffPaths...), Options: append([]InteractionOption(nil), request.Options...), OpenedAt: time.Now(), Timeout: request.Timeout, Proposal: request.Proposal}
+	interaction := Interaction{ID: request.ID, SessionID: request.SessionID, Kind: "approval", Title: "操作审批", Question: request.Question, Risk: request.Risk, ToolName: request.ToolName, Preview: request.Preview, DiffPaths: append([]string(nil), request.DiffPaths...), Options: append([]InteractionOption(nil), request.Options...), OpenedAt: time.Now(), Timeout: request.Timeout, Proposal: request.Proposal, Execution: request.Execution}
 	pending := &approvalPending{interaction: interaction, sessionID: request.SessionID, result: make(chan ApprovalDecision, 1)}
 	broker.mu.Lock()
 	if request.PermissionRequest && broker.permissionAutoApprovedLocked(request.SessionID) {

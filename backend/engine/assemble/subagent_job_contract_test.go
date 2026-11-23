@@ -44,6 +44,7 @@ func TestForkSubagentsAsyncRunsAsJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer runtime.Shutdown()
+	allowAllPermissions(runtime)
 	runtime.RegisterBuiltins()
 	injectScriptedCompleters(t, runtime, map[string]agent.Completer{
 		"s1": newScriptedNodeCompleter("async-sub-1 findings"),

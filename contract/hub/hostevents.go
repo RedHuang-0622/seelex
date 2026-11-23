@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // 本文件是 P2（`wi-p2-host`）的宿主面形状：宿主把回合事实 append 给板，
@@ -223,10 +225,42 @@ type HostAppendResult struct {
 	DeliverySeq []uint64 `json:"delivery_seq,omitempty"`
 }
 
+// DotTurnContext 是 Dot master 会话一次回合的**渠道上下文**（v26 新增，可选段）。
+//
+// 为什么挂在 HostInput 而不是 TurnOnParams：turn.on 与 host.deliver 共用 HostInput
+// 这一份输入形状——挂在 Input 上，板转发时不需逐字段搬运新段（转发整份 Input），
+// 幂等键（ClientMsgID）也不受影响。
+//
+// Media 是**引用**不是内容（N3 起草倾向）：媒体由驱动先经 media.attach 上传拿到
+// ref，再在这里引用；大文件上限与分片由平台 adapter 与 media.attach 既有配额管。
+type DotTurnContext struct {
+	// DotID 是这条消息路由到的 Dot（im 驱动按 channel 反查后写上）。
+	DotID string `json:"dot_id,omitempty"`
+	// Channel 是消息来自的渠道（展示与回复路由索引；唯一键仍是 DotID）。
+	Channel *dto.DotChannel `json:"channel,omitempty"`
+	// ReplyTo 是平台侧消息 id（回复锚点；master 经 dot.send 回传时原样带回）。
+	ReplyTo string `json:"reply_to,omitempty"`
+	// Media 是本回合携带的媒体引用（已在 media.attach 落盘的 ref）。
+	Media []DotMediaRef `json:"media,omitempty"`
+}
+
+// DotMediaRef 是一个媒体引用（C-1）。
+type DotMediaRef struct {
+	// Ref 是媒体 ref（media.resolve / media.read 可解析的那一份字面量）。
+	Ref string `json:"ref"`
+	// Kind 是媒体类别（image/document/audio/video；未知值不拒绝——驱动侧词表）。
+	Kind string `json:"kind,omitempty"`
+	// Mime / Name 是展示与解析提示（media_parse 用），不参与路由。
+	Mime string `json:"mime,omitempty"`
+	Name string `json:"name,omitempty"`
+}
+
 // HostInput 是一次回合的用户输入。
 type HostInput struct {
 	Text        string   `json:"text"`
 	Attachments []string `json:"attachments,omitempty"`
+	// Dot 是 Dot master 会话的渠道上下文（v26 新增，可选；nil = 旧行为逐字不变）。
+	Dot *DotTurnContext `json:"dot,omitempty"`
 }
 
 // HostDeliverParams 是 `host.deliver`：板把一次 turn.on 投给宿主。

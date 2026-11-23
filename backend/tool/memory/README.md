@@ -8,8 +8,8 @@
 
 | 层 | 谁 | 管什么 |
 |---|---|---|
-| 形状 | 本包 | 工具名 / 描述 / schema / 参数校验 / 回执字段 |
-| 落点 | `boot` 的 `memoryToolPort` | `scope` + 会话 → `<…>/.seelex` 目录（project 取会话绑定的项目根，global 取 agent 数据根） |
+| 形状 | 本包 | 工具名 / 描述 / schema / 参数校验 / 回执字段 / `ResolveMemoryScope` 双向隔离 |
+| 落点 | `boot` 的 `memoryToolPort` | `scope` + 会话 → 目录（`project` 取项目根 `.seelex`、`global` 取数据根、`dot` 取 `dots/<dot_id>/dots_memory/`） |
 | 存储 | `store/memory` | 追加式账本 + 确定性渲染件 + 有界读 + 词法检索 |
 
 `Port` 只有两个动词：`Apply`（落一次改动）与 `Load`（读一个作用域并折叠）。
@@ -35,6 +35,11 @@
 
 上限全部来自 `store/memory` 的常量（正文 8 KiB、最多 200 条、检索 20 条…），
 超限**显式报错**，不静默截断。
+
+## Dot 记忆双向隔离（`scope_dot.go`）
+
+- `WithDotConversation(ctx, dotID)` / `DotIDFromContext(ctx)`：在上下文中标注 Dot 对话身份。
+- `ResolveMemoryScope(ctx, requestedScope)`：全仓唯一隔离判定——Dot 对话只允许 `dot`（访问 `project`/`global` 返回 `ErrMemoryScopeIsolated`）；普通任务会话只允许 `project`/`global`（访问 `dot` 返回 `ErrMemoryScopeIsolated`）。
 
 ## 数据流
 

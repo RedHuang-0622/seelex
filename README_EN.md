@@ -26,8 +26,8 @@ It is an agent for **one person**, not a team-collaboration workbench: teamwork 
   `goal_done` (the primary agent acts as TL and closes directly) or `goal_propose_finish` (a proposal into
   the terminal-state gate), and employees/subagents cannot see `goal_done`;
 - a TeamSpec agent-team factory (explicit materialize from team-library entries; no built-in team shapes)
-  with a prompt-driven leader surface (`team_plan` / `team_dispatch` / `team_join` / `team_milestone` /
-  `team_retire` / `team_context` / `team_close`): job output lives until the idempotent `team_close`, the
+  with a prompt-driven leader surface (`goal_plan` / `subagent_dispatch` / `goal_join` / `goal_milestone` /
+  `team_retire` / `subagent_context` / `goal_close`): job output lives until the idempotent `goal_close`, the
   single reclamation point, and the roster is capped by `max_teammates` (over-limit dispatches are refused
   rather than queued); plus a four-source work table (plan / tasklist / subagent / todo);
 - context-window policy, reversible compaction (compaction-as-DAG), prompt stacks and externalized tool results;
@@ -239,7 +239,7 @@ The important design choice is that frontends do not own the agent state machine
   ring (`TurnScheduler` / `Runtime`: linked-list order, escape bookkeeping, team-work prefix projection)
   was deleted in full on 2026-10-15 (A04): the goal governance seat loop had already retired on
   2026-10-03, and the ring had no producer and no consumer left. Nothing drives "whose turn it is" —
-  the leader's `team_dispatch` is what makes a role speak. Team closure (`team_close`) and goal closure
+  the leader's `subagent_dispatch` is what makes a role speak. Team closure (`goal_close`) and goal closure
   (`goal_done`) are implemented, but both are in-process, prompt-driven actions rather than
   framework-level seat scheduling.
 - The role turn executor (`runRoleRound`) carries the worker jobs dispatched by the leader and the

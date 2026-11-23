@@ -52,9 +52,7 @@ func handleWorkspaceWrite(ctx context.Context, s *Server, conn *connState, frame
 func workspaceSettingsMutation(op string) bool {
 	switch op {
 	case contracthub.WorkspaceWriteOpCreate, contracthub.WorkspaceWriteOpBind,
-		contracthub.WorkspaceWriteOpUnbind, contracthub.WorkspaceWriteOpSetEnv,
-		contracthub.WorkspaceWriteOpDeleteEnv, contracthub.WorkspaceWriteOpDefaultEnv,
-		contracthub.WorkspaceWriteOpCreateBatch:
+		contracthub.WorkspaceWriteOpUnbind, contracthub.WorkspaceWriteOpCreateBatch:
 		return true
 	default:
 		return false
@@ -83,9 +81,6 @@ func workspaceSettingsScopes(
 		}
 	default:
 		values = append(values, result.WorkspaceID)
-		if result.Environment != nil {
-			values = append(values, result.Environment.WorkspaceID)
-		}
 		values = append(values, params.ProjectID, sessionProject, params.WorkspaceID)
 	}
 	seen := make(map[string]struct{}, len(values))

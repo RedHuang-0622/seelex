@@ -314,6 +314,10 @@ type fakeRuntime struct {
 	// fullAccessBySession 是会话级全权选择（镜像生产权限门的会话解析：
 	// 空串键不存在 → 回退 fullAccess 进程默认）。
 	fullAccessBySession map[string]bool
+	// profileBySession / allowDesktopBySession 镜像生产的会话级权限模式与
+	// 「允许操作电脑」开关（与 fullAccessBySession 共用同一把锁）。
+	profileBySession      map[string]string
+	allowDesktopBySession map[string]bool
 	// fullAccessMu 保护 fullAccess：多个会话的 runChat 起点并发 sync
 	// 引擎门（G4 每会话选择 → 进程单例门镜像），fake 必须与生产
 	// PermissionGate（内部 RWMutex）同构，否则 -race 报竞争。
@@ -456,23 +460,39 @@ func (runtime *fakeRuntime) FullAccessFor(sessionID string) bool {
 	return runtime.fullAccess
 }
 
-// PermissionTier 返回进程级默认权限档位（fake 只有二元口径：fullAccess → full）。
-func (runtime *fakeRuntime) PermissionTier() string {
+// PermissionProfile 返回进程级默认权限模式（fake 只有二元口径：fullAccess → full）。
+func (runtime *fakeRuntime) PermissionProfile() string {
 	if runtime.FullAccess() {
-		return dto.PermissionTierFull
+		return string(dto.PermissionProfileFull)
 	}
-	return dto.PermissionTierManual
+	return string(dto.PermissionProfileConfirm)
 }
 
-// SetPermissionTierFor 把档位落到 fake 的二元全权口径（full → true，其余 → false），
-// 校验档位 id（与生产 SetPermissionTierFor 同源）。
-func (runtime *fakeRuntime) SetPermissionTierFor(sessionID, tier string) error {
-	normalized, err := dto.NormalizePermissionTier(tier)
+// SetPermissionProfileFor 把模式落到 fake 的二元全权口径（full → true，其余 → false），
+// 校验模式 id（与生产 SetPermissionProfileFor 同源）。
+func (runtime *fakeRuntime) SetPermissionProfileFor(sessionID, profile string) error {
+	normalized, err := dto.NormalizePermissionProfile(profile)
 	if err != nil {
 		return err
 	}
-	runtime.SetFullAccessFor(sessionID, normalized == dto.PermissionTierFull)
+	runtime.fullAccessMu.Lock()
+	if runtime.profileBySession == nil {
+		runtime.profileBySession = map[string]string{}
+	}
+	runtime.profileBySession[sessionID] = normalized
+	runtime.fullAccessMu.Unlock()
+	runtime.SetFullAccessFor(sessionID, normalized == string(dto.PermissionProfileFull))
 	return nil
+}
+
+// SetAllowDesktopFor 记录会话的「允许操作电脑」开关（fake 只记值，不参与判定）。
+func (runtime *fakeRuntime) SetAllowDesktopFor(sessionID string, allow bool) {
+	runtime.fullAccessMu.Lock()
+	if runtime.allowDesktopBySession == nil {
+		runtime.allowDesktopBySession = map[string]bool{}
+	}
+	runtime.allowDesktopBySession[sessionID] = allow
+	runtime.fullAccessMu.Unlock()
 }
 
 // SetRuntimeVisibilityProjection / SetParentEvidenceProjection 会被并行会话的

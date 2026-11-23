@@ -39,8 +39,10 @@ func TestServeTUIRejectsNonTUIFrontend(t *testing.T) {
 		if !strings.Contains(message, frontend) {
 			t.Fatalf("拒绝文案没点名拿到的形态 %s：%v", frontend, err)
 		}
-		if !strings.Contains(message, "通用 seelex") {
-			t.Fatalf("拒绝文案没给出能跑的那条命令（通用 seelex 入口）：%v", err)
+		// gui → 能跑的命令（gui 产物）；headless/backend → 如实说明随 mono 产物
+		// 退役（2026-11-21）已无对应产物。
+		if !strings.Contains(message, "gui 产物") && !strings.Contains(message, "已无对应产物") {
+			t.Fatalf("拒绝文案没给出能跑的那条命令或如实说明无产物：%v", err)
 		}
 	}
 }
@@ -49,7 +51,7 @@ func TestServeTUIRejectsNonSplitTopology(t *testing.T) {
 	err := ServeTUI(context.Background(),
 		&startup.Flags{Topology: "mono", FrontendMode: "tui"}, "test", true, io.Discard)
 	if err == nil {
-		t.Fatalf("ServeTUI 接了 mono 形态：mono 的进程内装配表不在 tui 产物闭包里")
+		t.Fatalf("ServeTUI 接了 mono 形态：mono 产物已退役（2026-11-21），tui 产物只服务 split")
 	}
 	message := err.Error()
 	if !strings.Contains(message, "split") {

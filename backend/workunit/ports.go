@@ -2,9 +2,17 @@ package workunit
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+)
+
+var (
+	// ErrSubsessionSpawnerUnavailable 表示跨进程派生端口未装配：产品路径不静默回退同进程。
+	ErrSubsessionSpawnerUnavailable = errors.New("workunit: subsession spawner is unavailable")
+	// ErrNestedSubagentForbidden 是嵌套派生子代理的统一拒绝哨兵（工具面与进程深度闸共用）。
+	ErrNestedSubagentForbidden = errors.New("workunit: nested subagent dispatch is forbidden")
 )
 
 // ports.go — 生命周期的**宿主注入面**（三格窄端口）。生命周期实现（lifecycle.go 的 `Host`）
@@ -125,7 +133,17 @@ type SubsessionSpawnRequest struct {
 	// "subagent 也起进程"是**另一件事**（`runtime_subagent.go` 的进程内工具作业），
 	// 不是本字段的开关。
 	Kind Kind
-	// RoleName 是角色名（teammate 的角色；subagent 的节点名）。
+	// Persistence 标明该子代理的持久化策略：ephemeral（临时）或 bound（绑定 WorkItem）。
+	Persistence Persistence
+	// ProfileID 与 ProfileHash 记录派发时解析出的不可变 Agent Profile 快照身份。
+	ProfileID   string
+	ProfileHash string
+	// GoalID / PlanID / ItemID / BatchID 记录该派发归属的 Goal 聚合、计划与批次。
+	GoalID  string
+	PlanID  string
+	ItemID  string
+	BatchID string
+	// RoleName 是角色名（或 subagent 节点名）。
 	RoleName string
 	// WorkItemID 是这一轮属于甘特图的哪个节点（空 = 非 Work Item 口径）。
 	WorkItemID string

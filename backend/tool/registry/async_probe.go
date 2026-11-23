@@ -63,7 +63,7 @@ func (g *asyncRegistry) observeLine(run asyncRun) string {
 	if run.capHit {
 		line += " · 输出已截断（全文见 log_path）"
 	}
-	if run.tree != nil && run.tree.Degraded() {
+	if run.proc != nil && run.proc.Degraded() {
 		line += " · 进程树挂不上，终止只及直接子进程"
 	}
 	return "- " + line
@@ -255,7 +255,7 @@ func (g *asyncRegistry) infos() []AsyncRunInfo {
 			Exit:        probeExit(run),
 			LogPath:     run.logPath,
 			Truncated:   run.capHit,
-			Degraded:    run.tree != nil && run.tree.Degraded(),
+			Degraded:    run.proc != nil && run.proc.Degraded(),
 			BatchID:     run.batchID,
 			StartedAt:   run.startedAt,
 			EndedAt:     run.endedAt,

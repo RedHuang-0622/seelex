@@ -80,6 +80,7 @@ func portLedger() []portLedgerRow {
 			"session.archive"},
 		{(*port.Dots)(nil), "dotunit", portWired, "dot.list（v26；im 渠道路由 + GUI 面板读数）"},
 		{(*port.DotActions)(nil), "dotunit", portWired, "dot.edit（v26；create/delete/bind/unbind/start/stop 显式管理动作）"},
+		{(*port.DotPointers)(nil), "dotunit", portWired, "dot.session.* / dot.share / dot.revoke（v29；Dot 任务会话指针与管辖权）"},
 		{(*port.SessionMetaWriter)(nil), "sessionunit", portWired,
 			"session.meta"},
 
@@ -222,6 +223,7 @@ var driverPortGrades = map[string]portLevel{
 	"SessionMetaWriter":     portOptional,
 	"Dots":                  portOptional,
 	"DotActions":            portOptional,
+	"DotPointers":           portOptional,
 }
 
 // TestDriverPortsLedgerMatchesWiring 钉住台账与现场的三向一致：

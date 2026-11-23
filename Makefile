@@ -9,9 +9,9 @@ POWERSHELL ?= powershell.exe
 LOCAL_CONFIG ?= config/accounts.yaml
 SMOKE_TARGET ?=
 CONFIRMED ?=
-# mono 全形态通用产物（seelex.exe）的组合根；M3b（docs/2026-11-11-tui-slimming）
-# 起根包 main 退役，构建指向 infra/mono。旧值 `.`（根包）是回滚点。
-SEELEX_MONO_BUILD_PACKAGE ?= ./infra/mono
+# TUI 产物（seelex.exe）组合根（-tags tui）；2026-11-21 用户裁决 mono 退役，
+# 发布链指向 infra/tui（原 infra/mono 全形态产物已删除）。
+SEELEX_TUI_BUILD_PACKAGE ?= ./infra/tui
 GUI_PACKAGE := seelex-v$(ARCHIVE_VERSION)-windows-amd64-gui
 ARCHIVE_DIR := $(DIST)/archive
 GUI_ARCHIVE := $(ARCHIVE_DIR)/$(GUI_PACKAGE).zip
@@ -28,7 +28,7 @@ BRAND_LOGO := gui/icons/seelex-logo.png
 # 目标平台: OS/ARCH
 PLATFORMS := windows/amd64 linux/amd64 darwin/amd64 darwin/arm64
 
-.PHONY: all release rebuild clean build package clean-gui build-gui dev-build-gui sync-dev-plugins publish-build-gui rebuild-gui publish-rebuild-gui stage-gui smoke-gui deploy-gui rollback-gui release-dev dev-flow guard-dist guard-dist-layout guard-version guard-local-config build-linux-gui pack-linux-gui clean-linux-gui help
+.PHONY: all release rebuild clean build build-im package clean-gui build-gui dev-build-gui sync-dev-plugins publish-build-gui rebuild-gui publish-rebuild-gui stage-gui smoke-gui deploy-gui rollback-gui release-dev dev-flow guard-dist guard-dist-layout guard-version guard-local-config build-linux-gui pack-linux-gui clean-linux-gui help
 
 ## all: 安全清理、构建所有平台并打包
 all: release
@@ -55,9 +55,15 @@ build:
 		mkdir -p "$$outdir"; \
 		echo "  GOOS=$$os GOARCH=$$arch -> $$out"; \
 		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch \
-			go build -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$(VERSION)" -o "$$out" $(SEELEX_MONO_BUILD_PACKAGE) || exit 1; \
+			go build -trimpath -buildvcs=false -tags tui -ldflags="-s -w -buildid= -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$(VERSION)" -o "$$out" $(SEELEX_TUI_BUILD_PACKAGE) || exit 1; \
 	done
 	@echo "[build] 完成"
+
+## build-im: 构建 im 驱动产物 seelex-im.exe（-tags im，v26 Dot-IM 第四驱动）。
+## 只产当前平台一个二进制，不进 package 发布树（渠道凭据与 dot 绑定随数据根走）。
+build-im:
+	@echo "[build-im] 版本: $(VERSION)"
+	CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags im 		-ldflags="-s -w -buildid= -X github.com/RedHuang-0622/seelex/internal/buildinfo.Version=$(VERSION)" 		-o "$(DIST)/seelex-im.exe" $(SEELEX_TUI_BUILD_PACKAGE)
 
 ## package: 复制运行时文件进平台树, 归档到 dist/archive/, 生成 sha256
 package:
@@ -73,6 +79,7 @@ package:
 		cp config/mcp.example.yaml config/search_engine.example.yaml "$$outdir/config/"; \
 		cp config/seele.yaml config/seelex.yaml "$$outdir/config/"; \
 		cp -r plugins "$$outdir/"; \
+		cp -r agents "$$outdir/"; \
 		cp LICENSE CHANGELOG.md README.md "$$outdir/"; \
 		[ ! -f README_EN.md ] || cp README_EN.md "$$outdir/"; \
 		cp "$(BRAND_LOGO)" "$$outdir/seelex-logo.png"; \

@@ -30,6 +30,8 @@ func TestDispatchVisibleToolUsesSessionHooksAndToolRegistry(t *testing.T) {
 			calls = append(calls, "tool")
 			return `{"result":"ok"}`, nil
 		})
+	// 权限 v2（S2）：运行时注册的临时工具走注册适配器的保守声明判据。
+	runtime.registry.DeclareDynamicTool("slash_probe")
 	_, err := runtime.NewMainSessionWithID("session-a", &frameworksession.LoopHooks{
 		OnToolStart: func(context.Context, frameworksession.ToolCallInfo) {
 			calls = append(calls, "start")
@@ -70,6 +72,8 @@ func TestDispatchVisibleToolCompletesHookOnToolError(t *testing.T) {
 		func(context.Context, string) (string, error) {
 			return "", errors.New("expected failure")
 		})
+	// 权限 v2（S2）：运行时注册的临时工具走注册适配器的保守声明判据。
+	runtime.registry.DeclareDynamicTool("slash_fail")
 	var completed error
 	_, err := runtime.NewMainSessionWithID("session-a", &frameworksession.LoopHooks{
 		OnToolComplete: func(_ context.Context, info frameworksession.ToolCallInfo) {

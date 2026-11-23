@@ -166,7 +166,7 @@ go test ./middle/switch/... ./store/workspace/ -count=1
 - `func New(deps Deps) *UseCase` — New 装配工作区用例。
 - `func (usecase *UseCase) CreateWorkspace(name, rootPath, gitRemote string) error` — CreateWorkspace 建工作区（空 gitRemote 时探测 origin），成功后立即绑定到当前视图。
 - `func (usecase *UseCase) CreateWorkspaces(requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error)` — CreateWorkspaces 批量登记项目，不绑定当前视图；调用方创建后再按 ID 绑定。
-- `func (usecase *UseCase) SetConnection(id string, change model.WorkspaceConnectionChange) (model.WorkspaceConnection, error)` — SetConnection 写项目级连接配置（SSH 端点 / git 访问），返回权威读回值。
+- `func (usecase *UseCase) SetConnection(id string, change model.WorkspaceConnectionChange) (model.WorkspaceConnection, error)` — SetConnection 写项目级 git 连接配置，返回权威读回值。
 - `func (usecase *UseCase) Connection(id string) (model.WorkspaceConnection, error)` — Connection 读项目级连接配置（口令只以布尔出现）。
 - `func (usecase *UseCase) connectionPort() (contract.WorkspaceConnectionPort, error)` — connectionPort 解析连接配置的窄可选端口（存储没实现就显式报错，不静默降级）。
 - `func connectionChangeForCreate(request dto.WorkspaceCreateRequest) (model.WorkspaceConnectionChange, bool)` — connectionChangeForCreate 把新建请求里的连接字段翻成写面变更。

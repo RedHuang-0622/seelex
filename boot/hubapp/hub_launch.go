@@ -2,6 +2,7 @@ package hubapp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,9 +13,13 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
+	"github.com/RedHuang-0622/seelex/boot/hostspec"
 	"github.com/RedHuang-0622/seelex/boot/shared"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/startup"
 	"github.com/RedHuang-0622/seelex/internal/winhide"
+	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
 // 本文件是 P3（`wi-p3-lru`）的**唤醒执行方**：把 `seelex-sessiond` 作为真进程拉起来。
@@ -41,6 +46,14 @@ type SessiondLauncherOptions struct {
 	// 都靠它落盘，GUI 分发路径才有现场可查。
 	Out    io.Writer
 	ErrOut io.Writer
+	// Dots 是 Dot 注册表端口（v26）：Launch 时按 master 会话反查 Dot 身份，
+	// 生成一份 master spec（--spec）。nil = 本板不承载 Dot master（唤醒行为
+	// 与 v25 逐字一致）。
+	Dots apphub.DotRegistry
+	// PluginsDir 是身份包（plugin）根（空 = startup.PluginRoots 责任链）。
+	// master spec 的 system_prompt 从 plugin.md 正文读——身份包缺失时 Launch
+	// 显式失败（一个"自称 atlas 却没有人格"的 master 比起不来更难查）。
+	PluginsDir string
 }
 
 // SessiondLauncher 是 apphub.HostLauncher 的真进程实现。
@@ -66,7 +79,10 @@ func NewSessiondLauncher(opts SessiondLauncherOptions) (*SessiondLauncher, error
 
 // Launch 起一个会话宿主进程并**立刻返回**（不等注册：注册是宿主的事，
 // 板子据路由表判断"真的活了吗"，见 HubApp/server.Wake）。
-func (l *SessiondLauncher) Launch(_ context.Context, request apphub.LaunchRequest) error {
+//
+// v26：master 会话（Dot 绑定的 sessionID）会先生成一份 master spec（--spec）——
+// 身份包（plugin 人设/技能）与 Dot 身份（C-5）都写进 spec，宿主读完即删。
+func (l *SessiondLauncher) Launch(ctx context.Context, request apphub.LaunchRequest) error {
 	sessionID := strings.TrimSpace(request.SessionID)
 	if sessionID == "" {
 		return errors.New("boot: Launch 缺少 session_id")
@@ -83,6 +99,15 @@ func (l *SessiondLauncher) Launch(_ context.Context, request apphub.LaunchReques
 	}
 	if l.opts.PipePath != "" {
 		args = append(args, "--pipe-path="+l.opts.PipePath)
+	}
+	if l.opts.Dots != nil && l.opts.StorePath != "" {
+		specPath, err := l.writeMasterSpec(ctx, sessionID)
+		if err != nil {
+			return fmt.Errorf("boot: master spec 生成失败（session=%s）: %w", sessionID, err)
+		}
+		if specPath != "" {
+			args = append(args, "--spec="+specPath)
+		}
 	}
 	command := exec.Command(l.opts.Binary, args...)
 	winhide.Apply(command)
@@ -129,13 +154,23 @@ func HubHostLauncher(opts HubOptions) apphub.HostLauncher {
 			sessiondOut = launchLog
 		}
 	}
+	// v26：Dot 注册表与启动器共享数据根（同一份 <数据根>/dot 注册表）——
+	// 注册表实例是廉价的（路径锁按文件），读侧一致由原子替换保证。
+	var dots apphub.DotRegistry
+	if opts.Dots != nil {
+		dots = opts.Dots
+	} else if strings.TrimSpace(opts.StorePath) != "" {
+		dots = newHubDotRegistry(filepath.Dir(opts.StorePath), 0)
+	}
 	launcher, err := NewSessiondLauncher(SessiondLauncherOptions{
-		Binary:    opts.SessiondBinary,
-		StorePath: opts.StorePath,
-		StateDir:  opts.StateDir,
-		PipePath:  opts.PipePath,
-		Out:       sessiondOut,
-		ErrOut:    sessiondOut,
+		Binary:     opts.SessiondBinary,
+		StorePath:  opts.StorePath,
+		StateDir:   opts.StateDir,
+		PipePath:   opts.PipePath,
+		Out:        sessiondOut,
+		ErrOut:     sessiondOut,
+		Dots:       dots,
+		PluginsDir: opts.PluginsDir,
 	})
 	if err != nil {
 		fmt.Fprintf(orStdout(opts.Out), "宿主启动器：%v（本板不能唤醒已淘汰会话，turn.on 会显式回 HOST_UNREACHABLE）\n", err)
@@ -159,4 +194,84 @@ func orStdout(out interface{ Write([]byte) (int, error) }) interface{ Write([]by
 		return os.Stdout
 	}
 	return out
+}
+
+// masterSpecPath 是 master spec 的物理位置（v26）：`<数据根>/dot/specs/<sessionID>.json`。
+// spec 读完即删（sessiond 的 D21 纪律）；同会话重启动时整份覆盖（崩溃残留无害）。
+func masterSpecPath(dataRoot, sessionID string) string {
+	return filepath.Join(dataRoot, "dot", "specs", sessionID+".json")
+}
+
+// writeMasterSpec 生成一份 Dot master 的装配 spec：身份包（plugin 人设 + 技能）
+// + Dot 身份（C-5）。返回 spec 路径；sessionID 不是任何 Dot 的 master 时返回
+// 空串（普通会话，不带 --spec——唤醒行为与 v25 逐字一致）。
+//
+// 显式失败面：Dot 声明了身份包但插件根里找不到 → Launch 失败（一个"自称 atlas
+// 却没有人格"的 master 比起不来更难查）。
+func (l *SessiondLauncher) writeMasterSpec(ctx context.Context, sessionID string) (string, error) {
+	view, ok, err := l.opts.Dots.BySession(ctx, sessionID)
+	if err != nil {
+		return "", fmt.Errorf("读 Dot 注册表: %w", err)
+	}
+	if !ok {
+		return "", nil
+	}
+	prompt := ""
+	plugins := []string{}
+	if name := strings.TrimSpace(view.Plugin); name != "" {
+		loader := plugin.NewLoader(startup.PluginRoots(l.opts.PluginsDir)...)
+		loaded, loadErr := loader.LoadAll()
+		if loadErr != nil {
+			return "", fmt.Errorf("读身份包（plugin=%s）: %w", name, loadErr)
+		}
+		found := false
+		for _, item := range loaded {
+			if item.Name == name {
+				prompt = item.Prompt
+				plugins = []string{name}
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "", fmt.Errorf("身份包 %q 未定义（已装 %v）", name, pluginNamesFrom(loaded))
+		}
+	}
+	spec := hostspec.Spec{
+		TeamMember: dto.TeamMember{
+			RoleName:     view.Name,
+			Plugins:      plugins,
+			SystemPrompt: prompt,
+		},
+		Execution: hostspec.Execution{
+			Surface:   "hub",
+			SessionID: sessionID,
+		},
+		Dot: hostspec.DotIdentity{ID: view.ID, Name: view.Name},
+	}
+	data, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	path := masterSpecPath(filepath.Dir(l.opts.StorePath), sessionID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
+	if err := storeroot.WriteAtomic(path, data, 0o600); err != nil {
+		return "", err
+	}
+	if l.opts.ErrOut != nil {
+		fmt.Fprintf(l.opts.ErrOut, "[probe] master-spec ts=%s session=%s dot=%s plugin=%s prompt_bytes=%d\n",
+			time.Now().Format(time.RFC3339Nano), sessionID, view.ID, view.Plugin, len(prompt))
+	}
+	return path, nil
+}
+
+// pluginNamesFrom 把已加载身份包折成一行（拒绝文案要点名"这边有什么"）。
+func pluginNamesFrom(loaded []plugin.Plugin) []string {
+	names := make([]string, 0, len(loaded))
+	for _, item := range loaded {
+		names = append(names, item.Name)
+	}
+	return names
 }

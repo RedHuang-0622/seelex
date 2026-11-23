@@ -11,6 +11,7 @@
 |---|---|---|
 | `project` | `<项目根>/.seelex` | `<项目根>/.seelex/memory/project/{memory.jsonl,MEMORY.md}` |
 | `global` | agent 数据根（本身就是 agent 自己的 `.seelex`） | `<数据根>/memory/global/{memory.jsonl,MEMORY.md}` |
+| `dot` | `<数据根>/dots/<dot_id>`（由 `DotBaseDir` 构造） | `<数据根>/dots/<dot_id>/dots_memory/{memory.jsonl,MEMORY.md}` |
 
 **为什么再按作用域分一层目录**：dev 布局下项目根与 agent 数据根可能就是同一个
 `.seelex`（从仓库根直接跑 seelex 时就是这样）。不分目录的话两个作用域会写同一份
@@ -80,7 +81,8 @@ memory_write/memory_delete 工具
 
 - `func NormalizeScope(value string) (string, error)` — NormalizeScope 校验并归一作用域。
 - `func NormalizeID(value string) (string, error)` — NormalizeID 校验并归一记忆 ID：小写字母、数字与 `-` `_` `.`，
-- `func Dir(baseDir, scope string) string` — Dir 返回作用域账本目录：`<baseDir>/memory/<scope>`。
+- `func DotBaseDir(dataRoot, dotID string) string` — 返回 Dot 专属记忆基目录 `<dataRoot>/dots/<dotID>`
+- `func Dir(baseDir, scope string) string` — `project`/`global` 返回 `<baseDir>/memory/<scope>`；`dot` 返回 `<baseDir>/dots_memory`
 - `func LedgerPath(baseDir, scope string) string` — LedgerPath 返回作用域账本文件路径。
 - `func MarkdownPath(baseDir, scope string) string` — MarkdownPath 返回作用域渲染件路径。
 - `func (c *Change) Validate() error` — Validate 校验一次改动并归一它的字段（不碰磁盘）。

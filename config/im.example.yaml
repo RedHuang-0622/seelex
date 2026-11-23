@@ -1,0 +1,21 @@
+# Seelex im 驱动凭据配置（config/im.example.yaml）
+#
+# 用法：复制为 config/im.yaml 并填入真实凭据；启动 im 驱动时用
+# `-im-config config/im.yaml`（或环境变量 SEELEX_IM_CONFIG）指给它。
+#
+# 凭据纪律（AGENTS.md §4）：
+#   - 本文件**永远不含真实 token**；config/im.yaml 不入库、不打日志、不进错误文案；
+#   - 渠道绑定**不在这里**：Dot ↔ 渠道的绑定唯一事实源是 dot 注册表
+#     （`<数据根>/dot/dots.json`，经 GUI 管理面板或 dot.edit 维护）——
+#     本文件只放"平台怎么登录"，两处绑一份必然漂移。
+
+platforms:
+  telegram:
+    # BotFather 发的 bot token（形如 123456:ABC-DEF...）。占位，必须替换。
+    token: "REPLACE_WITH_REAL_BOT_TOKEN"
+    # 发送者白名单（telegram 数字 user id 的字符串）。**空 = 全部拒绝**（fail-closed）。
+    # 查 user id：给 @userinfobot 发一条消息即可。
+    allowed_users:
+      - "000000000"
+    # API 基地址（可选；自托管 bot api server / 测试时覆盖，缺省官方地址）。
+    # api_base: "https://api.telegram.org"

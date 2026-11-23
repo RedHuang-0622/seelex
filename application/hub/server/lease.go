@@ -270,6 +270,16 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	}
 	// 宿主起来 = 这个会话真的被使用了（真实活动，写 LastActiveAt）。
 	s.noteActivity(ctx, lease.SessionID)
+	// v26 C-3：宿主自我钉住（Dot master 宿主从 spec 读到自己是谁的那一刻就
+	// 注定不进 LRU 候选）。判据复用 applyUserPinned 这一份记账；写失败**不拒绝
+	// 注册**（宿主已经拿到租约，拒绝只会让它崩循环），但必须留下可查的日志——
+	// 一个"自以为钉住了"的 master 在容量满时会被 sweep 收掉。
+	if params.Pinned {
+		if err := s.applyUserPinned(ctx, lease.SessionID, true); err != nil {
+			s.logf("host.register pinned 写入失败（session=%s）：宿主自称 pinned 但索引未记账，容量满时可能被淘汰: %v",
+				lease.SessionID, err)
+		}
+	}
 	result := &contracthub.HostRegisterResult{
 		Lease:               lease,
 		Registered:          true,

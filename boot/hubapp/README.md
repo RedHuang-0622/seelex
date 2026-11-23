@@ -14,6 +14,12 @@ owner、观察者、debug 面、hub-owned tray 和关闭顺序。托盘只管理
 ## 文件结构与核心实现
 
 - `hub.go`：HubApp 生命周期。
+- `hub_dots.go`：Dot 注册表装配（v26）：`apphub.DotRegistry` 端口的真实现，
+  落 `<数据根>/dot/`（store/dot）；业务判据（渠道防串线 / master 唯一 / N4 上限）
+  在端口实现里，hub 处理器只翻译协议与会话活性。
+- `hub_launch.go`（v26 增量）：`SessiondLauncher` 按 master 会话反查 Dot 注册表
+  生成 master spec（`<数据根>/dot/specs/<sessionID>.json`，0600，宿主读完即删）——
+  身份包缺失时 Launch 显式失败（不静默起一个没有人格的 master）。
 - `hub_endpoint.go` / `hub_lock_*` / `hub_probe_*`：发现与单实例。
 - `hub_index.go` / `hub_legacy_events.go` / `hub_decision.go`：hub 侧只读兼容与
   设置版本装配。`hub_index.go` 的冷启动重建（wi-p3-reindex）在扫描之后对

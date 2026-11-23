@@ -2,10 +2,18 @@ package registry
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/RedHuang-0622/Seele/types"
+	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
+
+// NestedSubagentRejectionError 返回嵌套派生子代理的统一拒绝错误（与进程深度闸共用
+// workunit.ErrNestedSubagentForbidden 哨兵）。
+func NestedSubagentRejectionError(toolName string) error {
+	return fmt.Errorf("%w: tool %q is forbidden inside subagent", workunit.ErrNestedSubagentForbidden, toolName)
+}
 
 // PolicyDeps 是可见性策略的跨域闭包（goal skill 激活判定 + 插件过滤 + 员工工具面）。
 type PolicyDeps struct {
@@ -115,10 +123,11 @@ func (p *Policy) goalActive() bool {
 	return p.goalSkillActive()
 }
 
-// isGoalTool 判断 goal 工具族（goal_begin 等只对主代理、goal 治理可见）。
+// isGoalTool 判断 goal 工具族（goal_begin/goal_done 常显，其余在 goal active 时对主代理可见；子代理整族不可见）。
 func isGoalTool(name string) bool {
 	switch name {
-	case "goal_begin", "goal_update", "goal_status", "goal_done":
+	case "goal_begin", "goal_update", "goal_status", "goal_done",
+		"goal_plan", "goal_work", "goal_item", "goal_milestone", "goal_join", "goal_close":
 		return true
 	default:
 		return false
@@ -137,7 +146,10 @@ func isGoalTool(name string) bool {
 func sceneScopeExcludedTool(name string) bool {
 	switch name {
 	case "task_complete", "task_failed", "task_needs_user_decision",
-		"fork_subagents", // fork 会递归派生子代理（无深度控制），同 plan 工具族理由
+		"fork_subagents", "subagent_dispatch", // 递归派生子代理一律禁止（深度上限 = 1）
+		"subagent_message", "subagent_context", "subagent_items",
+		"subagent_accept", "subagent_fail", "subagent_recover",
+		"agent_list", "agent_get", "agent_create", "agent_update", "agent_delete",
 		"switch_plugin", "switch_mode", "skill_activate",
 		// compact_context 压缩的是**共享会话**的可变 transcript：子代理并行
 		// 执行时压缩会同时改写主会话的 provider 历史，属会话级单例状态。

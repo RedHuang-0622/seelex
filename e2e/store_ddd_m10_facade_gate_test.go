@@ -72,7 +72,7 @@ func TestStoreDDDM10FacadeGate(t *testing.T) {
 	}
 
 	for _, relative := range []string{
-		"boot/monoapp/app.go",
+		// boot/monoapp/app.go 已随 mono 产物退役（2026-11-21）删除，从名单移除。
 		"boot/sessiondapp/application.go",
 		"boot/sessiondapp/runtime.go",
 		"internal/host/executionadapter/goal_coordinator.go",

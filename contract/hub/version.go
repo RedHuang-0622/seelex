@@ -227,4 +227,9 @@ package hub
 //     `permission_profiles`，并新增 `allow_desktop`。这是 v27 之后又一次**删方法
 //     语义**的破坏性变更：旧驱动发旧 op 必须显式失败（UNKNOWN_METHOD / unknown
 //     policy op），不得静默按 confirm 放行或忽略桌面开关。
-const ProtoVersion = 28
+//
+//   - v29：Dots 存储域与管辖权（docs/arch/dots-storage-jurisdiction.md）。新增
+//     `dot.session.list` / `dot.session.continue` / `dot.session.end` /
+//     `dot.session.delete` / `dot.share` / `dot.revoke` 六个方法，以及
+//     `DotPointerView` / `DotConversationRef` 投影；旧方法不删（只加不删）。
+const ProtoVersion = 29

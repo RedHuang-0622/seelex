@@ -164,7 +164,6 @@ AP-069 把 `RefreshRuntimeSnapshot` 的 projection 锁边界与发布顺序移�
 
 ### service_assembler_session.go
 
-- `func (service *Service) assembleSessionSSHApplication()`
 - `func (service *Service) assembleSessionMetaApplication()`
 - `func (service *Service) metaDeps() switching.MetaDeps`
 - `func (service *Service) metaPort() sessionstate.SessionMetaPort`

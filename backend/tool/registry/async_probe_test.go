@@ -117,9 +117,10 @@ func TestProbeOrdersByDispatchSequenceNotHandleText(t *testing.T) {
 
 type stubTreeForProbe struct{ degraded bool }
 
-func (s stubTreeForProbe) Terminate() error { return nil }
-func (s stubTreeForProbe) Close()           {}
-func (s stubTreeForProbe) Degraded() bool   { return s.degraded }
+func (s stubTreeForProbe) Wait() (dto.SandboxExit, error) { return dto.SandboxExit{}, nil }
+func (s stubTreeForProbe) Stop() error                    { return nil }
+func (s stubTreeForProbe) Close()                         {}
+func (s stubTreeForProbe) Degraded() bool                 { return s.degraded }
 
 // 树挂不上时"杀"只能打到直接子进程：探针必须把这条差别带到界面上，不能让用户以为
 // 杀干净了。
@@ -132,11 +133,11 @@ func TestProbeReportsDegradedProcessTree(t *testing.T) {
 	if registry.infos()[0].Degraded {
 		t.Fatal("还没挂树就报 degraded")
 	}
-	registry.attach(run.handle, stubTreeForProbe{degraded: true})
+	registry.attach(run.handle, stubTreeForProbe{degraded: true}, dto.ExecutionSummary{})
 	if !registry.infos()[0].Degraded {
 		t.Fatal("降级的进程树没被探针如实报出")
 	}
-	registry.attach(run.handle, stubTreeForProbe{})
+	registry.attach(run.handle, stubTreeForProbe{}, dto.ExecutionSummary{})
 	if registry.infos()[0].Degraded {
 		t.Fatal("换回可用树后仍报 degraded")
 	}

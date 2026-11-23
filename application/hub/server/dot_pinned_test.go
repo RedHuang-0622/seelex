@@ -1,0 +1,148 @@
+package server
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+)
+
+// dot_pinned_test.go —— v26 C-3 的判据（R-D8）：pinned 宿主不被 LRU 驱逐。
+//
+// 判据打在**线上 host.register 帧**（宿主自我钉住）+ **真实 sweep 执行**上：
+// 容量超额时，普通宿主照旧被淘汰，自称 pinned 的宿主必须存活——这扇门兜住的是
+// "master 刚注册、还没人来得及补一针 session.pin"的窗口。
+
+func TestHostRegisterPinnedSurvivesCapacitySweep(t *testing.T) {
+	clock := newFakeClock(time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC))
+	h := newHarnessWithOptions(t, Options{
+		Index:  apphub.NewMemoryIndex(),
+		Leases: apphub.NewMemoryLeases(),
+		Now:    clock.Now,
+		Limits: apphub.LRULimits{MaxLiveHosts: 1},
+		// 淘汰执行会走 drain→等→kill 兜底：把兜底预算压到测试可等。
+		DrainTimeout: 200 * time.Millisecond,
+	})
+
+	// 场景：pinned master（最旧）+ 两个普通宿主。容量判据是
+	// `evictable ≤ MaxLiveHosts`（pinned 既不淘汰也不占名额）——所以要两个
+	// 普通宿主才会触发驱逐；断言是"最旧的普通宿主被收、pinned master 存活"。
+	const pinnedSession = "s-dot-master"
+	const oldPlainSession = "s-plain-old"
+	const newPlainSession = "s-plain-new"
+	for _, id := range []string{pinnedSession, oldPlainSession, newPlainSession} {
+		mustPut(t, h.index, contracthub.SessionEntry{SessionID: id, State: contracthub.SessionStateDormant})
+	}
+
+	pinnedHost := h.dialAndHello()
+	oldPlain := h.dialAndHello()
+	newPlain := h.dialAndHello()
+
+	// master 先注册（LastActiveAt 更早 = 淘汰序最前），并自称 pinned。
+	pinnedResult := decodeResult[contracthub.HostRegisterResult](t, pinnedHost.mustRequest(
+		contracthub.MethodHostRegister, map[string]any{
+			"upid":   hostRun(pinnedSession, 0, clock.Now()),
+			"pinned": true,
+		}))
+	if !pinnedResult.Registered {
+		t.Fatalf("pinned 宿主注册失败：%+v", pinnedResult)
+	}
+	clock.Advance(time.Second)
+	decodeResult[contracthub.HostRegisterResult](t, oldPlain.mustRequest(
+		contracthub.MethodHostRegister, map[string]any{
+			"upid": hostRun(oldPlainSession, 0, clock.Now()),
+		}))
+	clock.Advance(time.Second)
+	decodeResult[contracthub.HostRegisterResult](t, newPlain.mustRequest(
+		contracthub.MethodHostRegister, map[string]any{
+			"upid": hostRun(newPlainSession, 0, clock.Now()),
+		}))
+
+	// 容量 1、可淘汰宿主 2 → sweep 必然收最旧的普通宿主。
+	// 若 pinned 判据没接线，master 更早、会被收掉（这正是本测试要挡住的事故）。
+	h.server.sweep(context.Background())
+
+	// 判据打在索引态上（路由表要等连接真正断开才消失，不是淘汰的权威出口）：
+	// pinned master 保持 active；最旧的普通宿主被置 dormant 且留下淘汰记录；
+	// 最新的普通宿主不受影响。
+	stateOf := func(t *testing.T, sessionID string) contracthub.SessionState {
+		t.Helper()
+		entry, err := h.index.Get(context.Background(), sessionID)
+		if err != nil {
+			t.Fatalf("读索引失败（%s）：%v", sessionID, err)
+		}
+		return entry.State
+	}
+	if state := stateOf(t, pinnedSession); state == contracthub.SessionStateDormant {
+		t.Fatal("pinned master 被 LRU 驱逐了（C-3 判据未接线）：自称 pinned 的宿主必须存活")
+	}
+	if state := stateOf(t, newPlainSession); state == contracthub.SessionStateDormant {
+		t.Fatal("最新的普通宿主被驱逐了：容量判据应只收最旧的那个")
+	}
+	if state := stateOf(t, oldPlainSession); state != contracthub.SessionStateDormant {
+		t.Fatalf("最旧的普通宿主没有被驱逐（容量判据被破坏，state=%s）：pinned 不豁免别人", state)
+	}
+	evictions := h.server.Evictions()
+	if len(evictions) == 0 {
+		t.Fatal("没有淘汰记录：sweep 没有执行任何驱逐")
+	}
+
+	// 记账面：索引行必须真的带上 user_pinned（判据来源可见，不是黑盒跳过）。
+	entry, err := h.index.Get(context.Background(), pinnedSession)
+	if err != nil {
+		t.Fatalf("读索引失败：%v", err)
+	}
+	pinned := false
+	for _, reason := range entry.PinReasons {
+		if reason == contracthub.PinReasonUserPinned {
+			pinned = true
+		}
+	}
+	if !pinned {
+		t.Fatalf("host.register(pinned=true) 没有写进索引 PinReasons：%v", entry.PinReasons)
+	}
+}
+
+// TestSessionPinStillWorksAfterExtract —— 回归护栏：applyUserPinned 提取后，
+// 驱动侧 session.pin/unpin 的原语义（不改 LastActiveAt、幂等去重）必须逐字保留。
+func TestSessionPinStillWorksAfterExtract(t *testing.T) {
+	h := newHarness(t)
+	const sessionID = "s-pin-extract"
+	mustPut(t, h.index, contracthub.SessionEntry{SessionID: sessionID, State: contracthub.SessionStateDormant})
+	driver := h.dialAndHello()
+
+	result := decodeResult[contracthub.SessionPinResult](t, driver.mustRequest(
+		contracthub.MethodSessionPin, map[string]any{"session_id": sessionID, "reason": "看板钉住"}))
+	if !result.Pinned {
+		t.Fatal("session.pin 未生效")
+	}
+	// 重复 pin：只记一次 user_pinned（幂等去重）。
+	_ = decodeResult[contracthub.SessionPinResult](t, driver.mustRequest(
+		contracthub.MethodSessionPin, map[string]any{"session_id": sessionID}))
+	entry, err := h.index.Get(context.Background(), sessionID)
+	if err != nil {
+		t.Fatalf("读索引失败：%v", err)
+	}
+	count := 0
+	for _, reason := range entry.PinReasons {
+		if reason == contracthub.PinReasonUserPinned {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("重复 pin 记了 %d 次 user_pinned（应去重为 1）", count)
+	}
+	// unpin：移除 user_pinned，其它来源不动。
+	entry.PinReasons = []contracthub.PinReason{contracthub.PinReasonUserPinned, contracthub.PinReasonAwaitingApproval}
+	if err := h.index.Put(context.Background(), entry); err != nil {
+		t.Fatalf("预置 PinReasons 失败：%v", err)
+	}
+	_ = decodeResult[contracthub.SessionPinResult](t, driver.mustRequest(
+		contracthub.MethodSessionUnpin, map[string]any{"session_id": sessionID}))
+	entry, _ = h.index.Get(context.Background(), sessionID)
+	if len(entry.PinReasons) != 1 || entry.PinReasons[0] != contracthub.PinReasonAwaitingApproval {
+		t.Fatalf("unpin 后 PinReasons = %v（应只剩 awaiting_approval）", entry.PinReasons)
+	}
+}

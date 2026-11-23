@@ -47,6 +47,7 @@ func newAsyncTestRuntime(t testing.TB) *Runtime {
 	if err != nil {
 		t.Fatal(err)
 	}
+	allowAllPermissions(runtime)
 	runtime.SetRuntimeVisibilityProjection(RuntimeVisibilityProjection{GoalSkillActive: true})
 	return runtime
 }
@@ -82,6 +83,7 @@ func newAsyncTestRuntimeWithSubagents(t testing.TB) *Runtime {
 	if err != nil {
 		t.Fatal(err)
 	}
+	allowAllPermissions(runtime)
 	runtime.SetRuntimeVisibilityProjection(RuntimeVisibilityProjection{GoalSkillActive: true})
 	return runtime
 }

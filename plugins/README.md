@@ -9,6 +9,14 @@
 | `default` | 全工具与全局能力入口 | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包） | [`default`](default/README.md) |
 | `hardware` | 硬件/CAD 工程能力（FreeCAD 批处理脚本 + stdio MCP） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；外部依赖 FreeCAD） | [`hardware`](hardware/README.md) |
 | `impeccable` | 前端设计纪律与确定性检测器（Impeccable 移植） | `vendored` · <https://github.com/pbakaus/impeccable>（Apache-2.0，未固定 commit） | [`impeccable`](impeccable/README.md) |
+| `onlyoffice` | OnlyOffice 文档引擎（x2t 无 GUI 格式转换 + Document Builder 程序化生成；外部依赖 OnlyOffice 本机安装） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；外部依赖 OnlyOffice Desktop Editors / Document Builder） | [`onlyoffice`](onlyoffice/README.md) |
+| `product` | 产品经理与用户体验研究领域插件（派发时装配） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；见 [`PROVENANCE.md`](product/PROVENANCE.md)） | [`product`](product/plugin.md) |
+| `software-engineering` | 软件工程领域插件（后端/前端/测试/代码审查，派发时装配） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；见 [`PROVENANCE.md`](software-engineering/PROVENANCE.md)） | [`software-engineering`](software-engineering/plugin.md) |
+| `design-studio` | 视觉与交互设计领域插件（海报/艺术指导/Figma，派发时装配） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；见 [`PROVENANCE.md`](design-studio/PROVENANCE.md)） | [`design-studio`](design-studio/plugin.md) |
+| `academic-writing` | 学术论文与文档审校领域插件（写作/评审/PDF/Word/文献核实/去 AI 味，派发时装配） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；见 [`PROVENANCE.md`](academic-writing/PROVENANCE.md)） | [`academic-writing`](academic-writing/plugin.md) |
+| `video-studio` | 视频制作与剪辑领域插件（转写/EDL/FFmpeg/Remotion，派发时装配） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；见 [`PROVENANCE.md`](video-studio/PROVENANCE.md)） | [`video-studio`](video-studio/plugin.md) |
+| `teaching` | 教学与辅导领域插件（苏格拉底式引导与练习设计，派发时装配） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；见 [`PROVENANCE.md`](teaching/PROVENANCE.md)） | [`teaching`](teaching/plugin.md) |
+| `prompt-studio` | 提示词优化领域插件（系统提示词改写与评估，派发时装配） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；见 [`PROVENANCE.md`](prompt-studio/PROVENANCE.md)） | [`prompt-studio`](prompt-studio/plugin.md) |
 
 **「来源」这一列的归属说明**：`plugins_list` 的回执在组合根 `main.go`（不在 `plugins/**`+`plugin/**` 这块领地），所以这一列是「这个插件是谁给的」在当前领地内的最小可见化；机读面是同源的一份读数——`plugin.CuratedCatalog.SourceSummary(name)` 给出同样的一行摘要（`entries` 读落盘来源，`pending` 读「未落盘 + 出处 + 证据档」）。两处都由 `e2e/layout_test.go` 的 `TestPluginsReadmeIndexCarriesSource` 钉在 `curated.yaml` 上（entry 的 `source.url` 不在表里就红）。
 

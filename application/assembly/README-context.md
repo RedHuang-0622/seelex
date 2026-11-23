@@ -167,3 +167,4 @@ RawHistoryFor → engine.History()`）——同 goroutine 抢自己已持有的�
 ### context_usage_view_port.go
 
 - `func (port contextUsageViewPort) ContextUsageViewFor(sessionID string) *dto.ContextUsageView`
+- `func (port contextUsageViewPort) CompactionLatencyStats() dto.CompactionLatencyStats` — CompactionLatencyStats 把被动压缩（自动路径）的兑换时延聚合读面折成

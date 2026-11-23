@@ -24,7 +24,7 @@ func BenchmarkNoteProcessTreeDegradedHealthy(b *testing.B) {
 
 	b.ReportAllocs()
 	for index := 0; index < b.N; index++ {
-		router.noteProcessTreeDegraded("bash.exe", tree)
+		router.noteProcessTreeDegraded("bash.exe", tree.Degraded())
 	}
 }
 
@@ -36,7 +36,7 @@ func BenchmarkNoteProcessTreeDegradedReported(b *testing.B) {
 
 	b.ReportAllocs()
 	for index := 0; index < b.N; index++ {
-		router.noteProcessTreeDegraded("bash.exe", tree)
+		router.noteProcessTreeDegraded("bash.exe", tree.Degraded())
 	}
 	if events == 0 {
 		b.Fatal("退化必须报出读数")

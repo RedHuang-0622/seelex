@@ -81,7 +81,6 @@ type serviceComponents struct {
 	policyApplication            *applicationpolicy.SwitchApplication
 	adminApplication             *applicationadmin.AccountApplication
 	workspaceApplication         *applicationworkspace.Application
-	sessionSSHApplication        *applicationsession.SSHApplication
 	roleApplication              *applicationpolicy.RoleApplication
 	schedulerApplication         *applicationscheduler.SchedulerApplication
 	scheduledRunApplication      *applicationscheduler.RunApplication

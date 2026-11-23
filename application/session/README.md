@@ -11,7 +11,7 @@ Middle 只提供纯切换、历史和驻留策略。
 
 ## 职责
 
-- 提供 Session 聚合状态、Snapshot 投影以及 Meta、SSH、Lifecycle、Archive、
+- 提供 Session 聚合状态、Snapshot 投影以及 Meta、Lifecycle、Archive、
   Delete、Draft、Resume、Fork、Interaction 与 Release。
 - 保持 Application 入站行为与 DTO 身份稳定。
 - 隔离 Session 用例，避免继续扩大 `application/assembly`。
@@ -27,7 +27,6 @@ Middle 只提供纯切换、历史和驻留策略。
 - `meta.go`：会话置顶、别名与排序位的读写应用组件。
 - `state/`：SessionUnit、Domain actor、View、InputQueue、Runtime slot 与 chat 状态。
 - `viewstate/`：权威 Snapshot、消息序号、revision 与事件发布顺序。
-- `ssh.go`：SSH 允许环境、固定环境与项目环境表的校验编排。
 - `release.go`：LRU/完整释放的二次守卫、flush 与有序回收。
 - `residency.go`：`ResidencyPort`（预览、LRU 序、输入索引、驱逐、归档）与纯值 deps。
 - `residency/`：Application-owned resident/content 两层 LRU、受保护集、正文卸载
@@ -57,7 +56,6 @@ Middle 只提供纯切换、历史和驻留策略。
 - `interaction_observer.go`：`InteractionObserverApplication`，唯一拥有审批的
   会话归属、视图单槽镜像、待批计数与 open/close 事件顺序。
 - `meta_test.go`：组件读取与 nil 语义测试。
-- `ssh_test.go`：环境交集、固定环境与路径校验测试。
 - `release_test.go`：守卫、flush 和回收顺序测试。
 - `operations_test.go`：删除顺序、记录错误短路和工作区投影测试。
 - `orchestration_test.go`：草稿提交锁、resume 分支与恢复回退测试。
@@ -74,7 +72,6 @@ Middle 只提供纯切换、历史和驻留策略。
 `MetaApplication` 通过 `MetaDeps` 接收 metadata port 与只读查询；写入继续调用
 `kernel/sessionpolicy.SetMeta`，读取由 `SessionQuery` 注入。
 
-`SSHApplication` 通过 `SSHDeps` 读取 Session SSH 状态和工作区环境表，只拥有允许
 环境子集、固定环境不可变和未选择环境缺省值等应用判据。
 
 `ReleaseApplication` 通过 `ReleaseDeps` 接收受保护集、持久化、引擎/正文/任务/
@@ -110,10 +107,9 @@ Fork lineage 只消费会话上下文 JSON 中的 `forked_from` 字段，不 imp
 
 ## 并发与错误
 
-- 读写函数由宿主注入；组件不缓存 metadata、SSH 状态或会话实体。
+- 读写函数由宿主注入；组件不缓存 metadata 或会话实体。
 - nil 应用读取保持 `switch.ErrMetaUnsupported` 语义。
 - 写入后的目录刷新由注入的 `switch.MetaDeps.Wake` 负责。
-- SSH 写入失败不得留下部分环境集合；固定环境不得被后续调用改写。
 - Release 在任何具体回收动作前重新检查受保护集，确认不过时原样返回 `nil`。
 - Release 的慢 flush 与引擎卸载不持有 `application/assembly` 的共享锁；锁只由注入
   回调在各自的短临界区内获取。
@@ -127,7 +123,6 @@ Fork lineage 只消费会话上下文 JSON 中的 `forked_from` 字段，不 imp
 
 - 检查写入是否仍由 `kernel/sessionpolicy.SetMeta` 唯一校验。
 - 检查读取是否仍来自绑定事实或 SessionQuery，而不是视图猜测。
-- 检查 SSH 环境子集与固定环境判据是否只保留一份。
 - 检查 Release 的受保护集、flush 顺序与具体释放实现是否仍委托宿主。
 - 检查组件是否依赖 core。
 
@@ -135,7 +130,6 @@ Fork lineage 只消费会话上下文 JSON 中的 `forked_from` 字段，不 imp
 
 ```text
 go test ./application/session/... -count=1
-go test ./application/assembly -run 'SessionMeta|SessionSSH|Release' -count=1
 go test ./application/... -count=1
 go test -race ./application/... -count=1
 ```
@@ -379,31 +373,6 @@ go test -race ./application/... -count=1
 - `func TestSessionResumeHotTargetMarksIntentBeforeAttach(t *testing.T)`
 - `func TestSessionResumeColdTargetRunsBackgroundWhileChatBusy(t *testing.T)`
 - `func TestSessionResumeColdFailureRunsRecovery(t *testing.T)`
-
-### ssh.go
-
-- `func NewSSHApplication(deps SSHDeps) *SSHApplication` — NewSSHApplication constructs the session SSH application.
-- `func (application *SSHApplication) State(sessionID string) (model.SessionSSHInfo, error)` — State reads the current SSH state for a session.
-- `func (application *SSHApplication) ProjectEnvironments(sessionID string) ([]model.WorkspaceEnvironmentInfo, string, error)` — ProjectEnvironments reads the environment table for the session's bound
-- `func (application *SSHApplication) SetAllowed(sessionID string, envs []string) (model.SessionSSHInfo, error)` — SetAllowed replaces the session's allowed environment set after checking
-- `func (application *SSHApplication) SetEnv(sessionID, projectID, env string) (model.SessionSSHInfo, error)` — SetEnv fixes a session's environment once. Repeating the same value is
-- `func (application *SSHApplication) projectEnvironments(sessionID string) ([]model.WorkspaceEnvironmentInfo, string, error)`
-- `func (application *SSHApplication) projectEnvironmentsFor(projectID string) ([]model.WorkspaceEnvironmentInfo, string, error)`
-- `func (application *SSHApplication) sessions() SessionSSHPort`
-- `func (application *SSHApplication) workspace() WorkspacePort`
-- `func ValidateAllowedEnvs(known map[string]struct{}, envs []string) ([]string, error)` — ValidateAllowedEnvs checks that a requested environment set is a subset of
-
-### ssh_test.go
-
-- `func (sessions *sshTestSessions) SessionSSHState(string) (model.SessionSSHInfo, error)`
-- `func (sessions *sshTestSessions) SetSessionSSHState(_ string, state model.SessionSSHInfo) error`
-- `func (workspace *sshTestWorkspace) SessionWorkspace(string) (model.WorkspaceInfo, bool)`
-- `func (workspace *sshTestWorkspace) WorkspaceEnvironments(string) ([]model.WorkspaceEnvironmentInfo, string, error)`
-- `func TestValidateAllowedEnvsRejectsNamesOutsideProject(t *testing.T)`
-- `func TestSetEnvFixesEnvironmentOnce(t *testing.T)`
-- `func TestSetAllowed(t *testing.T)`
-- `func TestSSHApplicationUnavailable(t *testing.T)`
-- `func TestSSHApplicationRejectsMissingEnvironment(t *testing.T)`
 
 ### submit.go
 

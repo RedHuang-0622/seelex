@@ -32,6 +32,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
 // SessionSummary 是会话列表的一行（派生自板子的索引，不是 store 真相）。
@@ -57,6 +59,10 @@ type TurnRequest struct {
 	ClientMsgID string
 	Text        string
 	Attachments []string
+	// Dot 是 Dot master 会话输入的**渠道上下文**（v26 C-1，可选）。
+	// im 驱动投递时带上（回复锚点 + 媒体引用）；其它前端 nil = 行为逐字不变。
+	// 形状用 contract/hub 的真身（W1 判据：能直接用契约就不要再刻投影）。
+	Dot *contracthub.DotTurnContext
 }
 
 // TurnReceipt 是 `turn.on` 的回执。

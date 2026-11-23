@@ -119,7 +119,7 @@ func TestSessionDraftEntryPreservesRunningSessionAndPublishesDraft(t *testing.T)
 			calls = append(calls, "slot")
 			return applicationsession.DraftSlot{ID: "draft-a", Workspace: workspace}
 		},
-		ReadTier: func(sessionID string) string {
+		ReadProfile: func(sessionID string) string {
 			calls = append(calls, "tier:"+sessionID)
 			return "auto"
 		},

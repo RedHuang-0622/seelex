@@ -474,11 +474,11 @@ test("(d) 两条颜色通道正交：甘特条只吃状态令牌（描边/填充
   assert.match(TEAM_BOARD_CSS, /\.team-board \[data-eff="review"\]\s*\{\s*--row-line:\s*var\(--status-info\)/);
   assert.match(TEAM_BOARD_CSS, /\.team-board \[data-eff="failed"\]\s*\{\s*--row-line:\s*var\(--status-failed\)/);
   assert.match(TEAM_BOARD_CSS, /\.team-board \[data-eff="pending"\]\s*\{\s*--row-line:\s*var\(--status-idle\)/);
-  // 条内零文字后的状态通道（2026-11-07）：done 实心 / pending 虚线透明底 / failed 描边加粗。
-  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\[data-eff="done"\]\s*\{[^}]*background:\s*var\(--row-line/);
-  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\[data-eff="pending"\]\s*\{[^}]*border-style:\s*dashed/);
-  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\[data-eff="pending"\]\s*\{[^}]*background:\s*transparent/);
-  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\[data-eff="failed"\]\s*\{[^}]*border-width:\s*2px/);
+  // M6 新口径：实色 token + 圆角 + 白字状态文案（不再透明底 / 不再描边加粗）。
+  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\[data-eff="done"\]\s*\{[^}]*background:\s*var\(--wi-fill-done\)/);
+  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\[data-eff="pending"\]\s*\{[^}]*background:\s*var\(--wi-fill-pending\)/);
+  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\[data-eff="failed"\]\s*\{[^}]*background:\s*var\(--wi-fill-failed\)/);
+  assert.match(TEAM_BOARD_CSS, /\.team-gantt-bar\s*\{[^}]*border-radius:\s*var\(--r-sm\)/);
   // 身份左沿退场：条不再承载归属，行首头像承担（同一 role 的头像跨行一致，见 (e)）。
   assert.equal(/border-left:\s*3px solid var\(--team-dag-role-color/.test(TEAM_BOARD_CSS), false);
 });
@@ -1178,13 +1178,12 @@ test("任务条恒为不透明：opacity 不表达工作项状态（locked 降�
       `${eff} 的状态色必须仍只由 --row-line 一处映射`,
     );
   }
-  // 组件级 opacity：任务条与汇总条各自只有一条 opacity: 1；唯一的例外是未解锁里程碑的
-  // 整块降透明（.55，显式声明在 locked 门上——那是屏障门，不是工作项状态）。
+  // M6：彻底禁止任何 opacity < 1 作用于任务条/汇总条（locked 改用实色 --wi-fill-locked + 虚线轮廓）。
   const opacityDecls = [...TEAM_BOARD_CSS.matchAll(/opacity:\s*([^;}]+)/g)].map((match) => match[1].trim());
-  assert.deepEqual(opacityDecls, ["1", "1", ".55"], "bar / summary 恒 1，locked 降透明是唯一例外");
-  assert.match(TEAM_BOARD_CSS, /\.team-gantt-group\[data-locked="true"\] \.team-gantt-bar[^{]*\{\s*opacity:\s*\.55/);
-  assert.equal(/\.team-gantt-bar-fill\s*\{/.test(TEAM_BOARD_CSS), false, "上一版那条 opacity: .1 的恒宽填充层已删除（注释里保留出处，不算规则）");
-  assert.equal(html.includes("team-gantt-bar-label"), false);
+  assert.deepEqual(opacityDecls, ["1", "1"], "bar / summary 恒 1，不再有任何 opacity < 1");
+  assert.doesNotMatch(TEAM_BOARD_CSS, /opacity:\s*\.55/);
+  assert.equal(/\.team-gantt-bar-fill\s*\{/.test(TEAM_BOARD_CSS), false, "上一版那条 opacity: .1 的恒宽填充层已删除");
+  assert.equal(html.includes("team-gantt-bar-label"), true, "M6：条内必须渲染 .team-gantt-bar-label 白色状态文案");
 });
 
 test("itemProgress：只有 done/pending 是真实分数，其余状态不编造百分比（真实分数留在 tooltip）", () => {
@@ -1640,15 +1639,34 @@ test("任务条鲜明度：底色 / 填充 / 描边三档的对比度由 token �
 // 小字全部退到悬停与二级页；本组用例钉住四件事：条内零文字、行首头像、里程碑抬头新形状、
 // 成员排无文字。几何 / 槽位 / 幂等的既有断言原样保留（上面各条不动）。
 
-test("（新口径）甘特条内零文字零图标：状态全由描边/填充/虚实表达", () => {
+test("（M6 新口径）甘特条渲染圆角实色 + 白色状态文案（无边框/无透明/≥4.5:1 对比度）", () => {
   const html = renderTeamGantt(MS_PLAN);
   const barStart = html.indexOf('<span class="team-gantt-bar"');
   const barHtml = html.slice(barStart, html.indexOf("</div>", barStart));
-  const text = barHtml.replace(/<[^>]+>/g, "");
-  assert.equal(text.trim(), "", "条内不得有任何文字节点（状态词/百分数退到 tooltip 与详情页）");
+  assert.match(barHtml, /<span class="team-gantt-bar-label">已完成<\/span>/, "条内必须呈现 stateText(status)");
   assert.doesNotMatch(barHtml, /material-icon|<svg/, "条内不得有图标");
-  assert.doesNotMatch(html, /team-gantt-bar-progress|team-gantt-bar-percent/, "进度层/百分数节点退场（done 实心 / pending 虚线已表达端点）");
-  assert.doesNotMatch(TEAM_BOARD_CSS, /\.team-gantt-bar-content|\.team-gantt-bar-state|\.team-gantt-bar-percent/, "文字层样式随文字一起退场");
+  assert.doesNotMatch(html, /team-gantt-bar-progress|team-gantt-bar-percent/, "进度层/百分数节点仍退场");
+  // TestGanttHasNoBorderDeclarations: .team-gantt-* 容器与条不得使用 border: 1px / 1.5px / 2px（border: 0 允许）。
+  const ganttRules = [...TEAM_BOARD_CSS.matchAll(/\.team-gantt-[^{]+\{[^}]+\}/g)].map(m => m[0]);
+  for (const rule of ganttRules) {
+    if (rule.includes("::-webkit-scrollbar")) continue;
+    assert.doesNotMatch(rule, /border(?:-(?:top|right|bottom|left))?:\s*[1-9]/, `M6 无边框：${rule}`);
+  }
+  // TestWorkItemBarHasWhiteStatusLabel & TestStatusLabelContrast（令牌归 styles.css，TEAM_BOARD_CSS 零自造 hex）
+  const stylesCss = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+  assert.match(stylesCss, /--wi-ink:\s*#ffffff/i);
+  const hexContrast = (hex) => {
+    const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    const lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    return (1.0 + 0.05) / (lum + 0.05);
+  };
+  const fillMatches = [...stylesCss.matchAll(/--wi-fill-(done|running|review|failed|pending|locked):\s*(#[0-9a-fA-F]{6})/g)];
+  assert.ok(fillMatches.length >= 12, `应在 styles.css 定义浅/深两套 --wi-fill-* 令牌，实际找到 ${fillMatches.length} 条`);
+  for (const [, state, hex] of fillMatches) {
+    const ratio = hexContrast(hex);
+    assert.ok(ratio >= 4.5, `--wi-fill-${state} (${hex}) 对白字对比度 ${ratio.toFixed(2)}:1 < 4.5:1`);
+  }
 });
 
 test("（新口径）工作项行：行首 identicon 头像 + 事项名 + 行尾状态图标；id/角色名/状态词退场", () => {

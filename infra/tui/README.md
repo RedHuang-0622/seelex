@@ -2,15 +2,17 @@
 
 ## 生态位
 
-`seelex_tui.exe` 的产品组合根：TUI 产物**只关注 TUI**（决议 2026-11-11，
+TUI 产物的组合根：TUI 产物**只关注 TUI**（决议 2026-11-11，
 [docs/2026-11-11-tui-slimming/plan.md](../../docs/2026-11-11-tui-slimming/plan.md)）——
-不承载 mono/hub/sessiond/GUI/headless 的实现。与 `infra/gui`、`infra/hub`、
-`infra/sessiond` 并列的产品入口；通用 `seelex` 入口（`infra/mono` 产物）继续
-服务全部形态。
+不承载 hub/sessiond/GUI/headless 的实现。与 `infra/gui`、`infra/hub`、
+`infra/sessiond` 并列的产品入口。**mono 产物已退役（2026-11-21，用户裁决）**：
+原 `infra/mono` 通用 `seelex` 入口删除，发布链的 seelex.exe 也从本组合根
+（`-tags tui`）构建——mono 退役后，本产物是默认 seelex 产物
+（split 栈：TUI 前端 + hub/sessiond 子进程）。
 
-主要调用方：`scripts/build-dev.sh` 的 tui job（接线与回滚变量
-`SEELEX_TUI_BUILD_PACKAGE` 在本批 M3b 落地；旧值 `.` 是回滚点）、
-`.github/workflows/ci.yml` 的 tui 构建（M3b 同步）。
+主要调用方：`scripts/build-dev.sh` 的 launcher（seelex.exe）与 tui（seelex_tui.exe）
+两个 job（接线与回滚变量 `SEELEX_TUI_BUILD_PACKAGE`）、
+`.github/workflows/ci.yml` 与 `release.yml` 的 tui 构建、Makefile `build` 目标。
 
 ## 职责与非职责
 
@@ -19,9 +21,9 @@ ServeTUI）。装配顺序、进程编排、级联收尾全部复用 `boot/super
 （`ServeTUI` → `SplitServe`），本包不复制任何装配知识；本包持有的装配知识
 只有日志出口一处（P2 修复：TUI 在 altscreen 下直写终端必冲帧）。
 
-非职责：不装配引擎 owner（mono 装配在 `boot/monoapp`，只被 `infra/mono`
-使用）、不链接 hub/sessiond 实现、不服务 GUI/headless/mono
-（显式拒绝并给出能跑的入口）。
+非职责：不装配引擎 owner（进程内 mono 装配表 `boot/monoapp` 已随 mono 产物
+退役删除）、不链接 hub/sessiond 实现、不服务 GUI/headless
+（显式拒绝并说明去处；headless 形态随 mono 退役已无对应产物）。
 
 ## 文件结构
 
@@ -36,8 +38,8 @@ ServeTUI）。装配顺序、进程编排、级联收尾全部复用 `boot/super
 
 `infra/tui → boot/supervisorapp（ServeTUI）→ SplitServe → frontendapp/entry（tui
 标签）→ tui + driver/port + contract`。允许：supervisorapp、startup、buildinfo、
-shared。禁止：monoapp、hubapp、sessiondapp、gui、headless（门禁
-`TestTUIProductEntryHasNoSiblingFrontends`，tui 标签口径）。
+shared。禁止：hubapp、sessiondapp、gui、headless（boot/monoapp 已随 mono 产物
+退役删除；门禁 `TestTUIProductEntryHasNoSiblingFrontends`，tui 标签口径）。
 
 日志流（P2 修复后）：`tuiFrontendOut` 产出的日志 Out 随 ServeTUI 一路注入
 SplitServe —— 它既是 supervisor 编排面（`SupervisorOptions.Out`）的读数去处、
@@ -53,8 +55,9 @@ go run ./infra/tui --version   # Version 一行 + proto vN 一行（四产物同
 go test ./infra/tui -count=1   # 日志出口三态判据（frontend_log_test.go）
 ```
 
-构建脚本接线在 M3b（`SEELEX_TUI_BUILD_PACKAGE` 回滚变量同 GUI 模式；
-未接线前本包只能手工构建验证，`build-dev.sh` 仍从根包构建 tui 产物）。
+构建脚本接线在 M3b 落地（`SEELEX_TUI_BUILD_PACKAGE` 回滚变量同 GUI 模式）；
+mono 退役（2026-11-21）后 `Makefile`、`build-dev.sh`、`build.sh`、`release.yml`
+的 seelex.exe 目标也从本包构建（`-tags tui`）。
 
 ## Review 指南
 

@@ -61,18 +61,19 @@ func (application *UnifiedApplication) session(ref dto.ConversationSessionRef) (
 	if application == nil {
 		return nil, errors.New("conversation: application is nil")
 	}
+	ref = dto.NormalizeConversationRef(ref)
 	switch ref.Kind {
 	case dto.ConversationMain:
 		if strings.TrimSpace(ref.SessionID) == "" {
 			return nil, errors.New("conversation: main session ID is required")
 		}
 		return mainConversation{application: application}, nil
-	case dto.ConversationSubagent, dto.ConversationTeammate:
+	case dto.ConversationSubagent:
 		if application.deps.Agents == nil {
 			return nil, fmt.Errorf("conversation: %s adapter is not configured", ref.Kind)
 		}
-		if ref.Kind == dto.ConversationTeammate && strings.TrimSpace(ref.WorkItemID) == "" {
-			return nil, errors.New("conversation: teammate window requires a WorkItem")
+		if ref.Bound && strings.TrimSpace(ref.WorkItemID) == "" {
+			return nil, errors.New("conversation: bound subagent window requires a WorkItem")
 		}
 		return agentConversation{port: application.deps.Agents}, nil
 	default:

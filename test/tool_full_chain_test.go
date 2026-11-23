@@ -219,6 +219,20 @@ type fullChainBackendInstaller func(st *boot.Store, workspaces *workspacerepo.Re
 // 除 limits.async_exec.enabled 外逐字段相同，开关是唯一变量。
 //
 // installers 按组合根的位置在 store/workspaces 就绪之后、wiring.New 之前逐个执行。
+// allowAllToolCalls 把测试基座的权限面设为"整套权限系统关闭 + 一律批准"。
+//
+// 权限 v2（S2）起判定恒发生在注册表中间件上（声明 + 两旋钮）：基座若只装
+// `Mode=full_access` 而没有审批处理器，结构性 AlwaysAsk（委派点 fork/team_plan/
+// team_dispatch）会落成拒绝——那是产品不变量，不是基座想要的"无权限摩擦"。
+// 这些用例验证的是链路/事件/顺序，不是权限；权限行为由 backend/tool/registry 的
+// 矩阵用例覆盖。仓储层的真实判定另有 test/real_api_permission_smoke_test.go。
+func allowAllToolCalls(runtime *assemble.Runtime) {
+	runtime.SetPermissionConfig(toolspermission.PermissionConfig{Mode: toolspermission.ModeFullAccess},
+		func(*toolspermission.ApprovalContext) (*toolspermission.ApprovalResponse, error) {
+			return &toolspermission.ApprovalResponse{Choice: "allow"}, nil
+		})
+}
+
 func newFullChainHarnessWithLimits(t *testing.T, AccountsPath, projectRoot string, toolTimeout time.Duration, bindProject bool, limits limit.Limits, installers ...fullChainBackendInstaller) fullChainHarness {
 	t.Helper()
 	runtimeBridge, err := assemble.NewRuntime(assemble.RuntimeConfig{
@@ -232,7 +246,7 @@ func newFullChainHarnessWithLimits(t *testing.T, AccountsPath, projectRoot strin
 	}
 	t.Cleanup(runtimeBridge.Shutdown)
 	runtimeBridge.RegisterBuiltins()
-	runtimeBridge.SetPermissionConfig(toolspermission.PermissionConfig{Mode: toolspermission.ModeFullAccess}, nil)
+	allowAllToolCalls(runtimeBridge)
 	if bindProject {
 		if err := runtimeBridge.BindProjectRoot(projectRoot); err != nil {
 			t.Fatal(err)
@@ -316,6 +330,10 @@ func newFullChainHarnessWithLimits(t *testing.T, AccountsPath, projectRoot strin
 		t.Fatal(err)
 	}
 	components := applicationassembly.ComponentsFor(app)
+	// Goal 工具族（goal_begin/update/status/done）：与生产组合根同序，在 Application
+	// 装配后登记。缺这一句时 goal_* 计划面的可见性门禁（GoalActive）永远打不开，
+	// 冒烟里会表现为"teamwork 已装配但 team_plan 不可见"。
+	boot.RegisterGoalTools(runtimeBridge, components.Admin.Goal)
 	// 回读类工具（read_tool_result / read_compressed_turn / search_history /
 	// compact_context）在生产里由 main.run() 经 boot.RegisterContextReadTools 登记。
 	// 测试装配必须同等登记：否则模型收到「超限输入已外置，请用 read_tool_result

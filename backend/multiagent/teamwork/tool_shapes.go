@@ -13,31 +13,20 @@ package teamwork
 import "time"
 
 const (
-	// TeamPlanToolName 是 `team_plan` 的注册名（注册点跨包引用它）。
-	TeamPlanToolName = "team_plan"
-	// TeamDispatchToolName 是 `team_dispatch` 的注册名（注册点跨包引用它）。
-	TeamDispatchToolName = "team_dispatch"
-	// TeamWorkToolName 是 `team_work` 的注册名（注册点跨包引用它）。
-	TeamWorkToolName = "team_work"
-	// TeamItemToolName 是 `team_item` 的注册名（注册点跨包引用它）。
-	TeamItemToolName = "team_item"
-	// TeamAcceptToolName 是 `team_accept` 的注册名（注册点跨包引用它）。
-	TeamAcceptToolName = "team_accept"
-	// TeamFailToolName 是 `team_fail` 的注册名（注册点跨包引用它）。
-	TeamFailToolName = "team_fail"
-	// TeamRecoverToolName 是 `team_recover` 的注册名（注册点跨包引用它）。
-	TeamRecoverToolName = "team_recover"
-	// TeamItemsToolName 是 `team_items` 的注册名（注册点跨包引用它）。
-	TeamItemsToolName = "team_items"
-	// TeamJoinToolName 是 `team_join` 的注册名（注册点跨包引用它）。
-	TeamJoinToolName = "team_join"
-	// TeamMilestoneToolName 是 `team_milestone` 的注册名（注册点跨包引用它）。
-	TeamMilestoneToolName = "team_milestone"
-	// TeamCloseToolName 是 `team_close` 的注册名（注册点跨包引用它）。
-	TeamCloseToolName = "team_close"
-	// TeamContextToolName 是 `team_context` 的注册名（注册点跨包引用它）。
-	TeamContextToolName = "team_context"
-	TeamMessageToolName = "team_message"
+	// M3/M8 唯一规范工具名（Goal 计划面 + Subagent 执行面；旧 team_* 别名已彻底删除）。
+	GoalPlanToolName         = "goal_plan"
+	GoalWorkToolName         = "goal_work"
+	GoalItemToolName         = "goal_item"
+	GoalMilestoneToolName    = "goal_milestone"
+	GoalJoinToolName         = "goal_join"
+	GoalCloseToolName        = "goal_close"
+	SubagentDispatchToolName = "subagent_dispatch"
+	SubagentMessageToolName  = "subagent_message"
+	SubagentContextToolName  = "subagent_context"
+	SubagentItemsToolName    = "subagent_items"
+	SubagentAcceptToolName   = "subagent_accept"
+	SubagentFailToolName     = "subagent_fail"
+	SubagentRecoverToolName  = "subagent_recover"
 )
 
 func TeamMessageDescription() string {
@@ -154,7 +143,7 @@ func TeamDispatchSchema() map[string]interface{} {
 	return map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{
-			"role": map[string]interface{}{"type": "string", "description": "在编角色名（须已在 team_plan 的 members 里）"},
+			"role": map[string]interface{}{"type": "string", "description": "在编角色名（须已在 goal_plan 的 members 里）"},
 			"item": map[string]interface{}{"type": "string", "description": "Work Item id（给了它就按甘特节点派发：屏障与依赖闸门、一 Work Item 一套 Session + worktree 都由编排面管；与 role 二选一）"},
 			"goal": map[string]interface{}{"type": "string", "description": "本轮交给该 teammate 的工作正文（也是作业行标题）"},
 			"workspace": map[string]interface{}{
@@ -176,7 +165,7 @@ func TeamWorkSchema() map[string]interface{} {
 	return map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{
-			"milestone": map[string]interface{}{"type": "string", "description": "里程碑 id（须已在 team_plan 的 milestones 里）"},
+			"milestone": map[string]interface{}{"type": "string", "description": "里程碑 id（须已在 goal_plan 的 milestones 里）"},
 			"items": map[string]interface{}{
 				"type":        "array",
 				"description": "工作项：名称 / 描述 / 达成目标 / 执行 teammate / 里程碑内依赖",
@@ -221,12 +210,12 @@ func TeamItemSchema() map[string]interface{} {
 
 func TeamAcceptDescription() string {
 	return "Accept one work item after your review (status -> done). Acceptance also ends that item's execution isolation: " +
-		"its git worktree is released, but its Session contents are NOT cleared. Session cleanup happens only at team_close. " +
+		"its git worktree is released, but its Session contents are NOT cleared. Session cleanup happens only at goal_close. " +
 		"A work item whose upstream dependencies are not done cannot be dispatched, so acceptance is " +
 		"also what opens the next step of a within-milestone DAG. " +
 		"Acceptance is the LAST link of the settle chain — merge worktree -> enqueue receipt -> status -> your review -> accept — " +
 		"so a work item whose job is still running is refused: releasing its worktree mid-flight would race the automatic merge. " +
-		"Wait for its receipt (team_items) or kill the job first."
+		"Wait for its receipt (subagent_items) or kill the job first."
 }
 
 func TeamAcceptSchema() map[string]interface{} {
@@ -313,14 +302,14 @@ func TeamMilestoneSchema() map[string]interface{} {
 }
 
 func TeamCloseDescription() string {
-	return "Close the whole team (team_close): every enrolled member runs the same four close steps (reclaim its jobs → " +
+	return "Close the whole plan (goal_close): every enrolled member runs the same four close steps (reclaim its jobs → " +
 		"release its worktree(s) → clear its session contents → keep it on the roster) — this is the ONE place that reclaims " +
 		"jobs, so job output stays on the table until here — then the team board is sealed (closed/team.close), " +
 		"the plan is marked closed and a close audit line is written. Idempotent: a second call returns already_closed=true " +
 		"and neither re-seals nor re-audits. Takes no arguments: closure is a team-level act — it is the ONLY way a round ends " +
 		"(the old per-member exit tool has been removed). " +
 		"Refused while any work item is unsettled (running / awaiting review / failed): closing is the one place that tears down every " +
-		"per-item worktree, so settle the account first — team_accept (or team_fail) an item awaiting review, wait for a running item's " +
+		"per-item worktree, so settle the account first — subagent_accept (or subagent_fail) an item awaiting review, wait for a running item's " +
 		"receipt (or kill the job), and resolve a failed item's worktree by hand (conflicts, rebase, merge) before accepting it."
 }
 

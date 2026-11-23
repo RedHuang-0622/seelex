@@ -7,6 +7,45 @@ import (
 	"sync"
 )
 
+// reparseGuard 是写路径的**终件守卫**（2026-11-21 沙箱改造 M-B，plan 步骤 7）：
+// 路径门（backend/limit/gate）已做过全链逐段 reparse 检测，本守卫收窄"解析之后、
+// 打开之前"的**换装窗口**（TOCTOU）：最后一刻终件被换成 symlink/junction 时，
+// os.WriteFile/os.OpenFile 会**跟随**它写到根外。POSIX 用 O_NOFOLLOW 在 open 这
+// 一步真正排除跟随（内核级，零窗口）；Windows 无 O_NOFOLLOW，用 Lstat/Stat 形态
+// 一致判据在打开前复检（窗口收窄到两条指令之间；handle 级 O_NOFOLLOW 等价物
+// 是 plan 步骤 7 的登记余项）。判据与路径门同源：形态不一致 = reparse point。
+func reparseGuard(path string) error {
+	linkInfo, linkErr := os.Lstat(path)
+	if os.IsNotExist(linkErr) {
+		return nil // 终件不存在 = 正常新建，无链接可跟随。
+	}
+	if linkErr != nil {
+		return linkErr
+	}
+	if linkInfo.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		return errReparseFinal(path)
+	}
+	targetInfo, targetErr := os.Stat(path)
+	if targetErr != nil {
+		return errReparseFinal(path) // 悬空链接或跟随失败：一律拒绝。
+	}
+	if linkInfo.IsDir() != targetInfo.IsDir() {
+		return errReparseFinal(path)
+	}
+	return nil
+}
+
+func errReparseFinal(path string) error {
+	return &reparseError{path: path}
+}
+
+// reparseError 是"写前发现终件为 reparse point"的结构化错误。
+type reparseError struct{ path string }
+
+func (e *reparseError) Error() string {
+	return "filesystem actor: 写路径 " + e.path + " 的终件是符号链接/junction，拒绝跟随写入"
+}
+
 // ── 文件系统 Actor（资源操作的消息边界）─────────────────────
 // 文件系统是多 actor（主代理 / 并行子代理 / 后台任务）共享的资源。按
 // Actor 语义（actor.go 同构）：写路径（Write/Edit）经**按路径分片**的
@@ -52,16 +91,22 @@ func (a *fileSystemActor) Write(path string, content []byte) error {
 	lock := a.lockFor(path)
 	lock.Lock()
 	defer lock.Unlock()
+	if err := reparseGuard(path); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, content, 0o644)
+	return writeFileNoFollow(path, content)
 }
 
 func (a *fileSystemActor) Edit(path, oldString, newString string) (int, error) {
 	lock := a.lockFor(path)
 	lock.Lock()
 	defer lock.Unlock()
+	if err := reparseGuard(path); err != nil {
+		return 0, err
+	}
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return 0, err
@@ -71,7 +116,7 @@ func (a *fileSystemActor) Edit(path, oldString, newString string) (int, error) {
 		return 0, os.ErrNotExist // 调用方转译为 "old_string not found"
 	}
 	count := strings.Count(text, oldString)
-	if err := os.WriteFile(path, []byte(strings.ReplaceAll(text, oldString, newString)), 0o644); err != nil {
+	if err := writeFileNoFollow(path, []byte(strings.ReplaceAll(text, oldString, newString))); err != nil {
 		return 0, err
 	}
 	return count, nil

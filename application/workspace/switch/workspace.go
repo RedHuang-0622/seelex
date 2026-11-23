@@ -232,18 +232,6 @@ func (usecase *UseCase) connectionPort() (contract.WorkspaceConnectionPort, erro
 func connectionChangeForCreate(request dto.WorkspaceCreateRequest) (model.WorkspaceConnectionChange, bool) {
 	change := model.WorkspaceConnectionChange{}
 	has := false
-	if request.SSH != nil {
-		change.SSH = &model.WorkspaceSSHInfo{
-			Host: strings.TrimSpace(request.SSH.Host),
-			Port: request.SSH.Port,
-			User: strings.TrimSpace(request.SSH.User),
-			// 远端工作目录（空 = 未知）原样带下去：校验（POSIX 绝对路径）在存储层，
-			// 本层不替人补前缀（猜一个根会让"越界"判错方向）。
-			RemoteRoot: strings.TrimSpace(request.SSH.RemoteRoot),
-		}
-		change.SSHPassword = request.SSH.Password
-		has = true
-	}
 	if request.Git != nil {
 		change.Git = &model.WorkspaceGitInfo{
 			Username: strings.TrimSpace(request.Git.Username),
@@ -257,16 +245,9 @@ func connectionChangeForCreate(request dto.WorkspaceCreateRequest) (model.Worksp
 
 // applyConnectionToResult 把读回值填进新建结果（只填摘要与布尔）。
 func applyConnectionToResult(entry *dto.WorkspaceCreateResult, conn model.WorkspaceConnection) {
-	if conn.SSH != nil {
-		entry.SSH = &dto.WorkspaceSSHSummary{
-			Host: conn.SSH.Host, Port: conn.SSH.Port, User: conn.SSH.User,
-			RemoteRoot: conn.SSH.RemoteRoot,
-		}
-	}
 	if conn.Git != nil {
 		entry.Git = &dto.WorkspaceGitSummary{Username: conn.Git.Username, Kind: conn.Git.Kind}
 	}
-	entry.SSHPasswordSet = conn.SSHPasswordSet
 	entry.GitPasswordSet = conn.GitPasswordSet
 }
 
@@ -306,7 +287,6 @@ func normalizeWorkspaceCreateRequests(requests []dto.WorkspaceCreateRequest) ([]
 		out[index] = dto.WorkspaceCreateRequest{
 			Name: name, RootPath: rootPath, GitRemote: strings.TrimSpace(request.GitRemote),
 			// 连接配置原样透传（口令的校验交给存储层：它才知道自己有没有密文库）。
-			SSH: request.SSH,
 			Git: request.Git,
 		}
 	}

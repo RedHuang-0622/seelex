@@ -36,10 +36,11 @@ func TestSplitGUIProductWiresReferenceFrontends(t *testing.T) {
 		}
 	}
 
-	// backend 仍然是"尚未迁到驱动面"那句：说清缺什么 + 可回滚的下一步。
+	// backend 仍然是"尚未迁到驱动面"那句：说清缺什么 + 如实说明（mono 产物退役
+	// 2026-11-21 后没有 -topology=mono 逃生口）。
 	for _, frontend := range []string{"backend"} {
 		message := splitFrontendNotWired(frontend).Error()
-		for _, want := range []string{frontend, "缺", "owner", "-topology=mono"} {
+		for _, want := range []string{frontend, "缺", "owner", "mono 产物已退役"} {
 			if !strings.Contains(message, want) {
 				t.Fatalf("%s 的拒绝文案里没有 %q（D7：要说清缺什么 + 下一步）：%v", frontend, want, message)
 			}
@@ -55,7 +56,8 @@ func TestSplitGUIProductWiresReferenceFrontends(t *testing.T) {
 		t.Fatalf("TUI 早已迁到驱动面，这句话在这里是错的：%v", tuiMessage)
 	}
 
-	// headless 同理（决议 2026-11-10：headless 由通用 seelex / 独立产物承担）。
+	// headless 同理（决议 2026-11-10：headless 由独立产物承担；mono 产物退役
+	// 2026-11-21 后发布链已无对应产物）。
 	headlessMessage := errSplitHeadlessUnavailable().Error()
 	if !strings.Contains(headlessMessage, "未包含 headless") {
 		t.Fatalf("gui 产物对 headless 的说法不对（应说清本产物没有 headless）：%v", headlessMessage)
@@ -72,7 +74,7 @@ func TestSplitGUIDependenciesRefusesMissingCriticalPorts(t *testing.T) {
 		t.Fatalf("空 DriverPorts 也装配成功：关键缺失会被静默降级成「看起来跑起来了」")
 	} else {
 		message := err.Error()
-		for _, want := range []string{"catalog", "reads", "turns", "answers", "observations", "-topology=mono"} {
+		for _, want := range []string{"catalog", "reads", "turns", "answers", "observations", "boot/residency.go"} {
 			if !strings.Contains(message, want) {
 				t.Fatalf("关键缺失的文案里没有 %q（要点名缺哪一格 + 下一步）：%v", want, message)
 			}

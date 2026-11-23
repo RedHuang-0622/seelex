@@ -1,6 +1,7 @@
 package hubapp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -96,6 +97,11 @@ type HubOptions struct {
 	// SessiondBinary 是唤醒时要拉起的宿主可执行文件（P3）。空 = 探测
 	// SEELEX_SESSIOND_BIN 或 hub 同目录下的 seelex-sessiond；见 HubHostLauncher。
 	SessiondBinary string
+	// Dots 是 Dot 注册表端口（v26）。nil = 未注入；带 StorePath 时 RunHub 会用
+	// <数据根>/dot 的 store/dot 实现自动接线（显式注入仅供测试）。
+	Dots apphub.DotRegistry
+	// DotPointers 是 Dot 指针与管辖权端口（v29）。nil = 未注入；带 StorePath 时自动接线。
+	DotPointers apphub.DotSessionPointers
 	// Now 可注入时钟；nil 用 time.Now。
 	Now func() time.Time
 	// BootID 可注入启动标识；空则探测（Windows 用开机时长，Linux 用 boot_id）。
@@ -323,6 +329,22 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 			return nil, err
 		}
 	}
+	// Dot 注册表（v26）：显式注入优先；带 StorePath 时自动接线到 <数据根>/dot。
+	// 未装配（无 StorePath 也没注入）时服务端对 dot.list/dot.edit 显式回
+	// CAPABILITY_MISSING，不退化成空实现。
+	dots := opts.Dots
+	if dots == nil && strings.TrimSpace(opts.StorePath) != "" {
+		dots = newHubDotRegistry(filepath.Dir(opts.StorePath), 0)
+	}
+	dotPointers := opts.DotPointers
+	if dotPointers == nil && strings.TrimSpace(opts.StorePath) != "" {
+		dataRoot := filepath.Dir(opts.StorePath)
+		dotPointers = newHubDotSessionPointers(dataRoot)
+		// T5：旧 dot/dots.json 与旧 master 会话一次性幂等导入（不删旧数据）。
+		if _, migrateErr := MigrateLegacyDots(context.Background(), dataRoot); migrateErr != nil && opts.Out != nil {
+			fmt.Fprintf(opts.Out, "hub: legacy dot migration warning: %v\n", migrateErr)
+		}
+	}
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:                     hubUPID,
 		Index:                   index,
@@ -336,6 +358,8 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		EditFork:                editFork,
 		SubsessionReclaimer:     subsessionReclaimer,
 		SessionDataDeleter:      sessionDataDeleter,
+		Dots:                    dots,
+		DotPointers:             dotPointers,
 		ManageFrontendLifecycle: true,
 		FrontendKiller:          killFrontendProcess,
 		// 读面的窗口口径从这里进服务端：入口（infra/hub）把它从 kernel/limit 的

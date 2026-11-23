@@ -1,4 +1,4 @@
-import { escapeHtml } from "./components.js";
+import { escapeHtml, icon } from "./components.js";
 
 // tool-record-board.js — **工具记录**看板的纯渲染件（柱形图 + 原因饼图 + 开关）。
 //
@@ -77,7 +77,7 @@ export function renderToolRecordBoard(board, options = {}) {
   parts.push(renderToolRecordHead(board, enabled));
   const ledgerError = String(board?.ledger_error ?? "").trim();
   if (ledgerError) {
-    parts.push(`<div class="tool-record-ledger-error">⚠ 台账落盘失败（计数只在内存里）：${escapeHtml(ledgerError)}</div>`);
+    parts.push(`<div class="tool-record-ledger-error">${icon("error", 13)} 台账落盘失败（计数只在内存里）：${escapeHtml(ledgerError)}</div>`);
   }
   if (stats.length === 0) {
     parts.push(`<div class="tool-record-axis">${enabled ? "还没有工具调用记录" : "计数已关闭（打开后成功与失败都会被记录）"}</div>`);

@@ -40,6 +40,10 @@ type Flags struct {
 	// 人话清单后退出（诊断可读化，wi-m4-product）。它**不装配引擎、不起前端**，
 	// 所以在"装配会失败"的机器上照样给得出读数；实现在 boot/diagnose.go。
 	Diagnose bool
+	// IMConfigPath 是 `-im-config`（v26，仅 -frontend im）：im 驱动的凭据配置
+	// （config/im.yaml；token 不进日志/示例文件，见 im/config.go）。空 =
+	// SEELEX_IM_CONFIG 环境变量。
+	IMConfigPath string
 }
 
 // BindFlags 把启动参数注册到 fs 并返回读写句柄；flag 名、默认值与说明文案是
@@ -48,8 +52,8 @@ func BindFlags(fs *flag.FlagSet) *Flags {
 	flags := &Flags{}
 	fs.StringVar(&flags.StorePath, "store", ".seelex/sessions", "持久化存储路径")
 	fs.StringVar(&flags.PluginsPaths, "plugins", "", "Plugin 根目录（逗号分隔，可多根）；留空走责任链：$SEELEX_PLUGINS > <exe>/plugins > <exe>/../plugins > plugins(CWD)")
-	fs.StringVar(&flags.PermissionMode, "permission", "manual", "权限档位: manual(默认) | edit(自动改文件) | auto(自动执行) | full(全权，旧别名 full_access)")
-	fs.StringVar(&flags.FrontendMode, "frontend", buildinfo.DefaultFrontend, "前端模式: tui | gui | headless | backend")
+	fs.StringVar(&flags.PermissionMode, "permission", "confirm", "权限模式: confirm(默认) | auto_high(自主编辑) | plan(计划) | full(完全访问)；旧档位 manual/edit/auto/full 与别名 full_access 可读并折算")
+	fs.StringVar(&flags.FrontendMode, "frontend", buildinfo.DefaultFrontend, "前端模式: tui | gui | headless | backend | im(im 标签产物)")
 	fs.StringVar(&flags.BackendPrompt, "backend-prompt", "", "后端诊断请求（仅 -frontend backend；为空时从标准输入逐行读取）")
 	fs.DurationVar(&flags.BackendTimeout, "backend-timeout", 2*time.Minute, "后端单次诊断请求的最大等待时间")
 	fs.StringVar(&flags.BackendLogPath, "backend-log", "", "后端诊断日志文件（仅 -frontend backend；仍同步输出到标准输出）")
@@ -58,6 +62,7 @@ func BindFlags(fs *flag.FlagSet) *Flags {
 	fs.BoolVar(&flags.Tray, "tray", false, `启动后不显窗口，只留托盘图标（仅 gui 形态；关窗=隐藏到托盘，托盘"退出"才退出）`)
 	fs.StringVar(&flags.Topology, "topology", "mono", `启动拓扑: mono(缺省；gui/headless/backend 专用，tui 已不需要) | split(引擎在 hub+sessiond，前端只是驱动；tui 的缺省形态)`)
 	fs.BoolVar(&flags.Diagnose, "diagnose", false, "连一次板子并按关键/边缘两档打印驱动端口清单后退出（不装配引擎，不起前端）")
+	fs.StringVar(&flags.IMConfigPath, "im-config", "", "im 驱动的凭据配置路径（仅 -frontend im；缺省读 SEELEX_IM_CONFIG）")
 	return flags
 }
 

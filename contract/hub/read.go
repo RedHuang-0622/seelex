@@ -104,6 +104,10 @@ type InteractionView struct {
 	// 两套字段名"开口子；`json.RawMessage` 让板子保持"只搬运、不解释"的角色。
 	// 缺席（老宿主/老数据）不是错误：读面必须如实显示"这张卡没有提案"。
 	Proposal json.RawMessage `json:"proposal,omitempty"`
+	// Execution 是进程类调用的计划执行面摘要（2026-11-20 沙箱改造 M5）：
+	// `model.Interaction.Execution` 的**原样 JSON**（与 Proposal 同款透传纪律：
+	// 板子不解释、不造第二份真相）。缺席 = 非进程类或老宿主，读面不渲染。
+	Execution json.RawMessage `json:"execution,omitempty"`
 }
 
 // SessionSnapshotParams 是 `session.snapshot` 的参数。

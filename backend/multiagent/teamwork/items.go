@@ -818,7 +818,7 @@ func (c *Coordinator) cleanupAcceptedItem(ctx context.Context, teamID string, it
 	if err := c.releaseWorktree(ctx, binding, teamID); err != nil {
 		return &AcceptedWithCleanupPendingError{ItemID: item.ID, Err: err}
 	}
-	if err := c.appendReleasedBinding(ctx, binding, "team_accept"); err != nil {
+	if err := c.appendReleasedBinding(ctx, binding, "subagent_accept"); err != nil {
 		return &AcceptedWithCleanupPendingError{ItemID: item.ID, Err: err}
 	}
 	return nil
@@ -1082,7 +1082,7 @@ func (c *Coordinator) releaseAllItems(ctx context.Context, teamID string) error 
 	// 先折叠成"当前绑定"（KV 语义：一个 work item 只有最后一行说了算），再逐个结束——
 	// 否则历史行会被重复释放，而且同一个 work item 会被当成多份现场。
 	for _, binding := range active {
-		if err := c.releaseBinding(ctx, binding, teamID, "team_close"); err != nil {
+		if err := c.releaseBinding(ctx, binding, teamID, "goal_close"); err != nil {
 			return fmt.Errorf("teamwork: 收口释放工作项 %q 的现场失败: %w", binding.WorkItem, err)
 		}
 	}

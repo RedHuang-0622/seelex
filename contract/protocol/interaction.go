@@ -11,7 +11,11 @@ package model
 // 只搬不改：字段、注释、JSON 键与 state.go 里那份逐字一致（类型身份不变，包内引用
 // 无需改动）。
 
-import "time"
+import (
+	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
+)
 
 type Interaction struct {
 	ID string `json:"id"`
@@ -34,6 +38,10 @@ type Interaction struct {
 	Timeout   time.Duration       `json:"timeout,omitempty"`
 	// Proposal is the ten-field HITL proposal captured when the card was opened.
 	Proposal *Proposal `json:"proposal,omitempty"`
+	// Execution 是进程类调用的**计划执行面**摘要（2026-11-20 沙箱改造 M5）：
+	// 档位/provider/网络策略/policy_hash——"批准的组合"从此可见。nil = 非进程类
+	// 或老数据（读面不渲染，不补默认值）。
+	Execution *dto.ExecutionSummary `json:"execution,omitempty"`
 }
 type InteractionOption struct {
 	ID          string `json:"id"`

@@ -137,11 +137,11 @@ func (a *SessiondApp) attachSubsessionRecord(assembly *SessionAssembly) *subsess
 		ParentUPID: strings.TrimSpace(a.opts.ParentUPID),
 		WorkItemID: strings.TrimSpace(a.wiring.Execution.WorkItemID),
 	}
-	// NodeID 只在 teammate 那条路上与 sessionID 同源（`<role>-<itemID>` 既是 sub session id
-	// 也是计划节点身份）。subagent 的 nodeID（计划节点）与 sub session id（`node-<hash>`）
-	// 在父进程里是两格不同源的事实，子进程手上没有前者——空着，不拿 sessionID 顶替。
+	// NodeID 在 bound 子代理（含旧 --kind=teammate 归一）上与 sessionID 同源
+	// （`<role>-<itemID>` 既是 sub session id 也是计划节点身份）。
 	nodeID := ""
-	if strings.TrimSpace(a.opts.Kind) == SessiondKindTeammate {
+	if strings.TrimSpace(a.opts.Persistence) == string(workunit.PersistenceBound) ||
+		strings.TrimSpace(a.opts.Kind) == SessiondKindTeammate {
 		nodeID = sessionID
 	}
 	startedAt := a.opts.StartedAt

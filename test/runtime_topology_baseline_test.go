@@ -60,7 +60,6 @@ func TestRuntimeTopologyPredicate(t *testing.T) {
 		guidance    = seelexModulePath + "/guidance"
 		tui         = seelexModulePath + "/tui"
 		tuiSplash   = seelexModulePath + "/tui/splash"
-		monoapp     = seelexModulePath + "/boot/monoapp"
 		headless    = seelexModulePath + "/headless"
 		hubclient   = seelexModulePath + "/driver/hubclient"
 		boardview   = seelexModulePath + "/driver/boardview"
@@ -99,8 +98,8 @@ func TestRuntimeTopologyPredicate(t *testing.T) {
 		{
 			name:   "tuiProduct",
 			filter: tuiProductForbiddenDeps,
-			in:     []string{contract, driverPort, tui, tuiSplash, monoapp, gui, headless},
-			want:   []string{monoapp, gui, headless},
+			in:     []string{contract, driverPort, tui, tuiSplash, gui, headless},
+			want:   []string{gui, headless},
 		},
 	}
 
@@ -172,8 +171,9 @@ func TestFrontendHasNoOwnerOrEngineDependencies(t *testing.T) {
 // （docs/2026-11-10-gui-slimming/plan.md）：编排面只编排进程，不链接被编排进程的实现。
 //
 // 两套口径（口径即事实边界，不是放松）：
-//  1. 不带标签（通用产物）：不得含兄弟组合根 hubapp/sessiondapp/monoapp——编排面
-//     拉起它们却不链接它们。application/backend/store/kernel 在 no-tags 下经
+//  1. 不带标签（通用产物）：不得含兄弟组合根 hubapp/sessiondapp——编排面
+//     拉起它们却不链接它们（boot/monoapp 已随 mono 产物退役 2026-11-21 删除，
+//     从禁区表移除）。application/backend/store/kernel 在 no-tags 下经
 //     frontendapp/entry → tui/headless 合法进入（那些是 TUI/headless 前端自己的
 //     类型依赖，属 TUI 产物瘦身范围，不在本方案 M1-M5 内）；
 //  2. gui 标签（GUI 产物口径）：在 1 的基础上还不得含 tui/headless（M1 后 gui
@@ -187,7 +187,6 @@ func TestSupervisorappHasNoImplementationClosure(t *testing.T) {
 	alwaysForbidden := []string{
 		seelexModulePath + "/boot/hubapp",
 		seelexModulePath + "/boot/sessiondapp",
-		seelexModulePath + "/boot/monoapp",
 	}
 	// productForbidden 由各前端产物加自己的兄弟形态：gui 口径加 tui/headless，
 	// tui 口径加 gui/headless（决议 1：每个前端产物只含自己）。
@@ -240,12 +239,12 @@ var guiClosureAllowlist = []string{
 // 根 `.` 回归通用入口，不再承担瘦 GUI 产物。
 const guiProductEntryTarget = seelexModulePath + "/infra/gui"
 
-// guiProductForbiddenRoots 是 GUI 产物闭包不得携带的兄弟产物与进程实现根。
+// guiProductForbiddenRoots 是 GUI 产物闭包不得携带的兄弟产物与进程实现根
+// （boot/monoapp 已随 mono 产物退役 2026-11-21 删除，不再列入）。
 var guiProductForbiddenRoots = []string{
 	seelexModulePath + "/tui",
 	seelexModulePath + "/headless",
 	seelexModulePath + "/boot/sessiondapp",
-	seelexModulePath + "/boot/monoapp",
 	seelexModulePath + "/boot/hubapp",
 	seelexModulePath + "/application/hub/server",
 }
@@ -300,7 +299,8 @@ var tuiClosureAllowlist = []string{
 const tuiProductEntryTarget = seelexModulePath + "/infra/tui"
 
 // tuiProductForbiddenRoots 是 TUI 产物闭包不得携带的兄弟产物与进程实现根
-// （monoapp/hubapp/sessiondapp/headless/gui 五亲属）。M3a 上报①口径对齐后
+// （hubapp/sessiondapp/headless/gui 四亲属；boot/monoapp 已随 mono 产物退役
+// 2026-11-21 删除，不再列入）。M3a 上报①口径对齐后
 // （计划文件 docs/2026-11-11-tui-slimming/workpackages/M3b-switch-retire.md），
 // application/backend/store **不在此禁区**——internal/startup 静态携带
 // backend/engine/plugin、backend/engine/skill、backend/limit/overlay、store/root
@@ -308,7 +308,6 @@ const tuiProductEntryTarget = seelexModulePath + "/infra/tui"
 // 依赖倒置重构留后续批，不许像本批这样以扩门禁掩盖。
 var tuiProductForbiddenRoots = []string{
 	seelexModulePath + "/boot/hubapp",
-	seelexModulePath + "/boot/monoapp",
 	seelexModulePath + "/boot/sessiondapp",
 	seelexModulePath + "/gui",
 	seelexModulePath + "/headless",
@@ -330,7 +329,8 @@ func TestTUIClosureIsContractOnly(t *testing.T) {
 }
 
 // TestTUIProductEntryHasNoSiblingFrontends 是 M3 的退出判据：TUI 产物组合根
-// 不携带 mono/hub/sessiond 组合根与兄弟前端（gui/headless）。求解与 GUI 版
+// 不携带 hub/sessiond 组合根与兄弟前端（gui/headless；mono 组合根已随产物退役
+// 2026-11-21 删除）。求解与 GUI 版
 // TestGUIProductEntryHasNoSiblingFrontends 同构（GUI 版带 gui,desktop,production
 // 生产标签）：这里同样按自己产物的运行标签 `-tags tui` 求解——标签矩阵 M1 后
 // tui entry 文件族只在 tui 标签下编译，无标签求解看到的不是产物真实闭包。
@@ -370,7 +370,7 @@ func TestClosureGateIsNotVacuous(t *testing.T) {
 
 	// TUI 侧的非空证明：允许集为空 = 门禁静默通过；谓词对允许集自身必须放行、
 	// 对合成违禁项必须抓到；产出端谓词与 GUI 版共用 collectForbiddenDeps，但
-	// 禁区表是 TUI 自己的（五亲属，不含 application/backend/store——见
+	// 禁区表是 TUI 自己的（四亲属，不含 application/backend/store——见
 	// tuiProductForbiddenRoots 的已知偏差注释），单独证明。
 	if len(tuiClosureAllowlist) == 0 {
 		t.Fatalf("tuiClosureAllowlist 为空：空允许集会让门禁静默通过，先恢复允许集")

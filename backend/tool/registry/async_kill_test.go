@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"os"
 	"strings"
 	"testing"
@@ -126,14 +127,15 @@ func TestAsyncKillRejectsUnknownAndForeignHandle(t *testing.T) {
 	waitAsyncTerminalForTest(t, router, receipt.Handle)
 }
 
-// failingTree 是"终止不成的进程树"替身。
-type failingTree struct{ err error }
+// failingProcess 是"终止不成的沙箱执行体"替身（SandboxProcess 端口的最小实现）。
+type failingProcess struct{ err error }
 
-func (f failingTree) Terminate() error { return f.err }
-func (f failingTree) Close()           {}
+func (f failingProcess) Wait() (dto.SandboxExit, error) { return dto.SandboxExit{}, nil }
+func (f failingProcess) Stop() error                    { return f.err }
+func (f failingProcess) Close()                         {}
 
 // Degraded 报 true：这棵替身表达的就是"进程树挂不上"，此时终止只能打到直接子进程。
-func (f failingTree) Degraded() bool { return true }
+func (f failingProcess) Degraded() bool { return true }
 
 // TestAsyncKillDoesNotLieWhenKillerFails 钉住"杀不掉就说杀不掉"：终止实现报错时
 // handler 必须返回错误，且不得把 killed 意图落进表里（否则一个还在跑的进程会被
@@ -144,19 +146,19 @@ func TestAsyncKillDoesNotLieWhenKillerFails(t *testing.T) {
 
 	receipt := dispatchForTest(t, router, ctx, "sleep 25")
 	working, _ := router.async.snapshot(receipt.Handle)
-	router.async.attach(receipt.Handle, failingTree{err: errors.New("Job 挂不上")})
+	router.async.attach(receipt.Handle, failingProcess{err: errors.New("Job 挂不上")}, dto.ExecutionSummary{})
 
 	if _, err := killForTest(t, router, ctx, receipt.Handle); err == nil {
-		router.async.attach(receipt.Handle, working.tree)
+		router.async.attach(receipt.Handle, working.proc, dto.ExecutionSummary{})
 		t.Fatal("终止失败必须报错")
 	}
 	if run, _ := router.async.snapshot(receipt.Handle); run.killRequested || run.state != asyncStateRunning {
-		router.async.attach(receipt.Handle, working.tree)
+		router.async.attach(receipt.Handle, working.proc, dto.ExecutionSummary{})
 		t.Fatalf("终止失败却已落下 killed 痕迹: state=%q killRequested=%v", run.state, run.killRequested)
 	}
 
 	// 换回可用的实现再杀一次：同一句柄可重试，且这次要真收敛成 killed。
-	router.async.attach(receipt.Handle, working.tree)
+	router.async.attach(receipt.Handle, working.proc, dto.ExecutionSummary{})
 	if _, err := killForTest(t, router, ctx, receipt.Handle); err != nil {
 		t.Fatalf("重试 op=kill: %v", err)
 	}

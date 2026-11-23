@@ -11,6 +11,9 @@ package registry
 //	- 同步链（bash，含 docker 重试）**一个读数都没有**：树是局部变量，从头到尾
 //	  没人读过 `Degraded()`——命令照跑、输出照给，调用方不知道"停止"打不到孙进程。
 //
+// 2026-11-20 沙箱改造后：装配下沉到 backend/limit/sandbox 的 native provider
+// （经 ExecutionGateway 接入），注入缝是 sandbox.NewProcessTreeFactory——语义不变。
+//
 // 本用例钉的判据两条：
 //
 //	① 真退化时，同步链产出 `bash.process.degraded` 这条读数；
@@ -22,21 +25,23 @@ package registry
 
 import (
 	"context"
-	"github.com/RedHuang-0622/seelex/contract/dto"
 	"runtime"
 	"testing"
 	"time"
 
 	"github.com/RedHuang-0622/seelex/backend/limit/gate"
+	"github.com/RedHuang-0622/seelex/backend/limit/sandbox"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/model"
 )
 
-// withDegradedProcessTree 在本用例期间把建树工厂换成"Job 没建成"的形态（用完立刻还原）。
+// withDegradedProcessTree 在本用例期间把建树工厂（sandbox.NewProcessTreeFactory，
+// 装配下沉后的注入缝）换成"Job 没建成"的形态（用完立刻还原）。
 func withDegradedProcessTree(t *testing.T) {
 	t.Helper()
-	restore := newExecProcessTree
-	newExecProcessTree = func() *security.ProcessTree { return &security.ProcessTree{} }
-	t.Cleanup(func() { newExecProcessTree = restore })
+	restore := sandbox.NewProcessTreeFactory
+	sandbox.NewProcessTreeFactory = func() *security.ProcessTree { return &security.ProcessTree{} }
+	t.Cleanup(func() { sandbox.NewProcessTreeFactory = restore })
 }
 
 // diagnosticStages 取本轮诊断事件的阶段名序列。

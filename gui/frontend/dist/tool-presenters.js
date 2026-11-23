@@ -185,10 +185,10 @@ registerToolPresenter("glob", tool => {
 });
 
 // A bash/bash_bg result may arrive as a structured envelope
-// {env, execution_surface, exit_code, stdout, stderr}. The presenter renders the
-// command, exit code and bounded stdout/stderr excerpts instead of letting the
-// raw JSON object spill into the conversation preview.
-const BASH_ENVELOPE_KEYS = ["env", "execution_surface", "exit_code", "stdout", "stderr"];
+// {exit_code, stdout, stderr}. The presenter renders the command, exit code and
+// bounded stdout/stderr excerpts instead of letting the raw JSON object spill
+// into the conversation preview.
+const BASH_ENVELOPE_KEYS = ["exit_code", "stdout", "stderr"];
 
 function bashEnvelope(tool) {
   const result = objectValue(tool?.output);
@@ -230,7 +230,6 @@ for (const name of ["bash", "bash_bg"]) {
       summary,
       stats: [
         { label: "退出码", value: scalarText(exitRaw) || "未知" },
-        { label: "执行面", value: scalarText(envelope.execution_surface || envelope.env) },
       ],
       details: [
         { label: "错误信息", value: String(tool?.error || "").trim().slice(0, 400) },

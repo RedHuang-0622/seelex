@@ -17,6 +17,8 @@ package assemble
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -27,6 +29,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 )
 
 // ErrSubsessionReadbackUnavailable 是"注进来的起进程端口给不出子进程那份结果"的显式结论。
@@ -362,4 +365,108 @@ func subsessionIDFor(role, itemID string) string {
 		return role
 	}
 	return teamwork.SceneNodeID(role, itemID)
+}
+
+// computeProfileHash 为派发快照计算确定性摘要（M2 D11；若调用方已给 hash 则原样透传）。
+func computeProfileHash(item dto.SubagentDispatchItem) string {
+	if h := strings.TrimSpace(item.ProfileHash); h != "" {
+		return h
+	}
+	sum := sha256.Sum256([]byte(strings.Join([]string{
+		strings.TrimSpace(item.Profile),
+		strings.TrimSpace(item.ToolsPolicy),
+		strings.Join(item.Plugins, ","),
+	}, "|")))
+	return "sha256:" + hex.EncodeToString(sum[:8])
+}
+
+// DispatchSubagentUnit 是 M2 统一的跨进程子代理执行入口（单一路径，强制走 SubsessionSpawner）：
+// 未装配 spawner 时显式返回 workunit.ErrSubsessionSpawnerUnavailable，不静默回退同进程。
+func (r *Runtime) DispatchSubagentUnit(ctx context.Context, item dto.SubagentDispatchItem) (string, error) {
+	spawner := r.currentSubsessionSpawner()
+	if spawner == nil {
+		return "", workunit.ErrSubsessionSpawnerUnavailable
+	}
+	subID := strings.TrimSpace(item.ID)
+	if subID == "" {
+		return "", errors.New("subagent: dispatch item id is required")
+	}
+	persistence := workunit.PersistenceEphemeral
+	if item.Persistence == dto.SubagentPersistenceBound {
+		persistence = workunit.PersistenceBound
+	}
+	profileID := strings.TrimSpace(item.Profile)
+	if profileID == "" {
+		profileID = "general-purpose"
+	}
+	profileHash := computeProfileHash(item)
+	member := dto.TeamMember{
+		RoleName:    profileID,
+		ToolsPolicy: strings.TrimSpace(item.ToolsPolicy),
+		Plugins:     append([]string(nil), item.Plugins...),
+	}
+	if profiles := r.currentAgentProfiles(); profiles != nil {
+		resolved, err := profiles.ResolveForDispatch(profileID)
+		if err != nil {
+			return "", err
+		}
+		profileHash = resolved.PromptHash
+		member.RoleName = resolved.ID
+		member.SystemPrompt = resolved.SystemPrompt
+		if len(member.Plugins) == 0 && len(resolved.Plugins) > 0 {
+			member.Plugins = append([]string(nil), resolved.Plugins...)
+		}
+		if member.ToolsPolicy == "" && resolved.ToolsPolicy != "" {
+			member.ToolsPolicy = resolved.ToolsPolicy
+		}
+		if member.ModelPolicy == "" && resolved.ModelPolicy != "" {
+			member.ModelPolicy = resolved.ModelPolicy
+		}
+	}
+	parentSID := strings.TrimSpace(seetelemetry.SessionIDFromContext(ctx))
+	if parentSID == "" && r != nil {
+		parentSID = strings.TrimSpace(r.MainSessionID())
+	}
+	req := workunit.SubsessionSpawnRequest{
+		ParentSessionID: parentSID,
+		SubSessionID:    subID,
+		Kind:            workunit.KindSubagent,
+		Persistence:     persistence,
+		ProfileID:       profileID,
+		ProfileHash:     profileHash,
+		ItemID:          strings.TrimSpace(item.ItemID),
+		WorkItemID:      strings.TrimSpace(item.ItemID),
+		RoleName:        member.RoleName,
+		Member:          member,
+		Task:            item.Goal,
+		TaskTurnID:      subsessionTurnID(subID),
+	}
+	proc, err := spawner.Spawn(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	exit := waitSubsessionExit(ctx, proc)
+	if exit.Err != nil {
+		return "", exit.Err
+	}
+	readback, ok := spawner.ReadbackOf(subID)
+	if !ok {
+		return "", fmt.Errorf("%w: sub=%s", ErrSubsessionReadbackUnavailable, subID)
+	}
+	if readback.ReadErr != nil {
+		return "", readback.ReadErr
+	}
+	res := workerSubsessionResult{
+		SubSessionID: subID,
+		Status:       readback.Status,
+		Summary:      readback.Summary,
+		ErrorText:    readback.ErrorText,
+		EndedAt:      readback.EndedAt,
+		ExitCode:     exit.ExitCode,
+		Backfilled:   readback.Backfilled,
+	}
+	if err := settleWorkerSubsessionResult(res); err != nil {
+		return "", err
+	}
+	return res.Summary, nil
 }

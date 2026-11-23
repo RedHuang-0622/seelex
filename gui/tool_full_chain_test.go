@@ -90,6 +90,7 @@ type guiChainRuntime struct {
 	mu                  sync.Mutex
 	fullAccess          bool
 	fullAccessBySession map[string]bool
+	sessionAllowDesktop map[string]bool
 }
 
 func (*guiChainRuntime) Model() string                       { return "test-model" }
@@ -122,20 +123,29 @@ func (runtime *guiChainRuntime) SetFullAccessFor(sessionID string, on bool) {
 }
 func (*guiChainRuntime) SetRuntimeVisibilityProjection(assemble.RuntimeVisibilityProjection) {}
 func (*guiChainRuntime) SetParentEvidenceProjection(assemble.ParentEvidenceProjection)       {}
-func (runtime *guiChainRuntime) PermissionTier() string {
+func (runtime *guiChainRuntime) PermissionProfile() string {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 	if runtime.fullAccess {
-		return dto.PermissionTierFull
+		return string(dto.PermissionProfileFull)
 	}
-	return dto.PermissionTierManual
+	return string(dto.PermissionProfileConfirm)
 }
-func (runtime *guiChainRuntime) SetPermissionTierFor(sessionID, tier string) error {
-	normalized, err := dto.NormalizePermissionTier(tier)
+func (runtime *guiChainRuntime) SetAllowDesktopFor(sessionID string, allow bool) {
+	runtime.mu.Lock()
+	if runtime.sessionAllowDesktop == nil {
+		runtime.sessionAllowDesktop = map[string]bool{}
+	}
+	runtime.sessionAllowDesktop[sessionID] = allow
+	runtime.mu.Unlock()
+}
+
+func (runtime *guiChainRuntime) SetPermissionProfileFor(sessionID, profile string) error {
+	normalized, err := dto.NormalizePermissionProfile(profile)
 	if err != nil {
 		return err
 	}
-	runtime.SetFullAccessFor(sessionID, normalized == dto.PermissionTierFull)
+	runtime.SetFullAccessFor(sessionID, normalized == string(dto.PermissionProfileFull))
 	return nil
 }
 func (*guiChainRuntime) DrainSubagentContexts() []string                 { return nil }

@@ -651,6 +651,7 @@ function renderMilestoneRow(frame) {
   const summaryBar = frame.window
     ? `<span class="team-gantt-summary-bar" data-eff="${escapeHtml(eff)}" style="--slot:${frame.sum.s + 1};--slot-span:${Math.max(1, frame.sum.e - frame.sum.s)};--progress:${ratio}" title="里程碑进度：名下 ${frame.total} 件工作项已完成 ${frame.done} 件（${percent}%）">
           <span class="team-gantt-summary-progress"></span>
+          <span class="team-gantt-bar-label">${escapeHtml(`已完成 ${frame.done}/${frame.total}`)}</span>
         </span>`
     : '<span class="team-gantt-empty-plot">尚未排活</span>';
   const wiRows = frame.rows.map(row => renderWorkItemRow(frame, row)).join("");
@@ -759,7 +760,7 @@ function renderWorkItemRow(frame, row) {
   const avatar = role ? `<span class="team-gantt-item-avatar">${memberAvatar(role, 18)}</span>` : "";
   // 行内唯一可读文字 = 事项名；没有名字的工作项退回 id（按钮不能没有可读名）。
   const displayName = name || id;
-  const bar = `<span class="team-gantt-bar" data-eff="${escapeHtml(eff)}" data-item="${escapeHtml(id)}" style="--slot:${row.slot + 1}" title="${escapeHtml(tip)}"></span>`;
+  const bar = `<span class="team-gantt-bar" data-eff="${escapeHtml(eff)}" data-item="${escapeHtml(id)}" style="--slot:${row.slot + 1}" title="${escapeHtml(tip)}"><span class="team-gantt-bar-label">${escapeHtml(stateText(status))}</span></span>`;
   const attrs = `data-item="${escapeHtml(id)}" data-slot="${row.slot}"`;
   return `<div class="team-gantt-item-row" ${attrs} data-eff="${escapeHtml(eff)}">
       <div class="team-gantt-item-label">
@@ -1816,48 +1817,46 @@ export const TEAM_BOARD_CSS = `
 .team-dag-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--team-dag-role-color, transparent); }
 .team-section-icon { display: inline-flex; align-items: center; color: var(--text-mid); }
 .material-icon { flex: none; }
-/* ── 依赖槽位甘特图：左表 + 右图共用一张网格 ─────────────────────────────── */
-.team-gantt-scroll { max-height: 380px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border-hairline); border-radius: var(--r-md); background: var(--panel-solid); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+/* ── 依赖槽位甘特图（M6 无边框 + 圆角实色 + 白色状态文案；颜色令牌归 styles.css）── */
+.team-gantt-scroll { max-height: 380px; overflow: auto; overscroll-behavior: contain; border: 0; border-radius: var(--r-md); background: var(--panel-solid); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 .team-gantt-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
 .team-gantt-scroll::-webkit-scrollbar-track { background: transparent; }
 .team-gantt-scroll::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--r-sm); border: 2px solid transparent; background-clip: padding-box; }
 .team-gantt-content { min-width: calc(var(--team-gantt-label-w, 236px) + 520px); }
 .team-gantt-ruler, .team-gantt-group-row, .team-gantt-item-row { display: grid; grid-template-columns: var(--team-gantt-label-w, 236px) minmax(520px, 1fr); }
-.team-gantt-ruler { position: sticky; top: 0; z-index: var(--layer-local-2, 2); height: 26px; border-bottom: 1px solid var(--border); background: var(--panel-solid); }
+.team-gantt-ruler { position: sticky; top: 0; z-index: var(--layer-local-2, 2); height: 26px; border: 0; background: var(--panel-solid); }
 /* 刻度尺零文字（2026-11-07）：只剩数字刻度 + 一枚 info 图标，basis 文案进 title / aria-label。 */
-.team-gantt-ruler-label { position: sticky; left: 0; z-index: var(--layer-local-4, 4); display: flex; align-items: center; min-width: 0; padding: 0 10px; border-right: 1px solid var(--border); background: var(--panel-solid); }
+.team-gantt-ruler-label { position: sticky; left: 0; z-index: var(--layer-local-4, 4); display: flex; align-items: center; min-width: 0; padding: 0 10px; border: 0; background: var(--panel-solid); }
 .team-gantt-ruler-info { display: inline-flex; color: var(--faint); cursor: help; }
 .team-gantt-ruler-plot { position: relative; overflow: hidden; }
 .team-gantt-tick { position: absolute; inset-block: 0; left: calc(var(--tick) * 100%); width: 1px; background: var(--border-hairline); }
 .team-gantt-tick b { position: absolute; left: 5px; bottom: 3px; font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 600; color: var(--faint); }
 .team-gantt-tick[data-tick="1"] b { right: 5px; left: auto; }
-.team-gantt-rows { display: flex; flex-direction: column; }
-.team-gantt-group { border-top: 1px solid var(--border); }
+.team-gantt-rows { display: flex; flex-direction: column; gap: 6px; }
+.team-gantt-group { border: 0; }
 .team-gantt-group:first-child { border-top: 0; }
 .team-gantt-group-row { min-height: 34px; }
-.team-gantt-group-label { position: sticky; left: 0; z-index: var(--layer-local-3, 3); display: flex; align-items: center; min-width: 0; padding: 4px 8px; border-right: 1px solid var(--border); background: var(--panel-solid); }
-.team-gantt-group[data-locked="true"] .team-gantt-group-label { border-left-style: dashed; }
-/* 抬头行（2026-11-07）：状态图标 + 名字（加粗，唯一可读文字）+ 依赖徽标 + 进度环 + n/m。
-   id / deps 文字 / 内容摘要全部退到 data-tip 与详情页，抬头不再有第二行 meta。 */
+.team-gantt-group-label { position: sticky; left: 0; z-index: var(--layer-local-3, 3); display: flex; align-items: center; min-width: 0; padding: 4px 8px; border: 0; background: var(--panel-solid); }
+.team-gantt-group[data-locked="true"] .team-gantt-group-label { outline: 1px dashed var(--border-strong); outline-offset: -2px; }
+/* 抬头行（2026-11-07）：状态图标 + 名字（加粗，唯一可读文字）+ 依赖徽标 + 进度环 + n/m。 */
 .team-dag-ms-open { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
 .team-gantt-group-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 700; color: var(--text-strong); }
 .team-dag-ms-dep-badge { flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 0 5px; border: 1px solid var(--border); border-radius: 999px; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .team-dag-ms-dep-badge .icon { width: 10px; height: 10px; }
 .team-gantt-ring { flex: none; width: 15px; height: 15px; }
 .team-dag-ms-count { flex: none; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-mid); font-variant-numeric: tabular-nums; }
-/* 格子（plot）自己就是网格：列边界由背景线画出，条是格子里按 --slot 占位的单元。
-   2026-11-07 真机口径：进度条不再单独画一块浮在格子里——**格子的填色和边框就是条**。 */
-.team-gantt-group-plot, .team-gantt-item-plot { display: grid; grid-template-columns: repeat(var(--team-gantt-columns, 1), 1fr); position: relative; min-width: 0; background-image: linear-gradient(to right, var(--border-hairline) 1px, transparent 1px); background-size: calc(100% / var(--team-gantt-columns, 1)) 100%; }
+.team-gantt-group-plot, .team-gantt-item-plot { display: grid; grid-template-columns: repeat(var(--team-gantt-columns, 1), 1fr); position: relative; min-width: 0; padding: 2px 0; background-image: linear-gradient(to right, var(--border-hairline) 1px, transparent 1px); background-size: calc(100% / var(--team-gantt-columns, 1)) 100%; }
 .team-gantt-group-plot { min-height: 34px; }
-.team-gantt-summary-bar { grid-row: 1; grid-column: var(--slot) / span var(--slot-span, 1); min-height: 34px; box-sizing: border-box; overflow: hidden; opacity: 1; border: 1px solid var(--bar-edge, var(--border-strong)); border-radius: 0; background: var(--bar-surface, var(--surface-2)); }
-/* 进度层：宽度 = 真实 done/total。它不是「装饰淡色」，是唯一表达「这块做到几成」的东西。 */
+.team-gantt-summary-bar { position: relative; grid-row: 1; grid-column: var(--slot) / span var(--slot-span, 1); display: flex; align-items: center; justify-content: center; padding: 0 8px; min-height: 30px; box-sizing: border-box; overflow: hidden; opacity: 1; border: 0; border-radius: var(--r-sm); background: var(--wi-fill-pending); color: var(--wi-ink); }
+.team-gantt-summary-bar[data-eff="done"] { background: var(--wi-fill-done); }
+.team-gantt-summary-bar[data-eff="running"] { background: var(--wi-fill-running); }
+.team-gantt-summary-bar[data-eff="review"] { background: var(--wi-fill-review); }
+.team-gantt-summary-bar[data-eff="failed"] { background: var(--wi-fill-failed); }
 .team-gantt-summary-progress { position: absolute; inset: 0 auto 0 0; width: calc(var(--progress, 0) * 100%); background: var(--bar-progress, var(--surface-3)); }
 .team-gantt-empty-plot { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--faint); font-size: var(--text-xs); }
-.team-gantt-item-row { min-height: 34px; border-top: 1px solid var(--border-hairline); }
+.team-gantt-item-row { min-height: 34px; border: 0; }
 .team-gantt-item-row:hover { background: color-mix(in srgb, var(--text-strong) 3%, transparent); }
-.team-gantt-item-label { position: sticky; left: 0; z-index: var(--layer-local-3, 3); display: flex; align-items: center; gap: 6px; min-width: 0; padding: 5px 8px; border-right: 1px solid var(--border); background: var(--panel-solid); }
-/* 行首头像 = 归属的唯一表达（memberAvatar identicon，算法不改）；行尾状态图标 =
-   状态词的文字替身（语义在 aria-label / title，色彩由 data-eff 通道给）。 */
+.team-gantt-item-label { position: sticky; left: 0; z-index: var(--layer-local-3, 3); display: flex; align-items: center; gap: 6px; min-width: 0; padding: 5px 8px; border: 0; background: var(--panel-solid); }
 .team-gantt-item-avatar { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
 .team-gantt-item-avatar .identicon { display: block; }
 .team-dag-wi-open { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: 0; background: none; text-align: left; font-size: var(--text-xs); color: var(--text-strong); cursor: pointer; }
@@ -1869,19 +1868,17 @@ export const TEAM_BOARD_CSS = `
 .team-gantt-item-state[data-eff="pending"] { color: var(--status-idle); }
 .team-gantt-item-plot { min-height: 34px; cursor: pointer; }
 .team-gantt-item-plot:hover { background-color: color-mix(in srgb, var(--text-strong) 4%, transparent); }
-/* 甘特条 = 纯几何（2026-11-07 静态稿口径）：条内零文字零图标，状态全由描边 / 填充 / 虚实
-   表达——done 实心、running/review 描边+浅底、failed 描边加粗、pending 虚线透明底。
-   2026-11-07 真机口径升级：条不再是一块独立浮起的胶囊，**就是它那个表格单元**——
-   grid-column 按 --slot 占位，height:100% 铺满格子，填色与描边长在单元格上；列边界
-   与格线逐像素重合，五个状态同一几何，行高不因状态变化。条体恒定不透明（透明度恒为 1），
-   状态不借透明度表达。归属不再走条（旧 3px 身份左沿退场）：行首头像承担身份，条只说状态。 */
-.team-gantt-bar { grid-row: 1; grid-column: var(--slot) / span var(--slot-span, 1); box-sizing: border-box; min-height: 34px; height: 100%; opacity: 1; border: 1.5px solid var(--bar-edge, var(--row-line, var(--border-strong))); border-radius: 0; background: var(--bar-surface, var(--surface-2)); transition: box-shadow var(--duration-fast) var(--ease-out); }
-.team-gantt-bar[data-eff="done"] { border-color: var(--row-line, var(--border-strong)); background: var(--row-line, var(--border-strong)); }
-.team-gantt-bar[data-eff="pending"] { border-style: dashed; background: transparent; }
-.team-gantt-bar[data-eff="failed"] { border-width: 2px; }
+/* M6 甘特条：圆角 + 不透明实色 + 白色状态文案；无边框、无 opacity 降透明。 */
+.team-gantt-bar { grid-row: 1; grid-column: var(--slot) / span var(--slot-span, 1); display: flex; align-items: center; justify-content: center; padding: 0 8px; box-sizing: border-box; min-height: 30px; height: 100%; opacity: 1; border: 0; border-radius: var(--r-sm); background: var(--wi-fill-pending); color: var(--wi-ink); transition: box-shadow var(--duration-fast) var(--ease-out); }
+.team-gantt-bar[data-eff="done"] { background: var(--wi-fill-done); }
+.team-gantt-bar[data-eff="running"] { background: var(--wi-fill-running); }
+.team-gantt-bar[data-eff="review"] { background: var(--wi-fill-review); }
+.team-gantt-bar[data-eff="failed"] { background: var(--wi-fill-failed); }
+.team-gantt-bar[data-eff="pending"] { background: var(--wi-fill-pending); }
+.team-gantt-bar-label { position: relative; z-index: var(--layer-local-1, 1); font-size: var(--text-xs); font-weight: 600; color: var(--wi-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .team-gantt-item-plot:hover .team-gantt-bar { box-shadow: 0 0 0 1px color-mix(in srgb, var(--row-line, var(--border-strong)) 40%, transparent); }
-/* 未解锁里程碑整块降透明：显式声明的唯一 opacity 例外（locked 是屏障门，不是工作项状态）。 */
-.team-gantt-group[data-locked="true"] .team-gantt-bar, .team-gantt-group[data-locked="true"] .team-gantt-summary-bar { opacity: .55; }
+.team-gantt-group[data-locked="true"] .team-gantt-bar, .team-gantt-group[data-locked="true"] .team-gantt-summary-bar { background: var(--wi-fill-locked); outline: 1px dashed var(--border-strong); outline-offset: -2px; }
+.team-gantt-item-plot:focus-visible, .team-dag-ms-open:focus-visible, .team-dag-wi-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .team-wi { display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; border: 1px solid var(--row-line, var(--border-hairline)); border-radius: 3px; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-mid); }
 .team-wi-entries { display: flex; flex-direction: column; gap: 7px; margin-top: 6px; }
 .team-wi-entry { display: flex; flex-direction: column; gap: 7px; min-width: 0; padding: 8px; border: 1px solid var(--border-hairline); border-left: 3px solid var(--row-line, var(--border-strong)); border-radius: 6px; background: var(--panel); }
@@ -2025,9 +2022,10 @@ export const TEAM_BOARD_CSS = `
 .team-chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 8px 0 0; min-width: 0; }
 .team-link { padding: 0; border: 0; background: none; color: var(--text-strong); font: inherit; font-family: var(--font-mono); font-size: 0.95em; cursor: pointer; text-decoration: underline dotted var(--border-strong); text-underline-offset: 2px; }
 .team-link:hover { color: var(--text-bright); }
-.team-table { width: 100%; border-collapse: collapse; font-size: var(--text-xs); }
-.team-table th { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: left; font-weight: 600; color: var(--faint); }
-.team-table td { padding: 4px 6px; border-bottom: 1px solid var(--border-hairline); color: var(--text-mid); vertical-align: top; }
+.team-table { width: 100%; border-collapse: separate; border-spacing: 0 2px; font-size: var(--text-xs); }
+.team-table th { padding: 6px 8px; border: 0; text-align: left; font-weight: 600; color: var(--faint); }
+.team-table td { padding: 6px 8px; border: 0; color: var(--text-mid); vertical-align: top; }
+.team-table tbody tr:hover { background: color-mix(in srgb, var(--text-strong) 3%, transparent); }
 .team-dep-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: var(--text-xs); }
 /* ── 插件装配（2026-10-05）：声明面 chips + 生效读数 + 黄牌 / 失灵（teammate 级） ── */
 .team-member-assembly { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; font-size: var(--text-xs); }

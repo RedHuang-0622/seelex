@@ -15,7 +15,7 @@ import (
 // 决议 2026-11-10（docs/2026-11-10-gui-slimming/plan.md）：GUI 产物只关注 GUI。
 // ServeGUI 只做产品校验（前端必须是 gui、拓扑必须是 split），装配与拉起全部复用
 // `SplitServe`——那里是 split 流程的唯一实现，这里不复制任何装配知识。
-// 通用 `seelex` 入口继续服务全部前端（mono/tui/headless 不受影响）。
+// mono 产物已退役（2026-11-21）：TUI 产物（infra/tui）是默认 seelex 产物。
 func ServeGUI(ctx context.Context, flags *startup.Flags, version string, topologyExplicit bool, out io.Writer) error {
 	if flags == nil {
 		return fmt.Errorf("boot: ServeGUI 的启动项不能为空")
@@ -27,17 +27,18 @@ func ServeGUI(ctx context.Context, flags *startup.Flags, version string, topolog
 		frontend = "gui"
 	}
 	if frontend != "gui" {
-		return fmt.Errorf("本产物只包含 GUI 前端（拿到 %q）；%s 请用通用 seelex 入口"+
-			"（-topology=split -frontend %s）", frontend, frontend, frontend)
+		return fmt.Errorf("本产物只包含 GUI 前端（拿到 %q）；TUI 请用 tui 标签产物"+
+			"（seelex.exe / seelex_tui.exe，-topology=split -frontend tui）", frontend)
 	}
-	// 拓扑必须是 split（GUI 的缺省形态就是 split）：mono 的进程内装配表不在本产物
-	// 闭包里，"拒绝"必须发生在任何装配之前。
+	// 拓扑必须是 split（GUI 的缺省形态就是 split）：mono 的进程内装配表已随产物
+	// 退役（2026-11-21），"拒绝"必须发生在任何装配之前。
 	topology, err := shared.ResolveTopology(flags.Topology, frontend, topologyExplicit)
 	if err != nil {
 		return err
 	}
 	if topology != shared.TopologySplit {
-		return fmt.Errorf("本产物只服务 split 形态（-topology=%s）：mono 请用通用 seelex 入口", topology)
+		return fmt.Errorf("本产物只服务 split 形态（-topology=%s）：mono 产物已退役"+
+			"（2026-11-21），-topology=mono 已无对应产物", topology)
 	}
 	flags.FrontendMode = frontend
 	flags.Topology = string(topology)

@@ -9,7 +9,6 @@ import (
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -108,38 +107,6 @@ func (c *Client) workspaceWrite(ctx context.Context, params contracthub.Workspac
 		return contracthub.WorkspaceWriteResult{}, fmt.Errorf("workspace.write 回执解码: %w", err)
 	}
 	return result, nil
-}
-
-func (c *Client) SetWorkspaceEnvironmentFor(
-	ctx context.Context,
-	sessionID, projectID, name string,
-	change protocol.WorkspaceEnvironmentChange,
-) (protocol.WorkspaceEnvironmentInfo, error) {
-	result, err := c.workspaceWrite(ctx, contracthub.WorkspaceWriteParams{
-		SessionID: sessionID, Op: contracthub.WorkspaceWriteOpSetEnv,
-		ProjectID: projectID, Name: name, Change: &change,
-	})
-	if err != nil {
-		return protocol.WorkspaceEnvironmentInfo{}, err
-	}
-	if result.Environment == nil {
-		return protocol.WorkspaceEnvironmentInfo{}, fmt.Errorf("workspace.write(set_env) missing environment")
-	}
-	return *result.Environment, nil
-}
-
-func (c *Client) DeleteWorkspaceEnvironmentFor(ctx context.Context, sessionID, projectID, name string) error {
-	_, err := c.workspaceWrite(ctx, contracthub.WorkspaceWriteParams{
-		SessionID: sessionID, Op: contracthub.WorkspaceWriteOpDeleteEnv, ProjectID: projectID, Name: name,
-	})
-	return err
-}
-
-func (c *Client) SetDefaultWorkspaceEnvironmentFor(ctx context.Context, sessionID, projectID, name string) error {
-	_, err := c.workspaceWrite(ctx, contracthub.WorkspaceWriteParams{
-		SessionID: sessionID, Op: contracthub.WorkspaceWriteOpDefaultEnv, ProjectID: projectID, Name: name,
-	})
-	return err
 }
 
 func (c *Client) CreateWorkspacesFor(ctx context.Context, sessionID string, requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error) {

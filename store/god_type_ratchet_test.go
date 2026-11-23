@@ -300,3 +300,10 @@ func storePackageDir(t *testing.T) string {
 	}
 	return filepath.Dir(file)
 }
+
+// TestGodTypeRatchetUnchangedOrLower 是 M8 设计文档约定的门禁名：与
+// TestGodTypeMethodSurfaceOnlyShrinks 共用同一份实现（同一个扫描器与基线），
+// 不另造记账格式。
+func TestGodTypeRatchetUnchangedOrLower(t *testing.T) {
+	TestGodTypeMethodSurfaceOnlyShrinks(t)
+}

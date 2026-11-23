@@ -1,4 +1,4 @@
-//go:build !gui && !tui
+//go:build !gui && !tui && !im
 
 package entry
 
@@ -9,8 +9,9 @@ package entry
 // → 现有回环 RPC/SSE 服务。它不装配 application/backend/store，也不会打开窗口。
 // 门从 `!gui` 收紧为 `!gui && !tui`（决议 1：每个前端产物只含自己）——gui 产物
 // 不承载 headless（决议 2026-11-10，docs/2026-11-10-gui-slimming/plan.md），
-// tui 产物也不承载（docs/2026-11-11-tui-slimming/plan.md）；无标签 mono 产物
-// 保留 headless（mono 产物继续服务全部形态，不变量 3）。
+// tui 产物也不承载（docs/2026-11-11-tui-slimming/plan.md）。mono 产物退役
+// （2026-11-21）后发布链不再编译出无标签产物：本文件的词汇与门禁保留
+// （headless 形态仍是仓库判据基建的一部分），但当前没有产物编译它。
 //
 // 「为什么像却不并」（防后人误并）：本文件与 `split_frontend_gui.go`（`gui` 标签）、
 // `split_frontend_tui.go`（`tui` 标签）都有结构几乎一样的 `splitWiredFrontends` /
@@ -63,7 +64,8 @@ func splitServeFrontend(ctx context.Context, frontend string, opts SplitOptions)
 		case "gui":
 			return errSplitGUIUnavailable()
 		}
-		// backend：驱动迁移还没做，照旧点名拒绝（不静默按 mono 跑）。
+		// backend：驱动装配随 mono 产物退役（2026-11-21），照旧点名拒绝
+		// （不静默按别的形态跑）。
 		return splitFrontendNotWired(frontend)
 	}
 	attached, err := SplitAttachHeadless(ctx, opts)
@@ -91,11 +93,12 @@ func PreflightSplitFrontend(frontend string) error {
 }
 
 // errSplitTUIUnavailable 是"本产物没有 TUI"的唯一说法（无标签产物 split 只装
-// headless；TUI 由 seelex_tui / tui 标签产物承担，决议 2026-11-10）。
+// headless；TUI 由 tui 标签产物承担，决议 2026-11-10。mono 产物退役 2026-11-21
+// 后 seelex.exe 本身就是 tui 标签产物）。
 func errSplitTUIUnavailable() error {
 	return fmt.Errorf(`当前二进制未包含 TUI（无标签产物 split 只装 headless）；` +
-		`split 形态的 TUI 请用 seelex_tui（tui 标签产物；M3 起组合根 infra/tui）——` +
-		`-tags tui 构建的二进制（-topology=split -frontend tui）`)
+		`split 形态的 TUI 请用 tui 标签产物（seelex.exe / seelex_tui.exe，` +
+		`组合根 infra/tui）——-tags tui 构建的二进制（-topology=split -frontend tui）`)
 }
 
 // errSplitGUIUnavailable 是"本产物没有 GUI"的唯一说法（无标签产物 split 只装

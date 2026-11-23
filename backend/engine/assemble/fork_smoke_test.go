@@ -187,7 +187,7 @@ func TestSubagentTaskDeliveryCallbackInput(t *testing.T) {
 		"# Role", "# Context", "# Task", "# Investigation", "# Constraints", "# Verification",
 		"目标：\n- 输出当前时间并格式化",
 		"最大迭代轮数",
-		"工作强度评估",
+		"单层派发边界",
 		"git add -A && git commit",
 		"fork_subagents",
 	} {

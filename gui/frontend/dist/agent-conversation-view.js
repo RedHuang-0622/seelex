@@ -13,8 +13,7 @@ import { mountComposerTemplate } from "./composer-shell.js";
 import { createConversationView } from "./conversation-view.js";
 
 const KIND_LABEL = {
-  subagent: "SUBAGENT",
-  teammate: "TEAMMATE"
+  subagent: "子代理"
 };
 
 const RECOVERY_LABEL = {
@@ -39,8 +38,13 @@ function stableToken(value) {
 
 export function normalizeAgentConversationRef(ref = {}) {
   const value = ref && typeof ref === "object" ? ref : {};
+  const rawKind = clean(value.kind);
+  const isLegacyTeammate = rawKind === "teammate";
+  const kind = isLegacyTeammate ? "subagent" : rawKind;
+  const bound = Boolean(value.bound) || isLegacyTeammate;
   return {
-    kind: clean(value.kind),
+    kind,
+    bound,
     session_id: clean(value.session_id ?? value.sessionID),
     main_session_id: clean(value.main_session_id ?? value.mainSessionID),
     team_id: clean(value.team_id ?? value.teamID),
@@ -53,6 +57,7 @@ export function agentConversationKey(ref = {}) {
   const value = normalizeAgentConversationRef(ref);
   return [
     value.kind || "agent",
+    value.bound ? "bound" : "ephemeral",
     value.session_id || "-",
     value.main_session_id || "-",
     value.team_id || "-",
@@ -238,12 +243,12 @@ function conversationBody(page, options) {
 // mountAgentConversationComposer 克隆主 composer 模板。
 export function renderAgentConversationPanel(page = null, options = {}) {
   const ref = normalizeAgentConversationRef(options.ref);
-  const kind = KIND_LABEL[ref.kind] || "AGENT";
+  const kind = KIND_LABEL[ref.kind] || "子代理";
   const windowNote = windowLabel(page);
-  const peer = ref.kind === "teammate"
-    ? `${ref.role || "teammate"}${ref.work_item_id ? ` · ${ref.work_item_id}` : ""}`
+  const peer = ref.bound
+    ? `${ref.role || "子代理"}${ref.work_item_id ? ` · ${ref.work_item_id}` : ""}`
     : ref.session_id;
-  return `<section class="agent-conversation-panel" data-agent-conversation="${escapeHtml(agentConversationKey(ref))}" data-agent-kind="${escapeHtml(ref.kind)}">
+  return `<section class="agent-conversation-panel" data-agent-conversation="${escapeHtml(agentConversationKey(ref))}" data-agent-kind="${escapeHtml(ref.kind)}" data-agent-bound="${ref.bound ? "true" : "false"}">
       <header class="agent-conversation-head">
         <div class="agent-conversation-title">
           <span class="agent-conversation-kind">${escapeHtml(kind)}</span>
@@ -263,6 +268,7 @@ export function renderAgentConversationPanel(page = null, options = {}) {
         <form class="composer agent-conversation-composer"
           data-agent-chat-form
           data-agent-kind="${escapeHtml(ref.kind)}"
+          data-agent-bound="${ref.bound ? "true" : "false"}"
           data-agent-session-id="${escapeHtml(ref.session_id)}"
           data-agent-main-session-id="${escapeHtml(ref.main_session_id)}"
           data-agent-team-id="${escapeHtml(ref.team_id)}"
@@ -276,6 +282,7 @@ export function agentConversationTargetFromForm(form) {
   if (!form) return null;
   return normalizeAgentConversationRef({
     kind: form.dataset.agentKind,
+    bound: form.dataset.agentBound === "true",
     session_id: form.dataset.agentSessionId,
     main_session_id: form.dataset.agentMainSessionId,
     team_id: form.dataset.agentTeamId,
@@ -296,8 +303,8 @@ export function mountAgentConversationComposer(root, options = {}) {
   for (const node of form.querySelectorAll("[data-main-only]")) node.hidden = true;
   if (controls?.prompt) {
     controls.prompt.rows = 2;
-    controls.prompt.placeholder = ref.kind === "teammate"
-      ? `继续对 ${ref.role || "teammate"} 说（${ref.work_item_id || "WorkItem"}）`
+    controls.prompt.placeholder = ref.bound
+      ? `继续对 ${ref.role || "子代理"} 说（${ref.work_item_id || "WorkItem"}）`
       : `继续对 ${ref.session_id} 说`;
   }
   if (controls?.status) controls.status.textContent = "该会话专属";

@@ -78,9 +78,10 @@ func RegisterMemoryTools(registrar ToolRegistrar, port Port) {
 func scopeSchema() map[string]interface{} {
 	return map[string]interface{}{
 		"type": "string",
-		"enum": []string{storememory.ScopeProject, storememory.ScopeGlobal},
+		"enum": []string{storememory.ScopeProject, storememory.ScopeGlobal, storememory.ScopeDot},
 		"description": "记忆作用域：project = <项目根>/.seelex/memory/（跟着项目走）；" +
-			"global = <agent 数据根>/memory/（跨项目、跟着这个 agent 走）",
+			"global = <agent 数据根>/memory/（跨项目、跟着这个 agent 走）；" +
+			"dot = <agent 数据根>/dots/<dot_id>/dots_memory/（仅 Dot 对话可见，与 project/global 隔离）",
 	}
 }
 
@@ -225,12 +226,16 @@ func WriteHandler(port Port) func(context.Context, string) (string, error) {
 		if err := decodeArgs(ToolWrite, argsJSON, &input); err != nil {
 			return "", err
 		}
+		resolvedScope, _, err := ResolveMemoryScope(ctx, input.Scope)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", ToolWrite, err)
+		}
 		action := strings.TrimSpace(input.Action)
 		if action == "" {
 			action = storememory.ActionAdd
 		}
 		receipt, err := port.Apply(ctx, storememory.Change{
-			Scope: input.Scope, ID: input.ID, Action: action,
+			Scope: resolvedScope, ID: input.ID, Action: action,
 			Title: input.Title, Body: input.Body, Tags: input.Tags, Source: input.Source,
 		})
 		if err != nil {
@@ -251,8 +256,12 @@ func DeleteHandler(port Port) func(context.Context, string) (string, error) {
 		if err := decodeArgs(ToolDelete, argsJSON, &input); err != nil {
 			return "", err
 		}
+		resolvedScope, _, err := ResolveMemoryScope(ctx, input.Scope)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", ToolDelete, err)
+		}
 		receipt, err := port.Apply(ctx, storememory.Change{
-			Scope: input.Scope, ID: input.ID, Action: storememory.ActionRemove, Source: input.Source,
+			Scope: resolvedScope, ID: input.ID, Action: storememory.ActionRemove, Source: input.Source,
 		})
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", ToolDelete, err)
@@ -272,7 +281,11 @@ func ReadHandler(port Port) func(context.Context, string) (string, error) {
 		if err := decodeArgs(ToolRead, argsJSON, &input); err != nil {
 			return "", err
 		}
-		state, err := port.Load(ctx, input.Scope)
+		resolvedScope, _, err := ResolveMemoryScope(ctx, input.Scope)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", ToolRead, err)
+		}
+		state, err := port.Load(ctx, resolvedScope)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", ToolRead, err)
 		}
@@ -339,7 +352,11 @@ func SearchHandler(port Port) func(context.Context, string) (string, error) {
 		if err := decodeArgs(ToolSearch, argsJSON, &input); err != nil {
 			return "", err
 		}
-		state, err := port.Load(ctx, input.Scope)
+		resolvedScope, _, err := ResolveMemoryScope(ctx, input.Scope)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", ToolSearch, err)
+		}
+		state, err := port.Load(ctx, resolvedScope)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", ToolSearch, err)
 		}

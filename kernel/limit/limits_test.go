@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // TestLoadLimitsCompactionBudgetRatios：压缩预算比例是**装配参数**（seelex.yaml
@@ -359,5 +361,25 @@ func TestLimitsCompactionSummaryDefaultsOpen(t *testing.T) {
 	if merged := limits.WithDefaults(); merged.ContextCompactionSummary.Enabled || merged.ToolCallTimeoutSec != 60 {
 		t.Fatalf("显式关 + 其它字段并存必须互不影响：%+v timeout=%d",
 			merged.ContextCompactionSummary, merged.ToolCallTimeoutSec)
+	}
+}
+
+// TestSandboxShippedConfigCWDGate 钉住出厂口径（2026-11-20 沙箱改造）：
+// 出厂档显式声明 sandbox.mode=cwd_gate（迁移期默认，行为不变）；strict 只能
+// 显式开启，结构零值同样落 cwd_gate——两者都必须是"可见的兼容档"，不冒充隔离。
+func TestSandboxShippedConfigCWDGate(t *testing.T) {
+	loaded, err := LoadLimits(filepath.Join("..", "..", "config", "seelex.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode, err := dto.SandboxModeFor(loaded.WithDefaults().Sandbox.Mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode != dto.SandboxCWDGate {
+		t.Fatalf("出厂档必须显式 cwd_gate（迁移期默认），实际 %s", mode)
+	}
+	if zero, _ := dto.SandboxModeFor(""); zero != dto.SandboxCWDGate {
+		t.Fatal("结构零值必须落 cwd_gate：缺配置的旧文件不得被改档")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -38,6 +39,7 @@ import (
 	viewstate "github.com/RedHuang-0622/seelex/application/session/viewstate"
 	applicationworkspace "github.com/RedHuang-0622/seelex/application/workspace"
 	switchworkspace "github.com/RedHuang-0622/seelex/application/workspace/switch"
+	limitpolicy "github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
@@ -121,7 +123,6 @@ type legacyComponents struct {
 	sessionQuery                 *applicationsessionquery.Application
 	sessionReleaseApplication    *applicationsession.ReleaseApplication
 	sessionResume                *applicationsession.ResumeApplication
-	sessionSSHApplication        *applicationsession.SSHApplication
 	sessions                     *sessionruntime.Coordinator
 	sessionsDomain               *sessionstate.Domain
 	subagent                     *subagentview.Coordinator
@@ -213,7 +214,6 @@ func legacyServiceFor(service *assembly.Service) *legacyTestService {
 			sessionQuery:              components.Session.Query,
 			sessionReleaseApplication: components.Session.Release,
 			sessionResume:             components.Session.Resume,
-			sessionSSHApplication:     components.Session.SSH,
 			sessions:                  components.Session.Runtime,
 			sessionsDomain:            components.Session.Domain,
 			subagent:                  components.Execution.SubagentView,
@@ -409,20 +409,31 @@ func (service *legacyTestService) syncSubagentPolicyFor(sessionID string) {
 	service.Deps.Runtime.SetSubagentPolicyFor(sessionID, applicationprompt.SubagentPolicyFor(service.effortForSession(sessionID)))
 }
 
-func (service *legacyTestService) permissionTierForSession(sessionID string) string {
+func (service *legacyTestService) permissionProfileForSession(sessionID string) string {
 	if unit := service.sessions.Unit(sessionID); unit != nil {
-		if tier, ok := unit.PermissionTier(); ok && tier != "" {
-			return tier
+		if profile, ok := unit.PermissionProfile(); ok && profile != "" {
+			return profile
 		}
 	}
-	if tier := service.Deps.Runtime.PermissionTier(); tier != "" {
-		return tier
+	if profile := service.Deps.Runtime.PermissionProfile(); profile != "" {
+		return profile
 	}
-	return dto.PermissionTierManual
+	return string(dto.PermissionProfileConfirm)
 }
 
 func (service *legacyTestService) fullAccessForSession(sessionID string) bool {
-	return service.permissionTierForSession(sessionID) == dto.PermissionTierFull
+	return service.permissionProfileForSession(sessionID) == string(dto.PermissionProfileFull)
+}
+
+// permissionAllowDesktopForSession 是「允许操作电脑」开关的读面（与生产同源：会话槽
+// 优先，未选择 = false）。
+func (service *legacyTestService) permissionAllowDesktopForSession(sessionID string) bool {
+	if unit := service.sessions.Unit(sessionID); unit != nil {
+		if allow, ok := unit.PermissionAllowDesktop(); ok {
+			return allow
+		}
+	}
+	return false
 }
 
 func (service *legacyTestService) syncFullAccessFor(sessionID string) {
@@ -431,28 +442,38 @@ func (service *legacyTestService) syncFullAccessFor(sessionID string) {
 	}
 }
 
-func (service *legacyTestService) readStoredPermissionTier(sessionID string) string {
+func (service *legacyTestService) readStoredPermissionProfile(sessionID string) string {
 	if port, ok := service.Deps.Sessions.(interface {
-		SessionPermissionTier(string) (string, error)
+		SessionPermissionProfile(string) (string, error)
 	}); ok {
-		tier, err := port.SessionPermissionTier(sessionID)
-		if err == nil {
-			return tier
+		raw, err := port.SessionPermissionProfile(sessionID)
+		if err != nil {
+			return ""
 		}
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return ""
+		}
+		// 与生产 kernel/limit/profile.Read 同口径：旧值经唯一映射折成四模式，
+		// 未知值 fail-closed 到 confirm。
+		if resolved, ok := limitpolicy.ResolveProfileValue(raw); ok {
+			return resolved
+		}
+		return string(dto.PermissionProfileConfirm)
 	}
 	return ""
 }
 
-func (service *legacyTestService) applyStoredPermissionTier(sessionID, tier string) {
+func (service *legacyTestService) applyStoredPermissionProfile(sessionID, profile string) {
 	if unit := service.sessions.Unit(sessionID); unit != nil {
-		unit.SetPermissionTier(tier)
+		unit.SetPermissionProfile(profile)
 	}
 	if service.Deps.Runtime != nil {
-		_ = service.Deps.Runtime.SetPermissionTierFor(sessionID, tier)
+		_ = service.Deps.Runtime.SetPermissionProfileFor(sessionID, profile)
 	}
 	if service.Core.Snapshot.Session.ID == sessionID {
-		service.Core.Snapshot.Runtime.PermissionTier = tier
-		service.Core.Snapshot.Runtime.FullAccess = tier == dto.PermissionTierFull
+		service.Core.Snapshot.Runtime.PermissionProfile = profile
+		service.Core.Snapshot.Runtime.FullAccess = profile == string(dto.PermissionProfileFull)
 	}
 }
 

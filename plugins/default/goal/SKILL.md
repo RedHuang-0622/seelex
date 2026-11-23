@@ -1,141 +1,42 @@
 ---
-description: goal = 目标看板维护者：agent 自总结的看板（阶段打点）+ 里程碑/Work Item 派活与收口口径
+description: goal = 长任务唯一聚合根：目标看板（阶段打点）+ 里程碑/Work Item 计划与 Subagent 跨进程派发收口口径
 ---
 
-# goal：目标看板 + V 模型派活
+# goal：目标看板 + 里程碑计划 + Subagent 派发
 
-goal 不再是一排轮流发言的座位，**不再有席位轮转**。goal 是两件事：
+**Goal 是长任务的唯一聚合根**；不再存在独立的编排技能（旧 `$teamwork` 已退场并吸收进 `$goal`）。主代理（Main Agent）通过以下两件事推进长任务：
 
-1. **你自己的目标看板**——目标状态 + 完成条件 + 每阶段打点，跑在上下文里的固定位置。
-2. **团队作业面的驱动口径**——你（主代理 = leader）按 V 模型派活，用 `$teamwork` 的工具面执行，
-   收尾读证据、写里程碑、回填看板。
+1. **目标看板**——目标正文 + 完成条件 + 每阶段打点，钉在上下文固定位置。
+2. **计划与派发能力**——用 `goal_*` 管里程碑/工作项依赖，用 `subagent_*` 派发与验收跨进程 Subagent，收尾读证据、写里程碑、回填看板。
 
-goal 由**提示词 + 团队作业面**驱动：没有框架侧的座位循环在推你，也没有第二套进度真相。
+## 1. 看板与自动续跑
 
-## 1. 看板（唯一的进度事实）
+- **内容**：目标正文、可验证的完成条件、左腿与右腿验证配对、打点流水（`步骤 id + 结论 + 证据锚点 + 未决项`）。
+- **active seq**：指向当前焦点条目；只在每次有证据推进后前移，位置钉住不再移动。
+- **自动续跑**：`goal_begin` 后一轮收尾不等于目标结束；仅 `goal_done(action=finish|abort)`、用户按 ⏸ 或 `task_needs_user_decision` 会停。
+- **在飞门禁**：`goal_done` 要求该 Goal 下所有 Subagent 派发已终态；有在飞派发时默认拒绝，仅传 `force=true` 才允许强制收口并留痕。
 
-看板是**你自己总结的**目标视图，**不是复述用户原话**，也不是把用户的每句话照抄成条目。
+## 2. 计划与顺序事实（V 模型）
 
-- **内容**：目标正文（一句话写清「做完是什么样」）、完成条件（可验证）、左腿与右腿验证的配对、打点流水。
-- **打点**：**每一步收尾**在看板上追加一条打点：`步骤 id + 结论 + 证据锚点（命令/文件/提交/截图）+ 未决项`。
-  不写流水账，不写「正在努力」这类无证据条目。
-- **改写**：证据推翻原假设时**改看板**——改写目标正文 / 完成条件，并附一条 `decision` 打点说明
-  「改了什么、为什么改、哪些步骤要返工」。目标内容随事实演进，是看板的正常动作，不是异常。
-- **禁止**：不要再手写 `[GOAL] 进度: 2/5` 这类文本块——进度就是看板上的打点序列，位置让给看板本身。
+- 顺序事实只有两层：`milestones[].depends_on`（里程碑屏障）与 `work_items[].depends_on`（里程碑内 DAG）。
+- `goal_plan` 绑定当前 active Goal（`goal_id`），声明成员 `plugins[]` 与里程碑骨架；`goal_work` 一次只排一个里程碑；`goal_item` 调整未开始工作项。
+- **派发时装配**：每个 Subagent 必须通过 Agent Profile 或显式 `plugins[]` 装配能力面与系统提示词；禁止靠继承宿主猜纪律。
 
-### active seq 与看板位置（唯一口径）
+## 3. Subagent 派发、对话与收尾
 
-- **active seq = 看板的活跃序号**：它指向看板上**当前焦点条目**（正在推进的那条打点）。
-  它的取值**不是用户消息的编号**，也**不是对用户原话的复述编号**；它是你对目标推进次序的自总结。
-- **谁写**：只有 leader 写。**每次收尾时**（读完证据、写完里程碑之后）前移一次；
-  没有实质推进时**不动 active seq**，看板不打空点。
-- **位置不变**：看板在上下文里由 `active seq` 钉在一个**固定位置**；位置一旦钉住就不再移动。
-  每次打点只**改内容**（正文/完成条件/打点/焦点），**不换位置、不新开第二块看板**、不把旧看板复制到别处。
-- **自检**：任何时刻读看板都应能回答三件事——目标是什么、现在到哪一步、凭什么说到了这一步（证据）。
+1. **派发**：`subagent_dispatch` 派发绑定 WorkItem 的 Subagent（`persistence=bound`）或显式 `mode=ad-hoc` 临时并发批次（`persistence=ephemeral`）；子代理强制跨进程，不得再派生子代理。
+2. **观察与取回**：优先 `subagent_context`（非消费读）；后台作业句柄统一使用 `bg_manage(op=observe|fetch|kill|done)`（`bt-` 后台工具作业 / `bs-` 子代理作业；旧 `bteam-` 团队作业在过渡期兼容 `jobs_manage`）。
+3. **对话与汇合**：`subagent_message` 向指定 WorkItem 的持久会话追加一轮对话；`subagent_items` 查看工作项；`goal_join` 有界汇合等待。
+4. **核对与验收**：以 `git diff` 与测试输出为事实；`goal_milestone` 写里程碑结论；`subagent_accept` 验收通过（释放 worktree、开下游闸门），`subagent_fail` 判失败保留现场，`subagent_recover` 中断恢复。
+5. **收口顺序**：全部右腿证据齐 → `goal_close` 回收全部执行绑定与计划 → `goal_done` 收目标。
 
-## 1.5 自动续跑：一轮收尾 ≠ 目标结束
+## 4. 工具面（唯一口径）
 
-登记了目标（`goal_begin`）之后，**这一轮说完不等于目标结束**。轮边界上宿主会判一次：
-
-```
-goal 还在（doing）且没被人按 ⏸  →  合成一条"继续"输入，在同一上下文里开下一轮
-goal 已收口 / 用户按了 ⏸ / 停在"必须人拍板"的终态  →  不续
-```
-
-所以节奏是「**一轮推进一片**」，不是「一轮做完所有事」：
-
-- **一次只交一片**：这一轮把某件事做到有证据（跑过的命令、改过的文件、读过的产出），
-  写一条看板打点，然后收尾。下一轮你自己会被拉回来接着干——不用在回复里写"我继续"。
-- **别把回合拖成死循环**：为了"一次做完"把一轮无限拉长，只会让上下文先炸。
-- **停只有三个出口**：① 目标真的达成 → `goal_done(finish)`；② 目标不再要 → `goal_done(abort)`；
-  ③ 必须人拍板 → `task_needs_user_decision`。除此之外每一轮收尾都会继续。
-- **中断与失败另有闸**：上一轮是硬中断/有界失败时的续跑算**重试**，会计数、退避、到上限
-  截断（截断后要人工按 ⟳ 才再续）；上一轮正常收尾的续跑是**推进**，不计数也不退避。
-- **目标挂着却去干别的**是最常见的自伤：只要它 active，每一轮收尾都把你拉回这张目标。
-  真要换方向，先 `goal_done(abort)` 再开新目标。
-
-## 2. V 模型：团队顺序的唯一事实
-
-**不是所有任务都开 V 模型**：单点速改、一次问答、纯检索直接做完即收口；
-宽面改动 / 高风险 / 需要验收可追溯的任务才开 V 模型。
-
-左腿（分解）→ 右腿（验证），**一左一右配对**，配对的锚点就是完成条件：
-
-| 左腿（里程碑 / 工作项） | 右腿（验证工作项） | 配对锚点（可追溯） |
-|---|---|---|
-| 需求 | 验收测试 | 需求条目 ↔ 验收用例（逐条对应） |
-| 设计 | 集成测试 | 设计的接口/数据流 ↔ 集成路径 |
-| 模块分解（契约） | 单元测试 | 模块/函数/签名 ↔ 单元用例 |
-
-- **顺序写进计划本身**，这是唯一事实：里程碑之间用 `milestones[].depends_on`（**屏障**，串行），
-  里程碑内用 `work_items[].depends_on`（**DAG**，并行）。右腿工作项依赖它配对的左腿工作项与实现工作项。
-- **分里程碑排活**：`team_work` **一次只排一个里程碑**；依赖还没 done 的里程碑会被**拒收**。
-  不要一次把全程铺好（后来的证据总会改计划）。
-- 末尾**不设 `review` 里程碑**（也**不设 `tl` 角色**）：复核与收口是**你本人**的活，
-  不占 teammate 席位；你的结论以「里程碑 content + 看板打点 + `team_close` 收口」的形式落在自己的回合里。
-- **先算人和作业再定里程碑/工作项**：在编 role ≤ `limits.team.max_roles`（旧名 `max_teammates`，默认 6），
-  团队 active worker job ≤ 独立的 `limits.team.max_jobs`（默认 6）。骨架（需求/设计/契约评审/实现
-  + 三层验证，复核不占席位）正好 5 人；要加角色就先裁里程碑与工作项。
-- 骨架与成员表见 `$teamwork` 的「里程碑 + Work Item 模板」，照抄后按任务改名/裁剪。
-- **顺序不靠调用姿势**：不要用「先派谁、后派谁」的调用顺序表达依赖——依赖写在计划里，
-  工具会按依赖边放行（屏障没开、前置没 done 都是**显式拒绝**）。
-
-## 3. 代码工作：先契约，后实现
-
-1. **契约先行**：定接口 / 签名 / DTO / 错误语义 / 不变式，**写进仓库文件**，不是口头描述。
-2. **契约评审通过后才派实现**：契约复核工作项（只读权责）给出结论前，不派实现工作项。
-3. **实现只填契约，不改契约**：发现契约不成立 → 停下来。
-4. **契约变更 = 显式 replan**：改 `team_plan` / `team_work`（重建里程碑与工作项依赖）+
-   看板 `decision` 打点（改了什么、哪些步骤返工）。契约变更不允许悄悄发生。
-
-## 4. 每次收尾（leader 的固定动作）
-
-1. **取回产出**：优先 `team_context`（**非消费读**，游标不推进、不销项）；
-   要正文/日志再用 `jobs_manage(op=observe|fetch, handle=…)`。
-   `jobs_manage` 是 **teammate 作业**（`jobs.Manager`）那一侧的工具，别和 `bg_manage`（后台作业面）混用：
-   句柄自带来源——`bt-`（后台工具作业）/ `bs-`（后台子代理作业）归 `bg_manage`，
-   `bteam-`（团队作业）归 `jobs_manage`；拿错工具会**显式报错**并告诉你该用哪个。
-2. **核对改动事实**：`git diff` / 该次的提交与文件——**版本事实归 git**，不凭 teammate 的描述。
-3. **汇总到看板**：追加打点（结论 + 证据锚点 + 未决项）；证据改变了目标就改写正文/完成条件。
-4. **写里程碑**：`team_milestone(id, content)`，content **由你撰写**（交付了什么 + 证据是什么 + 下一步）。
-5. **验收这一件事**：`team_accept(id, note)`（通过 → 工作项 done，**释放它的 worktree 但保留 Session**，
-   并打开下游依赖闸门）或 `team_fail(id, note)`（现场与记忆都留着，可重派）。
-   `team_retire` 这一整条口径**已删除**：Session 清空与整队回收只有一个口径 = `team_close`。
-6. **推进 active seq 并派下一件事**：依赖边满足才派；同一里程碑内可并发多派，
-   有共享文件写入的必须串行。
-7. **整队收口**：全部证据齐 → 你亲自复核 → `team_close`（唯一整队收口点：逐在编成员回收作业 +
-   结束所有工作项绑定 + 封板看板 + 计划标 closed）。
-
-## 5. 测试证据至少三层（缺一层不算验过）
-
-| 层 | 交付物 |
+| 工具 | 职责 |
 |---|---|
-| 单元 / 集成用例 | 可复跑命令 + 结果；覆盖正常路径与边界；修复类改动先红后绿 |
-| **性能热点查看** | profile / benchmark / pprof 的**热点与量级**（如 CPU 前 3 名函数及占比、分配次数/耗时量级）；没有量级的性能结论不算证据 |
-| **全局冒烟（computer use）** | 把**每个操作都试一遍**：打开 / 点按 / 输入 / 切换 / 滚动 / 关闭 / 恢复——逐个入口点一遍 |
+| `goal_begin` / `goal_update` / `goal_status` / `goal_done` | 目标栈注册、看板打点、状态回读、收口（带在飞门禁） |
+| `goal_plan` / `goal_work` / `goal_item` / `goal_milestone` / `goal_join` / `goal_close` | 绑定当前 Goal 的里程碑与 WorkItem 计划、汇合与计划收口（旧名 `team_plan`/`team_work`/`team_item`/`team_milestone`/`team_join`/`team_close` 已退场，仅过渡期别名） |
+| `subagent_dispatch` / `subagent_message` / `subagent_context` / `subagent_items` / `subagent_accept` / `subagent_fail` / `subagent_recover` | Subagent 跨进程派发、对话、非消费观察、验收、失败与恢复（旧名 `team_dispatch`/`team_message`/`team_context`/`team_items`/`team_accept`/`team_fail`/`team_recover` 已退场，仅过渡期别名） |
+| `bg_manage` / `jobs_manage` | 句柄观测、取回与终止（`bt-1` / `bs-1` / 过渡期 `bteam-1`） |
 
-冒烟证据必须写清「**试过哪些操作、哪一步失败**」：操作清单 + 每步结果 + 失败处的截图/日志锚点。
-只写「冒烟通过」不算证据。任何一层失败 → 不进收口。
-
-## 6. 失败与收口：以证据为准
-
-- 推不动时**先看证据**（`team_items` / `team_context` / `jobs_manage(op=observe)`），再决定三选一：
-  **重派**（改正文、收窄范围）/ **收窄计划**（`team_plan` 减里程碑或换角色）/ **`task_needs_user_decision`**（无法自决）。
-- 同一件事最多重派 3 次；到顶就上报，不做无限重试，不靠「再来一轮」碰运气。
-- **收口**：右腿证据齐 → 完成条件**逐条**核对（缺条就说明为何免检）→ `team_close` 收团队
-  → `goal_done` 收目标。
-- 提前收手也要留痕：已完成、卡在哪、下一步写进看板打点，再收口或上报。
-
-## 7. 工具面
-
-| 工具 | 你用它做什么 |
-|---|---|
-| `goal_begin` | 注册目标（标题 + 正文 + 完成条件）——看板从此有正文与完成条件 |
-| `goal_update` | 打点：`progress_kind` = milestone/finding/decision/risk + 内容 |
-| `goal_status` | 回读看板（栈顶 + 下层状态） |
-| `goal_done` | **收口**：`action=finish\|abort`（主代理直连收口） |
-| `$teamwork` | leader 工具面：`team_plan` / `team_work` / `team_item` / `team_dispatch` / `team_context` / `team_items` / `team_join` / `team_accept` / `team_fail` / `team_recover` / `team_milestone` / `team_close` + `jobs_manage` |
-| `task_check_node` / todo | 单代理顺序执行时的打点（与看板打点保持一致，不另立进度真相） |
-
-节奏：`goal_begin` → 写看板 → `team_plan` → 分里程碑排活（`team_work`）→ 派活 → 收尾读证据
-→ 打点 + 里程碑 + `team_accept` → 下一个里程碑 → 全绿 → `team_close` → `goal_done`。
+节奏：`goal_begin` → `goal_plan` → `goal_work` → `subagent_dispatch` → `subagent_context` / `bg_manage` → `goal_milestone` + `subagent_accept` → `goal_close` → `goal_done`。

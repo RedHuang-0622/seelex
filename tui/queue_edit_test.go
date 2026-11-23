@@ -51,10 +51,13 @@ func (app *queueFakeApp) CancelChat(_ context.Context, id string) (bool, error) 
 func (*queueFakeApp) Suggestions(context.Context, string) ([]dto.Suggestion, error) {
 	return nil, nil
 }
-func (*queueFakeApp) Resolve(context.Context, string, string) error             { return nil }
-func (*queueFakeApp) SwitchEffort(context.Context, string) error                { return nil }
-func (*queueFakeApp) SetFullAccess(context.Context, bool) (bool, error)         { return true, nil }
-func (*queueFakeApp) SetPermissionTier(context.Context, string) (string, error) { return "", nil }
+func (*queueFakeApp) Resolve(context.Context, string, string) error     { return nil }
+func (*queueFakeApp) SwitchEffort(context.Context, string) error        { return nil }
+func (*queueFakeApp) SetFullAccess(context.Context, bool) (bool, error) { return true, nil }
+func (*queueFakeApp) SetPermissionProfile(context.Context, string) (string, error) {
+	return "", nil
+}
+func (*queueFakeApp) SetAllowDesktop(context.Context, bool) (bool, error)       { return false, nil }
 func (*queueFakeApp) SetReasoningEffort(context.Context, string) error          { return nil }
 func (*queueFakeApp) SetLoopLimit(context.Context, int) error                   { return nil }
 func (*queueFakeApp) SetSessionReleaseWindow(context.Context, int) (int, error) { return 0, nil }

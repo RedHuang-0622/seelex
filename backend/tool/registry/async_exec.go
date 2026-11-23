@@ -126,27 +126,21 @@ type asyncRun struct {
 	// 会产生第二次回填。
 	notified bool
 	// cancel 是非进程作业（inline/subagent）的取消口：它们没有进程树可杀，
-	// 终止只能靠取消 context。进程作业的取消口是 tree（见 processTree）。
+	// 终止只能靠取消 context。进程作业的取消口是 proc（SandboxProcess.Stop）。
 	cancel func()
 	// lastSignalAt = 上一次因"有新字节"发投影信号的时刻（只在 g.mu 内读写）。
 	// 它是去抖时间戳，不是"多久没动就算卡死"的判据。
 	lastSignalAt time.Time
 	// killRequested = 终止请求已确认发出（不是"请求过就算"，见 markKilled）。
 	killRequested bool
-	// tree = 该执行体所属的可终止进程树（Windows 上是 Job Object）。nil = 还没起
-	// 来或建树失败，此时没有任何"可杀"的对象。只在 g.mu 内读写，终止动作在锁外做。
-	tree processTree
-}
-
-// processTree 是执行体所属进程树的最小面（实现在 backend/limit/gate，
-// Windows = Job Object，POSIX = 进程组）。做成接口只为让"杀"这条路径在单测里
-// 能在没有真进程时被判据覆盖。
-type processTree interface {
-	Terminate() error
-	Close()
-	// Degraded = 树没建出来或进程没挂上：此时"终止"只能打到直接子进程。投影要如实
-	// 标出这条差别，不能让用户以为杀干净了。
-	Degraded() bool
+	// proc = 该执行体的沙箱执行体（SandboxProcess：provider 返回的统一生命周期面）。
+	// nil = 还没起来或启动失败，此时没有任何"可杀"的对象。只在 g.mu 内读写，
+	// 终止动作在锁外做。（2026-11-20 沙箱改造：原 processTree 最小面被统一执行体的
+	// 消费方端口取代——Wait/Stop/Close/Degraded 同形状，不存第二份接口。）
+	proc SandboxProcess
+	// execSummary 是这条作业**实际实施**的沙箱能力摘要（诚实审计：取回回执透出，
+	// 与同步 bash 回执的 execution 同一份形状）。派发时随 attach 写入一次。
+	execSummary dto.ExecutionSummary
 }
 
 // asyncRegistry 是后台执行表。单锁；工具 goroutine 只写自己那条，读侧在 handler 里。
@@ -448,14 +442,15 @@ func (g *asyncRegistry) evictLocked() []string {
 
 // attach 记下执行体所属的进程树（只有起得来的进程才可能被杀）。返回 false = 记录
 // 已被收尾或驱逐，调用方据此自己关掉那棵树。
-func (g *asyncRegistry) attach(handle string, tree processTree) bool {
+func (g *asyncRegistry) attach(handle string, proc SandboxProcess, summary dto.ExecutionSummary) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	run, ok := g.runs[handle]
 	if !ok || run.state != asyncStateRunning {
 		return false
 	}
-	run.tree = tree
+	run.proc = proc
+	run.execSummary = summary
 	return true
 }
 
@@ -464,9 +459,9 @@ func (g *asyncRegistry) attach(handle string, tree processTree) bool {
 //
 // 三种结果：需要杀（返回树）、已结束（alreadyDone，不是错误）、句柄无效（error）。
 // （Kind=process 专用；非进程作业的取消口走 killHandle。）
-func (g *asyncRegistry) killTarget(handle, sessionID string) (processTree, bool, error) {
-	tree, _, alreadyDone, err := g.killHandle(handle, sessionID)
-	return tree, alreadyDone, err
+func (g *asyncRegistry) killTarget(handle, sessionID string) (SandboxProcess, bool, error) {
+	proc, _, alreadyDone, err := g.killHandle(handle, sessionID)
+	return proc, alreadyDone, err
 }
 
 // killSession 杀某会话全部在途执行（会话销毁即杀）。同 killTarget：锁内取目标，
@@ -478,29 +473,29 @@ func (g *asyncRegistry) killTarget(handle, sessionID string) (processTree, bool,
 func (g *asyncRegistry) killSession(sessionID string) int {
 	g.mu.Lock()
 	var targets []string
-	var trees []processTree
+	var procs []SandboxProcess
 	var cancels []func()
 	for handle, run := range g.runs {
 		if run.sessionID != sessionID || run.state != asyncStateRunning {
 			continue
 		}
 		switch {
-		case run.tree != nil:
+		case run.proc != nil:
 			targets = append(targets, handle)
-			trees = append(trees, run.tree)
+			procs = append(procs, run.proc)
 			cancels = append(cancels, nil)
 		case run.cancel != nil:
 			targets = append(targets, handle)
-			trees = append(trees, nil)
+			procs = append(procs, nil)
 			cancels = append(cancels, run.cancel)
 		}
 	}
 	g.mu.Unlock()
 
-	for index, tree := range trees {
+	for index, proc := range procs {
 		// 尽力而为：一个杀不掉不影响其余（杀不掉的仍归 awaitAsync 收敛）。
-		if tree != nil {
-			if tree.Terminate() == nil {
+		if proc != nil {
+			if proc.Stop() == nil {
 				g.markKilled(targets[index])
 			}
 			continue
@@ -667,7 +662,7 @@ func (g *asyncRegistry) setCancel(handle string, cancel func()) {
 //
 // 四种结果：有进程树可杀（返回 tree）、无进程树但有取消口（返回 cancel）、
 // 已结束（alreadyDone，不是错误）、句柄无效（error）。
-func (g *asyncRegistry) killHandle(handle, sessionID string) (processTree, func(), bool, error) {
+func (g *asyncRegistry) killHandle(handle, sessionID string) (SandboxProcess, func(), bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	run, ok := g.runs[handle]
@@ -680,8 +675,8 @@ func (g *asyncRegistry) killHandle(handle, sessionID string) (processTree, func(
 	if run.state != asyncStateRunning {
 		return nil, nil, true, nil
 	}
-	if run.tree != nil {
-		return run.tree, nil, false, nil
+	if run.proc != nil {
+		return run.proc, nil, false, nil
 	}
 	if run.cancel != nil {
 		return nil, run.cancel, false, nil

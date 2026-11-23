@@ -1117,7 +1117,7 @@ func TestDriverDependenciesUnwiredGridsNameThePortAndRPC(t *testing.T) {
 			return err
 		}},
 		{"Switches", "port.Switches", "policy.", func() error {
-			_, err := deps.Switches.SetPermissionTier(ctx, "manual")
+			_, err := deps.Switches.SetPermissionProfile(ctx, "confirm")
 			return err
 		}},
 		{"Goals", "port.Goals", "goal.pause", func() error { return deps.Goals.GoalPause(ctx) }},
@@ -1179,10 +1179,6 @@ func TestDriverDependenciesUnwiredGridsNameThePortAndRPC(t *testing.T) {
 		}},
 		{"ToolRecords", "port.ToolRecords", "tool_record.board", func() error {
 			_, err := deps.ToolRecords.SetEnabled(ctx, true)
-			return err
-		}},
-		{"SessionSSH", "port.SessionSSH", "ssh.user_spaces", func() error {
-			_, err := deps.SessionSSH.State(ctx, "sess-1")
 			return err
 		}},
 		{"Fork", "port.SessionForker", "session.fork", func() error {
@@ -1315,7 +1311,6 @@ func TestDriverDependenciesLeavesNoGridNil(t *testing.T) {
 		"WorkspaceCatalog": deps.WorkspaceCatalog, "WorkspaceActions": deps.WorkspaceActions,
 		"Composer": deps.Composer, "Schedules": deps.Schedules, "WorkItems": deps.WorkItems,
 		"Subagents": deps.Subagents, "RoleSessions": deps.RoleSessions, "ToolRecords": deps.ToolRecords,
-		"SessionSSH": deps.SessionSSH,
 	}
 	for name, grid := range grids {
 		// Observations/Residency 由端口决定（这里没给端口，就该是 nil——那是"没有板连接"，

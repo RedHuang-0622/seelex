@@ -141,15 +141,21 @@ type fakePerf struct{ stats application.PerfStats }
 
 func (fake *fakePerf) PerfStats() (application.PerfStats, error) { return fake.stats, nil }
 
-// fakePolicy 是 PermissionTierSwitcher 端口（owner：application/policy 的开关面）。
+// fakePolicy 是 PermissionProfileSwitcher 端口（owner：application/policy 的开关面）。
 type fakePolicy struct {
-	selectedTier   string
-	selectedPlugin string
+	selectedProfile string
+	selectedDesktop bool
+	selectedPlugin  string
 }
 
-func (fake *fakePolicy) SetPermissionTier(tier string) (string, error) {
-	fake.selectedTier = tier
-	return tier, nil
+func (fake *fakePolicy) SetPermissionProfile(profile string) (string, error) {
+	fake.selectedProfile = profile
+	return profile, nil
+}
+
+func (fake *fakePolicy) SetAllowDesktop(on bool) (bool, error) {
+	fake.selectedDesktop = on
+	return on, nil
 }
 
 func (fake *fakePolicy) SwitchPlugin(_ context.Context, name string) error {

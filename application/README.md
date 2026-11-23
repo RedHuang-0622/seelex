@@ -126,7 +126,6 @@ Wiring 注入 Middle `Assembler`，assembly 不再 import `middle/switch/history
 | [`goal/`](goal/README.md) | Goal 路由、治理视图与 Runtime 刷新 |
 | [`history/`](history/README.md) | 历史窗口分页、Page 坐标与安装模式 |
 | [`workspace/`](workspace/README.md) | 项目环境表、Git 查询与批量登记投影 |
-| [`session/`](session/README.md) | Session Meta、SSH、Release |
 | [`session/cold/`](session/cold/README.md) | 冷恢复读取、历史、引擎恢复、workspace、激活、Task/View/Commit/Publish |
 | [`session/runtime/`](session/runtime/README.md) | Engine Session Coordinator/helper identity facade |
 | [`../kernel/sessionpolicy/`](../kernel/sessionpolicy/README.md) | queue/draft/interaction/release 等中立纯策略 owner |
@@ -459,7 +458,6 @@ projection 采集、锁内账户/投影/revision 收口、解锁后事件发布�
 
 项目环境表用例现位于 [`workspace/`](workspace/README.md)，集中可选端口解析、
 项目 ID/环境名校验和四条转发。底层环境表读写仍由
-`WorkspaceEnvironmentPort` 唯一实现；`Service` 的四个旧入口只保留一行转发。
 
 ### Workspace Git 查询用例（AP-062 首个切片，已实现）
 
@@ -474,9 +472,7 @@ Workspace 批量登记用例现位于 [`workspace/`](workspace/README.md)，集�
 `Service.CreateWorkspaces` 只保留一行转发，项目创建与持久化仍由
 `application/workspace/switch` 唯一实现。
 
-### Session SSH 应用用例（AP-064 首个切片，已实现）
 
-`Session SSH application` 内的 `sessionSSHApplication` 集中会话状态端口解析、项目环境表
 读取、放权集合子集校验和固定环境不可变规则。`validateAllowedEnvs` 仍保留为唯一
 纯判据；三个旧 `Service` 入口只保留一行转发。
 
@@ -486,17 +482,12 @@ Workspace 批量登记用例现位于 [`workspace/`](workspace/README.md)，集�
 Runtime 热推与失败回滚、会话加载恢复。账号归属校验仍由 Bridge/运行时负责；
 `RoleAccount`、`SetRoleAccount`、`RestoreRoleAccounts` 三个旧入口只保留一行转发。
 
-### Role Permission Vector 用例（AP-066 首个切片，已实现）
+### 角色权限向量用例（已删除）
 
-`Role application` 内的 `rolePermissionApplication` 集中角色默认向量、会话登记、
-五层来源解析和单/多角色读取。登记优先、显式空集不回退、缺失才解析五层由同一
-`resolveRoleSettings` helper 持有；五个旧入口只保留一行转发。
-
-### Role Inheritance / SSH Paths（AP-067 首个切片，已实现）
-
-`roleInheritanceApplication` 集中 subagent/teammate 默认继承、关闭继承后的角色覆盖、
-SSH 路径白名单读取与写入、远端 POSIX 路径规范化。Role Permissions 文件的 14 个旧
-入口现已全部只保留一行组件转发。
+`Role Permission Vector` 与 `Role Inheritance` 两个切片已在权限 v2 S3c（2026-11-22）
+删除：角色级权限向量、五层来源解析与继承 mainagent 不再有判定消费者，判定唯一收敛到
+`defaultpolicy.Judge`。本层只保留角色默认账号（`RoleAccount` / `SetRoleAccount` /
+`RestoreRoleAccounts`）。
 
 ### Scheduled Task CRUD（AP-068 首个切片，已实现）
 
@@ -692,8 +683,6 @@ Wiring 注入 adapter，`Service.ArchiveSession` 只保留一行转发。
 | [`review/`](review/README.md) | 待审阅文件请求与会话快照投影。 |
 | [`workspace/`](workspace/README.md) | 项目环境、工作区 Git 查询与批量登记应用用例。 |
 | [`session/query/`](session/query/README.md) | 会话目录、绑定根、快照、transcript 与输入索引只读查询。 |
-| [`session/`](session/README.md) | Session Meta、SSH 与 Release 应用用例。 |
-| [`policy/`](policy/README.md) | 角色账号、权限向量、继承与 SSH 路径策略。 |
 | [`lifecycle/`](lifecycle/README.md) | 运行排空、取消、关停与故障降级。 |
 | [`input/`](input/README.md) | 输入 sigil 与候选建议。 |
 | [`observability/`](observability/README.md) | 性能指标输入装配。 |

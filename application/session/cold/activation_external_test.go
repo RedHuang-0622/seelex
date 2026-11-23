@@ -24,7 +24,7 @@ func TestSessionColdActivationPreparesActiveSession(t *testing.T) {
 		},
 		SetActive: func(sessionID string) { calls = append(calls, "active:"+sessionID) },
 		UnitFor:   func(string) *sessioncase.SessionUnit { return unit },
-		ApplyStoredTier: func(sessionID, tier string) {
+		ApplyStoredProfile: func(sessionID, tier string) {
 			calls = append(calls, "tier:"+tier)
 		},
 		SetTitle: func(sessionID string, title model.SessionTitle) {
@@ -75,9 +75,9 @@ func TestSessionColdActivationDoesNotWriteHistoryTitleBeforeRecordTitle(t *testi
 		TitleFromHistory: func([]contract.EngineMessage) string {
 			return "尾部窗口里的第三问"
 		},
-		SetActive:       func(string) {},
-		UnitFor:         func(string) *sessioncase.SessionUnit { return unit },
-		ApplyStoredTier: func(string, string) {},
+		SetActive:          func(string) {},
+		UnitFor:            func(string) *sessioncase.SessionUnit { return unit },
+		ApplyStoredProfile: func(string, string) {},
 		SetTitle: func(_ string, title model.SessionTitle) {
 			titleWrites = append(titleWrites, title)
 		},
@@ -115,13 +115,13 @@ func TestSessionColdActivationKeepsViewWhenEpochOrTargetChanged(t *testing.T) {
 			}
 			snapshot := model.Snapshot{Session: model.SessionState{ID: test.viewID, Name: "current"}}
 			activation := cold.NewActivation(cold.ActivationDeps{
-				ClearRestoring:   func(string) {},
-				ViewIntent:       func(string) uint64 { return 9 },
-				TitleFromHistory: func([]contract.EngineMessage) string { return "legacy" },
-				SetActive:        func(string) { t.Fatal("superseded load must not activate") },
-				UnitFor:          func(string) *sessioncase.SessionUnit { return unit },
-				ApplyStoredTier:  func(string, string) {},
-				SetTitle:         func(string, model.SessionTitle) {},
+				ClearRestoring:     func(string) {},
+				ViewIntent:         func(string) uint64 { return 9 },
+				TitleFromHistory:   func([]contract.EngineMessage) string { return "legacy" },
+				SetActive:          func(string) { t.Fatal("superseded load must not activate") },
+				UnitFor:            func(string) *sessioncase.SessionUnit { return unit },
+				ApplyStoredProfile: func(string, string) {},
+				SetTitle:           func(string, model.SessionTitle) {},
 			})
 
 			got := activation.PrepareLocked("session-a", test.epoch, &snapshot, nil, model.SessionRecord{}, false, "")

@@ -213,37 +213,13 @@ func teamworkJobLimit(maxJobs int) int {
 // registerTeamworkTools 注册 leader 编排面（RegisterBuiltins 内调用；未装配 backend
 // 时注册面为空——没有后端就不摆出一族永远报错的工具）。
 //
-// 工具集：team_plan / team_dispatch / team_join / team_milestone / team_close（整队收口，
-// 唯一的回收点）+ team_context（成员上下文只读面）+ jobs_manage（框架通用管理面）。
+// 工具集（M8 起只有 Goal 计划面 + Subagent 执行面）：goal_plan / goal_close（整队收口，
+// 唯一的回收点）+ subagent_context（成员上下文只读面）+ jobs_manage（框架通用管理面）。
 func (r *Runtime) registerTeamworkTools() {
 	if !r.teamworkEnabled() {
 		return
 	}
-	// 工具形状（名字 / 描述 / schema）在团队域 [`teamwork.tool_shapes.go`](../../multiagent/teamwork/README.md)：
-	// 本层只做注册（P21-21），与 `RegisterReviewFilesTool` 同款形状。
-	r.RegisterTool(teamwork.TeamPlanToolName, teamwork.TeamPlanDescription(), teamwork.TeamPlanSchema(), r.teamPlanHandler)
-	r.RegisterTool(teamwork.TeamDispatchToolName, teamwork.TeamDispatchDescription(), teamwork.TeamDispatchSchema(), r.teamDispatchHandler)
-	r.RegisterTool(teamwork.TeamJoinToolName, teamwork.TeamJoinDescription(), teamwork.TeamJoinSchema(), r.teamJoinHandler)
-	r.RegisterTool(teamwork.TeamMilestoneToolName, teamwork.TeamMilestoneDescription(), teamwork.TeamMilestoneSchema(), r.teamMilestoneHandler)
-	// team_close：整队**收口**的唯一入口：作业回收、现场拆除、会话内容清空都落在这一处
-	// （唯一的回收实现 = coordinator.closeStepsLocked + releaseAllItems；逐人退场那条
-	// 口径已整条删除，2026-10-06）。
-	r.RegisterTool(teamwork.TeamCloseToolName, teamwork.TeamCloseDescription(), teamwork.TeamCloseSchema(), r.teamCloseHandler)
-	// team_context：成员工作上下文**读面**（要求③）。它只读、且正文走非消费读法
-	// （Manager.Peek），因此与其余 team_* 工具不同：调用它不会改变任何事实。
-	r.RegisterTool(teamwork.TeamContextToolName, teamwork.TeamContextDescription(), teamwork.TeamContextSchema(), r.teamworkContextHandler)
-	// Work Item 口径的 leader 工具面（2026-10-03）：排活（按里程碑）/ 调整未开始项 /
-	// 验收通过 / 判失败 / 中断恢复 / 读工作项。
-	r.RegisterTool(teamwork.TeamWorkToolName, teamwork.TeamWorkDescription(), teamwork.TeamWorkSchema(), r.teamWorkHandler)
-	r.RegisterTool(teamwork.TeamItemToolName, teamwork.TeamItemDescription(), teamwork.TeamItemSchema(), r.teamItemHandler)
-	r.RegisterTool(teamwork.TeamAcceptToolName, teamwork.TeamAcceptDescription(), teamwork.TeamAcceptSchema(), r.teamAcceptHandler)
-	r.RegisterTool(teamwork.TeamFailToolName, teamwork.TeamFailDescription(), teamwork.TeamFailSchema(), r.teamFailHandler)
-	r.RegisterTool(teamwork.TeamRecoverToolName, teamwork.TeamRecoverDescription(), teamwork.TeamRecoverSchema(), r.teamRecoverHandler)
-	r.RegisterTool(teamwork.TeamItemsToolName, teamwork.TeamItemsDescription(), teamwork.TeamItemsSchema(), r.teamItemsHandler)
-	// team_message 只是调用统一 ConversationSession.Chat 的工具壳：窗口必须是
-	// role + item 定位到的 WorkItem Session，不改变 WorkItem 状态，也不创建新的
-	// 对话运行时。
-	r.RegisterTool(teamwork.TeamMessageToolName, teamwork.TeamMessageDescription(), teamwork.TeamMessageSchema(), r.teamMessageHandler)
+	r.registerUnifiedGoalSubagentTools()
 	// jobs_manage：框架通用管理工具（jobs/builtin）。簇属按 seelex 的路由组表声明，
 	// 与 bash_bg/bg_manage 同组（它就是对作业面的读/写/销项）。
 	r.teamworkMu.Lock()

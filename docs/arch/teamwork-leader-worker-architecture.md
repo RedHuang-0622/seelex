@@ -1,5 +1,8 @@
 # Teamwork 目标架构：leader + 异步 worker（子进程工具调用范式）
 
+> [!NOTE]
+> **演进口径（2026-11-23 `teammate2subagent-refactor`）**：本文记录的「里程碑屏障 + WorkItem DAG + 异步作业」核心机制已落地并演进为统一口径——**Goal 成为长任务唯一聚合根**（`$teamwork` Skill 已删除并吸收进 `$goal`）；执行单元统一为**强制跨进程 Subagent**（`Persistence: ephemeral | bound`），派发时由 `agents/` 下的 Agent Profile 装配能力包；规范工具名迁移为 `goal_*` + `subagent_*`（旧 `team_*` 保留一版兼容别名）；`teammate` 词表退役，保留给未来的 Worker Agent。详见 [`docs/2026-11-23-teammate2subagent-refactor/plan.md`](../2026-11-23-teammate2subagent-refactor/plan.md)。
+
 > **用途**：把 Agent Team（teamwork）从「席位同步轮转」重构为「**leader 异步调度 worker**」的**详细设计 + 里程碑**，
 > 作为下一会话（含 Seele 框架侧）的实现输入。
 >

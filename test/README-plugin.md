@@ -36,7 +36,7 @@
 - `func TestResolveCuratedReadMissIsExplicitButNotAStartupWarning(t *testing.T)` — TestResolveCuratedReadMissIsExplicitButNotAStartupWarning 钉住 2026-10-05 重排后的口径：
 - `func TestResolveCuratedReadToleratesLocalPluginDrift(t *testing.T)` — TestResolveCuratedReadToleratesLocalPluginDrift 钉住"使用者自己改插件不该被自己的 app 警告"：
 - `func installedNames(plugins []plugin.Plugin) []string` — installedNames 把加载出来的插件渲染成名字清单（与 startup.ResolveCuratedRead 内部同一口径）。
-- `func TestPluginRootReadingIsSharedAndReachesTheUIFace(t *testing.T)` — TestPluginRootReadingIsSharedAndReachesTheUIFace 钉住 B 的两半：
+- `func TestPluginRootReadingIsSharedAndGeneratedOnce(t *testing.T)` — TestPluginRootReadingIsSharedAndGeneratedOnce 钉住根读数共享与生成唯一性（原"进 UI 面"判据随 mono 产物退役 2026-11-21 删除）：
 - `func curatedFixtureYAML(installed ...string) string`
 - `func curatedFixtureYAMLWithRoadmap(installed []string, roadmap string) string` — curatedFixtureYAMLWithRoadmap 生成一份**合法**的精选目录：entries 与 installed 一一对应，
 - `func writeCuratedRootPlugin(t *testing.T, root, name string)` — writeCuratedRootPlugin 在根下造一个真实可加载的插件（manifest 三件套：目录 + plugin.md）。
@@ -79,6 +79,7 @@
 ### tool_meta_declaration_test.go
 
 - `func TestEveryRegisteredToolDeclaresGroups(t *testing.T)` — TestEveryRegisteredToolDeclaresGroups 是打点 K-0 的判据（TC-K0-1）：
+- `func TestEveryRegisteredToolHasDecl(t *testing.T)` — TestEveryRegisteredToolHasDecl 是权限 v2（S1）的判据：
 - `func scanToolRegistrations(t *testing.T, root string) (map[string]string, []string, int)` — scanToolRegistrations 扫描仓库源码里的工具注册点，返回
 - `func constStringsOf(file *ast.File) map[string]string` — constStringsOf 收集文件里的包级字符串常量（`Name = "value"`），供解析
 - `func registrationAliases(file *ast.File) map[string]bool` — registrationAliases 收集"注册面的局部别名"：任何被赋值为 `<…>.RegisterTool`

@@ -435,6 +435,9 @@ func newTeamworkSmokeAt(t *testing.T, provider *teamworkSmokeProvider, tempDir s
 			}
 			planStore := seeteamwork.NewPlanStore(repo)
 			planStoreForProbe, keyForForProbe = planStore, keyFor
+			// M3 可见性门禁：goal_* 计划面只在 Goal active 时可见。本冒烟验的是
+			// teamwork 编排链，因此按"$goal 已激活"装配可见性（与 fork 系用例同款）。
+			runtime.SetRuntimeVisibilityProjection(assemble.RuntimeVisibilityProjection{GoalSkillActive: true})
 			return runtime.SetTeamworkBackend(assemble.TeamworkBackend{
 				Store:        planStore,
 				Boards:       boards,
@@ -736,7 +739,7 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 	for _, tool := range smoke.harness.runtime.VisibleTools(ctx) {
 		visible[tool.Name] = true
 	}
-	for _, name := range []string{"team_plan", "team_work", "team_dispatch", "team_accept", "team_fail", "team_items", "team_context", "jobs_manage"} {
+	for _, name := range []string{"goal_begin", "goal_done", "team_dispatch", "team_accept", "team_fail", "team_items", "team_context", "jobs_manage"} {
 		if !visible[name] {
 			t.Fatalf("P1 断言失败：注入 teamwork 后工具面缺少 %s（可见工具：%v）", name, visible)
 		}
@@ -744,7 +747,7 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 	if smoke.harness.runtime.TeamworkJobEvents() == nil {
 		t.Fatal("P1 断言失败：teammate 作业信号口缺失（做完自动返回这条链永远不醒）")
 	}
-	smoke.report.add("P1 编排面装配", "team_* 9 件在面 · teammate 作业信号口在")
+	smoke.report.add("P1 编排面装配", "goal/subagent 编排面在面 · teammate 作业信号口在")
 
 	// ── P0：会话 + 项目工作区（必须是真 git 仓库：worktree 跳才验得到）────────
 	root := initSmokeGitRepo(t)

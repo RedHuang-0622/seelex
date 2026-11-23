@@ -95,12 +95,18 @@ const (
 	MethodWorkItemWrite       = "work_item.write"
 	MethodScheduleList        = "schedule.list"
 	MethodScheduleEdit        = "schedule.edit"
+	MethodDotList             = "dot.list"
+	MethodDotEdit             = "dot.edit"
+	MethodDotSessionList      = "dot.session.list"
+	MethodDotSessionContinue  = "dot.session.continue"
+	MethodDotSessionEnd       = "dot.session.end"
+	MethodDotSessionDelete    = "dot.session.delete"
+	MethodDotShare            = "dot.share"
+	MethodDotRevoke           = "dot.revoke"
 	MethodAccountDetails      = "account.details"
 	MethodAccountUpsert       = "account.upsert"
 	MethodAccountDelete       = "account.delete"
 	MethodAccountWindow       = "account.window"
-	MethodSSHUserSpaces       = "ssh.user_spaces"
-	MethodSSHSet              = "ssh.set"
 	MethodSessionFork         = "session.fork"
 	MethodSessionDelete       = "session.delete"
 	MethodSessionArchive      = "session.archive"
@@ -232,12 +238,18 @@ func DriverToBoardMethods() []string {
 		MethodWorkItemWrite,
 		MethodScheduleList,
 		MethodScheduleEdit,
+		MethodDotList,
+		MethodDotEdit,
+		MethodDotSessionList,
+		MethodDotSessionContinue,
+		MethodDotSessionEnd,
+		MethodDotSessionDelete,
+		MethodDotShare,
+		MethodDotRevoke,
 		MethodAccountDetails,
 		MethodAccountUpsert,
 		MethodAccountDelete,
 		MethodAccountWindow,
-		MethodSSHUserSpaces,
-		MethodSSHSet,
 		MethodSessionFork,
 		MethodSessionDelete,
 		MethodSessionArchive,

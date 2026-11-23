@@ -230,7 +230,7 @@ func TestSpecReadThenDeletedAndHashInFirstEvent(t *testing.T) {
 	if err := validateTeammateWiring(&wiring); err != nil {
 		t.Fatalf("validateTeammateWiring: %v", err)
 	}
-	payload := wiring.firstEventPayload()
+	payload := wiring.firstEventPayload(SessiondRoleSubsession, SessiondKindTeammate)
 	if payload["spec_hash"] != wantHash {
 		t.Fatalf("会话首事件缺 spec_hash：%v", payload)
 	}

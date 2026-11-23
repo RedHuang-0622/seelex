@@ -73,6 +73,7 @@ mcp_servers: []
 		t.Fatalf("NewRuntime: %v", err)
 	}
 	defer runtime.Shutdown()
+	allowAllToolCalls(runtime)
 	skills := boot.InitSkillSystem()
 	plugins, _, err := boot.InitPluginSystem(runtime, skills, launchFlags.PluginsPaths)
 	if err != nil {

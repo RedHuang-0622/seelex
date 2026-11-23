@@ -1,14 +1,14 @@
 package test
 
 // driver_rest_faces_test.go —— wi-m4-rest-faces 的机器判据：account / local / subagent / goal /
-// media / ssh 六面（十格）的**三处对照**（端口声明 / 板侧 handler / 线上方法）必须与事实同源。
+// media 五面（九格）的**三处对照**（端口声明 / 板侧 handler / 线上方法）必须与事实同源。
 //
 // 台账在 `driver/hubclient/rest_faces.go`（带类型，不给判据留散文），这份用例把台账逐格钉在
 // 一条真管道上（真板 `boot.RunHub` + 命名管道 + 真 `hubclient`），**三个方向都判**：
 //
 //	线上有的（`Subagents`）  → 契约里有方法、板子 `hello.implemented` 自报会做、客户端真有承载
 //	                          实现（`(*Client).SubagentList`），少一处就红；真往返与负向在下一条用例；
-//	mono 专有的（Accounts / Goals / ComposerMedia / SessionSSH）→ 契约里没有、客户端本地就拒
+//	mono 专有的（Accounts / Goals / ComposerMedia）→ 契约里没有、客户端本地就拒
 //	                          （帧不出门 = 没摆空壳）、板子自报能力表里没有、原始帧真发过去被
 //	                          UNKNOWN_METHOD 明确拒绝且连接不死；
 //	永不过界的（local 四格 + SubagentInspector）→ 与上一类同一套五件事，但**结论不同**：
@@ -63,7 +63,7 @@ func restFaceGradeRows(t *testing.T) map[reflect.Type]portLedgerRow {
 	return rows
 }
 
-// TestRestFacesThreePlaces —— 六面十格逐格的三处对照。
+// TestRestFacesThreePlaces —— 五面九格逐格的三处对照。
 func TestRestFacesThreePlaces(t *testing.T) {
 	client, pipePath, stateDir := startDriverBoard(t)
 	ctx := context.Background()
@@ -79,8 +79,8 @@ func TestRestFacesThreePlaces(t *testing.T) {
 	clientType := reflect.TypeOf(client)
 
 	faces := hubclient.RestFaces()
-	if len(faces) != 10 {
-		t.Fatalf("台账应有 10 格（account 1 + local 4 + subagent 2 + goal 1 + media 1 + ssh 1），实得 %d 格", len(faces))
+	if len(faces) != 9 {
+		t.Fatalf("台账应有 9 格（account 1 + local 4 + subagent 2 + goal 1 + media 1），实得 %d 格", len(faces))
 	}
 
 	grades := restFaceGradeRows(t)
@@ -228,7 +228,7 @@ func TestRestFacesThreePlaces(t *testing.T) {
 
 	// 六面一个都不许漏：面数、每面格数、三类各几格，全部逐条报出来（复核按这行对账）。
 	wantAreas := map[string]int{
-		"account": 1, "local": 4, "subagent": 2, "goal": 1, "media": 1, "ssh": 1,
+		"account": 1, "local": 4, "subagent": 2, "goal": 1, "media": 1,
 	}
 	for area, want := range wantAreas {
 		if got := areaCount[area]; got != want {
@@ -236,9 +236,9 @@ func TestRestFacesThreePlaces(t *testing.T) {
 		}
 	}
 	if len(areaCount) != len(wantAreas) {
-		t.Fatalf("台账出现了 %d 个面（%v），工作项只有 6 面", len(areaCount), areaCount)
+		t.Fatalf("台账出现了 %d 个面（%v），工作项只有 5 面", len(areaCount), areaCount)
 	}
-	t.Logf("六面十格：online=%d / mono_only=%d / edge=%d；按面 %v",
+	t.Logf("五面九格：online=%d / mono_only=%d / edge=%d；按面 %v",
 		stateCount[hubclient.RestFaceOnline], stateCount[hubclient.RestFaceMonoOnly],
 		stateCount[hubclient.RestFaceEdge], areaCount)
 

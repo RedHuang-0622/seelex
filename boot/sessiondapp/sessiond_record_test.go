@@ -270,8 +270,8 @@ func TestSubsessionRecordWritesRunningThenDone(t *testing.T) {
 	if stamp.PID != os.Getpid() {
 		t.Fatalf("Subsession.PID = %d，want 本进程 %d", stamp.PID, os.Getpid())
 	}
-	if stamp.Role != recordRoleName || stamp.Kind != SessiondKindTeammate {
-		t.Fatalf("Subsession.Role/Kind = %q/%q，want %q/%q", stamp.Role, stamp.Kind, recordRoleName, SessiondKindTeammate)
+	if stamp.Role != recordRoleName || stamp.Kind != SessiondKindSubagent {
+		t.Fatalf("Subsession.Role/Kind = %q/%q，want %q/%q", stamp.Role, stamp.Kind, recordRoleName, SessiondKindSubagent)
 	}
 	if stamp.ParentUPID != rig.parent.Key() {
 		t.Fatalf("Subsession.ParentUPID = %q，want 逐字等于父宿主 UPID.Key() = %q", stamp.ParentUPID, rig.parent.Key())
@@ -508,7 +508,7 @@ func TestRealSubsessionProcessWritesItsOwnRecord(t *testing.T) {
 	if decoded.SessionID != childSession || decoded.MainSessionID != recordParentSession {
 		t.Fatalf("会话坐标不对：session=%q main=%q", decoded.SessionID, decoded.MainSessionID)
 	}
-	if decoded.Subsession.Role != recordRoleName || decoded.Subsession.Kind != SessiondKindTeammate {
+	if decoded.Subsession.Role != recordRoleName || decoded.Subsession.Kind != SessiondKindSubagent {
 		t.Fatalf("Subsession.Role/Kind = %q/%q", decoded.Subsession.Role, decoded.Subsession.Kind)
 	}
 	if decoded.Subsession.ParentUPID != parent.Key() {

@@ -399,22 +399,13 @@ Admin 账号 CRUD、余额、账号切换和逐账号窗口已迁到
 剩余视图投影 helper；containment 判据在领域包内只有一份，
 查询不进入共享写锁。
 
-Session SSH（AP-064 首个切片）由 `service_assembler_session.go` 内的组合阶段
-集中：可选会话状态端口解析、所属项目环境表读取、放权集合子集校验和固定环境
-不可变规则。`validateAllowedEnvs` 仍是唯一纯判据；三个旧入口只保留一行转发。
-
 Role Account（AP-065 首个切片）由 `service_assembler_applications.go` 内的
 组合阶段集中：角色账号读取、Runtime 先行热推、持久化失败回滚、
 会话加载恢复和 `AccountRoleVocabulary` 遍历。三个旧入口只保留一行转发。
 
-Role Permission Vector（AP-066 首个切片）由同一文件的
-`rolePermissionApplication` 集中：角色默认向量、会话登记、五层来源解析和单/多角色
-读取。登记优先与显式空集纪律由 `resolveRoleSettings` 单一 helper 持有；五个旧入口
-只保留一行转发。
-
-Role Inheritance / SSH Paths（AP-067 首个切片）由 `roleInheritanceApplication`
-集中：subagent/teammate 默认继承、关闭继承后的角色覆盖、SSH 路径白名单默认/会话
-两个写面以及远端 POSIX 路径规范化。Role Permissions 的 14 个旧入口已全部单行化。
+Role Permission Vector（AP-066）与 Role Inheritance（AP-067）两个切片已在权限 v2
+S3c（2026-11-22）删除：角色默认向量、会话登记、五层来源解析与继承 mainagent 不再有
+判定消费者；判定唯一收敛到 `defaultpolicy.Judge`。
 
 Scheduled Task CRUD（AP-068 首个切片）由 `schedulerApplication` 集中：创建/编辑
 共用的默认参数与校验顺序，以及成功后的 runtime 投影刷新。调度器定义校验、Runtime
@@ -496,7 +487,7 @@ Performance Stats（AP-084）先由 assembly 组件集中，AP-089 已迁入
 Role Account / Permission / Inheritance（AP-065～067）的应用判据已迁入
 [`application/policy`](../policy/README.md)。assembly 的
 `Role application` 只保留 Session/Runtime 端口适配与 14 个一行兼容入口；
-五层解析、显式空集优先、运行时账号回滚和 SSH 路径规范化不再有 assembly 副本。
+五层解析、显式空集优先与运行时账号回滚不再有 assembly 副本。
 
 `service_assembler.go` 是唯一组合根，负责装配 prompt、context、task-context、session、history-safety、view 和 input 组件。组件共享同一份受锁保护的状态，但行为通过窄组件端口协作；组件不得持有完整 `*Service`。聊天执行、会话切换等跨域事务仍由 `Service` 编排，单域规则由对应组件实现；工作区用例（创建/绑定/解绑、当前工作区读面与投影收集）已归位 [`application/workspace/switch`](../workspace/switch/README.md)，视图投影写面仍由本包持有。
 
@@ -527,7 +518,7 @@ Role Account / Permission / Inheritance（AP-065～067）的应用判据已迁�
 | [README-subagent.md](README-subagent.md) | 子代理生产代码 | 子代理投影 |
 | [README-goal.md](README-goal.md) | `goal_*.go` | goal 域协调器/门面用例与「goal 上线即装配 TL 团队」接线回归 |
 | [README-agentteam.md](README-agentteam.md) | `contract/role_sessions.go` | **角色会话端口**（RoleSessionID 派生、角色 draft/floor 透传）；Agent Team 装配面**已退场（2026-10-12 J-1a）**。纯基座部分已于 M5-R8b 归位 `backend/multiagent/team/` |
-| [README-permission.md](README-permission.md) | `Role application` | 角色默认/会话覆盖、继承与 SSH 路径白名单 |
+| [README-permission.md](README-permission.md) | `Role application` | 角色默认/会话覆盖与继承 |
 | [README-composer.md](README-composer.md) | `composer_*.go` | 输入草稿合成器的持久化与工作区绑定 |
 | [README-archive.md](README-archive.md) | `archive_*.go` | 会话归档与收尾语义 |
 | [README-misc.md](README-misc.md) | 显式名单（aliases/completion/compressed/diagnostics/fault-guard/limits/perf/snapshot-budget/runtime/workspace/race） | 基础与杂项 |
@@ -819,38 +810,27 @@ Application 只做窄转发，不实现 sequencer、floor、draft 删除或 comp
 `store.*` 类型；DTO ↔ 存储映射是 `internal/host.SessionPort` 的
 职责。边界回归见 `e2e/dto_boundary_test.go`。
 
-## 角色设置与权限向量恢复
+## 角色默认账号恢复
 
-`application/assembly/Role application` 是「会话级角色权限登记」的应用层读取面：
-`RestoreRolePermissions`（会话加载点的整会话恢复）、`RolePermissionVector`（单角色
-生效向量）与 `SetRolePermissionVector`（写入，空集 = 显式不给）三条。判据只有一份
-（`contract/dto` 的 `ResolvePermissionVector` / `ResolveRoleSettings`，五级来源
-`user_allow > agent_dispatch > session_default > role_default > global_default`），事实源只有一处
-（存储层的会话级登记格，键 `(sessionID, role)`）；本包**不缓存第二份向量**、也**不把
-解析结果写回盘**。
+`application/assembly/Role application` 现在只承载「角色默认账号」：`RoleAccount` /
+`SetRoleAccount`（写入前推到运行时，落盘失败回滚）与 `RestoreRoleAccounts`（会话
+加载时把保存值推回运行时）。事实源只有一处（`store/role` 的项目级记录，键
+`(sessionID, role)`）；本包**不缓存第二份**。
 
-登记能力与五层来源都是会话端口上的**可选**能力（`rolePermissionPort` /
-`rolePermissionLayerPort`，类型断言发现；生产装配在
-`internal/host/sessionadapter/role_permission_port.go`）。未装配时显式返回
-`ErrRolePermissionsUnavailable`，不静默给空权限。会话加载处
-（`service_assembler.go`）对会话自持角色（权责表 root 主体）调一次恢复：作用是让装配
-缺口与坏配置在加载时暴露、并把该会话的登记格热起来；CLI/headless 一类未装配登记能力的
-宿主不因此启动失败。
+权限 v2 S3c（2026-11-22）删除了本节原来的 `RestoreRolePermissions` /
+`RolePermissionVector` / `SetRolePermissionVector`、五层来源
+（`rolePermissionPort` / `rolePermissionLayerPort`）与 `RoleInheritMainAgent`：
+判定唯一收敛到 `defaultpolicy.Judge`（工具声明 + 两旋钮 + 被委派面 mandate），
+角色级权限向量不再有判定消费者。
 
-角色默认账号与权限默认共用项目级角色权限记录，但字段互不覆盖。
 `roleAccountApplication.SetRoleAccount` 先经运行时校验账号属于该角色，再落盘并
-立即更新账号路由；`RestoreRoleAccounts` 在会话加载时把保存值推回运行时。团队 worker 回合以
-`SceneScope.Role=teammate` 进入账号选择，因此 `accounts.yaml` 的 teammate 账号
-不会被主 agent 账号抢占。
+立即更新账号路由；`RestoreRoleAccounts` 在会话加载时把保存值推回运行时。团队 worker
+回合以 `SceneScope.Role=teammate` 进入账号选择，因此 `accounts.yaml` 的 teammate
+账号不会被主 agent 账号抢占。
 
-`RoleInheritMainAgent` / `SetRoleInheritMainAgent` 只作用于 subagent 与 teammate；
-未显式设置时二者默认继承 mainagent。继承同时覆盖权限向量与 `ssh` 能力下的路径
-白名单；关闭继承后才使用角色自己的 `DefaultVector` 与 `SSHUserSpaces`。
-`RoleSSHUserSpaces` / `SetRoleSSHUserSpaces` 在应用层归一并拒绝相对路径、`/`、
-超量或空条目，存储层保持原字节。SSH 只有一枚能力，路径白名单不是独立权限。
 账户的增删改查由 `service_admin_application.go` 编排并转发到可选
-`AccountAdminPort`，`Account administration application` 只保留兼容转发；账户本身没有独立
-权限向量。
+`AccountAdminPort`，`Account administration application` 只保留兼容转发。
+
 
 `task_context` 的消息生产者给 `user` 行写 `role_name=user`、给
 `assistant/tool` 行写 `role_name=main`、给 `system`/internal 状态材料写

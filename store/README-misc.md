@@ -360,24 +360,14 @@
 - `func TestRetiredChannelsAbsentAfterFullCommit(t *testing.T)` — TestRetiredChannelsAbsentAfterFullCommit 对应 T-DP-01/T-DP-02/T-DP-03
 - `func dirNames(t *testing.T, root string) []string`
 
-### role_account_test.go
-
-- `func TestRoleAccountPersistsWithPermissionDefault(t *testing.T)`
-- `func TestRoleInheritanceAndUserSpacesShareRecordWithoutErasingVector(t *testing.T)`
-- `func TestPermissionVectorUpdatePreservesRoleRecordFields(t *testing.T)`
-- `func TestSessionSSHPathsOverrideDefaultAndSurviveVectorUpdate(t *testing.T)`
-
 ### role_permission_test.go
 
 - `func newRolePermissionStore(router *Router) *storerole.PermissionStore`
 - `func openRolePermissionRouter(t *testing.T) *Router`
-- `func rolePermissionFileOnDisk(t *testing.T, router *Router) string` — rolePermissionFileOnDisk 找项目级角色权限文件（项目目录名带 hash 前缀）。
-- `func TestRolePermissionStoreRoundTrip(t *testing.T)`
-- `func TestRolePermissionExplicitEmptyVectorIsNotMissing(t *testing.T)`
-- `func TestRolePermissionDropScopes(t *testing.T)`
-- `func TestRolePermissionConcurrentRoleWritesDoNotLoseUpdates(t *testing.T)` — TestRolePermissionConcurrentRoleWritesDoNotLoseUpdates 是本文件的核心并发用例：
-- `func TestRolePermissionRejectsEmptyCoordinates(t *testing.T)`
-- `func TestRolePermissionStoreWithoutRouter(t *testing.T)` — TestRolePermissionStoreWithoutRouter 钉住"没装配存储就别假装成功"。
+- `func TestRoleAccountStoreRoundTrip(t *testing.T)`
+- `func TestRoleAccountConcurrentWritesDoNotLoseUpdates(t *testing.T)`
+- `func TestRoleAccountRejectsEmptyCoordinates(t *testing.T)`
+- `func TestRoleAccountStoreWithoutRouter(t *testing.T)` — TestRoleAccountStoreWithoutRouter 钉住"没装配存储就别假装成功"。
 
 ### role_snapshot_teammate_repro_test.go
 

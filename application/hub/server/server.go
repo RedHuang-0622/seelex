@@ -108,6 +108,12 @@ type Options struct {
 	// 删除不走唤醒）。nil = 无 store 装配，session.delete 对休眠会话回
 	// HOST_UNREACHABLE（与旧行为一致）。
 	SessionDataDeleter apphub.SessionDataDeleter
+	// Dots 是 Dot 注册表的板侧窄端口（v26；boot/hubapp 用 store/dot 装配）。
+	// nil = 未装配：dot.list/dot.edit 显式回 METHOD_NOT_IMPLEMENTED。
+	Dots apphub.DotRegistry
+	// DotPointers 是 Dot 任务会话指针与管辖权的板侧窄端口（v29；boot/hubapp 装配）。
+	// nil = 未装配：dot.session.* 与 dot.share/revoke 显式回 CAPABILITY_MISSING。
+	DotPointers apphub.DotSessionPointers
 	// ManageFrontendLifecycle enables hub-owned frontend close/kill and the
 	// sessiond -> frontend -> hub global shutdown order.
 	ManageFrontendLifecycle bool

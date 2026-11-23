@@ -6,7 +6,11 @@ const INCREMENTAL_KINDS = new Set([
   "teammate.tool.started", "teammate.tool.completed",
   "chat.changed", "runtime.changed", "board.changed", "task.changed",
   "interaction.opened", "interaction.closed", "team.changed", "compaction.progress",
-  "turn.started", "item.delta", "error"
+  "turn.started", "item.delta", "error",
+  // dot.send（v26）：master 的 IM 发送面（im_send 工具发布、im 驱动消费）。
+  // GUI 不消费它的内容——登记为透传增量是让它**不触发整份刷新**（未知 kind
+  // 会走 refreshResult，master 每发一条 IM 消息 GUI 就全量重拉一次）。
+  "dot.send"
 ]);
 
 // PROCESS_KINDS 是进程级事件（G2/M2）：不带会话归属（session_id 必空），
@@ -207,7 +211,10 @@ function applyIncremental(snapshot, event, payload, stats = {}) {
   case "subagent.tool.completed":
     return applySubagentToolEvent(snapshot, payload);
   case "teammate.tool.started":
-  case "teammate.tool.completed":
+    case "dot.send":
+    // master 的 IM 发送面（v26）：载荷不进快照，GUI 只透传（见 INCREMENTAL_KINDS 注释）。
+    return true;
+case "teammate.tool.completed":
     // 员工回合的工具活动（subagent.tool.* 的员工侧对称面）：**不进快照**——员工的权威
     // 记录在角色会话里（AgentTeamRoleSnapshot 是读面），这条只送"它刚动了"这一件事。
     // 因此 reducer 只校验形状并透传载荷，由应用层把它并进员工详情的实时区。

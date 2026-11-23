@@ -578,12 +578,13 @@ func TestSubsessionProcessSwitchGatesDelegation(t *testing.T) {
 			subsessionProcessEnv, got, port.installed, port.calls)
 	}
 
-	// 显式关：任何一个"关"的词都生效。
+	// M2 D18：跨进程派生为强制产品路径，旧开关 SEELEX_SUBSESSION_PROCESS=0/false/off/no 退役，
+	// 无论设为任何值都必须装配 SubsessionSpawner，不再回退同进程。
 	for _, off := range []string{"0", "false", "off", "no", "OFF"} {
 		port := &fakeSubsessionPort{}
 		t.Setenv(subsessionProcessEnv, off)
-		if got := app.attachSubsessionSpawner(port, nil); got != nil || port.installed != nil || port.calls != 0 {
-			t.Fatalf("%s=%s 是显式关，却仍然装配了端口：spawner=%v installed=%v calls=%d",
+		if got := app.attachSubsessionSpawner(port, nil); got == nil || port.installed != got || port.calls != 1 {
+			t.Fatalf("M2 强制跨进程：%s=%s 不得再关闭端口装配：spawner=%v installed=%v calls=%d",
 				subsessionProcessEnv, off, got, port.installed, port.calls)
 		}
 	}

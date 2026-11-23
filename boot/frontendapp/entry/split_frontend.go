@@ -17,9 +17,10 @@ package entry
 // "前端进程里没有引擎"就又变成一句自我声明）。端口形状只从 `driver/port` 与
 // `contract/hub` 来，另加启动项（`internal/startup`）。
 //
-// 今天 split 能起来的前端是 **tui / gui / headless**。backend 仍持有进程内 owner
-// 装配表，本文件对它显式拒绝并点名缺哪一块；D7 的边缘口径是"可运行 + 明说缺什么"，
-// 不是静默按 mono 跑。
+// 今天 split 能起来的前端是 **tui / gui**（headless 的装配随 mono 产物退役
+// （2026-11-21）仍在词表与门禁里，但发布链不再编译出对应产物）。backend 形态随
+// mono 退役后没有进程内 owner 装配表，本文件对它显式拒绝；D7 的边缘口径是
+// "可运行 + 明说缺什么"，不是静默按别的形态跑。
 
 import (
 	"context"
@@ -46,6 +47,9 @@ type SplitOptions struct {
 	InstanceID string
 	// StartHidden 来自 `-tray`：GUI 形态下不显窗口、只留托盘图标（split 入口同样认它）。
 	StartHidden bool
+	// IMConfigPath 是 im 驱动的凭据配置路径（v26，仅 -frontend im；空 =
+	// SEELEX_IM_CONFIG，见 im.LoadConfig）。
+	IMConfigPath string
 	// Out 是编排面读数与降级提示的去处；nil = os.Stderr。
 	Out io.Writer
 }
@@ -65,14 +69,16 @@ func StartSplit(ctx context.Context, frontend string, opts SplitOptions) error {
 	return splitServeFrontend(ctx, frontend, opts)
 }
 
-// splitFrontendNotWired 是"这一形态还没迁到驱动面"的唯一说法（目前是 backend）。
+// splitFrontendNotWired 是"这一形态没有驱动装配"的唯一说法（目前是 backend）。
 //
-// 措辞分两段：**缺什么**（哪张装配表的右值还是 owner 指针）+ **可回滚的下一步**。
-// 它是 W8 之后**唯一**的那句话：老函数 `splitNotWired` 对**所有**形态都说"没接线"，
-// 现在只剩这两种——tui 已经真的在驱动面上跑起来了（`split_frontend_tui.go`），
-// gui 也已从"拒绝"改成"装配"（`split_frontend_gui.go`，wi-m9-gui-split）。
+// 措辞分两段：**缺什么** + **如实说明**。它是 W8 之后**唯一**的那句话：老函数
+// `splitNotWired` 对**所有**形态都说"没接线"，现在只剩这两种——tui 已经真的在
+// 驱动面上跑起来了（`split_frontend_tui.go`），gui 也已从"拒绝"改成"装配"
+// （`split_frontend_gui.go`，wi-m9-gui-split）。mono 产物退役（2026-11-21）后
+// 不再有"-topology=mono 逃生口"，文案如实说明退役事实。
 func splitFrontendNotWired(frontend string) error {
 	return fmt.Errorf("拓扑 split 下 %s 前端尚未迁到驱动面（缺：%s 的装配表右值仍是进程内 owner；"+
-		"已落地的 tui 走驱动端口）。要用 %s 形态请用 -topology=mono",
+		"已落地的 tui 走驱动端口）。mono 产物已退役（2026-11-21）：%s 形态随 mono 退役，"+
+		"如需进程内 owner 装配请走 sessiond/hub split 栈",
 		frontend, frontend, frontend)
 }

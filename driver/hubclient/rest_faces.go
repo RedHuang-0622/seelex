@@ -20,7 +20,6 @@ package hubclient
 //	| `SubagentInspector`(2) | `driver/port/subagent_inspect.go` | Detail 走 `handleExecutionSubagentDetail`（v25）；ClearTree 无（也不该有） | `execution.subagent_detail`（v25，Live 子集）；`execution.subagent_clear` 永不会有 | Detail 经窄面 `SubagentDetailReader` **实现**（`subagent.go`）；ClearTree 无 | **部分上线**（Live/LiveIface 口径；清理写面永不过界） |
 //	| `Goals`(2) | `driver/port/goal.go` | 无 | 无（plan 留 `goal.{pause,continue}`） | 无 | **mono 专有，待 W4** |
 //	| `ComposerMedia`(4) | `driver/port/media.go` | `media.*` | `media.{attach,resolve,read}` | **MediaActions 实现** | **三格已上线；MediaFilePath 永不过界** |
-//	| `SessionSSH`(3) | `driver/port/ssh.go` | `ssh.user_spaces/set` | `ssh.{user_spaces,set}` | 实现本接口 | 已上线（只含非秘密状态） |
 //
 // **十格 = 六面**：`local` 那一面在 `driver/port/local.go` 里是**四个**独立接口（Completion /
 // Submitter / Prompts / PerfReader），`subagent` 那一面是**两个**（线上读面 `Subagents` +
@@ -229,20 +228,6 @@ func RestFaces() []RestFace {
 			Debt: "4 格 → 线上 3 条：`MediaFilePath` 不上线（把主机绝对路径下发到另一台设备没有意义，" +
 				"渲染层要的是 `media.read` 的字节，路径不回渲染层）；手机端是主场景，" +
 				"接线必须带大小上限与流式，不许 base64 一把梭",
-		},
-		{
-			Iface:       (*port.SessionSSH)(nil),
-			Name:        "SessionSSH",
-			Area:        "ssh",
-			Owner:       "application/session（SSHApplication）",
-			Unit:        "sshunit",
-			PortMethods: 3,
-			State:       RestFaceOnline,
-			Grade:       "portWired",
-			Online:      []string{"ssh.user_spaces", "ssh.set"},
-			Debt: "受限搬：凭证永不出主机（C9），线上只装白名单与选择结果（`protocol.SessionSSHInfo`）；" +
-				"3 格 → 线上 2 条（State 归 user_spaces 读，SetAllowed/SetEnv 归 set 写）；" +
-				"plan §1 #35 的\"方法\"列记 6 而代码是 3——以代码为准",
 		},
 	}
 }

@@ -15,16 +15,16 @@ import (
 )
 
 // delegationAskTools 是"委派面"工具的**唯一名单**：人类确认发生在"要不要派"
-// 这一步（fork_subagents = 子代理派发；team_plan/team_dispatch = teammate 编排与
-// worker 派发），而不是被委派者执行的每一步。
+// 这一步（fork_subagents = 子代理派发；goal_plan/subagent_dispatch = 计划编排与
+// 子代理派发），而不是被委派者执行的每一步。
 //
 // 名单只有这一份：声明表（decls.go）按它给 `AlwaysAsk: true`（判定实际读这一份），
 // 执行门的委派面测试也读它——委派点必须**在任何档位（含 full）**问人，
 // 因为"全权"是对执行面的授权，不是对"再派一个 agent"的授权。
 var delegationAskTools = []string{
 	"fork_subagents",
-	"team_plan",
-	"team_dispatch",
+	"goal_plan",
+	"subagent_dispatch",
 }
 
 // DelegationAskTools 返回委派面工具名单（稳定顺序的拷贝）。

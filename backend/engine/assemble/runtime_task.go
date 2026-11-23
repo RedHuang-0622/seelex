@@ -146,6 +146,16 @@ func (r *Runtime) SetSessionWorkspace(sessionID, workspaceID string) {
 	r.sessionWorkspacesMu.Unlock()
 }
 
+// sessionWorkspaceID 返回会话绑定的工作区 ID（未绑定 = ""，即"没有项目归属"）。
+func (r *Runtime) sessionWorkspaceID(sessionID string) string {
+	if r == nil || sessionID == "" {
+		return ""
+	}
+	r.sessionWorkspacesMu.RLock()
+	defer r.sessionWorkspacesMu.RUnlock()
+	return r.sessionWorkspaces[sessionID]
+}
+
 // forgetSessionWorkspaces 回收若干会话的 workspace 键（角色会话释放时用；
 // 键是派生执行面的一部分，不随会话消失就会把下一次开会话指到旧主会话的项目）。
 func (r *Runtime) forgetSessionWorkspaces(sessionIDs []string) {

@@ -106,7 +106,7 @@ func TestNodeCharterBlock(t *testing.T) {
 	for _, want := range []string{
 		"# Role", "# Context", "# Task", "# Investigation", "# Constraints", "# Verification",
 		"git add -A && git commit", "git rebase", "禁止 merge", "seelex/inspect",
-		"工作强度评估", "fork_subagents", // 强度预判 → 可再开子代理
+		"单层派发边界", "fork_subagents", // 单层边界 → 不得再派
 		"不修改/新增任何测试文件",
 	} {
 		if !strings.Contains(found, want) {

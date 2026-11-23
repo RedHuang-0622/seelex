@@ -121,17 +121,10 @@ func (port Port) adapt(item workspace.Info) model.WorkspaceInfo {
 		RootPath:  item.RootPath,
 		GitRemote: item.GitRemote,
 	}
-	if item.SSH != nil {
-		out.SSH = &model.WorkspaceSSHInfo{
-			Host: item.SSH.Host, Port: item.SSH.Port, User: item.SSH.User,
-			RemoteRoot: item.SSH.RemoteRoot,
-		}
-	}
 	if item.Git != nil {
 		out.Git = &model.WorkspaceGitInfo{Username: item.Git.Username, Kind: item.Git.Kind}
 	}
 	if conn, err := port.Repo.Connection(item.ID); err == nil {
-		out.SSHPasswordSet = conn.SSHPass
 		out.GitPasswordSet = conn.GitPass
 	}
 	return out
@@ -147,21 +140,8 @@ func (port Port) WorkspaceConnection(id string) (model.WorkspaceConnection, erro
 
 func (port Port) SetWorkspaceConnection(id string, change model.WorkspaceConnectionChange) (model.WorkspaceConnection, error) {
 	update := workspace.ConnectionUpdate{}
-	if change.SSH != nil {
-		update.SSH = &workspace.SSHEndpoint{
-			Host: change.SSH.Host, Port: change.SSH.Port, User: change.SSH.User,
-			RemoteRoot: change.SSH.RemoteRoot,
-		}
-	}
 	if change.Git != nil {
 		update.Git = &workspace.GitAccess{Username: change.Git.Username, Kind: change.Git.Kind}
-	}
-	if change.ClearSSHPassword {
-		empty := ""
-		update.SSHPassword = &empty
-	} else if change.SSHPassword != "" {
-		password := change.SSHPassword
-		update.SSHPassword = &password
 	}
 	if change.ClearGitPassword {
 		empty := ""
@@ -178,13 +158,7 @@ func (port Port) SetWorkspaceConnection(id string, change model.WorkspaceConnect
 }
 
 func adaptConnection(conn workspace.Connection) model.WorkspaceConnection {
-	out := model.WorkspaceConnection{SSHPasswordSet: conn.SSHPass, GitPasswordSet: conn.GitPass}
-	if conn.SSH != nil {
-		out.SSH = &model.WorkspaceSSHInfo{
-			Host: conn.SSH.Host, Port: conn.SSH.Port, User: conn.SSH.User,
-			RemoteRoot: conn.SSH.RemoteRoot,
-		}
-	}
+	out := model.WorkspaceConnection{GitPasswordSet: conn.GitPass}
 	if conn.Git != nil {
 		out.Git = &model.WorkspaceGitInfo{Username: conn.Git.Username, Kind: conn.Git.Kind}
 	}

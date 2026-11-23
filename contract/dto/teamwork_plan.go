@@ -8,6 +8,7 @@ import "strings"
 // DependsOn DAG。字段与 JSON tag 是既有持久化格式，不得在分层迁移中改变。
 type TeamworkPlan struct {
 	TeamID     string              `json:"team_id"`
+	GoalID     string              `json:"goal_id,omitempty"`
 	Version    int                 `json:"version"`
 	Members    []TeamworkMember    `json:"members"`
 	Milestones []TeamworkMilestone `json:"milestones,omitempty"`

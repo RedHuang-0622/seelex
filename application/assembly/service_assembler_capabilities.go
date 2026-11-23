@@ -59,12 +59,6 @@ func (service *Service) assembleAdminApplication(accountWindowPolicy application
 
 func (service *Service) assembleWorkspaceApplication() {
 	service.components.workspaceApplication = applicationworkspace.New(applicationworkspace.Deps{
-		Environment: func() contract.WorkspacePort {
-			if service == nil {
-				return nil
-			}
-			return service.Deps.Workspace
-		},
 		WorkspaceRoot: func() (contract.WorkspacePort, string, error) {
 			if service == nil || service.components.workspace == nil {
 				return nil, "", errors.New("worktree: workspace root port is not assembled")

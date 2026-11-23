@@ -101,7 +101,6 @@ type SessionComponents struct {
 	Lifecycle            *applicationsession.LifecycleApplication
 	Meta                 *applicationsession.MetaApplication
 	Resume               *applicationsession.ResumeApplication
-	SSH                  *applicationsession.SSHApplication
 	Release              *applicationsession.ReleaseApplication
 	HistoryRuntime       *applicationsessionhistory.Runtime
 	Domain               *sessionstate.Domain

@@ -557,23 +557,10 @@ go test ./application/assembly/integration -count=1
 - `func TestDurableQueueReturnsConsumedContentToDraftOnPersistFailure(t *testing.T)` — TestDurableQueueReturnsConsumedContentToDraftOnPersistFailure 快照落盘失败
 - `func TestDurableQueueBackfillVisibleAndDrainedOnNextSubmit(t *testing.T)` — TestDurableQueueBackfillVisibleAndDrainedOnNextSubmit 冷加载恢复的输入
 
-### environment_context_test.go
 
-- `func renderEnvironmentTraceBlock(projectRoot, defaultEnv, currentEnv string, environments []model.WorkspaceEnvironmentInfo) string`
-- `func environmentTraceBlockFor(service *assembly.Service, sessionID string) string`
-- `func TestRenderEnvironmentTraceBlockListsModeAddressAndCurrent(t *testing.T)`
-- `func TestRenderEnvironmentTraceBlockSkipsEmptyTable(t *testing.T)`
-- `func TestRenderEnvironmentTraceBlockWithoutBindingStaysLocal(t *testing.T)`
-- `func TestEnvironmentTraceBlockForUsesProjectAndSessionState(t *testing.T)`
 
 ### environment_helpers_test.go
 
-- `func (workspace *environmentTraceWorkspace) WorkspaceEnvironments(string) ([]model.WorkspaceEnvironmentInfo, string, error)`
-- `func (*environmentTraceWorkspace) SetWorkspaceEnvironment(string, string, model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error)`
-- `func (*environmentTraceWorkspace) DeleteWorkspaceEnvironment(string, string) error`
-- `func (*environmentTraceWorkspace) SetDefaultWorkspaceEnvironment(string, string) error`
-- `func (sessions *environmentTraceSessions) SessionSSHState(sessionID string) (model.SessionSSHInfo, error)`
-- `func (sessions *environmentTraceSessions) SetSessionSSHState(_ string, state model.SessionSSHInfo) error`
 
 ### fakes_test.go
 
@@ -1009,35 +996,11 @@ go test ./application/assembly/integration -count=1
 ### role_permissions_test.go
 
 - `func newRolePermissionFakeSessions() *rolePermissionFakeSessions`
-- `func (fake *rolePermissionFakeSessions) RolePermissionVectors(sessionID string) (map[string][]string, error)`
-- `func (fake *rolePermissionFakeSessions) RolePermissionVector(sessionID, role string) ([]string, bool, error)`
-- `func (fake *rolePermissionFakeSessions) SetRolePermissionVector(sessionID, role string, vector []string) error`
-- `func (fake *rolePermissionFakeSessions) RolePermissionLayers(sessionID, role string) dto.RoleSettingsLayers`
-- `func (fake *rolePermissionFakeSessions) RoleDefaultVectors(sessionID string) (map[string][]string, error)`
-- `func (fake *rolePermissionFakeSessions) RoleDefault(sessionID, role string) ([]string, bool, error)`
-- `func (fake *rolePermissionFakeSessions) SetRoleDefault(sessionID, role string, vector []string) error`
 - `func (fake *rolePermissionFakeSessions) RoleAccount(sessionID, role string) (string, bool, error)`
 - `func (fake *rolePermissionFakeSessions) SetRoleAccount(sessionID, role, account string) error`
-- `func (fake *rolePermissionFakeSessions) RoleInheritance(sessionID, role string) (bool, bool, error)`
-- `func (fake *rolePermissionFakeSessions) SetRoleInheritance(sessionID, role string, inherit bool) error`
-- `func (fake *rolePermissionFakeSessions) RoleSSHUserSpaces(sessionID, role string) ([]string, error)`
-- `func (fake *rolePermissionFakeSessions) RoleDefaultSSHUserSpaces(_ string, role string) ([]string, error)`
-- `func (fake *rolePermissionFakeSessions) SetRoleSSHUserSpaces(sessionID, role string, paths []string) error`
-- `func (fake *rolePermissionFakeSessions) SetRoleSessionSSHUserSpaces(sessionID, role string, paths []string) error`
-- `func fourLayerFixture() dto.RoleSettingsLayers` — fourLayerFixture 是五层中的四层配了一遍、且**互相冲突**的一组来源：
-- `func TestRestoreRolePermissionsPrefersStoredVector(t *testing.T)`
-- `func TestRestoreRolePermissionsExplicitEmptyVectorWins(t *testing.T)` — TestRestoreRolePermissionsExplicitEmptyVectorWins 是三态纪律的核心用例：
-- `func TestRestoreRolePermissionsWithoutRegistryFailsLoudly(t *testing.T)`
-- `func TestRolePermissionVectorSingleRole(t *testing.T)`
-- `func TestRoleDefaultVectorIsExplicitNotEffective(t *testing.T)`
 - `func TestRoleAccountRoundTrip(t *testing.T)`
 - `func (spy *roleAccountRuntimeSpy) SetRoleAccount(role, account string) error`
 - `func TestRoleAccountPushesToRuntimeAndRestores(t *testing.T)`
-- `func TestRoleInheritanceDefaultsAndUserSpaceNormalization(t *testing.T)`
-- `func TestInheritedRoleUsesMainAgentSSHUserSpaces(t *testing.T)`
-- `func TestSessionSSHUserSpacesOverrideDefaultAndFollowInheritance(t *testing.T)`
-- `func TestSetRolePermissionVectorRejectsMalformedEntries(t *testing.T)`
-- `func TestRestoreRolePermissionsConcurrentRoles(t *testing.T)` — TestRestoreRolePermissionsConcurrentRoles 让多个角色同时恢复：判据无共享可变
 - `func TestRoleAccountApplicationSetAccountRollsBackRuntime(t *testing.T)`
 - `func TestRoleAccountApplicationRestoreSkipsExplicitlyMissingAccount(t *testing.T)`
 - `func (store *roleAccountApplicationFakeStore) RoleAccount(sessionID, role string) (string, bool, error)`
@@ -1674,9 +1637,7 @@ go test ./application/assembly/integration -count=1
 - `func TestSessionSnapshotCarriesResidentFlag(t *testing.T)` — TestSessionSnapshotCarriesResidentFlag C1：SessionSnapshot 顶层携带
 - `func TestProcessSnapshotTransportShape(t *testing.T)` — TestProcessSnapshotTransportShape（G3）：ProcessSnapshot 承载进程级目录与
 
-### session_ssh_test.go
 
-- `func TestSessionEnvironmentCanBeFixedOnceAndNeverChanged(t *testing.T)`
 
 ### session_state_display_test.go
 

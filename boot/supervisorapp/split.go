@@ -56,10 +56,11 @@ func SplitServe(ctx context.Context, flags *startup.Flags, version string, out i
 		return err
 	}
 	opts := SplitOptions{
-		StorePath:   startup.ResolveStorePath(flags.StorePath),
-		Version:     version,
-		StartHidden: flags.Tray,
-		Out:         out,
+		StorePath:    startup.ResolveStorePath(flags.StorePath),
+		Version:      version,
+		StartHidden:  flags.Tray,
+		IMConfigPath: flags.IMConfigPath,
+		Out:          out,
 	}
 	supervisor, err := EnsureSplitBoard(ctx, opts)
 	if err != nil {

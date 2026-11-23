@@ -110,11 +110,33 @@ func (s *Server) setPinned(ctx context.Context, frame contracthub.Frame, pinned 
 		return nil, protocolError(contracthub.ErrCodeSessionNotFound, frame.Method+" 缺少 session_id",
 			"pin/unpin 必须指名会话")
 	}
+	// 存在性先行（与改动前逐字同码）：pin 一个不存在的会话要回 SESSION_NOT_FOUND，
+	// 让驱动能区分「路到了业务」与「路没通」。
+	if _, err := s.opts.Index.Get(ctx, sessionID); err != nil {
+		return nil, protocolError(contracthub.ErrCodeSessionNotFound,
+			fmt.Sprintf("会话 %q 不在索引里", sessionID),
+			"先用 session.list 确认会话 ID")
+	}
+	if err := s.applyUserPinned(ctx, sessionID, pinned); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, frame.Method+" 失败: "+err.Error(),
+			"索引实现拒绝了这一行；看错误里的校验项")
+	}
 	entry, err := s.opts.Index.Get(ctx, sessionID)
 	if err != nil {
 		return nil, protocolError(contracthub.ErrCodeSessionNotFound,
 			fmt.Sprintf("会话 %q 不在索引里", sessionID),
 			"先用 session.list 确认会话 ID")
+	}
+	return &contracthub.SessionPinResult{Session: entry, Pinned: pinned}, nil
+}
+
+// applyUserPinned 是 user_pinned 记账的**唯一**写入口：读行 → 增删
+// PinReasonUserPinned → 写回。三个调用方共用这一份（驱动 session.pin/unpin、
+// 宿主 host.register 的自我钉住 v26——判据与顺序只有这一份实现）。
+func (s *Server) applyUserPinned(ctx context.Context, sessionID string, pinned bool) error {
+	entry, err := s.opts.Index.Get(ctx, sessionID)
+	if err != nil {
+		return err
 	}
 	entry = entry.Clone()
 	reasons := make([]contracthub.PinReason, 0, len(entry.PinReasons)+1)
@@ -129,11 +151,7 @@ func (s *Server) setPinned(ctx context.Context, frame contracthub.Frame, pinned 
 	}
 	entry.PinReasons = reasons
 	entry.UpdatedAt = s.opts.Now().UTC()
-	if putErr := s.opts.Index.Put(ctx, entry); putErr != nil {
-		return nil, protocolError(LocalCodeBadFrame, "写索引失败: "+putErr.Error(),
-			"索引实现拒绝了这一行；看错误里的校验项")
-	}
-	return &contracthub.SessionPinResult{Session: entry, Pinned: pinned}, nil
+	return s.opts.Index.Put(ctx, entry)
 }
 
 // sessionResumeResult 见 `contract/hub/session.go`。

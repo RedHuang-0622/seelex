@@ -13,6 +13,9 @@ func registerNamedTool(t *testing.T, r *Runtime, name string) {
 	t.Helper()
 	r.RegisterTool(name, "tool "+name, map[string]interface{}{"type": "object"},
 		func(context.Context, string) (string, error) { return "ok", nil })
+	// 权限 v2（S2）：判定对"未声明工具"是 fail-closed。生产路径由注册适配器
+	// （DeclareProviderTools）给运行时工具登记保守声明；用例的临时工具走同一判据。
+	r.registry.DeclareDynamicTool(name)
 }
 
 // TestPluginSwitchFiltersVisibleTools 验证插件切换后 VisibleTools 按当前插件的

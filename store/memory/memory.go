@@ -42,17 +42,22 @@ import (
 
 // 记忆作用域（工具参数 scope 的取值）。
 const (
-	// ScopeProject 是项目作用域：落点 `<项目根>/.seelex/memory/`。
+	// ScopeProject 是项目作用域：落点 `<项目根>/.seelex/memory/project/`。
 	ScopeProject = "project"
-	// ScopeGlobal 是全局作用域：落点 `<agent 数据根>/memory/`
+	// ScopeGlobal 是全局作用域：落点 `<agent 数据根>/memory/global/`
 	// （数据根本身就是 agent 自己的 `.seelex`）。
 	ScopeGlobal = "global"
+	// ScopeDot 是 Dot 专属作用域：落点 `<agent 数据根>/dots/<dot_id>/dots_memory/`
+	// （只在对应 Dot 的对话里可见，与 project/global 严格隔离）。
+	ScopeDot = "dot"
 )
 
 // 文件名与目录名。
 const (
-	// DirName 是记忆目录名（拼在 `.seelex` 这一层之下）。
+	// DirName 是项目/全局记忆目录名（拼在 `.seelex` 这一层之下）。
 	DirName = "memory"
+	// DotDirName 是 Dot 专属记忆目录名（拼在 `dots/<dot_id>` 之下）。
+	DotDirName = "dots_memory"
 	// LedgerFile 是追加式账本（一行一条改动，JSONL）。
 	LedgerFile = "memory.jsonl"
 	// MarkdownFile 是账本的人读渲染件（确定性；别的 agent 也直接读它）。
@@ -192,11 +197,13 @@ func NormalizeScope(value string) (string, error) {
 		return ScopeProject, nil
 	case ScopeGlobal:
 		return ScopeGlobal, nil
+	case ScopeDot:
+		return ScopeDot, nil
 	case "":
-		return "", fmt.Errorf("memory: scope 不能为空（%s / %s）", ScopeProject, ScopeGlobal)
+		return "", fmt.Errorf("memory: scope 不能为空（%s / %s / %s）", ScopeProject, ScopeGlobal, ScopeDot)
 	default:
-		return "", fmt.Errorf("memory: 未知 scope %q（只接受 %s / %s）",
-			value, ScopeProject, ScopeGlobal)
+		return "", fmt.Errorf("memory: 未知 scope %q（只接受 %s / %s / %s）",
+			value, ScopeProject, ScopeGlobal, ScopeDot)
 	}
 }
 
@@ -227,13 +234,18 @@ func NormalizeID(value string) (string, error) {
 	return id, nil
 }
 
-// Dir 返回作用域账本目录：`<baseDir>/memory/<scope>`。
-//
-// baseDir 是 **`.seelex` 这一层**：项目作用域传 `<项目根>/.seelex`，全局作用域传
-// agent 数据根。**再按作用域分一层目录**不是装饰：dev 布局下项目根与 agent 数据根
-// 可能就是同一个 `.seelex`（从仓库根直接跑 seelex 时就是这样），不分目录的话两个
-// 作用域会写同一份账本、互相覆盖渲染件——那是最难发现的一类记忆污染。
+// DotBaseDir 返回 Dot 专属记忆的基目录：`<dataRoot>/dots/<dotID>`。
+func DotBaseDir(dataRoot, dotID string) string {
+	return filepath.Join(strings.TrimSpace(dataRoot), "dots", strings.TrimSpace(dotID))
+}
+
+// Dir 返回作用域账本目录：
+//   - project/global：`<baseDir>/memory/<scope>`
+//   - dot：`<baseDir>/dots_memory`（baseDir = `<dataRoot>/dots/<dotID>`）
 func Dir(baseDir, scope string) string {
+	if scope == ScopeDot {
+		return filepath.Join(strings.TrimSpace(baseDir), DotDirName)
+	}
 	return filepath.Join(strings.TrimSpace(baseDir), DirName, scope)
 }
 

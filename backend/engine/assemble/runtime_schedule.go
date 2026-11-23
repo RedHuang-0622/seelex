@@ -46,8 +46,9 @@ type ScheduledTaskStatus = dto.ScheduledTaskStatus
 type ScheduledPromptOutcome = schedule.PromptOutcome
 
 // ScheduledPromptExecutor 提示词任务执行器（main 装配注入；nil = prompt 任务
-// 不可创建）。落点口径：sessionID 非空 → 投递该会话；空（默认）→ **新建会话
-// 发起**，workspaceID 非空时把新会话装配到该工作区。
+// 不可创建）。落点口径：`SessionMode=continue_task` → 投递到 `TargetSessionID`
+// 那条既有任务会话；其余（`new_session`，默认）→ **新建会话发起**，
+// workspaceID 非空时把新会话装配到该工作区。
 type ScheduledPromptExecutor = schedule.PromptExecutor
 
 // RestoreScheduledTasks 从全局 JSONL 读回定时任务定义（冷启动重建）：返回
@@ -104,6 +105,16 @@ func (r *Runtime) CancelScheduledTask(id string) error {
 		return errors.New("seelex: scheduler unavailable")
 	}
 	return r.scheduler.CancelTask(id)
+}
+
+// RunScheduledTaskNow 把一条定时/周期任务立即排入执行（下一次调度 tick 执行）。
+// 只在**启用态且不在运行中**时可用；执行与回写全部由域内的 tick → executeTask
+// 完成，本方法只做 nil 守卫与转发。
+func (r *Runtime) RunScheduledTaskNow(id string) error {
+	if r == nil || r.scheduler == nil {
+		return errors.New("seelex: scheduler unavailable")
+	}
+	return r.scheduler.RunNow(id)
 }
 
 // ScheduledTasksSnapshot 返回定时/周期任务只读快照（application 快照投影数据源）。

@@ -12,7 +12,6 @@ import (
 
 func TestWorkspaceReadValidationCoversEveryOp(t *testing.T) {
 	for _, op := range []string{
-		hub.WorkspaceReadOpEnvs,
 		hub.WorkspaceReadOpTree,
 		hub.WorkspaceReadOpFile,
 		hub.WorkspaceReadOpDiff,
@@ -40,7 +39,7 @@ func TestWorkspaceReadValidationCoversEveryOp(t *testing.T) {
 	if err := (hub.WorkspaceReadParams{SessionID: "s-1", Op: "unknown"}).Validate(); err == nil {
 		t.Fatal("unknown workspace.read op was accepted")
 	}
-	if err := (hub.WorkspaceReadParams{Op: hub.WorkspaceReadOpEnvs}).Validate(); err == nil {
+	if err := (hub.WorkspaceReadParams{Op: hub.WorkspaceReadOpTree}).Validate(); err == nil {
 		t.Fatal("workspace.read without session_id was accepted")
 	}
 }

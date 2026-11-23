@@ -66,14 +66,14 @@ func (m *memBoardRepo) board(key dto.SessionKey) (dto.TeamBoardMeta, bool) {
 func TestTeamCloseToolRegistered(t *testing.T) {
 	r := newTestRuntime(t)
 	defer r.Shutdown()
-	if _, ok := r.registry.FindTool("team_close"); ok {
+	if _, ok := r.registry.FindTool("goal_close"); ok {
 		t.Fatal("未注入 backend 时不应注册 team_close（不是注册一堆永远报错的空壳）")
 	}
 	if err := r.SetTeamworkBackend(teamworkTestBackend(&memPlanStore{}, "s-team")); err != nil {
 		t.Fatalf("SetTeamworkBackend: %v", err)
 	}
 	r.registerTeamworkTools()
-	if _, ok := r.registry.FindTool("team_close"); !ok {
+	if _, ok := r.registry.FindTool("goal_close"); !ok {
 		t.Fatal("注入 backend 后 team_close 必须在 leader 工具面里（整队收口的唯一入口）")
 	}
 }

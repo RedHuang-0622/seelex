@@ -97,17 +97,6 @@ func workspaceReadResult(
 	workspace *switchworkspace.UseCase,
 ) (contracthub.WorkspaceReadResult, error) {
 	switch params.Op {
-	case contracthub.WorkspaceReadOpEnvs:
-		if projects == nil {
-			return contracthub.WorkspaceReadResult{}, fmt.Errorf("workspace.read(envs): workspace project owner is unavailable")
-		}
-		environments, current, err := projects.WorkspaceEnvironments(params.ProjectID)
-		if err != nil {
-			return contracthub.WorkspaceReadResult{}, err
-		}
-		return contracthub.WorkspaceReadResult{
-			Environments: environments, DefaultEnvironment: current,
-		}, nil
 	case contracthub.WorkspaceReadOpTree:
 		if workspace == nil {
 			return contracthub.WorkspaceReadResult{}, fmt.Errorf("workspace.read(tree): workspace switch owner is unavailable")

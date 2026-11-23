@@ -40,6 +40,57 @@ export function approvalCardHtml(proposal) {
   </section>`;
 }
 
+// executionSectionHtml 渲染审批卡的**执行面徽标**（2026-11-21 沙箱改造 M-D）：
+// `interaction.execution`（计划执行面摘要，backend/limit/sandbox + registry 的
+// PlannedExecution 经 wire 透传）。口径：
+//  1. **批准的是组合**：人点同意的对象不只是命令正文，还有"它将以什么隔离落到
+//     宿主"——徽标把档位/provider/网络策略/策略哈希摆进卡面。
+//  2. **degraded 必须显眼**：cwd_gate（非 OS 级隔离）的卡要明确说"命令自身仍可
+//     访问越界文件与网络"——把"UI 说已隔离"与"执行层真隔离"的对齐锚亮出来。
+//  3. **缺席不编**：execution 为空（非进程类 / 老宿主 / 老数据）→ 返回空串，
+//     不渲染一行假的执行面。
+export function executionSectionHtml(execution) {
+  if (!execution || typeof execution !== "object") return "";
+  const provider = text(execution.provider);
+  const isolation = text(execution.isolation);
+  const network = text(execution.network_policy);
+  const hash = text(execution.policy_hash);
+  if (provider === "" && isolation === "") return "";
+  const degraded = execution.degraded === true;
+  const reason = text(execution.reason);
+  const chips = [];
+  if (isolation !== "") chips.push(chip("档位", isolation, degraded));
+  if (provider !== "") chips.push(chip("provider", provider));
+  if (network !== "") chips.push(chip("网络", network, degraded && network !== "none"));
+  if (hash !== "") chips.push(chip("policy_hash", hash));
+  const warning = degraded
+    ? `<div style="font-size:11px;color:#d98c5f;line-height:1.5;">⚠ 非完全隔离${reason !== "" ? "：" + reason : ""}</div>`
+    : "";
+  return `
+  <section class="approval-execution" data-degraded="${degraded}" style="margin:10px 0 0;padding:7px 10px;border:1px solid rgba(255,255,255,.10);border-radius:8px;font-size:12px;line-height:1.6;">
+    <div style="font-size:11px;color:var(--text-muted,#8a8a8a);margin-bottom:4px;">执行面（批准 = 批准命令 + 这套隔离组合）</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;">${chips.join("")}</div>
+    ${warning}
+  </section>`;
+}
+
+function chip(label, value, warn) {
+  const warnStyle = warn ? "color:#d98c5f;" : "";
+  return `<span class="approval-execution-chip" style="font-size:11px;padding:1px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.16);${warnStyle}">${escapeHtml(label)}：${escapeHtml(value)}</span>`;
+}
+
+// executionCardLines 是徽标的纯文本版（日志与测试与 HTML 同一份字段读法）。
+export function executionCardLines(execution) {
+  if (!execution || typeof execution !== "object") return [];
+  const provider = text(execution.provider);
+  const isolation = text(execution.isolation);
+  if (provider === "" && isolation === "") return [];
+  const lines = [`执行面：档位=${isolation || "unknown"} · provider=${provider || "unknown"} · 网络=${text(execution.network_policy) || "unknown"}`];
+  if (text(execution.policy_hash) !== "") lines.push(`policy_hash：${text(execution.policy_hash)}`);
+  if (execution.degraded === true) lines.push(`⚠ 非完全隔离${text(execution.reason) !== "" ? "：" + text(execution.reason) : ""}`);
+  return lines;
+}
+
 // approvalCardMissingHtml 是"这张卡没有提案"的显式提示（老宿主 / 老数据）。
 export function approvalCardMissingHtml() {
   return `<section class="approval-card missing" style="margin:12px 0 4px;padding:8px 10px;border:1px dashed rgba(217,166,87,.5);border-radius:8px;font-size:12px;line-height:1.6;">

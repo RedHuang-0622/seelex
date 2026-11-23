@@ -87,6 +87,26 @@ func handleSessionDelete(ctx context.Context, s *Server, _ *connState, frame con
 		return nil, protocolError(LocalCodeReadFailed, "删除索引行失败: "+err.Error(),
 			"索引是派生数据；存储已删除，重启后扫盘自愈")
 	}
+	// Dot 聚合不变式（v26）：master 会话删除 ⇒ Dot 置 unbound。判据来源只有
+	// 这里（会话删除的 owner）；解绑失败不回滚删除（会话已经没了），但必须留痕
+	// ——一个 bound 却没有 master 的 Dot 会骗过 dot.start 的唯一性检查。
+	if s.opts.Dots != nil {
+		if dot, ok, listErr := s.opts.Dots.BySession(ctx, sessionID); listErr == nil && ok {
+			if _, unbindErr := s.opts.Dots.UnbindMaster(ctx, dot.ID); unbindErr != nil {
+				s.logf("session.delete 后解绑 Dot 失败（dot=%s master=%s）：%v", dot.ID, sessionID, unbindErr)
+			} else {
+				s.logf("session.delete：dot %s 已置 unbound（master=%s）", dot.ID, sessionID)
+			}
+		}
+	}
+	// Dot 指针墓碑不变式（v29，D5）：任务会话删除后，对应指针留 session_gone 墓碑。
+	if s.opts.DotPointers != nil {
+		if changed, goneErr := s.opts.DotPointers.MarkSessionGone(ctx, sessionID); goneErr != nil {
+			s.logf("session.delete 后打指针墓碑失败（session=%s）：%v", sessionID, goneErr)
+		} else if changed {
+			s.logf("session.delete：session %s 指针已打 session_gone 墓碑", sessionID)
+		}
+	}
 	// 删除完成的事实走板级事件广播（@board 保留流）：**所有**前端据此清理各自
 	// 的会话条目与本地缓存——不是只有发起删除的那一个。
 	s.publishBoardEvent(contracthub.MethodBoardEvent, sessionID, map[string]any{

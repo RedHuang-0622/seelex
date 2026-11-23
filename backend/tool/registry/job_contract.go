@@ -303,7 +303,7 @@ func (m *jobManager) Kill(ctx context.Context, handle JobHandle) ([]byte, error)
 	if handle.Handle == "" {
 		return nil, fmt.Errorf("bg_manage: op=kill 需要 handle")
 	}
-	tree, cancel, alreadyDone, err := m.router.async.killHandle(handle.Handle, sessionID)
+	proc, cancel, alreadyDone, err := m.router.async.killHandle(handle.Handle, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -313,8 +313,8 @@ func (m *jobManager) Kill(ctx context.Context, handle JobHandle) ([]byte, error)
 	}
 	// 终止在锁外做：finish 也要那把锁，等 TerminateJobObject / 取消级联返回不能把
 	// 整张表按住。失败就报错，绝不谎报已杀。
-	if tree != nil {
-		if err := tree.Terminate(); err != nil {
+	if proc != nil {
+		if err := proc.Stop(); err != nil {
 			return nil, fmt.Errorf("bg_manage: 句柄 %q 终止失败: %w", handle.Handle, err)
 		}
 	} else if cancel != nil {

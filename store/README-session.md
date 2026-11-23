@@ -4,7 +4,7 @@
 
 会话句柄与上下文状态：Router/SessionGranularStore、历史读面与运行期 API
 
-覆盖：`sessionstore*.go`、`session_granular*.go`、`session_context*.go`、`session_meta*.go`、`session_ssh*.go`、`durable_history*.go`、`runtime_api*.go`、`conversation*.go`、`history_resume_readers*.go`；未归属文件由覆盖自检拦下。
+覆盖：`sessionstore*.go`、`session_granular*.go`、`session_context*.go`、`session_meta*.go`、`durable_history*.go`、`runtime_api*.go`、`conversation*.go`、`history_resume_readers*.go`；未归属文件由覆盖自检拦下。
 
 ## 文件与函数索引
 
@@ -235,24 +235,6 @@
 - `func TestSessionMetaStoreRoundTrip(t *testing.T)` — TestSessionMetaStoreRoundTrip 验证项目级展示元数据 blob：读写、清除、项目隔离，
 - `func TestSessionMetaStoreConcurrentSets(t *testing.T)` — TestSessionMetaStoreConcurrentSets 并发写同项目不同会话（-race）：读改写必须
 - `func TestSessionMetaStorePermissionTierIsolation(t *testing.T)` — TestSessionMetaStorePermissionTierIsolation：会话级权限档位与展示元数据共用一份
-
-### session_ssh_state.go
-
-- `func NewSessionSSHStateStore(router *Router) *SessionSSHStateStore` — NewSessionSSHStateStore 构造会话 SSH 状态存储（router 为 nil 时读返回空状态、
-- `func (store *SessionSSHStateStore) State(projectID, sessionID string) (SessionSSHState, error)` — State 读一个会话的 SSH 状态（没有记录 → 零值状态 + 空环境，即"用不了 SSH"）。
-- `func (store *SessionSSHStateStore) Put(projectID string, state SessionSSHState) error` — Put 追加一条状态变更（整份状态写一行：调用方给出"改完之后是什么样"）。
-- `func (store *SessionSSHStateStore) replay(projectID string) (map[string]SessionSSHState, error)` — replay 回放整份文件，按会话取**最后一行**（后写覆盖先写）。
-- `func normalizeEnvNames(names []string) []string` — normalizeEnvNames 归一环境名集合：去空白、丢空项、保序去重，永不返回 nil。
-
-### session_ssh_state_test.go
-
-- `func openSessionSSHRouter(t *testing.T) *Router`
-- `func sessionSSHFileOnDisk(t *testing.T, router *Router) string`
-- `func TestSessionSSHStateDefaultsToNothingGranted(t *testing.T)`
-- `func TestSessionSSHStateAppendsAndLastWins(t *testing.T)`
-- `func TestSessionSSHStateSkipsBrokenLines(t *testing.T)`
-- `func TestSessionSSHStateConcurrentWrites(t *testing.T)`
-- `func splitLines(text string) []string` — splitLines 是测试用的小工具（不引 strings.Split 以避免与生产路径混淆）。
 
 ### sessionstore.go
 

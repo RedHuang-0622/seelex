@@ -25,8 +25,8 @@ func TestTeamMessageIsRegisteredAndRequiresAWorkItem(t *testing.T) {
 	if err := r.SetTeamworkBackend(teamworkTestBackend(st, "s-team")); err != nil {
 		t.Fatalf("SetTeamworkBackend: %v", err)
 	}
-	if _, ok := r.registry.FindTool(teamwork.TeamMessageToolName); !ok {
-		t.Fatalf("%s 应在 leader 工具面注册", teamwork.TeamMessageToolName)
+	if _, ok := r.registry.FindTool(teamwork.SubagentMessageToolName); !ok {
+		t.Fatalf("%s 应在 leader 工具面注册", teamwork.SubagentMessageToolName)
 	}
 	ctx := seeletelemetry.WithSessionID(context.Background(), "s-team")
 	if _, err := r.teamPlanHandler(ctx, `{"team_id":"t","milestones":[{"id":"m-a"}],"members":[{"role":"exec"}]}`); err != nil {

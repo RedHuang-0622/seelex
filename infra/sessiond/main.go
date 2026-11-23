@@ -32,8 +32,9 @@ func main() {
 
 	role := fs.String("role", sessiondapp.SessiondRoleSession, "session|subsession（缺省 session）")
 	parentUPID := fs.String("parent-upid", "", "父会话 UPID；--role=subsession 必填")
-	kind := fs.String("kind", sessiondapp.SessiondKindSubagent, "subagent|teammate（缺省 subagent）")
-	roleName := fs.String("role-name", "", "teammate 角色名（权限与提示词都按它落地；--spec 里有则以 spec 为准）")
+	kind := fs.String("kind", sessiondapp.SessiondKindSubagent, "subagent（缺省 subagent；兼容旧值 teammate 一版）")
+	persistence := fs.String("persistence", "", "ephemeral|bound（缺省 ephemeral；旧 --kind=teammate 归一为 bound）")
+	roleName := fs.String("role-name", "", "subagent 角色名（权限与提示词都按它落地；--spec 里有则以 spec 为准）")
 	var plugins listFlag
 	fs.Var(&plugins, "plugin", "按会话插件装配，可重复；只收窄权限，绝不放宽")
 	systemPromptFile := fs.String("system-prompt-file", "", "员工提示词文件（0600，读完即删；生产推荐）")
@@ -77,6 +78,7 @@ func main() {
 		Role:             *role,
 		ParentUPID:       *parentUPID,
 		Kind:             *kind,
+		Persistence:      *persistence,
 		RoleName:         *roleName,
 		Plugins:          plugins,
 		SystemPromptFile: *systemPromptFile,

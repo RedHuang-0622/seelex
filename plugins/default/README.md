@@ -29,18 +29,16 @@ stateDiagram-v2
 ## 实现
 
 - `plugin.md` 的 include/exclude 均为空，交由 Seele Tool holder 暴露全部工具。
-- **不再有 Plan Skill / Plan 工具**：`$plan` **Skill** 已退场（`plan/` 目录与其 SKILL.md 已删）；`$plan-efficiency` 同日退场。plan DAG 工具（`plan_load`/`plan_run`/`plan_status`/`plan_clear`/`plan_export`/`plan_validate`）与内部 Plan 执行器也已整体退役，只剩历史 Plan 的只读投影。编排走 `$goal` + `$teamwork` + `fork_subagents` / teammate。
+- **不再有 Plan / Teamwork 独立 Skill**：`$plan`、`$plan-efficiency` 与 `$teamwork` **Skill** 均已退场（`plugins/default/teamwork/SKILL.md` 已删）。长任务编排统一归 `$goal`（`goal_plan/work/item/milestone/join/close` + `subagent_dispatch/message/context/items/accept/fail/recover`，旧 `team_*` 仅保留一版兼容别名），执行单元统一为跨进程 Subagent（派发时由 Agent Profile 装配领域插件）。
 - 每个子目录是一个通用 Skill（`$` 前缀召回）。
-- `$goal` 与 `$teamwork` 是团队作业面的一对：`$goal` 维护 agent 自总结的目标看板（正文/完成条件/打点），
-  `$teamwork` 是 leader 的工具面规范 —— **少而关键的编制 + teammate 多任务并发 + 任务尽量解耦 + 完成一件交一件**（里程碑屏障 + 里程碑内 Work Item DAG，契约先行、证据收尾）。**不再有席位轮转。**
+- `$goal` 是唯一长任务编排技能：同时承载目标看板（正文/完成条件/打点）与里程碑屏障 / WorkItem DAG 计划、跨进程 Subagent 派发及在飞门禁收口。**不再有席位轮转。**
 - 激活专用 Plugin 后，Registry 只展示该 Plugin 发布的 Skill；退出后恢复 default/global 集合。
 
 ## Skill 说明
 
 | Skill | 定位 |
 |---|---|
-| `$goal` | 目标看板维护者：agent 自总结的 goal 看板（正文 + 完成条件 + 打点，位置由 active seq 钉住），并给出可派活的目标正文 |
-| `$teamwork` | leader 工具面：`team_plan` / `team_work` / `team_dispatch` / `team_join` / `team_accept` / `team_close` + `jobs_manage` 的用法；编制少而关键、teammate 多任务并发、任务解耦、完成一件交一件 |
+| `$goal` | 长任务唯一聚合根编排技能：目标看板（正文 + 完成条件 + 打点）+ `goal_plan/work/item/milestone/join/close` 计划面 + `subagent_dispatch/message/context/items/accept/fail/recover` 跨进程派发与验收（已吸收原 `$teamwork`） |
 | `$plan-design` | 启发式方案设计：标杆调研、方案对比、技术选型 |
 | `$plan-norm` | 约束式规范方案：ASPICE 追溯、变更影响分析、审查检查单 |
 | `$code` | 代码实现：接口优先、增量验证 |
@@ -49,6 +47,7 @@ stateDiagram-v2
 | `$test` | 测试编写：单元 / 集成 / 边界，table-driven |
 | `$cli-design` | CLI / TUI 交互设计：组件选型、配色、键盘映射 |
 | `$cli-anything-wps` | 下载件（上游 MIT，sha256 记在目录 README）：WPS Office COM 自动化的 CLI，主力用法是 JSON 数据驱动 PPT 自动生成（模板背景 → matplotlib 图表 → `data.json` → PPTX+PDF），含元素编排、版式硬约束与 5 维质量阈值 |
+| `$ssh` | 宿主机 SSH 薄封装：`SKILL.md` 说明 `ssh_run.sh` / `ssh_run.ps1` 的调用与失败码；Seelex 不保存地址/用户/口令，别名与密钥全部来自宿主机 `~/.ssh/config` 与既有密钥/agent |
 
 ## 非职责
 

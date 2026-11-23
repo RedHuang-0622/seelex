@@ -570,8 +570,6 @@ test("bash structured output is summarized without spilling its JSON envelope", 
     "bash",
     { command: "python -m unittest discover -s tests -v" },
     {
-      env: "local",
-      execution_surface: "local",
       exit_code: 1,
       stderr: "one test failed",
       stdout: ""
@@ -581,7 +579,7 @@ test("bash structured output is summarized without spilling its JSON envelope", 
 
   assert.match(html, /data-tool-presenter="true"/);
   assert.match(html, /退出码[\s\S]*1|失败|命令/);
-  assert.doesNotMatch(html, /&quot;env&quot;|&quot;execution_surface&quot;|&quot;exit_code&quot;/);
+  assert.doesNotMatch(html, /&quot;exit_code&quot;/);
 });
 
 test("orphan tool output rows never render their payload as a conversation message", () => {

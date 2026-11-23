@@ -79,14 +79,14 @@ func TestProjectBoardHookModeVocabularyMatchesTable(t *testing.T) {
 func TestDefaultTriggerCoversTeamworkMutations(t *testing.T) {
 	defaultTrigger := TriggerFor("")
 	for _, name := range []string{
-		"team_plan", "team_work", "team_item", "team_milestone", "team_dispatch",
-		"team_accept", "team_fail", "team_recover", "team_close",
+		"goal_plan", "goal_work", "goal_item", "goal_milestone", "subagent_dispatch",
+		"subagent_accept", "subagent_fail", "subagent_recover", "goal_close",
 	} {
 		if !defaultTrigger.Matches(name) {
 			t.Fatalf("默认档漏掉团队变更动作 %q：看板会静默停在旧状态（必然事件，不是抖动）", name)
 		}
 	}
-	for _, name := range []string{"team_context", "team_items", "team_join", "team_message"} {
+	for _, name := range []string{"subagent_context", "subagent_items", "goal_join", "subagent_message"} {
 		if defaultTrigger.Matches(name) {
 			t.Fatalf("%q 是团队读面，不该进触发面（无谓唤醒）", name)
 		}

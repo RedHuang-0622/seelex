@@ -154,38 +154,41 @@ func countItems(plan storeteamwork.Plan) int {
 // 返回值只有 handle（2026-10-04）：阶段口径退场后，这个"teammate 级老口径"的派发
 // 不再有可回执的归属（归 Work Item 的一轮走 DispatchItem，那里回 item id）。
 func (c *Coordinator) Dispatch(ctx context.Context, role, goal string) (jobs.Handle, error) {
-	c.lockPlan()
-	defer c.unlockPlan()
 	if c.workers == nil {
 		return "", errors.New("teamwork: team_dispatch 需要 WorkerRunner（未装配）")
 	}
+	// Phase 1（持锁校验）：只在读计划与容量校验时持锁；外部 I/O 均在锁外（M2 D10）。
+	c.lockPlan()
 	plan, err := c.st.ReadPlan(ctx, c.key)
 	if err != nil {
+		c.unlockPlan()
 		return "", err
 	}
 	if err := requireTeam(plan); err != nil {
+		c.unlockPlan()
 		return "", err
 	}
 	member, ok := memberFor(plan, role)
 	if !ok {
+		c.unlockPlan()
 		return "", fmt.Errorf("teamwork: 角色 %q 不在计划里（一角色一 teammate；先 team_plan 增补）", role)
 	}
 	if err := c.ensureCapacity(role); err != nil {
+		c.unlockPlan()
 		return "", err
 	}
 	groups, err := memberPermissionGroups(member)
 	if err != nil {
+		c.unlockPlan()
 		return "", err
 	}
-	// 建现场（2026-10-05 F2）：老口径派发的 teammate 也要有自己的 worktree——它过去
-	// 从头到尾没有一次 BindWorkspace，于是 WorkerRequest.Worktree 永远为空，
-	// bindWorkerProjectRoot 查空后回退主会话根：teammate 的读写全落在 main 上。
-	//
-	// nodeID = 角色名（契约：teammate 级 nodeID = `<role>`），指派名 = `seelex/<role>`；
-	// 建现场**只经** Workspaces 端口——coordinator 不碰 git、不碰文件系统。
+	teamID := plan.TeamID
+	c.unlockPlan()
+
+	// Phase 2（无锁建现场与派发）
 	nodeID := strings.TrimSpace(role)
 	binding := WorkspaceBinding{
-		MainSessionID: c.key.SessionID, TeamID: plan.TeamID,
+		MainSessionID: c.key.SessionID, TeamID: teamID,
 		WorkItem: nodeID, Role: role, SessionID: member.RoleSessionID,
 		Worktree: TeammateWorktreeName(nodeID),
 	}
@@ -201,84 +204,67 @@ func (c *Coordinator) Dispatch(ctx context.Context, role, goal string) (jobs.Han
 		binding.Path, binding.Branch = bound.Path, bound.Branch
 		created = binding.Worktree
 	}
-	// 输出归属（§4.7 / S5）：装配了产品输出面就把这一轮的正文交给产品自有文件，
-	// 否则交回框架自建（并按框架语义在销项 / 驱逐 / Close 时被删）。分配失败不降级
-	// 成"悄悄退回框架文件"——那会让"正文活到 close"这条保证时真时假。
 	outputPath := ""
 	if c.jobOutputs != nil {
 		path, err := c.jobOutputs.JobOutputPath(ctx, role)
 		if err != nil {
+			if created != "" && c.spaces != nil {
+				_ = c.spaces.ReleaseWorkspaceItem(ctx, binding)
+			}
 			return "", fmt.Errorf("teamwork: 分配作业输出路径失败: %w", err)
 		}
 		outputPath = path
 	}
 	request := WorkerRequest{
-		MainSessionID:    c.key.SessionID,
-		TeamID:           plan.TeamID,
-		Role:             role,
-		RoleSessionID:    member.RoleSessionID,
-		Subject:          SubjectForRole(role),
-		ToolsPolicy:      member.ToolsPolicy,
-		PermissionGroups: groups,
-		Plugins:          member.Plugins,
-		Worktree:         binding.Worktree,
-		ToolFailure:      c.toolFailure,
-		Goal:             goal,
-		// 成员条目自带 max_turns 就用它（"这个 teammate 自己"的回合上限），
-		// 否则回退编排层的进程级默认 c.maxTurns。
-		MaxTurns:   maxTurnsFor(member, c.maxTurns),
-		OutputPath: outputPath,
+		MainSessionID: c.key.SessionID, TeamID: teamID, Role: role, RoleSessionID: member.RoleSessionID,
+		Subject: SubjectForRole(role), ToolsPolicy: member.ToolsPolicy, PermissionGroups: groups,
+		Plugins: member.Plugins, Worktree: binding.Worktree, ToolFailure: c.toolFailure,
+		Goal: goal, MaxTurns: maxTurnsFor(member, c.maxTurns), OutputPath: outputPath,
 	}
 	payload, err := json.Marshal(request)
 	if err != nil {
+		if created != "" && c.spaces != nil {
+			_ = c.spaces.ReleaseWorkspaceItem(ctx, binding)
+		}
 		return "", fmt.Errorf("teamwork: 编码 worker 载荷: %w", err)
 	}
 	handle, err := c.jobs.Dispatch(ctx, jobs.Spec{
-		Kind:  KindWorker,
-		Scope: jobs.Scope{Session: c.key.SessionID, Subject: request.Subject},
-		// 行标题只能来自派发时这句话（作业会活过这一轮）。
-		Description: fmt.Sprintf("%s: %s", role, goal),
-		Payload:     payload,
-		// 输出归属：非空 = 产品自有文件（框架只按偏移读、永不删），空 = 框架自建。
-		OutputPath: outputPath,
-		// 一个 teammate 同时只跑一轮：同一角色的重复派发折叠到在跑的那一条，
-		// 而不是并排出第二条（并排会让"谁在改这个 worktree"说不清）。
-		Dedup: "teamwork:" + role,
+		Kind: KindWorker, Scope: jobs.Scope{Session: c.key.SessionID, Subject: request.Subject},
+		Description: fmt.Sprintf("%s: %s", role, goal), Payload: payload, OutputPath: outputPath, Dedup: "teamwork:" + role,
 	})
 	if err != nil {
-		// 刚建的现场随失败的派发一起撤掉（与 DispatchItem 同一口径）：绑定描述的是
-		// "这一轮在跑"，没跑起来就不该占着。
 		if created != "" && c.spaces != nil {
 			_ = c.spaces.ReleaseWorkspaceItem(ctx, binding)
 		}
 		return "", err
 	}
-	// 派发成功后才写状态：句柄只是**投影**（jobs I-4），不在册的值一律视为过期。
-	if plan.State.Jobs == nil {
-		plan.State.Jobs = map[string]string{}
-	}
-	plan.State.Jobs[role] = describeHandle(handle)
-	// 现场指派名写回在编成员：绑根侧（WorkerRequest.Worktree）与看板都要看得到它。
-	for index := range plan.Members {
-		if plan.Members[index].Role == role {
-			plan.Members[index].Worktree = binding.Worktree
-		}
-	}
-	if err := c.st.WritePlan(ctx, c.key, plan, c.maxMembers); err != nil {
+
+	// Phase 3（持锁记账）
+	c.lockPlan()
+	defer c.unlockPlan()
+	latest, err := c.st.ReadPlan(ctx, c.key)
+	if err != nil {
 		return handle, err
 	}
-	// 账本：teammate 级绑定一行（KV 语义，读侧取最后一行）。WorkItem 列记的是它的
-	// **现场 nodeID**（= 角色名）——账本的这一列是非空主键，而 teammate 级没有 Work
-	// Item 可记；用 nodeID 填这一格，与 Worktree 的去前缀换算互为同一个键。
+	if latest.State.Jobs == nil {
+		latest.State.Jobs = map[string]string{}
+	}
+	latest.State.Jobs[role] = describeHandle(handle)
+	for index := range latest.Members {
+		if latest.Members[index].Role == role {
+			latest.Members[index].Worktree = binding.Worktree
+		}
+	}
+	if err := c.st.WritePlan(ctx, c.key, latest, c.maxMembers); err != nil {
+		return handle, err
+	}
 	if err := c.st.AppendBinding(ctx, c.key, storeteamwork.Binding{
-		WorkItem: nodeID, Role: role, SessionID: member.RoleSessionID,
-		Worktree: binding.Worktree, At: c.clock().UTC().Unix(),
+		WorkItem: nodeID, Role: role, SessionID: member.RoleSessionID, Worktree: binding.Worktree, At: c.clock().UTC().Unix(),
 	}); err != nil {
 		return handle, err
 	}
 	if err := c.audit(ctx, storeteamwork.Event{
-		Kind: storeteamwork.EventDispatch, TeamID: plan.TeamID,
-		Role: role, Handle: describeHandle(handle), Detail: goal,
+		Kind: storeteamwork.EventDispatch, TeamID: latest.TeamID, Role: role, Handle: describeHandle(handle), Detail: goal,
 	}); err != nil {
 		return handle, err
 	}
@@ -455,7 +441,7 @@ func (c *Coordinator) reclaimStepsLocked(ctx context.Context, plan storeteamwork
 	if c.worktrees == nil {
 		return errors.New("teamwork: 收口步 2 需要 WorkspaceReleaser（未装配）")
 	}
-	if err := c.releaseTeammateScenes(ctx, plan.TeamID, role, "team_close"); err != nil {
+	if err := c.releaseTeammateScenes(ctx, plan.TeamID, role, "goal_close"); err != nil {
 		return fmt.Errorf("teamwork: 收口步 2（释放工作区）失败: %w", err)
 	}
 	// 步 3：清会话内容（删的是对话记忆与工作区检出，不是注册/在编）。

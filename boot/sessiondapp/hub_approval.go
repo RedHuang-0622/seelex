@@ -62,5 +62,12 @@ func ApprovalInteractionView(interaction model.Interaction) contracthub.Interact
 			view.Proposal = payload
 		}
 	}
+	// 执行面透传（2026-11-20 沙箱改造 M5）：与 Proposal 同款纪律——marshal 一次
+	// 原样交出去，失败就让 execution 缺席，不补空摘要。
+	if interaction.Execution != nil {
+		if payload, err := json.Marshal(interaction.Execution); err == nil {
+			view.Execution = payload
+		}
+	}
 	return view
 }

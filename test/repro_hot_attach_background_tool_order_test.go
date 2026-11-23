@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	toolspermission "github.com/RedHuang-0622/Seele/tools/permission"
 	"github.com/RedHuang-0622/seelex/application"
 	assembly "github.com/RedHuang-0622/seelex/application/assembly"
 	event "github.com/RedHuang-0622/seelex/application/event"
@@ -36,7 +35,7 @@ import (
 )
 
 // newToolInlineHarness 复制 full-chain harness 装配，并额外注册一个必然
-// 成功的 inline 工具 ping_tool（避免 read_file 依赖项目根/文件系统细节，
+// 成功的 inline 工具 get_time（避免 read_file 依赖项目根/文件系统细节，
 // 让复现只针对“后台工具轮顺序”）。
 func newToolInlineHarness(t *testing.T, AccountsPath, projectRoot string, toolTimeout time.Duration) fullChainHarness {
 	t.Helper()
@@ -49,11 +48,11 @@ func newToolInlineHarness(t *testing.T, AccountsPath, projectRoot string, toolTi
 		t.Fatal(err)
 	}
 	t.Cleanup(runtimeBridge.Shutdown)
-	runtimeBridge.RegisterTool("ping_tool", "always succeeds for ordering repro", map[string]interface{}{"type": "object"}, func(ctx context.Context, argsJSON string) (string, error) {
+	runtimeBridge.RegisterTool("get_time", "always succeeds for ordering repro", map[string]interface{}{"type": "object"}, func(ctx context.Context, argsJSON string) (string, error) {
 		return "TOOL_OK", nil
 	})
 	runtimeBridge.RegisterBuiltins()
-	runtimeBridge.SetPermissionConfig(toolspermission.PermissionConfig{Mode: toolspermission.ModeFullAccess}, nil)
+	allowAllToolCalls(runtimeBridge)
 	if err := runtimeBridge.BindProjectRoot(projectRoot); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +254,7 @@ func (p *toolOrderGateProvider) serve(t *testing.T, writer http.ResponseWriter, 
 					"tool_calls": []any{map[string]any{
 						"index": 0, "id": "call-ping-1", "type": "function",
 						"function": map[string]any{
-							"name":      "ping_tool",
+							"name":      "get_time",
 							"arguments": `{}`,
 						},
 					}},
@@ -266,9 +265,9 @@ func (p *toolOrderGateProvider) serve(t *testing.T, writer http.ResponseWriter, 
 		fmt.Fprint(writer, "data: [DONE]\n\n")
 		flusher.Flush()
 	case 5:
-		// 第二次 LLM 请求必须携带 ping_tool 的结果，否则脚本时序错了。
+		// 第二次 LLM 请求必须携带 get_time 的结果，否则脚本时序错了。
 		if !providerMessagesContainToolResult(payload.Messages, "call-ping-1", "TOOL_OK") {
-			http.Error(writer, "request #5 missing ping_tool result", http.StatusBadRequest)
+			http.Error(writer, "request #5 missing get_time result", http.StatusBadRequest)
 			return
 		}
 		writeSSE(t, writer, flusher, map[string]any{
@@ -425,7 +424,7 @@ func toolOrderIssue(conversation []application.Message) string {
 	toolIndex, resultIndex, finalIndex := -1, -1, -1
 	for index, message := range conversation {
 		switch {
-		case message.Role == "tool" && message.Tool != nil && message.Tool.Name == "ping_tool":
+		case message.Role == "tool" && message.Tool != nil && message.Tool.Name == "get_time":
 			if toolIndex == -1 {
 				toolIndex = index
 			}

@@ -1,9 +1,10 @@
 // Seelex TUI 产品入口：只包含 TUI 前端需要的组合根。
 //
 // 生态位（决议 2026-11-11，docs/2026-11-11-tui-slimming/plan.md）：TUI 产物只关注
-// TUI——不承载 mono/hub/sessiond/GUI/headless 的实现；进程编排复用
+// TUI——不承载 hub/sessiond/GUI/headless 的实现；进程编排复用
 // boot/supervisorapp（ServeTUI → SplitServe），启动参数复用 internal/startup。
-// 通用 `seelex` 入口（infra/mono 产物）继续服务全部形态。
+// mono 退役后（2026-11-21），本产物是默认 seelex 产物
+// （split 栈：TUI 前端 + hub/sessiond 子进程）。
 //
 // 构建脚本接线（SEELEX_TUI_BUILD_PACKAGE）在 M3b 落地；旧值 `.`（根包）是回滚点。
 package main

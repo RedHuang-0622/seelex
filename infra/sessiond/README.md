@@ -1,10 +1,10 @@
 ## 生态位
 
-`infra/sessiond` 是 Seelex 会话宿主（`seelex-sessiond`）的**产物入口**：一会话一进程；`--role=subsession` 时复用同一二进制承载 subagent / teammate（实施规格 D2）。它只解析参数、交给装配根 `boot/sessiondapp/sessiond.go`（`-tags pprof` 构建时经 `internal/pprofhook.Start()` 在装配前开 Go 采样端口，启动段全程可采样）（`sessiondapp.SessiondOptions` / `sessiondapp.RunSessiond`）、跑起来。调用方是控制板（板为该会话拉起宿主）与验收用例（`test/sessiond_process_test.go` 起真进程）。
+`infra/sessiond` 是 Seelex 会话宿主（`seelex-sessiond`）的**产物入口**：一会话一进程；`--role=subsession` 时复用同一二进制承载唯一执行单元 `subagent`（`--persistence=ephemeral|bound`，兼容一版旧 `--kind=teammate` 并由 `boot/sessiondapp` 归一为 `--kind=subagent --persistence=bound` + 告警）。它只解析参数、交给装配根 `boot/sessiondapp/sessiond.go`（`-tags pprof` 构建时经 `internal/pprofhook.Start()` 在装配前开 Go 采样端口，启动段全程可采样）（`sessiondapp.SessiondOptions` / `sessiondapp.RunSessiond`）、跑起来。调用方是控制板（板为该会话拉起宿主）与验收用例（`test/sessiond_process_test.go` 起真进程）。
 
 ## 职责
 
-- 解析两类参数：角色语义（`--role`、`--parent-upid`、`--kind`、`--role-name`）与装配语义（`--plugin`、`--system-prompt-file`、`--system-prompt`、`--tools-policy`、`--permission-group`、`--model-policy`、`--spec`），以及宿主运行参数（`--store`、`--session-id`、`--pipe-path`、`--state-dir`）。
+- 解析两类参数：角色语义（`--role`、`--parent-upid`、`--kind`、`--persistence`、`--role-name`）与装配语义（`--plugin`、`--system-prompt-file`、`--system-prompt`、`--tools-policy`、`--permission-group`、`--model-policy`、`--spec`），以及宿主运行参数（`--store`、`--session-id`、`--pipe-path`、`--state-dir`）。
 - 提供可重复参数（`--plugin a --plugin b`）与「空值即错」的 `listFlag.Set`。
 - 提供 `--version` / `--health` 两条自检出口，退出码 `0` / `2` 参数或装配错误 / `3` 运行时未接线。
 

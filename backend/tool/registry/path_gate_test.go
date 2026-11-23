@@ -27,7 +27,12 @@ func TestPathGateRejectsEscapeBeforePermissionAsk(t *testing.T) {
 	}
 
 	approvals := 0
-	permission := &PermissionGate{SessionFromContext: func(context.Context) string { return "sess-gate" }}
+	deps := Deps{ProjectScope: scope, SessionKey: func(context.Context) string { return "sess-gate" }}
+	permission := &PermissionGate{
+		SessionFromContext: func(context.Context) string { return "sess-gate" },
+		// 权限 v2 S2：判定要读可写根与实际目标（与工具 handler 同一份路径事实）。
+		Paths: PathFactsFor(deps),
+	}
 	permission.Set(toolspermission.PermissionConfig{
 		Mode:  toolspermission.ModeManual,
 		Rules: []toolspermission.PermissionRule{{ToolName: WriteFileToolName, Action: toolspermission.ActionAsk}},
@@ -42,7 +47,7 @@ func TestPathGateRejectsEscapeBeforePermissionAsk(t *testing.T) {
 			ran++
 			return "ok", nil
 		}))
-	gated := PathGate(Deps{ProjectScope: scope, SessionKey: func(context.Context) string { return "sess-gate" }})
+	gated := PathGate(deps)
 	handler := gated(WriteFileToolName, frameworktools.ToolMeta{}, next)
 
 	escape := filepath.Join(outside, "leak.txt")

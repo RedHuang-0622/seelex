@@ -62,6 +62,42 @@ func TestEveryRegisteredToolDeclaresGroups(t *testing.T) {
 	t.Logf("已分封工具 %d 个（扫过 %d 个源文件）", len(names), files)
 }
 
+// TestEveryRegisteredToolHasDecl 是权限 v2（S1）的判据：
+// **凡静态注册的工具，都必须在 policy 的声明表里有一份 defaultpolicy.Decl**
+// （Effect / Risk / AlwaysAsk / PathArgs）。
+//
+// 它比 TestEveryRegisteredToolDeclaresGroups 更进一步：K-0 只要求"能路由到组"，
+// 而 v2 的判定吃的是工具自带声明。没有声明的工具在装配完成时会让**启动失败**
+// （backend/tool/registry.ValidateToolDeclarations），本用例是那条启动门禁的
+// 源码侧双保险：新人加注册点时先看到这条断言，而不是等到起进程才发现。
+//
+// 动态第三方工具（MCP server 工具、插件运行时注入的工具）不在这条判据内：
+// 它们的名字在装配期才存在，由注册适配器登记保守声明（Proc / Dangerous）。
+func TestEveryRegisteredToolHasDecl(t *testing.T) {
+	sites, unresolved, files := scanToolRegistrations(t, ".")
+	if len(sites) == 0 {
+		t.Fatalf("没扫到任何工具注册点（扫了 %d 个文件）：用例本身失效，比断言失败更糟", files)
+	}
+	names := make([]string, 0, len(sites))
+	for name := range sites {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		if _, ok := policy.LookupToolDecl(name); !ok {
+			t.Errorf("工具 %s（注册于 %s）没有 defaultpolicy.Decl：它拿不到 v2 的 Effect/Risk 声明，"+
+				"装配完成时会让启动失败。请在 backend/limit/policy/decls.go 的声明表里按注册包补一行",
+				name, sites[name])
+		}
+	}
+	for _, item := range unresolved {
+		t.Errorf("注册点的工具名无法静态解析（%s）：请改用字面量或包级常量——"+
+			"拼出来的名字既过不了 K-0 分封，也过不了 v2 声明判据", item)
+	}
+	t.Logf("已声明工具 %d 个（扫过 %d 个源文件）", len(names), files)
+}
+
 // scanToolRegistrations 扫描仓库源码里的工具注册点，返回
 // (工具名 → 首个注册处, 无法静态解析的注册处, 扫过的文件数)。
 //

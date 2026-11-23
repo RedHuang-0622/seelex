@@ -12,15 +12,14 @@ package test
 // 三条：
 //  1. `boot/split_frontend.go` / `boot/split_frontend_tui.go` / `boot/split_frontend_gui.go`
 //     的 import 里不得出现 application / backend / store 层（AST 直读，不看注释）；
-//  2. `main.go` 必须在 `boot.Run` **之前**分流 split（源码顺序判据：装配根只许在
-//     mono 那条路上被调用）；
+//  2. 入口必须经 supervisor 入口面起 split（mono 产物退役 2026-11-21 后，判据对象
+//     是 infra/tui/main.go：入口只经 supervisorapp.ServeTUI 一条路，装配根不经入口）；
 //  3. 判据本身不许空转：把一条违禁 import 喂给同一个谓词必须被判违（变异自证）。
 
 import (
 	"go/parser"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -100,25 +99,28 @@ func TestSplitEntryFilesStayOutOfOwnerLayers(t *testing.T) {
 	}
 }
 
-// TestMainRoutesSplitBeforeAssembling 是第 2 条：入口必须先分辨拓扑再装配。
-func TestMainRoutesSplitBeforeAssembling(t *testing.T) {
+// TestMainServesThroughSupervisorEntry 是第 2 条：入口只经 supervisor 入口面起 split。
+//
+// 原用例 TestMainRoutesSplitBeforeAssembling 的判据对象 infra/mono/main.go 已随
+// mono 产物退役（2026-11-21）删除；mono 退役后 TUI 产物（infra/tui）是默认
+// seelex 产物，入口只经 supervisorapp.ServeTUI → SplitServe 一条路，不存在
+// 第二条装配路（装配根不经入口）。
+func TestMainServesThroughSupervisorEntry(t *testing.T) {
 	t.Parallel()
 
-	source, readErr := os.ReadFile("infra/mono/main.go")
+	source, readErr := os.ReadFile("infra/tui/main.go")
 	if readErr != nil {
-		t.Fatalf("读 infra/mono/main.go: %v", readErr)
+		t.Fatalf("读 infra/tui/main.go: %v", readErr)
 	}
 	text := string(source)
-	splitAt := strings.Index(text, "supervisorapp.SplitServe(")
-	runAt := strings.Index(text, "monoapp.Run(monoapp.Options{")
-	if splitAt < 0 {
-		t.Fatalf("infra/mono/main.go 没有调用 supervisorapp.SplitServe：split 形态无处可去")
+	if !strings.Contains(text, "supervisorapp.ServeTUI(") {
+		t.Fatalf("infra/tui/main.go 没有调用 supervisorapp.ServeTUI：split 形态无处可去")
 	}
-	if runAt < 0 {
-		t.Fatalf("infra/mono/main.go 没有装配根调用（monoapp.Run）：本判据的参照点没了，先看是不是入口改名了")
-	}
-	if splitAt > runAt {
-		t.Fatalf("infra/mono/main.go 里 boot.SplitServe 出现在 monoapp.Run 之后：split 会先把引擎装配起来再说自己不用它")
+	for _, banned := range []string{"monoapp.Run(", "bootstrap.Run("} {
+		if strings.Contains(text, banned) {
+			t.Fatalf("infra/tui/main.go 出现第二条装配路 %s：TUI 产物只服务 split，"+
+				"装配根不得回到入口（mono 产物退役后没有进程内装配路）", banned)
+		}
 	}
 }
 
@@ -214,8 +216,10 @@ func TestTestFacadeNotInGUIProduct(t *testing.T) {
 // ---- TUI 瘦身 M0 红测（docs/2026-11-11-tui-slimming/plan.md，M0 任务 2）----
 //
 // 三标签产物互斥：gui 标签那条（上方 TestFrontendEntryGUIBuildExcludesTUIAndHeadless）
-// 已由 GUI 瘦身落地；这里补 TUI 产物（tui 标签）与 mono 产物（无标签）两条口径。
-// 运行方式：均无标签跑（`go test ./test/ ...`）；`go list` 的标签在断言内部显式给出。
+// 已由 GUI 瘦身落地；这里补 TUI 产物（tui 标签）口径。原第三条"无标签 mono 产物
+// 不得编入 TUI 形态专属文件"已随 mono 产物退役（2026-11-21）删除——判据对象
+// （无标签产物）消失，发布链不再产出无标签二进制。
+// 运行方式：无标签跑（`go test ./test/ ...`）；`go list` 的标签在断言内部显式给出。
 
 // frontendEntryTUIForbiddenRoots 是 tui 标签下 entry 闭包不得携带的兄弟前端实现根
 // （决议 1：每个前端产物只含自己，plan.md 不变量 2）。
@@ -237,52 +241,7 @@ func TestFrontendEntryTUIBuildExcludesGUIAndHeadless(t *testing.T) {
 	}
 }
 
-// tuiFormAssemblyFiles 是 TUI 形态专属的 entry 生产文件（mono 产物不得编译它们）。
-// 按**文件归属**判定而不是按包名 `tui`：no-tags（mono）闭包本来就要含 ./tui 包类型，
-// 任务迁移（M1 把这三个文件改 `//go:build tui`）后判据自然消失、门禁正常转绿。
-var tuiFormAssemblyFiles = []string{
-	"split_frontend_tui.go",
-	"tui_loop.go",
-	"split_tui_dependencies.go",
-}
-
-// TestFrontendEntryMonoBuildExcludesTUIAssemblyFiles 是 M1 的 mono 侧退出判据：
-// 无标签产物（mono/H 全家桶，plan.md 标签矩阵第三行）只含 headless 装配，不得
-// 编进 TUI 形态专属文件。M0 时刻红：三个 TUI 形态文件都是 `!gui`，无标签构建全部
-// 编入。当前通过 `go list -f` 直读 entry 包的无标签编译文件面（闭包级判据对
-// 文件形态不敏感，文件归属才钉得住）。
-func TestFrontendEntryMonoBuildExcludesTUIAssemblyFiles(t *testing.T) {
-	const target = seelexModulePath + "/boot/frontendapp/entry"
-	out, err := exec.Command("go", "list", "-f", "{{.GoFiles}}", target).CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list -f %s: %v\n%s", target, err, out)
-	}
-	goFiles := parseGoFileList(string(out))
-	if len(goFiles) == 0 {
-		t.Fatalf("%s 无标签 GoFiles 为空：go list 结果异常，门禁不得静默通过", target)
-	}
-	compiled := make(map[string]struct{}, len(goFiles))
-	for _, f := range goFiles {
-		compiled[f] = struct{}{}
-	}
-	var offenders []string
-	for _, f := range tuiFormAssemblyFiles {
-		if _, ok := compiled[f]; ok {
-			offenders = append(offenders, f)
-		}
-	}
-	if len(offenders) > 0 {
-		t.Fatalf("无标签（mono）产物编入了 TUI 形态专属文件 %v（M1 待门控，方案 docs/2026-11-11-tui-slimming/plan.md）。"+
-			"指引：把上述文件改 `//go:build tui`，mono 产物只保留 headless 装配",
-			strings.Join(offenders, ", "))
-	}
-}
-
-// parseGoFileList 解析 `go list -f {{.GoFiles}}` 的单行方括号列表。
-func parseGoFileList(raw string) []string {
-	raw = strings.TrimSpace(raw)
-	raw = strings.TrimPrefix(raw, "[")
-	raw = strings.TrimSuffix(raw, "]")
-	fields := strings.Fields(raw)
-	return fields
-}
+// （mono 产物退役 2026-11-21，判据对象消失：原 TestFrontendEntryMonoBuildExcludesTUIAssemblyFiles
+// 与其独占的 tuiFormAssemblyFiles / parseGoFileList 一并删除——无标签产物不再存在，
+// "无标签产物不得编入 TUI 形态文件"成为空判据。TUI 形态文件的 `//go:build tui`
+// 门控由 TestFrontendEntryTUIBuildExcludesGUIAndHeadless 的闭包判据继续钉住。）

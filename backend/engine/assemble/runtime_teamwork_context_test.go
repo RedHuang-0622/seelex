@@ -171,7 +171,7 @@ func TestTeamContextToolReportsIdleMembers(t *testing.T) {
 	if err := r.SetTeamworkBackend(teamworkTestBackend(st, "s-team")); err != nil {
 		t.Fatalf("SetTeamworkBackend: %v", err)
 	}
-	if _, ok := r.registry.FindTool("team_context"); !ok {
+	if _, ok := r.registry.FindTool("subagent_context"); !ok {
 		t.Fatal("注入 backend 后 team_context 应在工具面里（成员上下文读面）")
 	}
 	ctx := seeletelemetry.WithSessionID(context.Background(), "s-team")

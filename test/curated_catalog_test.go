@@ -32,8 +32,8 @@ func TestShippedCuratedCatalogMatchesInstalledPlugins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loaded) != 3 {
-		t.Fatalf("loaded %d plugins, want 3 (default + hardware + impeccable)", len(loaded))
+	if len(loaded) < 11 {
+		t.Fatalf("loaded %d plugins, want >= 11 (baseline + 7 M5 domain plugins)", len(loaded))
 	}
 	for _, p := range loaded {
 		entry, ok := catalog.Entry(p.Name)

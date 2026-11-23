@@ -27,7 +27,7 @@ func TestDraftEntryOrdersIdleSessionCleanup(t *testing.T) {
 			calls = append(calls, "slot")
 			return DraftSlot{ID: "draft-a"}
 		},
-		ReadTier:               func(string) string { return "manual" },
+		ReadProfile:            func(string) string { return "manual" },
 		ClearWorkspaceBindings: func() { calls = append(calls, "unbind") },
 		EnterShell: func(slot DraftSlot, tier string) uint64 {
 			calls = append(calls, "shell:"+slot.ID+":"+tier)
@@ -66,7 +66,7 @@ func TestDraftEntrySkipsPersistenceForRunningSession(t *testing.T) {
 		ClearSkill:                func() {},
 		DetachIdleContext:         func() { t.Fatal("running context detached") },
 		PrepareDraftSlot:          func() DraftSlot { return DraftSlot{ID: "draft-a"} },
-		ReadTier:                  func(string) string { return "manual" },
+		ReadProfile:               func(string) string { return "manual" },
 		ClearWorkspaceBindings:    func() {},
 		EnterShell:                func(DraftSlot, string) uint64 { return 1 },
 		PublishRuntimeProjections: func() {},

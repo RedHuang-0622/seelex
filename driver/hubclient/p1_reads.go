@@ -151,16 +151,6 @@ func (c *Client) SelectAccountFor(ctx context.Context, sessionID, name string) e
 	return nil
 }
 
-func (c *Client) WorkspaceEnvironmentsFor(
-	ctx context.Context,
-	sessionID, projectID string,
-) ([]protocol.WorkspaceEnvironmentInfo, string, error) {
-	result, err := c.workspaceRead(ctx, contracthub.WorkspaceReadParams{
-		SessionID: sessionID, Op: contracthub.WorkspaceReadOpEnvs, ProjectID: projectID,
-	})
-	return result.Environments, result.DefaultEnvironment, err
-}
-
 func (c *Client) WorkspaceCatalogFor(ctx context.Context, sessionID string) (port.WorkspaceCatalogSnapshot, error) {
 	result, err := c.workspaceRead(ctx, contracthub.WorkspaceReadParams{
 		SessionID: sessionID, Op: contracthub.WorkspaceReadOpCatalog,

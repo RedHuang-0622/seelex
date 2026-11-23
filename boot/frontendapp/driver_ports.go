@@ -58,6 +58,14 @@ type DriverPorts struct {
 	Observations port.Observations
 	// Residency 是"整台机器收工"的口：`board.shutdown`。托盘"退出"用它，别处不用。
 	Residency port.Residency
+	// Dots 是 `dot.list`（v26）：Dot 注册表读面。im 驱动拿它做渠道路由；
+	// GUI 管理面板也消费它。写面（dot.edit 显式管理动作）是 DotActions。
+	Dots port.Dots
+	// DotActions 是 `dot.edit`（v26）：Dot 的显式写面（create/delete/bind/
+	// unbind/start/stop）。GUI Dot 管理面板消费；im 驱动不写（绑定归管理面）。
+	DotActions port.DotActions
+	// DotPointers 是 `dot.session.*` / `dot.share` / `dot.revoke`（v29）：Dot 指针管辖面。
+	DotPointers port.DotPointers
 
 	// —— subagentunit：子代理的同源投影 ——
 
@@ -87,7 +95,6 @@ type DriverPorts struct {
 	ScheduledTaskActions  port.ScheduledTaskActions
 	SessionSubmitter      port.SessionSubmitter
 	AccountActions        port.AccountActions
-	SessionSSH            port.SessionSSH
 	SessionForker         port.SessionForker
 	SessionDeleter        port.SessionDeleter
 	SessionArchiver       port.SessionArchiver
@@ -230,9 +237,6 @@ var driverPortGrades = []driverPortGrade{
 	{name: "accountactions", unit: "accountunit", level: driverPortOptional,
 		breaks: "账户详情与写面退场",
 		isSet:  func(p DriverPorts) bool { return p.AccountActions != nil }},
-	{name: "sessionssh", unit: "sshunit", level: driverPortOptional,
-		breaks: "会话 SSH 用户空间面板退场",
-		isSet:  func(p DriverPorts) bool { return p.SessionSSH != nil }},
 	{name: "sessionforker", unit: "sessionunit", level: driverPortOptional,
 		breaks: "会话分叉按键退场", isSet: func(p DriverPorts) bool { return p.SessionForker != nil }},
 	{name: "sessiondeleter", unit: "sessionunit", level: driverPortOptional,
@@ -241,6 +245,15 @@ var driverPortGrades = []driverPortGrade{
 		breaks: "会话归档按键退场", isSet: func(p DriverPorts) bool { return p.SessionArchiver != nil }},
 	{name: "sessionmetawriter", unit: "sessionunit", level: driverPortOptional,
 		breaks: "别名与排序位退场", isSet: func(p DriverPorts) bool { return p.SessionMetaWriter != nil }},
+	{name: "dots", unit: "dotunit", level: driverPortOptional,
+		breaks: "Dot 渠道路由 / Dot 管理面板退场（im 驱动的关键格由它自己的装配判据自证）",
+		isSet:  func(p DriverPorts) bool { return p.Dots != nil }},
+	{name: "dotactions", unit: "dotunit", level: driverPortOptional,
+		breaks: "Dot 管理面板写面退场（列表只读，创建/绑定/启动不可用）",
+		isSet:  func(p DriverPorts) bool { return p.DotActions != nil }},
+	{name: "dotpointers", unit: "dotunit", level: driverPortOptional,
+		breaks: "Dot 指针列表与客场地管辖动作退场（v29）",
+		isSet:  func(p DriverPorts) bool { return p.DotPointers != nil }},
 }
 
 // Critical 报告**关键端口**缺失（D7：关键模块失败 = 明确"不能运行"，不许静默降级）。
@@ -318,11 +331,13 @@ func DriverPortsFromClient(client *hubclient.Client) DriverPorts {
 		ScheduledTaskActions:  client,
 		SessionSubmitter:      client,
 		AccountActions:        client,
-		SessionSSH:            client,
 		SessionForker:         client,
 		SessionDeleter:        client,
 		SessionArchiver:       client,
 		SessionMetaWriter:     client,
+		Dots:                  client,
+		DotActions:            client,
+		DotPointers:           client,
 	}
 }
 
@@ -359,9 +374,11 @@ var (
 	_ port.ScheduledTaskActions  = (*hubclient.Client)(nil)
 	_ port.SessionSubmitter      = (*hubclient.Client)(nil)
 	_ port.AccountActions        = (*hubclient.Client)(nil)
-	_ port.SessionSSH            = (*hubclient.Client)(nil)
 	_ port.SessionForker         = (*hubclient.Client)(nil)
 	_ port.SessionDeleter        = (*hubclient.Client)(nil)
 	_ port.SessionArchiver       = (*hubclient.Client)(nil)
 	_ port.SessionMetaWriter     = (*hubclient.Client)(nil)
+	_ port.Dots                  = (*hubclient.Client)(nil)
+	_ port.DotActions            = (*hubclient.Client)(nil)
+	_ port.DotPointers           = (*hubclient.Client)(nil)
 )

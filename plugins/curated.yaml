@@ -75,6 +75,78 @@ entries:
       license: Apache-2.0（上游仓库 LICENSE；本目录下游内容受同一许可约束，保留出处）
       pinned: 上游未固定 commit；craft-floor.md 为逐字 vendored 副本并带出处头（见 plugins/impeccable/README.md）
       read_at: 2026-10-05
+  - name: onlyoffice
+    description: OnlyOffice 文档引擎（x2t 无 GUI 格式转换 + Document Builder 程序化生成与 PDF 导出；外部依赖 OnlyOffice 本机安装）
+    installed: true
+    source:
+      kind: builtin
+      url: https://github.com/RedHuang-0622/seelex
+      license: MIT（本仓库 LICENSE）
+      pinned: 随发行包（git 提交即版本；外部依赖 OnlyOffice Desktop Editors / Document Builder 本机安装，见 plugins/onlyoffice/README.md）
+      read_at: 2026-11-14
+  - name: product
+    description: 产品经理与用户体验研究领域插件（派发时装配）
+    installed: true
+    source:
+      kind: builtin
+      url: https://github.com/RedHuang-0622/seelex
+      license: MIT（本仓库 LICENSE）
+      pinned: 随发行包（见 plugins/product/PROVENANCE.md）
+      read_at: 2026-11-23
+  - name: software-engineering
+    description: 软件工程领域插件（后端/前端/测试/代码审查，派发时装配）
+    installed: true
+    source:
+      kind: builtin
+      url: https://github.com/RedHuang-0622/seelex
+      license: MIT（本仓库 LICENSE）
+      pinned: 随发行包（见 plugins/software-engineering/PROVENANCE.md）
+      read_at: 2026-11-23
+  - name: design-studio
+    description: 视觉与交互设计领域插件（海报/艺术指导/Figma，派发时装配）
+    installed: true
+    source:
+      kind: builtin
+      url: https://github.com/RedHuang-0622/seelex
+      license: MIT（本仓库 LICENSE）
+      pinned: 随发行包（见 plugins/design-studio/PROVENANCE.md）
+      read_at: 2026-11-23
+  - name: academic-writing
+    description: 学术论文与文档审校领域插件（写作/评审/PDF/Word/文献核实/去 AI 味，派发时装配）
+    installed: true
+    source:
+      kind: builtin
+      url: https://github.com/RedHuang-0622/seelex
+      license: MIT（本仓库 LICENSE）
+      pinned: 随发行包（见 plugins/academic-writing/PROVENANCE.md）
+      read_at: 2026-11-23
+  - name: video-studio
+    description: 视频制作与剪辑领域插件（转写/EDL/FFmpeg/Remotion，派发时装配）
+    installed: true
+    source:
+      kind: builtin
+      url: https://github.com/RedHuang-0622/seelex
+      license: MIT（本仓库 LICENSE）
+      pinned: 随发行包（见 plugins/video-studio/PROVENANCE.md）
+      read_at: 2026-11-23
+  - name: teaching
+    description: 教学与辅导领域插件（苏格拉底式引导与练习设计，派发时装配）
+    installed: true
+    source:
+      kind: builtin
+      url: https://github.com/RedHuang-0622/seelex
+      license: MIT（本仓库 LICENSE）
+      pinned: 随发行包（见 plugins/teaching/PROVENANCE.md）
+      read_at: 2026-11-23
+  - name: prompt-studio
+    description: 提示词优化领域插件（系统提示词改写与评估，派发时装配）
+    installed: true
+    source:
+      kind: builtin
+      url: https://github.com/RedHuang-0622/seelex
+      license: MIT（本仓库 LICENSE）
+      pinned: 随发行包（见 plugins/prompt-studio/PROVENANCE.md）
+      read_at: 2026-11-23
 
 presets:
   - name: baseline
@@ -86,6 +158,11 @@ presets:
     description: CAD 垂直面——hardware 插件（工具面按 plugin.md 收窄；需要本机 FreeCAD 与 MCP）
     permission_tier: manual
     plugins: [hardware]
+    pending: []
+  - name: office
+    description: 文档处理垂直面——onlyoffice 插件（x2t 随桌面版自带；Document Builder 未装时按 $onlyoffice 指引安装）
+    permission_tier: manual
+    plugins: [onlyoffice]
     pending: []
   - name: design
     description: 前端设计垂直面——切到 impeccable；pending 是"还想要、但没实读过正文"的前端候选（路线图，不是可用集合）
@@ -166,3 +243,38 @@ presets:
           read_at: 2026-10-05
         verified: listing-only
         promote: 先定"装它的哪一部分"——它自述是 catalog/MCP/plugins 组成的控制面（2,400+ skills），不是单个插件；四问①在它身上要拆成"哪一块能被 Loader 装载"
+  - name: product
+    description: 产品经理与用户体验研究垂直面（派发时按 Agent Profile 装配）
+    permission_tier: manual
+    plugins: [product]
+    pending: []
+  - name: software-engineering
+    description: 软件工程垂直面（后端/前端/测试/审查，派发时按 Agent Profile 装配）
+    permission_tier: manual
+    plugins: [software-engineering]
+    pending: []
+  - name: design-studio
+    description: 视觉与交互设计垂直面（海报/艺术指导/Figma，派发时按 Agent Profile 装配）
+    permission_tier: manual
+    plugins: [design-studio]
+    pending: []
+  - name: academic-writing
+    description: 学术论文与文档审校垂直面（写作/评审/PDF/Word/文献核实/去 AI 味，派发时按 Agent Profile 装配）
+    permission_tier: manual
+    plugins: [academic-writing]
+    pending: []
+  - name: video-studio
+    description: 视频制作与剪辑垂直面（转写/EDL/FFmpeg/Remotion，派发时按 Agent Profile 装配）
+    permission_tier: manual
+    plugins: [video-studio]
+    pending: []
+  - name: teaching
+    description: 教学与辅导垂直面（苏格拉底式引导与练习设计，派发时按 Agent Profile 装配）
+    permission_tier: manual
+    plugins: [teaching]
+    pending: []
+  - name: prompt-studio
+    description: 提示词优化垂直面（系统提示词诊断与改写，派发时按 Agent Profile 装配）
+    permission_tier: manual
+    plugins: [prompt-studio]
+    pending: []

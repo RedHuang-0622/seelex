@@ -20,12 +20,20 @@ func TestRunSessionAssemblyRegistersTeamworkToolsInSplitHost(t *testing.T) {
 	for _, tool := range assembly.Runtime.VisibleTools(context.Background()) {
 		registered[tool.Name] = true
 	}
+	// M3 可见性门禁：其余 goal_* 计划面在 goal active 时才可见（此处未开 goal）。
+	// 子代理执行面与 jobs_manage 不随 goal 门禁隐藏。
 	for _, name := range []string{
-		"team_plan", "team_work", "team_dispatch", "team_context",
-		"team_accept", "team_milestone", "team_close", "jobs_manage",
+		"subagent_dispatch", "subagent_message", "subagent_context", "subagent_items",
+		"subagent_accept", "subagent_fail", "subagent_recover",
+		"jobs_manage",
 	} {
 		if !registered[name] {
 			t.Errorf("split sessiond did not register %s", name)
+		}
+	}
+	for _, name := range []string{"goal_plan", "goal_work", "goal_milestone", "goal_close"} {
+		if registered[name] {
+			t.Errorf("%s 在未开 Goal 时不应可见（M3 可见性门禁）", name)
 		}
 	}
 }

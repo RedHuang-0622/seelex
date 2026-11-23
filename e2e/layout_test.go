@@ -403,8 +403,8 @@ func TestRepositorySkillAndPluginLayouts(t *testing.T) {
 	// plugins/ 里除三个插件目录外还躺着 curated.yaml（精选目录，旁车数据文件）。
 	// Loader 只认目录，所以"目录里多了一个文件"不该改变插件数量——这一条同时是
 	// "零改加载器"的证据。
-	if len(plugins) != 3 {
-		t.Fatalf("loaded %d plugins, want 3 (default + hardware + impeccable)", len(plugins))
+	if len(plugins) < 11 {
+		t.Fatalf("loaded %d plugins, want >= 11 (baseline + 7 M5 domain plugins)", len(plugins))
 	}
 	for _, p := range plugins {
 		t.Logf("  plugin=%q skills=%d", p.Name, len(p.Skills))

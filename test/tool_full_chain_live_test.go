@@ -65,7 +65,8 @@ func TestManualSmokeRealAccountBashFullChain(t *testing.T) {
 }
 
 // TestManualSmokeRealAccountGUIBridgeBashFullChain 已随 2026-11-08 mono 前端形态
-// 退役删除：它经 `monoapp.GUIDependencies` 驱动进程内 GUI 桥，而该装配表已删。
+// 退役删除：它经 `monoapp.GUIDependencies` 驱动进程内 GUI 桥，而该装配表已删
+// （boot/monoapp 包亦已随 mono 产物退役（2026-11-21）整体删除）。
 // 直连变体 `TestManualSmokeRealAccountBashFullChain`（上方）钉同一批断言；
 // GUI 桥边界的真机覆盖由 docs/2026-11-07-split-only-transport/ 的 WP-4 十阶段
 // 冒烟（guidev 实机）接棒。

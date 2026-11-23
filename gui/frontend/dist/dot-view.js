@@ -1,0 +1,380 @@
+// dot-view.js —— Dot 管理面板的纯渲染件（v29）。
+//
+// 与 scheduled-tasks-view.js 同一取向：本文件只做"数据 → HTML"与"表单 → 入参"，
+// 不持状态、不调 Bridge（接线在 app.js）。图标全部复用 components.js 的单色 SVG icon，
+// 不使用 emoji。
+
+import { icon } from "./components.js";
+
+const DOT_STATUS_LABELS = {
+  bound: "已绑定",
+  unbound: "未绑定"
+};
+
+// DOT_STATE_LABELS：master 会话状态机六态（contract/hub.SessionStates 词表）的
+// 展示名（词表搬运，不新增判据）。
+const DOT_STATE_LABELS = {
+  active: "运行中",
+  idle: "空闲",
+  dormant: "未驻留",
+  starting: "启动中",
+  crashed: "崩溃",
+  stopping: "收尾中"
+};
+
+const DOT_BUSY_LABELS = {
+  turn_active: "回合进行中",
+  background_jobs: "有后台作业",
+  awaiting_approval: "等审批",
+  subsession_alive: "worker 在跑",
+  user_pinned: "已钉住"
+};
+
+export function dotMasterStateView(dot) {
+  if (!dot || !dot.master_state) return null;
+  if (dot.master_state.missing) return "会话缺失";
+  return DOT_STATE_LABELS[dot.master_state.state] || dot.master_state.state || null;
+}
+
+export function dotBusyView(masterState) {
+  if (!masterState || !Array.isArray(masterState.busy_reasons)) return [];
+  return masterState.busy_reasons.map(reason => DOT_BUSY_LABELS[reason] || reason);
+}
+
+const DOT_CHANNEL_PLATFORMS = ["telegram"];
+
+export function dotStatusView(dot) {
+  const status = dot && dot.status ? String(dot.status) : "unbound";
+  return DOT_STATUS_LABELS[status] || status;
+}
+
+export function dotChannelView(dot) {
+  if (!dot || !dot.channel || !dot.channel.platform) return "未绑定渠道";
+  const chat = dot.channel.chat_id ? `:${dot.channel.chat_id}` : "";
+  const title = dot.channel.title ? `（${dot.channel.title}）` : "";
+  return `${dot.channel.platform}${chat}${title}`;
+}
+
+export function dotMasterView(dot) {
+  if (!dot || !dot.master_session_ref || !dot.master_session_ref.session_id) return "—";
+  const sessionID = dot.master_session_ref.session_id;
+  // 防裸 id（GUI QA 三轮教训）：展示名遮蔽 id。
+  return `${dot.name} · ${String(sessionID).slice(0, 10)}…`;
+}
+
+// renderDots 把 Dot（masteragent）列表折成**按用户语义分组**的面板 HTML（工作台
+// 改造 2026-11-21）：分组键是项目（Dot 的 project 字段，用户语义的既有载体；空 =
+// 未分组）。行级 data-dot-open 携带 master 会话 id（仅 attribute——防裸 id 纪律），
+// 点击行的跳转判据在 app.js（复用 resumeSessionFromList 切换骨架）；actions 仍由
+// 调用方注入 data-action 事件。
+export function renderDots(dots, pinnedLimit, selectedID = "") {
+  if (!Array.isArray(dots) || dots.length === 0) {
+    return `<div class="dot-view muted">还没有 masteragent。新建一个（名字 + 身份包），绑定 IM 渠道后即可在聊天软件里驱动它。</div>`;
+  }
+  const groups = new Map();
+  for (const dot of dots) {
+    const key = String(dot?.project || "").trim() || "未分组";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(dot);
+  }
+  const blocks = [];
+  for (const [project, members] of groups) {
+    blocks.push(`<div class="dot-group-title muted">${escapeHtml(project)}</div>`);
+    blocks.push(members.map(dot => renderDotRow(dot, selectedID)).join(""));
+  }
+  const boundCount = dots.filter(d => d.status === "bound").length;
+  return `<div class="dot-view">${blocks.join("")}<div class="dot-limit muted">master 预算：${boundCount}/${escapeHtml(String(pinnedLimit ?? "—"))}</div></div>`;
+}
+
+function renderDotRow(dot, selectedID) {
+  const status = dotStatusView(dot);
+  const bound = dot.status === "bound";
+  const masterState = dotMasterStateView(dot);
+  const busyList = dotBusyView(dot.master_state);
+  const stateBadge = masterState
+    ? `<span class="badge${dot.master_state?.state === "active" ? " dot-state-active" : ""}">${escapeHtml(masterState)}</span>`
+    : "";
+  const busyBadge = busyList.length
+    ? `<span class="badge dot-busy">${escapeHtml(busyList.join(" · "))}</span>`
+    : "";
+  const selected = selectedID && selectedID === dot.id ? " is-selected" : "";
+  const masterSessionID = bound ? String(dot?.master_session_ref?.session_id || "") : "";
+  const actions = [
+    bound
+      ? `<button class="icon-button" type="button" data-dot-action="stop" data-dot-id="${escapeHtml(dot.id)}" title="停止 master">${icon("stop", 14)}</button>`
+      : `<button class="icon-button" type="button" data-dot-action="start" data-dot-id="${escapeHtml(dot.id)}" title="启动 master">${icon("play", 14)}</button>`,
+    bound ? `<button class="icon-button" type="button" data-dot-action="board" data-dot-id="${escapeHtml(dot.id)}" title="任务看板">${icon("board", 14)}</button>` : "",
+    `<button class="icon-button" type="button" data-dot-action="bind" data-dot-id="${escapeHtml(dot.id)}" title="绑定渠道">${icon("link", 14)}</button>`,
+    bound ? "" : `<button class="icon-button" type="button" data-dot-action="delete" data-dot-id="${escapeHtml(dot.id)}" title="删除">${icon("trash", 14)}</button>`
+  ].filter(Boolean).join("");
+  return `<div class="dot-row${selected}" data-dot-id="${escapeHtml(dot.id)}"${masterSessionID ? ` data-dot-open="${escapeHtml(masterSessionID)}"` : ""}>
+      <div class="dot-row-main">
+        <div class="dot-row-title">${escapeHtml(dot.name)} <span class="badge">${escapeHtml(status)}</span>${stateBadge}${busyBadge}</div>
+        <div class="dot-row-sub muted">${escapeHtml(dot.plugin ? `身份包 ${dot.plugin}` : "未绑身份包")} · ${escapeHtml(dotChannelView(dot))}${masterState?.worker_note ? ` · ${escapeHtml(masterState.worker_note)}` : ""}</div>
+      </div>
+      <div class="dot-row-actions">${actions}</div>
+    </div>`;
+}
+
+// buildDotCreateSpec 是"新建表单 → Bridge.DotCreate 入参"的唯一形状。
+export function buildDotCreateSpec(fields) {
+  const name = String(fields?.name || "").trim();
+  const plugin = String(fields?.plugin || "").trim();
+  const projectID = String(fields?.project || "").trim();
+  return { name, plugin, projectID };
+}
+
+// buildDotBindSpec 是"换绑表单 → Bridge.DotBindChannel 入参"的唯一形状。
+export function buildDotBindSpec(fields) {
+  return {
+    id: String(fields?.id || "").trim(),
+    platform: String(fields?.platform || "").trim() || "telegram",
+    chatID: String(fields?.chatID || "").trim(),
+    title: String(fields?.title || "").trim()
+  };
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+// WORK_ITEM_STATUS_LABELS：teamwork work item 状态词表（store 侧权威）的展示名。
+// 只搬运词表，不分组、不判据——分组是 IM 侧 /activity 的展示策略，GUI 直接渲染
+// 权威状态（两处消费同一份投影，状态字面量一字不改）。
+const WORK_ITEM_STATUS_LABELS = {
+  pending: "待派发",
+  running: "进行中",
+  review: "待验收",
+  done: "已完成",
+  failed: "失败"
+};
+
+// renderDotBoard 把 DotBoard 桥的回执折成看板 HTML（在 dot-row 之后展开）。
+export function renderDotBoard(result) {
+  const master = result?.master;
+  const lines = [];
+  if (master) {
+    const state = master.missing ? "会话缺失（索引里没有这一行）" : (DOT_STATE_LABELS[master.state] || master.state || "未知");
+    const busy = dotBusyView(master);
+    const busyText = busy.length ? `；忙：${busy.join("、")}` : "";
+    const workers = master.subsessions ? `；worker ${master.subsessions} 个` : "";
+    lines.push(`<div class="dot-board-state">master：${escapeHtml(state)}${busyText}${workers}</div>`);
+  }
+  if (result?.board_error) {
+    lines.push(`<div class="dot-board-error">看板读不到：${escapeHtml(result.board_error)}</div>`);
+  }
+  const board = result?.board || {};
+  const items = Array.isArray(board.work_items) ? board.work_items : [];
+  const milestones = Array.isArray(board.milestones) ? board.milestones : [];
+  const jobs = Array.isArray(board.jobs) ? board.jobs : [];
+  const scheduled = Array.isArray(board.scheduled_tasks) ? board.scheduled_tasks : [];
+  if (board.recovered) {
+    lines.push(`<div class="dot-board-note">（存档快照：活体看板暂不可读）</div>`);
+  }
+  if (items.length) {
+    lines.push('<div class="dot-board-group">任务</div>');
+    lines.push(items.map(item => {
+      const statusLabel = WORK_ITEM_STATUS_LABELS[item.status] || item.status || "未知";
+      const live = item.live ? " ●" : "";
+      const note = item.note ? ` — ${escapeHtml(item.note)}` : "";
+      return `<div class="dot-board-row"><span class="badge">${escapeHtml(statusLabel)}</span> ${escapeHtml(item.name || item.id)}${item.role ? `（${escapeHtml(item.role)}）` : ""}${live}${note}</div>`;
+    }).join(""));
+  }
+  if (milestones.length) {
+    lines.push('<div class="dot-board-group">里程碑</div>');
+    lines.push(milestones.map(milestone => `<div class="dot-board-row">${icon("milestone", 13)} ${escapeHtml(milestone.content || milestone.id)}${milestone.status ? `（${escapeHtml(milestone.status)}）` : ""}</div>`).join(""));
+  }
+  if (jobs.length) {
+    lines.push('<div class="dot-board-group">运行中作业</div>');
+    lines.push(jobs.map(job => `<div class="dot-board-row">${icon("terminal", 13)} ${escapeHtml(job.title || job.id)}${job.kind ? `（${escapeHtml(job.kind)}）` : ""}</div>`).join(""));
+  }
+  if (scheduled.length) {
+    lines.push('<div class="dot-board-group">定时任务</div>');
+    lines.push(scheduled.map(task => `<div class="dot-board-row">${icon("clock", 13)} ${escapeHtml(task.title || task.id)}</div>`).join(""));
+  }
+  if (!items.length && !milestones.length && !jobs.length && !scheduled.length && !result?.board_error) {
+    lines.push('<div class="dot-board-row muted">（当前没有派发的任务；在聊天里派活即可）</div>');
+  }
+  return `<div class="dot-board">${lines.join("")}</div>`;
+}
+
+// ── 任务会话进程状态条（主区，工作台改造 2026-11-21）──────────────────
+// 用户拍板的布局：主区 = masteragent 会话区域 + 上方的任务会话进程运行状态条。
+// 这条带消费与 renderDotBoard 同一份 DotBoard 回执，但按"进程条"重排：每行一个
+// 任务会话（状态徽标 + 名称 + 角色），hover 展开上下文详情（worktree / gate /
+// next / note），点击行跳进该任务会话（data-jump-session 交给 app.js 的切换骨架）。
+// 防裸 id 纪律不变：会话 id 只出现在 data-* 属性。
+
+// DOT_TASK_STATUS_CLASS：任务状态徽标的色档（展示词表 WORK_ITEM_STATUS_LABELS 不动）。
+const DOT_TASK_STATUS_CLASS = {
+  pending: "is-pending",
+  running: "is-running",
+  review: "is-review",
+  done: "is-done",
+  failed: "is-failed"
+};
+
+function dotTaskBadge(status) {
+  const label = WORK_ITEM_STATUS_LABELS[status] || status || "未知";
+  return `<span class="badge dot-task-badge ${DOT_TASK_STATUS_CLASS[status] || ""}">${escapeHtml(label)}</span>`;
+}
+
+// dotTaskHover 折一行的 hover 详情（只在有内容时输出；一行一条，分号连接）。
+function dotTaskHover(parts) {
+  const line = parts.filter(Boolean).map(part => String(part).trim()).filter(Boolean).join(" · ");
+  return line ? `<div class="dot-task-hover muted">${escapeHtml(line)}</div>` : "";
+}
+
+function formatTaskStamp(unixSeconds) {
+  const value = Number(unixSeconds) || 0;
+  if (value <= 0) return "";
+  try {
+    return new Date(value * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
+export function renderDotTaskStrip(result, activeSessionID = "") {
+  const master = result?.master;
+  const board = result?.board || {};
+  const items = Array.isArray(board.work_items) ? board.work_items : [];
+  const members = Array.isArray(board.members) ? board.members : [];
+  const jobs = Array.isArray(board.jobs) ? board.jobs : [];
+  const scheduled = Array.isArray(board.scheduled_tasks) ? board.scheduled_tasks : [];
+
+  const lines = [];
+  // 头一行：master 运行态 + 打开 master 会话的入口（点击跳转由 app.js 接）。
+  if (master) {
+    const state = master.missing ? "会话缺失（索引里没有这一行）" : (DOT_STATE_LABELS[master.state] || master.state || "未知");
+    const busy = dotBusyView(master);
+    const busyText = busy.length ? `忙：${busy.join("、")}` : "";
+    const workers = master.subsessions ? `worker ${master.subsessions} 个` : "";
+    const meta = [busyText, workers].filter(Boolean).join(" · ");
+    const jump = String(result?.dot?.master_session_ref?.session_id || "");
+    lines.push(`<div class="dot-task-master">
+      <span class="dot-task-master-label">masteragent ${escapeHtml(result?.dot?.name || "")}</span>
+      <span class="badge${master.state === "active" ? " dot-state-active" : ""}">${escapeHtml(state)}</span>
+      ${meta ? `<span class="muted">${escapeHtml(meta)}</span>` : ""}
+      ${jump ? `<button class="icon-button" type="button" data-jump-session="${escapeHtml(jump)}" title="打开 masteragent 会话">${icon("arrow-up-right", 14)} 会话</button>` : ""}
+      <button class="icon-button" type="button" data-strip-refresh="1" title="刷新任务进程">${icon("refresh", 14)}</button>
+    </div>`);
+  }
+  if (result?.board_error) {
+    lines.push(`<div class="dot-board-error">任务进程读不到：${escapeHtml(result.board_error)}</div>`);
+  }
+  if (board.recovered) {
+    lines.push(`<div class="dot-board-note">（存档快照：活体看板暂不可读）</div>`);
+  }
+  // 任务会话行：hover 展开上下文（worktree/gate/next/note/时间），点击跳会话；
+  // 当前正在查看的那一行（activeSessionID）高亮（从进程条跳进会话后仍知道自己在哪）。
+  for (const item of items) {
+    const jumpID = String(item?.session_id || "");
+    const title = item?.name || item?.id || "未命名任务";
+    const role = item?.role ? `（${item.role}）` : "";
+    const live = item?.live ? ` <span class="dot-task-live" title="进行中">●</span>` : "";
+    const mark = item?.interrupted ? ` <span class="dot-task-interrupted" title="上次中断，可重派">${icon("error", 13)}</span>` : "";
+    const current = jumpID && jumpID === activeSessionID ? " is-current" : "";
+    const hover = dotTaskHover([
+      item?.worktree ? `worktree ${item.worktree}` : "",
+      item?.workspace_mode && item.workspace_mode !== "main" ? `工作区 ${item.workspace_mode}` : "",
+      item?.gate ? `卡点 ${item.gate}` : "",
+      item?.next ? `下一步 ${item.next}` : "",
+      item?.note,
+      formatTaskStamp(item?.started_at) ? `开始 ${formatTaskStamp(item.started_at)}` : "",
+      formatTaskStamp(item?.finished_at) ? `结束 ${formatTaskStamp(item.finished_at)}` : ""
+    ]);
+    lines.push(`<div class="dot-task-row${current}"${jumpID ? ` data-jump-session="${escapeHtml(jumpID)}"` : ""}>
+      ${dotTaskBadge(item?.status)}
+      <span class="dot-task-name">${escapeHtml(title)}${escapeHtml(role)}${live}${mark}</span>
+      ${hover}
+    </div>`);
+  }
+  // worker 段（在编 teammate）：此刻在不在干活 + 手上的活。
+  for (const member of members) {
+    const running = member?.status === "running";
+    const jumpID = String(member?.current_session_id || "");
+    const current = jumpID && jumpID === activeSessionID ? " is-current" : "";
+    const hover = dotTaskHover([
+      member?.worktree ? `worktree ${member.worktree}` : "",
+      member?.tools_policy ? `权限 ${member.tools_policy}` : "",
+      Array.isArray(member?.queue) && member.queue.length ? `队列 ${member.queue.join("、")}` : ""
+    ]);
+    lines.push(`<div class="dot-task-row dot-task-member${current}"${jumpID ? ` data-jump-session="${escapeHtml(jumpID)}"` : ""}>
+      <span class="badge dot-task-badge ${running ? "is-running" : ""}">${running ? "干活中" : "空闲"}</span>
+      <span class="dot-task-name">${escapeHtml(member?.role || "未名成员")}${member?.current_work_item ? ` → ${escapeHtml(member.current_work_item)}` : ""}</span>
+      ${hover}
+    </div>`);
+  }
+  // 作业段：跑着的命令/进程（jobs 的 state 是开放词表，照字面显示）。
+  for (const job of jobs) {
+    lines.push(`<div class="dot-task-row dot-task-job">
+      <span class="badge dot-task-badge ${String(job?.state) === "running" ? "is-running" : ""}">${escapeHtml(job?.state || "job")}</span>
+      <span class="dot-task-name">${icon("terminal", 13)} ${escapeHtml(job?.title || job?.handle || "")}${job?.role ? `（${escapeHtml(job.role)}）` : ""}</span>
+    </div>`);
+  }
+  for (const task of scheduled) {
+    lines.push(`<div class="dot-task-row dot-task-job">
+      <span class="badge dot-task-badge">定时</span>
+      <span class="dot-task-name">${icon("clock", 13)} ${escapeHtml(task?.title || task?.id || "")}</span>
+    </div>`);
+  }
+  if (!items.length && !members.length && !jobs.length && !scheduled.length && !result?.board_error) {
+    lines.push('<div class="dot-task-row muted">（当前没有派发的任务；在聊天里派活即可）</div>');
+  }
+  return `<div class="dot-task-strip-inner">${lines.join("")}</div>`;
+}
+
+const DOT_POINTER_STATE_LABELS = {
+  active: "进行中",
+  end: "已结束",
+  orphan: "已孤立",
+  session_gone: "会话已删"
+};
+
+// renderDotPointers 渲染一个 Dot 管辖或被分享的任务会话指针列表（v29，T4）。
+//
+// 客场地动作置灰：role === "guest" 时删除按钮带 disabled（结构性禁止删除），
+// 仅保留 continue（跳转会话）与 end（当 active 且具备授权时）；owner 可 end / delete。
+export function renderDotPointers(pointers, dotID = "") {
+  if (!Array.isArray(pointers) || pointers.length === 0) {
+    return `<div class="dot-pointers muted">（暂无受管辖的任务会话指针）</div>`;
+  }
+  const rows = pointers.map(ptr => {
+    const state = String(ptr?.state || "active");
+    const stateLabel = DOT_POINTER_STATE_LABELS[state] || state;
+    const role = String(ptr?.role || (ptr?.owner === dotID ? "owner" : "guest"));
+    const isOwner = role === "owner";
+    const isActive = state === "active";
+    const sessionID = String(ptr?.session_id || "");
+    const maskedSession = sessionID ? `${sessionID.slice(0, 10)}…` : "—";
+    const grantCount = ptr?.grants && typeof ptr.grants === "object" ? Object.keys(ptr.grants).length : 0;
+    const shareBadge = grantCount > 0 ? `<span class="badge dot-pointer-shared">已分享 ${grantCount}</span>` : "";
+    const roleBadge = `<span class="badge dot-pointer-role ${isOwner ? "is-owner" : "is-guest"}">${isOwner ? "主场" : "客场"}</span>`;
+    const continueBtn = isActive && sessionID
+      ? `<button class="icon-button" type="button" data-jump-session="${escapeHtml(sessionID)}" title="继续任务会话">${icon("arrow-up-right", 14)}</button>`
+      : "";
+    const endBtn = isActive && sessionID
+      ? `<button class="icon-button" type="button" data-pointer-action="end" data-dot-id="${escapeHtml(dotID)}" data-session-id="${escapeHtml(sessionID)}" title="结束指针">${icon("stop", 14)}</button>`
+      : "";
+    const deleteBtn = isOwner
+      ? `<button class="icon-button" type="button" data-pointer-action="delete" data-dot-id="${escapeHtml(dotID)}" data-session-id="${escapeHtml(sessionID)}" title="删除任务会话"${state === "session_gone" || state === "orphan" ? " disabled" : ""}>${icon("trash", 14)}</button>`
+      : `<button class="icon-button is-disabled" type="button" data-pointer-action="delete" data-dot-id="${escapeHtml(dotID)}" data-session-id="${escapeHtml(sessionID)}" disabled title="客场地不能删除会话">${icon("trash", 14)}</button>`;
+    return `<div class="dot-pointer-row" data-pointer-id="${escapeHtml(ptr?.id || "")}" data-pointer-role="${escapeHtml(role)}">
+      <div class="dot-pointer-main">
+        ${icon("subagents", 14)}
+        <span class="dot-pointer-session">${escapeHtml(maskedSession)}</span>
+        ${roleBadge}
+        <span class="badge">${escapeHtml(stateLabel)}</span>
+        ${shareBadge}
+      </div>
+      <div class="dot-pointer-actions">${continueBtn}${endBtn}${deleteBtn}</div>
+    </div>`;
+  });
+  return `<div class="dot-pointers">${rows.join("")}</div>`;
+}

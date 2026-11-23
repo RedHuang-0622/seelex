@@ -36,6 +36,9 @@ func TestGroupTableShape(t *testing.T) {
 		// 下窄组必须排在会匹配同名工具的宽组之后。它只承载 scheduled_task_manage，
 		// 不放宽 ctl（fork_subagents / team_* / im_send 仍只属 ctl）。
 		{GroupSched, BitExecute, toolspermission.ActionAllow, "scheduled_task_manage"},
+		// M3/M4 新增窄组 agent_manage：管理 Agent Profile 目录（agent_list/get/create/update/delete），
+		// 与 ctl 分离，子代理整族不可见。
+		{GroupAgentManage, BitExecute, toolspermission.ActionAllow, "agent_list"},
 		{GroupADM, BitAll, toolspermission.ActionAsk, "switch_plugin"},
 		{GroupBash, BitExecute, toolspermission.ActionAllow, "bash"},
 	}
@@ -60,18 +63,38 @@ func TestGroupTableShape(t *testing.T) {
 	}
 }
 
-// TestTierCatalogHasSingleSource 钉住"档位目录的唯一事实在 contract/dto"：
-// 本包只转发，不新增一份目录。
-func TestTierCatalogHasSingleSource(t *testing.T) {
-	got := DefaultPermissionTiers()
-	want := dto.PermissionTiers()
-	if len(got) != len(want) {
-		t.Fatalf("档位目录条数 = %d，want %d（唯一事实在 dto）", len(got), len(want))
+// TestLegacyTierMappingIsSingleSource 钉住"旧档位→四模式的映射只有一份"：
+// 权限 v2 M3 起档位目录已删除，本包只保留映射（profile_migrate.go）——四旧值逐条
+// 对应上游 Mode，未知值不给默认。
+func TestLegacyTierMappingIsSingleSource(t *testing.T) {
+	cases := map[string]string{
+		dto.PermissionTierManual: string(dto.PermissionProfileConfirm),
+		dto.PermissionTierEdit:   string(dto.PermissionProfileAutoHigh),
+		dto.PermissionTierAuto:   string(dto.PermissionProfileAutoHigh),
+		dto.PermissionTierFull:   string(dto.PermissionProfileFull),
 	}
-	for index := range want {
-		if got[index] != want[index] {
-			t.Errorf("第 %d 档 = %+v，want %+v", index, got[index], want[index])
+	for legacy, want := range cases {
+		got, ok := ProfileForLegacyTier(legacy)
+		if !ok || got != want {
+			t.Fatalf("ProfileForLegacyTier(%q) = %q, %v；want %q, true", legacy, got, ok, want)
 		}
+	}
+	if got, ok := ProfileForLegacyTier("superuser"); ok {
+		t.Fatalf("未知档位 %q 映射成功（%q）——必须 ok=false 交给调用方 fail-closed", "superuser", got)
+	}
+
+	// ResolveProfileValue：空 → confirm；四模式原样；旧值折算；未知 false。
+	if got, ok := ResolveProfileValue("  "); !ok || got != string(dto.PermissionProfileConfirm) {
+		t.Fatalf("空值 = %q, %v；want confirm, true", got, ok)
+	}
+	if got, ok := ResolveProfileValue(" PLAN "); !ok || got != string(dto.PermissionProfilePlan) {
+		t.Fatalf("PLAN = %q, %v；want plan, true", got, ok)
+	}
+	if got, ok := ResolveProfileValue(dto.PermissionTierAuto); !ok || got != string(dto.PermissionProfileAutoHigh) {
+		t.Fatalf("legacy auto = %q, %v；want auto_high, true", got, ok)
+	}
+	if _, ok := ResolveProfileValue("superuser"); ok {
+		t.Fatal("未知值不得被静默接受")
 	}
 }
 

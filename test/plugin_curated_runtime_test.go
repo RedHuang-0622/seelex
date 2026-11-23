@@ -165,13 +165,15 @@ func installedNames(plugins []plugin.Plugin) []string {
 	return names
 }
 
-// ── B：根读数进 UI 面 ──────────────────────────────────────────────────────
+// ── B：根读数共享与生成唯一性 ─────────────────────────────────────────────
 
-// TestPluginRootReadingIsSharedAndReachesTheUIFace 钉住 B 的两半：
+// TestPluginRootReadingIsSharedAndGeneratedOnce 钉住根读数契约（原
+// TestPluginRootReadingIsSharedAndReachesTheUIFace 的"进 UI 面"判据随 mono 产物
+// 退役（2026-11-21，boot/monoapp/app.go 判据对象消失）删除，保留共享与生成唯一性两半）：
 //  1. 根读数写明"每个根供了几个 + 每个插件来自哪个根"，且 startup.LogPluginRoots **返回同一份字节**
 //     （两处各生成一次就会出现两份对不上的读数）；
-//  2. 这条读数确实进 UI 面（run() 的启动通知），不是只写终端日志。
-func TestPluginRootReadingIsSharedAndReachesTheUIFace(t *testing.T) {
+//  2. 读数生成只有一处（internal/startup 的 LogPluginRoots），装配面只能经它取读数。
+func TestPluginRootReadingIsSharedAndGeneratedOnce(t *testing.T) {
 	first, second := t.TempDir(), t.TempDir()
 	writeCuratedRootPlugin(t, first, "alpha")
 	writeCuratedRootPlugin(t, second, "beta")
@@ -198,21 +200,11 @@ func TestPluginRootReadingIsSharedAndReachesTheUIFace(t *testing.T) {
 		t.Fatalf("first-wins 下读数只能报链首那份的来源：%q", report)
 	}
 
-	// 第二半：根读数由 sessiondapp/engine_plugins.go 生成，启动通知落点在 monoapp/app.go。
-	source, err := os.ReadFile(filepath.Join("boot", "monoapp", "app.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(source)
-	if !strings.Contains(text, "pluginStartup.RootReading") {
-		t.Fatal("boot/monoapp/app.go 没有消费 InitPluginSystem 的根读数（它进不了 UI 面，就只能是终端日志）")
-	}
-	if !strings.Contains(text, `components.Session.View.AddNotice("插件: " + pluginStartup.RootReading)`) {
-		t.Fatal("根读数必须进 UI 面（通知 owner view_state.Coordinator 的 AddNotice）——只写 log.Printf 的话，GUI 里根本看不到")
-	}
 	// 根读数只有一处生成：`startup.PluginRootReport` 的唯一调用点在
 	// internal/startup/plugins.go 的 LogPluginRoots 里，装配面拿到的就是它返回的那份字节。
 	// 装配面因此只能通过 `startup.LogPluginRoots(...)` 取读数，不能自己再拼一条。
+	// （原第二半"启动通知落点在 boot/monoapp/app.go"的 UI 面判据已随 mono 产物
+	// 退役（2026-11-21）删除——判据对象消失；读数生成唯一性判据保留。）
 	pluginsSource, err := os.ReadFile(filepath.Join("boot", "sessiondapp", "engine_plugins.go"))
 	if err != nil {
 		t.Fatal(err)

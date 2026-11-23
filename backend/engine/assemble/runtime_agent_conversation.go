@@ -64,10 +64,12 @@ func (r *Runtime) ChatAgentConversation(ctx context.Context, ref dto.Conversatio
 	if maxWait := int(teamwork.TeammateMessageMaxWait / time.Millisecond); request.WaitMS > maxWait {
 		request.WaitMS = maxWait
 	}
+	ref = dto.NormalizeConversationRef(ref)
 	switch ref.Kind {
-	case dto.ConversationTeammate:
-		return r.chatTeammateConversation(ctx, ref, request.Message, request.WaitMS)
 	case dto.ConversationSubagent:
+		if ref.Bound {
+			return r.chatTeammateConversation(ctx, ref, request.Message, request.WaitMS)
+		}
 		return r.chatSubagentConversationWithWait(ctx, ref, request.Message, request.WaitMS)
 	default:
 		return dto.ChatReceipt{}, fmt.Errorf("conversation: agent adapter does not handle kind %q", ref.Kind)
@@ -75,10 +77,12 @@ func (r *Runtime) ChatAgentConversation(ctx context.Context, ref dto.Conversatio
 }
 
 func (r *Runtime) agentConversationRecords(ctx context.Context, ref dto.ConversationSessionRef) ([]dto.ConversationRecord, string, dto.SessionRecoveryState, error) {
+	ref = dto.NormalizeConversationRef(ref)
 	switch ref.Kind {
-	case dto.ConversationTeammate:
-		return r.teammateConversationRecords(ctx, ref)
 	case dto.ConversationSubagent:
+		if ref.Bound {
+			return r.teammateConversationRecords(ctx, ref)
+		}
 		return r.subagentConversationRecords(ref)
 	default:
 		return nil, "", dto.RecoveryMissing, fmt.Errorf("conversation: agent adapter does not handle kind %q", ref.Kind)

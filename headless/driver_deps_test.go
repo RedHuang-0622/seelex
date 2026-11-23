@@ -119,7 +119,8 @@ type driverTestObservations struct {
 type driverTestSwitches struct {
 	port.SwitchActions
 	sessionID string
-	tier      string
+	profile   string
+	desktop   bool
 }
 
 type driverTestWorkspaceWrites struct {
@@ -177,10 +178,16 @@ func (reads *driverTestWorkspaceReads) WorkspaceCatalogFor(context.Context, stri
 	return reads.after, nil
 }
 
-func (switches *driverTestSwitches) SetPermissionTierFor(_ context.Context, sessionID, tier string) (string, error) {
+func (switches *driverTestSwitches) SetPermissionProfileFor(_ context.Context, sessionID, profile string) (string, error) {
 	switches.sessionID = sessionID
-	switches.tier = tier
-	return tier, nil
+	switches.profile = profile
+	return profile, nil
+}
+
+func (switches *driverTestSwitches) SetAllowDesktopFor(_ context.Context, sessionID string, on bool) (bool, error) {
+	switches.sessionID = sessionID
+	switches.desktop = on
+	return on, nil
 }
 
 func (o *driverTestObservations) Observe(_ context.Context, options port.ObservationOptions) (<-chan port.Push, error) {
@@ -288,12 +295,20 @@ func TestDriverPolicyRoutesToCurrentViewSession(t *testing.T) {
 		t.Fatalf("view session = %q", view.SessionID())
 	}
 
-	applied, err := deps.Policy.SetPermissionTier("full")
+	applied, err := deps.Policy.SetPermissionProfile("full")
 	if err != nil {
-		t.Fatalf("SetPermissionTier: %v", err)
+		t.Fatalf("SetPermissionProfile: %v", err)
 	}
-	if applied != "full" || switches.sessionID != "sess-policy" || switches.tier != "full" {
-		t.Fatalf("policy route = applied=%q session=%q tier=%q", applied, switches.sessionID, switches.tier)
+	if applied != "full" || switches.sessionID != "sess-policy" || switches.profile != "full" {
+		t.Fatalf("policy route = applied=%q session=%q profile=%q", applied, switches.sessionID, switches.profile)
+	}
+
+	desktop, err := deps.Policy.SetAllowDesktop(true)
+	if err != nil || !desktop {
+		t.Fatalf("SetAllowDesktop = %v, %v", desktop, err)
+	}
+	if switches.sessionID != "sess-policy" || !switches.desktop {
+		t.Fatalf("desktop route = session=%q allow=%v", switches.sessionID, switches.desktop)
 	}
 }
 

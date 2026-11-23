@@ -15,7 +15,7 @@ Seelex 不是一个只负责转发聊天请求的 AI Chat Client，也不是把 
 
 **Seelex 是一个个人 agent：看板是头、会话是身、computer use 是手。** 你在一块看板上看到目标与完成条件、每一步的打点与证据、现在有什么在跑、谁在等谁、该先做哪一件，以及它在时间上的安排；agent 自己在会话里干活——每条会话各有独立的项目根、权限档与审批，可以并行；需要动手时，它通过 computer use 操作你的桌面，动作默认逐次审批、事后可回看。
 
-它是**一个人的 agent**，不是团队协作的工作台：teamwork（leader + 异步 worker、里程碑屏障、一个工作项 = 一条会话 + 一个 worktree）在这里是"一个人把一件事拆开并行做"的手段，而不是多人共享一块板的协同形态。
+它是**一个人的 agent**，不是团队协作的工作台：Goal 下的计划与 Subagent 派发能力（里程碑屏障、一个工作项 = 一个跨进程 Subagent 会话 + 一个 worktree、派发时由 Agent Profile 装配能力包）在这里是"一个人把一件事拆开并行做"的手段，而不是多人共享一块板的协同形态。
 
 当前项目处于 **Developer Alpha**。默认入口是 TUI；GUI 已可构建和使用，但仍属于 Alpha 功能。
 
@@ -23,7 +23,7 @@ Seelex 不是一个只负责转发聊天请求的 AI Chat Client，也不是把 
 
 Seelex 由两个公开层次组成：[Seele](https://github.com/RedHuang-0622/Seele) 提供 Agent、Session、Tool Registry、ReAct、WorkPlan 和 Account Pool 等运行时原语；本仓库在其上实现面向软件工程的 Application、Workspace Sandbox、Context Pipeline、Plugin/Skill/MCP、持久化和交互前端。上游兼容与能力装配集中在 [`backend/engine/assemble`](backend/engine/assemble/README.md)，产品领域按 Application、Backend、Kernel、Middle、Contract 与 Store 分层演进。
 
-主会话默认使用 ReAct 和项目作用域 Tool Calling 完成任务。面对需要拆分的长任务，模型通过 <code>fork_subagents</code> 派发独立子代理；每条子代理拥有独立 Session、SceneScope、PromptBlocks、账号路由和 token budget，完成后把 findings、decisions 与 progress 结构化 merge-back 回父会话。团队级编排走 <code>teamwork</code>；分钟级的 Shell 命令、批量读与子代理派发共用**后台作业面**（<code>bash_bg</code> / <code>read_batch</code> / <code>bg_manage</code>），派发只回受理回执，产出按句柄消费式取回。WorkPlan DAG 与 <code>plan_*</code> 工具面已退役，历史 Plan 仅作只读展示。
+主会话默认使用 ReAct 和项目作用域 Tool Calling 完成任务。面对需要拆分的长任务，**Goal 是唯一聚合根**（原 `$teamwork` 已吸收进 `$goal`），主代理通过 <code>goal_plan</code> / <code>goal_work</code> / <code>subagent_dispatch</code>（以及临时并发入口 <code>fork_subagents</code>）派发**强制跨进程**的 Subagent（<code>ephemeral</code> 临时或 <code>bound</code> 绑定工作项）；每个 Subagent 在派发时由 <code>agents/</code> 下的 **Agent Profile** 装配系统提示词、领域插件与沙箱预算，拥有独立 Session、SceneScope 与 worktree，且深度上限为 1（禁止嵌套再派）。分钟级的 Shell 命令、批量读与子代理派发共用**后台作业面**（<code>bash_bg</code> / <code>read_batch</code> / <code>bg_manage</code>），派发只回受理回执，产出按句柄消费式取回。WorkPlan DAG 与 <code>plan_*</code> 工具面已退役，历史 Plan 仅作只读展示。
 
 上下文处理采用预算驱动的 Context Engineering 流程。Seelex 会为输出预留 token、保留最近对话窗口、压缩窗口外历史，并把超大 Tool Result 归档为可读回的引用。文件和 Shell 工具则同时受 ProjectScope 与 Permission Policy 约束：前者负责 workspace root 的路径 containment（按会话分格，后台与并行会话各用各的项目根），后者在合法范围内继续执行 allow、ask 或 deny，并通过 Human-in-the-loop Interaction 完成审批。桌面操控与用户图片走同一条会话媒体通道，额外受过平台门控、媒体配额与逐次审批约束；长任务则可以选择进入 goal 目标栈，由独立上下文的裁决角色评审「是否完成」。
 
@@ -37,7 +37,7 @@ Seelex 由两个公开层次组成：[Seele](https://github.com/RedHuang-0622/Se
 git clone https://github.com/RedHuang-0622/seelex.git
 cd seelex
 go test ./... -count=1 -timeout=120s
-go build ./infra/mono
+go build -tags tui ./infra/tui
 ~~~
 
 上述验证不需要真实模型账号；连接模型并执行 Tool Calling、ReAct 或 Multi-Agent Plan 时才需要本地 <code>config/accounts.yaml</code>。
@@ -60,9 +60,8 @@ Seelex 把这些能力组织成可替换、可测试的模块，而不是把它�
 | 能力 | 当前实现 |
 |---|---|
 | Agent 执行 | 流式对话、工具调用、取消、审批交互和任务终态；Effort 四档（lite/medium/high/max）约束循环数、工具调用数与计划规模 |
-| 子 Agent 与团队 | <code>fork_subagents</code> 后台作业派发、独立 Session / SceneScope / worktree、结构化 merge-back；<code>teamwork</code> 负责团队计划、派发、回执与整队收口；历史 Plan 只读展示，不再有执行入口 |
-| 目标治理 | 会话级 LIFO goal 栈、状态机与 append-only 审计；工具面 <code>goal_begin</code> / <code>goal_update</code> / <code>goal_status</code> / <code>goal_done</code>。ADVISOR / TechLeader 评审环已按裁决删除，团队编排归 teamwork |
-| 代理团队与工作台 | leader + 异步 worker 的 teamwork（旧 TeamSpec 团队工厂、团队库/员工库显式装配与成员发言顺序注册表已随 J-1a 退场）；leader 工具面 <code>team_plan</code> / <code>team_work</code> / <code>team_item</code> / <code>team_dispatch</code> / <code>team_join</code> / <code>team_accept</code> / <code>team_fail</code> / <code>team_recover</code> / <code>team_milestone</code> / <code>team_context</code> / <code>team_items</code> / <code>team_close</code>——<code>team_close</code> 是整队收口与回收的唯一入口（幂等），在编人数上限 <code>max_teammates</code>（默认 6）超限即显式拒绝、不静默排队；plan / tasklist / subagent / todo 四源合一的工作台投影与 traceboard |
+| Subagent 与 Goal 编排 | 唯一执行单元 **Subagent**（强制跨进程 `sessiond --role=subsession`，支持 `ephemeral` 临时并发与 `bound` WorkItem 托管，深度上限 1 禁止嵌套）；**Agent Profile 目录**（`agents/` 内置 23 个跨领域角色 + `agent_list/get/create/update/delete`，覆盖产品/软工/硬件/教学/论文/设计/视频/元能力，派发时装配 1–3 个领域插件）；历史 Plan 只读展示，不再有执行入口 |
+| 目标治理与计划面 | **Goal 为长任务唯一聚合根**（原 `$teamwork` Skill 已删除并吸收进 `$goal`）：会话级 LIFO goal 栈、自动续跑与在飞派发门禁（`goal_done` 默认拒绝存在未终态派发，需 `force=true`）；统一工具面 `goal_begin/update/status/done` + `goal_plan/work/item/milestone/join/close` + `subagent_dispatch/message/context/items/accept/fail/recover`（旧 `team_*` 保留一版兼容别名）；里程碑屏障与工作项 DAG 为唯一顺序事实；plan / tasklist / subagent / todo 工作台与无边框圆角甘特看板 |
 | 后台作业面 | <code>bash_bg</code> / <code>read_batch</code> / <code>bg_manage</code>（框架侧通用管理入口为 <code>jobs_manage</code>，服务团队作业表）共用一套作业契约：派发只回受理回执（<code>handle</code> + <code>log_path</code>，不含输出），结果按句柄**消费式**取回（一批一次等用 <code>handles</code>），<code>op=observe</code> 只读看进展、<code>op=kill</code> 终止整棵进程树（已产出内容不丢）、<code>op=done</code> 销项；**句柄自带来源**（本表 <code>bt-</code> / <code>bs-</code>，团队表 <code>bteam-</code>），跨表调用显式报错并点名对偶工具；串行 <code>bash</code> 拒绝超过 5 分钟的 <code>timeout</code> 并指向 <code>bash_bg</code>，作业落终态且所属会话空闲时自动起一个回合让模型取回结果；<code>async_exec.enabled</code> 关闭即整块收回 |
 | 上下文治理 | Prompt Stack 稳定前缀、滑动窗口、预算控制、压缩 DAG、超大工具结果归档为 <code>result_ref</code> 与按页/过滤读回（<code>read_tool_result</code> / <code>read_compressed_turn</code> / <code>search_history</code>）；装配逼近硬阈值（默认 98% 预算）时**探测即主动压缩**为有界 checkpoint 帧，<code>compact_context</code> 工具与 <code>/compact</code> 命令可手动触发同一压缩；压缩失败**只留痕**——不改写 agent 的上下文、不中断会话 |
 | 记忆与检索 | **相关记忆块**（词法 top-K，选择结果走 <code>memory_update</code> 纪元表逐字节重放）、以压缩栈为索引的历史检索读回、跨会话稳定前缀复用；**长期记忆**四把工具 <code>memory_write</code> / <code>memory_read</code> / <code>memory_search</code> / <code>memory_delete</code>：项目作用域落 <code>&lt;项目根&gt;/.seelex/memory/project/</code>、全局作用域落 agent 数据根 <code>&lt;数据根&gt;/memory/global/</code>，追加式账本（add/update/remove 都追加一行、旧行留痕）+ 确定性 <code>MEMORY.md</code> 渲染（不含时间戳、按 ID 升序：状态不变则字节不变） |
@@ -601,9 +600,9 @@ Seelex 的截屏不再把 base64 塞进工具结果，而是走一条统一的�
 - 执行侧（EXEC）的事件驱动裁决侧（ADVISOR / TechLeader）在**独立上下文**中回合制评审，裁决以指令回投执行侧：指令邮箱容量 32（满则丢最旧并计数），指令正文 ≤1200 rune，信号 detail ≤400 rune。
 - **抽帧节流**：非关键信号在评估窗口（默认 3）内抑制，关键信号立即评估；回合完成后一次性抽帧，把 EXEC 的真实产出摘要带进裁决输入。
 - **缺席矩阵**：完成声明必须经裁决侧裁决；执行侧永不等待裁决侧；超时或限流按判负或转人工处理；审批请求先经裁决侧预筛（低风险代答、高风险转人工）；每次状态变更 append-only 记账。
-- **收口节奏**：整队作业由 <code>team_close</code> 收口（唯一回收点，逐在编成员回收 + 封板看板 + 计划标 closed，幂等），目标随后由 <code>goal_done</code> 收口（主代理即 TL 的真收口，不过终态 gate）；<code>team_retire</code> 只结束某个 teammate 的一轮、**不回收作业**，作业正文一直活到 <code>team_close</code>。
+- **收口节奏**：整队作业由 <code>goal_close</code> 收口（唯一回收点，逐在编成员回收 + 封板看板 + 计划标 closed，幂等），目标随后由 <code>goal_done</code> 收口（主代理即 TL 的真收口，不过终态 gate）；<code>team_retire</code> 只结束某个 teammate 的一轮、**不回收作业**，作业正文一直活到 <code>goal_close</code>。
 
-这个闭环的作用是让「任务已完成」不再由模型单方面宣告。它目前仍是**单进程内**的治理；**团队**有谁在编由 leader 的 <code>team_plan</code> 决定（装配面与「没有自动回合」成员表已随 2026-10-12 J-1a 退场，见 [遗留能力审计](docs/2026-10-15-product-architecture-pre-design/legacy-capability-audit.md)），登记了计划不等于有人在干活——真回合由 leader 派活（<code>team_dispatch</code>）产生。
+这个闭环的作用是让「任务已完成」不再由模型单方面宣告。它目前仍是**单进程内**的治理；**团队**有谁在编由 leader 的 <code>goal_plan</code> 决定（装配面与「没有自动回合」成员表已随 2026-10-12 J-1a 退场，见 [遗留能力审计](docs/2026-10-15-product-architecture-pre-design/legacy-capability-audit.md)），登记了计划不等于有人在干活——真回合由 leader 派活（<code>subagent_dispatch</code>）产生。
 
 ## 快速开始
 
@@ -685,11 +684,11 @@ roles:
 
 ### 3. 产物入口与组合根
 
-仓库根**不再有 `main` 包**（docs/2026-11-11-tui-slimming M3b 根包退役）；每个产物从自己的组合根构建：
+仓库根**不再有 `main` 包**（docs/2026-11-11-tui-slimming M3b 根包退役）；mono 全形态产物已退役（2026-11-21），每个产物从自己的组合根构建：
 
 | 产物 | 组合根 | 构建标签 |
 |---|---|---|
-| `seelex.exe`（全形态通用：mono headless/backend + split-headless） | `infra/mono` | 无 |
+| `seelex.exe`（发布产物：TUI 前端 + split 栈） | `infra/tui` | `-tags tui` |
 | `seelex_tui.exe`（TUI 控制台） | `infra/tui` | `-tags tui` |
 | `seelex_gui.exe`（桌面 GUI） | `infra/gui` | `-tags gui,desktop,production` |
 | `seelex-hub.exe` / `seelex-sessiond.exe`（split 服务端） | `infra/hub` / `infra/sessiond` | 无 |
@@ -753,19 +752,13 @@ ABI 由构建 tag 决定，装错发行版会直接起不来：默认 <code>webk
 
 GUI 使用系统 WebView，当前仍处于 Alpha 阶段。日常开发和问题排查建议优先使用 TUI。
 
-### 6. 其他前端（headless / backend 走 mono 产物）
+### 6. 其他前端（headless / backend 已随 mono 产物退役）
 
-headless 在同一 Application Assembly 上起回环 RPC，供脚本化驱动与端到端测试使用，监听端口由 <code>SEELEX_HEADLESS_PORT</code> 指定：
-
-~~~bash
-SEELEX_HEADLESS_PORT=0 go run ./infra/mono -frontend headless
-~~~
-
-backend 是诊断控制台：带启动阶段日志、工具钩子与事件记录器，可以直接喂一个提示词并等待终态，适合定位冷启动、装配与工具链问题：
-
-~~~bash
-go run ./infra/mono -frontend backend -backend-prompt "列出当前项目结构" -backend-log .seelex/backend.log
-~~~
+mono 全形态产物退役（2026-11-21）后，headless 与 backend 前端没有对应产物：headless
+的装配词汇与门禁仍保留在 `boot/frontendapp/entry/split_headless.go`（无标签构建可编译），
+backend 的进程内装配表（`boot/monoapp`）已删除；进程内 owner 装配统一走
+sessiond/hub split 栈。进程形态的使用入口是 `seelex.exe`（TUI 前端）与
+`seelex-hub.exe` / `seelex-sessiond.exe`。
 
 构建脚本与 Makefile 会先校验 `dist/` 根只有规范分区（P1–P5）。若根下出现游离产物
 （例如手写 `go build -o dist\seelex-gui-pprof.exe ./infra/gui`），构建会以 `unexpected entry
@@ -961,7 +954,7 @@ Linux CI 还会执行 race detector、覆盖率和发布包安全检查。
 
 - 项目仍处于 Developer Alpha，CLI、配置字段和持久化 schema 可能继续调整。
 - TUI 是默认入口；GUI 功能较完整，但仍依赖平台 WebView，属于 Alpha，真实 WebView E2E 尚未作为发布门禁。
-- 当前 Plan 是同一进程内由主 Agent 编排多个独立节点 Session，不是跨进程或跨组织的完整 A2A Protocol 实现。团队的「发言环」（<code>TurnScheduler</code> / <code>Runtime</code>：链表顺序、逃生记账、team work 前缀投影）已于 2026-10-15 整条删除（A04）：2026-10-03 起 goal 的治理座位循环已退场，环没有任何生产者也没有任何消费者。**没有任何东西在驱动"轮到谁"**——让角色说话的是主代理（leader）的 <code>team_dispatch</code>。整队收口（<code>team_close</code>）与目标收口（<code>goal_done</code>）已落地，但两者都是同一进程内、由提示词驱动的动作，不是框架级的席位调度。
+- 当前 Plan 是同一进程内由主 Agent 编排多个独立节点 Session，不是跨进程或跨组织的完整 A2A Protocol 实现。团队的「发言环」（<code>TurnScheduler</code> / <code>Runtime</code>：链表顺序、逃生记账、team work 前缀投影）已于 2026-10-15 整条删除（A04）：2026-10-03 起 goal 的治理座位循环已退场，环没有任何生产者也没有任何消费者。**没有任何东西在驱动"轮到谁"**——让角色说话的是主代理（leader）的 <code>subagent_dispatch</code>。整队收口（<code>goal_close</code>）与目标收口（<code>goal_done</code>）已落地，但两者都是同一进程内、由提示词驱动的动作，不是框架级的席位调度。
 - 角色回合执行体（<code>runRoleRound</code>）为 leader 派发的 worker 作业与终态 gate 的 ADVISOR 评审回合提供承重面；它按角色装配工具面与插件（<code>ToolsPolicy</code>/<code>PermissionGroups</code>/<code>Plugins</code>），与已退场的 Agent Team 装配/成员表无关。
 - OpenAI-compatible 不等于完全行为一致；工具调用、流式协议和模型参数仍需按 provider 验证。
 - 项目尚未发布 SWE-bench、Terminal-Bench 等标准化编码基准结果。

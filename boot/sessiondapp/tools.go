@@ -313,9 +313,22 @@ type memoryToolPort struct {
 	dataRoot   string
 }
 
-// baseDirFor 解析 scope 对应的 `.seelex` 这一层目录。
+// baseDirFor 解析 scope 对应的基目录：
+//   - global  → <dataRoot>（往下拼 memory/global）
+//   - project → <项目根>/.seelex（往下拼 memory/project）
+//   - dot     → <dataRoot>/dots/<dotID>（往下拼 dots_memory）
 func (port memoryToolPort) baseDirFor(ctx context.Context, scope string) (string, error) {
-	switch scope {
+	resolvedScope, dotID, err := toolmemory.ResolveMemoryScope(ctx, scope)
+	if err != nil {
+		return "", err
+	}
+	switch resolvedScope {
+	case storememory.ScopeDot:
+		root := strings.TrimSpace(port.dataRoot)
+		if root == "" {
+			return "", errors.New("dot 记忆落点未装配（agent 数据根为空）")
+		}
+		return storememory.DotBaseDir(root, dotID), nil
 	case storememory.ScopeGlobal:
 		root := strings.TrimSpace(port.dataRoot)
 		if root == "" {
@@ -340,8 +353,8 @@ func (port memoryToolPort) baseDirFor(ctx context.Context, scope string) (string
 		}
 		return filepath.Join(cwd, ".seelex"), nil
 	default:
-		return "", fmt.Errorf("未知记忆作用域 %q（只接受 %s / %s）",
-			scope, storememory.ScopeProject, storememory.ScopeGlobal)
+		return "", fmt.Errorf("未知记忆作用域 %q（只接受 %s / %s / %s）",
+			scope, storememory.ScopeProject, storememory.ScopeGlobal, storememory.ScopeDot)
 	}
 }
 

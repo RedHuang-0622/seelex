@@ -28,26 +28,24 @@ import (
 // 名单一律**从注册面读**（源码扫描，与 `TestEveryRegisteredToolDeclaresGroups` 同一把
 // 扫描器），不在这条用例里另写一份工具名单——否则门禁本身就成了第三半。
 
-// promptToolFaces 是"模型读得到的工具面"文件：leader 的两个 SKILL，加基础系统提示词。
+// promptToolFaces 是"模型读得到的工具面"文件：唯一编排技能 `$goal`，加基础系统提示词。
 var promptToolFaces = []string{
-	filepath.Join("plugins", "default", "teamwork", "SKILL.md"),
 	filepath.Join("plugins", "default", "goal", "SKILL.md"),
 	// M5-R7h：提示词资产从 internal/promptassets 归位 kernel/prompt/assets（plan §2.5）。
 	filepath.Join("kernel", "prompt", "assets", "assets", "system", "instructions.md"),
 }
 
-// leaderSkillFiles 是"leader 工具面必须被教到"的文件（方向 1 的判据面）。
+// leaderSkillFiles 是"编排工具面必须被教到"的文件（方向 1 的判据面，M3 起由 `$goal` 唯一承载）。
 var leaderSkillFiles = []string{
-	filepath.Join("plugins", "default", "teamwork", "SKILL.md"),
+	filepath.Join("plugins", "default", "goal", "SKILL.md"),
 }
 
 // retirementMarkers 与 `job_migration_residue_test.go` 同一套口径：只有在写明"它已退役"
 // 的那一行里，老名字才允许出现（否则下一个人会照着它写回来）。
 var retirementMarkers = []string{"旧名", "旧口径", "已下线", "下线", "已删除", "已退场", "退役", "retired"}
 
-// toolMentionPattern 认模型面里**可能**是工具名的 token：team_* 一族 + 两个作业管理工具。
-// 它刻意宽（会捞到参数名），由下面的 allowlist 与退役标记逐条解释，而不是靠更聪明的正则。
-var toolMentionPattern = regexp.MustCompile(`\b(team_[a-z_]+|bg_manage|jobs_manage)\b`)
+// toolMentionPattern 认模型面里**可能**是工具名的 token：goal/subagent 编排族 + 旧 team_* + 作业管理工具。
+var toolMentionPattern = regexp.MustCompile(`\b(goal_(?:plan|work|item|milestone|join|close)|subagent_[a-z_]+|team_[a-z_]+|bg_manage|jobs_manage)\b`)
 
 // toolFaceNonToolTokens 是"长得像工具名但其实不是"的登记表，每条都要写明理由。
 var toolFaceNonToolTokens = map[string]string{
@@ -69,15 +67,17 @@ func TestPromptToolFacesMatchTheRegistrationSurface(t *testing.T) {
 	registered[seelebuiltin.ManageToolName] = "Seele jobs/builtin"
 
 	// ── 方向 1：注册面 → 提示词 ────────────────────────────────────────
-	registeredTeamTools := make([]string, 0)
+	registeredOrchTools := make([]string, 0)
 	for name := range registered {
-		if strings.HasPrefix(name, "team_") {
-			registeredTeamTools = append(registeredTeamTools, name)
+		if strings.HasPrefix(name, "subagent_") ||
+			name == "team_plan" || name == "team_work" || name == "team_item" ||
+			name == "team_milestone" || name == "team_join" || name == "team_close" {
+			registeredOrchTools = append(registeredOrchTools, name)
 		}
 	}
-	sort.Strings(registeredTeamTools)
-	if len(registeredTeamTools) == 0 {
-		t.Fatal("注册面里没有任何 team_* 工具：扫描器口径变了，本门禁已经失效")
+	sort.Strings(registeredOrchTools)
+	if len(registeredOrchTools) == 0 {
+		t.Fatal("注册面里没有任何 goal_*/subagent_* 编排工具：扫描器口径变了，本门禁已经失效")
 	}
 	skillText := map[string]string{}
 	for _, path := range leaderSkillFiles {
@@ -87,7 +87,7 @@ func TestPromptToolFacesMatchTheRegistrationSurface(t *testing.T) {
 		}
 		skillText[path] = string(data)
 	}
-	for _, name := range registeredTeamTools {
+	for _, name := range registeredOrchTools {
 		for path, text := range skillText {
 			if !strings.Contains(text, name) {
 				t.Errorf("工具 %s 注册了却没人教模型怎么用：%s 里没有它（注册面与提示词不许各长一半）", name, path)

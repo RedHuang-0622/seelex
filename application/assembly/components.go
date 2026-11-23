@@ -57,7 +57,6 @@ func ComponentsFor(service *Service) componentgraph.Components {
 			Lifecycle:            service.components.sessionLifecycle,
 			Meta:                 service.components.sessionMetaApplication,
 			Resume:               service.components.sessionResume,
-			SSH:                  service.components.sessionSSHApplication,
 			Release:              service.components.sessionReleaseApplication,
 			HistoryRuntime:       service.components.sessionHistoryRuntime,
 			Domain:               service.sessions,

@@ -164,9 +164,20 @@ func (r *Runtime) forkDeps() fork.Deps {
 }
 
 // runForkSubagent 直接执行一条 fork 子代理：按一份 spec 起一个子代理会话并
-// 收尾，不经过 DAG/依赖/屏障。执行体仍是 AgentNode（worktree、作用域、
-// prompt blocks、merge-back 全在原实现里）。
+// 收尾，不经过 DAG/依赖/屏障。
+//
+// M8 待迁移：这里仍保留进程内 AgentNode 回退，因为装配级用例（worktree /
+// merge-back / 任务投递）尚未迁到跨进程测试面；删除条件见
+// docs/2026-11-23-teammate2subagent-refactor/plan.md 的 M8 门禁。
 func (r *Runtime) runForkSubagent(ctx context.Context, id, goal, taskID string, maxLoops int) (string, error) {
+	if r.currentSubsessionSpawner() != nil {
+		return r.DispatchSubagentUnit(ctx, dto.SubagentDispatchItem{
+			ID:          id,
+			Goal:        goal,
+			Persistence: dto.SubagentPersistenceEphemeral,
+			MaxLoops:    maxLoops,
+		})
+	}
 	spec := codec.NodeSpec[seenode.SeelexNodeInput]{
 		ID:   id,
 		Kind: "agent",

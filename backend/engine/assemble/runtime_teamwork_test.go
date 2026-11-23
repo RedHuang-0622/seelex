@@ -91,14 +91,14 @@ func teamworkTestBackend(st *memPlanStore, sessionID string) TeamworkBackend {
 func TestTeamworkToolsRegisteredOnlyWithBackend(t *testing.T) {
 	r := newTestRuntime(t)
 	defer r.Shutdown()
-	if _, ok := r.registry.FindTool("team_plan"); ok {
-		t.Fatal("未注入 backend 时不应注册 team_plan（不是注册一堆永远报错的空壳）")
+	if _, ok := r.registry.FindTool("goal_plan"); ok {
+		t.Fatal("未注入 backend 时不应注册 goal_plan（不是注册一堆永远报错的空壳）")
 	}
 	if err := r.SetTeamworkBackend(teamworkTestBackend(&memPlanStore{}, "s-team")); err != nil {
 		t.Fatalf("SetTeamworkBackend: %v", err)
 	}
 	r.registerTeamworkTools()
-	for _, name := range []string{"team_plan", "team_dispatch", "team_join", "team_milestone", "team_close", "jobs_manage"} {
+	for _, name := range []string{"goal_plan", "subagent_dispatch", "goal_join", "goal_milestone", "goal_close", "jobs_manage"} {
 		if _, ok := r.registry.FindTool(name); !ok {
 			t.Fatalf("注入 backend 后 %s 应在工具面里", name)
 		}

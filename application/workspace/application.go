@@ -1,6 +1,6 @@
 // Package workspace owns workspace-project administration and read-only
-// workspace query adapters. Workspace persistence, environment storage, git
-// inspection and file access remain behind narrow host ports.
+// workspace query adapters. Workspace persistence, git inspection and file
+// access remain behind narrow host ports.
 package workspace
 
 import (
@@ -13,7 +13,6 @@ import (
 	switchworkspace "github.com/RedHuang-0622/seelex/application/workspace/switch"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	"github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // ProjectionPort is the application view surface used after batch workspace
@@ -29,19 +28,15 @@ type ProjectionPort interface {
 	PublishSnapshotChanged(revision uint64, sessionID string)
 }
 
-// Deps contains the workspace ports consumed by this application. The
-// environment and active-view root are intentionally separate: project
-// environment administration addresses a project ID directly, while git
-// queries use the authoritative root of the active view.
+// Deps contains the workspace ports consumed by this application.
 type Deps struct {
-	Environment      func() contract.WorkspacePort
 	WorkspaceRoot    func() (contract.WorkspacePort, string, error)
 	CreateWorkspaces func([]dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error)
 	Projection       ProjectionPort
 }
 
-// Application coordinates workspace use cases without owning persistence,
-// environment credentials, git inspection or file-read implementations.
+// Application coordinates workspace use cases without owning persistence, git
+// inspection or file-read implementations.
 type Application struct {
 	deps Deps
 }
@@ -49,46 +44,6 @@ type Application struct {
 // New constructs the workspace application from consumer-defined ports.
 func New(deps Deps) *Application {
 	return &Application{deps: deps}
-}
-
-// WorkspaceEnvironments reads one project's environment table and default name.
-func (application *Application) WorkspaceEnvironments(projectID string) ([]model.WorkspaceEnvironmentInfo, string, error) {
-	port, workspaceID, err := application.environmentPort(projectID)
-	if err != nil {
-		return nil, "", err
-	}
-	return port.WorkspaceEnvironments(workspaceID)
-}
-
-// SetWorkspaceEnvironment writes one project environment.
-func (application *Application) SetWorkspaceEnvironment(projectID, name string, change model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error) {
-	port, workspaceID, err := application.environmentPort(projectID)
-	if err != nil {
-		return model.WorkspaceEnvironmentInfo{}, err
-	}
-	if strings.TrimSpace(name) == "" {
-		return model.WorkspaceEnvironmentInfo{}, errors.New("workspace environments: environment name is required")
-	}
-	return port.SetWorkspaceEnvironment(workspaceID, strings.TrimSpace(name), change)
-}
-
-// DeleteWorkspaceEnvironment removes one project environment and its secret.
-func (application *Application) DeleteWorkspaceEnvironment(projectID, name string) error {
-	port, workspaceID, err := application.environmentPort(projectID)
-	if err != nil {
-		return err
-	}
-	return port.DeleteWorkspaceEnvironment(workspaceID, strings.TrimSpace(name))
-}
-
-// SetDefaultWorkspaceEnvironment selects or clears a project's default
-// environment.
-func (application *Application) SetDefaultWorkspaceEnvironment(projectID, name string) error {
-	port, workspaceID, err := application.environmentPort(projectID)
-	if err != nil {
-		return err
-	}
-	return port.SetDefaultWorkspaceEnvironment(workspaceID, strings.TrimSpace(name))
 }
 
 // WorkspaceGitRepos discovers git repositories under the active workspace root.
@@ -198,21 +153,6 @@ func (application *Application) CreateWorkspaces(requests []dto.WorkspaceCreateR
 	projectionPort.UnlockView()
 	projectionPort.PublishSnapshotChanged(revision, projectionPort.CurrentViewSessionID())
 	return result, nil
-}
-
-func (application *Application) environmentPort(projectID string) (contract.WorkspaceEnvironmentPort, string, error) {
-	if application == nil || application.deps.Environment == nil || application.deps.Environment() == nil {
-		return nil, "", errors.New("workspace environments: workspace port is not assembled")
-	}
-	projectID = strings.TrimSpace(projectID)
-	if projectID == "" {
-		return nil, "", errors.New("workspace environments: project id is required")
-	}
-	port, ok := application.deps.Environment().(contract.WorkspaceEnvironmentPort)
-	if !ok {
-		return nil, "", errors.New("workspace environments: workspace port does not expose the environment table")
-	}
-	return port, projectID, nil
 }
 
 func (application *Application) workspaceRoot() (contract.WorkspacePort, string, error) {

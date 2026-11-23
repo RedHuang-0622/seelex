@@ -276,6 +276,23 @@ limits:
   # 拒绝一条长命令等于既不执行也不给路。
   # 提示词侧条文：internal/promptassets/assets/system/instructions.md「Long-Running Commands」。
   # 规格与实测：docs/2026-09-24-async-tool-deferred-ack/README.md §8/§10。
+  # ── 进程沙箱（工具执行安全边界，2026-11-20 沙箱改造）───────────────────
+  # mode:     off | cwd_gate | strict。**cwd_gate = 迁移期出厂档**（行为不变：
+  #           命令在项目根内启动 + 凭据环境清洗 + 整树可终止，但**不是 OS 级隔离**，
+  #           命令自身仍可访问越界文件与网络——bash 回执的 execution 摘要会如实标注）。
+  #           strict 是目标档：provider 实施不了声明的边界时进程**拒绝启动**（fail
+  #           closed），绝不静默降级。Windows 当前 restricted provider（特权剥离 +
+  #           Job Object）尚无文件/网络边界，strict 在 Windows 上会显式拒绝执行——
+  #           这是可见缺口（v2 AppContainer/WFP），不是回归。
+  # provider: auto | native | windows_restricted | windows_appcontainer | bwrap |
+  #           seatbelt（空 = auto）。windows_appcontainer = v2 真实 OS 级隔离
+  #           （AppContainer 令牌 + 工作区 ACE；文件/网络边界真实生效，probe 全链
+  #           冒烟，不可用即拒绝）。strict + auto 的裁决序：AppContainer →
+  #           restricted → native（native 恒在末位，永不冒充 strict）。
+  # 语义权威：docs/2026-11-20-tool-sandbox-permission/plan.md。
+  sandbox:
+    mode: cwd_gate
+    provider: auto
   async_exec:
     enabled: true                # 常驻开；改回 false 即整块收回
     # 后台作业落到**终态**时，为它所属会话起一个回合，让模型自己去

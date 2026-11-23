@@ -30,8 +30,8 @@ func TestP3PolicyRoutesReachRegisteredHost(t *testing.T) {
 		},
 		{
 			method: contracthub.MethodPolicyWrite,
-			params: contracthub.PolicyParams{SessionID: sessionID, Op: contracthub.PolicyOpSetPermissionTier, StringValue: "edit"},
-			result: contracthub.PolicyResult{StringValue: "edit"},
+			params: contracthub.PolicyParams{SessionID: sessionID, Op: contracthub.PolicyOpSetPermissionProfile, StringValue: "auto_high"},
+			result: contracthub.PolicyResult{StringValue: "auto_high"},
 		},
 		{
 			method: contracthub.MethodPolicyRead,
@@ -103,7 +103,7 @@ func TestPolicyWritePublishesChangedNotification(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sub.Close() })
 	s := &Server{opts: Options{Push: fanout, Now: func() time.Time { return fixedNow }}}
-	s.publishPolicyChanged("s-policy", contracthub.PolicyOpSetPermissionTier, "session", "s-policy", 1)
+	s.publishPolicyChanged("s-policy", contracthub.PolicyOpSetPermissionProfile, "session", "s-policy", 1)
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -120,7 +120,7 @@ func TestPolicyWritePublishesChangedNotification(t *testing.T) {
 		if err := json.Unmarshal(params.Payload, &payload); err != nil {
 			t.Fatal(err)
 		}
-		if payload.SessionID != "s-policy" || payload.Op != contracthub.PolicyOpSetPermissionTier ||
+		if payload.SessionID != "s-policy" || payload.Op != contracthub.PolicyOpSetPermissionProfile ||
 			payload.Scope != "session" || payload.ScopeID != "s-policy" || payload.Version != 1 {
 			t.Fatalf("payload = %+v", payload)
 		}

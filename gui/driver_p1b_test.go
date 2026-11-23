@@ -30,10 +30,6 @@ func (f *p1bActionsFake) SelectAccountFor(_ context.Context, sessionID, name str
 	return nil
 }
 
-func (f *p1bActionsFake) WorkspaceEnvironmentsFor(context.Context, string, string) ([]protocol.WorkspaceEnvironmentInfo, string, error) {
-	return nil, "", nil
-}
-
 func (f *p1bActionsFake) WorkspaceCatalogFor(_ context.Context, sessionID string) (port.WorkspaceCatalogSnapshot, error) {
 	f.workspaceSession = sessionID
 	return f.catalog, nil

@@ -35,17 +35,20 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 | `sessiond_idle.go` | 空闲休眠策略；不关闭连接、不主动退出。 |
 | `sessiond_inflight.go` | 在途回合标记与恢复读数。 |
 | `subsession_*.go` | 子进程装配、身份、进度、回读与收尸。 |
-| `sessiond_teammate.go` / `sessiond_spec.go` | teammate spec 与装配收窄。 |
+| `sessiond_teammate.go` / `sessiond_spec.go` | teammate/master spec 与装配收窄。spec 形状的唯一事实源在 `boot/hostspec`（零依赖叶子，hub 的 launcher 共读）；本文件留同身份 alias + 一层转发（删除里程碑见 `sessiond_spec.go` 头注）。 |
+| `sessiond_dot_tools.go` | Dot master 专属工具面（v26）：`im_send`（dot.send 事件，application.event 隧道唯一出口）与 `media_parse`（媒体 ref 读回；只在 `wiring.IsMaster()` 时装配——面即身份）。 |
 | `sessiond_record.go` / `sessiond_reads.go` / `sessiond_rows.go` | 会话记录、只读面和行投影。 |
 | `task_state.go` | 会话 TaskRecord 聚合端口：解析 project/session key，维护 revision 与幂等写入。 |
-| `hub_session_resetter.go` | split 宿主的 team_close 会话回收适配：绑定宿主连接后调用 `host.subsession.reclaim`。 |
+| `hub_session_resetter.go` | split 宿主的 goal_close 会话回收适配：绑定宿主连接后调用 `host.subsession.reclaim`。 |
 | `runtime.go` / `application.go` / `tools.go` / `permission.go` | 主程序与 sessiond 共用的唯一装配实现。 |
+| `schedule_tools.go` | 定时任务运维工具面的注册入口：把进程级 Runtime 同时当作注册面与 `Port`（编译期断言），登记 `scheduled_task_board`（ro，所有主体可读）/ `scheduled_task_manage`（ctl）；主代理与 worker 任务会话共用同一份工具表。 |
 | `sock_exports.go` / `assembly_exports.go` | 根 boot 与 supervisor 所需的窄导出面。 |
 | `integration/` | 需要真 hub 的跨进程/宿主集成用例，不属于生产闭包。 |
 
 ## 核心实现
 
 - `RunSessiond` 是入口唯一装配点；入口只解析 flag 并调用它。
+- **Dot master 装配（v26）**：`--role=session` + `--spec`（spec.dot 必填，缺 parent/task/lease）= master 宿主：身份包走与 teammate 同一份 `applyTeammateWiring`，回合执行器是 `MasterTurnRunner`（只带能力轴——root 主体不套员工权限轴），`host.register` 自报 `pinned`（C-3，板侧复用 user_pinned 记账），装配事实落会话首事件（role=session / member_kind=dot / dot 身份 / spec_hash）。
 - 冷启动分段探针（观测先行）：`RunSessionAssembly` 对每个既有装配阶段打一行
   `[probe] stage=<name> ms=<n>`（阶段序：`start` / `runtime` / `skills` / `plugins` /
   `store` / `engine` / `workspace` / `history_inspect` / `activate` / `application` /
@@ -54,6 +57,11 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   的"冷启动：进程启动 → host.register 完成"读数落同一份文件。探针只观测：
   不改阶段顺序、不改错误语义；`logs/` 属用户数据区，禁止任何清理逻辑。
 - `host.resolve` 把用户裁决交给宿主 owner 的审批 broker，审批不以板侧记账代替执行。
+- 权限 v2 声明门禁（S1）：静态工具面注册完成（`RegisterBuiltins` / `RegisterProductTools` /
+  `RegisterScheduledTaskTools` / `ConfigureTeamwork` 的 `team_*` 与 `jobs_manage`）后调用
+  `runtime.ValidateToolDeclarations()`；任一已注册工具缺 `defaultpolicy.Decl`（Effect / Risk /
+  AlwaysAsk / PathArgs）即装配失败并点名工具（fail-closed，不做运行期降级）。MCP 等运行时
+  注册的工具在挂载适配器里登记保守声明（`Proc` / `Dangerous`）并打一条日志。
 - `SessiondHost` 的写权只认租约与 epoch；收到 `EPOCH_STALE` 或 `lease_revoked` 后停止写入。
 - 会话事件由 Application/message store 落盘；实时通知经 `host.event.publish` 入 lane，
   hub 不再替宿主持久化事件。
@@ -104,8 +112,8 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 - 子进程层级只在 `childEnv` 累加；父退出先 Kill 再有界 Wait。
 - `RuntimeLimits` 是最近一次 Runtime 装配的只读快照；主程序与 sessiond 共用同一实现。
 - `ConfigureTeamwork` 在 `RegisterBuiltins` 之后注入 PlanStore/KeyFor，并注册
-  `team_plan`、`team_work`、`team_dispatch`、`team_context`、`team_accept`、
-  `team_milestone`、`team_close` 与 `jobs_manage`。
+  `goal_plan`、`goal_work`、`subagent_dispatch`、`subagent_context`、`subagent_accept`、
+  `goal_milestone`、`goal_close` 与 `jobs_manage`。
 
 ## 数据流与生命周期
 

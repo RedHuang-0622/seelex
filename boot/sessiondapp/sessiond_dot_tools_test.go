@@ -1,0 +1,155 @@
+package sessiondapp
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
+)
+
+// sessiond_dot_tools_test.go —— master 专属工具面的判据：
+//   - im_send：发布 EventDotSend（application.event 隧道的唯一出口）+ 空消息拒绝
+//     + 超长拒绝（不静默截断）；
+//   - media_parse：text 正文读回（有界）、图片元数据、未接线 mime 显式失败；
+//   - 面 = 身份：非 master 装配点不带工具（registerDotTools 跳过）。
+
+// stubRuntime 是 dotToolRegister 的桩：记下注册的工具。
+type stubRuntime struct {
+	tools map[string]func(context.Context, string) (string, error)
+}
+
+func newStubRuntime() *stubRuntime {
+	return &stubRuntime{tools: map[string]func(context.Context, string) (string, error){}}
+}
+
+func (s *stubRuntime) RegisterTool(name, _ string, _ map[string]interface{}, handler func(context.Context, string) (string, error)) {
+	s.tools[name] = handler
+}
+
+func (s *stubRuntime) call(t *testing.T, name, argument string) (string, error) {
+	t.Helper()
+	handler, ok := s.tools[name]
+	if !ok {
+		t.Fatalf("工具 %q 未注册（已注册 %v）", name, s.toolNames())
+	}
+	return handler(context.Background(), argument)
+}
+
+func (s *stubRuntime) toolNames() []string {
+	names := make([]string, 0, len(s.tools))
+	for name := range s.tools {
+		names = append(names, name)
+	}
+	return names
+}
+
+// stubSink 是 dotEventSink 的桩：记下发布的事件。
+type stubSink struct {
+	events []kernelevent.Event
+}
+
+func (s *stubSink) PublishLive(event kernelevent.Event) error {
+	s.events = append(s.events, event)
+	return nil
+}
+
+// stubMedia 是 dotMediaReader 的桩。
+type stubMedia struct {
+	image dto.ComposerImageData
+	err   error
+}
+
+func (s *stubMedia) ReadUserImage(ctx context.Context, _, _ string) (dto.ComposerImageData, error) {
+	return s.image, s.err
+}
+
+func TestIMSendPublishesDotSendEvent(t *testing.T) {
+	runtime := newStubRuntime()
+	sink := &stubSink{}
+	registerIMSendToolOn(runtime, sink, "s-master", DotIdentity{ID: "dot-1", Name: "atlas"})
+
+	result, err := runtime.call(t, "im_send", `{"text":"It turns to you for decisions","reply_to":"m-9","media_refs":["media:abc"]}`)
+	if err != nil {
+		t.Fatalf("im_send: %v", err)
+	}
+	if !strings.Contains(result, `"sent"`) {
+		t.Fatalf("回执不符：%s", result)
+	}
+	if len(sink.events) != 1 {
+		t.Fatalf("发布事件数 = %d", len(sink.events))
+	}
+	event := sink.events[0]
+	if event.Kind != kernelevent.EventDotSend || event.SessionID != "s-master" {
+		t.Fatalf("事件身份不符：kind=%s session=%s", event.Kind, event.SessionID)
+	}
+	var send protocol.DotSendEvent
+	if err := json.Unmarshal(event.Payload, &send); err != nil {
+		t.Fatalf("载荷解析: %v", err)
+	}
+	if send.DotID != "dot-1" || send.DotName != "atlas" || send.ReplyTo != "m-9" ||
+		len(send.MediaRefs) != 1 || send.MediaRefs[0] != "media:abc" || send.Text == "" {
+		t.Fatalf("DotSendEvent 字段不符：%+v", send)
+	}
+}
+
+func TestIMSendRejectsEmptyAndOversized(t *testing.T) {
+	runtime := newStubRuntime()
+	sink := &stubSink{}
+	registerIMSendToolOn(runtime, sink, "s-master", DotIdentity{ID: "dot-1", Name: "atlas"})
+
+	if _, err := runtime.call(t, "im_send", `{}`); err == nil {
+		t.Fatal("空消息应拒绝")
+	}
+	oversized := `{"text":"` + strings.Repeat("字", maxIMSendTextRunes+1) + `"}`
+	if _, err := runtime.call(t, "im_send", oversized); err == nil {
+		t.Fatal("超长正文应拒绝（不静默截断）")
+	}
+	if len(sink.events) != 0 {
+		t.Fatalf("被拒的消息不该发布事件（%d 条）", len(sink.events))
+	}
+}
+
+func TestMediaParseTextImageAndUnknown(t *testing.T) {
+	runtime := newStubRuntime()
+	media := &stubMedia{image: dto.ComposerImageData{
+		Ref: "media:doc", MimeType: "text/plain",
+		DataBase64: base64.StdEncoding.EncodeToString([]byte("README 内容\n第二行")),
+	}}
+	registerMediaParseToolOn(runtime, media, "s-master")
+
+	result, err := runtime.call(t, "media_parse", `{"ref":"media:doc"}`)
+	if err != nil {
+		t.Fatalf("media_parse(text): %v", err)
+	}
+	if !strings.Contains(result, "README 内容") || !strings.Contains(result, `"text"`) {
+		t.Fatalf("text 读回不符：%s", result)
+	}
+
+	media.image = dto.ComposerImageData{Ref: "media:img", MimeType: "image/png", Bytes: 42}
+	result, err = runtime.call(t, "media_parse", `{"ref":"media:img"}`)
+	if err != nil {
+		t.Fatalf("media_parse(image): %v", err)
+	}
+	if !strings.Contains(result, `"image"`) || !strings.Contains(result, "vision") {
+		t.Fatalf("image 元数据回执不符：%s", result)
+	}
+
+	media.image = dto.ComposerImageData{Ref: "media:pdf", MimeType: "application/pdf", Bytes: 9}
+	if _, err := runtime.call(t, "media_parse", `{"ref":"media:pdf"}`); err == nil {
+		t.Fatal("未接线的 mime 应显式失败（不假装解析成功）")
+	}
+}
+
+// TestRegisterDotToolsSkipsNonMaster —— 面即身份：非 master 装配点不带工具。
+func TestRegisterDotToolsSkipsNonMaster(t *testing.T) {
+	app := &SessiondApp{opts: SessiondOptions{SessionID: "s-plain"}}
+	// wiring 零值（非 master）：registerDotTools 直接跳过——用一个 nil assembly
+	// 证明它真的没被触碰（若是 master 路径，nil assembly 会 panic）。
+	app.wiring = TeammateWiring{}
+	app.registerDotTools(nil)
+}

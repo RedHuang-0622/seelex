@@ -370,7 +370,8 @@ func resolveTeammateWiring(opts SessiondOptions) (TeammateWiring, error) {
 		}
 		return wiring, nil
 	}
-	if opts.Role != SessiondRoleSubsession || opts.Kind != SessiondKindTeammate {
+	if opts.Role != SessiondRoleSubsession ||
+		(opts.Kind != SessiondKindSubagent && opts.Kind != SessiondKindTeammate) {
 		return wiring, nil
 	}
 	// 嵌套闸门（跨进程）在 normalizeSessiond 里判——那里不分 kind，是唯一一处。

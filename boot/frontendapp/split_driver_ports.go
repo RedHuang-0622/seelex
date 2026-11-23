@@ -14,8 +14,7 @@ func splitPortReadiness(frontend string, ports DriverPorts, report func(string))
 	if missing := ports.Critical(); len(missing) > 0 {
 		return fmt.Errorf(
 			"split 形态的 %s 缺关键端口，拒绝启动（D7：关键缺失不许静默降级）：%s；"+
-				"下一步：确认板子与前端是同一次构建（产物-协议兼容矩阵见 boot/residency.go），"+
-				"或用 -topology=mono 回到进程内装配",
+				"下一步：确认板子与前端是同一次构建（产物-协议兼容矩阵见 boot/residency.go）",
 			frontend, strings.Join(missing, "；"))
 	}
 	if report != nil {

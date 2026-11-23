@@ -146,26 +146,6 @@ func workspaceWriteHandler(
 			value, callErr := owner.WriteFile(params.RelPath, params.Content)
 			result.Write = &value
 			err = callErr
-		case contracthub.WorkspaceWriteOpSetEnv:
-			if projects == nil || params.Change == nil {
-				return nil, fmt.Errorf("workspace.write(set_env): project owner or change unavailable")
-			}
-			value, callErr := projects.SetWorkspaceEnvironment(params.ProjectID, params.Name, *params.Change)
-			result.Environment = &value
-			result.WorkspaceID = value.WorkspaceID
-			err = callErr
-		case contracthub.WorkspaceWriteOpDeleteEnv:
-			if projects == nil {
-				return nil, fmt.Errorf("workspace.write(delete_env): project owner unavailable")
-			}
-			err = projects.DeleteWorkspaceEnvironment(params.ProjectID, params.Name)
-			result.WorkspaceID = params.ProjectID
-		case contracthub.WorkspaceWriteOpDefaultEnv:
-			if projects == nil {
-				return nil, fmt.Errorf("workspace.write(default_env): project owner unavailable")
-			}
-			err = projects.SetDefaultWorkspaceEnvironment(params.ProjectID, params.Name)
-			result.WorkspaceID = params.ProjectID
 		case contracthub.WorkspaceWriteOpCreateBatch:
 			if projects == nil {
 				return nil, fmt.Errorf("workspace.write(create_batch): project owner unavailable")
@@ -231,8 +211,7 @@ func workspaceAuditMutation(op string) bool {
 	switch op {
 	case contracthub.WorkspaceWriteOpCreate, contracthub.WorkspaceWriteOpBind,
 		contracthub.WorkspaceWriteOpUnbind, contracthub.WorkspaceWriteOpWriteFile,
-		contracthub.WorkspaceWriteOpSetEnv, contracthub.WorkspaceWriteOpDeleteEnv,
-		contracthub.WorkspaceWriteOpDefaultEnv, contracthub.WorkspaceWriteOpCreateBatch:
+		contracthub.WorkspaceWriteOpCreateBatch:
 		return true
 	default:
 		return false
@@ -249,9 +228,6 @@ func firstNonEmpty(values ...string) string {
 }
 
 type workspaceProjectOwner interface {
-	SetWorkspaceEnvironment(string, string, protocol.WorkspaceEnvironmentChange) (protocol.WorkspaceEnvironmentInfo, error)
-	DeleteWorkspaceEnvironment(string, string) error
-	SetDefaultWorkspaceEnvironment(string, string) error
 	CreateWorkspaces([]dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error)
 }
 

@@ -37,18 +37,9 @@ go build ./...
 ### role_permission_port.go
 
 - `func (port SessionPort) rolePermissionStore() *storerole.PermissionStore` — rolePermissionStore 返回本端口的登记存储（存储未装配时 nil）。
-- `func (port SessionPort) rolePermissionProject(sessionID string) string` — rolePermissionProject 解析会话归属的项目（登记的键是 (项目, 会话, 角色)）。
-- `func (port SessionPort) RoleDefaultVectors(sessionID string) (map[string][]string, error)` — RoleDefaultVectors 实现 application/assembly 的 roleDefaultPort：该数据根下所有显式
-- `func (port SessionPort) RoleDefault(sessionID, role string) ([]string, bool, error)` — RoleDefault 实现 roleDefaultPort：读单个角色的默认；第二个返回值报告"是否定过"。
-- `func (port SessionPort) SetRoleDefault(sessionID, role string, vector []string) error` — SetRoleDefault 实现 roleDefaultPort：写一个角色的默认向量。
-- `func (port SessionPort) RoleAccount(sessionID, role string) (string, bool, error)`
-- `func (port SessionPort) SetRoleAccount(sessionID, role, account string) error`
-- `func (port SessionPort) RoleInheritance(sessionID, role string) (bool, bool, error)`
-- `func (port SessionPort) SetRoleInheritance(sessionID, role string, inherit bool) error`
-- `func (port SessionPort) RolePermissionVectors(sessionID string) (map[string][]string, error)` — RolePermissionVectors 实现 application/assembly 的 rolePermissionPort：返回该会话下
-- `func (port SessionPort) RolePermissionVector(sessionID, role string) ([]string, bool, error)` — RolePermissionVector 实现 rolePermissionPort：读单个角色；第二个返回值报告
-- `func (port SessionPort) SetRolePermissionVector(sessionID, role string, vector []string) error` — SetRolePermissionVector 实现 rolePermissionPort：写入一个角色的权限向量
-- `func (port SessionPort) RolePermissionLayers(sessionID, role string) dto.RoleSettingsLayers` — RolePermissionLayers 实现 application/assembly 的 rolePermissionLayerPort：给出该角色
+- `func (port SessionPort) rolePermissionProject(sessionID string) string` — rolePermissionProject 解析会话归属的项目（登记的键是 (项目, 角色)）。
+- `func (port SessionPort) RoleAccount(sessionID, role string) (string, bool, error)` — RoleAccount 实现 roleDefaultPort：读单个角色的默认账号；第二个返回值报告
+- `func (port SessionPort) SetRoleAccount(sessionID, role, account string) error` — SetRoleAccount 实现 roleDefaultPort：写一个角色的默认账号。
 
 ### session_manager.go
 

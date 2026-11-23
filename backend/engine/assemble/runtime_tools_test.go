@@ -63,6 +63,39 @@ func TestRuntimeBuiltinsAndMCPEmptyState(t *testing.T) {
 		t.Fatal("refreshing missing MCP should fail")
 	}
 }
+
+// TestUndeclaredToolFailsAtStartup 是权限 v2（S1）的 fail-closed 判据：
+// 装配完成时只要有一个已注册工具没有 defaultpolicy.Decl，就必须**启动失败**并
+// 点名那个工具——不是运行期静默降级，也不是只靠测试兜底。
+func TestUndeclaredToolFailsAtStartup(t *testing.T) {
+	runtime := newTestRuntime(t)
+	defer runtime.Shutdown()
+	runtime.RegisterBuiltins()
+	const probeTool = "probe_undeclared_tool"
+	runtime.RegisterTool(probeTool, "probe", map[string]interface{}{"type": "object"},
+		func(context.Context, string) (string, error) { return "", nil })
+
+	err := runtime.ValidateToolDeclarations()
+	if err == nil {
+		t.Fatalf("未声明工具 %q 已注册，装配校验必须失败（fail-closed），实际返回 nil", probeTool)
+	}
+	if !strings.Contains(err.Error(), probeTool) {
+		t.Fatalf("启动失败错误必须点名工具 %q，实际：%v", probeTool, err)
+	}
+	t.Logf("启动失败文案：%v", err)
+}
+
+// TestRegisteredToolsAllDeclared 是上一条的对照：真实已装配的静态工具面
+// （RegisterBuiltins 注册的全部工具）必须全部有声明，校验通过。
+func TestRegisteredToolsAllDeclared(t *testing.T) {
+	runtime := newTestRuntime(t)
+	defer runtime.Shutdown()
+	runtime.RegisterBuiltins()
+	if err := runtime.ValidateToolDeclarations(); err != nil {
+		t.Fatalf("已装配的静态工具面必须全部有声明，实际：%v", err)
+	}
+}
+
 func TestRuntimeProjectScopedToolsUseBoundProject(t *testing.T) {
 	runtime := newTestRuntime(t)
 	defer runtime.Shutdown()

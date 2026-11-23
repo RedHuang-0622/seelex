@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 const (
@@ -16,26 +15,22 @@ const (
 	WorkspaceWriteOpCount       = "file_count"
 	WorkspaceWriteOpFile        = "file"
 	WorkspaceWriteOpWriteFile   = "write_file"
-	WorkspaceWriteOpSetEnv      = "set_env"
-	WorkspaceWriteOpDeleteEnv   = "delete_env"
-	WorkspaceWriteOpDefaultEnv  = "default_env"
 	WorkspaceWriteOpCreateBatch = "create_batch"
 )
 
 type WorkspaceWriteParams struct {
-	SessionID   string                               `json:"session_id"`
-	Op          string                               `json:"op"`
-	Name        string                               `json:"name,omitempty"`
-	RootPath    string                               `json:"root_path,omitempty"`
-	GitRemote   string                               `json:"git_remote,omitempty"`
-	WorkspaceID string                               `json:"workspace_id,omitempty"`
-	RelPath     string                               `json:"rel_path,omitempty"`
-	Depth       int                                  `json:"depth,omitempty"`
-	Limit       int64                                `json:"limit,omitempty"`
-	Content     string                               `json:"content,omitempty"`
-	ProjectID   string                               `json:"project_id,omitempty"`
-	Change      *protocol.WorkspaceEnvironmentChange `json:"change,omitempty"`
-	Requests    []dto.WorkspaceCreateRequest         `json:"requests,omitempty"`
+	SessionID   string                       `json:"session_id"`
+	Op          string                       `json:"op"`
+	Name        string                       `json:"name,omitempty"`
+	RootPath    string                       `json:"root_path,omitempty"`
+	GitRemote   string                       `json:"git_remote,omitempty"`
+	WorkspaceID string                       `json:"workspace_id,omitempty"`
+	RelPath     string                       `json:"rel_path,omitempty"`
+	Depth       int                          `json:"depth,omitempty"`
+	Limit       int64                        `json:"limit,omitempty"`
+	Content     string                       `json:"content,omitempty"`
+	ProjectID   string                       `json:"project_id,omitempty"`
+	Requests    []dto.WorkspaceCreateRequest `json:"requests,omitempty"`
 }
 
 func (p WorkspaceWriteParams) Validate() error {
@@ -45,7 +40,6 @@ func (p WorkspaceWriteParams) Validate() error {
 	switch p.Op {
 	case WorkspaceWriteOpCreate, WorkspaceWriteOpBind, WorkspaceWriteOpUnbind,
 		WorkspaceWriteOpTree, WorkspaceWriteOpCount, WorkspaceWriteOpFile, WorkspaceWriteOpWriteFile,
-		WorkspaceWriteOpSetEnv, WorkspaceWriteOpDeleteEnv, WorkspaceWriteOpDefaultEnv,
 		WorkspaceWriteOpCreateBatch:
 		return nil
 	default:
@@ -54,13 +48,12 @@ func (p WorkspaceWriteParams) Validate() error {
 }
 
 type WorkspaceWriteResult struct {
-	Tree        *dto.TreeListing                   `json:"tree,omitempty"`
-	Count       *dto.TreeCount                     `json:"count,omitempty"`
-	File        *dto.FileContent                   `json:"file,omitempty"`
-	Write       *dto.FileWriteResult               `json:"write,omitempty"`
-	Environment *protocol.WorkspaceEnvironmentInfo `json:"environment,omitempty"`
-	Created     *dto.WorkspaceCreateBatchResult    `json:"created,omitempty"`
-	AuditSeq    uint64                             `json:"audit_seq,omitempty"`
+	Tree     *dto.TreeListing                `json:"tree,omitempty"`
+	Count    *dto.TreeCount                  `json:"count,omitempty"`
+	File     *dto.FileContent                `json:"file,omitempty"`
+	Write    *dto.FileWriteResult            `json:"write,omitempty"`
+	Created  *dto.WorkspaceCreateBatchResult `json:"created,omitempty"`
+	AuditSeq uint64                          `json:"audit_seq,omitempty"`
 	// WorkspaceID is the authoritative project/workspace identity produced by
 	// create/bind. Settings propagation uses this rather than guessing from an
 	// empty request field after the side effect has happened.

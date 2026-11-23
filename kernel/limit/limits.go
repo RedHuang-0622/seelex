@@ -167,6 +167,19 @@ type Limits struct {
 	// 关就是关（不静默降级成同步执行），可一键回滚。
 	// 规格：docs/2026-09-24-async-tool-deferred-ack/README.md §8。
 	AsyncExec AsyncExecLimits `yaml:"async_exec"`
+	// Sandbox 是**进程沙箱**的档位与 provider 选择块（方案
+	// docs/2026-11-20-tool-sandbox-permission/plan.md）。
+	//
+	//	mode:     off | cwd_gate | strict。**零值/缺失 = cwd_gate**（迁移期默认，
+	//	          行为不变）；strict 是目标默认，只能显式开启——请求 strict 而当前
+	//	          平台无法提供时，进程类工具 fail closed（结构化能力错误），绝不
+	//	          静默退化成普通子进程。
+	//	provider: auto | native | windows_restricted | bwrap | seatbelt。
+	//	          空 = auto（cwd_gate 档恒用 native；strict 档按能力探测裁决）。
+	//
+	// 语义权威与词表在 contract/dto（SandboxMode / SandboxProviderName）；解析在
+	// backend/limit/sandbox.NewManager（装配错误 fail fast）。
+	Sandbox SandboxLimits `yaml:"sandbox"`
 	// ProjectBoard 是**项目看板**（会话级任务/里程碑的派生投影 + 按需读取面）的开关块。
 	// **零值 false = 关**（关就是关：不注入订阅口、不在工具完成段触发、一个文件都不写、
 	// 读取面（技能条目 + project_board_read）也不注册）；**出厂档 config/seelex.yaml
@@ -208,6 +221,16 @@ type Limits struct {
 	// 「单数据根 = 单进程写者」（store/data_root_lock.go）一致；
 	// 打开需在配置里显式写 runtime.allow_multi_process: true。
 	Runtime RuntimeLimits `yaml:"runtime"`
+}
+
+// SandboxLimits 是进程沙箱的档位与 provider 选择块（词表与 fail closed 语义见
+// contract/dto/sandbox.go 与 backend/limit/sandbox）。零值 = cwd_gate（迁移期
+// 默认，行为不变），因此不需要在 DefaultLimits / WithDefaults 里重复声明默认。
+type SandboxLimits struct {
+	// Mode 取值 off | cwd_gate | strict（空 = cwd_gate）。
+	Mode string `yaml:"mode"`
+	// Provider 取值 auto | native | windows_restricted | bwrap | seatbelt（空 = auto）。
+	Provider string `yaml:"provider"`
 }
 
 // AsyncExecLimits 是后台命令轮询切片的开关块。零值（含整个块缺失）= 关闭，

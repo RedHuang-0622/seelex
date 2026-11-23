@@ -12,6 +12,8 @@ import (
 
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/application/assembly"
+	"github.com/RedHuang-0622/seelex/application/workstream"
+	"github.com/RedHuang-0622/seelex/backend/engine/agentprofile"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
@@ -300,6 +302,18 @@ func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*Sessio
 	// 主体可读；manage=ctl，现由主代理持有）。状态仍是调度器那一份全局台账——下面
 	// 的 RegisterScheduledTaskCapability / RestoreScheduledTasks 装配的是同一个 scheduler。
 	RegisterScheduledTaskTools(runtime)
+	// M4/M7 Agent Profile 目录与 agent_* 工具面：派发时装配不可变快照 + 主代理 overlay。
+	if profiles, pErr := agentprofile.NewRegistry(resolveBuiltinAgentsDir(), filepath.Join(storePath, "..", "agents"), ""); pErr == nil {
+		runtime.SetAgentProfileRegistry(profiles)
+		agentprofile.RegisterTools(runtime, profiles)
+		runtime.SetMainAgentOverlay(agentprofile.MainAgentOverlay(profiles))
+	}
+	// M2 统一跨进程派发端口（workstream.Dispatcher → fork_subagents & goal_done 在飞门禁）。
+	workstreamDispatcher := workstream.NewDispatcher(
+		&host.WorkstreamExecutorAdapter{Runtime: runtime},
+		&host.WorkstreamJobLedgerAdapter{Runtime: runtime},
+	)
+	runtime.SetDispatchPort(workstreamDispatcher)
 	if err := ActivateDefaultPlugin(pluginManager, nil); err != nil {
 		return fail(err)
 	}
@@ -373,6 +387,16 @@ func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*Sessio
 		probeStage("resume", stageMark)
 	}
 	components := assembly.ComponentsFor(app)
+	// M3 D14：将 workstream 在飞计数接进 goal_done 门禁（生产路径实时生效）。
+	components.Admin.Goal.SetInFlightDispatches(workstreamDispatcher.InFlightCount)
+	// Goal 工具族（goal_begin/update/status/done）是 `$goal` skill 的入口，也是
+	// goal_* 计划面可见性门禁的开关（GoalActive）。它必须在 Application 装配后
+	// 注册——handler 就是 Goal 应用本身；注册完再跑一次声明门禁，因为启动门禁
+	// 此前只覆盖到 ConfigureTeamwork 的静态工具面。
+	RegisterGoalTools(runtime, components.Admin.Goal)
+	if err := runtime.ValidateToolDeclarations(); err != nil {
+		return fail(err)
+	}
 	runtime.ApplyDeps(assemble.RuntimeDeps{
 		ScheduledPromptExecutor: ScheduledPromptExecutor(app),
 		SchedulerObserver:       components.Runtime.Runtime.Refresh,
@@ -391,4 +415,28 @@ func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*Sessio
 	// 引用交出去，不重建、不换实现。
 	out.Approval = approval
 	return out, nil
+}
+
+// resolveBuiltinAgentsDir locates the shipped agents/ catalog directory next to
+// the executable or in the working/repository root.
+func resolveBuiltinAgentsDir() string {
+	var candidates []string
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		candidates = append(candidates, filepath.Join(exeDir, "agents"), filepath.Join(exeDir, "..", "agents"))
+	}
+	if wd, err := os.Getwd(); err == nil {
+		for dir := wd; ; dir = filepath.Dir(dir) {
+			candidates = append(candidates, filepath.Join(dir, "agents"))
+			if parent := filepath.Dir(dir); parent == dir {
+				break
+			}
+		}
+	}
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil && info.IsDir() {
+			return c
+		}
+	}
+	return ""
 }

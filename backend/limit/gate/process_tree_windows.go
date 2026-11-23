@@ -104,6 +104,11 @@ type ProcessTree struct {
 	// attachFailed 记"这个进程没进这棵树所属的 Job"（OpenProcess 打不开 / 分配进 Job 失败）。
 	// 它和 job == 0 是同一件事的两种形态：终止打不到没进去的进程，被漏掉的是它的孙进程。
 	attachFailed bool
+	// attachSucceeded 记"这个进程曾经挂进 Job"（Attach 成功一次即置位）。
+	// 它是 Degraded 的判据锚：Close 把 job 句柄收走之后，"当年挂没挂上"仍是同一件
+	// 事实——读数不得因收尾顺序翻转（2026-11-20 修复：网关在 Wait 之后读 Degraded，
+	// Close 污染了 job==0 判据，健康执行体被报成退化）。
+	attachSucceeded bool
 }
 
 // NewProcessTree 建 Job 并设 KILL_ON_JOB_CLOSE：句柄一旦关闭，Job 里剩下的进程全部
@@ -129,15 +134,25 @@ func NewProcessTree() *ProcessTree {
 
 // Degraded 报告这棵树是否只能按 PID 杀。true 时不得对外主张"整棵进程树已终止"。
 //
-// 两种形态都算退化：① Job 没建成（job == 0）；② Job 建成了但**这个进程没挂进去**
-// （attachFailed）——后者过去不算，于是"挂不上"这件事对调用方不可见（U5 残②）。
+// 三种形态都算退化：① Job 没建成（job == 0）；② Job 建成了但**这个进程没挂进去**
+// （attachFailed）——后者过去不算，于是"挂不上"这件事对调用方不可见（U5 残②）；
+// ③ 这棵树收尾（Close）之前就只有按 PID 的能力。
+//
+// Close 之后读它是合法的（同步链在 Wait 之后才拿得到读数，而 Wait 内部会收尾）：
+// 判据以**挂载事实**为准——attachSucceeded 置位后，"当年管得住"不因句柄收走而翻转。
 func (t *ProcessTree) Degraded() bool {
 	if t == nil {
 		return true
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.job == 0 || t.attachFailed
+	if t.attachFailed {
+		return true
+	}
+	if t.attachSucceeded {
+		return false
+	}
+	return t.job == 0
 }
 
 // markAttachFailed 记下"这个进程没进 Job"。只有真的调用失败才置位：参数非法一类由
@@ -171,6 +186,9 @@ func (t *ProcessTree) Attach(pid int) error {
 		t.markAttachFailed()
 		return fmt.Errorf("AssignProcessToJobObject(%d): %w", pid, callErr)
 	}
+	t.mu.Lock()
+	t.attachSucceeded = true
+	t.mu.Unlock()
 	return nil
 }
 

@@ -12,18 +12,19 @@
 不实现 DriverPorts、不装配进程内引擎 owner。
 
 **产品边界（决议 1：每个前端产物只含自己）**：`gui` 标签产物只装配 GUI；
-`tui` 标签产物只装配 TUI；无标签 mono 产物的 split 形态只装配 headless（root 包退役后
-mono 产物见 infra/mono（规划，M3））。其余形态显式拒绝并给出可回滚的下一步。
+`tui` 标签产物只装配 TUI（mono 产物退役 2026-11-21 后，seelex.exe 发布链也由 tui
+标签产物承担）。无标签（`!gui && !tui`）文件保留 headless 装配的词汇与门禁，但
+发布链不再编译出无标签产物。其余形态显式拒绝并给出可回滚的下一步。
 
 ## 三标签矩阵（M1，docs/2026-11-11-tui-slimming/plan.md）
 
 | 文件 | 构建标签 | 产物 | wired 清单 |
 |---|---|---|---|
 | `split_frontend_gui.go`（含测试） | `gui` | seelex_gui（`-tags gui,desktop,production`） | [gui] |
-| `split_frontend_tui.go`（含测试） | `tui` | seelex_tui（`-tags tui`；M3 起组合根 infra/tui，规划） | [tui] |
+| `split_frontend_tui.go`（含测试） | `tui` | seelex_tui / seelex.exe（`-tags tui`；组合根 infra/tui，mono 退役 2026-11-21 起发布链同根） | [tui] |
 | `tui_loop.go`（`StartTUI`） | `tui` | 同上 | — |
 | `split_tui_dependencies.go`（含测试） | `tui` | 同上 | — |
-| `split_headless.go`（含测试） | `!gui && !tui` | seelex（无标签 mono 产物；M3 起组合根 infra/mono，规划） | [headless] |
+| `split_headless.go`（含测试） | `!gui && !tui` | （无标签产物已随 mono 退役 2026-11-21，无产物编译） | [headless] |
 | `split_frontend.go`（共享） | 无 | 全部 | — |
 
 三个标签集编译期互斥（`-tags tui` 时 `!gui && !tui` 文件不编译；no-tags 时 `tui` 文件

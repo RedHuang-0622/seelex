@@ -49,7 +49,8 @@ const (
 	// GroupSched 是**定时任务运维**窄组：建 / 改 / 启停 / 删 / 立即运行定时任务。
 	// 它与 ctl 分开：ctl 承载的是"谁有权编排、谁有权对外发言"的控制面，sched 只
 	// 改调度台账本身（任务定义与节奏），不写项目文件、不写会话工作台。
-	GroupSched = dto.PermissionGroupSched
+	GroupSched       = dto.PermissionGroupSched
+	GroupAgentManage = dto.PermissionGroupAgentManage
 )
 
 // 位的 resource 限定口径（rw 必须落在哪片资源上）。
@@ -173,14 +174,10 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// goal 栈是主代理的治理状态：policy.go 对子代理整族不可见，
 				// 因此跟着 ctl 一起断位（比设计稿 §3.2 的 rw 更贴合现有口径）。
 				"goal_begin", "goal_update", "goal_done",
-				// teamwork leader 编排面：改的是"团队顺序与作业"这条循环控制流，
-				// 与 fork_subagents 同族——sub/员工断位（teammate 不该编排
-				// 团队），主代理（root）默认 allow。
-				"team_plan", "team_dispatch", "team_join", "team_milestone", "team_close", "team_context",
-				"team_message",
-				// Work Item 口径（2026-10-03）：排活 / 调整 / 验收 / 判失败 / 中断恢复。
-				// 与上面同族——它们改的都是"团队顺序与结论"，员工与子代理一律断位。
-				"team_work", "team_item", "team_accept", "team_fail", "team_recover", "team_items",
+				// M3/M8 统一 Goal 计划面与 Subagent 执行面（旧 team_* alias 已彻底删除）。
+				"goal_plan", "goal_work", "goal_item", "goal_milestone", "goal_join", "goal_close",
+				"subagent_dispatch", "subagent_message", "subagent_context", "subagent_items",
+				"subagent_accept", "subagent_fail", "subagent_recover",
 				// im_send（2026-11-21，v26 Dot-IM）：Dot master 的 IM 发送面。归 ctl
 				// 而非 rw：它不写项目与会话的任何持久事实（正文经 dot.send 事件过
 				// 板落盘，工具本身零写），是"会话对外发一条消息"的循环控制面——
@@ -205,6 +202,12 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 			Mode:    BitExecute,
 			Default: toolspermission.ActionAllow,
 			Match:   []string{"scheduled_task_manage"},
+		},
+		{
+			Name:    GroupAgentManage,
+			Mode:    BitExecute,
+			Default: toolspermission.ActionAllow,
+			Match:   []string{"agent_list", "agent_get", "agent_create", "agent_update", "agent_delete"},
 		},
 		{
 			Name:    GroupADM,

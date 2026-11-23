@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 type AccountDetailsParams struct {
@@ -34,30 +33,3 @@ type AccountWindowParams struct {
 	Name      string `json:"name"`
 	Window    int    `json:"window"`
 }
-
-type SSHSetParams struct {
-	SessionID string   `json:"session_id"`
-	ProjectID string   `json:"project_id,omitempty"`
-	Op        string   `json:"op"`
-	Env       string   `json:"env,omitempty"`
-	Envs      []string `json:"envs,omitempty"`
-}
-
-const (
-	SSHSetOpAllowed = "allowed"
-	SSHSetOpEnv     = "env"
-)
-
-func (p SSHSetParams) Validate() error {
-	if strings.TrimSpace(p.SessionID) == "" {
-		return fmt.Errorf("hub: ssh.set requires session_id")
-	}
-	switch p.Op {
-	case SSHSetOpAllowed, SSHSetOpEnv:
-		return nil
-	default:
-		return fmt.Errorf("hub: unknown ssh.set op %q", p.Op)
-	}
-}
-
-type SSHUserSpacesResult = protocol.SessionSSHInfo

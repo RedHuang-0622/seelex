@@ -34,6 +34,8 @@ const (
 	// 顺手把控制面开放给子代理；worker 要的是"管理自动化任务"这一件事，就该只开这
 	// 一件事。只读看板 scheduled_task_board 仍在 ro 组（所有主体都能看）。
 	PermissionGroupSched = "sched"
+	// PermissionGroupAgentManage 是 Agent Profile 目录运维窄组（agent_list/get/create/update/delete）。
+	PermissionGroupAgentManage = "agent_manage"
 )
 
 // 位值（r=4 / w=2 / x=1，与 Seele 权限框架的位口径同源）。

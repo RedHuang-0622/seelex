@@ -57,8 +57,11 @@ func (*fakeApp) SwitchEffort(context.Context, string) error { return nil }
 
 // 策略旋钮的其余格子：`Effort` 端口取的是整张 `port.Switches`（一个概念一处声明），
 // TUI 只按 SwitchEffort 那一个键，其余给无副作用默认值。
-func (*fakeApp) SetFullAccess(context.Context, bool) (bool, error)         { return true, nil }
-func (*fakeApp) SetPermissionTier(context.Context, string) (string, error) { return "", nil }
+func (*fakeApp) SetFullAccess(context.Context, bool) (bool, error) { return true, nil }
+func (*fakeApp) SetPermissionProfile(context.Context, string) (string, error) {
+	return "", nil
+}
+func (*fakeApp) SetAllowDesktop(context.Context, bool) (bool, error)       { return false, nil }
 func (*fakeApp) SetReasoningEffort(context.Context, string) error          { return nil }
 func (*fakeApp) SetLoopLimit(context.Context, int) error                   { return nil }
 func (*fakeApp) SetSessionReleaseWindow(context.Context, int) (int, error) { return 0, nil }

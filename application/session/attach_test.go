@@ -72,7 +72,7 @@ func (port *attachTestPreparation) WorkspaceProjection() (switchworkspace.Projec
 	return switchworkspace.Projection{}, port.workspace != nil
 }
 
-func (port *attachTestPreparation) StoredPermissionTier(string) string {
+func (port *attachTestPreparation) StoredPermissionProfile(string) string {
 	*port.calls = append(*port.calls, "tier-read")
 	return "workspace"
 }
@@ -106,7 +106,7 @@ func (port *attachTestCommit) Unit(string) *sessioncase.SessionUnit {
 	return port.unit
 }
 
-func (port *attachTestCommit) ApplyStoredPermissionTier(string, string) {
+func (port *attachTestCommit) ApplyStoredPermissionProfile(string, string) {
 	*port.calls = append(*port.calls, "tier-apply")
 }
 

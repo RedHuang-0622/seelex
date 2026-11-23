@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/seelex/backend/tool/task"
+	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/model"
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
@@ -37,17 +38,41 @@ type Deps struct {
 	LoopLimitCeiling int
 	// Jobs 是子代理作业的登记面（Kind=subagent，打点 L-5）。nil = async 模式不可用。
 	Jobs SubagentJobs
+	// DispatchPort 是 M2 统一派发端口：装配后 fork_subagents 直接委托它，不再另起执行路径。
+	DispatchPort contract.DispatchPort
 }
 
 // Tool 是 fork_subagents 的执行编排：B6 task 幂等登记 → 结果复用（省 token）
 // → 逐条构造 AgentNode → 子代理树登记 → 执行（含超时与取消级联）。
 type Tool struct {
-	deps Deps
+	deps           Deps
+	dispatchPortMu sync.RWMutex
+	dispatchPort   contract.DispatchPort
 }
 
 // NewTool 构造 fork 工具（deps 全部为闭包，域内不依赖根包）。
 func NewTool(deps Deps) *Tool {
-	return &Tool{deps: deps}
+	return &Tool{deps: deps, dispatchPort: deps.DispatchPort}
+}
+
+// SetDispatchPort 注入 M2 统一派发端口（组合根装配期调用）。
+func (t *Tool) SetDispatchPort(port contract.DispatchPort) {
+	if t == nil {
+		return
+	}
+	t.dispatchPortMu.Lock()
+	t.dispatchPort = port
+	t.dispatchPortMu.Unlock()
+}
+
+func (t *Tool) currentDispatchPort() contract.DispatchPort {
+	if t == nil {
+		return nil
+	}
+	t.dispatchPortMu.RLock()
+	p := t.dispatchPort
+	t.dispatchPortMu.RUnlock()
+	return p
 }
 
 // Handle 是 fork_subagents 的执行入口。
@@ -117,6 +142,42 @@ func (t *Tool) Handle(ctx context.Context, argsJSON string) (string, error) {
 		parentID = scope.SceneID
 	}
 	t.deps.SubagentTreeRegisterFork(seetelemetry.SessionIDFromContext(ctx), parentID, input.Subagents)
+	// M2 单一派发端口：装配了 DispatchPort 时直接转交，统一跨进程派发与批次取消。
+	if port := t.currentDispatchPort(); port != nil {
+		items := make([]dto.SubagentDispatchItem, 0, len(input.Subagents))
+		for _, spec := range input.Subagents {
+			loops := t.deps.PlanNodeMaxLoops
+			if spec.MaxLoops > 0 {
+				loops = spec.MaxLoops
+			}
+			items = append(items, dto.SubagentDispatchItem{
+				ID:          spec.ID,
+				Profile:     strings.TrimSpace(spec.Profile),
+				Goal:        spec.Goal,
+				Persistence: dto.SubagentPersistenceEphemeral,
+				MaxLoops:    loops,
+			})
+		}
+		receipt, err := port.Dispatch(ctx, dto.SubagentDispatchRequest{
+			ParentSessionID: sessionID,
+			Mode:            "ad-hoc",
+			MaxConcurrency:  input.MaxConcurrency,
+			TimeoutSeconds:  input.TimeoutSec,
+			Items:           items,
+		})
+		if err != nil {
+			return "", err
+		}
+		receipts := make([]map[string]string, 0, len(receipt.Entries))
+		for _, entry := range receipt.Entries {
+			receipts = append(receipts, map[string]string{
+				"handle": entry.Handle,
+				"id":     entry.ID,
+				"state":  entry.Status,
+			})
+		}
+		return acceptanceReceipt(receipts, "这批子代理已通过统一派发端口提交。用 bg_manage(op=observe/fetch/kill/done) 管理。")
+	}
 	// fork 超时护栏：一批子代理的编排总时长 = 全部子代理工作量之和；通用工具
 	// 超时会掐死长任务，故用自己的上限。任务可按需分配：长任务不填
 	// （limits.fork_timeout，默认 2h）；简单审查/只读任务用 input.timeout_sec
@@ -179,11 +240,24 @@ func (t *Tool) dispatchJobs(ctx context.Context, input Input, taskBindings map[s
 
 	go func() {
 		defer cancel()
+		var sem chan struct{}
+		if input.MaxConcurrency > 0 {
+			sem = make(chan struct{}, input.MaxConcurrency)
+		}
 		var wg sync.WaitGroup
 		for _, item := range jobs {
 			wg.Add(1)
 			go func(item dispatched) {
 				defer wg.Done()
+				if sem != nil {
+					select {
+					case sem <- struct{}{}:
+						defer func() { <-sem }()
+					case <-runCtx.Done():
+						t.deps.Jobs.Complete(item.handle, dto.AsyncStateKilled)
+						return
+					}
+				}
 				loops := t.deps.PlanNodeMaxLoops
 				if item.spec.MaxLoops > 0 {
 					loops = item.spec.MaxLoops
@@ -300,7 +374,7 @@ func acceptanceReceipt(receipts []map[string]string, hint string) (string, error
 // 的 fork 若查的是实时注册表（别的会话），命中判定会张冠李戴（可能复用别的会话
 // 的同 goal task，也可能看不见自己在办的）。
 func (t *Tool) reusableForkSummaries(sessionID string, specs []SubagentSpec) (map[string]string, bool) {
-	if len(specs) == 0 {
+	if len(specs) == 0 || t.deps.TaskResolveByKeyFor == nil || t.deps.SubagentTreeSummaryFor == nil {
 		return nil, false
 	}
 	summaries := make(map[string]string, len(specs))
@@ -323,6 +397,9 @@ func (t *Tool) reusableForkSummaries(sessionID string, specs []SubagentSpec) (ma
 // sessionID 是发起 fork 的会话（调用方按 ctx 会话键给出）：查重、新建与状态
 // 打点都落在**这个会话的 scope**（后台会话写自身分区，不用实时注册表入口）。
 func (t *Tool) bindSubagentTask(sessionID string, spec SubagentSpec) string {
+	if t.deps.TaskResolveByKeyFor == nil || t.deps.TaskAddFor == nil {
+		return ""
+	}
 	key := task.TaskKeyForGoal(spec.Goal)
 	if existing, found, _ := t.deps.TaskResolveByKeyFor(sessionID, key); found {
 		// 既有 task 被子代理重新接手：

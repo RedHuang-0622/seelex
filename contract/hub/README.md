@@ -72,6 +72,16 @@
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。
 > 刷新方式：`python scripts/gen_core_readme_index.py`。
 
+### attach.go
+
+- `func (p SessionAttachParams) Validate() error` — Validate 校验参数形状。
+
+### attach_test.go
+
+- `func TestSessionAttachParamsValidate(t *testing.T)` — session.attach（v23，B3）判据：Attach 是驱动回会话的**一次原子挂接**——
+- `func TestSessionAttachMethodIsDriverToBoardRead(t *testing.T)`
+- `func TestSessionAttachResultShape(t *testing.T)`
+
 ### board.go
 
 - `func SessionStates() []SessionState` — SessionStates 返回全部合法状态（按状态机顺序）。
@@ -87,6 +97,18 @@
 - `func (e SessionEntry) Validate() error` — Validate 校验索引行的形状：会话 ID 必须与 UPID 同源，状态必须在词表内，
 - `func (e SessionEntry) Busy() bool` — Busy 判断索引行当前是否不可淘汰（任一 busy 理由或任一 pin 理由）。
 - `func (e SessionEntry) Clone() SessionEntry` — Clone 深拷贝索引行（切片），供实现方在锁外返回。
+
+### dot.go
+
+- `func (p DotListParams) Validate() error` — Validate 校验参数形状（ProjectID 可空）。
+- `func (p DotEditParams) Validate() error` — Validate 校验逐 op 的必填格。
+
+### dot_test.go
+
+- `func TestDotEditParamsOpVocabulary(t *testing.T)` — TestDotEditParamsOpVocabulary 钉住 op 词表与逐 op 必填格（未知 op 显式拒绝）。
+- `func TestDotHostInputDotOptional(t *testing.T)` — TestDotHostInputDotOptional 钉住 C-1：HostInput.dot 是可选段——不带它 = v25 行为
+- `func TestHostRegisterPinnedOptional(t *testing.T)` — TestHostRegisterPinnedOptional 钉住 C-3：pinned 是可选 bool，缺省 false = 旧行为；
+- `func TestDotListRoundTrip(t *testing.T)` — TestDotListRoundTrip 钉住 C-2：DotView 的 wire 形状（Name 展示、ref 复用
 
 ### errors.go
 
@@ -291,7 +313,6 @@
 ### p5.go
 
 - `func (p AccountUpsertParams) Validate() error`
-- `func (p SSHSetParams) Validate() error`
 
 ### p5_test.go
 
@@ -352,8 +373,8 @@
 - `func (p SubsessionProgress) Validate() error` — Validate 校验 progress：sub_id 必填、seq 必须为正（0 与"未赋值"无法区分，
 - `func (p SubsessionProgress) Key() string` — Key 是去重键 (sub_id, seq) 的规范化字符串（日志与观察者去重共用一处口径）。
 - `func (p SubagentListParams) Validate() error` — Validate 校验列表参数：会话 ID 必填（空 = 让板子猜"全部会话"，这条读面没有那个语义）。
-- `func (p SubagentDetailParams) Validate() error` — Validate 校验详情参数：会话 ID 与节点 ID 都必填（session_id 只做隧道路由，node_id 由宿主判据解释）。
 - `func (r SubagentListResult) Validate() error` — Validate 校验列表回执：会话 ID 必填，每一条摘要自身必须合法。
+- `func (p SubagentDetailParams) Validate() error` — Validate 校验详情参数：会话 ID 与节点 ID 都必填（空会让板替驱动猜归属，
 - `func (s SubsessionSummary) Validate() error` — Validate 校验摘要：`sub_id` 必填（没有它就无法去重、无法按 id 移除），
 
 ### timeline.go

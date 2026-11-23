@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 type WorkspaceWriteActions interface {
@@ -15,9 +14,6 @@ type WorkspaceWriteActions interface {
 	WorkspaceFileCountFor(ctx context.Context, sessionID string) (dto.TreeCount, error)
 	WorkspaceFileContentFor(ctx context.Context, sessionID, relPath string, limit int64) (dto.FileContent, error)
 	WriteWorkspaceFileFor(ctx context.Context, sessionID, relPath, content string) (dto.FileWriteResult, error)
-	SetWorkspaceEnvironmentFor(ctx context.Context, sessionID, projectID, name string, change protocol.WorkspaceEnvironmentChange) (protocol.WorkspaceEnvironmentInfo, error)
-	DeleteWorkspaceEnvironmentFor(ctx context.Context, sessionID, projectID, name string) error
-	SetDefaultWorkspaceEnvironmentFor(ctx context.Context, sessionID, projectID, name string) error
 	CreateWorkspacesFor(ctx context.Context, sessionID string, requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error)
 }
 

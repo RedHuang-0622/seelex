@@ -302,15 +302,15 @@ func TestProjectBoardSyncerFlushesOnTeamworkMutations(t *testing.T) {
 	syncer := NewProjectBoardSyncer(deps)
 	defer syncer.Close()
 
-	syncer.OnToolComplete("team_work", nil, "s-1")
+	syncer.OnToolComplete("goal_work", nil, "s-1")
 	boardtest.WaitForWrites(t, st, dto.ProjectBoardTeamworkFile, 1)
 	if got := st.WriteCount(dto.ProjectBoardWorkFile); got < 1 {
-		t.Fatal("team_work 命中了 teamwork 侧却没落 work 侧：触发面与文件白名单不配套")
+		t.Fatal("goal_work 命中了 teamwork 侧却没落 work 侧：触发面与文件白名单不配套")
 	}
 
 	// 读面（team_items / team_context / team_join / team_message）不得触发落盘。
 	before := st.WriteCount(dto.ProjectBoardTeamworkFile)
-	for _, name := range []string{"team_items", "team_context", "team_join", "team_message"} {
+	for _, name := range []string{"subagent_items", "subagent_context", "goal_join", "subagent_message"} {
 		syncer.OnToolComplete(name, nil, "s-1")
 	}
 	boardtest.Settle(idle * 3)

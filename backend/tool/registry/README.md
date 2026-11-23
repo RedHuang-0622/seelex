@@ -80,7 +80,7 @@ flowchart TB
    `permission_worker_gate.go` 的 `AccessRefusal` 落成一行结构化理由。
 2. **AlwaysAsk 结构性不可绕过**：`Decl.AlwaysAsk` 由 Judge 自己返回 ask（框架
    `Gate.lift` 只是第二道保险）；被委派面同样折成 deny。委派点
-   （`fork_subagents` / `team_plan` / `team_dispatch`）就靠它表达"任何模式都先问人"。
+   （`fork_subagents` / `goal_plan` / `subagent_dispatch`）就靠它表达"任何模式都先问人"。
 
 **接线点**：`registry_state.go` 的 `gate()` 设 `Policy: state.judgePolicy(...)` 并把
 `Checker` / `Enforcer` **都留 nil**——两条判据并存会让"谁说了算"取决于代码顺序
@@ -173,7 +173,7 @@ string 只会让每个调用点多做一次编解码往返；框架的 `ToolHand
 |---|---|---|---|
 | 后台工具作业 | `bash_bg`（process）/ `read_batch`（inline） | `bt-<seq>` | `bg_manage` |
 | 后台子代理作业 | `fork_subagents`（subagent） | `bs-<seq>` | `bg_manage` |
-| 团队作业 | `team_dispatch`（teammate，Seele `jobs.Manager`） | `bteam-<seq>` | `jobs_manage` |
+| 团队作业 | `subagent_dispatch`（teammate，Seele `jobs.Manager`） | `bteam-<seq>` | `jobs_manage` |
 
 - **文法与判据只有一处**：`contract/dto/job_namespace.go`（`JobHandle` 铸造 /
   `JobNamespaceOf` 识别 / `JobHandleSeq` 解析）。分隔符是文法的一部分——`bt` 是 `bteam` 的

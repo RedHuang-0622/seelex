@@ -30,7 +30,6 @@ func TestWindowsIconResourcePipeline(t *testing.T) {
 	for _, token := range []string{
 		"windres", "--syso-only", "seelex.ico", "assets/seelex-logo.png",
 		"infra/startup-launcher/rsrc_windows_amd64.syso",
-		"infra/mono/rsrc_windows_amd64.syso",
 		"infra/tui/rsrc_windows_amd64.syso",
 	} {
 		if !strings.Contains(script, token) {
@@ -69,19 +68,12 @@ func TestWindowsIconResourcePipeline(t *testing.T) {
 		}
 	}
 
-	// 根包（./）已随 2026-11-11 tui-slimming M3b 退役：seelex.exe / seelex_tui.exe
-	// 的构建入口分别是 ./infra/mono 与 ./infra/tui，syso 按包目录自动链接，
-	// 根 syso 断言随构建入口迁到这两个组合根。
-	monoSyso, err := os.ReadFile("infra/mono/rsrc_windows_amd64.syso")
-	if err != nil {
-		t.Fatalf("read infra/mono/rsrc_windows_amd64.syso: %v —— seelex.exe 构建入口的图标资源必须入库，删了就没了图标；重建：scripts/make-icon.sh --syso-only", err)
-	}
-	if machine := binary.LittleEndian.Uint16(monoSyso[0:2]); machine != 0x8664 {
-		t.Fatalf("infra/mono 的 syso 不是 x86-64 COFF（machine=0x%04x），无法被 windows/amd64 链接", machine)
-	}
+	// 根包（./）已随 2026-11-11 tui-slimming M3b 退役，infra/mono 已随 2026-11-21
+	// mono 产物退役删除：seelex.exe 与 seelex_tui.exe 都从 ./infra/tui 构建，
+	// syso 按包目录自动链接，断言落在这个唯一组合根。
 	tuiSyso, err := os.ReadFile("infra/tui/rsrc_windows_amd64.syso")
 	if err != nil {
-		t.Fatalf("read infra/tui/rsrc_windows_amd64.syso: %v —— seelex_tui.exe 构建入口的图标资源必须入库；重建：scripts/make-icon.sh --syso-only", err)
+		t.Fatalf("read infra/tui/rsrc_windows_amd64.syso: %v —— seelex.exe / seelex_tui.exe 构建入口的图标资源必须入库；重建：scripts/make-icon.sh --syso-only", err)
 	}
 	if machine := binary.LittleEndian.Uint16(tuiSyso[0:2]); machine != 0x8664 {
 		t.Fatalf("infra/tui 的 syso 不是 x86-64 COFF（machine=0x%04x）", machine)
@@ -102,11 +94,8 @@ func TestWindowsIconResourcePipeline(t *testing.T) {
 	if off <= 0 || size <= 0 || off+size > len(ico) {
 		t.Fatalf("ICO 目录项越界：off=%d size=%d total=%d", off, size, len(ico))
 	}
-	if !bytes.Contains(monoSyso, ico[off:off+size]) {
-		t.Errorf("infra/mono 的 syso 里找不到 ICO 最大档（%d B）——seelex.exe 会退回系统默认图标，跑 scripts/make-icon.sh --syso-only", size)
-	}
 	if !bytes.Contains(tuiSyso, ico[off:off+size]) {
-		t.Errorf("infra/tui 的 syso 里找不到 ICO 最大档——seelex_tui.exe 会退回系统默认图标，跑 scripts/make-icon.sh --syso-only")
+		t.Errorf("infra/tui 的 syso 里找不到 ICO 最大档（%d B）——seelex.exe / seelex_tui.exe 会退回系统默认图标，跑 scripts/make-icon.sh --syso-only", size)
 	}
 	if !bytes.Contains(startupSyso, ico[off:off+size]) {
 		t.Error("split 启动项 syso 里找不到 ICO 最大档——启动项会退回系统默认图标，跑 scripts/make-icon.sh")

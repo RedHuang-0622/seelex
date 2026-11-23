@@ -35,8 +35,8 @@ tool / multiagent / internal 三块（`backend/tool/worktree` 依赖本包的哨
 | 层 | 相对下层**增**了什么 | 现场 | 会话 | 收尾策略 |
 |---|---|---|---|---|
 | `job` | ——（基线） | 无 | 无（后台运行 + 结果回传） | 不适用：**不实现 `Unit`** |
-| `subagent` | worktree 现场 + 一件活自己的异步会话 + 存储与合并纪律 | **临时**（派出即建、收尾即清） | 一件活一条，落 `store/workunit.SessionStore` | `Immediate` |
-| `teammate` | 听 leader 调度 + 装配（plugin / 系统提示词 / skill 前缀复用） | 归 team | 归 team | `AtTeamClose` |
+| `subagent` (`Persistence: ephemeral`) | worktree 现场 + 一件活自己的跨进程异步会话 + 存储与合并纪律 | **临时**（派出即建、收尾即清） | 一件活一条，落 `store/workunit.SessionStore` | `Immediate` |
+| `subagent` (`Persistence: bound`，旧 `teammate` 兼容解码) | 听主代理 Goal 计划调度 + 派发时 Agent Profile/Plugin 装配 | 归 Goal Plan 托管 | 归 Goal Plan 托管 | `AtTeamClose` |
 
 两条关键口径：
 

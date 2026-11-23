@@ -1,98 +1,97 @@
-# Boot：进程组合根
+# Boot：进程组合根（根包 = 兼容面）
 
 ## 生态位
 
-`boot` 是 Seelex 唯一的进程级组合根。它把已解析的启动参数、构建期版本、运行时、
-存储、Application 组件、工具注册和前端宿主装配成一台可运行实例；主要调用方是
-`infra` 各产物组合根（infra/mono / infra/tui / infra/gui，根目录 main.go 已随
-docs/2026-11-11-tui-slimming M3b 退役）与 hub 入口。会话宿主组合根自 T1 起位于
-`boot/sessiondapp`，`infra/sessiond` 不再经过本包，因此不会把 hub server 或前端
-实现拖进宿主闭包。
+`boot` 是进程级组合根家族的根包。进程内全量装配（Runtime/Store/Application/权限/
+工具 + 前端宿主）的唯一实现在 `boot/sessiondapp`（会话宿主）；编排面（拓扑解释、
+hub/sessiond 进程驻留、级联收尾、产品入口校验）在 `boot/supervisorapp`；hub 只读面
+在 `boot/hubapp`；split 前端装配在 `boot/frontendapp`（含 `entry/` 标签矩阵）。
+
+**mono 全形态产物已退役（2026-11-21，用户裁决）**：`boot/monoapp`（进程内 mono
+装配表）与 `infra/mono`（mono 组合根）已删除；发布链的 seelex.exe 由 TUI 产物
+`infra/tui` 承担。根包 `boot` 现在只保留 T1 兼容面（别名/转发，服务于测试与
+e2e 基建的历史命名）与 split 拨号接缝；`infra/*` 各产物组合根不再经过根包。
 
 ## 职责与非职责
 
 职责：
 
-- 固定装配顺序，并把关机动作登记为逆序清理栈。
-- 构造 Seelex Runtime、Store、Workspace、Application 与前端依赖。
-- 注册产品工具、权限门、Plugin/Skill/MCP、项目看板、定时任务等宿主能力。
-- 把启动警告与插件根读数送入用户可见面。
-- 选择并启动 `tui`、`gui`、`headless` 或 `backend` 前端。
+- 根包 compat 面：把 `sessiondapp` / `hubapp` / `supervisorapp` / `frontendapp` /
+  `boot/shared` 的公开身份以历史名字转发给测试与 e2e 基建（`*_compat*.go`）。
+- TUI 驱动入口的 compat 面（`tui` 标签）：`TUIDriverModel` / `SplitAttachTUI`
+  复用 `frontendapp/entry` 的唯一装配。
+- split 前端的拨号接缝（`DialDriver`）与管道关闭的平台适配（`pipe_close_*.go`，
+  实现在 `internal/hubwire`）。
 
 非职责：
 
+- 不再装配引擎 owner（mono 装配表已随产物退役删除）。
 - 不解析 flag、不定义默认参数、不解析配置责任链；这些归 `internal/startup`。
-- 不实现会话、聊天、上下文、工具、权限或存储业务规则。
-- 不渲染 UI；前端只消费 Application owner 的窄依赖。
-- 不持有可在多入口复制的第二份装配流程。
+- 不实现会话、聊天、上下文、工具、权限或存储业务规则（owner 在 sessiondapp 与各域）。
+- 不渲染 UI；前端只消费驱动端口。
 
 ## 文件结构
 
 | 文件 | 职责 |
 |---|---|
-| `monoapp/app.go` | backend mono 的 `Options`、`App`、`Run`、`Serve`、逆序清理与失败收尾（mono 前端只剩 backend 诊断台）。 |
 | `sessiondapp/` | 会话宿主组合根与 Runtime/Store/Application/权限/工具的唯一共用装配实现。 |
 | `hubapp/hub_index.go` | hub 驱动只读面的装配接缝：store 行读数 → 板侧 `SessionReads` 端口。 |
-| `monoapp/frontend*.go` | backend 诊断台的分派与装配；gui/headless/tui 的 mono 装配已退役（2026-11-08，只走 split 驱动面）。 |
-| `frontendapp/split_driver_ports.go` | split 前端共用的关键/边缘端口健全性检查。 |
-| `frontendapp/entry/split_headless.go` | headless 的 split 装配与无窗口驱动入口。 |
-| `frontendapp/entry/split_tui_dependencies.go` | TUI 的 split 字段搬运；端口到界面形状的适配在 `tui` 包。 |
+| `supervisorapp/` | 编排面：拓扑解释、hub/sessiond 进程驻留、级联收尾、产品入口校验（`ServeGUI`/`ServeTUI`）与诊断。 |
+| `frontendapp/` | split 前端共用的拨号与端口装配（`split_driver_ports.go`、`driver_ports.go`）。 |
+| `frontendapp/entry/` | split 各前端形态的标签矩阵装配（tui / gui / headless）。 |
+| `sessiondapp_compat.go` / `hubapp_compat.go` / `supervisorapp_compat.go` / `topology_compat.go` / `frontendapp_compat.go` | 根包 compat 面：子包身份的历史命名转发（T1 兼容边缘，服务测试与 e2e 基建）。 |
 | `frontendapp_compat_tui.go` | boot 根对 TUI 驱动入口的 compat 面（`tui` 标签）：`TUIDriverModel` / `SplitAttachTUI` 复用 entry 唯一装配；原 `frontendapp_compat_nogui.go`，标签矩阵 M1 改名换标签（docs/2026-11-11-tui-slimming/plan.md）。 |
-| `supervisorapp/tui.go` | `ServeTUI`：tui 产物的入口面（infra/tui 组合根，M3 接线）——只校验前端==tui、拓扑==split，装配与拉起复用 `SplitServe`（与 `supervisorapp/gui.go` 的 `ServeGUI` 逐字对称）。 |
+| `pipe_close_other.go` / `pipe_close_windows.go` | 管道关闭的平台适配，实现下沉 `internal/hubwire`。 |
 
-编译标签只决定某个前端实现是否可用；启动语义仍以本包唯一装配流程为准。
+编译标签只决定某个前端实现是否编进产物；split 前端装配的唯一实现在
+`frontendapp/entry`（标签矩阵见其 README）。
 
 ## 核心实现
 
-- `Options` 只携带 `*startup.Flags` 与构建期版本。
-- `Run` 依次完成模式校验、配置/提示词目录解析，并调用 `sessiondapp` 的共用装配实现
-  构造 Runtime、数据根闸门、Store、权限、工具、Plugin 与 Application。
-- `App.addCleanup` 记录清理动作；`Shutdown` 按逆序执行且幂等。
-- 启动中任一阶段失败都经 `App.fail` 回收已装配资源，不把半初始化实例交给入口。
-- `Serve` 只做前端分派；进程生命周期不写进各前端。
-- split 形态只拨号、折端口并把统一端口交给前端；`application/hub` 是唯一 hub，
-  GUI/TUI/headless 的客户端投影各自留在前端包。
+- 根包 compat 面只做别名与单行转发（同身份迁移的登记面），不持有装配知识。
+- split 形态的装配唯一实现在 `frontendapp/entry`：拨号 → 折端口 → 前端依赖；
+  `application/hub` 是唯一 hub，GUI/TUI/headless 的客户端投影各自留在前端包。
+- 产品入口校验在 `supervisorapp.ServeTUI` / `ServeGUI`：前端形态与拓扑必须是
+  本产物的那一格，装配与拉起复用 `SplitServe`。
 
 ## 数据流与生命周期
 
 ```text
-infra/* 组合根 main.go（mono / tui / gui）
+infra/tui（默认 seelex 产物，mono 退役 2026-11-21）/ infra/gui 组合根 main.go
   -> internal/startup.BindFlags / flag.Parse
-  -> boot.Run(Options)
-     -> startup mode + path chain
-     -> Runtime / data-root guard / Store / Workspace
-     -> permission / tools / plugins / Application
-     -> immutable projections + frontend dependencies
-  -> App.Serve()
-  -> defer App.Shutdown()（逆序、幂等）
+  -> supervisorapp.ServeTUI / ServeGUI（产品校验：前端形态 + 拓扑）
+  -> supervisorapp.SplitServe
+     -> hub/sessiond 进程复用或初始化
+     -> frontendapp/entry（按产物标签）：拨号 → 折端口 → 前端依赖
+  -> 前端循环 / 关机级联（sessiond -> frontend -> hub，见 supervisorapp）
 ```
 
-装配顺序是行为：例如提示词目录必须先于提示词消费者，Store 必须先于会话持久化，
-权限门必须先于工具暴露，Plugin 激活必须先于技能可见性读取。新增步骤必须在
-`Run` 的明确位置解释顺序理由，并登记需要的清理动作。
+顺序即行为：hub 先于 frontend 进程、sessiond 按需拉起、收尾逆序级联；装配知识
+只住在 owner 子包，根包不复制。
 
 ## 依赖方向
 
-允许依赖：
+允许依赖（根包 compat 面）：
 
-- `internal/startup` 的启动参数、路径和插件根解析。
+- `boot/sessiondapp` / `boot/hubapp` / `boot/supervisorapp` / `boot/frontendapp`
+  （含 entry）与 `boot/shared`：compat 转发的唯一右值。
 - `internal/hubwire` 的平台 IPC 连接；宿主连接不得为了拨号 import hub server 实现。
-- `boot/sessiondapp` 的共用 Runtime/Store/Application 装配与 sessiond 入口。
-- `application/**`、`internal/host`、`backend/**`、`kernel/**`、`store/**`、
-  `contract/**`、`console` 与四种前端包。
+- `backend/engine/assemble` 仅出现在 `sessiondapp_compat.go` 的 `assemble.Runtime`
+  类型别名（历史命名转发），不引入装配逻辑。
+- `contract/**`、`internal/startup`（类型面）。
 
 禁止：
 
 - 被 Application、Backend、Kernel、Store 反向 import。
 - 在业务域内复制 flag 名、路径责任链或工具注册表。
-- 按前端模式在业务实现内部增加分支；差异只放在本装配层。
+- 在根包新增第三份装配实现；新装配能力进 owner 子包（sessiondapp/supervisorapp）。
 
 ## 并发、存储与错误语义
 
-- `Shutdown` 必须可重复调用；清理错误不得阻止后续清理。
+- 根包 compat 面无自身状态；生命周期语义归 owner 子包（sessiondapp 的关机栈、
+  supervisorapp 的级联收尾）。
 - 数据根只允许本进程作为默认写者；启动闸门和 `store/root` 锁是两层防线。
 - 装配失败要先回收已获得资源，错误返回入口，不能 `os.Exit`。
-- 后台 goroutine、MCP、数据库或文件句柄必须在 `App` 关闭路径中可终止。
 
 ## 子进程委派（`subsession_spawn.go`，m1-spawn）
 
@@ -100,15 +99,9 @@ infra/* 组合根 main.go（mono / tui / gui）
 `SubsessionSpawner` 实现 `workunit.SubsessionSpawner` 端口，执行面（`assemble.RunWorker`）
 只"要求"起进程，不知道进程怎么起。
 
-- **默认开**（`wi-m5-default-on` 起）：teammate 派活默认就交给 `sessiond --role=subsession`
-  （装配点在 `sessiond.go` 的 `attachSubsessionSpawner`）。显式 `SEELEX_SUBSESSION_PROCESS=0`
-  （或 `false`/`off`/`no`）才关回进程内原路。
-  - **为什么只对 teammate**：这条委派路径的 spawn 请求本来就硬编码 `workunit.KindTeammate`；
-  - **subagent 不进进程（已定，2026-11-02）**：这条决定是有意为之，不是还没接完。依据是它走
-    `runtime_subagent.go` 的进程内作业（`toolreg.JobKindSubagent`），短任务多；而 spawn 决策路径
-    里 `Kind` 硬编码 `KindTeammate`、全程没有 `KindSubagent` 分支，结构天然就是分级的。
-    要改（让 subagent 也进进程）属**独立工作项**：先给 `WorkItemID`/role 找真来源，再把 `Kind`
-    变成请求字段——不是把开关拆成两个就完事。
+- **强制开启（M2 起，无同进程回退）**：唯一执行单元 `subagent`（`Persistence: ephemeral|bound`）的派发强制交给 `sessiond --role=subsession`（装配点在 `sessiond.go` 的 `attachSubsessionSpawner`）；`SEELEX_SUBSESSION_PROCESS=0` 产品开关已退役，未装配 `SubsessionSpawner` 时执行面显式返回 `workunit.ErrSubsessionSpawnerUnavailable`，不静默回退同进程。
+  - `--kind=subagent` 支持 `--plugin` 与 `--persistence=ephemeral|bound`；旧 `--kind=teammate` 兼容一版，由 `normalizeSessiond` 归一为 `--kind=subagent --persistence=bound` 并打告警。
+  - 跨进程深度上限为 1（`hub → main sessiond → subagent sessiond`），工具面隐藏与深度闸共用同一哨兵 `workunit.ErrNestedSubagentForbidden`。
 - **层数只有一个累加点**：`childEnv` 先剔除继承来的 `SEELEX_SUBSESSION_DEPTH`，再显式写
   `本进程层数+1`。`Serve` 里不再 `Setenv`，也**禁止** `defer os.Unsetenv`（父 unset 只会让
   自己下一次 spawn 算低层数 = 绕闸）。`subsessionDepth()` 是 fail-closed：读不懂/负数按 ≥1 拒。
@@ -124,14 +117,15 @@ infra/* 组合根 main.go（mono / tui / gui）
 
 1. 新启动参数放 `internal/startup.Flags` 和 `BindFlags`。
 2. 新前置资源在 `boot/sessiondapp/runtime.go` 构造，并登记逆序清理。
-3. 新工具/能力注册放本包现有注册文件；跨进程服务协议先放 `contract/`。
-4. 新前端只实现 `StartFrontend` 分支和该前端自己的窄依赖装配。
+3. 新工具/能力注册放 `boot/sessiondapp` 的注册文件；跨进程服务协议先放 `contract/`。
+4. 新前端形态进 `frontendapp/entry` 的标签矩阵（一份 `splitWiredFrontends` + 该
+   形态自己的窄依赖装配），不在根包加分派分支。
 5. 任何新步骤都要同步 `README.md`、`contract`/协议测试和仓库级启动用例。
 
 ## Review 指南
 
-- 新代码是否把业务判据塞进 `Run`，而不是放入拥有该规则的领域包。
-- 失败路径是否漏掉清理、重复关闭或吞掉首个错误。
+- 根包 compat 面是否仍是纯别名/单行转发，有没有长出第二份装配判据。
+- 失败路径是否漏掉清理、重复关闭或吞掉首个错误（owner 子包侧）。
 - 是否绕开 `internal/startup` 另写 flag/路径/插件根解析。
 - 是否绕开 `internal/host` 把 Store/Engine 具体类型直接泄漏给 Application。
 - 前端是否直接 import Backend、Middle 或 Store。
@@ -158,38 +152,18 @@ go build -tags "gui,desktop,production" ./...
 > [`sessiondapp/README.md`](sessiondapp/README.md)。根 `boot` 的完整分卷索引将在
 > T3 组合根拆分时由生成器统一重建。
 
-### app.go
-
-- `func (a *App) addCleanup(fn func())` — addCleanup 登记一个关机动作。顺序语义与 `defer` 一致：逆序执行。
-- `func (a *App) Shutdown()` — Shutdown 按装配逆序释放全部部件（幂等：重复调用只会跑一次清理）。
-- `func (a *App) close()` — close 执行清理栈；backend 诊断输出**最后**关（它的 defer 最先注册）。
-- `func (a *App) fail(err error) error` — fail 是 Run 的错误返回姿态：先按已登记的清理栈收拾干净，再把原错误交给入口。
-- `func (a *App) Serve() error` — Serve 跑前端（tui/gui/headless/backend）——前端形态是入口选择，装配与它无关。
-- `func Run(opts Options) (*App, error)` — Run 装配一台完整的 Seelex。返回的 App 必须在 Serve 之后 Shutdown。
-
-### frontend.go
-
-- `func StartFrontend(flags *startup.Flags, app *application.Service, backendOutput io.Writer, startupWarning string, version string) error` — StartFrontend 按 `-frontend` 选择形态，并把装配表交出的 owner 直接给该形态。
-
-### frontend_gui.go
-
-- `func guiAvailable() bool`
-- `func guiDependencies(components assembly.Components) gui.Dependencies` — guiDependencies 是桌面宿主的装配表：一行一个端口，右值是拥有该用例的组件指针。
-- `func startGUI(service *application.Service, startupWarning, version string) error` — startGUI 拥有 GUI 形态的构造与关闭顺序：headless 冒烟控制面（只在
-- `func startTUI(*application.Service) error` — GUI 产物专注桌面形态；TUI 走 tui 标签产物（infra/tui 组合根，docs/2026-11-11-tui-slimming M1 标签矩阵）。
-
-### frontend_ports.go
-
-- `func headlessDependencies(components assembly.Components) headless.Dependencies`
-- `func consoleDependencies(components assembly.Components) console.Dependencies`
+> 索引说明：原 `app.go` / `frontend.go` / `frontend_gui.go` / `frontend_ports.go`
+> 各段记录的是 mono 全量装配（`App`/`Run`/`StartFrontend`/进程内依赖表）；该实现
+> 随 mono 产物退役（2026-11-21）删除，索引段一并移除——`Run`/`StartFrontend`/
+> `guiDependencies` 等标识符不许回来。
 
 ### frontendapp_compat_tui.go
 
 > 标签矩阵 M1（docs/2026-11-11-tui-slimming/plan.md）：原 `frontendapp_compat_nogui.go`
 > 改名为本文件并换标签 `!gui` → `tui`；函数身份逐字不变。已退役的 `boot/frontend_tui.go`
 > （mono 侧 TUI 装配：`tuiDependencies` / `InitTUI` / `startTUI` / `StartTUI`）从索引移除，
-> 这些标识符不许回来（`test/tui_mono_legacy_gate_test.go` 钉着）——mono 产物不再装配
-> TUI 驱动入口。
+> 这些标识符不许回来（`test/tui_mono_legacy_gate_test.go` 钉着）——mono 产物已退役
+> （2026-11-21），TUI 驱动入口只经本 compat 面复用 entry 唯一装配。
 
 - `func TUIDriverModel(stateDir string, out io.Writer) (tui.Model, *tui.DriverClient, error)` — TUIDriverModel 用已在跑的板子装配 TUI 模型（只属 tui 产物）。
 - `func SplitAttachTUI(ctx context.Context, opts SplitOptions) (tui.Model, *tui.DriverClient, error)` — SplitAttachTUI 保证板子在并把 TUI 装成驱动形态（只属 tui 产物）。

@@ -2,13 +2,13 @@ package registry
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // 后台命令的轮询型执行域·执行体：派发、收尾、终止与资源回收。
@@ -236,64 +236,71 @@ func (r *Router) startInlineJob(ctx context.Context, run asyncRun, spec JobSpec)
 // 它会立刻把刚起的命令连带杀掉（同步路径的 scopedToolTimeout 同理不适用）；
 // 存活上限由执行体自带的 asyncHardCap 兜住。
 //
-// 进程树两件事缺一不可：ConfigureProcessTree 让 bash 自成一组（否则杀不到孙进程），
-// cmd.Cancel 把 ctx 到点的默认"只杀直接子进程"换成整组终止。装配与同步链**同一份**
-// （newProcessTreeCommand）；只有 runCtx 是有意不同的那一件（见该函数注释）。
+// 执行必经执行网关（2026-11-20 沙箱改造 M3）：进程树装配与沙箱策略都在
+// backend/limit/sandbox 的 provider 里，作业表保存统一的 SandboxProcess 而不是
+// 裸 *exec.Cmd——strict 档能力不足在 Start 内 fail closed，cwd_gate 档行为不变。
 func (r *Router) startAsync(ctx context.Context, run asyncRun, command, workdir string) error {
 	shell, shellArgs := scopedBashCommand(command)
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), asyncHardCap)
-	cmd, tree := newProcessTreeCommand(runCtx, shell, shellArgs, workdir)
 
 	file, err := os.Create(run.logPath)
 	if err != nil {
 		cancel()
-		tree.Close()
 		return fmt.Errorf("bash: 无法创建后台输出文件: %w", err)
 	}
 	// stdout+stderr 交错写同一文件：顺序本身是信息（同一次报错的上下文）。
 	writer := &cappedLogWriter{registry: r.async, handle: run.handle, file: file, remain: asyncLogCap}
-	cmd.Stdout, cmd.Stderr = writer, writer
-	if err := startWithProcessTree(cmd, tree); err != nil {
+	req := ExecutionRequest{
+		Tool:              "bash_bg",
+		Class:             classForTool("bash_bg"),
+		SessionID:         run.sessionID,
+		WorkspaceRoot:     r.workspaceRootFor(ctx),
+		WorkspaceRevision: r.workspaceRevisionFor(ctx),
+		Workdir:           workdir,
+		ShellPath:         shell,
+		ShellArgs:         shellArgs,
+		Stdout:            writer,
+		Stderr:            writer,
+	}
+	proc, summary, startErr := r.gateway.Start(runCtx, req)
+	if startErr != nil {
 		cancel()
 		_ = file.Close()
-		return fmt.Errorf("bash: %w", err)
+		return fmt.Errorf("bash: %w", startErr)
 	}
-	if !r.async.attach(run.handle, tree) {
-		// 记录已不在（极端：派发后立刻被驱逐/关停）。树再也没人关，自己收。
-		tree.Close()
+	if !r.async.attach(run.handle, proc, summary) {
+		// 记录已不在（极端：派发后立刻被驱逐/关停）。执行体再也没人收，自己收。
+		proc.Close()
 	}
-	go r.awaitAsync(runCtx, cancel, cmd, writer, file, run.handle)
+	go r.awaitAsync(runCtx, cancel, proc, writer, file, run.handle, summary)
 	return nil
 }
 
 // awaitAsync 等执行体收尾并合成终态。终态恰好合成一次——正常退出、硬超时、被杀、
 // 这里 panic，四条路都必须落到 finish，否则句柄会永久停在 running，模型只能空转到死。
-func (r *Router) awaitAsync(runCtx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, writer *cappedLogWriter, file *os.File, handle string) {
+func (r *Router) awaitAsync(runCtx context.Context, cancel context.CancelFunc, proc SandboxProcess, writer *cappedLogWriter, file *os.File, handle string, summary dto.ExecutionSummary) {
 	defer cancel()
 	exitCode := 1
+	timedOut := false
 	func() {
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				_, _ = writer.Write([]byte(asyncPanicNote))
 			}
 		}()
-		err := cmd.Wait()
+		exit, waitErr := proc.Wait()
 		switch {
-		case err == nil:
-			exitCode = 0
-		case errors.Is(err, exec.ErrWaitDelay):
-			// 按 os/exec 的定义，这只发生在"进程已带成功状态退出、只是输出管道没在
-			// WaitDelay 内关闭"（典型形状：孙进程继承了写端）。命令自己成了，记 0。
-			exitCode = 0
+		case waitErr != nil:
+			exitCode = 1
+		case exit.TimedOut:
+			timedOut = true
 		default:
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
-				exitCode = exitErr.ExitCode()
-			} else {
-				exitCode = 1
-			}
+			exitCode = exit.ExitCode
 		}
 		if runCtx.Err() == context.DeadlineExceeded {
+			timedOut = true
+		}
+		if timedOut {
 			exitCode = asyncTimeoutExit
 			_, _ = writer.Write([]byte(asyncTimeoutNote))
 		}
@@ -303,13 +310,12 @@ func (r *Router) awaitAsync(runCtx context.Context, cancel context.CancelFunc, c
 	if ok && snap.killRequested {
 		_, _ = writer.Write([]byte(asyncKilledNote))
 	}
-	// Wait 已收回拷贝 goroutine，此后不会再有写入（exec 对非 *os.File 的
-	// Stdout/Stderr 会起拷贝协程，Wait 等它们结束）。
+	// Wait 已收回输出协程，此后不会再有写入（provider 内部保证）。
 	_ = file.Close()
-	if ok && snap.tree != nil {
-		// 关树 = Windows 上 KILL_ON_JOB_CLOSE 生效：任何还留在 Job 里的漏网进程
+	if ok {
+		// Close = Windows 上 KILL_ON_JOB_CLOSE 生效：任何还留在 Job 里的漏网进程
 		// 由系统带走。这是唯一确定的回收点，不排定时器、不按"多久算陈旧"猜。
-		snap.tree.Close()
+		snap.proc.Close()
 	}
 	r.async.finish(handle, exitCode)
 }

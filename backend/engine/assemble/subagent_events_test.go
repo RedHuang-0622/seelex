@@ -19,6 +19,8 @@ func TestSubagentToolMiddlewareProjectsStartedAndCompleted(t *testing.T) {
 	}, func(_ context.Context, arguments string) (string, error) {
 		return "result:" + arguments, nil
 	})
+	// 权限 v2（S2）：运行时注册的临时工具走注册适配器的保守声明判据。
+	runtime.registry.DeclareDynamicTool("event_probe")
 
 	var events []session.SubagentToolEvent
 	runtime.SetSubagentToolCallback(func(observation SubagentToolObservation) {
@@ -61,6 +63,8 @@ func TestSubagentToolMiddlewareProjectsPermissionOrHandlerFailure(t *testing.T) 
 	}, func(context.Context, string) (string, error) {
 		return "", errors.New("probe failed")
 	})
+	// 权限 v2（S2）：运行时注册的临时工具走注册适配器的保守声明判据。
+	runtime.registry.DeclareDynamicTool("event_failure")
 
 	var events []session.SubagentToolEvent
 	runtime.SetSubagentToolCallback(func(observation SubagentToolObservation) {

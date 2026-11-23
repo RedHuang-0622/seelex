@@ -27,6 +27,9 @@ type asyncPayload struct {
 	Repeated  bool           `json:"repeated,omitempty"`
 	Truncated bool           `json:"truncated,omitempty"`
 	Hint      string         `json:"hint"`
+	// Execution 是这条作业**实际实施**的沙箱能力摘要（2026-11-20 沙箱改造 M4）：
+	// 与同步 bash 回执的 execution 同一份形状。空值不占字节（omitempty 指针）。
+	Execution *dto.ExecutionSummary `json:"execution,omitempty"`
 }
 
 // encodeAsync 把载荷渲染成**字节**（JSON）。契约层的出参一律 []byte：那份字节
@@ -70,9 +73,15 @@ func polledPayload(run asyncRun, delta string, truncated bool) asyncPayload {
 	if truncated {
 		hint += " 输出已按上限截断，完整内容读 log_path。"
 	}
+	execution := (*dto.ExecutionSummary)(nil)
+	if run.execSummary.Provider != "" {
+		cloned := run.execSummary
+		execution = &cloned
+	}
 	return asyncPayload{
 		Status: status, Handle: run.handle, Kind: run.kind, State: run.state, ExitCode: run.exit,
 		LogPath: run.logPath, Output: delta, Summary: run.summary, Truncated: truncated, Hint: hint,
+		Execution: execution,
 	}
 }
 

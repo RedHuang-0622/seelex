@@ -22,7 +22,7 @@ import (
 func TestSplitServeRejectsMonoTopology(t *testing.T) {
 	err := SplitServe(context.Background(), &startup.Flags{Topology: "mono", FrontendMode: "tui"}, "test", nil)
 	if err == nil {
-		t.Fatalf("SplitServe 接了 mono 形态：mono 必须走 boot.Run（否则引擎装配的位置会被悄悄换掉）")
+		t.Fatalf("SplitServe 接了 mono 形态：mono 产物已退役（2026-11-21），SplitServe 只接 split")
 	}
 	if !strings.Contains(err.Error(), "split") {
 		t.Fatalf("拒绝文案没说清只接 split：%v", err)

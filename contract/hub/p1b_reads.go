@@ -51,7 +51,6 @@ type AccountSelectResult struct {
 
 // Workspace read operation identities.
 const (
-	WorkspaceReadOpEnvs    = "envs"
 	WorkspaceReadOpTree    = "tree"
 	WorkspaceReadOpFile    = "file"
 	WorkspaceReadOpDiff    = "diff"
@@ -82,7 +81,7 @@ func (p WorkspaceReadParams) Validate() error {
 		return fmt.Errorf("hub: workspace.read requires session_id")
 	}
 	switch strings.TrimSpace(p.Op) {
-	case WorkspaceReadOpEnvs, WorkspaceReadOpTree,
+	case WorkspaceReadOpTree,
 		WorkspaceReadOpFile, WorkspaceReadOpDiff, WorkspaceReadOpGitLog,
 		WorkspaceReadOpRepos, WorkspaceReadOpChanges, WorkspaceReadOpCommit,
 		WorkspaceReadOpCatalog:
@@ -94,16 +93,14 @@ func (p WorkspaceReadParams) Validate() error {
 
 // WorkspaceReadResult carries exactly the value selected by the operation.
 type WorkspaceReadResult struct {
-	Environments       []protocol.WorkspaceEnvironmentInfo `json:"environments,omitempty"`
-	DefaultEnvironment string                              `json:"default_environment,omitempty"`
-	Tree               *dto.TreeListing                    `json:"tree,omitempty"`
-	File               *dto.FileContent                    `json:"file,omitempty"`
-	Diff               *dto.WorkspaceDiffResult            `json:"diff,omitempty"`
-	GitLog             *dto.GitLogResult                   `json:"git_log,omitempty"`
-	Repos              *dto.GitReposResult                 `json:"repos,omitempty"`
-	Changes            *dto.WorkspaceChangesResult         `json:"changes,omitempty"`
-	Commit             *dto.GitCommitDetail                `json:"commit,omitempty"`
-	Workspaces         []protocol.WorkspaceInfo            `json:"workspaces,omitempty"`
-	SessionWorkspaces  map[string]string                   `json:"session_workspaces,omitempty"`
-	CurrentWorkspace   *protocol.WorkspaceInfo             `json:"current_workspace,omitempty"`
+	Tree              *dto.TreeListing            `json:"tree,omitempty"`
+	File              *dto.FileContent            `json:"file,omitempty"`
+	Diff              *dto.WorkspaceDiffResult    `json:"diff,omitempty"`
+	GitLog            *dto.GitLogResult           `json:"git_log,omitempty"`
+	Repos             *dto.GitReposResult         `json:"repos,omitempty"`
+	Changes           *dto.WorkspaceChangesResult `json:"changes,omitempty"`
+	Commit            *dto.GitCommitDetail        `json:"commit,omitempty"`
+	Workspaces        []protocol.WorkspaceInfo    `json:"workspaces,omitempty"`
+	SessionWorkspaces map[string]string           `json:"session_workspaces,omitempty"`
+	CurrentWorkspace  *protocol.WorkspaceInfo     `json:"current_workspace,omitempty"`
 }

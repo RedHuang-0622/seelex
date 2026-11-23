@@ -1,0 +1,57 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+// right-dock-redesign.test.mjs —— 锁住 SeelexAgent ↔ Dots 形态切换、右栏三大子页扁平布局、
+// 工作台分页与概览悬浮窗的接线契约（2026-11-24）。
+
+const read = name => readFile(new URL(`./${name}`, import.meta.url), "utf8");
+
+test("顶栏具备 SeelexAgent ↔ Dots 切换与 #mode=dots 重定向接线", async () => {
+  const html = await read("index.html");
+  const app = await read("app.js");
+  assert.ok(html.includes('id="workspace-mode-switch"'), "index.html 必须有顶栏形态切换按钮");
+  assert.ok(html.includes('id="right-overview-toggle"'), "index.html 必须有概览悬浮窗开关");
+  assert.ok(app.includes('resolveInitialLeftPage'), "app.js 必须解析 #mode=dots / ?mode=dots 重定向");
+  assert.ok(app.includes('#mode=dots'), "app.js 必须支持 #mode=dots 重定向");
+  assert.ok(app.includes('dataset.workspaceMode'), "app.js 必须同步 html[data-workspace-mode]");
+});
+
+test("右栏概览悬浮窗与三大子页分页完整接线（零 emoji）", async () => {
+  const html = await read("index.html");
+  const app = await read("app.js");
+  const css = await read("styles.css");
+
+  for (const id of [
+    'id="right-overview-popover"',
+    'id="right-overview-nav"',
+    'id="dot-right-overview"',
+    'id="workbench-pane-tabs"',
+    'id="dot-right-pointers-section"',
+    'id="dot-right-pointers"'
+  ]) {
+    assert.ok(html.includes(id), `index.html 缺少 ${id}`);
+  }
+  for (const jump of [
+    'data-right-jump="code:changes"',
+    'data-right-jump="code:worktree"',
+    'data-right-jump="code:gitlog"',
+    'data-right-jump="terminal"',
+    'data-right-jump="workbench:work"',
+    'data-right-jump="workbench:pointers"'
+  ]) {
+    assert.ok(html.includes(jump), `概览快捷入口缺少 ${jump}`);
+  }
+  assert.ok(app.includes("setWorkbenchSubpage("), "app.js 必须接线工作台分页");
+  assert.ok(app.includes("syncDotRightDock("), "app.js 必须同步 Dot 右栏概览与指针");
+  assert.ok(app.includes("setRightOverviewPopoverOpen("), "app.js 必须接线概览悬浮窗开关");
+
+  assert.match(css, /\.right-overview-popover\s*\{[^}]*z-index:\s*var\(--layer-menu\)/, "悬浮窗 z-index 走 --layer-menu token");
+  assert.match(css, /\.right-tabpanel\s+\.collapse-section\s*\{[^}]*border:\s*0/, "右栏折叠块去嵌套卡片边框");
+  assert.match(css, /\.right-tabpanel\[data-right-panel="code"\]\s+\.code-pane\s*\{[^}]*border:\s*0/, "资源管理器去嵌套卡片边框");
+
+  // 概览悬浮窗段落零 emoji
+  const popStart = html.indexOf('id="right-overview-popover"');
+  const popSlice = html.slice(popStart, popStart + 1800);
+  assert.ok(!/[⏹▶📋🔗🗑⚙⏰⚠]/u.test(popSlice), "概览悬浮窗不得含 emoji");
+});

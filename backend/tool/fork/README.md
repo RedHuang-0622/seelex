@@ -2,18 +2,11 @@
 
 ## 生态位
 
-`backend/tool/fork` 承载 `fork_subagents` 的纯类型与 DAG 构造：
+`backend/tool/fork` 承载 `fork_subagents` 的输入契约与批量派发入口：
 
-- `types.go`：`Input`/`SubagentSpec` 输入契约、`SubagentsContractDescription`
-  工具契约描述、`PlanCanonical` 规范 JSON（审计/展示）。
-- `summary.go`：`SummaryNode` 汇总节点（把前驱输出压缩为每子代理一行的
-  有界摘要，rune 计数截断）与 `ResultSummaryLines`/`SummaryLineLimit`/
-  `SummaryMaxLines` 截断参数。
-
-执行编排（账号/任务绑定/结果复用/worktree 生命周期）在本包 `tool.go`
-（`Tool`/`NewTool`/`buildForkPlan`），根包 `runtime_subagent.go` 只保留
-`forkSubagentsHandler` 门面转发；本包不反向依赖 `seelebridge` 根包，节点输入
-形状直接复用 `backend/tool/node` 的 `SeelexNodeInput`（不再依赖 Plan 包）。
+- `types.go`：`Input`/`SubagentSpec`（含 `profile`、可选 `max_loops`、`max_concurrency`）输入契约、`SubagentsContractDescription` 工具契约描述。
+- `tool.go`：`Tool`/`NewTool`——M2 起优先经 `contract.DispatchPort` 委托到统一跨进程派发路径（`application/workstream.Dispatcher`），并落实 `MaxConcurrency` 信号量与整批取消组；未接 `DispatchPort` 时保留既有 `RunSubagent` 作业登记回落（待 M8 之后退场）。
+- `summary.go`：`SummaryNode` 汇总节点（把输出压缩为每子代理一行的有界摘要，rune 计数截断）。
 
 ## 与其它域的关系
 
@@ -99,6 +92,15 @@ go test ./seelebridge -count=1
 
 - `func TestForkToolHandleRejectsSubagentLoopsAboveProcessCeiling(t *testing.T)` — TestForkToolHandleRejectsSubagentLoopsAboveProcessCeiling：同一条判据在工具入口
 - `func TestSubagentsContractDescriptionMentionsPerSubagentLoops(t *testing.T)` — TestSubagentsContractDescriptionMentionsPerSubagentLoops：工具描述是**给模型看的
+
+### receipt_context_test.go
+
+- `type fakeSubagentJobs struct { mu sync.Mutex; next int; notes []string; done chan struct{}; closed bool }` — fakeSubagentJobs 是 SubagentJobs 的桩：只记正文与终态。
+- `func newFakeSubagentJobs() *fakeSubagentJobs`
+- `func (jobs *fakeSubagentJobs) Add(SubagentJobSpec, context.CancelFunc) (string, error)`
+- `func (jobs *fakeSubagentJobs) Note(handle, text string)`
+- `func (jobs *fakeSubagentJobs) Complete(string, dto.AsyncState)`
+- `func TestDelegationReceiptReturnsReferencesOnly(t *testing.T)` — TestDelegationReceiptReturnsReferencesOnly 钉住父侧上下文只有引用 + 一行结论。
 
 ### summary.go
 

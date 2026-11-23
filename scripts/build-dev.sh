@@ -5,8 +5,8 @@
 # 五产物构建（wi-p4-build / P3 launcher，实施规格 D6 / D18）
 # ----------------------------------------------------------------------------
 # 产物真身一律落 dist/bin/（scripts/build-layout.ps1 的 P0 "bin" 分区）：
-#   seelex.exe           全形态通用产物（mono 组合根 ./infra/mono，无标签：
-#                        mono headless/backend + split-headless；M3b 起根包退役）
+#   seelex.exe           TUI 产物（组合根 ./infra/tui，-tags tui；2026-11-21 mono
+#                        退役，发布链 seelex.exe 与 seelex_tui.exe 同根）
 #   seelex_tui.exe       TUI 控制台（build tag `tui`，组合根 ./infra/tui）
 #   seelex_gui.exe       GUI（-tags gui,desktop,production + -H windowsgui，
 #                        组合根 ./infra/gui）
@@ -23,8 +23,8 @@
 # 壳里没有任何业务逻辑，因此**不存在版本漂移**，也不需要重新编译四个产物。
 #
 # 产物组（post-commit 按本次提交触及的路径只建受影响的那组，见 .githooks/post-commit）：
-#   launcher  -> seelex（全形态通用产物；P3 起与 services 同属"编排面"，
-#                改 infra/mono 或它装配的 boot 层才重建）
+#   launcher  -> seelex（TUI 产物；2026-11-21 mono 退役，发布链指向 infra/tui，
+#                P3 起与 services 同属"编排面"，改 infra/tui 或它装配的 boot 层才重建）
 #   tui       -> seelex_tui（tags=tui；+ 旧路径 dist/dev/seelex.exe）
 #   services  -> seelex-hub + seelex-sessiond
 #   gui       -> seelex_gui（+ 旧路径 dist/seelex-gui-dev/seelex-gui.exe，
@@ -351,9 +351,11 @@ install_startup_items() {
 }
 
 if want launcher; then
-  # 全形态通用产物（mono 组合根）：形态路由在装配**之前**解析。它仍是"编排面"
-  # 的入口之一，因此**不带** -H windowsgui：它要能把读数和错误打到控制台上。
-  build_stage "seelex" "$BIN_DIR/seelex.exe" "$LDFLAGS_BASE" "${SEELEX_MONO_BUILD_PACKAGE:-./infra/mono}"
+  # TUI 产物（2026-11-21 mono 退役，发布链指向 infra/tui）：**必须带 -tags tui**
+  # （tui entry 文件族只被 `tui` 标签编译，no-tags 下该入口编出来的是 headless-only
+  # wired）。它仍是"编排面"的入口之一，因此**不带** -H windowsgui：它要能把读数
+  # 和错误打到控制台上。
+  build_stage "seelex" "$BIN_DIR/seelex.exe" "$LDFLAGS_BASE" -tags tui "${SEELEX_TUI_BUILD_PACKAGE:-./infra/tui}"
   BUILT+=("seelex")
 fi
 

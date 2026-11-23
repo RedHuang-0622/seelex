@@ -10,6 +10,15 @@ type HostRegisterParams struct {
 	UPID      UPID                `json:"upid"`
 	ProjectID string              `json:"project_id,omitempty"`
 	Parent    *SubsessionIdentity `json:"parent,omitempty"`
+	// Pinned 是宿主的**自我钉住**声明（v26 新增，可选；缺省 false = 旧行为）。
+	//
+	// 为什么宿主要能自报 pinned：Dot 的 master 宿主是常驻会话（plan §6.3），
+	// 它从 spec 读到自己是谁的那一刻就注定不进 LRU 驱逐候选——等别人
+	// （管理面板 / 驱动）事后补一针 session.pin，注册与 pin 之间有一个
+	// "容量满 → sweep 正好扫过"的窗口，宿主可能刚注册就被淘汰。
+	// 判据复用既有 PinReasons 记账（写 user_pinned 进索引行），不新增第二份
+	// pin 事实源；LRU 判据（Reasons → isEvictable）零改动。
+	Pinned bool `json:"pinned,omitempty"`
 }
 
 // Validate checks the host identity and optional parent identity.

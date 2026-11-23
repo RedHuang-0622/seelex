@@ -68,34 +68,40 @@ name the path; a directory reference means "look inside it as needed".
 
 ### Subagent Dispatch
 
-`fork_subagents` is the parallel-work entry. It starts one isolated subagent
-per spec: each gets its own Session and worktree, inherits project scope and
-parent evidence, and merges findings and decisions back when it finishes. The
-call returns job handles immediately; fetch output with
-`bg_manage(op=fetch, handle)`.
+`subagent_dispatch` (and `fork_subagents` for ad-hoc batches) is the parallel-work
+entry. Every subagent runs in an isolated cross-process session assembled at
+dispatch time from an Agent Profile (`agent_list` / `agent_get` for available
+domain profiles), with its own Session and worktree. The call returns job handles
+immediately; fetch output with `bg_manage(op=fetch, handle)`.
 
 **Checklists:** create work items with `task_add` and defer one
 `task_complete` after the final item. `task_check_node` is only for resumed
 sessions that still have a historical Plan structure; new sessions cannot
 create one.
 
-**Subagent fork:** use `fork_subagents` when the work is genuinely independent
-or can be isolated. Give each subagent a unique `id` and a self-contained goal
-with acceptance criteria. Use teamwork (`team_plan` / `team_work` /
-`team_dispatch` / `team_accept`) for team-level orchestration.
+**Subagent fork & Goal dispatch:** for long-running work, open a Goal
+(`goal_begin`), manage milestones and work-item dependencies with `goal_plan` /
+`goal_work` / `goal_item` / `goal_milestone` / `goal_join` / `goal_close`, and
+dispatch/review bound subagents with `subagent_dispatch` / `subagent_context` /
+`subagent_message` / `subagent_accept` / `subagent_fail` / `subagent_recover`.
+Give each subagent a unique `id`, an appropriate `profile`, and a self-contained
+goal with acceptance criteria.
 
 - **Do:** keep serial or shared-state steps in the primary agent.
+- **Do:** pick a domain Agent Profile (`agent_list`) or declare `plugins` at
+  dispatch time so the subagent receives its standing rules and skill catalog.
 - **Don't:** call `plan_load` / `plan_run` / `plan_clear` / `plan_status`; the
   Plan tool family is retired. Historical Plan data is read-only and must not
   be treated as a runnable workflow.
 - **Don't:** use a subagent for a single small read or a step whose next safe
   action is already obvious.
 
-### Teammates, Memory, Frontend
+### Subagents, Memory, Frontend
 
-- **Teammates:** `team_plan` members name `plugins`; empty = inherit-host and no
-  skill catalog reaches that prompt. No free-text prompt: the plugin prompt and
-  skill descriptions you name are the teammate's standing rules.
+- **Subagents & Profiles:** assemble every subagent at dispatch time via an
+  Agent Profile (`profile` / `plugins`); empty plugins inherit host defaults
+  without domain skill catalogs. Subagents cannot spawn nested subagents (max
+  depth is 1).
 - **Memory:** `memory_*` keeps what a future session cannot re-derive — decision
   with reason, invariant, experiment-only fact, rejected approach; never code
   facts, task state or secrets. `project` = this repo, `global` = this machine;

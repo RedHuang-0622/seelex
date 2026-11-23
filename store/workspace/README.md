@@ -224,26 +224,17 @@ limit 截断，并有真实 git 仓库的集成用例（改动/暂存/删除/重
 
 ### connection.go
 
-- `func (e SSHEndpoint) Empty() bool` — Empty 报告端点是否为空（空端点 = 该项目没有配 SSH）。
 - `func (g GitAccess) Empty() bool` — Empty 报告 git 访问配置是否为空。
 - `func newSecretStore(indexPath string) *secretStore`
 - `func (s *secretStore) loadLocked() error` — loadLocked 首次访问时读盘；文件不存在视为空库（首次使用是常态）。
 - `func (s *secretStore) saveLocked() error` — saveLocked 原子落盘（同目录临时文件 + rename），权限 0600。
-- `func (s *secretStore) put(kind, workspaceID string, plain string, clear bool) error` — put 写入/清除某一类口令（clear=true 时删除该项）。
-- `func (s *secretStore) get(kind, workspaceID string) (string, error)` — get 取出某一类口令明文（仅运行时消费面调用）。
-- `func (s *secretStore) has(kind, workspaceID string) bool` — has 报告是否存有该项口令。
-- `func (s *secretStore) dropAll(workspaceID string) error` — dropAll 删除某工作区的全部口令（删项目时调用，避免孤儿密文留在盘上）。
+- `func (s *secretStore) put(workspaceID string, plain string, clear bool) error` — put 写入/清除 git 口令（clear=true 时删除该项）。
+- `func (s *secretStore) get(workspaceID string) (string, error)` — get 取出 git 口令明文（仅运行时消费面调用）。
+- `func (s *secretStore) has(workspaceID string) bool` — has 报告是否存有该项口令。
+- `func (s *secretStore) dropAll(workspaceID string) error` — dropAll 删除某工作区的 git 口令（删项目时调用，避免孤儿密文留在盘上）。
 - `func (r *Repo) Connection(id string) (Connection, error)` — Connection 返回某工作区的连接配置（秘密只以布尔出现）。
-- `func (r *Repo) SetConnection(id string, update ConnectionUpdate) (Connection, error)` — SetConnection 写入某工作区的连接配置，并返回权威读回值。
-- `func (r *Repo) SSHPassword(id string) (string, error)` — SSHPassword 返回 SSH 口令明文（**仅供运行时消费**，不得进 DTO/日志/快照）。
+- `func (r *Repo) SetConnection(id string, update ConnectionUpdate) (Connection, error)` — SetConnection 写入某工作区的 git 连接配置，并返回权威读回值。
 - `func (r *Repo) GitPassword(id string) (string, error)` — GitPassword 返回 git 口令/令牌明文（**仅供运行时消费**）。
-- `func normalizeEndpoint(endpoint SSHEndpoint) (SSHEndpoint, error)` — normalizeEndpoint 归一 SSH 端点：trim、默认端口 22、端口范围校验。
-- `func normalizeRemoteRoot(raw string) (string, error)` — normalizeRemoteRoot 归一远端工作目录：trim、POSIX 归一、必须是对端绝对路径。
-
-### connection_remote_root_test.go
-
-- `func TestConnectionRemoteRootRoundTrip(t *testing.T)` — TestConnectionRemoteRootRoundTrip：远端工作目录能写进索引、能读回，且被 POSIX 归一。
-- `func TestConnectionRemoteRootRejectsRelative(t *testing.T)` — TestConnectionRemoteRootRejectsRelative：相对路径**直接拒**，不替人猜一个根。
 
 ### connection_test.go
 
@@ -254,28 +245,6 @@ limit 截断，并有真实 git 仓库的集成用例（改动/暂存/删除/重
 - `func TestSetConnectionValidation(t *testing.T)`
 - `func TestDeleteDropsSecrets(t *testing.T)`
 - `func TestConnectionSurvivesReload(t *testing.T)` — TestConnectionSurvivesReload 证明重启后连接配置还在（索引 + 密文档都要读回）。
-
-### environments.go
-
-- `func environmentSecretKey(workspaceID, name string) string` — environmentSecretKey 是逐环境口令在密文库里的键。
-- `func normalizeEnvironmentName(name string) (string, error)` — normalizeEnvironmentName 归一环境名：trim + 允许字符集 + 长度上限。
-- `func (r *Repo) Environments(id string) ([]EnvironmentInfo, string, error)` — Environments 返回某工作区的环境表（按名字升序的读面）与默认环境名。
-- `func (r *Repo) Environment(id, name string) (Environment, bool, error)` — Environment 读单个环境（含运行时用的端点；口令另走 EnvironmentPassword）。
-- `func (r *Repo) SetEnvironment(id, name string, environment Environment, password *string) (EnvironmentInfo, error)` — SetEnvironment 写入（或覆盖）一个环境，单参数口令三态与 SetConnection 同款：
-- `func (r *Repo) DeleteEnvironment(id, name string) error` — DeleteEnvironment 删除一个环境（连同它的口令）。
-- `func (r *Repo) SetDefaultEnvironment(id, name string) error` — SetDefaultEnvironment 指定默认环境（必须在表里；空串 = 取消默认）。
-- `func (r *Repo) EnvironmentPassword(id, name string) (string, error)` — EnvironmentPassword 返回某环境的口令明文（**仅供运行时消费**，不进 DTO/日志/快照）。
-- `func (r *Repo) environmentInfo(id, name string) (EnvironmentInfo, error)` — environmentInfo 组装单个环境的读面（调用方已持有 / 未持有锁都安全：走 RLock）。
-
-### environments_test.go
-
-- `func newEnvironmentRepo(t *testing.T) (*Repo, string)` — environments_test.go 钉住项目侧多环境表的口径：
-- `func TestEnvironmentTableKeepsPasswordsPerEnvironment(t *testing.T)`
-- `func TestEnvironmentDefaultValidation(t *testing.T)`
-- `func TestEnvironmentEmptyEndpointPersistsAsLocal(t *testing.T)`
-- `func TestEnvironmentNameValidation(t *testing.T)`
-- `func TestLocalEnvironmentRejectsSSHPasswordAndSurvivesReload(t *testing.T)`
-- `func contains(haystack, needle string) bool`
 
 ### gitchanges.go
 
@@ -358,10 +327,35 @@ limit 截断，并有真实 git 仓库的集成用例（改动/暂存/删除/重
 
 ### gitdiff.go
 
-只读 unified diff 通道（HITL 证据面 H1）：按路径拉 git 原样补丁，与元数据面
-（`gitchanges.go`）分工——后者永不带正文。可见性边界复用 `sanitizeWorkspaceRelPath`，
-被拦下的目标计入 `Filtered`；字节/行数上限置 `Truncated`。实现
-`contract.WorkspaceDiffPort`（optional）。
+- `func (r *Repo) GitDiff(root string, query dto.WorkspaceDiffQuery) (dto.WorkspaceDiffResult, error)` — GitDiff 拉取 root 内若干路径的 unified diff（只读，按需）。
+- `func diffTargetPaths(target dto.WorkspaceDiffTarget) (path, oldPath string, ok bool)` — diffTargetPaths 归一化一条目标路径（工作区相对，/ 分隔），并过可见性边界。
+- `func gitDiffOne(rootAbs, path, oldPath string, hasHead bool, base string, limitBytes int64, limitLines int) (dto.WorkspaceDiffFile, string)` — gitDiffOne 产出一条 diff。返回的 message 非空表示这条查询整体失败（非 git 仓库、
+- `func diffHasBinaryMarker(text string) bool` — diffHasBinaryMarker 判断正文是 git 对二进制文件的说明而非文本补丁：git 只给
+- `func sameWorkspacePath(left, right string) bool` — sameWorkspacePath 比较两条路径是否同一处（Windows 上大小写不敏感——git 打印的
+- `func clipDiffOutput(output []byte, overflow bool, limitLines int) (string, bool)` — clipDiffOutput 把原始输出裁到预算内，并如实回答"是否被截断"。
+- `func clipDiffLines(text string, limitLines int) (string, bool)` — clipDiffLines 把正文裁到前 limitLines 行（保留行尾换行）。ok=true 表示确实裁了。
+- `func countDiffLines(text string) int` — countDiffLines 数正文里"有内容的行"（末尾换行不算一行）。
+- `func runGitDiffOutput(argv []string, limitBytes int64, allowExitOne bool) ([]byte, bool, string)` — runGitDiffOutput 跑一次只读 diff，读端有界：字节预算在内核管道这一层生效
+- `func exitCodeIs(err error, code int) bool` — exitCodeIs 判断命令是否以指定退出码结束。
+
+### gitdiff_test.go
+
+- `func diffQuery(paths ...string) dto.WorkspaceDiffQuery`
+- `func TestRepoGitDiffModifiedFile(t *testing.T)`
+- `func TestRepoGitDiffMergesStagedAndUnstaged(t *testing.T)`
+- `func TestRepoGitDiffUntrackedFileHasEmptyBaseline(t *testing.T)`
+- `func TestRepoGitDiffUntrackedWithOldPathKeepsTheCardAlive(t *testing.T)` — TestRepoGitDiffUntrackedWithOldPathKeepsTheCardAlive 钉住一条会整批翻车的形状：
+- `func TestRepoGitDiffRenameUsesBothPaths(t *testing.T)`
+- `func TestRepoGitDiffFiltersSensitivePathAndCountsIt(t *testing.T)`
+- `func TestRepoGitDiffFiltersPathOutsideWorkspace(t *testing.T)`
+- `func TestRepoGitDiffClipsAtLineLimitOnLineBoundary(t *testing.T)`
+- `func TestRepoGitDiffClipsAtByteLimit(t *testing.T)`
+- `func TestRepoGitDiffDetectsBinary(t *testing.T)`
+- `func TestRepoGitDiffWithoutCommitsUsesIndexBaseline(t *testing.T)`
+- `func TestRepoGitDiffUnchangedFileGivesEmptyBody(t *testing.T)`
+- `func TestRepoGitDiffRejectsBadInput(t *testing.T)`
+- `func TestRepoGitDiffNonGitDirReturnsErrorPayload(t *testing.T)`
+- `func TestRepoGitDiffCapsTargets(t *testing.T)`
 
 ### gitlog.go
 
@@ -482,14 +476,16 @@ limit 截断，并有真实 git 仓库的集成用例（改动/暂存/删除/重
 - `func NewRepoWithStore(storePath string) (*Repo, error)` — NewRepoWithStore creates a workspace repository that persists to the given
 - `func (r *Repo) Save() error` — Save writes the current workspaces and bindings to workspace_index.json.
 - `func (r *Repo) Load() error` — Load reads workspace_index.json and populates the repo.
-- `func (r *Repo) Refresh() error` — Refresh reloads a shared on-disk index for read-only consumers in another sessiond.
+- `func (r *Repo) Refresh() error` — Refresh reloads the on-disk index for read-only consumers. Sessiond
+- `func (r *Repo) withMutationLocked(fn func() error) error` — withMutationLocked serializes workspace-index read-modify-write transactions
+- `func (r *Repo) reloadLocked() error` — reloadLocked refreshes this process's stale copy while holding both the
 - `func (r *Repo) Create(name, rootPath, gitRemote string) (Info, error)`
 - `func (r *Repo) Get(id string) (Info, error)`
 - `func (r *Repo) List() []Info`
 - `func (r *Repo) Delete(id string) error`
 - `func (r *Repo) UpdateGitRemote(id, remote string) error`
-- `func (r *Repo) BindSession(sessionID, workspaceID string)`
-- `func (r *Repo) UnbindSession(sessionID string)`
+- `func (r *Repo) BindSession(sessionID, workspaceID string) error`
+- `func (r *Repo) UnbindSession(sessionID string) error`
 - `func (r *Repo) SessionWorkspace(sessionID string) (Info, bool)`
 - `func (r *Repo) AllBindings() map[string]string` — AllBindings returns all session→workspace bindings.
 - `func (r *Repo) WorkspaceSessions(workspaceID string) []string`
@@ -507,6 +503,9 @@ limit 截断，并有真实 git 仓库的集成用例（改动/暂存/删除/重
 - `func TestRepoSavePublishesValidJSONWithoutTempResidue(t *testing.T)`
 - `func TestRepoLoadRejectsCorruptIndex(t *testing.T)`
 - `func TestWorkspaceSessionsAreSortedAndUnbindWorks(t *testing.T)`
+- `func TestRepoMutationsMergeAcrossProcessInstances(t *testing.T)`
+- `func TestRepoRefreshSeesBindingWrittenByAnotherProcess(t *testing.T)`
+- `func TestRepoBindSessionReturnsPersistenceFailure(t *testing.T)`
 
 ### writefile.go
 
@@ -524,4 +523,3 @@ limit 截断，并有真实 git 仓库的集成用例（改动/暂存/删除/重
 - `func TestWriteFileRejectsBinaryTargets(t *testing.T)`
 - `func TestWriteFileRejectsOversizeContent(t *testing.T)`
 - `func TestWriteFileMissingRoot(t *testing.T)`
-

@@ -2,7 +2,6 @@
 
 ## 生态位
 
-`application/workspace` 承载项目环境表、工作区内 Git 查询和批量项目登记后的
 Application 投影编排。当前真实调用方是 `application/assembly.Service` 的 Workspace
 兼容入口；GUI/TUI 仍经 Application 门面消费，不直接依赖本包。
 
@@ -10,7 +9,6 @@ Application 投影编排。当前真实调用方是 `application/assembly.Servic
 
 职责：
 
-- 校验项目 ID / 环境名的输入形状并转发到项目环境表端口；
 - 把客户端仓库相对路径解析为工作区根内绝对路径；
 - 按可选端口能力分派仓库发现、Git 日志、改动、提交详情与提交内文件读取；
 - 固定批量登记成功后的 projection、视图锁、revision 和发布顺序。
@@ -27,7 +25,6 @@ Application 投影编排。当前真实调用方是 `application/assembly.Servic
 
 - `application.go`：窄端口、`Application`、Workspace 查询与批量登记编排。
 - `switch/`：Workspace Switch 用例唯一实现。
-- `application_test.go`：环境表、路径 containment、端口降级和发布顺序测试。
 
 ## 核心实现
 
@@ -38,7 +35,6 @@ Switch Workspace 的运行规则仍由 Middle UseCase 唯一实现，本包不�
 
 ## 数据流
 
-环境表请求按项目 ID 直接进入 `WorkspaceEnvironmentPort`。Git 请求先取得当前
 workspace root，再把受控相对路径解析为仓库根，随后分派到
 `WorkspaceGitReposPort`、`WorkspaceTreePort` 或 `WorkspaceFilePort`。批量登记
 成功后读取 projection，锁内应用并 bump revision，解锁后发布
@@ -64,7 +60,6 @@ revision，事件发布在解锁后。未绑定工作区、缺少能力端口和
 
 ## Review 指南
 
-- 环境表是否始终按项目 ID，而不是误用当前视图会话；
 - Git 相对路径是否经过词法 containment 与软链真实路径双重检查；
 - 查询是否误取共享写锁；
 - 批量登记失败后是否完全不触碰 projection/revision/event；
@@ -87,17 +82,12 @@ go vet ./application/workspace
 ### application.go
 
 - `func New(deps Deps) *Application` — New constructs the workspace application from consumer-defined ports.
-- `func (application *Application) WorkspaceEnvironments(projectID string) ([]model.WorkspaceEnvironmentInfo, string, error)` — WorkspaceEnvironments reads one project's environment table and default name.
-- `func (application *Application) SetWorkspaceEnvironment(projectID, name string, change model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error)` — SetWorkspaceEnvironment writes one project environment.
-- `func (application *Application) DeleteWorkspaceEnvironment(projectID, name string) error` — DeleteWorkspaceEnvironment removes one project environment and its secret.
-- `func (application *Application) SetDefaultWorkspaceEnvironment(projectID, name string) error` — SetDefaultWorkspaceEnvironment selects or clears a project's default
 - `func (application *Application) WorkspaceGitRepos() (dto.GitReposResult, error)` — WorkspaceGitRepos discovers git repositories under the active workspace root.
 - `func (application *Application) GitLog(repo string, limit int) (dto.GitLogResult, error)` — GitLog reads recent commits from one repository inside the workspace.
 - `func (application *Application) Changes(repo string, limit int) (dto.WorkspaceChangesResult, error)` — Changes reads uncommitted changes from one repository inside the workspace.
 - `func (application *Application) CommitDetail(repo, hash string, limit int) (dto.GitCommitDetail, error)` — CommitDetail reads the file-change summary for one commit.
 - `func (application *Application) CommitFileContent(repo, hash, relPath string, limit int64) (dto.FileContent, error)` — CommitFileContent reads one file from a commit's git object data.
 - `func (application *Application) CreateWorkspaces(requests []dto.WorkspaceCreateRequest) (dto.WorkspaceCreateBatchResult, error)` — CreateWorkspaces registers projects without changing the current session
-- `func (application *Application) environmentPort(projectID string) (contract.WorkspaceEnvironmentPort, string, error)`
 - `func (application *Application) workspaceRoot() (contract.WorkspacePort, string, error)`
 - `func (application *Application) workspaceRepoPort(repo string) (contract.WorkspacePort, string, error)`
 - `func workspaceTreePort(port contract.WorkspacePort) (contract.WorkspaceTreePort, error)`
@@ -115,10 +105,6 @@ go vet ./application/workspace
 - `func (workspace *fakeWorkspace) SessionWorkspace(string) (model.WorkspaceInfo, bool)`
 - `func (workspace *fakeWorkspace) AllBindings() map[string]string`
 - `func (workspace *fakeWorkspace) DetectGitRemote(string) string`
-- `func (workspace *fakeWorkspace) WorkspaceEnvironments(projectID string) ([]model.WorkspaceEnvironmentInfo, string, error)`
-- `func (workspace *fakeWorkspace) SetWorkspaceEnvironment(projectID, name string, change model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error)`
-- `func (workspace *fakeWorkspace) DeleteWorkspaceEnvironment(projectID, name string) error`
-- `func (workspace *fakeWorkspace) SetDefaultWorkspaceEnvironment(projectID, name string) error`
 - `func (workspace *fakeWorkspace) GitRepos(root string, limit int) (dto.GitReposResult, error)`
 - `func (workspace *fakeWorkspace) ListTree(string, string, int) (dto.TreeListing, error)`
 - `func (workspace *fakeWorkspace) CountFiles(string) (dto.TreeCount, error)`
@@ -143,8 +129,6 @@ go vet ./application/workspace
 - `func (fake *projectionFake) UnlockView()`
 - `func (fake *projectionFake) CurrentViewSessionID() string`
 - `func (fake *projectionFake) PublishSnapshotChanged(revision uint64, sessionID string)`
-- `func TestEnvironmentUseCasesTrimIDsAndDelegate(t *testing.T)`
-- `func TestEnvironmentUseCasesPreserveMissingPortErrors(t *testing.T)`
 - `func TestGitQueriesResolveRepoInsideWorkspace(t *testing.T)`
 - `func TestGitQueriesRejectEscapes(t *testing.T)`
 - `func TestGitQueriesRejectSymlinkEscapeWhenSupported(t *testing.T)`

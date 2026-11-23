@@ -1,5 +1,12 @@
 # teamwork（`backend/multiagent/teamwork`） — leader/worker 团队编排域
 
+## 工具名口径（M8 状态）
+
+现行编排工具名为 `goal_*`（计划面）与 `subagent_*`（执行面）。旧 `team_*` 名字作为
+**deprecated alias** 保留一版，与 `goal_*`/`subagent_*` 共用同一份 handler；退场条件见
+`docs/2026-11-23-teammate2subagent-refactor/m8-record.md`（需先闭合 GoalActive 的
+工具目录刷新，否则删除 alias 会让计划面不可达）。
+
 ## 生态位
 
 把 teamwork 从「一排轮流发言的座位」重做成「**一个 leader + 一组可被派发 / 观察 /
@@ -25,7 +32,7 @@
 
 ```mermaid
 flowchart LR
-    LEADER["leader 会话<br/>team_plan / dispatch / context / join / milestone / retire / close"] --> CO["teamwork.Coordinator"]
+    LEADER["leader 会话<br/>goal_plan / dispatch / context / join / milestone / retire / close"] --> CO["teamwork.Coordinator"]
     CO --> JOBS["Seele jobs.Manager（作业表 / 状态机 / jobs_manage）"]
     CO --> STORE["PlanStore → store.moduleTeamwork<br/>plan 头 + events.jsonl 审计"]
     JOBS --> WE["WorkerExecutor（Kind=worker）"]
@@ -40,20 +47,20 @@ flowchart LR
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Enrolled: team_plan（members + milestones）
-    Enrolled --> Worked: team_work（按里程碑排活：只给依赖已 done 的里程碑）
-    Worked --> Dispatched: team_dispatch(item=…)（屏障 + 里程碑内依赖双闸门）
+    [*] --> Enrolled: goal_plan（members + milestones）
+    Enrolled --> Worked: goal_work（按里程碑排活：只给依赖已 done 的里程碑）
+    Worked --> Dispatched: subagent_dispatch(item=…)（屏障 + 里程碑内依赖双闸门）
     Dispatched --> Settled: 回合结束自动尾插（先合并 worktree → 有界回执进消息队列）
-    Settled --> Accepted: team_accept（销项 + 只释放该 WorkItem worktree，保留 Session）/ team_fail（留现场与记忆，可重派）
+    Settled --> Accepted: subagent_accept（销项 + 只释放该 WorkItem worktree，保留 Session）/ subagent_fail（留现场与记忆，可重派）
     Accepted --> Worked: 本里程碑全部 done → 屏障打开 → 给下一个里程碑排活
-    Worked --> Recovered: team_recover（额度中断 / 重启：列出可重派，不动会话与现场）
+    Worked --> Recovered: subagent_recover（额度中断 / 重启：列出可重派，不动会话与现场）
     Recovered --> Dispatched: 重派复用原会话号（记忆建在）
-    Accepted --> Closed: team_close（唯一收口点：逐在编成员回收 + 所有活绑定一并结束 + 封板）
+    Accepted --> Closed: goal_close（唯一收口点：逐在编成员回收 + 所有活绑定一并结束 + 封板）
     Closed --> [*]
 ```
 
-（阶段制口径已退场：`team_plan(stages…)` 写进去的阶段不再被任何读侧认作顺序事实，工具 schema 里
-也没有这个属性。leader 级的老派发 `team_dispatch(role, goal)` 仍受理，但**归属只有格**——它没有
+（阶段制口径已退场：`goal_plan(stages…)` 写进去的阶段不再被任何读侧认作顺序事实，工具 schema 里
+也没有这个属性。leader 级的老派发 `subagent_dispatch(role, goal)` 仍受理，但**归属只有格**——它没有
 可回执的阶段，只会拿到 handle。）
 
 ## Work Item：一里程碑一屏障、一件事一套隔离
@@ -67,7 +74,7 @@ stateDiagram-v2
   `workspace_mode=main` 只允许用户在 worktree 创建失败后逐次批准并显式重试；它不是静默降级。
   派发事务固定为 `worktree → jobs.Declare → binding/audit/plan → jobs.Start`；Start
   之前执行体不会启动，Start 失败保留现场并把工作项标为 failed。
-- **对话窗口固定为 WorkItem Session**：`team_message(role,item,message,wait_ms?)` 走统一
+- **对话窗口固定为 WorkItem Session**：`subagent_message(role,item,message,wait_ms?)` 走统一
   `ConversationSession.Chat`，默认等 30 秒，超时只返回 job handle；它不 settle、不验收、
   不 merge，也不接受没有 item 的角色级私聊。
 - **连续工具失败返回**：`limits.team.workitem_tool_failure` 默认关闭；开启后只统计显式工具
@@ -80,7 +87,7 @@ stateDiagram-v2
 - **中断恢复不清会话**：额度中断 / 进程重启之后，`Recover` 只把"句柄已作废、可重派"显式化；
   重派同一个工作项会**复用原会话号**（记忆必须建在）。
 - **可从中断处续跑**：WorkItem 单元记录保存该 WorkItem Session 的完整 History，
-  并在显式工具边界增量刷新；冷恢复的下一轮 worker/team_message 会先把该快照注入
+  并在显式工具边界增量刷新；冷恢复的下一轮 worker/subagent_message 会先把该快照注入
   Session，再消费 `workunit.RecoveryNote`，因此不会从空白上下文重来。
 
 ## 职责与非职责
@@ -134,7 +141,7 @@ stateDiagram-v2
 | `board_archive_test.go` | 生命周期三规则 + 换版本写序（新开→刷新→关旧）+ 已退场不再续命 + 读失败按首次写；恢复只认 active（四种不恢复形态）；封板幂等与读失败上抛；指纹稳定 |
 | `output_store_test.go` | 随实现搬入的域级用例（逐字）：每次派发互不覆盖且落在会话目录、角色名折成安全片段、清目录= 删整目录 + 作废落点（迟到写丢弃、不复用）、非本面分配的路径拒绝写、按角色名取序号最大的一份、无会话归属显式报错、缺 store/keyFor 构造函数返回 nil |
 | `context_view_test.go` | 预算夹取与缺省、UTF-8 安全裁剪、最新作业行选取、空转与残边回读两条空闲形态、角色过滤归一 |
-| `tool_shapes_test.go` | 随实现搬入的断言（逐字）：team_plan schema 是**里程碑口径**（milestones 有 name/depends_on、`after` 整条退场、required 说明是角色声明）、**没有 stages**、description 讲里程碑词表、成员级 `max_turns` 既进 schema 也进 description |
+| `tool_shapes_test.go` | 随实现搬入的断言（逐字）：goal_plan schema 是**里程碑口径**（milestones 有 name/depends_on、`after` 整条退场、required 说明是角色声明）、**没有 stages**、description 讲里程碑词表、成员级 `max_turns` 既进 schema 也进 description |
 | `board_view_test.go` | 出图五份行齐与闭板三字段从计划搬、人状态两值、队列销项即出队、当前会话三段优先、主体反解、审计有界保序、过期提示位、编排判据 |
 | `teammate_live_test.go` | 域级用例：有界裁剪（条数 + 单条长度 + 如实标 Truncated）、只留 user/assistant、分页归一（负 offset / limit<=0 / 越界页）、默认页取尾部、执行面不在本进程时的空视图语义 |
 | `teamwork_test.go` / `items_test.go` | 端口桩驱动的编排语义测试（后者按 Work Item 口径逐条覆盖九类要求） |
@@ -177,15 +184,15 @@ stateDiagram-v2
 `PlanStore.ReadPlan` 的读面契约是**缺失返回空计划 + nil**（`IsEmpty` 为真），
 不是把 `metadata/teamwork.json` 的 `ENOENT` 上抛。分工：
 
-- **读面宽容**：`Items`（team_items）/ 上下文投影（team_context）对空计划给**空结果**
+- **读面宽容**：`Items`（goal_items）/ 上下文投影（subagent_context）对空计划给**空结果**
   ——模型看到的是"还没有内容"，不是一条内部路径噪声；
 - **写面显式**：需要已声明团队的入口（`PlanMilestone` / `DispatchItem` / `AdjustItem` /
   `AcceptItem` / `FailItem` / `Dispatch` / `Milestone` / `Close`）经**唯一判据**
-  `requireTeam` 翻成同一句领域文案：`teamwork: 本会话还没有团队计划——先用 team_plan
+  `requireTeam` 翻成同一句领域文案：`teamwork: 本会话还没有团队计划——先用 goal_plan
   声明在编成员与里程碑`。
 
-现场（2026-10-15）：模型在一个没有计划的会话里调 `team_items` / `team_context`，收到
-`team_items: open …\metadata\teamwork.json: The system cannot find the path specified.`，
+现场（2026-10-15）：模型在一个没有计划的会话里调 `goal_items` / `subagent_context`，收到
+`goal_items: open …\metadata\teamwork.json: The system cannot find the path specified.`，
 并自行判定"这是错误，不是空结果"——它没有可用的下一步。判据只有一处（`requireTeam`），
 别在各入口各写一遍"什么算还没组队"。
 
@@ -355,7 +362,7 @@ go test ./backend/multiagent/... -count=1
 - `func (c *Coordinator) Reclaim(ctx context.Context, role string) error` — Reclaim 回收**一个 teammate 单元**：步 1 回收它名下的作业 → 步 2 拆它的现场（角色级
 - `func (c *Coordinator) reclaimStepsLocked(ctx context.Context, plan storeteamwork.Plan, role string) error` — reclaimStepsLocked 是收口四步的**前三步**（步 1–3）的唯一实现。
 - `func (c *Coordinator) AliveSceneNodes(ctx context.Context) (map[string]bool, error)` — AliveSceneNodes 返回计划里"本进程还有执行面"的现场 nodeID 集合（契约命名：
-- `func (c *Coordinator) Close(ctx context.Context) (bool, error)` — Close 收口整支团队（team_close）：逐在编成员走同一套四步（这里 reclaim=true，回收
+- `func (c *Coordinator) Close(ctx context.Context) (bool, error)` — Close 收口整支团队（goal_close）：逐在编成员走同一套四步（这里 reclaim=true，回收
 - `func (c *Coordinator) observe(handles []jobs.Handle) ([]jobs.Record, int)` — observe 汇总一组句柄的只读读数，并返回仍在跑的条数。
 - `func (c *Coordinator) ensureCapacity(role string) error` — ensureCapacity 是**产品级 active worker job** 约束的闸门。
 - `func milestoneDone(plan storeteamwork.Plan, id string) bool` — milestoneDone 报告某个里程碑是否已 done（不在计划里 = 未完成，不静默放过）。
@@ -401,13 +408,13 @@ go test ./backend/multiagent/... -count=1
 - `func (c *Coordinator) SettleWorkItemWith(ctx context.Context, request WorkerRequest, runErr, mergeErr error) (workunit.Outcome, error)` — SettleWorkItemWith 是尾插程序的**写态半段**：合并结果由调用方给（非空即采信，绝不
 - `func applySettleOutcome(plan *storeteamwork.Plan, item *storeteamwork.WorkItem, outcome workunit.Outcome, receipt string)` — applySettleOutcome 把收尾分类写到工作项上（**唯一**映射，写回与读侧都认这一张表）：
 - `func (c *Coordinator) AcceptItem(ctx context.Context, itemID, note string) error` — AcceptItem 是 leader 的**验收通过**：工作项 → done，销项。**不动现场与会话**——
-- `func (c *Coordinator) cleanupAcceptedItem(ctx context.Context, teamID string, item storeteamwork.WorkItem) error` — cleanupAcceptedItem 是 team_accept 的唯一清理段：只释放该 WorkItem 的
+- `func (c *Coordinator) cleanupAcceptedItem(ctx context.Context, teamID string, item storeteamwork.WorkItem) error` — cleanupAcceptedItem 是 subagent_accept 的唯一清理段：只释放该 WorkItem 的
 - `func (c *Coordinator) FailItem(ctx context.Context, itemID, note string) error` — FailItem 是 leader 的**判定不通过**：状态 → failed（现场与记忆都留着，可重派）。
 - `func (c *Coordinator) Items(ctx context.Context) ([]ItemView, error)` — Items 读回全部工作项（按里程碑顺序、里程碑内按排活顺序）。
 - `func (c *Coordinator) Recover(ctx context.Context) (RecoveryReport, error)` — Recover 做**中断恢复**：把计划与绑定账本读回来，把"句柄已作废"显式化。
 - `func (c *Coordinator) releaseBinding(ctx context.Context, binding storeteamwork.Binding, teamID, reason string) error` — releaseBinding 结束一份绑定的执行隔离：释放现场 → 清这件事的会话内容 → 追加释放
 - `func (c *Coordinator) releaseWorktree(ctx context.Context, binding storeteamwork.Binding, teamID string) error` — releaseWorktree 是「只释放 worktree」的单责动作。
-- `func (c *Coordinator) resetBindingSession(ctx context.Context, binding storeteamwork.Binding) error` — resetBindingSession 是「只清 WorkItem Session」的单责动作，仅用于 team_close。
+- `func (c *Coordinator) resetBindingSession(ctx context.Context, binding storeteamwork.Binding) error` — resetBindingSession 是「只清 WorkItem Session」的单责动作，仅用于 goal_close。
 - `func (c *Coordinator) appendReleasedBinding(ctx context.Context, binding storeteamwork.Binding, reason string) error` — appendReleasedBinding 追加一行「这份绑定已释放」（账本 KV 语义：最后一行说了算）。
 - `func (c *Coordinator) releaseRoleItemScenes(ctx context.Context, role, teamID, reason string) error` — releaseRoleItemScenes 释放某角色名下**每一个**已派发 Work Item 的现场（收口步 2
 - `func teammateLevelBinding(binding storeteamwork.Binding, role string) bool` — teammateLevelBinding 报告一行账本是不是**角色级**（teammate 级）现场：它的指派名
@@ -477,7 +484,7 @@ go test ./backend/multiagent/... -count=1
 
 - `func TestItemGateNamesWhereEveryItemIsStuck(t *testing.T)` — TestItemGateNamesWhereEveryItemIsStuck 把每一种卡点逐个钉住：判据是纯函数，词表就是它的输出。
 - `func TestOnlySandboxHoldingGatesCountAsUnsettled(t *testing.T)` — TestOnlySandboxHoldingGatesCountAsUnsettled 钉住"没落定"这一格的边界：只有收口会拆掉现场的那几类
-- `func TestItemsCarryGateAndNext(t *testing.T)` — TestItemsCarryGateAndNext：team_items 的每一项都带着"卡在哪 + 下一步该做什么"两格。
+- `func TestItemsCarryGateAndNext(t *testing.T)` — TestItemsCarryGateAndNext：goal_items 的每一项都带着"卡在哪 + 下一步该做什么"两格。
 - `func TestTeamCloseRefusalNamesTheCurrentGate(t *testing.T)` — TestTeamCloseRefusalNamesTheCurrentGate：收口被拒时，文案要**逐件**说清卡点与下一步，
 
 ### items_max_turns_test.go
@@ -662,28 +669,28 @@ go test ./backend/multiagent/... -count=1
 - `func containsCall(calls []string, want string) bool`
 - `func assertCallBefore(t *testing.T, calls []string, first, second string)`
 
-### team_message.go
+### subagent_message.go
 
-- `func DecodeTeammateMessageRequest(argsJSON string) (TeammateMessageRequest, error)` — DecodeTeammateMessageRequest 解析并校验 team_message。message 是给 teammate
+- `func DecodeTeammateMessageRequest(argsJSON string) (TeammateMessageRequest, error)` — DecodeTeammateMessageRequest 解析并校验 subagent_message。message 是给 teammate
 
-### team_message_dispatch.go
+### subagent_message_dispatch.go
 
 - `func (c *Coordinator) DeclareTeammateMessage( ctx context.Context, ref dto.ConversationSessionRef, message string, systemPrompt string, ) (TeammateMessageDispatch, error)` — DeclareTeammateMessage registers and starts one dialogue-only worker job.
 
-### team_message_dispatch_test.go
+### subagent_message_dispatch_test.go
 
-- `func TestDialogueDispatchKeepsTheWorkItemState(t *testing.T)` — TestDialogueDispatchKeepsTheWorkItemState 钉住 team_message 不是派活：
+- `func TestDialogueDispatchKeepsTheWorkItemState(t *testing.T)` — TestDialogueDispatchKeepsTheWorkItemState 钉住 subagent_message 不是派活：
 
-### team_message_runtime.go
+### subagent_message_runtime.go
 
 - `func (c *Coordinator) TeammateConversationRef(ctx context.Context, role, itemID string) (dto.ConversationSessionRef, error)` — TeammateConversationRef resolves the only valid conversation window for a
 
-### team_message_runtime_test.go
+### subagent_message_runtime_test.go
 
-- `func TestTeammateConversationRefUsesTheWorkItemSession(t *testing.T)` — TestTeammateConversationRefUsesTheWorkItemSession 钉住 team_message 的窗口：
+- `func TestTeammateConversationRefUsesTheWorkItemSession(t *testing.T)` — TestTeammateConversationRefUsesTheWorkItemSession 钉住 subagent_message 的窗口：
 - `func TestTeammateConversationRefRejectsRoutingMistakes(t *testing.T)` — TestTeammateConversationRefRejectsRoutingMistakes 钉住显式失败：没有 WorkItem、
 
-### team_message_test.go
+### subagent_message_test.go
 
 - `func TestDecodeTeammateMessageRequestRequiresRoleItemMessage(t *testing.T)`
 - `func TestDecodeTeammateMessageRequestDefaultsAndBoundsWait(t *testing.T)`
@@ -782,21 +789,21 @@ go test ./backend/multiagent/... -count=1
 
 ### tool_requests.go
 
-- `func DecodePlanRequest(argsJSON string) (storeteamwork.Plan, error)` — DecodePlanRequest 解析 `team_plan` 入参并补默认值（version 缺省 1；其余字段原样）。
-- `func DecodeDispatchRequest(argsJSON string) (DispatchRequest, error)` — DecodeDispatchRequest 解析 `team_dispatch` 入参：role / item trim；goal **原样**
+- `func DecodePlanRequest(argsJSON string) (storeteamwork.Plan, error)` — DecodePlanRequest 解析 `goal_plan` 入参并补默认值（version 缺省 1；其余字段原样）。
+- `func DecodeDispatchRequest(argsJSON string) (DispatchRequest, error)` — DecodeDispatchRequest 解析 `subagent_dispatch` 入参：role / item trim；goal **原样**
 - `func (e *UnknownWorkspaceError) Error() string`
-- `func DecodeWorkRequest(argsJSON string) (string, []WorkItemSpec, error)` — DecodeWorkRequest 解析 `team_work` 入参：里程碑 trim，工作项原样搬成规格。
-- `func DecodeItemRequest(argsJSON string) (string, WorkItemSpec, error)` — DecodeItemRequest 解析 `team_item` 入参：id trim，其余字段搬成规格。
+- `func DecodeWorkRequest(argsJSON string) (string, []WorkItemSpec, error)` — DecodeWorkRequest 解析 `goal_work` 入参：里程碑 trim，工作项原样搬成规格。
+- `func DecodeItemRequest(argsJSON string) (string, WorkItemSpec, error)` — DecodeItemRequest 解析 `goal_item` 入参：id trim，其余字段搬成规格。
 - `func DecodeItemNoteRequest(argsJSON string) (string, string, error)` — DecodeItemNoteRequest 解析验收/判负入参：id trim；note 原样（那是给 leader 看的原文）。
 - `func DecodeJoinRequest(argsJSON string) ([]jobs.Handle, time.Duration, error)` — DecodeJoinRequest 解析汇合入参：句柄 trim 并丢弃空白项；预算缺省（<=0）取 5s。
 - `func DecodeMilestoneRequest(argsJSON string) (string, string, error)` — DecodeMilestoneRequest 解析里程碑入参：id trim，content 原样。
 
 ### tool_requests_test.go
 
-- `func TestDecodePlanRequestDefaultsVersion(t *testing.T)` — TestDecodePlanRequestDefaultsVersion：`team_plan` 的 version 缺省 1；其余字段原样。
-- `func TestDecodeDispatchRequestTrimsIDsOnly(t *testing.T)` — TestDecodeDispatchRequestTrimsIDsOnly：`team_dispatch` 只 trim role/item；goal 是这一轮正文，原样。
+- `func TestDecodePlanRequestDefaultsVersion(t *testing.T)` — TestDecodePlanRequestDefaultsVersion：`goal_plan` 的 version 缺省 1；其余字段原样。
+- `func TestDecodeDispatchRequestTrimsIDsOnly(t *testing.T)` — TestDecodeDispatchRequestTrimsIDsOnly：`subagent_dispatch` 只 trim role/item；goal 是这一轮正文，原样。
 - `func TestDecodeWorkRequestBuildsSpecs(t *testing.T)` — TestDecodeWorkRequestBuildsSpecs：里程碑 trim；工作项按字段逐项搬成规格（顺序保持）。
-- `func TestDecodeItemAndNoteRequests(t *testing.T)` — TestDecodeItemAndNoteRequests：`team_item` 的 id trim + 规格；验收/判负共用 id+note（note 原样）。
+- `func TestDecodeItemAndNoteRequests(t *testing.T)` — TestDecodeItemAndNoteRequests：`goal_item` 的 id trim + 规格；验收/判负共用 id+note（note 原样）。
 - `func TestDecodeJoinRequestNormalizes(t *testing.T)` — TestDecodeJoinRequestNormalizes：句柄 trim 并丢弃空白项；预算缺省（<=0）取 5s、给了就用给的。
 - `func TestDecodeMilestoneRequestTrimsID(t *testing.T)` — TestDecodeMilestoneRequestTrimsID：里程碑 id trim、content 原样。
 
@@ -878,7 +885,7 @@ go test ./backend/multiagent/... -count=1
 ### worker_round.go
 
 - `func JobRecordCeiling(maxTeammates int) int` — JobRecordCeiling 是作业表的记录槽上限（`jobs.Limits.Records`，"防 prune"）。
-- `func TurnLimit(requested, fallback int) int` — TurnLimit 解析这一轮的回数上限：调用方给了正数（`team_plan` 的成员级 `max_turns`）就用它，
+- `func TurnLimit(requested, fallback int) int` — TurnLimit 解析这一轮的回数上限：调用方给了正数（`goal_plan` 的成员级 `max_turns`）就用它，
 - `func RoundInput(request WorkerRequest) string` — RoundInput 组装 worker 回合的**输入正文**（`<milestone>` 标签 + `<round_input>` + `<task>`）。
 
 ### worker_round_test.go

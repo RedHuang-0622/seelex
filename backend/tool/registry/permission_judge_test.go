@@ -35,7 +35,7 @@ import (
 var judgeProbeTools = []string{
 	"read_file", "write_file", "bash", "jobs_manage",
 	"computer_click", "im_send", "memory_delete", "web_search",
-	"fork_subagents", "team_plan", "team_dispatch", "task_complete",
+	"fork_subagents", "goal_plan", "subagent_dispatch", "team_plan", "team_dispatch", "task_complete",
 	"scheduled_task_manage",
 }
 

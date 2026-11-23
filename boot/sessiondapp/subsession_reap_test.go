@@ -126,9 +126,11 @@ func TestSubsessionJobCloseKillsChildWithoutKill(t *testing.T) {
 
 	// —— 只关句柄，不发 Kill ——
 	spawner.closeTree()
-	if !spawner.tree.Degraded() {
-		t.Fatalf("closeTree 之后树仍不是退化态（句柄没关掉？）")
-	}
+	// 判据注记（2026-11-21）：这里**不再**用 `tree.Degraded()==true` 当"句柄已关"
+	// 的探针。Degraded 的语义是"这棵树只配按 PID 杀"（挂载事实判据），2026-11-20
+	// 起以 attachSucceeded 为锚、Close 后读数稳定——拿它当 Close 探针是判据误用
+	// （健康树 Close 后 Degraded 仍是 false，这才是对的）。"句柄关没关"的 OS 级
+	// 验收就是下面这条：KILL_ON_JOB_CLOSE 生效 ⇒ 子进程从进程表消失。
 	gone := false
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {

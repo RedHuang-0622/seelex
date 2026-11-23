@@ -56,7 +56,7 @@ import { renderGoalDetail, renderGoalPanel } from "./goal-board-view.js";
 import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamBoard, renderTeamPage, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
 import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
-import { buildDotBindSpec, buildDotCreateSpec, renderDots, renderDotBoard, renderDotTaskStrip } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, renderDots, renderDotBoard, renderDotPointers, renderDotTaskStrip } from "./dot-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
 import { renderContextUsageBar, CONTEXT_USAGE_CSS } from "./context-usage-bar.js";
 import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js";
@@ -248,6 +248,15 @@ function showLeftPage(page, persist = true) {
     else button.removeAttribute("aria-current");
   }
   document.documentElement.dataset.leftPage = active;
+  const isDotsMode = active === "dots";
+  document.documentElement.dataset.workspaceMode = isDotsMode ? "dots" : "agent";
+  const modeBtn = document.getElementById("workspace-mode-switch");
+  const modeLabel = document.getElementById("workspace-mode-label");
+  if (modeBtn) {
+    modeBtn.dataset.mode = isDotsMode ? "dots" : "agent";
+    modeBtn.setAttribute("aria-pressed", String(isDotsMode));
+  }
+  if (modeLabel) modeLabel.textContent = isDotsMode ? "SeelexAgent" : "Dots";
   if (elements["task-list-context"]) elements["task-list-context"].textContent = LEFT_PAGE_LABELS[active];
   const workspace = document.querySelector(".workspace");
   if (active !== "plugins") closePluginManagement();
@@ -264,10 +273,81 @@ elements["left-nav"]?.addEventListener("click", event => {
   const button = event.target?.closest?.("[data-left-page]");
   if (button?.dataset.leftPage) showLeftPage(button.dataset.leftPage);
 });
-// 一级导航的收起/展开开关已删（用户口径 2026-10-31：「左侧的图标栏不需要展开」）：
-// 导航栏固定成只放图标的窄轨（--nav-w 恒为 52px，见 styles.css 第 3 节），
-// 只有一个状态，也就不再需要折叠状态与它的 localStorage 键。
-showLeftPage(storageGet(LEFT_PAGE_STORAGE_KEY) || "tasks", false);
+// 顶栏 SeelexAgent ↔ Dots 形态切换 + URL 重定向（#mode=dots / ?mode=dots）。
+document.getElementById("workspace-mode-switch")?.addEventListener("click", () => {
+  const next = document.documentElement.dataset.workspaceMode === "dots" ? "tasks" : "dots";
+  showLeftPage(next);
+  try {
+    const hash = next === "dots" ? "#mode=dots" : "#mode=agent";
+    if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
+  } catch {}
+});
+function resolveInitialLeftPage() {
+  try {
+    const params = new URLSearchParams(window.location.search || "");
+    const hash = String(window.location.hash || "").toLowerCase();
+    if (params.get("mode") === "dots" || hash === "#mode=dots" || hash === "#dots") return "dots";
+    if (params.get("mode") === "agent" || hash === "#mode=agent") return "tasks";
+  } catch {}
+  return storageGet(LEFT_PAGE_STORAGE_KEY) || "tasks";
+}
+showLeftPage(resolveInitialLeftPage(), false);
+
+// 右栏概览快捷跳转（变更 / 文件 / 终端 / 工作台）与工作台分页（全部 / 任务 / 指针）。
+function setWorkbenchSubpage(page) {
+  const target = page || "all";
+  for (const btn of document.querySelectorAll("#workbench-pane-tabs [data-workbench-page]")) {
+    const active = btn.dataset.workbenchPage === target;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+  }
+  const panel = document.querySelector('[data-right-panel="workbench"]');
+  for (const sec of panel?.querySelectorAll?.("[data-wb-group]") || []) {
+    const group = sec.dataset.wbGroup;
+    sec.classList.toggle("is-wb-filtered", target !== "all" && group !== target);
+  }
+}
+function handleRightOverviewJump(targetSpec) {
+  const [targetView, subPage] = String(targetSpec || "").split(":");
+  if (document.documentElement.dataset.rightCollapsed === "true") togglePanel("right");
+  if (targetView) setDockTab("right", targetView);
+  if (targetView === "code" && subPage) setExplorerPage(subPage);
+  if (targetView === "workbench" && subPage) setWorkbenchSubpage(subPage);
+}
+document.getElementById("right-overview-nav")?.addEventListener("click", event => {
+  const btn = event.target?.closest?.("[data-right-jump]");
+  if (btn) handleRightOverviewJump(btn.dataset.rightJump);
+});
+// 顶栏「概览悬浮窗」开关（Antigravity Overview 悬浮窗形态，点击条目直达对应右栏子页与分页）。
+function setRightOverviewPopoverOpen(open) {
+  const pop = document.getElementById("right-overview-popover");
+  const toggle = document.getElementById("right-overview-toggle");
+  if (!pop) return;
+  pop.classList.toggle("hidden", !open);
+  toggle?.setAttribute("aria-expanded", String(open));
+}
+document.getElementById("right-overview-toggle")?.addEventListener("click", event => {
+  event.stopPropagation();
+  const pop = document.getElementById("right-overview-popover");
+  setRightOverviewPopoverOpen(Boolean(pop?.classList.contains("hidden")));
+});
+document.getElementById("right-overview-popover")?.addEventListener("click", event => {
+  const btn = event.target?.closest?.("[data-right-jump]");
+  if (!btn) return;
+  handleRightOverviewJump(btn.dataset.rightJump);
+  setRightOverviewPopoverOpen(false);
+});
+document.addEventListener("click", event => {
+  const pop = document.getElementById("right-overview-popover");
+  if (!pop || pop.classList.contains("hidden")) return;
+  if (!event.target?.closest?.("#right-overview-popover, #right-overview-toggle")) {
+    setRightOverviewPopoverOpen(false);
+  }
+});
+document.getElementById("workbench-pane-tabs")?.addEventListener("click", event => {
+  const tab = event.target?.closest?.("[data-workbench-page]");
+  if (tab) setWorkbenchSubpage(tab.dataset.workbenchPage);
+});
 // ── 子页停靠布局（主视图 / 右栏）────────────────────────────
 // 六个子页（conversation/trajectory/status/workbench/code/terminal）按 dockState
 // 分区到主视图与右栏：点击切换激活页，拖拽可在栏内换序、跨栏置换。
@@ -7517,8 +7597,44 @@ async function refreshDotPanel() {
     view.innerHTML = `<div class="dot-view muted">masteragent 列表读不到：${escapeHtmlText(error?.message || String(error))}</div>`;
     elements["dot-count"].textContent = "0";
   }
-  // 面板刷新后进程条也跟着对一次（当前会话可能刚变成/不再是一个 master 会话）。
+  // 面板刷新后进程条与右栏 Dot 概览/指针同步。
   void syncDotTaskStrip(true);
+  const selectedDot = (dotPanelDots || []).find(d => d.id === dotPanelSelectedID) || (dotPanelDots || [])[0] || null;
+  void syncDotRightDock(selectedDot);
+}
+
+// syncDotRightDock 把当前选中的 Dot 概览与指针列表同步到右栏「状态」与「工作台」子页。
+async function syncDotRightDock(dot) {
+  const overviewEl = document.getElementById("dot-right-overview");
+  const pointersSec = document.getElementById("dot-right-pointers-section");
+  const pointersEl = document.getElementById("dot-right-pointers");
+  const countEl = document.getElementById("dot-right-pointers-count");
+  if (!dot) {
+    overviewEl?.classList.add("hidden");
+    pointersSec?.classList.add("hidden");
+    return;
+  }
+  if (overviewEl) {
+    overviewEl.classList.remove("hidden");
+    const channelText = dot.channel?.platform ? `${dot.channel.platform}:${dot.channel.chat_id || ""}` : "未绑定";
+    overviewEl.innerHTML = [
+      `<div class="right-overview-row"><span class="right-overview-label">Conversation</span><span class="right-overview-meta">dots_message</span></div>`,
+      `<div class="right-overview-row"><span class="right-overview-label">Memory</span><span class="right-overview-meta">dot only</span></div>`,
+      `<div class="right-overview-row"><span class="right-overview-label">Channel</span><span class="right-overview-meta">${escapeHtmlText(channelText)}</span></div>`
+    ].join("");
+  }
+  if (pointersSec && pointersEl) {
+    pointersSec.classList.remove("hidden");
+    try {
+      const pointers = await invoke("DotPointers", dot.id);
+      const list = Array.isArray(pointers) ? pointers : [];
+      if (countEl) countEl.textContent = String(list.length);
+      pointersEl.innerHTML = renderDotPointers(list, dot.id);
+    } catch {
+      if (countEl) countEl.textContent = "0";
+      pointersEl.innerHTML = renderDotPointers([], dot.id);
+    }
+  }
 }
 
 // selectDotPanelDot 记录选中态；bound 的 Dot 顺手跳进它的 master 会话（复用
@@ -7526,6 +7642,7 @@ async function refreshDotPanel() {
 function selectDotPanelDot(dot) {
   dotPanelSelectedID = String(dot?.id || "");
   storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);
+  void syncDotRightDock(dot);
   const masterSessionID = String(dot?.master_session_ref?.session_id || "");
   if (dot?.status === "bound" && masterSessionID) {
     void resumeSessionFromList(masterSessionID);
@@ -7686,9 +7803,23 @@ elements["dot-view"]?.addEventListener("click", async event => {
           return;
         }
         const board = await invoke("DotBoard", dotID);
-        target.closest(".dot-row")?.insertAdjacentHTML("afterend", renderDotBoard(board));
+        const pointers = await invoke("DotPointers", dotID).catch(() => []);
+        target.closest(".dot-row")?.insertAdjacentHTML("afterend", renderDotBoard(board) + renderDotPointers(pointers, dotID));
         return;
       }
+    }
+    const ptrBtn = target.closest("[data-pointer-action]");
+    if (ptrBtn && !ptrBtn.disabled) {
+      const ptrAction = ptrBtn.dataset.pointerAction;
+      const ptrDotID = ptrBtn.dataset.dotId;
+      const ptrSessionID = ptrBtn.dataset.sessionId;
+      if (ptrAction === "end") {
+        await invoke("DotSessionEnd", ptrDotID, ptrSessionID);
+      } else if (ptrAction === "delete") {
+        await invoke("DotSessionDelete", ptrDotID, ptrSessionID);
+      }
+      await refreshDotPanel();
+      return;
     }
     await refreshDotPanel();
   } catch (error) {

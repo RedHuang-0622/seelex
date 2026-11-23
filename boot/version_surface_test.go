@@ -25,8 +25,8 @@ import (
 // 现在四产物共用 boot.WriteVersion（infra/tui / infra/gui / infra/hub /
 // infra/sessiond 各自的组合根入口都调这一条 helper，不是又抄了一份格式），
 // 下面三条用例分别钉住：输出格式本身、四个入口确实共用这一个 helper、
-// 构建脚本确实把这四个产物映射到那四个组合根入口（seelex.exe 属编排面通用产物，
-// 形态路由在 monoapp，同样经 --version 报两行）。
+// 构建脚本确实把这四个产物映射到那几个组合根入口（mono 产物退役 2026-11-21 后，
+// seelex.exe 也从 infra/tui 构建、同样经 --version 报两行）。
 
 // TestWriteVersionPrintsVersionAndProtocolVersion 钉输出格式。
 // 四产物一致的前提是"只有一种格式"，而这个格式的唯一实现就是这里。
@@ -147,11 +147,12 @@ func TestVersionSurfaceEntriesShareOnePrinter(t *testing.T) {
 }
 
 // TestBuildScriptBuildsFourArtifactsFromThreeEntries 钉"版本面有唯一 helper"这件事
-// （测试名保留"三入口"历史语义：见 infra/mono——全形态通用产物仍属编排面、
-// 形态路由在 monoapp，不参与四产物 --version 的比对集）：
+// （测试名保留"三入口"历史语义。mono 产物退役（2026-11-21）后：infra/mono 组合根
+// 已删除，seelex.exe（发布链产物）与 seelex_tui 同根 infra/tui、带 -tags tui 构建，
+// --version 比对集的四产物入口不变）：
 // seelex_tui / seelex_gui / seelex-hub / seelex-sessiond 必须各从自己的组合根
-// 构建（infra/tui 带 -tags tui，infra/gui 带 gui 生产标签，infra/mono 承载
-// seelex.exe；回滚变量见 build-dev.sh）。产物路径本身不动（D18 旧路径转发壳另有用例）。
+// 构建（infra/tui 带 -tags tui，infra/gui 带 gui 生产标签；回滚变量见 build-dev.sh）。
+// 产物路径本身不动（D18 旧路径转发壳另有用例）。
 func TestBuildScriptBuildsFourArtifactsFromThreeEntries(t *testing.T) {
 	root := versionSurfaceRepoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, "scripts", "build-dev.sh"))
@@ -160,7 +161,7 @@ func TestBuildScriptBuildsFourArtifactsFromThreeEntries(t *testing.T) {
 	}
 	script := string(raw)
 	rules := map[string]*regexp.Regexp{
-		"seelex":          regexp.MustCompile(`(?m)^\s*build_stage\s+"seelex"\s+"[^"]*"\s+"[^"]*"\s+"\$\{SEELEX_MONO_BUILD_PACKAGE[^}]*\}"\s*$`),
+		"seelex":          regexp.MustCompile(`(?m)^\s*build_stage\s+"seelex"\s+"[^"]*"\s+"[^"]*"\s+-tags\s+tui\s+"\$\{SEELEX_TUI_BUILD_PACKAGE[^}]*\}"\s*$`),
 		"seelex_tui":      regexp.MustCompile(`(?m)^\s*build_stage\s+"seelex_tui"\s+"[^"]*"\s+"[^"]*"\s+-tags\s+tui\s+"\$\{SEELEX_TUI_BUILD_PACKAGE[^}]*\}"\s*$`),
 		"seelex_gui":      regexp.MustCompile(`(?m)^\s*build_stage\s+"seelex_gui"\s+"[^"]*"\s+"[^"]*"\s+-tags\s+"gui,desktop,production"\s+"[^"]+"\s*$`),
 		"seelex-hub":      regexp.MustCompile(`(?m)^\s*build_stage\s+"seelex-hub"\s+"[^"]*"\s+"[^"]*"\s+\./infra/hub\s*$`),

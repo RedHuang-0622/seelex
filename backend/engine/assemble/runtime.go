@@ -17,7 +17,6 @@ import (
 	"github.com/RedHuang-0622/Seele/telemetry"
 	"github.com/RedHuang-0622/Seele/types"
 	frameworknode "github.com/RedHuang-0622/Seele/workplan/core/node"
-	"github.com/RedHuang-0622/seelex/contract"
 
 	"github.com/RedHuang-0622/seelex/backend/engine/account"
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx"
@@ -38,6 +37,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/tool/task"
 	"github.com/RedHuang-0622/seelex/backend/tool/worktree"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
+	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/docker"
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
@@ -168,25 +168,28 @@ type Runtime struct {
 	// rolePrompt 同构的一次注入只读面，见 runtime_role_plugins.go。
 	rolePluginsMu sync.RWMutex
 	rolePlugins   func(roleName string) []string
-	// roleUserSpaces 按主会话 + 账号角色读取 SSH 路径允许范围。
-	roleUserSpacesMu sync.RWMutex
-	roleUserSpaces   func(sessionID, role string) []string
-
-	projectScope *security.ProjectScope
+	projectScope  *security.ProjectScope
 	// unboundSandboxRoot 是未绑定会话的 bash 回退沙箱根（数据根旁）；空 =
 	// fail-closed（2026-11-14 用户裁决：权限允许即可执行，未绑定项目回退沙箱）。
 	unboundSandboxRoot string
-	filesystem         fs.FileSystem             // 文件系统 actor（写路径分片串行化，filesystem_actor.go）
-	sandbox            security.CommandSandbox   // shell 执行隔离端口（security/sandbox.go；默认 native cwd-gate）
-	dockerProbe        docker.Prober             // docker 守护进程探测/启动（零值 → 真实实现；测试注入）
-	node               *seenode.Coordinator      // 节点协调器（node/ 域）：会话注册/fork 树/task 打点/plan 阶段/Blocks
-	worktreeMgr        *worktree.WorktreeManager // 子代理 worktree 生命周期组件（worktree/ 域）
-	forkTool           *fork.Tool                // fork_subagents 执行编排（fork/ 域）
-	forkMu             sync.Mutex
-	forkActive         map[string]int     // 会话 → 进行中的 fork 数（ForkBegin/ForkEnd 维护）
-	tasks              *task.TaskRegistry // task 注册表 actor（task/；todolist 融合为 kind=todo 的 task）
-	scheduler          *schedule.State    // 定时周期任务 actor（scheduler/ 域）
-	toolEvents         *subagentsession.ToolEventState
+	filesystem         fs.FileSystem // 文件系统 actor（写路径分片串行化，filesystem_actor.go）
+	// sandboxRunner 是**进程沙箱执行面**（backend/limit/sandbox.Manager 的消费方
+	// 端口，2026-11-20 沙箱改造）：进程类工具（bash/bash_bg）的执行必经它——
+	// 旧 CommandSandbox 端口（装配后无人调用）已退役。
+	sandboxRunner    toolreg.SandboxRunner
+	dockerProbe      docker.Prober             // docker 守护进程探测/启动（零值 → 真实实现；测试注入）
+	node             *seenode.Coordinator      // 节点协调器（node/ 域）：会话注册/fork 树/task 打点/plan 阶段/Blocks
+	worktreeMgr      *worktree.WorktreeManager // 子代理 worktree 生命周期组件（worktree/ 域）
+	forkTool         *fork.Tool                // fork_subagents 执行编排（fork/ 域）
+	forkMu           sync.Mutex
+	forkActive       map[string]int // 会话 → 进行中的 fork 数（ForkBegin/ForkEnd 维护）
+	agentProfilesMu  sync.RWMutex
+	agentProfiles    ProfileResolver       // Agent Profile 窄解析端口（*agentprofile.Registry 结构满足）
+	dispatchPort     contract.DispatchPort // M2 统一派发端口（workstream.Dispatcher）
+	mainAgentOverlay string                // agents/main-agent/agent.md 主代理 overlay 提示词
+	tasks            *task.TaskRegistry    // task 注册表 actor（task/；todolist 融合为 kind=todo 的 task）
+	scheduler        *schedule.State       // 定时周期任务 actor（scheduler/ 域）
+	toolEvents       *subagentsession.ToolEventState
 	// live 是**子代理第一视角实时流分发器**（P21-2「域方法随类型走」下沉到
 	// `backend/multiagent/subagent` 的 `LiveDispatcher`）：状态、广播循环、事件源接线与
 	// 分页读法都在域包，本层只持有句柄并做一行薄转发。
@@ -336,20 +339,6 @@ type Runtime struct {
 	// DurableHistory 按显式键落盘用，R3 键漂移收敛）。
 	sessionWorkspacesMu sync.RWMutex
 	sessionWorkspaces   map[string]string
-	// workspacePort 是项目侧**连接配置 / 多环境 SSH 表**的读面（nil = 未装配）。
-	//
-	// 为什么不从 HistoryRouter 取：Router 管的是会话/项目存储，它既没有
-	// WorkspaceConnection 也没有 WorkspaceEnvironments（早前这里对它做类型断言，
-	// 结果永远是"未配连接"——SSH 端点解析一直空转）。真正的实现在
-	// adapters.WorkspacePort，装配期由 bootstrap 注入，运行期只读。
-	workspacePortMu sync.RWMutex
-	workspacePort   contract.WorkspaceEnvironmentPort
-	// sessionSSHEnv 读会话当前限定的 SSH 环境名（工具没写 env 时的缺省）。
-	//
-	// 注入而不是直连存储：执行面（assemble）不持有会话存储，会话 SSH 状态的写穿
-	// 缓存也只有装配层能提供（见 wiring/adapters 的 sessionSSHBridge）。
-	sessionSSHEnvMu sync.RWMutex
-	sessionSSHEnv   func(sessionID, projectID string) string
 }
 
 // MainSessionID 返回当前主会话 ID（压缩帧 SegmentID 溯源；空 = 未创建）。

@@ -53,13 +53,6 @@ func TestP1BRoutesReachRegisteredHost(t *testing.T) {
 		{
 			method: contracthub.MethodWorkspaceRead, unitMethod: apphub.UnitMethodWorkspaceRead,
 			params: contracthub.WorkspaceReadParams{
-				SessionID: sessionID, Op: contracthub.WorkspaceReadOpEnvs, ProjectID: "project-1",
-			},
-			result: contracthub.WorkspaceReadResult{DefaultEnvironment: "local"},
-		},
-		{
-			method: contracthub.MethodWorkspaceRead, unitMethod: apphub.UnitMethodWorkspaceRead,
-			params: contracthub.WorkspaceReadParams{
 				SessionID: sessionID, Op: contracthub.WorkspaceReadOpTree, RelPath: "src", Depth: 1,
 			},
 			result: contracthub.WorkspaceReadResult{Tree: &dto.TreeListing{}},
@@ -153,7 +146,7 @@ func TestP1BWithoutHostIsExplicit(t *testing.T) {
 	}{
 		{contracthub.MethodAccountList, contracthub.AccountRouteParams{SessionID: "s-absent"}},
 		{contracthub.MethodWorkspaceRead, contracthub.WorkspaceReadParams{
-			SessionID: "s-absent", Op: contracthub.WorkspaceReadOpEnvs,
+			SessionID: "s-absent", Op: contracthub.WorkspaceReadOpRepos,
 		}},
 	} {
 		reply := driver.request(request.method, request.params)

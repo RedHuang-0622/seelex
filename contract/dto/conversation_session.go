@@ -1,27 +1,82 @@
 package dto
 
-import "time"
+import (
+	"encoding/json"
+	"strings"
+	"time"
+)
 
 // ConversationKind identifies the fixed conversation window exposed by each
-// agent layer. This does not unify their lifecycle management.
+// agent layer. M1 unifies execution units under ConversationSubagent; bound
+// WorkItem sessions are distinguished by ConversationSessionRef.Bound.
 type ConversationKind string
 
 const (
 	ConversationMain     ConversationKind = "main"
 	ConversationSubagent ConversationKind = "subagent"
+	// Deprecated: legacy decode-only compatibility constant; removed in M8.
+	// New code and wire payloads must emit ConversationSubagent with Bound=true.
 	ConversationTeammate ConversationKind = "teammate"
 )
 
+// DecodeConversationKind decodes a wire/persisted conversation kind into the
+// canonical (ConversationKind, bound) pair. Legacy "teammate" normalizes to
+// (ConversationSubagent, true).
+func DecodeConversationKind(raw string) (ConversationKind, bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case string(ConversationMain):
+		return ConversationMain, false, true
+	case string(ConversationSubagent):
+		return ConversationSubagent, false, true
+	case string(ConversationTeammate):
+		return ConversationSubagent, true, true
+	default:
+		return "", false, false
+	}
+}
+
+// NormalizeConversationRef returns ref with legacy ConversationTeammate
+// normalized to ConversationSubagent + Bound=true.
+func NormalizeConversationRef(ref ConversationSessionRef) ConversationSessionRef {
+	if kind, bound, ok := DecodeConversationKind(string(ref.Kind)); ok {
+		ref.Kind = kind
+		if bound {
+			ref.Bound = true
+		}
+	}
+	return ref
+}
+
 // ConversationSessionRef identifies one conversation window. Main uses the
-// main SessionID; subagent uses its own SessionID; teammate always carries both
-// the WorkItemID and that WorkItem's SessionID.
+// main SessionID; ephemeral subagent uses its own SessionID; bound subagent
+// carries Bound=true together with WorkItemID and that WorkItem's SessionID.
 type ConversationSessionRef struct {
 	Kind          ConversationKind `json:"kind"`
+	Bound         bool             `json:"bound,omitempty"`
 	SessionID     string           `json:"session_id"`
 	MainSessionID string           `json:"main_session_id,omitempty"`
 	TeamID        string           `json:"team_id,omitempty"`
 	Role          string           `json:"role,omitempty"`
 	WorkItemID    string           `json:"work_item_id,omitempty"`
+}
+
+// UnmarshalJSON decodes ConversationSessionRef and normalizes legacy
+// `"kind": "teammate"` into ConversationSubagent + Bound=true.
+func (r *ConversationSessionRef) UnmarshalJSON(data []byte) error {
+	type alias ConversationSessionRef
+	var raw alias
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*r = NormalizeConversationRef(ConversationSessionRef(raw))
+	return nil
+}
+
+// MarshalJSON normalizes ConversationSessionRef before encoding so wire output
+// never emits the retired "teammate" kind.
+func (r ConversationSessionRef) MarshalJSON() ([]byte, error) {
+	type alias ConversationSessionRef
+	return json.Marshal(alias(NormalizeConversationRef(r)))
 }
 
 // ConversationRecordKind is the complete execution-record vocabulary. A

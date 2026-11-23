@@ -43,6 +43,7 @@
 | [`agent-team-work-vs-market.md`](agent-team-work-vs-market.md) | Agent Team「team work」与市场常见多代理方案的机制差异、收益与数据依据（含实测/静态度量/外部未复核口径的分层标注与局限清单）。**席位制部分已于 2026-10-03 退场，按历史口径阅读** |
 | [`effort-system-design.md`](effort-system-design.md) | Effort 系统完整设计方案。**历史设计稿**：Effort Provider 扩展未实现；当前 Effort profile 与预算以 `application/prompt/effort.go` 为准，Skill 传输见 [`skill-effort-architecture.md`](skill-effort-architecture.md) |
 | [`permission-v2-program.md`](permission-v2-program.md) | **跨仓总览（部分实施）**：权限改造三阶段 P1 上游机制（`Policy/Chain/AlwaysAsk`，上游代码完成未发版）→ P2 默认体系（两旋钮 + Effect/Risk + 四模式，上游代码完成未发版）→ P3 下游应用（S0–S4 已实施；S5 迁移与文档进行中）；含版本矩阵、退出门与成本估算 |
+| [`dots-storage-jurisdiction.md`](dots-storage-jurisdiction.md) | **设计（未实施）**：Dot 自己的对话（`dots/<id>/dots_message/`，复用会话引擎）+ 任务会话指针（`dots_pointer.jsonl` + 所有权 KV）+ 管辖权（owner 可删、guest 只能继续/中止）+ Dot 记忆独占作用域；含 D1–D6 红测、T1–T5 里程碑与迁移 |
 | [`permission-model-v2.md`](permission-model-v2.md) | 权限模型 v2（**破坏性替换，已实施 S0–S4**）：两个旋钮（`SandboxMode` × `ApprovalPolicy`）+ 工具自带声明（`Effect/Risk/AlwaysAsk/PathArgs`）+ 委派面 mandate + 四模式与「允许操作电脑」收窄开关；含 10 条缺陷与红测、里程碑与旧用例翻新清单、lint/性能/锁/race/上游接入口验证 |
 | [`seele-permission-pluggable.md`](seele-permission-pluggable.md) | **上游 Seele 提案（已实施，未发版）**：权限体系插件化——`Policy` 接口 + `Chain`（`deny>ask>allow>pass`）+ `ToolMeta.AlwaysAsk` 结构化不变量 + 合规测试套件；含 U0–U4 上游里程碑、D0–D4 默认体系与下游采纳顺序 |
 | [`permission-path-gating.md`](permission-path-gating.md) | Permission Gate 路径归属判定详细设计 |

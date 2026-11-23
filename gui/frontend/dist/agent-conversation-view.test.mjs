@@ -26,6 +26,7 @@ const SUBAGENT_REF = {
 test("agent conversation refs are fixed windows and use stable keys", () => {
   assert.deepEqual(normalizeAgentConversationRef(SUBAGENT_REF), {
     kind: "subagent",
+    bound: false,
     session_id: "node-freeze",
     main_session_id: "session-main",
     team_id: "",
@@ -41,7 +42,7 @@ test("agent conversation refs are fixed windows and use stable keys", () => {
     session_id: "wi-session",
     main_session_id: "session-main",
     work_item_id: "wi-1"
-  }), /teammate.*wi-1/);
+  }), /subagent:bound:.*wi-1/);
 });
 
 test("agent records use the main conversation model, including paired tools", () => {
@@ -165,4 +166,28 @@ test("agent 输入框必须真的绑上提交：发送键是 type=submit，没�
   assert.match(app, /state\.sending \? "发送中…"/);
   assert.match(app, /state\.awaiting \? "已发出，等待回复…"/);
   assert.match(app, /startAgentConversationPoll\(state\)/);
+});
+
+test("TestAgentConversationViewUsesBound: legacy teammate decodes to subagent+bound and renders 子代理", () => {
+  const normalized = normalizeAgentConversationRef({
+    kind: "teammate",
+    session_id: "wi-session-1",
+    main_session_id: "session-main",
+    role: "impl",
+    work_item_id: "wi-1"
+  });
+  assert.equal(normalized.kind, "subagent");
+  assert.equal(normalized.bound, true);
+
+  const html = renderAgentConversationPanel({
+    status: "live",
+    recovery: "live",
+    total: 0,
+    records: []
+  }, { ref: normalized });
+  assert.match(html, /子代理/);
+  assert.doesNotMatch(html, /TEAMMATE/);
+  assert.match(html, /data-agent-kind="subagent"/);
+  assert.match(html, /data-agent-bound="true"/);
+  assert.match(html, /impl · wi-1/);
 });

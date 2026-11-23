@@ -1,6 +1,6 @@
 package workspace
 
-// connection_test.go —— 项目级连接配置的三条硬判据：
+// connection_test.go —— 项目级 git 连接配置的三条硬判据：
 //   1. 索引文件里**不含口令明文**（口令只在密文库，且是密文）；
 //   2. 读面只给 `*Set` 布尔，明文只有运行时消费面能取；
 //   3. 口令三态：nil = 不改 / 非空 = 写入 / 指向空串 = 清除。
@@ -38,15 +38,9 @@ func TestSetConnectionKeepsPasswordOutOfIndex(t *testing.T) {
 	repo, indexPath, secretPath := newTestRepo(t)
 	id := seedWorkspace(t, repo)
 
-	const (
-		sshPass = "P@ssw0rd-should-never-appear-in-index"
-		gitPass = "ghp_token_should_never_appear_in_index"
-	)
-	password := sshPass
+	const gitPass = "ghp_token_should_never_appear_in_index"
 	gitPassword := gitPass
 	conn, err := repo.SetConnection(id, ConnectionUpdate{
-		SSH:         &SSHEndpoint{Host: "deploy.example.internal", User: "deploy"},
-		SSHPassword: &password,
 		Git:         &GitAccess{Username: "git-bot", Kind: "https"},
 		GitPassword: &gitPassword,
 	})
@@ -54,12 +48,9 @@ func TestSetConnectionKeepsPasswordOutOfIndex(t *testing.T) {
 		t.Fatalf("set connection: %v", err)
 	}
 
-	// 端口默认补 22；读面只报"有没有口令"
-	if conn.SSH == nil || conn.SSH.Port != 22 {
-		t.Fatalf("ssh port default = %+v, want 22", conn.SSH)
-	}
-	if !conn.SSHPass || !conn.GitPass {
-		t.Fatalf("password flags = ssh:%v git:%v, want both true", conn.SSHPass, conn.GitPass)
+	// 读面只报"有没有口令"
+	if !conn.GitPass {
+		t.Fatalf("password flags = git:%v, want true", conn.GitPass)
 	}
 
 	// 判据 1：索引文件里没有明文
@@ -67,13 +58,11 @@ func TestSetConnectionKeepsPasswordOutOfIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read index: %v", err)
 	}
-	for _, secret := range []string{sshPass, gitPass} {
-		if strings.Contains(string(indexRaw), secret) {
-			t.Fatalf("index file must not contain secrets, found %q", secret)
-		}
+	if strings.Contains(string(indexRaw), gitPass) {
+		t.Fatalf("index file must not contain secrets, found %q", gitPass)
 	}
-	if !strings.Contains(string(indexRaw), "deploy.example.internal") {
-		t.Fatal("index file should carry the non-secret endpoint")
+	if !strings.Contains(string(indexRaw), "git-bot") {
+		t.Fatal("index file should carry the non-secret username")
 	}
 
 	// 判据 1b：密文文件里也没有明文（值必须是密文/编码串）
@@ -81,20 +70,11 @@ func TestSetConnectionKeepsPasswordOutOfIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read secrets: %v", err)
 	}
-	for _, secret := range []string{sshPass, gitPass} {
-		if strings.Contains(string(secretRaw), secret) {
-			t.Fatalf("secrets file must not contain plaintext, found %q", secret)
-		}
+	if strings.Contains(string(secretRaw), gitPass) {
+		t.Fatalf("secrets file must not contain plaintext, found %q", gitPass)
 	}
 
 	// 判据 2：运行时消费面能取到原文
-	gotSSH, err := repo.SSHPassword(id)
-	if err != nil {
-		t.Fatalf("read ssh password: %v", err)
-	}
-	if gotSSH != sshPass {
-		t.Fatalf("ssh password = %q, want round-trip", gotSSH)
-	}
 	gotGit, err := repo.GitPassword(id)
 	if err != nil {
 		t.Fatalf("read git password: %v", err)
@@ -110,32 +90,32 @@ func TestConnectionPasswordTriState(t *testing.T) {
 
 	original := "original-secret"
 	if _, err := repo.SetConnection(id, ConnectionUpdate{
-		SSH:         &SSHEndpoint{Host: "h.example", User: "u"},
-		SSHPassword: &original,
+		Git:         &GitAccess{Username: "u", Kind: "https"},
+		GitPassword: &original,
 	}); err != nil {
 		t.Fatalf("seed connection: %v", err)
 	}
 
-	// nil ⇒ 不改：只改 host，口令必须还在
+	// nil ⇒ 不改：只改用户名，口令必须还在
 	if _, err := repo.SetConnection(id, ConnectionUpdate{
-		SSH: &SSHEndpoint{Host: "h2.example", User: "u"},
+		Git: &GitAccess{Username: "u2", Kind: "https"},
 	}); err != nil {
-		t.Fatalf("update host: %v", err)
+		t.Fatalf("update username: %v", err)
 	}
-	if got, _ := repo.SSHPassword(id); got != original {
+	if got, _ := repo.GitPassword(id); got != original {
 		t.Fatalf("nil password must keep the old one, got %q", got)
 	}
 
 	// 指向空串 ⇒ 清除
 	empty := ""
-	conn, err := repo.SetConnection(id, ConnectionUpdate{SSHPassword: &empty})
+	conn, err := repo.SetConnection(id, ConnectionUpdate{GitPassword: &empty})
 	if err != nil {
 		t.Fatalf("clear password: %v", err)
 	}
-	if conn.SSHPass {
-		t.Fatal("ssh_password_set must be false after clearing")
+	if conn.GitPass {
+		t.Fatal("git_password_set must be false after clearing")
 	}
-	if got, _ := repo.SSHPassword(id); got != "" {
+	if got, _ := repo.GitPassword(id); got != "" {
 		t.Fatalf("cleared password = %q, want empty", got)
 	}
 }
@@ -149,12 +129,9 @@ func TestSetConnectionValidation(t *testing.T) {
 		update  ConnectionUpdate
 		wantErr bool
 	}{
-		{"缺 user", ConnectionUpdate{SSH: &SSHEndpoint{Host: "h"}}, true},
-		{"缺 host", ConnectionUpdate{SSH: &SSHEndpoint{User: "u"}}, true},
-		{"端口越界", ConnectionUpdate{SSH: &SSHEndpoint{Host: "h", User: "u", Port: 70000}}, true},
 		{"git 方式非法", ConnectionUpdate{Git: &GitAccess{Username: "x", Kind: "ftp"}}, true},
-		{"空端点 = 清空", ConnectionUpdate{SSH: &SSHEndpoint{}}, false},
-		{"正常", ConnectionUpdate{SSH: &SSHEndpoint{Host: "h", User: "u", Port: 2222}}, false},
+		{"空配置 = 清空", ConnectionUpdate{Git: &GitAccess{}}, false},
+		{"正常", ConnectionUpdate{Git: &GitAccess{Username: "u", Kind: "ssh"}}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -174,8 +151,8 @@ func TestDeleteDropsSecrets(t *testing.T) {
 	id := seedWorkspace(t, repo)
 	password := "to-be-forgotten"
 	if _, err := repo.SetConnection(id, ConnectionUpdate{
-		SSH:         &SSHEndpoint{Host: "h", User: "u"},
-		SSHPassword: &password,
+		Git:         &GitAccess{Username: "u"},
+		GitPassword: &password,
 	}); err != nil {
 		t.Fatalf("set connection: %v", err)
 	}
@@ -201,9 +178,8 @@ func TestConnectionSurvivesReload(t *testing.T) {
 	id := seedWorkspace(t, repo)
 	password := "persisted-secret"
 	if _, err := repo.SetConnection(id, ConnectionUpdate{
-		SSH:         &SSHEndpoint{Host: "h.example", User: "u", Port: 2200},
-		SSHPassword: &password,
 		Git:         &GitAccess{Username: "bot", Kind: "ssh"},
+		GitPassword: &password,
 	}); err != nil {
 		t.Fatalf("set connection: %v", err)
 	}
@@ -216,16 +192,13 @@ func TestConnectionSurvivesReload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connection after reload: %v", err)
 	}
-	if conn.SSH == nil || conn.SSH.Host != "h.example" || conn.SSH.Port != 2200 {
-		t.Fatalf("ssh endpoint lost across reload: %+v", conn.SSH)
-	}
 	if conn.Git == nil || conn.Git.Username != "bot" || conn.Git.Kind != "ssh" {
 		t.Fatalf("git access lost across reload: %+v", conn.Git)
 	}
-	if !conn.SSHPass {
-		t.Fatal("ssh password must survive reload")
+	if !conn.GitPass {
+		t.Fatal("git password must survive reload")
 	}
-	if got, _ := reloaded.SSHPassword(id); got != password {
+	if got, _ := reloaded.GitPassword(id); got != password {
 		t.Fatalf("password after reload = %q", got)
 	}
 }

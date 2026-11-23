@@ -23,7 +23,8 @@ Windows 上 hub/sessiond 等后台子进程统一经 `internal/winhide` 启动�
 - `tui.go`：`ServeTUI`——TUI 产物的入口面（与 `ServeGUI` 逐字对称）：只校验前端==tui、
   拓扑==split（tui 缺省 split 由 `shared.ResolveTopology` 给出），装配与拉起全部复用
   `SplitServe`；调用方是 `infra/tui` 组合根（M3 接线，
-  docs/2026-11-11-tui-slimming/plan.md）。mono 产物不经它（走 bootstrap.Run）。
+  docs/2026-11-11-tui-slimming/plan.md）。mono 产物已退役（2026-11-21），
+  本产物就是默认 seelex 产物。
 
 ## 数据流
 
@@ -35,7 +36,8 @@ M2（docs/2026-11-10-gui-slimming/plan.md）后只允许：frontendapp（含 ent
 `internal/hostlink`（板连接）、`internal/localhub`（endpoint/锁/install id）、
 `store/root`（判活，机制基座导出面）、`boot/shared`（角色/诊断词表）、`internal/startup`
 （二进制发现）、contract、driver/hubclient、infra/supervisor、`internal/winhide`。
-**禁止** boot/hubapp、boot/sessiondapp、boot/monoapp——编排面拉起这些进程但不
+**禁止** boot/hubapp、boot/sessiondapp（boot/monoapp 已随 mono 产物退役
+2026-11-21 删除）——编排面拉起这些进程但不
 链接它们（门禁 `TestSupervisorappHasNoImplementationClosure`，两套标签口径）。
 禁止把前端或 sessiond 的业务类型复制进本包。
 

@@ -41,7 +41,7 @@ package gui
 //	Composer        ← MediaActions             media.attach/resolve/read      已接（输入框图片）
 //	Accounts/Switches/Goals/RoleSettings/Completion/Prompts/Perf/MessageEdit/
 //	Queue/Conversation/HistorySearch/References/WorkspaceCatalog/WorkspaceActions/
-//	Schedules/WorkItems/RoleSessions/ToolRecords/SessionSSH/
+//	Schedules/WorkItems/RoleSessions/ToolRecords/
 //	Draft/Fork/Delete/Archive 的其余格、Meta 的别名与排序位
 //	                ← —                        板上没有对应 RPC                未接（桩见 driver_stubs.go）
 //
@@ -126,9 +126,11 @@ type DriverPortSet struct {
 	MediaActions          port.MediaActions
 	WorkItemActions       port.WorkItemActions
 	ScheduledTaskActions  port.ScheduledTaskActions
+	Dots                  port.Dots
+	DotActions            port.DotActions
+	DotPointers           port.DotPointers
 	SessionSubmitter      port.SessionSubmitter
 	AccountActions        port.AccountActions
-	SessionSSH            port.SessionSSH
 	SessionForker         port.SessionForker
 	SessionDeleter        port.SessionDeleter
 	SessionArchiver       port.SessionArchiver
@@ -237,6 +239,11 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		report:    opts.Report,
 		bookmarks: map[string]*sessionBookmark{},
 	}
+	// Reads 直读口（v26）：面板类读数（Dot 看板）不走 DriverView 的选中会话缓存。
+	var directReads port.Reads = newUnwiredReads()
+	if ports.Reads != nil {
+		directReads = ports.Reads
+	}
 	view.view.Select(opts.InitialSessionID)
 	goals := port.Goals(newUnwiredGoals())
 	if ports.GoalActions != nil {
@@ -308,6 +315,19 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 	if ports.ScheduledTaskActions != nil {
 		schedules = &driverScheduledTasks{view: view, actions: ports.ScheduledTaskActions}
 	}
+	// Dot 面（v26）：数据根级实体，无会话门——读/写直接转发（缺端口走 unwired）。
+	dots := port.Dots(newUnwiredDots())
+	if ports.Dots != nil {
+		dots = ports.Dots
+	}
+	dotActions := port.DotActions(newUnwiredDotActions())
+	if ports.DotActions != nil {
+		dotActions = &dotActionsBridge{actions: ports.DotActions}
+	}
+	dotPointers := port.DotPointers(newUnwiredDotPointers())
+	if ports.DotPointers != nil {
+		dotPointers = ports.DotPointers
+	}
 	sessionSubmit := SessionSubmitter(&driverSessionSubmit{
 		view: view, turns: ports.Turns, conversation: conversationOwner,
 		raw: ports.SessionSubmitter,
@@ -318,10 +338,6 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 	// persistence and the semantic tool-event stream.
 	if ports.SessionSubmitter != nil && conversationOwner == nil {
 		sessionSubmit = ports.SessionSubmitter
-	}
-	sessionSSH := port.SessionSSH(newUnwiredSessionSSH())
-	if ports.SessionSSH != nil {
-		sessionSSH = ports.SessionSSH
 	}
 	fork := SessionForker(newUnwiredSessionFork())
 	if ports.SessionForker != nil {
@@ -357,6 +373,7 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		},
 		History:        &driverHistory{view: view},
 		EventReads:     ports.EventReads,
+		Reads:          directReads,
 		SessionCatalog: &driverSessionCatalog{view: view, catalog: ports.Catalog},
 		SessionSubmit:  sessionSubmit,
 		Submission: &driverSubmission{
@@ -386,12 +403,14 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		WorkspaceActions: workspaceActions,
 		Composer:         composer,
 		Schedules:        schedules,
+		Dots:             dots,
+		DotActions:       dotActions,
+		DotPointers:      dotPointers,
 		WorkItems:        workItems,
 		Subagents:        newUnwiredSubagentInspector(),
 		SubagentDetail:   ports.SubagentDetail,
 		RoleSessions:     roleSessions,
 		ToolRecords:      toolRecords,
-		SessionSSH:       sessionSSH,
 		Draft:            draft,
 		Fork:             fork,
 		Delete:           deleter,

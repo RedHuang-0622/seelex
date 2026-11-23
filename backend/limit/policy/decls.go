@@ -209,7 +209,7 @@ var toolDeclRows = []ToolDeclRow{
 		// agent"的授权。权限 v2 S2 起由 AlwaysAsk 表达（旧规则表已在 S3b 删除）；
 		// 名单仍是 policy.DelegationAskTools。
 		Package: "backend/engine/assemble",
-		Tools:   []string{"fork_subagents", "team_plan", "team_dispatch"},
+		Tools:   []string{"fork_subagents", "goal_plan", "subagent_dispatch"},
 		Decl: defaultpolicy.Decl{
 			Effect:    defaultpolicy.FSWrite | defaultpolicy.Proc,
 			Risk:      defaultpolicy.Dangerous,
@@ -227,9 +227,8 @@ var toolDeclRows = []ToolDeclRow{
 	{
 		Package: "backend/engine/assemble",
 		Tools: []string{
-			"team_join", "team_milestone", "team_close",
-			"team_work", "team_item", "team_accept", "team_fail", "team_recover",
-			"team_items", "team_message",
+			"goal_join", "goal_milestone", "goal_close", "goal_work", "goal_item",
+			"subagent_accept", "subagent_fail", "subagent_recover", "subagent_items", "subagent_message",
 		},
 		Decl: defaultpolicy.Decl{
 			Effect: defaultpolicy.FSWrite,
@@ -237,11 +236,29 @@ var toolDeclRows = []ToolDeclRow{
 		},
 	},
 	{
-		// 团队上下文是只读面（Peek）：与其余 team_* 分开。
+		// 上下文读面（Peek）：只读，与写工具分开。
 		Package: "backend/engine/assemble",
-		Tools:   []string{"team_context"},
+		Tools:   []string{"subagent_context"},
 		Decl: defaultpolicy.Decl{
 			Effect: defaultpolicy.FSRead,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// Agent Profile 目录读面（M4）。
+		Package: "backend/engine/agentprofile",
+		Tools:   []string{"agent_list", "agent_get"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSRead,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// Agent Profile 目录写面（M4）。
+		Package: "backend/engine/agentprofile",
+		Tools:   []string{"agent_create", "agent_update", "agent_delete"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSWrite,
 			Risk:   defaultpolicy.Routine,
 		},
 	},

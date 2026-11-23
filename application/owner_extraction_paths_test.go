@@ -25,7 +25,6 @@ func TestExtractedOwnersUseCanonicalPackages(t *testing.T) {
 		{name: "session fork", legacy: []string{"assembly/session_fork.go"}, owner: []string{"session/fork/fork_runtime.go"}},
 		{name: "context retention", legacy: []string{"assembly/window.go"}, owner: []string{"window/retention.go"}},
 		{name: "provider recovery", legacy: []string{"assembly/history_safety.go"}, owner: []string{"conversation/context/recovery.go"}},
-		{name: "environment context", legacy: []string{"assembly/environment_context.go"}, owner: []string{"prompt/environment.go"}},
 		{name: "compaction gate", legacy: []string{"assembly/context_compact_gate.go"}, owner: []string{"conversation/context/compaction_gate.go"}},
 		{name: "tool record host", legacy: []string{"assembly/tool_record.go", "assembly/tool_record_stage.go"}, owner: []string{"execution/toolrecord/host.go"}},
 		{name: "turn state", owner: []string{"conversation/turn_state.go"}, ownerPackage: "conversation"},

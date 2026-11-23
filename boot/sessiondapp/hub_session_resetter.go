@@ -46,7 +46,7 @@ func (resetter *HubSessionResetter) ResetSession(ctx context.Context, roleSessio
 	if host == nil {
 		return errors.New("teamwork: hub session resetter is not connected")
 	}
-	_, err := host.ReclaimSubsession(ctx, resetter.mainSessionID, target, "team_close")
+	_, err := host.ReclaimSubsession(ctx, resetter.mainSessionID, target, "goal_close")
 	return err
 }
 

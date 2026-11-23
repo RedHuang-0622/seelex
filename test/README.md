@@ -115,7 +115,7 @@ gofmt -l test
 | [README-memory.md](README-memory.md) | `memory_e2e_test.go` | 长期记忆：项目/全局作用域的追加式账本、确定性渲染件、四把记忆工具与端到端落点。 |
 | [README-teamwork.md](README-teamwork.md) | `teamwork_headless_smoke_test.go`、`teamwork_plugin_assembly_headless_test.go`、`teamwork_worktree_lifecycle_test.go` | teamwork / 子代理装配：headless 冒烟、插件装配与 worktree 生命周期。`newTeamworkSmokeAt` / `initGitRepoAt` 是指定数据根/指定仓库根的复用入口（墙钟对照要在多进程间复用同一份 store 与 git 仓库）。 |
 | [README-tool.md](README-tool.md) | `tool_full_chain_live_test.go`、`tool_full_chain_test.go` | 工具面全链：装配基座与上下文读工具、工具记录写路径。 |
-| [README-permission.md](README-permission.md) | `permission_config_test.go`、`permission_employee_panel_test.go` | 权限门与审批桥：配置叠加、员工面板、真 API 权限冒烟。 |
+| [README-permission.md](README-permission.md) | `permission_config_test.go` | 权限门与审批桥：配置叠加、被委派面结构化拒绝、真 API 权限冒烟。 |
 | [README-release.md](README-release.md) | `boot_prompt_test.go`、`boot_seed_test.go`、`build_layout_test.go`、`four_artifact_build_test.go`、`icon_resource_test.go`、`release_test.go` | 发布与交付契约：版本号、默认档位、构建布局、split exe 启动项、图标资源、快照校验与启动种子。 |
 | [README-probe.md](README-probe.md) | `headless_restore_prefix_probe_test.go`、`job_migration_residue_test.go` | 一次性探针：headless 恢复前缀顺序与作业迁移残留（现场取证用，保持可复跑）。 |
 

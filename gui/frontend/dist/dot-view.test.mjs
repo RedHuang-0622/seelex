@@ -1,0 +1,227 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotPointers, renderDotTaskStrip, renderDots } from "./dot-view.js";
+
+// dot-view.test.mjs —— Dot（masteragent）渲染件的纯函数用例（与 scheduled-tasks-view.test.mjs 同款）。
+
+test("renderDots 空表给出引导文案", () => {
+  const html = renderDots([], 8);
+  assert.ok(html.includes("还没有 masteragent"));
+});
+
+test("renderDots 展示名遮蔽 id + 运行态徽标（防裸 id 回归）", () => {
+  const html = renderDots([{
+    id: "dot-abcdef1234567890",
+    name: "atlas",
+    plugin: "atlas",
+    project: "p-ops",
+    status: "bound",
+    channel: { platform: "telegram", chat_id: "42", title: "值班群" },
+    master_session_ref: { kind: "main", session_id: "s-master-1234567890" },
+    master_state: { state: "active", busy_reasons: ["subsession_alive"], subsessions: 2 }
+  }], 8);
+  // 防裸 id 约束的是**展示文本**：id 只允许出现在 data-* 属性（事件委托的
+  // 机器可读键），title/sub 行必须是展示名；master 会话 id 走 data-dot-open。
+  assert.ok(!html.includes(`<div class="dot-row-title">dot-abcdef`), "标题行不得裸 id");
+  assert.ok(!html.includes(">dot-abcdef1234567890<"), "可见文本不得裸 id");
+  assert.ok(!html.includes(">s-master-1234567890<"), "master 会话 id 不进可见文本");
+  assert.ok(html.includes('data-dot-id="dot-abcdef1234567890"'), "动作键保留机器 id");
+  assert.ok(html.includes('data-dot-open="s-master-1234567890"'), "行跳转键保留 master 会话 id");
+  assert.ok(html.includes("atlas"));
+  assert.ok(html.includes("已绑定"), "绑定状态徽标");
+  assert.ok(html.includes("运行中"), "master 运行态徽标");
+  assert.ok(html.includes("worker 在跑"), "busy 理由展示");
+  assert.ok(html.includes("身份包 atlas"));
+  assert.ok(html.includes("telegram:42（值班群）"));
+  assert.ok(html.includes("1/8"), "预算读数");
+});
+
+test("renderDots 按项目分组（用户语义），空项目归未分组", () => {
+  const html = renderDots([
+    { id: "d1", name: "atlas", project: "ops", status: "unbound" },
+    { id: "d2", name: "scout", project: "ops", status: "unbound" },
+    { id: "d3", name: "nomad", status: "unbound" }
+  ], 8);
+  const groupTitles = [...html.matchAll(/<div class="dot-group-title[^"]*">([^<]*)<\/div>/g)].map(m => m[1]);
+  assert.deepEqual(groupTitles, ["ops", "未分组"], "分组标题按项目，空 = 未分组");
+  const atlasAt = html.indexOf('data-dot-id="d1"');
+  const scoutAt = html.indexOf('data-dot-id="d2"');
+  const nomadAt = html.indexOf('data-dot-id="d3"');
+  assert.ok(atlasAt < scoutAt && scoutAt < nomadAt, "同组行相邻，组间按序");
+});
+
+test("renderDots 选中态与行跳转键（工作台）", () => {
+  const bound = {
+    id: "d1", name: "atlas", status: "bound",
+    master_session_ref: { kind: "main", session_id: "s-master-1" }
+  };
+  assert.ok(renderDots([bound], 8, "d1").includes("dot-row is-selected"), "选中行带 is-selected");
+  assert.ok(!renderDots([bound], 8, "d2").includes("dot-row is-selected"), "未选中不带");
+});
+
+test("renderDotTaskStrip 进程行：状态徽标 + hover 详情 + 跳转键（防裸 id）", () => {
+  const html = renderDotTaskStrip({
+    dot: { id: "d1", name: "atlas", status: "bound", master_session_ref: { session_id: "s-master-1" } },
+    master: { state: "active", busy_reasons: ["subsession_alive"], subsessions: 1 },
+    board: {
+      session_id: "s-master-1",
+      work_items: [{
+        id: "wi-1", name: "重构分片", role: "impl", status: "running", live: true,
+        session_id: "s-wi-9", worktree: "wt/impl-9", gate: "等验收", next: "team_accept",
+        note: "进行到一半", started_at: 1763653200
+      }],
+      members: [{ role: "impl", status: "running", worktree: "wt/impl-9", current_session_id: "s-wi-9", current_work_item: "重构分片", queue: ["收尾"] }],
+      jobs: [{ handle: "j-1", title: "impl 回合", state: "running", role: "emp_impl" }]
+    }
+  });
+  assert.ok(html.includes("masteragent atlas"), "master 头行");
+  assert.ok(html.includes("运行中"), "master 状态词表");
+  assert.ok(html.includes("worker 在跑"), "busy 展示");
+  assert.ok(html.includes('data-jump-session="s-master-1"'), "master 会话跳转键");
+  assert.ok(html.includes('data-jump-session="s-wi-9"'), "任务会话跳转键（work item + member 各一）");
+  assert.ok(html.includes("重构分片"), "任务名");
+  assert.ok(html.includes("进行中"), "任务状态词表（权威直陈）");
+  assert.ok(html.includes("●"), "live 标记");
+  assert.ok(html.includes("worktree wt/impl-9"), "hover 上下文：worktree");
+  assert.ok(html.includes("卡点 等验收"), "hover 上下文：gate");
+  assert.ok(html.includes("干活中"), "worker 段状态");
+  assert.ok(html.includes("impl 回合"), "作业段");
+  assert.ok(!html.includes(">s-wi-9<"), "会话 id 不进可见文本");
+  // 无会话引用的行不挂跳转键（没得跳就不要装能跳）。
+  const bare = renderDotTaskStrip({ board: { work_items: [{ id: "wi-2", name: "未派发", status: "pending" }] } });
+  assert.ok(!bare.includes("data-jump-session"), "无会话引用不挂跳转键");
+  assert.ok(bare.includes("待派发"), "pending 词表");
+});
+
+test("renderDotTaskStrip 当前查看的会话行高亮（跳进去之后仍知道自己在哪）", () => {
+  const payload = {
+    board: { work_items: [{ id: "wi-1", name: "重构分片", status: "running", session_id: "s-wi-9" }] }
+  };
+  assert.ok(renderDotTaskStrip(payload, "s-wi-9").includes("dot-task-row is-current"), "当前会话行带 is-current");
+  assert.ok(!renderDotTaskStrip(payload, "s-other").includes("is-current"), "别的会话不高亮");
+});
+
+test("renderDotTaskStrip 空看板与错误面如实显示", () => {
+  const empty = renderDotTaskStrip({ dot: { name: "atlas" }, master: { state: "idle" }, board: { session_id: "s-master-1" } });
+  assert.ok(empty.includes("当前没有派发的任务"), "空态引导");
+  const error = renderDotTaskStrip({ dot: { name: "atlas" }, master: { state: "idle" }, board_error: "宿主未起" });
+  assert.ok(error.includes("任务进程读不到"), "错误面");
+  assert.ok(error.includes("宿主未起"), "原因原文");
+});
+
+test("renderDotBoard 权威状态直陈（不分组、不造判据）", () => {
+  const html = renderDotBoard({
+    dot: { id: "d1", name: "atlas", status: "bound" },
+    master: { state: "active", busy_reasons: ["turn_active"], subsessions: 1 },
+    board: {
+      session_id: "s-master",
+      work_items: [{ id: "wi-1", name: "重构分片", role: "impl", status: "running", live: true, note: "进行到一半" }],
+      milestones: [{ id: "m-1", content: "首版分片落地", status: "open" }],
+      jobs: [{ id: "j-1", title: "impl 回合", kind: "worker" }],
+      scheduled_tasks: [{ id: "t-1", title: "每日巡检" }]
+    }
+  });
+  assert.ok(html.includes("master：运行中"), "状态词表展示");
+  assert.ok(html.includes("回合进行中"), "busy 展示");
+  assert.ok(html.includes("进行中"), "权威状态直陈");
+  assert.ok(html.includes("重构分片"), "任务名");
+  assert.ok(html.includes("●"), "live 标记");
+  assert.ok(html.includes("首版分片落地"), "里程碑");
+  assert.ok(html.includes("impl 回合"), "作业");
+  assert.ok(html.includes("每日巡检"), "定时任务");
+});
+
+test("renderDotBoard 缺数据如实显示（不编造看板）", () => {
+  const html = renderDotBoard({ dot: { id: "d1", name: "scout", status: "bound" }, board_error: "宿主未起" });
+  assert.ok(html.includes("看板读不到"), "错误面");
+  assert.ok(html.includes("宿主未起"), "原因原文");
+});
+
+test("renderDots 转义 HTML（注入面）", () => {
+  const html = renderDots([{ id: "x", name: '<img src=x onerror=alert(1)>', status: "unbound" }], 8);
+  assert.ok(!html.includes("<img"), "名字必须转义");
+  assert.ok(html.includes("&lt;img"));
+});
+
+test("renderDots unbound 行给启动/删除动作，不给停止", () => {
+  const html = renderDots([{ id: "d1", name: "scout", status: "unbound" }], 8);
+  assert.ok(html.includes('data-dot-action="start"'));
+  assert.ok(html.includes('data-dot-action="delete"'));
+  assert.ok(!html.includes('data-dot-action="stop"'));
+});
+
+test("buildDotCreateSpec / buildDotBindSpec 是表单 → 入参的唯一形状", () => {
+  assert.deepEqual(buildDotCreateSpec({ name: " atlas ", plugin: " atlas ", project: " p1 " }),
+    { name: "atlas", plugin: "atlas", projectID: "p1" });
+  assert.deepEqual(buildDotBindSpec({ id: "d1", platform: "", chatID: " 42 ", title: " 值班 " }),
+    { id: "d1", platform: "telegram", chatID: "42", title: "值班" });
+});
+
+test("状态与渠道词表兜底（未知值如实显示，不猜）", () => {
+  assert.equal(dotStatusView({ status: "paused" }), "paused");
+  assert.equal(dotChannelView({}), "未绑定渠道");
+  assert.equal(dotMasterView({}), "—");
+});
+
+test("renderDotPointers 客场地删除动作置灰，主场可删除，防裸 id（v29 T4）", () => {
+  const empty = renderDotPointers([], "dot-a");
+  assert.ok(empty.includes("暂无受管辖的任务会话指针"));
+
+  const html = renderDotPointers([
+    {
+      id: "ptr-1111",
+      session_id: "sess-owner-1234567890",
+      owner: "dot-a",
+      grants: { "dot-b": ["continue", "end"] },
+      state: "active",
+      role: "owner"
+    },
+    {
+      id: "ptr-2222",
+      session_id: "sess-guest-9876543210",
+      owner: "dot-x",
+      grants: { "dot-a": ["continue", "end"] },
+      state: "active",
+      role: "guest"
+    }
+  ], "dot-a");
+
+  assert.ok(html.includes("主场"), "owner 角色徽标");
+  assert.ok(html.includes("客场"), "guest 角色徽标");
+  assert.ok(html.includes("已分享 1"), "分享计数徽标");
+  assert.ok(html.includes('disabled title="客场地不能删除会话"'), "客场地删除按钮必须置灰");
+  assert.ok(!html.includes(">sess-owner-1234567890<"), "会话 id 不得裸露");
+  assert.ok(!html.includes(">sess-guest-9876543210<"), "客场会话 id 不得裸露");
+  assert.ok(html.includes('<svg class="icon"'), "动作必须使用 SVG 图标");
+  assert.ok(!/[⏹▶📋🔗🗑⚙⏰⚠]/u.test(html), "不得出现 emoji 动作图标");
+});
+
+test("dot-view 全部渲染面使用 SVG 图标，零 emoji", () => {
+  const emojiRe = /[⏹▶📋🔗🗑⚙⏰⚠]/u;
+  const dotsHtml = renderDots([
+    { id: "d1", name: "atlas", status: "bound", master_session_ref: { session_id: "s-1" } },
+    { id: "d2", name: "scout", status: "unbound" }
+  ], 8);
+  const boardHtml = renderDotBoard({
+    dot: { id: "d1", name: "atlas", status: "bound" },
+    board: {
+      work_items: [{ id: "w1", name: "t", status: "running" }],
+      milestones: [{ id: "m1", content: "ms" }],
+      jobs: [{ id: "j1", title: "job" }],
+      scheduled_tasks: [{ id: "s1", title: "cron" }]
+    }
+  });
+  const stripHtml = renderDotTaskStrip({
+    dot: { id: "d1", name: "atlas", master_session_ref: { session_id: "s-1" } },
+    master: { state: "active" },
+    board: {
+      work_items: [{ id: "w1", name: "t", status: "running", interrupted: true }],
+      jobs: [{ handle: "j1", title: "job", state: "running" }],
+      scheduled_tasks: [{ id: "s1", title: "cron" }]
+    }
+  });
+  for (const html of [dotsHtml, boardHtml, stripHtml]) {
+    assert.ok(html.includes('<svg class="icon"'), "必须渲染 SVG icon");
+    assert.ok(!emojiRe.test(html), "渲染输出不得含 emoji");
+  }
+});

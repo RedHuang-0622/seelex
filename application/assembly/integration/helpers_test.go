@@ -12,6 +12,7 @@ import (
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	inputrouter "github.com/RedHuang-0622/seelex/backend/engine/input"
 	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
+	limitpolicy "github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	reviewtool "github.com/RedHuang-0622/seelex/backend/tool/review"
 	"github.com/RedHuang-0622/seelex/contract"
@@ -157,6 +158,8 @@ func testExternalPorts() assembly.ExternalPorts {
 			})
 		},
 		RoleSessions: host.NewRoleSessionsFactory(),
+		// 与组合根同一份注入：旧档位值经判据包的唯一映射折成四模式。
+		PermissionLegacyProfile: limitpolicy.ProfileForLegacyTier,
 		TeamworkBoardReader: func(runtime contract.RuntimePort) applicationexecution.BoardReader {
 			return teamwork.NewBoardReader(runtime)
 		},

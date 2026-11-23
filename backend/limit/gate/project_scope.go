@@ -21,8 +21,12 @@ import (
 // 围栏（withinRoot）原样生效；来源未注册时维持 fail-closed（旧行为）。回退根
 // 由装配层指向数据根旁的沙箱目录（绝不指向会话存储/进程 CWD）。
 type ProjectScope struct {
-	mu              sync.RWMutex
-	roots           map[string]scopeRoot
+	mu    sync.RWMutex
+	roots map[string]scopeRoot
+	// revisions 是每个会话键的**绑定版本号**（2026-11-20 沙箱改造 M-C：审批绑定
+	// 的审计锚）。BindFor 每次成功绑定/rebind 自增（切项目 = 新版本）；执行审计
+	// 记录"这次跑在哪个版本的工作区上"，换项目/重绑后旧事实可追溯到旧版本。
+	revisions       map[string]uint64
 	unboundFallback func(sessionKey string) (string, error)
 }
 
@@ -36,7 +40,9 @@ type scopeRoot struct {
 // DefaultScopeKey 是进程默认根（当前视图会话）的会话键。
 const DefaultScopeKey = ""
 
-func NewProjectScope() *ProjectScope { return &ProjectScope{roots: make(map[string]scopeRoot)} }
+func NewProjectScope() *ProjectScope {
+	return &ProjectScope{roots: make(map[string]scopeRoot), revisions: make(map[string]uint64)}
+}
 
 // SetUnboundFallback 注册"未绑定会话"的回退根来源（装配层一次性调用）。来源返回
 // 该会话的沙箱工作目录（调用方负责创建），ProjectScope 惰性 BindFor 缓存。
@@ -79,9 +85,24 @@ func (scope *ProjectScope) BindFor(sessionKey, rootPath string) error {
 	if scope.roots == nil {
 		scope.roots = make(map[string]scopeRoot)
 	}
+	if scope.revisions == nil {
+		scope.revisions = make(map[string]uint64)
+	}
 	scope.roots[sessionKey] = resolved
+	scope.revisions[sessionKey]++
 	scope.mu.Unlock()
 	return nil
+}
+
+// RevisionFor 返回指定会话键的绑定版本号（未绑定 = 0）。每次 BindFor（含切项目
+// 的重绑）自增；它是执行审计"这次跑在哪个版本的工作区上"的锚（M-C）。
+func (scope *ProjectScope) RevisionFor(sessionKey string) uint64 {
+	if scope == nil {
+		return 0
+	}
+	scope.mu.RLock()
+	defer scope.mu.RUnlock()
+	return scope.revisions[sessionKey]
 }
 
 func (scope *ProjectScope) Unbind() {
@@ -95,6 +116,8 @@ func (scope *ProjectScope) UnbindFor(sessionKey string) {
 	if scope.roots != nil {
 		delete(scope.roots, sessionKey)
 	}
+	// 版本号**不删除**：解绑/重绑是同一会话键上的版本演进，旧审计仍要能对上
+	// "第几版"（清零会让"换项目前后"在审计里长得一样）。
 	scope.mu.Unlock()
 }
 
@@ -165,6 +188,10 @@ func (scope *ProjectScope) ResolveRead(path string) (string, error) {
 }
 
 // ResolveReadFor 在指定会话键的项目根内解析读路径。
+//
+// 逐段 reparse 检测（2026-11-21 junction 修复）：EvalSymlinks 在 Windows 上不解析
+// junction（mount point），读路径过去只是被 EvalSymlinks 的解析错误"歪打正着"拦下；
+// 现在读/写共用同一份逐段检测，junction 的拦截理由与 symlink 一致（形态不一致 = 逃逸面）。
 func (scope *ProjectScope) ResolveReadFor(sessionKey, path string) (string, error) {
 	root, realRoot, err := scope.rootsFor(sessionKey)
 	if err != nil {
@@ -172,6 +199,9 @@ func (scope *ProjectScope) ResolveReadFor(sessionKey, path string) (string, erro
 	}
 	candidate, err := resolveInside(root, path)
 	if err != nil {
+		return "", err
+	}
+	if err := checkNoReparseSegments(root, candidate); err != nil {
 		return "", err
 	}
 	realPath, err := filepath.EvalSymlinks(candidate)
@@ -192,6 +222,10 @@ func (scope *ProjectScope) ResolveWrite(path string) (string, error) {
 }
 
 // ResolveWriteFor 在指定会话键的项目根内解析写路径（语义同 ResolveWrite）。
+//
+// 逐段 reparse 检测（2026-11-21 junction 修复）先于祖先解析：EvalSymlinks 不解析
+// junction，过去"最近存在祖先 = junction 本身"会原样通过 withinRoot——工具可经
+// junction 写越界文件（红测 project_scope_junction_test.go 抓到）。
 func (scope *ProjectScope) ResolveWriteFor(sessionKey, path string) (string, error) {
 	root, realRoot, err := scope.rootsFor(sessionKey)
 	if err != nil {
@@ -199,6 +233,9 @@ func (scope *ProjectScope) ResolveWriteFor(sessionKey, path string) (string, err
 	}
 	candidate, err := resolveInside(root, path)
 	if err != nil {
+		return "", err
+	}
+	if err := checkNoReparseSegments(root, candidate); err != nil {
 		return "", err
 	}
 	ancestor := candidate
@@ -288,6 +325,56 @@ func resolveInside(root, rawPath string) (string, error) {
 		return "", fmt.Errorf("project scope: path %q is outside the bound project", rawPath)
 	}
 	return absPath, nil
+}
+
+// checkNoReparseSegments 逐段检测 root→candidate 路径上**已存在**的段是否为
+// reparse point（symlink / junction / 挂载点）。这是 junction 拦截的**唯一判据**：
+//
+//	Windows 的 junction 在 os.Lstat 里既不是目录也不带 ModeSymlink（Go 不展开
+//	mount point），所以"Lstat 与 Stat 的形态不一致"才是可靠识别——Lstat 不跟随、
+//	Stat 跟随，对 junction：Lstat.IsDir=false 而 Stat.IsDir=true；对目录 symlink
+//	同样成立；普通文件/目录两者一致。
+//
+// 不存在的段直接放行（写路径允许创建缺失父目录；新段成为 reparse point 的窗口
+// 由"写前终件守卫"（backend/tool/io/fs）与下一次路径解析兜住——TOCTOU 全窗消除
+// 需要 handle 级 openat/O_NOFOLLOW 链路，登记为 plan 步骤 7 的余项）。
+func checkNoReparseSegments(root, candidate string) error {
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return fmt.Errorf("project scope: relate %q: %w", candidate, err)
+	}
+	if rel == "." {
+		return nil
+	}
+	current := root
+	for _, segment := range strings.Split(filepath.ToSlash(rel), "/") {
+		if segment == "" || segment == "." {
+			continue
+		}
+		current = filepath.Join(current, segment)
+		linkInfo, linkErr := os.Lstat(current)
+		if os.IsNotExist(linkErr) {
+			return nil // 后段不存在：写路径允许创建缺失父目录，检测到此为止。
+		}
+		if linkErr != nil {
+			return fmt.Errorf("project scope: inspect %q: %w", current, linkErr)
+		}
+		if linkInfo.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return fmt.Errorf("project scope: path %q crosses a symlink at %q", candidate, current)
+		}
+		targetInfo, targetErr := os.Stat(current)
+		if os.IsNotExist(targetErr) {
+			// Lstat 在而 Stat 不在 = 悬空链接：跟随失败本身就是要拒绝的逃逸面。
+			return fmt.Errorf("project scope: path %q crosses a dangling link at %q", candidate, current)
+		}
+		if targetErr != nil {
+			return fmt.Errorf("project scope: inspect %q: %w", current, targetErr)
+		}
+		if linkInfo.IsDir() != targetInfo.IsDir() {
+			return fmt.Errorf("project scope: path %q crosses a reparse point at %q", candidate, current)
+		}
+	}
+	return nil
 }
 
 func withinRoot(root, candidate string) bool {

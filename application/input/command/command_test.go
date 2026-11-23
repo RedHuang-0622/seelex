@@ -128,9 +128,10 @@ func TestMutationCommandsKeepSessionAndPolicyBoundaries(t *testing.T) {
 				switchedEffort++
 				return nil
 			},
-			Permission:      func() string { return "auto" },
-			PermissionTiers: func() []dto.PermissionTierInfo { return dto.PermissionTiers() },
-			SetPermission:   func(string) (string, error) { return "manual", nil },
+			Permission:         func() string { return "auto_high" },
+			PermissionProfiles: func() []dto.PermissionProfileInfo { return dto.PermissionProfiles() },
+			// 旧档位输入 manual → 折算成 confirm；回执必须报出折算。
+			SetPermission: func(string) (string, string, error) { return "confirm", "manual", nil },
 		},
 	})
 	if err := application.RegisterMutations(); err != nil {
@@ -151,8 +152,9 @@ func TestMutationCommandsKeepSessionAndPolicyBoundaries(t *testing.T) {
 	if result, err := registry.commands["effort"].Execute(context.Background(), []string{"MAX"}); err != nil || switchedEffort != 1 || !strings.Contains(result.Notice, "max") {
 		t.Fatalf("effort = %+v err=%v calls=%d", result, err, switchedEffort)
 	}
-	if result, err := registry.commands["permission"].Execute(context.Background(), []string{"manual"}); err != nil || !strings.Contains(result.Notice, "manual") {
-		t.Fatalf("permission = %+v err=%v", result, err)
+	if result, err := registry.commands["permission"].Execute(context.Background(), []string{"manual"}); err != nil ||
+		!strings.Contains(result.Notice, "manual") || !strings.Contains(result.Notice, "折算") {
+		t.Fatalf("permission = %+v err=%v（旧档位回执必须报告折算）", result, err)
 	}
 	if result, err := registry.commands["compact"].Execute(context.Background(), nil); err != nil || result.Notice != "compacted" {
 		t.Fatalf("compact = %+v err=%v", result, err)

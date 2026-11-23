@@ -54,7 +54,6 @@ type (
 	SessionPlanFrame           = protocol.SessionPlanFrame
 	SessionRecord              = protocol.SessionRecord
 	SessionRuntime             = protocol.SessionRuntime
-	SessionSSHInfo             = protocol.SessionSSHInfo
 	SessionSnapshot            = protocol.SessionSnapshot
 	SessionState               = protocol.SessionState
 	SessionStatus              = protocol.SessionStatus
@@ -90,11 +89,8 @@ type (
 	WorkTracePoint             = protocol.WorkTracePoint
 	WorkspaceConnection        = protocol.WorkspaceConnection
 	WorkspaceConnectionChange  = protocol.WorkspaceConnectionChange
-	WorkspaceEnvironmentChange = protocol.WorkspaceEnvironmentChange
-	WorkspaceEnvironmentInfo   = protocol.WorkspaceEnvironmentInfo
 	WorkspaceGitInfo           = protocol.WorkspaceGitInfo
 	WorkspaceInfo              = protocol.WorkspaceInfo
-	WorkspaceSSHInfo           = protocol.WorkspaceSSHInfo
 )
 
 const (

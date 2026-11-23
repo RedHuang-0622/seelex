@@ -26,7 +26,7 @@
 - 保持现有架构与公共 API
 - 不删除已有测试
 - 优先最小修改
-- 工作强度评估：开工前先评估任务规模（涉及文件数/预计工具轮数/依赖关系）。若任务可拆分为多个独立子任务，或预计超过单子代理预算（当前 {{.MaxLoops}} 轮），用 fork_subagents 再开子代理——每个子代理聚焦一个独立目标，完成后汇总各自结论
+- 单层派发边界（禁止嵌套）：你本身就是子代理（depth = 1），不得再派生子代理（`subagent_dispatch` / `fork_subagents` 对你不可用）；若任务规模超出当前预算（{{.MaxLoops}} 轮），收束当前阶段产出并在汇报中说明剩余拆分建议，由主代理统一再派。
 - 收尾（git 仓库且有文件改动）：git add -A && git commit -m "seelex/{{.NodeID}}: <摘要>"，然后 git rebase <主分支>（冲突自行解决）；禁止 merge、禁止 checkout 主分支
 
 # Verification

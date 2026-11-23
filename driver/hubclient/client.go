@@ -452,16 +452,17 @@ func (c *Client) ListSessions(ctx context.Context) ([]port.SessionSummary, error
 
 // StartTurn 投一条输入（`turn.on`）；回执只表示受理（D16）。
 func (c *Client) StartTurn(ctx context.Context, request port.TurnRequest) (port.TurnReceipt, error) {
-	params := struct {
-		SessionID   string `json:"session_id"`
-		ClientMsgID string `json:"client_msg_id,omitempty"`
-		Input       struct {
-			Text        string   `json:"text"`
-			Attachments []string `json:"attachments,omitempty"`
-		} `json:"input"`
-	}{SessionID: request.SessionID, ClientMsgID: request.ClientMsgID}
-	params.Input.Text = request.Text
-	params.Input.Attachments = request.Attachments
+	// Input 形状用契约真身（v26 C-1）：Dot 渠道段随 HostInput 过界，这里不复制
+	// 第二份字段表（形状漂移的惯犯就是这类逐字段手抄）。
+	params := contracthub.TurnOnParams{
+		SessionID:   request.SessionID,
+		ClientMsgID: request.ClientMsgID,
+		Input: contracthub.HostInput{
+			Text:        request.Text,
+			Attachments: request.Attachments,
+			Dot:         request.Dot,
+		},
+	}
 	// turn.on 可能触发"先唤醒 sessiond 再投递"（hostlink 对宿主不在的会话先 Wake）：
 	// 板侧 waitBind 预算 20s > 缺省 CallTimeout 15s——按缺省走必然在唤醒完成前超时。
 	// 走唤醒预算，理由与 session.resume / session.delete / session.archive 同一。

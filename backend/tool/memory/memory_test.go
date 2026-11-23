@@ -108,9 +108,9 @@ func TestEveryScopeSchemaListsBothScopes(t *testing.T) {
 			t.Fatalf("%s 没有 scope 参数", name)
 		}
 		values, ok := scope["enum"].([]string)
-		if !ok || len(values) != 2 ||
-			values[0] != storememory.ScopeProject || values[1] != storememory.ScopeGlobal {
-			t.Fatalf("%s 的 scope enum = %v, want [project global]", name, scope["enum"])
+		if !ok || len(values) != 3 ||
+			values[0] != storememory.ScopeProject || values[1] != storememory.ScopeGlobal || values[2] != storememory.ScopeDot {
+			t.Fatalf("%s 的 scope enum = %v, want [project global dot]", name, scope["enum"])
 		}
 	}
 }

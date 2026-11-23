@@ -58,25 +58,50 @@ package workunit
 
 import (
 	"context"
+	"strings"
 
 	"github.com/RedHuang-0622/Seele/jobs"
 )
 
+// Persistence describes how a subagent's session and workspace lifecycle are
+// managed: ephemeral (released on finish) or bound (attached to a WorkItem).
+type Persistence string
+
+const (
+	PersistenceEphemeral Persistence = "ephemeral"
+	PersistenceBound     Persistence = "bound"
+)
+
 // Kind 标记一个工作单元属于哪一层。它是描述性的（日志、审计、看板，以及恢复说明的前缀族
-// 见 RecoveryNote），**不是**实现里的分支判据：实现若出现 `if kind == KindTeammate` 这类
+// 见 RecoveryNote），**不是**实现里的分支判据：实现若出现 `if kind == ...` 这类
 // 判断，说明契约没抽对。注意 `KindJob` 是**基线标注**：job 层不实现 Unit（见包注释）。
 type Kind string
 
 const (
 	// KindJob 是 job 层：只有后台运行与结果回传，没有现场、没有持久会话。
 	KindJob Kind = "job"
-	// KindSubagent 是 subagent 层：一件活一套 worktree 现场 + 一个自己的异步会话，
-	// 跑完即清（现场临时）。
+	// KindSubagent 是唯一执行单元层：一件活一套现场 + 一个自己的异步会话；
+	// 临时派发用 PersistenceEphemeral，WorkItem 托管用 PersistenceBound。
 	KindSubagent Kind = "subagent"
-	// KindTeammate 是 teammate 层：在 subagent 之上增装配与 leader 调度；现场与会话
-	// 归 team 托管，team_close 才真正结束与删除。
+	// Deprecated: legacy decode-only compatibility constant; removed in M8.
+	// Use KindSubagent + PersistenceBound instead.
 	KindTeammate Kind = "teammate"
 )
+
+// NormalizeKind normalizes a raw kind string into the canonical (Kind, Persistence)
+// pair. Legacy "teammate" decodes to (KindSubagent, PersistenceBound).
+func NormalizeKind(raw string) (Kind, Persistence, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case string(KindJob):
+		return KindJob, "", true
+	case string(KindSubagent):
+		return KindSubagent, PersistenceEphemeral, true
+	case string(KindTeammate):
+		return KindSubagent, PersistenceBound, true
+	default:
+		return "", "", false
+	}
+}
 
 // Scene 是一个工作单元的现场：worktree 指派名 + 会话号 + 归属。
 //

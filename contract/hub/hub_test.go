@@ -342,8 +342,10 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			"media.attach", "media.resolve", "media.read",
 			"work_item.board", "work_item.write",
 			"schedule.list", "schedule.edit",
+			"dot.list", "dot.edit",
+			"dot.session.list", "dot.session.continue", "dot.session.end", "dot.session.delete",
+			"dot.share", "dot.revoke",
 			"account.details", "account.upsert", "account.delete", "account.window",
-			"ssh.user_spaces", "ssh.set",
 			"session.fork", "session.delete", "session.archive", "session.meta",
 		},
 		hub.DirectionBoardToDriver: {
@@ -383,8 +385,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 88 {
-		t.Fatalf("方法总数 = %d，期望 88（v23 新增 session.attach；v24 只加可选参数 no_wake；v25 新增 execution.subagent_detail）", len(seen))
+	if len(seen) != 94 {
+		t.Fatalf("方法总数 = %d，期望 94（v29 新增 6 个 dot.session.* / dot.share / dot.revoke）", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")

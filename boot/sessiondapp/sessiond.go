@@ -43,8 +43,9 @@ type SessiondOptions struct {
 	Version          string // internal/buildinfo.Version（ldflags 注入）
 	Role             string // session|subsession，缺省 session
 	ParentUPID       string // subsession 必填
-	Kind             string // subagent|teammate，缺省 subagent
-	RoleName         string // teammate 的角色名（权限与提示词都按它落地；spec 里有则以 spec 为准）
+	Kind             string // subagent（兼容旧值 teammate 一版，内部归一为 subagent + bound）
+	Persistence      string // ephemeral|bound（缺省 ephemeral；旧 --kind=teammate 归一为 bound）
+	RoleName         string // subagent 角色名（权限与提示词都按它落地；spec 里有则以 spec 为准）
 	Plugins          []string
 	SystemPromptFile string
 	SystemPrompt     string // 仅调试
@@ -115,6 +116,9 @@ func RunSessiond(opts SessiondOptions) (*SessiondApp, error) {
 
 // mergeTeammateWiring 把 spec 带下来的事实补进参数（**只补空**：单体 flag 的出现
 // 已经由 resolveTeammateWiring 记成"被忽略"，这里不做第二套优先级）。
+//
+// RoleName 只对 subsession 合并：master 的 role_name 是 Dot 展示名（回显走 spec
+// 那一份），合并进 opts 会被 normalizeSessiond 的 session 旗标检查误拒。
 func mergeTeammateWiring(opts SessiondOptions, wiring TeammateWiring) SessiondOptions {
 	if !wiring.FromSpec {
 		return opts
@@ -125,7 +129,7 @@ func mergeTeammateWiring(opts SessiondOptions, wiring TeammateWiring) SessiondOp
 	if strings.TrimSpace(opts.SessionID) == "" {
 		opts.SessionID = wiring.Execution.SessionID
 	}
-	if strings.TrimSpace(opts.RoleName) == "" {
+	if strings.TrimSpace(opts.RoleName) == "" && !wiring.IsMaster() {
 		opts.RoleName = wiring.RoleName
 	}
 	return opts
@@ -237,7 +241,25 @@ func (a *SessiondApp) Serve() error {
 			Wiring:  a.wiring,
 			Runtime: assembly.Runtime,
 		}
-		firstEvent = a.wiring.firstEventPayload()
+		firstEvent = a.wiring.firstEventPayload(SessiondRoleSubsession, SessiondKindTeammate)
+	}
+	// Dot master 装配面（v26 C-5）：身份包与员工同机制（applyTeammateWiring 一份），
+	// 差异只在回合执行器——master 是 root 主体，只带能力轴（MasterTurnRunner）。
+	if a.wiring.IsMaster() {
+		if err := a.applyTeammateWiring(assembly); err != nil {
+			record.finish(err)
+			_ = a.Shutdown()
+			return err
+		}
+		turn = &MasterTurnRunner{
+			Inner:   hostTurnRunner(assembly),
+			Plugins: append([]string(nil), a.wiring.Plugins...),
+			Runtime: assembly.Runtime,
+		}
+		firstEvent = a.wiring.firstEventPayload(SessiondRoleSession, "dot")
+		// master 专属工具面（im_send / media_parse）：装在身份装配之后——
+		// 面即身份，非 master 的宿主不带这两个工具（K-0：未注册即不可路由）。
+		a.registerDotTools(assembly)
 	}
 	// 身份轴（wi-m2-progress-producer）：subsession 的每个回合都要能被板上看到
 	// "这一步在干什么"。标记打在**执行器最外层**，覆盖 teammate 与裸装配两种
@@ -265,7 +287,10 @@ func (a *SessiondApp) Serve() error {
 		PipePath: a.opts.PipePath, StateDir: a.opts.StateDir,
 		SessionID: a.opts.SessionID, DataRoot: dataRoot,
 		ProjectID: sessionProjectID(assembly),
-		Turn:      turn,
+		// v26 C-3：Dot master 宿主自我钉住（不进 LRU 候选）。身份来自 spec.dot
+		// ——launcher 写下的那一份，宿主只是把它翻译成 register 的 pinned 位。
+		Pinned: a.wiring.IsMaster(),
+		Turn:   turn,
 		ResolveImages: func(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerImage, error) {
 			if assembly.Runtime == nil || assembly.Runtime.ComposerMedia() == nil {
 				return nil, errors.New("会话媒体面未装配")
@@ -452,13 +477,9 @@ func subsessionLedgerOf(assembly *SessionAssembly) SubsessionRecordLedger {
 // `ledger` 是父侧读结果的坐标面（阶段 4 父侧）：给了就在 `Wait()` 之后读子进程那条记录，
 // 没给就如实报"回读未接线"。两条都不许静默。
 func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable, ledger SubsessionRecordLedger) *SubsessionSpawner {
-	if !subsessionProcessEnabled() {
-		fmt.Fprintf(a.opts.Out,
-			"子进程委派：已按 %s 关闭（显式关字面量），teammate 派活走进程内原路\n", subsessionProcessEnv)
-		return nil
-	}
+	// M2：跨进程派生是强制产品路径，不再接受 SEELEX_SUBSESSION_PROCESS=0 关回同进程。
 	if install == nil {
-		fmt.Fprintf(a.opts.ErrOut, "子进程委派：开启失败（本进程没有装配 Runtime），仍走进程内原路\n")
+		fmt.Fprintf(a.opts.ErrOut, "子进程委派：开启失败（本进程没有装配 Runtime）\n")
 		return nil
 	}
 	spawner, err := NewSubsessionSpawner(SubsessionSpawnerOptions{
@@ -471,15 +492,14 @@ func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable,
 		Out:       a.opts.Out, ErrOut: a.opts.ErrOut,
 	})
 	if err != nil {
-		// 不静默降级成"进程内"：开了开关却起不了进程，"以为已委派"的人必须看得见。
 		fmt.Fprintf(a.opts.ErrOut,
-			"子进程委派：开启失败（%s=1 但 %v），仍走进程内原路\n", subsessionProcessEnv, err)
+			"子进程委派：开启失败（%v）\n", err)
 		return nil
 	}
 	install.SetSubsessionSpawner(spawner)
 	fmt.Fprintf(a.opts.Out,
-		"子进程委派：开启（%s=1）——teammate 派活起真进程；结果回读在 Wait() 之后（%s）\n",
-		subsessionProcessEnv, subsessionReadbackFace(ledger != nil))
+		"子进程委派：强制开启——subagent 派活起真进程；结果回读在 Wait() 之后（%s）\n",
+		subsessionReadbackFace(ledger != nil))
 	return spawner
 }
 
@@ -666,7 +686,10 @@ func forwardApplicationEventKind(kind kernelevent.EventKind) bool {
 		kernelevent.EventTeamChanged,
 		kernelevent.EventTeammateToolStarted,
 		kernelevent.EventTeammateToolCompleted,
-		kernelevent.EventCompactionProgress:
+		kernelevent.EventCompactionProgress,
+		// EventDotSend（v26）：master 的 IM 发送面（im_send 工具发布、im 驱动消费）。
+		// 它是会话级事实（带 sid），但不进任何快照投影——与 team.changed 同口径。
+		kernelevent.EventDotSend:
 		return true
 	default:
 		return false
@@ -698,6 +721,7 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 	}
 	opts.Role = orDefault(strings.TrimSpace(opts.Role), SessiondRoleSession)
 	opts.Kind = orDefault(strings.TrimSpace(opts.Kind), SessiondKindSubagent)
+	opts.Persistence = strings.ToLower(strings.TrimSpace(opts.Persistence))
 	opts.ToolsPolicy = orDefault(strings.TrimSpace(opts.ToolsPolicy), ToolsPolicyReadOnly)
 	opts.ParentUPID = strings.TrimSpace(opts.ParentUPID)
 
@@ -706,6 +730,11 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 	}
 	if opts.Kind != SessiondKindSubagent && opts.Kind != SessiondKindTeammate {
 		return opts, fmt.Errorf("--kind=%q 非法：只接受 subagent|teammate", opts.Kind)
+	}
+	if opts.Persistence != "" &&
+		opts.Persistence != string(workunit.PersistenceEphemeral) &&
+		opts.Persistence != string(workunit.PersistenceBound) {
+		return opts, fmt.Errorf("--persistence=%q 非法：只接受 ephemeral|bound", opts.Persistence)
 	}
 	if opts.ToolsPolicy != ToolsPolicyReadOnly && opts.ToolsPolicy != ToolsPolicyReadWrite {
 		return opts, fmt.Errorf("--tools-policy=%q 非法：只接受 readonly|readwrite", opts.ToolsPolicy)
@@ -717,14 +746,25 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 		return opts, errors.New("--role=subsession 必须带 --parent-upid（subsession 不许无父）")
 	}
 	if opts.Role == SessiondRoleSubsession {
+		// 兼容一版旧 --kind=teammate：内部归一为 --kind=subagent --persistence=bound 并告警。
+		if opts.Kind == SessiondKindTeammate {
+			fmt.Fprintln(opts.ErrOut, "[sessiond] 警告：--kind=teammate 已废弃，已自动归一为 --kind=subagent --persistence=bound（请尽快改用新参数）")
+			opts.Kind = SessiondKindSubagent
+			if opts.Persistence == "" {
+				opts.Persistence = string(workunit.PersistenceBound)
+			}
+		}
+		if opts.Persistence == "" {
+			opts.Persistence = string(workunit.PersistenceEphemeral)
+		}
 		// 嵌套闸门（不分 kind）：已经在 subsession 里的进程不许再装一个 subsession。
 		// 判据是继承来的层数，不是自称——层数由 spawn 那一刻显式写进环境（唯一累加点）。
 		// 脏值 fail-closed：读不懂/负数按 >= 1 算（失效方向朝"少起进程"），
 		// 原值原样打进错误文案，人不至于拿着一个"拒了但不知道值是什么"的结论去猜。
 		if depth := subsessionDepth(); depth >= 1 {
 			return opts, fmt.Errorf(
-				"boot: subsession 不得再嵌套（%s=%q%s；本进程已是第 %d 层）：需要更深的分工请回父会话派生",
-				subsessionDepthEnv, subsessionDepthRaw(), subsessionDepthNote(), depth+1)
+				"%w: boot: subsession 不得再嵌套（%s=%q%s；本进程已是第 %d 层）：需要更深的分工请回父会话派生",
+				workunit.ErrNestedSubagentForbidden, subsessionDepthEnv, subsessionDepthRaw(), subsessionDepthNote(), depth+1)
 		}
 	}
 	if opts.Role == SessiondRoleSession {
@@ -734,12 +774,16 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 		if opts.Kind == SessiondKindTeammate {
 			return opts, errors.New("--kind=teammate 只用于 --role=subsession")
 		}
-		if opts.hasSubsessionWiring() {
-			return opts, errors.New("--plugin/--system-prompt*/--spec 只用于 --role=subsession")
+		if opts.Persistence != "" {
+			return opts, errors.New("--persistence 只用于 --role=subsession")
 		}
-	}
-	if len(opts.Plugins) > 0 && opts.Kind != SessiondKindTeammate {
-		return opts, errors.New("--plugin 只用于 --kind=teammate（subagent 继承宿主装配；插件也不得放宽权限）")
+		// 装配单体旗标仍然只属于 subsession。--spec 对 session 只允许 Dot master
+		// 形态（spec.dot 必填，内容校验在 resolveTeammateWiring——那里才有 spec 内容）。
+		if len(opts.Plugins) > 0 || opts.SystemPromptFile != "" || opts.SystemPrompt != "" ||
+			len(opts.PermissionGroups) > 0 || opts.ModelPolicy != "" || opts.RoleName != "" {
+			return opts, errors.New("--plugin/--system-prompt*/--permission-group/--model-policy/--role-name 只用于 --role=subsession" +
+				"（--spec 对 --role=session 只允许 Dot master 形态）")
+		}
 	}
 	if opts.SystemPrompt != "" && opts.SystemPromptFile != "" {
 		return opts, errors.New("--system-prompt 与 --system-prompt-file 互斥（生产用文件，--spec 优先于两者）")
@@ -750,11 +794,6 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 		}
 	}
 	return opts, nil
-}
-
-func (o SessiondOptions) hasSubsessionWiring() bool {
-	return len(o.Plugins) > 0 || o.SystemPromptFile != "" || o.SystemPrompt != "" ||
-		o.SpecPath != "" || len(o.PermissionGroups) > 0 || o.ModelPolicy != "" || o.RoleName != ""
 }
 
 // warn 打印那些"能用但不该在生产用"的选择（不阻断启动）。

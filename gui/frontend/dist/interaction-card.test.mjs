@@ -111,3 +111,50 @@ test("没有提案时不编卡", () => {
     assert.equal(row.value, "unknown", `空格 ${row.field} 应显示 unknown`);
   }
 });
+
+// ── 执行面徽标（2026-11-21 沙箱改造 M-D）──────────────────────────────
+
+import { executionSectionHtml, executionCardLines } from "./interaction-card.js";
+
+// execution 缺席/空对象 = 不渲染（不编一行假执行面）。
+test("execution section absent for missing execution", () => {
+  assert.equal(executionSectionHtml(null), "");
+  assert.equal(executionSectionHtml(undefined), "");
+  assert.deepEqual(executionCardLines(null), []);
+});
+
+// cwd_gate 档必须显眼地标 degraded + 原因——不许把"cwd 对了"读成"隔离了"。
+test("execution section flags degraded with reason", () => {
+  const execution = {
+    provider: "native",
+    isolation: "cwd_gate",
+    network_policy: "all",
+    degraded: true,
+    reason: "cwd_gate 策略：项目 cwd 门禁 + 凭据清洗，非 OS 级隔离（文件/网络未限制）",
+    policy_hash: "abc123",
+  };
+  const html = executionSectionHtml(execution);
+  assert.match(html, /cwd_gate/);
+  assert.match(html, /native/);
+  assert.match(html, /abc123/);
+  assert.match(html, /非完全隔离/);
+  assert.match(html, /data-degraded="true"/);
+  const lines = executionCardLines(execution);
+  assert.equal(lines.length, 3);
+  assert.match(lines[2], /非完全隔离/);
+});
+
+// strict 档不渲染 degraded 警告（provider 报了真实能力才允许 strict）。
+test("execution section omits warning when not degraded", () => {
+  const execution = {
+    provider: "appcontainer",
+    isolation: "strict",
+    network_policy: "none",
+    degraded: false,
+    policy_hash: "def456",
+  };
+  const html = executionSectionHtml(execution);
+  assert.match(html, /strict/);
+  assert.doesNotMatch(html, /非完全隔离/);
+  assert.match(html, /data-degraded="false"/);
+});

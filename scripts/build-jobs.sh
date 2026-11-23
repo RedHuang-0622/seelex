@@ -8,7 +8,7 @@
 # 而 infra/hub 或 gui/ 一动，只命中自己。表只有一张，而且是 `go list` 现算的。
 #
 # job ↔ 产物（名字与 scripts/build-dev.sh 的 parts 一致）：
-#   launcher  → dist/bin/seelex.exe           ./infra/mono（mono/seelex；全形态通用产物）
+#   launcher  → dist/bin/seelex.exe           ./infra/tui（TUI 产物；2026-11-21 mono 退役，发布链指向 infra/tui）
 #   tui       → dist/bin/seelex_tui.exe       ./infra/tui（回滚：SEELEX_TUI_BUILD_PACKAGE=.），tags=tui
 #   hub       → dist/bin/seelex-hub.exe       ./infra/hub
 #   sessiond  → dist/bin/seelex-sessiond.exe  ./infra/sessiond
@@ -128,7 +128,7 @@ go_files="$(printf '%s' "$go_files" | grep -vE '^$' || true)"
 
 # ---------------------------------------------------------------- 依赖图
 declare -A JOB_PKG=(
-  [launcher]="./infra/mono"
+  [launcher]="./infra/tui"
   [tui]="./infra/tui"
   [hub]="./infra/hub"
   [sessiond]="./infra/sessiond"
@@ -136,7 +136,7 @@ declare -A JOB_PKG=(
   [startup]="./infra/startup-launcher"
 )
 declare -A JOB_TAGS=(
-  [launcher]=""
+  [launcher]="tui"
   [tui]="tui"
   [hub]=""
   [sessiond]=""

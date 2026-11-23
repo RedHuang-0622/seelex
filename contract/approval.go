@@ -13,6 +13,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	model "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
@@ -42,6 +43,10 @@ type ApprovalRequest struct {
 	DiffPaths         []string
 	Timeout           time.Duration
 	PermissionRequest bool
+	// Execution 是本次调用的**计划执行面**摘要（2026-11-20 沙箱改造 M5）：
+	// 进程类工具经沙箱网关执行，卡片显示"批准的是命令 + 沙箱组合"。
+	// nil = 非进程类调用（或老调用方没带），读面不渲染执行面行。
+	Execution *dto.ExecutionSummary
 	// Proposal 是 HITL 十字段提案（见 contract/protocol/proposal.go 与
 	// docs/arch/hitl-control-plane.md §3.2）。nil = 这笔请求来自老调用方
 	// （TUI 夹具/进程内旧面），读面必须显式显示"提案缺失"，不许自己编一张卡；

@@ -167,8 +167,12 @@ func (fake fakeSwitches) SetFullAccess(ctx context.Context, on bool) (bool, erro
 	return fake.recorder.SetFullAccess(ctx, on)
 }
 
-func (fake fakeSwitches) SetPermissionTier(ctx context.Context, tier string) (string, error) {
-	return fake.recorder.SetPermissionTier(ctx, tier)
+func (fake fakeSwitches) SetPermissionProfile(ctx context.Context, profile string) (string, error) {
+	return fake.recorder.SetPermissionProfile(ctx, profile)
+}
+
+func (fake fakeSwitches) SetAllowDesktop(ctx context.Context, on bool) (bool, error) {
+	return fake.recorder.SetAllowDesktop(ctx, on)
 }
 
 func (fake fakeSwitches) SwitchEffort(ctx context.Context, level string) error {
@@ -316,8 +320,12 @@ type testMonoSwitches struct{ owner *policy.SwitchApplication }
 func (adapter testMonoSwitches) SetFullAccess(_ context.Context, on bool) (bool, error) {
 	return adapter.owner.SetFullAccess(on)
 }
-func (adapter testMonoSwitches) SetPermissionTier(_ context.Context, tier string) (string, error) {
-	return adapter.owner.SetPermissionTier(tier)
+func (adapter testMonoSwitches) SetPermissionProfile(_ context.Context, profile string) (string, error) {
+	effective, _, err := adapter.owner.SetPermissionProfile(profile)
+	return effective, err
+}
+func (adapter testMonoSwitches) SetAllowDesktop(_ context.Context, on bool) (bool, error) {
+	return adapter.owner.SetAllowDesktop(on)
 }
 func (adapter testMonoSwitches) SwitchEffort(_ context.Context, level string) error {
 	return adapter.owner.SwitchEffort(level)

@@ -5,11 +5,23 @@
 `backend/limit/gate` 承载项目作用域、路径门禁与命令执行隔离的安全边界：
 
 - `project_scope.go`：`ProjectScope` 项目根 containment（fail-closed，无 fallback root）。
+  **逐段 reparse 检测**（2026-11-21 junction 修复）：Windows junction 在 `os.Lstat`
+  里既不是目录也无 `ModeSymlink`、`filepath.EvalSymlinks` 不解析它——只靠
+  EvalSymlinks 的旧判据放行了"经 junction 写越界文件"（红测
+  `project_scope_junction_test.go` 抓到）。判据唯一落点 `checkNoReparseSegments`：
+  逐段比较 Lstat（不跟随）与 Stat（跟随）的**形态一致性**，不一致 = 逃逸面；
+  读/写两条解析共用。TOCTOU 余项（handle 级 O_NOFOLLOW 链路）登记在
+  docs/2026-11-20-tool-sandbox-permission/implementation-record.md。
   根按**会话键**分格：`BindFor(sessionKey, root)` / `Resolve*For(sessionKey, …)`
   让每个会话用自己的项目根（多项目并行/后台会话不借用视图会话的根）；空键
   （`DefaultScopeKey`）是进程默认根（当前视图会话），未绑定会话键回退默认根。
-- `sandbox.go`：`CommandSandbox` shell 执行隔离端口（项目 cwd 门禁 + 凭据环境清洗 +
-  超时，非 OS 级隔离）；`ScrubEnvironment`/`FileExists` 供根包命令路径复用。
+- `fsutil.go`：`FileExists`（shell/工具链探测复用）与 `IsWSLBash`（WSL 启动器识别）。
+  **`sandbox.go`（`CommandSandbox` 端口与 `ScrubEnvironment`）已于 2026-11-20 退役**：
+  该端口"只被装配保存、从未进入执行链"，执行隔离改由 `backend/limit/sandbox`
+  域包的 provider + `backend/tool/registry` 执行网关承担（见
+  `docs/2026-11-20-tool-sandbox-permission/plan.md`）；环境清洗判据下沉到
+  `sandbox.ScrubEnvironment`（schedule 直接复用），壳探测判据收拢到
+  `backend/tool/registry/shell_fact.go`。
 **`command_class.go` 已删除（2026-10-15）**：它是 `bash_read` 的服务端只读判定
 （`ClassifyCommand` / 可解释的 `ExplainCommand`）。`bash_read` 整体删除后它没有第二个
 消费者，按"不留死代码"退役。要点留在这里备查：判定的**口径**是"单条 POSIX 命令 + 首词
@@ -21,9 +33,14 @@ PowerShell 命令面 38 / 白名单外子命令 18 / 其它 7。删除它换来�
 - `command_windows.go`/`command_other.go`：`ConfigureHiddenCommand`（平台构建标签）——**合并写入** `SysProcAttr` 而不是整体赋值：`internal/winhide` 也往同一处写 `CREATE_NO_WINDOW`，谁赋值谁就把对方抹掉。
 - `process_tree_windows.go`/`process_tree_other.go`：`ProcessTree`（Windows = Job Object + `KILL_ON_JOB_CLOSE`；POSIX = 进程组 + `kill(-pgid)`）与 `ConfigureProcessTree`。**`taskkill /T` 不够**：MSYS2/Git Bash 的 fork 子 shell 不一定挂在直接父 PID 下，实测杀不掉；Job Object 不看父子关系，关句柄即整树回收。Job 建不出来时退化为按 PID 杀，由 `Degraded()` 如实报出（此时不得主张"整棵进程树已终止"）。
 
-被根包 `scoped_tools` / `runtime` / `scheduler` / `docker` / `worktree_manager` 消费；
-不反向依赖 `seelebridge` 根包；根包直接 import `security.*`（如
-`security.CommandSandbox`），不再有重导出层。
+被根包 `scoped_tools` / `runtime` / `scheduler` / `docker` / `worktree_manager` 与
+`backend/limit/sandbox`（ProcessTree 机制的复用方）消费；不反向依赖任何实现域。
+
+**2026-11-20 沙箱改造**：`ProcessTree`（Job Object / 进程组）成为沙箱 provider 的
+终止机制——native provider 与 Windows restricted provider 都经 `NewProcessTree`/
+`ConfigureProcessTree` 装配整树终止域；`Degraded()` 判据改为以**挂载事实**为准
+（`attachSucceeded`），Close 收走句柄后读数不再翻转（同步链在 Wait 之后读数，
+异步探针在终态后投影，判据必须稳定）。
 
 ## 架构图
 
@@ -35,25 +52,24 @@ flowchart TB
         DEFAULT["DefaultScopeKey：进程默认根<br/>未绑定会话键回退"]
     end
 
-    subgraph CMD["CommandSandbox：执行边界"]
-        CWD["项目 cwd 门禁"]
-        SCRUB["ScrubEnvironment：凭据环境清洗"]
-        TMO["超时"]
+    subgraph TREE["ProcessTree：整树终止域"]
+        JOB["Windows：Job Object + KILL_ON_JOB_CLOSE"]
+        PGID["POSIX：进程组 + kill(-pgid)"]
+        DEG["Degraded()：挂载事实判据（Close 后不翻转）"]
     end
 
-    TOOL["scoped_tools / Router"] --> SCOPE
-    SCOPE --> CMD
+    TOOL["sandbox provider（backend/limit/sandbox）"] --> TREE
     SCHED["scheduler / docker / worktree"] --> SCOPE
-    ROOT["seelebridge 根包"] --> SCOPE
-    ROOT --> CMD
-    NOTE["注意：CommandSandbox 不是 OS 级隔离<br/>进程一旦跑出去不受本模块约束"]
-    CMD -.-> NOTE
+    ROOT["工具域 / 装配层"] --> SCOPE
+    REG["shell_fact / docker 探测"] --> FSUTIL["fsutil.go：FileExists / IsWSLBash"]
 ```
 
-本模块给的是**物理边界**：`ProjectScope` 决定「能不能逃出项目目录」，
-`CommandSandbox` 决定「命令在什么环境、什么 cwd 下跑」。项目内「哪些操作仍需
-审批」是**策略边界**，由 `seele.yaml` 权限段经 Seele 的 permission gate 判定——
-它不在本模块，也不与 `ProjectScope` 互相替代。`PathGate`（曾在此文件里）自
+本模块给的是**物理边界**：`ProjectScope` 决定「能不能逃出项目目录」，`ProcessTree`
+决定「命令整棵树能不能被终止」。进程的执行环境与隔离边界在 `backend/limit/sandbox`
+（provider + probe + fail-closed），工具侧的统一入口在 `backend/tool/registry` 的执行
+网关；环境清洗判据在 `sandbox.ScrubEnvironment`（schedule 复用同一份）。项目内
+「哪些操作仍需审批」是**策略边界**，由 `seele.yaml` 权限段经 Seele 的 permission gate
+判定——它不在本模块，也不与 `ProjectScope` 互相替代。`PathGate`（曾在此文件里）自
 2026-10-01 起作为**无调用点的死代码**退场（见
 `docs/devlog/2026-10-01-m4-deadcode-round1.md`）。
 
@@ -142,19 +158,10 @@ go test ./backend/limit/gate -count=1
 - `func TestProjectScopeResolvesOnlyInsideBoundRoot(t *testing.T)`
 - `func TestProjectScopeRejectsSymlinkEscape(t *testing.T)`
 
-### sandbox.go
+### fsutil.go
 
-- `func NewNativeProjectCWD() CommandSandbox` — NewNativeProjectCWD 构造默认 CommandSandbox 实现（项目 cwd 门禁 + 凭据清洗）。
-- `func (s *nativeProjectCWD) Prepare(ctx context.Context, root string, command string, timeoutSec int) (*exec.Cmd, SandboxCapabilities, error)` — Prepare 构造命令：cwd = 项目根（调用方已解析 worktree/项目根）、
-- `func ScrubEnvironment(environ []string) []string` — ScrubEnvironment 清洗凭据类环境变量（子代理/主代理 bash 不得读取
-- `func isSensitiveEnvName(name string) bool` — isSensitiveEnvName 判断环境变量名是否携带凭据（API key/secret/token/
-- `func commandShell() string` — commandShell 返回平台 shell（与 scopedBash 的探测逻辑一致：
-- `func commandShellArgs(command string) []string` — commandShellArgs 返回对应 shell 的参数前缀（与 scopedBash 一致）。
 - `func IsWSLBash(path string) bool` — IsWSLBash 报告路径是否为 WSL bash 启动器（System32/Sysnative/WindowsApps
 - `func FileExists(path string) bool` — FileExists 报告路径是否存在（供 shell 探测/工具链查找复用）。
 
-### sandbox_test.go
-
-- `func TestScrubEnvironmentRemovesCredentials(t *testing.T)` — TestScrubEnvironmentRemovesCredentials 验证凭据环境变量清洗：
-- `func TestSandboxPrepareScrubsEnvAndSetsRoot(t *testing.T)` — TestSandboxPrepareScrubsEnvAndSetsRoot 验证 native sandbox Prepare：
-- `func TestIsSensitiveEnvName(t *testing.T)` — TestIsSensitiveEnvName 验证敏感名判定覆盖常见凭据模式。
+（原 `sandbox.go` / `sandbox_test.go` 的函数索引随端口退役一并删除：清洗判据在
+`backend/limit/sandbox/env.go`，壳探测判据在 `backend/tool/registry/shell_fact.go`。）

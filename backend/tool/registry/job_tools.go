@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	seelessh "github.com/RedHuang-0622/seelex/backend/tool/ssh"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
@@ -80,19 +79,6 @@ func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, 
 			return "", fmt.Errorf("bg_manage: op=%s 一次只能给一条句柄（收到 %d 条）；多条请逐条确认", op, len(handles))
 		}
 	}
-	// 远端面：句柄以 `ssh:` 开头就是远端作业（判据在 ssh 包，一处）。
-	if transport, ok := RemoteTransport(ctx); ok {
-		if len(handles) == 0 {
-			return "", fmt.Errorf("bg_manage: 当前会话固定为 SSH 环境；远端作业没有本地总表，请提供 ssh: 句柄")
-		}
-		if !hasRemoteJobHandle(handles) {
-			return "", fmt.Errorf("bg_manage: 当前会话固定为 SSH 环境，但句柄 %q 不是远端句柄（应为 ssh: 族）", handles[0])
-		}
-		if len(handles) > 1 {
-			return "", fmt.Errorf("bg_manage: 远端面一次只能管一条句柄（收到 %d 条）；远端作业各自独立，请逐条管理", len(handles))
-		}
-		return jobManageRemote(ctx, transport, op, handles[0], input.WaitMS)
-	}
 	// 句柄必须属于**本表**（bt- / bs-）：见 requireOwnedJobHandles。
 	if err := requireOwnedJobHandles(handles); err != nil {
 		return "", err
@@ -132,57 +118,9 @@ func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, 
 	return markedJobPayload(ctx, "bg_manage", payload), nil
 }
 
-// hasRemoteJobHandle 报告句柄表里有没有远端作业句柄（`ssh:` 族）。
-func hasRemoteJobHandle(handles []string) bool {
-	for _, handle := range handles {
-		if seelessh.IsRemoteJobHandle(handle) {
-			return true
-		}
-	}
-	return false
-}
-
-// jobManageRemote 是 bg_manage 的远端面：四个 op 转给远端作业面，回执自报执行面。
-func jobManageRemote(ctx context.Context, transport Transport, op JobOp, handle string, waitMS int) (string, error) {
-	out, err := transport.Manage(ctx, TransportManageRequest{Op: string(op), Handle: handle, WaitMS: waitMS})
-	if err != nil {
-		return "", err
-	}
-	fields := withExecutionFace(ctx, map[string]any{
-		"status":        "ok",
-		"handle":        handle,
-		"op":            string(op),
-		"state":         out.State,
-		"exit_code":     out.ExitCode,
-		"still_running": out.StillRunning,
-		"truncated":     out.Truncated,
-	})
-	if out.Stdout != "" || op == JobOpFetch {
-		fields["stdout"] = out.Stdout
-		fields["stderr"] = out.Stderr
-	}
-	if out.LogPath != "" {
-		fields["log_path"] = out.LogPath
-	}
-	if out.Note != "" {
-		fields["note"] = out.Note
-	}
-	return receiptJSON("bg_manage", fields)
-}
-
-// markedJobPayload 给**本地**作业回执补上执行面两格（保持原键不动，加法式改动）。
-//
-// 载荷坏掉时原样返回：管理面的既有形状优先于这两格（多两格是信息，少一份载荷是故障）。
-func markedJobPayload(ctx context.Context, tool string, payload []byte) string {
-	var fields map[string]any
-	if err := json.Unmarshal(payload, &fields); err != nil || fields == nil {
-		return string(payload)
-	}
-	merged, err := receiptJSON(tool, withExecutionFace(ctx, fields))
-	if err != nil {
-		return string(payload)
-	}
-	return merged
+// markedJobPayload 返回本地作业回执原文（载荷形状由作业表本身决定）。
+func markedJobPayload(_ context.Context, _ string, payload []byte) string {
+	return string(payload)
 }
 
 // requireOwnedJobHandles 校验每个句柄都属于**本表**拥有的命名空间（后台工具作业 / 子代理作业）。
@@ -305,23 +243,6 @@ func (r *Router) scopedBashBg(ctx context.Context, argsJSON string) (string, err
 	// 行标题只能来自派发时的这句话——没有别的诚实来源（它会活过这一轮）。
 	if strings.TrimSpace(input.Description) == "" {
 		return "", fmt.Errorf("bash_bg: description is required（一句话说明这条命令在做什么，它会成为工作打点表的行标题）")
-	}
-	if transport, ok := RemoteTransport(ctx); ok {
-		started, startErr := transport.Start(ctx, TransportRequest{
-			Command: input.Command,
-			Workdir: input.Workdir,
-		})
-		if startErr != nil {
-			return "", startErr
-		}
-		payload, err := renderJobAccepted(JobHandle{
-			Handle: started.Handle, LogPath: started.LogPath,
-			Title: clampProbeLine(input.Description),
-		})
-		if err != nil {
-			return "", err
-		}
-		return markedJobPayload(ctx, "bash_bg", payload), nil
 	}
 	workdir, err := r.resolveNodePath(ctx, input.Workdir, false)
 	if err != nil {

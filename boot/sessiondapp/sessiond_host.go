@@ -116,6 +116,10 @@ type HostOptions struct {
 	SessionID string
 	// ProjectID is the durable project binding for project-scoped settings.
 	ProjectID string
+	// Pinned 是宿主自我钉住（v26 C-3）：Dot master 宿主从 spec 读到自己是谁的
+	// 那一刻就注定不进 LRU 候选。register 时随 HostRegisterParams.Pinned 上报，
+	// 板侧复用 user_pinned 记账。
+	Pinned bool
 	// DataRoot 是 in-flight 标记的落点（`<dataRoot>/sessiond/inflight/`）。
 	DataRoot string
 	// Turn 是回合执行器（必填）。
@@ -356,7 +360,12 @@ func (h *SessiondHost) Lease() contracthub.Lease {
 // register 申请写权（epoch=0 = 让 store 分配）。
 func (h *SessiondHost) register() (contracthub.Lease, contracthub.HostRegisterResult, error) {
 	var result contracthub.HostRegisterResult
-	params := contracthub.HostRegisterParams{UPID: h.upid, ProjectID: h.opts.ProjectID}
+	params := contracthub.HostRegisterParams{
+		UPID: h.upid, ProjectID: h.opts.ProjectID,
+		// v26 C-3：宿主自我钉住（Dot master；spec.dot 非空 ⇒ pinned）。判据在板侧
+		// 复用 applyUserPinned 记账，这里只如实申报身份。
+		Pinned: h.opts.Pinned,
+	}
 	// **子进程要报 parent 块**（wi-m2-progress-producer）：hub 只认这一块来把"这条
 	// 连接"挂到父会话名下的归属链上。没有它，hub 会把本连接当成一个**独立的父会话**
 	// （`hostOrigin` 走 `return hostSessionID` 那一支），于是本进程推进去的每一帧
@@ -857,9 +866,7 @@ func (h *SessiondHost) subsessionSpawner() *SubsessionSpawner {
 // spawnSubsession 处理一条 `host.subsession.spawn` 命令。
 //
 // 判据三条：
-//  1. 本进程没接子进程面 = 不委派（**开着是缺省，见 `subsessionProcessEnabled`**：这里
-//     spawner==nil 只有两种来由——显式 `SEELEX_SUBSESSION_PROCESS=0` 关掉了，或本进程
-//     没有装配 Runtime 装配面。两种都不是"默认关"）：**显式记一行**，不假装受理；
+//  1. 本进程没接子进程面（M2 起跨进程强制开启，spawner==nil 只出现在未装配 Runtime 时）：**显式记一行**，不假装受理；
 //  2. `session_id` 必须是本进程承载的那个会话（一会话一进程：别人的活不许在这个进程里起）；
 //  3. 起进程失败 = 如实记原文（板子的 SUBSESSION_LIMIT 只是预算，"起不来"是另一回事）。
 //

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -118,43 +117,6 @@ func (d *driverWorkspaceCatalog) sessionID() (string, error) {
 		return "", errors.New("GUI 工作区：当前没有选中会话，无法路由到所属 sessiond")
 	}
 	return id, nil
-}
-
-func (d *driverWorkspaceCatalog) WorkspaceEnvironments(
-	ctx context.Context,
-	projectID string,
-) ([]protocol.WorkspaceEnvironmentInfo, string, error) {
-	sessionID, err := d.sessionID()
-	if err != nil {
-		return nil, "", err
-	}
-	return d.actions.WorkspaceEnvironmentsFor(ctx, sessionID, projectID)
-}
-
-func (d *driverWorkspaceCatalog) SetWorkspaceEnvironment(
-	ctx context.Context, projectID, name string, change protocol.WorkspaceEnvironmentChange,
-) (protocol.WorkspaceEnvironmentInfo, error) {
-	sessionID, err := d.sessionID()
-	if err != nil {
-		return protocol.WorkspaceEnvironmentInfo{}, err
-	}
-	return d.writeActions.SetWorkspaceEnvironmentFor(ctx, sessionID, projectID, name, change)
-}
-
-func (d *driverWorkspaceCatalog) DeleteWorkspaceEnvironment(ctx context.Context, projectID, name string) error {
-	sessionID, err := d.sessionID()
-	if err != nil {
-		return err
-	}
-	return d.writeActions.DeleteWorkspaceEnvironmentFor(ctx, sessionID, projectID, name)
-}
-
-func (d *driverWorkspaceCatalog) SetDefaultWorkspaceEnvironment(ctx context.Context, projectID, name string) error {
-	sessionID, err := d.sessionID()
-	if err != nil {
-		return err
-	}
-	return d.writeActions.SetDefaultWorkspaceEnvironmentFor(ctx, sessionID, projectID, name)
 }
 
 func (d *driverWorkspaceCatalog) WorkspaceGitRepos(ctx context.Context) (dto.GitReposResult, error) {

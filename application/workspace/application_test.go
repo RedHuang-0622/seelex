@@ -16,11 +16,6 @@ import (
 type fakeWorkspace struct {
 	root string
 
-	environmentProject string
-	environmentName    string
-	defaultEnvironment string
-	change             model.WorkspaceEnvironmentChange
-
 	reposRoot      string
 	repos          dto.GitReposResult
 	gitRoot        string
@@ -56,22 +51,6 @@ func (workspace *fakeWorkspace) AllBindings() map[string]string {
 }
 func (workspace *fakeWorkspace) DetectGitRemote(string) string {
 	return ""
-}
-func (workspace *fakeWorkspace) WorkspaceEnvironments(projectID string) ([]model.WorkspaceEnvironmentInfo, string, error) {
-	workspace.environmentProject = projectID
-	return []model.WorkspaceEnvironmentInfo{{Name: "dev"}}, "dev", nil
-}
-func (workspace *fakeWorkspace) SetWorkspaceEnvironment(projectID, name string, change model.WorkspaceEnvironmentChange) (model.WorkspaceEnvironmentInfo, error) {
-	workspace.environmentProject, workspace.environmentName, workspace.change = projectID, name, change
-	return model.WorkspaceEnvironmentInfo{Name: name}, nil
-}
-func (workspace *fakeWorkspace) DeleteWorkspaceEnvironment(projectID, name string) error {
-	workspace.environmentProject, workspace.environmentName = projectID, name
-	return nil
-}
-func (workspace *fakeWorkspace) SetDefaultWorkspaceEnvironment(projectID, name string) error {
-	workspace.environmentProject, workspace.defaultEnvironment = projectID, name
-	return nil
 }
 func (workspace *fakeWorkspace) GitRepos(root string, limit int) (dto.GitReposResult, error) {
 	workspace.reposRoot = root
@@ -162,53 +141,6 @@ func (fake *projectionFake) PublishSnapshotChanged(revision uint64, sessionID st
 	fake.calls = append(fake.calls, "publish")
 	if revision != 9 || sessionID != "session-a" {
 		panic("invalid publication")
-	}
-}
-
-func TestEnvironmentUseCasesTrimIDsAndDelegate(t *testing.T) {
-	fake := &fakeWorkspace{}
-	application := New(Deps{Environment: func() contract.WorkspacePort { return fake }})
-	change := model.WorkspaceEnvironmentChange{Host: "host"}
-
-	if _, defaultEnvironment, err := application.WorkspaceEnvironments(" project "); err != nil ||
-		fake.environmentProject != "project" || defaultEnvironment != "dev" {
-		t.Fatalf("WorkspaceEnvironments = %q, %v, project=%q",
-			defaultEnvironment, err, fake.environmentProject)
-	}
-	if _, err := application.SetWorkspaceEnvironment(" project ", " dev ", change); err != nil ||
-		fake.environmentProject != "project" || fake.environmentName != "dev" {
-		t.Fatalf("SetWorkspaceEnvironment = %v, project=%q env=%q",
-			err, fake.environmentProject, fake.environmentName)
-	}
-	if err := application.DeleteWorkspaceEnvironment(" project ", " dev "); err != nil ||
-		fake.environmentProject != "project" || fake.environmentName != "dev" {
-		t.Fatalf("DeleteWorkspaceEnvironment = %v, project=%q env=%q",
-			err, fake.environmentProject, fake.environmentName)
-	}
-	if err := application.SetDefaultWorkspaceEnvironment(" project ", " dev "); err != nil ||
-		fake.environmentProject != "project" || fake.defaultEnvironment != "dev" {
-		t.Fatalf("SetDefaultWorkspaceEnvironment = %v, project=%q env=%q",
-			err, fake.environmentProject, fake.defaultEnvironment)
-	}
-}
-
-func TestEnvironmentUseCasesPreserveMissingPortErrors(t *testing.T) {
-	var nilApplication *Application
-	if _, _, err := nilApplication.WorkspaceEnvironments("project"); err == nil ||
-		!strings.Contains(err.Error(), "workspace port is not assembled") {
-		t.Fatalf("nil error = %v", err)
-	}
-	withoutEnvironment := New(Deps{
-		Environment: func() contract.WorkspacePort { return workspaceBasePort{} },
-	})
-	if _, _, err := withoutEnvironment.WorkspaceEnvironments("project"); err == nil ||
-		!strings.Contains(err.Error(), "does not expose the environment table") {
-		t.Fatalf("missing environment error = %v", err)
-	}
-	application := New(Deps{Environment: func() contract.WorkspacePort { return &fakeWorkspace{} }})
-	if _, _, err := application.WorkspaceEnvironments(" "); err == nil ||
-		!strings.Contains(err.Error(), "project id is required") {
-		t.Fatalf("empty project error = %v", err)
 	}
 }
 
