@@ -7480,20 +7480,24 @@ html[data-workspace-mode="agent"] .dot-only { display: none; }
 .right-tabpanel[data-right-panel="code"] .code-pane-tabs { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; padding: 0 0 6px; }
 
 /* 概览浮岛与缩略胶囊（三态互斥：capsule 胶囊 ↔ island 浮岛 ↔ docked 展开侧边栏） */
-.right-overview-popover { position: fixed; top: 46px; right: 14px; width: 288px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); z-index: var(--layer-menu); overflow: hidden; box-shadow: var(--shadow-sm); }
+.right-overview-popover { position: absolute; top: 10px; right: 14px; width: 280px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); z-index: var(--layer-menu); overflow: hidden; box-shadow: var(--shadow-sm); }
 .right-overview-pop-sec { padding: 6px; display: flex; flex-direction: column; gap: 1px; }
 .right-overview-pop-sec + .right-overview-pop-sec { border-top: 1px solid var(--border); }
 .right-overview-pop-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 6px 4px; font-size: 12px; font-weight: 500; color: var(--faint); }
 .right-overview-pop-actions { display: inline-flex; align-items: center; gap: 2px; }
 .right-overview-pop-actions .icon-button { width: 22px; height: 22px; }
 
-.right-overview-capsule { position: fixed; top: 46px; right: 14px; display: inline-flex; align-items: center; gap: 2px; padding: 3px 4px 3px 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-xl); z-index: var(--layer-menu); box-shadow: var(--shadow-sm); }
-.right-capsule-btn { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px 2px 2px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--text); font-size: 12px; font-weight: 500; cursor: pointer; transition: color var(--dur-hover) var(--ease-standard); }
+.right-overview-capsule { position: absolute; top: 6px; right: 12px; width: max-content !important; max-width: max-content; height: 26px; display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-xl); z-index: var(--layer-menu); box-shadow: var(--shadow-sm); }
+.right-overview-capsule > button { width: auto !important; flex: 0 0 auto !important; margin: 0; }
+.right-capsule-btn { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 5px 0 2px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: color var(--dur-hover) var(--ease-standard); }
 .right-capsule-btn:hover { color: var(--text-strong); }
-.right-capsule-icon { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: var(--faint); cursor: pointer; transition: background var(--dur-hover) var(--ease-standard), color var(--dur-hover) var(--ease-standard); }
+.right-capsule-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px !important; height: 20px; padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: var(--faint); cursor: pointer; transition: background var(--dur-hover) var(--ease-standard), color var(--dur-hover) var(--ease-standard); }
 .right-capsule-icon:hover { background: var(--surface-2); color: var(--text); }
 
-/* 三态严格互斥：浮岛/胶囊态下收起右侧栏列（0px），展开侧边栏态下隐藏浮岛与胶囊 */
+/* 三态严格互斥：
+   - capsule 胶囊态：右上角顶栏旁仅留紧凑胶囊，给 #conversation-tabs 右侧让出胶囊宽；
+   - island 浮岛态：右侧让出 304px 专属浮岛泳道，浮岛绝不遮挡对话气泡、轮轴与输入栏；
+   - docked 展开栏态：隐藏浮岛与胶囊，展示完整右侧栏。 */
 html[data-right-mode="docked"] .right-overview-popover,
 html[data-right-mode="docked"] .right-overview-capsule { display: none !important; }
 html[data-right-mode="island"] .right-overview-capsule,
@@ -7509,6 +7513,18 @@ html[data-right-mode="island"] .app-shell {
 html[data-left-collapsed="true"][data-right-mode="capsule"] .app-shell,
 html[data-left-collapsed="true"][data-right-mode="island"] .app-shell {
   grid-template-columns: var(--nav-w, 112px) 26px minmax(0, 1fr) 0px;
+}
+html[data-right-mode="capsule"] #conversation-tabs {
+  padding-right: 124px;
+}
+html[data-right-mode="island"] #conversation-tabs,
+html[data-right-mode="island"] #main-host {
+  margin-right: 304px;
+}
+html[data-right-mode="island"] .composer,
+html[data-right-mode="island"] .message-queue-host {
+  left: max(26px, calc((100% - 304px - 860px) / 2));
+  right: calc(304px + max(26px, calc((100% - 304px - 860px) / 2)));
 }
 .right-panel > .panel-rail-head { gap: 4px; }
 

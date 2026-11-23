@@ -25,7 +25,6 @@ test("右栏概览悬浮窗与三大子页分页完整接线（零 emoji）", as
   for (const id of [
     'id="right-overview-capsule"',
     'id="right-overview-popover"',
-    'id="right-overview-nav"',
     'id="dot-right-overview"',
     'id="workbench-pane-tabs"',
     'id="dot-right-pointers-section"',
@@ -33,6 +32,8 @@ test("右栏概览悬浮窗与三大子页分页完整接线（零 emoji）", as
   ]) {
     assert.ok(html.includes(id), `index.html 缺少 ${id}`);
   }
+  assert.ok(!html.includes('id="right-overview-nav"'), "展开侧边栏的状态子页不得重复渲染子页导航列表");
+  assert.ok(!/<div id="right-overview-capsule"[^>]*role="group"/.test(html), "胶囊容器不得带 role=group（防止被 Pico 撑满 100% 宽度）");
   const mainEnd = html.indexOf("</main>");
   const rightAsideStart = html.indexOf('<aside class="right-panel panel">');
   const popStart = html.indexOf('id="right-overview-popover"');

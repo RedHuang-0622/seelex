@@ -342,10 +342,6 @@ function handleRightOverviewJump(targetSpec) {
   if (targetView === "code" && subPage) setExplorerPage(subPage);
   if (targetView === "workbench" && subPage) setWorkbenchSubpage(subPage);
 }
-document.getElementById("right-overview-nav")?.addEventListener("click", event => {
-  const btn = event.target?.closest?.("[data-right-jump]");
-  if (btn) handleRightOverviewJump(btn.dataset.rightJump);
-});
 document.getElementById("right-overview-toggle")?.addEventListener("click", event => {
   event.stopPropagation();
   const current = document.documentElement.dataset.rightMode || "island";
