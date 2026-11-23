@@ -70,7 +70,15 @@ func New(root string) *Layout {
 }
 
 // SessionRoot returns project-<hash>/session-<hash> beneath the data root.
+//
+// The single directory seam: a reserved ProjectID `dot:<dot_id>` (valid Dot ID) maps to
+// `<dataRoot>/dots/<dot_id>/dots_message`; everything else uses the hashed project dir.
+// All metadata / message / compaction / big_tool_result paths derive from this, so a
+// Dot conversation reuses the same session engine.
 func (l *Layout) SessionRoot(scope Scope) string {
+	if dotID, ok := storeroot.ParseDotConversationProject(scope.ProjectID); ok {
+		return storeroot.DotMessageRoot(l.root, dotID)
+	}
 	return filepath.Join(l.root, "project-"+storeroot.Hash(scope.ProjectID), "session-"+storeroot.Hash(scope.SessionID))
 }
 

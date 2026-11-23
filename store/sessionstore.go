@@ -1539,8 +1539,11 @@ func (repository *jsonRepository) writeToolResultLocked(key Key, result ToolResu
 func (repository *jsonRepository) projectDir(projectID string) string {
 	return filepath.Join(repository.root, "project-"+storeroot.Hash(projectID))
 }
+
+// sessionDir 是会话目录的唯一解析点：委托 layout.SessionRoot（含 Dot 对话保留 ProjectID
+// 的 dots_message 分支），不在这里再写第二份路径公式。
 func (repository *jsonRepository) sessionDir(key Key) string {
-	return filepath.Join(repository.projectDir(key.ProjectID), "session-"+storeroot.Hash(key.SessionID))
+	return repository.layout.sessionRoot(key)
 }
 func (repository *jsonRepository) toolResultPath(key Key, resultRef string) string {
 	// S13：结果记录与超大输出同走 big_tool_result 单通道（独立后缀，避开
