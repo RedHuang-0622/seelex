@@ -815,6 +815,7 @@ export function createConversationWheel(container, options = {}) {
   });
 
   function endDrag(event) {
+    showTip(null, 0);
     if (!dragging) return;
     if (event && dragging.id !== event.pointerId) return;
     dragging = null;

@@ -324,12 +324,22 @@
           <div id="composer-file-results" class="command-results composer-file-results"></div>
         </div>
       </template>
-    </main>
-
-    <aside class="right-panel panel">
+      <div id="right-overview-capsule" class="right-overview-capsule hidden" role="group" aria-label="右侧栏胶囊">
+        <button id="right-capsule-expand-island" class="right-capsule-btn" type="button" data-right-mode-btn="island" title="展开浮岛概览" aria-label="展开浮岛概览">
+          <span data-icon="board" data-icon-size="13"></span>
+          <span>Overview</span>
+        </button>
+        <button id="right-capsule-expand-docked" class="right-capsule-icon" type="button" data-right-mode-btn="docked" title="展开完整侧边栏" aria-label="展开完整侧边栏" data-icon="chevron-left" data-icon-size="13"></button>
+      </div>
       <div id="right-overview-popover" class="right-overview-popover hidden" role="dialog" aria-label="概览悬浮窗">
         <div class="right-overview-pop-sec">
-          <div class="right-overview-pop-head"><span>Overview</span></div>
+          <div class="right-overview-pop-head">
+            <span>Overview</span>
+            <div class="right-overview-pop-actions">
+              <button class="icon-button subtle" type="button" data-right-mode-btn="capsule" title="收起为胶囊" aria-label="收起为胶囊" data-icon="minimise" data-icon-size="12"></button>
+              <button class="icon-button subtle" type="button" data-right-mode-btn="docked" title="展开完整侧边栏" aria-label="展开完整侧边栏" data-icon="maximise" data-icon-size="12"></button>
+            </div>
+          </div>
           <button class="right-overview-row" type="button" data-right-jump="code:changes"><span class="right-overview-icon" data-icon="branch" data-icon-size="14"></span><span class="right-overview-label">变更</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
           <button class="right-overview-row" type="button" data-right-jump="code:worktree"><span class="right-overview-icon" data-icon="file" data-icon-size="14"></span><span class="right-overview-label">文件</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
           <button class="right-overview-row" type="button" data-right-jump="code:gitlog"><span class="right-overview-icon" data-icon="clock" data-icon-size="14"></span><span class="right-overview-label">提交记录</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
@@ -342,7 +352,11 @@
           <button class="right-overview-row" type="button" data-right-jump="status"><span class="right-overview-icon" data-icon="runtime" data-icon-size="14"></span><span class="right-overview-label">状态与用量</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
         </div>
       </div>
+    </main>
+
+    <aside class="right-panel panel">
       <div class="panel-rail-head">
+        <button id="right-dock-to-island" class="icon-button subtle panel-toggle" type="button" data-right-mode-btn="island" title="切换为浮岛概览" aria-label="切换为浮岛概览"><span data-icon="board" data-icon-size="13"></span></button>
         <button id="toggle-right-panel" class="icon-button subtle panel-toggle" type="button" title="收起/展开右栏 (Ctrl+J)" aria-label="收起/展开右栏" aria-pressed="false"><span class="panel-toggle-open" data-icon="chevron-right" data-icon-size="14"></span><span class="panel-toggle-closed" data-icon="chevron-left" data-icon-size="14"></span></button>
       </div>
       <section class="project-heading">

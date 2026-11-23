@@ -307,9 +307,37 @@ function setWorkbenchSubpage(page) {
     sec.classList.toggle("is-wb-filtered", target !== "all" && group !== target);
   }
 }
+// 右栏三态互斥（capsule 缩略胶囊 ↔ island 浮岛概览 ↔ docked 完全展开侧边栏）：
+// 浮岛形态与完全展开的侧边栏严禁同框；状态唯一事实落在 <html data-right-mode>。
+const RIGHT_MODE_KEY = "seelex.right-mode";
+const RIGHT_MODES = ["capsule", "island", "docked"];
+
+function normalizeRightMode(mode) {
+  return RIGHT_MODES.includes(mode) ? mode : "island";
+}
+
+function setRightMode(mode, persist = true) {
+  const next = normalizeRightMode(mode);
+  const root = document.documentElement;
+  root.dataset.rightMode = next;
+  const collapsed = next !== "docked";
+  root.dataset.rightCollapsed = collapsed ? "true" : "false";
+  const pop = document.getElementById("right-overview-popover");
+  const cap = document.getElementById("right-overview-capsule");
+  const toggle = document.getElementById("right-overview-toggle");
+  pop?.classList.toggle("hidden", next !== "island");
+  cap?.classList.toggle("hidden", next !== "capsule");
+  toggle?.setAttribute("aria-expanded", String(next === "island"));
+  elements["toggle-right-panel"]?.setAttribute("aria-pressed", collapsed ? "true" : "false");
+  if (persist) {
+    storageSet(RIGHT_MODE_KEY, next);
+    storageSet("seelex.right-panel-collapsed", collapsed ? "1" : "0");
+  }
+}
+
 function handleRightOverviewJump(targetSpec) {
   const [targetView, subPage] = String(targetSpec || "").split(":");
-  if (document.documentElement.dataset.rightCollapsed === "true") togglePanel("right");
+  setRightMode("docked");
   if (targetView) setDockTab("right", targetView);
   if (targetView === "code" && subPage) setExplorerPage(subPage);
   if (targetView === "workbench" && subPage) setWorkbenchSubpage(subPage);
@@ -318,31 +346,26 @@ document.getElementById("right-overview-nav")?.addEventListener("click", event =
   const btn = event.target?.closest?.("[data-right-jump]");
   if (btn) handleRightOverviewJump(btn.dataset.rightJump);
 });
-// 顶栏「概览悬浮窗」开关（Antigravity Overview 悬浮窗形态，点击条目直达对应右栏子页与分页）。
-function setRightOverviewPopoverOpen(open) {
-  const pop = document.getElementById("right-overview-popover");
-  const toggle = document.getElementById("right-overview-toggle");
-  if (!pop) return;
-  pop.classList.toggle("hidden", !open);
-  toggle?.setAttribute("aria-expanded", String(open));
-}
 document.getElementById("right-overview-toggle")?.addEventListener("click", event => {
   event.stopPropagation();
-  const pop = document.getElementById("right-overview-popover");
-  setRightOverviewPopoverOpen(Boolean(pop?.classList.contains("hidden")));
+  const current = document.documentElement.dataset.rightMode || "island";
+  setRightMode(current === "island" ? "capsule" : "island");
 });
 document.getElementById("right-overview-popover")?.addEventListener("click", event => {
-  const btn = event.target?.closest?.("[data-right-jump]");
-  if (!btn) return;
-  handleRightOverviewJump(btn.dataset.rightJump);
-  setRightOverviewPopoverOpen(false);
-});
-document.addEventListener("click", event => {
-  const pop = document.getElementById("right-overview-popover");
-  if (!pop || pop.classList.contains("hidden")) return;
-  if (!event.target?.closest?.("#right-overview-popover, #right-overview-toggle")) {
-    setRightOverviewPopoverOpen(false);
+  const modeBtn = event.target?.closest?.("[data-right-mode-btn]");
+  if (modeBtn) {
+    setRightMode(modeBtn.dataset.rightModeBtn);
+    return;
   }
+  const btn = event.target?.closest?.("[data-right-jump]");
+  if (btn) handleRightOverviewJump(btn.dataset.rightJump);
+});
+document.getElementById("right-overview-capsule")?.addEventListener("click", event => {
+  const modeBtn = event.target?.closest?.("[data-right-mode-btn]");
+  setRightMode(modeBtn?.dataset.rightModeBtn || "island");
+});
+document.getElementById("right-dock-to-island")?.addEventListener("click", () => {
+  setRightMode("island");
 });
 document.getElementById("workbench-pane-tabs")?.addEventListener("click", event => {
   const tab = event.target?.closest?.("[data-workbench-page]");
@@ -599,6 +622,9 @@ function setDockTab(region, view) {
 function revealView(view) {
   const region = regionOf(dockState.layout, view);
   if (!region) return;
+  if (region === "right" && document.documentElement.dataset.rightMode !== "docked") {
+    setRightMode("docked");
+  }
   if (dockState.active[region] !== view) {
     dockState.active[region] = view;
     applyDockState();
@@ -841,11 +867,10 @@ const client = createGUIClient({
   // 自行恢复，只叫用户重开会话同样与实际不符）。
   onTurnUnsettled: ({ turnID, rowsVisible }) => {
     const turn = turnID || "";
-    showToast({
-      message: (rowsVisible
-        ? `回合 ${turn} 已结束：这轮内容正在界面上（实时投影），权威投影还没收编——存储已落盘，稍后会自动落定；若没有，重开会话即可看到`
-        : `回合 ${turn} 已结束，内容尚未同步到界面——存储已落盘，稍后会自动补齐；若没有，重开会话即可看到`).trim()
-    });
+    const message = (rowsVisible
+      ? `回合 ${turn} 已结束：这轮内容正在界面上（实时投影），权威投影还没收编——存储已落盘，稍后会自动落定；若没有，重开会话即可看到`
+      : `回合 ${turn} 已结束，内容尚未同步到界面——存储已落盘，稍后会自动补齐；若没有，重开会话即可看到`).trim();
+    if (!rowsVisible) showToast({ message });
   },
   onDiag: stats => liveDiag.update(stats),
   // 板级事实（@board）：别的会话被删除/淘汰时，本前端的会话条目与目录要收敛。
@@ -2231,6 +2256,7 @@ function renderProject(snapshot) {
   const compactions = task?.context_compactions || [];
   elements["project-name"].textContent = workspace?.name || "No project selected";
   elements["project-root"].textContent = workspace?.root_path || "";
+  elements["project-name"]?.closest?.(".project-heading")?.classList.toggle("hidden", !workspace?.name);
   renderProjectStatus(snapshot, running);
   renderContextUsagePanel(snapshot);
   // 概要区不再放那句英文作用域说明：用户口径是「概要有且仅有压缩栈表格」，而它说的
@@ -6564,18 +6590,25 @@ const RIGHT_COLLAPSED_KEY = "seelex.right-panel-collapsed";
 function applyPanelCollapsed() {
   const root = document.documentElement;
   const left = storageGet(LEFT_COLLAPSED_KEY) === "1";
-  const right = storageGet(RIGHT_COLLAPSED_KEY) === "1";
   root.dataset.leftCollapsed = left ? "true" : "false";
-  root.dataset.rightCollapsed = right ? "true" : "false";
   elements["toggle-left-panel"]?.setAttribute("aria-pressed", left ? "true" : "false");
-  elements["toggle-right-panel"]?.setAttribute("aria-pressed", right ? "true" : "false");
+  const savedMode = storageGet(RIGHT_MODE_KEY);
+  const initialRightMode = RIGHT_MODES.includes(savedMode)
+    ? savedMode
+    : (storageGet(RIGHT_COLLAPSED_KEY) === "1" ? "capsule" : "island");
+  setRightMode(initialRightMode, false);
 }
 
 function togglePanel(side) {
-  const key = side === "left" ? LEFT_COLLAPSED_KEY : RIGHT_COLLAPSED_KEY;
-  const current = storageGet(key) === "1";
-  storageSet(key, current ? "0" : "1");
-  applyPanelCollapsed();
+  if (side === "left") {
+    const current = storageGet(LEFT_COLLAPSED_KEY) === "1";
+    storageSet(LEFT_COLLAPSED_KEY, current ? "0" : "1");
+    applyPanelCollapsed();
+    return;
+  }
+  const currentMode = document.documentElement.dataset.rightMode || "island";
+  if (currentMode === "docked") setRightMode("capsule");
+  else setRightMode("docked");
 }
 
 elements["toggle-left-panel"]?.addEventListener("click", () => togglePanel("left"));
@@ -7592,9 +7625,10 @@ async function refreshDotPanel() {
     const pinnedLimit = result?.pinned_limit ?? "—";
     dotPanelDots = list;
     elements["dot-count"].textContent = String(list.length);
-    view.innerHTML = renderDots(list, pinnedLimit, dotPanelSelectedID);
+    view.innerHTML = (dotPanelCreateOpen ? renderDotCreateForm() : "") + renderDots(list, pinnedLimit, dotPanelSelectedID);
+    if (dotPanelCreateOpen) document.getElementById("dot-create-name")?.focus();
   } catch (error) {
-    view.innerHTML = `<div class="dot-view muted">masteragent 列表读不到：${escapeHtmlText(error?.message || String(error))}</div>`;
+    view.innerHTML = (dotPanelCreateOpen ? renderDotCreateForm() : "") + `<div class="dot-view muted">masteragent 列表读不到：${escapeHtmlText(error?.message || String(error))}</div>`;
     elements["dot-count"].textContent = "0";
   }
   // 面板刷新后进程条与右栏 Dot 概览/指针同步。
@@ -7678,8 +7712,8 @@ async function syncDotTaskStrip(force = false) {
   let dots = dotPanelDots;
   if (!Array.isArray(dots) || dots.length === 0) {
     try {
-      const [list] = await invoke("DotList");
-      dots = dotPanelDots = Array.isArray(list) ? list : [];
+      const res = await invoke("DotList");
+      dots = dotPanelDots = Array.isArray(res?.dots) ? res.dots : [];
     } catch {
       strip.classList.add("hidden");
       return;
@@ -7728,12 +7762,12 @@ function escapeHtmlText(value) {
 // renderDotCreateForm 是"新建 Dot"的内联表单（不新开 modal 壳：字段只有三个）。
 function renderDotCreateForm() {
   return `<div id="dot-create-form" class="dot-create-form">
-    <input id="dot-create-name" type="text" placeholder="名字（如 atlas）" aria-label="Dot 名字" />
-    <input id="dot-create-plugin" type="text" placeholder="身份包（plugins/<名字>，可空）" aria-label="身份包" />
-    <input id="dot-create-project" type="text" placeholder="项目 ID（可空）" aria-label="项目 ID" />
+    <input id="dot-create-name" type="text" placeholder="名字（如 atlas，小写字母/数字/-/_）" aria-label="Dot 名字" />
+    <input id="dot-create-plugin" type="text" placeholder="身份包（可空）" aria-label="身份包" />
+    <input id="dot-create-project" type="text" placeholder="分组/项目（可空）" aria-label="项目 ID" />
     <div class="dot-create-actions">
-      <button id="dot-create-submit" class="icon-button" type="button" title="创建">✔</button>
-      <button id="dot-create-cancel" class="icon-button" type="button" title="取消">✕</button>
+      <button id="dot-create-submit" class="icon-button" type="button" title="创建">${icon("check", 14)}</button>
+      <button id="dot-create-cancel" class="icon-button" type="button" title="取消">${icon("close", 14)}</button>
     </div>
   </div>`;
 }
@@ -7744,8 +7778,8 @@ function renderDotBindForm(dotID) {
     <input class="dot-bind-chat" type="text" placeholder="chat id" aria-label="chat id" />
     <input class="dot-bind-title" type="text" placeholder="备注（可空）" aria-label="备注" />
     <div class="dot-create-actions">
-      <button class="icon-button dot-bind-submit" type="button" title="绑定">✔</button>
-      <button class="icon-button dot-bind-cancel" type="button" title="取消">✕</button>
+      <button class="icon-button dot-bind-submit" type="button" title="绑定">${icon("check", 14)}</button>
+      <button class="icon-button dot-bind-cancel" type="button" title="取消">${icon("close", 14)}</button>
     </div>
   </div>`;
 }
@@ -7839,23 +7873,35 @@ elements["dot-task-strip"]?.addEventListener("click", async event => {
   if (sessionID) await resumeSessionFromList(sessionID);
 });
 
-// 新建表单的提交走委托（表单本体随刷新重建，监听挂在面板容器上）。
+// 新建表单的提交走委托（表单本体随刷新重建，监听挂在面板容器上，closest 兼容点击 SVG 子节点）。
+async function submitDotCreateForm() {
+  try {
+    const spec = buildDotCreateSpec({
+      name: document.getElementById("dot-create-name")?.value,
+      plugin: document.getElementById("dot-create-plugin")?.value,
+      project: document.getElementById("dot-create-project")?.value
+    });
+    if (!spec.name) throw new Error("名字不能为空");
+    await invoke("DotCreate", spec.name, spec.plugin, spec.projectID);
+    dotPanelCreateOpen = false;
+    await refreshDotPanel();
+  } catch (error) {
+    showToast(error);
+  }
+}
 elements["dot-section"]?.addEventListener("click", async event => {
-  if (event.target?.id === "dot-create-submit") {
-    try {
-      const spec = buildDotCreateSpec({
-        name: document.getElementById("dot-create-name")?.value,
-        plugin: document.getElementById("dot-create-plugin")?.value,
-        project: document.getElementById("dot-create-project")?.value
-      });
-      if (!spec.name) throw new Error("名字不能为空");
-      await invoke("DotCreate", spec.name, spec.plugin, spec.projectID);
-      dotPanelCreateOpen = false;
-      await refreshDotPanel();
-    } catch (error) {
-      showToast(error);
-    }
-  } else if (event.target?.id === "dot-create-cancel") {
+  if (event.target?.closest?.("#dot-create-submit")) {
+    await submitDotCreateForm();
+  } else if (event.target?.closest?.("#dot-create-cancel")) {
+    dotPanelCreateOpen = false;
+    await refreshDotPanel();
+  }
+});
+elements["dot-section"]?.addEventListener("keydown", async event => {
+  if (event.key === "Enter" && event.target?.closest?.("#dot-create-form")) {
+    event.preventDefault();
+    await submitDotCreateForm();
+  } else if (event.key === "Escape" && event.target?.closest?.("#dot-create-form")) {
     dotPanelCreateOpen = false;
     await refreshDotPanel();
   }

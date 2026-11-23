@@ -7479,8 +7479,149 @@ html[data-workspace-mode="agent"] .dot-only { display: none; }
 .right-tabpanel[data-right-panel="code"] .code-pane { border: 0; border-radius: 0; background: transparent; padding: 6px 0 0; }
 .right-tabpanel[data-right-panel="code"] .code-pane-tabs { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; padding: 0 0 6px; }
 
-/* 概览悬浮窗（对齐 Antigravity Overview 悬浮窗：单层容器 + 1px hairline 分段，无嵌套卡片） */
-.right-overview-popover { position: fixed; top: 46px; right: 14px; width: 296px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); z-index: var(--layer-menu); overflow: hidden; }
-.right-overview-pop-sec { padding: 8px; display: flex; flex-direction: column; gap: 1px; }
+/* 概览浮岛与缩略胶囊（三态互斥：capsule 胶囊 ↔ island 浮岛 ↔ docked 展开侧边栏） */
+.right-overview-popover { position: fixed; top: 46px; right: 14px; width: 288px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); z-index: var(--layer-menu); overflow: hidden; box-shadow: var(--shadow-sm); }
+.right-overview-pop-sec { padding: 6px; display: flex; flex-direction: column; gap: 1px; }
 .right-overview-pop-sec + .right-overview-pop-sec { border-top: 1px solid var(--border); }
-.right-overview-pop-head { padding: 2px 8px 6px; font-size: 12px; font-weight: 500; color: var(--faint); }
+.right-overview-pop-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 6px 4px; font-size: 12px; font-weight: 500; color: var(--faint); }
+.right-overview-pop-actions { display: inline-flex; align-items: center; gap: 2px; }
+.right-overview-pop-actions .icon-button { width: 22px; height: 22px; }
+
+.right-overview-capsule { position: fixed; top: 46px; right: 14px; display: inline-flex; align-items: center; gap: 2px; padding: 3px 4px 3px 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-xl); z-index: var(--layer-menu); box-shadow: var(--shadow-sm); }
+.right-capsule-btn { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px 2px 2px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--text); font-size: 12px; font-weight: 500; cursor: pointer; transition: color var(--dur-hover) var(--ease-standard); }
+.right-capsule-btn:hover { color: var(--text-strong); }
+.right-capsule-icon { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: var(--faint); cursor: pointer; transition: background var(--dur-hover) var(--ease-standard), color var(--dur-hover) var(--ease-standard); }
+.right-capsule-icon:hover { background: var(--surface-2); color: var(--text); }
+
+/* 三态严格互斥：浮岛/胶囊态下收起右侧栏列（0px），展开侧边栏态下隐藏浮岛与胶囊 */
+html[data-right-mode="docked"] .right-overview-popover,
+html[data-right-mode="docked"] .right-overview-capsule { display: none !important; }
+html[data-right-mode="island"] .right-overview-capsule,
+html[data-right-mode="island"] .right-panel,
+html[data-right-mode="island"] #right-divider { display: none !important; }
+html[data-right-mode="capsule"] .right-overview-popover,
+html[data-right-mode="capsule"] .right-panel,
+html[data-right-mode="capsule"] #right-divider { display: none !important; }
+html[data-right-mode="capsule"] .app-shell,
+html[data-right-mode="island"] .app-shell {
+  grid-template-columns: var(--nav-w, 112px) var(--left-w, 268px) minmax(0, 1fr) 0px;
+}
+html[data-left-collapsed="true"][data-right-mode="capsule"] .app-shell,
+html[data-left-collapsed="true"][data-right-mode="island"] .app-shell {
+  grid-template-columns: var(--nav-w, 112px) 26px minmax(0, 1fr) 0px;
+}
+.right-panel > .panel-rail-head { gap: 4px; }
+
+/* ── 底部输入栏（Composer）降噪与紧凑化（Antigravity 同款极简底栏） ── */
+.composer {
+  padding: 10px 14px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  box-shadow: none;
+}
+.composer:focus-within {
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+.composer-actions {
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-hairline);
+}
+.composer-tools {
+  align-items: center;
+  gap: 4px;
+}
+.composer-icon {
+  width: 24px;
+  height: 24px;
+  color: var(--faint);
+}
+.perm-profiles {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  margin-left: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.perm-profile-chip {
+  height: 21px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--faint);
+  font: 500 11px var(--font-ui);
+  letter-spacing: 0;
+}
+.perm-profile-chip:hover,
+.perm-profile-chip:focus-visible {
+  border: 0;
+  color: var(--text);
+  background: transparent;
+}
+.perm-profile-chip.is-on {
+  border: 0;
+  color: var(--text-strong);
+  background: var(--surface);
+}
+.perm-desktop-toggle,
+.perm-desktop-toggle.is-inactive {
+  height: 23px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--faint);
+  font: 11px var(--font-ui);
+}
+.perm-desktop-toggle input {
+  width: 11px;
+  height: 11px;
+  accent-color: var(--text);
+}
+#composer-status {
+  font: 11px var(--font-ui);
+  color: var(--faint);
+}
+.effort-control.effort-inline {
+  --effort-tone: var(--text-mid);
+  width: 120px;
+  height: 24px;
+  gap: 6px;
+}
+.effort-control.effort-inline[data-effort="low"],
+.effort-control.effort-inline[data-effort="medium"],
+.effort-control.effort-inline[data-effort="high"],
+.effort-control.effort-inline[data-effort="max"] {
+  --effort-tone: var(--text-mid);
+}
+.effort-control.effort-inline .effort-syringe {
+  height: 24px;
+}
+.effort-control.effort-inline .syringe-barrel {
+  height: 4px;
+  border: 0;
+  background: var(--surface-3);
+}
+.effort-control.effort-inline .syringe-handle {
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border: 1.5px solid var(--text);
+  background: var(--surface);
+  box-shadow: none;
+}
+.effort-control.effort-inline .effort-value {
+  font: 500 10.5px var(--font-mono);
+  color: var(--faint);
+}
+.app-shell .composer .action-button {
+  width: 26px;
+  height: 26px;
+}

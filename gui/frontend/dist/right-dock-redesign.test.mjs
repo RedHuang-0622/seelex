@@ -23,6 +23,7 @@ test("右栏概览悬浮窗与三大子页分页完整接线（零 emoji）", as
   const css = await read("styles.css");
 
   for (const id of [
+    'id="right-overview-capsule"',
     'id="right-overview-popover"',
     'id="right-overview-nav"',
     'id="dot-right-overview"',
@@ -32,6 +33,13 @@ test("右栏概览悬浮窗与三大子页分页完整接线（零 emoji）", as
   ]) {
     assert.ok(html.includes(id), `index.html 缺少 ${id}`);
   }
+  const mainEnd = html.indexOf("</main>");
+  const rightAsideStart = html.indexOf('<aside class="right-panel panel">');
+  const popStart = html.indexOf('id="right-overview-popover"');
+  const capStart = html.indexOf('id="right-overview-capsule"');
+  assert.ok(popStart > 0 && popStart < mainEnd && popStart < rightAsideStart, "浮岛概览必须位于 main.workspace 内、right-panel 之外");
+  assert.ok(capStart > 0 && capStart < mainEnd && capStart < rightAsideStart, "缩略胶囊必须位于 main.workspace 内、right-panel 之外");
+
   for (const jump of [
     'data-right-jump="code:changes"',
     'data-right-jump="code:worktree"',
@@ -44,14 +52,17 @@ test("右栏概览悬浮窗与三大子页分页完整接线（零 emoji）", as
   }
   assert.ok(app.includes("setWorkbenchSubpage("), "app.js 必须接线工作台分页");
   assert.ok(app.includes("syncDotRightDock("), "app.js 必须同步 Dot 右栏概览与指针");
-  assert.ok(app.includes("setRightOverviewPopoverOpen("), "app.js 必须接线概览悬浮窗开关");
+  assert.ok(app.includes("setRightMode("), "app.js 必须接线三态互斥 setRightMode(capsule|island|docked)");
+  assert.ok(app.includes("dotPanelCreateOpen ? renderDotCreateForm()"), "refreshDotPanel 必须在新建态渲染 renderDotCreateForm()");
 
   assert.match(css, /\.right-overview-popover\s*\{[^}]*z-index:\s*var\(--layer-menu\)/, "悬浮窗 z-index 走 --layer-menu token");
+  assert.match(css, /html\[data-right-mode="docked"\]\s+\.right-overview-popover[\s\S]*?display:\s*none\s*!important/, "展开侧边栏态必须隐藏浮岛概览");
+  assert.match(css, /html\[data-right-mode="island"\]\s+\.right-panel[\s\S]*?display:\s*none\s*!important/, "浮岛概览态必须隐藏展开侧边栏");
+  assert.match(css, /html\[data-right-mode="capsule"\]\s+\.right-panel[\s\S]*?display:\s*none\s*!important/, "缩略胶囊态必须隐藏展开侧边栏");
   assert.match(css, /\.right-tabpanel\s+\.collapse-section\s*\{[^}]*border:\s*0/, "右栏折叠块去嵌套卡片边框");
   assert.match(css, /\.right-tabpanel\[data-right-panel="code"\]\s+\.code-pane\s*\{[^}]*border:\s*0/, "资源管理器去嵌套卡片边框");
 
   // 概览悬浮窗段落零 emoji
-  const popStart = html.indexOf('id="right-overview-popover"');
   const popSlice = html.slice(popStart, popStart + 1800);
   assert.ok(!/[⏹▶📋🔗🗑⚙⏰⚠]/u.test(popSlice), "概览悬浮窗不得含 emoji");
 });
