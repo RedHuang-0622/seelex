@@ -16,6 +16,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/internal/winhide"
 	"github.com/RedHuang-0622/seelex/store/internal/filelock"
+	storeroot "github.com/RedHuang-0622/seelex/store/root"
 )
 
 // Info holds a workspace definition.
@@ -366,8 +367,26 @@ func (r *Repo) SessionWorkspace(sessionID string) (Info, bool) {
 	if !ok {
 		return Info{}, false
 	}
-	w, ok := r.workspaces[wid]
-	return w, ok
+	if w, ok := r.workspaces[wid]; ok {
+		return w, true
+	}
+	return r.virtualDotWorkspaceLocked(wid)
+}
+
+// virtualDotWorkspaceLocked 为绑定到保留 ID `dot:<dot_id>` 的会话合成虚拟工作区：
+// Dot 的 ID 绕过工作区绑定（Dot 管理的是工作区下的会话，自己不属于任何项目）。
+// 虚拟工作区不进 workspaces 表、不进 List、不可 Get；ID 即 Dot 对话的项目键，
+// 工作目录是 `<数据根>/dots/<id>/workdir`。无持久化（savePath 空）时不合成。
+func (r *Repo) virtualDotWorkspaceLocked(wid string) (Info, bool) {
+	dotID, ok := storeroot.ParseDotConversationProject(wid)
+	if !ok || r.savePath == "" {
+		return Info{}, false
+	}
+	return Info{
+		ID:       wid,
+		Name:     dotID,
+		RootPath: storeroot.DotWorkdir(filepath.Dir(r.savePath), dotID),
+	}, true
 }
 
 // AllBindings returns all session→workspace bindings.

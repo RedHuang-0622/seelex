@@ -22,6 +22,8 @@ const (
 	DotsDirName = "dots"
 	// DotMessageDirName 是 Dot 对话目录名（复用会话引擎布局：metadata/guide.json 等）。
 	DotMessageDirName = "dots_message"
+	// DotWorkdirName 是 Dot 虚拟工作区的工作目录名。
+	DotWorkdirName = "workdir"
 )
 
 var dotIDPattern = regexp.MustCompile(`^dot-[A-Za-z0-9_-]{1,64}$`)
@@ -49,6 +51,12 @@ func ParseDotConversationProject(projectID string) (string, bool) {
 // 与 hub 装配 `filepath.Dir(StorePath)` 同口径。
 func DotsRoot(sessionsRoot string) string {
 	return filepath.Join(filepath.Dir(filepath.Clean(sessionsRoot)), DotsDirName)
+}
+
+// DotWorkdir 返回 Dot 虚拟工作区的工作目录 `<数据根>/dots/<dot_id>/workdir`
+// （dataRoot = 数据根，不是 sessions-json）。
+func DotWorkdir(dataRoot, dotID string) string {
+	return filepath.Join(dataRoot, DotsDirName, dotID, DotWorkdirName)
 }
 
 // DotMessageRoot 返回某个 Dot 对话的物理根 `dots/<dot_id>/dots_message`。
