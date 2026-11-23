@@ -143,11 +143,14 @@ test("renderDots 转义 HTML（注入面）", () => {
   assert.ok(html.includes("&lt;img"));
 });
 
-test("renderDots unbound 行给启动/删除动作，不给停止", () => {
+test("renderDots unbound 行给启动/删除动作，bound 行同时保留停止与删除动作", () => {
   const html = renderDots([{ id: "d1", name: "scout", status: "unbound" }], 8);
   assert.ok(html.includes('data-dot-action="start"'));
   assert.ok(html.includes('data-dot-action="delete"'));
   assert.ok(!html.includes('data-dot-action="stop"'));
+  const boundHtml = renderDots([{ id: "d2", name: "atlas", status: "bound", master_session_ref: { session_id: "s-d2" } }], 8);
+  assert.ok(boundHtml.includes('data-dot-action="stop"'));
+  assert.ok(boundHtml.includes('data-dot-action="delete"'));
 });
 
 test("buildDotCreateSpec / buildDotBindSpec 是表单 → 入参的唯一形状", () => {

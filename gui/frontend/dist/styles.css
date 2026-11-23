@@ -7476,6 +7476,11 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 .workbench-pane-tabs { margin-bottom: 10px; }
 .is-wb-filtered { display: none !important; }
 html[data-workspace-mode="agent"] .dot-only { display: none; }
+/* Dots 形态且当前没有任何 Dot 时，隐藏 SeelexAgent 的旧对话正文，展示独立空态 */
+html[data-workspace-mode="dots"][data-dot-empty="true"] #conversation,
+html[data-workspace-mode="dots"][data-dot-empty="true"] #composer,
+html[data-workspace-mode="dots"][data-dot-empty="true"] #message-queue { display: none !important; }
+html[data-workspace-mode="dots"][data-dot-empty="true"] #empty-state { display: grid !important; }
 .right-tabpanel[data-right-panel="code"] .code-pane { border: 0; border-radius: 0; background: transparent; padding: 6px 0 0; }
 .right-tabpanel[data-right-panel="code"] .code-pane-tabs { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; padding: 0 0 6px; }
 

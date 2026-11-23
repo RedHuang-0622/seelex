@@ -105,7 +105,7 @@ function renderDotRow(dot, selectedID) {
       : `<button class="icon-button" type="button" data-dot-action="start" data-dot-id="${escapeHtml(dot.id)}" title="启动 master">${icon("play", 14)}</button>`,
     bound ? `<button class="icon-button" type="button" data-dot-action="board" data-dot-id="${escapeHtml(dot.id)}" title="任务看板">${icon("board", 14)}</button>` : "",
     `<button class="icon-button" type="button" data-dot-action="bind" data-dot-id="${escapeHtml(dot.id)}" title="绑定渠道">${icon("link", 14)}</button>`,
-    bound ? "" : `<button class="icon-button" type="button" data-dot-action="delete" data-dot-id="${escapeHtml(dot.id)}" title="删除">${icon("trash", 14)}</button>`
+    `<button class="icon-button" type="button" data-dot-action="delete" data-dot-id="${escapeHtml(dot.id)}" title="删除">${icon("trash", 14)}</button>`
   ].filter(Boolean).join("");
   return `<div class="dot-row${selected}" data-dot-id="${escapeHtml(dot.id)}"${masterSessionID ? ` data-dot-open="${escapeHtml(masterSessionID)}"` : ""}>
       <div class="dot-row-main">

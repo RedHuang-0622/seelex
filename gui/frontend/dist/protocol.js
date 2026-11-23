@@ -402,15 +402,20 @@ export function historyWindowed(snapshot) {
   return offset + visible < total;
 }
 
-// durableOrderKey 是持久行的排序键（M3 唯一判据）：event_seq 优先（durable 事实），
-// 缺席时退回 id 的 message-<N> 前缀（实时视图计数器，同会话单调）。临时行
-// （turn:* / client:* / 无身份行）没有持久序号，返回 Infinity——它们永远代表
-// "最新"，贴尾追加。
+function isProvisionalMessage(message) {
+  const id = String(message?.id || "");
+  return id.startsWith("turn:") || id.startsWith("client:") || Boolean(message?.optimistic_client_msg_id);
+}
+
+// durableOrderKey 是持久行的排序键（M3 唯一判据）：仅认权威 event_seq > 0。
+// 严禁在 event_seq 缺席（=0）时用 message-<N> 的数字回退排序：实时回合里
+// assistant 占位行的 id 来自视图计数器 c.messageSeq（每轮工具 +3），而
+// tool/tool_result 行的 id 来自 transcript event.Seq（每轮工具 +1~2），两套
+// 编号空间不同——用 message-<N> 比较会把后续所有实时工具行插到更早的 LLM
+// 消息前面，导致对话页工具全被塞进旧工具调用轮、轨迹页 LLM 行被挤到底部。
 function durableOrderKey(message) {
   const seq = Number(message?.event_seq || 0);
-  if (seq > 0) return seq;
-  const match = /^message-(\d+)(?:-\d+)?$/.exec(String(message?.id || ""));
-  return match ? Number(match[1]) : Number.POSITIVE_INFINITY;
+  return seq > 0 ? seq : Number.POSITIVE_INFINITY;
 }
 
 function upsertMessage(messages, message) {
@@ -420,18 +425,26 @@ function upsertMessage(messages, message) {
     next[index] = message;
     return next;
   }
-  // 持久行按 event_seq 有序插入：迟到的 tool 事件（重放/补投/跨批迟到）回到
-  // 它的 seq 位置，不许追加到更晚的行后面——那是"先跑的工具出现在最终回复
-  // 之后"的直接来源。从尾部回溯找插入点：比它晚的持久行与贴尾的临时行
-  // （Infinity）都排在它后面。
-  const key = durableOrderKey(message);
-  if (Number.isFinite(key)) {
-    let insertAt = next.length;
-    while (insertAt > 0 && durableOrderKey(next[insertAt - 1]) > key) insertAt--;
-    next.splice(insertAt, 0, message);
+  if (isProvisionalMessage(message)) {
+    next.push(message);
     return next;
   }
-  next.push(message);
+  const key = durableOrderKey(message);
+  let insertAt = next.length;
+  while (insertAt > 0) {
+    const prev = next[insertAt - 1];
+    if (isProvisionalMessage(prev)) {
+      insertAt--;
+      continue;
+    }
+    const prevKey = durableOrderKey(prev);
+    if (Number.isFinite(key) && Number.isFinite(prevKey) && prevKey > key) {
+      insertAt--;
+      continue;
+    }
+    break;
+  }
+  next.splice(insertAt, 0, message);
   return next;
 }
 

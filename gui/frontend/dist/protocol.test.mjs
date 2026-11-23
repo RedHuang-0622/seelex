@@ -222,6 +222,25 @@ test("late out-of-order durable rows insert by event order instead of appending 
     "turn:T1:assistant",
     "临时流式行保持贴尾，不参与持久序号排序"
   );
+
+  // 实时多工具回合：assistant 占位行 id 来自视图计数器（message-50，event_seq=0），
+  // 随后的实时工具行 id 来自 transcript 序号（message-21-0，event_seq=0）。
+  // 严禁按 message-<N> 数字把工具行插到更早的 LLM 消息前面。
+  const liveBase = snapshot();
+  liveBase.session = { id: "session-a" };
+  liveBase.conversation = [
+    { id: "message-50", role: "assistant", content: "第一轮分析", event_seq: 0 }
+  ];
+  const liveTool = applyEvent(liveBase, {
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T2", session_id: "session-a",
+    kind: "tool.started",
+    payload: { id: "message-21-0", role: "tool", tool: { id: "call-21", name: "bash" }, event_seq: 0 }
+  }, 0, 1);
+  assert.deepEqual(
+    liveTool.snapshot.conversation.map(message => message.id),
+    ["message-50", "message-21-0"],
+    "event_seq=0 的实时工具行必须排在更早的实时 LLM 消息之后"
+  );
 });
 
 test("applies reasoning_content deltas without touching visible content", () => {

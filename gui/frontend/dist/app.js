@@ -235,8 +235,22 @@ function openPluginManagement() {
   elements["plugin-management"]?.classList.remove("hidden");
 }
 
+let lastAgentSessionID = "";
+function isDotConversationSession(sessionID, sessionWorkspaces = null) {
+  const id = String(sessionID || "");
+  if (!id) return false;
+  if (id.startsWith("s-dot-")) return true;
+  const wsMap = sessionWorkspaces || client?.current?.()?.session_workspaces || {};
+  return String(wsMap?.[id] || "").startsWith("dot:");
+}
+
 function showLeftPage(page, persist = true) {
   const active = normalizeLeftPage(page);
+  let currentSessionID = "";
+  try { currentSessionID = client?.current?.()?.session?.id || ""; } catch {}
+  if (currentSessionID && !isDotConversationSession(currentSessionID)) {
+    lastAgentSessionID = currentSessionID;
+  }
   for (const [key, id] of Object.entries(LEFT_PAGE_IDS)) {
     const panel = elements[id];
     if (panel) setAnimatedViewVisibility(panel, key === active);
@@ -250,6 +264,7 @@ function showLeftPage(page, persist = true) {
   document.documentElement.dataset.leftPage = active;
   const isDotsMode = active === "dots";
   document.documentElement.dataset.workspaceMode = isDotsMode ? "dots" : "agent";
+  if (!isDotsMode) delete document.documentElement.dataset.dotEmpty;
   const modeBtn = document.getElementById("workspace-mode-switch");
   const modeLabel = document.getElementById("workspace-mode-label");
   if (modeBtn) {
@@ -265,8 +280,22 @@ function showLeftPage(page, persist = true) {
     closeScheduledTaskDialog();
   }
   if (persist) storageSet(LEFT_PAGE_STORAGE_KEY, active);
-  // Dot 面板是 pull 式数据（数据根级实体，不走会话快照）：打开时主动刷新。
-  if (active === "dots") void refreshDotPanel();
+  // Dot 面板是 pull 式数据（数据根级实体，不走会话快照）：进入 Dots 形态时主动刷新并切到选中 Dot 的独立会话。
+  if (active === "dots") {
+    void refreshDotPanel({ ensureActiveSession: true });
+  } else if (active === "tasks" && isDotConversationSession(currentSessionID)) {
+    let fallbackID = lastAgentSessionID;
+    if (!fallbackID) {
+      try {
+        const snap = client?.current?.();
+        const nonDot = (snap?.sessions || []).find(s => s?.id && !isDotConversationSession(s.id, snap?.session_workspaces));
+        fallbackID = nonDot?.id || "";
+      } catch {}
+    }
+    if (fallbackID && fallbackID !== currentSessionID) {
+      void resumeSessionFromList(fallbackID, { keepLeftPage: true });
+    }
+  }
 }
 
 elements["left-nav"]?.addEventListener("click", event => {
@@ -2450,6 +2479,7 @@ function renderSessionGroups(items, currentID, sessionWorkspaces, workspaceNames
   const groups = new Map();
   for (const session of items) {
     const workspaceID = sessionWorkspaces[session.id];
+    if (isDotConversationSession(session?.id, sessionWorkspaces)) continue;
     const key = workspaceID && workspaceNames.has(workspaceID) ? workspaceID : UNBOUND_WORKSPACE;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(session);
@@ -2609,10 +2639,12 @@ function closeSessionMenu() {
   rerenderSessions();
 }
 
-async function resumeSessionFromList(sessionID) {
+async function resumeSessionFromList(sessionID, options = {}) {
   const { sessions, current, capabilities, sessionWorkspaces, workspaces } = sessionListSnapshot();
   const currentID = current?.id || "";
-  showLeftPage("tasks");
+  if (!options.keepLeftPage && document.documentElement.dataset.workspaceMode !== "dots") {
+    showLeftPage("tasks");
+  }
   if (!sessionID || sessionID === currentID) return;
   closeSessionMenu();
   if (!capabilities.session_resume) {
@@ -7610,16 +7642,22 @@ const DOT_STRIP_PULL_INTERVAL_MS = 3000;
 // ——它归属哪个 masteragent 由"会话 id ∈ 该 master 看板的 work_items/members"判）。
 const dotStripBoards = new Map();
 
-async function refreshDotPanel() {
+async function refreshDotPanel({ ensureActiveSession = false } = {}) {
   const view = elements["dot-view"];
   if (!view) return;
+  let list = [];
   try {
     // DotList 回执 = contracthub.DotListResult（{dots, pinned_limit}）——Wails 只
     // 序列化 ≤2 个返回值（bridge_wails_arity_test.go），多份读数必须收进回执 struct。
     const result = await invoke("DotList");
-    const list = Array.isArray(result?.dots) ? result.dots : [];
+    list = Array.isArray(result?.dots) ? result.dots : [];
     const pinnedLimit = result?.pinned_limit ?? "—";
     dotPanelDots = list;
+    const selectedDot = list.find(d => d.id === dotPanelSelectedID) || list[0] || null;
+    if (selectedDot && dotPanelSelectedID !== selectedDot.id) {
+      dotPanelSelectedID = selectedDot.id;
+      storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);
+    }
     elements["dot-count"].textContent = String(list.length);
     view.innerHTML = (dotPanelCreateOpen ? renderDotCreateForm() : "") + renderDots(list, pinnedLimit, dotPanelSelectedID);
     if (dotPanelCreateOpen) document.getElementById("dot-create-name")?.focus();
@@ -7627,10 +7665,21 @@ async function refreshDotPanel() {
     view.innerHTML = (dotPanelCreateOpen ? renderDotCreateForm() : "") + `<div class="dot-view muted">masteragent 列表读不到：${escapeHtmlText(error?.message || String(error))}</div>`;
     elements["dot-count"].textContent = "0";
   }
+  const selectedDot = (dotPanelDots || []).find(d => d.id === dotPanelSelectedID) || (dotPanelDots || [])[0] || null;
+  if (document.documentElement.dataset.workspaceMode === "dots") {
+    document.documentElement.dataset.dotEmpty = selectedDot ? "false" : "true";
+  }
   // 面板刷新后进程条与右栏 Dot 概览/指针同步。
   void syncDotTaskStrip(true);
-  const selectedDot = (dotPanelDots || []).find(d => d.id === dotPanelSelectedID) || (dotPanelDots || [])[0] || null;
   void syncDotRightDock(selectedDot);
+  if (ensureActiveSession && selectedDot && document.documentElement.dataset.workspaceMode === "dots") {
+    let curID = "";
+    try { curID = client?.current?.()?.session?.id || ""; } catch {}
+    const targetSessionID = String(selectedDot?.master_session_ref?.session_id || selectedDot?.conversation_ref?.session_id || "");
+    if (!curID || curID !== targetSessionID || selectedDot.status !== "bound") {
+      await selectDotPanelDot(selectedDot, { autoStart: true });
+    }
+  }
 }
 
 // syncDotRightDock 把当前选中的 Dot 概览与指针列表同步到右栏「状态」与「工作台」子页。
@@ -7667,15 +7716,32 @@ async function syncDotRightDock(dot) {
   }
 }
 
-// selectDotPanelDot 记录选中态；bound 的 Dot 顺手跳进它的 master 会话（复用
-// resumeSessionFromList 的切换骨架：锁输入区 → ResumeSession → 权威快照重渲）。
-function selectDotPanelDot(dot) {
-  dotPanelSelectedID = String(dot?.id || "");
+// selectDotPanelDot 记录选中态并打开该 Dot 的独立 dots_message 会话：
+// 若该 Dot 尚未启动（status !== "bound"），autoStart=true 时自动调用 DotStart 唤醒并绑定，
+// 随后通过 resumeSessionFromList(sessionID, { keepLeftPage: true }) 在 Dots 形态内切换主对话区。
+async function selectDotPanelDot(dot, { autoStart = true } = {}) {
+  if (!dot?.id) return false;
+  dotPanelSelectedID = String(dot.id);
   storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);
-  void syncDotRightDock(dot);
-  const masterSessionID = String(dot?.master_session_ref?.session_id || "");
-  if (dot?.status === "bound" && masterSessionID) {
-    void resumeSessionFromList(masterSessionID);
+  let targetDot = dot;
+  let masterSessionID = String(targetDot?.master_session_ref?.session_id || "");
+  if ((targetDot?.status !== "bound" || !masterSessionID) && autoStart) {
+    try {
+      const started = await invoke("DotStart", targetDot.id);
+      if (started?.id) targetDot = started;
+      masterSessionID = String(targetDot?.master_session_ref?.session_id || targetDot?.conversation_ref?.session_id || `s-${targetDot.id}`);
+    } catch (error) {
+      showToast(error);
+      void syncDotRightDock(targetDot);
+      return false;
+    }
+  }
+  if (!masterSessionID) {
+    masterSessionID = String(targetDot?.conversation_ref?.session_id || `s-${targetDot.id}`);
+  }
+  void syncDotRightDock(targetDot);
+  if (masterSessionID) {
+    await resumeSessionFromList(masterSessionID, { keepLeftPage: true });
     return true;
   }
   return false;
@@ -7786,18 +7852,39 @@ elements["new-dot"]?.addEventListener("click", () => {
 });
 
 elements["dot-view"]?.addEventListener("click", async event => {
-  const target = event.target?.closest?.("[data-dot-action], .dot-bind-submit, .dot-bind-cancel");
-  const row = event.target?.closest?.("[data-dot-id]");
-  if (!target) {
-    // 行体点击（工作台 2026-11-21）：选中 masteragent；bound 的顺手跳进它的
-    // master 会话（复用 resumeSessionFromList 切换骨架）。没跳（未绑定）只重画选中态。
-    if (row) {
-      const dot = (dotPanelDots || []).find(entry => entry?.id === row.dataset.dotId);
-      if (dot && !selectDotPanelDot(dot)) await refreshDotPanel();
+  if (event.target?.closest?.("#dot-create-form")) return;
+  const ptrBtn = event.target?.closest?.("[data-pointer-action]");
+  if (ptrBtn) {
+    if (ptrBtn.disabled) return;
+    try {
+      const ptrAction = ptrBtn.dataset.pointerAction;
+      const ptrDotID = ptrBtn.dataset.dotId;
+      const ptrSessionID = ptrBtn.dataset.sessionId;
+      if (ptrAction === "end") {
+        await invoke("DotSessionEnd", ptrDotID, ptrSessionID);
+      } else if (ptrAction === "delete") {
+        await invoke("DotSessionDelete", ptrDotID, ptrSessionID);
+      }
+      await refreshDotPanel();
+    } catch (error) {
+      showToast(error);
     }
     return;
   }
-  const dotID = row?.dataset.dotId || "";
+  const target = event.target?.closest?.("[data-dot-action], .dot-bind-submit, .dot-bind-cancel");
+  const row = event.target?.closest?.("[data-dot-id]");
+  if (!target) {
+    // 行体点击：选中 Dot 并直接打开它的独立对话（未启动时自动启动）。
+    if (row) {
+      const dot = (dotPanelDots || []).find(entry => entry?.id === row.dataset.dotId);
+      if (dot) {
+        await selectDotPanelDot(dot, { autoStart: true });
+        await refreshDotPanel();
+      }
+    }
+    return;
+  }
+  const dotID = target?.dataset?.dotId || row?.dataset?.dotId || target?.closest?.(".dot-bind-form")?.dataset?.bindFor || "";
   try {
     if (target.classList?.contains("dot-bind-submit")) {
       const form = target.closest(".dot-bind-form");
@@ -7815,13 +7902,23 @@ elements["dot-view"]?.addEventListener("click", async event => {
     } else {
       const action = target.dataset.dotAction;
       if (action === "start") {
-        await invoke("DotStart", dotID);
-        showToast({ message: "master 启动中（唤醒宿主后即可在 IM 里说话）" });
+        const started = await invoke("DotStart", dotID);
+        await selectDotPanelDot(started || { id: dotID, status: "bound", master_session_ref: { session_id: `s-${dotID}` } }, { autoStart: false });
       } else if (action === "stop") {
         await invoke("DotStop", dotID);
         showToast({ message: "master 已停止" });
       } else if (action === "delete") {
+        const existingDot = (dotPanelDots || []).find(entry => entry?.id === dotID);
+        if (existingDot?.status === "bound" || existingDot?.master_session_ref?.session_id) {
+          try { await invoke("DotStop", dotID); } catch {}
+        }
         await invoke("DotDelete", dotID);
+        if (dotPanelSelectedID === dotID) {
+          dotPanelSelectedID = "";
+          storageSet(DOT_SELECTED_STORAGE_KEY, "");
+        }
+        await refreshDotPanel({ ensureActiveSession: true });
+        return;
       } else if (action === "bind") {
         target.closest(".dot-row")?.insertAdjacentHTML("afterend", renderDotBindForm(dotID));
         return;
@@ -7838,18 +7935,23 @@ elements["dot-view"]?.addEventListener("click", async event => {
         return;
       }
     }
-    const ptrBtn = target.closest("[data-pointer-action]");
-    if (ptrBtn && !ptrBtn.disabled) {
-      const ptrAction = ptrBtn.dataset.pointerAction;
-      const ptrDotID = ptrBtn.dataset.dotId;
-      const ptrSessionID = ptrBtn.dataset.sessionId;
-      if (ptrAction === "end") {
-        await invoke("DotSessionEnd", ptrDotID, ptrSessionID);
-      } else if (ptrAction === "delete") {
-        await invoke("DotSessionDelete", ptrDotID, ptrSessionID);
-      }
-      await refreshDotPanel();
-      return;
+    await refreshDotPanel();
+  } catch (error) {
+    showToast(error);
+  }
+});
+
+document.getElementById("dot-right-pointers")?.addEventListener("click", async event => {
+  const ptrBtn = event.target?.closest?.("[data-pointer-action]");
+  if (!ptrBtn || ptrBtn.disabled) return;
+  try {
+    const ptrAction = ptrBtn.dataset.pointerAction;
+    const ptrDotID = ptrBtn.dataset.dotId;
+    const ptrSessionID = ptrBtn.dataset.sessionId;
+    if (ptrAction === "end") {
+      await invoke("DotSessionEnd", ptrDotID, ptrSessionID);
+    } else if (ptrAction === "delete") {
+      await invoke("DotSessionDelete", ptrDotID, ptrSessionID);
     }
     await refreshDotPanel();
   } catch (error) {
@@ -7866,7 +7968,7 @@ elements["dot-task-strip"]?.addEventListener("click", async event => {
   }
   const jump = event.target?.closest?.("[data-jump-session]");
   const sessionID = jump?.getAttribute("data-jump-session") || "";
-  if (sessionID) await resumeSessionFromList(sessionID);
+  if (sessionID) await resumeSessionFromList(sessionID, { keepLeftPage: true });
 });
 
 // 新建表单的提交走委托（表单本体随刷新重建，监听挂在面板容器上，closest 兼容点击 SVG 子节点）。
@@ -7878,8 +7980,13 @@ async function submitDotCreateForm() {
       project: document.getElementById("dot-create-project")?.value
     });
     if (!spec.name) throw new Error("名字不能为空");
-    await invoke("DotCreate", spec.name, spec.plugin, spec.projectID);
+    const created = await invoke("DotCreate", spec.name, spec.plugin, spec.projectID);
     dotPanelCreateOpen = false;
+    if (created?.id) {
+      dotPanelSelectedID = created.id;
+      storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);
+      await selectDotPanelDot(created, { autoStart: true });
+    }
     await refreshDotPanel();
   } catch (error) {
     showToast(error);
