@@ -1,40 +1,37 @@
 /* 皮肤包：流光毛玻璃（glass · 默认皮肤）
- * 两轴换肤的「皮肤」轴。本皮肤为材质皮肤：除 :root 品牌/层次 token 外，
- * 额外在壳/纸两层（.app-shell / .left-panel / .workspace / .right-panel / .topbar）
- * 铺设三栏递进半透明与 backdrop-filter 饱和模糊，并将 :root 画布底色让位为透明。
+ * 两轴换肤的「皮肤」轴。本皮肤为材质皮肤：
+ *   - 关键分层原则：「整体大背景透，二级页面与弹窗卡片绝不透！」
+ *   - 因此 :root 中**绝不**把 --skin-surface-* / --skin-panel-* / --skin-bg-* 改成半透明 rgba，
+ *     保证设置弹窗（.modal-card）、二级管理页（#scheduled-editor / #plugin-management）、下拉浮层
+ *     与内部卡片保持 100% 实心清晰可读；
+ *   - 只将画布（:root background-color: transparent）与一级主外壳（.app-shell / .nav-panel /
+ *     .left-panel / .workspace / .right-panel / .topbar）设为半透明 + backdrop-filter 饱和模糊，
+ *     与 Wails 亚克力窗口配合透出桌面整体背景。
  * 契约见 themes/README.md：品牌 token 齐全，不写 !important，只有一个 :root。 */
 :root {
-  /* 浅色冷白雾面 */
+  /* 浅色变体：保持中性面 token 为 100% 实心基座，仅提供冷石板品牌色与透底壳渐变 */
   --skin-accent-light: #33404f;
   --skin-accent-strong-light: #1d2733;
   --skin-on-accent-light: #ffffff;
   --skin-hl-ink-light: #1d2733;
-  --skin-bg-light: rgba(235, 241, 247, .72);
-  --skin-panel-light: rgba(244, 248, 252, .42);
-  --skin-surface-light: rgba(255, 255, 255, .66);
-  --skin-surface-2-light: rgba(247, 250, 253, .82);
-  --skin-surface-3-light: rgba(236, 242, 248, .88);
-  --skin-gradient-light: linear-gradient(180deg, rgba(244, 248, 252, .64) 0%, rgba(208, 224, 238, .38) 100%);
+  --skin-gradient-light: linear-gradient(180deg, rgba(246, 250, 254, .56) 0%, rgba(208, 224, 238, .32) 100%);
   --skin-shadow-ink-light: #0e1824;
 
-  /* 深色冷曜石雾面 */
+  /* 深色变体：保持深色面 token 为 100% 实心基座，二级弹窗与卡片不漏底 */
   --skin-accent-dark: #dbe6f2;
   --skin-accent-strong-dark: #ffffff;
   --skin-on-accent-dark: #10151b;
   --skin-hl-ink-dark: #eef4fb;
-  --skin-bg-dark: rgba(13, 19, 26, .74);
-  --skin-panel-dark: rgba(18, 25, 34, .44);
-  --skin-surface-dark: rgba(24, 32, 42, .66);
-  --skin-surface-2-dark: rgba(31, 40, 52, .80);
-  --skin-surface-3-dark: rgba(39, 49, 62, .88);
-  --skin-gradient-dark: linear-gradient(180deg, rgba(28, 35, 44, .64) 0%, rgba(12, 16, 22, .42) 100%);
+  --skin-gradient-dark: linear-gradient(180deg, rgba(30, 38, 48, .56) 0%, rgba(12, 16, 22, .36) 100%);
   --skin-shadow-ink-dark: #04080e;
 
-  /* 画布让位：与 Wails 亚克力窗口配合透出桌面 */
+  /* 画布让位：与 Wails 亚克力窗口配合透出整体背景 */
   background-color: transparent;
 }
 
+/* 一级外壳透底：后面是系统亚克力或壁纸舞台 */
 .app-shell {
+  --glass-nav-alpha: 52%;
   --glass-left-alpha: 38%;
   --glass-center-alpha: 66%;
   --glass-right-alpha: 88%;
@@ -42,11 +39,16 @@
   background-image: var(--shell-gradient);
 }
 
-/* 三栏递进透明度与模糊半径，让层级从左向右收敛 */
+/* 仅一级工作台四栏 + 顶栏做毛玻璃透底；二级页面与弹窗一律维持实心 var(--surface) */
+.nav-panel {
+  background: color-mix(in srgb, var(--left-nav-bg) var(--glass-nav-alpha), transparent);
+  backdrop-filter: blur(18px) saturate(1.38);
+  -webkit-backdrop-filter: blur(18px) saturate(1.38);
+}
 .left-panel {
   background: color-mix(in srgb, var(--surface) var(--glass-left-alpha), transparent);
-  backdrop-filter: blur(16px) saturate(1.42);
-  -webkit-backdrop-filter: blur(16px) saturate(1.42);
+  backdrop-filter: blur(18px) saturate(1.42);
+  -webkit-backdrop-filter: blur(18px) saturate(1.42);
 }
 .workspace {
   background: color-mix(in srgb, var(--surface) var(--glass-center-alpha), transparent);
@@ -55,11 +57,11 @@
 }
 .right-panel {
   background: color-mix(in srgb, var(--surface) var(--glass-right-alpha), transparent);
-  backdrop-filter: blur(32px) saturate(1.18);
-  -webkit-backdrop-filter: blur(32px) saturate(1.18);
+  backdrop-filter: blur(30px) saturate(1.18);
+  -webkit-backdrop-filter: blur(30px) saturate(1.18);
 }
 .topbar {
-  background: color-mix(in srgb, var(--surface) 62%, transparent);
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
   backdrop-filter: blur(20px) saturate(1.34);
   -webkit-backdrop-filter: blur(20px) saturate(1.34);
 }

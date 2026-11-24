@@ -192,7 +192,7 @@ const elements = Object.fromEntries([
   "context-usage-section", "context-usage-view", "context-usage-share",
   "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail",
   "file-save-modal", "file-save-title", "file-save-message", "file-save-keep", "file-save-discard", "file-save-cancel",
-  "runtime-button", "runtime-modal", "runtime-close", "settings-button", "settings-modal", "settings-close", "settings-nav", "settings-search-input", "settings-account-overview", "settings-account-add-btn", "settings-diag-version", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status",   "theme-picker", "mode-picker", "wallpaper-stage", "wallpaper-image", "wallpaper-video", "wallpaper-workbench", "wallpaper-dropzone", "wallpaper-file-input", "wallpaper-upload-btn", "wallpaper-clear-btn", "wallpaper-status", "wallpaper-blur-range", "wallpaper-blur-value", "wallpaper-scrim-range", "wallpaper-scrim-value", "wallpaper-panel-range", "wallpaper-panel-value", "wallpaper-fit-group", "inline-suggestions",
+  "runtime-button", "runtime-modal", "runtime-close", "settings-button", "settings-modal", "settings-close", "settings-nav", "settings-search-input", "settings-account-overview", "settings-account-add-btn", "settings-diag-version", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status",   "theme-picker", "mode-picker", "wallpaper-stage", "wallpaper-ambient", "wallpaper-image", "wallpaper-video", "wallpaper-workbench", "wallpaper-dropzone", "wallpaper-file-input", "wallpaper-upload-btn", "wallpaper-clear-btn", "wallpaper-status", "wallpaper-blur-range", "wallpaper-blur-value", "wallpaper-scrim-range", "wallpaper-scrim-value", "wallpaper-panel-range", "wallpaper-panel-value", "wallpaper-fit-group", "inline-suggestions",
   "tool-record-enabled-setting", "tool-record-setting-status",
   "live-diag-probe-setting-section", "live-diag-probe-enabled-setting",
   "command-button", "command-modal", "command-close", "command-triggers", "command-search", "command-results",
@@ -251,10 +251,10 @@ function isDotConversationSession(sessionID, sessionWorkspaces = null) {
 
 function showLeftPage(page, persist = true) {
   const active = normalizeLeftPage(page);
-  let currentSessionID = "";
-  try { currentSessionID = client?.current?.()?.session?.id || ""; } catch {}
-  if (currentSessionID && !isDotConversationSession(currentSessionID)) {
-    lastAgentSessionID = currentSessionID;
+  let activeSessionID = "";
+  try { activeSessionID = client?.current?.()?.session?.id || ""; } catch {}
+  if (activeSessionID && !isDotConversationSession(activeSessionID)) {
+    lastAgentSessionID = activeSessionID;
   }
   for (const [key, id] of Object.entries(LEFT_PAGE_IDS)) {
     const panel = elements[id];
@@ -288,7 +288,7 @@ function showLeftPage(page, persist = true) {
   // Dot 面板是 pull 式数据（数据根级实体，不走会话快照）：进入 Dots 形态时主动刷新并切到选中 Dot 的独立会话。
   if (active === "dots") {
     void refreshDotPanel({ ensureActiveSession: true });
-  } else if (active === "tasks" && isDotConversationSession(currentSessionID)) {
+  } else if (active === "tasks" && isDotConversationSession(activeSessionID)) {
     let fallbackID = lastAgentSessionID;
     if (!fallbackID) {
       try {
@@ -297,7 +297,7 @@ function showLeftPage(page, persist = true) {
         fallbackID = nonDot?.id || "";
       } catch {}
     }
-    if (fallbackID && fallbackID !== currentSessionID) {
+    if (fallbackID && fallbackID !== activeSessionID) {
       void resumeSessionFromList(fallbackID, { keepLeftPage: true });
     }
   }
@@ -5592,24 +5592,24 @@ const SKIN_PREVIEW_TOKENS = {
   },
   "matcha-tiramisu": {
     light: {
-      panel: "#e7efe3",
-      surface: "#faf8f1",
-      surface2: "#dfe9da",
-      accent: "#245435",
-      text: "#183a24",
-      border: "rgba(36, 84, 53, .18)",
-      gradient: "linear-gradient(180deg, #eff4ec 0%, #e7efe3 52%, #e3ecde 100%)",
-      texture: "radial-gradient(circle at 1px 1px, rgba(36, 84, 53, 0.14) 0.7px, transparent 0.7px), radial-gradient(circle at 5px 5px, rgba(111, 78, 55, 0.12) 0.7px, transparent 0.7px)"
+      panel: "rgba(237, 244, 234, .72)",
+      surface: "#fbf9f2",
+      surface2: "#e1ecdd",
+      accent: "#245736",
+      text: "#163b23",
+      border: "rgba(36, 87, 54, .18)",
+      gradient: "linear-gradient(90deg, #e4f4e2 0%, #92c595 50%, #347043 100%)",
+      texture: "radial-gradient(circle at 1px 1px, rgba(36, 87, 54, 0.14) 0.7px, transparent 0.7px), radial-gradient(circle at 5px 5px, rgba(111, 78, 55, 0.12) 0.7px, transparent 0.7px)"
     },
     dark: {
-      panel: "#111913",
-      surface: "#162019",
-      surface2: "#1e2c22",
-      accent: "#8fd4a2",
+      panel: "rgba(19, 30, 22, .72)",
+      surface: "#17241a",
+      surface2: "#1f3023",
+      accent: "#92d8a6",
       text: "#e6f2e9",
-      border: "rgba(143, 212, 162, .20)",
-      gradient: "linear-gradient(180deg, #162019 0%, #111913 100%)",
-      texture: "radial-gradient(circle at 1px 1px, rgba(143, 212, 162, 0.16) 0.7px, transparent 0.7px), radial-gradient(circle at 5px 5px, rgba(217, 179, 140, 0.14) 0.7px, transparent 0.7px)"
+      border: "rgba(146, 216, 166, .20)",
+      gradient: "linear-gradient(90deg, #2b4e36 0%, #173120 52%, #0a170f 100%)",
+      texture: "radial-gradient(circle at 1px 1px, rgba(146, 216, 166, 0.16) 0.7px, transparent 0.7px), radial-gradient(circle at 5px 5px, rgba(217, 179, 140, 0.14) 0.7px, transparent 0.7px)"
     }
   },
   vscode: {
@@ -5752,29 +5752,49 @@ function isWallpaperVideo(config) {
 
 function syncWallpaperStage(wpState) {
   const stage = elements["wallpaper-stage"];
+  const ambient = elements["wallpaper-ambient"];
   const img = elements["wallpaper-image"];
   const video = elements["wallpaper-video"];
   if (!stage || !img || !video || !wallpaperController) return;
-  if (!wpState?.hasWallpaper) {
-    stage.hidden = true;
-    img.hidden = true;
-    video.hidden = true;
-    wallpaperController.attachMediaElement(null);
+
+  if (wpState?.hasWallpaper) {
+    stage.hidden = false;
+    if (ambient) ambient.hidden = true;
+    wallpaperController.attachAmbientCanvas?.(null);
+    if (isWallpaperVideo(wpState.config)) {
+      img.hidden = true;
+      img.removeAttribute("src");
+      video.hidden = false;
+      wallpaperController.attachMediaElement(video);
+    } else {
+      video.hidden = true;
+      video.pause?.();
+      video.removeAttribute("src");
+      img.hidden = false;
+      wallpaperController.attachMediaElement(img);
+    }
     return;
   }
-  stage.hidden = false;
-  if (isWallpaperVideo(wpState.config)) {
+
+  if (wpState?.ambientPreset && ambient) {
+    stage.hidden = false;
     img.hidden = true;
     img.removeAttribute("src");
-    video.hidden = false;
-    wallpaperController.attachMediaElement(video);
-  } else {
     video.hidden = true;
     video.pause?.();
     video.removeAttribute("src");
-    img.hidden = false;
-    wallpaperController.attachMediaElement(img);
+    wallpaperController.attachMediaElement(null);
+    ambient.hidden = false;
+    wallpaperController.attachAmbientCanvas?.(ambient);
+    return;
   }
+
+  stage.hidden = true;
+  if (ambient) ambient.hidden = true;
+  img.hidden = true;
+  video.hidden = true;
+  wallpaperController.attachMediaElement(null);
+  wallpaperController.attachAmbientCanvas?.(null);
 }
 
 function renderWallpaperWorkbench(wpState) {
@@ -5794,6 +5814,9 @@ function renderWallpaperWorkbench(wpState) {
         ? "（已按减少动态效果偏好冻结首帧）"
         : (stateData.paused ? "（已暂停播放）" : (cfg.animated ? "（动态播放中）" : ""));
       statusEl.textContent = `当前背景：${label}${suffix}`;
+    } else if (stateData.ambientPreset === "matcha-tiramisu") {
+      const suffix = stateData.reducedMotionFrozen ? "（减少动态效果已定格静帧）" : "（动态水波光晕流淌中）";
+      statusEl.textContent = `当前启用抹茶提拉米苏自带奶油流光与水面波纹背景${suffix}；上传本地图片或动图可覆盖。`;
     } else {
       statusEl.textContent = "未启用自定义背景；启用后将按下方参数自动融合前景面板。";
     }
@@ -5852,7 +5875,8 @@ async function initialiseTheme() {
     // 换肤要回流到 token 的 JS 消费方：xterm 的配色只在创建时取一次 token，
     // 不跟 CSS 变量走，必须由这里显式通知终端面板重取（否则换浅色皮肤后
     // 终端仍是深色底）。
-    onApplied: () => {
+    onApplied: ({ skin, mode } = {}) => {
+      wallpaperController?.setAmbientSkin?.(skin?.id || "", mode || "light");
       terminalPanel.refreshTheme();
       // 沙箱渲染块（seelex-html）的帧是 opaque origin：它们读不到宿主的 CSS 变量，
       // 换肤后必须由宿主把新 token 主动推进去（见 embed-theme.js）。

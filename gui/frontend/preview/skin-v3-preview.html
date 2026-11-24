@@ -347,8 +347,9 @@
   </style>
 </head>
 <body>
-  <!-- 合成舞台：支持内置流光动图 + 本地 GIF/WebP/APNG/WebM/MP4 上传 -->
+  <!-- 合成舞台：支持抹茶提拉米苏自带动态奶油水波背景 + 内置流光动图 + 本地 GIF/WebP/APNG/WebM/MP4 上传 -->
   <div id="preview-wallpaper-stage" class="wallpaper-stage" aria-hidden="true" hidden>
+    <canvas id="preview-ambient-canvas" class="wallpaper-media" hidden></canvas>
     <div id="preview-aurora-bg" class="preview-aurora-bg" hidden></div>
     <img id="preview-wallpaper-img" class="wallpaper-media" alt="" hidden>
     <video id="preview-wallpaper-video" class="wallpaper-media" muted loop playsinline hidden></video>
@@ -538,10 +539,13 @@
     </section>
   </main>
 
-  <script>
+  <script type="module">
+    import { renderMatchaTiramisuFrame } from "../dist/wallpaper.js";
+
     const skinLink = document.getElementById("skin-stylesheet");
     const root = document.documentElement;
     const stage = document.getElementById("preview-wallpaper-stage");
+    const ambientCanvas = document.getElementById("preview-ambient-canvas");
     const auroraEl = document.getElementById("preview-aurora-bg");
     const imgEl = document.getElementById("preview-wallpaper-img");
     const videoEl = document.getElementById("preview-wallpaper-video");
@@ -553,15 +557,71 @@
     let currentSkin = "glass";
     let currentMode = "light";
     let currentObjectUrl = "";
+    let hasManualWallpaper = false;
+    let ambientRaf = 0;
+    let ambientLastMs = 0;
+    const offscreen = document.createElement("canvas");
+    offscreen.width = 260;
+    offscreen.height = 150;
+    const offscreenCtx = offscreen.getContext("2d");
+    const scratch = {
+      width: 260,
+      height: 150,
+      offscreen,
+      offscreenCtx,
+      imageData: offscreenCtx.createImageData(260, 150)
+    };
 
     function updateBadges() {
       statusSkinBadge.textContent = `${currentSkin} · ${currentMode}`;
     }
 
-    function setWallpaperActive(active, label = "未启用（纯主题壳层）") {
+    function stopAmbient() {
+      if (ambientRaf) cancelAnimationFrame(ambientRaf);
+      ambientRaf = 0;
+      ambientCanvas.hidden = true;
+    }
+
+    function syncSkinAmbient() {
+      if (hasManualWallpaper) return;
+      if (currentSkin === "matcha-tiramisu") {
+        stopAmbient();
+        ambientCanvas.hidden = false;
+        ambientCanvas.width = 520;
+        ambientCanvas.height = 300;
+        const ctx = ambientCanvas.getContext("2d");
+        root.style.setProperty("--wallpaper-blur", "0px");
+        root.style.setProperty("--wallpaper-scrim-alpha", currentMode === "dark" ? "0.10" : "0.06");
+        root.style.setProperty("--wallpaper-panel-alpha", currentMode === "dark" ? "0.62" : "0.56");
+        root.dataset.hasWallpaper = "true";
+        stage.hidden = false;
+        clearBtn.hidden = true;
+        statusBgText.textContent = "背景：抹茶提拉米苏自带奶油流淌 + 阳光水面波纹光晕";
+        const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+        renderMatchaTiramisuFrame(ctx, 520, 300, 0, currentMode, scratch);
+        if (!reduced) {
+          const tick = ts => {
+            if (hasManualWallpaper || currentSkin !== "matcha-tiramisu") return;
+            if (ts - ambientLastMs >= 32) {
+              ambientLastMs = ts;
+              renderMatchaTiramisuFrame(ctx, 520, 300, ts / 1000, currentMode, scratch);
+            }
+            ambientRaf = requestAnimationFrame(tick);
+          };
+          ambientRaf = requestAnimationFrame(tick);
+        }
+      } else {
+        stopAmbient();
+        setWallpaperActive(false);
+        syncWallpaperVars();
+      }
+    }
+
+    function setWallpaperActive(active, label = "未启用（纯主题壳层）", manual = false) {
+      hasManualWallpaper = active && manual;
       root.dataset.hasWallpaper = active ? "true" : "false";
       stage.hidden = !active;
-      clearBtn.hidden = !active;
+      clearBtn.hidden = !hasManualWallpaper;
       statusBgText.textContent = `背景：${label}`;
     }
 
@@ -570,6 +630,7 @@
         URL.revokeObjectURL(currentObjectUrl);
         currentObjectUrl = "";
       }
+      stopAmbient();
       auroraEl.hidden = true;
       auroraBtn.classList.remove("is-active");
       imgEl.hidden = true;
@@ -577,7 +638,8 @@
       videoEl.hidden = true;
       videoEl.pause();
       videoEl.removeAttribute("src");
-      setWallpaperActive(false);
+      hasManualWallpaper = false;
+      syncSkinAmbient();
     }
 
     document.getElementById("skin-buttons").addEventListener("click", event => {
@@ -589,6 +651,7 @@
         el.classList.toggle("is-active", el === btn);
       }
       updateBadges();
+      syncSkinAmbient();
     });
 
     document.getElementById("mode-buttons").addEventListener("click", event => {
@@ -600,6 +663,7 @@
         el.classList.toggle("is-active", el === btn);
       }
       updateBadges();
+      syncSkinAmbient();
     });
 
     auroraBtn.addEventListener("click", () => {
@@ -607,27 +671,40 @@
         clearAllMedia();
         return;
       }
-      clearAllMedia();
+      stopAmbient();
+      if (currentObjectUrl) {
+        URL.revokeObjectURL(currentObjectUrl);
+        currentObjectUrl = "";
+      }
+      imgEl.hidden = true;
+      videoEl.hidden = true;
       auroraEl.hidden = false;
       auroraBtn.classList.add("is-active");
-      setWallpaperActive(true, "内置 SVG/CSS 动态流光背景");
+      syncWallpaperVars();
+      setWallpaperActive(true, "内置 SVG/CSS 动态流光背景", true);
     });
 
     document.getElementById("preview-file-input").addEventListener("change", event => {
       const file = event.target.files?.[0];
       event.target.value = "";
       if (!file) return;
-      clearAllMedia();
+      stopAmbient();
+      auroraEl.hidden = true;
+      auroraBtn.classList.remove("is-active");
+      if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
       currentObjectUrl = URL.createObjectURL(file);
       if (file.type.startsWith("video/")) {
+        imgEl.hidden = true;
         videoEl.src = currentObjectUrl;
         videoEl.hidden = false;
         videoEl.play().catch(() => {});
       } else {
+        videoEl.hidden = true;
         imgEl.src = currentObjectUrl;
         imgEl.hidden = false;
       }
-      setWallpaperActive(true, `本地媒体（${file.name}）`);
+      syncWallpaperVars();
+      setWallpaperActive(true, `本地媒体（${file.name}）`, true);
     });
 
     clearBtn.addEventListener("click", clearAllMedia);

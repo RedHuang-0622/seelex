@@ -323,8 +323,15 @@ test("theme: legacy retired skins migrate smoothly to glass and fallback manifes
   assert.equal(fallback.skins[0].id, "glass");
 });
 
-test("theme: matcha-tiramisu provides dual-layer radial-gradient texture tokens", async () => {
+test("theme: matcha-tiramisu provides dual-layer radial-gradient texture tokens and left-to-right green ramp", async () => {
   const css = await readFile(new URL("./themes/matcha-tiramisu.css", import.meta.url), "utf8");
   assert.match(css, /--skin-texture-light:[\s\S]*radial-gradient/);
   assert.match(css, /--skin-texture-dark:[\s\S]*radial-gradient/);
+  assert.match(css, /--skin-gradient-light:\s*linear-gradient\(90deg,/);
+});
+
+test("theme: glass keeps surface/panel/bg tokens solid so secondary pages and modals never bleed through", async () => {
+  const css = (await readFile(new URL("./themes/glass.css", import.meta.url), "utf8"))
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(css, /--skin-(?:surface|panel|bg)(?:-[23])?-(?:light|dark):/, "glass 不得把通用面 token 改为半透明 rgba，否则二级页面与弹窗会漏底");
 });

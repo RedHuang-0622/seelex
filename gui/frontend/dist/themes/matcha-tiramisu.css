@@ -1,43 +1,47 @@
-/* 皮肤包：抹茶提拉米苏（matcha-tiramisu · 特色招牌）
- * 浅色：清透浅若竹绿 → 宇治抹茶绿递进 + 马斯卡彭奶霜白主工作区 + 可可醇棕点缀
- * 深色：焙茶可可深绿阶梯 + 宇治嫩翠与可可醇棕高亮
- * 肌理：双层错位 radial-gradient 极细颗粒（直径 1px，低不透明度 3.5%~5%）模拟筛落抹茶粉与可可微粒
- * 阴影：纯正深宇治绿阴影，严禁用黑色
+/* 皮肤包：抹茶提拉米苏（matcha-tiramisu · 特色动态皮肤）
+ * 视觉意象：
+ *   - 背后自带动态背景（复用 #wallpaper-stage 画布）：从左到右「浅绿 → 绿 → 深绿」铺展，
+ *     马斯卡彭鲜奶油丝滑流淌，叠加阳光照到水面波纹般的焦散动态光晕；
+ *   - 前景一级外壳半透融合以透出背后的奶油流光与水面波纹，而二级页面与弹窗保持 100% 实心奶霜/深焙茶底；
+ *   - 肌理：双层错位 radial-gradient 极细颗粒模拟筛落抹茶粉与可可微粒；
+ *   - 阴影：纯正深宇治绿同色系阴影，严禁用黑色。
  * 契约见 themes/README.md：单 :root 选择器，不写 !important。 */
 :root {
-  /* 浅色变体：若竹侧栏 / 外壳 / 马斯卡彭奶霜白主区 / 抹茶胶囊 */
-  --skin-accent-light: #245435;
-  --skin-accent-strong-light: #183a24;
+  /* 浅色变体：左→右 浅若竹奶绿 → 宇治抹茶绿 → 深抹茶绿 + 马斯卡彭奶霜实心面 */
+  --skin-accent-light: #245736;
+  --skin-accent-strong-light: #163b23;
   --skin-on-accent-light: #faf8f1;
   --skin-accent-secondary-light: #6f4e37;
-  --skin-hl-ink-light: #245435;
+  --skin-hl-ink-light: #1c472b;
   --skin-hl-cocoa-light: #6f4e37;
-  --skin-panel-light: #e7efe3;
-  --skin-bg-light: #eff4ec;
-  --skin-surface-light: #faf8f1;
-  --skin-surface-2-light: #dfe9da;
-  --skin-surface-3-light: #d3e1cc;
-  --skin-gradient-light: linear-gradient(180deg, #eff4ec 0%, #e7efe3 52%, #e3ecde 100%);
-  --skin-shadow-ink-light: #122b1a;
+  --skin-panel-light: #edf4ea;
+  --skin-bg-light: #e6f0e4;
+  --skin-surface-light: #fbf9f2;
+  --skin-surface-2-light: #e1ecdd;
+  --skin-surface-3-light: #d2e2cc;
+  --skin-border-light: rgba(36, 87, 54, 0.16);
+  --skin-gradient-light: linear-gradient(90deg, #e3f2e1 0%, #9bc99e 50%, #3d754a 100%);
+  --skin-shadow-ink-light: #112b19;
   --skin-texture-light:
-    radial-gradient(circle at 1px 1px, rgba(36, 84, 53, 0.045) 0.5px, transparent 0.5px),
-    radial-gradient(circle at 7px 7px, rgba(111, 78, 55, 0.038) 0.5px, transparent 0.5px);
+    radial-gradient(circle at 1px 1px, rgba(36, 87, 54, 0.045) 0.55px, transparent 0.55px),
+    radial-gradient(circle at 7px 7px, rgba(111, 78, 55, 0.036) 0.55px, transparent 0.55px);
 
-  /* 深色变体：焙茶可可深绿阶梯 */
-  --skin-accent-dark: #8fd4a2;
-  --skin-accent-strong-dark: #b6e6c3;
-  --skin-on-accent-dark: #0e1711;
+  /* 深色变体：左→右 柔若竹夜绿 → 浓郁深宇治绿 → 墨绿焙茶暗部 */
+  --skin-accent-dark: #92d8a6;
+  --skin-accent-strong-dark: #bcebc9;
+  --skin-on-accent-dark: #0c1710;
   --skin-accent-secondary-dark: #d9b38c;
-  --skin-hl-ink-dark: #8fd4a2;
+  --skin-hl-ink-dark: #92d8a6;
   --skin-hl-cocoa-dark: #d9b38c;
-  --skin-panel-dark: #111913;
-  --skin-bg-dark: #131c15;
-  --skin-surface-dark: #162019;
-  --skin-surface-2-dark: #1e2c22;
-  --skin-surface-3-dark: #26382b;
-  --skin-gradient-dark: linear-gradient(180deg, #162019 0%, #111913 100%);
-  --skin-shadow-ink-dark: #06120a;
+  --skin-panel-dark: #131e16;
+  --skin-bg-dark: #101912;
+  --skin-surface-dark: #17241a;
+  --skin-surface-2-dark: #1f3023;
+  --skin-surface-3-dark: #283d2d;
+  --skin-border-dark: rgba(146, 216, 166, 0.16);
+  --skin-gradient-dark: linear-gradient(90deg, #294933 0%, #173020 52%, #0a170f 100%);
+  --skin-shadow-ink-dark: #040f07;
   --skin-texture-dark:
-    radial-gradient(circle at 1px 1px, rgba(143, 212, 162, 0.042) 0.5px, transparent 0.5px),
-    radial-gradient(circle at 7px 7px, rgba(217, 179, 140, 0.038) 0.5px, transparent 0.5px);
+    radial-gradient(circle at 1px 1px, rgba(146, 216, 166, 0.042) 0.55px, transparent 0.55px),
+    radial-gradient(circle at 7px 7px, rgba(217, 179, 140, 0.036) 0.55px, transparent 0.55px);
 }

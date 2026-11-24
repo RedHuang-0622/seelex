@@ -369,3 +369,45 @@ test("外观调节状态机：正确写入 data-has-wallpaper 与 --wallpaper-* 
 
   controller.destroy();
 });
+
+test("皮肤内置动态壁纸：matcha-tiramisu 自动激活流光水波舞台，自定义壁纸优先覆盖，切回 glass 自动退出", async () => {
+  const { doc, dataset } = makeFakeDom();
+  const storage = makeMemoryStorage();
+  const blobStore = makeMemoryBlobStore();
+  const controller = createWallpaperController({
+    document: doc,
+    storage,
+    blobStore
+  });
+  const canvas = doc.createElement("canvas");
+  controller.attachAmbientCanvas(canvas);
+
+  await withMatchMedia(false, async () => {
+    const matchaState = controller.setAmbientSkin("matcha-tiramisu", "light");
+    assert.equal(matchaState.hasWallpaper, false, "未上传用户自定义壁纸时 hasWallpaper 保持 false");
+    assert.equal(matchaState.hasStage, true, "matcha-tiramisu 应自动开启 #wallpaper-stage");
+    assert.equal(matchaState.ambientPreset, "matcha-tiramisu");
+    assert.equal(dataset.hasWallpaper, "true");
+    assert.equal(dataset.wallpaperPreset, "matcha-tiramisu");
+
+    // 用户显式启用壁纸后，用户壁纸优先接管舞台
+    await controller.setBuiltinWallpaper("assets/wallpapers/custom.webp");
+    assert.equal(controller.getState().hasWallpaper, true);
+    assert.equal(controller.getState().ambientPreset, "");
+    assert.equal(dataset.wallpaperPreset, "");
+
+    // 用户清除自定义壁纸后，重新回到抹茶提拉米苏自带动态背景
+    await controller.clearWallpaper();
+    assert.equal(controller.getState().hasWallpaper, false);
+    assert.equal(controller.getState().ambientPreset, "matcha-tiramisu");
+    assert.equal(dataset.hasWallpaper, "true");
+
+    // 切回 glass 皮肤，舞台自动收起，交还给 Wails 桌面亚克力
+    const glassState = controller.setAmbientSkin("glass", "light");
+    assert.equal(glassState.hasStage, false);
+    assert.equal(glassState.ambientPreset, "");
+    assert.equal(dataset.hasWallpaper, "false");
+  });
+
+  controller.destroy();
+});

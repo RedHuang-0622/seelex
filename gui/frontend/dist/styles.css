@@ -3626,7 +3626,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  background: var(--surface);
 }
 .scheduled-editor-head {
   display: flex;
@@ -7940,27 +7940,47 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   pointer-events: none;
 }
 
-/* 激活自定义背景时：画布与外壳让出透明通道，面板按 --wallpaper-panel-alpha 半透融合 */
+/* 激活自定义背景或皮肤自带动态壁纸时：
+   仅一级大外壳让出半透毛玻璃通道；二级页面（弹窗 .modal-card、#scheduled-editor、#plugin-management、悬浮浮层）
+   一律保持 100% 实心 var(--surface) 绝不漏底！ */
 html[data-has-wallpaper="true"],
 html[data-has-wallpaper="true"] body {
   background: transparent;
 }
 html[data-has-wallpaper="true"] .app-shell {
   background-color: transparent;
-  background-image: none;
+  background-image: var(--shell-texture, none);
+  background-size: 14px 14px;
+}
+html[data-has-wallpaper="true"] .nav-panel {
+  background: color-mix(in srgb, var(--left-nav-bg) calc(var(--wallpaper-panel-alpha, 0.72) * 100%), transparent);
+  backdrop-filter: blur(14px) saturate(1.20);
+  -webkit-backdrop-filter: blur(14px) saturate(1.20);
 }
 html[data-has-wallpaper="true"] .workspace {
-  background: color-mix(in srgb, var(--surface) calc(var(--wallpaper-panel-alpha, 0.86) * 100%), transparent);
+  background: color-mix(in srgb, var(--surface) calc(var(--wallpaper-panel-alpha, 0.70) * 100%), transparent);
+  backdrop-filter: blur(16px) saturate(1.18);
+  -webkit-backdrop-filter: blur(16px) saturate(1.18);
 }
 html[data-has-wallpaper="true"] .topbar,
 html[data-has-wallpaper="true"] .left-panel,
 html[data-has-wallpaper="true"] .right-panel {
-  background: color-mix(in srgb, var(--panel) calc(var(--wallpaper-panel-alpha, 0.86) * 100%), transparent);
+  background: color-mix(in srgb, var(--panel) calc(var(--wallpaper-panel-alpha, 0.66) * 100%), transparent);
+  backdrop-filter: blur(16px) saturate(1.22);
+  -webkit-backdrop-filter: blur(16px) saturate(1.22);
+}
+/* 二级页面与弹窗浮层硬护栏：无论 glass 还是动态壁纸，二级面一律 100% 实心不透底 */
+.plugin-management,
+.scheduled-editor,
+.modal-card,
+.right-overview-popover,
+.composer-file-picker,
+.command-suggestions {
+  background: var(--surface);
 }
 html[data-has-wallpaper="true"] .composer,
-html[data-has-wallpaper="true"] .right-overview-popover,
 html[data-has-wallpaper="true"] .right-overview-capsule {
-  background: color-mix(in srgb, var(--surface) calc(var(--wallpaper-panel-alpha, 0.92) * 100%), transparent);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
 }
 
 /* b) 顶栏：不做背景模糊；壳/纸的接缝用 1px 中性发丝线（Qoder 实机 #E6E6E6） */

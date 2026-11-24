@@ -6,15 +6,15 @@
     {
       "id": "glass",
       "name": "流光毛玻璃",
-      "description": "默认材质皮肤：冷雾三栏递进半透明 + backdrop-filter 饱和模糊",
+      "description": "默认材质皮肤：整体大背景透出桌面亚克力，二级弹窗与子页保持实心清晰",
       "swatches": ["#33404f", "#f3f7fb", "#dbe6f2", "#0d131a"],
       "file": "themes/glass.css"
     },
     {
       "id": "matcha-tiramisu",
       "name": "抹茶提拉米苏",
-      "description": "宇治抹茶浅若竹绿 × 马斯卡彭奶霜白 / 焙茶可可深绿 + 筛粉微粒肌理",
-      "swatches": ["#245435", "#faf8f1", "#6f4e37", "#162019"],
+      "description": "自带动态壁纸：左→右浅绿·绿·深绿奶油流淌 + 阳光水面波纹焦散光晕",
+      "swatches": ["#e4f4e2", "#90c694", "#306c3f", "#6f4e37"],
       "file": "themes/matcha-tiramisu.css"
     },
     {

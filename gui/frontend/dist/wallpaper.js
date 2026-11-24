@@ -30,6 +30,163 @@ export const ALLOWED_VIDEO_MIMES = new Set([
 
 const BUILTIN_EXT_RE = /\.(png|apng|jpe?g|webp|gif|webm|mp4)$/i;
 const SOURCE_TYPES = new Set(["none", "blob", "builtin"]);
+export const SKIN_AMBIENT_PRESETS = new Set(["matcha-tiramisu"]);
+
+// renderMatchaTiramisuFrame 在 2D Canvas 上绘制「抹茶提拉米苏」内置动态背景：
+// 1) 左 → 右三阶基底：浅若竹奶绿 → 温润宇治抹茶绿 → 醇厚深抹茶绿（随流体场轻柔摆动）；
+// 2) 马斯卡彭鲜奶油丝带：多频域扭曲流场模拟绵密奶油在抹茶液面缓缓舒展流淌；
+// 3) 阳光水面波纹与动态光晕：交叉水波折射焦散亮纹 + 荡漾水波圈 + 暖阳呼吸散景光斑。
+export function renderMatchaTiramisuFrame(ctx, width, height, timeSec = 0, mode = "light", scratch = null) {
+  if (!ctx || !(width > 0) || !(height > 0)) return;
+  const dark = mode === "dark";
+  const t = Number.isFinite(timeSec) ? timeSec : 0;
+
+  // 若运行环境支持像素缓冲（浏览器/WebView2 Canvas），用低分辨率流体焦散场平滑放大；
+  // 离线测试替身无 createImageData 时走纯矢量渐变回退。
+  const bufW = scratch?.width || 260;
+  const bufH = scratch?.height || 150;
+  if (typeof ctx.putImageData === "function" && (scratch?.imageData || typeof ctx.createImageData === "function")) {
+    const imgData = scratch?.imageData || ctx.createImageData(bufW, bufH);
+    const data = imgData.data;
+
+    // 左 → 中 → 右 三阶基准色（浅绿 → 绿 → 深绿）
+    const cLeft = dark ? [46, 84, 58] : [229, 245, 226];
+    const cMid = dark ? [24, 54, 35] : [142, 198, 146];
+    const cRight = dark ? [10, 24, 15] : [45, 105, 60];
+    const cCream = dark ? [92, 146, 106] : [253, 250, 240];
+    const cSun = dark ? [196, 246, 208] : [255, 253, 236];
+
+    // 两枚缓慢游走的水波中心（模拟微风与阳光落点）
+    const cx1 = 0.28 + 0.09 * Math.sin(t * 0.23);
+    const cy1 = 0.38 + 0.10 * Math.cos(t * 0.19);
+    const cx2 = 0.68 + 0.08 * Math.cos(t * 0.17);
+    const cy2 = 0.62 + 0.09 * Math.sin(t * 0.21);
+
+    let p = 0;
+    for (let y = 0; y < bufH; y += 1) {
+      const ny = y / (bufH - 1);
+      const sy1 = Math.sin(ny * 4.1 + t * 0.38);
+      const cyWave = Math.cos(ny * 3.5 - t * 0.29);
+      for (let x = 0; x < bufW; x += 1) {
+        const nx = x / (bufW - 1);
+
+        // 1. 丝绸奶油流体域扭曲（Domain Warping）
+        const wx = nx + 0.11 * sy1 + 0.06 * Math.cos((nx + ny) * 5.2 - t * 0.31);
+        const wy = ny + 0.12 * Math.cos(nx * 3.7 - t * 0.34) + 0.06 * Math.sin((nx - ny) * 5.8 + t * 0.26);
+
+        // 2. 左 → 右（浅绿 → 绿 → 深绿）平滑插值
+        const gx = Math.min(1, Math.max(0, nx * 0.76 + wx * 0.24));
+        let r, g, b;
+        if (gx < 0.5) {
+          const u = gx * 2;
+          const su = u * u * (3 - 2 * u);
+          r = cLeft[0] + (cMid[0] - cLeft[0]) * su;
+          g = cLeft[1] + (cMid[1] - cLeft[1]) * su;
+          b = cLeft[2] + (cMid[2] - cLeft[2]) * su;
+        } else {
+          const u = (gx - 0.5) * 2;
+          const su = u * u * (3 - 2 * u);
+          r = cMid[0] + (cRight[0] - cMid[0]) * su;
+          g = cMid[1] + (cRight[1] - cMid[1]) * su;
+          b = cMid[2] + (cRight[2] - cMid[2]) * su;
+        }
+
+        // 3. 马斯卡彭奶油丝带流淌（绵密柔滑的奶霜层）
+        const flowPhase = wy * 5.2 + Math.sin(wx * 3.8 + t * 0.33) * 1.55 - t * 0.24 + cyWave * 0.4;
+        const ribbonRaw = 0.5 + 0.5 * Math.sin(flowPhase);
+        const creamStrength = Math.pow(ribbonRaw, 3.0) * (dark ? 0.24 : (0.46 - 0.20 * gx));
+        r += (cCream[0] - r) * creamStrength;
+        g += (cCream[1] - g) * creamStrength;
+        b += (cCream[2] - b) * creamStrength;
+
+        // 4. 阳光照到水面的交叉波纹焦散（Water Caustics & Expanding Ripples）
+        const w1 = 0.5 + 0.5 * Math.sin(wx * 16.5 + wy * 7.2 - t * 1.18);
+        const w2 = 0.5 + 0.5 * Math.sin(wx * 11.8 - wy * 14.2 + t * 0.94);
+        const dx1 = (nx - cx1) * 1.65;
+        const dy1 = ny - cy1;
+        const d1 = Math.sqrt(dx1 * dx1 + dy1 * dy1);
+        const ripple1 = Math.max(0, Math.sin(d1 * 28.0 - t * 1.75)) * Math.exp(-d1 * 2.8);
+
+        const dx2 = (nx - cx2) * 1.65;
+        const dy2 = ny - cy2;
+        const d2 = Math.sqrt(dx2 * dx2 + dy2 * dy2);
+        const ripple2 = Math.max(0, Math.sin(d2 * 24.0 - t * 1.45 + 1.2)) * Math.exp(-d2 * 3.0);
+
+        const causticMesh = Math.pow(w1 * w2, 3.8);
+        const rippleGlow = Math.pow(ripple1, 2.2) * 0.38 + Math.pow(ripple2, 2.2) * 0.30;
+        const sunLight = Math.min(0.62, causticMesh * (dark ? 0.24 : 0.36) + rippleGlow * (dark ? 0.26 : 0.40));
+
+        r += (cSun[0] - r) * sunLight;
+        g += (cSun[1] - g) * sunLight;
+        b += (cSun[2] - b) * sunLight;
+
+        data[p] = r;
+        data[p + 1] = g;
+        data[p + 2] = b;
+        data[p + 3] = 255;
+        p += 4;
+      }
+    }
+
+    if (scratch?.offscreen && scratch?.offscreenCtx) {
+      scratch.offscreenCtx.putImageData(imgData, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(scratch.offscreen, 0, 0, width, height);
+    } else {
+      ctx.putImageData(imgData, 0, 0);
+    }
+  } else if (typeof ctx.createLinearGradient === "function" && typeof ctx.fillRect === "function") {
+    const grad = ctx.createLinearGradient(0, 0, width, 0);
+    if (dark) {
+      grad.addColorStop(0, "#2c5038");
+      grad.addColorStop(0.5, "#183322");
+      grad.addColorStop(1, "#0a170f");
+    } else {
+      grad.addColorStop(0, "#e4f4e2");
+      grad.addColorStop(0.5, "#90c694");
+      grad.addColorStop(1, "#306c3f");
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // 5. 叠加柔和呼吸的阳光水面散景大光晕（Dappled Sunlight Bokeh Halos）
+  if (typeof ctx.createRadialGradient === "function" && typeof ctx.fillRect === "function") {
+    ctx.save?.();
+    if ("globalCompositeOperation" in ctx) {
+      ctx.globalCompositeOperation = "screen";
+    }
+    const halos = [
+      {
+        x: width * (0.26 + 0.08 * Math.sin(t * 0.27)),
+        y: height * (0.34 + 0.09 * Math.cos(t * 0.22)),
+        r: Math.max(width, height) * (0.30 + 0.03 * Math.sin(t * 0.65)),
+        alpha: dark ? 0.16 : 0.30
+      },
+      {
+        x: width * (0.58 + 0.09 * Math.cos(t * 0.20)),
+        y: height * (0.56 + 0.08 * Math.sin(t * 0.25)),
+        r: Math.max(width, height) * (0.26 + 0.03 * Math.cos(t * 0.58)),
+        alpha: dark ? 0.13 : 0.24
+      },
+      {
+        x: width * (0.82 + 0.05 * Math.sin(t * 0.31 + 1.4)),
+        y: height * (0.28 + 0.07 * Math.cos(t * 0.24 + 0.8)),
+        r: Math.max(width, height) * 0.22,
+        alpha: dark ? 0.11 : 0.18
+      }
+    ];
+    for (const h of halos) {
+      const rg = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, h.r);
+      rg.addColorStop(0, dark ? `rgba(182, 240, 196, ${h.alpha})` : `rgba(255, 253, 235, ${h.alpha})`);
+      rg.addColorStop(0.45, dark ? `rgba(110, 186, 132, ${h.alpha * 0.42})` : `rgba(232, 248, 218, ${h.alpha * 0.45})`);
+      rg.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = rg;
+      ctx.fillRect(0, 0, width, height);
+    }
+    ctx.restore?.();
+  }
+}
 
 export const DEFAULT_WALLPAPER_CONFIG = Object.freeze({
   enabled: false,
@@ -277,8 +434,18 @@ export function createWallpaperController({
   let activeUrl = "";
   let frozenUrl = "";
   let mediaElement = null;
+  let ambientCanvas = null;
+  let ambientSkin = "";
+  let ambientMode = "light";
+  let ambientRafId = 0;
+  let ambientScratch = null;
+  let ambientLastDrawMs = 0;
   let lastError = "";
   let destroyed = false;
+
+  const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : null;
+  const caf = typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : null;
+  const nowMs = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
 
   function readConfig() {
     try {
@@ -320,6 +487,71 @@ export function createWallpaperController({
     return Boolean(config.enabled && config.sourceType !== "none" && activeUrl);
   }
 
+  function hasAmbientPreset() {
+    return !hasActiveWallpaper() && SKIN_AMBIENT_PRESETS.has(ambientSkin);
+  }
+
+  function stopAmbientLoop() {
+    if (ambientRafId && caf) {
+      caf(ambientRafId);
+    }
+    ambientRafId = 0;
+  }
+
+  function ensureAmbientScratch() {
+    if (ambientScratch) return ambientScratch;
+    const width = 260;
+    const height = 150;
+    const offscreen = doc?.createElement ? doc.createElement("canvas") : null;
+    if (offscreen) {
+      offscreen.width = width;
+      offscreen.height = height;
+    }
+    const offscreenCtx = offscreen?.getContext?.("2d") || null;
+    const imageData = typeof offscreenCtx?.createImageData === "function"
+      ? offscreenCtx.createImageData(width, height)
+      : null;
+    ambientScratch = { width, height, offscreen, offscreenCtx, imageData };
+    return ambientScratch;
+  }
+
+  function drawAmbientOnce(timestampMs) {
+    if (!ambientCanvas || !hasAmbientPreset()) return;
+    const ctx = ambientCanvas.getContext?.("2d");
+    if (!ctx) return;
+    const targetW = 520;
+    const targetH = 300;
+    if (ambientCanvas.width !== targetW) ambientCanvas.width = targetW;
+    if (ambientCanvas.height !== targetH) ambientCanvas.height = targetH;
+    renderMatchaTiramisuFrame(ctx, targetW, targetH, timestampMs / 1000, ambientMode, ensureAmbientScratch());
+  }
+
+  function syncAmbientLoop() {
+    stopAmbientLoop();
+    if (!ambientCanvas || !hasAmbientPreset()) return;
+    const reduced = prefersReducedMotion();
+    const hidden = isDocumentHidden();
+    if (ambientCanvas.dataset) {
+      ambientCanvas.dataset.wallpaperPaused = hidden || reduced ? "true" : "false";
+    }
+    if (hidden) return;
+    drawAmbientOnce(reduced ? 0 : nowMs());
+    if (reduced || !raf) return;
+
+    const tick = ts => {
+      if (destroyed || !hasAmbientPreset() || isDocumentHidden() || prefersReducedMotion()) {
+        ambientRafId = 0;
+        return;
+      }
+      if (ts - ambientLastDrawMs >= 32) {
+        ambientLastDrawMs = ts;
+        drawAmbientOnce(ts);
+      }
+      ambientRafId = raf(tick);
+    };
+    ambientRafId = raf(tick);
+  }
+
   function syncMediaElement() {
     if (!mediaElement) return;
     const active = hasActiveWallpaper();
@@ -353,16 +585,28 @@ export function createWallpaperController({
   function syncDom() {
     const root = doc?.documentElement;
     if (root) {
-      const active = hasActiveWallpaper();
+      const userActive = hasActiveWallpaper();
+      const ambientActive = hasAmbientPreset();
+      const stageActive = userActive || ambientActive;
       const hidden = isDocumentHidden();
-      root.dataset.hasWallpaper = active ? "true" : "false";
-      root.dataset.wallpaperPaused = !active || hidden ? "true" : "false";
-      root.style?.setProperty?.("--wallpaper-blur", `${config.blurPx}px`);
-      root.style?.setProperty?.("--wallpaper-scrim-alpha", String(config.scrimAlpha));
-      root.style?.setProperty?.("--wallpaper-panel-alpha", String(config.panelAlpha));
-      root.style?.setProperty?.("--wallpaper-fit", config.fit);
+      root.dataset.hasWallpaper = stageActive ? "true" : "false";
+      root.dataset.wallpaperPreset = ambientActive ? ambientSkin : "";
+      root.dataset.wallpaperPaused = !stageActive || hidden ? "true" : "false";
+      if (ambientActive) {
+        // 皮肤自带流光水波背景：保持清透波纹清晰度与奶油半透前景融合
+        root.style?.setProperty?.("--wallpaper-blur", "0px");
+        root.style?.setProperty?.("--wallpaper-scrim-alpha", ambientMode === "dark" ? "0.10" : "0.06");
+        root.style?.setProperty?.("--wallpaper-panel-alpha", ambientMode === "dark" ? "0.62" : "0.56");
+        root.style?.setProperty?.("--wallpaper-fit", "cover");
+      } else {
+        root.style?.setProperty?.("--wallpaper-blur", `${config.blurPx}px`);
+        root.style?.setProperty?.("--wallpaper-scrim-alpha", String(config.scrimAlpha));
+        root.style?.setProperty?.("--wallpaper-panel-alpha", String(config.panelAlpha));
+        root.style?.setProperty?.("--wallpaper-fit", config.fit);
+      }
     }
     syncMediaElement();
+    syncAmbientLoop();
   }
 
   function emit() {
@@ -405,14 +649,17 @@ export function createWallpaperController({
 
   function getState() {
     const active = hasActiveWallpaper();
+    const ambient = hasAmbientPreset();
     const reduced = prefersReducedMotion();
     return {
       config: { ...config },
       activeUrl: active ? activeUrl : "",
       hasWallpaper: active,
-      paused: !active || isDocumentHidden() || (isVideo() && reduced),
+      hasStage: active || ambient,
+      ambientPreset: ambient ? ambientSkin : "",
+      paused: (!active && !ambient) || isDocumentHidden() || (active && isVideo() && reduced) || (ambient && reduced),
       reducedMotion: reduced,
-      reducedMotionFrozen: Boolean(frozenUrl),
+      reducedMotionFrozen: Boolean(frozenUrl) || (ambient && reduced),
       error: lastError
     };
   }
@@ -588,12 +835,31 @@ export function createWallpaperController({
     syncMediaElement();
   }
 
+  function attachAmbientCanvas(canvas) {
+    ambientCanvas = canvas || null;
+    syncAmbientLoop();
+  }
+
+  function setAmbientSkin(skinId, mode = "light") {
+    const nextSkin = String(skinId || "").trim().toLowerCase();
+    const nextMode = mode === "dark" ? "dark" : "light";
+    if (ambientSkin === nextSkin && ambientMode === nextMode) return getState();
+    ambientSkin = nextSkin;
+    ambientMode = nextMode;
+    syncDom();
+    emit();
+    return getState();
+  }
+
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    stopAmbientLoop();
     doc?.removeEventListener?.("visibilitychange", onVisibilityChange);
     revokeCurrentObjectUrl();
     mediaElement = null;
+    ambientCanvas = null;
+    ambientScratch = null;
   }
 
   return {
@@ -604,6 +870,8 @@ export function createWallpaperController({
     updateConfig,
     clearWallpaper,
     attachMediaElement,
+    attachAmbientCanvas,
+    setAmbientSkin,
     getState,
     destroy
   };
