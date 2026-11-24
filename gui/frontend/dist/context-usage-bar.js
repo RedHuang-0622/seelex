@@ -161,6 +161,23 @@ export function renderContextUsageBar(usage, stats) {
       <td class="num">${fmt(safety)}</td>
     </tr>`;
 
+  const cachedTokens = Math.max(0, Number(usage.cached_input_tokens || 0) || 0);
+  const cacheCreationTokens = Math.max(0, Number(usage.cache_creation_input_tokens || 0) || 0);
+  const hasCacheFields = usage.cached_input_tokens !== undefined
+    || usage.cache_creation_input_tokens !== undefined
+    || usage.cache_hit_ratio !== undefined
+    || (Array.isArray(usage.prefix_miss_fields) && usage.prefix_miss_fields.length > 0);
+  const rawRatio = Number(usage.cache_hit_ratio);
+  const ratio = Number.isFinite(rawRatio) && rawRatio > 0
+    ? Math.min(1, rawRatio)
+    : (actual > 0 && cachedTokens > 0 ? Math.min(1, cachedTokens / actual) : 0);
+  const missFields = Array.isArray(usage.prefix_miss_fields)
+    ? usage.prefix_miss_fields.filter(Boolean)
+    : [];
+  const cacheLine = hasCacheFields
+    ? `<span>缓存命中 <strong>${escapeHtml((ratio * 100).toFixed(1))}%</strong>（${fmt(cachedTokens)} tok${cacheCreationTokens > 0 ? `，写入 ${fmt(cacheCreationTokens)} tok` : ""}${missFields.length > 0 ? ` · 失效 ${escapeHtml(missFields.join(", "))}` : ""}）</span>`
+    : `<span>缓存命中：—（暂无 provider 读数）</span>`;
+
   const compactSeq = Number(usage.compact_seq || 0);
   const latencyLine = stats && Number(stats.samples) > 0
     ? `<span>压缩耗时 p50 <strong>${fmt(stats.p50_ms)}</strong> / p90 <strong>${fmt(stats.p90_ms)}</strong> / p99 <strong>${fmt(stats.p99_ms)}</strong> ms（${fmt(stats.samples)} 样本，自动路径）</span>`
@@ -185,7 +202,7 @@ export function renderContextUsageBar(usage, stats) {
     </div>
     <div class="context-usage-lines">
       <span>已用占比按已注入分段合计（board 粗估未计入）</span>
-      <span>缓存命中读数：预留位（provider cached_tokens 未接线）</span>
+      ${cacheLine}
       ${latencyLine}
     </div>
     <table class="context-usage-legend">

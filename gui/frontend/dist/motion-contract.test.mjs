@@ -3,6 +3,10 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
+  SPRING_PRESETS,
+  dampingRatio
+} from "./spring-motion.js";
+import {
   MOTION_DRAG_GUARD_MS,
   MOTION_ENTER_MS,
   MOTION_EXIT_MS,
@@ -33,7 +37,7 @@ function cssRules(source) {
 
 function motionDeclarations() {
   return cssRules(css)
-    .flatMap(rule => [...rule.body.matchAll(/\b(transition|animation)\s*:\s*([^;]+)/g)]
+    .flatMap(rule => [...rule.body.matchAll(/\b((?:transition|animation)(?:-(?:duration|delay|timing-function))?)\s*:\s*([^;]+)/g)]
       .map(match => ({ selector: rule.selector, property: match[1], value: match[2].trim() })));
 }
 
@@ -255,4 +259,26 @@ test("reduced-motion 判据只在 motion.js 保留一份", async () => {
     const source = await readFile(new URL(`./${name}`, import.meta.url), "utf8");
     assert.doesNotMatch(source, /matchMedia[^\n]*prefers-reduced-motion/, `${name} 不得复制 reduced-motion 判据`);
   }
+});
+
+test("motion contract：精密仪器阻尼比（settle >= 0.90，enter >= 0.85）", () => {
+  assert.ok(
+    dampingRatio(SPRING_PRESETS.settle) >= 0.90,
+    `settle 阻尼比必须 >= 0.90 以消除明显回弹，实际 ${dampingRatio(SPRING_PRESETS.settle).toFixed(4)}`
+  );
+  assert.ok(
+    dampingRatio(SPRING_PRESETS.enter) >= 0.85 && dampingRatio(SPRING_PRESETS.enter) < 0.95,
+    `enter 阻尼比应在 [0.85, 0.95) 保持微欠阻尼精密手感，实际 ${dampingRatio(SPRING_PRESETS.enter).toFixed(4)}`
+  );
+});
+
+test("motion contract：A17 后台静默巩固态存在原子类且 reduced-motion 下退化为静态", () => {
+  const pulse = css.match(/@keyframes\s+dream-consolidating-pulse\s*\{([\s\S]*?)\n\}/);
+  assert.ok(pulse, "必须存在 A17 后台静默巩固态 keyframe");
+  assert.match(pulse[1], /opacity\s*:/, "A17 只允许低频 opacity 节拍");
+  assert.doesNotMatch(pulse[1], /\b(transform|width|height|top|left|right|bottom|margin|padding|display)\s*:/);
+  assert.match(css, /\.dream-consolidating\s*\{[^}]*animation:\s*dream-consolidating-pulse\b/s);
+
+  const reduced = css.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/g)?.join("\n") || "";
+  assert.match(reduced, /\.dream-consolidating\s*\{[^}]*animation:\s*none/s, "A17 在 reduced-motion 下必须退化为静态");
 });

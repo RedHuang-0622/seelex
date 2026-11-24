@@ -15,7 +15,8 @@ test("弹簧语义：按压/状态临界阻尼，进入欠阻尼，退出无回�
   assert.equal(springCharacter(SPRING_PRESETS.enter), "underdamped");
   assert.equal(springCharacter(SPRING_PRESETS.exit), "overdamped");
   assert.equal(springCharacter(SPRING_PRESETS.settle), "underdamped");
-  assert.ok(dampingRatio(SPRING_PRESETS.enter) > 0.65 && dampingRatio(SPRING_PRESETS.enter) < 0.85);
+  assert.ok(dampingRatio(SPRING_PRESETS.enter) >= 0.85 && dampingRatio(SPRING_PRESETS.enter) < 0.92);
+  assert.ok(dampingRatio(SPRING_PRESETS.settle) >= 0.90 && dampingRatio(SPRING_PRESETS.settle) < 1);
   assert.ok(dampingRatio(SPRING_PRESETS.exit) > 1);
 });
 
@@ -39,5 +40,5 @@ test("CSS linear() easing 由物理参数生成且终点固定为 1", () => {
   const easing = springEasing(SPRING_PRESETS.enter);
   assert.match(easing, /^linear\(/);
   assert.match(easing, /1 100%\)$/);
-  assert.match(easing, /1\.[0-9]+ /, "欠阻尼曲线应保留可见的轻微过冲");
+  assert.doesNotMatch(easing, /1\.[1-9][0-9]* /, "精密阻尼 enter 在 250ms 内应平稳收敛，不得出现明显回弹");
 });

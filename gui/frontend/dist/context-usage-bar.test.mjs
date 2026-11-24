@@ -76,10 +76,19 @@ test("头行：已用占比只按已注入分段合计（board 粗估未计入�
   assert.match(html, /已用占比按已注入分段合计（board 粗估未计入）/);
 });
 
-test("缓存命中读数本期不展示：只渲染预留位文案（诚实口径）", () => {
-  const html = renderContextUsageBar(usage());
-  assert.match(html, /缓存命中读数：预留位（provider cached_tokens 未接线）/);
-  assert.doesNotMatch(html, /命中 \d/);
+test("缓存命中读数：无字段时显示诚实占位，有字段时展示命中率与失效归因", () => {
+  const emptyHtml = renderContextUsageBar(usage());
+  assert.match(emptyHtml, /缓存命中：—（暂无 provider 读数）/);
+  assert.doesNotMatch(emptyHtml, /命中 <strong>/);
+
+  const activeHtml = renderContextUsageBar({
+    ...usage(),
+    cached_input_tokens: 60080,
+    cache_creation_input_tokens: 1200,
+    cache_hit_ratio: 0.8,
+    prefix_miss_fields: ["MemoryEpoch", "CompactSeq"]
+  });
+  assert.match(activeHtml, /缓存命中 <strong>80\.0%<\/strong>（60,080 tok，写入 1,200 tok · 失效 MemoryEpoch, CompactSeq）/);
 });
 
 test("compact_seq 与估算/实测读数进头行", () => {

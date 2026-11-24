@@ -21,15 +21,15 @@
        落在 `--skin-*-light` / `--skin-*-dark` 两个变体上，深浅各自取自己那份。
      契约见 themes/README.md。
      ============================================================ */
-  /* surfaces：浅色中性基座 */
-  --bg: #f7f6f2;
-  --panel: #fbfaf6;
-  --surface: #ffffff;
-  --surface-2: #f1f0ea;
-  --surface-3: #e8e6de;
+  /* surfaces：浅色中性基座（Schema v3 支持皮肤通过 --skin-*-light 可选覆盖） */
+  --bg: var(--skin-bg-light, #f7f6f2);
+  --panel: var(--skin-panel-light, #fbfaf6);
+  --surface: var(--skin-surface-light, #ffffff);
+  --surface-2: var(--skin-surface-2-light, #f1f0ea);
+  --surface-3: var(--skin-surface-3-light, #e8e6de);
   /* 描边色温（决策 P2-1 A）：中性极轻暖，与冷底渐变共存不发脏；
      确实要暖的地方显式取 --border-warm。 */
-  --border: #e7e7e4;
+  --border: var(--skin-border-light, #e7e7e4);
   --border-warm: #e6e3da;
   --border-strong: #d6d2c6;
   /* 两类中性发丝线（Qoder 实机取色）：面板接缝 / 输入面描边 */
@@ -44,15 +44,16 @@
   --wi-fill-pending: #475569;
   --wi-fill-locked: #334155;
 
-  /* 皮肤桥接：品牌 token 由皮肤给，缺省回落到 Qoder 浅色那一套 */
+  /* 皮肤桥接：品牌与可选材质 token 由皮肤给，未声明平滑回退中性冷雾玻璃基座 */
   --accent: var(--skin-accent-light, #1f2328);
   --accent-strong: var(--skin-accent-strong-light, #0f1215);
   --on-accent: var(--skin-on-accent-light, #ffffff);
-  /* 环境渐变（壳承载，纸盖上去；成因见 docs/design/qoder-skin/DESIGN-LANGUAGE.md） */
-  --shell-gradient: var(--skin-gradient-light, linear-gradient(180deg, #EBEBC6 0%, #D1DAE2 100%));
+  --shell-gradient: var(--skin-gradient-light, linear-gradient(180deg, #f3f6fa 0%, #e7eef6 100%));
+  --shell-texture: var(--skin-texture-light, none);
 
   /* text：暖纸白，像打印在钢板上 */
-  --text: #1f2328;
+  --text: var(--skin-text-light, #1f2328);
+  --syntax: var(--skin-syntax-light, var(--text));
   --muted: #6b6f76;
   --faint: #9096a0;
   /* consolidated neutral ramp (single source of truth) */
@@ -107,7 +108,7 @@
   --surface-blur: rgba(247, 246, 242, .92);
   --panel-solid: rgba(251, 250, 246, .97);
   --surface-glass: rgba(241, 240, 234, .86);
-  --overlay: rgba(24, 26, 30, .34);
+  --overlay: color-mix(in srgb, var(--shadow-ink) 34%, transparent);
   --surface-opaque: rgba(255, 255, 255, .99);
   /* 左侧主导航只服从深浅轴：浅色纯白、深色纯黑，不受皮肤主信号影响。 */
   --left-nav-bg: #ffffff;
@@ -184,11 +185,12 @@
   --sp-5: 24px;
   --nav-w: 52px;
 
-  --shadow: 0 14px 34px rgba(24, 28, 36, .14), 0 2px 6px rgba(24, 28, 36, .06);
-  --shadow-sm: 0 1px 2px rgba(24, 28, 36, .05), 0 8px 20px rgba(24, 28, 36, .07);
+  --shadow-ink: var(--skin-shadow-ink-light, #141c24);
+  --shadow: 0 14px 34px color-mix(in srgb, var(--shadow-ink) 14%, transparent), 0 2px 6px color-mix(in srgb, var(--shadow-ink) 6%, transparent);
+  --shadow-sm: 0 1px 2px color-mix(in srgb, var(--shadow-ink) 5%, transparent), 0 8px 20px color-mix(in srgb, var(--shadow-ink) 7%, transparent);
   /* 卡片"被激活/被抓住"时抬高一档的阴影（见 .composer:focus-within、队列拖放目标）：
      只加深投影、不加发光——聚光在卡片语言里读起来像"选中/报错"，不像"正在输入"。 */
-  --shadow-lift: 0 20px 46px rgba(24, 28, 36, .20), 0 3px 10px rgba(24, 28, 36, .08);
+  --shadow-lift: 0 20px 46px color-mix(in srgb, var(--shadow-ink) 20%, transparent), 0 3px 10px color-mix(in srgb, var(--shadow-ink) 8%, transparent);
 
   /* motion：时长/缓动只在宪法 token 区供源；旧名字只做 alias，避免组件漂移。 */
   --duration-micro: 100ms;
@@ -264,12 +266,12 @@
    皮肤只通过下面的桥接 token 决定主信号与环境渐变。
    ============================================================ */
 :root[data-theme="dark"] {
-  --bg: #181818;
-  --panel: #1f1f1f;
-  --surface: #262626;
-  --surface-2: #2e2e2e;
-  --surface-3: #3a3a3a;
-  --border: #333333;
+  --bg: var(--skin-bg-dark, #181818);
+  --panel: var(--skin-panel-dark, #1f1f1f);
+  --surface: var(--skin-surface-dark, #262626);
+  --surface-2: var(--skin-surface-2-dark, #2e2e2e);
+  --surface-3: var(--skin-surface-3-dark, #3a3a3a);
+  --border: var(--skin-border-dark, #333333);
   --border-warm: #37332c;
   --border-strong: #474747;
   --border-hairline: #2c2c2c;
@@ -286,8 +288,10 @@
   --accent-strong: var(--skin-accent-strong-dark, #ffffff);
   --on-accent: var(--skin-on-accent-dark, #16161a);
   --shell-gradient: var(--skin-gradient-dark, linear-gradient(180deg, #1b1a17 0%, #171a1e 100%));
+  --shell-texture: var(--skin-texture-dark, none);
 
-  --text: #e4e4e4;
+  --text: var(--skin-text-dark, #e4e4e4);
+  --syntax: var(--skin-syntax-dark, var(--text));
   --muted: #a3a3a3;
   --faint: #7e7e7e;
   --text-bright: #ffffff;
@@ -315,7 +319,7 @@
   --surface-blur: rgba(24, 24, 24, .94);
   --panel-solid: rgba(31, 31, 31, .97);
   --surface-glass: rgba(46, 46, 46, .78);
-  --overlay: rgba(0, 0, 0, .62);
+  --overlay: color-mix(in srgb, var(--shadow-ink) 62%, transparent);
   --surface-opaque: rgba(20, 20, 20, .99);
   --left-nav-bg: #000000;
   --left-nav-ink: #f4f4f4;
@@ -344,10 +348,11 @@
   --role-4: #9a9ede;
   --role-5: #a3a29c;
 
-  --shadow: 0 10px 28px rgba(0, 0, 0, .46);
-  --shadow-sm: 0 3px 12px rgba(0, 0, 0, .34);
+  --shadow-ink: var(--skin-shadow-ink-dark, #05080c);
+  --shadow: 0 10px 28px color-mix(in srgb, var(--shadow-ink) 46%, transparent);
+  --shadow-sm: 0 3px 12px color-mix(in srgb, var(--shadow-ink) 34%, transparent);
   /* 卡片"被激活/被抓住"时抬高一档的阴影（与浅色主题同名 token，见 .composer:focus-within）。 */
-  --shadow-lift: 0 16px 40px rgba(0, 0, 0, .58), 0 2px 8px rgba(0, 0, 0, .42);
+  --shadow-lift: 0 16px 40px color-mix(in srgb, var(--shadow-ink) 58%, transparent), 0 2px 8px color-mix(in srgb, var(--shadow-ink) 42%, transparent);
 
   color-scheme: dark;
 }
@@ -845,7 +850,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   transform: translateX(-100%);
   pointer-events: none;
   animation: conversation-skeleton-sheen var(--duration-shimmer) var(--ease-linear) infinite;
-  animation-delay: calc(var(--loading-index) * 80ms);
+  animation-delay: calc(var(--loading-index) * var(--motion-stagger) * 2);
 }
 @keyframes conversation-skeleton-sheen {
   from { transform: translateX(-100%); }
@@ -6065,26 +6070,171 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .modal-header { padding-bottom: 14px; border-bottom: 1px solid var(--border); }
 .settings-section { margin: 18px 0 4px; padding-top: 16px; border-top: 1px solid var(--border); }
 .settings-subtitle { margin-top: 12px; color: var(--faint); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
-.theme-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-top: 10px; }
+.theme-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(172px, 1fr)); gap: 10px; margin-top: 10px; }
 .theme-card {
   display: grid;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 10px;
   text-align: left;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   background: var(--surface);
   color: var(--text);
   cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+  transition: border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
-.theme-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
-.theme-card.is-active { border-color: var(--accent); background: var(--tint-running); }
+.theme-card:hover { border-color: var(--border-strong); transform: translateY(-1px); box-shadow: var(--shadow-sm); }
+.theme-card.is-active {
+  border-color: var(--accent);
+  background: var(--hl-fill);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent), var(--shadow-sm);
+}
+.theme-preview {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30% 1fr;
+  height: 62px;
+  border: 1px solid var(--preview-border, var(--border));
+  border-radius: var(--r-md);
+  background: var(--preview-gradient, var(--shell-gradient));
+  overflow: hidden;
+}
+.theme-preview-texture {
+  position: absolute;
+  inset: 0;
+  background-image: var(--preview-texture, var(--shell-texture, none));
+  opacity: .65;
+  pointer-events: none;
+}
+.theme-preview-sidebar {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 6px 5px;
+  background: var(--preview-panel, var(--panel));
+  border-right: 1px solid var(--preview-border, var(--border));
+}
+.theme-preview-line {
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--preview-text, var(--text)) 20%, transparent);
+}
+.theme-preview-line.is-accent {
+  width: 72%;
+  background: var(--preview-accent, var(--accent));
+}
+.theme-preview-main {
+  position: relative;
+  display: grid;
+  align-content: space-between;
+  padding: 6px;
+  background: var(--preview-surface, var(--surface));
+}
+.theme-preview-capsule {
+  width: 46%;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: var(--preview-accent, var(--accent));
+}
+.theme-preview-composer {
+  height: 12px;
+  border: 1px solid var(--preview-border, var(--border));
+  border-radius: var(--r-sm);
+  background: var(--preview-surface-2, var(--surface-2));
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--shadow-ink) 12%, transparent);
+}
 .theme-swatches { display: flex; gap: 4px; }
-.theme-swatches i { width: 16px; height: 16px; border-radius: 5px; border: 1px solid color-mix(in srgb, var(--text-bright) 12%, transparent); }
+.theme-swatches i { width: 16px; height: 16px; border-radius: var(--r-sm); border: 1px solid color-mix(in srgb, var(--text-bright) 12%, transparent); }
 .theme-name { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; }
-.theme-current { padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; letter-spacing: .04em; }
+.theme-current { padding: 1px 6px; border-radius: var(--r-pill); background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; letter-spacing: .04em; }
 .theme-desc { color: var(--faint); font-size: 12px; line-height: 1.45; }
+
+/* 壁纸工作台（上传区、预设缩略图、模糊/遮罩/面板透明度滑块） */
+.wallpaper-workbench { display: grid; gap: 12px; margin-top: 10px; }
+.wallpaper-dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  color: var(--text-mid);
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.wallpaper-dropzone:hover,
+.wallpaper-dropzone.is-drag-over {
+  border-color: var(--accent);
+  background: var(--hl-fill);
+}
+.wallpaper-dropzone-meta { display: grid; gap: 2px; font-size: var(--text-sm); }
+.wallpaper-dropzone-title { color: var(--text-strong); font-weight: 600; }
+.wallpaper-dropzone-hint { color: var(--faint); font-size: 12px; }
+.wallpaper-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; }
+.wallpaper-preset {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.wallpaper-preset:hover { border-color: var(--border-strong); }
+.wallpaper-preset.is-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.wallpaper-preset img,
+.wallpaper-preset video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wallpaper-controls {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.wallpaper-slider-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 10px;
+}
+.wallpaper-slider-label { color: var(--text-mid); font-size: var(--text-sm); font-weight: 500; }
+.wallpaper-slider { width: 100%; accent-color: var(--accent); border-radius: var(--r-pill); }
+.wallpaper-slider-value {
+  color: var(--faint);
+  font: 500 12px var(--font-mono);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.wallpaper-fit-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.wallpaper-fit-btn {
+  padding: 3px 9px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.wallpaper-fit-btn:hover { color: var(--text); }
+.wallpaper-fit-btn.is-active { background: var(--hl-fill); color: var(--hl-ink); }
 
 /* ---------- 12.8 滚动条 ---------- */
 .panel,
@@ -6214,6 +6364,9 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 @media (prefers-reduced-motion: reduce) {
   .session-row,
   .theme-card,
+  .wallpaper-dropzone,
+  .wallpaper-preset,
+  .wallpaper-fit-btn,
   .composer { transition: none; }
   .theme-card:hover { transform: none; }
 }
@@ -7369,10 +7522,23 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   pointer-events: none;
 }
 
+/* A17：Dream 后台静默巩固态（仅状态栏/托盘低频 opacity 节拍，零主视口干扰） */
+@keyframes dream-consolidating-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.dream-consolidating {
+  animation: dream-consolidating-pulse calc(var(--duration-shimmer) * 2) var(--ease-in-out) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .is-rolling { transition: none; }
   .scroll-shadows { transition: none; }
   .conversation-loading-row::after { animation: none; opacity: 0; }
+  .dream-consolidating {
+    animation: none;
+    opacity: 1;
+  }
   .loading-shimmer::after,
   .tool-run.is-running > .tool-call-summary .tool-call-name::after {
     animation: none;
@@ -7416,6 +7582,60 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 .topbar,
 .left-panel,
 .right-panel { background: transparent; }    /* 透出壳的渐变 */
+
+/* 壁纸与动图合成舞台：独立 GPU 层铺底（--layer-behind = -1），不拦截交互 */
+.wallpaper-stage {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-behind);
+  pointer-events: none;
+  overflow: hidden;
+  transform: translateZ(0);
+  contain: strict;
+}
+.wallpaper-stage[hidden] { display: none; }
+.wallpaper-media,
+.wallpaper-stage img,
+.wallpaper-stage video,
+.wallpaper-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: var(--wallpaper-fit, cover);
+  filter: blur(var(--wallpaper-blur, 0px));
+  transform: scale(1.03);
+  pointer-events: none;
+}
+.wallpaper-scrim {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--bg) calc(var(--wallpaper-scrim-alpha, 0.25) * 100%), transparent);
+  pointer-events: none;
+}
+
+/* 激活自定义背景时：画布与外壳让出透明通道，面板按 --wallpaper-panel-alpha 半透融合 */
+html[data-has-wallpaper="true"],
+html[data-has-wallpaper="true"] body {
+  background: transparent;
+}
+html[data-has-wallpaper="true"] .app-shell {
+  background-color: transparent;
+  background-image: none;
+}
+html[data-has-wallpaper="true"] .workspace {
+  background: color-mix(in srgb, var(--surface) calc(var(--wallpaper-panel-alpha, 0.86) * 100%), transparent);
+}
+html[data-has-wallpaper="true"] .topbar,
+html[data-has-wallpaper="true"] .left-panel,
+html[data-has-wallpaper="true"] .right-panel {
+  background: color-mix(in srgb, var(--panel) calc(var(--wallpaper-panel-alpha, 0.86) * 100%), transparent);
+}
+html[data-has-wallpaper="true"] .composer,
+html[data-has-wallpaper="true"] .right-overview-popover,
+html[data-has-wallpaper="true"] .right-overview-capsule {
+  background: color-mix(in srgb, var(--surface) calc(var(--wallpaper-panel-alpha, 0.92) * 100%), transparent);
+}
 
 /* b) 顶栏：不做背景模糊；壳/纸的接缝用 1px 中性发丝线（Qoder 实机 #E6E6E6） */
 .topbar {

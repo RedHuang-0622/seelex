@@ -6,9 +6,9 @@
 export const SPRING_PRESETS = Object.freeze({
   press: Object.freeze({ stiffness: 1200, damping: 69.282, mass: 1, durationMs: 100 }),
   state: Object.freeze({ stiffness: 800, damping: 56.569, mass: 1, durationMs: 150 }),
-  enter: Object.freeze({ stiffness: 500, damping: 37, mass: 1, durationMs: 250 }),
+  enter: Object.freeze({ stiffness: 500, damping: 39.35, mass: 1, durationMs: 250 }),
   exit: Object.freeze({ stiffness: 900, damping: 72, mass: 1, durationMs: 150 }),
-  settle: Object.freeze({ stiffness: 420, damping: 30, mass: 1, durationMs: 300 })
+  settle: Object.freeze({ stiffness: 420, damping: 38.94, mass: 1, durationMs: 300 })
 });
 
 export function dampingRatio(preset = {}) {
