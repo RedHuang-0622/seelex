@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Seelex 设置中心 v2 · 静态交互预览</title>
+  <link rel="stylesheet" href="../dist/styles.css">
+  <style>
+    [hidden] { display: none !important; }
+    body.preview-stage {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background:
+        radial-gradient(circle at 18% 18%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 46%),
+        radial-gradient(circle at 82% 78%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 50%),
+        var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+    }
+    .preview-shell {
+      display: grid;
+      gap: 12px;
+      justify-items: center;
+      width: 100%;
+    }
+    .preview-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      width: min(860px, calc(100vw - 28px));
+      padding: 8px 14px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-lg);
+      background: var(--surface);
+      font-size: var(--text-xs);
+      color: var(--muted);
+    }
+    .preview-modal-host {
+      position: static;
+      display: grid;
+      place-items: center;
+      background: transparent;
+      padding: 0;
+    }
+    .preview-toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 14px;
+      border-radius: var(--r-md);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text-strong);
+      font-size: var(--text-sm);
+      box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow-ink) 28%, transparent);
+      z-index: 999;
+    }
+  </style>
+</head>
+<body class="preview-stage app-shell">
+  <div class="preview-shell">
+    <div class="preview-banner">
+      <span><strong>Seelex Settings v2 Preview</strong> · 零后端静态演示（支持 4 套皮肤、深浅切换、跨页搜索、药丸拨杆与键盘导航）</span>
+      <span id="preview-status-badge" class="badge">当前：appearance</span>
+    </div>
+
+    <div id="settings-modal" class="preview-modal-host" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+      <div class="modal-card settings-card settings-card--wide">
+        <div class="modal-header">
+          <div><span class="eyebrow">设置</span><h2 id="settings-modal-title">设置</h2></div>
+          <button id="settings-close" class="icon-button" type="button" title="重置预览" aria-label="重置预览">↺</button>
+        </div>
+        <div class="settings-layout">
+          <nav id="settings-nav" class="settings-nav" aria-label="设置分类">
+            <div class="settings-search">
+              <input id="settings-search-input" class="settings-search-input" type="search" placeholder="搜索设置…" autocomplete="off" spellcheck="false" aria-label="搜索设置">
+              <button type="button" class="settings-search-clear" title="清空搜索" aria-label="清空搜索" hidden>×</button>
+            </div>
+            <button type="button" class="settings-nav-item is-active" data-settings-page="appearance" aria-selected="true">外观与背景</button>
+            <button type="button" class="settings-nav-item" data-settings-page="models" aria-selected="false">模型与账户</button>
+            <button type="button" class="settings-nav-item" data-settings-page="agent" aria-selected="false">Agent 与记忆</button>
+            <button type="button" class="settings-nav-item" data-settings-page="workbench" aria-selected="false">工作台与终端</button>
+            <button type="button" class="settings-nav-item" data-settings-page="diagnostics" aria-selected="false">诊断与记录</button>
+          </nav>
+
+          <div class="settings-pages">
+            <section class="settings-page" data-settings-page-panel="appearance" data-settings-panel="appearance">
+              <div class="settings-section">
+                <div class="settings-group">
+                  <div class="settings-group-title">主题与明暗</div>
+                  <div class="settings-block" data-settings-keywords="外观 深浅 明暗 亮色 暗色 跟随系统 mode theme appearance">
+                    <div class="settings-row-title">深浅模式</div>
+                    <div class="settings-row-desc">深浅定中性基座，皮肤只改主信号与环境渐变。</div>
+                    <div id="mode-picker" class="theme-picker mode-picker" role="radiogroup" aria-label="深浅色"></div>
+                  </div>
+                  <div class="settings-block" data-settings-keywords="外观 皮肤 主题 色彩 玻璃 glass theme skin appearance">
+                    <div class="settings-row-title">界面皮肤</div>
+                    <div class="settings-row-desc">切换全局主信号色与环境渐变（预览内置 4 套皮肤）。</div>
+                    <div id="theme-picker" class="theme-picker" role="radiogroup" aria-label="界面皮肤"></div>
+                  </div>
+                </div>
+                <div class="settings-group">
+                  <div class="settings-group-title">背景与动效</div>
+                  <div class="settings-row" data-settings-keywords="壁纸 动图 背景 动态 透明 玻璃 wallpaper background motion">
+                    <div class="settings-row-copy">
+                      <div class="settings-row-title">壁纸与动图背景</div>
+                      <div class="settings-row-desc">支持静态壁纸与轻量动图背景（卡位说明，随主题皮肤与减少动效偏好联动）。</div>
+                    </div>
+                    <div class="settings-row-control">
+                      <span class="badge">随皮肤联动</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-page hidden" data-settings-page-panel="models" data-settings-panel="models" hidden>
+              <div class="settings-section">
+                <div class="settings-group">
+                  <div class="settings-group-title">账户与模型池</div>
+                  <div class="settings-row" data-settings-keywords="账户 添加 模型 API Provider 密钥 account add model">
+                    <div class="settings-row-copy">
+                      <div class="settings-row-title">已配置账户（只读概览）</div>
+                      <div class="settings-row-desc">展示当前运行时账户的角色、供应商、模型与健康状态；新增或编辑凭据将在独立二级弹窗完成。</div>
+                    </div>
+                    <div class="settings-row-control">
+                      <button id="settings-account-add-btn" type="button" class="primary">+ 添加账户</button>
+                    </div>
+                  </div>
+                  <div class="settings-block">
+                    <div id="settings-account-overview"></div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-page hidden" data-settings-page-panel="agent" data-settings-panel="agent" hidden>
+              <div class="settings-section">
+                <div class="settings-group">
+                  <div class="settings-group-title">能力面默认值</div>
+                  <div class="settings-row" data-settings-keywords="Agent 默认 plugin 插件 能力面 新会话 role default plugin">
+                    <div class="settings-row-copy">
+                      <div class="settings-row-title">新会话默认 Plugin</div>
+                      <div class="settings-row-desc">只决定新会话默认装载哪个 plugin；权限仍由 agent role 与会话覆盖决定。</div>
+                      <div id="default-plugin-status" class="muted">当前：default</div>
+                    </div>
+                    <div class="settings-row-control">
+                      <select id="role-default-plugin">
+                        <option value="default" selected>default（当前）</option>
+                        <option value="code-review">code-review</option>
+                        <option value="research">research</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-group">
+                  <div class="settings-group-title">长期记忆与巩固</div>
+                  <div class="settings-row" data-settings-keywords="记忆 长期记忆 Dream 巩固 上下文 memory consolidation agent">
+                    <div class="settings-row-copy">
+                      <div class="settings-row-title">长期记忆 / Dream 巩固</div>
+                      <div class="settings-row-desc">跨会话经验沉淀与自动巩固策略（规划卡位，待后端记忆服务接线）。</div>
+                    </div>
+                    <div class="settings-row-control">
+                      <span class="badge">规划中</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-page hidden" data-settings-page-panel="workbench" data-settings-panel="workbench" hidden>
+              <div class="settings-section">
+                <div class="settings-group">
+                  <div class="settings-group-title">终端与会话驻留</div>
+                  <div class="settings-row" data-settings-keywords="终端 回滚 行数 历史 terminal scrollback workbench">
+                    <div class="settings-row-copy">
+                      <div class="settings-row-title">终端回滚行数</div>
+                      <div class="settings-row-desc">每个终端标签各留一份回滚历史，改后立刻作用于已打开的标签。</div>
+                    </div>
+                    <div class="settings-row-control">
+                      <select id="terminal-scrollback">
+                        <option value="1000">1000 行</option>
+                        <option value="2000" selected>2000 行（默认）</option>
+                        <option value="5000">5000 行</option>
+                        <option value="10000">10000 行</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="settings-row" data-settings-keywords="会话驻留 保留窗口 释放 limits session_release_window release window workbench">
+                    <div class="settings-row-copy">
+                      <div class="section-title">会话驻留</div>
+                      <div class="settings-row-desc">受保护集之外的会话按最近使用释放，改后立刻生效（取值见 limits.session_release_window）。</div>
+                      <div id="release-window-status" class="muted"></div>
+                    </div>
+                    <div class="settings-row-control">
+                      <select id="release-window">
+                        <option value="4">保留 4 个会话</option>
+                        <option value="8" selected>保留 8 个会话（默认）</option>
+                        <option value="16">保留 16 个会话</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-group">
+                  <div class="settings-group-title">核心快捷键速查</div>
+                  <div class="settings-block" data-settings-keywords="快捷键 速查 命令面板 终端 搜索 shortcut keymap workbench">
+                    <div class="settings-shortcut-list">
+                      <div class="settings-shortcut-row"><span>打开命令面板</span><span><kbd>Ctrl</kbd> + <kbd>K</kbd></span></div>
+                      <div class="settings-shortcut-row"><span>切换终端面板</span><span><kbd>Ctrl</kbd> + <kbd>`</kbd></span></div>
+                      <div class="settings-shortcut-row"><span>新建终端标签</span><span><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>`</kbd></span></div>
+                      <div class="settings-shortcut-row"><span>聚焦设置搜索</span><span><kbd>Ctrl</kbd> + <kbd>F</kbd> / <kbd>/</kbd></span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-page hidden" data-settings-page-panel="diagnostics" data-settings-panel="diagnostics" hidden>
+              <div class="settings-section">
+                <div class="settings-group">
+                  <div class="settings-group-title">工具调用记录</div>
+                  <div class="settings-row" data-settings-keywords="工具记录 诊断 日志 tool record jsonl diagnostics">
+                    <div class="settings-row-copy">
+                      <div class="settings-row-title">记录工具调用（成功与失败）</div>
+                      <div class="settings-row-desc">开启后每次工具调用（含失败）都累加进会话自己的 <code>tool-record.jsonl</code>，供「状态 → 工具记录」看；关掉不删已记读数。</div>
+                      <div id="tool-record-setting-status" class="muted">已开启：记录工具调用（演示状态）</div>
+                    </div>
+                    <div class="settings-row-control">
+                      <input id="tool-record-enabled-setting" class="ui-switch" type="checkbox" checked aria-label="记录工具调用（成功与失败）">
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-group">
+                  <div class="settings-group-title">探针与版本诊断</div>
+                  <div class="settings-row" id="live-diag-probe-setting-section" data-settings-keywords="探针 调试 新鲜度 诊断 live diag probe diagnostics">
+                    <div class="settings-row-copy">
+                      <div class="settings-row-title">显示顶部会话新鲜度探针</div>
+                      <div class="settings-row-desc">仅探针构建（版本号以 <code>probe-</code> 开头）提供。关闭后不再占用顶栏；诊断数据仍可通过 <code>window.__seelexLiveDiag</code> 读取。</div>
+                    </div>
+                    <div class="settings-row-control">
+                      <input id="live-diag-probe-enabled-setting" type="checkbox" class="ui-switch" checked aria-label="显示顶部会话新鲜度探针">
+                    </div>
+                  </div>
+                  <div class="settings-row" data-settings-keywords="版本 运行 诊断 只读 version diagnostics runtime">
+                    <div class="settings-row-copy">
+                      <div class="settings-row-title">版本与运行诊断</div>
+                      <div class="settings-row-desc">当前应用版本与前端诊断对象状态（只读）。</div>
+                    </div>
+                    <div class="settings-row-control">
+                      <span id="settings-diag-version" class="badge">probe-v2-preview</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <div class="settings-search-empty" hidden>
+              <p class="settings-empty-text">未找到匹配的设置项</p>
+              <button type="button" class="secondary settings-empty-clear">清空搜索</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="preview-toast" class="preview-toast" hidden></div>
+
+  <script type="module">
+    import { createSettingsViewController, SETTINGS_PAGES } from "../dist/settings-view.js";
+
+    const MOCK_SKINS = [
+      { id: "graphite", name: "石墨蓝", description: "冷静中性信号色", accent: "#4c8dff", swatches: ["#161922", "#4c8dff", "#8cb4ff"] },
+      { id: "emerald", name: "森屿绿", description: "低饱和森林青绿", accent: "#2bb673", swatches: ["#141d19", "#2bb673", "#7ce2ad"] },
+      { id: "amber", name: "琥珀金", description: "暖调高对比琥珀", accent: "#e09f3e", swatches: ["#1d1914", "#e09f3e", "#ffd18c"] },
+      { id: "violet", name: "暮光紫", description: "玻璃态星云紫调", accent: "#8b6eff", swatches: ["#181622", "#8b6eff", "#c2b3ff"] }
+    ];
+    const MOCK_MODES = [
+      { id: "dark", name: "深色", description: "低眩光深色基座" },
+      { id: "light", name: "浅色", description: "高明度纸感基座" }
+    ];
+    const MOCK_ACCOUNTS = [
+      { name: "agent-1", role: "agent", provider: "openai", model: "gpt-5.2-codex", active: true, disabled: false },
+      { name: "subagent-1", role: "subagent", provider: "deepseek", model: "deepseek-chat", active: false, disabled: false },
+      { name: "goalplan-1", role: "goalplan", provider: "anthropic", model: "claude-sonnet-4", active: false, disabled: true }
+    ];
+
+    let currentSkin = MOCK_SKINS[0].id;
+    let currentMode = "dark";
+    let toastTimer = null;
+
+    function showPreviewToast(msg) {
+      const el = document.getElementById("preview-toast");
+      el.textContent = msg;
+      el.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.hidden = true; }, 2400);
+    }
+
+    function applyMockTheme() {
+      const skin = MOCK_SKINS.find((s) => s.id === currentSkin) || MOCK_SKINS[0];
+      document.documentElement.dataset.theme = currentMode;
+      document.documentElement.style.setProperty("--accent", skin.accent);
+      renderThemePickers();
+    }
+
+    function renderThemePickers() {
+      const skinHost = document.getElementById("theme-picker");
+      const modeHost = document.getElementById("mode-picker");
+      skinHost.innerHTML = MOCK_SKINS.map((skin) => {
+        const active = skin.id === currentSkin;
+        const swatches = skin.swatches.map((c) => `<i style="background:${c}"></i>`).join("");
+        return `<button type="button" class="theme-card${active ? " is-active" : ""}" data-skin-id="${skin.id}" role="radio" aria-checked="${active}">
+          <span class="theme-swatches" aria-hidden="true">${swatches}</span>
+          <span class="theme-name">${skin.name}${active ? '<span class="theme-current">当前</span>' : ""}</span>
+          <span class="theme-desc">${skin.description}</span>
+        </button>`;
+      }).join("");
+      modeHost.innerHTML = MOCK_MODES.map((mode) => {
+        const active = mode.id === currentMode;
+        return `<button type="button" class="theme-card${active ? " is-active" : ""}" data-mode-id="${mode.id}" role="radio" aria-checked="${active}">
+          <span class="theme-name">${mode.name}${active ? '<span class="theme-current">当前</span>' : ""}</span>
+          <span class="theme-desc">${mode.description}</span>
+        </button>`;
+      }).join("");
+    }
+
+    function renderMockAccounts() {
+      const host = document.getElementById("settings-account-overview");
+      host.innerHTML = MOCK_ACCOUNTS.map((acc) => {
+        const status = acc.disabled ? "不可用" : (acc.active ? "当前使用" : "可用");
+        return `<div class="settings-account-card">
+          <div>
+            <strong>${acc.name}</strong>
+            <div class="muted">${acc.provider} · ${acc.model} · ${acc.role}</div>
+          </div>
+          <span class="badge">${status}</span>
+        </div>`;
+      }).join("");
+    }
+
+    const modal = document.getElementById("settings-modal");
+    const topClear = modal.querySelector(".settings-search-clear");
+    const statusBadge = document.getElementById("preview-status-badge");
+
+    function syncPanelHiddenClasses() {
+      for (const panel of modal.querySelectorAll("[data-settings-page-panel]")) {
+        panel.classList.toggle("hidden", Boolean(panel.hidden));
+      }
+    }
+
+    const controller = createSettingsViewController({
+      root: modal,
+      navContainer: document.getElementById("settings-nav"),
+      pageElements: modal.querySelectorAll("[data-settings-page-panel]"),
+      scrollContainer: modal.querySelector(".settings-pages"),
+      searchInput: document.getElementById("settings-search-input"),
+      emptyState: modal.querySelector(".settings-search-empty"),
+      clearButton: modal.querySelector(".settings-empty-clear"),
+      initialPage: SETTINGS_PAGES[0].id,
+      onPageChange: ({ pageId }) => {
+        syncPanelHiddenClasses();
+        statusBadge.textContent = `当前：${pageId}`;
+      },
+      onSearchChange: ({ isSearching, matchCount, activePageId }) => {
+        syncPanelHiddenClasses();
+        topClear.hidden = !isSearching;
+        statusBadge.textContent = isSearching ? `搜索命中：${matchCount} 项` : `当前：${activePageId}`;
+      },
+      onClose: () => {
+        showPreviewToast("已触发关闭设置弹窗回调（预览模式下保持开启）");
+      }
+    });
+
+    topClear.addEventListener("click", () => {
+      controller.clearSearch();
+      document.getElementById("settings-search-input").focus();
+    });
+
+    document.getElementById("settings-close").addEventListener("click", () => {
+      controller.clearSearch();
+      controller.selectPage("appearance");
+      showPreviewToast("已重置预览到默认分类");
+    });
+
+    document.getElementById("theme-picker").addEventListener("click", (e) => {
+      const card = e.target.closest("[data-skin-id]");
+      if (!card) return;
+      currentSkin = card.dataset.skinId;
+      applyMockTheme();
+      showPreviewToast(`已切换皮肤：${currentSkin}`);
+    });
+
+    document.getElementById("mode-picker").addEventListener("click", (e) => {
+      const card = e.target.closest("[data-mode-id]");
+      if (!card) return;
+      currentMode = card.dataset.modeId;
+      applyMockTheme();
+      showPreviewToast(`已切换深浅模式：${currentMode}`);
+    });
+
+    document.getElementById("settings-account-add-btn").addEventListener("click", () => {
+      showPreviewToast("将打开独立二级弹窗 #account-add-modal（凭据不进设置主面板）");
+    });
+
+    document.getElementById("tool-record-enabled-setting").addEventListener("change", (e) => {
+      document.getElementById("tool-record-setting-status").textContent = e.target.checked
+        ? "已开启：记录工具调用（演示状态）"
+        : "已关闭：不再记录新调用（演示状态）";
+    });
+
+    document.getElementById("role-default-plugin").addEventListener("change", (e) => {
+      document.getElementById("default-plugin-status").textContent = `当前：${e.target.value}`;
+    });
+
+    document.getElementById("release-window").addEventListener("change", (e) => {
+      document.getElementById("release-window-status").textContent = `已选择保留 ${e.target.value} 个会话`;
+    });
+
+    applyMockTheme();
+    renderMockAccounts();
+    syncPanelHiddenClasses();
+  </script>
+</body>
+</html>

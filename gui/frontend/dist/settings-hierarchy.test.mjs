@@ -10,12 +10,27 @@ function modal(html, id) {
   return html.match(new RegExp(`<div id="${id}"[\\s\\S]*?\\n  </div>`))?.[0] || "";
 }
 
-test("设置只剩应用页；角色权限分类已退场", async () => {
+test("设置中心升级为五分类白名单；旧 application 与角色权限分类已退场", async () => {
   const html = await read("index.html");
+  const app = await read("app.js");
   const settings = modal(html, "settings-modal");
   assert.match(settings, /id="settings-nav"/);
-  assert.match(settings, /data-settings-page="application"/);
-  assert.match(settings, /data-settings-page-panel="application"/);
+  assert.match(settings, /id="settings-search-input"/);
+  assert.match(settings, /class="settings-search-clear"/);
+  assert.match(settings, /class="settings-search-empty"/);
+
+  const expectedPages = ["appearance", "models", "agent", "workbench", "diagnostics"];
+  const navPages = Array.from(settings.matchAll(/data-settings-page="([^"]+)"/g), (m) => m[1]);
+  const panelPages = Array.from(settings.matchAll(/data-settings-page-panel="([^"]+)"/g), (m) => m[1]);
+  assert.deepEqual(navPages, expectedPages, "左侧导航必须精确匹配五分类白名单");
+  assert.deepEqual(panelPages, expectedPages, "右侧面板必须精确匹配五分类白名单");
+
+  assert.match(settings, /id="settings-account-overview"/);
+  assert.match(settings, /id="settings-account-add-btn"/);
+  assert.match(app, /from "\.\/settings-view\.js"/);
+  assert.match(app, /createSettingsViewController/);
+
+  assert.doesNotMatch(settings, /data-settings-page="application"/, "旧 application 分类已拆分为五分类");
   assert.doesNotMatch(settings, /data-settings-page="roles"/, "角色与权限一级分类已随面板退场");
   assert.doesNotMatch(settings, /data-settings-page-panel="roles"/);
   assert.doesNotMatch(settings, /id="permission-role-board"/, "全局设置不再出现角色权限板");
