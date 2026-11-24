@@ -1,4 +1,5 @@
 import { escapeHtml } from "./components.js";
+import { renderAvatar } from "./identicon.js";
 import { sessionDisplayTitle } from "./sidebar.js";
 import { workItemStatusLabel, workItemStatusToken, workTableView } from "./work-table.js";
 
@@ -43,26 +44,21 @@ export function renderWorkbenchSummary(items, options = {}) {
 function renderTodoSection(rows) {
   const open = rows.filter(row => workItemStatusToken(row.status) !== "done").length;
   const body = rows.length
-    ? rows.map(row => {
+    ? `<ul class="workbench-todo-list" aria-label="Todo 待办清单">${rows.map(row => {
       const status = workItemStatusToken(row.status);
       const traces = Array.isArray(row.trace) ? row.trace : [];
-      return `<tr class="workbench-todo-row is-${escapeHtml(status)}" data-workbench-row="${escapeHtml(row.id)}">
-        <td class="workbench-todo-state-cell">
-          <button type="button" class="workbench-todo-state is-${escapeHtml(status)}" data-workbench-status="${escapeHtml(row.id)}" data-status="${escapeHtml(TODO_NEXT[status] || "doing")}" title="切换待办状态">
-            <span class="workbench-todo-dot" aria-hidden="true"></span><span>${escapeHtml(workItemStatusLabel(status))}</span>
-          </button>
-        </td>
-        <td class="workbench-todo-title" title="${escapeHtml(row.task)}">${escapeHtml(shorten(row.task, 100))}</td>
-        <td class="workbench-todo-traces">${renderTraceCount(traces)}</td>
-      </tr>`;
-    }).join("")
-    : '<tr class="workbench-todo-empty-row"><td colspan="3">暂时没有 todo 项</td></tr>';
+      return `<li class="workbench-todo-row is-${escapeHtml(status)}" data-workbench-row="${escapeHtml(row.id)}">
+        <button type="button" class="workbench-todo-state is-${escapeHtml(status)}" data-workbench-status="${escapeHtml(row.id)}" data-status="${escapeHtml(TODO_NEXT[status] || "doing")}" title="切换待办状态">
+          <span class="workbench-status-badge is-${escapeHtml(status)}">${escapeHtml(workItemStatusLabel(status))}</span>
+        </button>
+        <span class="workbench-todo-title" title="${escapeHtml(row.task)}">${escapeHtml(shorten(row.task, 100))}</span>
+        ${traces.length ? `<span class="workbench-todo-traces">${renderTraceCount(traces)}</span>` : ""}
+      </li>`;
+    }).join("")}</ul>`
+    : '<div class="workbench-todo-empty">暂时没有 todo 项</div>';
   return `<section class="workbench-block workbench-todo-block" data-workbench-section="todo">
-    <header class="workbench-block-head"><div><span class="workbench-kicker">TODO</span><h3>待办打点</h3></div><span class="workbench-block-count">${open}/${rows.length} 未完成</span></header>
-    <table class="workbench-todo-table" aria-label="Todo 打点表">
-      <thead><tr><th>状态</th><th>待办</th><th>打点</th></tr></thead>
-      <tbody>${body}</tbody>
-    </table>
+    <header class="workbench-block-head"><div><span class="workbench-kicker">TODO</span><h3>待办清单</h3></div><span class="workbench-block-count">${open}/${rows.length} 未完成</span></header>
+    ${body}
   </section>`;
 }
 
@@ -87,18 +83,58 @@ function assigneeDisplay(row, sessionTitle) {
   return sessionDisplayTitle({}, resolve(match[1]) || resolve(row?.session_id));
 }
 
+function subagentIdentity(row, sessionTitle) {
+  const assigneeText = assigneeDisplay(row, sessionTitle);
+  const rawAssignee = String(row?.assignee || "").replace(/^(?:main|subagent):/, "").trim();
+  const displayName = assigneeText || rawAssignee || String(row?.source_id || "").trim() || String(row?.id || "").trim() || "Subagent";
+  const avatarKey = displayName;
+  return { displayName, avatarKey };
+}
+
+function safeAgentAvatar(rawKey, size = 20) {
+  const cleaned = String(rawKey || "")
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .slice(0, 120);
+  return renderAvatar("agent", cleaned || "subagent", size, { decorative: true });
+}
+
 function renderLongRunRow(row, sessionTitle) {
   const status = workItemStatusToken(row.status);
   const traces = Array.isArray(row.trace) ? row.trace : [];
+  const elapsed = row.elapsed ? `<span>${escapeHtml(row.elapsed)}</span>` : "";
+  const tracePart = traces.length ? `<span>${traces.length} 打点</span>` : "";
+  const taskTitle = shorten(row.task || row.description || row.id, 110);
+  const note = row.description && row.description !== row.task
+    ? `<span class="workbench-run-note">${escapeHtml(shorten(row.description, 160))}</span>`
+    : "";
+
+  if (row.kind === "subagent") {
+    const { displayName, avatarKey } = subagentIdentity(row, sessionTitle);
+    const avatar = safeAgentAvatar(avatarKey, 20);
+    const meta = [elapsed, tracePart].filter(Boolean).join("");
+    return `<li class="workbench-run-row is-subagent is-${escapeHtml(status)}" data-workbench-row="${escapeHtml(row.id)}">
+      <button type="button" class="workbench-run-main" data-workbench-detail="${escapeHtml(row.source_id || row.id)}" title="查看子代理详情">
+        <span class="workbench-run-who">
+          <span class="workbench-agent-avatar" aria-hidden="true">${avatar}</span>
+          <span class="workbench-agent-name">${escapeHtml(displayName)}</span>
+          <em class="workbench-status-badge is-${escapeHtml(status)}">${escapeHtml(workItemStatusLabel(status))}</em>
+        </span>
+        <span class="workbench-run-task"><strong>${escapeHtml(taskTitle)}</strong></span>
+        ${meta ? `<span class="workbench-run-meta">${meta}</span>` : ""}
+        ${note}
+      </button>
+    </li>`;
+  }
+
   const assigneeText = assigneeDisplay(row, sessionTitle);
   const assignee = assigneeText ? `<span>${escapeHtml(assigneeText)}</span>` : "";
-  const elapsed = row.elapsed ? `<span>${escapeHtml(row.elapsed)}</span>` : "";
+  const meta = [assignee, elapsed, tracePart].filter(Boolean).join("");
   return `<li class="workbench-run-row is-${escapeHtml(status)}" data-workbench-row="${escapeHtml(row.id)}">
-    <span class="workbench-run-rail" aria-hidden="true"><i></i></span>
     <button type="button" class="workbench-run-main" data-workbench-detail="${escapeHtml(row.source_id || row.id)}" title="查看任务详情">
-      <span class="workbench-run-head"><strong>${escapeHtml(shorten(row.task || row.description || row.id, 110))}</strong><em>${escapeHtml(workItemStatusLabel(status))}</em></span>
-      <span class="workbench-run-meta"><b>${escapeHtml(row.kind)}</b>${assignee}${elapsed}${traces.length ? `<span>${traces.length} 打点</span>` : ""}</span>
-      ${row.description ? `<span class="workbench-run-note">${escapeHtml(shorten(row.description, 160))}</span>` : ""}
+      <span class="workbench-run-head"><strong>${escapeHtml(taskTitle)}</strong><em class="workbench-status-badge is-${escapeHtml(status)}">${escapeHtml(workItemStatusLabel(status))}</em></span>
+      ${meta ? `<span class="workbench-run-meta">${meta}</span>` : ""}
+      ${note}
     </button>
   </li>`;
 }

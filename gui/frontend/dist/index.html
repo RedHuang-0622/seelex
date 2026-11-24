@@ -320,7 +320,7 @@
       <div id="right-overview-capsule" class="right-overview-capsule hidden" aria-label="右侧栏胶囊">
         <button id="right-capsule-expand-island" class="right-capsule-btn" type="button" data-right-mode-btn="island" title="展开浮岛概览" aria-label="展开浮岛概览">
           <span data-icon="board" data-icon-size="13"></span>
-          <span>Overview</span>
+          <span id="right-capsule-summary" class="right-capsule-summary">无变更</span>
         </button>
         <button id="right-capsule-expand-docked" class="right-capsule-icon" type="button" data-right-mode-btn="docked" title="展开完整侧边栏" aria-label="展开完整侧边栏" data-icon="chevron-left" data-icon-size="13"></button>
       </div>
@@ -333,6 +333,9 @@
               <button class="icon-button subtle" type="button" data-right-mode-btn="docked" title="展开完整侧边栏" aria-label="展开完整侧边栏" data-icon="maximise" data-icon-size="12"></button>
             </div>
           </div>
+          <div id="right-overview-summary" class="right-overview-summary"></div>
+        </div>
+        <div class="right-overview-pop-sec">
           <button class="right-overview-row" type="button" data-right-jump="code:changes"><span class="right-overview-icon" data-icon="branch" data-icon-size="14"></span><span class="right-overview-label">变更</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
           <button class="right-overview-row" type="button" data-right-jump="code:worktree"><span class="right-overview-icon" data-icon="file" data-icon-size="14"></span><span class="right-overview-label">文件</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
           <button class="right-overview-row" type="button" data-right-jump="code:gitlog"><span class="right-overview-icon" data-icon="clock" data-icon-size="14"></span><span class="right-overview-label">提交记录</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>

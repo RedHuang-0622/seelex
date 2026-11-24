@@ -59,6 +59,8 @@ test("workspaceChangesView 防御畸形载荷", () => {
     branch: "",
     counts: { staged: 0, unstaged: 0, untracked: 0, conflicted: 0 },
     total: 0,
+    totalAdded: 0,
+    totalDeleted: 0,
     filtered: 0,
     truncated: false,
     error: "",
@@ -158,4 +160,28 @@ test("createWorkspaceChangesView 空/错误/正常三态与点击委托", () => 
   view.reset();
   assert.equal(container.innerHTML, "");
   assert.equal(view.current(), null);
+});
+
+test("workspaceChangesView 汇总条目行级增删统计（totalAdded / totalDeleted）", () => {
+  const fromEntries = workspaceChangesView({
+    entries: [
+      change("a.go", "modified", { added: 12, deleted: 3 }),
+      change("b.go", "added", { insertions: 30, deletions: 0 }),
+      change("c.go", "deleted", { lines_added: -5, lines_deleted: 15 }),
+      change("d.go", "modified", { added: "bad", deleted: NaN })
+    ]
+  });
+  assert.equal(fromEntries.totalAdded, 42);
+  assert.equal(fromEntries.totalDeleted, 18);
+  assert.equal(fromEntries.entries[0].added, 12);
+  assert.equal(fromEntries.entries[2].added, 0);
+  assert.equal(fromEntries.entries[2].deleted, 15);
+
+  const fromTopLevel = workspaceChangesView({
+    entries: [change("a.go", "modified")],
+    total_added: 100,
+    total_deleted: 25
+  });
+  assert.equal(fromTopLevel.totalAdded, 100);
+  assert.equal(fromTopLevel.totalDeleted, 25);
 });

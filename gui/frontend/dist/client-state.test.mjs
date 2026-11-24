@@ -900,3 +900,43 @@ test("loadMoreHistory 前插更早历史：按 id 去重、精确更新偏移并
   });
   assert.equal(renderedEvents.at(-1).meta.scrollMode, "preserve", "前插历史必须使用 scrollMode: preserve");
 });
+
+test("computeMessageWindow 仅统计对话消息：153 次工具调用不撑大或扭曲窗口", () => {
+  const toolMessages = Array.from({ length: 153 }, (_, index) => ({
+    id: `tool-${index + 1}`,
+    role: index % 2 === 0 ? "tool" : "tool_result",
+    content: index % 2 === 0 ? "" : `result-${index + 1}`,
+    tool: { id: `call-${index + 1}`, name: "bash", status: "success" }
+  }));
+  const snap = {
+    protocol_version: 1,
+    revision: 5,
+    session: { id: "s-153-tools" },
+    conversation: [
+      { id: "sys-0", role: "system", content: "sys" },
+      { id: "m-1", role: "user", content: "请跑测试" },
+      ...toolMessages,
+      { id: "m-tc", role: "assistant", content: "   ", tool_calls: [{ id: "tc-1", name: "bash" }] },
+      { id: "m-2", role: "assistant", content: "全部完成", tool: { id: "call-154", name: "bash" } }
+    ],
+    history_offset: 4,
+    total_messages: 6,
+    conversation_window: 50,
+    has_more_history: true,
+    chat: { running: false },
+    runtime: {}
+  };
+  const win = computeMessageWindow(snap);
+  assert.deepEqual(win, {
+    start: 4,
+    end: 6,
+    total: 6,
+    loaded: 2,
+    loadedCount: 2,
+    remaining: 4,
+    trailing: 0,
+    windowSize: 50,
+    hasMoreHistory: true,
+    atTail: true
+  });
+});

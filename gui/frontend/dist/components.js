@@ -248,13 +248,17 @@ function joinedAttrs(above = false, below = false) {
   };
 }
 
+export const TOOL_DOMAIN_WINDOW_SIZE = 20;
+export const TOOL_DOMAIN_EXPAND_STEP = 30;
+
 // renderConversationModel 把一页的内容组装成渲染行：既定 message + （可选）本页
 // 未发送的草稿行 + 运行时活动带。draft 为空/全空白时绝不插行——页面不会凭空多出
 // 一条空白草稿（判据同 draft-lifecycle.js composerDraftRows）。
 // anchor 是会话单例压缩分界（conversationCompactionAnchor 的返回值；null = 本会话
 // 没压缩过、或分界不在本页），只决定「以上已压缩」那一行的落点。
-export function renderConversationModel(messages = [], chat = {}, draft = "", anchor = null, streamPhase = "receiving") {
+export function renderConversationModel(messages = [], chat = {}, draft = "", anchor = null, streamPhase = "receiving", options = {}) {
   const payloads = new Map();
+  const domainLimits = options?.domainLimits instanceof Map ? options.domainLimits : null;
   const items = insertCompactionFrontier(
     buildConversationItems(messages, { turnRunning: chat?.running === true }), anchor);
   const grouped = groupConversationItems(items);
@@ -263,10 +267,13 @@ export function renderConversationModel(messages = [], chat = {}, draft = "", an
     // F-6：邻接在渲染期算（只有这里同时看得见上一条与下一条的 kind + 归属）。
     const joinedAbove = index > 0 && blocksFuse(grouped[index - 1], item);
     const joinedBelow = index < grouped.length - 1 && blocksFuse(item, grouped[index + 1]);
+    const visibleLimit = item.kind === "tools"
+      ? (domainLimits?.get(item.key) ?? TOOL_DOMAIN_WINDOW_SIZE)
+      : TOOL_DOMAIN_WINDOW_SIZE;
     const html = item.kind === "frontier"
       ? item.html
       : item.kind === "tools"
-        ? renderToolCall(item.current, item.current.key, joinedAbove, joinedBelow, payloads, item.members.length, item.key, item.members)
+        ? renderToolCall(item.current, item.current.key, joinedAbove, joinedBelow, payloads, item.members.length, item.key, item.members, visibleLimit)
       : item.kind === "tool"
         ? renderToolCall(item, key, joinedAbove, joinedBelow, payloads)
         : cachedMessageHTML(item.message, key, joinedAbove, joinedBelow, payloads);
@@ -280,7 +287,9 @@ export function renderConversationModel(messages = [], chat = {}, draft = "", an
       : item.kind === "tool" || item.kind === "tools"
         ? { kind: "tool", toolCount: item.kind === "tools" ? item.members.length : 1, motion: item.kind === "tools" ? "tool-update" : "" }
         : { kind: item.kind };
-    return { key, html, meta };
+    return item.kind === "tools"
+      ? { key, html, meta, domainMembers: item.members }
+      : { key, html, meta };
   });
   // 页面 context = 既定 message + 本页未发送的草稿：草稿排在既有消息之后、
   // 运行时活动带之前——它是"这一页还没提交出去的那一份"（正文由壳层给出，判据
@@ -825,15 +834,29 @@ export function roleIdentity(message, role = message?.role || "assistant") {
   return role === "user" ? "YOU" : role === "assistant" ? "AGENT" : role.toUpperCase();
 }
 
-// renderToolDomainList 渲染工具域的抽屉列表：全部条目按执行顺序排在**固定高度的
-// 可滚动窗口**里（`[data-scroll-window]`，高度与滚动条样式见 styles.css）。
-//
-// 为什么是滚动窗口而不是折叠/分页：一段连续的工具过程能长到几十次（后台测试轮询、
-// 大目录扫描、修复循环），条目本身一条都不该藏起来——用户要的是"整段在那，我上下
-// 滑着看"，而不是"先点开一批、再点开另一批"。窗口高度有界，对话流就不会被一堵墙
-// 顶走；滚动位置在增量重绘时由 conversation-view 的 captureUIState 保回来。
-function renderToolDomainList(members, payloads) {
-  return `<div class="tool-domain-list" data-scroll-window="tool-domain" tabindex="0">${members.map(member => renderToolCall(member, member.key, false, false, payloads)).join("")}</div>`;
+// renderToolDomainList 渲染工具域的抽屉列表：默认使用滑动窗口只渲染最近
+// visibleLimit（20）条，更早的调用折叠在顶部的 .tool-domain-window-bar 中，
+// 用户可按需本地展开（+30 / 全部），不触发后端 RPC 也不撑爆 DOM。
+export function renderToolDomainList(members, payloads = new Map(), visibleLimit = TOOL_DOMAIN_WINDOW_SIZE, domainKey = "") {
+  const list = Array.isArray(members) ? members : [];
+  const limit = visibleLimit === Infinity
+    ? Infinity
+    : (Number.isFinite(Number(visibleLimit)) && Number(visibleLimit) > 0
+      ? Math.trunc(Number(visibleLimit))
+      : TOOL_DOMAIN_WINDOW_SIZE);
+  const visibleMembers = list.length > limit ? list.slice(-limit) : list;
+  const hiddenCount = list.length - visibleMembers.length;
+  const resolvedDomainKey = domainKey || (list[0]?.key ? `tools:${list[0].key}` : "");
+  const windowBar = hiddenCount > 0
+    ? `<div class="tool-domain-window-bar" data-tool-domain-window="${escapeHtml(resolvedDomainKey)}">
+      <span class="tool-domain-window-summary">更早 ${hiddenCount} 次调用已折叠（当前显示最近 ${visibleMembers.length}/${list.length}）</span>
+      <div class="tool-domain-window-actions">
+        <button type="button" class="tool-domain-window-btn" data-tool-domain-more="${escapeHtml(resolvedDomainKey)}">加载更早 ${Math.min(TOOL_DOMAIN_EXPAND_STEP, hiddenCount)} 次</button>
+        <button type="button" class="tool-domain-window-btn" data-tool-domain-all="${escapeHtml(resolvedDomainKey)}">全部</button>
+      </div>
+    </div>`
+    : "";
+  return `<div class="tool-domain-list" data-scroll-window="tool-domain" tabindex="0">${windowBar}${visibleMembers.map(member => renderToolCall(member, member.key, false, false, payloads)).join("")}</div>`;
 }
 
 // renderToolCall 渲染一条工具调用：summary 是与左栏会话行同族的单行摘要，
@@ -843,7 +866,7 @@ function renderToolDomainList(members, payloads) {
 // 组 → 图标）；未分封 / 无目录回退 terminal。分组行取 current（最新一次）成员
 // 的名字判组。行首刻意只有图标没有 caret：折叠箭头已去掉（2026-11-11），展开
 // 意图由 hover 与抽屉本身呈现，图标是这一行唯一的形状通道。
-function renderToolCall(tool, key, above = false, below = false, payloads = new Map(), toolCount = 1, nodeKey = key, domainMembers = null) {
+function renderToolCall(tool, key, above = false, below = false, payloads = new Map(), toolCount = 1, nodeKey = key, domainMembers = null, domainVisibleLimit = TOOL_DOMAIN_WINDOW_SIZE) {
   const status = statusMeta(tool.status, tool.error);
   const joined = joinedAttrs(above, below);
   const running = status.phase === "running";
@@ -857,7 +880,7 @@ function renderToolCall(tool, key, above = false, below = false, payloads = new 
   const isDomain = Array.isArray(domainMembers) && domainMembers.length > 1;
   const presented = isDomain ? null : presentTool(tool);
   const drawer = isDomain
-    ? renderToolDomainList(domainMembers, payloads)
+    ? `<!--seelex-tool-domain-list-->${renderToolDomainList(domainMembers, payloads, domainVisibleLimit, nodeKey)}<!--/seelex-tool-domain-list-->`
     : presented
       ? renderToolPresenter(presented)
       : renderToolIODetail({

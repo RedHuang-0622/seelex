@@ -125,7 +125,7 @@ test("非 id 形态的认领人（人名）原样展示", () => {
   const html = summaryHTML([{ ...SUBAGENT_ROW, assignee: "main" }], {
     sessionTitle: () => ""
   });
-  assert.match(html, /<span>main<\/span>/);
+  assert.match(html, /class="workbench-agent-name">main<\/span>/);
   assert.doesNotMatch(html, /未命名会话/);
 });
 

@@ -16,7 +16,6 @@ import (
 	session "github.com/RedHuang-0622/seelex/application/session/state"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/kernel/event"
 	"github.com/RedHuang-0622/seelex/kernel/state"
 )
@@ -553,14 +552,14 @@ func (c *Coordinator) AppendMessageWithOriginLockedFor(sessionID, role, content 
 			endBrowsingForNewTurn(v)
 		}
 		if !viewWindowTailAligned(v) {
-			if role != "system" {
+			if IsDialogueMessage(next) {
 				v.TotalMessages++
 			}
 			message = &next
 			return
 		}
 		v.Conversation = append(v.Conversation, next)
-		if role != "system" {
+		if IsDialogueMessage(next) {
 			v.TotalMessages++
 		}
 		c.boundViewTailLocked(v)
@@ -767,10 +766,44 @@ func (c *Coordinator) SessionViewBrowsingHistoryLocked(sessionID string) bool {
 	return browsing
 }
 
-// DurableConversationCount 返回参与历史游标的可见消息数（system 引导消息
-// 不占 durable 序号空间）。
+// IsToolMessage reports whether a projected message represents a tool turn
+// (tool call, tool result, or tool-only message without dialogue text).
+func IsToolMessage(message model.Message) bool {
+	if message.Role == "tool" || message.Role == "tool_result" {
+		return true
+	}
+	return message.Tool != nil && strings.TrimSpace(message.Content) == "" && strings.TrimSpace(message.ReasoningContent) == ""
+}
+
+// IsDialogueMessage reports whether a message counts as a dialogue turn in
+// conversation window accounting (user and assistant dialogue turns, excluding
+// system bootstrap rows and tool turns).
+func IsDialogueMessage(message model.Message) bool {
+	return message.Role != "system" && !IsToolMessage(message)
+}
+
+// NonSystemRows returns all non-system rows in order.
+func NonSystemRows(messages []model.Message) []model.Message {
+	rows := make([]model.Message, 0, len(messages))
+	for _, message := range messages {
+		if message.Role == "system" {
+			continue
+		}
+		rows = append(rows, message)
+	}
+	return rows
+}
+
+// DurableConversationCount 返回参与历史游标的对话消息数（system 引导消息
+// 与 tool/tool_result 工具消息不占对话窗口与游标计数）。
 func DurableConversationCount(messages []model.Message) int {
-	return protocol.DurableConversationCount(messages)
+	count := 0
+	for _, message := range messages {
+		if IsDialogueMessage(message) {
+			count++
+		}
+	}
+	return count
 }
 
 // endBrowsingForNewTurn 结束回看：把可见窗口原地重置为「以即将追加的新消息为尾」。
@@ -801,17 +834,75 @@ func (c *Coordinator) boundViewTailLocked(view *session.View) {
 }
 
 func durableConversationCount(messages []model.Message) int {
-	return protocol.DurableConversationCount(messages)
+	return DurableConversationCount(messages)
 }
 
-// BoundConversationTail 保留尾部窗口（system 与普通消息分列计数）。
+// BoundConversationTail 保留尾部窗口：仅将对话消息（非 system、非工具行）计入
+// window 上限，并完整保留这些对话轮次内部/之间的所有工具消息；system 行独立
+// 计入上限。
 func BoundConversationTail(messages []model.Message, window int) []model.Message {
-	return protocol.BoundConversationTail(messages, window)
+	if window <= 0 {
+		return nil
+	}
+	keep := make([]bool, len(messages))
+	dialogue, system, keptCount := 0, 0, 0
+	for index := len(messages) - 1; index >= 0; index-- {
+		message := messages[index]
+		if message.Role == "system" {
+			if system < window {
+				keep[index] = true
+				system++
+				keptCount++
+			}
+			continue
+		}
+		if dialogue < window {
+			keep[index] = true
+			keptCount++
+			if IsDialogueMessage(message) {
+				dialogue++
+			}
+		}
+	}
+	bounded := make([]model.Message, 0, keptCount)
+	for index, message := range messages {
+		if keep[index] {
+			bounded = append(bounded, message)
+		}
+	}
+	return bounded
 }
 
-// BoundConversationHead 保留头部窗口（分页加载前置用）。
+// BoundConversationHead 保留头部窗口：仅将对话消息计入 window 上限，并保留
+// 已保留对话轮次随行的工具消息；system 行独立计入上限。
 func BoundConversationHead(messages []model.Message, window int) []model.Message {
-	return protocol.BoundConversationHead(messages, window)
+	if window <= 0 {
+		return nil
+	}
+	bounded := make([]model.Message, 0, len(messages))
+	dialogue, system := 0, 0
+	nonSystemDone := false
+	for _, message := range messages {
+		if message.Role == "system" {
+			if system < window {
+				bounded = append(bounded, message)
+				system++
+			}
+			continue
+		}
+		if nonSystemDone {
+			continue
+		}
+		if IsDialogueMessage(message) {
+			if dialogue >= window {
+				nonSystemDone = true
+				continue
+			}
+			dialogue++
+		}
+		bounded = append(bounded, message)
+	}
+	return bounded
 }
 
 // TaskScope 是「读哪个会话的任务注册表」的唯一判据（看板读面与打点块同源）：

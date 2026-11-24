@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -39,10 +40,11 @@ const (
 // 一次内容拒答把账号池里的账号逐个撞一遍。
 var (
 	quotaMarkers = []string{
-		"http 402", "payment required",
+		"http 402", "status 402", "status=402", "402 payment required", "payment required",
 		"insufficient_quota", "insufficient quota",
 		"exceeded your current quota", "quota exceeded", "quota exhausted",
-		"insufficient balance", "insufficient_balance", "insufficient_user_quota",
+		"insufficient balance", "insufficient_balance", "insufficient_balance_error",
+		"insufficient_user_quota",
 		"exceeded your credit", "no credit", "out of credit", "credit balance",
 		"billing",
 		"余额不足", "额度不足", "额度已用尽", "无额度", "欠费",
@@ -87,5 +89,31 @@ func FailureAdvice(kind FailureKind) string {
 		return "凭据被拒"
 	default:
 		return "不可用"
+	}
+}
+
+// FormatExhaustedError 把账号资格失败（额度耗尽 / 凭据被拒）格式化为本地化、
+// 可操作的终态错误，同时保留 %w 错误链以便上层诊断与测试断言。
+func FormatExhaustedError(kind FailureKind, failedAccounts []string, cause error) error {
+	accountsLabel := strings.Join(failedAccounts, ", ")
+	if accountsLabel == "" {
+		accountsLabel = "未知账号"
+	}
+	switch kind {
+	case FailureQuota:
+		if cause != nil {
+			return fmt.Errorf("账号额度不足（已尝试：%s），请检查账户余额、充值或切换其他可用账号：%w", accountsLabel, cause)
+		}
+		return fmt.Errorf("账号额度不足（已尝试：%s），请检查账户余额、充值或切换其他可用账号", accountsLabel)
+	case FailureAuth:
+		if cause != nil {
+			return fmt.Errorf("账号凭据被拒绝（已尝试：%s），请检查 API Key 是否有效或切换其他可用账号：%w", accountsLabel, cause)
+		}
+		return fmt.Errorf("账号凭据被拒绝（已尝试：%s），请检查 API Key 是否有效或切换其他可用账号", accountsLabel)
+	default:
+		if cause != nil {
+			return fmt.Errorf("无可用账号（已尝试：%s）：%w", accountsLabel, cause)
+		}
+		return fmt.Errorf("无可用账号（已尝试：%s）", accountsLabel)
 	}
 }

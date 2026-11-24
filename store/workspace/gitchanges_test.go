@@ -296,6 +296,20 @@ func TestRepoGitChangesIntegration(t *testing.T) {
 	if result.Root == "" {
 		t.Fatal("root missing")
 	}
+	// 行数统计：a.txt 原为 "init\n" 改为 "modified"（+1/-1），staged-new.txt 新增 1 行，
+	// gone.txt 原为 "bye\n" 删除 1 行，未跟踪 中文.txt 新增 1 行。
+	if entry := result.Entries[byPath["a.txt"]]; entry.Additions != 1 || entry.Deletions != 1 {
+		t.Fatalf("a.txt line stats = +%d/-%d, want +1/-1", entry.Additions, entry.Deletions)
+	}
+	if entry := result.Entries[byPath["staged-new.txt"]]; entry.Additions != 1 || entry.Deletions != 0 {
+		t.Fatalf("staged-new.txt line stats = +%d/-%d, want +1/-0", entry.Additions, entry.Deletions)
+	}
+	if entry := result.Entries[byPath["gone.txt"]]; entry.Additions != 0 || entry.Deletions != 1 {
+		t.Fatalf("gone.txt line stats = +%d/-%d, want +0/-1", entry.Additions, entry.Deletions)
+	}
+	if entry := result.Entries[byPath["未跟踪 中文.txt"]]; entry.Additions != 1 || entry.Deletions != 0 {
+		t.Fatalf("未跟踪 中文.txt line stats = +%d/-%d, want +1/-0", entry.Additions, entry.Deletions)
+	}
 }
 
 func TestRepoGitChangesFiltersSensitiveAndOutsideWorkspace(t *testing.T) {

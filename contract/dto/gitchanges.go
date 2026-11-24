@@ -21,13 +21,16 @@ const (
 // 该侧无改动）；Index/Worktree 是拆开后的单个字符，便于前端分侧展示。重命名/
 // 复制带 OldPath（原路径），其余为空。
 type WorkspaceChangeEntry struct {
-	Path     string `json:"path"`               // 相对工作区根的路径（/ 分隔）
-	OldPath  string `json:"old_path,omitempty"` // 重命名/复制的原路径（相对工作区根）
-	Kind     string `json:"kind"`               // 见上方 Change* 常量
-	Status   string `json:"status"`             // porcelain v1 的 XY 两字符原样
-	Index    string `json:"index"`              // X：暂存侧状态字符（" " 无改动，"?" 未跟踪）
-	Worktree string `json:"worktree"`           // Y：工作区侧状态字符
-	Staged   bool   `json:"staged"`             // 暂存侧有改动（X 非空格 / 非 "?"）
+	Path      string `json:"path"`                // 相对工作区根的路径（/ 分隔）
+	OldPath   string `json:"old_path,omitempty"`  // 重命名/复制的原路径（相对工作区根）
+	Kind      string `json:"kind"`                // 见上方 Change* 常量
+	Status    string `json:"status"`              // porcelain v1 的 XY 两字符原样
+	Index     string `json:"index"`               // X：暂存侧状态字符（" " 无改动，"?" 未跟踪）
+	Worktree  string `json:"worktree"`            // Y：工作区侧状态字符
+	Staged    bool   `json:"staged"`              // 暂存侧有改动（X 非空格 / 非 "?"）
+	Additions int    `json:"additions,omitempty"` // 新增行数（Binary 时无意义）
+	Deletions int    `json:"deletions,omitempty"` // 删除行数（Binary 时无意义）
+	Binary    bool   `json:"binary,omitempty"`    // 二进制文件（不统计行数）
 }
 
 // WorkspaceChangesResult 是一次工作区改动查询结果（GUI 工作区更改面板数据源）。

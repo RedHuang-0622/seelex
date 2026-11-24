@@ -6,6 +6,7 @@ import {
   computeConversationWindow,
   conversationRenderProbe,
   countGenuineArrivals,
+  createConversationView,
   identitySwapCandidate,
   incrementalHistoryLimit,
   settleConversationTailAtSessionBoundary,
@@ -13,6 +14,7 @@ import {
   shouldAutoLoadOlder,
   shouldFollowTail
 } from "./conversation-view.js";
+import { renderConversationModel, TOOL_DOMAIN_EXPAND_STEP, TOOL_DOMAIN_WINDOW_SIZE } from "./components.js";
 
 // 这一份钉的是「顶部 sentinel 自动翻更早页」的准入纪律：**用户停在尾部时一律不翻**。
 //
@@ -383,4 +385,157 @@ test("restoreScroll 支持 scrollMode: preserve 通过锚点保持位置不跳�
   const source = await readFile(new URL("./conversation-view.js", import.meta.url), "utf8");
   const body = source.slice(source.indexOf("function restoreScroll("), source.indexOf("function settleConversationTailAtSessionBoundary"));
   assert.match(body, /if\s*\(mode\s*===\s*"preserve"\)\s*\{\s*restoreScrollAnchor\(container,\s*anchor\);\s*return;\s*\}/);
+});
+
+test("computeConversationWindow 仅统计对话消息：153 次工具调用不扭曲窗口计数", () => {
+  const toolMessages = Array.from({ length: 153 }, (_, index) => ({
+    id: `tool-${index + 1}`,
+    role: index % 2 === 0 ? "tool" : "tool_result",
+    content: index % 2 === 0 ? "" : `out-${index + 1}`,
+    tool: { id: `call-${index + 1}`, name: "bash", status: "success" }
+  }));
+  const messages = [
+    { id: "m-1", role: "user", content: "开始" },
+    ...toolMessages,
+    { id: "m-2", role: "assistant", content: "结束" }
+  ];
+  const model = renderConversationModel(messages);
+  const win = computeConversationWindow(
+    {
+      historyOffset: 0,
+      totalMessages: 2,
+      windowSize: 50,
+      hasMoreHistory: false,
+      conversationCount: messages.length
+    },
+    model
+  );
+  assert.equal(win.loaded, 2);
+  assert.equal(win.loadedCount, 2);
+  assert.equal(win.total, 2);
+  assert.equal(win.start, 0);
+  assert.equal(win.end, 2);
+  assert.equal(win.hasMore, false);
+
+  // 即使只有 153 次工具调用、0 条对话消息，loaded 也必须是 0，不能回退成 conversationCount=153。
+  const toolsOnlyModel = renderConversationModel(toolMessages);
+  const toolsOnlyWin = computeConversationWindow(
+    {
+      historyOffset: 0,
+      totalMessages: 0,
+      windowSize: 50,
+      conversationCount: toolMessages.length
+    },
+    toolsOnlyModel
+  );
+  assert.equal(toolsOnlyWin.loaded, 0);
+  assert.equal(toolsOnlyWin.total, 0);
+
+  // 直接传入 raw items 时也排除 tool / tool_result / 纯 tool_call 行。
+  const rawWin = computeConversationWindow(
+    { historyOffset: 0, totalMessages: 2, windowSize: 50 },
+    {
+      items: [
+        { key: "message:m1", message: { role: "user", content: "hi" } },
+        ...toolMessages.map((m, i) => ({ key: `message:t${i}`, message: m })),
+        { key: "message:tc", message: { role: "assistant", content: "", tool_calls: [{ id: "tc-1" }] } },
+        { key: "message:m2", message: { role: "assistant", content: "done" } }
+      ]
+    }
+  );
+  assert.equal(rawWin.loaded, 2);
+});
+
+test("createConversationView 本地展开工具域滑动窗口并在重绘间保留限额且不触发后端 RPC", () => {
+  const listeners = new Map();
+  const makeNode = (tag = "div") => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      dataset: {},
+      style: {},
+      children: [],
+      attributes: [],
+      className: "",
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      innerHTML: "",
+      textContent: "",
+      scrollTop: 0,
+      scrollHeight: 0,
+      clientHeight: 200,
+      content: null,
+      get firstElementChild() { return this.children[0] || null; },
+      get nextElementSibling() { return null; },
+      setAttribute(name, value) {
+        if (name.startsWith("data-")) {
+          const key = name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+          this.dataset[key] = String(value);
+        }
+      },
+      prepend(child) { this.children.unshift(child); },
+      append(...kids) { this.children.push(...kids); },
+      appendChild(child) { this.children.push(child); },
+      replaceChildren(...kids) { this.children = [...kids]; },
+      replaceWith() {},
+      remove() {},
+      insertBefore(child, ref) {
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, child);
+        else this.children.push(child);
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      closest() { return null; },
+      getBoundingClientRect() { return { top: 0, bottom: 0, height: 0 }; },
+      addEventListener(type, fn) { listeners.set(type, fn); }
+    };
+    if (tag === "template") {
+      node.content = { firstElementChild: makeNode("div") };
+    }
+    return node;
+  };
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    createElement: tag => makeNode(tag)
+  };
+  try {
+    let rpcCalls = 0;
+    const container = makeNode("div");
+    container.dataset.sessionId = "s-domain";
+    const view = createConversationView(container, {
+      loadMore: () => { rpcCalls += 1; },
+      loadResultRef: () => { rpcCalls += 1; }
+    });
+    const messages = [
+      { id: "m-1", role: "user", content: "跑 153 次" },
+      ...Array.from({ length: 153 }, (_, index) => ({
+        id: `tool-${index + 1}`,
+        role: "tool",
+        tool: { id: `call-${index + 1}`, name: "bash", status: "success", result: `r${index + 1}` }
+      }))
+    ];
+    const domainKey = "tools:tool:call-1";
+    view.render(renderConversationModel(messages), { conversationCount: messages.length });
+    assert.equal(view.domainLimit(domainKey), TOOL_DOMAIN_WINDOW_SIZE);
+
+    const click = listeners.get("click");
+    click({
+      preventDefault() {},
+      target: { closest: sel => sel === "[data-tool-domain-more]" ? { dataset: { toolDomainMore: domainKey } } : null }
+    });
+    assert.equal(view.domainLimit(domainKey), TOOL_DOMAIN_WINDOW_SIZE + TOOL_DOMAIN_EXPAND_STEP);
+    assert.equal(rpcCalls, 0, "点击加载更早工具调用绝不触发后端 RPC");
+
+    // 同一会话重绘后，限额仍然保留。
+    view.render(renderConversationModel(messages), { conversationCount: messages.length });
+    assert.equal(view.domainLimit(domainKey), TOOL_DOMAIN_WINDOW_SIZE + TOOL_DOMAIN_EXPAND_STEP);
+
+    click({
+      preventDefault() {},
+      target: { closest: sel => sel === "[data-tool-domain-all]" ? { dataset: { toolDomainAll: domainKey } } : null }
+    });
+    assert.equal(view.domainLimit(domainKey), Infinity);
+    assert.equal(rpcCalls, 0);
+  } finally {
+    globalThis.document = prevDocument;
+  }
 });

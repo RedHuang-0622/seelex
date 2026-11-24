@@ -12,6 +12,7 @@ import (
 	"github.com/RedHuang-0622/Seele/agent"
 	"github.com/RedHuang-0622/Seele/agent/bridge"
 	"github.com/RedHuang-0622/Seele/types"
+	"github.com/RedHuang-0622/seelex/backend/engine/account"
 )
 
 // scriptedStreamCompleter 阻塞在 release 上，模拟整条流在途。
@@ -351,5 +352,31 @@ func TestStreamingCompleterDoesNotFailOverOnTransportError(t *testing.T) {
 	}
 	if content != "" {
 		t.Fatalf("传输错误不得返回第二志愿的内容：%q", content)
+	}
+}
+
+func TestStreamingCompleterExhausted402ReturnsLocalizedErrorAndRecordsCooldown(t *testing.T) {
+	pool := newStreamPool(t, map[string]agent.Completer{
+		"agent-1": &staticStreamCompleter{err: errors.New(`ChatClient stream: HTTP 402: {"error":{"message":"Insufficient Balance","type":"insufficient_balance_error"}}`)},
+	})
+	cooldown := account.NewCooldownTracker()
+	completer := &streamingAccountCompleter{
+		pool:     pool,
+		selector: pinnedTo("agent-1"),
+		cooldown: cooldown,
+	}
+
+	_, _, _, err := completer.CompleteStream(context.Background(), nil, nil, nil)
+	if err == nil {
+		t.Fatal("expected error when all accounts exhausted")
+	}
+	if !strings.Contains(err.Error(), "账号额度不足") || !strings.Contains(err.Error(), "agent-1") {
+		t.Fatalf("expected localized exhausted error mentioning agent-1, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "insufficient_balance_error") {
+		t.Fatalf("expected wrapped original error, got %v", err)
+	}
+	if !cooldown.IsCoolingDown("agent-1") {
+		t.Fatal("agent-1 should be recorded in cooldown after 402")
 	}
 }

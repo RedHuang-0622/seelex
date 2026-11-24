@@ -8,6 +8,7 @@ import (
 	applicationpolicy "github.com/RedHuang-0622/seelex/application/policy"
 	"github.com/RedHuang-0622/seelex/application/session/runtime"
 	session "github.com/RedHuang-0622/seelex/application/session/state"
+	viewstate "github.com/RedHuang-0622/seelex/application/session/viewstate"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
@@ -133,7 +134,6 @@ func (service *Runtime) resumeSessionCold(sessionID string, activateEpoch uint64
 	location := loaded.Location
 	record := loaded.Record
 	hasRecord := loaded.HasRecord
-	recordTotal := loaded.RecordTotal
 	history := loaded.History
 	historyTotal := loaded.HistoryTotal
 	transcript := loaded.Transcript
@@ -152,14 +152,12 @@ func (service *Runtime) resumeSessionCold(sessionID string, activateEpoch uint64
 	total := historyTotal // 尾部窗口读返回的真实总数（无 record 的旧格式会话）
 	offset := total - window
 	if hasRecord {
-		total = len(service.components.sessions.RecordConversation(record))
-		if recordTotal > total {
-			total = recordTotal
-		}
-		// 用真实安装到尾部的可见条数反推 offset，避免压缩后 suffix 少于 window 时
-		// offset+durable < total 误判为「不在尾部」。
-		tail := service.components.sessions.RecordConversationTail(record, window)
-		offset = total - len(tail)
+		conversation := service.components.sessions.RecordConversation(record)
+		total = viewstate.DurableConversationCount(conversation)
+		// 用真实安装到尾部的对话条数反推 offset，避免压缩后 suffix 少于 window
+		// 或单轮含大量工具调用时 offset+durable < total 误判为「不在尾部」。
+		tail := viewstate.BoundConversationTail(conversation, window)
+		offset = total - viewstate.DurableConversationCount(tail)
 	}
 	if offset < 0 {
 		offset = 0
@@ -294,10 +292,10 @@ func (service *Runtime) reloadSessionContent(sessionID string, assembler applica
 // visibleTailServedFromMemory 报告内存窗口是否已经把有效尾部整窗带到（非空且
 // 贴尾）。贴尾 = 用户已经在最新处；窗口为空（草稿/刚被卸载）时按「未带到」
 // 处理，必须走冷读。
-func (service *Runtime) visibleTailServedFromMemory(sessionID string, assembler applicationhistory.WindowAssembler) bool {
+func (service *Runtime) visibleTailServedFromMemory(sessionID string, _ applicationhistory.WindowAssembler) bool {
 	atTail := false
 	service.components.view.SessionViewReadLocked(sessionID, func(view *session.View) {
-		durable := len(assembler.DurableRows(view.Conversation))
+		durable := viewstate.DurableConversationCount(view.Conversation)
 		atTail = durable > 0 && view.HistoryOffset+durable >= view.TotalMessages
 	})
 	return atTail
@@ -333,7 +331,7 @@ func (service *Runtime) loadConversationTailPage(workspaceID, sessionID string, 
 		if err != nil {
 			return applicationhistory.Page{}, err
 		}
-		if len(page.Rows) >= window || start == 0 {
+		if viewstate.DurableConversationCount(page.Rows) >= window || start == 0 {
 			return page, nil
 		}
 		span *= 2
@@ -373,10 +371,11 @@ func (service *Runtime) loadEarlierVisiblePage(
 			return page, nil
 		}
 		if seamIdx := assembler.IndexOfSameRow(page.Rows, seam); seamIdx >= 0 {
-			if seamIdx >= limit || start == 0 {
+			dialogueBeforeSeam := viewstate.DurableConversationCount(page.Rows[:seamIdx])
+			if dialogueBeforeSeam >= limit || start == 0 {
 				return page, nil
 			}
-			need := limit - seamIdx
+			need := limit - dialogueBeforeSeam
 			if need <= 0 {
 				need = 1
 			}
@@ -507,15 +506,15 @@ func (service *Runtime) installVisibleHistory(
 		}
 	}
 	service.components.view.SessionViewMutateLocked(sessionID, func(view *session.View) {
-		memoryRows := assembler.DurableRows(view.Conversation)
+		memoryRows := viewstate.NonSystemRows(view.Conversation)
 		memoryStart := view.HistoryOffset
 		var rows []model.Message
 		start := memoryStart
 		switch mode {
 		case applicationhistory.InstallReplace:
-			rows, start = assembler.ReplaceTail(page.Rows, memoryRows, memoryStart, view.TotalMessages, window)
+			rows, start = replaceDialogueTail(page.Rows, memoryRows, memoryStart, view.TotalMessages, window, assembler)
 		case applicationhistory.InstallPrepend:
-			rows, start = assembler.Prepend(page.Rows, memoryRows, memoryStart, window)
+			rows, start = prependDialoguePage(page.Rows, memoryRows, memoryStart, window, assembler)
 		}
 		if len(rows) == 0 {
 			// 一页可见行都没读到（尾段整段是内部标记行、或会话还没有可见正文）：
@@ -530,7 +529,7 @@ func (service *Runtime) installVisibleHistory(
 		// 本路径安装了可见正文（分页/冷回读）：「内容未加载」标志随之清除。
 		view.ContentUnloaded = false
 		// 窗口不得越过可见总数：可见总数只增不减（镜像/追加路径同一口径）。
-		if tail := start + len(assembler.DurableRows(view.Conversation)); tail > view.TotalMessages {
+		if tail := start + viewstate.DurableConversationCount(view.Conversation); tail > view.TotalMessages {
 			view.TotalMessages = tail
 		}
 	})
@@ -543,17 +542,72 @@ func (service *Runtime) installVisibleHistory(
 	return nil
 }
 
-// visibleWindowFirstRow 返回目标会话可见窗口的首条 durable 行——前置一页要接在它
+// visibleWindowFirstRow 返回目标会话可见窗口的首条非 system 行——前置一页要接在它
 // 前面，所以它是「更早一页」的接缝对位锚（窗口为空时返回零值行：没有对位锚）。
-func (service *Runtime) visibleWindowFirstRow(sessionID string, assembler applicationhistory.WindowAssembler) model.Message {
+func (service *Runtime) visibleWindowFirstRow(sessionID string, _ applicationhistory.WindowAssembler) model.Message {
 	var first model.Message
 	service.components.view.SessionViewReadLocked(sessionID, func(view *session.View) {
-		rows := assembler.DurableRows(view.Conversation)
+		rows := viewstate.NonSystemRows(view.Conversation)
 		if len(rows) > 0 {
 			first = rows[0]
 		}
 	})
 	return first
+}
+
+func replaceDialogueTail(
+	pageRows, memoryRows []model.Message,
+	memoryStart, memoryTotal, window int,
+	assembler applicationhistory.WindowAssembler,
+) ([]model.Message, int) {
+	rows := append([]model.Message(nil), pageRows...)
+	end := memoryTotal
+	if len(rows) > 0 {
+		if at := assembler.IndexOfSameRow(memoryRows, rows[len(rows)-1]); at >= 0 {
+			rows = append(rows, memoryRows[at+1:]...)
+			end = memoryStart + viewstate.DurableConversationCount(memoryRows)
+		}
+	}
+	rows = viewstate.BoundConversationTail(rows, window)
+	if len(rows) == 0 {
+		return nil, memoryStart
+	}
+	visible := viewstate.DurableConversationCount(rows)
+	start := end - visible
+	if start < 0 {
+		start = 0
+	}
+	return rows, start
+}
+
+func prependDialoguePage(
+	pageRows, memoryRows []model.Message,
+	memoryStart, window int,
+	assembler applicationhistory.WindowAssembler,
+) ([]model.Message, int) {
+	if len(pageRows) == 0 {
+		return nil, memoryStart
+	}
+	if len(memoryRows) == 0 {
+		rows := viewstate.BoundConversationTail(append([]model.Message(nil), pageRows...), window)
+		start := memoryStart - viewstate.DurableConversationCount(rows)
+		if start < 0 {
+			start = 0
+		}
+		return rows, start
+	}
+	seam := assembler.IndexOfSameRow(pageRows, memoryRows[0])
+	if seam <= 0 {
+		return nil, memoryStart
+	}
+	earlier := viewstate.BoundConversationTail(append([]model.Message(nil), pageRows[:seam]...), window)
+	earlierDialogue := viewstate.DurableConversationCount(earlier)
+	rows := viewstate.BoundConversationHead(append(earlier, memoryRows...), window)
+	start := memoryStart - earlierDialogue
+	if start < 0 {
+		start = 0
+	}
+	return rows, start
 }
 
 func (service *Runtime) adaptEngineMessage(msg contract.EngineMessage) model.Message {

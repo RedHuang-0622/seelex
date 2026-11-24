@@ -1003,9 +1003,28 @@ function deduplicateMessages(messages) {
   return deduped;
 }
 
+// isToolTurnMessage 判定一条消息是否属于工具调用/工具结果回合（非人类/助手对话
+// 正文）。计算对话历史窗口时必须排除它们，避免上百次工具调用把对话分页窗口
+// 撑歪或掩盖真正的历史对话。
+export function isToolTurnMessage(message) {
+  if (!message || typeof message !== "object") return false;
+  const role = String(message.role || "").trim().toLowerCase();
+  if (role === "tool" || role === "tool_result") return true;
+  const kind = String(message.kind || "").trim().toLowerCase();
+  if (kind === "tool_output") return true;
+  const hasTool = Boolean(message.tool) || (Array.isArray(message.tool_calls) && message.tool_calls.length > 0);
+  if (hasTool && String(message.content || "").trim() === "") return true;
+  return false;
+}
+
+function isDurableDialogueMessage(message) {
+  return message?.role !== "system" && !isProvisionalClientMessage(message) && !isToolTurnMessage(message);
+}
+
 // computeMessageWindow 计算当前快照的精确消息窗口（start/end/total/loaded/
-// remaining/trailing/hasMoreHistory/atTail）。口径与后端一致：durable 条数不计
-// system 引导消息与前端临时行（turn:* / client:* / optimistic），并按 id 去重。
+// remaining/trailing/hasMoreHistory/atTail）。口径与后端一致：durable 条数只计
+// 对话消息，排除 system 引导消息、工具回合（tool/tool_result/纯 tool_call）与
+// 前端临时行（turn:* / client:* / optimistic），并按 id 去重。
 export function computeMessageWindow(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.conversation)) {
     return {
@@ -1022,7 +1041,7 @@ export function computeMessageWindow(snapshot) {
     };
   }
   const deduped = deduplicateMessages(snapshot.conversation);
-  const durable = deduped.filter(message => message?.role !== "system" && !isProvisionalClientMessage(message));
+  const durable = deduped.filter(isDurableDialogueMessage);
   const loaded = durable.length;
   const rawTotal = Math.max(0, Math.trunc(Number(snapshot.total_messages || 0) || 0));
   const rawOffset = Math.max(0, Math.trunc(Number(snapshot.history_offset || 0) || 0));
@@ -1091,13 +1110,9 @@ export function prependHistorySnapshot(currentSnapshot, earlierPayload) {
     }
     prepended.push(message);
   }
-  const prependedDurableCount = prepended.filter(
-    message => message?.role !== "system" && !isProvisionalClientMessage(message)
-  ).length;
+  const prependedDurableCount = prepended.filter(isDurableDialogueMessage).length;
   const nextConversation = [...prepended, ...existing];
-  const nextDurableCount = nextConversation.filter(
-    message => message?.role !== "system" && !isProvisionalClientMessage(message)
-  ).length;
+  const nextDurableCount = nextConversation.filter(isDurableDialogueMessage).length;
   const prevOffset = Math.max(0, Math.trunc(Number(currentSnapshot.history_offset || 0) || 0));
   const explicitOffset = !Array.isArray(earlierPayload) && earlierPayload?.history_offset !== undefined
     ? Math.max(0, Math.trunc(Number(earlierPayload.history_offset) || 0))

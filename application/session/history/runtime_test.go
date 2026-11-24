@@ -1,15 +1,20 @@
 package sessionhistory
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	context_runtime "github.com/RedHuang-0622/seelex/application/conversation/context"
+	applicationhistory "github.com/RedHuang-0622/seelex/application/history"
 	sessionruntime "github.com/RedHuang-0622/seelex/application/session/runtime"
+	sessionstate "github.com/RedHuang-0622/seelex/application/session/state"
+	viewstate "github.com/RedHuang-0622/seelex/application/session/viewstate"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	model "github.com/RedHuang-0622/seelex/contract/protocol"
 	kernelcontext "github.com/RedHuang-0622/seelex/kernel/context"
+	kernelstate "github.com/RedHuang-0622/seelex/kernel/state"
 )
 
 func TestRuntimeHistoryVisibilityAndMessageProjection(t *testing.T) {
@@ -322,5 +327,153 @@ func TestLoadEarlierVisiblePageSearchesLeftAndStopsOnEmptyDisk(t *testing.T) {
 	}
 	if emptyPage.DiskTotal != 0 || len(emptyPage.Rows) != 0 {
 		t.Fatalf("expected empty page, got %+v", emptyPage)
+	}
+}
+
+func TestHistoryWindowAccountingPreservesDialogueTurnsAcross155ToolCalls(t *testing.T) {
+	// Build a persisted session with:
+	//   u0, a0 (older dialogue turn)
+	//   u1, a1, 155 tool + 155 tool_result (310 tool rows), a2 (latest turns)
+	raw := []model.Message{
+		{ID: "u0", Role: "user", Content: "earlier question"},
+		{ID: "a0", Role: "assistant", Content: "earlier answer"},
+		{ID: "u1", Role: "user", Content: "run many tools"},
+		{ID: "a1", Role: "assistant", Content: "starting tools"},
+	}
+	for i := 0; i < 155; i++ {
+		raw = append(raw,
+			model.Message{
+				ID:   fmt.Sprintf("tc-%d", i),
+				Role: "tool",
+				Tool: &model.ToolCall{ID: fmt.Sprintf("call-%d", i), Name: "bash"},
+			},
+			model.Message{
+				ID:      fmt.Sprintf("tr-%d", i),
+				Role:    "tool_result",
+				Content: "ok",
+				Tool:    &model.ToolCall{ID: fmt.Sprintf("call-%d", i), Name: "bash"},
+			},
+		)
+	}
+	raw = append(raw, model.Message{ID: "a2", Role: "assistant", Content: "all done"})
+
+	store := &stubPagedStore{messages: raw}
+	sessions := sessionruntime.NewCoordinator(sessionruntime.Deps{
+		IsInternalContent: func(string) bool { return false },
+	})
+	core := kernelstate.New(contract.Dependencies{})
+	domain := sessionstate.NewDomain()
+	defer domain.Close()
+	unit, err := sessionstate.NewSessionUnit("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain.Register(unit)
+	view := viewstate.NewCoordinator(viewstate.Deps{
+		Core:   core,
+		Units:  domain,
+		Limits: func() dto.ViewLimits { return dto.ViewLimits{HistoryWindow: 4} },
+	})
+	rt := NewRuntime(RuntimeDeps{
+		Core: core,
+		Deps: contract.Dependencies{
+			Sessions: stubSessionRangePort{stubPagedStore: store},
+		},
+		Sessions: sessions,
+		View:     view,
+	})
+
+	// 1. loadConversationTailPage with window=4 must expand past all 310 tool rows
+	//    to gather at least 4 dialogue turns (a0, u1, a1, a2) + all 310 tool rows.
+	tailPage, err := rt.loadConversationTailPage("", "s1", 4)
+	if err != nil {
+		t.Fatalf("loadConversationTailPage error: %v", err)
+	}
+	if got := viewstate.DurableConversationCount(tailPage.Rows); got < 4 {
+		t.Fatalf("tailPage dialogue count = %d, want >= 4 (raw rows=%d)", got, len(tailPage.Rows))
+	}
+
+	// 2. installVisibleHistory(InstallReplace) with window=4 must keep 4 dialogue turns
+	//    and all 310 tool rows, with TotalMessages=5 (u0,a0,u1,a1,a2) or >=4, HistoryOffset=1, HasMore=true.
+	core.ViewMu.Lock()
+	core.Snapshot.Session.ID = "s1"
+	view.SessionViewMutateLocked("s1", func(v *sessionstate.View) {
+		v.TotalMessages = 5
+		v.HistoryOffset = 1
+	})
+	core.ViewMu.Unlock()
+
+	if err := rt.installVisibleHistory("s1", tailPage, 4, applicationhistory.InstallReplace, stubPagedAssembler{}); err != nil {
+		t.Fatalf("installVisibleHistory(Replace) error: %v", err)
+	}
+	var (
+		replaceOffset  int
+		replaceHasMore bool
+		replaceTotal   int
+		replaceConv    []model.Message
+	)
+	core.ViewMu.RLock()
+	view.SessionViewReadLocked("s1", func(v *sessionstate.View) {
+		replaceOffset = v.HistoryOffset
+		replaceHasMore = v.HasMoreHistory
+		replaceTotal = v.TotalMessages
+		replaceConv = append([]model.Message(nil), v.Conversation...)
+	})
+	core.ViewMu.RUnlock()
+
+	if replaceOffset != 1 || !replaceHasMore || replaceTotal != 5 {
+		t.Fatalf("after Replace: offset=%d hasMore=%v total=%d, want 1/true/5",
+			replaceOffset, replaceHasMore, replaceTotal)
+	}
+	if len(replaceConv) != 4+310 {
+		t.Fatalf("after Replace conversation len = %d, want %d (4 dialogue + 310 tool)", len(replaceConv), 4+310)
+	}
+
+	// 3. loadEarlierVisiblePage with seam=u1 and limit=2 must expand left to include u0 and a0.
+	earlierPage, err := rt.loadEarlierVisiblePage("", "s1", 2, 2, 4, model.Message{ID: "u1"}, stubPagedAssembler{})
+	if err != nil {
+		t.Fatalf("loadEarlierVisiblePage error: %v", err)
+	}
+	if idx := (stubPagedAssembler{}).IndexOfSameRow(earlierPage.Rows, model.Message{ID: "u1"}); idx != 2 {
+		t.Fatalf("seam u1 index in earlierPage = %d, want 2 (u0, a0 before u1)", idx)
+	}
+
+	// 4. installVisibleHistory(InstallPrepend) from memory starting at u1 (offset=2) with window=4
+	//    must prepend u0, a0 and keep u1, a1 + all 310 tool rows (4 dialogue turns: u0, a0, u1, a1),
+	//    setting HistoryOffset=0 and HasMoreHistory=false.
+	core.ViewMu.Lock()
+	view.SessionViewMutateLocked("s1", func(v *sessionstate.View) {
+		v.Conversation = raw[2:] // u1, a1, 310 tools, a2
+		v.HistoryOffset = 2
+		v.TotalMessages = 5
+		v.HasMoreHistory = true
+	})
+	core.ViewMu.Unlock()
+
+	if err := rt.installVisibleHistory("s1", earlierPage, 4, applicationhistory.InstallPrepend, stubPagedAssembler{}); err != nil {
+		t.Fatalf("installVisibleHistory(Prepend) error: %v", err)
+	}
+	var (
+		prependOffset  int
+		prependHasMore bool
+		prependConv    []model.Message
+	)
+	core.ViewMu.RLock()
+	view.SessionViewReadLocked("s1", func(v *sessionstate.View) {
+		prependOffset = v.HistoryOffset
+		prependHasMore = v.HasMoreHistory
+		prependConv = append([]model.Message(nil), v.Conversation...)
+	})
+	core.ViewMu.RUnlock()
+
+	if prependOffset != 0 || prependHasMore {
+		t.Fatalf("after Prepend: offset=%d hasMore=%v, want 0/false",
+			prependOffset, prependHasMore)
+	}
+	if got := viewstate.DurableConversationCount(prependConv); got != 4 {
+		t.Fatalf("after Prepend dialogue count = %d, want 4", got)
+	}
+	if len(prependConv) != 4+310 {
+		t.Fatalf("after Prepend conversation len = %d, want %d", len(prependConv), 4+310)
 	}
 }

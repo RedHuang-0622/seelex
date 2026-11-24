@@ -44,6 +44,8 @@ export function workspaceChangesView(result) {
   const entries = (Array.isArray(result.entries) ? result.entries : [])
     .map(normalizeChangeEntry)
     .filter(Boolean);
+  const totalAdded = finiteCount(result.total_added ?? result.added) || entries.reduce((sum, entry) => sum + entry.added, 0);
+  const totalDeleted = finiteCount(result.total_deleted ?? result.deleted) || entries.reduce((sum, entry) => sum + entry.deleted, 0);
   return {
     entries,
     branch: textValue(result.branch),
@@ -54,6 +56,8 @@ export function workspaceChangesView(result) {
       conflicted: finiteCount(result.conflicted)
     },
     total: finiteCount(result.total) || entries.length,
+    totalAdded,
+    totalDeleted,
     filtered: finiteCount(result.filtered),
     truncated: Boolean(result.truncated),
     error: textValue(result.error),
@@ -180,6 +184,8 @@ function emptyView(error) {
     branch: "",
     counts: { staged: 0, unstaged: 0, untracked: 0, conflicted: 0 },
     total: 0,
+    totalAdded: 0,
+    totalDeleted: 0,
     filtered: 0,
     truncated: false,
     error,
@@ -205,7 +211,9 @@ function normalizeChangeEntry(entry) {
     staged: Boolean(entry.staged),
     previewable: kind !== "deleted",
     dir: cut >= 0 ? path.slice(0, cut + 1) : "",
-    name: cut >= 0 ? path.slice(cut + 1) : path
+    name: cut >= 0 ? path.slice(cut + 1) : path,
+    added: finiteCount(entry.added ?? entry.additions ?? entry.insertions ?? entry.lines_added),
+    deleted: finiteCount(entry.deleted ?? entry.deletions ?? entry.lines_deleted)
   };
 }
 

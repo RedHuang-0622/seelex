@@ -61,6 +61,7 @@ import { renderAvatar } from "./identicon.js";
 import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
 import { renderContextUsageBar, CONTEXT_USAGE_CSS } from "./context-usage-bar.js";
+import { RIGHT_OVERVIEW_CSS, renderRightCapsuleSummary, renderRightIslandSummary } from "./right-overview.js";
 import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js";
 // 提交侧的装配（按会话插件）规整：**只 trim + 丢空项，不去重**（重复由后端显式拒绝）。
 import { escapePluginSourceText, pluginSourceBadge } from "./plugin-source.js";
@@ -326,7 +327,7 @@ showLeftPage(resolveInitialLeftPage(), false);
 
 // 右栏概览快捷跳转（变更 / 文件 / 终端 / 工作台）与工作台分页（全部 / 任务 / 指针）。
 function setWorkbenchSubpage(page) {
-  const target = page || "all";
+  const target = page === "todo" ? "work" : (page || "all");
   for (const btn of document.querySelectorAll("#workbench-pane-tabs [data-workbench-page]")) {
     const active = btn.dataset.workbenchPage === target;
     btn.classList.toggle("is-active", active);
@@ -336,6 +337,10 @@ function setWorkbenchSubpage(page) {
   for (const sec of panel?.querySelectorAll?.("[data-wb-group]") || []) {
     const group = sec.dataset.wbGroup;
     sec.classList.toggle("is-wb-filtered", target !== "all" && group !== target);
+  }
+  if (page === "todo") {
+    const todoTarget = panel?.querySelector?.('[data-workbench-section="todo"]') || elements["work-section"];
+    todoTarget?.scrollIntoView?.({ block: "nearest" });
   }
 }
 // 右栏三态互斥（capsule 缩略胶囊 ↔ island 浮岛概览 ↔ docked 完全展开侧边栏）：
@@ -366,6 +371,35 @@ function animateReveal(el, keyframes) {
   anim?.finished?.then(() => {
     if (el._motionSpring === anim) el._motionSpring = null;
   }).catch(() => {});
+}
+
+let rightOverviewStyleInjected = false;
+let lastWorkspaceChanges = null;
+
+function ensureRightOverviewStyles() {
+  if (rightOverviewStyleInjected || typeof document === "undefined") return;
+  const style = document.createElement("style");
+  style.id = "right-overview-styles";
+  style.textContent = RIGHT_OVERVIEW_CSS;
+  document.head.appendChild(style);
+  rightOverviewStyleInjected = true;
+}
+
+function renderRightOverview(snapshot = client?.current?.() || null) {
+  ensureRightOverviewStyles();
+  const changes = lastWorkspaceChanges ?? workspaceChangesView.current?.() ?? null;
+  const capsuleHost = document.getElementById("right-capsule-summary");
+  if (capsuleHost) {
+    capsuleHost.innerHTML = renderRightCapsuleSummary({ changes });
+  }
+  const islandHost = document.getElementById("right-overview-summary");
+  if (islandHost) {
+    islandHost.innerHTML = renderRightIslandSummary({
+      snapshot,
+      changes,
+      sessionTitle: id => sessionTitleFromMemory(id)
+    });
+  }
 }
 
 function setRightMode(mode, persist = true) {
@@ -404,6 +438,7 @@ function setRightMode(mode, persist = true) {
     storageSet(RIGHT_MODE_KEY, next);
     storageSet("seelex.right-panel-collapsed", collapsed ? "1" : "0");
   }
+  if (next === "capsule" || next === "island") renderRightOverview();
 }
 
 function handleRightOverviewJump(targetSpec) {
@@ -1377,6 +1412,7 @@ function render(snapshot, options = {}) {
   renderScheduledTaskPanel(snapshot.runtime || {});
   renderToolRecordPanel();
   renderSelectedPluginSkills(snapshot.runtime || {});
+  renderRightOverview(snapshot);
   renderInteraction(snapshot.interaction);
   // J-2：agent 请求打开的待审阅文件（会话作用域的可重放状态，随快照到达）。放在这里
   // 而不是增量分支——后端按整份快照事件发布（见 application/core/review_files.go），
@@ -1442,6 +1478,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     renderScheduledTaskPanel(snapshot.runtime || {});
     renderSelectedPluginSkills(snapshot.runtime || {});
     renderProject(snapshot);
+    renderRightOverview(snapshot);
     // 轨迹子页激活时刷新前缀注入层（effort/skill/插件等可能已变化）。
     if (isViewActive(dockState, "trajectory")) refreshPromptInjection();
     return;
@@ -1449,6 +1486,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
   if (kind === "task.changed") {
     refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
     renderWorkTable(snapshot.runtime?.work_table, snapshot.runtime?.work_table_batches);
+    renderRightOverview(snapshot);
     // 任务级变更可能带动激活 skill 变化；轨迹子页激活时刷新前缀注入层。
     if (isViewActive(dockState, "trajectory")) refreshPromptInjection();
     return;
@@ -1457,6 +1495,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
     renderWorkTable(snapshot.runtime?.work_table, snapshot.runtime?.work_table_batches);
     if (payload?.board === "teamwork") renderTeam(snapshot);
+    renderRightOverview(snapshot);
     return;
   }
   if (kind === "compaction.progress") {
@@ -1471,6 +1510,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
   if (["subagent.changed", "subagent.tool.started", "subagent.tool.completed"].includes(kind)) {
     refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
     if (activeNodeDetailKey) refreshOpenNodeDetail();
+    renderRightOverview(snapshot);
     return;
   }
   if (kind === "teammate.tool.started" || kind === "teammate.tool.completed") {
@@ -1921,11 +1961,13 @@ function commitExplorerPages(entries) {
       elements["git-log-count"].textContent = String(data?.commits?.length ?? 0);
     } else if (page === "changes") {
       workspaceChangesView.renderRoot(data);
+      lastWorkspaceChanges = workspaceChangesView.current?.() ?? data;
       // badge 用后端的总数（过滤后全部条目）：截断时列表短、数字仍是真的。
       elements["changes-count"].textContent = String(data?.total ?? data?.entries?.length ?? 0);
       // 有未提交改动的路径集合：review chip 据此显示「看 diff」入口（H1）。它只是
       // 一个"这条路径有改动"的标记，补丁仍在用户点开时按需拉取。
       changedPaths = new Set((data?.entries || []).map(entry => entry.path).filter(Boolean));
+      renderRightOverview();
     }
     explorerLoadedPages.add(page);
   }
@@ -2450,6 +2492,8 @@ function resetExplorerData() {
   workTreeView.reset();
   gitLogView.reset();
   workspaceChangesView.reset();
+  lastWorkspaceChanges = null;
+  renderRightOverview();
   // 仓库标签栏与选中记忆属于上一个根：一起清（回落 primary）。
   resetGitRepoState();
   elements["file-count"].textContent = "0";

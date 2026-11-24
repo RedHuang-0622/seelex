@@ -25,7 +25,7 @@ func TestWorkspaceChangesResultStaysMetadataOnly(t *testing.T) {
 		t.Fatalf("WorkspaceChangesResult 字段表变了：\n got %v\nwant %v\n"+
 			"（新增字段前先想清楚：这是元数据面还是证据面？补丁只能走按需拉取的 diff 通道）", got, want)
 	}
-	entryWant := []string{"Path", "OldPath", "Kind", "Status", "Index", "Worktree", "Staged"}
+	entryWant := []string{"Path", "OldPath", "Kind", "Status", "Index", "Worktree", "Staged", "Additions", "Deletions", "Binary"}
 	if got := fieldNames(reflect.TypeOf(WorkspaceChangeEntry{})); !equalStrings(got, entryWant) {
 		t.Fatalf("WorkspaceChangeEntry 字段表变了：\n got %v\nwant %v", got, entryWant)
 	}

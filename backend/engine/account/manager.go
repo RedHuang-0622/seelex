@@ -38,6 +38,7 @@ type Manager struct {
 	providerFilter string
 	roleAccounts   map[model.AccountRole]string
 	pool           *accountpool.P2CPool[agent.Completer]
+	cooldown       *CooldownTracker
 }
 
 // NewManager 构造账号管理器。
@@ -48,11 +49,20 @@ func NewManager(specs []model.AccountSpec, limits map[string]config.AccountLimit
 		defaultID:    defaultID,
 		roleAccounts: make(map[model.AccountRole]string),
 		pool:         pool,
+		cooldown:     NewCooldownTracker(),
 	}
 	for _, spec := range specs {
 		m.specs[spec.Name] = spec
 	}
 	return m
+}
+
+// Cooldown 返回账号管理器持有的冷却追踪器（nil 安全）。
+func (m *Manager) Cooldown() *CooldownTracker {
+	if m == nil {
+		return nil
+	}
+	return m.cooldown
 }
 
 // SetRoleAccount 固定某个账号角色优先使用的账号。账号必须存在且确实属于该角色；
@@ -152,6 +162,7 @@ func (m *Manager) Replace(spec model.AccountSpec, limits config.AccountLimits) e
 	if m.selectedID == name {
 		m.providerFilter = spec.Provider
 	}
+	m.cooldown.Clear(name)
 	return nil
 }
 
@@ -180,6 +191,7 @@ func (m *Manager) Remove(name string) error {
 			delete(m.roleAccounts, role)
 		}
 	}
+	m.cooldown.Clear(name)
 	return nil
 }
 
@@ -312,7 +324,9 @@ func (m *Manager) Selector() func(ctx context.Context, messages []types.Message,
 		} else if agentAccount != "" {
 			request.AccountID = agentAccount
 		}
+		filterProvider := ""
 		if provider != "" && request.AccountID == "" {
+			filterProvider = provider
 			if request.Metadata == nil {
 				request.Metadata = make(map[string]string)
 			}
@@ -320,15 +334,63 @@ func (m *Manager) Selector() func(ctx context.Context, messages []types.Message,
 		}
 		// 主链路角色约束（2026-10-09 口径）：主会话请求的角色是 agent——未固定
 		// 账号时，负载只在 **agent 角色的账号**里做（P2C 在这个子集内选），不跨
-		// 角色。provider 过滤仍然生效：候选 = agent 角色 ∩ 该 provider。
-		// agent 角色没有可用候选（单角色安装、或该 provider 只配在别的角色下）
-		// 时不叠加谓词，保持"池内任选"的原语义，保住可用性（与
-		// model.FallbackRoles 的回退精神一致）。显式固定账号优先级最高。
-		if predicate := m.mainChainRolePredicate(provider); predicate != nil {
+		// 角色。仅在未固定账号（SetProvider 模式）时叠加 provider 过滤，避免固定
+		// 账号失败时被旧 provider 锁死而无法回退到其他 provider 的健康 agent 账号。
+		if predicate := m.mainChainRolePredicate(filterProvider); predicate != nil {
 			request.Predicate = predicate
 		}
+		return m.applyCooldown(request)
+	}
+}
+
+// applyCooldown 在仍有健康账号可用时，避开处于冷却期内的账号（若当前固定账号
+// 在冷却中则取消固定，改由池在剩余健康账号中选取）。若所有候选均已冷却，则保留
+// 原请求以便上层触发并输出明确的耗尽错误。
+func (m *Manager) applyCooldown(request accountpool.AcquireRequest) accountpool.AcquireRequest {
+	if m == nil || m.pool == nil || m.cooldown == nil {
 		return request
 	}
+	cooling := m.cooldown.CoolingDownIDs()
+	if len(cooling) == 0 {
+		return request
+	}
+	hasHealthy := false
+	for _, entry := range m.pool.Entries() {
+		if entry.Snapshot.Disabled || cooling[entry.Snapshot.ID] {
+			continue
+		}
+		if request.Predicate != nil && !request.Predicate(entry.Snapshot) {
+			continue
+		}
+		if request.Metadata != nil && !matchesMetadata(entry.Snapshot.Metadata, request.Metadata) {
+			continue
+		}
+		hasHealthy = true
+		break
+	}
+	if !hasHealthy {
+		return request
+	}
+	if request.AccountID != "" && cooling[request.AccountID] {
+		request.AccountID = ""
+	}
+	prev := request.Predicate
+	request.Predicate = func(snapshot accountpool.AccountSnapshot) bool {
+		if cooling[snapshot.ID] {
+			return false
+		}
+		return prev == nil || prev(snapshot)
+	}
+	return request
+}
+
+func matchesMetadata(actual, required map[string]string) bool {
+	for k, v := range required {
+		if actual[k] != v {
+			return false
+		}
+	}
+	return true
 }
 
 // mainChainRolePredicate 返回主链路（无 SceneScope）的角色约束谓词：只允许
@@ -359,7 +421,7 @@ func (m *Manager) nodeRequest(scope dto.SceneScope) accountpool.AcquireRequest {
 	m.mu.RUnlock()
 	if pinned != "" {
 		request.AccountID = pinned
-		return request
+		return m.applyCooldown(request)
 	}
 	if scope.BranchID == "" {
 		// 无显式 branch 钉扎（fork 双子代理/plan 默认）：按角色选当前仍有
@@ -367,12 +429,12 @@ func (m *Manager) nodeRequest(scope dto.SceneScope) accountpool.AcquireRequest {
 		if accountID, ok := leastBusyForRole(m.pool, scope.Role); ok {
 			request.AccountID = accountID
 		}
-		return request
+		return m.applyCooldown(request)
 	}
 	// 分支保留确定性哈希：同分支同 seed 恒等，维持前缀缓存。
 	accountID, err := ResolveForBranch(m.pool, scope.Role, ":"+scope.BranchID)
 	if err == nil {
 		request.AccountID = accountID
 	}
-	return request
+	return m.applyCooldown(request)
 }

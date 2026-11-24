@@ -19,6 +19,8 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -87,6 +89,7 @@ func (r *Repo) GitChanges(root string, limit int) (dto.WorkspaceChangesResult, e
 		Branch: parsed.branch,
 	}
 	kept := make([]dto.WorkspaceChangeEntry, 0, len(parsed.entries))
+	keptRepoPaths := make([]string, 0, len(parsed.entries))
 	keptCount := 0
 	for _, change := range parsed.entries {
 		kind := classifyChange(change.index, change.worktree)
@@ -137,17 +140,98 @@ func (r *Repo) GitChanges(root string, limit int) (dto.WorkspaceChangesResult, e
 			Worktree: string(change.worktree),
 			Staged:   staged,
 		})
+		keptRepoPaths = append(keptRepoPaths, change.path)
 	}
 	result.Total = keptCount
 	if len(kept) > limit {
 		kept = kept[:limit]
+		keptRepoPaths = keptRepoPaths[:limit]
 		result.Truncated = true
 	}
 	if parsed.truncated {
 		result.Truncated = true
 	}
+	populateChangeLineStats(rootAbs, kept, keptRepoPaths)
 	result.Entries = kept
 	return result, nil
+}
+
+const untrackedStatLimitBytes = 1 << 20 // 1 MiB：未跟踪文件行数统计上限，避免大文件拖慢状态查询
+
+// populateChangeLineStats 为要返回的改动条目填充 Additions / Deletions / Binary。
+// 已跟踪条目复用 git diff --numstat -z + parseGitNumstat；未跟踪条目有界读取计数。
+// 统计失败不阻断元数据返回（优雅降级为 0）。
+func populateChangeLineStats(rootAbs string, entries []dto.WorkspaceChangeEntry, repoPaths []string) {
+	if len(entries) == 0 {
+		return
+	}
+	hasTracked := false
+	for _, entry := range entries {
+		if entry.Kind != dto.ChangeUntracked {
+			hasTracked = true
+			break
+		}
+	}
+	var numstats map[string]parsedCommitStat
+	if hasTracked {
+		numstats = gitTrackedNumstat(rootAbs)
+	}
+	for index := range entries {
+		entry := &entries[index]
+		if entry.Kind == dto.ChangeUntracked {
+			additions, binary := countUntrackedFileLines(filepath.Join(rootAbs, filepath.FromSlash(entry.Path)))
+			entry.Additions = additions
+			entry.Binary = binary
+			continue
+		}
+		if stat, ok := numstats[repoPaths[index]]; ok {
+			entry.Additions = stat.additions
+			entry.Deletions = stat.deletions
+			entry.Binary = stat.binary
+		}
+	}
+}
+
+// gitTrackedNumstat 查询当前工作区相对 HEAD（无 HEAD 时退回 --cached）的 --numstat 行数统计。
+func gitTrackedNumstat(rootAbs string) map[string]parsedCommitStat {
+	stdout, message := runGitRead([]string{
+		"-C", rootAbs, "--no-optional-locks",
+		"-c", "core.quotepath=false",
+		"diff", "--numstat", "-z", "HEAD", "--", ".",
+	}, gitChangesTimeout, "git numstat 查询超时")
+	if message != "" {
+		stdout, message = runGitRead([]string{
+			"-C", rootAbs, "--no-optional-locks",
+			"-c", "core.quotepath=false",
+			"diff", "--cached", "--numstat", "-z", "--", ".",
+		}, gitChangesTimeout, "git numstat 查询超时")
+		if message != "" {
+			return nil
+		}
+	}
+	stats, _ := parseGitNumstat(stdout, gitChangesScanBudget)
+	return stats
+}
+
+// countUntrackedFileLines 有界读取未跟踪文件并统计行数；含 NUL 字节视为二进制。
+func countUntrackedFileLines(absPath string) (additions int, binary bool) {
+	file, err := os.Open(absPath)
+	if err != nil {
+		return 0, false
+	}
+	defer file.Close()
+	buf, err := io.ReadAll(io.LimitReader(file, untrackedStatLimitBytes))
+	if err != nil || len(buf) == 0 {
+		return 0, false
+	}
+	if bytes.IndexByte(buf, 0) >= 0 {
+		return 0, true
+	}
+	lines := bytes.Count(buf, []byte{'\n'})
+	if buf[len(buf)-1] != '\n' {
+		lines++
+	}
+	return lines, false
 }
 
 // parsedChange 是一条解析出来的原始改动（尚未做路径归一化与敏感过滤）。

@@ -18,7 +18,7 @@ const componentSource = (await readFile(new URL("./components.js", import.meta.u
   .replace('"./markdown.js"', `"${markdownURL}"`)
   .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`)
   .replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`);
-const { renderChatActivity, renderConversationComponent, renderConversationLoading, renderConversationModel, renderMessageQueue, renderToolIODetail, messageRoleClass, roleIdentity, DRAFT_ROW_KEY, COMPACTION_FRONTIER_KEY, materialIcon, messageRenderCacheStats } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
+const { renderChatActivity, renderConversationComponent, renderConversationLoading, renderConversationModel, renderMessageQueue, renderToolDomainList, renderToolIODetail, messageRoleClass, roleIdentity, DRAFT_ROW_KEY, COMPACTION_FRONTIER_KEY, TOOL_DOMAIN_WINDOW_SIZE, TOOL_DOMAIN_EXPAND_STEP, materialIcon, messageRenderCacheStats } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 
 test("materialIcon uses the offline Google Material Symbols path pipeline", () => {
   const html = materialIcon("lock", 14);
@@ -443,10 +443,12 @@ test("hides thinking from the conversation and keeps it in the trajectory", () =
   assert.match(item.html, />reply<\/p>/);
 });
 
-// 一段连续的工具调用可以长到几十次（后台测试轮询 / 大目录扫描 / 修复循环）。
-// 判据：全部条目都在**固定高度的可滚动窗口**里（不折叠、不分页、一条都不藏），
-// 窗口本身是 scroll 容器而不是 <details>；条目顺序 = 执行顺序。
+// 一段连续的工具调用可以长到几十甚至上百次（后台测试轮询 / 大目录扫描 / 修复循环）。
+// 判据：默认采用滑动窗口只渲染最近 TOOL_DOMAIN_WINDOW_SIZE（20）条，更早的调用
+// 通过顶部的 .tool-domain-window-bar 本地按需展开（+30 / 全部），不撑爆 DOM。
 test("keeps an oversized tool domain in one scrollable window", async () => {
+  assert.equal(TOOL_DOMAIN_WINDOW_SIZE, 20);
+  assert.equal(TOOL_DOMAIN_EXPAND_STEP, 30);
   const total = 42;
   const messages = Array.from({ length: total }, (_, index) => ({
     id: `tool-${index + 1}`,
@@ -460,12 +462,25 @@ test("keeps an oversized tool domain in one scrollable window", async () => {
   const tools = model.items.filter(item => item.meta?.kind === "tool");
   assert.equal(tools.length, 1, "仍然只有一条可见摘要");
   const html = tools[0].html;
-  // 全部条目都在，顺序不变，且都落在同一个滚动窗口里。
-  assert.equal((html.match(/data-tool-id="call-\d+"/g) || []).length, total + 1);
+  // 默认滑动窗口：外层摘要 1 + 窗口内最近 20 条 = 21 个 data-tool-id。
+  assert.equal((html.match(/data-tool-id="call-\d+"/g) || []).length, TOOL_DOMAIN_WINDOW_SIZE + 1);
   assert.match(html, /class="tool-domain-list" data-scroll-window="tool-domain"/);
-  assert.doesNotMatch(html, /tool-domain-overflow/, "不再折叠：整段都在滚动窗口里");
+  assert.match(html, /class="tool-domain-window-bar"/);
+  assert.match(html, /更早 22 次调用已折叠（当前显示最近 20\/42）/);
+  assert.match(html, /data-tool-domain-more="tools:tool:call-1"/);
+  assert.match(html, /加载更早 22 次/);
+  assert.match(html, /data-tool-domain-all="tools:tool:call-1"/);
   const windowStart = html.indexOf('data-scroll-window="tool-domain"');
   assert.ok(html.lastIndexOf(`data-tool-id="call-${total}"`) > windowStart, "最新一条也在窗口内");
+  assert.doesNotMatch(html, /data-tool-id="call-1"/, "第 1 条已折叠出默认 20 条窗口");
+
+  // 展开到全部后：全部 42 条都渲染且不再显示折叠条。
+  const expanded = renderConversationModel(messages, {}, "", null, "receiving", {
+    domainLimits: new Map([["tools:tool:call-1", Infinity]])
+  });
+  const expandedHTML = expanded.items.find(item => item.meta?.kind === "tool")?.html || "";
+  assert.equal((expandedHTML.match(/data-tool-id="call-\d+"/g) || []).length, total + 1);
+  assert.doesNotMatch(expandedHTML, /class="tool-domain-window-bar"/);
 
   // 窗口是固定高度的 scroll 容器：高度有界 + 自己的细滚动条 + 滚到边界不外溢。
   const css = await readFile(new URL("./styles.css", import.meta.url), "utf8");
@@ -474,6 +489,47 @@ test("keeps an oversized tool domain in one scrollable window", async () => {
   assert.match(rule, /overflow-y:\s*auto/);
   assert.match(rule, /overscroll-behavior:\s*contain/);
   assert.match(css, /\.tool-domain-list::-webkit-scrollbar\s*\{[^}]*width:\s*6px/, "细滚动条");
+  const barRule = css.match(/\.tool-domain-window-bar\s*\{[^}]*\}/s)?.[0] || "";
+  assert.match(barRule, /background:\s*var\(--surface-2\)/);
+  assert.match(barRule, /border-bottom:\s*1px solid var\(--border\)/);
+  assert.match(barRule, /font-size:\s*12px/);
+});
+
+test("tool-domain sliding window handles 153 tool calls + dialogue turns", () => {
+  const totalTools = 153;
+  const messages = [
+    { id: "u-1", role: "user", content: "请运行全量检查" },
+    ...Array.from({ length: totalTools }, (_, index) => ({
+      id: `tool-${index + 1}`,
+      role: "tool",
+      tool: {
+        id: `call-${index + 1}`,
+        name: "bash",
+        arguments: `{"step":${index + 1}}`,
+        status: "success",
+        result: `ok ${index + 1}`
+      }
+    })),
+    { id: "a-1", role: "assistant", content: "全部 153 次工具调用已完成。" }
+  ];
+  const model = renderConversationModel(messages);
+  const toolItem = model.items.find(item => item.meta?.kind === "tool");
+  assert.ok(toolItem, "存在工具域项");
+  assert.equal(toolItem.domainMembers.length, 153);
+  assert.match(toolItem.html, /更早 133 次调用已折叠（当前显示最近 20\/153）/);
+  assert.match(toolItem.html, /加载更早 30 次/);
+  assert.match(toolItem.html, /data-tool-id="call-153"/);
+  assert.doesNotMatch(toolItem.html, /data-tool-id="call-133"/);
+
+  const step2 = renderToolDomainList(toolItem.domainMembers, model.payloads, 50, toolItem.key);
+  assert.match(step2, /更早 103 次调用已折叠（当前显示最近 50\/153）/);
+  assert.match(step2, /加载更早 30 次/);
+  assert.match(step2, /data-tool-id="call-104"/);
+  assert.doesNotMatch(step2, /data-tool-id="call-103"/);
+
+  const all = renderToolDomainList(toolItem.domainMembers, model.payloads, Infinity, toolItem.key);
+  assert.doesNotMatch(all, /tool-domain-window-bar/);
+  assert.equal((all.match(/data-tool-id="call-\d+"/g) || []).length, 153);
 });
 
 test("consecutive tools expose the latest summary, then all calls, then each call's IN/OUT", () => {
@@ -522,6 +578,9 @@ test("expanded tool domains render every member's invocation and mark missing in
   assert.match(layoutRule, /grid-template-columns:/, "展开工具域后，子工具行必须使用完整摘要列");
   assert.match(visibilityRule, /\.tool-state/, "展开工具域后，子工具状态也必须可见");
   assert.match(visibilityRule, /\.tool-meta/, "展开工具域后，子工具耗时和体积也必须可见");
+  assert.match(css, /\.tool-domain-list\s*\{[^}]*max-height:\s*min\(46vh,\s*420px\)/s, "工具域列表必须有视口自适应上限");
+  assert.match(css, /\.tool-domain-list\s+\.tool-call-summary\s+\.tool-state\s*\{[^}]*display:\s*inline-flex[^}]*white-space:\s*nowrap/s, "工具域内状态徽标不能被 display:block 折成两行");
+  assert.match(css, /\.tool-domain-list\s+\.tool-call-summary\s+\.tool-meta\s*\{[^}]*white-space:\s*nowrap/s, "工具域内耗时与体积必须保持单行");
 });
 
 test("正文使用无外框 article", async () => {

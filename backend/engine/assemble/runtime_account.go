@@ -35,7 +35,7 @@ func (r *Runtime) assembleCompleters() error {
 		return err
 	}
 	r.completer = completer
-	r.streamer = stream.NewStreamingCompleterWithObserver(r.pool, r.accountSelector, r.observeRoutingNotice)
+	r.streamer = stream.NewStreamingCompleterWithObserverAndCooldown(r.pool, r.accountSelector, r.observeRoutingNotice, r.accounts.Cooldown())
 	return nil
 }
 

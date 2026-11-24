@@ -58,7 +58,7 @@ func (application *ViewApplication) InstallLocked(
 		view.Conversation = append(view.Conversation, model.Message{
 			Role: "system", Content: "已恢复会话: " + sessionID, CreatedAt: time.Now(),
 		})
-		view.Conversation = append(view.Conversation, application.deps.RecordTail(record, window)...)
+		view.Conversation = append(view.Conversation, view_state.BoundConversationTail(application.deps.RecordTail(record, 0), window)...)
 		view.ReadFiles = append([]model.ReadFileRef(nil), record.Execution.ReadFiles...)
 		if application.deps.ViewEmpty(sessionID) {
 			application.deps.SetView(sessionID, view)

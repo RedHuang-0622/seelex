@@ -1,8 +1,10 @@
 package cold_test
 
 import (
+	"fmt"
 	cold "github.com/RedHuang-0622/seelex/application/session/cold"
 	sessioncase "github.com/RedHuang-0622/seelex/application/session/state"
+	view_state "github.com/RedHuang-0622/seelex/application/session/viewstate"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/kernel/session"
@@ -107,5 +109,46 @@ func TestSessionColdViewAppendsLegacyAndFixesPaging(t *testing.T) {
 
 	if !appended || !mutated || !mirrored {
 		t.Fatalf("appended=%v mutated=%v mirrored=%v", appended, mutated, mirrored)
+	}
+}
+
+func TestSessionColdViewPreservesDialogueTurnsAcross155ToolCalls(t *testing.T) {
+	messages := []model.Message{
+		{ID: "u1", Role: "user", Content: "first"},
+		{ID: "a1", Role: "assistant", Content: "reply"},
+	}
+	for i := 0; i < 155; i++ {
+		messages = append(messages,
+			model.Message{ID: fmt.Sprintf("tc-%d", i), Role: "tool", Tool: &model.ToolCall{ID: fmt.Sprintf("c-%d", i), Name: "bash"}},
+			model.Message{ID: fmt.Sprintf("tr-%d", i), Role: "tool_result", Content: "ok", Tool: &model.ToolCall{ID: fmt.Sprintf("c-%d", i), Name: "bash"}},
+		)
+	}
+	messages = append(messages, model.Message{ID: "a2", Role: "assistant", Content: "done"})
+
+	var installed *sessioncase.View
+	component := cold.NewView(cold.ViewDeps{
+		LoadForkRef: func(session_runtime.Location, string) *model.SessionForkRef { return nil },
+		AdvanceSeq:  func(string, []model.Message) {},
+		RecordTail: func(_ model.SessionRecord, gotWindow int) []model.Message {
+			if gotWindow != 0 {
+				t.Fatalf("RecordTail window = %d, want 0 (unbounded before dialogue tail slicing)", gotWindow)
+			}
+			return messages
+		},
+		ViewEmpty:        func(string) bool { return true },
+		SetView:          func(_ string, view *sessioncase.View) { installed = view },
+		AppendHistory:    func(string, []contract.EngineMessage) {},
+		MutateView:       func(string, func(*sessioncase.View)) {},
+		MirrorActiveView: func() {},
+	})
+	component.InstallLocked("s-tools", session_runtime.Location{}, model.SessionRecord{}, true, nil, 0, 3, 0, 3, false, &model.Snapshot{})
+	if installed == nil {
+		t.Fatal("expected view to be installed")
+	}
+	if got := view_state.DurableConversationCount(installed.Conversation); got != 3 {
+		t.Fatalf("installed dialogue count = %d, want 3", got)
+	}
+	if len(installed.Conversation) != 1+3+310 {
+		t.Fatalf("installed conversation len = %d, want %d (1 system + 3 dialogue + 310 tool rows)", len(installed.Conversation), 1+3+310)
 	}
 }

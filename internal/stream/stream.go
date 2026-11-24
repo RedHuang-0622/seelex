@@ -63,7 +63,8 @@ type streamingAccountCompleter struct {
 	selector bridge.AccountRequestSelector
 	// observe 是可选的路由事实观察者（nil = 静默）。在租约路径上同步调用，
 	// 观察者内部必须非阻塞。
-	observe RoutingObserver
+	observe  RoutingObserver
+	cooldown *account.CooldownTracker
 }
 
 // NewStreamingCompleter 构造流式 Completer（pool 与可选账号选择器）。
@@ -79,6 +80,17 @@ func NewStreamingCompleterWithObserver(
 	observe RoutingObserver,
 ) agent.StreamCompleter {
 	return &streamingAccountCompleter{pool: pool, selector: selector, observe: observe}
+}
+
+// NewStreamingCompleterWithObserverAndCooldown 在 NewStreamingCompleterWithObserver
+// 基础上接入账号冷却追踪器：发生 402/401 等账号资格失败时记录冷却，成功时清除。
+func NewStreamingCompleterWithObserverAndCooldown(
+	pool *accountpool.P2CPool[agent.Completer],
+	selector bridge.AccountRequestSelector,
+	observe RoutingObserver,
+	cooldown *account.CooldownTracker,
+) agent.StreamCompleter {
+	return &streamingAccountCompleter{pool: pool, selector: selector, observe: observe, cooldown: cooldown}
 }
 
 // CompleteStream 取租约 → 流式调用 → 释放租约；账号资格失败时换号重试（有界）。
@@ -100,6 +112,7 @@ func (c *streamingAccountCompleter) CompleteStream(
 	// 排除，而不是改池状态（Disable 会把换号这件事变成一次全局副作用，且没人负责
 	// 重新启用）。
 	excluded := map[string]bool{}
+	var failedOrder []string
 	var lastFailure error
 	lastFailedID := ""
 	lastFailedKind := account.FailureNone
@@ -111,9 +124,8 @@ func (c *streamingAccountCompleter) CompleteStream(
 		lease, resolveErr := c.pool.Resolve(ctx, request)
 		if resolveErr != nil {
 			if lastFailure != nil {
-				// 已经换过号：把最后一次的真实失败交回（它自带账号与上游措辞），
-				// 而不是用「取不到账号」覆盖掉最初的原因。
-				return "", "", nil, lastFailure
+				// 已经换过号或唯一可用账号已耗尽：返回本地化可操作的耗尽错误并保留原始原因。
+				return "", "", nil, account.FormatExhaustedError(lastFailedKind, failedOrder, lastFailure)
 			}
 			return "", "", nil, fmt.Errorf("seelex: acquire streaming client: %w", withCancelCause(ctx, resolveErr))
 		}
@@ -152,6 +164,7 @@ func (c *streamingAccountCompleter) CompleteStream(
 			err = fmt.Errorf("seelex: release streaming client %q: %w", accountID, releaseErr)
 		}
 		if err == nil {
+			c.cooldown.Clear(accountID)
 			return content, reasoningContent, toolCalls, nil
 		}
 		kind := account.ClassifyFailure(err)
@@ -159,14 +172,18 @@ func (c *streamingAccountCompleter) CompleteStream(
 			// 不是账号资格问题：原样上抛，换号不会改变结果。
 			return "", "", nil, err
 		}
-		excluded[accountID] = true
+		c.cooldown.RecordFailure(accountID, kind)
+		if !excluded[accountID] {
+			excluded[accountID] = true
+			failedOrder = append(failedOrder, accountID)
+		}
 		lastFailure = err
 		lastFailedID = accountID
 		lastFailedKind = kind
 		log.Printf("seelex: 账号 %q %s，改用同族下一个账号重试（第 %d 次）",
 			accountID, account.FailureAdvice(kind), len(excluded))
 	}
-	return "", "", nil, fmt.Errorf("%w（已排除 %d 个账号后仍无可用账号）", lastFailure, len(excluded))
+	return "", "", nil, account.FormatExhaustedError(lastFailedKind, failedOrder, lastFailure)
 }
 
 // streamWithLease 在一次租约内完成流式调用（含「账号只实现同步 Complete」的退化路径）。

@@ -1465,9 +1465,11 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   color: var(--faint);
   font: 12px var(--font-mono);
 }
+.tool-call-drawer-head > span { flex: none; white-space: nowrap; color: var(--text-soft); font-weight: 600; }
 .tool-call-drawer-head > code { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .tool-call-trajectory {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 4px;
   margin-left: auto;
@@ -1477,6 +1479,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   color: var(--muted);
   background: var(--surface);
   font: 12px var(--font-mono);
+  white-space: nowrap;
   cursor: pointer;
 }
 .tool-call-trajectory:hover { border-color: var(--border-strong); color: var(--text); }
@@ -1565,15 +1568,17 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 }
 .reasoning-summary .tool-meta { grid-column: 6; }
 .tool-domain-drawer { background: var(--surface-2); }
-/* 工具域抽屉的**可滚动窗口**：整段工具过程都在这一个框里，高度有界（约 7 行），
+/* 工具域抽屉的**可滚动窗口**：整段工具过程都在这一个框里，高度有界（min(46vh, 420px)），
    超出部分用右侧细滚动条上下看——不折叠、不分页，一条都不藏。
    `overscroll-behavior: contain` 让滚到边界时不要把整个对话页一起带走。 */
 .tool-domain-list {
   display: grid;
+  align-content: start;
   gap: 4px;
   padding: 6px;
   background: var(--surface-2);
-  max-height: 248px;
+  max-height: 420px;
+  max-height: min(46vh, 420px);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -1583,11 +1588,44 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .tool-domain-list::-webkit-scrollbar-track { background: transparent; }
 .tool-domain-list::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
 .tool-domain-list::-webkit-scrollbar-thumb:hover { background: var(--faint); }
-.tool-domain-list {
-  display: grid;
-  gap: 4px;
-  padding: 6px;
+.tool-domain-window-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
   background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.tool-domain-window-summary {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tool-domain-window-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.tool-domain-window-btn {
+  margin: 0;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm, 6px);
+  cursor: pointer;
+}
+.tool-domain-window-btn:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
 }
 .tool-domain-list .tool-run {
   margin: 0;
@@ -1595,13 +1633,16 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   border-radius: var(--r-md);
   background: var(--surface);
   overflow: hidden;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 34px;
 }
 .tool-domain-list .tool-call-row:not([open]) {
   border-color: transparent;
   background: transparent;
 }
 .tool-domain-list .tool-call-summary {
-  min-height: 30px;
+  grid-template-columns: 14px minmax(5.5rem, max-content) minmax(0, 1fr) auto auto;
+  min-height: var(--row-min-h);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -1614,6 +1655,23 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .tool-domain[open] .tool-domain-list .tool-call-row:not([open]) > .tool-call-summary .tool-state,
 .tool-domain[open] .tool-domain-list .tool-call-row:not([open]) > .tool-call-summary .tool-meta {
   display: block;
+}
+.tool-domain[open] .tool-domain-list .tool-call-row:not([open]) > .tool-call-summary .tool-state,
+.tool-domain-list .tool-call-summary .tool-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.tool-domain-list .tool-call-summary .tool-state .icon { flex: none; }
+.tool-domain[open] .tool-domain-list .tool-call-row:not([open]) > .tool-call-summary .tool-meta,
+.tool-domain-list .tool-call-summary .tool-meta {
+  display: inline-block;
+  white-space: nowrap;
+}
+.tool-domain[open] .tool-domain-list .tool-call-row:not([open]) > .tool-call-summary .tool-meta:empty,
+.tool-domain-list .tool-call-summary .tool-meta:empty {
+  display: none;
 }
 .tool-command.is-missing { color: var(--faint); font-style: italic; }
 .tool-domain-list .tool-call-drawer {
@@ -3946,45 +4004,170 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .workbench-block-head h3 { margin: 0; color: var(--text-strong); font-size: 12.5px; font-weight: 650; }
 .workbench-block-count { flex: none; color: var(--text-dim); font: 12px var(--font-mono); }
 
-/* Todo = 打点表：三列、发丝分隔，不套卡片。 */
-.workbench-todo-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.workbench-todo-table th { padding: 4px 6px; border-bottom: 1px solid var(--border); color: var(--faint); font: 600 12px var(--font-mono); text-align: left; }
-.workbench-todo-table th:nth-child(1) { width: 75px; }
-.workbench-todo-table th:nth-child(3) { width: 64px; text-align: right; }
-.workbench-todo-table td { padding: 5px 6px; border-bottom: 1px solid var(--border-hairline); vertical-align: middle; }
-.workbench-todo-state-cell { white-space: nowrap; }
-.workbench-todo-state { display: inline-flex; align-items: center; gap: 5px; padding: 2px 5px; border: 0; border-radius: var(--r-sm); color: var(--text-mid); background: transparent; cursor: pointer; font: 12px var(--font-mono); }
-.workbench-todo-state:hover { background: var(--surface-2); color: var(--text-strong); }
-.workbench-todo-dot { width: 7px; height: 7px; border: 1px solid var(--status-idle); border-radius: 50%; background: transparent; }
-.workbench-todo-state.is-doing { color: var(--status-running); }
-.workbench-todo-state.is-doing .workbench-todo-dot { border-color: var(--status-running); background: var(--status-running); box-shadow: 0 0 0 3px var(--tint-running); }
-.workbench-todo-state.is-done { color: var(--status-done); }
-.workbench-todo-state.is-done .workbench-todo-dot { border-color: var(--status-done); background: var(--status-done); }
-.workbench-todo-title { overflow: hidden; color: var(--text-mid); font-size: 12px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
-.workbench-todo-row.is-done .workbench-todo-title { color: var(--faint); text-decoration: line-through; }
-.workbench-todo-traces { text-align: right; }
-.workbench-todo-empty-row td { padding: 15px 6px; color: var(--faint); font-size: 12px; text-align: center; }
+/* 统一的状态微章：发丝边框 + 12px 等宽字，替代旧版深色绿点圆圈 */
+.workbench-status-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-sm);
+  color: var(--text-dim);
+  background: transparent;
+  font: 600 12px/1.2 var(--font-mono);
+  font-style: normal;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.workbench-status-badge.is-doing,
+.workbench-status-badge.is-running,
+.workbench-status-badge.is-active,
+.workbench-status-badge.is-retry {
+  border-color: color-mix(in srgb, var(--status-running) 45%, var(--border-hairline));
+  color: var(--status-running);
+  background: color-mix(in srgb, var(--status-running) 8%, transparent);
+}
+.workbench-status-badge.is-done,
+.workbench-status-badge.is-completed,
+.workbench-status-badge.is-success {
+  border-color: color-mix(in srgb, var(--status-done) 40%, var(--border-hairline));
+  color: var(--status-done);
+  background: color-mix(in srgb, var(--status-done) 7%, transparent);
+}
+.workbench-status-badge.is-failed,
+.workbench-status-badge.is-error,
+.workbench-status-badge.is-interrupted,
+.workbench-status-badge.is-panicked {
+  border-color: color-mix(in srgb, var(--status-failed) 45%, var(--border-hairline));
+  color: var(--status-failed);
+  background: color-mix(in srgb, var(--status-failed) 8%, transparent);
+}
 
-/* Task / Subagent = 后台长任务：同一条状态轨、同一张目标卡，只换 kind 标签。 */
-.workbench-run-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
-.workbench-run-row { display: grid; grid-template-columns: 13px minmax(0, 1fr); gap: 6px; min-width: 0; }
-.workbench-run-rail { position: relative; display: flex; justify-content: center; }
-.workbench-run-rail::before { content: ""; position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border-hairline); }
-.workbench-run-rail i { position: relative; width: 7px; height: 7px; transform: translateY(11px); border: 1px solid var(--status-idle); border-radius: 50%; background: var(--surface); }
-.workbench-run-row.is-running .workbench-run-rail i { border-color: var(--status-running); background: var(--status-running); box-shadow: 0 0 0 3px var(--tint-running); }
-.workbench-run-row.is-completed .workbench-run-rail i,
-.workbench-run-row.is-done .workbench-run-rail i { border-color: var(--status-done); background: var(--status-done); }
-.workbench-run-row.is-failed .workbench-run-rail i,
-.workbench-run-row.is-interrupted .workbench-run-rail i { border-color: var(--status-failed); background: var(--status-failed); }
-.workbench-run-main { display: grid; gap: 3px; min-width: 0; padding: 7px 0 8px; border: 0; color: inherit; background: transparent; text-align: left; cursor: pointer; }
-.workbench-run-main:hover strong { color: var(--accent); }
-.workbench-run-head { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+/* Todo = 扁平发丝行：--row-min-h 行高、--border-hairline 分隔、>=12px 文字 */
+.workbench-todo-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border-hairline);
+}
+.workbench-todo-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--row-min-h);
+  padding: 4px 2px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.workbench-todo-state {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  cursor: pointer;
+}
+.workbench-todo-state:hover .workbench-status-badge {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+.workbench-todo-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-mid);
+  font-size: 12px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workbench-todo-row.is-done .workbench-todo-title {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+.workbench-todo-traces { flex: none; text-align: right; }
+.workbench-todo-empty {
+  padding: 14px 6px;
+  border-top: 1px solid var(--border-hairline);
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--faint);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Task / Subagent = 扁平发丝行：子代理行突出 identicon 头像 + 角色名 + 当前任务 */
+.workbench-run-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border-hairline);
+}
+.workbench-run-row {
+  min-width: 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.workbench-run-main {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--row-min-h);
+  padding: 7px 4px;
+  border: 0;
+  border-radius: var(--r-sm);
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.workbench-run-main:hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
+.workbench-run-main:hover .workbench-run-task strong,
+.workbench-run-main:hover .workbench-run-head strong { color: var(--accent); }
+.workbench-run-who {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.workbench-agent-avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.workbench-agent-avatar .identicon {
+  display: block;
+  border-radius: var(--r-sm);
+}
+.workbench-agent-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workbench-run-task {
+  min-width: 0;
+  overflow: hidden;
+}
+.workbench-run-task strong {
+  display: block;
+  overflow: hidden;
+  color: var(--text-mid);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workbench-run-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .workbench-run-head strong { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--text-strong); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.workbench-run-head em { flex: none; color: var(--status-idle); font: 700 12px var(--font-mono); font-style: normal; text-transform: uppercase; }
-.workbench-run-row.is-running .workbench-run-head em { color: var(--status-running); }
-.workbench-run-row.is-completed .workbench-run-head em,
-.workbench-run-row.is-done .workbench-run-head em { color: var(--status-done); }
-.workbench-run-row.is-failed .workbench-run-head em { color: var(--status-failed); }
 .workbench-run-meta { display: flex; flex-wrap: wrap; gap: 3px 8px; color: var(--faint); font: 12px var(--font-mono); }
 .workbench-run-meta b { color: var(--text-mid); font-weight: 700; text-transform: uppercase; }
 .workbench-run-note { overflow: hidden; color: var(--text-dim); font-size: 12px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }

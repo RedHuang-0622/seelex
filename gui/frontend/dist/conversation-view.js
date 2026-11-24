@@ -4,6 +4,12 @@ import { hydrateMessageImages } from "./message-images.js";
 import { markEntering, prefersReducedMotion } from "./motion.js";
 import { animateSpring } from "./spring-motion.js";
 import { normalizeText } from "./protocol.js";
+import { isToolTurnMessage } from "./client-state.js";
+import {
+  TOOL_DOMAIN_EXPAND_STEP,
+  TOOL_DOMAIN_WINDOW_SIZE,
+  renderToolDomainList
+} from "./components.js";
 
 const BOTTOM_THRESHOLD = 72;
 // AUTO_HISTORY_STEP_DIVISOR 决定「滚到顶自动翻更早」一次读回多少行：窗口的
@@ -31,16 +37,25 @@ export function incrementalHistoryLimit({ windowSize = 0, visible = 0, remaining
 
 // computeConversationWindow 计算对话渲染视图的精确消息窗口（start/end/total/
 // loaded/remaining/trailing/hasMore/atTail），与 client-state 同口径：
-// 去重统计持久消息行，消除 off-by-one 与陈旧 hasMoreHistory。
+// 去重统计持久对话消息行（排除 system、tool/tool_result/纯 tool_call 与临时行），
+// 消除 off-by-one 与陈旧 hasMoreHistory。
 export function computeConversationWindow(options = {}, model = {}) {
   const items = Array.isArray(model?.items) ? model.items : [];
   const seenKeys = new Set();
   let modelDurableCount = 0;
+  let hasNonLoadingModelItems = false;
   for (const item of items) {
-    if (!item?.message) continue;
-    const key = String(item.key || "");
+    if (item?.meta?.kind !== "loading") hasNonLoadingModelItems = true;
+    const key = String(item?.key || "");
     if (key.startsWith("turn:") || key.startsWith("client:")) continue;
-    if (item.message.role === "system") continue;
+    if (item?.message) {
+      if (item.message.role === "system" || isToolTurnMessage(item.message)) continue;
+    } else if (item?.meta?.kind === "message") {
+      const role = String(item.meta.role || "").trim().toLowerCase();
+      if (role === "system" || role === "tool" || role === "tool_result") continue;
+    } else {
+      continue;
+    }
     if (key !== "") {
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
@@ -50,7 +65,7 @@ export function computeConversationWindow(options = {}, model = {}) {
   const hasExplicitLoaded = options.loadedCount !== undefined;
   const loaded = hasExplicitLoaded
     ? Math.max(0, Math.trunc(Number(options.loadedCount || 0) || 0))
-    : (modelDurableCount > 0 ? modelDurableCount : Math.max(0, Math.trunc(Number(options.conversationCount || 0) || 0)));
+    : (hasNonLoadingModelItems ? modelDurableCount : Math.max(0, Math.trunc(Number(options.conversationCount || 0) || 0)));
   const rawTotal = Math.max(0, Math.trunc(Number(options.totalMessages || 0) || 0));
   const rawOffset = Math.max(0, Math.trunc(Number(options.historyOffset || 0) || 0));
   const total = rawTotal > 0 ? Math.max(rawTotal, rawOffset + loaded) : loaded;
@@ -215,6 +230,8 @@ export function shouldAnimateEnter({ repaintBoundary, existingKeyCount, arrivalC
 
 export function createConversationView(container, options = {}) {
   const htmlByKey = new Map();
+  const domainLimits = new Map();
+  let lastModelItems = new Map();
   let payloads = new Map();
   let followsTail = true;
   let canLoadMore = false;
@@ -294,6 +311,20 @@ export function createConversationView(container, options = {}) {
     else if (typeof IntersectionObserver !== "function") void loadOlder();
   }, { passive: true });
   container.addEventListener("click", event => {
+    const moreButton = event.target.closest?.("[data-tool-domain-more]");
+    if (moreButton) {
+      event.preventDefault();
+      const domainKey = String(moreButton.dataset.toolDomainMore || "");
+      if (domainKey) expandToolDomain(domainKey, "more");
+      return;
+    }
+    const allButton = event.target.closest?.("[data-tool-domain-all]");
+    if (allButton) {
+      event.preventDefault();
+      const domainKey = String(allButton.dataset.toolDomainAll || "");
+      if (domainKey) expandToolDomain(domainKey, "all");
+      return;
+    }
     const editButton = event.target.closest?.("[data-edit-message]");
     if (editButton) {
       event.preventDefault();
@@ -421,6 +452,69 @@ export function createConversationView(container, options = {}) {
     }
   }
 
+  function replaceToolDomainListHTML(html, listHTML) {
+    const startMarker = "<!--seelex-tool-domain-list-->";
+    const endMarker = "<!--/seelex-tool-domain-list-->";
+    const start = String(html || "").indexOf(startMarker);
+    const end = String(html || "").indexOf(endMarker, start + startMarker.length);
+    if (start >= 0 && end >= 0) {
+      return `${html.slice(0, start + startMarker.length)}${listHTML}${html.slice(end)}`;
+    }
+    return html;
+  }
+
+  function applyDomainLimits(items, itemPayloads) {
+    const list = Array.isArray(items) ? items : [];
+    return list.map(item => {
+      if (!item?.domainMembers || item.domainMembers.length <= 1) return item;
+      const limit = domainLimits.get(item.key);
+      if (limit === undefined) return item;
+      const nextListHTML = renderToolDomainList(item.domainMembers, itemPayloads, limit, item.key);
+      const nextHTML = replaceToolDomainListHTML(item.html, nextListHTML);
+      if (nextHTML === item.html) return item;
+      return { ...item, html: nextHTML };
+    });
+  }
+
+  function expandToolDomain(domainKey, mode) {
+    const item = lastModelItems.get(domainKey);
+    const members = item?.domainMembers;
+    if (!Array.isArray(members) || members.length <= 1) return false;
+    const currentLimit = domainLimits.get(domainKey) ?? TOOL_DOMAIN_WINDOW_SIZE;
+    const nextLimit = mode === "all"
+      ? Infinity
+      : Math.min(members.length, currentLimit + TOOL_DOMAIN_EXPAND_STEP);
+    domainLimits.set(domainKey, nextLimit);
+    const nextListHTML = renderToolDomainList(members, payloads, nextLimit, domainKey);
+    const nextItemHTML = replaceToolDomainListHTML(item.html, nextListHTML);
+    const nextItem = { ...item, html: nextItemHTML };
+    lastModelItems.set(domainKey, nextItem);
+    htmlByKey.set(domainKey, nextItemHTML);
+    const escapedKey = typeof globalThis.CSS?.escape === "function" ? globalThis.CSS.escape(domainKey) : domainKey;
+    const row = container.querySelector?.(`[data-conversation-key="${escapedKey}"]`);
+    const currentList = row?.querySelector?.(".tool-domain-list");
+    if (currentList) {
+      const openKeys = new Set(
+        [...currentList.querySelectorAll("details[open]")]
+          .map(details => String(details.dataset?.conversationKey || details.dataset?.toolId || ""))
+          .filter(Boolean)
+      );
+      const prevHeight = currentList.scrollHeight;
+      const prevTop = currentList.scrollTop;
+      const replacementList = elementFromHTML(nextListHTML);
+      if (replacementList) {
+        for (const details of replacementList.querySelectorAll("details")) {
+          const key = String(details.dataset?.conversationKey || details.dataset?.toolId || "");
+          if (key && openKeys.has(key)) details.open = true;
+        }
+        currentList.replaceWith(replacementList);
+        const delta = replacementList.scrollHeight - prevHeight;
+        replacementList.scrollTop = Math.max(0, prevTop + delta);
+      }
+    }
+    return true;
+  }
+
   return {
     render(model, options = {}) {
       captureEditorText();
@@ -445,6 +539,8 @@ export function createConversationView(container, options = {}) {
         // expanded states under colliding IDs. A session boundary is therefore a
         // full row rebuild, never a keyed patch.
         htmlByKey.clear();
+        domainLimits.clear();
+        lastModelItems.clear();
         previousMessageSignatures = new Set();
         previousItemsByIdentity = new Map();
         for (const node of container.querySelectorAll?.("[data-conversation-key]") || []) {
@@ -452,14 +548,16 @@ export function createConversationView(container, options = {}) {
           node.remove();
         }
       }
+      const resolvedItems = applyDomainLimits(model.items, payloads);
+      lastModelItems = new Map(resolvedItems.map(item => [item.key, item]));
       const streamPhase = String(options.streamPhase || (options.streaming ? "receiving" : "idle"));
       const existingKeys = new Set(
         [...container.querySelectorAll?.("[data-conversation-key]") || []]
           .map(node => String(node.dataset?.conversationKey || ""))
           .filter(Boolean)
       );
-      const newItemCount = model.items.filter(item => !existingKeys.has(item.key)).length;
-      const newItems = model.items.filter(item => !existingKeys.has(item.key));
+      const newItemCount = resolvedItems.filter(item => !existingKeys.has(item.key)).length;
+      const newItems = resolvedItems.filter(item => !existingKeys.has(item.key));
       const arrivalCount = countGenuineArrivals(newItems, previousMessageSignatures);
       const animateEnter = shouldAnimateEnter({
         repaintBoundary, existingKeyCount: existingKeys.size, arrivalCount
@@ -469,7 +567,7 @@ export function createConversationView(container, options = {}) {
       embedBuffer.setStreaming(Boolean(options.streaming));
       container.setAttribute?.("aria-busy", options.streaming ? "true" : "false");
       container.dataset.streamPhase = streamPhase;
-      const reconcileStats = reconcile(container, model.items, htmlByKey, payloads, {
+      const reconcileStats = reconcile(container, resolvedItems, htmlByKey, payloads, {
         streaming: Boolean(options.streaming),
         streamPhase,
         embedBuffer,
@@ -590,6 +688,7 @@ export function createConversationView(container, options = {}) {
     },
     payload(key) { return payloads.get(key) || ""; },
     messageWindow() { return { ...currentWindow }; },
+    domainLimit(key) { return domainLimits.get(key) ?? TOOL_DOMAIN_WINDOW_SIZE; },
     // inputIndex 写入全量用户输入索引（后端 SessionInputIndex 载荷；null =
     // 退回「窗口内用户行」临时模式）。返回本次刻度表。
     inputIndex(payload) { return wheel.setIndex(payload); },

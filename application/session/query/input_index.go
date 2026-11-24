@@ -85,6 +85,9 @@ func (application *InputIndexApplication) readConversation(location session_runt
 	if application.deps.LoadRange != nil {
 		messages, total, available, err := application.deps.LoadRange(location.WorkspaceID, sessionID)
 		if available && err == nil {
+			if application.deps.DurableCount != nil {
+				total = application.deps.DurableCount(messages)
+			}
 			return messages, total, nil
 		}
 		if available {
@@ -111,7 +114,11 @@ func (application *InputIndexApplication) readConversation(location session_runt
 		return nil, 0, nil
 	}
 	conversation := application.deps.Record(record)
-	return conversation, len(conversation), nil
+	total := len(conversation)
+	if application.deps.DurableCount != nil {
+		total = application.deps.DurableCount(conversation)
+	}
+	return conversation, total, nil
 }
 
 // readLoadedWindow takes only the shared read lock around in-memory view facts.
