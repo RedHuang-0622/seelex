@@ -201,9 +201,28 @@ func rowsOfDurableEvents(events []port.DurableEvent) []port.Row {
 		if len(event.Payload) > 0 && json.Unmarshal(event.Payload, &decoded) != nil {
 			continue
 		}
+		var toolCalls []port.RowToolCall
+		if len(decoded.ToolCalls) > 0 {
+			toolCalls = make([]port.RowToolCall, 0, len(decoded.ToolCalls))
+			for _, call := range decoded.ToolCalls {
+				toolCalls = append(toolCalls, port.RowToolCall{
+					ID:        call.ID,
+					Name:      call.Name,
+					Arguments: call.Arguments,
+				})
+			}
+		}
 		rows = append(rows, port.Row{
-			Seq: decoded.Seq, ID: decoded.MessageID,
-			Role: decoded.Role, Content: decoded.Content, At: event.At,
+			Seq:              decoded.Seq,
+			ID:               decoded.MessageID,
+			Kind:             decoded.Kind,
+			Role:             decoded.Role,
+			Content:          decoded.Content,
+			ReasoningContent: decoded.ReasoningContent,
+			ToolCalls:        toolCalls,
+			ToolCallID:       decoded.ToolCallID,
+			ToolName:         decoded.Name,
+			At:               event.At,
 		})
 	}
 	return rows
@@ -252,12 +271,28 @@ func snapshotOf(result contracthub.SessionSnapshotResult) port.Snapshot {
 func rowsOf(rows []contracthub.ConversationRow) []port.Row {
 	out := make([]port.Row, 0, len(rows))
 	for _, row := range rows {
+		var toolCalls []port.RowToolCall
+		if len(row.ToolCalls) > 0 {
+			toolCalls = make([]port.RowToolCall, 0, len(row.ToolCalls))
+			for _, call := range row.ToolCalls {
+				toolCalls = append(toolCalls, port.RowToolCall{
+					ID:        call.ID,
+					Name:      call.Name,
+					Arguments: call.Arguments,
+				})
+			}
+		}
 		out = append(out, port.Row{
-			Seq:     row.RowSeq,
-			ID:      row.RowID,
-			Role:    row.Role,
-			Content: row.Content,
-			At:      row.At,
+			Seq:              row.RowSeq,
+			ID:               row.RowID,
+			Kind:             row.Kind,
+			Role:             row.Role,
+			Content:          row.Content,
+			ReasoningContent: row.ReasoningContent,
+			ToolCalls:        toolCalls,
+			ToolCallID:       row.ToolCallID,
+			ToolName:         row.ToolName,
+			At:               row.At,
 		})
 	}
 	return out

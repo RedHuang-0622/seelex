@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -152,7 +153,7 @@ func TestSessionReadInvocationsKeepTheThreeUnitMethods(t *testing.T) {
 		got.HasMore != want.HasMore || got.SeamFound != want.SeamFound || len(got.Rows) != len(want.Rows) {
 		t.Fatalf("session.snapshot 回执形状变了: %+v", got)
 	}
-	if got.Rows[0] != want.Rows[0] || got.Rows[1] != want.Rows[1] {
+	if !reflect.DeepEqual(got.Rows[0], want.Rows[0]) || !reflect.DeepEqual(got.Rows[1], want.Rows[1]) {
 		t.Fatalf("session.snapshot 行投影变了: %+v", got.Rows)
 	}
 
@@ -249,10 +250,19 @@ func TestSessionContentOfProjectsTheStorePageOntoTheWireShape(t *testing.T) {
 		SessionID: "s-1",
 		Title:     "标题",
 		Rows: []store.Event{
-			{Seq: 4, MessageID: "m-4", Role: "user", Content: "第二行", CreatedAt: at},
-			{Seq: 5, Role: "assistant", Content: "第三行", CreatedAt: at.Add(time.Second)},
+			{Seq: 4, MessageID: "m-4", Kind: protocol.TranscriptEventKindUserInput, Role: "user", Content: "第二行", CreatedAt: at},
+			{
+				Seq: 5, Kind: protocol.TranscriptEventKindToolCall, Role: "assistant", Content: "第三行",
+				ReasoningContent: "先读文档",
+				ToolCalls:        []store.EventToolCall{{ID: "call-1", Name: "read_file", Arguments: `{"path":"a.md"}`}},
+				CreatedAt:        at.Add(time.Second),
+			},
+			{
+				Seq: 6, MessageID: "m-6", Kind: protocol.TranscriptEventKindToolOutput, Role: "tool",
+				ToolCallID: "call-1", Name: "read_file", Content: "doc-body", CreatedAt: at.Add(2 * time.Second),
+			},
 		},
-		Total:     5,
+		Total:     6,
 		HasMore:   true,
 		SeamFound: true,
 		ProjectID: "p-1",
@@ -271,15 +281,24 @@ func TestSessionContentOfProjectsTheStorePageOntoTheWireShape(t *testing.T) {
 		t.Fatalf("翻页判据没搬对: has_more=%v seam_found=%v", content.HasMore, content.SeamFound)
 	}
 	want := []contracthub.ConversationRow{
-		{RowSeq: 4, RowID: "m-4", Role: "user", Content: "第二行", At: at},
-		// 没有 message_id 的行交回空 RowID：驱动据此退化成按 row_seq 对齐。
-		{RowSeq: 5, RowID: "", Role: "assistant", Content: "第三行", At: at.Add(time.Second)},
+		{RowSeq: 4, RowID: "m-4", Kind: protocol.TranscriptEventKindUserInput, Role: "user", Content: "第二行", At: at},
+		// 没有 message_id 的行交回空 RowID：驱动据此退化成按 row_seq 对齐，但仍保留 tool_calls 与思考。
+		{
+			RowSeq: 5, RowID: "", Kind: protocol.TranscriptEventKindToolCall, Role: "assistant", Content: "第三行",
+			ReasoningContent: "先读文档",
+			ToolCalls:        []contracthub.ConversationToolCall{{ID: "call-1", Name: "read_file", Arguments: `{"path":"a.md"}`}},
+			At:               at.Add(time.Second),
+		},
+		{
+			RowSeq: 6, RowID: "m-6", Kind: protocol.TranscriptEventKindToolOutput, Role: "tool",
+			ToolCallID: "call-1", ToolName: "read_file", Content: "doc-body", At: at.Add(2 * time.Second),
+		},
 	}
 	if len(content.Rows) != len(want) {
 		t.Fatalf("行数变了: %d != %d", len(content.Rows), len(want))
 	}
 	for index := range want {
-		if content.Rows[index] != want[index] {
+		if !reflect.DeepEqual(content.Rows[index], want[index]) {
 			t.Fatalf("第 %d 行投影变了: %+v != %+v", index, content.Rows[index], want[index])
 		}
 	}

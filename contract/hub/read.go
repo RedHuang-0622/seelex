@@ -41,6 +41,17 @@ var (
 	ErrInvalidBeforeSeq   = errors.New("hub: before_seq must not be used with a tail read")
 )
 
+// ConversationToolCall 是线上一条工具调用宣告（逐字对应 `protocol.TranscriptToolCall`）。
+//
+// 为什么必须随 `ConversationRow` 上线：盘上 1 条 assistant 事件可携带多个并发工具调用
+// 及入参（`arguments`），而翻页（`session.history`）和离线读面不带 `View`——缺少这批
+// 持久事实时，驱动只能把工具行退化成无入参的空壳。
+type ConversationToolCall struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments,omitempty"`
+}
+
 // ConversationRow 是线上一行会话内容（驱动渲染的唯一输入）。
 //
 // 为什么行身份（RowSeq + RowID）必须上线：滚动错位那次事故的根因是**驱动拿不到
@@ -50,12 +61,21 @@ var (
 // RowSeq 是会话内单调递增的**已落盘**序号，也是 `session.history{ BeforeSeq }`
 // 的坐标；RowID 是存储侧的行身份（可为空——空表示这一行没有稳定身份，驱动必须
 // 退化成按 RowSeq 对齐，不得按内容比对）。
+//
+// Kind / ReasoningContent / ToolCalls / ToolCallID / ToolName 均为 `omitempty`
+// 增量字段，向后兼容旧板子/旧宿主：存在时驱动直接走与 sessiond 同源的
+// `ProjectConversationEvents` 投影，不再因 `session.history` 缺 `View` 或合并丢入参。
 type ConversationRow struct {
-	RowSeq  uint64    `json:"row_seq"`
-	RowID   string    `json:"row_id,omitempty"`
-	Role    string    `json:"role"`
-	Content string    `json:"content"`
-	At      time.Time `json:"at,omitempty"`
+	RowSeq           uint64                 `json:"row_seq"`
+	RowID            string                 `json:"row_id,omitempty"`
+	Kind             string                 `json:"kind,omitempty"`
+	Role             string                 `json:"role"`
+	Content          string                 `json:"content"`
+	ReasoningContent string                 `json:"reasoning_content,omitempty"`
+	ToolCalls        []ConversationToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string                 `json:"tool_call_id,omitempty"`
+	ToolName         string                 `json:"tool_name,omitempty"`
+	At               time.Time              `json:"at,omitempty"`
 }
 
 // ReadWindow 是一页在会话窗口里的位置。四个字段都是**事实**（F2/F3）：

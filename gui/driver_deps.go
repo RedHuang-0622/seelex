@@ -84,6 +84,7 @@ import (
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/boardview"
 	"github.com/RedHuang-0622/seelex/driver/port"
+	sessionruntime "github.com/RedHuang-0622/seelex/kernel/session"
 )
 
 // DriverPortSet 是 GUI 装配器要的七格端口（`boot.DriverPorts` 的最小镜像）。
@@ -652,16 +653,7 @@ func projectDriverSnapshot(snapshot port.Snapshot, view *boardview.Cache) protoc
 			projected = protocol.Snapshot{}
 		}
 	}
-	messages := make([]protocol.Message, 0, len(rows))
-	for _, row := range rows {
-		messages = append(messages, protocol.Message{
-			ID:        row.ID,
-			Role:      row.Role,
-			Content:   row.Content,
-			EventSeq:  row.Seq,
-			CreatedAt: row.At,
-		})
-	}
+	messages := projectDurableRows(rows)
 	messages = mergeProjectedConversation(messages, projected.Conversation)
 	window := snapshot.Window
 	projected.ProtocolVersion = protocol.ProtocolVersion
@@ -686,17 +678,86 @@ func projectDriverSnapshot(snapshot port.Snapshot, view *boardview.Cache) protoc
 	return projected
 }
 
+// projectDurableRows 把板侧持久 `port.Row` 投影成前端消息骨架：
+//   - 当行携带结构化事件事实（ToolCalls / ToolCallID / ToolName / Kind /
+//     ReasoningContent，来自 `sessionContentOf` 或 `rowsOfDurableEvents`）时，
+//     直接复用唯一投影 `kernel/session.ProjectConversationEvents`（1 条盘上
+//     tool_call 事件如实展开为 assistant 正文/思考 + K 条带 Arguments 的 tool 行），
+//     因此即使 `session.history` 翻页或离线会话不带 `View`，工具入参也绝不丢失；
+//   - 当行是旧板子/扁平夹具的纯文本 `port.Row`（无结构化字段）时，保留扁平骨架，
+//     交由 `mergeProjectedConversation` 结合 `snapshot.View` 做 1-to-N 展开与回填。
+func projectDurableRows(rows []port.Row) []protocol.Message {
+	if len(rows) == 0 {
+		return []protocol.Message{}
+	}
+	if !hasStructuredRowMetadata(rows) {
+		messages := make([]protocol.Message, 0, len(rows))
+		for _, row := range rows {
+			messages = append(messages, protocol.Message{
+				ID:        row.ID,
+				Role:      row.Role,
+				Content:   row.Content,
+				EventSeq:  row.Seq,
+				CreatedAt: row.At,
+			})
+		}
+		return messages
+	}
+	events := make([]protocol.TranscriptEvent, 0, len(rows))
+	for _, row := range rows {
+		var toolCalls []protocol.TranscriptToolCall
+		if len(row.ToolCalls) > 0 {
+			toolCalls = make([]protocol.TranscriptToolCall, 0, len(row.ToolCalls))
+			for _, call := range row.ToolCalls {
+				toolCalls = append(toolCalls, protocol.TranscriptToolCall{
+					ID:        call.ID,
+					Name:      call.Name,
+					Arguments: call.Arguments,
+				})
+			}
+		}
+		events = append(events, protocol.TranscriptEvent{
+			Seq:              row.Seq,
+			MessageID:        row.ID,
+			Kind:             row.Kind,
+			Role:             row.Role,
+			Content:          row.Content,
+			ReasoningContent: row.ReasoningContent,
+			ToolCalls:        toolCalls,
+			ToolCallID:       row.ToolCallID,
+			Name:             row.ToolName,
+			CreatedAt:        row.At,
+		})
+	}
+	return sessionruntime.ProjectConversationEvents(events, sessionruntime.ConversationProjectionPolicy{})
+}
+
+func hasStructuredRowMetadata(rows []port.Row) bool {
+	for _, row := range rows {
+		if len(row.ToolCalls) > 0 || row.ToolCallID != "" || row.ToolName != "" ||
+			row.Kind != "" || row.ReasoningContent != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // mergeProjectedConversation 用持久 Rows 搭骨架——可见窗口、顺序、最终 ID/EventSeq
 // 全部以它为准；sessiond 的富 View（tool payloads、reasoning、images、edit
 // metadata）只有证明"是同一语义行"时才提供元数据。板上缓存仍持有的旧分页行
 // 原样保留，never 会把窗口外的 unmatched 富行追加进会话。
 //
 // 同一语义行的判定按有界证据从紧到松对齐：
-//  1. 持久 ID 精确命中富行；
-//  2. 持久 ID 去除 append 后缀，命中富逻辑 ID（同一逻辑事件落多行时的编号差）；
-//  3. EventSeq 相等；
-//  4. tool-like 双方 + 结果 payload 逐字相同；
-//  5. assistant 双方 + 正文逐字相同。
+//  1. 已展开的结构化工具行（`page.Tool != nil`）：按 `Tool.ID` 配对富行并补全
+//     `Duration`/`Error`/`ResultRef` 等运行期元数据，绝不覆盖已有的 `Arguments`；
+//  2. 扁平 `assistant` 持久行（旧板子/旧夹具）：若同一 `EventSeq` 在富视图中展开
+//     为多条行（`assistant` 正文/思考 + K 条 `role="tool"`），按序整组展开，不再
+//     把 1-to-N 压成 1-to-1 导致工具入参丢失；
+//  3. 持久 ID 精确命中 / append 去后缀命中 / EventSeq 相等 / payload 逐字配对；
+//  4. 实时回合尾（富行 `EventSeq=0` 且持久 `tool_call` 行缺 `message_id`）：当一条
+//     `tool_result` 命中但同 `Tool.ID` 的 `role="tool"` 尚未产出时，用其配对的富
+//     `role="tool"` 替换紧邻的前置空 `assistant` 占位行，若无前置占位行则把
+//     `Arguments` 回填到 `tool_result.Tool` 上。
 //
 // 每条富行至多为一条持久行供血（consumed 对齐）：live append 后两边各自编号，
 // 同一持久 id 甚至可能指向另一角色的占位行；不做消费检查时，后一条
@@ -710,51 +771,209 @@ func mergeProjectedConversation(pageRows, richRows []protocol.Message) []protoco
 	}
 	consumed := make([]bool, len(richRows))
 	richByID := make(map[string]int, len(richRows))
-	richBySeq := make(map[uint64]int, len(richRows))
+	richBySeq := make(map[uint64][]int, len(richRows))
+	richToolStartByCallID := make(map[string]int)
+	richToolResultByCallID := make(map[string]int)
 	for index, row := range richRows {
 		if row.ID != "" {
 			richByID[row.ID] = index
 		}
 		if row.EventSeq > 0 {
-			richBySeq[row.EventSeq] = index
+			richBySeq[row.EventSeq] = append(richBySeq[row.EventSeq], index)
+		}
+		if row.Tool != nil && row.Tool.ID != "" {
+			if row.Role == "tool" {
+				if _, exists := richToolStartByCallID[row.Tool.ID]; !exists {
+					richToolStartByCallID[row.Tool.ID] = index
+				}
+			} else if row.Role == "tool_result" {
+				if _, exists := richToolResultByCallID[row.Tool.ID]; !exists {
+					richToolResultByCallID[row.Tool.ID] = index
+				}
+			}
 		}
 	}
+	proof := func(row protocol.Message, index int) bool {
+		return index >= 0 && index < len(richRows) &&
+			!consumed[index] && compatibleProjectedRows(row, richRows[index])
+	}
 	match := func(row protocol.Message) (int, bool) {
-		proof := func(index int) bool {
-			return index >= 0 && index < len(richRows) &&
-				!consumed[index] && compatibleProjectedRows(row, richRows[index])
+		// 结构化已展开的工具行：优先按框架 tool-call ID 精确对齐，避免同 seq 多卡串台。
+		if row.Tool != nil && row.Tool.ID != "" {
+			if row.Role == "tool" {
+				if index, ok := richToolStartByCallID[row.Tool.ID]; ok && proof(row, index) {
+					return index, true
+				}
+			} else if row.Role == "tool_result" {
+				if index, ok := richToolResultByCallID[row.Tool.ID]; ok && proof(row, index) {
+					return index, true
+				}
+			}
 		}
 		// ID 精确命中：最强证据，直接采用。
-		if index, ok := richByID[row.ID]; row.ID != "" && ok && proof(index) {
+		if index, ok := richByID[row.ID]; row.ID != "" && ok && proof(row, index) {
 			return index, true
 		}
 		// append 去后缀：一个逻辑事件拆多行时，持久行为 `...-0`，富视图保留
 		// 逻辑 ID。仅凭后缀不能换行，仍要角色/payload 证据兜底。
 		if baseID := projectedAppendBaseID(row.ID); baseID != row.ID {
-			if index, ok := richByID[baseID]; ok && proof(index) {
+			if index, ok := richByID[baseID]; ok && proof(row, index) {
 				return index, true
 			}
 		}
 		// EventSeq 对齐：富视图带序时是最便宜的次强证据。
 		if row.EventSeq > 0 {
-			if index, ok := richBySeq[row.EventSeq]; ok && proof(index) {
-				return index, true
+			for _, index := range richBySeq[row.EventSeq] {
+				if proof(row, index) {
+					return index, true
+				}
 			}
 		}
 		return pairProjectedRowByPayload(row, richRows, consumed)
 	}
 	merged := make([]protocol.Message, 0, len(pageRows)+len(richRows))
+	emittedToolStart := make(map[string]bool)
+	unmatchedEmptyAssistants := make(map[int]bool)
+
+	recordEmittedTool := func(msg protocol.Message) {
+		if msg.Role == "tool" && msg.Tool != nil && msg.Tool.ID != "" {
+			emittedToolStart[msg.Tool.ID] = true
+		}
+	}
+
 	for _, row := range pageRows {
-		if index, ok := match(row); ok {
-			consumed[index] = true
-			merged = append(merged, withProjectedIdentity(richRows[index], row))
+		// 1-to-N 展开：扁平 assistant 持久行对应富视图中同一 EventSeq 展开的
+		// assistant(正文/思考) + K 条 role="tool"（携带 Arguments）。整组按序产出，
+		// 避免单行匹配把工具入参丢掉。
+		if expanded := expandFlatAssistantRowBySeq(row, richRows, richBySeq, consumed); len(expanded) > 0 {
+			for _, item := range expanded {
+				merged = append(merged, item)
+				recordEmittedTool(item)
+			}
 			continue
 		}
-		// 对不上的持久行必须留在窗口里——它承担顺序/ID/内容底线；
-		// 丢弃会让这一行从前端消失，绝不允许。
-		merged = append(merged, row)
+		var out protocol.Message
+		matched := false
+		if index, ok := match(row); ok {
+			consumed[index] = true
+			out = mergeMatchedProjectedRow(richRows[index], row)
+			matched = true
+		} else {
+			// 对不上的持久行必须留在窗口里——它承担顺序/ID/内容底线；
+			// 丢弃会让这一行从前端消失，绝不允许。
+			out = row
+		}
+		if !matched && row.Role == "assistant" && strings.TrimSpace(row.Content) == "" && row.Tool == nil {
+			unmatchedEmptyAssistants[len(merged)] = true
+			merged = append(merged, out)
+			continue
+		}
+		if out.Role == "tool_result" && out.Tool != nil && out.Tool.ID != "" && !emittedToolStart[out.Tool.ID] {
+			if startIdx, ok := richToolStartByCallID[out.Tool.ID]; ok && !consumed[startIdx] {
+				if slot, found := findPrecedingEmptyAssistantSlot(merged, unmatchedEmptyAssistants); found {
+					startRow := richRows[startIdx]
+					if startRow.EventSeq == 0 {
+						startRow.EventSeq = merged[slot].EventSeq
+					}
+					merged[slot] = startRow
+					delete(unmatchedEmptyAssistants, slot)
+					consumed[startIdx] = true
+					emittedToolStart[out.Tool.ID] = true
+				} else if out.Tool.Arguments == "" && richRows[startIdx].Tool != nil && richRows[startIdx].Tool.Arguments != "" {
+					toolCopy := *out.Tool
+					toolCopy.Arguments = richRows[startIdx].Tool.Arguments
+					out.Tool = &toolCopy
+				}
+			}
+		}
+		merged = append(merged, out)
+		recordEmittedTool(out)
 	}
 	return merged
+}
+
+// expandFlatAssistantRowBySeq 把扁平 assistant 持久行展开为富视图中同一 EventSeq
+// 对应的整组行（0..1 条 assistant + 1..K 条 role="tool"）。只有当同 seq 存在
+// 至少 1 条 tool 富行且总计 ≥2 条行（或带正文的 assistant + tool）时才触发，
+// 普通单行仍走标准 1-to-1 路径。
+func expandFlatAssistantRowBySeq(
+	page protocol.Message,
+	richRows []protocol.Message,
+	richBySeq map[uint64][]int,
+	consumed []bool,
+) []protocol.Message {
+	if page.Role != "assistant" || page.Tool != nil || page.EventSeq == 0 {
+		return nil
+	}
+	seqIndices := richBySeq[page.EventSeq]
+	if len(seqIndices) < 2 {
+		return nil
+	}
+	group := make([]int, 0, len(seqIndices))
+	toolCount := 0
+	assistantMatchesPage := strings.TrimSpace(page.Content) == ""
+	for _, idx := range seqIndices {
+		if consumed[idx] {
+			continue
+		}
+		rich := richRows[idx]
+		if rich.Role == "tool" && rich.Tool != nil {
+			group = append(group, idx)
+			toolCount++
+			continue
+		}
+		if rich.Role == "assistant" {
+			group = append(group, idx)
+			if strings.TrimSpace(rich.Content) == strings.TrimSpace(page.Content) ||
+				(page.ID != "" && rich.ID == page.ID) {
+				assistantMatchesPage = true
+			}
+		}
+	}
+	if toolCount == 0 || len(group) < 2 || !assistantMatchesPage {
+		return nil
+	}
+	expanded := make([]protocol.Message, 0, len(group))
+	for _, idx := range group {
+		consumed[idx] = true
+		item := richRows[idx]
+		item.EventSeq = page.EventSeq
+		expanded = append(expanded, item)
+	}
+	return expanded
+}
+
+// findPrecedingEmptyAssistantSlot 向前回溯紧邻的一段 tool_result/已恢复 tool 之前，
+// 查找是否存在因 live EventSeq=0 + 空 message_id 而未匹配的空 assistant 占位行。
+func findPrecedingEmptyAssistantSlot(merged []protocol.Message, unmatchedEmpty map[int]bool) (int, bool) {
+	if len(unmatchedEmpty) == 0 {
+		return 0, false
+	}
+	for index := len(merged) - 1; index >= 0; index-- {
+		if unmatchedEmpty[index] {
+			return index, true
+		}
+		if merged[index].Role == "tool" || merged[index].Role == "tool_result" {
+			continue
+		}
+		break
+	}
+	return 0, false
+}
+
+func mergeMatchedProjectedRow(rich, page protocol.Message) protocol.Message {
+	out := withProjectedIdentity(rich, page)
+	if page.Tool != nil && page.Tool.Arguments != "" && (out.Tool == nil || out.Tool.Arguments == "") {
+		if out.Tool == nil {
+			toolCopy := *page.Tool
+			out.Tool = &toolCopy
+		} else {
+			toolCopy := *out.Tool
+			toolCopy.Arguments = page.Tool.Arguments
+			out.Tool = &toolCopy
+		}
+	}
+	return out
 }
 
 // pairProjectedRowByPayload 是有界对齐的最后防线：live append 后富视图与持久

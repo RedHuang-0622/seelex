@@ -19,13 +19,26 @@ import (
 //   - 行身份（Row + Window）必须一路带到渲染层：视口还原只能靠行，不能靠
 //     `scrollHeight` 增量（P0 那次整窗翻页丢锚点就是靠尺寸差猜的）。
 
+// RowToolCall 是一行助手事件中宣告的单次工具调用（纯标准库投影，与
+// `contract/hub.ConversationToolCall` 同形）。
+type RowToolCall struct {
+	ID        string
+	Name      string
+	Arguments string
+}
+
 // Row 是一行会话内容。Seq 是会话内单调递增的已落盘序号，也是翻页坐标。
 type Row struct {
-	Seq     uint64
-	ID      string
-	Role    string
-	Content string
-	At      time.Time
+	Seq              uint64
+	ID               string
+	Kind             string
+	Role             string
+	Content          string
+	ReasoningContent string
+	ToolCalls        []RowToolCall
+	ToolCallID       string
+	ToolName         string
+	At               time.Time
 }
 
 // Window 是一页在会话窗口里的位置（全是事实，不含推测）。

@@ -243,14 +243,30 @@ func (reader storeSessionPageReader) Events(
 func sessionContentOf(page store.SessionPage) apphub.SessionContent {
 	rows := make([]contracthub.ConversationRow, 0, len(page.Rows))
 	for _, row := range page.Rows {
+		var toolCalls []contracthub.ConversationToolCall
+		if len(row.ToolCalls) > 0 {
+			toolCalls = make([]contracthub.ConversationToolCall, 0, len(row.ToolCalls))
+			for _, call := range row.ToolCalls {
+				toolCalls = append(toolCalls, contracthub.ConversationToolCall{
+					ID:        call.ID,
+					Name:      call.Name,
+					Arguments: call.Arguments,
+				})
+			}
+		}
 		rows = append(rows, contracthub.ConversationRow{
 			RowSeq: row.Seq,
 			// RowID 是同一逻辑单元的稳定身份（`message_id`）：驱动用它按内容对齐，
 			// 空 = 这一行没有稳定身份，驱动必须退化成按 row_seq 对齐。
-			RowID:   row.MessageID,
-			Role:    row.Role,
-			Content: row.Content,
-			At:      row.CreatedAt,
+			RowID:            row.MessageID,
+			Kind:             row.Kind,
+			Role:             row.Role,
+			Content:          row.Content,
+			ReasoningContent: row.ReasoningContent,
+			ToolCalls:        toolCalls,
+			ToolCallID:       row.ToolCallID,
+			ToolName:         row.Name,
+			At:               row.CreatedAt,
 		})
 	}
 	return apphub.SessionContent{
