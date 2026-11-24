@@ -9,7 +9,7 @@
 // 两条正交的轴：
 //   · 深浅（mode）：`<html data-theme="light|dark">`，由 styles.css 的中性基座响应；
 //   · 皮肤（skin）：`<link id="seelex-skin">` 指向 themes/<skin>.css 的品牌 token。
-// 两者可自由组合（6 皮肤 × 2 深浅），互不耦合。
+// 两者可自由组合（4 皮肤 × 2 深浅），互不耦合。
 //
 // 本模块只做"选哪套 token"与"切 <html data-theme>"，不产出任何颜色：
 // 颜色事实在 styles.css / 皮肤 CSS 里，契约见 themes/README.md。
@@ -23,11 +23,25 @@ export const SKIN_LINK_ID = "seelex-skin";
 const SKIN_SLUG = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const MODE_IDS = new Set(["dark", "light"]);
 const DEFAULT_MODE = "light";
+const RETIRED_SKIN_MIGRATIONS = new Map([
+  ["qoder", "glass"],
+  ["graphite", "glass"],
+  ["verdigris", "glass"],
+  ["paper", "glass"],
+  ["silver", "glass"]
+]);
 
 // skinID 归一化皮肤 id：非法（含路径分隔、点、空格、超长）返回空串。
 export function skinID(raw) {
   const value = String(raw ?? "").trim().toLowerCase();
   return SKIN_SLUG.test(value) ? value : "";
+}
+
+// migrateSkinID 将已下线旧皮肤平滑迁移到 glass。
+export function migrateSkinID(raw) {
+  const id = skinID(raw);
+  if (!id) return "";
+  return RETIRED_SKIN_MIGRATIONS.get(id) || id;
 }
 
 // skinHref 由皮肤条目生成皮肤文件路径；没有文件（品牌 token 走 styles.css 缺省）返回空串。
@@ -97,9 +111,13 @@ export function findSkin(manifest, id) {
   return manifest.skins.find(skin => skin.id === wanted) || null;
 }
 
-// resolveSkin 返回"该用哪套皮肤"：请求的 id → 上次选择 → 默认。
+// resolveSkin 返回"该用哪套皮肤"：请求的 id → 上次选择 → 默认（含旧皮肤平滑迁移）。
 export function resolveSkin(manifest, requested, stored) {
-  return findSkin(manifest, requested) || findSkin(manifest, stored) || findSkin(manifest, manifest.defaultSkinId);
+  return (
+    findSkin(manifest, migrateSkinID(requested)) ||
+    findSkin(manifest, migrateSkinID(stored)) ||
+    findSkin(manifest, manifest.defaultSkinId)
+  );
 }
 
 // resolveMode 返回"该用哪个深浅"：请求 → 上次选择 → 默认。
@@ -187,7 +205,7 @@ export function createThemeController({ document: doc, storage, manifest, onAppl
     defaultSkinId: normalized.defaultSkinId,
     defaultModeId: normalized.defaultModeId,
     applySkin(id) {
-      const skin = findSkin(normalized, id) || findSkin(normalized, normalized.defaultSkinId);
+      const skin = findSkin(normalized, migrateSkinID(id)) || findSkin(normalized, normalized.defaultSkinId);
       if (!skin) return null;
       writeStored(SKIN_STORAGE_KEY, skin.id);
       return putSkin(skin);
@@ -216,12 +234,12 @@ export async function loadThemeManifest(fetchImpl, url = "./themes/manifest.json
     if (!response?.ok) throw new Error(`HTTP ${response?.status}`);
     return normalizeThemeManifest(await response.json());
   } catch {
-    // 清单读不到时退回最小可用集合：默认皮肤与深浅永远存在。
+    // 清单读不到时退回最小可用集合：默认皮肤（glass）与深浅永远存在。
     return normalizeThemeManifest({
       schema_version: 2,
-      default_skin: "qoder",
+      default_skin: "glass",
       default_mode: "light",
-      skins: [{ id: "qoder", name: "Qoder", file: "" }],
+      skins: [{ id: "glass", name: "流光毛玻璃", file: "themes/glass.css" }],
       modes: [{ id: "light", name: "浅色" }, { id: "dark", name: "深色" }]
     });
   }

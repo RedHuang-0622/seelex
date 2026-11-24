@@ -17,6 +17,11 @@
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
+  <div id="wallpaper-stage" class="wallpaper-stage" aria-hidden="true" hidden>
+    <img id="wallpaper-image" class="wallpaper-media" alt="" hidden>
+    <video id="wallpaper-video" class="wallpaper-media" muted loop playsinline hidden></video>
+    <div class="wallpaper-scrim"></div>
+  </div>
   <div class="app-shell">
     <!-- 顶栏即标题栏（exe 无边框）：Wails 的 `Frameless` 把系统标题栏整条去掉之后，
          这一行就是窗口顶条——左边是身份（品牌图 + 名字 + 版本），中间那块空白是拖动区
@@ -582,59 +587,212 @@
       <div class="modal-header"><div><span class="eyebrow">设置</span><h2 id="settings-modal-title">设置</h2></div><button id="settings-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button></div>
       <div class="settings-layout">
         <nav id="settings-nav" class="settings-nav" aria-label="设置分类">
-          <button type="button" class="settings-nav-item is-active" data-settings-page="application">应用</button>
+          <div class="settings-search">
+            <input id="settings-search-input" class="settings-search-input" type="search" placeholder="搜索设置…" autocomplete="off" spellcheck="false" aria-label="搜索设置">
+            <button type="button" class="settings-search-clear" title="清空搜索" aria-label="清空搜索" hidden>×</button>
+          </div>
+          <button type="button" class="settings-nav-item is-active" data-settings-page="appearance" aria-selected="true">外观与背景</button>
+          <button type="button" class="settings-nav-item" data-settings-page="models" aria-selected="false">模型与账户</button>
+          <button type="button" class="settings-nav-item" data-settings-page="agent" aria-selected="false">Agent 与记忆</button>
+          <button type="button" class="settings-nav-item" data-settings-page="workbench" aria-selected="false">工作台与终端</button>
+          <button type="button" class="settings-nav-item" data-settings-page="diagnostics" aria-selected="false">诊断与记录</button>
         </nav>
         <div class="settings-pages">
-          <section class="settings-page" data-settings-page-panel="application">
+          <section class="settings-page" data-settings-page-panel="appearance" data-settings-panel="appearance">
             <div class="settings-section">
-              <div class="section-title">能力面默认值</div>
-              <p class="settings-note">只决定新会话默认装载哪个 plugin；权限仍由 agent role 与会话覆盖决定。</p>
-              <label class="settings-field">默认 plugin
-                <select id="role-default-plugin"></select>
-              </label>
-              <div id="default-plugin-status" class="muted"></div>
-            </div>
-            <div class="settings-section">
-              <div class="section-title">外观</div>
-              <p class="settings-note">深浅定中性基座，皮肤只改主信号与环境渐变。</p>
-              <div class="settings-subtitle">皮肤</div>
-              <div id="theme-picker" class="theme-picker" role="radiogroup" aria-label="界面皮肤"></div>
-              <div class="settings-subtitle">深浅</div>
-              <div id="mode-picker" class="theme-picker mode-picker" role="radiogroup" aria-label="深浅色"></div>
-            </div>
-            <div class="settings-section">
-              <div class="section-title">终端</div>
-              <p class="settings-note">每个终端标签各留一份回滚历史，改后立刻作用于已打开的标签。</p>
-              <label class="settings-field">回滚行数
-                <select id="terminal-scrollback"><option value="1000">1000 行</option><option value="2000" selected>2000 行（默认）</option><option value="5000">5000 行</option><option value="10000">10000 行</option></select>
-              </label>
-            </div>
-            <div class="settings-section">
-              <div class="section-title">会话驻留</div>
-              <p class="settings-note">受保护集之外的会话按最近使用释放，改后立刻生效。</p>
-              <label class="settings-field">保留窗口
-                <select id="release-window"></select>
-              </label>
-              <div id="release-window-status" class="muted"></div>
-            </div>
-            <div class="settings-section hidden" id="live-diag-probe-setting-section">
-              <div class="section-title">调试</div>
-              <p class="settings-note">仅探针构建（版本号以 <code>probe-</code> 开头）提供。关闭后不再占用顶栏；诊断数据仍可通过 <code>window.__seelexLiveDiag</code> 读取。</p>
-              <label class="settings-field sched-toggle">
-                <input id="live-diag-probe-enabled-setting" type="checkbox">
-                <span>显示顶部会话新鲜度探针</span>
-              </label>
-            </div>
-            <div class="settings-section">
-              <div class="section-title">工具记录</div>
-              <p class="settings-note">开启后每次工具调用（含失败）都累加进会话自己的 <code>tool-record.jsonl</code>，供「状态 → 工具记录」看；关掉不删已记读数。</p>
-              <label class="settings-field sched-toggle">
-                <input id="tool-record-enabled-setting" type="checkbox">
-                <span>记录工具调用（成功与失败）</span>
-              </label>
-              <div id="tool-record-setting-status" class="muted"></div>
+              <div class="settings-group">
+                <div class="settings-group-title">主题与明暗</div>
+                <div class="settings-block" data-settings-keywords="外观 深浅 明暗 亮色 暗色 跟随系统 mode theme appearance">
+                  <div class="settings-row-title">深浅模式</div>
+                  <div class="settings-row-desc">深浅定中性基座，皮肤只改主信号与环境渐变。</div>
+                  <div id="mode-picker" class="theme-picker mode-picker" role="radiogroup" aria-label="深浅色"></div>
+                </div>
+                <div class="settings-block" data-settings-keywords="外观 皮肤 主题 色彩 玻璃 glass theme skin appearance">
+                  <div class="settings-row-title">界面皮肤</div>
+                  <div class="settings-row-desc">切换全局主信号色与环境渐变。</div>
+                  <div id="theme-picker" class="theme-picker" role="radiogroup" aria-label="界面皮肤"></div>
+                </div>
+              </div>
+              <div class="settings-group">
+                <div class="settings-group-title">背景与动效</div>
+                <div class="settings-block" data-settings-keywords="壁纸 动图 背景 动态 透明 玻璃 模糊 遮罩 透光 wallpaper background motion">
+                  <div class="settings-row-title">自定义背景 / 动图</div>
+                  <div class="settings-row-desc">支持本地图片与静音动图（PNG · APNG · JPG · WebP · GIF · WebM · MP4），随减少动态效果偏好自动冻结或暂停。</div>
+                  <div id="wallpaper-workbench" class="wallpaper-workbench">
+                    <div id="wallpaper-dropzone" class="wallpaper-dropzone">
+                      <div class="wallpaper-dropzone-meta">
+                        <span class="wallpaper-dropzone-title">背景图片或静音动图</span>
+                        <span class="wallpaper-dropzone-hint">点击上传或直接拖拽本地文件到此区域</span>
+                      </div>
+                      <div class="settings-actions">
+                        <input id="wallpaper-file-input" type="file" accept="image/png,image/apng,image/jpeg,image/webp,image/gif,video/webm,video/mp4" hidden>
+                        <button id="wallpaper-upload-btn" type="button" class="secondary" data-wallpaper-action="upload">上传背景</button>
+                        <button id="wallpaper-clear-btn" type="button" class="secondary" data-wallpaper-action="clear" hidden>清除背景</button>
+                      </div>
+                    </div>
+                    <div id="wallpaper-status" class="settings-note" aria-live="polite">未启用自定义背景；启用后将按下方参数自动融合前景面板。</div>
+                    <div class="wallpaper-controls">
+                      <label class="wallpaper-slider-row" for="wallpaper-blur-range">
+                        <span class="wallpaper-slider-label">背景模糊度</span>
+                        <input id="wallpaper-blur-range" class="wallpaper-slider" type="range" min="0" max="24" step="1" value="0" data-wallpaper-slider="blurPx">
+                        <span id="wallpaper-blur-value" class="wallpaper-slider-value">0px</span>
+                      </label>
+                      <label class="wallpaper-slider-row" for="wallpaper-scrim-range">
+                        <span class="wallpaper-slider-label">遮罩浓度</span>
+                        <input id="wallpaper-scrim-range" class="wallpaper-slider" type="range" min="0" max="0.85" step="0.01" value="0.28" data-wallpaper-slider="scrimAlpha">
+                        <span id="wallpaper-scrim-value" class="wallpaper-slider-value">28%</span>
+                      </label>
+                      <label class="wallpaper-slider-row" for="wallpaper-panel-range">
+                        <span class="wallpaper-slider-label">面板透光度</span>
+                        <input id="wallpaper-panel-range" class="wallpaper-slider" type="range" min="0.45" max="0.96" step="0.01" value="0.86" data-wallpaper-slider="panelAlpha">
+                        <span id="wallpaper-panel-value" class="wallpaper-slider-value">86%</span>
+                      </label>
+                      <div class="wallpaper-slider-row">
+                        <span class="wallpaper-slider-label">填充模式</span>
+                        <div id="wallpaper-fit-group" class="wallpaper-fit-group" role="radiogroup" aria-label="背景填充模式">
+                          <button type="button" class="wallpaper-fit-btn is-active" data-wallpaper-fit="cover" role="radio" aria-checked="true">铺满裁切 (Cover)</button>
+                          <button type="button" class="wallpaper-fit-btn" data-wallpaper-fit="contain" role="radio" aria-checked="false">完整居中 (Contain)</button>
+                        </div>
+                        <span></span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </section>
+
+          <section class="settings-page hidden" data-settings-page-panel="models" data-settings-panel="models" hidden>
+            <div class="settings-section">
+              <div class="settings-group">
+                <div class="settings-group-title">账户与模型池</div>
+                <div class="settings-row" data-settings-keywords="账户 添加 模型 API Provider 密钥 account add model">
+                  <div class="settings-row-copy">
+                    <div class="settings-row-title">已配置账户（只读概览）</div>
+                    <div class="settings-row-desc">展示当前运行时账户的角色、供应商、模型与健康状态；新增或编辑凭据将在独立二级弹窗完成。</div>
+                  </div>
+                  <div class="settings-row-control">
+                    <button id="settings-account-add-btn" type="button" class="primary">+ 添加账户</button>
+                  </div>
+                </div>
+                <div class="settings-block">
+                  <div id="settings-account-overview" class="muted">暂无账户</div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-page hidden" data-settings-page-panel="agent" data-settings-panel="agent" hidden>
+            <div class="settings-section">
+              <div class="settings-group">
+                <div class="settings-group-title">能力面默认值</div>
+                <div class="settings-row" data-settings-keywords="Agent 默认 plugin 插件 能力面 新会话 role default plugin">
+                  <div class="settings-row-copy">
+                    <div class="settings-row-title">新会话默认 Plugin</div>
+                    <div class="settings-row-desc">只决定新会话默认装载哪个 plugin；权限仍由 agent role 与会话覆盖决定。</div>
+                    <div id="default-plugin-status" class="muted"></div>
+                  </div>
+                  <div class="settings-row-control">
+                    <select id="role-default-plugin"></select>
+                  </div>
+                </div>
+              </div>
+              <div class="settings-group">
+                <div class="settings-group-title">长期记忆与巩固</div>
+                <div class="settings-row" data-settings-keywords="记忆 长期记忆 Dream 巩固 上下文 memory consolidation agent">
+                  <div class="settings-row-copy">
+                    <div class="settings-row-title">长期记忆 / Dream 巩固</div>
+                    <div class="settings-row-desc">跨会话经验沉淀与自动巩固策略（规划卡位，待后端记忆服务接线）。</div>
+                  </div>
+                  <div class="settings-row-control">
+                    <span class="badge">规划中</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-page hidden" data-settings-page-panel="workbench" data-settings-panel="workbench" hidden>
+            <div class="settings-section">
+              <div class="settings-group">
+                <div class="settings-group-title">终端与会话驻留</div>
+                <div class="settings-row" data-settings-keywords="终端 回滚 行数 历史 terminal scrollback workbench">
+                  <div class="settings-row-copy">
+                    <div class="settings-row-title">终端回滚行数</div>
+                    <div class="settings-row-desc">每个终端标签各留一份回滚历史，改后立刻作用于已打开的标签。</div>
+                  </div>
+                  <div class="settings-row-control">
+                    <select id="terminal-scrollback"><option value="1000">1000 行</option><option value="2000" selected>2000 行（默认）</option><option value="5000">5000 行</option><option value="10000">10000 行</option></select>
+                  </div>
+                </div>
+                <div class="settings-row" data-settings-keywords="会话驻留 保留窗口 释放 limits session_release_window release window workbench">
+                  <div class="settings-row-copy">
+                    <div class="section-title">会话驻留</div>
+                    <div class="settings-row-desc">受保护集之外的会话按最近使用释放，改后立刻生效（取值见 limits.session_release_window）。</div>
+                    <div id="release-window-status" class="muted"></div>
+                  </div>
+                  <div class="settings-row-control">
+                    <select id="release-window"></select>
+                  </div>
+                </div>
+              </div>
+              <div class="settings-group">
+                <div class="settings-group-title">核心快捷键速查</div>
+                <div class="settings-block" data-settings-keywords="快捷键 速查 命令面板 终端 搜索 shortcut keymap workbench">
+                  <div class="settings-shortcut-list">
+                    <div class="settings-shortcut-row"><span>打开命令面板</span><span><kbd>Ctrl</kbd> + <kbd>K</kbd></span></div>
+                    <div class="settings-shortcut-row"><span>切换终端面板</span><span><kbd>Ctrl</kbd> + <kbd>`</kbd></span></div>
+                    <div class="settings-shortcut-row"><span>新建终端标签</span><span><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>`</kbd></span></div>
+                    <div class="settings-shortcut-row"><span>聚焦设置搜索</span><span><kbd>Ctrl</kbd> + <kbd>F</kbd> / <kbd>/</kbd></span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-page hidden" data-settings-page-panel="diagnostics" data-settings-panel="diagnostics" hidden>
+            <div class="settings-section">
+              <div class="settings-group">
+                <div class="settings-group-title">工具调用记录</div>
+                <div class="settings-row" data-settings-keywords="工具记录 诊断 日志 tool record jsonl diagnostics">
+                  <div class="settings-row-copy">
+                    <div class="settings-row-title">记录工具调用（成功与失败）</div>
+                    <div class="settings-row-desc">开启后每次工具调用（含失败）都累加进会话自己的 <code>tool-record.jsonl</code>，供「状态 → 工具记录」看；关掉不删已记读数。</div>
+                    <div id="tool-record-setting-status" class="muted"></div>
+                  </div>
+                  <div class="settings-row-control">
+                    <input id="tool-record-enabled-setting" class="ui-switch" type="checkbox" aria-label="记录工具调用（成功与失败）">
+                  </div>
+                </div>
+              </div>
+              <div class="settings-group">
+                <div class="settings-group-title">探针与版本诊断</div>
+                <div class="settings-row hidden" id="live-diag-probe-setting-section" data-settings-keywords="探针 调试 新鲜度 诊断 live diag probe diagnostics">
+                  <div class="settings-row-copy">
+                    <div class="settings-row-title">显示顶部会话新鲜度探针</div>
+                    <div class="settings-row-desc">仅探针构建（版本号以 <code>probe-</code> 开头）提供。关闭后不再占用顶栏；诊断数据仍可通过 <code>window.__seelexLiveDiag</code> 读取。</div>
+                  </div>
+                  <div class="settings-row-control">
+                    <input id="live-diag-probe-enabled-setting" type="checkbox" class="ui-switch" aria-label="显示顶部会话新鲜度探针">
+                  </div>
+                </div>
+                <div class="settings-row" data-settings-keywords="版本 运行 诊断 只读 version diagnostics runtime">
+                  <div class="settings-row-copy">
+                    <div class="settings-row-title">版本与运行诊断</div>
+                    <div class="settings-row-desc">当前应用版本与前端诊断对象状态（只读）。</div>
+                  </div>
+                  <div class="settings-row-control">
+                    <span id="settings-diag-version" class="badge">—</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <div class="settings-search-empty" hidden>
+            <p class="settings-empty-text">未找到匹配的设置项</p>
+            <button type="button" class="secondary settings-empty-clear">清空搜索</button>
+          </div>
         </div>
       </div>
     </div>

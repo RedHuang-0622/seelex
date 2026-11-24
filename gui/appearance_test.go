@@ -61,7 +61,7 @@ func TestWindowAppearanceRoundTripsTranslucency(t *testing.T) {
 	}
 
 	// 换回纯色皮肤：词归一成 opaque，窗口下次不透明。
-	if err := writeWindowAppearance(path, windowAppearance{Skin: "qoder", WindowTreatment: "OPAQUE"}); err != nil {
+	if err := writeWindowAppearance(path, windowAppearance{Skin: "vscode", WindowTreatment: "OPAQUE"}); err != nil {
 		t.Fatal(err)
 	}
 	if windowWantsTranslucency(path) {
@@ -86,10 +86,10 @@ func TestBridgeSetWindowAppearanceNormalizesTreatment(t *testing.T) {
 		t.Fatal("glass/acrylic 应落成透明窗口")
 	}
 
-	if err := bridge.SetWindowAppearance("qoder", "definitely-not-a-treatment"); err != nil {
+	if err := bridge.SetWindowAppearance("vscode", "definitely-not-a-treatment"); err != nil {
 		t.Fatal(err)
 	}
-	if got := readWindowAppearance(path); got.WindowTreatment != WindowTreatmentOpaque || got.Skin != "qoder" {
+	if got := readWindowAppearance(path); got.WindowTreatment != WindowTreatmentOpaque || got.Skin != "vscode" {
 		t.Fatalf("未知材质词应归一为 opaque 且保留皮肤: %+v", got)
 	}
 }

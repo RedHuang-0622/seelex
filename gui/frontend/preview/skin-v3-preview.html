@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-has-wallpaper="false">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Seelex v3 皮肤与动图背景静态预览台</title>
+  <link rel="stylesheet" href="../dist/vendor/pico.min.css">
+  <link rel="stylesheet" href="../dist/styles.css">
+  <link id="skin-stylesheet" rel="stylesheet" href="../dist/themes/glass.css">
+  <style>
+    html, body {
+      height: auto;
+      min-height: 100%;
+      overflow: auto;
+    }
+    body {
+      margin: 0;
+      font-family: var(--font-ui);
+      color: var(--text);
+    }
+
+    /* 内置动态流光 SVG/CSS 背景层（仅预览页演示用，一键体验动图背景） */
+    .preview-aurora-bg {
+      position: absolute;
+      inset: -10%;
+      width: 120%;
+      height: 120%;
+      background:
+        radial-gradient(circle at 22% 28%, rgba(56, 189, 248, 0.55), transparent 45%),
+        radial-gradient(circle at 76% 32%, rgba(167, 139, 250, 0.52), transparent 48%),
+        radial-gradient(circle at 48% 78%, rgba(52, 211, 153, 0.45), transparent 50%),
+        linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #0b1320 100%);
+      filter: blur(var(--wallpaper-blur, 0px));
+      animation: preview-aurora-drift 14s ease-in-out infinite alternate;
+      pointer-events: none;
+    }
+    .preview-aurora-bg[hidden] { display: none; }
+    @keyframes preview-aurora-drift {
+      0% { transform: translate3d(-2%, -1%, 0) scale(1.02) rotate(0deg); }
+      50% { transform: translate3d(2%, 1.5%, 0) scale(1.06) rotate(2deg); }
+      100% { transform: translate3d(-1%, 2%, 0) scale(1.03) rotate(-1.5deg); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .preview-aurora-bg { animation: none; }
+    }
+
+    .preview-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+      padding: 12px 20px;
+      background: color-mix(in srgb, var(--surface) 92%, transparent);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+    }
+    .preview-toolbar-title {
+      display: grid;
+      gap: 2px;
+    }
+    .preview-toolbar-title strong {
+      font-size: 14px;
+      color: var(--text-bright);
+    }
+    .preview-toolbar-title small {
+      font-size: 12px;
+      color: var(--faint);
+    }
+    .preview-toolbar-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .preview-pill-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 3px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-md);
+      background: var(--surface-2);
+    }
+    .preview-btn {
+      min-height: 28px;
+      padding: 4px 10px;
+      border: 1px solid transparent;
+      border-radius: var(--r-sm);
+      background: transparent;
+      color: var(--text-mid);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+    }
+    .preview-btn:hover { color: var(--text-bright); }
+    .preview-btn.is-active {
+      background: var(--hl-fill);
+      color: var(--hl-ink);
+      border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+    }
+    .preview-btn--outline {
+      border-color: var(--border);
+      background: var(--surface);
+    }
+    .preview-btn--outline:hover {
+      border-color: var(--border-strong);
+    }
+
+    .preview-page {
+      max-width: 1320px;
+      margin: 20px auto 48px;
+      padding: 0 20px;
+      display: grid;
+      gap: 24px;
+    }
+
+    /* 真实比例三栏工作台壳 */
+    .preview-workbench-frame {
+      position: relative;
+      height: 640px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-2xl);
+      overflow: hidden;
+      box-shadow: var(--shadow);
+      background-color: transparent;
+    }
+    .preview-workbench-frame .app-shell {
+      height: 100%;
+      min-height: 100%;
+      grid-template-columns: 48px 252px minmax(0, 1fr) 290px;
+      grid-template-rows: 40px minmax(0, 1fr);
+    }
+    .preview-workbench-frame .workspace {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .preview-workbench-frame .conversation {
+      flex: 1 1 auto;
+      padding: 18px 22px 110px;
+      overflow-y: auto;
+      display: grid;
+      gap: 14px;
+      align-content: start;
+    }
+    .preview-workbench-frame .composer {
+      position: absolute;
+      left: 18px;
+      right: 18px;
+      bottom: 14px;
+      z-index: 4;
+    }
+
+    /* 浮岛 & 胶囊演示容器 */
+    .preview-island-stack {
+      display: grid;
+      gap: 12px;
+      padding: 14px;
+      align-content: start;
+    }
+    .preview-capsule-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-pill);
+      background: var(--surface-2);
+      box-shadow: var(--shadow-sm);
+      font-size: 12px;
+    }
+    .preview-capsule-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: var(--r-pill);
+      background: var(--accent);
+      display: inline-block;
+    }
+    .preview-island-card {
+      display: grid;
+      gap: 8px;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-xl);
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .preview-island-card header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-strong);
+    }
+    .preview-island-card p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    /* 背景实时参数条 */
+    .preview-wp-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px 18px;
+      padding: 14px 18px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-xl);
+      background: color-mix(in srgb, var(--surface) 90%, transparent);
+      box-shadow: var(--shadow-sm);
+    }
+    .preview-wp-bar label {
+      display: grid;
+      gap: 4px;
+      margin: 0;
+      font-size: 12px;
+      color: var(--text-mid);
+    }
+    .preview-wp-bar input[type="range"] {
+      width: 100%;
+      margin: 0;
+      accent-color: var(--accent);
+    }
+
+    /* 抹茶提拉米苏肌理 + 同色系阴影放大检视区 */
+    .matcha-lab {
+      display: grid;
+      gap: 14px;
+      padding: 18px 20px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-2xl);
+      background: color-mix(in srgb, var(--surface) 92%, transparent);
+      box-shadow: var(--shadow-sm);
+    }
+    .matcha-lab-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .matcha-lab-head h2 {
+      margin: 0;
+      font-size: 15px;
+      color: var(--text-bright);
+    }
+    .matcha-lab-head p {
+      margin: 2px 0 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .matcha-compare-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 18px;
+    }
+    .matcha-specimen {
+      position: relative;
+      display: grid;
+      gap: 12px;
+      padding: 24px;
+      border-radius: var(--r-xl);
+      border: 1px solid rgba(36, 84, 53, 0.20);
+      background-color: #faf8f1;
+      color: #183a24;
+      overflow: hidden;
+    }
+    :root[data-theme="dark"] .matcha-specimen {
+      background-color: #162019;
+      color: #e6f2e9;
+      border-color: rgba(143, 212, 162, 0.22);
+    }
+    .matcha-specimen--textured::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        radial-gradient(circle at 1px 1px, rgba(36, 84, 53, 0.045) 0.5px, transparent 0.5px),
+        radial-gradient(circle at 7px 7px, rgba(111, 78, 55, 0.038) 0.5px, transparent 0.5px);
+      background-size: 12px 12px;
+      transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+    }
+    :root[data-theme="dark"] .matcha-specimen--textured::before {
+      background-image:
+        radial-gradient(circle at 1px 1px, rgba(143, 212, 162, 0.042) 0.5px, transparent 0.5px),
+        radial-gradient(circle at 7px 7px, rgba(217, 179, 140, 0.038) 0.5px, transparent 0.5px);
+    }
+    .matcha-specimen.is-zoomed::before {
+      background-size: 48px 48px;
+      background-image:
+        radial-gradient(circle at 4px 4px, rgba(36, 84, 53, 0.34) 2px, transparent 2.2px),
+        radial-gradient(circle at 28px 28px, rgba(111, 78, 55, 0.30) 2px, transparent 2.2px);
+    }
+    :root[data-theme="dark"] .matcha-specimen.is-zoomed::before {
+      background-image:
+        radial-gradient(circle at 4px 4px, rgba(143, 212, 162, 0.36) 2px, transparent 2.2px),
+        radial-gradient(circle at 28px 28px, rgba(217, 179, 140, 0.32) 2px, transparent 2.2px);
+    }
+    .matcha-float-card {
+      position: relative;
+      padding: 16px 18px;
+      border-radius: var(--r-lg);
+      background: #ffffff;
+      border: 1px solid rgba(36, 84, 53, 0.16);
+      color: #183a24;
+    }
+    :root[data-theme="dark"] .matcha-float-card {
+      background: #1e2c22;
+      border-color: rgba(143, 212, 162, 0.18);
+      color: #e6f2e9;
+    }
+    .matcha-float-card--tinted {
+      box-shadow:
+        0 14px 34px -6px rgba(18, 43, 26, 0.24),
+        0 4px 12px -2px rgba(18, 43, 26, 0.14);
+    }
+    :root[data-theme="dark"] .matcha-float-card--tinted {
+      box-shadow:
+        0 16px 36px -6px rgba(6, 18, 10, 0.65),
+        0 4px 12px -2px rgba(6, 18, 10, 0.45);
+    }
+    .matcha-float-card--black {
+      box-shadow:
+        0 14px 34px -6px rgba(0, 0, 0, 0.24),
+        0 4px 12px -2px rgba(0, 0, 0, 0.14);
+    }
+    .matcha-float-card strong {
+      display: block;
+      font-size: 13px;
+      margin-bottom: 4px;
+    }
+    .matcha-float-card span {
+      font-size: 12px;
+      opacity: 0.82;
+    }
+  </style>
+</head>
+<body>
+  <!-- 合成舞台：支持内置流光动图 + 本地 GIF/WebP/APNG/WebM/MP4 上传 -->
+  <div id="preview-wallpaper-stage" class="wallpaper-stage" aria-hidden="true" hidden>
+    <div id="preview-aurora-bg" class="preview-aurora-bg" hidden></div>
+    <img id="preview-wallpaper-img" class="wallpaper-media" alt="" hidden>
+    <video id="preview-wallpaper-video" class="wallpaper-media" muted loop playsinline hidden></video>
+    <div class="wallpaper-scrim"></div>
+  </div>
+
+  <header class="preview-toolbar">
+    <div class="preview-toolbar-title">
+      <strong>Seelex v3 外观与背景预览台</strong>
+      <small>4 套皮肤 × 浅/深模式 · 动态流光 / 本地 GIF 动图 · 抹茶粉微粒肌理与同色系阴影对比</small>
+    </div>
+    <div class="preview-toolbar-controls">
+      <div class="preview-pill-group" id="skin-buttons" role="radiogroup" aria-label="切换皮肤">
+        <button type="button" class="preview-btn is-active" data-skin="glass">流光毛玻璃</button>
+        <button type="button" class="preview-btn" data-skin="matcha-tiramisu">抹茶提拉米苏</button>
+        <button type="button" class="preview-btn" data-skin="vscode">VS Code Modern</button>
+        <button type="button" class="preview-btn" data-skin="github-copilot">GitHub Copilot</button>
+      </div>
+      <div class="preview-pill-group" id="mode-buttons" role="radiogroup" aria-label="切换深浅">
+        <button type="button" class="preview-btn is-active" data-mode="light">浅色</button>
+        <button type="button" class="preview-btn" data-mode="dark">深色</button>
+      </div>
+      <button type="button" id="toggle-aurora-btn" class="preview-btn preview-btn--outline">✨ 体验流光动图背景</button>
+      <label class="preview-btn preview-btn--outline" style="display:inline-flex;align-items:center;gap:4px;margin:0;">
+        🖼️ 上传本地 GIF / 图片 / 视频
+        <input id="preview-file-input" type="file" accept="image/png,image/apng,image/jpeg,image/webp,image/gif,video/webm,video/mp4" hidden>
+      </label>
+      <button type="button" id="clear-bg-btn" class="preview-btn preview-btn--outline" hidden>清除背景</button>
+    </div>
+  </header>
+
+  <main class="preview-page">
+    <!-- 背景调节参数条 -->
+    <section class="preview-wp-bar" aria-label="背景参数调节">
+      <label>
+        <span>背景模糊度：<strong id="val-blur">0px</strong></span>
+        <input id="slider-blur" type="range" min="0" max="24" step="1" value="0">
+      </label>
+      <label>
+        <span>遮罩浓度：<strong id="val-scrim">28%</strong></span>
+        <input id="slider-scrim" type="range" min="0" max="0.85" step="0.01" value="0.28">
+      </label>
+      <label>
+        <span>面板透光度：<strong id="val-panel">86%</strong></span>
+        <input id="slider-panel" type="range" min="0.45" max="0.96" step="0.01" value="0.86">
+      </label>
+      <div style="display:flex;align-items:center;gap:8px;justify-content:flex-end;">
+        <span style="font-size:12px;color:var(--text-mid);">填充：</span>
+        <div class="wallpaper-fit-group" id="fit-buttons">
+          <button type="button" class="wallpaper-fit-btn is-active" data-fit="cover">Cover</button>
+          <button type="button" class="wallpaper-fit-btn" data-fit="contain">Contain</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 真实比例 Seelex 工作台 -->
+    <section class="preview-workbench-frame" aria-label="真实比例工作台预览">
+      <div class="app-shell">
+        <header class="topbar">
+          <div class="brand">
+            <img class="brand-mark" src="../dist/assets/seelex-logo.png" alt="">
+            <div><strong>Seelex</strong><small>v3 preview</small></div>
+          </div>
+          <div class="titlebar-drag" aria-hidden="true"></div>
+          <div class="topbar-actions">
+            <span class="badge">4 Skins × 2 Modes</span>
+          </div>
+        </header>
+
+        <!-- 左导航 -->
+        <aside class="nav-panel" aria-label="主导航">
+          <nav class="left-nav">
+            <button class="left-nav-item is-active" type="button" title="聊天"><span class="left-nav-copy">聊天</span></button>
+            <button class="left-nav-item" type="button" title="定时任务"><span class="left-nav-copy">计划</span></button>
+            <button class="left-nav-item" type="button" title="插件"><span class="left-nav-copy">插件</span></button>
+            <button class="left-nav-item" type="button" title="Dots"><span class="left-nav-copy">Dots</span></button>
+          </nav>
+        </aside>
+
+        <!-- 侧栏会话行 -->
+        <aside class="left-panel task-panel panel">
+          <div class="task-list-heading">
+            <span class="task-list-eyebrow">任务列表</span>
+            <strong>聊天</strong>
+          </div>
+          <div class="sessions-section">
+            <div class="section-title"><span>会话</span><span class="badge">3</span></div>
+            <div class="stack-list">
+              <div class="session-item is-active">
+                <div class="session-title">皮肤系统 v3 与动图背景集成</div>
+                <div class="session-meta">刚刚 · main</div>
+              </div>
+              <div class="session-item">
+                <div class="session-title">抹茶提拉米苏肌理与同色阴影</div>
+                <div class="session-meta">12 分钟前 · gui</div>
+              </div>
+              <div class="session-item">
+                <div class="session-title">Wails 亚克力与背景协同校验</div>
+                <div class="session-meta">1 小时前 · test</div>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- 主对话区 + Composer -->
+        <main class="workspace">
+          <nav class="conversation-tabs" role="tablist">
+            <button class="conversation-tab is-active" type="button">对话</button>
+            <button class="conversation-tab" type="button">轨迹</button>
+          </nav>
+          <div class="conversation">
+            <article class="message user">
+              <div class="message-body">
+                <p>请对比一下新版 4 套皮肤（浅/深）在代码块高亮、浮岛胶囊以及自定义动图背景下的清晰度。</p>
+              </div>
+            </article>
+            <article class="message assistant">
+              <div class="message-body">
+                <p>已装配两轴换肤与背景合成舞台：前景面板通过 <code>--wallpaper-panel-alpha</code> 与 <code>--wallpaper-scrim-alpha</code> 保持文字对比度，代码块高亮自动跟随主题信号。</p>
+                <pre><code class="hljs language-js"><span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">applyAppearance</span>(skin, mode) {
+  <span class="hljs-comment">// 品牌信号与中性基座正交切换</span>
+  document.documentElement.dataset.theme = mode;
+  <span class="hljs-keyword">return</span> <span class="hljs-string">`themes/${skin}.css`</span>;
+}</code></pre>
+              </div>
+            </article>
+          </div>
+          <form class="composer" onsubmit="return false;">
+            <textarea rows="2" placeholder="描述任务，输入 / 查看命令，# 切换插件，$ 召回 Skill，@ 引用工作区文件"></textarea>
+            <div class="composer-actions">
+              <span id="composer-status">READY</span>
+              <button type="button" class="primary" style="padding:5px 14px;border-radius:var(--r-md);">发送</button>
+            </div>
+          </form>
+        </main>
+
+        <!-- 右栏：胶囊 + 浮岛 -->
+        <aside class="right-panel panel preview-island-stack">
+          <div class="preview-capsule-bar">
+            <span style="display:inline-flex;align-items:center;gap:6px;">
+              <i class="preview-capsule-dot"></i>
+              <strong>Capsule · 运行中</strong>
+            </span>
+            <span class="muted">62% ctx</span>
+          </div>
+          <div class="preview-island-card">
+            <header>
+              <span>Island · 浮岛概览</span>
+              <span class="badge">Live</span>
+            </header>
+            <p>右栏浮岛与胶囊在毛玻璃、抹茶提拉米苏与动图背景下保持清晰的层次边缘与同色系阴影。</p>
+          </div>
+          <div class="preview-island-card">
+            <header>
+              <span>当前外观状态</span>
+              <span class="badge" id="status-skin-badge">glass · light</span>
+            </header>
+            <p id="status-bg-text">背景：未启用（纯主题壳层）</p>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 抹茶提拉米苏：点状抹茶粉肌理 + 深绿同色系阴影 vs 传统黑阴影对比 -->
+    <section class="matcha-lab" aria-label="抹茶提拉米苏肌理与阴影检视">
+      <div class="matcha-lab-head">
+        <div>
+          <h2>🍵 抹茶提拉米苏 · 放大检视：点状抹茶粉肌理 &amp; 深绿同色系阴影 vs 传统黑阴影</h2>
+          <p>双层错位 <code>radial-gradient</code> 模拟筛落抹茶粉与可可微粒；阴影墨色取自 <code>--skin-shadow-ink</code>（深宇治绿 <code>#122b1a</code> / <code>#06120a</code>），杜绝纯黑浑浊感。</p>
+        </div>
+        <button type="button" id="toggle-zoom-btn" class="preview-btn preview-btn--outline">🔍 切换 4× 肌理放大镜</button>
+      </div>
+      <div class="matcha-compare-grid">
+        <div class="matcha-specimen matcha-specimen--textured" id="specimen-matcha">
+          <div class="matcha-float-card matcha-float-card--tinted">
+            <strong>✅ 抹茶粉微粒肌理 + 深宇治绿同色系阴影</strong>
+            <span><code>rgba(18, 43, 26, 0.24)</code> 同色阴影与暖白奶霜面自然融为一体，边缘通透洁净。</span>
+          </div>
+        </div>
+        <div class="matcha-specimen" id="specimen-black">
+          <div class="matcha-float-card matcha-float-card--black">
+            <strong>❌ 传统纯黑阴影（对照组 · 无肌理）</strong>
+            <span><code>rgba(0, 0, 0, 0.24)</code> 在浅绿/奶霜底面上显得生硬发灰，缺乏抹茶甜点般的温润层次。</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const skinLink = document.getElementById("skin-stylesheet");
+    const root = document.documentElement;
+    const stage = document.getElementById("preview-wallpaper-stage");
+    const auroraEl = document.getElementById("preview-aurora-bg");
+    const imgEl = document.getElementById("preview-wallpaper-img");
+    const videoEl = document.getElementById("preview-wallpaper-video");
+    const clearBtn = document.getElementById("clear-bg-btn");
+    const auroraBtn = document.getElementById("toggle-aurora-btn");
+    const statusSkinBadge = document.getElementById("status-skin-badge");
+    const statusBgText = document.getElementById("status-bg-text");
+
+    let currentSkin = "glass";
+    let currentMode = "light";
+    let currentObjectUrl = "";
+
+    function updateBadges() {
+      statusSkinBadge.textContent = `${currentSkin} · ${currentMode}`;
+    }
+
+    function setWallpaperActive(active, label = "未启用（纯主题壳层）") {
+      root.dataset.hasWallpaper = active ? "true" : "false";
+      stage.hidden = !active;
+      clearBtn.hidden = !active;
+      statusBgText.textContent = `背景：${label}`;
+    }
+
+    function clearAllMedia() {
+      if (currentObjectUrl) {
+        URL.revokeObjectURL(currentObjectUrl);
+        currentObjectUrl = "";
+      }
+      auroraEl.hidden = true;
+      auroraBtn.classList.remove("is-active");
+      imgEl.hidden = true;
+      imgEl.removeAttribute("src");
+      videoEl.hidden = true;
+      videoEl.pause();
+      videoEl.removeAttribute("src");
+      setWallpaperActive(false);
+    }
+
+    document.getElementById("skin-buttons").addEventListener("click", event => {
+      const btn = event.target.closest("[data-skin]");
+      if (!btn) return;
+      currentSkin = btn.dataset.skin;
+      skinLink.setAttribute("href", `../dist/themes/${currentSkin}.css`);
+      for (const el of document.querySelectorAll("#skin-buttons [data-skin]")) {
+        el.classList.toggle("is-active", el === btn);
+      }
+      updateBadges();
+    });
+
+    document.getElementById("mode-buttons").addEventListener("click", event => {
+      const btn = event.target.closest("[data-mode]");
+      if (!btn) return;
+      currentMode = btn.dataset.mode;
+      root.dataset.theme = currentMode;
+      for (const el of document.querySelectorAll("#mode-buttons [data-mode]")) {
+        el.classList.toggle("is-active", el === btn);
+      }
+      updateBadges();
+    });
+
+    auroraBtn.addEventListener("click", () => {
+      if (!auroraEl.hidden) {
+        clearAllMedia();
+        return;
+      }
+      clearAllMedia();
+      auroraEl.hidden = false;
+      auroraBtn.classList.add("is-active");
+      setWallpaperActive(true, "内置 SVG/CSS 动态流光背景");
+    });
+
+    document.getElementById("preview-file-input").addEventListener("change", event => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+      clearAllMedia();
+      currentObjectUrl = URL.createObjectURL(file);
+      if (file.type.startsWith("video/")) {
+        videoEl.src = currentObjectUrl;
+        videoEl.hidden = false;
+        videoEl.play().catch(() => {});
+      } else {
+        imgEl.src = currentObjectUrl;
+        imgEl.hidden = false;
+      }
+      setWallpaperActive(true, `本地媒体（${file.name}）`);
+    });
+
+    clearBtn.addEventListener("click", clearAllMedia);
+
+    const sliderBlur = document.getElementById("slider-blur");
+    const sliderScrim = document.getElementById("slider-scrim");
+    const sliderPanel = document.getElementById("slider-panel");
+
+    function syncWallpaperVars() {
+      root.style.setProperty("--wallpaper-blur", `${sliderBlur.value}px`);
+      root.style.setProperty("--wallpaper-scrim-alpha", sliderScrim.value);
+      root.style.setProperty("--wallpaper-panel-alpha", sliderPanel.value);
+      document.getElementById("val-blur").textContent = `${sliderBlur.value}px`;
+      document.getElementById("val-scrim").textContent = `${Math.round(Number(sliderScrim.value) * 100)}%`;
+      document.getElementById("val-panel").textContent = `${Math.round(Number(sliderPanel.value) * 100)}%`;
+    }
+
+    sliderBlur.addEventListener("input", syncWallpaperVars);
+    sliderScrim.addEventListener("input", syncWallpaperVars);
+    sliderPanel.addEventListener("input", syncWallpaperVars);
+    syncWallpaperVars();
+
+    document.getElementById("fit-buttons").addEventListener("click", event => {
+      const btn = event.target.closest("[data-fit]");
+      if (!btn) return;
+      root.style.setProperty("--wallpaper-fit", btn.dataset.fit);
+      for (const el of document.querySelectorAll("#fit-buttons [data-fit]")) {
+        el.classList.toggle("is-active", el === btn);
+      }
+    });
+
+    const zoomBtn = document.getElementById("toggle-zoom-btn");
+    const specimenMatcha = document.getElementById("specimen-matcha");
+    zoomBtn.addEventListener("click", () => {
+      const zoomed = specimenMatcha.classList.toggle("is-zoomed");
+      zoomBtn.classList.toggle("is-active", zoomed);
+      zoomBtn.textContent = zoomed ? "🔍 还原 1× 真实颗粒" : "🔍 切换 4× 肌理放大镜";
+    });
+
+    window.addEventListener("pagehide", () => {
+      if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+    }, { once: true });
+  </script>
+</body>
+</html>

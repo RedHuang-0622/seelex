@@ -1,0 +1,31 @@
+/* 皮肤包：VS Code Modern（vscode · 经典现代皮）
+ * 浅色：Light Modern（#f8f8f8 侧栏 / #ffffff 编辑区 / #005fb8 经典蓝主信号 / 深钢蓝阴影 #08182b）
+ * 深色：Dark Modern（#181818 侧栏 / #1f1f1f 主区 / #252526 浮岛 / #0078d4 电光蓝与 #4fc1ff 高亮字 / 深靛黑蓝阴影 #030912）
+ * 契约见 themes/README.md：单 :root 选择器，不写 !important。 */
+:root {
+  /* 浅色变体（Light Modern） */
+  --skin-accent-light: #005fb8;
+  --skin-accent-strong-light: #004a91;
+  --skin-on-accent-light: #ffffff;
+  --skin-hl-ink-light: #005fb8;
+  --skin-panel-light: #f8f8f8;
+  --skin-bg-light: #f3f3f3;
+  --skin-surface-light: #ffffff;
+  --skin-surface-2-light: #f0f4f9;
+  --skin-surface-3-light: #e4ebf5;
+  --skin-gradient-light: linear-gradient(180deg, #f8f8f8 0%, #eef2f7 100%);
+  --skin-shadow-ink-light: #08182b;
+
+  /* 深色变体（Dark Modern） */
+  --skin-accent-dark: #0078d4;
+  --skin-accent-strong-dark: #4fc1ff;
+  --skin-on-accent-dark: #ffffff;
+  --skin-hl-ink-dark: #4fc1ff;
+  --skin-panel-dark: #181818;
+  --skin-bg-dark: #181818;
+  --skin-surface-dark: #1f1f1f;
+  --skin-surface-2-dark: #252526;
+  --skin-surface-3-dark: #2d2d30;
+  --skin-gradient-dark: linear-gradient(180deg, #1f1f1f 0%, #181818 100%);
+  --skin-shadow-ink-dark: #030912;
+}

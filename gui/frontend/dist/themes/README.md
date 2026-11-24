@@ -12,23 +12,21 @@
 | 轴 | 决定什么 | 载体 | 取值 |
 |---|---|---|---|
 | **深浅（mode）** | 中性基座：面 `--surface*`/`--bg`/`--panel`、文本 `--text*`、描边 `--border*`、状态色 `--status-*`、半透明面、投影 `--shadow*`、刻度 `--tick*` | `styles.css`（`:root` 浅色、`:root[data-theme="dark"]` 深色） | `light` / `dark` |
-| **皮肤（skin）** | 品牌：主信号（`--accent*` / `--on-accent`）与环境渐变（`--shell-gradient`） | `themes/<skin>.css` | `qoder` / `graphite` / `verdigris` / `paper` / `silver` |
+| **皮肤（skin）** | 品牌：主信号（`--accent*` / `--on-accent`）、阴影墨色（`--skin-shadow-ink-*`）与环境渐变（`--shell-gradient`） | `themes/<skin>.css` | `glass`（默认）/ `matcha-tiramisu` / `vscode` / `github-copilot` |
 
-两者可自由组合（当前 6 皮肤 × 2 深浅 = 12 种外观）。
+两者可自由组合（当前 4 皮肤 × 2 深浅 = 8 种外观）。
 **加一套皮肤 = 加一个 CSS 文件 + `manifest.json` 里的一条登记**，不改任何 JS，
 也不改深浅。若是**材质皮肤**（如 `glass`），皮肤文件里可以额外带一组材质规则——
 见下文「材质皮肤」。
 
 ## 随包皮肤（皮肤轴）
 
-| id | 名字 | 主信号（浅 / 深） | 环境渐变（浅 → 深） |
-|---|---|---|---|
-| `qoder` | Qoder（默认） | 墨黑 / 象牙白 | 黄 `#EBEBC6`→青蓝 `#D1DAE2` ｜ 暖近黑→冷近黑 |
-| `graphite` | 石墨黄铜 | 黄铜压深 / 黄铜提亮 | 暖象牙→冷钢 ｜ 铁蓝石墨 |
-| `verdigris` | 铜绿钢青 | 铜绿压深 / 铜绿提亮 | 淡青绿→钢青 ｜ 青绿→钢青（暗） |
-| `paper` | 暖纸白昼 | 暖铜 / 暖铜提亮 | 暖纸→微冷纸 ｜ 暖褐近黑→冷褐近黑 |
-| `silver` | 银白冷钢 | 钢青灰 / 钢青灰提亮 | 银白→冷灰 ｜ 冷近黑→更深冷近黑 |
-| `glass` | 毛玻璃（材质皮肤） | 冷石板 / 冷石板提亮 | 半透明白→冷蓝 ｜ 半透明近黑→冷近黑 |
+| id | 名字 | 主信号（浅 / 深） | 同色阴影（浅 / 深） | 环境渐变（浅 → 深） |
+|---|---|---|---|---|
+| `glass` | 流光毛玻璃（默认·材质） | 冷石板 `#33404f` / 冷雾 `#dbe6f2` | `#0e1824` / `#04080e` | 半透明冷白雾 ｜ 半透明冷曜石雾 |
+| `matcha-tiramisu` | 抹茶提拉米苏 | 宇治深翠 `#245435`（可可 `#6f4e37`） / 宇治嫩翠 `#8fd4a2`（可可 `#d9b38c`） | `#122b1a` / `#06120a` | 若竹浅绿→抹茶绿 ｜ 焙茶可可深绿 |
+| `vscode` | VS Code Modern | 经典蓝 `#005fb8` / 电光蓝 `#0078d4`（高亮 `#4fc1ff`） | `#08182b` / `#030912` | Light Modern 浅灰白 ｜ Dark Modern 深炭灰 |
+| `github-copilot` | GitHub Copilot | Copilot 紫 `#6e40c9`（辅 `#0969da`） / 星云紫 `#8957e5`（高亮 `#d2a8ff`） | `#140d2b` / `#05030d` | Primer 浅灰白 ｜ GitHub Dark + 极光微光 |
 
 > 环境渐变的配方与判据（等亮度 / 纯竖直 / 线性 sRGB）见
 > `docs/gui/design/qoder-skin/DESIGN-LANGUAGE.md` 第 1 节。
@@ -49,6 +47,7 @@
 |---|---|
 | 主信号 · 浅色 | `--skin-accent-light` `--skin-accent-strong-light` `--skin-on-accent-light` |
 | 主信号 · 深色 | `--skin-accent-dark` `--skin-accent-strong-dark` `--skin-on-accent-dark` |
+| 同色阴影 · 浅/深 | `--skin-shadow-ink-light` `--skin-shadow-ink-dark` |
 | 环境渐变 · 浅色 | `--skin-gradient-light` |
 | 环境渐变 · 深色 | `--skin-gradient-dark` |
 
@@ -127,6 +126,10 @@ CSS 那一侧还有同源的一条：**画布（`<html>` 的底色）也必须�
 **换材质皮肤要重启才生效**（第 3 步只在建窗跑一次），其它皮肤不受影响。加一套新的
 材质皮肤只动第 1 步那条链（外加它自己的 CSS），Go 与组件层不用碰。
 
+### 自定义背景 / 动图与窗口材质的协同
+
+`wallpaper.js` 驱动 `.wallpaper-stage`（铺在 `.app-shell` 之下），并在 `<html>` 写入 `data-has-wallpaper="true"` 与 `--wallpaper-blur` / `--wallpaper-scrim-alpha` / `--wallpaper-panel-alpha` / `--wallpaper-fit`。当用户启用自定义图片或静音动图时，`app.js` 的 `syncWindowAppearance()` 会向 Go 侧同步 `opaque` 窗口材质（清除背景后恢复皮肤自身材质），由 `.wallpaper-scrim` 与 `--wallpaper-panel-alpha` 共同保证前景正文可读性。离线静态预览见 `gui/frontend/preview/skin-v3-preview.html`。
+
 ## 登记与加载
 
 `manifest.json`（schema 2）：
@@ -134,11 +137,11 @@ CSS 那一侧还有同源的一条：**画布（`<html>` 的底色）也必须�
 ```json
 {
   "schema_version": 2,
-  "default_skin": "qoder",
+  "default_skin": "glass",
   "default_mode": "light",
   "skins": [
-    { "id": "qoder", "name": "Qoder", "description": "…",
-      "swatches": ["#1f2328", "#ebebc6", "#1b1a17", "#e9e9ec"], "file": "themes/qoder.css" }
+    { "id": "glass", "name": "流光毛玻璃", "description": "…",
+      "swatches": ["#33404f", "#f3f7fb", "#dbe6f2", "#0d131a"], "file": "themes/glass.css" }
   ],
   "modes": [
     { "id": "light", "name": "浅色", "description": "…" }

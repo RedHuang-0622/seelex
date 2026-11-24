@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import {
   createThemeController,
   findSkin,
+  loadThemeManifest,
   modeID,
   normalizeThemeManifest,
   resolveMode,
@@ -37,7 +38,9 @@ const NEUTRAL_TOKENS = [
 
 const BRAND_TOKENS = [
   "--skin-accent-light", "--skin-accent-strong-light", "--skin-on-accent-light", "--skin-gradient-light",
-  "--skin-accent-dark", "--skin-accent-strong-dark", "--skin-on-accent-dark", "--skin-gradient-dark"
+  "--skin-shadow-ink-light",
+  "--skin-accent-dark", "--skin-accent-strong-dark", "--skin-on-accent-dark", "--skin-gradient-dark",
+  "--skin-shadow-ink-dark"
 ];
 
 test("theme: skin ids are restricted to safe slugs", () => {
@@ -89,14 +92,13 @@ test("theme: manifest drops malformed entries and keeps usable defaults", () => 
   assert.equal(normalizeThemeManifest({}).defaultModeId, "light");
 });
 
-test("theme: shipped manifest lists 6 skins and 2 modes pointing at real files", () => {
-  assert.equal(manifest.defaultSkinId, "qoder");
+test("theme: shipped manifest lists 4 skins and 2 modes pointing at real files", () => {
+  assert.equal(manifest.defaultSkinId, "glass");
   assert.equal(manifest.defaultModeId, "light");
-  assert.deepEqual(manifest.skins.map(skin => skin.id), ["qoder", "graphite", "verdigris", "paper", "silver", "glass"]);
+  assert.deepEqual(manifest.skins.map(skin => skin.id), ["glass", "matcha-tiramisu", "vscode", "github-copilot"]);
   assert.deepEqual(manifest.modes.map(mode => mode.id), ["light", "dark"]);
   for (const skin of manifest.skins) {
     assert.ok(skin.name, `${skin.id} 需要名字`);
-    if (!skin.file) continue;
     assert.match(skin.file, /^themes\/[a-z0-9-]+\.css$/);
   }
 });
@@ -223,10 +225,10 @@ test("theme: 换肤/切深浅把「已生效」回流给 token 消费方（外�
   const controller = createThemeController({ document: doc, storage, manifest, onApplied: () => applied.push(1) });
 
   // 外链皮肤：换 <link href> 是异步资源，先立即回流一次兜底
-  assert.equal(controller.applySkin("silver").id, "silver");
+  assert.equal(controller.applySkin("vscode").id, "vscode");
   const link = created[0];
   assert.equal(link.id, SKIN_LINK_ID);
-  assert.equal(link.attrs.href, "themes/silver.css");
+  assert.equal(link.attrs.href, "themes/vscode.css");
   assert.equal(applied.length, 1);
   // CSS 真正生效那一刻再回流一次：消费方这时读 token 才是新皮肤的色
   assert.equal(typeof link.onload, "function");
@@ -238,11 +240,11 @@ test("theme: 换肤/切深浅把「已生效」回流给 token 消费方（外�
   assert.equal(controller.applyMode("dark"), "dark");
   assert.equal(doc.documentElement.dataset.theme, "dark");
   assert.equal(applied.length, 1);
-  assert.equal(link.attrs.href, "themes/silver.css");
+  assert.equal(link.attrs.href, "themes/vscode.css");
 
   // 回流方抛错不能把换肤本身带崩
   const noisy = createThemeController({ document: doc, storage, manifest, onApplied: () => { throw new Error("boom"); } });
-  assert.equal(noisy.applySkin("paper").id, "paper");
+  assert.equal(noisy.applySkin("matcha-tiramisu").id, "matcha-tiramisu");
   assert.equal(noisy.applyMode("light"), "light");
   assert.equal(doc.documentElement.dataset.theme, "light");
 });
@@ -263,43 +265,66 @@ test("theme: controller keeps skin and mode as independent persisted axes", () =
   const storage = { getItem(key) { return store.get(key) ?? null; }, setItem(key, value) { store.set(key, value); } };
 
   const controller = createThemeController({ document: doc, storage, manifest });
-  assert.equal(controller.current().skin.id, "qoder");
+  assert.equal(controller.current().skin.id, "glass");
   assert.equal(controller.current().mode, "light");
 
   // 轴一：皮肤
-  assert.equal(controller.applySkin("verdigris").id, "verdigris");
-  assert.equal(store.get(SKIN_STORAGE_KEY), "verdigris");
+  assert.equal(controller.applySkin("github-copilot").id, "github-copilot");
+  assert.equal(store.get(SKIN_STORAGE_KEY), "github-copilot");
   assert.equal(doc.documentElement.dataset.theme, undefined);
 
   // 轴二：深浅
   assert.equal(controller.applyMode("dark"), "dark");
   assert.equal(store.get(MODE_STORAGE_KEY), "dark");
   assert.equal(doc.documentElement.dataset.theme, "dark");
-  assert.equal(controller.current().skin.id, "verdigris");
-  assert.equal(created[0].attrs.href, "themes/verdigris.css");
+  assert.equal(controller.current().skin.id, "github-copilot");
+  assert.equal(created[0].attrs.href, "themes/github-copilot.css");
 
   // 未知 id 各自退回默认轴的值
-  assert.equal(controller.applySkin("does-not-exist").id, "qoder");
+  assert.equal(controller.applySkin("does-not-exist").id, "glass");
   assert.equal(controller.applyMode("dim"), "light");
 
   // 两轴的记忆互相独立恢复
-  store.set(SKIN_STORAGE_KEY, "paper");
+  store.set(SKIN_STORAGE_KEY, "matcha-tiramisu");
   store.set(MODE_STORAGE_KEY, "dark");
   const restored = createThemeController({
     document: { documentElement: { dataset: {} }, head, createElement: doc.createElement, getElementById: () => null },
     storage,
     manifest
   });
-  assert.equal(restored.current().skin.id, "paper");
+  assert.equal(restored.current().skin.id, "matcha-tiramisu");
   assert.equal(restored.current().mode, "dark");
   restored.apply();
-  assert.equal(store.get(SKIN_STORAGE_KEY), "paper");
+  assert.equal(store.get(SKIN_STORAGE_KEY), "matcha-tiramisu");
   assert.equal(store.get(MODE_STORAGE_KEY), "dark");
 
   assert.equal(findSkin(manifest, "nope"), null);
-  assert.equal(resolveSkin(manifest, "", "paper").id, "paper");
-  assert.equal(resolveSkin(manifest, "verdigris", "paper").id, "verdigris");
+  assert.equal(resolveSkin(manifest, "", "matcha-tiramisu").id, "matcha-tiramisu");
+  assert.equal(resolveSkin(manifest, "vscode", "matcha-tiramisu").id, "vscode");
   assert.equal(resolveMode(manifest, "", "dark"), "dark");
   assert.equal(resolveMode(manifest, "light", "dark"), "light");
   assert.equal(resolveMode(manifest, "", "dim"), "light");
+});
+
+test("theme: legacy retired skins migrate smoothly to glass and fallback manifest defaults to glass", async () => {
+  for (const retired of ["qoder", "graphite", "verdigris", "paper", "silver"]) {
+    assert.equal(resolveSkin(manifest, "", retired).id, "glass", `${retired} 应平滑迁移到 glass`);
+    assert.equal(resolveSkin(manifest, retired, "vscode").id, "glass", `显式请求旧皮肤 ${retired} 也应落到 glass`);
+  }
+
+  const store = new Map([[SKIN_STORAGE_KEY, "qoder"]]);
+  const doc = { documentElement: { dataset: {} }, head: { appendChild() {} }, createElement: () => ({ attrs: {}, setAttribute() {} }), getElementById: () => null };
+  const storage = { getItem(key) { return store.get(key) ?? null; }, setItem(key, value) { store.set(key, value); } };
+  const migrated = createThemeController({ document: doc, storage, manifest });
+  assert.equal(migrated.current().skin.id, "glass");
+
+  const fallback = await loadThemeManifest(async () => { throw new Error("offline"); });
+  assert.equal(fallback.defaultSkinId, "glass");
+  assert.equal(fallback.skins[0].id, "glass");
+});
+
+test("theme: matcha-tiramisu provides dual-layer radial-gradient texture tokens", async () => {
+  const css = await readFile(new URL("./themes/matcha-tiramisu.css", import.meta.url), "utf8");
+  assert.match(css, /--skin-texture-light:[\s\S]*radial-gradient/);
+  assert.match(css, /--skin-texture-dark:[\s\S]*radial-gradient/);
 });

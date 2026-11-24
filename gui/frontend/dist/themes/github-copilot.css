@@ -1,0 +1,33 @@
+/* 皮肤包：GitHub Copilot（github-copilot · AI 原生现代皮）
+ * 浅色：Primer Canvas（#f6f8fa 侧栏 / #ffffff 主区 / #6e40c9 Copilot 紫主信号与 #0969da 辅色 / 深靛紫阴影 #140d2b）
+ * 深色：GitHub Dark（#0d1117 侧栏 / #161b22 主区 / #21262d 胶囊浮岛 / #8957e5 主信号与 #d2a8ff 星云紫高亮字 + 极克制极光微光 / 深星云阴影 #05030d）
+ * 契约见 themes/README.md：单 :root 选择器，不写 !important。 */
+:root {
+  /* 浅色变体（Primer Canvas） */
+  --skin-accent-light: #6e40c9;
+  --skin-accent-strong-light: #552ea6;
+  --skin-on-accent-light: #ffffff;
+  --skin-accent-secondary-light: #0969da;
+  --skin-hl-ink-light: #6e40c9;
+  --skin-panel-light: #f6f8fa;
+  --skin-bg-light: #f6f8fa;
+  --skin-surface-light: #ffffff;
+  --skin-surface-2-light: #eef2f7;
+  --skin-surface-3-light: #e6ebf2;
+  --skin-gradient-light: linear-gradient(180deg, #f6f8fa 0%, #eef1f8 100%);
+  --skin-shadow-ink-light: #140d2b;
+
+  /* 深色变体（GitHub Dark + 极克制的极光紫青顶栏微光） */
+  --skin-accent-dark: #8957e5;
+  --skin-accent-strong-dark: #d2a8ff;
+  --skin-on-accent-dark: #ffffff;
+  --skin-accent-secondary-dark: #388bfd;
+  --skin-hl-ink-dark: #d2a8ff;
+  --skin-panel-dark: #0d1117;
+  --skin-bg-dark: #0d1117;
+  --skin-surface-dark: #161b22;
+  --skin-surface-2-dark: #21262d;
+  --skin-surface-3-dark: #2b313a;
+  --skin-gradient-dark: linear-gradient(180deg, rgba(137, 87, 229, 0.14) 0%, rgba(56, 139, 253, 0.06) 22%, #0d1117 58%, #0a0d12 100%);
+  --skin-shadow-ink-dark: #05030d;
+}

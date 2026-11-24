@@ -1,61 +1,47 @@
 {
   "schema_version": 2,
-  "default_skin": "qoder",
+  "default_skin": "glass",
   "default_mode": "light",
   "skins": [
     {
-      "id": "qoder",
-      "name": "Qoder",
-      "description": "默认皮肤：墨黑主信号 + 黄→青蓝的环境渐变（通透感的来源）",
-      "swatches": ["#1f2328", "#ebebc6", "#1b1a17", "#e9e9ec"],
-      "file": "themes/qoder.css"
-    },
-    {
-      "id": "graphite",
-      "name": "石墨黄铜",
-      "description": "原默认：黄铜主信号 + 石墨色温的环境渐变",
-      "swatches": ["#8a6420", "#eae6dc", "#191d22", "#d9a657"],
-      "file": "themes/graphite.css"
-    },
-    {
-      "id": "verdigris",
-      "name": "铜绿钢青",
-      "description": "冷色信号：铜绿主信号 + 青绿→钢青的环境渐变",
-      "swatches": ["#2f7d5e", "#dce9df", "#141f1c", "#6fb58e"],
-      "file": "themes/verdigris.css"
-    },
-    {
-      "id": "paper",
-      "name": "暖纸白昼",
-      "description": "暖铜主信号 + 暖纸色温的环境渐变，适合白天与投屏",
-      "swatches": ["#b5762a", "#f2eadb", "#201c16", "#d99a4e"],
-      "file": "themes/paper.css"
-    },
-    {
-      "id": "silver",
-      "name": "银白冷钢",
-      "description": "钢青主信号 + 银白冷灰的环境渐变，清冷克制",
-      "swatches": ["#5c6673", "#e9edf1", "#1a1d20", "#aeb8c2"],
-      "file": "themes/silver.css"
-    },
-    {
       "id": "glass",
-      "name": "毛玻璃",
-      "description": "材质皮肤：背景不铺色，透的毛玻璃——半透明面 + backdrop-filter 模糊",
-      "swatches": ["#33404f", "#ffffff", "#dbe6f2", "#10151b"],
+      "name": "流光毛玻璃",
+      "description": "默认材质皮肤：冷雾三栏递进半透明 + backdrop-filter 饱和模糊",
+      "swatches": ["#33404f", "#f3f7fb", "#dbe6f2", "#0d131a"],
       "file": "themes/glass.css"
+    },
+    {
+      "id": "matcha-tiramisu",
+      "name": "抹茶提拉米苏",
+      "description": "宇治抹茶浅若竹绿 × 马斯卡彭奶霜白 / 焙茶可可深绿 + 筛粉微粒肌理",
+      "swatches": ["#245435", "#faf8f1", "#6f4e37", "#162019"],
+      "file": "themes/matcha-tiramisu.css"
+    },
+    {
+      "id": "vscode",
+      "name": "VS Code Modern",
+      "description": "经典现代编辑器皮肤：Light Modern 净白蓝信号 / Dark Modern 深炭电光蓝",
+      "swatches": ["#005fb8", "#ffffff", "#0078d4", "#1f1f1f"],
+      "file": "themes/vscode.css"
+    },
+    {
+      "id": "github-copilot",
+      "name": "GitHub Copilot",
+      "description": "AI 原生现代皮肤：Primer 净白紫 / GitHub Dark 星云紫与克制极光微光",
+      "swatches": ["#6e40c9", "#ffffff", "#8957e5", "#161b22"],
+      "file": "themes/github-copilot.css"
     }
   ],
   "modes": [
     {
       "id": "light",
       "name": "浅色",
-      "description": "象牙暖白外壳 + 纯白内容面，正文墨黑"
+      "description": "浅色中性基座 + 皮肤品牌信号"
     },
     {
       "id": "dark",
       "name": "深色",
-      "description": "中性近黑外壳 + 深灰内容面，正文象牙白"
+      "description": "深色中性基座 + 皮肤品牌信号"
     }
   ]
 }

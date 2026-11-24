@@ -18,6 +18,8 @@ const WINDOW_HANDLERS = [
 
 // WINDOW_TREATMENT_OPAQUE 是链路尽头的默认（也是任何"不认识这个词"的回落）。
 export const WINDOW_TREATMENT_OPAQUE = "opaque";
+// DEFAULT_WINDOW_TREATMENT 对应全端唯一默认皮肤 glass 的亚克力窗口材质。
+export const DEFAULT_WINDOW_TREATMENT = "acrylic";
 
 // resolveWindowTreatment 走一遍责任链，返回当前皮肤该用的窗口材质。
 // handlers 可注入，测试才好摆出一条自定义链验"第一个认领的胜出"。

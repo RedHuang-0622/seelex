@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/wailsapp/wails/v2"
 	wailsoptions "github.com/wailsapp/wails/v2/pkg/options"
@@ -142,8 +143,8 @@ func Run(deps Dependencies, config Options) error {
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
-		// 窗底 = 默认外观（qoder 皮肤 · 浅色）的环境渐变起点色，消除首帧闪色。
-		BackgroundColour: &wailsoptions.RGBA{R: 235, G: 235, B: 198, A: 1},
+		// 窗底 = 默认外观（glass 皮肤 · 浅色冷雾）的兜底底色，消除未透明回落时的首帧闪色。
+		BackgroundColour: defaultWindowBackgroundColour(),
 		OnStartup: func(ctx context.Context) {
 			bridge.Start(ctx, func(ctx context.Context, name string, payload any) {
 				runtime.EventsEmit(ctx, name, payload)
@@ -168,11 +169,10 @@ func Run(deps Dependencies, config Options) error {
 		Bind: []interface{}{bridge},
 	}
 
-	// 毛玻璃皮肤（window-treatment.js 的责任链确认、Bridge.SetWindowAppearance 落盘）：
-	// 窗口透明/亚克力**只能在建窗时设**（Wails 没有运行时开关），所以这里读上次落盘的
-	// 外观设置，是 glass 就把窗口让出底色——同时必须清掉 BackgroundColour 那块实色窗底，
-	// 否则它会把 WebView 身后的亚克力整个盖掉。其余皮肤一字不动。
-	if windowWantsTranslucency(config.AppearancePath) {
+	// 毛玻璃皮肤（默认外观，window-treatment.js 的责任链确认、Bridge.SetWindowAppearance 落盘）：
+	// 窗口透明/亚克力**只能在建窗时设**（Wails 没有运行时开关），未落盘新装状态默认按 glass
+	// 启用亚克力透明；仅当用户显式落盘为非透明皮肤时才退回实色冷雾窗底。
+	if shouldUseTranslucentWindow(config.AppearancePath) {
 		appOptions.BackgroundColour = nil
 		appOptions.Windows = &windowoptions.Options{
 			WebviewIsTransparent: true,
@@ -182,4 +182,18 @@ func Run(deps Dependencies, config Options) error {
 	}
 
 	return wails.Run(appOptions)
+}
+
+func defaultWindowBackgroundColour() *wailsoptions.RGBA {
+	return &wailsoptions.RGBA{R: 235, G: 241, B: 247, A: 1}
+}
+
+func shouldUseTranslucentWindow(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return true
+	}
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return true
+	}
+	return windowWantsTranslucency(path)
 }

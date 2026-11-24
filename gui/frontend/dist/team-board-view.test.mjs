@@ -1518,7 +1518,9 @@ function boardToken(block, name) {
 }
 
 function parseColorValue(value) {
-  const text = String(value).trim();
+  let text = String(value).trim();
+  const varFallback = text.match(/^var\(\s*--[a-zA-Z0-9_-]+\s*,\s*(.+)\s*\)$/);
+  if (varFallback) text = varFallback[1].trim();
   const hex = text.match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
   if (hex) {
     const raw = hex[1].length === 3 ? hex[1].split("").map((ch) => ch + ch).join("") : hex[1];

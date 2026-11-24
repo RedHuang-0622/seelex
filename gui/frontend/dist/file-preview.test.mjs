@@ -320,7 +320,7 @@ test("styles.css: hljs token 配色存在，一份口径两处共用且跟随皮
     assert.match(block[1], new RegExp(`${token}:`), `缺 ${token}`);
   }
   // 皮肤跟随：关键字取 --accent-strong（:root 桥接到 themes/<skin>.css 的 --skin-accent-*），
-  // 所以六套皮肤（glass/graphite/paper/qoder/silver/verdigris）× 深浅两轴自动成立。
+  // 所以四套皮肤（glass/matcha-tiramisu/vscode/github-copilot）× 深浅两轴自动成立。
   assert.match(block[1], /--code-keyword:\s*var\(--accent-strong\)/, "关键字色必须由皮肤主信号派生");
 
   // ③ 共用一份：同一条规则同时覆盖文件预览与对话正文，不允许第二套 token 色表。

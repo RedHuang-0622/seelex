@@ -67,9 +67,11 @@ import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js
 import { escapePluginSourceText, pluginSourceBadge } from "./plugin-source.js";
 import { renderHistorySearchResults } from "./history-search.js";
 import { createThemeController, loadThemeManifest } from "./theme.js";
-import { resolveWindowTreatment } from "./window-treatment.js";
+import { createWallpaperController } from "./wallpaper.js";
+import { resolveWindowTreatment, WINDOW_TREATMENT_OPAQUE } from "./window-treatment.js";
 import { bindTitlebarDoubleClick, createWindowControls } from "./window-controls.js";
 import { normalizeReleaseWindow, releaseWindowLabel, releaseWindowOptions } from "./release-window.js";
+import { createSettingsViewController, SETTINGS_PAGES } from "./settings-view.js";
 // 角色卡下账户的增删改查与查余额：判据是纯函数，DOM 与 invoke 接线在本文件。
 import { accountDraftFromForm } from "./account-admin.js";
 // 装配端口 · 请求额度（D26）：链路 = 模型 → 端口 → 额度。渲染件只读现成端口数据，
@@ -190,7 +192,7 @@ const elements = Object.fromEntries([
   "context-usage-section", "context-usage-view", "context-usage-share",
   "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail",
   "file-save-modal", "file-save-title", "file-save-message", "file-save-keep", "file-save-discard", "file-save-cancel",
-  "runtime-button", "runtime-modal", "runtime-close", "settings-button", "settings-modal", "settings-close", "settings-nav", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status", "theme-picker", "mode-picker", "inline-suggestions",
+  "runtime-button", "runtime-modal", "runtime-close", "settings-button", "settings-modal", "settings-close", "settings-nav", "settings-search-input", "settings-account-overview", "settings-account-add-btn", "settings-diag-version", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status",   "theme-picker", "mode-picker", "wallpaper-stage", "wallpaper-image", "wallpaper-video", "wallpaper-workbench", "wallpaper-dropzone", "wallpaper-file-input", "wallpaper-upload-btn", "wallpaper-clear-btn", "wallpaper-status", "wallpaper-blur-range", "wallpaper-blur-value", "wallpaper-scrim-range", "wallpaper-scrim-value", "wallpaper-panel-range", "wallpaper-panel-value", "wallpaper-fit-group", "inline-suggestions",
   "tool-record-enabled-setting", "tool-record-setting-status",
   "live-diag-probe-setting-section", "live-diag-probe-enabled-setting",
   "command-button", "command-modal", "command-close", "command-triggers", "command-search", "command-results",
@@ -3455,12 +3457,38 @@ elements["plugin-list"]?.addEventListener("click", event => {
 // 先按 provider 分组（分组来自数据本身，不写死），选中供应商后只列它下面的模型，
 // 一个模型一行账户，点行即切换账户（SelectAccount 收的仍是账户名）。
 // 行内不放按钮，交互走容器委托（一条监听），列表刷新不产生 N 个闭包。
+function renderSettingsAccountOverview(runtime = lastAccountsRuntime) {
+  const host = elements["settings-account-overview"];
+  if (!host) return;
+  const accounts = Array.isArray(runtime?.accounts) ? runtime.accounts : [];
+  if (!accounts.length) {
+    host.innerHTML = '<span class="muted">暂无账户</span>';
+    return;
+  }
+  const activeName = runtime?.account || "";
+  host.innerHTML = accounts.map(account => {
+    const name = account.name || "—";
+    const provider = account.provider || "未标注供应商";
+    const model = account.model || "—";
+    const role = account.role ? ` · ${account.role}` : "";
+    const statusText = account.disabled ? "不可用" : (name === activeName ? "当前使用" : "可用");
+    return `<div class="settings-account-card">
+      <div>
+        <strong>${escapeHtml(name)}</strong>
+        <div class="muted">${escapeHtml(`${provider} · ${model}${role}`)}</div>
+      </div>
+      <span class="badge">${escapeHtml(statusText)}</span>
+    </div>`;
+  }).join("");
+}
+
 function renderAccounts(runtime) {
   const accounts = runtime.accounts || [];
   lastAccountsRuntime = runtime;
   elements["account-count"].textContent = String(accounts.length);
   if (!accounts.length) {
     elements["account-list"].innerHTML = '<span class="muted list-empty">暂无账户</span>';
+    renderSettingsAccountOverview(runtime);
     return;
   }
   const providerOf = account => account.provider || "未标注供应商";
@@ -3494,6 +3522,8 @@ function renderAccounts(runtime) {
     <div class="account-models" role="group" aria-label="${escapeHtml(active)} 的模型">${rows}</div>`;
   // 设置里的「默认 plugin」下拉同源：快照一刷新就跟着重画（弹窗开着也不落队）。
   renderRoleSettingsOptions();
+  // 设置中心「模型与账户」只读概览同源更新。
+  renderSettingsAccountOverview(runtime);
   // 装配端口面板与账户栏同源（模型/供应商/角色）：快照一刷新就跟着重画。
   renderEndpointQuota();
 }
@@ -5380,27 +5410,67 @@ function closeRuntime() {
   setModal("runtime-modal", false);
 }
 
-const SETTINGS_PAGES = ["application"];
+let settingsViewController = null;
+
+function syncSettingsPanelHiddenClasses() {
+  const modal = elements["settings-modal"];
+  if (!modal) return;
+  for (const panel of modal.querySelectorAll("[data-settings-page-panel]")) {
+    panel.classList.toggle("hidden", Boolean(panel.hidden));
+  }
+}
+
+function ensureSettingsViewController() {
+  if (settingsViewController) return settingsViewController;
+  const modal = elements["settings-modal"];
+  if (!modal) return null;
+  const topClear = modal.querySelector(".settings-search-clear");
+  settingsViewController = createSettingsViewController({
+    root: modal,
+    navContainer: elements["settings-nav"],
+    pageElements: modal.querySelectorAll("[data-settings-page-panel]"),
+    scrollContainer: modal.querySelector(".settings-pages"),
+    searchInput: elements["settings-search-input"],
+    emptyState: modal.querySelector(".settings-search-empty"),
+    clearButton: modal.querySelector(".settings-empty-clear"),
+    initialPage: SETTINGS_PAGES[0].id,
+    onPageChange: () => {
+      syncSettingsPanelHiddenClasses();
+    },
+    onSearchChange: ({ isSearching }) => {
+      syncSettingsPanelHiddenClasses();
+      if (topClear) topClear.hidden = !isSearching;
+    },
+    onClose: () => {
+      closeSettings();
+    }
+  });
+  topClear?.addEventListener("click", () => {
+    settingsViewController?.clearSearch();
+    elements["settings-search-input"]?.focus();
+  });
+  return settingsViewController;
+}
 
 // setSettingsPage 只切换设置弹窗内部的页面，不触碰快照或业务状态。页面归属是
 // 结构契约：账户新增在二级弹窗，项目连接在项目设置。
 function setSettingsPage(page) {
-  const target = SETTINGS_PAGES.includes(page) ? page : "application";
-  for (const button of elements["settings-nav"]?.querySelectorAll?.("[data-settings-page]") || []) {
-    const active = button.dataset.settingsPage === target;
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-current", active ? "page" : "false");
-  }
-  for (const panel of elements["settings-modal"]?.querySelectorAll?.("[data-settings-page-panel]") || []) {
-    panel.classList.toggle("hidden", panel.dataset.settingsPagePanel !== target);
-  }
+  ensureSettingsViewController()?.selectPage(page);
+  syncSettingsPanelHiddenClasses();
 }
 
 async function openSettings() {
   setModal("settings-modal", true);
-  setSettingsPage("application");
+  const controller = ensureSettingsViewController();
+  controller?.clearSearch();
+  controller?.selectPage(SETTINGS_PAGES[0].id);
+  syncSettingsPanelHiddenClasses();
   mountLiveDiagProbe();
   renderThemePicker();
+  renderSettingsAccountOverview(lastAccountsRuntime);
+  if (elements["settings-diag-version"]) {
+    elements["settings-diag-version"].textContent = elements["app-version"]?.textContent || "dev";
+  }
   // 会话驻留窗口：**进程级**读数，另拉一次（不进快照）；读不到只说明一句，不拖累
   // 别的分段。
   await syncReleaseWindowReading();
@@ -5490,17 +5560,126 @@ function closeAccountDelete() {
 // 三层分工见 themes/README.md：组件库给元素基线，styles.css 给 Seelex 外观，
 // 皮肤包只覆盖语义 token。颜色事实在皮肤 CSS 里，这里只负责选哪一套。
 let themeController = null;
+let wallpaperController = null;
 // lastWindowAppearanceKey 是"已经交给 Go 的窗口外观"（`皮肤:材质`）：换肤回流会被
 // 调用两次（<link> 换上是异步的，控制器先立即回流一次、onload 再回流一次），深浅
 // 切换也会重跑同一条 onApplied——没有这个钥匙，一次换肤会白发几次跨进程写盘。
 let lastWindowAppearanceKey = "";
 
-// syncWindowAppearance 把"当前皮肤 → 窗口材质"经责任链确认后交给 Go 落盘。
-// 窗口透明/亚克力只能在建窗时设（Wails 无运行时开关），所以这一步只写设置：
-// 换 glass 后要**重启**才真的透，其余皮肤一字不动。
+// 四套皮肤的微缩工作台预览色板（浅 / 深两轴实时联动，与 themes/*.css 保持同源）。
+const SKIN_PREVIEW_TOKENS = {
+  glass: {
+    light: {
+      panel: "rgba(244, 248, 252, .72)",
+      surface: "rgba(255, 255, 255, .82)",
+      surface2: "rgba(247, 250, 253, .92)",
+      accent: "#33404f",
+      text: "#1d2733",
+      border: "rgba(51, 64, 79, .18)",
+      gradient: "linear-gradient(180deg, rgba(244, 248, 252, .84) 0%, rgba(208, 224, 238, .64) 100%)",
+      texture: "none"
+    },
+    dark: {
+      panel: "rgba(18, 25, 34, .76)",
+      surface: "rgba(24, 32, 42, .84)",
+      surface2: "rgba(31, 40, 52, .92)",
+      accent: "#dbe6f2",
+      text: "#eef4fb",
+      border: "rgba(219, 230, 242, .18)",
+      gradient: "linear-gradient(180deg, rgba(28, 35, 44, .88) 0%, rgba(12, 16, 22, .82) 100%)",
+      texture: "none"
+    }
+  },
+  "matcha-tiramisu": {
+    light: {
+      panel: "#e7efe3",
+      surface: "#faf8f1",
+      surface2: "#dfe9da",
+      accent: "#245435",
+      text: "#183a24",
+      border: "rgba(36, 84, 53, .18)",
+      gradient: "linear-gradient(180deg, #eff4ec 0%, #e7efe3 52%, #e3ecde 100%)",
+      texture: "radial-gradient(circle at 1px 1px, rgba(36, 84, 53, 0.14) 0.7px, transparent 0.7px), radial-gradient(circle at 5px 5px, rgba(111, 78, 55, 0.12) 0.7px, transparent 0.7px)"
+    },
+    dark: {
+      panel: "#111913",
+      surface: "#162019",
+      surface2: "#1e2c22",
+      accent: "#8fd4a2",
+      text: "#e6f2e9",
+      border: "rgba(143, 212, 162, .20)",
+      gradient: "linear-gradient(180deg, #162019 0%, #111913 100%)",
+      texture: "radial-gradient(circle at 1px 1px, rgba(143, 212, 162, 0.16) 0.7px, transparent 0.7px), radial-gradient(circle at 5px 5px, rgba(217, 179, 140, 0.14) 0.7px, transparent 0.7px)"
+    }
+  },
+  vscode: {
+    light: {
+      panel: "#f8f8f8",
+      surface: "#ffffff",
+      surface2: "#f0f4f9",
+      accent: "#005fb8",
+      text: "#1f1f1f",
+      border: "#e4e4e7",
+      gradient: "linear-gradient(180deg, #f8f8f8 0%, #eef2f7 100%)",
+      texture: "none"
+    },
+    dark: {
+      panel: "#181818",
+      surface: "#1f1f1f",
+      surface2: "#252526",
+      accent: "#0078d4",
+      text: "#cccccc",
+      border: "#2f2f33",
+      gradient: "linear-gradient(180deg, #1f1f1f 0%, #181818 100%)",
+      texture: "none"
+    }
+  },
+  "github-copilot": {
+    light: {
+      panel: "#f6f8fa",
+      surface: "#ffffff",
+      surface2: "#eef2f7",
+      accent: "#6e40c9",
+      text: "#1f2328",
+      border: "#d0d7de",
+      gradient: "linear-gradient(180deg, #f6f8fa 0%, #eef1f8 100%)",
+      texture: "none"
+    },
+    dark: {
+      panel: "#0d1117",
+      surface: "#161b22",
+      surface2: "#21262d",
+      accent: "#8957e5",
+      text: "#e6edf3",
+      border: "#30363d",
+      gradient: "linear-gradient(180deg, rgba(137, 87, 229, 0.22) 0%, rgba(56, 139, 253, 0.1) 30%, #0d1117 70%)",
+      texture: "none"
+    }
+  }
+};
+
+function skinPreviewStyle(skinId, mode) {
+  const entry = SKIN_PREVIEW_TOKENS[skinId]?.[mode === "dark" ? "dark" : "light"];
+  if (!entry) return "";
+  return [
+    `--preview-panel:${entry.panel}`,
+    `--preview-surface:${entry.surface}`,
+    `--preview-surface-2:${entry.surface2}`,
+    `--preview-accent:${entry.accent}`,
+    `--preview-text:${entry.text}`,
+    `--preview-border:${entry.border}`,
+    `--preview-gradient:${entry.gradient}`,
+    `--preview-texture:${entry.texture}`
+  ].join(";");
+}
+
+// syncWindowAppearance 把"当前皮肤 + 自定义背景状态 → 窗口材质"经责任链确认后交给 Go 落盘。
+// 窗口透明/亚克力只能在建窗时设（Wails 无运行时开关），所以这一步只写设置；
+// 当启用自定义背景图/动图时，窗口回退 opaque 以确保正文清晰可读，清除背景后再恢复皮肤材质。
 async function syncWindowAppearance() {
   const skinId = themeController?.current()?.skin?.id || "";
-  const treatment = resolveWindowTreatment(skinId);
+  const hasWallpaper = Boolean(wallpaperController?.getState?.().hasWallpaper);
+  const treatment = hasWallpaper ? WINDOW_TREATMENT_OPAQUE : resolveWindowTreatment(skinId);
   const key = `${skinId}:${treatment}`;
   if (key === lastWindowAppearanceKey) return;
   try {
@@ -5529,12 +5708,25 @@ function renderThemePicker() {
   }
   const current = themeController.current();
   const currentSkin = current?.skin?.id || "";
-  const currentMode = current?.mode || "";
+  const currentMode = current?.mode || "light";
   if (skinHost) {
     skinHost.innerHTML = themeController.skins.map(skin => {
       const active = skin.id === currentSkin;
       const swatches = skin.swatches.map(color => `<i style="background:${escapeHtml(color)}"></i>`).join("");
+      const previewStyle = skinPreviewStyle(skin.id, currentMode);
       return `<button type="button" class="theme-card${active ? " is-active" : ""}" data-skin-id="${escapeHtml(skin.id)}" role="radio" aria-checked="${active ? "true" : "false"}" title="${escapeHtml(skin.description)}">
+      <div class="theme-preview" style="${escapeHtml(previewStyle)}" aria-hidden="true">
+        <span class="theme-preview-texture"></span>
+        <span class="theme-preview-sidebar">
+          <span class="theme-preview-line is-accent"></span>
+          <span class="theme-preview-line"></span>
+          <span class="theme-preview-line"></span>
+        </span>
+        <span class="theme-preview-main">
+          <span class="theme-preview-capsule"></span>
+          <span class="theme-preview-composer"></span>
+        </span>
+      </div>
       <span class="theme-swatches" aria-hidden="true">${swatches}</span>
       <span class="theme-name">${escapeHtml(skin.name)}${active ? '<span class="theme-current">当前</span>' : ""}</span>
       <span class="theme-desc">${escapeHtml(skin.description)}</span>
@@ -5552,6 +5744,86 @@ function renderThemePicker() {
   }
 }
 
+function isWallpaperVideo(config) {
+  const mime = String(config?.mimeType || "").toLowerCase();
+  const path = String(config?.assetPath || "").toLowerCase();
+  return mime.startsWith("video/") || /\.(webm|mp4)$/i.test(path);
+}
+
+function syncWallpaperStage(wpState) {
+  const stage = elements["wallpaper-stage"];
+  const img = elements["wallpaper-image"];
+  const video = elements["wallpaper-video"];
+  if (!stage || !img || !video || !wallpaperController) return;
+  if (!wpState?.hasWallpaper) {
+    stage.hidden = true;
+    img.hidden = true;
+    video.hidden = true;
+    wallpaperController.attachMediaElement(null);
+    return;
+  }
+  stage.hidden = false;
+  if (isWallpaperVideo(wpState.config)) {
+    img.hidden = true;
+    img.removeAttribute("src");
+    video.hidden = false;
+    wallpaperController.attachMediaElement(video);
+  } else {
+    video.hidden = true;
+    video.pause?.();
+    video.removeAttribute("src");
+    img.hidden = false;
+    wallpaperController.attachMediaElement(img);
+  }
+}
+
+function renderWallpaperWorkbench(wpState) {
+  const stateData = wpState || wallpaperController?.getState?.();
+  if (!stateData) return;
+  const cfg = stateData.config;
+  const clearBtn = elements["wallpaper-clear-btn"];
+  if (clearBtn) clearBtn.hidden = !stateData.hasWallpaper;
+
+  const statusEl = elements["wallpaper-status"];
+  if (statusEl) {
+    if (stateData.error) {
+      statusEl.textContent = stateData.error;
+    } else if (stateData.hasWallpaper) {
+      const label = cfg.name || "已启用自定义背景";
+      const suffix = stateData.reducedMotionFrozen
+        ? "（已按减少动态效果偏好冻结首帧）"
+        : (stateData.paused ? "（已暂停播放）" : (cfg.animated ? "（动态播放中）" : ""));
+      statusEl.textContent = `当前背景：${label}${suffix}`;
+    } else {
+      statusEl.textContent = "未启用自定义背景；启用后将按下方参数自动融合前景面板。";
+    }
+  }
+
+  const blurRange = elements["wallpaper-blur-range"];
+  const blurValue = elements["wallpaper-blur-value"];
+  if (blurRange) blurRange.value = String(cfg.blurPx);
+  if (blurValue) blurValue.textContent = `${Math.round(cfg.blurPx)}px`;
+
+  const scrimRange = elements["wallpaper-scrim-range"];
+  const scrimValue = elements["wallpaper-scrim-value"];
+  if (scrimRange) scrimRange.value = String(cfg.scrimAlpha);
+  if (scrimValue) scrimValue.textContent = `${Math.round(cfg.scrimAlpha * 100)}%`;
+
+  const panelRange = elements["wallpaper-panel-range"];
+  const panelValue = elements["wallpaper-panel-value"];
+  if (panelRange) panelRange.value = String(cfg.panelAlpha);
+  if (panelValue) panelValue.textContent = `${Math.round(cfg.panelAlpha * 100)}%`;
+
+  const fitGroup = elements["wallpaper-fit-group"];
+  if (fitGroup) {
+    for (const btn of fitGroup.querySelectorAll("[data-wallpaper-fit]")) {
+      const active = btn.dataset.wallpaperFit === cfg.fit;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-checked", active ? "true" : "false");
+    }
+  }
+}
+
 // 沙箱渲染块的换肤通道（embed-theme.js）。两处接线：
 //   · start()：在 document 上挂捕获阶段的 load 监听 —— 每枚 `.html-embed-frame`
 //     加载完就补发一次当前主题（新块第一眼就是对的，不会先按缺省深色画一帧）；
@@ -5562,6 +5834,17 @@ embedThemeRelay.start();
 
 async function initialiseTheme() {
   const manifest = await loadThemeManifest(window.fetch.bind(window));
+  if (!wallpaperController) {
+    wallpaperController = createWallpaperController({
+      document,
+      storage: themeStorage(),
+      onChange: nextState => {
+        syncWallpaperStage(nextState);
+        renderWallpaperWorkbench(nextState);
+        void syncWindowAppearance();
+      }
+    });
+  }
   themeController = createThemeController({
     document,
     storage: themeStorage(),
@@ -5581,6 +5864,9 @@ async function initialiseTheme() {
   // 启动时套回上次的皮肤与深浅：皮肤 <link> 与 <html data-theme> 都由控制器决定。
   themeController.apply();
   renderThemePicker();
+  const wpState = await wallpaperController.restore();
+  syncWallpaperStage(wpState);
+  renderWallpaperWorkbench(wpState);
 }
 
 elements["theme-picker"]?.addEventListener("click", event => {
@@ -5596,6 +5882,71 @@ elements["mode-picker"]?.addEventListener("click", event => {
   themeController.applyMode(card.dataset.modeId);
   renderThemePicker();
 });
+
+async function handleWallpaperFile(file) {
+  if (!file || !wallpaperController) return;
+  const result = await wallpaperController.setBlobWallpaper(file, { name: file.name });
+  if (!result.ok && result.error) showToast(result.error);
+}
+
+elements["wallpaper-workbench"]?.addEventListener("click", event => {
+  const actionBtn = event.target.closest("[data-wallpaper-action]");
+  if (actionBtn) {
+    const action = actionBtn.dataset.wallpaperAction;
+    if (action === "upload") {
+      elements["wallpaper-file-input"]?.click();
+    } else if (action === "clear" && wallpaperController) {
+      void wallpaperController.clearWallpaper();
+    }
+    return;
+  }
+  const fitBtn = event.target.closest("[data-wallpaper-fit]");
+  if (fitBtn && wallpaperController) {
+    wallpaperController.updateConfig({ fit: fitBtn.dataset.wallpaperFit });
+  }
+});
+
+elements["wallpaper-workbench"]?.addEventListener("input", event => {
+  const slider = event.target.closest("[data-wallpaper-slider]");
+  if (!slider || !wallpaperController) return;
+  const key = slider.dataset.wallpaperSlider;
+  if (!key) return;
+  wallpaperController.updateConfig({ [key]: Number(slider.value) });
+});
+
+elements["wallpaper-workbench"]?.addEventListener("change", event => {
+  if (event.target !== elements["wallpaper-file-input"]) return;
+  const input = event.target;
+  const file = input.files?.[0];
+  input.value = "";
+  if (file) void handleWallpaperFile(file);
+});
+
+elements["wallpaper-workbench"]?.addEventListener("dragover", event => {
+  const dropzone = event.target.closest(".wallpaper-dropzone");
+  if (!dropzone) return;
+  event.preventDefault();
+  dropzone.classList.add("is-drag-over");
+});
+
+elements["wallpaper-workbench"]?.addEventListener("dragleave", event => {
+  const dropzone = event.target.closest(".wallpaper-dropzone");
+  if (!dropzone || dropzone.contains(event.relatedTarget)) return;
+  dropzone.classList.remove("is-drag-over");
+});
+
+elements["wallpaper-workbench"]?.addEventListener("drop", event => {
+  const dropzone = event.target.closest(".wallpaper-dropzone");
+  if (!dropzone) return;
+  event.preventDefault();
+  dropzone.classList.remove("is-drag-over");
+  const file = event.dataTransfer?.files?.[0];
+  if (file) void handleWallpaperFile(file);
+});
+
+window.addEventListener("pagehide", () => {
+  wallpaperController?.destroy();
+}, { once: true });
 
 // 输入前缀（sigil）契约：与后端 application/core/completion.go 同一条表，前端
 // 只消费不发明。权威说明见 docs/gui/modules/shell-and-interactions.md。
@@ -6460,9 +6811,8 @@ elements["allow-desktop"]?.addEventListener("change", async event => {
 elements["diff-modal-close"]?.addEventListener("click", closeDiffModal);
 elements["settings-button"].addEventListener("click", openSettings);
 elements["settings-close"].addEventListener("click", closeSettings);
-elements["settings-nav"]?.addEventListener("click", event => {
-  const button = event.target?.closest?.("[data-settings-page]");
-  if (button?.dataset.settingsPage) setSettingsPage(button.dataset.settingsPage);
+elements["settings-account-add-btn"]?.addEventListener("click", () => {
+  void openAccountAdd();
 });
 elements["account-add-cancel"]?.addEventListener("click", closeAccountAdd);
 elements["account-add-cancel-footer"]?.addEventListener("click", closeAccountAdd);
@@ -6849,6 +7199,7 @@ document.addEventListener("keydown", event => {
     openCommandPalette("/");
   }
   if (event.key === "Escape") {
+    if (event.defaultPrevented) return;
     // 保存选择弹窗优先：Esc = 取消这次决定（不动作、不丢内容），不顺势往下关抽屉。
     if (pendingSaveChoice) {
       resolveSaveChoice("cancel");
@@ -6856,6 +7207,14 @@ document.addEventListener("keydown", event => {
     }
     if (!elements["account-add-modal"]?.classList.contains("hidden")) {
       closeAccountAdd();
+      return;
+    }
+    if (!elements["settings-modal"]?.classList.contains("hidden")) {
+      if (settingsViewController?.getState?.().isSearching) {
+        settingsViewController.clearSearch();
+        return;
+      }
+      closeSettings();
       return;
     }
     closeRuntime();
