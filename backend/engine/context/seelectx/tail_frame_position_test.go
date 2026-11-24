@@ -60,7 +60,6 @@ func TestTailFrameStaysAtRequestSuffix(t *testing.T) {
 	t1Task := storecontext.TaskFrame{TaskID: "task-1", Objective: "task 尾帧同类处理", Status: "active"}
 	doneTask := storecontext.TaskFrame{TaskID: "task-1", Objective: "task 尾帧同类处理", Status: "completed"}
 	donePlan := storecontext.PlanFrame{PlanID: "plan-1", Title: "收口 M1", Status: "completed"}
-	planLabel, taskLabel := "now using plan", "now using task"
 
 	// 生产形态：一轮多次工具迭代（历史只追加），跨轮历史继续变长；帧在同一轮内
 	// 还可能变（task 终态）——这恰是最容易让"现算现插"露馅的形状。
@@ -68,18 +67,19 @@ func TestTailFrameStaysAtRequestSuffix(t *testing.T) {
 		textMessage("user", "第 1 轮：先看装配顺序。"),
 	}
 	steps := []tailFrameStep{
-		{label: "t1.iter1", history: base, plan: t1Plan, task: t1Task, tailWant: []string{planLabel, taskLabel}},
+		{label: "t1.iter1", history: base, plan: t1Plan, task: t1Task, tailWant: []string{"<system-reminder>"}},
 		{label: "t1.iter2", history: append(cloneTailProbe(base),
 			textMessage("assistant", "先跑一次工具。"),
 			textMessage("tool", "工具结果：装配顺序已核对。"),
-		), plan: t1Plan, task: t1Task, tailWant: []string{planLabel, taskLabel}},
-		// 同一轮内 task 进入终态：尾部帧内容变了，位置不能变。
+		), plan: t1Plan, task: t1Task, tailWant: []string{"<system-reminder>"}},
+		// 同一轮内 task 进入终态：仅剩 active plan 仍在尾部，位置不能变。
 		{label: "t1.iter3", history: append(cloneTailProbe(base),
 			textMessage("assistant", "先跑一次工具。"),
 			textMessage("tool", "工具结果：装配顺序已核对。"),
 			textMessage("assistant", "任务收尾。"),
 			textMessage("tool", "工具结果：任务已完成。"),
-		), plan: t1Plan, task: doneTask, tailWant: []string{planLabel, taskLabel}},
+		), plan: t1Plan, task: doneTask, tailWant: []string{"<system-reminder>"}},
+		// 全部进入终态：零追加尾帧，最末消息即用户原话。
 		{label: "t2.iter1", history: append(cloneTailProbe(base),
 			textMessage("assistant", "先跑一次工具。"),
 			textMessage("tool", "工具结果：装配顺序已核对。"),
@@ -88,7 +88,7 @@ func TestTailFrameStaysAtRequestSuffix(t *testing.T) {
 			textMessage("assistant", "第 1 轮结束。"),
 			textMessage("tool", "工具结果：轮次归档完成。"),
 			textMessage("user", "第 2 轮：继续推进。"),
-		), plan: donePlan, task: doneTask, tailWant: []string{planLabel, taskLabel}},
+		), plan: donePlan, task: doneTask, tailWant: nil},
 	}
 
 	type sample struct {
@@ -185,11 +185,23 @@ func TestTailFrameSurvivesToolProtocolSanitize(t *testing.T) {
 		t.Fatalf("消息数 = %d，期望 2（孤儿 tool 行被剔除，尾部帧保留）", len(assembled.Messages))
 	}
 	last := assembled.Messages[len(assembled.Messages)-1]
-	if last.Content == nil || !strings.Contains(*last.Content, "now using task") {
-		t.Fatalf("最末格应当是尾部 task 帧，实际 %#v", last.Content)
+	if last.Content == nil || !strings.Contains(*last.Content, "<system-reminder>") || !strings.Contains(*last.Content, "task-1") {
+		t.Fatalf("最末格应当是 <system-reminder> 尾部 task 帧，实际 %#v", last.Content)
 	}
 	if strings.Contains(serializeTailProbe(assembled.Messages), "孤儿工具结果") {
 		t.Fatal("孤儿 tool 行没有被出口规整剔除：尾部帧与规整的先后关系变了")
+	}
+}
+
+func TestRenderTailBlocksSuppressesTerminalAndEmptyFrames(t *testing.T) {
+	for _, status := range []string{"", "completed", "failed", "cancelled", "closed"} {
+		snapshot := storecontext.PromptStackSnapshot{
+			PlanStack: []storecontext.PlanFrame{{PlanID: "plan-1", Title: "收口", Status: status}},
+			TaskStack: []storecontext.TaskFrame{{TaskID: "task-1", Objective: "测试", Status: status}},
+		}
+		if got := RenderTailBlocks(snapshot); len(got) != 0 {
+			t.Fatalf("status=%q 时 RenderTailBlocks 必须返回空，实际 %+v", status, got)
+		}
 	}
 }
 

@@ -218,12 +218,13 @@ func TestSceneScopeAssemblerInheritsStableContextBlocks(t *testing.T) {
 			t.Errorf("inherited request missing %q:\n%s", want, text)
 		}
 	}
-	// project 块必须位于节点 charter（# Role）之前：稳定前缀在前，动态
-	// 节点块在后，同一会话内前缀稳定可命中缓存。
+	// 静态系统章程（# Role）位于最前，接着是继承的 project 块，动态节点任务
+	// （# Subagent Task）位于 project 之后，同一批并行子代理前缀稳定可命中缓存。
 	projectAt := strings.Index(text, "## 项目模块语义")
 	roleAt := strings.Index(text, "# Role")
-	if projectAt < 0 || roleAt < 0 || projectAt > roleAt {
-		t.Errorf("project block must precede node charter (project=%d role=%d):\n%s", projectAt, roleAt, text)
+	taskAt := strings.Index(text, "# Subagent Task")
+	if roleAt < 0 || projectAt < 0 || taskAt < 0 || roleAt > projectAt || projectAt > taskAt {
+		t.Errorf("expected order # Role < project < # Subagent Task (role=%d project=%d task=%d):\n%s", roleAt, projectAt, taskAt, text)
 	}
 
 	// 未装配 project 提供者 → 不注入空块，请求仍正常。
@@ -234,6 +235,66 @@ func TestSceneScopeAssemblerInheritsStableContextBlocks(t *testing.T) {
 	}
 	if text := joinMessageContents(assembledNone.Messages); strings.Contains(text, "## 项目模块语义") {
 		t.Errorf("project block must be absent without provider:\n%s", text)
+	}
+}
+
+func TestParallelSubagentsShareIdenticalSystemBytes(t *testing.T) {
+	runtime := newTestRuntime(t)
+	defer runtime.Shutdown()
+	runtime.SetParentEvidenceProjection(ParentEvidenceProjection{
+		SessionID: "src-parallel", Goal: "audit repository", ConversationCount: 3,
+	})
+
+	left := seenode.NewAgentNode(codec.NodeSpec[seenode.SeelexNodeInput]{
+		ID:    "node-left",
+		Input: seenode.SeelexNodeInput{ID: "node-left", Input: "inspect auth flow", Kind: "agent"},
+	}, runtime.nodeDeps())
+	right := seenode.NewAgentNode(codec.NodeSpec[seenode.SeelexNodeInput]{
+		ID:    "node-right",
+		Input: seenode.SeelexNodeInput{ID: "node-right", Input: "inspect billing flow", Kind: "agent"},
+	}, runtime.nodeDeps())
+
+	assembleNode := func(node *seenode.AgentNode) (systemBytes string, userBytes string) {
+		ctx := seenode.WithSceneScope(context.Background(), node.Scope()())
+		ctx = seenode.WithNodePromptBlocks(ctx, node.Blocks()())
+		assembled, err := (seenode.ScopeAssembler{Coordinator: runtime.node}).Assemble(ctx, seelectx.AssemblyRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sysParts, userParts []string
+		for _, msg := range assembled.Messages {
+			if msg.Content == nil {
+				continue
+			}
+			switch msg.Role {
+			case "system":
+				sysParts = append(sysParts, *msg.Content)
+			case "user":
+				userParts = append(userParts, *msg.Content)
+			}
+		}
+		return strings.Join(sysParts, "\n---\n"), strings.Join(userParts, "\n---\n")
+	}
+
+	leftSys, leftUser := assembleNode(left)
+	rightSys, rightUser := assembleNode(right)
+
+	if leftSys == "" || !strings.Contains(leftSys, "# Role") {
+		t.Fatalf("subagent system charter must be in system role, got %q", leftSys)
+	}
+	if leftSys != rightSys {
+		t.Fatalf("parallel subagents must share identical system bytes:\nleft:\n%s\nright:\n%s", leftSys, rightSys)
+	}
+	for _, forbidden := range []string{"node-left", "node-right", "inspect auth flow", "inspect billing flow", "audit repository"} {
+		if strings.Contains(leftSys, forbidden) || strings.Contains(rightSys, forbidden) {
+			t.Fatalf("system bytes must not contain per-subagent dynamic value %q", forbidden)
+		}
+	}
+	if !strings.Contains(leftUser, "node-left") || !strings.Contains(leftUser, "inspect auth flow") || !strings.Contains(leftUser, "audit repository") {
+		t.Fatalf("left user message missing dynamic task fields:\n%s", leftUser)
+	}
+	if !strings.Contains(rightUser, "node-right") || !strings.Contains(rightUser, "inspect billing flow") {
+		t.Fatalf("right user message missing dynamic task fields:\n%s", rightUser)
 	}
 }
 

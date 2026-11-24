@@ -2,6 +2,7 @@ package assemble
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/RedHuang-0622/Seele/seelectx"
@@ -190,12 +191,21 @@ func (r *Runtime) relatedMemoryBlocks(ctx context.Context, query string) []seele
 	return r.relatedMemoryBlocksForContext(ctx, query)
 }
 
+type frozenMemory struct {
+	initialized bool
+	content     string
+}
+
 func (r *Runtime) relatedMemoryBlocksForContext(ctx context.Context, query string) []seelectx.PromptBlock {
 	if sessionID := runtimeSessionID(ctx); sessionID != "" {
 		r.contextEpochMu.RLock()
-		content := r.memoryEpochBySID[sessionID]
+		entry, ok := r.memoryEpochBySID[sessionID]
 		r.contextEpochMu.RUnlock()
-		if content != "" {
+		if ok && entry.initialized {
+			if entry.content == "" {
+				return nil
+			}
+			content := entry.content
 			return []seelectx.PromptBlock{{
 				Name: "memory",
 				Messages: []types.Message{{
@@ -239,12 +249,11 @@ func (r *Runtime) SetMemoryEpoch(sessionID, content string) {
 	}
 	r.contextEpochMu.Lock()
 	if r.memoryEpochBySID == nil {
-		r.memoryEpochBySID = make(map[string]string)
+		r.memoryEpochBySID = make(map[string]frozenMemory)
 	}
-	if content == "" {
-		delete(r.memoryEpochBySID, sessionID)
-	} else {
-		r.memoryEpochBySID[sessionID] = content
+	r.memoryEpochBySID[sessionID] = frozenMemory{
+		initialized: true,
+		content:     content,
 	}
 	r.contextEpochMu.Unlock()
 }
@@ -270,6 +279,15 @@ func (r *Runtime) seelexAssembler() seelectx.RequestAssembler {
 			return r.resolvePlaceholder(name)
 		}),
 	})
+}
+
+// QuickChat 构造共享账号 completer 的隔离单轮补全器（无工具、独立 history），
+// 供离线 Dream 记忆巩固等辅助流水线复用。
+func (r *Runtime) QuickChat() (seelectx.QuickChat, error) {
+	if r == nil {
+		return nil, errors.New("assemble: runtime is nil")
+	}
+	return seelectx.NewQuickChat(r.completer)
 }
 
 // seelexCompressor 构造压缩器：短历史快速路径 + QuickChat 结构化 checkpoint

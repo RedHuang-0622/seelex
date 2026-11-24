@@ -4,7 +4,8 @@ import (
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
-	"github.com/RedHuang-0622/seelex/contract/protocol"
+	model "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/kernel/context/prefixprobe"
 	task_context "github.com/RedHuang-0622/seelex/kernel/task"
 )
 
@@ -152,5 +153,75 @@ func TestContextUsageViewForProjectsRecord(t *testing.T) {
 	}
 	if view.Zones[len(view.Zones)-1].Kind != "board" || view.Zones[len(view.Zones)-1].Injected {
 		t.Fatalf("board 段 = %+v，want 末位且未注入", view.Zones[len(view.Zones)-1])
+	}
+}
+
+type usageCacheStubTasks struct {
+	usageStubTasks
+	compactedEpoch           uint64
+	actualPromptTokens       int
+	cachedInputTokens        int
+	cacheCreationInputTokens int
+	l1Stats                  task_context.ContextL1Stats
+}
+
+func (s usageCacheStubTasks) ContextUsageFactsFor(string) (uint64, int, bool) {
+	return s.compactedEpoch, s.actualPromptTokens, true
+}
+
+func (s usageCacheStubTasks) ContextCacheUsageFactsFor(string) (int, int, bool) {
+	return s.cachedInputTokens, s.cacheCreationInputTokens, true
+}
+
+func (s usageCacheStubTasks) RecordContextL1(string, task_context.ContextL1Snapshot) task_context.ContextL1Stats {
+	return s.l1Stats
+}
+
+func (s usageCacheStubTasks) ResumeContextL1(string, prefixprobe.Key, []model.TranscriptEvent, int, uint64) (task_context.ContextL1Snapshot, bool) {
+	return task_context.ContextL1Snapshot{}, false
+}
+
+func (s usageCacheStubTasks) ContextL1For(string) (task_context.ContextL1Snapshot, bool) {
+	return task_context.ContextL1Snapshot{}, true
+}
+
+func (s usageCacheStubTasks) ContextL1StatsFor(string) task_context.ContextL1Stats {
+	return s.l1Stats
+}
+
+func (s usageCacheStubTasks) ContextCacheViewFor(string) *dto.ContextCacheView {
+	return nil
+}
+
+func (s usageCacheStubTasks) TokenGeneration() uint64 { return 1 }
+
+func TestUsageViewComputesCacheHitRatio(t *testing.T) {
+	coordinator := &Coordinator{
+		tasks: usageCacheStubTasks{
+			compactedEpoch:           2,
+			actualPromptTokens:       1000,
+			cachedInputTokens:        750,
+			cacheCreationInputTokens: 100,
+			l1Stats: task_context.ContextL1Stats{
+				Last:        "miss",
+				LastChanged: []string{"tools_epoch"},
+			},
+		},
+	}
+	coordinator.recordContextUsage("s-cache", contextUsageRecord{
+		budget: task_context.ContextBudget{Window: 128000, Budget: 100000},
+	})
+	view := coordinator.ContextUsageViewFor("s-cache")
+	if view == nil {
+		t.Fatal("ContextUsageViewFor = nil")
+	}
+	if view.CachedInputTokens != 750 || view.CacheCreationInputTokens != 100 {
+		t.Fatalf("cache tokens = (%d, %d), want (750, 100)", view.CachedInputTokens, view.CacheCreationInputTokens)
+	}
+	if view.CacheHitRatio != 0.75 {
+		t.Fatalf("CacheHitRatio = %v, want 0.75", view.CacheHitRatio)
+	}
+	if len(view.PrefixMissFields) != 1 || view.PrefixMissFields[0] != "tools_epoch" {
+		t.Fatalf("PrefixMissFields = %v, want [tools_epoch]", view.PrefixMissFields)
 	}
 }

@@ -27,7 +27,7 @@ import (
 	"text/template"
 )
 
-//go:embed assets/system/*.md assets/effort/*.md assets/subagent/*.md
+//go:embed assets/system/*.md assets/effort/*.md assets/subagent/*.md assets/dream/*.md
 var files embed.FS
 
 // Entry 是提示词资产目录在外部目录里的入口文件（相对目录，用 / 分隔）：
@@ -102,6 +102,13 @@ type SubagentData struct {
 	Evidence        string
 }
 
+// DreamExtractData 是离线记忆巩固提示词模板的运行时事实。
+type DreamExtractData struct {
+	Scope        string
+	SessionCount int
+	Today        string
+}
+
 func SystemIdentity() string { return read("assets/system/identity.md") }
 
 func SystemInstructions() string { return read("assets/system/instructions.md") }
@@ -117,11 +124,27 @@ func SystemInstructions() string { return read("assets/system/instructions.md") 
 // 所以四个档位共用这一份，档位差异一律由运行时表达。
 func Effort() string { return read("assets/effort/system.md") }
 
-// SubagentCharter 渲染子代理章程（Claude Code 风格结构化提示词：
-// Role/Context/Task/Investigation/Constraints/Verification）。提示词正文
-// 在 assets/subagent/charter.md，Go 侧只提供运行时事实。
+// SubagentSystemCharter 返回静态通用的子代理系统章程（同批并行子代理逐字节相同，
+// 供 system 段共享前缀缓存）。
+func SubagentSystemCharter() string {
+	return read("assets/subagent/charter.md")
+}
+
+// SubagentTaskPrompt 渲染单子代理的动态任务负载（NodeID/Goal/预算/父证据），
+// 作为首条 user 消息发送。
+func SubagentTaskPrompt(data SubagentData) string {
+	return render("assets/subagent/task.md", data)
+}
+
+// SubagentCharter 渲染完整子代理章程（静态系统章程 + 动态任务负载）。
+// 提示词正文在 assets/subagent/{charter,task}.md，Go 侧只提供运行时事实。
 func SubagentCharter(data SubagentData) string {
-	return render("assets/subagent/charter.md", data)
+	return SubagentSystemCharter() + "\n\n" + SubagentTaskPrompt(data)
+}
+
+// DreamExtract 渲染离线记忆巩固的提取提示词（assets/dream/extract.md）。
+func DreamExtract(data DreamExtractData) string {
+	return render("assets/dream/extract.md", data)
 }
 
 // Validate loads every production prompt and executes each template once.
@@ -135,12 +158,20 @@ func Validate() error {
 		"assets/system/identity.md",
 		"assets/system/instructions.md",
 		"assets/effort/system.md",
+		"assets/subagent/charter.md",
 	} {
 		if _, err := readAsset(name); err != nil {
 			return err
 		}
 	}
-	if _, err := renderAsset("assets/subagent/charter.md", SubagentData{}); err != nil {
+	if _, err := renderAsset("assets/subagent/task.md", SubagentData{}); err != nil {
+		return err
+	}
+	if _, err := renderAsset("assets/dream/extract.md", DreamExtractData{
+		Scope:        "project",
+		SessionCount: 1,
+		Today:        "2026-01-01",
+	}); err != nil {
 		return err
 	}
 	return nil

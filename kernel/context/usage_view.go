@@ -1,6 +1,7 @@
 package context_runtime
 
 import (
+	"log"
 	"strings"
 	"time"
 
@@ -48,6 +49,11 @@ type usageFactsPort interface {
 	ContextUsageFactsFor(sessionID string) (compactedEpoch uint64, actualPromptTokens int, ok bool)
 }
 
+// cacheUsageFactsPort 是最近一次真实 usage 中缓存命中/写入 token 数的窄端口。
+type cacheUsageFactsPort interface {
+	ContextCacheUsageFactsFor(sessionID string) (cachedInputTokens, cacheCreationInputTokens int, ok bool)
+}
+
 // recordContextUsage 在装配点留存当轮用量快照（覆盖式；usageMu 只护这张
 // map，生命周期与 pushLocks 同口径——条目上限即会话数）。
 func (c *Coordinator) recordContextUsage(sessionID string, record contextUsageRecord) {
@@ -82,6 +88,23 @@ func (c *Coordinator) ContextUsageViewFor(sessionID string) *dto.ContextUsageVie
 	}
 	if port, ok := c.tasks.(usageFactsPort); ok {
 		view.CompactSeq, view.Actual, _ = port.ContextUsageFactsFor(sessionID)
+	}
+	if port, ok := c.tasks.(cacheUsageFactsPort); ok {
+		view.CachedInputTokens, view.CacheCreationInputTokens, _ = port.ContextCacheUsageFactsFor(sessionID)
+	}
+	if view.Actual > 0 && view.CachedInputTokens > 0 {
+		ratio := float64(view.CachedInputTokens) / float64(view.Actual)
+		if ratio > 1 {
+			ratio = 1
+		}
+		view.CacheHitRatio = ratio
+	}
+	if store := c.contextL1Store(); store != nil {
+		if stats := store.ContextL1StatsFor(sessionID); stats.Last != "hit" && len(stats.LastChanged) > 0 {
+			view.PrefixMissFields = append([]string(nil), stats.LastChanged...)
+			log.Printf("[context-cache] session=%s prefix_key_changed fields=%v hit_ratio=%.3f cached=%d actual=%d",
+				sessionID, view.PrefixMissFields, view.CacheHitRatio, view.CachedInputTokens, view.Actual)
+		}
 	}
 	view.Zones = buildContextUsageZones(record.zones, record.toolSchemaTokens, c.boardUsageZone(sessionID))
 	return view

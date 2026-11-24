@@ -262,3 +262,15 @@ func (coordinator *Coordinator) ContextUsageFactsFor(sessionID string) (compacte
 	state := runtime.taskExecution
 	return state.CompactedEpoch, state.TokenAudit.ActualPromptTokens, true
 }
+
+// ContextCacheUsageFactsFor 返回最近一次真实 usage 中的缓存命中与写入 token 数。
+func (coordinator *Coordinator) ContextCacheUsageFactsFor(sessionID string) (cachedInputTokens, cacheCreationInputTokens int, ok bool) {
+	coordinator.stateMu.Lock()
+	defer coordinator.stateMu.Unlock()
+	runtime := coordinator.sessionStateLocked(sessionID)
+	if runtime.taskExecution == nil {
+		return 0, 0, false
+	}
+	audit := runtime.taskExecution.TokenAudit
+	return audit.CachedInputTokens, audit.CacheCreationInputTokens, true
+}

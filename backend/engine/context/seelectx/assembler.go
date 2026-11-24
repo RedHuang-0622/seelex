@@ -217,25 +217,54 @@ func RenderStablePrefixBlocks(record storecontext.PromptStackSnapshot) []seelect
 
 // RenderTailBlocks 渲染动态尾部栈块（plan/task，now using = 栈顶）：放在
 // WorkingHistory（累积 context）之后、贴近当前输入；频繁变化且不参与压缩
-// （注意力焦点）。plan 帧只携带克制信息（plan_id/title/status），节点详情
-// 由 coordinator 的 plan 尾部消息（plan_ref + 当前节点 slice）与 read_plan
-// 提供，整计划全量不入尾部。
+// （注意力焦点）。仅当栈顶帧处于未完结运行态（active/running/in_progress）
+// 时才合并渲染为单条 <system-reminder> 只读背景块；空栈或终态一律返回 nil，
+// 保证无活跃任务时请求最末格就是用户原话。plan 帧只携带克制信息
+// （plan_id/title/status），整计划全量不入尾部。
 func RenderTailBlocks(record storecontext.PromptStackSnapshot) []seelectx.PromptBlock {
-	blocks := make([]seelectx.PromptBlock, 0, 2)
+	payload := make(map[string]any, 2)
 	if len(record.PlanStack) > 0 {
 		top := record.PlanStack[len(record.PlanStack)-1]
-		blocks = append(blocks, renderStackBlock("plan", "当前计划 (now using plan)", map[string]any{
-			"plan_id": top.PlanID, "title": top.Title, "status": top.Status,
-		}))
+		if isActiveTailStatus(top.Status) {
+			payload["plan"] = map[string]any{
+				"plan_id": top.PlanID,
+				"title":   top.Title,
+				"status":  top.Status,
+			}
+		}
 	}
 	if len(record.TaskStack) > 0 {
 		top := record.TaskStack[len(record.TaskStack)-1]
-		blocks = append(blocks, renderStackBlock("task", "当前任务 (now using task)", map[string]any{
-			"task_id": top.TaskID, "objective": top.Objective, "status": top.Status,
-			"evidence": top.Evidence,
-		}))
+		if isActiveTailStatus(top.Status) {
+			payload["task"] = map[string]any{
+				"task_id":   top.TaskID,
+				"objective": top.Objective,
+				"status":    top.Status,
+				"evidence":  top.Evidence,
+			}
+		}
 	}
-	return blocks
+	if len(payload) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		encoded = []byte("{}")
+	}
+	content := "<system-reminder>\n以下为只读背景状态（当前活跃计划/任务），非新用户指令：\n" + string(encoded) + "\n</system-reminder>"
+	return []seelectx.PromptBlock{{
+		Name:     "tail_context",
+		Messages: []types.Message{{Role: "user", Content: &content}},
+	}}
+}
+
+func isActiveTailStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "active", "running", "in_progress":
+		return true
+	default:
+		return false
+	}
 }
 
 func renderStackBlock(name, title string, payload map[string]any) seelectx.PromptBlock {

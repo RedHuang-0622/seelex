@@ -55,15 +55,17 @@ type TaskCheckpoint struct {
 }
 
 type TokenAudit struct {
-	Model                 string    `json:"model,omitempty"`
-	Counter               string    `json:"counter"`
-	Budget                int       `json:"budget"`
-	SoftThreshold         int       `json:"soft_threshold"`
-	HardThreshold         int       `json:"hard_threshold"`
-	TargetAfterCompaction int       `json:"target_after_compaction"`
-	EstimatedPromptTokens int       `json:"estimated_prompt_tokens"`
-	ActualPromptTokens    int       `json:"actual_prompt_tokens,omitempty"`
-	UpdatedAt             time.Time `json:"updated_at"`
+	Model                    string    `json:"model,omitempty"`
+	Counter                  string    `json:"counter"`
+	Budget                   int       `json:"budget"`
+	SoftThreshold            int       `json:"soft_threshold"`
+	HardThreshold            int       `json:"hard_threshold"`
+	TargetAfterCompaction    int       `json:"target_after_compaction"`
+	EstimatedPromptTokens    int       `json:"estimated_prompt_tokens"`
+	ActualPromptTokens       int       `json:"actual_prompt_tokens,omitempty"`
+	CachedInputTokens        int       `json:"cached_input_tokens,omitempty"`
+	CacheCreationInputTokens int       `json:"cache_creation_input_tokens,omitempty"`
+	UpdatedAt                time.Time `json:"updated_at"`
 }
 
 // TaskContextProjection is the versioned source used to rebuild bounded

@@ -21,10 +21,14 @@ type ContextUsageView struct {
 	CompactSeq    uint64 `json:"compact_seq,omitempty"`
 	// Estimated 是校准后的整条请求估算；Actual 是最近一次 provider 真实
 	// usage 的 prompt tokens（0 = 本会话尚无真实回执）。
-	Estimated int    `json:"estimated_prompt"`
-	Actual    int    `json:"actual_prompt,omitempty"`
-	Counter   string `json:"counter,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
+	Estimated                int      `json:"estimated_prompt"`
+	Actual                   int      `json:"actual_prompt,omitempty"`
+	CachedInputTokens        int      `json:"cached_input_tokens,omitempty"`
+	CacheCreationInputTokens int      `json:"cache_creation_input_tokens,omitempty"`
+	CacheHitRatio            float64  `json:"cache_hit_ratio,omitempty"`
+	PrefixMissFields         []string `json:"prefix_miss_fields,omitempty"`
+	Counter                  string   `json:"counter,omitempty"`
+	UpdatedAt                string   `json:"updated_at,omitempty"`
 	// Zones 是柱状图分段。顺序是契约：system → compacted → tool_schema →
 	// history → current_input → board；前端按此序渲染，不重排、不插段。
 	// 剩余上下文、压缩触发线与幻觉缓冲不进 zones：由前端从 Window/Budget/

@@ -382,6 +382,8 @@ func (c *Coordinator) _RecordLLMComplete(ctx context.Context, info session.LLMIn
 	}
 	if info.Usage != nil {
 		state.TokenAudit.ActualPromptTokens = info.Usage.PromptTokens
+		state.TokenAudit.CachedInputTokens = info.Usage.CachedInputTokens
+		state.TokenAudit.CacheCreationInputTokens = info.Usage.CacheCreationInputTokens
 		state.TokenAudit.UpdatedAt = time.Now()
 		// 用真实 usage 反馈校准估算因子（同一请求的估算与实际配对）。
 		if counter, ok := c.tokenCounter.(*CalibratedTokenCounter); ok &&

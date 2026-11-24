@@ -47,10 +47,10 @@ func TestNodeSkillBlocksInjected(t *testing.T) {
 	registry.Register(skill.Skill{Name: "readme-skill", Description: "generate README docs", Prompt: "## readme instructions\nwrite the docs"})
 	runtime.SetSkillRegistry(registry)
 
-	// registry 已装配、输入 "audit" 无激活匹配 → 章程 + 目录块 = 2 块。
+	// registry 已装配、输入 "audit" 无激活匹配 → 静态系统章程 + 动态任务块 + 目录块 = 3 块。
 	noBlocks := runtime.node.PromptBlocks(seenode.SeelexNodeInput{ID: "a", Input: "audit"})
-	if len(noBlocks) != 2 {
-		t.Fatalf("blocks = %d, want 2 (node-charter + skill catalog)", len(noBlocks))
+	if len(noBlocks) != 3 {
+		t.Fatalf("blocks = %d, want 3 (node-charter-system + node-charter + skill catalog)", len(noBlocks))
 	}
 
 	// 装配后：目录块含全部技能名；激活块含匹配技能的完整指令。
@@ -94,23 +94,40 @@ func TestNodeCharterBlock(t *testing.T) {
 	defer runtime.Shutdown()
 
 	blocks := runtime.node.PromptBlocks(seenode.SeelexNodeInput{ID: "inspect", Input: "audit"})
-	var found string
+	var sysCharter, userTask string
 	for _, b := range blocks {
-		if b.Name == "node-charter" && b.Messages[0].Content != nil {
-			found = *b.Messages[0].Content
+		if len(b.Messages) == 0 || b.Messages[0].Content == nil {
+			continue
+		}
+		switch b.Name {
+		case "node-charter-system":
+			if b.Messages[0].Role != "system" {
+				t.Fatalf("node-charter-system role = %q, want system", b.Messages[0].Role)
+			}
+			sysCharter = *b.Messages[0].Content
+		case "node-charter":
+			if b.Messages[0].Role != "user" {
+				t.Fatalf("node-charter role = %q, want user", b.Messages[0].Role)
+			}
+			userTask = *b.Messages[0].Content
 		}
 	}
-	if found == "" {
-		t.Fatal("node-charter block must be present")
+	if sysCharter == "" || userTask == "" {
+		t.Fatalf("both node-charter-system and node-charter must be present (sys=%d user=%d)", len(sysCharter), len(userTask))
 	}
 	for _, want := range []string{
 		"# Role", "# Context", "# Task", "# Investigation", "# Constraints", "# Verification",
-		"git add -A && git commit", "git rebase", "禁止 merge", "seelex/inspect",
+		"git add -A && git commit", "git rebase", "禁止 merge",
 		"单层派发边界", "fork_subagents", // 单层边界 → 不得再派
 		"不修改/新增任何测试文件",
 	} {
-		if !strings.Contains(found, want) {
-			t.Errorf("charter missing %q:\n%s", want, found)
+		if !strings.Contains(sysCharter, want) {
+			t.Errorf("system charter missing %q:\n%s", want, sysCharter)
+		}
+	}
+	for _, want := range []string{"# Subagent Task", "seelex/inspect", "audit"} {
+		if !strings.Contains(userTask, want) {
+			t.Errorf("user task block missing %q:\n%s", want, userTask)
 		}
 	}
 }

@@ -30,8 +30,8 @@ func TestGoalStackNotRenderedIntoContext(t *testing.T) {
 		SkillStack:   []store.SkillFrame{{SkillID: "skill-1", Name: "go"}},
 		CompactStack: []store.CompactFrame{{SegmentID: "compact-1", From: 0, To: 2, Summary: "先期摘要"}},
 	}
-	if got := blockNames(RenderStackBlocks(withStacks)); !reflect.DeepEqual(got, []string{"skill", "compact", "plan", "task"}) {
-		t.Fatalf("stack blocks must stay [skill compact plan task], got %v", got)
+	if got := blockNames(RenderStackBlocks(withStacks)); !reflect.DeepEqual(got, []string{"skill", "compact", "tail_context"}) {
+		t.Fatalf("stack blocks must stay [skill compact tail_context], got %v", got)
 	}
 	all := RenderStackBlocks(withStacks)
 	for _, block := range all {

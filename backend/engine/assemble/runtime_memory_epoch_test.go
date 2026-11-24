@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	taskcontext "github.com/RedHuang-0622/seelex/kernel/task"
+	storecontext "github.com/RedHuang-0622/seelex/store/context"
 )
 
 func TestMemoryEpochKeepsBytesIndependentOfQuery(t *testing.T) {
@@ -38,5 +39,60 @@ func TestFrozenToolCatalogIsReadBySessionContext(t *testing.T) {
 	got := runtime.VisibleTools(ctx)
 	if len(got) != 2 || got[0].Name != "read" || got[1].Name != "bash" {
 		t.Fatalf("frozen tool catalog not returned: %+v", got)
+	}
+}
+
+type stubMemoryEpochContextStore struct {
+	frames []storecontext.CompactFrame
+}
+
+func (s stubMemoryEpochContextStore) Load(context.Context) error { return nil }
+func (s stubMemoryEpochContextStore) PromptStackSnapshot() storecontext.PromptStackSnapshot {
+	return storecontext.PromptStackSnapshot{CompactStack: s.frames}
+}
+func (s stubMemoryEpochContextStore) CompactStackSnapshot() []storecontext.CompactFrame {
+	return s.frames
+}
+func (s stubMemoryEpochContextStore) PushCompact(storecontext.CompactFrame) error { return nil }
+func (s stubMemoryEpochContextStore) SystemPrompt() string                        { return "" }
+func (s stubMemoryEpochContextStore) GoalStackSnapshot() []storecontext.GoalFrame { return nil }
+func (s stubMemoryEpochContextStore) ReplaceGoalStack([]storecontext.GoalFrame) error {
+	return nil
+}
+func (s stubMemoryEpochContextStore) AppendGoalAudit(storecontext.GoalAuditEntry) error {
+	return nil
+}
+func (s stubMemoryEpochContextStore) GoalAuditSnapshot() []storecontext.GoalAuditEntry { return nil }
+
+func TestEmptyFrozenMemoryEpochNeverFallsBackToLiveQuery(t *testing.T) {
+	runtime := newTestRuntime(t)
+	defer runtime.Shutdown()
+
+	sessionID := runtime.MainSessionID()
+	if sessionID == "" {
+		sessionID = "session-empty-freeze"
+		if _, err := runtime.NewMainSessionWithID(sessionID, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime.AttachSessionContextStoreFor(sessionID, stubMemoryEpochContextStore{
+		frames: []storecontext.CompactFrame{{
+			SegmentID: "seg-1",
+			From:      1,
+			To:        4,
+			Summary:   "billing invoice reconciliation bug fix",
+		}},
+	})
+	if runtime.sessionContextStore() == nil {
+		t.Fatal("precondition failed: sessionContextStore is nil")
+	}
+	// Freeze memory epoch as empty (e.g. turn 1 had no match).
+	runtime.SetMemoryEpoch(sessionID, "")
+
+	ctx := taskcontext.WithSessionID(context.Background(), sessionID)
+	// Subsequent turn mentions "billing" which would match seg-1 if live query ran.
+	got := runtime.relatedMemoryBlocksForContext(ctx, "check billing invoice reconciliation")
+	if len(got) != 0 {
+		t.Fatalf("empty frozen memory epoch fell back to live query: %+v", got)
 	}
 }

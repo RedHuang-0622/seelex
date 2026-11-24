@@ -36,15 +36,15 @@ func TestInheritedTailFramesStayAfterWorkingHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertTailAtEnd(t, first.Messages, "plan-1", "task-1")
-	if got := contentAt(first.Messages, len(first.Messages)-3); !strings.Contains(got, "第一轮") {
+	assertSingleReminderTailAtEnd(t, first.Messages, "plan-1", "task-1")
+	if got := contentAt(first.Messages, len(first.Messages)-2); !strings.Contains(got, "第一轮") {
 		t.Fatalf("WorkingHistory 不在尾部帧之前：%q", got)
 	}
 	if len(history) != 1 {
 		t.Fatalf("装配改写了调用方 WorkingHistory：len=%d", len(history))
 	}
 
-	// 历史继续增长且 task/plan 帧变化：尾部帧仍占最后两格，前面的历史保持原序。
+	// 历史继续增长且 task/plan 帧转为终态：零追加尾帧，最末格就是用户原话，前面的历史保持原序。
 	history = append(history,
 		textMessage("assistant", "第一轮结论"),
 		textMessage("user", "第二轮"),
@@ -55,8 +55,10 @@ func TestInheritedTailFramesStayAfterWorkingHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertTailAtEnd(t, second.Messages, "plan-1", "task-1")
-	historyStart := len(second.Messages) - 2 - len(history)
+	historyStart := len(second.Messages) - len(history)
+	if historyStart < 0 {
+		t.Fatalf("装配消息不足：%d", len(second.Messages))
+	}
 	for index, want := range history {
 		if got := contentAt(second.Messages, historyStart+index); got != messageContent(want) {
 			t.Fatalf("历史 msg#%d 被尾部帧挤走：got=%q want=%q", index, got, messageContent(want))
@@ -64,16 +66,17 @@ func TestInheritedTailFramesStayAfterWorkingHistory(t *testing.T) {
 	}
 }
 
-func assertTailAtEnd(t *testing.T, messages []types.Message, planID, taskID string) {
+func assertSingleReminderTailAtEnd(t *testing.T, messages []types.Message, planID, taskID string) {
 	t.Helper()
-	if len(messages) < 2 {
+	if len(messages) < 1 {
 		t.Fatalf("装配消息不足：%d", len(messages))
 	}
-	if got := contentAt(messages, len(messages)-2); !strings.Contains(got, planID) {
-		t.Fatalf("倒数第二格不是 plan 尾部帧：%q", got)
+	got := contentAt(messages, len(messages)-1)
+	if !strings.Contains(got, "<system-reminder>") {
+		t.Fatalf("最后一格不是 <system-reminder> 尾部帧：%q", got)
 	}
-	if got := contentAt(messages, len(messages)-1); !strings.Contains(got, taskID) {
-		t.Fatalf("最后一格不是 task 尾部帧：%q", got)
+	if !strings.Contains(got, planID) || !strings.Contains(got, taskID) {
+		t.Fatalf("尾部帧未合并包含 planID=%q 与 taskID=%q：%q", planID, taskID, got)
 	}
 }
 

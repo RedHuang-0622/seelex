@@ -296,14 +296,23 @@ func (c *Coordinator) GoalSkillActive() bool {
 // 中断恢复说明（若有）以 system 紧跟章程注入：它是编排事实，不是模型发言，
 // 也不是用户输入（AT9），且只进本节点自己的上下文。
 func (c *Coordinator) PromptBlocks(input SeelexNodeInput) []seelectx.PromptBlock {
-	blocks := make([]seelectx.PromptBlock, 0, 4)
-	blocks = append(blocks, seelectx.PromptBlock{
-		Name: "node-charter",
-		Messages: []types.Message{{
-			Role:    "user",
-			Content: stringPtr(NodeSubagentCharter(input, c.Budget(input), c.ParentEvidence())),
-		}},
-	})
+	blocks := make([]seelectx.PromptBlock, 0, 5)
+	blocks = append(blocks,
+		seelectx.PromptBlock{
+			Name: "node-charter-system",
+			Messages: []types.Message{{
+				Role:    "system",
+				Content: stringPtr(NodeSubagentSystemCharter()),
+			}},
+		},
+		seelectx.PromptBlock{
+			Name: "node-charter",
+			Messages: []types.Message{{
+				Role:    "user",
+				Content: stringPtr(NodeSubagentTask(input, c.Budget(input), c.ParentEvidence())),
+			}},
+		},
+	)
 	if note := c.resumeNote(input.ID); note != "" {
 		blocks = append(blocks, seelectx.PromptBlock{
 			Name: "node-resume-note",
@@ -433,17 +442,19 @@ func (a ScopeAssembler) Assemble(ctx context.Context, request seelectx.AssemblyR
 		}
 	}
 	nodeBlocks := NodePromptBlocksFromContext(ctx)
-	// 装配顺序（前缀稳定优先）：system → 继承稳定块（project/skill/compact）
-	// → 会话其余块 → 节点块（charter/skills）→ memory → working history
-	// → 继承尾部块（plan/task）。
+	// 装配顺序（前缀稳定优先）：system（含静态 node-charter-system）→ 继承稳定块
+	// （project/skill/compact）→ 会话其余块 → 节点动态块（node-charter/skills）
+	// → memory → working history → 继承尾部块（plan/task）。
 	systemBlocks, rest := splitSystemBlocks(request.Blocks)
+	nodeSystemBlocks, nodeRest := splitNodeSystemBlocks(nodeBlocks)
 	merged := make([]seelectx.PromptBlock, 0, len(request.Blocks)+len(nodeBlocks)+3)
 	merged = append(merged, systemBlocks...)
+	merged = append(merged, nodeSystemBlocks...)
 	if a.Coordinator != nil {
 		merged = append(merged, a.Coordinator.inheritedBlocks()...)
 	}
 	merged = append(merged, rest...)
-	merged = append(merged, nodeBlocks...)
+	merged = append(merged, nodeRest...)
 	if a.Coordinator != nil && a.Coordinator.deps.RelatedMemory != nil {
 		if memory := a.Coordinator.deps.RelatedMemory(ctx, seelexctx.LastUserQuery(request.WorkingHistory)); len(memory) > 0 {
 			merged = append(merged, memory...)
@@ -470,6 +481,19 @@ func (a ScopeAssembler) Assemble(ctx context.Context, request seelectx.AssemblyR
 func splitSystemBlocks(blocks []seelectx.PromptBlock) (systemBlocks, rest []seelectx.PromptBlock) {
 	for _, block := range blocks {
 		if block.Name == "system" {
+			systemBlocks = append(systemBlocks, block)
+		} else {
+			rest = append(rest, block)
+		}
+	}
+	return systemBlocks, rest
+}
+
+// splitNodeSystemBlocks 把静态子代理系统章程（node-charter-system）拆到
+// system 段，使同批并行子代理的 system 前缀逐字节一致。
+func splitNodeSystemBlocks(blocks []seelectx.PromptBlock) (systemBlocks, rest []seelectx.PromptBlock) {
+	for _, block := range blocks {
+		if block.Name == "node-charter-system" {
 			systemBlocks = append(systemBlocks, block)
 		} else {
 			rest = append(rest, block)

@@ -108,7 +108,7 @@ type Runtime struct {
 	// contextEpochMu 保护会话冻结的 memory epoch 字节。memory 选择只在压缩
 	// 纪元滚动/首次装配发生一次，之后 assembler 只重放同一份正文。
 	contextEpochMu   sync.RWMutex
-	memoryEpochBySID map[string]string
+	memoryEpochBySID map[string]frozenMemory
 	toolCatalogBySID map[string][]Tool
 	toolEpochBySID   map[string]uint64
 	frozenToolsBySID map[string][]types.Tool

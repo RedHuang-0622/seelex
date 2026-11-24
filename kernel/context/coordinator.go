@@ -81,6 +81,11 @@ type Coordinator struct {
 	usageMu   sync.Mutex
 	lastUsage map[string]contextUsageRecord
 
+	// tailReminderMu 保护 lastTailReminders：记录每会话最近一次已发送的
+	// workTable / environment 文本，用于 C6 差分注入（未变化时不重复拼入）。
+	tailReminderMu    sync.Mutex
+	lastTailReminders map[string]tailReminderSnapshot
+
 	// boards 是 work board active 行集的只读注入口（board 粗估用；
 	// nil = 读面未装配，board 段诚实缺席）。
 	boards func(sessionID string) []model.BoardSnapshot
@@ -646,7 +651,8 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	if _, err := c.rejectOversizedToolResults(sessionID, task_context.DefaultToolResultLimit()); err != nil {
 		return "", err
 	}
-	// 工作打点表是当前输入前的动态只读块；环境块必须追加在用户输入之后。
+	// 工作打点表与环境块均为动态只读背景块，合并包裹在 <system-reminder>
+	// 中置于用户输入之前，保持用户真实原话始终位于该消息最末尾（近因焦点）。
 	// 两块都不落历史、不参与压缩，也都不进入稳定的 system 前缀。
 	workTable := c.workTable(sessionID)
 	environment := ""
@@ -655,7 +661,8 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	}
 	visibleTools := c.Deps.Runtime.VisibleTools(context.Background())
 	tools := c.frozenToolsFor(sessionID, visibleTools)
-	currentInput = composeRequestTail(currentInput, workTable, environment)
+	diffWork, diffEnv := c.diffTailBlocks(sessionID, workTable, environment)
+	currentInput = composeRequestTail(currentInput, diffWork, diffEnv)
 	budget := task_context.ContextBudgetFor(c.Deps.Runtime)
 	existing := c.sessionHistory(sessionID)
 	c.ViewMu.RLock()
@@ -1506,21 +1513,58 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	return currentInput, nil
 }
 
-// composeRequestTail 是动态请求尾块的唯一组装点：
-// 工作表格在前、用户输入居中、环境清单在后缀。环境不能放前面，因为项目环境配置
-// 会被用户高频修改；放在尾部只影响当前这一轮的可缓存后缀区。
-func composeRequestTail(currentInput, workTable, environment string) string {
-	parts := make([]string, 0, 3)
-	if strings.TrimSpace(workTable) != "" {
-		parts = append(parts, workTable)
+type tailReminderSnapshot struct {
+	workTable   string
+	environment string
+}
+
+// diffTailBlocks 对每会话的 workTable 与 environment 做差分过滤（C6）：
+// 与上次已发送文本逐字相同时省略，仅在内容真正变化时返回；sessionID 为空时
+// 不做跨会话缓存，原样透传。
+func (c *Coordinator) diffTailBlocks(sessionID, workTable, environment string) (string, string) {
+	if sessionID == "" {
+		return workTable, environment
 	}
-	if currentInput != "" {
-		parts = append(parts, currentInput)
+	c.tailReminderMu.Lock()
+	defer c.tailReminderMu.Unlock()
+	if c.lastTailReminders == nil {
+		c.lastTailReminders = make(map[string]tailReminderSnapshot)
+	}
+	prev := c.lastTailReminders[sessionID]
+	outWork := ""
+	if workTable != prev.workTable {
+		outWork = workTable
+		prev.workTable = workTable
+	}
+	outEnv := ""
+	if environment != prev.environment {
+		outEnv = environment
+		prev.environment = environment
+	}
+	c.lastTailReminders[sessionID] = prev
+	return outWork, outEnv
+}
+
+// composeRequestTail 是动态请求尾块的唯一组装点：
+// 当 workTable 或 environment 非空时，合并包裹在 <system-reminder>...</system-reminder>
+// 中置于前部，currentInput（用户真实原话）永远放在字符串最末尾（近因焦点）。
+// 两者均为空时原样返回 currentInput。
+func composeRequestTail(currentInput, workTable, environment string) string {
+	reminderParts := make([]string, 0, 2)
+	if strings.TrimSpace(workTable) != "" {
+		reminderParts = append(reminderParts, workTable)
 	}
 	if strings.TrimSpace(environment) != "" {
-		parts = append(parts, environment)
+		reminderParts = append(reminderParts, environment)
 	}
-	return strings.Join(parts, "\n\n")
+	if len(reminderParts) == 0 {
+		return currentInput
+	}
+	reminder := "<system-reminder>\n" + strings.Join(reminderParts, "\n\n") + "\n</system-reminder>"
+	if currentInput == "" {
+		return reminder
+	}
+	return reminder + "\n\n" + currentInput
 }
 
 // requestTailTokens 只计算当前输入与工具目录，不遍历历史。CountRequest 的固定
