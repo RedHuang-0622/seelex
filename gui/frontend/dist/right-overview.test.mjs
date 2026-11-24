@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   RIGHT_OVERVIEW_CSS,
+  computeRightOverviewMeta,
   renderRightCapsuleSummary,
   renderRightIslandSummary,
   selectRelevantTodos
@@ -51,8 +52,12 @@ test("selectRelevantTodos 最多返回 3 条并围绕进行中项取上下文", 
   assert.deepEqual(picked.map(t => t.id), ["t2", "t3", "t4"]);
 });
 
-test("renderRightIslandSummary 渲染 6 项缩略摘要且不含冗长图例表", () => {
-  const html = renderRightIslandSummary({
+test("renderRightIslandSummary 无活跃 Goal 时不渲染 GOAL，有活跃 Goal 时显示单行标题与紧凑上下文条", () => {
+  const idleHtml = renderRightIslandSummary({ snapshot: { runtime: {} } });
+  assert.ok(!idleHtml.includes("GOAL"));
+  assert.ok(!idleHtml.includes("暂无运行中目标"));
+
+  const payload = {
     snapshot: {
       runtime: {
         goal_governance: {
@@ -93,35 +98,25 @@ test("renderRightIslandSummary 渲染 6 项缩略摘要且不含冗长图例表"
       totalDeleted: 18,
       entries: [{ path: "a.js" }]
     }
-  });
+  };
 
-  // 1. Goal：只取第一行
+  const html = renderRightIslandSummary(payload);
   assert.ok(html.includes("重构右栏浮岛"));
   assert.ok(!html.includes("第二行不应出现在单行标题里"));
-
-  // 2. Subagent：1/2 活跃 + identicon SVG + 谁在做什么
-  assert.ok(html.includes("1/2 活跃"));
-  assert.ok(html.includes('class="identicon"'));
-  assert.ok(html.includes("前端: 实现胶囊组件"));
-
-  // 3. Changes
-  assert.ok(html.includes("3 文件"));
-  assert.ok(html.includes("+42"));
-  assert.ok(html.includes("-18"));
-
-  // 4. Background jobs (1 running from board.jobs + 1 running from work_table task = 2/3)
-  assert.ok(html.includes("2/3 运行中"));
-
-  // 5. Context usage bar：紧凑条，不含 8 行图例表
   assert.ok(html.includes("right-overview-usage-bar"));
   assert.ok(html.includes("35.0%"));
   assert.ok(!html.includes("context-usage-legend"));
+  assert.ok(!html.includes("SUBAGENT"), "重复项应整合进下方导航行");
 
-  // 6. Todo：最多 3 条 + 查看全部跳转 workbench:todo
-  const todoItems = html.match(/class="right-ov-todo-item/g) || [];
-  assert.equal(todoItems.length, 3);
-  assert.ok(html.includes('data-right-jump="workbench:todo"'));
-  assert.ok(html.includes("查看全部"));
+  const meta = computeRightOverviewMeta(payload);
+  assert.ok(meta.changesMetaHtml.includes("+42"));
+  assert.ok(meta.changesMetaHtml.includes("-18"));
+  assert.equal(meta.filesMetaHtml, "3 个文件");
+  assert.equal(meta.todoMetaHtml, "4");
+  assert.ok(meta.subagentMetaHtml.includes(">2<"));
+  assert.ok(meta.subagentMetaHtml.includes("right-ov-avatars-strip"));
+  assert.ok(meta.subagentMetaHtml.includes('class="identicon"'));
+  assert.equal(meta.jobsMetaHtml, "3");
 });
 
 test("renderRightIslandSummary 转义恶意文本防注入", () => {

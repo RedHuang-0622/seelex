@@ -46,7 +46,9 @@ test("右栏概览悬浮窗与三大子页分页完整接线（零 emoji）", as
     'data-right-jump="code:worktree"',
     'data-right-jump="code:gitlog"',
     'data-right-jump="terminal"',
-    'data-right-jump="workbench:work"',
+    'data-right-jump="workbench:todo"',
+    'data-right-jump="workbench:subagent"',
+    'data-right-jump="workbench:task"',
     'data-right-jump="workbench:pointers"'
   ]) {
     assert.ok(html.includes(jump), `概览快捷入口缺少 ${jump}`);

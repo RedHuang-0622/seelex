@@ -45,6 +45,9 @@ export const RIGHT_OVERVIEW_CSS = `
 
 .right-ov-avatars { display: inline-flex; align-items: center; gap: 3px; flex: none; }
 .right-ov-avatars svg.identicon { border-radius: 4px; flex: none; }
+.right-ov-subagent-meta { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.right-ov-avatars-strip { display: inline-flex; align-items: center; gap: 3px; max-width: 92px; overflow: hidden; flex: none; -webkit-mask-image: linear-gradient(90deg, #000 74%, transparent 100%); mask-image: linear-gradient(90deg, #000 74%, transparent 100%); }
+.right-ov-avatars-strip svg.identicon { border-radius: 4px; flex: none; }
 .right-ov-subagent-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 
 .right-overview-usage-bar { position: relative; height: 8px; border-radius: var(--r-sm); overflow: hidden; background: var(--surface); display: flex; border: 1px solid var(--border); }
@@ -215,12 +218,10 @@ export function selectRelevantTodos(todos) {
 
 function renderGoalSection(snapshot) {
   const title = activeGoalTitle(snapshot);
-  const body = title
-    ? `<div class="right-ov-line" title="${escapeHtml(title)}">${escapeHtml(title)}</div>`
-    : '<div class="right-ov-muted">暂无运行中目标</div>';
+  if (!title) return "";
   return `<button type="button" class="right-ov-card" data-right-jump="workbench:work">
-    <div class="right-ov-head"><span class="right-ov-kicker">GOAL</span><span class="right-ov-meta">${title ? "进行中" : "空闲"}</span></div>
-    ${body}
+    <div class="right-ov-head"><span class="right-ov-kicker">GOAL</span><span class="right-ov-meta">进行中</span></div>
+    <div class="right-ov-line" title="${escapeHtml(title)}">${escapeHtml(title)}</div>
   </button>`;
 }
 
@@ -317,22 +318,52 @@ function renderTodoSection(workRows) {
   </div>`;
 }
 
-// renderRightIslandSummary 渲染浮岛的 6 项缩略摘要（Goal / Subagent / Changes /
-// Background Jobs / Context Usage / Todo max 3）。
-export function renderRightIslandSummary(data = {}) {
-  const snapshot = data?.snapshot || {};
+function collectDeduplicatedWorkRows(data, snapshot) {
   const rawWorkTable = data?.workItems ?? snapshot?.runtime?.work_table;
   const seen = new Set();
-  const workRows = workTableView(rawWorkTable).filter(row => {
+  return workTableView(rawWorkTable).filter(row => {
     if (!row.id || seen.has(row.id)) return false;
     seen.add(row.id);
     return true;
   });
-  return `<div class="right-overview-summary">
-    ${renderGoalSection(snapshot)}
-    ${renderSubagentSection(snapshot, workRows)}
-    ${renderChangesAndJobsRow(data?.changes, snapshot, workRows)}
-    ${renderCompactContextBar(snapshot)}
-    ${renderTodoSection(workRows)}
-  </div>`;
+}
+
+// computeRightOverviewMeta 计算浮岛内联导航行的右侧摘要读数：
+//   - 变更：+n -n
+//   - 文件：x 个文件
+//   - Todo：n
+//   - 子代理：m + 头像横排（超出淡出省略）
+//   - 后台任务：l
+export function computeRightOverviewMeta(data = {}) {
+  const snapshot = data?.snapshot || {};
+  const workRows = collectDeduplicatedWorkRows(data, snapshot);
+  const { total, totalAdded, totalDeleted } = normalizeChangesSummary(data?.changes);
+  const todos = workRows.filter(row => row.kind === "todo");
+  const subagents = collectSubagents(snapshot, workRows);
+  const jobs = collectBackgroundJobs(snapshot, workRows);
+
+  const changesMetaHtml = (totalAdded > 0 || totalDeleted > 0)
+    ? `<span class="right-ov-plus">+${totalAdded}</span> <span class="right-ov-minus">-${totalDeleted}</span>`
+    : "";
+  const filesMetaHtml = total > 0 ? `${total} 个文件` : "";
+  const todoMetaHtml = String(todos.length);
+
+  const avatars = subagents.list.slice(0, 6)
+    .map(item => renderAvatar("agent", item.name || item.id, 16, { decorative: true }))
+    .join("");
+  const subagentMetaHtml = `<span class="right-ov-count">${subagents.totalCount}</span>${avatars ? `<span class="right-ov-avatars-strip" aria-hidden="true">${avatars}</span>` : ""}`;
+  const jobsMetaHtml = String(jobs.total);
+
+  return { changesMetaHtml, filesMetaHtml, todoMetaHtml, subagentMetaHtml, jobsMetaHtml };
+}
+
+// renderRightIslandSummary 渲染浮岛顶部摘要：仅展示活跃 Goal（没有就不显示）与紧凑上下文占比条；
+// 变更/文件/Todo/子代理/后台任务统一收口在下方导航行，消除重复。
+export function renderRightIslandSummary(data = {}) {
+  const snapshot = data?.snapshot || {};
+  const goalHtml = renderGoalSection(snapshot);
+  const contextHtml = renderCompactContextBar(snapshot);
+  const blocks = [goalHtml, contextHtml].filter(Boolean);
+  if (!blocks.length) return "";
+  return `<div class="right-overview-summary">${blocks.join("")}</div>`;
 }

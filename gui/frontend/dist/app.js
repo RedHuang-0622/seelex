@@ -61,7 +61,7 @@ import { renderAvatar } from "./identicon.js";
 import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
 import { renderContextUsageBar, CONTEXT_USAGE_CSS } from "./context-usage-bar.js";
-import { RIGHT_OVERVIEW_CSS, renderRightCapsuleSummary, renderRightIslandSummary } from "./right-overview.js";
+import { RIGHT_OVERVIEW_CSS, computeRightOverviewMeta, renderRightCapsuleSummary, renderRightIslandSummary } from "./right-overview.js";
 import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js";
 // 提交侧的装配（按会话插件）规整：**只 trim + 丢空项，不去重**（重复由后端显式拒绝）。
 import { escapePluginSourceText, pluginSourceBadge } from "./plugin-source.js";
@@ -327,7 +327,8 @@ showLeftPage(resolveInitialLeftPage(), false);
 
 // 右栏概览快捷跳转（变更 / 文件 / 终端 / 工作台）与工作台分页（全部 / 任务 / 指针）。
 function setWorkbenchSubpage(page) {
-  const target = page === "todo" ? "work" : (page || "all");
+  const isSectionJump = page === "todo" || page === "subagent" || page === "task";
+  const target = isSectionJump ? "work" : (page || "all");
   for (const btn of document.querySelectorAll("#workbench-pane-tabs [data-workbench-page]")) {
     const active = btn.dataset.workbenchPage === target;
     btn.classList.toggle("is-active", active);
@@ -338,9 +339,9 @@ function setWorkbenchSubpage(page) {
     const group = sec.dataset.wbGroup;
     sec.classList.toggle("is-wb-filtered", target !== "all" && group !== target);
   }
-  if (page === "todo") {
-    const todoTarget = panel?.querySelector?.('[data-workbench-section="todo"]') || elements["work-section"];
-    todoTarget?.scrollIntoView?.({ block: "nearest" });
+  if (isSectionJump) {
+    const sectionTarget = panel?.querySelector?.(`[data-workbench-section="${page}"]`) || elements["work-section"];
+    sectionTarget?.scrollIntoView?.({ block: "nearest" });
   }
 }
 // 右栏三态互斥（capsule 缩略胶囊 ↔ island 浮岛概览 ↔ docked 完全展开侧边栏）：
@@ -400,6 +401,16 @@ function renderRightOverview(snapshot = client?.current?.() || null) {
       sessionTitle: id => sessionTitleFromMemory(id)
     });
   }
+  const meta = computeRightOverviewMeta({ snapshot, changes });
+  const setMeta = (id, html) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = html;
+  };
+  setMeta("right-ov-changes-meta", meta.changesMetaHtml);
+  setMeta("right-ov-files-meta", meta.filesMetaHtml);
+  setMeta("right-ov-todo-meta", meta.todoMetaHtml);
+  setMeta("right-ov-subagent-meta", meta.subagentMetaHtml);
+  setMeta("right-ov-jobs-meta", meta.jobsMetaHtml);
 }
 
 function setRightMode(mode, persist = true) {
