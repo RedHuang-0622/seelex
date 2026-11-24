@@ -22,12 +22,12 @@ import { escapeHtml } from "./components.js";
 // 同色，词表改了颜色跟着变——那是"分段词表改了"的可视信号。
 
 const ZONE_COLORS = {
-  system: "#8b5cf6",
-  compacted: "#14b8a6",
-  tool_schema: "#f59e0b",
-  history: "#3b82f6",
-  current_input: "#22c55e",
-  board: "#ec4899",
+  system: "var(--text-mid)",
+  compacted: "var(--muted)",
+  tool_schema: "var(--status-running)",
+  history: "var(--status-info)",
+  current_input: "var(--status-done)",
+  board: "var(--faint)",
 };
 const ZONE_LABELS = {
   system: "系统提示词",
@@ -37,25 +37,25 @@ const ZONE_LABELS = {
   current_input: "draft 当轮",
   board: "board（粗估）",
 };
-const HARD_COLOR = "#ef4444";
+const HARD_COLOR = "var(--status-failed)";
 // 占比 ≥ 8% 的段才在段内直标文字（右栏窄，小段标了也放不下）。
 const INLINE_LABEL_SHARE = 0.08;
 
 export const CONTEXT_USAGE_CSS = `
 .context-usage-view { display: flex; flex-direction: column; gap: 8px; }
-.context-usage-head { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--text-muted, #6b7280); font-variant-numeric: tabular-nums; }
+.context-usage-head { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .context-usage-head strong { color: var(--text, inherit); font-weight: 500; }
-.context-usage-barwrap { position: relative; padding-top: 14px; }
-.context-usage-bar { display: flex; height: 22px; border-radius: 4px; overflow: hidden; background: var(--surface-muted, rgba(128,128,128,.14)); position: relative; }
+.context-usage-barwrap { position: relative; padding-top: 16px; }
+.context-usage-bar { display: flex; height: 22px; border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2); position: relative; }
 .context-usage-seg { min-width: 1px; position: relative; }
 .context-usage-seg.is-hatched { background-image: repeating-linear-gradient(45deg, transparent 0 3px, rgba(128,128,128,.28) 3px 5px); }
-.context-usage-seg-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 10px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.35); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
-.context-usage-hardline { position: absolute; top: 14px; bottom: 0; width: 2px; background: ${HARD_COLOR}; }
-.context-usage-hardlabel { position: absolute; top: 0; transform: translateX(-50%); font-size: 10px; color: ${HARD_COLOR}; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.context-usage-lines { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11px; color: var(--text-muted, #6b7280); font-variant-numeric: tabular-nums; }
+.context-usage-seg-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.35); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+.context-usage-hardline { position: absolute; top: 16px; bottom: 0; width: 2px; background: ${HARD_COLOR}; }
+.context-usage-hardlabel { position: absolute; top: 0; transform: translateX(-50%); font-size: 12px; color: ${HARD_COLOR}; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.context-usage-lines { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .context-usage-legend { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
-.context-usage-legend th { text-align: left; font-weight: 400; color: var(--text-muted, #6b7280); font-size: 11px; padding: 2px 6px; border-bottom: 1px solid var(--border, #2a2f3a); }
-.context-usage-legend td { padding: 2px 6px; border-bottom: 1px solid var(--border, #2a2f3a); }
+.context-usage-legend th { text-align: left; font-weight: 400; color: var(--muted); font-size: 12px; padding: 2px 6px; border-bottom: 1px solid var(--border); }
+.context-usage-legend td { padding: 2px 6px; border-bottom: 1px solid var(--border); }
 .context-usage-legend .num { text-align: right; }
 .context-usage-swatch { display: inline-block; width: 12px; height: 9px; border-radius: 2px; vertical-align: -1px; }
 .context-usage-swatch.is-hatched { background-image: repeating-linear-gradient(45deg, transparent 0 3px, rgba(128,128,128,.4) 3px 5px); }

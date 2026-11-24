@@ -15,20 +15,19 @@ import { escapeHtml, icon } from "./components.js";
 //
 // 颜色：成功/失败两格固定（绿/红），原因按词表序取色（同一原因每次同色）。
 
-const SUCCESS_COLOR = "#10b981";
-const FAILURE_COLOR = "#ef4444";
-// 原因配色按**词表序**（与契约 dto.ToolReason* 的顺序一致）：同一原因每次同色，
-// 图例顺序也稳定。顺序变了颜色跟着变，但那是"词表改了"的可视信号。
+const SUCCESS_COLOR = "var(--status-done)";
+const FAILURE_COLOR = "var(--status-failed)";
+// 原因配色收敛为低饱和中性灰阶 + ≤3 语义点缀：同一原因每次同色。
 const REASON_COLORS = {
-  permission: "#f59e0b",
-  timeout: "#3b82f6",
-  refused: "#8b5cf6",
-  "not-found": "#0ea5e9",
-  "invalid-args": "#ec4899",
-  conflict: "#f97316",
-  transport: "#14b8a6",
-  "command-failed": "#64748b",
-  other: "#94a3b8",
+  permission: "var(--status-running)",
+  timeout: "var(--status-info)",
+  refused: "var(--role-1)",
+  "not-found": "var(--role-0)",
+  "invalid-args": "var(--role-2)",
+  conflict: "var(--role-3)",
+  transport: "var(--role-4)",
+  "command-failed": "var(--text-mid)",
+  other: "var(--faint)",
 };
 const REASON_LABELS = {
   permission: "权限",
@@ -50,19 +49,19 @@ const MIN_BAR_WIDTH = 10;
 
 export const TOOL_RECORD_CSS = `
 .tool-record-view { display: flex; flex-direction: column; gap: 10px; }
-.tool-record-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-muted, #6b7280); }
+.tool-record-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
 .tool-record-toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.tool-record-ledger-error { font-size: 12px; color: #ef4444; }
+.tool-record-ledger-error { font-size: 12px; color: var(--status-failed); }
 .tool-record-chart { overflow-x: auto; }
 .tool-record-bar { cursor: pointer; }
-.tool-record-bar:focus { outline: 2px solid var(--accent, #3b82f6); outline-offset: 1px; }
-.tool-record-bar.is-selected rect { stroke: var(--accent, #3b82f6); stroke-width: 2; }
-.tool-record-axis { font-size: 10px; fill: var(--text-muted, #6b7280); }
-.tool-record-value { font-size: 10px; fill: var(--text-muted, #6b7280); }
-.tool-record-reasons { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; border-top: 1px solid var(--border, #2a2f3a); padding-top: 8px; }
+.tool-record-bar:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tool-record-bar.is-selected rect { stroke: var(--accent); stroke-width: 2; }
+.tool-record-axis { font-size: 12px; fill: var(--muted); }
+.tool-record-value { font-size: 12px; fill: var(--muted); }
+.tool-record-reasons { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 8px; }
 .tool-record-reason-row { display: grid; grid-template-columns: 10px 1fr auto auto; gap: 8px; align-items: center; font-size: 12px; }
 .tool-record-swatch { width: 10px; height: 10px; border-radius: 2px; }
-.tool-record-share { font-variant-numeric: tabular-nums; color: var(--text-muted, #6b7280); text-align: right; min-width: 42px; }
+.tool-record-share { font-variant-numeric: tabular-nums; color: var(--muted); text-align: right; min-width: 42px; }
 .tool-record-count { font-variant-numeric: tabular-nums; text-align: right; }
 `;
 

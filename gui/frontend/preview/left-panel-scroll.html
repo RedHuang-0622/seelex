@@ -8,32 +8,30 @@
   <link rel="stylesheet" href="../dist/vendor/pico.min.css">
   <link rel="stylesheet" href="../dist/styles.css">
   <style>
-    /* ── 仅预览页自用的外壳：说明条 + 诊断面板，不参与左栏滚动链 ── */
+    /* ── 仅预览页自用的外壳：说明条 + 诊断面板放在空置中栏，不遮挡左栏 ── */
     .preview-banner {
-      position: fixed; left: 12px; bottom: 12px; z-index: 90;
       display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
-      max-width: calc(100vw - 24px); padding: 8px 10px;
+      padding: 10px 12px;
       border: 1px solid var(--border-strong); border-radius: var(--r-lg);
-      background: var(--surface-opaque, #fff); box-shadow: var(--shadow);
-      font: 11px var(--font-mono); color: var(--text-mid);
+      background: var(--surface);
+      font: 12px var(--font-mono); color: var(--text-mid);
     }
-    .preview-banner button { padding: 3px 8px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface-2); color: var(--text); font: 11px var(--font-mono); cursor: pointer; }
+    .preview-banner button { padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface-2); color: var(--text); font: 12px var(--font-mono); cursor: pointer; }
     .preview-banner button:hover { color: var(--text-bright); border-color: var(--accent); }
     #diag {
-      position: fixed; top: 60px; left: 12px; z-index: 91;
-      min-width: 300px; padding: 8px 10px;
+      width: min(560px, 100%); padding: 10px 12px;
       border: 1px solid var(--border-strong); border-radius: var(--r-lg);
-      background: var(--surface-opaque, #fff); box-shadow: var(--shadow);
-      font: 10px/1.5 var(--font-mono); color: var(--text-mid);
+      background: var(--surface);
+      font: 12px/1.5 var(--font-mono); color: var(--text-mid);
     }
-    #diag h4 { margin: 0 0 5px; font: 700 10px var(--font-mono); color: var(--text-bright); letter-spacing: .04em; }
+    #diag h4 { margin: 0 0 6px; font: 700 12px var(--font-mono); color: var(--text-bright); letter-spacing: .04em; }
     #diag table { border-collapse: collapse; }
-    #diag td { padding: 1px 6px 1px 0; white-space: nowrap; vertical-align: top; }
+    #diag td { padding: 2px 8px 2px 0; white-space: nowrap; vertical-align: top; }
     #diag .yes { color: var(--status-done); font-weight: 700; }
     #diag .no { color: var(--faint); }
-    #wheel-log { margin: 6px 0 0; padding: 5px 6px; max-height: 116px; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--code-bg, #f6f6f6); color: var(--text-soft); }
+    #wheel-log { margin: 6px 0 0; padding: 6px 8px; max-height: 160px; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--code-bg, #f6f6f6); color: var(--text-soft); }
     #wheel-log div { white-space: nowrap; }
-    .ws-stub { display: grid; place-content: center; color: var(--muted); font: 12px var(--font-mono); }
+    .ws-stub { display: grid; place-content: center; gap: 14px; padding: 24px; color: var(--muted); font: 12px var(--font-mono); overflow: auto; }
   </style>
 </head>
 <body>
@@ -67,25 +65,24 @@
     </aside>
 
     <div id="left-divider" class="panel-divider" role="separator" aria-orientation="vertical"></div>
-    <section class="workspace ws-stub">中栏（占位）：左栏的滚动链与它无关</section>
+    <section class="workspace ws-stub">
+      <div id="diag">
+        <h4>左栏滚动链实测（真实 styles.css）</h4>
+        <table id="diag-table"></table>
+        <div id="wheel-log"></div>
+      </div>
+      <div class="preview-banner">
+        <span>项目数：</span>
+        <button data-groups="5">5（贴合现场）</button>
+        <button data-groups="8">8（撑爆面板）</button>
+        <button data-groups="2">2（不溢出）</button>
+        <button id="collapse-all">全部折叠</button>
+        <button id="expand-all">全部展开</button>
+        <button id="toggle-legacy">看「修复前」（抽屉被压扁）</button>
+      </div>
+    </section>
     <div id="right-divider" class="panel-divider" role="separator" aria-orientation="vertical"></div>
     <aside class="right-panel panel ws-stub">右栏（占位）</aside>
-  </div>
-
-  <div id="diag">
-    <h4>左栏滚动链实测（真实 styles.css）</h4>
-    <table id="diag-table"></table>
-    <div id="wheel-log"></div>
-  </div>
-
-  <div class="preview-banner">
-    <span>项目数：</span>
-    <button data-groups="5">5（贴合现场）</button>
-    <button data-groups="8">8（撑爆面板）</button>
-    <button data-groups="2">2（不溢出）</button>
-    <button id="collapse-all">全部折叠</button>
-    <button id="expand-all">全部展开</button>
-    <button id="toggle-legacy">看「修复前」（抽屉被压扁）</button>
   </div>
 
   <script>

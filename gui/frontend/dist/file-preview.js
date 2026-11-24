@@ -612,6 +612,7 @@ export function createFilePreviewController({
     if (!toolbar) return;
     toolbar.innerHTML = "";
     if (record.edit) {
+      toolbar.classList.remove("is-readonly");
       const status = document.createElement("span");
       status.className = "file-preview-edit-status";
       record.edit.status = status;
@@ -623,10 +624,12 @@ export function createFilePreviewController({
       return;
     }
     if (record.baseline && record.loaded) {
+      toolbar.classList.add("is-readonly");
       toolbar.appendChild(actionButton("编辑", "编辑并保存这个文件（Ctrl+S 保存）", () => beginEdit(record.path)));
       toolbar.hidden = false;
       return;
     }
+    toolbar.classList.remove("is-readonly");
     toolbar.hidden = true;
   }
 

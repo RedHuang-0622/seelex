@@ -2077,8 +2077,12 @@ func TestEmbeddedFrontendExists(t *testing.T) {
 		!strings.Contains(string(index), "modal-resize-handle") {
 		t.Fatal("node detail modal must be user-resizable (data-resizable + resize handle)")
 	}
-	if !strings.Contains(string(index), "overflow-wrap: anywhere") || !strings.Contains(string(index), "resize: vertical") {
-		t.Fatal("detail modal content must auto-fit the host width and expose a vertical resize grip")
+	stylesCSS, err := embeddedFrontend.ReadFile("frontend/dist/styles.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stylesCSS), "overflow-wrap: anywhere") {
+		t.Fatal("detail modal content must auto-fit the host width")
 	}
 	if !strings.Contains(string(index), `data-icon="command"`) || !strings.Contains(string(index), `data-icon="send"`) {
 		t.Fatal("primary GUI actions must use icon controls")
@@ -2859,7 +2863,7 @@ func TestEmbeddedQueueSingleLineRows(t *testing.T) {
 	for _, want := range []string{
 		"display: flex;\n  align-items: center;\n  gap: 8px;\n  margin: 0;\n  min-height: 32px;\n  padding: 4px 6px 4px 9px;\n  border: 1px solid var(--border-strong);\n  border-radius: var(--r-lg);\n  background: var(--surface);\n  box-shadow: none;",
 		".queued-message-text { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--muted); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }",
-		".queued-message-flag { flex: none; color: var(--status-info); font: 700 10px var(--font-mono); letter-spacing: .06em; }",
+		".queued-message-flag { flex: none; color: var(--status-info); font: 700 12px var(--font-mono); letter-spacing: .06em; }",
 	} {
 		if !strings.Contains(source, want) {
 			t.Fatalf("排队条必须是单行（一行放下箭头/正文/动作），缺少规则：%s", want)

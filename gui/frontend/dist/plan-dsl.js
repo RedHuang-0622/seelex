@@ -718,24 +718,20 @@ export function renderNodeDetail(node) {
     "暂无节点打点；子代理运行或任务清单勾选后会显示在这里。"
   );
   return `<div class="node-detail" data-node-detail>
-    <div class="node-detail-head">
-      <h2 class="node-detail-title">${escapeHTML(node.label || node.id || "节点详情")}</h2>
-      <span class="plan-status is-${status}">${escapeHTML(statusLabel(node.status))}</span>
-      <span class="plan-mode is-${statusToken(node.mode)}">${escapeHTML(modeLabel(node.mode))}</span>
+    <div class="node-detail-bar">
+      <div class="node-detail-head">
+        <h2 class="node-detail-title">${escapeHTML(node.label || node.id || "节点详情")}</h2>
+        <span class="plan-status is-${status}">${escapeHTML(statusLabel(node.status))}</span>
+        <span class="plan-mode is-${statusToken(node.mode)}">${escapeHTML(modeLabel(node.mode))}</span>
+      </div>
+      <div class="node-detail-tabs">
+        <button class="node-tab is-active" data-node-tab="conversation" type="button">会话记录</button>
+        <button class="node-tab" data-node-tab="context" type="button">上下文</button>
+        <button class="node-tab" data-node-tab="instrumentation" type="button">功能打点</button>
+      </div>
     </div>
-    <dl class="node-detail-meta">
-      <div><dt>ID</dt><dd>${escapeHTML(node.id || "—")}</dd></div>
-      <div><dt>Kind</dt><dd>${escapeHTML(node.kind || "auto")}</dd></div>
-      <div><dt>耗时</dt><dd>${escapeHTML(node.elapsed || "—")}</dd></div>
-      <div><dt>事件</dt><dd>${node.events ? node.events.length : 0}</dd></div>
-    </dl>
     <div class="node-detail-error" data-node-detail-error${node.error ? "" : " hidden"}>
       ${node.error ? renderDetailErrorText(node.error) : ""}
-    </div>
-    <div class="node-detail-tabs">
-      <button class="node-tab is-active" data-node-tab="conversation" type="button">会话记录</button>
-      <button class="node-tab" data-node-tab="context" type="button">上下文</button>
-      <button class="node-tab" data-node-tab="instrumentation" type="button">功能打点</button>
     </div>
     <div class="node-tab-panel is-active" data-node-panel="conversation">
       <div class="node-conversation" data-node-conversation>
@@ -743,6 +739,12 @@ export function renderNodeDetail(node) {
       </div>
     </div>
     <div class="node-tab-panel" data-node-panel="context">
+      <dl class="node-detail-meta">
+        <div><dt>ID</dt><dd>${escapeHTML(node.id || "—")}</dd></div>
+        <div><dt>类型</dt><dd>${escapeHTML(node.kind || "auto")}</dd></div>
+        <div><dt>耗时</dt><dd>${escapeHTML(node.elapsed || "—")}</dd></div>
+        <div><dt>事件</dt><dd>${node.events ? node.events.length : 0}</dd></div>
+      </dl>
       <div class="node-context" data-node-context>
         <div class="node-timeline-empty">加载上下文快照…</div>
       </div>
@@ -957,8 +959,7 @@ export function renderNodeContext(context) {
       ${Array.isArray(value)
         ? `<ul class="node-context-list">${value.map(entry => `<li title="${escapeHTML(entry)}">${escapeHTML(entry)}</li>`).join("")}</ul>`
         : `<p class="node-context-text">${escapeHTML(value)}</p>`}
-    </section>`).join("") || '<div class="node-timeline-empty">上下文快照为空</div>'}
-  </div>`;
+    </section>`).join("") || '<div class="node-timeline-empty">上下文快照为空</div>'}`;
 }
 
 function formatNumber(value) {
@@ -970,8 +971,14 @@ export function bindNodeDetailTabs(root) {
   root.querySelectorAll("[data-node-tab]").forEach(button => {
     button.addEventListener("click", () => {
       root.querySelectorAll("[data-node-tab]").forEach(b => b.classList.toggle("is-active", b === button));
-      root.querySelectorAll("[data-node-panel]").forEach(panel =>
-        panel.classList.toggle("is-active", panel.dataset.nodePanel === button.dataset.nodeTab));
+      root.querySelectorAll("[data-node-panel]").forEach(panel => {
+        const active = panel.dataset.nodePanel === button.dataset.nodeTab;
+        panel.classList.toggle("is-active", active);
+        if (active) {
+          panel.dataset.motionPurpose = "continuity";
+          panel.dataset.motionTrigger = "click";
+        }
+      });
     });
   });
 }

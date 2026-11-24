@@ -23,23 +23,23 @@ import { balanceReadingText } from "./account-admin.js";
 export const ENDPOINT_QUOTA_CSS = `
 .endpoint-quota-view { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 8px; }
 .endpoint-quota-empty { font-size: 12px; line-height: 1.5; }
-.endpoint-quota-card { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border, #d0d7de); background: var(--surface-2, transparent); }
+.endpoint-quota-card { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
 .endpoint-quota-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; }
-.endpoint-quota-name { font-weight: 650; color: var(--text-strong, #1f2328); }
-.endpoint-quota-role { font-size: 11px; color: var(--faint, #6b7280); }
+.endpoint-quota-name { font-weight: 650; color: var(--text-strong); }
+.endpoint-quota-role { font-size: 12px; color: var(--faint); }
 .endpoint-quota-row { display: grid; grid-template-columns: 68px minmax(0, 1fr) auto; align-items: baseline; gap: 8px; font-size: 12px; }
-.endpoint-quota-label { color: var(--faint, #6b7280); }
-.endpoint-quota-value { color: var(--text-strong, #1f2328); overflow-wrap: anywhere; }
-.endpoint-quota-value.is-unwired { color: var(--faint, #6b7280); font-style: italic; }
-.endpoint-quota-state { font-size: 10px; letter-spacing: .04em; padding: 1px 5px; border: 1px solid currentColor; color: var(--faint, #6b7280); }
-.endpoint-quota-state.is-wired { color: var(--ok, #10b981); }
-.endpoint-quota-note { font-size: 11px; color: var(--faint, #6b7280); line-height: 1.45; }
+.endpoint-quota-label { color: var(--faint); }
+.endpoint-quota-value { color: var(--text-strong); overflow-wrap: anywhere; }
+.endpoint-quota-value.is-unwired { color: var(--faint); font-style: italic; }
+.endpoint-quota-state { font-size: 12px; letter-spacing: .04em; padding: 1px 6px; border: 1px solid currentColor; border-radius: var(--r-sm); color: var(--faint); }
+.endpoint-quota-state.is-wired { color: var(--status-done); }
+.endpoint-quota-note { font-size: 12px; color: var(--faint); line-height: 1.45; }
 .endpoint-quota-actions { display: flex; align-items: center; gap: 14px; }
 .endpoint-quota-unwired { display: flex; flex-direction: column; gap: 5px; }
-.endpoint-quota-unwired-title { font-size: 12px; font-weight: 650; color: var(--text-strong, #1f2328); }
-.endpoint-quota-facet { font-size: 11px; color: var(--faint, #6b7280); line-height: 1.45; }
-.endpoint-quota-facet strong { color: var(--text-strong, #1f2328); font-weight: 600; }
-.endpoint-quota-foot { font-size: 11px; color: var(--faint, #6b7280); line-height: 1.45; }
+.endpoint-quota-unwired-title { font-size: 12px; font-weight: 650; color: var(--text-strong); }
+.endpoint-quota-facet { font-size: 12px; color: var(--faint); line-height: 1.45; }
+.endpoint-quota-facet strong { color: var(--text-strong); font-weight: 600; }
+.endpoint-quota-foot { font-size: 12px; color: var(--faint); line-height: 1.45; }
 `;
 
 // UNWIRED_FACETS 是 D26 这条链路上**今天没有端口来源**的读数。

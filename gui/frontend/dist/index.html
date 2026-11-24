@@ -15,24 +15,6 @@
        token 覆写配色，换肤不需要改 vendor 文件。 -->
   <link rel="stylesheet" href="./vendor/xterm/xterm.css">
   <link rel="stylesheet" href="./styles.css">
-  <!-- 条目详情弹窗（会话记录/上下文/功能打点）的自适应补丁：只在本文件内
-       追加，styles.css 不动。关键规则一句话——所有详情内容块
-       width/max-width:100%、长 token 用 overflow-wrap:anywhere 断行、
-       flex/grid 子项 min-width:0 才能随宿主宽度收缩；弹窗与会话记录区都
-       可拖动调整大小（data-resizable + .modal-resize-handle 与 work-table
-       弹窗同一套交互，会话区另加 resize:vertical 手柄）。 -->
-  <style>
-    /* 选择器用 .modal-card.node-detail-card（与 styles.css 的
-       .modal-card[data-resizable] 同特异性且更靠后）才能覆盖其 overflow。 */
-    .modal-card.node-detail-card { display: flex; flex-direction: column; width: min(1040px, calc(100vw - 48px)); max-height: min(88dvh, 920px); overflow: hidden; }
-    .node-detail-card #node-detail-content { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; }
-    .node-detail, .node-detail > *, .node-tab-panel { min-width: 0; max-width: 100%; }
-    .node-conversation, .node-context { width: 100%; max-width: 100%; min-width: 0; max-height: min(52vh, 520px); resize: vertical; overflow: auto; }
-    .node-msg { min-width: 0; max-width: 100%; }
-    .node-msg > div, .node-msg-tool { min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
-    .node-context-text, .node-context-list, .node-context-list li, .node-context-meta > span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
-    .node-conversation pre, .node-context pre, .node-detail-error pre { max-width: 100%; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-  </style>
 </head>
 <body>
   <div class="app-shell">

@@ -23,6 +23,22 @@ const RECOVERY_LABEL = {
   missing: "无记录"
 };
 
+const STATUS_LABEL = {
+  live: "实时",
+  idle: "空闲",
+  running: "运行中",
+  queued: "排队中",
+  pending: "待处理",
+  completed: "已完成",
+  done: "已完成",
+  success: "已完成",
+  failed: "失败",
+  error: "失败",
+  interrupted: "已中断",
+  canceled: "已取消",
+  aborted: "已中止"
+};
+
 function clean(value) {
   return String(value ?? "").trim();
 }
@@ -90,7 +106,19 @@ export function agentConversationMessages(page = {}) {
     const id = clean(record.id) || `record-${index + 1}`;
     const kind = clean(record.kind);
     if (kind === "system") continue;
-    if (kind === "reasoning") continue;
+    if (kind === "reasoning") {
+      const reasoning = clean(record.content || record.reasoning_content);
+      if (reasoning) {
+        messages.push({
+          id,
+          role: "assistant",
+          round_id: 0,
+          content: "",
+          reasoning_content: reasoning
+        });
+      }
+      continue;
+    }
     if (kind === "tool_call") {
       messages.push({
         id,
@@ -163,11 +191,11 @@ export function agentConversationMessages(page = {}) {
 function statusChips(page, ref) {
   const status = clean(page?.status);
   const recovery = clean(page?.recovery);
+  const statusText = STATUS_LABEL[status.toLowerCase()] || status;
   return [
-    status ? `<span class="chip agent-conversation-status">${escapeHtml(status)}</span>` : "",
-    recovery ? `<span class="chip agent-conversation-recovery is-${escapeHtml(recovery)}" title="会话恢复状态">${escapeHtml(RECOVERY_LABEL[recovery] || recovery)}</span>` : "",
-    page?.truncated === true ? '<span class="chip agent-conversation-truncated" title="记录正文或分页已裁剪">已裁剪</span>' : "",
-    ref.session_id ? `<span class="agent-conversation-session" title="${escapeHtml(ref.session_id)}">${escapeHtml(ref.session_id)}</span>` : ""
+    status ? `<span class="chip agent-conversation-status">${escapeHtml(statusText)}</span>` : "",
+    recovery && recovery !== status ? `<span class="chip agent-conversation-recovery is-${escapeHtml(recovery)}" title="会话恢复状态">${escapeHtml(RECOVERY_LABEL[recovery] || recovery)}</span>` : "",
+    page?.truncated === true ? '<span class="chip agent-conversation-truncated" title="记录正文或分页已裁剪">已裁剪</span>' : ""
   ].filter(Boolean).join("");
 }
 
@@ -261,10 +289,6 @@ export function renderAgentConversationPanel(page = null, options = {}) {
         ${conversationBody(page, { ...options, ref })}
       </div>
       <div class="agent-conversation-composer-slot">
-        <div class="agent-conversation-target-note">
-          <span>消息只发送到这个 ${escapeHtml(ref.kind || "agent")} 会话</span>
-          <code title="${escapeHtml(ref.session_id)}">${escapeHtml(ref.session_id)}</code>
-        </div>
         <form class="composer agent-conversation-composer"
           data-agent-chat-form
           data-agent-kind="${escapeHtml(ref.kind)}"

@@ -43,12 +43,12 @@ test("柱形图：一工具一根柱子，成功在上、失败在下", () => {
   assert.equal((html.match(/<rect /g) || []).length, 4);
   // 只取 bash 那一根柱子的 <g>：不切到组尾会把后面那根也算进来。
   const bash = html.match(/data-tool-record-tool="bash"[\s\S]*?<\/g>/)[0];
-  const rects = [...bash.matchAll(/<rect x="[-\d.]+" y="([-\d.]+)" width="[\d.]+" height="([\d.]+)" fill="(#\w+)"/g)];
+  const rects = [...bash.matchAll(/<rect x="[-\d.]+" y="([-\d.]+)" width="[\d.]+" height="([\d.]+)" fill="([^"]+)"/g)];
   assert.equal(rects.length, 2);
   const [, failureY, failureH, failureColor] = rects[0];
   const [, successY, successH, successColor] = rects[1];
-  assert.equal(failureColor, "#ef4444");
-  assert.equal(successColor, "#10b981");
+  assert.equal(failureColor, "var(--status-failed)");
+  assert.equal(successColor, "var(--status-done)");
   // 成功段坐在失败段上方：successY < failureY，且两段相接。
   assert.ok(Number(successY) < Number(failureY), `成功段必须在失败段上方：${successY} vs ${failureY}`);
   assert.ok(Math.abs(Number(successY) + Number(successH) - Number(failureY)) < 0.01);

@@ -49,14 +49,14 @@ test("未装配 → 空串（调用方整块退场，不渲染空壳）", () => 
 
 test("分段顺序是契约：后端给的序原样渲染，不重排不插段", () => {
   const html = renderContextUsageBar(usage());
-  const order = [...html.matchAll(/class="context-usage-seg[^"]*" style="width:[^"]+%;background:#[0-9a-f]+" title="([^"]+)"/g)]
+  const order = [...html.matchAll(/class="context-usage-seg[^"]*" style="width:[^"]+%;background:[^"]+" title="([^"]+)"/g)]
     .map(m => m[1].split("｜")[0]);
   assert.deepEqual(order, ["系统提示词", "压缩栈", "工具 schema", "历史", "draft 当轮", "board（粗估）（未注入，粗估）"]);
 });
 
 test("board 未注入段：斜纹 + 图例占比为 —（不计占用，2026-11-07 裁决）", () => {
   const html = renderContextUsageBar(usage());
-  assert.match(html, /context-usage-seg is-hatched[^"]*" style="width:[^"]*%;background:#ec4899"/);
+  assert.match(html, /context-usage-seg is-hatched[^"]*" style="width:[^"]*%;background:var\(--faint\)"/);
   // 图例行：board 的占比格是占位符而不是数字。
   assert.match(html, /<td>board（粗估）（未注入）<\/td>[\s\S]*?<td class="num">—<\/td>/);
 });

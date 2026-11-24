@@ -1881,7 +1881,7 @@ export const TEAM_BOARD_CSS = `
 .team-gantt-item-plot:focus-visible, .team-dag-ms-open:focus-visible, .team-dag-wi-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .team-wi { display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; border: 1px solid var(--row-line, var(--border-hairline)); border-radius: 3px; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-mid); }
 .team-wi-entries { display: flex; flex-direction: column; gap: 7px; margin-top: 6px; }
-.team-wi-entry { display: flex; flex-direction: column; gap: 7px; min-width: 0; padding: 8px; border: 1px solid var(--border-hairline); border-left: 3px solid var(--row-line, var(--border-strong)); border-radius: 6px; background: var(--panel); }
+.team-wi-entry { display: flex; flex-direction: column; gap: 7px; min-width: 0; padding: 8px; border: 1px solid var(--border-hairline); border-radius: var(--r-sm); background: var(--panel); }
 .team-wi-entry-head { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
 .team-wi-entry-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text-strong); }
 .team-wi-entry-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 8px 10px; }

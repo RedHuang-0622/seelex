@@ -10,21 +10,24 @@
      由 team-board-view.js 的 TEAM_BOARD_CSS 注入，两者是同一份事实。 -->
 <link rel="stylesheet" href="./styles.css">
 <style>
+  html, body { height: auto; min-height: 100%; overflow: auto; }
   body { margin: 0; padding: 18px 20px 40px; background: var(--surface-glass); color: var(--text-strong); font-family: var(--font-ui); font-size: var(--text-md); }
-  .page-head { max-width: 1180px; margin: 0 auto 16px; }
+  .page-head { max-width: 1240px; margin: 0 auto 16px; }
   .page-head h1 { margin: 0 0 6px; font-size: var(--text-xl); }
   .page-head p { margin: 0 0 4px; color: var(--text-mid); font-size: var(--text-sm); }
-  .page-head code { padding: 1px 4px; border: 1px solid var(--border-hairline); border-radius: 4px; background: var(--code-bg); font-family: var(--font-mono); font-size: var(--text-xs); }
+  .page-head-details { margin-top: 6px; }
+  .page-head-details summary { cursor: pointer; color: var(--text-mid); font-size: var(--text-sm); font-weight: 600; }
+  .page-head code { padding: 1px 4px; border: 1px solid var(--border-hairline); border-radius: var(--r-sm); background: var(--code-bg); font-family: var(--font-mono); font-size: var(--text-xs); }
   .legend { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 8px; font-size: var(--text-xs); color: var(--text-dim); }
   .legend b { color: var(--text-mid); font-weight: 600; }
   .legend .sw { display: inline-flex; align-items: center; gap: 4px; }
   .legend .sw i { display: inline-block; width: 22px; height: 10px; border-radius: 2px; }
   .grid { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; max-width: 1240px; margin: 0 auto; }
-  .panel { display: flex; flex: 0 0 auto; flex-direction: column; gap: 6px; padding: 10px 12px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-solid); min-width: 0; }
+  .panel { box-sizing: border-box; display: flex; flex: 0 0 auto; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-solid); min-width: 0; }
   .panel h2 { margin: 0; font-size: var(--text-sm); color: var(--text-mid); font-weight: 600; }
   .panel .note { color: var(--faint); font-size: var(--text-xs); max-width: 100%; }
-  .narrow { width: 408px; }
-  .wide { width: 792px; }
+  .narrow { width: 386px; }
+  .wide { width: 746px; }
   .narrow .board-host { width: 360px; }
   .wide .board-host { width: 720px; }
   .board-host { min-width: 0; }
@@ -38,19 +41,22 @@
 <body>
 <header class="page-head">
   <h1>团队看板 · 静态原型（里程碑格栅 + 三种详情页）</h1>
-  <p>渲染件：<code>gui/frontend/dist/team-board-view.js</code>（纯函数，不碰 DOM）；本页只注入 <code>TEAM_BOARD_CSS</code> 与夹具。</p>
-  <p>侧边栏只报<b>最小可读集</b>（2026-11-07 注意力分层口径：工作台零小字）：一块里程碑 = 抬头行（状态图标 / 名字 / 依赖徽标 / 进度环 / n/m）+ 名下<b>每件工作项各占一行</b>（行首 identicon 头像 + 事项名 + 行尾状态图标，条内零文字零图标）；成员排 = 头像 + 状态点 + 队列徽标，零文字。被撤下的小字全在悬停 title 与<b>详情页</b>里（里程碑 / Work Item / teammate 三种页，Work Item 页被另外两种复用），看板行本身就可点。</p>
-  <p>横轴 = <b>依赖槽位</b>（不是时间）：1 格 = 1 层依赖，一件工作项占 1 格；槽位由 <code>depends_on</code> 算出（<code>slot = max(end(deps))</code>，finish→start），同槽并行 = 不同行的同一列。<b>不画箭头</b>：依赖在详情页的「依赖」页签里逐条列全。</p>
-  <div class="legend">
-    <span><b>条内零文字零图标，描边 / 填充 / 虚实 = 状态</b></span>
-    <span class="sw"><i style="border: 1px solid var(--status-running); background: transparent"></i>running</span>
-    <span class="sw"><i style="border: 1px solid var(--status-done); background: var(--status-done)"></i>done（实心）</span>
-    <span class="sw"><i style="border: 1px solid var(--status-info); background: transparent"></i>review</span>
-    <span class="sw"><i style="border: 2px solid var(--status-failed); background: transparent"></i>failed / interrupted（可重派）</span>
-    <span class="sw"><i style="border: 1px dashed var(--status-idle); background: transparent"></i>pending</span>
-    <span>|</span>
-    <span><b>行首头像 = 归属</b>（identicon，由 role 名哈希决定；条上不再画身份左沿）</span>
-  </div>
+  <details class="page-head-details">
+    <summary>说明与图例</summary>
+    <p>渲染件：<code>gui/frontend/dist/team-board-view.js</code>（纯函数，不碰 DOM）；本页只注入 <code>TEAM_BOARD_CSS</code> 与夹具。</p>
+    <p>侧边栏只报<b>最小可读集</b>（2026-11-07 注意力分层口径：工作台零小字）：一块里程碑 = 抬头行（状态图标 / 名字 / 依赖徽标 / 进度环 / n/m）+ 名下<b>每件工作项各占一行</b>（行首 identicon 头像 + 事项名 + 行尾状态图标，条内零文字零图标）；成员排 = 头像 + 状态点 + 队列徽标，零文字。被撤下的小字全在悬停 title 与<b>详情页</b>里（里程碑 / Work Item / teammate 三种页，Work Item 页被另外两种复用），看板行本身就可点。</p>
+    <p>横轴 = <b>依赖槽位</b>（不是时间）：1 格 = 1 层依赖，一件工作项占 1 格；槽位由 <code>depends_on</code> 算出（<code>slot = max(end(deps))</code>，finish→start），同槽并行 = 不同行的同一列。<b>不画箭头</b>：依赖在详情页的「依赖」页签里逐条列全。</p>
+    <div class="legend">
+      <span><b>条内零文字零图标，描边 / 填充 / 虚实 = 状态</b></span>
+      <span class="sw"><i style="border: 1px solid var(--status-running); background: transparent"></i>running</span>
+      <span class="sw"><i style="border: 1px solid var(--status-done); background: var(--status-done)"></i>done（实心）</span>
+      <span class="sw"><i style="border: 1px solid var(--status-info); background: transparent"></i>review</span>
+      <span class="sw"><i style="border: 2px solid var(--status-failed); background: transparent"></i>failed / interrupted（可重派）</span>
+      <span class="sw"><i style="border: 1px dashed var(--status-idle); background: transparent"></i>pending</span>
+      <span>|</span>
+      <span><b>行首头像 = 归属</b>（identicon，由 role 名哈希决定；条上不再画身份左沿）</span>
+    </div>
+  </details>
 </header>
 
 <main class="grid">

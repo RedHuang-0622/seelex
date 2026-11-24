@@ -94,7 +94,7 @@ test("one shared panel renders the conversation body and a per-session composer"
   assert.match(html, /data-agent-chat-form/);
   assert.match(html, /data-agent-kind="subagent"/);
   assert.match(html, /data-agent-session-id="node-freeze"/);
-  assert.match(html, /消息只发送到这个 subagent 会话/);
+  assert.doesNotMatch(html, /agent-conversation-target-note/);
   assert.match(html, /class="composer agent-conversation-composer"/);
   assert.match(renderAgentConversationPanel(null, { ref: SUBAGENT_REF, loading: true }), /conversation-switch-loading/);
 });

@@ -83,7 +83,7 @@ import {
   viewVisibilityIntent
 } from "./motion.js";
 import { createStreamCadence } from "./stream-cadence.js";
-import { SPRING_PRESETS, animateSpring } from "./spring-motion.js";
+import { SPRING_PRESETS, animateSpring, springEasing } from "./spring-motion.js";
 import { flashResizePill, hideResizePill, showResizePill } from "./resize-pill.js";
 import {
   duplicateSuffix,
@@ -345,9 +345,31 @@ function normalizeRightMode(mode) {
   return RIGHT_MODES.includes(mode) ? mode : "island";
 }
 
+// 启动时把 SPRING_PRESETS 采样成 CSS linear() 变量（L0 单一物理源）。
+if (typeof document !== "undefined" && document.documentElement?.style) {
+  for (const [name, preset] of Object.entries(SPRING_PRESETS)) {
+    document.documentElement.style.setProperty(`--spring-${name}`, springEasing(preset, 36));
+  }
+}
+
+function animateReveal(el, keyframes) {
+  if (!el) return;
+  el.dataset.motionPurpose = "continuity";
+  el.dataset.motionTrigger = "click";
+  el._motionSpring?.cancel?.();
+  el._motionSpring = null;
+  if (prefersReducedMotion()) return;
+  const anim = animateSpring(el, "enter", keyframes, { fill: "none" });
+  el._motionSpring = anim;
+  anim?.finished?.then(() => {
+    if (el._motionSpring === anim) el._motionSpring = null;
+  }).catch(() => {});
+}
+
 function setRightMode(mode, persist = true) {
   const next = normalizeRightMode(mode);
   const root = document.documentElement;
+  const prev = root.dataset.rightMode || "";
   root.dataset.rightMode = next;
   const collapsed = next !== "docked";
   root.dataset.rightCollapsed = collapsed ? "true" : "false";
@@ -358,6 +380,24 @@ function setRightMode(mode, persist = true) {
   cap?.classList.toggle("hidden", next !== "capsule");
   toggle?.setAttribute("aria-expanded", String(next === "island"));
   elements["toggle-right-panel"]?.setAttribute("aria-pressed", collapsed ? "true" : "false");
+  if (persist && prev !== next) {
+    if (next === "island") {
+      animateReveal(pop, [
+        { opacity: 0, transform: "translateY(-6px) scale(.98)" },
+        { opacity: 1, transform: "translateY(0) scale(1)" }
+      ]);
+    } else if (next === "capsule") {
+      animateReveal(cap, [
+        { opacity: 0, transform: "translateY(-4px) scale(.98)" },
+        { opacity: 1, transform: "translateY(0) scale(1)" }
+      ]);
+    } else if (next === "docked") {
+      animateReveal(document.querySelector(".right-panel"), [
+        { opacity: 0, transform: "translateX(8px)" },
+        { opacity: 1, transform: "translateX(0)" }
+      ]);
+    }
+  }
   if (persist) {
     storageSet(RIGHT_MODE_KEY, next);
     storageSet("seelex.right-panel-collapsed", collapsed ? "1" : "0");
@@ -4726,7 +4766,7 @@ async function openNodeDetail(nodeKey) {
   // Plan DSL 节点带 plan/tasklist 模式徽标；子代理树投影节点固定 plan 模式。
   const rendered = renderNodeDetail({ ...node, mode: node.mode || lastPlanDsl?.mode || "plan" });
   elements["node-detail-content"].innerHTML = rendered;
-  elements["node-detail-title"].innerHTML = `<span class="eyebrow">Node</span>`;
+  elements["node-detail-title"].innerHTML = `<span class="eyebrow">子代理详情</span>`;
   bindNodeDetailTabs(elements["node-detail-content"]);
   // 子代理树节点（fork 不在 Plan 快照里）默认打开「上下文」标签：运行时
   // 上下文查看是它的主诉求。
@@ -6632,6 +6672,12 @@ function togglePanel(side) {
     const current = storageGet(LEFT_COLLAPSED_KEY) === "1";
     storageSet(LEFT_COLLAPSED_KEY, current ? "0" : "1");
     applyPanelCollapsed();
+    if (current) {
+      animateReveal(document.querySelector(".left-panel"), [
+        { opacity: 0, transform: "translateX(-6px)" },
+        { opacity: 1, transform: "translateX(0)" }
+      ]);
+    }
     return;
   }
   const currentMode = document.documentElement.dataset.rightMode || "island";

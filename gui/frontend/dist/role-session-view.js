@@ -139,8 +139,8 @@ export function renderRoleSessionDetail(snapshot, identity = null) {
   // 路（见 renderRoleLiveTools 与 app.js 的 applyTeammateToolActivity）：员工一动手，
   // 这一节就逐帧长出来，不必等这一轮跑完（2026-10-03 口径修正）。
   const toolbar = `<div class="role-session-toolbar">
-      <span class="role-session-toolbar-hint muted">运行详情 · 实时（teammate.tool.*）+ 手动刷新</span>
-      <button type="button" class="image-button" data-role-session-refresh="1" data-role-session-role="${escapeHtml(roleName)}" data-role-session-sid="${escapeHtml(roleSessionID)}" title="重新拉取这个员工会话的读数（权威记录是拉取面）" aria-label="刷新员工运行详情">${icon("refresh", 12)}</button>
+      <span class="role-session-toolbar-hint muted">运行详情 · 实时 + 手动刷新</span>
+      <button type="button" class="image-button" data-role-session-refresh="1" data-role-session-role="${escapeHtml(roleName)}" data-role-session-sid="${escapeHtml(roleSessionID)}" title="重新拉取这个员工会话的读数" aria-label="刷新员工运行详情">${icon("refresh", 12)}</button>
     </div>`;
   // 「切员工」切换条（用例 5 的对话视图）：把视图目标从一个员工会话换成另一个。
   const switcher = renderRoleSessionSwitcher(identity?.members, roleName);
@@ -153,9 +153,12 @@ export function renderRoleSessionDetail(snapshot, identity = null) {
       <span class="role-session-sid muted" title="role_session_id">${escapeHtml(shortID(view.roleSessionID) || "会话未创建")}</span>
       ${view.floorRole ? `<span class="chip team-floor-chip">发言中 · ${escapeHtml(view.floorRole)}</span>` : ""}
     </div>
-    <div class="role-session-meta muted">
-      main ${escapeHtml(shortID(view.mainSessionID) || "—")} · join_seq ${view.joinSeqID} · policy ${escapeHtml(view.orderPolicy || "—")}${view.orderRoles.length ? ` · order ${escapeHtml(view.orderRoles.join(" → "))}` : ""}
-    </div>`;
+    <details class="role-session-meta-details">
+      <summary class="role-session-meta-summary muted">会话调度信息</summary>
+      <div class="role-session-meta muted">
+        main ${escapeHtml(shortID(view.mainSessionID) || "—")} · join_seq ${view.joinSeqID} · policy ${escapeHtml(view.orderPolicy || "—")}${view.orderRoles.length ? ` · order ${escapeHtml(view.orderRoles.join(" → "))}` : ""}
+      </div>
+    </details>`;
   const record = renderRoleRecordTable(snapshot);
   // 「正在做（实时）」——这一节的数据**不进快照**：它来自 teammate.tool.started/completed
   // 事件（见 app.js 的 applyTeammateToolActivity），是"此刻在做什么"的瞬态。放在记录表
@@ -200,7 +203,6 @@ export function renderRoleLiveTools(steps) {
   }).join("");
   return `<section class="team-block role-live-tools" data-role-live-tools="${list.length}">
       <div class="section-title sub-title"><span>正在做（实时）</span><span class="badge">${list.length}</span></div>
-      <div class="role-session-meta muted">每一行都来自 ${escapeHtml("teammate.tool.*")} 事件（不进快照的瞬态）：这一轮还没跑完时，这里就是它此刻在做什么。</div>
       <ul class="role-live-steps">${rows}</ul>
     </section>`;
 }
@@ -209,7 +211,7 @@ export function renderRoleLiveTools(steps) {
 function renderPublishedRoleRow(row, display) {
   return `<article class="role-session-row">
       <div class="role-session-row-head"><strong>${escapeHtml(display)}</strong><span class="muted">seq ${row.seq}</span><span class="muted">${escapeHtml(row.role)}</span></div>
-      ${row.reasoning ? `<div class="role-session-reasoning muted">${escapeHtml(row.reasoning)}</div>` : ""}
+      ${row.reasoning ? `<details class="thinking-block"><summary class="thinking-summary">思考过程</summary><div class="role-session-reasoning muted">${escapeHtml(row.reasoning)}</div></details>` : ""}
       ${row.content ? `<div class="role-session-text">${escapeHtml(row.content)}</div>` : ""}
       ${row.toolCalls.map(call => `<div class="role-session-tool muted">tool ${escapeHtml(call.name || "?")} ${escapeHtml(call.arguments || "")}</div>`).join("")}
     </article>`;
@@ -228,14 +230,13 @@ function renderRoleDraftBlock(view, display) {
     const kind = DRAFT_KIND_LABEL[row.kind] || row.kind || "草稿";
     return `<article class="role-session-row is-draft" data-draft-index="${index + 1}" data-draft-kind="${escapeHtml(row.kind)}" data-draft-round="${row.roundID}" data-draft-unit="${row.unitSeq}" title="未同步草稿：本轮结束（完成或取消）同步后才写进 message">
       <div class="role-session-row-head"><strong>${escapeHtml(display)}</strong><span class="muted">${escapeHtml(draftRowMeta(row))}</span><span class="chip is-draft">待同步</span><span class="muted">${escapeHtml(kind)}</span><span class="muted">${escapeHtml(row.role)}</span></div>
-      ${row.reasoning ? `<div class="role-session-reasoning muted">${escapeHtml(row.reasoning)}</div>` : ""}
+      ${row.reasoning ? `<details class="thinking-block"><summary class="thinking-summary">思考过程</summary><div class="role-session-reasoning muted">${escapeHtml(row.reasoning)}</div></details>` : ""}
       ${row.content ? `<div class="role-session-text">${escapeHtml(row.content)}</div>` : ""}
       ${row.toolCalls.map(call => `<div class="role-session-tool muted">tool ${escapeHtml(call.name || "?")} ${escapeHtml(call.arguments || "")}</div>`).join("")}
     </article>`;
   }).join("");
   return `<div class="team-block role-session-drafts" data-role-drafts="${view.draftRows.length}">
     <div class="section-title sub-title"><span>未同步草稿</span><span class="badge">${view.draftRows.length}</span></div>
-    <div class="role-session-meta muted">本轮还没结束（或上一次同步没成功）：这些行还在 draft 里，同步成功后才出现在上面的 message 行中。</div>
     <div class="role-session-rows">${items}</div>
   </div>`;
 }

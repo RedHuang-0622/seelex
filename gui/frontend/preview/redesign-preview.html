@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Seelex GUI 改版静态演示预览</title>
+  <link rel="stylesheet" href="../dist/vendor/pico.min.css">
+  <link rel="stylesheet" href="../dist/styles.css">
+  <link id="skin-stylesheet" rel="stylesheet" href="../dist/themes/qoder.css">
+  <style>
+    html, body { height: auto; min-height: 100%; overflow: auto; }
+    body {
+      margin: 0;
+      padding: 20px 24px 48px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+    }
+    .demo-shell {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: grid;
+      gap: 24px;
+    }
+    .demo-topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 18px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-xl);
+      background: var(--surface);
+    }
+    .demo-topbar h1 {
+      margin: 0;
+      font-size: 18px;
+      color: var(--text-bright);
+    }
+    .demo-topbar p {
+      margin: 4px 0 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .demo-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .demo-controls select,
+    .demo-controls button {
+      min-height: var(--control-h);
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-md);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .demo-section {
+      display: grid;
+      gap: 12px;
+    }
+    .demo-section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 6px;
+    }
+    .demo-section-head h2 {
+      margin: 0;
+      font-size: 15px;
+      color: var(--text-bright);
+    }
+    .demo-section-head span {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .demo-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 16px;
+      align-items: start;
+    }
+    .demo-card {
+      padding: 16px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-xl);
+      background: var(--surface);
+    }
+    /* 让子代理详情弹窗以静态内联容器呈现 */
+    .demo-modal-frame {
+      position: static;
+      width: 100%;
+      height: 580px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-2xl);
+      background: var(--surface);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .demo-preview-split {
+      display: grid;
+      grid-template-columns: 240px 5px minmax(0, 1fr);
+      height: 360px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-lg);
+      background: var(--panel);
+      overflow: hidden;
+    }
+    .demo-tree-stub {
+      padding: 10px;
+      font-size: 12px;
+      color: var(--muted);
+      border-right: 0;
+    }
+    .demo-composer-wrap {
+      position: relative;
+      padding: 18px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-xl);
+      background: var(--bg);
+    }
+    .demo-composer-wrap .composer {
+      position: static;
+      width: min(860px, 100%);
+      margin: 0 auto;
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-shell">
+    <header class="demo-topbar">
+      <div>
+        <h1>Seelex GUI 改版静态演示</h1>
+        <p>直接加载 <code>dist/styles.css</code> 与真实渲染模块（子代理详情、文件预览、上下文占比、工具看板、审批卡、Composer 底栏）</p>
+      </div>
+      <div class="demo-controls">
+        <button id="toggle-theme" type="button">切换深色 / 浅色</button>
+        <select id="skin-select" aria-label="切换皮肤">
+          <option value="qoder">皮肤: Qoder</option>
+          <option value="paper">皮肤: Paper</option>
+          <option value="graphite">皮肤: Graphite</option>
+          <option value="silver">皮肤: Silver</option>
+          <option value="verdigris">皮肤: Verdigris</option>
+          <option value="glass">皮肤: Glass</option>
+        </select>
+      </div>
+    </header>
+
+    <!-- 1. 子代理详情页全链路 (Batch 2A) -->
+    <section class="demo-section">
+      <div class="demo-section-head">
+        <h2>1. 子代理详情页（五层顶壳压平 + 对话流占 75%+ 主体 + 可折叠思考块）</h2>
+        <span>Batch 2A · plan-dsl.js + agent-conversation-view.js</span>
+      </div>
+      <div class="demo-modal-frame node-detail-card">
+        <div class="modal-header">
+          <div class="node-detail-title-slot"><span class="eyebrow">子代理详情</span></div>
+          <button class="icon-button" type="button" title="关闭" aria-label="关闭">✕</button>
+        </div>
+        <div id="node-detail-content"></div>
+      </div>
+    </section>
+
+    <!-- 2. 文件预览抽屉 (Batch 2B) -->
+    <section class="demo-section">
+      <div class="demo-section-head">
+        <h2>2. 文件预览抽屉（单层扁平 hairline + 分隔线对齐 + 72ch Markdown 留白）</h2>
+        <span>Batch 2B · file-preview</span>
+      </div>
+      <div class="demo-preview-split">
+        <div class="demo-tree-stub">
+          <div style="font-weight:600;color:var(--text-strong);margin-bottom:8px;">工作区树（示意）</div>
+          <div>src/</div>
+          <div style="padding-left:12px;color:var(--text);">README.md</div>
+          <div style="padding-left:12px;">main.go</div>
+        </div>
+        <div class="file-split-divider" aria-hidden="true"></div>
+        <div class="file-preview-pane">
+          <div class="file-preview-head" style="display:flex;">
+            <div class="file-preview-tabs">
+              <div class="file-preview-chip is-active">
+                <span class="file-preview-chip-label">README.md</span>
+                <button class="file-preview-chip-close" type="button">✕</button>
+              </div>
+              <div class="file-preview-chip">
+                <span class="file-preview-chip-label">styles.css</span>
+                <button class="file-preview-chip-close" type="button">✕</button>
+              </div>
+            </div>
+          </div>
+          <div class="file-preview-toolbar is-readonly">
+            <button class="file-preview-action" type="button">编辑</button>
+          </div>
+          <div class="file-preview-content is-markdown" style="overflow:auto;">
+            <h1>Seelex 前端视觉基线</h1>
+            <p>正文保持 <code>max-width: 72ch</code> 舒适阅读宽度与上下留白，只读工具栏不再占用整行厚重灰条。</p>
+            <pre><code>gofmt -l .
+node --test gui/frontend/dist/*.test.mjs</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 底部输入栏 (Batch 3) -->
+    <section class="demo-section">
+      <div class="demo-section-head">
+        <h2>3. 主对话 Composer 底栏（28px 等高控件 + 统一圆角）</h2>
+        <span>Batch 3 · styles.css</span>
+      </div>
+      <div class="demo-composer-wrap">
+        <form class="composer">
+          <textarea rows="2" placeholder="描述任务，输入 / 查看命令，# 切换插件，$ 召回 Skill，@ 引用工作区文件"></textarea>
+          <div class="composer-actions">
+            <div class="composer-tools">
+              <button class="icon-button composer-icon" type="button" title="添加文件引用">+</button>
+              <button class="icon-button composer-icon" type="button" title="命令面板">⌘</button>
+              <div class="perm-profiles" role="radiogroup">
+                <button class="perm-profile-chip is-on" type="button">默认</button>
+                <button class="perm-profile-chip" type="button">只读</button>
+                <button class="perm-profile-chip" type="button">完全访问</button>
+              </div>
+              <label class="perm-desktop-toggle">
+                <input type="checkbox">
+                <span>允许操作电脑</span>
+              </label>
+            </div>
+            <span id="composer-status">就绪</span>
+            <button class="icon-button action-button primary-button" type="button" title="发送">↑</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- 4. 图表与审批卡 (Batch 4) -->
+    <section class="demo-section">
+      <div class="demo-section-head">
+        <h2>4. 上下文占比条、工具看板与审批卡（去彩虹色 + 语义 Token 化）</h2>
+        <span>Batch 4 · context-usage-bar.js + tool-record-board.js + interaction-card.js</span>
+      </div>
+      <div class="demo-grid-2">
+        <div class="demo-card" id="usage-host"></div>
+        <div class="demo-card" id="tool-board-host"></div>
+      </div>
+      <div class="demo-card" id="approval-host"></div>
+    </section>
+  </div>
+
+  <script type="module">
+    import { renderNodeDetail, bindNodeDetailTabs, setNodeDetailConversation } from "../dist/plan-dsl.js";
+    import { renderAgentConversationPanel } from "../dist/agent-conversation-view.js";
+    import { CONTEXT_USAGE_CSS, renderContextUsageBar } from "../dist/context-usage-bar.js";
+    import { TOOL_RECORD_CSS, renderToolRecordBoard } from "../dist/tool-record-board.js";
+    import { approvalCardHtml, executionSectionHtml } from "../dist/interaction-card.js";
+
+    const extraStyle = document.createElement("style");
+    extraStyle.textContent = CONTEXT_USAGE_CSS + "\n" + TOOL_RECORD_CSS;
+    document.head.appendChild(extraStyle);
+
+    // 主题与皮肤切换
+    document.getElementById("toggle-theme").addEventListener("click", () => {
+      const root = document.documentElement;
+      root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+    });
+    document.getElementById("skin-select").addEventListener("change", (e) => {
+      document.getElementById("skin-stylesheet").href = `../dist/themes/${e.target.value}.css`;
+    });
+
+    // 1. 渲染子代理详情页
+    const nodeHost = document.getElementById("node-detail-content");
+    nodeHost.innerHTML = renderNodeDetail({
+      id: "subagent-frontend-review",
+      label: "子代理 · 前端视觉收口审查",
+      kind: "agent",
+      status: "completed",
+      mode: "plan",
+      elapsed: "14.2s",
+      events: [{}, {}, {}]
+    });
+    bindNodeDetailTabs(nodeHost);
+    setNodeDetailConversation({
+      context: {
+        message_count: 6,
+        token_estimate: 4280,
+        goal: "核对子代理详情页五层顶壳压平与思考块折叠效果",
+        progress: "已完成样式与渲染件收口",
+        findings: ["对话正文占比提升至 75%+", "已移除重复目标提示与后端机制术语"]
+      }
+    }, null, null);
+
+    const convBox = nodeHost.querySelector("[data-node-conversation]");
+    convBox.innerHTML = renderAgentConversationPanel({
+      status: "completed",
+      recovery: "live",
+      total: 3,
+      records: [
+        { id: "r1", kind: "user", role: "user", content: "检查子代理详情页的布局与留白。" },
+        { id: "r2", kind: "reasoning", role: "assistant", content: "先检查顶壳高度和对话流宽度是否与主会话 860px 对齐，再确认输入槽是否保留足够呼吸感。" },
+        { id: "r3", kind: "assistant", role: "assistant", content: "已完成核对：顶壳已压平为单行 `.node-detail-bar`，对话流与主会话共用 `renderConversationModel`，思考过程默认折叠。" }
+      ]
+    }, {
+      ref: { kind: "subagent", bound: true, role: "frontend", work_item_id: "wi-ui-audit", session_id: "sub-ui-01" }
+    });
+
+    // 4. 上下文占比条
+    document.getElementById("usage-host").innerHTML = renderContextUsageBar({
+      available: true,
+      window: 128000,
+      hard_line: 102400,
+      budget: 54000,
+      used_tokens: 54000,
+      zones: [
+        { kind: "system", tokens: 6400, injected: true },
+        { kind: "compacted", tokens: 12800, injected: true },
+        { kind: "tool_schema", tokens: 8200, injected: true },
+        { kind: "history", tokens: 21400, injected: true },
+        { kind: "current_input", tokens: 5200, injected: true },
+        { kind: "board", tokens: 4000, injected: false }
+      ]
+    });
+
+    // 工具看板
+    document.getElementById("tool-board-host").innerHTML = renderToolRecordBoard({
+      enabled: true,
+      tools: [
+        { name: "read_file", success: 18, failure: 1, reasons: { "not-found": 1 } },
+        { name: "edit_file", success: 12, failure: 2, reasons: { conflict: 1, "invalid-args": 1 } },
+        { name: "run_command", success: 9, failure: 3, reasons: { timeout: 2, "command-failed": 1 } }
+      ]
+    }, "run_command");
+
+    // 审批卡
+    document.getElementById("approval-host").innerHTML =
+      approvalCardHtml({
+        intent: "执行前端全量单元测试以验证样式与结构门禁",
+        basis: [{ text: "已修改 styles.css 与 6 个渲染模块", grade: "fact" }],
+        impact: { summary: "仅在本地运行只读测试，不修改工作区文件", grade: "proof" },
+        rollback: "测试失败时可按批次回退单个渲染件"
+      }) +
+      executionSectionHtml({
+        provider: "powershell",
+        isolation: "workspace_sandbox",
+        network_policy: "restricted",
+        degraded: false
+      });
+  </script>
+</body>
+</html>

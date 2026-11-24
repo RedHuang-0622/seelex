@@ -25,16 +25,16 @@ export function approvalCardHtml(proposal) {
   const rows = approvalCardRows(proposal);
   const body = rows.map(row => `
     <div class="approval-card-row" data-field="${escapeHtml(row.field)}"${row.grade ? ` data-grade="${escapeHtml(row.grade)}"` : ""}>
-      <div class="approval-card-label" style="color:var(--text-muted,#8a8a8a);font-size:11.5px;white-space:nowrap;">${escapeHtml(row.label)}</div>
+      <div class="approval-card-label" style="color:var(--muted);font-size:12px;white-space:nowrap;">${escapeHtml(row.label)}</div>
       <div class="approval-card-value${row.unknown ? " is-unknown" : ""}" style="font-size:13px;line-height:1.5;${row.unknown ? "opacity:.72;font-style:italic;" : ""}">${escapeHtml(row.value)}${
-        row.grade ? ` <span class="approval-card-grade" data-grade="${escapeHtml(row.grade)}" style="font-size:10.5px;padding:1px 5px;border-radius:5px;border:1px solid rgba(255,255,255,.22);opacity:.85;">${escapeHtml(gradeLabel(row.grade))}</span>` : ""}${
-        row.gradeViolation ? ` <span class="approval-card-grade-violation" style="font-size:10.5px;color:#d98c5f;">影响面标成 Fog（§3.4 要求 Fact 或 Proof）</span>` : ""}</div>
+        row.grade ? ` <span class="approval-card-grade" data-grade="${escapeHtml(row.grade)}" style="font-size:12px;padding:1px 6px;border-radius:var(--r-sm);border:1px solid var(--border-strong);opacity:.85;">${escapeHtml(gradeLabel(row.grade))}</span>` : ""}${
+        row.gradeViolation ? ` <span class="approval-card-grade-violation" style="font-size:12px;color:var(--status-running);">影响面标成 Fog（§3.4 要求 Fact 或 Proof）</span>` : ""}</div>
     </div>`).join("");
   return `
   <section class="approval-card" style="margin:12px 0 4px;">
     <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 14px;align-items:start;">${body}
     </div>
-    <div class="approval-card-footer" style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08);font-size:11.5px;line-height:1.6;opacity:.8;">
+    <div class="approval-card-footer" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);font-size:12px;line-height:1.6;opacity:.85;">
       ${escapeHtml(approvalCardFooter(proposal))}
     </div>
   </section>`;
@@ -64,19 +64,19 @@ export function executionSectionHtml(execution) {
   if (network !== "") chips.push(chip("网络", network, degraded && network !== "none"));
   if (hash !== "") chips.push(chip("policy_hash", hash));
   const warning = degraded
-    ? `<div style="font-size:11px;color:#d98c5f;line-height:1.5;">⚠ 非完全隔离${reason !== "" ? "：" + reason : ""}</div>`
+    ? `<div style="font-size:12px;color:var(--status-running);line-height:1.5;">⚠ 非完全隔离${reason !== "" ? "：" + reason : ""}</div>`
     : "";
   return `
-  <section class="approval-execution" data-degraded="${degraded}" style="margin:10px 0 0;padding:7px 10px;border:1px solid rgba(255,255,255,.10);border-radius:8px;font-size:12px;line-height:1.6;">
-    <div style="font-size:11px;color:var(--text-muted,#8a8a8a);margin-bottom:4px;">执行面（批准 = 批准命令 + 这套隔离组合）</div>
+  <section class="approval-execution" data-degraded="${degraded}" style="margin:10px 0 0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r-md);font-size:12px;line-height:1.6;">
+    <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">执行面（批准 = 批准命令 + 这套隔离组合）</div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;">${chips.join("")}</div>
     ${warning}
   </section>`;
 }
 
 function chip(label, value, warn) {
-  const warnStyle = warn ? "color:#d98c5f;" : "";
-  return `<span class="approval-execution-chip" style="font-size:11px;padding:1px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.16);${warnStyle}">${escapeHtml(label)}：${escapeHtml(value)}</span>`;
+  const warnStyle = warn ? "color:var(--status-running);" : "";
+  return `<span class="approval-execution-chip" style="font-size:12px;padding:1px 8px;border-radius:var(--r-sm);border:1px solid var(--border);${warnStyle}">${escapeHtml(label)}：${escapeHtml(value)}</span>`;
 }
 
 // executionCardLines 是徽标的纯文本版（日志与测试与 HTML 同一份字段读法）。
