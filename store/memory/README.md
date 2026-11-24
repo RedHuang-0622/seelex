@@ -25,12 +25,16 @@
 1. **追加式账本**：每次改动追加一行（`add` / `update` / `remove`），旧行永远留着；
    `remove` 只让条目在折叠时消失，不物理删除（记忆是用户数据，写坏一条也得可追溯）；
 2. **折叠规则**：按文件顺序，同 ID 的最后一条有效改动胜出；折叠结果的条目按 ID 升序；
-3. **确定性渲染**：`MEMORY.md` 不写时间戳、不写绝对路径、不写环境信息——同一个折叠
-   状态必得逐字节相同的输出（前缀缓存友好；见下）；
+3. **确定性渲染与 Inbox 分区**：`MEMORY.md` 不写时间戳、不写绝对路径、不写环境信息——同一个折叠
+   状态必得逐字节相同的输出（前缀缓存友好；见下）。`Confidence == "inferred"` 的 Dream 推断条目
+   固定渲染在末尾 `## 待确认（Dream 推断，未生效）` 分区，且 `Search()` 默认过滤这些未确认条目；
 4. **有界读**：行数、条目数、单条正文、检索返回条数全部有上限，超限**显式报错**，
    绝不静默截断（半句记忆比没有记忆更糟）；
 5. **词法检索**：ASCII 词（≥2 字符）+ CJK 2-gram，与上下文里的「相关记忆」选取
-   （`backend/engine/context/seelectx/memory`）同一套口径。
+   （`backend/engine/context/seelectx/memory`）同一套口径；
+6. **Dream 整批回滚与账本压实**：`RollbackDream` 按 `dream_id` 追加反向行（绝不物理删行）并恢复
+   `MEMORY.md` 逐字节原态；`CompactLedger` 在归档旧账本为 `memory.jsonl.<ts>.archive` 后重写紧凑终态，
+   并断言压实前后 `Render()` 逐字节一致。
 
 **不做**：不做向量检索；不注入 prompt（读面是工具，按需读）；不做跨进程锁——全局
 作用域落在数据根，那里的单写者由数据根独占锁负责；项目作用域在项目目录里，多进程
@@ -87,7 +91,20 @@ memory_write/memory_delete 工具
 - `func MarkdownPath(baseDir, scope string) string` — MarkdownPath 返回作用域渲染件路径。
 - `func (c *Change) Validate() error` — Validate 校验一次改动并归一它的字段（不碰磁盘）。
 - `func Fold(rows []Row) ([]Entry, error)` — Fold 把账本行折叠成条目表（按文件顺序，同 ID 最后一条有效改动胜出）。
-- `func Render(scope string, entries []Entry) string` — Render 把折叠结果渲染成人读件（确定性：同状态 → 逐字节相同）。
+- `func Render(scope string, entries []Entry) string` — Render 把折叠结果渲染成人读件（确定性：同状态 → 逐字节相同；inferred 条目渲染在末尾 Inbox 分区）。
+- `func writeRenderedEntry(builder *strings.Builder, entry Entry, headingPrefix string)` — 渲染单条记忆条目。
+
+### dream_ops.go
+
+- `func RollbackDream(baseDir, scope, dreamID string) (RollbackReceipt, error)` — 按 dreamID 整批追加反向行回滚改动，不物理删行并刷新 MEMORY.md。
+- `func lastStateBefore(prefix []Row, id string) *Row` — 扫描 prefix 中属于 id 的最后一条有效状态。
+- `func CompactLedger(baseDir, scope string) (CompactReceipt, error)` — 归档旧账本为 `memory.jsonl.<ts>.archive` 后重写紧凑终态并校验 Render 逐字节一致。
+
+### dream_ops_test.go
+
+- `func TestDreamRollbackRestoresExactMarkdownBytes(t *testing.T)`
+- `func TestDreamCompactLedgerPreservesRenderBytes(t *testing.T)`
+- `func TestInboxRenderAndDefaultSearchFilter(t *testing.T)`
 
 ### memory_test.go
 
@@ -105,7 +122,8 @@ memory_write/memory_delete 工具
 
 ### search.go
 
-- `func Search(state State, query string, limit int) ([]Hit, error)` — Search 按查询词法相关度检索记忆条目（区分大小写无关；空查询/无命中 → nil）。
+- `func Search(state State, query string, limit int) ([]Hit, error)` — Search 按查询词法相关度检索记忆条目（默认过滤 `Confidence == "inferred"` 条目）。
+- `func SearchWithOptions(state State, query string, limit int, includeInbox bool) ([]Hit, error)` — 按查询词法相关度检索记忆条目，支持显式包含 Inbox 条目。
 - `func (e Entry) score(terms []string) float64` — score 统计词项在标题/标签/ID/正文中的命中加权和。
 - `func Snippet(body string, maxBytes int) string` — Snippet 把正文截成检索回显用的短摘要（按 rune 边界切，超限补省略号）。
 - `func tokenize(text string) []string` — tokenize 把查询切分为词项：ASCII 词（≥2 字符）+ CJK 2-gram。

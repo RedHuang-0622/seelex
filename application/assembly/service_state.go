@@ -1,6 +1,7 @@
 package assembly
 
 import (
+	"context"
 	"encoding/json"
 	applicationexecution "github.com/RedHuang-0622/seelex/application/execution"
 	applicationtoolrecord "github.com/RedHuang-0622/seelex/application/execution/toolrecord"
@@ -58,6 +59,7 @@ type serviceState struct {
 	// permissionLegacyProfile 是旧档位值→四模式的注入映射（组合根经
 	// ExternalPorts.PermissionLegacyProfile 提供唯一实现；nil = 不接受旧值）。
 	permissionLegacyProfile func(raw string) (string, bool)
+	dreamCommand            func(context.Context, []string) (string, error)
 
 	// livePublishMu protects per-session live-lane failures until the next turn
 	// starts. A failed tool event must not be cleared by a later event in the

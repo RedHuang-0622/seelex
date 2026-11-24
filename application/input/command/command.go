@@ -52,6 +52,7 @@ type MutationDeps struct {
 	// SetPermission 切本会话权限模式；第二个返回值非空 = 输入是旧档位值且已折算，
 	// 回执要把折算如实报出来。
 	SetPermission func(value string) (effective string, foldedFrom string, err error)
+	Dream         func(context.Context, []string) (notice string, err error)
 }
 
 // Application registers the builtin read side of the command surface.
@@ -385,6 +386,16 @@ func (application *Application) mutationCommands() []contract.Command {
 					notice = fmt.Sprintf("旧档位 %s 已折算为 %s（本会话权限模式已切换为: %s）", foldedFrom, effective, effective)
 				}
 				return contract.CommandResult{Notice: notice}, nil
+			},
+		},
+		commandFunc{
+			name: "dream", description: "离线记忆巩固: /dream [--scope=project|global] [--dry-run] | status | rollback <dream_id>",
+			execute: func(ctx context.Context, args []string) (contract.CommandResult, error) {
+				if deps.Dream == nil {
+					return contract.CommandResult{Notice: "Dream 功能未装配"}, nil
+				}
+				notice, err := deps.Dream(ctx, args)
+				return contract.CommandResult{Notice: notice}, err
 			},
 		},
 	}

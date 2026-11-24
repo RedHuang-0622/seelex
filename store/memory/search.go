@@ -21,10 +21,16 @@ const (
 
 // Search 按查询词法相关度检索记忆条目（区分大小写无关；空查询/无命中 → nil）。
 //
+// 默认过滤 Confidence == ConfidenceInferred 的待确认条目，避免未确认推断污染召回。
 // 分词口径与上下文里的「相关记忆」选取（backend/engine/context/seelectx/memory）
 // 一致：ASCII 词取 ≥2 字符的字母数字串，CJK 取相邻 2-gram（单字噪音太大，不构成词项）。
 // 两处保持同一口径，是为了"同一句话在两种记忆面上命中同样的东西"。
 func Search(state State, query string, limit int) ([]Hit, error) {
+	return SearchWithOptions(state, query, limit, false)
+}
+
+// SearchWithOptions 按查询词法相关度检索记忆条目；includeInbox 为 true 时包含 inferred 条目。
+func SearchWithOptions(state State, query string, limit int, includeInbox bool) ([]Hit, error) {
 	trimmed := strings.TrimSpace(query)
 	if trimmed == "" {
 		return nil, nil
@@ -44,6 +50,9 @@ func Search(state State, query string, limit int) ([]Hit, error) {
 	}
 	hits := make([]Hit, 0, len(state.Entries))
 	for _, entry := range state.Entries {
+		if !includeInbox && entry.Confidence == ConfidenceInferred {
+			continue
+		}
 		score := entry.score(terms)
 		if score <= 0 {
 			continue

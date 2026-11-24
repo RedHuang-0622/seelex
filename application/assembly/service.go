@@ -98,6 +98,8 @@ type ExternalPorts struct {
 	// （唯一实现见 backend/limit/policy.ProfileForLegacyTier；应用层不 import backend，
 	// 由组合根注入）。nil = 只接受四模式 id，旧值显式失败。
 	PermissionLegacyProfile func(raw string) (string, bool)
+	// DreamCommand 处理 `/dream` 斜杠命令（由组合根装配，不向主会话 LLM 暴露工具面）。
+	DreamCommand func(ctx context.Context, args []string) (string, error)
 }
 
 func New(deps contract.Dependencies, ports ExternalPorts) (*Service, error) {

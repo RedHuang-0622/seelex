@@ -383,3 +383,20 @@ func TestSandboxShippedConfigCWDGate(t *testing.T) {
 		t.Fatal("结构零值必须落 cwd_gate：缺配置的旧文件不得被改档")
 	}
 }
+
+func TestDreamConfigDefaultsAndLoad(t *testing.T) {
+	if DefaultLimits().Dream.Enabled {
+		t.Fatal("DefaultLimits().Dream.Enabled 必须默认关闭")
+	}
+	loaded, err := LoadLimits(filepath.Join("..", "..", "config", "seelex.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Dream.Enabled {
+		t.Fatal("出厂 config/seelex.yaml 中 dream.enabled 必须为 false")
+	}
+	cfg := loaded.Dream.ToDTO()
+	if cfg.Enabled || cfg.MinSessions != 5 || cfg.MinUserTurns != 20 || cfg.Cooldown != 24*time.Hour {
+		t.Fatalf("Dream.ToDTO() = %+v", cfg)
+	}
+}

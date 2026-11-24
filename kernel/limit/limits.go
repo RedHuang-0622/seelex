@@ -9,8 +9,10 @@ package limit
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"gopkg.in/yaml.v3"
 )
 
@@ -221,6 +223,56 @@ type Limits struct {
 	// 「单数据根 = 单进程写者」（store/data_root_lock.go）一致；
 	// 打开需在配置里显式写 runtime.allow_multi_process: true。
 	Runtime RuntimeLimits `yaml:"runtime"`
+	// Dream 是离线记忆巩固（Dream）的配置块（默认关闭：enabled=false）。
+	Dream DreamLimits `yaml:"dream"`
+}
+
+// DreamLimits 是 config/seelex.yaml `limits.dream` 块（默认关闭：Enabled=false）。
+type DreamLimits struct {
+	Enabled           bool   `yaml:"enabled"`
+	Account           string `yaml:"account"`
+	Cooldown          string `yaml:"cooldown"`
+	IdleThreshold     string `yaml:"idle_threshold"`
+	MinSessions       int    `yaml:"min_sessions"`
+	MinUserTurns      int    `yaml:"min_user_turns"`
+	MaxSessionsPerRun int    `yaml:"max_sessions_per_run"`
+	MaxCalls          int    `yaml:"max_calls"`
+	MaxInputTokens    int    `yaml:"max_input_tokens"`
+	MaxSessionTokens  int    `yaml:"max_session_tokens"`
+}
+
+// ToDTO 将配置块与 dto.DefaultDreamConfig 合并（零值保留默认，Enabled 显式覆盖）。
+func (d DreamLimits) ToDTO() dto.DreamConfig {
+	cfg := dto.DefaultDreamConfig()
+	cfg.Enabled = d.Enabled
+	if acc := strings.TrimSpace(d.Account); acc != "" {
+		cfg.AccountOverride = acc
+	}
+	if dur, err := time.ParseDuration(strings.TrimSpace(d.Cooldown)); err == nil && dur > 0 {
+		cfg.Cooldown = dur
+	}
+	if dur, err := time.ParseDuration(strings.TrimSpace(d.IdleThreshold)); err == nil && dur > 0 {
+		cfg.IdleThreshold = dur
+	}
+	if d.MinSessions > 0 {
+		cfg.MinSessions = d.MinSessions
+	}
+	if d.MinUserTurns > 0 {
+		cfg.MinUserTurns = d.MinUserTurns
+	}
+	if d.MaxSessionsPerRun > 0 {
+		cfg.MaxSessionsPerRun = d.MaxSessionsPerRun
+	}
+	if d.MaxCalls > 0 {
+		cfg.MaxCalls = d.MaxCalls
+	}
+	if d.MaxInputTokens > 0 {
+		cfg.MaxInputTokens = d.MaxInputTokens
+	}
+	if d.MaxSessionTokens > 0 {
+		cfg.MaxSessionTokens = d.MaxSessionTokens
+	}
+	return cfg
 }
 
 // SandboxLimits 是进程沙箱的档位与 provider 选择块（词表与 fail closed 语义见

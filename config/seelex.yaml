@@ -366,6 +366,17 @@ limits:
   #   - 关就是关（零值 = false = 单实例），可一键回滚。
   runtime:
     allow_multi_process: false   # 默认单实例；true = 放行第二个进程（代价见上）
+  # ── 离线记忆巩固（dream）──────────────────────────────────────
+  # 默认关闭（enabled: false）：仅用户显式 `/dream` 触发，后台周期/空闲触发留待 M2/M3。
+  dream:
+    enabled: false
+    cooldown: "24h"
+    min_sessions: 5
+    min_user_turns: 20
+    max_sessions_per_run: 5
+    max_calls: 8
+    max_input_tokens: 120000
+    max_session_tokens: 8000
 #
 # 子代理超时速查：子代理执行长命令被掐，先调 tool_call_timeout；
 # 审批弹窗超时调 approval_timeout；子代理循环上限调 plan_node_max_loops。

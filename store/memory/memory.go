@@ -38,6 +38,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // 记忆作用域（工具参数 scope 的取值）。
@@ -73,6 +74,35 @@ const (
 	// ActionRemove 标记一条记忆失效（旧行保留，折叠时跳过）。
 	ActionRemove = "remove"
 )
+
+// 记忆来源、置信度与分类词表（全部可选，空值 = 传统会话手工写入，向后 100% 兼容）。
+const (
+	OriginSession = "session"
+	OriginDream   = "dream"
+
+	ConfidenceObserved = "observed" // 原文可引用，直接生效
+	ConfidenceInferred = "inferred" // 推断项，进 MEMORY.md 待确认区（Inbox）
+
+	KindFact       = "fact"
+	KindDecision   = "decision"
+	KindPreference = "preference"
+	KindGotcha     = "gotcha"
+	KindPointer    = "pointer"
+)
+
+// InboxSectionHeader 是 MEMORY.md 末尾待确认分区的固定标题。
+const InboxSectionHeader = "## 待确认（Dream 推断，未生效）"
+
+// MaxEvidenceQuoteRunes 是 Evidence.Quote 的最大 rune 数。
+const MaxEvidenceQuoteRunes = 200
+
+// Evidence 钉住每条 Dream 记忆的原始出处（无 Evidence 的 Dream 候选禁止入库）。
+type Evidence struct {
+	SessionID string `json:"session_id"`
+	FromTurn  int    `json:"from_turn"`
+	ToTurn    int    `json:"to_turn"`
+	Quote     string `json:"quote"` // ≤200 rune，写入前由 Validate 校验
+}
 
 // 上限。全部是**显式报错**的边界，不做静默截断（截断的记忆比没有记忆更坏：
 // 模型会把半句话当成完整事实）。
@@ -122,6 +152,16 @@ type Row struct {
 	Source string `json:"source,omitempty"`
 	// CreatedAt 是这一行写入的时间（只进账本，不进渲染件）。
 	CreatedAt time.Time `json:"created_at"`
+	// Origin 是记忆来源（"" | "session" | "dream"）。
+	Origin string `json:"origin,omitempty"`
+	// DreamID 归属哪一次 Dream（用于整批回滚）。
+	DreamID string `json:"dream_id,omitempty"`
+	// Kind 是记忆分类（fact | decision | preference | gotcha | pointer）。
+	Kind string `json:"kind,omitempty"`
+	// Confidence 是置信度（"" | "observed" | "inferred"）。
+	Confidence string `json:"confidence,omitempty"`
+	// Evidence 钉住原始出处。
+	Evidence []Evidence `json:"evidence,omitempty"`
 }
 
 // Entry 是折叠后的一条记忆（账本里同 ID 的最后一条有效改动）。
@@ -142,6 +182,16 @@ type Entry struct {
 	CreatedAt time.Time
 	// UpdatedAt 是最后一次改动时间。
 	UpdatedAt time.Time
+	// Origin 是记忆来源（"" | "session" | "dream"）。
+	Origin string `json:"origin,omitempty"`
+	// DreamID 归属哪一次 Dream。
+	DreamID string `json:"dream_id,omitempty"`
+	// Kind 是记忆分类。
+	Kind string `json:"kind,omitempty"`
+	// Confidence 是置信度（"" | "observed" | "inferred"）。
+	Confidence string `json:"confidence,omitempty"`
+	// Evidence 钉住原始出处。
+	Evidence []Evidence `json:"evidence,omitempty"`
 }
 
 // State 是一个作用域账本的折叠结果。
@@ -156,13 +206,18 @@ type State struct {
 
 // Change 是一次要落到账本上的改动。零值不可用：Scope / ID / Action 必须给。
 type Change struct {
-	Scope  string
-	ID     string
-	Action string
-	Title  string
-	Body   string
-	Tags   []string
-	Source string
+	Scope      string
+	ID         string
+	Action     string
+	Title      string
+	Body       string
+	Tags       []string
+	Source     string
+	Origin     string     `json:"origin,omitempty"`
+	DreamID    string     `json:"dream_id,omitempty"`
+	Kind       string     `json:"kind,omitempty"`
+	Confidence string     `json:"confidence,omitempty"`
+	Evidence   []Evidence `json:"evidence,omitempty"`
 }
 
 // Receipt 是一次改动的回执（模型面工具结果的正文来源）。
@@ -276,6 +331,10 @@ func (c *Change) Validate() error {
 	case ActionRemove:
 		// remove 只认 ID：正文/标题不带也无所谓，带了也不写进账本。
 		c.Title, c.Body, c.Tags = "", "", nil
+		c.Kind, c.Confidence, c.Evidence = "", "", nil
+		c.Origin = strings.TrimSpace(c.Origin)
+		c.DreamID = strings.TrimSpace(c.DreamID)
+		c.Source = strings.TrimSpace(c.Source)
 		return nil
 	default:
 		return fmt.Errorf("memory: 未知 action %q（只接受 %s / %s / %s）",
@@ -314,6 +373,28 @@ func (c *Change) Validate() error {
 	sort.Strings(tags)
 	c.Tags = tags
 	c.Source = strings.TrimSpace(c.Source)
+	c.Origin = strings.TrimSpace(c.Origin)
+	if c.Origin != "" && c.Origin != OriginSession && c.Origin != OriginDream {
+		return fmt.Errorf("memory: 未知 origin %q", c.Origin)
+	}
+	c.DreamID = strings.TrimSpace(c.DreamID)
+	c.Kind = strings.TrimSpace(c.Kind)
+	if c.Kind != "" {
+		switch c.Kind {
+		case KindFact, KindDecision, KindPreference, KindGotcha, KindPointer:
+		default:
+			return fmt.Errorf("memory: 未知 kind %q", c.Kind)
+		}
+	}
+	c.Confidence = strings.TrimSpace(c.Confidence)
+	if c.Confidence != "" && c.Confidence != ConfidenceObserved && c.Confidence != ConfidenceInferred {
+		return fmt.Errorf("memory: 未知 confidence %q", c.Confidence)
+	}
+	for index, ev := range c.Evidence {
+		if utf8.RuneCountInString(ev.Quote) > MaxEvidenceQuoteRunes {
+			return fmt.Errorf("memory: evidence[%d].quote 太长（>%d rune）", index, MaxEvidenceQuoteRunes)
+		}
+	}
 	return nil
 }
 
@@ -326,7 +407,6 @@ func Fold(rows []Row) ([]Entry, error) {
 		return nil, fmt.Errorf("memory: 账本行数 %d 超过上限 %d；请整理（remove 掉过时条目）后再读",
 			len(rows), MaxFoldRows)
 	}
-	order := make([]string, 0, len(rows))
 	byID := make(map[string]Entry, len(rows))
 	for index, row := range rows {
 		id := strings.TrimSpace(row.ID)
@@ -343,30 +423,33 @@ func Fold(rows []Row) ([]Entry, error) {
 				index+1, row.Action)
 		}
 		existing, seen := byID[id]
+		var evidence []Evidence
+		if len(row.Evidence) > 0 {
+			evidence = append([]Evidence(nil), row.Evidence...)
+		}
 		entry := Entry{
-			ID:        id,
-			Title:     row.Title,
-			Body:      row.Body,
-			Tags:      append([]string(nil), row.Tags...),
-			Source:    row.Source,
-			Seq:       row.Seq,
-			CreatedAt: row.CreatedAt,
-			UpdatedAt: row.CreatedAt,
+			ID:         id,
+			Title:      row.Title,
+			Body:       row.Body,
+			Tags:       append([]string(nil), row.Tags...),
+			Source:     row.Source,
+			Seq:        row.Seq,
+			CreatedAt:  row.CreatedAt,
+			UpdatedAt:  row.CreatedAt,
+			Origin:     row.Origin,
+			DreamID:    row.DreamID,
+			Kind:       row.Kind,
+			Confidence: row.Confidence,
+			Evidence:   evidence,
 		}
 		if seen {
 			entry.CreatedAt = existing.CreatedAt
 			entry.Seq = row.Seq
-		} else {
-			order = append(order, id)
 		}
 		byID[id] = entry
 	}
 	entries := make([]Entry, 0, len(byID))
-	for _, id := range order {
-		entry, ok := byID[id]
-		if !ok {
-			continue // 出现过又被 remove 掉的条目
-		}
+	for _, entry := range byID {
 		entries = append(entries, entry)
 	}
 	sort.Slice(entries, func(left, right int) bool { return entries[left].ID < entries[right].ID })
@@ -378,6 +461,10 @@ func Fold(rows []Row) ([]Entry, error) {
 // 刻意不写的东西：时间戳、绝对路径、条目数之外的统计、环境信息。这份文件是
 // "记忆正文本身"，任何随渲染时刻变化的字段都会让它每次都长得不一样——那正是
 // 前缀缓存最怕的形态（见包注释第 2 条）。
+//
+// 分区规则：
+//   - 有效条目（Confidence != ConfidenceInferred）按 ID 升序渲染在主区块；
+//   - 推断条目（Confidence == ConfidenceInferred）按 ID 升序渲染在末尾 Inbox 分区。
 func Render(scope string, entries []Entry) string {
 	var builder strings.Builder
 	switch scope {
@@ -391,22 +478,52 @@ func Render(scope string, entries []Entry) string {
 		builder.WriteString("\n（暂无条目）\n")
 		return builder.String()
 	}
+
+	active := make([]Entry, 0, len(entries))
+	inferred := make([]Entry, 0)
 	for _, entry := range entries {
-		builder.WriteString("\n## ")
-		builder.WriteString(entry.ID)
-		if entry.Title != "" {
-			builder.WriteString(" — ")
-			builder.WriteString(entry.Title)
+		if entry.Confidence == ConfidenceInferred {
+			inferred = append(inferred, entry)
+			continue
 		}
-		builder.WriteByte('\n')
-		if len(entry.Tags) > 0 {
-			builder.WriteString("标签: ")
-			builder.WriteString(strings.Join(entry.Tags, ", "))
-			builder.WriteByte('\n')
+		active = append(active, entry)
+	}
+	sort.Slice(active, func(i, j int) bool { return active[i].ID < active[j].ID })
+	sort.Slice(inferred, func(i, j int) bool { return inferred[i].ID < inferred[j].ID })
+
+	if len(active) == 0 {
+		builder.WriteString("\n（暂无条目）\n")
+	} else {
+		for _, entry := range active {
+			writeRenderedEntry(&builder, entry, "## ")
 		}
+	}
+	if len(inferred) > 0 {
 		builder.WriteString("\n")
-		builder.WriteString(strings.TrimRight(entry.Body, "\n"))
+		builder.WriteString(InboxSectionHeader)
 		builder.WriteByte('\n')
+		for _, entry := range inferred {
+			writeRenderedEntry(&builder, entry, "### ")
+		}
 	}
 	return builder.String()
+}
+
+func writeRenderedEntry(builder *strings.Builder, entry Entry, headingPrefix string) {
+	builder.WriteString("\n")
+	builder.WriteString(headingPrefix)
+	builder.WriteString(entry.ID)
+	if entry.Title != "" {
+		builder.WriteString(" — ")
+		builder.WriteString(entry.Title)
+	}
+	builder.WriteByte('\n')
+	if len(entry.Tags) > 0 {
+		builder.WriteString("标签: ")
+		builder.WriteString(strings.Join(entry.Tags, ", "))
+		builder.WriteByte('\n')
+	}
+	builder.WriteString("\n")
+	builder.WriteString(strings.TrimRight(entry.Body, "\n"))
+	builder.WriteByte('\n')
 }

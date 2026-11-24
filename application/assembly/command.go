@@ -82,6 +82,7 @@ func (service *Service) registerBuiltinCommands() error {
 			SetPermission: func(value string) (string, string, error) {
 				return service.components.policyApplication.SetPermissionProfile(value)
 			},
+			Dream: service.dreamCommand,
 		},
 	}
 	application := applicationcommand.New(service.commands, deps)

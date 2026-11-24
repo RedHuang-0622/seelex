@@ -2,9 +2,11 @@ package sessiondapp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/application/assembly"
@@ -19,8 +21,10 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/host"
 	"github.com/RedHuang-0622/seelex/internal/startup"
+	"github.com/RedHuang-0622/seelex/kernel/dream"
 	"github.com/RedHuang-0622/seelex/store"
 	storeboard "github.com/RedHuang-0622/seelex/store/board"
+	storememory "github.com/RedHuang-0622/seelex/store/memory"
 	storerole "github.com/RedHuang-0622/seelex/store/role"
 	"github.com/RedHuang-0622/seelex/store/workspace"
 )
@@ -125,6 +129,13 @@ func InitApplication(
 	})
 	ports := ServicePorts(host.RuntimePort{Runtime: runtime})
 	ports.TaskStates = taskStates
+	var dreamExec func(context.Context, []string) (string, error)
+	ports.DreamCommand = func(ctx context.Context, args []string) (string, error) {
+		if dreamExec == nil {
+			return "Dream 功能未装配", nil
+		}
+		return dreamExec(ctx, args)
+	}
 	var liveEvents contract.LiveEventPublisher
 	if len(initialSession) > 0 {
 		ports.InitialSessionID = initialSession[0].SessionID
@@ -162,6 +173,13 @@ func InitApplication(
 	if err != nil {
 		return nil, err
 	}
+	dreamExec = newDreamCommandHandler(
+		runtime,
+		service,
+		newRouterDreamSessionSource(sessions.Router(), workspaces, service),
+		workspaces,
+		filepath.Dir(storePath),
+	)
 	// 权限向量接管（SetRolePermissionVectorResolver）已在权限 v2 S3a 删除：执行门
 	// 不再消费 (会话, 角色) 的生效向量，判定只吃声明 + 两旋钮（defaultpolicy.Judge）。
 	return service, nil
@@ -312,4 +330,140 @@ func persistedSessionExists(ctx context.Context, st *Store, storePath, sessionID
 		return false, err
 	}
 	return page.Total > 0 || strings.TrimSpace(page.Title) != "", nil
+}
+
+// routerDreamSessionSource 是 Dream 核心只读消费的会话信号适配器（遵守 M10 根 store import ratchet）。
+type routerDreamSessionSource struct {
+	router     *store.Router
+	workspaces *workspace.Repo
+	app        *application.Service
+}
+
+func newRouterDreamSessionSource(router *store.Router, workspaces *workspace.Repo, app *application.Service) dream.SessionSource {
+	return routerDreamSessionSource{
+		router:     router,
+		workspaces: workspaces,
+		app:        app,
+	}
+}
+
+func (s routerDreamSessionSource) ListCandidates(_ context.Context, target dream.Target) ([]dream.SessionMeta, error) {
+	if s.router == nil {
+		return nil, nil
+	}
+	seen := make(map[string]struct{})
+	var out []dream.SessionMeta
+	addMetas := func(projectID string) {
+		for _, m := range s.router.ListWorkspace(projectID) {
+			if _, ok := seen[m.SessionID]; ok {
+				continue
+			}
+			seen[m.SessionID] = struct{}{}
+			out = append(out, dream.SessionMeta{
+				SessionID: m.SessionID,
+				HeadSeq:   uint64(m.ShardCount) + uint64(m.TokenCount),
+				UpdatedAt: m.UpdatedAt,
+			})
+		}
+	}
+	if target.Scope == storememory.ScopeProject && s.workspaces != nil && strings.TrimSpace(target.WorkDir) != "" {
+		cleanTarget := filepath.Clean(target.WorkDir)
+		for _, ws := range s.workspaces.List() {
+			if filepath.Clean(ws.RootPath) == cleanTarget {
+				addMetas(ws.ID)
+			}
+		}
+	} else {
+		for _, m := range s.router.List() {
+			if _, ok := seen[m.SessionID]; ok {
+				continue
+			}
+			seen[m.SessionID] = struct{}{}
+			out = append(out, dream.SessionMeta{
+				SessionID: m.SessionID,
+				HeadSeq:   uint64(m.ShardCount) + uint64(m.TokenCount),
+				UpdatedAt: m.UpdatedAt,
+			})
+		}
+		if s.workspaces != nil {
+			for _, ws := range s.workspaces.List() {
+				addMetas(ws.ID)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (s routerDreamSessionSource) ReadTranscript(_ context.Context, target dream.Target, sessionID string) (dream.SessionTranscript, error) {
+	if s.router == nil {
+		return dream.SessionTranscript{}, fmt.Errorf("dream: session router is nil")
+	}
+	projectID := ""
+	if s.workspaces != nil {
+		if ws, ok := s.workspaces.SessionWorkspace(sessionID); ok {
+			projectID = ws.ID
+		}
+	}
+	msgs, err := s.router.LoadWorkspace(projectID, sessionID)
+	if err != nil {
+		msgs, err = s.router.Load(sessionID)
+		if err != nil {
+			return dream.SessionTranscript{}, err
+		}
+	}
+	events := make([]dream.SessionEvent, 0, len(msgs))
+	for i, msg := range msgs {
+		ev := dream.SessionEvent{
+			Seq:  uint64(i + 1),
+			Role: msg.Role,
+		}
+		if msg.Role != "tool" {
+			ev.Text = msg.Text()
+		}
+		for _, tc := range msg.ToolCalls {
+			ev.ToolCalls = append(ev.ToolCalls, dream.ToolCallSummary{
+				Name: tc.Function.Name,
+				OK:   true,
+			})
+		}
+		events = append(events, ev)
+	}
+	var frames []dream.CompactFrame
+	if rawFrames, ok, _ := s.router.LoadCompactionRecordsWorkspace(projectID, sessionID); ok {
+		for _, raw := range rawFrames {
+			var parsed struct {
+				Chapter2 string `json:"chapter2"`
+				ToSeq    uint64 `json:"to_seq"`
+			}
+			if json.Unmarshal(raw, &parsed) == nil && strings.TrimSpace(parsed.Chapter2) != "" {
+				frames = append(frames, dream.CompactFrame{
+					Chapter2: parsed.Chapter2,
+					ToSeq:    parsed.ToSeq,
+				})
+			}
+		}
+	}
+	return dream.SessionTranscript{
+		Meta: dream.SessionMeta{
+			SessionID: sessionID,
+			HeadSeq:   uint64(len(msgs)),
+		},
+		CompactFrames: frames,
+		Events:        events,
+	}, nil
+}
+
+func (s routerDreamSessionSource) HasActiveOrPending(_ context.Context, _ dream.Target) (int, time.Time, error) {
+	if s.app == nil {
+		return 0, time.Time{}, nil
+	}
+	snap, err := assembly.ComponentsFor(s.app).Session.Snapshot.Snapshot()
+	if err != nil {
+		return 0, time.Time{}, nil
+	}
+	active := 0
+	if snap.Chat.Running || snap.Chat.QueuedCount > 0 || snap.Interaction != nil {
+		active = 1
+	}
+	return active, snap.Chat.StartedAt, nil
 }

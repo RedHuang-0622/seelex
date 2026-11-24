@@ -167,15 +167,24 @@ func Apply(baseDir string, change Change) (Receipt, error) {
 		}
 	}
 	seq := highest + 1
+	var evidence []Evidence
+	if len(change.Evidence) > 0 {
+		evidence = append([]Evidence(nil), change.Evidence...)
+	}
 	row := Row{
-		Seq:       seq,
-		ID:        change.ID,
-		Action:    change.Action,
-		Title:     change.Title,
-		Body:      change.Body,
-		Tags:      change.Tags,
-		Source:    change.Source,
-		CreatedAt: time.Now().UTC(),
+		Seq:        seq,
+		ID:         change.ID,
+		Action:     change.Action,
+		Title:      change.Title,
+		Body:       change.Body,
+		Tags:       change.Tags,
+		Source:     change.Source,
+		CreatedAt:  time.Now().UTC(),
+		Origin:     change.Origin,
+		DreamID:    change.DreamID,
+		Kind:       change.Kind,
+		Confidence: change.Confidence,
+		Evidence:   evidence,
 	}
 	encoded, err := json.Marshal(row)
 	if err != nil {
