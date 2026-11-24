@@ -3,6 +3,11 @@ package integration
 import (
 	"context"
 	"testing"
+	"time"
+
+	"github.com/RedHuang-0622/seelex/contract"
+	model "github.com/RedHuang-0622/seelex/contract/protocol"
+	session_runtime "github.com/RedHuang-0622/seelex/kernel/session"
 	// 复用 prefix probe 的生产装配 harness（context_probe_harness_test.go，
 	// 同包）：真实 assembler、真实 view 投影、fake 引擎驱动完整回合。
 )
@@ -71,5 +76,66 @@ func TestContextUsageViewAfterTurn(t *testing.T) {
 	if other := harness.service.components.view.
 		CollectRuntimeProjectionFor(context.Background(), "s-other-session").Runtime.ContextUsage; other != nil {
 		t.Fatalf("会话粒度被破坏：其它会话拿到读数 %+v", other)
+	}
+}
+
+// TestContextUsageViewOnColdAndWarmResume verifies that resuming a persisted
+// session (cold resume into a fresh Service, and subsequent warm resume)
+// computes and projects runtime.context_usage immediately without waiting for
+// a new turn.
+func TestContextUsageViewOnColdAndWarmResume(t *testing.T) {
+	history := []contract.EngineMessage{
+		{Role: "user", Content: "hello resume usage"},
+		{Role: "assistant", Content: "here is the persisted answer"},
+	}
+	engine := &fakeEngine{sessionID: "session-usage-resume", history: history}
+	sessions := &contextAwareSessions{archiveSessions: archiveSessions{history: history}}
+	first := newLegacyTestService(t, engine, withTestSessions(sessions), withTestRuntime(runtimeWithContextLimits{
+		fakeRuntime: &fakeRuntime{}, window: 1_000_000, output: 8192,
+	}))
+	first.ViewMu.Lock()
+	first.Core.Snapshot.Session = model.SessionState{ID: "session-usage-resume", Name: "Usage Resume"}
+	first.Core.Snapshot.Conversation = []model.Message{
+		{ID: "u1", Role: "user", Content: "hello resume usage", CreatedAt: time.Now()},
+		{ID: "a1", Role: "assistant", Content: "here is the persisted answer", CreatedAt: time.Now()},
+	}
+	first.components.sessions.SetSessionTitleLocked("session-usage-resume", model.SessionTitle{Value: "Usage Resume", Source: "first_request"})
+	first.ViewMu.Unlock()
+	if err := first.components.sessions.PersistCurrentSession(session_runtime.Location{Meta: model.SessionInfo{ID: "session-usage-resume"}}, "session-usage-resume"); err != nil {
+		t.Fatalf("PersistCurrentSession: %v", err)
+	}
+
+	// Cold resume in a brand-new Service (lastUsage map is empty).
+	restored := newLegacyTestService(t, &fakeEngine{}, withTestSessions(sessions), withTestRuntime(runtimeWithContextLimits{
+		fakeRuntime: &fakeRuntime{}, window: 1_000_000, output: 8192,
+	}))
+	if err := restored.components.sessionResume.Resume("session-usage-resume"); err != nil {
+		t.Fatalf("cold Resume: %v", err)
+	}
+	coldSnap := viewSnapshot(t, restored.components.frontendSnapshot)
+	if coldSnap.Runtime.ContextUsage == nil {
+		t.Fatal("cold Resume: runtime.context_usage is nil, want populated usage view")
+	}
+	usage := coldSnap.Runtime.ContextUsage
+	if !usage.Available || usage.Window <= 0 || usage.Budget <= 0 || usage.HardLine <= 0 || usage.Estimated <= 0 {
+		t.Fatalf("cold Resume: invalid context_usage = %+v", usage)
+	}
+	if len(usage.Zones) < 5 || usage.Zones[0].Kind != "system" || usage.Zones[2].Kind != "tool_schema" || usage.Zones[3].Kind != "history" {
+		t.Fatalf("cold Resume: unexpected zones = %+v", usage.Zones)
+	}
+	if usage.Zones[2].Tokens <= 0 || usage.Zones[3].Tokens <= 0 {
+		t.Fatalf("cold Resume: expected positive tool_schema and history tokens, got %+v", usage.Zones)
+	}
+
+	// Switch away and warm-resume back without running any turn in `restored`.
+	if err := restored.components.sessionDrafts.entry.Begin(); err != nil {
+		t.Fatalf("Begin draft: %v", err)
+	}
+	if err := restored.components.sessionResume.Resume("session-usage-resume"); err != nil {
+		t.Fatalf("warm Resume: %v", err)
+	}
+	warmSnap := viewSnapshot(t, restored.components.frontendSnapshot)
+	if warmSnap.Runtime.ContextUsage == nil {
+		t.Fatal("warm Resume: runtime.context_usage is nil, want populated usage view")
 	}
 }

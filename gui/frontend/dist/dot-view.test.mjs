@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotPointers, renderDotTaskStrip, renderDots } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotPointers, renderDotSettingsDrawer, renderDotTaskStrip, renderDots } from "./dot-view.js";
 
 // dot-view.test.mjs —— Dot（masteragent）渲染件的纯函数用例（与 scheduled-tasks-view.test.mjs 同款）。
 
-test("renderDots 空表给出引导文案", () => {
+test("renderDots 空表给出工作台直接交互引导文案（不以绑定 IM 渠道为主路径）", () => {
   const html = renderDots([], 8);
-  assert.ok(html.includes("还没有 masteragent"));
+  assert.ok(html.includes("还没有 Dot"));
+  assert.ok(html.includes("工作台开启独立会话"));
+  assert.ok(!html.includes("绑定 IM 渠道后即可在聊天软件里驱动它"));
 });
 
 test("renderDots 展示名遮蔽 id + 运行态徽标（防裸 id 回归）", () => {
@@ -31,9 +33,21 @@ test("renderDots 展示名遮蔽 id + 运行态徽标（防裸 id 回归）", ()
   assert.ok(html.includes("已绑定"), "绑定状态徽标");
   assert.ok(html.includes("运行中"), "master 运行态徽标");
   assert.ok(html.includes("worker 在跑"), "busy 理由展示");
+  assert.ok(html.includes('data-dot-action="open"'), "工作台直接对话入口");
+  assert.ok(html.includes('data-identicon="agent:atlas"'), "Dot 行使用 identicon 头像");
+  assert.ok(html.includes("工作台会话就绪"));
   assert.ok(html.includes("身份包 atlas"));
-  assert.ok(html.includes("telegram:42（值班群）"));
+  assert.ok(html.includes("IM telegram:42（值班群）"));
   assert.ok(html.includes("1/8"), "预算读数");
+
+  const unboundHtml = renderDots([{ id: "d2", name: "scout", status: "unbound" }], 8);
+  assert.ok(!unboundHtml.includes("未绑定渠道"), "未绑定 IM 时不在主行刷屏提示");
+  assert.ok(unboundHtml.includes("点击开启会话"));
+  assert.ok(unboundHtml.includes('data-dot-action="settings"'), "渠道绑定降级为次级设置抽屉");
+
+  const drawerHtml = renderDotSettingsDrawer({ id: "d2", name: "scout" });
+  assert.ok(drawerHtml.includes("可选外部渠道绑定"));
+  assert.ok(drawerHtml.includes("dot-bind-submit"));
 });
 
 test("renderDots 按项目分组（用户语义），空项目归未分组", () => {

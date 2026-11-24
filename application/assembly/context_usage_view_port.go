@@ -1,6 +1,9 @@
 package assembly
 
 import (
+	"context"
+
+	conversationcontext "github.com/RedHuang-0622/seelex/application/conversation/context"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
@@ -16,7 +19,24 @@ func (port contextUsageViewPort) ContextUsageViewFor(sessionID string) *dto.Cont
 	if port.service == nil || port.service.components.context == nil {
 		return nil
 	}
-	return port.service.components.context.ContextUsageViewFor(sessionID)
+	if view := port.service.components.context.ContextUsageViewFor(sessionID); view != nil {
+		return view
+	}
+	port.service.ViewMu.RLock()
+	loaded := port.service.sessionLoaded(sessionID)
+	var systemPrompt string
+	if loaded && port.service.components.prompts != nil {
+		systemPrompt = port.service.components.prompts.SystemPromptForActiveTaskLockedFor(sessionID)
+	}
+	port.service.ViewMu.RUnlock()
+	if !loaded || port.service.Deps.Runtime == nil {
+		return nil
+	}
+	return conversationcontext.ComputeContextUsageView(conversationcontext.UsageFallbackInput{
+		SessionID: sessionID, SystemPrompt: systemPrompt,
+		Tools: port.service.Deps.Runtime.VisibleTools(context.Background()), History: port.service.engineHistoryFor(sessionID),
+		Runtime: port.service.Deps.Runtime, Tasks: port.service.components.tasks, BoardReader: port.service.components.workTableRuntime,
+	})
 }
 
 // CompactionLatencyStats 把被动压缩（自动路径）的兑换时延聚合读面折成

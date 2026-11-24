@@ -148,14 +148,19 @@ func (service *Runtime) resumeSessionCold(sessionID string, activateEpoch uint64
 		return err
 	}
 
+	window := applicationpolicy.Get().HistoryWindow
 	total := historyTotal // 尾部窗口读返回的真实总数（无 record 的旧格式会话）
+	offset := total - window
 	if hasRecord {
 		total = len(service.components.sessions.RecordConversation(record))
 		if recordTotal > total {
 			total = recordTotal
 		}
+		// 用真实安装到尾部的可见条数反推 offset，避免压缩后 suffix 少于 window 时
+		// offset+durable < total 误判为「不在尾部」。
+		tail := service.components.sessions.RecordConversationTail(record, window)
+		offset = total - len(tail)
 	}
-	offset := total - applicationpolicy.Get().HistoryWindow
 	if offset < 0 {
 		offset = 0
 	}
@@ -364,12 +369,50 @@ func (service *Runtime) loadEarlierVisiblePage(
 		if err != nil {
 			return applicationhistory.Page{}, err
 		}
-		if assembler.ContainsSameRow(page.Rows, seam) || (start == 0 && page.ReachesPublishedTail()) {
+		if page.DiskTotal == 0 {
+			return page, nil
+		}
+		if seamIdx := assembler.IndexOfSameRow(page.Rows, seam); seamIdx >= 0 {
+			if seamIdx >= limit || start == 0 {
+				return page, nil
+			}
+			need := limit - seamIdx
+			if need <= 0 {
+				need = 1
+			}
+			nextStart := start - need
+			if nextStart < 0 {
+				nextStart = 0
+			}
+			span += start - nextStart
+			start = nextStart
+			continue
+		}
+		if start == 0 && page.ReachesPublishedTail() {
 			return page, nil
 		}
 		if !assembler.HasRowIdentity(seam) {
 			// 没有对位锚（窗口为空）：扩读没有意义。
 			return page, nil
+		}
+		if page.Start+page.RawRows >= page.DiskTotal {
+			if start == 0 {
+				return page, nil
+			}
+			step := span
+			if step < limit {
+				step = limit
+			}
+			if step <= 0 {
+				step = 1
+			}
+			nextStart := start - step
+			if nextStart < 0 {
+				nextStart = 0
+			}
+			span += start - nextStart
+			start = nextStart
+			continue
 		}
 		span *= 2
 	}

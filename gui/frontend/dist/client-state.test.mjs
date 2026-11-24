@@ -9,7 +9,12 @@ const shapeURL = `data:text/javascript;base64,${Buffer.from(shapeSource).toStrin
 const clientSource = (await readFile(new URL("./client-state.js", import.meta.url), "utf8"))
   .replace('"./protocol.js"', `"${protocolURL}"`)
   .replace('"./snapshot-shape.js"', `"${shapeURL}"`);
-const { createGUIClient } = await import(`data:text/javascript;base64,${Buffer.from(clientSource).toString("base64")}`);
+const {
+  createGUIClient,
+  computeMessageWindow,
+  normalizeHistoryWindow,
+  prependHistorySnapshot
+} = await import(`data:text/javascript;base64,${Buffer.from(clientSource).toString("base64")}`);
 
 function makeSnapshot(revision = 1, content = "A") {
   return {
@@ -786,4 +791,112 @@ test("失败回合不弹“稍后会自动落定”横幅（错误面已说明�
 
   assert.equal(unsettled.length, 0,
     "失败/中断回合没有待收编的助手正文，横幅不得承诺“稍后自动落定”");
+});
+
+test("computeMessageWindow 与 normalizeHistoryWindow 准确计算窗口并清除陈旧 has_more_history", async () => {
+  const snap = {
+    protocol_version: 1,
+    revision: 1,
+    session: { id: "s-win" },
+    conversation: [
+      { id: "sys-0", role: "system", content: "sys" },
+      { id: "m-1", role: "user", content: "u1" },
+      { id: "m-1", role: "user", content: "u1" },
+      { id: "m-2", role: "assistant", content: "a1" },
+      { id: "turn:t1:user", role: "user", content: "draft" }
+    ],
+    history_offset: 0,
+    total_messages: 2,
+    conversation_window: 50,
+    has_more_history: true,
+    chat: { running: false },
+    runtime: {}
+  };
+  const win = computeMessageWindow(snap);
+  assert.deepEqual(win, {
+    start: 0,
+    end: 2,
+    total: 2,
+    loaded: 2,
+    loadedCount: 2,
+    remaining: 0,
+    trailing: 0,
+    windowSize: 50,
+    hasMoreHistory: false,
+    atTail: true
+  });
+  const normalized = normalizeHistoryWindow(snap);
+  assert.equal(normalized.conversation.length, 4, "重复 id 的消息必须被去重");
+  assert.equal(normalized.has_more_history, false, "history_offset=0 时不得保留陈旧 has_more_history");
+});
+
+test("loadMoreHistory 前插更早历史：按 id 去重、精确更新偏移并用 preserve 保持滚动", async () => {
+  const renderedEvents = [];
+  const client = createGUIClient({
+    loadSnapshot: async () => ({
+      protocol_version: 1,
+      revision: 10,
+      session: { id: "s-hist" },
+      conversation: [
+        { id: "m-3", role: "user", content: "3" },
+        { id: "m-4", role: "assistant", content: "4" }
+      ],
+      history_offset: 2,
+      total_messages: 4,
+      conversation_window: 2,
+      has_more_history: true,
+      chat: { running: false },
+      runtime: {}
+    }),
+    loadMoreHistory: async ({ window }) => {
+      assert.equal(window.start, 2);
+      assert.equal(window.remaining, 2);
+      // 故意包含一条重叠消息 m-3，验证去重与不重复计数
+      return {
+        messages: [
+          { id: "m-1", role: "user", content: "1" },
+          { id: "m-2", role: "assistant", content: "2" },
+          { id: "m-3", role: "user", content: "3" }
+        ]
+      };
+    },
+    onSnapshot: (snapshot, meta) => renderedEvents.push({ snapshot, meta }),
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+
+  await client.refresh({ scroll: "bottom" });
+  assert.deepEqual(client.messageWindow(), {
+    start: 2,
+    end: 4,
+    total: 4,
+    loaded: 2,
+    loadedCount: 2,
+    remaining: 2,
+    trailing: 0,
+    windowSize: 2,
+    hasMoreHistory: true,
+    atTail: true
+  });
+
+  const ok = await client.loadMoreHistory();
+  assert.equal(ok, true);
+  assert.deepEqual(
+    client.current().conversation.map(m => m.id),
+    ["m-1", "m-2", "m-3", "m-4"],
+    "前插后消息顺序正确且不重复"
+  );
+  assert.deepEqual(client.messageWindow(), {
+    start: 0,
+    end: 4,
+    total: 4,
+    loaded: 4,
+    loadedCount: 4,
+    remaining: 0,
+    trailing: 0,
+    windowSize: 2,
+    hasMoreHistory: false,
+    atTail: true
+  });
+  assert.equal(renderedEvents.at(-1).meta.scrollMode, "preserve", "前插历史必须使用 scrollMode: preserve");
 });

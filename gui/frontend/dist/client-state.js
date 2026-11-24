@@ -204,7 +204,7 @@ export function createGUIClient(options) {
         reconcileTimer = null;
       }
     }
-    snapshot = projectOptimisticSubmissions(stripDraftSessionFacts(mergeProcessContext(candidate)));
+    snapshot = normalizeHistoryWindow(projectOptimisticSubmissions(stripDraftSessionFacts(mergeProcessContext(candidate))));
     snapshotRevisionFloor = Number(candidate.revision || 0);
     // Bridge 在视图会话切换时重建订阅：新订阅的 delivery_seq 从 1 重新计，
     // 权威基线（seelex:ready / ResumeSession 后的 refresh）到达时必须一并复位
@@ -214,7 +214,7 @@ export function createGUIClient(options) {
       lastEventSeq = 0;
       lastSourceSeq = 0;
     }
-    options.onSnapshot(snapshot, { scrollMode });
+    options.onSnapshot(snapshot, { scrollMode, window: computeMessageWindow(snapshot) });
     return true;
   }
 
@@ -951,10 +951,174 @@ export function createGUIClient(options) {
     return { ...base, conversation, chat };
   }
 
+  async function loadMoreHistory(request = {}) {
+    if (typeof options.loadMoreHistory === "function") {
+      const currentWindow = computeMessageWindow(snapshot);
+      const result = await options.loadMoreHistory({ ...request, window: currentWindow });
+      if (!result) return false;
+      if (Array.isArray(result) || (Array.isArray(result.messages) && !result.session)) {
+        if (!snapshot) return false;
+        snapshot = normalizeHistoryWindow(prependHistorySnapshot(snapshot, result));
+        options.onSnapshot(snapshot, {
+          scrollMode: request.scrollMode || "preserve",
+          window: computeMessageWindow(snapshot)
+        });
+        return true;
+      }
+      return acceptSnapshot(result, request.scrollMode || "preserve");
+    }
+    if (typeof options.loadSnapshot === "function") {
+      return refresh({ scroll: request.scrollMode || "preserve" });
+    }
+    return false;
+  }
+
   return {
-    refresh, handleEvent, acceptSnapshot, acceptBaseline,
+    refresh, handleEvent, acceptSnapshot, acceptBaseline, loadMoreHistory,
     beginSubmission, cancelSubmission,
-    current: () => snapshot, appliedSeq: () => lastEventSeq
+    current: () => snapshot,
+    messageWindow: () => computeMessageWindow(snapshot),
+    appliedSeq: () => lastEventSeq
+  };
+}
+
+function isProvisionalClientMessage(message) {
+  const id = String(message?.id || "");
+  return id.startsWith("turn:") || id.startsWith("client:") || Boolean(message?.optimistic_client_msg_id);
+}
+
+function deduplicateMessages(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  const seenIDs = new Set();
+  const deduped = [];
+  for (const message of list) {
+    if (!message || typeof message !== "object") continue;
+    const id = String(message.id || "");
+    if (id !== "") {
+      if (seenIDs.has(id)) continue;
+      seenIDs.add(id);
+    }
+    deduped.push(message);
+  }
+  return deduped;
+}
+
+// computeMessageWindow 计算当前快照的精确消息窗口（start/end/total/loaded/
+// remaining/trailing/hasMoreHistory/atTail）。口径与后端一致：durable 条数不计
+// system 引导消息与前端临时行（turn:* / client:* / optimistic），并按 id 去重。
+export function computeMessageWindow(snapshot) {
+  if (!snapshot || !Array.isArray(snapshot.conversation)) {
+    return {
+      start: 0,
+      end: 0,
+      total: 0,
+      loaded: 0,
+      loadedCount: 0,
+      remaining: 0,
+      trailing: 0,
+      windowSize: 0,
+      hasMoreHistory: false,
+      atTail: true
+    };
+  }
+  const deduped = deduplicateMessages(snapshot.conversation);
+  const durable = deduped.filter(message => message?.role !== "system" && !isProvisionalClientMessage(message));
+  const loaded = durable.length;
+  const rawTotal = Math.max(0, Math.trunc(Number(snapshot.total_messages || 0) || 0));
+  const rawOffset = Math.max(0, Math.trunc(Number(snapshot.history_offset || 0) || 0));
+  const total = rawTotal > 0 ? Math.max(rawTotal, rawOffset + loaded) : loaded;
+  const start = rawTotal > 0 ? Math.min(rawOffset, Math.max(0, total - loaded)) : rawOffset;
+  const end = Math.min(total, start + loaded);
+  const remaining = start;
+  const trailing = Math.max(0, total - end);
+  const windowSize = Math.max(0, Math.trunc(Number(snapshot.conversation_window || 0) || 0));
+  const hasMoreHistory = rawTotal > 0 ? start > 0 : Boolean(snapshot.has_more_history);
+  return {
+    start,
+    end,
+    total,
+    loaded,
+    loadedCount: loaded,
+    remaining,
+    trailing,
+    windowSize,
+    hasMoreHistory,
+    atTail: trailing === 0
+  };
+}
+
+// normalizeHistoryWindow 消除快照上的重复消息与陈旧 has_more_history（例如
+// total_messages>0 且 history_offset===0 时 has_more_history 必须为 false）。
+export function normalizeHistoryWindow(snapshot) {
+  if (!snapshot || !Array.isArray(snapshot.conversation)) return snapshot;
+  const conversation = deduplicateMessages(snapshot.conversation);
+  const next = conversation.length === snapshot.conversation.length
+    ? snapshot
+    : { ...snapshot, conversation };
+  const rawTotal = Math.max(0, Math.trunc(Number(next.total_messages || 0) || 0));
+  if (rawTotal <= 0) return next;
+  const win = computeMessageWindow(next);
+  if (next.history_offset === win.start &&
+    next.total_messages === win.total &&
+    Boolean(next.has_more_history) === win.hasMoreHistory) {
+    return next;
+  }
+  return {
+    ...next,
+    history_offset: win.start,
+    total_messages: win.total,
+    has_more_history: win.hasMoreHistory
+  };
+}
+
+// prependHistorySnapshot 把更早一页消息前插到当前快照：按 id 去重（绝不重复
+// 计数或重复渲染），精确回退 history_offset，并在到顶时清掉陈旧 has_more_history。
+export function prependHistorySnapshot(currentSnapshot, earlierPayload) {
+  if (!currentSnapshot) return currentSnapshot;
+  const existing = deduplicateMessages(currentSnapshot.conversation || []);
+  const existingIDs = new Set(existing.map(m => String(m?.id || "")).filter(Boolean));
+  const incoming = Array.isArray(earlierPayload)
+    ? earlierPayload
+    : (Array.isArray(earlierPayload?.messages) ? earlierPayload.messages : []);
+  const prepended = [];
+  const prependedIDs = new Set();
+  for (const message of incoming) {
+    if (!message || typeof message !== "object") continue;
+    const id = String(message.id || "");
+    if (id !== "") {
+      if (existingIDs.has(id) || prependedIDs.has(id)) continue;
+      prependedIDs.add(id);
+    }
+    prepended.push(message);
+  }
+  const prependedDurableCount = prepended.filter(
+    message => message?.role !== "system" && !isProvisionalClientMessage(message)
+  ).length;
+  const nextConversation = [...prepended, ...existing];
+  const nextDurableCount = nextConversation.filter(
+    message => message?.role !== "system" && !isProvisionalClientMessage(message)
+  ).length;
+  const prevOffset = Math.max(0, Math.trunc(Number(currentSnapshot.history_offset || 0) || 0));
+  const explicitOffset = !Array.isArray(earlierPayload) && earlierPayload?.history_offset !== undefined
+    ? Math.max(0, Math.trunc(Number(earlierPayload.history_offset) || 0))
+    : null;
+  const nextOffset = explicitOffset !== null
+    ? explicitOffset
+    : Math.max(0, prevOffset - prependedDurableCount);
+  const explicitTotal = !Array.isArray(earlierPayload) && earlierPayload?.total_messages !== undefined
+    ? Math.max(0, Math.trunc(Number(earlierPayload.total_messages) || 0))
+    : 0;
+  const prevTotal = Math.max(0, Math.trunc(Number(currentSnapshot.total_messages || 0) || 0));
+  const nextTotal = Math.max(explicitTotal, prevTotal, nextOffset + nextDurableCount);
+  const nextHasMore = nextTotal > 0
+    ? nextOffset > 0
+    : Boolean(!Array.isArray(earlierPayload) ? earlierPayload?.has_more_history : currentSnapshot.has_more_history);
+  return {
+    ...currentSnapshot,
+    conversation: nextConversation,
+    history_offset: nextOffset,
+    total_messages: nextTotal,
+    has_more_history: nextHasMore
   };
 }
 

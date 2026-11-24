@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
   canPatchMessageBody,
+  computeConversationWindow,
   conversationRenderProbe,
   countGenuineArrivals,
   identitySwapCandidate,
@@ -319,4 +320,67 @@ test("流式期间不播入场动画（开始/结束都不闪）", async () => {
   assert.match(source, /identitySwapCandidate\(/, "渲染层必须接身份领养判据");
   assert.match(source, /adopted\.dataset\.conversationKey\s*=\s*String\(item\.key\)/,
     "领养后必须把原节点改挂到持久 key 上，而不是 replaceWith");
+});
+
+test("computeConversationWindow 精确计算窗口范围并消除重复与陈旧 hasMoreHistory", () => {
+  const win = computeConversationWindow(
+    {
+      historyOffset: 0,
+      totalMessages: 2,
+      windowSize: 50,
+      hasMoreHistory: true
+    },
+    {
+      items: [
+        { key: "message:m1", message: { role: "user", content: "1" } },
+        { key: "message:m1", message: { role: "user", content: "1" } },
+        { key: "message:m2", message: { role: "assistant", content: "2" } },
+        { key: "turn:t1:user", message: { role: "user", content: "draft" } }
+      ]
+    }
+  );
+  assert.deepEqual(win, {
+    start: 0,
+    end: 2,
+    total: 2,
+    loaded: 2,
+    loadedCount: 2,
+    remaining: 0,
+    trailing: 0,
+    windowSize: 50,
+    hasMore: false,
+    atTail: true
+  });
+
+  const paged = computeConversationWindow(
+    {
+      historyOffset: 10,
+      totalMessages: 30,
+      windowSize: 10,
+      hasMoreHistory: false
+    },
+    {
+      items: Array.from({ length: 10 }, (_, i) => ({
+        key: `message:m${10 + i}`,
+        message: { role: "user", content: String(i) }
+      }))
+    }
+  );
+  assert.equal(paged.start, 10);
+  assert.equal(paged.end, 20);
+  assert.equal(paged.remaining, 10);
+  assert.equal(paged.trailing, 10);
+  assert.equal(paged.hasMore, true);
+  assert.equal(paged.atTail, false);
+});
+
+test("incrementalHistoryLimit 在剩余历史不足一步时按 remaining 截断避免越界", () => {
+  assert.equal(incrementalHistoryLimit({ windowSize: 200, visible: 200, remaining: 12 }), 12);
+  assert.equal(incrementalHistoryLimit({ windowSize: 200, visible: 200, remaining: 100 }), 50);
+});
+
+test("restoreScroll 支持 scrollMode: preserve 通过锚点保持位置不跳尾", async () => {
+  const source = await readFile(new URL("./conversation-view.js", import.meta.url), "utf8");
+  const body = source.slice(source.indexOf("function restoreScroll("), source.indexOf("function settleConversationTailAtSessionBoundary"));
+  assert.match(body, /if\s*\(mode\s*===\s*"preserve"\)\s*\{\s*restoreScrollAnchor\(container,\s*anchor\);\s*return;\s*\}/);
 });

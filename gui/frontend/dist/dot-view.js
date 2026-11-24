@@ -5,6 +5,7 @@
 // 不使用 emoji。
 
 import { icon } from "./components.js";
+import { renderAvatar } from "./identicon.js";
 
 const DOT_STATUS_LABELS = {
   bound: "已绑定",
@@ -69,7 +70,7 @@ export function dotMasterView(dot) {
 // 调用方注入 data-action 事件。
 export function renderDots(dots, pinnedLimit, selectedID = "") {
   if (!Array.isArray(dots) || dots.length === 0) {
-    return `<div class="dot-view muted">还没有 masteragent。新建一个（名字 + 身份包），绑定 IM 渠道后即可在聊天软件里驱动它。</div>`;
+    return `<div class="dot-view muted">还没有 Dot。新建一个 Dot（名字 + 身份包），点击即可直接在工作台开启独立会话并派发任务。</div>`;
   }
   const groups = new Map();
   for (const dot of dots) {
@@ -99,21 +100,44 @@ function renderDotRow(dot, selectedID) {
     : "";
   const selected = selectedID && selectedID === dot.id ? " is-selected" : "";
   const masterSessionID = bound ? String(dot?.master_session_ref?.session_id || "") : "";
+  const avatar = renderAvatar("agent", dot.name || dot.id || "dot", 24, { decorative: true });
+  const channelSummary = dot?.channel?.platform ? ` · IM ${dotChannelView(dot)}` : "";
+  const workspaceHint = bound ? "工作台会话就绪" : "点击开启会话";
   const actions = [
+    `<button class="icon-button" type="button" data-dot-action="open" data-dot-id="${escapeHtml(dot.id)}" title="打开工作台对话">${icon("message", 14)}</button>`,
     bound
       ? `<button class="icon-button" type="button" data-dot-action="stop" data-dot-id="${escapeHtml(dot.id)}" title="停止 master">${icon("stop", 14)}</button>`
       : `<button class="icon-button" type="button" data-dot-action="start" data-dot-id="${escapeHtml(dot.id)}" title="启动 master">${icon("play", 14)}</button>`,
     bound ? `<button class="icon-button" type="button" data-dot-action="board" data-dot-id="${escapeHtml(dot.id)}" title="任务看板">${icon("board", 14)}</button>` : "",
-    `<button class="icon-button" type="button" data-dot-action="bind" data-dot-id="${escapeHtml(dot.id)}" title="绑定渠道">${icon("link", 14)}</button>`,
+    `<button class="icon-button subtle" type="button" data-dot-action="settings" data-dot-id="${escapeHtml(dot.id)}" title="可选：IM 渠道与设置">${icon("settings", 14)}</button>`,
     `<button class="icon-button" type="button" data-dot-action="delete" data-dot-id="${escapeHtml(dot.id)}" title="删除">${icon("trash", 14)}</button>`
   ].filter(Boolean).join("");
   return `<div class="dot-row${selected}" data-dot-id="${escapeHtml(dot.id)}"${masterSessionID ? ` data-dot-open="${escapeHtml(masterSessionID)}"` : ""}>
+      <span class="dot-row-avatar">${avatar}</span>
       <div class="dot-row-main">
         <div class="dot-row-title">${escapeHtml(dot.name)} <span class="badge">${escapeHtml(status)}</span>${stateBadge}${busyBadge}</div>
-        <div class="dot-row-sub muted">${escapeHtml(dot.plugin ? `身份包 ${dot.plugin}` : "未绑身份包")} · ${escapeHtml(dotChannelView(dot))}${masterState?.worker_note ? ` · ${escapeHtml(masterState.worker_note)}` : ""}</div>
+        <div class="dot-row-sub muted">${escapeHtml(dot.plugin ? `身份包 ${dot.plugin}` : "默认身份")} · ${escapeHtml(workspaceHint)}${escapeHtml(channelSummary)}${masterState?.worker_note ? ` · ${escapeHtml(masterState.worker_note)}` : ""}</div>
       </div>
       <div class="dot-row-actions">${actions}</div>
     </div>`;
+}
+
+// renderDotSettingsDrawer 是可选的次级设置抽屉（默认收起，把 IM 渠道绑定从主流程降级到可选设置）。
+export function renderDotSettingsDrawer(dot) {
+  const dotID = String(dot?.id || "");
+  const platform = String(dot?.channel?.platform || "telegram");
+  const chatID = String(dot?.channel?.chat_id || "");
+  const title = String(dot?.channel?.title || "");
+  return `<div class="dot-settings-drawer dot-bind-form" data-bind-for="${escapeHtml(dotID)}">
+    <div class="dot-settings-drawer-head muted">可选外部渠道绑定（不影响直接在 Dots 工作台交互）</div>
+    <input class="dot-bind-platform" type="text" placeholder="平台（telegram）" aria-label="平台" value="${escapeHtml(platform)}" />
+    <input class="dot-bind-chat" type="text" placeholder="chat id" aria-label="chat id" value="${escapeHtml(chatID)}" />
+    <input class="dot-bind-title" type="text" placeholder="备注（可空）" aria-label="备注" value="${escapeHtml(title)}" />
+    <div class="dot-create-actions">
+      <button class="icon-button dot-bind-submit" type="button" title="保存绑定">${icon("check", 14)}</button>
+      <button class="icon-button dot-bind-cancel" type="button" title="收起">${icon("close", 14)}</button>
+    </div>
+  </div>`;
 }
 
 // buildDotCreateSpec 是"新建表单 → Bridge.DotCreate 入参"的唯一形状。

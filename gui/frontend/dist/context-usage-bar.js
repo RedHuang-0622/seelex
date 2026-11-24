@@ -64,6 +64,49 @@ export const CONTEXT_USAGE_CSS = `
 const percent = (tokens, window) => (tokens / window * 100).toFixed(1) + "%";
 const fmt = (n) => Number(n || 0).toLocaleString("en-US");
 
+// computeContextUsageMetrics 统一推导上下文用量读数（支持实时快照与恢复会话快照）：
+//   - used：优先按已注入分段（injected !== false）tokens 合计；若恢复快照未带
+//     zones（或全 0）但带了 used_tokens / actual_prompt / estimated_prompt，则
+//     从快照恢复数值推导，不误报为 0；
+//   - hardLine：优先取 usage.hard_line；恢复快照未带 hard_line 时按 budget 或
+//     window - safety_gap 推导；
+//   - remaining / safety：hardLine > 0 时按触发线切分，否则剩余为 window - used。
+export function computeContextUsageMetrics(usage) {
+  if (!usage || !usage.available || !(Number(usage.window) > 0)) return null;
+  const window = Number(usage.window);
+  const zones = Array.isArray(usage.zones) ? usage.zones : [];
+  const injected = zones.filter(zone => zone && zone.injected !== false);
+  const zoneUsed = injected.reduce((sum, zone) => sum + Math.max(0, Number(zone.tokens || 0) || 0), 0);
+  const estimated = Math.max(0, Number(usage.estimated_prompt ?? usage.estimated ?? 0) || 0);
+  const actual = Math.max(0, Number(usage.actual_prompt || 0) || 0);
+  const explicitUsed = Math.max(0, Number(usage.used_tokens ?? usage.used ?? 0) || 0);
+  const hasInjectedZoneTokens = injected.some(zone => Number(zone.tokens || 0) > 0);
+  const used = hasInjectedZoneTokens
+    ? zoneUsed
+    : (explicitUsed > 0 ? explicitUsed : (zones.length === 0 ? (actual > 0 ? actual : estimated) : 0));
+  const rawSafetyGap = Math.max(0, Number(usage.safety_gap || 0) || 0);
+  const rawBudget = Math.max(0, Number(usage.budget || 0) || 0);
+  const budget = rawBudget > 0
+    ? Math.min(rawBudget, window)
+    : (rawSafetyGap > 0 ? Math.max(0, window - rawSafetyGap) : 0);
+  const rawHardLine = Math.max(0, Number(usage.hard_line || 0) || 0);
+  const hardLine = rawHardLine > 0 ? Math.min(rawHardLine, window) : budget;
+  const remaining = hardLine > 0 ? Math.max(0, hardLine - used) : Math.max(0, window - used);
+  const safety = hardLine > 0 ? Math.max(0, window - hardLine) : 0;
+  return {
+    window,
+    zones,
+    used,
+    budget,
+    hardLine,
+    remaining,
+    safety,
+    estimated,
+    actual,
+    usedShare: used / window
+  };
+}
+
 // renderContextUsageBar 渲染整块读面：头（窗口/已用/compact_seq）+ 占比条 +
 // 触发线 + 预留位行 + 图例表（部分｜颜色｜占比｜tokens）。usage 为空 → ""，
 // 调用方整块退场（未装配 = 结构事实，不渲染空壳）。
@@ -73,18 +116,12 @@ const fmt = (n) => Number(n || 0).toLocaleString("en-US");
 // 「压缩耗时 p50/p90/p99（N 样本）」。stats 存在但 samples≤0 → "—"（wire
 // 正常不带空样本；这个分支是防御性契约）。
 export function renderContextUsageBar(usage, stats) {
-  if (!usage || !usage.available || !(Number(usage.window) > 0)) return "";
-  const window = Number(usage.window);
-  const zones = Array.isArray(usage.zones) ? usage.zones : [];
-  const injected = zones.filter(zone => zone.injected !== false);
-  const used = injected.reduce((sum, zone) => sum + Number(zone.tokens || 0), 0);
-  const hardLine = Math.min(Math.max(Number(usage.hard_line || 0), 0), window);
-  const remaining = Math.max(0, hardLine - used);
-  const safety = Math.max(0, window - hardLine);
-  const usedShare = used / window;
+  const metrics = computeContextUsageMetrics(usage);
+  if (!metrics) return "";
+  const { window, zones, used, hardLine, remaining, safety, estimated, actual } = metrics;
 
   const segments = zones.map(zone => {
-    const tokens = Number(zone.tokens || 0);
+    const tokens = Math.max(0, Number(zone.tokens || 0) || 0);
     const share = tokens / window;
     const kind = zone.kind || "";
     const color = ZONE_COLORS[kind] || "#94a3b8";
@@ -100,7 +137,7 @@ export function renderContextUsageBar(usage, stats) {
     : "";
 
   const legendRows = zones.map(zone => {
-    const tokens = Number(zone.tokens || 0);
+    const tokens = Math.max(0, Number(zone.tokens || 0) || 0);
     const uninjected = zone.injected === false;
     const kind = zone.kind || "";
     const color = ZONE_COLORS[kind] || "#94a3b8";
@@ -124,7 +161,6 @@ export function renderContextUsageBar(usage, stats) {
       <td class="num">${fmt(safety)}</td>
     </tr>`;
 
-  const actual = Number(usage.actual_prompt || 0);
   const compactSeq = Number(usage.compact_seq || 0);
   const latencyLine = stats && Number(stats.samples) > 0
     ? `<span>压缩耗时 p50 <strong>${fmt(stats.p50_ms)}</strong> / p90 <strong>${fmt(stats.p90_ms)}</strong> / p99 <strong>${fmt(stats.p99_ms)}</strong> ms（${fmt(stats.samples)} 样本，自动路径）</span>`
@@ -137,7 +173,7 @@ export function renderContextUsageBar(usage, stats) {
       <span>已用 <strong>${escapeHtml(percent(used, window))}</strong>（${fmt(used)} tok）</span>
       <span>剩到触发线 ${fmt(remaining)} tok</span>
       ${compactSeq > 0 ? `<span>compact_seq ${fmt(compactSeq)}</span>` : ""}
-      <span>估算 ${fmt(usage.estimated)}${actual > 0 ? ` / 实测 ${fmt(actual)} tok` : " tok"}${usage.counter ? ` · ${escapeHtml(usage.counter)}` : ""}</span>
+      <span>估算 ${fmt(estimated)}${actual > 0 ? ` / 实测 ${fmt(actual)} tok` : " tok"}${usage.counter ? ` · ${escapeHtml(usage.counter)}` : ""}</span>
     </div>
     <div class="context-usage-barwrap">
       <div class="context-usage-bar" role="img" aria-label="上下文分段占比：${escapeHtml(zones.map(zone =>

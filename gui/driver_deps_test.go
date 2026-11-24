@@ -1061,6 +1061,9 @@ func TestDriverHistoryPaginationDedupesSeam(t *testing.T) {
 	if snapshot.HistoryOffset != 2 {
 		t.Fatalf("HistoryOffset = %d，期望 2（拼进来两行更早的）", snapshot.HistoryOffset)
 	}
+	if snapshot.HasMoreHistory {
+		t.Fatalf("HasMoreHistory = true，期望 false（已加载到最旧页，不应继续读尾快照的 HasMore）")
+	}
 
 	// 快照刷新不能抹掉已经翻出来的旧页（否则界面上表现为"翻不动"）。
 	if _, err := deps.ViewSnapshot.Snapshot(ctx); err != nil {

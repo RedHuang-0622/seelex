@@ -20,10 +20,58 @@ const AUTO_HISTORY_STEP_DIVISOR = 4;
 // windowSize 取宿主快照的 conversation_window（后端 limits.history_window），
 // 拿不到时退回可见窗口条数：两者在生产里是同一个数。返回 0 表示"让后端按整窗
 // 处理"，只用于极短窗口（没有重叠可言，翻一次就到最早一页）。
-export function incrementalHistoryLimit({ windowSize = 0, visible = 0 } = {}) {
+export function incrementalHistoryLimit({ windowSize = 0, visible = 0, remaining = 0 } = {}) {
   const size = Number(windowSize) > 0 ? Number(windowSize) : Number(visible);
   if (!Number.isFinite(size) || size <= 1) return 0;
-  return Math.max(1, Math.round(size / AUTO_HISTORY_STEP_DIVISOR));
+  const step = Math.max(1, Math.round(size / AUTO_HISTORY_STEP_DIVISOR));
+  const rem = Number(remaining);
+  if (Number.isFinite(rem) && rem > 0 && rem < step) return Math.trunc(rem);
+  return step;
+}
+
+// computeConversationWindow 计算对话渲染视图的精确消息窗口（start/end/total/
+// loaded/remaining/trailing/hasMore/atTail），与 client-state 同口径：
+// 去重统计持久消息行，消除 off-by-one 与陈旧 hasMoreHistory。
+export function computeConversationWindow(options = {}, model = {}) {
+  const items = Array.isArray(model?.items) ? model.items : [];
+  const seenKeys = new Set();
+  let modelDurableCount = 0;
+  for (const item of items) {
+    if (!item?.message) continue;
+    const key = String(item.key || "");
+    if (key.startsWith("turn:") || key.startsWith("client:")) continue;
+    if (item.message.role === "system") continue;
+    if (key !== "") {
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+    }
+    modelDurableCount += 1;
+  }
+  const hasExplicitLoaded = options.loadedCount !== undefined;
+  const loaded = hasExplicitLoaded
+    ? Math.max(0, Math.trunc(Number(options.loadedCount || 0) || 0))
+    : (modelDurableCount > 0 ? modelDurableCount : Math.max(0, Math.trunc(Number(options.conversationCount || 0) || 0)));
+  const rawTotal = Math.max(0, Math.trunc(Number(options.totalMessages || 0) || 0));
+  const rawOffset = Math.max(0, Math.trunc(Number(options.historyOffset || 0) || 0));
+  const total = rawTotal > 0 ? Math.max(rawTotal, rawOffset + loaded) : loaded;
+  const start = rawTotal > 0 ? Math.min(rawOffset, Math.max(0, total - loaded)) : rawOffset;
+  const end = Math.min(total, start + loaded);
+  const remaining = start;
+  const trailing = Math.max(0, total - end);
+  const windowSize = Math.max(0, Math.trunc(Number(options.windowSize || 0) || 0));
+  const hasMore = rawTotal > 0 ? start > 0 : Boolean(options.hasMoreHistory);
+  return {
+    start,
+    end,
+    total,
+    loaded,
+    loadedCount: loaded,
+    remaining,
+    trailing,
+    windowSize,
+    hasMore,
+    atTail: trailing === 0
+  };
 }
 
 // shouldAutoLoadOlder 判定"顶部 sentinel 的自动触发"是否真的应当翻更早一页。
@@ -173,6 +221,7 @@ export function createConversationView(container, options = {}) {
   let loadingOlder = false;
   let sentinelArmed = true;
   let currentRevision = 0;
+  let currentWindow = computeConversationWindow();
   let activeSessionID = "";
   let activeHadContent = false;
   let previousStreaming = false;
@@ -379,7 +428,8 @@ export function createConversationView(container, options = {}) {
       const anchor = captureScrollAnchor(container);
       payloads = model.payloads;
       currentRevision = Number(options.revision || 0);
-      canLoadMore = Boolean(options.hasMoreHistory);
+      currentWindow = computeConversationWindow(options, model);
+      canLoadMore = currentWindow.hasMore;
       const sessionID = String(container.dataset?.sessionId || "");
       const hasContent = model.items.length > 0;
       const repaintBoundary = shouldRepaintConversationBoundary({
@@ -534,10 +584,12 @@ export function createConversationView(container, options = {}) {
       return {
         repaintBoundary,
         followTail: shouldFollowTail(options.scrollMode || "auto", before.followsTail),
-        probe
+        probe,
+        window: { ...currentWindow }
       };
     },
     payload(key) { return payloads.get(key) || ""; },
+    messageWindow() { return { ...currentWindow }; },
     // inputIndex 写入全量用户输入索引（后端 SessionInputIndex 载荷；null =
     // 退回「窗口内用户行」临时模式）。返回本次刻度表。
     inputIndex(payload) { return wheel.setIndex(payload); },
@@ -971,6 +1023,10 @@ function setScrollInstantly(container, top) {
 }
 
 function restoreScroll(container, before, mode, anchor) {
+  if (mode === "preserve") {
+    restoreScrollAnchor(container, anchor);
+    return;
+  }
   if (mode === "anchor") {
     if (restoreScrollAnchor(container, anchor)) return;
     // 锚点行整批离开了窗口（整窗后退：更早一页进、尾部一页出）时，绝不能退回

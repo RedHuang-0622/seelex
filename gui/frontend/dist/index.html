@@ -101,6 +101,10 @@
         </section>
       </div>
       <div id="left-page-plugins" class="left-page hidden" role="tabpanel" data-left-page-panel="plugins">
+        <section id="role-section" class="left-page-section">
+          <div class="section-title"><span>子代理 Role</span><span id="role-count" class="badge">0</span><button id="new-role" class="icon-button subtle" type="button" title="新建子代理 Role" aria-label="新建子代理 Role" data-icon="plus"></button></div>
+          <div id="role-list" class="role-list-host"></div>
+        </section>
         <section id="plugin-section" class="left-page-section">
           <div class="section-title"><span>插件</span><span id="plugin-count" class="badge">0</span></div>
           <p class="left-page-note">这一页只做查看与管理，不切换当前插件。</p>
@@ -221,20 +225,27 @@
         </footer>
       </section>
       <section id="plugin-management" class="plugin-management hidden" aria-labelledby="plugin-management-title" role="region">
-        <header class="plugin-management-head">
-          <div>
-            <span class="eyebrow">Plugin</span>
-            <h2 id="plugin-management-title">插件管理</h2>
-            <p id="plugin-management-description">浏览各插件随包携带的 Skill；这一页只做查看与管理，不切换当前插件。</p>
-          </div>
-          <span id="plugin-management-state" class="chip">未选择</span>
-        </header>
-        <div id="plugin-management-meta" class="plugin-management-meta"></div>
-        <section class="plugin-skill-section">
-          <div class="section-title"><span>Skill 管理</span><span id="plugin-skill-count" class="badge">0</span></div>
-          <p class="left-page-note">该插件随包携带的 Skill。使用 <code>$</code> 前缀从输入框召回。</p>
-          <div id="skill-list" class="plugin-skill-list"></div>
-        </section>
+        <nav class="mgmt-mode-tabs" role="tablist" aria-label="Role 与插件管理切换">
+          <button id="mgmt-tab-roles" class="mgmt-mode-tab is-active" type="button" role="tab" data-mgmt-tab="roles" aria-selected="true">子代理 Role 管理</button>
+          <button id="mgmt-tab-plugins" class="mgmt-mode-tab" type="button" role="tab" data-mgmt-tab="plugins" aria-selected="false">Plugin 与 Skill</button>
+        </nav>
+        <div id="role-management-pane" class="role-management-pane" role="tabpanel"></div>
+        <div id="plugin-management-pane" class="plugin-management-pane hidden" role="tabpanel">
+          <header class="plugin-management-head">
+            <div>
+              <span class="eyebrow">Plugin</span>
+              <h2 id="plugin-management-title">插件管理</h2>
+              <p id="plugin-management-description">浏览各插件随包携带的 Skill；这一页只做查看与管理，不切换当前插件。</p>
+            </div>
+            <span id="plugin-management-state" class="chip">未选择</span>
+          </header>
+          <div id="plugin-management-meta" class="plugin-management-meta"></div>
+          <section class="plugin-skill-section">
+            <div class="section-title"><span>Skill 管理</span><span id="plugin-skill-count" class="badge">0</span></div>
+            <p class="left-page-note">该插件随包携带的 Skill。使用 <code>$</code> 前缀从输入框召回。</p>
+            <div id="skill-list" class="plugin-skill-list"></div>
+          </section>
+        </div>
       </section>
       <!-- 消息队列宿主：贴输入框上沿的「一叠条」，由 chat-view.js / app.js 渲染
            （renderMessageQueue）。绝对定位在输入框正上方——队列是"还没发出去的

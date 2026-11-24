@@ -191,3 +191,11 @@ test("TestAgentConversationViewUsesBound: legacy teammate decodes to subagent+bo
   assert.match(html, /data-agent-bound="true"/);
   assert.match(html, /impl · wi-1/);
 });
+
+test("modal composers outside .app-shell share identical .composer button sizing and pill chrome", () => {
+  const css = read("styles.css");
+  assert.match(css, /\.composer \.icon-button\.primary-button,\s*\n\.composer \.icon-button\.action-button,\s*\n\.composer \.icon-button\.danger-button\s*\{/);
+  assert.match(css, /\.composer \.icon-button\.action-button\.primary-button\s*\{\s*border-radius:\s*999px;/);
+  assert.match(css, /\.composer \.action-button\s*\{\s*\n\s*width:\s*var\(--control-h\);\s*\n\s*height:\s*var\(--control-h\);/);
+  assert.match(css, /\.agent-conversation-composer \.composer-actions > span\s*\{[\s\S]*?font:\s*12px var\(--font-ui\);/);
+});

@@ -5,8 +5,10 @@ import (
 	"testing"
 
 	context_runtime "github.com/RedHuang-0622/seelex/application/conversation/context"
+	sessionruntime "github.com/RedHuang-0622/seelex/application/session/runtime"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	model "github.com/RedHuang-0622/seelex/contract/protocol"
 	kernelcontext "github.com/RedHuang-0622/seelex/kernel/context"
 )
 
@@ -228,5 +230,97 @@ func TestRuntimeHistorySemanticsReachExportedEntry(t *testing.T) {
 	}
 	if content := runtime.AdaptEngineMessage(visible).Content; content != "answer" {
 		t.Fatalf("未装配 conversationStreams 时正文被改写：%q", content)
+	}
+}
+
+type stubPagedStore struct {
+	messages []model.Message
+}
+
+func (s *stubPagedStore) LoadConversationRangeWorkspace(_, _ string, offset, limit int) ([]model.Message, int, error) {
+	total := len(s.messages)
+	if offset < 0 {
+		offset = 0
+	}
+	if offset >= total || limit <= 0 {
+		return nil, total, nil
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	out := make([]model.Message, end-offset)
+	copy(out, s.messages[offset:end])
+	return out, total, nil
+}
+
+type stubPagedAssembler struct{}
+
+func (stubPagedAssembler) ReplaceTail(pageRows, _ []model.Message, _, _, _ int) ([]model.Message, int) {
+	return pageRows, 0
+}
+func (stubPagedAssembler) Prepend(pageRows, _ []model.Message, start, _ int) ([]model.Message, int) {
+	return pageRows, start
+}
+func (stubPagedAssembler) DurableRows(messages []model.Message) []model.Message { return messages }
+func (stubPagedAssembler) IndexOfSameRow(rows []model.Message, want model.Message) int {
+	for i, row := range rows {
+		if row.ID == want.ID {
+			return i
+		}
+	}
+	return -1
+}
+func (stubPagedAssembler) ContainsSameRow(rows []model.Message, want model.Message) bool {
+	return (stubPagedAssembler{}).IndexOfSameRow(rows, want) >= 0
+}
+func (stubPagedAssembler) HasRowIdentity(m model.Message) bool { return m.ID != "" }
+
+type stubSessionRangePort struct {
+	contract.SessionPort
+	*stubPagedStore
+}
+
+func TestLoadEarlierVisiblePageSearchesLeftAndStopsOnEmptyDisk(t *testing.T) {
+	// Case 1: visible offset (10) > raw DiskTotal (4) because earlier raw messages
+	// expanded 1-to-N; seam is at raw index 2 (< start=5). Must search left and find seam.
+	raw := []model.Message{
+		{ID: "m0", Role: "user", Content: "u0"},
+		{ID: "m1", Role: "assistant", Content: "a1"},
+		{ID: "m2", Role: "user", Content: "seam"},
+		{ID: "m3", Role: "assistant", Content: "a3"},
+	}
+	store := &stubPagedStore{messages: raw}
+	sessions := sessionruntime.NewCoordinator(sessionruntime.Deps{
+		IsInternalContent: func(string) bool { return false },
+	})
+	rt := NewRuntime(RuntimeDeps{
+		Deps: contract.Dependencies{
+			Sessions: stubSessionRangePort{stubPagedStore: store},
+		},
+		Sessions: sessions,
+	})
+	page, err := rt.loadEarlierVisiblePage("", "s1", 10, 5, 5, model.Message{ID: "m2"}, stubPagedAssembler{})
+	if err != nil {
+		t.Fatalf("loadEarlierVisiblePage error: %v", err)
+	}
+	if !(stubPagedAssembler{}).ContainsSameRow(page.Rows, model.Message{ID: "m2"}) {
+		t.Fatalf("expected page to contain seam m2 after searching left, got %+v", page.Rows)
+	}
+
+	// Case 2: empty disk (DiskTotal == 0) must return immediately without looping.
+	emptyStore := &stubPagedStore{}
+	rtEmpty := NewRuntime(RuntimeDeps{
+		Deps: contract.Dependencies{
+			Sessions: stubSessionRangePort{stubPagedStore: emptyStore},
+		},
+		Sessions: sessions,
+	})
+	emptyPage, err := rtEmpty.loadEarlierVisiblePage("", "s1", 5, 5, 5, model.Message{ID: "m2"}, stubPagedAssembler{})
+	if err != nil {
+		t.Fatalf("empty disk loadEarlierVisiblePage error: %v", err)
+	}
+	if emptyPage.DiskTotal != 0 || len(emptyPage.Rows) != 0 {
+		t.Fatalf("expected empty page, got %+v", emptyPage)
 	}
 }

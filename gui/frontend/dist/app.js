@@ -56,7 +56,9 @@ import { renderGoalDetail, renderGoalPanel } from "./goal-board-view.js";
 import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamBoard, renderTeamPage, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
 import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
-import { buildDotBindSpec, buildDotCreateSpec, renderDots, renderDotBoard, renderDotPointers, renderDotTaskStrip } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, renderDots, renderDotBoard, renderDotPointers, renderDotSettingsDrawer, renderDotTaskStrip } from "./dot-view.js";
+import { renderAvatar } from "./identicon.js";
+import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
 import { renderContextUsageBar, CONTEXT_USAGE_CSS } from "./context-usage-bar.js";
 import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js";
@@ -172,7 +174,7 @@ const elements = Object.fromEntries([
   // 顶栏即标题栏：窗口三键与它们的宿主（无 Wails 运行时时整块保持 hidden）。
   "window-controls", "window-min", "window-max", "window-close",
   "session-list", "session-count", "new-session",
-  "plugin-list", "plugin-count", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-skill-count", "account-list", "account-count", "endpoint-quota-view", "endpoint-quota-count", "conversation", "conversation-tabs", "trajectory",
+  "plugin-list", "plugin-count", "role-list", "role-count", "new-role", "role-management-pane", "plugin-management-pane", "mgmt-tab-roles", "mgmt-tab-plugins", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-skill-count", "account-list", "account-count", "endpoint-quota-view", "endpoint-quota-count", "conversation", "conversation-tabs", "trajectory",
   "empty-state", "composer", "prompt", "composer-status", "stop-button", "send-button", "branch-origin",
   "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "work-section", "work-count", "workbench-summary-view", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "history-search-section", "history-search-form", "history-search-input", "history-search-view", "history-search-count", "skill-list", "history-bar",
   "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-dots", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
@@ -3196,9 +3198,174 @@ function renderPlugins(runtime) {
     }
   }
   renderSelectedPluginSkills(runtime);
+  renderRoleManagement(runtime);
   // 「角色设置 → 默认 plugin」下拉同源：插件清单随快照来，刷一次就重画一次。
   renderRoleSettingsOptions();
 }
+
+const ROLE_OVERRIDES_STORAGE_KEY = "seelex.subagent-roles.v1";
+let roleMgmtState = {
+  selectedID: "general-purpose",
+  category: "all",
+  isCreating: false,
+  tab: "roles"
+};
+
+function readRoleOverrides() {
+  try {
+    const raw = storageGet(ROLE_OVERRIDES_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeRoleOverrides(map) {
+  storageSet(ROLE_OVERRIDES_STORAGE_KEY, JSON.stringify(map || {}));
+}
+
+function setManagementTab(tab) {
+  const active = tab === "plugins" ? "plugins" : "roles";
+  roleMgmtState.tab = active;
+  elements["mgmt-tab-roles"]?.classList.toggle("is-active", active === "roles");
+  elements["mgmt-tab-roles"]?.setAttribute("aria-selected", String(active === "roles"));
+  elements["mgmt-tab-plugins"]?.classList.toggle("is-active", active === "plugins");
+  elements["mgmt-tab-plugins"]?.setAttribute("aria-selected", String(active === "plugins"));
+  elements["role-management-pane"]?.classList.toggle("hidden", active !== "roles");
+  elements["plugin-management-pane"]?.classList.toggle("hidden", active !== "plugins");
+}
+
+function renderRoleManagement(runtime = lastPluginsRuntime || {}) {
+  const backendProfiles = runtime?.agent_profiles || runtime?.role_catalog || [];
+  const roles = mergeRoleCatalog(backendProfiles, readRoleOverrides());
+  if (!roleMgmtState.isCreating && !roles.some(r => r.id === roleMgmtState.selectedID)) {
+    roleMgmtState.selectedID = roles[0]?.id || "general-purpose";
+  }
+  if (elements["role-count"]) {
+    elements["role-count"].textContent = String(roles.length);
+  }
+  if (elements["role-list"]) {
+    elements["role-list"].innerHTML = renderRoleList(roles, roleMgmtState.isCreating ? "" : roleMgmtState.selectedID, roleMgmtState.category);
+  }
+  if (elements["role-management-pane"]) {
+    const selected = roles.find(r => r.id === roleMgmtState.selectedID) || roles[0] || PRESET_SUBAGENT_ROLES[0];
+    elements["role-management-pane"].innerHTML = renderRoleManagementPane(selected, {
+      plugins: runtime?.plugins || [],
+      presets: PRESET_SUBAGENT_ROLES,
+      isCreating: roleMgmtState.isCreating
+    });
+    hydrateIcons(elements["role-management-pane"]);
+  }
+  setManagementTab(roleMgmtState.tab);
+}
+
+elements["mgmt-tab-roles"]?.addEventListener("click", () => {
+  setManagementTab("roles");
+});
+elements["mgmt-tab-plugins"]?.addEventListener("click", () => {
+  setManagementTab("plugins");
+});
+elements["new-role"]?.addEventListener("click", () => {
+  roleMgmtState.isCreating = true;
+  roleMgmtState.tab = "roles";
+  renderRoleManagement();
+  document.getElementById("role-edit-id")?.focus();
+});
+elements["role-list"]?.addEventListener("click", event => {
+  const catBtn = event.target?.closest?.("[data-role-category]");
+  if (catBtn) {
+    roleMgmtState.category = catBtn.dataset.roleCategory || "all";
+    renderRoleManagement();
+    return;
+  }
+  const roleBtn = event.target?.closest?.("[data-role-id]");
+  if (!roleBtn) return;
+  roleMgmtState.isCreating = false;
+  roleMgmtState.selectedID = roleBtn.dataset.roleId || "general-purpose";
+  roleMgmtState.tab = "roles";
+  renderRoleManagement();
+});
+elements["role-management-pane"]?.addEventListener("click", async event => {
+  if (event.target?.closest?.("#role-apply-preset")) {
+    const presetID = document.getElementById("role-preset-select")?.value || "";
+    const preset = PRESET_SUBAGENT_ROLES.find(p => p.id === presetID);
+    if (!preset) return;
+    if (roleMgmtState.isCreating) {
+      const idInput = document.getElementById("role-edit-id");
+      if (idInput && !idInput.value.trim()) idInput.value = `${preset.id}-custom`;
+    }
+    const nameInput = document.getElementById("role-edit-name");
+    const catSelect = document.getElementById("role-edit-category");
+    const policySelect = document.getElementById("role-edit-policy");
+    const pluginSelect = document.getElementById("role-edit-plugin");
+    const skillsInput = document.getElementById("role-edit-skills");
+    const descInput = document.getElementById("role-edit-desc");
+    const promptInput = document.getElementById("role-edit-prompt");
+    if (nameInput) nameInput.value = preset.name;
+    if (catSelect) catSelect.value = preset.category;
+    if (policySelect) policySelect.value = preset.tools_policy;
+    if (pluginSelect) pluginSelect.value = preset.plugins?.[0] || "";
+    if (skillsInput) skillsInput.value = (preset.skills || []).join(", ");
+    if (descInput) descInput.value = preset.description || "";
+    if (promptInput) promptInput.value = preset.system_prompt || "";
+    return;
+  }
+  if (event.target?.closest?.("#role-reset-btn")) {
+    const overrides = readRoleOverrides();
+    delete overrides[roleMgmtState.selectedID];
+    writeRoleOverrides(overrides);
+    renderRoleManagement();
+    showToast({ message: "已恢复预置默认配置" });
+    return;
+  }
+  if (event.target?.closest?.("#role-delete-btn")) {
+    const overrides = readRoleOverrides();
+    delete overrides[roleMgmtState.selectedID];
+    writeRoleOverrides(overrides);
+    roleMgmtState.selectedID = "general-purpose";
+    renderRoleManagement();
+    showToast({ message: "已删除自定义 Role" });
+  }
+});
+elements["role-management-pane"]?.addEventListener("submit", async event => {
+  const form = event.target?.closest?.("#role-editor-form");
+  if (!form) return;
+  event.preventDefault();
+  const id = String(document.getElementById("role-edit-id")?.value || "").trim();
+  const name = String(document.getElementById("role-edit-name")?.value || "").trim() || id;
+  if (!id) {
+    showToast({ message: "Role 标识（ID）不能为空" });
+    return;
+  }
+  const pluginVal = String(document.getElementById("role-edit-plugin")?.value || "").trim();
+  const skillsVal = String(document.getElementById("role-edit-skills")?.value || "")
+    .split(/[,，]/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  const entry = {
+    id,
+    name,
+    category: String(document.getElementById("role-edit-category")?.value || "engineering"),
+    tools_policy: String(document.getElementById("role-edit-policy")?.value || "readwrite"),
+    plugins: pluginVal ? [pluginVal] : [],
+    skills: skillsVal,
+    description: String(document.getElementById("role-edit-desc")?.value || "").trim(),
+    system_prompt: String(document.getElementById("role-edit-prompt")?.value || "").trim()
+  };
+  const overrides = readRoleOverrides();
+  overrides[id] = entry;
+  writeRoleOverrides(overrides);
+  roleMgmtState.isCreating = false;
+  roleMgmtState.selectedID = id;
+  try {
+    await invoke("AgentProfileSave", entry);
+  } catch {
+    // 后端未暴露 AgentProfileSave 时保留本地配置即可
+  }
+  renderRoleManagement();
+  showToast({ message: `已保存 Role：${name}` });
+});
 
 // 插件页的 Skill 目录：跟着**停留位**走（不是 runtime.plugin）。旧后端不带宽 skills
 // 字段时回落到 runtime.skills（当前激活插件的合并视图），页面不至于空成一张白纸。
@@ -3219,7 +3386,12 @@ elements["plugin-list"]?.addEventListener("click", event => {
   const button = event.target?.closest?.("button[data-plugin]");
   if (!button) return;
   const name = button.dataset.plugin || "";
-  if (!name || name === state.selectedPlugin) return;
+  if (!name) return;
+  roleMgmtState.tab = "plugins";
+  if (name === state.selectedPlugin) {
+    setManagementTab("plugins");
+    return;
+  }
   state.selectedPlugin = name;
   if (lastPluginsRuntime) renderPlugins(lastPluginsRuntime);
 });
@@ -7741,11 +7913,13 @@ async function syncDotRightDock(dot) {
   }
   if (overviewEl) {
     overviewEl.classList.remove("hidden");
-    const channelText = dot.channel?.platform ? `${dot.channel.platform}:${dot.channel.chat_id || ""}` : "未绑定";
+    const avatar = renderAvatar("agent", dot.name || dot.id || "dot", 22, { decorative: true });
+    const channelText = dot.channel?.platform ? `${dot.channel.platform}:${dot.channel.chat_id || ""}` : "未绑定（可选）";
     overviewEl.innerHTML = [
+      `<div class="right-overview-row"><span class="right-overview-label dot-dock-identity">${avatar}<span>${escapeHtmlText(dot.name || "Dot")}</span></span><span class="right-overview-meta">${escapeHtmlText(dot.status === "bound" ? "工作台就绪" : "待开启")}</span></div>`,
       `<div class="right-overview-row"><span class="right-overview-label">Conversation</span><span class="right-overview-meta">dots_message</span></div>`,
       `<div class="right-overview-row"><span class="right-overview-label">Memory</span><span class="right-overview-meta">dot only</span></div>`,
-      `<div class="right-overview-row"><span class="right-overview-label">Channel</span><span class="right-overview-meta">${escapeHtmlText(channelText)}</span></div>`
+      `<div class="right-overview-row"><span class="right-overview-label">可选 IM 渠道</span><span class="right-overview-meta">${escapeHtmlText(channelText)}</span></div>`
     ].join("");
   }
   if (pointersSec && pointersEl) {
@@ -7947,7 +8121,12 @@ elements["dot-view"]?.addEventListener("click", async event => {
       return;
     } else {
       const action = target.dataset.dotAction;
-      if (action === "start") {
+      if (action === "open") {
+        const dot = (dotPanelDots || []).find(entry => entry?.id === dotID);
+        if (dot) {
+          await selectDotPanelDot(dot, { autoStart: true });
+        }
+      } else if (action === "start") {
         const started = await invoke("DotStart", dotID);
         await selectDotPanelDot(started || { id: dotID, status: "bound", master_session_ref: { session_id: `s-${dotID}` } }, { autoStart: false });
       } else if (action === "stop") {
@@ -7965,8 +8144,15 @@ elements["dot-view"]?.addEventListener("click", async event => {
         }
         await refreshDotPanel({ ensureActiveSession: true });
         return;
-      } else if (action === "bind") {
-        target.closest(".dot-row")?.insertAdjacentHTML("afterend", renderDotBindForm(dotID));
+      } else if (action === "settings" || action === "bind") {
+        const rowEl = target.closest(".dot-row");
+        const existing = rowEl?.nextElementSibling;
+        if (existing?.classList?.contains("dot-settings-drawer")) {
+          existing.remove();
+          return;
+        }
+        const dot = (dotPanelDots || []).find(entry => entry?.id === dotID) || { id: dotID };
+        rowEl?.insertAdjacentHTML("afterend", renderDotSettingsDrawer(dot));
         return;
       } else if (action === "board") {
         // 任务运行看板（v26）：展开前先收起同行已有的展开面（再次点击 = 收起）。

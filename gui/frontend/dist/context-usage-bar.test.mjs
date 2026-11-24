@@ -17,7 +17,7 @@ const barSource = (await readFile(new URL("./context-usage-bar.js", import.meta.
   '"./components.js"',
   `"${componentsURL}"`,
 );
-const { renderContextUsageBar } = await import(dataURL(barSource));
+const { renderContextUsageBar, computeContextUsageMetrics } = await import(dataURL(barSource));
 
 const usage = () => ({
   available: true,
@@ -101,4 +101,56 @@ test("压缩耗时行：stats 存在但空样本 → —（防御性契约；wir
 test("压缩耗时行：stats 未到（旧快照/未装配）→ 不渲染该行", () => {
   const html = renderContextUsageBar(usage(), undefined);
   assert.doesNotMatch(html, /压缩耗时/);
+});
+
+test("恢复会话快照：支持 estimated_prompt 与 zones 为空时的 used_tokens/budget 推导", () => {
+  const resumedFromZones = {
+    available: true,
+    window: 200000,
+    budget: 180000,
+    hard_line: 0,
+    estimated_prompt: 42000,
+    actual_prompt: 41500,
+    zones: [
+      { kind: "system", tokens: 8000, injected: true },
+      { kind: "history", tokens: 34000, injected: true }
+    ]
+  };
+  const m1 = computeContextUsageMetrics(resumedFromZones);
+  assert.equal(m1.used, 42000);
+  assert.equal(m1.hardLine, 180000);
+  assert.equal(m1.remaining, 138000);
+  assert.equal(m1.safety, 20000);
+  const html1 = renderContextUsageBar(resumedFromZones);
+  assert.match(html1, /已用 <strong>21\.0%<\/strong>（42,000 tok）/);
+  assert.match(html1, /估算 42,000 \/ 实测 41,500 tok/);
+
+  const resumedSummaryOnly = {
+    available: true,
+    window: 100000,
+    used_tokens: 25000,
+    budget: 80000,
+    zones: []
+  };
+  const m2 = computeContextUsageMetrics(resumedSummaryOnly);
+  assert.equal(m2.used, 25000);
+  assert.equal(m2.hardLine, 80000);
+  assert.equal(m2.remaining, 55000);
+  assert.equal(m2.safety, 20000);
+  const html2 = renderContextUsageBar(resumedSummaryOnly);
+  assert.match(html2, /已用 <strong>25\.0%<\/strong>（25,000 tok）/);
+  assert.match(html2, /剩到触发线 55,000 tok/);
+});
+
+test("恢复会话快照：仅有 window 与 zones（无 hard_line/budget）时不误报 100% 幻觉缓冲", () => {
+  const minimal = {
+    available: true,
+    window: 100000,
+    zones: [{ kind: "history", tokens: 30000, injected: true }]
+  };
+  const metrics = computeContextUsageMetrics(minimal);
+  assert.equal(metrics.used, 30000);
+  assert.equal(metrics.hardLine, 0);
+  assert.equal(metrics.remaining, 70000);
+  assert.equal(metrics.safety, 0);
 });

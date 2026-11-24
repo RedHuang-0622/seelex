@@ -670,7 +670,11 @@ func projectDriverSnapshot(snapshot port.Snapshot, view *boardview.Cache) protoc
 		projected.Interaction = driverInteractionCard(snapshot)
 	}
 	projected.HistoryOffset = historyOffset
-	projected.HasMoreHistory = window.HasMore
+	hasMore := window.HasMore
+	if view != nil {
+		hasMore = view.HasMore()
+	}
+	projected.HasMoreHistory = hasMore
 	projected.ConversationWindow = window.WindowSize
 	if projected.TotalMessages <= 0 {
 		projected.TotalMessages = len(rows)
