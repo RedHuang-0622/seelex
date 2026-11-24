@@ -257,17 +257,20 @@ func TestForkSummaryNodeConcatenatesPredecessors(t *testing.T) {
 	if ai < 0 || zi < 0 || ai > zi {
 		t.Fatalf("summary must be sorted by node id, got:\n%s", out)
 	}
-	// *N 语义：前 N 行都在（N = fork.SummaryMaxLines），超出 N 的行截断。
+	// Head+Tail 语义：保留 30% 头部与 70% 尾部（共 fork.SummaryMaxLines 行），中间附省略行数与回读指引。
 	if !strings.Contains(out, "- a: a-line-1\n  a-line-2") || !strings.Contains(out, "- z: z-line-1\n  z-line-2") {
-		t.Fatalf("summary must carry first %d lines, got:\n%s", fork.SummaryMaxLines, out)
+		t.Fatalf("summary must carry head lines, got:\n%s", out)
 	}
-	lastKept := fmt.Sprintf("z-line-%d", fork.SummaryMaxLines)
+	lastKept := fmt.Sprintf("z-line-%d", fork.SummaryMaxLines+3)
 	if !strings.Contains(out, lastKept) {
-		t.Fatalf("summary must keep line %d, got:\n%s", fork.SummaryMaxLines, out)
+		t.Fatalf("summary must keep tail line %s, got:\n%s", lastKept, out)
 	}
-	dropped := fmt.Sprintf("z-line-%d", fork.SummaryMaxLines+1)
+	dropped := fmt.Sprintf("z-line-%d", fork.SummaryMaxLines*3/10+1)
 	if strings.Contains(out, dropped) {
-		t.Fatalf("summary must drop lines beyond %d, got:\n%s", fork.SummaryMaxLines, out)
+		t.Fatalf("summary must drop middle line %s, got:\n%s", dropped, out)
+	}
+	if !strings.Contains(out, "省略 3 行") || !strings.Contains(out, "read_tool_result") {
+		t.Fatalf("summary must carry omission count and read_tool_result hint, got:\n%s", out)
 	}
 	if !strings.Contains(out, "子代理完成情况") {
 		t.Fatalf("summary must carry the compact header:\n%s", out)
@@ -285,7 +288,7 @@ func TestForkSummaryLinesCompact(t *testing.T) {
 		{"第一行\n第二行\n", "第一行\n第二行", false},
 		{"a\n\nb\nc\nd\ne\nf\ng\n", "a\nb\nc\nd\ne\nf\ng", false}, // 空行跳过；30 行上限内全保留
 		{strings.Repeat("x", 200), strings.Repeat("x", fork.SummaryLineLimit) + "…", true},
-		{multiLine(fork.SummaryMaxLines + 3), multiLine(fork.SummaryMaxLines), true}, // 超出 30 行截断
+		{multiLine(fork.SummaryMaxLines + 3), multiLineHeadTail(fork.SummaryMaxLines + 3), true}, // 超出 30 行走 Head+Tail 截断
 	}
 	for _, tc := range cases {
 		got, full, truncated := fork.ResultSummaryLines(tc.output)
@@ -297,6 +300,33 @@ func TestForkSummaryLinesCompact(t *testing.T) {
 	}
 }
 
+func TestForkSummaryPreservesLast20ErrorLines(t *testing.T) {
+	lines := make([]string, 60)
+	for i := range lines {
+		if i >= 40 {
+			lines[i] = fmt.Sprintf("FAIL_LINE_%02d: assertion failed at pkg/foo_test.go:%d", i-39, i+1)
+		} else {
+			lines[i] = fmt.Sprintf("verbose build log line %d", i+1)
+		}
+	}
+	got, _, truncated := fork.ResultSummaryLines(strings.Join(lines, "\n"))
+	if !truncated {
+		t.Fatal("expected long output to be truncated")
+	}
+	for i := 1; i <= 20; i++ {
+		want := fmt.Sprintf("FAIL_LINE_%02d:", i)
+		if !strings.Contains(got, want) {
+			t.Fatalf("truncated summary missing tail error line %q:\n%s", want, got)
+		}
+	}
+	if !strings.Contains(got, "verbose build log line 1") {
+		t.Fatalf("truncated summary missing head line:\n%s", got)
+	}
+	if !strings.Contains(got, "省略") || !strings.Contains(got, "read_tool_result") {
+		t.Fatalf("truncated summary missing omission count / read_tool_result guidance:\n%s", got)
+	}
+}
+
 // multiLine 生成 n 行 l1..ln 文本。
 func multiLine(n int) string {
 	lines := make([]string, n)
@@ -304,4 +334,20 @@ func multiLine(n int) string {
 		lines[i] = fmt.Sprintf("l%d", i+1)
 	}
 	return strings.Join(lines, "\n")
+}
+
+func multiLineHeadTail(n int) string {
+	all := make([]string, n)
+	for i := range all {
+		all[i] = fmt.Sprintf("l%d", i+1)
+	}
+	headCount := fork.SummaryMaxLines * 3 / 10
+	tailCount := fork.SummaryMaxLines - headCount
+	omitted := n - headCount - tailCount
+	fullRunes := len([]rune(strings.Join(all, "\n")))
+	out := make([]string, 0, fork.SummaryMaxLines+1)
+	out = append(out, all[:headCount]...)
+	out = append(out, fmt.Sprintf("...（省略 %d 行；完整输出共 %d 字，见子代理树或 read_tool_result 读回）...", omitted, fullRunes))
+	out = append(out, all[n-tailCount:]...)
+	return strings.Join(out, "\n")
 }

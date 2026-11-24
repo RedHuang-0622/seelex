@@ -102,10 +102,17 @@ func ResultSummaryLines(output string) (summary string, fullRunes int, truncated
 			truncated = true
 		}
 		lines = append(lines, line)
-		if len(lines) >= summaryMaxLines {
-			truncated = true
-			break
-		}
+	}
+	if len(lines) > summaryMaxLines {
+		truncated = true
+		headCount := summaryMaxLines * 3 / 10
+		tailCount := summaryMaxLines - headCount
+		omitted := len(lines) - headCount - tailCount
+		kept := make([]string, 0, summaryMaxLines+1)
+		kept = append(kept, lines[:headCount]...)
+		kept = append(kept, fmt.Sprintf("...（省略 %d 行；完整输出共 %d 字，见子代理树或 read_tool_result 读回）...", omitted, fullRunes))
+		kept = append(kept, lines[len(lines)-tailCount:]...)
+		lines = kept
 	}
 	return strings.Join(lines, "\n"), fullRunes, truncated
 }

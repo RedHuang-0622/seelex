@@ -59,34 +59,46 @@ const forkNodeOutputMax = 2000
 // forkTruncationMark 是产品侧截断时补的那个字符（U+2026，UTF-8 三字节）。
 const forkTruncationMark = "…"
 
-// forkProductBaseTruncated 判断基准面是不是被产品侧上限截断的产物。
-//
-// 判据：长度正好是上限 + 截断标记，且以截断标记结尾。这不是"猜"，而是产品侧
-// truncateNodePreview 的**唯一**产物形状（value[:2000] + "…"）。
+// forkProductBaseTruncated 判断基准面是不是被产品侧上限截断的产物（Head+Tail 形状）。
 func forkProductBaseTruncated(base string) bool {
-	return strings.HasSuffix(base, forkTruncationMark) &&
-		len(base) == forkNodeOutputMax+len(forkTruncationMark)
+	head, tail, ok := splitForkTruncatedBase(base)
+	return ok && len(head)+len(tail) <= forkNodeOutputMax && len(head)+len(tail) >= forkNodeOutputMax-6
+}
+
+func splitForkTruncatedBase(base string) (head, tail string, ok bool) {
+	const prefixMark = "\n…[omitted "
+	const suffixMark = "; inspect full output via subagent tree or read_tool_result]…\n"
+	start := strings.Index(base, prefixMark)
+	if start < 0 {
+		return "", "", false
+	}
+	rest := base[start+len(prefixMark):]
+	end := strings.Index(rest, suffixMark)
+	if end < 0 {
+		return "", "", false
+	}
+	return base[:start], rest[end+len(suffixMark):], true
 }
 
 // forkProductMatches 是产物对照的**唯一判据**：取回正文与基准规范化后逐字节等价（sha256 相等）。
 //
 // 唯一例外是基准面自身撞上产品侧上限（真机产物经常长于 2000 字节，见 forkNodeOutputMax）：
-// 那时基准只是真产物的**前缀**，"整段相等"在产品侧就不可能成立（不是 fork 链路的问题）。
-// 这种情况只钉"取回侧同长度前缀的摘要"，并返回 capped=true，让调用方把这次**降级**说出口
-// ——静默降级成"前缀相同就算一致"是这条判据的禁忌。
+// 那时基准是真产物的 Head+Tail 截断形态，对照取回侧同长度前缀与后缀的摘要，并返回 capped=true。
 func forkProductMatches(base, fetched string) (matched bool, capped bool) {
 	base, fetched = normalizeForkProduct(base), normalizeForkProduct(fetched)
 	if base == "" || fetched == "" {
 		return false, false
 	}
-	if !forkProductBaseTruncated(base) {
+	head, tail, ok := splitForkTruncatedBase(base)
+	if !ok || !forkProductBaseTruncated(base) {
 		return forkProductDigest(base) == forkProductDigest(fetched), false
 	}
-	prefix := base[:len(base)-len(forkTruncationMark)]
-	if len(fetched) < len(prefix) {
+	if len(fetched) < len(head)+len(tail) {
 		return false, true
 	}
-	return forkProductDigest(prefix) == forkProductDigest(fetched[:len(prefix)]), true
+	headMatch := forkProductDigest(head) == forkProductDigest(fetched[:len(head)])
+	tailMatch := forkProductDigest(tail) == forkProductDigest(fetched[len(fetched)-len(tail):])
+	return headMatch && tailMatch, true
 }
 
 // forkProductDiff 渲染两侧产物的可比读数：长度 + 首尾片段，并在"基准面自身是截断产物"时
@@ -168,26 +180,31 @@ func (c *scriptedProductCompleter) seenServed() []string {
 // ——静默降级成"前缀相同就算一致"是这条判据的禁忌，但硬要求整段相等会把真机链路的绿判成红
 // （主干第一次真机复跑就是这样红的：基准 len=2003 / 取回 len=2075）。
 func TestForkProductTruncatedBaseComparesPrefix(t *testing.T) {
-	prefix := strings.Repeat("x", forkNodeOutputMax)
-	base := prefix + forkTruncationMark
+	head := strings.Repeat("x", forkNodeOutputMax*3/10)
+	tail := strings.Repeat("z", forkNodeOutputMax-len(head))
+	base := head + "\n…[omitted 100 bytes / 2 lines; inspect full output via subagent tree or read_tool_result]…\n" + tail
 	if !forkProductBaseTruncated(base) {
 		t.Fatalf("构造的基准面没被识别为截断产物（len=%d）", len(base))
 	}
 
-	// 前缀一致 → 判绿，且降级要说出口。
-	matched, capped := forkProductMatches(base, prefix+"（真产物的尾巴）")
+	// 首尾一致 → 判绿，且降级要说出口。
+	matched, capped := forkProductMatches(base, head+"（中间省略部分）"+tail)
 	if !matched || !capped {
-		t.Fatalf("截断基准 + 同前缀：matched=%v capped=%v, want true/true", matched, capped)
+		t.Fatalf("截断基准 + 同首尾：matched=%v capped=%v, want true/true", matched, capped)
 	}
 
-	// 前缀不一致 → 判红（降级不等于放水）。
-	matched, capped = forkProductMatches(base, strings.Repeat("y", forkNodeOutputMax)+"尾巴")
+	// 前缀或后缀不一致 → 判红（降级不等于放水）。
+	matched, capped = forkProductMatches(base, strings.Repeat("y", len(head))+"中间"+tail)
 	if matched || !capped {
 		t.Fatalf("截断基准 + 不同前缀：matched=%v capped=%v, want false/true", matched, capped)
 	}
+	matched, capped = forkProductMatches(base, head+"中间"+strings.Repeat("y", len(tail)))
+	if matched || !capped {
+		t.Fatalf("截断基准 + 不同后缀：matched=%v capped=%v, want false/true", matched, capped)
+	}
 
-	// 取回比基准的前缀还短 → 判红（比不出"同一份产物"）。
-	matched, capped = forkProductMatches(base, prefix[:100])
+	// 取回比基准还短 → 判红（比不出"同一份产物"）。
+	matched, capped = forkProductMatches(base, head[:100])
 	if matched || !capped {
 		t.Fatalf("截断基准 + 取回过短：matched=%v capped=%v, want false/true", matched, capped)
 	}

@@ -332,7 +332,25 @@ func truncateNodePreview(value string, max int) string {
 	if len(value) <= max {
 		return value
 	}
-	return value[:max] + "…"
+	if max < 400 {
+		return value[:max] + "…"
+	}
+	headMax := max * 3 / 10
+	tailMax := max - headMax
+	for headMax > 0 && (value[headMax]&0xc0) == 0x80 {
+		headMax--
+	}
+	tailStart := len(value) - tailMax
+	for tailStart < len(value) && (value[tailStart]&0xc0) == 0x80 {
+		tailStart++
+	}
+	if tailStart <= headMax {
+		return value[:max] + "…"
+	}
+	omitted := value[headMax:tailStart]
+	omittedLines := strings.Count(omitted, "\n")
+	return fmt.Sprintf("%s\n…[omitted %d bytes / %d lines; inspect full output via subagent tree or read_tool_result]…\n%s",
+		value[:headMax], len(omitted), omittedLines, value[tailStart:])
 }
 
 // nodeStatusForErr 给出节点结论对应的**节点状态词**（引契约，不写字面量）。
@@ -381,11 +399,15 @@ func NodePromptBlocksFromContext(ctx context.Context) []seelectx.PromptBlock {
 	return append([]seelectx.PromptBlock(nil), blocks...)
 }
 
-// NodeSubagentCharter 渲染子代理章程（Claude Code 风格结构化提示词：
-// Role/Context/Task/Investigation/Constraints/Verification）。提示词正文
-// 收录在 kernel/prompt/assets/assets/subagent/charter.md（不硬编码），
-// Go 侧只提供运行时事实（goal/预算/节点 ID/父证据）。
-func NodeSubagentCharter(input SeelexNodeInput, budget NodeBudgetInfo, evidence *snapshot.ContextSnapshot) string {
+// NodeSubagentSystemCharter 返回静态通用的子代理系统章程（同批并行子代理
+// 逐字节相同，供 system 段共享前缀缓存）。
+func NodeSubagentSystemCharter() string {
+	return promptassets.SubagentSystemCharter()
+}
+
+// NodeSubagentTask 渲染单子代理的动态任务负载（NodeID/Goal/预算/父证据），
+// 作为首条 user 消息发送。
+func NodeSubagentTask(input SeelexNodeInput, budget NodeBudgetInfo, evidence *snapshot.ContextSnapshot) string {
 	data := promptassets.SubagentData{
 		Goal:            input.Input,
 		NodeID:          input.ID,
@@ -395,7 +417,15 @@ func NodeSubagentCharter(input SeelexNodeInput, budget NodeBudgetInfo, evidence 
 	if evidence != nil {
 		data.Evidence = evidence.Format()
 	}
-	return promptassets.SubagentCharter(data)
+	return promptassets.SubagentTaskPrompt(data)
+}
+
+// NodeSubagentCharter 渲染子代理章程（Claude Code 风格结构化提示词：
+// Role/Context/Task/Investigation/Constraints/Verification）。提示词正文
+// 收录在 kernel/prompt/assets/assets/subagent/{charter,task}.md（不硬编码），
+// Go 侧只提供运行时事实（goal/预算/节点 ID/父证据）。
+func NodeSubagentCharter(input SeelexNodeInput, budget NodeBudgetInfo, evidence *snapshot.ContextSnapshot) string {
+	return NodeSubagentSystemCharter() + "\n\n" + NodeSubagentTask(input, budget, evidence)
 }
 
 // MatchNodeSkills 按节点目标匹配 skill：skill 名称（含分词：code-impl →
