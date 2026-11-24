@@ -240,9 +240,9 @@ limits:
     # retry_cache_max_chars: 8388608            # 字符上限（8 MB）
     # retry_cache_wire_recent_errors: 3         # 同一操作最近 K 条进 wire
     # wire 装配预算（§5.2）：软阈值触发压缩，目标比例决定裁剪到哪
-    # wire_budget_tokens: 200000
-    # wire_soft_ratio: 0.75
-    # wire_target_ratio: 0.60
+    wire_budget_tokens: 1000000
+    wire_soft_ratio: 0.75
+    wire_target_ratio: 0.60
     # retention（LRU 只删水位前连续前缀，且必须用户确认）
     # retention_compact_frame_threshold: 30
     # retention_raw_bytes_alert: 268435456      # 256 MB

@@ -90,7 +90,7 @@ limits:
   #      没有生产调用方**（只有单测），软限也**不调 LLM 做总结**（软限只截断）。
   #   ② 与 ③ 是两套口径：② 管"上下文要装不下了"，③ 管"单条结果太长"。调 ③ 不改 ②，
   #   改窗口也不会放宽 ③；报错里说 tokens 的是 ②（或窗口），说 chars 的才是 ③。
-  context_window: 400000          # 上下文窗口的默认值（token；0 = 不覆盖，回落账号档）。**界面「设置 → 账号」可按账号覆盖它**（挡位 200k/400k/600k/1M 或自定义；写进数据根 runtime-limits.json，优先级最高）。2026-10-15 定为 40 万：本机账号档记的是旧窗口，而窗口是预算的基数（预算 = 窗口 − 账号档 max_tokens − 窗口 ÷ 安全除数）
+  context_window: 0          # 上下文窗口的默认值（token；0 = 不覆盖，回落账号档）。**界面「设置 → 账号」可按账号覆盖它**（挡位 200k/400k/600k/1M 或自定义；写进数据根 runtime-limits.json，优先级最高）。2026-10-15 定为 40 万：本机账号档记的是旧窗口，而窗口是预算的基数（预算 = 窗口 − 账号档 max_tokens − 窗口 ÷ 安全除数）
   # ── 上下文压缩预算（0 = 用默认值）───────────────────────────────
   # 预算 budget = 账号档 max_tokens（输出预留）与 context_window 推导：
   #   budget = context_window − max_tokens − context_window ÷ 安全除数；
@@ -240,9 +240,9 @@ limits:
     # retry_cache_max_chars: 8388608            # 字符上限（8 MB）
     # retry_cache_wire_recent_errors: 3         # 同一操作最近 K 条进 wire
     # wire 装配预算（§5.2）：软阈值触发压缩，目标比例决定裁剪到哪
-    # wire_budget_tokens: 200000
-    # wire_soft_ratio: 0.75
-    # wire_target_ratio: 0.60
+    wire_budget_tokens: 1000000
+    wire_soft_ratio: 0.75
+    wire_target_ratio: 0.60
     # retention（LRU 只删水位前连续前缀，且必须用户确认）
     # retention_compact_frame_threshold: 30
     # retention_raw_bytes_alert: 268435456      # 256 MB
