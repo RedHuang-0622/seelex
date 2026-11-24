@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seelex Harness 深化方案 · 预览</title>
+<style>
+:root{
+  --bg:#0d1117; --bg-2:#12181f; --surface:#161d26; --surface-2:#1c242e;
+  --border:#232c38; --border-strong:#2f3a48;
+  --text:#dfe6ee; --text-dim:#9aa8b8; --faint:#6b7887;
+  --accent:#5eead4; --accent-dim:#2dd4bf;
+  --warn:#fbbf24; --danger:#f87171; --ok:#4ade80; --info:#60a5fa;
+  --r:10px; --r-sm:6px;
+  --sp1:4px; --sp2:8px; --sp3:12px; --sp4:16px; --sp5:24px; --sp6:32px; --sp7:48px;
+  --dur-fast:150ms; --dur-normal:250ms;
+  --ease-out:cubic-bezier(.16,1,.3,1);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}
+body{
+  margin:0; background:var(--bg); color:var(--text);
+  font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+code,.mono{font-family:ui-monospace,SFMono-Regular,"Cascadia Code",Consolas,monospace;font-size:.86em}
+code{background:var(--surface-2);color:var(--accent);padding:1px 5px;border-radius:var(--r-sm);border:1px solid var(--border)}
+
+/* ---------- layout ---------- */
+.wrap{display:grid;grid-template-columns:240px minmax(0,1fr);max-width:1240px;margin:0 auto}
+nav{
+  position:sticky;top:0;height:100vh;padding:var(--sp6) var(--sp4) var(--sp4) var(--sp5);
+  border-right:1px solid var(--border);overflow-y:auto;
+}
+nav .brand{font:700 13px/1.4 var(--mono,monospace);letter-spacing:.08em;color:var(--accent);
+  text-transform:uppercase;margin-bottom:var(--sp5)}
+nav .brand small{display:block;color:var(--faint);font-weight:400;letter-spacing:0;text-transform:none;margin-top:6px;font-size:11px}
+nav ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+nav a{display:flex;gap:10px;align-items:baseline;padding:7px 10px;border-radius:var(--r-sm);
+  color:var(--text-dim);text-decoration:none;font-size:13.5px;
+  transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
+nav a:hover{background:var(--surface);color:var(--text)}
+nav a .n{font:600 11px var(--mono,monospace);color:var(--faint);min-width:16px}
+nav a:hover .n{color:var(--accent)}
+main{padding:var(--sp7) var(--sp6) 120px;min-width:0}
+
+/* ---------- hero ---------- */
+.hero{border-bottom:1px solid var(--border);padding-bottom:var(--sp6);margin-bottom:var(--sp7)}
+.hero .tag{display:inline-block;font:600 11px var(--mono,monospace);letter-spacing:.1em;text-transform:uppercase;
+  color:var(--accent);border:1px solid rgba(94,234,212,.3);background:rgba(94,234,212,.06);
+  padding:3px 9px;border-radius:999px;margin-bottom:var(--sp4)}
+.hero h1{margin:0 0 var(--sp3);font-size:38px;line-height:1.2;letter-spacing:-.02em;font-weight:700}
+.hero h1 em{font-style:normal;color:var(--accent)}
+.hero p.lead{margin:0;color:var(--text-dim);font-size:16px;max-width:64ch}
+.meta{display:flex;flex-wrap:wrap;gap:var(--sp4);margin-top:var(--sp5);color:var(--faint);font-size:12.5px}
+.meta b{color:var(--text-dim);font-weight:600}
+
+/* ---------- section ---------- */
+section{margin-bottom:var(--sp7);scroll-margin-top:20px}
+.sec-head{display:flex;align-items:baseline;gap:var(--sp3);margin-bottom:var(--sp4)}
+.sec-head .idx{font:700 12px var(--mono,monospace);color:var(--accent);border:1px solid var(--border-strong);
+  padding:2px 8px;border-radius:var(--r-sm)}
+.sec-head h2{margin:0;font-size:23px;letter-spacing:-.01em}
+.sec-head .sub{color:var(--faint);font-size:13px;margin-left:auto;font-family:var(--mono,monospace)}
+h3{font-size:15px;margin:var(--sp5) 0 var(--sp2);color:var(--text)}
+h3::before{content:"▸ ";color:var(--accent)}
+p{color:var(--text-dim);margin:0 0 var(--sp3)}
+p strong,.lead strong{color:var(--text);font-weight:600}
+ul{margin:0 0 var(--sp3);padding-left:20px;color:var(--text-dim)}
+li{margin-bottom:6px}
+li::marker{color:var(--faint)}
+
+/* ---------- cards ---------- */
+.grid{display:grid;gap:var(--sp3)}
+.g2{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:var(--sp4)}
+.card .k{font:600 11px var(--mono,monospace);letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin-bottom:8px}
+.card .v{font-size:26px;font-weight:700;letter-spacing:-.02em;line-height:1.1}
+.card .v small{font-size:13px;font-weight:400;color:var(--faint);margin-left:4px}
+.card .note{font-size:12.5px;color:var(--faint);margin-top:6px}
+.card.bad .v{color:var(--danger)} .card.warn .v{color:var(--warn)} .card.ok .v{color:var(--ok)} .card.acc .v{color:var(--accent)}
+
+/* ---------- pipeline (7 segments) ---------- */
+.pipe{display:flex;flex-direction:column;gap:5px;margin:var(--sp4) 0 var(--sp3)}
+.seg{display:grid;grid-template-columns:34px 1fr 132px;gap:var(--sp3);align-items:center;
+  background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--border-strong);
+  border-radius:var(--r-sm);padding:9px 12px;font-size:13px;
+  transition:border-color var(--dur-fast) var(--ease-out),background-color var(--dur-fast) var(--ease-out)}
+.seg:hover{background:var(--surface-2)}
+.seg .no{font:600 11px var(--mono,monospace);color:var(--faint);text-align:center}
+.seg .nm{color:var(--text)}
+.seg .nm small{display:block;color:var(--faint);font-size:11.5px}
+.seg .freq{font:600 11px var(--mono,monospace);text-align:right;color:var(--faint)}
+.seg.stable{border-left-color:var(--ok)} .seg.stable .freq{color:var(--ok)}
+.seg.mid{border-left-color:var(--warn)} .seg.mid .freq{color:var(--warn)}
+.seg.hot{border-left-color:var(--danger)} .seg.hot .freq{color:var(--danger)}
+.seg.broken{border-left-color:var(--danger);background:rgba(248,113,113,.07);border-color:rgba(248,113,113,.35)}
+.seg.broken .nm{color:#fecaca}
+.legend{display:flex;flex-wrap:wrap;gap:var(--sp4);font-size:12px;color:var(--faint);margin-top:var(--sp3)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:middle}
+
+/* ---------- callout ---------- */
+.callout{border:1px solid var(--border-strong);border-left:3px solid var(--accent);
+  background:linear-gradient(90deg,rgba(94,234,212,.05),transparent 60%);
+  border-radius:var(--r-sm);padding:var(--sp3) var(--sp4);margin:var(--sp4) 0;font-size:14px;color:var(--text-dim)}
+.callout b{color:var(--text)}
+.callout.danger{border-left-color:var(--danger);background:linear-gradient(90deg,rgba(248,113,113,.06),transparent 60%)}
+.callout.warn{border-left-color:var(--warn);background:linear-gradient(90deg,rgba(251,191,36,.06),transparent 60%)}
+
+/* ---------- table ---------- */
+table{width:100%;border-collapse:collapse;font-size:13px;margin:var(--sp3) 0}
+th{text-align:left;font:600 11px var(--mono,monospace);letter-spacing:.06em;text-transform:uppercase;
+  color:var(--faint);padding:0 10px 8px 0;border-bottom:1px solid var(--border-strong)}
+td{padding:9px 10px 9px 0;border-bottom:1px solid var(--border);color:var(--text-dim);vertical-align:top}
+td:first-child{color:var(--text);white-space:nowrap}
+td .pill{display:inline-block;font:600 10.5px var(--mono,monospace);padding:1px 7px;border-radius:999px;
+  border:1px solid currentColor;line-height:1.5}
+.pill.p1{color:var(--danger)} .pill.p2{color:var(--warn)} .pill.p3{color:var(--info)} .pill.p4{color:var(--ok)}
+
+/* ---------- flow (dream) ---------- */
+.flow{display:flex;flex-direction:column;gap:0;margin:var(--sp4) 0}
+.step{display:grid;grid-template-columns:30px 1fr;gap:var(--sp3);padding:var(--sp3) 0;
+  border-bottom:1px dashed var(--border);position:relative}
+.step:last-child{border-bottom:0}
+.step .dot{width:26px;height:26px;border-radius:50%;border:1px solid var(--border-strong);
+  display:grid;place-items:center;font:600 11px var(--mono,monospace);color:var(--accent);
+  background:var(--surface)}
+.step .t{font-weight:600;color:var(--text);font-size:13.5px}
+.step .d{color:var(--faint);font-size:12.5px;margin-top:2px}
+
+/* ---------- motion demo ---------- */
+.mo-row{display:flex;flex-wrap:wrap;gap:var(--sp2);margin:var(--sp3) 0 var(--sp4)}
+.mo{display:flex;flex-direction:column;gap:6px;align-items:flex-start;background:var(--surface);
+  border:1px solid var(--border);border-radius:var(--r-sm);padding:10px 12px;min-width:104px;cursor:pointer;
+  transition:transform var(--dur-normal) var(--ease-out),border-color var(--dur-fast) var(--ease-out);
+  font:600 11px var(--mono,monospace);color:var(--faint)}
+.mo:hover{transform:translateY(-2px);border-color:var(--accent-dim);color:var(--accent)}
+.mo .bar{height:3px;border-radius:2px;background:var(--border-strong);width:100%;overflow:hidden}
+.mo .bar i{display:block;height:100%;width:0;background:var(--accent);
+  transition:width 900ms var(--ease-out)}
+.mo:hover .bar i,.mo:focus .bar i{width:100%}
+@media (prefers-reduced-motion: reduce){
+  .mo,.mo .bar i{transition:none}
+}
+
+/* ---------- footer ---------- */
+footer{border-top:1px solid var(--border);margin-top:var(--sp7);padding-top:var(--sp4);
+  color:var(--faint);font-size:12px;display:flex;flex-wrap:wrap;gap:var(--sp4)}
+footer a{color:var(--text-dim)}
+
+@media (max-width:860px){
+  .wrap{grid-template-columns:1fr}
+  nav{position:static;height:auto;border-right:0;border-bottom:1px solid var(--border);
+    padding:var(--sp4);display:flex;gap:var(--sp4);overflow-x:auto}
+  nav .brand{margin:0;flex:none}
+  nav ol{flex-direction:row;gap:4px}
+  main{padding:var(--sp5) var(--sp4) 80px}
+  .hero h1{font-size:28px}
+  .seg{grid-template-columns:28px 1fr;row-gap:4px}
+  .seg .freq{grid-column:2;text-align:left}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <div class="brand">SEELEX<br>HARNESS 深化<small>2026-11-24 · 方案预览</small></div>
+  <ol>
+    <li><a href="#s1"><span class="n">01</span>上下文卫生</a></li>
+    <li><a href="#s2"><span class="n">02</span>缓存命中</a></li>
+    <li><a href="#s3"><span class="n">03</span>动画语言</a></li>
+    <li><a href="#s4"><span class="n">04</span>文档治理</a></li>
+    <li><a href="#s5"><span class="n">05</span>Dream 设计</a></li>
+  </ol>
+</nav>
+
+<main>
+
+<div class="hero">
+  <span class="tag">方案 · 未实施 · 未改代码</span>
+  <h1>让 harness <em>不把模型弄笨</em>，<br>顺便把账单和界面一起收拾干净</h1>
+  <p class="lead">
+    五份方案，全部基于当前工作树的实码与实测数据。不是方法论，是五个可以明天就动手的改动。
+    每一条结论都能点回一个文件、一行代码、一个数字。
+  </p>
+  <div class="meta">
+    <span><b>20.7 万行</b> 生产代码</span>
+    <span><b>233</b> 个包</span>
+    <span><b>7,648</b> 行 CSS</span>
+    <span><b>982</b> 份文档 / 39.6 MB</span>
+    <span><b>0</b> 处代码改动</span>
+  </div>
+</div>
+
+<!-- ============ 01 ============ -->
+<section id="s1">
+  <div class="sec-head"><span class="idx">01</span><h2>上下文卫生：别让噪音吃掉注意力</h2>
+    <span class="sub">assembler.go</span></div>
+
+  <p>模型不是被难任务打败的，是被我们每轮塞给它的东西稀释的。这份方案找的不是"不够聪明"，
+  是<strong>四个具体把 prompt 弄脏的设计</strong>。</p>
+
+  <h3>投影顺序：一处位置错误，毁了整条前缀</h3>
+  <p><code>seelectx/assembler.go</code> 的 7 段装配顺序，从稳定到易变。第 7 段把高频内容放末尾——完全正确。
+  但第 3 段是个例外：它按 <b>当前 query</b> 动态选取记忆块，却被放在第 4 段"稳定前缀栈"<b>之前</b>。</p>
+
+  <div class="pipe">
+    <div class="seg stable"><span class="no">1</span><span class="nm">system prompt<small>effort / skill 生成</small></span><span class="freq">低频</span></div>
+    <div class="seg stable"><span class="no">2</span><span class="nm">project 块<small>会话前预读</small></span><span class="freq">会话级</span></div>
+    <div class="seg broken"><span class="no">3</span><span class="nm">记忆块 ← 按 query 选取，却插在最前面<small>Memories(ctx, query string)</small></span><span class="freq">每条消息</span></div>
+    <div class="seg stable"><span class="no">4</span><span class="nm">稳定前缀栈（skill/compact）<small>注释自称「前缀缓存稳定段」</small></span><span class="freq">低频</span></div>
+    <div class="seg mid"><span class="no">5</span><span class="nm">调用方静态块<small>checkpoint / evidence 其实不静态</small></span><span class="freq">中频</span></div>
+    <div class="seg hot"><span class="no">6</span><span class="nm">WorkingHistory<small>累积上下文</small></span><span class="freq">每轮追加</span></div>
+    <div class="seg hot"><span class="no">7</span><span class="nm">动态尾部栈（plan/task）<small>位置正确，但承载过重</small></span><span class="freq">高频</span></div>
+  </div>
+  <div class="legend">
+    <span><i style="background:var(--ok)"></i>稳定，吃缓存</span>
+    <span><i style="background:var(--warn)"></i>中频，名义静态</span>
+    <span><i style="background:var(--danger)"></i>高频 / 断点</span>
+  </div>
+
+  <div class="callout danger">
+    <b>这是唯一的结构性断点。</b> 一次 20 条消息、5 次话题切换的会话 = 5 次全量前缀重建。
+    改法只有一处：把记忆块挪到第 7 段（尾部）。理由不只是缓存——
+    <b>记忆的语义本来就是「补充当前这一步」，它天生属于尾部。</b>
+  </div>
+
+  <h3>另外三处降智源</h3>
+  <ul>
+    <li><b>工具面 6 对废弃别名</b>：<code>todo_init</code>/<code>todolist_init</code> 不是别名映射，是<b>真的注册了两个工具</b>（<code>backend/tool/task/tools.go</code> L66/L90）。12 个槽位做 6 件事，其中 6 份描述在讲我们自己的迁移状态。白名单还复制在 4–5 处（<code>decls.go</code>、<code>policy.go</code> ×3、<code>registry/policy.go</code>）。</li>
+    <li><b>压缩摘要是无标注的有损转述</b>：模型拿到的是几轮前的自我总结，却无法分辨"这是用户原话"还是"这是我自己压缩后的转述"。修法是加一行机器可读前缀：<code>[compacted: turns 3–17 | confidence=derived]</code>。只要模型能看见"这是摘要"，怀疑就会自动发生。</li>
+    <li><b>截断没有留下下一步</b>：8000 字符截断后模型容易认为"文件就这么多"。标记不该写"已截断"，该写 <code>call read_file(path, start_line=812) to continue</code>。</li>
+  </ul>
+
+  <div class="grid g3">
+    <div class="card bad"><div class="k">结构性断点</div><div class="v">1<small>处</small></div><div class="note">记忆块位置</div></div>
+    <div class="card warn"><div class="k">废弃工具槽位</div><div class="v">12<small>/ 61</small></div><div class="note">6 对别名</div></div>
+    <div class="card warn"><div class="k">TODO / FIXME</div><div class="v">350<small>处</small></div><div class="note">非测试源码</div></div>
+  </div>
+
+  <div class="callout">
+    <b>不要做的事：</b>不要再加码压缩。那是<b>用降智换 token</b>。正确方向是减少进入 context 的垃圾，
+    不是把垃圾压得更小。
+  </div>
+</section>
+
+<!-- ============ 02 ============ -->
+<section id="s2">
+  <div class="sec-head"><span class="idx">02</span><h2>缓存命中：挪一个块，加一个归因</h2>
+    <span class="sub">kernel/task/context_l1.go</span></div>
+
+  <p>前缀结构<strong>已经设计对了</strong>。问题不在设计，在两件事：一处位置错误（见 01），
+  以及<strong>没有断点归因</strong>——系统知道"这次没命中"，但不知道"从第几段开始不一致"。</p>
+
+  <h3>已经做对的两件小事（别动它们）</h3>
+  <div class="grid g2">
+    <div class="card ok"><div class="k">工具面顺序稳定</div><div class="v" style="font-size:15px"><code>sort.Strings(names)</code></div>
+      <div class="note">registry_state.go L141。工具面抖一次，整条前缀就废一条。</div></div>
+    <div class="card ok"><div class="k">历史逐字不变</div><div class="v" style="font-size:15px">fabricate=false</div>
+      <div class="note">SanitizeProviderToolProtocol 明确拒绝合成占位消息。这是纪律，不是权宜。</div></div>
+  </div>
+
+  <h3>断点清单</h3>
+  <table>
+    <thead><tr><th>断点</th><th>机制</th><th>影响</th><th>级别</th></tr></thead>
+    <tbody>
+      <tr><td>记忆块</td><td>query 变 → 块变 → 其后全失效</td><td>每次话题切换一次全量重建</td><td><span class="pill p1">P1</span></td></tr>
+      <tr><td>插件切换</td><td>工具面变 → system 变 → 之后全失效</td><td>长会话中途切 = 整段历史重新计费</td><td><span class="pill p1">P1</span></td></tr>
+      <tr><td>第 5 段</td><td>checkpoint / evidence 名不副实</td><td>每次推进都失配</td><td><span class="pill p2">P2</span></td></tr>
+      <tr><td>无显式缓存标记</td><td>只消费 <code>cached_tokens</code>，不发 <code>cache_control</code></td><td>Anthropic 系天然吃亏</td><td><span class="pill p3">P3</span></td></tr>
+    </tbody>
+  </table>
+
+  <h3>性价比最高的一件：段级哈希 + 断点归因</h3>
+  <p>给 7 段各算一个稳定哈希串成链，每轮与上一轮比，记录<b>第一个不同的段号</b>，
+  写进已经存在的 <code>l1Stats</code>：</p>
+  <div class="callout"><span class="mono">prefix_break_at = 3 &nbsp;(memory block)<br>prefix_break_at = 5 &nbsp;(task checkpoint)</span></div>
+  <p>有了这张直方图，<code>docs/arch/context-prefix-chain.md</code> 里那些"前缀失效归因"就不用再靠人读日志猜了。
+  <strong>在拿到这张图之前，任何优化都是猜。</strong></p>
+
+  <h3>顺手解决"没有可复现基线"</h3>
+  <p>加一条不用真实模型的对照测试：固定 10 轮会话 + 3 次话题切换，fake provider 记录每轮 prefix 字节，
+  断言<b>最长公共前缀 ≥ 上一轮的 95%</b>。<b>前缀是否相同是纯字节问题，不需要模型参与。</b>
+  这条测试一存在，任何破坏前缀的改动都会当场变红。</p>
+</section>
+
+<!-- ============ 03 ============ -->
+<section id="s3">
+  <div class="sec-head"><span class="idx">03</span><h2>动画语言：从过渡 token 到事件动效</h2>
+    <span class="sub">styles.css · spring-motion.js</span></div>
+
+  <p>这个项目的动效<strong>不缺规范，缺的是「说得出话」</strong>。</p>
+
+  <div class="grid g3">
+    <div class="card ok"><div class="k">弹簧引擎</div><div class="v" style="font-size:16px">解析解</div>
+      <div class="note">springStepResponse 解二阶常微分方程，采样成 CSS linear()，末端钉死 1</div></div>
+    <div class="card warn"><div class="k">CSS 里 linear() 出现</div><div class="v">0<small>次</small></div>
+      <div class="note">弹簧只接了 9 个 JS 调用点，CSS 侧 56 处仍是固定 cubic-bezier</div></div>
+    <div class="card bad"><div class="k">@keyframes 总数</div><div class="v">3</div>
+      <div class="note">全是同一个「扫光」母题的三份复制</div></div>
+  </div>
+
+  <div class="callout danger">
+    <b>最说明问题的一行：</b>
+    <code>styles.css</code> L4558 一条 <code>transition: none !important</code> 一次性关掉 9 个组件
+    （<code>.plan-dot</code>、<code>.plan-node-card</code>、<code>.perm-profile-chip</code>、
+    <code>.collapse-chevron</code>…）。<b>当一个组件的过渡被整体禁掉，通常不是它不需要动，而是它动起来不对。</b>
+  </div>
+
+  <h3>根本诊断：宪法覆盖「交互」，不覆盖「事件」</h3>
+  <p>宪法 §1.3 的 A01–A16 涵盖按下、悬停、弹窗、切页、列表插入——通用 UI 交互，且写得极好。
+  但 Seelex 的核心界面是<b>看板</b>，它真正需要被"说出来"的是<strong>时间性事件</strong>：</p>
+  <div class="callout warn">
+    工作项 <code>ready → dispatched → running → merge → review → accept</code>；
+    里程碑屏障开闸；子代理 spawn / reclaim；审批闸；goal 收口。
+    <b>这些在 README 里被定义为产品本身，却在动效宪法里一条都没有。</b>
+  </div>
+
+  <p>于是现状是：按钮按下去有 1px 下沉（严谨到位），但<b>一个工作项从派发到验收的七个小时里，界面对这件事一句话都没说</b>。</p>
+
+  <h3>新增 E 系列（与 A 并列，不替换）</h3>
+  <table>
+    <thead><tr><th>ID</th><th>事件</th><th>动效表达</th></tr></thead>
+    <tbody>
+      <tr><td><code>E01</code></td><td>工作项派发</td><td>底色转 dispatched；状态标记右移 4px 后 settle</td></tr>
+      <tr><td><code>E02</code></td><td>屏障开闸</td><td>屏障轨 clip-path 收起 400ms；<b>下游节点禁止 stagger</b>（20 项逐个点亮是烟花，不是信息）</td></tr>
+      <tr><td><code>E03</code></td><td>worktree 合并</td><td>缝合描边左→右生长 200ms linear；<b>节点本身不位移</b></td></tr>
+      <tr><td><code>E04</code></td><td>等待裁决</td><td>只播<b>一次</b>双向扫光，不循环（宪法禁循环呼吸）</td></tr>
+      <tr><td><code>E05</code></td><td>验收通过</td><td>描边闭合 + 转色，无彩带——每天上百次验收，庆祝第一百次就是噪音</td></tr>
+      <tr><td><code>E09/E10</code></td><td>子代理 spawn / reclaim</td><td>从父行 6px 出入场；回收沿原路返回</td></tr>
+    </tbody>
+  </table>
+
+  <h3>两套轨道合一：CSS 变量注入法</h3>
+  <p><code>springEasing()</code> 已经能返回 <code>linear()</code> 字符串。启动时写进 CSS 自定义属性，
+  就能把 56 处 transition <b>逐条</b>搬过来，而不必重写：</p>
+  <div class="callout"><span class="mono">root.style.setProperty('--spring-enter', springEasing(SPRING_PRESETS.enter, 36))<br><br>/* CSS 侧 */<br>transition: transform var(--duration-normal) var(--spring-enter);</span></div>
+  <p>CSS 与 JS 从此<b>共用同一份物理定义</b>（符合宪法 §4.3.3"组件不得另写第二套数值"），旧 token 保留兜底。</p>
+
+  <div class="mo-row">
+    <div class="mo" tabindex="0">press<span class="bar"><i></i></span>100ms ζ=1.00</div>
+    <div class="mo" tabindex="0">state<span class="bar"><i></i></span>150ms ζ=1.00</div>
+    <div class="mo" tabindex="0">enter<span class="bar"><i></i></span>250ms ζ=0.83</div>
+    <div class="mo" tabindex="0">exit<span class="bar"><i></i></span>150ms ζ=1.20</div>
+    <div class="mo" tabindex="0">settle<span class="bar"><i></i></span>300ms ζ=0.73</div>
+  </div>
+  <p style="font-size:12.5px;color:var(--faint)">悬停试听节奏：按压与状态用临界阻尼（不回弹），进入轻欠阻尼，退出必过阻尼（关闭时不许再弹回来）。</p>
+</section>
+
+<!-- ============ 04 ============ -->
+<section id="s4">
+  <div class="sec-head"><span class="idx">04</span><h2>文档治理：让每份文档知道自己何时过期</h2>
+    <span class="sub">docs/</span></div>
+
+  <p>问题不是"文档多"——这个项目的文档诚实度罕见地高。问题是<strong>没有任何一份文档知道什么时候该过期</strong>。</p>
+
+  <div class="grid g3">
+    <div class="card warn"><div class="k">docs/ 文件</div><div class="v">982</div><div class="note">39.6 MB</div></div>
+    <div class="card warn"><div class="k">日期工作包目录</div><div class="v">150</div><div class="note">docs/YYYY-MM-DD-*</div></div>
+    <div class="card bad"><div class="k">模块 README</div><div class="v">420</div><div class="note">每份要求十项齐全</div></div>
+    <div class="card bad"><div class="k">CHANGELOG</div><div class="v">3,784<small>行</small></div><div class="note">只覆盖 6 个版本</div></div>
+    <div class="card"><div class="k">文档 : 代码</div><div class="v">5<small>: 1</small></div><div class="note">字节比</div></div>
+    <div class="card acc"><div class="k">代码</div><div class="v">20.7<small>万行</small></div><div class="note">≈ 8 MB</div></div>
+  </div>
+
+  <h3>一份同时违反两条自己规则的文档</h3>
+  <div class="callout danger">
+    <code>docs/arch/context-improvement-plan.md</code> 头部写着：<br>
+    <span class="mono">版本 v1.0 · 创建日期 2025-12-21 · 状态：方案评审中</span><br><br>
+    ① 日期<b>早于仓库存在</b>（首个 commit 是 2026-07-13）；<br>
+    ② 它描述的是 <code>context/bridge.go</code> 约 250 行的时代，而今天 <code>seelectx/</code> 是 13 个文件约 200 KB；<br>
+    ③ 它躺在 <code>docs/arch/</code>——而 AGENTS.md §2 规定那里只放<b>已采纳的长期架构决策</b>。
+  </div>
+  <p>一份"评审中"的方案放在"已接受决策"目录里，还比仓库本身老。<strong>这就是没有过期机制的必然结果。</strong></p>
+
+  <h3>三层文档（只保留三层的可检索性）</h3>
+  <table>
+    <thead><tr><th>层</th><th>位置</th><th>语义</th><th>生命周期</th></tr></thead>
+    <tbody>
+      <tr><td>事实层</td><td><code>&lt;module&gt;/README.md</code></td><td>代码现在是什么样</td><td>代码变则必须变</td></tr>
+      <tr><td>决策层</td><td><code>docs/arch/</code>、<code>docs/gui/</code></td><td>为什么这样设计，<b>且已采纳</b></td><td>长期，变更需新 ADR</td></tr>
+      <tr><td>档案层</td><td><code>docs/archive/YYYY-MM-DD-*/</code></td><td>一次性方案、过程记录</td><td>只读，不参与检索</td></tr>
+    </tbody>
+  </table>
+
+  <h3>强制 front matter：把"描述哪一版代码"变成可校验字段</h3>
+  <div class="callout"><span class="mono">status: accepted | superseded | draft<br>since: 2026-11-24<br>verified-against: &lt;commit sha&gt;</span></div>
+  <p><code>verified-against</code> 是核心。再配一条 <code>e2e</code> 门禁：
+  <code>docs/arch/</code> 下出现 <code>status: draft</code> 或字段缺失 → <b>失败</b>。
+  这条规则一旦上线，<code>context-improvement-plan.md</code> 这种文档在提交时就进不去。</p>
+
+  <h3>落地顺序（前两项今天就能做完，且完全可逆）</h3>
+  <ul>
+    <li><b>1 小时</b>：150 个日期目录 <code>git mv</code> 进 <code>docs/archive/</code>，不删任何内容</li>
+    <li><b>5 分钟</b>：给 <code>context-improvement-plan.md</code> 加 <code>status: superseded</code> 并移入档案</li>
+    <li><b>半天</b>：CHANGELOG 从 3,784 行压到 6 个版本 × 30 行（逐提交细节归 <code>git log</code> 和档案）</li>
+    <li><b>1 天</b>：加 front matter + 门禁</li>
+    <li><b>2–3 天</b>：182 条 devlog 合并为 ≤8 条主题线，每条末尾一节「当前实现（as of &lt;commit&gt;）」</li>
+  </ul>
+  <div class="callout warn">
+    <b>最大的风险是它变成第七轮重构。</b> 所以本方案刻意：不删任何内容、不追求一次做对。
+    完成标志不是"整理干净了"，而是<b>「新增一份文档时，不需要任何人做决定」</b>。
+  </div>
+</section>
+
+<!-- ============ 05 ============ -->
+<section id="s5">
+  <div class="sec-head"><span class="idx">05</span><h2>Dream：离线记忆巩固</h2>
+    <span class="sub">设计 · 未实施</span></div>
+
+  <div class="callout">
+    <b>一句话定义：</b>读取已结束的会话，提炼可复用的知识，以 <b>append-only + supersedes</b> 语义写入记忆库，
+    并确定性重渲染 <code>MEMORY.md</code>。它不参与推理，不在关键路径上，不改任何现有写入路径。
+  </div>
+
+  <h3>为什么现在该做（三条，都不关于"新功能"）</h3>
+  <ul>
+    <li><b>记忆写入的时机是错的。</b>模型只能在会话中主动写记忆——而那正是它上下文被压缩、注意力被 plan 栈帧占据的时刻。<b>我们要求它在最不适合做长期判断的时刻做长期判断。</b></li>
+    <li><b>会话一结束，学到的东西就死了。</b>transcript 完整落盘是很好的工程，但知识只有"堆积"，没有"沉淀"这个动作。</li>
+    <li><b>它是上下文卫生的结构性解药。</b>只要保证"重要的东西夜里会被救回来"，上下文就可以更激进地丢弃。</li>
+  </ul>
+
+  <div class="callout">
+    <b>Dream 的价值不是「记住更多」，而是「允许忘记」。</b>
+    任何把 Dream 做成"记忆越多越好"的实现，都走反了。
+  </div>
+
+  <h3>能落地，是因为基础设施已经全在</h3>
+  <table>
+    <thead><tr><th>能力</th><th>位置</th><th>现状</th></tr></thead>
+    <tbody>
+      <tr><td>记忆存储</td><td><code>store/memory/memory.go</code></td><td>append-only JSONL，<code>update</code> 保留旧行并标 superseded</td></tr>
+      <tr><td>记忆投影</td><td>同上 L64</td><td><code>MarkdownFile = "MEMORY.md"</code>，确定性重渲染</td></tr>
+      <tr><td>上下文注入</td><td><code>seelectx/memory/</code></td><td><b>一行都不用改</b>——写入的还是同一份 jsonl</td></tr>
+      <tr><td>会话存档</td><td><code>store/sessionstore.go</code></td><td>transcript / checkpoints 全部持久化（只读输入）</td></tr>
+      <tr><td>定时调度</td><td><code>backend/engine/schedule</code></td><td>file-backed 调度存储已存在</td></tr>
+      <tr><td>后台执行</td><td>jobs 面</td><td>异步执行 + 句柄式回执已存在</td></tr>
+    </tbody>
+  </table>
+
+  <h3>数据流</h3>
+  <div class="flow">
+    <div class="step"><div class="dot">1</div><div><div class="t">触发</div><div class="d">手动 dream_run / 定时（每日 idle）/ 会话结束后延迟</div></div></div>
+    <div class="step"><div class="dot">2</div><div><div class="t">窗口选取</div><div class="d">最近 K 个已结束且未巩固的会话；幂等键 = 会话内容哈希</div></div></div>
+    <div class="step"><div class="dot">3</div><div><div class="t">提取（主动裁剪）</div><div class="d">只读 user 消息 + 结论段 + tool 状态 + 终态；<b>跳过工具输出正文</b></div></div></div>
+    <div class="step"><div class="dot">4</div><div><div class="t">归并</div><div class="d">按 Subject 去重 → 判定 supersede / 丢弃 / 新增；<b>inferred 永不覆盖 observed</b></div></div></div>
+    <div class="step"><div class="dot">5</div><div><div class="t">落盘</div><div class="d">写 memory.jsonl（带 dream_id / evidence / confidence）+ 重渲染 MEMORY.md</div></div></div>
+    <div class="step"><div class="dot">6</div><div><div class="t">报告</div><div class="d">.seelex/dream/&lt;id&gt;/report.md — 可审计、可整批回滚</div></div></div>
+  </div>
+
+  <h3>三条不可违反的原则</h3>
+  <div class="grid g3">
+    <div class="card"><div class="k">原则 1</div><div class="v" style="font-size:15px">输入只读</div><div class="note">永不修改会话记录与 config/</div></div>
+    <div class="card"><div class="k">原则 2</div><div class="v" style="font-size:15px">只 append</div><div class="note">删除一律走 supersede，物理行永不删</div></div>
+    <div class="card"><div class="k">原则 3</div><div class="v" style="font-size:15px">整批可回滚</div><div class="note">每行带 dream_id，可整批标 superseded</div></div>
+  </div>
+
+  <h3>验收标准（8 条，全部可测）</h3>
+  <table>
+    <thead><tr><th>#</th><th>断言</th><th>为什么这条重要</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>同窗口跑两次，第二次 Applied == 0</td><td>幂等，否则每天都在灌重复记忆</td></tr>
+      <tr><td>2</td><td>rollback 后 memory.jsonl <b>字节级</b>等于运行前</td><td><b>必须最先写</b>，这是安全底线</td></tr>
+      <tr><td>3</td><td>project A 的巩固不产生 global 记忆</td><td>作用域隔离</td></tr>
+      <tr><td>4</td><td>超预算时 Partial=true 且无半成品写入</td><td>不许草草收尾灌垃圾</td></tr>
+      <tr><td>5</td><td>巩固前后会话文件哈希不变</td><td>输入只读的机器证明</td></tr>
+      <tr><td>6</td><td>无 Evidence 的候选不入库</td><td>Dream 与"随口总结"的分界线</td></tr>
+      <tr><td>7</td><td>inferred 永不覆盖 observed</td><td>否则记忆库被幻觉慢慢蛀空</td></tr>
+      <tr><td>8</td><td>M1 手动路径全程零介入</td><td>全人工确认 = 没人用</td></tr>
+    </tbody>
+  </table>
+
+  <h3>分阶段：M1 就能验证它是否值得存在</h3>
+  <p>M1 = 手动触发 + 只提取 observed + 只写 project scope + 出报告。<b>如果跑三次之后，你发现提炼出来的东西你自己都不想去读——就停在这里。</b>
+  这是本设计里唯一一条"允许失败"的建议。</p>
+
+  <h3>明确不做的事</h3>
+  <ul>
+    <li>不用 Dream 生成"会话总结给用户看"——那是 UI 功能，塞进记忆库会污染记忆</li>
+    <li>不让它建向量索引 / 做 RAG——那是 search 的活</li>
+    <li>不让它修改代码或提交——它改的是记忆，不是仓库</li>
+    <li>不追求"记忆条数增长"——<b>一条错的记忆比十条缺失更贵</b></li>
+  </ul>
+</section>
+
+<footer>
+  <span>Seelex Harness 深化方案 · 2026-11-24</span>
+  <span>状态：<b style="color:var(--warn)">方案，未实施</b></span>
+  <span>代码改动：<b style="color:var(--ok)">0</b></span>
+  <span>文档：<code>docs/2026-11-24-harness-deepening/</code></span>
+</footer>
+
+</main>
+</div>
+
+<script>
+// 滚动时高亮当前章节（无动画库，IntersectionObserver 足够）
+(function () {
+  var links = Array.prototype.slice.call(document.querySelectorAll('nav a'));
+  var map = {};
+  links.forEach(function (a) {
+    var id = a.getAttribute('href').slice(1);
+    var el = document.getElementById(id);
+    if (el) map[id] = a;
+  });
+  if (!('IntersectionObserver' in window)) return;
+  var io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      var a = map[e.target.id];
+      if (!a) return;
+      if (e.isIntersecting) {
+        links.forEach(function (x) { x.style.background = ''; x.style.color = ''; });
+        a.style.background = 'var(--surface)';
+        a.style.color = 'var(--accent)';
+      }
+    });
+  }, { rootMargin: '-20% 0px -70% 0px' });
+  Object.keys(map).forEach(function (id) { io.observe(document.getElementById(id)); });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Seelex Dream — 空闲期记忆巩固详细设计预览</title>
+<style>
+  :root {
+    --bg: #f7f6f2;
+    --panel: #fbfaf6;
+    --surface: #ffffff;
+    --surface-2: #f1f0ea;
+    --border: #e6e3da;
+    --border-strong: #d6d2c6;
+    --text: #1f2328;
+    --text-soft: #3c4148;
+    --muted: #6b6f76;
+    --faint: #9096a0;
+    --accent: #1f2328;
+    --on-accent: #ffffff;
+    --code-bg: #f3f1ea;
+    --status-running: #b26a00;
+    --status-done: #1f9c63;
+    --status-failed: #d64545;
+    --status-info: #2e6be6;
+    --tint-running: rgba(178, 106, 0, .10);
+    --tint-done: rgba(31, 156, 99, .10);
+    --tint-failed: rgba(214, 69, 69, .10);
+    --tint-info: rgba(46, 107, 230, .10);
+    --border-running: rgba(178, 106, 0, .38);
+    --border-done: rgba(31, 156, 99, .38);
+    --border-failed: rgba(214, 69, 69, .38);
+    --border-info: rgba(46, 107, 230, .38);
+    --role-project: #3f7378;
+    --role-global: #5a5fa0;
+    --role-dot: #8a5f7a;
+    --r-sm: 6px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --r-xl: 14px;
+    --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+    --ease-out: cubic-bezier(.16, 1, .3, 1);
+    --shadow-sm: 0 1px 2px rgba(24, 28, 36, .04), 0 6px 18px rgba(24, 28, 36, .05);
+  }
+  :root[data-theme="dark"] {
+    --bg: #131519;
+    --panel: #191c22;
+    --surface: #1f232b;
+    --surface-2: #262b35;
+    --border: #2e3440;
+    --border-strong: #3d4554;
+    --text: #eceef2;
+    --text-soft: #cfd5df;
+    --muted: #939ba8;
+    --faint: #6c7482;
+    --accent: #eceef2;
+    --on-accent: #131519;
+    --code-bg: #161920;
+    --status-running: #e5a03b;
+    --status-done: #38c281;
+    --status-failed: #f06a6a;
+    --status-info: #6296ff;
+    --shadow-sm: 0 2px 10px rgba(0, 0, 0, .35);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--font-ui);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  code, pre { font-family: var(--font-mono); }
+  code {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 12.5px;
+  }
+  pre {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    padding: 12px 14px;
+    border-radius: var(--r-md);
+    overflow-x: auto;
+    font-size: 12.5px;
+    line-height: 1.55;
+    margin: 10px 0 0;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: color-mix(in srgb, var(--panel) 92%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1160px;
+    margin: 0 auto;
+    padding: 12px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--status-done);
+    animation: dream-pulse 3.6s ease-in-out infinite;
+  }
+  @keyframes dream-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: .42; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .brand-dot { animation: none; }
+    * { transition: none !important; animation: none !important; }
+  }
+  .brand h1 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
+  .brand span { font-size: 12px; color: var(--muted); }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .tab-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    padding: 6px 12px;
+    border-radius: var(--r-md);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 150ms var(--ease-out), color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+  }
+  .tab-btn:hover { background: var(--surface-2); color: var(--text); }
+  .tab-btn.active {
+    background: var(--surface);
+    color: var(--text);
+    border-color: var(--border-strong);
+    box-shadow: 0 1px 2px rgba(0,0,0,.05);
+  }
+  .theme-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    padding: 5px 10px;
+    border-radius: var(--r-md);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  main {
+    max-width: 1160px;
+    margin: 0 auto;
+    padding: 24px 20px 64px;
+  }
+  .hero {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-xl);
+    padding: 22px 24px;
+    box-shadow: var(--shadow-sm);
+    margin-bottom: 20px;
+  }
+  .hero-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .hero h2 { margin: 0 0 6px; font-size: 20px; letter-spacing: -.02em; }
+  .hero p { margin: 0; color: var(--text-soft); max-width: 760px; }
+  .pill-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .pill {
+    font-size: 12px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-soft);
+  }
+  .pill.ok { background: var(--tint-done); border-color: var(--border-done); color: var(--status-done); }
+  .pill.info { background: var(--tint-info); border-color: var(--border-info); color: var(--status-info); }
+  .pill.warn { background: var(--tint-running); border-color: var(--border-running); color: var(--status-running); }
+  .pill.danger { background: var(--tint-failed); border-color: var(--border-failed); color: var(--status-failed); }
+
+  .section { display: none; }
+  .section.active { display: block; }
+
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  @media (max-width: 860px) { .grid-3, .grid-2 { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: 18px 20px;
+    box-shadow: var(--shadow-sm);
+  }
+  .card h3 { margin: 0 0 8px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .card h4 { margin: 14px 0 6px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .card p { margin: 6px 0; color: var(--text-soft); font-size: 13.5px; }
+  .card ul { margin: 8px 0 0; padding-left: 18px; color: var(--text-soft); font-size: 13.5px; }
+  .card li { margin: 4px 0; }
+
+  /* Simulator */
+  .control-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .control-row:last-child { border-bottom: none; }
+  .control-label { font-size: 13px; font-weight: 500; }
+  .control-sub { font-size: 11.5px; color: var(--muted); display: block; }
+  .control-val { font-family: var(--font-mono); font-size: 12.5px; min-width: 64px; text-align: right; font-weight: 600; }
+  input[type="range"] { width: 150px; accent-color: var(--accent); }
+  .gate-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+  .gate-item {
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    padding: 11px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--panel);
+    transition: border-color 150ms var(--ease-out), background 150ms var(--ease-out);
+  }
+  .gate-item.pass { border-color: var(--border-done); background: var(--tint-done); }
+  .gate-item.block { border-color: var(--border-failed); background: var(--tint-failed); }
+  .gate-item.skip { opacity: .65; }
+  .gate-item.bypass { border-color: var(--border-info); background: var(--tint-info); }
+  .gate-badge {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .verdict-box {
+    margin-top: 14px;
+    padding: 14px 16px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--border-strong);
+    background: var(--panel);
+  }
+  .verdict-box.allow { border-color: var(--border-done); background: var(--tint-done); }
+  .verdict-box.deny { border-color: var(--border-running); background: var(--tint-running); }
+
+  /* Stepper */
+  .stepper-bar {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  @media (max-width: 720px) { .stepper-bar { grid-template-columns: repeat(2, 1fr); } }
+  .step-card {
+    border: 1px solid var(--border);
+    background: var(--panel);
+    border-radius: var(--r-md);
+    padding: 12px 14px;
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 150ms var(--ease-out), background 150ms var(--ease-out);
+  }
+  .step-card:hover { border-color: var(--border-strong); background: var(--surface); }
+  .step-card.active {
+    border-color: var(--accent);
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .step-num { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+  .step-title { font-size: 14px; font-weight: 650; margin-top: 2px; color: var(--text); }
+  .step-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  /* Scope selector */
+  .scope-tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .scope-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--panel);
+    color: var(--text);
+    padding: 7px 14px;
+    border-radius: var(--r-md);
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .scope-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+
+  /* Table */
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; background: var(--panel); }
+
+  .guard-btns { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+  .mini-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--panel);
+    color: var(--text);
+    padding: 5px 10px;
+    border-radius: var(--r-sm);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .mini-btn:hover { background: var(--surface-2); }
+  textarea {
+    width: 100%;
+    min-height: 76px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
+    background: var(--panel);
+    color: var(--text);
+    padding: 10px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    resize: vertical;
+  }
+  .arch-svg { width: 100%; height: auto; display: block; }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  .mt-16 { margin-top: 16px; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <div>
+        <h1>Seelex · Dream 实现方案预览</h1>
+        <span>空闲期记忆巩固机制（只读设计提案 · 未修改生产代码）</span>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="overview">三问总览</button>
+      <button class="tab-btn" data-tab="when">什么时候 Dream</button>
+      <button class="tab-btn" data-tab="how">怎么 Dream</button>
+      <button class="tab-btn" data-tab="scope">Dream 的范围</button>
+      <button class="tab-btn" data-tab="arch">架构与里程碑</button>
+    </nav>
+    <button class="theme-btn" id="themeToggle">切换深色</button>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="hero-top">
+      <div>
+        <h2>Dream：不打扰主会话的只读记忆整理师</h2>
+        <p>复用 Seelex 现有的 <code>store/memory</code> 确定性追加账本、<code>boot/sessiondapp</code> 跨进程 Subagent、<code>permission-model-v2</code> 不可改只读 Mandate 与 <code>backend/engine/schedule</code> 巡检机制，在系统空闲期自动把近期会话中的高价值决策与踩坑沉淀为长期记忆，零主链路延迟、零 KV-Cache 前缀污染。</p>
+      </div>
+      <div class="pill-row">
+        <span class="pill ok">唯一记忆账本 store/memory</span>
+        <span class="pill info">跨进程只读 Mandate</span>
+        <span class="pill warn">project / global / dot 三域隔离</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 1: OVERVIEW -->
+  <section class="section active" id="tab-overview">
+    <div class="grid-3">
+      <div class="card">
+        <h3>⏱️ 1. 什么时候 Dream（When）</h3>
+        <p><strong>双入口</strong>：常驻 <code>5m</code> 周期轻巡检（自动）+ <code>/dream</code> 或 GUI 按钮（手动）。</p>
+        <ul>
+          <li><strong>G1 冷却门</strong>：<code>enabled=true</code> 且距上次成功 ≥ <code>24h</code></li>
+          <li><strong>G2 空闲门</strong>：目标域 0 活跃/待审批会话，且静默 ≥ <code>15m</code></li>
+          <li><strong>G3 信号门</strong>：水位后新增合格会话 ≥ <code>5</code>（或实质用户轮 ≥ <code>20</code>），强排除 Dream 自身会话</li>
+          <li><strong>G4 租约门</strong>：原子抢占 <code>dream.lock</code>（PID + 30m TTL）</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>⚙️ 2. 怎么 Dream（How）</h3>
+        <p>派生 <strong>跨进程 Ephemeral Subagent</strong>（<code>Sandbox=ReadOnly</code> + <code>Approval=Never</code> + 7 工具白名单），先由 Go 确定性提取 ≤30k 信号包，再按 4 阶段巩固：</p>
+        <ul>
+          <li><strong>Phase 1 Orient</strong>：读现存 <code>MEMORY.md</code> 与配额</li>
+          <li><strong>Phase 2 Gather</strong>：扫描增量会话信号包</li>
+          <li><strong>Phase 3 Consolidate</strong>：只读核验代码 → <code>update/add</code></li>
+          <li><strong>Phase 4 Prune &amp; Commit</strong>：剪枝、必要时压实 JSONL、原子推进水位</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>🧭 3. Dream 的范围是什么（Scope）</h3>
+        <p>严格对齐 <code>store/memory</code> 三域物理隔离，绝不跨界串写：</p>
+        <ul>
+          <li><strong><code>project</code></strong>：单工作区会话 → <code>&lt;项目根&gt;/.seelex/memory/project/</code></li>
+          <li><strong><code>global</code></strong>：跨项目高频偏好 → <code>&lt;数据根&gt;/memory/global/</code></li>
+          <li><strong><code>dot</code></strong>：单 Dot 会话 → <code>&lt;数据根&gt;/dots/&lt;id&gt;/dots_memory/</code></li>
+          <li><strong>红线</strong>：只记不可再推导事实；确定性密钥守门；≤20 会话 / ≤15 轮 / ≤25 写 / ≤5m</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card mt-16">
+      <h3>为什么这套方案与 Seelex 现有代码高度契合？</h3>
+      <table>
+        <thead>
+          <tr><th>Dream 所需积木</th><th>Seelex 已有源码（零重造）</th><th>本次唯一增量</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>长期记忆账本</td><td><code>store/memory/memory.go</code>（三域、JSONL 追加、<code>TestRenderIsByteStable</code>）</td><td>补 <code>CompactLedger</code>（行数超 80% 时安全归档压实）</td></tr>
+          <tr><td>后台隔离执行</td><td><code>boot/sessiondapp/subsession_spawn.go</code>（跨进程子会话）</td><td>加 <code>SessionKind="dream"</code> 标签防递归自梦</td></tr>
+          <tr><td>零审批硬沙箱</td><td><code>docs/arch/permission-model-v2.md</code>（<code>ReadOnly + Never</code> Mandate）</td><td>补 <code>LockedMemScope</code> 与 <code>MaxToolOps</code></td></tr>
+          <tr><td>定时触发巡检</td><td><code>backend/engine/schedule/schedule.go</code> / <code>sessiond</code> Sweep</td><td>挂载 <code>kernel/dream.Coordinator.TriggerCheck</code></td></tr>
+          <tr><td>独立状态与锁</td><td><code>store/root.WriteAtomic</code></td><td>新建叶子包 <code>store/dream</code>（绝不污染 <code>store</code> 根包）</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- TAB 2: WHEN (INTERACTIVE GATE SIMULATOR) -->
+  <section class="section" id="tab-when">
+    <div class="grid-2">
+      <div class="card">
+        <h3>🎛️ 四道触发门禁模拟器（实时短路计算）</h3>
+        <p class="muted">调整下方运行时状态，观察 <code>EvaluateGate</code> 如何按从廉价到昂贵的顺序短路裁决：</p>
+
+        <div class="control-row">
+          <div><span class="control-label">触发模式</span><span class="control-sub">手动 /dream 可跳过冷却与空闲门</span></div>
+          <label><input type="checkbox" id="simManual" /> 手动触发 <code>/dream</code></label>
+        </div>
+        <div class="control-row">
+          <div><span class="control-label">总开关 <code>dream.enabled</code></span><span class="control-sub">初始默认 false 灰度</span></div>
+          <label><input type="checkbox" id="simEnabled" checked /> 已启用</label>
+        </div>
+        <div class="control-row">
+          <div><span class="control-label">距上次成功时间（冷却 ≥ 24h）</span><span class="control-sub">G1 冷却门</span></div>
+          <input type="range" id="simHours" min="0" max="72" value="28" />
+          <span class="control-val" id="valHours">28 h</span>
+        </div>
+        <div class="control-row">
+          <div><span class="control-label">目标域空闲时长（空闲 ≥ 15m）</span><span class="control-sub">G2 空闲门</span></div>
+          <input type="range" id="simIdle" min="0" max="60" value="22" />
+          <span class="control-val" id="valIdle">22 m</span>
+        </div>
+        <div class="control-row">
+          <div><span class="control-label">目标域有活跃/待审批会话</span><span class="control-sub">G2 忙闲保护</span></div>
+          <label><input type="checkbox" id="simBusy" /> 正在运行/等审批</label>
+        </div>
+        <div class="control-row">
+          <div><span class="control-label">水位后新增合格会话数（≥ 5）</span><span class="control-sub">G3 信号量门（已自动剔除 dream 自会话）</span></div>
+          <input type="range" id="simSessions" min="0" max="15" value="6" />
+          <span class="control-val" id="valSessions">6 个</span>
+        </div>
+        <div class="control-row">
+          <div><span class="control-label">目标域已有活跃 <code>dream.lock</code></span><span class="control-sub">G4 独占租约门（PID 存活且未超 30m TTL）</span></div>
+          <label><input type="checkbox" id="simLocked" /> 租约已被占用</label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>🚦 门禁短路链路状态</h3>
+        <div class="gate-list" id="gateList"></div>
+        <div class="verdict-box" id="gateVerdict"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: HOW (4-PHASE STEPPER) -->
+  <section class="section" id="tab-how">
+    <div class="card">
+      <h3>⚙️ 四阶段睡眠巩固流水线（点击各阶段查看工具面与产物）</h3>
+      <div class="stepper-bar" id="stepperBar">
+        <button class="step-card active" data-step="0">
+          <div class="step-num">PHASE 1</div>
+          <div class="step-title">Orient 定向盘点</div>
+          <div class="step-sub">读 MEMORY.md 与配额</div>
+        </button>
+        <button class="step-card" data-step="1">
+          <div class="step-num">PHASE 2</div>
+          <div class="step-title">Gather 信号采集</div>
+          <div class="step-sub">确定性提取 ≤30k 摘要</div>
+        </button>
+        <button class="step-card" data-step="2">
+          <div class="step-num">PHASE 3</div>
+          <div class="step-title">Consolidate 合并纠偏</div>
+          <div class="step-sub">只读核验代码 → 写账本</div>
+        </button>
+        <button class="step-card" data-step="3">
+          <div class="step-num">PHASE 4</div>
+          <div class="step-title">Prune &amp; Commit</div>
+          <div class="step-sub">剪枝、压实与推进水位</div>
+        </button>
+      </div>
+      <div class="grid-2" id="stepDetail"></div>
+    </div>
+
+    <div class="grid-2 mt-16">
+      <div class="card">
+        <h3>🔒 不可改只读 Mandate（零审批卡）</h3>
+        <pre>{
+  "sandbox_mode": "read-only",
+  "approval_policy": "never",
+  "allowed_tools": [
+    "read_file", "grep", "list_dir",
+    "memory_search", "memory_read",
+    "memory_write", "memory_delete"
+  ],
+  "locked_mem_scope": "project",
+  "max_tool_ops": 25,
+  "max_loops": 15,
+  "timeout": "5m"
+}</pre>
+      </div>
+      <div class="card">
+        <h3>🛡️ 崩溃恢复与幂等语义</h3>
+        <ul>
+          <li><strong>中途崩溃（如 Phase 3 被 kill）</strong>：<code>dream_state.json</code> 水位<strong>不推进</strong>；已追加进 <code>memory.jsonl</code> 的合法行完整保留且可追溯。</li>
+          <li><strong>租约自愈</strong>：<code>dream.lock</code> 记录 <code>pid</code> 与 <code>expires_at</code>（30m），下次巡检若发现 PID 不存在或已过期则自动安全回收。</li>
+          <li><strong>重跑幂等</strong>：下次重扫未推进的会话时，Phase 1 先读最新 <code>MEMORY.md</code>，已落盘条目自然走 <code>update</code> 或跳过，绝不重复建 ID。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: SCOPE (3-DOMAIN MATRIX + GUARD TESTER) -->
+  <section class="section" id="tab-scope">
+    <div class="card">
+      <h3>🧭 三域物理隔离矩阵（点击切换作用域）</h3>
+      <div class="scope-tabs" id="scopeTabs">
+        <button class="scope-btn active" data-scope="project">project（项目记忆）</button>
+        <button class="scope-btn" data-scope="global">global（全局个人记忆）</button>
+        <button class="scope-btn" data-scope="dot">dot（Dot 专属记忆）</button>
+      </div>
+      <div id="scopeDetail"></div>
+    </div>
+
+    <div class="card mt-16">
+      <h3>🧪 内容准入与 SecretGuard 实时校验台</h3>
+      <p class="muted">测试候选记忆文本是否会被 <code>kernel/dream/secret_guard.go</code> 与内容边界规则拦截：</p>
+      <div class="guard-btns">
+        <button class="mini-btn" data-sample="good">样例1：架构决策与踩坑（应放行）</button>
+        <button class="mini-btn" data-sample="secret">样例2：误带 API Key（应拦截）</button>
+        <button class="mini-btn" data-sample="codefact">样例3：纯代码行号事实（应拒绝）</button>
+        <button class="mini-btn" data-sample="todo">样例4：一次性临时待办（应拒绝）</button>
+      </div>
+      <textarea id="guardInput">决策：store/dream 独立成叶子包，严禁在 store 根包 Router 上加方法。原因：遵循 AGENTS.md §10 防止上帝类继续膨胀（2026-11-24）。</textarea>
+      <div class="verdict-box mt-16" id="guardResult"></div>
+    </div>
+  </section>
+
+  <!-- TAB 5: ARCH & MILESTONES -->
+  <section class="section" id="tab-arch">
+    <div class="card">
+      <h3>📐 单向分层包架构图</h3>
+      <svg class="arch-svg" viewBox="0 0 980 310" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" />
+          </marker>
+        </defs>
+        <g style="color: var(--muted); font-family: var(--font-ui);">
+          <!-- Layer boxes -->
+          <rect x="20" y="20" width="210" height="72" rx="10" fill="var(--panel)" stroke="var(--border-strong)" />
+          <text x="36" y="46" font-size="13" font-weight="650" fill="var(--text)">前端消费面</text>
+          <text x="36" y="66" font-size="11.5" fill="var(--muted)">GUI (A17 状态栏) / TUI /dream</text>
+
+          <rect x="270" y="20" width="240" height="72" rx="10" fill="var(--panel)" stroke="var(--border-strong)" />
+          <text x="286" y="46" font-size="13" font-weight="650" fill="var(--text)">wiring/bootstrap &amp; schedule</text>
+          <text x="286" y="66" font-size="11.5" fill="var(--muted)">5m 巡检 tick + 手动触发入口</text>
+
+          <rect x="550" y="20" width="220" height="72" rx="10" fill="var(--panel)" stroke="var(--border-strong)" />
+          <text x="566" y="46" font-size="13" font-weight="650" fill="var(--text)">boot/sessiondapp</text>
+          <text x="566" y="66" font-size="11.5" fill="var(--muted)">dream_spawner 跨进程子代理</text>
+
+          <rect x="800" y="20" width="160" height="72" rx="10" fill="var(--panel)" stroke="var(--border-strong)" />
+          <text x="816" y="46" font-size="13" font-weight="650" fill="var(--text)">limit/policy</text>
+          <text x="816" y="66" font-size="11.5" fill="var(--muted)">ReadOnly Mandate</text>
+
+          <!-- Kernel -->
+          <rect x="270" y="128" width="440" height="66" rx="10" fill="var(--tint-info)" stroke="var(--border-info)" />
+          <text x="290" y="154" font-size="13.5" font-weight="700" fill="var(--status-info)">kernel/dream（核心领域包）</text>
+          <text x="290" y="175" font-size="11.5" fill="var(--text-soft)">Gate 四道门禁 · SignalExtractor · SecretGuard · Coordinator</text>
+
+          <rect x="20" y="128" width="210" height="66" rx="10" fill="var(--panel)" stroke="var(--border-strong)" />
+          <text x="36" y="154" font-size="13" font-weight="650" fill="var(--text)">contract/dto &amp; protocol</text>
+          <text x="36" y="175" font-size="11.5" fill="var(--muted)">零依赖 DTO + DreamEvent</text>
+
+          <!-- Store leaves -->
+          <rect x="20" y="228" width="290" height="66" rx="10" fill="var(--tint-done)" stroke="var(--border-done)" />
+          <text x="36" y="254" font-size="13" font-weight="700" fill="var(--status-done)">store/dream（新建叶子包）</text>
+          <text x="36" y="274" font-size="11.5" fill="var(--text-soft)">dream_state.json + dream.lock (PID+TTL)</text>
+
+          <rect x="345" y="228" width="290" height="66" rx="10" fill="var(--tint-done)" stroke="var(--border-done)" />
+          <text x="361" y="254" font-size="13" font-weight="700" fill="var(--status-done)">store/memory（既有唯一账本）</text>
+          <text x="361" y="274" font-size="11.5" fill="var(--text-soft)">memory.jsonl + MEMORY.md + CompactLedger</text>
+
+          <rect x="670" y="228" width="290" height="66" rx="10" fill="var(--panel)" stroke="var(--border-strong)" />
+          <text x="686" y="254" font-size="13" font-weight="650" fill="var(--text)">store/session（只读信号源）</text>
+          <text x="686" y="274" font-size="11.5" fill="var(--muted)">CompactStack 帧 + 尾窗（过滤 dream 域）</text>
+
+          <!-- Arrows -->
+          <line x1="125" y1="92" x2="125" y2="128" stroke="currentColor" stroke-width="1.5" marker-end="url(#arr)" />
+          <line x1="390" y1="92" x2="390" y2="128" stroke="currentColor" stroke-width="1.5" marker-end="url(#arr)" />
+          <line x1="660" y1="128" x2="660" y2="92" stroke="currentColor" stroke-width="1.5" marker-end="url(#arr)" />
+          <line x1="770" y1="56" x2="800" y2="56" stroke="currentColor" stroke-width="1.5" marker-end="url(#arr)" />
+          <line x1="270" y1="161" x2="230" y2="161" stroke="currentColor" stroke-width="1.5" marker-end="url(#arr)" />
+          <line x1="360" y1="194" x2="220" y2="228" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr)" />
+          <line x1="490" y1="194" x2="490" y2="228" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr)" />
+          <line x1="620" y1="194" x2="770" y2="228" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr)" />
+        </g>
+      </svg>
+      <p class="muted">虚线表示通过消费方定义的窄端口注入，<code>store/*</code> 叶子包严格禁止反向 import 上层或 <code>store</code> 根包。</p>
+    </div>
+
+    <div class="card mt-16">
+      <h3>🗺️ M0–M5 分阶段实施与验收门禁</h3>
+      <table>
+        <thead>
+          <tr><th>里程碑</th><th>核心交付</th><th>验收门（不通过不进下一步）</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>M0 契约与存储</strong></td><td><code>contract/dto/dream.go</code> + <code>store/dream</code> + <code>store/memory/compact.go</code></td><td>状态/租约原子测试 + 压实前后 <code>MEMORY.md</code> SHA-256 一致 + 零反向依赖</td></tr>
+          <tr><td><strong>M1 门禁与提取</strong></td><td><code>kernel/dream/{gate,extractor,secret_guard}.go</code></td><td>9 组门禁矩阵 + 密钥正则拦截 + 防递归自梦全绿</td></tr>
+          <tr><td><strong>M2 权限与提示词</strong></td><td>Mandate <code>LockedMemScope</code>/<code>MaxToolOps</code> + <code>dream/consolidate.md</code></td><td>越权写源码/跨作用域写记忆 100% Deny 且零审批卡</td></tr>
+          <tr><td><strong>M3 跨进程接线</strong></td><td><code>boot/sessiondapp/dream_spawner.go</code> + 周期巡检 + <code>/dream</code></td><td>5 会话空闲后自动巩固成功，主会话 <code>prefix_key</code> 0 失效</td></tr>
+          <tr><td><strong>M4 三域与 GUI</strong></td><td><code>project/global/dot</code> 隔离测试 + GUI <code>A17</code> 静默指示与审计弹窗</td><td><code>TestDreamDotIsolation</code> + <code>motion-contract.test.mjs</code> 全绿</td></tr>
+          <tr><td><strong>M5 压测与文档</strong></td><td>崩溃恢复演练（中途 kill 子进程）+ 模块 README 同步</td><td><code>go vet</code> + <code>go build -tags "gui,desktop,production"</code> + <code>go test ./...</code> 全绿</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+  // Theme toggle
+  const themeBtn = document.getElementById("themeToggle");
+  themeBtn.addEventListener("click", () => {
+    const root = document.documentElement;
+    const dark = root.getAttribute("data-theme") === "dark";
+    root.setAttribute("data-theme", dark ? "light" : "dark");
+    themeBtn.textContent = dark ? "切换深色" : "切换浅色";
+  });
+
+  // Tabs
+  document.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".section").forEach(s => s.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+    });
+  });
+
+  // Gate Simulator
+  const simEls = ["simManual","simEnabled","simHours","simIdle","simBusy","simSessions","simLocked"].map(id => document.getElementById(id));
+  function renderGates() {
+    const manual = document.getElementById("simManual").checked;
+    const enabled = document.getElementById("simEnabled").checked;
+    const hours = Number(document.getElementById("simHours").value);
+    const idle = Number(document.getElementById("simIdle").value);
+    const busy = document.getElementById("simBusy").checked;
+    const sessions = Number(document.getElementById("simSessions").value);
+    const locked = document.getElementById("simLocked").checked;
+
+    document.getElementById("valHours").textContent = hours + " h";
+    document.getElementById("valIdle").textContent = idle + " m";
+    document.getElementById("valSessions").textContent = sessions + " 个";
+
+    const gates = [];
+    let blockedAt = null;
+
+    // G1
+    if (!enabled && !manual) {
+      gates.push({ id: "G1 开关与冷却门", status: "block", badge: "拦截: disabled", desc: "dream.enabled=false（手动 /dream 可覆盖）" });
+      blockedAt = "disabled：功能开关未开启";
+    } else if (manual) {
+      gates.push({ id: "G1 开关与冷却门", status: "bypass", badge: "手动跳过", desc: "显式 /dream 跳过 24h 冷却检查" });
+    } else if (hours < 24) {
+      gates.push({ id: "G1 开关与冷却门", status: "block", badge: `拦截: 差 ${24 - hours}h`, desc: `距上次成功仅 ${hours}h，需 ≥ 24h` });
+      blockedAt = `waiting_cooldown：还需等待 ${24 - hours} 小时`;
+    } else {
+      gates.push({ id: "G1 开关与冷却门", status: "pass", badge: "通过", desc: `已超过 24h 冷却期（${hours}h）` });
+    }
+
+    // G2
+    if (blockedAt) {
+      gates.push({ id: "G2 空闲门", status: "skip", badge: "未执行（已短路）", desc: "零开销跳过" });
+    } else if (manual) {
+      gates.push({ id: "G2 空闲门", status: "bypass", badge: "手动跳过", desc: "显式 /dream 允许后台并发整理" });
+    } else if (busy) {
+      gates.push({ id: "G2 空闲门", status: "block", badge: "拦截: scope_busy", desc: "目标域存在活跃/流式/待审批会话" });
+      blockedAt = "scope_busy：用户正在会话中，绝不打扰";
+    } else if (idle < 15) {
+      gates.push({ id: "G2 空闲门", status: "block", badge: `拦截: 差 ${15 - idle}m`, desc: `当前仅空闲 ${idle}m，需 ≥ 15m` });
+      blockedAt = `waiting_idle：目标域需再静默 ${15 - idle} 分钟`;
+    } else {
+      gates.push({ id: "G2 空闲门", status: "pass", badge: "通过", desc: `无活跃会话且已静默 ${idle}m` });
+    }
+
+    // G3
+    const minSess = manual ? 1 : 5;
+    if (blockedAt) {
+      gates.push({ id: "G3 信号量门", status: "skip", badge: "未执行（已短路）", desc: "零开销跳过" });
+    } else if (sessions < minSess) {
+      gates.push({ id: "G3 信号量门", status: "block", badge: `拦截: ${sessions}/${minSess}`, desc: `新增合格会话不足（已排除 dream 自会话）` });
+      blockedAt = `insufficient_signal：水位后仅 ${sessions} 个合格会话（需要 ≥ ${minSess}）`;
+    } else {
+      gates.push({ id: "G3 信号量门", status: "pass", badge: `通过 (${sessions} 个)`, desc: `按时间排序最多取前 20 个构建 SignalDigest` });
+    }
+
+    // G4
+    if (blockedAt) {
+      gates.push({ id: "G4 独占租约门", status: "skip", badge: "未执行（已短路）", desc: "不碰锁文件" });
+    } else if (locked) {
+      gates.push({ id: "G4 独占租约门", status: "block", badge: "拦截: lease_held", desc: "dream.lock 存在且 PID 存活未超时" });
+      blockedAt = "lease_held：另一进程正在整理同一作用域";
+    } else {
+      gates.push({ id: "G4 独占租约门", status: "pass", badge: "抢锁成功", desc: "原子写入 PID + runID + TTL(30m)" });
+    }
+
+    document.getElementById("gateList").innerHTML = gates.map(g => `
+      <div class="gate-item ${g.status}">
+        <div><strong>${g.id}</strong><div class="muted">${g.desc}</div></div>
+        <span class="gate-badge">${g.badge}</span>
+      </div>
+    `).join("");
+
+    const v = document.getElementById("gateVerdict");
+    if (!blockedAt) {
+      v.className = "verdict-box allow";
+      v.innerHTML = `<strong>✅ 允许启动 Dream 子进程</strong><div class="muted">将派生跨进程 Ephemeral Subagent（ReadOnly Mandate）执行 4 阶段巩固，本次扫描 ${Math.min(sessions, 20)} 个会话。</div>`;
+    } else {
+      v.className = "verdict-box deny";
+      v.innerHTML = `<strong>⏸️ 短路跳过（零 LLM 消耗）</strong><div class="muted">返回原因：<code>${blockedAt}</code></div>`;
+    }
+  }
+  simEls.forEach(el => el.addEventListener("input", renderGates));
+  renderGates();
+
+  // 4-Phase Stepper
+  const steps = [
+    {
+      leftTitle: "Phase 1 · Orient（定向盘点）",
+      leftHtml: `<p>子代理启动后第一步不看历史对话，而是先建立「现有认知地图」，避免重复造轮子或写出矛盾条目。</p>
+        <ul>
+          <li>调用 <code>memory_read(scope)</code> 读取当前折叠后的 <code>MEMORY.md</code></li>
+          <li>检查当前配额水位：例如 <code>142 / 200 entries</code>、<code>2,840 / 4,000 ledger rows</code></li>
+          <li>识别已有主题 ID 命名风格（如 <code>arch-*</code>、<code>pitfall-*</code>、<code>pref-*</code>）</li>
+        </ul>`,
+      rightTitle: "本阶段工具面与输出",
+      rightCode: `Tool: memory_read({ "scope": "project" })
+→ entries: 142 / 200, ledger_rows: 2840 / 4000
+→ existing_ids: [
+    "arch-store-ddd-leaf-rule",
+    "pitfall-windows-cgo-race",
+    "pref-zh-concise-reply"
+  ]`
+    },
+    {
+      leftTitle: "Phase 2 · Gather Signal（确定性信号采集）",
+      leftHtml: `<p>宿主 Go 代码 <code>kernel/dream/extractor.go</code> 已在派发前完成确定性压缩，绝不向模型倾倒 20 个 200k 原始日志。</p>
+        <ul>
+          <li><strong>优先取压缩帧</strong>：存在 <code>CompactStack</code> 时直接提取 <code>Chapter2</code> 厚摘要</li>
+          <li><strong>补充高信号片段</strong>：用户显式纠正句、报错后修复成功的工具对、最终决策结论</li>
+          <li><strong>硬上限</strong>：整个信号包严格截顶 <code>≤ 30,000 tokens</code></li>
+        </ul>`,
+      rightTitle: "信号包结构示例（SignalDigest）",
+      rightCode: `[Session sess_91a2 | 2026-11-22 | 18 turns]
+- Compact Chapter2: 权限 v2 已删除主体位向量，收敛为 Sandbox×Approval 两旋钮
+- User Correction: "以后不要把临时方案放 docs 根目录，全放 dated 工作包"
+- Tool Recovery: go test -race 在 Windows CGO=0 下不可用，须注明未跑 race`
+    },
+    {
+      leftTitle: "Phase 3 · Consolidate（核验、合并与纠偏）",
+      leftHtml: `<p>先核验、后合并、严防陈旧幻觉写入。</p>
+        <ul>
+          <li>涉及代码模块/路径的候选记忆，先调 <code>read_file</code> / <code>grep</code> 只读核验是否仍存在</li>
+          <li>同主题已存在 → 必须 <code>memory_write(action="update", id=...)</code> 而非重复 <code>add</code></li>
+          <li>所有相对时间（"昨天"、"上周"）改写为绝对日期（<code>2026-11-24</code>）</li>
+          <li>所有写入实时经过 <code>SecretGuard</code> 脱敏拦截与 <code>LockedMemScope</code> 校验</li>
+        </ul>`,
+      rightTitle: "账本写入调用（追加式 JSONL）",
+      rightCode: `Tool: memory_write({
+  "scope": "project",
+  "action": "update",
+  "id": "arch-permission-v2",
+  "title": "权限模型采用两旋钮 + 工具自声明",
+  "body": "2026-11-22 已删除主体/位向量层，统一为 SandboxMode × ApprovalPolicy + Mandate...",
+  "source": "dream:run_88f1 (sess_91a2, 2026-11-24)"
+})`
+    },
+    {
+      leftTitle: "Phase 4 · Prune & Commit（剪枝、压实与水位推进）",
+      leftHtml: `<p>保持记忆库长期紧凑、零膨胀，并以原子提交收尾。</p>
+        <ul>
+          <li>条目数 > 85%（170/200）时合并重复项并 <code>memory_delete</code> 过时条目</li>
+          <li>宿主检测 <code>ledger_rows > 3200</code> 时执行 <code>store/memory.CompactLedger</code>（归档旧 JSONL，<code>MEMORY.md</code> 逐字节不变）</li>
+          <li>原子写回 <code>dream_state.json</code> 推进水位，释放 <code>dream.lock</code>，广播 <code>DreamEvent(completed)</code>（前端触发 <code>A17</code> 轻提示）</li>
+        </ul>`,
+      rightTitle: "结项报告与水位提交",
+      rightCode: `{
+  "run_id": "dream_20261124_0315",
+  "scope": "project",
+  "scanned_sessions": 6,
+  "added": 1, "updated": 2, "removed": 1,
+  "ledger_compacted": false,
+  "duration_ms": 18420,
+  "watermark_ts": "2026-11-24T02:40:00Z"
+}`
+    }
+  ];
+
+  function renderStep(idx) {
+    const s = steps[idx];
+    document.querySelectorAll(".step-card").forEach((c, i) => c.classList.toggle("active", i === idx));
+    document.getElementById("stepDetail").innerHTML = `
+      <div>
+        <h4>${s.leftTitle}</h4>
+        ${s.leftHtml}
+      </div>
+      <div>
+        <h4>${s.rightTitle}</h4>
+        <pre>${s.rightCode}</pre>
+      </div>
+    `;
+  }
+  document.querySelectorAll(".step-card").forEach(c => {
+    c.addEventListener("click", () => renderStep(Number(c.dataset.step)));
+  });
+  renderStep(0);
+
+  // Scope Matrix
+  const scopes = {
+    project: {
+      title: "project — 项目级工程记忆（默认开启）",
+      inSrc: "仅绑定到当前 workspace_id 的主会话 + 已验收 Subagent 摘要（自动剔除 dream 自身会话）",
+      outPath: "<项目根>/.seelex/memory/project/{memory.jsonl, MEMORY.md}",
+      statePath: "<项目根>/.seelex/dream/project/{dream_state.json, dream.lock}",
+      isolation: "严格按项目根隔离；Mandate 将 LockedMemScope 钉死为 project，禁止读/写其他工作区。",
+      examples: ["架构裁决与取舍理由（如 Store 叶子包禁止反引根包）", "构建/测试环境专属坑点（如 Windows CGO=0 下无 race）", "已被否决的历史方案（防止未来会话重踩）"]
+    },
+    global: {
+      title: "global — 跨项目用户偏好与本机环境（默认开启，独立冷却）",
+      inSrc: "跨所有工作区主会话的「用户纠正/协作偏好/本机工具链」脱敏摘要",
+      outPath: "<数据根>/memory/global/{memory.jsonl, MEMORY.md}",
+      statePath: "<数据根>/dream/global/{dream_state.json, dream.lock}",
+      isolation: "不记录具体仓库私有业务逻辑；仅当偏好在 ≥2 个会话出现或用户显式声明时升格写入。",
+      examples: ["用户沟通偏好（先给结论、默认中文、代码标识保持原文）", "本机环境事实（Windows PowerShell 路径习惯、常用工具链版本）", "跨项目通用的工程审稿红线"]
+    },
+    dot: {
+      title: "dot — Dot 专属独立记忆（最高物理隔离）",
+      inSrc: "仅归属该 dot_id 的 Dot 通道对话会话",
+      outPath: "<数据根>/dots/<dot_id>/dots_memory/{memory.jsonl, MEMORY.md}",
+      statePath: "<数据根>/dots/<dot_id>/dream/{dream_state.json, dream.lock}",
+      isolation: "严格遵守 docs/arch/dots-storage-jurisdiction.md：绝不读取主会话，绝不向 project/global 泄漏，不同 dot_id 之间完全不可见。",
+      examples: ["该 Dot 角色/频道专属背景与术语约定", "外部 IM 联系人的长期上下文偏好", "该 Dot 领域内反复验证过的回复规范"]
+    }
+  };
+
+  function renderScope(key) {
+    const s = scopes[key];
+    document.querySelectorAll(".scope-btn").forEach(b => b.classList.toggle("active", b.dataset.scope === key));
+    document.getElementById("scopeDetail").innerHTML = `
+      <div class="grid-2">
+        <div>
+          <h4>${s.title}</h4>
+          <p><strong>输入信号源：</strong>${s.inSrc}</p>
+          <p><strong>记忆落点：</strong><code>${s.outPath}</code></p>
+          <p><strong>水位与锁：</strong><code>${s.statePath}</code></p>
+          <p><strong>隔离红线：</strong>${s.isolation}</p>
+        </div>
+        <div>
+          <h4>允许沉淀的典型内容</h4>
+          <ul>${s.examples.map(e => `<li>${e}</li>`).join("")}</ul>
+        </div>
+      </div>
+    `;
+  }
+  document.querySelectorAll(".scope-btn").forEach(b => b.addEventListener("click", () => renderScope(b.dataset.scope)));
+  renderScope("project");
+
+  // Secret & Content Guard Tester
+  const samples = {
+    good: "决策：store/dream 独立成叶子包，严禁在 store 根包 Router 上加方法。原因：遵循 AGENTS.md §10 防止上帝类继续膨胀（2026-11-24）。",
+    secret: "本机 OpenAI 测试账号已切换到 sk-proj-9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d，位于 config/accounts.yaml。",
+    codefact: "coordinator.go 第 658 行调用了 composeRequestTail 函数，包含 3 个字符串参数。",
+    todo: "当前任务进度：正在修 PR #128，明天记得再跑一次单元测试。"
+  };
+  const guardInput = document.getElementById("guardInput");
+  function evalGuard() {
+    const txt = guardInput.value || "";
+    const secretRe = /(sk-[a-zA-Z0-9_-]{16,}|ghp_[a-zA-Z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|Bearer\s+[a-zA-Z0-9._-]{20,})/i;
+    const lineFactRe = /(第\s*\d+\s*行|line\s*\d+|包含\s*\d+\s*个参数)/i;
+    const tempTodoRe = /(当前任务进度|正在修\s*PR|明天记得|临时待办)/i;
+    const box = document.getElementById("guardResult");
+
+    if (secretRe.test(txt)) {
+      box.className = "verdict-box deny";
+      box.innerHTML = `<strong>🚫 SecretGuard 强拦截（确定性拒写）</strong><div class="muted">命中凭据/密钥特征模式，已拒绝写入 <code>store/memory</code>，避免敏感信息落盘或进入 Git。</div>`;
+    } else if (lineFactRe.test(txt)) {
+      box.className = "verdict-box deny";
+      box.innerHTML = `<strong>⚠️ 内容准入提示：疑似易过期的纯代码位置事实</strong><div class="muted">行号与参数列表随时会随代码重构失效，应由新会话 <code>read_file/grep</code> 现读，不应写入长期记忆。</div>`;
+    } else if (tempTodoRe.test(txt)) {
+      box.className = "verdict-box deny";
+      box.innerHTML = `<strong>⚠️ 内容准入提示：疑似一次性临时任务状态</strong><div class="muted">临时进度属于会话/看板状态，不属于跨会话长期记忆。</div>`;
+    } else if (txt.trim().length < 10) {
+      box.className = "verdict-box";
+      box.innerHTML = `<span class="muted">请输入待校验的候选记忆文本。</span>`;
+    } else {
+      box.className = "verdict-box allow";
+      box.innerHTML = `<strong>✅ 通过 SecretGuard 与内容边界校验</strong><div class="muted">符合高价值长期记忆标准（包含决策/理由/绝对日期且无凭据泄漏），允许追加写入 <code>memory.jsonl</code>。</div>`;
+    }
+  }
+  document.querySelectorAll("[data-sample]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      guardInput.value = samples[btn.dataset.sample];
+      evalGuard();
+    });
+  });
+  guardInput.addEventListener("input", evalGuard);
+  evalGuard();
+</script>
+</body>
+</html>
