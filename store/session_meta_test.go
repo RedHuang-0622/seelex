@@ -255,3 +255,48 @@ func TestSessionMetaStorePermissionProfileReadsLegacyTier(t *testing.T) {
 		t.Fatalf("写入仍产生 legacy permission_tier：%s", string(raw))
 	}
 }
+
+func TestSessionMetaStoreMigrateSession(t *testing.T) {
+	router := newTestRouter(t)
+	meta := NewSessionMetaStore(router)
+
+	if _, err := meta.Set("", "sess-m1", SessionDisplayMeta{Pinned: true, Alias: "draft-name", SortOrder: 3}); err != nil {
+		t.Fatalf("set source display: %v", err)
+	}
+	if _, err := meta.SetPermissionProfile("", "sess-m1", "plan"); err != nil {
+		t.Fatalf("set source profile: %v", err)
+	}
+	if _, err := meta.SetPermissionAllowDesktop("project-bound", "sess-m1", true); err != nil {
+		t.Fatalf("set target desktop: %v", err)
+	}
+	if _, err := meta.Set("project-bound", "sess-m1", SessionDisplayMeta{Alias: "bound-name"}); err != nil {
+		t.Fatalf("set target alias: %v", err)
+	}
+
+	migrated, err := meta.MigrateSession("", "project-bound", "sess-m1")
+	if err != nil || !migrated {
+		t.Fatalf("MigrateSession = (%v, %v), want (true, nil)", migrated, err)
+	}
+
+	bound, err := meta.Meta("project-bound")
+	if err != nil {
+		t.Fatalf("Meta(project-bound): %v", err)
+	}
+	got := bound["sess-m1"]
+	if !got.Pinned || got.Alias != "bound-name" || got.SortOrder != 3 || got.PermissionProfile != "plan" || !got.PermissionAllowDesktop {
+		t.Fatalf("merged target meta = %+v", got)
+	}
+
+	unbound, err := meta.Meta("")
+	if err != nil {
+		t.Fatalf("Meta(\"\"): %v", err)
+	}
+	if _, exists := unbound["sess-m1"]; exists {
+		t.Fatalf("source entry should be removed after migration, got %+v", unbound["sess-m1"])
+	}
+
+	migrated2, err := meta.MigrateSession("", "project-bound", "sess-m1")
+	if err != nil || migrated2 {
+		t.Fatalf("2nd MigrateSession = (%v, %v), want (false, nil)", migrated2, err)
+	}
+}

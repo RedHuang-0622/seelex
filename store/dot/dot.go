@@ -1,9 +1,9 @@
 // Package dot owns the persisted Dot registry: identity bindings between a
 // resident master session, its identity plugin and its IM channel. It is the
-// single writer of the `<dataRoot>/dot` subtree.
+// single writer of `<dataRoot>/dots/<dot_id>/dot.json` and `<dataRoot>/dots/_audit/dot-events.jsonl`.
 //
-// dot.go —— Dot 绑定注册表（`<数据根>/dot/dots.json`）与审计流水
-// （`<数据根>/dot/dot-events.jsonl`）的落盘 owner。
+// dot.go —— Dot 注册表（`<数据根>/dots/<dot_id>/dot.json`）与审计流水
+// （`<数据根>/dots/_audit/dot-events.jsonl`）的落盘 owner；旧 `<数据根>/dot/` 仅保留只读导入。
 //
 // 领域归属证据（plan.md §1 / N5 拍板：独立小包）：
 //
@@ -39,10 +39,11 @@ import (
 // （不静默降级），读侧照旧；旧文件必须可读。
 const SchemaVersion = 1
 
-// RegistryDir / RegistryFile / EventsFile 是物理位置的唯一定义。
+// RegistryDir / RegistryFile / AuditDir / EventsFile 是物理位置的唯一定义。
 const (
 	RegistryDir  = "dot"
 	RegistryFile = "dots.json"
+	AuditDir     = "_audit"
 	EventsFile   = "dot-events.jsonl"
 )
 
@@ -118,14 +119,19 @@ func New() *Store {
 	return &Store{}
 }
 
-// RegistryPath 返回注册表物理路径（dir = 数据根）。
+// RegistryPath 返回旧注册表物理路径（仅用于只读导入兼容）。
 func RegistryPath(dataRoot string) string {
 	return filepath.Join(dataRoot, RegistryDir, RegistryFile)
 }
 
-// EventsPath 返回审计流水物理路径。
-func EventsPath(dataRoot string) string {
+// LegacyEventsPath 返回旧审计流水物理路径（仅用于只读导入兼容）。
+func LegacyEventsPath(dataRoot string) string {
 	return filepath.Join(dataRoot, RegistryDir, EventsFile)
+}
+
+// EventsPath 返回审计流水物理路径（`<数据根>/dots/_audit/dot-events.jsonl`）。
+func EventsPath(dataRoot string) string {
+	return filepath.Join(dataRoot, storeroot.DotsDirName, AuditDir, EventsFile)
 }
 
 // NewID 生成一个 Dot 身份（写侧盖章；调用方不得自带 ID）。
@@ -229,47 +235,40 @@ func normalizeDot(item Dot) (Dot, error) {
 	return item, nil
 }
 
-// Read 读注册表。文件不存在返回 Configured=false 的空注册表（未配置不是错误）；
-// 文件损坏显式报错，不返回半份配置。
+// Read 从 `<数据根>/dots/*/dot.json` 聚合全部 Dot。目录或文件不存在返回
+// Configured=false 的空注册表（未配置不是错误）；单个 dot.json 损坏显式报错。
 func (s *Store) Read(dataRoot string) (Registry, error) {
-	data, err := os.ReadFile(RegistryPath(dataRoot))
+	dotsRoot := filepath.Join(dataRoot, storeroot.DotsDirName)
+	entries, err := os.ReadDir(dotsRoot)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return Registry{SchemaVersion: SchemaVersion}, nil
 	case err != nil:
 		return Registry{}, err
 	}
-	var registry Registry
-	if err := json.Unmarshal(data, &registry); err != nil {
-		return Registry{}, errors.New("store/dot: decode dot registry")
+	dots := make([]Dot, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == AuditDir {
+			continue
+		}
+		rec, ok, err := s.ReadDotRecord(dataRoot, entry.Name())
+		if err != nil {
+			return Registry{}, err
+		}
+		if !ok {
+			continue
+		}
+		dots = append(dots, rec.Dot)
 	}
-	if registry.SchemaVersion == 0 {
-		registry.SchemaVersion = SchemaVersion
+	if len(dots) == 0 {
+		return Registry{SchemaVersion: SchemaVersion}, nil
 	}
-	registry.Configured = true
-	return registry, nil
-}
-
-// Write 整份原子替换注册表；替换成功即发布。校验失败零落盘
-// （先 Normalize 再碰磁盘，store/role 同纪律）。
-func (s *Store) Write(dataRoot string, registry Registry) error {
-	registry, err := Normalize(registry)
-	if err != nil {
-		return err
-	}
-	registry.UpdatedAt = time.Now().UTC()
-	data, err := json.MarshalIndent(registry, "", "  ")
-	if err != nil {
-		return err
-	}
-	path := RegistryPath(dataRoot)
-	lock := s.lock(path)
-	lock.Lock()
-	defer lock.Unlock()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	return storeroot.WriteAtomic(path, data, 0o600)
+	sort.SliceStable(dots, func(i, j int) bool { return dots[i].Name < dots[j].Name })
+	return Registry{
+		SchemaVersion: SchemaVersion,
+		Dots:          dots,
+		Configured:    true,
+	}, nil
 }
 
 // AppendEvent 追加一条审计事件（JSONL；崩溃残尾在读侧截断，写侧一次写一行）。

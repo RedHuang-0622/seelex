@@ -5282,7 +5282,7 @@ function renderInteraction(interaction) {
     return;
   }
   // 诊断日志（权限弹窗排查用；正常运行时无副作用）。
-  console.log("[interaction] opened:", interaction.id, interaction.tool_name || interaction.kind);
+  console.info("[interaction] opened:", interaction.id, interaction.tool_name || interaction.kind);
   elements["interaction-risk"].textContent = approvalRiskLabel(interaction.risk);
   elements["interaction-title"].textContent = interaction.title || "需要确认";
   elements["interaction-question"].textContent = interaction.question || interaction.tool_name || "是否继续？";

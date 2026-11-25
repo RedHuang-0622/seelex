@@ -95,6 +95,11 @@ type sessionActivator interface {
 	ActivateSession(sessionID string) error
 }
 
+// sessionMetaMigrator 是「会话绑定项目时把未关联 session-meta 迁往目标项目」的窄可选端口。
+type sessionMetaMigrator interface {
+	MigrateSessionMeta(sessionID, toWorkspaceID string) error
+}
+
 // Deps 是工作区用例的装配入参。
 //
 // 四组跨层依赖各用窄面：Store（工作区存储/绑定）、Sessions（会话存储写作用域）、
@@ -364,6 +369,9 @@ func (usecase *UseCase) bindInfo(info model.WorkspaceInfo) error {
 	}
 	if err := usecase.deps.Store.BindSession(currentSessionID, info.ID); err != nil {
 		return fmt.Errorf("bind workspace %s to session %s: %w", info.ID, currentSessionID, err)
+	}
+	if migrator, ok := usecase.deps.Sessions.(sessionMetaMigrator); ok {
+		_ = migrator.MigrateSessionMeta(currentSessionID, info.ID)
 	}
 	// framework DurableHistory 按会话 workspace 显式键落盘（R3 键漂移收敛）。
 	usecase.deps.Runtime.SetSessionWorkspace(currentSessionID, info.ID)

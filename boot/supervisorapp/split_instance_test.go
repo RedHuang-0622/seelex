@@ -1,6 +1,10 @@
 package supervisorapp
 
-import "testing"
+import (
+	"os"
+	"strings"
+	"testing"
+)
 
 func TestGUIInstanceIDIsScopedToStateDir(t *testing.T) {
 	first := guiInstanceID(`C:\smoke\a`)
@@ -13,5 +17,17 @@ func TestGUIInstanceIDIsScopedToStateDir(t *testing.T) {
 	}
 	if again := guiInstanceID(`C:\smoke\a`); again != first {
 		t.Fatalf("同一 state dir 的实例 ID 必须稳定：%q != %q", again, first)
+	}
+}
+
+// TestSplitServeDoesNotInvokeResolveStorePath 钉住 split 形态不得调用旧单进程
+// 时代的 ResolveStorePath（否则会在数据根下凭空造出 sessions/.lock 与 sessions_1）。
+func TestSplitServeDoesNotInvokeResolveStorePath(t *testing.T) {
+	raw, err := os.ReadFile("split.go")
+	if err != nil {
+		t.Fatalf("read split.go: %v", err)
+	}
+	if strings.Contains(string(raw), "ResolveStorePath(") {
+		t.Fatal("split.go 不得调用 ResolveStorePath：split 形态共享同一 sessions-json 数据根")
 	}
 }

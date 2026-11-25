@@ -37,20 +37,32 @@ type HostFactWriter interface {
 }
 
 type hostFactWriter struct {
-	store     *store.EventStore
-	projectID string
-	sessionID string
+	store          *store.EventStore
+	resolveProject func() string
+	sessionID      string
 }
 
 // NewHostFactWriter returns one writer per sessiond process so its sequence
 // cache remains stable across approval, job, and workspace audit writes.
+// Project scope is resolved dynamically on each Append because a sessiond
+// process may start unbound ("") and bind a project workspace afterwards;
+// freezing projectID at construction splits framework-events.json into the
+// empty-project hash directory (project-e3b0c44298fc1c14).
 func (assembly *SessionAssembly) NewHostFactWriter(sessionID string) HostFactWriter {
 	if assembly == nil || assembly.Store == nil || assembly.Store.Router == nil {
 		return nil
 	}
 	return &hostFactWriter{
-		store:     store.NewEventStore(assembly.Store.Router),
-		projectID: sessionProjectID(assembly),
+		store: store.NewEventStore(assembly.Store.Router),
+		resolveProject: func() string {
+			if id := strings.TrimSpace(sessionProjectID(assembly)); id != "" {
+				return id
+			}
+			if assembly.Store != nil && assembly.Store.Router != nil {
+				return strings.TrimSpace(assembly.Store.Router.Workspace())
+			}
+			return ""
+		},
 		sessionID: sessionID,
 	}
 }
@@ -59,8 +71,12 @@ func (writer *hostFactWriter) Append(event contracthub.HostEvent) (uint64, error
 	if writer == nil || writer.store == nil {
 		return 0, fmt.Errorf("sessiond host fact writer is not assembled")
 	}
+	projectID := ""
+	if writer.resolveProject != nil {
+		projectID = writer.resolveProject()
+	}
 	return writer.store.AppendHostFactWorkspace(
-		context.Background(), writer.projectID, writer.sessionID,
+		context.Background(), projectID, writer.sessionID,
 		store.HostFact{Kind: event.Kind, At: event.At, Payload: event.Payload},
 	)
 }

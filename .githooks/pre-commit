@@ -62,6 +62,25 @@ if [[ -n "$go_files" ]]; then
   fi
 fi
 
+# 2.5) 暂存区里的前端源码（gui/frontend/dist/*.{js,mjs,css,html}，排除 vendor）必须通过前端 lint
+fe_files=$(printf '%s\n' "$staged" | grep -E '^gui/frontend/dist/[^/]+\.(js|mjs|css|html)$' || true)
+if [[ -n "$fe_files" && -f "scripts/check_frontend_lint.mjs" ]]; then
+  node_bin="$(resolve_tool "${SEELEX_NODE:-}" node)"
+  if [[ -z "$node_bin" ]]; then
+    echo "[pre-commit] ⚠ PATH 中找不到 node：**本次未执行前端 lint 检查**" >&2
+  else
+    fe_args=()
+    while IFS= read -r f; do
+      [[ -f "$f" ]] && fe_args+=("$f")
+    done <<< "$fe_files"
+    if [[ ${#fe_args[@]} -gt 0 ]]; then
+      if ! "$node_bin" scripts/check_frontend_lint.mjs "${fe_args[@]}"; then
+        fail=1
+      fi
+    fi
+  fi
+fi
+
 # 3) 不许暂存"临时工作区"与真实配置
 forbidden=$(printf '%s\n' "$staged" | grep -E '^(tmp/|_tmp/|_scratch/|_logs/|dist/)' || true)
 if [[ -n "$forbidden" ]]; then

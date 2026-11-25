@@ -55,8 +55,11 @@ func SplitServe(ctx context.Context, flags *startup.Flags, version string, out i
 	if err := entry.PreflightSplitFrontend(frontend); err != nil {
 		return err
 	}
+	// split 形态由 hub（hub.lock）和 GUI（guiInstanceID）持有单实例锁，所有会话共用
+	// 同一份 sessions-json 数据根；不得调用单进程时代的多实例递增锁 ResolveStorePath，
+	// 否则会在数据根下凭空制造 sessions/.lock 及 sessions_1 / sessions_2 幽灵目录。
 	opts := SplitOptions{
-		StorePath:    startup.ResolveStorePath(flags.StorePath),
+		StorePath:    strings.TrimSpace(flags.StorePath),
 		Version:      version,
 		StartHidden:  flags.Tray,
 		IMConfigPath: flags.IMConfigPath,

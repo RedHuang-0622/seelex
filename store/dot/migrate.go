@@ -90,10 +90,45 @@ func (s *Store) WriteDotRecord(dataRoot string, rec DotRecord) error {
 	return storeroot.WriteAtomic(path, payload, 0o600)
 }
 
-// MigrateLegacyRegistry 把旧 `<数据根>/dot/dots.json`（只读）导入到 `dots/<id>/dot.json`；
+// DeleteDotRecord 删除 `<数据根>/dots/<dot_id>/dot.json`（保留对话/记忆/指针目录不误删）。
+func (s *Store) DeleteDotRecord(dataRoot, dotID string) error {
+	path := DotIdentityPath(dataRoot, dotID)
+	mu := s.lock(path)
+	mu.Lock()
+	defer mu.Unlock()
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ReadLegacyRegistry 只读读取旧 `<数据根>/dot/dots.json`（仅用于启动迁移兜底）。
+func (s *Store) ReadLegacyRegistry(dataRoot string) (Registry, error) {
+	data, err := os.ReadFile(RegistryPath(dataRoot))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return Registry{SchemaVersion: SchemaVersion}, nil
+	case err != nil:
+		return Registry{}, err
+	}
+	var registry Registry
+	if err := json.Unmarshal(data, &registry); err != nil {
+		return Registry{}, errors.New("store/dot: decode legacy dot registry")
+	}
+	if registry.SchemaVersion == 0 {
+		registry.SchemaVersion = SchemaVersion
+	}
+	registry.Configured = true
+	return registry, nil
+}
+
+// MigrateLegacyRegistry 把旧 `<数据根>/dot/dots.json`（只读）导入到 `dots/<id>/dot.json`，
+// 并在目标审计流水不存在时一次性导入旧 `dot/dot-events.jsonl` 到 `dots/_audit/dot-events.jsonl`；
 // 已有 `dots/<id>/dot.json` 时跳过（幂等），绝不删除或改写旧注册表。
 func (s *Store) MigrateLegacyRegistry(dataRoot string) (int, error) {
-	reg, err := s.Read(dataRoot)
+	s.migrateLegacyEvents(dataRoot)
+
+	reg, err := s.ReadLegacyRegistry(dataRoot)
 	if err != nil {
 		return 0, err
 	}
@@ -117,4 +152,25 @@ func (s *Store) MigrateLegacyRegistry(dataRoot string) (int, error) {
 		migrated++
 	}
 	return migrated, nil
+}
+
+func (s *Store) migrateLegacyEvents(dataRoot string) {
+	target := EventsPath(dataRoot)
+	if _, err := os.Stat(target); err == nil {
+		return
+	}
+	data, err := os.ReadFile(LegacyEventsPath(dataRoot))
+	if err != nil || len(data) == 0 {
+		return
+	}
+	mu := s.lock(target)
+	mu.Lock()
+	defer mu.Unlock()
+	if _, err := os.Stat(target); err == nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return
+	}
+	_ = storeroot.WriteAtomic(target, data, 0o600)
 }

@@ -45,13 +45,37 @@ type SessionPort struct {
 	RoleSessions    *store.RoleSessionAdapter
 }
 
+// resolveMetaProjectForWrite 解析 session-meta.json 的写入项目作用域：
+// 当会话已绑定工作区时，优先按 workspaces.SessionWorkspace(sessionID) 写入真实
+// project-<hash>/session-meta.json，避免因为新项目目录尚未落盘而继续写进空项目 ""。
+func (port SessionPort) resolveMetaProjectForWrite(sessionID string) string {
+	if port.workspaceResolver != nil {
+		if bound := strings.TrimSpace(port.workspaceResolver(sessionID)); bound != "" {
+			return bound
+		}
+	}
+	return port.granular().ResolveProjectForSession(sessionID)
+}
+
+// MigrateSessionMeta 把会话从空项目 "" 中的 session-meta.json 条目迁往绑定项目。
+func (port SessionPort) MigrateSessionMeta(sessionID, toWorkspaceID string) error {
+	if port.Meta == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(toWorkspaceID) == "" {
+		return nil
+	}
+	_, err := port.Meta.MigrateSession("", strings.TrimSpace(toWorkspaceID), strings.TrimSpace(sessionID))
+	return err
+}
+
 // SetSessionMeta 实现 session.SessionMetaPort：写单个会话的展示元数据到其归属
 // 项目 blob（零值语义即清除条目）。
 func (port SessionPort) SetSessionMeta(sessionID string, meta model.SessionMeta) error {
 	if port.Meta == nil {
 		return errors.New("session meta storage is not assembled")
 	}
-	projectID := port.granular().ResolveProjectForSession(sessionID)
+	projectID := port.resolveMetaProjectForWrite(sessionID)
+	if projectID != "" {
+		_, _ = port.Meta.MigrateSession("", projectID, sessionID)
+	}
 	_, err := port.Meta.Set(projectID, sessionID, adaptSessionMetaToStore(meta))
 	return err
 }
@@ -61,12 +85,22 @@ func (port SessionPort) SessionMeta(sessionID string) (model.SessionMeta, error)
 	if port.Meta == nil {
 		return model.SessionMeta{}, errors.New("session meta storage is not assembled")
 	}
-	projectID := port.granular().ResolveProjectForSession(sessionID)
+	projectID := port.resolveMetaProjectForWrite(sessionID)
 	metas, err := port.Meta.Meta(projectID)
 	if err != nil {
 		return model.SessionMeta{}, err
 	}
-	return adaptSessionMetaFromStore(metas[sessionID]), nil
+	if entry, ok := metas[sessionID]; ok {
+		return adaptSessionMetaFromStore(entry), nil
+	}
+	if projectID != "" {
+		if legacy, legacyErr := port.Meta.Meta(""); legacyErr == nil {
+			if entry, ok := legacy[sessionID]; ok {
+				return adaptSessionMetaFromStore(entry), nil
+			}
+		}
+	}
+	return model.SessionMeta{}, nil
 }
 
 // SessionPermissionProfile 实现 session.SessionSettingPort：读单会话的权限模式设置
@@ -75,8 +109,12 @@ func (port SessionPort) SessionPermissionProfile(sessionID string) (string, erro
 	if port.Meta == nil {
 		return "", errors.New("session meta storage is not assembled")
 	}
-	projectID := port.granular().ResolveProjectForSession(sessionID)
-	return port.Meta.PermissionProfile(projectID, sessionID)
+	projectID := port.resolveMetaProjectForWrite(sessionID)
+	val, err := port.Meta.PermissionProfile(projectID, sessionID)
+	if err != nil || val != "" || projectID == "" {
+		return val, err
+	}
+	return port.Meta.PermissionProfile("", sessionID)
 }
 
 // SetSessionPermissionProfile 实现 session.SessionSettingPort：写单会话的权限模式设置
@@ -85,7 +123,10 @@ func (port SessionPort) SetSessionPermissionProfile(sessionID, profile string) e
 	if port.Meta == nil {
 		return errors.New("session meta storage is not assembled")
 	}
-	projectID := port.granular().ResolveProjectForSession(sessionID)
+	projectID := port.resolveMetaProjectForWrite(sessionID)
+	if projectID != "" {
+		_, _ = port.Meta.MigrateSession("", projectID, sessionID)
+	}
 	_, err := port.Meta.SetPermissionProfile(projectID, sessionID, profile)
 	return err
 }
@@ -96,8 +137,12 @@ func (port SessionPort) SessionPermissionAllowDesktop(sessionID string) (bool, e
 	if port.Meta == nil {
 		return false, errors.New("session meta storage is not assembled")
 	}
-	projectID := port.granular().ResolveProjectForSession(sessionID)
-	return port.Meta.PermissionAllowDesktop(projectID, sessionID)
+	projectID := port.resolveMetaProjectForWrite(sessionID)
+	val, err := port.Meta.PermissionAllowDesktop(projectID, sessionID)
+	if err != nil || val || projectID == "" {
+		return val, err
+	}
+	return port.Meta.PermissionAllowDesktop("", sessionID)
 }
 
 // SetSessionPermissionAllowDesktop 实现 session.SessionSettingPort：写单会话的
@@ -106,7 +151,10 @@ func (port SessionPort) SetSessionPermissionAllowDesktop(sessionID string, allow
 	if port.Meta == nil {
 		return errors.New("session meta storage is not assembled")
 	}
-	projectID := port.granular().ResolveProjectForSession(sessionID)
+	projectID := port.resolveMetaProjectForWrite(sessionID)
+	if projectID != "" {
+		_, _ = port.Meta.MigrateSession("", projectID, sessionID)
+	}
 	_, err := port.Meta.SetPermissionAllowDesktop(projectID, sessionID, allow)
 	return err
 }

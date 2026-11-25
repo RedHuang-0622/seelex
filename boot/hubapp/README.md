@@ -14,9 +14,12 @@ owner、观察者、debug 面、hub-owned tray 和关闭顺序。托盘只管理
 ## 文件结构与核心实现
 
 - `hub.go`：HubApp 生命周期。
-- `hub_dots.go`：Dot 注册表装配（v26）：`apphub.DotRegistry` 端口的真实现，
-  落 `<数据根>/dot/`（store/dot）；业务判据（渠道防串线 / master 唯一 / N4 上限）
-  在端口实现里，hub 处理器只翻译协议与会话活性。
+- `hub_dots.go`：Dot 注册表装配（v26/M2）：`apphub.DotRegistry` 端口的真实现，
+  落 `<数据根>/dots/<dot_id>/dot.json` 与 `dots/_audit/dot-events.jsonl`（store/dot）；
+  业务判据（渠道防串线 / master 唯一 / N4 上限）在端口实现里，hub 处理器只翻译协议与会话活性。
+- `hub_legacy_project_migrate.go`：M1 空项目（`project-e3b0c44298fc1c14`）存量
+  `framework-events.json`（按 seq 去重合并 + `.migrated` 标记）与 `session-meta.json`
+  （`.bak` 备份 + 迁入绑定项目）的幂等启动归并器。
 - `hub_launch.go`（v26 增量）：`SessiondLauncher` 按 master 会话反查 Dot 注册表
   生成 master spec（`<数据根>/dot/specs/<sessionID>.json`，0600，宿主读完即删）——
   身份包缺失时 Launch 显式失败（不静默起一个没有人格的 master）。

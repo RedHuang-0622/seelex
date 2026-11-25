@@ -165,6 +165,75 @@ func (store *SessionMetaStore) SetPermissionAllowDesktop(projectID, sessionID st
 	return entry, nil
 }
 
+// MigrateSession 把单个会话在 fromProjectID（通常是未关联 ""）中的展示元数据与
+// 会话级设置迁移到 toProjectID，并从 fromProjectID 移除该条目（先写目标再删源，
+// 写目标失败时不删源；目标已有非零字段时不覆盖）。返回是否发生实际迁移。
+func (store *SessionMetaStore) MigrateSession(fromProjectID, toProjectID, sessionID string) (bool, error) {
+	if store == nil || store.router == nil || sessionID == "" || fromProjectID == toProjectID {
+		return false, nil
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+
+	fromMap, err := store.load(fromProjectID)
+	if err != nil {
+		return false, err
+	}
+	entry, ok := fromMap[sessionID]
+	if !ok || entry.Empty() {
+		return false, nil
+	}
+
+	toMap, err := store.load(toProjectID)
+	if err != nil {
+		return false, err
+	}
+	merged := mergeSessionDisplayMeta(toMap[sessionID], entry)
+	if !merged.Empty() {
+		toMap[sessionID] = merged
+		toPayload, err := json.Marshal(toMap)
+		if err != nil {
+			return false, err
+		}
+		if err := store.router.SaveSessionDisplayMetaWorkspace(toProjectID, toPayload); err != nil {
+			return false, err
+		}
+	}
+
+	delete(fromMap, sessionID)
+	fromPayload, err := json.Marshal(fromMap)
+	if err != nil {
+		return false, err
+	}
+	if err := store.router.SaveSessionDisplayMetaWorkspace(fromProjectID, fromPayload); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func mergeSessionDisplayMeta(target, source SessionDisplayMeta) SessionDisplayMeta {
+	if !target.Pinned && source.Pinned {
+		target.Pinned = true
+	}
+	if target.Alias == "" && source.Alias != "" {
+		target.Alias = source.Alias
+	}
+	if target.SortOrder == 0 && source.SortOrder != 0 {
+		target.SortOrder = source.SortOrder
+	}
+	if target.PermissionProfile == "" && source.PermissionProfile != "" {
+		target.PermissionProfile = source.PermissionProfile
+		target.PermissionTier = ""
+	}
+	if !target.PermissionAllowDesktop && source.PermissionAllowDesktop {
+		target.PermissionAllowDesktop = true
+	}
+	if target.PermissionProfile == "" && target.PermissionTier == "" && source.PermissionTier != "" {
+		target.PermissionTier = source.PermissionTier
+	}
+	return target
+}
+
 // PermissionProfile 读取单个会话的权限模式（空 = 从未选择，运行时回退进程默认）。
 //
 // 读时兼容：会话里只有旧 `permission_tier` 时原样返回旧值，由消费方

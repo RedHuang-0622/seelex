@@ -34,7 +34,7 @@ func MigrateLegacyDots(ctx context.Context, dataRoot string) (LegacyMigrationRep
 		return LegacyMigrationReport{}, nil
 	}
 	dotStore := storedot.New()
-	reg, err := dotStore.Read(dataRoot)
+	reg, err := dotStore.ReadLegacyRegistry(dataRoot)
 	if err != nil {
 		return LegacyMigrationReport{}, err
 	}

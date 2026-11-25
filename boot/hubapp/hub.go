@@ -344,6 +344,10 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		if _, migrateErr := MigrateLegacyDots(context.Background(), dataRoot); migrateErr != nil && opts.Out != nil {
 			fmt.Fprintf(opts.Out, "hub: legacy dot migration warning: %v\n", migrateErr)
 		}
+		// M1：空项目（project-e3b0c44298fc1c14）存量 framework-events.json 与 session-meta.json 幂等归并。
+		if _, migrateErr := MigrateLegacyEmptyProjectData(context.Background(), dataRoot); migrateErr != nil && opts.Out != nil {
+			fmt.Fprintf(opts.Out, "hub: legacy empty-project migration warning: %v\n", migrateErr)
+		}
 	}
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:                     hubUPID,

@@ -3,8 +3,8 @@
 ## 生态位
 
 `store/dot` 持久化 Dot 聚合：一个常驻 master 会话 + 一个身份包（plugin）+ 一个
-IM 渠道绑定的三元关系（plan.md §1）。物理位置 `<数据根>/dot/`（`dots.json` 注册表
-+ `dot-events.jsonl` 审计流水）。
+IM 渠道绑定的三元关系（plan.md §1）。物理位置 `<数据根>/dots/<dot_id>/dot.json`
+与 `<数据根>/dots/_audit/dot-events.jsonl`（旧 `<数据根>/dot/` 仅保留只读导入兼容）。
 
 主要调用方：`boot/hubapp`（板侧 `apphub.DotRegistry` 端口的真实现——dot.list/dot.edit
 的持久化后端；master 唤醒时按会话反查身份）。它**不是**会话作用域模块：Dot 是
@@ -28,13 +28,13 @@ IM 渠道绑定的三元关系（plan.md §1）。物理位置 `<数据根>/dot/
 
 | 文件 | 职责 |
 |---|---|
-| `dot.go` | Dot 聚合 / Registry / Event / Store（Read/Write/AppendEvent/ReadEvents） |
-| `dot_test.go` | 往返、不变式、残尾、排序稳定、计数判据 |
+| `dot.go` | Dot 聚合 / Registry / Event / Store（Read 聚合 `dots/*/dot.json`、AppendEvent/ReadEvents 读写 `dots/_audit/dot-events.jsonl`） |
+| `dot_test.go` | 往返、不变式、残尾、计数判据、以及旧 `dot/` 零写路径退场门禁 `TestNoWritePathToLegacyDotDir` |
 | `pointer.go` | Pointer 聚合 / 封闭状态与 grants 词表 / `AuthorizePointerOp` 唯一管辖权判定链 / `JurisdictionError` |
 | `pointer_store.go` | `PointerStore`：`dots/<owner>/dots_pointer.jsonl` 追加 + `dots_pointer_owner.json` 原子 KV（`Register`/`FindBySession`/`ListForDot`/`Share`/`Revoke`/`End`/`MarkSessionGone`/`OrphanByOwner`/`RebuildOwnerKV`/`ReadOwnerKV`） |
 | `pointer_io.go` | JSONL 解码（残尾容忍）、owner KV 编码与确定性排序辅助 |
 | `pointer_test.go` | D5 墓碑、100 并发单活指针、12 格矩阵、grants 禁删、断电残尾与 KV 重建 |
-| `migrate.go` | T5 旧 `dot/dots.json`（只读）幂等导入 `dots/<id>/dot.json`（`DotRecord`/`LegacyImportMark`/`ReadDotRecord`/`WriteDotRecord`/`MigrateLegacyRegistry`） |
+| `migrate.go` | T5/M2 旧 `dot/dots.json`（只读）幂等导入 `dots/<id>/dot.json`（`DotRecord`/`LegacyImportMark`/`ReadDotRecord`/`WriteDotRecord`/`DeleteDotRecord`/`ReadLegacyRegistry`/`MigrateLegacyRegistry`） |
 
 ## 核心实现
 

@@ -26,18 +26,20 @@ func TestWriteReadRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	store := New()
 	now := time.Now().UTC().Truncate(time.Second)
-	registry := Registry{
-		SchemaVersion: SchemaVersion,
-		Dots: []Dot{
-			{ID: "dot-1", Name: "atlas", PluginName: "atlas", ProjectID: "p-1",
-				ChannelRef:      &Ref{Platform: "telegram", ChatID: "42", Title: "值班群"},
-				MasterSessionID: "s-master", Status: StatusBound,
-				CreatedAt: now, UpdatedAt: now},
-			{ID: "dot-2", Name: "scout", Status: StatusUnbound, CreatedAt: now},
-		},
+	dots := []Dot{
+		{ID: "dot-1", Name: "atlas", PluginName: "atlas", ProjectID: "p-1",
+			ChannelRef:      &Ref{Platform: "telegram", ChatID: "42", Title: "值班群"},
+			MasterSessionID: "s-master", Status: StatusBound,
+			CreatedAt: now, UpdatedAt: now},
+		{ID: "dot-2", Name: "scout", Status: StatusUnbound, CreatedAt: now},
 	}
-	if err := store.Write(root, registry); err != nil {
-		t.Fatalf("写注册表失败：%v", err)
+	for _, d := range dots {
+		if err := store.WriteDotRecord(root, DotRecord{SchemaVersion: SchemaVersion, Dot: d, UpdatedAt: now}); err != nil {
+			t.Fatalf("写 dot.json 失败：%v", err)
+		}
+	}
+	if _, err := os.Stat(RegistryPath(root)); !os.IsNotExist(err) {
+		t.Fatalf("写侧不得再创建旧 dot/dots.json（err=%v）", err)
 	}
 	back, err := store.Read(root)
 	if err != nil {
@@ -49,35 +51,20 @@ func TestWriteReadRoundTrip(t *testing.T) {
 	if len(back.Dots) != 2 {
 		t.Fatalf("行数不符：%+v", back.Dots)
 	}
-	// 按 Name 排序的字节稳定：atlas 在前。
+	// 按 Name 排序：atlas 在前。
 	if back.Dots[0].Name != "atlas" || back.Dots[0].MasterSessionID != "s-master" {
 		t.Fatalf("第一行不符：%+v", back.Dots[0])
 	}
 	if back.Dots[0].ChannelRef == nil || back.Dots[0].ChannelRef.Platform != "telegram" {
 		t.Fatalf("渠道绑定丢失：%+v", back.Dots[0])
 	}
-	// 重写同一份内容 → 行序与规整段字节稳定（排序 + 规整的稳定性判据；
-	// updated_at 每次 Write 都重盖——与 store/role 同纪律，不算漂移）。
-	first, _ := os.ReadFile(RegistryPath(root))
-	if err := store.Write(root, back); err != nil {
-		t.Fatalf("重写失败：%v", err)
+	if err := store.DeleteDotRecord(root, "dot-2"); err != nil {
+		t.Fatalf("DeleteDotRecord 失败：%v", err)
 	}
-	second, _ := os.ReadFile(RegistryPath(root))
-	for _, data := range [][]byte{first, second} {
-		atlas, scout := strings.Index(string(data), `"atlas"`), strings.Index(string(data), `"scout"`)
-		if atlas <= 0 || scout <= 0 || atlas > scout {
-			t.Fatalf("行序不稳定：atlas@%d scout@%d", atlas, scout)
-		}
+	afterDel, err := store.Read(root)
+	if err != nil || len(afterDel.Dots) != 1 || afterDel.Dots[0].ID != "dot-1" {
+		t.Fatalf("删除后结果不符：%+v err=%v", afterDel.Dots, err)
 	}
-	if prefixOf(first) != prefixOf(second) {
-		t.Fatalf("规整段漂移：\n%s\n%s", prefixOf(first), prefixOf(second))
-	}
-}
-
-// prefixOf 截取 dots 数组开头一段（不含 updated_at 的规整字段区）。
-func prefixOf(data []byte) string {
-	start := strings.Index(string(data), `"dots"`)
-	return string(data[start : start+200])
 }
 
 func TestNormalizeRejectsInvariantViolations(t *testing.T) {
@@ -163,8 +150,36 @@ func TestRegistryPathLayout(t *testing.T) {
 	if got, want := RegistryPath(root), filepath.Join(root, "dot", "dots.json"); got != want {
 		t.Fatalf("RegistryPath = %s，期望 %s", got, want)
 	}
-	if got := EventsPath(root); !strings.HasSuffix(got, filepath.Join("dot", "dot-events.jsonl")) {
-		t.Fatalf("EventsPath = %s", got)
+	if got, want := LegacyEventsPath(root), filepath.Join(root, "dot", "dot-events.jsonl"); got != want {
+		t.Fatalf("LegacyEventsPath = %s，期望 %s", got, want)
+	}
+	if got, want := EventsPath(root), filepath.Join(root, "dots", "_audit", "dot-events.jsonl"); got != want {
+		t.Fatalf("EventsPath = %s，期望 %s", got, want)
+	}
+}
+
+// TestNoWritePathToLegacyDotDir 退场门禁：锁定 store/dot 生产代码没有任何写路径指向旧 dot/ 目录。
+func TestNoWritePathToLegacyDotDir(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", name, err)
+		}
+		text := string(raw)
+		if strings.Contains(text, "func (s *Store) Write(") {
+			t.Fatalf("%s 仍保留已退役的 Store.Write 方法", name)
+		}
+		if strings.Contains(text, "WriteAtomic(RegistryPath") || strings.Contains(text, "WriteAtomic(LegacyEventsPath") {
+			t.Fatalf("%s 仍存在向旧 dot/ 目录的写路径", name)
+		}
 	}
 }
 

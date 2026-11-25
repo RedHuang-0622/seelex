@@ -2,6 +2,7 @@ package hubapp
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,7 +27,7 @@ func TestLegacyMasterImportedOnce(t *testing.T) {
 
 	// 1. 构造旧注册表 dot/dots.json（指向旧 master 会话）。
 	dotStore := storedot.New()
-	if err := dotStore.Write(dataRoot, storedot.Registry{
+	legacyRegBytes, err := json.MarshalIndent(storedot.Registry{
 		SchemaVersion: storedot.SchemaVersion,
 		Dots: []storedot.Dot{{
 			ID:              dotID,
@@ -38,7 +39,14 @@ func TestLegacyMasterImportedOnce(t *testing.T) {
 			CreatedAt:       time.Now().UTC(),
 			UpdatedAt:       time.Now().UTC(),
 		}},
-	}); err != nil {
+	}, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal legacy registry: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(storedot.RegistryPath(dataRoot)), 0o700); err != nil {
+		t.Fatalf("mkdir legacy dot dir: %v", err)
+	}
+	if err := os.WriteFile(storedot.RegistryPath(dataRoot), legacyRegBytes, 0o600); err != nil {
 		t.Fatalf("write legacy registry: %v", err)
 	}
 
