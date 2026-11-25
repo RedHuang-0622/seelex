@@ -67,8 +67,10 @@ func (service *Service) publishRuntimeProjections() {
 		service.Core.Snapshot.TotalMessages,
 	)
 	service.ViewMu.RUnlock()
-	service.Deps.Runtime.SetRuntimeVisibilityProjection(projection)
-	service.Deps.Runtime.SetParentEvidenceProjection(evidence)
+	if service.Deps.Runtime != nil {
+		service.Deps.Runtime.SetRuntimeVisibilityProjection(projection)
+		service.Deps.Runtime.SetParentEvidenceProjection(evidence)
+	}
 }
 
 func PublishInitialRuntimeProjections(service *Service) { service.publishRuntimeProjections() }

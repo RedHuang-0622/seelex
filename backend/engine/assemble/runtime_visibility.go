@@ -26,7 +26,28 @@ func (r *Runtime) SetRuntimeVisibilityProjection(projection RuntimeVisibilityPro
 		return
 	}
 	copy := projection
-	r.visibilityProjection.Store(&copy)
+	prev := r.visibilityProjection.Swap(&copy)
+	if projectionGoalActive(prev) != projectionGoalActive(&copy) {
+		r.contextEpochMu.Lock()
+		for sid := range r.frozenToolsBySID {
+			delete(r.frozenToolsBySID, sid)
+			if r.toolEpochBySID == nil {
+				r.toolEpochBySID = make(map[string]uint64)
+			}
+			r.toolEpochBySID[sid]++
+		}
+		r.contextEpochMu.Unlock()
+	}
+}
+
+func projectionGoalActive(p *RuntimeVisibilityProjection) bool {
+	if p == nil {
+		return false
+	}
+	if p.GoalSkillActive {
+		return true
+	}
+	return p.GoalGovernance != nil && p.GoalGovernance.Active
 }
 
 // SetParentEvidenceProjection turns the application projection into a

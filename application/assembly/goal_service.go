@@ -23,6 +23,7 @@ func (service *Service) refreshGoalRuntimeProjection(sessionID string) {
 	service.ViewMu.Lock()
 	service.components.view.ApplyRuntimeProjectionForLocked(sessionID, projection)
 	service.ViewMu.Unlock()
+	service.publishRuntimeProjections()
 }
 
 type goalGovernanceViewPort struct {
