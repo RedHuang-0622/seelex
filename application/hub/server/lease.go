@@ -257,7 +257,7 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	// 顺序不能反：撤销推送要基于"新租约已落盘"这个事实，而不是基于"我打算授予"。
 	revoked := s.bindHost(conn, lease, params.ProjectID, now)
 	s.pushLeaseRevoked(revoked, lease)
-	s.noteHostRegistered(ctx, lease)
+	s.noteHostRegistered(ctx, lease, parent != nil)
 	// 子进程：写权已经在它自己的会话名下（上面这一行就是全部，两套模型不存在），
 	// 这里只是把**归属**登记到父会话——路由链（hostlink.go 的同一张路由表）
 	// 与索引投影（m0 §6.3）各写一格，二者都不参与"谁是写者"的判定。

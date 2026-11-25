@@ -31,9 +31,11 @@ import (
 
 // ScannedSession 是一个会话目录扫出来的一行事实。
 type ScannedSession struct {
-	SessionID string
-	Title     string
-	UpdatedAt time.Time
+	SessionID    string
+	Title        string
+	UpdatedAt    time.Time
+	IsSubsession bool
+	Ephemeral    bool
 	// LastSeq 是事件库里最大的已落盘 seq（0 = 该会话还没有事件）。
 	LastSeq uint64
 }
@@ -121,57 +123,76 @@ func (s *SessionScanner) ScanSessions(ctx context.Context) (SessionScan, error) 
 
 // scanSessionDir 读一个会话目录；返回 reason 非空即"这条目录不能用"（不影响其余）。
 func scanSessionDir(dir string) (ScannedSession, string) {
-	sessionID, guideUpdatedAt, reason := readSessionGuide(dir)
+	guide, reason := readSessionGuide(dir)
 	if reason != "" {
 		return ScannedSession{}, reason
 	}
 	title, updatedAt := readSessionTitle(dir)
 	if updatedAt.IsZero() {
-		updatedAt = guideUpdatedAt
+		updatedAt = guide.updatedAt
 	}
 	lastSeq, reason := readSessionLastSeq(dir)
 	if reason != "" {
 		return ScannedSession{}, reason
 	}
 	return ScannedSession{
-		SessionID: sessionID, Title: title, UpdatedAt: updatedAt, LastSeq: lastSeq,
+		SessionID:    guide.sessionID,
+		Title:        title,
+		UpdatedAt:    updatedAt,
+		IsSubsession: guide.subsession,
+		Ephemeral:    guide.ephemeral,
+		LastSeq:      lastSeq,
 	}, ""
+}
+
+type scannedGuideMeta struct {
+	sessionID  string
+	updatedAt  time.Time
+	subsession bool
+	ephemeral  bool
 }
 
 // readSessionGuide 从 metadata/guide.json 读会话身份（目录名只是 hash，不含身份）。
 //
 // 额外校验目录名 == "session-"+Hash(session_id)：目录被改名/错拷时，身份与
 // 落点就不一致了——这种目录宁可报坏，也不能拿它当另一个会话的落点。
-func readSessionGuide(dir string) (sessionID string, updatedAt time.Time, reason string) {
+func readSessionGuide(dir string) (scannedGuideMeta, string) {
 	path := filepath.Join(dir, "metadata", "guide.json")
 	data, err := storeroot.ReadSharedFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", time.Time{}, "缺少 metadata/guide.json（无法从内容确定会话身份）"
+		return scannedGuideMeta{}, "缺少 metadata/guide.json（无法从内容确定会话身份）"
 	}
 	if err != nil {
-		return "", time.Time{}, fmt.Sprintf("读 metadata/guide.json 失败：%v", err)
+		return scannedGuideMeta{}, fmt.Sprintf("读 metadata/guide.json 失败：%v", err)
 	}
 	var guide struct {
-		SessionID string    `json:"session_id"`
-		CreatedAt time.Time `json:"created_at"`
-		UpdatedAt time.Time `json:"updated_at"`
+		SessionID  string    `json:"session_id"`
+		Subsession bool      `json:"subsession,omitempty"`
+		Ephemeral  bool      `json:"ephemeral,omitempty"`
+		CreatedAt  time.Time `json:"created_at"`
+		UpdatedAt  time.Time `json:"updated_at"`
 	}
 	if err := json.Unmarshal(data, &guide); err != nil {
-		return "", time.Time{}, fmt.Sprintf("metadata/guide.json 不是合法 JSON：%v", err)
+		return scannedGuideMeta{}, fmt.Sprintf("metadata/guide.json 不是合法 JSON：%v", err)
 	}
 	if strings.TrimSpace(guide.SessionID) == "" {
-		return "", time.Time{}, "metadata/guide.json 里 session_id 为空（无法确定会话身份）"
+		return scannedGuideMeta{}, "metadata/guide.json 里 session_id 为空（无法确定会话身份）"
 	}
 	if want := "session-" + storeroot.Hash(guide.SessionID); want != filepath.Base(dir) {
-		return "", time.Time{}, fmt.Sprintf(
+		return scannedGuideMeta{}, fmt.Sprintf(
 			"目录名与内容不一致：guide.session_id=%q 应对应 %q，实际目录 %q",
 			guide.SessionID, want, filepath.Base(dir))
 	}
-	updatedAt = guide.UpdatedAt
+	updatedAt := guide.UpdatedAt
 	if updatedAt.IsZero() {
 		updatedAt = guide.CreatedAt
 	}
-	return guide.SessionID, updatedAt.UTC(), ""
+	return scannedGuideMeta{
+		sessionID:  guide.SessionID,
+		updatedAt:  updatedAt.UTC(),
+		subsession: guide.Subsession,
+		ephemeral:  guide.Ephemeral,
+	}, ""
 }
 
 // readSessionTitle 读目录枚举面（metadata/message.json 的 head.Meta）。

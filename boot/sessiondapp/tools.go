@@ -1066,6 +1066,7 @@ func RegisterGoalTools(runtime *assemble.Runtime, handlers goalToolHandlers) {
 			"action": map[string]interface{}{"type": "string", "enum": []string{"finish", "abort"}, "description": "finish = 目标达成收口（缺省），abort = 放弃/终止"},
 			"reason": map[string]interface{}{"type": "string", "description": "收口理由（可选，进审计）"},
 			"result": map[string]interface{}{"type": "string", "description": "最终结果/证据（可选，进审计）"},
+			"force":  map[string]interface{}{"type": "boolean", "description": "存在未终态在飞 subagent 派发时传 true 强制收口并留痕（缺省 false）"},
 		},
 	}
 	runtime.RegisterTool(

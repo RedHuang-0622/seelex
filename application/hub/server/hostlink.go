@@ -498,7 +498,7 @@ var ErrJournalNotAssembled = errors.New("hub/server: 事件库未装配")
 // 索引是派生读数，写失败只记日志、不影响 register：真写权已经在 store 里授予，
 // 因为索引写不进去就把 register 报错，等于让宿主以为自己没拿到写权。
 // State 只在原来不是 active 时上抬，Title 等人工字段一律保留（不覆盖）。
-func (s *Server) noteHostRegistered(ctx context.Context, lease contracthub.Lease) {
+func (s *Server) noteHostRegistered(ctx context.Context, lease contracthub.Lease, isSubsession bool) {
 	if s.opts.Index == nil {
 		return
 	}
@@ -509,6 +509,9 @@ func (s *Server) noteHostRegistered(ctx context.Context, lease contracthub.Lease
 	}
 	entry.State = contracthub.SessionStateActive
 	entry.UPID = lease.UPID
+	if isSubsession {
+		entry.IsSubsession = true
+	}
 	entry.UpdatedAt = now
 	entry.LastActiveAt = now
 	if err := s.opts.Index.Put(ctx, entry); err != nil {

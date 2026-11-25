@@ -279,6 +279,7 @@ type SessionEntry struct {
 	PinReasons      []PinReason         `json:"pin_reasons,omitempty"`
 	SubsessionCount int                 `json:"subsession_count"`
 	Subsessions     []SubsessionSummary `json:"subsessions,omitempty"`
+	IsSubsession    bool                `json:"is_subsession,omitempty"`
 }
 
 // Validate 校验索引行的形状：会话 ID 必须与 UPID 同源，状态必须在词表内，

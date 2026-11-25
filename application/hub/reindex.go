@@ -29,9 +29,11 @@ import (
 
 // StoreSession 是从 store 数据根扫出来的一行事实（**只放盘上读得到的东西**）。
 type StoreSession struct {
-	SessionID string    `json:"session_id"`
-	Title     string    `json:"title,omitempty"`
-	UpdatedAt time.Time `json:"updated_at,omitempty"`
+	SessionID    string    `json:"session_id"`
+	Title        string    `json:"title,omitempty"`
+	UpdatedAt    time.Time `json:"updated_at,omitempty"`
+	IsSubsession bool      `json:"is_subsession,omitempty"`
+	Ephemeral    bool      `json:"ephemeral,omitempty"`
 	// LastSeq 是该会话事件库里最大的已落盘 seq（0 = 还没有事件）。
 	// 它必须来自**内容**（读事件库文件），不许由目录名/目录 mtime 推断。
 	LastSeq uint64 `json:"last_seq"`
@@ -221,6 +223,12 @@ func Reindex(ctx context.Context, opts ReindexOptions) (ReindexReport, error) {
 		if session.LastSeq > previous.LastSeq {
 			previous.LastSeq = session.LastSeq
 		}
+		if session.IsSubsession {
+			previous.IsSubsession = true
+		}
+		if session.Ephemeral {
+			previous.Ephemeral = true
+		}
 		if session.UpdatedAt.After(previous.UpdatedAt) {
 			previous.UpdatedAt = session.UpdatedAt
 			if session.Title != "" {
@@ -233,6 +241,9 @@ func Reindex(ctx context.Context, opts ReindexOptions) (ReindexReport, error) {
 
 	for _, sessionID := range order {
 		session := merged[sessionID]
+		if session.Ephemeral {
+			continue
+		}
 		// 先灌 seq：安全事实优先于派生数据。Put 失败也不许让 seq 起点退回 0。
 		if opts.Seeder != nil {
 			opts.Seeder.SeedSeq(sessionID, session.LastSeq)
@@ -250,6 +261,7 @@ func Reindex(ctx context.Context, opts ReindexOptions) (ReindexReport, error) {
 			UpdatedAt:    updatedAt,
 			LastActiveAt: updatedAt,
 			LastSeq:      session.LastSeq,
+			IsSubsession: session.IsSubsession,
 		}
 		if err := opts.Index.Put(ctx, entry); err != nil {
 			report.Failures = append(report.Failures, ReindexFailure{

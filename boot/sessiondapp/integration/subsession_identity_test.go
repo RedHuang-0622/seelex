@@ -255,7 +255,7 @@ func (r *identityRig) createSession(sessionID string) {
 // subsessionsOf 读索引行里的子进程投影（读面 = 驱动能看到的 session.list）。
 func (r *identityRig) subsessionsOf(sessionID string) (contracthub.SessionEntry, []contracthub.SubsessionSummary) {
 	r.t.Helper()
-	entry := entryOf(r.t, r.client.list(), sessionID)
+	entry := entryOf(r.t, r.client.boardState(), sessionID)
 	return entry, entry.Subsessions
 }
 

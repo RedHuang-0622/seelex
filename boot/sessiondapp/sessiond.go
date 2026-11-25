@@ -19,6 +19,7 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
 // sessiond 的角色与档位常量。取值与实施规格 §1 D2/D3 一致，不接受其它拼写。
@@ -194,10 +195,18 @@ func (a *SessiondApp) Serve() error {
 	if strings.TrimSpace(a.opts.StorePath) == "" {
 		return errors.New("boot: 宿主缺少 -store（数据根）：不落盘的宿主等于把会话做成一次性的")
 	}
-	assembly, err := RunSessionAssembly(
+	scope := storesession.SessionScope(a.opts.SessionID)
+	if a.opts.Role == SessiondRoleSubsession {
+		scope = storesession.SubsessionScope(
+			a.opts.SessionID,
+			strings.TrimSpace(a.opts.Persistence) == string(workunit.PersistenceEphemeral),
+		)
+	}
+	assembly, err := runSessionAssemblyWithScope(
 		a.opts.StorePath,
 		a.opts.SessionID,
 		a.wiring.Execution.ParentWorkspaceID,
+		scope,
 	)
 	if err != nil {
 		return err
@@ -646,6 +655,17 @@ func (a *SessiondApp) Shutdown() error {
 			a.host = nil
 		}
 		if a.assembly != nil {
+			if a.opts.Role == SessiondRoleSubsession &&
+				strings.TrimSpace(a.opts.Persistence) == string(workunit.PersistenceEphemeral) &&
+				a.assembly.Store != nil && a.assembly.Store.Router != nil {
+				parentWS := strings.TrimSpace(a.wiring.Execution.ParentWorkspaceID)
+				if delErr := a.assembly.Store.Router.DeleteWorkspace(parentWS, a.opts.SessionID); delErr != nil {
+					failures = append(failures, delErr)
+				}
+				if parentWS != "" {
+					_ = a.assembly.Store.Router.DeleteWorkspace("", a.opts.SessionID)
+				}
+			}
 			a.assembly.Close()
 			a.assembly = nil
 		}

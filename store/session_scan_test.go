@@ -11,6 +11,7 @@ import (
 	"time"
 
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 	storeworkspace "github.com/RedHuang-0622/seelex/store/workspace"
 )
 
@@ -286,5 +287,30 @@ func TestSessionScannerScalesTo100Sessions(t *testing.T) {
 	if median > time.Second {
 		t.Fatalf("100 会话重建超预算（中位数）: %s > 1s（三次: %v）",
 			median.Round(time.Millisecond), durations)
+	}
+}
+
+func TestSessionScannerReadsSubsessionAndEphemeralFlagsFromGuide(t *testing.T) {
+	root := t.TempDir()
+	repo, err := newJSONRepositoryWithScope(root, storeroot.DefaultSettings(), storesession.SubsessionScope("sub-ephemeral", true))
+	if err != nil {
+		t.Fatalf("newJSONRepositoryWithScope: %v", err)
+	}
+	defer repo.Close()
+	if _, err := repo.layout.ensureLayoutGuide(Key{ProjectID: "proj-1", SessionID: "sub-ephemeral"}); err != nil {
+		t.Fatalf("ensureLayoutGuide: %v", err)
+	}
+
+	scan, err := NewSessionScanner(root).ScanSessions(context.Background())
+	if err != nil {
+		t.Fatalf("ScanSessions: %v", err)
+	}
+	byID := scanByID(t, scan)
+	got, ok := byID["sub-ephemeral"]
+	if !ok {
+		t.Fatalf("missing sub-ephemeral in scan: %+v", scan.Sessions)
+	}
+	if !got.IsSubsession || !got.Ephemeral {
+		t.Fatalf("scanned flags = (subsession=%v, ephemeral=%v), want (true, true)", got.IsSubsession, got.Ephemeral)
 	}
 }

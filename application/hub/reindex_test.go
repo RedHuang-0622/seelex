@@ -237,3 +237,33 @@ func TestReportedIndexExposesReport(t *testing.T) {
 		t.Fatalf("ReindexReport 交出了内部切片")
 	}
 }
+
+func TestReindexSkipsEphemeralAndMarksBoundSubsession(t *testing.T) {
+	index := NewMemoryIndex()
+	scanner := fakeScanner{
+		scan: StoreScan{
+			Sessions: []StoreSession{
+				{SessionID: "s-root", Title: "main", LastSeq: 3},
+				{SessionID: "sub-ephemeral", Title: "只读任务", IsSubsession: true, Ephemeral: true, LastSeq: 2},
+				{SessionID: "sub-bound", Title: "bound worker", IsSubsession: true, Ephemeral: false, LastSeq: 4},
+			},
+		},
+	}
+	report, err := Reindex(context.Background(), ReindexOptions{Scanner: scanner, Index: index})
+	if err != nil {
+		t.Fatalf("Reindex: %v", err)
+	}
+	if report.Indexed != 2 {
+		t.Fatalf("Indexed = %d, want 2", report.Indexed)
+	}
+	if _, err := index.Get(context.Background(), "sub-ephemeral"); err == nil {
+		t.Fatal("ephemeral subsession should not be indexed")
+	}
+	bound, err := index.Get(context.Background(), "sub-bound")
+	if err != nil {
+		t.Fatalf("bound subsession missing: %v", err)
+	}
+	if !bound.IsSubsession {
+		t.Fatal("bound subsession entry should have IsSubsession=true")
+	}
+}

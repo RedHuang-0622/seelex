@@ -55,6 +55,10 @@ type WriteScope struct {
 	Role HostRole
 	// SessionID 是 sessiond 承载的会话。Role=sessiond 时必填。
 	SessionID string
+	// Subsession 标记该会话是否为子代理/子会话（写入 guide.json 供扫描识别）。
+	Subsession bool
+	// Ephemeral 标记该子会话是否为临时会话（退出时清理，重启扫描跳过索引）。
+	Ephemeral bool
 }
 
 // Unrestricted 报告本 scope 是否全权（nil 也算全权）。
@@ -84,6 +88,16 @@ func (scope *WriteScope) Allows(sessionID, operation string) error {
 // SessionScope 是会话宿主的便捷构造（sessiond / subsession）。
 func SessionScope(sessionID string) *WriteScope {
 	return &WriteScope{Role: HostRoleSessiond, SessionID: sessionID}
+}
+
+// SubsessionScope 是子会话宿主的便捷构造，记录 subsession 与 ephemeral 标记。
+func SubsessionScope(sessionID string, ephemeral bool) *WriteScope {
+	return &WriteScope{
+		Role:       HostRoleSessiond,
+		SessionID:  sessionID,
+		Subsession: true,
+		Ephemeral:  ephemeral,
+	}
 }
 
 // HubScope 是控制板的全权构造（写出来是让人看见"这里确实全权"）。

@@ -45,10 +45,12 @@ func (a storeScanAdapter) ScanSessions(ctx context.Context) (apphub.StoreScan, e
 	}
 	for _, session := range scan.Sessions {
 		out.Sessions = append(out.Sessions, apphub.StoreSession{
-			SessionID: session.SessionID,
-			Title:     session.Title,
-			UpdatedAt: session.UpdatedAt,
-			LastSeq:   session.LastSeq,
+			SessionID:    session.SessionID,
+			Title:        session.Title,
+			UpdatedAt:    session.UpdatedAt,
+			IsSubsession: session.IsSubsession,
+			Ephemeral:    session.Ephemeral,
+			LastSeq:      session.LastSeq,
 		})
 	}
 	for _, failure := range scan.Failures {

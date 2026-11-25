@@ -185,7 +185,7 @@ func handleSessionList(ctx context.Context, s *Server, _ *connState, frame contr
 func rootSessionEntries(entries []contracthub.SessionEntry) []contracthub.SessionEntry {
 	kept := make([]contracthub.SessionEntry, 0, len(entries))
 	for _, entry := range entries {
-		if !contracthub.IsDerivedSessionID(entry.SessionID) {
+		if !entry.IsSubsession && !contracthub.IsDerivedSessionID(entry.SessionID) {
 			kept = append(kept, entry)
 		}
 	}

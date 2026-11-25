@@ -125,7 +125,11 @@ func (r *EngineTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input
 			turnImagesFromContext(ctx),
 			TurnClientMsgIDsFromContext(ctx),
 			func(streamCtx context.Context, streamSessionID, _ string, onChunk func(string)) (string, error) {
-				return r.Engine.ChatStreamFor(streamSessionID, streamCtx, input, onChunk)
+				reply, err := r.Engine.ChatStreamFor(streamSessionID, streamCtx, input, onChunk)
+				if sink := subsessionRoundTextSinkFromContext(ctx); sink != nil && reply != "" {
+					sink(reply)
+				}
+				return reply, err
 			},
 		)
 	}
@@ -216,6 +220,13 @@ func sessionHostRuntimeLimits(base limit.RuntimeLimits) limit.RuntimeLimits {
 // sessionID 是本进程承载的会话：写权边界（D11）由它定——宿主只写自己那个会话，
 // 跨会话破坏性操作（删/淘汰/退役/保留策略）一律交给 hub（见 store/writescope.go）。
 func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*SessionAssembly, error) {
+	return runSessionAssemblyWithScope(storePath, sessionID, parentWorkspaceID, storesession.SessionScope(sessionID))
+}
+
+func runSessionAssemblyWithScope(
+	storePath, sessionID, parentWorkspaceID string,
+	scope *storesession.WriteScope,
+) (*SessionAssembly, error) {
 	// 冷启动分段探针（观测先行）：每个既有装配阶段一行 `[probe] stage=<name> ms=<n>`。
 	// 阶段顺序、错误语义与探针引入前逐字节一致——这里只插表，不动任何分支。
 	assemblyStart := time.Now()
@@ -262,7 +273,10 @@ func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*Sessio
 	}
 	probeStage("plugins", stageMark)
 	stageMark = time.Now()
-	st, err := InitStoreScoped(storePath, storesession.SessionScope(sessionID))
+	if scope == nil {
+		scope = storesession.SessionScope(sessionID)
+	}
+	st, err := InitStoreScoped(storePath, scope)
 	if err != nil {
 		return fail(err)
 	}

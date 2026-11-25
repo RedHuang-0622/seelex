@@ -81,6 +81,15 @@ func (c *lruClient) list() []contracthub.SessionEntry {
 	return result.Sessions
 }
 
+func (c *lruClient) boardState() []contracthub.SessionEntry {
+	c.t.Helper()
+	var result struct {
+		Sessions []contracthub.SessionEntry `json:"sessions"`
+	}
+	c.ok(contracthub.MethodBoardState, nil, &result)
+	return result.Sessions
+}
+
 func entryOf(t *testing.T, entries []contracthub.SessionEntry, sessionID string) contracthub.SessionEntry {
 	t.Helper()
 	for _, entry := range entries {

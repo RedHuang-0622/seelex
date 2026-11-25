@@ -475,6 +475,12 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"conversation.view",
 		"dot.edit",
 		"dot.list",
+		"dot.revoke",
+		"dot.session.continue",
+		"dot.session.delete",
+		"dot.session.end",
+		"dot.session.list",
+		"dot.share",
 		"execution.subagent_detail",
 		"execution.subagent_list",
 		"frontend.close",
@@ -590,6 +596,33 @@ func TestSessionListHidesTeamworkExecutionSessions(t *testing.T) {
 	result := decodeResult[sessionListResult](t, c.mustRequest(contracthub.MethodSessionList, map[string]any{}))
 	if result.Count != 1 || len(result.Sessions) != 1 || result.Sessions[0].SessionID != "sess_1" {
 		t.Fatalf("session.list exposed teamwork execution sessions: %+v", result)
+	}
+}
+
+func TestSessionListExcludesRegisteredSubsessionWithArbitraryID(t *testing.T) {
+	h := newHarness(t)
+	parentClient := h.dialAndHello()
+	parentUPID := contracthub.UPID{SessionID: "s-cbd3d3b074108b2e", PID: 1001, StartedAt: fixedNow}
+	parentReg := decodeResult[contracthub.HostRegisterResult](t, parentClient.mustRequest(
+		contracthub.MethodHostRegister, map[string]any{"upid": parentUPID},
+	))
+
+	childClient := h.dialAndHello()
+	childUPID := contracthub.UPID{SessionID: "pyproject-read", PID: 1002, StartedAt: fixedNow}
+	childClient.mustRequest(contracthub.MethodHostRegister, map[string]any{
+		"upid": childUPID,
+		"parent": map[string]any{
+			"parent_upid": parentReg.Lease.UPID.Key(),
+			"sub_id":      "pyproject-read",
+			"pid":         1002,
+			"kind":        "subagent",
+		},
+	})
+
+	client := h.dialAndHello()
+	result := decodeResult[sessionListResult](t, client.mustRequest(contracthub.MethodSessionList, map[string]any{}))
+	if result.Count != 1 || len(result.Sessions) != 1 || result.Sessions[0].SessionID != "s-cbd3d3b074108b2e" {
+		t.Fatalf("session.list exposed subagent subsession: %+v", result)
 	}
 }
 

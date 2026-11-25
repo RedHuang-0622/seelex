@@ -24,8 +24,10 @@ const (
 
 // Scope is the physical project/session partition key.
 type Scope struct {
-	ProjectID string
-	SessionID string
+	ProjectID  string
+	SessionID  string
+	Subsession bool
+	Ephemeral  bool
 }
 
 // ModuleID identifies one independently published metadata head.
@@ -36,6 +38,8 @@ type Guide struct {
 	LayoutVersion int       `json:"layout_version"`
 	SchemaVersion int       `json:"schema_version"`
 	SessionID     string    `json:"session_id"`
+	Subsession    bool      `json:"subsession,omitempty"`
+	Ephemeral     bool      `json:"ephemeral,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
@@ -146,6 +150,20 @@ func (l *Layout) EnsureGuide(scope Scope) (Guide, error) {
 	if data, err := os.ReadFile(path); err == nil {
 		var guide Guide
 		if json.Unmarshal(data, &guide) == nil && guide.SessionID == scope.SessionID {
+			if (scope.Subsession && !guide.Subsession) || (scope.Ephemeral && !guide.Ephemeral) {
+				if scope.Subsession {
+					guide.Subsession = true
+				}
+				if scope.Ephemeral {
+					guide.Ephemeral = true
+				}
+				guide.UpdatedAt = time.Now().UTC()
+				if updated, mErr := json.MarshalIndent(guide, "", "  "); mErr == nil {
+					if wErr := storeroot.WriteAtomic(path, updated, 0o600); wErr != nil {
+						return Guide{}, wErr
+					}
+				}
+			}
 			return guide, nil
 		}
 	}
@@ -157,6 +175,8 @@ func (l *Layout) EnsureGuide(scope Scope) (Guide, error) {
 		LayoutVersion: LayoutVersion,
 		SchemaVersion: SchemaVersion,
 		SessionID:     scope.SessionID,
+		Subsession:    scope.Subsession,
+		Ephemeral:     scope.Ephemeral,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}

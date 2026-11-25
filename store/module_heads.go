@@ -256,6 +256,15 @@ func layoutScope(key Key) storelayout.Scope {
 	return storelayout.Scope{ProjectID: key.ProjectID, SessionID: key.SessionID}
 }
 
+func layoutScopeFor(store *storeEngine, key Key) storelayout.Scope {
+	scope := layoutScope(key)
+	if store != nil && store.scope != nil && store.scope.SessionID == key.SessionID {
+		scope.Subsession = store.scope.Subsession
+		scope.Ephemeral = store.scope.Ephemeral
+	}
+	return scope
+}
+
 // ensureLayoutGuide 创建会话 会话存储布局目录并写入 guide.json（幂等：已存在直接
 // 读取返回）。guide 是唯一由本方法创建的模块注册点。
 //
@@ -266,7 +275,7 @@ func (store *storeEngine) ensureLayoutGuide(key Key) (layoutGuide, error) {
 	if err := guardWriteScope(store, key, "写"); err != nil {
 		return layoutGuide{}, err
 	}
-	return store.layout.EnsureGuide(layoutScope(key))
+	return store.layout.EnsureGuide(layoutScopeFor(store, key))
 }
 
 // headChecksum 计算模块 head 的校验指纹：对信封（不含 checksum 字段）

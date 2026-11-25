@@ -429,12 +429,30 @@ type subsessionRecordTurnRunner struct {
 	Record *subsessionRecord
 }
 
+type subsessionRoundTextSinkKey struct{}
+
+func withSubsessionRoundTextSink(ctx context.Context, sink func(string)) context.Context {
+	if ctx == nil || sink == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, subsessionRoundTextSinkKey{}, sink)
+}
+
+func subsessionRoundTextSinkFromContext(ctx context.Context) func(string) {
+	if ctx == nil {
+		return nil
+	}
+	sink, _ := ctx.Value(subsessionRoundTextSinkKey{}).(func(string))
+	return sink
+}
+
 func (t *subsessionRecordTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input string,
 	emit func(contracthub.HostEvent)) error {
 	if t == nil || t.Inner == nil {
 		return errors.New("boot: 记录装饰层缺少回合执行器")
 	}
 	text := &deltaText{}
+	ctx = withSubsessionRoundTextSink(ctx, text.add)
 	forward := emit
 	if emit != nil {
 		forward = func(event contracthub.HostEvent) {

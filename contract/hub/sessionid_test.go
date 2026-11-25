@@ -13,6 +13,8 @@ func TestDerivedSessionIDVocabulary(t *testing.T) {
 		"fork_1793207483436806600_1":                           false,
 		"seelex-1793291959308292600-9-team-exec-wi-wi-backend": true,
 		"sched_1793319600054631700_1-exec-wi-wi-a":             true,
+		"s-cbd3d3b074108b2e":                                   false,
+		"s-cbd3d3b074108b2e-team-role":                         true,
 		"sess-unbound-task-team-exec-wi-wi-a":                  false,
 		"":                                                     false,
 	}
