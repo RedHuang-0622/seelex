@@ -339,7 +339,15 @@ func (s *Server) Wake(ctx context.Context, sessionID, reason string) (contracthu
 	if putErr := s.opts.Index.Put(ctx, entry); putErr != nil {
 		s.logf("唤醒前置状态写入失败（session=%s）：%v", sessionID, putErr)
 	}
-	if launchErr := s.opts.Launcher.Launch(ctx, apphub.LaunchRequest{SessionID: sessionID, Reason: reason}); launchErr != nil {
+	workspaceID := ""
+	if s.opts.WorkspaceBinder != nil {
+		workspaceID, _ = s.opts.WorkspaceBinder.SessionWorkspace(ctx, sessionID)
+	}
+	if launchErr := s.opts.Launcher.Launch(ctx, apphub.LaunchRequest{
+		SessionID:   sessionID,
+		Reason:      reason,
+		WorkspaceID: workspaceID,
+	}); launchErr != nil {
 		s.markDormant(ctx, sessionID)
 		return contracthub.UPID{}, fmt.Errorf("%w: %v", ErrNoLauncher, launchErr)
 	}

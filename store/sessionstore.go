@@ -153,6 +153,9 @@ type Router struct {
 	mu         sync.RWMutex
 	repository Repository
 	projectID  string
+	// workspaceResolver 按 sessionID 解析唯一持久归属（M5，I4）：
+	// 非空返回值覆盖进程级 projectID（Router.Workspace()），防止视图切换造成写作用域漂移。
+	workspaceResolver func(sessionID string) string
 	// projectBoardReclaim 是会话删除后回收项目看板投影的装配期回调。
 	// 项目看板的落点是项目目录，而存储层不认识工作区——只有会话删除时的投影回收需要
 	// 它（见 project_board.go 的 SetProjectBoardRootFor / ReclaimProjectBoard）。
@@ -187,10 +190,33 @@ func (router *Router) Workspace() string {
 	return router.projectID
 }
 
+// AttachSessionWorkspaceResolver 为 Router 注入会话归属解析器（M5，I4）：
+// 包级函数不增加 Router 公开方法，遵守 god-type ratchet。
+func AttachSessionWorkspaceResolver(router *Router, resolver func(sessionID string) string) {
+	if router == nil {
+		return
+	}
+	router.mu.Lock()
+	router.workspaceResolver = resolver
+	router.mu.Unlock()
+}
+
+func workspaceForSession(router *Router, sessionID string) string {
+	if sid := strings.TrimSpace(sessionID); sid != "" {
+		router.mu.RLock()
+		resolver := router.workspaceResolver
+		router.mu.RUnlock()
+		if resolver != nil {
+			if resolved := strings.TrimSpace(resolver(sid)); resolved != "" {
+				return resolved
+			}
+		}
+	}
+	return router.Workspace()
+}
+
 func (router *Router) Save(sessionID string, messages []types.Message) error {
-	return router.withRepository(func(repository Repository, projectID string) error {
-		return repository.WriteAtomic(context.Background(), Key{ProjectID: projectID, SessionID: sessionID}, messages)
-	})
+	return router.SaveWorkspace(workspaceForSession(router, sessionID), sessionID, messages)
 }
 
 // SaveWorkspace 在显式项目作用域下原子写 provider 历史（framework
@@ -202,9 +228,7 @@ func (router *Router) SaveWorkspace(projectID, sessionID string, messages []type
 }
 
 func (router *Router) SaveCommit(sessionID string, commit Commit) error {
-	return router.withRepository(func(repository Repository, projectID string) error {
-		return repository.WriteCommit(context.Background(), Key{ProjectID: projectID, SessionID: sessionID}, commit)
-	})
+	return router.SaveCommitWorkspace(workspaceForSession(router, sessionID), sessionID, commit)
 }
 
 func (router *Router) SaveCommitWorkspace(projectID, sessionID string, commit Commit) error {
@@ -214,7 +238,7 @@ func (router *Router) SaveCommitWorkspace(projectID, sessionID string, commit Co
 }
 
 func (router *Router) Load(sessionID string) ([]types.Message, error) {
-	return router.LoadWorkspace(router.Workspace(), sessionID)
+	return router.LoadWorkspace(workspaceForSession(router, sessionID), sessionID)
 }
 
 // LoadWorkspace reads a session from an explicit project scope without
@@ -230,7 +254,7 @@ func (router *Router) LoadWorkspace(projectID, sessionID string) ([]types.Messag
 }
 
 func (router *Router) LoadRange(sessionID string, offset, limit int) ([]types.Message, int, error) {
-	return router.LoadRangeWorkspace(router.Workspace(), sessionID, offset, limit)
+	return router.LoadRangeWorkspace(workspaceForSession(router, sessionID), sessionID, offset, limit)
 }
 
 // LoadRangeWorkspace reads a history window from an explicit project scope
@@ -248,7 +272,7 @@ func (router *Router) LoadRangeWorkspace(projectID, sessionID string, offset, li
 
 // LoadEventTail reads newest complete protocol units within a token budget.
 func (router *Router) LoadEventTail(sessionID string, tokenBudget, maxUnits int) ([]Event, error) {
-	return router.LoadEventTailWorkspace(router.Workspace(), sessionID, tokenBudget, maxUnits)
+	return router.LoadEventTailWorkspace(workspaceForSession(router, sessionID), sessionID, tokenBudget, maxUnits)
 }
 
 func (router *Router) LoadEventTailWorkspace(projectID, sessionID string, tokenBudget, maxUnits int) ([]Event, error) {
@@ -294,7 +318,7 @@ func (router *Router) AppendMessageDraftWorkspace(projectID, sessionID string, r
 }
 
 func (router *Router) LoadToolResult(sessionID, resultRef string) (ToolResult, error) {
-	return router.LoadToolResultWorkspace(router.Workspace(), sessionID, resultRef)
+	return router.LoadToolResultWorkspace(workspaceForSession(router, sessionID), sessionID, resultRef)
 }
 
 func (router *Router) LoadToolResultWorkspace(projectID, sessionID, resultRef string) (ToolResult, error) {
@@ -335,7 +359,7 @@ func (router *Router) CurrentGenerationWorkspace(projectID, sessionID string) (s
 // The blob is opaque to store so JSON, SQLite, and PostgreSQL share the
 // same persistence contract without importing application packages.
 func (router *Router) SaveState(sessionID string, state []byte) error {
-	return router.SaveStateWorkspace(router.Workspace(), sessionID, state)
+	return router.SaveStateWorkspace(workspaceForSession(router, sessionID), sessionID, state)
 }
 
 func (router *Router) SaveStateWorkspace(projectID, sessionID string, state []byte) error {
@@ -347,7 +371,7 @@ func (router *Router) SaveStateWorkspace(projectID, sessionID string, state []by
 // SaveContextState 保存会话 context 模块（system prompt + 四栈）到独立
 // 存储通道，与 SessionRecord 的 state blob 物理隔离。
 func (router *Router) SaveContextState(sessionID string, state []byte) error {
-	return router.SaveContextStateWorkspace(router.Workspace(), sessionID, state)
+	return router.SaveContextStateWorkspace(workspaceForSession(router, sessionID), sessionID, state)
 }
 
 func (router *Router) SaveContextStateWorkspace(projectID, sessionID string, state []byte) error {
@@ -358,7 +382,7 @@ func (router *Router) SaveContextStateWorkspace(projectID, sessionID string, sta
 
 // LoadContextState 读取会话 context 模块；不存在时返回 fs.ErrNotExist。
 func (router *Router) LoadContextState(sessionID string) ([]byte, error) {
-	return router.LoadContextStateWorkspace(router.Workspace(), sessionID)
+	return router.LoadContextStateWorkspace(workspaceForSession(router, sessionID), sessionID)
 }
 
 func (router *Router) LoadContextStateWorkspace(projectID, sessionID string) ([]byte, error) {
@@ -372,7 +396,7 @@ func (router *Router) LoadContextStateWorkspace(projectID, sessionID string) ([]
 }
 
 func (router *Router) LoadState(sessionID string) ([]byte, error) {
-	return router.LoadStateWorkspace(router.Workspace(), sessionID)
+	return router.LoadStateWorkspace(workspaceForSession(router, sessionID), sessionID)
 }
 
 func (router *Router) LoadStateWorkspace(projectID, sessionID string) ([]byte, error) {
@@ -714,7 +738,7 @@ func (router *Router) SaveProjectRecord(projectID string, record storeproject.Pr
 // AppendFrameworkEvent 追加执行事实事件到会话级事件库
 // （双轨事件的事实轨：event.Sink → store 事件库；slice 8）。
 func (router *Router) AppendFrameworkEvent(ctx context.Context, sessionID string, entry EventLogEntry) error {
-	return router.AppendFrameworkEventWorkspace(ctx, router.Workspace(), sessionID, entry)
+	return router.AppendFrameworkEventWorkspace(ctx, workspaceForSession(router, sessionID), sessionID, entry)
 }
 
 // AppendFrameworkEventWorkspace 在显式项目作用域下追加执行事实事件。
@@ -726,7 +750,7 @@ func (router *Router) AppendFrameworkEventWorkspace(ctx context.Context, project
 
 // ReadFrameworkEvents 读取会话级执行事实事件库（按 Seq 排序）。
 func (router *Router) ReadFrameworkEvents(ctx context.Context, sessionID string) ([]EventLogEntry, error) {
-	return router.ReadFrameworkEventsWorkspace(ctx, router.Workspace(), sessionID)
+	return router.ReadFrameworkEventsWorkspace(ctx, workspaceForSession(router, sessionID), sessionID)
 }
 
 // ReadFrameworkEventsWorkspace 在显式项目作用域下读取执行事实事件库。
@@ -770,7 +794,7 @@ func (router *Router) ListWorkspace(projectID string) []frameworkStorage.Session
 }
 
 func (router *Router) Delete(sessionID string) error {
-	return router.DeleteWorkspace(router.Workspace(), sessionID)
+	return router.DeleteWorkspace(workspaceForSession(router, sessionID), sessionID)
 }
 
 // DeleteWorkspace deletes a session from an explicit project scope without

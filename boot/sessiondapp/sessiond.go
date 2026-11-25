@@ -61,11 +61,12 @@ type SessiondOptions struct {
 	//   PipePath  —— 板的管道（空则用默认管道）；
 	//   StateDir  —— install_id 的派生根（必须与 hub 同一个）。
 	//   StartedAt —— 进程启动时刻（冷启动读数的起点，由入口给）。
-	StorePath string
-	SessionID string
-	PipePath  string
-	StateDir  string
-	StartedAt time.Time
+	StorePath   string
+	SessionID   string
+	WorkspaceID string
+	PipePath    string
+	StateDir    string
+	StartedAt   time.Time
 
 	// IdleSuspend 是**空闲休眠**的阈值（D27：空闲只休眠、永不主动退出，见
 	// sessiond_idle.go）。语义只有一条：`> 0` 才起休眠判据。
@@ -106,6 +107,9 @@ func RunSessiond(opts SessiondOptions) (*SessiondApp, error) {
 	wiring, err := resolveTeammateWiring(opts)
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(wiring.Execution.ParentWorkspaceID) == "" && strings.TrimSpace(opts.WorkspaceID) != "" {
+		wiring.Execution.ParentWorkspaceID = strings.TrimSpace(opts.WorkspaceID)
 	}
 	normalized, err := normalizeSessiond(mergeTeammateWiring(opts, wiring))
 	if err != nil {

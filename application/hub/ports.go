@@ -50,6 +50,13 @@ type SessionIndex interface {
 	List(ctx context.Context) ([]contracthub.SessionEntry, error)
 }
 
+// SessionWorkspaceBinder 是「会话 → 工作区归属」的窄写/读端口（M1）。
+// hub 网关只通过该端口读写绑定表，不 import store 具体类型。
+type SessionWorkspaceBinder interface {
+	BindSessionWorkspace(ctx context.Context, sessionID, workspaceID string) error
+	SessionWorkspace(ctx context.Context, sessionID string) (workspaceID string, ok bool)
+}
+
 // LeaseArbiter 是每会话写权的仲裁端口（决策 D9/D12）。
 //
 // 语义要求：
@@ -90,6 +97,9 @@ type LaunchRequest struct {
 	SessionID string `json:"session_id"`
 	// Reason 是人读的来由（turn_on / session_resume / 崩溃接管…），进日志与回执。
 	Reason string `json:"reason,omitempty"`
+	// WorkspaceID 是该会话在绑定表里的项目归属（M3）：随启动参数带进 sessiond，
+	// 使宿主写作用域在启动瞬间对齐归属（I4），无需运行期 IPC 改绑定。
+	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
 // HostLauncher 是"把 seelex-sessiond 拉起来"的端口。

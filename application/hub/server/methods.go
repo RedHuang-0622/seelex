@@ -172,6 +172,10 @@ func handleSessionList(ctx context.Context, s *Server, _ *connState, frame contr
 		entries = []contracthub.SessionEntry{}
 	}
 	entries = rootSessionEntries(entries)
+	entries = visibleCatalogEntries(entries, func(sessionID string) bool {
+		_, _, bound := s.hostConn(sessionID)
+		return bound
+	})
 	// 这里**不写** LastActiveAt：session.list 是轮询口，摸新活动时间会让空闲会话
 	// 永远不被 LRU 淘汰（D13/§4.5 第 5 条，判据 2 测的就是这条）。
 	entries = s.enrich(entries)
@@ -190,6 +194,96 @@ func rootSessionEntries(entries []contracthub.SessionEntry) []contracthub.Sessio
 		}
 	}
 	return kept
+}
+
+const (
+	emptyDraftMaxAge   = 30 * 24 * time.Hour
+	emptyDraftMaxCount = 32
+)
+
+func isEmptyDraftEntry(entry contracthub.SessionEntry, hasLiveHost bool) bool {
+	return !hasLiveHost &&
+		entry.State == contracthub.SessionStateDormant &&
+		entry.LastSeq == 0 &&
+		strings.TrimSpace(entry.Title) == "" &&
+		len(entry.PinReasons) == 0
+}
+
+// visibleCatalogEntries 只保留最近一个空草稿可见（M4），其余空会话静默留在索引中
+// 以便按 SID 恢复或按保留策略回收。
+func visibleCatalogEntries(entries []contracthub.SessionEntry, hasHost func(string) bool) []contracthub.SessionEntry {
+	latestDraftIdx := -1
+	for i, entry := range entries {
+		live := hasHost != nil && hasHost(entry.SessionID)
+		if !isEmptyDraftEntry(entry, live) {
+			continue
+		}
+		if latestDraftIdx < 0 || entryNewer(entry, entries[latestDraftIdx]) {
+			latestDraftIdx = i
+		}
+	}
+	if latestDraftIdx < 0 {
+		return entries
+	}
+	kept := make([]contracthub.SessionEntry, 0, len(entries))
+	for i, entry := range entries {
+		live := hasHost != nil && hasHost(entry.SessionID)
+		if isEmptyDraftEntry(entry, live) && i != latestDraftIdx {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	return kept
+}
+
+func entryNewer(a, b contracthub.SessionEntry) bool {
+	ta := a.LastActiveAt
+	if ta.IsZero() {
+		ta = a.UpdatedAt
+	}
+	tb := b.LastActiveAt
+	if tb.IsZero() {
+		tb = b.UpdatedAt
+	}
+	if !ta.Equal(tb) {
+		return ta.After(tb)
+	}
+	return a.SessionID > b.SessionID
+}
+
+// pruneEmptyDrafts 按 30 天 / 32 条上限回收过期的静默空草稿（M4）。
+func (s *Server) pruneEmptyDrafts(ctx context.Context, now time.Time) {
+	entries, err := s.opts.Index.List(ctx)
+	if err != nil {
+		return
+	}
+	var drafts []contracthub.SessionEntry
+	for _, entry := range rootSessionEntries(entries) {
+		_, _, bound := s.hostConn(entry.SessionID)
+		if isEmptyDraftEntry(entry, bound) {
+			drafts = append(drafts, entry)
+		}
+	}
+	if len(drafts) == 0 {
+		return
+	}
+	sort.Slice(drafts, func(i, j int) bool { return entryNewer(drafts[i], drafts[j]) })
+	cutoff := now.Add(-emptyDraftMaxAge)
+	for i, draft := range drafts {
+		ts := draft.LastActiveAt
+		if ts.IsZero() {
+			ts = draft.UpdatedAt
+		}
+		expired := !ts.IsZero() && ts.Before(cutoff)
+		overCap := i >= emptyDraftMaxCount
+		if !expired && !overCap {
+			continue
+		}
+		_ = s.opts.Index.Remove(ctx, draft.SessionID)
+		if s.opts.WorkspaceBinder != nil {
+			_ = s.opts.WorkspaceBinder.BindSessionWorkspace(ctx, draft.SessionID, "")
+		}
+	}
 }
 
 // sessionCreateParams 是 session.create 的参数。
@@ -227,6 +321,19 @@ func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame con
 			fmt.Sprintf("会话 %q 已存在于索引", sessionID),
 			"session.create 不做覆盖；先用 session.list 查现有行，或换一个 session_id")
 	}
+	workspaceID := strings.TrimSpace(params.WorkspaceID)
+	if workspaceID != "" {
+		if s.opts.WorkspaceBinder == nil {
+			return nil, protocolError(LocalCodeMethodNotImplemented,
+				"session.create 携带 workspace_id 但 hub 未装配 WorkspaceBinder",
+				"给 hub 传入 --store-path 或在 hubsrv.Options 注入 WorkspaceBinder")
+		}
+		if err := s.opts.WorkspaceBinder.BindSessionWorkspace(ctx, sessionID, workspaceID); err != nil {
+			return nil, protocolError(LocalCodeBadFrame,
+				"绑定会话工作区失败: "+err.Error(),
+				"检查 workspace_id 是否合法以及存储是否可写")
+		}
+	}
 	now := s.opts.Now().UTC()
 	entry := contracthub.SessionEntry{
 		SessionID:    sessionID,
@@ -242,10 +349,15 @@ func handleSessionCreate(ctx context.Context, s *Server, _ *connState, frame con
 	// 新建会话是**真实活动**（有人真的开了它）：LastActiveAt 从这里起算。
 	// 这是"活动时间只在真实活动时更新"的白名单里唯一一个非回合来源。
 	s.noteActivity(ctx, sessionID)
+	s.pruneEmptyDrafts(ctx, now)
 	if created, getErr := s.opts.Index.Get(ctx, sessionID); getErr == nil {
 		entry = created
 	}
-	return &contracthub.SessionCreateResult{Session: entry, Created: true}, nil
+	return &contracthub.SessionCreateResult{
+		Session:     entry,
+		Created:     true,
+		WorkspaceID: workspaceID,
+	}, nil
 }
 
 // boardStateResult 是 board.state 的回执：板自己的身份 + 会话行 + 汇总。

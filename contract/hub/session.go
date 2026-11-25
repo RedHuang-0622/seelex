@@ -10,18 +10,21 @@ package hub
 // SessionCreateParams 是 `session.create` 的参数。
 //
 // SessionID 缺省时由板子生成；Title 只是索引里的展示名；State 缺省 = dormant
-// （新建的会话不该一上来就占一份驻留）。
+// （新建的会话不该一上来就占一份驻留）；WorkspaceID 非空时建档当场写归属（I3）。
 type SessionCreateParams struct {
-	SessionID string `json:"session_id,omitempty"`
-	Title     string `json:"title,omitempty"`
-	State     string `json:"state,omitempty"`
+	SessionID   string `json:"session_id,omitempty"`
+	Title       string `json:"title,omitempty"`
+	State       string `json:"state,omitempty"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
 // SessionCreateResult 是 `session.create` 的回执：**索引里的那一行**（不是驱动
-// 自己拼的）+ 是否真的新建（false = 同 ID 已存在时板子的行为，见 handler 注释）。
+// 自己拼的）+ 是否真的新建（false = 同 ID 已存在时板子的行为，见 handler 注释）
+// + 建档时落下的工作区归属（WorkspaceID）。
 type SessionCreateResult struct {
-	Session SessionEntry `json:"session"`
-	Created bool         `json:"created"`
+	Session     SessionEntry `json:"session"`
+	Created     bool         `json:"created"`
+	WorkspaceID string       `json:"workspace_id,omitempty"`
 }
 
 // SessionRefParams 是只带一个会话 ID 的参数形状（evict / resume）。

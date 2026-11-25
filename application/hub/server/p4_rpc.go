@@ -19,6 +19,21 @@ func handleWorkspaceWrite(ctx context.Context, s *Server, conn *connState, frame
 	if err := params.Validate(); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "workspace.write 参数非法: "+err.Error(), "检查 op")
 	}
+	if (params.Op == contracthub.WorkspaceWriteOpBind || params.Op == contracthub.WorkspaceWriteOpUnbind) &&
+		s.opts.WorkspaceBinder != nil {
+		if entry, err := s.opts.Index.Get(ctx, params.SessionID); err == nil && s.isUnmaterializedEmptyDraft(entry) {
+			targetWorkspace := strings.TrimSpace(params.WorkspaceID)
+			if params.Op == contracthub.WorkspaceWriteOpUnbind {
+				targetWorkspace = ""
+			}
+			if bindErr := s.opts.WorkspaceBinder.BindSessionWorkspace(ctx, params.SessionID, targetWorkspace); bindErr != nil {
+				return nil, protocolError(LocalCodeBadFrame, "更新空草稿归属失败: "+bindErr.Error(), "检查 workspace_id 是否存在")
+			}
+			return &contracthub.WorkspaceWriteResult{
+				WorkspaceID: targetWorkspace,
+			}, nil
+		}
+	}
 	raw, refusal := s.invokeOwnerWithActor(
 		ctx, params.SessionID, contracthub.MethodWorkspaceWrite,
 		apphub.UnitMethodWorkspaceWrite, params, hostInvokeActor(conn),

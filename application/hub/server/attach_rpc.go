@@ -55,8 +55,21 @@ func handleSessionAttach(ctx context.Context, s *Server, _ *connState, frame con
 		}
 	}
 	epoch := entry.UPID.Epoch
-	reads := s.sessionReads()
 	limit := contracthub.NormalizeReadLimit(params.Limit, s.opts.HistoryWindow)
+	if s.isUnmaterializedEmptyDraft(entry) {
+		return &contracthub.SessionAttachResult{
+			SessionID:   params.SessionID,
+			HostEpoch:   epoch,
+			Watermark:   0,
+			State:       entry.State,
+			Title:       entry.Title,
+			Rows:        []contracthub.ConversationRow{},
+			Window:      readWindow(applicationhub.SessionContent{}, limit, s.opts.HistoryWindow),
+			Interaction: s.residency.PendingPrompt(params.SessionID),
+			GeneratedAt: s.opts.Now().UTC(),
+		}, nil
+	}
+	reads := s.sessionReads()
 	content, err := reads.Snapshot(ctx, params.SessionID, limit)
 	if err != nil {
 		return nil, s.readFailure("session.attach", err)

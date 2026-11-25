@@ -152,7 +152,7 @@ func TestWriteMasterSpecOnlyForDotSessions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSessiondLauncher: %v", err)
 	}
-	specPath, err := launcher.writeMasterSpec(context.Background(), "s-master")
+	specPath, err := launcher.writeMasterSpec(context.Background(), "s-master", "")
 	if err != nil {
 		t.Fatalf("writeMasterSpec: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestWriteMasterSpecOnlyForDotSessions(t *testing.T) {
 	}
 
 	// 普通会话：空 spec（不带 --spec，v25 行为逐字不变）。
-	plainPath, err := launcher.writeMasterSpec(context.Background(), "s-plain")
+	plainPath, err := launcher.writeMasterSpec(context.Background(), "s-plain", "")
 	if err != nil {
 		t.Fatalf("writeMasterSpec(plain): %v", err)
 	}
@@ -215,7 +215,7 @@ func TestWriteMasterSpecFailsLoudlyOnMissingPlugin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := launcher.writeMasterSpec(context.Background(), "s-master"); err == nil {
+	if _, err := launcher.writeMasterSpec(context.Background(), "s-master", ""); err == nil {
 		t.Fatal("身份包缺失时 Launch 必须显式失败（不静默起一个没有人格的 master）")
 	}
 }

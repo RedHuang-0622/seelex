@@ -51,6 +51,9 @@ type Options struct {
 	Hub contracthub.HubUPID
 	// Index 是会话索引（派生数据）。P1 只读 + 索引类方法落在这里。
 	Index apphub.SessionIndex
+	// WorkspaceBinder 是「会话 → 工作区归属」的窄端口（M1）：session.create
+	// 携带 workspace_id 时当场写入绑定表（I3 一步成型），Wake 时据此把归属传给宿主。
+	WorkspaceBinder apphub.SessionWorkspaceBinder
 	// Leases 是每会话写权的仲裁端口（wi-p1-lease）。P1 的约定：
 	// **nil = 未装配**（hub 不知道数据根），此时 host.register/heartbeat/append/
 	// deregister 一律显式回 METHOD_NOT_IMPLEMENTED 并说明缺 `--store-path`——

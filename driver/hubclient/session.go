@@ -30,9 +30,10 @@ const pinReason = "driver"
 // `Created=false` 表示该 ID 已存在（板子不会覆盖别人的行，见 handler 注释）。
 func (c *Client) CreateSession(ctx context.Context, request port.CreateSessionRequest) (port.CreateSessionReceipt, error) {
 	params := contracthub.SessionCreateParams{
-		SessionID: request.SessionID,
-		Title:     request.Title,
-		State:     request.State,
+		SessionID:   request.SessionID,
+		Title:       request.Title,
+		State:       request.State,
+		WorkspaceID: request.WorkspaceID,
 	}
 	reply, err := c.call(ctx, contracthub.MethodSessionCreate, params)
 	if err != nil {

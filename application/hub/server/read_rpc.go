@@ -47,8 +47,19 @@ func handleSessionSnapshot(ctx context.Context, s *Server, _ *connState, frame c
 	if protocol != nil {
 		return nil, protocol
 	}
-	reads := s.sessionReads()
 	limit := contracthub.NormalizeReadLimit(params.Limit, s.opts.HistoryWindow)
+	if s.isUnmaterializedEmptyDraft(entry) {
+		return &contracthub.SessionSnapshotResult{
+			SessionID:   params.SessionID,
+			State:       entry.State,
+			Title:       entry.Title,
+			Rows:        []contracthub.ConversationRow{},
+			Window:      readWindow(apphub.SessionContent{}, limit, s.opts.HistoryWindow),
+			Interaction: s.residency.PendingPrompt(params.SessionID),
+			GeneratedAt: s.opts.Now().UTC(),
+		}, nil
+	}
+	reads := s.sessionReads()
 	content, err := reads.Snapshot(ctx, params.SessionID, limit)
 	if err != nil {
 		return nil, s.readFailure("session.snapshot", err)
@@ -77,11 +88,19 @@ func handleSessionHistory(ctx context.Context, s *Server, _ *connState, frame co
 		return nil, protocolError(LocalCodeBadFrame, err.Error(),
 			"参数形如 {session_id, before_seq?, limit?}；before_seq=0 表示最新一页")
 	}
-	if _, protocol := s.sessionEntry(ctx, params.SessionID, "session.history"); protocol != nil {
+	entry, protocol := s.sessionEntry(ctx, params.SessionID, "session.history")
+	if protocol != nil {
 		return nil, protocol
 	}
-	reads := s.sessionReads()
 	limit := contracthub.NormalizeReadLimit(params.Limit, s.opts.HistoryWindow)
+	if s.isUnmaterializedEmptyDraft(entry) {
+		return &contracthub.SessionHistoryResult{
+			SessionID: params.SessionID,
+			Rows:      []contracthub.ConversationRow{},
+			Window:    readWindow(apphub.SessionContent{SeamFound: params.BeforeSeq == 0}, limit, s.opts.HistoryWindow),
+		}, nil
+	}
+	reads := s.sessionReads()
 	content, err := reads.History(ctx, params.SessionID, params.BeforeSeq, limit)
 	if err != nil {
 		return nil, s.readFailure("session.history", err)
@@ -293,6 +312,20 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// isUnmaterializedEmptyDraft 判断会话是否处于「未物化空草稿」状态（I5 + M3 lazy spawn）：
+// 生产形态（s.opts.Reads == nil，读走宿主隧道）且无活宿主、dormant 且 last_seq==0。
+// 此时读面与空草稿改绑都不拉起 sessiond，直接回空页或更新绑定表。
+func (s *Server) isUnmaterializedEmptyDraft(entry contracthub.SessionEntry) bool {
+	if s.opts.Reads != nil {
+		return false
+	}
+	if entry.State != contracthub.SessionStateDormant || entry.LastSeq != 0 {
+		return false
+	}
+	_, _, bound := s.hostConn(entry.SessionID)
+	return !bound
 }
 
 func optionInPrompt(prompt contracthub.InteractionView, optionID string) bool {

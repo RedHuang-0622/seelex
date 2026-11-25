@@ -127,12 +127,14 @@ func InitApplication(
 	sessionPort.Meta = store.NewSessionMetaStore(sessions.Router())
 	// 会话级操作（删除/读历史）按会话绑定项目解析，避免视图切换后活跃
 	// 写作用域变化导致删错/读错项目（R3 键漂移 + 列表污染根因）。
-	sessionPort.SetWorkspaceResolver(func(sessionID string) string {
+	resolveSessionWS := func(sessionID string) string {
 		if workspace, ok := workspaces.SessionWorkspace(sessionID); ok {
 			return workspace.ID
 		}
 		return ""
-	})
+	}
+	sessionPort.SetWorkspaceResolver(resolveSessionWS)
+	store.AttachSessionWorkspaceResolver(sessions.Router(), resolveSessionWS)
 	// 已知项目来源：绑定缺失时归属解析按"数据实际所在"定位，都没有 = 未关联
 	// （默认项目），绝不按活跃写作用域猜（视图切换会改变它）。
 	sessionPort.SetProjectSource(func() []string {

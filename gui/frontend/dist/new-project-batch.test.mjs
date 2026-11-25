@@ -31,17 +31,14 @@ test("project creation has a routable session before the split write", () => {
 });
 
 test("binding a project refreshes the authoritative workspace projection", () => {
-  const bindBlock = app.match(/async function bindWorkspaceAndStart\(workspaceID\)[\s\S]*?\n\}/)?.[0] || "";
+  const bindBlock = app.match(/async function beginNewSessionInWorkspace\(workspaceID\)[\s\S]*?\n\}/)?.[0] || "";
   // 加载态经由共用开关 enterSessionSwitchLoading（内部含 renderSessionLoading
   // 与切换在途守卫，见 new-session-switch-loading.test.mjs）。
   const loading = bindBlock.indexOf("enterSessionSwitchLoading()");
-  const begin = bindBlock.indexOf("await beginNewSession()");
-  const bind = bindBlock.indexOf("await invoke(\"BindWorkspace\"");
-  const refresh = bindBlock.indexOf("await refresh(");
+  const begin = bindBlock.indexOf("await beginNewSession(workspaceID)");
   assert.ok(loading >= 0, "切换工作区必须先显示会话切换加载态");
-  assert.ok(begin > loading, "加载态必须在新建/切换会话动作之前立即出现");
-  assert.ok(bind >= 0, "工作区绑定必须调用 BindWorkspace");
-  assert.ok(refresh > bind, "绑定成功后必须重拉权威快照，不能等可丢失的事件");
+  assert.ok(begin > loading, "加载态必须在一步新建/绑定会话动作之前立即出现");
+  assert.ok(!bindBlock.includes('invoke("BindWorkspace"'), "工作区新建必须一步成型，不得再走 Begin + BindWorkspace 两步");
 });
 
 test("new project dialog uses the Codex-like stacked project rows", () => {

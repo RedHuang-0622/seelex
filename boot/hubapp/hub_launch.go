@@ -54,6 +54,9 @@ type SessiondLauncherOptions struct {
 	// master spec 的 system_prompt 从 plugin.md 正文读——身份包缺失时 Launch
 	// 显式失败（一个"自称 atlas 却没有人格"的 master 比起不来更难查）。
 	PluginsDir string
+	// WorkspaceBinder 是「会话 → 工作区归属」的只读兜底（M3）：当 LaunchRequest
+	// 未显式携带 WorkspaceID 时从绑定表读取，并经 --workspace / spec 传入 sessiond。
+	WorkspaceBinder apphub.SessionWorkspaceBinder
 }
 
 // SessiondLauncher 是 apphub.HostLauncher 的真进程实现。
@@ -82,14 +85,21 @@ func NewSessiondLauncher(opts SessiondLauncherOptions) (*SessiondLauncher, error
 //
 // v26：master 会话（Dot 绑定的 sessionID）会先生成一份 master spec（--spec）——
 // 身份包（plugin 人设/技能）与 Dot 身份（C-5）都写进 spec，宿主读完即删。
-func (l *SessiondLauncher) Launch(ctx context.Context, request apphub.LaunchRequest) error {
+func (l *SessiondLauncher) buildLaunchArgs(ctx context.Context, request apphub.LaunchRequest) ([]string, error) {
 	sessionID := strings.TrimSpace(request.SessionID)
 	if sessionID == "" {
-		return errors.New("boot: Launch 缺少 session_id")
+		return nil, errors.New("boot: Launch 缺少 session_id")
+	}
+	workspaceID := strings.TrimSpace(request.WorkspaceID)
+	if workspaceID == "" && l.opts.WorkspaceBinder != nil {
+		workspaceID, _ = l.opts.WorkspaceBinder.SessionWorkspace(ctx, sessionID)
 	}
 	args := []string{
 		"--role=" + shared.SessiondRoleSession,
 		"--session-id=" + sessionID,
+	}
+	if workspaceID != "" {
+		args = append(args, "--workspace="+workspaceID)
 	}
 	if l.opts.StorePath != "" {
 		args = append(args, "--store="+l.opts.StorePath)
@@ -101,13 +111,22 @@ func (l *SessiondLauncher) Launch(ctx context.Context, request apphub.LaunchRequ
 		args = append(args, "--pipe-path="+l.opts.PipePath)
 	}
 	if l.opts.Dots != nil && l.opts.StorePath != "" {
-		specPath, err := l.writeMasterSpec(ctx, sessionID)
+		specPath, err := l.writeMasterSpec(ctx, sessionID, workspaceID)
 		if err != nil {
-			return fmt.Errorf("boot: master spec 生成失败（session=%s）: %w", sessionID, err)
+			return nil, fmt.Errorf("boot: master spec 生成失败（session=%s）: %w", sessionID, err)
 		}
 		if specPath != "" {
 			args = append(args, "--spec="+specPath)
 		}
+	}
+	return args, nil
+}
+
+func (l *SessiondLauncher) Launch(ctx context.Context, request apphub.LaunchRequest) error {
+	sessionID := strings.TrimSpace(request.SessionID)
+	args, err := l.buildLaunchArgs(ctx, request)
+	if err != nil {
+		return err
 	}
 	command := exec.Command(l.opts.Binary, args...)
 	winhide.Apply(command)
@@ -162,15 +181,17 @@ func HubHostLauncher(opts HubOptions) apphub.HostLauncher {
 	} else if strings.TrimSpace(opts.StorePath) != "" {
 		dots = newHubDotRegistry(filepath.Dir(opts.StorePath), 0)
 	}
+	workspaceBinder, _ := newHubWorkspaceBinder(opts.StorePath)
 	launcher, err := NewSessiondLauncher(SessiondLauncherOptions{
-		Binary:     opts.SessiondBinary,
-		StorePath:  opts.StorePath,
-		StateDir:   opts.StateDir,
-		PipePath:   opts.PipePath,
-		Out:        sessiondOut,
-		ErrOut:     sessiondOut,
-		Dots:       dots,
-		PluginsDir: opts.PluginsDir,
+		Binary:          opts.SessiondBinary,
+		StorePath:       opts.StorePath,
+		StateDir:        opts.StateDir,
+		PipePath:        opts.PipePath,
+		Out:             sessiondOut,
+		ErrOut:          sessiondOut,
+		Dots:            dots,
+		PluginsDir:      opts.PluginsDir,
+		WorkspaceBinder: workspaceBinder,
 	})
 	if err != nil {
 		fmt.Fprintf(orStdout(opts.Out), "宿主启动器：%v（本板不能唤醒已淘汰会话，turn.on 会显式回 HOST_UNREACHABLE）\n", err)
@@ -208,7 +229,7 @@ func masterSpecPath(dataRoot, sessionID string) string {
 //
 // 显式失败面：Dot 声明了身份包但插件根里找不到 → Launch 失败（一个"自称 atlas
 // 却没有人格"的 master 比起不来更难查）。
-func (l *SessiondLauncher) writeMasterSpec(ctx context.Context, sessionID string) (string, error) {
+func (l *SessiondLauncher) writeMasterSpec(ctx context.Context, sessionID, workspaceID string) (string, error) {
 	view, ok, err := l.opts.Dots.BySession(ctx, sessionID)
 	if err != nil {
 		return "", fmt.Errorf("读 Dot 注册表: %w", err)
@@ -244,8 +265,9 @@ func (l *SessiondLauncher) writeMasterSpec(ctx context.Context, sessionID string
 			SystemPrompt: prompt,
 		},
 		Execution: hostspec.Execution{
-			Surface:   "hub",
-			SessionID: sessionID,
+			Surface:           "hub",
+			SessionID:         sessionID,
+			ParentWorkspaceID: strings.TrimSpace(workspaceID),
 		},
 		Dot: hostspec.DotIdentity{ID: view.ID, Name: view.Name},
 	}

@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"errors"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -15,11 +16,37 @@ func (bridge *Bridge) Submit(text string) error {
 	return bridge.deps.Submission.Submit(bridge.requestContext(), text)
 }
 
+type workspaceDraftStarter interface {
+	BeginInWorkspace(ctx context.Context, workspaceID string) error
+}
+
 func (bridge *Bridge) BeginNewSession() error {
+	return bridge.BeginNewSessionInWorkspace("")
+}
+
+// BeginNewSessionInWorkspace 一步成型新建会话（I3）：携带 workspaceID 时在
+// session.create 当场写绑定表，不走 Begin → BindWorkspace 两步序列。
+func (bridge *Bridge) BeginNewSessionInWorkspace(workspaceID string) error {
 	bridge.switchMu.Lock()
 	defer bridge.switchMu.Unlock()
-	if err := bridge.deps.Draft.Begin(bridge.requestContext()); err != nil {
-		return err
+	ctx := bridge.requestContext()
+	if workspaceID != "" {
+		if wsDraft, ok := bridge.deps.Draft.(workspaceDraftStarter); ok {
+			if err := wsDraft.BeginInWorkspace(ctx, workspaceID); err != nil {
+				return err
+			}
+		} else {
+			if err := bridge.deps.Draft.Begin(ctx); err != nil {
+				return err
+			}
+			if err := bridge.deps.WorkspaceActions.BindWorkspace(ctx, workspaceID); err != nil {
+				return err
+			}
+		}
+	} else {
+		if err := bridge.deps.Draft.Begin(ctx); err != nil {
+			return err
+		}
 	}
 	bridge.settleCatalog()
 	// 对齐而非"前后会话不同才重订阅"：应用可能已在此前异步回退过视图

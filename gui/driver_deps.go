@@ -1529,6 +1529,13 @@ type driverDraft struct {
 var _ DraftStarter = (*driverDraft)(nil)
 
 func (d *driverDraft) Begin(ctx context.Context) error {
+	return d.BeginInWorkspace(ctx, "")
+}
+
+// BeginInWorkspace 一步成型新建草稿（I3 + M3 lazy spawn）：
+// 仅调用 session.create（携带 workspaceID 当场写绑定表）+ view.Select，
+// 不再调用 ResumeSession（首条消息才拉起 sessiond）。
+func (d *driverDraft) BeginInWorkspace(ctx context.Context, workspaceID string) error {
 	d.mu.Lock()
 	if flight := d.inFlight; flight != nil {
 		d.mu.Unlock()
@@ -1544,7 +1551,7 @@ func (d *driverDraft) Begin(ctx context.Context) error {
 	slotSession, slotCreated := d.slotSession, d.slotCreated
 	d.mu.Unlock()
 
-	err := d.runBegin(ctx, &slotSession, &slotCreated)
+	err := d.runBegin(ctx, &slotSession, &slotCreated, workspaceID)
 
 	d.mu.Lock()
 	d.inFlight = nil
@@ -1563,9 +1570,8 @@ func (d *driverDraft) Begin(ctx context.Context) error {
 	return err
 }
 
-// runBegin 走 create → resume → Select。铸造只发生在槽为空的那条路径上；
-// create 已成功的槽跳过 create 只补 resume（板对重复 session.create 显式拒绝）。
-func (d *driverDraft) runBegin(ctx context.Context, slotSession *string, slotCreated *bool) error {
+// runBegin 走 create → Select（M3 lazy spawn：不立即 resume）。
+func (d *driverDraft) runBegin(ctx context.Context, slotSession *string, slotCreated *bool, workspaceID string) error {
 	if d.lifecycle == nil {
 		return &UnwiredError{
 			Grid: "新草稿（Begin）｜port.DraftStarter", Reason: "缺 port.SessionLifecycle：板上没有 session.create 命令面",
@@ -1577,22 +1583,15 @@ func (d *driverDraft) runBegin(ctx context.Context, slotSession *string, slotCre
 	}
 	if !*slotCreated {
 		if _, err := d.lifecycle.CreateSession(ctx, port.CreateSessionRequest{
-			SessionID: *slotSession, State: "dormant",
+			SessionID:   *slotSession,
+			State:       "dormant",
+			WorkspaceID: strings.TrimSpace(workspaceID),
 		}); err != nil {
-			// create 本身失败：槽作废，下一次重试铸新 sid。只有"create 已成功、
-			// resume 拉不起"的槽才值得复用（孤儿 sid 已在板上占行）；create 未见
-			// 分晓时复用同一 sid，若那次 create 实际已落板，重复 session.create
-			// 会被板显式拒绝，重试反而永久卡死。
+			// create 本身失败：槽作废，下一次重试铸新 sid。
 			*slotSession, *slotCreated = "", false
 			return err
 		}
 		*slotCreated = true
-	}
-	// session.create 只建立 dormant 索引行；真正的执行体由 session.resume 经 hub
-	// 拉起 sessiond 并注册宿主。先 resume 再切视图，避免界面切到一条没有宿主的会话后
-	// 第一次 session.snapshot 就返回 HOST_UNREACHABLE。
-	if _, err := d.lifecycle.ResumeSession(ctx, *slotSession); err != nil {
-		return err
 	}
 	d.view.Select(*slotSession)
 	return nil

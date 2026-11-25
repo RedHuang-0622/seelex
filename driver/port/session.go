@@ -148,9 +148,10 @@ type SessionLifecycle interface {
 // CreateSessionRequest 是新建会话的请求。State 空 = 板侧缺省（dormant）：
 // 新建就占一份驻留是浪费，真要用它自然会 resume/turn.on。
 type CreateSessionRequest struct {
-	SessionID string
-	Title     string
-	State     string
+	SessionID   string
+	Title       string
+	State       string
+	WorkspaceID string
 }
 
 // CreateSessionReceipt 是新建回执：Session 是**索引里那一行**（驱动不必自己拼），

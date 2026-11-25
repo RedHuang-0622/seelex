@@ -48,6 +48,7 @@ func main() {
 	// 宿主运行参数（P2）：数据根、承载的会话、板的管道与状态目录。
 	storePath := fs.String("store", "", "数据根下的 sessions 目录（与主程序 -store 同口径）；宿主必填")
 	sessionID := fs.String("session-id", "", "本进程承载的会话 ID（一会话一进程）")
+	workspaceID := fs.String("workspace", "", "会话所属项目工作区 ID（M3：由 hub 随启动参数带入，对齐写作用域）")
 	pipePath := fs.String("pipe-path", "", "板的管道（缺省用 internal/hubwire 的平台路径）")
 	stateDir := fs.String("state-dir", "", "install_id 派生根（必须与 hub 的 --state-dir 一致）")
 	// 空闲休眠（D27）：**只休眠、永不主动退出**。这里只解析时长并交给 boot，
@@ -89,6 +90,7 @@ func main() {
 		SpecPath:         *specPath,
 		StorePath:        *storePath,
 		SessionID:        *sessionID,
+		WorkspaceID:      *workspaceID,
 		PipePath:         *pipePath,
 		StateDir:         *stateDir,
 		StartedAt:        startedAt,

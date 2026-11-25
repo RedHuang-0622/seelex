@@ -287,6 +287,15 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		release()
 		return nil, err
 	}
+	workspaceBinder, err := newHubWorkspaceBinder(opts.StorePath)
+	if err != nil {
+		if eventHistoryStores != nil {
+			_ = eventHistoryStores.Close()
+		}
+		_ = listener.Close()
+		release()
+		return nil, err
+	}
 	// 会话只读面（W4）：板这一侧**不再开数据根查库**——`opts.Reads` 只在显式注入
 	// 时非 nil（测试夹具/装配方），其余一律由服务端走宿主隧道（host.invoke）。
 	// 于是这里没有"读面句柄"要开、要关、要在失败路径上回滚。
@@ -356,6 +365,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:                     hubUPID,
 		Index:                   index,
+		WorkspaceBinder:         workspaceBinder,
 		Leases:                  leases,
 		Push:                    push,
 		Settings:                settingsOwner,

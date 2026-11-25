@@ -40,7 +40,7 @@ test("task-session new-session shows the skeleton before the RPC wait", () => {
 });
 
 test("workspace bind path shares the same switch-loading helpers", () => {
-  const bindBlock = app.match(/async function bindWorkspaceAndStart\(workspaceID\) \{[\s\S]*?\n\}/)?.[0] || "";
+  const bindBlock = app.match(/async function beginNewSessionInWorkspace\(workspaceID\) \{[\s\S]*?\n\}/)?.[0] || "";
   assert.ok(bindBlock.includes("enterSessionSwitchLoading()"), "工作区路径与任务路径共用同一开关");
   assert.ok(bindBlock.includes("exitSessionSwitchLoading()"), "工作区路径共用同一收尾");
 });

@@ -605,37 +605,24 @@ func TestDriverSnapshotRacesEnterExactlyOneDraftSession(t *testing.T) {
 	}
 }
 
-// TestDriverDraftBeginRetryAfterFailureReusesMintedDraftSlot：Begin 在铸造之后
-// 失败（如 resume 拉不起宿主）时，下一次快照轮询的重试必须复用已铸造的草稿
-// 槽 sid——既不新铸 sid、也不重复 create（板对重复 session.create 显式拒绝）。
-// 否则每次失败重试都遗弃一个 dormant 孤儿行，这正是"一发两会话"的另一条来路。
+// TestDriverDraftBeginRetryAfterFailureReusesMintedDraftSlot：M3 lazy spawn 后
+// Begin 只走 session.create（不走 session.resume）。create 失败时槽作废，
+// 视图保持为空；下一次重试铸新 sid（不遗弃未确认状态的孤儿行）。
 func TestDriverDraftBeginRetryAfterFailureReusesMintedDraftSlot(t *testing.T) {
-	lifecycle := &stubLifecycle{resumeErr: errors.New("板暂不可达")}
+	lifecycle := &stubLifecycle{createErr: errors.New("板暂不可达")}
 	deps, view := DriverDependencies(DriverPortSet{
 		Catalog: &stubCatalog{}, Reads: &syncReads{}, Lifecycle: lifecycle,
 		Turns: &stubTurns{}, Answers: &stubAnswers{},
 	}, DriverOptions{DriverID: "seelex-gui"})
 
 	if _, err := deps.ViewSnapshot.Snapshot(context.Background()); err == nil {
-		t.Fatal("resume 失败时快照应当报错（保持空视图）")
+		t.Fatal("create 失败时快照应当报错（保持空视图）")
 	}
-	if len(lifecycle.created) != 1 {
-		t.Fatalf("第一次 Begin 只应铸造一个 sid，实际 session.create %d 次：%v", len(lifecycle.created), lifecycle.created)
-	}
-	minted := lifecycle.created[0].SessionID
 	if view.SessionID() != "" {
 		t.Fatalf("Begin 失败后视图应保持为空：view=%q", view.SessionID())
 	}
-
-	if _, err := deps.ViewSnapshot.Snapshot(context.Background()); err == nil {
-		t.Fatal("resume 仍失败时快照应继续报错")
-	}
-	if len(lifecycle.created) != 1 {
-		t.Fatalf("重试必须复用已铸造的草稿槽 sid（不得新铸/重复 create），实际 session.create %d 次：%v",
-			len(lifecycle.created), lifecycle.created)
-	}
-	if len(lifecycle.resumed) != 2 || lifecycle.resumed[0] != minted || lifecycle.resumed[1] != minted {
-		t.Fatalf("两次 Begin 都应 resume 同一个草稿 sid %q：%v", minted, lifecycle.resumed)
+	if len(lifecycle.resumed) != 0 {
+		t.Fatalf("lazy spawn 后 Begin 不应调用 ResumeSession：%v", lifecycle.resumed)
 	}
 }
 
@@ -964,35 +951,34 @@ func TestDriverDraftBeginCreatesAndResumesHost(t *testing.T) {
 	if err := deps.Draft.Begin(context.Background()); err != nil {
 		t.Fatalf("Draft.Begin: %v", err)
 	}
-	if len(lifecycle.created) != 1 || len(lifecycle.resumed) != 1 {
-		t.Fatalf("新草稿必须 create + resume 各一次，实际 created=%+v resumed=%v", lifecycle.created, lifecycle.resumed)
+	if len(lifecycle.created) != 1 || len(lifecycle.resumed) != 0 {
+		t.Fatalf("M3 lazy spawn：新草稿只应 create 一次、不立即 resume，实际 created=%+v resumed=%v", lifecycle.created, lifecycle.resumed)
 	}
 	sessionID := lifecycle.created[0].SessionID
 	if sessionID == "" || lifecycle.created[0].State != "dormant" {
 		t.Fatalf("session.create 入参不对：%+v", lifecycle.created[0])
 	}
-	if got, want := lifecycle.calls, []string{"create:" + sessionID, "resume:" + sessionID}; len(got) != 2 ||
-		got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("新草稿调用顺序 = %v，期望 %v；只 create 会留下没有宿主可读快照的 dormant 会话", got, want)
+	if got, want := lifecycle.calls, []string{"create:" + sessionID}; len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("新草稿调用顺序 = %v，期望 %v", got, want)
 	}
 	if view.SessionID() != sessionID {
-		t.Fatalf("resume 成功后视图会话 = %q，期望 %q", view.SessionID(), sessionID)
+		t.Fatalf("Begin 成功后视图会话 = %q，期望 %q", view.SessionID(), sessionID)
 	}
 }
 
 func TestDriverDraftBeginKeepsViewWhenResumeFails(t *testing.T) {
-	resumeErr := errors.New("sessiond 启动失败")
-	lifecycle := &stubLifecycle{resumeErr: resumeErr}
+	createErr := errors.New("session.create 失败")
+	lifecycle := &stubLifecycle{createErr: createErr}
 	deps, view := DriverDependencies(DriverPortSet{
 		Reads: &stubReads{}, Lifecycle: lifecycle, Catalog: &stubCatalog{}, Turns: &stubTurns{}, Answers: &stubAnswers{},
 	}, DriverOptions{InitialSessionID: "sess-old"})
 
 	err := deps.Draft.Begin(context.Background())
-	if !errors.Is(err, resumeErr) {
-		t.Fatalf("Draft.Begin 错误 = %v，期望透传 resume 错误", err)
+	if !errors.Is(err, createErr) {
+		t.Fatalf("Draft.Begin 错误 = %v，期望透传 create 错误", err)
 	}
 	if view.SessionID() != "sess-old" {
-		t.Fatalf("resume 失败后视图切到了 %q，期望保留 sess-old；否则界面会显示一个无宿主会话", view.SessionID())
+		t.Fatalf("create 失败后视图切到了 %q，期望保留 sess-old", view.SessionID())
 	}
 }
 

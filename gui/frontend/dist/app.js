@@ -2705,7 +2705,7 @@ async function dispatchSessionListAction(data) {
     return;
   }
   if (data.workspaceNewSession) {
-    await bindWorkspaceAndStart(data.workspaceNewSession);
+    await beginNewSessionInWorkspace(data.workspaceNewSession);
     return;
   }
   if (data.pinSession) {
@@ -6558,12 +6558,16 @@ function showNewSessionStep(step) {
   elements["new-session-step-2"].classList.toggle("hidden", step !== 2);
 }
 
-async function beginNewSession() {
+async function beginNewSession(workspaceID = "") {
   try {
     showLeftPage("tasks");
     // BeginNewSession 在返回前已等过一轮会话目录刷新，因此这次重拉的快照
     // 携带权威左侧栏列表（前端不再回填旧列表掩盖异步竞态）。
-    await invoke("BeginNewSession");
+    if (workspaceID) {
+      await invoke("BeginNewSessionInWorkspace", workspaceID);
+    } else {
+      await invoke("BeginNewSession");
+    }
     await refresh({ scroll: "bottom" });
   }
   catch (error) { showToast(error); }
@@ -6591,16 +6595,13 @@ function exitSessionSwitchLoading() {
   }
 }
 
-async function bindWorkspaceAndStart(workspaceID) {
+async function beginNewSessionInWorkspace(workspaceID) {
   enterSessionSwitchLoading();
   try {
     closeNewSessionModal();
-    // 新会话默认未关联工作区：BeginNewSession 会清空上一个会话继承的项目
-    // 绑定（任务会话真正未关联）。因此先进入草稿，再在草稿上显式绑定
-    // 工作区——「工作区会话」仍带项目上下文，首次提交时物化到该项目。
-    await beginNewSession();
-    await invoke("BindWorkspace", workspaceID);
-    await refresh({ scroll: "bottom" });
+    // 一步成型（I3）：新建工作区会话直接经 BeginNewSessionInWorkspace 在
+    // session.create 当场写入归属，不再走 BeginNewSession → BindWorkspace 两步序列。
+    await beginNewSession(workspaceID);
   } catch (error) {
     showToast(error);
   } finally {
@@ -6743,7 +6744,7 @@ elements["new-project-create"].addEventListener("click", async () => {
 elements["new-session-workspace-list"].addEventListener("click", async event => {
   const workspaceButton = event.target.closest?.("[data-new-session-ws]");
   if (workspaceButton) {
-    await bindWorkspaceAndStart(workspaceButton.dataset.newSessionWs);
+    await beginNewSessionInWorkspace(workspaceButton.dataset.newSessionWs);
     return;
   }
   if (event.target.closest?.("[data-new-session-unbind]")) {
