@@ -30,6 +30,15 @@ type asyncPayload struct {
 	// Execution 是这条作业**实际实施**的沙箱能力摘要（2026-11-20 沙箱改造 M4）：
 	// 与同步 bash 回执的 execution 同一份形状。空值不占字节（omitempty 指针）。
 	Execution *dto.ExecutionSummary `json:"execution,omitempty"`
+	// ── 区间读四格（P3：bg_manage 带 offset/max_bytes/full 时才有值）──────────
+	//
+	// 它们只描述"这一次读的是文件的哪一段"，不描述作业本身；缺省全空，于是老的
+	// 消费式 fetch 回执逐字节不变。
+	OutputRef  string `json:"output_ref,omitempty"`  // 产出文件路径（= LogPath，产品自有落点时就是它）
+	Offset     int64  `json:"offset,omitempty"`      // 本次读的起点
+	NextOffset int64  `json:"next_offset,omitempty"` // 下次该从哪读（= offset + len(output)）
+	TotalBytes int64  `json:"total_bytes,omitempty"` // 产出文件总字节数
+	HasMore    bool   `json:"has_more,omitempty"`    // 后面还有没读到的字节
 }
 
 // encodeAsync 把载荷渲染成**字节**（JSON）。契约层的出参一律 []byte：那份字节

@@ -317,6 +317,9 @@ type taskProvider struct {
 	delay time.Duration
 	// failAlways = 每一轮都 500（反例用：让这一轮**真的**跑失败）。
 	failAlways bool
+	// answer 是本用例给 mock provider 的答复正文（空 = 用 taskTurnText）。
+	// 落点用例需要一份**记录塞不下**的长正文（> 8KiB），所以允许按用例替换。
+	answer string
 }
 
 func (p *taskProvider) count() int {
@@ -360,9 +363,15 @@ func (p *taskProvider) serve(t *testing.T, writer http.ResponseWriter, request *
 		http.Error(writer, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+	answer := taskTurnText
+	p.mu.Lock()
+	if p.answer != "" {
+		answer = p.answer
+	}
+	p.mu.Unlock()
 	writeTaskSSE(t, writer, flusher, map[string]any{
 		"choices": []any{map[string]any{
-			"index": 0, "delta": map[string]any{"content": taskTurnText}, "finish_reason": "stop",
+			"index": 0, "delta": map[string]any{"content": answer}, "finish_reason": "stop",
 		}},
 	})
 	fmt.Fprint(writer, "data: [DONE]\n\n")

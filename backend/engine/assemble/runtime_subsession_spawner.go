@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -118,6 +119,13 @@ func (r *Runtime) runDelegatedWorker(ctx context.Context, spawner workunit.Subse
 		return err
 	}
 	if path := strings.TrimSpace(request.OutputPath); path != "" {
+		// 子进程收口时已把**全文**写进这条落点（spec 的 `execution.output_path`）。
+		// 这里只确认它写成没有：写成了就**什么都不做**——再用 `Summary` 覆盖一遍
+		// 等于把全文换回 8KiB 预览，那正是本次要修的病。
+		if _, ok := readSubsessionOutput(path); ok {
+			return nil
+		}
+		// 没写成（老 spec 没带落点 / 子进程写失败）：退回旧行为，把预览写进去。
 		return r.writeWorkerOutput(path, result.Summary)
 	}
 	if trimmed := strings.TrimSpace(result.Summary); trimmed != "" && sink != nil {
@@ -344,6 +352,9 @@ func workerSubsessionSpawnRequest(request teamwork.WorkerRequest, mainSessionID 
 		// ctx 到期被 kill，委派分支永远拿不到 `done`。
 		Task:       workerRoundInput(request),
 		TaskTurnID: subsessionTurnID(subID),
+		// 正文落点：原样搬派活现场那一格（`WorkerRequest.OutputPath` 同时给了
+		// `jobs.Spec.OutputPath`，两边指同一个文件）。空 = 无落点，收口走旧行为。
+		OutputPath: strings.TrimSpace(request.OutputPath),
 	}
 }
 
@@ -411,17 +422,10 @@ func (r *Runtime) DispatchSubagentUnit(ctx context.Context, item dto.SubagentDis
 			return "", err
 		}
 		profileHash = resolved.PromptHash
-		member.RoleName = resolved.ID
-		member.SystemPrompt = resolved.SystemPrompt
-		if len(member.Plugins) == 0 && len(resolved.Plugins) > 0 {
-			member.Plugins = append([]string(nil), resolved.Plugins...)
-		}
-		if member.ToolsPolicy == "" && resolved.ToolsPolicy != "" {
-			member.ToolsPolicy = resolved.ToolsPolicy
-		}
-		if member.ModelPolicy == "" && resolved.ModelPolicy != "" {
-			member.ModelPolicy = resolved.ModelPolicy
-		}
+		// 装配裁决走**唯一实现**（P4）：显式声明优先、Profile 兜底，提示词归 Profile。
+		// 收成一处之后，fork 面与 team 面是同一份判据——同一个角色不会在两条路上拿到
+		// 两套工具面。
+		member = teamdomain.ResolveMemberAssembly(member, resolved)
 	}
 	parentSID := strings.TrimSpace(seetelemetry.SessionIDFromContext(ctx))
 	if parentSID == "" && r != nil {
@@ -440,6 +444,10 @@ func (r *Runtime) DispatchSubagentUnit(ctx context.Context, item dto.SubagentDis
 		Member:          member,
 		Task:            item.Goal,
 		TaskTurnID:      subsessionTurnID(subID),
+		// 正文落点：fork 面今天没有任何产品自有输出面（那是 teammate 的 OutputStore），
+		// 于是正文超 8KiB 就只剩 sha256。这里按 subagent id 从同一个产品面分配一份，
+		// 子进程收口写全文，父侧（本函数）读回来交给调用方。
+		OutputPath: r.allocateSubagentOutputPath(ctx, subID),
 	}
 	proc, err := spawner.Spawn(ctx, req)
 	if err != nil {
@@ -468,5 +476,45 @@ func (r *Runtime) DispatchSubagentUnit(ctx context.Context, item dto.SubagentDis
 	if err := settleWorkerSubsessionResult(res); err != nil {
 		return "", err
 	}
+	// 正文全文在落点文件里（子进程收口时写的）；读不到才退回记录里那份预览，
+	// 并把"退回了"这件事说清楚——静默给预览等于让调用方以为拿到了全文。
+	if full, ok := readSubsessionOutput(req.OutputPath); ok {
+		return full, nil
+	}
 	return res.Summary, nil
+}
+
+// allocateSubagentOutputPath 给一条 subagent 派发分配正文落点（空 = 产品面未装配）。
+//
+// 复用 teammate 那套产品自有输出面（`teamwork.JobOutputs`，落 `<sessionRoot>/teamwork/jobs`），
+// 键从角色名换成 subagent id：两条路同一处分配、同一处清理（`ClearJobOutputs`），
+// 不新造第二套目录约定。
+func (r *Runtime) allocateSubagentOutputPath(ctx context.Context, subID string) string {
+	key := strings.TrimSpace(subID)
+	if key == "" {
+		return ""
+	}
+	outputs := r.teamworkJobOutputs()
+	if outputs == nil {
+		return ""
+	}
+	path, err := outputs.JobOutputPath(ctx, key)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(path)
+}
+
+// readSubsessionOutput 读回子进程写下的一份正文；空路径 / 读不到 / 空文件 = false
+// （调用方按"无落点"降级，不把空当成一份正文）。
+func readSubsessionOutput(path string) (string, bool) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return "", false
+	}
+	return string(data), true
 }

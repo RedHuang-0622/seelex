@@ -79,6 +79,17 @@ type JobHandle struct {
 	// 负数 = 立即返回当前增量、超上限按上限。它属于"这一次请求"，所以挂在请求结构
 	// 上，而不是给 Manage 再开一个函数（契约固定为两个函数）。
 	WaitMS int
+	// ── 区间读三格（P3）──────────────────────────────────────────────────
+	//
+	// 三格任一出现（HasOffset / Full / MaxBytes>0）= **区间读**：按文件偏移读一段，
+	// **不推进消费游标**，取过的字节下次还给。全都不出现 = 老的消费式增量，逐字节不变。
+	//
+	// 为什么用 HasOffset 而不是让 0 兼作"没给"：`offset=0` 是"从头重读"这个**有意义
+	// 的请求**，与"没给 offset"必须分开——混了就会让"+offset=0 想重读全文"退化成增量。
+	HasOffset bool
+	Offset    int64
+	MaxBytes  int64
+	Full      bool
 }
 
 // JobOp 是 Manage 支持的操作。
@@ -355,6 +366,16 @@ func (m *jobManager) Done(ctx context.Context, handle JobHandle) ([]byte, error)
 	if !m.router.async.retire(handle.Handle) {
 		return nil, fmt.Errorf("bg_manage: 句柄 %q 无法销项（已被销项或驱逐）", handle.Handle)
 	}
+	// 销项成功 = "这一行从打点表上划掉了"：下游（子代理记录回收）据此动手。
+	// 通知在返回回执之前发：回执是"已销项"的承诺，回收若失败也不该让回执说谎。
+	m.router.notifyJobRetired(JobEvent{
+		Handle:    run.handle,
+		Kind:      string(run.kind),
+		SessionID: run.sessionID,
+		Title:     run.description,
+		Running:   false,
+		At:        time.Now(),
+	})
 	return renderRetired(run)
 }
 

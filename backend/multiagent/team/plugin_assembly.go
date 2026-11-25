@@ -35,6 +35,38 @@ func ResolvePluginAssembly(explicit, roleOwn []string) []string {
 	return NormalizePluginNames(roleOwn)
 }
 
+// ResolveMemberAssembly 是「这一轮装配什么」的**唯一裁决**（P4，2026-11-25）。
+//
+// 规则一句话：**显式声明非空则用显式，否则用 Agent Profile 兜底**。即"计划成员是契约，
+// Profile 是模板"——回执里报的装配（plugins / tools_policy / model_policy）就是运行时真用的
+// 那一份，历史计划也能按当时的快照复现；改 Profile 只影响之后新建的派发。
+//
+// 为什么要把这条规则收成函数：它原先散在两处——`ResolvePluginAssembly` 管 plugins 一个
+// 字段，`runtime_subsession_spawner.go` 又手写一遍管 plugins/tools_policy/model_policy 三格。
+// 于是 fork 面（直接吃 Profile）与 team 面（走计划成员）是两次独立计算，同一个角色在两条路
+// 上可能装配出不同的工具面。一个实现 = 一面。
+//
+// SystemPrompt 是**例外，归 Profile**：提示词是 Profile 的身份（它就是那个"人设"），计划
+// 成员没有"半个提示词"的语义；拿计划里的片段盖掉它只会得到两份话。所以这里显式覆盖，
+// 与本函数其余字段的"显式优先"不同——这一条刻意写死在代码里，免得以后有人"顺手统一"。
+func ResolveMemberAssembly(declared dto.TeamMember, profile dto.AgentProfile) dto.TeamMember {
+	out := declared
+	out.Plugins = ResolvePluginAssembly(declared.Plugins, profile.Plugins)
+	if strings.TrimSpace(out.ToolsPolicy) == "" {
+		out.ToolsPolicy = strings.TrimSpace(profile.ToolsPolicy)
+	}
+	if strings.TrimSpace(out.ModelPolicy) == "" {
+		out.ModelPolicy = strings.TrimSpace(profile.ModelPolicy)
+	}
+	if prompt := strings.TrimSpace(profile.SystemPrompt); prompt != "" {
+		out.SystemPrompt = prompt
+	}
+	if strings.TrimSpace(out.RoleName) == "" {
+		out.RoleName = strings.TrimSpace(profile.ID)
+	}
+	return out
+}
+
 // NormalizePluginNames 去首尾空白、丢弃空项、保序去重；清完为空 = nil（"没装配"
 // 与"装配了零个"必须是同一个形态，否则空集语义会在某一条分支上变成"装配了空集"）。
 //

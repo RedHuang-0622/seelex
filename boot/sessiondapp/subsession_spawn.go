@@ -686,6 +686,10 @@ func teammateSpecFor(req workunit.SubsessionSpawnRequest, parent contracthub.UPI
 		ParentWorkspaceID: strings.TrimSpace(parentWorkspaceID),
 		// subsession **必须显式 0**：单层分工是这套模型的边界（D2）。
 		MaxSubsessions: 0,
+		// 本轮正文的产品自有落点：原样搬父给的那一格（空 = 无落点、旧行为逐字节不变）。
+		// 子进程收口时把全文写到这里，父侧从这条路径读回——记录里的 Summary 仍是
+		// 有界预览，不因此变胖。
+		OutputPath: strings.TrimSpace(req.OutputPath),
 	}
 	// 这一轮要干什么：**原样**写进 spec（阶段 4「把活交出去」，wi-m4-delegate）。
 	// 空 = 没有正文（子进程按既有口径等 host.deliver，旧行为逐字节不变）。

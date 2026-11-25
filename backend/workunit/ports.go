@@ -166,6 +166,13 @@ type SubsessionSpawnRequest struct {
 	// 做成父给的一格而不是子进程自己编：回合号是审计面的键（`turn.started` /
 	// `host.item_delta` / `turn.completed` 都带它），两处各编一个就成了两条对不上的时间线。
 	TaskTurnID string
+	// OutputPath 是本轮正文的产品自有落点（绝对路径；空 = 无落点）。
+	//
+	// 它解决的是"正文只活在子进程内存里"这件事：记录（`Record.ResultJSON`）守着
+	// 8KiB 内联口径，超限只留字节数+sha256（见 `boot/sessiondapp/sessiond_record.go`
+	// 的 `subsessionResultInlineLimit`）。于是正文要么有个落点，要么在收口那一刻蒸发。
+	// 这一格就是那个落点：子进程收口时把 `lastText` 全文写进去，父侧读它。
+	OutputPath string
 }
 
 // SubsessionExit 是一个子进程的终态读数。

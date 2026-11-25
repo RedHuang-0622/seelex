@@ -3,6 +3,8 @@ package assemble
 import (
 	"context"
 	"fmt"
+	"log"
+	"strings"
 
 	frameworkevent "github.com/RedHuang-0622/Seele/event"
 	"github.com/RedHuang-0622/Seele/session"
@@ -199,12 +201,17 @@ func (a subagentJobsAdapter) Add(spec fork.SubagentJobSpec, cancel context.Cance
 	if router == nil {
 		return "", fmt.Errorf("子代理作业面不可用（工具路由未装配）；子代理派发只走作业面，不退化成阻塞调用")
 	}
-	return router.AddSubagentJob(toolreg.JobSpec{
+	handle, err := router.AddSubagentJob(toolreg.JobSpec{
 		Kind:      toolreg.JobKindSubagent,
 		SessionID: spec.SessionID,
 		Command:   spec.Goal,
 		Title:     "子代理 " + spec.ID + ": " + spec.Goal,
 	}, cancel)
+	if err != nil {
+		return "", err
+	}
+	a.runtime.rememberSubagentJob(handle, spec.ID)
+	return handle, nil
 }
 
 // Note 追加子代理的已产出内容（kill 后仍可 fetch）。
@@ -236,6 +243,63 @@ func (r *Runtime) subagentJobs() fork.SubagentJobs {
 		return nil
 	}
 	return subagentJobsAdapter{runtime: r}
+}
+
+// rememberSubagentJob 记下"作业句柄 → 子代理 id"。
+//
+// 这张表服务于**销项即回收**（P2）：`bg_manage(op=done)` 只给句柄与标题，而节点记录的
+// 存储键是 id；从标题里去猜 id 是脆的（id 与 goal 都允许含冒号），所以在登记那一刻钉死。
+func (r *Runtime) rememberSubagentJob(handle, id string) {
+	handle, id = strings.TrimSpace(handle), strings.TrimSpace(id)
+	if r == nil || handle == "" || id == "" {
+		return
+	}
+	r.subagentJobMu.Lock()
+	if r.subagentJobIDs == nil {
+		r.subagentJobIDs = map[string]string{}
+	}
+	r.subagentJobIDs[handle] = id
+	r.subagentJobMu.Unlock()
+}
+
+// forgetSubagentJob 取走并忘掉某句柄对应的子代理 id（销项那一刻调用一次）。
+func (r *Runtime) forgetSubagentJob(handle string) string {
+	handle = strings.TrimSpace(handle)
+	if r == nil || handle == "" {
+		return ""
+	}
+	r.subagentJobMu.Lock()
+	id := r.subagentJobIDs[handle]
+	delete(r.subagentJobIDs, handle)
+	r.subagentJobMu.Unlock()
+	return id
+}
+
+// releaseSubagentRecord 删掉一条**已销项**子代理的节点记录。
+//
+// 收口（finish）不再删记录（P2）：正文落点只有一份，而记录是"这份正文属于谁"的唯一
+// 索引，删早了主 agent 就拿不到了。销项才是"这一行已经确认收到"的那一刻——到这里才
+// 把索引也带走。删不到不算错（记录可能已被会话清理兜底带走），只留痕。
+func (r *Runtime) releaseSubagentRecord(id string) {
+	id = strings.TrimSpace(id)
+	if r == nil || r.nodeSessionStore == nil || id == "" {
+		return
+	}
+	mainID := strings.TrimSpace(r.MainSessionID())
+	if mainID == "" {
+		return
+	}
+	if err := r.nodeSessionStore.Delete(r.nodeSessionStore.ProjectID(), mainID, id); err != nil {
+		log.Printf("seelex: 回收已销项子代理记录 %q 失败：%v", id, err)
+	}
+}
+
+// releaseSubagentRecordForHandle 是销项钩子的落点：句柄→id→删记录。
+func (r *Runtime) releaseSubagentRecordForHandle(handle string) {
+	if r == nil {
+		return
+	}
+	r.releaseSubagentRecord(r.forgetSubagentJob(handle))
 }
 
 // forkSubagentsHandler 是 fork_subagents 的执行入口（委托 fork.Tool.Handle）。

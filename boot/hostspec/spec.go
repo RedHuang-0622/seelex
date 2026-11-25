@@ -68,6 +68,14 @@ type Execution struct {
 	// 子进程必须在任何 store 写入前把 Router 对齐到这一格，否则自己的记录会落到空项目，
 	// 父侧按真实项目格回读时只能看到“子未写记录”。空 = 旧 spec，保持原有不猜行为。
 	ParentWorkspaceID string `json:"parent_workspace_id,omitempty"`
+	// OutputPath 是本轮正文的**产品自有落点**（绝对路径；空 = 无落点，沿用旧行为）。
+	//
+	// 为什么它必须走到 spec 上：正文全文只在子进程手里（`subsessionRecord.lastText`），
+	// 而产物记录守着 8KiB 内联口径（`subsession_record.go` 的 `subsessionResultInlineLimit`）
+	// ——超限时记录只留字节数+sha256。于是"正文归产品自有输出文件"这句话要成立，只有
+	// 一个落点：派工方在请求上给路径，子进程收口时自己写。父侧读这份文件，不再拿
+	// Summary 预览冒充正文。
+	OutputPath string `json:"output_path,omitempty"`
 }
 
 // Lease 是 spec 的**租约**段：写权的预期身份（读完即删之后，这段是"派工

@@ -2,7 +2,6 @@ package session
 
 import (
 	"encoding/json"
-	"log"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -379,7 +378,16 @@ func (s *SubagentSessions) handle(cmd subagentSessionCmd) {
 }
 
 // finalizeLocked 节点结束时收敛持久化（actor goroutine 内调用）：
-// 1) 组装最终记录；2) conclusionSink 交给 mainagent 侧；3) 删除节点记录文件。
+// 1) 组装最终记录；2) conclusionSink 交给 mainagent 侧；3) **保留**记录（不删）。
+//
+// 第三步的口径（2026-11-25 生命周期修复 P2）：收口那一刻**不再删**节点记录。
+// 理由是可读窗口——正文落点只有一份（`execution.output_path`），而记录是"这份正文
+// 属于谁、跑到哪"的唯一索引；收口即删，等于在主 agent 还可能要读的时候把索引抽走
+// （此前只有收口→删记录之间的几十毫秒窗口，正文以外的取证全没了）。
+//
+// 删除动作下沉到"这件事被认领或回收"的那一刻，两处：
+//   - fork 面没有 accept，等价事件是**作业销项**（`bg_manage(op=done)`）；
+//   - 兜底是会话清理（会话目录整体回收，记录随目录一起走）。
 func (s *SubagentSessions) finalizeLocked(nodeID string) {
 	if s.writer == nil || nodeID == "" {
 		return
@@ -395,12 +403,6 @@ func (s *SubagentSessions) finalizeLocked(nodeID string) {
 	record.MainSessionID = mainID
 	if s.conclusionSink != nil {
 		s.conclusionSink(mainID, record)
-	}
-	projectID := s.writer.Store().ProjectID()
-	if record.SessionID != "" {
-		if err := s.writer.Store().Delete(projectID, mainID, record.SessionID); err != nil {
-			log.Printf("backend/multiagent/subagent: delete node session %q: %v", nodeID, err)
-		}
 	}
 }
 

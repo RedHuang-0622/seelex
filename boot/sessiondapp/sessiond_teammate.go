@@ -443,6 +443,10 @@ func wiringFromSpec(spec TeammateSpec) TeammateWiring {
 			WorkItemID:        strings.TrimSpace(spec.Execution.WorkItemID),
 			ParentWorkspaceID: strings.TrimSpace(spec.Execution.ParentWorkspaceID),
 			MaxSubsessions:    spec.Execution.MaxSubsessions,
+			// 正文落点必须**逐字**搬过来：它是收口时唯一会写的那个文件。漏了这一格，
+			// spec 里有路径、生效装配里没有，子进程照旧只留 8KiB 预览——而所有既有用例
+			// 都是绿的（它们看 Summary）。端到端用例 subsession_output_path_test.go 钉这一格。
+			OutputPath: strings.TrimSpace(spec.Execution.OutputPath),
 		},
 		Lease: spec.Lease,
 		Task: TeammateTask{

@@ -38,6 +38,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -72,7 +73,10 @@ var (
 // 零值不可用：坐标（会话作用域 / 主会话 / 子会话）与身份栏由 `attachSubsessionRecord`
 // 从**本进程自己的事实**折出来。
 type subsessionRecord struct {
-	ledger        *storeworkunit.SessionStore
+	ledger *storeworkunit.SessionStore
+	// outputPath 是本轮正文的产品自有落点（空 = 无落点）。收口时把 `lastText` 全文写进去
+	// ——记录只留 8KiB 内联口径，正文不能只活在内存里。
+	outputPath    string
 	out           io.Writer
 	projectID     string
 	mainSessionID string // 记录按主会话索引：= --parent-upid 的第一段（见 mainSessionIDFromUPID）
@@ -160,7 +164,10 @@ func (a *SessiondApp) attachSubsessionRecord(assembly *SessionAssembly) *subsess
 		nodeID:        nodeID,
 		stamp:         stamp,
 		startedAt:     startedAt.UTC(),
-		now:           func() time.Time { return time.Now().UTC() },
+		// 正文落点随 spec 进来（`execution.output_path`）；老 spec / 未派工方给路径时为空，
+		// 收口就不写文件——旧行为逐字节不变。
+		outputPath: strings.TrimSpace(a.wiring.Execution.OutputPath),
+		now:        func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -275,6 +282,12 @@ func (r *subsessionRecord) finish(serveErr error) {
 	status, reason := r.outcome(serveErr)
 	exitCode := subsessionExitCodeFor(serveErr)
 	summary := r.terminalSummary()
+	// 正文落点：全文写进派工方给的那条路径（记录里仍是 8KiB 口径的预览，不双写）。
+	//
+	// 顺序刻意在终态之前：先让"正文已可读"成为事实，再写终态——反过来会出现
+	// "记录说 done，正文还没写完"的窗口，而父侧正是拿到 done 就去读文件。
+	// 写失败不吞：留一行原因，父侧按"无落点"降级（拿 Summary 预览），不伪装成全文。
+	r.persistOutput()
 
 	record := r.loadOrNew()
 	if record.Subsession == nil {
@@ -391,6 +404,37 @@ func (r *subsessionRecord) resultJSON() []byte {
 		return nil
 	}
 	return encoded
+}
+
+// persistOutput 把本轮正文**全文**写进派工方给的产品自有落点。
+//
+// 为什么是子进程写、而不是父写完再搬：全文只在这里（`lastText` 是本进程这一轮的
+// 原始答复），父手上只有记录里那份 8KiB 口径的预览。让父来写，写出去的永远是预览。
+//
+// 空路径 = 无落点（老 spec / 非派工路径）→ 什么都不做，旧行为逐字节不变。
+// 空正文 = 没有可写的东西 → 也不建空文件（"没产出"与"产出为空"是两件事，别混）。
+func (r *subsessionRecord) persistOutput() {
+	path := strings.TrimSpace(r.outputPath)
+	if path == "" {
+		return
+	}
+	if strings.TrimSpace(r.lastText) == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		r.reportf("正文落点目录建不出来（父侧将按无落点降级）", err)
+		return
+	}
+	// 先写临时文件再改名：父侧拿到 done 就去读，读到半截正文比读不到更坏。
+	tmp := path + ".partial"
+	if err := os.WriteFile(tmp, []byte(r.lastText), 0o644); err != nil {
+		r.reportf("正文落点写失败（父侧将按无落点降级）", err)
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		r.reportf("正文落点改名失败（父侧将按无落点降级）", err)
+	}
 }
 
 // loadOrNew 读回盘上那份（没有 = 一条空记录）。

@@ -2,7 +2,6 @@ package session
 
 import (
 	"bytes"
-	"errors"
 	"log"
 	"strings"
 	"testing"
@@ -100,7 +99,7 @@ func TestSubagentSessionsLifecyclePersistConclusionDelete(t *testing.T) {
 		t.Fatalf("record summary = %q, want ok", record.Summary)
 	}
 
-	// 结束收敛：结论回传 mainagent，记录文件删除。
+	// 结束收敛：结论回传 mainagent；记录**保留**（P2 之后收口不删，删在销项/会话清理）。
 	subagents.Unregister("n1")
 	if len(conclusions) != 1 {
 		t.Fatalf("conclusion sink calls = %d, want 1", len(conclusions))
@@ -108,8 +107,8 @@ func TestSubagentSessionsLifecyclePersistConclusionDelete(t *testing.T) {
 	if conclusions[0].Status != "done" || conclusions[0].Summary != "ok" || len(conclusions[0].ResultJSON) == 0 {
 		t.Fatalf("conclusion = %+v", conclusions[0])
 	}
-	if _, err := nodeStore.Load("", "sess_main", "node-abc"); !errors.Is(err, storeworkunit.ErrNotFound) {
-		t.Fatalf("record after unregister = %v, want ErrNodeSessionNotFound", err)
+	if _, err := nodeStore.Load("", "sess_main", "node-abc"); err != nil {
+		t.Fatalf("收口之后记录必须还在（保留到销项/会话清理）：%v", err)
 	}
 	// 内存详情数据面保留（进程存活期内仍可读）。
 	if _, ok := subagents.Conversation("n1"); !ok {
@@ -240,7 +239,7 @@ func TestSubagentSessionsPersistFailedOutcome(t *testing.T) {
 	if len(conclusions) != 1 || conclusions[0].Status != "failed" || conclusions[0].Error != "llm completion failed" {
 		t.Fatalf("failed conclusion = %+v", conclusions)
 	}
-	if _, err := nodeStore.Load("", "sess_main", "node-fail"); !errors.Is(err, storeworkunit.ErrNotFound) {
-		t.Fatalf("failed record after unregister = %v, want ErrNodeSessionNotFound", err)
+	if _, err := nodeStore.Load("", "sess_main", "node-fail"); err != nil {
+		t.Fatalf("失败节点的记录同样保留到销项/会话清理：%v", err)
 	}
 }

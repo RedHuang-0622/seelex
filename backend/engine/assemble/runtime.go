@@ -301,6 +301,14 @@ type Runtime struct {
 	subsessionSpawnerMu sync.RWMutex
 	subsessionSpawner   workunit.SubsessionSpawner
 
+	// subagentJobIDs 把子代理作业句柄映射回**它派的是哪个 subagent**（句柄→id）。
+	//
+	// 为什么需要这张表：销项钩子（`toolreg.Router.SetJobRetireHook`）只拿得到句柄与标题，
+	// 而节点记录回收要的是 id（存储键就是它）。从标题里解析 id 是脆的（id 与 goal 都
+	// 允许含 `:`），所以在登记那一刻把两者钉死。
+	subagentJobMu  sync.Mutex
+	subagentJobIDs map[string]string
+
 	// 上下文控制接线（seelebridge/context_components.go）：
 	// 窗口策略（RuntimeConfig.WindowConfig 构造）、会话上下文存储与
 	// ProjectKnowledge 提供者为可选注入（会话恢复流程就绪后 Attach）。

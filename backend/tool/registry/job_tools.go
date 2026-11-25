@@ -40,6 +40,15 @@ type jobManageInput struct {
 	Handle  string   `json:"handle,omitempty"`
 	Handles []string `json:"handles,omitempty"`
 	WaitMS  int      `json:"wait_ms,omitempty"`
+	// ── 区间读三格（P3，只对 op=fetch 有意义）────────────────────────────
+	//
+	// 给了它们就是"按偏移读一段、不动消费游标"：offset 是起点（0 = 从头重读全文），
+	// max_bytes 是这一段的上限，full=true 等价于 offset=0 且不限（仍受单次上限约束）。
+	// 都不给 = 老的消费式增量（取过的字节不再给），行为逐字节不变。
+	// 指针型 offset：`offset: 0` 与"没给 offset"是两件事，不能混成一个零值。
+	Offset   *int64 `json:"offset,omitempty"`
+	MaxBytes int64  `json:"max_bytes,omitempty"`
+	Full     bool   `json:"full,omitempty"`
 }
 
 // scopedJobManage 是 Manage 的唯一工具入口。
@@ -79,6 +88,12 @@ func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, 
 			return "", fmt.Errorf("bg_manage: op=%s 一次只能给一条句柄（收到 %d 条）；多条请逐条确认", op, len(handles))
 		}
 	}
+	// 区间读也是单条语义：offset/max_bytes 是"读这一份的第几段"，套到多条上会变成
+	// 每一条都读同一段，读回来看不出是哪一条的（且回执无法用一套 offset 表达）。
+	wantsRange := input.Offset != nil || input.MaxBytes > 0 || input.Full
+	if op == JobOpFetch && wantsRange && len(handles) > 1 {
+		return "", fmt.Errorf("bg_manage: 带 offset/max_bytes/full 的 fetch 一次只能给一条句柄（收到 %d 条）", len(handles))
+	}
 	// 句柄必须属于**本表**（bt- / bs-）：见 requireOwnedJobHandles。
 	if err := requireOwnedJobHandles(handles); err != nil {
 		return "", err
@@ -103,7 +118,17 @@ func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, 
 		case JobOpObserve:
 			payload, err = manager.Status(ctx, handle)
 		case JobOpFetch:
-			payload, err = manager.Fetch(ctx, handle)
+			if wantsRange {
+				handle.HasOffset = input.Offset != nil
+				if input.Offset != nil {
+					handle.Offset = *input.Offset
+				}
+				handle.MaxBytes = input.MaxBytes
+				handle.Full = input.Full
+				payload, err = manager.FetchRange(ctx, manager.sessionID(ctx), handle)
+			} else {
+				payload, err = manager.Fetch(ctx, handle)
+			}
 		case JobOpKill:
 			payload, err = manager.Kill(ctx, handle)
 		case JobOpDone:

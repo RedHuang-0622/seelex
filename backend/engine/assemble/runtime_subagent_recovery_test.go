@@ -76,7 +76,7 @@ func TestSubagentConclusionFollowsMainAndAnchorsRebuild(t *testing.T) {
 	// Unregister 同步执行：结论回传 + 记录删除。
 	runtime.subagentSessions.Unregister("n1")
 
-	// 结论已入主会话事件库（seelex.subagent.result），记录文件已删除。
+	// 结论已入主会话事件库（seelex.subagent.result）。
 	events, err := eventStore.Load(context.Background(), "sess_main")
 	if err != nil {
 		t.Fatal(err)
@@ -90,8 +90,11 @@ func TestSubagentConclusionFollowsMainAndAnchorsRebuild(t *testing.T) {
 	if !found {
 		t.Fatalf("conclusion event missing from main event rail: %+v", events)
 	}
-	if _, err := nodeStore.Load(router.Workspace(), "sess_main", "node-abc"); err == nil {
-		t.Fatal("node session record must be deleted after finish")
+	// 记录**保留**：2026-11-25 生命周期修复 P2 之后，收口不再删节点记录——正文落点
+	// 只有一份，而记录是"这份正文属于谁、跑到哪"的唯一索引；删早了主 agent 拿不回来。
+	// 删除时机下沉到"销项（bg_manage op=done）/ 会话清理"。
+	if _, err := nodeStore.Load(router.Workspace(), "sess_main", "node-abc"); err != nil {
+		t.Fatalf("收口之后记录必须还在（P2：保留到销项/会话清理），实际读不到: %v", err)
 	}
 
 	// 重启后：清树 → RestoreSubagentAnchors → 树含节点（SessionID 可认领）。

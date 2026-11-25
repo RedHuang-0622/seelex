@@ -147,6 +147,14 @@ func (r *Runtime) registerProjectScopedTools() {
 	if observer != nil {
 		router.SetJobObserver(observer)
 	}
+	// 销项即回收（P2）：子代理作业被 `bg_manage(op=done)` 结清的那一刻，把它背后的
+	// 节点记录一起带走——收口不删、销项才删。挂钩在装配期做一次，运行期只读。
+	router.SetJobRetireHook(func(event toolreg.JobEvent) {
+		if event.Kind != string(toolreg.JobKindSubagent) {
+			return
+		}
+		r.releaseSubagentRecordForHandle(event.Handle)
+	})
 }
 
 // SetJobObserver 注册作业生命周期观察者（起/止），nil = 注销。

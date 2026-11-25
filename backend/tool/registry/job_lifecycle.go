@@ -49,6 +49,36 @@ func (r *Router) SetJobObserver(observer func(JobEvent)) {
 	r.async.setJobObserver(observer)
 }
 
+// SetJobRetireHook 注册**销项**之后的回调（`bg_manage(op=done)` 成功那一刻），nil = 注销。
+//
+// 与 `SetJobObserver` 的分工：观察者盯"起/止"（作业还在不在跑），这条盯"结清"（人已经
+// 确认收到这一行）。子代理面据此回收节点记录——收口（finish）不删，销项（retire）才删，
+// 于是正文与记录的索引在主 agent 真可能去读的整段时间里都在。
+func (r *Router) SetJobRetireHook(hook func(JobEvent)) {
+	if r == nil {
+		return
+	}
+	r.retireMu.Lock()
+	r.retireHook = hook
+	r.retireMu.Unlock()
+}
+
+// notifyJobRetired 在销项成功后广播一次（回调 panic 不得影响销项本身：销项是登记表的
+// 状态迁移，回收是它的下游）。
+func (r *Router) notifyJobRetired(event JobEvent) {
+	if r == nil {
+		return
+	}
+	r.retireMu.RLock()
+	hook := r.retireHook
+	r.retireMu.RUnlock()
+	if hook == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	hook(event)
+}
+
 // RunningJobsFor 返回某会话当前在跑的作业（重连/注册后**补报**用）。
 //
 // 补报存在的理由与审批一致：宿主重连（或板重启后宿主重连）时，"我名下还有哪些
