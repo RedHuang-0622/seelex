@@ -24,7 +24,10 @@ test("Narabe-uta そろえる：甘特图按槽位数自适应最小宽度，不
 test("Narabe-uta あける + わける：团队详情与全站二级页共用统一顶栏、下划线页签与规格属性表", () => {
   assert.match(TEAM_BOARD_CSS, /\.team-page-top\s*\{[^}]*background:\s*var\(--panel\)/);
   assert.match(TEAM_BOARD_CSS, /\.team-page-tab\.is-active\s*\{[^}]*border-bottom-color:\s*var\(--accent\)/);
-  assert.match(TEAM_BOARD_CSS, /\.team-kv\s*\{[^}]*border:\s*1px solid var\(--border\)/);
+  assert.match(TEAM_BOARD_CSS, /\.team-kv\s*\{[^}]*border-top:\s*1px solid var\(--border-hairline\)/);
+  assert.match(TEAM_BOARD_CSS, /\.team-event\s*\{[^}]*grid-template-columns:\s*82px 54px minmax\(140px, 220px\) minmax\(0, 1fr\)/);
+  assert.match(TEAM_BOARD_CSS, /\.team-roster-session\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(STYLES, /\.goal-detail\[data-goal-frames="1"\] \.goal-detail-frame-title\s*\{\s*display:\s*none;\s*\}/);
   assert.match(STYLES, /\.node-tab\.is-active\s*\{[^}]*border-bottom-color:\s*var\(--accent\)/);
   assert.match(STYLES, /\.goal-detail-card\s*>\s*\.modal-header\s*\{[^}]*background:\s*var\(--panel\)/);
   assert.match(STYLES, /\.role-session-card\s*>\s*\.modal-header\s*\{[^}]*background:\s*var\(--panel\)/);
@@ -36,16 +39,21 @@ test("Narabe-uta そろえる：历史目标改为网格对齐，避免窄栏横
   assert.match(STYLES, /\.goal-history-meta\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/);
 });
 
-test("Narabe-uta 工作台：图标化状态、全宽任务卡、留白 Todo、静默冗余治理条", () => {
+test("Narabe-uta 工作台：图标化状态、全宽任务卡、去框留白 Todo、静默冗余治理条", () => {
   assert.match(STYLES, /\.workbench-run-row \.workbench-run-main\[type="button"\]/);
-  assert.match(STYLES, /\.workbench-todo-row\s*\{[^}]*padding:\s*9px 12px/);
+  assert.match(STYLES, /\.workbench-todo-row\s*\{[^}]*padding:\s*9px 4px/);
   assert.match(STYLES, /\.goal-governance\[data-goal-governance-quiet="true"\]\s*\{\s*display:\s*none;\s*\}/);
   assert.match(STYLES, /\.seq-badge\.is-goal-board \.seq-badge-unit\s*\{[^}]*clip-path:\s*inset\(50%\)/);
 });
 
-test("Narabe-uta 目标二级页分 Tab 与 Todo 划掉动效（仅动 transform，遵守宪法白名单）", () => {
+test("Narabe-uta 目标二级页分 Tab、团队二级页强弱重构、灵活全宽表格与 Todo 划掉动效", () => {
   assert.match(STYLES, /\.goal-detail-tab\.is-active\s*\{[^}]*border-bottom-color:\s*var\(--accent\)/);
   assert.match(STYLES, /\.goal-detail-table--split/);
-  assert.match(STYLES, /\.workbench-todo-title::after\s*\{[^}]*transform:\s*scaleX\(0\)/);
-  assert.match(STYLES, /\.workbench-todo-row\.is-done \.workbench-todo-title::after\s*\{[^}]*transform:\s*scaleX\(1\)/);
+  assert.match(STYLES, /\.workbench-todo-title::after\s*\{[^}]*scaleX\(0\)/);
+  assert.match(STYLES, /\.workbench-todo-row\.is-done \.workbench-todo-title::after\s*\{[^}]*scaleX\(1\)/);
+  assert.match(STYLES, /table\.team-table\s*\{[^}]*display:\s*table;\s*width:\s*100%/);
+  assert.match(TEAM_BOARD_CSS, /\.team-page-kind\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(TEAM_BOARD_CSS, /\.team-page-root\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(TEAM_BOARD_CSS, /\.team-page-name\s*\{[^}]*font-size:\s*var\(--text-2xl\)/);
+  assert.match(STYLES, /\.goal-detail-mark\s*\{[^}]*grid-template-columns:\s*136px 88px minmax\(0, 1fr\)/);
 });
