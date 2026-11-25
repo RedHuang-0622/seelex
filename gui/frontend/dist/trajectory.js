@@ -18,6 +18,7 @@ import {
   compactionReasonLabel
 } from "./compaction-format.js";
 import { renderToolIODetail, settledToolStatus, toolInvocationSummary } from "./components.js";
+import { isDurableDialogueMessage } from "./protocol.js";
 
 // 既有调用方从本模块取区间渲染（口径的唯一实现在 compaction-format.js）。
 export { compactionRangeText };
@@ -193,10 +194,11 @@ export function buildTrajectory(messages = [], options = {}) {
   return records;
 }
 
-// durableMessageCount follows the snapshot window coordinate: system guidance
-// rows occupy the render array but not total_messages / history_offset.
+// durableMessageCount 与后端 viewstate.IsDialogueMessage / client-state.computeMessageWindow
+// 共享同一判据（protocol.isDurableDialogueMessage）：只统计持久对话消息，排除
+// system 引导行、工具回合行与前端临时行。
 export function durableMessageCount(messages = []) {
-  return (Array.isArray(messages) ? messages : []).filter(message => message?.role !== "system").length;
+  return (Array.isArray(messages) ? messages : []).filter(isDurableDialogueMessage).length;
 }
 
 // renderTrajectoryWindowInfo 声明轨迹的窗口边界：轨迹由可见会话窗口派生（长会话

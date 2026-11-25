@@ -184,6 +184,8 @@
   --sp-4: 16px;
   --sp-5: 24px;
   --nav-w: 52px;
+  /* 底部浮层（输入框 + 队列叠）让位高度的唯一判据：对话区、轨迹区与导轨共用 */
+  --dock-gutter: calc(20px + var(--composer-h, 56px) + var(--queue-h, 0px) + 12px);
 
   --shadow-ink: var(--skin-shadow-ink-light, #141c24);
   --shadow: 0 14px 34px color-mix(in srgb, var(--shadow-ink) 14%, transparent), 0 2px 6px color-mix(in srgb, var(--shadow-ink) 6%, transparent);
@@ -775,7 +777,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-gutter: stable both-edges;
-  padding: 28px max(16px, calc((100% - 860px) / 2)) calc(20px + var(--composer-h, 56px) + var(--queue-h, 0px) + 12px);
+  padding: 28px max(16px, calc((100% - 860px) / 2)) var(--dock-gutter);
   scroll-behavior: auto;
   white-space: normal;
 }
@@ -1806,7 +1808,7 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 16px max(32px, calc((100% - 1120px) / 2)) 24px;
+  padding: 16px max(32px, calc((100% - 1120px) / 2)) var(--dock-gutter);
 }
 .trajectory-axis {
   flex: 0 0 auto;
@@ -6021,7 +6023,7 @@ input[type="checkbox"].ui-switch:disabled {
   flex: 0 0 60px;
   width: 60px;
   min-height: 0;
-  margin: 28px 0 clamp(0px, calc(20px + var(--composer-h, 56px) + var(--queue-h, 0px) + 12px), 30vh);
+  margin: 28px 0 clamp(0px, var(--dock-gutter), 30vh);
   opacity: .94;
   transition: opacity var(--dur-fast) var(--ease-out);
 }

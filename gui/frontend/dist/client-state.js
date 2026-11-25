@@ -1,4 +1,12 @@
-import { applyEvent, normalizeText, validateSnapshot } from "./protocol.js";
+import {
+  applyEvent,
+  isDurableDialogueMessage,
+  isProvisionalClientMessage,
+  isToolTurnMessage,
+  normalizeText,
+  validateSnapshot
+} from "./protocol.js";
+export { isDurableDialogueMessage, isToolTurnMessage };
 import { PROCESS_TOP_KEYS, classifySnapshot, processContextOf, processRuntimeOf, stripDraftSessionFacts } from "./snapshot-shape.js";
 
 // CLAIMED_SUBMISSIONS_LIMIT 是已认领提交身份记忆的条数上界（FIFO）：它只是把
@@ -982,11 +990,6 @@ export function createGUIClient(options) {
   };
 }
 
-function isProvisionalClientMessage(message) {
-  const id = String(message?.id || "");
-  return id.startsWith("turn:") || id.startsWith("client:") || Boolean(message?.optimistic_client_msg_id);
-}
-
 function deduplicateMessages(messages) {
   const list = Array.isArray(messages) ? messages : [];
   const seenIDs = new Set();
@@ -1001,24 +1004,6 @@ function deduplicateMessages(messages) {
     deduped.push(message);
   }
   return deduped;
-}
-
-// isToolTurnMessage 判定一条消息是否属于工具调用/工具结果回合（非人类/助手对话
-// 正文）。计算对话历史窗口时必须排除它们，避免上百次工具调用把对话分页窗口
-// 撑歪或掩盖真正的历史对话。
-export function isToolTurnMessage(message) {
-  if (!message || typeof message !== "object") return false;
-  const role = String(message.role || "").trim().toLowerCase();
-  if (role === "tool" || role === "tool_result") return true;
-  const kind = String(message.kind || "").trim().toLowerCase();
-  if (kind === "tool_output") return true;
-  const hasTool = Boolean(message.tool) || (Array.isArray(message.tool_calls) && message.tool_calls.length > 0);
-  if (hasTool && String(message.content || "").trim() === "") return true;
-  return false;
-}
-
-function isDurableDialogueMessage(message) {
-  return message?.role !== "system" && !isProvisionalClientMessage(message) && !isToolTurnMessage(message);
 }
 
 // computeMessageWindow 计算当前快照的精确消息窗口（start/end/total/loaded/

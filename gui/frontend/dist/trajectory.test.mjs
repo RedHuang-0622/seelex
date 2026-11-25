@@ -935,14 +935,16 @@ test("trajectory window bar states which slice is loaded", () => {
   assert.doesNotMatch(complete, /更早的回合尚未加载/);
 });
 
-test("window count follows durable coordinates and excludes system rows", () => {
+test("window count follows durable dialogue coordinates and excludes system, tool, and provisional rows", () => {
   const conversation = [
     { id: "s1", role: "system", content: "startup" },
     { id: "u1", role: "user", content: "hi" },
     { id: "t1", role: "tool", tool: { id: "call-1", name: "bash" } },
+    { id: "t2", role: "tool_result", content: "ok", tool: { id: "call-1", name: "bash" } },
+    { id: "turn:T1:assistant", role: "assistant", content: "streaming" },
     { id: "a1", role: "assistant", content: "ok" }
   ];
-  assert.equal(durableMessageCount(conversation), 3);
+  assert.equal(durableMessageCount(conversation), 2);
 });
 
 test("renders context axis empty state", () => {
@@ -1007,6 +1009,14 @@ test("trajectory rows stay neutral except for real errors", async () => {
   assert.match(css, /\.trajectory-row\.is-error\s*\{[^}]*border-left-color:\s*var\(--status-failed\)/s);
   assert.doesNotMatch(css, /\.trajectory-row\.is-success\s*\{\s*border-left-color:\s*var\(--status-done\)/s);
   assert.doesNotMatch(css, /\.trajectory-kind\.is-llm\s*\{\s*color:\s*var\(--status-done\)/s);
+});
+
+test("trajectory and conversation share --dock-gutter bottom clearance token", async () => {
+  const css = await readFile(new URL("./styles.css", import.meta.url), "utf8");
+  assert.match(css, /--dock-gutter:\s*calc\(20px \+ var\(--composer-h,\s*56px\) \+ var\(--queue-h,\s*0px\) \+ 12px\);/);
+  assert.match(css, /\.conversation\s*\{[^}]*padding:\s*28px[^;]*var\(--dock-gutter\);/s);
+  assert.match(css, /\.trajectory\s*\{[^}]*padding:\s*16px[^;]*var\(--dock-gutter\);/s);
+  assert.match(css, /\.conversation-shell\s+\.conversation-wheel\s*\{[^}]*margin:\s*28px\s+0\s+clamp\(0px,\s*var\(--dock-gutter\),\s*30vh\);/s);
 });
 
 test("kind labels and html escaping helpers are stable", () => {

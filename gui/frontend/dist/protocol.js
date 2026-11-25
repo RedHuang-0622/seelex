@@ -409,15 +409,42 @@ export function normalizeText(value) {
   return String(value || "").replace(/\s+/g, " ").trim();
 }
 
+// isProvisionalClientMessage 判定仅存在于前端的临时占位/乐观行（turn:* /
+// client:* / optimistic_client_msg_id）：不计入后端持久对话窗口坐标。
+export function isProvisionalClientMessage(message) {
+  const id = String(message?.id || "");
+  return id.startsWith("turn:") || id.startsWith("client:") || Boolean(message?.optimistic_client_msg_id);
+}
+
+// isToolTurnMessage 判定一条消息是否属于工具调用/工具结果回合（非人类/助手对话
+// 正文，口径与后端 viewstate.IsToolMessage 一致）。计算对话历史窗口时必须排除它们，
+// 避免上百次工具调用把对话分页窗口撑歪或掩盖真正的历史对话。
+export function isToolTurnMessage(message) {
+  if (!message || typeof message !== "object") return false;
+  const role = String(message.role || "").trim().toLowerCase();
+  if (role === "tool" || role === "tool_result") return true;
+  const kind = String(message.kind || "").trim().toLowerCase();
+  if (kind === "tool_output") return true;
+  const hasTool = Boolean(message.tool) || (Array.isArray(message.tool_calls) && message.tool_calls.length > 0);
+  if (hasTool && String(message.content || "").trim() === "") return true;
+  return false;
+}
+
+// isDurableDialogueMessage 是前端「什么算一条持久对话消息」的唯一判据，与后端
+// viewstate.IsDialogueMessage 同源：排除 system 引导行、前端临时行与工具回合行。
+export function isDurableDialogueMessage(message) {
+  return message?.role !== "system" && !isProvisionalClientMessage(message) && !isToolTurnMessage(message);
+}
+
 // historyWindowed 判定可见窗口是否已离开尾部（后端分页锚定在更早位置）：
-// 前端据此提示「下方还有新内容 / 回到最新」。口径与后端一致——durable 条数
-// 不计 system 引导消息。
+// 前端据此提示「下方还有新内容 / 回到最新」。口径与后端一致——仅计持久对话
+// 消息（排除 system 引导消息、工具回合行与前端临时行）。
 export function historyWindowed(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.conversation)) return false;
   const total = Number(snapshot.total_messages || 0);
   const offset = Number(snapshot.history_offset || 0);
   if (!(total > 0)) return false;
-  const visible = snapshot.conversation.filter(message => message?.role !== "system").length;
+  const visible = snapshot.conversation.filter(isDurableDialogueMessage).length;
   return offset + visible < total;
 }
 
@@ -433,17 +460,11 @@ function isTailOptimisticMessage(message) {
   return id.startsWith("client:") || Boolean(message?.optimistic_client_msg_id);
 }
 
-// durableOrderKey 是持久行的排序键（M3 唯一判据）：仅认权威 event_seq > 0。
-// 严禁在 event_seq 缺席（=0）时用 message-<N> 的数字回退排序：实时回合里
-// assistant 占位行的 id 来自视图计数器 c.messageSeq（每轮工具 +3），而
-// tool/tool_result 行的 id 来自 transcript event.Seq（每轮工具 +1~2），两套
-// 编号空间不同——用 message-<N> 比较会把后续所有实时工具行插到更早的 LLM
-// 消息前面，导致对话页工具全被塞进旧工具调用轮、轨迹页 LLM 行被挤到底部。
-function durableOrderKey(message) {
-  const seq = Number(message?.event_seq || 0);
-  return seq > 0 ? seq : Number.POSITIVE_INFINITY;
-}
-
+// upsertMessage 按服务端到达序（delivery_seq）追加非乐观行，只在尾部的本地排队/
+// 乐观用户输入（client:* / optimistic_client_msg_id）之前插入。
+// 严禁在前端用 event_seq 做二次排序：持久行 event_seq 来自存储行 seq，实时/恢复
+// 增量行的 event_seq 来自内存 transcript 计数器，两套编号空间一旦错位会把增量行
+// 逐个前插进已加载的历史块中间。权威顺序由后端与 snapshot.changed 统一决定。
 function upsertMessage(messages, message) {
   const next = [...messages];
   const index = next.findIndex(current => current.id === message.id);
@@ -459,26 +480,6 @@ function upsertMessage(messages, message) {
   let insertAt = next.length;
   while (insertAt > 0 && isTailOptimisticMessage(next[insertAt - 1])) {
     insertAt--;
-  }
-  const key = durableOrderKey(message);
-  if (Number.isFinite(key)) {
-    // 仅当数组前方确实存在更晚的持久序号（prevKey > key）时才前插归位；
-    // 严禁在无更晚持久行时越过 event_seq=0 的实时行（如 turn:<id>:assistant
-    // 或实时 tool 行），否则后续实时行会被插到更早的 LLM 消息前面。
-    let scan = insertAt;
-    while (scan > 0) {
-      const prevKey = durableOrderKey(next[scan - 1]);
-      if (!Number.isFinite(prevKey)) {
-        scan--;
-        continue;
-      }
-      if (prevKey > key) {
-        insertAt = scan - 1;
-        scan--;
-        continue;
-      }
-      break;
-    }
   }
   next.splice(insertAt, 0, message);
   return next;

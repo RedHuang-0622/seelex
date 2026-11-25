@@ -187,14 +187,14 @@ test("user row without payload turn_id falls back to the envelope request_id (ol
   );
 });
 
-test("late out-of-order durable rows insert by event order instead of appending (M3)", () => {
+test("incremental rows append in delivery order without event_seq re-sorting", () => {
   const base = snapshot();
   base.session = { id: "session-a" };
   base.conversation = [
     { id: "message-1", role: "assistant", content: "开头", event_seq: 1 }
   ];
-  // 乱序现场（红框）：最终回复先到（seq 3），更早跑的工具行（seq 2）后到。
-  // 无序追加会把工具行画在回复后面；按 event_seq 归位才与轨迹/刷新一致。
+  // 前端不再用 event_seq 做二次排序：增量行一律按后端 delivery_seq 到达序追加，
+  // 迟到/重排序由权威 snapshot.changed 统一归位。
   const reply = applyEvent(base, {
     protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T1", session_id: "session-a",
     kind: "message.added",
@@ -207,8 +207,8 @@ test("late out-of-order durable rows insert by event order instead of appending 
   }, reply.lastSeq, 1);
   assert.deepEqual(
     tool.snapshot.conversation.map(message => message.id),
-    ["message-1", "message-2", "message-3"],
-    "迟到的持久行必须按 event_seq 归位，不许追加到更晚的行后面"
+    ["message-1", "message-3", "message-2"],
+    "非乐观增量行必须按到达序追加，不在前端按 event_seq 插队"
   );
 
   // 临时行（当前回合的流式正文）仍贴尾：它的身份没有持久序号，永远代表"最新"。
@@ -344,6 +344,78 @@ test("promoting turn:<id>:user in-place keeps user before live assistant and kee
     state.snapshot.conversation.map(message => message.id),
     ["message-10", "turn:T-promote:assistant", "message-11-0", "client:queued-1"],
     "工具行应落在首条 LLM 之后、本地排队乐观输入之前"
+  );
+});
+
+test("incremental rows with smaller event_seq never splice into loaded history block", () => {
+  const base = snapshot();
+  base.session = { id: "session-a" };
+  base.total_messages = 0;
+  base.conversation = [
+    { id: "message-223", role: "user", content: "15:58 A", event_seq: 223, created_at: "2026-11-25T15:58:36+08:00" },
+    { id: "message-224", role: "assistant", content: "15:58 B", event_seq: 224, created_at: "2026-11-25T15:58:39+08:00" },
+    { id: "message-225", role: "tool", tool: { id: "c-225", name: "bash" }, event_seq: 225, created_at: "2026-11-25T15:58:42+08:00" },
+    { id: "message-226", role: "tool_result", content: "ok", tool: { id: "c-225", name: "bash" }, event_seq: 226, created_at: "2026-11-25T15:58:45+08:00" },
+    { id: "message-227", role: "assistant", content: "15:58 C", event_seq: 227, created_at: "2026-11-25T15:58:48+08:00" }
+  ];
+
+  // 16:02 恢复会话后，后端内存 transcript 计数器从更小的值重新起步（event_seq=225, 226），
+  // 增量行按到达序（delivery_seq）追加，绝不能被前插进 15:58 已加载历史块中间。
+  let state = applyEvent(base, {
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T-resume", session_id: "session-a",
+    kind: "tool.started",
+    payload: { id: "message-263-0", role: "tool", tool: { id: "c-263", name: "bash" }, event_seq: 225, created_at: "2026-11-25T16:02:38+08:00" }
+  }, 0, 1);
+  state = applyEvent(state.snapshot, {
+    protocol_version: 1, delivery_seq: 2, revision: 3, request_id: "T-resume", session_id: "session-a",
+    kind: "tool.started",
+    payload: { id: "message-264-0", role: "tool", tool: { id: "c-264", name: "bash" }, event_seq: 226, created_at: "2026-11-25T16:02:44+08:00" }
+  }, state.lastSeq, 1);
+
+  assert.deepEqual(
+    state.snapshot.conversation.map(message => message.id),
+    ["message-223", "message-224", "message-225", "message-226", "message-227", "message-263-0", "message-264-0"],
+    "增量行即使 event_seq 落入历史块区间，也不得插进已加载历史块中间"
+  );
+});
+
+test("snapshot projection and incremental event projection preserve identical order for the same turn", () => {
+  const rows = [
+    { id: "message-10", role: "user", content: "hi", event_seq: 10 },
+    { id: "message-11", role: "assistant", content: "thinking", event_seq: 11 },
+    { id: "message-12-0", role: "tool", tool: { id: "c-1", name: "bash" }, event_seq: 12 },
+    { id: "message-13", role: "tool_result", content: "ok", tool: { id: "c-1", name: "bash" }, event_seq: 13 },
+    { id: "message-14", role: "assistant", content: "done", event_seq: 14 }
+  ];
+
+  // 入口 1：snapshot.changed 直接全量投影
+  const fromSnapshot = { ...snapshot(), session: { id: "session-a" }, total_messages: 0, conversation: rows };
+
+  // 入口 2：逐条增量事件投影（即使后续行的 event_seq 偏小或为 0）
+  const eventRows = [
+    { kind: "message.added", payload: { ...rows[0], event_seq: 1 } },
+    { kind: "message.added", payload: { ...rows[1], event_seq: 0 } },
+    { kind: "tool.started", payload: { ...rows[2], event_seq: 2 } },
+    { kind: "tool.completed", payload: { ...rows[3], event_seq: 3 } },
+    { kind: "message.added", payload: { ...rows[4], event_seq: 1 } }
+  ];
+  let state = { snapshot: { ...snapshot(), session: { id: "session-a" }, total_messages: 0, conversation: [] }, lastSeq: 0 };
+  eventRows.forEach((ev, idx) => {
+    state = applyEvent(state.snapshot, {
+      protocol_version: 1,
+      delivery_seq: idx + 1,
+      revision: idx + 2,
+      request_id: "T-same",
+      session_id: "session-a",
+      kind: ev.kind,
+      payload: ev.payload
+    }, state.lastSeq, 1);
+  });
+
+  assert.deepEqual(
+    state.snapshot.conversation.map(message => message.id),
+    fromSnapshot.conversation.map(message => message.id),
+    "快照入口与事件入口对同一输入投影顺序必须一致"
   );
 });
 
@@ -749,6 +821,23 @@ test("historyWindowed is false while the window still reaches the tail", () => {
   // 缺游标字段（旧宿主）时不启用窗口判定，保持原 upsert 语义。
   assert.equal(historyWindowed({ ...snapshot(), total_messages: 0 }), false);
   assert.equal(historyWindowed(null), false);
+});
+
+test("historyWindowed excludes tool and provisional rows so tool turns do not mask an earlier window", () => {
+  const windowedWithTools = {
+    ...snapshot(),
+    total_messages: 6,
+    history_offset: 0,
+    conversation: [
+      { id: "u1", role: "user", content: "one" },
+      { id: "t1", role: "tool", tool: { id: "c1", name: "bash" } },
+      { id: "t2", role: "tool_result", content: "ok", tool: { id: "c1", name: "bash" } },
+      { id: "t3", role: "tool", tool: { id: "c2", name: "bash" } },
+      { id: "t4", role: "tool_result", content: "ok", tool: { id: "c2", name: "bash" } },
+      { id: "a1", role: "assistant", content: "two" }
+    ]
+  };
+  assert.equal(historyWindowed(windowedWithTools), true);
 });
 
 // team.changed 的载荷不在快照里（团队事实按需 RPC 拉取），因此后端按 revision=0 发布：

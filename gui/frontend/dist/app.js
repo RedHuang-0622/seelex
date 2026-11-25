@@ -21,7 +21,7 @@ import {
   removeFileReference
 } from "./file-reference.js";
 import { createChatView } from "./chat-view.js";
-import { createGUIClient } from "./client-state.js";
+import { computeMessageWindow, createGUIClient } from "./client-state.js";
 import { registerMessageImageLoader } from "./message-images.js";
 import { clearSubmittedText, composerSubmitPlan, composerViewSwitch, isComposingEnter, shouldRestoreDraft } from "./composer-input.js";
 import { createConversationView, incrementalHistoryLimit } from "./conversation-view.js";
@@ -29,7 +29,7 @@ import { branchOriginModel } from "./branch-origin.js";
 import { createEmbedActionGate, resolveEmbedAction } from "./embed-bridge.js";
 import { createEmbedThemeRelay } from "./embed-theme.js";
 import { createTrajectoryView } from "./trajectory-view.js";
-import { buildTrajectory, durableMessageCount } from "./trajectory.js";
+import { buildTrajectory } from "./trajectory.js";
 import { createComposerKnobs, REASONING_EFFORT_LEVELS, REASONING_EFFORT_LABELS } from "./composer-knobs.js";
 // 权限 v2 四模式的纯计算口径（顺序 / 当前态 / 目录标签 / 开关适用性）。
 import { currentProfile, desktopToggleAppliesTo, isValidProfile, profileHint, profileOptions, profileOrder } from "./permission-profile.js";
@@ -1672,17 +1672,18 @@ const streamCadence = createStreamCadence({
 function renderTrajectory(snapshot, active = isViewActive(dockState, "trajectory")) {
   if (!snapshot) return;
   const compactions = Array.isArray(snapshot.task?.context_compactions) ? snapshot.task.context_compactions : [];
+  const win = computeMessageWindow(snapshot);
   // turnRunning 随快照进入轨迹派生：回合在跑时未配对调用保持"运行中"，
   // 回合结束仍未配对的收敛为已中断（判据与对话页同源，settledToolStatus）。
   trajectoryView.render(buildTrajectory(snapshot.conversation || [], { turnRunning: snapshot.chat?.running === true }), state.trajectoryFilter, active, {
     prefixLayers: promptLayersCache || [],
     compactions,
-    // 轨迹基于"已加载的可见窗口"：把窗口边界显式告诉视图，长会话才不会让人
-    // 以为轨迹丢了早期内容；hasMore 时提供"加载更早"入口。
+    // 轨迹基于"已加载的可见窗口"：与对话页同源（computeMessageWindow），
+    // 长会话才不会让人以为轨迹丢了早期内容；hasMore 时提供"加载更早"入口。
     window: {
-      messages: durableMessageCount(snapshot.conversation || []),
-      total: Number(snapshot.total_messages || 0),
-      hasMore: Boolean(snapshot.has_more_history)
+      messages: win.loaded,
+      total: win.total,
+      hasMore: win.hasMoreHistory
     }
   });
 }
