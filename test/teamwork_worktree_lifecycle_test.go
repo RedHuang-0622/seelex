@@ -98,16 +98,17 @@ func TestTeamworkWorktreeLifecycleChain(t *testing.T) {
 	provider := &teamworkSmokeProvider{
 		leaderCalls: []scriptedResponse{
 			// ① 计划：一名在编 + 一道里程碑（排活要落在开着的里程碑上）。
-			{toolName: "team_plan", toolArgs: `{"team_id":"wt-team","members":[{"role":"exec","role_session_id":"wt-exec","tools_policy":"readwrite"}],"milestones":[{"id":"m-wt","name":"现场"}]}`},
-			{toolName: "team_work", toolArgs: `{"milestone":"m-wt","items":[{"id":"` + itemID + `","role":"` + role + `","name":"写文件","goal":"在仓库里创建 teammate-acceptance.txt 并提交"}]}`},
+			{toolName: "goal_begin", toolArgs: `{"title":"现场"}`},
+			{toolName: "goal_plan", toolArgs: `{"team_id":"wt-team","members":[{"role":"exec","role_session_id":"wt-exec","tools_policy":"readwrite"}],"milestones":[{"id":"m-wt","name":"现场"}]}`},
+			{toolName: "goal_work", toolArgs: `{"milestone":"m-wt","items":[{"id":"` + itemID + `","role":"` + role + `","name":"写文件","goal":"在仓库里创建 teammate-acceptance.txt 并提交"}]}`},
 			// ① 派发（受理回执即返回，不等这一轮跑完）。
-			{toolName: "team_dispatch", toolArgs: `{"item":"` + itemID + `","goal":"创建 teammate-acceptance.txt 并提交"}`},
+			{toolName: "subagent_dispatch", toolArgs: `{"item":"` + itemID + `","goal":"创建 teammate-acceptance.txt 并提交"}`},
 			{text: "leader：已派发，等回执"},
 			// ④ 验收：**不是**回收点（现场与会话归 team 托管）。
-			{toolName: "team_accept", toolArgs: `{"id":"` + itemID + `"}`},
+			{toolName: "subagent_accept", toolArgs: `{"id":"` + itemID + `"}`},
 			{text: "leader：已验收"},
 			// ④ 整队收口 = 唯一回收点。
-			{toolName: "team_close"},
+			{toolName: "goal_close"},
 			{text: "leader：已收口"},
 		},
 		// worker 回合**真的调工具**：每一条是独立的一轮补全（工具调用 → 结果 → 下一轮），
@@ -166,7 +167,7 @@ func TestTeamworkWorktreeLifecycleChain(t *testing.T) {
 		t.Fatalf("WaitForIdle: %v", err)
 	}
 	sessionID := viewSnapshot(t, smoke.components.Session.Snapshot).Session.ID
-	dispatchReceipt := smoke.toolResultOf("team_dispatch")
+	dispatchReceipt := smoke.toolResultOf("subagent_dispatch")
 	if !strings.Contains(dispatchReceipt, `"item":"`+itemID+`"`) {
 		t.Fatalf("① 派发受理回执不对：%q\n会话逐行：\n%s", dispatchReceipt, smoke.conversationDump())
 	}
@@ -263,7 +264,7 @@ func TestTeamworkWorktreeLifecycleChain(t *testing.T) {
 	if err := smoke.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("WaitForIdle(accept): %v", err)
 	}
-	if accept := smoke.toolResultOf("team_accept"); !strings.Contains(accept, `"ok":true`) {
+	if accept := smoke.toolResultOf("subagent_accept"); !strings.Contains(accept, `"ok":true`) {
 		t.Fatalf("④ 验收必须成功（幂等释放）：%q", accept)
 	}
 	records, err = nodeStore.List(key.ProjectID, key.SessionID)
@@ -281,7 +282,7 @@ func TestTeamworkWorktreeLifecycleChain(t *testing.T) {
 	if err := smoke.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("WaitForIdle(close): %v", err)
 	}
-	if closeReceipt := smoke.toolResultOf("team_close"); !strings.Contains(closeReceipt, `"ok":true`) {
+	if closeReceipt := smoke.toolResultOf("goal_close"); !strings.Contains(closeReceipt, `"ok":true`) {
 		t.Fatalf("④ 整队收口必须成功：%q", closeReceipt)
 	}
 	records, err = nodeStore.List(key.ProjectID, key.SessionID)

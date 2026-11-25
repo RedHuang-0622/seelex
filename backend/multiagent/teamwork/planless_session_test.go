@@ -70,8 +70,8 @@ func TestPlanlessSessionReadsEmptyAndWritesSpeakDomain(t *testing.T) {
 		if !errors.Is(err, errNoPlan) {
 			t.Fatalf("%s 必须报「还没有团队计划」这一句（errNoPlan）：%v", write.name, err)
 		}
-		if !strings.Contains(err.Error(), "team_plan") {
-			t.Fatalf("%s 的文案必须指出下一步（team_plan）：%v", write.name, err)
+		if !strings.Contains(err.Error(), "goal_plan") {
+			t.Fatalf("%s 的文案必须指出下一步（goal_plan）：%v", write.name, err)
 		}
 	}
 }

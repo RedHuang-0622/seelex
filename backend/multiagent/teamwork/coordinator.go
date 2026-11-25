@@ -22,7 +22,7 @@ func (c *Coordinator) Plan(ctx context.Context) (storeteamwork.Plan, error) {
 //
 // 它替的是此前从存储层直接冒上来的文件系统错误。
 // 读面（Items / 上下文投影）对空计划给空结果；需要计划的写面用 requireTeam 翻成本文案。
-var errNoPlan = errors.New("teamwork: 本会话还没有团队计划——先用 team_plan 声明在编成员与里程碑")
+var errNoPlan = errors.New("teamwork: 本会话还没有团队计划——先用 goal_plan 声明在编成员与里程碑")
 
 // requireTeam 是"这次调用需要一个已声明的团队"的**唯一判据**（空计划 → errNoPlan）。
 func requireTeam(plan storeteamwork.Plan) error {

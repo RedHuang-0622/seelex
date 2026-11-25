@@ -55,9 +55,11 @@ var permissionToolNames = []string{
 	// ctl 叫停 loop 簇
 	"task_complete", "task_failed", "task_needs_user_decision", "task_check_node",
 	"ask_approve", "fork_subagents",
-	"goal_begin", "goal_update",
-	// teamwork leader 编排面（ctl 簇）
-	"team_plan", "team_dispatch", "team_join", "team_milestone", "team_message",
+	"goal_begin", "goal_update", "goal_done",
+	// Goal 计划面与 Subagent 执行面（ctl 簇，旧 team_* alias 已退场）
+	"goal_plan", "goal_work", "goal_item", "goal_milestone", "goal_join", "goal_close",
+	"subagent_dispatch", "subagent_message", "subagent_context", "subagent_items",
+	"subagent_accept", "subagent_fail", "subagent_recover",
 	// adm 属主簇
 	"switch_plugin", "switch_mode", "plugins_reload", "mcp_create", "mcp_load",
 }

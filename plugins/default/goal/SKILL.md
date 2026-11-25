@@ -19,12 +19,12 @@ description: goal = 长任务唯一聚合根：目标看板（阶段打点）+ �
 ## 2. 计划与顺序事实（V 模型）
 
 - 顺序事实只有两层：`milestones[].depends_on`（里程碑屏障）与 `work_items[].depends_on`（里程碑内 DAG）。
-- `goal_plan` 绑定当前 active Goal（`goal_id`），声明成员 `plugins[]` 与里程碑骨架；`goal_work` 一次只排一个里程碑；`goal_item` 调整未开始工作项。
+- `goal_plan` 声明计划标识（`team_id`）、在编成员 `members[]`（含 `plugins[]`）与里程碑骨架 `milestones[]`；`goal_work` 一次只排一个里程碑；`goal_item` 调整未开始工作项。
 - **派发时装配**：每个 Subagent 必须通过 Agent Profile 或显式 `plugins[]` 装配能力面与系统提示词；禁止靠继承宿主猜纪律。
 
 ## 3. Subagent 派发、对话与收尾
 
-1. **派发**：`subagent_dispatch` 派发绑定 WorkItem 的 Subagent（`persistence=bound`）或显式 `mode=ad-hoc` 临时并发批次（`persistence=ephemeral`）；子代理强制跨进程，不得再派生子代理。
+1. **派发**：绑定 WorkItem 的持久化 Subagent 用 `subagent_dispatch(item=...)`（或 `role`+`goal`）；临时并发批次用 `fork_subagents`；子代理强制跨进程，不得再派生子代理。
 2. **观察与取回**：优先 `subagent_context`（非消费读）；后台作业句柄统一使用 `bg_manage(op=observe|fetch|kill|done)`（`bt-` 后台工具作业 / `bs-` 子代理作业；旧 `bteam-` 团队作业在过渡期兼容 `jobs_manage`）。
 3. **对话与汇合**：`subagent_message` 向指定 WorkItem 的持久会话追加一轮对话；`subagent_items` 查看工作项；`goal_join` 有界汇合等待。
 4. **核对与验收**：以 `git diff` 与测试输出为事实；`goal_milestone` 写里程碑结论；`subagent_accept` 验收通过（释放 worktree、开下游闸门），`subagent_fail` 判失败保留现场，`subagent_recover` 中断恢复。

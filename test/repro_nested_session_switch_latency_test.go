@@ -82,13 +82,14 @@ func TestNestedTeammateToolCallDoesNotBlockHistorySwitch(t *testing.T) {
 		leaderCalls: []scriptedResponse{
 			// 第一轮：只排活，**不派发**——派发要等到历史会话准备好之后再发，
 			// 这样"嵌套会话在跑工具"与"切历史会话"才真正重叠。
-			{toolName: "team_plan", toolArgs: `{"team_id":"nested-team","members":[{"role":"exec","role_session_id":"nested-exec","tools_policy":"readwrite"}],"milestones":[{"id":"m-nested","name":"嵌套"}]}`},
-			{toolName: "team_work", toolArgs: `{"milestone":"m-nested","items":[{"id":"` + itemID + `","role":"exec","name":"连着调工具","goal":"连着调用一串工具并提交"}]}`},
+			{toolName: "goal_begin", toolArgs: `{"title":"嵌套"}`},
+			{toolName: "goal_plan", toolArgs: `{"team_id":"nested-team","members":[{"role":"exec","role_session_id":"nested-exec","tools_policy":"readwrite"}],"milestones":[{"id":"m-nested","name":"嵌套"}]}`},
+			{toolName: "goal_work", toolArgs: `{"milestone":"m-nested","items":[{"id":"` + itemID + `","role":"exec","name":"连着调工具","goal":"连着调用一串工具并提交"}]}`},
 			{text: "leader：计划已排，先不派发"},
 			// 历史会话那一轮（视图在新建的会话上 → provider 按"没有 worker 标记"当 leader 回合）。
 			{text: "历史会话：这是很久以前的一轮对话"},
 			// 第二轮：派发 → teammate 作业在后台跑起来。
-			{toolName: "team_dispatch", toolArgs: `{"item":"` + itemID + `","goal":"连着调用一串工具并提交"}`},
+			{toolName: "subagent_dispatch", toolArgs: `{"item":"` + itemID + `","goal":"连着调用一串工具并提交"}`},
 			{text: "leader：已派发"},
 		},
 		workerCalls: nestedWorkerToolCalls(8),
@@ -140,7 +141,7 @@ func TestNestedTeammateToolCallDoesNotBlockHistorySwitch(t *testing.T) {
 	if err := smoke.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("WaitForIdle 派发: %v", err)
 	}
-	dispatchReceipt := smoke.toolResultOf("team_dispatch")
+	dispatchReceipt := smoke.toolResultOf("subagent_dispatch")
 	if !strings.Contains(dispatchReceipt, `"handle"`) {
 		t.Fatalf("派发受理回执不含 handle：%q\n会话逐行：\n%s", dispatchReceipt, smoke.conversationDump())
 	}

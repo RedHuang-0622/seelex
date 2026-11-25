@@ -61,20 +61,21 @@ func TestTeamworkPluginAssemblyHeadlessSmoke(t *testing.T) {
 	)
 	provider := &teamworkSmokeProvider{leaderCalls: []scriptedResponse{
 		// A1：计划 = 一名装 impeccable 的设计工程 + 一名不装配的对照（一道里程碑）。
-		{toolName: "team_plan", toolArgs: `{"team_id":"plugin-assembly-team",` +
+		{toolName: "goal_begin", toolArgs: `{"title":"插件装配"}`},
+		{toolName: "goal_plan", toolArgs: `{"team_id":"plugin-assembly-team",` +
 			`"members":[{"role":"ui-eng","plugins":["impeccable"]},{"role":"plain-eng","tools_policy":"readonly"}],` +
 			`"milestones":[{"id":"m-chain","name":"装配链路"}]}`},
 		{text: "leader：团队立好了"},
 		// A2/A3：排活 + 派两名。goal 里带探针标记。
-		{toolName: "team_work", toolArgs: `{"milestone":"m-chain","items":[` +
+		{toolName: "goal_work", toolArgs: `{"milestone":"m-chain","items":[` +
 			`{"id":"wi-ui","role":"ui-eng","name":"装 impeccable 的设计工程","goal":"` + uiProbe +
 			`：把你这一轮 system prompt 里『## Available Skills』段的原文贴出来；没有该段就写『没有该段』。"},` +
 			`{"id":"wi-plain","role":"plain-eng","name":"不装配的对照","goal":"` + plainProbe + `：同上。"}]}`},
-		{toolName: "team_dispatch", toolArgs: `{"item":"wi-ui","goal":"` + uiProbe + `"}`},
-		{toolName: "team_dispatch", toolArgs: `{"item":"wi-plain","goal":"` + plainProbe + `"}`},
+		{toolName: "subagent_dispatch", toolArgs: `{"item":"wi-ui","goal":"` + uiProbe + `"}`},
+		{toolName: "subagent_dispatch", toolArgs: `{"item":"wi-plain","goal":"` + plainProbe + `"}`},
 		{text: "leader：两名都派出去了"},
 		// A4：当前划分上的错别字（未知名）。
-		{toolName: "team_plan", toolArgs: `{"team_id":"plugin-assembly-typo",` +
+		{toolName: "goal_plan", toolArgs: `{"team_id":"plugin-assembly-typo",` +
 			`"members":[{"role":"ui-eng","plugins":["ghost"]}],"milestones":[{"id":"m-x"}]}`},
 		{text: "leader：知道了"},
 	}}
@@ -98,13 +99,13 @@ func TestTeamworkPluginAssemblyHeadlessSmoke(t *testing.T) {
 	}
 
 	// ── A1：计划落盘 + 回执读数（真插件根下的三份划分）────────────────────
-	receipt := decodeAssemblyReceipt(t, smoke.toolResultOf("team_plan"))
+	receipt := decodeAssemblyReceipt(t, smoke.toolResultOf("goal_plan"))
 	if receipt.PluginLimit == nil || *receipt.PluginLimit != limit.DefaultPluginsPerTeammate {
 		t.Fatalf("A1 失败：回执没带上限读数（上限必须来自配置，不是散在代码里的常量）：%q",
-			smoke.toolResultOf("team_plan"))
+			smoke.toolResultOf("goal_plan"))
 	}
 	if len(receipt.Assemblies) != 2 {
-		t.Fatalf("A1 失败：回执应逐成员一条读数，得 %d 条：%q", len(receipt.Assemblies), smoke.toolResultOf("team_plan"))
+		t.Fatalf("A1 失败：回执应逐成员一条读数，得 %d 条：%q", len(receipt.Assemblies), smoke.toolResultOf("goal_plan"))
 	}
 	ui, plain := assemblyViewFor(t, receipt, "ui-eng"), assemblyViewFor(t, receipt, "plain-eng")
 	if ui.Mode != "replace" || !assemblySameStrings(ui.Plugins, []string{"impeccable"}) || ui.PluginCount != 1 {
@@ -153,7 +154,7 @@ func TestTeamworkPluginAssemblyHeadlessSmoke(t *testing.T) {
 	if err := smoke.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("A2 WaitForIdle: %v", err)
 	}
-	handles := assemblyDispatchHandles(t, smoke.toolResultsOf("team_dispatch"))
+	handles := assemblyDispatchHandles(t, smoke.toolResultsOf("subagent_dispatch"))
 	if len(handles) != 2 {
 		t.Fatalf("A2 失败：两次派发应拿到两个句柄，得 %d 个：%v", len(handles), handles)
 	}
@@ -208,7 +209,7 @@ func TestTeamworkPluginAssemblyHeadlessSmoke(t *testing.T) {
 	if err := smoke.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("A4 WaitForIdle: %v", err)
 	}
-	statuses := smoke.toolStatuses("team_plan")
+	statuses := smoke.toolStatuses("goal_plan")
 	if len(statuses) < 2 || statuses[0] != "success" || statuses[len(statuses)-1] != "error" {
 		t.Fatalf("A4 失败：期望 team_plan 两次调用 [success, error]，得到 %v\n会话逐行：\n%s",
 			statuses, smoke.conversationDump())
@@ -222,7 +223,7 @@ func TestTeamworkPluginAssemblyHeadlessSmoke(t *testing.T) {
 	}
 	// 拒绝理由在事实面（工具状态 = error）；它在**呈现面**是否可见另记一条读数
 	// （呈现层会把工具错误换成通用文案，这条不进断言，只留痕）。
-	reason := smoke.toolResultMatching("team_plan", "ghost")
+	reason := smoke.toolResultMatching("goal_plan", "ghost")
 	report.add("A4 错别字被拒", "team_plan 状态=%v · 落盘计划仍是 plugin-assembly-team · 拒绝原文可见=%v（%q）",
 		statuses, reason != "", firstLineOf(reason))
 

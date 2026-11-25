@@ -716,20 +716,21 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 
 	provider := &teamworkSmokeProvider{leaderCalls: []scriptedResponse{
 		// P2：计划 = 两名在编 + 两道里程碑屏障（m-contract → m-docs）。
-		{toolName: "team_plan", toolArgs: `{"team_id":"smoke-team","members":[{"role":"exec","role_session_id":"smoke-exec"},{"role":"verify","role_session_id":"smoke-verify","tools_policy":"readonly"}],"milestones":[{"id":"m-contract","name":"契约"},{"id":"m-docs","name":"文档","depends_on":["m-contract"]}]}`},
+		{toolName: "goal_begin", toolArgs: `{"title":"冒烟目标"}`},
+		{toolName: "goal_plan", toolArgs: `{"team_id":"smoke-team","members":[{"role":"exec","role_session_id":"smoke-exec"},{"role":"verify","role_session_id":"smoke-verify","tools_policy":"readonly"}],"milestones":[{"id":"m-contract","name":"契约"},{"id":"m-docs","name":"文档","depends_on":["m-contract"]}]}`},
 		// P3-a：给开着的里程碑排活（DAG：wi-check 依赖 wi-impl）。
-		{toolName: "team_work", toolArgs: `{"milestone":"m-contract","items":[{"id":"wi-impl","role":"exec","name":"实现","goal":"把契约落成代码"},{"id":"wi-check","role":"verify","name":"复核","depends_on":["wi-impl"]}]}`},
+		{toolName: "goal_work", toolArgs: `{"milestone":"m-contract","items":[{"id":"wi-impl","role":"exec","name":"实现","goal":"把契约落成代码"},{"id":"wi-check","role":"verify","name":"复核","depends_on":["wi-impl"]}]}`},
 		// P3-b：给屏障后面的里程碑排活必须被拒（判据 = 依赖的里程碑**排过活**且没 done）。
-		{toolName: "team_work", toolArgs: `{"milestone":"m-docs","items":[{"id":"wi-doc","role":"verify","name":"文档"}]}`},
+		{toolName: "goal_work", toolArgs: `{"milestone":"m-docs","items":[{"id":"wi-doc","role":"verify","name":"文档"}]}`},
 		// P4：派发这件事（受理回执即返回）。
-		{toolName: "team_dispatch", toolArgs: `{"item":"wi-impl","goal":"把契约落成代码"}`},
+		{toolName: "subagent_dispatch", toolArgs: `{"item":"wi-impl","goal":"把契约落成代码"}`},
 		{text: "leader：已派发，等回执"},
 		// P5：做完自动返回由 application 侧起一个回合；脚本对那个回合只回正文
 		// （provider 的 triggeredTurn 分支**不消费**这里的条目，测试才能自己选时机验收）。
 		// P7：验收收口 → 下游 wi-check（依赖 wi-impl）可派。
-		{toolName: "team_accept", toolArgs: `{"id":"wi-impl"}`},
+		{toolName: "subagent_accept", toolArgs: `{"id":"wi-impl"}`},
 		// P7：验收后下游工作项（依赖 wi-impl）必须可派。
-		{toolName: "team_dispatch", toolArgs: `{"item":"wi-check","goal":"复核实现"}`},
+		{toolName: "subagent_dispatch", toolArgs: `{"item":"wi-check","goal":"复核实现"}`},
 		{text: "leader：已收口"},
 	}}
 	smoke := newTeamworkSmoke(t, provider)
@@ -739,7 +740,7 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 	for _, tool := range smoke.harness.runtime.VisibleTools(ctx) {
 		visible[tool.Name] = true
 	}
-	for _, name := range []string{"goal_begin", "goal_done", "team_dispatch", "team_accept", "team_fail", "team_items", "team_context", "jobs_manage"} {
+	for _, name := range []string{"goal_begin", "goal_done", "subagent_dispatch", "subagent_accept", "subagent_fail", "subagent_items", "subagent_context", "jobs_manage"} {
 		if !visible[name] {
 			t.Fatalf("P1 断言失败：注入 teamwork 后工具面缺少 %s（可见工具：%v）", name, visible)
 		}
@@ -785,7 +786,7 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 
 	// ── P3：负路径（屏障）+ 正路径（排活）─────────────────────────────
 	// 负路径：给屏障后面的 m-docs 排活那一次必须以**错误**收场（第二次 team_work 调用）。
-	statuses := smoke.toolStatuses("team_work")
+	statuses := smoke.toolStatuses("goal_work")
 	if len(statuses) < 2 {
 		t.Fatalf("P3 断言失败：team_work 只被调用 %d 次（脚本是两次）\n会话逐行：\n%s", len(statuses), smoke.conversationDump())
 	}
@@ -794,13 +795,13 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 			statuses, smoke.conversationDump())
 	}
 	// 正路径：给开着的 m-contract 排活那一次必须成功（同一次调用的回执）。
-	accepted := smoke.toolResultMatching("team_work", "m-contract")
+	accepted := smoke.toolResultMatching("goal_work", "m-contract")
 	if !strings.Contains(accepted, `"ok":true`) {
 		t.Fatalf("P3 断言失败：开着的里程碑排活没成功：%q", accepted)
 	}
 	// 探针顺带记录一个**呈现面**事实：拒绝原因被通用文案替换了（模型与用户都看不到具体
 	// 原因），这条不进断言，只留痕——它是下一步的输入（根因可见性）。
-	rejectionShown := smoke.toolResultMatching("team_work", "依赖的里程碑")
+	rejectionShown := smoke.toolResultMatching("goal_work", "依赖的里程碑")
 	smoke.report.add("P3 屏障负路径", "调用状态=%v · 拒绝原文可见=%v（呈现面=%q）",
 		statuses, rejectionShown != "", firstLineOf(rejectionShown))
 	// 被拒的那件事**没有**落地：看板里只该有 m-contract 的两条（拒绝是有效拒收，
@@ -821,7 +822,7 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 	smoke.report.add("P3 排活", "work_items=2（全在 m-contract）· exec 队列=%v", board.Members[0].Queue)
 
 	// ── P4：派发 + worker 作业终态 + 尾插回执 ────────────────────────
-	dispatchReceipt := smoke.toolResultOf("team_dispatch")
+	dispatchReceipt := smoke.toolResultOf("subagent_dispatch")
 	if !strings.Contains(dispatchReceipt, `"handle"`) || !strings.Contains(dispatchReceipt, "不等待") {
 		t.Fatalf("P4 断言失败：派发受理回执不含 handle / 不等待口径：%q", dispatchReceipt)
 	}
@@ -931,7 +932,7 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 	if err := smoke.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {
 		t.Fatalf("P7 WaitForIdle: %v", err)
 	}
-	acceptReceipt := smoke.waitToolResult(t, "team_accept", `"ok":true`)
+	acceptReceipt := smoke.waitToolResult(t, "subagent_accept", `"ok":true`)
 	if !strings.Contains(acceptReceipt, `"ok":true`) {
 		t.Fatalf("P7 断言失败：验收没有成功：%q", acceptReceipt)
 	}
@@ -943,7 +944,7 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 		}
 		return false
 	})
-	secondDispatch := smoke.waitToolResult(t, "team_dispatch", `"item":"wi-check"`)
+	secondDispatch := smoke.waitToolResult(t, "subagent_dispatch", `"item":"wi-check"`)
 	if !strings.Contains(secondDispatch, `"item":"wi-check"`) {
 		t.Fatalf("P7 断言失败：下游工作项没有拿到受理回执（闸门没开）：%q", secondDispatch)
 	}

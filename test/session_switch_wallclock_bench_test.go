@@ -54,13 +54,14 @@ func TestColdSessionSwitchWallClockAB(t *testing.T) {
 	}
 	itemsJSON += `]}`
 	leaderCalls := []scriptedResponse{
-		{toolName: "team_plan", toolArgs: `{"team_id":"wallclock-team","members":[{"role":"exec","role_session_id":"wallclock-exec","tools_policy":"readwrite"}],"milestones":[{"id":"m-wallclock","name":"墙钟"}]}`},
-		{toolName: "team_work", toolArgs: itemsJSON},
+		{toolName: "goal_begin", toolArgs: `{"title":"墙钟"}`},
+		{toolName: "goal_plan", toolArgs: `{"team_id":"wallclock-team","members":[{"role":"exec","role_session_id":"wallclock-exec","tools_policy":"readwrite"}],"milestones":[{"id":"m-wallclock","name":"墙钟"}]}`},
+		{toolName: "goal_work", toolArgs: itemsJSON},
 		{text: "leader：计划已排"},
 	}
 	for _, itemID := range itemIDs {
 		leaderCalls = append(leaderCalls,
-			scriptedResponse{toolName: "team_dispatch", toolArgs: `{"item":"` + itemID + `","goal":"只创建一个真实现场"}`},
+			scriptedResponse{toolName: "subagent_dispatch", toolArgs: `{"item":"` + itemID + `","goal":"只创建一个真实现场"}`},
 			scriptedResponse{text: "leader：已派发 " + itemID},
 		)
 	}
@@ -92,7 +93,7 @@ func TestColdSessionSwitchWallClockAB(t *testing.T) {
 	for _, itemID := range itemIDs {
 		submitAndWait("派发 " + itemID)
 	}
-	receipt := setup.toolResultOf("team_dispatch")
+	receipt := setup.toolResultOf("subagent_dispatch")
 	if !strings.Contains(receipt, `"handle"`) {
 		t.Fatalf("派发回执不含 handle：%q\n%s", receipt, setup.conversationDump())
 	}

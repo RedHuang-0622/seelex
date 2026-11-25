@@ -335,7 +335,7 @@ func dispatchItemRole(ctx context.Context, coordinator *teamwork.Coordinator, it
 func (r *Runtime) teamDispatchHandler(ctx context.Context, argsJSON string) (string, error) {
 	raw, err := teamwork.DecodeDispatchRequest(argsJSON)
 	if err != nil {
-		return "", fmt.Errorf("team_dispatch: 参数解析失败: %w", err)
+		return "", fmt.Errorf("subagent_dispatch: 参数解析失败: %w", err)
 	}
 	coordinator, err := r.coordinatorFor(ctx)
 	if err != nil {
@@ -350,11 +350,11 @@ func (r *Runtime) teamDispatchHandler(ctx context.Context, argsJSON string) (str
 			var workspaceErr *WorkspaceCreateError
 			if errors.As(err, &workspaceErr) {
 				return "", fmt.Errorf(
-					"team_dispatch: %w。请先调用 ask_approve 逐次请求用户批准；批准后显式使用 workspace=main 重试",
+					"subagent_dispatch: %w。请先调用 ask_approve 逐次请求用户批准；批准后显式使用 workspace=main 重试",
 					err,
 				)
 			}
-			return "", fmt.Errorf("team_dispatch: %w", err)
+			return "", fmt.Errorf("subagent_dispatch: %w", err)
 		}
 		r.afterTeamworkMutation(ctx)
 		return jsonReceipt(map[string]any{
@@ -362,22 +362,22 @@ func (r *Runtime) teamDispatchHandler(ctx context.Context, argsJSON string) (str
 			// 装配读数：这一轮真的会按哪份装配跑（**失灵在这里被说出来**——plan 的回执
 			// 表达不了它，见 dispatchAssemblyReading）。
 			"plugin_face": r.dispatchAssemblyReading(ctx, coordinator, dispatchItemRole(ctx, coordinator, itemID)),
-			"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 jobs_manage(op=observe/fetch) 或 team_join 观察。",
+			"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 jobs_manage(op=observe/fetch) 或 goal_join 观察。",
 		})
 	}
 	if raw.Workspace != "" {
-		return "", fmt.Errorf("team_dispatch: workspace 只适用于 WorkItem（item）派发，不能用于 role/goal 旧口径")
+		return "", fmt.Errorf("subagent_dispatch: workspace 只适用于 WorkItem（item）派发，不能用于 role/goal 旧口径")
 	}
 	role := raw.Role
 	handle, err := coordinator.Dispatch(ctx, role, raw.Goal)
 	if err != nil {
-		return "", fmt.Errorf("team_dispatch: %w", err)
+		return "", fmt.Errorf("subagent_dispatch: %w", err)
 	}
 	r.afterTeamworkMutation(ctx)
 	return jsonReceipt(map[string]any{
 		"ok": true, "handle": string(handle),
 		"plugin_face": r.dispatchAssemblyReading(ctx, coordinator, role),
-		"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 jobs_manage(op=observe/fetch) 或 team_join 观察。",
+		"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 jobs_manage(op=observe/fetch) 或 goal_join 观察。",
 	})
 }
 
