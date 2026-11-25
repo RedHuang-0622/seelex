@@ -291,7 +291,8 @@ const (
 //     给出不同答案；
 //   - 绑定作用域里没有时扫数据根（pageElsewhere 原三种结局）："一处都没有"
 //     = nowhere；只在默认项目目录 = inDefault；落在别的项目目录 = elsewhere
-//     显式报错，绝不冒充空读。
+//     显式报错，绝不冒充空读。**扫描只认会话目录**（与 `active` 同一判据：
+//     guide.json 存在），散落的审计事件目录不算"会话在别的项目"。
 //
 // err != nil 只在真实 IO 错误与 elsewhere 时出现。
 func (reads *SessionReads) locateSessionRows(sessionID, projectID string) (sessionRowsLocation, error) {
@@ -334,9 +335,16 @@ func (reads *SessionReads) locateSessionRows(sessionID, projectID string) (sessi
 		if directory == resolvedDir {
 			continue
 		}
-		if _, statErr := os.Stat(filepath.Join(directory, want)); statErr == nil {
-			found = append(found, entry.Name())
+		// "什么算会话目录"与 here 的判定同一个口径（`active` → IsSessionDir →
+		// metadata/guide.json）：只有审计事件的散落目录（未物化的草稿在绑定项目里
+		// 留下的 `framework-events.json`）不是会话目录。用它判"会话数据在别的项目"
+		// 会逼出一个构造不出 Key 的显式错误，而那种目录一处已发布行都没有——正确
+		// 结局是 nowhere（空页），不是 elsewhere。2026-11-25 现场即此：绑定工作区
+		// 后首次快照炸 INVOKE_FAILED。
+		if !isLayoutSessionDir(filepath.Join(directory, want)) {
+			continue
 		}
+		found = append(found, entry.Name())
 	}
 	switch len(found) {
 	case 0:

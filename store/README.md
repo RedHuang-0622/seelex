@@ -93,6 +93,10 @@ JSON v8 会话路径、guide、module head 信封/checksum 与模块锁身份由
 `limits.history_window` 收敛后传入（本层不写缺省值）。"会话的已落盘行落在盘上
 哪个作用域"——含"刚建、还没有任何提交 = 空读（不报 fs.ErrNotExist）"——由该文件
 的 `locateSessionRows` 统一判定，page 与 Events 两条读法共用同一判据。
+**"是不是会话目录"也只有一份判据**（`metadata/guide.json` 存在，即 `active` /
+`IsSessionDir`）：跨项目扫描只认它——`AppendFrameworkEvent` 留下的散落事件目录
+（只有 `framework-events.json`、没有 message 提交）不属于"会话在别的项目"，
+读它交回空页，不抛 `ErrSessionReadProjectMismatch`。
 
 ## 分卷 README（根包按文件前缀）
 

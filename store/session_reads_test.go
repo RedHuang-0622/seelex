@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -215,6 +217,62 @@ func TestSessionReadsEventsTreatMissingSessionDirectoryAsEmpty(t *testing.T) {
 	}
 	if len(filtered.Events) != 0 || filtered.HasMore {
 		t.Fatalf("空会话过滤事件页 = %+v，期望 0 行/has_more=false", filtered)
+	}
+}
+
+// TestSessionReadsIgnoresArtifactDirWithoutGuide 钉住"什么算会话目录"的单一判据
+// （2026-11-25 现场）：项目里新建会话、绑工作区后**首次快照**报
+//
+//	session storage: session is not under the resolved project directory：
+//	绑定表说在 project ""，盘上却在 project-…
+//
+// 根因不是"绑定表错了"，而是两处判据漂开：绑定作用域的判定用 `active`
+// （metadata/guide.json 存在才算会话目录），而"别的项目里有没有它"的扫描只看
+// 目录名存在。未物化的草稿在绑定项目里只留下 `framework-events.json`（绑定审计
+// 事件就是一个真事实），于是扫描把这份**没有已发布行**的目录当成"会话数据在
+// 别的项目"，逼出无法构造 Key 的显式错误——而它其实一处已发布行都没有 = 空页。
+//
+// 判据：没有 guide.json 的散落目录不参与归属扫描；扫描与 active 同一口径。
+// 这不是新语义——`AppendFrameworkEvent`（sessionstore.go）早就写死了"只有执行
+// 事实、没有 message 提交的目录不是会话"，扫描器也按 fail-closed 不索引它；
+// 只是"别的项目里有没有它"这一步此前用了更松的目录名判据。
+func TestSessionReadsIgnoresArtifactDirWithoutGuide(t *testing.T) {
+	allowMultiProcess := true
+	stores, err := OpenStores(t.TempDir(), storeroot.Settings{AllowMultiProcess: &allowMultiProcess})
+	if err != nil {
+		t.Fatalf("OpenStores: %v", err)
+	}
+	t.Cleanup(func() { _ = stores.Close() })
+	repository, ok := stores.Router.jsonRepository()
+	if !ok {
+		t.Fatal("jsonRepository 不可用")
+	}
+	const sessionID = "s-draft-bound-to-project"
+	// 绑定项目里只留下一条审计事件（与真实现场逐字同形）。
+	artifactDir := filepath.Join(repository.root,
+		"project-"+storeroot.Hash("ws-bound"), "session-"+storeroot.Hash(sessionID))
+	if err := os.MkdirAll(artifactDir, 0o755); err != nil {
+		t.Fatalf("造散落目录: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(artifactDir, "framework-events.json"),
+		[]byte(`{"seq":1,"payload":{"kind":"workspace.changed"}}`), 0o600); err != nil {
+		t.Fatalf("写审计事件: %v", err)
+	}
+
+	reads := NewSessionReads(stores.Router, nil)
+	page, err := reads.Snapshot(context.Background(), sessionID, 10)
+	if err != nil {
+		t.Fatalf("只有审计事件的草稿快照必须交回空页，得到错误: %v", err)
+	}
+	if len(page.Rows) != 0 || page.Total != 0 || page.HasMore {
+		t.Fatalf("空页 = %+v，期望 0 行/total=0/has_more=false", page)
+	}
+	events, err := reads.Events(context.Background(), sessionID, 0, 10, nil)
+	if err != nil {
+		t.Fatalf("Events 与 page 必须同一答案，得到错误: %v", err)
+	}
+	if len(events.Events) != 0 || events.HasMore {
+		t.Fatalf("空事件页 = %+v，期望 0 行/has_more=false", events)
 	}
 }
 
