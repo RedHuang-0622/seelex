@@ -71,7 +71,7 @@ stateDiagram-v2
 | 文件 | 职责 |
 |---|---|
 | `worktree_manager.go` | `WorktreeManager`、`WorktreeManagerDeps`、`NodeWorktree`/`NodeWorktreeInfo`、`GitRunner`/`CleanupWorktree`/`ConflictFilesIn` |
-| `repository.go` | `EnsureRepository`：teammate 绑定项目缺少 Git 时的初始化与基线提交；已有仓库不改 HEAD |
+| `repository.go` | `EnsureRepository`：teammate 绑定项目的 Git 基线门禁（不认错根、真空基线兜底、不触发自动维护）；已有完整仓库不改 HEAD |
 | `worktree_manager_test.go` | fakeGit 驱动的机械动作单元测试（建 / 单次收尾 / 释放） |
 | `worktree_prune_test.go` | 残留回收（`Prune`）与幽灵现场（`Restore`）判据 |
 | `worktree_prune_schedule_test.go` | 残留回收**不上热路径**（`SchedulePrune` 立刻返回 / 节流 / 创建窗口护栏） |
@@ -82,9 +82,29 @@ stateDiagram-v2
 `WorktreeManager` 内部单锁保护 `nodeID → NodeWorktree` 注册表；git 执行经可注入的 `git` 字段（默认 `GitRunner`，测试替换为 fakeGit）。
 
 teammate 的 `team_plan` 在项目已绑定但尚未初始化 Git 时调用 `EnsureRepository`：
-已有仓库零写入；非仓库先 `git init`，再按项目 `.gitignore` 执行 `git add -A`
+已有仓库且基线有内容 → 零写入；非仓库先 `git init`，再按项目 `.gitignore` 暂存可见文件
 并建立一个可派生 worktree 的基线提交。初始化只在 teamwork 开启点发生，不改变
 普通 subagent 的严格失败语义。
+
+`EnsureRepository` 的三条判据（2026-11-25 事故后补：绑定根
+`G:\Project\fashMaker` 下已有真仓库 `FashMaker\`，门禁却在根上 init 了第二个仓库，
+把 73,070 个虚拟环境文件 / 705MB 连 `private_key.pem`、`fashmaker.db` 一起提交进基线，
+随后 git 自动维护又同步 repack 17 分钟，`goal_plan` 一共卡 20 分钟）：
+
+1. **不认错根**：根还不是仓库、而根下一层已有仓库 → 不 init、不落基线，交回
+   `ErrRepositoryRootMismatch`（错误里点名真仓库）。逃生口：用户自己在根上 `git init`
+   过，那时根就是仓库，走正常路径。
+2. **空基线必须是真空树**：`git commit --allow-empty` 只表示「树没变也允许提交」，
+   提交的仍是索引里现有的东西；要真空必须先把索引清空，而清空**不能依赖 HEAD**
+   （首次初始化时 HEAD 还不存在，`git reset` 会 `fatal: Failed to resolve 'HEAD'`，
+   事故里那 73,070 个文件就是这么被提交掉的）。所以兜底是 `git read-tree --empty`。
+3. **门禁路径不触发自动维护**：每条 git 命令带 `-c gc.auto=0 -c maintenance.auto=false`。
+   `gc.auto` 默认 6700，基线写入大量对象后 `git commit` 会同步触发 repack。
+
+暂存本身有两道上界：`git add` 的 10s 超时与 `baselineStageFileBudget`（默认 20,000 条）。
+超界按「项目没有 `.gitignore`」处理——清空索引、提交空基线（HEAD 可派生，不阻塞派工），
+再交回包装了 `ErrBaselineIncomplete` 的诊断（说清「派出去的现场会是空目录」和下一步）。
+基线是空树时下一次调用会**重试纳管**（补了 `.gitignore` 就自我修复），不会一辈子停在空基线。
 
 `Finish` 流程（**一次**，不重试）：`branchBehindBase` → 落后则 rebase（冲突报错保留现场）→
 `commitCountSince` 判定 → 无提交且干净则 `cleanup`；无提交但有改动 → `ErrUncommittedChanges`
@@ -158,6 +178,8 @@ teammate 的 `team_plan` 在项目已绑定但尚未初始化 Git 时调用 `Ens
 ## 测试与验证
 
 本包内：`worktree_manager_test.go`、`worktree_failure_smoke_test.go`（fakeGit，无真实 git 依赖）；
+`repository_test.go`（真实 git，钉住基线门禁的四条判据：不认错根 / 空基线必须是空树 /
+空基线可自我修复 / 已有完整基线零写入）；
 `worktree_merge_serial_test.go` 既有脚本化 git，也有一条把真实 `WorktreeManager.Finish` 接成
 `workunit.SceneFace` 的跨层用例（挡路两次 → Host 重试 → 合上）。真实 git 集成用例
 （`backend/engine/assemble/worktree_test.go`）需本机 git，沙箱受限时按 skip 名单跳过。验证：
@@ -204,7 +226,16 @@ go test ./backend/workunit/ ./backend/engine/assemble/ -count=1
 
 ### repository.go
 
-- `func EnsureRepository(root string) error` — EnsureRepository 保证项目根是有 HEAD 的 Git 工作区；已有仓库零写入，非仓库初始化后建立一次基线提交。
+- `func EnsureRepository(root string) error` — EnsureRepository 保证 root 是带 HEAD 的 Git 工作区：已有完整基线零写入，非仓库初始化后建立一次基线提交（暂存有上界），根下已有仓库时拒绝初始化。
+- `func prepareProjectRoot(root string) (string, error)` — prepareProjectRoot 校验并归一化绑定项目根（原有入口校验，语义不变）。
+- `func baselineGit(root string, args ...string) (string, error)` — baselineGit 是门禁路径上唯一的 git 入口：固定带 gc.auto=0 / maintenance.auto=false。
+- `func firstNestedRepository(root string) string` — firstNestedRepository 报告 root 下一层里已经存在的 Git 仓库路径。
+- `func stageBaseline(root string) (int, error)` — stageBaseline 把项目可见文件暂存进索引，返回暂存条目数（10s 超时 + 文件数预算两道界）。
+- `func readIndexEmpty(root string)` — readIndexEmpty 把索引清成空树，不依赖 HEAD（首次初始化时 HEAD 还不存在）。
+- `func commitBaseline(root string) error` — commitBaseline 建立基线提交：索引为空时造真空树提交，索引有内容时就是普通提交。
+- `func baselineTreeEmpty(root string) (bool, error)` — baselineTreeEmpty 报告 HEAD 的树是否为空。
+- `func baselineIncompleteError(root string, cause error) error` — baselineIncompleteError 把「基线没纳管项目文件」收敛成一条可处置的诊断。
+- `func countNonEmptyLines(out string) int` — countNonEmptyLines 数非空行（git 列表输出的条目数）。
 
 ### worktree_errors.go
 
@@ -279,6 +310,14 @@ go test ./backend/workunit/ ./backend/engine/assemble/ -count=1
 - `func worktreePathEqual(a, b string) bool` — worktreePathEqual 比较两个路径是否是同一个 worktree。
 - `func sameFileIdentity(a, b string) bool` — sameFileIdentity 报告两个路径是否指向同一个文件系统对象（任一不存在 → false，
 - `func ConflictFilesIn(dir string) ([]string, error)` — ConflictFilesIn 列出目录（worktree 或主工作区）中的冲突文件
+
+### repository_test.go
+
+- `func TestEnsureRepositorySkipsHeavyEnvDirsAndCreatesHead(t *testing.T)` — 无 HEAD 的项目：暂存跳过 `.venv-test`/`backups`/`node_modules`，但项目文件进基线。
+- `func TestEnsureRepositoryRefusesToInitializeOverNestedRepository(t *testing.T)` — 根下已有仓库时拒绝初始化，错误点名真仓库，且不创建根 `.git`。
+- `func TestEnsureRepositoryLeavesTrulyEmptyBaselineWhenStagingIsRefused(t *testing.T)` — 暂存被拒时基线必须是**空树**、索引必须被清空（不许把半成品索引提交掉）。
+- `func TestEnsureRepositoryRecoversOnceStagingFitsTheBudget(t *testing.T)` — 空基线不是终态：下一次预算够时把项目文件真正纳管进基线。
+- `func TestEnsureRepositorySecondCallIsZeroWrite(t *testing.T)` — 已有完整基线时第二次调用不得改 HEAD。
 
 ### worktree_manager_test.go
 

@@ -147,7 +147,10 @@ assistant 消息字节。
   `approval_required` typed error；只有显式 `workspace=main` 才走已批准主工作区。
 - `runtime_teamwork.go` / `runtime_teamwork_repository.go`：`team_plan` 持久化前调用 `worktree.EnsureRepository`。
   已绑定项目不是 Git 仓库时自动初始化并建立基线提交；已有仓库不改 HEAD。未绑定
-  会话仍由 teamwork 作用域门禁拒绝，不开放无根 teammate/bash。
+  会话仍由 teamwork 作用域门禁拒绝，不开放无根 teammate/bash。基线不成立时按
+  `worktree` 的哨兵错误分三档措辞（`teamworkBaselineFailureLabel`，唯一分派点）：
+  工作区根不是仓库根（根下已有真仓库）→ 要求改绑定；基线没纳管项目文件 →
+  要求补 `.gitignore`；其余 → 原「初始化项目 Git 仓库失败」。两档都不落盘计划。
 - `runtime_role_turn.go`：teammate 的 WorkItem Session 通过共享 AgentSessionFactory
   挂独立 DurableHistory；工具失败返回策略在 hook 上计连续显式失败并在阈值处取消本轮。
   冷会话在下一轮前注入该 WorkItem 自己最近一次快照；工具开始/收口时增量刷新记录，
