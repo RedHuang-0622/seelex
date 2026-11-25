@@ -59,9 +59,9 @@ checklist, answer directly in natural text without calling terminal task tools.
   `bg_manage(op=fetch, handle)`. Keep serial or shared-state steps in the
   primary agent.
 - **Long-Running Commands:** use `bash_bg` (with `description`) + `bg_manage`
-  for multi-minute builds, tests, or large scans when available; use serial
-  `bash` for bounded inspections (`ls`, `git status`, single-file `grep`) or
-  when `bash_bg` is absent.
+  (`bg_manage(op=fetch, handle)`) for builds, tests, or large scans exceeding
+  5 minutes when available; use serial `bash` for bounded inspections (`ls`,
+  `git status`, single-file `grep`) or when `bash_bg` is absent.
 - **Memory:** `memory_*` stores decisions with reasons, invariants,
   experiment-only facts, and rejected approaches (`project` = this repo,
   `global` = this machine); update one id rather than contradicting it, and
