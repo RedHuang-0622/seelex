@@ -175,7 +175,10 @@ func TestBeginNewSessionIsLazyAndFirstQuestionMaterializesIt(t *testing.T) {
 	}
 }
 
-func TestLazySessionInheritsProjectOnlyWhenMaterialized(t *testing.T) {
+// TestLazySessionBindsProjectWhenPicked 钉住草稿的项目归属时机（2026-11-25 裁决
+// 「绑定即绑定」）：惰性草稿在**选中/创建项目那一刻**就写会话绑定表，不再等首次
+// 提交。提交物化后仍是同一个项目、同一条绑定（幂等），且空 ID 永不落表。
+func TestLazySessionBindsProjectWhenPicked(t *testing.T) {
 	engine := &fakeEngine{}
 	runtime := &fakeRuntime{}
 	sessions := &scopedSessions{}
@@ -200,8 +203,8 @@ func TestLazySessionInheritsProjectOnlyWhenMaterialized(t *testing.T) {
 	if _, exists := workspaces.bindings[""]; exists {
 		t.Fatalf("draft session created an empty-ID binding: %v", workspaces.bindings)
 	}
-	if _, exists := workspaces.bindings[draftID]; exists {
-		t.Fatalf("draft session was bound before first request: %v", workspaces.bindings)
+	if got := workspaces.bindings[draftID]; got != "project-1" {
+		t.Fatalf("draft binding at pick time = %q, want project-1; bindings=%v", got, workspaces.bindings)
 	}
 	if err := service.components.submission.Submit(context.Background(), "project question"); err != nil {
 		t.Fatal(err)
@@ -409,10 +412,15 @@ func TestNewTaskSessionIsTrulyUnbound(t *testing.T) {
 	}
 }
 
-// TestWorkspaceSessionBindsDraftBeforeMaterialization 覆盖 GUI「工作区会话」
-// 的边界顺序：先 BeginNewSession 进入未关联草稿，再在草稿上 BindWorkspace；
-// 首次提交物化后会话必须绑定到所选工作区（而不是丢失绑定）。
-func TestWorkspaceSessionBindsDraftBeforeMaterialization(t *testing.T) {
+// TestWorkspaceSessionBindsDraftOnPick 覆盖 GUI「工作区会话」的边界顺序：
+// 先 BeginNewSession 进入未关联草稿，再在草稿上 BindWorkspace。
+//
+// 2026-11-25 裁决「绑定即绑定」：绑工作区当下就写会话绑定表（持久归属的唯一
+// 事实），不推迟到首次提交。推迟会让读面按绑定表解析出的项目与盘上目录不一致
+// ——草稿的第一条执行事实已落在绑定项目目录，首次 session.snapshot 直接报
+// "session is not under the resolved project directory"。
+// 物化时仍按同一键再写一次（幂等），覆盖"从未显式绑定的草稿在物化时按视图绑定"。
+func TestWorkspaceSessionBindsDraftOnPick(t *testing.T) {
 	engine := &fakeEngine{}
 	runtime := &fakeRuntime{}
 	sessions := &scopedSessions{}
@@ -441,8 +449,8 @@ func TestWorkspaceSessionBindsDraftBeforeMaterialization(t *testing.T) {
 	if snapshot.CurrentWorkspace == nil || snapshot.CurrentWorkspace.ID != "project-1" {
 		t.Fatalf("draft must be bound to the picked workspace: %+v", snapshot.CurrentWorkspace)
 	}
-	if _, exists := workspaces.bindings[draftID]; exists {
-		t.Fatalf("draft session bound before first request: %v", workspaces.bindings)
+	if got := workspaces.bindings[draftID]; got != "project-1" {
+		t.Fatalf("draft binding at pick time = %q, want project-1; bindings=%v", got, workspaces.bindings)
 	}
 	if err := service.components.submission.Submit(context.Background(), "first project question"); err != nil {
 		t.Fatal(err)

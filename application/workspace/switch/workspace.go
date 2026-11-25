@@ -330,8 +330,21 @@ func (usecase *UseCase) bindInfo(info model.WorkspaceInfo) error {
 		if err := usecase.deps.Runtime.BindProjectRoot(info.RootPath); err != nil {
 			return err
 		}
-		// G：工作区草稿的绑定随 record 落盘，不提前写 workspace.Repo 绑定——
-		// 物化首次提交才 BindSession；冷启动经项目枚举 + draft 槽恢复。
+		// 草稿绑定同样写会话绑定表（2026-11-25 裁决：绑定即绑定，不推迟到物化）。
+		//
+		// 推迟写表的那一版有一个说不通的缺口：绑定作用域与视图先切到项目，
+		// 草稿的第一条执行事实（`workspace.changed`）就落在该项目的会话目录里，
+		// 而读面（`session.snapshot` 的 SessionProjectLookup）只按绑定表解析项目
+		// ——查不到就退默认项目，盘上却在绑定项目，首次快照直接报
+		// "session is not under the resolved project directory"。绑定表是归属的
+		// 唯一持久事实，它必须与写入作用域同一个时刻落盘。
+		//
+		// 放弃草稿时由 UnbindWorkspace 与本用例的解绑路径清理（见下方）。
+		if sessionID := strings.TrimSpace(state.SessionID); sessionID != "" {
+			if err := usecase.deps.Store.BindSession(sessionID, info.ID); err != nil {
+				return fmt.Errorf("bind workspace %s to draft session %s: %w", info.ID, sessionID, err)
+			}
+		}
 		usecase.deps.Sessions.SetWorkspace(info.ID)
 		revision := usecase.deps.View.ApplyDraftBinding(info, usecase.Projection())
 		usecase.publish(revision)
@@ -416,12 +429,17 @@ func (usecase *UseCase) UnbindWorkspace() error {
 
 	usecase.deps.Runtime.UnbindProjectRoot()
 	state := usecase.deps.View.State()
-	if !state.Draft && state.SessionID != "" {
+	// 草稿也持有绑定（绑定即绑定，见 bindInfo）：解绑必须覆盖它，否则放弃的
+	// 草稿会在绑定表里留一条指向空会话的孤儿行。草稿没有已落盘的历史，
+	// 不需要 `UnbindProjectRootFor`（那条面按会话记录解析项目）。
+	if state.SessionID != "" {
 		if err := usecase.deps.Store.UnbindSession(state.SessionID); err != nil {
 			return fmt.Errorf("unbind workspace from session %s: %w", state.SessionID, err)
 		}
-		// 该会话的项目根随绑定一起失效：留着会让归档后的会话仍解析到旧项目。
-		usecase.deps.Runtime.UnbindProjectRootFor(state.SessionID)
+		if !state.Draft {
+			// 该会话的项目根随绑定一起失效：留着会让归档后的会话仍解析到旧项目。
+			usecase.deps.Runtime.UnbindProjectRootFor(state.SessionID)
+		}
 	}
 	usecase.deps.Sessions.SetWorkspace("")
 	revision := usecase.deps.View.ApplyUnbind(state.SessionID, usecase.Projection())

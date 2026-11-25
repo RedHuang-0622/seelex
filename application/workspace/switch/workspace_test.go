@@ -485,7 +485,12 @@ func TestCreateWorkspacesRejectsExistingRootBeforeCreating(t *testing.T) {
 	}
 }
 
-func TestBindWorkspaceDraftKeepsBindingInView(t *testing.T) {
+// TestBindWorkspaceDraftWritesBindingAndView 钉住草稿绑定语义（2026-11-25 裁决
+// 「绑定即绑定」）：草稿绑工作区时**既**写会话绑定表（持久归属的唯一事实），
+// 又走草稿专用的视图投影；不走普通会话的 ApplyBinding/ApplyUnbind（那会另起会话）。
+// 反例（推迟到物化才写表）会让读面按绑定表解析出的项目与盘上目录不一致，
+// 新建会话首次 session.snapshot 直接报错。
+func TestBindWorkspaceDraftWritesBindingAndView(t *testing.T) {
 	info := model.WorkspaceInfo{ID: "ws-draft", Name: "Draft", RootPath: "/draft", GitRemote: "origin"}
 	h := newHarness(ViewState{SessionID: "draft-1", Draft: true}, newFakeStore(info))
 	h.store.bindings["s-old"] = "ws-old"
@@ -499,6 +504,13 @@ func TestBindWorkspaceDraftKeepsBindingInView(t *testing.T) {
 	if len(h.sessions.scopes) != 1 || h.sessions.scopes[0] != info.ID {
 		t.Fatalf("write scopes = %v", h.sessions.scopes)
 	}
+	// 绑定表必须当场写：读面（session.snapshot 的项目解析）只认它。
+	if got := h.store.bindings["draft-1"]; got != info.ID {
+		t.Fatalf("draft binding in store = %q, want %q（绑定表与写作用域必须同一时刻落盘）", got, info.ID)
+	}
+	if len(h.store.bound) != 1 || h.store.bound[0] != [2]string{"draft-1", info.ID} {
+		t.Fatalf("store BindSession calls = %v", h.store.bound)
+	}
 	if len(h.view.drafts) != 1 {
 		t.Fatalf("draft bindings = %+v", h.view.drafts)
 	}
@@ -509,14 +521,44 @@ func TestBindWorkspaceDraftKeepsBindingInView(t *testing.T) {
 	if draft.projection.Bindings["s-old"] != "ws-old" {
 		t.Fatalf("projection bindings = %v", draft.projection.Bindings)
 	}
+	// 投影在绑定之后收集：草稿自己也要出现在会话→工作区映射里（侧栏分组用）。
+	if draft.projection.Bindings["draft-1"] != info.ID {
+		t.Fatalf("draft missing from published projection bindings = %v", draft.projection.Bindings)
+	}
+	// 普通会话的视图面（ApplyBinding/ApplyUnbind）不得被草稿路径借用：那会另起会话。
 	if len(h.view.binds) != 0 || len(h.view.unbinds) != 0 {
-		t.Fatal("draft binding touched the session binding surface")
+		t.Fatalf("draft binding must use ApplyDraftBinding only: binds=%v unbinds=%v", h.view.binds, h.view.unbinds)
 	}
 	if len(h.engine.history) != 0 && h.engine.startCalls != 0 {
 		t.Fatal("draft binding touched the engine")
 	}
 	if len(h.view.published) != 1 || h.view.published[0] != 41 || h.view.refreshes != 1 || h.view.reviewClears != 1 {
 		t.Fatalf("publish=%v refreshes=%d clears=%d", h.view.published, h.view.refreshes, h.view.reviewClears)
+	}
+}
+
+// TestUnbindWorkspaceDraftClearsBinding 钉住解绑的另一半：草稿绑定写进表之后，
+// 放弃草稿（解绑）必须把它删掉，否则留下指向空会话的孤儿行。
+func TestUnbindWorkspaceDraftClearsBinding(t *testing.T) {
+	info := model.WorkspaceInfo{ID: "ws-draft", Name: "Draft", RootPath: "/draft"}
+	h := newHarness(ViewState{SessionID: "draft-1", Draft: true, CurrentWorkspaceID: info.ID}, newFakeStore(info))
+	h.store.bindings["draft-1"] = info.ID
+
+	if err := h.usecase.UnbindWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := h.store.bindings["draft-1"]; exists {
+		t.Fatalf("draft binding survived unbind: %v", h.store.bindings)
+	}
+	if len(h.store.unbound) != 1 || h.store.unbound[0] != "draft-1" {
+		t.Fatalf("store UnbindSession calls = %v", h.store.unbound)
+	}
+	// 草稿没有已落盘记录：不该去动"按会话记录解析项目根"的那条面。
+	if len(h.runtime.sessionUnbinds) != 0 {
+		t.Fatalf("draft unbind must not touch runtime session roots: %v", h.runtime.sessionUnbinds)
+	}
+	if len(h.view.unbinds) != 1 || h.view.unbinds[0].sessionID != "draft-1" {
+		t.Fatalf("view unbinds = %+v", h.view.unbinds)
 	}
 }
 
@@ -677,17 +719,6 @@ func TestUnbindWorkspaceClearsSessionAndView(t *testing.T) {
 	}
 	if len(h.view.published) != 1 || h.view.refreshes != 1 || h.view.reviewClears != 1 {
 		t.Fatalf("publish=%v refreshes=%d clears=%d", h.view.published, h.view.refreshes, h.view.reviewClears)
-	}
-}
-
-func TestUnbindWorkspaceLeavesDraftBindingToView(t *testing.T) {
-	h := newHarness(ViewState{SessionID: "draft-1", Draft: true}, newFakeStore())
-	h.usecase.UnbindWorkspace()
-	if len(h.store.unbound) != 0 || len(h.runtime.sessionUnbinds) != 0 {
-		t.Fatal("draft unbind touched the persisted binding surface")
-	}
-	if len(h.view.unbinds) != 1 || h.view.unbinds[0].sessionID != "draft-1" {
-		t.Fatalf("view unbinds = %+v", h.view.unbinds)
 	}
 }
 
