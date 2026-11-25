@@ -144,38 +144,57 @@ function applyIncremental(snapshot, event, payload, stats = {}) {
     if (!payload?.id) return false;
     // `turn.started` paints a provisional user row before persistence. The
     // authoritative user row replaces every provisional identity belonging to
-    // the same live request. Envelope request_id can drift on queued promotion,
-    // so event.request_id alone leaves turn:<turn_id>:user behind.
-    if (payload.role === "user") {
-      // 单一身份源（M2）：载荷 turn_id（新宿主与信封同值，publishStart/Publish
-      // 负责写入）。载荷在场即短路——每一轮的权威行只清自己那一轮的
-      // turn:*:user 临时行，跨轮交错不会误删下一轮的队列临时行。
-      // 载荷缺席（旧宿主）沿链兜底：信封 request_id → chat.request_id
-      // （晋升窗口里信封漂移时，只有 chat.request_id 还认得临时行）。
-      // 判据只有这一条优先级链、这一处实现；不再混拼四处来源。
-      const payloadTurn = String(payload.turn_id || "").trim();
-      const turnIDs = new Set();
-      if (payloadTurn !== "") {
-        turnIDs.add(payloadTurn);
-      } else {
-        const envelopeTurn = String(event.request_id || "").trim();
-        const chatTurn = String(snapshot.chat?.request_id || "").trim();
-        if (envelopeTurn !== "") turnIDs.add(envelopeTurn);
-        if (chatTurn !== "") turnIDs.add(chatTurn);
-      }
-      const beforeCount = snapshot.conversation.length;
-      snapshot.conversation = (snapshot.conversation || [])
-        .filter(message => {
+    // the same live request in-place (preserving user-before-assistant order
+    // when item.delta has already created turn:<turn_id>:assistant). Envelope
+    // request_id can drift on queued promotion, so event.request_id alone
+    // leaves turn:<turn_id>:user behind.
+    {
+      const windowedMissing = historyWindowed(snapshot) && !hasMessage(snapshot.conversation, payload.id);
+      let replacedProvisional = false;
+      if (payload.role === "user") {
+        // 单一身份源（M2）：载荷 turn_id（新宿主与信封同值，publishStart/Publish
+        // 负责写入）。载荷在场即短路——每一轮的权威行只清自己那一轮的
+        // turn:*:user 临时行，跨轮交错不会误删下一轮的队列临时行。
+        // 载荷缺席（旧宿主）沿链兜底：信封 request_id → chat.request_id
+        // （晋升窗口里信封漂移时，只有 chat.request_id 还认得临时行）。
+        // 判据只有这一条优先级链、这一处实现；不再混拼四处来源。
+        const payloadTurn = String(payload.turn_id || "").trim();
+        const turnIDs = new Set();
+        if (payloadTurn !== "") {
+          turnIDs.add(payloadTurn);
+        } else {
+          const envelopeTurn = String(event.request_id || "").trim();
+          const chatTurn = String(snapshot.chat?.request_id || "").trim();
+          if (envelopeTurn !== "") turnIDs.add(envelopeTurn);
+          if (chatTurn !== "") turnIDs.add(chatTurn);
+        }
+        const alreadyPresent = hasMessage(snapshot.conversation, payload.id);
+        const nextConversation = [];
+        let removed = 0;
+        for (const message of snapshot.conversation || []) {
           const id = String(message?.id || "");
-          if (!id.startsWith("turn:") || !id.endsWith(":user")) return true;
-          return !turnIDs.has(id.slice("turn:".length, id.length - ":user".length));
-        });
-      stats.provisionalRemoved = beforeCount - snapshot.conversation.length;
+          const isMatchingProvisional = id.startsWith("turn:") && id.endsWith(":user") &&
+            turnIDs.has(id.slice("turn:".length, id.length - ":user".length));
+          if (isMatchingProvisional) {
+            removed += 1;
+            if (!replacedProvisional && !windowedMissing && !alreadyPresent) {
+              nextConversation.push(payload);
+              replacedProvisional = true;
+            }
+            continue;
+          }
+          nextConversation.push(message);
+        }
+        snapshot.conversation = nextConversation;
+        stats.provisionalRemoved = removed;
+      }
+      if (windowedMissing) return true;
+      if (!replacedProvisional) {
+        snapshot.conversation = upsertMessage(snapshot.conversation, payload);
+      }
+      flushPendingDeltasForSnapshot(snapshot, payload.id);
+      return true;
     }
-    if (historyWindowed(snapshot) && !hasMessage(snapshot.conversation, payload.id)) return true;
-    snapshot.conversation = upsertMessage(snapshot.conversation, payload);
-    flushPendingDeltasForSnapshot(snapshot, payload.id);
-    return true;
   case "tool.started":
   case "tool.completed":
     if (!payload?.id) return false;
@@ -402,9 +421,16 @@ export function historyWindowed(snapshot) {
   return offset + visible < total;
 }
 
-function isProvisionalMessage(message) {
+// isTailOptimisticMessage 判定仅代表"尚未被后端受理的本地排队/乐观尾行"：
+// client:* 与携带 optimistic_client_msg_id 的乐观用户输入始终贴尾（当前回合
+// 仍在运行，工具/助手行应插在它们之前）。
+// 注意：turn:<id>:assistant 是后端 turn_start.go 颁发的本轮首条权威流式助手
+// 行（llm(1)），不是"永远贴尾"的乐观行——把它归为贴尾行会让本轮后续所有
+// tool.started / tool.completed / message-<N> 全部插到它前面，造成
+// tool(2) llm(3) tool(4) ... llm(1) 的倒置。
+function isTailOptimisticMessage(message) {
   const id = String(message?.id || "");
-  return id.startsWith("turn:") || id.startsWith("client:") || Boolean(message?.optimistic_client_msg_id);
+  return id.startsWith("client:") || Boolean(message?.optimistic_client_msg_id);
 }
 
 // durableOrderKey 是持久行的排序键（M3 唯一判据）：仅认权威 event_seq > 0。
@@ -425,24 +451,34 @@ function upsertMessage(messages, message) {
     next[index] = message;
     return next;
   }
-  if (isProvisionalMessage(message)) {
+  if (isTailOptimisticMessage(message)) {
     next.push(message);
     return next;
   }
-  const key = durableOrderKey(message);
+  // 非乐观行先避开尾部的本地排队/乐观用户输入（client:* / optimistic_client_msg_id）。
   let insertAt = next.length;
-  while (insertAt > 0) {
-    const prev = next[insertAt - 1];
-    if (isProvisionalMessage(prev)) {
-      insertAt--;
-      continue;
+  while (insertAt > 0 && isTailOptimisticMessage(next[insertAt - 1])) {
+    insertAt--;
+  }
+  const key = durableOrderKey(message);
+  if (Number.isFinite(key)) {
+    // 仅当数组前方确实存在更晚的持久序号（prevKey > key）时才前插归位；
+    // 严禁在无更晚持久行时越过 event_seq=0 的实时行（如 turn:<id>:assistant
+    // 或实时 tool 行），否则后续实时行会被插到更早的 LLM 消息前面。
+    let scan = insertAt;
+    while (scan > 0) {
+      const prevKey = durableOrderKey(next[scan - 1]);
+      if (!Number.isFinite(prevKey)) {
+        scan--;
+        continue;
+      }
+      if (prevKey > key) {
+        insertAt = scan - 1;
+        scan--;
+        continue;
+      }
+      break;
     }
-    const prevKey = durableOrderKey(prev);
-    if (Number.isFinite(key) && Number.isFinite(prevKey) && prevKey > key) {
-      insertAt--;
-      continue;
-    }
-    break;
   }
   next.splice(insertAt, 0, message);
   return next;

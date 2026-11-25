@@ -243,6 +243,110 @@ test("late out-of-order durable rows insert by event order instead of appending 
   );
 });
 
+test("live turn preserves llm(1) -> tool(2) -> llm(3) -> tool(4) order when first assistant uses turn:<id>:assistant", () => {
+  const base = snapshot();
+  base.session = { id: "session-a" };
+  base.conversation = [];
+  base.total_messages = 0;
+
+  // 真实运行序（application/conversation/turn_start.go + toolhooks/projection.go）：
+  // 1. 回合开始：user(event_seq=2) + 首条 assistant(id="turn:T-live:assistant", event_seq=0)
+  // 2. 模型流式输出 llm(1)
+  // 3. 工具调用 tool(2) + tool_result(2) + 新助手占位 llm(3)(id="message-5") + tool(4)
+  // 缺陷回归：turn:<id>:assistant 曾被当作"永远贴尾的临时行"，导致后续所有
+  // tool/llm 行都插到它前面，顺序倒置为 tool(2) llm(3) tool(4) llm(1)。
+  let state = applyEvent(base, {
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T-live", session_id: "session-a",
+    kind: "message.added",
+    payload: { id: "message-2", role: "user", content: "冒烟测试", turn_id: "T-live", event_seq: 2, created_at: "2026-11-25T14:02:30+08:00" }
+  }, 0, 1);
+  state = applyEvent(state.snapshot, {
+    protocol_version: 1, delivery_seq: 2, revision: 2, request_id: "T-live", session_id: "session-a",
+    kind: "message.added",
+    payload: { id: "turn:T-live:assistant", role: "assistant", content: "", turn_id: "T-live", event_seq: 0, created_at: "2026-11-25T14:02:30+08:00" }
+  }, state.lastSeq, 1);
+  state = applyEvent(state.snapshot, {
+    protocol_version: 1, delivery_seq: 3, revision: 2, request_id: "T-live", session_id: "session-a",
+    kind: "message.delta",
+    payload: { message_id: "turn:T-live:assistant", delta: "我先了解项目结构" }
+  }, state.lastSeq, 1);
+  state = applyEvent(state.snapshot, {
+    protocol_version: 1, delivery_seq: 4, revision: 3, request_id: "T-live", session_id: "session-a",
+    kind: "tool.started",
+    payload: { id: "message-3-0", role: "tool", tool: { id: "call-1", name: "bash", status: "running" }, event_seq: 0, created_at: "2026-11-25T14:02:32+08:00" }
+  }, state.lastSeq, 1);
+  state = applyEvent(state.snapshot, {
+    protocol_version: 1, delivery_seq: 5, revision: 4, request_id: "T-live", session_id: "session-a",
+    kind: "tool.completed",
+    payload: { id: "message-4", role: "tool_result", content: "ok", tool: { id: "call-1", name: "bash", result: "ok", status: "success" }, event_seq: 0, created_at: "2026-11-25T14:02:33+08:00" }
+  }, state.lastSeq, 1);
+  state = applyEvent(state.snapshot, {
+    protocol_version: 1, delivery_seq: 6, revision: 4, request_id: "T-live", session_id: "session-a",
+    kind: "message.added",
+    payload: { id: "message-5", role: "assistant", content: "", event_seq: 0, created_at: "2026-11-25T14:02:34+08:00" }
+  }, state.lastSeq, 1);
+  state = applyEvent(state.snapshot, {
+    protocol_version: 1, delivery_seq: 7, revision: 4, request_id: "T-live", session_id: "session-a",
+    kind: "message.delta",
+    payload: { message_id: "message-5", delta: "继续执行下一步" }
+  }, state.lastSeq, 1);
+  state = applyEvent(state.snapshot, {
+    protocol_version: 1, delivery_seq: 8, revision: 5, request_id: "T-live", session_id: "session-a",
+    kind: "tool.started",
+    payload: { id: "message-6-0", role: "tool", tool: { id: "call-2", name: "bash", status: "running" }, event_seq: 0, created_at: "2026-11-25T14:02:35+08:00" }
+  }, state.lastSeq, 1);
+
+  assert.deepEqual(
+    state.snapshot.conversation.map(message => message.id),
+    ["message-2", "turn:T-live:assistant", "message-3-0", "message-4", "message-5", "message-6-0"],
+    "运行中首条 LLM（turn:<id>:assistant）必须保持在 tool(2)/llm(3)/tool(4) 之前，不能被挤到末尾"
+  );
+});
+
+test("promoting turn:<id>:user in-place keeps user before live assistant and keeps queued client:* at tail", () => {
+  const base = snapshot();
+  base.session = { id: "session-a" };
+  base.conversation = [];
+  base.total_messages = 0;
+
+  let state = applyEvent(base, {
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T-promote", session_id: "session-a",
+    kind: "turn.started",
+    payload: { turn_id: "T-promote", input: "你好" }
+  }, 0, 1);
+  state = applyEvent(state.snapshot, {
+    protocol_version: 1, delivery_seq: 2, revision: 2, request_id: "T-promote", session_id: "session-a",
+    kind: "item.delta",
+    payload: { turn_id: "T-promote", delta: "收到" }
+  }, state.lastSeq, 1);
+  state = applyEvent(state.snapshot, {
+    protocol_version: 1, delivery_seq: 3, revision: 3, request_id: "T-promote", session_id: "session-a",
+    kind: "message.added",
+    payload: { id: "message-10", role: "user", content: "你好", turn_id: "T-promote", event_seq: 10 }
+  }, state.lastSeq, 1);
+  assert.deepEqual(
+    state.snapshot.conversation.map(message => message.id),
+    ["message-10", "turn:T-promote:assistant"],
+    "权威用户行转正时必须原位替换 turn:<id>:user，留在 turn:<id>:assistant 之前"
+  );
+
+  // 尾部挂一条本地排队乐观输入（client:*）：当前回合的工具行应插在排队输入之前、首条 LLM 之后。
+  state.snapshot.conversation = [
+    ...state.snapshot.conversation,
+    { id: "client:queued-1", role: "user", content: "下一句", optimistic_client_msg_id: "queued-1" }
+  ];
+  state = applyEvent(state.snapshot, {
+    protocol_version: 1, delivery_seq: 4, revision: 4, request_id: "T-promote", session_id: "session-a",
+    kind: "tool.started",
+    payload: { id: "message-11-0", role: "tool", tool: { id: "call-1", name: "bash" }, event_seq: 0 }
+  }, state.lastSeq, 1);
+  assert.deepEqual(
+    state.snapshot.conversation.map(message => message.id),
+    ["message-10", "turn:T-promote:assistant", "message-11-0", "client:queued-1"],
+    "工具行应落在首条 LLM 之后、本地排队乐观输入之前"
+  );
+});
+
 test("applies reasoning_content deltas without touching visible content", () => {
   const delta = applyEvent(snapshot(), {
     protocol_version: 1, delivery_seq: 11, revision: 3, request_id: "chat-1", kind: "message.delta",
