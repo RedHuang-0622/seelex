@@ -830,7 +830,7 @@ func (c *Coordinator) prepareExecutionContextFor(sessionID, requestID, currentIn
 	//	   明确要求现在就压缩时**不设阈值前提**（"还没到线"不是拒绝理由）。
 	// 触发线与阀门同口径：只有**对话流**逼近硬线才折。用全量请求当触发线，固定
 	// 装配会把线顶过去（新口径下硬线是"可用空间 × 98%"，量全量等于每轮都越线）。
-	fold := valve(rawTokens) >= budget.HardThreshold || hardCompact || options.forceCompact
+	fold := valve(rawTokens) >= budget.HardThreshold || (!l1Hit && !directTruth) || hardCompact || options.forceCompact
 	// ── 幂等/有效性校验（自动路径压缩）────────────────────────────────────
 	//
 	// 压缩只裁 transcript 一侧，装配又把**整条请求**收口到保留窗口决策的落点上
