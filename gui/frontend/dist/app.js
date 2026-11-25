@@ -4316,6 +4316,8 @@ function openGoalDetail() {
   setModal("goal-detail-modal", true);
 }
 
+let goalDetailActiveTab = "overview";
+
 function closeGoalDetail() {
   setModal("goal-detail-modal", false);
 }
@@ -4328,7 +4330,7 @@ function refreshGoalDetail() {
   const title = elements["goal-detail-title"];
   if (!modal || !view) return;
   const governance = lastGoalView.governance;
-  const body = governance ? renderGoalDetail(governance, lastGoalView.goalText) : "";
+  const body = governance ? renderGoalDetail(governance, lastGoalView.goalText, goalDetailActiveTab) : "";
   if (!body) {
     view.className = "goal-detail-view muted";
     view.innerHTML = "当前无可查看的目标";
@@ -4373,6 +4375,23 @@ elements["goal-view"]?.addEventListener("click", async event => {
   }
 });
 elements["goal-detail-close"]?.addEventListener("click", closeGoalDetail);
+elements["goal-detail-view"]?.addEventListener("click", event => {
+  const tab = event.target.closest?.("[data-goal-tab]");
+  if (!tab) return;
+  const next = String(tab.dataset.goalTab || "");
+  if (!next) return;
+  goalDetailActiveTab = next;
+  const frame = tab.closest(".goal-detail-frame");
+  if (!frame) return;
+  frame.querySelectorAll("[data-goal-tab]").forEach(btn => {
+    const active = btn.dataset.goalTab === next;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  frame.querySelectorAll("[data-goal-panel]").forEach(panel => {
+    panel.classList.toggle("is-active", panel.dataset.goalPanel === next);
+  });
+});
 elements["goal-detail-modal"]?.addEventListener("click", event => {
   if (event.target === elements["goal-detail-modal"]) closeGoalDetail();
 });

@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seelex · Narabe-uta（ならべうた）工作台与二级页预览</title>
+  <link rel="stylesheet" href="../dist/styles.css">
+  <link id="skin-link" rel="stylesheet" href="../dist/themes/matcha-tiramisu.css">
+  <style>
+    html, body { height: auto; min-height: 100%; overflow: auto; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      background-image: var(--shell-gradient);
+      color: var(--text);
+      font-family: var(--font-ui);
+    }
+    .preview-bar {
+      position: sticky;
+      top: 0;
+      z-index: var(--layer-nav, 20);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+      padding: 10px 20px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel-solid);
+    }
+    .preview-bar-title {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .preview-bar-title strong { font-size: 14px; color: var(--text-bright); }
+    .preview-bar-title span { font-size: 12px; color: var(--text-dim); }
+    .preview-controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .preview-controls button,
+    .preview-controls select {
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-sm);
+      background: var(--surface);
+      color: var(--text-strong);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .preview-controls button.is-active {
+      background: var(--hl-fill);
+      color: var(--hl-ink);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    .preview-grid {
+      display: grid;
+      grid-template-columns: 380px minmax(0, 1fr);
+      gap: 20px;
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 20px;
+      align-items: start;
+    }
+    @media (max-width: 980px) {
+      .preview-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+    .preview-sidebar {
+      display: grid;
+      gap: 20px;
+      padding: 16px;
+      border: 1px solid var(--border);
+      border-radius: var(--r-xl);
+      background: var(--panel);
+      box-shadow: var(--shadow-sm);
+    }
+    .preview-stage {
+      display: grid;
+      gap: 16px;
+      min-width: 0;
+    }
+    .preview-stage-card {
+      border: 1px solid var(--border);
+      border-radius: var(--r-xl);
+      background: var(--surface);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .preview-stage-card .modal-header {
+      padding: 14px 24px;
+      margin-bottom: 0;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+    }
+    .preview-stage-card .team-page-card {
+      width: 100%;
+      height: 620px;
+      max-height: 620px;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+    }
+  </style>
+</head>
+<body>
+  <header class="preview-bar">
+    <div class="preview-bar-title">
+      <strong>Narabe-uta（ならべうた）前端重构预览</strong>
+      <span>点击 Todo 体验划掉动效 · 点击 Goal / 里程碑 / 成员切换二级页</span>
+    </div>
+    <div class="preview-controls">
+      <select id="skin-select" aria-label="选择皮肤">
+        <option value="matcha-tiramisu" selected>抹茶提拉米苏 (matcha-tiramisu)</option>
+        <option value="glass">毛玻璃 (glass)</option>
+        <option value="vscode">VS Code</option>
+        <option value="github-copilot">GitHub Copilot</option>
+      </select>
+      <button type="button" id="mode-dark" class="is-active">深色</button>
+      <button type="button" id="mode-light">浅色</button>
+      <button type="button" id="stage-goal" class="is-active">二级页：目标详情</button>
+      <button type="button" id="stage-team">二级页：团队 / 子代理详情</button>
+    </div>
+  </header>
+
+  <main class="preview-grid">
+    <aside class="preview-sidebar" aria-label="右侧工作台真机比例预览">
+      <section>
+        <div class="section-title"><span>目标</span><span class="badge">GOAL</span></div>
+        <div id="goal-host" class="goal-view"></div>
+      </section>
+      <section>
+        <div class="section-title"><span>团队看板</span><span class="badge">1</span></div>
+        <div id="team-host"></div>
+      </section>
+      <section>
+        <div class="section-title"><span>工作台</span><span class="badge">12</span></div>
+        <div id="workbench-host" class="workbench-summary"></div>
+      </section>
+    </aside>
+
+    <section class="preview-stage" aria-label="二级页预览舞台">
+      <div id="stage-goal-wrap" class="preview-stage-card">
+        <div class="modal-header">
+          <div>
+            <span class="eyebrow">目标 · 内容详情</span>
+            <h2>子代理生命周期修复 P1-P4（正文落点/记录保留/分页读回/装配归一）</h2>
+          </div>
+        </div>
+        <div id="goal-detail-host" class="goal-detail-view"></div>
+      </div>
+
+      <div id="stage-team-wrap" class="preview-stage-card hidden">
+        <div class="modal-card team-page-card">
+          <div class="modal-header">
+            <div class="team-page-title-slot"><h2>团队详情</h2></div>
+          </div>
+          <div id="team-detail-host" class="team-page-view"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { renderGoalDetail, renderGoalPanel } from "../dist/goal-board-view.js";
+    import { TEAM_BOARD_CSS, renderTeamBoard, renderTeamPage } from "../dist/team-board-view.js";
+    import { renderWorkbenchSummary } from "../dist/workbench-summary.js";
+
+    const style = document.createElement("style");
+    style.textContent = TEAM_BOARD_CSS;
+    document.head.append(style);
+
+    const governance = {
+      active: true,
+      goal_id: "g-3",
+      title: "子代理生命周期修复 P1-P4（正文落点/记录保留/分页读回/装配归一）",
+      status: "active",
+      stack: [
+        {
+          id: "g-3",
+          title: "子代理生命周期修复 P1-P4（正文落点/记录保留/分页读回/装配归一）",
+          status: "active",
+          active: true,
+          statement: "按 docs/2026-11-25-subagent-lifecycle/README.md 定稿方案实施 P1-P4：正文落点、记录保留到 accept、bg_manage 分页、装配规则归一（member 显式 > Profile 兜底）。每期独立可回滚，每期跑 go build ./... + go test 全绿。",
+          acceptance: [
+            "P1：fork 作业分配 OutputStore 落点，子进程收口写全文，父侧优先读文件；老路径（无 output_path）逐字不变",
+            "P2：节点记录保留到 accept（teammate）/ 作业销项（fork）之后才删；goal_close 兜底",
+            "P3：bg_manage(op=fetch) 支持 offset/max_bytes/full 分页读回，回执带 offset/next_offset/total_bytes/has_more/output_ref",
+            "P4：ResolveMemberAssembly 单一实现，三处调用点收口，fork 面与 team 面装配读数同源",
+            "A1：≥20KiB 正文的 fork 作业可全文取回，sha256 与记录 text_sha256 一致",
+            "A2：Summary/ResultJSON 仍守 8KiB 口径（记录不膨胀）",
+          ],
+          out_of_scope: [
+            "提高 8KiB 记录内联上限",
+            "新增 read_subagent_output 工具",
+            "改 fork 面 plan-less / 无 worktree 设计",
+            "Seele 仓库的任何改动",
+          ],
+          created_at: 1764086400,
+          updated_at: 1764086858,
+          continuation: { paused: false, can_pause: true, can_continue: false, attempts: 0, max_attempts: 3 },
+          progress_all: [
+            { at: 1764086520, kind: "milestone", content: "P1 完成并验证：SubsessionSpawnRequest 增 OutputPath，子进程收口 persistOutput() 先写 .partial 再改名，fork 折回改为落点已有全文则不再用 Summary 覆盖。" },
+            { at: 1764086700, kind: "finding", content: "发现 bg_manage fetch 老路径缺少 has_more 字段，已补齐四格回执契约。" },
+            { at: 1764086858, kind: "decision", content: "装配规则归一采用 member 显式声明优先，Profile 兜底，不引入第二套判据。" },
+          ],
+        },
+      ],
+      history: [
+        { goal_id: "g-1", title: "产物已落地：devlog 四节齐全（37 行），事实逐一对照 repository.go 注释", status: "completed", closed_at: 1764080000, closed_reason: "goal.finish", progress_count: 3 },
+        { goal_id: "g-2", title: "全链真跑通并留证；同时纠正上一轮错误结论：goal_plan 一直在工具面里", status: "completed", closed_at: 1764084000, closed_reason: "goal.finish", progress_count: 4 },
+      ],
+    };
+
+    const plan = {
+      team_id: "goalplan-chain-probe",
+      version: 1,
+      members: [
+        { role: "general-purpose", role_session_id: "s-1c372bf270283420-goalplan-chain-probe-general-purpose", status: "free", tools_policy: "readwrite", queue: ["写全链探针 devlog"] },
+      ],
+      milestones: [
+        { id: "m1", name: "全链探针", status: "active", content: "验证 goalplan 到 teammate 回执与落盘全链闭环" },
+      ],
+      work_items: [
+        { id: "probe-devlog", milestone: "m1", role: "general-purpose", name: "写全链探针 devlog", status: "review", session_id: "s-1c372bf270283420-goalplan-chain-probe-general-purpose-wi-probe-devlog", goal: "产出四节齐全的 devlog 并通过逐条事实对照" },
+      ],
+    };
+
+    const events = [
+      { at: "2026-11-25T23:36:00", kind: "join", role: "", detail: "1 条作业：bteam-1=done", handle: "bteam-1" },
+      { at: "2026-11-25T23:36:12", kind: "settle", role: "general-purpose", work_item: "probe-devlog", detail: "[probe-devlog] 写全链探针 devlog（里程碑 m1，角色 general-purpose）" },
+      { at: "2026-11-25T23:36:25", kind: "message", role: "general-purpose", work_item: "probe-devlog", detail: "[probe-devlog] 写全链探针 devlog：已核对全部事实源" },
+    ];
+
+    const inspection = {
+      base_system_prompt: "You are a Seelex teammate executing an assigned Work Item with strict project scope and verifiable outputs.",
+      effective_system_prompt: "You are general-purpose teammate on milestone m1 (probe-devlog). Write devlog with 4 required sections and verify against repository.go.",
+      current_work_item: plan.work_items[0],
+      limits: { max_turns_configured: 64, max_turns_effective: 64, max_jobs: 6, max_plugins_per_member: 4 },
+      permissions: { tools_policy: "readwrite", effective_tools: ["read_file", "grep_search", "edit_file", "bash"] },
+    };
+
+    let todos = [
+      { id: "t-1", kind: "todo", task: "P1 读面：ports.go SubsessionSpawnRequest 增 OutputPath；subsession_spawn.go 透传进子进程", status: "done", trace: [{ status: "done" }, { status: "done" }] },
+      { id: "t-2", kind: "todo", task: "P1 落盘：sessiond_record.finish() 写全文到 output_path，失败留 output_write_error", status: "doing", trace: [{ status: "doing" }] },
+      { id: "t-3", kind: "todo", task: "P1 分配：fork 派发处用 OutputStore 分配 <subagent-id> 落点", status: "pending", trace: [{ status: "pending" }] },
+      { id: "t-4", kind: "todo", task: "P2：conclusion 收口不删记录；teammate accept 后删、fork 销项后删、goal_close 兜底", status: "pending", trace: [{ status: "pending" }] },
+      { id: "t-5", kind: "todo", task: "P3：bg_manage fetch 增 offset/max_bytes/full + 回执四格", status: "pending", trace: [{ status: "pending" }] },
+    ];
+
+    const longRuns = [
+      { id: "task-1", kind: "task", task: "P1 首次编译验证 (go build ./...)", description: "后台命令: cd G:\\Program\\go\\seelex; go build ./... 2>&1 | Select-Object -First 40 (handle=bt-10)", status: "running", elapsed: "1ms", trace: [{ status: "running" }] },
+      { id: "sub-1", kind: "subagent", assignee: "code-review", task: "只读一致性审阅，不修改任何文件。核对三处是否逐条一致，返回差异清单。", status: "queued", trace: [{ status: "queued" }, { status: "queued" }] },
+      { id: "sub-2", kind: "subagent", assignee: "devlog-writer", task: "只读产出研发日志正文，事实源必须自己读，不许编造路径或结论。", status: "running", elapsed: "14s", trace: [{ status: "running" }, { status: "running" }] },
+    ];
+
+    let goalTab = "overview";
+    let teamRef = "teammate:general-purpose";
+    let teamTab = "basic";
+
+    function renderAll() {
+      const panel = renderGoalPanel({ governance, goalText: "那就这个方案干吧，设立goal去完成从P1到P4的工作" });
+      document.querySelector("#goal-host").innerHTML = panel.html;
+      document.querySelector("#team-host").innerHTML = renderTeamBoard({ plan, events, jobs: [{ handle: "bteam-1", state: "done", node: "probe-devlog", role: "general-purpose" }], maxMembers: 6, maxJobs: 6 });
+      document.querySelector("#workbench-host").innerHTML = renderWorkbenchSummary([...todos, ...longRuns]);
+      document.querySelector("#goal-detail-host").innerHTML = renderGoalDetail(governance, "那就这个方案干吧，设立goal去完成从P1到P4的工作", goalTab);
+      document.querySelector("#team-detail-host").innerHTML = renderTeamPage({ plan, events, jobs: [{ handle: "bteam-1", state: "done", node: "probe-devlog", role: "general-purpose" }], ref: teamRef, tab: teamTab, inspection });
+    }
+
+    function showStage(which) {
+      document.querySelector("#stage-goal-wrap").classList.toggle("hidden", which !== "goal");
+      document.querySelector("#stage-team-wrap").classList.toggle("hidden", which !== "team");
+      document.querySelector("#stage-goal").classList.toggle("is-active", which === "goal");
+      document.querySelector("#stage-team").classList.toggle("is-active", which === "team");
+    }
+
+    document.querySelector("#workbench-host").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-workbench-status]");
+      if (!btn) return;
+      const id = btn.dataset.workbenchStatus;
+      const next = btn.dataset.status || "done";
+      todos = todos.map(item => item.id === id ? { ...item, status: next } : item);
+      // 仅更新该行状态类，让划掉动效平滑触发
+      const row = btn.closest(".workbench-todo-row");
+      if (row) {
+        row.classList.remove("is-pending", "is-doing", "is-done");
+        row.classList.add(`is-${next}`);
+      }
+      setTimeout(() => {
+        document.querySelector("#workbench-host").innerHTML = renderWorkbenchSummary([...todos, ...longRuns]);
+      }, 280);
+    });
+
+    document.querySelector("#goal-host").addEventListener("click", (e) => {
+      if (e.target.closest("[data-goal-board-open]")) showStage("goal");
+    });
+
+    document.querySelector("#team-host").addEventListener("click", (e) => {
+      const ms = e.target.closest("[data-team-ms-open]");
+      if (ms) { teamRef = `milestone:${ms.dataset.teamMsOpen}`; teamTab = "basic"; renderAll(); showStage("team"); return; }
+      const page = e.target.closest("[data-team-page-open]");
+      if (page) { teamRef = page.dataset.teamPageOpen; teamTab = "basic"; renderAll(); showStage("team"); return; }
+      const member = e.target.closest("[data-team-member-open]");
+      if (member) { teamRef = `teammate:${member.dataset.teamMemberOpen}`; teamTab = "basic"; renderAll(); showStage("team"); }
+    });
+
+    document.querySelector("#goal-detail-host").addEventListener("click", (e) => {
+      const tab = e.target.closest("[data-goal-tab]");
+      if (!tab) return;
+      goalTab = tab.dataset.goalTab;
+      renderAll();
+    });
+
+    document.querySelector("#team-detail-host").addEventListener("click", (e) => {
+      const tab = e.target.closest("[data-team-tab]");
+      if (tab) { teamTab = tab.dataset.teamTab; renderAll(); return; }
+      const open = e.target.closest("[data-team-page-open]");
+      if (open) { teamRef = open.dataset.teamPageOpen; teamTab = "basic"; renderAll(); }
+    });
+
+    document.querySelector("#skin-select").addEventListener("change", (e) => {
+      document.querySelector("#skin-link").href = `../dist/themes/${e.target.value}.css`;
+    });
+    document.querySelector("#mode-dark").addEventListener("click", () => {
+      document.documentElement.dataset.theme = "dark";
+      document.querySelector("#mode-dark").classList.add("is-active");
+      document.querySelector("#mode-light").classList.remove("is-active");
+    });
+    document.querySelector("#mode-light").addEventListener("click", () => {
+      document.documentElement.dataset.theme = "light";
+      document.querySelector("#mode-light").classList.add("is-active");
+      document.querySelector("#mode-dark").classList.remove("is-active");
+    });
+    document.querySelector("#stage-goal").addEventListener("click", () => showStage("goal"));
+    document.querySelector("#stage-team").addEventListener("click", () => showStage("team"));
+
+    renderAll();
+  </script>
+</body>
+</html>
