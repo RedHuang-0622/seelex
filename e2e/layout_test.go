@@ -52,7 +52,7 @@ var repositoryModules = []string{
 	"kernel/rolesessions",
 	// M5-R-limitc：权限档位域（原 application/assembly/{session_permission_tier,session_scope,
 	// service_interaction}.go 的三处散落实现）归位 limit 板块（plan §2.8）。
-	"kernel/limit/tier",
+	"kernel/limit/profile",
 	"backend/limit/overlay", "backend/limit/policy", "config", "docs",
 	"backend/tool/computer",
 	"docs/arch", "docs/devlog", "docs/gui", "docs/gui/schemas", "docs/product", "docs/research",

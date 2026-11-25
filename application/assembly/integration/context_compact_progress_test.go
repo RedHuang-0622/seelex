@@ -380,7 +380,7 @@ func TestCompactProgressTerminatesOnAssemblyError(t *testing.T) {
 	service := newLegacyTestService(t, &fakeEngine{})
 	defer service.components.lifecycleApplication.Shutdown()
 	budget := task_context.DefaultContextBudget()
-	service.components.promptStack.Push("base", "oversized-system", strings.Repeat("s", budget.Budget*3))
+	service.components.promptStack.Push("base", "oversized-system", strings.Repeat("s", budget.Window*5))
 	service.ViewMu.Lock()
 	service.Core.Snapshot.Chat = model.ChatState{Running: true, RequestID: "task-progress-fail"}
 	service.components.tasks.BeginTask("task-progress-fail", "inspect", "high", nil, model.TaskCheckpoint{})

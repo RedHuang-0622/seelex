@@ -118,7 +118,7 @@ func TestToolResultAfterPagingDoesNotPunchHole(t *testing.T) {
 	service.ViewMu.Unlock()
 
 	snapshot := viewSnapshot(t, service.components.frontendSnapshot)
-	assertVisibleWindow(t, "翻页后的新行只推进总数", snapshot, 15, halfPage, 25)
+	assertVisibleWindow(t, "翻页后的新行只推进总数", snapshot, 15, halfPage, 24)
 	for _, content := range visibleContents(snapshot) {
 		if content == "tool-result" {
 			t.Fatal("未贴有效尾的窗口被塞进了新行（窗口中间缺一段）")

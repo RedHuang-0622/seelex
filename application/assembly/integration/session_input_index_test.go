@@ -3,6 +3,7 @@ package integration
 import (
 	"encoding/base64"
 	session "github.com/RedHuang-0622/seelex/application/session/state"
+	view_state "github.com/RedHuang-0622/seelex/application/session/viewstate"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/kernel/context"
@@ -215,8 +216,9 @@ func TestSessionInputIndexSkipsNonUserAndInternalRows(t *testing.T) {
 		t.Fatalf("reply summaries without an assistant = %q/%q, want empty",
 			index.Items[1].ReplySummary, index.Items[2].ReplySummary)
 	}
-	if index.Total != len(store.messages) {
-		t.Fatalf("total = %d, want %d", index.Total, len(store.messages))
+	wantTotal := view_state.DurableConversationCount(store.messages)
+	if index.Total != wantTotal {
+		t.Fatalf("total = %d, want %d", index.Total, wantTotal)
 	}
 }
 

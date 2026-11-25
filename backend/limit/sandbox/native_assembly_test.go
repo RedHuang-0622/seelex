@@ -23,6 +23,13 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
+func longSleepCommandForTest() string {
+	if runtime.GOOS == "windows" {
+		return "ping -n 30 127.0.0.1 >nul"
+	}
+	return "sleep 30"
+}
+
 // TestNativeAssemblyStartsAndTerminatesTree 用真实命令验证装配行为：
 // 启动成功 → Stop 整树终止 → Wait 收敛 → 退化判据诚实（正常机器 Job 建得出来，
 // Degraded 必须报 false；报 true = "终止只及直接子进程"，不得瞒）。
@@ -38,7 +45,7 @@ func TestNativeAssemblyStartsAndTerminatesTree(t *testing.T) {
 	syncCtx, syncCancel := context.WithCancel(context.Background())
 	defer syncCancel()
 	syncProc, err := provider.Start(syncCtx, spec, dto.SandboxCommand{
-		Path: shellPathForTest(), Args: shellArgsForTest("sleep 30"), Dir: root,
+		Path: shellPathForTest(), Args: shellArgsForTest(longSleepCommandForTest()), Dir: root,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +54,7 @@ func TestNativeAssemblyStartsAndTerminatesTree(t *testing.T) {
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
 	bgProc, err := provider.Start(bgCtx, spec, dto.SandboxCommand{
-		Path: shellPathForTest(), Args: shellArgsForTest("sleep 30"), Dir: root,
+		Path: shellPathForTest(), Args: shellArgsForTest(longSleepCommandForTest()), Dir: root,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +104,7 @@ func TestNativeAssemblyCancelSignalsWholeTree(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	proc, err := provider.Start(ctx, spec, dto.SandboxCommand{
-		Path: shellPathForTest(), Args: shellArgsForTest("sleep 30"), Dir: root,
+		Path: shellPathForTest(), Args: shellArgsForTest(longSleepCommandForTest()), Dir: root,
 	})
 	if err != nil {
 		t.Fatal(err)
