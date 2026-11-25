@@ -11,7 +11,24 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+const baselineStageTimeout = 10 * time.Second
+
+// baselineStageExcludes 避免在无 HEAD 的大型/Python/Node 项目里把环境目录、
+// 备份或已有 worktree 树全量塞进基线提交导致 goal_plan 阻塞。
+var baselineStageExcludes = []string{
+	":(exclude).venv*",
+	":(exclude)venv*",
+	":(exclude)node_modules",
+	":(exclude).worktrees",
+	":(exclude).seelex",
+	":(exclude)backups",
+	":(exclude)__pycache__",
+	":(exclude)target",
+	":(exclude)dist",
+}
 
 // EnsureRepository 保证 root 是带 HEAD 的 Git 工作区。
 //
@@ -44,9 +61,7 @@ func EnsureRepository(root string) error {
 	if _, err := GitRunner(root, "rev-parse", "--verify", "HEAD"); err == nil {
 		return nil
 	}
-	if _, err := GitRunner(root, "add", "-A"); err != nil {
-		return fmt.Errorf("worktree: git add -A %s: %w", root, err)
-	}
+	stageBaselineWithTimeout(root)
 	if _, err := GitRunner(root,
 		"-c", "user.name=Seelex",
 		"-c", "user.email=seelex@local",
@@ -55,4 +70,12 @@ func EnsureRepository(root string) error {
 		return fmt.Errorf("worktree: create baseline commit %s: %w", root, err)
 	}
 	return nil
+}
+
+func stageBaselineWithTimeout(root string) {
+	args := append([]string{"add", "--", "."}, baselineStageExcludes...)
+	if _, err := gitRunnerWithTimeout(root, baselineStageTimeout, args...); err != nil {
+		// 暂存超时或失败时回退到空基线提交，确保 HEAD 可派生 worktree 且不阻塞 goal_plan。
+		_, _ = GitRunner(root, "reset")
+	}
 }

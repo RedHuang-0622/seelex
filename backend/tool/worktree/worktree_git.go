@@ -165,10 +165,14 @@ func (w *WorktreeManager) cleanup(root string, wt *NodeWorktree) error {
 	return cleanupWorktreeWith(w.git, root, wt)
 }
 
-// gitRunner 执行 git 命令（worktree 测试可用真实 git；命令经 ConfigureHiddenCommand
+// GitRunner 执行 git 命令（worktree 测试可用真实 git；命令经 ConfigureHiddenCommand
 // 隐藏窗口，Windows 兼容）。60s 超时防挂起。
 func GitRunner(root string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	return gitRunnerWithTimeout(root, 60*time.Second, args...)
+}
+
+func gitRunnerWithTimeout(root string, timeout time.Duration, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	winhide.Apply(cmd)
@@ -179,7 +183,7 @@ func GitRunner(root string, args ...string) (string, error) {
 	cmd.Stderr = &errOut
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
-		return "", fmt.Errorf("git %v: timed out after 60s", args)
+		return "", fmt.Errorf("git %v: timed out after %s", args, timeout)
 	}
 	if err != nil {
 		return strings.TrimSpace(errOut.String()), fmt.Errorf("git %v: %w", args, err)
