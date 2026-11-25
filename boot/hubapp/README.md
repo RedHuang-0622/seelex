@@ -19,7 +19,8 @@ owner、观察者、debug 面、hub-owned tray 和关闭顺序。托盘只管理
   业务判据（渠道防串线 / master 唯一 / N4 上限）在端口实现里，hub 处理器只翻译协议与会话活性。
 - `hub_legacy_project_migrate.go`：M1 空项目（`project-e3b0c44298fc1c14`）存量
   `framework-events.json`（按 seq 去重合并 + `.migrated` 标记）与 `session-meta.json`
-  （`.bak` 备份 + 迁入绑定项目）的幂等启动归并器。
+  （`.bak` 备份 + 迁入绑定项目）的幂等启动归并器；另含 M3 `MigrateLegacyRuntimeDirs`
+  无损复制旧 `logs/`、`sessiond/inflight/` 到 `runtime/{logs,inflight}/`。
 - `hub_launch.go`（v26 增量）：`SessiondLauncher` 按 master 会话反查 Dot 注册表
   生成 master spec（`<数据根>/dot/specs/<sessionID>.json`，0600，宿主读完即删）——
   身份包缺失时 Launch 显式失败（不静默起一个没有人格的 master）。
@@ -50,7 +51,7 @@ owner、观察者、debug 面、hub-owned tray 和关闭顺序。托盘只管理
 - `hub_debug*.go`：debug 监听与单次线协议调用。
 - `hub_launch.go`：拉起 sessiond 的启动器；`HubHostLauncher` 装配点把子进程
   stdout/stderr 接进 `hub_launch_log.go` 的启动日志（数据根取 `--store-path` 的父目录）。
-- `hub_launch_log.go`：sessiond 启动观测的落盘面——`<数据根>/logs/sessiond-launch-<YYYYMMDD>.log`
+- `hub_launch_log.go`：sessiond 启动观测的落盘面——`<数据根>/runtime/logs/sessiond-launch-<YYYYMMDD>.log`
   按天滚动的追加日志。**hub 是唯一写者**（子进程输出经 exec 管道由 hub 的拷贝
   goroutine 写入，不存在 Windows 多进程交叉写坏），日志里能看到每次 launch 标记、
   sessiondapp 的分段探针行（`[probe] stage=<name> ms=<n>`，见 `boot/sessiondapp`

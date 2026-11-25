@@ -13,8 +13,8 @@ import (
 // 的真实分段耗时在 GUI 分发路径上拿得着（此前 SessiondLauncherOptions.Out/ErrOut
 // 是 nil，宿主的回显与探针行全被丢弃）。
 //
-// 落点：`<dataRoot>/logs/sessiond-launch-<YYYYMMDD>.log`（按天滚动）。
-// logs/ 在用户数据区：本文件只有"追加"这一个动作，**没有任何清理/轮转删除逻辑**。
+// 落点：`<dataRoot>/runtime/logs/sessiond-launch-<YYYYMMDD>.log`（按天滚动）。
+// runtime/logs/ 属于进程瞬态运行日志：本文件只有"追加"这一个动作，**没有任何清理/轮转删除逻辑**。
 
 // sessiondLaunchLog 是按天滚动的追加日志（唯一写者是 hub 进程自己）。
 //
@@ -33,10 +33,10 @@ type sessiondLaunchLog struct {
 	f   *os.File
 }
 
-// newSessiondLaunchLog 把日志建在 `<dataRoot>/logs/` 下。
+// newSessiondLaunchLog 把日志建在 `<dataRoot>/runtime/logs/` 下。
 func newSessiondLaunchLog(dataRoot string) *sessiondLaunchLog {
 	return &sessiondLaunchLog{
-		dir: filepath.Join(dataRoot, "logs"),
+		dir: filepath.Join(dataRoot, "runtime", "logs"),
 		now: time.Now,
 	}
 }

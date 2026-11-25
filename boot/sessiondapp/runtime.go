@@ -63,10 +63,10 @@ func initRuntime(storePath string) (*assemble.Runtime, error) {
 	search.ApplyLimits(int(searchTimeout / time.Second))
 	runtime, err := assemble.NewRuntime(assemble.RuntimeConfig{
 		AccountsPath: startup.AccountsPath(), StorePath: storePath,
-		// 未绑定会话的 bash 回退沙箱根（数据根旁）：权限允许即可执行（2026-11-14
+		// 未绑定会话的 bash 回退沙箱根（数据根 runtime/sandbox）：权限允许即可执行（2026-11-14
 		// 用户裁决）。会话级沙箱目录惰性创建；与 sessions 目录同属数据根、彼此
 		// 隔离——沙箱内的 bash 够不到会话存储。
-		UnboundSandboxRoot: filepath.Join(filepath.Dir(storePath), "sandbox"),
+		UnboundSandboxRoot: filepath.Join(filepath.Dir(storePath), "runtime", "sandbox"),
 		// 定时任务定义落**全局** JSONL：与 workspace_index.json 同级（store 的
 		// 基目录），不按项目分区、不按会话分片。会话记录仍走 store。
 		ScheduledTasksPath:        filepath.Join(filepath.Dir(storePath), "scheduled-tasks.jsonl"),

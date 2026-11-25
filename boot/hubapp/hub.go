@@ -348,6 +348,10 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		if _, migrateErr := MigrateLegacyEmptyProjectData(context.Background(), dataRoot); migrateErr != nil && opts.Out != nil {
 			fmt.Fprintf(opts.Out, "hub: legacy empty-project migration warning: %v\n", migrateErr)
 		}
+		// M3：旧 logs/ 与 sessiond/inflight/ 幂等复制到 runtime/{logs,inflight}/（保留旧文件）。
+		if _, migrateErr := MigrateLegacyRuntimeDirs(dataRoot); migrateErr != nil && opts.Out != nil {
+			fmt.Fprintf(opts.Out, "hub: legacy runtime migration warning: %v\n", migrateErr)
+		}
 	}
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:                     hubUPID,

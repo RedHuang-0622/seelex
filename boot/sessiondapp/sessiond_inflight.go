@@ -18,11 +18,14 @@ import (
 // 恢复方只能看到最后一条 completed——那会把半截输出当成完整回合。标记落盘后，
 // 恢复方看到"标记还在 ⇒ 这一轮要么续跑要么标 interrupted"，不用猜。
 //
-// 落点选 `<dataRoot>/sessiond/inflight/<sessionID>.json`：它是**进程级运行现场**，
-// 不是会话内容（会话内容仍在 store 的会话目录里），所以不塞进会话目录。
+// 落点选 `<dataRoot>/runtime/inflight/<sessionID>.json`（兼容只读回退旧 `<dataRoot>/sessiond/inflight/`）：
+// 它是**进程级运行现场**，不是会话内容（会话内容仍在 store 的会话目录里），所以不塞进会话目录。
 
-// InflightDirName 是标记目录名（相对数据根）。
-const InflightDirName = "sessiond"
+// InflightDirName 是当前运行态目录名（相对数据根）。
+const (
+	InflightDirName       = "runtime"
+	LegacyInflightDirName = "sessiond"
+)
 
 // FileInflightStore 是 InflightStore 的文件实现（原子写：tmp + rename）。
 type FileInflightStore struct {
@@ -35,8 +38,17 @@ func (s FileInflightStore) Read(_ context.Context, sessionID string) (InflightMa
 	return ReadInflight(s.DataRoot, sessionID)
 }
 
-// InflightPath 返回某会话的标记路径（恢复方与测试共用同一处算法）。
+// InflightPath 返回某会话的标记路径（`<dataRoot>/runtime/inflight/<sid>.json`）。
 func InflightPath(dataRoot, sessionID string) string {
+	return inflightPathInDir(dataRoot, InflightDirName, sessionID)
+}
+
+// LegacyInflightPath 返回旧版标记路径（`<dataRoot>/sessiond/inflight/<sid>.json`，仅用于只读回退与清理）。
+func LegacyInflightPath(dataRoot, sessionID string) string {
+	return inflightPathInDir(dataRoot, LegacyInflightDirName, sessionID)
+}
+
+func inflightPathInDir(dataRoot, dirName, sessionID string) string {
 	safe := strings.Map(func(r rune) rune {
 		switch r {
 		case '/', '\\', ':', '*', '?', '"', '<', '>', '|':
@@ -44,7 +56,7 @@ func InflightPath(dataRoot, sessionID string) string {
 		}
 		return r
 	}, sessionID)
-	return filepath.Join(dataRoot, InflightDirName, "inflight", safe+".json")
+	return filepath.Join(dataRoot, dirName, "inflight", safe+".json")
 }
 
 // RecordStart 实现 InflightStore：先落标记，再跑回合。
@@ -74,9 +86,18 @@ func (s FileInflightStore) RecordStart(_ context.Context, mark InflightMark) err
 // `seelex-status` 这类只读工具，或并发轮询的观测代码。残留一条 in-flight 标记的后果不是
 // "少一个文件"：下一次启动会把它当成"上一轮没跑完"，触发一次**假恢复**。
 //
-// Clear 实现 InflightStore：回合终止事件落盘后删标记（删不掉不算致命）。
+// Clear 实现 InflightStore：回合终止事件落盘后删标记（同时清理新旧两处路径，避免旧标记残留触发假恢复）。
 func (s FileInflightStore) Clear(_ context.Context, sessionID, turnID string) error {
-	path := InflightPath(s.DataRoot, sessionID)
+	var firstErr error
+	for _, path := range []string{InflightPath(s.DataRoot, sessionID), LegacyInflightPath(s.DataRoot, sessionID)} {
+		if err := clearInflightFile(path, turnID); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func clearInflightFile(path, turnID string) error {
 	data, err := fsretry.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -96,21 +117,24 @@ func (s FileInflightStore) Clear(_ context.Context, sessionID, turnID string) er
 	return fsretry.Remove(path)
 }
 
-// ReadInflight 读某会话的标记（恢复方与测试用；不存在返回 (zero,false,nil)）。
+// ReadInflight 读某会话的标记（优先读 `runtime/inflight/`，不存在时回退读旧 `sessiond/inflight/`）。
 // 读走重试：写侧可能正在 rename/remove 同一个标记，那是瞬时占用，不是读失败。
 func ReadInflight(dataRoot, sessionID string) (InflightMark, bool, error) {
-	data, err := fsretry.ReadFile(InflightPath(dataRoot, sessionID))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return InflightMark{}, false, nil
+	for _, path := range []string{InflightPath(dataRoot, sessionID), LegacyInflightPath(dataRoot, sessionID)} {
+		data, err := fsretry.ReadFile(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return InflightMark{}, false, err
 		}
-		return InflightMark{}, false, err
+		var mark InflightMark
+		if err := json.Unmarshal(data, &mark); err != nil {
+			return InflightMark{}, false, err
+		}
+		return mark, true, nil
 	}
-	var mark InflightMark
-	if err := json.Unmarshal(data, &mark); err != nil {
-		return InflightMark{}, false, err
-	}
-	return mark, true, nil
+	return InflightMark{}, false, nil
 }
 
 // NewInflightMark 是标记构造的单一入口（时间戳来源统一）。

@@ -3,6 +3,7 @@ package sessiondapp
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -40,5 +41,29 @@ func TestInflightClearIsIdempotent(t *testing.T) {
 	store := FileInflightStore{DataRoot: t.TempDir()}
 	if err := store.Clear(context.Background(), "s-absent", "turn-x"); err != nil {
 		t.Fatalf("缺文件时 Clear 必须成功（幂等），得到 %v", err)
+	}
+}
+
+// TestInflightReadsAndClearsLegacySessiondDir 验证 M3：优先写 runtime/inflight/，
+// 读时兼容回退旧 sessiond/inflight/，Clear 时两处同时清理。
+func TestInflightReadsAndClearsLegacySessiondDir(t *testing.T) {
+	root := t.TempDir()
+	legacy := LegacyInflightPath(root, "s-legacy")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatalf("mkdir legacy: %v", err)
+	}
+	if err := os.WriteFile(legacy, []byte(`{"session_id":"s-legacy","turn_id":"turn-old"}`), 0o600); err != nil {
+		t.Fatalf("write legacy: %v", err)
+	}
+	mark, ok, err := ReadInflight(root, "s-legacy")
+	if err != nil || !ok || mark.TurnID != "turn-old" {
+		t.Fatalf("ReadInflight legacy = (%+v, %v, %v)", mark, ok, err)
+	}
+	store := FileInflightStore{DataRoot: root}
+	if err := store.Clear(context.Background(), "s-legacy", "turn-old"); err != nil {
+		t.Fatalf("Clear legacy: %v", err)
+	}
+	if _, exists, err := ReadInflight(root, "s-legacy"); err != nil || exists {
+		t.Fatalf("after Clear, ReadInflight = (%v, %v), want absent", exists, err)
 	}
 }

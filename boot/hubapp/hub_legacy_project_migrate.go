@@ -195,3 +195,75 @@ func backupLegacySessionMeta(emptyProjectDir string) {
 	}
 	_ = storeroot.WriteAtomic(dst, payload, 0o600)
 }
+
+// RuntimeMigrationReport 记录一次旧瞬态目录（logs/、sessiond/inflight/）
+// 幂等复制到 runtime/{logs,inflight}/ 的结果。
+type RuntimeMigrationReport struct {
+	CopiedLogs     int
+	CopiedInflight int
+}
+
+// MigrateLegacyRuntimeDirs 无损复制旧 `<dataRoot>/logs/sessiond-launch-*.log` 与
+// `<dataRoot>/sessiond/inflight/*.json` 到 `<dataRoot>/runtime/{logs,inflight}/`
+// （目标已存在则跳过，旧文件保留不动）。
+func MigrateLegacyRuntimeDirs(dataRoot string) (RuntimeMigrationReport, error) {
+	dataRoot = strings.TrimSpace(dataRoot)
+	if dataRoot == "" {
+		return RuntimeMigrationReport{}, nil
+	}
+	var report RuntimeMigrationReport
+	copiedLogs, err := copyMissingFiles(
+		filepath.Join(dataRoot, "logs"),
+		filepath.Join(dataRoot, "runtime", "logs"),
+		func(name string) bool {
+			return strings.HasPrefix(name, "sessiond-launch-") && strings.HasSuffix(name, ".log")
+		},
+	)
+	if err != nil {
+		return report, err
+	}
+	report.CopiedLogs = copiedLogs
+
+	copiedInflight, err := copyMissingFiles(
+		filepath.Join(dataRoot, "sessiond", "inflight"),
+		filepath.Join(dataRoot, "runtime", "inflight"),
+		func(name string) bool { return strings.HasSuffix(name, ".json") },
+	)
+	if err != nil {
+		return report, err
+	}
+	report.CopiedInflight = copiedInflight
+	return report, nil
+}
+
+func copyMissingFiles(srcDir, dstDir string, match func(string) bool) (int, error) {
+	entries, err := os.ReadDir(srcDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	copied := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !match(entry.Name()) {
+			continue
+		}
+		dstPath := filepath.Join(dstDir, entry.Name())
+		if _, err := os.Stat(dstPath); err == nil {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(srcDir, entry.Name()))
+		if err != nil {
+			return copied, err
+		}
+		if err := os.MkdirAll(dstDir, 0o700); err != nil {
+			return copied, err
+		}
+		if err := storeroot.WriteAtomic(dstPath, data, 0o600); err != nil {
+			return copied, err
+		}
+		copied++
+	}
+	return copied, nil
+}

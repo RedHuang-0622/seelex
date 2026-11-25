@@ -31,8 +31,8 @@ func TestSessiondLaunchLogAppendsAndRolls(t *testing.T) {
 		t.Fatalf("write day2: %v", err)
 	}
 
-	oldPath := filepath.Join(root, "logs", "sessiond-launch-"+day1.Format("20060102")+".log")
-	newPath := filepath.Join(root, "logs", "sessiond-launch-"+day2.Format("20060102")+".log")
+	oldPath := filepath.Join(root, "runtime", "logs", "sessiond-launch-"+day1.Format("20060102")+".log")
+	newPath := filepath.Join(root, "runtime", "logs", "sessiond-launch-"+day2.Format("20060102")+".log")
 	oldBytes, err := os.ReadFile(oldPath)
 	if err != nil {
 		t.Fatalf("读旧日志 %s: %v", oldPath, err)
@@ -58,7 +58,7 @@ func TestSessiondLaunchLogCreatesDirectory(t *testing.T) {
 	if _, err := l.Write([]byte("lazy\n")); err != nil {
 		t.Fatalf("lazy write: %v", err)
 	}
-	entries, err := os.ReadDir(filepath.Join(root, "logs"))
+	entries, err := os.ReadDir(filepath.Join(root, "runtime", "logs"))
 	if err != nil {
 		t.Fatalf("logs/ 未创建: %v", err)
 	}

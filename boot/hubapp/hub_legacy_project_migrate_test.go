@@ -119,3 +119,47 @@ func TestMigrateLegacyEmptyProjectDataMergesEventsAndMetaIdempotently(t *testing
 		t.Fatalf("2nd run should be no-op, got %+v", report2)
 	}
 }
+
+func TestMigrateLegacyRuntimeDirsIdempotent(t *testing.T) {
+	dataRoot := t.TempDir()
+	oldLogDir := filepath.Join(dataRoot, "logs")
+	oldInflightDir := filepath.Join(dataRoot, "sessiond", "inflight")
+	if err := os.MkdirAll(oldLogDir, 0o700); err != nil {
+		t.Fatalf("mkdir oldLogDir: %v", err)
+	}
+	if err := os.MkdirAll(oldInflightDir, 0o700); err != nil {
+		t.Fatalf("mkdir oldInflightDir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(oldLogDir, "sessiond-launch-20261125.log"), []byte("log-1\n"), 0o600); err != nil {
+		t.Fatalf("write old log: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(oldInflightDir, "s-1.json"), []byte(`{"session_id":"s-1"}`), 0o600); err != nil {
+		t.Fatalf("write old inflight: %v", err)
+	}
+
+	r1, err := MigrateLegacyRuntimeDirs(dataRoot)
+	if err != nil {
+		t.Fatalf("MigrateLegacyRuntimeDirs: %v", err)
+	}
+	if r1.CopiedLogs != 1 || r1.CopiedInflight != 1 {
+		t.Fatalf("unexpected report: %+v", r1)
+	}
+	if _, err := os.Stat(filepath.Join(dataRoot, "runtime", "logs", "sessiond-launch-20261125.log")); err != nil {
+		t.Fatalf("runtime log missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dataRoot, "runtime", "inflight", "s-1.json")); err != nil {
+		t.Fatalf("runtime inflight missing: %v", err)
+	}
+	// Legacy files must remain intact.
+	if _, err := os.Stat(filepath.Join(oldLogDir, "sessiond-launch-20261125.log")); err != nil {
+		t.Fatalf("old log must remain intact: %v", err)
+	}
+
+	r2, err := MigrateLegacyRuntimeDirs(dataRoot)
+	if err != nil {
+		t.Fatalf("MigrateLegacyRuntimeDirs 2nd: %v", err)
+	}
+	if r2.CopiedLogs != 0 || r2.CopiedInflight != 0 {
+		t.Fatalf("2nd run should be no-op, got %+v", r2)
+	}
+}
