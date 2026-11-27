@@ -1,0 +1,1202 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
+<title>Seelex UI 动效抛光实验室 · 静态预览</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./styles.css">
+<link id="seelex-skin" rel="stylesheet" href="./themes/glass.css">
+<style>
+  html, body {
+    height: auto;
+    min-height: 100%;
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
+  body {
+    margin: 0;
+    padding: 0 0 56px;
+    background: var(--shell-gradient, var(--bg));
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: var(--text-md);
+  }
+
+  /* ── 顶部精密仪器控制条 ── */
+  .lab-bar {
+    position: sticky;
+    top: 0;
+    z-index: var(--layer-nav, 20);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    padding: 10px 20px;
+    background: var(--surface-blur);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .lab-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .lab-brand h1 {
+    margin: 0;
+    font-size: var(--text-lg);
+    font-weight: 600;
+    color: var(--text-bright);
+    letter-spacing: -0.01em;
+  }
+  .lab-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-pill);
+    background: var(--surface);
+    color: var(--text-mid);
+    font-size: 11px;
+    font-family: var(--font-mono);
+  }
+  .lab-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    gap: 2px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface-2);
+  }
+  .seg-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text-mid);
+    font-family: var(--font-ui);
+    font-size: 12px;
+    padding: 4px 9px;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition:
+      background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-micro) var(--ease-out);
+  }
+  .seg-btn:hover { color: var(--text-strong); background: var(--surface); }
+  .seg-btn:active { transform: translateY(1px) scale(.98); }
+  .seg-btn.is-active {
+    background: var(--hl-fill);
+    color: var(--hl-ink);
+    font-weight: 600;
+  }
+  .seg-btn:focus-visible,
+  .lab-btn:focus-visible,
+  .tip-chip:focus-visible,
+  .demo-row:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* ── 主容器与网格 ── */
+  .lab-main {
+    max-width: 1240px;
+    margin: 18px auto 0;
+    padding: 0 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  /* ── 动效人格卡 ── */
+  .personality-card {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 16px;
+    padding: 16px 18px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    background: var(--panel);
+    box-shadow: var(--shadow-sm);
+  }
+  @media (max-width: 900px) {
+    .personality-card { grid-template-columns: 1fr; }
+  }
+  .personality-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 8px;
+    font-size: var(--text-md);
+    font-weight: 600;
+    color: var(--text-bright);
+  }
+  .personality-lines {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--text-soft);
+    line-height: 1.55;
+  }
+  .personality-lines strong { color: var(--text-strong); }
+  .scope-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--r-md);
+    background: var(--surface);
+  }
+  .scope-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-mid);
+  }
+  .scope-svg {
+    width: 100%;
+    height: 112px;
+    display: block;
+  }
+  .scope-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .preset-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface-2);
+    color: var(--text-soft);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .preset-pill.is-active {
+    background: var(--hl-fill);
+    color: var(--hl-ink);
+    border-color: var(--accent);
+  }
+  .preset-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: var(--r-pill);
+  }
+
+  /* ── 四层抛光画布 ── */
+  .lab-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  @media (max-width: 960px) {
+    .lab-grid { grid-template-columns: 1fr; }
+  }
+  .lab-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    background: var(--panel);
+    box-shadow: var(--shadow-sm);
+  }
+  .lab-panel-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px solid var(--border-hairline);
+    padding-bottom: 8px;
+  }
+  .lab-panel-head h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-bright);
+  }
+  .lab-tag {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--faint);
+  }
+  .lab-desc {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-mid);
+    line-height: 1.5;
+  }
+
+  /* ── 通用演示控件 ── */
+  .demo-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--r-md);
+    background: var(--surface);
+  }
+  .demo-block-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-mid);
+  }
+  .demo-row-flex {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .lab-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 11px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
+    background: var(--surface);
+    color: var(--text-strong);
+    font-family: var(--font-ui);
+    font-size: 12.5px;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition:
+      transform var(--duration-fast) var(--ease-out),
+      box-shadow var(--duration-fast) var(--ease-out),
+      background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out);
+  }
+  @media (hover: hover) {
+    .lab-btn:hover { background: var(--surface-2); }
+  }
+  .lab-btn:active:not(:disabled) {
+    transform: translateY(1px) scale(.985);
+    box-shadow: var(--press-shadow);
+    transition-duration: var(--duration-micro);
+  }
+  .lab-btn.is-primary {
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: transparent;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 18%, transparent), var(--shadow-sm);
+  }
+  @media (hover: hover) {
+    .lab-btn.is-primary:hover { background: var(--accent-strong); }
+  }
+  .lab-btn.is-primary:active:not(:disabled) {
+    box-shadow: var(--press-shadow);
+  }
+  .lab-btn.is-icon {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+  }
+  .lab-btn.is-icon:active:not(:disabled) {
+    transform: translateY(1px) scale(.94);
+  }
+  .mono-stat {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+    color: var(--text-strong);
+  }
+  .status-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--r-pill);
+    font-size: 11px;
+    font-family: var(--font-mono);
+    background: var(--surface-2);
+    color: var(--text-mid);
+    transition:
+      background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out);
+  }
+  .status-chip.is-running { background: var(--tint-running); color: var(--status-running); }
+  .status-chip.is-done { background: var(--tint-done); color: var(--status-done); }
+  .status-chip.is-failed { background: var(--tint-failed); color: var(--status-failed); }
+  .status-chip.is-info { background: var(--tint-info); color: var(--status-info); }
+
+  /* ── Tooltip 浮层 ── */
+  .preview-tooltip {
+    position: fixed;
+    z-index: var(--layer-tooltip, 140);
+    pointer-events: none;
+    max-width: 240px;
+    padding: 6px 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: var(--panel-solid);
+    color: var(--text-strong);
+    box-shadow: var(--shadow-sm);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .preview-tooltip.hidden { display: none; }
+
+  /* ── 列表与页签 ── */
+  .demo-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 196px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 2px;
+  }
+  .demo-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 9px;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--r-md);
+    background: var(--panel);
+    color: var(--text-strong);
+    font-size: 12.5px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .demo-row.is-active {
+    background: var(--hl-fill);
+    color: var(--hl-ink);
+    border-color: var(--border-strong);
+    font-weight: 600;
+  }
+
+  /* ── 视图切换舞台 ── */
+  .view-stage {
+    position: relative;
+    min-height: 86px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--r-md);
+    background: var(--panel);
+    overflow: hidden;
+  }
+  .view-pane.hidden { display: none; }
+  .view-pane h3 { margin: 0 0 4px; font-size: 13px; color: var(--text-bright); }
+  .view-pane p { margin: 0; font-size: 12px; color: var(--text-mid); line-height: 1.5; }
+
+  /* ── 流式与 Shimmer ── */
+  .stream-box {
+    min-height: 76px;
+    max-height: 120px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px 10px;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--r-sm);
+    background: var(--code-bg);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--text-strong);
+    white-space: pre-wrap;
+  }
+  .tool-demo-card {
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--panel);
+  }
+  .tool-demo-card .tool-call-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+  }
+  .tool-demo-card .tool-call-name {
+    position: relative;
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-weight: 600;
+    color: var(--text-strong);
+  }
+  .tool-demo-card .tool-call-args {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--faint);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dream-tray {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-mid);
+  }
+  .dream-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--r-pill);
+    background: var(--status-info);
+  }
+
+  /* ── 弹窗与抽屉 ── */
+  .preview-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: var(--layer-modal, 100);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--overlay);
+  }
+  .preview-modal-backdrop.hidden { display: none; }
+  .preview-modal-card {
+    width: min(440px, calc(100vw - 32px));
+    padding: 18px 20px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-xl);
+    background: var(--panel-solid);
+    box-shadow: var(--shadow-lift);
+    overscroll-behavior: contain;
+  }
+  .preview-modal-card h3 { margin: 0 0 6px; font-size: 15px; color: var(--text-bright); }
+  .preview-modal-card p { margin: 0 0 14px; font-size: 12.5px; color: var(--text-mid); line-height: 1.55; }
+
+  .preview-drawer {
+    position: fixed;
+    top: 56px;
+    right: 16px;
+    bottom: 16px;
+    width: min(360px, calc(100vw - 32px));
+    z-index: var(--layer-modal, 100);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-xl);
+    background: var(--panel-solid);
+    box-shadow: var(--shadow-lift);
+    overscroll-behavior: contain;
+  }
+  .preview-drawer.hidden { display: none; }
+  .preview-drawer pre {
+    margin: 0;
+    padding: 10px;
+    border-radius: var(--r-md);
+    background: var(--code-bg);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.5;
+    overflow: auto;
+    flex: 1;
+  }
+
+  /* ── 减弱动效仿真模式 ── */
+  html[data-reduced-motion="true"] *,
+  html[data-reduced-motion="true"] *::before,
+  html[data-reduced-motion="true"] *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  html[data-reduced-motion="true"] .lab-btn:active,
+  html[data-reduced-motion="true"] .seg-btn:active {
+    transform: none !important;
+  }
+</style>
+</head>
+<body>
+
+<header class="lab-bar">
+  <div class="lab-brand">
+    <h1>Seelex UI 动效抛光实验室</h1>
+    <span class="lab-badge">ui-polish × FRONTEND-CONSTITUTION v1.0</span>
+  </div>
+  <div class="lab-controls">
+    <div class="seg-group" role="group" aria-label="播放倍率">
+      <button class="seg-btn is-active" data-speed="1">1× 实时</button>
+      <button class="seg-btn" data-speed="0.25">0.25× 慢放</button>
+      <button class="seg-btn" data-speed="0.1">0.1× 逐帧</button>
+    </div>
+    <div class="seg-group" role="group" aria-label="深浅模式">
+      <button class="seg-btn is-active" data-mode="light">浅色</button>
+      <button class="seg-btn" data-mode="dark">深色</button>
+    </div>
+    <div class="seg-group" role="group" aria-label="皮肤">
+      <button class="seg-btn is-active" data-skin="glass">Glass</button>
+      <button class="seg-btn" data-skin="matcha-tiramisu">Matcha</button>
+      <button class="seg-btn" data-skin="vscode">VSCode</button>
+      <button class="seg-btn" data-skin="github-copilot">Copilot</button>
+    </div>
+    <button id="btn-reduced" class="lab-btn" aria-pressed="false">减弱动效：关</button>
+  </div>
+</header>
+
+<main class="lab-main">
+  <!-- 0. Motion Personality + Live Spring Oscilloscope -->
+  <section class="personality-card">
+    <div>
+      <h2 class="personality-title">Motion Personality · 精密工程仪器（Precision Instrument）</h2>
+      <ul class="personality-lines">
+        <li><strong>物理隐喻：</strong>一台校准过的本地 Agent 精密工作台——按键像压入底盘的金属键帽，浮层与面板沿导轨阻尼落位，绝不浮夸弹跳。</li>
+        <li><strong>节奏与行程：</strong>按压 <code>100ms</code>（1px 下沉），状态/退出 <code>150ms</code>（过阻尼 <code>ζ=1.20</code>），进入 <code>250ms</code>（微欠阻尼 <code>ζ=0.88</code>，位移 ≤ 8px），退出比进入快 40%。</li>
+        <li><strong>签名时刻（≤2 处）：</strong>① 工具运行态单视口 <code>1.8s</code> 线性字形蒙版 Shimmer（<code>A09</code>）；② 50ms 合并 + 滞回窗口流式输出节奏（<code>A10</code>）。</li>
+        <li><strong>绝不使用：</strong>高频键盘步进动画、布局属性过渡（<code>width/height/top/left</code>）、<code>border-color</code> 过渡债务、<code>fill: both</code> 残留合成层、主题切换泥泞淡变。</li>
+      </ul>
+    </div>
+    <div class="scope-box">
+      <div class="scope-head">
+        <span>实时弹簧阶跃响应（直接调用 <code>spring-motion.js</code>）</span>
+        <span id="scope-readout" class="mono-stat">enter · ζ=0.88 · 250ms</span>
+      </div>
+      <svg id="scope-svg" class="scope-svg" viewBox="0 0 360 112" aria-label="弹簧阻尼曲线"></svg>
+      <div id="scope-legend" class="scope-legend"></div>
+    </div>
+  </section>
+
+  <div class="lab-grid">
+    <!-- Layer 1: Micro-interactions -->
+    <section class="lab-panel">
+      <div class="lab-panel-head">
+        <h2>Layer 1 · 微交互与触觉反馈</h2>
+        <span class="lab-tag">A01 / A02 / A14 / A16</span>
+      </div>
+      <p class="lab-desc">每个控件都有 rest / hover / pressed / focus-visible；已清理 <code>border-color</code> 过渡债务并加入 <code>touch-action: manipulation</code>；主题切换瞬间禁用过渡无闪烁。</p>
+
+      <div class="demo-block">
+        <div class="demo-block-head">
+          <span>按压触感（100ms 临界阻尼下沉）</span>
+          <span id="press-log" class="mono-stat">等待按压</span>
+        </div>
+        <div class="demo-row-flex">
+          <button class="lab-btn is-primary" data-press-demo="发送主按钮">发送消息</button>
+          <button class="lab-btn" data-press-demo="次按钮">新建分支</button>
+          <button class="lab-btn is-icon" data-press-demo="图标键 1" title="暂停">⏸</button>
+          <button class="lab-btn is-icon" data-press-demo="图标键 2" title="重跑">↻</button>
+        </div>
+      </div>
+
+      <div class="demo-block">
+        <div class="demo-block-head">
+          <span>相邻工具提示热态切换（<code>app.js</code> 新抛光）</span>
+          <span id="tip-state" class="status-chip">冷态：首次 320ms</span>
+        </div>
+        <div class="demo-row-flex" id="tip-bar">
+          <button class="lab-btn" data-tip="新建会话&#10;快捷键 Ctrl+N">新会话</button>
+          <button class="lab-btn" data-tip="上下文压缩栈&#10;3 帧 · 14.2k tokens">压缩栈</button>
+          <button class="lab-btn" data-tip="项目文件树&#10;workspace 隔离作用域">文件树</button>
+          <button class="lab-btn" data-tip="工具调用轨迹&#10;DevTools Network 布局">轨迹</button>
+          <button class="lab-btn" data-tip="外观与偏好设置&#10;两轴换肤无闪烁">设置</button>
+        </div>
+      </div>
+
+      <div class="demo-block">
+        <div class="demo-block-head">
+          <span>里程表数字滚动 <code>rollNumber</code>（<code>tabular-nums</code> 防抖动）</span>
+          <span id="odo-display" class="mono-stat">128 tokens</span>
+        </div>
+        <div class="demo-row-flex">
+          <button class="lab-btn" data-odo="16">+16</button>
+          <button class="lab-btn" data-odo="142">+142</button>
+          <button class="lab-btn" data-odo="-64">-64</button>
+          <button class="lab-btn" data-odo="reset">重置 128</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Layer 2: State & View Transitions -->
+    <section class="lab-panel">
+      <div class="lab-panel-head">
+        <h2>Layer 2 · 状态、视图与浮层连续性</h2>
+        <span class="lab-tag">A04 / A05 / A06</span>
+      </div>
+      <p class="lab-desc">使用 <code>viewVisibilityIntent()</code> 判定进入/退出/静止；重复点击当前页签收敛为 <code>settle</code> 绝不重播；弹簧结束后取消 fill 释放合成层。</p>
+
+      <div class="demo-block">
+        <div class="demo-block-head">
+          <span>页签切换（250ms 进入 / 150ms 退出）</span>
+          <span id="tab-intent" class="status-chip is-info">intent: settle</span>
+        </div>
+        <div class="seg-group" id="demo-tabs" role="tablist">
+          <button class="seg-btn is-active" role="tab" data-tab="chat">对话</button>
+          <button class="seg-btn" role="tab" data-tab="trace">轨迹</button>
+          <button class="seg-btn" role="tab" data-tab="files">文件</button>
+        </div>
+        <div class="view-stage">
+          <div class="view-pane" data-pane="chat">
+            <h3>对话工作区</h3>
+            <p>再次点击“对话”页签，观察右上角保持 <code>intent: settle</code>，视图不会错误重播入场动画。</p>
+          </div>
+          <div class="view-pane hidden" data-pane="trace">
+            <h3>工具调用轨迹</h3>
+            <p>切入使用 <code>enter</code>（250ms，微欠阻尼 ζ=0.88，上移 8px），退出使用 <code>exit</code>（150ms，过阻尼无回弹）。</p>
+          </div>
+          <div class="view-pane hidden" data-pane="files">
+            <h3>项目文件树</h3>
+            <p>静止锚点（顶栏、侧栏、输入框）在视图切换期间几何完全不动，CLS 严格为 0。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="demo-block">
+        <div class="demo-block-head">
+          <span>模态框与文件预览抽屉（弹簧开合 + <code>overscroll-behavior: contain</code>）</span>
+        </div>
+        <div class="demo-row-flex">
+          <button id="btn-open-modal" class="lab-btn is-primary">打开弹簧弹窗 (A04/A05)</button>
+          <button id="btn-open-drawer" class="lab-btn">展开文件预览抽屉</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Layer 3: Keyed Incremental Insert & Keyboard Instant -->
+    <section class="lab-panel">
+      <div class="lab-panel-head">
+        <h2>Layer 3 · 增量入场与“不重播”门禁</h2>
+        <span class="lab-tag">A07 · Field-Note #2</span>
+      </div>
+      <p class="lab-desc">只有首次插入的新 Key 行触发 <code>markEntering()</code>（<code>settle</code> ζ=0.95）；同 Key 更新、重排以及键盘 <code>↑/↓</code> 高频导航一律 0ms 瞬时响应。</p>
+
+      <div class="demo-block">
+        <div class="demo-block-head">
+          <span>会话/事件列表（点击或按 ↑/↓ 切换选中）</span>
+          <span id="list-log" class="status-chip">就绪</span>
+        </div>
+        <div class="demo-row-flex">
+          <button id="btn-add-row" class="lab-btn is-primary">+ 插入新行 (A07)</button>
+          <button id="btn-update-row" class="lab-btn">↻ 更新首行 (不重播)</button>
+          <button id="btn-swap-rows" class="lab-btn">⇄ 重排顺序 (不重播)</button>
+        </div>
+        <div id="demo-list" class="demo-list" tabindex="0" aria-label="交互列表"></div>
+      </div>
+    </section>
+
+    <!-- Layer 4: Loading, Shimmer & Streaming Cadence -->
+    <section class="lab-panel">
+      <div class="lab-panel-head">
+        <h2>Layer 4 · 流式节奏与单视口 Shimmer</h2>
+        <span class="lab-tag">A08 / A09 / A10 / A17</span>
+      </div>
+      <p class="lab-desc">调用真实 <code>createStreamCadence()</code>（50ms 合并 + 100ms 进入 / 150ms 退出滞回）；工具名采用 <code>1.8s linear</code> 字形蒙版 Shimmer，底层文字保持不透明。</p>
+
+      <div class="demo-block">
+        <div class="demo-block-head">
+          <span>工具运行态字形 Shimmer（<code>A09</code> → <code>A08</code>）</span>
+          <span id="tool-status-chip" class="status-chip is-running">running</span>
+        </div>
+        <div id="tool-demo" class="tool-demo-card tool-run is-running">
+          <div class="tool-call-summary">
+            <span class="tool-call-name" data-tool-label="run_tests">run_tests</span>
+            <span class="tool-call-args">node --test gui/frontend/dist/motion*.test.mjs</span>
+          </div>
+        </div>
+        <div class="demo-row-flex">
+          <button class="lab-btn" data-tool-state="running">Running (Shimmer)</button>
+          <button class="lab-btn" data-tool-state="done">Done (停止扫光)</button>
+          <button class="lab-btn" data-tool-state="failed">Failed (语义色)</button>
+          <span class="dream-tray" style="margin-left:auto">
+            <span class="dream-dot dream-consolidating" aria-hidden="true"></span>
+            <span>Dream 静默巩固 (A17 · 3.6s)</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="demo-block">
+        <div class="demo-block-head">
+          <span>流式输出 Cadence（真实 <code>stream-cadence.js</code>）</span>
+          <span id="stream-metrics" class="mono-stat">chunks: 0 · flushes: 0</span>
+        </div>
+        <div class="demo-row-flex">
+          <button id="btn-stream-start" class="lab-btn is-primary">▶ 模拟高频流 (12ms/chunk)</button>
+          <button id="btn-stream-stop" class="lab-btn">■ Terminal 立即 Flush</button>
+          <span id="stream-phase" class="status-chip">idle</span>
+        </div>
+        <div id="stream-output" class="stream-box">点击“模拟高频流”观察 50ms 合并与滞回状态机…</div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- Shared Tooltip Host -->
+<div id="preview-tooltip" class="preview-tooltip hidden" role="tooltip"></div>
+
+<!-- Spring Modal -->
+<div id="preview-modal" class="preview-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="preview-modal-card">
+    <h3 id="modal-title">弹簧弹窗（A04 进入 / A05 退出）</h3>
+    <p>打开时遮罩走 <code>state</code>（150ms 临界阻尼），卡片走 <code>enter</code>（250ms，ζ=0.88 微欠阻尼）；关闭时走 <code>exit</code>（150ms，ζ=1.20 过阻尼），绝不反向回弹。完成后立即 <code>cancel()</code> 释放合成层，保证文字次像素锐利。</p>
+    <div class="demo-row-flex" style="justify-content:flex-end">
+      <button id="btn-close-modal" class="lab-btn is-primary">关闭弹窗 (Esc)</button>
+    </div>
+  </div>
+</div>
+
+<!-- File Preview Drawer -->
+<aside id="preview-drawer" class="preview-drawer hidden" aria-label="文件预览抽屉">
+  <div class="demo-block-head">
+    <strong>spring-motion.js · 物理预设只读预览</strong>
+    <button id="btn-close-drawer" class="lab-btn">收起</button>
+  </div>
+  <pre>export const SPRING_PRESETS = Object.freeze({
+  press:  { stiffness: 1200, damping: 69.282, mass: 1, durationMs: 100 }, // ζ = 1.00
+  state:  { stiffness:  800, damping: 56.569, mass: 1, durationMs: 150 }, // ζ = 1.00
+  enter:  { stiffness:  500, damping: 39.350, mass: 1, durationMs: 250 }, // ζ = 0.88
+  exit:   { stiffness:  900, damping: 72.000, mass: 1, durationMs: 150 }, // ζ = 1.20
+  settle: { stiffness:  420, damping: 38.940, mass: 1, durationMs: 300 }  // ζ = 0.95
+});</pre>
+</aside>
+
+<script type="module">
+  import { SPRING_PRESETS, animateSpring, dampingRatio, springCharacter, springStepResponse } from "./spring-motion.js";
+  import { rollNumber, markEntering, viewVisibilityIntent } from "./motion.js";
+  import { createStreamCadence } from "./stream-cadence.js";
+
+  let playbackRate = 1;
+  let reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches || false;
+
+  const isReduced = () => reducedMotion;
+
+  function runSpring(el, preset, keyframes, opts = {}) {
+    if (isReduced()) return null;
+    const anim = animateSpring(el, preset, keyframes, opts);
+    if (anim) anim.playbackRate = playbackRate;
+    return anim;
+  }
+
+  // ── 顶部控制条：速度 / 深浅（无闪烁切换）/ 皮肤 / 减弱动效 ──
+  function withoutTransitions(fn) {
+    const style = document.createElement("style");
+    style.textContent = "*,*::before,*::after{transition:none!important}";
+    document.head.appendChild(style);
+    try {
+      fn();
+    } finally {
+      getComputedStyle(document.body).opacity;
+      style.remove();
+    }
+  }
+
+  document.querySelectorAll("[data-speed]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      playbackRate = Number(btn.dataset.speed) || 1;
+      document.querySelectorAll("[data-speed]").forEach(b => b.classList.toggle("is-active", b === btn));
+      document.getAnimations?.().forEach(a => { a.playbackRate = playbackRate; });
+    });
+  });
+
+  document.querySelectorAll("[data-mode]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.mode;
+      withoutTransitions(() => { document.documentElement.dataset.theme = mode; });
+      document.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("is-active", b === btn));
+    });
+  });
+
+  document.querySelectorAll("[data-skin]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const skin = btn.dataset.skin;
+      const link = document.getElementById("seelex-skin");
+      if (link) link.href = `./themes/${skin}.css`;
+      document.querySelectorAll("[data-skin]").forEach(b => b.classList.toggle("is-active", b === btn));
+    });
+  });
+
+  const btnReduced = document.getElementById("btn-reduced");
+  function syncReduced() {
+    document.documentElement.dataset.reducedMotion = reducedMotion ? "true" : "false";
+    btnReduced.setAttribute("aria-pressed", String(reducedMotion));
+    btnReduced.textContent = reducedMotion ? "减弱动效：开 (Reduce)" : "减弱动效：关";
+  }
+  btnReduced.addEventListener("click", () => {
+    reducedMotion = !reducedMotion;
+    syncReduced();
+  });
+  syncReduced();
+
+  // ── 实时弹簧示波器 ──
+  const PRESET_COLORS = {
+    press: "#2e6be6",
+    state: "#1f9c63",
+    enter: "#b26a00",
+    exit: "#d64545",
+    settle: "#6f5bd6"
+  };
+  const scopeSvg = document.getElementById("scope-svg");
+  const scopeLegend = document.getElementById("scope-legend");
+  const scopeReadout = document.getElementById("scope-readout");
+  let activePreset = "enter";
+
+  function renderScope() {
+    const W = 360, H = 112, padL = 24, padR = 12, padT = 14, padB = 18;
+    const targetY = padT + (H - padT - padB) * 0.16;
+    const baseY = H - padB;
+    const plotW = W - padL - padR;
+
+    const grid = `
+      <line x1="${padL}" y1="${targetY}" x2="${W - padR}" y2="${targetY}" stroke="var(--border-strong)" stroke-dasharray="3 3" />
+      <line x1="${padL}" y1="${baseY}" x2="${W - padR}" y2="${baseY}" stroke="var(--border-strong)" />
+      <text x="4" y="${targetY + 3}" fill="var(--faint)" font-size="9" font-family="var(--font-mono)">1.0</text>
+      <text x="4" y="${baseY + 3}" fill="var(--faint)" font-size="9" font-family="var(--font-mono)">0.0</text>
+    `;
+
+    const paths = Object.entries(SPRING_PRESETS).map(([name, preset]) => {
+      const pts = [];
+      const steps = 60;
+      const dur = preset.durationMs / 1000;
+      for (let i = 0; i <= steps; i++) {
+        const x = padL + (i / steps) * plotW;
+        const val = i === steps ? 1 : springStepResponse(preset, (dur * i) / steps);
+        const y = baseY - val * (baseY - targetY);
+        pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+      }
+      const isActive = name === activePreset;
+      return `<polyline fill="none" stroke="${PRESET_COLORS[name]}" stroke-width="${isActive ? 2.6 : 1.2}" opacity="${isActive ? 1 : 0.35}" points="${pts.join(" ")}" />`;
+    }).join("");
+
+    scopeSvg.innerHTML = grid + paths;
+    const p = SPRING_PRESETS[activePreset];
+    scopeReadout.textContent = `${activePreset} · ζ=${dampingRatio(p).toFixed(2)} (${springCharacter(p)}) · ${p.durationMs}ms`;
+  }
+
+  Object.keys(SPRING_PRESETS).forEach(name => {
+    const pill = document.createElement("button");
+    pill.className = `preset-pill ${name === activePreset ? "is-active" : ""}`;
+    pill.innerHTML = `<span class="preset-dot" style="background:${PRESET_COLORS[name]}"></span>${name}`;
+    pill.addEventListener("click", () => {
+      activePreset = name;
+      scopeLegend.querySelectorAll(".preset-pill").forEach(el => el.classList.toggle("is-active", el === pill));
+      renderScope();
+    });
+    scopeLegend.appendChild(pill);
+  });
+  renderScope();
+
+  // ── Layer 1: Press + Instant-Neighbor Tooltip + Odometer ──
+  const pressLog = document.getElementById("press-log");
+  document.querySelectorAll("[data-press-demo]").forEach(btn => {
+    btn.addEventListener("pointerdown", () => {
+      pressLog.textContent = `pointerdown → ${btn.dataset.pressDemo} (100ms seat-in)`;
+    });
+  });
+
+  const tipHost = document.getElementById("preview-tooltip");
+  const tipState = document.getElementById("tip-state");
+  const TIP_DELAY_MS = 320;
+  const TIP_WARM_WINDOW_MS = 300;
+  let tipTarget = null, tipTimer = 0, tipClosedAt = 0;
+
+  function hideTip() {
+    if (tipTimer) { clearTimeout(tipTimer); tipTimer = 0; }
+    tipTarget = null;
+    if (!tipHost.classList.contains("hidden")) tipClosedAt = Date.now();
+    tipHost._spring?.cancel?.();
+    tipHost._spring = null;
+    tipHost.classList.add("hidden");
+  }
+
+  function paintTip(target, instant) {
+    const lines = String(target.dataset.tip || "").split("\n");
+    tipHost.replaceChildren();
+    lines.forEach((line, idx) => {
+      if (idx > 0) tipHost.append(document.createElement("br"));
+      tipHost.append(document.createTextNode(line));
+    });
+    tipHost.classList.remove("hidden");
+    const r = target.getBoundingClientRect();
+    const box = tipHost.getBoundingClientRect();
+    const left = Math.min(window.innerWidth - box.width - 8, Math.max(8, r.left));
+    const top = r.bottom + 6 + box.height > window.innerHeight ? r.top - box.height - 6 : r.bottom + 6;
+    tipHost.style.left = `${Math.round(left)}px`;
+    tipHost.style.top = `${Math.round(top)}px`;
+    tipState.textContent = instant ? "热态：0ms 瞬时切换" : "冷态：320ms 延迟 + state 弹簧";
+    tipState.className = `status-chip ${instant ? "is-done" : "is-info"}`;
+    if (!instant) {
+      tipHost._spring?.cancel?.();
+      tipHost._spring = runSpring(tipHost, "state", [
+        { opacity: 0, transform: "translateY(-2px)" },
+        { opacity: 1, transform: "translateY(0)" }
+      ]);
+      tipHost._spring?.finished?.then(() => { tipHost._spring?.cancel?.(); tipHost._spring = null; }).catch(() => {});
+    }
+  }
+
+  document.getElementById("tip-bar").addEventListener("pointerover", e => {
+    const target = e.target.closest("[data-tip]");
+    if (!target || target === tipTarget) return;
+    const warm = !tipHost.classList.contains("hidden") || (Date.now() - tipClosedAt) <= TIP_WARM_WINDOW_MS;
+    hideTip();
+    tipTarget = target;
+    if (warm) { paintTip(target, true); return; }
+    tipTimer = setTimeout(() => { tipTimer = 0; paintTip(target, false); }, TIP_DELAY_MS);
+  });
+  document.getElementById("tip-bar").addEventListener("pointerout", e => {
+    const target = e.target.closest("[data-tip]");
+    if (target && target === tipTarget) hideTip();
+  });
+
+  const odoEl = document.getElementById("odo-display");
+  let odoVal = 128;
+  document.querySelectorAll("[data-odo]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      odoVal = btn.dataset.odo === "reset" ? 128 : Math.max(0, odoVal + Number(btn.dataset.odo));
+      if (isReduced()) { odoEl.textContent = `${odoVal} tokens`; return; }
+      rollNumber(odoEl, `${odoVal} tokens`, { duration: 250 / playbackRate });
+    });
+  });
+
+  // ── Layer 2: Tabs (viewVisibilityIntent) + Modal + Drawer ──
+  const tabIntentChip = document.getElementById("tab-intent");
+  let activeTab = "chat";
+  document.querySelectorAll("#demo-tabs [data-tab]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.tab;
+      const pane = document.querySelector(`[data-pane="${next}"]`);
+      const intent = viewVisibilityIntent({ visible: true, hidden: pane.classList.contains("hidden"), exiting: false });
+      tabIntentChip.textContent = `intent: ${intent}${intent === "settle" ? " (不重播)" : " (250ms enter)"}`;
+      tabIntentChip.className = `status-chip ${intent === "enter" ? "is-done" : "is-info"}`;
+      if (intent !== "enter") return;
+
+      const prevPane = document.querySelector(`[data-pane="${activeTab}"]`);
+      activeTab = next;
+      document.querySelectorAll("#demo-tabs [data-tab]").forEach(b => b.classList.toggle("is-active", b === btn));
+
+      if (prevPane && prevPane !== pane) {
+        const exitAnim = runSpring(prevPane, "exit", [
+          { opacity: 1, transform: "translateY(0)" },
+          { opacity: 0, transform: "translateY(-6px)" }
+        ]);
+        const hidePrev = () => { exitAnim?.cancel?.(); prevPane.classList.add("hidden"); };
+        if (exitAnim) exitAnim.finished.then(hidePrev).catch(hidePrev);
+        else hidePrev();
+      }
+
+      pane.classList.remove("hidden");
+      runSpring(pane, "enter", [
+        { opacity: 0, transform: "translateY(8px)" },
+        { opacity: 1, transform: "translateY(0)" }
+      ], { fill: "none" });
+    });
+  });
+
+  const modal = document.getElementById("preview-modal");
+  const modalCard = modal.querySelector(".preview-modal-card");
+  function setModalOpen(open) {
+    modal._anims?.forEach(a => a?.cancel?.());
+    modal._anims = [];
+    if (open) {
+      modal.classList.remove("hidden");
+      const a1 = runSpring(modal, "state", [{ opacity: 0 }, { opacity: 1 }]);
+      const a2 = runSpring(modalCard, "enter", [
+        { opacity: 0, transform: "translateY(8px) scale(.98)" },
+        { opacity: 1, transform: "translateY(0) scale(1)" }
+      ]);
+      modal._anims = [a1, a2].filter(Boolean);
+      Promise.allSettled(modal._anims.map(a => a.finished)).then(() => {
+        modal._anims.forEach(a => a.cancel());
+        modal._anims = [];
+      });
+    } else if (!modal.classList.contains("hidden")) {
+      const a1 = runSpring(modal, "exit", [{ opacity: 1 }, { opacity: 0 }]);
+      const a2 = runSpring(modalCard, "exit", [
+        { opacity: 1, transform: "translateY(0) scale(1)" },
+        { opacity: 0, transform: "translateY(6px) scale(.99)" }
+      ]);
+      modal._anims = [a1, a2].filter(Boolean);
+      const finish = () => { modal._anims.forEach(a => a.cancel()); modal._anims = []; modal.classList.add("hidden"); };
+      if (modal._anims.length) Promise.allSettled(modal._anims.map(a => a.finished)).then(finish);
+      else finish();
+    }
+  }
+  document.getElementById("btn-open-modal").addEventListener("click", () => setModalOpen(true));
+  document.getElementById("btn-close-modal").addEventListener("click", () => setModalOpen(false));
+  modal.addEventListener("click", e => { if (e.target === modal) setModalOpen(false); });
+
+  const drawer = document.getElementById("preview-drawer");
+  document.getElementById("btn-open-drawer").addEventListener("click", () => {
+    const wasHidden = drawer.classList.contains("hidden");
+    drawer.classList.remove("hidden");
+    if (wasHidden) {
+      const anim = runSpring(drawer, "enter", [
+        { opacity: 0, transform: "translateX(8px) scale(.99)" },
+        { opacity: 1, transform: "translateX(0) scale(1)" }
+      ]);
+      anim?.finished?.then(() => anim.cancel()).catch(() => {});
+    }
+  });
+  document.getElementById("btn-close-drawer").addEventListener("click", () => {
+    const anim = runSpring(drawer, "exit", [
+      { opacity: 1, transform: "translateX(0)" },
+      { opacity: 0, transform: "translateX(8px)" }
+    ]);
+    const done = () => { anim?.cancel?.(); drawer.classList.add("hidden"); };
+    if (anim) anim.finished.then(done).catch(done);
+    else done();
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") { setModalOpen(false); drawer.classList.add("hidden"); hideTip(); }
+  });
+
+  // ── Layer 3: Keyed Incremental List + Keyboard Instant ──
+  const listEl = document.getElementById("demo-list");
+  const listLog = document.getElementById("list-log");
+  const rowMap = new Map();
+  let rowOrder = [
+    { key: "r1", title: "read_file · spring-motion.js", meta: "12ms · done" },
+    { key: "r2", title: "edit_file · theme.js", meta: "18ms · done" },
+    { key: "r3", title: "run_tests · motion-contract", meta: "76 pass" }
+  ];
+  let selectedKey = "r1";
+  let rowSeq = 4;
+
+  function renderList(newKey = null) {
+    for (const item of rowOrder) {
+      let el = rowMap.get(item.key);
+      if (!el) {
+        el = document.createElement("div");
+        el.className = "demo-row";
+        el.dataset.key = item.key;
+        el.addEventListener("click", () => {
+          selectedKey = item.key;
+          syncSelection("pointer click");
+        });
+        rowMap.set(item.key, el);
+      }
+      el.innerHTML = `<span>${item.title}</span><span class="mono-stat" style="color:var(--faint)">${item.meta}</span>`;
+      el.classList.toggle("is-active", item.key === selectedKey);
+      listEl.appendChild(el);
+      if (item.key === newKey && !isReduced()) {
+        const anim = runSpring(el, "settle", [
+          { opacity: 0, transform: "translateY(6px)" },
+          { opacity: 1, transform: "translateY(0)" }
+        ]);
+        anim?.finished?.then(() => anim.cancel()).catch(() => {});
+      }
+    }
+  }
+  function syncSelection(source) {
+    listEl.querySelectorAll(".demo-row").forEach(el => {
+      el.classList.toggle("is-active", el.dataset.key === selectedKey);
+    });
+    listLog.textContent = `${source} → ${selectedKey} (0ms 瞬时)`;
+  }
+  renderList();
+
+  document.getElementById("btn-add-row").addEventListener("click", () => {
+    const key = `r${rowSeq++}`;
+    rowOrder.unshift({ key, title: `verify_gate · batch #${rowSeq - 1}`, meta: "just now" });
+    renderList(key);
+    listLog.textContent = `新 Key ${key} → settle 入场 (ζ=0.95)`;
+    listLog.className = "status-chip is-done";
+  });
+  document.getElementById("btn-update-row").addEventListener("click", () => {
+    rowOrder[0].meta = `updated ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`;
+    renderList(null);
+    listLog.textContent = `同 Key ${rowOrder[0].key} 更新 → 0 次入场重播`;
+    listLog.className = "status-chip is-info";
+  });
+  document.getElementById("btn-swap-rows").addEventListener("click", () => {
+    if (rowOrder.length >= 2) [rowOrder[0], rowOrder[1]] = [rowOrder[1], rowOrder[0]];
+    renderList(null);
+    listLog.textContent = "重排完成 → 0 次入场重播 (Field-Note #2)";
+    listLog.className = "status-chip is-info";
+  });
+  listEl.addEventListener("keydown", e => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const idx = rowOrder.findIndex(r => r.key === selectedKey);
+    const next = Math.max(0, Math.min(rowOrder.length - 1, idx + (e.key === "ArrowDown" ? 1 : -1)));
+    selectedKey = rowOrder[next].key;
+    syncSelection("键盘导航");
+  });
+
+  // ── Layer 4: Tool Shimmer + Real Stream Cadence ──
+  const toolDemo = document.getElementById("tool-demo");
+  const toolStatusChip = document.getElementById("tool-status-chip");
+  document.querySelectorAll("[data-tool-state]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const st = btn.dataset.toolState;
+      toolDemo.classList.toggle("is-running", st === "running");
+      toolStatusChip.textContent = st;
+      toolStatusChip.className = `status-chip is-${st}`;
+    });
+  });
+
+  const streamOut = document.getElementById("stream-output");
+  const streamMetrics = document.getElementById("stream-metrics");
+  const streamPhase = document.getElementById("stream-phase");
+  const SAMPLE_TOKENS = [
+    "正在验证 ", "Seelex ", "前端宪法 v1.0 ", "动效契约：\n",
+    "1) SPRING_PRESETS ", "物理参数单一供源 ", "(enter ζ=0.88, ", "exit ζ=1.20, ", "settle ζ=0.95)\n",
+    "2) 主题切换 ", "withoutTransitions() ", "瞬时落地，", "零泥泞淡变。\n",
+    "3) 工具提示 ", "300ms 热态窗口：", "滑向相邻控件 ", "0ms 瞬时切换。\n",
+    "4) 流式输出 ", "50ms tick 合并，", "terminal 到达时 ", "立即 flush 尾包不丢字 ✓"
+  ];
+
+  let rawChunks = 0, domFlushes = 0, streamBuf = "", streamTimer = 0, tokenIdx = 0;
+  const cadence = createStreamCadence({
+    onRender(text) {
+      domFlushes += 1;
+      streamOut.textContent = text;
+      streamMetrics.textContent = `chunks: ${rawChunks} · flushes: ${domFlushes}`;
+    },
+    onPhaseChange(phase) {
+      streamPhase.textContent = phase === "receiving" ? "receiving (50ms tick)" : "settled";
+      streamPhase.className = `status-chip ${phase === "receiving" ? "is-running" : "is-done"}`;
+    },
+    onTerminal(text) {
+      if (text) streamOut.textContent = text;
+      streamPhase.textContent = "settled (terminal flush)";
+      streamPhase.className = "status-chip is-done";
+    }
+  });
+
+  function stopStream() {
+    if (streamTimer) { clearInterval(streamTimer); streamTimer = 0; }
+    cadence.terminal(streamBuf);
+  }
+  document.getElementById("btn-stream-start").addEventListener("click", () => {
+    stopStream();
+    rawChunks = 0; domFlushes = 0; streamBuf = ""; tokenIdx = 0;
+    streamOut.textContent = "";
+    cadence.reset?.();
+    streamPhase.textContent = "waiting (100ms 滞回)";
+    streamPhase.className = "status-chip is-info";
+    streamTimer = setInterval(() => {
+      if (tokenIdx >= SAMPLE_TOKENS.length) { stopStream(); return; }
+      rawChunks += 1;
+      streamBuf += SAMPLE_TOKENS[tokenIdx++];
+      cadence.push(streamBuf);
+      streamMetrics.textContent = `chunks: ${rawChunks} · flushes: ${domFlushes}`;
+    }, Math.round(12 / playbackRate));
+  });
+  document.getElementById("btn-stream-stop").addEventListener("click", stopStream);
+</script>
+</body>
+</html>

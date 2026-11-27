@@ -7379,11 +7379,11 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
 .composer .icon-button,
 .app-shell .perm-profile-chip,
 .app-shell .perm-desktop-toggle {
+  touch-action: manipulation;
   transition:
     transform var(--dur-fast) var(--ease-out),
     box-shadow var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
 }
 .app-shell button:active:not(:disabled),
@@ -7422,7 +7422,9 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
   .app-shell .perm-desktop-toggle,
   .ui-tooltip { transition: none; animation: none; }
   .app-shell button:active:not(:disabled),
-  .app-shell .account-row:active:not(:disabled) { transform: none; }
+  .app-shell .account-row:active:not(:disabled),
+  .app-shell .icon-button:active:not(:disabled),
+  .composer .icon-button:active:not(:disabled) { transform: none; }
 }
 
 /* ============================================================

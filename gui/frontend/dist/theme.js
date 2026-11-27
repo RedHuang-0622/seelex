@@ -190,10 +190,34 @@ export function createThemeController({ document: doc, storage, manifest, onAppl
     return skin;
   }
 
+  // withoutTransitions 在深浅切换瞬间禁用过渡，避免整屏控件同时做颜色淡变产生泥泞闪烁
+  // （Paco Coursey / ui-polish 模式）。无真实 DOM body 的单测环境静默透传。
+  function withoutTransitions(fn) {
+    if (!doc?.body || !doc?.createElement || !doc?.head?.appendChild) return fn();
+    const style = doc.createElement("style");
+    style.textContent = "*,*::before,*::after{transition:none!important}";
+    doc.head.appendChild(style);
+    try {
+      return fn();
+    } finally {
+      try {
+        const view = doc.defaultView || (typeof window !== "undefined" ? window : null);
+        if (view?.getComputedStyle) view.getComputedStyle(doc.body).opacity;
+      } catch {
+        /* 忽略无样式引擎环境 */
+      }
+      style.remove?.();
+    }
+  }
+
   function putMode(mode) {
     if (!mode) return null;
     const root = doc?.documentElement;
-    if (root) root.dataset.theme = mode;
+    if (root) {
+      withoutTransitions(() => {
+        root.dataset.theme = mode;
+      });
+    }
     currentMode = mode;
     notifyApplied();
     return mode;

@@ -2907,10 +2907,13 @@ function beginSessionRename(sessionID) {
 
 // ── 共享提示气泡（一条 DOM，委托到 [data-tip]）────────────────
 // 数据形态：data-tip 用 \n 分行——第一行通常是完整标题，第二行是时间 / token。
-// 只在停顿后显示（鼠标扫过不闪提示），并在滚动、失焦、Esc、点击时收起。
+// 首次悬停停顿后显示（鼠标扫过不闪提示）；气泡已热态或刚收起 300ms 内滑向相邻控件
+// 时立即无缝切换（不重播入场延迟），并在滚动、失焦、Esc、点击时收起。
 const TIP_DELAY_MS = 320;
+const TIP_WARM_WINDOW_MS = 300;
 let tipTarget = null;
 let tipTimer = 0;
+let tipClosedAt = 0;
 
 function hideTip() {
   if (tipTimer) {
@@ -2919,6 +2922,9 @@ function hideTip() {
   }
   tipTarget = null;
   const host = elements["ui-tooltip"];
+  if (host && !host.classList.contains("hidden")) {
+    tipClosedAt = Date.now();
+  }
   host?._springAnimation?.cancel?.();
   if (host) host._springAnimation = null;
   host?.classList.add("hidden");
@@ -2931,15 +2937,20 @@ function queueTip(target) {
     return;
   }
   if (tipTarget === target && !host.classList.contains("hidden")) return;
+  const warm = !host.classList.contains("hidden") || (Date.now() - tipClosedAt) <= TIP_WARM_WINDOW_MS;
   hideTip();
   tipTarget = target;
+  if (warm) {
+    paintTip(target, { instant: true });
+    return;
+  }
   tipTimer = window.setTimeout(() => {
     tipTimer = 0;
-    paintTip(target);
+    paintTip(target, { instant: false });
   }, TIP_DELAY_MS);
 }
 
-function paintTip(target) {
+function paintTip(target, { instant = false } = {}) {
   const host = elements["ui-tooltip"];
   const text = String(target?.dataset?.tip || "");
   if (!host || !text) return;
@@ -2959,7 +2970,7 @@ function paintTip(target) {
   if (top + box.height > window.innerHeight - margin) top = Math.max(margin, anchor.top - box.height - 6);
   host.style.left = `${Math.round(left)}px`;
   host.style.top = `${Math.round(top)}px`;
-  if (!prefersReducedMotion()) {
+  if (!instant && !prefersReducedMotion()) {
     host._springAnimation?.cancel?.();
     host._springAnimation = animateSpring(host, "state", [
       { opacity: 0, transform: "translateY(-2px)" },
