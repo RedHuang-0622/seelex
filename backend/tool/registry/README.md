@@ -829,6 +829,7 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func (state *PermissionGate) SetDeclResolver(resolver func(name string) (defaultpolicy.Decl, bool))` — SetDeclResolver 注入"工具 → 声明"的读面（权限 v2 S2）。
 - `func asMetaMiddleware(mw frameworktools.Middleware) frameworktools.MetaMiddleware` — asMetaMiddleware 把不吃簇属的普通中间件提升为 MetaMiddleware（忽略 meta）。
 - `func (s *RegistryState) AddInline( name, description string, inputSchema map[string]interface{}, handler func(context.Context, string) (string, error), )` — AddInline 注册一个普通产品工具（等价旧 holder.RegisterInline，重名覆盖）。
+- `func (s *RegistryState) RetainInlineTools( keep func(name string) bool) []string` — RetainInlineTools 是**物理拔手**原语（Capability Stripping）：只保留谓词选中的内联工具，其余条目从 InlineProvider 中移除并重建注册表快照。
 - `func (s *RegistryState) noteUndeclared(name string)` — noteUndeclared 记下"没有簇属声明"的工具名（幂等）。
 - `func (s *RegistryState) UndeclaredTools() []string` — UndeclaredTools 返回没有簇属声明的工具名（稳定排序，供用例/诊断读取）。
 - `func (s *RegistryState) InlineMetas() map[string]frameworktools.ToolMeta` — InlineMetas 返回已注册内联工具的簇属（名字 → 声明），供用例断言"全量填表"。

@@ -62,7 +62,7 @@ function Get-SeelexLayout {
         # is run with dist/ as its working directory - allowed but never written
         # by build scripts.
         AllowedDistEntries = @(
-            # "bin" = the four P0 artifacts (seelex_tui/seelex_gui/seelex-hub/seelex-sessiond, D6/D18).
+            # "bin" = the P0 artifacts (seelex_tui/seelex_gui/seelex-hub/seelex-sessiond/seelex-dot-sessiond, D6/D18; v30 adds the Dot steward binary).
             "bin", "archive", "seelex-gui-dev", "dev", "stage-gui", ".seelex",
             "windows-amd64", "linux-amd64", "linux-amd64-gui",
             "darwin-amd64", "darwin-arm64"

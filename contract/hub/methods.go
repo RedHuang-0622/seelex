@@ -103,14 +103,37 @@ const (
 	MethodDotSessionDelete    = "dot.session.delete"
 	MethodDotShare            = "dot.share"
 	MethodDotRevoke           = "dot.revoke"
-	MethodAccountDetails      = "account.details"
-	MethodAccountUpsert       = "account.upsert"
-	MethodAccountDelete       = "account.delete"
-	MethodAccountWindow       = "account.window"
-	MethodSessionFork         = "session.fork"
-	MethodSessionDelete       = "session.delete"
-	MethodSessionArchive      = "session.archive"
-	MethodSessionMeta         = "session.meta"
+
+	// 驱动 → 板：会话中心聊天面（v30 新增，形状见 dot.go 的 DotChat* 段）。
+	//
+	// 六个方法按"窄写读"分格而不是一个大 upsert：创建/邀请/传唤/离开/删除各自
+	// 的管辖权与幂等语义不同（如 guest_cannot_delete、顺位继承），合成一个 op
+	// 大口会让越权判据和幂等键互相打架。list 是唯一读格。M0 落契约形状，
+	// handler 随 M1/M2 进入 hello.implemented。
+	MethodDotChatList   = "dot.chat.list"
+	MethodDotChatCreate = "dot.chat.create"
+	MethodDotChatInvite = "dot.chat.invite"
+	MethodDotChatSummon = "dot.chat.summon"
+	MethodDotChatLeave  = "dot.chat.leave"
+	MethodDotChatDelete = "dot.chat.delete"
+
+	// 驱动 → 板：任务 KV 看板读面（v30 新增，裁决 8）。归属派活 Dot 本体——
+	// 同 Dot 跨窗口共享直读；跨 Dot 直读在 handler 里结构性拒绝
+	// （cannot_read_other_dot_tasks，M3 接线）。
+	MethodDotDispatchList = "dot.dispatch.list"
+
+	// 驱动 → 板：提示词优化服务（v30 新增，D11）。三处目标（dot_system /
+	// subagent_role / user_composer）共用一个方法，目标词表在
+	// contract/dto.PromptOptimizeTargetKind；M4 接线 application/promptopt。
+	MethodPromptOptimize = "prompt.optimize"
+	MethodAccountDetails = "account.details"
+	MethodAccountUpsert  = "account.upsert"
+	MethodAccountDelete  = "account.delete"
+	MethodAccountWindow  = "account.window"
+	MethodSessionFork    = "session.fork"
+	MethodSessionDelete  = "session.delete"
+	MethodSessionArchive = "session.archive"
+	MethodSessionMeta    = "session.meta"
 
 	// 板 → 驱动（推送面）
 	MethodEvent        = "event"
@@ -246,6 +269,14 @@ func DriverToBoardMethods() []string {
 		MethodDotSessionDelete,
 		MethodDotShare,
 		MethodDotRevoke,
+		MethodDotChatList,
+		MethodDotChatCreate,
+		MethodDotChatInvite,
+		MethodDotChatSummon,
+		MethodDotChatLeave,
+		MethodDotChatDelete,
+		MethodDotDispatchList,
+		MethodPromptOptimize,
 		MethodAccountDetails,
 		MethodAccountUpsert,
 		MethodAccountDelete,

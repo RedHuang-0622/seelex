@@ -122,6 +122,43 @@ func (s *RegistryState) noteUndeclared(name string) {
 	s.undeclared[name] = true
 }
 
+// RetainInlineTools 是**物理拔手**原语（Capability Stripping）：只保留谓词选中的
+// 内联工具，其余条目从 InlineProvider 中移除并重建注册表快照。
+//
+// 与可见性收窄（Policy.Filter / 插件面）的本质区别：被移除的工具在注册表里**连
+// 定义都不存在**——AllTools / VisibleTools / FindTool 任何读面都取不到，不存在
+// "注册了但按 ctx 收窄"的旁路。装配点用它实现主体专用工具面（当前唯一消费者：
+// boot/sessiondapp 的 Dot 纯管家进程 `--role=dot-session`，Dot 本体绝不看代码）。
+//
+// 返回被移除的工具名（升序，装配回显与测试断言用）；谓词为 nil = 全部保留。
+func (s *RegistryState) RetainInlineTools(keep func(name string) bool) []string {
+	if s == nil || s.inline == nil || keep == nil {
+		return nil
+	}
+	s.inline.mu.Lock()
+	kept := make([]frameworktools.ToolEntry, 0, len(s.inline.entries))
+	removedSet := make(map[string]struct{})
+	for _, entry := range s.inline.entries {
+		name := entry.Definition.Function.Name
+		if keep(name) {
+			kept = append(kept, entry)
+			continue
+		}
+		removedSet[name] = struct{}{}
+	}
+	s.inline.entries = kept
+	s.inline.mu.Unlock()
+	removed := make([]string, 0, len(removedSet))
+	for name := range removedSet {
+		removed = append(removed, name)
+	}
+	sort.Strings(removed)
+	// 重建快照，使移除立即对全部读面生效（与 AddInline 同一机制）。
+	_ = s.Registry.Unregister(s.inline.ProviderName())
+	_ = s.Registry.Register(s.inline)
+	return removed
+}
+
 // UndeclaredTools 返回没有簇属声明的工具名（稳定排序，供用例/诊断读取）。
 //
 // 判据（打点 K-0）：**静态工具面必须为空**——seelex 自己注册的每个工具都该在

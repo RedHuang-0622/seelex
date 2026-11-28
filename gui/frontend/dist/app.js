@@ -192,10 +192,10 @@ const elements = Object.fromEntries([
   "context-usage-section", "context-usage-view", "context-usage-share",
   "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail",
   "file-save-modal", "file-save-title", "file-save-message", "file-save-keep", "file-save-discard", "file-save-cancel",
-  "runtime-button", "runtime-modal", "runtime-close", "settings-button", "settings-modal", "settings-close", "settings-nav", "settings-search-input", "settings-account-overview", "settings-account-add-btn", "settings-diag-version", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status",   "theme-picker", "mode-picker", "wallpaper-stage", "wallpaper-ambient", "wallpaper-image", "wallpaper-video", "wallpaper-workbench", "wallpaper-dropzone", "wallpaper-file-input", "wallpaper-upload-btn", "wallpaper-clear-btn", "wallpaper-status", "wallpaper-blur-range", "wallpaper-blur-value", "wallpaper-scrim-range", "wallpaper-scrim-value", "wallpaper-panel-range", "wallpaper-panel-value", "wallpaper-fit-group", "inline-suggestions",
+  "runtime-modal", "runtime-close", "settings-button", "settings-modal", "settings-close", "settings-nav", "settings-search-input", "settings-account-overview", "settings-account-add-btn", "settings-diag-version", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status",   "theme-picker", "mode-picker", "wallpaper-stage", "wallpaper-ambient", "wallpaper-image", "wallpaper-video", "wallpaper-workbench", "wallpaper-dropzone", "wallpaper-file-input", "wallpaper-upload-btn", "wallpaper-clear-btn", "wallpaper-status", "wallpaper-blur-range", "wallpaper-blur-value", "wallpaper-scrim-range", "wallpaper-scrim-value", "wallpaper-panel-range", "wallpaper-panel-value", "wallpaper-fit-group", "inline-suggestions",
   "tool-record-enabled-setting", "tool-record-setting-status",
   "live-diag-probe-setting-section", "live-diag-probe-enabled-setting",
-  "command-button", "command-modal", "command-close", "command-triggers", "command-search", "command-results",
+  "command-modal", "command-close", "command-triggers", "command-search", "command-results",
   // 文件引用（J-1b）：草稿 chip 条 + `+` 加号的候选面板。
   "composer-file-refs", "file-button", "composer-file-picker", "composer-file-close", "composer-file-search", "composer-file-results",
   // 图片附件（拖拽 / 粘贴）：缩略图条（不打开的预览）。
@@ -6801,7 +6801,6 @@ elements["new-session-pick-folder"].addEventListener("click", async () => {
   } catch (error) { showToast(error); }
 });
 
-elements["runtime-button"].addEventListener("click", openRuntime);
 elements["runtime-close"].addEventListener("click", closeRuntime);
 // 权限 v2 S4b：四模式单选（互斥）。点选走 Bridge.SetPermissionProfile，回执是
 // **真正生效**的模式：先按回执重绘（用户立刻看到结果），随后拉快照对齐服务端事实
@@ -6872,7 +6871,6 @@ elements["settings-account-add-btn"]?.addEventListener("click", () => {
 });
 elements["account-add-cancel"]?.addEventListener("click", closeAccountAdd);
 elements["account-add-cancel-footer"]?.addEventListener("click", closeAccountAdd);
-elements["command-button"].addEventListener("click", () => openCommandPalette("/"));
 elements["command-close"].addEventListener("click", closeCommandPalette);
 
 elements["command-triggers"].querySelectorAll("button").forEach(button => {

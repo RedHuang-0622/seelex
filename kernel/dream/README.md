@@ -72,3 +72,5 @@ go vet ./kernel/dream/...
   - `NewCoordinator(sessions SessionSource, ledger MemoryLedger, store DreamStore, completer Completer, checker PathChecker) *Coordinator` — 构造 Dream 编排协调器。
   - `(*Coordinator).InspectGate(ctx context.Context, target Target, trigger dto.DreamTrigger, cfg dto.DreamConfig) (dto.DreamGateDecision, error)` — 只读评估 G1→G3 门禁状态。
   - `(*Coordinator).RunCycle(ctx context.Context, target Target, trigger dto.DreamTrigger, cfg dto.DreamConfig) (dto.DreamRunReport, dto.DreamGateDecision, error)` — 执行完整的离线记忆巩固周期。
+
+> v30（docs/arch/dots-v2-session-centric-im.md D2）：`Target.DotID` 在 Scope=dot 时非空——会话信号源据此把候选面收敛到 `dot:<dot_id>` 保留项目作用域（dots/<dot_id>/dots_message），绝不跨 Dot 串读；Dot 对话的巩固落点是 `dots/<dot_id>/{dots_memory,dream}/`。

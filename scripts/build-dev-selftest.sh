@@ -121,19 +121,19 @@ staged_leftovers() {
   printf '%s' "$n"
 }
 
-# ── 1) all：四产物齐 ────────────────────────────────────────────────────────
+# ── 1) all：五产物齐（v30 D8 起 seelex-dot-sessiond 入列）───────────────────
 run_build all FAKE_GO_TAG=v1
 rc=$?
 missing=""
-for n in seelex_tui seelex_gui seelex-hub seelex-sessiond; do
+for n in seelex_tui seelex_gui seelex-hub seelex-sessiond seelex-dot-sessiond; do
   if [[ ! -s "$BIN/$n.exe" ]]; then
     missing="$missing $n"
   fi
 done
 if [[ $rc -eq 0 && -z "$missing" ]]; then
-  ok "all/four-artifacts"
+  ok "all/five-artifacts"
 else
-  bad "all/four-artifacts" "rc=$rc missing:$missing"
+  bad "all/five-artifacts" "rc=$rc missing:$missing"
   sed 's/^/  /' "$BUILD_LOG"
 fi
 
@@ -205,7 +205,7 @@ else
   bad "parts/gui-rebuilt" "rc=$rc（gui 应重建）"
   sed 's/^/  /' "$BUILD_LOG"
 fi
-if same_as_snapshot seelex_tui seelex-hub seelex-sessiond; then
+if same_as_snapshot seelex_tui seelex-hub seelex-sessiond seelex-dot-sessiond; then
   ok "parts/gui-leaves-consoles-and-services"
 else
   bad "parts/gui-leaves-consoles-and-services" "只改 gui 却动了 tui/hub/sessiond 产物"
@@ -221,7 +221,7 @@ else
   bad "parts/startup-rebuilt" "rc=$rc（两个 split 启动项应重建）"
   sed 's/^/  /' "$BUILD_LOG"
 fi
-if same_as_snapshot seelex_tui seelex_gui seelex-hub seelex-sessiond; then
+if same_as_snapshot seelex_tui seelex_gui seelex-hub seelex-sessiond seelex-dot-sessiond; then
   ok "parts/startup-leaves-frontends-and-services"
 else
   bad "parts/startup-leaves-frontends-and-services" "只改启动项却动了前端或服务端产物"
@@ -242,7 +242,7 @@ else
   bad "fail/names-failing-artifact" "日志没有点名失败的产物"
   sed 's/^/  /' "$BUILD_LOG"
 fi
-if same_as_snapshot seelex_tui seelex_gui seelex-hub seelex-sessiond seelex_gui_split seelex_tui_split; then
+if same_as_snapshot seelex_tui seelex_gui seelex-hub seelex-sessiond seelex-dot-sessiond seelex_gui_split seelex_tui_split; then
   ok "fail/keeps-previous-artifacts"
 else
   bad "fail/keeps-previous-artifacts" "失败后 dist/bin 里有产物被替换（半成品发布了）"

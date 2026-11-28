@@ -182,12 +182,14 @@ func TestInfraDoesNotImportContractHub(t *testing.T) {
 	}
 }
 
-// TestBuildScriptBuildsFourProducts 断言构建脚本确实产出四个产物。
+// TestBuildScriptBuildsProducts 断言构建脚本确实产出全部产物
+// （v30 D8 起：四产物 + Dot 纯管家的 seelex-dot-sessiond，薄壳入口
+// ./infra/dot-sessiond，100% 委托 boot/sessiondapp 内核）。
 //
 // 令牌按脚本的**真实写法**取：产物路径是 `"$BIN_DIR/seelex_tui.exe"`，而
 // `BIN_DIR="$ROOT/dist/bin"` 在别处成立。旧令牌写的是字面量 `dist/bin/seelex_tui`，
 // 脚本改成分组构建之后这个拼接串就不存在了——守卫跟着失真成"永远红"，反而没人看。
-func TestBuildScriptBuildsFourProducts(t *testing.T) {
+func TestBuildScriptBuildsProducts(t *testing.T) {
 	t.Parallel()
 
 	script := readRepoFile(t, "scripts/build-dev.sh")
@@ -195,10 +197,11 @@ func TestBuildScriptBuildsFourProducts(t *testing.T) {
 		`BIN_DIR="$ROOT/dist/bin"`,
 		`"$BIN_DIR/seelex_tui.exe"`, `"$BIN_DIR/seelex_gui.exe"`,
 		`"$BIN_DIR/seelex-hub.exe"`, `"$BIN_DIR/seelex-sessiond.exe"`,
-		"./infra/hub", "./infra/sessiond",
+		`"$BIN_DIR/seelex-dot-sessiond.exe"`,
+		"./infra/hub", "./infra/sessiond", "./infra/dot-sessiond",
 	} {
 		if !strings.Contains(script, token) {
-			t.Errorf("scripts/build-dev.sh 缺少四产物构建 token %q", token)
+			t.Errorf("scripts/build-dev.sh 缺少产物构建 token %q", token)
 		}
 	}
 }

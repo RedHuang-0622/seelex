@@ -281,8 +281,8 @@
         <div class="composer-actions">
           <div class="composer-tools" data-main-only>
             <button id="file-button" class="icon-button composer-icon" type="button" title="添加文件引用（工作区相对路径）" aria-label="添加文件引用" aria-haspopup="dialog" aria-expanded="false" data-icon="plus"></button>
-            <button id="command-button" class="icon-button composer-icon" type="button" title="命令面板 (Ctrl+K)" aria-label="命令面板 (Ctrl+K)" data-icon="command"></button>
-            <button id="runtime-button" class="icon-button composer-icon" type="button" title="运行状态" aria-label="运行状态" data-icon="runtime"></button>
+            <!-- D12（v30 输入框底栏净化）：#command-button 与 #runtime-button 已退场——
+                 命令面板走 Ctrl+K（弹窗本体保留），运行参数弹窗随 M4 双形态切分重新落位。 -->
             <!-- 权限 v2 S4b：四模式互斥单选 + 「允许操作电脑」收窄开关，恢复在 S3c
                  移走权限芯片的同一位置（composer 工具行）。选项标签来自快照的
                  permission_profiles 目录，app.js 只做摆位与提交，不写死模式名。 -->

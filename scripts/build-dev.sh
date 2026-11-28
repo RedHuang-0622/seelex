@@ -11,7 +11,8 @@
 #   seelex_gui.exe       GUI（-tags gui,desktop,production + -H windowsgui，
 #                        组合根 ./infra/gui）
 #   seelex-hub.exe       常驻 hub
-#   seelex-sessiond.exe  会话执行体
+#   seelex-sessiond.exe  会话执行体（WorkerAgent / 工程会话）
+#   seelex-dot-sessiond.exe  Dot 纯聊天管家宿主（v30 D8：工具面零代码读写）
 #   seelex_gui_split.exe / seelex_tui_split.exe
 #                        guidev 根目录 split 启动项的源产物（同一份
 #                        infra/startup-launcher 编译两次）
@@ -26,13 +27,14 @@
 #   launcher  -> seelex（TUI 产物；2026-11-21 mono 退役，发布链指向 infra/tui，
 #                P3 起与 services 同属"编排面"，改 infra/tui 或它装配的 boot 层才重建）
 #   tui       -> seelex_tui（tags=tui；+ 旧路径 dist/dev/seelex.exe）
-#   services  -> seelex-hub + seelex-sessiond
+#   services  -> seelex-hub + seelex-sessiond（dot-sessiond 走独立组）
+#   dot-sessiond -> seelex-dot-sessiond
 #   gui       -> seelex_gui（+ 旧路径 dist/seelex-gui-dev/seelex-gui.exe，
 #                以及包内 config/ 与 plugins/ 同步）
 #   startup   -> split 启动项 exe（guidev 根的 Seelex GUI/TUI (Split).exe）
 #
 # 用法：scripts/build-dev.sh [all|launcher|tui|services|gui|startup ...]
-#       （all = launcher tui hub sessiond gui startup）
+#       （all = launcher tui hub sessiond dot-sessiond gui startup）
 #       环境变量 SEELEX_BUILD_PARTS="services,gui" 等价；不传 = all。
 #       未知组直接非 0 退出（静默忽略会把"只建服务端"变成"什么都没建"）。
 #
@@ -77,13 +79,13 @@ parse_parts() {
   for p in $expanded; do
     case "$p" in
       all)
-        # P3：launcher 进 all —— seelex.exe 是 supervisor 入口，缺了它"五产物
+        # P3：launcher 进 all —— seelex.exe 是 supervisor 入口，缺了它"逐产物
         # 逐字同版"这条判据就永远只看得到四个。
-        PARTS=(launcher tui hub sessiond gui startup)
+        PARTS=(launcher tui hub sessiond dot-sessiond gui startup)
         return 0
         ;;
-      launcher | tui | hub | sessiond | gui | startup) ;;
-      *) die "未知产物组：$p（可用：all|launcher|tui|hub|sessiond|services|gui|startup）" ;;
+      launcher | tui | hub | sessiond | dot-sessiond | gui | startup) ;;
+      *) die "未知产物组：$p（可用：all|launcher|tui|hub|sessiond|dot-sessiond|services|gui|startup）" ;;
     esac
     seen=0
     if ((${#PARTS[@]})); then
@@ -375,6 +377,12 @@ fi
 if want sessiond; then
   build_stage "seelex-sessiond" "$BIN_DIR/seelex-sessiond.exe" "$LDFLAGS_BASE" ./infra/sessiond
   BUILT+=("seelex-sessiond")
+fi
+
+if want dot-sessiond; then
+  # v30 D8：Dot 纯聊天管家的独立进程名产物（同一份 sessiondapp 内核，薄壳入口）。
+  build_stage "seelex-dot-sessiond" "$BIN_DIR/seelex-dot-sessiond.exe" "$LDFLAGS_BASE" ./infra/dot-sessiond
+  BUILT+=("seelex-dot-sessiond")
 fi
 
 if want gui; then

@@ -17,10 +17,14 @@ import (
 )
 
 // Target 描述单次 Dream 运行的作用域落点与工作区根目录。
+//
+// DotID 仅在 Scope=dot 时非空（v30 D2）：会话信号源用它把候选面收敛到
+// `dot:<dot_id>` 保留项目作用域（dots/<dot_id>/dots_message），绝不跨 Dot 串读。
 type Target struct {
 	BaseDir string
 	Scope   string
 	WorkDir string
+	DotID   string
 }
 
 // SessionMeta 描述候选会话的只读元数据。

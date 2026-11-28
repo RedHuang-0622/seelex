@@ -99,7 +99,7 @@ PLATFORM="${GOOS_TARGET}-${GOARCH_TARGET}"
 say "版本 $VERSION，平台 $PLATFORM（release 只支持**主机平台**：交叉编译走 CI 的 scripts/build-linux-gui.sh）"
 
 BIN_DIR="$ROOT/dist/bin"
-ARTIFACTS=(seelex seelex_tui seelex_gui seelex-hub seelex-sessiond)
+ARTIFACTS=(seelex seelex_tui seelex_gui seelex-hub seelex-sessiond seelex-dot-sessiond)
 CONFIG_FILES=(seelex.yaml seele.yaml accounts.example.yaml mcp.example.yaml search_engine.example.yaml README.md)
 DOC_FILES=(README.md README_EN.md LICENSE CHANGELOG.md)
 

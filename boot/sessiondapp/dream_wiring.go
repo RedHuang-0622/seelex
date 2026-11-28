@@ -16,6 +16,7 @@ import (
 	"github.com/RedHuang-0622/seelex/application"
 	appassembly "github.com/RedHuang-0622/seelex/application/assembly"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+	toolmemory "github.com/RedHuang-0622/seelex/backend/tool/memory"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/kernel/dream"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
@@ -228,9 +229,9 @@ func parseDreamArgs(args []string) (dreamCommandArgs, error) {
 	if err != nil {
 		return parsed, err
 	}
-	if normalized == storememory.ScopeDot {
-		return parsed, errors.New("dream: /dream 命令暂只支持 project 或 global 作用域")
-	}
+	// v30 D2：dot 作用域放行——Dot 对话巩固 Dot 独占记忆（dots/<id>/dots_memory）
+	// 与独占巩固状态（dots/<id>/dream）；落点解析在 resolveDreamTarget，要求执行
+	// ctx 携带 Dot 对话标记（WithDotConversation）。
 	parsed.scope = normalized
 	if parsed.subcommand == "rollback" && strings.TrimSpace(parsed.dreamID) == "" {
 		return parsed, errors.New("dream: rollback 需要指定 <dream_id>")
@@ -251,7 +252,7 @@ func newDreamCommandHandler(
 		if err != nil {
 			return "", err
 		}
-		target, err := resolveDreamTarget(parsed.scope, app, workspaces, dataRoot)
+		target, err := resolveDreamTarget(ctx, parsed.scope, app, workspaces, dataRoot)
 		if err != nil {
 			return "", err
 		}
@@ -287,7 +288,25 @@ func newDreamCommandHandler(
 	}
 }
 
-func resolveDreamTarget(scope string, app *application.Service, workspaces *workspace.Repo, dataRoot string) (dream.Target, error) {
+func resolveDreamTarget(ctx context.Context, scope string, app *application.Service, workspaces *workspace.Repo, dataRoot string) (dream.Target, error) {
+	// v30 D2：dot 作用域的落点是 Dot 独占子树 `dots/<dot_id>/`；dotID 的唯一来源
+	// 是执行 ctx 的 Dot 对话标记（WithDotConversation）——普通工程会话请求 dot
+	// 作用域显式拒绝（与记忆作用域判定同一取向，不猜身份）。
+	if scope == storememory.ScopeDot {
+		dotID := toolmemory.DotIDFromContext(ctx)
+		if dotID == "" {
+			return dream.Target{}, errors.New("dream: dot 作用域只能在 Dot 对话中使用（执行 ctx 缺少 Dot 对话标记）")
+		}
+		root := strings.TrimSpace(dataRoot)
+		if root == "" {
+			return dream.Target{}, errors.New("dream: dot 作用域未装配（dataRoot 为空）")
+		}
+		return dream.Target{
+			BaseDir: storememory.DotBaseDir(root, dotID),
+			Scope:   storememory.ScopeDot,
+			DotID:   dotID,
+		}, nil
+	}
 	if scope == storememory.ScopeGlobal {
 		root := strings.TrimSpace(dataRoot)
 		if root == "" {

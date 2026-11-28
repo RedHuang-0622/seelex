@@ -10,6 +10,10 @@ import (
 const (
 	SessiondRoleSession    = "session"
 	SessiondRoleSubsession = "subsession"
+	// SessiondRoleDotSession 是 Dot 纯聊天管家进程的角色（v30 D8）：与 session
+	// 同一套宿主内核（sessiondapp.RunSessiond），但进程应用名独立为
+	// seelex-dot-sessiond，工具面按纯管家白名单物理拔手（Dot 本体不看代码）。
+	SessiondRoleDotSession = "dot-session"
 
 	SessiondKindSubagent = "subagent"
 	SessiondKindTeammate = "teammate"

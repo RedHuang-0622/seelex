@@ -28,7 +28,7 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 
 | 文件/目录 | 职责 |
 |---|---|
-| `sessiond.go` | `SessiondOptions`、`SessiondApp`、入口装配与 Serve/Shutdown。 |
+| `sessiond.go` | `SessiondOptions`、`SessiondApp`、入口装配与 Serve/Shutdown。v30 D8：`--role=dot-session`（Dot 纯管家进程角色，与 session 同一套宿主形状校验与 master spec；产物名独立为 seelex-dot-sessiond）。 |
 | `sessiond_host.go` / `hostsock.go` | 宿主注册、心跳、事件上行、命令收件箱与回执关联。 |
 | `sessiond_assembly.go` | 无窗口会话宿主的 Runtime/Store/Application 装配；内含冷启动分段探针（`probeStage`）。 |
 | `teamwork_assembly.go` | backend mono 与 split 宿主共用的 teamwork 后端装配与边界参数注入。 |
@@ -36,7 +36,8 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 | `sessiond_inflight.go` | 在途回合标记与恢复读数。 |
 | `subsession_*.go` | 子进程装配、身份、进度、回读与收尸。 |
 | `sessiond_teammate.go` / `sessiond_spec.go` | teammate/master spec 与装配收窄。spec 形状的唯一事实源在 `boot/hostspec`（零依赖叶子，hub 的 launcher 共读）；本文件留同身份 alias + 一层转发（删除里程碑见 `sessiond_spec.go` 头注）。 |
-| `sessiond_dot_tools.go` | Dot master 专属工具面（v26）：`im_send`（dot.send 事件，application.event 隧道唯一出口）与 `media_parse`（媒体 ref 读回；只在 `wiring.IsMaster()` 时装配——面即身份）。 |
+| `sessiond_dot_tools.go` | Dot master 专属工具面（v26）：`im_send`（dot.send 事件，application.event 隧道唯一出口）与 `media_parse`（媒体 ref 读回；只在 `wiring.IsMaster()` 时装配——面即身份）。v30 D8：`dotStewardToolWhitelist`（纯管家白名单）与 `applyDotStewardToolWhitelist`（`--role=dot-session` 装配点对注册表物理拔手——白名单外工具定义级移除，Dot 本体零代码读写/终端工具）。 |
+| `dream_wiring.go` | Dream 巩固协调器装配与 `/dream` 命令面。v30 D2：`--scope=dot` 放行——落点 `dots/<dot_id>/`（记忆 dots_memory/、巩固状态 dream/），dotID 唯一来源是执行 ctx 的 Dot 对话标记；候选面收敛到该 Dot 自己的对话分片。 |
 | `sessiond_record.go` / `sessiond_reads.go` / `sessiond_rows.go` | 会话记录、只读面和行投影。 |
 | `task_state.go` | 会话 TaskRecord 聚合端口：解析 project/session key，维护 revision 与幂等写入。 |
 | `hub_session_resetter.go` | split 宿主的 goal_close 会话回收适配：绑定宿主连接后调用 `host.subsession.reclaim`。 |

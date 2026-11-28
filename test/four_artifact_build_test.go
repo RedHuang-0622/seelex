@@ -17,18 +17,20 @@ func TestFourArtifactBuildScript(t *testing.T) {
 	t.Parallel()
 	script := readRepoFile(t, "scripts/build-dev.sh")
 
-	// 四产物 + 两个服务端入口。
+	// 五产物 + 服务端入口（v30 D8：seelex-dot-sessiond 是 Dot 纯管家的独立进程名产物）。
 	for _, token := range []string{
 		`dist/bin`,
 		`seelex_tui.exe`,
 		`seelex_gui.exe`,
 		`seelex-hub.exe`,
 		`seelex-sessiond.exe`,
+		`seelex-dot-sessiond.exe`,
 		`./infra/hub`,
 		`./infra/sessiond`,
+		`./infra/dot-sessiond`,
 	} {
 		if !strings.Contains(script, token) {
-			t.Errorf("scripts/build-dev.sh 缺少四产物构建令牌 %q（见实施规格 §4 wi-p4-build）", token)
+			t.Errorf("scripts/build-dev.sh 缺少产物构建令牌 %q（见实施规格 §4 wi-p4-build / v30 D8）", token)
 		}
 	}
 

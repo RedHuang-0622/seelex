@@ -31,6 +31,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	policy "github.com/RedHuang-0622/seelex/backend/limit/policy"
+	toolmemory "github.com/RedHuang-0622/seelex/backend/tool/memory"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
@@ -297,16 +298,24 @@ func (r *TeammateTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, inp
 // MasterTurnRunner 是 Dot master 回合的执行器：**只带能力轴**（插件装配），
 // 不带员工权限轴——master 是 root 主体（plan §3.2：工具面差异走装配表，不走
 // 实现分支；root 的权限向量就是它的默认，不需要每回合再授一次）。
+//
+// DotID 非空时，本执行器把 `WithDotConversation` 注入回合 ctx（v30 D1）：Dot
+// 对话里的 memory_* 判定链据此解析到 Dot 独占作用域（dots/<id>/dots_memory），
+// 并结构性拒绝 project/global 记忆（backend/tool/memory/scope_dot.go 的唯一判定）。
 type MasterTurnRunner struct {
 	Inner   TurnRunner
 	Plugins []string
 	Runtime pluginAssembler
+	DotID   string
 }
 
-// RunTurn 跑一轮：ctx 上只带能力轴（本轮装配的插件集合）。
+// RunTurn 跑一轮：ctx 上带 Dot 对话标记（DotID 非空时）与能力轴（本轮装配的插件集合）。
 func (r *MasterTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input string, emit func(contracthub.HostEvent)) error {
 	if r == nil || r.Inner == nil {
 		return errors.New("boot: dot master 回合缺少执行器")
+	}
+	if dotID := strings.TrimSpace(r.DotID); dotID != "" {
+		ctx = toolmemory.WithDotConversation(ctx, dotID)
 	}
 	if len(r.Plugins) == 0 || r.Runtime == nil {
 		return r.Inner.RunTurn(ctx, sessionID, turnID, input, emit)
@@ -335,11 +344,11 @@ func assemblyMode(plugins []string) string {
 //   - subsession **不得再嵌套**（本进程已是 subsession，或 spec 要求派生）。
 func resolveTeammateWiring(opts SessiondOptions) (TeammateWiring, error) {
 	var wiring TeammateWiring
-	// master 路径（v26 C-5）：role=session + --spec 且 spec 带 dot 段 = Dot master
-	// 宿主。身份包（role_name/plugins/system_prompt）与员工同机制（plan §4：同一
-	// 机制），差别只在：master 是 root 主体（不套员工权限轴）、宿主自我钉住（C-3）、
-	// 不带 Task/Lease/Parent（那是 subsession 的派工语义）。
-	if opts.Role == SessiondRoleSession {
+	// master 路径（v26 C-5；v30 D8 扩展到 --role=dot-session）：spec 带 dot 段 =
+	// Dot master 宿主。身份包（role_name/plugins/system_prompt）与员工同机制
+	// （plan §4：同一机制），差别只在：master 是 root 主体（不套员工权限轴）、
+	// 宿主自我钉住（C-3）、不带 Task/Lease/Parent（那是 subsession 的派工语义）。
+	if opts.Role == SessiondRoleSession || opts.Role == SessiondRoleDotSession {
 		if opts.SpecPath == "" {
 			return wiring, nil
 		}
@@ -349,8 +358,8 @@ func resolveTeammateWiring(opts SessiondOptions) (TeammateWiring, error) {
 		}
 		if spec.Dot.IsZero() {
 			return wiring, fmt.Errorf(
-				"boot: --role=session 的 --spec 只允许 Dot master 形态（spec.dot.id 必填；" +
-					"员工装配请走 --role=subsession）：文件保留以便修正")
+				"boot: --role=%s 的 --spec 只允许 Dot master 形态（spec.dot.id 必填；"+
+					"员工装配请走 --role=subsession）：文件保留以便修正", opts.Role)
 		}
 		if strings.TrimSpace(spec.Execution.ParentUPID) != "" {
 			return wiring, fmt.Errorf("boot: master spec 不得带 parent_upid（顶层会话没有父）")

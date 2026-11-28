@@ -27,10 +27,11 @@ func TestProtoVersionRejectsOldClientsWithVersionUnsupported(t *testing.T) {
 	// 它认得所有帧、只缺 `subsessions` 这一格投影，正是"半懂也放行"的典型：
 	// 放行的话，v5 板子会把"三个在跑的子代理"渲染成"没有子代理"，比直接报版本错
 	// 更难查。所以这里同时钉住"上一档被拒"与"当前档可用"两侧。
-	const previous = 28
+	const previous = 29
 	if hub.ProtoVersion != previous+1 {
-		t.Fatalf("ProtoVersion = %d，期望 %d（v29 = Dots 存储域与管辖权：新增 dot.session.* 与 dot.share/revoke；"+
-			"升版要同时改 version.go 版本史与本测试的两侧断言）",
+		t.Fatalf("ProtoVersion = %d，期望 %d（v30 = Dots v2 会话中心：新增 dot.chat.* / dot.dispatch.list / "+
+			"prompt.optimize 与 dot.edit update、DotSpec 扩展、DotSendEvent 引用与 @；升版要同时改 "+
+			"version.go 版本史与本测试的两侧断言）",
 			hub.ProtoVersion, previous+1)
 	}
 	if _, err := hub.DecodeFrame([]byte(`{"v":` + strconv.Itoa(previous) +

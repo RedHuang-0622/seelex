@@ -26,6 +26,7 @@ import (
 const (
 	SessiondRoleSession    = shared.SessiondRoleSession
 	SessiondRoleSubsession = shared.SessiondRoleSubsession
+	SessiondRoleDotSession = shared.SessiondRoleDotSession
 
 	SessiondKindSubagent = shared.SessiondKindSubagent
 	SessiondKindTeammate = shared.SessiondKindTeammate
@@ -268,11 +269,19 @@ func (a *SessiondApp) Serve() error {
 			Inner:   hostTurnRunner(assembly),
 			Plugins: append([]string(nil), a.wiring.Plugins...),
 			Runtime: assembly.Runtime,
+			// v30 D1：Dot 回合带 Dot 对话记忆作用域（memory_* 落 dots/<id>/dots_memory）。
+			DotID: a.wiring.Dot.ID,
 		}
-		firstEvent = a.wiring.firstEventPayload(SessiondRoleSession, "dot")
+		firstEvent = a.wiring.firstEventPayload(a.opts.Role, "dot")
 		// master 专属工具面（im_send / media_parse）：装在身份装配之后——
 		// 面即身份，非 master 的宿主不带这两个工具（K-0：未注册即不可路由）。
 		a.registerDotTools(assembly)
+		// v30 D8：dot-session 是纯管家进程——工具面按白名单物理拔手（注册表里
+		// 连定义都不存在），Dot 本体绝不看代码/不跑命令。role=session 的既有
+		// master 面不变（v30 的 ChatSession 迁移完成后随 M1 收敛到 dot-session）。
+		if a.opts.Role == SessiondRoleDotSession {
+			a.applyDotStewardToolWhitelist(assembly)
+		}
 	}
 	// 身份轴（wi-m2-progress-producer）：subsession 的每个回合都要能被板上看到
 	// "这一步在干什么"。标记打在**执行器最外层**，覆盖 teammate 与裸装配两种
@@ -727,7 +736,11 @@ func (a *SessiondApp) Health() Health {
 		detail += " role_name=" + a.wiring.RoleName + " tools=" + a.wiring.ToolsPolicy +
 			" plugins=" + strings.Join(a.wiring.Plugins, ",")
 	}
-	return NewHealth("seelex-sessiond", a.opts.Version, false,
+	appName := "seelex-sessiond"
+	if a.opts.Role == SessiondRoleDotSession {
+		appName = "seelex-dot-sessiond"
+	}
+	return NewHealth(appName, a.opts.Version, false,
 		"宿主主循环已接线（register/heartbeat/append/deliver）；subsession 装配面（--plugin/--spec/权限只收窄）随 wi-p2-sub",
 		detail)
 }
@@ -749,8 +762,8 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 	opts.ToolsPolicy = orDefault(strings.TrimSpace(opts.ToolsPolicy), ToolsPolicyReadOnly)
 	opts.ParentUPID = strings.TrimSpace(opts.ParentUPID)
 
-	if opts.Role != SessiondRoleSession && opts.Role != SessiondRoleSubsession {
-		return opts, fmt.Errorf("--role=%q 非法：只接受 session|subsession", opts.Role)
+	if opts.Role != SessiondRoleSession && opts.Role != SessiondRoleSubsession && opts.Role != SessiondRoleDotSession {
+		return opts, fmt.Errorf("--role=%q 非法：只接受 session|subsession|dot-session", opts.Role)
 	}
 	if opts.Kind != SessiondKindSubagent && opts.Kind != SessiondKindTeammate {
 		return opts, fmt.Errorf("--kind=%q 非法：只接受 subagent|teammate", opts.Kind)
@@ -791,7 +804,10 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 				workunit.ErrNestedSubagentForbidden, subsessionDepthEnv, subsessionDepthRaw(), subsessionDepthNote(), depth+1)
 		}
 	}
-	if opts.Role == SessiondRoleSession {
+	// dot-session（v30 D8）与 session 同一套宿主形状校验：顶层、无父、只有 --spec
+	// 可以进 Dot master 形态。差异只有两处且都走装配点：工具面白名单（物理拔手）
+	// 与进程应用名（seelex-dot-sessiond）。
+	if opts.Role == SessiondRoleSession || opts.Role == SessiondRoleDotSession {
 		if opts.ParentUPID != "" {
 			return opts, errors.New("--parent-upid 只用于 --role=subsession")
 		}
@@ -801,12 +817,12 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 		if opts.Persistence != "" {
 			return opts, errors.New("--persistence 只用于 --role=subsession")
 		}
-		// 装配单体旗标仍然只属于 subsession。--spec 对 session 只允许 Dot master
-		// 形态（spec.dot 必填，内容校验在 resolveTeammateWiring——那里才有 spec 内容）。
+		// 装配单体旗标仍然只属于 subsession。--spec 对 session / dot-session 只允许
+		// Dot master 形态（spec.dot 必填，内容校验在 resolveTeammateWiring——那里才有 spec 内容）。
 		if len(opts.Plugins) > 0 || opts.SystemPromptFile != "" || opts.SystemPrompt != "" ||
 			len(opts.PermissionGroups) > 0 || opts.ModelPolicy != "" || opts.RoleName != "" {
 			return opts, errors.New("--plugin/--system-prompt*/--permission-group/--model-policy/--role-name 只用于 --role=subsession" +
-				"（--spec 对 --role=session 只允许 Dot master 形态）")
+				"（--spec 对 --role=session|dot-session 只允许 Dot master 形态）")
 		}
 	}
 	if opts.SystemPrompt != "" && opts.SystemPromptFile != "" {

@@ -26,6 +26,7 @@ import (
 	storeboard "github.com/RedHuang-0622/seelex/store/board"
 	storememory "github.com/RedHuang-0622/seelex/store/memory"
 	storerole "github.com/RedHuang-0622/seelex/store/role"
+	storeroot "github.com/RedHuang-0622/seelex/store/root"
 	"github.com/RedHuang-0622/seelex/store/workspace"
 )
 
@@ -384,6 +385,12 @@ func (s routerDreamSessionSource) ListCandidates(_ context.Context, target dream
 			})
 		}
 	}
+	// v30 D2：dot 作用域的候选面只看该 Dot 自己的对话分片（保留项目
+	// `dot:<dot_id>` → dots/<id>/dots_message），不扫全局。
+	if target.Scope == storememory.ScopeDot && strings.TrimSpace(target.DotID) != "" {
+		addMetas(storeroot.DotConversationProject(target.DotID))
+		return out, nil
+	}
 	if target.Scope == storememory.ScopeProject && s.workspaces != nil && strings.TrimSpace(target.WorkDir) != "" {
 		cleanTarget := filepath.Clean(target.WorkDir)
 		for _, ws := range s.workspaces.List() {
@@ -417,7 +424,11 @@ func (s routerDreamSessionSource) ReadTranscript(_ context.Context, target dream
 		return dream.SessionTranscript{}, fmt.Errorf("dream: session router is nil")
 	}
 	projectID := ""
-	if s.workspaces != nil {
+	if target.Scope == storememory.ScopeDot && strings.TrimSpace(target.DotID) != "" {
+		// v30 D2：dot 作用域的正文读回按保留项目 `dot:<dot_id>` 取（Dot 对话不在
+		// 工作区绑定表里）。
+		projectID = storeroot.DotConversationProject(target.DotID)
+	} else if s.workspaces != nil {
 		if ws, ok := s.workspaces.SessionWorkspace(sessionID); ok {
 			projectID = ws.ID
 		}

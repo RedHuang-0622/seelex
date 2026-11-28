@@ -232,4 +232,17 @@ package hub
 //     `dot.session.list` / `dot.session.continue` / `dot.session.end` /
 //     `dot.session.delete` / `dot.share` / `dot.revoke` 六个方法，以及
 //     `DotPointerView` / `DotConversationRef` 投影；旧方法不删（只加不删）。
-const ProtoVersion = 29
+//
+//   - v30：Dots v2 会话中心（docs/arch/dots-v2-session-centric-im.md，M0 落契约
+//     形状，M1-M4 按里程碑接实现）。① 新增 `dot.chat.{list,create,invite,summon,
+//     leave,delete}`（会话中心聊天面：私聊/群聊/传唤的六格写读，形状见 dot.go 的
+//     DotChat* 段）与 `dot.dispatch.list`（任务 KV 看板读面，裁决 8"知己直读、
+//     知人必问"的直读格）与 `prompt.optimize`（三处提示词优化服务，D11）共八个
+//     方法；② `dot.edit` 词表新增 `update`（D10：自定义提示词与多项目路由说明的
+//     编辑格）；③ `DotSpec` 新增 `custom_prompt` / `project_map`（D9/D10）；
+//     ④ `DotSendEvent` 新增 `chat_session_id` / `quote` / `mentions`（D5：引用
+//     回复与显式 @ 成为一等公民，同步冻结外部 IM 适配器消费契约）。旧板认不出
+//     新方法名时必须显式回 UNKNOWN_METHOD；M0 只落契约形状，方法 handler 随
+//     各自里程碑进入 hello.implemented（未实现方法按既有口径回
+//     METHOD_NOT_IMPLEMENTED）。**只加不删**。
+const ProtoVersion = 30

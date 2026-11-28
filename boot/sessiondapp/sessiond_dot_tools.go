@@ -226,3 +226,57 @@ func encodeDotToolReply(reply dotToolReply) (string, error) {
 	}
 	return string(encoded), nil
 }
+
+// dotStewardToolWhitelist 是 Dot 纯管家进程（--role=dot-session，v30 D8）的
+// **唯一工具白名单**。装配点（applyDotStewardToolWhitelist）按它对注册表做
+// 物理拔手：白名单之外的工具在注册表里连定义都不存在——Dot 本体绝不看代码、
+// 不跑命令（Capability Stripping，docs/arch/dots-v2-session-centric-im.md §1.5）。
+//
+// 白名单的准入语义（M0 面；M2/M3 的管家工具 dot_summon / dot_dispatch_workers /
+// dot_chat_* / dot_cancel_dispatch / dot_resume_worker 落地时随各自里程碑加入）：
+//   - im_send / media_parse：Dot 身份工具（registerDotTools 的那两把）；
+//   - memory_*：Dot 独占记忆（D1 判定链把作用域钉在 dots/<id>/dots_memory）；
+//   - get_time：基础环境事实；
+//   - read_tool_result / read_plan / read_compressed_turn / search_history /
+//     compact_context：本会话对话自身的读面与压缩（聊天长会话必需，全部不触项目文件）；
+//   - ask_approve：向用户发问的通道（主代理面审批呈现）。
+//
+// 禁运清单（S15：100% 不含）：read_file / write_file / edit_file / bash 族 /
+// glob / grep_search / computer_* / fork_subagents / 工程运维面。
+var dotStewardToolWhitelist = map[string]struct{}{
+	"im_send":              {},
+	"media_parse":          {},
+	"memory_write":         {},
+	"memory_read":          {},
+	"memory_search":        {},
+	"memory_delete":        {},
+	"get_time":             {},
+	"read_tool_result":     {},
+	"read_plan":            {},
+	"read_compressed_turn": {},
+	"search_history":       {},
+	"compact_context":      {},
+	"ask_approve":          {},
+}
+
+// DotStewardToolWhitelist 返回 Dot 纯管家工具白名单（读面；测试与门禁用）。
+func DotStewardToolWhitelist() map[string]struct{} {
+	whitelist := make(map[string]struct{}, len(dotStewardToolWhitelist))
+	for name := range dotStewardToolWhitelist {
+		whitelist[name] = struct{}{}
+	}
+	return whitelist
+}
+
+// applyDotStewardToolWhitelist 把纯管家白名单落到装配产物上（物理拔手，仅
+// --role=dot-session 的装配点调用；role=session 的既有 master 面不受影响）。
+func (a *SessiondApp) applyDotStewardToolWhitelist(assembly *SessionAssembly) {
+	if assembly == nil || assembly.Runtime == nil {
+		return
+	}
+	removed := assembly.Runtime.RetainInlineTools(func(name string) bool {
+		_, ok := dotStewardToolWhitelist[name]
+		return ok
+	})
+	fmt.Fprintf(a.opts.Out, "Dot 纯管家工具白名单已生效：移除 %d 个非管家工具（物理拔手，注册表零残留）\n", len(removed))
+}

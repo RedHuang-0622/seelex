@@ -258,6 +258,17 @@ func (r *Runtime) taskToolsDeps() task.Deps {
 func (r *Runtime) AllTools() []Tool {
 	return summarizeTools(r.registry.Registry.Tools())
 }
+
+// RetainInlineTools 是物理拔手的装配面（Capability Stripping）：只保留谓词选中的
+// 内联工具，其余从本进程注册表移除（定义级消失，不是可见性收窄）。装配点按主体
+// 调用（当前唯一消费者：Dot 纯管家进程 --role=dot-session，面即身份）；返回被
+// 移除的工具名（升序，装配回显与测试断言用）。
+func (r *Runtime) RetainInlineTools(keep func(name string) bool) []string {
+	if r == nil || r.registry == nil {
+		return nil
+	}
+	return r.registry.RetainInlineTools(keep)
+}
 func (r *Runtime) FullAccess() bool {
 	return r.permission != nil && r.permission.FullAccess()
 }
