@@ -544,6 +544,13 @@ func (c *Coordinator) RecordConversationTranscript(record model.SessionRecord) [
 			Content:    message.Content,
 			MessageID:  message.ID,
 			TokenCount: seelexctx.EstimateTokens(message.Content),
+			// 群聊角色归属随行落盘（v30 M2 尾巴，S02）：可见消息上的 RoleName
+			// 是发言者归属（Dot 群聊 = dot_id / 人类展示名）——共享会话的视角
+			// 投影与冷恢复审计都靠它判定"谁说的"。
+			RoleName:      message.RoleName,
+			RoleSessionID: message.RoleSessionID,
+			RoundID:       message.RoundID,
+			UnitSeq:       message.UnitSeq,
 		}
 		switch message.Role {
 		case "tool":

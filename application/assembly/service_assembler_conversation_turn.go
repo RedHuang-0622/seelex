@@ -117,7 +117,7 @@ func (service *Service) assembleConversationTurnComponents() {
 			}
 			userOrigin := model.MessageOriginOf(promotion.UserEvent)
 			mainOrigin := applicationconversation.AssistantMessageOrigin(
-				sessionID, promotion.RequestID, promotion.UserEvent,
+				sessionID, promotion.RequestID, promotion.UserEvent, promotion.Request.SpeakerRoleName,
 			)
 			if active {
 				return service.components.view.AppendMessageWithOriginLocked("user", promotion.Request.DisplayInput, nil, userOrigin),
@@ -327,10 +327,7 @@ func (service *Service) assembleConversationTurnComponents() {
 		StreamedAssistantText: service.components.conversationStreamRuntime.StreamedAssistantTextLocked,
 		AppendToolLocked: func(sessionID, name, id, arguments, messageID string, active bool) model.Message {
 			tool := &model.ToolCall{ID: id, Name: name, Arguments: arguments, Status: dto.ToolEventRunning}
-			origin := model.MessageOrigin{
-				ID: messageID, RoleName: model.RoleNameMain, RoleSessionID: sessionID,
-				RoundID: service.components.tasks.RoleRoundFor(sessionID),
-			}
+			origin := model.MessageOrigin{ID: messageID, RoleName: service.components.view.TurnRoleNameLocked(sessionID), RoleSessionID: sessionID, RoundID: service.components.tasks.RoleRoundFor(sessionID)}
 			if active {
 				return *service.components.view.AppendMessageWithOriginLocked("tool", "", tool, origin)
 			}
@@ -393,10 +390,7 @@ func (service *Service) assembleConversationTurnComponents() {
 			return *service.components.view.AppendMessageWithOriginLockedFor(sessionID, "tool_result", content, &model.ToolCall{
 				ID: id, Name: name, Result: content, Error: errorText, Status: status,
 				Duration: duration, ResultRef: ref, Truncated: truncated, TotalChars: totalChars,
-			}, model.MessageOrigin{
-				ID: messageID, RoleName: model.RoleNameMain, RoleSessionID: sessionID,
-				RoundID: service.components.tasks.RoleRoundFor(sessionID),
-			})
+			}, model.MessageOrigin{ID: messageID, RoleName: service.components.view.TurnRoleNameLocked(sessionID), RoleSessionID: sessionID, RoundID: service.components.tasks.RoleRoundFor(sessionID)})
 		},
 		AppendAssistantPlaceholder: service.components.view.AppendAssistantPlaceholderAfterToolLocked,
 		ApplyProjection:            service.components.view.ApplyRuntimeProjectionForLocked,
@@ -443,6 +437,10 @@ func (host turnStartViewHost) SessionTitleFor(sessionID string) model.SessionTit
 
 func (host turnStartViewHost) SetSessionTitleLocked(sessionID string, title model.SessionTitle) {
 	host.titles.SetSessionTitleLocked(sessionID, title)
+}
+
+func (host turnStartViewHost) SetTurnSpeakerLocked(sessionID, speaker string) {
+	host.view.SetTurnSpeakerLocked(sessionID, speaker) // v30 M2 尾巴：回合人设主体登记
 }
 
 func (host turnStartViewHost) AppendMessageWithOriginLocked(

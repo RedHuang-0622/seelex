@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"context"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/application/prompt"
@@ -126,8 +127,18 @@ func (application *TurnProcessApplication) BeginWithRequestIDLocked(
 	if application.deps.EnsureToolsetSentinel != nil {
 		application.deps.EnsureToolsetSentinel(sessionID)
 	}
+	// 发言者归属（v30 M2 尾巴）：Dot 渠道上下文在 ctx（host.deliver 边界注入）
+	// 时，人类发送者的展示名随行落盘——共享会话的视角投影据此给人类行带
+	// [发言人: X] 标注。缺席 = RoleNameUser（旧行为逐字不变）。
+	sender := ""
+	if dot := contracthub.TurnDotContextFromContext(parent); dot != nil {
+		sender = strings.TrimSpace(dot.SenderName)
+	}
+	if sender == "" {
+		sender = model.RoleNameUser
+	}
 	userEvent := application.deps.Tasks.AppendTranscriptEventLocked(model.TranscriptEvent{
-		TaskID: requestID, Role: "user", Content: request.DisplayInput,
+		TaskID: requestID, Role: "user", RoleName: sender, Content: request.DisplayInput,
 		ClientMsgIDs: append([]string(nil), request.ClientMsgIDs...),
 		// 图片随这条 user 行落盘：它是这句话的一部分（用户发了"这句 + 这几张图"），
 		// 冷恢复/回读据此才能把图重新摆在用户消息下面。

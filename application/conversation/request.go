@@ -23,6 +23,11 @@ type Request struct {
 	// 这条 user 事件行——图片因此永远属于"用户发的那一句话"，而不是"当时
 	// 队列里恰好有谁"。
 	Images []dto.ComposerImage
+	// SpeakerRoleName 是本回合**人设主体**（v30 M2 尾巴，同室多 Dot 人设切换）：
+	// 宿主 persona 层按棒切换时（contract/hub.TurnSpeakerFromContext）写入；
+	// 本回合追加的 assistant/tool 行的发言者归属（RoleName）随它落盘——共享
+	// 会话的视角投影据此判定"谁说的"（S02）。空 = 固定人设回合（旧语义）。
+	SpeakerRoleName string
 }
 
 // RequestDeps supplies model-envelope parsing and wrapping rules owned by the

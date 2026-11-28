@@ -360,7 +360,7 @@ go test ./application/... -count=1
 - `func (application *TurnStartApplication) StartFor(ctx context.Context, sessionID string, request Request) error` — StartFor starts or queues one request for an explicit session.
 - `func (application *TurnStartApplication) startLocked( ctx context.Context, sessionID string, request Request, ) error`
 - `func (application *TurnStartApplication) ensureTitleLocked(sessionID string, active bool, input string)`
-- `func AssistantMessageOrigin(sessionID, requestID string, userEvent model.TranscriptEvent) model.MessageOrigin` — AssistantMessageOrigin returns the one stable identity used by an accepted
+- `func AssistantMessageOrigin(sessionID, requestID string, userEvent model.TranscriptEvent, speaker string) model.MessageOrigin` — AssistantMessageOrigin returns the one stable identity used by an accepted
 - `func (application *TurnStartApplication) appendTurnMessagesLocked( sessionID string, requestID string, active bool, input string, userEvent model.TranscriptEvent, ) (model.Message, model.Message)`
 - `func (application *TurnStartApplication) publishStart( sessionID, requestID string, revision uint64, user, assistant model.Message, userEvent model.TranscriptEvent, )`
 

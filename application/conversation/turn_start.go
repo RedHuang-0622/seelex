@@ -3,6 +3,7 @@ package conversation
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 
 	"github.com/RedHuang-0622/seelex/application/event"
@@ -35,6 +36,8 @@ type TurnStartViewPort interface {
 	AppendMessageWithOriginLocked(role, content string, tool *model.ToolCall, origin model.MessageOrigin) *model.Message
 	AppendMessageWithOriginLockedFor(sessionID, role, content string, tool *model.ToolCall, origin model.MessageOrigin) *model.Message
 	BumpLocked() uint64
+	// SetTurnSpeakerLocked 登记本回合人设主体（v30 M2 尾巴；回合内行归属读它）。
+	SetTurnSpeakerLocked(sessionID, speaker string)
 }
 
 // TurnStartDeps supplies admission state and host mechanisms. Business
@@ -146,7 +149,7 @@ func (application *TurnStartApplication) StartHost(
 		requestID,
 	)
 	application.ensureTitleLocked(sessionID, active, request.DisplayInput)
-	user, assistant := application.appendTurnMessagesLocked(sessionID, actualID, active, request.DisplayInput, userEvent)
+	user, assistant := application.appendTurnMessagesLocked(sessionID, actualID, active, request.DisplayInput, userEvent, request.SpeakerRoleName)
 	revision := uint64(0)
 	if active {
 		revision = application.deps.View.BumpLocked()
@@ -219,7 +222,7 @@ func (application *TurnStartApplication) startLocked(
 		},
 	)
 	application.ensureTitleLocked(sessionID, active, request.DisplayInput)
-	user, assistant := application.appendTurnMessagesLocked(sessionID, requestID, active, request.DisplayInput, userEvent)
+	user, assistant := application.appendTurnMessagesLocked(sessionID, requestID, active, request.DisplayInput, userEvent, request.SpeakerRoleName)
 	revision := uint64(0)
 	if active {
 		revision = application.deps.View.BumpLocked()
@@ -263,9 +266,17 @@ func (application *TurnStartApplication) appendTurnMessagesLocked(
 	active bool,
 	input string,
 	userEvent model.TranscriptEvent,
+	speaker string,
 ) (model.Message, model.Message) {
 	userOrigin := model.MessageOriginOf(userEvent)
-	mainOrigin := AssistantMessageOrigin(sessionID, requestID, userEvent)
+	// v30 M2 尾巴：本回合的人设主体进 view 域一格（回合内追加的 assistant/tool
+	// 行归属从这里读）；本回合的占位 origin 直接按 speaker 落款。
+	application.deps.View.SetTurnSpeakerLocked(sessionID, speaker)
+	originRole := strings.TrimSpace(speaker)
+	if originRole == "" {
+		originRole = model.RoleNameMain
+	}
+	mainOrigin := AssistantMessageOrigin(sessionID, requestID, userEvent, originRole)
 	if active {
 		return *application.deps.View.AppendMessageWithOriginLocked("user", input, nil, userOrigin),
 			*application.deps.View.AppendMessageWithOriginLocked("assistant", "", nil, mainOrigin)
@@ -278,10 +289,14 @@ func (application *TurnStartApplication) appendTurnMessagesLocked(
 // turn's streaming assistant placeholder. The final transcript row has its own
 // durable message id; this placeholder must never borrow a user row's id while
 // the turn is still streaming.
-func AssistantMessageOrigin(sessionID, requestID string, userEvent model.TranscriptEvent) model.MessageOrigin {
+func AssistantMessageOrigin(sessionID, requestID string, userEvent model.TranscriptEvent, speaker string) model.MessageOrigin {
+	roleName := strings.TrimSpace(speaker)
+	if roleName == "" {
+		roleName = model.RoleNameMain
+	}
 	return model.MessageOrigin{
 		ID:            "turn:" + requestID + ":assistant",
-		RoleName:      model.RoleNameMain,
+		RoleName:      roleName,
 		RoleSessionID: sessionID,
 		RoundID:       userEvent.RoundID,
 	}

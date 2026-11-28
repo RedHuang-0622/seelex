@@ -245,4 +245,9 @@ package hub
 //     新方法名时必须显式回 UNKNOWN_METHOD；M0 只落契约形状，方法 handler 随
 //     各自里程碑进入 hello.implemented（未实现方法按既有口径回
 //     METHOD_NOT_IMPLEMENTED）。**只加不删**。
+//
+//     M2 尾巴补充（同属 v30 演进面）：`DotTurnContext` 新增可选 `wake_dots`
+//     （仲裁结论的有序 wake 列表随输入走，hub.ResolveChatTurn 产出、宿主按序
+//     串行切人设；S05/S06）。旧宿主不带该字段时投递语义与 v30 前批逐字一致
+//     ——additive + omitempty，无需升版。
 const ProtoVersion = 30

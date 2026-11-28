@@ -72,7 +72,7 @@ func (s *stubMedia) ReadUserImage(ctx context.Context, _, _ string) (dto.Compose
 func TestIMSendPublishesDotSendEvent(t *testing.T) {
 	runtime := newStubRuntime()
 	sink := &stubSink{}
-	registerIMSendToolOn(runtime, sink, "s-master", DotIdentity{ID: "dot-1", Name: "atlas"})
+	registerIMSendToolOn(runtime, sink, "s-master", DotIdentity{ID: "dot-1", Name: "atlas"}, "")
 
 	result, err := runtime.call(t, "im_send", `{"text":"It turns to you for decisions","reply_to":"m-9","media_refs":["media:abc"]}`)
 	if err != nil {
@@ -101,7 +101,7 @@ func TestIMSendPublishesDotSendEvent(t *testing.T) {
 func TestIMSendRejectsEmptyAndOversized(t *testing.T) {
 	runtime := newStubRuntime()
 	sink := &stubSink{}
-	registerIMSendToolOn(runtime, sink, "s-master", DotIdentity{ID: "dot-1", Name: "atlas"})
+	registerIMSendToolOn(runtime, sink, "s-master", DotIdentity{ID: "dot-1", Name: "atlas"}, "")
 
 	if _, err := runtime.call(t, "im_send", `{}`); err == nil {
 		t.Fatal("空消息应拒绝")
@@ -161,7 +161,7 @@ func TestRegisterDotToolsSkipsNonMaster(t *testing.T) {
 func TestDotReplyCarriesQuoteRefAndExplicitMentions(t *testing.T) {
 	runtime := newStubRuntime()
 	sink := &stubSink{}
-	registerIMSendToolOn(runtime, sink, "s-group", DotIdentity{ID: "dot-1", Name: "atlas"})
+	registerIMSendToolOn(runtime, sink, "s-group", DotIdentity{ID: "dot-1", Name: "atlas"}, "")
 
 	result, err := runtime.call(t, "im_send", `{"text":"已引用私聊鉴权结论","reply_to":"m-9",`+
 		`"quote":{"source_session_id":"cs-dm","source_message_id":"m088","sender_name":"Alice","excerpt":"登录超时 30 分钟"},`+

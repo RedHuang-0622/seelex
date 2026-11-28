@@ -135,6 +135,9 @@ func handleDotChatSummon(ctx context.Context, s *Server, _ *connState, frame con
 				DotID: params.TargetDotID, SenderName: params.CallerDotID,
 				ChatSessionID: session.SessionID,
 				Mentions:      []dto.MentionRef{{TargetKind: dto.MentionTargetDot, TargetID: params.TargetDotID}},
+				// a2a 传唤会话是双 Dot 同室：开场白必须以**被传唤者**的人设跑
+				// （宿主固定人设是发起方/owner——S08 的应答视角靠这一格修正）。
+				WakeDots: []string{params.TargetDotID},
 			},
 		}); deliverErr != nil {
 			return nil, protocolError(contracthub.ErrCodeHostUnreachable,

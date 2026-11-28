@@ -28,6 +28,8 @@
 - `func (d *DurableHistory) PrepareNextLoad(messages []types.Message)` — PrepareNextLoad hands the application-assembled bounded history to the
 - `func (d *DurableHistory) Load(ctx context.Context) ([]types.Message, error)` — Load 读取 ProviderHistory 消息。配置了窗口预算（SetTailBudget）时按
 - `func eventsToMessages(events []Event) []types.Message` — eventsToMessages 把完整协议单元事件流转为 types.Message（窗口读尾的
+- `func ProviderRoleForEvent(event Event) string` — ProviderRoleForEvent 是 providerRoleForEvent 的导出面（v30 M2 尾巴）：
+- `func ProviderContentForEvent(event Event) string` — ProviderContentForEvent 是 providerContentOrContent 的导出面（v30 M2 尾巴）：
 - `func providerRoleForEvent(event Event) string` — providerRoleForEvent 把存储事实映射为 provider 可见 role（AT9）：
 - `func strPtrOrNil(value string) *string`
 - `func providerContentOrContent(event Event) string` — providerContentOrContent 返回事件在 provider wire 上的真实正文：

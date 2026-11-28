@@ -722,6 +722,10 @@ func (h *SessiondHost) turnContext(ctx context.Context, params contracthub.HostD
 	// 提交身份透传（WP-1）：板上按 client_msg_id 幂等收下的这一个 id 原样交给
 	// 回合执行器（自起回合没有 id——缺席语义，宿主侧不空编）。
 	turnCtx := WithTurnClientMsgIDs(ctx, params.ClientMsgID)
+	// v30 M2 尾巴（A1 窄口）：Dot 渠道上下文（DotID/Mentions/WakeDots/SenderName/
+	// ChatSessionID）随 host.deliver 进 ctx——宿主 persona 层据此切人设、串行接力，
+	// 应用层据此落用户行归属。与提交身份同一透传机制：装饰层零改写、缺席零注入。
+	turnCtx = contracthub.WithTurnDotContext(turnCtx, params.Input.Dot)
 	if len(params.Input.Attachments) == 0 {
 		return turnCtx, nil
 	}

@@ -6,6 +6,7 @@ import (
 
 	applicationconversation "github.com/RedHuang-0622/seelex/application/conversation"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
 // RunHostTurn executes a host-delivered turn through the existing Application transaction.
@@ -24,7 +25,7 @@ func (service *Service) RunHostTurn(
 		return applicationconversation.ErrHostTurnBusy
 	}
 	service.components.conversationTurn.projection.ResetBoundaryError(sessionID)
-	request := applicationconversation.Request{DisplayInput: input, ModelInput: input, Images: append([]dto.ComposerImage(nil), images...)}.WithClientMsgIDs(clientMsgIDs...)
+	request := applicationconversation.Request{DisplayInput: input, ModelInput: input, Images: append([]dto.ComposerImage(nil), images...), SpeakerRoleName: contracthub.TurnSpeakerFromContext(ctx)}.WithClientMsgIDs(clientMsgIDs...) // 人设主体随 ctx（v30 M2 尾巴）
 	hostCtx, err := service.components.conversationTurn.start.StartHost(ctx, strings.TrimSpace(sessionID), strings.TrimSpace(turnID), request)
 	if err != nil {
 		return err

@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -244,6 +245,12 @@ type DotTurnContext struct {
 	// Mentions 是显式 @ 点名（v30 D4）：群聊唤醒判据的唯一结构化来源——
 	// 未 @ 不揽活铁律；target_kind=dot 时 TargetID 是 DotID，all 展开为成员表。
 	Mentions []dto.MentionRef `json:"mentions,omitempty"`
+	// WakeDots 是仲裁结论的**有序 wake 列表**（v30 M2 尾巴，S05/S06）：hub 端
+	// ResolveChatTurn 产出（按 @ 出现顺序去重、@all 已按成员表展开、human 已滤除），
+	// 随输入送达宿主。宿主按序串行切人设跑子回合，**绝不重算判据**（AGENTS §8.3：
+	// 同一判据只允许 application/hub/chat_arbiter.go 一处）。空 = 非仲裁投递
+	// （旧行为：单回合、宿主固定人设不变）。
+	WakeDots []string `json:"wake_dots,omitempty"`
 	// Quote 是本消息的引用锚（v30 D5 入站面；与 DotSendEvent.Quote 对称）。
 	Quote *dto.QuoteRef `json:"quote,omitempty"`
 	// Channel 是消息来自的渠道（展示与回复路由索引；唯一键仍是 DotID）。
@@ -263,6 +270,52 @@ type DotMediaRef struct {
 	// Mime / Name 是展示与解析提示（media_parse 用），不参与路由。
 	Mime string `json:"mime,omitempty"`
 	Name string `json:"name,omitempty"`
+}
+
+// turnDotContextKey 是 ctx 上的 Dot 渠道上下文键（包私有；写读各一处）。
+//
+// 为什么挂在 contract：这条 ctx 链横跨宿主（sessiondapp 注入）与应用层回合事务
+// （conversation 读它落用户行归属）——键必须住进两侧都依赖的零依赖层，否则
+// 应用层读不到宿主的私有键（层次倒置）。
+type turnDotContextKey struct{}
+
+// WithTurnDotContext 把本次回合的 Dot 渠道上下文放进 ctx（host.deliver 边界注入；
+// 缺席语义：非 Dot 回合不注入，读侧返回 nil = 旧行为逐字不变）。
+func WithTurnDotContext(ctx context.Context, dot *DotTurnContext) context.Context {
+	if dot == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, turnDotContextKey{}, dot)
+}
+
+// TurnDotContextFromContext 读回回合的 Dot 渠道上下文（没有 = nil = 缺席）。
+func TurnDotContextFromContext(ctx context.Context) *DotTurnContext {
+	dot, _ := ctx.Value(turnDotContextKey{}).(*DotTurnContext)
+	return dot
+}
+
+// turnSpeakerKey 是 ctx 上的**人设主体**键（包私有；写读各一处）。
+//
+// TurnSpeaker 是"这一回合以哪个 Dot 的人设在跑"（dot_id；空 = 非 Dot/固定人设
+// 回合）。它与 DotTurnContext.DotID 的分工：DotID 是消息**路由**到的 Dot（投递面），
+// TurnSpeaker 是**执行**回合的人设（宿主 per-turn 切换后的结论）——多 @ 接力时
+// 每一棒各不相同。应用层拿它给助手行落发言者归属（RoleName），供共享会话投影
+// 判定"谁说的"（S02）。
+type turnSpeakerKey struct{}
+
+// WithTurnSpeaker 把本次回合的人设主体放进 ctx（宿主 persona 层注入）。
+func WithTurnSpeaker(ctx context.Context, dotID string) context.Context {
+	id := strings.TrimSpace(dotID)
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, turnSpeakerKey{}, id)
+}
+
+// TurnSpeakerFromContext 读回回合的人设主体（没有 = "" = 缺席）。
+func TurnSpeakerFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(turnSpeakerKey{}).(string)
+	return id
 }
 
 // HostInput 是一次回合的用户输入。

@@ -315,11 +315,20 @@ type MasterTurnRunner struct {
 }
 
 // RunTurn 跑一轮：ctx 上带 Dot 对话标记（DotID 非空时）与能力轴（本轮装配的插件集合）。
+//
+// v30 M2 尾巴（同室多 Dot 人设切换）：记忆作用域跟随**本回合的人设**——宿主
+// persona 层按棒切换时（TurnSpeaker 在 ctx），memory_* 落的是当前说话 Dot 的
+// 独占记忆（dots/<speaker>/dots_memory），而不是宿主默认主体的。缺席时回到
+// r.DotID（v26 语义逐字不变）。
 func (r *MasterTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input string, emit func(contracthub.HostEvent)) error {
 	if r == nil || r.Inner == nil {
 		return errors.New("boot: dot master 回合缺少执行器")
 	}
-	if dotID := strings.TrimSpace(r.DotID); dotID != "" {
+	dotID := strings.TrimSpace(r.DotID)
+	if speaker := strings.TrimSpace(contracthub.TurnSpeakerFromContext(ctx)); speaker != "" {
+		dotID = speaker
+	}
+	if dotID != "" {
 		ctx = toolmemory.WithDotConversation(ctx, dotID)
 	}
 	if len(r.Plugins) == 0 || r.Runtime == nil {

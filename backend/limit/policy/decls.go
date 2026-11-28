@@ -274,6 +274,10 @@ var toolDeclRows = []ToolDeclRow{
 			// 计划模式（只读）下仍需可用。
 			"skill_activate",
 			"media_parse",
+			// Dot 管家只读检索面（v30 M2 批次一/二 + M2 尾巴）：跨会话主观摘要
+			// 定位 / 分片 grep / 只读总结 / 公共职责名录。全部只读索引与共享分片
+			// （FSRead；名录刻意不含私有记忆与任务进度）。
+			"dot_session_digest_lookup", "dot_chat_grep", "dot_chat_inspect", "dot_roster",
 		},
 		Decl: defaultpolicy.Decl{
 			Effect: defaultpolicy.FSRead,
@@ -330,6 +334,17 @@ var toolDeclRows = []ToolDeclRow{
 		// 对外发送 IM 消息：出网且不可撤回（对外），结构性要求问一次。
 		Package: "boot/sessiondapp",
 		Tools:   []string{"im_send"},
+		Decl: defaultpolicy.Decl{
+			Effect:    defaultpolicy.Net,
+			Risk:      defaultpolicy.Irreversible,
+			AlwaysAsk: true,
+		},
+	},
+	{
+		// Dot 传唤另一 Dot（v30 M2 二批，S08）：经 hub 建/复用 a2a 会话并投递
+		// 开场白——对外发起新会话（控制面），零审批豁免面与 im_send 同族。
+		Package: "boot/sessiondapp",
+		Tools:   []string{"dot_summon"},
 		Decl: defaultpolicy.Decl{
 			Effect:    defaultpolicy.Net,
 			Risk:      defaultpolicy.Irreversible,

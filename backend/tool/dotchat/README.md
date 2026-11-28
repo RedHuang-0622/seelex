@@ -33,6 +33,7 @@ LRU/TTL 热脏池定位候选）→ `dot_chat_grep`（二阶：分片确定性�
 |---|---|
 | `ports.go` | 三个工具的注册面与可测核心（lookupDigests / grepSessions / inspectSession）、端口（TranscriptReader / Summarizer / ContentHashLookup）、Deps 预算 |
 | `helpers.go` | 纯函数辅助：有界裁剪、摘录截取、上下文渲染 |
+| `projection.go` | S02 视角重映射唯一判据：`ProjectForDot`（裁剪过的读面行）与 `ProjectEventsForDot`（完整事件流——引擎请求体装配；自己的工具链原样保留、别人的发言折叠为带 `[发言人: X]` 标注的 user 行、工具正文零出现、fail-closed 不冒充） |
 | `dotchat_test.go` | 三阶漏斗端到端（S12）、零回灌断言、判据边界 |
 
 ## 数据流
@@ -43,6 +44,10 @@ Dot 回合（ctx 带 Dot 对话标记）
   → dot_chat_grep（TranscriptReader 端口 → 确定性词法）→ 命中原文 + QuoteRef
   → 词法未命中 → dot_chat_inspect（TranscriptReader + QuickChat 服务端总结）
        → 只回灌结论 + QuoteRef（原文零回灌）
+
+同室多 Dot 人设切换（v30 M2 尾巴）：`ProjectEventsForDot` 被 seelex-dot-sessiond
+宿主在逐棒切人设时调用——共享分片按当前说话 Dot 视角重映射后 arm 进引擎下一次
+请求装配（投影是请求体视图，零落盘）。
 ```
 
 ## 依赖方向

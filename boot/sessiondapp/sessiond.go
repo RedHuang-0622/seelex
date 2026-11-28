@@ -19,6 +19,7 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
+	storedot "github.com/RedHuang-0622/seelex/store/dot"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
@@ -281,6 +282,22 @@ func (a *SessiondApp) Serve() error {
 		// master 面不变（v30 的 ChatSession 迁移完成后随 M1 收敛到 dot-session）。
 		if a.opts.Role == SessiondRoleDotSession {
 			a.applyDotStewardToolWhitelist(assembly)
+		}
+		// v30 M2 尾巴：同室多 Dot 人设切换层（S02/S05 活体）——按仲裁随输入
+		// 送达的有序 WakeDots 逐 Dot 串行切人设跑子回合；共享分片按每棒视角
+		// 重投影（PrepareHistory 链，投影零落盘、压缩帧结构性保真）。包在
+		// pendingMerge **之内**：静默期归并块属于第 1 棒的输入。
+		if dataRoot != "" && turn != nil && assembly.Store != nil && assembly.Store.Router != nil {
+			turn = &dotPersonaTurnRunner{
+				Inner:     turn,
+				Runtime:   assembly.Runtime,
+				Engine:    assembly.Engine,
+				Events:    assembly.Store.Router,
+				Dots:      storedot.New(),
+				DataRoot:  dataRoot,
+				Owner:     a.wiring.Dot,
+				OwnerBase: a.wiring.systemPrompt(assembly.Skills),
+			}
 		}
 		// v30 D4：群聊静默期归并层——Hub 写入 pending_context 的消息在本回合
 		// 开始时首步归并进输入（随回合一起落正式分片）。仅 Dot 装配。

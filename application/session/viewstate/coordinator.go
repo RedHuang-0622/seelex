@@ -141,6 +141,12 @@ type Coordinator struct {
 	toolPermissionGroups func() map[string]string
 	draftView            func() (sessionID, workspaceID string)
 	titleForSession      func(sessionID string) string
+	// turnSpeakers 是**每会话独立**的"本回合人设主体"（键 = 会话 ID；读写都在
+	// Core.ViewMu 下）。v30 M2 尾巴（同室多 Dot 人设切换）：回合开始时由宿主
+	// 回合事务写入（Request.SpeakerRoleName），本回合内追加的 assistant/tool 行
+	// 的发言者归属（RoleName）从这里读——缺席 = 空串 = 按主体默认（main）落款。
+	// 共享会话的视角投影（S02）据此判定"这条 assistant 行是谁说的"。
+	turnSpeakers map[string]string
 	// messageSeq 是**每会话独立**的可见消息派号（键 = 会话 ID；所有读写都在
 	// Core.ViewMu 下，与其它 *Locked 方法同一临界区）。此前是进程级单计数器：
 	// 会话 A 跑过之后新建会话 B，B 的第一条消息会接着 A 的号（例如 message-137），

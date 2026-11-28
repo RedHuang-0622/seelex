@@ -43,6 +43,8 @@ func (view *turnStartTestView) AppendMessageWithOriginLockedFor(sessionID, role,
 
 func (view *turnStartTestView) SetSessionChatLockedFor(string, model.ChatState) {}
 
+func (view *turnStartTestView) SetTurnSpeakerLocked(string, string) {}
+
 func (view *turnStartTestView) BumpLocked() uint64 {
 	view.revision++
 	return view.revision

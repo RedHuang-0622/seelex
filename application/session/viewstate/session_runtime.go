@@ -261,6 +261,35 @@ func (c *Coordinator) RefreshRuntimeProjectionForSession(sessionID string) {
 	c.ViewMu.Unlock()
 }
 
+// SetTurnSpeakerLocked 记录本回合的人设主体（回合开始时调用；speaker 为空 =
+// 撤销该格——非 Dot 回合不留陈旧主体）。调用方必须持有 ViewMu。
+func (c *Coordinator) SetTurnSpeakerLocked(sessionID, speaker string) {
+	speaker = strings.TrimSpace(speaker)
+	if speaker == "" {
+		delete(c.turnSpeakers, sessionID)
+		return
+	}
+	if c.turnSpeakers == nil {
+		c.turnSpeakers = make(map[string]string)
+	}
+	c.turnSpeakers[sessionID] = speaker
+}
+
+// TurnSpeakerLocked 读本回合的人设主体（空 = 非 Dot/固定人设回合）。
+// 调用方必须持有 ViewMu。
+func (c *Coordinator) TurnSpeakerLocked(sessionID string) string {
+	return strings.TrimSpace(c.turnSpeakers[sessionID])
+}
+
+// TurnRoleNameLocked 是本回合行归属落款的**唯一判据**：人设主体（Dot 群聊 =
+// dot_id），缺席 = 固定人设 → main。调用方必须持有 ViewMu。
+func (c *Coordinator) TurnRoleNameLocked(sessionID string) string {
+	if speaker := c.TurnSpeakerLocked(sessionID); speaker != "" {
+		return speaker
+	}
+	return protocol.RoleNameMain
+}
+
 // AppendAssistantPlaceholderAfterToolLocked appends one empty assistant row
 // after a tool result unless the tail already is one.
 func (c *Coordinator) AppendAssistantPlaceholderAfterToolLocked(sessionID string) *protocol.Message {
@@ -275,7 +304,7 @@ func (c *Coordinator) AppendAssistantPlaceholderAfterToolLocked(sessionID string
 		return nil
 	}
 	return c.AppendMessageWithOriginLockedFor(sessionID, "assistant", "", nil, protocol.MessageOrigin{
-		RoleName: protocol.RoleNameMain, RoleSessionID: sessionID,
+		RoleName: c.TurnRoleNameLocked(sessionID), RoleSessionID: sessionID,
 		RoundID: c.tasks.RoleRoundFor(sessionID),
 	})
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
+	chatstore "github.com/RedHuang-0622/seelex/store/chatsession"
 	storedot "github.com/RedHuang-0622/seelex/store/dot"
 )
 
@@ -83,7 +84,10 @@ func (a *SessiondApp) registerDotTools(assembly *SessionAssembly) {
 	}
 	dot := a.wiring.Dot
 	sessionID := strings.TrimSpace(a.opts.SessionID)
-	registerIMSendToolOn(assembly.Runtime, assembly.LiveEvents, sessionID, dot)
+	registerIMSendToolOn(assembly.Runtime, assembly.LiveEvents, sessionID, dot, a.dataRoot())
+	// v30 M2 尾巴（裁决 9）：DotRoster 公共职责名录——只读名录走**工具结果**
+	// 通道（零注入门禁只豁免工具结果，严禁进 system prompt / 历史前缀）。
+	registerDotRosterTool(assembly.Runtime, storedot.New(), a.dataRoot())
 	registerMediaParseToolOn(assembly.Runtime, assembly.Runtime.ComposerMedia(), sessionID)
 	// v30 D6：跨会话三阶检索（摘要定位 → 分片 grep → 服务端只读总结）。
 	// 分片读面走根 store 的既有读路径（application.go 的适配落点）。
@@ -146,7 +150,11 @@ func (a *SessiondApp) dataRoot() string {
 }
 
 // registerIMSendTool 注册 im_send（可测核心：吃窄接口，不绑完整装配）。
-func registerIMSendToolOn(runtime dotToolRegister, liveEvents dotEventSink, sessionID string, dot DotIdentity) {
+// dataRoot 非空时（v30 M2 尾巴，S06/S07 活体）：聊天会话回合里的 im_send 除了
+// 外联事件面（IM 驱动消费），还把消息**入房**——追加进群聊静默缓冲（宿主唯一
+// 写者语义不变：下一棒/下一回合开始时首步归并进正式分片），协商内容因此对
+// 其它驻群 Dot 可见；同时把结构化 @ 交给本回合的接力收集器（人设层消费）。
+func registerIMSendToolOn(runtime dotToolRegister, liveEvents dotEventSink, sessionID string, dot DotIdentity, dataRoot string) {
 	runtime.RegisterTool(
 		"im_send",
 		"把一条消息发给本 Dot 绑定的 IM 渠道（Telegram 等）。text 必填（除非只发 media_refs）；"+
@@ -196,6 +204,21 @@ func registerIMSendToolOn(runtime dotToolRegister, liveEvents dotEventSink, sess
 				ReplyTo:   strings.TrimSpace(input.ReplyTo),
 				Quote:     input.Quote,
 				Mentions:  append([]dto.MentionRef(nil), input.Mentions...),
+			}
+			// 入房（聊天会话回合）：渠道上下文在 ctx（host.deliver 边界注入）——
+			// 群聊/传唤会话里 Dot 的外发消息必须进共享上下文，否则协商内容只有
+			// 外部渠道看得见。入房失败不吞：显式失败优于"发了但房里没有"。
+			if room := dotRelayRoomFromContext(ctx); room != "" && strings.TrimSpace(dataRoot) != "" {
+				if err := chatstore.New().AppendPendingContext(dataRoot, room, chatstore.PendingContextEntry{
+					SenderName: dot.Name, Text: input.Text,
+				}); err != nil {
+					return "", fmt.Errorf("im_send 消息入房失败: %w", err)
+				}
+			}
+			// 接力收集器（v30 M2 尾巴）：本回合外发的结构化 @ 交给宿主人设层，
+			// 由它按序协商接力（S06/S07）；无收集器（非接力回合）= 丢弃，零影响。
+			if sink := dotRelaySinkFromContext(ctx); sink != nil && len(send.Mentions) > 0 {
+				sink(send.Mentions)
 			}
 			payload, err := json.Marshal(send)
 			if err != nil {
@@ -356,6 +379,7 @@ var dotStewardToolWhitelist = map[string]struct{}{
 	"im_send":                   {},
 	"media_parse":               {},
 	"dot_session_digest_lookup": {},
+	"dot_roster":                {},
 	"dot_chat_grep":             {},
 	"dot_chat_inspect":          {},
 	"dot_summon":                {},

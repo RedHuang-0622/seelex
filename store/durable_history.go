@@ -195,6 +195,14 @@ func eventsToMessages(events []Event) []types.Message {
 	return messages
 }
 
+// ProviderRoleForEvent 是 providerRoleForEvent 的导出面（v30 M2 尾巴）：
+// 共享会话的视角投影（backend/tool/dotchat 事件级投影，经宿主适配器消费）必须用
+// **同一份** role 映射，否则投影回合与普通回合对同一存储行给出两种 provider 角色
+// （判据漂移——AGENTS §8.3）。导出而不复制第二份映射。
+func ProviderRoleForEvent(event Event) string {
+	return providerRoleForEvent(event)
+}
+
 // providerRoleForEvent 把存储事实映射为 provider 可见 role（AT9）：
 // 只有真实用户输入是 user；任务/plan/goal/subagent 的 internal/context
 // 状态材料一律以 system 进入请求。存储行本身仍保留原 Role/Kind，供 UI、
@@ -219,6 +227,13 @@ func strPtrOrNil(value string) *string {
 		return nil
 	}
 	return &value
+}
+
+// ProviderContentForEvent 是 providerContentOrContent 的导出面（v30 M2 尾巴）：
+// 共享会话的视角投影必须取与框架 Load 同一份"已发出字节"，否则投影回合改写了
+// provider 前缀、缓存自该点起失效。导出而不复制第二份判据。
+func ProviderContentForEvent(event Event) string {
+	return providerContentOrContent(event)
 }
 
 // providerContentOrContent 返回事件在 provider wire 上的真实正文：

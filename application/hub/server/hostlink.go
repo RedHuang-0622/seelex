@@ -302,6 +302,15 @@ func handleTurnOn(ctx context.Context, s *Server, _ *connState, frame contracthu
 	if s.opts.ChatSessions != nil && s.opts.ChatContextBuffer != nil {
 		if chatSession, found, getErr := s.opts.ChatSessions.Get(ctx, sessionID); getErr == nil && found {
 			decision := apphub.ResolveChatTurn(chatSession, chatMentionsOf(params.Input.Dot))
+			// 有序 wake 列表随输入走（v30 M2 尾巴，S05/S06）：宿主按序串行切
+			// 人设，绝不重算判据（判据唯一在 apphub.ResolveChatTurn）。直聊不
+			// 带——宿主固定人设即 owner，投递形状与旧行为逐字相同。
+			if decision.Action == apphub.ChatTurnWake && chatSession.Kind != dto.DotChatKindDirect {
+				if params.Input.Dot == nil {
+					params.Input.Dot = &contracthub.DotTurnContext{}
+				}
+				params.Input.Dot.WakeDots = append([]string(nil), decision.WakeDots...)
+			}
 			if decision.Action == apphub.ChatTurnSilentLedger {
 				if appendErr := s.opts.ChatContextBuffer.Append(ctx, sessionID, apphub.PendingChatEntry{
 					SenderName:           chatSenderOf(params.Input.Dot),

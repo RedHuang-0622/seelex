@@ -114,6 +114,14 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// 有界截断，不写任何文件、不改任何共享状态（vision 解析走既有
 				// Attachments 通道，本工具不重复读图）。
 				"media_parse",
+				// Dot 管家的只读检索面（v30 M2 批次一/二 + M2 尾巴）：跨会话主观
+				// 摘要定位 / 分片 grep / 只读总结 / 公共职责名录。归 ro：全部只读
+				// （读 store/dot 索引与共享分片、读注册表），不写任何聚合；名录刻意
+				// 不含私有记忆与任务进度（§0.6"知己直读、知人必问"）。
+				"dot_session_digest_lookup",
+				"dot_chat_grep",
+				"dot_chat_inspect",
+				"dot_roster",
 				// skill_activate（2026-10-31 改档）：把当前插件的**一个技能**注入本会话的
 				// skill 层，等价于"按目录翻开一页说明"——读的是技能目录，改的只有本会话
 				// 的 ActiveSkills，不碰项目文件、不扩工具面、不改任何跨会话共享状态。
@@ -184,6 +192,10 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// 与 team_message（员工对话发送）同族；master 主体（root）默认
 				// allow，员工/子代理断位（不该替 Dot 发消息）。
 				"im_send",
+				// dot_summon（v30 M2 二批，S08）：Dot 传唤另一 Dot——经 hub 建/复用
+				// a2a 会话并投递开场白，是"对外发起新会话"的控制面（与 im_send
+				// 同族：master 默认 allow，员工/子代理断位）。
+				"dot_summon",
 			},
 		},
 		{
