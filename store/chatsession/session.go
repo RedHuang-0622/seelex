@@ -455,6 +455,11 @@ func foldRows(rows []LedgerRow) []Session {
 	byID := map[string]Session{}
 	order := make([]string, 0, len(rows))
 	for _, row := range rows {
+		if row.Kind == "delete" {
+			// 墓碑行：折叠表剔除该会话（历史引用仍可在账本追溯）。
+			delete(byID, row.Session.SessionID)
+			continue
+		}
 		id := row.Session.SessionID
 		if _, ok := byID[id]; !ok {
 			order = append(order, id)
@@ -463,7 +468,9 @@ func foldRows(rows []LedgerRow) []Session {
 	}
 	out := make([]Session, 0, len(order))
 	for _, id := range order {
-		out = append(out, byID[id])
+		if session, ok := byID[id]; ok {
+			out = append(out, session)
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out
@@ -535,4 +542,55 @@ func (s Session) clone() Session {
 	out := s
 	out.Members = append([]string(nil), s.Members...)
 	return out
+}
+
+// ListForDot 返回某 Dot 参与的全部会话（成员表包含即算；orphan 行不含成员，
+// 不在列——只读归档的会话不归属任何 Dot）。
+func (s *Store) ListForDot(dataRoot, dotID string) ([]Session, error) {
+	sessions, err := s.List(dataRoot)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Session, 0, len(sessions))
+	for _, session := range sessions {
+		if containsID(session.Members, dotID) {
+			out = append(out, session)
+		}
+	}
+	return out, nil
+}
+
+// Delete 删除一条聊天会话的索引行（账本落 kind=delete 墓碑；折叠表移除该行）。
+// 正文分片的物理清理归宿主侧会话删除链，本包只管元数据账本。
+func (s *Store) Delete(dataRoot, sessionID string) error {
+	path := FoldPath(dataRoot)
+	mu := s.lock(path)
+	mu.Lock()
+	defer mu.Unlock()
+
+	sessions, err := s.List(dataRoot)
+	if err != nil {
+		return err
+	}
+	index := -1
+	for i, item := range sessions {
+		if item.SessionID == strings.TrimSpace(sessionID) {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return fmt.Errorf("store/chatsession: 会话 %q 不存在", sessionID)
+	}
+	now := time.Now().UTC()
+	if err := s.append(dataRoot, LedgerRow{At: now.Format(time.RFC3339Nano), Kind: "delete",
+		Session: Session{SessionID: strings.TrimSpace(sessionID), Kind: sessions[index].Kind, UpdatedAt: now}}); err != nil {
+		return err
+	}
+	// 折叠表重建（delete 墓碑行在 foldRows 剔除）。
+	rows, err := decodeRows(LedgerPath(dataRoot))
+	if err != nil {
+		return err
+	}
+	return writeFold(path, foldRows(rows))
 }

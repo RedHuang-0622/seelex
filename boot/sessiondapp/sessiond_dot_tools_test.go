@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	toolmemory "github.com/RedHuang-0622/seelex/backend/tool/memory"
 	"strings"
 	"testing"
 
@@ -192,5 +193,43 @@ func TestDotReplyCarriesQuoteRefAndExplicitMentions(t *testing.T) {
 	}
 	if _, err := runtime.call(t, "im_send", `{"text":"x","mentions":[{"target_kind":"dot"}]}`); err == nil {
 		t.Fatal("dot 点名缺 target_id 应拒绝")
+	}
+}
+
+// stubSummonInvoker 记录 Invoke 入参（dot_summon 工具面断言）。
+type stubSummonInvoker struct{ calls [][3]string }
+
+func (s *stubSummonInvoker) Invoke(_ context.Context, caller, target, opening string) (string, error) {
+	s.calls = append(s.calls, [3]string{caller, target, opening})
+	return `{"session":{"session_id":"cs-a2a-x","kind":"dot_a2a"}}`, nil
+}
+
+// TestDotSummonToolInvokesUplink —— S08 工具面：传唤经上行通道（caller 来自
+// ctx 的 Dot 对话标记）；不能传唤自己；缺参显式拒绝。
+func TestDotSummonToolInvokesUplink(t *testing.T) {
+	runtime := newStubRuntime()
+	invoker := &stubSummonInvoker{}
+	registerDotSummonTool(runtime, invoker)
+
+	ctx := toolmemory.WithDotConversation(context.Background(), "dot-a")
+	raw, err := runtime.tools["dot_summon"](ctx, `{"target_dot_id":"dot-b","opening_line":"咨询接口契约"}`)
+	if err != nil {
+		t.Fatalf("dot_summon: %v", err)
+	}
+	if !strings.Contains(raw, "cs-a2a-x") {
+		t.Fatalf("回执应带 a2a 会话：%s", raw)
+	}
+	if len(invoker.calls) != 1 || invoker.calls[0] != [3]string{"dot-a", "dot-b", "咨询接口契约"} {
+		t.Fatalf("上行调用不符：%+v", invoker.calls)
+	}
+	if _, err := runtime.tools["dot_summon"](ctx, `{"target_dot_id":"dot-a","opening_line":"x"}`); err == nil {
+		t.Fatal("传唤自己应拒绝")
+	}
+	if _, err := runtime.tools["dot_summon"](ctx, `{"target_dot_id":"dot-b","opening_line":"  "}`); err == nil {
+		t.Fatal("空开场白应拒绝")
+	}
+	plain := context.Background()
+	if _, err := runtime.tools["dot_summon"](plain, `{"target_dot_id":"dot-b","opening_line":"x"}`); err == nil {
+		t.Fatal("无 Dot 对话标记的 ctx 应拒绝")
 	}
 }

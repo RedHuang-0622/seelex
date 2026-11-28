@@ -93,6 +93,35 @@ type toolRegistrar interface {
 	RegisterTool(name, description string, inputSchema map[string]interface{}, handler func(context.Context, string) (string, error))
 }
 
+// DotIDFromCtxForTools 是 Dot 身份解析的导出面（同包工具与 boot/sessiondapp 的
+// dot_summon 共用；缺失 = 判据失败，不猜）。
+func DotIDFromCtxForTools(ctx context.Context) (string, error) {
+	return dotIDFromCtx(ctx)
+}
+
+// authorizeSessions 是跨会话检索的**管辖权判据**（S03）：目标会话必须在当前
+// Dot 的所有权账本里（owner/coordinator/member 任一），否则结构性拒绝
+// not_in_jurisdiction——管家读不到自己没参与会话的任何一行。
+func authorizeSessions(deps Deps, dotID string, sessionIDs []string) error {
+	if deps.Ownership == nil {
+		return nil // 所有权存储未装配的装配面（测试桩）不做判据；生产装配必有
+	}
+	rows, err := deps.Ownership.ListOwnership(deps.DataRoot, dotID)
+	if err != nil {
+		return err
+	}
+	owned := map[string]struct{}{}
+	for _, row := range rows {
+		owned[row.SessionID] = struct{}{}
+	}
+	for _, id := range sessionIDs {
+		if _, ok := owned[strings.TrimSpace(id)]; !ok {
+			return fmt.Errorf("not_in_jurisdiction: dot %q 对会话 %q 没有所有权（跨会话检索只服务自己参与的会话）", dotID, id)
+		}
+	}
+	return nil
+}
+
 // dotIDFromCtx 解析当前管家的 Dot 身份（缺失 = 判据失败，不猜）。
 func dotIDFromCtx(ctx context.Context) (string, error) {
 	dotID := toolmemory.DotIDFromContext(ctx)
@@ -342,12 +371,16 @@ func registerGrepTool(runtime toolRegistrar, deps Deps) {
 			"required": []string{"session_ids", "pattern"},
 		},
 		func(ctx context.Context, argsJSON string) (string, error) {
-			if _, err := dotIDFromCtx(ctx); err != nil {
+			dotID, err := dotIDFromCtx(ctx)
+			if err != nil {
 				return "", err
 			}
 			var input grepInput
 			if err := json.Unmarshal([]byte(argsJSON), &input); err != nil {
 				return "", fmt.Errorf("dot_chat_grep 参数解析失败: %w", err)
+			}
+			if err := authorizeSessions(deps, dotID, input.SessionIDs); err != nil {
+				return "", err
 			}
 			hits, err := grepSessions(deps, input)
 			if err != nil {
@@ -425,12 +458,16 @@ func registerInspectTool(runtime toolRegistrar, deps Deps) {
 			"required": []string{"session_id", "question"},
 		},
 		func(ctx context.Context, argsJSON string) (string, error) {
-			if _, err := dotIDFromCtx(ctx); err != nil {
+			dotID, err := dotIDFromCtx(ctx)
+			if err != nil {
 				return "", err
 			}
 			var input inspectInput
 			if err := json.Unmarshal([]byte(argsJSON), &input); err != nil {
 				return "", fmt.Errorf("dot_chat_inspect 参数解析失败: %w", err)
+			}
+			if err := authorizeSessions(deps, dotID, []string{input.SessionID}); err != nil {
+				return "", err
 			}
 			result, err := inspectSession(ctx, deps, input)
 			if err != nil {

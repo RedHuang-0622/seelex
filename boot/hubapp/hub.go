@@ -396,6 +396,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		// 装配；数据根拿不到时不装配（turn.on 退回 v29 普通投递语义）。
 		ChatSessions:            chatPort,
 		ChatContextBuffer:       chatPort,
+		ChatSessionsManager:     chatPort,
 		ManageFrontendLifecycle: true,
 		FrontendKiller:          killFrontendProcess,
 		// 读面的窗口口径从这里进服务端：入口（infra/hub）把它从 kernel/limit 的

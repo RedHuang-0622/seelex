@@ -99,3 +99,32 @@ type PendingChatEntry struct {
 	QuoteSourceMessageID string
 	QuoteExcerpt         string
 }
+
+// ChatSessionManager 是聊天会话写面的板侧窄端口（v30 D4/S03/S08）：创建/邀请/
+// 离开/删除/传唤。管辖权判据（owner 可删、member 禁删、非成员不可入）在端口
+// 实现（boot/hubapp），本层只做协议翻译——与 DotRegistry 同一分工。
+// nil = 未装配：dot.chat.* 显式回 CAPABILITY_MISSING。
+type ChatSessionManager interface {
+	List(ctx context.Context, dotID string) ([]dto.ChatSessionView, error)
+	Create(ctx context.Context, input ChatCreateInput) (dto.ChatSessionView, error)
+	Invite(ctx context.Context, sessionID, actorDotID, dotID, role string) (dto.ChatSessionView, error)
+	Leave(ctx context.Context, sessionID, dotID string) (dto.ChatSessionView, error)
+	Summon(ctx context.Context, callerDotID, targetDotID, openingLine string) (dto.ChatSessionView, error)
+	Delete(ctx context.Context, sessionID, actorDotID string) error
+}
+
+// ChatCreateInput 是 dot.chat.create 的入参（形状与 contract/hub.DotChatCreateParams
+// 同词表；application 层不 import 契约 handler 形状——翻译归 server 层）。
+type ChatCreateInput struct {
+	Kind             string
+	Title            string
+	OwnerDotID       string
+	CoordinatorDotID string
+	Members          []string
+}
+
+// 聊天管辖权结构性拒绝码（与 store/dot 的拒绝码同词表的字面量；S03）。
+const (
+	ChatRefusalNotInJurisdiction = "not_in_jurisdiction"
+	ChatRefusalGuestCannotDelete = "guest_cannot_delete"
+)

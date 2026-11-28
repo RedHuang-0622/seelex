@@ -95,6 +95,13 @@ func (a *SessiondApp) registerDotTools(assembly *SessionAssembly) {
 			Summarizer:  quickChatSummarizer(assembly.Runtime),
 		})
 	}
+	// v30 S08：dot_summon 传唤（管家上行通道懒拨号；Opts 里的 pipe/state 已知）。
+	registerDotSummonTool(assembly.Runtime, &stewardSummonUplink{
+		dotID:     dot.ID,
+		pipePath:  a.opts.PipePath,
+		stateDir:  a.opts.StateDir,
+		sessionID: sessionID,
+	})
 }
 
 // quickChatSummarizer 把 Runtime.QuickChat 折成 dotchat.Summarizer（服务端只读
@@ -351,6 +358,7 @@ var dotStewardToolWhitelist = map[string]struct{}{
 	"dot_session_digest_lookup": {},
 	"dot_chat_grep":             {},
 	"dot_chat_inspect":          {},
+	"dot_summon":                {},
 	"memory_write":              {},
 	"memory_read":               {},
 	"memory_search":             {},

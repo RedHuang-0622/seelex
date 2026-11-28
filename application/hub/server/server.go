@@ -123,6 +123,9 @@ type Options struct {
 	// ChatContextBuffer 是群聊静默记账的旁路缓冲（v30 D4；boot/hubapp 装配）。
 	// nil = 未装配：群聊未 @ 的回合退回普通投递。
 	ChatContextBuffer apphub.ChatContextBuffer
+	// ChatSessionsManager 是聊天会话写面（v30 D4/S03/S08；boot/hubapp 装配）。
+	// nil = 未装配：dot.chat.* 显式回 CAPABILITY_MISSING。
+	ChatSessionsManager apphub.ChatSessionManager
 	// ManageFrontendLifecycle enables hub-owned frontend close/kill and the
 	// sessiond -> frontend -> hub global shutdown order.
 	ManageFrontendLifecycle bool

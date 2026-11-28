@@ -191,3 +191,64 @@ func newInspectCall(t *testing.T, deps Deps) func(context.Context, string) (stri
 	RegisterTools(reg, deps)
 	return reg.call(t, "dot_chat_inspect", "")
 }
+
+// TestProjectForDotSharedTranscriptView —— S02 判定核：唯一分片按唤醒 Dot 的
+// 视角重映射——自己历史保持 assistant，其它 Dot 折叠工具行映射 user [发言人]；
+// 磁盘零分裂（投影是函数，不是第二份存储）。
+func TestProjectForDotSharedTranscriptView(t *testing.T) {
+	rows := []TranscriptRow{
+		{Seq: 1, Role: "user", Sender: "Alice", Text: "大家先把登录页超时改成 30 分钟"},
+		{Seq: 2, Role: "assistant", Sender: "dot-a", Text: "我先看看现状"},
+		{Seq: 3, Role: "tool", Sender: "dot-a", Text: "tool 结果（必须折叠）"},
+		{Seq: 4, Role: "assistant", Sender: "dot-a", Text: "结论：改 30 分钟"},
+		{Seq: 5, Role: "assistant", Sender: "dot-b", Text: "我这边网关同步改"},
+		{Seq: 6, Role: "assistant", Sender: "", Text: "无标注行按别人处理"},
+	}
+	view := ProjectForDot(rows, "dot-a")
+	if len(view) != 5 {
+		t.Fatalf("工具行必须折叠：%d 行", len(view))
+	}
+	if view[1].Role != "assistant" || view[2].Role != "assistant" {
+		t.Fatalf("自己的历史必须保持 assistant：%+v", view)
+	}
+	if view[3].Role != "user" || !strings.Contains(view[3].Text, "[发言人: dot-b]") {
+		t.Fatalf("其它 Dot 必须映射为 user + 发言标注：%+v", view[3])
+	}
+	if strings.Contains(view[2].Text, "tool 结果") {
+		t.Fatal("工具行必须折叠（别人的工具调用不进视角）")
+	}
+	// 幂等：投影两次结果一致（不是第二份存储）。
+	again := ProjectForDot(view, "dot-a")
+	for i := range again {
+		if again[i].Text != view[i].Text || again[i].Role != view[i].Role {
+			t.Fatalf("投影不幂等：%d", i)
+		}
+	}
+}
+
+// TestGrepJurisdictionRejectsNonMember —— S03：管家 grep/inspect 结构性拒绝
+// 自己没有所有权行的会话（Outsider 读/grep 返 not_in_jurisdiction）。
+func TestGrepJurisdictionRejectsNonMember(t *testing.T) {
+	dataRoot := t.TempDir()
+	ownership := storedot.New()
+	if err := ownership.AppendOwnership(dataRoot, storedot.Ownership{
+		DotID: "dot-me", SessionID: "cs-mine", Role: storedot.RoleOwner, Recorded: true,
+	}); err != nil {
+		t.Fatalf("登记所有权: %v", err)
+	}
+	deps := Deps{
+		Ownership: ownership, DataRoot: dataRoot,
+		Transcripts: stubTranscripts{"cs-mine": {{Seq: 1, Role: "user", Text: "x"}},
+			"cs-foreign": {{Seq: 1, Role: "user", Text: "别人的会话"}}},
+	}
+	grep := newGrepCall(t, deps)
+	ctx := toolmemory.WithDotConversation(context.Background(), "dot-me")
+	if _, err := grep(ctx, `{"session_ids":["cs-foreign"],"pattern":"x"}`); err == nil {
+		t.Fatal("非成员会话的 grep 必须结构性拒绝")
+	} else if !strings.Contains(err.Error(), "not_in_jurisdiction") {
+		t.Fatalf("拒绝码必须是 not_in_jurisdiction：%v", err)
+	}
+	if _, err := grep(ctx, `{"session_ids":["cs-mine"],"pattern":"x"}`); err != nil {
+		t.Fatalf("自己参与会话的 grep 应放行: %v", err)
+	}
+}
