@@ -236,6 +236,16 @@ type HostAppendResult struct {
 type DotTurnContext struct {
 	// DotID 是这条消息路由到的 Dot（im 驱动按 channel 反查后写上）。
 	DotID string `json:"dot_id,omitempty"`
+	// SenderName 是发送者展示名（v30 D4：群聊静默入账与消息头渲染用；防裸 id）。
+	SenderName string `json:"sender_name,omitempty"`
+	// ChatSessionID 是这条消息所属聊天会话（v30 D4）：群聊仲裁与静默记账的
+	// 路由键；空 = 非 ChatSession（v26 语义不变）。
+	ChatSessionID string `json:"chat_session_id,omitempty"`
+	// Mentions 是显式 @ 点名（v30 D4）：群聊唤醒判据的唯一结构化来源——
+	// 未 @ 不揽活铁律；target_kind=dot 时 TargetID 是 DotID，all 展开为成员表。
+	Mentions []dto.MentionRef `json:"mentions,omitempty"`
+	// Quote 是本消息的引用锚（v30 D5 入站面；与 DotSendEvent.Quote 对称）。
+	Quote *dto.QuoteRef `json:"quote,omitempty"`
 	// Channel 是消息来自的渠道（展示与回复路由索引；唯一键仍是 DotID）。
 	Channel *dto.DotChannel `json:"channel,omitempty"`
 	// ReplyTo 是平台侧消息 id（回复锚点；master 经 dot.send 回传时原样带回）。
@@ -322,6 +332,10 @@ type TurnOnResult struct {
 	Accepted bool   `json:"accepted"`
 	TurnID   string `json:"turn_id"`
 	Seq      uint64 `json:"seq"`
+	// Mode 是受理模式（v30 D4）：空 = 正常唤醒跑回合；"silent_ledger" = 群聊
+	// 未 @ 任何 Dot 的静默记账——消息只落共享上下文缓冲（pending_context），
+	// 零唤醒、零 LLM，下次唤醒时由宿主首步归并。驱动据此把回合渲染成"已入账"。
+	Mode string `json:"mode,omitempty"`
 }
 
 // TurnOffParams 是驱动 `turn.off` 的参数（mode 缺省 interrupt）。

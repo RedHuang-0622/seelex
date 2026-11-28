@@ -117,6 +117,12 @@ type Options struct {
 	// DotPointers 是 Dot 任务会话指针与管辖权的板侧窄端口（v29；boot/hubapp 装配）。
 	// nil = 未装配：dot.session.* 与 dot.share/revoke 显式回 CAPABILITY_MISSING。
 	DotPointers apphub.DotSessionPointers
+	// ChatSessions 是聊天会话索引的只读窄端口（v30 D4；boot/hubapp 用
+	// store/chatsession 装配）。nil = 未装配：turn.on 不做聊天仲裁（v29 语义）。
+	ChatSessions apphub.ChatSessionLookup
+	// ChatContextBuffer 是群聊静默记账的旁路缓冲（v30 D4；boot/hubapp 装配）。
+	// nil = 未装配：群聊未 @ 的回合退回普通投递。
+	ChatContextBuffer apphub.ChatContextBuffer
 	// ManageFrontendLifecycle enables hub-owned frontend close/kill and the
 	// sessiond -> frontend -> hub global shutdown order.
 	ManageFrontendLifecycle bool

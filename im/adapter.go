@@ -18,6 +18,8 @@ package im
 import (
 	"context"
 	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // Adapter 是一个 IM 平台的**最小面**（plan §5.1：ChannelAdapter，首发一个平台，
@@ -54,6 +56,11 @@ type Incoming struct {
 	SenderName string
 	// Text 是正文（M1 只投递文本；媒体在 M3 经 media.attach 落盘后以引用进 turn）。
 	Text string
+	// Quote 是被回复消息的引用锚（v30 D5 防腐契约：平台 reply 语义 → 结构化
+	// QuoteRef；外部平台适配器按各自 API 解析，GUI 原生面直接带）。
+	Quote *dto.QuoteRef
+	// Mentions 是显式 @ 点名（v30 D5）：群聊唤醒判据的唯一结构化来源。
+	Mentions []dto.MentionRef
 }
 
 // Outgoing 是一条出站消息（驱动 → 平台）。
@@ -62,6 +69,11 @@ type Outgoing struct {
 	Text   string
 	// ReplyTo 是回复锚点（平台消息 id；空 = 新开一条）。
 	ReplyTo string
+	// Quote 是结构化引用回复（v30 D5）：平台 adapter 据此渲染引用块/调用平台
+	// reply API；nil = 无引用。
+	Quote *dto.QuoteRef
+	// Mentions 是显式 @ 点名（v30 D5）：平台 adapter 据此生成平台 @ 格式。
+	Mentions []dto.MentionRef
 }
 
 // incomingTimeout 是单条入站处理的兜底预算（驱动不因一个坏消息卡死主循环）。

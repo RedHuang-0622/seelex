@@ -9,6 +9,7 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -295,6 +296,31 @@ func handleTurnOn(ctx context.Context, s *Server, _ *connState, frame contracthu
 	if result, ok := s.lookupTurn(key, params.ClientMsgID != ""); ok {
 		return &result, nil
 	}
+	// v30 D4：群聊静默记账（S04）——聊天会话的回合先过仲裁。群聊未 @ 任何 Dot
+	// 的消息只入账共享上下文缓冲（pending_context）：零唤醒、零 LLM、宿主下次
+	// 唤醒时首步归并。未装配聊天面时退回普通投递（不静默丢消息）。
+	if s.opts.ChatSessions != nil && s.opts.ChatContextBuffer != nil {
+		if chatSession, found, getErr := s.opts.ChatSessions.Get(ctx, sessionID); getErr == nil && found {
+			decision := apphub.ResolveChatTurn(chatSession, chatMentionsOf(params.Input.Dot))
+			if decision.Action == apphub.ChatTurnSilentLedger {
+				if appendErr := s.opts.ChatContextBuffer.Append(ctx, sessionID, apphub.PendingChatEntry{
+					SenderName:           chatSenderOf(params.Input.Dot),
+					Text:                 params.Input.Text,
+					QuoteSourceSessionID: quoteSessionOf(params.Input.Dot),
+					QuoteSourceMessageID: quoteMessageOf(params.Input.Dot),
+					QuoteExcerpt:         quoteExcerptOf(params.Input.Dot),
+				}); appendErr != nil {
+					return nil, protocolError(LocalCodeBadFrame, "群聊静默记账失败: "+appendErr.Error(),
+						"缓冲写入失败时宁可显式拒绝，不静默丢消息")
+				}
+				s.noteActivity(ctx, sessionID)
+				result := s.rememberTurn(key, params.ClientMsgID != "", contracthub.TurnOnResult{
+					Accepted: true, Seq: s.commandSeq, Mode: "silent_ledger",
+				})
+				return &result, nil
+			}
+		}
+	}
 	// 没有活宿主 = 这个会话被淘汰过（或者从没起过）：先唤醒（拉起新宿主、等它
 	// host.register 拿到 epoch+1），再谈投递。唤醒失败就显式拒绝——"受理了但
 	// 没人跑"比拒绝更坏（驱动会一直等一个不会来的 turn.started）。
@@ -316,6 +342,42 @@ func handleTurnOn(ctx context.Context, s *Server, _ *connState, frame contracthu
 		Accepted: true, TurnID: turnID, Seq: s.commandSeq,
 	})
 	return &result, nil
+}
+
+// chatMentionsOf / chatSenderOf / quote*Of 是静默入账仲裁的形状搬运（nil 安全）。
+func chatMentionsOf(dot *contracthub.DotTurnContext) []dto.MentionRef {
+	if dot == nil {
+		return nil
+	}
+	return dot.Mentions
+}
+
+func chatSenderOf(dot *contracthub.DotTurnContext) string {
+	if dot == nil {
+		return ""
+	}
+	return strings.TrimSpace(dot.SenderName)
+}
+
+func quoteSessionOf(dot *contracthub.DotTurnContext) string {
+	if dot == nil || dot.Quote == nil {
+		return ""
+	}
+	return dot.Quote.SourceSessionID
+}
+
+func quoteMessageOf(dot *contracthub.DotTurnContext) string {
+	if dot == nil || dot.Quote == nil {
+		return ""
+	}
+	return dot.Quote.SourceMessageID
+}
+
+func quoteExcerptOf(dot *contracthub.DotTurnContext) string {
+	if dot == nil || dot.Quote == nil {
+		return ""
+	}
+	return dot.Quote.Excerpt
 }
 
 // handleTurnOff 是驱动 `turn.off`（§4.2）：翻译成 host.interrupt。

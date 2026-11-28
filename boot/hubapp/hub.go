@@ -345,7 +345,13 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	if dots == nil && strings.TrimSpace(opts.StorePath) != "" {
 		dots = newHubDotRegistry(filepath.Dir(opts.StorePath), 0)
 	}
+	// v30 D4：聊天面与 Dot 指针共用数据根（各自独立装配，互不依赖）。
+	var chatPort *hubChatPort
 	dotPointers := opts.DotPointers
+	if strings.TrimSpace(opts.StorePath) != "" {
+		dataRoot := filepath.Dir(opts.StorePath)
+		chatPort = newHubChatPort(dataRoot)
+	}
 	if dotPointers == nil && strings.TrimSpace(opts.StorePath) != "" {
 		dataRoot := filepath.Dir(opts.StorePath)
 		dotPointers = newHubDotSessionPointers(dataRoot)
@@ -371,21 +377,25 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		}
 	}
 	serving, err := hubsrv.New(hubsrv.Options{
-		Hub:                     hubUPID,
-		Index:                   index,
-		WorkspaceBinder:         workspaceBinder,
-		Leases:                  leases,
-		Push:                    push,
-		Settings:                settingsOwner,
-		EventHistory:            eventHistory,
-		Limits:                  opts.Limits,
-		Launcher:                opts.Launcher,
-		Reads:                   reads,
-		EditFork:                editFork,
-		SubsessionReclaimer:     subsessionReclaimer,
-		SessionDataDeleter:      sessionDataDeleter,
-		Dots:                    dots,
-		DotPointers:             dotPointers,
+		Hub:                 hubUPID,
+		Index:               index,
+		WorkspaceBinder:     workspaceBinder,
+		Leases:              leases,
+		Push:                push,
+		Settings:            settingsOwner,
+		EventHistory:        eventHistory,
+		Limits:              opts.Limits,
+		Launcher:            opts.Launcher,
+		Reads:               reads,
+		EditFork:            editFork,
+		SubsessionReclaimer: subsessionReclaimer,
+		SessionDataDeleter:  sessionDataDeleter,
+		Dots:                dots,
+		DotPointers:         dotPointers,
+		// v30 D4：聊天会话面（仲裁只读索引 + 群聊静默记账缓冲）。同一份数据根
+		// 装配；数据根拿不到时不装配（turn.on 退回 v29 普通投递语义）。
+		ChatSessions:            chatPort,
+		ChatContextBuffer:       chatPort,
 		ManageFrontendLifecycle: true,
 		FrontendKiller:          killFrontendProcess,
 		// 读面的窗口口径从这里进服务端：入口（infra/hub）把它从 kernel/limit 的

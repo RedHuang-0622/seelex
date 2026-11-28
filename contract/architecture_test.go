@@ -20,6 +20,7 @@ const modulePath = "github.com/RedHuang-0622/seelex/"
 // New edges require an explicit reason here; the migration must remove edges,
 // not exchange them for another unrestricted dependency.
 var backendEdgeBudget = map[string]string{
+	"backend/tool/dotchat -> backend/tool/memory":                                           "v30 D6 三阶检索消费 Dot 对话标记（DotIDFromContext 唯一来源在 tool/memory；判据不复制第二份）",
 	"backend/engine/assemble -> backend/engine/account":                                     "装配根能力接线",
 	"backend/engine/assemble -> backend/engine/context/seelectx":                            "装配根能力接线",
 	"backend/engine/assemble -> backend/engine/context/seelectx/compactor":                  "装配根能力接线",

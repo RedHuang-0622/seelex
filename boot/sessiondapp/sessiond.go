@@ -282,6 +282,11 @@ func (a *SessiondApp) Serve() error {
 		if a.opts.Role == SessiondRoleDotSession {
 			a.applyDotStewardToolWhitelist(assembly)
 		}
+		// v30 D4：群聊静默期归并层——Hub 写入 pending_context 的消息在本回合
+		// 开始时首步归并进输入（随回合一起落正式分片）。仅 Dot 装配。
+		if dataRoot != "" {
+			turn = &pendingMergeTurnRunner{Inner: turn, DataRoot: dataRoot}
+		}
 	}
 	// 身份轴（wi-m2-progress-producer）：subsession 的每个回合都要能被板上看到
 	// "这一步在干什么"。标记打在**执行器最外层**，覆盖 teammate 与裸装配两种

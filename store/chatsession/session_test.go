@@ -161,3 +161,45 @@ func TestInviteJurisdictionAndDuplicates(t *testing.T) {
 		t.Fatal("重复 invite 应显式拒绝")
 	}
 }
+
+// TestPendingContextAppendDrainIdempotent —— D4/S04 的缓冲判据：Hub 入账 →
+// 宿主首步 Drain（幂等清空）→ 崩溃残尾随截断丢弃。
+func TestPendingContextAppendDrainIdempotent(t *testing.T) {
+	dataRoot := t.TempDir()
+	store := New()
+	_ = store
+	if err := AppendPendingEntry(dataRoot, "cs-1", PendingContextEntry{SenderName: "Alice", Text: "大家先把登录页超时改成 30 分钟"}); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if err := AppendPendingEntry(dataRoot, "cs-1", PendingContextEntry{SenderName: "Bob", Text: "收到，我先改前端"}); err != nil {
+		t.Fatalf("append 2: %v", err)
+	}
+	rows := drainForTest(t, dataRoot, "cs-1")
+	if len(rows) != 2 || rows[0].SenderName != "Alice" {
+		t.Fatalf("Drain 读回不符：%+v", rows)
+	}
+	if again := drainForTest(t, dataRoot, "cs-1"); len(again) != 0 {
+		t.Fatalf("Drain 必须幂等清空：%+v", again)
+	}
+	// 空正文 / 空 session 显式拒绝。
+	if err := AppendPendingEntry(dataRoot, "cs-1", PendingContextEntry{Text: "  "}); err == nil {
+		t.Fatal("空正文应拒绝")
+	}
+	if err := AppendPendingEntry(dataRoot, "", PendingContextEntry{Text: "x"}); err == nil {
+		t.Fatal("空 session_id 应拒绝")
+	}
+}
+
+func drainForTest(t *testing.T, dataRoot, sessionID string) []PendingContextEntry {
+	t.Helper()
+	store := New()
+	rows, err := store.DrainPendingContext(dataRoot, sessionID)
+	if err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	return rows
+}
+
+func AppendPendingEntry(dataRoot, sessionID string, entry PendingContextEntry) error {
+	return New().AppendPendingContext(dataRoot, sessionID, entry)
+}

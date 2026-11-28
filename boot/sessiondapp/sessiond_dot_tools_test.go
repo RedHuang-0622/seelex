@@ -153,3 +153,44 @@ func TestRegisterDotToolsSkipsNonMaster(t *testing.T) {
 	app.wiring = TeammateWiring{}
 	app.registerDotTools(nil)
 }
+
+// TestDotReplyCarriesQuoteRefAndExplicitMentions —— D5（v30）：im_send 的引用
+// 回复与显式 @ 是一等公民——结构完整保留到 dot.send 载荷（im 驱动 / GUI 无损
+// 透传），坏锚点显式拒绝。
+func TestDotReplyCarriesQuoteRefAndExplicitMentions(t *testing.T) {
+	runtime := newStubRuntime()
+	sink := &stubSink{}
+	registerIMSendToolOn(runtime, sink, "s-group", DotIdentity{ID: "dot-1", Name: "atlas"})
+
+	result, err := runtime.call(t, "im_send", `{"text":"已引用私聊鉴权结论","reply_to":"m-9",`+
+		`"quote":{"source_session_id":"cs-dm","source_message_id":"m088","sender_name":"Alice","excerpt":"登录超时 30 分钟"},`+
+		`"mentions":[{"target_kind":"human","display_name":"Alice"},{"target_kind":"dot","target_id":"dot-2","display_name":"平台域管家"}]}`)
+	if err != nil {
+		t.Fatalf("im_send: %v", err)
+	}
+	if !strings.Contains(result, `"sent"`) {
+		t.Fatalf("回执不符：%s", result)
+	}
+	if len(sink.events) != 1 {
+		t.Fatalf("发布事件数 = %d", len(sink.events))
+	}
+	var send protocol.DotSendEvent
+	if err := json.Unmarshal(sink.events[0].Payload, &send); err != nil {
+		t.Fatalf("载荷解析: %v", err)
+	}
+	if send.Quote == nil || send.Quote.SourceSessionID != "cs-dm" || send.Quote.SourceMessageID != "m088" {
+		t.Fatalf("QuoteRef 未保留：%+v", send.Quote)
+	}
+	if len(send.Mentions) != 2 || send.Mentions[1].TargetKind != dto.MentionTargetDot ||
+		send.Mentions[1].TargetID != "dot-2" {
+		t.Fatalf("Mentions 未保留：%+v", send.Mentions)
+	}
+
+	// 坏锚点显式拒绝（宁可报错，不静默降级成普通消息）。
+	if _, err := runtime.call(t, "im_send", `{"text":"x","quote":{"source_session_id":"cs-dm"}}`); err == nil {
+		t.Fatal("缺 source_message_id 的 quote 应拒绝")
+	}
+	if _, err := runtime.call(t, "im_send", `{"text":"x","mentions":[{"target_kind":"dot"}]}`); err == nil {
+		t.Fatal("dot 点名缺 target_id 应拒绝")
+	}
+}

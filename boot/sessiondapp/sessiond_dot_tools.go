@@ -5,11 +5,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"github.com/RedHuang-0622/Seele/seelectx"
+	"github.com/RedHuang-0622/Seele/types"
+	"github.com/RedHuang-0622/seelex/backend/tool/dotchat"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
+	storedot "github.com/RedHuang-0622/seelex/store/dot"
 )
 
 // sessiond_dot_tools.go —— Dot master 的**专属工具面**（v26，plan.md §3.2/§3.5；
@@ -34,6 +39,11 @@ type imSendInput struct {
 	ReplyTo string `json:"reply_to,omitempty"`
 	// MediaRefs 是随消息发送的媒体 ref（media.read 可解析；im 驱动取回上传平台）。
 	MediaRefs []string `json:"media_refs,omitempty"`
+	// Quote 是结构化引用回复（v30 D5）：指向另一条聊天消息（支持跨窗口），
+	// 消费端渲染引用块并定位原文。nil = 不带引用。
+	Quote *dto.QuoteRef `json:"quote,omitempty"`
+	// Mentions 是显式 @ 点名（v30 D5）：对特定成员/Dot 说话的结构化形式。
+	Mentions []dto.MentionRef `json:"mentions,omitempty"`
 }
 
 // mediaParseInput 是 media_parse 的入参形状。
@@ -75,6 +85,57 @@ func (a *SessiondApp) registerDotTools(assembly *SessionAssembly) {
 	sessionID := strings.TrimSpace(a.opts.SessionID)
 	registerIMSendToolOn(assembly.Runtime, assembly.LiveEvents, sessionID, dot)
 	registerMediaParseToolOn(assembly.Runtime, assembly.Runtime.ComposerMedia(), sessionID)
+	// v30 D6：跨会话三阶检索（摘要定位 → 分片 grep → 服务端只读总结）。
+	// 分片读面走根 store 的既有读路径（application.go 的适配落点）。
+	if assembly.Store != nil && assembly.Store.Router != nil {
+		dotchat.RegisterTools(assembly.Runtime, dotchat.Deps{
+			Ownership:   storedot.New(),
+			DataRoot:    a.dataRoot(),
+			Transcripts: newRouterDotChatTranscriptReader(assembly.Store.Router),
+			Summarizer:  quickChatSummarizer(assembly.Runtime),
+		})
+	}
+}
+
+// quickChatSummarizer 把 Runtime.QuickChat 折成 dotchat.Summarizer（服务端只读
+// 总结面；原文不回灌管家上下文）。
+func quickChatSummarizer(runtime quickChatSource) dotchat.Summarizer {
+	return dotChatSummarizerFunc(func(ctx context.Context, question, transcript string) (string, error) {
+		qc, err := runtime.QuickChat()
+		if err != nil {
+			return "", fmt.Errorf("dotchat: quickchat unavailable: %w", err)
+		}
+		system := "你是 Dot 管家的只读会话总结员：根据给定聊天记录与问题，回答 3-8 行结论；" +
+			"只给结论、口径、悬而未决的问题，不写客套话。原文不会回灌提问方。"
+		user := "问题：" + question + "\n聊天记录：\n" + transcript
+		msg, err := qc.Complete(ctx, seelectx.QuickChatRequest{
+			Messages: []types.Message{
+				{Role: "system", Content: &system},
+				{Role: "user", Content: &user},
+			},
+		})
+		if err != nil {
+			return "", err
+		}
+		return msg.Text(), nil
+	})
+}
+
+// quickChatSource 是"能拿 QuickChat"的最小面（*assemble.Runtime 结构性满足）。
+type quickChatSource interface {
+	QuickChat() (seelectx.QuickChat, error)
+}
+
+// dotChatSummarizerFunc 是 Summarizer 的函数适配。
+type dotChatSummarizerFunc func(ctx context.Context, question, transcript string) (string, error)
+
+func (f dotChatSummarizerFunc) SummarizeChat(ctx context.Context, question, transcript string) (string, error) {
+	return f(ctx, question, transcript)
+}
+
+// dataRoot 返回本进程的数据根（dots/<id>/ 的定位；StorePath 的父目录）。
+func (a *SessiondApp) dataRoot() string {
+	return filepath.Dir(a.opts.StorePath)
 }
 
 // registerIMSendTool 注册 im_send（可测核心：吃窄接口，不绑完整装配）。
@@ -90,6 +151,8 @@ func registerIMSendToolOn(runtime dotToolRegister, liveEvents dotEventSink, sess
 				"text":       map[string]interface{}{"type": "string", "description": "消息正文"},
 				"reply_to":   map[string]interface{}{"type": "string", "description": "回复锚点（平台消息 id，可选）"},
 				"media_refs": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "随发的媒体 ref（可选）"},
+				"quote":      map[string]interface{}{"type": "object", "description": "结构化引用回复（source_session_id + source_message_id 必填；专门回复某条历史消息时用）"},
+				"mentions":   map[string]interface{}{"type": "array", "description": "显式 @ 点名（target_kind=dot|human|all；专门对某人/Dot 说话时用）"},
 			},
 			"required": []string{"text"},
 		},
@@ -106,12 +169,26 @@ func registerIMSendToolOn(runtime dotToolRegister, liveEvents dotEventSink, sess
 				return "", fmt.Errorf("im_send 正文超长（%d > %d runes；IM 平台按段发是驱动侧策略，这里不截断——请分段发送）",
 					len([]rune(input.Text)), maxIMSendTextRunes)
 			}
+			// v30 D5：引用与 @ 是一等公民——形状校验在此显式拒绝（坏锚点宁可
+			// 报错，不静默降级成普通消息让接收方丢失定位）。
+			if input.Quote != nil {
+				if err := input.Quote.Validate(); err != nil {
+					return "", fmt.Errorf("im_send quote 非法: %w", err)
+				}
+			}
+			for _, mention := range input.Mentions {
+				if err := mention.Validate(); err != nil {
+					return "", fmt.Errorf("im_send mentions 非法: %w", err)
+				}
+			}
 			send := protocol.DotSendEvent{
 				DotID:     dot.ID,
 				DotName:   dot.Name,
 				Text:      input.Text,
 				MediaRefs: append([]string(nil), input.MediaRefs...),
 				ReplyTo:   strings.TrimSpace(input.ReplyTo),
+				Quote:     input.Quote,
+				Mentions:  append([]dto.MentionRef(nil), input.Mentions...),
 			}
 			payload, err := json.Marshal(send)
 			if err != nil {
@@ -269,19 +346,22 @@ func composeDotStewardPrompt(base string, dot DotIdentity) string {
 // 禁运清单（S15：100% 不含）：read_file / write_file / edit_file / bash 族 /
 // glob / grep_search / computer_* / fork_subagents / 工程运维面。
 var dotStewardToolWhitelist = map[string]struct{}{
-	"im_send":              {},
-	"media_parse":          {},
-	"memory_write":         {},
-	"memory_read":          {},
-	"memory_search":        {},
-	"memory_delete":        {},
-	"get_time":             {},
-	"read_tool_result":     {},
-	"read_plan":            {},
-	"read_compressed_turn": {},
-	"search_history":       {},
-	"compact_context":      {},
-	"ask_approve":          {},
+	"im_send":                   {},
+	"media_parse":               {},
+	"dot_session_digest_lookup": {},
+	"dot_chat_grep":             {},
+	"dot_chat_inspect":          {},
+	"memory_write":              {},
+	"memory_read":               {},
+	"memory_search":             {},
+	"memory_delete":             {},
+	"get_time":                  {},
+	"read_tool_result":          {},
+	"read_plan":                 {},
+	"read_compressed_turn":      {},
+	"search_history":            {},
+	"compact_context":           {},
+	"ask_approve":               {},
 }
 
 // DotStewardToolWhitelist 返回 Dot 纯管家工具白名单（读面；测试与门禁用）。

@@ -417,7 +417,8 @@ func (d *Driver) handleDotSend(ctx context.Context, send protocol.DotSendEvent) 
 	if text == "" && len(send.MediaRefs) == 0 {
 		return
 	}
-	outgoing := Outgoing{ChatID: chatID, Text: text, ReplyTo: send.ReplyTo}
+	outgoing := Outgoing{ChatID: chatID, Text: text, ReplyTo: send.ReplyTo,
+		Quote: send.Quote, Mentions: send.Mentions}
 	// M3：MediaRefs 经 media.read 取回后由 adapter 上传；M1 只投文本。
 	if err := d.adapter.Send(ctx, outgoing); err != nil {
 		log.Printf("[im/%s] dot.send 发送失败（dot=%s chat=%s）: %v", d.adapter.Platform(), send.DotID, chatID, err)

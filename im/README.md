@@ -110,3 +110,7 @@ make build-im                              # 产 dist/seelex-im.exe
 
 真机联调（需要 bot token）：`make build-im` → hub 起板 →
 `dist/seelex-im.exe -topology=split -frontend im -im-config config/im.yaml`。
+
+> v30 D5：`Incoming/Outgoing` 补 `Quote *dto.QuoteRef` 与 `Mentions []dto.MentionRef`
+> （引用回复与显式 @ 的防腐契约）：平台 adapter 按各自 API 解析/渲染；外部新平台
+> （飞书/钉钉/企微）接入时消费同一份形状，零破坏挂载。

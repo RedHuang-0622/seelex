@@ -36,6 +36,8 @@
 | 文件 | 职责 |
 |---|---|
 | `session.go` | 全部内容：Session/LedgerRow 形状、词表、Create/Get/List/Invite/Leave/SetCoordinator/Touch、追加+折叠写序、崩溃自愈 |
+| `pending.go` | v30 D4 群聊静默记账旁路缓冲：`AppendPendingContext`（追加+Sync）/`DrainPendingContext`（宿主首步幂等清空；崩溃残尾随截断丢弃）；`chat_sessions/<id>/pending_context.jsonl` |
+| `pending` 消费链 | Hub（仲裁判据 application/hub.ResolveChatTurn）写入；宿主（sessiondapp pendingMergeTurnRunner）回合开始时归并进正式分片 |
 
 ## 数据流或生命周期
 

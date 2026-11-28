@@ -76,3 +76,26 @@ type DotSessionPointers interface {
 	// OrphanByOwner 在 owner Dot 删除后将其名下 active 指针置为 orphan（只读）。
 	OrphanByOwner(ctx context.Context, ownerDotID string) (int, error)
 }
+
+// ChatSessionLookup 是聊天会话索引的只读窄端口（v30 D4）：仲裁需要知道会话
+// 形态与成员表。nil = 未装配：turn.on 对聊天会话按普通会话处理（v29 语义）。
+type ChatSessionLookup interface {
+	Get(ctx context.Context, sessionID string) (dto.ChatSessionView, bool, error)
+}
+
+// ChatContextBuffer 是群聊静默记账的旁路缓冲窄端口（v30 D4/S04）：Hub 写入，
+// 宿主（唯一写者）在唤醒/回合开始时 Drain 归并进正式分片。nil = 未装配：
+// 群聊未 @ 的回合退回普通投递（不静默丢消息）。
+type ChatContextBuffer interface {
+	Append(ctx context.Context, sessionID string, entry PendingChatEntry) error
+}
+
+// PendingChatEntry 是缓冲一行（形状与 store/chatsession 的 PendingContextEntry
+// 同词表；application 层不 import store——翻译归 boot）。
+type PendingChatEntry struct {
+	SenderName           string
+	Text                 string
+	QuoteSourceSessionID string
+	QuoteSourceMessageID string
+	QuoteExcerpt         string
+}
