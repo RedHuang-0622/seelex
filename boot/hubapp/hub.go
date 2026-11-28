@@ -353,6 +353,14 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		if _, migrateErr := MigrateLegacyDots(context.Background(), dataRoot); migrateErr != nil && opts.Out != nil {
 			fmt.Fprintf(opts.Out, "hub: legacy dot migration warning: %v\n", migrateErr)
 		}
+		// v30 M1：旧 dots_message 对话幂等迁入 chat_sessions/（原文件只读冻结；
+		// 绑定改写 dot:<id> → chat:s-<id>，新写入走 chat: seam）。
+		if chatReport, chatErr := MigrateDotConversationsToChatSessions(context.Background(), dataRoot); chatErr != nil && opts.Out != nil {
+			fmt.Fprintf(opts.Out, "hub: chat migration warning: %v\n", chatErr)
+		} else if chatReport.MigratedShards > 0 && opts.Out != nil {
+			fmt.Fprintf(opts.Out, "hub: chat migration: shards=%d sessions=%d rebindings=%d\n",
+				chatReport.MigratedShards, chatReport.CreatedSessions, chatReport.ReboundSessions)
+		}
 		// M1：空项目（project-e3b0c44298fc1c14）存量 framework-events.json 与 session-meta.json 幂等归并。
 		if _, migrateErr := MigrateLegacyEmptyProjectData(context.Background(), dataRoot); migrateErr != nil && opts.Out != nil {
 			fmt.Fprintf(opts.Out, "hub: legacy empty-project migration warning: %v\n", migrateErr)

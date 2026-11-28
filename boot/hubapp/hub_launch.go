@@ -269,7 +269,11 @@ func (l *SessiondLauncher) writeMasterSpec(ctx context.Context, sessionID, works
 			SessionID:         sessionID,
 			ParentWorkspaceID: strings.TrimSpace(workspaceID),
 		},
-		Dot: hostspec.DotIdentity{ID: view.ID, Name: view.Name},
+		Dot: hostspec.DotIdentity{
+			ID: view.ID, Name: view.Name,
+			CustomPrompt:   view.CustomPrompt,
+			RoutingSummary: view.MergedRoutingSummary,
+		},
 	}
 	data, err := json.MarshalIndent(spec, "", "  ")
 	if err != nil {

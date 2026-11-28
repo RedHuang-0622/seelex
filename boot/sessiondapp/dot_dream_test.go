@@ -12,6 +12,7 @@ import (
 	toolmemory "github.com/RedHuang-0622/seelex/backend/tool/memory"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/kernel/dream"
+	storedot "github.com/RedHuang-0622/seelex/store/dot"
 	storememory "github.com/RedHuang-0622/seelex/store/memory"
 )
 
@@ -115,5 +116,40 @@ func TestDreamRefreshesDotMemoryAndSubjectiveOwnershipDigest(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(storememory.DotBaseDir(dataRoot, "dot-1"), "dream")); errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Dot 独占巩固状态目录 dream/ 应落盘（dots/<id>/dream/）")
+	}
+
+	// ④ 裁决 1（D2 摘要断言）：周期尾按 Dot 职责视角刷新主观所有权摘要——
+	//    落 store/dot 的 session_ownership；摘要脏判据随之翻净（Dream 刷新即出池）。
+	dotStore := storedot.New()
+	stubQC := digestChatFunc(func(context.Context, string, string) (string, error) {
+		return "从后端管家视角：登录超时定为 30 分钟；token 刷新口径待定", nil
+	})
+	if err := RefreshDotOwnershipDigests(ctx, stubDreamSource{transcript: dream.SessionTranscript{
+		Meta: dream.SessionMeta{SessionID: "s-dot-conv", HeadSeq: 2},
+		Events: []dream.SessionEvent{
+			{Seq: 1, Role: "user", Text: "登录超时改成 30 分钟"},
+		},
+	}}, stubQC, dotStore, dataRoot, "dot-1", target); err != nil {
+		t.Fatalf("RefreshDotOwnershipDigests: %v", err)
+	}
+	rows, err := dotStore.ListOwnership(dataRoot, "dot-1")
+	if err != nil {
+		t.Fatalf("ListOwnership: %v", err)
+	}
+	if len(rows) != 1 || rows[0].SessionID != "s-dot-conv" {
+		t.Fatalf("主观所有权摘要行缺失：%+v", rows)
+	}
+	if !strings.Contains(rows[0].SubjectiveDreamDigest, "后端管家视角") {
+		t.Fatalf("主观摘要未按 Dot 视角落盘：%+v", rows[0])
+	}
+	if rows[0].DigestContentHash == "" || rows[0].DigestWatermarkSeq == 0 {
+		t.Fatalf("摘要缺脏判据坐标（hash/水位）：%+v", rows[0])
+	}
+	// Dream 刷新后立即移出脏池：lookup 返回与 DigestHash 相同的指纹 → 不再候选。
+	hot := storedot.SelectHotDirtySessions(rows, func(string) (string, uint64, bool) {
+		return rows[0].DigestContentHash, rows[0].DigestWatermarkSeq, true
+	}, time.Now().UTC(), storedot.DefaultDirtyTTL, storedot.DefaultMaxDirtyLRU)
+	if len(hot) != 0 {
+		t.Fatalf("已巩固会话仍在脏池（S11 逃逸判据）：%+v", hot)
 	}
 }

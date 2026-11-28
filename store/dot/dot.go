@@ -68,6 +68,15 @@ const (
 
 var dotNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
+// DotProjectRoute 是一张"项目派工路由"行（v30 D9，字面量与 contract/dto
+// 的 ProjectRouteEntry 同词表——领域包不 import contract，跨实现一致性由
+// boot/hubapp 的翻译层与用例钉住）：什么样的活派给该项目的 Worker。
+type DotProjectRoute struct {
+	WorkspaceID        string `json:"workspace_id"`
+	ProjectName        string `json:"project_name,omitempty"`
+	ResponsibilityNote string `json:"responsibility_note,omitempty"`
+}
+
 // Dot 是一个 Dot 聚合（注册表里的一行）。ID 是唯一键：channel 身份（平台
 // chat id）只是路由查找索引，binding 唯一键始终是 ID 与 SessionID。
 type Dot struct {
@@ -76,6 +85,14 @@ type Dot struct {
 	PluginName string `json:"plugin_name,omitempty"`
 	ProjectID  string `json:"project_id,omitempty"`
 	ChannelRef *Ref   `json:"channel_ref,omitempty"`
+	// CustomPrompt 是自定义系统提示词（v30 D10）：身份包（plugin.md）之外的
+	// 个性化追加段，宿主合成系统提示词时消费。
+	CustomPrompt string `json:"custom_prompt,omitempty"`
+	// ProjectMap 是多项目派工路由说明（v30 D9）：Dot 是管家不是工种，靠这张
+	// 地图知道"什么样的活派给哪个项目的 Worker"。
+	ProjectMap []DotProjectRoute `json:"project_map,omitempty"`
+	// RoutingSummary 是多项目合并说明（职责边界与统筹口径；进 Dot 系统提示词）。
+	RoutingSummary string `json:"routing_summary,omitempty"`
 	// MasterSessionID 是该 Dot 当前活跃 master 会话；Status=unbound 时必须为空
 	// （不变式：一个 Dot 同一时刻至多一个活跃 master 会话）。
 	MasterSessionID string    `json:"master_session_id,omitempty"`
@@ -231,6 +248,26 @@ func normalizeDot(item Dot) (Dot, error) {
 		if item.ChannelRef.Platform == "" || item.ChannelRef.ChatID == "" {
 			return Dot{}, fmt.Errorf("store/dot: dot %q 渠道绑定缺 platform/chat_id", item.ID)
 		}
+	}
+	item.CustomPrompt = strings.TrimSpace(item.CustomPrompt)
+	item.RoutingSummary = strings.TrimSpace(item.RoutingSummary)
+	if len(item.ProjectMap) > 0 {
+		seen := map[string]struct{}{}
+		routes := make([]DotProjectRoute, 0, len(item.ProjectMap))
+		for _, route := range item.ProjectMap {
+			route.WorkspaceID = strings.TrimSpace(route.WorkspaceID)
+			if route.WorkspaceID == "" {
+				return Dot{}, fmt.Errorf("store/dot: dot %q project_map 缺 workspace_id", item.ID)
+			}
+			if _, ok := seen[route.WorkspaceID]; ok {
+				return Dot{}, fmt.Errorf("store/dot: dot %q project_map workspace %q 重复", item.ID, route.WorkspaceID)
+			}
+			seen[route.WorkspaceID] = struct{}{}
+			route.ProjectName = strings.TrimSpace(route.ProjectName)
+			route.ResponsibilityNote = strings.TrimSpace(route.ResponsibilityNote)
+			routes = append(routes, route)
+		}
+		item.ProjectMap = routes
 	}
 	return item, nil
 }

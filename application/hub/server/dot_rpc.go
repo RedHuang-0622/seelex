@@ -88,6 +88,8 @@ func handleDotEdit(ctx context.Context, s *Server, _ *connState, frame contracth
 	switch params.Op {
 	case contracthub.DotOpCreate:
 		return dotCreate(ctx, s, dots, params)
+	case contracthub.DotOpUpdate:
+		return dotUpdate(ctx, dots, params.ID, *params.Spec)
 	case contracthub.DotOpDelete:
 		return dotDelete(ctx, s, dots, params.ID)
 	case contracthub.DotOpBind:
@@ -116,6 +118,16 @@ func dotCreate(ctx context.Context, s *Server, dots apphub.DotRegistry, params c
 		return nil, dotWriteFailure(err)
 	}
 	s.logf("dot.create: id=%s name=%s plugin=%s project=%s", view.ID, view.Name, view.Plugin, params.ProjectID)
+	return &contracthub.DotEditResult{Dot: view}, nil
+}
+
+// dotUpdate 编辑身份包（v30 D10：自定义提示词 / 多项目路由说明 / 名字）。
+// 纯端口转发：判据（重名拒绝、不动渠道与 master 绑定）在注册表实现里。
+func dotUpdate(ctx context.Context, dots apphub.DotRegistry, id string, spec dto.DotSpec) (any, *contracthub.ProtocolError) {
+	view, err := dots.Update(ctx, strings.TrimSpace(id), spec)
+	if err != nil {
+		return nil, dotWriteFailure(err)
+	}
 	return &contracthub.DotEditResult{Dot: view}, nil
 }
 

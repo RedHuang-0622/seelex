@@ -227,6 +227,31 @@ func encodeDotToolReply(reply dotToolReply) (string, error) {
 	return string(encoded), nil
 }
 
+// composeDotStewardPrompt 合成 Dot 的系统提示词：身份包底座（plugin.md）+
+// 自定义提示词（D10）+ 多项目派工路由说明（D9）。空段跳过、字节级确定性；
+// 判据唯一（S16），宿主装配点调用。
+func composeDotStewardPrompt(base string, dot DotIdentity) string {
+	const blankLine = "\n\n"
+	sections := make([]string, 0, 2)
+	if text := strings.TrimSpace(dot.CustomPrompt); text != "" {
+		sections = append(sections, "## Dot 自定义提示词"+blankLine+text)
+	}
+	if text := strings.TrimSpace(dot.RoutingSummary); text != "" {
+		sections = append(sections, "## 多项目派工路由说明"+blankLine+text)
+	}
+	if len(sections) == 0 {
+		return base
+	}
+	out := strings.TrimSpace(base)
+	for _, section := range sections {
+		if out != "" {
+			out += blankLine
+		}
+		out += section
+	}
+	return out
+}
+
 // dotStewardToolWhitelist 是 Dot 纯管家进程（--role=dot-session，v30 D8）的
 // **唯一工具白名单**。装配点（applyDotStewardToolWhitelist）按它对注册表做
 // 物理拔手：白名单之外的工具在注册表里连定义都不存在——Dot 本体绝不看代码、

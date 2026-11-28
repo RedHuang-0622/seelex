@@ -26,6 +26,9 @@ type DotRegistry interface {
 	Limit() int
 	// Create 新建一个 Dot（unbound，无渠道无 master）。重名显式拒绝。
 	Create(ctx context.Context, spec dto.DotSpec, projectID string) (dto.DotView, error)
+	// Update 编辑身份包（v30 D10：自定义提示词 / 多项目路由说明 / 名字）；渠道
+	// 绑定与 master 绑定不动——那些是各自的显式生命周期命令。不存在显式拒绝。
+	Update(ctx context.Context, id string, spec dto.DotSpec) (dto.DotView, error)
 	// Delete 删除 Dot（含其审计行不再追加 created 类事实；master 绑定必须已解）。
 	Delete(ctx context.Context, id string) error
 	// BindChannel 换绑渠道（显式命令；一个渠道同一时刻只属一个 Dot——已被别的

@@ -124,6 +124,11 @@ type DotIdentity struct {
 	ID string `json:"id"`
 	// Name 是展示名（IM 语境的称呼；不参与绑定判定）。
 	Name string `json:"name"`
+	// CustomPrompt 是自定义系统提示词（v30 D10）：身份包之外的个性化追加段。
+	CustomPrompt string `json:"custom_prompt,omitempty"`
+	// RoutingSummary 是多项目派工路由合并说明（v30 D9）：管家按它知道
+	// "什么样的活派给哪个项目的 Worker"；宿主把它合成进系统提示词。
+	RoutingSummary string `json:"routing_summary,omitempty"`
 }
 
 // IsZero 报告身份段是否为空（非 master 的 spec 没有这一段）。

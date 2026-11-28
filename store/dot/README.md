@@ -28,13 +28,16 @@ IM 渠道绑定的三元关系（plan.md §1）。物理位置 `<数据根>/dots
 
 | 文件 | 职责 |
 |---|---|
-| `dot.go` | Dot 聚合 / Registry / Event / Store（Read 聚合 `dots/*/dot.json`、AppendEvent/ReadEvents 读写 `dots/_audit/dot-events.jsonl`） |
+| `dot.go` | Dot 聚合 / Registry / Event / Store（Read 聚合 `dots/*/dot.json`、AppendEvent/ReadEvents 读写 `dots/_audit/dot-events.jsonl`）。v30：Dot 增 `CustomPrompt`/`ProjectMap []DotProjectRoute`/`RoutingSummary`（多项目派工路由说明，D9/D10；字面量在本包声明，不 import contract） |
 | `dot_test.go` | 往返、不变式、残尾、计数判据、以及旧 `dot/` 零写路径退场门禁 `TestNoWritePathToLegacyDotDir` |
 | `pointer.go` | Pointer 聚合 / 封闭状态与 grants 词表 / `AuthorizePointerOp` 唯一管辖权判定链 / `JurisdictionError` |
 | `pointer_store.go` | `PointerStore`：`dots/<owner>/dots_pointer.jsonl` 追加 + `dots_pointer_owner.json` 原子 KV（`Register`/`FindBySession`/`ListForDot`/`Share`/`Revoke`/`End`/`MarkSessionGone`/`OrphanByOwner`/`RebuildOwnerKV`/`ReadOwnerKV`） |
 | `pointer_io.go` | JSONL 解码（残尾容忍）、owner KV 编码与确定性排序辅助 |
 | `pointer_test.go` | D5 墓碑、100 并发单活指针、12 格矩阵、grants 禁删、断电残尾与 KV 重建 |
 | `migrate.go` | T5/M2 旧 `dot/dots.json`（只读）幂等导入 `dots/<id>/dot.json`（`DotRecord`/`LegacyImportMark`/`ReadDotRecord`/`WriteDotRecord`/`DeleteDotRecord`/`ReadLegacyRegistry`/`MigrateLegacyRegistry`） |
+| `ownership.go` | v30 M1 主观所有权账本（裁决 1/2）：`Ownership`（`OwnershipHash`=sha256(dot+session+role) 确权唯一键）、主观 `SubjectiveDreamDigest`（唯一写入口 `UpdateOwnershipDigest`；仅供跨会话查询工具读，禁入聊天前缀）、`EnsureOwnership` 幂等登记；`dots/<id>/session_ownership.{jsonl,json}` 追加+折叠 |
+| `ownership_lru.go` | 热脏候选池（S11）：`SelectHotDirtySessions`——脏=内容指纹未巩固、热=LastTouchedAt 在 TTL 内、LRU Top-K；`DefaultDirtyTTL=24h`/`DefaultMaxDirtyLRU=8` |
+| `migrate_v2.go` | v30 M1 旧对话无损迁移：`MigrateConversationToChatSessions` 把 `dots/<id>/dots_message/` 幂等复制到 `chat_sessions/s-<id>/`（原文件只读冻结）；`MigratedChatSessionPath` 是迁移目标路径的唯一判据 |
 
 ## 核心实现
 

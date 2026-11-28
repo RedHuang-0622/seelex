@@ -48,6 +48,18 @@ func viewOf(item storedot.Dot) dto.DotView {
 		CreatedAt: item.CreatedAt.UTC().Format(time.RFC3339Nano),
 		UpdatedAt: item.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	}
+	// v30 D9/D10 投影：自定义提示词与多项目派工路由（store/dot 字面量 → dto 形状）。
+	view.CustomPrompt = item.CustomPrompt
+	view.MergedRoutingSummary = item.RoutingSummary
+	if len(item.ProjectMap) > 0 {
+		view.ProjectMap = make([]dto.ProjectRouteEntry, 0, len(item.ProjectMap))
+		for _, route := range item.ProjectMap {
+			view.ProjectMap = append(view.ProjectMap, dto.ProjectRouteEntry{
+				WorkspaceID: route.WorkspaceID, ProjectName: route.ProjectName,
+				ResponsibilityNote: route.ResponsibilityNote,
+			})
+		}
+	}
 	if item.ID != "" {
 		view.ConversationRef = &dto.DotConversationRef{
 			DotID:     item.ID,
@@ -102,9 +114,20 @@ func (r *hubDotRegistry) Create(ctx context.Context, spec dto.DotSpec, projectID
 	now := time.Now().UTC()
 	item := storedot.Dot{
 		ID: id, Name: normalized.Name, PluginName: normalized.Plugin,
-		ProjectID: strings.TrimSpace(projectID),
-		Status:    storedot.StatusUnbound,
-		CreatedAt: now, UpdatedAt: now,
+		ProjectID:      strings.TrimSpace(projectID),
+		Status:         storedot.StatusUnbound,
+		CustomPrompt:   normalized.CustomPrompt,
+		RoutingSummary: normalized.ProjectMap.MergedRoutingSummary,
+		CreatedAt:      now, UpdatedAt: now,
+	}
+	if len(normalized.ProjectMap.Projects) > 0 {
+		item.ProjectMap = make([]storedot.DotProjectRoute, 0, len(normalized.ProjectMap.Projects))
+		for _, route := range normalized.ProjectMap.Projects {
+			item.ProjectMap = append(item.ProjectMap, storedot.DotProjectRoute{
+				WorkspaceID: route.WorkspaceID, ProjectName: route.ProjectName,
+				ResponsibilityNote: route.ResponsibilityNote,
+			})
+		}
 	}
 	if err := r.store.WriteDotRecord(r.dataRoot, storedot.DotRecord{
 		SchemaVersion: storedot.SchemaVersion,
@@ -115,6 +138,55 @@ func (r *hubDotRegistry) Create(ctx context.Context, spec dto.DotSpec, projectID
 	}
 	_ = r.store.AppendEvent(r.dataRoot, storedot.Event{Kind: storedot.EventCreated, DotID: id, Name: normalized.Name})
 	return viewOf(item), nil
+}
+
+// Update 编辑身份包（v30 D10）：提示词/路由/名字可改；渠道与 master 绑定、
+// 状态不动（那些是各自的显式生命周期命令）。改名沿用 create 的唯一性判据。
+func (r *hubDotRegistry) Update(ctx context.Context, id string, spec dto.DotSpec) (dto.DotView, error) {
+	normalized, err := dto.NormalizeDotSpec(spec)
+	if err != nil {
+		return dto.DotView{}, err
+	}
+	registry, err := r.store.Read(r.dataRoot)
+	if err != nil {
+		return dto.DotView{}, err
+	}
+	for _, item := range registry.Dots {
+		if item.ID == id {
+			continue
+		}
+		if item.Name == normalized.Name {
+			return dto.DotView{}, fmt.Errorf("dot 名字 %q 已存在（重名显式拒绝；改名或删除旧 Dot）", normalized.Name)
+		}
+	}
+	rec, exists, err := r.store.ReadDotRecord(r.dataRoot, id)
+	if err != nil {
+		return dto.DotView{}, err
+	}
+	if !exists {
+		return dto.DotView{}, fmt.Errorf("dot %q 不存在", id)
+	}
+	now := time.Now().UTC()
+	rec.Dot.Name = normalized.Name
+	rec.Dot.PluginName = normalized.Plugin
+	rec.Dot.CustomPrompt = normalized.CustomPrompt
+	rec.Dot.RoutingSummary = normalized.ProjectMap.MergedRoutingSummary
+	rec.Dot.ProjectMap = nil
+	if len(normalized.ProjectMap.Projects) > 0 {
+		rec.Dot.ProjectMap = make([]storedot.DotProjectRoute, 0, len(normalized.ProjectMap.Projects))
+		for _, route := range normalized.ProjectMap.Projects {
+			rec.Dot.ProjectMap = append(rec.Dot.ProjectMap, storedot.DotProjectRoute{
+				WorkspaceID: route.WorkspaceID, ProjectName: route.ProjectName,
+				ResponsibilityNote: route.ResponsibilityNote,
+			})
+		}
+	}
+	rec.Dot.UpdatedAt = now
+	rec.UpdatedAt = now
+	if err := r.store.WriteDotRecord(r.dataRoot, rec); err != nil {
+		return dto.DotView{}, err
+	}
+	return viewOf(rec.Dot), nil
 }
 
 func (r *hubDotRegistry) Delete(ctx context.Context, id string) error {
@@ -189,10 +261,6 @@ func (r *hubDotRegistry) UnbindChannel(ctx context.Context, id string) (dto.DotV
 // BindMaster 绑定 master 会话：已绑定时显式拒绝（一个 Dot 同一时刻至多一个活跃
 // master）；N4 上限在绑定这一刻判（start 的入口，防 pinned 宿主失控）。
 func (r *hubDotRegistry) BindMaster(ctx context.Context, id, sessionID string) (dto.DotView, error) {
-	registry, err := r.store.Read(r.dataRoot)
-	if err != nil {
-		return dto.DotView{}, err
-	}
 	rec, exists, err := r.store.ReadDotRecord(r.dataRoot, id)
 	if err != nil {
 		return dto.DotView{}, err
@@ -203,9 +271,9 @@ func (r *hubDotRegistry) BindMaster(ctx context.Context, id, sessionID string) (
 	if rec.Dot.Status == storedot.StatusBound {
 		return dto.DotView{}, fmt.Errorf("dot %q 已绑定 master 会话（先 stop 再 start）", rec.Dot.Name)
 	}
-	if storedot.CountBound(registry) >= r.limit {
-		return dto.DotView{}, fmt.Errorf("bound Dot 数已达上限 %d（N4：pinned master 宿主预算；先停一个再启动）", r.limit)
-	}
+	// v30 D14（裁决 15）：废除"最多 8 个 bound Dot"的身份硬上限——Dot 是身份、
+	// 会话才是进程，身份建档不占常驻内存；驻留预算落在真正消耗资源的活跃
+	// seelex-dot-sessiond 会话进程池上（既有 --idle-suspend 休眠 + hub LRU 淘汰）。
 	// Dot 的 ID 绕过工作区绑定：master 会话绑定到保留 ID dot:<id>，宿主按绑定解析
 	// 出的项目键即 Dot 对话（落 dots/<id>/dots_message）。先绑后写注册表；注册表
 	// 写失败则回滚绑定（不留指向无人 Dot 的绑定）。停止（UnbindMaster）不解绑：

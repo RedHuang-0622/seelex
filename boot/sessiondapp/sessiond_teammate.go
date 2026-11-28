@@ -237,6 +237,11 @@ func (a *SessiondApp) applyTeammateWiring(assembly *SessionAssembly) error {
 	}
 	a.wiring.Plugins = plugins
 	prompt := a.wiring.systemPrompt(assembly.Skills)
+	if a.wiring.IsMaster() {
+		// v30 S16：Dot 系统提示词 = 身份包（plugin.md）+ 自定义提示词 + 多项目
+		// 派工路由地图。单一合成函数（composeDotStewardPrompt），宿主装配点调用。
+		prompt = composeDotStewardPrompt(prompt, a.wiring.Dot)
+	}
 	if prompt != "" {
 		// 提示词是会话级事实（不是每轮事实）：钉一次，回合内不再重算。
 		assembly.Engine.SetSystemPromptFor(a.opts.SessionID, prompt)
@@ -468,8 +473,10 @@ func wiringFromSpec(spec TeammateSpec) TeammateWiring {
 			BudgetMS: spec.Task.BudgetMS,
 		},
 		Dot: DotIdentity{
-			ID:   strings.TrimSpace(spec.Dot.ID),
-			Name: strings.TrimSpace(spec.Dot.Name),
+			ID:             strings.TrimSpace(spec.Dot.ID),
+			Name:           strings.TrimSpace(spec.Dot.Name),
+			CustomPrompt:   strings.TrimSpace(spec.Dot.CustomPrompt),
+			RoutingSummary: strings.TrimSpace(spec.Dot.RoutingSummary),
 		},
 	}
 	if wiring.Execution.ParentUPID == "" {

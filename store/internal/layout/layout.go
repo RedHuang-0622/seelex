@@ -75,11 +75,16 @@ func New(root string) *Layout {
 
 // SessionRoot returns project-<hash>/session-<hash> beneath the data root.
 //
-// The single directory seam: a reserved ProjectID `dot:<dot_id>` (valid Dot ID) maps to
-// `<dataRoot>/dots/<dot_id>/dots_message`; everything else uses the hashed project dir.
-// All metadata / message / compaction / big_tool_result paths derive from this, so a
-// Dot conversation reuses the same session engine.
+// The single directory seam: reserved ProjectIDs map out of the hashed layout —
+// `chat:<session_id>` (v30 M1) maps to `<dataRoot>/chat_sessions/<id>`（聊天会话
+// 唯一事实源）；`dot:<dot_id>` maps to `<dataRoot>/dots/<dot_id>/dots_message`
+// （v29 兼容只读：迁移后冻结，新写入走 chat:）。Everything else uses the hashed
+// project dir. All metadata / message / compaction / big_tool_result paths derive
+// from this, so a chat conversation reuses the same session engine.
 func (l *Layout) SessionRoot(scope Scope) string {
+	if chatSessionID, ok := storeroot.ParseChatSessionProject(scope.ProjectID); ok {
+		return storeroot.ChatSessionRoot(l.root, chatSessionID)
+	}
 	if dotID, ok := storeroot.ParseDotConversationProject(scope.ProjectID); ok {
 		return storeroot.DotMessageRoot(l.root, dotID)
 	}

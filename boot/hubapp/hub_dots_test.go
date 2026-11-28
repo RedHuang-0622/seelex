@@ -91,28 +91,30 @@ func TestHubDotRegistryCreateAndBind(t *testing.T) {
 	}
 }
 
-func TestHubDotRegistryN4Cap(t *testing.T) {
+// TestHubDotRegistryNoIdentityCap —— v30 D14（裁决 15）翻新：废除"最多 N 个
+// bound Dot"的身份硬上限。Dot 是身份、会话才是进程：身份建档不占常驻内存，
+// 驻留预算落在活跃 seelex-dot-sessiond 会话进程池上（--idle-suspend 休眠 +
+// hub LRU 淘汰）。旧断言"超过上限的 bind master 应被拒绝"随上限一起退场。
+func TestHubDotRegistryNoIdentityCap(t *testing.T) {
 	root := t.TempDir()
 	registry := newHubDotRegistry(root, 2)
-	ids := make([]string, 0, 3)
-	for i := 0; i < 3; i++ {
+	ids := make([]string, 0, 5)
+	for i := 0; i < 5; i++ {
 		view, err := registry.Create(context.Background(), dto.DotSpec{Name: string(rune('a' + i))}, "")
 		if err != nil {
 			t.Fatalf("create #%d: %v", i, err)
 		}
 		ids = append(ids, view.ID)
 	}
-	// 上限 2：两个 bound 之后，第三个 bind 拒绝（N4：pinned master 预算）。
-	for i := 0; i < 2; i++ {
+	// limit 旋钮仍可传入（读面展示用），但**不再构成绑定的拒绝判据**：
+	// 5 个 bound > limit 2，全部成功。
+	for i := 0; i < 5; i++ {
 		if _, err := registry.BindMaster(context.Background(), ids[i], "s-"+ids[i]); err != nil {
-			t.Fatalf("bind master #%d: %v", i, err)
+			t.Fatalf("bind master #%d 不应被身份上限拒绝: %v", i, err)
 		}
 	}
-	if _, err := registry.BindMaster(context.Background(), ids[2], "s-third"); err == nil {
-		t.Fatal("超过 N4 上限的 bind master 应被拒绝")
-	}
 	if got := registry.Limit(); got != 2 {
-		t.Fatalf("Limit() = %d", got)
+		t.Fatalf("Limit() 读面 = %d", got)
 	}
 }
 

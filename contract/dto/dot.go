@@ -351,6 +351,11 @@ type DotView struct {
 	Project string      `json:"project,omitempty"`
 	Channel *DotChannel `json:"channel,omitempty"`
 	Status  DotStatus   `json:"status"`
+	// CustomPrompt 是自定义系统提示词（v30 D10 投影）。
+	CustomPrompt string `json:"custom_prompt,omitempty"`
+	// ProjectMap 是多项目派工路由说明（v30 D9 投影；行形状同 DotSpec.ProjectMap）。
+	ProjectMap           []ProjectRouteEntry `json:"project_map,omitempty"`
+	MergedRoutingSummary string              `json:"merged_routing_summary,omitempty"`
 	// ConversationRef 是 Dot 自己的对话引用（v29，落 dots/<id>/dots_message/）。
 	ConversationRef *DotConversationRef `json:"conversation_ref,omitempty"`
 	// MasterSessionRef 是 master 会话的引用（Kind=main；Status=unbound 时为 nil；legacy 兼容只读）。

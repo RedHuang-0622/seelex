@@ -359,23 +359,22 @@ func (r *Repo) SessionWorkspace(sessionID string) (Info, bool) {
 	if w, ok := r.workspaces[wid]; ok {
 		return w, true
 	}
-	return r.virtualDotWorkspaceLocked(wid)
+	return r.virtualReservedWorkspaceLocked(wid)
 }
 
-// virtualDotWorkspaceLocked 为绑定到保留 ID `dot:<dot_id>` 的会话合成虚拟工作区：
-// Dot 的 ID 绕过工作区绑定（Dot 管理的是工作区下的会话，自己不属于任何项目）。
-// 虚拟工作区不进 workspaces 表、不进 List、不可 Get；ID 即 Dot 对话的项目键，
-// 工作目录是 `<数据根>/dots/<id>/workdir`。无持久化（savePath 空）时不合成。
-func (r *Repo) virtualDotWorkspaceLocked(wid string) (Info, bool) {
-	dotID, ok := storeroot.ParseDotConversationProject(wid)
-	if !ok || r.savePath == "" {
-		return Info{}, false
+// virtualReservedWorkspaceLocked 为绑定到保留项目键的会话合成虚拟工作区：
+// `dot:<dot_id>`（Dot 对话）与 `chat:<session_id>`（v30 M1 聊天会话）都不属于
+// 任何真实项目。虚拟工作区不进 workspaces 表、不进 List、不可 Get；ID 即保留
+// 项目键，工作目录分别是 `dots/<id>/workdir` 与 `chat_sessions/<id>/workdir`。
+// 无持久化（savePath 空）时不合成。
+func (r *Repo) virtualReservedWorkspaceLocked(wid string) (Info, bool) {
+	if dotID, ok := storeroot.ParseDotConversationProject(wid); ok && r.savePath != "" {
+		return Info{ID: wid, Name: dotID, RootPath: storeroot.DotWorkdir(filepath.Dir(r.savePath), dotID)}, true
 	}
-	return Info{
-		ID:       wid,
-		Name:     dotID,
-		RootPath: storeroot.DotWorkdir(filepath.Dir(r.savePath), dotID),
-	}, true
+	if chatID, ok := storeroot.ParseChatSessionProject(wid); ok && r.savePath != "" {
+		return Info{ID: wid, Name: chatID, RootPath: storeroot.ChatSessionWorkdir(filepath.Dir(r.savePath), chatID)}, true
+	}
+	return Info{}, false
 }
 
 // AllBindings returns all session→workspace bindings.

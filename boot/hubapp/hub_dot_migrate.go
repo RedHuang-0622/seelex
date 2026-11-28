@@ -3,11 +3,13 @@ package hubapp
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/store"
+	chatstore "github.com/RedHuang-0622/seelex/store/chatsession"
 	storedot "github.com/RedHuang-0622/seelex/store/dot"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 	storeworkspace "github.com/RedHuang-0622/seelex/store/workspace"
@@ -128,4 +130,81 @@ func MigrateLegacyDots(ctx context.Context, dataRoot string) (LegacyMigrationRep
 		report.ImportedEvents += len(events)
 	}
 	return report, nil
+}
+
+// MigrateDotConversationsToChatSessions 是 v30 M1 的对话迁移编排
+// （docs/arch/dots-v2-session-centric-im.md §0.8 / §2.4）：
+//
+//  1. 旧 `dots/<id>/dots_message/` 分片树幂等复制到 `chat_sessions/s-<id>/`
+//     （store/dot 的纯复制件；原文件只读保留，迁移后冻结）；
+//  2. 每个有对话的 Dot 登记一条**默认直聊 ChatSession**（SessionID = s-<id>，
+//     Kind=direct，Owner=该 Dot；幂等：已有索引行跳过）；
+//  3. workspace 绑定改写：`dot:<id>` → `chat:s-<id>`——新写入从此走 chat: seam
+//     落 chat_sessions/，旧 `dot:` 前缀只剩兼容读（layout 对它的映射不再有写者）。
+//
+// 幂等性由三个独立判据各自保证（分片目标已存在 / 索引行已存在 / 绑定已是 chat:），
+// 重复启动零副作用。
+func MigrateDotConversationsToChatSessions(ctx context.Context, dataRoot string) (ChatMigrationReport, error) {
+	report := ChatMigrationReport{}
+	dotStore := storedot.New()
+	migrated, err := storedot.MigrateConversationToChatSessions(dataRoot)
+	if err != nil {
+		return report, err
+	}
+	report.MigratedShards = len(migrated)
+
+	chat := chatstore.New()
+	registry, err := dotStore.Read(dataRoot)
+	if err != nil {
+		return report, err
+	}
+	for _, item := range registry.Dots {
+		sessionID := storedot.LegacyChatSessionID(item.ID)
+		if _, found, getErr := chat.Get(dataRoot, sessionID); getErr != nil {
+			return report, getErr
+		} else if found {
+			continue
+		}
+		// 只有真的存在对话分片的 Dot 才需要默认直聊行（没聊过的 Dot 等 first use）。
+		if _, err := os.Stat(storedot.MigratedChatSessionPath(dataRoot, item.ID)); err != nil {
+			continue
+		}
+		if _, err := chat.Create(dataRoot, chatstore.CreateInput{
+			SessionID:  sessionID,
+			Kind:       chatstore.KindDirect,
+			Title:      item.Name,
+			OwnerDotID: item.ID,
+		}); err != nil {
+			return report, fmt.Errorf("登记 dot %s 的默认直聊会话失败: %w", item.ID, err)
+		}
+		report.CreatedSessions++
+	}
+
+	// workspace 绑定改写：dot:<id> → chat:s-<id>（幂等：已是 chat: 的跳过）。
+	workspaces, err := storeworkspace.NewRepoWithStore(dataRoot)
+	if err != nil {
+		return report, fmt.Errorf("打开工作区索引以改写 Dot 绑定失败: %w", err)
+	}
+	for sessionID, workspaceID := range workspaces.AllBindings() {
+		dotID, ok := storeroot.ParseDotConversationProject(workspaceID)
+		if !ok {
+			continue
+		}
+		target := storeroot.ChatSessionProject(storedot.LegacyChatSessionID(dotID))
+		if workspaceID == target {
+			continue
+		}
+		if err := workspaces.BindSession(sessionID, target); err != nil {
+			return report, fmt.Errorf("改写会话 %s 的 Dot 绑定失败: %w", sessionID, err)
+		}
+		report.ReboundSessions++
+	}
+	return report, nil
+}
+
+// ChatMigrationReport 是 v2 对话迁移的回执（启动日志读数）。
+type ChatMigrationReport struct {
+	MigratedShards  int
+	CreatedSessions int
+	ReboundSessions int
 }
