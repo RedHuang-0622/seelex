@@ -33,8 +33,10 @@ type summonParams struct {
 	OpeningLine string `json:"opening_line"`
 }
 
-// stewardSummonUplink 是生产实现：懒拨号 + dot.chat.summon RPC。
-type stewardSummonUplink struct {
+// stewardBoardLink 是管家 → 板的**懒拨号上行链**（v30 M3 起 dot_summon 与
+// dot_task_board / dot_dispatch_workers / dot_cancel_dispatch / dot_resume_worker
+// 共用同一条连接：一个管家进程一条上行，失败重拨）。
+type stewardBoardLink struct {
 	dotID     string
 	pipePath  string
 	stateDir  string
@@ -42,48 +44,72 @@ type stewardSummonUplink struct {
 
 	mu     sync.Mutex
 	client *hubclient.Client
+	// callOverride 是包内测试缝（生产恒 nil）：注入后 call 走它，不上真链——
+	// 工具层测试据此断言"发了什么 RPC"而不必起一块板子。
+	callOverride func(method string, params any) (string, error)
+}
+
+// stewardSummonUplink 是 dot_summon 的生产实现（共享上行链 + dot.chat.summon RPC）。
+type stewardSummonUplink struct {
+	link *stewardBoardLink
 }
 
 // Invoke 经管家上行通道调 dot.chat.summon；回执带 a2a 会话投影。
 func (u *stewardSummonUplink) Invoke(ctx context.Context, callerDotID, targetDotID, openingLine string) (string, error) {
-	client, err := u.dial()
-	if err != nil {
-		return "", err
-	}
 	params, err := json.Marshal(contracthub.DotChatSummonParams{
 		CallerDotID: callerDotID, TargetDotID: targetDotID, OpeningLine: openingLine,
 	})
 	if err != nil {
 		return "", err
 	}
-	reply, err := client.Call(ctx, contracthub.MethodDotChatSummon, params)
+	result, err := u.link.call(ctx, contracthub.MethodDotChatSummon, params)
 	if err != nil {
-		u.drop()
-		return "", fmt.Errorf("dot_summon: 板子不可达: %w", err)
+		return "", fmt.Errorf("dot_summon: %w", err)
+	}
+	return result, nil
+}
+
+// call 经上行链调一个板方法（失败掉线即丢缓存连接，下次重拨）。
+func (l *stewardBoardLink) call(ctx context.Context, method string, params any) (string, error) {
+	if l.callOverride != nil {
+		return l.callOverride(method, params)
+	}
+	client, err := l.dial()
+	if err != nil {
+		return "", err
+	}
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		return "", err
+	}
+	reply, err := client.Call(ctx, method, encoded)
+	if err != nil {
+		l.drop()
+		return "", fmt.Errorf("板子不可达: %w", err)
 	}
 	if reply.Error != nil {
-		return "", fmt.Errorf("dot_summon: %s", reply.Error.Error())
+		return "", fmt.Errorf("%s", reply.Error.Error())
 	}
 	return string(reply.Result), nil
 }
 
-// dial 懒建上行连接（成功后缓存；失败/掉线由 Invoke 触发重拨）。
-func (u *stewardSummonUplink) dial() (*hubclient.Client, error) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.client != nil {
-		return u.client, nil
+// dial 懒建上行连接（成功后缓存；失败/掉线由 call 触发重拨）。
+func (l *stewardBoardLink) dial() (*hubclient.Client, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.client != nil {
+		return l.client, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn, err := hubwire.Dial(ctx, u.pipePath, 10*time.Second)
+	conn, err := hubwire.Dial(ctx, l.pipePath, 10*time.Second)
 	if err != nil {
-		return nil, fmt.Errorf("dot_summon: 连板失败（pipe=%s）: %w", u.pipePath, err)
+		return nil, fmt.Errorf("连板失败（pipe=%s）: %w", l.pipePath, err)
 	}
 	readSide, writeSide, writeExtra, splitErr := hubwire.SplitDuplex(conn)
 	if splitErr != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("dot_summon: 拆双工失败: %w", splitErr)
+		return nil, fmt.Errorf("拆双工失败: %w", splitErr)
 	}
 	client, err := hubclient.Dial(hubclient.Options{
 		Link: hubclient.Link{Read: readSide, Write: writeSide, Close: func() error {
@@ -92,23 +118,23 @@ func (u *stewardSummonUplink) dial() (*hubclient.Client, error) {
 			}
 			return conn.Close()
 		}},
-		InstallID: hubwire.InstallID(u.stateDir),
-		DriverID:  "dot-steward-" + u.sessionID,
+		InstallID: hubwire.InstallID(l.stateDir),
+		DriverID:  "dot-steward-" + l.sessionID,
 		Kind:      "dot-steward",
 		Out:       nil,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("dot_summon: 握手失败: %w", err)
+		return nil, fmt.Errorf("握手失败: %w", err)
 	}
-	u.client = client
+	l.client = client
 	return client, nil
 }
 
-// drop 掉线后丢弃缓存连接（下次 Invoke 重拨）。
-func (u *stewardSummonUplink) drop() {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.client = nil
+// drop 掉线后丢弃缓存连接（下次 call 重拨）。
+func (l *stewardBoardLink) drop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.client = nil
 }
 
 // registerDotSummonTool 注册 dot_summon（Dot 传唤；S08）。

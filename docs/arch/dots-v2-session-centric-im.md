@@ -1,6 +1,6 @@
 # Dots v2：会话中心的常驻聊天管家、多 Dot 群聊、任务 KV 账本与提示词工程详细设计
 
-状态：**已裁决（Decision-Complete）；M0–M2 已实施（2026-11-28，含 M2 收尾人设切换运行时），M3–M4 待实施**　裁决日期：2026-11-28（裁决 12–16 同日补录）
+状态：**已裁决（Decision-Complete）；M0–M3 已实施（2026-11-28），M4 待实施**　裁决日期：2026-11-28（裁决 12–16 同日补录）
 演进关系：取代 [`dots-storage-jurisdiction.md`](dots-storage-jurisdiction.md) 与 [`../2026-11-20-seelex-dot-im/plan.md`](../2026-11-20-seelex-dot-im/plan.md) 中「一 Dot 一单渠道一 `dots_message` 大锅饭会话」的旧假设；保留并扩展其「复用会话存储引擎、结构性管辖权拒绝、Dot 记忆隔离」三条基石。
 
 ---

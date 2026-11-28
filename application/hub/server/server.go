@@ -126,6 +126,12 @@ type Options struct {
 	// ChatSessionsManager 是聊天会话写面（v30 D4/S03/S08；boot/hubapp 装配）。
 	// nil = 未装配：dot.chat.* 显式回 CAPABILITY_MISSING。
 	ChatSessionsManager apphub.ChatSessionManager
+	// DispatchBoard 是任务派发 KV 账本的板侧写读面（v30 M3；boot/hubapp 装配）。
+	// nil = 未装配：dot.dispatch.* 显式回 CAPABILITY_MISSING。
+	DispatchBoard apphub.DispatchBoardManager
+	// DispatchSettlement 是 Worker 回合终态的看板回写口（v30 M3，S13/S21）。
+	// nil = 未装配：Worker 终态不回写看板（直读账本仍见 running）。
+	DispatchSettlement apphub.DispatchSettlementSink
 	// ManageFrontendLifecycle enables hub-owned frontend close/kill and the
 	// sessiond -> frontend -> hub global shutdown order.
 	ManageFrontendLifecycle bool

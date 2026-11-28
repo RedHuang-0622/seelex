@@ -15,10 +15,8 @@ import (
 // clientMsgIDs 是宿主透传的提交身份（板按 turn.on 幂等收下后原样送达）：
 // 只透传进 Request（落在用户行 client_msg_ids），不改写、缺席不编。
 func (service *Service) RunHostTurn(
-	ctx context.Context,
-	sessionID, turnID, input string,
-	images []dto.ComposerImage,
-	clientMsgIDs []string,
+	ctx context.Context, sessionID, turnID, input string,
+	images []dto.ComposerImage, clientMsgIDs []string,
 	stream func(context.Context, string, string, func(string)) (string, error),
 ) error {
 	if service == nil || service.components.conversationTurn == nil {
@@ -30,18 +28,12 @@ func (service *Service) RunHostTurn(
 	if err != nil {
 		return err
 	}
-	checkedStream := func(
-		streamCtx context.Context,
-		streamSessionID, modelInput string,
-		onChunk func(string),
-	) (string, error) {
+	checkedStream := func(streamCtx context.Context, streamSessionID, modelInput string, onChunk func(string)) (string, error) {
 		reply, streamErr := stream(streamCtx, streamSessionID, modelInput, onChunk)
 		if boundaryErr := service.draftSnapshotBoundaryError(streamSessionID); boundaryErr != nil && streamErr == nil {
 			streamErr = boundaryErr
 		}
 		return reply, streamErr
 	}
-	return service.components.conversationTurn.runner.RunWithStream(
-		hostCtx, sessionID, turnID, request, checkedStream,
-	)
+	return service.components.conversationTurn.runner.RunWithStream(hostCtx, sessionID, turnID, request, checkedStream)
 }

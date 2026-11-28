@@ -5,7 +5,9 @@
 承载 scoped 工具路由与工具注册表状态：受项目根限制的
 read/grep/glob/write/edit/bash 工具族（`Router`）、内联工具 provider
 （`RegistryState.AddInline`）、权限门控（`PermissionGate`）、**执行网关**
-（`ExecutionGateway` + `execution_gateway.go`/`execution_intent.go`，2026-11-20
+（`ExecutionGateway` + `execution_gateway.go`/`execution_intent.go`，2026-11-20；
+  v30 M3 起 `IsStrictDenialReceipt` 导出 strict 沙箱拒绝码词表的判定面——
+  hub 侧 Worker 结算的 blocked_permission 分类消费同一词表，不复制第二套字面量）。
 沙箱改造：进程类工具 bash/bash_bg 的执行必经它——probe → strict fail-closed →
 启动沙箱 provider → 统一生命周期；沙箱能力摘要随 bash 回执 `execution` 字段与
 审批卡 `Interaction.Execution` 上报）。主要调用方：

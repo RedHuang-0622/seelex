@@ -274,10 +274,10 @@ var toolDeclRows = []ToolDeclRow{
 			// 计划模式（只读）下仍需可用。
 			"skill_activate",
 			"media_parse",
-			// Dot 管家只读检索面（v30 M2 批次一/二 + M2 尾巴）：跨会话主观摘要
-			// 定位 / 分片 grep / 只读总结 / 公共职责名录。全部只读索引与共享分片
-			// （FSRead；名录刻意不含私有记忆与任务进度）。
-			"dot_session_digest_lookup", "dot_chat_grep", "dot_chat_inspect", "dot_roster",
+			// Dot 管家只读检索面（v30 M2 批次一/二 + M2 尾巴 + M3）：跨会话主观摘要
+			// 定位 / 分片 grep / 只读总结 / 公共职责名录 / 自身任务 KV 看板。全部只读
+			// 索引与共享分片（FSRead；名录与看板刻意不含他人私有面）。
+			"dot_session_digest_lookup", "dot_chat_grep", "dot_chat_inspect", "dot_roster", "dot_task_board",
 		},
 		Decl: defaultpolicy.Decl{
 			Effect: defaultpolicy.FSRead,
@@ -345,6 +345,20 @@ var toolDeclRows = []ToolDeclRow{
 		// 开场白——对外发起新会话（控制面），零审批豁免面与 im_send 同族。
 		Package: "boot/sessiondapp",
 		Tools:   []string{"dot_summon"},
+		Decl: defaultpolicy.Decl{
+			Effect:    defaultpolicy.Net,
+			Risk:      defaultpolicy.Irreversible,
+			AlwaysAsk: true,
+		},
+	},
+	{
+		// 任务派发控制面（v30 M3，裁决 11/13/14，S13/S22/S23）：派发 Worker 会话
+		//（对外发起新会话，与 dot_summon 同族）、级联刹停在途工作（不可逆）、
+		// 携人类锚点提权续跑（不可逆控制面）。三者都是"改外部会话世界"的控制
+		// 动作（Net + Irreversible + AlwaysAsk）；锚点的真实性校验在板侧协议层
+		// （VerifyHumanMessageExists），这里的档位只是控制面一致性。
+		Package: "boot/sessiondapp",
+		Tools:   []string{"dot_dispatch_workers", "dot_cancel_dispatch", "dot_resume_worker"},
 		Decl: defaultpolicy.Decl{
 			Effect:    defaultpolicy.Net,
 			Risk:      defaultpolicy.Irreversible,

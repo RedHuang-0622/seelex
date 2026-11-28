@@ -346,7 +346,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			"dot.session.list", "dot.session.continue", "dot.session.end", "dot.session.delete",
 			"dot.share", "dot.revoke",
 			"dot.chat.list", "dot.chat.create", "dot.chat.invite", "dot.chat.summon",
-			"dot.chat.leave", "dot.chat.delete", "dot.dispatch.list", "prompt.optimize",
+			"dot.chat.leave", "dot.chat.delete", "dot.dispatch.list",
+			"dot.dispatch.create", "dot.cancel.dispatch", "dot.resume.worker", "prompt.optimize",
 			"account.details", "account.upsert", "account.delete", "account.window",
 			"session.fork", "session.delete", "session.archive", "session.meta",
 		},
@@ -387,8 +388,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 102 {
-		t.Fatalf("方法总数 = %d，期望 102（v30 新增 6 个 dot.chat.* / dot.dispatch.list / prompt.optimize）", len(seen))
+	if len(seen) != 105 {
+		t.Fatalf("方法总数 = %d，期望 105（v30：6 dot.chat.* + dot.dispatch.list + M3 三方法 dispatch.create/cancel.dispatch/resume.worker + prompt.optimize）", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")

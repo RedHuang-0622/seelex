@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
 // DotRegistry 是 Dot 注册表的**板侧窄端口**（端口由消费者定义：application/hub
@@ -128,3 +129,56 @@ const (
 	ChatRefusalNotInJurisdiction = "not_in_jurisdiction"
 	ChatRefusalGuestCannotDelete = "guest_cannot_delete"
 )
+
+// DispatchWorkerSpec 是派发单里一个 Worker 的规格（v30 M3，S13；application 层
+// 形状与 contract/hub.DotDispatchWorkerSpec 同词表——翻译归 server）。
+type DispatchWorkerSpec struct {
+	RoleID            string
+	TargetWorkspaceID string
+	TaskPrompt        string
+}
+
+// DispatchCreateInput 是 dot.dispatch.create 的入参。WorkerSessionIDs 由 server
+// 侧预生成（worker 任务会话是普通工程会话，会话号派号归 server 的 newSessionID），
+// 账本落盘时逐格对位。
+type DispatchCreateInput struct {
+	OwnerDotID         string
+	KeySessionID       string
+	KeyMessageID       string
+	KeyEventSeq        uint64
+	InstructionSummary string
+	WorkerSessionIDs   []string
+	Workers            []DispatchWorkerSpec
+}
+
+// DispatchBoardManager 是任务派发 KV 账本的板侧窄端口（v30 M3，裁决 8/11/13/14）：
+// 建档（派发即订阅）、看板读面（S14 管辖权判据在实现内）、级联刹停的账本落点、
+// 带人类锚点的提权续跑校验。nil = 未装配：dot.dispatch.* 显式回 CAPABILITY_MISSING。
+type DispatchBoardManager interface {
+	// Create 落一条派发记录（K→[]Workers；状态全 running）并返回看板投影。
+	Create(ctx context.Context, input DispatchCreateInput) (dto.TaskDispatchKVView, error)
+	// List 读 dotID 的看板；targetDotID 非空且 != dotID 时结构性拒绝
+	// cannot_read_other_dot_tasks（S14 知人必问）。markRead 时 unread→read。
+	List(ctx context.Context, dotID, targetDotID string, markRead bool) ([]dto.TaskDispatchKVView, error)
+	// BeginCancel 校验 actor 是派活管家本人，把账本置 cancelled + read，
+	// 返回刹停前仍在途的 Worker（server 据此逐个下发中断与回收现场）。
+	BeginCancel(ctx context.Context, actorDotID, dispatchID string) (active []dto.WorkerAssignmentView, alreadyFinished bool, err error)
+	// Resume 校验 actor 归属与 blocked_permission 态，并校验 consentMessageID
+	// 是该任务 K 会话里一条真实人类消息（VerifyHumanMessageExists 判据，裁决 14）
+	// ——通过后把 Worker 置回 running 并返回派发记录（server 据此投递续跑回合）。
+	Resume(ctx context.Context, actorDotID, workerSessionID, consentMessageID, mandateUpgrade string) (dto.TaskDispatchKVView, error)
+	// DiscardWorkerWorktree 回收一个 Worker 的未合并现场（WorktreePath 空 = 无现场，
+	// no-op）。幂等：现场已被上游收走不是错误。
+	DiscardWorkerWorktree(ctx context.Context, worktreePath string) error
+	// MarkSpawnFailed 把 spawn 失败（从未跑起来）的 Worker 诚实落账 interrupted：
+	// running → interrupted + unread（看板可见、可刹停收尾），不影响同单其余 Worker。
+	MarkSpawnFailed(ctx context.Context, ownerDotID, dispatchID, workerSessionID, detail string) error
+}
+
+// DispatchSettlementSink 是 Worker 回合终态的看板回写口（v30 M3，S13/S21）：
+// hub 在宿主实时事件里观察到回合终态（IsTerminalTurnEvent）后调它；实现侧经磁盘
+// 反向索引定位订阅看板并写终态（found=false = 不是派发 Worker，零影响）。
+// 返回非 nil map 时，server 以 dot.board.worker_settled 广播前端（载荷由实现给全）。
+type DispatchSettlementSink interface {
+	OnWorkerTurnTerminal(ctx context.Context, workerSessionID, terminalKind string, events []contracthub.HostEvent) map[string]any
+}

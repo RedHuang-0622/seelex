@@ -16,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"github.com/RedHuang-0622/seelex/backend/limit/sandbox"
@@ -212,11 +213,24 @@ func (g *ExecutionGateway) requireRunnable(req ExecutionRequest) error {
 	}
 	switch req.Class {
 	case dto.ExecutionClassUnknown:
-		return fmt.Errorf("%s: 未声明副作用的工具在 strict 沙箱档下拒绝执行（strict:unknown-deny）", req.Tool)
+		return fmt.Errorf("%s: 未声明副作用的工具在 strict 沙箱档下拒绝执行（%s）", req.Tool, StrictDenialUnknownClass)
 	case dto.ExecutionClassDesktop:
-		return fmt.Errorf("%s: 桌面操作需要隔离桌面 provider；strict 沙箱档下当前不可实施，拒绝执行（strict:desktop-no-isolation）", req.Tool)
+		return fmt.Errorf("%s: 桌面操作需要隔离桌面 provider；strict 沙箱档下当前不可实施，拒绝执行（%s）", req.Tool, StrictDenialDesktopNoIsolation)
 	}
 	return nil
+}
+
+// strict 沙箱拒绝码词表（生成面与消费面共用同一份字面量——hub 侧 Worker 结算
+// 的 blocked_permission 分类消费 IsStrictDenialReceipt，不复制第二套判据）。
+const (
+	StrictDenialUnknownClass       = "strict:unknown-deny"
+	StrictDenialDesktopNoIsolation = "strict:desktop-no-isolation"
+)
+
+// IsStrictDenialReceipt 判定一段工具回执文本是否是 strict 沙箱的权限墙拒绝。
+func IsStrictDenialReceipt(text string) bool {
+	return strings.Contains(text, StrictDenialUnknownClass) ||
+		strings.Contains(text, StrictDenialDesktopNoIsolation)
 }
 
 // plannedExecutionFor 构造一次调用的**计划执行面**（审批卡用：批准 = 批准完整组合）。

@@ -37,6 +37,7 @@ IM 渠道绑定的三元关系（plan.md §1）。物理位置 `<数据根>/dots
 | `migrate.go` | T5/M2 旧 `dot/dots.json`（只读）幂等导入 `dots/<id>/dot.json`（`DotRecord`/`LegacyImportMark`/`ReadDotRecord`/`WriteDotRecord`/`DeleteDotRecord`/`ReadLegacyRegistry`/`MigrateLegacyRegistry`） |
 | `ownership.go` | v30 M1 主观所有权账本（裁决 1/2）：`Ownership`（`OwnershipHash`=sha256(dot+session+role) 确权唯一键）、主观 `SubjectiveDreamDigest`（唯一写入口 `UpdateOwnershipDigest`；仅供跨会话查询工具读，禁入聊天前缀）、`EnsureOwnership` 幂等登记；`dots/<id>/session_ownership.{jsonl,json}` 追加+折叠 |
 | `ownership_lru.go` | 热脏候选池（S11）：`SelectHotDirtySessions`——脏=内容指纹未巩固、热=LastTouchedAt 在 TTL 内、LRU Top-K；`DefaultDirtyTTL=24h`/`DefaultMaxDirtyLRU=8` |
+| `dispatch_kv.go` | v30 M3 任务派发 KV 账本（裁决 8/11/12，D7/S13/S21/S22/S23）：`TaskDispatch`（K=聊天指令锚点 → V=`[]WorkerAssignment`）物理落 `dots/<owner>/task_dispatch_kv.{jsonl,json}`——同 Dot 跨窗口共享直读（读面无窗口参数）、跨 Dot 物理隔离；磁盘反向索引 `FindDispatchByWorker`（订阅只在磁盘，hub 重启不丢）；S13 交付状态机（none→unread→read，唯一写入口 `SetWorkerTerminal`/`MarkDispatchRead`）；S22 刹停 `MarkDispatchCancelledAndRead`（cancelled 拒绝后续完工写）；S23 提权续跑 `MarkWorkerResumed`（仅 blocked_permission→running）；T-RESUME 自愈 `RecoverInflightDispatches`（宿主已死的 running→interrupted+unread，幂等）；聚合态唯一判据 `DeriveAggregateState` |
 | `migrate_v2.go` | v30 M1 旧对话无损迁移：`MigrateConversationToChatSessions` 把 `dots/<id>/dots_message/` 幂等复制到 `chat_sessions/s-<id>/`（原文件只读冻结）；`MigratedChatSessionPath` 是迁移目标路径的唯一判据 |
 
 ## 核心实现

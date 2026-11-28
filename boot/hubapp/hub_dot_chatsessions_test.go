@@ -6,7 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/store"
 	chatstore "github.com/RedHuang-0622/seelex/store/chatsession"
 	storedot "github.com/RedHuang-0622/seelex/store/dot"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
@@ -239,4 +242,129 @@ func TestDotLifecycleNoIdentityCapOwnerTransferCancelAndConsentResume(t *testing
 			t.Fatal("orphan 会话应为只读归档（不可再操作）")
 		}
 	}
+
+	// ③④⑤（v30 M3 切片）：任务派发账本上的级联刹停 / 人类锚点提权续跑 /
+	// T-RESUME 看板自愈。
+	port := newHubDispatchPort(dataRoot, &stubConsentEvents{events: []store.Event{
+		{Role: "user", MessageID: "m-human-consent", Content: "同意，放开网关域的写权限继续跑"},
+		{Role: "assistant", RoleName: ids[0], Content: "已收到同意"},
+	}})
+	created, err := port.Create(ctx, apphub.DispatchCreateInput{
+		OwnerDotID: ids[0], KeySessionID: group.SessionID, KeyMessageID: "m-instruction",
+		InstructionSummary: "把全链路导出提速",
+		WorkerSessionIDs:   []string{"w-cancel-a", "w-cancel-b", "w-blocked"},
+		Workers: []apphub.DispatchWorkerSpec{
+			{TargetWorkspaceID: "proj-a", TaskPrompt: "改结算域"},
+			{TargetWorkspaceID: "proj-b", TaskPrompt: "改网关域"},
+			{TargetWorkspaceID: "proj-c", TaskPrompt: "改平台域"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("派发: %v", err)
+	}
+
+	// ④ 提权续跑（S23/裁决 14）：无真实人类锚点 = missing_human_consent_anchor
+	//    （assistant 行不算人类同意——防模型自批）；他 Dot 续跑被拒。
+	if err := port.getStore().SetWorkerTerminal(dataRoot, ids[0], created.DispatchID, "w-blocked",
+		storedot.WorkerBlockedPermission, "需要网关域写权限（strict:unknown-deny）", ""); err != nil {
+		t.Fatalf("置 blocked: %v", err)
+	}
+	if _, err := port.Resume(ctx, ids[0], "w-blocked", "m-model-self-approved", ""); err == nil ||
+		!strings.Contains(err.Error(), contracthub.DotChatRefusalMissingHumanConsentAnchor) {
+		t.Fatalf("锚点校验（assistant 行不算人类同意）: %v", err)
+	}
+	if _, err := port.Resume(ctx, ids[1], "w-blocked", "m-human-consent", ""); err == nil {
+		t.Fatal("他 Dot 续跑必须被拒（不是他的单）")
+	}
+
+	// ③ 级联刹停（S22）：账本先落 cancelled + read，返回在途快照给 hub 逐个
+	//    turn.off（blocked 也在作废面内——不能被续跑复活）；刹停后结算回执被
+	//    账本拦住（不误发通知）。
+	active, finished, err := port.BeginCancel(ctx, ids[0], created.DispatchID)
+	if err != nil || finished {
+		t.Fatalf("BeginCancel: err=%v finished=%v", err, finished)
+	}
+	if len(active) != 3 {
+		t.Fatalf("刹停前在途应 3 个（2 running + 1 blocked）: %+v", active)
+	}
+	cancelled, _, _ := port.getStore().Dispatch(dataRoot, ids[0], created.DispatchID)
+	if !cancelled.Cancelled || cancelled.BoardReadState != storedot.ReadStateRead {
+		t.Fatalf("刹停必须 cancelled + read: %+v", cancelled)
+	}
+	if _, _, err := port.BeginCancel(ctx, ids[1], created.DispatchID); err == nil {
+		t.Fatal("他 Dot 刹停我的单必须被拒（not_in_jurisdiction 形状）")
+	}
+	if _, err := port.Resume(ctx, ids[0], "w-blocked", "m-human-consent", ""); err == nil {
+		t.Fatal("刹停单上的 Worker 不能续跑（整单已 cancelled）")
+	}
+
+	//    未刹停的派发单走完整续跑链：blocked → 带真实人类锚点 → running。
+	resumed, err := port.Create(ctx, apphub.DispatchCreateInput{
+		OwnerDotID: ids[0], KeySessionID: group.SessionID, KeyMessageID: "m-instruction-2",
+		InstructionSummary: "平台域改版",
+		WorkerSessionIDs:   []string{"w-resume"}, Workers: []apphub.DispatchWorkerSpec{{TargetWorkspaceID: "proj-a", TaskPrompt: "改平台域"}},
+	})
+	if err != nil {
+		t.Fatalf("派发(resume): %v", err)
+	}
+	if err := port.getStore().SetWorkerTerminal(dataRoot, ids[0], resumed.DispatchID, "w-resume",
+		storedot.WorkerBlockedPermission, "需要写盘权限", ""); err != nil {
+		t.Fatalf("置 blocked(resume): %v", err)
+	}
+	if _, err := port.Resume(ctx, ids[1], "w-resume", "m-human-consent", ""); err == nil {
+		t.Fatal("他 Dot 续跑必须被拒（不是他的单）")
+	}
+	if _, err := port.Resume(ctx, ids[0], "w-resume", "m-human-consent", "放开平台域写盘"); err != nil {
+		t.Fatalf("带真实人类锚点续跑: %v", err)
+	}
+	if fresh, ok, _ := port.getStore().Dispatch(dataRoot, ids[0], resumed.DispatchID); !ok || fresh.Workers[0].Status != storedot.WorkerRunning {
+		t.Fatalf("续跑后必须回 running: %+v", fresh)
+	}
+
+	// ⑤ T-RESUME 自愈（S21/裁决 12）：hub 冷启动宽限窗后，仍 running 且宿主
+	//    已死的 Worker 置 interrupted + unread；存活的保持 running。
+	recover, err := port.Create(ctx, apphub.DispatchCreateInput{
+		OwnerDotID: ids[0], KeySessionID: group.SessionID, KeyMessageID: "m-instruction-3",
+		InstructionSummary: "断电恢复演练",
+		WorkerSessionIDs:   []string{"w-tresume-alive", "w-tresume-dead"},
+		Workers: []apphub.DispatchWorkerSpec{
+			{TargetWorkspaceID: "proj-a", TaskPrompt: "长任务 A"},
+			{TargetWorkspaceID: "proj-b", TaskPrompt: "长任务 B"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("派发(tresume): %v", err)
+	}
+	marked, err := port.RecoverInflightDispatches(func(workerSessionID string) bool {
+		// 存活面 = 演练的两个目标之一 + ④ 里续跑后仍在跑的 w-resume。
+		return workerSessionID == "w-tresume-alive" || workerSessionID == "w-resume"
+	})
+	if err != nil {
+		t.Fatalf("T-RESUME: %v", err)
+	}
+	if len(marked) != 1 || marked[0] != "w-tresume-dead" {
+		t.Fatalf("只有宿主已死的 Worker 应被标记: %v", marked)
+	}
+	after, _, _ := port.getStore().Dispatch(dataRoot, ids[0], recover.DispatchID)
+	if after.Workers[0].Status != storedot.WorkerRunning {
+		t.Fatalf("存活 Worker 保持 running: %+v", after.Workers[0])
+	}
+	if after.Workers[1].Status != storedot.WorkerInterrupted || after.Workers[1].DeliveryReadState != storedot.ReadStateUnread {
+		t.Fatalf("宿主已死的 Worker 必须 interrupted + unread: %+v", after.Workers[1])
+	}
+	if after.BoardReadState != storedot.ReadStateUnread {
+		t.Fatalf("自愈必须点亮看板未读: %+v", after)
+	}
+}
+
+// stubConsentEvents 是人类锚点校验的 K 会话事件流桩（生产 = 根 store Router
+// 结构满足同一窄口；这里只喂两行定谳用事件）。
+type stubConsentEvents struct{ events []store.Event }
+
+func (s *stubConsentEvents) LoadEventTailWorkspace(string, string, int, int) ([]store.Event, error) {
+	return s.events, nil
+}
+
+func (s *stubConsentEvents) LoadEventTail(string, int, int) ([]store.Event, error) {
+	return s.events, nil
 }

@@ -122,6 +122,14 @@ const (
 	// （cannot_read_other_dot_tasks，M3 接线）。
 	MethodDotDispatchList = "dot.dispatch.list"
 
+	// 驱动 → 板：任务派发写面（v30 M3 新增，裁决 11/13/14，形状见 dot.go 的
+	// DotDispatch* / DotCancelDispatch / DotResumeWorker 段）。派发即订阅（落盘
+	// K→[]Workers 账本后 Worker 终态自动双路广播）；刹停与提权续跑只认派活
+	// 管家本人；续跑必须携带经校验的真实人类确认锚点。
+	MethodDotDispatchCreate = "dot.dispatch.create"
+	MethodDotCancelDispatch = "dot.cancel.dispatch"
+	MethodDotResumeWorker   = "dot.resume.worker"
+
 	// 驱动 → 板：提示词优化服务（v30 新增，D11）。三处目标（dot_system /
 	// subagent_role / user_composer）共用一个方法，目标词表在
 	// contract/dto.PromptOptimizeTargetKind；M4 接线 application/promptopt。
@@ -276,6 +284,9 @@ func DriverToBoardMethods() []string {
 		MethodDotChatLeave,
 		MethodDotChatDelete,
 		MethodDotDispatchList,
+		MethodDotDispatchCreate,
+		MethodDotCancelDispatch,
+		MethodDotResumeWorker,
 		MethodPromptOptimize,
 		MethodAccountDetails,
 		MethodAccountUpsert,

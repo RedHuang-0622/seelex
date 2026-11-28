@@ -37,6 +37,13 @@ const LocalCodePublishFailed = "PUBLISH_FAILED"
 //
 // "这条连接能不能当这个会话键的宿主"这一格由 hostsSession 判（见其注释）：
 // 子进程可以为**自己**的 session 键当宿主，不得为**父会话**的键当宿主。
+// HasLiveHost 报告某会话当前是否挂着活宿主（T-RESUME 存活探针的数据源，
+// v30 M3/S21；判定与投递路由同源——hostConn 表就是唯一事实）。
+func (s *Server) HasLiveHost(sessionID string) bool {
+	_, _, bound := s.hostConn(sessionID)
+	return bound
+}
+
 func (s *Server) hostConn(sessionID string) (*connState, contracthub.UPID, bool) {
 	s.hostMu.Lock()
 	defer s.hostMu.Unlock()
@@ -468,6 +475,13 @@ func (s *Server) noteLiveFacts(ctx context.Context, sessionID string, events []c
 	s.noteActivity(ctx, sessionID)
 	for _, event := range events {
 		if contracthub.IsTerminalTurnEvent(event.Kind) {
+			// Worker 回合终态 → 派发看板回写（v30 M3，S13/S21）：经磁盘反向索引
+			// 定位订阅看板；不是派发 Worker 时零影响。广播载荷由实现给出。
+			if s.opts.DispatchSettlement != nil {
+				if payload := s.opts.DispatchSettlement.OnWorkerTurnTerminal(ctx, sessionID, event.Kind, events); payload != nil {
+					s.publishBoardEvent("dot.board.worker_settled", "", payload)
+				}
+			}
 			s.requestSweep()
 			return
 		}

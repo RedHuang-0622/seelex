@@ -376,6 +376,14 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 			fmt.Fprintf(opts.Out, "hub: legacy runtime migration warning: %v\n", migrateErr)
 		}
 	}
+	// v30 M3：任务派发 KV 账本（派发即订阅 + 磁盘反向索引 + T-RESUME 自愈）。
+	// 同一数据根装配；K 会话事件流读面复用 eventHistoryStores 的共享根 store
+	// （只读）。数据根或根 store 缺席时不装配：dot.dispatch.* 显式回
+	// CAPABILITY_MISSING，Worker 终态不回写看板。
+	var dispatchPort *hubDispatchPort
+	if strings.TrimSpace(opts.StorePath) != "" && eventHistoryStores != nil && eventHistoryStores.Router != nil {
+		dispatchPort = newHubDispatchPort(filepath.Dir(opts.StorePath), eventHistoryStores.Router)
+	}
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:                 hubUPID,
 		Index:               index,
@@ -394,9 +402,12 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		DotPointers:         dotPointers,
 		// v30 D4：聊天会话面（仲裁只读索引 + 群聊静默记账缓冲）。同一份数据根
 		// 装配；数据根拿不到时不装配（turn.on 退回 v29 普通投递语义）。
-		ChatSessions:            chatPort,
-		ChatContextBuffer:       chatPort,
-		ChatSessionsManager:     chatPort,
+		ChatSessions:        chatPort,
+		ChatContextBuffer:   chatPort,
+		ChatSessionsManager: chatPort,
+		// v30 M3：任务派发账本写读面 + Worker 终态回写面（同一实现双口）。
+		DispatchBoard:           dispatchPort,
+		DispatchSettlement:      dispatchPort,
 		ManageFrontendLifecycle: true,
 		FrontendKiller:          killFrontendProcess,
 		// 读面的窗口口径从这里进服务端：入口（infra/hub）把它从 kernel/limit 的
@@ -437,6 +448,24 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		opts: opts, stateDir: stateDir, installID: installID, hub: hubUPID,
 		lock: lock, endpoint: endpoint, index: index, leases: leases, push: push,
 		eventHistory: eventHistory, eventHistoryStores: eventHistoryStores, server: serving,
+	}
+	// v30 M3（S21/裁决 12）：T-RESUME 自愈挂宽限窗——冷启动后给重连宿主一个
+	// 再登记窗口（宽限内不判死），窗口过后仍标 running 且无活宿主的 Worker
+	// 置 interrupted + unread（通知绝不丢）。判据与账本写序都在 store/dot。
+	if dispatchPort != nil {
+		go func() {
+			time.Sleep(dispatchRecoveryGrace)
+			marked, err := dispatchPort.RecoverInflightDispatches(func(workerSessionID string) bool {
+				return serving.HasLiveHost(workerSessionID)
+			})
+			if err != nil {
+				fmt.Fprintf(opts.Out, "hub: T-RESUME 自愈失败: %v\n", err)
+				return
+			}
+			if len(marked) > 0 && opts.Out != nil {
+				fmt.Fprintf(opts.Out, "hub: T-RESUME 自愈：%d 个在途 Worker 置 interrupted+unread（%v）\n", len(marked), marked)
+			}
+		}()
 	}
 	fmt.Fprintf(opts.Out, "seelex-hub 就绪：pipe=%s pid=%d proto=v%d install=%s\n",
 		pipePath, endpoint.PID, endpoint.ProtoVersion, installID)

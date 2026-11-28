@@ -17,6 +17,13 @@ owner、观察者、debug 面、hub-owned tray 和关闭顺序。托盘只管理
 - `hub_dots.go`：Dot 注册表装配（v26/M2）：`apphub.DotRegistry` 端口的真实现，
   落 `<数据根>/dots/<dot_id>/dot.json` 与 `dots/_audit/dot-events.jsonl`（store/dot）；
   业务判据（渠道防串线 / master 唯一 / N4 上限）在端口实现里，hub 处理器只翻译协议与会话活性。
+- `hub_dot_dispatch.go` / `hub_dot_dispatch_boot.go`（v30 M3，裁决 8/11/13/14）：
+  任务派发 KV 账本的板侧端口（`apphub.DispatchBoardManager` + `DispatchSettlementSink`
+  双口一实现）：派发即订阅（store/dot 账本）、S14 看板管辖权（cannot_read_other_dot_tasks）、
+  S13 Worker 终态结算（磁盘反向索引定位订阅看板 + 权限墙回执分类）、裁决 14 人类锚点
+  实证（ProviderRoleForEvent 唯一判据）、S22 刹停账本落点、T-RESUME 冷启动自愈
+  （`dispatchRecoveryGrace` 宽限窗 + `Server.HasLiveHost` 探针）。spawn/中断/续跑回合
+  的 hub 机械在 server 层（板是唯一派发咽喉）。
 - `hub_legacy_project_migrate.go`：M1 空项目（`project-e3b0c44298fc1c14`）存量
   `framework-events.json`（按 seq 去重合并 + `.migrated` 标记）与 `session-meta.json`
   （`.bak` 备份 + 迁入绑定项目）的幂等启动归并器；另含 M3 `MigrateLegacyRuntimeDirs`
