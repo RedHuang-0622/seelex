@@ -14,14 +14,23 @@
 | [`design-decisions-mcp-storage.md`](arch/design-decisions-mcp-storage.md) | MCP 中间件从 CAD 专属→通用→存储解耦的设计推演 |
 | [`mcp-call-chain-flowchart.md`](arch/mcp-call-chain-flowchart.md) | Agent 调用 MCP 全链路函数流 + 熔断事件通道 |
 | [`agent-permission-subjects.md`](arch/agent-permission-subjects.md) | **已退役（2026-11-22）**：旧"主体 × 路由组 × 位 + sudo"模型的迁移映射与历史锚点；现行口径见 [`permission-model-v2.md`](arch/permission-model-v2.md) |
+| [`permission-model-v2.md`](arch/permission-model-v2.md) | 权限模型 v2（**已实施**）：`SandboxMode` × `ApprovalPolicy` 两旋钮、工具自带声明与四模式（确认/自主/计划/完全） |
 | [`context-improvement-plan.md`](arch/context-improvement-plan.md) | Context 包拆分为 snapshot/provider/compactor/merger 方案 |
+| [`context-prefix-chain.md`](arch/context-prefix-chain.md) | 上下文前缀链路与压缩四区模型（**已实现**） |
+| [`context-prefix-stability-l1.md`](arch/context-prefix-stability-l1.md) | 上下文前缀稳定性 L1 / 草稿 / 纪元表与字符级前缀探针（**已实现**） |
 | [`skill-effort-architecture.md`](arch/skill-effort-architecture.md) | Effort system prompt 与 Skill 用户上下文的当前实现设计 |
 | [`agent-workbench-architecture.md`](arch/agent-workbench-architecture.md) | DSL 对话卡片、Agent E2E、Workspace 沙盒与多会话并行总体架构 |
-| [`agent-team-work-vs-market.md`](arch/agent-team-work-vs-market.md) | Agent Team「team work」与市场常见多代理方案的机制差异、收益与数据依据（含本次实测/静态度量/既有报告/外部未复核口径的分层标注与诚实局限清单） |
-| [`agent-team-seat-vs-claim.md`](arch/agent-team-seat-vs-claim.md) | 席位制 team work 与认领式 teamwork（任务池/认领/并行扇出）的优势、代价与扬长避短；含作品集叙事骨架、演示脚本、主张↔证据映射与未验证清单 |
-| [`agent-team-phase2-and-goal-vs-vmodel.md`](arch/agent-team-phase2-and-goal-vs-vmodel.md) | Agent Team 第二阶段反思：市面对照、现状诊断（带代码锚点）、改动清单，与 goal / V 模型的范畴澄清；含待商榷 fork（讨论输入，未改代码） |
-| [`teamwork-leader-worker-architecture.md`](arch/teamwork-leader-worker-architecture.md) | Teamwork 目标架构与里程碑：leader + 异步 worker（子进程工具调用范式）；Seele 新增 `jobs` 契约+Manager+`jobs_manage`、Seelex 提供 Executor/worktree(git)、`moduleTeamwork` 硬编排存储、teammate 约束与「回收作业+释放 worktree+删内容保在线」、job 作用域 `Scope{Session,Subject}`；含 M0–M4 详表与死代码清单（目标设计，未改代码） |
+| [`frontend-event-stream.md`](arch/frontend-event-stream.md) | 前端实时链路：`sessiond → hub → GUI/TUI` 事件转发、持久连接、ack/replay 与"快照仅恢复"边界（**已实现**） |
+| [`session-split-implementation-spec.md`](arch/session-split-implementation-spec.md) | 多进程运行拓扑实施规格（`hub` / `sessiond` / driver / HITL / 托盘，D1–D26，**已实施**） |
+| [`seelex-project-board.md`](arch/seelex-project-board.md) | 项目看板：会话级任务/里程碑派生投影（`.seelex/board/<session>/` + `BOARD.md`，**已实现**） |
+| [`goal-auto-continue.md`](arch/goal-auto-continue.md) | 目标未收口时在轮边界的自动续跑机制（**已实现**） |
+| [`agent-team-work-vs-market.md`](arch/agent-team-work-vs-market.md) | Agent Team「team work」与市场常见多代理方案的机制差异、收益与数据依据（**席位制部分已于 2026-10-03 退场，按历史口径阅读**） |
+| [`agent-team-seat-vs-claim.md`](arch/agent-team-seat-vs-claim.md) | 席位制 team work 与认领式 teamwork 的优势、代价与扬长避短（**席位制部分已于 2026-10-03 退场，按历史口径阅读**） |
+| [`agent-team-phase2-and-goal-vs-vmodel.md`](arch/agent-team-phase2-and-goal-vs-vmodel.md) | Agent Team 第二阶段反思与 goal / V 模型范畴澄清（**历史讨论输入**） |
+| [`teamwork-leader-worker-architecture.md`](arch/teamwork-leader-worker-architecture.md) | Teamwork leader + 异步 worker 架构设计（**历史设计**：已由 Goal 吸收 Teamwork / Subagent 统一重构取代，现行口径见 [`2026-11-23-teammate2subagent-refactor/plan.md`](2026-11-23-teammate2subagent-refactor/plan.md)） |
 | [`absent-state-reads.md`](arch/absent-state-reads.md) | 模块 head 的读面口径：**"还没有这份数据"是状态，"读不出来"才是错误**——三档合法表达（空值档 / 哨兵档 / 退役档）、消费方义务、不适用边界，以及逐条登记的 contract test |
+| [`dots-storage-jurisdiction.md`](arch/dots-storage-jurisdiction.md) | Dots 存储域与管辖权 v1（**已实施**，单会话假设由 v2 演进取代）：`dots/<id>/` 子树、指针所有权与 `ScopeDot` 记忆隔离 |
+| [`dots-v2-session-centric-im.md`](arch/dots-v2-session-centric-im.md) | Dots v2 会话中心架构详细设计（**已裁决；M0–M4 全部实施**）：纯管家 Dot（物理剥离代码工具）+ 单份共享 `ChatSession`（群聊未 `@` 静默不揽活）+ 个人主观 `DreamDigest`（含 `LRU+TTL` 热脏池）三阶白盒检索 + `K→[]Workers` 任务 KV 账本 + 可编辑对比预览提示词优化卡与外部 IM 外联方案备忘 |
 
 ## 🧭 product/ — 产品规划
 
@@ -77,6 +86,8 @@
 | [`2026-10-15-legacy-capability-retirement-a04-a06.md`](devlog/2026-10-15-legacy-capability-retirement-a04-a06.md) | 遗留能力退场 A04–A06：发言环（`Runtime`/`TurnScheduler`）整条删除清单、旧顺序/调度字段的 read-compat 裁决与 `TeamSchedule` wire 兼容期限、角色注册表 legacy 数据兼容政策 |
 | [`2026-10-15-legacy-capability-retirement-a07-a10.md`](devlog/2026-10-15-legacy-capability-retirement-a07-a10.md) | 遗留能力退场 A07–A10：角色执行/权限保留裁决、提示词与插件读面标 legacy 可选能力、`goal.gov_snapshot` 只读观察面定性、旧 plan `stages` 与 `retire` 审计的冷读 fixture 及"计划阶段退场 ≠ 执行进度打点存活"区分 |
 | [`2026-10-15-legacy-capability-retirement-a11-a15.md`](devlog/2026-10-15-legacy-capability-retirement-a11-a15.md) | 遗留能力退场 A11–A15：历史报告/数据流工作包/产品片截图的"历史基线"标注与 GUI 权威文档纠偏、两个角色会话号派生的不合并裁决 + 跨实现一致性用例、恒空 TL 记录写路径的删除清单、workunit 唯一实现复核、架构文档状态矩阵收口 |
+| [`2026-11-25-goalplan-chain-probe.md`](devlog/2026-11-25-goalplan-chain-probe.md) | `goal_plan` 编排链路实机探针记录 |
+| [`2026-11-25-worktree-baseline-gate.md`](devlog/2026-11-25-worktree-baseline-gate.md) | worktree 基线门禁与验证记录 |
 
 ## 🔬 research/ — 调研报告
 
@@ -121,3 +132,6 @@
 | [`2026-10-15-product-direction-doc-review/README.md`](2026-10-15-product-direction-doc-review/README.md) | 产品方向文档梳理（仅文档证据）：Seelex/SeelexDot/SeelexBoss 定位、能力→模块→文件追踪表、冲突与待裁决问题、方向建议与文档治理清单 |
 | [`2026-10-28-service-split-performance-dot/README.md`](2026-10-28-service-split-performance-dot/README.md) | 当前服务边界与性能热点快照、S0–S5 开发规划、Exec Node 与 SeelexDot 的窄端口/MCP 契约（**规划，未实施**） |
 | [`2026-11-02-gui-tray/README.md`](2026-11-02-gui-tray/README.md) | `wi-p4-gui-tray` 交付说明与验收手册：关窗=隐藏到托盘（D23）、托盘`退出`作唯一真退出口、`SingleInstanceLock` 二次启动唤回首实例、`--tray` 无窗口启动，并补上 P3 实报的"空闲收敛无定时器"缺口（`Options.SweepInterval`，判据不变） |
+| [`2026-11-23-teammate2subagent-refactor/plan.md`](2026-11-23-teammate2subagent-refactor/plan.md) | Goal 吸收 Teamwork 与唯一执行单元 Subagent（`bound`/`ephemeral`）重构方案（**已实施**，取代早期 `teamwork-subagent-unification` 草案） |
+| [`2026-11-25-narabe-uta-frontend-redesign/plan.md`](2026-11-25-narabe-uta-frontend-redesign/plan.md) | Narabe-uta 前端工作台排版改版方案与验收口径（**已实施**） |
+| [`2026-11-26-thesis-update-materials/README.md`](2026-11-26-thesis-update-materials/README.md) | 毕业论文修正性更新素材包（实拍截图、Goal/Subagent 收敛与异步压缩 v2 替换口径、实测证据；**已应用至 `docs/thesis/`**） |

@@ -239,9 +239,23 @@ type DotDispatchListResult struct {
 	Records []dto.TaskDispatchKVView `json:"records"`
 }
 
-// PromptOptimizeParams 是 prompt.optimize 的参数（v30 D11）。
+// PromptOptimizeParams 是 prompt.optimize 的参数（v30 D11/M4）。
+//
+// SessionID 是承载优化调用的活宿主会话（引擎 QuickChat 在宿主侧）：板只做
+// host.invoke 隧道翻译，优化判据在 application/promptopt（宿主进程执行）。
 type PromptOptimizeParams struct {
 	dto.PromptOptimizeRequest
+	SessionID string `json:"session_id"`
+}
+
+func (p PromptOptimizeParams) Validate() error {
+	if err := p.PromptOptimizeRequest.Validate(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(p.SessionID) == "" {
+		return fmt.Errorf("hub: prompt.optimize 需要 session_id（承载 QuickChat 的活宿主）")
+	}
+	return nil
 }
 
 // PromptOptimizeResult 是 prompt.optimize 的回执。

@@ -130,14 +130,16 @@ var methodHandlers = map[string]methodHandler{
 	contracthub.MethodDotDispatchCreate: handleDotDispatchCreate,
 	contracthub.MethodDotCancelDispatch: handleDotCancelDispatch,
 	contracthub.MethodDotResumeWorker:   handleDotResumeWorker,
-	contracthub.MethodAccountDetails:    handleAccountDetails,
-	contracthub.MethodAccountUpsert:     handleAccountUpsert,
-	contracthub.MethodAccountDelete:     handleAccountDelete,
-	contracthub.MethodAccountWindow:     handleAccountWindow,
-	contracthub.MethodSessionFork:       handleSessionFork,
-	contracthub.MethodSessionDelete:     handleSessionDelete,
-	contracthub.MethodSessionArchive:    handleSessionArchive,
-	contracthub.MethodSessionMeta:       handleSessionMeta,
+	// 提示词优化（v30 M4/D11）：板侧纯 host.invoke 隧道翻译。
+	contracthub.MethodPromptOptimize: handlePromptOptimize,
+	contracthub.MethodAccountDetails: handleAccountDetails,
+	contracthub.MethodAccountUpsert:  handleAccountUpsert,
+	contracthub.MethodAccountDelete:  handleAccountDelete,
+	contracthub.MethodAccountWindow:  handleAccountWindow,
+	contracthub.MethodSessionFork:    handleSessionFork,
+	contracthub.MethodSessionDelete:  handleSessionDelete,
+	contracthub.MethodSessionArchive: handleSessionArchive,
+	contracthub.MethodSessionMeta:    handleSessionMeta,
 
 	// 驱动只读面（wi-p4-driver-read，ProtoVersion=2）：快照 / 向前翻页 / 裁决。
 	// 前两个只读会话内容端口；interaction.answer 只路由到宿主（板不解释业务）。

@@ -20,6 +20,15 @@ import {
   fileReferenceStripHTML,
   removeFileReference
 } from "./file-reference.js";
+import { KEYMAP_ACTIONS, escDismissChain, mentionTriggerFor, routeShortcut } from "./mode-keymap.js";
+import { MODE_AGENT, MODE_DOTS, applyModeShell, renderWorkerJumpBreadcrumb } from "./dot-chat-shell.js";
+import {
+  applyOptimizerResult,
+  cancelOptimizerCard,
+  confirmOptimizerCard,
+  createOptimizerCardState,
+  renderPromptOptimizerCard
+} from "./prompt-optimizer-card.js";
 import { createChatView } from "./chat-view.js";
 import { computeMessageWindow, createGUIClient } from "./client-state.js";
 import { registerMessageImageLoader } from "./message-images.js";
@@ -213,7 +222,9 @@ const elements = Object.fromEntries([
   "toggle-left-panel", "toggle-right-panel",
   "message-queue",
   "terminal-panel", "terminal-body", "terminal-tabs", "terminal-collapse",
-  "terminal-new", "terminal-close", "terminal-hide", "terminal-button"
+  "terminal-new", "terminal-close", "terminal-hide", "terminal-button",
+  // v30 M4：双形态落点——引用回复条（dots 专属）/ 提示词优化卡宿主 / K→Worker 面包屑。
+  "composer-quote-bar", "prompt-optimizer-host", "worker-jump-host"
 ].map(id => [id, document.getElementById(id)]));
 
 // ── 左侧主导航 ───────────────────────────────────────────────
@@ -268,8 +279,15 @@ function showLeftPage(page, persist = true) {
   }
   document.documentElement.dataset.leftPage = active;
   const isDotsMode = active === "dots";
-  document.documentElement.dataset.workspaceMode = isDotsMode ? "dots" : "agent";
-  if (!isDotsMode) delete document.documentElement.dataset.dotEmpty;
+  // v30 M4/D13：形态外壳切分（唯一入口）——工程专属控件（终端/权限四档/桌面开关/
+  // 思考强度/轨迹/右栏工程两页）按清单显隐，CSS 兜底与 JS 用同一份清单
+  // （dot-chat-shell.js）。先写形态再切控件。
+  applyModeShell(document.documentElement, isDotsMode ? MODE_DOTS : MODE_AGENT);
+  if (!isDotsMode) {
+    delete document.documentElement.dataset.dotEmpty;
+    // 引用条只在 IM 形态存在：切回工程页时清掉（S20 的 Esc/形态对称）。
+    clearQuoteBar();
+  }
   const modeBtn = document.getElementById("workspace-mode-switch");
   const modeLabel = document.getElementById("workspace-mode-label");
   if (modeBtn) {
@@ -6098,10 +6116,16 @@ function suggestionIcon(kind) {
 
 function acceptSuggestion(suggestion, trigger) {
   if (!suggestion) return;
-  // `@` 是文件引用：走**同一套插入代码**（file-reference.js 的 applyFileReference），
+  // `@` 是引用标记：走**同一套插入代码**（file-reference.js 的 applyFileReference），
   // 草稿不会被整段替换（`/` `#` `$` 那三个前缀的候选本来就是"整条输入 = 这个候选"，
   // 引用不是：它插在用户正在写的那句话里）。
   if (trigger === FILE_REF_TRIGGER) {
+    // v30 M4/D13/S20：dots 页的 `@` 是 Dot/成员点名（suggestion.kind === "mention"），
+    // 插入 `@名字` 而不是文件路径。
+    if (suggestion.kind === "mention") {
+      acceptMentionReference(suggestion.text);
+      return;
+    }
     acceptFileReference(suggestion.text);
     return;
   }
@@ -6311,6 +6335,15 @@ async function updateInlineSuggestions() {
   const cursor = elements.prompt.selectionStart ?? elements.prompt.value.length;
   const reference = fileReferenceQuery(elements.prompt.value, cursor);
   if (reference) {
+    // v30 M4/D13/S20：`@` 触发器按形态分流。dots 页只弹群成员/Dot 点名
+    // （MentionRef 语义），**绝不弹代码文件路径**（Dot 物理无代码权限）；
+    // 工程页才走工作区路径补全。
+    if (mentionTriggerFor(currentWorkspaceMode()) === "mentions") {
+      state.inlineRequest += 1;
+      state.inlineTrigger = FILE_REF_TRIGGER;
+      renderMentionSuggestions(reference.query);
+      return;
+    }
     const request = ++state.inlineRequest;
     state.inlineTrigger = FILE_REF_TRIGGER;
     renderFileReferenceSuggestions(request, reference.query);
@@ -7250,6 +7283,12 @@ async function applyEmbedAction(decision, frame) {
 document.addEventListener("keydown", event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
+    // v30 M4/D13/S20：双形态分家——dots 页是 IM 快速跳转（落 Dot 面板），
+    // 工程页才是命令面板。
+    if (routeShortcut(event, currentWorkspaceMode())?.action === KEYMAP_ACTIONS.chatJump) {
+      openChatJump();
+      return;
+    }
     openCommandPalette("/");
   }
   if (event.key === "Escape") {
@@ -8041,6 +8080,9 @@ document.addEventListener("keydown", event => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
   if (event.key !== "`" && event.key !== "~") return;
   event.preventDefault();
+  // v30 M4/D13/S20：形态路由的唯一判据在 mode-keymap.js——dots 页物理拦截
+  // （见过域即返回，绝不拉起终端；这是"不弹工程终端"的结构性保证，不是 if 补丁）。
+  if (routeShortcut(event, currentWorkspaceMode())?.action === KEYMAP_ACTIONS.blocked) return;
   if (event.shiftKey) terminalPanel.newTerminal();
   else terminalPanel.toggle();
 });
@@ -8707,5 +8749,350 @@ elements["dot-section"]?.addEventListener("keydown", async event => {
   } else if (event.key === "Escape" && event.target?.closest?.("#dot-create-form")) {
     dotPanelCreateOpen = false;
     await refreshDotPanel();
+  }
+});
+
+// ── v30 M4/D13 + D11：双形态分发的落点（IM 快速跳转 / 引用条 / 提示词优化卡 / K→Worker）──
+//
+// 判据全部在纯模块里（mode-keymap.js / dot-chat-shell.js / prompt-optimizer-card.js），
+// 这里只做接线与 DOM 落点——和仓库其它接线层同一取向：不在这里写第二份判定。
+
+function currentWorkspaceMode() {
+  return document.documentElement.dataset.workspaceMode === "dots" ? MODE_DOTS : MODE_AGENT;
+}
+
+// openChatJump 是 dots 页 Ctrl+K 的落点：IM 快速跳转 = 落到 Dot 面板并聚焦点名列，
+// 搜窗口/群/Dot 发起传唤都从这里进（工程命令面板不在 dots 页出现）。
+function openChatJump() {
+  showLeftPage("dots");
+  void refreshDotPanel({ ensureActiveSession: false });
+  const host = elements["dot-view"];
+  if (!host) return;
+  const focusable = host.querySelector("button, [tabindex]");
+  if (focusable && typeof focusable.focus === "function") focusable.focus();
+}
+
+// renderMentionSuggestions 是 dots 页 `@` 的点名候选（Dot 名 + 公共职责名录；
+// 成员表随 chat session 面接入时在此扩展——绝不掺入代码文件路径）。
+function renderMentionSuggestions(query) {
+  const needle = String(query || "").trim().toLowerCase();
+  const dots = Array.isArray(dotPanelDots) ? dotPanelDots : [];
+  const suggestions = dots
+    .filter(dot => {
+      if (!needle) return true;
+      const name = String(dot.name || dot.id || "").toLowerCase();
+      const summary = String(dot.routing_summary || "").toLowerCase();
+      return name.includes(needle) || summary.includes(needle);
+    })
+    .map(dot => ({
+      kind: "mention",
+      text: String(dot.name || dot.id || ""),
+      description: String(dot.routing_summary || dot.id || "").slice(0, 80)
+    }));
+  state.inlineSuggestions = suggestions.slice(0, 8);
+  state.inlineSelected = 0;
+  elements["inline-suggestions"].classList.toggle("hidden", state.inlineSuggestions.length === 0);
+  renderSuggestionList(elements["inline-suggestions"], state.inlineSuggestions, 0, FILE_REF_TRIGGER, 8, "没有匹配的 Dot（到 Dots 面板新建或刷新）");
+}
+
+// acceptMentionReference 把光标处的 @词 换成 @名字（与文件引用同一套"只改这个词"的口径）。
+function acceptMentionReference(name) {
+  const value = elements.prompt.value;
+  const cursor = elements.prompt.selectionStart ?? value.length;
+  let start = cursor;
+  while (start > 0 && !/\s/.test(value[start - 1])) start -= 1;
+  const head = value.slice(0, start);
+  const tail = value.slice(cursor);
+  const insert = "@" + name + " ";
+  elements.prompt.value = head + insert + tail;
+  hideInlineSuggestions();
+  markComposerEdited();
+  resizePrompt();
+  elements.prompt.focus();
+  const next = head.length + insert.length;
+  elements.prompt.setSelectionRange(next, next);
+}
+
+// ── 引用回复条（S20：dots 页 Ctrl+Shift+R 挂载；Esc 按关闭链清掉）──────────────
+// 引用是"这一句在回答哪条消息"的锚：只存在于 IM 形态（工程页无引用条）。
+// 数据面走 chat session 分片的 Quote 字段（M2 契约），这里只负责把锚挂上/清掉。
+let composerQuote = null; // { sender, summary, messageID } | null
+
+function mountQuoteBar() {
+  const bar = elements["composer-quote-bar"];
+  if (!bar) return;
+  if (!composerQuote) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+  bar.classList.remove("hidden");
+  bar.innerHTML = `<span class="quote-bar-label">正在引用回复</span>
+    <span class="quote-bar-sender">${escapeHtml(composerQuote.sender || "")}</span>
+    <span class="quote-bar-summary">${escapeHtml(composerQuote.summary || "")}</span>
+    <button type="button" class="icon-button" id="composer-quote-clear" title="取消引用" aria-label="取消引用">×</button>`;
+}
+
+function clearQuoteBar() {
+  composerQuote = null;
+  mountQuoteBar();
+}
+
+// quoteLatestMessage 取当前会话最后一条可见发言作引用锚（S20：气泡点按 `R` 同源）。
+function quoteLatestMessage() {
+  if (currentWorkspaceMode() !== MODE_DOTS) return;
+  let messages = [];
+  try {
+    const snapshot = client?.current?.();
+    messages = Array.isArray(snapshot?.conversation) ? snapshot.conversation : [];
+  } catch (error) {
+    messages = [];
+  }
+  const last = messages[messages.length - 1];
+  if (!last) {
+    showToast("当前会话还没有可引用的消息");
+    return;
+  }
+  const text = String(last.text || last.content || "").replace(/\s+/g, " ").trim();
+  composerQuote = {
+    sender: String(last.role_name || last.role || ""),
+    summary: text.length > 60 ? text.slice(0, 60) + "…" : text,
+    messageID: String(last.id || last.message_id || "")
+  };
+  mountQuoteBar();
+  elements.prompt?.focus?.();
+}
+
+elements["composer-quote-bar"]?.addEventListener("click", event => {
+  if (event.target?.closest?.("#composer-quote-clear")) clearQuoteBar();
+});
+
+// ── 提示词优化卡（S17：三处目标共用一张卡，双栏可编辑，确认回填 / 取消恢复）────
+let optimizerCardState = null;
+let optimizerCardTarget = null; // { kind, sessionID, contextMeta, read(), apply(text) }
+
+// openPromptOptimizerCard 是三点入口共用的开卡动作：
+//   - dot_system：Dot 面板的设定抽屉（目标 = 该 Dot 的 master 会话）；
+//   - subagent_role：Role 运维页的提示词框；
+//   - user_composer：主输入框草稿（当前会话）。
+function openPromptOptimizerCard(target) {
+  const draft = String(target.read?.() ?? "").trim();
+  if (!draft) {
+    showToast("先写一点内容再优化（空草稿没有可优化的东西）");
+    return;
+  }
+  optimizerCardTarget = target;
+  optimizerCardState = createOptimizerCardState({ targetKind: target.kind, original: draft });
+  renderOptimizerCard();
+  void requestPromptOptimization(draft);
+}
+
+async function requestPromptOptimization(draft) {
+  const target = optimizerCardTarget;
+  if (!target || !optimizerCardState) return;
+  let result = null;
+  try {
+    result = await invoke("OptimizePrompt", target.sessionID || activeSessionID || "", target.kind, draft, target.contextMeta || {});
+  } catch (error) {
+    showToast(`优化失败：${error?.message || error}`);
+    return;
+  }
+  if (!result || !optimizerCardState) return;
+  applyOptimizerResult(optimizerCardState, result);
+  renderOptimizerCard();
+}
+
+function renderOptimizerCard() {
+  const host = elements["prompt-optimizer-host"];
+  if (!host) return;
+  if (!optimizerCardState) {
+    host.classList.add("hidden");
+    host.innerHTML = "";
+    return;
+  }
+  host.classList.remove("hidden");
+  host.innerHTML = renderPromptOptimizerCard(optimizerCardState);
+}
+
+function closeOptimizerCard() {
+  optimizerCardState = null;
+  optimizerCardTarget = null;
+  renderOptimizerCard();
+}
+
+function handleOptimizerAction(action) {
+  if (!optimizerCardState || !optimizerCardTarget) return;
+  if (action === "optimize") {
+    const draft = optimizerCardState.optimized || optimizerCardState.original;
+    void requestPromptOptimization(draft);
+    return;
+  }
+  if (action === "confirm") {
+    const applied = confirmOptimizerCard(optimizerCardState);
+    if (!applied) return;
+    optimizerCardTarget.apply?.(applied.text);
+    closeOptimizerCard();
+    return;
+  }
+  if (action === "cancel") {
+    const restored = cancelOptimizerCard(optimizerCardState);
+    optimizerCardTarget.apply?.(restored.text);
+    closeOptimizerCard();
+    return;
+  }
+  if (action === "close") closeOptimizerCard();
+}
+
+elements["prompt-optimizer-host"]?.addEventListener("click", event => {
+  const button = event.target?.closest?.("[data-optimizer-action]");
+  if (button && optimizerCardState) handleOptimizerAction(button.dataset.optimizerAction);
+});
+
+// 双栏可编辑：input 委托把两侧的当前值写回状态（双向联动的唯一落点）。
+elements["prompt-optimizer-host"]?.addEventListener("input", event => {
+  const field = event.target?.dataset?.optimizerField;
+  if (!field || !optimizerCardState) return;
+  optimizerCardState[field] = event.target.value;
+  optimizerCardState[field === "original" ? "dirtyOriginal" : "dirtyCard"] = true;
+  const host = elements["prompt-optimizer-host"];
+  const confirmButton = host?.querySelector?.('[data-optimizer-action="confirm"]');
+  if (confirmButton) confirmButton.disabled = !String(optimizerCardState.optimized || "").trim();
+});
+
+// 三处入口的触发器（[data-optimize-prompt] = 目标词表值）。
+document.addEventListener("click", event => {
+  const trigger = event.target?.closest?.("[data-optimize-prompt]");
+  if (!trigger) return;
+  const kind = trigger.dataset.optimizePrompt || "user_composer";
+  if (kind === "user_composer") {
+    openPromptOptimizerCard({
+      kind,
+      sessionID: activeSessionID || "",
+      read: () => elements.prompt?.value || "",
+      apply: text => {
+        elements.prompt.value = text;
+        markComposerEdited();
+        resizePrompt();
+        elements.prompt.focus();
+      }
+    });
+    return;
+  }
+  if (kind === "subagent_role") {
+    const field = document.querySelector("[data-role-prompt-editor]");
+    openPromptOptimizerCard({
+      kind,
+      sessionID: activeSessionID || "",
+      read: () => field?.value || "",
+      apply: text => {
+        if (!field) return;
+        field.value = text;
+        field.dispatchEvent?.(new Event("input", { bubbles: true }));
+      }
+    });
+    return;
+  }
+  if (kind === "dot_system") {
+    const field = document.querySelector("[data-dot-custom-prompt]");
+    const dot = (dotPanelDots || []).find(item => item.id === dotPanelSelectedID) || null;
+    openPromptOptimizerCard({
+      kind,
+      sessionID: String(dot?.master_session_ref?.session_id || activeSessionID || ""),
+      contextMeta: dot ? { route: String(dot.routing_summary || ""), name: String(dot.name || "") } : {},
+      read: () => field?.value || dot?.custom_prompt || "",
+      apply: text => {
+        if (!field) return;
+        field.value = text;
+        field.dispatchEvent?.(new Event("input", { bubbles: true }));
+      }
+    });
+  }
+});
+
+// 形态级快捷键：优化卡（Ctrl+Shift+P）/ 形态切换（Ctrl+Shift+M）/ 引用回复（Ctrl+Shift+R）。
+document.addEventListener("keydown", event => {
+  const routed = routeShortcut(event, currentWorkspaceMode());
+  if (!routed) return;
+  if (routed.action === KEYMAP_ACTIONS.optimizerCard) {
+    event.preventDefault();
+    openPromptOptimizerCard({
+      kind: "user_composer",
+      sessionID: activeSessionID || "",
+      read: () => elements.prompt?.value || "",
+      apply: text => {
+        elements.prompt.value = text;
+        markComposerEdited();
+        resizePrompt();
+        elements.prompt.focus();
+      }
+    });
+    return;
+  }
+  if (routed.action === KEYMAP_ACTIONS.modeToggle) {
+    event.preventDefault();
+    showLeftPage(currentWorkspaceMode() === MODE_DOTS ? "tasks" : "dots");
+    return;
+  }
+  if (routed.action === KEYMAP_ACTIONS.quoteReply) {
+    event.preventDefault();
+    quoteLatestMessage();
+  }
+});
+
+// Esc 的形态化关闭链（S20）：优化卡先于引用条；只在 dots 页接管引用条那一格
+// （其它格的既有处理各自保留）。
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || currentWorkspaceMode() !== MODE_DOTS) return;
+  if (event.defaultPrevented) return;
+  if (optimizerCardState) {
+    event.preventDefault();
+    handleOptimizerAction("cancel");
+    return;
+  }
+  if (composerQuote) {
+    event.preventDefault();
+    clearQuoteBar();
+  }
+});
+
+// ── K→Worker 跨态跳转（S19）：从 Dot 任务 KV 看板点开 Worker 工程会话时，
+// 顶栏渲染返回面包屑；点返回切回 dots 形态并恢复原指令会话。
+let workerJumpOrigin = null; // { keySessionID, summary }
+
+function renderWorkerJump() {
+  const host = elements["worker-jump-host"];
+  if (!host) return;
+  const html = renderWorkerJumpBreadcrumb(workerJumpOrigin);
+  if (!html) {
+    host.classList.add("hidden");
+    host.innerHTML = "";
+    return;
+  }
+  host.classList.remove("hidden");
+  host.innerHTML = html;
+}
+
+function jumpToWorkerSession(workerSessionID, origin) {
+  workerJumpOrigin = origin || null;
+  renderWorkerJump();
+  showLeftPage("tasks");
+  if (workerSessionID) void resumeSessionFromList(workerSessionID, { keepLeftPage: true });
+}
+
+document.addEventListener("click", event => {
+  const jumpWorker = event.target?.closest?.("[data-jump-worker]");
+  if (jumpWorker) {
+    const summaryText = jumpWorker.dataset.jumpSummary || "";
+    const keySessionID = jumpWorker.dataset.jumpKeySession || "";
+    jumpToWorkerSession(jumpWorker.dataset.jumpWorker, keySessionID ? { keySessionID, summary: summaryText } : null);
+    return;
+  }
+  const back = event.target?.closest?.("[data-worker-jump-back]");
+  if (back) {
+    const keySessionID = back.dataset.workerJumpBack || "";
+    workerJumpOrigin = null;
+    renderWorkerJump();
+    showLeftPage("dots");
+    if (keySessionID) void resumeSessionFromList(keySessionID, { keepLeftPage: true });
   }
 });

@@ -95,6 +95,7 @@ sequenceDiagram
 | `terminal_bridge.go` | 右栏终端子页的 Bridge 方法（`TerminalOpen/Write/Resize/Close/List`）与 `seelex:terminal` 事件外投；工作目录取后端当前工作区根。 |
 | [`terminal/`](terminal/README.md) | 本地终端会话管理（跨平台 PTY 多开、读写、resize、退出码）。 |
 | `assets.go` | `//go:embed frontend/dist`。 |
+| `bridge_prompt.go` | v30 M4/D11：提示词优化桥（`OptimizePrompt` 转发到 `port.PromptOptimizer`，经板 `prompt.optimize` 隧道到活宿主；三处对比预览卡共用一个方法）。 |
 | `run_wails.go` / `run_stub.go` | build tags 下的真实 GUI 与不可用 stub。 |
 | `dialogs_gui.go` / `dialogs_stub.go` | 平台目录选择适配。 |
 | `composer_media.go` | 输入框图片附件的桥面：`AttachComposerImage`（base64 解码 → 媒体域落盘 + 随图入队）、`ComposerImageData`（按 ref 读回缩略图字节）、`OpenComposerImage`（定位原图交给系统默认查看器）。提交时 `SubmitToSession` 的第三个参数把 ref 解析成展示元数据写进用户消息（见「输入框图片附件」§）。 |

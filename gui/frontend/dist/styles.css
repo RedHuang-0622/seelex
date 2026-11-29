@@ -8821,6 +8821,100 @@ html[data-has-wallpaper="true"] .right-overview-capsule {
 .workbench-pane-tabs { margin-bottom: 10px; }
 .is-wb-filtered { display: none !important; }
 html[data-workspace-mode="agent"] .dot-only { display: none; }
+
+/* ── v30 M4/D13：双形态界面切分（CSS 兜底）────────────────────────────────
+   工程专属控件在 dots IM 形态一律隐藏：Dot 物理无代码/桌面权限，终端、权限四档、
+   「允许操作电脑」、思考强度、轨迹页签与右栏工程两页都不该出现在聊天页。
+   清单与 dot-chat-shell.js 的 agentOnlySelectors 同一批（改一处同步另一处）。 */
+html[data-workspace-mode="dots"] #terminal-button,
+html[data-workspace-mode="dots"] #perm-profile-group,
+html[data-workspace-mode="dots"] #perm-desktop-toggle,
+html[data-workspace-mode="dots"] #reasoning-effort-control,
+html[data-workspace-mode="dots"] [data-agent-only],
+html[data-workspace-mode="dots"] [data-right-page="explorer-page"],
+html[data-workspace-mode="dots"] [data-right-page="terminal-page"] {
+  display: none !important;
+}
+
+/* 引用回复条（dots 专属）：贴输入框上沿的横条，空时由 .hidden 收起。 */
+.composer-quote-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent, #6ea8fe);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--accent, #6ea8fe) 10%, transparent);
+  font-size: 12px;
+}
+.composer-quote-bar .quote-bar-label { opacity: 0.7; }
+.composer-quote-bar .quote-bar-sender { font-weight: 600; }
+.composer-quote-bar .quote-bar-summary {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+/* K→Worker 跨态跳转的返回面包屑（S19）：仅在有跳转来路时渲染。 */
+.worker-jump-host { padding: 4px 12px 0; }
+.worker-jump-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.worker-jump-back:hover { background: var(--surface-hover, rgba(255, 255, 255, 0.06)); }
+
+/* 提示词优化卡（S17）：居中弹出层 + 双栏可编辑对比。 */
+.prompt-optimizer-host { position: fixed; inset: 0; z-index: var(--layer-modal); display: grid; place-items: center; background: var(--overlay); }
+.prompt-optimizer-card {
+  width: min(920px, 92vw);
+  max-height: 82vh;
+  overflow: auto;
+  padding: 16px 18px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+  border-radius: var(--r-xl);
+  background: var(--surface, #14161a);
+  box-shadow: var(--shadow);
+}
+.optimizer-card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.optimizer-card-title { font-weight: 600; }
+.optimizer-card-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.optimizer-column { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.optimizer-column textarea {
+  min-height: 180px;
+  resize: vertical;
+  padding: 10px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: inherit;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.optimizer-rationale {
+  margin: 10px 0;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-size: 12px;
+  opacity: 0.85;
+  white-space: pre-wrap;
+}
+.optimizer-card-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+/* 卡内按钮自己抹掉组件库按钮皮（行内按钮宪法）：默认无底，主按钮沿用既有 primary-button 皮。 */
+.optimizer-card-actions .action-button { background: transparent; }
+.optimizer-card-actions .action-button:disabled { opacity: 0.45; cursor: not-allowed; }
 /* Dots 形态且当前没有任何 Dot 时，隐藏 SeelexAgent 的旧对话正文，展示独立空态 */
 html[data-workspace-mode="dots"][data-dot-empty="true"] #conversation,
 html[data-workspace-mode="dots"][data-dot-empty="true"] #composer,

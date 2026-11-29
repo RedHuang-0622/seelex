@@ -4,10 +4,40 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/RedHuang-0622/Seele/seelectx"
+	"github.com/RedHuang-0622/Seele/types"
 	"github.com/RedHuang-0622/seelex/application/assembly"
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/application/promptopt"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
+
+// quickChatCompleter 把引擎 QuickChat 折成 promptopt.Completer（单轮、无工具、
+// 独立 history；与 quickChatSummarizer 同一适配取向，不复制判据）。
+type quickChatCompleter struct {
+	runtime quickChatSource
+}
+
+func (c quickChatCompleter) Complete(ctx context.Context, system, user string) (string, error) {
+	qc, err := c.runtime.QuickChat()
+	if err != nil {
+		return "", err
+	}
+	message, err := qc.Complete(ctx, seelectx.QuickChatRequest{
+		Messages: []types.Message{
+			{Role: "system", Content: &system},
+			{Role: "user", Content: &user},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	if message.Content == nil {
+		return "", nil
+	}
+	return *message.Content, nil
+}
 
 func hostInvokeTurnContext(ctx context.Context) context.Context {
 	if ctx == nil {
@@ -85,6 +115,18 @@ func SessionP2Invocations(sessionAssembly *SessionAssembly) map[string]InvokeHan
 				return nil, err
 			}
 			return search.SearchHistory(ctx, params.Query, params.Limit)
+		}
+	}
+	// v30 M4/D11：提示词优化（QuickChat 承载；优化判据在 application/promptopt）。
+	// dot-session 装配同样可用（Dot 管理面板优化 dot_system 提示词走 master 宿主）。
+	if sessionAssembly.Runtime != nil {
+		service := promptopt.Service{Completer: quickChatCompleter{runtime: sessionAssembly.Runtime}}
+		out[apphub.UnitMethodPromptOptimize] = func(ctx context.Context, raw json.RawMessage) (any, error) {
+			var request dto.PromptOptimizeRequest
+			if err := json.Unmarshal(raw, &request); err != nil {
+				return nil, err
+			}
+			return service.Optimize(ctx, request)
 		}
 	}
 	if conversation := components.Conversation.Unified; conversation != nil {

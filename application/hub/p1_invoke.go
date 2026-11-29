@@ -39,6 +39,10 @@ const (
 	UnitMethodSessionDelete       = "session.delete"
 	UnitMethodSessionArchive      = "session.archive"
 	UnitMethodSessionMeta         = "session.meta"
+	// UnitMethodPromptOptimize 是提示词优化的单元方法（v30 M4/D11）：板经
+	// host.invoke 隧道把 dto.PromptOptimizeRequest 交给活宿主，宿主侧
+	// application/promptopt（QuickChat 承载）改写后回 dto.PromptOptimizeResult。
+	UnitMethodPromptOptimize = "prompt.optimize"
 )
 
 type ToolRecordParams = contracthub.ToolRecordParams
@@ -55,6 +59,9 @@ type AccountSelectResult = contracthub.AccountSelectResult
 
 type WorkspaceReadParams = contracthub.WorkspaceReadParams
 type WorkspaceReadResult = contracthub.WorkspaceReadResult
+
+type PromptOptimizeParams = contracthub.PromptOptimizeParams
+type PromptOptimizeResult = contracthub.PromptOptimizeResult
 
 type QueueReorderParams = contracthub.QueueReorderParams
 type QueueReorderResult = contracthub.QueueReorderResult

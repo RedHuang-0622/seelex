@@ -66,6 +66,8 @@ type DriverPorts struct {
 	DotActions port.DotActions
 	// DotPointers 是 `dot.session.*` / `dot.share` / `dot.revoke`（v29）：Dot 指针管辖面。
 	DotPointers port.DotPointers
+	// PromptOptimizer 是 `prompt.optimize`（v30 M4/D11）：提示词优化隧道面。
+	PromptOptimizer port.PromptOptimizer
 
 	// —— subagentunit：子代理的同源投影 ——
 
@@ -254,6 +256,9 @@ var driverPortGrades = []driverPortGrade{
 	{name: "dotpointers", unit: "dotunit", level: driverPortOptional,
 		breaks: "Dot 指针列表与客场地管辖动作退场（v29）",
 		isSet:  func(p DriverPorts) bool { return p.DotPointers != nil }},
+	{name: "promptoptimizer", unit: "dotunit", level: driverPortOptional,
+		breaks: "M4 提示词优化卡无数据源（三处对比预览卡退场）",
+		isSet:  func(p DriverPorts) bool { return p.PromptOptimizer != nil }},
 }
 
 // Critical 报告**关键端口**缺失（D7：关键模块失败 = 明确"不能运行"，不许静默降级）。
@@ -338,6 +343,7 @@ func DriverPortsFromClient(client *hubclient.Client) DriverPorts {
 		Dots:                  client,
 		DotActions:            client,
 		DotPointers:           client,
+		PromptOptimizer:       client,
 	}
 }
 
@@ -381,4 +387,5 @@ var (
 	_ port.Dots                  = (*hubclient.Client)(nil)
 	_ port.DotActions            = (*hubclient.Client)(nil)
 	_ port.DotPointers           = (*hubclient.Client)(nil)
+	_ port.PromptOptimizer       = (*hubclient.Client)(nil)
 )

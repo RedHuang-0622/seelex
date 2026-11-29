@@ -521,6 +521,7 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"orphan.list",
 		"policy.read",
 		"policy.write",
+		"prompt.optimize",
 		"queue.recall",
 		"queue.reorder",
 		"reference.tool_result",
