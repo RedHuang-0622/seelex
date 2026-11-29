@@ -131,6 +131,11 @@ type DotPointersPort = port.DotPointers
 // RPC 隧道到活宿主（application/promptopt 判据在宿主进程执行）。
 type PromptOptimizerPort = port.PromptOptimizer
 
+// DotTaskBoardPort / DotChatSessionsPort 是 Dot 面板两条只读数据面的本地别名
+// （v30 M4/S19）：任务 KV 看板（dot.dispatch.list）与聊天窗口列表（dot.chat.list）。
+type DotTaskBoardPort = port.DotTaskBoard
+type DotChatSessionsPort = port.DotChatSessions
+
 // WorkItems 是工作项、teammate 与会话实时投影面（owner：`application/execution`）。
 type WorkItems = port.WorkItems
 
@@ -250,6 +255,10 @@ type Dependencies struct {
 	Dots port.Dots
 	// PromptOptimizer：提示词优化面（v30 M4/D11；三处对比预览卡的数据源）。
 	PromptOptimizer PromptOptimizerPort
+	// DotTaskBoard：Dot 任务 KV 看板读面（v30 M4/S19；dots 右栏看板与 Worker 跳转）。
+	DotTaskBoard DotTaskBoardPort
+	// DotChatSessions：Dot 聊天窗口列表（v30 M4/S19；群头栏驻群成员与窗口切换）。
+	DotChatSessions DotChatSessionsPort
 	// DotActions：Dot 显式写面（v26；create/delete/bind/unbind/start/stop）。
 	DotActions DotActionsPort
 	// DotPointers：Dot 指针列表与管辖权动作面（v29；dot.session.* / dot.share / dot.revoke）。

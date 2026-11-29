@@ -308,6 +308,8 @@ export function renderRoleManagementPane(role, { plugins = [], presets = PRESET_
       <label class="settings-field">岗位系统提示词（System Prompt）
         <textarea id="role-edit-prompt" rows="6" placeholder="定义该子代理的角色定位、工作纪律与交付标准">${escapeHtml(isCreating ? "" : (target?.system_prompt || ""))}</textarea>
       </label>
+      <!-- v30 M4/D11：Role 提示词的优化入口（弹出可编辑对比预览卡，确认才回填） -->
+      <button type="button" class="secondary role-optimize-prompt" data-optimize-prompt="subagent_role">${icon("pen-line", 14)} 优化提示词</button>
       <footer class="role-editor-actions">
         ${!isCreating && isPreset && target?.customized ? `<button id="role-reset-btn" class="secondary" type="button">恢复预置默认</button>` : ""}
         ${!isCreating && !isPreset ? `<button id="role-delete-btn" class="secondary" type="button">删除 Role</button>` : ""}

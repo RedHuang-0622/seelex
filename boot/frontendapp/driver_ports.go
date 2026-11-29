@@ -68,6 +68,10 @@ type DriverPorts struct {
 	DotPointers port.DotPointers
 	// PromptOptimizer 是 `prompt.optimize`（v30 M4/D11）：提示词优化隧道面。
 	PromptOptimizer port.PromptOptimizer
+	// DotTaskBoard 是 `dot.dispatch.list`（v30 M4/S19）：Dot 任务 KV 看板读面。
+	DotTaskBoard port.DotTaskBoard
+	// DotChatSessions 是 `dot.chat.list`（v30 M4/S19）：Dot 聊天窗口读面。
+	DotChatSessions port.DotChatSessions
 
 	// —— subagentunit：子代理的同源投影 ——
 
@@ -259,6 +263,12 @@ var driverPortGrades = []driverPortGrade{
 	{name: "promptoptimizer", unit: "dotunit", level: driverPortOptional,
 		breaks: "M4 提示词优化卡无数据源（三处对比预览卡退场）",
 		isSet:  func(p DriverPorts) bool { return p.PromptOptimizer != nil }},
+	{name: "dottaskboard", unit: "dotunit", level: driverPortOptional,
+		breaks: "dots 右栏任务 KV 看板与 Worker 跨态跳转退场（S19）",
+		isSet:  func(p DriverPorts) bool { return p.DotTaskBoard != nil }},
+	{name: "dotchatsessions", unit: "dotunit", level: driverPortOptional,
+		breaks: "dots 群头栏的窗口/驻群成员数据退场（S19）",
+		isSet:  func(p DriverPorts) bool { return p.DotChatSessions != nil }},
 }
 
 // Critical 报告**关键端口**缺失（D7：关键模块失败 = 明确"不能运行"，不许静默降级）。
@@ -344,6 +354,8 @@ func DriverPortsFromClient(client *hubclient.Client) DriverPorts {
 		DotActions:            client,
 		DotPointers:           client,
 		PromptOptimizer:       client,
+		DotTaskBoard:          client,
+		DotChatSessions:       client,
 	}
 }
 
@@ -388,4 +400,6 @@ var (
 	_ port.DotActions            = (*hubclient.Client)(nil)
 	_ port.DotPointers           = (*hubclient.Client)(nil)
 	_ port.PromptOptimizer       = (*hubclient.Client)(nil)
+	_ port.DotTaskBoard          = (*hubclient.Client)(nil)
+	_ port.DotChatSessions       = (*hubclient.Client)(nil)
 )

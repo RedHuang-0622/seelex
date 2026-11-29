@@ -33,6 +33,21 @@ func (c *Client) ListDots(ctx context.Context) ([]dto.DotView, int, error) {
 	return listed.Dots, listed.PinnedLimit, nil
 }
 
+// DotUpdate 实现 port.DotActions：dot.edit update（干净编辑，不动渠道/master）。
+func (c *Client) DotUpdate(ctx context.Context, id string, spec dto.DotSpec) (dto.DotView, error) {
+	reply, err := c.call(ctx, contracthub.MethodDotEdit, contracthub.DotEditParams{
+		Op: contracthub.DotOpUpdate, ID: id, Spec: &spec,
+	})
+	if err != nil {
+		return dto.DotView{}, err
+	}
+	var res contracthub.DotEditResult
+	if err := reply.DecodeResult(&res); err != nil {
+		return dto.DotView{}, fmt.Errorf("dot.edit update 回执无法解析: %w", err)
+	}
+	return res.Dot, nil
+}
+
 // ListDotPointers 实现 port.DotPointers：返回 dotID 拥有或被分享的任务会话指针列表（v29）。
 func (c *Client) ListDotPointers(ctx context.Context, dotID string) ([]dto.DotPointerView, error) {
 	reply, err := c.call(ctx, contracthub.MethodDotSessionList, contracthub.DotSessionListParams{DotID: dotID})

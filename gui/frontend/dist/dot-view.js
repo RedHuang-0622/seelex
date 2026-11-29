@@ -128,7 +128,18 @@ export function renderDotSettingsDrawer(dot) {
   const platform = String(dot?.channel?.platform || "telegram");
   const chatID = String(dot?.channel?.chat_id || "");
   const title = String(dot?.channel?.title || "");
+  const customPrompt = String(dot?.custom_prompt || "");
+  const routingSummary = String(dot?.merged_routing_summary || dot?.project_map?.merged_routing_summary || "");
   return `<div class="dot-settings-drawer dot-bind-form" data-bind-for="${escapeHtml(dotID)}">
+    <div class="dot-settings-drawer-head muted">身份设定（自定义提示词 + 多项目派工路由；不进代码工具）</div>
+    <label class="dot-settings-field">自定义提示词
+      <textarea id="dot-custom-prompt-input" data-dot-custom-prompt rows="4" placeholder="在这具 Dot 的身份包之上追加的个性化口径（可空）">${escapeHtml(customPrompt)}</textarea>
+    </label>
+    <button type="button" class="icon-button dot-optimize-prompt" title="优化提示词 (Ctrl+Shift+P)" aria-label="优化提示词" data-optimize-prompt="dot_system">${icon("pen-line", 14)}</button>
+    <label class="dot-settings-field">多项目派工路由说明
+      <textarea id="dot-routing-summary-input" rows="3" placeholder="什么样的活派给哪个项目（职责边界与统筹口径，可空）">${escapeHtml(routingSummary)}</textarea>
+    </label>
+    <button type="button" class="secondary dot-settings-save" data-dot-settings-save>保存身份设定</button>
     <div class="dot-settings-drawer-head muted">可选外部渠道绑定（不影响直接在 Dots 工作台交互）</div>
     <input class="dot-bind-platform" type="text" placeholder="平台（telegram）" aria-label="平台" value="${escapeHtml(platform)}" />
     <input class="dot-bind-chat" type="text" placeholder="chat id" aria-label="chat id" value="${escapeHtml(chatID)}" />
@@ -401,4 +412,100 @@ export function renderDotPointers(pointers, dotID = "") {
     </div>`;
   });
   return `<div class="dot-pointers">${rows.join("")}</div>`;
+}
+
+// ── v30 M4/S19：任务 KV 看板与 IM 群头栏（dots 形态的两块真数据面）─────────────
+//
+// 数据源：板 dot.dispatch.list（同 Dot 跨窗口共享直读；跨 Dot 由板侧拒绝）与
+// dot.chat.list（该 Dot 的聊天窗口）。本文件只渲染，管辖权与状态词表都在板侧。
+
+const DISPATCH_STATE_LABELS = {
+  running: "进行中",
+  review: "待查阅",
+  settled: "已结案",
+  partial_failed: "部分失败",
+  cancelled: "已刹停"
+};
+
+const WORKER_STATE_LABELS = {
+  running: "在跑",
+  done: "完成",
+  failed: "失败",
+  cancelled: "已刹停",
+  blocked_permission: "撞权限墙",
+  interrupted: "已中断"
+};
+
+const CHAT_KIND_LABELS = {
+  direct: "私聊",
+  group: "群聊",
+  dot_a2a: "传唤"
+};
+
+// renderDotTaskBoard 渲染右栏「本 Dot 任务 KV 看板」：每条派发单一行，
+// 行内 Worker 可点（data-jump-worker → 切到 agent 工程页并带返回面包屑）。
+export function renderDotTaskBoard(records = [], dotID = "") {
+  const rows = Array.isArray(records) ? records : [];
+  if (!rows.length) {
+    return `<div class="dot-task-board muted" data-board-dot="${escapeHtml(String(dotID))}">还没有派发单：让管家派活后，这里按 K（指令）→ V（Workers）列出进度。</div>`;
+  }
+  const items = rows.map(record => {
+    const state = DISPATCH_STATE_LABELS[record.aggregate_state] || record.aggregate_state || "";
+    const unread = Number(record.unread_count || 0);
+    const summary = String(record.instruction_summary || "").trim() || "（未写摘要）";
+    const keySession = escapeHtml(String(record.key_session_id || ""));
+    const workers = (record.workers || []).map(worker => {
+      const label = WORKER_STATE_LABELS[worker.status] || worker.status || "";
+      const unreadDot = worker.delivery_read_state === "unread" ? `<span class="dot-worker-unread" title="有新交付"></span>` : "";
+      return `<button type="button" class="dot-worker-chip is-${escapeHtml(worker.status || "")}"
+        data-jump-worker="${escapeHtml(String(worker.worker_session_id || ""))}"
+        data-jump-key-session="${keySession}"
+        data-jump-summary="${escapeHtml(summary)}"
+        title="${escapeHtml(String(worker.role_id || "") || "Worker")} · ${escapeHtml(label)}${worker.target_workspace_id ? " · " + escapeHtml(String(worker.target_workspace_id)) : ""}">
+        <span class="dot-worker-role">${escapeHtml(String(worker.role_id || "worker"))}</span>
+        <span class="dot-worker-state">${escapeHtml(label)}</span>${unreadDot}
+      </button>`;
+    }).join("");
+    return `<div class="dot-dispatch-row" data-dispatch-id="${escapeHtml(String(record.dispatch_id || ""))}">
+      <div class="dot-dispatch-head">
+        <span class="dot-dispatch-summary" title="${escapeHtml(summary)}">${escapeHtml(summary)}</span>
+        <span class="chip dot-dispatch-state is-${escapeHtml(record.aggregate_state || "")}">${escapeHtml(state)}</span>
+        ${unread ? `<span class="dot-dispatch-unread">未读 ${unread}</span>` : ""}
+      </div>
+      <div class="dot-dispatch-workers">${workers}</div>
+    </div>`;
+  }).join("");
+  return `<div class="dot-task-board" data-board-dot="${escapeHtml(String(dotID))}">${items}</div>`;
+}
+
+// renderDotChatHeader 渲染 dots 形态的 IM 头栏：当前 Dot（头像+名+状态）与它的
+// 聊天窗口（私聊/群聊/传唤）；群聊额外展示驻群 Dot 头像组（"驻群 Dots" 的唯一
+// 数据面是 dot.chat.list 的 members）。
+export function renderDotChatHeader({ dot, sessions } = {}) {
+  if (!dot || !dot.id) return "";
+  const name = String(dot.name || dot.id);
+  const avatar = renderAvatar("agent", name, 26, { decorative: true });
+  const status = dot.status === "bound" ? "工作台就绪" : "待开启";
+  const list = Array.isArray(sessions) ? sessions : [];
+  const windows = list.slice(0, 6).map(session => {
+    const kind = CHAT_KIND_LABELS[session.kind] || session.kind || "";
+    const title = String(session.title || "").trim() || kind;
+    const members = (session.members || []).slice(0, 5).map(id => renderAvatar("agent", String(id), 16, { decorative: true })).join("");
+    return `<span class="dot-chat-window" title="${escapeHtml(String(session.session_id || ""))}">
+      <span class="chip">${escapeHtml(kind)}</span>
+      <span class="dot-chat-window-title">${escapeHtml(title)}</span>
+      ${members ? `<span class="dot-chat-members">${members}</span>` : ""}
+    </span>`;
+  }).join("");
+  const windowsBlock = list.length
+    ? `<div class="dot-chat-windows">${windows}</div>`
+    : `<div class="dot-chat-windows muted">还没有聊天窗口（在 Dots 面板开启会话或建群）</div>`;
+  return `<div class="dot-chat-header" data-chat-header-dot="${escapeHtml(String(dot.id))}">
+    <span class="dot-chat-header-avatar">${avatar}</span>
+    <div class="dot-chat-header-id">
+      <span class="dot-chat-header-name">${escapeHtml(name)}</span>
+      <span class="dot-chat-header-status">${escapeHtml(status)}</span>
+    </div>
+    ${windowsBlock}
+  </div>`;
 }

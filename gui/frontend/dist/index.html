@@ -126,6 +126,7 @@
         <div id="conversation-shell" class="conversation-shell">
           <div id="branch-origin" class="branch-origin hidden" role="status"></div>
           <div id="history-bar" class="history-bar hidden"><button id="load-history" class="icon-button history-button" type="button" title="加载更早消息" aria-label="加载更早消息" data-icon="message"></button><button id="latest-history" class="icon-button history-button is-latest hidden" type="button" title="回到最新消息" aria-label="回到最新消息" data-icon="send"></button></div>
+          <div id="dot-chat-header" class="dot-chat-header-host dot-only hidden" role="region" aria-label="Dot 会话头栏"></div>
           <div id="dot-task-strip" class="dot-task-strip hidden" role="region" aria-label="任务会话进程状态"></div>
           <div class="conversation-body">
             <div id="conversation" class="conversation" aria-live="polite"></div>
@@ -440,6 +441,10 @@
           <button class="code-pane-tab" type="button" role="tab" aria-selected="false" data-workbench-page="work">任务</button>
           <button class="code-pane-tab" type="button" role="tab" aria-selected="false" data-workbench-page="pointers">指针</button>
         </div>
+        <section id="dot-task-board-section" class="dot-task-board-section hidden">
+          <div class="section-title"><span>本 Dot 任务 KV 看板</span><span id="dot-task-board-count" class="badge">K → Workers</span></div>
+          <div id="dot-task-board" class="dot-task-board muted">（选中一个 Dot 后显示它的派发单）</div>
+        </section>
         <section id="dot-right-pointers-section" class="dot-right-pointers-section hidden" data-wb-group="pointers">
           <div class="section-title"><span>指针</span><span id="dot-right-pointers-count" class="badge">0</span></div>
           <div id="dot-right-pointers" class="dot-pointers muted">（暂无受管辖的任务会话指针）</div>

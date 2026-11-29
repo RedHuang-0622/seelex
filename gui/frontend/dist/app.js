@@ -65,7 +65,7 @@ import { renderGoalDetail, renderGoalPanel } from "./goal-board-view.js";
 import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamBoard, renderTeamPage, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
 import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
-import { buildDotBindSpec, buildDotCreateSpec, renderDots, renderDotBoard, renderDotPointers, renderDotSettingsDrawer, renderDotTaskStrip } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, renderDots, renderDotBoard, renderDotChatHeader, renderDotPointers, renderDotSettingsDrawer, renderDotTaskBoard, renderDotTaskStrip } from "./dot-view.js";
 import { renderAvatar } from "./identicon.js";
 import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
@@ -8419,6 +8419,9 @@ async function syncDotRightDock(dot) {
   if (!dot) {
     overviewEl?.classList.add("hidden");
     pointersSec?.classList.add("hidden");
+    document.getElementById("dot-task-board-section")?.classList.add("hidden");
+    const emptyHeader = document.getElementById("dot-chat-header");
+    if (emptyHeader) emptyHeader.innerHTML = "";
     return;
   }
   if (overviewEl) {
@@ -8443,6 +8446,31 @@ async function syncDotRightDock(dot) {
       if (countEl) countEl.textContent = "0";
       pointersEl.innerHTML = renderDotPointers([], dot.id);
     }
+  }
+  // v30 M4/S19：任务 KV 看板（右栏工作台页）+ IM 群头栏（主区顶部）。
+  // 两条都是只读面（dot.dispatch.list / dot.chat.list）；跨 Dot 直读由板侧拒绝，
+  // 失败就在原位显示原因，不摆空表。
+  const boardSection = document.getElementById("dot-task-board-section");
+  const boardEl = document.getElementById("dot-task-board");
+  if (boardSection && boardEl) {
+    boardSection.classList.remove("hidden");
+    try {
+      const records = await invoke("DotTaskBoard", dot.id, false);
+      boardEl.innerHTML = renderDotTaskBoard(Array.isArray(records) ? records : [], dot.id);
+    } catch (error) {
+      boardEl.innerHTML = `<div class="dot-task-board muted">看板读取失败：${escapeHtmlText(error?.message || String(error))}</div>`;
+    }
+  }
+  const headerHost = document.getElementById("dot-chat-header");
+  if (headerHost) {
+    let sessions = [];
+    try {
+      const listed = await invoke("DotChatSessions", dot.id);
+      sessions = Array.isArray(listed) ? listed : [];
+    } catch {
+      sessions = [];
+    }
+    headerHost.innerHTML = renderDotChatHeader({ dot, sessions });
   }
 }
 
@@ -8616,6 +8644,17 @@ elements["dot-view"]?.addEventListener("click", async event => {
   }
   const dotID = target?.dataset?.dotId || row?.dataset?.dotId || target?.closest?.(".dot-bind-form")?.dataset?.bindFor || "";
   try {
+    if (target.closest?.("[data-dot-settings-save]")) {
+      const drawer = target.closest(".dot-bind-form");
+      const dot = (dotPanelDots || []).find(entry => entry?.id === dotID) || {};
+      const customPrompt = drawer?.querySelector("#dot-custom-prompt-input")?.value || "";
+      const routing = drawer?.querySelector("#dot-routing-summary-input")?.value || "";
+      await invoke("DotUpdate", dotID, String(dot.name || dotID), String(dot.plugin || ""), customPrompt, routing);
+      showToast({ message: "身份设定已保存（下次唤醒生效）" });
+      drawer?.remove();
+      await refreshDotPanel();
+      return;
+    }
     if (target.classList?.contains("dot-bind-submit")) {
       const form = target.closest(".dot-bind-form");
       const spec = buildDotBindSpec({
@@ -8979,7 +9018,7 @@ document.addEventListener("click", event => {
     return;
   }
   if (kind === "subagent_role") {
-    const field = document.querySelector("[data-role-prompt-editor]");
+    const field = document.querySelector("#role-edit-prompt") || document.querySelector("[data-role-prompt-editor]");
     openPromptOptimizerCard({
       kind,
       sessionID: activeSessionID || "",
@@ -8993,7 +9032,7 @@ document.addEventListener("click", event => {
     return;
   }
   if (kind === "dot_system") {
-    const field = document.querySelector("[data-dot-custom-prompt]");
+    const field = document.querySelector("#dot-custom-prompt-input") || document.querySelector("[data-dot-custom-prompt]");
     const dot = (dotPanelDots || []).find(item => item.id === dotPanelSelectedID) || null;
     openPromptOptimizerCard({
       kind,

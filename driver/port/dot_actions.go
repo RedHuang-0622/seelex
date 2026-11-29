@@ -16,6 +16,9 @@ type DotActions interface {
 	DotDelete(ctx context.Context, id string) (dto.DotView, error)
 	DotBindChannel(ctx context.Context, id string, channel dto.DotChannel) (dto.DotView, error)
 	DotUnbindChannel(ctx context.Context, id string) (dto.DotView, error)
+	// DotUpdate 是 dot.edit update（v30 M1 契约 / M4 面板消费）：干净编辑身份包、
+	// 自定义提示词与多项目路由说明，不动渠道与 master 绑定。
+	DotUpdate(ctx context.Context, id string, spec dto.DotSpec) (dto.DotView, error)
 	DotStart(ctx context.Context, id string) (dto.DotView, error)
 	DotStop(ctx context.Context, id string) (dto.DotView, error)
 }

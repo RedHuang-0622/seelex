@@ -72,6 +72,11 @@ func (u unwiredDotActions) DotStop(ctx context.Context, id string) (dto.DotView,
 	return dto.DotView{}, err
 }
 
+func (u unwiredDotActions) DotUpdate(ctx context.Context, id string, spec dto.DotSpec) (dto.DotView, error) {
+	err := u.unwiredError()
+	return dto.DotView{}, err
+}
+
 var (
 	_ port.Dots        = unwiredDots{}
 	_ port.DotActions  = unwiredDotActions{}
@@ -143,6 +148,10 @@ func (b *dotActionsBridge) DotStart(ctx context.Context, id string) (dto.DotView
 
 func (b *dotActionsBridge) DotStop(ctx context.Context, id string) (dto.DotView, error) {
 	return b.actions.DotStop(ctx, id)
+}
+
+func (b *dotActionsBridge) DotUpdate(ctx context.Context, id string, spec dto.DotSpec) (dto.DotView, error) {
+	return b.actions.DotUpdate(ctx, id, spec)
 }
 
 // unwiredReads 是 Reads 直读口的未接线回退（面板类读数缺端口时显式报，不摆 nil）。

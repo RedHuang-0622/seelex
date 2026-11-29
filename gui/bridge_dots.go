@@ -31,6 +31,15 @@ func (bridge *Bridge) DotCreate(name, plugin, projectID string) (dto.DotView, er
 	return bridge.deps.DotActions.DotCreate(bridge.requestContext(), dto.DotSpec{Name: name, Plugin: plugin}, projectID)
 }
 
+// DotUpdate 干净编辑 Dot 的身份包/自定义提示词/多项目路由说明（不动渠道与 master）。
+// 回执是更新后的投影；判据（词表、路由合法性）在板侧 dot.edit update。
+func (bridge *Bridge) DotUpdate(id, name, plugin, customPrompt, routingSummary string) (dto.DotView, error) {
+	return bridge.deps.DotActions.DotUpdate(bridge.requestContext(), id, dto.DotSpec{
+		Name: name, Plugin: plugin, CustomPrompt: customPrompt,
+		ProjectMap: dto.ProjectRoutingBundle{MergedRoutingSummary: routingSummary},
+	})
+}
+
 // DotDelete 删除 Dot（master 仍活跃时板侧显式拒绝）。
 func (bridge *Bridge) DotDelete(id string) (dto.DotView, error) {
 	return bridge.deps.DotActions.DotDelete(bridge.requestContext(), id)
@@ -81,6 +90,19 @@ func (bridge *Bridge) DotShare(dotID, sessionID, guestDotID string, grants []str
 // DotRevoke 撤销 guestDotID 对会话的分享授权。
 func (bridge *Bridge) DotRevoke(dotID, sessionID, guestDotID string) (dto.DotPointerView, error) {
 	return bridge.deps.DotPointers.DotRevoke(bridge.requestContext(), dotID, sessionID, guestDotID)
+}
+
+// DotTaskBoard 是该 Dot 的任务 KV 看板（v30 M4/S19）：K（指令）→ []Workers。
+// 同 Dot 跨窗口共享直读；跨 Dot 由板侧结构性拒绝（cannot_read_other_dot_tasks）。
+// markRead=true 表示用户点阅即消费（unread → read）。
+func (bridge *Bridge) DotTaskBoard(dotID string, markRead bool) ([]dto.TaskDispatchKVView, error) {
+	return bridge.deps.DotTaskBoard.ListDotDispatches(bridge.requestContext(), dotID, markRead)
+}
+
+// DotChatSessions 是该 Dot 的聊天窗口列表（v30 M4/S19）：私聊/群聊/传唤，
+// 群头栏"驻群 Dots 头像组"与窗口切换的数据源。
+func (bridge *Bridge) DotChatSessions(dotID string) ([]dto.ChatSessionView, error) {
+	return bridge.deps.DotChatSessions.ListDotChatSessions(bridge.requestContext(), dotID)
 }
 
 // DotBoard 是 Dot 的**任务运行看板**（v26）：读 master 会话快照的 View 投影
