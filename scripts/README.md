@@ -65,6 +65,7 @@ tmp/build/                          流程中间态（可整体删除）
 | `check_readme_refs.py` | README 漂移检查：链接目标与正文路径字面量是否还存在（`--strict` 可用于门禁）。 |
 | `check_mermaid.py` | Mermaid 代码块结构校验（fence / 图类型 / 括号引号 / subgraph）；`go test ./e2e/` 内有同源门禁。 |
 | `check_gui_ports.py` | GUI 前后端端口核对：前端字面 `invoke` / `composerSubmitPlan` 的 RPC 必须在 `*Bridge` 导出方法里，`PROCESS_KINDS` 与 `EventsOn` 通道必须与后端事件名对齐。 |
+| `port_census.py` | **端口普查 + 验收页**：只读四层事实源（契约方向表 → 板实现白名单 → Wails `Bridge` → 前端字面 `invoke`），按域/动作后缀/方向出汇总，把漂移（契约有实现无、前端调 Bridge 无、Bridge 无人调）点名，并生成 `gui/frontend/dist/port-census.html`。`--check` 核对验收页是否过期（可作门禁），`--json` 输出快照。前端/Bridge 采集直接 import `check_gui_ports.py`，不复制第二份正则。逐端口**实调**冒烟在 `go test ./test/ -run TestPortSmoke -v`。 |
 
 仓库级 clean/build 编排由根目录 `Makefile` 提供：
 - `make build` / `make package`：平台树进 `dist/<os>-<arch>/`，归档进 `dist/archive/`；

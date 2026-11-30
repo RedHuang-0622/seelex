@@ -91,8 +91,29 @@ skip，不会因为缺账号而红。
 ```text
 go test ./test/ -count=1                      # 默认集合（真 API 族 skip）
 go test -tags manualsmoke ./test/ -count=1    # 需要真实账号的手工冒烟族
+go test ./test/ -run TestPortSmoke -count=1 -v  # 端口级冒烟：逐个空参调驱动→板全端口
+go test -tags gui ./test/ -run TestGUIUserJourney -v -count=1  # 用户旅程：真板+真桥按界面顺序走
 gofmt -l test
 ```
+
+**端口冒烟**（`port_smoke_test.go`）：事实源是 `contracthub.DriverToBoardMethods()`（契约）
+与 `hubsrv.ImplementedMethods()`（板白名单），用例不另抄清单。判定三格——
+`DATA`（回执带 result）/ `REFUSED`（回执带契约内错误码，证明路由与参数校验都活着）/
+失败（`METHOD_NOT_IMPLEMENTED`、链路断开、超时、panic）。`board.shutdown` 与
+`frontend.close` 会动整板/连接，各自单开用例。dots 读面另有真实数据二次冒烟
+（种子 Dot 后 `dot.list`/`dot.chat.list`/`dot.session.list`/`dot.dispatch.list` 必须出数）；
+`TestPortSmokeDispatchPortTypedNil` 钉住"注入 EventHistory 的板未装配派发账本时必须是
+`CAPABILITY_MISSING` 而不是 nil 接收者崩溃"。四层静态普查见
+`python scripts/port_census.py --check`。
+
+**用户旅程验收**（`gui_user_journey_test.go`，需 `-tags gui`）：按前端真实 `invoke`
+的名字与参数个数走一遍 Agent 工作台（列表 → 建 Dot → 改提示词/多项目路由 → 绑/解绑
+渠道 → 右栏三页 → 删 Dot），断言每步的用户可见结果（出现/消失、字段回显、空表不是错误、
+重名与重复删除是可见拒绝）。默认落在**当前开发数据根**
+（`dist/seelex-gui-dev/.seelex/sessions`，`SEELEX_JOURNEY_STORE` 可覆盖），只创建并删除
+自己那个 `journey-*` Dot；`DotStart`/`DotStop` 默认跳过（会 spawn 真 sessiond），
+`SEELEX_JOURNEY_WAKE=1` 打开。它抓的是"端口通了但装配没接上"这一类缺陷——首跑即命中
+`Dependencies.DotTaskBoard`/`DotChatSessions`/`PromptOptimizer` 三个 nil 端口。
 
 关键用例：`tool_full_chain_test.go`（同序装配基座）、
 `repro_*_test.go`（会话/工具链回归复现）、`release_test.go`（发布契约：版本号、默认档位、
