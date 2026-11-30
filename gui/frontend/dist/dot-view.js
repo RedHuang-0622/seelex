@@ -122,35 +122,6 @@ function renderDotRow(dot, selectedID) {
     </div>`;
 }
 
-// renderDotSettingsDrawer 是可选的次级设置抽屉（默认收起，把 IM 渠道绑定从主流程降级到可选设置）。
-export function renderDotSettingsDrawer(dot) {
-  const dotID = String(dot?.id || "");
-  const platform = String(dot?.channel?.platform || "telegram");
-  const chatID = String(dot?.channel?.chat_id || "");
-  const title = String(dot?.channel?.title || "");
-  const customPrompt = String(dot?.custom_prompt || "");
-  const routingSummary = String(dot?.merged_routing_summary || dot?.project_map?.merged_routing_summary || "");
-  return `<div class="dot-settings-drawer dot-bind-form" data-bind-for="${escapeHtml(dotID)}">
-    <div class="dot-settings-drawer-head muted">身份设定（自定义提示词 + 多项目派工路由；不进代码工具）</div>
-    <label class="dot-settings-field">自定义提示词
-      <textarea id="dot-custom-prompt-input" data-dot-custom-prompt rows="4" placeholder="在这具 Dot 的身份包之上追加的个性化口径（可空）">${escapeHtml(customPrompt)}</textarea>
-    </label>
-    <button type="button" class="icon-button dot-optimize-prompt" title="优化提示词 (Ctrl+Shift+P)" aria-label="优化提示词" data-optimize-prompt="dot_system">${icon("pen-line", 14)}</button>
-    <label class="dot-settings-field">多项目派工路由说明
-      <textarea id="dot-routing-summary-input" rows="3" placeholder="什么样的活派给哪个项目（职责边界与统筹口径，可空）">${escapeHtml(routingSummary)}</textarea>
-    </label>
-    <button type="button" class="secondary dot-settings-save" data-dot-settings-save>保存身份设定</button>
-    <div class="dot-settings-drawer-head muted">可选外部渠道绑定（不影响直接在 Dots 工作台交互）</div>
-    <input class="dot-bind-platform" type="text" placeholder="平台（telegram）" aria-label="平台" value="${escapeHtml(platform)}" />
-    <input class="dot-bind-chat" type="text" placeholder="chat id" aria-label="chat id" value="${escapeHtml(chatID)}" />
-    <input class="dot-bind-title" type="text" placeholder="备注（可空）" aria-label="备注" value="${escapeHtml(title)}" />
-    <div class="dot-create-actions">
-      <button class="icon-button dot-bind-submit" type="button" title="保存绑定">${icon("check", 14)}</button>
-      <button class="icon-button dot-bind-cancel" type="button" title="收起">${icon("close", 14)}</button>
-    </div>
-  </div>`;
-}
-
 // buildDotCreateSpec 是"新建表单 → Bridge.DotCreate 入参"的唯一形状。
 export function buildDotCreateSpec(fields) {
   const name = String(fields?.name || "").trim();

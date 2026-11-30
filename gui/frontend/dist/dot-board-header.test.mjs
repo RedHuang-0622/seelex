@@ -4,7 +4,6 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderDotChatHeader, renderDotTaskBoard } from "./dot-view.js";
-import { renderDotSettingsDrawer } from "./dot-view.js";
 
 // dot-board-header.test.mjs —— v30 M4/S19 补全的两块真界面判据 + D11 三处入口的
 // 静态连线证据（此前只有 Composer 一处是真的，另两处选择器悬空）。
@@ -74,13 +73,25 @@ test("S19：群头栏展示 Dot 身份 + 聊天窗口 + 驻群成员头像", () 
   assert.equal(renderDotChatHeader({}), "");
 });
 
-test("S19/D11：Dot 设定抽屉含自定义提示词编辑与优化入口（真输入框，不是悬空选择器）", () => {
-  const html = renderDotSettingsDrawer({ id: "dot-atlas", name: "atlas", custom_prompt: "你是结算域管家", merged_routing_summary: "结算归我，网关归 vesper" });
-  assert.ok(html.includes('id="dot-custom-prompt-input"'), "自定义提示词输入框必须真的渲染");
-  assert.ok(html.includes('data-optimize-prompt="dot_system"'), "优化入口挂在抽屉里");
-  assert.ok(html.includes("你是结算域管家"));
-  assert.ok(html.includes("结算归我，网关归 vesper"));
-  assert.ok(html.includes("data-dot-settings-save"), "保存按钮");
+test("旧次级设置抽屉已删除：不留重复输入框 ID，也不留 5 参 DotUpdate 丢路由的路径", async () => {
+  // 抽屉渲染件与它的保存分支一起删除（2026-11-30 用户旅程验收）：
+  //   · 它的 #dot-custom-prompt-input 与运维面板重复（getElementById 会读错一个）；
+  //   · 它的 DotUpdate 只有 5 个实参，projects 落成 nil —— 一点保存就把逐项目路由清空。
+  // 设定/渠道的唯一入口是左栏「Dot 运维」面板（真输入框与优化入口的判据在
+  // dot-ops-and-dock.test.mjs）。
+  const dotView = await readFile(join(DIR, "dot-view.js"), "utf8");
+  const app = await readFile(join(DIR, "app.js"), "utf8");
+  assert.ok(!dotView.includes("renderDotSettingsDrawer"), "抽屉渲染件必须已删除");
+  assert.ok(!dotView.includes("data-dot-settings-save"), "抽屉保存键必须已删除");
+  assert.ok(!app.includes("data-dot-settings-save"), "app.js 不得再有抽屉保存分支");
+
+  // 所有 DotUpdate 调用都必须把逐项目路由随保存上送（projects 是最后一个实参）。
+  const calls = app.split('invoke("DotUpdate"').slice(1);
+  assert.ok(calls.length > 0, "运维面板保存仍在");
+  for (const tail of calls) {
+    const args = tail.slice(0, tail.indexOf(");"));
+    assert.ok(args.includes("projects"), `DotUpdate 必须带 projects，得到：${args.trim()}`);
+  }
 });
 
 test("D11 三处入口在 app.js 里都有真实存在的目标控件（不悬空）", async () => {

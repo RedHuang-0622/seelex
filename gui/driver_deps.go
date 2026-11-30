@@ -128,14 +128,20 @@ type DriverPortSet struct {
 	WorkItemActions       port.WorkItemActions
 	ScheduledTaskActions  port.ScheduledTaskActions
 	Dots                  port.Dots
-	DotActions            port.DotActions
-	DotPointers           port.DotPointers
-	SessionSubmitter      port.SessionSubmitter
-	AccountActions        port.AccountActions
-	SessionForker         port.SessionForker
-	SessionDeleter        port.SessionDeleter
-	SessionArchiver       port.SessionArchiver
-	SessionMetaWriter     port.SessionMetaWriter
+	// DotTaskBoard 是 `dot.dispatch.list`（v30 M4/S19）：Dot 任务 KV 看板读面。
+	DotTaskBoard port.DotTaskBoard
+	// DotChatSessions 是 `dot.chat.list`（v30 M4/S19）：Dot 聊天窗口读面。
+	DotChatSessions port.DotChatSessions
+	// PromptOptimizer 是 `prompt.optimize`（v30 M4/D11）：提示词优化隧道面。
+	PromptOptimizer   port.PromptOptimizer
+	DotActions        port.DotActions
+	DotPointers       port.DotPointers
+	SessionSubmitter  port.SessionSubmitter
+	AccountActions    port.AccountActions
+	SessionForker     port.SessionForker
+	SessionDeleter    port.SessionDeleter
+	SessionArchiver   port.SessionArchiver
+	SessionMetaWriter port.SessionMetaWriter
 }
 
 // DriverOptions 是装配器的三个可选项（都有合理缺省）。
@@ -329,6 +335,24 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 	if ports.DotPointers != nil {
 		dotPointers = ports.DotPointers
 	}
+	// v30 M4/S19 的两条只读面：右栏三页的数据源。它们曾经**没有**经过这张装配表
+	// ——Bridge 上直接 deref deps.DotTaskBoard/DotChatSessions，真 GUI 一点开
+	// 「群聊 Todo / Dot Todo」就 nil panic（2026-11-30 用户旅程验收首跑实测）。
+	// 缺端口时走 unwired（点名 dot.dispatch.list / dot.chat.list），不许 nil deref。
+	dotTaskBoard := port.DotTaskBoard(newUnwiredDotTaskBoard())
+	if ports.DotTaskBoard != nil {
+		dotTaskBoard = ports.DotTaskBoard
+	}
+	dotChatSessions := port.DotChatSessions(newUnwiredDotChatSessions())
+	if ports.DotChatSessions != nil {
+		dotChatSessions = ports.DotChatSessions
+	}
+	// v30 M4/D11：提示词优化面。与上面两格同一次事故（装配表漏搬，Bridge 直接
+	// deref）——三处「优化」入口点下去都会 nil panic。缺端口走 unwired。
+	promptOptimizer := port.PromptOptimizer(newUnwiredPromptOptimizer())
+	if ports.PromptOptimizer != nil {
+		promptOptimizer = ports.PromptOptimizer
+	}
 	sessionSubmit := SessionSubmitter(&driverSessionSubmit{
 		view: view, turns: ports.Turns, conversation: conversationOwner,
 		raw: ports.SessionSubmitter,
@@ -405,6 +429,9 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		Composer:         composer,
 		Schedules:        schedules,
 		Dots:             dots,
+		DotTaskBoard:     dotTaskBoard,
+		DotChatSessions:  dotChatSessions,
+		PromptOptimizer:  promptOptimizer,
 		DotActions:       dotActions,
 		DotPointers:      dotPointers,
 		WorkItems:        workItems,

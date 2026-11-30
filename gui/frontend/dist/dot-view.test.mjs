@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotPointers, renderDotSettingsDrawer, renderDotTaskStrip, renderDots } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotPointers, renderDotTaskStrip, renderDots } from "./dot-view.js";
 
 // dot-view.test.mjs —— Dot（masteragent）渲染件的纯函数用例（与 scheduled-tasks-view.test.mjs 同款）。
 
@@ -43,11 +43,8 @@ test("renderDots 展示名遮蔽 id + 运行态徽标（防裸 id 回归）", ()
   const unboundHtml = renderDots([{ id: "d2", name: "scout", status: "unbound" }], 8);
   assert.ok(!unboundHtml.includes("未绑定渠道"), "未绑定 IM 时不在主行刷屏提示");
   assert.ok(unboundHtml.includes("点击开启会话"));
-  assert.ok(unboundHtml.includes('data-dot-action="settings"'), "渠道绑定降级为次级设置抽屉");
-
-  const drawerHtml = renderDotSettingsDrawer({ id: "d2", name: "scout" });
-  assert.ok(drawerHtml.includes("可选外部渠道绑定"));
-  assert.ok(drawerHtml.includes("dot-bind-submit"));
+  // 行尾设置键仍在（点击展开左栏「Dot 运维」面板，渠道与身份设定都在那里面）。
+  assert.ok(unboundHtml.includes('data-dot-action="settings"'), "行尾设置键仍在（展开运维面板）");
 });
 
 test("renderDots 按项目分组（用户语义），空项目归未分组", () => {

@@ -3492,11 +3492,10 @@ elements["role-management-pane"]?.addEventListener("submit", async event => {
   writeRoleOverrides(overrides);
   roleMgmtState.isCreating = false;
   roleMgmtState.selectedID = id;
-  try {
-    await invoke("AgentProfileSave", entry);
-  } catch {
-    // 后端未暴露 AgentProfileSave 时保留本地配置即可
-  }
+  // Role 覆盖只落本地（readRoleOverrides/writeRoleOverrides 是唯一事实源）。
+  // 这里曾有一句对 AgentProfileSave 的 invoke：Bridge 从来没有这个方法，
+  // 调用必抛"GUI bridge 尚未就绪"再被 catch 吞掉——死调用，已删（端口普查判据：
+  // 前端字面 invoke 必须能在 Bridge 导出面找到，见 scripts/port_census.py）。
   renderRoleManagement();
   showToast({ message: `已保存 Role：${name}` });
 });
@@ -8735,86 +8734,64 @@ elements["dot-view"]?.addEventListener("click", async event => {
     }
     return;
   }
-  const dotID = target?.dataset?.dotId || row?.dataset?.dotId || target?.closest?.(".dot-bind-form")?.dataset?.bindFor || "";
+  const dotID = target?.dataset?.dotId || row?.dataset?.dotId || "";
   try {
-    if (target.closest?.("[data-dot-settings-save]")) {
-      const drawer = target.closest(".dot-bind-form");
-      const dot = (dotPanelDots || []).find(entry => entry?.id === dotID) || {};
-      const customPrompt = drawer?.querySelector("#dot-custom-prompt-input")?.value || "";
-      const routing = drawer?.querySelector("#dot-routing-summary-input")?.value || "";
-      await invoke("DotUpdate", dotID, String(dot.name || dotID), String(dot.plugin || ""), customPrompt, routing);
-      showToast({ message: "身份设定已保存（下次唤醒生效）" });
-      drawer?.remove();
-      await refreshDotPanel();
+    // 旧「次级设置抽屉」的保存/绑定分支已删除：抽屉渲染件一并拆了（它的输入框 ID 与
+    // 运维面板重复，而且 5 参 DotUpdate 会把逐项目路由清空）。设定与渠道的唯一入口
+    // 是左栏「Dot 运维」面板（data-dot-ops-save / data-dot-ops-bind）。
+    const action = target.dataset.dotAction;
+    if (action === "open") {
+      const dot = (dotPanelDots || []).find(entry => entry?.id === dotID);
+      if (dot) {
+        await selectDotPanelDot(dot, { autoStart: true });
+      }
+    } else if (action === "start") {
+      const started = await invoke("DotStart", dotID);
+      await selectDotPanelDot(started || { id: dotID, status: "bound", master_session_ref: { session_id: `s-${dotID}` } }, { autoStart: false });
+    } else if (action === "stop") {
+      await invoke("DotStop", dotID);
+      showToast({ message: "master 已停止" });
+    } else if (action === "delete") {
+      const existingDot = (dotPanelDots || []).find(entry => entry?.id === dotID);
+      if (existingDot?.status === "bound" || existingDot?.master_session_ref?.session_id) {
+        try { await invoke("DotStop", dotID); } catch {}
+      }
+      await invoke("DotDelete", dotID);
+      if (dotPanelSelectedID === dotID) {
+        dotPanelSelectedID = "";
+        storageSet(DOT_SELECTED_STORAGE_KEY, "");
+      }
+      await refreshDotPanel({ ensureActiveSession: true });
       return;
-    }
-    if (target.classList?.contains("dot-bind-submit")) {
-      const form = target.closest(".dot-bind-form");
-      const spec = buildDotBindSpec({
-        id: dotID,
-        platform: form.querySelector(".dot-bind-platform")?.value,
-        chatID: form.querySelector(".dot-bind-chat")?.value,
-        title: form.querySelector(".dot-bind-title")?.value
-      });
-      if (!spec.chatID) throw new Error("chat id 不能为空");
-      await invoke("DotBindChannel", spec.id, spec.platform, spec.chatID, spec.title);
-    } else if (target.classList?.contains("dot-bind-cancel")) {
-      target.closest(".dot-bind-form")?.remove();
+    } else if (action === "settings" || action === "bind") {
+      // v30：设定内容已并入左栏「Dot 运维」面板（能力 + 项目管理 + 渠道）。
+      // 这里只负责把它展开并聚焦到第一个输入框，不再另开一份抽屉。
+      const ops = elements["dot-ops"];
+      if (ops) {
+        ops.classList.remove("hidden");
+        elements["dot-ops-toggle"]?.setAttribute("aria-expanded", "true");
+        ops.querySelector("textarea, input")?.focus?.();
+      }
+      const selected = (dotPanelDots || []).find(entry => entry?.id === dotID);
+      if (selected && selected.id !== dotPanelSelectedID) {
+        dotPanelSelectedID = selected.id;
+        storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);
+      }
+      void syncDotPanels(selected || (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID) || null);
       return;
-    } else {
-      const action = target.dataset.dotAction;
-      if (action === "open") {
-        const dot = (dotPanelDots || []).find(entry => entry?.id === dotID);
-        if (dot) {
-          await selectDotPanelDot(dot, { autoStart: true });
-        }
-      } else if (action === "start") {
-        const started = await invoke("DotStart", dotID);
-        await selectDotPanelDot(started || { id: dotID, status: "bound", master_session_ref: { session_id: `s-${dotID}` } }, { autoStart: false });
-      } else if (action === "stop") {
-        await invoke("DotStop", dotID);
-        showToast({ message: "master 已停止" });
-      } else if (action === "delete") {
-        const existingDot = (dotPanelDots || []).find(entry => entry?.id === dotID);
-        if (existingDot?.status === "bound" || existingDot?.master_session_ref?.session_id) {
-          try { await invoke("DotStop", dotID); } catch {}
-        }
-        await invoke("DotDelete", dotID);
-        if (dotPanelSelectedID === dotID) {
-          dotPanelSelectedID = "";
-          storageSet(DOT_SELECTED_STORAGE_KEY, "");
-        }
-        await refreshDotPanel({ ensureActiveSession: true });
-        return;
-      } else if (action === "settings" || action === "bind") {
-        // v30：设定内容已并入左栏「Dot 运维」面板（能力 + 项目管理 + 渠道）。
-        // 这里只负责把它展开并聚焦到第一个输入框，不再另开一份抽屉。
-        const ops = elements["dot-ops"];
-        if (ops) {
-          ops.classList.remove("hidden");
-          elements["dot-ops-toggle"]?.setAttribute("aria-expanded", "true");
-          ops.querySelector("textarea, input")?.focus?.();
-        }
-        const selected = (dotPanelDots || []).find(entry => entry?.id === dotID);
-        if (selected && selected.id !== dotPanelSelectedID) {
-          dotPanelSelectedID = selected.id;
-          storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);
-        }
-        void syncDotPanels(selected || (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID) || null);
-        return;
-      } else if (action === "board") {
-        // 任务运行看板（v26）：展开前先收起同行已有的展开面（再次点击 = 收起）。
-        const existing = target.closest(".dot-row")?.nextElementSibling;
-        if (existing?.classList?.contains("dot-board")) {
-          existing.remove();
-          return;
-        }
-        const board = await invoke("DotBoard", dotID);
-        const pointers = await invoke("DotPointers", dotID).catch(() => []);
-        target.closest(".dot-row")?.insertAdjacentHTML("afterend", renderDotBoard(board) + renderDotPointers(pointers, dotID));
+    } else if (action === "board") {
+      // 任务运行看板（v26）：展开前先收起同行已有的展开面（再次点击 = 收起）。
+      const existing = target.closest(".dot-row")?.nextElementSibling;
+      if (existing?.classList?.contains("dot-board")) {
+        existing.remove();
         return;
       }
+      const board = await invoke("DotBoard", dotID);
+      const pointers = await invoke("DotPointers", dotID).catch(() => []);
+      target.closest(".dot-row")?.insertAdjacentHTML("afterend", renderDotBoard(board) + renderDotPointers(pointers, dotID));
+      return;
     }
+
     await refreshDotPanel();
   } catch (error) {
     showToast(error);

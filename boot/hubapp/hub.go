@@ -384,6 +384,22 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	if strings.TrimSpace(opts.StorePath) != "" && eventHistoryStores != nil && eventHistoryStores.Router != nil {
 		dispatchPort = newHubDispatchPort(filepath.Dir(opts.StorePath), eventHistoryStores.Router)
 	}
+	// ⚠ Go 的 typed nil：把 (*hubChatPort)(nil) / (*hubDispatchPort)(nil) 直接塞进
+	// 接口字段，接口值就不等于 nil——服务端"未装配 → CAPABILITY_MISSING"的判据
+	// 会失效，处理器拿着 nil 接收者继续调用，崩掉整条连接的 goroutine。
+	// 2026-11-30 端口冒烟实测：注入 EventHistory（eventHistoryStores=nil）的板上
+	// dot.dispatch.list 必崩。所以只在真装配出来时才赋给接口。
+	var chatSessions apphub.ChatSessionLookup
+	var chatContext apphub.ChatContextBuffer
+	var chatManagers apphub.ChatSessionManager
+	if chatPort != nil {
+		chatSessions, chatContext, chatManagers = chatPort, chatPort, chatPort
+	}
+	var dispatchBoard apphub.DispatchBoardManager
+	var dispatchSettlement apphub.DispatchSettlementSink
+	if dispatchPort != nil {
+		dispatchBoard, dispatchSettlement = dispatchPort, dispatchPort
+	}
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:                 hubUPID,
 		Index:               index,
@@ -402,12 +418,12 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		DotPointers:         dotPointers,
 		// v30 D4：聊天会话面（仲裁只读索引 + 群聊静默记账缓冲）。同一份数据根
 		// 装配；数据根拿不到时不装配（turn.on 退回 v29 普通投递语义）。
-		ChatSessions:        chatPort,
-		ChatContextBuffer:   chatPort,
-		ChatSessionsManager: chatPort,
+		ChatSessions:        chatSessions,
+		ChatContextBuffer:   chatContext,
+		ChatSessionsManager: chatManagers,
 		// v30 M3：任务派发账本写读面 + Worker 终态回写面（同一实现双口）。
-		DispatchBoard:           dispatchPort,
-		DispatchSettlement:      dispatchPort,
+		DispatchBoard:           dispatchBoard,
+		DispatchSettlement:      dispatchSettlement,
 		ManageFrontendLifecycle: true,
 		FrontendKiller:          killFrontendProcess,
 		// 读面的窗口口径从这里进服务端：入口（infra/hub）把它从 kernel/limit 的

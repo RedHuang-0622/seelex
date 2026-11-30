@@ -563,6 +563,15 @@ go build -tags pprof .
 node --test gui/frontend/dist/*.test.mjs
 ```
 
+装配表完整性（`TestDriverDependenciesFillEveryPort`）：零值 `DriverPortSet` 下
+`Dependencies` 的每一格都必须是非 nil 桩，只允许少数**调用点已判空**的格（用例里
+逐条写明理由）。它防的是同一类事故：Bridge 直接解引用某一格，而 `DriverDependencies`
+漏搬——2026-11-30 就漏过 `DotTaskBoard` / `DotChatSessions` / `PromptOptimizer`
+（真 GUI 点开右栏或优化卡即 nil panic），由用户旅程验收抓出。
+
+用户旅程级验收（真板 + 真桥，按界面调用顺序；需 `-tags gui`）在
+`test/gui_user_journey_test.go`：`go test -tags gui ./test/ -run TestGUIUserJourney -v -count=1`。
+
 真实 API fork 并发探针（默认跳过；需要已构建的 headless 目标二进制）：
 
 ```powershell

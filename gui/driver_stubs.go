@@ -656,3 +656,58 @@ func (u unwiredToolRecords) SetEnabled(a0 context.Context, a1 bool) (v0 bool, er
 	err = u.unwiredError()
 	return
 }
+
+// —— Dot 任务看板（DotTaskBoard） ——
+// 缺 port.DotTaskBoard 的 owner：板上对应 dot.dispatch.list（v30 M4/S19）。
+// 右栏「群聊 Todo / Dot Todo」是它的两个消费面；缺端口时必须回得出缺哪条 RPC，
+// 不许 nil deref（2026-11-30 用户旅程验收：装配表漏了这一格，真桥一调就 panic）。
+type unwiredDotTaskBoard struct{ unwiredGrid }
+
+var _ port.DotTaskBoard = unwiredDotTaskBoard{}
+
+func newUnwiredDotTaskBoard() unwiredDotTaskBoard {
+	return unwiredDotTaskBoard{unwiredGrid: unwiredGrid{
+		grid:   "Dot 任务看板（DotTaskBoard）｜port.DotTaskBoard",
+		reason: "缺 port.DotTaskBoard 的 owner：板上对应 dot.dispatch.list（v30 M4/S19）",
+	}}
+}
+
+func (u unwiredDotTaskBoard) ListDotDispatches(ctx context.Context, dotID string, markRead bool) ([]dto.TaskDispatchKVView, error) {
+	return nil, u.unwiredError()
+}
+
+// —— Dot 聊天窗口（DotChatSessions） ——
+// 缺 port.DotChatSessions 的 owner：板上对应 dot.chat.list（v30 M4/S19）。
+type unwiredDotChatSessions struct{ unwiredGrid }
+
+var _ port.DotChatSessions = unwiredDotChatSessions{}
+
+func newUnwiredDotChatSessions() unwiredDotChatSessions {
+	return unwiredDotChatSessions{unwiredGrid: unwiredGrid{
+		grid:   "Dot 聊天窗口（DotChatSessions）｜port.DotChatSessions",
+		reason: "缺 port.DotChatSessions 的 owner：板上对应 dot.chat.list（v30 M4/S19）",
+	}}
+}
+
+func (u unwiredDotChatSessions) ListDotChatSessions(ctx context.Context, dotID string) ([]dto.ChatSessionView, error) {
+	return nil, u.unwiredError()
+}
+
+// —— 提示词优化（PromptOptimizer） ——
+// 缺 port.PromptOptimizer 的 owner：板上对应 prompt.optimize（v30 M4/D11，
+// 板侧是 host.invoke 隧道，判据在宿主进程的 application/promptopt）。
+// 三处「优化」入口（Dot 系统提示词 / 子代理 Role / 用户输入）共用这一格。
+type unwiredPromptOptimizer struct{ unwiredGrid }
+
+var _ port.PromptOptimizer = unwiredPromptOptimizer{}
+
+func newUnwiredPromptOptimizer() unwiredPromptOptimizer {
+	return unwiredPromptOptimizer{unwiredGrid: unwiredGrid{
+		grid:   "提示词优化（PromptOptimizer）｜port.PromptOptimizer",
+		reason: "缺 port.PromptOptimizer 的 owner：板上对应 prompt.optimize（v30 M4/D11）",
+	}}
+}
+
+func (u unwiredPromptOptimizer) OptimizePrompt(ctx context.Context, sessionID string, request dto.PromptOptimizeRequest) (dto.PromptOptimizeResult, error) {
+	return dto.PromptOptimizeResult{}, u.unwiredError()
+}

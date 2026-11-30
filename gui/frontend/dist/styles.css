@@ -3842,18 +3842,6 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   border-top: 1px solid var(--border-hairline);
 }
 .role-editor-spacer { flex: 1 1 auto; }
-.dot-settings-drawer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  padding: 8px 10px;
-  border-top: 1px solid var(--border-hairline);
-  background: var(--surface-2);
-  border-radius: var(--r-md);
-  margin: 2px 4px 6px;
-}
-.dot-settings-drawer-head { flex: 1 0 100%; font-size: 12px; }
 @media (max-width: 720px) {
   .role-editor-grid { grid-template-columns: minmax(0, 1fr); }
 }

@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -1381,4 +1382,48 @@ func TestDriverDependenciesRoutesSubagentDetailThroughOnlineReader(t *testing.T)
 	}
 	_, err = bare.Subagents.Detail(context.Background(), "async:bt-2")
 	assertUnwired(t, err, "port.SubagentDetailReader")
+}
+
+// TestDriverDependenciesFillEveryPort 钉住装配表的**完整性**。
+//
+// 2026-11-30 用户旅程验收首跑抓到的真缺陷：`Dependencies.DotTaskBoard` /
+// `DotChatSessions` 在 Bridge 上是直接 deref 的，但装配器从没给它们赋过值——
+// 真 GUI 一点开「群聊 Todo / Dot Todo」就 nil panic。零值端口表下每一格都该是
+// 非 nil 的桩（缺端口 → UnwiredError），这样"漏搬一格"在**这个用例**里就红，
+// 而不是等用户点下去才崩。
+//
+// 唯一允许 nil 的格是 `SubagentDetail`：它是"老板子探测口"，调用点先判空再回退
+// （D17 恒 nil 装饰字段，见本文件末尾那条用例）。
+func TestDriverDependenciesFillEveryPort(t *testing.T) {
+	deps, _ := DriverDependencies(DriverPortSet{}, DriverOptions{DriverID: "seelex-gui"})
+	allowNil := map[string]string{
+		"SubagentDetail": "老板子探测口：调用点判空后回退 unwired（D17）",
+		"EventReads":     "Bridge.Events 有 nil 判据（bridge.go）：老板子没有 session.events 时该格本就缺席",
+		"Observations":   "NewBridge 构造期强制非 nil：零值装配表只用于本结构门禁，建不出可用桥",
+		"Residency":      "attachResidency 文档允许 nil（没有板子时退出只断连接）",
+	}
+	value := reflect.ValueOf(deps)
+	typ := value.Type()
+	var missing []string
+	for i := 0; i < typ.NumField(); i++ {
+		field := typ.Field(i)
+		slot := value.Field(i)
+		switch slot.Kind() {
+		case reflect.Interface, reflect.Ptr, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan:
+		default:
+			continue
+		}
+		if slot.IsNil() {
+			if reason, allowed := allowNil[field.Name]; allowed {
+				t.Logf("允许为 nil：%s（%s）", field.Name, reason)
+				continue
+			}
+			missing = append(missing, field.Name)
+		}
+	}
+	if len(missing) > 0 {
+		t.Fatalf("装配表漏格：%s —— 这些字段在 Bridge 上会被直接解引用，运行期 nil panic。"+
+			"要么在 DriverDependencies 里接上端口（缺端口用 unwired 桩），要么在 allowNil 里写明为什么可以是 nil",
+			strings.Join(missing, ", "))
+	}
 }
