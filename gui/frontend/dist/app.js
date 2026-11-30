@@ -343,6 +343,17 @@ function resolveInitialLeftPage() {
   } catch {}
   return storageGet(LEFT_PAGE_STORAGE_KEY) || "tasks";
 }
+// ── M4 追加区的**状态**（必须声明在下面的初始化调用之前）───────────────────
+// 为什么不在追加区块里就地声明：showLeftPage 在模块顶层被调用，它的分支会经
+// clearQuoteBar / Esc 处理读到这几个状态；`let`/`const` 声明在调用点之后会落进
+// 暂时性死区（TDZ），抛 ReferenceError 并中断整份 app.js（2026-11-30 事故：
+// 图标不水合、右栏页签不建、权限组不填）。函数本身可以留在追加区——函数声明
+// 会被提升，读到的一定是这里已初始化的绑定。
+let composerQuote = null; // 引用回复锚 { sender, summary, messageID } | null
+let optimizerCardState = null; // 提示词优化卡状态
+let optimizerCardTarget = null; // { kind, sessionID, contextMeta, read(), apply(text) }
+let workerJumpOrigin = null; // K→Worker 跳转来路 { keySessionID, summary }
+
 showLeftPage(resolveInitialLeftPage(), false);
 
 // 右栏概览快捷跳转（变更 / 文件 / 终端 / 工作台）与工作台分页（全部 / 任务 / 指针）。
@@ -8855,7 +8866,8 @@ function acceptMentionReference(name) {
 // ── 引用回复条（S20：dots 页 Ctrl+Shift+R 挂载；Esc 按关闭链清掉）──────────────
 // 引用是"这一句在回答哪条消息"的锚：只存在于 IM 形态（工程页无引用条）。
 // 数据面走 chat session 分片的 Quote 字段（M2 契约），这里只负责把锚挂上/清掉。
-let composerQuote = null; // { sender, summary, messageID } | null
+// 状态声明在初始化调用之前（见上方的「M4 追加区状态」块）：clearQuoteBar 被
+// 模块顶层的 showLeftPage 间接调用，晚声明的 let/const 会落进暂时性死区。
 
 function mountQuoteBar() {
   const bar = elements["composer-quote-bar"];
@@ -8907,8 +8919,7 @@ elements["composer-quote-bar"]?.addEventListener("click", event => {
 });
 
 // ── 提示词优化卡（S17：三处目标共用一张卡，双栏可编辑，确认回填 / 取消恢复）────
-let optimizerCardState = null;
-let optimizerCardTarget = null; // { kind, sessionID, contextMeta, read(), apply(text) }
+// 同 composerQuote：声明在初始化调用之前（见「M4 追加区状态」块）。
 
 // openPromptOptimizerCard 是三点入口共用的开卡动作：
 //   - dot_system：Dot 面板的设定抽屉（目标 = 该 Dot 的 master 会话）；
@@ -9096,7 +9107,7 @@ document.addEventListener("keydown", event => {
 
 // ── K→Worker 跨态跳转（S19）：从 Dot 任务 KV 看板点开 Worker 工程会话时，
 // 顶栏渲染返回面包屑；点返回切回 dots 形态并恢复原指令会话。
-let workerJumpOrigin = null; // { keySessionID, summary }
+// 同 composerQuote：声明在初始化调用之前（见「M4 追加区状态」块）。
 
 function renderWorkerJump() {
   const host = elements["worker-jump-host"];
