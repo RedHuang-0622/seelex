@@ -25,12 +25,20 @@ test("右栏概览悬浮窗与三大子页分页完整接线（零 emoji）", as
   for (const id of [
     'id="right-overview-capsule"',
     'id="right-overview-popover"',
-    'id="dot-right-overview"',
     'id="workbench-pane-tabs"',
-    'id="dot-right-pointers-section"',
-    'id="dot-right-pointers"'
+    // v30：Dot 的看板不再寄生在 workeragent 的工作台页里，改由 #dot-dock 承载
+    // （三个页签：群聊 Todo / Dot Todo / Worker 指针）。
+    'id="dot-dock"',
+    'id="dot-dock-tabs"',
+    'id="dot-group-todo"',
+    'id="dot-dot-todo"',
+    'id="dot-workers"'
   ]) {
     assert.ok(html.includes(id), `index.html 缺少 ${id}`);
+  }
+  // 反向钉子：dot 数据不得再注入 workeragent 的状态页/工作台页。
+  for (const retired of ['id="dot-right-overview"', 'id="dot-right-pointers-section"', 'id="dot-task-board-section"']) {
+    assert.ok(!html.includes(retired), `${retired} 已退场：Dot 看板只在 #dot-dock 出现`);
   }
   assert.ok(!html.includes('id="right-overview-nav"'), "展开侧边栏的状态子页不得重复渲染子页导航列表");
   assert.ok(!/<div id="right-overview-capsule"[^>]*role="group"/.test(html), "胶囊容器不得带 role=group（防止被 Pico 撑满 100% 宽度）");
@@ -49,12 +57,13 @@ test("右栏概览悬浮窗与三大子页分页完整接线（零 emoji）", as
     'data-right-jump="workbench:todo"',
     'data-right-jump="workbench:subagent"',
     'data-right-jump="workbench:task"',
-    'data-right-jump="workbench:pointers"'
+    'data-right-jump="dot-workers"'
   ]) {
     assert.ok(html.includes(jump), `概览快捷入口缺少 ${jump}`);
   }
   assert.ok(app.includes("setWorkbenchSubpage("), "app.js 必须接线工作台分页");
-  assert.ok(app.includes("syncDotRightDock("), "app.js 必须同步 Dot 右栏概览与指针");
+  assert.ok(app.includes("syncDotPanels("), "app.js 必须同步 Dot 左栏运维/会话与右栏三页");
+  assert.ok(app.includes("applyDotDock("), "app.js 必须按形态切换 #dot-dock / #right-host");
   assert.ok(app.includes("setRightMode("), "app.js 必须接线三态互斥 setRightMode(capsule|island|docked)");
   assert.ok(app.includes("dotPanelCreateOpen ? renderDotCreateForm()"), "refreshDotPanel 必须在新建态渲染 renderDotCreateForm()");
 

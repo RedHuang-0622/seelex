@@ -9116,3 +9116,99 @@ html[data-right-mode="island"] .message-queue-host {
   min-height: var(--control-h);
   padding: 0;
 }
+
+/* ── v30 Agent 工作台：左栏三段（运维 / Dots / 会话）+ 右栏 dot 三页 ──────────
+   与 workeragent 的左右栏结构性隔离：#dot-dock 是独立容器，不复用工作台页。 */
+
+/* 运维面板：折叠标题按钮自己抹掉组件库按钮皮（行内按钮宪法）。 */
+.dot-ops-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dot-ops-toggle .collapse-chevron { transition: transform var(--dur-fast) var(--ease-out); }
+.dot-ops-toggle[aria-expanded="true"] .collapse-chevron { transform: rotate(90deg); }
+.dot-ops-target { font-size: 11px; }
+.dot-ops { padding: 8px 0 4px; }
+.dot-ops-capability { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.dot-ops-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.dot-ops-row > span:first-child { opacity: 0.7; min-width: 4em; }
+.dot-ops-value { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot-ops-subhead { margin: 10px 0 4px; font-size: 11.5px; opacity: 0.7; }
+.dot-route-rows { display: flex; flex-direction: column; gap: 4px; }
+.dot-route-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; align-items: center; }
+.dot-route-row input {
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: inherit;
+  font-size: 12px;
+}
+.dot-ops-channel { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.dot-ops-channel input {
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: inherit;
+  font-size: 12px;
+}
+.dot-ops-hint { margin-top: 6px; font-size: 11px; }
+
+/* 会话列表：私聊 / 项目群聊 / 传唤 三组。 */
+.dot-window-group { margin-bottom: 8px; }
+.dot-window-group-title { font-size: 11.5px; opacity: 0.7; margin-bottom: 2px; }
+.dot-window-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.dot-window-row:hover { background: var(--surface-2); }
+.dot-window-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 右栏 dot 三页：自己滚动，页签用既有 right-tab 外形。 */
+.dot-dock { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.dot-dock.hidden { display: none; }
+.dot-dock-panel { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 10px 12px; }
+.dot-dock-panel.hidden { display: none; }
+
+/* Worker 指针行：与其他行内按钮同款（自己抹掉按钮皮）。 */
+.dot-worker-list { display: flex; flex-direction: column; gap: 2px; }
+.dot-worker-row {
+  display: grid;
+  grid-template-columns: minmax(4em, auto) 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.dot-worker-row:hover { background: var(--surface-2); }
+.dot-worker-row .dot-worker-project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.75; }
+.dot-worker-row .dot-worker-state { font-size: 11.5px; opacity: 0.85; }
+.dot-worker-row .dot-worker-state.is-blocked_permission { color: var(--accent); opacity: 1; }

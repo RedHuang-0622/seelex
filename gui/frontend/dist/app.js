@@ -65,7 +65,7 @@ import { renderGoalDetail, renderGoalPanel } from "./goal-board-view.js";
 import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamBoard, renderTeamPage, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
 import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
-import { buildDotBindSpec, buildDotCreateSpec, renderDots, renderDotBoard, renderDotChatHeader, renderDotPointers, renderDotSettingsDrawer, renderDotTaskBoard, renderDotTaskStrip } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, renderDots, renderDotBoard, renderDotChatHeader, renderDotDispatchList, renderDotOpsPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDotWorkerPointers, groupDispatchesByChat } from "./dot-view.js";
 import { renderAvatar } from "./identicon.js";
 import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
@@ -224,7 +224,12 @@ const elements = Object.fromEntries([
   "terminal-panel", "terminal-body", "terminal-tabs", "terminal-collapse",
   "terminal-new", "terminal-close", "terminal-hide", "terminal-button",
   // v30 M4：双形态落点——引用回复条（dots 专属）/ 提示词优化卡宿主 / K→Worker 面包屑。
-  "composer-quote-bar", "prompt-optimizer-host", "worker-jump-host"
+  "composer-quote-bar", "prompt-optimizer-host", "worker-jump-host",
+  // v30 Agent 工作台：左栏三段（运维 / 列表 / 会话）与右栏 dot 三页。
+  "dot-ops-section", "dot-ops-toggle", "dot-ops", "dot-ops-target",
+  "dot-windows-section", "dot-windows", "dot-windows-count",
+  "dot-dock", "dot-dock-tabs", "dot-group-todo", "dot-group-todo-count",
+  "dot-dot-todo", "dot-todo-count", "dot-workers", "dot-workers-count"
 ].map(id => [id, document.getElementById(id)]));
 
 // ── 左侧主导航 ───────────────────────────────────────────────
@@ -285,6 +290,9 @@ function showLeftPage(page, persist = true) {
   applyModeShell(document.documentElement, isDotsMode ? MODE_DOTS : MODE_AGENT);
   // 概览「工作台与管辖」按页面切清单（聊天 / Agent 工作台 各一份，不共用）。
   applyOverviewScope(active);
+  // 右栏形态：dots 用 #dot-dock（三页专属看板），agent 用 #right-host（四个
+  // workeragent 页签）。结构性隔离——Dot 的看板不寄生在别人的工作台里。
+  applyDotDock(isDotsMode ? "dots" : "agent");
   if (!isDotsMode) {
     delete document.documentElement.dataset.dotEmpty;
     // 引用条只在 IM 形态存在：切回工程页时清掉（S20 的 Esc/形态对称）。
@@ -503,13 +511,12 @@ function handleRightOverviewJump(targetSpec, sourceRow) {
   const scope = sourceRow?.dataset?.overviewScope || document.documentElement.dataset.overviewScope || "tasks";
   // Agent 工作台页的 Todo 是**本 Dot 的**：先回到选中 Dot 的 master 会话，
   // 再打开工作台 Todo 子页——否则读到的会是当前 workeragent 会话的待办。
-  if (targetSpec === "dot-todo") {
-    const dot = (dotPanelDots || []).find(item => item.id === dotPanelSelectedID) || null;
-    const dotSession = String(dot?.master_session_ref?.session_id || "");
+  // dots 概览的两行都落 #dot-dock（该 Dot 自己的看板），不再借 workeragent 的
+  // 工作台页。「Todo（本 Dot）」= Dot Todo 页；「Dot 指针」= Worker 指针页。
+  if (targetSpec === "dot-todo" || targetSpec === "dot-workers") {
     setRightMode("docked");
-    setDockTab("right", "workbench");
-    setWorkbenchSubpage("todo");
-    if (dotSession) void resumeSessionFromList(dotSession, { keepLeftPage: true });
+    setDotDockPage(targetSpec === "dot-workers" ? "workers" : "dot-todo");
+    void syncDotPanels((dotPanelDots || []).find(item => item.id === dotPanelSelectedID) || null);
     return;
   }
   const [targetView, subPage] = String(targetSpec || "").split(":");
@@ -8439,7 +8446,7 @@ async function refreshDotPanel({ ensureActiveSession = false } = {}) {
   }
   // 面板刷新后进程条与右栏 Dot 概览/指针同步。
   void syncDotTaskStrip(true);
-  void syncDotRightDock(selectedDot);
+  void syncDotPanels(selectedDot);
   if (ensureActiveSession && selectedDot && document.documentElement.dataset.workspaceMode === "dots") {
     let curID = "";
     try { curID = client?.current?.()?.session?.id || ""; } catch {}
@@ -8450,67 +8457,113 @@ async function refreshDotPanel({ ensureActiveSession = false } = {}) {
   }
 }
 
-// syncDotRightDock 把当前选中的 Dot 概览与指针列表同步到右栏「状态」与「工作台」子页。
-async function syncDotRightDock(dot) {
-  const overviewEl = document.getElementById("dot-right-overview");
-  const pointersSec = document.getElementById("dot-right-pointers-section");
-  const pointersEl = document.getElementById("dot-right-pointers");
-  const countEl = document.getElementById("dot-right-pointers-count");
+// syncDotPanels 是 Agent 工作台（dots 形态）的数据同步**唯一入口**：
+//   左栏 → Dot 运维面板（能力/项目/渠道/启停）+ 会话列表（私聊/群聊/传唤）；
+//   右栏 → #dot-dock 三页（群聊 Todo / Dot Todo / Worker 指针）；
+//   主区 → IM 群头栏。
+// 三处数据面都是只读（DotChatSessions / DotTaskBoard / DotPointers）；失败在原位
+// 显示原因，不摆空表。workeragent 的右栏组件（#right-host）在 dots 形态整体不
+// 渲染——Dot 的看板不寄生在别人的工作台页里。
+async function syncDotPanels(dot) {
+  const opsHost = document.getElementById("dot-ops");
+  const opsTarget = document.getElementById("dot-ops-target");
+  const windowsHost = document.getElementById("dot-windows");
+  const windowsCount = document.getElementById("dot-windows-count");
+  const headerHost = document.getElementById("dot-chat-header");
   if (!dot) {
-    overviewEl?.classList.add("hidden");
-    pointersSec?.classList.add("hidden");
-    document.getElementById("dot-task-board-section")?.classList.add("hidden");
-    const emptyHeader = document.getElementById("dot-chat-header");
-    if (emptyHeader) emptyHeader.innerHTML = "";
+    if (opsHost) opsHost.innerHTML = renderDotOpsPanel(null);
+    if (opsTarget) opsTarget.textContent = "未选中";
+    if (windowsHost) windowsHost.innerHTML = renderDotWindowList(null, []);
+    if (windowsCount) windowsCount.textContent = "0";
+    if (headerHost) headerHost.innerHTML = "";
+    renderDotDockPanels({ records: [], chats: [], pointers: [] });
     return;
   }
-  if (overviewEl) {
-    overviewEl.classList.remove("hidden");
-    const avatar = renderAvatar("agent", dot.name || dot.id || "dot", 22, { decorative: true });
-    const channelText = dot.channel?.platform ? `${dot.channel.platform}:${dot.channel.chat_id || ""}` : "未绑定（可选）";
-    overviewEl.innerHTML = [
-      `<div class="right-overview-row"><span class="right-overview-label dot-dock-identity">${avatar}<span>${escapeHtmlText(dot.name || "Dot")}</span></span><span class="right-overview-meta">${escapeHtmlText(dot.status === "bound" ? "工作台就绪" : "待开启")}</span></div>`,
-      `<div class="right-overview-row"><span class="right-overview-label">Conversation</span><span class="right-overview-meta">dots_message</span></div>`,
-      `<div class="right-overview-row"><span class="right-overview-label">Memory</span><span class="right-overview-meta">dot only</span></div>`,
-      `<div class="right-overview-row"><span class="right-overview-label">可选 IM 渠道</span><span class="right-overview-meta">${escapeHtmlText(channelText)}</span></div>`
-    ].join("");
+  if (opsHost) opsHost.innerHTML = renderDotOpsPanel(dot);
+  if (opsTarget) opsTarget.textContent = String(dot.name || dot.id);
+  let sessions = [];
+  try {
+    const listed = await invoke("DotChatSessions", dot.id);
+    sessions = Array.isArray(listed) ? listed : [];
+  } catch {
+    sessions = [];
   }
-  if (pointersSec && pointersEl) {
-    pointersSec.classList.remove("hidden");
-    try {
-      const pointers = await invoke("DotPointers", dot.id);
-      const list = Array.isArray(pointers) ? pointers : [];
-      if (countEl) countEl.textContent = String(list.length);
-      pointersEl.innerHTML = renderDotPointers(list, dot.id);
-    } catch {
-      if (countEl) countEl.textContent = "0";
-      pointersEl.innerHTML = renderDotPointers([], dot.id);
-    }
+  if (windowsHost) windowsHost.innerHTML = renderDotWindowList(dot, sessions);
+  if (windowsCount) windowsCount.textContent = String(sessions.length);
+  if (headerHost) headerHost.innerHTML = renderDotChatHeader({ dot, sessions });
+  let records = [];
+  let recordsError = "";
+  try {
+    const listed = await invoke("DotTaskBoard", dot.id, false);
+    records = Array.isArray(listed) ? listed : [];
+  } catch (error) {
+    recordsError = error?.message || String(error);
   }
-  // v30 M4/S19：任务 KV 看板（右栏工作台页）+ IM 群头栏（主区顶部）。
-  // 两条都是只读面（dot.dispatch.list / dot.chat.list）；跨 Dot 直读由板侧拒绝，
-  // 失败就在原位显示原因，不摆空表。
-  const boardSection = document.getElementById("dot-task-board-section");
-  const boardEl = document.getElementById("dot-task-board");
-  if (boardSection && boardEl) {
-    boardSection.classList.remove("hidden");
-    try {
-      const records = await invoke("DotTaskBoard", dot.id, false);
-      boardEl.innerHTML = renderDotTaskBoard(Array.isArray(records) ? records : [], dot.id);
-    } catch (error) {
-      boardEl.innerHTML = `<div class="dot-task-board muted">看板读取失败：${escapeHtmlText(error?.message || String(error))}</div>`;
-    }
+  let pointers = [];
+  try {
+    const listed = await invoke("DotPointers", dot.id);
+    pointers = Array.isArray(listed) ? listed : [];
+  } catch {
+    pointers = [];
   }
-  const headerHost = document.getElementById("dot-chat-header");
-  if (headerHost) {
-    let sessions = [];
-    try {
-      const listed = await invoke("DotChatSessions", dot.id);
-      sessions = Array.isArray(listed) ? listed : [];
-    } catch {
-      sessions = [];
-    }
-    headerHost.innerHTML = renderDotChatHeader({ dot, sessions });
+  renderDotDockPanels({ records, chats: sessions, pointers, error: recordsError });
+}
+
+// renderDotDockPanels 把三页看板一次画全（页签切换只切显隐，数据在同一次同步里
+// 刷新——三块共用同一份账本与会话表，多拉一次没有意义）。
+function renderDotDockPanels({ records = [], chats = [], pointers = [], error = "" } = {}) {
+  const { group, other } = groupDispatchesByChat(records, chats);
+  const groupHost = document.getElementById("dot-group-todo");
+  const groupCount = document.getElementById("dot-group-todo-count");
+  const todoHost = document.getElementById("dot-dot-todo");
+  const todoCount = document.getElementById("dot-todo-count");
+  const workersHost = document.getElementById("dot-workers");
+  const workersCount = document.getElementById("dot-workers-count");
+  const failed = error ? `<div class="muted">看板读取失败：${escapeHtmlText(error)}</div>` : "";
+  if (groupHost) {
+    groupHost.innerHTML = failed || renderDotDispatchList(group, { emptyText: "这个 Dot 的群聊里还没有派发单" });
+  }
+  if (groupCount) groupCount.textContent = String(group.length);
+  if (todoHost) {
+    todoHost.innerHTML = failed || renderDotDispatchList(records, { emptyText: "还没有派发单：让 Dot 派活后按 K→Workers 列在这里" });
+  }
+  if (todoCount) todoCount.textContent = String(records.length);
+  if (workersHost) {
+    workersHost.innerHTML = failed || renderDotWorkerPointers(records, pointers);
+  }
+  if (workersCount) workersCount.textContent = String(
+    records.reduce((sum, record) => sum + (record?.workers?.length || 0), 0) + pointers.length
+  );
+  void other; // 「Dot Todo」用全量记录；other 仅在需要区分私聊口径时使用
+}
+
+// applyDotDock 是右栏形态切换的唯一判据：dots 形态用 #dot-dock，agent 形态用
+// #right-host（workeragent 的四个页签）。两者结构性隔离，不做 CSS 拼接。
+function applyDotDock(mode) {
+  const host = document.getElementById("right-host");
+  const dotDock = document.getElementById("dot-dock");
+  // #right-tabs 是 workeragent 四个页签的导航条，它是 #right-host 的**兄弟**节点
+  // （不在 host 内部），所以隐藏 host 必须连它一起隐藏——否则 dots 形态会把
+  // 「状态/工作台/资源管理器/终端」页签留在 dot 三页上方。
+  const agentTabs = document.getElementById("right-tabs");
+  if (!host || !dotDock) return;
+  const dots = mode === "dots";
+  host.classList.toggle("hidden", dots);
+  agentTabs?.classList.toggle("hidden", dots);
+  dotDock.classList.toggle("hidden", !dots);
+}
+
+// setDotDockPage 只切页签显隐（数据由 syncDotPanels 统一刷新）。
+function setDotDockPage(page) {
+  const target = ["group-todo", "dot-todo", "workers"].includes(page) ? page : "group-todo";
+  document.documentElement.dataset.dotDockPage = target;
+  for (const tab of document.querySelectorAll("[data-dot-dock-page]")) {
+    const active = tab.dataset.dotDockPage === target;
+    tab.classList.toggle("is-active", active);
+    tab.setAttribute("aria-selected", String(active));
+  }
+  for (const panelID of ["dot-dock-group-todo", "dot-dock-dot-todo", "dot-dock-workers"]) {
+    document.getElementById(panelID)?.classList.toggle("hidden", panelID !== `dot-dock-${target}`);
   }
 }
 
@@ -8530,14 +8583,14 @@ async function selectDotPanelDot(dot, { autoStart = true } = {}) {
       masterSessionID = String(targetDot?.master_session_ref?.session_id || targetDot?.conversation_ref?.session_id || `s-${targetDot.id}`);
     } catch (error) {
       showToast(error);
-      void syncDotRightDock(targetDot);
+      void syncDotPanels(targetDot);
       return false;
     }
   }
   if (!masterSessionID) {
     masterSessionID = String(targetDot?.conversation_ref?.session_id || `s-${targetDot.id}`);
   }
-  void syncDotRightDock(targetDot);
+  void syncDotPanels(targetDot);
   if (masterSessionID) {
     await resumeSessionFromList(masterSessionID, { keepLeftPage: true });
     return true;
@@ -8734,14 +8787,20 @@ elements["dot-view"]?.addEventListener("click", async event => {
         await refreshDotPanel({ ensureActiveSession: true });
         return;
       } else if (action === "settings" || action === "bind") {
-        const rowEl = target.closest(".dot-row");
-        const existing = rowEl?.nextElementSibling;
-        if (existing?.classList?.contains("dot-settings-drawer")) {
-          existing.remove();
-          return;
+        // v30：设定内容已并入左栏「Dot 运维」面板（能力 + 项目管理 + 渠道）。
+        // 这里只负责把它展开并聚焦到第一个输入框，不再另开一份抽屉。
+        const ops = elements["dot-ops"];
+        if (ops) {
+          ops.classList.remove("hidden");
+          elements["dot-ops-toggle"]?.setAttribute("aria-expanded", "true");
+          ops.querySelector("textarea, input")?.focus?.();
         }
-        const dot = (dotPanelDots || []).find(entry => entry?.id === dotID) || { id: dotID };
-        rowEl?.insertAdjacentHTML("afterend", renderDotSettingsDrawer(dot));
+        const selected = (dotPanelDots || []).find(entry => entry?.id === dotID);
+        if (selected && selected.id !== dotPanelSelectedID) {
+          dotPanelSelectedID = selected.id;
+          storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);
+        }
+        void syncDotPanels(selected || (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID) || null);
         return;
       } else if (action === "board") {
         // 任务运行看板（v26）：展开前先收起同行已有的展开面（再次点击 = 收起）。
@@ -9175,3 +9234,86 @@ document.addEventListener("click", event => {
     if (keySessionID) void resumeSessionFromList(keySessionID, { keepLeftPage: true });
   }
 });
+
+// ── v30：Agent 工作台左栏三段 + 右栏 #dot-dock 的接线 ─────────────────────────
+// 判据都在 dot-view.js 的纯函数里；这里只做事件委托与 invoke，不写第二份判定。
+
+// 运维面板折叠（默认收起）：expanded 记在 dataset，重绘不丢。
+elements["dot-ops-toggle"]?.addEventListener("click", () => {
+  const host = elements["dot-ops"];
+  if (!host) return;
+  const expanded = host.classList.toggle("hidden") === false;
+  elements["dot-ops-toggle"]?.setAttribute("aria-expanded", String(expanded));
+});
+
+// 运维面板：保存（自定义提示词 + 逐项目路由 + 合并说明）/ 加删路由行 / 绑定渠道。
+elements["dot-ops"]?.addEventListener("click", async event => {
+  const saveBtn = event.target?.closest?.("[data-dot-ops-save]");
+  if (saveBtn) {
+    const dotID = saveBtn.dataset.dotOpsSave || "";
+    const dot = (dotPanelDots || []).find(entry => entry?.id === dotID) || {};
+    const customPrompt = document.getElementById("dot-custom-prompt-input")?.value || "";
+    const summary = document.getElementById("dot-routing-summary-input")?.value || "";
+    const projects = [];
+    for (const row of document.querySelectorAll("#dot-route-rows [data-dot-route-row]")) {
+      const workspaceID = String(row.querySelector(".dot-route-workspace")?.value || "").trim();
+      const note = String(row.querySelector(".dot-route-note")?.value || "").trim();
+      if (!workspaceID) continue;
+      projects.push({ workspace_id: workspaceID, project_name: note, responsibility_note: note });
+    }
+    try {
+      await invoke("DotUpdate", dotID, String(dot.name || dotID), String(dot.plugin || ""), customPrompt, summary, projects);
+      showToast({ message: "Dot 运维设定已保存（下次唤醒生效）" });
+      await refreshDotPanel();
+    } catch (error) {
+      showToast(error);
+    }
+    return;
+  }
+  const addBtn = event.target?.closest?.("[data-dot-route-add]");
+  if (addBtn) {
+    const rows = document.getElementById("dot-route-rows");
+    if (!rows) return;
+    const index = rows.querySelectorAll("[data-dot-route-row]").length;
+    rows.insertAdjacentHTML("beforeend", `<div class="dot-route-row" data-dot-route-row="${index}">
+      <input class="dot-route-workspace" type="text" aria-label="项目工作区" placeholder="workspace_id" value="" />
+      <input class="dot-route-note" type="text" aria-label="路由说明" placeholder="什么样的活派给这个项目" value="" />
+      <button class="icon-button" type="button" data-dot-route-remove="${index}" title="删除这一行" aria-label="删除这一行">×</button>
+    </div>`);
+    return;
+  }
+  const removeBtn = event.target?.closest?.("[data-dot-route-remove]");
+  if (removeBtn) {
+    removeBtn.closest("[data-dot-route-row]")?.remove();
+    return;
+  }
+  const bindBtn = event.target?.closest?.("[data-dot-ops-bind]");
+  if (bindBtn) {
+    const dotID = bindBtn.dataset.dotOpsBind || "";
+    const host = bindBtn.closest(".dot-ops-channel");
+    try {
+      await invoke("DotBindChannel", dotID,
+        String(host?.querySelector(".dot-bind-platform")?.value || "telegram"),
+        String(host?.querySelector(".dot-bind-chat")?.value || ""),
+        String(host?.querySelector(".dot-bind-title")?.value || ""));
+      showToast({ message: "渠道绑定已保存" });
+      await refreshDotPanel();
+    } catch (error) {
+      showToast(error);
+    }
+  }
+});
+
+// 会话列表：点一行切到该会话（与聊天列表同一套切换骨架）。
+elements["dot-windows"]?.addEventListener("click", async event => {
+  const row = event.target?.closest?.("[data-dot-window]");
+  const sessionID = row?.dataset?.dotWindow || "";
+  if (sessionID) await resumeSessionFromList(sessionID, { keepLeftPage: true });
+});
+
+// 右栏 dot 三页签：只切显隐（数据由 syncDotPanels 一次刷新）。
+elements["dot-dock-tabs"]?.addEventListener("click", event => {
+  const tab = event.target?.closest?.("[data-dot-dock-page]");
+  if (tab) setDotDockPage(tab.dataset.dotDockPage);
+});
+setDotDockPage("group-todo");

@@ -87,7 +87,8 @@ func TestDotUpdateForwardsIdentityFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewBridge: %v", err)
 	}
-	view, err := bridge.DotUpdate("dot-atlas", "atlas", "atlas-pack", "你是结算域管家", "结算归我，网关归 vesper")
+	view, err := bridge.DotUpdate("dot-atlas", "atlas", "atlas-pack", "你是结算域管家", "结算归我，网关归 vesper",
+		[]dto.ProjectRouteEntry{{WorkspaceID: "proj-a", ResponsibilityNote: "结算与对账"}})
 	if err != nil {
 		t.Fatalf("DotUpdate: %v", err)
 	}
@@ -99,5 +100,9 @@ func TestDotUpdateForwardsIdentityFields(t *testing.T) {
 	}
 	if actions.updatedSpec.ProjectMap.MergedRoutingSummary != "结算归我，网关归 vesper" {
 		t.Fatalf("路由说明未透传: %+v", actions.updatedSpec.ProjectMap)
+	}
+	if len(actions.updatedSpec.ProjectMap.Projects) != 1 ||
+		actions.updatedSpec.ProjectMap.Projects[0].WorkspaceID != "proj-a" {
+		t.Fatalf("逐项目路由行未透传: %+v", actions.updatedSpec.ProjectMap.Projects)
 	}
 }

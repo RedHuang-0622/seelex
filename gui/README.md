@@ -1336,3 +1336,13 @@ deps, view := gui.DriverDependencies(gui.DriverPortSet{
 真 sessiond + 真驱动连接：列得出会话、读得到快照、observer 注册到 `synced`、发一句话
 真的落到 sessiond 且事件能回推、未接的格报错含端口与 RPC）。hubclient 的
 `Unobserve → Observe(new filter)` 由 `boot/hubclient_observe_filter_test.go` 钉住。
+
+## Agent 工作台（dots 形态）的界面归属
+
+`workspaceMode = "dots"` 时左右栏与聊天（agent）形态**结构性隔离**，不复用 workeragent 组件：
+
+- 左栏（`#left-page-dots`）三段：**Dot 运维**（`renderDotOpsPanel`：身份包 / 自定义提示词 + 优化卡 / 逐项目路由 / 渠道绑定 / 启停）→ **Dots 列表**（`renderDots`）→ **会话**（`renderDotWindowList`：私聊 / 项目群聊 / 传唤，点击切会话）。
+- 右栏（`#dot-dock`，与 `#right-host` 并列）：**群聊 Todo**（`groupDispatchesByChat` 按 K 锚点会话的 kind 过滤 dispatch 账本）/ **Dot Todo**（全部派发单）/ **Worker 指针**（dispatch workers + `dot.session.list`，点击只重定向到对应 agent 会话）。`applyDotDock` 是唯一切换判据，dots 形态连 `#right-tabs` 一起隐藏。
+- 干预主体有两个且都不在 GUI 里新造入口：用户经 agent 会话页（中断 / 继续输入），Dot 经 `dot_dispatch_workers` / `dot_cancel_dispatch` / `dot_resume_worker` 工具面。
+
+验证：`node --test gui/frontend/dist/dot-ops-and-dock.test.mjs`；`go test ./gui/ -run TestEmbeddedDotPanelWiring`。

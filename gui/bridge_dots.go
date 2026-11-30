@@ -31,12 +31,18 @@ func (bridge *Bridge) DotCreate(name, plugin, projectID string) (dto.DotView, er
 	return bridge.deps.DotActions.DotCreate(bridge.requestContext(), dto.DotSpec{Name: name, Plugin: plugin}, projectID)
 }
 
-// DotUpdate 干净编辑 Dot 的身份包/自定义提示词/多项目路由说明（不动渠道与 master）。
+// DotUpdate 干净编辑 Dot 的身份包/自定义提示词/多项目路由（不动渠道与 master）。
 // 回执是更新后的投影；判据（词表、路由合法性）在板侧 dot.edit update。
-func (bridge *Bridge) DotUpdate(id, name, plugin, customPrompt, routingSummary string) (dto.DotView, error) {
+//
+// projects 是**逐项目路由行**（workspace_id + 责任说明；运维面板可增删行），
+// routingSummary 是多项目合并说明。两者一起进 ProjectMap（v30 D9 形状）。
+func (bridge *Bridge) DotUpdate(id, name, plugin, customPrompt, routingSummary string, projects []dto.ProjectRouteEntry) (dto.DotView, error) {
 	return bridge.deps.DotActions.DotUpdate(bridge.requestContext(), id, dto.DotSpec{
 		Name: name, Plugin: plugin, CustomPrompt: customPrompt,
-		ProjectMap: dto.ProjectRoutingBundle{MergedRoutingSummary: routingSummary},
+		ProjectMap: dto.ProjectRoutingBundle{
+			Projects:             projects,
+			MergedRoutingSummary: routingSummary,
+		},
 	})
 }
 

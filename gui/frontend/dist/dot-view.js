@@ -509,3 +509,179 @@ export function renderDotChatHeader({ dot, sessions } = {}) {
     ${windowsBlock}
   </div>`;
 }
+
+// ── v30：Agent 工作台左栏三段（Dot 运维 / Dots 列表 / 会话）与右栏 dot 三页 ─────
+//
+// 判据全部是纯函数（数据 → HTML），接线在 app.js。这里刻意不含任何 workeragent
+// 的对象：左栏只描述 Dot 自己的能力/项目/会话，右栏只消费 dispatch 账本、
+// dot.chat.list 与 dot.session.list。
+
+// renderDotOpsPanel 渲染「Dot 运维」：能力面（身份包 + 自定义提示词 + 优化入口）
+// 与项目管理（逐项目路由行 + 合并说明）、渠道绑定、启停。
+// 保存键 data-dot-ops-save；路由行用 data-dot-route-row / data-dot-route-remove。
+export function renderDotOpsPanel(dot) {
+  if (!dot || !dot.id) {
+    return `<div class="dot-ops muted">先在上面选中一个 Dot（或在 Dots 列表点一行）。</div>`;
+  }
+  const plugin = String(dot.plugin || "");
+  const customPrompt = String(dot.custom_prompt || "");
+  const summary = String(dot.merged_routing_summary || "");
+  const routes = Array.isArray(dot.project_map) ? dot.project_map : [];
+  const routeRows = routes.map((route, index) => `<div class="dot-route-row" data-dot-route-row="${index}">
+      <input class="dot-route-workspace" type="text" aria-label="项目工作区" placeholder="workspace_id" value="${escapeHtml(String(route?.workspace_id || ""))}" />
+      <input class="dot-route-note" type="text" aria-label="路由说明" placeholder="什么样的活派给这个项目" value="${escapeHtml(String(route?.responsibility_note || route?.project_name || ""))}" />
+      <button class="icon-button" type="button" data-dot-route-remove="${index}" title="删除这一行" aria-label="删除这一行">${icon("close", 14)}</button>
+    </div>`).join("");
+  const bound = dot.status === "bound";
+  const channel = dot.channel?.platform ? `${dot.channel.platform}:${dot.channel.chat_id || ""}` : "";
+  return `<div class="dot-ops-body" data-dot-ops-for="${escapeHtml(String(dot.id))}">
+    <div class="dot-ops-capability">
+      <div class="dot-ops-row"><span>身份包</span><span class="dot-ops-value">${escapeHtml(plugin || "（未绑定身份包）")}</span></div>
+      <div class="dot-ops-row"><span>状态</span><span class="dot-ops-value">${escapeHtml(bound ? "工作台就绪" : "待开启")}</span>
+        <button class="icon-button subtle" type="button" data-dot-action="${bound ? "stop" : "start"}" data-dot-id="${escapeHtml(String(dot.id))}">${escapeHtml(bound ? "停止" : "启动")}</button>
+      </div>
+    </div>
+    <label class="dot-settings-field">自定义提示词
+      <textarea id="dot-custom-prompt-input" data-dot-custom-prompt rows="4" placeholder="在这具 Dot 的身份包之上追加的个性化口径（可空）">${escapeHtml(customPrompt)}</textarea>
+    </label>
+    <button type="button" class="secondary dot-optimize-prompt" data-optimize-prompt="dot_system">${icon("pen-line", 14)} 优化提示词</button>
+    <div class="dot-ops-subhead">项目管理（多项目派工路由）</div>
+    <div class="dot-route-rows" id="dot-route-rows">${routeRows}</div>
+    <button type="button" class="secondary dot-route-add" data-dot-route-add>${icon("plus", 14)} 加一个项目</button>
+    <label class="dot-settings-field">合并路由说明
+      <textarea id="dot-routing-summary-input" rows="3" placeholder="职责边界与统筹口径（可空）">${escapeHtml(summary)}</textarea>
+    </label>
+    <div class="dot-ops-subhead">外部渠道绑定（可选）</div>
+    <div class="dot-ops-channel">
+      <input class="dot-bind-platform" type="text" placeholder="平台（telegram）" aria-label="平台" value="${escapeHtml(String(dot.channel?.platform || "telegram"))}" />
+      <input class="dot-bind-chat" type="text" placeholder="chat id" aria-label="chat id" value="${escapeHtml(String(dot.channel?.chat_id || ""))}" />
+      <input class="dot-bind-title" type="text" placeholder="备注（可空）" aria-label="备注" value="${escapeHtml(String(dot.channel?.title || ""))}" />
+      <button class="secondary dot-bind-submit" type="button" data-dot-ops-bind="${escapeHtml(String(dot.id))}">保存绑定</button>
+    </div>
+    <div class="dot-create-actions">
+      <button type="button" class="primary dot-ops-save" data-dot-ops-save="${escapeHtml(String(dot.id))}">保存运维设定</button>
+    </div>
+    <div class="dot-ops-hint muted">${channel ? "当前渠道：" + escapeHtml(channel) : "未绑定外部渠道（不影响在 Agent 工作台内对话）"}</div>
+  </div>`;
+}
+
+// DOT_CHAT_KIND_GROUPS 是会话列表的分组顺序与展示名（词表搬运，不新增判据）。
+const DOT_CHAT_KIND_GROUPS = [
+  ["direct", "私聊"],
+  ["group", "项目群聊"],
+  ["dot_a2a", "传唤"]
+];
+
+// renderDotWindowList 渲染「会话」：该 Dot 的聊天窗口按私聊/群聊/传唤分组，
+// 点一行切到该会话（data-dot-window）。群聊额外展示驻群 Dot 头像组。
+export function renderDotWindowList(dot, sessions = []) {
+  if (!dot || !dot.id) return `<div class="muted">（选中一个 Dot 后显示它的会话）</div>`;
+  const list = Array.isArray(sessions) ? sessions : [];
+  if (!list.length) return `<div class="muted">还没有会话（在 Dots 列表点「开启」，或让 Dot 建群/传唤）</div>`;
+  const groups = DOT_CHAT_KIND_GROUPS.map(([kind, label]) => {
+    const items = list.filter(session => String(session?.kind || "") === kind);
+    if (!items.length) return "";
+    const rows = items.map(session => {
+      const title = String(session?.title || "").trim() || label;
+      const members = (session?.members || []).slice(0, 5)
+        .map(id => renderAvatar("agent", String(id), 16, { decorative: true })).join("");
+      const unread = Number(session?.unread_count || 0);
+      return `<button class="dot-window-row" type="button" data-dot-window="${escapeHtml(String(session?.session_id || ""))}" title="${escapeHtml(String(session?.session_id || ""))}">
+        <span class="dot-window-title">${escapeHtml(title)}</span>
+        ${members ? `<span class="dot-chat-members">${members}</span>` : ""}
+        ${unread ? `<span class="dot-dispatch-unread">未读 ${unread}</span>` : ""}
+      </button>`;
+    }).join("");
+    return `<div class="dot-window-group"><div class="dot-window-group-title">${escapeHtml(label)} <span class="badge">${items.length}</span></div>${rows}</div>`;
+  }).join("");
+  return `<div data-dot-windows-for="${escapeHtml(String(dot.id))}">${groups}</div>`;
+}
+
+// groupDispatchesByChat 是「群聊 Todo」的**唯一过滤判据**：把派发账本按 K 锚点
+// 所在的聊天会话类型归类。chats 来自 dot.chat.list（session_id → kind）。
+// 返回 { group: [...], other: [...] }（other = 私聊/传唤锚定的派发）。
+export function groupDispatchesByChat(records = [], chats = []) {
+  const kindOf = new Map();
+  for (const chat of Array.isArray(chats) ? chats : []) {
+    if (chat?.session_id) kindOf.set(String(chat.session_id), String(chat.kind || ""));
+  }
+  const group = [];
+  const other = [];
+  for (const record of Array.isArray(records) ? records : []) {
+    const kind = kindOf.get(String(record?.key_session_id || "")) || "";
+    if (kind === "group") group.push(record);
+    else other.push(record);
+  }
+  return { group, other };
+}
+
+// renderDotDispatchList 是两个 Todo 看板共用的渲染件（群聊 Todo / Dot Todo 只差
+// 传进来的记录集）。每条派发单显示指令摘要 / 聚合态 / 未读；Worker chip 的点击
+// 只做重定向（干预的两种主体见 sessiond_dot_dispatch.go 与聊天页）。
+export function renderDotDispatchList(records = [], { emptyText = "（暂无派发单）" } = {}) {
+  const rows = Array.isArray(records) ? records : [];
+  if (!rows.length) return `<div class="muted">${escapeHtml(emptyText)}</div>`;
+  const items = rows.map(record => {
+    const state = DISPATCH_STATE_LABELS[record?.aggregate_state] || String(record?.aggregate_state || "");
+    const unread = Number(record?.unread_count || 0);
+    const summary = String(record?.instruction_summary || "").trim() || "（未写摘要）";
+    const keySession = escapeHtml(String(record?.key_session_id || ""));
+    const workers = (record?.workers || []).map(worker => {
+      const label = WORKER_STATE_LABELS[worker?.status] || String(worker?.status || "");
+      const unreadDot = worker?.delivery_read_state === "unread" ? `<span class="dot-worker-unread" title="有新交付"></span>` : "";
+      return `<button type="button" class="dot-worker-chip is-${escapeHtml(String(worker?.status || ""))}"
+        data-jump-worker="${escapeHtml(String(worker?.worker_session_id || ""))}"
+        data-jump-key-session="${keySession}"
+        data-jump-summary="${escapeHtml(summary)}"
+        title="${escapeHtml(String(worker?.role_id || "worker"))} · ${escapeHtml(label)}${worker?.target_workspace_id ? " · " + escapeHtml(String(worker.target_workspace_id)) : ""}">
+        <span class="dot-worker-role">${escapeHtml(String(worker?.role_id || "worker"))}</span>
+        <span class="dot-worker-state">${escapeHtml(label)}</span>${unreadDot}
+      </button>`;
+    }).join("");
+    return `<div class="dot-dispatch-row" data-dispatch-id="${escapeHtml(String(record?.dispatch_id || ""))}">
+      <div class="dot-dispatch-head">
+        <span class="dot-dispatch-summary" title="${escapeHtml(summary)}">${escapeHtml(summary)}</span>
+        <span class="chip dot-dispatch-state is-${escapeHtml(String(record?.aggregate_state || ""))}">${escapeHtml(state)}</span>
+        ${unread ? `<span class="dot-dispatch-unread">未读 ${unread}</span>` : ""}
+      </div>
+      <div class="dot-dispatch-workers">${workers}</div>
+    </div>`;
+  }).join("");
+  return `<div class="dot-dispatch-list">${items}</div>`;
+}
+
+// renderDotWorkerPointers 渲染「Worker 指针」：dispatch 账本里的 workers（真实在跑
+// 的 agent 会话）+ dot.session.list 的受管辖指针（非空时）。状态徽标**直接取自
+// 账本**，不在这里推断；点击只做重定向（data-jump-worker / data-jump-session）。
+export function renderDotWorkerPointers(records = [], pointers = []) {
+  const rows = [];
+  for (const record of Array.isArray(records) ? records : []) {
+    const summary = String(record?.instruction_summary || "").trim();
+    for (const worker of record?.workers || []) {
+      const status = String(worker?.status || "");
+      const label = WORKER_STATE_LABELS[status] || status;
+      rows.push(`<button class="dot-worker-row" type="button"
+        data-jump-worker="${escapeHtml(String(worker?.worker_session_id || ""))}"
+        data-jump-key-session="${escapeHtml(String(record?.key_session_id || ""))}"
+        data-jump-summary="${escapeHtml(summary)}"
+        title="${escapeHtml(String(worker?.worker_session_id || ""))}">
+        <span class="dot-worker-role">${escapeHtml(String(worker?.role_id || "worker"))}</span>
+        <span class="dot-worker-project">${escapeHtml(String(worker?.target_workspace_id || ""))}</span>
+        <span class="dot-worker-state is-${escapeHtml(status)}">${escapeHtml(label)}</span>
+        ${worker?.delivery_read_state === "unread" ? `<span class="dot-worker-unread" title="有新交付"></span>` : ""}
+      </button>`);
+    }
+  }
+  const pointerRows = (Array.isArray(pointers) ? pointers : [])
+    .filter(pointer => pointer?.session_id)
+    .map(pointer => `<button class="dot-worker-row" type="button"
+        data-jump-session="${escapeHtml(String(pointer.session_id))}"
+        title="${escapeHtml(String(pointer.session_id))}">
+        <span class="dot-worker-role">指针</span>
+        <span class="dot-worker-project">${escapeHtml(String(pointer.role || ""))}</span>
+        <span class="dot-worker-state">${escapeHtml(String(pointer.state || ""))}</span>
+      </button>`);
+  const all = rows.concat(pointerRows);
+  if (!all.length) return `<div class="muted">（还没有 workeragent 指针：Dot 派活后会出现在这里）</div>`;
+  return `<div class="dot-worker-list">${all.join("")}</div>`;
+}

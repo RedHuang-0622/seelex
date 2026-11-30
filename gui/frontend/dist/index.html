@@ -103,9 +103,27 @@
       </div>
 
       <div id="left-page-dots" class="left-page hidden" role="tabpanel" data-left-page-panel="dots">
+        <!-- ① Dot 运维（能力 + 项目管理）：默认收起，点标题展开。数据来自 DotView
+             （plugin / custom_prompt / project_map / merged_routing_summary）与渠道绑定；
+             保存走 dot.edit update（干净编辑，不动渠道与 master）。 -->
+        <section id="dot-ops-section" class="left-page-section">
+          <div class="section-title">
+            <button id="dot-ops-toggle" class="dot-ops-toggle" type="button" aria-expanded="false" aria-controls="dot-ops">
+              <span class="collapse-chevron" aria-hidden="true"></span><span>Dot 运维</span>
+            </button>
+            <span id="dot-ops-target" class="badge dot-ops-target">未选中</span>
+          </div>
+          <div id="dot-ops" class="dot-ops hidden"></div>
+        </section>
+        <!-- ② Dots 身份列表 -->
         <section id="dot-section" class="left-page-section">
           <div class="section-title"><span>Dots</span><span id="dot-count" class="badge">0</span><button id="new-dot" class="icon-button subtle" type="button" title="新建 Dot" aria-label="新建 Dot" data-icon="plus"></button></div>
           <div id="dot-view" class="dot-view muted">读取中…</div>
+        </section>
+        <!-- ③ 会话（私聊 / 项目群聊 / 传唤）：该 Dot 的聊天窗口，点一行切到该会话。 -->
+        <section id="dot-windows-section" class="left-page-section">
+          <div class="section-title"><span>会话</span><span id="dot-windows-count" class="badge">0</span></div>
+          <div id="dot-windows" class="dot-windows muted">（选中一个 Dot 后显示它的会话）</div>
         </section>
       </div>
       <div id="left-page-plugins" class="left-page hidden" role="tabpanel" data-left-page-panel="plugins">
@@ -366,7 +384,7 @@
           <button class="right-overview-row" type="button" data-overview-scope="tasks" data-right-jump="workbench:todo"><span class="right-overview-icon" data-icon="table" data-icon-size="14"></span><span class="right-overview-label">Todo</span><span id="right-ov-todo-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
           <button class="right-overview-row" type="button" data-overview-scope="tasks" data-right-jump="workbench:subagent"><span class="right-overview-icon" data-icon="subagents" data-icon-size="14"></span><span class="right-overview-label">子代理</span><span id="right-ov-subagent-meta" class="right-overview-meta right-ov-subagent-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
           <button class="right-overview-row" type="button" data-overview-scope="tasks" data-right-jump="workbench:task"><span class="right-overview-icon" data-icon="command" data-icon-size="14"></span><span class="right-overview-label">后台任务</span><span id="right-ov-jobs-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
-          <button class="right-overview-row" type="button" data-overview-scope="dots" data-right-jump="workbench:pointers"><span class="right-overview-icon" data-icon="link" data-icon-size="14"></span><span class="right-overview-label">Dot 指针</span><span class="right-overview-meta">workeragent 会话</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-overview-scope="dots" data-right-jump="dot-workers"><span class="right-overview-icon" data-icon="link" data-icon-size="14"></span><span class="right-overview-label">Dot 指针</span><span class="right-overview-meta">workeragent 会话</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
           <button class="right-overview-row" type="button" data-overview-scope="dots" data-right-jump="dot-todo"><span class="right-overview-icon" data-icon="table" data-icon-size="14"></span><span class="right-overview-label">Todo</span><span id="right-ov-dot-todo-meta" class="right-overview-meta">本 Dot</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
         </div>
       </div>
@@ -390,7 +408,6 @@
 
       <div id="right-host" class="dock-host right-host">
         <div class="right-tabpanel" data-right-panel="status" role="tabpanel">
-        <div id="dot-right-overview" class="right-overview-nav dot-only hidden" aria-label="Dot 存储概览"></div>
         <details class="collapse-section" id="status-panel">
           <summary class="collapse-summary"><span class="collapse-chevron" aria-hidden="true"></span><span>状态</span></summary>
           <div id="project-status" class="status-grid"></div>
@@ -449,14 +466,6 @@
           <button class="code-pane-tab" type="button" role="tab" aria-selected="false" data-workbench-page="work">任务</button>
           <button class="code-pane-tab" type="button" role="tab" aria-selected="false" data-workbench-page="pointers">指针</button>
         </div>
-        <section id="dot-task-board-section" class="dot-task-board-section hidden">
-          <div class="section-title"><span>本 Dot 任务 KV 看板</span><span id="dot-task-board-count" class="badge">K → Workers</span></div>
-          <div id="dot-task-board" class="dot-task-board muted">（选中一个 Dot 后显示它的派发单）</div>
-        </section>
-        <section id="dot-right-pointers-section" class="dot-right-pointers-section hidden" data-wb-group="pointers">
-          <div class="section-title"><span>指针</span><span id="dot-right-pointers-count" class="badge">0</span></div>
-          <div id="dot-right-pointers" class="dot-pointers muted">（暂无受管辖的任务会话指针）</div>
-        </section>
         <section id="goal-section" class="hidden" data-wb-group="work">
           <div class="section-title"><span>目标</span><span id="goal-badge" class="badge hidden">GOAL</span></div>
           <div id="goal-view" class="goal-view muted">当前无目标任务</div>
@@ -543,6 +552,29 @@
             </div>
           </div>
           <div id="terminal-body" class="terminal-body"></div>
+        </div>
+      </div>
+
+      <!-- v30：dot 形态专属右栏（与 #right-host 结构性隔离，不复用 workeragent
+           组件）。三个页签的数据面全部来自 dispatch 账本与 dot.chat.list /
+           dot.session.list；点指针只做重定向到对应 agent 会话。 -->
+      <div id="dot-dock" class="dot-dock hidden">
+        <nav class="right-tabs scroll-edges-x dot-dock-tabs" id="dot-dock-tabs" role="tablist" aria-label="Dot 右栏视图">
+          <button class="right-tab is-active" type="button" role="tab" aria-selected="true" data-dot-dock-page="group-todo">群聊 Todo</button>
+          <button class="right-tab" type="button" role="tab" aria-selected="false" data-dot-dock-page="dot-todo">Dot Todo</button>
+          <button class="right-tab" type="button" role="tab" aria-selected="false" data-dot-dock-page="workers">Worker 指针</button>
+        </nav>
+        <div id="dot-dock-group-todo" class="dot-dock-panel" role="tabpanel">
+          <div class="section-title"><span>群聊 Todo</span><span id="dot-group-todo-count" class="badge">0</span></div>
+          <div id="dot-group-todo" class="dot-task-board muted">（选中一个 Dot 后显示它群聊里的派发单）</div>
+        </div>
+        <div id="dot-dock-dot-todo" class="dot-dock-panel hidden" role="tabpanel">
+          <div class="section-title"><span>Dot Todo</span><span id="dot-todo-count" class="badge">0</span></div>
+          <div id="dot-dot-todo" class="dot-task-board muted">（该 Dot 全部派发单：群聊与私聊混合）</div>
+        </div>
+        <div id="dot-dock-workers" class="dot-dock-panel hidden" role="tabpanel">
+          <div class="section-title"><span>Worker 指针</span><span id="dot-workers-count" class="badge">0</span></div>
+          <div id="dot-workers" class="dot-workers muted">（点一行跳到对应的 agent 会话）</div>
         </div>
       </div>
 
