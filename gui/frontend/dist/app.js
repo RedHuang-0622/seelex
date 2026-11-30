@@ -283,6 +283,8 @@ function showLeftPage(page, persist = true) {
   // 思考强度/轨迹/右栏工程两页）按清单显隐，CSS 兜底与 JS 用同一份清单
   // （dot-chat-shell.js）。先写形态再切控件。
   applyModeShell(document.documentElement, isDotsMode ? MODE_DOTS : MODE_AGENT);
+  // 概览「工作台与管辖」按页面切清单（聊天 / Agent 工作台 各一份，不共用）。
+  applyOverviewScope(active);
   if (!isDotsMode) {
     delete document.documentElement.dataset.dotEmpty;
     // 引用条只在 IM 形态存在：切回工程页时清掉（S20 的 Esc/形态对称）。
@@ -483,12 +485,39 @@ function setRightMode(mode, persist = true) {
   if (next === "capsule" || next === "island") renderRightOverview();
 }
 
-function handleRightOverviewJump(targetSpec) {
+// applyOverviewScope 是右栏概览「工作台与管辖」的**唯一判据**：聊天页与
+// Agent 工作台页各有一份清单（data-overview-scope），互不共用——
+//   聊天页（tasks）：Todo / 子代理 / 后台任务（工程会话自己的活与管辖）；
+//   Agent 工作台页（dots）：Dot 指针（workeragent 会话）+ 本 Dot 的 Todo。
+// 刻意不共用：聊天页不出现 Dot 指针（那不是工程会话的管辖面），工作台页也不
+// 出现子代理/后台任务（那是 workeragent 的活）。
+function applyOverviewScope(leftPage) {
+  const scope = leftPage === "dots" ? "dots" : "tasks";
+  document.documentElement.dataset.overviewScope = scope;
+  for (const row of document.querySelectorAll("[data-overview-scope]")) {
+    row.classList.toggle("hidden", row.dataset.overviewScope !== scope);
+  }
+}
+
+function handleRightOverviewJump(targetSpec, sourceRow) {
+  const scope = sourceRow?.dataset?.overviewScope || document.documentElement.dataset.overviewScope || "tasks";
+  // Agent 工作台页的 Todo 是**本 Dot 的**：先回到选中 Dot 的 master 会话，
+  // 再打开工作台 Todo 子页——否则读到的会是当前 workeragent 会话的待办。
+  if (targetSpec === "dot-todo") {
+    const dot = (dotPanelDots || []).find(item => item.id === dotPanelSelectedID) || null;
+    const dotSession = String(dot?.master_session_ref?.session_id || "");
+    setRightMode("docked");
+    setDockTab("right", "workbench");
+    setWorkbenchSubpage("todo");
+    if (dotSession) void resumeSessionFromList(dotSession, { keepLeftPage: true });
+    return;
+  }
   const [targetView, subPage] = String(targetSpec || "").split(":");
   setRightMode("docked");
   if (targetView) setDockTab("right", targetView);
   if (targetView === "code" && subPage) setExplorerPage(subPage);
   if (targetView === "workbench" && subPage) setWorkbenchSubpage(subPage);
+  void scope; // 作用域只用于上面的 dot-todo 分支；其它跳转与形态无关
 }
 document.getElementById("right-overview-toggle")?.addEventListener("click", event => {
   event.stopPropagation();
@@ -502,7 +531,7 @@ document.getElementById("right-overview-popover")?.addEventListener("click", eve
     return;
   }
   const btn = event.target?.closest?.("[data-right-jump]");
-  if (btn) handleRightOverviewJump(btn.dataset.rightJump);
+  if (btn) handleRightOverviewJump(btn.dataset.rightJump, btn);
 });
 document.getElementById("right-overview-capsule")?.addEventListener("click", event => {
   const modeBtn = event.target?.closest?.("[data-right-mode-btn]");

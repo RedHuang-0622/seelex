@@ -67,9 +67,11 @@
           <span class="left-nav-icon" data-icon="plugin" data-icon-size="16"></span>
           <span class="left-nav-copy">插件 Skill</span>
         </button>
-        <button class="left-nav-item" type="button" data-left-page="dots" title="Dots">
-          <span class="left-nav-icon" data-icon="subagents" data-icon-size="16"></span>
-          <span class="left-nav-copy">Dots</span>
+        <!-- 图标用线框集的 team（人群=管家群；subagents 的形状与"子代理"混淆，
+             也看不出是工作台）。ICONS 集内才有实体字形，material 键会落到兜底符号。 -->
+        <button class="left-nav-item" type="button" data-left-page="dots" title="Agent 工作台">
+          <span class="left-nav-icon" data-icon="team" data-icon-size="16"></span>
+          <span class="left-nav-copy">Agent 工作台</span>
         </button>
       </nav>
     </aside>
@@ -355,11 +357,17 @@
         </div>
         <div class="right-overview-pop-sec">
           <div class="right-overview-pop-head"><span>工作台与管辖</span></div>
-          <button class="right-overview-row" type="button" data-right-jump="workbench:todo"><span class="right-overview-icon" data-icon="table" data-icon-size="14"></span><span class="right-overview-label">Todo</span><span id="right-ov-todo-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
-          <button class="right-overview-row" type="button" data-right-jump="workbench:subagent"><span class="right-overview-icon" data-icon="subagents" data-icon-size="14"></span><span class="right-overview-label">子代理</span><span id="right-ov-subagent-meta" class="right-overview-meta right-ov-subagent-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
-          <button class="right-overview-row" type="button" data-right-jump="workbench:task"><span class="right-overview-icon" data-icon="command" data-icon-size="14"></span><span class="right-overview-label">后台任务</span><span id="right-ov-jobs-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
-          <button class="right-overview-row" type="button" data-right-jump="workbench:pointers"><span class="right-overview-icon" data-icon="link" data-icon-size="14"></span><span class="right-overview-label">Dot 指针</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
-          <button class="right-overview-row" type="button" data-right-jump="status"><span class="right-overview-icon" data-icon="runtime" data-icon-size="14"></span><span class="right-overview-label">状态与用量</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <!-- 两份清单按页面形态切换（data-overview-scope，唯一判据见 app.js 的
+               applyOverviewScope）：聊天页是工程会话自己的工作台与管辖，
+               Agent 工作台页是 Dot 的（workeragent 会话指针 + 本 Dot 的 Todo）。
+               两者刻意不共用：聊天页不出现 Dot 指针，Agent 工作台页不出现
+               子代理/后台任务（那是 workeragent 的活）。「状态与用量」只在右栏
+               状态页提供，不在概览里占位。 -->
+          <button class="right-overview-row" type="button" data-overview-scope="tasks" data-right-jump="workbench:todo"><span class="right-overview-icon" data-icon="table" data-icon-size="14"></span><span class="right-overview-label">Todo</span><span id="right-ov-todo-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-overview-scope="tasks" data-right-jump="workbench:subagent"><span class="right-overview-icon" data-icon="subagents" data-icon-size="14"></span><span class="right-overview-label">子代理</span><span id="right-ov-subagent-meta" class="right-overview-meta right-ov-subagent-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-overview-scope="tasks" data-right-jump="workbench:task"><span class="right-overview-icon" data-icon="command" data-icon-size="14"></span><span class="right-overview-label">后台任务</span><span id="right-ov-jobs-meta" class="right-overview-meta"></span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-overview-scope="dots" data-right-jump="workbench:pointers"><span class="right-overview-icon" data-icon="link" data-icon-size="14"></span><span class="right-overview-label">Dot 指针</span><span class="right-overview-meta">workeragent 会话</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
+          <button class="right-overview-row" type="button" data-overview-scope="dots" data-right-jump="dot-todo"><span class="right-overview-icon" data-icon="table" data-icon-size="14"></span><span class="right-overview-label">Todo</span><span id="right-ov-dot-todo-meta" class="right-overview-meta">本 Dot</span><span class="right-overview-chevron" data-icon="chevron-right" data-icon-size="13"></span></button>
         </div>
       </div>
     </main>
