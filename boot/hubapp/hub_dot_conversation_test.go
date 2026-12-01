@@ -52,9 +52,9 @@ func TestDotConversationIsNotUnderSessionsJSON(t *testing.T) {
 		t.Fatalf("WriteMessages: %v", err)
 	}
 
-	guide := filepath.Join(dataRoot, "dots", view.ID, "dots_message", "metadata", "guide.json")
+	guide := filepath.Join(dataRoot, "chat_sessions", sessionID, "metadata", "guide.json")
 	if _, err := os.Stat(guide); err != nil {
-		t.Fatalf("Dot 对话必须在 dots/<id>/dots_message：%v", err)
+		t.Fatalf("Dot 对话必须在 chat_sessions/<session_id>：%v", err)
 	}
 	_ = filepath.WalkDir(filepath.Join(dataRoot, "sessions-json"), func(path string, entry os.DirEntry, err error) error {
 		if err == nil && !entry.IsDir() && entry.Name() == "guide.json" {

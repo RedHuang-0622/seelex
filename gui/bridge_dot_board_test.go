@@ -5,15 +5,21 @@ import (
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
-// bridge_dot_board_test.go —— v30 M4/S19 补全的两条只读面与 dot.edit update 的桥判据：
+// bridge_dot_board_test.go —— v30 M4/S19 + Batch 2 的任务看板/聊天窗口桥判据：
 // 桥只转发，管辖/词表判据都在板侧。
 
 type stubDotTaskBoard struct {
-	dotID    string
-	markRead bool
-	Records  []dto.TaskDispatchKVView
+	dotID       string
+	markRead    bool
+	cancelActor string
+	cancelID    string
+	resumeActor string
+	resumeWork  string
+	resumeMsg   string
+	Records     []dto.TaskDispatchKVView
 }
 
 func (s *stubDotTaskBoard) ListDotDispatches(_ context.Context, dotID string, markRead bool) ([]dto.TaskDispatchKVView, error) {
@@ -21,14 +27,51 @@ func (s *stubDotTaskBoard) ListDotDispatches(_ context.Context, dotID string, ma
 	return s.Records, nil
 }
 
+func (s *stubDotTaskBoard) CancelDotDispatch(_ context.Context, actorDotID, dispatchID string) (contracthub.DotCancelDispatchResult, error) {
+	s.cancelActor, s.cancelID = actorDotID, dispatchID
+	return contracthub.DotCancelDispatchResult{Interrupted: []string{"ses-w1"}}, nil
+}
+
+func (s *stubDotTaskBoard) ResumeDotWorker(_ context.Context, actorDotID, workerSessionID, consentMessageID, _ string) (contracthub.DotResumeWorkerResult, error) {
+	s.resumeActor, s.resumeWork, s.resumeMsg = actorDotID, workerSessionID, consentMessageID
+	return contracthub.DotResumeWorkerResult{Resumed: true}, nil
+}
+
 type stubDotChatSessions struct {
 	dotID    string
+	created  dto.ChatSessionView
+	invited  string
+	left     string
+	deleted  string
 	Sessions []dto.ChatSessionView
 }
 
 func (s *stubDotChatSessions) ListDotChatSessions(_ context.Context, dotID string) ([]dto.ChatSessionView, error) {
 	s.dotID = dotID
 	return s.Sessions, nil
+}
+
+func (s *stubDotChatSessions) CreateDotChat(_ context.Context, ownerDotID, kind, title, coordinatorDotID string, memberDotIDs []string) (dto.ChatSessionView, error) {
+	s.created = dto.ChatSessionView{
+		SessionID: "cs-new", Kind: dto.DotChatKind(kind), Title: title,
+		OwnerDotID: ownerDotID, CoordinatorDotID: coordinatorDotID, Members: memberDotIDs,
+	}
+	return s.created, nil
+}
+
+func (s *stubDotChatSessions) InviteDotChat(_ context.Context, sessionID, _, dotID, _ string) (dto.ChatSessionView, error) {
+	s.invited = sessionID + ":" + dotID
+	return dto.ChatSessionView{SessionID: sessionID, Members: []string{dotID}}, nil
+}
+
+func (s *stubDotChatSessions) LeaveDotChat(_ context.Context, sessionID, dotID string) (dto.ChatSessionView, error) {
+	s.left = sessionID + ":" + dotID
+	return dto.ChatSessionView{SessionID: sessionID}, nil
+}
+
+func (s *stubDotChatSessions) DeleteDotChat(_ context.Context, sessionID, actorDotID string) error {
+	s.deleted = sessionID + ":" + actorDotID
+	return nil
 }
 
 // TestDotPanelTaskBoardAndChatSessionsForward —— dots 面板两条数据面原样转发。
@@ -62,6 +105,28 @@ func TestDotPanelTaskBoardAndChatSessionsForward(t *testing.T) {
 	}
 	if sessions.dotID != "dot-atlas" {
 		t.Fatalf("dotID 透传: %q", sessions.dotID)
+	}
+	// Batch 2 写路径与派发干预转发
+	created, err := bridge.DotChatCreate("dot-atlas", "group", "新群", "dot-vesper", []string{"dot-atlas", "dot-vesper"})
+	if err != nil || created.SessionID != "cs-new" || created.CoordinatorDotID != "dot-vesper" {
+		t.Fatalf("DotChatCreate 转发: %v %+v", err, created)
+	}
+	if _, err := bridge.DotChatInvite("cs-new", "dot-atlas", "dot-qa", "member"); err != nil || sessions.invited != "cs-new:dot-qa" {
+		t.Fatalf("DotChatInvite 转发: %v %q", err, sessions.invited)
+	}
+	if _, err := bridge.DotChatLeave("cs-new", "dot-qa"); err != nil || sessions.left != "cs-new:dot-qa" {
+		t.Fatalf("DotChatLeave 转发: %v %q", err, sessions.left)
+	}
+	if ok, err := bridge.DotChatDelete("cs-new", "dot-atlas"); err != nil || !ok || sessions.deleted != "cs-new:dot-atlas" {
+		t.Fatalf("DotChatDelete 转发: %v %v %q", err, ok, sessions.deleted)
+	}
+	cancelRes, err := bridge.DotCancelDispatch("dot-atlas", "dsp-1")
+	if err != nil || len(cancelRes.Interrupted) != 1 || board.cancelID != "dsp-1" {
+		t.Fatalf("DotCancelDispatch 转发: %v %+v", err, cancelRes)
+	}
+	resumeRes, err := bridge.DotResumeWorker("dot-atlas", "ses-w1", "msg-human-1", "允许写文件")
+	if err != nil || !resumeRes.Resumed || board.resumeMsg != "msg-human-1" {
+		t.Fatalf("DotResumeWorker 转发: %v %+v", err, resumeRes)
 	}
 }
 

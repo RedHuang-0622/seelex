@@ -27,6 +27,7 @@ import (
 	"sync"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
@@ -676,6 +677,14 @@ func (u unwiredDotTaskBoard) ListDotDispatches(ctx context.Context, dotID string
 	return nil, u.unwiredError()
 }
 
+func (u unwiredDotTaskBoard) CancelDotDispatch(ctx context.Context, actorDotID, dispatchID string) (contracthub.DotCancelDispatchResult, error) {
+	return contracthub.DotCancelDispatchResult{}, u.unwiredError()
+}
+
+func (u unwiredDotTaskBoard) ResumeDotWorker(ctx context.Context, actorDotID, workerSessionID, consentMessageID, mandateUpgrade string) (contracthub.DotResumeWorkerResult, error) {
+	return contracthub.DotResumeWorkerResult{}, u.unwiredError()
+}
+
 // —— Dot 聊天窗口（DotChatSessions） ——
 // 缺 port.DotChatSessions 的 owner：板上对应 dot.chat.list（v30 M4/S19）。
 type unwiredDotChatSessions struct{ unwiredGrid }
@@ -691,6 +700,22 @@ func newUnwiredDotChatSessions() unwiredDotChatSessions {
 
 func (u unwiredDotChatSessions) ListDotChatSessions(ctx context.Context, dotID string) ([]dto.ChatSessionView, error) {
 	return nil, u.unwiredError()
+}
+
+func (u unwiredDotChatSessions) CreateDotChat(ctx context.Context, ownerDotID, kind, title, coordinatorDotID string, memberDotIDs []string) (dto.ChatSessionView, error) {
+	return dto.ChatSessionView{}, u.unwiredError()
+}
+
+func (u unwiredDotChatSessions) InviteDotChat(ctx context.Context, sessionID, actorDotID, dotID, role string) (dto.ChatSessionView, error) {
+	return dto.ChatSessionView{}, u.unwiredError()
+}
+
+func (u unwiredDotChatSessions) LeaveDotChat(ctx context.Context, sessionID, dotID string) (dto.ChatSessionView, error) {
+	return dto.ChatSessionView{}, u.unwiredError()
+}
+
+func (u unwiredDotChatSessions) DeleteDotChat(ctx context.Context, sessionID, actorDotID string) error {
+	return u.unwiredError()
 }
 
 // —— 提示词优化（PromptOptimizer） ——

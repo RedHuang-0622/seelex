@@ -113,8 +113,8 @@ func TestHubDotRegistryNoIdentityCap(t *testing.T) {
 			t.Fatalf("bind master #%d 不应被身份上限拒绝: %v", i, err)
 		}
 	}
-	if got := registry.Limit(); got != 2 {
-		t.Fatalf("Limit() 读面 = %d", got)
+	if got := registry.Limit(); got != 0 {
+		t.Fatalf("Limit() 应为 0（不设身份数上限），实得 %d", got)
 	}
 }
 

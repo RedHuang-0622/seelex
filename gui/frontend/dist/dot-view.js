@@ -83,8 +83,7 @@ export function renderDots(dots, pinnedLimit, selectedID = "") {
     blocks.push(`<div class="dot-group-title muted">${escapeHtml(project)}</div>`);
     blocks.push(members.map(dot => renderDotRow(dot, selectedID)).join(""));
   }
-  const boundCount = dots.filter(d => d.status === "bound").length;
-  return `<div class="dot-view">${blocks.join("")}<div class="dot-limit muted">master 预算：${boundCount}/${escapeHtml(String(pinnedLimit ?? "—"))}</div></div>`;
+  return `<div class="dot-view">${blocks.join("")}</div>`;
 }
 
 function renderDotRow(dot, selectedID) {
@@ -462,10 +461,19 @@ export function renderDotChatHeader({ dot, sessions } = {}) {
     const kind = CHAT_KIND_LABELS[session.kind] || session.kind || "";
     const title = String(session.title || "").trim() || kind;
     const members = (session.members || []).slice(0, 5).map(id => renderAvatar("agent", String(id), 16, { decorative: true })).join("");
-    return `<span class="dot-chat-window" title="${escapeHtml(String(session.session_id || ""))}">
+    const isGroup = String(session.kind || "") === "group";
+    const isOwner = String(session.owner_dot_id || "") === String(dot.id);
+    const sid = escapeHtml(String(session.session_id || ""));
+    const groupActions = isGroup ? `<span class="dot-chat-window-actions">
+      <button type="button" class="icon-button subtle" data-chat-action="invite" data-chat-session="${sid}" title="拉 Dot 入群">+ 拉入群</button>
+      <button type="button" class="icon-button subtle" data-chat-action="leave" data-chat-session="${sid}" title="退出群聊">退群</button>
+      <button type="button" class="icon-button subtle${isOwner ? "" : " is-disabled"}" data-chat-action="delete" data-chat-session="${sid}"${isOwner ? "" : " disabled"} title="${isOwner ? "解散群聊" : "仅群主（Owner）可解散群聊"}">解散群</button>
+    </span>` : "";
+    return `<span class="dot-chat-window" title="${sid}">
       <span class="chip">${escapeHtml(kind)}</span>
       <span class="dot-chat-window-title">${escapeHtml(title)}</span>
       ${members ? `<span class="dot-chat-members">${members}</span>` : ""}
+      ${groupActions}
     </span>`;
   }).join("");
   const windowsBlock = list.length
@@ -543,12 +551,46 @@ const DOT_CHAT_KIND_GROUPS = [
   ["dot_a2a", "传唤"]
 ];
 
+// renderDotChatCreateForm 渲染左栏「会话」的新建私聊 / 新建项目群聊表单（Batch 2）。
+export function renderDotChatCreateForm(dots = [], ownerDotID = "", kind = "group") {
+  const list = Array.isArray(dots) ? dots : [];
+  const resolvedKind = kind === "direct" ? "direct" : "group";
+  const ownerOptions = list.map(d => {
+    const selected = String(d.id) === String(ownerDotID) ? " selected" : "";
+    return `<option value="${escapeHtml(String(d.id))}"${selected}>${escapeHtml(String(d.name || d.id))}</option>`;
+  }).join("");
+  const memberChecks = resolvedKind === "group" ? `<div class="dot-chat-form-field">
+    <span class="dot-chat-form-label">入群成员 Dot</span>
+    <div class="dot-chat-member-checks">${list.map(d => {
+      const checked = String(d.id) === String(ownerDotID) ? " checked" : "";
+      return `<label class="dot-chat-member-check"><input type="checkbox" name="member_dot_ids" value="${escapeHtml(String(d.id))}"${checked} /> ${escapeHtml(String(d.name || d.id))}</label>`;
+    }).join("")}</div>
+  </div>
+  <label class="dot-chat-form-field">统筹 Coordinator Dot（可选）
+    <select name="coordinator_dot_id"><option value="">（不指定）</option>${list.map(d => `<option value="${escapeHtml(String(d.id))}">${escapeHtml(String(d.name || d.id))}</option>`).join("")}</select>
+  </label>` : "";
+  return `<form class="dot-chat-create-form" data-chat-create-kind="${escapeHtml(resolvedKind)}">
+    <div class="dot-chat-form-title">${resolvedKind === "group" ? "新建项目群聊" : "新建私聊"}</div>
+    <label class="dot-chat-form-field">群主 / Owner Dot
+      <select name="owner_dot_id">${ownerOptions}</select>
+    </label>
+    <label class="dot-chat-form-field">标题
+      <input type="text" name="title" placeholder="${resolvedKind === "group" ? "例如：登录联调群" : "例如：日常沟通"}" />
+    </label>
+    ${memberChecks}
+    <div class="dot-create-actions">
+      <button type="submit" class="primary" data-dot-chat-create-submit>创建</button>
+      <button type="button" class="secondary" data-dot-chat-create-cancel>取消</button>
+    </div>
+  </form>`;
+}
+
 // renderDotWindowList 渲染「会话」：该 Dot 的聊天窗口按私聊/群聊/传唤分组，
-// 点一行切到该会话（data-dot-window）。群聊额外展示驻群 Dot 头像组。
+// 点一行切到该会话（data-dot-window）。群聊额外展示驻群 Dot 头像组与管理操作。
 export function renderDotWindowList(dot, sessions = []) {
   if (!dot || !dot.id) return `<div class="muted">（选中一个 Dot 后显示它的会话）</div>`;
   const list = Array.isArray(sessions) ? sessions : [];
-  if (!list.length) return `<div class="muted">还没有会话（在 Dots 列表点「开启」，或让 Dot 建群/传唤）</div>`;
+  if (!list.length) return `<div class="muted">还没有会话（点上方 + 私聊 / + 群聊，或在 Dots 列表点「开启」）</div>`;
   const groups = DOT_CHAT_KIND_GROUPS.map(([kind, label]) => {
     const items = list.filter(session => String(session?.kind || "") === kind);
     if (!items.length) return "";
@@ -557,11 +599,22 @@ export function renderDotWindowList(dot, sessions = []) {
       const members = (session?.members || []).slice(0, 5)
         .map(id => renderAvatar("agent", String(id), 16, { decorative: true })).join("");
       const unread = Number(session?.unread_count || 0);
-      return `<button class="dot-window-row" type="button" data-dot-window="${escapeHtml(String(session?.session_id || ""))}" title="${escapeHtml(String(session?.session_id || ""))}">
-        <span class="dot-window-title">${escapeHtml(title)}</span>
-        ${members ? `<span class="dot-chat-members">${members}</span>` : ""}
-        ${unread ? `<span class="dot-dispatch-unread">未读 ${unread}</span>` : ""}
-      </button>`;
+      const sid = escapeHtml(String(session?.session_id || ""));
+      const isGroup = kind === "group";
+      const isOwner = String(session?.owner_dot_id || "") === String(dot.id);
+      const actions = isGroup ? `<span class="dot-window-actions">
+        <button type="button" class="icon-button subtle" data-chat-action="invite" data-chat-session="${sid}" title="拉 Dot 入群">+ 拉人</button>
+        <button type="button" class="icon-button subtle" data-chat-action="leave" data-chat-session="${sid}" title="退出群聊">退群</button>
+        <button type="button" class="icon-button subtle${isOwner ? "" : " is-disabled"}" data-chat-action="delete" data-chat-session="${sid}"${isOwner ? "" : " disabled"} title="${isOwner ? "解散群聊" : "仅群主（Owner）可解散群聊"}">解散</button>
+      </span>` : "";
+      return `<div class="dot-window-item">
+        <button class="dot-window-row" type="button" data-dot-window="${sid}" title="${sid}">
+          <span class="dot-window-title">${escapeHtml(title)}</span>
+          ${members ? `<span class="dot-chat-members">${members}</span>` : ""}
+          ${unread ? `<span class="dot-dispatch-unread">未读 ${unread}</span>` : ""}
+        </button>
+        ${actions}
+      </div>`;
     }).join("");
     return `<div class="dot-window-group"><div class="dot-window-group-title">${escapeHtml(label)} <span class="badge">${items.length}</span></div>${rows}</div>`;
   }).join("");
@@ -600,20 +653,35 @@ export function renderDotDispatchList(records = [], { emptyText = "（暂无派�
     const workers = (record?.workers || []).map(worker => {
       const label = WORKER_STATE_LABELS[worker?.status] || String(worker?.status || "");
       const unreadDot = worker?.delivery_read_state === "unread" ? `<span class="dot-worker-unread" title="有新交付"></span>` : "";
-      return `<button type="button" class="dot-worker-chip is-${escapeHtml(String(worker?.status || ""))}"
-        data-jump-worker="${escapeHtml(String(worker?.worker_session_id || ""))}"
+      const workerSession = escapeHtml(String(worker?.worker_session_id || ""));
+      const resumeGuide = String(worker?.status || "") === "blocked_permission"
+        ? `<button type="button" class="secondary dot-worker-resume-guide"
+            data-worker-resume-guide="${workerSession}"
+            data-jump-key-session="${keySession}"
+            title="前往派发会话回复同意以提权续跑">去会话确认 / 提权续跑</button>`
+        : "";
+      return `<span class="dot-worker-chip-wrap"><button type="button" class="dot-worker-chip is-${escapeHtml(String(worker?.status || ""))}"
+        data-jump-worker="${workerSession}"
         data-jump-key-session="${keySession}"
         data-jump-summary="${escapeHtml(summary)}"
         title="${escapeHtml(String(worker?.role_id || "worker"))} · ${escapeHtml(label)}${worker?.target_workspace_id ? " · " + escapeHtml(String(worker.target_workspace_id)) : ""}">
         <span class="dot-worker-role">${escapeHtml(String(worker?.role_id || "worker"))}</span>
         <span class="dot-worker-state">${escapeHtml(label)}</span>${unreadDot}
-      </button>`;
+      </button>${resumeGuide}</span>`;
     }).join("");
+    const isRunning = String(record?.aggregate_state || "") === "running";
+    const cancelBtn = isRunning
+      ? `<button type="button" class="secondary dot-dispatch-cancel"
+          data-dispatch-cancel="${escapeHtml(String(record?.dispatch_id || ""))}"
+          data-dispatch-owner="${escapeHtml(String(record?.owner_dot_id || ""))}"
+          title="刹停在途 Worker 并回收未合并现场">刹停</button>`
+      : "";
     return `<div class="dot-dispatch-row" data-dispatch-id="${escapeHtml(String(record?.dispatch_id || ""))}">
       <div class="dot-dispatch-head">
         <span class="dot-dispatch-summary" title="${escapeHtml(summary)}">${escapeHtml(summary)}</span>
         <span class="chip dot-dispatch-state is-${escapeHtml(String(record?.aggregate_state || ""))}">${escapeHtml(state)}</span>
         ${unread ? `<span class="dot-dispatch-unread">未读 ${unread}</span>` : ""}
+        ${cancelBtn}
       </div>
       <div class="dot-dispatch-workers">${workers}</div>
     </div>`;
@@ -655,4 +723,35 @@ export function renderDotWorkerPointers(records = [], pointers = []) {
   const all = rows.concat(pointerRows);
   if (!all.length) return `<div class="muted">（还没有 workeragent 指针：Dot 派活后会出现在这里）</div>`;
   return `<div class="dot-worker-list">${all.join("")}</div>`;
+}
+
+// renderDotMemoryPanel 渲染右栏第 4 页「专属记忆与 Dream」（§2.5.1 / Batch 3）：
+// 展示 dots/<id>/dots_memory 条目列表、最近一次 /dream --scope=dot 报告时间与主观摘要。
+export function renderDotMemoryPanel(dot, summary = null) {
+  if (!dot || !dot.id) {
+    return `<div class="muted">（选中一个 Dot 后显示其专属记忆与 Dream 摘要）</div>`;
+  }
+  const memories = Array.isArray(summary?.memories) ? summary.memories : [];
+  const digests = Array.isArray(summary?.digests) ? summary.digests : [];
+  const lastDream = String(summary?.last_dream_at || "").trim();
+  const dreamLine = `<div class="dot-dream-status">最近 Dream 巩固：${escapeHtml(lastDream || "尚未运行")}</div>`;
+  const memBlock = memories.length
+    ? memories.map(item => `<div class="dot-memory-item">
+        <div class="dot-memory-name">${escapeHtml(String(item?.name || ""))} <span class="muted">${escapeHtml(String(item?.updated_at || ""))}</span></div>
+        <div class="dot-memory-snippet muted">${escapeHtml(String(item?.snippet || ""))}</div>
+      </div>`).join("")
+    : `<div class="muted">（dots_memory 暂无记忆条目）</div>`;
+  const digestBlock = digests.length
+    ? digests.map(item => `<div class="dot-digest-item">
+        <div class="dot-digest-head"><span class="chip">${escapeHtml(String(item?.role || ""))}</span> <span class="muted">${escapeHtml(String(item?.session_id || "").slice(0, 12))}…</span></div>
+        <div class="dot-digest-body">${escapeHtml(String(item?.digest || ""))}</div>
+      </div>`).join("")
+    : `<div class="muted">（尚未生成跨会话主观摘要；点击上方「立即运行 Dream 巩固」）</div>`;
+  return `<div class="dot-memory-view" data-memory-dot="${escapeHtml(String(dot.id))}">
+    ${dreamLine}
+    <div class="dot-ops-subhead">专属记忆条目（dots_memory）</div>
+    ${memBlock}
+    <div class="dot-ops-subhead">主观 Dream 摘要（仅供检索，不注入聊天前缀）</div>
+    ${digestBlock}
+  </div>`;
 }

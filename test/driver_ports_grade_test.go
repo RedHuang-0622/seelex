@@ -81,6 +81,9 @@ func portLedger() []portLedgerRow {
 		{(*port.Dots)(nil), "dotunit", portWired, "dot.list（v26；im 渠道路由 + GUI 面板读数）"},
 		{(*port.DotActions)(nil), "dotunit", portWired, "dot.edit（v26；create/delete/bind/unbind/start/stop 显式管理动作）"},
 		{(*port.DotPointers)(nil), "dotunit", portWired, "dot.session.* / dot.share / dot.revoke（v29；Dot 任务会话指针与管辖权）"},
+		{(*port.DotChatSessions)(nil), "dotunit", portWired, "dot.chat.{list,create,invite,leave,delete}（v30；Dot 聊天窗口管理面）"},
+		{(*port.DotTaskBoard)(nil), "dotunit", portWired, "dot.dispatch.{list,cancel,resume}（v30；Dot 任务派发看板与干预面）"},
+		{(*port.PromptOptimizer)(nil), "promptunit", portWired, "prompt.optimize（v30；提示词三目标优化）"},
 		{(*port.SessionMetaWriter)(nil), "sessionunit", portWired,
 			"session.meta"},
 
@@ -224,6 +227,9 @@ var driverPortGrades = map[string]portLevel{
 	"Dots":                  portOptional,
 	"DotActions":            portOptional,
 	"DotPointers":           portOptional,
+	"DotChatSessions":       portOptional,
+	"DotTaskBoard":          portOptional,
+	"PromptOptimizer":       portOptional,
 }
 
 // TestDriverPortsLedgerMatchesWiring 钉住台账与现场的三向一致：

@@ -12,6 +12,7 @@ import (
 	"github.com/RedHuang-0622/Seele/types"
 	"github.com/RedHuang-0622/seelex/backend/tool/dotchat"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
 	chatstore "github.com/RedHuang-0622/seelex/store/chatsession"
@@ -107,8 +108,125 @@ func (a *SessiondApp) registerDotTools(assembly *SessionAssembly) {
 		sessionID: sessionID,
 	}
 	registerDotSummonTool(assembly.Runtime, &stewardSummonUplink{link: boardLink})
+	// v30 Batch 2：管家侧群管理白名单工具（建群/拉人/退群；删除保留给人类或 Owner 显式操作）。
+	registerDotChatManageTools(assembly.Runtime, boardLink)
 	// v30 M3：任务派发四工具（看板读面 / 派发 / 级联刹停 / 人类锚点续跑）。
 	registerDotDispatchTools(assembly.Runtime, boardLink)
+}
+
+// registerDotChatManageTools 注册管家侧群管理三工具（dot_chat_create / dot_chat_invite /
+// dot_chat_leave）：共用 stewardBoardLink 上行通道，板侧 store/chatsession 兜底管辖权。
+func registerDotChatManageTools(runtime dotToolRegister, link *stewardBoardLink) {
+	runtime.RegisterTool(
+		"dot_chat_create",
+		"新建私聊或项目群聊（owner 默认当前 Dot）：可指定 kind=direct|group、title、member_dot_ids 及可选 coordinator_dot_id。",
+		map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"kind":               map[string]interface{}{"type": "string", "description": "direct 或 group（默认 group）"},
+				"title":              map[string]interface{}{"type": "string", "description": "群聊或会话标题"},
+				"coordinator_dot_id": map[string]interface{}{"type": "string", "description": "可选：指定统筹 Coordinator Dot ID（必须在 member_dot_ids 内）"},
+				"member_dot_ids":     map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "首批入群成员 Dot ID 列表"},
+			},
+		},
+		func(ctx context.Context, argsJSON string) (string, error) {
+			dotID, err := dotchat.DotIDFromCtxForTools(ctx)
+			if err != nil {
+				return "", err
+			}
+			var input struct {
+				Kind             string   `json:"kind"`
+				Title            string   `json:"title"`
+				CoordinatorDotID string   `json:"coordinator_dot_id"`
+				MemberDotIDs     []string `json:"member_dot_ids"`
+			}
+			if err := json.Unmarshal([]byte(argsJSON), &input); err != nil {
+				return "", fmt.Errorf("dot_chat_create 参数解析失败: %w", err)
+			}
+			kind := strings.TrimSpace(input.Kind)
+			if kind == "" {
+				kind = string(dto.DotChatKindGroup)
+			}
+			if link == nil {
+				return "", fmt.Errorf("dot_chat_create: 上行通道未装配")
+			}
+			return link.call(ctx, contracthub.MethodDotChatCreate, contracthub.DotChatCreateParams{
+				OwnerDotID:       dotID,
+				Kind:             dto.DotChatKind(kind),
+				Title:            strings.TrimSpace(input.Title),
+				CoordinatorDotID: strings.TrimSpace(input.CoordinatorDotID),
+				MemberDotIDs:     input.MemberDotIDs,
+			})
+		},
+	)
+
+	runtime.RegisterTool(
+		"dot_chat_invite",
+		"把另一个 Dot 拉进当前或指定群聊（仅 owner/coordinator 有 manage 权，越权由板侧结构性拒绝）。",
+		map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"session_id": map[string]interface{}{"type": "string", "description": "目标群聊 session_id"},
+				"dot_id":     map[string]interface{}{"type": "string", "description": "要拉入群的 Dot ID"},
+				"role":       map[string]interface{}{"type": "string", "description": "成员角色（member|coordinator，缺省 member）"},
+			},
+			"required": []string{"session_id", "dot_id"},
+		},
+		func(ctx context.Context, argsJSON string) (string, error) {
+			actorDotID, err := dotchat.DotIDFromCtxForTools(ctx)
+			if err != nil {
+				return "", err
+			}
+			var input struct {
+				SessionID string `json:"session_id"`
+				DotID     string `json:"dot_id"`
+				Role      string `json:"role"`
+			}
+			if err := json.Unmarshal([]byte(argsJSON), &input); err != nil {
+				return "", fmt.Errorf("dot_chat_invite 参数解析失败: %w", err)
+			}
+			if link == nil {
+				return "", fmt.Errorf("dot_chat_invite: 上行通道未装配")
+			}
+			return link.call(ctx, contracthub.MethodDotChatInvite, contracthub.DotChatInviteParams{
+				SessionID:  strings.TrimSpace(input.SessionID),
+				ActorDotID: actorDotID,
+				DotID:      strings.TrimSpace(input.DotID),
+				Role:       strings.TrimSpace(input.Role),
+			})
+		},
+	)
+
+	runtime.RegisterTool(
+		"dot_chat_leave",
+		"退出指定群聊（若当前 Dot 是 owner，板侧自动触发 S25 顺位继承）。",
+		map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"session_id": map[string]interface{}{"type": "string", "description": "要退出的群聊 session_id"},
+			},
+			"required": []string{"session_id"},
+		},
+		func(ctx context.Context, argsJSON string) (string, error) {
+			dotID, err := dotchat.DotIDFromCtxForTools(ctx)
+			if err != nil {
+				return "", err
+			}
+			var input struct {
+				SessionID string `json:"session_id"`
+			}
+			if err := json.Unmarshal([]byte(argsJSON), &input); err != nil {
+				return "", fmt.Errorf("dot_chat_leave 参数解析失败: %w", err)
+			}
+			if link == nil {
+				return "", fmt.Errorf("dot_chat_leave: 上行通道未装配")
+			}
+			return link.call(ctx, contracthub.MethodDotChatLeave, contracthub.DotChatLeaveParams{
+				SessionID: strings.TrimSpace(input.SessionID),
+				DotID:     dotID,
+			})
+		},
+	)
 }
 
 // quickChatSummarizer 把 Runtime.QuickChat 折成 dotchat.Summarizer（服务端只读
@@ -386,6 +504,9 @@ var dotStewardToolWhitelist = map[string]struct{}{
 	"dot_chat_grep":             {},
 	"dot_chat_inspect":          {},
 	"dot_summon":                {},
+	"dot_chat_create":           {},
+	"dot_chat_invite":           {},
+	"dot_chat_leave":            {},
 	"dot_task_board":            {},
 	"dot_dispatch_workers":      {},
 	"dot_cancel_dispatch":       {},

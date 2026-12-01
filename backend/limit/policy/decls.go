@@ -344,7 +344,7 @@ var toolDeclRows = []ToolDeclRow{
 		// Dot 传唤另一 Dot（v30 M2 二批，S08）：经 hub 建/复用 a2a 会话并投递
 		// 开场白——对外发起新会话（控制面），零审批豁免面与 im_send 同族。
 		Package: "boot/sessiondapp",
-		Tools:   []string{"dot_summon"},
+		Tools:   []string{"dot_summon", "dot_chat_create", "dot_chat_invite", "dot_chat_leave"},
 		Decl: defaultpolicy.Decl{
 			Effect:    defaultpolicy.Net,
 			Risk:      defaultpolicy.Irreversible,

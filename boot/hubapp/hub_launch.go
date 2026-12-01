@@ -32,6 +32,8 @@ import (
 type SessiondLauncherOptions struct {
 	// Binary 是 seelex-sessiond 的可执行文件路径（空则按环境变量/默认名字探测）。
 	Binary string
+	// DotBinary 是 seelex-dot-sessiond 的可执行文件路径（空则按 SEELEX_DOT_SESSIOND_BIN / 同目录探测）。
+	DotBinary string
 	// StorePath 是数据根下的 sessions 目录（与 hub 的 --store-path 同一口径）。
 	StorePath string
 	// StateDir 是 install_id 派生根（必须与 hub 的 --state-dir 一致）。
@@ -50,6 +52,9 @@ type SessiondLauncherOptions struct {
 	// 生成一份 master spec（--spec）。nil = 本板不承载 Dot master（唤醒行为
 	// 与 v25 逐字一致）。
 	Dots apphub.DotRegistry
+	// ChatSessions 是聊天会话只读查找口（v30 D8）：命中直聊/群聊/a2a 会话时，
+	// 按 OwnerDotID 装配 --spec 并分流到 seelex-dot-sessiond --role=dot-session。
+	ChatSessions apphub.ChatSessionLookup
 	// PluginsDir 是身份包（plugin）根（空 = startup.PluginRoots 责任链）。
 	// master spec 的 system_prompt 从 plugin.md 正文读——身份包缺失时 Launch
 	// 显式失败（一个"自称 atlas 却没有人格"的 master 比起不来更难查）。
@@ -70,32 +75,102 @@ var _ apphub.HostLauncher = (*SessiondLauncher)(nil)
 // 再按"同目录下的 seelex-sessiond(.exe)"探测；两条都不成立就显式失败——
 // 一个永远拉不起宿主的启动器，比"没有启动器"更难查。
 func NewSessiondLauncher(opts SessiondLauncherOptions) (*SessiondLauncher, error) {
-	// 探测只有一份（subsession_spawn.go 的 resolveSessiondBinary）：板唤醒的宿主与
+	// 探测只有一份（internal/startup.resolveSiblingBinary）：板唤醒的宿主与
 	// 宿主起的子进程必须指向同一个二进制，两份探测迟早指向两代产物。
 	binary, err := startup.ResolveSessiondBinary(opts.Binary)
 	if err != nil {
 		return nil, err
 	}
 	opts.Binary = binary
+	if strings.TrimSpace(opts.DotBinary) != "" {
+		dotBin, dotErr := startup.ResolveDotSessiondBinary(opts.DotBinary)
+		if dotErr != nil {
+			return nil, dotErr
+		}
+		opts.DotBinary = dotBin
+	} else if dotBin, dotErr := startup.ResolveDotSessiondBinary(""); dotErr == nil {
+		opts.DotBinary = dotBin
+	} else {
+		candidate := filepath.Join(filepath.Dir(binary), "seelex-dot-sessiond"+startup.ExeSuffix())
+		if _, statErr := os.Stat(candidate); statErr == nil {
+			opts.DotBinary = candidate
+		}
+	}
 	return &SessiondLauncher{opts: opts}, nil
 }
 
-// Launch 起一个会话宿主进程并**立刻返回**（不等注册：注册是宿主的事，
-// 板子据路由表判断"真的活了吗"，见 HubApp/server.Wake）。
-//
-// v26：master 会话（Dot 绑定的 sessionID）会先生成一份 master spec（--spec）——
-// 身份包（plugin 人设/技能）与 Dot 身份（C-5）都写进 spec，宿主读完即删。
-func (l *SessiondLauncher) buildLaunchArgs(ctx context.Context, request apphub.LaunchRequest) ([]string, error) {
+// resolveDotSession 是双宿主分流的唯一会话身份判据：
+// 命中 ChatSessions.Get 或 Dots.BySession → 返回对应 Owner DotView + true；
+// 否则为普通工程/Worker 会话 → false。
+func (l *SessiondLauncher) resolveDotSession(ctx context.Context, sessionID string) (dto.DotView, bool, error) {
+	if l.opts.ChatSessions != nil {
+		cs, found, err := l.opts.ChatSessions.Get(ctx, sessionID)
+		if err != nil {
+			return dto.DotView{}, false, fmt.Errorf("读聊天会话索引: %w", err)
+		}
+		if found {
+			ownerID := strings.TrimSpace(cs.OwnerDotID)
+			if ownerID != "" && l.opts.Dots != nil {
+				views, listErr := l.opts.Dots.List(ctx)
+				if listErr != nil {
+					return dto.DotView{}, false, fmt.Errorf("读 Dot 注册表: %w", listErr)
+				}
+				for _, view := range views {
+					if view.ID == ownerID {
+						return view, true, nil
+					}
+				}
+			}
+			if l.opts.Dots != nil {
+				if view, ok, byErr := l.opts.Dots.BySession(ctx, sessionID); byErr == nil && ok {
+					return view, true, nil
+				}
+			}
+			// 聊天会话已建档但 owner Dot 未在注册表查到：以 ownerID 兜底构造最小 DotView。
+			return dto.DotView{ID: ownerID, Name: ownerID}, true, nil
+		}
+	}
+	if l.opts.Dots != nil {
+		view, ok, err := l.opts.Dots.BySession(ctx, sessionID)
+		if err != nil {
+			return dto.DotView{}, false, fmt.Errorf("读 Dot 注册表: %w", err)
+		}
+		if ok {
+			return view, true, nil
+		}
+	}
+	return dto.DotView{}, false, nil
+}
+
+// buildLaunchCommand 决定一次 Launch 的目标二进制与启动参数（唯一分流点）。
+func (l *SessiondLauncher) buildLaunchCommand(ctx context.Context, request apphub.LaunchRequest) (string, []string, error) {
 	sessionID := strings.TrimSpace(request.SessionID)
 	if sessionID == "" {
-		return nil, errors.New("boot: Launch 缺少 session_id")
+		return "", nil, errors.New("boot: Launch 缺少 session_id")
 	}
 	workspaceID := strings.TrimSpace(request.WorkspaceID)
 	if workspaceID == "" && l.opts.WorkspaceBinder != nil {
 		workspaceID, _ = l.opts.WorkspaceBinder.SessionWorkspace(ctx, sessionID)
 	}
+	dotView, isDot, err := l.resolveDotSession(ctx, sessionID)
+	if err != nil {
+		return "", nil, fmt.Errorf("boot: 判定会话身份失败（session=%s）: %w", sessionID, err)
+	}
+	binary := l.opts.Binary
+	role := shared.SessiondRoleSession
+	if isDot {
+		role = shared.SessiondRoleDotSession
+		binary = l.opts.DotBinary
+		if strings.TrimSpace(binary) == "" {
+			resolved, resolveErr := startup.ResolveDotSessiondBinary("")
+			if resolveErr != nil {
+				return "", nil, fmt.Errorf("boot: 启动 Dot 会话宿主失败（session=%s）: %w", sessionID, resolveErr)
+			}
+			binary = resolved
+		}
+	}
 	args := []string{
-		"--role=" + shared.SessiondRoleSession,
+		"--role=" + role,
 		"--session-id=" + sessionID,
 	}
 	if workspaceID != "" {
@@ -110,25 +185,35 @@ func (l *SessiondLauncher) buildLaunchArgs(ctx context.Context, request apphub.L
 	if l.opts.PipePath != "" {
 		args = append(args, "--pipe-path="+l.opts.PipePath)
 	}
-	if l.opts.Dots != nil && l.opts.StorePath != "" {
-		specPath, err := l.writeMasterSpec(ctx, sessionID, workspaceID)
-		if err != nil {
-			return nil, fmt.Errorf("boot: master spec 生成失败（session=%s）: %w", sessionID, err)
+	if isDot && l.opts.StorePath != "" {
+		specPath, specErr := l.writeMasterSpecForDot(dotView, sessionID, workspaceID)
+		if specErr != nil {
+			return "", nil, fmt.Errorf("boot: master spec 生成失败（session=%s）: %w", sessionID, specErr)
 		}
 		if specPath != "" {
 			args = append(args, "--spec="+specPath)
 		}
 	}
-	return args, nil
+	return binary, args, nil
+}
+
+// Launch 起一个会话宿主进程并**立刻返回**（不等注册：注册是宿主的事，
+// 板子据路由表判断"真的活了吗"，见 HubApp/server.Wake）。
+//
+// v26：master 会话（Dot 绑定的 sessionID）会先生成一份 master spec（--spec）——
+// 身份包（plugin 人设/技能）与 Dot 身份（C-5）都写进 spec，宿主读完即删。
+func (l *SessiondLauncher) buildLaunchArgs(ctx context.Context, request apphub.LaunchRequest) ([]string, error) {
+	_, args, err := l.buildLaunchCommand(ctx, request)
+	return args, err
 }
 
 func (l *SessiondLauncher) Launch(ctx context.Context, request apphub.LaunchRequest) error {
 	sessionID := strings.TrimSpace(request.SessionID)
-	args, err := l.buildLaunchArgs(ctx, request)
+	binary, args, err := l.buildLaunchCommand(ctx, request)
 	if err != nil {
 		return err
 	}
-	command := exec.Command(l.opts.Binary, args...)
+	command := exec.Command(binary, args...)
 	winhide.Apply(command)
 	if l.opts.Env != nil {
 		command.Env = l.opts.Env
@@ -137,7 +222,7 @@ func (l *SessiondLauncher) Launch(ctx context.Context, request apphub.LaunchRequ
 	// 属于哪个会话"钉在时间线上。只观测，不参与控制流。
 	if l.opts.ErrOut != nil {
 		fmt.Fprintf(l.opts.ErrOut, "[probe] launch ts=%s session=%s binary=%s\n",
-			time.Now().Format(time.RFC3339Nano), sessionID, l.opts.Binary)
+			time.Now().Format(time.RFC3339Nano), sessionID, binary)
 	}
 	if l.opts.Out != nil {
 		command.Stdout = l.opts.Out
@@ -176,20 +261,26 @@ func HubHostLauncher(opts HubOptions) apphub.HostLauncher {
 	// v26：Dot 注册表与启动器共享数据根（同一份 <数据根>/dot 注册表）——
 	// 注册表实例是廉价的（路径锁按文件），读侧一致由原子替换保证。
 	var dots apphub.DotRegistry
+	var chatSessions apphub.ChatSessionLookup
 	if opts.Dots != nil {
 		dots = opts.Dots
 	} else if strings.TrimSpace(opts.StorePath) != "" {
 		dots = newHubDotRegistry(filepath.Dir(opts.StorePath), 0)
 	}
+	if strings.TrimSpace(opts.StorePath) != "" {
+		chatSessions = newHubChatPort(filepath.Dir(opts.StorePath))
+	}
 	workspaceBinder, _ := newHubWorkspaceBinder(opts.StorePath)
 	launcher, err := NewSessiondLauncher(SessiondLauncherOptions{
 		Binary:          opts.SessiondBinary,
+		DotBinary:       opts.DotSessiondBinary,
 		StorePath:       opts.StorePath,
 		StateDir:        opts.StateDir,
 		PipePath:        opts.PipePath,
 		Out:             sessiondOut,
 		ErrOut:          sessiondOut,
 		Dots:            dots,
+		ChatSessions:    chatSessions,
 		PluginsDir:      opts.PluginsDir,
 		WorkspaceBinder: workspaceBinder,
 	})
@@ -230,13 +321,17 @@ func masterSpecPath(dataRoot, sessionID string) string {
 // 显式失败面：Dot 声明了身份包但插件根里找不到 → Launch 失败（一个"自称 atlas
 // 却没有人格"的 master 比起不来更难查）。
 func (l *SessiondLauncher) writeMasterSpec(ctx context.Context, sessionID, workspaceID string) (string, error) {
-	view, ok, err := l.opts.Dots.BySession(ctx, sessionID)
+	view, ok, err := l.resolveDotSession(ctx, sessionID)
 	if err != nil {
-		return "", fmt.Errorf("读 Dot 注册表: %w", err)
+		return "", err
 	}
 	if !ok {
 		return "", nil
 	}
+	return l.writeMasterSpecForDot(view, sessionID, workspaceID)
+}
+
+func (l *SessiondLauncher) writeMasterSpecForDot(view dto.DotView, sessionID, workspaceID string) (string, error) {
 	prompt := ""
 	plugins := []string{}
 	if name := strings.TrimSpace(view.Plugin); name != "" {

@@ -200,6 +200,9 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// （v30 M3，裁决 11/13/14）：任务派发/级联刹停/人类锚点提权续跑——
 				// 同一控制面族（板侧另有 S14 管辖权与锚点实证校验）。
 				"dot_summon",
+				"dot_chat_create",
+				"dot_chat_invite",
+				"dot_chat_leave",
 				"dot_dispatch_workers",
 				"dot_cancel_dispatch",
 				"dot_resume_worker",

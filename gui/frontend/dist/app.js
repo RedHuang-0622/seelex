@@ -65,7 +65,7 @@ import { renderGoalDetail, renderGoalPanel } from "./goal-board-view.js";
 import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamBoard, renderTeamPage, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
 import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
-import { buildDotBindSpec, buildDotCreateSpec, renderDots, renderDotBoard, renderDotChatHeader, renderDotDispatchList, renderDotOpsPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDotWorkerPointers, groupDispatchesByChat } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, renderDots, renderDotBoard, renderDotChatCreateForm, renderDotChatHeader, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDotWorkerPointers, groupDispatchesByChat } from "./dot-view.js";
 import { renderAvatar } from "./identicon.js";
 import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
@@ -1053,11 +1053,18 @@ const client = createGUIClient({
     if (!rowsVisible) showToast({ message });
   },
   onDiag: stats => liveDiag.update(stats),
-  // 板级事实（@board）：别的会话被删除/淘汰时，本前端的会话条目与目录要收敛。
+  // 板级事实（@board）：别的会话被删除/淘汰时，本前端的会话条目与目录要收敛；
+  // Worker 完工广播（dot.board.worker_settled）实时刷新当前 Dot 的右栏看板与未读红点。
   onBoardEvent: payload => {
     if (!payload || typeof payload !== "object") return;
     if (payload.kind === "deleted" && payload.session_id) {
       refresh({ scroll: false }).catch(showToast);
+    }
+    if (payload.kind === "dot.board.worker_settled") {
+      const currentDot = (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID);
+      if (currentDot) {
+        syncDotPanels(currentDot).catch(() => {});
+      }
     }
   },
   onError: showToast
@@ -8469,12 +8476,14 @@ async function syncDotPanels(dot) {
   const windowsHost = document.getElementById("dot-windows");
   const windowsCount = document.getElementById("dot-windows-count");
   const headerHost = document.getElementById("dot-chat-header");
+  const memoryHost = document.getElementById("dot-memory-panel");
   if (!dot) {
     if (opsHost) opsHost.innerHTML = renderDotOpsPanel(null);
     if (opsTarget) opsTarget.textContent = "未选中";
     if (windowsHost) windowsHost.innerHTML = renderDotWindowList(null, []);
     if (windowsCount) windowsCount.textContent = "0";
     if (headerHost) headerHost.innerHTML = "";
+    if (memoryHost) memoryHost.innerHTML = renderDotMemoryPanel(null, null);
     renderDotDockPanels({ records: [], chats: [], pointers: [] });
     return;
   }
@@ -8506,6 +8515,14 @@ async function syncDotPanels(dot) {
     pointers = [];
   }
   renderDotDockPanels({ records, chats: sessions, pointers, error: recordsError });
+  if (memoryHost) {
+    try {
+      const summary = await invoke("DotMemorySummary", dot.id);
+      memoryHost.innerHTML = renderDotMemoryPanel(dot, summary);
+    } catch {
+      memoryHost.innerHTML = renderDotMemoryPanel(dot, null);
+    }
+  }
 }
 
 // renderDotDockPanels 把三页看板一次画全（页签切换只切显隐，数据在同一次同步里
@@ -8554,14 +8571,14 @@ function applyDotDock(mode) {
 
 // setDotDockPage 只切页签显隐（数据由 syncDotPanels 统一刷新）。
 function setDotDockPage(page) {
-  const target = ["group-todo", "dot-todo", "workers"].includes(page) ? page : "group-todo";
+  const target = ["group-todo", "dot-todo", "workers", "memory"].includes(page) ? page : "group-todo";
   document.documentElement.dataset.dotDockPage = target;
   for (const tab of document.querySelectorAll("[data-dot-dock-page]")) {
     const active = tab.dataset.dotDockPage === target;
     tab.classList.toggle("is-active", active);
     tab.setAttribute("aria-selected", String(active));
   }
-  for (const panelID of ["dot-dock-group-todo", "dot-dock-dot-todo", "dot-dock-workers"]) {
+  for (const panelID of ["dot-dock-group-todo", "dot-dock-dot-todo", "dot-dock-workers", "dot-dock-memory"]) {
     document.getElementById(panelID)?.classList.toggle("hidden", panelID !== `dot-dock-${target}`);
   }
 }
@@ -9281,14 +9298,130 @@ elements["dot-ops"]?.addEventListener("click", async event => {
   }
 });
 
-// 会话列表：点一行切到该会话（与聊天列表同一套切换骨架）。
+// 会话列表与群头栏写操作（Batch 2：建私聊/建群/拉人/退群/解散）
+function openDotChatCreateForm(kind) {
+  const panel = document.getElementById("dot-chat-create-panel");
+  if (!panel) return;
+  const ownerID = dotPanelSelectedID || (dotPanelDots?.[0]?.id || "");
+  panel.innerHTML = renderDotChatCreateForm(dotPanelDots || [], ownerID, kind);
+  panel.classList.remove("hidden");
+}
+
+document.getElementById("dot-chat-new-direct")?.addEventListener("click", () => openDotChatCreateForm("direct"));
+document.getElementById("dot-chat-new-group")?.addEventListener("click", () => openDotChatCreateForm("group"));
+
+document.getElementById("dot-chat-create-panel")?.addEventListener("click", event => {
+  if (event.target?.closest?.("[data-dot-chat-create-cancel]")) {
+    const panel = document.getElementById("dot-chat-create-panel");
+    if (panel) { panel.classList.add("hidden"); panel.innerHTML = ""; }
+  }
+});
+
+document.getElementById("dot-chat-create-panel")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  const form = event.target?.closest?.(".dot-chat-create-form");
+  if (!form) return;
+  const kind = form.dataset.chatCreateKind || "group";
+  const ownerDotID = form.querySelector('[name="owner_dot_id"]')?.value || "";
+  const title = form.querySelector('[name="title"]')?.value?.trim() || "";
+  const coordinatorDotID = form.querySelector('[name="coordinator_dot_id"]')?.value || "";
+  const memberDotIDs = Array.from(form.querySelectorAll('input[name="member_dot_ids"]:checked')).map(el => el.value);
+  if (kind === "group" && ownerDotID && !memberDotIDs.includes(ownerDotID)) memberDotIDs.unshift(ownerDotID);
+  if (coordinatorDotID && !memberDotIDs.includes(coordinatorDotID)) memberDotIDs.push(coordinatorDotID);
+  try {
+    const created = await invoke("DotChatCreate", ownerDotID, kind, title, coordinatorDotID, memberDotIDs);
+    const panel = document.getElementById("dot-chat-create-panel");
+    if (panel) { panel.classList.add("hidden"); panel.innerHTML = ""; }
+    const currentDot = (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID) || (dotPanelDots || []).find(entry => entry?.id === ownerDotID);
+    if (currentDot) await syncDotPanels(currentDot);
+    if (created?.session_id) await resumeSessionFromList(created.session_id, { keepLeftPage: true });
+  } catch (error) {
+    showToast(error);
+  }
+});
+
+async function handleDotChatActionClick(event) {
+  const actionBtn = event.target?.closest?.("[data-chat-action]");
+  if (!actionBtn) return false;
+  if (actionBtn.disabled) return true;
+  const action = actionBtn.dataset.chatAction;
+  const sessionID = actionBtn.dataset.chatSession || "";
+  const actorDotID = dotPanelSelectedID || "";
+  if (!sessionID || !actorDotID) return true;
+  try {
+    if (action === "invite") {
+      const targetDotID = window.prompt("输入要拉入群的 Dot ID（或名字）：", "");
+      if (!targetDotID || !targetDotID.trim()) return true;
+      const trimmed = targetDotID.trim();
+      const matched = (dotPanelDots || []).find(d => d.id === trimmed || d.name === trimmed);
+      await invoke("DotChatInvite", sessionID, actorDotID, matched ? matched.id : trimmed, "member");
+    } else if (action === "leave") {
+      await invoke("DotChatLeave", sessionID, actorDotID);
+    } else if (action === "delete") {
+      await invoke("DotChatDelete", sessionID, actorDotID);
+    }
+    const currentDot = (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID);
+    if (currentDot) await syncDotPanels(currentDot);
+  } catch (error) {
+    showToast(error);
+  }
+  return true;
+}
+
+// 会话列表：点一行切到该会话（与聊天列表同一套切换骨架）；群行动作走 handleDotChatActionClick。
 elements["dot-windows"]?.addEventListener("click", async event => {
+  if (await handleDotChatActionClick(event)) return;
   const row = event.target?.closest?.("[data-dot-window]");
   const sessionID = row?.dataset?.dotWindow || "";
   if (sessionID) await resumeSessionFromList(sessionID, { keepLeftPage: true });
 });
 
-// 右栏 dot 三页签：只切显隐（数据由 syncDotPanels 一次刷新）。
+document.getElementById("dot-chat-header")?.addEventListener("click", async event => {
+  await handleDotChatActionClick(event);
+});
+
+// 右栏看板动作键（Batch 3：running 派发单刹停 + blocked_permission 引导去会话确认）
+document.getElementById("dot-dock")?.addEventListener("click", async event => {
+  const cancelBtn = event.target?.closest?.("[data-dispatch-cancel]");
+  if (cancelBtn) {
+    const dispatchID = cancelBtn.dataset.dispatchCancel || "";
+    const ownerDotID = cancelBtn.dataset.dispatchOwner || dotPanelSelectedID || "";
+    if (!dispatchID || !ownerDotID) return;
+    try {
+      await invoke("DotCancelDispatch", ownerDotID, dispatchID);
+      const currentDot = (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID);
+      if (currentDot) await syncDotPanels(currentDot);
+    } catch (error) {
+      showToast(error);
+    }
+    return;
+  }
+  const resumeBtn = event.target?.closest?.("[data-worker-resume-guide]");
+  if (resumeBtn) {
+    const keySession = resumeBtn.dataset.jumpKeySession || "";
+    if (keySession) {
+      await resumeSessionFromList(keySession, { keepLeftPage: true });
+      showToast("已切回派发会话：请发送明确同意消息后，由管家携带该消息锚点提权续跑 Worker。");
+    }
+  }
+});
+
+document.getElementById("dot-run-dream")?.addEventListener("click", async () => {
+  try {
+    const currentDot = (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID);
+    const sessionID = client?.current?.()?.session?.id || currentDot?.master_session_ref?.session_id || (dotPanelSelectedID ? `s-${dotPanelSelectedID}` : "");
+    if (!sessionID) {
+      showToast("请先选中一个 Dot 会话再运行 Dream 巩固");
+      return;
+    }
+    await invoke("SubmitToSession", sessionID, "/dream --scope=dot", []);
+    showToast("已提交 /dream --scope=dot 巩固请求");
+  } catch (error) {
+    showToast(error);
+  }
+});
+
+// 右栏 dot 四页签：只切显隐（数据由 syncDotPanels 一次刷新）。
 elements["dot-dock-tabs"]?.addEventListener("click", event => {
   const tab = event.target?.closest?.("[data-dot-dock-page]");
   if (tab) setDotDockPage(tab.dataset.dotDockPage);

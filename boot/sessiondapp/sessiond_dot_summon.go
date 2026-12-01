@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/RedHuang-0622/seelex/backend/tool/dotchat"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
-	"github.com/RedHuang-0622/seelex/driver/hubclient"
 	"github.com/RedHuang-0622/seelex/internal/hubwire"
 )
 
@@ -43,7 +43,11 @@ type stewardBoardLink struct {
 	sessionID string
 
 	mu     sync.Mutex
-	client *hubclient.Client
+	conn   io.Closer
+	extra  io.Closer
+	writer *contracthub.FrameWriter
+	reader *contracthub.FrameReader
+	seq    int64
 	// callOverride 是包内测试缝（生产恒 nil）：注入后 call 走它，不上真链——
 	// 工具层测试据此断言"发了什么 RPC"而不必起一块板子。
 	callOverride func(method string, params any) (string, error)
@@ -56,11 +60,8 @@ type stewardSummonUplink struct {
 
 // Invoke 经管家上行通道调 dot.chat.summon；回执带 a2a 会话投影。
 func (u *stewardSummonUplink) Invoke(ctx context.Context, callerDotID, targetDotID, openingLine string) (string, error) {
-	params, err := json.Marshal(contracthub.DotChatSummonParams{
+	params := contracthub.DotChatSummonParams{
 		CallerDotID: callerDotID, TargetDotID: targetDotID, OpeningLine: openingLine,
-	})
-	if err != nil {
-		return "", err
 	}
 	result, err := u.link.call(ctx, contracthub.MethodDotChatSummon, params)
 	if err != nil {
@@ -69,72 +70,118 @@ func (u *stewardSummonUplink) Invoke(ctx context.Context, callerDotID, targetDot
 	return result, nil
 }
 
-// call 经上行链调一个板方法（失败掉线即丢缓存连接，下次重拨）。
+// call 经上行链调一个板方法（直接走 hubwire + contract/hub 帧协议，不依赖 driver/hubclient；
+// 失败掉线即丢缓存连接，下次重拨）。
 func (l *stewardBoardLink) call(ctx context.Context, method string, params any) (string, error) {
 	if l.callOverride != nil {
 		return l.callOverride(method, params)
 	}
-	client, err := l.dial()
-	if err != nil {
-		return "", err
-	}
-	encoded, err := json.Marshal(params)
-	if err != nil {
-		return "", err
-	}
-	reply, err := client.Call(ctx, method, encoded)
-	if err != nil {
-		l.drop()
-		return "", fmt.Errorf("板子不可达: %w", err)
-	}
-	if reply.Error != nil {
-		return "", fmt.Errorf("%s", reply.Error.Error())
-	}
-	return string(reply.Result), nil
-}
-
-// dial 懒建上行连接（成功后缓存；失败/掉线由 call 触发重拨）。
-func (l *stewardBoardLink) dial() (*hubclient.Client, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.client != nil {
-		return l.client, nil
+	if err := l.dialLocked(ctx); err != nil {
+		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	conn, err := hubwire.Dial(ctx, l.pipePath, 10*time.Second)
+	l.seq++
+	reqID := fmt.Sprintf("steward-%d", l.seq)
+	frame, err := contracthub.NewRequestFrame(reqID, method, params)
 	if err != nil {
-		return nil, fmt.Errorf("连板失败（pipe=%s）: %w", l.pipePath, err)
+		return "", err
+	}
+	if err := l.writer.WriteFrame(frame); err != nil {
+		l.dropLocked()
+		return "", fmt.Errorf("板子不可达: %w", err)
+	}
+	for {
+		reply, readErr := l.reader.ReadFrame()
+		if readErr != nil {
+			l.dropLocked()
+			return "", fmt.Errorf("板子不可达: %w", readErr)
+		}
+		// 跳过推送通知帧，只消费与 reqID 匹配的回执帧。
+		if reply.ID != reqID {
+			continue
+		}
+		if reply.Error != nil {
+			return "", fmt.Errorf("%s", reply.Error.Error())
+		}
+		return string(reply.Result), nil
+	}
+}
+
+// dialLocked 懒建上行连接并完成 hello 握手（调用方持 l.mu）。
+func (l *stewardBoardLink) dialLocked(ctx context.Context) error {
+	if l.writer != nil && l.reader != nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	conn, err := hubwire.Dial(dialCtx, l.pipePath, 10*time.Second)
+	if err != nil {
+		return fmt.Errorf("连板失败（pipe=%s）: %w", l.pipePath, err)
 	}
 	readSide, writeSide, writeExtra, splitErr := hubwire.SplitDuplex(conn)
 	if splitErr != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("拆双工失败: %w", splitErr)
+		return fmt.Errorf("拆双工失败: %w", splitErr)
 	}
-	client, err := hubclient.Dial(hubclient.Options{
-		Link: hubclient.Link{Read: readSide, Write: writeSide, Close: func() error {
-			if writeExtra != nil {
-				_ = writeExtra.Close()
-			}
-			return conn.Close()
-		}},
-		InstallID: hubwire.InstallID(l.stateDir),
-		DriverID:  "dot-steward-" + l.sessionID,
-		Kind:      "dot-steward",
-		Out:       nil,
+	writer := contracthub.NewFrameWriter(writeSide)
+	reader := contracthub.NewFrameReader(readSide)
+	helloFrame, err := contracthub.NewRequestFrame("steward-hello", contracthub.MethodHello, map[string]any{
+		"install_id": hubwire.InstallID(l.stateDir),
+		"driver_id":  "dot-steward-" + l.sessionID,
+		"kind":       "dot-steward",
 	})
 	if err != nil {
-		return nil, fmt.Errorf("握手失败: %w", err)
+		if writeExtra != nil {
+			_ = writeExtra.Close()
+		}
+		_ = conn.Close()
+		return fmt.Errorf("握手帧构造失败: %w", err)
 	}
-	l.client = client
-	return client, nil
+	if err := writer.WriteFrame(helloFrame); err != nil {
+		if writeExtra != nil {
+			_ = writeExtra.Close()
+		}
+		_ = conn.Close()
+		return fmt.Errorf("握手发送失败: %w", err)
+	}
+	helloReply, err := reader.ReadFrame()
+	if err != nil {
+		if writeExtra != nil {
+			_ = writeExtra.Close()
+		}
+		_ = conn.Close()
+		return fmt.Errorf("握手读取失败: %w", err)
+	}
+	if helloReply.Error != nil {
+		if writeExtra != nil {
+			_ = writeExtra.Close()
+		}
+		_ = conn.Close()
+		return fmt.Errorf("握手失败: %s", helloReply.Error.Error())
+	}
+	l.conn = conn
+	l.extra = writeExtra
+	l.writer = writer
+	l.reader = reader
+	return nil
 }
 
-// drop 掉线后丢弃缓存连接（下次 call 重拨）。
-func (l *stewardBoardLink) drop() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.client = nil
+// dropLocked 掉线后关闭并丢弃缓存连接（调用方持 l.mu）。
+func (l *stewardBoardLink) dropLocked() {
+	if l.extra != nil {
+		_ = l.extra.Close()
+		l.extra = nil
+	}
+	if l.conn != nil {
+		_ = l.conn.Close()
+		l.conn = nil
+	}
+	l.writer = nil
+	l.reader = nil
 }
 
 // registerDotSummonTool 注册 dot_summon（Dot 传唤；S08）。

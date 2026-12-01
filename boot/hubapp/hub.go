@@ -97,6 +97,11 @@ type HubOptions struct {
 	// SessiondBinary 是唤醒时要拉起的宿主可执行文件（P3）。空 = 探测
 	// SEELEX_SESSIOND_BIN 或 hub 同目录下的 seelex-sessiond；见 HubHostLauncher。
 	SessiondBinary string
+	// DotSessiondBinary 是唤醒 Dot 纯聊天会话时要拉起的宿主可执行文件（v30 D8）。
+	// 空 = 探测 SEELEX_DOT_SESSIOND_BIN 或同目录下的 seelex-dot-sessiond。
+	DotSessiondBinary string
+	// DispatchRecoveryGrace 是 T-RESUME 自愈宽限窗（<=0 取默认 30s；测试可注短窗口）。
+	DispatchRecoveryGrace time.Duration
 	// Dots 是 Dot 注册表端口（v26）。nil = 未注入；带 StorePath 时 RunHub 会用
 	// <数据根>/dot 的 store/dot 实现自动接线（显式注入仅供测试）。
 	Dots apphub.DotRegistry
@@ -142,6 +147,7 @@ type HubApp struct {
 
 	shutdownOnce sync.Once
 	shutdownErr  error
+	stopCh       chan struct{}
 }
 
 // RunHub 装配控制板：抢单实例锁 → 起监听端 → 原子发布 endpoint → 交回可 Serve 的 App。
@@ -350,7 +356,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	dotPointers := opts.DotPointers
 	if strings.TrimSpace(opts.StorePath) != "" {
 		dataRoot := filepath.Dir(opts.StorePath)
-		chatPort = newHubChatPort(dataRoot)
+		chatPort = newHubChatPortWithIndex(dataRoot, index)
 	}
 	if dotPointers == nil && strings.TrimSpace(opts.StorePath) != "" {
 		dataRoot := filepath.Dir(opts.StorePath)
@@ -464,13 +470,24 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		opts: opts, stateDir: stateDir, installID: installID, hub: hubUPID,
 		lock: lock, endpoint: endpoint, index: index, leases: leases, push: push,
 		eventHistory: eventHistory, eventHistoryStores: eventHistoryStores, server: serving,
+		stopCh: make(chan struct{}),
 	}
 	// v30 M3（S21/裁决 12）：T-RESUME 自愈挂宽限窗——冷启动后给重连宿主一个
 	// 再登记窗口（宽限内不判死），窗口过后仍标 running 且无活宿主的 Worker
-	// 置 interrupted + unread（通知绝不丢）。判据与账本写序都在 store/dot。
+	// 置 interrupted + unread（通知绝不丢）。Shutdown() 关闭 stopCh 立即终止等待。
 	if dispatchPort != nil {
+		grace := opts.DispatchRecoveryGrace
+		if grace <= 0 {
+			grace = dispatchRecoveryGrace
+		}
 		go func() {
-			time.Sleep(dispatchRecoveryGrace)
+			timer := time.NewTimer(grace)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-app.stopCh:
+				return
+			}
 			marked, err := dispatchPort.RecoverInflightDispatches(func(workerSessionID string) bool {
 				return serving.HasLiveHost(workerSessionID)
 			})
@@ -573,6 +590,9 @@ func (a *HubApp) Shutdown() error {
 		return nil
 	}
 	a.shutdownOnce.Do(func() {
+		if a.stopCh != nil {
+			close(a.stopCh)
+		}
 		var failures []error
 		if a.server != nil {
 			failures = append(failures, a.server.Close())

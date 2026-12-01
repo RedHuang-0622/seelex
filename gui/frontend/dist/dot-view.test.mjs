@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotPointers, renderDotTaskStrip, renderDots } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotChatCreateForm, renderDotDispatchList, renderDotMemoryPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDots } from "./dot-view.js";
 
 // dot-view.test.mjs —— Dot（masteragent）渲染件的纯函数用例（与 scheduled-tasks-view.test.mjs 同款）。
 
@@ -38,7 +39,7 @@ test("renderDots 展示名遮蔽 id + 运行态徽标（防裸 id 回归）", ()
   assert.ok(html.includes("工作台会话就绪"));
   assert.ok(html.includes("身份包 atlas"));
   assert.ok(html.includes("IM telegram:42（值班群）"));
-  assert.ok(html.includes("1/8"), "预算读数");
+  assert.ok(!html.includes("master 预算"), "D14/S24 废除身份上限后不再展示 master 预算旧文案");
 
   const unboundHtml = renderDots([{ id: "d2", name: "scout", status: "unbound" }], 8);
   assert.ok(!unboundHtml.includes("未绑定渠道"), "未绑定 IM 时不在主行刷屏提示");
@@ -238,4 +239,51 @@ test("dot-view 全部渲染面使用 SVG 图标，零 emoji", () => {
     assert.ok(html.includes('<svg class="icon"'), "必须渲染 SVG icon");
     assert.ok(!emojiRe.test(html), "渲染输出不得含 emoji");
   }
+});
+
+test("Batch 2/3：新建群聊表单、群管理操作（Guest 解散置灰）、派发刹停、权限墙引导与专属记忆/Dream 页签", () => {
+  const formHtml = renderDotChatCreateForm([
+    { id: "dot-fe", name: "fe" },
+    { id: "dot-be", name: "be" }
+  ], "dot-fe", "group");
+  assert.ok(formHtml.includes('data-chat-create-kind="group"'));
+  assert.ok(formHtml.includes('name="owner_dot_id"'));
+  assert.ok(formHtml.includes('name="member_dot_ids"'));
+  assert.ok(formHtml.includes('name="coordinator_dot_id"'));
+
+  const winHtmlOwner = renderDotWindowList({ id: "dot-fe", name: "fe" }, [{
+    session_id: "cs-g1", kind: "group", title: "联调群", owner_dot_id: "dot-fe", members: ["dot-fe", "dot-be"]
+  }]);
+  assert.ok(winHtmlOwner.includes('data-chat-action="invite"'));
+  assert.ok(winHtmlOwner.includes('data-chat-action="leave"'));
+  assert.ok(winHtmlOwner.includes('data-chat-action="delete"'));
+  assert.ok(!winHtmlOwner.includes('data-chat-action="delete" data-chat-session="cs-g1" disabled'), "Owner 解散按钮应可点");
+
+  const winHtmlGuest = renderDotWindowList({ id: "dot-be", name: "be" }, [{
+    session_id: "cs-g1", kind: "group", title: "联调群", owner_dot_id: "dot-fe", members: ["dot-fe", "dot-be"]
+  }]);
+  assert.ok(winHtmlGuest.includes('data-chat-action="delete" data-chat-session="cs-g1" disabled'), "Guest 解散按钮必须置灰");
+
+  const dispatchHtml = renderDotDispatchList([{
+    dispatch_id: "dsp-1", owner_dot_id: "dot-fe", key_session_id: "cs-g1",
+    instruction_summary: "修复登录接口", aggregate_state: "running", unread_count: 1,
+    workers: [
+      { worker_session_id: "s-w1", role_id: "backend", status: "running", delivery_read_state: "none" },
+      { worker_session_id: "s-w2", role_id: "frontend", status: "blocked_permission", delivery_read_state: "unread" }
+    ]
+  }]);
+  assert.ok(dispatchHtml.includes('data-dispatch-cancel="dsp-1"'), "running 派发单必须有刹停按钮");
+  assert.ok(dispatchHtml.includes('data-worker-resume-guide="s-w2"'), "blocked_permission Worker 必须有去会话确认引导");
+
+  const memHtml = renderDotMemoryPanel({ id: "dot-fe", name: "fe" }, {
+    last_dream_at: "2026-12-01T10:00:00Z",
+    memories: [{ name: "login.md", snippet: "登录 token 约定", updated_at: "2026-12-01 10:00" }],
+    digests: [{ session_id: "cs-g1", role: "owner", digest: "联调群已确定使用 access_token" }]
+  });
+  assert.ok(memHtml.includes("2026-12-01T10:00:00Z"));
+  assert.ok(memHtml.includes("login.md"));
+  assert.ok(memHtml.includes("联调群已确定使用 access_token"));
+
+  const appSrc = readFileSync(new URL("./app.js", import.meta.url), "utf8");
+  assert.ok(appSrc.includes('payload.kind === "dot.board.worker_settled"'), "app.js 必须响应 dot.board.worker_settled 实时刷新看板");
 });

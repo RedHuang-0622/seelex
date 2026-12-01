@@ -158,26 +158,30 @@ func MigrateDotConversationsToChatSessions(ctx context.Context, dataRoot string)
 	if err != nil {
 		return report, err
 	}
+	migratedSessions := make([]chatstore.Session, 0, len(registry.Dots))
 	for _, item := range registry.Dots {
 		sessionID := storedot.LegacyChatSessionID(item.ID)
-		if _, found, getErr := chat.Get(dataRoot, sessionID); getErr != nil {
+		session, found, getErr := chat.Get(dataRoot, sessionID)
+		if getErr != nil {
 			return report, getErr
-		} else if found {
-			continue
 		}
-		// 只有真的存在对话分片的 Dot 才需要默认直聊行（没聊过的 Dot 等 first use）。
-		if _, err := os.Stat(storedot.MigratedChatSessionPath(dataRoot, item.ID)); err != nil {
-			continue
+		if !found {
+			// 只有真的存在对话分片的 Dot 才需要默认直聊行（没聊过的 Dot 等 first use）。
+			if _, err := os.Stat(storedot.MigratedChatSessionPath(dataRoot, item.ID)); err != nil {
+				continue
+			}
+			session, err = chat.Create(dataRoot, chatstore.CreateInput{
+				SessionID:  sessionID,
+				Kind:       chatstore.KindDirect,
+				Title:      item.Name,
+				OwnerDotID: item.ID,
+			})
+			if err != nil {
+				return report, fmt.Errorf("登记 dot %s 的默认直聊会话失败: %w", item.ID, err)
+			}
+			report.CreatedSessions++
 		}
-		if _, err := chat.Create(dataRoot, chatstore.CreateInput{
-			SessionID:  sessionID,
-			Kind:       chatstore.KindDirect,
-			Title:      item.Name,
-			OwnerDotID: item.ID,
-		}); err != nil {
-			return report, fmt.Errorf("登记 dot %s 的默认直聊会话失败: %w", item.ID, err)
-		}
-		report.CreatedSessions++
+		migratedSessions = append(migratedSessions, session)
 	}
 
 	// workspace 绑定改写：dot:<id> → chat:s-<id>（幂等：已是 chat: 的跳过）。
@@ -198,6 +202,12 @@ func MigrateDotConversationsToChatSessions(ctx context.Context, dataRoot string)
 			return report, fmt.Errorf("改写会话 %s 的 Dot 绑定失败: %w", sessionID, err)
 		}
 		report.ReboundSessions++
+	}
+	// 绑定改写计数完成后，统一同步所有迁移会话的 chat:<id> 绑定与所有权行（幂等）。
+	for _, session := range migratedSessions {
+		if err := syncChatSessionBindingsAndOwnership(ctx, dataRoot, nil, dotStore, session, nil, false); err != nil {
+			return report, fmt.Errorf("同步迁移会话 %s 所有权失败: %w", session.SessionID, err)
+		}
 	}
 	return report, nil
 }

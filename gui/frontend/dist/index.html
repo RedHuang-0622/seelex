@@ -122,7 +122,13 @@
         </section>
         <!-- ③ 会话（私聊 / 项目群聊 / 传唤）：该 Dot 的聊天窗口，点一行切到该会话。 -->
         <section id="dot-windows-section" class="left-page-section">
-          <div class="section-title"><span>会话</span><span id="dot-windows-count" class="badge">0</span></div>
+          <div class="section-title">
+            <span>会话</span>
+            <span id="dot-windows-count" class="badge">0</span>
+            <button id="dot-chat-new-direct" class="icon-button subtle" type="button" title="新建私聊">+ 私聊</button>
+            <button id="dot-chat-new-group" class="icon-button subtle" type="button" title="新建项目群聊">+ 群聊</button>
+          </div>
+          <div id="dot-chat-create-panel" class="dot-chat-create-panel hidden"></div>
           <div id="dot-windows" class="dot-windows muted">（选中一个 Dot 后显示它的会话）</div>
         </section>
       </div>
@@ -563,6 +569,7 @@
           <button class="right-tab is-active" type="button" role="tab" aria-selected="true" data-dot-dock-page="group-todo">群聊 Todo</button>
           <button class="right-tab" type="button" role="tab" aria-selected="false" data-dot-dock-page="dot-todo">Dot Todo</button>
           <button class="right-tab" type="button" role="tab" aria-selected="false" data-dot-dock-page="workers">Worker 指针</button>
+          <button class="right-tab" type="button" role="tab" aria-selected="false" data-dot-dock-page="memory">专属记忆与 Dream</button>
         </nav>
         <div id="dot-dock-group-todo" class="dot-dock-panel" role="tabpanel">
           <div class="section-title"><span>群聊 Todo</span><span id="dot-group-todo-count" class="badge">0</span></div>
@@ -575,6 +582,13 @@
         <div id="dot-dock-workers" class="dot-dock-panel hidden" role="tabpanel">
           <div class="section-title"><span>Worker 指针</span><span id="dot-workers-count" class="badge">0</span></div>
           <div id="dot-workers" class="dot-workers muted">（点一行跳到对应的 agent 会话）</div>
+        </div>
+        <div id="dot-dock-memory" class="dot-dock-panel hidden" role="tabpanel">
+          <div class="section-title">
+            <span>专属记忆与 Dream</span>
+            <button id="dot-run-dream" class="secondary" type="button" title="触发 /dream --scope=dot 巩固记忆与主观摘要">立即运行 Dream 巩固</button>
+          </div>
+          <div id="dot-memory-panel" class="dot-memory-panel muted">（选中一个 Dot 后显示其专属记忆与 Dream 摘要）</div>
         </div>
       </div>
 

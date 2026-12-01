@@ -10,6 +10,7 @@ import (
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	chatstore "github.com/RedHuang-0622/seelex/store/chatsession"
 	storedot "github.com/RedHuang-0622/seelex/store/dot"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 	storeworkspace "github.com/RedHuang-0622/seelex/store/workspace"
@@ -94,7 +95,8 @@ func (r *hubDotRegistry) List(ctx context.Context) ([]dto.DotView, error) {
 	return views, nil
 }
 
-func (r *hubDotRegistry) Limit() int { return r.limit }
+// Limit 返回 0：v30 D14/S24 废除身份数硬上限，驻留预算落在活跃进程池上。
+func (r *hubDotRegistry) Limit() int { return 0 }
 
 func (r *hubDotRegistry) Create(ctx context.Context, spec dto.DotSpec, projectID string) (dto.DotView, error) {
 	normalized, err := dto.NormalizeDotSpec(spec)
@@ -271,14 +273,9 @@ func (r *hubDotRegistry) BindMaster(ctx context.Context, id, sessionID string) (
 	if rec.Dot.Status == storedot.StatusBound {
 		return dto.DotView{}, fmt.Errorf("dot %q 已绑定 master 会话（先 stop 再 start）", rec.Dot.Name)
 	}
-	// v30 D14（裁决 15）：废除"最多 8 个 bound Dot"的身份硬上限——Dot 是身份、
-	// 会话才是进程，身份建档不占常驻内存；驻留预算落在真正消耗资源的活跃
-	// seelex-dot-sessiond 会话进程池上（既有 --idle-suspend 休眠 + hub LRU 淘汰）。
-	// Dot 的 ID 绕过工作区绑定：master 会话绑定到保留 ID dot:<id>，宿主按绑定解析
-	// 出的项目键即 Dot 对话（落 dots/<id>/dots_message）。先绑后写注册表；注册表
-	// 写失败则回滚绑定（不留指向无人 Dot 的绑定）。停止（UnbindMaster）不解绑：
-	// 对话数据与绑定都保留，下次 start 同一会话 ID 续聊。
-	if err := r.bindConversation(sessionID, id); err != nil {
+	// v30 D3/D14：默认私聊 s-<dot_id> 统一在 store/chatsession 建档，并绑定到
+	// chat:<session_id>（不再写回旧 dot:<dot_id>）且同步所有权账本。
+	if err := r.bindConversation(ctx, sessionID, id, rec.Dot.Name); err != nil {
 		return dto.DotView{}, err
 	}
 	now := time.Now().UTC()
@@ -298,21 +295,34 @@ func (r *hubDotRegistry) BindMaster(ctx context.Context, id, sessionID string) (
 	return viewOf(rec.Dot), nil
 }
 
-// bindConversation 把 Dot 对话会话绑定到保留项目 ID `dot:<dot_id>` 并建好虚拟工作目录。
-// 工作区索引与注册表同数据根；与 hub_edit_fork 等同层一样，各自按数据根开 Repo
-// （Repo 的变更事务带文件锁，读改写互斥）。
-func (r *hubDotRegistry) bindConversation(sessionID, dotID string) error {
-	workspaces, err := storeworkspace.NewRepoWithStore(r.dataRoot)
-	if err != nil {
-		return fmt.Errorf("打开工作区索引失败: %w", err)
-	}
+// bindConversation 幂等确保默认私聊在 store/chatsession 建档，并同步 chat:<session_id>
+// 工作区绑定与所有权行（不再写回旧 dot:<dot_id>）。
+func (r *hubDotRegistry) bindConversation(ctx context.Context, sessionID, dotID, dotName string) error {
+	sessionID = strings.TrimSpace(sessionID)
 	if err := os.MkdirAll(storeroot.DotWorkdir(r.dataRoot, dotID), 0o700); err != nil {
 		return fmt.Errorf("创建 dot 工作目录失败: %w", err)
 	}
-	if err := workspaces.BindSession(strings.TrimSpace(sessionID), storeroot.DotConversationProject(dotID)); err != nil {
-		return fmt.Errorf("绑定 dot 对话会话失败: %w", err)
+	chats := chatstore.New()
+	session, found, err := chats.Get(r.dataRoot, sessionID)
+	if err != nil {
+		return fmt.Errorf("读默认私聊索引失败: %w", err)
 	}
-	return nil
+	if !found {
+		title := strings.TrimSpace(dotName)
+		if title == "" {
+			title = dotID
+		}
+		session, err = chats.Create(r.dataRoot, chatstore.CreateInput{
+			SessionID:  sessionID,
+			Kind:       chatstore.KindDirect,
+			Title:      title,
+			OwnerDotID: dotID,
+		})
+		if err != nil {
+			return fmt.Errorf("建档默认私聊会话失败: %w", err)
+		}
+	}
+	return syncChatSessionBindingsAndOwnership(ctx, r.dataRoot, nil, r.store, session, nil, false)
 }
 
 // UnbindMaster 解绑 master（stop / master 会话删除后的善后；幂等）。

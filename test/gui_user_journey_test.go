@@ -51,10 +51,13 @@ const journeyDefaultStore = "dist/seelex-gui-dev/.seelex/sessions"
 func TestGUIUserJourneyDots(t *testing.T) {
 	storePath := strings.TrimSpace(os.Getenv("SEELEX_JOURNEY_STORE"))
 	if storePath == "" {
-		storePath = journeyDefaultStore
-	}
-	if _, err := os.Stat(storePath); err != nil {
-		t.Skipf("开发数据根不存在（%s）：先跑一次开发 GUI，或用 SEELEX_JOURNEY_STORE 指到别处", storePath)
+		// 默认在隔离 TempDir 全跑，绝不触碰或污染 dist/seelex-gui-dev/.seelex 真实用户数据。
+		storePath = filepath.Join(t.TempDir(), "sessions")
+		if err := os.MkdirAll(storePath, 0o700); err != nil {
+			t.Fatalf("创建临时存储目录失败: %v", err)
+		}
+	} else if _, err := os.Stat(storePath); err != nil {
+		t.Skipf("指定数据根不存在（%s）", storePath)
 	}
 
 	bridge := journeyBridge(t, storePath)
@@ -261,6 +264,71 @@ func TestGUIUserJourneyDots(t *testing.T) {
 	} else {
 		step(t, "重复删除：DotDelete", "按契约拒绝：%v", err)
 	}
+
+	// ── 步骤 8（Layer 3 扩展）：多 Dot 群聊全旅程（建群/拉人/顺位继承/客场拒删/主场可删/专属记忆）──
+	dFE, err := bridge.DotCreate("journey-fe", "", "")
+	if err != nil {
+		t.Fatalf("DotCreate(fe): %v", err)
+	}
+	dLead, err := bridge.DotCreate("journey-lead", "", "")
+	if err != nil {
+		t.Fatalf("DotCreate(lead): %v", err)
+	}
+	dBE, err := bridge.DotCreate("journey-be", "", "")
+	if err != nil {
+		t.Fatalf("DotCreate(be): %v", err)
+	}
+	dQA, err := bridge.DotCreate("journey-qa", "", "")
+	if err != nil {
+		t.Fatalf("DotCreate(qa): %v", err)
+	}
+	t.Cleanup(func() {
+		for _, id := range []string{dFE.ID, dLead.ID, dBE.ID, dQA.ID} {
+			_, _ = bridge.DotDelete(id)
+		}
+	})
+
+	group, err := bridge.DotChatCreate(dFE.ID, "group", "全旅程联调群", dLead.ID, []string{dFE.ID, dLead.ID, dBE.ID})
+	if err != nil {
+		t.Fatalf("DotChatCreate(group): %v", err)
+	}
+	if group.Kind != dto.DotChatKindGroup || group.OwnerDotID != dFE.ID || group.CoordinatorDotID != dLead.ID {
+		t.Fatalf("建群回执不符：%+v", group)
+	}
+	step(t, "新建项目群聊：DotChatCreate", "session=%s owner=%s coord=%s", group.SessionID, group.OwnerDotID, group.CoordinatorDotID)
+
+	invited, err := bridge.DotChatInvite(group.SessionID, dFE.ID, dQA.ID, "member")
+	if err != nil {
+		t.Fatalf("DotChatInvite: %v", err)
+	}
+	if len(invited.Members) != 4 {
+		t.Fatalf("拉人后成员数期望 4，实得 %d", len(invited.Members))
+	}
+	step(t, "拉 Dot 入群：DotChatInvite", "members=%d", len(invited.Members))
+
+	afterLeave, err := bridge.DotChatLeave(group.SessionID, dFE.ID)
+	if err != nil {
+		t.Fatalf("DotChatLeave(owner): %v", err)
+	}
+	if afterLeave.OwnerDotID != dLead.ID {
+		t.Fatalf("S25 Owner 顺位继承期望 %s，实得 %s", dLead.ID, afterLeave.OwnerDotID)
+	}
+	step(t, "Owner 退群顺位继承：DotChatLeave", "new_owner=%s", afterLeave.OwnerDotID)
+
+	if _, err := bridge.DotChatDelete(group.SessionID, dBE.ID); err == nil || !strings.Contains(err.Error(), "guest_cannot_delete") {
+		t.Fatalf("客场成员删群应报 guest_cannot_delete，实得: %v", err)
+	}
+	step(t, "客场拒删：DotChatDelete(guest)", "按契约拒绝 guest_cannot_delete")
+
+	if ok, err := bridge.DotChatDelete(group.SessionID, dLead.ID); err != nil || !ok {
+		t.Fatalf("新 Owner 删群失败: ok=%v err=%v", ok, err)
+	}
+	step(t, "新 Owner 解散群：DotChatDelete(owner)", "删除成功")
+
+	if mem, err := bridge.DotMemorySummary(dLead.ID); err != nil || mem["dot_id"] != dLead.ID {
+		t.Fatalf("DotMemorySummary 失败: %v %+v", err, mem)
+	}
+	step(t, "专属记忆与 Dream 读面：DotMemorySummary", "空目录返回合法投影")
 }
 
 // journeyBridge 起一台真板、按 split 形态的唯一装配点拿到 deps，并建出真桥。

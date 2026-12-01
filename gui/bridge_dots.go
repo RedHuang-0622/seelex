@@ -3,9 +3,14 @@ package gui
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	storedot "github.com/RedHuang-0622/seelex/store/dot"
 )
 
 // bridge_dots.go —— Dot 管理面板的 Wails 桥（v26）。
@@ -109,6 +114,124 @@ func (bridge *Bridge) DotTaskBoard(dotID string, markRead bool) ([]dto.TaskDispa
 // 群头栏"驻群 Dots 头像组"与窗口切换的数据源。
 func (bridge *Bridge) DotChatSessions(dotID string) ([]dto.ChatSessionView, error) {
 	return bridge.deps.DotChatSessions.ListDotChatSessions(bridge.requestContext(), dotID)
+}
+
+// DotChatCreate 新建私聊或项目群聊（dot.chat.create）。
+func (bridge *Bridge) DotChatCreate(ownerDotID, kind, title, coordinatorDotID string, memberDotIDs []string) (dto.ChatSessionView, error) {
+	return bridge.deps.DotChatSessions.CreateDotChat(bridge.requestContext(), ownerDotID, kind, title, coordinatorDotID, memberDotIDs)
+}
+
+// DotChatInvite 拉 Dot 入群（dot.chat.invite；非 owner/coordinator 由板侧拒绝）。
+func (bridge *Bridge) DotChatInvite(sessionID, actorDotID, dotID, role string) (dto.ChatSessionView, error) {
+	return bridge.deps.DotChatSessions.InviteDotChat(bridge.requestContext(), sessionID, actorDotID, dotID, role)
+}
+
+// DotChatLeave 成员退群（dot.chat.leave；owner 退群触发顺位继承 S25）。
+func (bridge *Bridge) DotChatLeave(sessionID, dotID string) (dto.ChatSessionView, error) {
+	return bridge.deps.DotChatSessions.LeaveDotChat(bridge.requestContext(), sessionID, dotID)
+}
+
+// DotChatDelete 解散群聊（dot.chat.delete；仅 owner 可删，member 收 guest_cannot_delete）。
+func (bridge *Bridge) DotChatDelete(sessionID, actorDotID string) (bool, error) {
+	if err := bridge.deps.DotChatSessions.DeleteDotChat(bridge.requestContext(), sessionID, actorDotID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// DotCancelDispatch 级联刹停在途派发单（dot.cancel.dispatch）。
+func (bridge *Bridge) DotCancelDispatch(actorDotID, dispatchID string) (contracthub.DotCancelDispatchResult, error) {
+	return bridge.deps.DotTaskBoard.CancelDotDispatch(bridge.requestContext(), actorDotID, dispatchID)
+}
+
+// DotResumeWorker 携人类确认锚点提权续跑 Worker（dot.resume.worker）。
+func (bridge *Bridge) DotResumeWorker(actorDotID, workerSessionID, consentMessageID, mandateUpgrade string) (contracthub.DotResumeWorkerResult, error) {
+	return bridge.deps.DotTaskBoard.ResumeDotWorker(bridge.requestContext(), actorDotID, workerSessionID, consentMessageID, mandateUpgrade)
+}
+
+// DotMemorySummary 读取当前 Dot 的专属记忆条目（dots/<id>/dots_memory）与最近一次
+// Dream 巩固摘要（session_ownership.json 的主观摘要 + dream_state.json）。
+// 纯只读本地投影；目录不存在时返回空列表而非报错。
+func (bridge *Bridge) DotMemorySummary(dotID string) (map[string]any, error) {
+	dotID = strings.TrimSpace(dotID)
+	if dotID == "" {
+		return map[string]any{"dot_id": "", "memories": []map[string]any{}, "digests": []map[string]any{}}, nil
+	}
+	root := strings.TrimSpace(bridge.info.Project.Root)
+	var dataRoot string
+	for _, candidate := range []string{filepath.Join(root, ".seelex"), root} {
+		if candidate == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(candidate, "dots", dotID)); err == nil {
+			dataRoot = candidate
+			break
+		}
+	}
+	memories := make([]map[string]any, 0)
+	digests := make([]map[string]any, 0)
+	lastDreamAt := ""
+	if dataRoot != "" {
+		memDir := filepath.Join(dataRoot, "dots", dotID, "dots_memory")
+		if entries, err := os.ReadDir(memDir); err == nil {
+			sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+			for _, entry := range entries {
+				if entry.IsDir() {
+					continue
+				}
+				name := entry.Name()
+				if strings.HasSuffix(name, ".tmp") {
+					continue
+				}
+				info, _ := entry.Info()
+				raw, readErr := os.ReadFile(filepath.Join(memDir, name))
+				if readErr != nil {
+					continue
+				}
+				if name == "dream_state.json" {
+					var ds struct {
+						LastSuccessAt string `json:"last_success_at"`
+					}
+					if json.Unmarshal(raw, &ds) == nil && ds.LastSuccessAt != "" {
+						lastDreamAt = ds.LastSuccessAt
+					}
+					continue
+				}
+				snippet := strings.TrimSpace(string(raw))
+				runes := []rune(snippet)
+				if len(runes) > 200 {
+					snippet = string(runes[:200]) + "…"
+				}
+				updatedAt := ""
+				if info != nil {
+					updatedAt = info.ModTime().UTC().Format("2006-01-02 15:04")
+				}
+				memories = append(memories, map[string]any{
+					"name":       name,
+					"snippet":    snippet,
+					"updated_at": updatedAt,
+				})
+			}
+		}
+		if rows, err := storedot.New().ListOwnership(dataRoot, dotID); err == nil {
+			for _, row := range rows {
+				if strings.TrimSpace(row.SubjectiveDreamDigest) == "" {
+					continue
+				}
+				digests = append(digests, map[string]any{
+					"session_id": row.SessionID,
+					"role":       row.Role,
+					"digest":     row.SubjectiveDreamDigest,
+				})
+			}
+		}
+	}
+	return map[string]any{
+		"dot_id":        dotID,
+		"memories":      memories,
+		"digests":       digests,
+		"last_dream_at": lastDreamAt,
+	}, nil
 }
 
 // DotBoard 是 Dot 的**任务运行看板**（v26）：读 master 会话快照的 View 投影

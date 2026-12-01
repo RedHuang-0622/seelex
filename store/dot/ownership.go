@@ -66,6 +66,8 @@ type Ownership struct {
 	LastTouchedAt         time.Time `json:"last_touched_at,omitempty"`
 	// Recorded 标记该行来自显式登记（Create/Invite/Join），不是空投影。
 	Recorded bool `json:"recorded,omitempty"`
+	// Removed 标记退场墓碑（退群/删会话时追加，折叠读时移出该会话所有权）。
+	Removed bool `json:"removed,omitempty"`
 }
 
 // ComputeOwnershipHash 是 OwnershipHash 的唯一实现（确权判据单一来源）。
@@ -189,6 +191,36 @@ func (s *Store) UpdateOwnershipDigest(dataRoot, dotID, sessionID, contentHash st
 	return appendOwnershipLocked(dataRoot, rec)
 }
 
+// RemoveOwnership 退场一条所有权行（退群/删会话时追加墓碑 + 原子重建折叠表；幂等）。
+func (s *Store) RemoveOwnership(dataRoot, dotID, sessionID string) error {
+	dotID = strings.TrimSpace(dotID)
+	sessionID = strings.TrimSpace(sessionID)
+	if dotID == "" || sessionID == "" {
+		return errors.New("store/dot: remove ownership 缺 dot_id/session_id")
+	}
+	path := OwnershipFoldPath(dataRoot, dotID)
+	mu := s.lock(path)
+	mu.Lock()
+	defer mu.Unlock()
+	fold, err := readOwnershipFold(dataRoot, dotID)
+	if err != nil {
+		return err
+	}
+	if _, ok := fold[sessionID]; !ok {
+		return nil
+	}
+	tombstone := Ownership{
+		DotID:         dotID,
+		SessionID:     sessionID,
+		Removed:       true,
+		LastTouchedAt: time.Now().UTC(),
+	}
+	if err := appendOwnershipLocked(dataRoot, tombstone); err != nil {
+		return err
+	}
+	return writeOwnershipFold(dataRoot, dotID)
+}
+
 // ListOwnership 读某 Dot 的全部所有权行（折叠读；摘要仅供跨会话查询工具消费）。
 func (s *Store) ListOwnership(dataRoot, dotID string) ([]Ownership, error) {
 	fold, err := readOwnershipFold(dataRoot, dotID)
@@ -264,6 +296,10 @@ func readOwnershipFold(dataRoot, dotID string) (map[string]Ownership, error) {
 				break
 			}
 			return nil, fmt.Errorf("store/dot: decode ownership row: %w", err)
+		}
+		if rec.Removed {
+			delete(fold, rec.SessionID)
+			continue
 		}
 		fold[rec.SessionID] = rec
 	}
