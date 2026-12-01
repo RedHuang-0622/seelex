@@ -65,7 +65,7 @@ test("右栏概览悬浮窗与三大子页分页完整接线（零 emoji）", as
   assert.ok(app.includes("syncDotPanels("), "app.js 必须同步 Dot 左栏运维/会话与右栏三页");
   assert.ok(app.includes("applyDotDock("), "app.js 必须按形态切换 #dot-dock / #right-host");
   assert.ok(app.includes("setRightMode("), "app.js 必须接线三态互斥 setRightMode(capsule|island|docked)");
-  assert.ok(app.includes("dotPanelCreateOpen ? renderDotCreateForm()"), "refreshDotPanel 必须在新建态渲染 renderDotCreateForm()");
+  assert.ok(app.includes("openDotCreateInStage(") && app.includes("renderDotCreateStage("), "新建 Dot 必须在中栏 #dot-ops-stage 渲染宽敞表单（不挤在左侧栏）");
 
   assert.match(css, /\.right-overview-popover\s*\{[^}]*z-index:\s*var\(--layer-menu\)/, "悬浮窗 z-index 走 --layer-menu token");
   assert.match(css, /html\[data-right-mode="docked"\]\s+\.right-overview-popover[\s\S]*?display:\s*none\s*!important/, "展开侧边栏态必须隐藏浮岛概览");

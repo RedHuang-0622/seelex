@@ -67,6 +67,10 @@
           <span class="left-nav-icon" data-icon="plugin" data-icon-size="16"></span>
           <span class="left-nav-copy">插件 Skill</span>
         </button>
+        <button class="left-nav-item" type="button" data-left-page="contacts" title="联系人（Dots 与子代理 Role）">
+          <span class="left-nav-icon" data-icon="user" data-icon-size="16"></span>
+          <span class="left-nav-copy">联系人</span>
+        </button>
         <!-- 图标用线框集的 team（人群=管家群；subagents 的形状与"子代理"混淆，
              也看不出是工作台）。ICONS 集内才有实体字形，material 键会落到兜底符号。 -->
         <button class="left-nav-item" type="button" data-left-page="dots" title="Agent 工作台">
@@ -102,41 +106,89 @@
         </section>
       </div>
 
-      <div id="left-page-dots" class="left-page hidden" role="tabpanel" data-left-page-panel="dots">
-        <!-- ① Dot 运维（能力 + 项目管理）：默认收起，点标题展开。数据来自 DotView
-             （plugin / custom_prompt / project_map / merged_routing_summary）与渠道绑定；
-             保存走 dot.edit update（干净编辑，不动渠道与 master）。 -->
-        <section id="dot-ops-section" class="left-page-section">
-          <div class="section-title">
-            <button id="dot-ops-toggle" class="dot-ops-toggle" type="button" aria-expanded="false" aria-controls="dot-ops">
-              <span class="collapse-chevron" aria-hidden="true"></span><span>Dot 运维</span>
+      <!-- 第 4 格：联系人（微信通讯录布局：顶部新建 Dot 大按钮 → 收起的群聊 → 收起的子代理 Role → 展开的 Dots 联系人） -->
+      <div id="left-page-contacts" class="left-page hidden" role="tabpanel" data-left-page-panel="contacts">
+        <div class="wechat-search-bar">
+          <div class="wechat-search-box">
+            <span class="wechat-search-icon" data-icon="search" data-icon-size="13"></span>
+            <input id="contacts-search" type="search" placeholder="搜索 Dot、群聊或 Role" aria-label="搜索联系人" autocomplete="off" />
+          </div>
+        </div>
+        <div class="contacts-manage-bar">
+          <button id="new-dot" class="contacts-manage-btn" type="button" title="在中栏打开新建 Dot 表单" aria-label="新建 Dot">
+            <span data-icon="plus" data-icon-size="14"></span>
+            <span>新建 Dot（通讯录管理）</span>
+          </button>
+        </div>
+        <div class="contacts-scroll">
+          <!-- 常驻群聊：默认收起（点击展开） -->
+          <section id="contacts-groups-section" class="contacts-accordion">
+            <button id="contacts-groups-toggle" class="contacts-accordion-head" type="button" aria-expanded="false" aria-controls="contacts-groups-list">
+              <span class="collapse-chevron" aria-hidden="true"></span>
+              <span class="contacts-accordion-label">群聊</span>
+              <span id="contacts-groups-count" class="badge">0</span>
             </button>
-            <span id="dot-ops-target" class="badge dot-ops-target">未选中</span>
-          </div>
-          <div id="dot-ops" class="dot-ops hidden"></div>
-        </section>
-        <!-- ② Dots 身份列表 -->
-        <section id="dot-section" class="left-page-section">
-          <div class="section-title"><span>Dots</span><span id="dot-count" class="badge">0</span><button id="new-dot" class="icon-button subtle" type="button" title="新建 Dot" aria-label="新建 Dot" data-icon="plus"></button></div>
-          <div id="dot-view" class="dot-view muted">读取中…</div>
-        </section>
-        <!-- ③ 会话（私聊 / 项目群聊 / 传唤）：该 Dot 的聊天窗口，点一行切到该会话。 -->
-        <section id="dot-windows-section" class="left-page-section">
-          <div class="section-title">
-            <span>会话</span>
-            <span id="dot-windows-count" class="badge">0</span>
-            <button id="dot-chat-new-direct" class="icon-button subtle" type="button" title="新建私聊">+ 私聊</button>
-            <button id="dot-chat-new-group" class="icon-button subtle" type="button" title="新建项目群聊">+ 群聊</button>
-          </div>
-          <div id="dot-chat-create-panel" class="dot-chat-create-panel hidden"></div>
-          <div id="dot-windows" class="dot-windows muted">（选中一个 Dot 后显示它的会话）</div>
-        </section>
+            <div id="contacts-groups-list" class="contacts-accordion-body hidden"></div>
+          </section>
+
+          <!-- 子代理 Role：默认收起（点击展开） -->
+          <section id="role-section" class="contacts-accordion">
+            <div class="contacts-accordion-head-wrap">
+              <button id="contacts-roles-toggle" class="contacts-accordion-head" type="button" aria-expanded="false" aria-controls="role-list">
+                <span class="collapse-chevron" aria-hidden="true"></span>
+                <span class="contacts-accordion-label">子代理 Role</span>
+                <span id="role-count" class="badge">0</span>
+              </button>
+              <button id="new-role" class="icon-button subtle" type="button" title="新建子代理 Role" aria-label="新建子代理 Role" data-icon="plus" data-icon-size="13"></button>
+            </div>
+            <div id="role-list" class="role-list-host contacts-accordion-body hidden"></div>
+          </section>
+
+          <!-- Dots 联系人：默认展开不收起 -->
+          <section id="dot-section" class="contacts-accordion is-open">
+            <button id="contacts-dots-toggle" class="contacts-accordion-head" type="button" aria-expanded="true" aria-controls="dot-view">
+              <span class="collapse-chevron" aria-hidden="true"></span>
+              <span class="contacts-accordion-label">联系人 · Dots</span>
+              <span id="dot-count" class="badge">0</span>
+            </button>
+            <div id="dot-view" class="dot-view contacts-accordion-body muted">读取中…</div>
+          </section>
+        </div>
       </div>
-      <div id="left-page-plugins" class="left-page hidden" role="tabpanel" data-left-page-panel="plugins">
-        <section id="role-section" class="left-page-section">
-          <div class="section-title"><span>子代理 Role</span><span id="role-count" class="badge">0</span><button id="new-role" class="icon-button subtle" type="button" title="新建子代理 Role" aria-label="新建子代理 Role" data-icon="plus"></button></div>
-          <div id="role-list" class="role-list-host"></div>
+
+      <!-- 第 5 格：Dots IM 会话窗口列表（微信聊天布局：搜索 + 「+」菜单 + 支持置顶/右键菜单的 1:1 私聊与 m:n 群聊列表） -->
+      <div id="left-page-dots" class="left-page hidden" role="tabpanel" data-left-page-panel="dots">
+        <div class="wechat-search-bar">
+          <div class="wechat-search-box">
+            <span class="wechat-search-icon" data-icon="search" data-icon-size="13"></span>
+            <input id="dot-chat-search" type="search" placeholder="搜索会话或 Dot" aria-label="搜索会话" autocomplete="off" />
+          </div>
+          <div class="wechat-plus-wrap">
+            <button id="dot-chat-plus-btn" class="wechat-plus-btn" type="button" title="发起群聊 / 添加 Dot" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false" data-icon="plus" data-icon-size="14"></button>
+            <div id="dot-chat-plus-menu" class="wechat-popover-menu hidden" role="menu" aria-label="新建操作">
+              <button class="wechat-menu-item" type="button" role="menuitem" data-dot-plus-action="group">
+                <span data-icon="team" data-icon-size="14"></span>
+                <span>发起群聊</span>
+              </button>
+              <button class="wechat-menu-item" type="button" role="menuitem" data-dot-plus-action="new-dot">
+                <span data-icon="user" data-icon-size="14"></span>
+                <span>添加 Dot</span>
+              </button>
+              <button class="wechat-menu-item" type="button" role="menuitem" data-dot-plus-action="new-role">
+                <span data-icon="subagents" data-icon-size="14"></span>
+                <span>新建子代理 Role</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <section id="dot-windows-section" class="left-page-section dot-pane">
+          <span id="dot-windows-count" class="hidden">0</span>
+          <div id="dot-windows" class="dot-windows muted">正在加载会话列表…</div>
         </section>
+        <div id="dot-chat-context-menu" class="wechat-context-menu hidden" role="menu" aria-label="会话操作"></div>
+      </div>
+
+      <div id="left-page-plugins" class="left-page hidden" role="tabpanel" data-left-page-panel="plugins">
         <section id="plugin-section" class="left-page-section">
           <div class="section-title"><span>插件</span><span id="plugin-count" class="badge">0</span></div>
           <p class="left-page-note">这一页只做查看与管理，不切换当前插件。</p>
@@ -158,13 +210,24 @@
             <div id="conversation" class="conversation" aria-live="polite"></div>
           </div>
           <div id="empty-state" class="empty-state">
-            <div class="orb" aria-hidden="true">&gt;_</div>
-            <h1>从一个工程目标开始</h1>
-            <p>Seelex 会在同一个应用核心中协调 Plugin、Skill、工具调用和审批。</p>
-            <div class="empty-hints">
-              <span class="kbd" aria-hidden="true">/</span> 命令与工具
-              <span class="kbd" aria-hidden="true">#</span> 切换 Plugin
-              <span class="kbd" aria-hidden="true">$</span> 召回 Skill
+            <div class="empty-state-agent">
+              <div class="orb" aria-hidden="true">&gt;_</div>
+              <h1>从一个工程目标开始</h1>
+              <p>Seelex 会在同一个应用核心中协调 Plugin、Skill、工具调用和审批。</p>
+              <div class="empty-hints">
+                <span class="kbd" aria-hidden="true">/</span> 命令与工具
+                <span class="kbd" aria-hidden="true">#</span> 切换 Plugin
+                <span class="kbd" aria-hidden="true">$</span> 召回 Skill
+              </div>
+            </div>
+            <div class="empty-state-dots">
+              <div class="orb dot-orb" aria-hidden="true"><span data-icon="team" data-icon-size="22"></span></div>
+              <h1>Dots 工作台</h1>
+              <p>每位 Dot 拥有专属 1:1 私聊与多对多项目群聊；在左侧选择会话开始沟通，或点击右上角「+」发起群聊、在联系人中管理 Dot 与子代理 Role。</p>
+              <div class="empty-hints">
+                <span class="kbd" aria-hidden="true">右键</span> 置顶 / 群管理
+                <span class="kbd" aria-hidden="true">+</span> 发起群聊 / 添加 Dot
+              </div>
             </div>
           </div>
         </div>
@@ -280,6 +343,10 @@
             <div id="skill-list" class="plugin-skill-list"></div>
           </section>
         </div>
+      </section>
+      <!-- Dot 运维资料卡（中栏宽敞网格视图）：左栏切到「联系人」时打开，与「会话」聊天区互斥。 -->
+      <section id="dot-ops-stage" class="dot-ops-stage hidden" role="region" aria-label="Dot 运维资料卡">
+        <div id="dot-ops" class="dot-ops"></div>
       </section>
       <!-- 消息队列宿主：贴输入框上沿的「一叠条」，由 chat-view.js / app.js 渲染
            （renderMessageQueue）。绝对定位在输入框正上方——队列是"还没发出去的

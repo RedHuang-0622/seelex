@@ -3618,7 +3618,12 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .workspace.is-plugin-manager > #conversation-tabs,
 .workspace.is-plugin-manager > #main-host,
 .workspace.is-plugin-manager > #message-queue,
-.workspace.is-plugin-manager > #composer {
+.workspace.is-plugin-manager > #composer,
+.workspace.is-dot-ops > #trace-rail,
+.workspace.is-dot-ops > #conversation-tabs,
+.workspace.is-dot-ops > #main-host,
+.workspace.is-dot-ops > #message-queue,
+.workspace.is-dot-ops > #composer {
   display: none !important;
 }
 .scheduled-editor {
@@ -8210,6 +8215,7 @@ html[data-has-wallpaper="true"] .right-panel {
 /* 二级页面与弹窗浮层硬护栏：无论 glass 还是动态壁纸，二级面一律 100% 实心不透底 */
 .plugin-management,
 .scheduled-editor,
+.dot-ops-stage,
 .modal-card,
 .right-overview-popover,
 .composer-file-picker,
@@ -9105,75 +9111,758 @@ html[data-right-mode="island"] .message-queue-host {
   padding: 0;
 }
 
-/* ── v30 Agent 工作台：左栏三段（运维 / Dots / 会话）+ 右栏 dot 三页 ──────────
-   与 workeragent 的左右栏结构性隔离：#dot-dock 是独立容器，不复用工作台页。 */
+/* ── v30 Agent 工作台：NHK 排列之歌秩序排版 × 微信「会话 / 联系人」双模 ──────
+   核心原则：
+   1. 对齐与轴线：头像列 / 文本列 / 动作列严格锁在固定栅格轴上，绝不允许按钮文字竖排折行；
+   2. 归类与隔离：左栏双模分段（会话列表 ↔ 联系人名录）各占 100% 高度，绝不三段互挤；
+   3. 空间与留白：Dot 运维资料卡迁至中栏宽敞双栏网格（#dot-ops-stage），与对话区互斥。 */
 
-/* 运维面板：折叠标题按钮自己抹掉组件库按钮皮（行内按钮宪法）。 */
-.dot-ops-toggle {
+/* 通用单行不折行按钮：显式覆盖 Pico CSS 100% 宽度与 .icon-button 28px 正方形。 */
+.dot-btn,
+.dot-pill-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0;
-  border: 0;
+  justify-content: center;
+  gap: 5px;
+  width: auto !important;
+  margin: 0;
+  white-space: nowrap;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
   background: transparent;
-  color: inherit;
-  font: inherit;
-  font-weight: 600;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-weight: 500;
+  line-height: 1;
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.dot-ops-toggle .collapse-chevron { transition: transform var(--dur-fast) var(--ease-out); }
-.dot-ops-toggle[aria-expanded="true"] .collapse-chevron { transform: rotate(90deg); }
-.dot-ops-target { font-size: 11px; }
-.dot-ops { padding: 8px 0 4px; }
-.dot-ops-capability { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
-.dot-ops-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
-.dot-ops-row > span:first-child { opacity: 0.7; min-width: 4em; }
-.dot-ops-value { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dot-ops-subhead { margin: 10px 0 4px; font-size: 11.5px; opacity: 0.7; }
-.dot-route-rows { display: flex; flex-direction: column; gap: 4px; }
-.dot-route-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; align-items: center; }
-.dot-route-row input {
-  min-width: 0;
-  padding: 4px 6px;
-  border: 1px solid var(--border);
+.dot-btn {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+.dot-pill-btn {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
   border-radius: var(--r-sm);
-  background: var(--surface-2);
-  color: inherit;
-  font-size: 12px;
 }
-.dot-ops-channel { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-.dot-ops-channel input {
-  min-width: 0;
-  padding: 4px 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  background: var(--surface-2);
-  color: inherit;
-  font-size: 12px;
+.dot-pill-btn.is-xs {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
 }
-.dot-ops-hint { margin-top: 6px; font-size: 11px; }
+.dot-btn:hover,
+.dot-pill-btn:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text-strong);
+}
+.dot-btn.is-primary,
+.dot-pill-btn.is-accent {
+  background: var(--hl-fill);
+  border-color: transparent;
+  color: var(--hl-ink);
+}
+.dot-btn.is-primary:hover,
+.dot-pill-btn.is-accent:hover {
+  filter: brightness(1.06);
+}
+.dot-btn.is-danger:hover {
+  border-color: var(--border-failed);
+  color: var(--status-failed);
+  background: color-mix(in srgb, var(--status-failed) 10%, transparent);
+}
+.dot-pill-btn.is-disabled,
+.dot-pill-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  pointer-events: none;
+}
 
-/* 会话列表：私聊 / 项目群聊 / 传唤 三组。 */
-.dot-window-group { margin-bottom: 8px; }
-.dot-window-group-title { font-size: 11.5px; opacity: 0.7; margin-bottom: 2px; }
-.dot-window-row {
+/* 左栏顶部双模切换条（微信「聊天 / 联系人」同款分段节拍）。 */
+.dot-subnav {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  flex: none;
+  padding: 3px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.dot-subnav-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.dot-subnav-tab:hover {
+  color: var(--text);
+}
+.dot-subnav-tab.is-active {
+  background: var(--surface);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-sm);
+}
+.dot-subnav-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.dot-subnav-tab .badge {
+  font-size: 10.5px;
+  padding: 0 5px;
+  min-width: 18px;
+  text-align: center;
+}
+
+/* 左栏双面板容器：各自占满 100% 剩余高度，单一滚动条。 */
+#left-page-dots > .dot-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-right: 0;
+  margin-top: 0;
+}
+#left-page-dots > .dot-pane.hidden {
+  display: none;
+}
+
+/* 顶部工具条（单行 8px 节拍对齐）。 */
+.dot-toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 5px 8px;
-  border: 0;
+  justify-content: space-between;
+  gap: 6px;
+  flex: none;
+  padding: 2px 2px 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.dot-toolbar-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--faint);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.dot-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.dot-scope-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  margin: 0;
+  padding: 0 22px 0 8px;
+  border: 1px solid var(--border);
   border-radius: var(--r-sm);
+  background-color: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 24px;
+}
+
+/* 联系人列表（#dot-view）与头像在线状态点。 */
+#dot-section > .dot-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 2px 12px;
+}
+.dot-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px;
+  border-radius: var(--r-md);
+  border-left: 2px solid transparent;
+}
+.dot-row.is-selected {
+  background: var(--surface-3);
+  border-left-color: var(--accent);
+}
+.dot-row-avatar {
+  position: relative;
+  width: 30px;
+  height: 30px;
+}
+.dot-avatar-status {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--surface);
+  background: var(--faint);
+}
+.dot-avatar-status.is-online { background: var(--status-done); }
+.dot-avatar-status.is-error { background: var(--status-failed); }
+.dot-row-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dot-row-title {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+.dot-row-title .badge {
+  flex: none;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.dot-row-actions {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 4px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.dot-row:hover .dot-row-actions,
+.dot-row:focus-within .dot-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 会话列表（#dot-windows）：微信聊天窗口列表，三列对齐网格。 */
+#dot-windows {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 2px 12px;
+}
+.dot-windows-empty {
+  padding: 16px 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.dot-window-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dot-window-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dot-window-group-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--faint);
+  letter-spacing: 0.03em;
+}
+.dot-window-item {
+  border-radius: var(--r-md);
+  border-left: 2px solid transparent;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.dot-window-item:hover {
+  background: var(--surface-2);
+}
+.dot-window-item.is-active {
+  background: var(--surface-3);
+  border-left-color: var(--accent);
+}
+.dot-window-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 8px 8px;
+  border: 0;
+  border-radius: var(--r-md);
   background: transparent;
   color: inherit;
-  font-size: 12.5px;
   text-align: left;
   cursor: pointer;
 }
-.dot-window-row:hover { background: var(--surface-2); }
-.dot-window-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot-window-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.dot-group-avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 14px);
+  grid-template-rows: repeat(2, 14px);
+  gap: 2px;
+  width: 32px;
+  height: 32px;
+  padding: 1px;
+  border-radius: var(--r-md);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.dot-window-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.dot-window-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.dot-window-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dot-window-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.dot-window-sub {
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dot-window-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 7px 52px;
+}
 
-/* 右栏 dot 三页：自己滚动，页签用既有 right-tab 外形。 */
+/* 新建私聊 / 群聊内联表单（结构化对齐，覆盖 Pico 边距）。 */
+.dot-chat-create-panel {
+  flex: none;
+  margin-bottom: 8px;
+}
+.dot-chat-create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.dot-chat-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dot-chat-form-title {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.dot-chat-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.dot-chat-form-field input[type="text"],
+.dot-chat-form-field select {
+  margin: 0;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+}
+.dot-chat-member-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dot-chat-member-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  font-size: 11.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+.dot-chat-member-check input {
+  margin: 0;
+  width: 13px;
+  height: 13px;
+}
+.dot-chat-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+/* ── 中栏「Dot 运维资料卡」（NHK 排列之歌瑞士网格双栏布局） ─────────────── */
+.dot-ops-stage {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface);
+}
+.dot-ops-stage.hidden {
+  display: none;
+}
+.dot-ops {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+.dot-ops-empty {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px;
+  text-align: center;
+}
+.dot-ops-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.dot-ops-empty h3 {
+  margin: 4px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.dot-ops-empty p {
+  margin: 0;
+  max-width: 40ch;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.dot-ops-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.dot-ops-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.dot-ops-hero-id {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.dot-ops-hero-avatar {
+  display: inline-flex;
+  flex: none;
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.dot-ops-hero-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.dot-ops-hero-meta h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--text-bright, var(--text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dot-ops-hero-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dot-ops-hero-badges .chip.is-on {
+  color: var(--status-done);
+  border-color: var(--border-done);
+}
+.dot-ops-hero-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.dot-ops-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.12fr) minmax(280px, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.dot-ops-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 24px;
+  min-width: 0;
+}
+.dot-ops-col + .dot-ops-col {
+  border-left: 1px solid var(--border-hairline);
+}
+.dot-ops-col-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.dot-ops-col-head > div {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dot-ops-col-head strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.dot-ops-col-head small {
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.dot-ops-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 20px;
+  flex: none;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--faint);
+}
+.dot-ops-kv-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.dot-ops-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+.dot-ops-kv strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dot-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dot-ops-stage .dot-settings-field {
+  margin: 0;
+  gap: 6px;
+}
+.dot-ops-stage .dot-settings-field textarea {
+  margin: 0;
+  line-height: 1.55;
+  resize: vertical;
+}
+.dot-ops-divider {
+  height: 1px;
+  background: var(--border-hairline);
+  margin: 4px 0;
+}
+
+/* 派工路由表：表头与数据行共享同一三列网格。 */
+.dot-route-table-head,
+.dot-route-row {
+  display: grid;
+  grid-template-columns: minmax(100px, 0.85fr) minmax(130px, 1.25fr) 28px;
+  gap: 8px;
+  align-items: center;
+}
+.dot-route-table-head {
+  padding: 0 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--faint);
+}
+.dot-route-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dot-route-row input {
+  min-width: 0;
+  height: 30px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+}
+.dot-route-empty {
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-md);
+  font-size: 12px;
+}
+
+/* 外部渠道绑定网格。 */
+.dot-ops-channel {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.dot-inline-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.dot-inline-field-wide {
+  grid-column: 1 / -1;
+}
+.dot-ops-channel input {
+  min-width: 0;
+  height: 30px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+}
+.dot-channel-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.dot-ops-hint {
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.dot-ops-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+  padding: 12px 24px;
+  border-top: 1px solid var(--border-hairline);
+  background: var(--surface);
+  font-size: 12px;
+}
+
+@media (max-width: 960px) {
+  .dot-ops-grid {
+    grid-template-columns: 1fr;
+  }
+  .dot-ops-col + .dot-ops-col {
+    border-left: 0;
+    border-top: 1px solid var(--border-hairline);
+  }
+  .dot-ops-hero {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* 右栏 dot 四页：自己滚动，页签用既有 right-tab 外形。 */
 .dot-dock { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .dot-dock.hidden { display: none; }
 .dot-dock-panel { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 10px 12px; }
@@ -9200,3 +9889,349 @@ html[data-right-mode="island"] .message-queue-host {
 .dot-worker-row .dot-worker-project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.75; }
 .dot-worker-row .dot-worker-state { font-size: 11.5px; opacity: 0.85; }
 .dot-worker-row .dot-worker-state.is-blocked_permission { color: var(--accent); opacity: 1; }
+
+/* ── Dots vs WorkerAgent 初始化空态严格区分 ────────────────────────────── */
+.empty-state-agent,
+.empty-state-dots {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+.empty-state-dots { display: none; }
+html[data-workspace-mode="dots"] .empty-state-agent { display: none; }
+html[data-workspace-mode="dots"] .empty-state-dots { display: flex; }
+.dot-orb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ── 微信风格左栏：搜索 + 「+」菜单 + 置顶会话 + 右键上下文菜单 ─────────── */
+#left-page-dots,
+#left-page-contacts {
+  position: relative;
+}
+.wechat-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 2px 2px 10px;
+}
+.wechat-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.wechat-search-icon {
+  position: absolute;
+  left: 9px;
+  display: inline-flex;
+  color: var(--faint);
+  pointer-events: none;
+}
+.wechat-search-box input[type="search"] {
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0 8px 0 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 26px;
+}
+.wechat-search-box input[type="search"]:focus {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+.wechat-plus-wrap {
+  position: relative;
+  flex: none;
+}
+.wechat-plus-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px !important;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.wechat-plus-btn:hover {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+}
+.wechat-popover-menu,
+.wechat-context-menu {
+  position: absolute;
+  z-index: var(--layer-menu);
+  min-width: 156px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.wechat-popover-menu {
+  top: calc(100% + 6px);
+  right: 0;
+}
+.wechat-popover-menu.hidden,
+.wechat-context-menu.hidden {
+  display: none;
+}
+.wechat-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.wechat-menu-item:hover {
+  background: var(--surface-2);
+}
+.wechat-menu-item.is-danger {
+  color: var(--status-failed);
+}
+.wechat-menu-item.is-disabled,
+.wechat-menu-item:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+.wechat-menu-sep {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--border-hairline);
+}
+
+/* 置顶会话区与标记 */
+.dot-window-group.is-pinned-group {
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.dot-window-item.is-pinned {
+  background: color-mix(in srgb, var(--surface-2) 65%, transparent);
+}
+.dot-window-item.is-pinned.is-active {
+  background: var(--surface-3);
+}
+.dot-pin-mark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--faint);
+  flex: none;
+}
+.dot-window-actions {
+  display: none;
+}
+.dot-window-item:hover .dot-window-actions,
+.dot-window-item:focus-within .dot-window-actions {
+  display: flex;
+}
+
+/* ── 通讯录左栏（微信联系人：顶部大按钮 + 可折叠群聊/Role + 默认展开 Dots） ── */
+.contacts-manage-bar {
+  flex: none;
+  padding: 0 2px 10px;
+  border-bottom: 1px solid var(--border-hairline);
+  margin-bottom: 6px;
+}
+.contacts-manage-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.contacts-manage-btn:hover {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+}
+.contacts-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 2px;
+}
+.contacts-accordion {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border-hairline);
+  padding: 4px 0;
+}
+.contacts-accordion:last-child {
+  border-bottom: 0;
+}
+.contacts-accordion-head-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.contacts-accordion-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.contacts-accordion-head:hover {
+  background: var(--surface-2);
+}
+.contacts-accordion-head .collapse-chevron {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.contacts-accordion-head[aria-expanded="true"] .collapse-chevron {
+  transform: rotate(90deg);
+}
+.contacts-accordion-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contacts-accordion-body {
+  padding: 4px 0 4px 2px;
+}
+.contacts-accordion-body.hidden {
+  display: none;
+}
+.contacts-empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.contacts-group-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.contacts-group-row:hover {
+  background: var(--surface-2);
+}
+.contacts-group-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.contacts-group-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contacts-group-sub {
+  font-size: 11px;
+}
+
+/* ── 中栏新建 Dot / 发起群聊宽敞表单体 ──────────────────────────────────── */
+.dot-stage-form-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px 24px;
+}
+.dot-stage-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+@media (max-width: 780px) {
+  .dot-stage-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.dot-stage-form-card input[type="text"] {
+  height: 34px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+}
+.dot-ops-stage .dot-chat-create-form {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  gap: 0;
+}
+.dot-ops-stage .dot-chat-form-field input[type="text"],
+.dot-ops-stage .dot-chat-form-field select {
+  height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+  background: var(--surface-2);
+}

@@ -43,7 +43,7 @@ test("左栏运维：能力面（身份包/提示词/优化入口/启停）与�
   assert.ok(html.includes("data-dot-ops-bind"), "渠道绑定保存键");
   assert.ok(html.includes('data-dot-action="stop"'), "已绑定时给停止动作");
   // 未选 Dot / 未绑定 的两条边界。
-  assert.ok(renderDotOpsPanel(null).includes("先在上面选中一个 Dot"));
+  assert.ok(renderDotOpsPanel(null).includes("选中一个 Dot"));
   const unbound = renderDotOpsPanel({ id: "d2", name: "scout", status: "unbound" });
   assert.ok(unbound.includes('data-dot-action="start"'), "未绑定时给启动动作");
   assert.ok(unbound.includes("（未绑定身份包）"));
@@ -140,6 +140,10 @@ test("接线：形态切换、三页签、运维保存与窗口切换都在 app.
   // 会话行点击走同一套会话切换骨架。
   assert.ok(app.includes('closest?.("[data-dot-window]")'), "会话行点击");
   assert.ok(app.includes("resumeSessionFromList(sessionID, { keepLeftPage: true })"), "复用会话切换");
-  // 左栏三段结构存在。
-  assert.ok(html.includes('id="dot-ops"') && html.includes('id="dot-view"') && html.includes('id="dot-windows"'));
+  // 左栏 5 格导航（含联系人通讯录 + Dots IM 会话）、中栏运维资料卡、微信式菜单与独立空态存在。
+  assert.ok(html.includes('data-left-page="contacts"') && html.includes('id="left-page-contacts"'), "联系人导航与面板存在");
+  assert.ok(html.includes('id="contacts-groups-toggle"') && html.includes('id="contacts-dots-toggle"'), "通讯录折叠群聊与展开联系人存在");
+  assert.ok(html.includes('id="dot-chat-plus-menu"') && html.includes('id="dot-chat-context-menu"'), "微信式 + 菜单与右键菜单存在");
+  assert.ok(html.includes("empty-state-agent") && html.includes("empty-state-dots"), "workeragent 与 dots 空态独立区分");
+  assert.ok(html.includes('id="dot-ops-stage"') && html.includes('id="dot-ops"') && html.includes('id="dot-view"') && html.includes('id="dot-windows"'));
 });
