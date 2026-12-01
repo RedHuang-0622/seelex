@@ -48,6 +48,11 @@ type DotRegistry interface {
 	ByChannel(ctx context.Context, platform, chatID string) (dto.DotView, bool, error)
 }
 
+// DotPluginCatalog 是 DotRegistry 的可选扩展口：下发已安装身份包名称目录给 dot.list。
+type DotPluginCatalog interface {
+	InstalledPlugins() []string
+}
+
 // DotJurisdictionRefusal 允许 application/hub/server 从端口返回的错误里取出结构性拒绝码，
 // 而不反向依赖 store/dot。
 type DotJurisdictionRefusal interface {

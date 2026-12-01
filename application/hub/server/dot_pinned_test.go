@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -232,4 +234,36 @@ func TestDotStartRepairsMissingIndexForAlreadyBoundDot(t *testing.T) {
 		"op": contracthub.DotOpStart,
 		"id": dotID,
 	}), contracthub.ErrCodeSessionBusy)
+}
+
+type stubFailingLauncher struct {
+	err error
+}
+
+func (f stubFailingLauncher) Launch(context.Context, apphub.LaunchRequest) error {
+	return f.err
+}
+
+// TestWakeLaunchErrorDoesNotReportNoLauncher —— 复现真实误报缺陷：
+// 当 HostLauncher 已装配但 Launch 返回业务错误（例如身份包未定义）时，不得包装进
+// ErrNoLauncher 对外谎称「未装配宿主启动器（HostLauncher 为空）」。
+func TestWakeLaunchErrorDoesNotReportNoLauncher(t *testing.T) {
+	const sessionID = "s-dot-broken"
+	h := newHarnessWithOptions(t, Options{
+		Index:    apphub.NewMemoryIndex(),
+		Leases:   apphub.NewMemoryLeases(),
+		Launcher: stubFailingLauncher{err: errors.New(`boot: master spec 生成失败: 身份包 "solf_engineering" 未定义`)},
+	})
+	mustPut(t, h.index, contracthub.SessionEntry{SessionID: sessionID, State: contracthub.SessionStateDormant})
+	c := h.dialAndHello()
+	resp := c.request(contracthub.MethodSessionResume, map[string]any{"session_id": sessionID})
+	if resp.Error == nil {
+		t.Fatal("Launch 失败时 session.resume 必须返回错误")
+	}
+	if strings.Contains(resp.Error.Message, "未装配宿主启动器") || strings.Contains(resp.Error.Message, "HostLauncher 为空") {
+		t.Fatalf("Launch 已执行却误报 HostLauncher 为空：%s", resp.Error.Message)
+	}
+	if !strings.Contains(resp.Error.Message, "solf_engineering") {
+		t.Fatalf("错误信息丢失真实原因：%s", resp.Error.Message)
+	}
 }

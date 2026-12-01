@@ -10,7 +10,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
-	storedot "github.com/RedHuang-0622/seelex/store/dot"
+	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
 // bridge_dots.go —— Dot 管理面板的 Wails 桥（v26）。
@@ -24,7 +24,11 @@ import (
 // Call 只序列化 ≤2 个返回值，三返回值在 JS 侧解析成 null（见
 // bridge_wails_arity_test.go 的反射钉子）。
 func (bridge *Bridge) DotList() (contracthub.DotListResult, error) {
-	dots, pinnedLimit, err := bridge.deps.Dots.ListDots(bridge.requestContext())
+	ctx := bridge.requestContext()
+	if cat, ok := bridge.deps.Dots.(port.DotCatalog); ok {
+		return cat.ListDotCatalog(ctx)
+	}
+	dots, pinnedLimit, err := bridge.deps.Dots.ListDots(ctx)
 	if err != nil {
 		return contracthub.DotListResult{}, err
 	}
@@ -213,16 +217,24 @@ func (bridge *Bridge) DotMemorySummary(dotID string) (map[string]any, error) {
 				})
 			}
 		}
-		if rows, err := storedot.New().ListOwnership(dataRoot, dotID); err == nil {
-			for _, row := range rows {
-				if strings.TrimSpace(row.SubjectiveDreamDigest) == "" {
-					continue
+		if raw, err := os.ReadFile(filepath.Join(dataRoot, "dots", dotID, "session_ownership.json")); err == nil {
+			var rows []struct {
+				SessionID             string `json:"session_id"`
+				Role                  string `json:"role"`
+				SubjectiveDreamDigest string `json:"subjective_dream_digest"`
+				Removed               bool   `json:"removed"`
+			}
+			if json.Unmarshal(raw, &rows) == nil {
+				for _, row := range rows {
+					if row.Removed || strings.TrimSpace(row.SubjectiveDreamDigest) == "" {
+						continue
+					}
+					digests = append(digests, map[string]any{
+						"session_id": row.SessionID,
+						"role":       row.Role,
+						"digest":     row.SubjectiveDreamDigest,
+					})
 				}
-				digests = append(digests, map[string]any{
-					"session_id": row.SessionID,
-					"role":       row.Role,
-					"digest":     row.SubjectiveDreamDigest,
-				})
 			}
 		}
 	}

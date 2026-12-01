@@ -221,3 +221,45 @@ func TestWriteMasterSpecFailsLoudlyOnMissingPlugin(t *testing.T) {
 		t.Fatal("身份包缺失时 Launch 必须显式失败（不静默起一个没有人格的 master）")
 	}
 }
+
+func TestHubDotRegistryRejectsUndefinedPluginOnCreateAndUpdate(t *testing.T) {
+	root := t.TempDir()
+	pluginsDir := filepath.Join(root, "plugins")
+	pkg := filepath.Join(pluginsDir, "software-engineering")
+	if err := os.MkdirAll(pkg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkg, "plugin.md"),
+		[]byte("---\nname: software-engineering\n---\n\n# Software Engineering\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	registry := newHubDotRegistryWithPlugins(root, 0, pluginsDir)
+	ctx := context.Background()
+
+	// 1. Create 传拼错的身份包名必须当场拒绝，不得落盘。
+	if _, err := registry.Create(ctx, dto.DotSpec{Name: "test", Plugin: "solf_engineering"}, ""); err == nil {
+		t.Fatal("Create 应拒绝未定义的身份包 solf_engineering")
+	}
+	if list, _ := registry.List(ctx); len(list) != 0 {
+		t.Fatalf("Create 被拒后不得残留记录，实得 %d 条", len(list))
+	}
+
+	// 2. Create 传空身份包（默认）或已装身份包必须放行。
+	created, err := registry.Create(ctx, dto.DotSpec{Name: "test", Plugin: ""}, "")
+	if err != nil {
+		t.Fatalf("Create(空身份包) 应放行: %v", err)
+	}
+
+	// 3. Update 改成未定义身份包必须拒绝；改成已装 software-engineering 必须放行。
+	if _, err := registry.Update(ctx, created.ID, dto.DotSpec{Name: "test", Plugin: "solf_engineering"}); err == nil {
+		t.Fatal("Update 应拒绝未定义的身份包 solf_engineering")
+	}
+	updated, err := registry.Update(ctx, created.ID, dto.DotSpec{Name: "test", Plugin: "software-engineering"})
+	if err != nil {
+		t.Fatalf("Update(software-engineering) 应放行: %v", err)
+	}
+	if updated.Plugin != "software-engineering" {
+		t.Fatalf("Plugin=%q want software-engineering", updated.Plugin)
+	}
+}

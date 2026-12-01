@@ -50,6 +50,9 @@ type DotListResult struct {
 	// PinnedLimit 是本板的 master 上限读数（N4：超限拒绝创建并告知；只作展示，
 	// 判据在板侧 dot.edit create）。
 	PinnedLimit int `json:"pinned_limit"`
+	// InstalledPlugins 是本板可见的已安装身份包名称列表，供前端在尚无活跃会话快照时
+	// 直接填充新建 Dot / 运维资料卡的身份包下拉框，避免手打拼写错误。
+	InstalledPlugins []string `json:"installed_plugins,omitempty"`
 }
 
 // DotEditParams 是 dot.edit 的参数。

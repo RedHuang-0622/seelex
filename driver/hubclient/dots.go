@@ -17,18 +17,27 @@ var (
 	_ port.DotPointers = (*Client)(nil)
 )
 
-// ListDots 实现 port.Dots：返回全部 Dot 投影与板侧 bound 上限读数。
-func (c *Client) ListDots(ctx context.Context) ([]dto.DotView, int, error) {
+// ListDotCatalog 透传完整 dot.list 回执（含 InstalledPlugins）。
+func (c *Client) ListDotCatalog(ctx context.Context) (contracthub.DotListResult, error) {
 	reply, err := c.call(ctx, contracthub.MethodDotList, contracthub.DotListParams{})
 	if err != nil {
-		return nil, 0, err
+		return contracthub.DotListResult{}, err
 	}
 	var listed contracthub.DotListResult
 	if err := reply.DecodeResult(&listed); err != nil {
-		return nil, 0, fmt.Errorf("dot.list 回执无法解析: %w", err)
+		return contracthub.DotListResult{}, fmt.Errorf("dot.list 回执无法解析: %w", err)
 	}
 	if listed.Dots == nil {
 		listed.Dots = []dto.DotView{}
+	}
+	return listed, nil
+}
+
+// ListDots 实现 port.Dots：返回全部 Dot 投影与板侧 bound 上限读数。
+func (c *Client) ListDots(ctx context.Context) ([]dto.DotView, int, error) {
+	listed, err := c.ListDotCatalog(ctx)
+	if err != nil {
+		return nil, 0, err
 	}
 	return listed.Dots, listed.PinnedLimit, nil
 }

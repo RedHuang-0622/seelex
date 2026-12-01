@@ -67,7 +67,11 @@ func handleDotList(ctx context.Context, s *Server, _ *connState, frame contracth
 	if views == nil {
 		views = []dto.DotView{}
 	}
-	return &contracthub.DotListResult{Dots: views, PinnedLimit: dots.Limit()}, nil
+	var installed []string
+	if cat, ok := dots.(apphub.DotPluginCatalog); ok {
+		installed = cat.InstalledPlugins()
+	}
+	return &contracthub.DotListResult{Dots: views, PinnedLimit: dots.Limit(), InstalledPlugins: installed}, nil
 }
 
 // handleDotEdit 是 dot.edit（v26，显式写面：create/delete/bind/unbind/start/stop）。

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
 // Dots 是 Dot 注册表的驱动读面（owner：板子的 `<数据根>/dot` 注册表，v26）。
@@ -18,6 +19,11 @@ import (
 type Dots interface {
 	// ListDots 返回全部 Dot 投影与本板的 bound 上限读数（空表不是错误）。
 	ListDots(ctx context.Context) ([]dto.DotView, int, error)
+}
+
+// DotCatalog 是 Dots 的可选完整目录读口（透传 dot.list 的 InstalledPlugins 等附加目录读数）。
+type DotCatalog interface {
+	ListDotCatalog(ctx context.Context) (contracthub.DotListResult, error)
 }
 
 // DotPointers 是 Dot 任务会话指针与管辖权的驱动面（v29；dot.session.* / dot.share / dot.revoke）。

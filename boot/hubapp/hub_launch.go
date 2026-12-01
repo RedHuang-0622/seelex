@@ -331,27 +331,40 @@ func (l *SessiondLauncher) writeMasterSpec(ctx context.Context, sessionID, works
 	return l.writeMasterSpecForDot(view, sessionID, workspaceID)
 }
 
+// lookupInstalledPlugin 是身份包解析的**唯一事实入口**（AGENTS.md §8）：
+// SessiondLauncher 生成 master spec 与 hubDotRegistry 写前校验共用同一份实现。
+func lookupInstalledPlugin(pluginsDir, name string) (plugin.Plugin, []string, bool, error) {
+	loader := plugin.NewLoader(startup.PluginRoots(pluginsDir)...)
+	loaded, err := loader.LoadAll()
+	if err != nil {
+		return plugin.Plugin{}, nil, false, err
+	}
+	names := pluginNamesFrom(loaded)
+	target := strings.TrimSpace(name)
+	if target == "" {
+		return plugin.Plugin{}, names, false, nil
+	}
+	for _, item := range loaded {
+		if item.Name == target {
+			return item, names, true, nil
+		}
+	}
+	return plugin.Plugin{}, names, false, nil
+}
+
 func (l *SessiondLauncher) writeMasterSpecForDot(view dto.DotView, sessionID, workspaceID string) (string, error) {
 	prompt := ""
 	plugins := []string{}
 	if name := strings.TrimSpace(view.Plugin); name != "" {
-		loader := plugin.NewLoader(startup.PluginRoots(l.opts.PluginsDir)...)
-		loaded, loadErr := loader.LoadAll()
+		item, names, found, loadErr := lookupInstalledPlugin(l.opts.PluginsDir, name)
 		if loadErr != nil {
 			return "", fmt.Errorf("读身份包（plugin=%s）: %w", name, loadErr)
 		}
-		found := false
-		for _, item := range loaded {
-			if item.Name == name {
-				prompt = item.Prompt
-				plugins = []string{name}
-				found = true
-				break
-			}
-		}
 		if !found {
-			return "", fmt.Errorf("身份包 %q 未定义（已装 %v）", name, pluginNamesFrom(loaded))
+			return "", fmt.Errorf("身份包 %q 未定义（已装 %v）", name, names)
 		}
+		prompt = item.Prompt
+		plugins = []string{name}
 	}
 	spec := hostspec.Spec{
 		TeamMember: dto.TeamMember{

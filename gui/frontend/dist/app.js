@@ -279,6 +279,7 @@ const dotHiddenChatIDs = loadStoredIDSet(DOT_HIDDEN_CHATS_KEY);
 let dotChatSearchQuery = "";
 let contactsSearchQuery = "";
 let dotUnifiedSessions = [];
+let dotInstalledPlugins = [];
 
 function closeDotOpsStage() {
   document.querySelector(".workspace")?.classList.remove("is-dot-ops");
@@ -8523,6 +8524,9 @@ async function refreshDotPanel({ ensureActiveSession = false } = {}) {
     const result = await invoke("DotList");
     list = Array.isArray(result?.dots) ? result.dots : [];
     pinnedLimit = result?.pinned_limit ?? "—";
+    if (Array.isArray(result?.installed_plugins) && result.installed_plugins.length) {
+      dotInstalledPlugins = result.installed_plugins.map(p => String(p || "")).filter(Boolean);
+    }
     dotPanelDots = list;
     const selectedDot = list.find(d => d.id === dotPanelSelectedID) || list[0] || null;
     if (selectedDot && dotPanelSelectedID !== selectedDot.id) {
@@ -8543,6 +8547,10 @@ async function refreshDotPanel({ ensureActiveSession = false } = {}) {
   void syncDotTaskStrip(true);
   await syncDotPanels(selectedDot);
   if (ensureActiveSession && selectedDot && document.documentElement.dataset.leftPage === "dots") {
+    if (isDotPluginMissing(selectedDot)) {
+      redirectToFixMissingPlugin(selectedDot);
+      return;
+    }
     let curID = "";
     try { curID = client?.current?.()?.session?.id || ""; } catch {}
     const targetSessionID = String(selectedDot?.master_session_ref?.session_id || selectedDot?.conversation_ref?.session_id || "");
@@ -8557,13 +8565,35 @@ async function refreshDotPanel({ ensureActiveSession = false } = {}) {
 //   中栏 → Dot 运维资料卡（非新建表单态时）+ IM 群头栏；
 //   右栏 → #dot-dock 四页（群聊 Todo / Dot Todo / Worker 指针 / 专属记忆与 Dream）。
 function installedDotPluginNames() {
+  const names = new Set(Array.isArray(dotInstalledPlugins) ? dotInstalledPlugins : []);
   try {
     const list = client?.current?.()?.plugins;
-    if (!Array.isArray(list)) return [];
-    return list.map(p => String(p?.name || "")).filter(Boolean).sort();
-  } catch {
-    return [];
-  }
+    if (Array.isArray(list)) {
+      for (const p of list) {
+        const name = String(p?.name || "");
+        if (name) names.add(name);
+      }
+    }
+  } catch {}
+  return Array.from(names).sort();
+}
+
+function isDotPluginMissing(dot) {
+  const plugin = String(dot?.plugin || "").trim();
+  if (!plugin) return false;
+  const installed = installedDotPluginNames();
+  return installed.length > 0 && !installed.includes(plugin);
+}
+
+function redirectToFixMissingPlugin(dot) {
+  if (!dot?.id) return;
+  dotPanelSelectedID = String(dot.id);
+  storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);
+  showLeftPage("contacts");
+  openDotOpsStage();
+  void syncDotPanels(dot);
+  document.getElementById("dot-ops-plugin-select")?.focus?.();
+  showToast({ message: `Dot「${dot.name || dot.id}」绑定的身份包「${dot.plugin}」未安装，请在下方重选后点「保存运维设定」` });
 }
 
 async function syncDotPanels(dot) {
@@ -8704,6 +8734,10 @@ function setDotDockPage(page) {
 // 随后通过 resumeSessionFromList(sessionID, { keepLeftPage: true }) 在 Dots 形态内切换主对话区。
 async function selectDotPanelDot(dot, { autoStart = true } = {}) {
   if (!dot?.id) return false;
+  if (isDotPluginMissing(dot)) {
+    redirectToFixMissingPlugin(dot);
+    return false;
+  }
   dotPanelSelectedID = String(dot.id);
   storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);
   let targetDot = dot;
@@ -9785,6 +9819,10 @@ elements["dot-windows"]?.addEventListener("click", async event => {
     row.closest(".dot-window-item")?.classList.add("is-active");
     const ownerID = row.dataset.dotOwnerId || "";
     const ownerDot = ownerID ? (dotPanelDots || []).find(d => String(d.id) === ownerID) : null;
+    if (ownerDot && isDotPluginMissing(ownerDot)) {
+      redirectToFixMissingPlugin(ownerDot);
+      return;
+    }
     if (ownerDot && ownerDot.id !== dotPanelSelectedID) {
       dotPanelSelectedID = ownerDot.id;
       storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);

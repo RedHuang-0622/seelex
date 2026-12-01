@@ -25,9 +25,11 @@ import (
 
 // hubDotRegistry 是 apphub.DotRegistry 的真实现：`<数据根>/dots` 子树的唯一写者。
 type hubDotRegistry struct {
-	store    *storedot.Store
-	dataRoot string
-	limit    int
+	store          *storedot.Store
+	dataRoot       string
+	limit          int
+	pluginsDir     string
+	validatePlugin bool
 }
 
 // newHubDotRegistry 装配 Dot 注册表（dataRoot = 数据根；limit = N4 上限，0 = 出厂值）。
@@ -36,6 +38,45 @@ func newHubDotRegistry(dataRoot string, limit int) apphub.DotRegistry {
 		limit = storedot.DefaultMaxBoundDots
 	}
 	return &hubDotRegistry{store: storedot.New(), dataRoot: dataRoot, limit: limit}
+}
+
+// newHubDotRegistryWithPlugins 装配带身份包存在性校验与已装列表查询的 Dot 注册表。
+func newHubDotRegistryWithPlugins(dataRoot string, limit int, pluginsDir string) apphub.DotRegistry {
+	if limit <= 0 {
+		limit = storedot.DefaultMaxBoundDots
+	}
+	return &hubDotRegistry{
+		store:          storedot.New(),
+		dataRoot:       dataRoot,
+		limit:          limit,
+		pluginsDir:     strings.TrimSpace(pluginsDir),
+		validatePlugin: true,
+	}
+}
+
+// InstalledPlugins 返回当前板可见的已装身份包列表（供 dot.list 随回执下发给前端下拉框）。
+func (r *hubDotRegistry) InstalledPlugins() []string {
+	_, names, _, err := lookupInstalledPlugin(r.pluginsDir, "")
+	if err != nil {
+		return nil
+	}
+	return names
+}
+
+func (r *hubDotRegistry) checkPluginInstalled(name string) error {
+	target := strings.TrimSpace(name)
+	if !r.validatePlugin || target == "" {
+		return nil
+	}
+	_, names, found, err := lookupInstalledPlugin(r.pluginsDir, target)
+	if err != nil {
+		return fmt.Errorf("读身份包（plugin=%s）: %w", target, err)
+	}
+	// 若未显式指定 pluginsDir 且默认链上没有任何已装插件（例如裸临时目录单测），不误拦合成名。
+	if !found && (r.pluginsDir != "" || len(names) > 0) {
+		return fmt.Errorf("身份包 %q 未定义（已装 %v）", target, names)
+	}
+	return nil
 }
 
 // viewOf 把持久行投影成 dto.DotView（wire 形状唯一映射；防裸 id：Name 必在）。
@@ -103,6 +144,9 @@ func (r *hubDotRegistry) Create(ctx context.Context, spec dto.DotSpec, projectID
 	if err != nil {
 		return dto.DotView{}, err
 	}
+	if err := r.checkPluginInstalled(normalized.Plugin); err != nil {
+		return dto.DotView{}, err
+	}
 	registry, err := r.store.Read(r.dataRoot)
 	if err != nil {
 		return dto.DotView{}, err
@@ -147,6 +191,9 @@ func (r *hubDotRegistry) Create(ctx context.Context, spec dto.DotSpec, projectID
 func (r *hubDotRegistry) Update(ctx context.Context, id string, spec dto.DotSpec) (dto.DotView, error) {
 	normalized, err := dto.NormalizeDotSpec(spec)
 	if err != nil {
+		return dto.DotView{}, err
+	}
+	if err := r.checkPluginInstalled(normalized.Plugin); err != nil {
 		return dto.DotView{}, err
 	}
 	registry, err := r.store.Read(r.dataRoot)

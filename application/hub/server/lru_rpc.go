@@ -192,6 +192,10 @@ func wakeFailure(err error, sessionID string) *contracthub.ProtocolError {
 		return protocolError(contracthub.ErrCodeHostUnreachable,
 			fmt.Sprintf("会话 %q 没有活宿主，且本板不能拉起宿主: %v", sessionID, err),
 			"hub 未装配启动器（HostLauncher）：用能拉起 seelex-sessiond 的 hub 启动方式，或手工起一个宿主")
+	case errors.Is(err, ErrLaunchFailed):
+		return protocolError(contracthub.ErrCodeHostUnreachable,
+			fmt.Sprintf("会话 %q 拉起宿主失败: %v", sessionID, err),
+			"检查该 Dot 绑定的身份包（Plugin）是否已安装，或在联系人运维卡里重选有效身份包后保存")
 	case errors.Is(err, ErrWakeTimeout):
 		return protocolError(contracthub.ErrCodeHostUnreachable,
 			fmt.Sprintf("会话 %q 的宿主没有在期限内注册: %v", sessionID, err),

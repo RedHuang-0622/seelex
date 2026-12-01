@@ -349,7 +349,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	// CAPABILITY_MISSING，不退化成空实现。
 	dots := opts.Dots
 	if dots == nil && strings.TrimSpace(opts.StorePath) != "" {
-		dots = newHubDotRegistry(filepath.Dir(opts.StorePath), 0)
+		dots = newHubDotRegistryWithPlugins(filepath.Dir(opts.StorePath), 0, opts.PluginsDir)
 	}
 	// v30 D4：聊天面与 Dot 指针共用数据根（各自独立装配，互不依赖）。
 	var chatPort *hubChatPort

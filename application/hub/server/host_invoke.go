@@ -175,6 +175,7 @@ func (s *Server) ensureHostForInvoke(ctx context.Context, sessionID, method stri
 func hostUnavailableError(err error) bool {
 	return errors.Is(err, apphub.ErrHostNotBound) ||
 		errors.Is(err, ErrNoLauncher) ||
+		errors.Is(err, ErrLaunchFailed) ||
 		errors.Is(err, ErrWakeTimeout) ||
 		errors.Is(err, ErrHostNoReply)
 }

@@ -31,6 +31,8 @@ import (
 var (
 	// ErrNoLauncher 表示本板不知道 sessiond 在哪：唤醒无从谈起。
 	ErrNoLauncher = errors.New("hub/server: 未装配宿主启动器（HostLauncher 为空）")
+	// ErrLaunchFailed 表示 HostLauncher 已装配并执行，但拉起或生成宿主规格失败。
+	ErrLaunchFailed = errors.New("hub/server: 拉起宿主失败")
 	// ErrWakeTimeout 表示 Launch 发出去了，但宿主没在期限内 host.register。
 	ErrWakeTimeout = errors.New("hub/server: 唤醒后宿主未在期限内注册")
 )
@@ -349,7 +351,7 @@ func (s *Server) Wake(ctx context.Context, sessionID, reason string) (contracthu
 		WorkspaceID: workspaceID,
 	}); launchErr != nil {
 		s.markDormant(ctx, sessionID)
-		return contracthub.UPID{}, fmt.Errorf("%w: %v", ErrNoLauncher, launchErr)
+		return contracthub.UPID{}, fmt.Errorf("%w: %w", ErrLaunchFailed, launchErr)
 	}
 	if !s.waitBind(ctx, sessionID, s.opts.WakeTimeout) {
 		s.markDormant(ctx, sessionID)
