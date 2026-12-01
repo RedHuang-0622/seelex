@@ -128,6 +128,17 @@ v9 / v10 / v11 的 goal、P1 只读与账户/工作区读面沿用 `host.invoke`
 `METHOD_NOT_IMPLEMENTED`。`account.*` 回执只允许非秘密投影；`workspace.read`
 只接只读 op，工作区写仍在后续受限批次。
 
+激活门与 `Wake` 的错误码判据顺序一致：**先问索引（有没有这个会话），再看能不能拉起**
+（宿主不可达）。`ensureHostForInvoke` 不再用"本板没装配 Launcher"提前短路——那会把
+"会话 ID 写错"报成 `HOST_UNREACHABLE`。已绑定 Dot 的 master 会话是唯一的派生行补建
+例外：Dot 从未落过转录时，冷启动的 `sessions-json` 扫描看不见它，而
+`bound ⇔ MasterSessionRef` 是 Dot 注册表的权威不变式。`Wake` 在索引缺行时经
+`healBoundDotMasterIndex` 按绑定幂等补一条 dormant 行再唤醒（与 `dot.start` 的补行
+共用 `seedDormantSessionRow`）；非 Dot 会话或注册表未装配时零影响。
+`prompt.optimize`（v30 D11）同样走这条激活门，错误映射复用 `wakeFailure`
+（会话不存在 → `SESSION_NOT_FOUND`，拉起失败 → `HOST_UNREACHABLE` + 身份包建议），
+不再把"索引查无此会话"一律折叠成宿主不可达。
+
 `session.attach`（v23，`attach_rpc.go`；v24 增 `no_wake`）是既有读面的**编排**而非
 第二份读面：一次回执 = `session.snapshot` 形状的基线一屏与宿主视图现场 + source_seq
 水位（视图的 `conversation_revision`，视图缺席退回基线最大行号）+ 书签后经
@@ -205,6 +216,8 @@ epoch 的真相**只在 store**（`<dataRoot>/sessions-json/lease/session-<hash>
 
 | 判据 | 测试 |
 |---|---|
+| 已绑定 Dot 的 master 缺索引行 → 按绑定补行并唤醒（`prompt.optimize` 不伪装成宿主不可达） | `server.TestPromptOptimizeHealsBoundDotMasterIndex` |
+| 索引查无此会话 → `SESSION_NOT_FOUND`（不是 `HOST_UNREACHABLE`） | `server.TestPromptOptimizeUnknownSessionIsSessionNotFound`、`TestPromptOptimizeValidatesAndRequiresLiveHost` |
 | 第二个 hub 显式退出且不改 endpoint | `boot.TestSecondHubFailsWithoutTouchingEndpoint` |
 | `HUB_MISMATCH` / `VERSION_UNSUPPORTED` / 未知方法 | `server.TestHelloRejectsWrongExpectedHub`、`TestHelloRejectsWrongProtoVersion`、`TestUnknownMethodIsRejectedWithoutKillingConnection` |
 | 未实现方法显式拒绝 | `server.TestNotImplementedMethodsAreExplicit` |

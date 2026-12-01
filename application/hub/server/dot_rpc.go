@@ -213,19 +213,14 @@ func dotStart(ctx context.Context, s *Server, dots apphub.DotRegistry, id string
 			return nil, dotWriteFailure(bindErr)
 		}
 	}
-	// 索引行先行（dormant）：Wake 唤醒的会话必须在索引里。
-	if _, err := s.opts.Index.Get(ctx, sessionID); err != nil {
-		now := s.opts.Now().UTC()
-		if err := s.opts.Index.Put(ctx, contracthub.SessionEntry{
-			SessionID: sessionID, State: contracthub.SessionStateDormant,
-			Title: bound.Name, UpdatedAt: now, LastActiveAt: now,
-		}); err != nil {
-			if !alreadyBound {
-				_, _ = dots.UnbindMaster(ctx, id)
-			}
-			return nil, protocolError(LocalCodeBadFrame, "写索引失败: "+err.Error(),
-				"master 会话的索引行没建成；绑定已回滚")
+	// 索引行先行（dormant）：Wake 唤醒的会话必须在索引里。补行实现与 Wake 的
+	// "已绑定 Dot master 缺行"共用 seedDormantSessionRow（派生数据只写一份）。
+	if err := s.seedDormantSessionRow(ctx, sessionID, bound.Name); err != nil {
+		if !alreadyBound {
+			_, _ = dots.UnbindMaster(ctx, id)
 		}
+		return nil, protocolError(LocalCodeBadFrame, "写索引失败: "+err.Error(),
+			"master 会话的索引行没建成；绑定已回滚")
 	}
 	if _, err := s.Wake(ctx, sessionID, "dot.start"); err != nil {
 		// 唤醒失败：绑定保留（会话还在索引里，可以 session.resume 重试），
@@ -281,6 +276,64 @@ func dotByID(ctx context.Context, dots apphub.DotRegistry, id string) (dto.DotVi
 		}
 	}
 	return dto.DotView{}, false, nil
+}
+
+// seedDormantSessionRow 在索引缺行时补一条 dormant 行（派生数据补建的**唯一**实现）。
+//
+// 两个调用方：dot.start 的"绑定先行"（新绑定或 alreadyBound-but-missing），以及
+// Wake 的"已绑定 Dot master 缺行"。索引是 sessions-json 扫描出来的派生读数，而
+// Dot 注册表的 bound ⇔ master 绑定才是权威不变式——Dot 从未落过转录时，冷启动的
+// 扫描看不见这条会话，但绑定仍然断言它存在。
+//
+// 已存在的索引行一律不动（活态、标题、置顶理由都是运行期事实，补建只填空）。
+func (s *Server) seedDormantSessionRow(ctx context.Context, sessionID, title string) error {
+	if s.opts.Index == nil {
+		return nil
+	}
+	if _, err := s.opts.Index.Get(ctx, sessionID); err == nil {
+		return nil
+	}
+	now := s.opts.Now().UTC()
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = sessionID
+	}
+	if err := s.opts.Index.Put(ctx, contracthub.SessionEntry{
+		SessionID: sessionID, State: contracthub.SessionStateDormant,
+		Title: title, UpdatedAt: now, LastActiveAt: now,
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// healBoundDotMasterIndex 判定"这个会话是不是某个已绑定 Dot 的 master"，是则
+// 幂等补建索引行；返回 true 表示索引行现在存在（原本就有或刚补上）。
+//
+// 为什么放在 Wake 之前而不是让调用方各补一次：所有 driver-facing 激活（host.invoke
+// 读面、session.resume、turn.on）最终都走 Wake，把判据钉在这里，同一条规则就只会
+// 出现一次。非 Dot 会话或注册表未装配时零影响（返回 false，Wake 照旧回
+// SESSION_NOT_FOUND）。
+func (s *Server) healBoundDotMasterIndex(ctx context.Context, sessionID string) (bool, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || s.opts.Dots == nil || s.opts.Index == nil {
+		return false, nil
+	}
+	view, ok, err := s.opts.Dots.BySession(ctx, sessionID)
+	if err != nil {
+		return false, fmt.Errorf("查 Dot master 归属失败: %w", err)
+	}
+	if !ok {
+		return false, nil
+	}
+	if _, err := s.opts.Index.Get(ctx, sessionID); err == nil {
+		return true, nil
+	}
+	if err := s.seedDormantSessionRow(ctx, sessionID, view.Name); err != nil {
+		return false, err
+	}
+	s.logf("Dot master 索引补建：session=%s dot=%s", sessionID, view.ID)
+	return true, nil
 }
 
 // dotWriteFailure 把端口错误翻成协议拒绝（错误是**显式**的：渠道串线、超上限、

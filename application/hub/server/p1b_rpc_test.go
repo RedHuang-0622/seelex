@@ -139,6 +139,8 @@ func TestP1BRoutesReachRegisteredHost(t *testing.T) {
 
 func TestP1BWithoutHostIsExplicit(t *testing.T) {
 	h := newHarness(t)
+	// 会话先入索引：判据是"会话存在但没活宿主"（不存在走 SESSION_NOT_FOUND）。
+	mustPut(t, h.index, contracthub.SessionEntry{SessionID: "s-absent", State: contracthub.SessionStateDormant})
 	driver := h.dialAndHello()
 	for _, request := range []struct {
 		method string

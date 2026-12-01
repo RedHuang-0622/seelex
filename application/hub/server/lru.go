@@ -329,7 +329,16 @@ func (s *Server) Wake(ctx context.Context, sessionID, reason string) (contracthu
 	// 引到错的方向上去——错误码是判据的一部分，不是措辞。
 	entry, err := s.opts.Index.Get(ctx, sessionID)
 	if err != nil {
-		return contracthub.UPID{}, apphub.ErrSessionNotFound
+		// 已绑定 Dot 的 master 会话可能缺派生索引行：Dot 从未落过转录时，冷启动的
+		// sessions-json 扫描看不见它，但 Dot 注册表的 bound 绑定是权威事实。按绑定
+		// 幂等补行后再唤醒（判据与补行实现唯一，见 healBoundDotMasterIndex）。
+		if _, healErr := s.healBoundDotMasterIndex(ctx, sessionID); healErr != nil {
+			s.logf("唤醒前补建 Dot master 索引失败（session=%s）：%v", sessionID, healErr)
+		}
+		entry, err = s.opts.Index.Get(ctx, sessionID)
+		if err != nil {
+			return contracthub.UPID{}, apphub.ErrSessionNotFound
+		}
 	}
 	if s.opts.Launcher == nil {
 		return contracthub.UPID{}, ErrNoLauncher

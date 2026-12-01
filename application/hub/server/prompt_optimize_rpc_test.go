@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -38,14 +39,28 @@ func TestPromptOptimizeValidatesAndRequiresLiveHost(t *testing.T) {
 		t.Fatalf("空草稿必须被拒: %+v", empty.Error)
 	}
 
-	// ④ 参数合法但没有活宿主：HOST_UNREACHABLE + 唤醒建议。
+	// ④ 参数合法、会话在索引里但没有活宿主且本板不能拉起宿主：HOST_UNREACHABLE
+	// + 唤醒建议（"会话不在索引里"那条走 SESSION_NOT_FOUND，见下面的 ⑤）。
+	if err := h.index.Put(context.Background(), contracthub.SessionEntry{
+		SessionID: "s-dormant", State: contracthub.SessionStateDormant,
+	}); err != nil {
+		t.Fatalf("预置休眠索引行失败: %v", err)
+	}
 	unbound := c.request(contracthub.MethodPromptOptimize, map[string]any{
-		"session_id": "s-no-host", "target_kind": "user_composer", "draft": "把导出搞快一点",
+		"session_id": "s-dormant", "target_kind": "user_composer", "draft": "把导出搞快一点",
 	})
 	if !unbound.Failed() || unbound.Error.Code != contracthub.ErrCodeHostUnreachable {
 		t.Fatalf("无活宿主必须回 HOST_UNREACHABLE: %+v", unbound.Error)
 	}
 	if !strings.Contains(unbound.Error.Message+unbound.Error.Remedy, "宿主") {
 		t.Fatalf("错误必须说清是宿主不可达: %+v", unbound.Error)
+	}
+
+	// ⑤ 会话根本不在索引里：SESSION_NOT_FOUND（"查无此会话"不是"宿主不可达"）。
+	missingSession := c.request(contracthub.MethodPromptOptimize, map[string]any{
+		"session_id": "s-no-host", "target_kind": "user_composer", "draft": "把导出搞快一点",
+	})
+	if !missingSession.Failed() || missingSession.Error.Code != contracthub.ErrCodeSessionNotFound {
+		t.Fatalf("未知会话必须回 SESSION_NOT_FOUND: %+v", missingSession.Error)
 	}
 }

@@ -158,14 +158,16 @@ func (s *Server) invokeHost(
 // ensureHostForInvoke is the single activation gate for driver-facing owner
 // calls. Reads, chat admission and hot loads all pass here before touching the
 // host connection: an indexed session is not assumed to have a live sessiond.
+//
+// 判据顺序与 Wake 一致：先问索引（"有没有这个会话"），再看能不能拉起
+// （"宿主不可达"）。这里不提前用 Launcher 判空短路——那会把"会话 ID 写错"
+// 报成"宿主不可达"，把排查引向进程方向。已绑定 Dot 的 master 允许在索引
+// 缺行时由 Wake 按绑定补建派生行（见 healBoundDotMasterIndex）。
 func (s *Server) ensureHostForInvoke(ctx context.Context, sessionID, method string) error {
 	if _, _, bound := s.hostConn(sessionID); bound {
 		return nil
 	}
 	if strings.TrimSpace(sessionID) == "" {
-		return apphub.ErrHostNotBound
-	}
-	if s.opts.Launcher == nil {
 		return apphub.ErrHostNotBound
 	}
 	_, err := s.Wake(ctx, sessionID, "host.invoke:"+method)

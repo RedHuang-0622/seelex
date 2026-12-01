@@ -24,14 +24,25 @@ func handlePromptOptimize(ctx context.Context, s *Server, _ *connState, frame co
 	}
 	raw, err := s.InvokeHost(ctx, strings.TrimSpace(params.SessionID), apphub.UnitMethodPromptOptimize, params.PromptOptimizeRequest)
 	if err != nil {
-		return nil, protocolError(contracthub.ErrCodeHostUnreachable,
-			"prompt.optimize 宿主调用失败: "+err.Error(),
-			"session_id 必须指向一个有活宿主（seelex-sessiond / seelex-dot-sessiond）的会话；"+
-				"宿主未起时先唤醒它再优化")
+		return nil, promptOptimizeFailure(err, strings.TrimSpace(params.SessionID))
 	}
 	var result contracthub.PromptOptimizeResult
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, protocolError(LocalCodeBadFrame, "prompt.optimize 回执无法解析: "+err.Error(), "")
 	}
 	return &result, nil
+}
+
+// promptOptimizeFailure 把激活/隧道失败翻成线上码。
+//
+// 映射表只有 wakeFailure 一份（会话不存在 / 本板不能拉起 / 拉起失败 / 宿主没回执
+// 各是各的事实）：这里不另写一份，只补方法名前缀保留现场可读性。尤其是
+// "会话不在索引里"必须是 SESSION_NOT_FOUND——曾经一律折叠成 HOST_UNREACHABLE，
+// 现场只会看到「hub: session not found」，排查被引向宿主进程方向。
+func promptOptimizeFailure(err error, sessionID string) *contracthub.ProtocolError {
+	protocol := wakeFailure(err, sessionID)
+	if protocol != nil {
+		protocol.Message = "prompt.optimize 宿主调用失败: " + protocol.Message
+	}
+	return protocol
 }

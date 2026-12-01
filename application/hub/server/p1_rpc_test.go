@@ -72,6 +72,9 @@ func TestP1ReadRoutesReachRegisteredHost(t *testing.T) {
 
 func TestP1ReadWithoutHostIsExplicit(t *testing.T) {
 	h := newHarness(t)
+	// 会话先入索引：本判据问的是"会话存在但没活宿主"（不存在的那条走
+	// SESSION_NOT_FOUND，见 TestPromptOptimizeUnknownSessionIsSessionNotFound）。
+	mustPut(t, h.index, contracthub.SessionEntry{SessionID: "s-absent", State: contracthub.SessionStateDormant})
 	driver := h.dialAndHello()
 	reply := driver.request(contracthub.MethodReferenceResult, contracthub.ReferenceToolResultParams{
 		SessionID: "s-absent", ResultRef: "ref-1",
