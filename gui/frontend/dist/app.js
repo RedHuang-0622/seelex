@@ -65,7 +65,7 @@ import { renderGoalDetail, renderGoalPanel } from "./goal-board-view.js";
 import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamBoard, renderTeamPage, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
 import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
-import { buildDotBindSpec, buildDotCreateSpec, renderContactsGroupList, renderDots, renderDotBoard, renderDotChatContextMenu, renderDotChatCreateForm, renderDotChatHeader, renderDotCreateStage, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDotWorkerPointers, groupDispatchesByChat } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, renderContactsGroupList, renderDotContactContextMenu, renderDots, renderDotBoard, renderDotChatContextMenu, renderDotChatCreateForm, renderDotChatHeader, renderDotCreateStage, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDotWorkerPointers, groupDispatchesByChat } from "./dot-view.js";
 import { renderAvatar } from "./identicon.js";
 import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
@@ -228,7 +228,7 @@ const elements = Object.fromEntries([
   // v30 Agent 工作台：微信双页（联系人通讯录 + Dots IM 会话）+ 中栏运维资料卡 + 右栏 dot 看板。
   "dot-ops-stage", "dot-ops",
   "contacts-search", "contacts-groups-toggle", "contacts-groups-list", "contacts-groups-count",
-  "contacts-roles-toggle", "contacts-dots-toggle",
+  "contacts-roles-toggle", "contacts-dots-toggle", "contacts-context-menu",
   "dot-chat-search", "dot-chat-plus-btn", "dot-chat-plus-menu", "dot-chat-context-menu",
   "dot-windows-section", "dot-windows", "dot-windows-count",
   "dot-dock", "dot-dock-tabs", "dot-group-todo", "dot-group-todo-count",
@@ -8705,9 +8705,11 @@ async function selectDotPanelDot(dot, { autoStart = true } = {}) {
       if (started?.id) targetDot = started;
       masterSessionID = String(targetDot?.master_session_ref?.session_id || targetDot?.conversation_ref?.session_id || `s-${targetDot.id}`);
     } catch (error) {
-      showToast(error);
-      void syncDotPanels(targetDot);
-      return false;
+      if (!String(error?.message || error || "").includes("SESSION_BUSY")) {
+        showToast(error);
+        void syncDotPanels(targetDot);
+        return false;
+      }
     }
   }
   if (!masterSessionID) {
@@ -9397,6 +9399,7 @@ function closeDotPlusMenu() {
 }
 function closeDotContextMenu() {
   elements["dot-chat-context-menu"]?.classList.add("hidden");
+  elements["contacts-context-menu"]?.classList.add("hidden");
 }
 
 elements["dot-chat-plus-btn"]?.addEventListener("click", event => {
@@ -9429,7 +9432,84 @@ elements["dot-chat-plus-menu"]?.addEventListener("click", event => {
 
 document.addEventListener("click", event => {
   if (!event.target?.closest?.(".wechat-plus-wrap")) closeDotPlusMenu();
-  if (!event.target?.closest?.("#dot-chat-context-menu")) closeDotContextMenu();
+  if (!event.target?.closest?.("#dot-chat-context-menu") && !event.target?.closest?.("#contacts-context-menu")) closeDotContextMenu();
+});
+
+// 联系人右键弹窗（发消息 / 启停 / 任务看板 / 运维资料 / 删除）。
+elements["dot-view"]?.addEventListener("contextmenu", event => {
+  const row = event.target?.closest?.(".dot-row[data-dot-id]");
+  const menu = elements["contacts-context-menu"];
+  if (!row || !menu) return;
+  event.preventDefault();
+  closeDotPlusMenu();
+  const dotID = row.dataset.dotId || "";
+  const dot = (dotPanelDots || []).find(entry => String(entry?.id || "") === dotID);
+  if (!dot) return;
+  menu.innerHTML = renderDotContactContextMenu(dot);
+  menu.classList.remove("hidden");
+  const rect = elements["left-page-contacts"]?.getBoundingClientRect?.() || { left: 0, top: 0 };
+  const x = Math.max(6, Math.min(event.clientX - rect.left, (rect.width || 260) - 168));
+  const y = Math.max(6, Math.min(event.clientY - rect.top, (rect.height || 480) - 200));
+  menu.style.left = `${x}px`;
+  menu.style.top = `${y}px`;
+});
+
+elements["contacts-context-menu"]?.addEventListener("click", async event => {
+  const btn = event.target?.closest?.("[data-dot-action]");
+  if (!btn) return;
+  const action = btn.dataset.dotAction;
+  const dotID = btn.dataset.dotId || "";
+  closeDotContextMenu();
+  if (!dotID) return;
+  try {
+    if (action === "open") {
+      const dot = (dotPanelDots || []).find(entry => entry?.id === dotID);
+      if (dot) {
+        showLeftPage("dots");
+        await selectDotPanelDot(dot, { autoStart: true });
+      }
+    } else if (action === "start") {
+      await invoke("DotStart", dotID);
+      showToast({ message: "Dot 已启动" });
+      await refreshDotPanel();
+    } else if (action === "stop") {
+      await invoke("DotStop", dotID);
+      showToast({ message: "master 已停止" });
+      await refreshDotPanel();
+    } else if (action === "settings") {
+      const selected = (dotPanelDots || []).find(entry => entry?.id === dotID);
+      if (selected) {
+        dotPanelSelectedID = selected.id;
+        storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);
+        openDotOpsStage();
+        await syncDotPanels(selected);
+        document.getElementById("dot-custom-prompt-input")?.focus?.();
+      }
+    } else if (action === "board") {
+      const row = elements["dot-view"]?.querySelector?.(`.dot-row[data-dot-id="${dotID}"]`);
+      const existing = row?.nextElementSibling;
+      if (existing?.classList?.contains("dot-board")) {
+        existing.remove();
+        return;
+      }
+      const board = await invoke("DotBoard", dotID);
+      const pointers = await invoke("DotPointers", dotID).catch(() => []);
+      row?.insertAdjacentHTML("afterend", renderDotBoard(board) + renderDotPointers(pointers, dotID));
+    } else if (action === "delete") {
+      const existingDot = (dotPanelDots || []).find(entry => entry?.id === dotID);
+      if (existingDot?.status === "bound" || existingDot?.master_session_ref?.session_id) {
+        try { await invoke("DotStop", dotID); } catch {}
+      }
+      await invoke("DotDelete", dotID);
+      if (dotPanelSelectedID === dotID) {
+        dotPanelSelectedID = "";
+        storageSet(DOT_SELECTED_STORAGE_KEY, "");
+      }
+      await refreshDotPanel();
+    }
+  } catch (error) {
+    showToast(error);
+  }
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {

@@ -184,17 +184,30 @@ func dotStart(ctx context.Context, s *Server, dots apphub.DotRegistry, id string
 		return nil, protocolError(contracthub.ErrCodeSessionNotFound, fmt.Sprintf("dot %q 不存在", id),
 			"先 dot.list 看现有 Dot")
 	}
-	if view.MasterSessionRef != nil {
-		return nil, protocolError(contracthub.ErrCodeSessionBusy,
-			fmt.Sprintf("dot %q 已绑定 master 会话（一个 Dot 同一时刻至多一个活跃 master）", id),
-			"先 dot.edit stop 再 start；要换会话请走 stop→start")
-	}
 	// Dot 对话的会话 ID 是 Dot ID 的确定性函数：启停之间同一条对话（dots_message），
 	// 不再每次 start 新生成一条 master 会话。
 	sessionID := dto.DotConversationSessionID(id)
-	bound, err := dots.BindMaster(ctx, id, sessionID)
-	if err != nil {
-		return nil, dotWriteFailure(err)
+	bound := view
+	alreadyBound := view.MasterSessionRef != nil
+	if alreadyBound {
+		existingID := strings.TrimSpace(view.MasterSessionRef.SessionID)
+		if existingID != "" {
+			sessionID = existingID
+		}
+		// 正常已绑定且索引行完好 → 维持「同一时刻至多一个活跃 master」返回 SESSION_BUSY；
+		// 若索引行缺失（master_state.missing=true，例如旧库迁移/索引重建后的悬空绑定），
+		// 不得死锁在 SESSION_BUSY，直接幂等补建索引行并唤醒。
+		if _, idxErr := s.opts.Index.Get(ctx, sessionID); idxErr == nil {
+			return nil, protocolError(contracthub.ErrCodeSessionBusy,
+				fmt.Sprintf("dot %q 已绑定 master 会话（一个 Dot 同一时刻至多一个活跃 master）", id),
+				"先 dot.edit stop 再 start；要换会话请走 stop→start")
+		}
+	} else {
+		var bindErr error
+		bound, bindErr = dots.BindMaster(ctx, id, sessionID)
+		if bindErr != nil {
+			return nil, dotWriteFailure(bindErr)
+		}
 	}
 	// 索引行先行（dormant）：Wake 唤醒的会话必须在索引里。
 	if _, err := s.opts.Index.Get(ctx, sessionID); err != nil {
@@ -203,7 +216,9 @@ func dotStart(ctx context.Context, s *Server, dots apphub.DotRegistry, id string
 			SessionID: sessionID, State: contracthub.SessionStateDormant,
 			Title: bound.Name, UpdatedAt: now, LastActiveAt: now,
 		}); err != nil {
-			_, _ = dots.UnbindMaster(ctx, id)
+			if !alreadyBound {
+				_, _ = dots.UnbindMaster(ctx, id)
+			}
 			return nil, protocolError(LocalCodeBadFrame, "写索引失败: "+err.Error(),
 				"master 会话的索引行没建成；绑定已回滚")
 		}

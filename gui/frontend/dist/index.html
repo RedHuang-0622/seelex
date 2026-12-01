@@ -125,6 +125,7 @@
           <section id="contacts-groups-section" class="contacts-accordion">
             <button id="contacts-groups-toggle" class="contacts-accordion-head" type="button" aria-expanded="false" aria-controls="contacts-groups-list">
               <span class="collapse-chevron" aria-hidden="true"></span>
+              <span class="contacts-accordion-icon" data-icon="team" data-icon-size="14"></span>
               <span class="contacts-accordion-label">群聊</span>
               <span id="contacts-groups-count" class="badge">0</span>
             </button>
@@ -136,6 +137,7 @@
             <div class="contacts-accordion-head-wrap">
               <button id="contacts-roles-toggle" class="contacts-accordion-head" type="button" aria-expanded="false" aria-controls="role-list">
                 <span class="collapse-chevron" aria-hidden="true"></span>
+                <span class="contacts-accordion-icon" data-icon="subagents" data-icon-size="14"></span>
                 <span class="contacts-accordion-label">子代理 Role</span>
                 <span id="role-count" class="badge">0</span>
               </button>
@@ -148,12 +150,14 @@
           <section id="dot-section" class="contacts-accordion is-open">
             <button id="contacts-dots-toggle" class="contacts-accordion-head" type="button" aria-expanded="true" aria-controls="dot-view">
               <span class="collapse-chevron" aria-hidden="true"></span>
+              <span class="contacts-accordion-icon" data-icon="user" data-icon-size="14"></span>
               <span class="contacts-accordion-label">联系人 · Dots</span>
               <span id="dot-count" class="badge">0</span>
             </button>
             <div id="dot-view" class="dot-view contacts-accordion-body muted">读取中…</div>
           </section>
         </div>
+        <div id="contacts-context-menu" class="wechat-context-menu hidden" role="menu" aria-label="联系人操作"></div>
       </div>
 
       <!-- 第 5 格：Dots IM 会话窗口列表（微信聊天布局：搜索 + 「+」菜单 + 支持置顶/右键菜单的 1:1 私聊与 m:n 群聊列表） -->
@@ -221,12 +225,12 @@
               </div>
             </div>
             <div class="empty-state-dots">
-              <div class="orb dot-orb" aria-hidden="true"><span data-icon="team" data-icon-size="22"></span></div>
+              <div class="orb dot-orb" aria-hidden="true"><span data-icon="message" data-icon-size="22"></span></div>
               <h1>Dots 工作台</h1>
-              <p>每位 Dot 拥有专属 1:1 私聊与多对多项目群聊；在左侧选择会话开始沟通，或点击右上角「+」发起群聊、在联系人中管理 Dot 与子代理 Role。</p>
               <div class="empty-hints">
-                <span class="kbd" aria-hidden="true">右键</span> 置顶 / 群管理
-                <span class="kbd" aria-hidden="true">+</span> 发起群聊 / 添加 Dot
+                <span class="empty-hint-item"><span data-icon="user" data-icon-size="13"></span> 1:1 私聊</span>
+                <span class="empty-hint-item"><span data-icon="team" data-icon-size="13"></span> 项目群聊</span>
+                <span class="empty-hint-item"><span data-icon="plus" data-icon-size="13"></span> 发起群聊</span>
               </div>
             </div>
           </div>

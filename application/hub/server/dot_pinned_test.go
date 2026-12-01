@@ -6,6 +6,7 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -145,4 +146,90 @@ func TestSessionPinStillWorksAfterExtract(t *testing.T) {
 	if len(entry.PinReasons) != 1 || entry.PinReasons[0] != contracthub.PinReasonAwaitingApproval {
 		t.Fatalf("unpin 后 PinReasons = %v（应只剩 awaiting_approval）", entry.PinReasons)
 	}
+}
+
+type stubBoundDotRegistry struct {
+	view dto.DotView
+}
+
+func (r *stubBoundDotRegistry) List(context.Context) ([]dto.DotView, error) {
+	return []dto.DotView{r.view}, nil
+}
+func (r *stubBoundDotRegistry) Limit() int { return 0 }
+func (r *stubBoundDotRegistry) Create(context.Context, dto.DotSpec, string) (dto.DotView, error) {
+	return dto.DotView{}, nil
+}
+func (r *stubBoundDotRegistry) Update(context.Context, string, dto.DotSpec) (dto.DotView, error) {
+	return dto.DotView{}, nil
+}
+func (r *stubBoundDotRegistry) Delete(context.Context, string) error { return nil }
+func (r *stubBoundDotRegistry) BindChannel(context.Context, string, dto.DotChannel) (dto.DotView, error) {
+	return dto.DotView{}, nil
+}
+func (r *stubBoundDotRegistry) UnbindChannel(context.Context, string) (dto.DotView, error) {
+	return dto.DotView{}, nil
+}
+func (r *stubBoundDotRegistry) BindMaster(_ context.Context, _, sessionID string) (dto.DotView, error) {
+	r.view.Status = "bound"
+	r.view.MasterSessionRef = &dto.ConversationSessionRef{SessionID: sessionID}
+	return r.view, nil
+}
+func (r *stubBoundDotRegistry) UnbindMaster(context.Context, string) (dto.DotView, error) {
+	r.view.Status = "unbound"
+	r.view.MasterSessionRef = nil
+	return r.view, nil
+}
+func (r *stubBoundDotRegistry) BySession(_ context.Context, sessionID string) (dto.DotView, bool, error) {
+	if r.view.MasterSessionRef != nil && r.view.MasterSessionRef.SessionID == sessionID {
+		return r.view, true, nil
+	}
+	return dto.DotView{}, false, nil
+}
+func (r *stubBoundDotRegistry) ByChannel(context.Context, string, string) (dto.DotView, bool, error) {
+	return dto.DotView{}, false, nil
+}
+
+// TestDotStartRepairsMissingIndexForAlreadyBoundDot —— 复现线上死锁：
+// Dot 已处于 bound（MasterSessionRef 非空），但 Hub SessionIndex 里缺失该会话行
+// （master_state.missing=true）。此时调用 dot.edit(start) 不得回 SESSION_BUSY，
+// 而应幂等补建索引行并唤醒；补建完成后再次 start 才按唯一性拒绝 SESSION_BUSY。
+func TestDotStartRepairsMissingIndexForAlreadyBoundDot(t *testing.T) {
+	const dotID = "dot-e0c63ba0b2d1cf22"
+	const sessionID = "s-" + dotID
+	reg := &stubBoundDotRegistry{
+		view: dto.DotView{
+			ID:               dotID,
+			Name:             "test",
+			Status:           "bound",
+			MasterSessionRef: &dto.ConversationSessionRef{SessionID: sessionID},
+		},
+	}
+	h := newHarnessWithOptions(t, Options{
+		Index:  apphub.NewMemoryIndex(),
+		Leases: apphub.NewMemoryLeases(),
+		Dots:   reg,
+	})
+	// 确认前置条件：索引里确实没有 sessionID（模拟 master_state.missing=true）。
+	if _, err := h.index.Get(context.Background(), sessionID); err == nil {
+		t.Fatal("前置条件错误：索引里不应已有该会话")
+	}
+
+	// 启动一个假宿主随时准备承接 Wake：先调 dotStart，观察是否仍返回 SESSION_BUSY。
+	// （即使无 launcher 导致 Wake 返回 HOST_UNREACHABLE，也绝不能是 SESSION_BUSY，且索引行必须已补建！）
+	c := h.dialAndHello()
+	resp := c.request(contracthub.MethodDotEdit, map[string]any{
+		"op": contracthub.DotOpStart,
+		"id": dotID,
+	})
+	if resp.Error != nil && resp.Error.Code == contracthub.ErrCodeSessionBusy {
+		t.Fatalf("已绑定但索引缺失的 Dot 调 start 被 SESSION_BUSY 死锁：%s", resp.Error.Message)
+	}
+	if _, err := h.index.Get(context.Background(), sessionID); err != nil {
+		t.Fatalf("dot.start 应已补建缺失的索引行 %s，实际 err=%v", sessionID, err)
+	}
+	// 索引行已存在后，再次调 start 才应维持「同一时刻至多一个活跃 master」返回 SESSION_BUSY。
+	expectCode(t, c.request(contracthub.MethodDotEdit, map[string]any{
+		"op": contracthub.DotOpStart,
+		"id": dotID,
+	}), contracthub.ErrCodeSessionBusy)
 }

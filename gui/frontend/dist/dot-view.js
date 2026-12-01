@@ -106,23 +106,34 @@ function renderDotRow(dot, selectedID) {
   const avatar = renderAvatar("agent", dot.name || dot.id || "dot", 30, { decorative: true });
   const channelSummary = dot?.channel?.platform ? ` · IM ${dotChannelView(dot)}` : "";
   const workspaceHint = bound ? "工作台会话就绪" : "点击开启会话";
-  const actions = [
-    `<button class="icon-button" type="button" data-dot-action="open" data-dot-id="${escapeHtml(dot.id)}" title="发消息（打开工作台对话）">${icon("message", 14)}</button>`,
-    bound
-      ? `<button class="icon-button" type="button" data-dot-action="stop" data-dot-id="${escapeHtml(dot.id)}" title="停止 master">${icon("stop", 14)}</button>`
-      : `<button class="icon-button" type="button" data-dot-action="start" data-dot-id="${escapeHtml(dot.id)}" title="启动 master">${icon("play", 14)}</button>`,
-    bound ? `<button class="icon-button" type="button" data-dot-action="board" data-dot-id="${escapeHtml(dot.id)}" title="任务看板">${icon("board", 14)}</button>` : "",
-    `<button class="icon-button subtle" type="button" data-dot-action="settings" data-dot-id="${escapeHtml(dot.id)}" title="打开运维资料卡">${icon("settings", 14)}</button>`,
-    `<button class="icon-button" type="button" data-dot-action="delete" data-dot-id="${escapeHtml(dot.id)}" title="删除">${icon("trash", 14)}</button>`
-  ].filter(Boolean).join("");
+  // 行内不悬浮遮挡式按钮条（动作统一收敛到右键菜单 renderDotContactContextMenu 与中栏资料卡）。
   return `<div class="dot-row${selected}" data-dot-id="${escapeHtml(dot.id)}"${masterSessionID ? ` data-dot-open="${escapeHtml(masterSessionID)}"` : ""}>
       <span class="dot-row-avatar">${avatar}<span class="dot-avatar-status ${dotLightClass}" aria-hidden="true"></span></span>
       <div class="dot-row-main">
         <div class="dot-row-title"><span class="dot-row-name">${escapeHtml(dot.name)}</span><span class="badge">${escapeHtml(status)}</span>${stateBadge}${busyBadge}</div>
-        <div class="dot-row-sub muted">${escapeHtml(dot.plugin ? `身份包 ${dot.plugin}` : "默认身份")} · ${escapeHtml(workspaceHint)}${escapeHtml(channelSummary)}${masterState?.worker_note ? ` · ${escapeHtml(masterState.worker_note)}` : ""}</div>
+        <div class="dot-row-sub muted">${icon("plugin", 11)}<span>${escapeHtml(dot.plugin ? `身份包 ${dot.plugin}` : "默认身份")} · ${escapeHtml(workspaceHint)}${escapeHtml(channelSummary)}${masterState?.worker_note ? ` · ${escapeHtml(masterState.worker_note)}` : ""}</span></div>
       </div>
-      <div class="dot-row-actions">${actions}</div>
     </div>`;
+}
+
+// renderDotContactContextMenu 渲染微信风格的联系人右键菜单（替代原行内悬浮 5 图标条）。
+export function renderDotContactContextMenu(dot) {
+  if (!dot || !dot.id) return "";
+  const id = escapeHtml(String(dot.id));
+  const bound = dot.status === "bound";
+  const items = [
+    `<button class="wechat-menu-item" type="button" role="menuitem" data-dot-action="open" data-dot-id="${id}">${icon("message", 14)}<span>发消息</span></button>`,
+    bound
+      ? `<button class="wechat-menu-item" type="button" role="menuitem" data-dot-action="stop" data-dot-id="${id}">${icon("stop", 14)}<span>停止</span></button>`
+      : `<button class="wechat-menu-item" type="button" role="menuitem" data-dot-action="start" data-dot-id="${id}">${icon("play", 14)}<span>启动</span></button>`,
+    bound
+      ? `<button class="wechat-menu-item" type="button" role="menuitem" data-dot-action="board" data-dot-id="${id}">${icon("board", 14)}<span>任务看板</span></button>`
+      : "",
+    `<button class="wechat-menu-item" type="button" role="menuitem" data-dot-action="settings" data-dot-id="${id}">${icon("settings", 14)}<span>运维资料</span></button>`,
+    `<div class="wechat-menu-sep"></div>`,
+    `<button class="wechat-menu-item is-danger" type="button" role="menuitem" data-dot-action="delete" data-dot-id="${id}">${icon("trash", 14)}<span>删除</span></button>`
+  ].filter(Boolean);
+  return items.join("");
 }
 
 // buildDotCreateSpec 是"新建表单 → Bridge.DotCreate 入参"的唯一形状。
@@ -499,16 +510,12 @@ export function renderDotChatHeader({ dot, sessions } = {}) {
 // 的对象：左栏只描述 Dot 自己的能力/项目/会话，右栏只消费 dispatch 账本、
 // dot.chat.list 与 dot.session.list。
 
-// renderDotOpsPanel 渲染中栏「Dot 运维资料卡」（NHK 排列之歌双栏网格）：
-// 顶部名片（头像/状态/发消息/启停/删除）+ 左栏身份与口吻（身份包/提示词/优化/合并说明）
-// + 右栏派工路由与外部渠道 + 底部保存栏。
-// 保存键 data-dot-ops-save；路由行用 data-dot-route-row / data-dot-route-remove。
+// renderDotOpsPanel 渲染中栏「Dot 运维资料卡」（NHK 排列之歌双栏网格 + 通用图标，去掉冗余小字）。
 export function renderDotOpsPanel(dot) {
   if (!dot || !dot.id) {
     return `<div class="dot-ops-empty">
-      <div class="dot-ops-empty-icon" aria-hidden="true">${icon("team", 28)}</div>
-      <h3>选择一个 Dot 查看运维资料</h3>
-      <p class="muted">先在左侧联系人列表中选中一个 Dot，或点击「新建 Dot」创建新的管家身份。</p>
+      <div class="dot-ops-empty-icon" aria-hidden="true">${icon("user", 26)}</div>
+      <h3>选中一个 Dot</h3>
     </div>`;
   }
   const name = String(dot.name || dot.id);
@@ -519,10 +526,10 @@ export function renderDotOpsPanel(dot) {
   const routeRows = routes.length
     ? routes.map((route, index) => `<div class="dot-route-row" data-dot-route-row="${index}">
         <input class="dot-route-workspace" type="text" aria-label="项目工作区" placeholder="workspace_id" value="${escapeHtml(String(route?.workspace_id || ""))}" />
-        <input class="dot-route-note" type="text" aria-label="路由说明" placeholder="什么样的活派给这个项目" value="${escapeHtml(String(route?.responsibility_note || route?.project_name || ""))}" />
+        <input class="dot-route-note" type="text" aria-label="路由说明" placeholder="职责与路由说明" value="${escapeHtml(String(route?.responsibility_note || route?.project_name || ""))}" />
         <button class="icon-button subtle" type="button" data-dot-route-remove="${index}" title="删除这一行" aria-label="删除这一行">${icon("close", 14)}</button>
       </div>`).join("")
-    : `<div class="dot-route-empty muted">尚未配置多项目派工路由，点击右侧「加一个项目」新增。</div>`;
+    : `<div class="dot-route-empty muted">${icon("folder", 14)}<span>暂无派工路由</span></div>`;
   const bound = dot.status === "bound";
   const masterState = dotMasterStateView(dot);
   const avatar = renderAvatar("agent", name, 44, { decorative: true });
@@ -533,11 +540,10 @@ export function renderDotOpsPanel(dot) {
       <div class="dot-ops-hero-id">
         <span class="dot-ops-hero-avatar">${avatar}</span>
         <div class="dot-ops-hero-meta">
-          <span class="eyebrow">Dot Profile · 运维资料卡</span>
           <h2>${escapeHtml(name)}</h2>
           <div class="dot-ops-hero-badges">
-            <span class="chip">${escapeHtml(plugin ? `身份包 ${plugin}` : "（未绑定身份包）")}</span>
-            <span class="chip ${bound ? "is-on" : ""}">${escapeHtml(bound ? "工作台就绪" : "待开启")}</span>
+            <span class="chip">${icon("plugin", 12)}<span>${escapeHtml(plugin || "（未绑定身份包）")}</span></span>
+            <span class="chip ${bound ? "is-on" : ""}">${icon("dot", 10)}<span>${escapeHtml(bound ? "工作台就绪" : "待开启")}</span></span>
             ${masterState ? `<span class="chip">${escapeHtml(masterState)}</span>` : ""}
           </div>
         </div>
@@ -546,46 +552,35 @@ export function renderDotOpsPanel(dot) {
         <button class="dot-btn is-primary" type="button" data-dot-action="open" data-dot-id="${dotID}">${icon("message", 14)}<span>发消息</span></button>
         <button class="dot-btn" type="button" data-dot-action="${bound ? "stop" : "start"}" data-dot-id="${dotID}">${icon(bound ? "stop" : "play", 14)}<span>${escapeHtml(bound ? "停止" : "启动")}</span></button>
         <button class="dot-btn is-danger" type="button" data-dot-action="delete" data-dot-id="${dotID}">${icon("trash", 14)}<span>删除</span></button>
-        <button class="icon-button subtle" type="button" data-dot-ops-close title="返回会话视图" aria-label="返回会话视图">${icon("close", 14)}</button>
+        <button class="icon-button subtle" type="button" data-dot-ops-close title="返回会话" aria-label="返回会话">${icon("close", 14)}</button>
       </div>
     </header>
 
     <div class="dot-ops-grid">
       <section class="dot-ops-col">
         <div class="dot-ops-col-head">
-          <span class="dot-ops-index">01</span>
-          <div>
-            <strong>身份与口吻</strong>
-            <small class="muted">身份包只读绑定；自定义提示词与统筹口径保存后生效</small>
-          </div>
-        </div>
-
-        <div class="dot-ops-kv-grid">
-          <div class="dot-ops-kv"><span class="muted">身份包</span><strong>${escapeHtml(plugin || "（未绑定身份包）")}</strong></div>
-          <div class="dot-ops-kv"><span class="muted">运行状态</span><strong>${escapeHtml(bound ? "工作台就绪" : "待开启")}</strong></div>
+          <span class="dot-ops-icon" aria-hidden="true">${icon("user", 15)}</span>
+          <strong>身份与口吻</strong>
         </div>
 
         <label class="dot-settings-field">
           <span class="dot-field-head">
-            <span>自定义提示词</span>
+            <span class="dot-field-label">${icon("edit", 13)}<span>自定义提示词</span></span>
             <button type="button" class="dot-pill-btn dot-optimize-prompt" data-optimize-prompt="dot_system">${icon("pen-line", 13)}<span>优化提示词</span></button>
           </span>
-          <textarea id="dot-custom-prompt-input" data-dot-custom-prompt rows="6" placeholder="在这具 Dot 的身份包之上追加的个性化口径（可空）">${escapeHtml(customPrompt)}</textarea>
+          <textarea id="dot-custom-prompt-input" data-dot-custom-prompt rows="6" placeholder="追加个性化口径（可空）">${escapeHtml(customPrompt)}</textarea>
         </label>
 
         <label class="dot-settings-field">
-          <span>合并路由说明</span>
+          <span class="dot-field-label">${icon("branch", 13)}<span>合并路由说明</span></span>
           <textarea id="dot-routing-summary-input" rows="4" placeholder="职责边界与统筹口径（可空）">${escapeHtml(summary)}</textarea>
         </label>
       </section>
 
       <section class="dot-ops-col">
         <div class="dot-ops-col-head">
-          <span class="dot-ops-index">02</span>
-          <div>
-            <strong>项目管理（多项目派工路由）</strong>
-            <small class="muted">声明不同 workspace 的职责边界，供管家自动分流派活</small>
-          </div>
+          <span class="dot-ops-icon" aria-hidden="true">${icon("folder", 15)}</span>
+          <strong>项目管理</strong>
           <button type="button" class="dot-pill-btn dot-route-add" data-dot-route-add>${icon("plus", 12)}<span>加一个项目</span></button>
         </div>
 
@@ -599,41 +594,35 @@ export function renderDotOpsPanel(dot) {
         <div class="dot-ops-divider"></div>
 
         <div class="dot-ops-col-head">
-          <span class="dot-ops-index">03</span>
-          <div>
-            <strong>外部渠道绑定（可选）</strong>
-            <small class="muted">接入 Telegram 等外部 IM，不影响工作台内直接对话</small>
-          </div>
+          <span class="dot-ops-icon" aria-hidden="true">${icon("globe", 15)}</span>
+          <strong>外部渠道</strong>
         </div>
         <div class="dot-ops-channel">
           <label class="dot-inline-field"><span>平台</span><input class="dot-bind-platform" type="text" placeholder="telegram" aria-label="平台" value="${escapeHtml(String(dot.channel?.platform || "telegram"))}" /></label>
           <label class="dot-inline-field"><span>Chat ID</span><input class="dot-bind-chat" type="text" placeholder="chat id" aria-label="chat id" value="${escapeHtml(String(dot.channel?.chat_id || ""))}" /></label>
-          <label class="dot-inline-field dot-inline-field-wide"><span>备注（可空）</span><input class="dot-bind-title" type="text" placeholder="如：值班群" aria-label="备注" value="${escapeHtml(String(dot.channel?.title || ""))}" /></label>
+          <label class="dot-inline-field dot-inline-field-wide"><span>备注</span><input class="dot-bind-title" type="text" placeholder="值班群（可空）" aria-label="备注" value="${escapeHtml(String(dot.channel?.title || ""))}" /></label>
           <div class="dot-channel-actions">
-            <span class="dot-ops-hint muted">${channel ? "当前渠道：" + escapeHtml(channel) : "未绑定外部渠道"}</span>
-            <button class="dot-btn dot-bind-submit" type="button" data-dot-ops-bind="${dotID}">保存绑定</button>
+            <span class="dot-ops-hint muted">${icon("link", 12)}<span>${channel ? escapeHtml(channel) : "未绑定"}</span></span>
+            <button class="dot-btn dot-bind-submit" type="button" data-dot-ops-bind="${dotID}">${icon("link", 13)}<span>保存绑定</span></button>
           </div>
         </div>
       </section>
     </div>
 
     <footer class="dot-ops-footer">
-      <span class="muted">保存运维设定不会重置已有聊天记录或外部渠道绑定，下次唤醒该 Dot 时生效。</span>
-      <button type="button" class="dot-btn is-primary dot-ops-save" data-dot-ops-save="${dotID}">保存运维设定</button>
+      <button type="button" class="dot-btn is-primary dot-ops-save" data-dot-ops-save="${dotID}">${icon("check", 14)}<span>保存运维设定</span></button>
     </footer>
   </div>`;
 }
 
-// renderDotCreateStage 渲染中栏宽敞的「新建 Dot」表单（不再挤在狭小的左侧栏填写）。
+// renderDotCreateStage 渲染中栏宽敞的「新建 Dot」表单（图标化，去小字）。
 export function renderDotCreateStage() {
   return `<div class="dot-ops-card dot-stage-form-card" id="dot-create-form">
     <header class="dot-ops-hero">
       <div class="dot-ops-hero-id">
         <span class="dot-ops-empty-icon" aria-hidden="true">${icon("user", 22)}</span>
         <div class="dot-ops-hero-meta">
-          <span class="eyebrow">Contacts · 新建联系人</span>
-          <h2>新建 Dot 管家</h2>
-          <p class="muted">创建后自动拥有专属 1:1 私聊会话，可在通讯录中随时编辑提示词、派工路由与渠道绑定。</p>
+          <h2>新建 Dot</h2>
         </div>
       </div>
       <div class="dot-ops-hero-actions">
@@ -642,32 +631,28 @@ export function renderDotCreateStage() {
     </header>
     <div class="dot-stage-form-body">
       <div class="dot-ops-col-head">
-        <span class="dot-ops-index">01</span>
-        <div>
-          <strong>基本身份信息</strong>
-          <small class="muted">名称用于生成唯一 ID 与 1:1 私聊会话（建议使用小写字母、数字、- 或 _）</small>
-        </div>
+        <span class="dot-ops-icon" aria-hidden="true">${icon("user", 15)}</span>
+        <strong>基本身份</strong>
       </div>
       <div class="dot-stage-form-grid">
         <label class="dot-inline-field">
-          <span>Dot 名字（必填）</span>
-          <input id="dot-create-name" type="text" placeholder="如：atlas、fe-steward" aria-label="Dot 名字" autocomplete="off" />
+          <span class="dot-field-label">${icon("user", 12)}<span>名字（必填）</span></span>
+          <input id="dot-create-name" type="text" placeholder="atlas" aria-label="Dot 名字" autocomplete="off" />
         </label>
         <label class="dot-inline-field">
-          <span>身份包 Plugin（可选）</span>
-          <input id="dot-create-plugin" type="text" placeholder="如：self_engineering（留空用默认身份）" aria-label="身份包" autocomplete="off" />
+          <span class="dot-field-label">${icon("plugin", 12)}<span>身份包（可选）</span></span>
+          <input id="dot-create-plugin" type="text" placeholder="self_engineering" aria-label="身份包" autocomplete="off" />
         </label>
         <label class="dot-inline-field dot-inline-field-wide">
-          <span>分组 / 所属项目（可选）</span>
-          <input id="dot-create-project" type="text" placeholder="如：seelex（用于通讯录按项目归类，留空归入「未分组」）" aria-label="项目 ID" autocomplete="off" />
+          <span class="dot-field-label">${icon("folder", 12)}<span>分组 / 项目（可选）</span></span>
+          <input id="dot-create-project" type="text" placeholder="seelex" aria-label="项目 ID" autocomplete="off" />
         </label>
       </div>
     </div>
     <footer class="dot-ops-footer">
-      <span class="muted">创建后可在中栏运维资料卡继续配置自定义提示词与多项目路由。</span>
       <div class="dot-ops-hero-actions">
         <button id="dot-create-cancel" type="button" class="dot-btn" data-dot-create-cancel>取消</button>
-        <button id="dot-create-submit" type="button" class="dot-btn is-primary">创建并开启 1:1 私聊</button>
+        <button id="dot-create-submit" type="button" class="dot-btn is-primary">${icon("check", 14)}<span>创建</span></button>
       </div>
     </footer>
   </div>`;
@@ -754,29 +739,26 @@ export function renderDotChatCreateForm(dots = [], ownerDotID = "", kind = "grou
       <div class="dot-ops-hero-id">
         <span class="dot-ops-empty-icon" aria-hidden="true">${icon("team", 22)}</span>
         <div class="dot-ops-hero-meta">
-          <span class="eyebrow">Dots IM · ${resolvedKind === "group" ? "多对多群聊" : "私聊"}</span>
           <h2 class="dot-chat-form-title">${resolvedKind === "group" ? "发起项目群聊" : "新建私聊"}</h2>
-          <p class="muted">勾选入群 Dot 并指定群主，创建后立即出现在会话列表并进入群聊窗口。</p>
         </div>
       </div>
       <button type="button" class="icon-button subtle" data-dot-chat-create-cancel aria-label="取消">${icon("close", 14)}</button>
     </header>
     <div class="dot-stage-form-body">
       <div class="dot-stage-form-grid">
-        <label class="dot-chat-form-field"><span>群主 / Owner Dot</span>
+        <label class="dot-chat-form-field"><span class="dot-field-label">${icon("user", 12)}<span>群主 / Owner Dot</span></span>
           <select name="owner_dot_id">${ownerOptions}</select>
         </label>
-        <label class="dot-chat-form-field"><span>群名称 / 标题</span>
-          <input type="text" name="title" placeholder="${resolvedKind === "group" ? "例如：登录联调群" : "例如：日常沟通"}" />
+        <label class="dot-chat-form-field"><span class="dot-field-label">${icon("message", 12)}<span>群名称</span></span>
+          <input type="text" name="title" placeholder="${resolvedKind === "group" ? "登录联调群" : "日常沟通"}" />
         </label>
       </div>
       ${memberChecks}
     </div>
     <footer class="dot-ops-footer">
-      <span class="muted">群主（Owner）拥有邀请成员与解散群聊权限。</span>
       <div class="dot-chat-form-actions">
         <button type="button" class="dot-btn" data-dot-chat-create-cancel>取消</button>
-        <button type="submit" class="dot-btn is-primary" data-dot-chat-create-submit>创建并进入对话</button>
+        <button type="submit" class="dot-btn is-primary" data-dot-chat-create-submit>${icon("check", 14)}<span>创建</span></button>
       </div>
     </footer>
   </form>`;

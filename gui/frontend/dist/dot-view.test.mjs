@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotChatCreateForm, renderDotDispatchList, renderDotMemoryPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDots } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotChatCreateForm, renderDotContactContextMenu, renderDotDispatchList, renderDotMemoryPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDots } from "./dot-view.js";
 
 // dot-view.test.mjs —— Dot（masteragent）渲染件的纯函数用例（与 scheduled-tasks-view.test.mjs 同款）。
 
@@ -34,7 +34,7 @@ test("renderDots 展示名遮蔽 id + 运行态徽标（防裸 id 回归）", ()
   assert.ok(html.includes("已绑定"), "绑定状态徽标");
   assert.ok(html.includes("运行中"), "master 运行态徽标");
   assert.ok(html.includes("worker 在跑"), "busy 理由展示");
-  assert.ok(html.includes('data-dot-action="open"'), "工作台直接对话入口");
+  assert.ok(!html.includes("dot-row-actions"), "联系人行内不再塞悬浮按钮条（动作收敛至右键菜单）");
   assert.ok(html.includes('data-identicon="agent:atlas"'), "Dot 行使用 identicon 头像");
   assert.ok(html.includes("工作台会话就绪"));
   assert.ok(html.includes("身份包 atlas"));
@@ -44,8 +44,9 @@ test("renderDots 展示名遮蔽 id + 运行态徽标（防裸 id 回归）", ()
   const unboundHtml = renderDots([{ id: "d2", name: "scout", status: "unbound" }], 8);
   assert.ok(!unboundHtml.includes("未绑定渠道"), "未绑定 IM 时不在主行刷屏提示");
   assert.ok(unboundHtml.includes("点击开启会话"));
-  // 行尾设置键仍在（点击展开左栏「Dot 运维」面板，渠道与身份设定都在那里面）。
-  assert.ok(unboundHtml.includes('data-dot-action="settings"'), "行尾设置键仍在（展开运维面板）");
+  const ctxHtml = renderDotContactContextMenu({ id: "d2", name: "scout", status: "unbound" });
+  assert.ok(ctxHtml.includes('data-dot-action="open"'), "右键菜单提供发消息入口");
+  assert.ok(ctxHtml.includes('data-dot-action="settings"'), "右键菜单提供运维资料入口");
 });
 
 test("renderDots 按项目分组（用户语义），空项目归未分组", () => {
@@ -155,12 +156,12 @@ test("renderDots 转义 HTML（注入面）", () => {
   assert.ok(html.includes("&lt;img"));
 });
 
-test("renderDots unbound 行给启动/删除动作，bound 行同时保留停止与删除动作", () => {
-  const html = renderDots([{ id: "d1", name: "scout", status: "unbound" }], 8);
+test("renderDotContactContextMenu unbound 给启动/删除，bound 同时保留停止与删除动作", () => {
+  const html = renderDotContactContextMenu({ id: "d1", name: "scout", status: "unbound" });
   assert.ok(html.includes('data-dot-action="start"'));
   assert.ok(html.includes('data-dot-action="delete"'));
   assert.ok(!html.includes('data-dot-action="stop"'));
-  const boundHtml = renderDots([{ id: "d2", name: "atlas", status: "bound", master_session_ref: { session_id: "s-d2" } }], 8);
+  const boundHtml = renderDotContactContextMenu({ id: "d2", name: "atlas", status: "bound", master_session_ref: { session_id: "s-d2" } });
   assert.ok(boundHtml.includes('data-dot-action="stop"'));
   assert.ok(boundHtml.includes('data-dot-action="delete"'));
 });
