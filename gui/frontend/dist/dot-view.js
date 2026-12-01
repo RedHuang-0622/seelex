@@ -511,7 +511,8 @@ export function renderDotChatHeader({ dot, sessions } = {}) {
 // dot.chat.list 与 dot.session.list。
 
 // renderDotOpsPanel 渲染中栏「Dot 运维资料卡」（NHK 排列之歌双栏网格 + 通用图标，去掉冗余小字）。
-export function renderDotOpsPanel(dot) {
+// plugins 为已安装身份包名称列表，供用户下拉选择/修正无效身份包（防止手打拼写错误）。
+export function renderDotOpsPanel(dot, plugins = []) {
   if (!dot || !dot.id) {
     return `<div class="dot-ops-empty">
       <div class="dot-ops-empty-icon" aria-hidden="true">${icon("user", 26)}</div>
@@ -520,6 +521,13 @@ export function renderDotOpsPanel(dot) {
   }
   const name = String(dot.name || dot.id);
   const plugin = String(dot.plugin || "");
+  const pluginList = Array.isArray(plugins) ? plugins.map(p => String(typeof p === "string" ? p : (p?.name || ""))).filter(Boolean) : [];
+  const pluginMissing = Boolean(plugin && pluginList.length && !pluginList.includes(plugin));
+  const pluginOptions = [
+    `<option value=""${plugin === "" ? " selected" : ""}>（默认身份）</option>`,
+    pluginMissing ? `<option value="${escapeHtml(plugin)}" selected>${escapeHtml(plugin)}（未定义，请重选）</option>` : "",
+    ...pluginList.map(p => `<option value="${escapeHtml(p)}"${p === plugin ? " selected" : ""}>${escapeHtml(p)}</option>`)
+  ].filter(Boolean).join("");
   const customPrompt = String(dot.custom_prompt || "");
   const summary = String(dot.merged_routing_summary || "");
   const routes = Array.isArray(dot.project_map) ? dot.project_map : [];
@@ -542,7 +550,7 @@ export function renderDotOpsPanel(dot) {
         <div class="dot-ops-hero-meta">
           <h2>${escapeHtml(name)}</h2>
           <div class="dot-ops-hero-badges">
-            <span class="chip">${icon("plugin", 12)}<span>${escapeHtml(plugin || "（未绑定身份包）")}</span></span>
+            <span class="chip${pluginMissing ? " is-warn" : ""}">${icon("plugin", 12)}<span>${escapeHtml(plugin || "（未绑定身份包）")}</span></span>
             <span class="chip ${bound ? "is-on" : ""}">${icon("dot", 10)}<span>${escapeHtml(bound ? "工作台就绪" : "待开启")}</span></span>
             ${masterState ? `<span class="chip">${escapeHtml(masterState)}</span>` : ""}
           </div>
@@ -562,6 +570,11 @@ export function renderDotOpsPanel(dot) {
           <span class="dot-ops-icon" aria-hidden="true">${icon("user", 15)}</span>
           <strong>身份与口吻</strong>
         </div>
+
+        <label class="dot-settings-field">
+          <span class="dot-field-label">${icon("plugin", 13)}<span>身份包</span></span>
+          <select id="dot-ops-plugin-select" aria-label="身份包">${pluginOptions}</select>
+        </label>
 
         <label class="dot-settings-field">
           <span class="dot-field-head">
@@ -615,8 +628,13 @@ export function renderDotOpsPanel(dot) {
   </div>`;
 }
 
-// renderDotCreateStage 渲染中栏宽敞的「新建 Dot」表单（图标化，去小字）。
-export function renderDotCreateStage() {
+// renderDotCreateStage 渲染中栏宽敞的「新建 Dot」表单（身份包下拉直选，防拼写错误）。
+export function renderDotCreateStage(plugins = []) {
+  const pluginList = Array.isArray(plugins) ? plugins.map(p => String(typeof p === "string" ? p : (p?.name || ""))).filter(Boolean) : [];
+  const pluginOptions = [
+    `<option value="">（默认身份）</option>`,
+    ...pluginList.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`)
+  ].join("");
   return `<div class="dot-ops-card dot-stage-form-card" id="dot-create-form">
     <header class="dot-ops-hero">
       <div class="dot-ops-hero-id">
@@ -641,7 +659,7 @@ export function renderDotCreateStage() {
         </label>
         <label class="dot-inline-field">
           <span class="dot-field-label">${icon("plugin", 12)}<span>身份包（可选）</span></span>
-          <input id="dot-create-plugin" type="text" placeholder="self_engineering" aria-label="身份包" autocomplete="off" />
+          <select id="dot-create-plugin" aria-label="身份包">${pluginOptions}</select>
         </label>
         <label class="dot-inline-field dot-inline-field-wide">
           <span class="dot-field-label">${icon("folder", 12)}<span>分组 / 项目（可选）</span></span>

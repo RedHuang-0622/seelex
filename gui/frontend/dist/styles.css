@@ -10262,7 +10262,9 @@ html[data-workspace-mode="dots"] .empty-state-dots { display: flex; }
     grid-template-columns: 1fr;
   }
 }
-.dot-stage-form-card input[type="text"] {
+.dot-stage-form-card input[type="text"],
+.dot-stage-form-card select,
+.dot-ops-stage .dot-settings-field select {
   height: 34px;
   margin: 0;
   padding: 0 10px;
@@ -10271,6 +10273,10 @@ html[data-workspace-mode="dots"] .empty-state-dots { display: flex; }
   background: var(--surface-2);
   color: var(--text);
   font-size: 13px;
+}
+.dot-ops-hero-badges .chip.is-warn {
+  color: var(--status-failed);
+  border-color: var(--border-failed);
 }
 .dot-ops-stage .dot-chat-create-form {
   padding: 0;

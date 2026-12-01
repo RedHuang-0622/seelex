@@ -8556,6 +8556,16 @@ async function refreshDotPanel({ ensureActiveSession = false } = {}) {
 //   左栏 → 微信式统一 IM 会话列表（1:1 私聊保证 + m:n 群聊）+ 通讯录常驻群聊；
 //   中栏 → Dot 运维资料卡（非新建表单态时）+ IM 群头栏；
 //   右栏 → #dot-dock 四页（群聊 Todo / Dot Todo / Worker 指针 / 专属记忆与 Dream）。
+function installedDotPluginNames() {
+  try {
+    const list = client?.current?.()?.plugins;
+    if (!Array.isArray(list)) return [];
+    return list.map(p => String(p?.name || "")).filter(Boolean).sort();
+  } catch {
+    return [];
+  }
+}
+
 async function syncDotPanels(dot) {
   const opsHost = document.getElementById("dot-ops");
   const headerHost = document.getElementById("dot-chat-header");
@@ -8570,7 +8580,7 @@ async function syncDotPanels(dot) {
     renderDotDockPanels({ records: [], chats: [], pointers: [] });
     return;
   }
-  if (opsHost && !dotPanelCreateOpen) opsHost.innerHTML = renderDotOpsPanel(dot);
+  if (opsHost && !dotPanelCreateOpen) opsHost.innerHTML = renderDotOpsPanel(dot, installedDotPluginNames());
   // 拉取所有 Dot 的会话并去重：保证「有 Dot 联系人就一定有 1:1 私聊会话」，
   // 同时汇总所有 m:n 项目群聊供「会话」页与「联系人 > 群聊」消费。
   const sessionMap = new Map();
@@ -8833,7 +8843,7 @@ function openDotCreateInStage() {
   openDotOpsStage();
   const opsHost = document.getElementById("dot-ops");
   if (opsHost) {
-    opsHost.innerHTML = renderDotCreateStage();
+    opsHost.innerHTML = renderDotCreateStage(installedDotPluginNames());
     document.getElementById("dot-create-name")?.focus();
   }
 }
@@ -9586,6 +9596,8 @@ elements["dot-ops"]?.addEventListener("click", async event => {
   if (saveBtn) {
     const dotID = saveBtn.dataset.dotOpsSave || "";
     const dot = (dotPanelDots || []).find(entry => entry?.id === dotID) || {};
+    const pluginSelect = document.getElementById("dot-ops-plugin-select");
+    const selectedPlugin = pluginSelect ? String(pluginSelect.value || "") : String(dot.plugin || "");
     const customPrompt = document.getElementById("dot-custom-prompt-input")?.value || "";
     const summary = document.getElementById("dot-routing-summary-input")?.value || "";
     const projects = [];
@@ -9596,7 +9608,7 @@ elements["dot-ops"]?.addEventListener("click", async event => {
       projects.push({ workspace_id: workspaceID, project_name: note, responsibility_note: note });
     }
     try {
-      await invoke("DotUpdate", dotID, String(dot.name || dotID), String(dot.plugin || ""), customPrompt, summary, projects);
+      await invoke("DotUpdate", dotID, String(dot.name || dotID), selectedPlugin, customPrompt, summary, projects);
       showToast({ message: "Dot 运维设定已保存（下次唤醒生效）" });
       await refreshDotPanel();
     } catch (error) {
