@@ -338,6 +338,12 @@ func dotTurnContext(ctx context.Context, dotID, sessionID string, runtime plugin
 			Role:     dto.RoleDot,
 			BranchID: strings.TrimSpace(sessionID),
 		})
+		if contracthub.TurnDotContextFromContext(ctx) == nil && strings.TrimSpace(sessionID) != "" {
+			ctx = contracthub.WithTurnDotContext(ctx, &contracthub.DotTurnContext{
+				DotID:         dotID,
+				ChatSessionID: strings.TrimSpace(sessionID),
+			})
+		}
 	}
 	if len(plugins) > 0 && runtime != nil {
 		ctx = runtime.WithPluginAssembly(ctx, plugins)

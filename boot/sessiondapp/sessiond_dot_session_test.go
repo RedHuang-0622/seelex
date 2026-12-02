@@ -1,13 +1,17 @@
 package sessiondapp
 
 import (
+	"bytes"
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	frameworktools "github.com/RedHuang-0622/Seele/tools"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
+	"github.com/RedHuang-0622/seelex/contract/dto"
+	storedot "github.com/RedHuang-0622/seelex/store/dot"
 )
 
 // sessiond_dot_session_test.go —— D8 的判据（docs/arch/dots-v2-session-centric-im.md
@@ -106,5 +110,82 @@ func TestDotSessiondProcessIsolationAndCodeToolStripping(t *testing.T) {
 	// ⑤ 禁运非内联 provider 门禁：jobs_manage 不在纯管家白名单中，且 applyDotStewardToolWhitelist 显式卸载 seele_jobs。
 	if _, ok := whitelist["jobs_manage"]; ok {
 		t.Fatalf("Dot 管家白名单不得包含 jobs_manage")
+	}
+}
+
+// TestDotSessionStewardToolsVisibleWithDomainPlugin 是纯管家工具可见性的结构门禁：
+// 当 Dot 绑定领域插件（如 software-engineering，其 include 列表仅含代码/终端工具）且
+// 宿主全局也可能激活该插件时，经过完整 dot-session 装配（applyTeammateWiring →
+// registerDotTools → applyDotStewardToolWhitelist → dotTurnContext）后：
+//  1. 管家工具（dot_roster / dot_task_board / dot_dispatch_workers / memory_* / get_time）全部可见；
+//  2. 代码/终端/团队作业工具（read_file / write_file / bash / jobs_manage）全部不可见；
+//  3. dispatchKeyAnchorFromContext 在 GUI 路径下能定位聊天会话与提交身份。
+func TestDotSessionStewardToolsVisibleWithDomainPlugin(t *testing.T) {
+	t.Setenv("SEELEX_PLUGINS", filepath.Join("..", "..", "plugins"))
+	dataRoot := t.TempDir()
+	storePath := filepath.Join(dataRoot, "sessions")
+	if err := os.MkdirAll(storePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const dotID = "dot-gate"
+	const sessionID = "s-dot-gate"
+	assembly, err := RunSessionAssembly(storePath, sessionID, "")
+	if err != nil {
+		t.Fatalf("RunSessionAssembly: %v", err)
+	}
+	defer assembly.Close()
+
+	// 刻意激活 software-engineering 模拟宿主全局默认工程插件场景。
+	if assembly.Plugins != nil {
+		_ = assembly.Plugins.Activate(context.Background(), "software-engineering")
+	}
+
+	app := &SessiondApp{
+		opts: SessiondOptions{
+			Role:      SessiondRoleDotSession,
+			StorePath: storePath,
+			SessionID: sessionID,
+			Out:       &bytes.Buffer{},
+		},
+		wiring: TeammateWiring{
+			RoleName: "test",
+			Plugins:  []string{"software-engineering"},
+			Dot: DotIdentity{
+				ID:   dotID,
+				Name: "test",
+				RoutingSummary: dto.FormatDotRoutingSummary("", []dto.ProjectRouteEntry{
+					{WorkspaceID: "ws-feed", ProjectName: "seelex_feed", ResponsibilityNote: "消息流服务"},
+				}),
+			},
+		},
+	}
+	if err := app.applyTeammateWiring(assembly); err != nil {
+		t.Fatalf("applyTeammateWiring: %v", err)
+	}
+	registerDotRosterTool(assembly.Runtime, storedot.New(), dataRoot)
+	registerDotDispatchTools(assembly.Runtime, newDispatchCaptureLink().link)
+	app.applyDotStewardToolWhitelist(assembly)
+
+	// dot-session 回合不传工程插件做工具面相交（turnPlugins=nil）。
+	turnCtx := dotTurnContext(context.Background(), dotID, sessionID, assembly.Runtime, nil)
+	turnCtx = WithTurnClientMsgIDs(turnCtx, "cmsg-gate-1")
+
+	visible := map[string]bool{}
+	for _, tool := range assembly.Runtime.VisibleTools(turnCtx) {
+		visible[tool.Name] = true
+	}
+	for _, required := range []string{"dot_roster", "dot_task_board", "dot_dispatch_workers", "dot_cancel_dispatch", "dot_resume_worker", "get_time"} {
+		if !visible[required] {
+			t.Fatalf("dot-session 绑定 software-engineering 后管家工具 %q 被错误隐藏（visible=%v）", required, visible)
+		}
+	}
+	for _, forbidden := range []string{"read_file", "write_file", "edit_file", "bash", "grep_search", "glob", "jobs_manage"} {
+		if visible[forbidden] {
+			t.Fatalf("dot-session 仍暴露禁运工程工具 %q", forbidden)
+		}
+	}
+	keySess, keyMsg := dispatchKeyAnchorFromContext(turnCtx)
+	if keySess != sessionID || keyMsg != "cmsg-gate-1" {
+		t.Fatalf("GUI 路径派发锚点缺失：session=%q msg=%q", keySess, keyMsg)
 	}
 }

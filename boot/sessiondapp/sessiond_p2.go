@@ -3,6 +3,7 @@ package sessiondapp
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/RedHuang-0622/Seele/seelectx"
 	"github.com/RedHuang-0622/Seele/types"
@@ -200,6 +201,11 @@ func SessionP2InvocationsWithStream(sessionAssembly *SessionAssembly, dotID stri
 			turnCtx := hostInvokeTurnContext(ctx)
 			if dotID != "" {
 				turnCtx = dotTurnContext(turnCtx, dotID, params.Ref.SessionID, sessionAssembly.Runtime, dotPlugins)
+				if msgID := strings.TrimSpace(params.Request.ClientMsgID); msgID != "" {
+					turnCtx = WithTurnClientMsgIDs(turnCtx, msgID)
+				} else if len(TurnClientMsgIDsFromContext(turnCtx)) == 0 {
+					turnCtx = WithTurnClientMsgIDs(turnCtx, "gui-"+strings.TrimSpace(params.Ref.SessionID))
+				}
 			}
 			return conversation.Chat(turnCtx, params.Ref, params.Request)
 		}

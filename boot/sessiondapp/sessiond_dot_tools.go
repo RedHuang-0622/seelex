@@ -550,5 +550,10 @@ func (a *SessiondApp) applyDotStewardToolWhitelist(assembly *SessionAssembly) {
 			removed = append(removed, "provider:"+provider)
 		}
 	}
+	// 纯管家进程停用宿主全局激活插件，防止默认工程插件（如 software-engineering）
+	// 的 include 规则在 PluginFilter 阶段把 dot_* / memory_* 过滤掉。
+	if assembly.Plugins != nil {
+		_ = assembly.Plugins.Deactivate(context.Background())
+	}
 	fmt.Fprintf(a.opts.Out, "Dot 纯管家工具白名单已生效：移除 %d 个非管家工具/提供者（物理拔手，注册表零残留）\n", len(removed))
 }

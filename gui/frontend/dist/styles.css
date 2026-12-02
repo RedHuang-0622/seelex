@@ -725,18 +725,6 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 
 /* ---------- 5. Conversation ---------- */
 .workspace { position: relative; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
-/* Tracebench 签名：中栏时间基线，事件挂线打点 */
-.trace-rail {
-  position: absolute;
-  z-index: var(--layer-base);
-  top: 0;
-  bottom: 0;
-  left: max(8px, calc((100% - 860px) / 2 - 21px));
-  width: 1px;
-  pointer-events: none;
-  background: linear-gradient(to bottom, var(--tick) 0%, var(--tick) 88%, transparent 100%);
-}
-.workspace:has(#empty-state:not(.hidden)) .trace-rail { display: none; }
 
 /* 停靠宿主：主视图与右栏都按“页签条 + 内容宿主”组织，子页面板随布局在
    两个宿主间移动；每个宿主同一时刻只展示当前激活子页。 */
@@ -3608,19 +3596,16 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .sched-empty span { color: var(--faint); font-size: 12px; line-height: 1.5; }
 
 /* 定时任务编辑器住在中栏：左侧计划列表仍可见，保存后才回会话。 */
-.workspace.is-task-schedule > #trace-rail,
 .workspace.is-task-schedule > #conversation-tabs,
 .workspace.is-task-schedule > #main-host,
 .workspace.is-task-schedule > #message-queue,
 .workspace.is-task-schedule > #composer {
   display: none !important;
 }
-.workspace.is-plugin-manager > #trace-rail,
 .workspace.is-plugin-manager > #conversation-tabs,
 .workspace.is-plugin-manager > #main-host,
 .workspace.is-plugin-manager > #message-queue,
 .workspace.is-plugin-manager > #composer,
-.workspace.is-dot-ops > #trace-rail,
 .workspace.is-dot-ops > #conversation-tabs,
 .workspace.is-dot-ops > #main-host,
 .workspace.is-dot-ops > #message-queue,

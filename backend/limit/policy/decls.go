@@ -341,27 +341,28 @@ var toolDeclRows = []ToolDeclRow{
 		},
 	},
 	{
-		// Dot 传唤另一 Dot（v30 M2 二批，S08）：经 hub 建/复用 a2a 会话并投递
-		// 开场白——对外发起新会话（控制面），零审批豁免面与 im_send 同族。
+		// Dot 传唤另一 Dot 与群聊管理（v30 M2 二批，S08）：经本地 hub 建/复用会话并
+		// 投递开场白——属于本地多 Agent 控制面（与 fork_subagents / subagent_dispatch
+		// 同族：Effect=Proc, Risk=Dangerous, AlwaysAsk=true），在默认 confirm 档位下
+		// 走审批询问而非被 Net 沙箱硬拒绝。
 		Package: "boot/sessiondapp",
 		Tools:   []string{"dot_summon", "dot_chat_create", "dot_chat_invite", "dot_chat_leave"},
 		Decl: defaultpolicy.Decl{
-			Effect:    defaultpolicy.Net,
-			Risk:      defaultpolicy.Irreversible,
+			Effect:    defaultpolicy.Proc,
+			Risk:      defaultpolicy.Dangerous,
 			AlwaysAsk: true,
 		},
 	},
 	{
-		// 任务派发控制面（v30 M3，裁决 11/13/14，S13/S22/S23）：派发 Worker 会话
-		//（对外发起新会话，与 dot_summon 同族）、级联刹停在途工作（不可逆）、
-		// 携人类锚点提权续跑（不可逆控制面）。三者都是"改外部会话世界"的控制
-		// 动作（Net + Irreversible + AlwaysAsk）；锚点的真实性校验在板侧协议层
-		// （VerifyHumanMessageExists），这里的档位只是控制面一致性。
+		// 任务派发控制面（v30 M3，裁决 11/13/14，S13/S22/S23）：经本地 hub 派发
+		// Worker 会话、级联刹停在途工作、携人类锚点提权续跑。与 fork_subagents /
+		// subagent_dispatch 同属本地多 Agent 控制面（Proc + Dangerous + AlwaysAsk），
+		// 确保默认 confirm 档位下经用户确认即可派发，不被 Net 沙箱硬拒绝。
 		Package: "boot/sessiondapp",
 		Tools:   []string{"dot_dispatch_workers", "dot_cancel_dispatch", "dot_resume_worker"},
 		Decl: defaultpolicy.Decl{
-			Effect:    defaultpolicy.Net,
-			Risk:      defaultpolicy.Irreversible,
+			Effect:    defaultpolicy.Proc,
+			Risk:      defaultpolicy.Dangerous,
 			AlwaysAsk: true,
 		},
 	},

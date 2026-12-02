@@ -260,15 +260,22 @@ func (a *SessiondApp) Serve() error {
 	}
 	// Dot master 装配面（v26 C-5）：身份包与员工同机制（applyTeammateWiring 一份），
 	// 差异只在回合执行器——master 是 root 主体，只带能力轴（MasterTurnRunner）。
+	// v30 D8：--role=dot-session 纯管家进程的工具面由 applyDotStewardToolWhitelist
+	// 物理拔手决定；身份包（如 software-engineering）只提供系统提示词人设，不得再经
+	// WithPluginAssembly 按工程插件 include 列表相交（否则会把 dot_* / memory_* 全部剪掉）。
+	var dotTurnPlugins []string
 	if a.wiring.IsMaster() {
 		if err := a.applyTeammateWiring(assembly); err != nil {
 			record.finish(err)
 			_ = a.Shutdown()
 			return err
 		}
+		if a.opts.Role != SessiondRoleDotSession {
+			dotTurnPlugins = append([]string(nil), a.wiring.Plugins...)
+		}
 		turn = &MasterTurnRunner{
 			Inner:   hostTurnRunner(assembly),
-			Plugins: append([]string(nil), a.wiring.Plugins...),
+			Plugins: dotTurnPlugins,
 			Runtime: assembly.Runtime,
 			// v30 D1：Dot 回合带 Dot 对话记忆作用域（memory_* 落 dots/<id>/dots_memory）。
 			DotID: a.wiring.Dot.ID,
@@ -376,7 +383,7 @@ func (a *SessiondApp) Serve() error {
 			SessionSubagentDetailInvocations(assembly),
 			SessionP1Invocations(assembly),
 			SessionP1BInvocations(assembly),
-			SessionP2InvocationsWithStream(assembly, a.wiring.Dot.ID, a.wiring.Plugins, publishPromptDelta),
+			SessionP2InvocationsWithStream(assembly, a.wiring.Dot.ID, dotTurnPlugins, publishPromptDelta),
 			SessionP3Invocations(assembly),
 			SessionP4Invocations(assembly, workspaceAudit),
 			SessionP5Invocations(assembly),
