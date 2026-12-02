@@ -19,6 +19,8 @@ const (
 	// RoleTeammate 是 team 里被派活的成员（一个 Work Item 一个 teammate 会话）的
 	// 账号类别：队友走自己这一档的供应商/模型，不再从 agent/subagent 里蹭。
 	RoleTeammate = dto.RoleTeammate
+	// RoleDot 是 Dot 管家会话的账号类别；未配置时回退 agent。
+	RoleDot = dto.RoleDot
 )
 
 // DefaultTemperature 是账号未显式配置 temperature 时的采样温度。
@@ -95,7 +97,7 @@ func ReasoningEffortVocabulary() []string { return dto.ReasoningEffortVocabulary
 // 保留单账号安装的可用性）。
 func FallbackRoles(role AccountRole) []AccountRole {
 	switch role {
-	case RoleGoalPlan, RoleSubAgent, RoleTeammate:
+	case RoleGoalPlan, RoleSubAgent, RoleTeammate, RoleDot:
 		return []AccountRole{RoleAgent}
 	default:
 		return nil

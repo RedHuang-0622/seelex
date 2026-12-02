@@ -53,6 +53,11 @@ type DotPluginCatalog interface {
 	InstalledPlugins() []string
 }
 
+// DotWorkspaceCatalog 是 DotRegistry 的可选扩展口：下发已登记工作区目录给 dot.list。
+type DotWorkspaceCatalog interface {
+	InstalledWorkspaces() []dto.WorkspaceCreateResult
+}
+
 // DotJurisdictionRefusal 允许 application/hub/server 从端口返回的错误里取出结构性拒绝码，
 // 而不反向依赖 store/dot。
 type DotJurisdictionRefusal interface {

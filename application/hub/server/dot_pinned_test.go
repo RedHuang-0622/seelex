@@ -267,3 +267,77 @@ func TestWakeLaunchErrorDoesNotReportNoLauncher(t *testing.T) {
 		t.Fatalf("错误信息丢失真实原因：%s", resp.Error.Message)
 	}
 }
+
+type stubCreatePrewarmDotRegistry struct {
+	stubBoundDotRegistry
+}
+
+func (r *stubCreatePrewarmDotRegistry) Create(_ context.Context, spec dto.DotSpec, projectID string) (dto.DotView, error) {
+	id := "dot-created-prewarm"
+	r.view = dto.DotView{
+		ID:      id,
+		Name:    spec.Name,
+		Plugin:  spec.Plugin,
+		Project: projectID,
+		Status:  dto.DotStatusUnbound,
+		ConversationRef: &dto.DotConversationRef{
+			DotID:     id,
+			SessionID: dto.DotConversationSessionID(id),
+		},
+	}
+	return r.view, nil
+}
+
+// TestDotCreateSeedsDormantDirectSessionWithoutSpawningHost —— 验证 1:1 私聊生命周期拍板：
+// 注册 Dot（dot.edit create）的那一刻立即在 Hub 索引预热 s-<dot_id> 的 dormant 行，但绝不拉起
+// sessiond 进程；当用户第一次点击进入私聊（session.resume）或冷重启缺行时，才惰性拉起宿主。
+func TestDotCreateSeedsDormantDirectSessionWithoutSpawningHost(t *testing.T) {
+	reg := &stubCreatePrewarmDotRegistry{}
+	launchCalls := 0
+	launcher := launchFunc(func(context.Context, apphub.LaunchRequest) error {
+		launchCalls++
+		return errors.New("test sentinel: host launch attempted")
+	})
+	h := newHarnessWithOptions(t, Options{
+		Index:    apphub.NewMemoryIndex(),
+		Leases:   apphub.NewMemoryLeases(),
+		Dots:     reg,
+		Launcher: launcher,
+	})
+	c := h.dialAndHello()
+	created := decodeResult[contracthub.DotEditResult](t, c.mustRequest(contracthub.MethodDotEdit, map[string]any{
+		"op":   contracthub.DotOpCreate,
+		"spec": map[string]any{"name": "hermes"},
+	}))
+	directID := dto.DotConversationSessionID(created.Dot.ID)
+	if launchCalls != 0 {
+		t.Fatalf("dot.create 只应预热元数据，不得提前拉起 sessiond 进程（launchCalls=%d）", launchCalls)
+	}
+	entry, err := h.index.Get(context.Background(), directID)
+	if err != nil {
+		t.Fatalf("dot.create 后索引应已预热 1:1 私聊 %s，实际 err=%v", directID, err)
+	}
+	if entry.State != contracthub.SessionStateDormant {
+		t.Fatalf("预热私聊初始态应为 dormant，实得 %s", entry.State)
+	}
+
+	// 模拟冷重启后索引缺行（尚未产生聊天记录），第一次点击恢复（session.resume）应补行并惰性拉起宿主。
+	coldHarness := newHarnessWithOptions(t, Options{
+		Index:    apphub.NewMemoryIndex(),
+		Leases:   apphub.NewMemoryLeases(),
+		Dots:     reg,
+		Launcher: launcher,
+	})
+	coldClient := coldHarness.dialAndHello()
+	resp := coldClient.request(contracthub.MethodSessionResume, map[string]any{"session_id": directID})
+	if resp.Error != nil && resp.Error.Code == contracthub.ErrCodeSessionNotFound {
+		t.Fatalf("首次点击未绑 master 的 Dot 1:1 私聊 %s 不应报 SESSION_NOT_FOUND：%s", directID, resp.Error.Message)
+	}
+	if launchCalls != 1 {
+		t.Fatalf("首次点击私聊时才应惰性拉起 sessiond 进程（want 1, got %d）", launchCalls)
+	}
+}
+
+type launchFunc func(context.Context, apphub.LaunchRequest) error
+
+func (f launchFunc) Launch(ctx context.Context, req apphub.LaunchRequest) error { return f(ctx, req) }

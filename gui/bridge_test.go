@@ -759,8 +759,8 @@ func TestBridgeForwardsOtherCommands(t *testing.T) {
 	}
 	// 角色词表同样由后端下发（源头 contract/dto 的 AccountRole 常量）：界面添加账号
 	// 的下拉从宿主读，不写死一份。
-	if roles := bridge.AccountRoles(); len(roles) != 4 || roles[0] != "agent" || roles[3] != "teammate" {
-		t.Fatalf("角色词表 = %v, want [agent subagent goalplan teammate]", roles)
+	if roles := bridge.AccountRoles(); len(roles) != 5 || roles[0] != "agent" || roles[4] != "dot" {
+		t.Fatalf("角色词表 = %v, want [agent subagent goalplan teammate dot]", roles)
 	}
 	// 手动添加账号（设置 → 账户 → 添加）：Bridge 只转发草稿并返回生效回执（含账号名）。
 	fake.accountAddResult = application.AccountAddResult{Name: "agent-2", Role: "agent", Provider: "openai", Model: "deepseek-flash"}

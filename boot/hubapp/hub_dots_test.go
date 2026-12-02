@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	chatstore "github.com/RedHuang-0622/seelex/store/chatsession"
 )
 
 // hub_dots_test.go —— Dot 注册表装配面（apphub.DotRegistry 真实现）的判据。
@@ -261,5 +262,92 @@ func TestHubDotRegistryRejectsUndefinedPluginOnCreateAndUpdate(t *testing.T) {
 	}
 	if updated.Plugin != "software-engineering" {
 		t.Fatalf("Plugin=%q want software-engineering", updated.Plugin)
+	}
+}
+
+func TestHubDotRegistryResolvesFolderRoutesAndListsWorkspaces(t *testing.T) {
+	root := t.TempDir()
+	dirA := filepath.Join(root, "repo-alpha")
+	dirB := filepath.Join(root, "repo-beta")
+	if err := os.MkdirAll(dirA, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dirB, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	registry := newHubDotRegistry(root, 0)
+	ctx := context.Background()
+	created, err := registry.Create(ctx, dto.DotSpec{Name: "steward"}, "")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	// 用户通过「选择文件夹」批量交由该 Dot 管辖（不手填 workspace_id）。
+	updated, err := registry.Update(ctx, created.ID, dto.DotSpec{
+		Name: "steward",
+		ProjectMap: dto.ProjectRoutingBundle{
+			Projects: []dto.ProjectRouteEntry{
+				{ProjectName: "alpha", RootPath: dirA, ResponsibilityNote: "核心后端"},
+				{ProjectName: "beta", RootPath: dirB, ResponsibilityNote: "桌面端 GUI"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Update(批量文件夹工作区): %v", err)
+	}
+	if len(updated.ProjectMap) != 2 {
+		t.Fatalf("ProjectMap len=%d want 2", len(updated.ProjectMap))
+	}
+	if updated.ProjectMap[0].WorkspaceID == "" || updated.ProjectMap[1].WorkspaceID == "" {
+		t.Fatalf("文件夹路径应自动注册并回填权威 WorkspaceID: %+v", updated.ProjectMap)
+	}
+	if updated.ProjectMap[0].RootPath == "" || updated.ProjectMap[0].ProjectName != "alpha" {
+		t.Fatalf("读回投影应保留名称与真实路径: %+v", updated.ProjectMap[0])
+	}
+
+	// 再次保存同一路径应复用同一 WorkspaceID（幂等去重，不重复建工作区）。
+	firstID := updated.ProjectMap[0].WorkspaceID
+	updatedAgain, err := registry.Update(ctx, created.ID, dto.DotSpec{
+		Name: "steward",
+		ProjectMap: dto.ProjectRoutingBundle{
+			Projects: []dto.ProjectRouteEntry{
+				{ProjectName: "alpha", RootPath: dirA, ResponsibilityNote: "核心后端（更新说明）"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("二次 Update: %v", err)
+	}
+	if updatedAgain.ProjectMap[0].WorkspaceID != firstID {
+		t.Fatalf("同路径重复保存产生了新 WorkspaceID: got %s want %s", updatedAgain.ProjectMap[0].WorkspaceID, firstID)
+	}
+
+	cat, ok := registry.(*hubDotRegistry)
+	if !ok {
+		t.Fatalf("registry 类型不符: %T", registry)
+	}
+	if ws := cat.InstalledWorkspaces(); len(ws) != 2 {
+		t.Fatalf("InstalledWorkspaces len=%d want 2 (%+v)", len(ws), ws)
+	}
+}
+
+func TestHubDotRegistryCreatePrewarmsDirectConversation(t *testing.T) {
+	root := t.TempDir()
+	registry := newHubDotRegistry(root, 0)
+	ctx := context.Background()
+
+	created, err := registry.Create(ctx, dto.DotSpec{Name: "hermes"}, "")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	directID := dto.DotConversationSessionID(created.ID)
+	cs, found, getErr := chatstore.New().Get(root, directID)
+	if getErr != nil || !found || cs.Kind != chatstore.KindDirect || cs.OwnerDotID != created.ID {
+		t.Fatalf("Dot 注册那一刻应预热 1:1 私聊建档 %s，实际 found=%v cs=%+v err=%v", directID, found, cs, getErr)
+	}
+	workdir := filepath.Join(root, "dots", created.ID)
+	if _, statErr := os.Stat(workdir); statErr != nil {
+		t.Fatalf("Dot 注册那一刻应预建专属工作目录 %s，实际 err=%v", workdir, statErr)
 	}
 }

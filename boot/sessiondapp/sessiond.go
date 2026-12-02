@@ -327,6 +327,15 @@ func (a *SessiondApp) Serve() error {
 		}
 		return liveHost.emitFact(event.Kind, event.Payload)
 	}
+	publishPromptDelta := func(streamID, text string) {
+		if liveHost == nil || text == "" {
+			return
+		}
+		_ = liveHost.publishLive("prompt.optimize.delta", map[string]any{
+			"stream_id": streamID,
+			"text":      text,
+		}, 0)
+	}
 	host, err := RunHost(HostOptions{
 		PipePath: a.opts.PipePath, StateDir: a.opts.StateDir,
 		SessionID: a.opts.SessionID, DataRoot: dataRoot,
@@ -367,7 +376,7 @@ func (a *SessiondApp) Serve() error {
 			SessionSubagentDetailInvocations(assembly),
 			SessionP1Invocations(assembly),
 			SessionP1BInvocations(assembly),
-			SessionP2Invocations(assembly),
+			SessionP2InvocationsWithStream(assembly, a.wiring.Dot.ID, publishPromptDelta),
 			SessionP3Invocations(assembly),
 			SessionP4Invocations(assembly, workspaceAudit),
 			SessionP5Invocations(assembly),

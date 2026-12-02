@@ -290,6 +290,33 @@ func (r *Runtime) QuickChat() (seelectx.QuickChat, error) {
 	return seelectx.NewQuickChat(r.completer)
 }
 
+// CompleteStream 复用主链路的流式 completer 执行一次无工具单轮流式补全（供提示词
+// 优化等交互式辅助功能逐 token 输出）；未装配 streamer 时透明降级到 QuickChat。
+func (r *Runtime) CompleteStream(ctx context.Context, messages []types.Message, onChunk func(string)) (string, error) {
+	if r == nil {
+		return "", errors.New("assemble: runtime is nil")
+	}
+	if r.streamer != nil {
+		content, _, _, err := r.streamer.CompleteStream(ctx, messages, nil, onChunk)
+		return content, err
+	}
+	qc, err := r.QuickChat()
+	if err != nil {
+		return "", err
+	}
+	msg, err := qc.Complete(ctx, seelectx.QuickChatRequest{Messages: messages})
+	if err != nil {
+		return "", err
+	}
+	if msg.Content == nil {
+		return "", nil
+	}
+	if onChunk != nil && *msg.Content != "" {
+		onChunk(*msg.Content)
+	}
+	return *msg.Content, nil
+}
+
 // seelexCompressor 构造压缩器：短历史快速路径 + QuickChat 结构化 checkpoint
 // （共享账号 completer 的隔离调用，无工具、独立 history）。
 func (r *Runtime) seelexCompressor() seelectx.Compressor {

@@ -25,6 +25,9 @@ const (
 	RoleSubAgent AccountRole = "subagent"
 	RoleGoalPlan AccountRole = "goalplan"
 	RoleTeammate AccountRole = "teammate"
+	// RoleDot 是 Dot 常驻管家/IM 会话的账号类别：支持在 accounts.yaml 里为 Dot
+	// 单独配置对话型供应商/模型；未配置时按 FallbackRoles 回退 agent。
+	RoleDot AccountRole = "dot"
 )
 
 // SubagentPolicy 是子代理执行策略（fork 数量/并发/节点循环上限）。

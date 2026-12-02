@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -474,6 +475,21 @@ func (s *Server) noteLiveFacts(ctx context.Context, sessionID string, events []c
 	}
 	s.noteActivity(ctx, sessionID)
 	for _, event := range events {
+		if event.Kind == "prompt.optimize.delta" {
+			var delta struct {
+				StreamID string `json:"stream_id"`
+				Text     string `json:"text"`
+			}
+			if json.Unmarshal(event.Payload, &delta) == nil && delta.Text != "" {
+				s.publishBoardEvent(contracthub.MethodBoardEvent, sessionID, map[string]any{
+					"kind":       "prompt.optimize.delta",
+					"session_id": sessionID,
+					"stream_id":  delta.StreamID,
+					"text":       delta.Text,
+				})
+			}
+			continue
+		}
 		if contracthub.IsTerminalTurnEvent(event.Kind) {
 			// Worker 回合终态 → 派发看板回写（v30 M3，S13/S21）：经磁盘反向索引
 			// 定位订阅看板；不是派发 Worker 时零影响。广播载荷由实现给出。

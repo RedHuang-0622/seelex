@@ -109,6 +109,8 @@ type ProjectRouteEntry struct {
 	WorkspaceID string `json:"workspace_id"`
 	// ProjectName 是展示名（防裸 id）。
 	ProjectName string `json:"project_name,omitempty"`
+	// RootPath 是工作区真实文件夹路径（打开文件夹直选时上送，板侧自动建档/去重并回填 WorkspaceID）。
+	RootPath string `json:"root_path,omitempty"`
 	// ResponsibilityNote 是派工判据说明（"什么样的活派给该项目"）。
 	ResponsibilityNote string `json:"responsibility_note,omitempty"`
 }

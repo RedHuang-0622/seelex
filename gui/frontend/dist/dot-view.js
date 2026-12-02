@@ -463,44 +463,86 @@ export function renderDotTaskBoard(records = [], dotID = "") {
   return `<div class="dot-task-board" data-board-dot="${escapeHtml(String(dotID))}">${items}</div>`;
 }
 
-// renderDotChatHeader 渲染 dots 形态的 IM 头栏：当前 Dot（头像+名+状态）与它的
-// 聊天窗口（私聊/群聊/传唤）；群聊额外展示驻群 Dot 头像组（"驻群 Dots" 的唯一
-// 数据面是 dot.chat.list 的 members）。
-export function renderDotChatHeader({ dot, sessions } = {}) {
+// renderDotChatHeader 渲染 dots 形态的 WeChat 风格 IM 对话顶栏（NHK 网格对齐、
+// 单行无嵌套卡片框）：左侧展示当前会话（私聊 Dot 头像+名+状态+身份包，或群聊名+成员数+
+// 驻群头像组）；右侧放清晰的横向操作按钮（群管理 / 运维资料 / 刷新）。
+export function renderDotChatHeader({ dot, sessions, activeSessionID = "" } = {}) {
   if (!dot || !dot.id) return "";
-  const name = String(dot.name || dot.id);
-  const avatar = renderAvatar("agent", name, 26, { decorative: true });
-  const status = dot.status === "bound" ? "工作台就绪" : "待开启";
   const list = Array.isArray(sessions) ? sessions : [];
-  const windows = list.slice(0, 6).map(session => {
-    const kind = CHAT_KIND_LABELS[session.kind] || session.kind || "";
-    const title = String(session.title || "").trim() || kind;
-    const members = (session.members || []).slice(0, 5).map(id => renderAvatar("agent", String(id), 16, { decorative: true })).join("");
-    const isGroup = String(session.kind || "") === "group";
-    const isOwner = String(session.owner_dot_id || "") === String(dot.id);
-    const sid = escapeHtml(String(session.session_id || ""));
-    const groupActions = isGroup ? `<span class="dot-chat-window-actions">
-      <button type="button" class="dot-pill-btn is-xs" data-chat-action="invite" data-chat-session="${sid}" title="拉 Dot 入群">+ 拉入群</button>
-      <button type="button" class="dot-pill-btn is-xs" data-chat-action="leave" data-chat-session="${sid}" title="退出群聊">退群</button>
-      <button type="button" class="dot-pill-btn is-xs${isOwner ? "" : " is-disabled"}" data-chat-action="delete" data-chat-session="${sid}"${isOwner ? "" : " disabled"} title="${isOwner ? "解散群聊" : "仅群主（Owner）可解散群聊"}">解散群</button>
-    </span>` : "";
-    return `<span class="dot-chat-window" title="${sid}">
-      <span class="chip">${escapeHtml(kind)}</span>
-      <span class="dot-chat-window-title">${escapeHtml(title)}</span>
-      ${members ? `<span class="dot-chat-members">${members}</span>` : ""}
-      ${groupActions}
-    </span>`;
-  }).join("");
-  const windowsBlock = list.length
-    ? `<div class="dot-chat-windows">${windows}</div>`
-    : `<div class="dot-chat-windows muted">还没有聊天窗口（在 Dots 面板开启会话或建群）</div>`;
+  const activeSid = String(activeSessionID || "").trim();
+  const activeSession = (activeSid && list.find(s => String(s?.session_id || "") === activeSid)) || null;
+  const isGroup = Boolean(activeSession && String(activeSession.kind || "") === "group");
+  const name = String(dot.name || dot.id);
+  const masterState = dot.master_state?.state || "";
+  const isRunning = masterState === "active" || masterState === "busy";
+  const statusLabel = isRunning ? "运行中" : (dot.status === "bound" ? "工作台就绪" : "待开启");
+  const statusTone = isRunning ? "is-live" : "is-idle";
+
+  let leftBlock = "";
+  let groupActions = "";
+  if (isGroup) {
+    const title = String(activeSession.title || "").trim() || "群聊";
+    const members = Array.isArray(activeSession.members) ? activeSession.members : [];
+    const avatar = renderAvatar("agent", title, 28, { decorative: true });
+    const memberAvatars = members.slice(0, 5).map(id => renderAvatar("agent", String(id), 18, { decorative: true })).join("");
+    const isOwner = String(activeSession.owner_dot_id || "") === String(dot.id);
+    const sid = escapeHtml(String(activeSession.session_id || ""));
+    leftBlock = `<div class="dot-chat-header-left">
+      <span class="dot-chat-header-avatar">${avatar}</span>
+      <div class="dot-chat-header-title-wrap">
+        <div class="dot-chat-header-title-row">
+          <span class="dot-chat-header-name">${escapeHtml(title)}</span>
+          <span class="dot-chat-header-count">(${members.length})</span>
+        </div>
+        ${memberAvatars ? `<div class="dot-chat-members">${memberAvatars}</div>` : ""}
+      </div>
+    </div>`;
+    groupActions = `<button type="button" class="dot-btn is-sm" data-chat-action="invite" data-chat-session="${sid}" title="拉 Dot 入群">${icon("plus", 12)}<span>拉人</span></button>
+      <button type="button" class="dot-btn is-sm" data-chat-action="leave" data-chat-session="${sid}" title="退出群聊">${icon("close", 12)}<span>退群</span></button>
+      <button type="button" class="dot-btn is-sm is-danger${isOwner ? "" : " is-disabled"}" data-chat-action="delete" data-chat-session="${sid}"${isOwner ? "" : " disabled"} title="${isOwner ? "解散群聊" : "仅群主可解散"}">${icon("trash", 12)}<span>解散</span></button>`;
+  } else {
+    const avatar = renderAvatar("agent", name, 28, { decorative: true });
+    const pluginPill = dot.plugin
+      ? `<span class="dot-chat-header-meta">${icon("plugin", 12)}<span>${escapeHtml(dot.plugin)}</span></span>`
+      : "";
+    let summaryStrip = "";
+    if (!activeSid) {
+      if (list.length) {
+        const windows = list.slice(0, 4).map(session => {
+          const kind = CHAT_KIND_LABELS[session.kind] || session.kind || "";
+          const title = String(session.title || "").trim() || kind;
+          const members = (session.members || []).slice(0, 5).map(id => renderAvatar("agent", String(id), 16, { decorative: true })).join("");
+          return `<span class="dot-chat-window" title="${escapeHtml(String(session.session_id || ""))}">
+            <span class="chip">${escapeHtml(kind)}</span>
+            <span class="dot-chat-window-title">${escapeHtml(title)}</span>
+            ${members ? `<span class="dot-chat-members">${members}</span>` : ""}
+          </span>`;
+        }).join("");
+        summaryStrip = `<div class="dot-chat-windows">${windows}</div>`;
+      } else {
+        summaryStrip = `<div class="dot-chat-windows muted">还没有聊天窗口</div>`;
+      }
+    }
+    leftBlock = `<div class="dot-chat-header-left">
+      <span class="dot-chat-header-avatar">${avatar}</span>
+      <div class="dot-chat-header-title-wrap">
+        <div class="dot-chat-header-title-row">
+          <span class="dot-chat-header-name">${escapeHtml(name)}</span>
+          <span class="dot-chat-header-state ${statusTone}"><span class="dot-chat-state-dot" aria-hidden="true"></span>${escapeHtml(statusLabel)}</span>
+          ${pluginPill}
+        </div>
+        ${summaryStrip}
+      </div>
+    </div>`;
+  }
+
   return `<div class="dot-chat-header" data-chat-header-dot="${escapeHtml(String(dot.id))}">
-    <span class="dot-chat-header-avatar">${avatar}</span>
-    <div class="dot-chat-header-id">
-      <span class="dot-chat-header-name">${escapeHtml(name)}</span>
-      <span class="dot-chat-header-status">${escapeHtml(status)}</span>
+    ${leftBlock}
+    <div class="dot-chat-header-actions">
+      ${groupActions}
+      <button type="button" class="dot-btn is-sm" data-chat-header-ops="${escapeHtml(String(dot.id))}" title="查看 Dot 运维资料">${icon("settings", 13)}<span>资料</span></button>
+      <button type="button" class="dot-icon-btn" data-chat-header-refresh="${escapeHtml(String(dot.id))}" title="刷新状态" aria-label="刷新状态">${icon("refresh", 13)}</button>
     </div>
-    ${windowsBlock}
   </div>`;
 }
 
@@ -510,9 +552,76 @@ export function renderDotChatHeader({ dot, sessions } = {}) {
 // 的对象：左栏只描述 Dot 自己的能力/项目/会话，右栏只消费 dispatch 账本、
 // dot.chat.list 与 dot.session.list。
 
+// renderDotRouteRow 渲染单条受管辖工作区路由行（不暴露裸 workspace_id 输入框；
+// 与「新建项目」批量选文件夹同款体验：展示可编辑名称 + 文件夹路径 + 职责说明）。
+export function renderDotRouteRow(route = {}, index = 0) {
+  const wsID = String(route?.workspace_id || "").trim();
+  const rootPath = String(route?.root_path || "").trim();
+  const fallbackName = rootPath ? (rootPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "workspace") : wsID;
+  const projectName = String(route?.project_name || fallbackName || "工作区").trim();
+  const note = String(route?.responsibility_note ?? "").trim();
+  return `<div class="dot-route-row" data-dot-route-row="${index}">
+      <input type="hidden" class="dot-route-workspace" value="${escapeHtml(wsID)}" />
+      <input type="hidden" class="dot-route-root" value="${escapeHtml(rootPath)}" />
+      <div class="dot-route-ws-cell">
+        <div class="dot-route-ws-title">
+          ${icon("folder", 13)}
+          <input class="dot-route-name" type="text" aria-label="工作区名称" value="${escapeHtml(projectName)}" spellcheck="false" />
+        </div>
+        ${rootPath ? `<div class="dot-route-path muted" title="${escapeHtml(rootPath)}">${escapeHtml(rootPath)}</div>` : ""}
+      </div>
+      <input class="dot-route-note" type="text" aria-label="路由说明" placeholder="职责与路由说明（可空）" value="${escapeHtml(note)}" />
+      <button class="icon-button subtle" type="button" data-dot-route-remove="${index}" title="移除该工作区" aria-label="移除该工作区">${icon("close", 14)}</button>
+    </div>`;
+}
+
+// renderDotWorkspacePickerSection 是「Dot 运维资料卡」与「新建 Dot」共用的唯一工作区管辖组件：
+// 支持①调用系统文件夹选择器批量加入多个本地目录，②从已登记工作区一键加入。
+export function renderDotWorkspacePickerSection(routes = [], workspaces = []) {
+  const wsMap = new Map();
+  for (const ws of Array.isArray(workspaces) ? workspaces : []) {
+    if (ws?.id) wsMap.set(String(ws.id), ws);
+  }
+  const enrichedRoutes = (Array.isArray(routes) ? routes : []).map(route => {
+    const known = wsMap.get(String(route?.workspace_id || ""));
+    if (!known) return route;
+    return {
+      ...route,
+      project_name: route?.project_name || known.name || "",
+      root_path: route?.root_path || known.root_path || ""
+    };
+  });
+  const routeRows = enrichedRoutes.length
+    ? enrichedRoutes.map((route, index) => renderDotRouteRow(route, index)).join("")
+    : `<div class="dot-route-empty muted">${icon("folder", 14)}<span>选择文件夹将工作区交给该 Dot 管辖</span></div>`;
+  const existingOptions = (Array.isArray(workspaces) ? workspaces : [])
+    .filter(ws => ws?.id)
+    .map(ws => {
+      const label = ws.root_path ? `${ws.name || ws.id} · ${ws.root_path}` : String(ws.name || ws.id);
+      return `<option value="${escapeHtml(String(ws.id))}" data-ws-name="${escapeHtml(String(ws.name || ""))}" data-ws-root="${escapeHtml(String(ws.root_path || ""))}">${escapeHtml(label)}</option>`;
+    }).join("");
+  const existingSelect = existingOptions
+    ? `<select class="dot-existing-ws-select" data-dot-add-existing-ws aria-label="从已有工作区选择"><option value="">+ 已有工作区</option>${existingOptions}</select>`
+    : "";
+  return `<div class="dot-ops-col-head">
+      <span class="dot-ops-icon" aria-hidden="true">${icon("folder", 15)}</span>
+      <strong>项目管理</strong>
+      <div class="dot-ws-picker-actions">
+        ${existingSelect}
+        <button type="button" class="dot-pill-btn dot-route-add" data-dot-route-add data-dot-pick-folder>${icon("folder", 12)}<span>选择文件夹</span></button>
+      </div>
+    </div>
+    <div class="dot-route-table-head">
+      <span>工作区</span>
+      <span>职责与路由说明</span>
+      <span aria-hidden="true"></span>
+    </div>
+    <div class="dot-route-rows" id="dot-route-rows">${routeRows}</div>`;
+}
+
 // renderDotOpsPanel 渲染中栏「Dot 运维资料卡」（NHK 排列之歌双栏网格 + 通用图标，去掉冗余小字）。
-// plugins 为已安装身份包名称列表，供用户下拉选择/修正无效身份包（防止手打拼写错误）。
-export function renderDotOpsPanel(dot, plugins = []) {
+// plugins 为已安装身份包名称列表，workspaces 为已登记工作区目录。
+export function renderDotOpsPanel(dot, plugins = [], workspaces = []) {
   if (!dot || !dot.id) {
     return `<div class="dot-ops-empty">
       <div class="dot-ops-empty-icon" aria-hidden="true">${icon("user", 26)}</div>
@@ -531,13 +640,6 @@ export function renderDotOpsPanel(dot, plugins = []) {
   const customPrompt = String(dot.custom_prompt || "");
   const summary = String(dot.merged_routing_summary || "");
   const routes = Array.isArray(dot.project_map) ? dot.project_map : [];
-  const routeRows = routes.length
-    ? routes.map((route, index) => `<div class="dot-route-row" data-dot-route-row="${index}">
-        <input class="dot-route-workspace" type="text" aria-label="项目工作区" placeholder="workspace_id" value="${escapeHtml(String(route?.workspace_id || ""))}" />
-        <input class="dot-route-note" type="text" aria-label="路由说明" placeholder="职责与路由说明" value="${escapeHtml(String(route?.responsibility_note || route?.project_name || ""))}" />
-        <button class="icon-button subtle" type="button" data-dot-route-remove="${index}" title="删除这一行" aria-label="删除这一行">${icon("close", 14)}</button>
-      </div>`).join("")
-    : `<div class="dot-route-empty muted">${icon("folder", 14)}<span>暂无派工路由</span></div>`;
   const bound = dot.status === "bound";
   const masterState = dotMasterStateView(dot);
   const avatar = renderAvatar("agent", name, 44, { decorative: true });
@@ -591,18 +693,7 @@ export function renderDotOpsPanel(dot, plugins = []) {
       </section>
 
       <section class="dot-ops-col">
-        <div class="dot-ops-col-head">
-          <span class="dot-ops-icon" aria-hidden="true">${icon("folder", 15)}</span>
-          <strong>项目管理</strong>
-          <button type="button" class="dot-pill-btn dot-route-add" data-dot-route-add>${icon("plus", 12)}<span>加一个项目</span></button>
-        </div>
-
-        <div class="dot-route-table-head">
-          <span>工作区 ID</span>
-          <span>职责与路由说明</span>
-          <span aria-hidden="true"></span>
-        </div>
-        <div class="dot-route-rows" id="dot-route-rows">${routeRows}</div>
+        ${renderDotWorkspacePickerSection(routes, workspaces)}
 
         <div class="dot-ops-divider"></div>
 
@@ -628,8 +719,8 @@ export function renderDotOpsPanel(dot, plugins = []) {
   </div>`;
 }
 
-// renderDotCreateStage 渲染中栏宽敞的「新建 Dot」表单（身份包下拉直选，防拼写错误）。
-export function renderDotCreateStage(plugins = []) {
+// renderDotCreateStage 渲染中栏宽敞的「新建 Dot」表单（身份包下拉直选 + 批量文件夹管辖）。
+export function renderDotCreateStage(plugins = [], workspaces = []) {
   const pluginList = Array.isArray(plugins) ? plugins.map(p => String(typeof p === "string" ? p : (p?.name || ""))).filter(Boolean) : [];
   const pluginOptions = [
     `<option value="">（默认身份）</option>`,
@@ -647,25 +738,26 @@ export function renderDotCreateStage(plugins = []) {
         <button id="dot-create-cancel" class="icon-button subtle" type="button" title="关闭" aria-label="取消新建">${icon("close", 14)}</button>
       </div>
     </header>
-    <div class="dot-stage-form-body">
-      <div class="dot-ops-col-head">
-        <span class="dot-ops-icon" aria-hidden="true">${icon("user", 15)}</span>
-        <strong>基本身份</strong>
-      </div>
-      <div class="dot-stage-form-grid">
-        <label class="dot-inline-field">
-          <span class="dot-field-label">${icon("user", 12)}<span>名字（必填）</span></span>
-          <input id="dot-create-name" type="text" placeholder="atlas" aria-label="Dot 名字" autocomplete="off" />
-        </label>
-        <label class="dot-inline-field">
-          <span class="dot-field-label">${icon("plugin", 12)}<span>身份包（可选）</span></span>
-          <select id="dot-create-plugin" aria-label="身份包">${pluginOptions}</select>
-        </label>
-        <label class="dot-inline-field dot-inline-field-wide">
-          <span class="dot-field-label">${icon("folder", 12)}<span>分组 / 项目（可选）</span></span>
-          <input id="dot-create-project" type="text" placeholder="seelex" aria-label="项目 ID" autocomplete="off" />
-        </label>
-      </div>
+    <div class="dot-ops-grid">
+      <section class="dot-ops-col">
+        <div class="dot-ops-col-head">
+          <span class="dot-ops-icon" aria-hidden="true">${icon("user", 15)}</span>
+          <strong>基本身份</strong>
+        </div>
+        <div class="dot-stage-form-grid">
+          <label class="dot-inline-field">
+            <span class="dot-field-label">${icon("user", 12)}<span>名字（必填）</span></span>
+            <input id="dot-create-name" type="text" placeholder="atlas" aria-label="Dot 名字" autocomplete="off" />
+          </label>
+          <label class="dot-inline-field">
+            <span class="dot-field-label">${icon("plugin", 12)}<span>身份包（可选）</span></span>
+            <select id="dot-create-plugin" aria-label="身份包">${pluginOptions}</select>
+          </label>
+        </div>
+      </section>
+      <section class="dot-ops-col">
+        ${renderDotWorkspacePickerSection([], workspaces)}
+      </section>
     </div>
     <footer class="dot-ops-footer">
       <div class="dot-ops-hero-actions">

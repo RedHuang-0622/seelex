@@ -24,6 +24,7 @@ import { KEYMAP_ACTIONS, escDismissChain, mentionTriggerFor, routeShortcut } fro
 import { MODE_AGENT, MODE_DOTS, applyModeShell, renderWorkerJumpBreadcrumb } from "./dot-chat-shell.js";
 import {
   applyOptimizerResult,
+  applyOptimizerStreamDelta,
   cancelOptimizerCard,
   confirmOptimizerCard,
   createOptimizerCardState,
@@ -65,7 +66,7 @@ import { renderGoalDetail, renderGoalPanel } from "./goal-board-view.js";
 import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamBoard, renderTeamPage, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
 import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
-import { buildDotBindSpec, buildDotCreateSpec, renderContactsGroupList, renderDotContactContextMenu, renderDots, renderDotBoard, renderDotChatContextMenu, renderDotChatCreateForm, renderDotChatHeader, renderDotCreateStage, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDotWorkerPointers, groupDispatchesByChat } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, renderContactsGroupList, renderDotContactContextMenu, renderDots, renderDotBoard, renderDotChatContextMenu, renderDotChatCreateForm, renderDotChatHeader, renderDotCreateStage, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotRouteRow, renderDotTaskStrip, renderDotWindowList, renderDotWorkerPointers, groupDispatchesByChat } from "./dot-view.js";
 import { renderAvatar } from "./identicon.js";
 import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
@@ -280,6 +281,7 @@ let dotChatSearchQuery = "";
 let contactsSearchQuery = "";
 let dotUnifiedSessions = [];
 let dotInstalledPlugins = [];
+let dotInstalledWorkspaces = [];
 
 function closeDotOpsStage() {
   document.querySelector(".workspace")?.classList.remove("is-dot-ops");
@@ -413,6 +415,8 @@ function resolveInitialLeftPage() {
 let composerQuote = null; // 引用回复锚 { sender, summary, messageID } | null
 let optimizerCardState = null; // 提示词优化卡状态
 let optimizerCardTarget = null; // { kind, sessionID, contextMeta, read(), apply(text) }
+let optimizerStreamTimer = null; // 提示词优化流式 50ms 节流定时器
+let optimizerStreamPendingText = ""; // 提示词优化流式待刷正文
 let workerJumpOrigin = null; // K→Worker 跳转来路 { keySessionID, summary }
 
 showLeftPage(resolveInitialLeftPage(), false);
@@ -1116,6 +1120,9 @@ const client = createGUIClient({
       if (currentDot) {
         syncDotPanels(currentDot).catch(() => {});
       }
+    }
+    if (payload.kind === "prompt.optimize.delta") {
+      handlePromptOptimizeStreamDelta(payload);
     }
   },
   onError: showToast
@@ -8527,6 +8534,9 @@ async function refreshDotPanel({ ensureActiveSession = false } = {}) {
     if (Array.isArray(result?.installed_plugins) && result.installed_plugins.length) {
       dotInstalledPlugins = result.installed_plugins.map(p => String(p || "")).filter(Boolean);
     }
+    if (Array.isArray(result?.workspaces)) {
+      dotInstalledWorkspaces = result.workspaces;
+    }
     dotPanelDots = list;
     const selectedDot = list.find(d => d.id === dotPanelSelectedID) || list[0] || null;
     if (selectedDot && dotPanelSelectedID !== selectedDot.id) {
@@ -8596,6 +8606,55 @@ function redirectToFixMissingPlugin(dot) {
   showToast({ message: `Dot「${dot.name || dot.id}」绑定的身份包「${dot.plugin}」未安装，请在下方重选后点「保存运维设定」` });
 }
 
+function availableDotWorkspaces() {
+  const byID = new Map();
+  for (const ws of Array.isArray(dotInstalledWorkspaces) ? dotInstalledWorkspaces : []) {
+    if (ws?.id) byID.set(String(ws.id), { id: String(ws.id), name: String(ws.name || ws.id), root_path: String(ws.root_path || "") });
+  }
+  try {
+    const snapList = client?.current?.()?.workspaces;
+    if (Array.isArray(snapList)) {
+      for (const ws of snapList) {
+        if (ws?.id && !byID.has(String(ws.id))) {
+          byID.set(String(ws.id), { id: String(ws.id), name: String(ws.name || ws.id), root_path: String(ws.root_path || "") });
+        }
+      }
+    }
+  } catch {}
+  return Array.from(byID.values());
+}
+
+function collectDotRouteProjectsFromDOM() {
+  const projects = [];
+  for (const row of document.querySelectorAll("#dot-route-rows [data-dot-route-row]")) {
+    const workspaceID = String(row.querySelector(".dot-route-workspace")?.value || "").trim();
+    const rootPath = String(row.querySelector(".dot-route-root")?.value || "").trim();
+    const projectName = String(row.querySelector(".dot-route-name")?.value || "").trim();
+    const note = String(row.querySelector(".dot-route-note")?.value || "").trim();
+    if (!workspaceID && !rootPath) continue;
+    projects.push({ workspace_id: workspaceID, project_name: projectName, root_path: rootPath, responsibility_note: note });
+  }
+  return projects;
+}
+
+function appendDotRouteToDOM(route) {
+  const rows = document.getElementById("dot-route-rows");
+  if (!rows) return false;
+  const targetWS = String(route?.workspace_id || "").trim();
+  const targetRoot = normalizePath(route?.root_path || "");
+  for (const existing of rows.querySelectorAll("[data-dot-route-row]")) {
+    const existWS = String(existing.querySelector(".dot-route-workspace")?.value || "").trim();
+    const existRoot = normalizePath(existing.querySelector(".dot-route-root")?.value || "");
+    if ((targetWS && existWS === targetWS) || (targetRoot && existRoot === targetRoot)) {
+      return false;
+    }
+  }
+  rows.querySelector(".dot-route-empty")?.remove();
+  const index = rows.querySelectorAll("[data-dot-route-row]").length;
+  rows.insertAdjacentHTML("beforeend", renderDotRouteRow(route, index));
+  return true;
+}
+
 async function syncDotPanels(dot) {
   const opsHost = document.getElementById("dot-ops");
   const headerHost = document.getElementById("dot-chat-header");
@@ -8610,7 +8669,9 @@ async function syncDotPanels(dot) {
     renderDotDockPanels({ records: [], chats: [], pointers: [] });
     return;
   }
-  if (opsHost && !dotPanelCreateOpen) opsHost.innerHTML = renderDotOpsPanel(dot, installedDotPluginNames());
+  if (opsHost && !dotPanelCreateOpen) {
+    opsHost.innerHTML = renderDotOpsPanel(dot, installedDotPluginNames(), availableDotWorkspaces());
+  }
   // 拉取所有 Dot 的会话并去重：保证「有 Dot 联系人就一定有 1:1 私聊会话」，
   // 同时汇总所有 m:n 项目群聊供「会话」页与「联系人 > 群聊」消费。
   const sessionMap = new Map();
@@ -8643,7 +8704,11 @@ async function syncDotPanels(dot) {
   }));
   dotUnifiedSessions = Array.from(sessionMap.values());
   renderUnifiedDotWindows(dot);
-  if (headerHost) headerHost.innerHTML = renderDotChatHeader({ dot, sessions: selectedSessions });
+  if (headerHost) {
+    const headerHtml = renderDotChatHeader({ dot, sessions: dotUnifiedSessions, activeSessionID });
+    headerHost.innerHTML = headerHtml;
+    headerHost.classList.toggle("hidden", !headerHtml);
+  }
   if (!dot) return;
   let records = [];
   let recordsError = "";
@@ -8660,7 +8725,7 @@ async function syncDotPanels(dot) {
   } catch {
     pointers = [];
   }
-  renderDotDockPanels({ records, chats: sessions, pointers, error: recordsError });
+  renderDotDockPanels({ records, chats: selectedSessions, pointers, error: recordsError });
   if (memoryHost) {
     try {
       const summary = await invoke("DotMemorySummary", dot.id);
@@ -8877,7 +8942,7 @@ function openDotCreateInStage() {
   openDotOpsStage();
   const opsHost = document.getElementById("dot-ops");
   if (opsHost) {
-    opsHost.innerHTML = renderDotCreateStage(installedDotPluginNames());
+    opsHost.innerHTML = renderDotCreateStage(installedDotPluginNames(), availableDotWorkspaces());
     document.getElementById("dot-create-name")?.focus();
   }
 }
@@ -9015,13 +9080,17 @@ elements["dot-task-strip"]?.addEventListener("click", async event => {
 // 新建表单的提交走委托（表单本体随刷新重建，监听挂在面板容器上，closest 兼容点击 SVG 子节点）。
 async function submitDotCreateForm() {
   try {
+    const projects = collectDotRouteProjectsFromDOM();
     const spec = buildDotCreateSpec({
       name: document.getElementById("dot-create-name")?.value,
       plugin: document.getElementById("dot-create-plugin")?.value,
-      project: document.getElementById("dot-create-project")?.value
+      project: projects[0]?.project_name || document.getElementById("dot-create-project")?.value || ""
     });
     if (!spec.name) throw new Error("名字不能为空");
-    const created = await invoke("DotCreate", spec.name, spec.plugin, spec.projectID);
+    let created = await invoke("DotCreate", spec.name, spec.plugin, spec.projectID);
+    if (created?.id && projects.length > 0) {
+      created = await invoke("DotUpdate", created.id, spec.name, spec.plugin, "", "", projects);
+    }
     dotPanelCreateOpen = false;
     if (created?.id) {
       dotPanelSelectedID = created.id;
@@ -9186,17 +9255,58 @@ function openPromptOptimizerCard(target) {
   void requestPromptOptimization(draft);
 }
 
+function flushPromptOptimizeStreamDelta() {
+  optimizerStreamTimer = null;
+  if (!optimizerCardState || !optimizerStreamPendingText) return;
+  const host = elements["prompt-optimizer-host"];
+  const field = host?.querySelector?.('textarea[data-optimizer-field="optimized"]');
+  if (field && !optimizerCardState.dirtyCard) {
+    field.value = optimizerStreamPendingText;
+    field.scrollTop = field.scrollHeight;
+  }
+}
+
+function handlePromptOptimizeStreamDelta(payload) {
+  if (!optimizerCardState || !payload) return;
+  const streamID = String(payload.stream_id || "");
+  const text = String(payload.text || "");
+  if (!applyOptimizerStreamDelta(optimizerCardState, text, streamID)) return;
+  optimizerStreamPendingText = optimizerCardState.optimized;
+  if (optimizerStreamTimer === null) {
+    optimizerStreamTimer = window.setTimeout(flushPromptOptimizeStreamDelta, 50);
+  }
+}
+
 async function requestPromptOptimization(draft) {
   const target = optimizerCardTarget;
   if (!target || !optimizerCardState) return;
+  const streamID = `opt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  optimizerCardState.streaming = true;
+  optimizerCardState.streamID = streamID;
+  optimizerCardState.dirtyCard = false;
+  optimizerCardState.optimized = "";
+  optimizerCardState.rationale = "";
+  optimizerStreamPendingText = "";
+  renderOptimizerCard();
   let result = null;
   try {
-    result = await invoke("OptimizePrompt", target.sessionID || activeSessionID || "", target.kind, draft, target.contextMeta || {});
+    const meta = { ...(target.contextMeta || {}), _stream_id: streamID };
+    result = await invoke("OptimizePrompt", target.sessionID || activeSessionID || "", target.kind, draft, meta);
   } catch (error) {
+    if (optimizerCardState && optimizerCardState.streamID === streamID) {
+      optimizerCardState.streaming = false;
+      renderOptimizerCard();
+    }
     showToast(`优化失败：${error?.message || error}`);
     return;
+  } finally {
+    if (optimizerStreamTimer !== null) {
+      window.clearTimeout(optimizerStreamTimer);
+      optimizerStreamTimer = null;
+    }
+    optimizerStreamPendingText = "";
   }
-  if (!result || !optimizerCardState) return;
+  if (!result || !optimizerCardState || optimizerCardState.streamID !== streamID) return;
   applyOptimizerResult(optimizerCardState, result);
   renderOptimizerCard();
 }
@@ -9296,8 +9406,8 @@ document.addEventListener("click", event => {
     const dot = (dotPanelDots || []).find(item => item.id === dotPanelSelectedID) || null;
     openPromptOptimizerCard({
       kind,
-      sessionID: String(dot?.master_session_ref?.session_id || activeSessionID || ""),
-      contextMeta: dot ? { route: String(dot.routing_summary || ""), name: String(dot.name || "") } : {},
+      sessionID: String(dot?.master_session_ref?.session_id || dot?.conversation_ref?.session_id || activeSessionID || ""),
+      contextMeta: dot ? { route: String(dot.merged_routing_summary || dot.routing_summary || ""), name: String(dot.name || "") } : {},
       read: () => field?.value || dot?.custom_prompt || "",
       apply: text => {
         if (!field) return;
@@ -9634,13 +9744,7 @@ elements["dot-ops"]?.addEventListener("click", async event => {
     const selectedPlugin = pluginSelect ? String(pluginSelect.value || "") : String(dot.plugin || "");
     const customPrompt = document.getElementById("dot-custom-prompt-input")?.value || "";
     const summary = document.getElementById("dot-routing-summary-input")?.value || "";
-    const projects = [];
-    for (const row of document.querySelectorAll("#dot-route-rows [data-dot-route-row]")) {
-      const workspaceID = String(row.querySelector(".dot-route-workspace")?.value || "").trim();
-      const note = String(row.querySelector(".dot-route-note")?.value || "").trim();
-      if (!workspaceID) continue;
-      projects.push({ workspace_id: workspaceID, project_name: note, responsibility_note: note });
-    }
+    const projects = collectDotRouteProjectsFromDOM();
     try {
       await invoke("DotUpdate", dotID, String(dot.name || dotID), selectedPlugin, customPrompt, summary, projects);
       showToast({ message: "Dot 运维设定已保存（下次唤醒生效）" });
@@ -9652,15 +9756,18 @@ elements["dot-ops"]?.addEventListener("click", async event => {
   }
   const addBtn = event.target?.closest?.("[data-dot-route-add]");
   if (addBtn) {
-    const rows = document.getElementById("dot-route-rows");
-    if (!rows) return;
-    rows.querySelector(".dot-route-empty")?.remove();
-    const index = rows.querySelectorAll("[data-dot-route-row]").length;
-    rows.insertAdjacentHTML("beforeend", `<div class="dot-route-row" data-dot-route-row="${index}">
-      <input class="dot-route-workspace" type="text" aria-label="项目工作区" placeholder="workspace_id" value="" />
-      <input class="dot-route-note" type="text" aria-label="路由说明" placeholder="什么样的活派给这个项目" value="" />
-      <button class="icon-button subtle" type="button" data-dot-route-remove="${index}" title="删除这一行" aria-label="删除这一行">×</button>
-    </div>`);
+    try {
+      const dir = await invoke("PickDirectory");
+      if (!dir) return;
+      const inserted = appendDotRouteToDOM({
+        project_name: newProjectNameFromPath(dir),
+        root_path: dir,
+        responsibility_note: ""
+      });
+      if (!inserted) showToast({ message: "该工作区文件夹已在管辖列表中" });
+    } catch (error) {
+      showToast(error);
+    }
     return;
   }
   const removeBtn = event.target?.closest?.("[data-dot-route-remove]");
@@ -9683,6 +9790,22 @@ elements["dot-ops"]?.addEventListener("click", async event => {
       showToast(error);
     }
   }
+});
+
+elements["dot-ops"]?.addEventListener("change", event => {
+  const select = event.target?.closest?.("[data-dot-add-existing-ws]");
+  if (!select) return;
+  const wsID = String(select.value || "").trim();
+  if (!wsID) return;
+  const opt = select.selectedOptions?.[0];
+  const inserted = appendDotRouteToDOM({
+    workspace_id: wsID,
+    project_name: opt?.dataset?.wsName || wsID,
+    root_path: opt?.dataset?.wsRoot || "",
+    responsibility_note: ""
+  });
+  select.value = "";
+  if (!inserted) showToast({ message: "该工作区已在管辖列表中" });
 });
 
 elements["dot-ops"]?.addEventListener("keydown", async event => {
@@ -9838,6 +9961,21 @@ elements["dot-windows"]?.addEventListener("click", async event => {
 });
 
 document.getElementById("dot-chat-header")?.addEventListener("click", async event => {
+  const opsBtn = event.target?.closest?.("[data-chat-header-ops]");
+  if (opsBtn) {
+    const targetDot = (dotPanelDots || []).find(entry => entry?.id === opsBtn.dataset.chatHeaderOps) || null;
+    if (targetDot) {
+      dotPanelSelectedID = targetDot.id;
+      showLeftPage("contacts");
+      openDotOpsStage(targetDot);
+    }
+    return;
+  }
+  const refreshBtn = event.target?.closest?.("[data-chat-header-refresh]");
+  if (refreshBtn) {
+    await refreshDotPanel({ quiet: false });
+    return;
+  }
   await handleDotChatActionClick(event);
 });
 

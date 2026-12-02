@@ -194,6 +194,7 @@ func ReadAccount(path, name string) (AccountRecord, error) {
 		model.RoleSubAgent: source.Roles.SubAgent,
 		model.RoleGoalPlan: source.Roles.GoalPlan,
 		model.RoleTeammate: source.Roles.Teammate,
+		model.RoleDot:      source.Roles.Dot,
 	}[spec.Role]
 	ordinal := 0
 	for _, candidate := range loaded.Specs {

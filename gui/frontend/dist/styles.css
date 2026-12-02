@@ -8852,17 +8852,53 @@ html[data-workspace-mode="dots"] [data-right-page="terminal-page"] {
   opacity: 0.85;
 }
 
-/* IM 群头栏（S19）：当前 Dot 身份 + 聊天窗口（私聊/群聊/传唤）+ 驻群 Dot 头像组。 */
-.dot-chat-header-host { padding: 8px 16px 0; }
-.dot-chat-header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
-.dot-chat-header-avatar { display: inline-flex; }
-.dot-chat-header-id { display: flex; flex-direction: column; }
-.dot-chat-header-name { font-weight: 600; }
-.dot-chat-header-status { font-size: 11px; opacity: 0.7; }
-.dot-chat-windows { display: flex; gap: 6px; flex-wrap: wrap; font-size: 12px; }
-.dot-chat-window { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--r-sm); background: var(--surface); }
-.dot-chat-window-title { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dot-chat-members { display: inline-flex; gap: 2px; }
+/* IM 对话顶栏（S19）：WeChat 风格单行顶栏（底边细线，无外框叠框），dots 形态下收起工程专属顶栏与旧 task-strip。 */
+html[data-workspace-mode="dots"] #conversation-tabs,
+html[data-workspace-mode="dots"] #dot-task-strip,
+html[data-workspace-mode="dots"] #right-overview-capsule { display: none !important; }
+.dot-task-master .icon-button,
+.dot-task-master button { width: auto; min-width: 24px; white-space: nowrap; flex-shrink: 0; }
+.dot-chat-header-host { flex: none; padding: 0; border-bottom: 1px solid var(--border); background: transparent; }
+.dot-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 18px;
+}
+.dot-chat-header-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dot-chat-header-avatar { display: inline-flex; flex-shrink: 0; }
+.dot-chat-header-title-wrap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dot-chat-header-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dot-chat-header-name { font-weight: 600; font-size: 14.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dot-chat-header-count { font-size: 13px; color: var(--muted); font-weight: 500; }
+.dot-chat-header-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.dot-chat-header-state.is-live { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
+.dot-chat-state-dot { width: 6px; height: 6px; border-radius: var(--r-full); background: currentColor; }
+.dot-chat-header-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.dot-chat-header-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.dot-chat-header-actions .dot-btn.is-sm { padding: 4px 10px; font-size: 12px; white-space: nowrap; }
+.dot-chat-header-actions .dot-btn.is-danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+.dot-chat-members { display: inline-flex; gap: 3px; align-items: center; }
 
 /* 任务 KV 看板（S19）：右栏工作台页内每单一行，Worker 可点跳转。 */
 .dot-task-board-section { padding: 4px 0; }
@@ -8898,47 +8934,84 @@ html[data-workspace-mode="dots"] [data-right-page="terminal-page"] {
 }
 .worker-jump-back:hover { background: var(--surface-hover, rgba(255, 255, 255, 0.06)); }
 
-/* 提示词优化卡（S17）：居中弹出层 + 双栏可编辑对比。 */
+/* 提示词优化卡（S17）：居中弹出层 + 双栏可编辑对比 + 流式输出态。 */
 .prompt-optimizer-host { position: fixed; inset: 0; z-index: var(--layer-modal); display: grid; place-items: center; background: var(--overlay); }
 .prompt-optimizer-card {
   width: min(920px, 92vw);
-  max-height: 82vh;
+  max-height: 84vh;
   overflow: auto;
-  padding: 16px 18px;
-  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+  padding: 18px 20px;
+  border: 1px solid var(--border);
   border-radius: var(--r-xl);
-  background: var(--surface, #14161a);
+  background: var(--surface);
   box-shadow: var(--shadow);
+  display: grid;
+  gap: 14px;
 }
-.optimizer-card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-.optimizer-card-title { font-weight: 600; }
-.optimizer-card-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.optimizer-column { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.optimizer-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.optimizer-card-title-group { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.optimizer-card-title { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 14px; color: var(--text); }
+.optimizer-stream-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.optimizer-stream-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  animation: pulse var(--dur-slow) var(--ease-standard) infinite;
+}
+.dot-icon-btn { background: transparent; }
+.optimizer-card-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.optimizer-column { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.optimizer-col-label { font-size: 12px; font-weight: 600; color: var(--muted); }
 .optimizer-column textarea {
-  min-height: 180px;
+  min-height: 220px;
   resize: vertical;
-  padding: 10px;
-  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+  padding: 11px 12px;
+  border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--surface-2);
-  color: inherit;
+  color: var(--text);
   font-family: inherit;
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.55;
+  outline: none;
+}
+.optimizer-column textarea:focus { border-color: var(--accent-line); }
+.prompt-optimizer-card.is-streaming textarea[data-optimizer-field="optimized"] {
+  border-color: var(--accent-line);
 }
 .optimizer-rationale {
-  margin: 10px 0;
-  padding: 8px 10px;
+  padding: 10px 12px;
   border-radius: var(--r-md);
+  border: 1px solid var(--border);
   background: var(--surface-2);
-  font-size: 12px;
-  opacity: 0.85;
+  font-size: 12.5px;
+  color: var(--text-soft);
+  line-height: 1.5;
   white-space: pre-wrap;
 }
-.optimizer-card-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-/* 卡内按钮自己抹掉组件库按钮皮（行内按钮宪法）：默认无底，主按钮沿用既有 primary-button 皮。 */
-.optimizer-card-actions .action-button { background: transparent; }
-.optimizer-card-actions .action-button:disabled { opacity: 0.45; cursor: not-allowed; }
+.optimizer-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.optimizer-card-actions .dot-btn { white-space: nowrap; flex-shrink: 0; }
+.optimizer-card-actions .dot-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 /* Dots 形态且当前没有任何 Dot 时，隐藏 SeelexAgent 的旧对话正文，展示独立空态 */
 html[data-workspace-mode="dots"][data-dot-empty="true"] #conversation,
 html[data-workspace-mode="dots"][data-dot-empty="true"] #composer,
@@ -9758,11 +9831,30 @@ html[data-right-mode="island"] .message-queue-host {
   margin: 4px 0;
 }
 
-/* 派工路由表：表头与数据行共享同一三列网格。 */
+/* 派工路由表：表头与数据行共享同一三列网格（工作区卡 | 职责说明 | 移除）。 */
+.dot-ws-picker-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.dot-existing-ws-select {
+  width: auto !important;
+  max-width: 168px;
+  height: 26px !important;
+  margin: 0 !important;
+  padding: 0 22px 0 8px !important;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 24px;
+}
 .dot-route-table-head,
 .dot-route-row {
   display: grid;
-  grid-template-columns: minmax(100px, 0.85fr) minmax(130px, 1.25fr) 28px;
+  grid-template-columns: minmax(140px, 1.05fr) minmax(140px, 1.15fr) 28px;
   gap: 8px;
   align-items: center;
 }
@@ -9777,9 +9869,44 @@ html[data-right-mode="island"] .message-queue-host {
   flex-direction: column;
   gap: 6px;
 }
-.dot-route-row input {
+.dot-route-ws-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
-  height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.dot-route-ws-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.dot-route-ws-title .dot-route-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 20px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.dot-route-path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dot-route-row .dot-route-note {
+  min-width: 0;
+  height: 36px;
   margin: 0;
   padding: 0 8px;
   border: 1px solid var(--border);

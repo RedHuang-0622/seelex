@@ -87,5 +87,14 @@ roles:
       # max_concurrency: 8        # 可选：覆盖 teammate 默认高水位并发
       # reasoning_effort: session # 可选：角色默认跟随会话 effort 档位
 
+  # Dot: 常驻管家 / IM 对话会话的账号档。
+  # 没配时自动按 FallbackRoles 回退 agent 档；配置后所有 Dot 会话优先走本档。
+  dot:
+    - model: replace-with-dot-model
+      base_url: https://api.openai.com/v1
+      api_key: replace-with-your-api-key
+      # max_concurrency: 8        # 可选：覆盖 dot 默认高水位并发
+      # reasoning_effort: session # 可选：角色默认跟随会话 effort 档位
+
 # MCP 服务器清单（原 mcp_servers 段）已拆到 config/mcp.example.yaml：本档不再承载
 # MCP 接线，也不再读它。

@@ -53,6 +53,8 @@ type DotListResult struct {
 	// InstalledPlugins 是本板可见的已安装身份包名称列表，供前端在尚无活跃会话快照时
 	// 直接填充新建 Dot / 运维资料卡的身份包下拉框，避免手打拼写错误。
 	InstalledPlugins []string `json:"installed_plugins,omitempty"`
+	// Workspaces 是本板数据根下已登记的工作区目录（供 Dot 运维卡直接选择/批量关联工作区，免手输 ID）。
+	Workspaces []dto.WorkspaceCreateResult `json:"workspaces,omitempty"`
 }
 
 // DotEditParams 是 dot.edit 的参数。

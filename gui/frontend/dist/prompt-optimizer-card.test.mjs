@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   applyOptimizerResult,
+  applyOptimizerStreamDelta,
   cancelOptimizerCard,
   confirmOptimizerCard,
   createOptimizerCardState,
@@ -63,4 +64,18 @@ test("S17：卡渲染对提示词做 HTML 转义（防注入）", () => {
   assert.ok(html.includes("&lt;script&gt;"));
   assert.ok(html.includes("a &amp; b"));
   assert.ok(html.includes("确认回填"), "有优化稿时确认键可用");
+  assert.ok(!html.includes('class="action-button'), "底栏按钮不得复用正方形 .action-button（防止竖排折行）");
+  assert.ok(html.includes('class="dot-btn is-primary"'), "主确认键应使用横向 .dot-btn.is-primary");
+});
+
+test("S17：流式增量更新 optimized 且尊重 streamID 与 dirtyCard", () => {
+  const state = createOptimizerCardState({ targetKind: "dot_system", original: "原稿", streaming: true, streamID: "opt-1" });
+  const streamingHtml = renderPromptOptimizerCard(state);
+  assert.ok(streamingHtml.includes("流式生成中"), "流式态应展示流式生成徽标");
+  assert.ok(streamingHtml.includes("优化中…"), "流式态重新优化按钮应显示优化中");
+  assert.equal(applyOptimizerStreamDelta(state, "误入的旧流", "opt-old"), false);
+  assert.equal(applyOptimizerStreamDelta(state, "第一段优化", "opt-1"), true);
+  assert.equal(state.optimized, "第一段优化");
+  state.dirtyCard = true;
+  assert.equal(applyOptimizerStreamDelta(state, "继续流式", "opt-1"), false, "用户手动编辑右栏后不得再覆盖");
 });

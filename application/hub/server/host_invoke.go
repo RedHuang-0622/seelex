@@ -120,6 +120,9 @@ func (s *Server) invokeHost(
 	timeout := s.opts.HostInvokeTimeout
 	if timeout <= 0 {
 		timeout = DefaultHostInvokeTimeout
+		if method == apphub.UnitMethodPromptOptimize {
+			timeout = 60 * time.Second
+		}
 	}
 	hostTimeout := timeout - 500*time.Millisecond
 	if hostTimeout <= 0 {

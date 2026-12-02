@@ -288,3 +288,10 @@ test("Batch 2/3：新建群聊表单、群管理操作（Guest 解散置灰）�
   const appSrc = readFileSync(new URL("./app.js", import.meta.url), "utf8");
   assert.ok(appSrc.includes('payload.kind === "dot.board.worker_settled"'), "app.js 必须响应 dot.board.worker_settled 实时刷新看板");
 });
+
+test("回归：syncDotPanels 不得引用未声明变量 sessions（保存运维设定时 ReferenceError: sessions is not defined）", () => {
+  const appSrc = readFileSync(new URL("./app.js", import.meta.url), "utf8");
+  assert.ok(!appSrc.includes("renderDotDockPanels({ records, chats: sessions,"), "syncDotPanels 不得传未声明的 sessions");
+  assert.ok(appSrc.includes("renderDotDockPanels({ records, chats: selectedSessions,"), "syncDotPanels 应传 selectedSessions");
+  assert.ok(appSrc.includes("dot.merged_routing_summary"), "dot_system 优化提示词应读取 merged_routing_summary");
+});

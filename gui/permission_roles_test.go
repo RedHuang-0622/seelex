@@ -14,7 +14,7 @@ func TestPermissionRoleGroupsUseExplicitAccountRole(t *testing.T) {
 		{Name: "subagent-2"},
 	}
 	order, groups := permissionRoleGroups(accounts)
-	wantOrder := []string{"agent", "subagent", "goalplan", "teammate"}
+	wantOrder := []string{"agent", "subagent", "goalplan", "teammate", "dot"}
 	if !reflect.DeepEqual(order, wantOrder) {
 		t.Fatalf("order = %v", order)
 	}

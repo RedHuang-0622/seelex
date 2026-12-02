@@ -48,7 +48,7 @@ func TestEmbeddedDotPanelWiring(t *testing.T) {
 	if !strings.Contains(app, "renderDotTaskStrip(") || !strings.Contains(app, "syncDotTaskStrip(") {
 		t.Fatal("app.js 必须接主区任务进程条（renderDotTaskStrip + syncDotTaskStrip）")
 	}
-	if !strings.Contains(app, `renderDots(list, pinnedLimit, dotPanelSelectedID)`) {
+	if !strings.Contains(app, `renderDots(filtered, pinnedLimit, dotPanelSelectedID)`) {
 		t.Fatal("app.js 必须按选中态渲染 masteragent 分组列表（renderDots 三参）")
 	}
 	if !strings.Contains(app, "resumeSessionFromList") || !strings.Contains(app, `data-jump-session`) {

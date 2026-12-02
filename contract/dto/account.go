@@ -110,5 +110,6 @@ func AccountRoleVocabulary() []string {
 		string(RoleSubAgent),
 		string(RoleGoalPlan),
 		string(RoleTeammate),
+		string(RoleDot),
 	}
 }

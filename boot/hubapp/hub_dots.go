@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -61,6 +62,99 @@ func (r *hubDotRegistry) InstalledPlugins() []string {
 		return nil
 	}
 	return names
+}
+
+// InstalledWorkspaces 返回当前数据根下已登记的全部工作区（供前端下拉直选，免手输 ID）。
+func (r *hubDotRegistry) InstalledWorkspaces() []dto.WorkspaceCreateResult {
+	repo, err := storeworkspace.NewRepoWithStore(r.dataRoot)
+	if err != nil {
+		return nil
+	}
+	infos := repo.List()
+	out := make([]dto.WorkspaceCreateResult, 0, len(infos))
+	for _, info := range infos {
+		out = append(out, dto.WorkspaceCreateResult{
+			ID:        info.ID,
+			Name:      info.Name,
+			RootPath:  info.RootPath,
+			GitRemote: info.GitRemote,
+		})
+	}
+	return out
+}
+
+// resolveProjectRoutes 将用户经「选择文件夹」上送的 RootPath 幂等注册/去重为权威工作区，
+// 并回填 WorkspaceID / ProjectName / RootPath（复用 store/workspace.Repo.Create，不写第二套工作区建档）。
+func (r *hubDotRegistry) resolveProjectRoutes(spec *dto.DotSpec) error {
+	if spec == nil || len(spec.ProjectMap.Projects) == 0 {
+		return nil
+	}
+	var repo *storeworkspace.Repo
+	openRepo := func() (*storeworkspace.Repo, error) {
+		if repo != nil {
+			return repo, nil
+		}
+		var err error
+		repo, err = storeworkspace.NewRepoWithStore(r.dataRoot)
+		return repo, err
+	}
+	for i := range spec.ProjectMap.Projects {
+		entry := &spec.ProjectMap.Projects[i]
+		wsID := strings.TrimSpace(entry.WorkspaceID)
+		rootPath := strings.TrimSpace(entry.RootPath)
+		name := strings.TrimSpace(entry.ProjectName)
+		if wsID == "" && rootPath != "" {
+			wsRepo, err := openRepo()
+			if err != nil {
+				return fmt.Errorf("打开工作区索引失败: %w", err)
+			}
+			if name == "" {
+				name = filepath.Base(filepath.Clean(rootPath))
+			}
+			created, err := wsRepo.Create(name, rootPath, "")
+			if err != nil {
+				return fmt.Errorf("注册管辖工作区 %q 失败: %w", rootPath, err)
+			}
+			entry.WorkspaceID = created.ID
+			entry.ProjectName = created.Name
+			entry.RootPath = created.RootPath
+		} else if wsID != "" {
+			if wsRepo, err := openRepo(); err == nil {
+				if info, getErr := wsRepo.Get(wsID); getErr == nil {
+					if entry.ProjectName == "" {
+						entry.ProjectName = info.Name
+					}
+					if entry.RootPath == "" {
+						entry.RootPath = info.RootPath
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (r *hubDotRegistry) enrichView(view dto.DotView) dto.DotView {
+	if len(view.ProjectMap) == 0 {
+		return view
+	}
+	repo, err := storeworkspace.NewRepoWithStore(r.dataRoot)
+	if err != nil {
+		return view
+	}
+	for i := range view.ProjectMap {
+		info, getErr := repo.Get(view.ProjectMap[i].WorkspaceID)
+		if getErr != nil {
+			continue
+		}
+		if view.ProjectMap[i].ProjectName == "" {
+			view.ProjectMap[i].ProjectName = info.Name
+		}
+		if view.ProjectMap[i].RootPath == "" {
+			view.ProjectMap[i].RootPath = info.RootPath
+		}
+	}
+	return view
 }
 
 func (r *hubDotRegistry) checkPluginInstalled(name string) error {
@@ -131,7 +225,7 @@ func (r *hubDotRegistry) List(ctx context.Context) ([]dto.DotView, error) {
 	}
 	views := make([]dto.DotView, 0, len(registry.Dots))
 	for _, item := range registry.Dots {
-		views = append(views, viewOf(item))
+		views = append(views, r.enrichView(viewOf(item)))
 	}
 	return views, nil
 }
@@ -140,6 +234,9 @@ func (r *hubDotRegistry) List(ctx context.Context) ([]dto.DotView, error) {
 func (r *hubDotRegistry) Limit() int { return 0 }
 
 func (r *hubDotRegistry) Create(ctx context.Context, spec dto.DotSpec, projectID string) (dto.DotView, error) {
+	if err := r.resolveProjectRoutes(&spec); err != nil {
+		return dto.DotView{}, err
+	}
 	normalized, err := dto.NormalizeDotSpec(spec)
 	if err != nil {
 		return dto.DotView{}, err
@@ -182,13 +279,22 @@ func (r *hubDotRegistry) Create(ctx context.Context, spec dto.DotSpec, projectID
 	}); err != nil {
 		return dto.DotView{}, err
 	}
+	// v30 1:1 私聊预热：注册 Dot 那一刻即建档 chat_sessions/s-<dot_id> 与专属工作目录，
+	// 零进程开销；真正点击私聊或发消息时才按需 Wake 拉起 seelex-dot-sessiond。
+	if err := r.bindConversation(ctx, dto.DotConversationSessionID(id), id, normalized.Name); err != nil {
+		_ = r.store.DeleteDotRecord(r.dataRoot, id)
+		return dto.DotView{}, err
+	}
 	_ = r.store.AppendEvent(r.dataRoot, storedot.Event{Kind: storedot.EventCreated, DotID: id, Name: normalized.Name})
-	return viewOf(item), nil
+	return r.enrichView(viewOf(item)), nil
 }
 
 // Update 编辑身份包（v30 D10）：提示词/路由/名字可改；渠道与 master 绑定、
 // 状态不动（那些是各自的显式生命周期命令）。改名沿用 create 的唯一性判据。
 func (r *hubDotRegistry) Update(ctx context.Context, id string, spec dto.DotSpec) (dto.DotView, error) {
+	if err := r.resolveProjectRoutes(&spec); err != nil {
+		return dto.DotView{}, err
+	}
 	normalized, err := dto.NormalizeDotSpec(spec)
 	if err != nil {
 		return dto.DotView{}, err
@@ -235,7 +341,7 @@ func (r *hubDotRegistry) Update(ctx context.Context, id string, spec dto.DotSpec
 	if err := r.store.WriteDotRecord(r.dataRoot, rec); err != nil {
 		return dto.DotView{}, err
 	}
-	return viewOf(rec.Dot), nil
+	return r.enrichView(viewOf(rec.Dot)), nil
 }
 
 func (r *hubDotRegistry) Delete(ctx context.Context, id string) error {

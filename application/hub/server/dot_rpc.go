@@ -71,7 +71,16 @@ func handleDotList(ctx context.Context, s *Server, _ *connState, frame contracth
 	if cat, ok := dots.(apphub.DotPluginCatalog); ok {
 		installed = cat.InstalledPlugins()
 	}
-	return &contracthub.DotListResult{Dots: views, PinnedLimit: dots.Limit(), InstalledPlugins: installed}, nil
+	var workspaces []dto.WorkspaceCreateResult
+	if wsCat, ok := dots.(apphub.DotWorkspaceCatalog); ok {
+		workspaces = wsCat.InstalledWorkspaces()
+	}
+	return &contracthub.DotListResult{
+		Dots:             views,
+		PinnedLimit:      dots.Limit(),
+		InstalledPlugins: installed,
+		Workspaces:       workspaces,
+	}, nil
 }
 
 // handleDotEdit 是 dot.edit（v26，显式写面：create/delete/bind/unbind/start/stop）。
@@ -120,6 +129,13 @@ func dotCreate(ctx context.Context, s *Server, dots apphub.DotRegistry, params c
 	view, err := dots.Create(ctx, spec, strings.TrimSpace(params.ProjectID))
 	if err != nil {
 		return nil, dotWriteFailure(err)
+	}
+	// 1:1 私聊预热：注册 Dot 那一刻即在索引落一条 dormant 行（不拉起进程），
+	// 首次点击进入私聊时直接恢复空会话并惰性拉起 seelex-dot-sessiond。
+	if directID := dto.DotConversationSessionID(view.ID); directID != "" {
+		if seedErr := s.seedDormantSessionRow(ctx, directID, view.Name); seedErr != nil {
+			s.logf("dot.create 预热私聊索引失败（id=%s session=%s）: %v", view.ID, directID, seedErr)
+		}
 	}
 	s.logf("dot.create: id=%s name=%s plugin=%s project=%s", view.ID, view.Name, view.Plugin, params.ProjectID)
 	return &contracthub.DotEditResult{Dot: view}, nil
@@ -322,6 +338,21 @@ func (s *Server) healBoundDotMasterIndex(ctx context.Context, sessionID string) 
 	view, ok, err := s.opts.Dots.BySession(ctx, sessionID)
 	if err != nil {
 		return false, fmt.Errorf("查 Dot master 归属失败: %w", err)
+	}
+	if !ok {
+		// 1:1 私聊预热兜底：即便 Dot 尚未显式 bind master，其确定性私聊 s-<dot_id>
+		// 仍属于已注册 Dot——冷重启后索引无行时一并幂等补行。
+		views, listErr := s.opts.Dots.List(ctx)
+		if listErr != nil {
+			return false, fmt.Errorf("列 Dot 查 1:1 私聊归属失败: %w", listErr)
+		}
+		for _, candidate := range views {
+			if dto.DotConversationSessionID(candidate.ID) == sessionID {
+				view = candidate
+				ok = true
+				break
+			}
+		}
 	}
 	if !ok {
 		return false, nil

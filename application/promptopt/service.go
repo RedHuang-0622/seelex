@@ -28,6 +28,12 @@ type Completer interface {
 	Complete(ctx context.Context, system, user string) (string, error)
 }
 
+// StreamCompleter 是可选的流式补全端口；实现它时 OptimizeStream 会逐块把
+// 已解出的优化稿增量推给前端，未实现时透明降级为同步 Complete。
+type StreamCompleter interface {
+	CompleteStream(ctx context.Context, system, user string, onDelta func(delta string)) (string, error)
+}
+
 // Service 是提示词优化器。零状态：每次 Optimize 一次 LLM 往返。
 type Service struct {
 	Completer Completer
@@ -36,13 +42,41 @@ type Service struct {
 // Optimize 按目标取景框改写一份提示词草稿。原文原样回传（卡片左栏事实源）；
 // 优化稿与理由来自模型，解析失败时优化稿 = 模型全文、理由为空（诚实降级）。
 func (s Service) Optimize(ctx context.Context, request dto.PromptOptimizeRequest) (dto.PromptOptimizeResult, error) {
+	return s.OptimizeStream(ctx, request, nil)
+}
+
+// OptimizeStream 与 Optimize 同源，额外在流式生成过程中按当前最新可读优化稿
+// 回调 onPreview（单调更新全文，已解开 JSON `"optimized"` 字段的转义）。
+func (s Service) OptimizeStream(ctx context.Context, request dto.PromptOptimizeRequest, onPreview func(partialOptimized string)) (dto.PromptOptimizeResult, error) {
 	if err := request.Validate(); err != nil {
 		return dto.PromptOptimizeResult{}, err
 	}
 	if s.Completer == nil {
 		return dto.PromptOptimizeResult{}, errors.New("promptopt: 未装配 LLM 补全面（本宿主无 QuickChat）")
 	}
-	raw, err := s.Completer.Complete(ctx, systemPromptFor(request.TargetKind), userPromptFor(request))
+	system := systemPromptFor(request.TargetKind)
+	user := userPromptFor(request)
+	var (
+		raw string
+		err error
+	)
+	if sc, ok := s.Completer.(StreamCompleter); ok && onPreview != nil {
+		var buf strings.Builder
+		lastSent := ""
+		raw, err = sc.CompleteStream(ctx, system, user, func(delta string) {
+			if delta == "" {
+				return
+			}
+			buf.WriteString(delta)
+			preview := extractStreamingOptimized(buf.String())
+			if preview != "" && preview != lastSent {
+				lastSent = preview
+				onPreview(preview)
+			}
+		})
+	} else {
+		raw, err = s.Completer.Complete(ctx, system, user)
+	}
 	if err != nil {
 		return dto.PromptOptimizeResult{}, fmt.Errorf("promptopt: 优化调用失败: %w", err)
 	}
@@ -90,15 +124,84 @@ func userPromptFor(request dto.PromptOptimizeRequest) string {
 	if len(request.ContextMeta) > 0 {
 		keys := make([]string, 0, len(request.ContextMeta))
 		for key := range request.ContextMeta {
+			if strings.HasPrefix(key, "_") {
+				continue
+			}
 			keys = append(keys, key)
 		}
 		sortStrings(keys)
-		b.WriteString("\n\n[相关上下文]")
-		for _, key := range keys {
-			b.WriteString("\n- " + key + ": " + request.ContextMeta[key])
+		if len(keys) > 0 {
+			b.WriteString("\n\n[相关上下文]")
+			for _, key := range keys {
+				b.WriteString("\n- " + key + ": " + request.ContextMeta[key])
+			}
 		}
 	}
 	return b.String()
+}
+
+// extractStreamingOptimized 从尚在流式输出的原始片段中解出可读的 optimized 正文：
+//   - 若模型按 JSON {"optimized":"..." 吐流，则逐字符反转义 `"optimized"` 字段值，
+//     让前端直接看到干净的中文/Markdown 流，而不是裸 JSON 语法；
+//   - 若尚未吐到 `"optimized"` 键或不是 JSON，则在确认非 JSON 时原样回传。
+func extractStreamingOptimized(raw string) string {
+	text := strings.TrimSpace(raw)
+	text = strings.TrimPrefix(text, "```json")
+	text = strings.TrimPrefix(text, "```")
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	if !strings.HasPrefix(text, "{") {
+		if strings.HasPrefix("{", text) || strings.HasPrefix("```", strings.TrimSpace(raw)) {
+			return ""
+		}
+		return text
+	}
+	const key = `"optimized"`
+	idx := strings.Index(text, key)
+	if idx < 0 {
+		return ""
+	}
+	rest := strings.TrimLeft(text[idx+len(key):], " \t\r\n")
+	if !strings.HasPrefix(rest, ":") {
+		return ""
+	}
+	rest = strings.TrimLeft(rest[1:], " \t\r\n")
+	if !strings.HasPrefix(rest, `"`) {
+		return ""
+	}
+	rest = rest[1:]
+	var out strings.Builder
+	escaped := false
+	for i := 0; i < len(rest); i++ {
+		ch := rest[i]
+		if escaped {
+			switch ch {
+			case 'n':
+				out.WriteByte('\n')
+			case 'r':
+				out.WriteByte('\r')
+			case 't':
+				out.WriteByte('\t')
+			case '"', '\\', '/':
+				out.WriteByte(ch)
+			default:
+				out.WriteByte(ch)
+			}
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if ch == '"' {
+			break
+		}
+		out.WriteByte(ch)
+	}
+	return out.String()
 }
 
 // parseReply 解析模型回执：优先 JSON {"optimized","rationale"}（容忍 ``` 围栏）；

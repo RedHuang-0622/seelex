@@ -117,3 +117,62 @@ func TestPromptOptimizeDegradesHonestWithoutJSON(t *testing.T) {
 		t.Fatalf("无补全面必须显式失败: %v", err)
 	}
 }
+
+type stubStreamCompleter struct {
+	chunks []string
+	users  []string
+}
+
+func (s *stubStreamCompleter) Complete(_ context.Context, _, user string) (string, error) {
+	s.users = append(s.users, user)
+	return strings.Join(s.chunks, ""), nil
+}
+
+func (s *stubStreamCompleter) CompleteStream(_ context.Context, _, user string, onDelta func(string)) (string, error) {
+	s.users = append(s.users, user)
+	var b strings.Builder
+	for _, chunk := range s.chunks {
+		b.WriteString(chunk)
+		if onDelta != nil {
+			onDelta(chunk)
+		}
+	}
+	return b.String(), nil
+}
+
+func TestPromptOptimizeStreamDecodesIncrementalJSONAndStripsInternalMeta(t *testing.T) {
+	stub := &stubStreamCompleter{
+		chunks: []string{
+			"```json\n{\"opt",
+			"imized\":\"你是",
+			"测试管家\\n只做派工与聊天\",",
+			"\"rationale\":\"边界清晰\"}\n```",
+		},
+	}
+	var previews []string
+	result, err := (Service{Completer: stub}).OptimizeStream(context.Background(), dto.PromptOptimizeRequest{
+		TargetKind:  dto.PromptOptimizeTargetDotSystem,
+		Draft:       "测试用 dot",
+		ContextMeta: map[string]string{"_stream_id": "opt-1", "name": "test"},
+	}, func(partial string) {
+		previews = append(previews, partial)
+	})
+	if err != nil {
+		t.Fatalf("OptimizeStream: %v", err)
+	}
+	if len(previews) < 2 {
+		t.Fatalf("应收到多段可读流式预览，实得 %v", previews)
+	}
+	if previews[0] != "你是" {
+		t.Fatalf("首段预览应已剥离 JSON 壳，实得 %q", previews[0])
+	}
+	if previews[len(previews)-1] != "你是测试管家\n只做派工与聊天" {
+		t.Fatalf("末段预览应反转义换行符，实得 %q", previews[len(previews)-1])
+	}
+	if result.Optimized != "你是测试管家\n只做派工与聊天" || result.Rationale != "边界清晰" {
+		t.Fatalf("最终结果不符: %+v", result)
+	}
+	if len(stub.users) == 0 || strings.Contains(stub.users[0], "_stream_id") {
+		t.Fatalf("内部 _stream_id 不应透传进 LLM prompt: %v", stub.users)
+	}
+}

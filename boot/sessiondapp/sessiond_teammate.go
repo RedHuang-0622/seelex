@@ -330,6 +330,12 @@ func (r *MasterTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input
 	}
 	if dotID != "" {
 		ctx = toolmemory.WithDotConversation(ctx, dotID)
+		// 每个 Dot 回合归属专属账号角色 RoleDot（未配置 roles.dot 时按 FallbackRoles 回退 agent）。
+		ctx = dto.WithSceneScope(ctx, dto.SceneScope{
+			SceneID:  "dot:" + dotID,
+			Role:     dto.RoleDot,
+			BranchID: strings.TrimSpace(sessionID),
+		})
 	}
 	if len(r.Plugins) == 0 || r.Runtime == nil {
 		return r.Inner.RunTurn(ctx, sessionID, turnID, input, emit)
