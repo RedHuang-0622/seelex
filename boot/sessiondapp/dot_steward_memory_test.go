@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	toolmemory "github.com/RedHuang-0622/seelex/backend/tool/memory"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	storememory "github.com/RedHuang-0622/seelex/store/memory"
 )
@@ -59,5 +60,28 @@ func TestDotTurnInjectsDotMemoryScopeEndToEnd(t *testing.T) {
 		storememory.DotBaseDir(dataRoot, "dot-1"), storememory.DotDirName, storememory.LedgerFile))
 	if !strings.HasSuffix(filepath.ToSlash(receipt.Ledger), wantLedger) {
 		t.Fatalf("Dot 记忆落点不在 dots/<id>/dots_memory/（D1）：got=%s want 前缀=%s", receipt.Ledger, wantLedger)
+	}
+}
+
+func TestDotTurnContextInjectsConversationAndRoleDot(t *testing.T) {
+	ctx := dotTurnContext(context.Background(), "dot-e0c63ba0b2d1cf22", "s-dot-e0c63ba0b2d1cf22", nil, nil)
+	if got := toolmemory.DotIDFromContext(ctx); got != "dot-e0c63ba0b2d1cf22" {
+		t.Fatalf("DotIDFromContext=%q want dot-e0c63ba0b2d1cf22", got)
+	}
+	scope, ok := dto.SceneScopeFromContext(ctx)
+	if !ok || scope.Role != dto.RoleDot || scope.SceneID != "dot:dot-e0c63ba0b2d1cf22" {
+		t.Fatalf("SceneScope=%+v ok=%v want RoleDot", scope, ok)
+	}
+}
+
+func TestFormatDotRoutingSummaryIncludesProjectMap(t *testing.T) {
+	got := dto.FormatDotRoutingSummary("只管路由", []dto.ProjectRouteEntry{
+		{WorkspaceID: "ws-feed", ProjectName: "seelex_feed", ResponsibilityNote: "消息流服务"},
+	})
+	if !strings.Contains(got, "seelex_feed (workspace_id=ws-feed): 消息流服务") {
+		t.Fatalf("FormatDotRoutingSummary 缺少管辖工作区清单: %q", got)
+	}
+	if !strings.Contains(got, "只管路由") {
+		t.Fatalf("FormatDotRoutingSummary 丢失总路由说明: %q", got)
 	}
 }

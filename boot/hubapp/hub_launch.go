@@ -366,6 +366,7 @@ func (l *SessiondLauncher) writeMasterSpecForDot(view dto.DotView, sessionID, wo
 		prompt = item.Prompt
 		plugins = []string{name}
 	}
+	routingSummary := dto.FormatDotRoutingSummary(view.MergedRoutingSummary, view.ProjectMap)
 	spec := hostspec.Spec{
 		TeamMember: dto.TeamMember{
 			RoleName:     view.Name,
@@ -380,7 +381,7 @@ func (l *SessiondLauncher) writeMasterSpecForDot(view dto.DotView, sessionID, wo
 		Dot: hostspec.DotIdentity{
 			ID: view.ID, Name: view.Name,
 			CustomPrompt:   view.CustomPrompt,
-			RoutingSummary: view.MergedRoutingSummary,
+			RoutingSummary: routingSummary,
 		},
 	}
 	data, err := json.MarshalIndent(spec, "", "  ")

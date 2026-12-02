@@ -535,6 +535,8 @@ func DotStewardToolWhitelist() map[string]struct{} {
 
 // applyDotStewardToolWhitelist 把纯管家白名单落到装配产物上（物理拔手，仅
 // --role=dot-session 的装配点调用；role=session 的既有 master 面不受影响）。
+// 除内联工具外，同步移除非内联工程 provider（seele_jobs 的 jobs_manage 与
+// seelex-task-terminal），防止非管家工具绕过 RetainInlineTools 泄漏进 Dot 工具面。
 func (a *SessiondApp) applyDotStewardToolWhitelist(assembly *SessionAssembly) {
 	if assembly == nil || assembly.Runtime == nil {
 		return
@@ -543,5 +545,10 @@ func (a *SessiondApp) applyDotStewardToolWhitelist(assembly *SessionAssembly) {
 		_, ok := dotStewardToolWhitelist[name]
 		return ok
 	})
-	fmt.Fprintf(a.opts.Out, "Dot 纯管家工具白名单已生效：移除 %d 个非管家工具（物理拔手，注册表零残留）\n", len(removed))
+	for _, provider := range []string{"seele_jobs", "seelex-task-terminal"} {
+		if err := assembly.Runtime.UnregisterToolProvider(provider); err == nil {
+			removed = append(removed, "provider:"+provider)
+		}
+	}
+	fmt.Fprintf(a.opts.Out, "Dot 纯管家工具白名单已生效：移除 %d 个非管家工具/提供者（物理拔手，注册表零残留）\n", len(removed))
 }

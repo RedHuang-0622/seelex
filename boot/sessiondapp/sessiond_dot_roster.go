@@ -35,11 +35,23 @@ func registerDotRosterTool(runtime dotToolRegister, dots *storedot.Store, dataRo
 			}
 			profiles := make([]dotRosterProfile, 0, len(registry.Dots))
 			for _, item := range registry.Dots {
-				profiles = append(profiles, dotRosterProfile{
+				profile := dotRosterProfile{
 					DotID:          item.ID,
 					Name:           item.Name,
+					Plugin:         strings.TrimSpace(item.PluginName),
 					RoutingSummary: strings.TrimSpace(item.RoutingSummary),
-				})
+				}
+				if len(item.ProjectMap) > 0 {
+					profile.Projects = make([]dotRosterProject, 0, len(item.ProjectMap))
+					for _, route := range item.ProjectMap {
+						profile.Projects = append(profile.Projects, dotRosterProject{
+							WorkspaceID:        strings.TrimSpace(route.WorkspaceID),
+							ProjectName:        strings.TrimSpace(route.ProjectName),
+							ResponsibilityNote: strings.TrimSpace(route.ResponsibilityNote),
+						})
+					}
+				}
+				profiles = append(profiles, profile)
 			}
 			encoded, err := json.Marshal(map[string]any{"profiles": profiles})
 			if err != nil {
@@ -51,7 +63,16 @@ func registerDotRosterTool(runtime dotToolRegister, dots *storedot.Store, dataRo
 
 // dotRosterProfile 是名录里一位同事的公开档案（刻意最小：无私有面）。
 type dotRosterProfile struct {
-	DotID          string `json:"dot_id"`
-	Name           string `json:"name,omitempty"`
-	RoutingSummary string `json:"routing_summary,omitempty"`
+	DotID          string             `json:"dot_id"`
+	Name           string             `json:"name,omitempty"`
+	Plugin         string             `json:"plugin,omitempty"`
+	RoutingSummary string             `json:"routing_summary,omitempty"`
+	Projects       []dotRosterProject `json:"projects,omitempty"`
+}
+
+// dotRosterProject 是名录中该 Dot 管辖的一个工作区边界条目。
+type dotRosterProject struct {
+	WorkspaceID        string `json:"workspace_id"`
+	ProjectName        string `json:"project_name,omitempty"`
+	ResponsibilityNote string `json:"responsibility_note,omitempty"`
 }

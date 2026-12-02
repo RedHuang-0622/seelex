@@ -320,27 +320,37 @@ type MasterTurnRunner struct {
 // persona 层按棒切换时（TurnSpeaker 在 ctx），memory_* 落的是当前说话 Dot 的
 // 独占记忆（dots/<speaker>/dots_memory），而不是宿主默认主体的。缺席时回到
 // r.DotID（v26 语义逐字不变）。
-func (r *MasterTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input string, emit func(contracthub.HostEvent)) error {
-	if r == nil || r.Inner == nil {
-		return errors.New("boot: dot master 回合缺少执行器")
-	}
-	dotID := strings.TrimSpace(r.DotID)
+// dotTurnContext 是 Dot 会话回合执行 ctx 的**唯一注入点**（AGENTS.md §8）：
+// MasterTurnRunner（host.deliver 路径）与 UnitMethodConversationChat（GUI
+// conversation.chat 路径）共用它，确保任何入口进入的 Dot 回合都携带：
+//  1. toolmemory.WithDotConversation（memory_* / dot_task_board / dotchat 管辖权）
+//  2. dto.WithSceneScope(RoleDot)（账号池走 RoleDot，未配回退 agent）
+//  3. runtime.WithPluginAssembly（身份包插件能力面）
+func dotTurnContext(ctx context.Context, dotID, sessionID string, runtime pluginAssembler, plugins []string) context.Context {
+	dotID = strings.TrimSpace(dotID)
 	if speaker := strings.TrimSpace(contracthub.TurnSpeakerFromContext(ctx)); speaker != "" {
 		dotID = speaker
 	}
 	if dotID != "" {
 		ctx = toolmemory.WithDotConversation(ctx, dotID)
-		// 每个 Dot 回合归属专属账号角色 RoleDot（未配置 roles.dot 时按 FallbackRoles 回退 agent）。
 		ctx = dto.WithSceneScope(ctx, dto.SceneScope{
 			SceneID:  "dot:" + dotID,
 			Role:     dto.RoleDot,
 			BranchID: strings.TrimSpace(sessionID),
 		})
 	}
-	if len(r.Plugins) == 0 || r.Runtime == nil {
-		return r.Inner.RunTurn(ctx, sessionID, turnID, input, emit)
+	if len(plugins) > 0 && runtime != nil {
+		ctx = runtime.WithPluginAssembly(ctx, plugins)
 	}
-	return r.Inner.RunTurn(r.Runtime.WithPluginAssembly(ctx, r.Plugins), sessionID, turnID, input, emit)
+	return ctx
+}
+
+func (r *MasterTurnRunner) RunTurn(ctx context.Context, sessionID, turnID, input string, emit func(contracthub.HostEvent)) error {
+	if r == nil || r.Inner == nil {
+		return errors.New("boot: dot master 回合缺少执行器")
+	}
+	ctx = dotTurnContext(ctx, r.DotID, sessionID, r.Runtime, r.Plugins)
+	return r.Inner.RunTurn(ctx, sessionID, turnID, input, emit)
 }
 
 // assemblyMode 与团队域回执同一套字面量：空集 = inherit-host（不覆盖），非空 = replace。

@@ -350,3 +350,14 @@ test("回归：Dot 项目管理区以表格 + 「+」按钮打开二级弹窗（
   assert.ok(indexHtml.includes('id="dot-ws-picker-list"'), "二级弹窗必须列出已有工作区");
   assert.ok(indexHtml.includes('id="dot-ws-picker-folder"'), "二级弹窗必须提供选择文件夹入口");
 });
+
+test("回归：Agent 工作台保留对话/轨迹切换栏，且与 project-session 统一左对齐", () => {
+  const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+  assert.ok(
+    !/html\[data-workspace-mode="dots"\]\s+#conversation-tabs\b/.test(css),
+    "dots 形态不得隐藏 #conversation-tabs，必须允许在对话与轨迹间切换"
+  );
+  const tabBar = css.match(/\.conversation-tabs\s*\{([^}]*)\}/);
+  assert.ok(tabBar, "styles.css 必须定义 .conversation-tabs");
+  assert.match(tabBar[1], /justify-content:\s*flex-start/, ".conversation-tabs 必须显式左对齐（覆盖 Pico nav 的 space-between）");
+});

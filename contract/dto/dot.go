@@ -367,3 +367,37 @@ type DotView struct {
 	CreatedAt   string          `json:"created_at,omitempty"`
 	UpdatedAt   string          `json:"updated_at,omitempty"`
 }
+
+// FormatDotRoutingSummary 是 Dot「多项目派工路由说明 + 管辖工作区清单」的唯一格式化
+// 函数（AGENTS.md §8）：hub 侧写 master spec 与 sessiond 侧人设切换共用它，确保任何
+// Dot 回合都明确知道自己管辖哪些 workspace_id 及职责说明。
+func FormatDotRoutingSummary(summary string, projects []ProjectRouteEntry) string {
+	routingSummary := strings.TrimSpace(summary)
+	if len(projects) == 0 {
+		return routingSummary
+	}
+	lines := make([]string, 0, len(projects))
+	for _, route := range projects {
+		wsID := strings.TrimSpace(route.WorkspaceID)
+		if wsID == "" {
+			continue
+		}
+		label := strings.TrimSpace(route.ProjectName)
+		if label == "" {
+			label = wsID
+		}
+		line := fmt.Sprintf("- %s (workspace_id=%s)", label, wsID)
+		if note := strings.TrimSpace(route.ResponsibilityNote); note != "" {
+			line += ": " + note
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return routingSummary
+	}
+	projectBlock := "管辖工作区清单：\n" + strings.Join(lines, "\n")
+	if routingSummary == "" {
+		return projectBlock
+	}
+	return routingSummary + "\n\n" + projectBlock
+}

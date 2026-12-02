@@ -84,12 +84,13 @@ func hostInvokeTurnContext(ctx context.Context) context.Context {
 // host units. It only lifts and shifts calls; queue ordering, edit/fork
 // atomicity, search budgets and recovery classification stay in their owners.
 func SessionP2Invocations(sessionAssembly *SessionAssembly) map[string]InvokeHandler {
-	return SessionP2InvocationsWithStream(sessionAssembly, "", nil)
+	return SessionP2InvocationsWithStream(sessionAssembly, "", nil, nil)
 }
 
 // SessionP2InvocationsWithStream 与 SessionP2Invocations 同源，额外注入 Dot 身份
-// （供 RoleDot 路由）与提示词优化流式推送回调（经 host.event.publish 推往前端）。
-func SessionP2InvocationsWithStream(sessionAssembly *SessionAssembly, dotID string, publishPromptDelta func(streamID, text string)) map[string]InvokeHandler {
+// 与插件清单（供 conversation.chat / prompt.optimize 注入完整 Dot 上下文）及
+// 提示词优化流式推送回调（经 host.event.publish 推往前端）。
+func SessionP2InvocationsWithStream(sessionAssembly *SessionAssembly, dotID string, dotPlugins []string, publishPromptDelta func(streamID, text string)) map[string]InvokeHandler {
 	if sessionAssembly == nil || sessionAssembly.Application == nil {
 		return nil
 	}
@@ -137,7 +138,11 @@ func SessionP2InvocationsWithStream(sessionAssembly *SessionAssembly, dotID stri
 			if params.PrepareOnly {
 				return edit.PrepareUserMessageFork(ctx, params.SessionID, params.Request)
 			}
-			return edit.EditUserMessageAndFork(ctx, params.SessionID, params.Request)
+			turnCtx := hostInvokeTurnContext(ctx)
+			if dotID != "" {
+				turnCtx = dotTurnContext(turnCtx, dotID, params.SessionID, sessionAssembly.Runtime, dotPlugins)
+			}
+			return edit.EditUserMessageAndFork(turnCtx, params.SessionID, params.Request)
 		}
 	}
 	if search := components.Conversation.HistorySearch; search != nil {
@@ -192,7 +197,11 @@ func SessionP2InvocationsWithStream(sessionAssembly *SessionAssembly, dotID stri
 			if err := params.Validate(); err != nil {
 				return nil, err
 			}
-			return conversation.Chat(hostInvokeTurnContext(ctx), params.Ref, params.Request)
+			turnCtx := hostInvokeTurnContext(ctx)
+			if dotID != "" {
+				turnCtx = dotTurnContext(turnCtx, dotID, params.Ref.SessionID, sessionAssembly.Runtime, dotPlugins)
+			}
+			return conversation.Chat(turnCtx, params.Ref, params.Request)
 		}
 		out[apphub.UnitMethodConversationRecover] = func(ctx context.Context, raw json.RawMessage) (any, error) {
 			var params contracthub.ConversationRecoverParams

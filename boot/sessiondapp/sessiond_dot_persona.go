@@ -249,11 +249,19 @@ func loadMemberDotIdentity(dots *storedot.Store, dataRoot, dotID string) (DotIde
 		if !strings.EqualFold(strings.TrimSpace(item.ID), strings.TrimSpace(dotID)) {
 			continue
 		}
+		projects := make([]dto.ProjectRouteEntry, 0, len(item.ProjectMap))
+		for _, route := range item.ProjectMap {
+			projects = append(projects, dto.ProjectRouteEntry{
+				WorkspaceID:        route.WorkspaceID,
+				ProjectName:        route.ProjectName,
+				ResponsibilityNote: route.ResponsibilityNote,
+			})
+		}
 		identity := DotIdentity{
 			ID:             item.ID,
 			Name:           item.Name,
 			CustomPrompt:   item.CustomPrompt,
-			RoutingSummary: item.RoutingSummary,
+			RoutingSummary: dto.FormatDotRoutingSummary(item.RoutingSummary, projects),
 		}
 		packName := strings.TrimSpace(item.PluginName)
 		if packName == "" {

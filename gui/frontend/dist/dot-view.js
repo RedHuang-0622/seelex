@@ -606,9 +606,9 @@ export function renderDotWorkspacePickerSection(routes = [], workspaces = []) {
         <span aria-hidden="true"></span>
       </div>
       <div class="dot-route-rows" id="dot-route-rows">${routeRows}</div>
-      <div class="dot-route-add-bar">
-        <button type="button" class="dot-route-add-btn" data-dot-route-add title="添加受管辖工作区" aria-label="添加受管辖工作区">${icon("plus", 15)}</button>
-      </div>
+    </div>
+    <div class="dot-route-add-bar">
+      <button type="button" class="dot-route-add-btn" data-dot-route-add title="添加受管辖工作区" aria-label="添加受管辖工作区">${icon("plus", 15)}</button>
     </div>`;
 }
 

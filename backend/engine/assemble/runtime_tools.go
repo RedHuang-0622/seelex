@@ -269,6 +269,15 @@ func (r *Runtime) RetainInlineTools(keep func(name string) bool) []string {
 	}
 	return r.registry.RetainInlineTools(keep)
 }
+
+// UnregisterToolProvider 从本进程工具注册表移除指定非内联 provider（如 seele_jobs /
+// seelex-task-terminal），供 Dot 纯管家进程（--role=dot-session）做完整物理拔手。
+func (r *Runtime) UnregisterToolProvider(name string) error {
+	if r == nil || r.registry == nil || r.registry.Registry == nil {
+		return nil
+	}
+	return r.registry.Registry.Unregister(name)
+}
 func (r *Runtime) FullAccess() bool {
 	return r.permission != nil && r.permission.FullAccess()
 }

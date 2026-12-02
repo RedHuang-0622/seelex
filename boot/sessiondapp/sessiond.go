@@ -376,7 +376,7 @@ func (a *SessiondApp) Serve() error {
 			SessionSubagentDetailInvocations(assembly),
 			SessionP1Invocations(assembly),
 			SessionP1BInvocations(assembly),
-			SessionP2InvocationsWithStream(assembly, a.wiring.Dot.ID, publishPromptDelta),
+			SessionP2InvocationsWithStream(assembly, a.wiring.Dot.ID, a.wiring.Plugins, publishPromptDelta),
 			SessionP3Invocations(assembly),
 			SessionP4Invocations(assembly, workspaceAudit),
 			SessionP5Invocations(assembly),

@@ -75,7 +75,6 @@ import { RIGHT_OVERVIEW_CSS, computeRightOverviewMeta, renderRightCapsuleSummary
 import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js";
 // 提交侧的装配（按会话插件）规整：**只 trim + 丢空项，不去重**（重复由后端显式拒绝）。
 import { escapePluginSourceText, pluginSourceBadge } from "./plugin-source.js";
-import { renderHistorySearchResults } from "./history-search.js";
 import { createThemeController, loadThemeManifest } from "./theme.js";
 import { createWallpaperController } from "./wallpaper.js";
 import { resolveWindowTreatment, WINDOW_TREATMENT_OPAQUE } from "./window-treatment.js";
@@ -189,7 +188,7 @@ const elements = Object.fromEntries([
   "session-list", "session-count", "new-session",
   "plugin-list", "plugin-count", "role-list", "role-count", "new-role", "role-management-pane", "plugin-management-pane", "mgmt-tab-roles", "mgmt-tab-plugins", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-skill-count", "account-list", "account-count", "endpoint-quota-view", "endpoint-quota-count", "conversation", "conversation-tabs", "trajectory",
   "empty-state", "composer", "prompt", "composer-status", "stop-button", "send-button", "branch-origin",
-  "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "work-section", "work-count", "workbench-summary-view", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "history-search-section", "history-search-form", "history-search-input", "history-search-view", "history-search-count", "skill-list", "history-bar",
+  "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "work-section", "work-count", "workbench-summary-view", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "skill-list", "history-bar",
   "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-contacts", "left-page-dots", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
   "project-name", "project-root", "project-status", "worktree-view", "file-count", "context-compactions",
   "compaction-frame-modal", "compaction-frame-modal-close", "compaction-frame-modal-title", "compaction-frame-modal-meta", "compaction-frame-modal-view",
@@ -7057,32 +7056,6 @@ elements["command-search"].addEventListener("keydown", event => {
   }
 });
 
-// ── 历史检索 ───────────────────────────────────────────
-
-// runHistorySearch 提交检索：查询非空校验（空查询后端也拒绝），结果来自
-// Bridge SearchHistory 的权威返回（压缩栈索引命中 → 真实聊天记录）。
-// limit 固定 5 条命中；token 预算由后端 search 包硬上限约束。
-async function runHistorySearch() {
-  const query = elements["history-search-input"].value.trim();
-  if (!query) {
-    showToast("请输入检索关键词");
-    return;
-  }
-  try {
-    const result = await invoke("SearchHistory", query, 5);
-    elements["history-search-count"].textContent = String((result?.hits || []).length);
-    elements["history-search-view"].classList.remove("muted");
-    elements["history-search-view"].innerHTML = renderHistorySearchResults(result);
-  } catch (error) {
-    showToast(error);
-  }
-}
-
-elements["history-search-form"].addEventListener("submit", event => {
-  event.preventDefault();
-  runHistorySearch();
-});
-
 // ── 定时周期任务 ───────────────────────────────────────────
 
 // 周期锚点只在"日及以上"的单位上出现：子日周期（分钟/小时）没有"几点开始"
@@ -7668,7 +7641,6 @@ const SCROLL_SHADOW_TARGETS = [
   "#plugin-list",
   "#goal-view",
   "#scheduled-task-view",
-  "#history-search-view",
   "#git-log-view"
 ].join(", ");
 

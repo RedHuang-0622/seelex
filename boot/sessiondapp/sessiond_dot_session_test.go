@@ -102,4 +102,9 @@ func TestDotSessiondProcessIsolationAndCodeToolStripping(t *testing.T) {
 			t.Fatalf("scripts/build-dev.sh 缺少 seelex-dot-sessiond 产物令牌 %q", token)
 		}
 	}
+
+	// ⑤ 禁运非内联 provider 门禁：jobs_manage 不在纯管家白名单中，且 applyDotStewardToolWhitelist 显式卸载 seele_jobs。
+	if _, ok := whitelist["jobs_manage"]; ok {
+		t.Fatalf("Dot 管家白名单不得包含 jobs_manage")
+	}
 }
