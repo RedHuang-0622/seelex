@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotChatCreateForm, renderDotContactContextMenu, renderDotDispatchList, renderDotMemoryPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDots } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotChatCreateForm, renderDotContactContextMenu, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDots } from "./dot-view.js";
 
 // dot-view.test.mjs —— Dot（masteragent）渲染件的纯函数用例（与 scheduled-tasks-view.test.mjs 同款）。
 
@@ -294,4 +294,59 @@ test("回归：syncDotPanels 不得引用未声明变量 sessions（保存运维
   assert.ok(!appSrc.includes("renderDotDockPanels({ records, chats: sessions,"), "syncDotPanels 不得传未声明的 sessions");
   assert.ok(appSrc.includes("renderDotDockPanels({ records, chats: selectedSessions,"), "syncDotPanels 应传 selectedSessions");
   assert.ok(appSrc.includes("dot.merged_routing_summary"), "dot_system 优化提示词应读取 merged_routing_summary");
+});
+
+test("回归：app.js 不得引用未声明的全局 activeSessionID（防止 syncDotPanels 与提示词优化触发 ReferenceError）", () => {
+  const appSrc = readFileSync(new URL("./app.js", import.meta.url), "utf8");
+  assert.ok(
+    !appSrc.includes("renderDotChatHeader({ dot, sessions: dotUnifiedSessions, activeSessionID })"),
+    "syncDotPanels 不得传未声明的 activeSessionID"
+  );
+  assert.ok(
+    !appSrc.includes("target.sessionID || activeSessionID"),
+    "requestPromptOptimization 不得引用未声明的 activeSessionID"
+  );
+  assert.ok(
+    !appSrc.includes("sessionID: activeSessionID"),
+    "提示词优化入口不得引用未声明的 activeSessionID"
+  );
+});
+
+test("回归：Dots 工作台收起为胶囊时不得被 CSS 强制隐藏 #right-overview-capsule", () => {
+  const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+  assert.ok(
+    !/html\[data-workspace-mode="dots"\]\s+#right-overview-capsule\s*\{\s*display:\s*none\s*!important/.test(css),
+    "dots 形态下不得强制 display:none 隐藏 #right-overview-capsule（最小化浮岛后必须保留胶囊入口）"
+  );
+});
+
+test("回归：.dot-icon-btn 必须显式声明前景色与几何，避免被 Pico button 覆盖导致关闭图标不可见", () => {
+  const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+  const match = css.match(/\.dot-icon-btn\s*\{([^}]*)\}/);
+  assert.ok(match, "styles.css 必须定义 .dot-icon-btn");
+  const body = match[1];
+  assert.match(body, /color:\s*var\(--muted\)/, ".dot-icon-btn 必须显式设置可见前景色 color: var(--muted)");
+  assert.match(body, /padding:\s*0/, ".dot-icon-btn 必须清零 Pico padding");
+  assert.match(body, /width:\s*28px/, ".dot-icon-btn 必须声明固定图标按钮宽度");
+});
+
+test("回归：Dot 项目管理区以表格 + 「+」按钮打开二级弹窗（不再在表头堆放已有工作区下拉和选择文件夹按钮）", () => {
+  const html = renderDotOpsPanel(
+    {
+      id: "dot-test",
+      name: "test",
+      plugin: "software-engineering",
+      status: "bound",
+      project_map: [{ workspace_id: "ws-1", project_name: "seelex_feed", root_path: "G:\\Project\\seelex_feed", responsibility_note: "" }]
+    },
+    ["software-engineering"],
+    [{ id: "ws-1", name: "seelex_feed", root_path: "G:\\Project\\seelex_feed" }]
+  );
+  assert.ok(html.includes("data-dot-route-add"), "表格下方必须提供 + 添加按钮");
+  assert.ok(!html.includes("data-dot-add-existing-ws"), "表头不得再塞 inline <select> 下拉框");
+  assert.ok(!html.includes("data-dot-pick-folder"), "表头不得再塞 inline 选择文件夹按钮");
+  const indexHtml = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  assert.ok(indexHtml.includes('id="dot-workspace-picker-modal"'), "index.html 必须包含 Dot 项目管理二级弹窗");
+  assert.ok(indexHtml.includes('id="dot-ws-picker-list"'), "二级弹窗必须列出已有工作区");
+  assert.ok(indexHtml.includes('id="dot-ws-picker-folder"'), "二级弹窗必须提供选择文件夹入口");
 });

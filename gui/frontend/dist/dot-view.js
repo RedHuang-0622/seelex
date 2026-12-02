@@ -576,7 +576,8 @@ export function renderDotRouteRow(route = {}, index = 0) {
 }
 
 // renderDotWorkspacePickerSection 是「Dot 运维资料卡」与「新建 Dot」共用的唯一工作区管辖组件：
-// 支持①调用系统文件夹选择器批量加入多个本地目录，②从已登记工作区一键加入。
+// 以「工作区 | 职责与路由说明」表格呈现受管辖工作区，底部提供「+」按钮打开二级弹窗
+// （支持从已有工作区选择或调用系统文件夹选择器加入新目录）。
 export function renderDotWorkspacePickerSection(routes = [], workspaces = []) {
   const wsMap = new Map();
   for (const ws of Array.isArray(workspaces) ? workspaces : []) {
@@ -593,30 +594,49 @@ export function renderDotWorkspacePickerSection(routes = [], workspaces = []) {
   });
   const routeRows = enrichedRoutes.length
     ? enrichedRoutes.map((route, index) => renderDotRouteRow(route, index)).join("")
-    : `<div class="dot-route-empty muted">${icon("folder", 14)}<span>选择文件夹将工作区交给该 Dot 管辖</span></div>`;
-  const existingOptions = (Array.isArray(workspaces) ? workspaces : [])
-    .filter(ws => ws?.id)
-    .map(ws => {
-      const label = ws.root_path ? `${ws.name || ws.id} · ${ws.root_path}` : String(ws.name || ws.id);
-      return `<option value="${escapeHtml(String(ws.id))}" data-ws-name="${escapeHtml(String(ws.name || ""))}" data-ws-root="${escapeHtml(String(ws.root_path || ""))}">${escapeHtml(label)}</option>`;
-    }).join("");
-  const existingSelect = existingOptions
-    ? `<select class="dot-existing-ws-select" data-dot-add-existing-ws aria-label="从已有工作区选择"><option value="">+ 已有工作区</option>${existingOptions}</select>`
-    : "";
+    : `<div class="dot-route-empty muted">${icon("folder", 14)}<span>点击下方「+」将工作区交给该 Dot 管辖</span></div>`;
   return `<div class="dot-ops-col-head">
       <span class="dot-ops-icon" aria-hidden="true">${icon("folder", 15)}</span>
       <strong>项目管理</strong>
-      <div class="dot-ws-picker-actions">
-        ${existingSelect}
-        <button type="button" class="dot-pill-btn dot-route-add" data-dot-route-add data-dot-pick-folder>${icon("folder", 12)}<span>选择文件夹</span></button>
+    </div>
+    <div class="dot-route-table">
+      <div class="dot-route-table-head">
+        <span>工作区</span>
+        <span>职责与路由说明</span>
+        <span aria-hidden="true"></span>
       </div>
-    </div>
-    <div class="dot-route-table-head">
-      <span>工作区</span>
-      <span>职责与路由说明</span>
-      <span aria-hidden="true"></span>
-    </div>
-    <div class="dot-route-rows" id="dot-route-rows">${routeRows}</div>`;
+      <div class="dot-route-rows" id="dot-route-rows">${routeRows}</div>
+      <div class="dot-route-add-bar">
+        <button type="button" class="dot-route-add-btn" data-dot-route-add title="添加受管辖工作区" aria-label="添加受管辖工作区">${icon("plus", 15)}</button>
+      </div>
+    </div>`;
+}
+
+// renderDotWorkspacePickerList 渲染 Dot 项目管理二级弹窗的「已有项目」清单：
+// 与「新建任务或项目」弹窗同款列表样式；已在当前表格里的工作区置灰并标「已加入」。
+export function renderDotWorkspacePickerList(workspaces = [], existingRoutes = []) {
+  const list = Array.isArray(workspaces) ? workspaces.filter(ws => ws?.id) : [];
+  if (!list.length) {
+    return `<div class="list-empty muted">暂无已登记工作区，请点击上方「选择文件夹…」添加。</div>`;
+  }
+  const norm = p => String(p || "").trim().replace(/[\\/]+$/, "").toLowerCase();
+  const existingIDs = new Set();
+  const existingRoots = new Set();
+  for (const r of Array.isArray(existingRoutes) ? existingRoutes : []) {
+    if (r?.workspace_id) existingIDs.add(String(r.workspace_id).trim());
+    const root = norm(r?.root_path);
+    if (root) existingRoots.add(root);
+  }
+  return list.map(ws => {
+    const id = String(ws.id);
+    const name = String(ws.name || ws.id);
+    const root = String(ws.root_path || "");
+    const added = existingIDs.has(id) || (root && existingRoots.has(norm(root)));
+    return `<button class="stack-button dot-ws-picker-item${added ? " is-added" : ""}" type="button" data-dot-ws-pick-id="${escapeHtml(id)}" data-dot-ws-pick-name="${escapeHtml(name)}" data-dot-ws-pick-root="${escapeHtml(root)}"${added ? " disabled" : ""}>
+      <span class="entry-name">${icon("folder", 14)}<span>${escapeHtml(name)}</span>${added ? '<span class="chip">已加入</span>' : ""}</span>
+      ${root ? `<small>${escapeHtml(root)}</small>` : ""}
+    </button>`;
+  }).join("");
 }
 
 // renderDotOpsPanel 渲染中栏「Dot 运维资料卡」（NHK 排列之歌双栏网格 + 通用图标，去掉冗余小字）。

@@ -1081,6 +1081,27 @@
     </div>
   </div>
 
+  <!-- Dot 项目管理二级弹窗：点项目管理表格下的「+」打开，支持选本地文件夹或从已有工作区加入。 -->
+  <div id="dot-workspace-picker-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="dot-ws-picker-title">
+    <div class="modal-card new-session-card" data-resizable>
+      <div class="modal-header">
+        <div><span class="eyebrow">项目管理</span><h2 id="dot-ws-picker-title">添加受管辖工作区</h2></div>
+        <button id="dot-ws-picker-close" class="icon-button" type="button" title="关闭" aria-label="关闭" data-icon="close"></button>
+      </div>
+      <div class="new-session-step">
+        <div class="new-project-composer">
+          <div class="new-project-composer-head">
+            <div><strong>本地文件夹</strong><small>选择任意本地目录加入当前 Dot 的项目管理表。</small></div>
+            <button id="dot-ws-picker-folder" class="primary" type="button">选择文件夹…</button>
+          </div>
+        </div>
+        <div class="new-project-existing-head"><strong>已有项目</strong><small>点击已有工作区直接加入项目管理表。</small></div>
+        <div id="dot-ws-picker-list" class="stack-list"></div>
+      </div>
+      <div class="modal-resize-handle" aria-hidden="true"></div>
+    </div>
+  </div>
+
   <!-- 文件详情的「保存选择」弹窗：编辑过但还没 Ctrl+S 的内容在退出编辑 / 关闭
        文件 / 收起抽屉前先问一次（保存 / 不保存 / 取消）。三个选项都是显式选择，
        没有默认动作——直接丢掉用户刚写的字是最不可接受的失败面。 -->

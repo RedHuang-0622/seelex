@@ -66,7 +66,7 @@ import { renderGoalDetail, renderGoalPanel } from "./goal-board-view.js";
 import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamBoard, renderTeamPage, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
 import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
-import { buildDotBindSpec, buildDotCreateSpec, renderContactsGroupList, renderDotContactContextMenu, renderDots, renderDotBoard, renderDotChatContextMenu, renderDotChatCreateForm, renderDotChatHeader, renderDotCreateStage, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotRouteRow, renderDotTaskStrip, renderDotWindowList, renderDotWorkerPointers, groupDispatchesByChat } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, renderContactsGroupList, renderDotContactContextMenu, renderDots, renderDotBoard, renderDotChatContextMenu, renderDotChatCreateForm, renderDotChatHeader, renderDotCreateStage, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotRouteRow, renderDotTaskStrip, renderDotWindowList, renderDotWorkerPointers, renderDotWorkspacePickerList, groupDispatchesByChat } from "./dot-view.js";
 import { renderAvatar } from "./identicon.js";
 import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
@@ -214,6 +214,7 @@ const elements = Object.fromEntries([
   "perm-profile-group", "allow-desktop", "perm-plan-hint",
   "load-history", "latest-history", "interaction-modal", "interaction-risk", "interaction-title",
   "new-session-modal", "new-session-close", "new-session-task", "new-session-workspace", "new-session-back", "new-session-workspace-list", "new-session-pick-folder", "new-session-step-1", "new-session-step-2", "new-project-drafts", "new-project-create",
+  "dot-workspace-picker-modal", "dot-ws-picker-close", "dot-ws-picker-folder", "dot-ws-picker-list",
   "interaction-question", "interaction-preview", "interaction-diff", "interaction-options",
   // 改动弹层（H1）：review chip 与审批卡共用的 diff 落点之一（另一个是卡片内联的
   // #interaction-diff）。两个落点、**一个**渲染器（diff-view.js）。
@@ -300,6 +301,13 @@ function setDotsSubpage(subpage) {
 }
 
 let lastAgentSessionID = "";
+function currentActiveSessionID() {
+  try {
+    return String(client?.current?.()?.session?.id || "");
+  } catch {
+    return "";
+  }
+}
 function isDotConversationSession(sessionID, sessionWorkspaces = null) {
   const id = String(sessionID || "");
   if (!id) return false;
@@ -7303,8 +7311,8 @@ elements["scheduled-task-view"].addEventListener("click", async event => {
   }
 });
 
-for (const [modalID, close] of [["runtime-modal", closeRuntime], ["command-modal", closeCommandPalette], ["settings-modal", closeSettings], ["node-detail-modal", closeNodeDetail], ["new-session-modal", closeNewSessionModal], ["role-session-modal", closeRoleSessionDetail], ["team-page-modal", closeTeamPage], ["compaction-frame-modal", closeCompactionFrame]]) {
-  elements[modalID].addEventListener("click", event => {
+for (const [modalID, close] of [["runtime-modal", closeRuntime], ["command-modal", closeCommandPalette], ["settings-modal", closeSettings], ["node-detail-modal", closeNodeDetail], ["new-session-modal", closeNewSessionModal], ["dot-workspace-picker-modal", closeDotWorkspacePickerModal], ["role-session-modal", closeRoleSessionDetail], ["team-page-modal", closeTeamPage], ["compaction-frame-modal", closeCompactionFrame]]) {
+  elements[modalID]?.addEventListener("click", event => {
     if (event.target === elements[modalID]) close();
   });
 }
@@ -7429,6 +7437,7 @@ document.addEventListener("keydown", event => {
     closeScheduledTaskDialog();
     closeNodeDetail();
     closeNewSessionModal();
+    closeDotWorkspacePickerModal();
     closeFilePreview();
   }
 });
@@ -8493,11 +8502,10 @@ function renderFilteredContactsList(list, pinnedLimit) {
   view.innerHTML = renderDots(filtered, pinnedLimit, dotPanelSelectedID);
 }
 
-function renderUnifiedDotWindows(dot) {
+function renderUnifiedDotWindows(dot, activeSessionOverride = "") {
   const windowsHost = document.getElementById("dot-windows");
   const windowsCount = document.getElementById("dot-windows-count");
-  let activeChatID = "";
-  try { activeChatID = client?.current?.()?.session?.id || ""; } catch {}
+  const activeChatID = String(activeSessionOverride || currentActiveSessionID() || "");
   if (windowsHost) {
     windowsHost.innerHTML = renderDotWindowList(dot, dotUnifiedSessions, {
       unified: true,
@@ -8655,11 +8663,12 @@ function appendDotRouteToDOM(route) {
   return true;
 }
 
-async function syncDotPanels(dot) {
+async function syncDotPanels(dot, options = {}) {
   const opsHost = document.getElementById("dot-ops");
   const headerHost = document.getElementById("dot-chat-header");
   const memoryHost = document.getElementById("dot-memory-panel");
   const allDots = Array.isArray(dotPanelDots) ? dotPanelDots : (dot ? [dot] : []);
+  const activeChatID = String(options?.activeSessionID || currentActiveSessionID() || "");
   if (!dot && !allDots.length) {
     dotUnifiedSessions = [];
     if (opsHost && !dotPanelCreateOpen) opsHost.innerHTML = renderDotOpsPanel(null);
@@ -8703,9 +8712,9 @@ async function syncDotPanels(dot) {
     }
   }));
   dotUnifiedSessions = Array.from(sessionMap.values());
-  renderUnifiedDotWindows(dot);
+  renderUnifiedDotWindows(dot, activeChatID);
   if (headerHost) {
-    const headerHtml = renderDotChatHeader({ dot, sessions: dotUnifiedSessions, activeSessionID });
+    const headerHtml = renderDotChatHeader({ dot, sessions: dotUnifiedSessions, activeSessionID: activeChatID });
     headerHost.innerHTML = headerHtml;
     headerHost.classList.toggle("hidden", !headerHtml);
   }
@@ -9291,7 +9300,7 @@ async function requestPromptOptimization(draft) {
   let result = null;
   try {
     const meta = { ...(target.contextMeta || {}), _stream_id: streamID };
-    result = await invoke("OptimizePrompt", target.sessionID || activeSessionID || "", target.kind, draft, meta);
+    result = await invoke("OptimizePrompt", target.sessionID || currentActiveSessionID(), target.kind, draft, meta);
   } catch (error) {
     if (optimizerCardState && optimizerCardState.streamID === streamID) {
       optimizerCardState.streaming = false;
@@ -9376,7 +9385,7 @@ document.addEventListener("click", event => {
   if (kind === "user_composer") {
     openPromptOptimizerCard({
       kind,
-      sessionID: activeSessionID || "",
+      sessionID: currentActiveSessionID(),
       read: () => elements.prompt?.value || "",
       apply: text => {
         elements.prompt.value = text;
@@ -9391,7 +9400,7 @@ document.addEventListener("click", event => {
     const field = document.querySelector("#role-edit-prompt") || document.querySelector("[data-role-prompt-editor]");
     openPromptOptimizerCard({
       kind,
-      sessionID: activeSessionID || "",
+      sessionID: currentActiveSessionID(),
       read: () => field?.value || "",
       apply: text => {
         if (!field) return;
@@ -9406,7 +9415,7 @@ document.addEventListener("click", event => {
     const dot = (dotPanelDots || []).find(item => item.id === dotPanelSelectedID) || null;
     openPromptOptimizerCard({
       kind,
-      sessionID: String(dot?.master_session_ref?.session_id || dot?.conversation_ref?.session_id || activeSessionID || ""),
+      sessionID: String(dot?.master_session_ref?.session_id || dot?.conversation_ref?.session_id || currentActiveSessionID()),
       contextMeta: dot ? { route: String(dot.merged_routing_summary || dot.routing_summary || ""), name: String(dot.name || "") } : {},
       read: () => field?.value || dot?.custom_prompt || "",
       apply: text => {
@@ -9426,7 +9435,7 @@ document.addEventListener("keydown", event => {
     event.preventDefault();
     openPromptOptimizerCard({
       kind: "user_composer",
-      sessionID: activeSessionID || "",
+      sessionID: currentActiveSessionID(),
       read: () => elements.prompt?.value || "",
       apply: text => {
         elements.prompt.value = text;
@@ -9756,18 +9765,7 @@ elements["dot-ops"]?.addEventListener("click", async event => {
   }
   const addBtn = event.target?.closest?.("[data-dot-route-add]");
   if (addBtn) {
-    try {
-      const dir = await invoke("PickDirectory");
-      if (!dir) return;
-      const inserted = appendDotRouteToDOM({
-        project_name: newProjectNameFromPath(dir),
-        root_path: dir,
-        responsibility_note: ""
-      });
-      if (!inserted) showToast({ message: "该工作区文件夹已在管辖列表中" });
-    } catch (error) {
-      showToast(error);
-    }
+    openDotWorkspacePickerModal();
     return;
   }
   const removeBtn = event.target?.closest?.("[data-dot-route-remove]");
@@ -9792,20 +9790,55 @@ elements["dot-ops"]?.addEventListener("click", async event => {
   }
 });
 
-elements["dot-ops"]?.addEventListener("change", event => {
-  const select = event.target?.closest?.("[data-dot-add-existing-ws]");
-  if (!select) return;
-  const wsID = String(select.value || "").trim();
+function openDotWorkspacePickerModal() {
+  const listHost = elements["dot-ws-picker-list"];
+  if (listHost) {
+    listHost.innerHTML = renderDotWorkspacePickerList(availableDotWorkspaces(), collectDotRouteProjectsFromDOM());
+  }
+  setModal("dot-workspace-picker-modal", true);
+}
+
+function closeDotWorkspacePickerModal() {
+  setModal("dot-workspace-picker-modal", false);
+}
+
+elements["dot-ws-picker-close"]?.addEventListener("click", closeDotWorkspacePickerModal);
+
+elements["dot-ws-picker-folder"]?.addEventListener("click", async () => {
+  try {
+    const dir = await invoke("PickDirectory");
+    if (!dir) return;
+    const inserted = appendDotRouteToDOM({
+      project_name: newProjectNameFromPath(dir),
+      root_path: dir,
+      responsibility_note: ""
+    });
+    if (!inserted) {
+      showToast({ message: "该工作区文件夹已在管辖列表中" });
+      return;
+    }
+    closeDotWorkspacePickerModal();
+  } catch (error) {
+    showToast(error);
+  }
+});
+
+elements["dot-ws-picker-list"]?.addEventListener("click", event => {
+  const item = event.target?.closest?.("[data-dot-ws-pick-id]");
+  if (!item || item.disabled) return;
+  const wsID = String(item.dataset.dotWsPickId || "").trim();
   if (!wsID) return;
-  const opt = select.selectedOptions?.[0];
   const inserted = appendDotRouteToDOM({
     workspace_id: wsID,
-    project_name: opt?.dataset?.wsName || wsID,
-    root_path: opt?.dataset?.wsRoot || "",
+    project_name: item.dataset.dotWsPickName || wsID,
+    root_path: item.dataset.dotWsPickRoot || "",
     responsibility_note: ""
   });
-  select.value = "";
-  if (!inserted) showToast({ message: "该工作区已在管辖列表中" });
+  if (!inserted) {
+    showToast({ message: "该工作区已在管辖列表中" });
+    return;
+  }
+  closeDotWorkspacePickerModal();
 });
 
 elements["dot-ops"]?.addEventListener("keydown", async event => {
@@ -9946,10 +9979,18 @@ elements["dot-windows"]?.addEventListener("click", async event => {
       redirectToFixMissingPlugin(ownerDot);
       return;
     }
-    if (ownerDot && ownerDot.id !== dotPanelSelectedID) {
-      dotPanelSelectedID = ownerDot.id;
-      storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);
-      void syncDotPanels(ownerDot);
+    if (ownerDot) {
+      if (ownerDot.id !== dotPanelSelectedID) {
+        dotPanelSelectedID = ownerDot.id;
+        storageSet(DOT_SELECTED_STORAGE_KEY, dotPanelSelectedID);
+      }
+      const headerHost = document.getElementById("dot-chat-header");
+      if (headerHost) {
+        const headerHtml = renderDotChatHeader({ dot: ownerDot, sessions: dotUnifiedSessions, activeSessionID: sessionID });
+        headerHost.innerHTML = headerHtml;
+        headerHost.classList.toggle("hidden", !headerHtml);
+      }
+      void syncDotPanels(ownerDot, { activeSessionID: sessionID });
     }
     const kind = row.closest(".dot-window-item")?.dataset?.chatKind || "";
     if (kind === "direct" && ownerDot && (ownerDot.status !== "bound" || ownerDot.master_state?.missing)) {

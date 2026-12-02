@@ -8852,10 +8852,12 @@ html[data-workspace-mode="dots"] [data-right-page="terminal-page"] {
   opacity: 0.85;
 }
 
-/* IM 对话顶栏（S19）：WeChat 风格单行顶栏（底边细线，无外框叠框），dots 形态下收起工程专属顶栏与旧 task-strip。 */
+/* IM 对话顶栏（S19）：WeChat 风格单行顶栏（底边细线，无外框叠框），dots 形态下收起工程专属顶栏与旧 task-strip；
+   保留 #right-overview-capsule，避免在 Agent 工作台最小化右栏浮岛后失去展开入口。 */
 html[data-workspace-mode="dots"] #conversation-tabs,
-html[data-workspace-mode="dots"] #dot-task-strip,
-html[data-workspace-mode="dots"] #right-overview-capsule { display: none !important; }
+html[data-workspace-mode="dots"] #dot-task-strip { display: none !important; }
+html[data-workspace-mode="dots"][data-right-mode="capsule"] .dot-chat-header,
+html[data-right-mode="capsule"] .dot-ops-hero { padding-right: 136px; }
 .dot-task-master .icon-button,
 .dot-task-master button { width: auto; min-width: 24px; white-space: nowrap; flex-shrink: 0; }
 .dot-chat-header-host { flex: none; padding: 0; border-bottom: 1px solid var(--border); background: transparent; }
@@ -8971,7 +8973,26 @@ html[data-workspace-mode="dots"] #right-overview-capsule { display: none !import
   background: var(--accent);
   animation: pulse var(--dur-slow) var(--ease-standard) infinite;
 }
-.dot-icon-btn { background: transparent; }
+.dot-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.dot-icon-btn:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
 .optimizer-card-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .optimizer-column { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .optimizer-col-label { font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -9831,25 +9852,45 @@ html[data-right-mode="island"] .message-queue-host {
   margin: 4px 0;
 }
 
-/* 派工路由表：表头与数据行共享同一三列网格（工作区卡 | 职责说明 | 移除）。 */
-.dot-ws-picker-actions {
-  display: inline-flex;
-  align-items: center;
+/* 派工路由表：表头与数据行共享同一三列网格（工作区卡 | 职责说明 | 移除），底部放「+」按钮开二级弹窗。 */
+.dot-route-table {
+  display: flex;
+  flex-direction: column;
   gap: 6px;
-  flex: none;
 }
-.dot-existing-ws-select {
-  width: auto !important;
-  max-width: 168px;
-  height: 26px !important;
-  margin: 0 !important;
-  padding: 0 22px 0 8px !important;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
+.dot-route-add-bar {
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
+}
+.dot-route-add-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 28px;
+  padding: 0;
+  margin: 0;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.dot-route-add-btn:hover {
+  color: var(--text-strong);
+  border-color: var(--accent-line);
+  border-style: solid;
   background: var(--surface-2);
-  color: var(--text);
-  font-size: 11.5px;
-  line-height: 24px;
+}
+.dot-ws-picker-item.is-added {
+  opacity: 0.55;
+  cursor: default;
+}
+.dot-ws-picker-item .entry-name .chip {
+  margin-left: auto;
+  font-size: 11px;
+  padding: 1px 6px;
 }
 .dot-route-table-head,
 .dot-route-row {
