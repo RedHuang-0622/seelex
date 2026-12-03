@@ -19,6 +19,12 @@ type BusyState struct {
 	QueuedCount int
 	// PendingRequests 是在飞请求数（已提交、尚未收尾）。
 	PendingRequests int
+	// Paused 是会话的**暂停位**（急停后置位；用户再发消息/恢复时清位）。
+	//
+	// 它是事实而不是推断（不看 Running：暂停的会话恰恰没有在跑）：暂停的会话
+	// 必须保留上下文与进程，因此释放面把它与"忙"同等对待——既不能卸载内容，
+	// 也不能回收驻留引擎。**只有**这个位来自会话单元，其余四项是易失运行读数。
+	Paused bool
 }
 
 // Busy 报告会话是否正忙：待审批、运行中、排队输入、在飞请求都算忙。
@@ -26,6 +32,9 @@ type BusyState struct {
 // 它是释放面守卫判据之一（**忙的会话绝不释放**）；零值 `BusyState`（会话不在单元表里）判为不忙，
 // 与迁移前 `sessionBusy(nil) == false` 同口径。
 func Busy(state BusyState) bool {
+	if state.Paused {
+		return true
+	}
 	if state.PendingApprovals > 0 {
 		return true
 	}

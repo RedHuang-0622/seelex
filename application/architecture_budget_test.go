@@ -26,6 +26,12 @@ import (
 // +3 行来自 split 身份贯通的契约必需参数（assembly/host_turn.go 的 clientMsgIDs）。
 // 回收里程碑：context_usage_view_port.go 归并进 viewstate 领域包、host_turn 注释
 // 进一步收紧时，本预算必须随之下调——归零命令：go test ./application/ -run TestApplicationArchitectureBudget。
+//
+// 2026-12-03 例外登记（assembly_production_line_limit 6856→6898）：急停语义重构
+// 新增用户可见能力（队列两阶段 + 子代理暂停）。判据已下沉到
+// application/conversation/stop.go，装配层只保留一个导出入口（Service.StopTurnFor）、
+// 一份 StopApplication 装配与一行读数；再回收需要 StopTurnFor 的会话解析也搬进
+// 会话域（视图会话解析下沉后，本预算必须随之下调）。
 type applicationBudget struct {
 	ServiceMethodCount                  int      `json:"service_method_count"`
 	AssemblyInternalDependencyLimit     int      `json:"assembly_internal_dependency_limit"`

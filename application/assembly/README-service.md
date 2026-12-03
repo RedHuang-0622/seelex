@@ -121,6 +121,7 @@ AP-069 把 `RefreshRuntimeSnapshot` 的 projection 锁边界与发布顺序移�
 - `func (service *Service) assembleProjectBoardQuery()`
 - `func (service *Service) assemblePerfStatsApplication()`
 - `func (service *Service) assembleConversationQueueApplication()`
+- `func (service *Service) assembleConversationStopApplication()` — assembleConversationStopApplication 装配急停用例：队列两阶段、暂停位与
 - `func (service *Service) assembleConversationSessionApplication(sessionRecords applicationconversation.SessionRecordsPort)`
 - `func (service *Service) assembleSubmissionApplication()`
 - `func (service *Service) assembleInteractionApplication()`
@@ -192,6 +193,7 @@ AP-069 把 `RefreshRuntimeSnapshot` 的 projection 锁边界与发布顺序移�
 - `func (service *Service) replaceEngineHistory(sessionID string, history []contract.EngineMessage) error` — replaceEngineHistory 会话内替换指定会话引擎历史（会话路由引擎用
 - `func (service *Service) engineHistoryFor(sessionID string) []contract.EngineMessage` — engineHistoryFor 返回指定会话引擎历史（只读拷贝）。
 - `func (service *Service) clearEngineHistoryFor(sessionID string)` — clearEngineHistoryFor 清空指定会话引擎历史（会话路由引擎用 ClearHistoryFor，
+- `func (service *Service) StopTurnFor(sessionID, requestID string, clearQueue bool) bool` — StopTurnFor 是急停的唯一入口（GUI/TUI 停止键与 sessiond 宿主 host.interrupt 共用），
 
 ### service_interaction.go
 

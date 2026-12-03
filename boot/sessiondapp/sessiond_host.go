@@ -178,6 +178,15 @@ type HostOptions struct {
 	// 形状与父宿主 `host.subsession.spawned` 报出去的 `SubsessionIdentity` **同一份**：
 	// 两端对同一个子进程说的必须是同一句话（sub_id / role / kind / parent_upid）。
 	Subsession *contracthub.SubsessionIdentity
+	// StopTurn 是宿主的**停回合应用面**（急停两阶段 + 暂停位）。
+	//
+	// 返回 true = 这次停止把会话留在了暂停态（队列被 hold/丢弃，或本轮被停）。
+	// nil = 未装配（测试替身）：interrupt 只取消当前回合，不动队列。
+	//
+	// 为什么宿主要调应用层而不是自己判队列：队列的唯一 owner 是 sessiond 里的
+	// SessionUnit，两阶段判据（hold / drop）只允许有一份实现；宿主只负责
+	// "先写暂停位、再打断本轮"这个顺序（顺序反了，轮边界会把 pending 提升成下一轮）。
+	StopTurn func(sessionID string, clearQueue bool) bool
 }
 
 // SessiondHost 是一个已注册的会话宿主。
@@ -187,12 +196,18 @@ type SessiondHost struct {
 	upid   contracthub.UPID
 	lease  contracthub.Lease
 
-	mu              sync.Mutex
-	running         string
-	cancel          context.CancelFunc
-	draining        bool
-	stopped         bool
-	stale           bool
+	mu       sync.Mutex
+	running  string
+	cancel   context.CancelFunc
+	draining bool
+	stopped  bool
+	stale    bool
+	// paused 是本宿主的**暂停事实**（急停后置位；新回合受理时清位）。
+	//
+	// 它不能从"没有回合在跑"推断：暂停的宿主要继续活着、保留上下文与进程，
+	// 只是不再推进工作。宿主把它当可读事实暴露（Paused），也给收尾面用——
+	// 暂停不等于 draining，两者不能混。
+	paused          bool
 	ackedSeq        uint64
 	settingsVersion uint64
 	settings        json.RawMessage
@@ -490,7 +505,9 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 			fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.interrupt 参数无法解析: %v\n", err)
 			return nil
 		}
-		h.interrupt(params.TurnID)
+		// clear_queue 是**显式**的"连队列一起扔"（interrupt_and_clear）。缺省
+		// （turn.off 只发 interrupt）走两阶段自动判定：第一次 hold、第二次丢弃。
+		h.interrupt(params.TurnID, params.ClearQueue)
 		return nil
 	case contracthub.MethodHostResolve:
 		var params contracthub.HostResolveParams
@@ -601,6 +618,9 @@ func (h *SessiondHost) beginTurn(params contracthub.HostDeliverParams) (<-chan e
 	ctx, cancel := context.WithCancel(context.Background())
 	h.running = params.TurnID
 	h.cancel = cancel
+	// 新回合被受理 = 用户的显式动作触发了恢复：暂停位在这里清（唯一清位点之一，
+	// 另一处是应用层的显式提交）。暂停后的自动续跑因此永远不会自己"回来"。
+	h.paused = false
 	h.mu.Unlock()
 
 	done := make(chan error, 1)
@@ -636,7 +656,8 @@ func (h *SessiondHost) RunDeliveredTurn(ctx context.Context, turnID, input strin
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		h.interrupt(params.TurnID)
+		// 子进程自己的 ctx 结束（父不在/收尾）：只停这一轮，不碰队列。
+		h.interrupt(params.TurnID, false)
 		err := <-done
 		if err == nil {
 			err = ctx.Err()
@@ -937,22 +958,59 @@ func (h *SessiondHost) ReportJobFinished(handle string) error {
 	})
 }
 
-// interrupt 中断当前回合（只中断，不杀进程）。
-func (h *SessiondHost) interrupt(turnID string) {
+// interrupt 中断当前回合（急停语义：**先**写暂停位/队列两阶段，**再**取消主回合）。
+//
+// 2026-12-03 急停语义重构：子代理**只暂停、不杀**。
+//   - 本进程不再 KillAll 子进程：那会把"停一下"做成"全部处死"，上下文与进程都没了；
+//   - 跨进程子宿主由**板级**级联 host.interrupt（板持有父→子的连接表，
+//     `InterruptHost` 先停子、再停主），本进程只看得到自己的回合；
+//   - 进程内委派的子会话由应用层停止面逐个暂停（StopTurn 端口）。
+//
+// 顺序是语义：暂停位/队列 hold 必须**先于**取消本轮落定。反过来，本轮收尾时
+// PromoteLocked 已经把 pending 提升成下一轮——用户看到的就是"停了又跑"。
+//
+// 背景作业（bash_bg）刻意不在这里杀：它们是用户在打点表上看得到的独立工作项，
+// 默认只随用户显式 `bg_manage(kill)` 结束；要连它们一起停，属于 StopReceipt 的
+// `include_jobs` 议题（docs/2026-12-03-emergency-stop/plan.md M4）。
+func (h *SessiondHost) interrupt(turnID string, clearQueue bool) {
 	h.mu.Lock()
 	running, cancel := h.running, h.cancel
 	h.mu.Unlock()
-	if running == "" {
-		return
-	}
-	if turnID != "" && turnID != running {
+	if running != "" && turnID != "" && turnID != running {
 		// 指名中断别的回合：显式忽略（不猜"是不是想停当前这个"）。
 		fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.interrupt 指向 turn_id=%s，当前是 %s：忽略\n", turnID, running)
 		return
 	}
+	// 先写暂停位与队列两阶段（应用层唯一判据），再打断本轮。
+	paused := running != ""
+	if h.opts.StopTurn != nil {
+		if stopped := h.opts.StopTurn(h.opts.SessionID, clearQueue); stopped {
+			paused = true
+		}
+	}
+	if paused {
+		h.setPaused(true)
+	}
 	if cancel != nil {
 		cancel()
 	}
+}
+
+// Paused 报告本宿主是否处于暂停态（急停后置位；新回合受理时清位）。
+//
+// 它是**可读事实**而不是推断：暂停的宿主仍然活着、保留上下文；调用方（LRU/运维
+// 读面）不得用"没有回合在跑"来猜它该被淘汰。
+func (h *SessiondHost) Paused() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.paused
+}
+
+// setPaused 写暂停位（唯一写点：interrupt 置位、beginTurn 清位）。
+func (h *SessiondHost) setPaused(on bool) {
+	h.mu.Lock()
+	h.paused = on
+	h.mu.Unlock()
 }
 
 // emit persists a sessiond-owned fact, then publishes it through the live lane.

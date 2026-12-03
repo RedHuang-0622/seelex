@@ -243,6 +243,23 @@ type SessionUnit struct {
 	Stream  VisibleOutputSink
 	Batcher StreamBatcherSink
 
+	// queueHeld / paused 是**急停**在会话粒度上的两个事实（2026-12-03 急停
+	// 语义重构），二者只能由停止/开新回合这两类写点改动：
+	//
+	//   - queueHeld：队列被"暂停"——回合收尾时 PromoteLocked 不得把 pending
+	//     提升成下一轮（第一次停止的语义）。第二次停止丢弃 pending，位保持；
+	//   - paused：会话处于暂停态——它是**可读事实**，不是"没在跑"的推断：
+	//     释放面（LRU/内容卸载）把它当"忙"，暂停的会话因此不被淘汰（保留
+	//     上下文与进程）。
+	//
+	// **所有会话同等适用（含主会话）**：2026-12-03 用户裁决——"停止"就是把
+	// 这个会话连同它的上下文一起留着，不因它是主会话还是子代理而分叉。不要把
+	// 这条判据收窄成"只 pin 派生/子代理会话"：那会让主会话停止后仍被 LRU 卸载。
+	//
+	// 两者都由"用户再发一条消息"（显式提交）复位：用户的动作即恢复。
+	queueHeld bool
+	paused    bool
+
 	Engine  EngineHandle
 	View    *View
 	Queue   *InputQueue

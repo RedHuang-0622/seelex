@@ -154,6 +154,7 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 	service.components.roleSessions = assembler.ports.RoleSessions(assembler.deps.Sessions)
 	service.components.conversationTurnState = newConversationTurnState()
 	service.assembleConversationQueueApplication()
+	service.assembleConversationStopApplication()
 	sessionRestore := service.assembleSessionRestoreComponents()
 	service.assembleSessionUseCaseApplications(sessionRestore)
 	service.assembleInteractionApplication()

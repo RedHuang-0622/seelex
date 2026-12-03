@@ -17,6 +17,7 @@ import (
 	"github.com/RedHuang-0622/seelex/application/prompt"
 	applicationreview "github.com/RedHuang-0622/seelex/application/review"
 	applicationsession "github.com/RedHuang-0622/seelex/application/session"
+	sessionstate "github.com/RedHuang-0622/seelex/application/session/state"
 	view_state "github.com/RedHuang-0622/seelex/application/session/viewstate"
 	"github.com/RedHuang-0622/seelex/contract"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -210,6 +211,29 @@ func (service *Service) assembleConversationQueueApplication() {
 		TurnState:     service.components.conversationTurnState,
 		Requests:      service.components.conversationTurnState,
 		DrainingError: ErrApplicationDraining,
+	})
+}
+
+// assembleConversationStopApplication 装配急停用例：队列两阶段、暂停位与
+// 进程内子会话暂停的判据都在 application/conversation（宿主只做会话解析与发布）。
+func (service *Service) assembleConversationStopApplication() {
+	service.components.conversationStop = applicationconversation.NewStop(applicationconversation.StopDeps{
+		ViewMu: &service.ViewMu,
+		Lifecycle: func() (bool, bool) {
+			return service.closed, service.draining
+		},
+		SessionUnit: service.sessionUnitLocked,
+		Queue:       service.components.conversationQueue,
+		ChildSessions: func(sessionID string) []*sessionstate.SessionUnit {
+			out := make([]*sessionstate.SessionUnit, 0, 4)
+			for _, childID := range service.sessions.UnitIDs() {
+				if child := service.sessions.Unit(childID); child != nil && child.ParentID == sessionID {
+					out = append(out, child)
+				}
+			}
+			return out
+		},
+		Debug: runChatDebug,
 	})
 }
 

@@ -8,9 +8,10 @@ import (
 )
 
 type queuePromotionTestUnit struct {
-	chat     model.ChatState
-	requests []sessioncase.QueuedRequest
-	cancel   context.CancelFunc
+	chat      model.ChatState
+	requests  []sessioncase.QueuedRequest
+	cancel    context.CancelFunc
+	queueHeld bool
 }
 
 func (unit *queuePromotionTestUnit) ChatState() model.ChatState { return unit.chat }
@@ -40,3 +41,5 @@ func (unit *queuePromotionTestUnit) PendingRequests() []sessioncase.QueuedReques
 func (unit *queuePromotionTestUnit) SetRequests(requests []sessioncase.QueuedRequest) {
 	unit.requests = requests
 }
+
+func (unit *queuePromotionTestUnit) QueueHeld() bool { return unit.queueHeld }

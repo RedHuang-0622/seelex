@@ -24,6 +24,8 @@ type PromotionUnit interface {
 	TurnUnit
 	PendingRequests() []sessioncase.QueuedRequest
 	SetRequests([]sessioncase.QueuedRequest)
+	// QueueHeld 报告队列被急停暂停：暂停时回合收尾**不得**提升 pending。
+	QueueHeld() bool
 }
 
 // TurnStatePort supplies request and ChatState operations.
@@ -160,9 +162,13 @@ func (application *TurnProcessApplication) BeginWithRequestIDLocked(
 }
 
 // PromoteLocked is the single queue decision point after persistence.
+//
+// 急停的"队列暂停"判据也**只在这里**：queueHeld 为真时，本轮结束就只
+// Finish/Idle，pending 原样留着、不进下一轮（第二次停止才丢弃队列）。顺序上
+// 暂停位必须先于取消本轮写入——反过来会在轮边界把 pending 提升成"继续跑"。
 func (application *TurnProcessApplication) PromoteLocked(sessionID string, unit PromotionUnit) Promotion {
 	pending := application.deps.TurnState.QueuedRequests(unit.PendingRequests())
-	if len(pending) == 0 {
+	if len(pending) == 0 || unit.QueueHeld() {
 		application.deps.TurnState.FinishLocked(unit)
 		unit.SetCancel(nil)
 		if !application.deps.AnyChatRunning() {

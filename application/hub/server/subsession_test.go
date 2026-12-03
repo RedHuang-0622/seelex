@@ -340,3 +340,69 @@ func TestSubsessionChildRegisterRejectsBrokenParentBlock(t *testing.T) {
 		t.Logf("%s -> %s / %s", brokenCase.name, reply.Error.Code, reply.Error.Message)
 	}
 }
+
+// TestTurnOffCascadesInterruptToSubsessionHosts 钉住急停的级联判据（2026-12-03）：
+//
+//   - 驱动对父会话 `turn.off` 时，板先把 `host.interrupt` 发给名下在飞的**子会话
+//     宿主**，再发给父宿主——子代理只暂停（cancel 本轮），**不是** KillAll；
+//   - 这条级联落在板侧：父→子的连接表只有板有（子进程 register 时登记），
+//     宿主进程看不到兄弟连接。
+func TestTurnOffCascadesInterruptToSubsessionHosts(t *testing.T) {
+	h, clock := newLeaseHarness(t)
+	now := clock.Now()
+	const parentSession = "session-parent-stop"
+	const childSession = "session-parent-stop-arch"
+	mustPut(t, h.index, contracthub.SessionEntry{
+		SessionID: parentSession, State: contracthub.SessionStateActive,
+		UpdatedAt: now, LastActiveAt: now,
+	})
+
+	parentClient := h.dialAndHello()
+	parentUPID := mustRegister(t, parentClient,
+		hostRun(parentSession, 0, now.Add(-3*time.Minute))).Lease.UPID
+
+	childClient := h.dialAndHello()
+	granted := decodeResult[contracthub.HostRegisterResult](t, childClient.mustRequest(
+		contracthub.MethodHostRegister, map[string]any{
+			"upid": hostRun(childSession, 0, now.Add(-time.Minute)),
+			"parent": map[string]any{
+				"sub_id":      "arch-1",
+				"role":        "arch",
+				"kind":        contracthub.SubsessionKindTeammate,
+				"parent_upid": parentUPID.Key(),
+			},
+		}))
+
+	driver := h.dialAndHello()
+	driver.mustRequest(contracthub.MethodTurnOff, map[string]any{
+		"session_id": parentSession,
+		"mode":       "interrupt",
+	})
+
+	childFrame, err := childClient.next(2 * time.Second)
+	if err != nil {
+		t.Fatalf("子宿主没有收到 host.interrupt: %v", err)
+	}
+	if childFrame.Method != contracthub.MethodHostInterrupt {
+		t.Fatalf("子宿主收到 %q，want host.interrupt", childFrame.Method)
+	}
+	var childParams contracthub.HostInterruptParams
+	if decodeErr := childFrame.DecodeParams(&childParams); decodeErr != nil {
+		t.Fatalf("子宿主的 host.interrupt 参数无法解析: %v", decodeErr)
+	}
+	if childParams.ClearQueue {
+		t.Fatal("turn.off(interrupt) 不得替用户做“丢弃队列”的决定")
+	}
+
+	parentFrame, err := parentClient.next(2 * time.Second)
+	if err != nil {
+		t.Fatalf("父宿主没有收到 host.interrupt: %v", err)
+	}
+	if parentFrame.Method != contracthub.MethodHostInterrupt {
+		t.Fatalf("父宿主收到 %q，want host.interrupt", parentFrame.Method)
+	}
+
+	// 级联只 interrupt、不 Kill：两条宿主连接都必须还活着（能应答心跳）。
+	heartbeat(t, childClient, granted.Lease.UPID)
+	heartbeat(t, parentClient, parentUPID)
+}

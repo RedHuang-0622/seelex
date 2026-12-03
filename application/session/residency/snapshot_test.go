@@ -239,3 +239,66 @@ func TestResidentReconcileEvictsAdoptedIdleSessionWhenOverWindow(t *testing.T) {
 		t.Fatalf("engine after reconcile = %v, want b retained and a released", engine)
 	}
 }
+
+// TestPausedSessionIsPinnedAgainstResidentEviction 钉住急停的 LRU 语义：
+// 暂停（paused）是**显式事实**，不是"没在跑"的推断——暂停的会话必须留在
+// 受保护集里，容量收尾扫描跳过它（保留上下文与进程，只有全局退出才终止）。
+func TestPausedSessionIsPinnedAgainstResidentEviction(t *testing.T) {
+	engine := snapshotEngine{"session-a": true, "session-b": true}
+	kernel := state.New(contract.Dependencies{Engine: engine})
+	units := sessionstate.NewDomain()
+	for _, sessionID := range []string{"session-a", "session-b"} {
+		unit, err := sessionstate.NewSessionUnit(sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unit.SetResident(true)
+		units.Register(unit)
+	}
+	// session-b 是暂停的会话（急停置位），session-a 是普通空闲会话。
+	units.Unit("session-b").SetPaused(true)
+	view := viewstate.NewCoordinator(viewstate.Deps{
+		Core:            kernel,
+		Units:           units,
+		Limits:          func() dto.ViewLimits { return dto.ViewLimits{} },
+		TitleForSession: func(string) string { return "" },
+		DraftView:       func() (string, string) { return "", "" },
+	})
+	var evicted []string
+	runtime := NewRuntime(RuntimeDeps{
+		Core: kernel, Units: units, View: view, Port: reconcileSnapshotPort{},
+		ResidentSessionLimit: func() int { return 0 },
+		LoadedContentLimit:   func() int { return 0 },
+		// window=0：普通空闲会话一条都不留，让收尾必须真的淘汰（否则用例是假绿）。
+		ReleaseWindow: func() int { return 0 },
+		ReleaseResident: func(sessionID string) error {
+			delete(engine, sessionID)
+			if unit := units.Unit(sessionID); unit != nil {
+				unit.SetResident(false)
+			}
+			evicted = append(evicted, sessionID)
+			return nil
+		},
+		RequestCatalogRefresh: func() {},
+	})
+	// 暂停的 session-b 是 LRU 里最旧的一条——若判据用"没在跑"推断，它会被先淘汰。
+	runtime.residentOrder = []string{"session-b", "session-a"}
+
+	kernel.ViewMu.Lock()
+	snapshot := runtime.ResidentSnapshotLocked()
+	kernel.ViewMu.Unlock()
+	if !snapshot.Protected["session-b"] {
+		t.Fatalf("暂停会话未进入受保护集: %#v", snapshot.Protected)
+	}
+
+	runtime.ReconcileResident()
+
+	// 这不是"什么都没发生"的假绿：同一次扫描里普通空闲的 session-a 必须被淘汰，
+	// 证明判据只跳过了暂停的那一条。
+	if len(evicted) != 1 || evicted[0] != "session-a" {
+		t.Fatalf("evicted = %v, want [session-a]（暂停的 session-b 必须被跳过）", evicted)
+	}
+	if !engine.HasSession("session-b") {
+		t.Fatal("暂停的会话驻留引擎被回收：暂停必须保留上下文")
+	}
+}

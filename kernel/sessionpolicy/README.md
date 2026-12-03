@@ -29,8 +29,11 @@ Application/Middle identity facade。
 1. `SetMeta`：写单个会话的展示元数据（置顶 / 别名 / 手动排序位），成功后唤醒目录刷新让所有客户端重拉；
 2. `ReadMeta`：读单个会话的展示元数据；
 3. 释放面判据（`release.go`，M5-R6-release-surface 接收者转移）：`Busy`（待审批 / 运行中 / 排队输入 /
-   在飞请求都算忙）与 `Protected`（受保护集：当前视图 / 待审批 / 运行·排队·在飞 / 正在恢复）——
-   引擎驻留层（`resident_lru`）与正文层（`content_lru`）的收敛循环都只调这一份；
+   在飞请求 / **暂停位 paused** 都算忙）与 `Protected`（受保护集：当前视图 / 待审批 /
+   运行·排队·在飞·暂停 / 正在恢复）——引擎驻留层（`resident_lru`）与正文层（`content_lru`）
+   的收敛循环都只调这一份。暂停位是急停（2026-12-03）写入的显式事实：暂停的会话
+   必须保留上下文与进程，不得被 LRU 淘汰；
+
 4. 草稿尾恢复的**决策表**（`pendingtail.go`，M5-R6-pending-tail 接收者转移）：运行中不抢发布点、
    `clean`/未知状态静默、`recoverable` 恢复并报"恢复了 N 行（发布点 a → b）"、
    `gap` **只报告**（明说内容仍在磁盘，不发布不清理不猜测）；
@@ -63,7 +66,7 @@ Application/Middle identity facade。
 | `release.go` | `BusyState` + `Busy`、`ProtectedInput` + `Protected`：释放面的两条判据 |
 | `bundle_release.go` | **桥侧会话本体释放的判据**（P21-28 从 `backend/engine/assemble/runtime_session_release.go` 归位，plan §2.4）：`ReleaseBundle` + `BundleReleaseDeps{ForkInFlight, AsyncPending, TakeBundle, DropResidue}` —— 三种拒绝情形（fork 在飞 / 有在途后台命令 / 活跃别名或不在册）与顺序（先问两份"还在忙吗"读数 → 再在注册表锁内取走本体 → 最后清残格）都在这里；**TakeBundle 合成一格端口**是为了让"活跃别名检查 + 移出"保持原子（拆开就是可被并发切换插进来的窗口） |
 | `bundle_release_test.go` | 三种拒绝情形（忙的两条不惊动注册表、取不到就不清残格）、成功路径（会话号归一 + 移出后清一次残格）、空会话号与缺端口 |
-| `release_test.go` | 忙态四轴、受保护集四条来源、空会话 ID 与空视图 ID 的边界 |
+| `release_test.go` | 忙态五轴（含暂停位）、受保护集来源、空会话 ID 与空视图 ID 的边界 |
 | `pendingtail.go` | `PendingTailDeps` + `RecoverPendingTail`：草稿尾恢复的决策表与四条提示文案 |
 | `pendingtail_test.go` | 运行中不探测 / clean·未知静默 / 恢复并报数 / gap 只报告 / 探测与恢复失败的文案 |
 | `queue.go` | 队列编辑面：`ErrQueue*` 三哨兵 + `QueueEditGate` / `QueueTargetSession` / `QueueTargetError` / 两个越界文案 |

@@ -2,3 +2,4 @@ ApplySettingsDelta
 ApplySettingsSnapshot
 RunHostTurn
 SettingsSnapshot
+StopTurnFor

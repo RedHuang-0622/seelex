@@ -2,6 +2,8 @@ package assembly
 
 import (
 	"context"
+	"strings"
+
 	"github.com/RedHuang-0622/seelex/contract"
 )
 
@@ -72,17 +74,37 @@ func (service *Service) clearEngineHistoryFor(sessionID string) {
 // 占用引擎与持久化通道，不能只取消视图会话）。取消后每个 runChat 走正常
 // 收尾（逐会话 persist），随后 WaitForIdle 自然收敛。
 
-// CancelChat 是"停止按钮"的终止原语，语义按以下顺序成立（顺序即语义）：
+// 停止面（CancelChat / 急停）的语义与顺序见 application/conversation/stop.go 的
+// StopApplication：队列两阶段（第一次 hold、第二次丢弃）与暂停位先落定，再取消
+// 本轮；子代理只暂停、不杀；后台作业（bash_bg）不动。以前台工具树为主体的
+// 进程树终止仍在 backend/tool/registry。
+
+// StopTurnFor 是急停的唯一入口（GUI/TUI 停止键与 sessiond 宿主 host.interrupt 共用），
+// 返回"这次停止是否真的动了什么"。
 //
-//  1. 先停在跑的前台工具调用：取消会话回合的 ctx，引擎 ReAct 循环与正在执行的前台
-//     工具（同步 bash 及其派生的整棵进程树）随之中止——工具调用不会在停止之后继续
-//     跑完，也不会再按住收尾等它（见 backend/tool/registry 的进程树终止原语）。
-//  2. 不动后台子进程：bash_bg / read_batch / subagent 作业用 context.WithoutCancel
-//     摘掉了回合 ctx，生死只由 bg_manage(op=kill) 与硬上限决定；点停止不杀它们。
-//  3. 清空消息队列并全部发出去：排队输入在回合收尾整批提升为下一轮（见 runChat），
-//     停止不会把队列一起丢掉——用户已经发过的消息一条都不会少发。
-//
-// requestID 只作参考，不作为否决条件：渲染层持有的 request_id 可能滞后一个事件
-// tick（排队回合刚提升时尤其明显），而一个会话同时只有一个运行中回合，"停掉我
-// 看到在跑的那个回合"与"停掉本会话当前回合"是同一件事。此前这一判断由桌面 Bridge
-// 用空 id 重试兜底，属于业务语义，收在本服务内（TUI/CLI/headless 同样受益）。
+// sessionID 为空 = **当前视图会话**（停止键面对的就是它）；非空 = 指名会话
+// （宿主知道自己承载的是哪个会话）。判据与顺序都在 StopApplication；
+// 这一层只做会话解析、投影发布与一行读数。
+func (service *Service) StopTurnFor(sessionID, requestID string, clearQueue bool) bool {
+	if service == nil {
+		return false
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		service.ViewMu.RLock()
+		sessionID = strings.TrimSpace(service.Core.Snapshot.Session.ID)
+		service.ViewMu.RUnlock()
+	}
+	if sessionID == "" {
+		return false
+	}
+	result, revision := service.components.conversationStop.Stop(sessionID, requestID, clearQueue)
+	service.components.conversationQueue.AfterStop(sessionID, revision, result.Outcome)
+	if !result.Acted() {
+		return false
+	}
+	runChatDebug("stop session=%s cancelled=%v phase(held=%v dropped=%v pending=%d) children=%d",
+		sessionID, result.Cancelled, result.Outcome.Held, result.Outcome.Dropped,
+		result.Outcome.Pending, result.Children)
+	return true
+}

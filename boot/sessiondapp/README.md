@@ -68,6 +68,10 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   AlwaysAsk / PathArgs）即装配失败并点名工具（fail-closed，不做运行期降级）。MCP 等运行时
   注册的工具在挂载适配器里登记保守声明（`Proc` / `Dangerous`）并打一条日志。
 - `SessiondHost` 的写权只认租约与 epoch；收到 `EPOCH_STALE` 或 `lease_revoked` 后停止写入。
+- 急停（`host.interrupt`，2026-12-03 重构）：**只暂停、不杀**。宿主先经 `StopTurn`
+  端口让应用层落定队列两阶段（第一次 hold、第二次丢弃）与暂停位，再取消本轮 ctx；
+  不再 `KillAll` 子进程（那是全局退出的事）。暂停是可读事实（`Paused()`），新回合
+  被受理时清位；跨进程子宿主的级联 interrupt 由板侧 `InterruptHost` 完成。
 - 会话事件由 Application/message store 落盘；实时通知经 `host.event.publish` 入 lane，
   hub 不再替宿主持久化事件。
 - Todo/Task 领域状态由 `store/task` 的 `task-state.jsonl` 恢复；工具边界与

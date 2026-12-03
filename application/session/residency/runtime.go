@@ -162,6 +162,9 @@ func sessionBusyState(unit *sessionstate.SessionUnit) switching.BusyState {
 		Running:          chat.Running,
 		QueuedCount:      chat.QueuedCount,
 		PendingRequests:  len(unit.PendingRequests()),
+		// 暂停位是显式事实（急停置位）；它让暂停的会话进入受保护集，
+		// 从而不被内容/驻留 LRU 淘汰——暂停要保留上下文与进程。
+		Paused: unit.Paused(),
 	}
 }
 

@@ -186,6 +186,14 @@ epoch 的真相**只在 store**（`<dataRoot>/sessions-json/lease/session-<hash>
 兜底（`noteHostRegistered` 每次授予成功写入、断连释放不清它）；该读数仍只用于
 解释与"是否接管"判定，授予的唯一依据仍是 Acquire。
 
+## 急停级联（`InterruptHost`，2026-12-03）
+
+驱动 `turn.off` 翻译成 `host.interrupt` 时，板**先**给该会话名下在飞的子会话宿主
+逐个发 `host.interrupt`，**再**发给父宿主（顺序是先子后父：父的回合多半卡在等
+子进程的 `Wait` 上）。级联只停回合、不 Kill 进程——子代理暂停，进程与上下文保留，
+只有全局退出（`host.drain` / `host.kill` / `board.shutdown`）才终止。父→子的连接表
+只有板有（`subsessionBindingsOf`），宿主进程看不到兄弟连接，所以级联落在这里。
+
 ## 运行时诊断探针（`SEELEX_LIVE_EVENT_PROBE`，纯观测面）
 
 `host.event.publish` 成功转发每批事件后，探针（`live_event_probe.go`）通过 `s.logf`

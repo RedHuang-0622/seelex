@@ -6520,6 +6520,29 @@ function renderMainSubmissionPending(active) {
   );
 }
 
+// 急停的**两级队列状态**（按键面，按会话记）：
+//
+// 后端判据只有一个（QueueApplication.StopQueueLocked）：第一次停止把队列置 hold
+// ——在飞回合停下、pending 原样保留、不再提升成下一轮；第二次停止才丢弃待发输入。
+// 这条表只管"提示词说第几级"：用户再发一条消息（显式提交）时清掉，下一次按停止
+// 重新从第一级开始。它不参与任何后端判定。
+const stopQueueHold = new Map();
+
+function stopQueueHeldFor(sessionID) {
+  return stopQueueHold.get(String(sessionID || "")) === true;
+}
+
+function markStopQueueHeld(sessionID, held) {
+  const key = String(sessionID || "");
+  if (!key) return;
+  if (held) stopQueueHold.set(key, true);
+  else stopQueueHold.delete(key);
+}
+
+function clearStopQueueHold(sessionID) {
+  markStopQueueHeld(sessionID, false);
+}
+
 elements.composer.addEventListener("submit", async event => {
   event.preventDefault();
   const sent = elements.prompt.value;
@@ -6562,6 +6585,10 @@ elements.composer.addEventListener("submit", async event => {
     const carried = plan.rpc === "SubmitToSession";
     if (carried) clearComposerAttachments();
     else if (imageRefs.length > 0) showToast("命令 / 插件 / 技能输入不随图，图片仍挂在输入框上");
+    const submittedSessionID = plan.rpc === "SubmitToSession" ? String(plan.args[0] || "") : "";
+    // 用户再发一条消息 = 恢复：急停留下的"队列已暂停"两级状态在这里结束，
+    // 下一次按停止重新从第一级（暂停队列）开始。
+    clearStopQueueHold(submittedSessionID || client.current()?.session?.id);
     // 提交是异步 RPC：往返期间用户可能已继续输入，只移除已发送的那段（规则见
     // composer-input.js），不整框清空——整框清空会把这段新输入一起吞掉。
     elements.prompt.value = clearSubmittedText(elements.prompt.value, sent);
@@ -6624,17 +6651,38 @@ elements.prompt.addEventListener("input", () => {
 
 elements["stop-button"].addEventListener("click", async () => {
   elements["stop-button"].disabled = true;
+  // 急停的“即时反馈”：先让状态变成“正在急停…”，再去请求后端。
+  // 后端受理到 turn.interrupted 之间可能还在收尾当前工具/子进程，这段窗口里
+  // 界面必须说“正在停”，而不是继续“执行中”（否则就像按钮没反应）。
+  chatView.markStopping(true);
+  chatView.renderControls(client.current());
+  // 两阶段提示的输入在 await 之前取：刷新之后队列可能已经被后端清掉。
+  const stopSessionID = String(client.current()?.session?.id || "");
+  const queuedBeforeStop = Number(client.current()?.chat?.queued_count || 0);
+  const alreadyHeld = stopQueueHeldFor(stopSessionID);
   try {
     // The backend owns the active request ID. Passing an empty ID avoids a
     // stale renderer snapshot preventing cancellation after a queued turn
     // has rotated the request ID.
     const cancelled = await invoke("CancelChat", "");
-    if (!cancelled) showToast("当前没有正在运行的回合可以停止");
+    if (!cancelled) {
+      chatView.markStopping(false);
+      showToast("当前没有正在运行的回合可以停止");
+    } else if (queuedBeforeStop > 0 && !alreadyHeld) {
+      // 第一级：在飞回合已停，队列被暂停（用户再按一次才丢弃）。
+      markStopQueueHeld(stopSessionID, true);
+      showToast("已暂停队列（再按一次停止丢弃队列）");
+    } else if (queuedBeforeStop > 0 && alreadyHeld) {
+      // 第二级：队列已丢弃。
+      markStopQueueHeld(stopSessionID, false);
+      showToast("队列已丢弃");
+    }
     await refresh({ scroll: false });
   }
   catch (error) {
     // D21：CancelChat 现在会把失败 reject 回来（没有可停的回合 / 后端不可达）。
     // 先说人话结论，再把后端原文附在括号里——不许静默当成"停掉了"。
+    chatView.markStopping(false);
     showToast(`停止回合失败：${error?.message || String(error)}`);
     await refresh({ scroll: false });
   }

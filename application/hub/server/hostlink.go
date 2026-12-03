@@ -249,7 +249,30 @@ func (s *Server) DeliverTurn(sessionID, turnID, clientMsgID string, input contra
 }
 
 // InterruptHost 中断会话当前回合（`host.interrupt`）。
+//
+// 级联判据（2026-12-03 急停语义重构）：父会话按下停止时，**先**逐个停它名下
+// 在飞的子会话宿主，**再**停父宿主。理由与子进程的语义绑定：
+//   - 子代理只暂停、不杀：host.interrupt 只让子宿主 cancel 本轮（进程与上下文
+//     保留），所以级联是"逐个通知"，不是 KillAll；
+//   - 顺序先子后父：父的回合多半正卡在等子进程的 Wait 上，先断父会让子的回合
+//     悬空；先停子，子侧收口后父的 Wait 自然返回。
+//
+// 父→子的连接表只有板有（`subsessionBindingsOf`，子进程 register 时登记），
+// 宿主进程看不到兄弟连接，所以级联落在这里而不是 SessiondHost.interrupt。
 func (s *Server) InterruptHost(sessionID, turnID string, clearQueue bool) error {
+	for _, child := range s.subsessionBindingsOf(sessionID) {
+		if strings.TrimSpace(child.UPID.SessionID) == "" {
+			continue
+		}
+		if err := s.hostMethodError(s.sendHostFrame(child.UPID.SessionID,
+			contracthub.MethodHostInterrupt,
+			contracthub.HostInterruptParams{UPID: child.UPID, ClearQueue: clearQueue})); err != nil {
+			// 子宿主不可达不是这次停止的失败：它已经不在跑任何东西（或进程已退场），
+			// 父的停止仍然要发出去。
+			s.logf("急停级联：子会话 %s 不可达（%v），继续停父会话 %s",
+				child.UPID.SessionID, err, sessionID)
+		}
+	}
 	return s.hostMethodError(s.sendHostFrame(sessionID, contracthub.MethodHostInterrupt,
 		contracthub.HostInterruptParams{TurnID: turnID, ClearQueue: clearQueue}))
 }

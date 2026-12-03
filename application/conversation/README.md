@@ -13,6 +13,8 @@
 - durable “已发送未确认”输入回填与非运行会话的队列合并；
 - 同一 ViewMu 内的队列投影、ChatState 镜像和 revision 收口；
 - 关闭/排空门禁。
+- 急停（停止键 / `host.interrupt`）的会话域用例：队列两阶段（第一次 hold、
+  第二次丢弃）、会话暂停位与进程内子会话暂停（只暂停、不杀）。
 - assistant 推理步骤与可见消息的配对回填。
 - 单个 ChatTurn 从输入准备到 commit/finalize 的应用编排。
 - 单个持久回合的 artifact → session → compaction 跨聚合写序。
@@ -29,7 +31,10 @@
 ## 文件结构
 
 - `queue.go`：`QueueUnit`、`QueueDeps`、`QueueApplication`；拥有 queue edit、
-  enqueue/durable mirror、recovery 回填和 recovered batch 合并。
+  enqueue/durable mirror、recovery 回填、recovered batch 合并与急停的队列半段
+  （`StopQueueLocked`：hold / 丢弃两阶段）。
+- `stop.go`：`StopApplication`；急停的会话域用例（队列两阶段 → 暂停位 →
+  取消本轮 → 暂停进程内子会话），GUI/TUI 停止键与 sessiond 宿主共用这一份判据。
 - `submission.go`：`SubmissionApplication`；拥有一次输入到 Request/Budget、
   当前 draft materialization 与显式后台 session 提交的边界。
 - `turn_start.go`：`TurnStartApplication`；唯一拥有 restoring/compacting 延后、
@@ -111,6 +116,8 @@ go test ./application/... -count=1
 - `func (application *QueueApplication) EnqueueLocked(sessionID string, unit QueueUnit, request Request, active bool) uint64` — EnqueueLocked projects one accepted request into the session queue. The
 - `func (application *QueueApplication) AfterEnqueue(sessionID string, revision uint64, request Request)` — AfterEnqueue publishes the in-memory queue projection and mirrors it to the
 - `func (application *QueueApplication) DrainLocked(unit QueueUnit, request Request) (Request, bool)` — DrainLocked merges recovered pending rows with the current request. The
+- `func (application *QueueApplication) StopQueueLocked( sessionID string, unit *sessioncase.SessionUnit, clearQueue bool, ) (StopOutcome, uint64)` — StopQueueLocked 是急停"队列半段"的唯一实现：**调用方须持 ViewMu**。
+- `func (application *QueueApplication) AfterStop(sessionID string, revision uint64, outcome StopOutcome)` — AfterStop 在调用方释放 ViewMu 之后发布急停带来的可见投影变化。
 - `func (application *QueueApplication) RecoverInputs( sessionID string, resent []dto.QueueItem, layers []prompt.PromptLayer, )` — RecoverInputs projects durable "sent but unconfirmed" rows back into the
 - `func (application *QueueApplication) guardLocked() error`
 - `func (application *QueueApplication) applyEditLocked(sessionID string, unit QueueUnit)`
@@ -185,6 +192,16 @@ go test ./application/... -count=1
 - `func (runtime *StreamRuntime) streamedRequestTextLocked(sessionID string) string`
 - `func (runtime *StreamRuntime) sessionUnitLocked(sessionID string) *sessionstate.SessionUnit`
 
+### stop.go
+
+- `func NewStop(deps StopDeps) *StopApplication` — NewStop constructs the stop application.
+- `func (result StopResult) Acted() bool` — Acted 报告这次停止是否真的动了什么。三个分支任一成立即为真。
+- `func (application *StopApplication) Stop(sessionID, requestID string, clearQueue bool) (StopResult, uint64)` — Stop 执行一次急停（自己取/放 ViewMu）。返回值 revision 非零表示可见投影变了，
+
+### stop_pause_test.go
+
+- `func TestStopPausesMainSessionToo(t *testing.T)` — TestStopPausesMainSessionToo 钉住"暂停位对所有会话同等生效"（2026-12-03 用户裁决）：
+
 ### submission.go
 
 - `func NewSubmission(deps SubmissionDeps) *SubmissionApplication` — NewSubmission constructs the submission application.
@@ -202,6 +219,7 @@ go test ./application/... -count=1
 - `func (unit *queuePromotionTestUnit) SetStream(sessioncase.VisibleOutputSink)`
 - `func (unit *queuePromotionTestUnit) PendingRequests() []sessioncase.QueuedRequest`
 - `func (unit *queuePromotionTestUnit) SetRequests(requests []sessioncase.QueuedRequest)`
+- `func (unit *queuePromotionTestUnit) QueueHeld() bool`
 
 ### turn_budget.go
 
@@ -307,10 +325,12 @@ go test ./application/... -count=1
 
 ### turn_process_test.go
 
-- `func (*turnStateTestAdapter) QueuedRequests([]sessioncase.QueuedRequest) []applicationconversation.Request`
-- `func (*turnStateTestAdapter) Combine([]applicationconversation.Request) applicationconversation.Request`
+- `func (*turnStateTestAdapter) QueuedRequests(queued []sessioncase.QueuedRequest) []applicationconversation.Request`
+- `func (*turnStateTestAdapter) Combine(requests []applicationconversation.Request) applicationconversation.Request`
 - `func TestConversationTurnProcessFinishesWhenQueueIsEmpty(t *testing.T)`
 - `func TestConversationTurnProcessKeepsProcessBusyWhenOtherChatRuns(t *testing.T)`
+- `func TestConversationTurnProcessHoldsQueueWhenPaused(t *testing.T)`
+- `func TestConversationTurnProcessPromotesWhenNotHeld(t *testing.T)`
 
 ### turn_publication.go
 

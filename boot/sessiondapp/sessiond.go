@@ -374,6 +374,14 @@ func (a *SessiondApp) Serve() error {
 		StartedAt: a.opts.StartedAt,
 		Out:       a.opts.Out,
 		ErrOut:    a.opts.ErrOut,
+		// 急停的应用半段（2026-12-03）：队列两阶段与暂停位只允许一份实现，
+		// 在 application 的 StopTurnFor；宿主只保证"先停位、再打断本轮"的顺序。
+		StopTurn: func(sessionID string, clearQueue bool) bool {
+			if assembly == nil || assembly.Application == nil {
+				return false
+			}
+			return assembly.Application.StopTurnFor(sessionID, "", clearQueue)
+		},
 		// 单元方法注册表（W4）：板 → 宿主的读面落在这里——**执行体在 sessiond**，
 		// 用的是本进程刚打开的那一份 store（`assembly.Store`），不新开数据根。
 		// 板侧因此不再持有读面的 store 句柄（见 boot/hub.go 的 Reads 注释）。

@@ -161,6 +161,82 @@ func (application *QueueApplication) DrainLocked(unit QueueUnit, request Request
 	return application.deps.Requests.Combine(append(pending, request)), true
 }
 
+// StopOutcome 是一次急停对会话队列做了什么（两阶段判据的唯一产物）。
+type StopOutcome struct {
+	// Held 表示这是第一次停止：队列被暂停，pending 原样保留，回合收尾
+	// 不再把它提升成下一轮。
+	Held bool
+	// Dropped 表示这是第二次停止（或明确要求清空）：pending 已丢弃。
+	Dropped bool
+	// Pending 是判定时队列里的待发条数（给回执与日志用）。
+	Pending int
+}
+
+// StopQueueLocked 是急停"队列半段"的唯一实现：**调用方须持 ViewMu**。
+//
+// 两阶段判据（2026-12-03 急停语义重构）：
+//  1. 队列未被暂停 → 置 hold，pending 原样留着：在飞回合照常停，但回合收尾
+//     不得把队列提升成下一轮（用户第一次按停止只想要"先停下来"）；
+//  2. 队列已被暂停（或 clearQueue 明确要求）→ 丢弃 pending，hold 保持：
+//     第二次按停止才是"连队列一起扔"。
+//
+// 两种阶段都置会话 paused 位：暂停是**可读事实**，释放面据此把会话当忙，
+// 不被 LRU 淘汰（保留上下文与进程）。位只由开新回合（用户显式提交）清除。
+//
+// 返回值 (outcome, revision)：revision 非零表示可见投影变了，调用方在释放
+// ViewMu 之后调 AfterStop 发布。
+func (application *QueueApplication) StopQueueLocked(
+	sessionID string,
+	unit *sessioncase.SessionUnit,
+	clearQueue bool,
+) (StopOutcome, uint64) {
+	if application == nil || unit == nil {
+		return StopOutcome{}, 0
+	}
+	pending := len(unit.PendingRequests())
+	running := unit.ChatState().Running
+	held := unit.QueueHeld()
+	outcome := StopOutcome{Pending: pending}
+	projectionChanged := false
+	if clearQueue || held {
+		// 第二次停止（或明确要求清空）：丢弃待发输入，暂停位保持。
+		// 队列本来就空时什么也不做——"没有可丢的东西"不是一次停止动作。
+		if pending > 0 {
+			unit.SetRequests(nil)
+			projectionChanged = true
+			outcome.Dropped = true
+		}
+		if held || outcome.Dropped {
+			unit.SetQueueHeld(true)
+			unit.SetPaused(true)
+		}
+	} else if running || pending > 0 {
+		// 第一次停止：队列暂停（pending 原样保留，回合收尾不再提升）。
+		unit.SetQueueHeld(true)
+		unit.SetPaused(true)
+		outcome.Held = true
+	}
+	if projectionChanged {
+		application.deps.TurnState.ProjectQueueLocked(unit)
+	}
+	revision := uint64(0)
+	if projectionChanged && application.deps.IsActive(sessionID) {
+		application.deps.MirrorChatState(sessionID, unit.ChatState())
+		revision = application.deps.BumpRevision()
+	}
+	return outcome, revision
+}
+
+// AfterStop 在调用方释放 ViewMu 之后发布急停带来的可见投影变化。
+// 只有"丢弃"会改变队列投影；第一次停止的 hold 位不是可见状态。
+func (application *QueueApplication) AfterStop(sessionID string, revision uint64, outcome StopOutcome) {
+	if application == nil || !outcome.Dropped {
+		return
+	}
+	application.deps.PublishSnapshot(revision, sessionID)
+	application.deps.PublishChatState(sessionID)
+}
+
 // RecoverInputs projects durable "sent but unconfirmed" rows back into the
 // in-memory queue without starting a turn.
 func (application *QueueApplication) RecoverInputs(

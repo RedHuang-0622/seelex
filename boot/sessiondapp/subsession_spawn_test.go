@@ -870,3 +870,85 @@ func hasArgPrefix(argv []string, prefix string) bool {
 	}
 	return false
 }
+
+// TestHostInterruptPausesSubsessionsWithoutKilling 钉住 2026-12-03 重构后的急停语义：
+// host.interrupt 只停当前回合（cancel 主 ctx）、写暂停位，**不杀**委派出去的子进程——
+// 子代理是"暂停"，上下文与进程保留；只有全局退出（Shutdown/Kill）才终止进程。
+//
+// 与它配套的两条语义在别处钉：
+//   - 子宿主自己的暂停由板级级联 host.interrupt 完成（application/hub/server 的用例）；
+//   - 全局退出的 Kill 语义不变（subsession_reap_test.go 的 Shutdown 收尸用例）。
+func TestHostInterruptPausesSubsessionsWithoutKilling(t *testing.T) {
+	helper := buildSubsessionHelper(t)
+	spawner := newTestSpawner(t, SubsessionSpawnerOptions{
+		Binary: helper, StorePath: filepath.Join(t.TempDir(), "sessions"), StateDir: t.TempDir(),
+		Env: append(os.Environ(), "SEELEX_TEST_SUBSESSION_OUT="+t.TempDir()),
+	})
+	defer spawner.KillAll("用例收尾")
+	parent := contracthub.UPID{
+		SessionID: "sess-main", Epoch: 2, PID: os.Getpid(), StartedAt: time.Now().UTC(),
+	}.Normalize()
+	spawner.attach(parent, &recordingSubsessionReports{})
+
+	stopCalls := 0
+	host := &SessiondHost{
+		opts: HostOptions{
+			SessionID: "sess-main", Out: io.Discard, ErrOut: io.Discard,
+			// 停止端口：应用层的队列两阶段 + 暂停位（这里只要证明宿主**先**调它）。
+			StopTurn: func(sessionID string, clearQueue bool) bool {
+				stopCalls++
+				if sessionID != "sess-main" {
+					t.Errorf("StopTurn sessionID = %q, want sess-main", sessionID)
+				}
+				return true
+			},
+		},
+		upid: parent,
+	}
+	host.subsessions = spawner
+	turnCtx, cancelTurn := context.WithCancel(context.Background())
+	host.running = "turn-1"
+	host.cancel = cancelTurn
+
+	process, err := spawner.Spawn(context.Background(), workunit.SubsessionSpawnRequest{
+		ParentSessionID: "sess-main", SubSessionID: "impl-wi-stop",
+		Kind: workunit.KindSubagent, RoleName: "impl",
+		Member: dto.TeamMember{RoleName: "impl"},
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	pid := process.PID()
+	if alive, _ := processTableHasPID(t, pid); !alive {
+		t.Fatalf("急停前进程表里查不到 pid=%d", pid)
+	}
+
+	host.interrupt("", false)
+	select {
+	case <-turnCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("急停后主回合 ctx 没有被取消")
+	}
+	if stopCalls != 1 {
+		t.Fatalf("StopTurn 调用次数 = %d, want 1（暂停位必须先于打断本轮写入）", stopCalls)
+	}
+	if !host.Paused() {
+		t.Fatal("急停后宿主应处于暂停态（可读事实，不靠“没在跑”推断）")
+	}
+	// 子进程必须**仍然活着**（暂停不杀）。
+	time.Sleep(300 * time.Millisecond)
+	if alive, rows := processTableHasPID(t, pid); !alive {
+		t.Fatalf("急停后子进程 pid=%d 已被杀死（应是只暂停）：\n%s", pid, rows)
+	}
+	// 全局退出才终止进程：KillAll 之后登记簿与进程表都收敛。
+	spawner.KillAll("全局退出")
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if alive, _ := processTableHasPID(t, pid); !alive {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	alive, rows := processTableHasPID(t, pid)
+	t.Fatalf("全局退出后子进程 pid=%d 仍存活（alive=%v）：\n%s", pid, alive, rows)
+}

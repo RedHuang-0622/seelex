@@ -146,19 +146,9 @@ func (service *Service) assembleLifecycleApplication() {
 			return cancels
 		},
 		CancelChat: func(requestID string) bool {
-			service.ViewMu.Lock()
-			defer service.ViewMu.Unlock()
-			sessionID := service.Core.Snapshot.Session.ID
-			runtime := service.sessionUnitLocked(sessionID)
-			chat := runtime.ChatState()
-			if !chat.Running || runtime.CancelFunc() == nil {
-				return false
-			}
-			if requestID != "" && requestID != chat.RequestID {
-				runChatDebug("cancel request id %q is stale; cancelling current request %q of session %s", requestID, chat.RequestID, sessionID)
-			}
-			runtime.CancelFunc()()
-			return true
+			// 急停的唯一实现在 StopTurnFor（队列两阶段 + 本轮取消 + 子会话暂停），
+			// 这里只做生命周期面的转发：不再另写一份取消判据。
+			return service.StopTurnFor("", requestID, false)
 		},
 		BeginShutdown: func() bool {
 			service.ViewMu.Lock()

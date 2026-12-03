@@ -17,6 +17,7 @@ func TestBusyFollowsFourAxes(t *testing.T) {
 		{"排队输入", BusyState{QueuedCount: 2}, true},
 		{"在飞请求", BusyState{PendingRequests: 1}, true},
 		{"恰好一个排队也算忙", BusyState{QueuedCount: 1}, true},
+		{"暂停（急停位）", BusyState{Paused: true}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Busy(tc.state); got != tc.want {
@@ -42,6 +43,7 @@ func TestProtectedCoversViewRestoringAndBusy(t *testing.T) {
 		{"运行中", ProtectedInput{SessionID: "s1", ViewSessionID: "view-1", State: BusyState{Running: true}}},
 		{"排队", ProtectedInput{SessionID: "s1", ViewSessionID: "view-1", State: BusyState{QueuedCount: 1}}},
 		{"在飞", ProtectedInput{SessionID: "s1", ViewSessionID: "view-1", State: BusyState{PendingRequests: 1}}},
+		{"暂停", ProtectedInput{SessionID: "s1", ViewSessionID: "view-1", State: BusyState{Paused: true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !Protected(tc.input) {

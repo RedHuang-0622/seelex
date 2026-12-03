@@ -142,6 +142,46 @@ func (unit *SessionUnit) SetCancel(cancel context.CancelFunc) {
 	unit.mu.Unlock()
 }
 
+// QueueHeld 报告队列是否被急停暂停（回合收尾不得提升待发队列）。
+func (unit *SessionUnit) QueueHeld() bool {
+	if unit == nil {
+		return false
+	}
+	unit.mu.Lock()
+	defer unit.mu.Unlock()
+	return unit.queueHeld
+}
+
+// SetQueueHeld 写队列暂停位（唯一写点之一：停止面置位，开新回合清位）。
+func (unit *SessionUnit) SetQueueHeld(on bool) {
+	if unit == nil {
+		return
+	}
+	unit.mu.Lock()
+	unit.queueHeld = on
+	unit.mu.Unlock()
+}
+
+// Paused 报告会话是否处于暂停态（可读事实；释放面据此把会话当"忙"）。
+func (unit *SessionUnit) Paused() bool {
+	if unit == nil {
+		return false
+	}
+	unit.mu.Lock()
+	defer unit.mu.Unlock()
+	return unit.paused
+}
+
+// SetPaused 写暂停位（与 QueueHeld 同一组写点：停止面置位，开新回合清位）。
+func (unit *SessionUnit) SetPaused(on bool) {
+	if unit == nil {
+		return
+	}
+	unit.mu.Lock()
+	unit.paused = on
+	unit.mu.Unlock()
+}
+
 // CancelFunc 返回会话取消函数（可能为 nil）。
 func (unit *SessionUnit) CancelFunc() context.CancelFunc {
 	unit.mu.Lock()

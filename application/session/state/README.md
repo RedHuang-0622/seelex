@@ -36,7 +36,10 @@ Go 包名是 `sessionstate`。原 `middle/switch/sessionusecase` 已物理迁出
 - `Domain` 是 actor：`Register` / `Remove` / `SetActive` 等写命令等回包后才返回；
   读命令直接取一致快照。
 - `SessionUnit` 持有 `Chat`（running/queued/requestID）、`approvals`、
-  `resident`、`View`、`Queue`、`Context`、`Binding`、`Runtime`、`Revision`。
+  `resident`、`View`、`Queue`、`Context`、`Binding`、`Runtime`、`Revision`，
+  以及急停的两个显式事实：`QueueHeld`（队列暂停：回合收尾不提升 pending）与
+  `Paused`（暂停位：释放面据此把会话当"忙"，不被 LRU 淘汰）。两位只由停止面
+  置位、开新回合（显式提交）清位——不靠"没在跑"推断。
 - 单元不保存第二份 `status/loaded`；`ProjectVisibleStatus` 从 restoring、审批、
   running 与 `PendingRequests` 纯投影可见状态，`Chat.QueuedCount` 只做展示。
 - `InputQueue` 的序号与重排只在本包内实现；展示下标与操作下标同一套空间。

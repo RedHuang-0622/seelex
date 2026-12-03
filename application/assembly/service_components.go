@@ -65,6 +65,7 @@ type serviceComponents struct {
 	errorPresentation            contract.ErrorPresentationPort
 	roleSessions                 contract.RoleSessionsPort
 	conversationQueue            *applicationconversation.QueueApplication
+	conversationStop             *applicationconversation.StopApplication
 	conversationTurnState        *conversationTurnState
 	draftSnapshots               *applicationexecution.DraftCursorRuntime
 	conversationStreamRuntime    *applicationconversation.StreamRuntime

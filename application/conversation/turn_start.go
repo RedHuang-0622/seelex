@@ -134,6 +134,9 @@ func (application *TurnStartApplication) StartHost(
 		application.deps.ViewMu.Unlock()
 		return nil, ErrHostTurnBusy
 	}
+	// 宿主送来的这一轮同样是用户的显式提交：清急停暂停位（与 startLocked 同一口径）。
+	unit.SetQueueHeld(false)
+	unit.SetPaused(false)
 	process, ok := application.deps.Process.(HostTurnBeginPort)
 	if !ok {
 		application.deps.ViewMu.Unlock()
@@ -192,6 +195,11 @@ func (application *TurnStartApplication) startLocked(
 
 	unit := application.deps.SessionUnit(sessionID)
 	active := application.deps.IsActive(sessionID)
+	// 显式提交 = 用户动作 = 恢复：清掉急停留下的队列暂停位与暂停位。
+	// 这是急停位**唯一**的复位点之一（另一处是 host.deliver 的 StartHost）；
+	// 清除后本轮照常排队/起跑，回合收尾也会正常提升队列。
+	unit.SetQueueHeld(false)
+	unit.SetPaused(false)
 	if unit.ChatState().Running {
 		receipt.Queued = true
 		receipt.QueueIndex = len(unit.PendingRequests())
