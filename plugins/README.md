@@ -7,9 +7,10 @@
 | Plugin | 生态位 | 来源（谁给的） | README |
 |---|---|---|---|
 | `default` | 全工具与全局能力入口 | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包） | [`default`](default/README.md) |
-| `hardware` | 硬件/CAD 工程能力（FreeCAD 批处理脚本 + stdio MCP） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；外部依赖 FreeCAD） | [`hardware`](hardware/README.md) |
+| `mbd-studio` | 基于模型的设计（Modelica 建模与仿真 + FreeCAD 机械 CAD，共用参数与校验口径） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；外部依赖 OpenModelica 与 FreeCAD 本机安装，桥接程序按平台编译进 `bin/`） | [`mbd-studio`](mbd-studio/README.md) |
 | `impeccable` | 前端设计纪律与确定性检测器（Impeccable 移植） | `vendored` · <https://github.com/pbakaus/impeccable>（Apache-2.0，未固定 commit） | [`impeccable`](impeccable/README.md) |
-| `onlyoffice` | OnlyOffice 文档引擎（x2t 无 GUI 格式转换 + Document Builder 程序化生成；外部依赖 OnlyOffice 本机安装） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；外部依赖 OnlyOffice Desktop Editors / Document Builder） | [`onlyoffice`](onlyoffice/README.md) |
+| `office` | Office 文档垂直面（套件探测 + 可见窗口打开 `$open` + OnlyOffice 转换配方；外部依赖本机 Office/WPS/OnlyOffice/LibreOffice 之一） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；套件优先级见 `office/office.yaml`） | [`office`](office/README.md) |
+| `onlyoffice` | 过渡保留：OnlyOffice 文档引擎（已由 `office` 承接，后续删除） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；外部依赖 OnlyOffice Desktop Editors / Document Builder） | [`onlyoffice`](onlyoffice/README.md) |
 | `product` | 产品经理与用户体验研究领域插件（派发时装配） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；见 [`PROVENANCE.md`](product/PROVENANCE.md)） | [`product`](product/plugin.md) |
 | `software-engineering` | 软件工程领域插件（后端/前端/测试/代码审查，派发时装配） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；见 [`PROVENANCE.md`](software-engineering/PROVENANCE.md)） | [`software-engineering`](software-engineering/plugin.md) |
 | `design-studio` | 视觉与交互设计领域插件（海报/艺术指导/Figma，派发时装配） | `builtin` · <https://github.com/RedHuang-0622/seelex>（随发行包；见 [`PROVENANCE.md`](design-studio/PROVENANCE.md)） | [`design-studio`](design-studio/plugin.md) |

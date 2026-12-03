@@ -31,8 +31,7 @@ func SessionP4Invocations(
 		out[apphub.UnitMethodWorkspaceWrite] = workspaceWriteHandler(workspace, projects, audit)
 	}
 	if sessionAssembly.Runtime != nil {
-		media := sessionAssembly.Runtime.ComposerMedia()
-		if media != nil {
+		if media := sessionAssembly.Runtime.ComposerMedia(); media != nil {
 			uploads := newMediaUploadBuffer(media)
 			out[apphub.UnitMethodMediaAttach] = func(ctx context.Context, raw json.RawMessage) (any, error) {
 				var params contracthub.MediaAttachParams
@@ -60,6 +59,38 @@ func SessionP4Invocations(
 					return nil, err
 				}
 				return media.ReadUserImage(ctx, params.SessionID, params.Ref)
+			}
+
+			// 文档三格（v31）：同一份媒体域、同一个 SessionMedia owner；分片累积器
+			// 与图片共用实现，只是上限/元数据判据/回执形状不同（见
+			// sessiond_document_upload.go 的文件头）。
+			documents := newDocumentUploadBuffer(media)
+			out[apphub.UnitMethodMediaAttachDocument] = func(ctx context.Context, raw json.RawMessage) (any, error) {
+				var params contracthub.MediaAttachDocumentParams
+				if err := json.Unmarshal(raw, &params); err != nil {
+					return nil, err
+				}
+				return documents.Stage(ctx, params)
+			}
+			out[apphub.UnitMethodMediaResolveDocument] = func(ctx context.Context, raw json.RawMessage) (any, error) {
+				var params contracthub.MediaResolveDocumentParams
+				if err := json.Unmarshal(raw, &params); err != nil {
+					return nil, err
+				}
+				if err := params.Validate(); err != nil {
+					return nil, err
+				}
+				return media.ResolveUserDocuments(ctx, params.SessionID, params.Refs)
+			}
+			out[apphub.UnitMethodMediaReadDocument] = func(ctx context.Context, raw json.RawMessage) (any, error) {
+				var params contracthub.MediaReadDocumentParams
+				if err := json.Unmarshal(raw, &params); err != nil {
+					return nil, err
+				}
+				if err := params.Validate(); err != nil {
+					return nil, err
+				}
+				return media.ReadUserDocument(ctx, params.SessionID, params.Ref)
 			}
 		}
 	}

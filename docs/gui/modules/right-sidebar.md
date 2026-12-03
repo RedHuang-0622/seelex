@@ -198,10 +198,13 @@ draft 文件删除）。所以「本轮完成」= 草稿变成已发布行、「
   文本 4 MiB、文档/图片 24 MiB、后端硬钳 64 MiB，分页类超限放弃渲染并提示）→
   按扩展名分派渲染（markdown=marked→DOMPurify→highlight.js；**HTML（`.html/.htm`）
   =沙箱 iframe 页面，只读态渲染为页面、点「编辑」才切到源码**；代码/文本=
-  highlight.js 高亮或纯文本；PDF=PDF.js canvas 分页；Word=docx-preview；
-  图片=blob img；`.doc` 提示转换）。组件全部本地 vendor（`dist/vendor/`，
-  随 embed 离线打包）。实现见 `file-preview.js`；预览内容不进入 Snapshot/业务
-  状态，工作区切换时抽屉随树清空。
+  highlight.js 高亮或纯文本；PDF=PDF.js canvas 分页；图片=blob img；
+  **office（docx/xlsx/pptx 及旧格式）不内嵌渲染**——面板只显示说明与
+  「用 Office 打开」按钮，经 `Bridge.OpenWorkspaceFile` 调
+  `plugins/office/open/open_office.py` 起本机套件的可见窗口；无套件时脚本显式
+  报错并给安装/替代指引）。组件全部本地 vendor（`dist/vendor/`，随 embed 离线
+  打包；docx-preview 已于 2026-12-03 删除）。实现见 `file-preview.js`；预览内容
+  不进入 Snapshot/业务状态，工作区切换时抽屉随树清空。
   **HTML 预览走沙箱 iframe（2026-10-12，F-7）**：`.html/.htm` 从 `CODE_EXTENSIONS`
   移出，`previewKindForPath` 新增预览类型 `html`；只读分派 `renderReadOnlyContent`
   的 `html` 分支复用 `html-embed.js` 的沙箱口径（`renderSandboxFrame`）——正文只进

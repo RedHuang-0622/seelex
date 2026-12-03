@@ -401,6 +401,12 @@ func runSessionAssemblyWithScope(
 		probeStage("resume", stageMark)
 	}
 	components := assembly.ComponentsFor(app)
+	// 急停 C5（docs/arch/goal-auto-continue.md §2.8.8）：把"在飞 role/teammate
+	// 回合"的取消登记接到会话域。Runtime 只接收函数值（backend 不 import
+	// application），登记表、枚举与取消判据的唯一实现都在会话域。
+	if components.Session.Domain != nil {
+		runtime.SetRoleTurnCancelRegistrar(components.Session.Domain.RegisterRoleTurn)
+	}
 	// M3 D14：将 workstream 在飞计数接进 goal_done 门禁（生产路径实时生效）。
 	components.Admin.Goal.SetInFlightDispatches(workstreamDispatcher.InFlightCount)
 	// Goal 工具族（goal_begin/update/status/done）是 `$goal` skill 的入口，也是
@@ -408,6 +414,18 @@ func runSessionAssemblyWithScope(
 	// 注册——handler 就是 Goal 应用本身；注册完再跑一次声明门禁，因为启动门禁
 	// 此前只覆盖到 ConfigureTeamwork 的静态工具面。
 	RegisterGoalTools(runtime, components.Admin.Goal)
+	// skill_activate（模型侧激活插件技能）同样必须在 Application 之后注册：
+	// handler 就是应用的 ActivateSkill（压 promptStack + 会话通知），候选表随
+	// switch_plugin 切换。此前只有测试调用过注册函数，生产 sessiond 里根本没注册，
+	// 结果是所有插件的 include 写了 skill_activate 也拿不到工具（实测 office 插件
+	// 可见工具只有 9 个、模型只能退回 read_file 读 SKILL.md）。
+	RegisterSkillActivateTool(runtime, skillRegistry, func(name string) (skill.Skill, error) {
+		info, err := components.Policy.Switch.ActivateSkill(name)
+		if err != nil {
+			return skill.Skill{}, err
+		}
+		return skill.Skill{Name: info.Name, Description: info.Description, Prompt: info.Prompt}, nil
+	})
 	if err := runtime.ValidateToolDeclarations(); err != nil {
 		return fail(err)
 	}

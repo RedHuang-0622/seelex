@@ -371,6 +371,9 @@
         <!-- v30 M4/S20：引用回复条（仅 dots IM 形态；Ctrl+Shift+R 挂载、Esc/× 清掉）。 -->
         <div id="composer-quote-bar" class="composer-quote-bar hidden dot-only" role="status" data-main-only></div>
         <div id="composer-attachments" class="composer-attachments" aria-live="polite" data-main-only></div>
+        <!-- 文档附件的隐藏文件输入：点工具条的文档按钮打开。accept 由 app.js 按
+             composer-attachments.js 的 DOCUMENT_ACCEPT 写入（类型表只有一份）。 -->
+        <input id="composer-document-input" class="composer-document-input" type="file" multiple hidden data-main-only />
         <div class="composer-suggestion-overlay" data-main-only>
           <div id="inline-suggestions" class="command-suggestions inline-suggestions hidden" data-main-only></div>
         </div>
@@ -381,6 +384,9 @@
         <div class="composer-actions">
           <div class="composer-tools" data-main-only>
             <button id="file-button" class="icon-button composer-icon" type="button" title="添加文件引用（工作区相对路径）" aria-label="添加文件引用" aria-haspopup="dialog" aria-expanded="false" data-icon="plus"></button>
+            <!-- 文档附件（S2）：选择 xlsx / docx / pptx / pdf 上传，成功后挂 chip。
+                 与图片附件同一套 chip 外观；文件对话框只是入口之一（拖拽 / 粘贴也认）。 -->
+            <button id="composer-document-button" class="icon-button composer-icon" type="button" title="添加文档（xlsx / docx / pptx / pdf）" aria-label="添加文档" data-icon="file" data-main-only></button>
             <!-- v30 M4/D11：提示词优化（弹出可编辑对比预览卡，确认才回填）。双形态可用。 -->
             <button id="prompt-optimize-button" class="icon-button composer-icon" type="button" title="优化提示词 (Ctrl+Shift+P)" aria-label="优化提示词" data-icon="pen-line" data-optimize-prompt="user_composer"></button>
             <!-- D12（v30 输入框底栏净化）：#command-button 与 #runtime-button 已退场——
@@ -410,7 +416,7 @@
             </div>
             <span id="reasoning-effort-value" class="effort-value" aria-live="polite">Low</span>
           </div>
-          <button id="stop-button" class="icon-button action-button danger-button hidden" type="button" title="停止" aria-label="停止" data-icon="stop" data-main-only></button>
+          <button id="stop-button" class="icon-button action-button danger-button hidden" type="button" title="急停：停止当前回合、暂停续跑并停掉在飞的子会话" aria-label="急停" data-icon="stop" data-main-only></button>
           <button id="send-button" class="icon-button action-button primary-button" type="submit" title="发送" aria-label="发送" data-icon="send"></button>
         </div>
         <!-- `+` 加号的候选面板（J-1b）：候选来自**已加载的工作区树索引**（不必逐键读盘），
@@ -1117,9 +1123,10 @@
   <div id="toast" class="toast hidden"></div>
   <!-- 文件预览第三方组件（本地 vendor，离线可用；随 embed 打包进二进制）。
        顺序依赖：highlight 核心 → 语言包 → marked → DOMPurify。
-       docx-preview 与 pdf.js 不在这里同步加载：它们只服务"打开 .docx / .pdf 预览"
-       这一件事（合计约 440KB 脚本），改由 file-preview.js 首次走到该类型预览时
-       用 vendor-loader.js 注入（按需加载；已就绪则原样复用）。
+       pdf.js 不在这里同步加载：它只服务"打开 .pdf 预览"这一件事，改由
+       file-preview.js 首次走到该类型预览时用 vendor-loader.js 注入（按需加载；
+       已就绪则原样复用）。office 文档不内嵌预览（2026-12-03），因此没有
+       docx-preview 一类组件。
        mermaid（约 3.3MB）同理不在这里加载：由 mermaid-diagram.js 在第一次真的
        遇到 ```mermaid 围栏时经同一条 ensureVendorScript 注入（见 vendor/README.md）。
        PDF worker 由 file-preview.js 按相对路径加载。 -->

@@ -145,6 +145,9 @@ for name in "${DOC_FILES[@]}"; do
   cp -f "$ROOT/$name" "$STAGE/$name"
 done
 cp -r "$ROOT/plugins" "$STAGE/plugins"
+# 插件目录里的本机配置同样属于"私货"：只在用户机器上生成，不进发行包。
+find "$STAGE/plugins" -name '*.local.yaml' -delete 2>/dev/null || true
+bash "$ROOT/scripts/build-mbd-bridge.sh" "$GOOS_TARGET" "$GOARCH_TARGET" "$STAGE"
 # 打包时会带进来的"本机私货"一律清掉：accounts.yaml 是凭据（C9：永不出主机），
 # mcp.yaml / search_engine.yaml 是本机配置。只发 .example 与仓库默认档。
 rm -f "$STAGE/config/accounts.yaml" "$STAGE/config/accounts.yaml.bak" \

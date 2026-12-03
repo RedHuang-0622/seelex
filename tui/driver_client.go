@@ -188,7 +188,10 @@ func (h *DriverClient) enterSession(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("session.list 失败: %w", err)
 	}
 	if len(entries) == 0 {
-		return "", fmt.Errorf("板上没有会话（session.list 回 0 行）")
+		// 空板不是错误：全新的 store 上第一条会话只能由前端自己建。
+		// 之前这里直接报「板上没有会话」，于是首次启动既读不到快照、也发不出第一条输入
+		// （/new 也会回到同一个入口）。headless 的 driverDraft 走同一条 create→resume。
+		return h.beginFirstSession(ctx)
 	}
 	chosen := entries[0]
 	for _, entry := range entries[1:] {
@@ -202,6 +205,34 @@ func (h *DriverClient) enterSession(ctx context.Context) (string, error) {
 	h.view.Select(chosen.SessionID)
 	h.mu.Unlock()
 	return chosen.SessionID, nil
+}
+
+// beginFirstSession 在板上零会话时建出第一条并进会话。
+//
+// 顺序与 headless 的 driverDraft 一致：create（拿板子索引里那一行，ID 由板子生成）
+// → resume（新记录没有宿主，不唤醒的话首条 chat 落不到人）→ Select。
+// 这里**不写标题**给模型看：标题由首个回合按内容改，前端不猜。
+func (h *DriverClient) beginFirstSession(ctx context.Context) (string, error) {
+	if h.ports.Lifecycle == nil {
+		return "", fmt.Errorf("板上没有会话，且未装配 session.create（port.SessionLifecycle）——无法建第一条会话")
+	}
+	h.logf("→ session.create（空板首条）")
+	receipt, err := h.ports.Lifecycle.CreateSession(ctx, port.CreateSessionRequest{})
+	if err != nil {
+		return "", fmt.Errorf("空板引导：session.create 失败: %w", err)
+	}
+	sessionID := strings.TrimSpace(receipt.Session.SessionID)
+	if sessionID == "" {
+		return "", fmt.Errorf("空板引导：session.create 回执没有 session_id")
+	}
+	h.logf("← session.create session=%s created=%v", sessionID, receipt.Created)
+	if _, err := h.ports.Lifecycle.ResumeSession(ctx, sessionID); err != nil {
+		return "", fmt.Errorf("空板引导：唤醒新会话 %s 失败: %w", sessionID, err)
+	}
+	h.mu.Lock()
+	h.view.Select(sessionID)
+	h.mu.Unlock()
+	return sessionID, nil
 }
 
 func activityOf(summary port.SessionSummary) time.Time {

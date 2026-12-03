@@ -340,6 +340,7 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			"policy.read", "policy.write",
 			"workspace.write",
 			"media.attach", "media.resolve", "media.read",
+			"media.attach_document", "media.resolve_document", "media.read_document",
 			"work_item.board", "work_item.write",
 			"schedule.list", "schedule.edit",
 			"dot.list", "dot.edit",
@@ -388,8 +389,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 105 {
-		t.Fatalf("方法总数 = %d，期望 105（v30：6 dot.chat.* + dot.dispatch.list + M3 三方法 dispatch.create/cancel.dispatch/resume.worker + prompt.optimize）", len(seen))
+	if len(seen) != 108 {
+		t.Fatalf("方法总数 = %d，期望 108（v31：v30 的 105 + 文档上传/读取三方法 media.{attach,resolve,read}_document）", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")

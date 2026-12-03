@@ -61,6 +61,8 @@ jobs:
           cp config/seele.yaml config/seelex.yaml "stage/${name}/config/"
           cp config/mcp.example.yaml config/search_engine.example.yaml "stage/${name}/config/"
           cp -r plugins "stage/${name}/"
+          find "stage/${name}/plugins" -name '*.local.yaml' -delete
+          bash scripts/build-mbd-bridge.sh "$GOOS" "$GOARCH" "stage/${name}"
           cp LICENSE CHANGELOG.md README.md "stage/${name}/"
           if [ -f README_EN.md ]; then
             cp README_EN.md "stage/${name}/"

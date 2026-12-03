@@ -45,6 +45,10 @@ type Options struct {
 	// InstanceID 是单实例锁的名字（Wails SingleInstanceLock.UniqueId）。
 	// 空 = `seelex-gui`；测试与多安装联调可覆盖。
 	InstanceID string
+	// PluginRoots 是插件根责任链（由组合根用 startup.PluginRoots 解析）。
+	// 只有"打开 office 文件"这类**宿主侧动作**需要它：动作脚本随插件发行，
+	// 技能与 GUI 必须调同一份。空 = 该动作显式不可用（不静默降级）。
+	PluginRoots []string
 }
 
 type AppInfo struct {
@@ -128,6 +132,9 @@ type Bridge struct {
 	// appearancePath 是 GUI 外观设置的落盘路径（构造时固定，之后只读）：
 	// SetWindowAppearance 写它，run_wails 启动期读它。空串 = 不落盘。
 	appearancePath string
+	// pluginRoots 是插件根责任链（构造时固定，之后只读）：office 打开脚本
+	// （plugins/office/open/open_office.py）由它定位。空 = 不提供该动作。
+	pluginRoots []string
 }
 
 const (
@@ -161,7 +168,13 @@ func NewBridge(deps Dependencies, options Options) (*Bridge, error) {
 	if title == "" {
 		title = "Seelex"
 	}
-	return &Bridge{deps: deps, info: AppInfo{Title: title, Version: options.Version, Project: discoverProject(options.ProjectRoot)}, appearancePath: strings.TrimSpace(options.AppearancePath), sessionCursors: map[string]uint64{}}, nil
+	return &Bridge{
+		deps:           deps,
+		info:           AppInfo{Title: title, Version: options.Version, Project: discoverProject(options.ProjectRoot)},
+		appearancePath: strings.TrimSpace(options.AppearancePath),
+		sessionCursors: map[string]uint64{},
+		pluginRoots:    append([]string(nil), options.PluginRoots...),
+	}, nil
 }
 
 // SetQuitHandler 接上"退出"的唯一入口（`trayMenu.Quit`）。
@@ -716,10 +729,22 @@ func (bridge *Bridge) viewSnapshot() protocol.Snapshot {
 // CancelChat 取消当前视图会话的运行中回合。request_id 可能滞后一个事件 tick，
 // 归属判断（停掉本会话当前回合）在 application 层，Bridge 只做转发。
 //
-// D21：这个方法是 `turn.off`——它真的会失败（没有可停的回合 / 板子不可达），因此
-// 把 `error` 交给前端（Wails 侧表现为 promise reject），由调用点给人话提示。
+// 2026-12-03 起按“急停”语义：先写 goal 暂停位（有 active goal 时；它会顺带中断
+// 子会话并打断主回合），再走 turn.off。只停回合不写位的话，goal 会在下一轮边界
+// 自动续跑——用户看到的就是“停了又跑”。没有 goal / 续跑被关时 GoalPause 报错，
+// 那不是停止失败，忽略即可。
+//
+// D21：这个方法真的会失败（没有可停的回合 / 板子不可达），因此把 `error` 交给前端
+// （Wails 侧表现为 promise reject），由调用点给人话提示。
 func (bridge *Bridge) CancelChat(requestID string) (bool, error) {
-	return bridge.deps.Turn.CancelChat(bridge.requestContext(), requestID)
+	stoppedGoalContinuation := false
+	if bridge.deps.Goals != nil {
+		if err := bridge.deps.Goals.GoalPause(bridge.requestContext()); err == nil {
+			stoppedGoalContinuation = true
+		}
+	}
+	cancelled, err := bridge.deps.Turn.CancelChat(bridge.requestContext(), requestID)
+	return cancelled || stoppedGoalContinuation, err
 }
 
 // resolveComposerImages 把输入框的 ref 列表解析成提交随行的图片元数据。

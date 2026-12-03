@@ -1,12 +1,15 @@
-// composer-attachments.js — 输入框图片附件（拖拽 / 粘贴）的纯逻辑。
+// composer-attachments.js — 输入框附件（图片 + 文档）的纯逻辑。
 //
 // 只做四件事，DOM 与 Bridge 全留在 app.js：
-//   1) **收不收**：MIME 白名单、单张字节上限、一次能挂几张（判据只有这一份）；
+//   1) **收不收**：图片 / 文档各自的白名单、单份字节上限、图片能挂几张（判据只有
+//      这一份）。图片与文档是**两条链路**（图片传字节让模型直接看，文档传字节交给
+//      文档解析工具），但"收不收"的判据形状刻意保持一致；
 //   2) **叫什么**：把 File 的名字 + MIME 规整成落盘名（扩展名必须与 MIME 一致——
 //      扩展名是"用系统默认查看器打开"时系统挑程序的唯一线索）；
-//   3) **怎么排**：去重（同一张图粘贴两次不该让模型看两遍）、追加、移除；
-//   4) **怎么画**：缩略图 chip 的 HTML（不打开的预览：图留在输入框里，点开才交给
-//      系统默认查看器）。
+//   3) **怎么排**：去重（同一张图粘贴两次不该让模型看两遍；同一份文档重复拖入也不该
+//      重复上传）、追加、移除；
+//   4) **怎么画**：图片缩略图 chip（不打开的预览：图留在输入框里，点开才交给系统默认
+//      查看器）与文档 chip（类型徽标 + 名称 + 大小，没有可打开的预览）。
 //
 // 与 file-drop.js / file-reference.js 的分工：那两条链传的是**工作区相对路径文本**，
 // 由 agent 自己去读文件；这里传的是**图片字节**，由模型直接看（后端把字节落进
@@ -38,6 +41,55 @@ const ATTACHMENT_MIME_EXTENSIONS = {
   "image/gif": ".gif",
   "image/bmp": ".bmp"
 };
+
+// DOCUMENT_MIME_TYPES 是接受的文档类型（M1 只开这四种）。
+//
+// 与图片白名单同一套纪律：列白名单，不用 `application/*` 全放。浏览器对某些类型
+// （尤其从资源管理器拖进来的）会给空 MIME，因此**扩展名兜底**由 documentMime 统一做，
+// 调用方不再各自判断。
+export const DOCUMENT_MIME_TYPES = [
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/pdf"
+];
+
+// DOCUMENT_MAX_BYTES 是单份文档的上传上限（32 MiB）。
+//
+// 这只是 M1 的**前端闸门**：后端最终上限是文档 100 MiB / 表格 32 MiB，大文件走
+// 路径上传是后续批次。前端先按 32 MiB 挡住并在提示里说清楚，避免一次注定被拒的
+// base64 往返把整段内存抬起来。
+export const DOCUMENT_MAX_BYTES = 32 << 20;
+
+// DOCUMENT_MIME_EXTENSIONS / DOCUMENT_EXTENSION_MIMES 是同一份映射的两个方向。
+// 落盘名用前者（扩展名按 MIME 归一），空 MIME 兜底用后者（按扩展名认类型）。
+const DOCUMENT_MIME_EXTENSIONS = {
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+  "application/pdf": ".pdf"
+};
+const DOCUMENT_EXTENSION_MIMES = {
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".pdf": "application/pdf"
+};
+
+// DOCUMENT_MIME_LABELS 只服务 chip 上的类型徽标（短、可读，不是 MIME 全文）。
+const DOCUMENT_MIME_LABELS = {
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "XLSX",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "DOCX",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "PPTX",
+  "application/pdf": "PDF"
+};
+
+// DOCUMENT_ACCEPT 直接给文件选择器用（扩展名列表，WebView2 与浏览器都认）。
+export const DOCUMENT_ACCEPT = Object.keys(DOCUMENT_EXTENSION_MIMES).join(",");
+
+// SUPPORTED_ATTACHMENT_SUMMARY 是"不支持"提示的统一文案：必须同时列出图片与文档，
+// 否则用户只看得到一半白名单（拖进一个 .txt 时最容易误以为是前端坏了）。
+export const SUPPORTED_ATTACHMENT_SUMMARY = "只支持图片（png / jpeg / webp / gif / bmp）与文档（xlsx / docx / pptx / pdf）";
 
 // attachmentMime 归一 MIME：小写、去参数（`image/png;charset=x`）、`image/jpg`
 // 归到 `image/jpeg`（浏览器与剪贴板两种写法都存在过）。
@@ -78,10 +130,17 @@ export function attachmentReject(file, existing = []) {
 export function attachmentName(file, now = Date.now()) {
   const mime = attachmentMime(file?.type);
   const extension = ATTACHMENT_MIME_EXTENSIONS[mime] || "";
+  return attachmentComposedName(file, extension, "screenshot", now);
+}
+
+// attachmentComposedName 是图片与文档**共用的**命名实现：只保留文件名主干、按 MIME
+// 归一的扩展名收尾，没有名字时用 `<prefix>-<时间戳>` 兜底。两条链路的差别只有
+// "扩展名表"和"兜底前缀"两处参数，不在各自的函数里再抄一遍清洗规则。
+function attachmentComposedName(file, extension, fallbackPrefix, now) {
   const raw = String(file?.name ?? "").replace(/\\/g, "/").split("/").pop().trim();
   const dot = raw.lastIndexOf(".");
   const stem = (dot > 0 ? raw.slice(0, dot) : raw).replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim();
-  if (stem === "") return `screenshot-${stamp(now)}${extension}`;
+  if (stem === "") return `${fallbackPrefix}-${stamp(now)}${extension}`;
   return `${stem}${extension}`;
 }
 
@@ -90,9 +149,92 @@ export function attachmentName(file, now = Date.now()) {
 // 用途：拖进来的是文件夹压缩包还是 png，判据只看 MIME；非图片留给工作区文件引用
 // 那条链（file-drop.js 的 dropPaths）。两条链各自认领自己的载荷，互不吞对方的。
 export function attachmentFiles(source) {
+  return fileList(source).filter(file => attachmentIsImage(file?.type));
+}
+
+// documentMime 归一一份文档的类型：先信 MIME 白名单，MIME 缺失或不是白名单里的
+// 文档类型时**按扩展名兜底**（浏览器从资源管理器拖拽常给空 MIME 或
+// application/octet-stream）。无法识别时返回空串——调用方据此判"不是文档"。
+export function documentMime(file) {
+  const mime = attachmentMime(file?.type);
+  if (DOCUMENT_MIME_TYPES.includes(mime)) return mime;
+  const extension = fileExtension(file?.name);
+  return DOCUMENT_EXTENSION_MIMES[extension] || "";
+}
+
+// documentIsDocument 判定一份文件是否走文档链路（扩展名兜底也在这里，调用方
+// 不再自己拼 MIME 表）。
+export function documentIsDocument(file) {
+  return documentMime(file) !== "";
+}
+
+// documentReject 判定"这份文档收不收"，返回拒绝原因（收下时返回空串）。
+// 判据顺序与图片一致：先类型、再大小。空文件在这里就挡掉——后端解析空文档必然
+// 失败，前端先给一句能看懂的话，不留一次注定失败的往返。
+export function documentReject(file) {
+  if (!documentIsDocument(file)) return "只支持 xlsx / docx / pptx / pdf 文档";
+  const size = Number(file?.size);
+  if (!Number.isFinite(size)) return "";
+  if (size <= 0) return "空文件无法上传";
+  if (size > DOCUMENT_MAX_BYTES) {
+    return `文档超过 ${Math.round(DOCUMENT_MAX_BYTES / (1 << 20))} MB 上限`;
+  }
+  return "";
+}
+
+// documentName 给出提交给后端的落盘名（扩展名按 MIME 归一，空 MIME 时按扩展名
+// 兜底出的 MIME 归一）。没有名字时用 `document-<时间戳>`。
+export function documentName(file, now = Date.now()) {
+  const mime = documentMime(file);
+  const extension = DOCUMENT_MIME_EXTENSIONS[mime] || "";
+  return attachmentComposedName(file, extension, "document", now);
+}
+
+// documentFiles 从一次 drop / paste 的载荷里挑出**文档文件**（保持原顺序）。
+// 与 attachmentFiles 各认领各的：一个载荷里同时有图片与文档时两边都拿自己那份。
+export function documentFiles(source) {
+  return fileList(source).filter(file => documentIsDocument(file));
+}
+
+// unsupportedAttachmentFiles 挑出"既不是图片也不是文档"的文件，供调用方给
+// 「不支持」提示。判据复用上面两个白名单，不另写一套。
+export function unsupportedAttachmentFiles(source) {
+  return fileList(source).filter(file => !attachmentIsImage(file?.type) && !documentIsDocument(file));
+}
+
+// documentFileKey 是"上传前"的去重键：ref 只有上传回来才有，重复拖同一份文件时
+// 不能等两趟上传都完成再靠 ref 去重（那已经重复上传了）。名字 + 字节数 +
+// lastModified 足以认出"同一个文件"；拿不到 lastModified（剪贴板）时按 0 处理。
+export function documentFileKey(file) {
+  const name = String(file?.name ?? "").trim();
+  const size = Number(file?.size) || 0;
+  const modified = Number(file?.lastModified) || 0;
+  return `${name}|${size}|${modified}`;
+}
+
+// documentIsDuplicate 判断一组已挂载文档里是否已有同一份文件（上传前闸门）。
+export function documentIsDuplicate(file, existing = []) {
+  const key = documentFileKey(file);
+  return listOf(existing).some(item => item?.fileKey === key);
+}
+
+// fileList 把 FileList / 数组 / 类数组统一成数组（attachmentFiles 与 documentFiles
+// 共用；避免两条链路各写一份 `Array.isArray ? ... : Array.from`）。
+function fileList(source) {
   if (!source) return [];
-  const files = Array.isArray(source) ? source : Array.from(source);
-  return files.filter(file => attachmentIsImage(file?.type));
+  return Array.isArray(source) ? source : Array.from(source);
+}
+
+// listOf 把可选列表参数收成数组（不修改入参）。
+function listOf(list) {
+  return Array.isArray(list) ? list : [];
+}
+
+// fileExtension 取小写扩展名（含点）；没有扩展名返回空串。
+function fileExtension(name) {
+  const raw = String(name ?? "");
+  const dot = raw.lastIndexOf(".");
+  return dot >= 0 ? raw.slice(dot).toLowerCase() : "";
 }
 
 // attachmentAdd 把一条已落盘的图片追加进列表（返回**新**列表，不原地改）。
@@ -143,6 +285,66 @@ export function attachmentChipHTML(item) {
 // 整块收起——空条不该吃高度，更不该吃指针）。
 export function attachmentStripHTML(list) {
   return (Array.isArray(list) ? list : []).map(attachmentChipHTML).join("");
+}
+
+// documentAdd 追加一份已上传的文档（返回**新**列表，不原地改）。
+//
+// 去重键与图片同口径：后端给的 ref。上传前的重复（同一份文件被拖两次）由
+// documentIsDuplicate + fileKey 先挡，ref 去重是第二道闸门。
+export function documentAdd(list, item) {
+  const current = listOf(list).slice();
+  const ref = String(item?.ref ?? "");
+  if (ref === "") return current;
+  if (current.some(existing => existing?.ref === ref)) return current;
+  return [...current, item];
+}
+
+// documentRemove 按 ref 移除一条（返回新列表）；不存在时原样返回副本。
+export function documentRemove(list, ref) {
+  const current = listOf(list);
+  const target = String(ref ?? "");
+  if (target === "") return current.slice();
+  return current.filter(item => item?.ref !== target);
+}
+
+// documentKindLabel 给出 chip 上的类型徽标（XLSX / DOCX / PPTX / PDF）。
+export function documentKindLabel(mime) {
+  return DOCUMENT_MIME_LABELS[attachmentMime(mime)] || "DOC";
+}
+
+// documentSizeLabel 把字节数写成人类可读的大小（chip 上只显示这一档精度）。
+export function documentSizeLabel(bytes) {
+  const size = Number(bytes);
+  if (!Number.isFinite(size) || size <= 0) return "0 B";
+  if (size < 1024) return `${Math.round(size)} B`;
+  if (size < (1 << 20)) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1 << 20)).toFixed(1)} MB`;
+}
+
+// documentChipHTML 画一枚文档 chip：类型徽标 + 名称 + 大小 + 移除按钮。
+//
+// 与图片 chip 共用 `.composer-attachment` 外框（视觉同族），但文档没有可打开的
+// 本地预览，因此没有 `data-attachment-open`——点 chip 不弹任何东西，只有移除。
+export function documentChipHTML(item) {
+  const ref = String(item?.ref ?? "");
+  if (ref === "") return "";
+  const name = String(item?.name ?? "") || "文档";
+  const label = documentKindLabel(item?.mime_type);
+  const size = documentSizeLabel(item?.bytes);
+  return `<figure class="composer-attachment is-document" data-document="${escapeAttr(ref)}">`
+    + `<span class="composer-attachment-doc-icon" aria-hidden="true">${escapeAttr(label)}</span>`
+    + `<span class="composer-attachment-doc-meta">`
+    + `<span class="composer-attachment-doc-name" title="${escapeAttr(name)}">${escapeAttr(name)}</span>`
+    + `<span class="composer-attachment-doc-size">${escapeAttr(size)}</span>`
+    + `</span>`
+    + `<button class="composer-attachment-remove" type="button" data-document-remove="${escapeAttr(ref)}"`
+    + ` title="移除" aria-label="移除文档 ${escapeAttr(name)}">×</button>`
+    + `</figure>`;
+}
+
+// documentStripHTML 把整份文档列表画成 chip；空列表返回空串（宿主 `:empty` 收起）。
+export function documentStripHTML(list) {
+  return listOf(list).map(documentChipHTML).join("");
 }
 
 // attachmentThumbUrl 给一条已落盘附件配上缩略图 URL。

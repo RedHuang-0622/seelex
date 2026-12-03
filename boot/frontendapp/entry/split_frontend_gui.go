@@ -85,6 +85,8 @@ func splitServeFrontend(ctx context.Context, frontend string, opts SplitOptions)
 		AppearancePath: startup.GUIAppearancePath(),
 		InstanceID:     opts.InstanceID,
 		StartHidden:    opts.StartHidden,
+		// 宿主侧动作（office 打开脚本）按与后台同一条插件根责任链定位。
+		PluginRoots: startup.PluginRoots(opts.PluginsPaths),
 	})
 }
 

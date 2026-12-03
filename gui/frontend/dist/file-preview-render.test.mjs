@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { renderReadOnlyContent } from "./file-preview.js";
+import { assembleHtmlPreviewResources, renderReadOnlyContent } from "./file-preview.js";
 import { buildHtmlPreviewDocument, renderSandboxFrame } from "./html-embed.js";
 
 class FakeClassList {
@@ -61,6 +61,11 @@ class FakeElement {
   appendChild(child) {
     this.children.push(child);
     return child;
+  }
+  // 只记录监听器：渲染契约不看"点了之后"，但按钮必须能挂上动作。
+  addEventListener(type, handler) {
+    this.listeners = this.listeners || {};
+    this.listeners[type] = [...(this.listeners[type] || []), handler];
   }
   prepend(child) {
     this.children.unshift(child);
@@ -219,6 +224,7 @@ test("F-7：离线渲染不发外部请求（CSP 断网 + 无 src + 无跨帧桥
   assert.match(frame, /sandbox="allow-scripts"/);
   assert.doesNotMatch(frame, /allow-same-origin|allow-forms|allow-popups|allow-top-navigation/);
   // 正文（含外链）只作为 srcdoc 属性值存在，不进宿主 DOM；属性解码后必须还原沙箱文档。
+
   const srcdoc = frame.match(/ srcdoc="([^"]*)"/)[1];
   const decoded = srcdoc
     .replaceAll("&quot;", '"')
@@ -229,4 +235,144 @@ test("F-7：离线渲染不发外部请求（CSP 断网 + 无 src + 无跨帧桥
     .replaceAll("&amp;", "&");
   assert.equal(decoded, document);
   assert.doesNotMatch(frame.split("srcdoc=")[0], /<link|<img|<form|<script/);
+});
+
+// ── HTML 预览的同目录资源内联（F-7 续）────────────────────────────────
+// srcdoc 没有文档 URL，`<link href>` / `<script src>` 天然取不到；文件详情抽屉经
+// options.readFile（同一条 WorkspaceFileContent 通道）读取后内联回文档。
+
+test("HTML 预览：同目录 css/js/图片被内联，原标签不再发请求", async () => {
+  const html = [
+    '<!DOCTYPE html><html><head><link rel="stylesheet" href="style.css"></head>',
+    '<body><h1>站</h1><script src="app.js"></script><img src="logo.png" alt="logo"></body></html>'
+  ].join("");
+  const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64");
+  const files = {
+    "site/style.css": "body{color:red}",
+    "site/app.js": "document.body.dataset.ready='1';",
+    "site/logo.png": pngBase64
+  };
+  const calls = [];
+  const readFile = async (relPath, limit) => {
+    calls.push([relPath, limit]);
+    if (!(relPath in files)) throw new Error(`missing: ${relPath}`);
+    const isImage = relPath.endsWith(".png");
+    const bytes = isImage ? Buffer.from(files[relPath], "base64") : Buffer.from(files[relPath], "utf8");
+    return {
+      base64: isImage ? files[relPath] : bytes.toString("base64"),
+      size: bytes.length,
+      truncated: false,
+      text_like: !isImage
+    };
+  };
+  const out = await assembleHtmlPreviewResources(html, { path: "site/index.html", readFile });
+  assert.equal(out.loaded, 3);
+  assert.deepEqual(out.notes, []);
+  assert.ok(out.html.includes("<style>body{color:red}</style>"), "CSS 内联成 <style>");
+  assert.ok(out.html.includes("<script>document.body.dataset.ready='1';</script>"), "JS 内联成 <script>");
+  assert.ok(out.html.includes(`src="data:image/png;base64,${pngBase64}"`), "图片内联成 data URL");
+  assert.ok(out.html.includes('alt="logo"'), "img 的其它属性保留");
+  assert.ok(!out.html.includes('href="style.css"'), "原 link 标签被替换");
+  assert.ok(!out.html.includes('src="app.js"'), "原 script 标签被替换");
+  assert.ok(!out.html.includes('src="logo.png"'), "原 img src 被替换");
+  assert.deepEqual(calls.map(([relPath]) => relPath), ["site/style.css", "site/app.js", "site/logo.png"]);
+});
+
+test("HTML 预览：缺失、远程、逃逸与截断的资源都在说明里如实写出", async () => {
+  const html = [
+    '<link rel="stylesheet" href="missing.css">',
+    '<script src="https://cdn.example/app.js"></script>',
+    '<link rel="stylesheet" href="../../etc/secret.css">',
+    '<script src="huge.js"></script>',
+    '<img src="https://cdn.example.com/x.png" alt="remote">'
+  ].join("");
+  const reads = [];
+  const readFile = async relPath => {
+    reads.push(relPath);
+    if (relPath === "site/huge.js") {
+      return { base64: Buffer.from("x").toString("base64"), size: 8 << 20, truncated: true, text_like: true };
+    }
+    throw new Error("not found");
+  };
+  const out = await assembleHtmlPreviewResources(html, { path: "site/index.html", readFile });
+  assert.equal(out.loaded, 0);
+  assert.ok(out.notes.some(note => note.includes("样式表 site/missing.css 读取失败")), "缺失资源如实说明");
+  assert.ok(out.notes.some(note => note.includes("不是工作区内的相对路径")), "远程地址被拒绝");
+  assert.ok(out.notes.some(note => note.includes("越出了工作区根目录")), ".. 逃逸被拒绝");
+  assert.ok(out.notes.some(note => note.includes("超过单文件上限")), "超限资源如实说明");
+  // 被拒绝的引用根本不发读取请求；只有能解析成项目内路径的才去读。
+  assert.deepEqual(reads, ["site/missing.css", "site/huge.js"]);
+  // 所有未能内联的标签都从文档里拿掉（浏览器不会再去请求）。
+  assert.ok(!out.html.includes("<link"), "link 已移除");
+  assert.ok(!out.html.includes("<script"), "script 已移除");
+  // 图片整枚标签拿掉：只清 src 会留下 `src=` 空串，浏览器会去取当前文档地址。
+  assert.ok(!out.html.includes("<img"), "未内联的图片整枚移除");
+  assert.ok(!out.html.includes('alt="remote"'));
+});
+
+test("HTML 预览：资源数量与总大小上限生效（不静默）", async () => {
+  const html = '<link rel="stylesheet" href="a.css"><link rel="stylesheet" href="b.css">';
+  const readFile = async () => payload("x{}");
+  const limited = await assembleHtmlPreviewResources(html, {
+    path: "index.html",
+    readFile,
+    limits: { maxStyles: 1, maxScripts: 0, maxImages: 0, maxFileBytes: 1 << 20, maxTotalBytes: 4 << 20 }
+  });
+  assert.equal(limited.loaded, 1);
+  assert.ok(limited.notes.some(note => note.includes("超出数量上限（1 个）")));
+
+  const budget = await assembleHtmlPreviewResources(html, {
+    path: "index.html",
+    readFile,
+    limits: { maxStyles: 10, maxScripts: 10, maxImages: 10, maxFileBytes: 1 << 20, maxTotalBytes: 2 }
+  });
+  assert.equal(budget.loaded, 0);
+  assert.ok(budget.notes.length > 0);
+  assert.ok(budget.notes.every(note => note.includes("超出总大小上限")), "两条都按总预算拒绝");
+});
+
+test("F-7：传入 readFile 时 HTML 预览把同目录样式内联进沙箱文档", async () => {
+  installFakeGlobals();
+  const panel = new FakeElement("div");
+  const source = '<link rel="stylesheet" href="style.css"><p>hi</p>';
+  const kind = await renderReadOnlyContent(panel, payload(source), {
+    path: "site/index.html",
+    readFile: async relPath => (relPath === "site/style.css" ? payload("body{color:red}") : null)
+  });
+  assert.equal(kind, "html");
+  const content = panel.children[0];
+  assert.ok(content.className.includes("is-html"));
+  assert.ok(content.innerHTML.includes("已内联 1 个本地资源"), "说明牌如实写出内联结果");
+  assert.ok(content.innerHTML.includes("&lt;style&gt;body{color:red}&lt;/style&gt;"), "样式正文进了 srcdoc");
+  assert.ok(!content.innerHTML.includes("href=&quot;style.css&quot;"), "原 link 标签被替换");
+  // 沙箱口径不变：只有 allow-scripts，没有 same-origin。
+  assert.ok(content.innerHTML.includes('sandbox="allow-scripts"'));
+  assert.ok(!content.innerHTML.includes("allow-same-origin"));
+});
+
+// 2026-12-03 裁决：office 不内嵌渲染。docx/xlsx/pptx 只给「用 Office 打开」的
+// 外部动作面；只读视图（如"某提交时的文件内容"）不给会落错文件的按钮。
+test("office 文件只渲染外部打开动作，不读字节也不内嵌内容", async () => {
+  installFakeGlobals();
+  const panel = new FakeElement("div");
+  // payload 为 null 也要能渲染：office 分支在读字节之前。
+  const kind = await renderReadOnlyContent(panel, null, {
+    path: "预算.xlsx",
+    onOpenOffice: async () => "已用 WPS Office 打开"
+  });
+  assert.equal(kind, "office");
+  assert.ok(panel.classes().includes("is-office"));
+  assert.ok(panel.text().includes("不内嵌 office 预览"));
+  const button = panel.children[0]?.children?.find(child => child.tagName === "BUTTON");
+  assert.ok(button, "有外部打开动作时必须出按钮");
+  assert.equal(button.textContent, "用 Office 打开");
+  assert.ok(button.className.includes("text-button"), "按钮复用既有 text-button 皮");
+
+  const readOnly = new FakeElement("div");
+  await renderReadOnlyContent(readOnly, null, { path: "报表.docx" });
+  assert.equal(
+    readOnly.children[0]?.children?.some(child => child.tagName === "BUTTON"),
+    false,
+    "只读视图不得给按钮"
+  );
 });

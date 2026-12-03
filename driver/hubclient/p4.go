@@ -13,11 +13,12 @@ import (
 )
 
 var (
-	_ port.WorkspaceWriteActions = (*Client)(nil)
-	_ port.MediaActions          = (*Client)(nil)
-	_ port.WorkItemActions       = (*Client)(nil)
-	_ port.ScheduledTaskActions  = (*Client)(nil)
-	_ port.SessionSubmitter      = (*Client)(nil)
+	_ port.WorkspaceWriteActions   = (*Client)(nil)
+	_ port.MediaActions            = (*Client)(nil)
+	_ port.ComposerDocumentActions = (*Client)(nil)
+	_ port.WorkItemActions         = (*Client)(nil)
+	_ port.ScheduledTaskActions    = (*Client)(nil)
+	_ port.SessionSubmitter        = (*Client)(nil)
 )
 
 func (c *Client) CreateWorkspaceFor(ctx context.Context, sessionID, name, rootPath, gitRemote string) error {
@@ -130,36 +131,63 @@ func (c *Client) AttachUserImageFor(ctx context.Context, request dto.ComposerIma
 	if err != nil {
 		return dto.ComposerImage{}, err
 	}
-	for offset := 0; offset < len(request.Data); offset += dto.ComposerImageChunkBytes {
-		end := min(offset+dto.ComposerImageChunkBytes, len(request.Data))
-		params := contracthub.MediaAttachParams{
-			SessionID: request.SessionID, UploadID: uploadID, Offset: offset,
-			Finish: end == len(request.Data), Name: request.Name, MimeType: request.MimeType,
-			Width: request.Width, Height: request.Height, Data: request.Data[offset:end],
-		}
-		reply, callErr := c.call(ctx, contracthub.MethodMediaAttach, params)
-		if callErr != nil {
-			return dto.ComposerImage{}, callErr
-		}
-		result, decodeErr := decodeResult[contracthub.MediaAttachResult](reply, "media.attach")
-		if decodeErr != nil {
-			return dto.ComposerImage{}, decodeErr
-		}
-		if result.UploadID != uploadID {
-			return dto.ComposerImage{}, fmt.Errorf("media.attach upload id mismatch")
-		}
-		if !params.Finish {
-			if result.Complete || result.Received != end {
-				return dto.ComposerImage{}, fmt.Errorf("media.attach chunk acknowledgement = %+v", result)
+	var image dto.ComposerImage
+	err = eachUploadChunk("media.attach", request.Data, dto.ComposerImageChunkBytes,
+		func(offset int, chunk []byte, finish bool) (bool, error) {
+			params := contracthub.MediaAttachParams{
+				SessionID: request.SessionID, UploadID: uploadID, Offset: offset,
+				Finish: finish, Name: request.Name, MimeType: request.MimeType,
+				Width: request.Width, Height: request.Height, Data: chunk,
 			}
-			continue
-		}
-		if !result.Complete || result.Image == nil {
-			return dto.ComposerImage{}, fmt.Errorf("media.attach final response incomplete")
-		}
-		return *result.Image, nil
+			reply, callErr := c.call(ctx, contracthub.MethodMediaAttach, params)
+			if callErr != nil {
+				return false, callErr
+			}
+			result, decodeErr := decodeResult[contracthub.MediaAttachResult](reply, "media.attach")
+			if decodeErr != nil {
+				return false, decodeErr
+			}
+			if result.UploadID != uploadID {
+				return false, fmt.Errorf("media.attach upload id mismatch")
+			}
+			if !finish {
+				if result.Complete || result.Received != offset+len(chunk) {
+					return false, fmt.Errorf("media.attach chunk acknowledgement = %+v", result)
+				}
+				return false, nil
+			}
+			if !result.Complete || result.Image == nil {
+				return false, fmt.Errorf("media.attach final response incomplete")
+			}
+			image = *result.Image
+			return true, nil
+		})
+	if err != nil {
+		return dto.ComposerImage{}, err
 	}
-	return dto.ComposerImage{}, fmt.Errorf("media.attach produced no final chunk")
+	return image, nil
+}
+
+// eachUploadChunk 是图片与文档共用的分片循环（v31 抽出）：按 chunkBytes 切片、
+// 逐帧调用 send，finish 只出现在最后一帧。send 返回 done=true 表示它已在
+// finish 帧取到结果；循环因此不会对空/越界数据做出自己的解释。
+func eachUploadChunk(
+	label string,
+	data []byte,
+	chunkBytes int,
+	send func(offset int, chunk []byte, finish bool) (bool, error),
+) error {
+	for offset := 0; offset < len(data); offset += chunkBytes {
+		end := min(offset+chunkBytes, len(data))
+		done, err := send(offset, data[offset:end], end == len(data))
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s produced no final chunk", label)
 }
 
 func mediaUploadID() (string, error) {
@@ -184,6 +212,87 @@ func (c *Client) ReadUserImageFor(ctx context.Context, sessionID, ref string) (d
 		return dto.ComposerImageData{}, err
 	}
 	return decodeResult[dto.ComposerImageData](reply, "media.read")
+}
+
+// AttachUserDocumentFor 把输入框里的文档按 ComposerDocumentChunkBytes 分片送上板
+// （`media.attach_document`），finish 帧取回已落盘的 ComposerDocument。
+//
+// 上限在本地先判一次（dto.DocumentFormatOf 的格式档）：超限文档不该先传满
+// 32 MiB 再被宿主拒。分片循环与图片共用 eachUploadChunk，不另写一份簿记。
+func (c *Client) AttachUserDocumentFor(ctx context.Context, request dto.ComposerDocumentRequest) (dto.ComposerDocument, error) {
+	spec, err := dto.DocumentFormatOf(request.Name, request.MimeType)
+	if err != nil {
+		return dto.ComposerDocument{}, fmt.Errorf("media.attach_document: %w", err)
+	}
+	if len(request.Data) == 0 || len(request.Data) > spec.MaxBytes {
+		return dto.ComposerDocument{}, fmt.Errorf(
+			"media.attach_document: document size %d outside 1..%d", len(request.Data), spec.MaxBytes,
+		)
+	}
+	kind := request.Kind
+	if kind == "" {
+		kind = dto.ComposerDocumentKind
+	}
+	if kind != dto.ComposerDocumentKind {
+		return dto.ComposerDocument{}, fmt.Errorf("media.attach_document: kind %q is not %q", kind, dto.ComposerDocumentKind)
+	}
+	uploadID, err := mediaUploadID()
+	if err != nil {
+		return dto.ComposerDocument{}, err
+	}
+	var document dto.ComposerDocument
+	err = eachUploadChunk("media.attach_document", request.Data, dto.ComposerDocumentChunkBytes,
+		func(offset int, chunk []byte, finish bool) (bool, error) {
+			params := contracthub.MediaAttachDocumentParams{
+				SessionID: request.SessionID, UploadID: uploadID, Offset: offset, Finish: finish,
+				Name: request.Name, MimeType: request.MimeType, Kind: kind, Data: chunk,
+			}
+			reply, callErr := c.call(ctx, contracthub.MethodMediaAttachDocument, params)
+			if callErr != nil {
+				return false, callErr
+			}
+			result, decodeErr := decodeResult[contracthub.MediaAttachDocumentResult](reply, "media.attach_document")
+			if decodeErr != nil {
+				return false, decodeErr
+			}
+			if result.UploadID != uploadID {
+				return false, fmt.Errorf("media.attach_document upload id mismatch")
+			}
+			if !finish {
+				// 中间帧带 Document 说明宿主把半成品当成了完成——显式失败。
+				if result.Document != nil {
+					return false, fmt.Errorf("media.attach_document intermediate chunk carried a document")
+				}
+				return false, nil
+			}
+			if result.Document == nil {
+				return false, fmt.Errorf("media.attach_document final response incomplete")
+			}
+			document = *result.Document
+			return true, nil
+		})
+	if err != nil {
+		return dto.ComposerDocument{}, err
+	}
+	return document, nil
+}
+
+func (c *Client) ResolveUserDocumentsFor(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerDocument, error) {
+	reply, err := c.call(ctx, contracthub.MethodMediaResolveDocument,
+		contracthub.MediaResolveDocumentParams{SessionID: sessionID, Refs: refs})
+	if err != nil {
+		return nil, err
+	}
+	return decodeResult[[]dto.ComposerDocument](reply, "media.resolve_document")
+}
+
+func (c *Client) ReadUserDocumentFor(ctx context.Context, sessionID, ref string) (dto.ComposerDocumentData, error) {
+	reply, err := c.call(ctx, contracthub.MethodMediaReadDocument,
+		contracthub.MediaReadDocumentParams{SessionID: sessionID, Ref: ref})
+	if err != nil {
+		return dto.ComposerDocumentData{}, err
+	}
+	return decodeResult[dto.ComposerDocumentData](reply, "media.read_document")
 }
 
 func (c *Client) WorkItemExecutionFor(ctx context.Context, sessionID, itemID string, page dto.ConversationViewRequest) (dto.WorkItemExecutionView, error) {

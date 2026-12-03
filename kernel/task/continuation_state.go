@@ -43,16 +43,17 @@ func (c *Coordinator) UpdateContinuationStateFor(
 	update(state)
 }
 
-// ClearContinuationGatesFor 是"开新回合"的唯一清位实现（turn_process.BeginLocked 调
-// 它）：层二回到 continue、停止位清零——新回合不继承上一轮的暂停，也不继承上一轮
-// 的人工停止意图（用户自己发了下一条 = 恢复让它跑）。续跑账**不清**：它是跨回合的
-// 幂等与计数事实，清掉就等于允许同一中断点再续一次。
-func (c *Coordinator) ClearContinuationGatesFor(sessionID string) {
+// ClearStopIntentFor 是"开新回合"的唯一清位实现（turn_process.BeginLocked 调它）：
+// **只清"用户按过停止"**，不清 ⏸ 暂停位。
+//
+// 2026-12-03 用户裁决：goal 的暂停只能由 goal 的“继续/恢复”清除——用户发一条消息
+// 只代表"这一句要跑"，不代表"让 goal 继续自动跑"。把 Paused 一起清掉会让发消息
+// 变成隐式恢复，用户的暂停就守不住。
+//
+// 停止位（StoppedByUser）仍然清零：它表达的是"上一轮是用户停的，别按重试计数"，
+// 新回合开始后这个意图只属于上一轮。续跑账也不清：它是跨回合的幂等与计数事实。
+func (c *Coordinator) ClearStopIntentFor(sessionID string) {
 	c.UpdateContinuationStateFor(sessionID, func(state *model.SessionContinuationState) {
-		// 清位不记时刻：读侧只问"现在是不是暂停"，不问"什么时候清的"。
-		state.Paused = false
-		state.PausedAt = time.Time{}
-		state.PausedGoalID = ""
 		state.StoppedByUser = false
 		state.StoppedAt = time.Time{}
 	})

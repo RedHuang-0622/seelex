@@ -106,3 +106,53 @@ func TestFaceUnionOfIncludesAndExcludeVeto(t *testing.T) {
 		t.Fatalf("空集合必须原样返回，得 %v", faceTestNames(got))
 	}
 }
+
+// 插件自己声明的 MCP 工具必须随声明进入工具面：include 是原生工具白名单，
+// 不是"把 MCP 面也挡掉"的闸。回归背景：mbd-studio 声明了两个 MCP server、
+// 工具也注册成功，但 include 不匹配它们的运行名（`<插件>__<server>__<tool>`），
+// 于是 agent 一个都看不见（2026-12-04 TUI 实机复现）。
+func TestOwnMCPSurfaceBypassesInclude(t *testing.T) {
+	manager := NewManager()
+	if err := manager.Define("mbd-studio", "", []string{"bash", "read_file"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	manager.Activate("mbd-studio")
+
+	all := faceTestTools(
+		"bash",
+		"mbd-studio__model__activeModel", // 自有 MCP 面：应放行
+		"mbd-studio__cad__draw",          // 自有 MCP 面：应放行
+		"other-plugin__srv__tool",        // 别人的 MCP 面：仍受 include 约束 → 挡
+		"write_file",                     // 原生工具不在 include → 挡
+	)
+	got := faceTestNames(manager.Filter(all))
+	want := []string{"bash", "mbd-studio__model__activeModel", "mbd-studio__cad__draw"}
+	if !faceTestSameNames(got, want) {
+		t.Fatalf("visible = %v, want %v", got, want)
+	}
+
+	// exclude 仍是硬否决：显式拆掉自有 MCP 面必须生效。
+	if err := manager.Define("mbd-studio", "", []string{"bash"}, []string{"mbd-studio__cad__*"}); err != nil {
+		t.Fatal(err)
+	}
+	manager.Activate("mbd-studio")
+	got = faceTestNames(manager.Filter(all))
+	want = []string{"bash", "mbd-studio__model__activeModel"}
+	if !faceTestSameNames(got, want) {
+		t.Fatalf("exclude veto lost: %v, want %v", got, want)
+	}
+}
+
+// 装配集合口径与 Filter 同解：自有 MCP 面的准入规则不能只在全局激活路径生效。
+func TestVisibleNameAdmitsOwnMCPSurface(t *testing.T) {
+	defs := []Def{{Name: "mbd-studio", Include: []string{"bash"}}}
+	if !VisibleName(defs, "mbd-studio__model__activeModel") {
+		t.Fatal("自有 MCP 工具必须可见")
+	}
+	if VisibleName(defs, "other__srv__tool") {
+		t.Fatal("别人的 MCP 工具不该被 include 之外的理由放行")
+	}
+	if VisibleName([]Def{{Name: "mbd-studio", Exclude: []string{"mbd-studio__*"}}}, "mbd-studio__model__x") {
+		t.Fatal("exclude 必须压过自有 MCP 面的准入")
+	}
+}

@@ -41,7 +41,7 @@ func TestContinuationPausedBitIsSessionScopedAndBoundToGoal(t *testing.T) {
 	}
 }
 
-func TestClearContinuationGatesDropsPauseButKeepsLedger(t *testing.T) {
+func TestClearStopIntentKeepsPausedBitAndLedger(t *testing.T) {
 	coordinator := newContinuationTestCoordinator()
 	at := time.Unix(1_700_000_000, 0)
 
@@ -51,15 +51,16 @@ func TestClearContinuationGatesDropsPauseButKeepsLedger(t *testing.T) {
 		At: at, GoalID: "goal-1", RequestID: "req-1", Attempt: 1, Retry: true,
 	})
 
-	// 开新回合（turn_process.BeginLocked 调的就是这一条）：闸位清零。
-	coordinator.ClearContinuationGatesFor("session-a")
+	// 开新回合（turn_process.BeginLocked 调的就是这一条）：只清“用户按过停止”，
+	// **不清 goal 的 ⏸**——发消息不等于恢复自动续跑（2026-12-03 用户裁决）。
+	coordinator.ClearStopIntentFor("session-a")
 
 	state := coordinator.ContinuationStateFor("session-a")
-	if state.Paused || state.PausedGoalID != "" || !state.PausedAt.IsZero() {
-		t.Fatalf("新回合继承了上一轮的暂停位：%+v", state)
+	if !state.Paused || state.PausedGoalID != "goal-1" || !state.PausedAt.Equal(at) {
+		t.Fatalf("新回合必须保留 goal 暂停位（只能由继续/恢复清除）：%+v", state)
 	}
 	if state.StoppedByUser || !state.StoppedAt.IsZero() {
-		t.Fatalf("新回合继承了上一轮的停止位：%+v", state)
+		t.Fatalf("新回合应清掉上一轮的停止位：%+v", state)
 	}
 	// 续跑账是跨回合的幂等/计数事实：清位不能把它一起清掉。
 	if len(state.Continuations) != 1 || state.Continuations[0].RequestID != "req-1" {

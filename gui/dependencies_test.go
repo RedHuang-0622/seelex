@@ -270,6 +270,11 @@ type fakeComposerMedia struct {
 	openPath     string
 	resolveErr   error
 	readErr      error
+	// 文档附件面（v31）：记录桥面交来的请求；documentErr 钉"落盘失败原样冒泡"。
+	attachedDocuments []dto.ComposerDocumentRequest
+	documentCalls     []string
+	documentErr       error
+	documentReadErr   error
 }
 
 func (fake *fakeComposerMedia) AttachUserImage(_ context.Context, request dto.ComposerImageRequest) (dto.ComposerImage, error) {
@@ -312,6 +317,40 @@ func (fake *fakeComposerMedia) ReadUserImage(_ context.Context, sessionID, ref s
 		return dto.ComposerImageData{}, fake.readErr
 	}
 	return dto.ComposerImageData{Ref: ref, MimeType: "image/png", Bytes: 7, DataBase64: "cG5nLWJ5dGVz"}, nil
+}
+
+// AttachUserDocument 记录桥面交来的文档请求（真实实现按会话媒体分区落盘）。
+func (fake *fakeComposerMedia) AttachUserDocument(_ context.Context, request dto.ComposerDocumentRequest) (dto.ComposerDocument, error) {
+	fake.attachedDocuments = append(fake.attachedDocuments, request)
+	if fake.documentErr != nil {
+		return dto.ComposerDocument{}, fake.documentErr
+	}
+	return dto.ComposerDocument{
+		Ref: "doc:stub", Name: request.Name, MimeType: request.MimeType,
+		Bytes: len(request.Data), Kind: request.Kind,
+	}, nil
+}
+
+// ResolveUserDocuments 把 ref 桩成固定文档元数据。
+func (fake *fakeComposerMedia) ResolveUserDocuments(_ context.Context, sessionID string, refs []string) ([]dto.ComposerDocument, error) {
+	fake.documentCalls = append(fake.documentCalls, sessionID+"|resolve|"+strings.Join(refs, ","))
+	if fake.documentErr != nil {
+		return nil, fake.documentErr
+	}
+	documents := make([]dto.ComposerDocument, 0, len(refs))
+	for _, ref := range refs {
+		documents = append(documents, dto.ComposerDocument{Ref: ref, Name: ref + ".docx", Kind: "document"})
+	}
+	return documents, nil
+}
+
+// ReadUserDocument 桩回文档字节（真实实现按会话媒体分区读盘）。
+func (fake *fakeComposerMedia) ReadUserDocument(_ context.Context, sessionID, ref string) (dto.ComposerDocumentData, error) {
+	fake.documentCalls = append(fake.documentCalls, sessionID+"|read|"+ref)
+	if fake.documentReadErr != nil {
+		return dto.ComposerDocumentData{}, fake.documentReadErr
+	}
+	return dto.ComposerDocumentData{Ref: ref, Data: []byte("doc-bytes")}, nil
 }
 
 // testMonoSwitches 是 `boot/monoPolicySwitches` 的测试内同构体（形状对齐、零判据）。

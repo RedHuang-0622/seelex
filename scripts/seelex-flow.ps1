@@ -183,6 +183,10 @@ function Copy-ReleaseRuntime([string]$OutDir) {
     Copy-Item (Join-Path $Root "config\mcp.example.yaml") $configOut -Force
     Copy-Item (Join-Path $Root "config\search_engine.example.yaml") $configOut -Force
     Copy-Item -Recurse (Join-Path $Root "plugins") $OutDir -Force
+    Get-ChildItem -Path (Join-Path $OutDir "plugins") -Recurse -Filter "*.local.yaml" -File -Force |
+        Remove-Item -Force
+    & bash (Join-Path $Root "scripts/build-mbd-bridge.sh") "windows" "amd64" $OutDir
+    if ($LASTEXITCODE -ne 0) { throw "omedit bridge build failed ($LASTEXITCODE)" }
     Copy-Item (Join-Path $Root "LICENSE") $OutDir -Force
     Copy-Item (Join-Path $Root "CHANGELOG.md") $OutDir -Force
     Copy-Item (Join-Path $Root "README.md") $OutDir -Force

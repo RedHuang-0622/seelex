@@ -242,3 +242,31 @@ test("app.js：已撤回「未发送草稿行」——页面草稿恒为空且�
   assert.doesNotMatch(appSource, /draft-lifecycle\.js/);
   assert.doesNotMatch(appSource, /syncComposerDraftState/);
 });
+
+test("红色停止键按下后立即显示「正在急停…」，回合结束自动复位", () => {
+  const { view, elements } = makeView();
+  view.render(snapshot({ running: true }));
+  assert.equal(elements["composer-status"].textContent, "执行中");
+
+  // 点下停止键：后端受理到 turn.interrupted 之间必须说“正在急停”，
+  // 而不是继续“执行中”（否则看起来像按钮没反应）。
+  view.markStopping(true);
+  view.render(snapshot({ running: true }));
+  assert.equal(elements["composer-status"].textContent, "正在急停…");
+
+  // 回合真正结束：自动复位到就绪。
+  view.render(snapshot({ running: false }));
+  assert.equal(elements["composer-status"].textContent, "就绪");
+
+  // 下一轮 running 不得残留 stopping。
+  view.render(snapshot({ running: true }));
+  assert.equal(elements["composer-status"].textContent, "执行中");
+});
+
+test("app.js：停止键先调用 markStopping 再申请取消（即时反馈不依赖后端往返）", () => {
+  const handler = appSource.slice(appSource.indexOf('elements["stop-button"].addEventListener("click"'));
+  const mark = handler.indexOf("chatView.markStopping(true)");
+  const cancel = handler.indexOf('invoke("CancelChat"');
+  assert.ok(mark >= 0 && cancel >= 0, "停止键必须同时有 markStopping 与 CancelChat");
+  assert.ok(mark < cancel, "markStopping 必须在 CancelChat 之前（先改呈现，再等后端）");
+});

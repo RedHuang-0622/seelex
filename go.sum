@@ -2,8 +2,6 @@ git.sr.ht/~jackmordaunt/go-toast/v2 v2.0.3 h1:N3IGoHHp9pb6mj1cbXbuaSXV/UMKwmbKLf
 git.sr.ht/~jackmordaunt/go-toast/v2 v2.0.3/go.mod h1:QtOLZGz8olr4qH2vWK0QH0w0O4T9fEIjMuWpKUsH7nc=
 github.com/MakeNowJust/heredoc v1.0.0 h1:cXCdzVdstXyiTqTvfqk9SDHpKNjxuom+DOlyEeQ4pzQ=
 github.com/MakeNowJust/heredoc v1.0.0/go.mod h1:mG5amYoWBHf8vpLOuehzbGGw0EHxpZZ6lCpQ4fNJ8LE=
-github.com/RedHuang-0622/Seele v0.3.6 h1:lchWhlEXbuDMEcJvA6uKeiOkn5WxCfiWU8pJ66ryqXA=
-github.com/RedHuang-0622/Seele v0.3.6/go.mod h1:GG1DAQvKcjSldXzKllqodLiCghK+GhzEkNZZKfqmLUM=
 github.com/RedHuang-0622/TemplatePoolByGO v0.1.8 h1:OoCF9bCpIZDu790FWNNCJcuvIqW5XX0sX7zD+G0H8LA=
 github.com/RedHuang-0622/TemplatePoolByGO v0.1.8/go.mod h1:ekmperz/OrXm0LCP8uICqCsJ/jrR/YuRiPDpLH+GDak=
 github.com/RedHuang-0622/microHub v0.1.5 h1:uGAt5ZaWjU3SnZu9JfbsBFkKwnu+R98Gjr0VBHe4bJg=
@@ -100,6 +98,8 @@ github.com/leaanthony/slicer v1.6.0 h1:1RFP5uiPJvT93TAHi+ipd3NACobkW53yUiBqZheE/
 github.com/leaanthony/slicer v1.6.0/go.mod h1:o/Iz29g7LN0GqH3aMjWAe90381nyZlDNquK+mtH2Fj8=
 github.com/leaanthony/u v1.1.1 h1:TUFjwDGlNX+WuwVEzDqQwC2lOv0P4uhTQw7CMFdiK7M=
 github.com/leaanthony/u v1.1.1/go.mod h1:9+o6hejoRljvZ3BzdYlVL0JYCwtnAsVuN9pVTQcaRfI=
+github.com/ledongthuc/pdf v0.0.0-20261125152515-e8918f005efa h1:bxsHXJ3TFJlWYlZiXDPc7S1RGAighO2Pw3HGxKMkOF8=
+github.com/ledongthuc/pdf v0.0.0-20261125152515-e8918f005efa/go.mod h1:1fEHWurg7pvf5SG6XNE5Q8UZmOwex51Mkx3SLhrW5B4=
 github.com/lucasb-eyer/go-colorful v1.3.0 h1:2/yBRLdWBZKrf7gB40FoiKfAWYQ0lqNcbuQwVHXptag=
 github.com/lucasb-eyer/go-colorful v1.3.0/go.mod h1:R4dSotOR9KMtayYi1e77YzuveK+i7ruzyGqttikkLy0=
 github.com/mark3labs/mcp-go v0.54.0 h1:PZhQvd+5xrT43cUoiaKn/hDcvLUhcLc1twSEKYPTcTA=

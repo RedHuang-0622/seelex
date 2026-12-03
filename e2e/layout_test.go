@@ -61,7 +61,7 @@ var repositoryModules = []string{
 	// 宿主侧端口实现归 internal/host，唯一组合根是 boot。
 	"boot", "internal/host", "internal/startup",
 	"internal/buildinfo", "internal/frontmatter", "plugins", "plugins/default",
-	"plugins/hardware", "plugins/impeccable", "scripts",
+	"plugins/mbd-studio", "plugins/impeccable", "scripts",
 	"backend/engine/assemble", "backend/engine/obs", "backend/tool/fork", "backend/tool/io/fs",
 	"backend/tool/io/media", "internal/config",
 	"backend/workunit",

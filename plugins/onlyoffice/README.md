@@ -1,5 +1,14 @@
 # Plugin onlyoffice
 
+> **状态：已由 [`plugins/office`](../office/README.md) 承接（2026-12-03），本目录仅过渡保留一版。**
+>
+> - 技能正文（x2t 配方、实测矩阵、docbuilder、DocSpace）已迁到
+>   `plugins/office/onlyoffice/SKILL.md`，`$onlyoffice` 调用入口在 office 插件里同名可用；
+> - 新能力一律加到 `plugins/office`，**不要**再往本目录加技能或修改转换判断；
+> - 删除里程碑：`plugins/office` 通过一轮真实回合验收（`$open` 打开 + `$onlyoffice`
+>   转换各一次）且无回退需求后，整目录删除并同步 `plugins/curated.yaml`
+>   （删除 entry 与 `onlyoffice` preset）、`plugins/README.md` 与本文件所在的索引。
+
 ## 生态位
 
 文档处理垂直面插件：把 ONLYOFFICE 的本地转换/生成 CLI（x2t、Document Builder）与官方

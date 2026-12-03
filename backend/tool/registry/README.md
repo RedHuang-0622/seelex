@@ -26,6 +26,8 @@ read/grep/glob/write/edit/bash 工具族（`Router`）、内联工具 provider
   `RoutePermissionGroup`）；对外投影不携带分类读数，前端按工具名查 runtime
   快照的 `tool_permission_groups` 目录取权限组。
 - 非职责：MCP 工具生命周期（归 mcp 域）、plan 工具族（归 plan 域）。
+  **office 文档的预览 / CRUD 不在核内**（2026-12-03 裁决）：项目作用域只保留
+  read/write/edit/grep/glob/bash，office 交互归 `plugins/office` 的外部套件动作。
 
 ## 与其它域的关系
 

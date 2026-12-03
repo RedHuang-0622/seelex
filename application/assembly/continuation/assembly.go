@@ -25,9 +25,16 @@ type Ports struct {
 	Tasks *taskcontext.Coordinator
 	// Goals 是层一（goal 栈）读面（application/goal.Application）。
 	Goals execution.ContinuationGoalPort
-	// Sessions 是会话域（push 通道的真实取消面）。
+	// Sessions 是会话域：push 通道的**真实取消面**，也是"在飞 role/teammate 回合"
+	// 唯一可信的枚举来源（见下面对 RoleSessions 的说明）。
 	Sessions *sessionstate.Domain
-	// RoleSessions 是角色/teammate 子会话目录（push 的中断对象来源）。
+	// RoleSessions 是角色会话的**存储读面**（审计/草稿/快照用）。
+	//
+	// 它不再作为 push 通道的中断对象来源：`ListRoleSessions` 返回的是
+	// `role_<hash>/goal_<hash>` 目录名（`store/role` 的路径规则，哈希不可逆），
+	// 与执行面使用的 role session ID 不是同一个东西——拿它当 children 会让中断
+	// 永远匹配不到在飞回合。保留字段是因为装配根仍按既有形状注入，且读面本身
+	// 有其它消费者。
 	RoleSessions contract.RoleSessionsPort
 	// Idle 复用装配侧既有的 async 触发 idle 判据（不造第二份）。
 	Idle func(sessionID string) bool
@@ -39,13 +46,15 @@ type Ports struct {
 
 // New 组装续跑 gate（开关读 limits.continuation：零值 = 关）。
 func New(ports Ports) *execution.ContinuationApplication {
+	// push 通道的子会话来源 = 会话域的**活登记表**（不是存储目录名）。这样
+	// "枚举到的 ID" 与 `CancelRunningTurns` 查的键同源，空闲角色不在表里。
 	var children func(string) ([]string, error)
-	if ports.RoleSessions != nil {
-		children = ports.RoleSessions.ListRoleSessions
+	if ports.Sessions != nil {
+		children = func(mainSessionID string) ([]string, error) {
+			return ports.Sessions.LiveRoleTurnIDs(mainSessionID), nil
+		}
 	}
-	return execution.NewContinuationHost(execution.ContinuationHostDeps{
-		State:       ports.Tasks,
-		Turns:       ports.Tasks,
+	deps := execution.ContinuationHostDeps{
 		Goals:       ports.Goals,
 		SessionIdle: ports.Idle,
 		Submit:      ports.Submit,
@@ -54,5 +63,12 @@ func New(ports Ports) *execution.ContinuationApplication {
 		}),
 		Audit:  ports.Audit,
 		Limits: func() limit.ContinuationLimits { return applicationpolicy.Get().Continuation },
-	})
+	}
+	// Tasks 是可缺省的事实源：typed nil 指针塞进接口会变成"非 nil 的空实现"，
+	// facts 里直接解引用就会 panic（部分装配/测试基座）。缺省 = 该判据不成立。
+	if ports.Tasks != nil {
+		deps.State = ports.Tasks
+		deps.Turns = ports.Tasks
+	}
+	return execution.NewContinuationHost(deps)
 }

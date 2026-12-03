@@ -1,14 +1,25 @@
 import { escapeHtml, hydrateIcons, icon, queueDragTarget, queueMoveTarget } from "./components.js";
 import { FILE_DRAG_MIME, dropPaths, dropPlan, fileDragPayload } from "./file-drop.js";
 import {
+  DOCUMENT_ACCEPT,
+  SUPPORTED_ATTACHMENT_SUMMARY,
   attachmentAdd,
   attachmentFiles,
-  attachmentIsImage,
   attachmentName,
   attachmentReject,
   attachmentRemove,
   attachmentStripHTML,
-  attachmentThumbUrl
+  attachmentThumbUrl,
+  documentAdd,
+  documentFileKey,
+  documentFiles,
+  documentIsDuplicate,
+  documentMime,
+  documentName,
+  documentReject,
+  documentRemove,
+  documentStripHTML,
+  unsupportedAttachmentFiles
 } from "./composer-attachments.js";
 import {
   FILE_REF_CANDIDATE_LIMIT,
@@ -209,6 +220,9 @@ const elements = Object.fromEntries([
   "composer-file-refs", "file-button", "composer-file-picker", "composer-file-close", "composer-file-search", "composer-file-results",
   // 图片附件（拖拽 / 粘贴）：缩略图条（不打开的预览）。
   "composer-attachments",
+  // 文档附件（xlsx / docx / pptx / pdf）：选择按钮 + 隐藏的文件输入（拖拽 / 粘贴
+  // 也走同一条文档链路；chip 与图片同宿主同族）。
+  "composer-document-button", "composer-document-input",
   // 权限 v2 S4b：四模式单选 + 「允许操作电脑」收窄开关 + 计划模式静态提示。
   "perm-profile-group", "allow-desktop", "perm-plan-hint",
   "load-history", "latest-history", "interaction-modal", "interaction-risk", "interaction-title",
@@ -1230,6 +1244,17 @@ const filePreviewController = createFilePreviewController({
   // 这里只提供"哪条路径有改动"与"点了做什么"，不复制任何 diff 渲染逻辑。
   diffPaths: () => changedPaths,
   onDiff: path => openDiffModal([{ path }], `改动：${path}`),
+  // office 文档不在 Seelex 内预览：面板上的唯一动作是把**工作区相对路径**交给
+  // 宿主，由 plugins/office 的打开脚本选套件并起可见窗口（与 $open 技能同一实现）。
+  // 前端不发绝对路径、不自己探测套件。工作区切换守卫与保存面同一条口径：
+  // 同一个相对路径在新工作区里是另一个文件，宁可显式拒绝。
+  openOffice: path => {
+    const currentRoot = client.current()?.current_workspace?.root_path || "";
+    if (previewRoot && currentRoot && currentRoot !== previewRoot) {
+      return Promise.reject(new Error("工作区已切换，请重新打开该文件后再用 Office 打开"));
+    }
+    return invoke("OpenWorkspaceFile", path);
+  },
   onEmpty: () => closeFilePreview()
 });
 let previewPaneOpen = false;
@@ -1427,6 +1452,8 @@ function syncComposerSession(snapshot) {
   // 队列里（那是真事实，前端擦不掉）。把缩略图留在框里只会让用户以为它属于新会话，
   // 所以这里清掉 UI 列表；图仍会随上一个会话的下一次请求送到模型。
   clearComposerAttachments();
+  // 文档同理：字节已经在该会话的文档分区里，chip 不能留在新会话的输入框上。
+  clearComposerDocuments();
 }
 
 // restoreComposerDraft 在整份快照渲染时把后端恢复的草稿正文回填输入框：
@@ -4947,17 +4974,26 @@ function initFileDrop() {
     // 队列条换序的落点（QUEUE_DRAG_MIME）由队列宿主自己的 drop 处理器接走：
     // 载荷里没有工作树路径，这里不该再按"投放文件"处理一次。
     if (event.dataTransfer?.types?.includes(QUEUE_DRAG_MIME)) return;
-    // 图片是**另一条链**（字节 → 会话媒体分区 → 随下一次请求送模型），不是工作区
-    // 路径引用：先让附件面认领，认领成功就不再走 dropPlan（一张图不该同时变成一条
-    // "读这些文件"的指令）。
-    if (hasComposerImages(event.dataTransfer?.files)) {
+    // 图片与文档是**另外两条链**（字节 → 后端），不是工作区路径引用：先让附件面
+    // 认领自己那部分载荷，认领成功就不再走 dropPlan（一张图 / 一份文档不该同时
+    // 变成一条"读这些文件"的指令）。混合投放时两条链各拿各的。
+    const droppedFiles = event.dataTransfer?.files;
+    if (hasComposerImages(droppedFiles) || hasComposerDocuments(droppedFiles)) {
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-      void attachComposerImages(event.dataTransfer.files);
+      void attachComposerFiles(droppedFiles);
       return;
     }
     const plan = dropPlan({ paths: dropPaths(dropPayload(event.dataTransfer)), draftText: elements.prompt.value });
-    if (!plan) return;
+    if (!plan) {
+      // 从系统拖进来但既不是图片 / 文档、也没有可引用的工作区路径：给一句"不支持"，
+      // 不能静默什么都不发生（用户会以为拖拽坏了）。
+      if (unsupportedAttachmentFiles(droppedFiles).length > 0) {
+        event.preventDefault();
+        showToast(SUPPORTED_ATTACHMENT_SUMMARY);
+      }
+      return;
+    }
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
     if (plan.mode === "insert") {
@@ -4977,26 +5013,34 @@ function initFileDrop() {
 }
 initFileDrop();
 
-// ── 输入框图片附件（拖拽 / 粘贴）：不打开的预览 + 点开用系统默认查看器 ───────
+// ── 输入框附件（图片 + 文档）：两条链路共用一个 chip 条 ──────────────────────
 // 纯判据（收不收 / 叫什么 / 去重 / chip 长什么样）在 composer-attachments.js，
-// 这里只做 DOM 与 Bridge 接线。两条链刻意分开：
+// 这里只做 DOM 与 Bridge 接线。链路刻意分开：
 //   - 工作区文件（file-drop.js）：传**相对路径文本**，agent 自己 read_file；
-//   - 图片（本段）：传**字节**，后端落进会话媒体分区并挂进下一次请求随图，
-//     模型直接看见这张图。
-// 附件属于**会话**而不是视图：ref 一旦落盘就在该会话的随图队列里，因此提交成功或
-// 切换会话都只清掉这一条 UI 列表（图已经在该去的会话上了）。
+//   - 图片（attachment 链）：传**字节**，后端落进会话媒体分区并挂进下一次请求随图，
+//     模型直接看见这张图；
+//   - 文档（document 链）：传**字节**，后端落进会话文档分区，交给文档解析工具
+//     （xlsx / docx / pptx / pdf）。
+// 附件属于**会话**而不是视图：ref 一旦落盘就在该会话里，因此切换会话要清掉这一条
+// UI 列表（字节已经在该去的会话上了）。图片在提交成功时也清（已随消息送出）；文档
+// ref 随消息提交是后续批次，本批提交成功后仍留在框里。
 let composerAttachments = [];
+let composerDocuments = [];
 
 function hasComposerImages(files) {
   return attachmentFiles(files).length > 0;
 }
 
-// renderComposerAttachments 重画缩略图条：空列表写成空串，宿主靠 CSS `:empty`
-// 整块收起（不吃高度、不吃指针）。
+function hasComposerDocuments(files) {
+  return documentFiles(files).length > 0;
+}
+
+// renderComposerAttachments 重画 chip 条：图片缩略图在前、文档 chip 在后；空列表
+// 写成空串，宿主靠 CSS `:empty` 整块收起（不吃高度、不吃指针）。
 function renderComposerAttachments() {
   const host = elements["composer-attachments"];
   if (!host) return;
-  host.innerHTML = attachmentStripHTML(composerAttachments);
+  host.innerHTML = attachmentStripHTML(composerAttachments) + documentStripHTML(composerDocuments);
 }
 
 // clearComposerAttachments 清空列表并释放缩略图的 objectURL（不释放就是内存泄漏：
@@ -5016,6 +5060,18 @@ function removeComposerAttachment(ref) {
   const target = composerAttachments.find(item => item.ref === ref);
   releaseAttachmentThumb(target);
   composerAttachments = attachmentRemove(composerAttachments, ref);
+  renderComposerAttachments();
+}
+
+// clearComposerDocuments 清掉文档 chip（字节已经落到该会话的文档分区，UI 只是
+// 该会话的挂载视图；切换会话时它必须在离开前清掉）。
+function clearComposerDocuments() {
+  composerDocuments = [];
+  renderComposerAttachments();
+}
+
+function removeComposerDocument(ref) {
+  composerDocuments = documentRemove(composerDocuments, ref);
   renderComposerAttachments();
 }
 
@@ -5082,22 +5138,112 @@ async function attachComposerImages(files) {
   return true;
 }
 
-// 粘贴：剪贴板里有图片字节（截图工具 / 复制图片）时由附件面接管；纯文本照旧走
-// 浏览器的默认粘贴（不 preventDefault）。
+// attachComposerDocuments 把一批文档（xlsx / docx / pptx / pdf）交给后端并挂进
+// 输入框。判据与命名全在 composer-attachments.js：
+//   - 上传前先按 fileKey 挡重复（ref 要等上传回来才有，否则同一份文件被拖两次时
+//     两趟上传已经开始）；
+//   - 上传后 documentAdd 再按 ref 兜一道（与图片同口径）；
+//   - 任何失败（超限、空文件、后端拒绝）都必须 showToast，不许静默。
+async function attachComposerDocuments(files) {
+  const list = documentFiles(files);
+  if (list.length === 0) return false;
+  const sessionID = client.current()?.session?.id;
+  if (!sessionID) {
+    showToast("当前没有可用会话，文档无法附上");
+    return true;
+  }
+  let accepted = 0;
+  for (const file of list) {
+    const reject = documentReject(file);
+    if (reject) {
+      showToast(reject);
+      continue;
+    }
+    if (documentIsDuplicate(file, composerDocuments)) {
+      showToast(`文档「${documentName(file)}」已经附上了`);
+      continue;
+    }
+    try {
+      const base64 = await fileBase64(file);
+      // 固定桥面签名（S0 冻结）：sessionID, name, mimeType, base64。
+      const doc = await invoke("AttachComposerDocument", sessionID, documentName(file), documentMime(file), base64);
+      const next = documentAdd(composerDocuments, {
+        ref: String(doc?.ref || ""),
+        name: String(doc?.name || documentName(file)),
+        mime_type: String(doc?.mime_type || documentMime(file)),
+        bytes: Number(doc?.bytes) || Number(file?.size) || 0,
+        fileKey: documentFileKey(file)
+      });
+      if (next.length > composerDocuments.length) accepted += 1;
+      composerDocuments = next;
+      renderComposerAttachments();
+    } catch (error) {
+      showToast(`文档「${documentName(file)}」上传失败：${error?.message || String(error)}`);
+    }
+  }
+  if (accepted > 0) showToast(`已附 ${accepted} 份文档`);
+  return true;
+}
+
+// attachComposerFiles 把一次载荷分给两条链（各拿自己那份，混合投放也不会互相
+// 吞掉）。返回 true = 至少有一条被认领（调用方据此不再按工作区路径处理）。
+async function attachComposerFiles(files) {
+  const images = attachmentFiles(files);
+  const documents = documentFiles(files);
+  if (images.length > 0) await attachComposerImages(images);
+  if (documents.length > 0) await attachComposerDocuments(documents);
+  return images.length > 0 || documents.length > 0;
+}
+
+// 粘贴：剪贴板里有图片字节（截图工具 / 复制图片）或文档字节时由附件面接管；
+// 纯文本照旧走浏览器的默认粘贴（不 preventDefault）。
 elements.prompt.addEventListener("paste", event => {
   const items = Array.from(event.clipboardData?.items || []);
   const files = items
-    .filter(item => item?.kind === "file" && attachmentIsImage(item.type))
+    .filter(item => item?.kind === "file")
     .map(item => item.getAsFile())
     .filter(Boolean);
   if (files.length === 0) return;
+  const unsupported = unsupportedAttachmentFiles(files);
+  // 剪贴板里是"文件"但没有一条属于白名单：说清楚支持什么，不静默吞掉。
+  if (unsupported.length === files.length) {
+    event.preventDefault();
+    showToast(SUPPORTED_ATTACHMENT_SUMMARY);
+    return;
+  }
   event.preventDefault();
-  void attachComposerImages(files);
+  void attachComposerFiles(files);
+  if (unsupported.length > 0) showToast(SUPPORTED_ATTACHMENT_SUMMARY);
+});
+
+// 选择文件：文档走文档链路。accept 只是默认过滤（类型表来自 composer-attachments.js，
+// 不在 index.html 与 JS 各写一份），用户仍可在系统对话框里选"所有文件"——白名单外的
+// 一律给不支持提示（附上支持类型，别让用户猜）。
+if (elements["composer-document-input"]) {
+  elements["composer-document-input"].accept = DOCUMENT_ACCEPT;
+}
+elements["composer-document-button"]?.addEventListener("click", () => {
+  elements["composer-document-input"]?.click();
+});
+elements["composer-document-input"]?.addEventListener("change", event => {
+  const files = Array.from(event.target.files || []);
+  // 清空 value：同一份文件改完再选一次也要触发 change（否则第二次选择静默无响应）。
+  event.target.value = "";
+  if (files.length === 0) return;
+  void attachComposerFiles(files);
+  if (unsupportedAttachmentFiles(files).length > 0) showToast(SUPPORTED_ATTACHMENT_SUMMARY);
 });
 
 // 缩略图上的两个动作：点开原图（系统默认查看器）/ 移除。
 // 「不打开的预览」就是这条分工：看图只发生在用户点了之后，附件面自己不弹任何窗口。
 elements["composer-attachments"]?.addEventListener("click", async event => {
+  const removeDocument = event.target?.closest?.("[data-document-remove]");
+  if (removeDocument) {
+    event.preventDefault();
+    removeComposerDocument(removeDocument.dataset.documentRemove);
+    elements.prompt.focus();
+    return;
+  }
   const remove = event.target?.closest?.("[data-attachment-remove]");
   if (remove) {
     event.preventDefault();

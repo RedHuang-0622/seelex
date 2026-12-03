@@ -1,12 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyHtmlResourceReplacements,
   buildEmbedBridgeScript,
   buildEmbedDocument,
+  buildScriptReplacement,
+  buildStyleReplacement,
   embedContentHash,
+  extractHtmlResources,
   isHtmlEmbedLanguage,
   parseEmbedInfo,
-  renderHtmlEmbed
+  renderHtmlEmbed,
+  resolvePreviewResourcePath
 } from "./html-embed.js";
 
 test("html embed: only explicitly marked fences are rendered", () => {
@@ -211,4 +216,81 @@ test("html embed: the block carries a status region for the loader", () => {
   // 安全口径不变
   assert.match(html, /sandbox="allow-scripts"/);
   assert.doesNotMatch(html, /allow-same-origin/);
+});
+
+// ── 文件预览：同目录资源内联（css/js/图片）────────────────────────────
+// srcdoc 没有文档 URL，同目录相对资源天然取不到；预览层把引用解析成工作区路径、
+// 读取后内联回文档。这里钉住纯文本层：发现、解析、拒绝与标签替换。
+
+test("html preview resources: discovery finds stylesheet/script/image, never comments or non-stylesheet links", () => {
+  const html = [
+    '<link rel="stylesheet" href="css/app.css" media="screen">',
+    '<link rel="icon" href="favicon.ico">',
+    '<script src="js/app.js" defer></script>',
+    "<script>console.log('inline')</script>",
+    '<img src="img/logo.png" alt="logo" width="20">',
+    '<!-- <link rel="stylesheet" href="commented.css"> -->'
+  ].join("\n");
+  const refs = extractHtmlResources(html);
+  assert.deepEqual(refs.map(item => [item.kind, item.url]), [
+    ["style", "css/app.css"],
+    ["script", "js/app.js"],
+    ["image", "img/logo.png"]
+  ]);
+  assert.equal(refs[0].media, "screen");
+  // style 替换整个 link 标签；script 连闭合标签整段替换；image 只替换 src 属性值。
+  assert.equal(html.slice(refs[0].start, refs[0].end), '<link rel="stylesheet" href="css/app.css" media="screen">');
+  assert.equal(html.slice(refs[1].start, refs[1].end), '<script src="js/app.js" defer></script>');
+  assert.equal(html.slice(refs[2].start, refs[2].end), '"img/logo.png"');
+});
+
+test("html preview resources: relative paths resolve against the html directory", () => {
+  assert.deepEqual(resolvePreviewResourcePath("site/pages/index.html", "css/app.css"), { status: "local", path: "site/pages/css/app.css" });
+  assert.deepEqual(resolvePreviewResourcePath("site/index.html", "./css/../js/app.js"), { status: "local", path: "site/js/app.js" });
+  assert.deepEqual(resolvePreviewResourcePath("site/index.html", "../shared/common.css"), { status: "local", path: "shared/common.css" });
+  assert.deepEqual(resolvePreviewResourcePath("index.html", "app.css"), { status: "local", path: "app.css" });
+  // query / fragment 不是文件名的一部分（缓存戳不该让文件"找不到"）。
+  assert.deepEqual(resolvePreviewResourcePath("index.html", "app.css?v=3#top"), { status: "local", path: "app.css" });
+  // Windows 手写反斜杠：浏览器也当分隔符，归一后可用。
+  assert.deepEqual(resolvePreviewResourcePath("site/index.html", "css\\app.css"), { status: "local", path: "site/css/app.css" });
+  // 锚点 / data: 不是要读的文件：原样留在文档里。
+  assert.equal(resolvePreviewResourcePath("index.html", "#top").status, "skip");
+  assert.equal(resolvePreviewResourcePath("index.html", "data:text/css,body{}").status, "skip");
+  assert.equal(resolvePreviewResourcePath("index.html", "").status, "skip");
+});
+
+test("html preview resources: remote, absolute and escaping references are rejected", () => {
+  assert.deepEqual(resolvePreviewResourcePath("index.html", "https://cdn.example/a.css"), { status: "reject", reason: "scheme" });
+  assert.equal(resolvePreviewResourcePath("index.html", "//cdn.example/a.css").reason, "absolute");
+  assert.equal(resolvePreviewResourcePath("index.html", "/etc/a.css").reason, "absolute");
+  assert.equal(resolvePreviewResourcePath("index.html", "C:/Windows/a.css").reason, "scheme");
+  // 编码后的协议相对地址解码后仍是绝对地址。
+  assert.equal(resolvePreviewResourcePath("index.html", "%2F%2Fevil.example/a.css").reason, "absolute");
+  // `..` 越过工作区根：预览层先拒，工作区读取通道还有第二道闸门。
+  assert.equal(resolvePreviewResourcePath("index.html", "../../etc/passwd").reason, "escape");
+  assert.equal(resolvePreviewResourcePath("index.html", "..\\..\\secret.css").reason, "escape");
+  assert.equal(resolvePreviewResourcePath("a/b.html", "../../../etc/passwd").reason, "escape");
+});
+
+test("html preview resources: inlined css/js cannot break out of their raw-text element", () => {
+  const style = buildStyleReplacement("body{color:red}", "screen");
+  assert.equal(style, '<style media="screen">body{color:red}</style>');
+  const hostileCss = buildStyleReplacement("a{content:'</style><img src=x onerror=1>'");
+  assert.doesNotMatch(hostileCss, /<\/style><img/, "`</style` 必须被转义成 CSS 字符");
+  assert.match(hostileCss, /<\\\/style><img/);
+
+  const script = buildScriptReplacement("var s='</script>';", "module");
+  assert.equal(script, '<script type="module">var s=\'<\\/script>\';</script>');
+  assert.doesNotMatch(script, /<\/script>';/);
+});
+
+test("html preview resources: replacements apply from the end and keep the rest of the document", () => {
+  const html = '<link rel="stylesheet" href="a.css"><p>hi</p><script src="a.js"></script>';
+  const refs = extractHtmlResources(html);
+  const out = applyHtmlResourceReplacements(html, [
+    { start: refs[0].start, end: refs[0].end, replacement: "<style>a{}</style>" },
+    { start: refs[1].start, end: refs[1].end, replacement: "<script>b()</script>" }
+  ]);
+  assert.equal(out, "<style>a{}</style><p>hi</p><script>b()</script>");
+  assert.doesNotMatch(out, /href="a.css"|src="a.js"/);
 });

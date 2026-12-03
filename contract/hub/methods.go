@@ -104,6 +104,13 @@ const (
 	MethodDotShare            = "dot.share"
 	MethodDotRevoke           = "dot.revoke"
 
+	// 文档上传/读取（v31 候选，形状见 p4_document.go）：复用图片分片的
+	// upload_id/offset/finish 机制，但 DTO、上限与落盘种类独立。旧板子认不出
+	// 这三个名字时必须显式回 UNKNOWN_METHOD，不得把文档当成图片收下。
+	MethodMediaAttachDocument  = "media.attach_document"
+	MethodMediaResolveDocument = "media.resolve_document"
+	MethodMediaReadDocument    = "media.read_document"
+
 	// 驱动 → 板：会话中心聊天面（v30 新增，形状见 dot.go 的 DotChat* 段）。
 	//
 	// 六个方法按"窄写读"分格而不是一个大 upsert：创建/邀请/传唤/离开/删除各自
@@ -265,6 +272,9 @@ func DriverToBoardMethods() []string {
 		MethodMediaAttach,
 		MethodMediaResolve,
 		MethodMediaRead,
+		MethodMediaAttachDocument,
+		MethodMediaResolveDocument,
+		MethodMediaReadDocument,
 		MethodWorkItemBoard,
 		MethodWorkItemWrite,
 		MethodScheduleList,

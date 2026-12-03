@@ -49,11 +49,15 @@ func (service *Service) goalContinuationGate() *applicationexecution.Continuatio
 // （goal 域把用户按下的 ⏸/⟳ 转到这里）：Pause 只写暂停位、Continue 只清位，
 // 两者都**不**打断正在跑的回合、也**不**立即起回合（那是 push 通道的
 // PauseAndInterrupt / Resume，本契约明确不用）。
+//
+// 2026-12-03 用户裁决：goal 的 ⏸ 保持原设定——它不是急停；急停是输入框的红色
+// 停止键（`turn.off` + host 杀子进程）。暂停位只能由 goal 的“继续/恢复”清除，
+// 用户发消息不算恢复（见 kernel/task.ClearStopIntentFor 的注释）。
 func (service *Service) pauseGoalContinuation(sessionID string) error {
 	return service.writeGoalContinuation(sessionID, true)
 }
 
-// continueGoalContinuation 见 pauseGoalContinuation。
+// continueGoalContinuation 是 ⟳：只清暂停位。
 func (service *Service) continueGoalContinuation(sessionID string) error {
 	return service.writeGoalContinuation(sessionID, false)
 }

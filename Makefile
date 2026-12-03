@@ -79,6 +79,8 @@ package:
 		cp config/mcp.example.yaml config/search_engine.example.yaml "$$outdir/config/"; \
 		cp config/seele.yaml config/seelex.yaml "$$outdir/config/"; \
 		cp -r plugins "$$outdir/"; \
+		find "$$outdir/plugins" -name '*.local.yaml' -delete; \
+		bash scripts/build-mbd-bridge.sh $$os $$arch "$$outdir" || exit 1; \
 		cp -r agents "$$outdir/"; \
 		cp LICENSE CHANGELOG.md README.md "$$outdir/"; \
 		[ ! -f README_EN.md ] || cp README_EN.md "$$outdir/"; \

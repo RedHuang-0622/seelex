@@ -57,15 +57,15 @@ entries:
       license: MIT（本仓库 LICENSE）
       pinned: 随发行包（git 提交即版本；plugins/ 由 scripts/build.sh:71 / Makefile:71 等整目录复制）
       read_at: 2026-10-05
-  - name: hardware
-    description: 硬件/CAD 工程能力（FreeCAD 垂直样板：MCP + 批处理脚本 + 领域 Skill；由 2026-10-05 的 freecad→hardware 归并而来）
+  - name: mbd-studio
+    description: 基于模型的设计（MBD）：Modelica 系统建模与仿真 + FreeCAD 机械 CAD 出图，共用一套参数与校验口径（外部依赖 OpenModelica 与 FreeCAD 本机安装）
     installed: true
     source:
       kind: builtin
       url: https://github.com/RedHuang-0622/seelex
       license: MIT（本仓库 LICENSE）
-      pinned: 随发行包（git 提交即版本；外部依赖 FreeCAD 本机安装，见 plugins/hardware/README.md）
-      read_at: 2026-10-05
+      pinned: 随发行包（git 提交即版本；桥接程序 infra/mbd-bridge 按平台编译进 plugins/mbd-studio/bin/，见 plugins/mbd-studio/README.md）
+      read_at: 2026-12-03
   - name: impeccable
     description: 前端设计纪律与确定性检测器（Impeccable 移植）
     installed: true
@@ -75,14 +75,23 @@ entries:
       license: Apache-2.0（上游仓库 LICENSE；本目录下游内容受同一许可约束，保留出处）
       pinned: 上游未固定 commit；craft-floor.md 为逐字 vendored 副本并带出处头（见 plugins/impeccable/README.md）
       read_at: 2026-10-05
-  - name: onlyoffice
-    description: OnlyOffice 文档引擎（x2t 无 GUI 格式转换 + Document Builder 程序化生成与 PDF 导出；外部依赖 OnlyOffice 本机安装）
+  - name: office
+    description: Office 文档垂直面（套件探测 + 可见窗口打开 + OnlyOffice 转换配方；外部依赖本机 Office/WPS/OnlyOffice/LibreOffice 之一）
     installed: true
     source:
       kind: builtin
       url: https://github.com/RedHuang-0622/seelex
       license: MIT（本仓库 LICENSE）
-      pinned: 随发行包（git 提交即版本；外部依赖 OnlyOffice Desktop Editors / Document Builder 本机安装，见 plugins/onlyoffice/README.md）
+      pinned: 随发行包（git 提交即版本；套件优先级与探测在 plugins/office/office.yaml，见 plugins/office/README.md）
+      read_at: 2026-12-03
+  - name: onlyoffice
+    description: 已由 office 插件承接（过渡保留一版；x2t 转换配方已迁到 plugins/office/onlyoffice）
+    installed: true
+    source:
+      kind: builtin
+      url: https://github.com/RedHuang-0622/seelex
+      license: MIT（本仓库 LICENSE）
+      pinned: 随发行包（git 提交即版本；删除里程碑见 plugins/onlyoffice/README.md）
       read_at: 2026-11-14
   - name: product
     description: 产品经理与用户体验研究领域插件（派发时装配）
@@ -154,13 +163,18 @@ presets:
     permission_tier: manual
     plugins: [default]
     pending: []
-  - name: cad
-    description: CAD 垂直面——hardware 插件（工具面按 plugin.md 收窄；需要本机 FreeCAD 与 MCP）
+  - name: mbd
+    description: 基于模型的设计垂直面——mbd-studio 插件（Modelica 建模 + FreeCAD CAD；两个依赖各自缺失时只退化对应能力）
     permission_tier: manual
-    plugins: [hardware]
+    plugins: [mbd-studio]
     pending: []
   - name: office
-    description: 文档处理垂直面——onlyoffice 插件（x2t 随桌面版自带；Document Builder 未装时按 $onlyoffice 指引安装）
+    description: Office 文档垂直面——office 插件（套件按 office.yaml 优先级选择；$open 打开、$onlyoffice 转换）
+    permission_tier: manual
+    plugins: [office]
+    pending: []
+  - name: onlyoffice
+    description: 过渡档——旧 onlyoffice 插件（已由 office 承接，仅用于兼容回退；后续删除）
     permission_tier: manual
     plugins: [onlyoffice]
     pending: []
@@ -277,4 +291,10 @@ presets:
     description: 提示词优化垂直面（系统提示词诊断与改写，派发时按 Agent Profile 装配）
     permission_tier: manual
     plugins: [prompt-studio]
+    pending: []
+  - name: local
+    description: 本机自建插件的装配路径（运行期发现后自动登记；不随发行包）
+    permission_tier: manual
+    plugins:
+        - office
     pending: []

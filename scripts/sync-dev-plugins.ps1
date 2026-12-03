@@ -67,6 +67,12 @@ if ($localOnly.Count -gt 0) {
     Write-Line ("[plugins] 保留本机自加（不在仓库载荷里）: {0}" -f ($localOnly -join ", "))
 }
 
+# 桥接程序：按本平台编译进包内。必须放在"无变化早退"之前——二进制不入库，
+# 永远不会出现在 $changed 里，早退会让它停留在旧版本。构建参数只在
+# scripts/build-mbd-bridge.sh 一处。
+& bash (Join-Path $Root "scripts/build-mbd-bridge.sh") "windows" "amd64" (Split-Path -Parent $dst)
+if ($LASTEXITCODE -ne 0) { throw "omedit bridge build failed ($LASTEXITCODE)" }
+
 if ($changed.Count -eq 0) {
     Write-Line "[plugins] 已与仓库一致，未改动一个字节"
     return

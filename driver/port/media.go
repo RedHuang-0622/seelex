@@ -19,7 +19,7 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
-// ComposerMedia 是「输入框图片附件」的唯一 owner 面。
+// ComposerMedia 是「输入框附件」的唯一 owner 面（图片 + 文档）。
 //
 // 形状由消费方声明：媒体域不需要认识任何前端，它只要在结构上满足这几格，
 // 装配处的赋值语句本身就是编译期断言。
@@ -31,6 +31,27 @@ type ComposerMedia interface {
 	ResolveUserImages(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerImage, error)
 	// ReadUserImage 读回一张已落盘图片的字节（渲染层缩略图；路径不回渲染层）。
 	ReadUserImage(ctx context.Context, sessionID, ref string) (dto.ComposerImageData, error)
+
+	// AttachUserDocument 收下一份用户从输入框附上的文档（v31）：按格式判据与
+	// 分档上限落进该会话媒体分区，回凭据（Ref 用于随消息引用与读回）。
+	AttachUserDocument(ctx context.Context, request dto.ComposerDocumentRequest) (dto.ComposerDocument, error)
+	// ResolveUserDocuments 按 ref 批量取回已落盘文档的展示元数据。
+	ResolveUserDocuments(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerDocument, error)
+	// ReadUserDocument 按 (会话, ref) 读回文档字节（预览/解析用，路径不回渲染层）。
+	ReadUserDocument(ctx context.Context, sessionID, ref string) (dto.ComposerDocumentData, error)
+}
+
+// ComposerDocumentActions 是文档附件在驱动侧的动作面（`*For` 形态）：
+// `driver/hubclient.Client` 结构满足它（编译期断言在 hubclient/p4.go）。
+//
+// 为什么单独一份而不是塞进 MediaActions：图片与文档走两条协议方法
+// （`media.*` / `media.*_document`），上限与 DTO 也各自独立；把文档三格并进
+// 图片动作面会让"哪些方法真的存在"只剩一个宽接口可查，回退能力（老驱动实现
+// 不带文档面）也就表达不出来了。
+type ComposerDocumentActions interface {
+	AttachUserDocumentFor(ctx context.Context, request dto.ComposerDocumentRequest) (dto.ComposerDocument, error)
+	ResolveUserDocumentsFor(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerDocument, error)
+	ReadUserDocumentFor(ctx context.Context, sessionID, ref string) (dto.ComposerDocumentData, error)
 }
 
 // —— 线上现状（wi-m4-rest-faces 记账，台账 = `driver/hubclient/rest_faces.go` 的

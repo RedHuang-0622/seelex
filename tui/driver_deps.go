@@ -26,6 +26,10 @@ type DriverPortSet struct {
 	// 既有格）：TUI 只消费 List 一格，写面（Schedule/Update/Cancel）由
 	// DriverClient 原样投影、界面暂无按键路径。
 	ScheduledTasks port.ScheduledTaskActions
+	// Lifecycle 只为一件事装配：板上零会话时建出第一条（session.create）。
+	// 没有它，"空 store 首次启动"就连一条输入都发不出去（enterSession 报
+	// 「板上没有会话」）。headless 的 driverDraft 走的是同一条 create→resume。
+	Lifecycle port.SessionLifecycle
 }
 
 // DriverDependencies 建立 TUI 驱动客户端和它的界面依赖表。

@@ -4,7 +4,7 @@ package assemble
 //
 // 与 assembly_chain_test.go 的分工：那份用 `cad`/`docs`/`ops` 三个**合成**插件钉链路形状
 // （装配生效 / 不串味 / 空集回归 / 显式拒绝 / 闸门读数）；本文件把同一条链路接到**发行包
-// 里真实存在的插件划分**上跑——`plugins/` 根下的 `default` / `hardware` / `impeccable`
+// 里真实存在的插件划分**上跑——`plugins/` 根下的 `default` / `mbd-studio` / `impeccable`
 // 三份 manifest 由生产加载器（`plugin.NewLoader` + `plugin.Manager.Load`）读进来，
 // 而不是测试自己 `DefinePlugin` 造出来的。
 //
@@ -16,7 +16,7 @@ package assemble
 //
 // 本文件钉四件事（每件都写了"排掉了什么错"）：
 //
-//	1. 装配 `hardware`：真 include 名单**真的收窄**工具面（名单外的探针工具被硬拆）+ 7 份
+//	1. 装配 `mbd-studio`：真 include 名单**真的收窄**工具面（名单外的探针工具被硬拆）+ 7 份
 //	   cad-* 技能进目录段。排掉"装配只进 ctx、没落到工具面"与"目录段接的是宿主技能"。
 //	2. 装配 `impeccable`：include/exclude 皆空 ⇒ 工具面**与不装配时逐元素相同**，能力差
 //	   体现在技能目录（1 份 impeccable）。排掉"以为装配等于收窄"这种误读，也排掉
@@ -55,12 +55,13 @@ var realPartitionRoot = filepath.Join(testutil.RepoRoot(), "plugins")
 // realPartitionNames 是当前划分（三份插件）。取值不是写死的期望，而是要被**交叉核对**的
 // 对象：`plugins/curated.yaml` 的 entries、运行时已定义集合都必须与它逐元素一致。
 var realPartitionNames = []string{
-	"academic-writing", "default", "design-studio", "hardware", "impeccable",
-	"onlyoffice", "product", "prompt-studio", "software-engineering", "teaching", "video-studio",
+	"academic-writing", "default", "design-studio", "impeccable", "mbd-studio",
+	"office", "onlyoffice", "product", "prompt-studio", "software-engineering",
+	"teaching", "video-studio",
 }
 
-// realPartitionToolNames 是一组与真划分相干的探针工具：hardware 的 include 字面量
-// （plugins/hardware/plugin.md: switch_plugin / switch_mode / get_time / read_file /
+// realPartitionToolNames 是一组与真划分相干的探针工具：mbd-studio 的 include 字面量
+// （plugins/mbd-studio/plugin.md: switch_plugin / switch_mode / get_time / read_file /
 // grep_search / glob / write* / edit* / bash）在名单**内外**都有样本，收窄才可判别
 // ——`bash` 是精确匹配，所以 `bash_bg` 必须被硬拆掉。
 var realPartitionToolNames = []string{
@@ -69,8 +70,8 @@ var realPartitionToolNames = []string{
 	"bash_bg", "web_search", "computer_screenshot", "team_plan", "bg_manage",
 }
 
-// realPartitionHardwareFace 是上面那组探针里 hardware 的 include 命中的那些（按注册顺序）。
-var realPartitionHardwareFace = []string{
+// realPartitionMBDFace 是上面那组探针里 mbd-studio 的 include 命中的那些（按注册顺序）。
+var realPartitionMBDFace = []string{
 	"switch_plugin", "switch_mode", "get_time", "read_file", "grep_search", "glob",
 	"write_file", "edit_file", "bash",
 }
@@ -86,33 +87,34 @@ var realPartitionDefaultSkills = []string{
 	"plan-norm", "review", "teamwork", "test",
 }
 
-// realPartitionHardwareSkills 是 hardware 的 7 份技能。
-var realPartitionHardwareSkills = []string{
+// realPartitionMBDSkills 是 mbd-studio 的 8 份技能（7 份 CAD + 1 份建模）。
+var realPartitionMBDSkills = []string{
 	"cad-batch", "cad-boolean", "cad-core", "cad-fillet", "cad-inspect", "cad-repair", "cad-template",
+	"modelica",
 }
 
-// ── 用例 1：装 hardware ⇒ 真 include 收窄工具面 + cad-* 进目录 ────────────────
+// ── 用例 1：装 mbd-studio ⇒ 真 include 收窄工具面 + cad-*/modelica 进目录 ────────────────
 
-func TestAssemblyChainRealPartitionHardwareNarrowsToolFaceAndAddsSkills(t *testing.T) {
+func TestAssemblyChainRealPartitionMBDStudioNarrowsToolFaceAndAddsSkills(t *testing.T) {
 	fixture := newRealPartitionFixture(t)
 	defer fixture.runtime.Shutdown()
 	hostFace := realPartitionHostFace(t, fixture.runtime)
 
 	probe := fixture.newProbe("role-real-cad")
-	snapshot := fixture.runRound(t, probe, "cad-eng", []string{"hardware"}, "ROLE PROMPT")
+	snapshot := fixture.runRound(t, probe, "cad-eng", []string{"mbd-studio"}, "ROLE PROMPT")
 
 	// ① 集合进了本轮 ctx（跳链第一跳：派发参数没被吞）。
-	if !assemblyChainSameStrings(snapshot.ctxPlugins, []string{"hardware"}) {
+	if !assemblyChainSameStrings(snapshot.ctxPlugins, []string{"mbd-studio"}) {
 		t.Fatalf("装配集合没进本轮 ctx：%v", snapshot.ctxPlugins)
 	}
 	// ② 工具面 = 真 include 名单 ∩ 全量（名单外的探针工具必须被硬拆）。
-	if !assemblyChainSameStrings(snapshot.visible, realPartitionHardwareFace) {
-		t.Fatalf("装 hardware 的 teammate 可见工具 = %v\nwant（hardware/plugin.md 的 include 字面量）%v\n"+
-			"host=%v", snapshot.visible, realPartitionHardwareFace, hostFace)
+	if !assemblyChainSameStrings(snapshot.visible, realPartitionMBDFace) {
+		t.Fatalf("装 mbd-studio 的 teammate 可见工具 = %v\nwant（mbd-studio/plugin.md 的 include 字面量）%v\n"+
+			"host=%v", snapshot.visible, realPartitionMBDFace, hostFace)
 	}
 	// ③ 判别力：收窄必须真的发生（否则 ② 只是"两面都是全量"式的空断言）。
 	if len(snapshot.visible) >= len(hostFace) {
-		t.Fatalf("hardware 的 include 没生效：装配面 %v 不窄于宿主面 %v", snapshot.visible, hostFace)
+		t.Fatalf("mbd-studio 的 include 没生效：装配面 %v 不窄于宿主面 %v", snapshot.visible, hostFace)
 	}
 	for _, name := range []string{"bash_bg", "web_search", "computer_screenshot", "team_plan", "bg_manage"} {
 		if assemblyChainContains(snapshot.visible, name) {
@@ -120,20 +122,20 @@ func TestAssemblyChainRealPartitionHardwareNarrowsToolFaceAndAddsSkills(t *testi
 		}
 	}
 
-	// ④ 技能目录：hardware 的 7 份一条不少、default 的那些一条不来。
+	// ④ 技能目录：mbd-studio 的 7 份一条不少、default 的那些一条不来。
 	prompt := snapshot.lastPrompt()
-	catalog := fixture.runtime.roleSkillCatalog([]string{"hardware"})
+	catalog := fixture.runtime.roleSkillCatalog([]string{"mbd-studio"})
 	if catalog == "" || !strings.Contains(prompt, "## Available Skills") {
 		t.Fatalf("装配的目录段必须进 system prompt：%q", prompt)
 	}
-	for _, name := range realPartitionHardwareSkills {
+	for _, name := range realPartitionMBDSkills {
 		if !strings.Contains(catalog, name) {
-			t.Fatalf("hardware 的技能 %q 没进目录段：%q", name, catalog)
+			t.Fatalf("mbd-studio 的技能 %q 没进目录段：%q", name, catalog)
 		}
 	}
 	for _, sentinel := range []string{"code-aesthetics", "cli-design", "teamwork"} {
 		if strings.Contains(catalog, sentinel) {
-			t.Fatalf("default 的技能 %q 混进了 hardware 的目录段（目录按装配集合渲染，不读全局激活态）：%q",
+			t.Fatalf("default 的技能 %q 混进了 mbd-studio 的目录段（目录按装配集合渲染，不读全局激活态）：%q",
 				sentinel, catalog)
 		}
 	}
@@ -164,8 +166,8 @@ func TestAssemblyChainRealPartitionImpeccableKeepsToolFaceAddsOneSkill(t *testin
 	if !assemblyChainSameStrings(snapshot.visible, hostFace) {
 		t.Fatalf("impeccable 不裁剪工具面，应与宿主面逐元素相同：\n got %v\nwant %v", snapshot.visible, hostFace)
 	}
-	if assemblyChainSameStrings(snapshot.visible, realPartitionHardwareFace) {
-		t.Fatal("两面相等说明夹具退化（host 面本身就等于 hardware 面），这条用例没有判别力")
+	if assemblyChainSameStrings(snapshot.visible, realPartitionMBDFace) {
+		t.Fatal("两面相等说明夹具退化（host 面本身就等于 mbd-studio 面），这条用例没有判别力")
 	}
 	// 能力面确实变了：目录段恰好是 impeccable 那一份（default 的 11 份不进来）。
 	catalog := fixture.runtime.roleSkillCatalog([]string{"impeccable"})
@@ -238,9 +240,9 @@ func TestAssemblyChainRealPartitionEmptyMeansDefaultBaseline(t *testing.T) {
 
 	// ④ 阴性对照：真收窄的那个面与空集面**不同** ⇒ 上面几条相等不是"装配整条失效"。
 	narrowed := fixture.newProbe("role-real-narrowed")
-	narrowedSnapshot := fixture.runRound(t, narrowed, "cad-eng", []string{"hardware"}, prompt)
+	narrowedSnapshot := fixture.runRound(t, narrowed, "cad-eng", []string{"mbd-studio"}, prompt)
 	if assemblyChainSameStrings(narrowedSnapshot.visible, plainSnapshot.visible) {
-		t.Fatalf("hardware 的面与空集面相等 ⇒ 装配没生效：%v", narrowedSnapshot.visible)
+		t.Fatalf("mbd-studio 的面与空集面相等 ⇒ 装配没生效：%v", narrowedSnapshot.visible)
 	}
 }
 
@@ -280,7 +282,7 @@ func TestAssemblyChainRealPartitionReceiptMatchesShippedPartition(t *testing.T) 
 		"team_id": "t-real-partition",
 		"milestones": [{"id":"m-1"}],
 		"members": [
-			{"role":"cad-eng","plugins":["hardware"]},
+			{"role":"cad-eng","plugins":["mbd-studio"]},
 			{"role":"ui-eng","plugins":["impeccable"]},
 			{"role":"plain"}
 		]
@@ -312,20 +314,20 @@ func TestAssemblyChainRealPartitionReceiptMatchesShippedPartition(t *testing.T) 
 	hostReal := realRegistryFace(t, fixture.runtime)
 
 	cad := got.Assemblies[0]
-	if cad.Role != "cad-eng" || cad.Mode != assemblyModeReplace || !assemblyChainSameStrings(cad.Plugins, []string{"hardware"}) {
-		t.Fatalf("hardware 成员读数：%#v", cad)
+	if cad.Role != "cad-eng" || cad.Mode != assemblyModeReplace || !assemblyChainSameStrings(cad.Plugins, []string{"mbd-studio"}) {
+		t.Fatalf("mbd-studio 成员读数：%#v", cad)
 	}
-	if cad.SkillCount != len(realPartitionHardwareSkills) {
-		t.Fatalf("hardware 技能数 = %d，want %d（%v）", cad.SkillCount, len(realPartitionHardwareSkills), realPartitionHardwareSkills)
+	if cad.SkillCount != len(realPartitionMBDSkills) {
+		t.Fatalf("mbd-studio 技能数 = %d，want %d（%v）", cad.SkillCount, len(realPartitionMBDSkills), realPartitionMBDSkills)
 	}
 	// 收窄是相对**真机全量面**说的：名单内的探针必过，且面严格小于全量。
 	if cad.TotalTools != total || cad.PluginFaceTools >= total {
-		t.Fatalf("hardware 的 include 必须真的收窄真机工具面：%#v（total=%d）", cad, total)
+		t.Fatalf("mbd-studio 的 include 必须真的收窄真机工具面：%#v（total=%d）", cad, total)
 	}
-	if cad.PluginFaceTools < len(realPartitionHardwareFace) {
-		t.Fatalf("hardware 面 %d 少于名单内探针数 %d：%#v", cad.PluginFaceTools, len(realPartitionHardwareFace), cad)
+	if cad.PluginFaceTools < len(realPartitionMBDFace) {
+		t.Fatalf("mbd-studio 面 %d 少于名单内探针数 %d：%#v", cad.PluginFaceTools, len(realPartitionMBDFace), cad)
 	}
-	if cad.SkillCatalogRunes != len([]rune(fixture.runtime.roleSkillCatalog([]string{"hardware"}))) {
+	if cad.SkillCatalogRunes != len([]rune(fixture.runtime.roleSkillCatalog([]string{"mbd-studio"}))) {
 		t.Fatalf("目录字节读数与真会进 prompt 的那一份不一致：%#v", cad)
 	}
 
@@ -350,7 +352,7 @@ func TestAssemblyChainRealPartitionReceiptMatchesShippedPartition(t *testing.T) 
 	if plain.SkillCatalogRunes != 0 || plain.Yellow || ui.Yellow || cad.Yellow {
 		t.Fatalf("真划分的目录段都在 6k 半径内，不该有黄牌也不该有目录字节：%#v", got.Assemblies)
 	}
-	t.Logf("真机读数：全量 %d 个工具、宿主（default）面 %d 个、hardware 面 %d 个、impeccable 面 %d 个",
+	t.Logf("真机读数：全量 %d 个工具、宿主（default）面 %d 个、mbd-studio 面 %d 个、impeccable 面 %d 个",
 		total, len(hostReal), cad.PluginFaceTools, ui.PluginFaceTools)
 
 	// ④ 真划分上的错别字：显式拒绝，且**不落盘**（拒绝不是文案）。

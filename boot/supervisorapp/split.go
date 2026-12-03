@@ -63,6 +63,7 @@ func SplitServe(ctx context.Context, flags *startup.Flags, version string, out i
 		Version:      version,
 		StartHidden:  flags.Tray,
 		IMConfigPath: flags.IMConfigPath,
+		PluginsPaths: flags.PluginsPaths,
 		Out:          out,
 	}
 	supervisor, err := EnsureSplitBoard(ctx, opts)

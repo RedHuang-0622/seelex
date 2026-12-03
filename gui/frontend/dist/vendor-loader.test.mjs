@@ -43,15 +43,15 @@ test("并发只注入一次，已就绪后不再注入，失败后可重试", as
   assert.equal(doc.appended.length, 1, "已就绪不应再注入");
 
   // 失败不缓存：下一次调用可以重新注入并成功。
-  let docxReady = false;
-  const isDocxReady = () => docxReady;
-  const failed = ensureVendorScript("/vendor/docx-preview/docx-preview.min.js", isDocxReady, { document: doc, timeoutMs: 0 });
+  let pdfReady = false;
+  const isPdfReady = () => pdfReady;
+  const failed = ensureVendorScript("/vendor/pdfjs/pdf.min.js", isPdfReady, { document: doc, timeoutMs: 0 });
   doc.appended[1].fire("error");
   await assert.rejects(failed, /加载失败/);
 
-  const retry = ensureVendorScript("/vendor/docx-preview/docx-preview.min.js", isDocxReady, { document: doc, timeoutMs: 0 });
+  const retry = ensureVendorScript("/vendor/pdfjs/pdf.min.js", isPdfReady, { document: doc, timeoutMs: 0 });
   assert.equal(doc.appended.length, 3, "失败后重试应重新注入");
-  docxReady = true;
+  pdfReady = true;
   doc.appended[2].fire("load");
   assert.equal(await retry, true);
 });
@@ -63,10 +63,11 @@ test("没有 document 时明确拒绝，不静默吞掉", async () => {
   );
 });
 
-test("index.html 不再同步加载按需 vendor（docx-preview / pdf.js）", async () => {
+test("index.html 不再同步加载按需 vendor（pdf.js / mermaid）", async () => {
   const html = await readFile(new URL("./index.html", import.meta.url), "utf8");
-  assert.doesNotMatch(html, /src="\.\/vendor\/docx-preview\/docx-preview\.min\.js"/);
   assert.doesNotMatch(html, /src="\.\/vendor\/pdfjs\/pdf\.min\.js"/);
+  // office 不内嵌预览（2026-12-03）：docx-preview 的 vendor 已删除，不得被重新引入。
+  assert.doesNotMatch(html, /src="\.\/vendor\/docx-preview\//);
   assert.match(html, /src="\.\/vendor\/marked\/marked\.min\.js"/, "消息渲染依赖的 marked 仍要同步加载");
 });
 

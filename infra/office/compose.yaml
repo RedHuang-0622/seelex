@@ -1,0 +1,67 @@
+# ONLYOFFICE Docs Community Edition（AGPLv3）本地 POC 编排。
+#
+# 设计约束（与 docs/2026-12-03-office-embed/poc.md、infra/office/README.md 一致）：
+#   1. 端口只绑回环 127.0.0.1:8080，不对局域网/公网暴露；
+#   2. JWT 强制开启，secret 只从环境变量 OFFICE_JWT_SECRET 读取，未设置时解析即失败（fail-closed）；
+#   3. 数据/日志/缓存用命名卷，仓库内不产生运行期数据目录；
+#   4. restart: "no" —— 不随 Docker Desktop 自启动，生命周期由 run.ps1 / run.sh 显式控制。
+#
+# 本文件不启动任何东西。解析检查（不需要 daemon）：
+#   OFFICE_JWT_SECRET=not-a-real-secret docker compose -f infra/office/compose.yaml config
+#
+# 许可证与源码获取义务见 NOTICE.md。
+
+name: seelex-office
+
+services:
+  documentserver:
+    image: onlyoffice/documentserver:${ONLYOFFICE_IMAGE_TAG:-latest}
+    container_name: seelex-office-documentserver
+
+    # POC 不自动重启：内存与生命周期必须可预测，避免后台常驻。
+    restart: "no"
+
+    # 只绑回环。改成 0.0.0.0 或写端口简写 `8080:80` 会把服务暴露到本机所有网卡。
+    ports:
+      - "127.0.0.1:8080:80"
+
+    environment:
+      # JWT 强制开启；`:?` 让 secret 缺失时 docker compose 直接报错，而不是带着空 secret 起来。
+      JWT_ENABLED: "true"
+      JWT_SECRET: ${OFFICE_JWT_SECRET:?请先设置环境变量 OFFICE_JWT_SECRET（见 infra/office/README.md「JWT 与回环绑定」）}
+      JWT_HEADER: Authorization
+
+      # 仅为 POC 放开：让容器能抓取宿主机上的样例文档（host.docker.internal / 私有网段）。
+      # 生产或以只读方式对外提供服务时应改回 "false"，并改用可公开解析的文档 URL。
+      ALLOW_PRIVATE_IP_ADDRESS: "true"
+
+    volumes:
+      # 五个命名卷对应官方推荐的持久化点；`docker compose stop/start` 之间内容保留。
+      - ds-data:/var/www/onlyoffice/Data
+      - ds-logs:/var/log/onlyoffice
+      - ds-lib:/var/lib/onlyoffice
+      - ds-db:/var/lib/postgresql
+      - ds-rabbitmq:/var/lib/rabbitmq
+
+    # 2 GiB 是 POC 的临时上限，不是"每个文档 2 GiB"的结论。
+    # 实测口径见 README「内存测量协议」：空闲几百 MB，打开一个 5 MB xlsx 约 1 GB 上下。
+    # 调大前先记录实测值；若因 OOM（退出码 137）失败，先补测再调，不要为了过测而盲目加内存。
+    # Docker Desktop（WSL2）还要确认 VM 总内存 > 本上限 + 宿主占用。
+    mem_limit: 2g
+
+    healthcheck:
+      # /healthcheck 返回纯文本 true。首次启动要预热字体与 sdkjs，60~120 s 才就绪属正常。
+      # 若所拉镜像内没有 curl，本检查会恒失败：此时以 run.ps1 health（宿主侧轮询）为准，
+      # 并把本段整块删掉，避免 `up --wait` 永久等待。
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/healthcheck | grep -q true"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 120s
+
+volumes:
+  ds-data:
+  ds-logs:
+  ds-lib:
+  ds-db:
+  ds-rabbitmq:

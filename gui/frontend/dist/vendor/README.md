@@ -14,7 +14,6 @@ embeddedFrontend 读取资源，**没有网络访问**。第三方样式/脚本�
 | `marked/marked.min.js` | Markdown 渲染（文件预览） | marked | MIT |
 | `highlightjs/highlight.min.js`、`languages.all.min.js` | 代码高亮 | highlight.js | BSD-3-Clause |
 | `purify/purify.min.js` | 预览 HTML 净化（DOMPurify） | DOMPurify | Apache-2.0 / MPL-2.0 |
-| `docx-preview/docx-preview.min.js` | Word 文档预览 | docx-preview | MIT |
 | `pdfjs/pdf.min.js`、`pdf.worker.min.js` | PDF 预览 | PDF.js | Apache-2.0 |
 | `mermaid/mermaid.min.js` | markdown 里 ```mermaid 围栏的图表渲染 | mermaid 10.9.5（UMD 单文件，无动态 chunk） | MIT（`mermaid/LICENSE`） |
 | `xterm/xterm.js`、`xterm.css`、`xterm/addon-fit.js` | 下栏终端仿真器 + 容器自适应插件 | xterm 5.3.0 / @xterm/addon-fit 0.10.0 | MIT（`xterm/LICENSE`、`xterm/LICENSE.addon-fit`） |
@@ -42,7 +41,6 @@ embeddedFrontend 读取资源，**没有网络访问**。第三方样式/脚本�
 | 资产 | 触发点 | 就绪判定 |
 |---|---|---|
 | `pdfjs/pdf.min.js` | 打开 `.pdf` 预览（`file-preview.js: renderPDF`） | `window.pdfjsLib` |
-| `docx-preview/docx-preview.min.js` | 打开 `.docx` 预览（`file-preview.js: renderWord`） | `window.docx.renderAsync` |
 | `xterm/xterm.js`、`xterm/addon-fit.js` | 第一次真的开下栏终端（`terminal-panel.js`） | `window.Terminal` / `window.FitAddon` |
 | `mermaid/mermaid.min.js` | 第一次遇到 ```mermaid 围栏（`mermaid-diagram.js: hydrateMermaid`） | `window.mermaid.render` |
 

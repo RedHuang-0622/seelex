@@ -536,6 +536,22 @@ func (u unwiredComposerMedia) ReadUserImage(a0 context.Context, a1 string, a2 st
 	return
 }
 
+// 文档三格（v31）与图片同一条纪律：没有 owner 就显式报错。
+func (u unwiredComposerMedia) AttachUserDocument(a0 context.Context, a1 dto.ComposerDocumentRequest) (v0 dto.ComposerDocument, err error) {
+	err = u.unwiredError()
+	return
+}
+
+func (u unwiredComposerMedia) ResolveUserDocuments(a0 context.Context, a1 string, a2 []string) (v0 []dto.ComposerDocument, err error) {
+	err = u.unwiredError()
+	return
+}
+
+func (u unwiredComposerMedia) ReadUserDocument(a0 context.Context, a1 string, a2 string) (v0 dto.ComposerDocumentData, err error) {
+	err = u.unwiredError()
+	return
+}
+
 // —— 定时任务（Schedules） ——
 // 缺 port.ScheduledTasks 的 owner：板上没有 schedule.list / schedule.edit
 type unwiredSchedules struct{ unwiredGrid }

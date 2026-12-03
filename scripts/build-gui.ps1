@@ -86,6 +86,13 @@ if ($BuildKind -eq "Dev") {
     }
 }
 Copy-Item -Recurse (Join-Path $Root "plugins") (Join-Path $StageRoot "plugins")
+# 发布树不带本机配置：插件目录里的 *.local.yaml 只在用户机器上生成。
+Get-ChildItem -Path (Join-Path $StageRoot "plugins") -Recurse -Filter "*.local.yaml" -File -Force |
+    Remove-Item -Force
+# 插件自带的桥接程序按本平台编译进包内：plugins/mbd-studio/bin/。
+# 构建参数只有一个事实源（scripts/build-mbd-bridge.sh）。
+& bash (Join-Path $Root "scripts/build-mbd-bridge.sh") "windows" "amd64" $StageRoot
+if ($LASTEXITCODE -ne 0) { throw "omedit bridge build failed ($LASTEXITCODE)" }
 $frontendOut = Join-Path $StageRoot "frontend"
 New-Item -ItemType Directory -Force -Path $frontendOut | Out-Null
 Copy-Item -Recurse (Join-Path $Root "gui/frontend/dist/vendor") (Join-Path $frontendOut "vendor")

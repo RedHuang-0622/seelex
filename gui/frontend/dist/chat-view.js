@@ -3,6 +3,10 @@ import { conversationCompactionAnchor } from "./compaction-format.js";
 import { historyWindowed } from "./protocol.js";
 
 export function createChatView(elements, conversationView) {
+  // stopping：用户已按下红色停止键、后端尚未发来 turn.interrupted 的窗口。
+  // 它只影响**呈现**（把“执行中”改成“正在急停…”），不改任何权威状态；回合真正
+  // 结束（chat.running=false）时在这里自动复位。
+  let stopping = false;
   // restoring：后端异步冷加载期间视图已切到目标空壳，对话区不渲染“暂无
   // 消息”空态，也不把用户当成就绪可发送（renderControls 处理输入区）。
   // switching：本端已发起切换、后端视图指针已动、但渲染层还没拿到目标快照的
@@ -66,6 +70,7 @@ export function createChatView(elements, conversationView) {
   function renderControls(snapshot, switching = false) {
     const restoring = snapshot.session?.status === "restoring";
     const running = Boolean(snapshot.chat?.running);
+    if (!running) stopping = false;
     const activating = Boolean(snapshot.chat?.activation_pending);
     elements.composer.setAttribute("aria-busy", restoring || switching || running || activating ? "true" : "false");
     if (restoring) {
@@ -85,7 +90,7 @@ export function createChatView(elements, conversationView) {
     elements["composer-status"].textContent = inputLocked
       ? "正在切换会话…"
       : activating ? "正在确认会话宿主…"
-        : running ? queued ? `执行中 · ${queued} 排队` : "执行中" : "就绪";
+        : running ? (stopping ? "正在急停…" : queued ? `执行中 · ${queued} 排队` : "执行中") : "就绪";
     elements["send-button"].disabled = inputLocked || activating;
     elements.prompt.disabled = inputLocked;
     elements["send-button"].title = inputLocked ? "正在切换会话"
@@ -127,6 +132,9 @@ export function createChatView(elements, conversationView) {
       return renderConversation([], {}, "bottom", false, mode === "restoring", mode === "switching", "", [], 0, "receiving");
     },
     renderConversation,
-    renderControls
+    renderControls,
+    // markStopping 是红色停止键按下后的**即时呈现**入口：后端受理到 turn.interrupted
+    // 之间可能有几百毫秒到数秒，期间必须让人看见“正在急停”，而不是继续“执行中”。
+    markStopping(value = true) { stopping = Boolean(value); }
   };
 }

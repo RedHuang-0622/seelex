@@ -6,10 +6,14 @@
 //     语言标记为 mermaid 的围栏 → mermaid 图表（本地 vendor 懒加载，SVG 再经
 //     DOMPurify 放行；失败/未就绪退回源码代码块，见 mermaid-diagram.js）；
 //   - html/htm → **沙箱 iframe 页面**（只读态；复用 html-embed.js 的口径，见
-//     renderHtmlPreview）；**编辑态仍是源码**（EDITABLE_PREVIEW_KINDS 含 html）；
+//     renderHtmlPreview）。同目录的 css/js/图片先在预览层解析、读取并**内联**回文档
+//     （srcdoc 没有文档 URL，不内联就只剩骨架）；**编辑态仍是源码**
+//     （EDITABLE_PREVIEW_KINDS 含 html）；
 //   - 代码/文本 → highlight.js（关键字高亮，语言缺失自动降级）或纯文本；
 //   - PDF → PDF.js（pdfjs-dist，canvas 分页渲染）；
-//   - Word(.docx) → docx-preview 排版渲染；.doc 旧格式提示转换；
+//   - Office（docx/xlsx/pptx 及旧格式）→ **不预览**：只给「用 Office 打开」外部动作
+//     （2026-12-03 裁决：Seelex 不内嵌任何 office 渲染/CRUD；套件选择在
+//     plugins/office/office.yaml，打开脚本与 $open 技能同一份实现）；
 //   - 图片 → blob URL <img>。
 // 安全：文件文本永不直接 innerHTML；marked 输出必须先经 DOMPurify 消毒；
 // 高亮只改写代码块内部（textContent → hljs 结果），不改写外层文档。
@@ -25,7 +29,14 @@ import { escapeHtml, icon } from "./components.js";
 import { ensureVendorScript } from "./vendor-loader.js";
 import { highlightCodeHTML, rewriteMermaidFences } from "./markdown.js";
 import { hydrateMermaid } from "./mermaid-diagram.js";
-import { renderSandboxFrame } from "./html-embed.js";
+import {
+  applyHtmlResourceReplacements,
+  buildScriptReplacement,
+  buildStyleReplacement,
+  extractHtmlResources,
+  renderSandboxFrame,
+  resolvePreviewResourcePath
+} from "./html-embed.js";
 
 // 各类型预览读取上限（字节；后端还有 64 MiB 硬钳制）。
 export const PREVIEW_LIMITS = {
@@ -34,9 +45,9 @@ export const PREVIEW_LIMITS = {
   code: 4 << 20,
   text: 4 << 20,
   pdf: 24 << 20,
-  word: 24 << 20,
   image: 24 << 20,
-  "word-legacy": 24 << 20,
+  // office 不读正文（读字节只为渲染，这里没有渲染），limit 仅作占位。
+  office: 1 << 10,
   unsupported: 4 << 20
 };
 
@@ -63,6 +74,14 @@ const TEXT_EXTENSIONS = new Set([
 
 const IMAGE_EXTENSIONS = new Set([
   ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".ico", ".avif"
+]);
+
+// OFFICE_EXTENSIONS 是「交给本机 office 套件打开」的扩展名。它们**没有内嵌
+// 预览**：面板只显示说明与「用 Office 打开」按钮（外部可见窗口）。
+// 扩展名判据只在这里（前端分派），套件优先级在 plugins/office/office.yaml。
+export const OFFICE_EXTENSIONS = new Set([
+  ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt",
+  ".odt", ".ods", ".odp", ".rtf"
 ]);
 
 // 代码语言别名（highlight.js 的语言名；index.html 同步加载的 languages.all.min.js
@@ -105,8 +124,7 @@ export function previewKindForPath(path = "") {
   if (ext === ".md" || ext === ".markdown" || ext === ".mdown") return "markdown";
   if (HTML_EXTENSIONS.has(ext)) return "html";
   if (ext === ".pdf") return "pdf";
-  if (ext === ".docx") return "word";
-  if (ext === ".doc") return "word-legacy";
+  if (OFFICE_EXTENSIONS.has(ext)) return "office";
   if (IMAGE_EXTENSIONS.has(ext)) return "image";
   if (CODE_EXTENSIONS.has(ext)) return "code";
   if (TEXT_EXTENSIONS.has(ext)) return "text";
@@ -178,7 +196,7 @@ export function formatPreviewSize(bytes) {
 // shouldRejectBinaryPayload 判断截断二进制是否可直接放弃（分页渲染类
 // 需要完整文件；文本类截断仍可展示并提示）。
 export function needsWholeFile(kind) {
-  return kind === "pdf" || kind === "word" || kind === "word-legacy" || kind === "image";
+  return kind === "pdf" || kind === "image";
 }
 
 // ── 编辑（文件详情面板的写入面）──────────────────────────────
@@ -381,7 +399,8 @@ function chipHTML(tab, activePath, dirty, diffable = false) {
 // 关闭抽屉 / 退出编辑时若有未保存内容，先弹窗让用户选保存 / 不保存 / 取消。保存成功
 // 后**读回实际文件**并把基线换成读回的那一份——基线只认磁盘，不认"我刚写进去的"。
 export function createFilePreviewController({
-  view, tabsHost, loader, writer, confirmSave, onSaved, onNotice, onError, onEmpty, diffPaths, onDiff
+  view, tabsHost, loader, writer, confirmSave, onSaved, onNotice, onError, onEmpty, diffPaths, onDiff,
+  openOffice
 }) {
   const tabs = [];
   const panels = new Map(); // path -> record
@@ -775,8 +794,16 @@ export function createFilePreviewController({
     record.loaded = null;
     record.baseline = null;
     record.rendered = false;
-    showBusy(record.el);
     const kind = previewKindForPath(tab.path);
+    // office 不读正文：读字节只为内嵌渲染，而这一族没有内嵌渲染。只渲染动作面。
+    if (kind === "office") {
+      record.loading = false;
+      record.loaded = { kind, payload: null, bytes: null };
+      await renderLoaded(record, generation);
+      renderToolbar(record);
+      return;
+    }
+    showBusy(record.el);
     const limit = PREVIEW_LIMITS[kind] || PREVIEW_LIMITS.text;
     try {
       const payload = await loader(tab, kind, limit);
@@ -808,7 +835,7 @@ export function createFilePreviewController({
   // renderReadOnlyContent（与「提交内文件内容」视图共用同一套）。
   async function renderLoaded(record, generation = record.generation) {
     const loaded = record.loaded;
-    if (!loaded || !loaded.bytes) {
+    if (!loaded || (!loaded.bytes && loaded.kind !== "office")) {
       record.rendered = true;
       renderNotice(record.el, "文件内容为空或不可读");
       return;
@@ -820,7 +847,14 @@ export function createFilePreviewController({
         path: record.path,
         kind: loaded.kind,
         isCurrent: () => generation === record.generation,
-        addCleanup
+        addCleanup,
+        // office 的外部打开动作：抽屉里唯一有按钮的场景（提交内文件内容不传）。
+        onOpenOffice: typeof openOffice === "function" ? openOffice : null,
+        // HTML 预览的内联资源读取面：与正文走同一条 loader（Bridge.WorkspaceFileContent），
+        // 因此 containment / 敏感过滤 / 忽略目录 / `..` 逃逸都由工作区层裁决，预览层不另开通道。
+        readFile: typeof loader === "function"
+          ? (relPath, limit) => loader({ path: relPath, name: previewTabLabel(relPath) }, previewKindForPath(relPath), limit)
+          : null
       });
     } catch (error) {
       if (generation !== record.generation) return;
@@ -961,6 +995,59 @@ export function renderNotice(panel, message) {
   panel.innerHTML = `<div class="file-preview-notice">${escapeHtml(message)}</div>`;
 }
 
+// OFFICE_PREVIEW_NOTE 是 office 面板的如实边界说明：Seelex 不解析、不渲染、
+// 不写回 office 文件；唯一动作是把文件交给本机套件（可见窗口）。
+export const OFFICE_PREVIEW_NOTE =
+  "Seelex 不内嵌 office 预览/编辑。用本机 Office 套件打开（外部窗口）；未装套件时会提示安装。";
+
+// renderOfficeNotice 渲染 office 文件的详情面：
+//   - 有 options.onOpenOffice（文件详情抽屉）→ 显示「用 Office 打开」按钮；
+//   - 无（例如"某提交时的文件内容"只读视图）→ 只说明边界，不给会落错文件的按钮。
+// 套件探测与打开脚本只在后端/技能侧有一份实现（plugins/office/open），前端不猜。
+function renderOfficeNotice(panel, path, options = {}) {
+  if (!panel) return;
+  panel.classList.remove("muted");
+  panel.innerHTML = "";
+  const content = document.createElement("div");
+  content.className = "file-preview-content is-office";
+
+  const note = document.createElement("p");
+  note.className = "file-preview-office-note";
+  note.textContent = OFFICE_PREVIEW_NOTE;
+  content.appendChild(note);
+
+  const open = options.onOpenOffice;
+  if (typeof open === "function") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "text-button file-preview-office-open";
+    button.textContent = "用 Office 打开";
+    const status = document.createElement("p");
+    status.className = "file-preview-office-status";
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      status.textContent = "正在交给本机套件…";
+      status.classList.remove("is-failed");
+      try {
+        const message = await open(path);
+        status.textContent = message || "已交给本机套件（外部窗口）。";
+      } catch (error) {
+        button.disabled = false;
+        status.classList.add("is-failed");
+        status.textContent = `打开失败：${error?.message || String(error)}`;
+      }
+    });
+    content.appendChild(button);
+    content.appendChild(status);
+  } else {
+    const hint = document.createElement("p");
+    hint.className = "file-preview-office-hint";
+    hint.textContent = "只读视图：可在「资源管理器」中打开该文件后使用外部套件。";
+    content.appendChild(hint);
+  }
+  panel.appendChild(content);
+}
+
 function previewShell(panel, extraClass) {
   if (!panel) return null;
   panel.classList.remove("muted");
@@ -989,8 +1076,12 @@ function appendTruncatedBanner(content, payloadSizeText) {
 //
 //	options.path             文件路径（分派类型、代码语言、图片 alt）
 //	options.kind             已算好的预览类型（省略则按 path 现算）
-//	options.isCurrent()      异步渲染（PDF/Word）落地前的一代校验
+//	options.isCurrent()      异步渲染（PDF/HTML 资源）落地前的一代校验
 //	options.addCleanup(task) 资源回收登记（blob URL、渲染任务）
+//	options.readFile(path, limit) 同目录资源读取面（HTML 预览内联 css/js/图片用；
+//	                         省略则该分支只渲染"结构 + 内联样式"并说明边界）
+//	options.onOpenOffice(path) 外部打开动作（文件详情抽屉传入；省略 = 只读视图，
+//	                         不提供按钮，例如"某提交时的文件内容"不能代表工作树现状）
 //
 // 渲染失败向上抛（调用方决定怎么呈现）；"没有可看的内容"（空文件、二进制、超上限的
 // 分页类）由本函数渲染成提示，不算失败。返回实际使用的预览类型。
@@ -999,6 +1090,11 @@ export async function renderReadOnlyContent(panel, payload, options = {}) {
   const kind = typeof options.kind === "string" && options.kind ? options.kind : previewKindForPath(path);
   const addCleanup = typeof options.addCleanup === "function" ? options.addCleanup : () => {};
   const isCurrent = typeof options.isCurrent === "function" ? options.isCurrent : () => true;
+  // office 分支不读字节：没有内嵌渲染，面板只给"用 Office 打开"的外部动作。
+  if (kind === "office") {
+    renderOfficeNotice(panel, path, options);
+    return kind;
+  }
   const bytes = payload?.base64 ? base64ToBytes(payload.base64) : null;
   if (!bytes || bytes.length === 0) {
     renderNotice(panel, "文件内容为空或不可读");
@@ -1015,7 +1111,10 @@ export async function renderReadOnlyContent(panel, payload, options = {}) {
       renderMarkdown(panel, bytes, truncated);
       break;
     case "html":
-      renderHtmlPreview(panel, bytes, path, truncated);
+      await renderHtmlPreview(panel, bytes, path, truncated, {
+        readFile: typeof options.readFile === "function" ? options.readFile : null,
+        isCurrent
+      });
       break;
     case "code":
       renderHighlighted(panel, bytes, codeLanguageForPath(path), truncated);
@@ -1028,12 +1127,6 @@ export async function renderReadOnlyContent(panel, payload, options = {}) {
       break;
     case "pdf":
       await renderPDF(panel, bytes, isCurrent, addCleanup);
-      break;
-    case "word":
-      await renderWord(panel, bytes, isCurrent, addCleanup);
-      break;
-    case "word-legacy":
-      renderNotice(panel, ".doc 为旧版 Word 格式，暂无浏览器内预览组件；请用 Word 另存为 .docx 后查看。");
       break;
     default:
       if (payload.text_like === false) {
@@ -1082,24 +1175,194 @@ function renderHighlighted(panel, bytes, language, truncated) {
   appendLineCount(panel, text.split("\n").length);
 }
 
-// HTML_PREVIEW_NOTE 是只读页面的说明牌：如实写出这一层能看到什么。D5——srcdoc
-// 沙箱里取不到同目录的 css/js（相对资源不加载），预览是「结构 + 内联样式」级，不
-// 追求完整还原；这句就是给用户的边界说明。
+// HTML_PREVIEW_NOTE 是只读页面的说明牌：如实写出这一层能看到什么。调用方**没有**
+// 提供资源读取面时（例如「提交内文件内容」只读视图）用它——srcdoc 里取不到同目录
+// 的 css/js，预览是「结构 + 内联样式」级。文件详情抽屉会传 readFile，改由
+// assembleHtmlPreviewResources 生成一枚如实列出"内联了什么/跳过了什么"的说明牌。
 export const HTML_PREVIEW_NOTE =
   "沙箱预览 · 不联网 · 仅结构 + 内联样式（同目录 css/js 不加载） · 点「编辑」看源码";
+
+// HTML_PREVIEW_RESOURCE_LIMITS：内联资源的预算。预览是"看个大概"，不是把整站搬进
+// 内存——数量、单文件、合计都有上限，超限的资源不内联并在说明牌里如实写出（不静默）。
+export const HTML_PREVIEW_RESOURCE_LIMITS = Object.freeze({
+  maxStyles: 10,
+  maxScripts: 10,
+  maxImages: 12,
+  maxFileBytes: 1 << 20, // 单文件 1 MiB
+  maxTotalBytes: 4 << 20 // 全部内联资源合计 4 MiB
+});
+
+const RESOURCE_KIND_LABELS = { style: "样式表", script: "脚本", image: "图片" };
+
+const RESOURCE_LIMIT_BY_KIND = {
+  style: "maxStyles",
+  script: "maxScripts",
+  image: "maxImages"
+};
+
+// assembleHtmlPreviewResources 把 HTML 里的同目录资源读取并内联回文档（异步，纯逻辑：
+// 读取面由调用方注入）。返回 { html, notes, loaded }：
+//   - html  —— 替换后的文档（原标签被 <style>/<script>/data: URL 顶替）；
+//   - notes —— 未能内联的每一条（缺失 / 超限 / 远程 / 逃逸），交给说明牌如实展示；
+//   - loaded—— 实际内联的资源数。
+// readFile(relPath, limit) 返回 Bridge FileContent 形状（{ base64, size, truncated }）。
+// 未提供读取面时原样返回（调用方用 HTML_PREVIEW_NOTE 说明边界）。
+export async function assembleHtmlPreviewResources(html, {
+  path = "",
+  readFile = null,
+  limits = HTML_PREVIEW_RESOURCE_LIMITS,
+  isCurrent = () => true
+} = {}) {
+  const source = String(html ?? "");
+  if (typeof readFile !== "function") return { html: source, notes: [], loaded: 0 };
+  const refs = extractHtmlResources(source);
+  if (!refs.length) return { html: source, notes: [], loaded: 0 };
+  const budget = Number.isFinite(limits?.maxTotalBytes) ? limits.maxTotalBytes : HTML_PREVIEW_RESOURCE_LIMITS.maxTotalBytes;
+  const fileCap = Number.isFinite(limits?.maxFileBytes) ? limits.maxFileBytes : HTML_PREVIEW_RESOURCE_LIMITS.maxFileBytes;
+  const counters = { style: 0, script: 0, image: 0 };
+  const replacements = [];
+  const notes = [];
+  let total = 0;
+  let loaded = 0;
+  for (const ref of refs) {
+    if (!isCurrent()) break;
+    const label = RESOURCE_KIND_LABELS[ref.kind] || "资源";
+    // 内联失败：style/script 整段替换成空；image 要整枚标签拿掉——只清 src 会留下
+    // `src=` 空串，浏览器按当前文档地址去取，页面上是一个坏图标而不是"没加载"。
+    const strip = () => replacements.push(ref.kind === "image" && Number.isInteger(ref.tagStart)
+      ? { start: ref.tagStart, end: ref.tagEnd, replacement: "" }
+      : { start: ref.start, end: ref.end, replacement: "" });
+    const resolved = resolvePreviewResourcePath(path, ref.url);
+    if (resolved.status === "skip") continue; // 空引用 / #锚点 / data: —— 本来就不是文件
+    if (resolved.status === "reject") {
+      // 带原始引用（截短）：用户要能对上"页面里哪一条没加载"，而不是只看到一句判词。
+      notes.push(`${label} ${truncateNoteValue(ref.url)} ${describeRejectedResource(resolved.reason)}，未加载`);
+      strip();
+      continue;
+    }
+    const limitKey = RESOURCE_LIMIT_BY_KIND[ref.kind];
+    const cap = Number.isFinite(limits?.[limitKey]) ? limits[limitKey] : HTML_PREVIEW_RESOURCE_LIMITS[limitKey];
+    counters[ref.kind] += 1;
+    if (counters[ref.kind] > cap) {
+      notes.push(`${label} ${resolved.path} 超出数量上限（${cap} 个），未内联`);
+      strip();
+      continue;
+    }
+    let payload;
+    try {
+      payload = await readFile(resolved.path, fileCap);
+    } catch (error) {
+      notes.push(`${label} ${resolved.path} 读取失败（${error?.message || String(error)}），未内联`);
+      strip();
+      continue;
+    }
+    if (!payload || !payload.base64) {
+      notes.push(`${label} ${resolved.path} 内容为空，未内联`);
+      strip();
+      continue;
+    }
+    if (payload.truncated) {
+      notes.push(`${label} ${resolved.path} 超过单文件上限 ${formatPreviewSize(fileCap)}，未内联`);
+      strip();
+      continue;
+    }
+    const bytes = base64ToBytes(payload.base64);
+    if (total + bytes.length > budget) {
+      notes.push(`${label} ${resolved.path} 超出总大小上限 ${formatPreviewSize(budget)}，未内联`);
+      strip();
+      continue;
+    }
+    total += bytes.length;
+    loaded += 1;
+    if (ref.kind === "style") {
+      const css = decodeFileText(bytes);
+      if (/\burl\s*\(/i.test(css)) {
+        notes.push(`样式表 ${resolved.path} 内的 url() 资源未内联（CSP 断网）`);
+      }
+      replacements.push({
+        start: ref.start,
+        end: ref.end,
+        replacement: buildStyleReplacement(css, ref.media)
+      });
+    } else if (ref.kind === "script") {
+      replacements.push({
+        start: ref.start,
+        end: ref.end,
+        replacement: buildScriptReplacement(decodeFileText(bytes), ref.type)
+      });
+    } else {
+      const ext = (resolved.path.toLowerCase().match(/\.[a-z0-9]+$/) || [""])[0];
+      const mime = MIME_BY_EXT[ext] || "application/octet-stream";
+      replacements.push({
+        start: ref.start,
+        end: ref.end,
+        replacement: `"data:${mime};base64,${payload.base64}"`
+      });
+    }
+  }
+  return {
+    html: applyHtmlResourceReplacements(source, replacements),
+    notes: [...new Set(notes)],
+    loaded
+  };
+}
+
+// truncateNoteValue 把说明牌里的引用值截短：远程地址可能很长，说明牌只负责"对上号"。
+function truncateNoteValue(value, max = 96) {
+  const text = String(value ?? "");
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function describeRejectedResource(reason) {
+  if (reason === "escape") return "引用越出了工作区根目录";
+  if (reason === "absolute") return "是绝对路径";
+  return "不是工作区内的相对路径（远程/协议地址）";
+}
+
+// htmlPreviewNoteText 组装说明牌：边界（沙箱/断网）+ 内联结果 + 未内联清单（截到 3 条，
+// 其余给总数）+ 编辑入口。资源问题不静默——用户得知道"页面为什么还是不长这样"。
+export function htmlPreviewNoteText({ hasReader = false, loaded = 0, notes = [] } = {}) {
+  if (!hasReader) return HTML_PREVIEW_NOTE;
+  const parts = ["沙箱预览", "不联网"];
+  parts.push(loaded > 0 ? `已内联 ${loaded} 个本地资源` : "无可内联的本地资源");
+  const list = Array.isArray(notes) ? notes.filter(Boolean) : [];
+  if (list.length) {
+    const shown = list.slice(0, 3).join("；");
+    const rest = list.length > 3 ? `；另有 ${list.length - 3} 条` : "";
+    parts.push(`${shown}${rest}`);
+  }
+  parts.push("点「编辑」看源码");
+  return parts.join(" · ");
+}
 
 // renderHtmlPreview：html/htm 文件在**只读态**渲染成页面，**编辑态**仍是源码
 // （D1/D4）。页面只进沙箱 iframe（复用 html-embed.js 的口径，见 renderSandboxFrame）：
 // `srcdoc` + `sandbox="allow-scripts"` 无 `allow-same-origin` + srcdoc 内嵌 CSP
 // `default-src 'none'`，因而不联网、不执行表单/弹窗/跳转。**不走** renderMarkdown 的
 // purify.sanitize + innerHTML 那条路——其 FORBID_TAGS 含 style/iframe，会把页面样式
-// 与结构直接抹掉（那不是预览）。D3：截断仍按既有口径加横幅（html 不需要整份文件）。
-function renderHtmlPreview(panel, bytes, path, truncated) {
+// 与结构直接抹掉（那不是预览）。
+// options.readFile（可选）是资源读取面：传入时先内联同目录 css/js/图片（见
+// assembleHtmlPreviewResources），否则退回"仅结构 + 内联样式"的边界说明。
+// D3：截断仍按既有口径加横幅（html 不需要整份文件）。
+async function renderHtmlPreview(panel, bytes, path, truncated, options = {}) {
   const content = previewShell(panel, "is-html");
   if (!content) return;
   const text = decodeFileText(bytes);
-  const note = `<div class="file-preview-html-note">${escapeHtml(HTML_PREVIEW_NOTE)}</div>`;
-  content.innerHTML = `${note}${renderSandboxFrame(text, {
+  const readFile = typeof options.readFile === "function" ? options.readFile : null;
+  let documentText = text;
+  let noteText = HTML_PREVIEW_NOTE;
+  if (readFile) {
+    const assembled = await assembleHtmlPreviewResources(text, {
+      path,
+      readFile,
+      isCurrent: typeof options.isCurrent === "function" ? options.isCurrent : () => true
+    });
+    if (typeof options.isCurrent === "function" && !options.isCurrent()) return;
+    documentText = assembled.html;
+    noteText = htmlPreviewNoteText({ hasReader: true, loaded: assembled.loaded, notes: assembled.notes });
+  }
+  const note = `<div class="file-preview-html-note">${escapeHtml(noteText)}</div>`;
+  content.innerHTML = `${note}${renderSandboxFrame(documentText, {
     title: `${path || "HTML"} 预览`,
     className: "file-preview-html-frame"
   })}`;
@@ -1259,37 +1522,4 @@ async function renderPDF(panel, bytes, isCurrent, addCleanup) {
   header.querySelector('[data-pdf="prev"]').addEventListener("click", () => goTo(current - 1));
   header.querySelector('[data-pdf="next"]').addEventListener("click", () => goTo(current + 1));
   await goTo(1);
-}
-
-// ── Word（docx-preview）────────────────────────────────────
-
-// docx-preview 同样按需加载（index.html 不再同步加载）。
-const DOCX_LIB_SRC = new URL("./vendor/docx-preview/docx-preview.min.js", import.meta.url).toString();
-
-async function renderWord(panel, bytes, isCurrent, addCleanup) {
-  if (!(window.docx && typeof window.docx.renderAsync === "function")) {
-    try {
-      await ensureVendorScript(DOCX_LIB_SRC, () => Boolean(window.docx && typeof window.docx.renderAsync === "function"));
-    } catch {
-      renderNotice(panel, "Word 查看组件加载失败（vendor/docx-preview）");
-      return;
-    }
-  }
-  const docx = window.docx;
-  if (!docx || typeof docx.renderAsync !== "function") {
-    renderNotice(panel, "Word 查看组件未加载（vendor/docx-preview 缺失？）");
-    return;
-  }
-  const content = previewShell(panel, "is-word");
-  if (!content) return;
-  if (typeof addCleanup === "function") addCleanup(() => { content.innerHTML = ""; });
-  try {
-    await docx.renderAsync(bytes, content, null, {
-      inWrapper: true,
-      breakPages: true,
-      ignoreLastRenderedPageBreak: false
-    });
-  } catch (error) {
-    if (isCurrent()) renderNotice(panel, `Word 渲染失败：${error?.message || error}`);
-  }
 }

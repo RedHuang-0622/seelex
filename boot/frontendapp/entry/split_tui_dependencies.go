@@ -37,6 +37,8 @@ func splitTUIDependencies(ports DriverPorts, opts SplitOptions) (tui.Dependencie
 		// M5 侧栏「后台异步任务」的 scheduleunit 读格（边缘格：未装配时侧栏
 		// 给"未装配"自述，不拒绝启动）。
 		ScheduledTasks: ports.ScheduledTaskActions,
+		// 空板首条会话的 create/resume（session.create/resume）。
+		Lifecycle: ports.Lifecycle,
 	}, tui.DriverOptions{
 		DriverID: splitTUIDriverID,
 		Out:      opts.out(),

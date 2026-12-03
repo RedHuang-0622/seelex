@@ -15,6 +15,8 @@ import {
   decodeFileText,
   editDirty,
   formatPreviewSize,
+  OFFICE_EXTENSIONS,
+  OFFICE_PREVIEW_NOTE,
   needsWholeFile,
   normalizePreviewTab,
   openPreviewTab,
@@ -33,8 +35,11 @@ test("previewKindForPath dispatches by extension", () => {
     "notes.txt": "text",
     "app.log": "text",
     "manual.pdf": "pdf",
-    "report.docx": "word",
-    "old.doc": "word-legacy",
+    // office 不内嵌预览：统一分派到"外部打开"动作面（2026-12-03 裁决）。
+    "report.docx": "office",
+    "old.doc": "office",
+    "预算.xlsx": "office",
+    "deck.pptx": "office",
     "photo.png": "image",
     "pic.SVG": "image",
     "data.bin": "unsupported",
@@ -74,9 +79,17 @@ test("CODE_EXTENSIONS 不收 .html/.htm（F-7 移出 code）", () => {
   }
 });
 
+test("office 扩展名统一走外部打开，而不是内嵌渲染类型", () => {
+  for (const ext of [".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt"]) {
+    assert.ok(OFFICE_EXTENSIONS.has(ext), ext);
+  }
+  // 面板不读正文，所以不需要"整份文件才能渲染"的标记。
+  assert.equal(needsWholeFile("office"), false);
+  assert.match(OFFICE_PREVIEW_NOTE, /不内嵌 office 预览/);
+});
+
 test("needsWholeFile marks paginated renderers", () => {
   assert.equal(needsWholeFile("pdf"), true);
-  assert.equal(needsWholeFile("word"), true);
   assert.equal(needsWholeFile("image"), true);
   assert.equal(needsWholeFile("code"), false);
   assert.equal(needsWholeFile("markdown"), false);
@@ -203,8 +216,8 @@ test("canEditPreview allows text-like editable kinds only", () => {
   for (const kind of ["code", "text", "markdown", "html"]) {
     assert.equal(canEditPreview(kind, textPayload), true, kind);
   }
-  // 非文本类一律不给编辑入口（图片/PDF/Word 的"正文"不是文本）。
-  for (const kind of ["pdf", "word", "word-legacy", "image", "unsupported"]) {
+  // 非文本类一律不给编辑入口（图片/PDF/office 的"正文"不是文本）。
+  for (const kind of ["pdf", "office", "image", "unsupported"]) {
     assert.equal(canEditPreview(kind, textPayload), false, kind);
   }
   // 二进制探测为假 → 只读。

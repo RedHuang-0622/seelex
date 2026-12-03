@@ -102,6 +102,48 @@ func (d *driverComposerMedia) ReadUserImage(ctx context.Context, sessionID, ref 
 	return d.actions.ReadUserImageFor(ctx, sessionID, ref)
 }
 
+// documentActions 取文档附件动作面（v31）。
+//
+// 为什么是能力断言而不是直接调用：`port.MediaActions` 是图片三格的静态形状，
+// 文档三格在 `port.ComposerDocumentActions`（同一份 hubclient.Client 结构满足，
+// 编译期断言在 driver/hubclient/p4.go）。媒体动作面的字段类型在这里已经钉死，
+// 不带文档面的老实现应当落到显式 UnwiredError，而不是让"上传成功"看起来发生过。
+func (d *driverComposerMedia) documentActions() (port.ComposerDocumentActions, error) {
+	actions, ok := d.actions.(port.ComposerDocumentActions)
+	if !ok {
+		return nil, &UnwiredError{
+			Grid: "输入框文档（ComposerDocument）｜port.ComposerDocumentActions",
+			Reason: "当前驱动的媒体动作面不带文档附件：需 media.attach_document / " +
+				"media.resolve_document / media.read_document（v31）",
+		}
+	}
+	return actions, nil
+}
+
+func (d *driverComposerMedia) AttachUserDocument(ctx context.Context, request dto.ComposerDocumentRequest) (dto.ComposerDocument, error) {
+	actions, err := d.documentActions()
+	if err != nil {
+		return dto.ComposerDocument{}, err
+	}
+	return actions.AttachUserDocumentFor(ctx, request)
+}
+
+func (d *driverComposerMedia) ResolveUserDocuments(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerDocument, error) {
+	actions, err := d.documentActions()
+	if err != nil {
+		return nil, err
+	}
+	return actions.ResolveUserDocumentsFor(ctx, sessionID, refs)
+}
+
+func (d *driverComposerMedia) ReadUserDocument(ctx context.Context, sessionID, ref string) (dto.ComposerDocumentData, error) {
+	actions, err := d.documentActions()
+	if err != nil {
+		return dto.ComposerDocumentData{}, err
+	}
+	return actions.ReadUserDocumentFor(ctx, sessionID, ref)
+}
+
 type driverWorkItems struct {
 	view    *DriverView
 	actions port.WorkItemActions

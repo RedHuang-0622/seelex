@@ -71,6 +71,8 @@ for platform in "${!TARGETS[@]}"; do
     cp "$ROOT/config/mcp.example.yaml" "$ROOT/config/search_engine.example.yaml" "$outdir/config/"
     cp "$ROOT/config/seele.yaml" "$ROOT/config/seelex.yaml" "$outdir/config/"
     cp -r "$ROOT/plugins" "$outdir/"
+    find "$outdir/plugins" -name '*.local.yaml' -delete
+    bash "$ROOT/scripts/build-mbd-bridge.sh" "$os" "$arch" "$outdir"
     cp "$ROOT/LICENSE" "$ROOT/CHANGELOG.md" "$ROOT/README.md" "$outdir/"
     [ ! -f "$ROOT/README_EN.md" ] || cp "$ROOT/README_EN.md" "$outdir/"
 

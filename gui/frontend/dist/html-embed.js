@@ -418,6 +418,199 @@ export function renderSandboxFrame(body, { title = "", className = "" } = {}) {
   return `<iframe${classAttr} sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy" title="${escapeAttribute(title)}" srcdoc="${escapeAttribute(document)}"></iframe>`;
 }
 
+// ── 文件预览：同目录资源内联 ─────────────────────────────────────────────
+//
+// 沙箱预览的正文只进 srcdoc：没有文档 URL，CSP 又是 `default-src 'none'`，所以
+// `<link rel="stylesheet" href="style.css">`、`<script src="app.js">` 这类**同目录资源
+// 天然取不到**，页面上只剩骨架。预览层因此先把这些引用解析成「工作区相对路径」，由宿主
+// 读取后再**内联**回文档（CSS → `<style>`、JS → `<script>`、图片 → `data:` URL），原标签
+// 替换掉——浏览器不会再发一次注定失败的请求。
+//
+// 本段只做文本层面的发现 / 解析 / 替换（纯函数，离线可测）；"读哪个文件、多大、失败
+// 怎么显示"由 file-preview.js 的 assembleHtmlPreviewResources 决定。安全口径一字不放松：
+// 仍然只给 `allow-scripts`、不给 `allow-same-origin`，CSP 仍断网，所以内联进来的脚本也
+// 只能在 opaque origin 里跑，够不到宿主 DOM / bridge。
+
+// HTML_RESOURCE_TAG 扫三类引用：样式表（link[rel~=stylesheet]）、外链脚本（script[src]）、
+// 图片（img[src]）。属性值里的 `>` 会让这个粗糙的标签扫描提前收尾——预览的是普通页面，
+// 不追求成为 HTML 解析器（无 DOM 的 node 单测也要能跑）。
+const HTML_RESOURCE_TAG = /<(link|script|img)\b([^>]*)>/gi;
+
+// extractHtmlResources 发现 HTML 里的本地资源引用。返回按文档顺序排列的替换位点：
+//   { kind: "style"|"script"|"image", url, start, end, media?, type? }
+// start/end 是**要被替换掉的原文区间**：style/script 是整个元素（script 到 `</script>`），
+// image 只是 src 属性值（含引号）——img 的其它属性（alt/class/尺寸）必须保留。
+// 注释里的标签不算（`<!-- <link ...> -->` 是文字，不是引用）。
+export function extractHtmlResources(html) {
+  const text = String(html ?? "");
+  const found = [];
+  HTML_RESOURCE_TAG.lastIndex = 0;
+  let match = HTML_RESOURCE_TAG.exec(text);
+  while (match) {
+    if (!isInsideHtmlComment(text, match.index)) {
+      const tag = match[1].toLowerCase();
+      const attrs = match[2];
+      if (tag === "link") {
+        const rel = (attributeSpan(attrs, "rel")?.value || "").toLowerCase().split(/\s+/);
+        const href = attributeSpan(attrs, "href");
+        if (rel.includes("stylesheet") && href?.value) {
+          found.push({
+            kind: "style",
+            url: decodeHtmlAttribute(href.value),
+            start: match.index,
+            end: match.index + match[0].length,
+            media: decodeHtmlAttribute(attributeSpan(attrs, "media")?.value || "")
+          });
+        }
+      } else if (tag === "script") {
+        const src = attributeSpan(attrs, "src");
+        if (src?.value) {
+          found.push({
+            kind: "script",
+            url: decodeHtmlAttribute(src.value),
+            start: match.index,
+            end: scriptElementEnd(text, match.index + match[0].length),
+            type: decodeHtmlAttribute(attributeSpan(attrs, "type")?.value || "")
+          });
+        }
+      } else {
+        const src = attributeSpan(attrs, "src");
+        if (src?.value) {
+          const attrsStart = match.index + 1 + match[1].length;
+          found.push({
+            kind: "image",
+            url: decodeHtmlAttribute(src.value),
+            // start/end 是 src 属性值（内联成功时只换这一处，alt/尺寸保留）；
+            // tagStart/tagEnd 是整个标签（内联失败时整枚拿掉，不留一个 src= 空串的坏图标）。
+            start: attrsStart + src.start,
+            end: attrsStart + src.end,
+            tagStart: match.index,
+            tagEnd: match.index + match[0].length
+          });
+        }
+      }
+    }
+    match = HTML_RESOURCE_TAG.exec(text);
+  }
+  return found;
+}
+
+// resolvePreviewResourcePath 把 HTML 里的引用按「HTML 文件所在目录」解析成工作区相对
+// 路径。三种结果：
+//   { status: "local", path }   —— 可交给工作区读取通道；
+//   { status: "skip", reason }  —— 不是文件（空串 / 只有锚点或查询 / data: 内联），原样保留；
+//   { status: "reject", reason }—— 远程、协议相对、根绝对路径、`..` 逃逸，一律不加载。
+// 拒绝只发生在**预览层**；即使这里漏判，WorkspaceFileContent 的 sanitizeWorkspaceRelPath
+// 仍会拒绝绝对路径 / `..` 逃逸 / 忽略目录 / 敏感文件名（两道闸门，不靠单点）。
+export function resolvePreviewResourcePath(htmlPath, rawUrl) {
+  const raw = String(rawUrl ?? "").trim();
+  if (!raw) return { status: "skip", reason: "empty" };
+  const cut = raw.search(/[?#]/);
+  let target = (cut >= 0 ? raw.slice(0, cut) : raw).trim();
+  if (!target) return { status: "skip", reason: "fragment" };
+  try {
+    target = decodeURIComponent(target);
+  } catch {
+    /* 非法百分号编码：保留原样，交给下面的形状判断 */
+  }
+  target = target.trim();
+  if (!target) return { status: "skip", reason: "fragment" };
+  if (/^data:/i.test(target)) return { status: "skip", reason: "data" };
+  if (URL_SCHEME.test(target)) return { status: "reject", reason: "scheme" };
+  if (/^[/\\]/.test(target) || target.startsWith("~")) return { status: "reject", reason: "absolute" };
+  // 浏览器把反斜杠当路径分隔符：先归一成 `/` 再解析（Windows 手写的 `css\app.css` 能用）。
+  target = target.replaceAll("\\", "/");
+  const base = String(htmlPath ?? "").replaceAll("\\", "/");
+  const baseCut = base.lastIndexOf("/");
+  const baseDir = baseCut >= 0 ? base.slice(0, baseCut) : "";
+  const stack = [];
+  for (const segment of `${baseDir ? `${baseDir}/` : ""}${target}`.split("/")) {
+    if (!segment || segment === ".") continue;
+    if (segment === "..") {
+      if (!stack.length) return { status: "reject", reason: "escape" };
+      stack.pop();
+      continue;
+    }
+    stack.push(segment);
+  }
+  if (!stack.length) return { status: "reject", reason: "escape" };
+  return { status: "local", path: stack.join("/") };
+}
+
+// buildStyleReplacement 生成内联样式元素。CSS 里若出现 `</style`，原始文本会提前闭合
+// 标签、把后半个样式表漏成正文——用 CSS 合法的反斜杠转义挡掉（`<\/style` 在字符串/
+// 正则/注释里都仍是原来的字符）。
+export function buildStyleReplacement(css, media = "") {
+  const body = String(css ?? "").replace(/<\/style/gi, "<\\/style");
+  const mediaAttr = media ? ` media="${escapeAttribute(media)}"` : "";
+  return `<style${mediaAttr}>${body}</style>`;
+}
+
+// buildScriptReplacement 生成内联脚本元素。`type` 保留（`module` 内联后语义不变）；
+// defer/async/integrity 对外链才有意义，内联时丢掉。`</script` 在 JS 源码里只可能
+// 出现在字符串/正则/注释中，反斜杠转义后仍是同一个字符。
+export function buildScriptReplacement(js, type = "") {
+  const body = String(js ?? "").replace(/<\/script/gi, "<\\/script");
+  const typeAttr = type ? ` type="${escapeAttribute(type)}"` : "";
+  return `<script${typeAttr}>${body}</script>`;
+}
+
+// applyHtmlResourceReplacements 把替换位点写回原文：从后往前替换，前面的位点不受
+// 长度变化影响；重叠位点（理论上不该出现）丢弃后一个。
+export function applyHtmlResourceReplacements(html, replacements) {
+  const list = (Array.isArray(replacements) ? replacements : [])
+    .filter(item => item && Number.isInteger(item.start) && Number.isInteger(item.end) && item.end >= item.start)
+    .sort((left, right) => right.start - left.start);
+  let out = String(html ?? "");
+  let floor = out.length;
+  for (const item of list) {
+    if (item.end > floor) continue;
+    out = out.slice(0, item.start) + String(item.replacement ?? "") + out.slice(item.end);
+    floor = item.start;
+  }
+  return out;
+}
+
+const URL_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+function attributeSpan(source, name) {
+  const pattern = new RegExp(`(?:^|\\s)${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i");
+  const match = pattern.exec(source);
+  if (!match) return null;
+  const start = match.index + match[0].length - match[1].length;
+  return {
+    start,
+    end: start + match[1].length,
+    value: match[2] ?? match[3] ?? match[4] ?? ""
+  };
+}
+
+function decodeHtmlAttribute(value) {
+  return String(value ?? "")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#039;", "'")
+    .replaceAll("&#39;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
+// scriptElementEnd 找外链脚本的结束位置：`<script src>` 到 `</script>` 整段替换；
+// 没有闭合标签（畸形 HTML）时只替换开标签，剩下的正文由浏览器当普通文本处理。
+function scriptElementEnd(text, from) {
+  const lower = text.toLowerCase();
+  const close = lower.indexOf("</script", from);
+  if (close < 0) return from;
+  const end = lower.indexOf(">", close);
+  return end < 0 ? text.length : end + 1;
+}
+
+function isInsideHtmlComment(text, index) {
+  const open = text.lastIndexOf("<!--", index);
+  if (open < 0) return false;
+  return text.lastIndexOf("-->", index) < open;
+}
+
 // renderHtmlEmbed 渲染一块沙箱视图。第三个参数只有一项：`key`——帧的**稳定身份**
 // （`<行 key>#<围栏序号>`，由 markdown.js 按每条消息内的 seelex-html 围栏序号传入）。
 // 有了它，同一帧在重渲染之间能被认回来（见 embed-buffering.js 的领养）；没有稳定 key

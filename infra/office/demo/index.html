@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seelex office POC — ONLYOFFICE Docs 嵌入</title>
+<!--
+  最小 DocsAPI.DocEditor 示例，用于验证"右侧文件预览用 iframe 嵌 ONLYOFFICE Docs"是否可行。
+
+  约束（见 infra/office/README.md）：
+    * 唯一的外部脚本来自本地 Document Server，不引用任何 CDN；
+    * 页面里没有任何密钥：JWT 是"已签名的 token"，运行时从表单粘贴，不写进本文件；
+    * 只演示嵌入与 mode 差异，不实现保存/回写语义。
+
+  打开方式（注意用 http 打开，不要 file://，否则部分浏览器限制 iframe 行为）：
+    cd infra/office/demo && python -m http.server 9000
+    浏览器访问 http://127.0.0.1:9000/
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --line: #d0d4db;
+    --muted: #5b6472;
+    --accent: #2563eb;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 14px/1.6 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  header { padding: 18px 20px 6px; }
+  h1 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
+  h2 { margin: 18px 20px 4px; font-size: 13px; font-weight: 600; }
+  p { margin: 4px 0; }
+  .muted { color: var(--muted); }
+  .warn { border-left: 3px solid #d97706; padding-left: 10px; }
+  .pad { padding: 0 20px; }
+  form {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 6px 12px;
+    padding: 10px 20px 6px;
+  }
+  label { color: var(--muted); }
+  input {
+    font: inherit;
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    min-width: 0;
+  }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; padding: 6px 20px 14px; }
+  button {
+    font: inherit;
+    padding: 6px 14px;
+    border-radius: 6px;
+    border: 1px solid var(--accent);
+    background: transparent;
+    color: var(--accent);
+    cursor: pointer;
+  }
+  button.primary { background: var(--accent); color: #fff; }
+  #editor-wrap {
+    margin: 0 20px 20px;
+    height: 58vh;
+    min-height: 400px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  #placeholder { height: 100%; }
+  table { border-collapse: collapse; margin: 6px 20px 0; }
+  th, td { border: 1px solid var(--line); padding: 4px 10px; text-align: left; vertical-align: top; }
+  code { font-family: ui-monospace, Consolas, monospace; }
+  ul { margin: 4px 20px 12px; padding-left: 20px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>ONLYOFFICE Docs 嵌入最小示例（POC）</h1>
+  <p class="muted">目标：验证右侧文件预览能否用 iframe 显示并编辑 <code>docx / xlsx / pptx / pdf</code>。</p>
+  <p class="warn">本页不含密钥。Document Server 若开启 JWT（本 POC 默认开启），
+    <code>token</code> 必须是**服务端对本次 config 签名后的值**，不是 secret，也不要在页面里手算。</p>
+</header>
+
+<section>
+  <h2>1. 取值</h2>
+  <form id="params" onsubmit="return false;">
+    <label for="url">DOCUMENT_URL</label>
+    <input id="url" value="http://host.docker.internal:9000/sample.xlsx" spellcheck="false">
+    <label for="key">DOC_KEY</label>
+    <input id="key" value="seelex-poc-0001" spellcheck="false">
+    <label for="token">JWT</label>
+    <input id="token" value="" placeholder="开启 JWT 时必填：已签名 token（粘贴，不要提交）" spellcheck="false">
+  </form>
+  <p class="muted pad">DOCUMENT_URL 是**由 Document Server 容器去抓取**的地址，不是浏览器去抓。
+    PoC 里宿主机样例文件用 <code>http://host.docker.internal:&lt;port&gt;/&lt;file&gt;</code>
+    （Linux 宿主用容器网关 IP 或 <code>--add-host</code>）。</p>
+</section>
+
+<section>
+  <h2>2. 打开</h2>
+  <div class="actions">
+    <button class="primary" data-mode="edit">编辑打开（mode=edit）</button>
+    <button data-mode="view">只读打开（mode=view）</button>
+  </div>
+  <div id="editor-wrap"><div id="placeholder"></div></div>
+</section>
+
+<section>
+  <h2>3. 两种 mode 的差异</h2>
+  <table>
+    <thead>
+      <tr><th>维度</th><th><code>mode: "view"</code></th><th><code>mode: "edit"</code></th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>工具栏</td>
+        <td>只读态：无保存、无格式面板；打印/下载受 <code>permissions.print/download</code> 控制</td>
+        <td>完整编辑工具栏</td>
+      </tr>
+      <tr>
+        <td>写回</td>
+        <td>不可能（服务端拒绝保存）</td>
+        <td>需要 <code>permissions.edit: true</code>，且 token 签名时同样带上该权限</td>
+      </tr>
+      <tr>
+        <td>签名（JWT）</td>
+        <td>token 必须与本页发出的 <code>document + editorConfig</code> 逐字一致</td>
+        <td>同上；**改了 mode 就要重签**，否则报 token 不匹配</td>
+      </tr>
+      <tr>
+        <td>适用场景</td>
+        <td>右侧预览默认态（对齐现有 PDF.js / docx-preview 的只读语义）</td>
+        <td>用户显式点「编辑」后的态（未来接 <code>document_update</code> 写回）</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>4. 常见失败</h2>
+  <ul>
+    <li><code>The document security token is not correctly formed</code> —— token 与本次 config 不一致
+      （改了 url / key / mode 就要重签），或 secret 与服务端不同。</li>
+    <li><code>Download failed</code> —— 容器抓不到 DOCUMENT_URL。在容器内验证：
+      <code>docker compose -f infra/office/compose.yaml exec -T documentserver curl -I &lt;DOCUMENT_URL&gt;</code>。</li>
+    <li>白屏 + 控制台 <code>DocsAPI is not defined</code> —— <code>api.js</code> 没加载到：
+      Document Server 未启动，或端口不是 8080。</li>
+    <li>改了文件内容但页面还是旧的 —— <code>DOC_KEY</code> 是文档缓存键，内容变了必须换 key
+      （建议 <code>hash(path + mtime)</code>；同一 key 会被服务端按缓存返回）。</li>
+  </ul>
+</section>
+
+<!-- 唯一的远程脚本：本地 Document Server 自带，不引用任何 CDN。 -->
+<script src="http://127.0.0.1:8080/web-apps/apps/api/documents/api.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var DOC_SERVER = 'http://127.0.0.1:8080';
+  var editor = null;
+
+  function el(id) { return document.getElementById(id); }
+
+  function fileNameFromUrl(url) {
+    try {
+      var clean = String(url).split('?')[0].split('#')[0];
+      var name = clean.substring(clean.lastIndexOf('/') + 1);
+      return name || 'document';
+    } catch (e) {
+      return 'document';
+    }
+  }
+
+  // 只读用 view，编辑用 edit；其余字段两种模式完全一致，便于对比。
+  function buildConfig(mode) {
+    var config = {
+      document: {
+        url: el('url').value.trim(),
+        key: el('key').value.trim(),
+        title: fileNameFromUrl(el('url').value),
+        // 服务端还会校验 token 里的权限；这里保持一致只是为了本地可读。
+        permissions: {
+          edit: mode === 'edit',
+          download: true,
+          print: true,
+          review: mode === 'edit'
+        }
+      },
+      editorConfig: {
+        mode: mode,
+        lang: 'zh',
+        user: { id: 'poc-user', name: 'POC 用户' },
+        customization: {
+          autosave: mode === 'edit',
+          forcesave: mode === 'edit',
+          compactHeader: true,
+          // iframe 内不弹外部链接窗口，保持页面自洽。
+          help: false
+        }
+      },
+      type: 'desktop',
+      width: '100%',
+      height: '100%'
+    };
+
+    var token = el('token').value.trim();
+    if (token) { config.token = token; }
+    return config;
+  }
+
+  function open(mode) {
+    if (typeof DocsAPI === 'undefined') {
+      window.alert('DocsAPI 未加载：确认 Document Server 已在 ' + DOC_SERVER + ' 运行。');
+      return;
+    }
+    if (editor) {
+      try { editor.destroyEditor(); } catch (e) { /* 首次或已销毁，忽略 */ }
+      editor = null;
+    }
+    // 重新挂载占位节点：destroyEditor 后可复用，但重建容器更稳妥。
+    var wrap = el('editor-wrap');
+    wrap.innerHTML = '<div id="placeholder"></div>';
+
+    try {
+      editor = new DocsAPI.DocEditor('placeholder', buildConfig(mode));
+    } catch (e) {
+      window.alert('创建编辑器失败：' + (e && e.message ? e.message : e));
+    }
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('button[data-mode]'), function (btn) {
+    btn.addEventListener('click', function () { open(btn.getAttribute('data-mode')); });
+  });
+})();
+</script>
+</body>
+</html>

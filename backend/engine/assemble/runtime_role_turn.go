@@ -159,6 +159,10 @@ type roleTurnState struct {
 	mu        sync.Mutex
 	sessions  map[string]*roleSessionHandle
 	newEngine func(sessionID string) (roleEngine, error)
+	// registerCancel 是应用层会话域的"在飞 role 回合取消登记"窄口（见
+	// runtime_role_cancel.go）：本层只持函数值，不 import application（BM-004）。
+	// nil = 未装配（测试/极简宿主），回合照跑，只是急停找不到它。
+	registerCancel func(mainSessionID, roleSessionID string, cancel context.CancelFunc) (release func())
 }
 
 // roleRoundSpec 描述"在某个角色会话上跑一轮带工具回合"所需的全部输入。
@@ -352,10 +356,19 @@ func (r *Runtime) runRoleRound(ctx context.Context, spec roleRoundSpec) (string,
 	// 闸门只包"跑一轮"这一段（准入在内、执行在外）。引擎读在闸门外：handle 经
 	// state.mu 发布、engine 在发布前写入，因此是安全的只读。
 	engine := handle.engine
+	// 取消登记口在拿闸门**之前**取：roundGate 是叶子锁，持它期间不再取
+	// Runtime 自己的锁（roleTurnsMu）。登记动作本身只是交给应用层会话域的一条
+	// O(1) 命令，不回取任何 Runtime 锁。
+	registerCancel := r.roleTurnCancelRegistrar()
 	handle.roundGate.Lock()
 	// 句柄上的"这一轮那一份提示"是**观察面读数**（实时会话面板读它），与引擎里那份
 	// 分开记：共享核负责引擎，句柄负责播报。
 	handle.setSystemPrompt(spec.SystemPrompt)
+	// 在飞登记（急停 C5）：只在**真的开始跑**到**这一轮返回**之间存在。登记在闸门内
+	// （排队的回合不算在飞），正常结束（含失败/被取消）立即注销；空闲角色因此永远
+	// 不在登记表里，急停不会误杀。
+	turnCtx, cancelTurn := context.WithCancel(turnCtx)
+	releaseCancel := registerRoleTurn(registerCancel, spec.MainSessionID, roleSessionID, cancelTurn)
 	// 这一轮由**共享执行核**跑（`backend/multiagent/round`）：与子代理那条路同一份
 	// 回合协议，差别只落在注入的端口上——这里的执行面是**已经开好的**角色会话引擎，
 	// 系统提示按轮重设、`FreshContext` 时清历史这两件由核统一做（顺序即语义：
@@ -371,6 +384,8 @@ func (r *Runtime) runRoleRound(ctx context.Context, spec roleRoundSpec) (string,
 		Member: round.Member{Role: roleName, SystemPrompt: spec.SystemPrompt},
 		Task:   round.Task{Input: spec.Input, FreshContext: spec.FreshContext},
 	})
+	releaseCancel()
+	cancelTurn()
 	handle.roundGate.Unlock()
 	output, err := record.Output, record.Err
 	if toolFailureRun != nil && toolFailureRun.tracker.Stopped() {

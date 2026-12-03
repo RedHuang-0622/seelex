@@ -5,7 +5,7 @@
 // （`.mermaid-canvas[data-mermaid-canvas][hidden]`）。本模块负责把源码渲染成图：
 //
 //   - 库体走既有懒加载通道 vendor-loader.js: ensureVendorScript（与 PDF.js /
-//     docx-preview / xterm 同一条路），**不在 index.html 尾部同步加载**——mermaid
+//     xterm 同一条路），**不在 index.html 尾部同步加载**——mermaid
 //     是几百 KB 的重型 vendor，不能为它让每次启动都付 parse/compile；
 //   - 离线：资产是本地 `vendor/mermaid/mermaid.min.js`（UMD、单文件、无 CDN、
 //     无动态 chunk 请求），随 embed 打包进二进制；

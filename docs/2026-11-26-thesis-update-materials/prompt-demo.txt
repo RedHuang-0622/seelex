@@ -1,0 +1,27 @@
+# 论文演示：goal_plan 全链（里程碑 → 子代理派发）
+
+## 第一条（建目标 + 计划 + 两轮派发 + 收口）
+
+这是一个用于论文演示的隔离仓库（seelex-demo），请全程只读、不要修改任何文件、不要 git commit。请按顺序演示 goal 编排能力：
+1) goal_begin：建立目标「论文演示：里程碑与子代理派发」。
+2) goal_plan：team_id=demo-paper，成员 reader-a 与 reader-b（角色 general-purpose，tools_policy=readonly）；两个里程碑：m1「取证」、m2「汇总」，m2 依赖 m1。
+3) goal_work：给 m1 排两个无依赖工作项 wi-root（运行 git rev-parse --show-toplevel 并报告路径）与 wi-list（列出仓库根目录条目）。
+4) subagent_dispatch：并行派发这两项；完成后 subagent_accept 销项。
+5) goal_work：给 m2 排 wi-sum（把前两项结论汇总成三行），派发并销项。
+6) goal_close 关计划，goal_done 收目标。
+每个子代理的任务正文都写明「只读，不修改任何文件」。请按步骤走完，不要中途停下等人。
+
+## 执行中的纠偏（模型先探索文件系统时补发，可省略）
+
+不要探索文件系统，也不要找 skill。请立刻按顺序调用工具：goal_begin → goal_plan → goal_work(m1) → subagent_dispatch(两项) → subagent_accept → goal_work(m2) → subagent_dispatch(wi-sum) → subagent_accept → goal_close → goal_done。子代理任务只读。
+
+## 第二条（补拍「计划声明面」面板，可省略）
+
+再做一次「只声明不派发」的计划面板演示：goal_begin 建新目标「论文演示：计划声明面」；goal_plan 建 team_id=demo-paper-v2，成员 reader-a、reader-b，里程碑 m1「取证」与 m2「汇总」（m2 依赖 m1）。不要排活、不要派发、不要收口，做完停住，我要截图。
+
+## 观察记录
+
+- g-1 全链走通；m1 两个工作项并行派发（bteam-1 / bteam-2），m2 依赖 m1，收口顺序 goal_close → goal_done。
+- reader-a 为 readonly，工具目录仍显示 69/69，但实际无法执行 bash；它改用 read_file(".git") 取证，主代理交叉校验一致。
+- g-2 保持 active 时，目标续跑机制按「目标未收口」连续生成继续输入（第 5/6/8 轮）；最终以 goal_done(finish) 出栈，计划面板保留。
+- 仓库零改动：git status 为空、无新增提交、worktree 已回收。

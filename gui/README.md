@@ -26,7 +26,7 @@
 代表通用入口路径；split 形态的装配走 `gui.DriverDependencies`（`driver_deps.go`）。
 
 发行布局把前端分成两层：启动核心（HTML/CSS/业务 JS）嵌入可执行文件，
-约 5.4 MiB 的离线 vendor（mermaid/pdf.js/docx-preview/xterm/highlight）放在
+约 5.3 MiB 的离线 vendor（mermaid/pdf.js/xterm/highlight）放在
 `<exe>/frontend/vendor`，由 `frontendAssets` 覆盖到同一 `fs.FS`。构建脚本
 必须一并交付该目录；单拷 exe 仍能启动，但对应预览/终端会走前端既有降级分支。
 开发时若目录缺失，会从仓库祖先目录的 `gui/frontend/dist/vendor` 自动定位。
@@ -755,6 +755,7 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (bridge *Bridge) WorkspaceGitCommitFileContent(repo, hash, relPath string, limit int64) (dto.FileContent, error)` — WorkspaceGitCommitFileContent 转发指定仓库"某文件在某个提交时的内容"读取
 - `func (bridge *Bridge) WorkspaceFileContent(relPath string, limit int64) (dto.FileContent, error)` — WorkspaceFileContent 转发工作树文件预览读取（containment/敏感过滤/上限
 - `func (bridge *Bridge) WorkspaceWriteFile(relPath, content string) (dto.FileWriteResult, error)` — WorkspaceWriteFile 转发工作树文件写入（「文件详情」面板的编辑保存）：用户
+- `func (bridge *Bridge) OpenWorkspaceFile(relPath string) (string, error)` — OpenWorkspaceFile 用本机 office 套件以可见窗口打开当前工作区内的文件。
 - `func (bridge *Bridge) ToolResultContent(resultRef string, offset, limit int) (application.ToolResultPage, error)` — ToolResultContent 按 result_ref 分页读回完整工具输出（快照被截断的
 - `func (bridge *Bridge) PerfStats() application.PerfStats` — PerfStats 返回性能追踪钩子的后端数据面（无内容指标：快照载荷体积/
 - `func (bridge *Bridge) ToolRecordBoard() application.ToolRecordBoard` — ToolRecordBoard 返回工具记录看板（会话级读数：当前视图会话自己的累计）。

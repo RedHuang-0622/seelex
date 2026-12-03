@@ -41,7 +41,7 @@ func TestDomainPluginLoads(t *testing.T) {
 		byName[p.Name] = p
 	}
 	required := []string{
-		"default", "hardware", "product", "software-engineering",
+		"default", "mbd-studio", "product", "software-engineering",
 		"design-studio", "academic-writing", "video-studio", "teaching", "prompt-studio",
 	}
 	for _, name := range required {

@@ -2161,6 +2161,38 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .composer-attachment:hover .composer-attachment-remove,
 .composer-attachment:focus-within .composer-attachment-remove { opacity: 1; }
 .composer-attachment-remove:hover { background: var(--status-failed); }
+/* 文档 chip（xlsx / docx / pptx / pdf）与图片 chip 同族：共用 .composer-attachment
+   外框与移除按钮，只是内容从缩略图换成"类型徽标 + 名称 + 大小"。文档没有本地
+   预览，所以没有 data-attachment-open，点 chip 不弹任何窗口。 */
+.composer-attachment.is-document {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: auto;
+  min-width: 150px;
+  max-width: 260px;
+  height: 56px;
+  padding: 0 24px 0 9px;
+}
+.composer-attachment-doc-icon {
+  flex: none;
+  padding: 2px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  color: var(--text-strong);
+  background: var(--surface-2);
+  font: 600 10px/1.4 var(--font-mono);
+  letter-spacing: 0.02em;
+}
+.composer-attachment-doc-meta { display: flex; flex-direction: column; min-width: 0; text-align: left; }
+.composer-attachment-doc-name {
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-attachment-doc-size { color: var(--text-dim); font: 10px/1.5 var(--font-mono); }
 /* 用户消息随行图片（发送后的样子）：挂在正文下面，尺寸按内容但不越过一个上限。
    与输入框里的 chip 同一条语言——「不打开的预览」：缩略图只在这里显示，点开才
    交给系统默认图片查看器。
@@ -2908,6 +2940,13 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .file-save-actions { justify-content: flex-end; }
 .file-preview-notice { padding: 8px 10px; color: var(--faint); font-size: 12px; }
 .file-preview-busy { display: inline-flex; align-items: center; gap: 8px; padding: 14px; color: var(--muted); font-size: 12px; }
+/* office 详情面：Seelex 不做内嵌预览，只给外部打开动作（见 file-preview.js 的
+   renderOfficeNotice）。按钮复用 .text-button 既有皮，这里只排说明文字。 */
+.file-preview-content.is-office { display: grid; gap: 0; padding: 10px 2px; justify-items: start; }
+.file-preview-office-note { margin: 0 0 4px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.file-preview-office-hint { margin: 0; color: var(--faint); font-size: 12px; }
+.file-preview-office-status { margin: 6px 0 0; color: var(--faint); font-size: 12px; }
+.file-preview-office-status.is-failed { color: var(--status-failed); }
 .file-preview-banner {
   position: sticky;
   top: 0;
@@ -2946,10 +2985,11 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 }
 /* F-7 HTML 只读预览：页面只在**沙箱 iframe** 里渲染（口径见 html-embed.js 的
    renderSandboxFrame —— srcdoc + `sandbox="allow-scripts"` 无 allow-same-origin +
-   srcdoc 内嵌 CSP `default-src 'none'`）。预览是「结构 + 内联样式」级：srcdoc
-   取不到同目录的 css/js（边界说明由 .file-preview-html-note 写明）。 */
+   srcdoc 内嵌 CSP `default-src 'none'`）。同目录 css/js/图片由预览层读取后**内联**
+   回文档（见 file-preview.js 的 assembleHtmlPreviewResources）；内联结果与未能内联
+   的资源都写在 .file-preview-html-note 上，可能换行成多句。 */
 .file-preview-content.is-html { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 6px; padding: 8px 0 0; }
-.file-preview-html-note { padding: 0 16px; color: var(--faint); font: 12px var(--font-mono); }
+.file-preview-html-note { padding: 0 16px; color: var(--faint); font: 12px/1.55 var(--font-mono); white-space: normal; word-break: break-word; }
 .file-preview-html-frame {
   flex: 1 1 auto;
   width: 100%;

@@ -50,6 +50,9 @@ type SplitOptions struct {
 	// IMConfigPath 是 im 驱动的凭据配置路径（v26，仅 -frontend im；空 =
 	// SEELEX_IM_CONFIG，见 im.LoadConfig）。
 	IMConfigPath string
+	// PluginsPaths 是 `-plugins` 旗标原值（逗号分隔）：GUI 的宿主侧动作
+	// （office 打开脚本）要按同一条责任链定位插件根，不能另写一条查找规则。
+	PluginsPaths string
 	// Out 是编排面读数与降级提示的去处；nil = os.Stderr。
 	Out io.Writer
 }

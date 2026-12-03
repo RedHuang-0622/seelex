@@ -250,4 +250,14 @@ package hub
 //     （仲裁结论的有序 wake 列表随输入走，hub.ResolveChatTurn 产出、宿主按序
 //     串行切人设；S05/S06）。旧宿主不带该字段时投递语义与 v30 前批逐字一致
 //     ——additive + omitempty，无需升版。
-const ProtoVersion = 30
+//
+//   - v31：**输入框文档上传/读取**（docs/2026-12-03-document-io/，S0 契约冻结）。
+//     新增三个驱动 → 板方法 `media.attach_document` / `media.resolve_document` /
+//     `media.read_document`（形状见 p4_document.go）。文档复用图片分片的
+//     `upload_id` / `offset` / `finish` 机制（单帧仍是 512 KiB），但 DTO、落盘种类
+//     与上限独立：文档 100 MiB，表格/纯文本 32 MiB；既有 `media.attach` /
+//     `media.resolve` / `media.read` 的形状与图片上限**一格未动**。
+//     升版理由与 v2/v5 同源：旧板子认不出这三个名字，只能回 UNKNOWN_METHOD——
+//     让它显式回错，而不是把文档当成图片收下或静默丢弃。**只加不删**：既有方法、
+//     帧字段、13 个错误码零改动。
+const ProtoVersion = 31

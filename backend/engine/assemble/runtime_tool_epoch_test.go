@@ -87,3 +87,40 @@ func TestSetRuntimeVisibilityProjectionInvalidatesFrozenToolsOnGoalTransition(t 
 		t.Fatalf("goal activation did not refresh frozen tools, got %+v", got)
 	}
 }
+
+// 插件切换/重载/MCP 加载会改注册面，但**不是**在回合边界上发生的：
+// 不主动失效冻结视图的话，下一轮派发仍按旧列表判可见性，刚注册的工具
+// 会被拒成 "unavailable in toolset epoch 0"（2026-12-04 TUI 实机复现）。
+func TestInvalidateToolEpochsDropsFrozenViews(t *testing.T) {
+	runtime := &Runtime{}
+	base := &changingToolRuntime{tools: []types.Tool{toolDefinition("read")}}
+	runtime.SetToolCatalogForSession("session-a", 1, []Tool{{Name: "read"}})
+	wrapped := &frozenToolRuntime{runtime: runtime, base: base}
+	ctx := taskcontext.WithSessionID(context.Background(), "session-a")
+
+	if _, err := wrapped.Dispatch(ctx, "mbd-studio__model__activeModel", "{}"); err == nil {
+		t.Fatal("新工具在旧视图下必须被拒（前提）")
+	}
+
+	base.tools = append(base.tools, toolDefinition("mbd-studio__model__activeModel"))
+	runtime.InvalidateToolEpochs()
+
+	if _, err := wrapped.Dispatch(ctx, "mbd-studio__model__activeModel", "{}"); err != nil {
+		t.Fatalf("失效后应可派发: %v", err)
+	}
+	visible := wrapped.VisibleTools(ctx)
+	if len(visible) != 2 {
+		t.Fatalf("失效后视图应重新取当前面，got %+v", visible)
+	}
+
+	runtime.contextEpochMu.RLock()
+	epoch := runtime.toolEpochBySID["session-a"]
+	_, catalogKept := runtime.toolCatalogBySID["session-a"]
+	runtime.contextEpochMu.RUnlock()
+	if epoch != 2 {
+		t.Fatalf("epoch = %d, want 2（1 -> 递增）", epoch)
+	}
+	if catalogKept {
+		t.Fatal("冻结目录必须被丢弃")
+	}
+}

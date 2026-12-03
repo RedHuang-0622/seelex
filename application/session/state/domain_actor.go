@@ -7,6 +7,8 @@ package sessionstate
 // actor 后不再有任何共享 mutex。每会话数据（View/Chat/Queue）仍在单元
 // 内部串行（下一阶段 per-session actor）。
 
+import "context"
+
 type domainCmdKind int
 
 const (
@@ -17,6 +19,13 @@ const (
 	domainCmdLive
 	domainCmdSetActive
 	domainCmdActiveID
+	// 进程内 role/teammate 回合的活登记表（见 role_turn_cancel.go）。它不是
+	// SessionUnit：role 回合是派生执行面，登记成单元会让 UnitIDs/Live 与
+	// "任意会话在跑"的判据把空闲角色误读成在跑聊天回合。
+	domainCmdRegisterRoleTurn
+	domainCmdReleaseRoleTurn
+	domainCmdTakeRoleTurn
+	domainCmdRoleTurnIDs
 	// domainCmdClose 请求 actor 停止：由唯一所有者关闭 stopCh，Close 因此
 	// 天然幂等，且不需要在 Domain 上挂额外共享状态（见共享面约束）。
 	domainCmdClose
@@ -27,6 +36,10 @@ type domainReply struct {
 	ids    []string
 	live   int
 	active string
+	// token 是 roleTurn 登记的世代号（release 只清自己那一项）。
+	token uint64
+	// roleTurnCancel 是 takeRoleTurn 交回的取消函数（无登记 = nil）。
+	roleTurnCancel context.CancelFunc
 }
 
 type domainCmd struct {
@@ -34,6 +47,10 @@ type domainCmd struct {
 	unit  *SessionUnit
 	sid   string
 	reply chan domainReply
+	// roleTurn 命令的三个载荷：归属主会话（枚举用）、取消函数、世代号（释放用）。
+	mainSID string
+	cancel  context.CancelFunc
+	token   uint64
 }
 
 // Domain 是会话域：actor 持有 units 注册表与 activeID（V 指针）。
@@ -59,6 +76,10 @@ func NewDomain() *Domain {
 func (domain *Domain) loop() {
 	defer close(domain.done)
 	units := make(map[string]*SessionUnit)
+	// roleTurns 是进程内 role/teammate 回合的活登记表（键 = 角色会话 ID）；
+	// 与 units 分开持有，不参与 Live()/UnitIDs()（它们问的是"聊天会话"）。
+	roleTurns := make(map[string]roleTurnRegistration)
+	var roleTurnSeq uint64
 	activeID := ""
 	for {
 		select {
@@ -87,6 +108,34 @@ func (domain *Domain) loop() {
 				domain.reply(cmd, domainReply{})
 			case domainCmdActiveID:
 				domain.reply(cmd, domainReply{active: activeID})
+			case domainCmdRegisterRoleTurn:
+				roleTurnSeq++
+				roleTurns[cmd.sid] = roleTurnRegistration{
+					mainSessionID: cmd.mainSID,
+					cancel:        cmd.cancel,
+					token:         roleTurnSeq,
+				}
+				domain.reply(cmd, domainReply{token: roleTurnSeq})
+			case domainCmdReleaseRoleTurn:
+				// 只清自己那一项：旧回合的 release 不得抹掉后来那一轮的新登记。
+				if entry, ok := roleTurns[cmd.sid]; ok && entry.token == cmd.token {
+					delete(roleTurns, cmd.sid)
+				}
+				domain.reply(cmd, domainReply{})
+			case domainCmdTakeRoleTurn:
+				entry, ok := roleTurns[cmd.sid]
+				if ok {
+					delete(roleTurns, cmd.sid)
+				}
+				domain.reply(cmd, domainReply{roleTurnCancel: entry.cancel})
+			case domainCmdRoleTurnIDs:
+				ids := make([]string, 0, len(roleTurns))
+				for sid, entry := range roleTurns {
+					if entry.mainSessionID == cmd.mainSID {
+						ids = append(ids, sid)
+					}
+				}
+				domain.reply(cmd, domainReply{ids: ids})
 			case domainCmdClose:
 				close(domain.stopCh)
 				return

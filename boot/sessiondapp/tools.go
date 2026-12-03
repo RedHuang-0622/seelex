@@ -595,6 +595,8 @@ func RegisterMCPLoadTool(runtime *assemble.Runtime) {
 			if err != nil {
 				return "", fmt.Errorf("mcp_load: %w", err)
 			}
+			// 刚注册了一批 MCP 工具：丢掉冻结视图，否则本会话下一轮派发仍看不见它们。
+			runtime.InvalidateToolEpochs()
 			return fmt.Sprintf("MCP 服务器 %q 已加载，工具 %d 个。可用 MCP 服务器：%v。请重新发起需要这些工具的任务。",
 				args.ServerName, tools, runtime.MCPServerNames()), nil
 		},
@@ -650,6 +652,9 @@ func RegisterPluginSwitchTools(
 		} else if err := plugins.Activate(ctx, name); err != nil {
 			return "", err
 		}
+		// 工具注册面刚变过：丢掉会话级冻结视图，否则下一轮派发仍按旧列表判可见性，
+		// 插件刚注册的 MCP 工具会被拒成 "unavailable in toolset epoch 0"。
+		runtime.InvalidateToolEpochs()
 		ApplyPluginPrompt(eng, plugins)
 		result := map[string]interface{}{
 			"plugin":        runtime.ActivePlugin(),
@@ -740,6 +745,8 @@ func RegisterPluginSelfTools(runtime *assemble.Runtime, plugins *plugin.Manager)
 				log.Printf("plugin: 精选目录登记失败（目录保持原样）: %v", rerr)
 			}
 			report.CatalogRegistered = registered
+			// Reload 可能新增/删除/重新激活插件（工具面随之变化）：同样丢掉冻结视图。
+			runtime.InvalidateToolEpochs()
 			encoded, _ := json.Marshal(report)
 			return string(encoded), nil
 		},

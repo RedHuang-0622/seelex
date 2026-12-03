@@ -146,7 +146,7 @@ export function renderGoalContinuation(frame) {
   const attempts = Number.isFinite(Number(continuation.attempts)) ? Number(continuation.attempts) : 0;
   const maxAttempts = Number.isFinite(Number(continuation.max_attempts)) ? Number(continuation.max_attempts) : 0;
   return `<div class="goal-continuation" data-goal-continuation data-goal-continuation-paused="${paused ? "true" : "false"}">
-        <button type="button" class="goal-continuation-btn" data-goal-pause${canPause ? "" : " disabled"} title="暂停：这张目标不再自己续跑（只写暂停位，不打断正在跑的回合）">${icon("stop", 11)}<span>暂停</span></button>
+        <button type="button" class="goal-continuation-btn" data-goal-pause${canPause ? "" : " disabled"} title="暂停：这张目标不再自动续跑（只停续跑，不打断正在跑的回合；发消息也不会恢复，只有点“继续”才恢复）">${icon("stop", 11)}<span>暂停</span></button>
         <button type="button" class="goal-continuation-btn" data-goal-continue${canContinue ? "" : " disabled"} title="继续：清回 continue 位，真正的续跑由下一次轮边界决定">${icon("refresh", 11)}<span>继续</span></button>
         <span class="goal-continuation-meta" title="这张目标已发出的自动续跑次数 / 生效的次数上限（均已由后端解算）">${materialIcon("history", 12)}<span>${escapeHtml(String(attempts))}/${escapeHtml(String(maxAttempts))}${paused ? " · 已暂停" : ""}</span><span class="sr-only">续跑 ${escapeHtml(String(attempts))}/${escapeHtml(String(maxAttempts))}</span></span>
       </div>`;

@@ -69,6 +69,9 @@ EXTRA_PACKAGES = (
     "middle/view",
     "middle/view/board",
     "middle/view/board/boardtest",
+    # 插件载荷里的独立 main 包：infra 整棵树未纳入生成器（tui/gui 需要分卷），
+    # 这里按单个包登记，保证它的索引也由生成器维护。
+    "infra/mbd-bridge",
 )
 
 # 「搬迁中/收口中」的延后树在 2026-10-17 已全部清空：M5 的搬迁与收口片入库后工作树静默，

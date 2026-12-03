@@ -388,6 +388,38 @@ func (r *Runtime) VisibleTools(ctx context.Context) []Tool {
 	return summarizeTools(r.agt.VisibleTools(ctx))
 }
 
+// InvalidateToolEpochs drops every session's frozen tool view and bumps its epoch.
+//
+// 工具注册面在**回合外**发生变化的每一个入口都必须调它：插件切换/停用、
+// plugins_reload、mcp_create/mcp_load。不调的话，下一轮派发仍然拿冻结列表做
+// 可见性判定，刚注册的 MCP 工具会被判成 "unavailable in toolset epoch 0"
+// （工具表里明明已经出现它们）——2026-12-04 TUI 实机复现。
+func (r *Runtime) InvalidateToolEpochs() {
+	if r == nil {
+		return
+	}
+	r.contextEpochMu.Lock()
+	defer r.contextEpochMu.Unlock()
+	if r.toolEpochBySID == nil {
+		r.toolEpochBySID = make(map[string]uint64)
+	}
+	sessions := make(map[string]struct{}, len(r.toolCatalogBySID)+len(r.frozenToolsBySID))
+	for sessionID := range r.toolCatalogBySID {
+		sessions[sessionID] = struct{}{}
+	}
+	for sessionID := range r.frozenToolsBySID {
+		sessions[sessionID] = struct{}{}
+	}
+	for sessionID := range r.toolEpochBySID {
+		sessions[sessionID] = struct{}{}
+	}
+	for sessionID := range sessions {
+		delete(r.toolCatalogBySID, sessionID)
+		delete(r.frozenToolsBySID, sessionID)
+		r.toolEpochBySID[sessionID]++
+	}
+}
+
 // SetToolCatalogForSession freezes the provider schema for one session.
 func (r *Runtime) SetToolCatalogForSession(sessionID string, epoch uint64, catalog []Tool) {
 	sessionID = strings.TrimSpace(sessionID)

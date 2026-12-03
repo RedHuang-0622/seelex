@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/RedHuang-0622/Seele/types"
@@ -207,7 +208,7 @@ func (m *Manager) Filter(tools []types.Tool) []types.Tool {
 	filtered := make([]types.Tool, 0, len(tools))
 	for _, tool := range tools {
 		name := tool.Function.Name
-		if len(def.Include) > 0 && !matchesAnyPattern(name, def.Include) {
+		if len(def.Include) > 0 && !ownedByPlugin(def, name) && !matchesAnyPattern(name, def.Include) {
 			continue
 		}
 		if matchesAnyPattern(name, def.Exclude) {
@@ -218,13 +219,27 @@ func (m *Manager) Filter(tools []types.Tool) []types.Tool {
 	return filtered
 }
 
+// ownedByPlugin 报告一个工具名是否由**该插件自己声明的 MCP server** 提供。
+//
+// 为什么需要它：include 是**原生工具**白名单（`switch_plugin`、`bash` 这类），
+// 而 MCP 工具的运行名是 `<plugin>__<server>__<tool>`（见 plugin/manager.go 的
+// attachServerLocked 与 mcp provider 的多 server 前缀）。拿 include 去卡它们，
+// 结果是"插件声明了 MCP server、工具也注册了，但 agent 一个都看不见"——
+// 与 plugins/README.md 的「MCP 工具随声明自动进入工具面」正好相反。
+// 这里按名字前缀放行插件自有的 MCP 面；exclude 仍是硬否决。
+func ownedByPlugin(def Def, name string) bool {
+	return def.Name != "" && strings.HasPrefix(name, def.Name+"__")
+}
+
 // VisibleName 报告一个工具名在**装配集合**（多个插件定义）下是否可见。
 //
 // 语义（多插件是 Filter 单插件口径的自然推广，单元素集合与 Filter 完全同解）：
 //   - **exclude 是硬否决**：任一装配插件的 exclude 命中它 → 不可见（exclude 取
 //     并集后硬拆）；
 //   - **include 是准入并集**：至少一个装配插件接纳它（没写 include 的插件不设
-//     准入 = 接纳）→ 可见。
+//     准入 = 接纳）→ 可见；
+//   - **插件自有的 MCP 工具始终被其拥有者接纳**：名字前缀 `<插件名>__` 命中
+//     装配集合里的某个插件时，include 不参与裁决（见 ownedByPlugin）。
 //
 // defs 为空 = 没装配插件：**一律可见**（不装配就不改变工具面）。
 //
@@ -239,7 +254,7 @@ func VisibleName(defs []Def, name string) bool {
 		if matchesAnyPattern(name, def.Exclude) {
 			return false
 		}
-		if len(def.Include) == 0 || matchesAnyPattern(name, def.Include) {
+		if len(def.Include) == 0 || ownedByPlugin(def, name) || matchesAnyPattern(name, def.Include) {
 			admitted = true
 		}
 	}

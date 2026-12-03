@@ -407,6 +407,8 @@ fi
 if want gui; then
   sync_package_config
   sync_package_plugins
+  # 插件自带的桥接程序：参数只在 scripts/build-mbd-bridge.sh 一处。
+  bash "$ROOT/scripts/build-mbd-bridge.sh" "$(go env GOOS)" "$(go env GOARCH)" "$ROOT/dist/seelex-gui-dev"
   install_launcher seelex_gui "$ROOT/dist/seelex-gui-dev/seelex-gui.exe"
 fi
 if want startup; then
