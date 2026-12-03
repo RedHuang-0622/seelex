@@ -338,3 +338,42 @@ func TestSessionReadsTitleComesFromDisk(t *testing.T) {
 		t.Fatalf("默认项目 ProjectID 应为空串，实际 %q", page.ProjectID)
 	}
 }
+
+// TestSessionReadsFallsBackToDefaultWhenBoundDirOnlyHasFrameworkEvents 复现真实缺陷：
+// Dot 会话绑定到 `chat:<sid>`，盘上 `chat_sessions/<sid>/` 仅有 `framework-events.json`
+// （无 metadata/guide.json），而实际对话行落在默认项目 `""`。pageAt 不得把仅有审计文件的
+// 目录当作有效会话目录返回空页，必须与 locateSessionRows 共用 active() 判据并回退读到历史。
+func TestSessionReadsFallsBackToDefaultWhenBoundDirOnlyHasFrameworkEvents(t *testing.T) {
+	const sid = "s-dot-audit-only"
+	_, stores := sessionReadsFixture(t, 6, "", sid)
+
+	// 在绑定作用域 chat:<sid> 目录中仅落一个 framework-events.json（无 metadata/guide.json）。
+	chatProject := storeroot.ChatSessionProject(sid)
+	repo, ok := stores.Router.jsonRepository()
+	if !ok {
+		t.Fatal("expected jsonRepository")
+	}
+	chatDir := repo.sessionDir(Key{ProjectID: chatProject, SessionID: sid})
+	if err := os.MkdirAll(chatDir, 0o700); err != nil {
+		t.Fatalf("mkdir chatDir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(chatDir, "framework-events.json"), []byte("[]"), 0o600); err != nil {
+		t.Fatalf("write framework-events.json: %v", err)
+	}
+
+	reads := NewSessionReads(stores.Router, func(string) (string, bool) { return chatProject, true })
+	snap, err := reads.Snapshot(context.Background(), sid, 10)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if len(snap.Rows) != 6 || snap.Total != 6 {
+		t.Fatalf("Snapshot 应回退读到默认项目 6 行历史，实得 rows=%d total=%d", len(snap.Rows), snap.Total)
+	}
+	hist, err := reads.History(context.Background(), sid, 4, 4)
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if len(hist.Rows) != 4 || !hist.SeamFound {
+		t.Fatalf("History 应回退读到接缝页 4 行，实得 rows=%d seam=%v", len(hist.Rows), hist.SeamFound)
+	}
+}

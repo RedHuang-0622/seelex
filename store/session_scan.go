@@ -110,7 +110,7 @@ func (s *SessionScanner) ScanSessions(ctx context.Context) (SessionScan, error) 
 				continue
 			}
 			relative := project.Name() + "/" + session.Name()
-			scanned, reason := scanSessionDir(filepath.Join(projectDir, session.Name()))
+			scanned, reason := scanSessionDir(filepath.Join(projectDir, session.Name()), false)
 			if reason != "" {
 				scan.Failures = append(scan.Failures, SessionScanFailure{Path: relative, Reason: reason})
 				continue
@@ -118,12 +118,58 @@ func (s *SessionScanner) ScanSessions(ctx context.Context) (SessionScan, error) 
 			scan.Sessions = append(scan.Sessions, scanned)
 		}
 	}
+	// v30 M1：同步扫描 `<dataRoot>/chat_sessions/<chat_session_id>/`，避免 Dot 1:1 / 群聊
+	// 会话在 Hub 重启重建时漏扫（漏扫会导致 LastSeq=0 被误判为未物化空草稿）。
+	s.scanChatSessions(ctx, &scan)
 	return scan, nil
 }
 
+func (s *SessionScanner) scanChatSessions(ctx context.Context, scan *SessionScan) {
+	chatRoot := storeroot.ChatSessionsRoot(s.root)
+	entries, err := os.ReadDir(chatRoot)
+	if err != nil {
+		return
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	indexByID := make(map[string]int, len(scan.Sessions))
+	for i, item := range scan.Sessions {
+		indexByID[item.SessionID] = i
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == "_index" {
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		dir := filepath.Join(chatRoot, entry.Name())
+		// 跳过仅有 framework-events.json 的未物化目录（与 active / locateSessionRows 同口径）。
+		if !isLayoutSessionDir(dir) {
+			continue
+		}
+		scanned, reason := scanSessionDir(dir, true)
+		if reason != "" {
+			scan.Failures = append(scan.Failures, SessionScanFailure{
+				Path: storeroot.ChatSessionsDirName + "/" + entry.Name(), Reason: reason,
+			})
+			continue
+		}
+		if existingIdx, ok := indexByID[scanned.SessionID]; ok {
+			if scanned.LastSeq > scan.Sessions[existingIdx].LastSeq {
+				scan.Sessions[existingIdx] = scanned
+			}
+			continue
+		}
+		indexByID[scanned.SessionID] = len(scan.Sessions)
+		scan.Sessions = append(scan.Sessions, scanned)
+	}
+}
+
 // scanSessionDir 读一个会话目录；返回 reason 非空即"这条目录不能用"（不影响其余）。
-func scanSessionDir(dir string) (ScannedSession, string) {
-	guide, reason := readSessionGuide(dir)
+// rawDirName=true 表示 chat_sessions/<session_id>/ 布局（目录名直接等于 session_id）；
+// false 表示 sessions-json/project-*/session-<hash>/ 布局。
+func scanSessionDir(dir string, rawDirName bool) (ScannedSession, string) {
+	guide, reason := readSessionGuide(dir, rawDirName)
 	if reason != "" {
 		return ScannedSession{}, reason
 	}
@@ -156,7 +202,7 @@ type scannedGuideMeta struct {
 //
 // 额外校验目录名 == "session-"+Hash(session_id)：目录被改名/错拷时，身份与
 // 落点就不一致了——这种目录宁可报坏，也不能拿它当另一个会话的落点。
-func readSessionGuide(dir string) (scannedGuideMeta, string) {
+func readSessionGuide(dir string, rawDirName bool) (scannedGuideMeta, string) {
 	path := filepath.Join(dir, "metadata", "guide.json")
 	data, err := storeroot.ReadSharedFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -178,7 +224,11 @@ func readSessionGuide(dir string) (scannedGuideMeta, string) {
 	if strings.TrimSpace(guide.SessionID) == "" {
 		return scannedGuideMeta{}, "metadata/guide.json 里 session_id 为空（无法确定会话身份）"
 	}
-	if want := "session-" + storeroot.Hash(guide.SessionID); want != filepath.Base(dir) {
+	want := "session-" + storeroot.Hash(guide.SessionID)
+	if rawDirName {
+		want = guide.SessionID
+	}
+	if want != filepath.Base(dir) {
 		return scannedGuideMeta{}, fmt.Sprintf(
 			"目录名与内容不一致：guide.session_id=%q 应对应 %q，实际目录 %q",
 			guide.SessionID, want, filepath.Base(dir))

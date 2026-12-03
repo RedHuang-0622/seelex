@@ -373,17 +373,11 @@ func (reads *SessionReads) pageAt(ctx context.Context, sessionID, projectID stri
 			return errors.New("session storage: session reads require the json session layout")
 		}
 		key := Key{ProjectID: resolvedProjectID, SessionID: sessionID}
-		directory := jsonRepository.sessionDir(key)
-		if _, statErr := os.Stat(directory); statErr != nil {
-			if errors.Is(statErr, fs.ErrNotExist) {
-				// 目录不存在 = 这个会话在这个作用域里还没有任何已落盘内容。
-				// **不在这里报"会话不存在"**：会话是否存在由板子的索引判
-				// （`server.sessionEntry`），而"刚建、还没提交"与"索引陈旧"
-				// 在盘上长得一模一样——把后者说成前者会让人以为刚建的会话
-				// 打不开。
-				return nil
-			}
-			return statErr
+		if !jsonRepository.active(key) {
+			// 与 locateSessionRows 共用唯一会话目录判据（active → metadata/guide.json）：
+			// 仅有 framework-events.json 的散落目录不是有效会话目录，交由 pageElsewhere
+			// 决定是回退默认项目还是显式报错，绝不返回假空页。
+			return nil
 		}
 		engine := jsonRepository.layout
 		found = true

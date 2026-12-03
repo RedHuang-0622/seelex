@@ -314,3 +314,45 @@ func TestSessionScannerReadsSubsessionAndEphemeralFlagsFromGuide(t *testing.T) {
 		t.Fatalf("scanned flags = (subsession=%v, ephemeral=%v), want (true, true)", got.IsSubsession, got.Ephemeral)
 	}
 }
+
+// TestSessionScannerScansChatSessionsRoot 钉住 v30 M1 聊天会话目录扫描：
+// 落在 `<dataRoot>/chat_sessions/<sid>/` 的 Dot 1:1 / 群聊会话必须被 Hub 启动重建扫到，
+// 拿到真实 LastSeq（避免 Hub 重启后把已有历史的 Dot 会话误判为 LastSeq=0 的空草稿）。
+func TestSessionScannerScansChatSessionsRoot(t *testing.T) {
+	stores, sessionsRoot := newScanTestRoot(t)
+	dataRoot := filepath.Dir(sessionsRoot)
+
+	const sid = "s-dot-scan-1"
+	projectID := storeroot.ChatSessionProject(sid)
+	rows := []Event{
+		{Seq: 1, Kind: EventKindUserInput, Role: "user", Content: "hi", CreatedAt: time.Now().UTC()},
+		{Seq: 2, Kind: EventKindUserInput, Role: "user", Content: "hello", CreatedAt: time.Now().UTC()},
+	}
+	if err := NewCommitWriter(stores.Router).WriteMessages(context.Background(), projectID, sid, rows); err != nil {
+		t.Fatalf("WriteMessages: %v", err)
+	}
+	// 同时放一个仅有 framework-events.json 的未物化目录，扫描器必须跳过而非报错。
+	auditOnly := filepath.Join(dataRoot, storeroot.ChatSessionsDirName, "s-dot-audit-only")
+	if err := os.MkdirAll(auditOnly, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(auditOnly, "framework-events.json"), []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	scan, err := NewSessionScanner(sessionsRoot).ScanSessions(context.Background())
+	if err != nil {
+		t.Fatalf("ScanSessions: %v", err)
+	}
+	if len(scan.Failures) != 0 {
+		t.Fatalf("仅有 framework-events.json 的目录不应算扫描失败: %+v", scan.Failures)
+	}
+	byID := scanByID(t, scan)
+	got, ok := byID[sid]
+	if !ok {
+		t.Fatalf("ScanSessions 漏扫 chat_sessions/%s: %+v", sid, scan.Sessions)
+	}
+	if got.LastSeq != 2 {
+		t.Fatalf("LastSeq = %d, want 2", got.LastSeq)
+	}
+}
