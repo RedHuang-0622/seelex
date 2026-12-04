@@ -5,9 +5,11 @@ import (
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 )
 
 func TestEveryBuiltinProfileResolves(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	agentsDir := builtinAgentsDir(t)
 	pluginsDir := filepath.Join(filepath.Dir(agentsDir), "plugins")
 
