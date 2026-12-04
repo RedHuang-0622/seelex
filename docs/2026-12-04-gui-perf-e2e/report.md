@@ -271,6 +271,61 @@ total= 1911  application=1069  plugins= 630
 某段确定性变慢——所以即使按段落优化，验收也必须在"并发冷启动 + 扫描器在场"的条件下量，
 否则读数只代表空载机器。
 
+## 6.2 二级探针（已落地）：把黑盒拆开量
+
+一级探针只能回答"哪一大段慢"。本轮加了第二级读数，**只报名字、不报耗时**——
+计时与日志格式留在组合根（`boot/sessiondapp` 的 `stageSpans`），应用层不认识日志：
+
+| 二级名字 | 位置 | 覆盖什么 |
+|---|---|---|
+| `coldload.read` | `application/session/history.resumeSessionCold` | 三次持久读（record / history / transcript） |
+| `coldload.assemble` | 同上 | 历史装配（窗口裁剪、事件到消息的投影） |
+| `coldload.restore` | 同上 | 装进引擎（尾部窗口 → 引擎历史） |
+| `coldload.profile` | 同上 | 读该会话的权限模式（**又一次磁盘读**） |
+| `coldload.locked` | 同上 | 视图锁内的激活 / 任务恢复 / 视图安装 |
+| `coldload.publish` | 同上 | 发布首个快照/投影 |
+
+**为什么装配段（`application.*`）这轮只做到一级**：两道门挡住了。
+
+1. `application/assembly` 有行数预算（`application/testdata/application_budget.json`
+   的 `assembly_production_line_limit = 6898`，**已顶格**）；往里塞 6 个 mark 会直接
+   顶穿那道 ratchet。
+2. `boot/sessiondapp/application.go` 与 `contract/ports.go` 此刻正被**别人未提交的
+   插件刷新改动**占着——探针是纯观测面，不该逼这两处为它腾位置（探针最终走
+   `application/session/history` 的包级 `SetStageProbe`，与同目录的 `probeOut`
+   同一条纪律：进程启动时设一次，之后只读）。
+
+所以装配段的三分（`application.ports` / `application.new` / `application.dream`）与
+`assembly.New` 内部的六分，都排到"装配层腾出预算 + 那两处落地"之后（plan.md M6）。
+
+跑法（`-v` 看毫秒；`SEELEX_PROBE_SEED_MESSAGES` 调历史规模）：
+
+```text
+go test ./boot/sessiondapp/ -run 'TestAssemblyProbeStaysPresent|TestColdLoadStageProbes' -v
+SEELEX_PROBE_SEED_MESSAGES=1000 go test ./boot/sessiondapp/ -run TestColdLoadStageProbes -v
+```
+
+冷恢复按历史长度的实测（本机，临时数据根，seed = 事件行数）：
+
+| seed | read | assemble | restore | profile | locked | publish | resume（一级） |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 4 | 11 | 2 | 7 | 0 | 5 | 30 |
+| 200 | 8 | 10 | 8 | 7 | 0 | 12 | 46 |
+| 1000 | 29 | 23 | 34 | 9 | 0 | 14 | 111 |
+
+三条结论（本节唯一属于推断的部分，其余都是读数）：
+
+1. **`read` / `assemble` / `restore` 随历史线性增长**（1→1000 行各涨 5–17 倍），是
+   "历史越长越慢"的真实来源；而 `profile`（5–9ms）与 `publish`（5–14ms）几乎是**固定成本**。
+   3857ms 那种尾部要么是历史确实很长，要么是这三段撞上磁盘/扫描器——两者都能在下一
+   现场用这组名字直接判死。
+2. **`coldload.profile` 是一次可以从关键路径上摘掉的磁盘读**：会话权限模式在冷恢复里
+   单独读一次设置 blob（5–9ms，与历史长度无关）。它属于"打开会话后才需要"的信息，
+   完全可以先出内容、再补模式，或与 `read` 的几次读合并。
+3. 装配侧空载实测 `stage=application` 5–6ms、`resume` 30–46ms——正常路径都不慢，
+   6.5s / 3.8s 都是尾部；所以下一步不是"优化某个函数"，而是**让尾部可归因**
+   （段内探针已在冷恢复落地，装配段等预算）。
+
 ---
 
 ## 7 本次交付清单

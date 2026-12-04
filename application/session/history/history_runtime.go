@@ -127,6 +127,7 @@ func (service *Runtime) resumeSessionColdInBackground(sessionID, previousID stri
 // 自身的状态装载（引擎驻留、可见投影、任务槽），不发布基线、不抢占当前视图。
 func (service *Runtime) resumeSessionCold(sessionID string, activateEpoch uint64) error {
 	loaded, err := service.components.sessionColdRead.Read(sessionID)
+	service.markStage("coldload.read")
 	if err != nil {
 		return err
 	}
@@ -138,14 +139,17 @@ func (service *Runtime) resumeSessionCold(sessionID string, activateEpoch uint64
 	historyTotal := loaded.HistoryTotal
 	transcript := loaded.Transcript
 	assembledHistory, err := service.components.sessionColdHistory.Assemble(sessionID, loaded)
+	service.markStage("coldload.assemble")
 	if err != nil {
 		return err
 	}
 	transcript = assembledHistory.Transcript
 	transcriptRenumbered := assembledHistory.Renumbered
 	engineHistory := assembledHistory.EngineHistory
-	if err := service.components.sessionColdRestore.Restore(sessionID, location, engineHistory); err != nil {
-		return err
+	restoreErr := service.components.sessionColdRestore.Restore(sessionID, location, engineHistory)
+	service.markStage("coldload.restore")
+	if restoreErr != nil {
+		return restoreErr
 	}
 
 	window := applicationpolicy.Get().HistoryWindow
@@ -172,6 +176,7 @@ func (service *Runtime) resumeSessionCold(sessionID string, activateEpoch uint64
 	// 需求变更（P1-1）：冷加载读回目标会话的权限档位（含磁盘读，在锁外完成；
 	// 内存态落地在下面拿到会话单元之后）。
 	storedProfile := service.readStoredPermissionProfile(sessionID)
+	service.markStage("coldload.profile")
 
 	service.ViewMu.Lock()
 	activation := service.components.sessionColdActivation.PrepareLocked(
@@ -213,9 +218,36 @@ func (service *Runtime) resumeSessionCold(sessionID string, activateEpoch uint64
 		&service.Core.Snapshot,
 	)
 	service.ViewMu.Unlock()
-	return service.components.sessionColdPublish.Publish(
+	service.markStage("coldload.locked")
+	result := service.components.sessionColdPublish.Publish(
 		sessionID, location, record, mayActivate, committed.Revision, committed.SystemPrompt,
 	)
+	service.markStage("coldload.publish")
+	return result
+}
+
+// stageProbe 是冷加载二级探针的进程级落点（nil = 不打点）。
+//
+// 为什么是包级而不是 Deps 的一格：`application/assembly` 有行数预算（已顶格），
+// `contract.Dependencies` 与 `boot/sessiondapp/application.go` 此刻正被别人未提交的
+// 插件刷新改动占着——探针是纯粹观测面，不该逼着任何一个共享结构为它腾位置。
+// 与同一个组合根里的 `probeOut` 同一条纪律：进程启动时设一次，之后只读。
+var stageProbe func(stage string)
+
+// SetStageProbe 设置冷加载二级探针的写出点（组合根在装配前调一次；nil = 关闭）。
+// 它只影响打点，不改变任何加载行为。
+func SetStageProbe(probe func(stage string)) {
+	stageProbe = probe
+}
+
+// markStage 是冷加载二级探针的唯一写出点（未装配探针时是空操作）。
+//
+// 只报名字不报耗时：计时与日志格式归组合根（boot 的 stageSpans）。
+func (service *Runtime) markStage(stage string) {
+	if service == nil || stageProbe == nil {
+		return
+	}
+	stageProbe(stage)
 }
 
 // attachSessionContextFor 把目标会话的 context 模块（system prompt + 四栈）挂到

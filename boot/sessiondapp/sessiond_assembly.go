@@ -12,6 +12,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/application"
 	"github.com/RedHuang-0622/seelex/application/assembly"
+	applicationsessionhistory "github.com/RedHuang-0622/seelex/application/session/history"
 	"github.com/RedHuang-0622/seelex/application/workstream"
 	"github.com/RedHuang-0622/seelex/backend/engine/agentprofile"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
@@ -201,6 +202,46 @@ func probeStage(stage string, start time.Time) {
 	fmt.Fprintf(probeOut, "[probe] stage=%s ms=%d\n", stage, time.Since(start).Milliseconds())
 }
 
+// stageSpans 是**二级探针**的计时器：应用层只在自己的装配边界上报一个名字
+// （`application.execution` / `coldload.read` …），相邻两次报名的间隔在这里算成
+// 毫秒，并复用同一行格式 `[probe] stage=<name> ms=<delta>`。
+//
+// 为什么计时放在组合根：应用层不该认识日志格式（它连 probeOut 都没有），也不该为
+// 诊断持有时钟状态；组合根本来就握着 probeOut 与装配起点。名字只在有探针时才被
+// 打点——`probeStage` 写失败被丢弃，装配本身不受影响。
+//
+// 语义边界（别把这两类读数混着读）：
+//   - 一级探针（runtime/plugins/application/…）是**阶段总耗时**；
+//   - 二级探针（application.* / coldload.*）是**同一段内部的相邻间隔**，
+//     它们之和 ≈ 对应的一级探针值（差值就是没被标记的零碎语句）。
+type stageSpans struct {
+	last time.Time
+}
+
+// newStageSpans 以装配起点为第一次报名的计时基点。
+func newStageSpans(start time.Time) *stageSpans {
+	return &stageSpans{last: start}
+}
+
+// mark 记一次边界：打一行"距上一次边界多久"。nil 接收者安全（未启用 = 空操作）。
+func (spans *stageSpans) mark(stage string) {
+	if spans == nil || stage == "" {
+		return
+	}
+	now := time.Now()
+	probeStage(stage, spans.last)
+	spans.last = now
+}
+
+// restart 把计时基点挪到"现在"：同一套二级探针要覆盖两段彼此不相邻的工作
+// （装配 → 冷恢复）时，中间那些零碎语句（离载、组件取用）不该被算进冷恢复的第一格。
+func (spans *stageSpans) restart() {
+	if spans == nil {
+		return
+	}
+	spans.last = time.Now()
+}
+
 // sessionHostRuntimeLimits 返回会话宿主生效的 runtime 块：**强制**打开
 // allow_multi_process（D11）。
 //
@@ -370,6 +411,15 @@ func runSessionAssemblyWithScope(
 	}
 	probeStage("activate", stageMark)
 	stageMark = time.Now()
+	// 二级探针（冷加载段）：段内边界（coldload.read/assemble/restore/profile/locked/
+	// publish）由 application/session/history 在 resumeSessionCold 里上报，这里只把
+	// 计时器挂上——进程启动时设一次，nil 即关闭。
+	//
+	// 装配段（`application`）暂不段内切分：`application/assembly` 有行数预算（已顶格），
+	// 而 `boot/sessiondapp/application.go` 与 `contract.Dependencies` 正被别人未提交的
+	// 插件刷新改动占着。等那两处落地后再补 `application.*`（plan.md M6）。
+	appSpans := newStageSpans(stageMark)
+	applicationsessionhistory.SetStageProbe(appSpans.mark)
 	app, err := InitApplication(engine, runtime, pluginManager, sessionManager, skillRegistry,
 		workspaces, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, taskStates, storePath,
 		InitialSessionOptions{
@@ -395,6 +445,9 @@ func runSessionAssemblyWithScope(
 			return fail(fmt.Errorf("boot: reset empty host bundle for %q: %w", sessionID, err))
 		}
 		stageMark = time.Now()
+		// 冷恢复用同一套二级探针（`coldload.*`），但计时基点挪到此刻：装配收尾与
+		// 离载之间那几毫秒不该被算进 `coldload.read`。
+		appSpans.restart()
 		if err := assembly.ComponentsFor(app).Session.Resume.Resume(sessionID); err != nil {
 			return fail(fmt.Errorf("boot: resume persisted host session %q: %w", sessionID, err))
 		}
