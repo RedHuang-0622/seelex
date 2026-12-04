@@ -201,7 +201,7 @@ policy.write 驱动段：n=1000 p50<1µs p95=516µs p99=540.5µs max=1.063ms 失
 
 | 项 | 状态 | 原因 | 下一步 |
 |---|---|---|---|
-| 新建会话 **max** 11.1s > 6s | **未达标** | sessiond 装配尾部：2528 次里 73 次 > 1s、1 次 > 6s；`plugins` 段 19/2528 次 > 500ms（最高 3524ms），与首次文件系统读取/Defender 扫描一致 | 插件/技能 **manifest 缓存 + 失效检测**（mtime/size 指纹），冷/热对比；这是 plan.md 的 M6，本轮未做 |
+| 新建会话 **max** 11.1s > 6s | **未达标** | 见下方「按段落拆解」：**不是 plugins 主导**（慢块里 plugins 只当第一 7/73 次）；新建会话型装配最慢的 5 次里 4 次是 `application`（`InitApplication`）占大头 | 给 `InitApplication` 与 `Session.Resume` 加二级探针（这两段目前各是一块黑盒）；**按用户裁决不做 plugins manifest 缓存** |
 | 新建会话 p50/p95/p99 | 达标（311 / 782 / 1911ms） | — | 与任务书的 5540ms 不符：那一档是**尾部**（同批数据 max 11111ms），不是中位。以可复现证据为准 |
 | 权限切换 **全链** P99 ≤ 1s | **未验证** | 需要真 GUI + 真 hub + 真 sessiond 多进程环境；本机无可用 accounts 配置与 provider，且不能动用户数据根 | 用 `--debug-endpoint` 起 scratch 数据根做 GUI E2E（口径见 `docs/2026-11-12-new-session-perf/record.md`），把 GUI→hub→sessiond→回执→渲染全链埋点 |
 | TTFT **端到端** P99 ≤ 5s | **未验证** | 依赖真实 provider（历史实测 provider 首字 ~1.2s 占主导）；本轮只证明"渲染段不再是瓶颈" | 同上真机 E2E；渲染段已把每帧 62→13ms |
@@ -211,6 +211,63 @@ policy.write 驱动段：n=1000 p50<1µs p95=516µs p99=540.5µs max=1.063ms 失
 | `-race` | **未执行** | Windows 本地 `CGO_ENABLED=0` | CI（Linux）跑 `-race -coverpkg=./...` |
 | 会话规模对照（Zcode 对照组） | **未做** | 需要同设备同 provider 跑对照，且 Zcode 是外部产品 | 按任务书 §七 的场景表做 A/B，明确记录不可控变量 |
 | `go test ./gui` 全量 | **本环境有 1 条既有失败** | `TestGUIDraftFirstTurnEventsArriveLive`：`并发快照轮询下宿主装配应为 1 次…实际 0 次`。**与本次改动无关**——把 `hubclient.Snapshot` 的预算改动临时回退后该用例仍然同样失败（0.03s 内 0 次装配，属环境缺件）；`go test ./gui -short` 全绿 | 在具备 sessiond 产物/配置的环境跑全量；该用例是 `*_live_test.go` 一族 |
+
+---
+
+## 6.1 新建会话 max 11.1s 的按段落拆解（回答"为什么没达标、该往哪看"）
+
+口径：`sessiond` 装配探针（`[probe] stage=*`）覆盖本机 9 个日志、**2522 次启动**。
+`total` 就是这些段落之和，所以任一段爆掉 total 必爆。
+
+**全部启动的段分布**
+
+| 段 | n | p50 | p95 | p99 | max | >1s | >3s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| total | 2528 | 311 | 782 | 1911 | **11111** | 73 | 11 |
+| `application`（`InitApplication`） | 2528 | 37 | 251 | 432 | **6476** | 5 | 2 |
+| `resume`（`Session.Resume.Resume`） | 1998 | 236 | 556 | 1142 | **3857** | 27 | 4 |
+| `plugins` | 2528 | 9 | 28 | 135 | 3524 | 3 | 1 |
+| `engine` | 2528 | 1 | 5 | 29 | 874 | 0 | 0 |
+| `runtime` | 2528 | 15 | 37 | 82 | 465 | 0 | 0 |
+| 其余 7 段 | — | ≤5 | ≤16 | ≤48 | ≤449 | 0 | 0 |
+
+**73 次慢块（total > 1s）里"占比最大的那一段"是谁**
+
+- `resume` **55 次**（75%）
+- `application` 11 次
+- `plugins` 7 次
+
+**新建会话（无 `resume` 的 524 次，即草稿会话）单独看**
+
+- p50 186ms / p95 476ms / p99 1459ms / **max 11111ms**；>1s 8 次（1.5%），>3s 3 次（0.57%）
+- 最慢 5 次的逐段：
+
+```text
+total=11111  application=6476  plugins=3524  engine=874  runtime=163  （其余 ≤37）
+total= 3720  application=2961  plugins= 658  scheduled=29 activate=21
+total= 3184  plugins    =2437  application=447
+total= 2569  application=2430
+total= 1911  application=1069  plugins= 630
+```
+
+结论（三条，逐条对应你的问题）：
+
+1. **为什么仍然没达标**：本轮**一行都没改 sessiond 装配**——`plan.md` 的 D16 就写着"未做"。
+   渲染/输入/图片/回执预算是另一条链路，改它们不会让装配的尾部变短。
+   另外 6s 预算只覆盖**装配段**：p99 = 1911ms 是达标的，不达标的是 **max**（1/524 ≈ 0.19%）。
+2. **我上一轮把下一步指错了**：说"插件 manifest 缓存"是按 `plugins` 那段的最大值（3524ms）推的，
+   但按"谁主导慢块"统计，plugins 只占 7/73；新建会话型最慢的 5 次里 4 次是 `application` 占大头。
+   所以你说的"plugins 那边忽略掉"恰好对——照原计划做缓存，治不到这 55 次 resume 主导、
+   以及 6476ms 的 application。
+3. **当前埋点不够回答"application 里花在哪"**：`InitApplication` 与 `Session.Resume.Resume`
+   在探针里各是**一整块黑盒**（一段 6476ms、一段 3857ms）。这两段必须再分 3–5 段
+   （store 读 / 历史反序列化 / 上下文与工具投影重建 / 注册表与模板构建），先有子分段读数，
+   才谈优化谁。这是下一步的第一件事。
+
+补充一条环境证据：73 次慢块里 **40 次集中在 2026-11-10 一天**，7 次是当天第一次启动
+（冷缓存）。这更像"整机 IO/CPU 被抢（Defender 全盘扫描、多个 sessiond 并行冷启动）"而不是
+某段确定性变慢——所以即使按段落优化，验收也必须在"并发冷启动 + 扫描器在场"的条件下量，
+否则读数只代表空载机器。
 
 ---
 
@@ -250,10 +307,12 @@ policy.write 驱动段：n=1000 p50<1µs p95=516µs p99=540.5µs max=1.063ms 失
 
 ## 8 尚存技术债务与建议
 
-1. **sessiond 装配尾部**（最大项）：插件/技能目录读取没有 manifest 缓存，冷读受文件系统与
-   Defender 影响（p99 135ms / max 3524ms）。建议按 `plugin.md` + `SKILL.md` 的 (path, size, mtime)
-   指纹做磁盘缓存，启动时只 stat 校验；失败/不匹配就回退全扫。**Worktree 仍保持异步加载**，
-   不回关键路径。
+1. **sessiond 装配尾部**（最大项，见 §6.1 的按段落拆解）：主导慢块的是 `resume`
+   （55/73）与 `application`（新建会话型最慢 5 次里 4 次由它占大头，最坏 6476ms），
+   不是 `plugins`（只占 7/73）。**按用户裁决，plugins manifest 缓存不做**；
+   下一步是给 `InitApplication` 与 `Session.Resume.Resume` 加二级探针（store 读 /
+   反序列化 / 上下文与工具投影重建 / 注册表与模板构建），先拿到子分段读数再决定优化谁。
+   **Worktree 仍保持异步加载**，不回关键路径。
 2. **`snapshot.changed` 频率**：历史记录指出每回合 1–5 次整份重拉；渲染段已经便宜了，
    但整份 RPC + 反序列化仍是可省的成本。建议按 revision 合并（流式期间降频）。
 3. **轨迹视图与对话渲染解耦**：本轮未改 `renderIncremental` 里每帧 `renderTrajectory`；
