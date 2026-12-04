@@ -11,6 +11,17 @@ import {
   renderToolDomainList
 } from "./components.js";
 
+// PROBE_BUDGET_MS 是"流式期间多久量一次几何"的预算（不是渲染节拍）。
+//
+// 渲染探针（每行 getBoundingClientRect/getComputedStyle + 最大行/最大间隙判定）
+// 是**诊断面**，不是呈现的一部分：它每帧跑一次，就把"这一帧要不要重排"变成
+// "每帧都要同步整页布局"——1050 行会话实测每帧 4204 次强制布局、1051 次样式
+// 计算，帧耗时 p50 62ms（见 gui/frontend/bench）。结构变了（新行/换行/换会话/
+// 收尾）必须立刻量；纯正文增长期间按这个预算节流，读数照样可查（每秒 4 次足够
+// 看清布局是否劣化），而不再是把整页布局挂在每个 delta 上。
+const PROBE_BUDGET_MS = 250;
+
+// BOTTOM_THRESHOLD 是"贴底"的容差：小于它就算用户仍停在最新内容上。
 const BOTTOM_THRESHOLD = 72;
 // AUTO_HISTORY_STEP_DIVISOR 决定「滚到顶自动翻更早」一次读回多少行：窗口的
 // 1/4。**必须小于整窗**——可见窗口是固定条数的连续区间，装新页时会丢掉尾部
@@ -228,10 +239,130 @@ export function shouldAnimateEnter({ repaintBoundary, existingKeyCount, arrivalC
     Number(arrivalCount || 0) <= 2;
 }
 
+// messageSignature 给一条消息算"内容指纹"（role + 规范化正文）。
+//
+// 它原来每帧对**全部**消息现算一遍：`normalizeText` 要遍历整段正文，所以长会话
+// 里每帧的代价是 O(全部可见字符)——百万字符级历史实测把帧耗时从 62ms 推到 112ms
+// （见 gui/frontend/bench 的 stream-1050-longctx）。
+//
+// 这里按**对象身份 + 正文身份**记忆：reducer 只在消息真的变化时换新对象，未变的
+// 行对象身份不变，指纹直接复用；即使有人原地改了 content，`cached.content === content`
+// 这一格也会把它判成未命中并重算（不靠"对象没变就是内容没变"的假设）。
+const messageSignatureCache = new WeakMap();
+
+export function messageSignature(message) {
+  if (!message || typeof message !== "object") return "";
+  const content = message.content;
+  const role = message.role;
+  const cached = messageSignatureCache.get(message);
+  if (cached && cached.content === content && cached.role === role) return cached.signature;
+  const signature = `${role}\u0000${normalizeText(content)}`;
+  messageSignatureCache.set(message, { content, role, signature });
+  return signature;
+}
+
+// nowMs 取单调时钟（诊断/节流只关心"过了多久"，不该被系统时间调整影响）。
+function nowMs() {
+  const perf = globalThis.performance;
+  if (perf && typeof perf.now === "function") return perf.now();
+  return Date.now();
+}
+
+// measureRows 一次遍历量完整窗的行几何（对话区与轮轴共用这一份）。
+//
+// 之前是两处各扫一遍：conversation-view 为了探针扫一次（每行 rect + style），
+// 轮轴 refresh 自己再扫两遍（rowsFromDOM 在 refresh 与 domFallbackInputs 里各调用
+// 一次）。1050 行会话实测每帧 4204 次 getBoundingClientRect —— 就是 1+2+1 次整窗
+// 扫描叠出来的。测量一次、两侧复用，几何事实仍然只来自 DOM。
+function measureRows(container) {
+  const containerTop = Number(container.getBoundingClientRect?.().top) || 0;
+  const scrollTop = Number(container.scrollTop) || 0;
+  const rows = [];
+  for (const node of container.children || []) {
+    if (!node?.dataset || !node.dataset.conversationKey) continue;
+    const rect = node.getBoundingClientRect?.();
+    rows.push({
+      node,
+      key: String(node.dataset.conversationKey || ""),
+      kind: String(node.dataset.wheelKind || node.className || "row"),
+      label: String(node.dataset.wheelLabel || ""),
+      top: Number(rect?.top) || 0,
+      bottom: Number(rect?.bottom) || 0,
+      height: Number(rect?.height) || 0,
+      offsetTop: (Number(rect?.top) || 0) - containerTop + scrollTop,
+      // "这一行画出来了吗"优先用 checkVisibility（一次调用判 opacity/visibility，
+      // 不用为每行解一份 CSSStyleDeclaration）；不支持时退回 getComputedStyle。
+      // 千行窗口里这一项原本是每帧 1051 次样式解析（探针帧 p95 30ms+ 的主因）。
+      painted: rowPainted(node)
+    });
+  }
+  return rows;
+}
+
+// rowPainted 判定一行是否真的可见（唯一判据，measureRows 与诊断面共用）。
+function rowPainted(node) {
+  if (typeof node.checkVisibility === "function") {
+    return node.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  }
+  const style = globalThis.getComputedStyle?.(node);
+  return !style || (Number(style.opacity || 1) > 0.01 && style.visibility !== "hidden");
+}
+
+// wheelRowsFrom 把同一份测量结果折算成轮轴要的行形状（它只读 key/kind/label/
+// offsetTop/height），不再回头扫 DOM。
+function wheelRowsFrom(rowMetrics) {
+  return rowMetrics.map(row => ({
+    key: row.key,
+    kind: row.kind,
+    label: row.label,
+    offsetTop: row.offsetTop,
+    height: row.height
+  }));
+}
+
+// buildProbe 把测量结果折成诊断读数（纯计算，不再碰 DOM）。
+function buildProbe({ rowMetrics, container, options, sessionID, animateEnter, loading }) {
+  const tallestRow = rowMetrics.reduce((max, row) => row.height > max.height ? row : max, { height: 0, kind: "", key: "" });
+  let largestGap = { gap: 0, afterKind: "", afterKey: "" };
+  for (let index = 1; index < rowMetrics.length; index += 1) {
+    const previous = rowMetrics[index - 1];
+    const gap = rowMetrics[index].top - previous.bottom;
+    if (gap > largestGap.gap) {
+      largestGap = { gap, afterKind: previous.kind, afterKey: previous.key };
+    }
+  }
+  const probe = conversationRenderProbe({
+    targetSessionID: String(container?.dataset?.targetSessionId || ""),
+    viewSessionID: sessionID,
+    snapshotCount: Number(options.conversationCount || 0),
+    renderedCount: rowMetrics.length,
+    visibleCount: rowMetrics.filter(row => row.height > 0 && row.painted).length,
+    maxRowHeight: tallestRow.height,
+    containerHeight: Number(container?.clientHeight) || 0,
+    maxRowKind: tallestRow.kind,
+    maxGap: largestGap.gap,
+    gapAfterKind: largestGap.afterKind,
+    hiddenRowCount: rowMetrics.filter(row => row.height > 0 && !row.painted).length,
+    loading: Boolean(loading)
+  });
+  probe.maxRowKey = tallestRow.key;
+  probe.gapAfterKey = largestGap.afterKey;
+  probe.animateEnter = animateEnter;
+  return probe;
+}
+
 export function createConversationView(container, options = {}) {
   const htmlByKey = new Map();
   const domainLimits = new Map();
   let lastModelItems = new Map();
+  // renderedKeys 是**上一帧实际放进容器的行 key**（对账表的镜像）。它替掉了
+  // "每帧 querySelectorAll 扫一遍 DOM 再建 Set"——那一步是 O(全部节点) 的 DOM
+  // 查询，在千行会话里既是分配热点，也让后续几何测量每次都从脏布局树起步。
+  let renderedKeys = new Set();
+  // 探针节流状态：lastProbe 保留最后一次读数（跳帧时返回它，调用方不必判空）。
+  let lastProbe = null;
+  let lastProbeAt = Number.NEGATIVE_INFINITY;
+  let hasRenderedOnce = false;
   let payloads = new Map();
   let followsTail = true;
   let canLoadMore = false;
@@ -518,8 +649,13 @@ export function createConversationView(container, options = {}) {
   return {
     render(model, options = {}) {
       captureEditorText();
+      const mode = options.scrollMode || "auto";
       const before = scrollState(container, followsTail);
-      const anchor = captureScrollAnchor(container);
+      // 锚点只在真的要用它的一侧量（preserve / anchor）。贴在尾部时 restoreScroll
+      // 走的是 scrollHeight，抓锚点纯属浪费——而它要按行 getBoundingClientRect
+      // 一路扫到"视口顶部第一条可见行"，用户停在尾部时那一扫就是整个窗口：1050 行
+      // 会话里单这一项就是每帧上千次强制布局。
+      const anchor = mode === "preserve" || mode === "anchor" ? captureScrollAnchor(container) : null;
       payloads = model.payloads;
       currentRevision = Number(options.revision || 0);
       currentWindow = computeConversationWindow(options, model);
@@ -543,6 +679,7 @@ export function createConversationView(container, options = {}) {
         lastModelItems.clear();
         previousMessageSignatures = new Set();
         previousItemsByIdentity = new Map();
+        renderedKeys = new Set();
         for (const node of container.querySelectorAll?.("[data-conversation-key]") || []) {
           embedBuffer.release(node);
           node.remove();
@@ -550,112 +687,102 @@ export function createConversationView(container, options = {}) {
       }
       const resolvedItems = applyDomainLimits(model.items, payloads);
       lastModelItems = new Map(resolvedItems.map(item => [item.key, item]));
+      const streaming = Boolean(options.streaming);
       const streamPhase = String(options.streamPhase || (options.streaming ? "receiving" : "idle"));
-      const existingKeys = new Set(
-        [...container.querySelectorAll?.("[data-conversation-key]") || []]
-          .map(node => String(node.dataset?.conversationKey || ""))
-          .filter(Boolean)
-      );
-      const newItemCount = resolvedItems.filter(item => !existingKeys.has(item.key)).length;
-      const newItems = resolvedItems.filter(item => !existingKeys.has(item.key));
+      // 上一帧实际在行里的 key 集合由**我们自己的对账表**给出，不再每帧扫一遍
+      // DOM（querySelectorAll 在大窗口上是 O(全部节点)，且会顺手把布局树走一遍）。
+      const previousKeys = renderedKeys;
+      const newItems = resolvedItems.filter(item => !previousKeys.has(item.key));
+      const existingKeyCount = previousKeys.size;
       const arrivalCount = countGenuineArrivals(newItems, previousMessageSignatures);
       const animateEnter = shouldAnimateEnter({
-        repaintBoundary, existingKeyCount: existingKeys.size, arrivalCount
+        repaintBoundary, existingKeyCount, arrivalCount
       });
       // 流式标记：会话还在跑的时候一帧都不许新建（见 embed-buffering.js 的
       // shouldDeferMount）。chat-view.js 传的是 chat.running。
       embedBuffer.setStreaming(Boolean(options.streaming));
-      container.setAttribute?.("aria-busy", options.streaming ? "true" : "false");
-      container.dataset.streamPhase = streamPhase;
+      const ariaBusy = options.streaming ? "true" : "false";
+      // 只在值真的变了时写属性：aria-busy / data-stream-phase 上挂着样式与
+      // aria 变化观察者，每个 delta 都重写一遍等于每帧都让它们白白跑一次。
+      if (container.getAttribute?.("aria-busy") !== ariaBusy) container.setAttribute?.("aria-busy", ariaBusy);
+      if (container.dataset.streamPhase !== streamPhase) container.dataset.streamPhase = streamPhase;
       const reconcileStats = reconcile(container, resolvedItems, htmlByKey, payloads, {
-        streaming: Boolean(options.streaming),
+        streaming,
         streamPhase,
         embedBuffer,
         animateEnter,
         previousItems: previousItemsByIdentity
       }) || { patched: 0, replaced: 0, appended: 0 };
+      renderedKeys = new Set(resolvedItems.map(item => item.key));
       // 行级重建计数暴露给诊断面（AX/控制台可读）：本帧与累计两套读数，
       // "收尾还有一次刷新"从此有硬读数可查（patched 是增量，replaced 是整行重建）。
       renderStats.last = reconcileStats;
       renderStats.total.patched += reconcileStats.patched;
       renderStats.total.replaced += reconcileStats.replaced;
       renderStats.total.renders += 1;
-      container.dataset.renderStats =
-        `last:p${reconcileStats.patched}/r${reconcileStats.replaced}` +
-        `;total:p${renderStats.total.patched}/r${renderStats.total.replaced}/n${renderStats.total.renders}` +
-        `;rk:${(reconcileStats.replacedKeys || []).join(",") || "-"}` +
-        `;pk:${(reconcileStats.patchedKeys || []).join(",") || "-"}`;
-      // 同一读数也进轮轴的可访问名（AX 可读面：计算机使用的黑盒验收靠它取数，
-      // data-* 在纯 div 上不进 AX 树）。
-      const statsRail = (container.parentElement || container)
-        .querySelector('[aria-label^="会话内用户输入索引"]');
-      if (statsRail) {
-        statsRail.setAttribute("aria-label",
-          `会话内用户输入索引：rs last:p${reconcileStats.patched}/r${reconcileStats.replaced} total:p${renderStats.total.patched}/r${renderStats.total.replaced}/n${renderStats.total.renders} rk:${(reconcileStats.replacedKeys || []).join(",") || "-"} pk:${(reconcileStats.patchedKeys || []).join(",") || "-"}`);
-      }
-      // 用户消息随行图片：结构渲染完就把 ref 注水成可显示的缩略图。注水按 ref
-      // 缓存（message-images.js），流式期间每帧调一次也不会重复打 RPC；第一次
-      // 进会话/换会话时同理。
-      hydrateMessageImages(container);
-      const renderedRows = [...container.querySelectorAll?.("[data-conversation-key]") || []];
-      const rowMetrics = renderedRows.map(node => {
-        const rect = node.getBoundingClientRect?.();
-        const style = globalThis.getComputedStyle?.(node);
-        return {
-          node,
-          key: String(node.dataset?.conversationKey || ""),
-          kind: String(node.dataset?.wheelKind || node.className || "row"),
-          top: Number(rect?.top) || 0,
-          bottom: Number(rect?.bottom) || 0,
-          height: Number(rect?.height) || 0,
-          painted: !style || (Number(style.opacity || 1) > 0.01 && style.visibility !== "hidden")
+      // 结构真的变了才量几何（新行入场 / 整行重建 / 换会话 / 收尾边界）；
+      // 其余帧按 PROBE_BUDGET_MS 节流。诊断读数因此仍然新鲜，但不再是每帧固定成本。
+      const structureChanged = repaintBoundary || reconcileStats.appended > 0 || reconcileStats.replaced > 0;
+      const settleBoundary = previousStreaming && !options.streaming && !repaintBoundary;
+      const probeDue = options.probe !== false && (
+        structureChanged || settleBoundary || !hasRenderedOnce || nowMs() - lastProbeAt >= PROBE_BUDGET_MS
+      );
+      let probe = lastProbe;
+      if (probeDue) {
+        lastProbeAt = nowMs();
+        hasRenderedOnce = true;
+        // 用户消息随行图片：结构渲染完就把 ref 注水成可显示的缩略图。注水按 ref
+        // 缓存（message-images.js），流式期间每帧调一次也不会重复打 RPC；第一次
+        // 进会话/换会话时同理。**只在结构变了时扫**——纯正文增长的帧上它一格都不会
+        // 命中，却要扫一遍全窗的 [data-message-image]。
+        hydrateMessageImages(container);
+        const rowMetrics = measureRows(container);
+        probe = buildProbe({
+          rowMetrics,
+          container,
+          options,
+          sessionID,
+          animateEnter,
+          loading: Boolean(options.loading)
+        });
+        const previousProbe = globalThis.__SEELEX_CONVERSATION_PROBE__;
+        globalThis.__SEELEX_CONVERSATION_PROBE__ = {
+          current: probe,
+          history: [...(previousProbe?.history || []), probe].slice(-20)
         };
-      });
-      const tallestRow = rowMetrics.reduce((max, row) => row.height > max.height ? row : max, { height: 0, kind: "", key: "" });
-      let largestGap = { gap: 0, afterKind: "", afterKey: "" };
-      for (let index = 1; index < rowMetrics.length; index += 1) {
-        const previous = rowMetrics[index - 1];
-        const gap = rowMetrics[index].top - previous.bottom;
-        if (gap > largestGap.gap) {
-          largestGap = { gap, afterKind: previous.kind, afterKey: previous.key };
+        lastProbe = probe;
+        container.dataset.conversationProbe = `${probe.verdict}:${probe.snapshotCount}/${probe.renderedCount}/${probe.visibleCount}`;
+        container.dataset.renderStats =
+          `last:p${reconcileStats.patched}/r${reconcileStats.replaced}` +
+          `;total:p${renderStats.total.patched}/r${renderStats.total.replaced}/n${renderStats.total.renders}` +
+          `;rk:${(reconcileStats.replacedKeys || []).join(",") || "-"}` +
+          `;pk:${(reconcileStats.patchedKeys || []).join(",") || "-"}`;
+        // 同一读数也进轮轴的可访问名（AX 可读面：计算机使用的黑盒验收靠它取数，
+        // data-* 在纯 div 上不进 AX 树）。
+        const statsRail = (container.parentElement || container)
+          .querySelector('[aria-label^="会话内用户输入索引"]');
+        if (statsRail) {
+          statsRail.setAttribute("aria-label",
+            `会话内用户输入索引：rs last:p${reconcileStats.patched}/r${reconcileStats.replaced} total:p${renderStats.total.patched}/r${renderStats.total.replaced}/n${renderStats.total.renders} rk:${(reconcileStats.replacedKeys || []).join(",") || "-"} pk:${(reconcileStats.patchedKeys || []).join(",") || "-"}`);
         }
+        // 几何来自 DOM：加载更早历史/增量新消息/换行后线表自动重建。轮轴复用本次
+        // 测量结果，不再自己重扫一遍 DOM（它原来一次 refresh 要扫两遍）。
+        wheel.refresh(wheelRowsFrom(rowMetrics));
+      } else if (structureChanged) {
+        wheel.refresh();
       }
-      const probe = conversationRenderProbe({
-        targetSessionID: String(container.dataset?.targetSessionId || ""),
-        viewSessionID: sessionID,
-        snapshotCount: Number(options.conversationCount || 0),
-        renderedCount: renderedRows.length,
-        visibleCount: rowMetrics.filter(row => row.height > 0 && row.painted).length,
-        maxRowHeight: tallestRow.height,
-        containerHeight: Number(container.clientHeight) || 0,
-        maxRowKind: tallestRow.kind,
-        maxGap: largestGap.gap,
-        gapAfterKind: largestGap.afterKind,
-        hiddenRowCount: rowMetrics.filter(row => row.height > 0 && !row.painted).length,
-        loading: Boolean(options.loading)
-      });
-      probe.maxRowKey = tallestRow.key;
-      probe.gapAfterKey = largestGap.afterKey;
-      probe.animateEnter = animateEnter;
       // 指纹随本帧落定：下一帧的换装判定拿它当基线。
       previousMessageSignatures = new Set(
-        model.items.filter(item => item.message)
-          .map(item => `${item.message.role}\u0000${normalizeText(item.message?.content)}`)
+        model.items.filter(item => item.message).map(item => messageSignature(item.message))
       );
       // 行身份基线（供下一帧身份领养）：只记消息行，key 必须是本帧实际使用的 key。
       previousItemsByIdentity = new Map(
         model.items.filter(item => item.message)
           .map(item => [item.key, { role: item.message.role, text: item.message.content }])
       );
-      const previousProbe = globalThis.__SEELEX_CONVERSATION_PROBE__;
-      globalThis.__SEELEX_CONVERSATION_PROBE__ = {
-        current: probe,
-        history: [...(previousProbe?.history || []), probe].slice(-20)
-      };
-      container.dataset.conversationProbe = `${probe.verdict}:${probe.snapshotCount}/${probe.renderedCount}/${probe.visibleCount}`;
-      if (previousStreaming && !options.streaming && !repaintBoundary) settleCompletedTurn(container);
-      previousStreaming = Boolean(options.streaming) && !repaintBoundary;
-      restoreScroll(container, before, options.scrollMode || "auto", anchor);
+      if (settleBoundary) settleCompletedTurn(container);
+      previousStreaming = streaming && !repaintBoundary;
+      restoreScroll(container, before, mode, anchor);
       activeSessionID = sessionID;
       activeHadContent = hasContent;
       if (editor) {
@@ -663,15 +790,13 @@ export function createConversationView(container, options = {}) {
         if (article) mountMessageEditor(article);
         else if (!editor.loading) closeMessageEditor();
       }
-      // 几何来自 DOM：加载更早历史/增量新消息/换行后线表自动重建。
-      wheel.refresh();
       // 收尾不播动画（2026-11-14 用户裁决 append-only）：streaming→idle 的
       // 转换本身不是内容变化——最后一行的 opacity/位移 spring 被用户感知为
       // "最后输出完了还有一次刷新/闪屏"。终态呈现由 keyed 渲染的幂等 diff
       // 完成（内容没变行不动），animateThinkingUpdate 保留（它只清 thinking
       // 折叠态，不动正文行）。
       followsTail = isNearBottom(container);
-      if (repaintBoundary && shouldFollowTail(options.scrollMode || "auto", before.followsTail)) {
+      if (repaintBoundary && shouldFollowTail(mode, before.followsTail)) {
         const settleTail = () => settleConversationTailAtSessionBoundary(container, true);
         if (typeof globalThis.requestAnimationFrame === "function") {
           globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(settleTail));
@@ -681,8 +806,9 @@ export function createConversationView(container, options = {}) {
       }
       return {
         repaintBoundary,
-        followTail: shouldFollowTail(options.scrollMode || "auto", before.followsTail),
+        followTail: shouldFollowTail(mode, before.followsTail),
         probe,
+        probeFresh: probeDue,
         window: { ...currentWindow }
       };
     },

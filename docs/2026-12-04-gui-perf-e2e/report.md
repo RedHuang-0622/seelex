@@ -1,0 +1,269 @@
+# 2026-12-04 GUI 全链路性能专项：验收报告
+
+状态：**第一轮实施完成**。渲染 / 输入 / 图片三条链路达标并有真实浏览器读数；权限切换与
+Session Attach 的**预算分类**已修并有驱动段分位；新建会话的**极端尾部**（1/2528）未达标，
+如实列在 §6。
+
+配套：[`plan.md`](plan.md)（诊断 + 设计 + 缺陷表）、`gui/frontend/bench/`（台架）、
+`gui/frontend/bench/results/*.json`（原始数据）。
+
+---
+
+## 0 测量环境与口径
+
+| 项 | 值 |
+|---|---|
+| 机器 | 本机 Windows（同一台机器上跑的前后两组） |
+| 浏览器 | Chrome/158.0.8127.91（headless=new），Node v24.11.0 |
+| 台架装配 | 真实 `index.html` DOM + 真实 `styles.css` + 生产模块（`createChatView` / `createConversationView` / `renderConversationModel`），后端换成合成快照 |
+| 单帧计时 | `performance.now()` 夹住 `chatView.renderConversation(...)` 全过程（与生产调用序列一致） |
+| 强制布局计数 | 台架给 `Element.prototype.getBoundingClientRect` / `getComputedStyle` / `innerHTML` 写入 / `CSSStyleDeclaration.setProperty` 装了只数不拦的计数器 |
+| 噪声带 | **同一份未改动代码在同一台机器上重复测，波动可达 ±45%**（`paste-base64` 的 legacy 分支：377 / 497 / 588ms）。因此：① 结论优先看**确定性计数**（强制布局次数、每帧 markdown 渲染行数）；② 分位数字取多轮中位；③ 粘贴场景的对照放在**同一次运行内**（一次跑里同时测旧实现与新实现） |
+| 不代表的东西 | 台架没有真实 provider、没有真实 sessiond、没有 Wails 桥往返。它证明"渲染/输入/编码这三段不再是瓶颈"，**不**证明端到端 TTFT |
+
+复跑：
+
+```text
+node gui/frontend/bench/run-bench.mjs --label <tag>   # 全量
+node gui/frontend/bench/profile.mjs --count 1050      # 单帧 CPU profile
+node --test gui/frontend/dist/*.test.mjs              # 1390 pass / 0 fail
+go test ./driver/hubclient/ -count=1
+```
+
+---
+
+## 1 验收指标总表
+
+| 指标 | 优化前（实测） | 优化后（实测） | P99 目标 | 结论 |
+|---|---:|---:|---:|---|
+| 权限切换（驱动 + wire 段，1000 次） | 15s 失败（缺省预算先到点） | p50 < 1µs / p95 0.52ms / p99 0.54ms / max 1.06ms，0 失败 | 1s | **驱动段达标**；全链需真机（§6） |
+| TTFT（单帧渲染段，1050 行） | p50 62.5ms / max 121.5ms | p50 13.4ms / p95 28.8ms / max 67.3ms | 5s（端到端含 provider） | 渲染段达标；端到端未测（§6） |
+| 新建会话（sessiond 装配段，2528 次历史探针） | p50 311ms / p95 782ms / p99 1911ms / **max 11111ms** | 未改动 | 6s | p99 达标，**max 未达标**（1/2528） |
+| 输入框响应（击键，含高度同步与 CSS 变量） | p50 0.4ms / p99 7.2–13.6ms，每键 1 次 CSS 变量写 | p50 0.3ms / p99 7.5ms，每键 **0** 次写 | 50ms | 达标 |
+| 图片粘贴预览（本地可见，1MB） | 23.9–35.7ms | 34.9ms | 200ms | 达标（前后同量级：这一段本来就不是瓶颈） |
+| 图片粘贴编码（8.5MB，主线程占用） | 341–570ms | **0.0–0.1ms** | 不阻塞 | 达标（端到端 497→119ms） |
+| Prompt Optimize | 15s 报"等回执超时" | 走模型预算（3min 外层），不再误判 | 本地 1s / 模型独立 | 分类已修；本地受理时延未单独埋点（§6） |
+| Session Attach | 15s 超时 + 列表闪烁 | 前台走唤醒预算；空目录不再覆盖非空列表 | 1s | 触发源已修；1s 指标未测（§6） |
+
+---
+
+## 2 渲染链路（P0）
+
+### 2.1 分位（每帧全链路：模型构建 + 对账 + 探针 + 轮轴 + 队列条）
+
+| 会话规模 | 行数 / DOM 节点 | 优化前 p50 | 优化后 p50 | 优化后 p95 | 优化后 max |
+|---|---:|---:|---:|---:|---:|
+| 40 消息 | 41 / 1269 | 4.1ms | 2.6ms | 6.1ms | 8.1ms |
+| 140 消息 | 141 / 2219 | 6.8ms | 3.5ms | 6.3ms | 13.9ms |
+| 420 消息 | 421 / 4879 | 17.1ms | 7.7ms | 16.8ms | 36.3ms |
+| 1050 消息 | 1051 / 10864 | **62.5ms** | **13.4ms** | 28.8ms | 67.3ms |
+| 1050 消息 + 百万字符 | 1051 / 10864 | **112.3ms** | **12.7ms** | 36.2ms | 36.2ms |
+
+50ms 更新节拍下：优化前 1050 行会话**永远跟不上**（单帧 62–112ms），优化后稳态帧 12–16ms，
+留出 3 倍余量；探针帧（每 250ms 一次，含整窗几何测量）会把 `max` 抬到 36–67ms。
+
+### 2.2 确定性计数（不受机器噪声影响，也是根因证据）
+
+| 读数（1050 行稳态流式帧） | 优化前 | 优化后 |
+|---|---:|---:|
+| `getBoundingClientRect` / 帧 | **4204** | **0** |
+| `getComputedStyle` / 帧 | 1051 | 0（探针帧用 `checkVisibility`） |
+| markdown 重新渲染 / 帧 | 数百行（缓存互相淘汰） | **1**（只有正在增长的那一行） |
+| 行缓存条目数 | 600（上限，含同一行的多个版本） | = 行数（1050，一行一条） |
+
+CPU profile（`profile.mjs`，1050 行 × 25 帧的模型构建段）：总耗时 **1010ms → 102ms**；
+改前自身耗时前列是 `wheelSnippet` 10.4% / `contentFingerprint` 9.3% / `escapeHtml` 9.1% /
+`isHorizontalRule` 8.7%（markdown 在重跑），改后剩 `messageHTMLFingerprint` 15.6% +
+`cachedMessageHTML` 11.6%（纯查表）。
+
+### 2.3 改了什么（每条对应 plan.md 的缺陷号）
+
+1. **探针预算化**（D1）：`PROBE_BUDGET_MS = 250`，结构变化（新行/整行重建/换会话/收尾边界）立即量，纯正文增长按预算节流。
+2. **锚点按需**（D2）：`scrollMode` 不是 `preserve`/`anchor` 时不抓（贴尾时它要扫整个窗口）。
+3. **行缓存换 key**（D3）：`messageHTMLCache` 从"内容指纹 key"改成"行身份 key + 值内指纹"，容量上界 = 活着的行数。
+4. **正文指纹记忆**（D4）：`contentFingerprint` 按正文串身份缓存；`messageSignature` 按消息对象 + 正文身份记忆。
+5. **轮轴复用测量**（D1）：`wheel.refresh(rows)` 收下渲染侧已经量好的行几何（原来一次 refresh 自己扫两遍）。
+6. **队列条签名早退**（D5）：`messageQueueSignature` 没变就不拼 HTML、不比 `innerHTML`、不读 `offsetHeight`。
+7. **属性幂等写**（D6）：`aria-busy` / `data-stream-phase` 值不变不写。
+
+`renderStats`（`last:p/r;total:…`）、`__SEELEX_CONVERSATION_PROBE__`、`data-conversation-probe`
+全部保留，读数仍在（只是探针帧变少）。
+
+---
+
+## 3 输入框链路（P0）
+
+| 读数（40 次输入） | 优化前 | 优化后 |
+|---|---:|---:|
+| p50 | 0.4ms | 0.3ms |
+| p99 | 7.2–13.6ms | 7.5ms |
+| `--composer-h` 写入 / 次击键 | **1** | **0**（值不变不写） |
+| 强制布局 / 次击键 | 2 次读（写-读-写-读） | 变长 2 读；变短才多一次重置写 |
+
+改了什么：`resizePrompt` / `syncComposerMetrics` 合成 `composer-metrics.js` 一份实现
+（D7）；引用 chip 扫描加早筛 + 产出相同不写 DOM（D8）；前缀建议 RPC 加 120ms 尾沿防抖
+与序号取消（D9）。
+
+诚实边界：台架量的是 `composer-metrics.sync()` 这一段（生产代码本体），**不含**
+`updateInlineSuggestions` 的 RPC（防抖后每键 0 次 RPC，但那是结构性改动，不是时延读数）。
+
+---
+
+## 4 图片链路（P0）
+
+### 4.1 编码（同一次运行内对照，规避机器噪声）
+
+| 图片 | 旧实现 总耗时 / 主线程阻塞 | 新实现 总耗时 / 主线程阻塞 |
+|---|---:|---:|
+| 113KB | 6.6ms / 5.9ms | 15.8ms / **0.1ms** |
+| 1.1MB | 53.8ms / 45.8ms | 21.6ms / **0.1ms** |
+| 2.2MB | 105.8ms / 100.3ms | 48.2ms / **0.7ms** |
+| 8.5MB | 497.5ms / 456.3ms | **119.4ms / 0.0ms** |
+
+小图（113KB）端到端反而略慢：Worker 的启动/往返有固定开销（~10ms 量级）。取舍是
+**主线程不再被占**——113KB 也不再让输入框卡住，这正是 200ms 预算要保的东西。
+
+### 4.2 粘贴 → 预览可见（本地段）
+
+1MB 图：23.9–35.7ms → 34.9ms（**同量级**）。这一段从来不是瓶颈：预览只依赖
+`URL.createObjectURL(File)` + `<img>` 解码，没有磁盘路径参与。把它测出来是为了给
+"200ms 预算"一个真实基线，而不是假设它没问题。
+
+### 4.3 功能修复：图片"点不开"
+
+- **现象**：粘贴截图后点缩略图 → `打开图片失败：split 形态下这一格没有来源：媒体原图路径（MediaFilePath）｜port.ComposerMedia 未接线 —— 主机绝对路径不下发；请用 media.read 读回字节`。
+- **根因**：两处图片点击（输入框 chip、对话区随行图）**只**走 `OpenComposerImage`，而该路径的实现要求主机绝对路径——split 形态刻意不下发，剪贴板截图更没有路径。
+- **修法**：可查看性只依赖"渲染层手里有没有可显示的字节引用"。
+  - 输入框 chip：粘贴那一刻创建的 `blob:` objectURL 直接交给应用内查看器；
+  - 对话区随行图：`message-images.js` 已经用 `media.read` 注水成 `data:` URL，直接交给查看器；
+  - "用系统默认查看器打开"降级为弹窗里的次要动作，宿主不支持时把原话回报（不假装成功）。
+- **不做的**：没有把主机路径塞回渲染层，也没有为了预览强制同步写盘。
+- 用例：`image-viewer.test.mjs`（5 条，含 app.js 两处接线断言）。
+
+---
+
+## 5 权限切换 / Attach / Prompt Optimize（P0/P1）
+
+### 5.1 定位
+
+现场症状是三者都在 **15s** 处失败。`CallTimeout` 的缺省值正好是 15s，而板侧
+`waitBind`（唤醒 sessiond：进程启动 + 装配 + `host.register`）上限 20s——**预算短于被调用方
+的合法唤醒窗口**，于是"正在唤醒"被记成"RPC 失败/回执超时"。
+
+现场日志的直接证据（`dist/seelex-gui-dev/.seelex/logs/sessiond-launch-20261125.log`，以及
+另外 5 个日期）：
+
+```text
+[sessiond] 收到无法关联的回执帧（id="h146"）：可能是它已经超时
+[sessiond] 收到无法关联的回执帧（id="h147"）：可能是它已经超时
+[sessiond] 收到无法关联的回执帧（id="h148"）：可能是它已经超时
+```
+
+客户端已经放弃（超时），板子后来才把回执送回来——这是**分类错误**，不是后端慢。
+
+### 5.2 改了什么
+
+| 方法 | 改前 | 改后 | 理由 |
+|---|---|---|---|
+| `policy.*`（权限切换） | 缺省 15s | `LifecycleWakeBudget` 35s | 落在会话宿主上，宿主不在时先唤醒 |
+| `session.attach(noWake=false)` | 缺省 15s | `LifecycleWakeBudget` | 前台 attach 会真的唤醒 |
+| `session.attach(noWake=true)` | 缺省 15s | **保持缺省** | 后台书签轮询不拉起宿主，不该挂 35s |
+| `session.snapshot` | 缺省 15s | `LifecycleWakeBudget` | 同一类 unit 转发 |
+| `prompt.optimize` | 缺省 15s | `ModelCallBudget` 3min | 实质是等一次模型改写；真实超时在宿主里 |
+
+**这不是"把超时调大掩盖慢"**：唤醒本身仍受板侧 20s 上限约束，装配慢照旧慢；改动只保证
+"正在唤醒"不被记成"RPC 挂了"。报告里也没有因此声称任何链路变快。
+
+### 5.3 分位（1000 次权限切换，驱动 + wire 段）
+
+```text
+go test ./driver/hubclient/ -run TestPolicySwitchDriverLatencyPercentiles -v
+policy.write 驱动段：n=1000 p50<1µs p95=516µs p99=540.5µs max=1.063ms 失败=0
+```
+
+**边界**：这一段只含"GUI 发出 `policy.write` → 收到回执"的编解码与等待，不含 sessiond
+装配、落盘、快照发布与前端渲染——所以它**不能**被当作"权限切换 P99 ≤ 1s 已达标"的证据，
+只能说"驱动这一段不会吃掉 1s 预算"。
+
+### 5.4 Session Attach 的列表闪烁（P1）
+
+- 触发源：与 5.1 同一条预算问题（前台 attach 在 15s 放弃）。
+- 防线：`client-state.js` 新增 `catalogForRender` —— 空目录只有在载荷**权威**时才允许清空
+  列表；"既没有会话身份、也没有任何进程运行原件"的退化载荷不得覆盖已加载目录。
+  三条用例分别钉住：退化载荷沿用旧列表、权威载荷允许清空（删光了要消失）、非数组沿用旧值。
+- **诚实标注**：这条防线是按任务书的不变式建立的（"只有获得明确删除事件或可信的完整快照时，
+  才允许移除对应会话"），**没有**在本机复现出"列表消失"的现场，因此没有"改前失败 / 改后
+  通过"的真实红测。触发源（15s 超时）已修，防线留作兜底。
+
+---
+
+## 6 未达标 / 未验证项（如实列，不美化）
+
+| 项 | 状态 | 原因 | 下一步 |
+|---|---|---|---|
+| 新建会话 **max** 11.1s > 6s | **未达标** | sessiond 装配尾部：2528 次里 73 次 > 1s、1 次 > 6s；`plugins` 段 19/2528 次 > 500ms（最高 3524ms），与首次文件系统读取/Defender 扫描一致 | 插件/技能 **manifest 缓存 + 失效检测**（mtime/size 指纹），冷/热对比；这是 plan.md 的 M6，本轮未做 |
+| 新建会话 p50/p95/p99 | 达标（311 / 782 / 1911ms） | — | 与任务书的 5540ms 不符：那一档是**尾部**（同批数据 max 11111ms），不是中位。以可复现证据为准 |
+| 权限切换 **全链** P99 ≤ 1s | **未验证** | 需要真 GUI + 真 hub + 真 sessiond 多进程环境；本机无可用 accounts 配置与 provider，且不能动用户数据根 | 用 `--debug-endpoint` 起 scratch 数据根做 GUI E2E（口径见 `docs/2026-11-12-new-session-perf/record.md`），把 GUI→hub→sessiond→回执→渲染全链埋点 |
+| TTFT **端到端** P99 ≤ 5s | **未验证** | 依赖真实 provider（历史实测 provider 首字 ~1.2s 占主导）；本轮只证明"渲染段不再是瓶颈" | 同上真机 E2E；渲染段已把每帧 62→13ms |
+| Session Attach P99 ≤ 1s | **未验证** | 同权限切换 | 同上 |
+| Prompt Optimize 本地受理 ≤ 1s | **未验证（缺埋点）** | 预算分类已修，但"UI 受理 → 请求发出 → 后端 accepted"没有独立埋点 | 加 `prompt.optimize` 三段 Span（受理 / accepted / 完成） |
+| 列表消失的真机红测 | **未复现** | 现场未采集到清空前后的快照序列 | 在 GUI 加 `client-state` 目录变更日志（只记条数与 revision），下次现场即取证 |
+| `-race` | **未执行** | Windows 本地 `CGO_ENABLED=0` | CI（Linux）跑 `-race -coverpkg=./...` |
+| 会话规模对照（Zcode 对照组） | **未做** | 需要同设备同 provider 跑对照，且 Zcode 是外部产品 | 按任务书 §七 的场景表做 A/B，明确记录不可控变量 |
+| `go test ./gui` 全量 | **本环境有 1 条既有失败** | `TestGUIDraftFirstTurnEventsArriveLive`：`并发快照轮询下宿主装配应为 1 次…实际 0 次`。**与本次改动无关**——把 `hubclient.Snapshot` 的预算改动临时回退后该用例仍然同样失败（0.03s 内 0 次装配，属环境缺件）；`go test ./gui -short` 全绿 | 在具备 sessiond 产物/配置的环境跑全量；该用例是 `*_live_test.go` 一族 |
+
+---
+
+## 7 本次交付清单
+
+### 7.1 新增
+
+| 路径 | 说明 |
+|---|---|
+| `gui/frontend/bench/serve.mjs` `cdp.mjs` `bench.html` `bench-page.mjs` `run-bench.mjs` `profile.mjs` | 真浏览器渲染台架（分位 + CPU profile，JSON 落盘） |
+| `gui/frontend/dist/composer-metrics.js` + `.test.mjs` | 输入框高度与 `--composer-h` 的唯一实现（5 条用例） |
+| `gui/frontend/dist/composer-encoding.js` + `.test.mjs` | base64 移出主线程（Worker + 让步回退，5 条用例） |
+| `gui/frontend/dist/image-viewer.js` + `.test.mjs` | 应用内看图，不依赖主机路径（5 条用例） |
+| `driver/hubclient/wake_budget_units_test.go` | 三个回执预算的判定 + 1000 次分位计时（5 条用例） |
+| `docs/2026-12-04-gui-perf-e2e/{plan.md,report.md}` | 本专项的诊断/设计/验收 |
+
+### 7.2 删除的重复实现（单一实现纪律）
+
+| 旧位置 | 新唯一位置 |
+|---|---|
+| `app.js` `resizePrompt` / `syncComposerMetrics` 的两段式量高与无条件变量写 | `composer-metrics.js` `createComposerMetrics().sync()`（`app.js` 只剩薄包装） |
+| `app.js` `fileBase64` 的 32KB `String.fromCharCode(...)` + `btoa` 循环 | `composer-encoding.js` `fileToBase64()`（源码断言钉住旧循环不得复活） |
+| `conversation-view.js` 每帧自建 `existingKeys`（扫 DOM） | `renderedKeys`（对账表镜像） |
+| `conversation-view.js` 每帧 `getComputedStyle` 判 painted | `rowPainted()`（`checkVisibility` 优先，唯一判据） |
+| `conversation-wheel.js` `refresh()` 内部两次 `rowsFromDOM()` | `refresh(rows)` 复用渲染侧 `measureRows()` |
+| `app.js` 两处图片点击各自 `OpenComposerImage` | `image-viewer.js` `openImageViewer()` 先行，系统查看器为次要动作 |
+
+### 7.3 改动
+
+`conversation-view.js`、`components.js`、`chat-view.js`、`conversation-wheel.js`、
+`client-state.js`、`file-reference.js`、`app.js`、
+`driver/hubclient/{client.go, read.go, p3.go, promptopt.go}`、
+`conversation-view.test.mjs`（改 1 条）、`client-state.test.mjs`（追加 3 条）、
+模块 README（`gui/frontend/README.md`、`driver/hubclient/README.md`）。
+
+---
+
+## 8 尚存技术债务与建议
+
+1. **sessiond 装配尾部**（最大项）：插件/技能目录读取没有 manifest 缓存，冷读受文件系统与
+   Defender 影响（p99 135ms / max 3524ms）。建议按 `plugin.md` + `SKILL.md` 的 (path, size, mtime)
+   指纹做磁盘缓存，启动时只 stat 校验；失败/不匹配就回退全扫。**Worktree 仍保持异步加载**，
+   不回关键路径。
+2. **`snapshot.changed` 频率**：历史记录指出每回合 1–5 次整份重拉；渲染段已经便宜了，
+   但整份 RPC + 反序列化仍是可省的成本。建议按 revision 合并（流式期间降频）。
+3. **轨迹视图与对话渲染解耦**：本轮未改 `renderIncremental` 里每帧 `renderTrajectory`；
+   轨迹子页未激活时它可以延后到终态/结构变化。
+4. **权利切换的真机 E2E**：这是唯一能给出"P99 ≤ 1s 达标/不达标"的测量；建议按
+   `docs/2026-11-12-new-session-perf/record.md` 的 scratch 数据根做法搭起来，作为常设门禁。
+5. **错误分类落地**：本轮把"预算误分类"这一类治了；建议在 GUI 侧把失败按任务书 §九 的
+   词表（Frontend Blocking / Render Backlog / RPC Timeout / Provider Error / Session Startup /
+   Session Attach / Media Error / Recognition Error / Permission Inconsistency / Callback Lost /
+   Stale Response）挂到 `onError` 上，稳定可统计。
+6. **远端图片识别异步化**：现状是"字节随后一次请求发给模型"，没有独立的识别任务与结果回填；
+   任务书 §3.3 的异步识别流水线属于新能力，需要新契约（媒体识别任务 + 结果绑定 ref），
+   不在本轮范围。

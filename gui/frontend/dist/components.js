@@ -663,25 +663,49 @@ function renderMessageBody(message, role, key = "") {
   return role === "user" ? markdown(content, { ...options, fileRefs: true }) : markdown(content, options);
 }
 
-// ── 行级渲染缓存（M5）────────────────────────────────────────────────────────
+// ── 行级渲染缓存（M5 + 2026-12-04 重定 key）──────────────────────────────────
 // renderMessageBody 的 markdown 渲染是快照/增量重应用的热点：每条事件、每帧
-// cadence 都会重建整页模型，长会话一页上百行、单行正文上万字符。缓存按"行
-// 指纹"存 HTML：指纹未变的行直接复用上一次的字符串，配合 conversation-view 的
-// keyed diff（html 相同 → 不 patch），整页刷新的渲染成本从 O(全部行正文) 降到
-// O(变化行正文)。指纹必须覆盖 renderMessage 读取的全部输入（正文/推理/归属/
-// 图片/可编辑态/邻接状态/行 key）；markdown() 对 (content, rowKey) 是纯函数
-// （embed key = <行 key>#<n>，确定性），缓存不改变任何身份。
+// cadence 都会重建整页模型，长会话一页上百行、单行正文上万字符。
+//
+// **2026-12-04 修的是 key 的选法，不是"要不要缓存"**：旧实现按"行指纹"做 key，
+// 于是同一行每来一个 delta 就多一条**新条目**（旧版本还占着位子），1050 行窗口
+// 在 600 条上限里立刻开始互相淘汰——实测每帧有几百行 markdown 被重新渲染
+// （CPU profile：isHorizontalRule 8.7% + renderInline 6.8% + escapeHtml 9.1%，
+// 见 gui/frontend/bench/profile.mjs）。现在 key = **行身份**（message:<id>），
+// 值里存指纹与 html：一行只占一条，指纹不变就命中，变了就地替换。容量因此有
+// 明确上界（= 活着的行数），流式增长不再制造垃圾条目。
+//
+// 指纹仍必须覆盖 renderMessage 读取的全部输入（正文/推理/归属/图片/可编辑态/
+// 邻接状态/行 key）；markdown() 对 (content, rowKey) 是纯函数（embed key =
+// <行 key>#<n>，确定性），缓存不改变任何身份。
 const messageHTMLCache = new Map();
-const MESSAGE_HTML_CACHE_MAX = 600;
+// MESSAGE_HTML_CACHE_MAX 是行缓存条数上限（按**行**计，不再按版本计）。千行级
+// 窗口要装得下，否则又退化成上面的互相淘汰；超出的按 LRU 逐出。
+const MESSAGE_HTML_CACHE_MAX = 4000;
 const messageHTMLCacheCounters = { hits: 0, misses: 0 };
+
+// contentFingerprint 是正文的廉价指纹（长度 + djb2），按**正文串身份**记忆。
+//
+// 它每帧对每一行的正文各算一次，是 O(总字符) 的：千行会话里光这一项就是每帧
+// 数十万次 charCodeAt（profile 里 9.3%）。记忆之后，未变的行直接复用上一次的
+// 读数（同一字符串对象的哈希由运行时缓存，查表近似 O(1)）。
+const contentFingerprintCache = new Map();
+const CONTENT_FINGERPRINT_CACHE_MAX = 4096;
 
 function contentFingerprint(value) {
   const text = String(value ?? "");
+  const cached = contentFingerprintCache.get(text);
+  if (cached !== undefined) return cached;
   let hash = 5381;
   for (let index = 0; index < text.length; index++) {
     hash = ((hash << 5) + hash + text.charCodeAt(index)) | 0;
   }
-  return `${text.length}:${hash}`;
+  const fingerprint = `${text.length}:${hash}`;
+  if (contentFingerprintCache.size >= CONTENT_FINGERPRINT_CACHE_MAX) {
+    contentFingerprintCache.delete(contentFingerprintCache.keys().next().value);
+  }
+  contentFingerprintCache.set(text, fingerprint);
+  return fingerprint;
 }
 
 function messageHTMLFingerprint(message, key, above, below) {
@@ -699,27 +723,30 @@ function messageHTMLFingerprint(message, key, above, below) {
   ].join("~");
 }
 
-// cachedMessageHTML 返回 renderMessage 的缓存结果。payloads 的副作用（用户行
-// copyKey）不参与缓存：命中时也必须重新登记，点击动作读的是本次调用的 payloads。
+// cachedMessageHTML 返回 renderMessage 的缓存结果（key = 行身份，值 = 指纹 + html）。
+// payloads 的副作用（用户行 copyKey）不参与缓存：命中时也必须重新登记，点击动作
+// 读的是本次调用的 payloads。
 function cachedMessageHTML(message, key, above, below, payloads) {
   const fingerprint = messageHTMLFingerprint(message, key, above, below);
-  const cached = messageHTMLCache.get(fingerprint);
-  if (cached !== undefined) {
-    messageHTMLCache.delete(fingerprint);
-    messageHTMLCache.set(fingerprint, cached);
+  const cached = messageHTMLCache.get(key);
+  if (cached !== undefined && cached.fingerprint === fingerprint) {
+    // 命中即刷新 LRU 序（删了再插），保证热行不被冷行挤掉。
+    messageHTMLCache.delete(key);
+    messageHTMLCache.set(key, cached);
     messageHTMLCacheCounters.hits += 1;
     const content = String(message?.content ?? "");
     if (message?.role === "user" && content.trim() !== "") {
       payloads.set(`message-copy:${key}`, content);
     }
-    return cached;
+    return cached.html;
   }
   const html = renderMessage(message, key, above, below, payloads);
   messageHTMLCacheCounters.misses += 1;
+  messageHTMLCache.delete(key);
   if (messageHTMLCache.size >= MESSAGE_HTML_CACHE_MAX) {
     messageHTMLCache.delete(messageHTMLCache.keys().next().value);
   }
-  messageHTMLCache.set(fingerprint, html);
+  messageHTMLCache.set(key, { fingerprint, html });
   return html;
 }
 

@@ -113,6 +113,10 @@ export function createGUIClient(options) {
     }
   }
 
+  // CATALOG_KEYS 是"目录型"顶层键：它们的值是一份**列表事实**，空列表与
+  // "这次载荷没带目录"在渲染上无法区分，因此需要 catalogForRender 判定。
+  const CATALOG_KEYS = ["sessions", "session_workspaces"];
+
   // mergeProcessContext 把保留的进程段与会话粒度制品合并成渲染用联合快照：
   // 会话载荷只描述本会话事实，目录/工作区/账户/插件/技能等由进程段提供。
   // 联合快照/自带进程运行原件的载荷已完备（按 runtime 内容判定，而不是按
@@ -127,6 +131,18 @@ export function createGUIClient(options) {
     const nextRuntime = hasProcessRuntime ? runtime : { ...runtime, ...processRuntimeOf(processContext.runtime || {}) };
     const merged = { ...value, runtime: nextRuntime };
     for (const key of missingTopKeys) merged[key] = processContext[key];
+    // 退化载荷（既没有会话身份、也没有任何进程运行原件）**不得**清空已加载的
+    // 会话目录：attach/snapshot 在宿主唤醒窗口里失败、或板子只回了一个空壳时，
+    // 那种载荷不是"会话被删光了"的可信证据。判据见 catalogForRender。
+    for (const key of CATALOG_KEYS) {
+      if (value[key] === undefined) continue;
+      merged[key] = catalogForRender({
+        key,
+        previous: snapshot?.[key] ?? processContext?.[key],
+        incoming: value[key],
+        degraded: !hasProcessRuntime && String(value.session?.id || "") === ""
+      });
+    }
     return merged;
   }
 
@@ -1312,4 +1328,24 @@ function requestedScrollMode(options) {
 function mergeScrollMode(current, next) {
   const priority = { auto: 0, preserve: 1, anchor: 2, bottom: 3 };
   return priority[next] > priority[current] ? next : current;
+}
+
+// catalogForRender 决定"这一次载荷里的目录列表要不要采纳"（唯一判据）。
+//
+// 触发它的问题（2026-12-04 现场）：Session Attach 在 15s 超时窗口里失败时，会话
+// 列表会**先消失再恢复**。列表被清空只可能来自一次"带了空数组"的载荷——而空数组
+// 有两种完全不同的含义：
+//   ① 真的没有会话了（用户删光 / 新项目）；
+//   ② 这次载荷根本没拿到目录（宿主唤醒窗口里只回了空壳，或后端只投影了本会话面）。
+// 只有 ① 才允许清空。区分判据不看"空不空"，看**这份载荷是不是权威**：
+//   - 非数组 → 不采纳（沿用上一次）；
+//   - 非空 → 采纳（列表有内容，删/增都跟着走）；
+//   - 空 + degraded=true（既没有会话身份、也没有任何进程运行原件）→ 沿用上一次，
+//     因为这种载荷拿不出"会话都没了"的证据；
+//   - 空 + 非降级 → 采纳（正常的权威快照里空就是空）。
+export function catalogForRender({ previous, incoming, degraded = false } = {}) {
+  const current = Array.isArray(previous) ? previous : [];
+  if (!Array.isArray(incoming)) return current;
+  if (incoming.length > 0) return incoming;
+  return degraded ? current : incoming;
 }

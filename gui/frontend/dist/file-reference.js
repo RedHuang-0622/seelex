@@ -127,6 +127,12 @@ const REFERENCE_SCAN = /(^|[^\w@/.-])(@?)([A-Za-z0-9_][A-Za-z0-9_./-]*)/g;
 export function fileReferenceTokens(text) {
   const source = String(text ?? "");
   if (source === "") return [];
+  // 快筛（2026-12-04）：任何合格的引用都必须含 `/` 或 `.`——`@` 形态要求
+  // "目录 / 含斜杠 / 含点"三者之一（looksLikePath），裸形态要求至少两段（必然有
+  // `/`）。所以两者都没有时，正则不可能命中任何 token；直接返回，省掉对整段草稿
+  // 的 matchAll。输入框每次击键都会调到这里（renderComposerFileRefs），长草稿的
+  // 逐键扫描因此变成一次 includes 判断。
+  if (!source.includes("/") && !source.includes(".")) return [];
   const tokens = [];
   for (const match of source.matchAll(REFERENCE_SCAN)) {
     const boundary = match[1] || "";

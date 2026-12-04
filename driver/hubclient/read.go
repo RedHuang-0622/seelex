@@ -30,7 +30,7 @@ func (c *Client) Snapshot(ctx context.Context, sessionID string, limit int) (por
 		// 让"驱动写错了"看起来像"板子坏了"。
 		return port.Snapshot{}, err
 	}
-	reply, err := c.call(ctx, contracthub.MethodSessionSnapshot, params)
+	reply, err := c.callWithTimeout(ctx, contracthub.MethodSessionSnapshot, params, LifecycleWakeBudget)
 	if err != nil {
 		return port.Snapshot{}, err
 	}
@@ -149,7 +149,15 @@ func (c *Client) Attach(
 	if err := params.Validate(); err != nil {
 		return port.Attachment{}, err
 	}
-	reply, err := c.call(ctx, contracthub.MethodSessionAttach, params)
+	// noWake=true（后台书签轮询）时板子不拉起宿主，回执是即时的，按缺省预算即可；
+	// 前台 Attach 会真的唤醒一个休眠 sessiond（板侧 waitBind 上限 20s），必须用
+	// 唤醒预算——否则 15s 缺省预算必然先到点，用户看到的就是"attach 超时 15s"
+	// 以及随之而来的会话列表闪烁。
+	budget := c.opts.CallTimeout
+	if !noWake {
+		budget = LifecycleWakeBudget
+	}
+	reply, err := c.callWithTimeout(ctx, contracthub.MethodSessionAttach, params, budget)
 	if err != nil {
 		// 会话已删除：翻译成端口哨兵，驱动据此清理本地书签（派生缓存随
 		// 会话退场），而不是让后台同步对着一个不存在的会话永久退避。

@@ -159,10 +159,18 @@ import {
   renderAgentConversationPanel
 } from "./agent-conversation-view.js";
 import { mountComposerTemplate } from "./composer-shell.js";
+import { createComposerMetrics } from "./composer-metrics.js";
+import { fileToBase64 } from "./composer-encoding.js";
+import { openImageViewer } from "./image-viewer.js";
 
 // 主输入框与子代理输入框共用 index.html 里的唯一模板。必须在下面的 elements
 // 登记前挂载，主会话才能继续按既有 id 读取同一批控件。
 mountComposerTemplate(document.getElementById("composer"));
+
+// composerMetrics 是输入框高度与 --composer-h 的唯一实现（composer-metrics.js）。
+// resizePrompt 与 syncComposerMetrics 都只是它的薄包装：判据（何时重置、何时写）
+// 只在一处，调用点保持原样。
+const composerMetrics = createComposerMetrics({ prompt: document.getElementById("prompt"), composer: document.getElementById("composer") });
 
 const state = {
   info: null,
@@ -1363,7 +1371,11 @@ registerMessageImageLoader(async ref => {
   return invoke("ComposerImageData", sessionID, ref);
 });
 
-// 点缩略图 = 用系统默认查看器打开原图（与输入框里的附件 chip 同一条动作）。
+// 点缩略图 = **先在应用内看原图**（2026-12-04 修：之前唯一的路径是"交系统默认
+// 查看器打开"，而它要求主机绝对路径——split 形态刻意不下发，于是剪贴板图点开
+// 必然失败）。应用内查看只需要渲染层手里已有的可显示字节：这里的 <img> 已经由
+// message-images.js 用 media.read 读回的 data URL 注水；还没有注水完成时退回
+// 宿主动作（宿主不支持就如实报错）。
 // 事件委托挂在对话区容器上：消息行会被 keyed 复用/重建，逐行绑事件会漏。
 elements.conversation.addEventListener("click", async event => {
   const open = event.target?.closest?.("[data-message-image-open]");
@@ -1372,6 +1384,18 @@ elements.conversation.addEventListener("click", async event => {
   const sessionID = String(elements.conversation?.dataset?.sessionId || client.current()?.session?.id || "");
   const ref = String(open.dataset.messageImageOpen || "");
   if (sessionID === "" || ref === "") return;
+  const image = open.querySelector?.("[data-message-image]");
+  const src = String(image?.src || "");
+  if (src !== "") {
+    openImageViewer({
+      src,
+      name: String(image?.alt || "消息图片"),
+      alt: String(image?.alt || "消息图片"),
+      onOpenExternal: () => invoke("OpenComposerImage", sessionID, ref),
+      onExternalError: error => showToast(error)
+    });
+    return;
+  }
   try { await invoke("OpenComposerImage", sessionID, ref); }
   catch (error) { showToast(error); }
 });
@@ -5026,6 +5050,10 @@ initFileDrop();
 // ref 随消息提交是后续批次，本批提交成功后仍留在框里。
 let composerAttachments = [];
 let composerDocuments = [];
+// ATTACH_UPLOAD_CONCURRENCY 是一次粘贴最多同时上传几张（有界并发：
+// 连粘八张不该开八条 RPC 把桥面挤满，也不该一张一张串着等）。
+const ATTACH_UPLOAD_CONCURRENCY = 3;
+
 
 function hasComposerImages(files) {
   return attachmentFiles(files).length > 0;
@@ -5041,6 +5069,19 @@ function renderComposerAttachments() {
   const host = elements["composer-attachments"];
   if (!host) return;
   host.innerHTML = attachmentStripHTML(composerAttachments) + documentStripHTML(composerDocuments);
+}
+
+// appendComposerAttachmentChip 只追加**一枚**图片 chip（多图连续粘贴时用）。
+//
+// 为什么需要它：`renderComposerAttachments` 重写整条 innerHTML，每张图上传完成都把
+// 前面几张的 `<img>` 重新解析一遍、objectURL 重新绑定一次——三张图就是六次重建。
+// 这里只在末尾插一枚新 chip，已有节点与它们的解码结果一概不动。
+function appendComposerAttachmentChip(item) {
+  const host = elements["composer-attachments"];
+  if (!host) return;
+  const html = attachmentChipHTML(item);
+  if (html === "") return;
+  host.insertAdjacentHTML("beforeend", html);
 }
 
 // clearComposerAttachments 清空列表并释放缩略图的 objectURL（不释放就是内存泄漏：
@@ -5077,15 +5118,11 @@ function removeComposerDocument(ref) {
 
 // fileBase64 把 File 读成裸 base64（wire 编码只在渲染层与桥面这一段存在；
 // 桥面解码后才进领域）。
+//
+// 实现在 composer-encoding.js（Worker 转换 + 分片让步回退）：这段是纯数据搬运，
+// 8 MB 图在主线程上要 300–400 ms，粘完图输入框会一直卡到转完为止。
 async function fileBase64(file) {
-  const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  const chunkSize = 0x8000;
-  let binary = "";
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
-  }
-  return btoa(binary);
+  return fileToBase64(file);
 }
 
 // imagePixelSize 量一张图的像素尺寸（只作为媒体元数据，量不到就给 0/0——
@@ -5104,6 +5141,13 @@ async function imagePixelSize(file) {
 
 // attachComposerImages 把一批图片文件交给后端并挂进输入框。
 // 返回 true = 认领了这批载荷（调用方据此不再把它当工作区文件处理）。
+//
+// 2026-12-04 两处改动（都在"用户粘完图到看见 chip"这条路上）：
+//   1. **并发上传**：原来是逐张 `await`（等上一张落盘完成才编码下一张），连粘三张
+//      截图的总等待是三倍。现在按 ATTACH_UPLOAD_CONCURRENCY 并发，编码本身已经在
+//      Worker 里（composer-encoding.js），主线程不再被占；
+//   2. **chip 增量追加**：列表只是追加时不再整条重画（renderComposerAttachments
+//      会重写整条 innerHTML，多图时每张完成都把前面几张的 <img> 重新解析一遍）。
 async function attachComposerImages(files) {
   const list = attachmentFiles(files);
   if (list.length === 0) return false;
@@ -5112,12 +5156,13 @@ async function attachComposerImages(files) {
     showToast("当前没有可用会话，图片无法附上");
     return true;
   }
-  let accepted = 0;
-  for (const file of list) {
+  const accepted = [];
+  const queue = list.slice();
+  const runOne = async file => {
     const reject = attachmentReject(file, composerAttachments);
     if (reject) {
       showToast(reject);
-      continue;
+      return;
     }
     try {
       const [base64, size] = await Promise.all([fileBase64(file), imagePixelSize(file)]);
@@ -5129,12 +5174,27 @@ async function attachComposerImages(files) {
         name: String(image?.name || attachmentName(file)),
         thumbUrl: attachmentThumbUrl(file)
       });
-      if (next.length > composerAttachments.length) accepted += 1;
-      composerAttachments = next;
-      renderComposerAttachments();
+      if (next.length > composerAttachments.length) {
+        const grew = next.length === composerAttachments.length + 1;
+        composerAttachments = next;
+        // 只追加了一张 → 只插那一枚 chip，不动已有的（缩略图 <img> 因此不重建）。
+        if (grew) appendComposerAttachmentChip(next[next.length - 1]);
+        else renderComposerAttachments();
+        accepted.push(file);
+      } else {
+        composerAttachments = next;
+      }
     } catch (error) { showToast(error); }
-  }
-  if (accepted > 0) showToast(`已附 ${accepted} 张图片，随下一条消息一起发给模型`);
+  };
+  // 有界并发：一次粘八张也不该开八条 RPC 把桥面挤满。
+  const workers = Array.from({ length: Math.min(ATTACH_UPLOAD_CONCURRENCY, queue.length) }, async () => {
+    while (queue.length > 0) {
+      const file = queue.shift();
+      if (file) await runOne(file);
+    }
+  });
+  await Promise.all(workers);
+  if (accepted.length > 0) showToast(`已附 ${accepted.length} 张图片，随下一条消息一起发给模型`);
   return true;
 }
 
@@ -5257,6 +5317,22 @@ elements["composer-attachments"]?.addEventListener("click", async event => {
   const sessionID = client.current()?.session?.id;
   const ref = open.dataset.attachmentOpen;
   if (!sessionID || !ref) return;
+  // 优先**应用内查看**：附件 chip 手里就有粘贴那一刻创建的 blob URL（字节还在本
+  // 进程内存里），因此看图不需要主机路径、也不需要等后端。（2026-12-04 修：
+  // 之前只走 OpenComposerImage，split 形态下必然报"媒体原图路径未接线"。）
+  const item = composerAttachments.find(candidate => candidate.ref === ref);
+  const name = String(item?.name || "图片");
+  if (item?.thumbUrl) {
+    openImageViewer({
+      src: item.thumbUrl,
+      name,
+      alt: name,
+      onOpenExternal: () => invoke("OpenComposerImage", sessionID, ref),
+      onExternalError: error => showToast(error)
+    });
+    elements.prompt.focus();
+    return;
+  }
   try { await invoke("OpenComposerImage", sessionID, ref); }
   catch (error) { showToast(error); }
 });
@@ -6296,6 +6372,12 @@ window.addEventListener("pagehide", () => {
 // 同一条 SubmitToSession，见 composer-input.js）。前端只多做两件事：给候选（来自已
 // 加载的工作区树）与渲染 chip（file-reference.js）。所以 SIGILS 与后端一一对应，
 // `@` 另立一条：INLINE_TRIGGERS = 面板触发字符（含前端专属的 `@`）。
+// INLINE_SUGGEST_DEBOUNCE_MS 是签名建议（sigil 前缀）RPC 的尾沿防抖窗口：
+// 输入期间每键都问后端是纯浪费（候选只在停顿后才有意义），120ms 既让候选在停顿后
+// 立刻出现，也不会把"连打"变成一串并发请求。
+const INLINE_SUGGEST_DEBOUNCE_MS = 120;
+let inlineSuggestTimer = null;
+
 const SIGIL_COMMAND = "/";
 const SIGIL_PLUGIN = "#";
 const SIGIL_SKILL = "$";
@@ -6473,10 +6555,18 @@ function acceptFileReference(rawPath) {
 }
 
 // renderComposerFileRefs 重画草稿区的引用 chip 条（与对话正文**同一枚 chip**）。
+//
+// 每次击键都会走到这里，所以两件事必须省：① 没有 @///. 的草稿连扫都不扫
+// （判据在 file-reference.js 的 fileReferenceTokens，那里是唯一实现）；
+// ② 产出的 chip 条与上一次逐字相同时不写 innerHTML（正文变了但引用没变是常态）。
+let lastFileRefsHTML = "";
 function renderComposerFileRefs() {
   const host = elements["composer-file-refs"];
   if (!host) return;
-  host.innerHTML = fileReferenceStripHTML(elements.prompt.value, { host: "composer" });
+  const html = fileReferenceStripHTML(elements.prompt.value, { host: "composer" });
+  if (html === lastFileRefsHTML) return;
+  lastFileRefsHTML = html;
+  host.innerHTML = html;
 }
 
 function closeFilePicker() {
@@ -6626,6 +6716,17 @@ async function updateInlineSuggestions() {
   }
   const request = ++state.inlineRequest;
   state.inlineTrigger = input[0];
+  // 防抖 + 取消（2026-12-04）：前缀输入期间每个按键都会走到这里，而 `Suggestions`
+  // 是一次 RPC。没有防抖时连打五个字符就发五个请求、全部在飞，每次回执都要再走一遍
+  // 候选重画——用户看到的就是候选列表在闪。
+  // 这里做**尾沿防抖**（安静 INLINE_SUGGEST_DEBOUNCE_MS 后才发一次），并用已有的
+  // 请求序号做取消：等待期间有更新的输入（或 hideInlineSuggestions）推进了序号，
+  // 这次就直接丢掉，不再发请求。
+  await new Promise(resolve => {
+    window.clearTimeout(inlineSuggestTimer);
+    inlineSuggestTimer = window.setTimeout(resolve, INLINE_SUGGEST_DEBOUNCE_MS);
+  });
+  if (request !== state.inlineRequest) return;
   try {
     const suggestions = await invoke("Suggestions", input) || [];
     if (request !== state.inlineRequest) return;
@@ -8592,17 +8693,18 @@ elements["account-delete-confirm"]?.addEventListener("click", async () => {
   }
 });
 function resizePrompt() {
-  elements.prompt.style.height = "auto";
-  elements.prompt.style.height = `${Math.min(elements.prompt.scrollHeight, 180)}px`;
-  syncComposerMetrics();
+  composerMetrics.sync();
 }
 
 // syncComposerMetrics 把输入框的实测高度交给 CSS（--composer-h）：输入框与贴它
 // 上沿的消息队列叠都是绝对定位的浮层，对话区底部留白与队列叠的 `bottom` 都要知道
 // 它到底多高——多行草稿会把输入框撑高，写死一个数就会在长草稿里露缝或被压住。
+//
+// 判据与写入都在 composer-metrics.js（唯一实现）：值没变就不写，避免每敲一个字
+// 都让 documentElement 的继承样式失效一次。
 function syncComposerMetrics() {
   if (!elements.composer) return;
-  document.documentElement.style.setProperty("--composer-h", `${elements.composer.offsetHeight}px`);
+  composerMetrics.sync();
 }
 
 async function initialise() {

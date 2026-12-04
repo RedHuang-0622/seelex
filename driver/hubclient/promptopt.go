@@ -15,11 +15,15 @@ import (
 var _ port.PromptOptimizer = (*Client)(nil)
 
 // OptimizePrompt 实现 port.PromptOptimizer：经板 host.invoke 隧道到活宿主改写。
+//
+// 预算是 ModelCallBudget（不是缺省 15s）：这条 RPC 的实质是等一次**模型改写**，
+// 宿主可能还要先被唤醒。用缺省预算在 15s 就放弃，会把"模型还在写"报成
+// "prompt.optimize 等回执超时"——那不是性能问题，是分类错了。
 func (c *Client) OptimizePrompt(ctx context.Context, sessionID string, request dto.PromptOptimizeRequest) (dto.PromptOptimizeResult, error) {
-	reply, err := c.call(ctx, contracthub.MethodPromptOptimize, contracthub.PromptOptimizeParams{
+	reply, err := c.callWithTimeout(ctx, contracthub.MethodPromptOptimize, contracthub.PromptOptimizeParams{
 		PromptOptimizeRequest: request,
 		SessionID:             sessionID,
-	})
+	}, ModelCallBudget)
 	if err != nil {
 		return dto.PromptOptimizeResult{}, err
 	}

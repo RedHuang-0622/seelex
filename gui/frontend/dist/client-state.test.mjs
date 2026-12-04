@@ -10,11 +10,37 @@ const clientSource = (await readFile(new URL("./client-state.js", import.meta.ur
   .replace('"./protocol.js"', `"${protocolURL}"`)
   .replace('"./snapshot-shape.js"', `"${shapeURL}"`);
 const {
+  catalogForRender,
   createGUIClient,
   computeMessageWindow,
   normalizeHistoryWindow,
   prependHistorySnapshot
 } = await import(`data:text/javascript;base64,${Buffer.from(clientSource).toString("base64")}`);
+// ── 会话目录的"暂时不可用"纪律（2026-12-04）───────────────────────────────
+// 现场：Session Attach 超时 15s 时，会话列表先消失再恢复。判据落在
+// catalogForRender：空数组只有在载荷**权威**时才允许清空列表。
+test("空目录 + 退化载荷：沿用上一次的会话列表（不因 attach 超时清空）", () => {
+  const previous = [{ id: "session-a" }, { id: "session-b" }];
+  assert.deepEqual(
+    catalogForRender({ previous, incoming: [], degraded: true }),
+    previous,
+    "宿主唤醒窗口里的空壳载荷不是'会话都没了'的证据"
+  );
+});
+
+test("空目录 + 权威载荷：确实采纳空（删光了要从列表里消失）", () => {
+  const previous = [{ id: "session-a" }];
+  assert.deepEqual(catalogForRender({ previous, incoming: [], degraded: false }), []);
+});
+
+test("非空目录一律采纳；非数组一律沿用旧值", () => {
+  const previous = [{ id: "session-a" }];
+  const next = [{ id: "session-b" }, { id: "session-c" }];
+  assert.deepEqual(catalogForRender({ previous, incoming: next, degraded: true }), next);
+  assert.deepEqual(catalogForRender({ previous, incoming: undefined }), previous);
+  assert.deepEqual(catalogForRender({ previous: undefined, incoming: [{ id: "x" }] }), [{ id: "x" }]);
+  assert.deepEqual(catalogForRender({}), []);
+});
 
 function makeSnapshot(revision = 1, content = "A") {
   return {

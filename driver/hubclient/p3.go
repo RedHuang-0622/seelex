@@ -105,7 +105,11 @@ func (c *Client) policy(ctx context.Context, method string, params contracthub.P
 	if err := params.Validate(); err != nil {
 		return contracthub.PolicyResult{}, err
 	}
-	reply, err := c.call(ctx, method, params)
+	// policy 的读写都落在**会话宿主**上（会话槽 / 执行门 / 落盘设置），宿主不在时
+	// 板子先唤醒再转发。因此按唤醒预算等回执：用缺省 15s 会在唤醒完成前放弃，
+	// 用户看到的是一次真实的"权限切换 15s 后失败"，而权限其实正在生效的路上。
+	// 预算只影响"等多久"，不改变任何一次切换的耗时。
+	reply, err := c.callWithTimeout(ctx, method, params, LifecycleWakeBudget)
 	if err != nil {
 		return contracthub.PolicyResult{}, err
 	}

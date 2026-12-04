@@ -1,0 +1,474 @@
+{
+  "startedAt": "2026-12-04T07:24:51.640Z",
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "results": [
+    {
+      "scenario": "keystroke",
+      "typed": 40,
+      "source": "composer-metrics.js",
+      "duration": {
+        "n": 40,
+        "p50": 0.3,
+        "p90": 0.8,
+        "p95": 0.9,
+        "p99": 7.5,
+        "max": 7.5,
+        "mean": 0.6425000000000001
+      },
+      "rectPerKeystroke": {
+        "n": 40,
+        "p50": 0,
+        "p90": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "setPropertyPerKeystroke": {
+        "n": 40,
+        "p50": 0,
+        "p90": 0,
+        "p95": 0,
+        "p99": 1,
+        "max": 1,
+        "mean": 0.05
+      }
+    },
+    {
+      "scenario": "stream",
+      "messages": 40,
+      "frames": 30,
+      "rows": 41,
+      "warmupMs": 106.3,
+      "duration": {
+        "n": 30,
+        "p50": 2.6,
+        "p90": 4.9,
+        "p95": 6.1,
+        "p99": 8.1,
+        "max": 8.1,
+        "mean": 3.2233333333333336
+      },
+      "rectPerFrame": {
+        "n": 30,
+        "p50": 0,
+        "p90": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "computedPerFrame": {
+        "n": 30,
+        "p50": 0,
+        "p90": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "innerHTMLPerFrame": {
+        "n": 30,
+        "p50": 1,
+        "p90": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1,
+        "mean": 1
+      },
+      "markdownRendersPerFrame": 1,
+      "markdownHitsPerFrame": 39,
+      "cacheSize": 40,
+      "domNodes": 1269
+    },
+    {
+      "scenario": "stream",
+      "messages": 140,
+      "frames": 30,
+      "rows": 141,
+      "warmupMs": 73.4,
+      "duration": {
+        "n": 30,
+        "p50": 3.5,
+        "p90": 4.5,
+        "p95": 6.3,
+        "p99": 13.9,
+        "max": 13.9,
+        "mean": 3.926666666666667
+      },
+      "rectPerFrame": {
+        "n": 30,
+        "p50": 0,
+        "p90": 0,
+        "p95": 0,
+        "p99": 142,
+        "max": 142,
+        "mean": 4.733333333333333
+      },
+      "computedPerFrame": {
+        "n": 30,
+        "p50": 0,
+        "p90": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "innerHTMLPerFrame": {
+        "n": 30,
+        "p50": 1,
+        "p90": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1,
+        "mean": 1
+      },
+      "markdownRendersPerFrame": 1,
+      "markdownHitsPerFrame": 139,
+      "cacheSize": 140,
+      "domNodes": 2219
+    },
+    {
+      "scenario": "stream",
+      "messages": 420,
+      "frames": 30,
+      "rows": 421,
+      "warmupMs": 184.3,
+      "duration": {
+        "n": 30,
+        "p50": 7.7,
+        "p90": 12.8,
+        "p95": 16.8,
+        "p99": 36.3,
+        "max": 36.3,
+        "mean": 9.226666666666668
+      },
+      "rectPerFrame": {
+        "n": 30,
+        "p50": 0,
+        "p90": 0,
+        "p95": 422,
+        "p99": 422,
+        "max": 422,
+        "mean": 28.133333333333333
+      },
+      "computedPerFrame": {
+        "n": 30,
+        "p50": 0,
+        "p90": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "innerHTMLPerFrame": {
+        "n": 30,
+        "p50": 1,
+        "p90": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1,
+        "mean": 1
+      },
+      "markdownRendersPerFrame": 1,
+      "markdownHitsPerFrame": 419,
+      "cacheSize": 420,
+      "domNodes": 4879
+    },
+    {
+      "scenario": "stream",
+      "messages": 1050,
+      "frames": 30,
+      "rows": 1051,
+      "warmupMs": 452.9,
+      "duration": {
+        "n": 30,
+        "p50": 13.4,
+        "p90": 17,
+        "p95": 28.8,
+        "p99": 67.3,
+        "max": 67.3,
+        "mean": 15.826666666666664
+      },
+      "rectPerFrame": {
+        "n": 30,
+        "p50": 0,
+        "p90": 0,
+        "p95": 1052,
+        "p99": 1052,
+        "max": 1052,
+        "mean": 70.13333333333334
+      },
+      "computedPerFrame": {
+        "n": 30,
+        "p50": 0,
+        "p90": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "innerHTMLPerFrame": {
+        "n": 30,
+        "p50": 1,
+        "p90": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1,
+        "mean": 1
+      },
+      "markdownRendersPerFrame": 1,
+      "markdownHitsPerFrame": 1049,
+      "cacheSize": 1050,
+      "domNodes": 10864
+    },
+    {
+      "scenario": "stream",
+      "messages": 1050,
+      "frames": 10,
+      "rows": 1051,
+      "warmupMs": 3115.8,
+      "duration": {
+        "n": 10,
+        "p50": 12.7,
+        "p90": 14.4,
+        "p95": 36.2,
+        "p99": 36.2,
+        "max": 36.2,
+        "mean": 14.530000000000001
+      },
+      "rectPerFrame": {
+        "n": 10,
+        "p50": 0,
+        "p90": 0,
+        "p95": 1052,
+        "p99": 1052,
+        "max": 1052,
+        "mean": 105.2
+      },
+      "computedPerFrame": {
+        "n": 10,
+        "p50": 0,
+        "p90": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "innerHTMLPerFrame": {
+        "n": 10,
+        "p50": 1,
+        "p90": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1,
+        "mean": 1
+      },
+      "markdownRendersPerFrame": 1,
+      "markdownHitsPerFrame": 1049,
+      "cacheSize": 1050,
+      "domNodes": 10864
+    },
+    {
+      "scenario": "stream-breakdown",
+      "messages": 1050,
+      "rows": 1051,
+      "total": {
+        "n": 20,
+        "p50": 11.2,
+        "p90": 14.4,
+        "p95": 17.7,
+        "p99": 22.1,
+        "max": 22.1,
+        "mean": 12.334999999999999
+      },
+      "modelMs": {
+        "n": 20,
+        "p50": 1.7,
+        "p90": 2.7,
+        "p95": 2.9,
+        "p99": 5.3,
+        "max": 5.3,
+        "mean": 2.0349999999999997
+      },
+      "viewMs": {
+        "n": 20,
+        "p50": 9.2,
+        "p90": 12.4,
+        "p95": 12.8,
+        "p99": 20.5,
+        "max": 20.5,
+        "mean": 10.275000000000002
+      },
+      "rectPerFrame": {
+        "n": 20,
+        "p50": 0,
+        "p90": 0,
+        "p95": 0,
+        "p99": 1052,
+        "max": 1052,
+        "mean": 52.6
+      }
+    },
+    {
+      "scenario": "paste-preview",
+      "bytes": 1048576,
+      "decoded": true,
+      "urlMs": {
+        "n": 5,
+        "p50": 34.9,
+        "p90": 37.1,
+        "p95": 37.1,
+        "p99": 37.1,
+        "max": 37.1,
+        "mean": 32.8
+      },
+      "note": "本地预览只依赖 Blob；没有磁盘路径参与"
+    },
+    {
+      "scenario": "paste",
+      "targetBytes": 102400,
+      "bytes": 115314,
+      "legacy": {
+        "source": "legacy(app.js:5103)",
+        "totalMs": 6.6,
+        "readMs": 0.7,
+        "convertMs": 5.9,
+        "base64Chars": 153752,
+        "mainThreadBlockMs": 5.9
+      },
+      "next": {
+        "source": "composer-encoding.js",
+        "totalMs": 15.8,
+        "mainThreadBlockMs": 0.1,
+        "base64Chars": 153752
+      }
+    },
+    {
+      "scenario": "paste",
+      "targetBytes": 1048576,
+      "bytes": 1174328,
+      "legacy": {
+        "source": "legacy(app.js:5103)",
+        "totalMs": 53.8,
+        "readMs": 8,
+        "convertMs": 45.8,
+        "base64Chars": 1565772,
+        "mainThreadBlockMs": 45.8
+      },
+      "next": {
+        "source": "composer-encoding.js",
+        "totalMs": 21.6,
+        "mainThreadBlockMs": 0.1,
+        "base64Chars": 1565772
+      }
+    },
+    {
+      "scenario": "paste",
+      "targetBytes": 2097152,
+      "bytes": 2253121,
+      "legacy": {
+        "source": "legacy(app.js:5103)",
+        "totalMs": 105.8,
+        "readMs": 5.5,
+        "convertMs": 100.3,
+        "base64Chars": 3004164,
+        "mainThreadBlockMs": 100.3
+      },
+      "next": {
+        "source": "composer-encoding.js",
+        "totalMs": 48.2,
+        "mainThreadBlockMs": 0.7,
+        "base64Chars": 3004164
+      }
+    },
+    {
+      "scenario": "paste",
+      "targetBytes": 8388608,
+      "bytes": 8710370,
+      "legacy": {
+        "source": "legacy(app.js:5103)",
+        "totalMs": 497.5,
+        "readMs": 41.2,
+        "convertMs": 456.3,
+        "base64Chars": 11613828,
+        "mainThreadBlockMs": 456.3
+      },
+      "next": {
+        "source": "composer-encoding.js",
+        "totalMs": 119.4,
+        "mainThreadBlockMs": 0,
+        "base64Chars": 11613828
+      }
+    }
+  ],
+  "shell": {
+    "domNodes": 886
+  },
+  "longTasks": [
+    {
+      "start": 289.1,
+      "duration": 322
+    },
+    {
+      "start": 637.9,
+      "duration": 138
+    },
+    {
+      "start": 803.1,
+      "duration": 171
+    },
+    {
+      "start": 990.4,
+      "duration": 303
+    },
+    {
+      "start": 1424.9,
+      "duration": 731
+    },
+    {
+      "start": 2156.3,
+      "duration": 66
+    },
+    {
+      "start": 2227.4,
+      "duration": 3592
+    },
+    {
+      "start": 5820.3,
+      "duration": 351
+    },
+    {
+      "start": 6182.3,
+      "duration": 147
+    },
+    {
+      "start": 6351,
+      "duration": 790
+    },
+    {
+      "start": 7141.2,
+      "duration": 90
+    },
+    {
+      "start": 7792.6,
+      "duration": 100
+    },
+    {
+      "start": 7939.8,
+      "duration": 74
+    },
+    {
+      "start": 8331,
+      "duration": 457
+    }
+  ],
+  "label": "after",
+  "quick": false,
+  "wallclockMs": 8946,
+  "env": {
+    "browser": "Chrome/158.0.8127.91",
+    "platform": "win32",
+    "node": "v24.11.0"
+  }
+}

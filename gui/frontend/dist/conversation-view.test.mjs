@@ -177,8 +177,13 @@ test("会话渲染探针区分 snapshot 为空、前端丢弃与布局隐藏", (
 
 test("会话容器暴露 aria-busy / stream phase，局部 patch 不替换整条 article", async () => {
   const source = await readFile(new URL("./conversation-view.js", import.meta.url), "utf8");
-  assert.match(source, /setAttribute\?\.\("aria-busy",\s*options\.streaming \? "true" : "false"\)/);
-  assert.match(source, /dataset\.streamPhase = streamPhase/);
+  // 2026-12-04 改写：原来断言的是字面表达式 `setAttribute?.("aria-busy", options.streaming ? …)`。
+  // 行为要求（容器把流式态暴露给 AX 树）没变，但写入改成"值变了才写"——同一帧
+  // 反复重写同一属性会让属性选择器与 aria 观察者每帧白跑一次。这里改钉两件事：
+  //   ① 判据仍来自 options.streaming；② 写入前确实比对旧值（幂等写）。
+  assert.match(source, /const ariaBusy = options\.streaming \? "true" : "false"/);
+  assert.match(source, /getAttribute\?\.\("aria-busy"\) !== ariaBusy[\s\S]{0,80}setAttribute\?\.\("aria-busy", ariaBusy\)/);
+  assert.match(source, /if \(container\.dataset\.streamPhase !== streamPhase\) container\.dataset\.streamPhase = streamPhase/);
   assert.match(source, /patchMessageBody\(node, replacement/);
   const patched = source.slice(source.indexOf("const patched"), source.indexOf("const uiState = captureUIState(node);"));
   assert.doesNotMatch(patched, /node\.replaceWith/, "可 patch 的稳定消息不得走整条 replaceWith");

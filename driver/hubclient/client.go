@@ -673,6 +673,20 @@ func (c *Client) Close() error {
 }
 
 // LifecycleWakeBudget 是可能触发"先唤醒 sessiond 再执行"的方法
-// （session.resume / session.delete / session.archive / conversation.chat / turn.on）
-// 的回执预算：板侧 waitBind 上限 20s，缺省 CallTimeout（15s）必然在唤醒完成前超时。
+// （session.resume / session.delete / session.archive / conversation.chat / turn.on，
+// 以及所有 board 上转发到 unit 的调用：session.snapshot / session.attach / policy.* /
+// media.*）的回执预算：板侧 waitBind 上限 20s，缺省 CallTimeout（15s）必然在唤醒
+// 完成前超时。
+//
+// 它修的是**误分类**，不是"把超时调大掩盖慢"：唤醒本身仍受板侧 20s 上限约束，
+// 装配慢照旧慢；这条只保证"正在唤醒"不会被记成"RPC 失败 / 回执超时"。
 const LifecycleWakeBudget = 35 * time.Second
+
+// ModelCallBudget 是"这条 RPC 的实质是等一次模型调用"时的回执预算
+// （prompt.optimize 一类）。
+//
+// 判据分两层：模型的真实超时由宿主/引擎决定（它们持有 provider 客户端与重试
+// 策略），驱动只给一个比"唤醒 + 一次改写"更宽的外层上限。按缺省 15s 走，一次
+// 正常的改写会被判成"prompt.optimize 等回执超时（15s）"——用户看到的是失败，
+// 而模型其实正在出结果。它不改变任何耗时，只决定"多晚才放弃等"。
+const ModelCallBudget = 3 * time.Minute

@@ -7,9 +7,18 @@
 - 在一条**已连上**的双工字节流上完成 `hello` 握手，并比对 `proto_version` 与 `expected_hub`（认错板子比连不上更危险）。
 - 命令面同步调用：命令-回执按 `id` 配对，超时抛错（缺省 15s）；可能触发
   "先唤醒 sessiond 再执行"的方法（`session.resume` / `session.delete` /
-  `session.archive` / `conversation.chat` / `turn.on`）改用唤醒预算
-  `LifecycleWakeBudget`（35s）——板侧 waitBind 预算 20s > 缺省 15s，按缺省走必然
-  在唤醒完成前超时（症状：休眠会话删不掉、对休眠会话发消息 HOST_UNREACHABLE）。
+  `session.archive` / `conversation.chat` / `turn.on`，以及所有 board 转发到 unit 的
+  调用：`session.snapshot` / `session.attach`（`no_wake=false`）/ `policy.*` /
+  `media.*`）改用唤醒预算 `LifecycleWakeBudget`（35s）——板侧 waitBind 预算 20s
+  > 缺省 15s，按缺省走必然在唤醒完成前超时（症状：休眠会话删不掉、对休眠会话发消息
+  HOST_UNREACHABLE、**权限切换与 Session Attach 在 15s 处失败**）。
+  这条预算修的是**误分类**（"正在唤醒"不是"RPC 挂了"），不是把超时调大掩盖慢：
+  唤醒本身仍受板侧 20s 上限约束。
+- `prompt.optimize` 走 `ModelCallBudget`（3min）：它的实质是等一次**模型改写**，
+  模型的真实超时在宿主/引擎里，驱动只给外层上限；按缺省 15s 走会把"模型还在写"
+  报成"等回执超时（15s）"。
+- 后台书签轮询的 `Attach(noWake=true)` **保持**缺省预算：它不拉起宿主，回执本就
+  即时，不该在一条卡住的 RPC 上挂 35s。
 - 推送面异步投递：单读循环、`(session_id, seq)` 去重（D15 允许至少一次）、队满丢**最新**并合成一条 `local.gap`。
 - `frontend.close` / `board.shutdown`：单个关闭只吊销调用方；全局关闭使用
   `wait=true`，让 hub 先收 sessiond，再收 frontend，最后退出自身。
@@ -73,7 +82,16 @@ boot.DialDriver: 拨号 + 拆双工 ─> Link ─> hubclient.Dial
 
 ```text
 go build ./...
+go test ./driver/hubclient/ -count=1            # 含回执预算判定与权限切换驱动段分位计时
 go test ./test/ -run 'TestDriverPortsOverHubPipe|TestDriverReadPortsOverHubPipe|TestDriverReadsRealStoreOverHub' -count=1
 ```
+
+`driver/hubclient/wake_budget_units_test.go` 钉住三条链路的**回执预算归属**：
+`policy.*`（权限切换）、前台 `session.attach`、`prompt.optimize` 必须走各自的
+唤醒/模型预算；后台 `attach(noWake=true)` 必须保持缺省预算。同一文件里的
+`TestPolicySwitchDriverLatencyPercentiles` 跑 1000 次权限切换并打印
+P50/P95/P99/Max 与失败数——它量的是"驱动 + wire"这一段（不含 sessiond 装配、
+落盘、快照发布与前端渲染），口径与未达标项见
+[`docs/2026-12-04-gui-perf-e2e/report.md`](../../docs/2026-12-04-gui-perf-e2e/report.md)。
 
 `test/driver_read_ports_test.go` 用真 hub + 真 hubclient 验三页重叠；`test/driver_read_store_test.go` 再加真 store。协议与判据背景见 [`docs/2026-11-02-driver-remote-ports/README.md`](../../docs/2026-11-02-driver-remote-ports/README.md)。

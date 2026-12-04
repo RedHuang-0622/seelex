@@ -496,7 +496,12 @@ export function createConversationWheel(container, options = {}) {
   // domFallbackInputs 在还没拿到后端索引时，把窗口内的用户行临时当作刻度
   // （round = 窗口内序号）：只索引用户输入，不会退回助手步骤。
   function domFallbackInputs() {
-    return normalizeDomUserRows(rowsFromDOM()).map((row, index) => ({
+    return fallbackInputsFrom(rowsFromDOM());
+  }
+
+  // fallbackInputsFrom 是同一判据的"几何已量好"入口（宿主传入 measureRows 的结果）。
+  function fallbackInputsFrom(rows) {
+    return normalizeDomUserRows(rows).map((row, index) => ({
       round: index + 1,
       messageID: row.key.startsWith(KEY_PREFIX) ? row.key.slice(KEY_PREFIX.length) : "",
       offset: -1,
@@ -644,13 +649,19 @@ export function createConversationWheel(container, options = {}) {
       : "暂无用户输入");
   }
 
-  function refresh() {
+  // refresh 重建刻度表与刻度几何。
+  //
+  // rows 参数是宿主**已经量好**的行几何（conversation-view 的 measureRows 与渲染
+  // 探针共用同一份）。不传时退回自己扫 DOM——但那时一次 refresh 要扫两遍
+  // （domFallbackInputs 与 inputDashes 各一次），在千行会话里是纯重复成本。
+  function refresh(rows) {
     const box = geometry();
+    const measured = Array.isArray(rows) ? rows : null;
     const source = wheelInputSource(
       indexReady ? wheelIndex : null,
-      domFallbackInputs()
+      measured ? fallbackInputsFrom(measured) : domFallbackInputs()
     );
-    const result = inputDashes(source.inputs, rowsFromDOM(), {
+    const result = inputDashes(source.inputs, measured || rowsFromDOM(), {
       ...box,
       window: source.window
     });

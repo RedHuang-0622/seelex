@@ -2,6 +2,24 @@ import { renderConversationLoading, renderConversationModel, renderMessageQueue 
 import { conversationCompactionAnchor } from "./compaction-format.js";
 import { historyWindowed } from "./protocol.js";
 
+// messageQueueSignature 是"这条队列的内容有没有变"的判据（唯一实现）。
+//
+// 覆盖 renderMessageQueue 读到的全部输入：条数 + 每条正文 + 每条身份字段。它与
+// 对话区签名（conversation-view 的 conversationRenderSignature）同一条纪律：
+// 内容一致就不重画，也不重新量高度。
+export function messageQueueSignature(chat = {}) {
+  const items = Array.isArray(chat.input_queue_items)
+    ? chat.input_queue_items
+    : (Array.isArray(chat.input_queue) ? chat.input_queue : []);
+  const parts = [];
+  for (const item of items) {
+    const content = typeof item === "string" ? item : (item?.content ?? "");
+    const identity = typeof item === "string" ? "" : `${item?.id || item?.client_msg_id || ""}`;
+    parts.push(`${identity}:${String(content).length}:${String(content)}`);
+  }
+  return `${items.length}|${parts.join("\u0001")}`;
+}
+
 export function createChatView(elements, conversationView) {
   // stopping：用户已按下红色停止键、后端尚未发来 turn.interrupted 的窗口。
   // 它只影响**呈现**（把“执行中”改成“正在急停…”），不改任何权威状态；回合真正
@@ -56,9 +74,20 @@ export function createChatView(elements, conversationView) {
   // 也随滚动跑掉（用户口径：与输入框间隔太宽，要贴着输入框、像抽屉一样叠着）。
   // --queue-h 写回给对话区底部留白：那一叠是绝对定位的浮层，滚动区得自己让出
   // 它的高度，否则对话尾部会被压在叠下面；空队列写 0。
+  // ── 队列叠按**内容签名**判变化 ──────────────────────────────────────────────
+  // 之前每次渲染都要：拼一遍整份队列 HTML（renderMessageQueue，逐条 escape 正文）→
+  // 与 innerHTML 逐字符比较 → 再读一次 host.offsetHeight 回写 --queue-h。也就是
+  // 每个 delta 帧都要为"队列根本没变"付一次全量序列化 + 一次强制布局。
+  //
+  // 这里用**内容签名**（队列条数与每条正文/身份）做变更检测：签名没变就一格都不动；
+  // 变了才写 DOM 并重算高度。签名只覆盖 renderMessageQueue 的输入，不参与业务状态。
+  let lastQueueSignature = "";
   function renderMessageQueueHost(chat = {}) {
     const host = elements["message-queue"];
     if (!host) return;
+    const signature = messageQueueSignature(chat);
+    if (signature === lastQueueSignature) return;
+    lastQueueSignature = signature;
     const html = renderMessageQueue(chat);
     if (host.innerHTML !== html) host.innerHTML = html;
     document.documentElement.style.setProperty("--queue-h", `${host.offsetHeight}px`);
