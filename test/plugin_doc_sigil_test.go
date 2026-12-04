@@ -1,6 +1,7 @@
 package test
 
 import (
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,6 +21,7 @@ import (
 // （SKILL.md 所在目录）就是 Skill 名，文档里出现 `#<skill>` 即红。
 
 func TestPluginDocsDoNotUsePluginSigilForSkills(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	pluginEntries, err := os.ReadDir("plugins")
 	if err != nil {
 		t.Fatalf("read plugins dir: %v", err)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/seelex/boot"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/internal/testutil"
 	"github.com/RedHuang-0622/seelex/store/root"
 )
@@ -40,6 +41,7 @@ func residencyPipe(t *testing.T) string {
 
 // TestResidencyLifecycleSessionSurvivesDriverDeath 是 P1 的主判据。
 func TestResidencyLifecycleSessionSurvivesDriverDeath(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	requireProcessGate(t)
 
 	repo := testutil.RepoRoot()

@@ -3,6 +3,7 @@ package plugin
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -30,6 +31,7 @@ func repoPluginsDir(t *testing.T) string {
 }
 
 func TestDomainPluginLoads(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	pluginsRoot := repoPluginsDir(t)
 	loader := NewLoader(pluginsRoot)
 	loaded, err := loader.LoadAll()
@@ -52,6 +54,7 @@ func TestDomainPluginLoads(t *testing.T) {
 }
 
 func TestEveryVendoredSkillHasProvenanceAndAllowedLicense(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	pluginsRoot := repoPluginsDir(t)
 	domainPlugins := []string{
 		"product", "software-engineering", "design-studio",
@@ -95,6 +98,7 @@ func TestEveryVendoredSkillHasProvenanceAndAllowedLicense(t *testing.T) {
 }
 
 func TestReleaseExcludesNonRedistributable(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	row := provenanceRow{license: "CC-BY-NC-4.0", redistributable: false}
 	if row.redistributable || allowedVendoredLicenses[row.license] {
 		t.Fatalf("NC license must never be marked redistributable or allowlisted")

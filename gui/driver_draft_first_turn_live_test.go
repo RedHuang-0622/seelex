@@ -42,6 +42,7 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/gui"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 )
 
 func draftPipePath(t *testing.T) string {
@@ -222,6 +223,7 @@ func (snapshotter draftFrontendSnapshotter) FrontendSnapshot() (protocol.Snapsho
 
 // startDraftRig 摆好草稿现场：板（带按需宿主启动器）+ 驱动 + 折端口 + 真 Bridge。
 func startDraftRig(t *testing.T) *draftRig {
+	pluginstest.SkipIfMissing(t)
 	t.Helper()
 	// 插件根显式指定：测试二进制不在仓库/发行树里，责任链上只剩这个注入点
 	//（见 internal/startup/plugins.go 的 RequirePlugins——零插件显式失败）。

@@ -41,6 +41,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/boot"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/internal/testutil"
 )
 
@@ -321,6 +322,7 @@ func identityProblems(got contracthub.SubsessionIdentity, want contracthub.Subse
 // Job 语义；这边只认真产物——`go build ./infra/sessiond` 出来的 exe、真 hub、
 // 真命名管道、真 lease。区别是"这个进程表里跑的是不是产品"。
 func TestSubsessionSpawnCommandStartsRealSessiondChild(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	requireProcessGate(t)
 	requireWindowsProcessTable(t)
 

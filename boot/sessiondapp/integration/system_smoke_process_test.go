@@ -23,12 +23,14 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/driver/hubclient"
 	"github.com/RedHuang-0622/seelex/driver/port"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/internal/startup"
 )
 
 // TestSplitSystemProcessSmokeOrderingTTFTAndMediaPreparse starts the real hub
 // and sessiond process boundary with a deterministic local provider.
 func TestSplitSystemProcessSmokeOrderingTTFTAndMediaPreparse(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	requireTaskProcessGate(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

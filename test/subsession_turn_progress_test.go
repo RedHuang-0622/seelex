@@ -52,6 +52,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/boot"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/internal/testutil"
 )
 
@@ -153,6 +154,7 @@ func waitProviderRequests(t *testing.T, provider *scriptedProvider, want int, ti
 // 原身是一条反着的自翻红锚（断言"板上 0 帧"）；缺口补齐后按设计翻正。反面情形改由下面
 // 四条各自报错兜住：帧数不足 / seq 不严格递增 / 归属落到别的会话 / 摘要没取到最大 seq。
 func TestSubsessionChildTurnToolStepsReachBoardAsProgress(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	requireProcessGate(t)
 	requireWindowsProcessTable(t)
 

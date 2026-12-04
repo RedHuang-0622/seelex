@@ -14,6 +14,7 @@ import (
 	"time"
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/internal/testutil"
 )
 
@@ -53,6 +54,7 @@ func buildInfraBinary(t *testing.T, dir, name, pkg string) string {
 // extra 是追加给宿主的参数（例如 `--idle-suspend=2s`）：判据要能摆出"休眠阈值很短"
 // 的现场，而"怎么起宿主"这件事只该有一份写法。
 func startSessiond(t *testing.T, bin, dataRoot, pipe, sessionID string, extra ...string) *sessiondProcess {
+	pluginstest.SkipIfMissing(t)
 	t.Helper()
 	stdoutPath := filepath.Join(dataRoot, sessionID+".log")
 	logFile, err := os.Create(stdoutPath)

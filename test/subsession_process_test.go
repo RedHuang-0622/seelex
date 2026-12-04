@@ -33,6 +33,7 @@ import (
 	"time"
 
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/internal/testutil"
 )
 
@@ -185,6 +186,7 @@ type hostProcess struct {
 //
 // extraEnv 逐条覆盖同名项：宿主的开关与层数都从这里进，父/子两侧因此走同一个入口。
 func startHostProcess(t *testing.T, rig *processRig, bin, sessionID string, args, extraEnv []string) *hostProcess {
+	pluginstest.SkipIfMissing(t)
 	t.Helper()
 	stdoutPath := filepath.Join(rig.dataRoot, sessionID+".log")
 	stderrPath := filepath.Join(rig.dataRoot, sessionID+".err")

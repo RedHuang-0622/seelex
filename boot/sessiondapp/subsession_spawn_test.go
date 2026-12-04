@@ -28,6 +28,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/internal/startup"
 )
 
@@ -367,6 +368,7 @@ func requireDeriveRefusal(t *testing.T, entry string, err error) {
 // `seelex-sessiond` 的 `normalizeSessiond` 里。wi-m1d-depth 这个 bug 的表现正是
 // "顶层起的子进程拿到 1 → 启动即被自己的闸拒"，替身用例全程绿灯也发现不了。
 func TestRealSessiondChildPassesDepthGate(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	if testing.Short() {
 		t.Skip("真二进制用例：-short 下跳过（编 seelex-sessiond 要几秒）")
 	}

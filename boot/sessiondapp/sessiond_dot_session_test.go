@@ -11,6 +11,7 @@ import (
 	frameworktools "github.com/RedHuang-0622/Seele/tools"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	storedot "github.com/RedHuang-0622/seelex/store/dot"
 )
 
@@ -121,6 +122,7 @@ func TestDotSessiondProcessIsolationAndCodeToolStripping(t *testing.T) {
 //  2. 代码/终端/团队作业工具（read_file / write_file / bash / jobs_manage）全部不可见；
 //  3. dispatchKeyAnchorFromContext 在 GUI 路径下能定位聊天会话与提交身份。
 func TestDotSessionStewardToolsVisibleWithDomainPlugin(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	t.Setenv("SEELEX_PLUGINS", filepath.Join("..", "..", "plugins"))
 	dataRoot := t.TempDir()
 	storePath := filepath.Join(dataRoot, "sessions")

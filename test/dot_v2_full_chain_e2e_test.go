@@ -17,6 +17,7 @@ import (
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/driver/hubclient"
 	"github.com/RedHuang-0622/seelex/internal/hubwire"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/internal/testutil"
 	chatstore "github.com/RedHuang-0622/seelex/store/chatsession"
 	storedot "github.com/RedHuang-0622/seelex/store/dot"
@@ -70,6 +71,7 @@ func dialTestHubClient(t *testing.T, pipePath, stateDir, driverID string) *hubcl
 }
 
 func TestDotV2FullChainE2E(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	ctx := context.Background()
 	binDir := t.TempDir()
 

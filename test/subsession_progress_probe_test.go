@@ -38,6 +38,7 @@ import (
 	hubsrv "github.com/RedHuang-0622/seelex/application/hub/server"
 	"github.com/RedHuang-0622/seelex/boot"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/internal/testutil"
 )
 
@@ -148,6 +149,7 @@ func (c *pipeClient) pushProgress(subID string, seq uint64, step string) (progre
 
 // TestSubsessionProgressIsLatestFrameAndIdempotent —— 判据 2 + 判据 3 的实测面。
 func TestSubsessionProgressIsLatestFrameAndIdempotent(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	requireProcessGate(t)
 	requireWindowsProcessTable(t)
 

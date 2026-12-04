@@ -44,6 +44,7 @@ import (
 	"github.com/RedHuang-0622/seelex/boot"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/internal/testutil"
 	"github.com/RedHuang-0622/seelex/store"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
@@ -79,6 +80,7 @@ type m4ResultRig struct {
 
 // newM4ResultRig 起一套完整现场。
 func newM4ResultRig(t *testing.T, responses []scriptedResponse) *m4ResultRig {
+	pluginstest.SkipIfMissing(t)
 	t.Helper()
 	requireProcessGate(t)
 	requireWindowsProcessTable(t)
@@ -467,6 +469,7 @@ func TestSubsessionResultParentReadMatchesDisk(t *testing.T) {
 // 子进程装配通过、register 失败 → 它自己写 `failed`（serveErr 非 nil，exit=1）→ 退出非零。
 // 于是「失败」是子进程**自己写**的，不是父补的（补写是判据 3 的事）。
 func TestSubsessionResultFailurePathCarriesErrorAndExitCode(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	rig := newM4ResultRig(t, []scriptedResponse{{text: "这条路径不会跑回合"}})
 
 	stores := openM4ResultStores(t, rig.rig.dataRoot)

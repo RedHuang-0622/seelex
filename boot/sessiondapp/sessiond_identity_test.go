@@ -1,12 +1,14 @@
 package sessiondapp
 
 import (
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestRunSessionAssemblyKeepsHostSessionIdentity(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	t.Setenv("SEELEX_PLUGINS", filepath.Join("..", "..", "plugins"))
 	dataRoot := t.TempDir()
 	storePath := filepath.Join(dataRoot, "sessions")

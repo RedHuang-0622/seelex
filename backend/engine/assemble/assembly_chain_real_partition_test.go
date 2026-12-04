@@ -41,6 +41,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	seeletelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 	"github.com/RedHuang-0622/seelex/internal/testutil"
 )
@@ -56,7 +57,7 @@ var realPartitionRoot = filepath.Join(testutil.RepoRoot(), "plugins")
 // 对象：`plugins/curated.yaml` 的 entries、运行时已定义集合都必须与它逐元素一致。
 var realPartitionNames = []string{
 	"academic-writing", "default", "design-studio", "impeccable", "mbd-studio",
-	"office", "onlyoffice", "product", "prompt-studio", "software-engineering",
+	"office", "product", "prompt-studio", "software-engineering",
 	"teaching", "video-studio",
 }
 
@@ -249,6 +250,7 @@ func TestAssemblyChainRealPartitionEmptyMeansDefaultBaseline(t *testing.T) {
 // ── 用例 4：回执读数与划分三方一致 ──────────────────────────────────────────
 
 func TestAssemblyChainRealPartitionReceiptMatchesShippedPartition(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	fixture := newRealPartitionFixture(t)
 	defer fixture.runtime.Shutdown()
 

@@ -14,6 +14,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/limit/approval"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/middle/protocol/model"
 	storedot "github.com/RedHuang-0622/seelex/store/dot"
 )
@@ -32,6 +33,7 @@ import (
 //  4. Dot 成功调用 dot_dispatch_workers 唤醒目标工作区的 workeragent；
 //  5. Dot 再次调用 dot_task_board 读取到该 workeragent 状态并在最终回复中回报。
 func TestDotMasteragentRealAPIE2E(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	accountsSrc := strings.TrimSpace(os.Getenv("SEELEX_DOT_LIVE_ACCOUNTS"))
 	if accountsSrc == "" {
 		t.Skip("skip real API live test: set SEELEX_DOT_LIVE_ACCOUNTS to run")

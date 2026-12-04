@@ -19,6 +19,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 )
 
 func TestTeammateSpecCarriesParentWorkspaceID(t *testing.T) {
@@ -45,6 +46,7 @@ func TestTeammateSpecCarriesParentWorkspaceID(t *testing.T) {
 }
 
 func TestTeammateWiringBindsDelegatedProjectRoot(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	t.Setenv("SEELEX_PLUGINS", filepath.Join("..", "..", "plugins"))
 	sessionID := "exec-wi-project-root"
 	storePath := filepath.Join(t.TempDir(), "sessions")
@@ -76,6 +78,7 @@ func TestTeammateWiringBindsDelegatedProjectRoot(t *testing.T) {
 }
 
 func TestParentWorkspaceIDReachesSpecWiringAndRouter(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	t.Setenv("SEELEX_PLUGINS", filepath.Join("..", "..", "plugins"))
 	const projectWorkspaceID = "ws-parent-project"
 	spec := TeammateSpec{

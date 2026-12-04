@@ -40,6 +40,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
@@ -434,6 +435,7 @@ func TestSubsessionRecordKeepsIdentityAcrossTurns(t *testing.T) {
 // 板子不在：子进程起来后会卡在 register（与 TestRealSessiondChildPassesDepthGate 同一个
 // 现场），所以这里只判"开跑前那一笔"；终态是父侧按 §2.4 补写的事（另一件工作项）。
 func TestRealSubsessionProcessWritesItsOwnRecord(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	if testing.Short() {
 		t.Skip("真二进制用例在 -short 下跳过（编 seelex-sessiond 要几秒）")
 	}

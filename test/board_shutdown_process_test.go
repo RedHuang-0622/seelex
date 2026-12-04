@@ -22,12 +22,14 @@ import (
 
 	"github.com/RedHuang-0622/seelex/boot"
 	"github.com/RedHuang-0622/seelex/driver/port"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/internal/testutil"
 	"github.com/RedHuang-0622/seelex/store/root"
 )
 
 // TestBoardShutdownProcessDrainsHostAndExitsHub 是 P2 的真进程判据。
 func TestBoardShutdownProcessDrainsHostAndExitsHub(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	requireProcessGate(t)
 
 	repo := testutil.RepoRoot()

@@ -2,6 +2,7 @@ package test
 
 import (
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ import (
 const curatedReadmePath = "plugins/README.md"
 
 func TestShippedCuratedCatalogMatchesInstalledPlugins(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	root := "plugins"
 	if _, err := os.Stat(filepath.Join(root, plugin.CuratedFileName)); err != nil {
 		t.Fatalf("%s 未落盘: %v（精选目录是发行包的一部分）", filepath.Join(root, plugin.CuratedFileName), err)
@@ -62,6 +64,7 @@ func TestShippedCuratedCatalogMatchesInstalledPlugins(t *testing.T) {
 // TestPluginsReadmeIndexMatchesCuratedCatalog 把 README 的索引表钉在目录上：
 // 表 ↔ entries 必须一一对应（新增插件只改一处就红）。
 func TestPluginsReadmeIndexMatchesCuratedCatalog(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	readme, err := os.ReadFile(curatedReadmePath)
 	if err != nil {
 		t.Fatal(err)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 )
 
 func repoRootFromTest(t *testing.T) string {
@@ -20,6 +21,7 @@ func repoRootFromTest(t *testing.T) string {
 }
 
 func TestTeamSkillDeleted(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	p := filepath.Join(repoRootFromTest(t), "plugins", "default", "teamwork", "SKILL.md")
 	if _, err := os.Stat(p); !os.IsNotExist(err) {
 		t.Fatalf("expected plugins/default/teamwork/SKILL.md to be deleted, stat err=%v", err)
@@ -27,6 +29,7 @@ func TestTeamSkillDeleted(t *testing.T) {
 }
 
 func TestGoalSkillOwnsOrchestrationTools(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	p := filepath.Join(repoRootFromTest(t), "plugins", "default", "goal", "SKILL.md")
 	raw, err := os.ReadFile(p)
 	if err != nil {

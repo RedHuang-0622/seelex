@@ -10,6 +10,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/internal/host"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 )
 
 var repositoryModules = []string{
@@ -394,6 +395,7 @@ func TestGitHubAutomationDocumentationDoesNotOverrideRepositoryReadme(t *testing
 }
 
 func TestRepositorySkillAndPluginLayouts(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	root := repoRoot()
 	pluginRoot := filepath.Join(root, "plugins")
 	plugins, err := plugin.NewLoader(pluginRoot).LoadAll()

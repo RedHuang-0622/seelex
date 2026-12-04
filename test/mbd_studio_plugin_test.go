@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 )
 
 // MBD Studio 是"建模 + CAD"的合并插件：两个能力各由一个 stdio MCP server 提供，
@@ -15,6 +16,7 @@ import (
 //  2. command 是插件根相对路径（绝对路径不可移植，见 plugins/README.md）；
 //  3. 加载器把两个命令都解析到插件根内，且指向同一个桥接二进制。
 func TestMBDStudioPluginDeclaresBothServers(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	root := filepath.Join("plugins", "mbd-studio")
 	raw, err := os.ReadFile(filepath.Join(root, "plugin.md"))
 	if err != nil {
@@ -80,6 +82,7 @@ func TestMBDStudioPluginDeclaresBothServers(t *testing.T) {
 
 // 合并后两个能力族的 Skill 都必须可装载：agent 靠它们知道怎么用工具、怎么做校验。
 func TestMBDStudioSkillsLoad(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	loaded, err := plugin.NewLoader("plugins").LoadAll()
 	if err != nil {
 		t.Fatalf("load plugins: %v", err)

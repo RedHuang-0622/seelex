@@ -25,6 +25,7 @@ import (
 	"time"
 
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/store"
 	storeworkspace "github.com/RedHuang-0622/seelex/store/workspace"
 )
@@ -121,6 +122,7 @@ func captureProbe(t *testing.T) (*bytes.Buffer, func()) {
 // 而 `boot/sessiondapp/application.go` 与 `contract.Dependencies` 正被别人未提交的
 // 插件刷新改动占着——段内切分（`application.*`）等那两处落地后再补，见 plan.md M6。
 func TestAssemblyProbeStaysPresent(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	t.Setenv("SEELEX_PLUGINS", filepath.Join("..", "..", "plugins"))
 	dataRoot := t.TempDir()
 	storePath := filepath.Join(dataRoot, "sessions")
@@ -145,6 +147,7 @@ func TestAssemblyProbeStaysPresent(t *testing.T) {
 	}
 }
 func TestColdLoadStageProbesCarrySubStages(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	t.Setenv("SEELEX_PLUGINS", filepath.Join("..", "..", "plugins"))
 	dataRoot := t.TempDir()
 	storePath := filepath.Join(dataRoot, "sessions")

@@ -9,6 +9,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/store"
 	storeworkspace "github.com/RedHuang-0622/seelex/store/workspace"
 )
@@ -18,6 +19,7 @@ import (
 // aggregate, not chat prose or a transient registry, survives two sessiond
 // generations without changing todo order, ids, status, or batch identity.
 func TestRunSessionAssemblyRestoresTaskStateAcrossTwoGenerations(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	t.Setenv("SEELEX_PLUGINS", filepath.Join("..", "..", "plugins"))
 	dataRoot := t.TempDir()
 	storePath := filepath.Join(dataRoot, "sessions")

@@ -3,6 +3,7 @@ package test
 import (
 	seelebuiltin "github.com/RedHuang-0622/Seele/jobs/builtin"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -56,6 +57,7 @@ var toolFaceNonToolTokens = map[string]string{
 var namespaceMentionPattern = regexp.MustCompile(`\b([a-z]+)-\d`)
 
 func TestPromptToolFacesMatchTheRegistrationSurface(t *testing.T) {
+	pluginstest.SkipIfMissing(t)
 	registered, unresolved, files := scanToolRegistrations(t, ".")
 	if len(registered) == 0 {
 		t.Fatalf("没扫到任何工具注册点（扫了 %d 个文件）：用例本身失效，比断言失败更糟", files)

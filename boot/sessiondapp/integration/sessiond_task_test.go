@@ -42,6 +42,7 @@ import (
 	. "github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/internal/startup"
 	"github.com/RedHuang-0622/seelex/store"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
@@ -410,6 +411,7 @@ type taskRig struct {
 
 // newTaskRig 装配现场：进程内真板 → 会话索引里落一行父会话 → 真 store → 真 spawner。
 func newTaskRig(t *testing.T, failAlways bool) *taskRig {
+	pluginstest.SkipIfMissing(t)
 	t.Helper()
 	root := t.TempDir()
 	dataRoot := filepath.Join(root, "data")
