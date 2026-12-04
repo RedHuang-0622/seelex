@@ -303,7 +303,7 @@ sequenceDiagram
 | M3 图片 | D10/D11/D12 | `paste-base64` 主线程占用 ≤ 1ms（8.5MB）；`image-viewer.test.mjs` 绿 |
 | M4 预算分类 | D13/D15（+D14 触发源） | `go test ./driver/hubclient/` 绿；1000 次驱动段 p99 < 1s |
 | M5 列表韧性 | D14 防线 | `client-state.test.mjs` 的 `catalogForRender` 三条绿 |
-| M6 装配（**按用户裁决不做 plugins 缓存**） | D16 的下一步改成：给 `InitApplication` 与 `Session.Resume` 加**二级探针**（现在这两段各是一整块黑盒） | 验收门：新建会话型装配（无 resume）在"并发冷启动 + 扫描器在场"下 p99 ≤ 6s 且 max ≤ 6s；先有子分段读数，再谈优化 |
+| M6 装配（未做，下一步） | D16：先给 `InitApplication` 与 `Session.Resume` 加**二级探针**（现在这两段各是一整块黑盒），再按读数决定优化谁；`plugins` 段的 manifest 缓存是一处便宜收口，排在其后 | 验收门：新建会话型装配（无 resume）在"并发冷启动 + 扫描器在场"下 p99 ≤ 6s 且 max ≤ 6s；先有子分段读数，再谈优化 |
 
 ### 4.1 新增测试
 

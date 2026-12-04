@@ -201,7 +201,7 @@ policy.write 驱动段：n=1000 p50<1µs p95=516µs p99=540.5µs max=1.063ms 失
 
 | 项 | 状态 | 原因 | 下一步 |
 |---|---|---|---|
-| 新建会话 **max** 11.1s > 6s | **未达标** | 见下方「按段落拆解」：**不是 plugins 主导**（慢块里 plugins 只当第一 7/73 次）；新建会话型装配最慢的 5 次里 4 次是 `application`（`InitApplication`）占大头 | 给 `InitApplication` 与 `Session.Resume` 加二级探针（这两段目前各是一块黑盒）；**按用户裁决不做 plugins manifest 缓存** |
+| 新建会话 **max** 11.1s > 6s | **未达标** | 见下方「按段落拆解」：**不是 plugins 主导**（慢块里 plugins 只当第一 7/73 次）；新建会话型装配最慢的 5 次里 4 次是 `application`（`InitApplication`）占大头 | ① 给 `InitApplication` 与 `Session.Resume` 加二级探针（这两段目前各是一块黑盒）；② `plugins` 段的 manifest 缓存是**一处便宜可做**的收口（19/2528 次 >500ms、max 3524ms），但它治不到 55/73 次 resume 主导的慢块，只能排在做完 ① 之后 |
 | 新建会话 p50/p95/p99 | 达标（311 / 782 / 1911ms） | — | 与任务书的 5540ms 不符：那一档是**尾部**（同批数据 max 11111ms），不是中位。以可复现证据为准 |
 | 权限切换 **全链** P99 ≤ 1s | **未验证** | 需要真 GUI + 真 hub + 真 sessiond 多进程环境；本机无可用 accounts 配置与 provider，且不能动用户数据根 | 用 `--debug-endpoint` 起 scratch 数据根做 GUI E2E（口径见 `docs/2026-11-12-new-session-perf/record.md`），把 GUI→hub→sessiond→回执→渲染全链埋点 |
 | TTFT **端到端** P99 ≤ 5s | **未验证** | 依赖真实 provider（历史实测 provider 首字 ~1.2s 占主导）；本轮只证明"渲染段不再是瓶颈" | 同上真机 E2E；渲染段已把每帧 62→13ms |
@@ -255,10 +255,12 @@ total= 1911  application=1069  plugins= 630
 1. **为什么仍然没达标**：本轮**一行都没改 sessiond 装配**——`plan.md` 的 D16 就写着"未做"。
    渲染/输入/图片/回执预算是另一条链路，改它们不会让装配的尾部变短。
    另外 6s 预算只覆盖**装配段**：p99 = 1911ms 是达标的，不达标的是 **max**（1/524 ≈ 0.19%）。
-2. **我上一轮把下一步指错了**：说"插件 manifest 缓存"是按 `plugins` 那段的最大值（3524ms）推的，
-   但按"谁主导慢块"统计，plugins 只占 7/73；新建会话型最慢的 5 次里 4 次是 `application` 占大头。
-   所以你说的"plugins 那边忽略掉"恰好对——照原计划做缓存，治不到这 55 次 resume 主导、
-   以及 6476ms 的 application。
+2. **我上一轮把下一步指错了方向（但 plugins 那一段本身没错）**：我说"插件 manifest 缓存是下一步"，
+   是拿 `plugins` 的 **max（3524ms）** 推的，没看"谁主导慢块"。按段落统计，plugins 只占慢块的 7/73、
+   新建会话型最慢 5 次里只有 1 次由它当第一——所以**先做它治不到 55 次 resume 主导、
+   以及 6476ms 的 application**。正确顺序是：先把 `application` / `resume` 拆开量，
+   再决定动哪一段；`plugins` 的 manifest 缓存（p99 135ms / max 3524ms，19/2528 次 >500ms）
+   是一处便宜收口，排在后面做即可，不是"不做"。
 3. **当前埋点不够回答"application 里花在哪"**：`InitApplication` 与 `Session.Resume.Resume`
    在探针里各是**一整块黑盒**（一段 6476ms、一段 3857ms）。这两段必须再分 3–5 段
    （store 读 / 历史反序列化 / 上下文与工具投影重建 / 注册表与模板构建），先有子分段读数，
@@ -309,9 +311,11 @@ total= 1911  application=1069  plugins= 630
 
 1. **sessiond 装配尾部**（最大项，见 §6.1 的按段落拆解）：主导慢块的是 `resume`
    （55/73）与 `application`（新建会话型最慢 5 次里 4 次由它占大头，最坏 6476ms），
-   不是 `plugins`（只占 7/73）。**按用户裁决，plugins manifest 缓存不做**；
-   下一步是给 `InitApplication` 与 `Session.Resume.Resume` 加二级探针（store 读 /
-   反序列化 / 上下文与工具投影重建 / 注册表与模板构建），先拿到子分段读数再决定优化谁。
+   不是 `plugins`（只占 7/73）。下一步顺序：
+   ① 给 `InitApplication` 与 `Session.Resume.Resume` 加二级探针（store 读 / 反序列化 /
+   上下文与工具投影重建 / 注册表与模板构建），先拿到子分段读数再决定优化谁；
+   ② 再补 `plugins` 段的 manifest 缓存（`plugin.md` + `SKILL.md` 的 path/size/mtime 指纹，
+   不匹配就回退全扫）——它便宜、但只占慢块 7/73，不是主战场。
    **Worktree 仍保持异步加载**，不回关键路径。
 2. **`snapshot.changed` 频率**：历史记录指出每回合 1–5 次整份重拉；渲染段已经便宜了，
    但整份 RPC + 反序列化仍是可省的成本。建议按 revision 合并（流式期间降频）。

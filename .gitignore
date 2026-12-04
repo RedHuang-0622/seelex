@@ -174,3 +174,20 @@ docs/devlog/2026-08-11-subagent-interview-answers.md
 # OpenModelica 插件本机状态（安装路径配置与按平台注入的桥接二进制，均不入库）
 /plugins/*/*.local.yaml
 /plugins/*/bin/
+
+# ── 本地导入的第三方 skill 包（整包搬进来的，不入库）────────────────────────
+# 这几组是从外部发行包/仓库整包拷进 plugins/ 的：体积大、带独立授权（见 understand-anything-*），
+# 不属于本仓库的插件契约面。契约面只有 plugins/<name>/plugin.md 与 plugins/curated.yaml，
+# 它们是**已跟踪**的文件，gitignore 不影响；新增同类导入包时在这里补一行。
+# 要正式收编某个包：删掉它这一行（或 git add -f <path>）。
+/plugins/product/ecom-product-radar/
+/plugins/product/planning-and-task-breakdown/
+/plugins/product/spec-driven-development/
+/plugins/product/zach-product-research/
+/plugins/software-engineering/agents/
+/plugins/software-engineering/understand*
+/plugins/teaching/bioinformatics-plotting-standards/
+/plugins/teaching/diagram/
+/plugins/teaching/nice-figures/
+/plugins/teaching/scientific-figure-making/
+/plugins/teaching/scipilot-figure-skill/
