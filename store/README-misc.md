@@ -255,7 +255,7 @@
 - `func TestProbeNoHistoryCacheWritten(t *testing.T)` — TestProbeNoHistoryCacheWritten 断言 v8 JSON 布局的完整提交不再产生
 - `func TestCommitNotBlockedByFullHistoryRead(t *testing.T)` — TestCommitNotBlockedByFullHistoryRead 断言"提交不被一次全量历史读长时间挡住"。
 
-### m10_test_compat_test.go
+### test_compat_forwarding_test.go
 
 - `func Boards(repository Repository) (BoardRepository, bool)`
 - `func Teamwork(repository Repository) (TeamworkRepository, bool)`

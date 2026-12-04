@@ -13,6 +13,21 @@ and will take its own version when it lands.
 
 ## [Unreleased]
 
+### Changed（插件面收敛 + product 补链路，2026-12-03）
+
+- **插件从「12 装 + 3 本机自建」收敛为「11 装 + 1 本机自建」**：`backend`（9 个 `understand*` 代码理解
+  Skill + `agents/`）并入 `software-engineering`；`teacher`（5 份论文/出版级图表 Skill）并入 `teaching`；
+  `onlyoffice` 并入 `office` 后删除目录（x2t 配方早已在 `office/onlyoffice/SKILL.md`）。`curated.yaml`
+  （entry + preset）、`plugins/README.md` 索引、`realPartitionNames` 门禁与 `dist/` 运行树同步更新；
+  `artist` 是本机自建插件，保留。
+- **`product` 从"只会写 PRD"补成完整链路**：新 vendor 四份 MIT 正文——`ecom-product-radar`（选品调研，
+  靠 `web_search` 取数）、`zach-product-research`（选品数据分析：多维标注 + 交叉矩阵 + Go/No-Go）、
+  `spec-driven-development` 与 `planning-and-task-breakdown`（需求模型与任务拆解）。相应把 `web_search` /
+  `bash` 加进 `product` 的 include，把 `write*` / `edit*` / `bash` 加进 `teaching` 的 include——否则这些
+  正文在装配态下没有工具面可用。
+- 合并只动插件边界、不动正文：Skill 文件逐字节搬移，`PROVENANCE.md` 记的 sha256 是落盘后的值，
+  `scripts/check_skill_provenance.py` 与 `TestEveryVendoredSkillHasProvenanceAndAllowedLicense` 均通过。
+
 ### Changed（破坏性）
 
 - **权限体系整体替换：主体 × 路由组 × 位 + sudo → 四模式 + 工具声明 + mandate**（2026-11-22，P3 下游应用）

@@ -159,18 +159,18 @@ func (r subsessionReadback) report(out, errOut io.Writer) {
 	switch r.Scene {
 	case subsessionSceneTerminal:
 		if out != nil {
-			fmt.Fprintf(out, "父侧回读：sub=%s 子已收口 status=%s summary=%q ended_at=%s\n",
+			_, _ = fmt.Fprintf(out, "父侧回读：sub=%s 子已收口 status=%s summary=%q ended_at=%s\n",
 				r.SubID, r.Record.Status, workunit.ClipPreview(r.Record.Summary), formatReadbackTime(r.Record.EndedAt))
 		}
 	case subsessionSceneRunning, subsessionSceneMissing:
 		if errOut != nil {
-			fmt.Fprintf(errOut,
+			_, _ = fmt.Fprintf(errOut,
 				"[sessiond] 父侧回读：sub=%s %s（exit=%d）——已由父补终态 status=%s error=%q（身份栏未动）\n",
 				r.SubID, r.Scene, r.Exit.ExitCode, r.Record.Status, r.Record.Error)
 		}
 	case subsessionSceneStoreFailure, subsessionSceneUnwired:
 		if errOut != nil {
-			fmt.Fprintf(errOut, "[sessiond] 父侧回读：sub=%s %s：%v\n", r.SubID, r.Scene, r.Err)
+			_, _ = fmt.Fprintf(errOut, "[sessiond] 父侧回读：sub=%s %s：%v\n", r.SubID, r.Scene, r.Err)
 		}
 	}
 }

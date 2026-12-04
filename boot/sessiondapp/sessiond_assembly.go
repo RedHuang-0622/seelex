@@ -199,7 +199,7 @@ var probeOut io.Writer = os.Stderr
 // probeStage 打一行分段耗时：`[probe] stage=<name> ms=<int>`。
 // 纯观测：不改阶段顺序、不改错误语义，写失败也不影响装配（Fprintf 的错误被丢弃）。
 func probeStage(stage string, start time.Time) {
-	fmt.Fprintf(probeOut, "[probe] stage=%s ms=%d\n", stage, time.Since(start).Milliseconds())
+	_, _ = fmt.Fprintf(probeOut, "[probe] stage=%s ms=%d\n", stage, time.Since(start).Milliseconds())
 }
 
 // stageSpans 是**二级探针**的计时器：应用层只在自己的装配边界上报一个名字
@@ -272,7 +272,7 @@ func runSessionAssemblyWithScope(
 	// 阶段顺序、错误语义与探针引入前逐字节一致——这里只插表，不动任何分支。
 	assemblyStart := time.Now()
 	stageMark := assemblyStart
-	fmt.Fprintf(probeOut, "[probe] stage=start session=%s\n", sessionID)
+	_, _ = fmt.Fprintf(probeOut, "[probe] stage=start session=%s\n", sessionID)
 	if _, err := os.Stat(filepath.Dir(storePath)); err != nil {
 		return nil, fmt.Errorf("boot: 会话数据根不可用: %w", err)
 	}

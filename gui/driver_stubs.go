@@ -241,6 +241,11 @@ func (u unwiredSwitches) SwitchPlugin(a0 context.Context, a1 string) (err error)
 	return
 }
 
+func (u unwiredSwitches) ReloadPlugins(a0 context.Context) (err error) {
+	err = u.unwiredError()
+	return
+}
+
 // —— 目标面板（Goals） ——
 // 缺 port.Goals 的 owner：板上没有 goal.pause / goal.continue
 type unwiredGoals struct{ unwiredGrid }

@@ -169,22 +169,22 @@ func (l *idleSuspendLoop) step(now time.Time) {
 	outcome, err := l.suspend()
 	if err != nil {
 		// 不是退场，是这一轮没睡成（例如引擎还有调用在飞）：说明原因，下一轮再判。
-		fmt.Fprintf(l.errOut,
+		_, _ = fmt.Fprintf(l.errOut,
 			"[sessiond] 空闲休眠未成：%v（进程/连接/租约都不动，下一轮再判）\n", err)
 		return
 	}
 	l.slept = true
 	if outcome.AlreadyDormant {
-		fmt.Fprintf(l.out,
+		_, _ = fmt.Fprintf(l.out,
 			"空闲休眠：本进程此刻没有驻留可释放（session=%s；进程/连接/租约/在册表一律不动）\n",
 			l.sessionID)
 	} else {
-		fmt.Fprintf(l.out,
+		_, _ = fmt.Fprintf(l.out,
 			"空闲休眠：已释放会话驻留（session=%s 执行面=已卸载；进程/连接/租约/在册表保持，"+
 				"下一次 host.deliver 自动唤醒并冷加载）\n", l.sessionID)
 	}
 	if outcome.Stranded != "" {
-		fmt.Fprintf(l.errOut, "[sessiond] 空闲休眠：%s\n", outcome.Stranded)
+		_, _ = fmt.Fprintf(l.errOut, "[sessiond] 空闲休眠：%s\n", outcome.Stranded)
 	}
 }
 
@@ -222,7 +222,7 @@ func (a *SessiondApp) startIdleSuspend(host *SessiondHost) func() {
 	if a == nil || host == nil || a.opts.IdleSuspend <= 0 {
 		return func() {}
 	}
-	fmt.Fprintf(a.opts.Out,
+	_, _ = fmt.Fprintf(a.opts.Out,
 		"空闲休眠：阈值=%s（休眠 ≠ 退出：进程/连接/租约/在册表保持；本进程不会因空闲退出）\n",
 		a.opts.IdleSuspend)
 	loop := &idleSuspendLoop{

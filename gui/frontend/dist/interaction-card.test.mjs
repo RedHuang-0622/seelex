@@ -2,7 +2,7 @@
 //
 // 为什么要有这组用例：卡片是"一屏一拍板"的唯一界面，它的四条口径（四问齐、
 // unknown 显眼、超时默认不执行、无提案不编卡）此前只有一次性脚本
-// （docs/2026-11-05-p5-proposal/card-preview.mjs）看过一眼，没有自动化守卫。
+// （docs/2026-11-05-approval-card-proposal/card-preview.mjs）看过一眼，没有自动化守卫。
 // 谁把 approvalCardRows 改坏、把 unknown 渲染成空白、把"超时默认不执行"删掉，
 // 都不会有东西响——这正是橡皮章审批的入口，所以钉成测试。
 import test from "node:test";

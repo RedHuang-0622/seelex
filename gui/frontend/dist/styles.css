@@ -608,6 +608,13 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .plugin-entry.selected .plugin-entry-name { color: var(--text-bright); }
 .plugin-entry.is-current .plugin-entry-name { color: var(--text-bright); }
 
+/* 插件页刷新键（重扫插件根，与 agent 的 plugins_reload 同一实现）：
+   与计数徽标同一行、靠右；空闲时低对比，hover 才亮到 accent（与代码面板
+   的刷新键同款皮）。尺寸随行高收一档，别把 section 标题撑高。 */
+.plugin-refresh { flex: none; width: 22px; height: 22px; color: var(--faint); }
+.plugin-refresh:hover { color: var(--accent); }
+.plugin-refresh:disabled { opacity: .55; cursor: default; }
+
 .section-title {
   display: flex;
   align-items: center;
@@ -7990,9 +7997,12 @@ html[data-right-collapsed="true"] #right-divider { display: none; }
    左栏项目抽屉按项目分块限高（见第 14 节）；右栏与弹窗里的长条目区照同一
    口径处理——达到上限即在自己块内滚动，不把所在面板/弹窗整体撑长。滚轮在
    块内翻条目，块外照常滚面板，互不打架（overscroll 不传染）。
+   左栏「插件 Skill」页例外：它不是右栏长条目区，而是左栏整页的主内容——
+   插件清单吃满剩余高度、由 `.left-page-section > .stack-list` 那条规则
+   单层滚动。再套一层 320px 限高会把第 10 个之后的插件（例如 office）
+   藏到首屏外，且视觉上看不出下面还有内容。
    ============================================================ */
 #account-list,
-#plugin-list,
 #goal-view,
 #scheduled-task-view,
 #history-search-view {

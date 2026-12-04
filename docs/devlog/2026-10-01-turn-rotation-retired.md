@@ -27,7 +27,7 @@
 `Order()`（座位存在性 / 投影）、`SetPrefix`（team work 前缀载体）、`sessionsLocked()`
 （`Snapshot` 的"下一个谁发言"投射会话号）。
 
-**对上一份清单的一处更正**：`docs/devlog/2026-10-01-m4-deadcode-inventory.md` 的 #3 把
+**对上一份清单的一处更正**：`docs/devlog/2026-10-01-deadcode-inventory.md` 的 #3 把
 `Advance()` 记成"经 `Runtime.Next` 的生产消费"。按当轮核实**不成立**——`Runtime.Next()` 的调用点
 只有 `runtime_test.go` / `prefix_test.go`：没有生产推进者，`peekNext` 的"游标恒为 nil"也正因此
 （README 的接线现状段本来就写着"`Next()`/`Advance()` 没有生产消费者"）。本笔**只按清单退场**

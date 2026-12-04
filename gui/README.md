@@ -714,6 +714,7 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (bridge *Bridge) DeleteAccount(name string) (application.AccountDetails, error)` — DeleteAccount 删除账户并返回被删条目的非秘密回执。
 - `func (bridge *Bridge) AccountBalance(name string) (application.AccountBalance, error)` — AccountBalance 查一个账号此刻的余额（角色卡账户行）。
 - `func (bridge *Bridge) SwitchPlugin(name string) error`
+- `func (bridge *Bridge) ReloadPlugins() error` — ReloadPlugins 重扫插件根并事务式应用差异（「插件 Skill」页刷新键的落点）：
 - `func (bridge *Bridge) LoadMoreHistory(limit int) error`
 - `func (bridge *Bridge) LoadLatestHistory() error`
 - `func (bridge *Bridge) SetWindowAppearance(skin, treatment string) error` — SetWindowAppearance 落盘"当前皮肤 + 由它派生的窗口材质"。前端在换肤回流时调用
@@ -846,6 +847,7 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 - `func (fake *fakeApplication) DeleteAccount(name string) (application.AccountDetails, error)`
 - `func (fake *fakeApplication) AccountBalance(_ context.Context, name string) (application.AccountBalance, error)` — AccountBalance 记录被查询的账号名，读数由测试摆。
 - `func (fake *fakeApplication) SwitchPlugin(_ context.Context, name string) error`
+- `func (fake *fakeApplication) ReloadPlugins(_ context.Context) error`
 - `func (fake *fakeApplication) LoadMoreHistory(limit int) error`
 - `func (fake *fakeApplication) LoadLatestHistory() error`
 - `func (fake *fakeApplication) Suggestions(input string) []application.Suggestion`

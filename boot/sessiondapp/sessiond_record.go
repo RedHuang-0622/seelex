@@ -118,7 +118,7 @@ func (a *SessiondApp) attachSubsessionRecord(assembly *SessionAssembly) *subsess
 		missing = append(missing, "--parent-upid 第一段（主会话 ID）")
 	}
 	if len(missing) > 0 {
-		fmt.Fprintf(a.opts.ErrOut,
+		_, _ = fmt.Fprintf(a.opts.ErrOut,
 			"[sessiond] 子会话记录未写：缺 %s（记录按主会话索引，坐标不全就不落——不往错目录里写一条人找不到的记录）\n",
 			strings.Join(missing, " / "))
 		return nil
@@ -452,7 +452,7 @@ func (r *subsessionRecord) reportf(format string, args ...any) {
 	if r == nil || r.out == nil {
 		return
 	}
-	fmt.Fprintf(r.out, "[sessiond] "+format+"\n", args...)
+	_, _ = fmt.Fprintf(r.out, "[sessiond] "+format+"\n", args...)
 }
 
 // wrapTurn 把回合执行器包一层：记下每回合的产出与结论（记录的那两格）。

@@ -8,7 +8,7 @@ import "time"
 // 物理位置：2026-10-16 按 plan §2.12.1 从 `backend/engine/schedule/persistence.go` 归位到这里。
 // plan 原文把记录指向 `store/schedule/`，但端口（`contract.ScheduledTaskPersistence`）的签名
 // 用到它、而契约层不能反向依赖 store——两者不能同时成立，所以形状随端口进契约层
-// （见 docs/2026-10-15-architecture-reshape/m4-record.md D-M4-17）。
+// （见 docs/2026-10-15-architecture-reshape/domain-relocation-record.md D-M4-17）。
 type ScheduledTaskRecord struct {
 	ID        string            `json:"id"`
 	Spec      ScheduledTaskSpec `json:"spec"`

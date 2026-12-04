@@ -3,7 +3,7 @@
 日期：2026-11-02 · 里程碑：P6（`p6-accept`） · 工作项：`wi-p6-headless`
 
 本文件是这一件的**证据包**：验收判据逐条贴真命令与原文。上一轮的缺口普查见
-[`docs/2026-11-02-p6-accept/README.md`](../2026-11-02-p6-accept/README.md) 第 2 节与 §5.1 第 9 行
+[`docs/2026-11-02-acceptance-evidence/README.md`](../2026-11-02-acceptance-evidence/README.md) 第 2 节与 §5.1 第 9 行
 （当时结论「⛔ 无法验证：子命令与 loopback 端点都不存在」），本件把那一行关掉。
 
 ---
@@ -222,7 +222,7 @@ go test ./test/... -count=1                     # 见下
    `boot.IsUnknownDebugMethod`（入口仍只认 boot），该用例已回绿。
    这条记在这里不是自我表彰：它说明边界判据是活的，写完就得跑。
 2. `TestTwoRunningViewThirdThenSwitchedFinishesCold` —— **既有红**，与本件无关：
-   [`docs/2026-11-02-p6-accept/README.md`](../2026-11-02-p6-accept/README.md) §4 第 13 行
+   [`docs/2026-11-02-acceptance-evidence/README.md`](../2026-11-02-acceptance-evidence/README.md) §4 第 13 行
    已记录「cold C status = "idle", want restoring」，卡点是会话状态判定，不是传输/监听。
 
 ## 7. 复跑方法

@@ -361,7 +361,7 @@ The system cannot find the file specified.
 - 分支：`codex/store-ddd-M4`
 - checkpoint：`ba80a33f948358620cdaf1e75557333a77e16f64`
 - manifest：`impact/M4-external-deps.{json,md}`
-- script：`scripts/store-ddd/M4-external-migrate.py`；dry-run/apply 通过
+- script：`scripts/store-ddd/turn-commit-external-migrate.py`；dry-run/apply 通过
 - journal：`%TEMP%\seelex-store-ddd-M4-16576.json`
 
 已验证：
@@ -610,7 +610,7 @@ go test ./store/... ./backend/engine/context/... ./backend/engine/assemble/... .
 - 新建的 `store/context/fork.go`、`fork_test.go` 与主工作树 SHA-256 一致；
 - rollback 后代码 diff 为 0，随后重新 apply 成功；
 - manifest、可重放 patch 与脚本分别位于 `impact/M7-external-deps.{json,md}`、
-  `impact/M7-*.patch` 与 `scripts/store-ddd/M7-external-migrate.py`。
+  `impact/M7-*.patch` 与 `scripts/store-ddd/context-fork-external-migrate.py`。
 
 `CompactStackSnapshot` 的深拷贝由 `TestSessionContextStoreCompactStackSnapshotIsDeepCopy`
 钉住。Plan/Task 仍由 `GapCoverageDeps.Record` 提供给本地压缩摘要；该次要投影
@@ -922,8 +922,8 @@ FAIL: 4 个能力发现方法、4 个自由函数仍在；board/record/stores ow
 - checkpoint：`f49f4ec791957d8e581d3f3874580511c84848c1`
 - manifest：`impact/M10-external-deps.{json,md}`
 - replay branch：`codex/store-ddd-M10-replay`
-- script：`scripts/store-ddd/M10-external-migrate.py`
-- patch：`scripts/store-ddd/M10-external.patch.b64`
+- script：`scripts/store-ddd/root-store-external-migrate.py`
+- patch：`scripts/store-ddd/root-store-external.patch.b64`
 - 61 个目标 dry-run/apply 通过；隔离 worktree `go build ./...` 与结构门禁通过。
 - rollback 后 replay 工作树零差异；main/replay 规范化内容 parity = ok。
 - 最终 apply journal：`%TEMP%\seelex-store-ddd-M10-43bfjp6f\journal.json`

@@ -283,6 +283,7 @@ func (fake *fakeApplication) SwitchPlugin(_ context.Context, name string) error 
 	fake.selectedPlugin = name
 	return nil
 }
+func (fake *fakeApplication) ReloadPlugins(_ context.Context) error { return nil }
 func (fake *fakeApplication) LoadMoreHistory(_ context.Context, limit int) error {
 	fake.loadedHistory = limit
 	return nil

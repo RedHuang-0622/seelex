@@ -43,7 +43,7 @@
 
 ### 1.3 退场仍然 blocked（所以本轮只标注）
 
-`docs/devlog/2026-10-01-m4-deadcode-inventory.md` #5：`order_policy/order_roles` 既被席位环
+`docs/devlog/2026-10-01-deadcode-inventory.md` #5：`order_policy/order_roles` 既被席位环
 消费，也是前端拖拽调序的唯一事实；只读化 = 退掉写入面 + 读面切到计划，属**产品面决定**，
 必须在 team plan 成为读面唯一来源之后。故本轮**不删字段、不改落盘取值**（旧会话里的
 `"goal_loop"` 必须继续可读）。

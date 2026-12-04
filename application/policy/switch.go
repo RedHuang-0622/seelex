@@ -33,20 +33,22 @@ type SwitchDeps struct {
 	PublishProfile        func(sessionID, effective string, allowDesktop bool)
 	// LegacyProfile 把旧档位值折成四模式（装配处注入唯一实现
 	// backend/limit/policy.ProfileForLegacyTier）。nil = 不接受旧值。
-	LegacyProfile         func(raw string) (string, bool)
-	EnsureViewIdle        func(label string) (string, error)
-	CycleEffort           func() (string, error)
-	ApplyEffort           func(level string) error
-	SubagentPolicy        func() dto.SubagentPolicy
-	SetSubagentPolicy     func(policy dto.SubagentPolicy)
-	SyncReasoningEffort   func(level string) int
-	CurrentEffort         func() string
-	RenderPrompt          func() string
-	SetSystemPrompt       func(sessionID, prompt string)
-	CommitEffort          func(sessionID, effort, reasoning string, loop int)
-	AnyChatRunning        func() bool
-	ActivatePlugin        func(ctx context.Context, name string) error
-	DeactivatePlugin      func(ctx context.Context) error
+	LegacyProfile       func(raw string) (string, bool)
+	EnsureViewIdle      func(label string) (string, error)
+	CycleEffort         func() (string, error)
+	ApplyEffort         func(level string) error
+	SubagentPolicy      func() dto.SubagentPolicy
+	SetSubagentPolicy   func(policy dto.SubagentPolicy)
+	SyncReasoningEffort func(level string) int
+	CurrentEffort       func() string
+	RenderPrompt        func() string
+	SetSystemPrompt     func(sessionID, prompt string)
+	CommitEffort        func(sessionID, effort, reasoning string, loop int)
+	AnyChatRunning      func() bool
+	ActivatePlugin      func(ctx context.Context, name string) error
+	DeactivatePlugin    func(ctx context.Context) error
+	// ReloadPlugins 重扫插件根（可选）：nil = 宿主不支持，ReloadPlugins 用例显式报错。
+	ReloadPlugins         func(ctx context.Context) error
 	ClearHistory          func()
 	ResetPrompt           func(text string)
 	CurrentPlugin         func() (model.PluginInfo, bool)
@@ -289,5 +291,26 @@ func (application *SwitchApplication) SwitchPlugin(ctx context.Context, name str
 	}
 	projection := application.deps.CollectProjection(ctx)
 	application.deps.CommitProjection(ctx, projection)
+	return nil
+}
+
+// ReloadPlugins 重新扫描插件根并把差异事务式应用（GUI「插件 Skill」页刷新键，
+// 与 agent 的 plugins_reload 工具同一实现）。它**不重建历史、不切当前插件**：
+// 已激活插件被修改时由装载器先停用再按新定义重激活；随后重取一次运行态投影，
+// 让插件清单/来源读数在下一次快照里就是磁盘事实。
+func (application *SwitchApplication) ReloadPlugins(ctx context.Context) error {
+	if application == nil {
+		return errors.New("service is not initialized")
+	}
+	if application.deps.ReloadPlugins == nil {
+		return errors.New("插件重扫未装配：该宿主没有提供插件目录重扫能力")
+	}
+	if err := application.deps.ReloadPlugins(ctx); err != nil {
+		return fmt.Errorf("reload plugins: %w", err)
+	}
+	if application.deps.CollectProjection != nil && application.deps.CommitProjection != nil {
+		projection := application.deps.CollectProjection(ctx)
+		application.deps.CommitProjection(ctx, projection)
+	}
 	return nil
 }

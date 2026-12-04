@@ -34,7 +34,7 @@
 | M2 | /activity | `im/driver.go`（View 投影 → 三段词表） | `TestActivityCommandGroups` |
 | M3 | media_parse + im_send + dot.send 事件 | `sessiond_dot_tools.go`、`contract/protocol/dot.go`、`kernel/event` alias、live 白名单 | 见 C-4 行；`TestDotSendEventShape` |
 | GUI | Dot 管理面板 | `gui/{driver_dots,bridge_dots}.go` + `gui/frontend/dist/{dot-view.js,app.js,index.html,styles.css}` + 守卫 | `TestEmbeddedDotPanelWiring`、`TestDotBridgeSurface`、`dot-view.test.mjs`（6 用例）；前端 1267/1267 绿 |
-| 不变式 | master 会话删除 ⇒ Dot unbound | `application/hub/server/p6_rpc.go`（session.delete 链解绑） | 见 `TestHubDotRegistryCreateAndBind`（聚合面） |
+| 不变式 | master 会话删除 ⇒ Dot unbound | `application/hub/server/session_lifecycle_rpc.go`（session.delete 链解绑） | 见 `TestHubDotRegistryCreateAndBind`（聚合面） |
 
 ## 2. 结构证据（AGENTS.md §9.8）
 

@@ -4,7 +4,7 @@
 
 现行编排工具名为 `goal_*`（计划面）与 `subagent_*`（执行面）。旧 `team_*` 名字作为
 **deprecated alias** 保留一版，与 `goal_*`/`subagent_*` 共用同一份 handler；退场条件见
-`docs/2026-11-23-teammate2subagent-refactor/m8-record.md`（需先闭合 GoalActive 的
+`docs/2026-11-23-teammate2subagent-refactor/retirement-ratchet-record.md`（需先闭合 GoalActive 的
 工具目录刷新，否则删除 alias 会让计划面不可达）。
 
 ## 生态位

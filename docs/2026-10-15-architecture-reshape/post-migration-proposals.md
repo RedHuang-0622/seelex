@@ -34,11 +34,11 @@
 | P15 | `store/root` test-only 导出收敛 | `store/root`、`store`（集成用例） | 为让集成用例伪造/replay 锁文件，多导出 6 项（D-M3-8） | 用例改行为级断言后可收回导出 | 取消导出会逼用例复制锁文件格式（第二份实现） | 按建议：先不做 | **已裁决（按建议判别）** |
 | P16 | `store` 的 `RouterStorage` 端口反转 | `store`、`seelexctx/lifecycle`（向上依赖已在 M3 删除） | M3 用"断言整条上移消费侧"（端口化实测成环，D-M3-11） | 若将来要下沉契约层，先解环 | 无第二消费方 | 建议不做（除非出现第二消费方） | 建议不做 |
 | P17 | 工具记录看板的"整机汇总"读面 | `store/record`、`middle/view/record`、钩子 | 用户裁决：读数**不进 Snapshot**、钩子**直连 JSONL** | 若真需"这台机器哪个工具最该优化"：加显式汇总（读多份 JSONL），不进快照 | 多一层聚合与缓存口径 | 按需实现 | **已复核（见 [p-items-record.md](p-items-record.md) §P17/V10；整机汇总按需未实现）** |
-| P18 | 进草稿的**字段清理口径三处不一致** | `application/core/session_draft.go`（`BeginNewSession` → `middle/switch/draft.go`）、`session_history.go`（`resetViewToDraftAfterRestoreFailure`）、`session_lifecycle.go`（`switchViewToFreshDraftLocked`） | 三条"把视图变成草稿"的路径各清自己的字段集合：`ReadFiles` 只有两条清、`HistoryOffset/TotalMessages/HasMoreHistory` 只有 `BeginNewSession` 清、`SetSessionTitleLocked` 只有两条调 | 把"进草稿要清哪些格"收成**一份判据**（`DraftShellReset`），三条路径都调它 | 三处**可能**是故意的（冷恢复失败路径要保留窗口读数）；合并＝行为变更，必须先逐格确认 | 先做逐格差异确认（我已在 `m5-record.md` §30 列出三处差集），确认后再合并 | **等你决定** |
+| P18 | 进草稿的**字段清理口径三处不一致** | `application/core/session_draft.go`（`BeginNewSession` → `middle/switch/draft.go`）、`session_history.go`（`resetViewToDraftAfterRestoreFailure`）、`session_lifecycle.go`（`switchViewToFreshDraftLocked`） | 三条"把视图变成草稿"的路径各清自己的字段集合：`ReadFiles` 只有两条清、`HistoryOffset/TotalMessages/HasMoreHistory` 只有 `BeginNewSession` 清、`SetSessionTitleLocked` 只有两条调 | 把"进草稿要清哪些格"收成**一份判据**（`DraftShellReset`），三条路径都调它 | 三处**可能**是故意的（冷恢复失败路径要保留窗口读数）；合并＝行为变更，必须先逐格确认 | 先做逐格差异确认（我已在 `thin-main-record.md` §30 列出三处差集），确认后再合并 | **等你决定** |
 | P19 | 历史名残留：`seelebridge:` 错误文案 + `seelebridge.` 包别名 | `backend/engine/assemble`（文案）、`wiring/registry/registry.go`（`seelebridge "…/assemble"` 别名）、`gui/bridge_test.go`（同款别名） | `seelebridge/` 目录已删，但错误文案仍写 `seelebridge: scheduler unavailable`，装配与 gui 测试仍用 `seelebridge` 当包别名 | 文案改成当前包名措辞；别名改成 `assemble`（纯改名，零行为） | 文案是**用户可见**面（改＝行为变更，要同步用例）；别名在 `gui/**`（I5 冻结面）→ 动它就要用户放行前端改动 | 拆两步：先改别名（需你放行 `gui/bridge_test.go` 一行）与文案（单独 commit），时机放在 M5 之后 | **等你决定** |
 | P20 | `application/core` 全量测试**高负载偶发挂死** | `application/core`（`SnapshotView` / Coordinator 的 `RWMutex`）、用例侧 | 干净树 `c091dbba` 上 12 次全量跑挂 2 次（`panic: test timed out`，多个 goroutine 卡 `RWMutex.Lock/RLock`）；单跑涉事用例 `TestSnapshotIncludesPersistedSessions` 4.3s 通过 | 专项定位（`-race` + 逐用例二分 + 并发度控制），判定是"跨用例锁交互"还是"真死锁" | 不是本批任一搬迁片引入（**不含本批**的干净树上同样复现）；但它会让 M5 出口验收的 `go test ./...` 不稳定 | 单独立项定位，**在 M5 出口验收前判定**；若确认既有则记入独立缺陷清单 | **建议先定位** |
 | P21 | `assemble.Runtime` 公开面仍未收窄（R11 只做到按域分文件） | `backend/engine/assemble`（现 `runtime_*.go` 共 13 个转发/装配文件）、`wiring/adapters`、`gui` | `ports.go` 已归零、各域宿主面有家，但 `Runtime` 仍是 140 个公开方法的大平面（plan §2.5 的终局是 4 个文件） | 收窄 `Runtime` 公开面：域方法随类型走，`Runtime` 只留 deps/bundle/live/拓扑+关机，窄面由 `wiring/adapters` 手写转发持有 | 要同时动 `wiring/adapters` 与 `gui`（前端冻结面）→ 不是"零改动"片 | 排在 M5 之后做（R11b），先出"谁在调 `Runtime` 哪个方法"的普查表 | **等你决定** |
-| P22 | **R10b 已实施**（首次尝试中止后重做成功，见 m5-record.md §31/§33）：`application/core/aliases.go` 不是纯别名文件 | `application/core/aliases.go`（234 行）、`application/goal`? 无；实际涉及 `application/core` **167 个文件**与 12 处外部 `core.X` 引用 | 契约 §1.3 写的 R10b 是"删 204 行别名 → core 内改限定名"。实测该文件是**混合体**：91 个类型别名块 + **词表 const 块**（会话状态/事件名/角色名/协议版本）+ **3 个未导出 input 别名** + **8 个构造函数**（`NewEventHub` / `NewApprovalBroker` / `NewPromptStack` / `NewEffortManager` / `NewCommandRegistry` / `NewDefaultWindowPolicy` / `DefaultWindowConfig` / `LoadWindowConfig`）+ **5 个纯转发 helper**（`cloneSnapshot` / `cloneRuntimeState` / `maxLoopsFor` / `reasoningEffortFor` / `reactBudgetFor`） | 拆两步：①**先拆文件**（别名块删；词表 → `vocabulary.go`；构造器与转发 helper → `assembly_helpers.go`，并把 `New*` 一族按 plan §1.3 ④ 迁 `wiring/`）；②再做 core 内的限定名替换（`model.X` / `contract.Y` / `event.Z` / `input_router.W`） | 工作量实测：**91 个别名 / core 内 1736 处引用 / 247 个文件**（含注释与字符串）；纯代码态替换 1536 处 / 167 文件 / 需补 import 245 条；误伤类别有两类（**结构体字段名/字段键**与**方法定义名**），都能被编译器抓住，但要逐个修；外部还有 12 处 `core.X` 要重指向（含 `application/application.go` 的 `Command`/`CommandResult`、`test/`、`wiring/registry`） | 已按"契约前提不实"**中止并回滚**（工作树保持绿）。可复用产物：普查脚本 `tmp/reshape/r10b_census.py`、替换器 `tmp/reshape/r10b_rewrite.py`（含 `--apply` 与 dry-run）、字段修补器 `tmp/reshape/r10b_fix_fields.py`；替换器的 import 分组有 bug（把 `"strings"` 分到外部组），且未定位一处"变量名与包名同名时丢限定符"的现象（`event.Arguments = …` → `Arguments = …`），**修好这两个问题再重做** | **已实施（`909c9f97`）：按"先拆文件、再改限定名"落地；工具缺陷（字段修补器吃掉选择器与多值 case）修好后重跑，1536 处限定名替换 + 167 文件 |
+| P22 | **R10b 已实施**（首次尝试中止后重做成功，见 thin-main-record.md §31/§33）：`application/core/aliases.go` 不是纯别名文件 | `application/core/aliases.go`（234 行）、`application/goal`? 无；实际涉及 `application/core` **167 个文件**与 12 处外部 `core.X` 引用 | 契约 §1.3 写的 R10b 是"删 204 行别名 → core 内改限定名"。实测该文件是**混合体**：91 个类型别名块 + **词表 const 块**（会话状态/事件名/角色名/协议版本）+ **3 个未导出 input 别名** + **8 个构造函数**（`NewEventHub` / `NewApprovalBroker` / `NewPromptStack` / `NewEffortManager` / `NewCommandRegistry` / `NewDefaultWindowPolicy` / `DefaultWindowConfig` / `LoadWindowConfig`）+ **5 个纯转发 helper**（`cloneSnapshot` / `cloneRuntimeState` / `maxLoopsFor` / `reasoningEffortFor` / `reactBudgetFor`） | 拆两步：①**先拆文件**（别名块删；词表 → `vocabulary.go`；构造器与转发 helper → `assembly_helpers.go`，并把 `New*` 一族按 plan §1.3 ④ 迁 `wiring/`）；②再做 core 内的限定名替换（`model.X` / `contract.Y` / `event.Z` / `input_router.W`） | 工作量实测：**91 个别名 / core 内 1736 处引用 / 247 个文件**（含注释与字符串）；纯代码态替换 1536 处 / 167 文件 / 需补 import 245 条；误伤类别有两类（**结构体字段名/字段键**与**方法定义名**），都能被编译器抓住，但要逐个修；外部还有 12 处 `core.X` 要重指向（含 `application/application.go` 的 `Command`/`CommandResult`、`test/`、`wiring/registry`） | 已按"契约前提不实"**中止并回滚**（工作树保持绿）。可复用产物：普查脚本 `tmp/reshape/r10b_census.py`、替换器 `tmp/reshape/r10b_rewrite.py`（含 `--apply` 与 dry-run）、字段修补器 `tmp/reshape/r10b_fix_fields.py`；替换器的 import 分组有 bug（把 `"strings"` 分到外部组），且未定位一处"变量名与包名同名时丢限定符"的现象（`event.Arguments = …` → `Arguments = …`），**修好这两个问题再重做** | **已实施（`909c9f97`）：按"先拆文件、再改限定名"落地；工具缺陷（字段修补器吃掉选择器与多值 case）修好后重跑，1536 处限定名替换 + 167 文件 |
 
 ---
 
@@ -141,10 +141,10 @@
 ## 4. 与其他文档的关系
 
 - 搬迁方案与约束：[plan.md](plan.md)。
-- 各里程碑**已做**内容、删除清单与偏差：[m1-record.md](m1-record.md)、[m2-record.md](m2-record.md)、
-  [m3-record.md](m3-record.md)、[m4-record.md](m4-record.md)、[m5-record.md](m5-record.md)。
+- 各里程碑**已做**内容、删除清单与偏差：[contract-first-record.md](contract-first-record.md)、[limit-criteria-record.md](limit-criteria-record.md)、
+  [store-relocation-record.md](store-relocation-record.md)、[domain-relocation-record.md](domain-relocation-record.md)、[thin-main-record.md](thin-main-record.md)。
 - 本文件里**已执行**的提案条目（做过的删除/新增与证据）：[p-items-record.md](p-items-record.md)。
-- 剩余搬迁切片与切分技术：[m5-slices.md](m5-slices.md)、[m4-decision-brief.md](m4-decision-brief.md)。
+- 剩余搬迁切片与切分技术：[thin-main-slices.md](thin-main-slices.md)、[open-decisions-brief.md](open-decisions-brief.md)。
 - 本文件只放**提案**（未做）+ 用户裁决，与"已做/在做"的记录分开，避免把规划写成既成事实。
 
 ---
@@ -164,7 +164,7 @@
 
 > **两处不重复**：逐条详解（含 19 条"生产者零引用"僵尸面、仅被测试引用的出口、
 > "同一形状被 2–3 个名字各自出口"的三条链、以及每条的删除后果）在
-> [p8-surface-audit.md](p8-surface-audit.md)——那是**规范详解处**。
+> [surface-audit.md](surface-audit.md)——那是**规范详解处**。
 > 本节只保留本文件独有的两块：`seelebridge` **命名残留**的计数（§5.3 Z3）与建议执行顺序（§5.4），
 > 其余条目以该文为准。
 
@@ -197,7 +197,7 @@
 
 ### 5.3 冗余/僵尸面（**等你决定；本轮未动**）
 
-（Z1/Z2 与 [p8-surface-audit.md](p8-surface-audit.md) §0/§3 的 `store/legacy_storage.go` 是同一件事，两处结论一致：都等你裁决。）
+（Z1/Z2 与 [surface-audit.md](surface-audit.md) §0/§3 的 `store/legacy_storage.go` 是同一件事，两处结论一致：都等你裁决。）
 
 **Z1 `store/legacy_storage.go`（301 行，`wc -l`）整文件存疑。**
 
@@ -208,7 +208,7 @@
 - 为什么可疑：现代会话存储是 `store/sessionstore.go` 那条线；这一份"看起来还能用"的第二套存储留在包里，读者会以为存在两条写路径。
 - **删了会怎样**：`test/smoke_test.go` 去掉那 4 行（本来也没用它的产出）→ 全仓会话存储只剩一条路径；`store/README-storage.md` 的索引段同步删。**不删的代价**：僵尸面长期挂着，且注释继续骗人。
 - **我的建议**：删。若你要留作"legacy 兼容读"，那它至少要有一条真实读路径 + 一条钉住格式的用例，否则就是幽灵。
-- **决策前要问自己的一句**（[p8-surface-audit.md](p8-surface-audit.md) §7 也提了）：老数据根里可能还有 legacy shard 文件——**还要不要回读**？要回读就保留"读"这条路（并补一条格式用例）；确定不再回读，删掉才没有数据风险。
+- **决策前要问自己的一句**（[surface-audit.md](surface-audit.md) §7 也提了）：老数据根里可能还有 legacy shard 文件——**还要不要回读**？要回读就保留"读"这条路（并补一条格式用例）；确定不再回读，删掉才没有数据风险。
 
 **Z2 `store/legacy_storage.go` 的两个包内别名 `Message`/`SessionMeta`。**
 

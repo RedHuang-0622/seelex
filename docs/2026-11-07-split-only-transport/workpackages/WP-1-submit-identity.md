@@ -33,7 +33,7 @@
 
 | 文件 | 动作 | 效果 |
 |---|---|---|
-| `driver/hubclient/p4.go`（:333 附近） | 改 | 静态 `ClientMsgID: sessionID+":submit"` 改为从提交参数取，缺省时才回退静态值并打点 |
+| `driver/hubclient/workspace.go`（:333 附近） | 改 | 静态 `ClientMsgID: sessionID+":submit"` 改为从提交参数取，缺省时才回退静态值并打点 |
 | `gui/driver_deps.go`（:1103-1120 startTurn） | 改 | 透传前端 client id（当前重造为 `seelex-gui:turn:<random>:1`，红测已证实） |
 | `application/assembly/host_turn.go` | 改 | `RunHostTurn` 接受身份并塞进 `Request.ClientMsgIDs` |
 | `boot/sessiondapp/sessiond_assembly.go` / `sessiond.go`（:222 附近 TurnRunner） | 改 | 接口与调用点同步增参 |

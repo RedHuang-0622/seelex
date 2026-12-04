@@ -283,16 +283,16 @@ func RunHost(opts HostOptions) (*SessiondHost, error) {
 	host.upid = lease.UPID.Normalize()
 	host.settingsVersion = reply.SettingsVersion
 	host.settings = append(json.RawMessage(nil), reply.Settings...)
-	fmt.Fprintf(opts.Out, "sessiond 已注册：session=%s epoch=%d pid=%d\n",
+	_, _ = fmt.Fprintf(opts.Out, "sessiond 已注册：session=%s epoch=%d pid=%d\n",
 		host.upid.SessionID, host.upid.Epoch, host.upid.PID)
 	// 接管读数是判据 1 的证据：两个 epoch 值由宿主自己打出来，运维不必去翻板子的日志。
 	if reply.Takeover {
-		fmt.Fprintf(opts.Out, "接管：session=%s epoch %d → %d（上一任已失联，租约到期后被接管）；上一轮未完成回合=%v\n",
+		_, _ = fmt.Fprintf(opts.Out, "接管：session=%s epoch %d → %d（上一任已失联，租约到期后被接管）；上一轮未完成回合=%v\n",
 			host.upid.SessionID, reply.PreviousEpoch, host.upid.Epoch, reply.InterruptedTurns)
 	}
 	// 冷启动读数：进程启动 → host.register 已发出并拿到租约。
 	// 判据 2 要的是"到 register 发出"，这里取回执返回时刻（略宽），不让读数好看。
-	fmt.Fprintf(opts.Out, "冷启动：进程启动 → host.register 完成 %dms（register RTT %dms）\n",
+	_, _ = fmt.Fprintf(opts.Out, "冷启动：进程启动 → host.register 完成 %dms（register RTT %dms）\n",
 		time.Since(opts.StartedAt).Milliseconds(),
 		opts.Now().Sub(registerStart).Milliseconds())
 	// The new writer closes the previous incarnation's unfinished turn before
@@ -311,12 +311,12 @@ func RunHost(opts HostOptions) (*SessiondHost, error) {
 	// 首事件是审计面的起点，静默丢掉等于"这次装配没有凭证"。
 	if len(opts.FirstEvent) > 0 {
 		if err := host.emit(contracthub.HostEventNotice, opts.FirstEvent); err != nil {
-			fmt.Fprintf(opts.ErrOut, "[sessiond] 装配回执（会话首事件）写入失败: %v\n", err)
+			_, _ = fmt.Fprintf(opts.ErrOut, "[sessiond] 装配回执（会话首事件）写入失败: %v\n", err)
 		}
 	}
 	if opts.AfterRegister != nil {
 		if err := opts.AfterRegister(host); err != nil {
-			fmt.Fprintf(opts.ErrOut, "[sessiond] 注册后的补报失败（板子的 busy 判定会缺这一格）: %v\n", err)
+			_, _ = fmt.Fprintf(opts.ErrOut, "[sessiond] 注册后的补报失败（板子的 busy 判定会缺这一格）: %v\n", err)
 		}
 	}
 	go host.heartbeatLoop()
@@ -345,7 +345,7 @@ func (h *SessiondHost) recoverInflightAfterRegister(reply contracthub.HostRegist
 		}); err != nil {
 			return err
 		}
-		fmt.Fprintf(h.opts.Out, "sessiond 恢复未完成回合：session=%s turn=%s epoch %d → %d\n",
+		_, _ = fmt.Fprintf(h.opts.Out, "sessiond 恢复未完成回合：session=%s turn=%s epoch %d → %d\n",
 			h.opts.SessionID, mark.TurnID, mark.Epoch, h.Upid().Epoch)
 	}
 	return h.opts.Inflight.Clear(context.Background(), h.opts.SessionID, mark.TurnID)
@@ -418,7 +418,7 @@ func (h *SessiondHost) heartbeatLoop() {
 			return
 		case <-ticker.C:
 			if err := h.heartbeat(); err != nil {
-				fmt.Fprintf(h.opts.ErrOut, "[sessiond] 心跳失败（停心跳＝放弃写权）: %v\n", err)
+				_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] 心跳失败（停心跳＝放弃写权）: %v\n", err)
 				h.markStale()
 				return
 			}
@@ -494,7 +494,7 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 	case contracthub.MethodHostDeliver:
 		var params contracthub.HostDeliverParams
 		if err := frame.DecodeParams(&params); err != nil {
-			fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.deliver 参数无法解析: %v\n", err)
+			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.deliver 参数无法解析: %v\n", err)
 			return nil
 		}
 		h.startTurn(params)
@@ -502,7 +502,7 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 	case contracthub.MethodHostInterrupt:
 		var params contracthub.HostInterruptParams
 		if err := frame.DecodeParams(&params); err != nil {
-			fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.interrupt 参数无法解析: %v\n", err)
+			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.interrupt 参数无法解析: %v\n", err)
 			return nil
 		}
 		// clear_queue 是**显式**的"连队列一起扔"（interrupt_and_clear）。缺省
@@ -512,19 +512,19 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 	case contracthub.MethodHostResolve:
 		var params contracthub.HostResolveParams
 		if err := frame.DecodeParams(&params); err != nil {
-			fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.resolve 参数无法解析: %v\n", err)
+			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.resolve 参数无法解析: %v\n", err)
 			return nil
 		}
 		if err := params.Validate(); err != nil {
-			fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.resolve 参数非法: %v\n", err)
+			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.resolve 参数非法: %v\n", err)
 			return nil
 		}
 		if h.opts.ResolveApproval == nil {
-			fmt.Fprintln(h.opts.ErrOut, "[sessiond] host.resolve：本宿主未装配审批裁决面")
+			_, _ = fmt.Fprintln(h.opts.ErrOut, "[sessiond] host.resolve：本宿主未装配审批裁决面")
 			return nil
 		}
 		if err := h.opts.ResolveApproval(params.DecisionID, params.OptionID); err != nil {
-			fmt.Fprintf(h.opts.ErrOut,
+			_, _ = fmt.Fprintf(h.opts.ErrOut,
 				"[sessiond] host.resolve 失败（decision=%s option=%s client_msg=%s）：%v\n",
 				params.DecisionID, params.OptionID, params.ClientMsgID, err)
 		}
@@ -537,7 +537,7 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 			deadline = time.Duration(params.DeadlineMS) * time.Millisecond
 		}
 		if err := h.drain(deadline, "hub 要求 drain"); err != nil {
-			fmt.Fprintf(h.opts.ErrOut, "[sessiond] drain: %v\n", err)
+			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] drain: %v\n", err)
 		}
 		return ErrHostStopped
 	case contracthub.MethodHostKill:
@@ -556,7 +556,7 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 		// 只差一个字母、方向相反——那个是本宿主上报的事实，这个是要本宿主干的事。
 		var params contracthub.HostSubsessionSpawnParams
 		if err := frame.DecodeParams(&params); err != nil {
-			fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.subsession.spawn 参数无法解析: %v\n", err)
+			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.subsession.spawn 参数无法解析: %v\n", err)
 			return nil
 		}
 		h.spawnSubsession(params)
@@ -576,10 +576,10 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 	case contracthub.MethodHostLeaseRevoked:
 		// 写权已被更高 epoch 拿走：立刻停写（再写一定 EPOCH_STALE，且会污染别人的时间线）。
 		h.markStale()
-		fmt.Fprintln(h.opts.ErrOut, "[sessiond] 写权被撤销：停止写入并退出（重新注册是新进程的事）")
+		_, _ = fmt.Fprintln(h.opts.ErrOut, "[sessiond] 写权被撤销：停止写入并退出（重新注册是新进程的事）")
 		return ErrLeaseRevoked
 	default:
-		fmt.Fprintf(h.opts.ErrOut, "[sessiond] 未知下行方法 %q（显式忽略，不猜语义）\n", frame.Method)
+		_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] 未知下行方法 %q（显式忽略，不猜语义）\n", frame.Method)
 		return nil
 	}
 }
@@ -678,7 +678,7 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 			PID: h.opts.PID, StartedAt: h.opts.StartedAt.UTC(), At: h.opts.Now(),
 		}
 		if err := h.opts.Inflight.RecordStart(context.Background(), mark); err != nil {
-			fmt.Fprintf(h.opts.ErrOut, "[sessiond] in-flight 标记落盘失败（继续跑，但崩溃后无法判定这一轮）: %v\n", err)
+			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] in-flight 标记落盘失败（继续跑，但崩溃后无法判定这一轮）: %v\n", err)
 		}
 	}
 	// 起跑时把**期号**打进 turn.started：崩溃接管靠它区分"上一任留下的没结局回合"
@@ -727,7 +727,7 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 	}
 	if h.opts.Inflight != nil {
 		if clearErr := h.opts.Inflight.Clear(context.Background(), h.upid.SessionID, turnID); clearErr != nil {
-			fmt.Fprintf(h.opts.ErrOut, "[sessiond] in-flight 标记清理失败: %v\n", clearErr)
+			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] in-flight 标记清理失败: %v\n", clearErr)
 		}
 	}
 	h.mu.Lock()
@@ -857,7 +857,7 @@ func (h *SessiondHost) ReportSubsessionProgress(progress contracthub.SubsessionP
 func (h *SessiondHost) reportSubsession(method string, identity contracthub.SubsessionIdentity) error {
 	params := contracthub.HostSubsessionParams{UPID: h.upid, Sub: identity}
 	if err := params.Validate(); err != nil {
-		fmt.Fprintf(h.opts.ErrOut,
+		_, _ = fmt.Fprintf(h.opts.ErrOut,
 			"[sessiond] %s 身份段形状非法，按未上报身份发送（计数照旧，身份段丢弃）：%v\n",
 			method, err)
 		params.Sub = contracthub.SubsessionIdentity{}
@@ -901,23 +901,23 @@ func (h *SessiondHost) spawnSubsession(params contracthub.HostSubsessionSpawnPar
 	subID := params.SubSessionID
 	spawner := h.subsessionSpawner()
 	if spawner == nil {
-		fmt.Fprintf(h.opts.ErrOut,
+		_, _ = fmt.Fprintf(h.opts.ErrOut,
 			"[sessiond] host.subsession.spawn(sub=%s) 未受理：本进程没有接子进程面（%s 缺省为开，此处为未装配或已显式关闭）\n",
 			subID, subsessionProcessEnv)
 		return
 	}
 	if sessionID := params.SessionID; sessionID != "" && sessionID != h.opts.SessionID {
-		fmt.Fprintf(h.opts.ErrOut,
+		_, _ = fmt.Fprintf(h.opts.ErrOut,
 			"[sessiond] host.subsession.spawn(sub=%s) 指向会话 %s，本进程承载的是 %s：拒绝（一会话一进程）\n",
 			subID, sessionID, h.opts.SessionID)
 		return
 	}
 	result, err := spawner.SpawnCommand(context.Background(), params)
 	if err != nil {
-		fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.subsession.spawn(sub=%s) 失败: %v\n", subID, err)
+		_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.subsession.spawn(sub=%s) 失败: %v\n", subID, err)
 		return
 	}
-	fmt.Fprintf(h.opts.Out, "[sessiond] host.subsession.spawn：sub=%s pid=%d\n", result.SubSessionID, result.PID)
+	_, _ = fmt.Fprintf(h.opts.Out, "[sessiond] host.subsession.spawn：sub=%s pid=%d\n", result.SubSessionID, result.PID)
 }
 
 // reapSubsessions 是父 Shutdown 路径上的**收尸**：先 Kill 全部子进程，再等它们回来。
@@ -978,7 +978,7 @@ func (h *SessiondHost) interrupt(turnID string, clearQueue bool) {
 	h.mu.Unlock()
 	if running != "" && turnID != "" && turnID != running {
 		// 指名中断别的回合：显式忽略（不猜"是不是想停当前这个"）。
-		fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.interrupt 指向 turn_id=%s，当前是 %s：忽略\n", turnID, running)
+		_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.interrupt 指向 turn_id=%s，当前是 %s：忽略\n", turnID, running)
 		return
 	}
 	// 先写暂停位与队列两阶段（应用层唯一判据），再打断本轮。
@@ -1036,7 +1036,7 @@ func (h *SessiondHost) emitFact(kind string, payload any) (uint64, error) {
 			Kind: kind, At: h.opts.Now(), Payload: raw,
 		})
 		if err != nil {
-			fmt.Fprintf(h.opts.ErrOut, "[sessiond] persist(%s) 失败: %v\n", kind, err)
+			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] persist(%s) 失败: %v\n", kind, err)
 			return 0, err
 		}
 	}
@@ -1067,7 +1067,7 @@ func (h *SessiondHost) publishLive(kind string, payload any, sourceSeq uint64) e
 			h.markStale()
 			return ErrLeaseRevoked
 		}
-		fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.event.publish(%s) 失败: %v\n", kind, err)
+		_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.event.publish(%s) 失败: %v\n", kind, err)
 		return err
 	}
 	if len(result.DeliverySeq) > 0 {
@@ -1097,7 +1097,7 @@ func (h *SessiondHost) drainLocked(deadline time.Duration, reason string) error 
 	h.draining = true
 	h.mu.Unlock()
 	if err := h.heartbeat(); err != nil {
-		fmt.Fprintf(h.opts.ErrOut, "[sessiond] draining 心跳上报失败（板上这一态会缺失）: %v\n", err)
+		_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] draining 心跳上报失败（板上这一态会缺失）: %v\n", err)
 	}
 	close(h.hbStop)
 	<-h.hbDone
@@ -1126,7 +1126,7 @@ func (h *SessiondHost) drainLocked(deadline time.Duration, reason string) error 
 		if still != "" && cancel != nil {
 			// 到点还在跑：中断并如实上报（不假装"已收尾"）。
 			cancel()
-			fmt.Fprintf(h.opts.ErrOut, "[sessiond] drain 到点（%s），已中断在途回合 %s\n", deadline, still)
+			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] drain 到点（%s），已中断在途回合 %s\n", deadline, still)
 		}
 	}
 	failures = append(failures, h.sendDrained(reason))
@@ -1177,7 +1177,7 @@ func (h *SessiondHost) Kill(reason string) error {
 			cancel()
 		}
 		close(h.hbStop)
-		fmt.Fprintf(h.opts.ErrOut, "[sessiond] kill：%s（租约将由 TTL 过期释放）\n", reason)
+		_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] kill：%s（租约将由 TTL 过期释放）\n", reason)
 		h.shutdownErr = h.client.Close()
 	})
 	return h.shutdownErr
@@ -1260,6 +1260,6 @@ func (h *SessiondHost) handleInvoke(frame contracthub.Frame) {
 		return
 	}
 	if err := h.client.Respond(frame.ID, result); err != nil {
-		fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.invoke %q 回执写失败: %v\n", params.Method, err)
+		_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.invoke %q 回执写失败: %v\n", params.Method, err)
 	}
 }

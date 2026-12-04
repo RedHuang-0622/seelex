@@ -8,7 +8,7 @@ package assemble
 //
 // 为什么不是“域包 + 构造注入”形状（契约 §2.2）：该域的**状态**不在 `Runtime` 上
 // （`Runtime.scheduler` 只是持有 `*schedule.State` 的装配点引用），没有可下沉的状态，因此按任务书
-// S4/S5 条只搬转发面（参见 `docs/2026-10-15-architecture-reshape/r10-r11-p13-contract.md` §2.3）。
+// S4/S5 条只搬转发面（参见 `docs/2026-10-15-architecture-reshape/frozen-contract.md` §2.3）。
 //
 // 文案（P19 已裁决并统一）：`seelex: scheduler unavailable`。历史前缀 `seelebridge:` 是旧包名，
 // 2026-10-17 按用户裁决把全仓用户可见的错误/log 前缀统一改成 `seelex: `（本片只改文案，语义与

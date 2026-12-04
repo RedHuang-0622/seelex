@@ -5,7 +5,7 @@ domain: hardware
 description: 嵌入式固件、驱动与串口调试
 kind: subagent
 plugins:
-  - hardware
+  - mbd-studio
 tools_policy: readwrite
 max_turns: 40
 max_loops: 64

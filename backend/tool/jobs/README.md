@@ -16,7 +16,7 @@
 物理位置：2026-10-17 按 [plan.md](../../../docs/2026-10-15-architecture-reshape/plan.md) §2.6
 （`seelebridge` 的 runtime_async / jobs_events 两个文件 → `backend/tool/jobs/`）从
 `backend/engine/assemble` 归位（P21-10「域方法随类型走」；迁移前后的对照见该文档的
-[m5-record.md](../../../docs/2026-10-15-architecture-reshape/m5-record.md) §36）。
+[m5-record.md](../../../docs/2026-10-15-architecture-reshape/thin-main-record.md) §36）。
 
 ## 职责与非职责
 

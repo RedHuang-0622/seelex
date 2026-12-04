@@ -4,7 +4,7 @@
 > 按 plan §2.7 整体归位 `backend/multiagent/team/`，**包名改为 `team`**；被搬代码零字节改动
 > （`git diff -M --numstat` 全 `0 0`），只改包名与取用侧 import。
 > 保留的一处**有意不改**：`spec.go` 里错误文案的前缀仍是 `agentteam: …`（用户可见文案，
-> 改名不追文案，口径同 D-M3-12），另见 `../../docs/2026-10-15-architecture-reshape/m5-record.md`。
+> 改名不追文案，口径同 D-M3-12），另见 `../../docs/2026-10-15-architecture-reshape/thin-main-record.md`。
 
 > **退场时间线（现行状态以本节为准）**
 >
@@ -126,7 +126,7 @@ go test ./application/assembly/... ./store/... -count=1
 设计与决策轨迹的权威位置是 `docs/devlog/` 与 `docs/arch/`：
 [`2026-10-01-turn-rotation-retired.md`](../../../docs/devlog/2026-10-01-turn-rotation-retired.md)、
 [`2026-10-03-seat-rotation-retired.md`](../../../docs/devlog/2026-10-03-seat-rotation-retired.md)、
-[`2026-10-01-m4-deadcode-inventory.md`](../../../docs/devlog/2026-10-01-m4-deadcode-inventory.md)。
+[`2026-10-01-m4-deadcode-inventory.md`](../../../docs/devlog/2026-10-01-deadcode-inventory.md)。
 
 > **2026-10-03（阶段三 W3）口径更新**：goal 的**席位轮转整条退场（已删除）**——
 > `application/assembly/govern`（整包，已删除）、`goal/adapter.go`（已删除）、座位作业面

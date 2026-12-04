@@ -60,14 +60,11 @@ import (
 	"github.com/RedHuang-0622/seelex/internal/winhide"
 )
 
-// subsessionProcessEnv 是"委派要不要真起进程"的开关，**默认开**。
+// subsessionProcessEnv 是**已退役**的"委派要不要真起进程"产品开关名。
 //
-// 判据只有一处：`boot/sessiond.go` 的 `subsessionProcessEnabled`——未设 / 1 / true / on / yes
-// = 开，0 / false / off / no = 关（kill switch）。本文件只读这一项，不另立默认值。
-//
-// 为什么默认开：阶段 1–4 已把「交活 → 子真跑 → 子写终态 → 子自行退出 → 父读回」整链端到端
-// 验过（父侧读回 `24ed01a0`、折进父回合 `f99b88bf`、交活 + 子自行退出 `80d6a606`），
-// `cmd.Wait()` 之后读回那份记录并折进父回合；默认关等于把验过的东西藏着不用。
+// M2 起跨进程派生是**强制产品路径**（无同进程回退）：`sessiond.go` 的
+// `attachSubsessionSpawner` 无条件装配，`subsessionProcessEnabled` 已随之删除。
+// 本常量只剩一个用途——`childEnv` 把继承来的这一项**剔除**，不让它漏进子进程。
 //
 // 装配链有两格（注释里点错半格就会让人以为"没接"）：**构造并安装**在本侧
 // （`sessiond.go` 的 `attachSubsessionSpawner` → `install.SetSubsessionSpawner`），
@@ -270,7 +267,7 @@ func NewSubsessionSpawner(opts SubsessionSpawnerOptions) (*SubsessionSpawner, er
 		tree:        tree,
 		jobBackstop: subsessionJobBackstop(runtime.GOOS, tree.Degraded()),
 	}
-	fmt.Fprintf(opts.Out, "子进程收尸面：%s\n", subsessionReapingFace(runtime.GOOS, tree.Degraded()))
+	_, _ = fmt.Fprintf(opts.Out, "子进程收尸面：%s\n", subsessionReapingFace(runtime.GOOS, tree.Degraded()))
 	spawner.attach(opts.Parent, opts.Reports)
 	return spawner, nil
 }
@@ -455,7 +452,7 @@ func (s *SubsessionSpawner) start(subID string, who subsessionWho, spec []byte, 
 		if attachErr != nil {
 			detail = attachErr.Error()
 		}
-		fmt.Fprintf(s.opts.ErrOut,
+		_, _ = fmt.Fprintf(s.opts.ErrOut,
 			"[sessiond] 收尸面退化：子进程 pid=%d（sub=%s）未在可用的 Job 内，父被强杀时可能留孤儿"+
 				"（只剩子侧父存活监控与 drain/Shutdown）: %s\n",
 			command.Process.Pid, subID, detail)
@@ -476,19 +473,19 @@ func (s *SubsessionSpawner) start(subID string, who subsessionWho, spec []byte, 
 	// 身份不全时**如实说一句**：空着的那几格是"派工现场没给"，不是"报了 0"。
 	// 不说这一句，读回显的人会把空 role 当成 bug 去查一个不存在的编码错误。
 	if identity.Role == "" || identity.Kind == "" || identity.WorkItemID == "" {
-		fmt.Fprintf(s.opts.Out,
+		_, _ = fmt.Fprintf(s.opts.Out,
 			"子进程身份不全：sub=%s role=%q kind=%q work_item_id=%q（空 = 派工现场没给，不当占位值报）\n",
 			subID, identity.Role, identity.Kind, identity.WorkItemID)
 	}
 	if reports != nil {
 		if reportErr := reports.ReportSubsessionSpawned(identity); reportErr != nil {
 			// 上报失败不等于进程不存在：如实记一行，进程照旧活着（由 Wait 收尸）。
-			fmt.Fprintf(s.opts.ErrOut,
+			_, _ = fmt.Fprintf(s.opts.ErrOut,
 				"[sessiond] host.subsession.spawned 上报失败（sub=%s pid=%d）：%v（板子这一刻看不到它）\n",
 				subID, process.pid, reportErr)
 		}
 	}
-	fmt.Fprintf(s.opts.Out, "子进程已起：sub=%s kind=%s pid=%d spec=%s\n",
+	_, _ = fmt.Fprintf(s.opts.Out, "子进程已起：sub=%s kind=%s pid=%d spec=%s\n",
 		subID, who.Kind, process.pid, specPath)
 	return process, nil
 }
@@ -629,7 +626,7 @@ func (s *SubsessionSpawner) Shutdown(reason string, deadline time.Duration) erro
 		select {
 		case <-process.done:
 			exit := process.Exit()
-			fmt.Fprintf(s.opts.Out, "子进程已收尸：sub=%s pid=%d exit=%d\n", process.subID, exit.PID, exit.ExitCode)
+			_, _ = fmt.Fprintf(s.opts.Out, "子进程已收尸：sub=%s pid=%d exit=%d\n", process.subID, exit.PID, exit.ExitCode)
 		case <-time.After(deadline):
 			failures = append(failures, fmt.Errorf(
 				"boot: 子进程 pid=%d（sub=%s）在 %s 内没有收尸（Kill 已发，仍在等系统回收）",
@@ -856,14 +853,14 @@ func (p *subsessionProcess) Wait() workunit.SubsessionExit {
 		// 提示词与权限就会留在盘上。删不掉不算失败（子是零退出还是崩了都要删）。
 		if p.specPath != "" {
 			if removeErr := fsretry.Remove(p.specPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-				fmt.Fprintf(p.errOut, "[sessiond] subsession spec 残留（%s）：%v\n", p.specPath, removeErr)
+				_, _ = fmt.Fprintf(p.errOut, "[sessiond] subsession spec 残留（%s）：%v\n", p.specPath, removeErr)
 			}
 		}
 		if p.report != nil {
 			// 带身份上报（§3.4）：`exited` 与 `spawned` 用同一份身份段，
 			// hub 侧按 sub_id 对账移除，pid/role/kind 在同一行就能认出是谁退了。
 			if reportErr := p.report.ReportSubsessionExited(p.identity); reportErr != nil {
-				fmt.Fprintf(p.errOut,
+				_, _ = fmt.Fprintf(p.errOut,
 					"[sessiond] host.subsession.exited 上报失败（sub=%s pid=%d）：%v\n", p.subID, p.pid, reportErr)
 			}
 		}

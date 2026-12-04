@@ -74,7 +74,7 @@ proxyLoop:
 - 新增：`infra/omedit-bridge/{main,config,omedit,proxy}.go` + 测试
 - 新增：`plugins/openmodelica/{plugin.md,README.md,openmodelica/SKILL.md}`
 - 追加：`plugins/curated.yaml`、`plugins/README.md`、`.gitignore`
-- 追加：`backend/engine/assemble/assembly_chain_real_partition_test.go`、`backend/engine/plugin/provenance_m5_test.go`
+- 追加：`backend/engine/assemble/assembly_chain_real_partition_test.go`、`backend/engine/plugin/plugin_provenance_test.go`
 - 修改：`Makefile`、`scripts/build-gui.ps1`、`scripts/build-dev.sh`、`scripts/sync-dev-plugins.ps1`
 - 不改：`backend/engine/plugin/*`、`backend/engine/mcp/*`、`vendor/**`
 
@@ -165,7 +165,7 @@ sequenceDiagram
 | `test/curated_catalog_test.go` | 保留，新增条目后自动覆盖 |
 | `e2e/layout_test.go` | 保留，`>=11` 基线仍成立 |
 | `backend/engine/assemble/assembly_chain_real_partition_test.go` | 改写名单，追加 `openmodelica` |
-| `backend/engine/plugin/provenance_m5_test.go` | 改写名单，追加 `openmodelica` |
+| `backend/engine/plugin/plugin_provenance_test.go` | 改写名单，追加 `openmodelica` |
 
 ## 5 验证与保障
 

@@ -32,7 +32,7 @@ const (
 //   - **不删、不改落盘取值**：旧会话里的 "goal_loop" 等取值必须继续可读；字段清除
 //     属于独立的版本化迁移（旧会话样例 + 冷恢复路径 + 回滚方案齐备后才做），
 //     不与"删退场面"同批。历史决策见
-//     docs/devlog/2026-10-01-m4-deadcode-inventory.md #5 与 A05 条目。
+//     docs/devlog/2026-10-01-deadcode-inventory.md #5 与 A05 条目。
 //
 // （team plan 里的 `stages` 是另一回事：那个形状已整条退场。）
 const (

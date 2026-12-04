@@ -3,7 +3,7 @@
 """全仓 README「文件与函数索引」生成器（P13：按包生成 + `--check` / `--only`）。
 
 判据的事实源：`docs/arch/readme-spec.md` §3/§4 与
-`docs/2026-10-15-architecture-reshape/r10-r11-p13-contract.md` §3。
+`docs/2026-10-15-architecture-reshape/frozen-contract.md` §3。
 
 本脚本只写**已定案树**（搬迁中/收口中的树由各自切片负责，见契约 §3.1）：
 
@@ -76,7 +76,7 @@ EXTRA_PACKAGES = (
 
 # 「搬迁中/收口中」的延后树在 2026-10-17 已全部清空：M5 的搬迁与收口片入库后工作树静默，
 # 原先登记的 52 个延后包（`application/assembly`、`backend/{engine,tool}`、`middle`）由本脚本
-# 一次性刷新完毕（见 `docs/2026-10-15-architecture-reshape/m5-record.md` §29 的收尾记录）。
+# 一次性刷新完毕（见 `docs/2026-10-15-architecture-reshape/thin-main-record.md` §29 的收尾记录）。
 # 判据与实现仍是同一份：全仓包一律按 `--check` 逐字比对，没有再需要跳过的树。
 DEFERRED_TREES = ()
 
@@ -518,7 +518,7 @@ def write_if_changed(path: pathlib.Path, content: str) -> None:
         return
     # 显式 LF：Windows 上 `write_text` 的默认换行翻译会把整份 README 写成 CRLF，
     # 而那与仓库的 LF 约定、`.githooks/pre-commit` 的 CRLF 拦截直接冲突
-    # （同款事故见 docs/2026-10-15-architecture-reshape/m2-record.md 的 D-M2-13）。
+    # （同款事故见 docs/2026-10-15-architecture-reshape/limit-criteria-record.md 的 D-M2-13）。
     path.write_text(content, encoding="utf-8", newline="\n")
     print("wrote", path.relative_to(REPO).as_posix())
 

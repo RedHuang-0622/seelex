@@ -105,3 +105,7 @@ func (u driverUnwiredSwitches) SessionReleaseWindow(context.Context) int { retur
 func (u driverUnwiredSwitches) SwitchPlugin(context.Context, string) error {
 	return fmt.Errorf("%s", u.reason)
 }
+
+func (u driverUnwiredSwitches) ReloadPlugins(context.Context) error {
+	return fmt.Errorf("%s", u.reason)
+}

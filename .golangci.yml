@@ -1,0 +1,43 @@
+# .golangci.yml —— Seelex 的 Go lint 策略（golangci-lint v2 语法，2026-12-04 落地）。
+#
+# 本地取舍（不是照抄任何一份外部配置）：
+#   - run.tests: false —— 与「测试文件不参与构建」同口径：lint 只看**生产编译单元**；
+#     测试文件由 go test + go vet 覆盖，不在这里重复判。
+#   - 只启用与既有门禁**互补**的检查器：依赖与结构边界由 e2e 门禁钉
+#     （e2e/sessiond_binary_boundary_test.go、facade_boundary_test.go、store_ddd_*），
+#     这里只管编译器与 vet 管不到的语义与死代码。
+#   - 刻意不启用 misspell：实测它按 locale=US 命中了**线上协议值**
+#     （boot/sessiondapp/tools.go:981 的 {"reason":"cancelled"}）和中英混排注释；
+#     让它进 CI 等于诱导后来者去改 wire 字面量——那是契约破坏，不是拼写修复。
+#   - 刻意不启用：dupl（阈值难调、误报多）、lll（行长是风格偏好，不该卡 CI）、
+#     funlen / gocyclo（体积预算已由 application/testdata/application_budget.json 与
+#     sessiond 瘦身批次管，避免两套口径互相漂移）。
+#
+# 暂未启用（sessiond 范围内仍有历史欠账，台账与归零里程碑见
+# e2e/sessiond_binary_boundary_test.go 的 sessiondRetiredSymbolCaps）：
+#   staticcheck（6 处 SA1019：4 处权限 v1 旧键读取 + 2 处 workunit.KindTeammate，
+#   都是**刻意的兼容/告警读点**，生产侧仍在产生 KindTeammate，退役是跨包里程碑）/
+#   prealloc（1 条）/ unconvert（1 条）
+# 台账归零一条，这里就启用一条——不写"容忍的失败基线"。
+#
+# 2026-12-04：unused 与 errcheck 已在 sessiond 范围归零（死声明 2 个、恒真比较 1 处、
+# 未检错 67 处全部处理），因此本轮启用。
+version: "2"
+
+run:
+  tests: false
+  timeout: 10m
+
+linters:
+  default: none
+  enable:
+    - govet
+    - ineffassign
+    - copyloopvar
+    - bodyclose
+    - unused
+    - errcheck
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

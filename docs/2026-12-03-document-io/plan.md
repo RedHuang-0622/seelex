@@ -174,8 +174,8 @@ func DocumentUpdate(ctx, args{path, edits}):
   `inlineType` 判据（保留 text/* 直通作为快速路径，但判据同源）。
 - `backend/engine/assemble/runtime_tools.go`：注册 `document_read/write/update/convert`。
 - `backend/limit/policy/decls.go` + 路由组表：四把工具分封（FSRead / FSWrite）。
-- `application/hub/server/p4_rpc.go` + `boot/sessiondapp`：上传/解析/读取 RPC。
-- `gui/bridge.go` / `gui/driver_p4.go`：桥面方法。
+- `application/hub/server/workspace_rpc.go` + `boot/sessiondapp`：上传/解析/读取 RPC。
+- `gui/bridge.go` / `gui/driver_workspace_actions.go`：桥面方法。
 - `gui/frontend/dist/composer-attachments.js` / `app.js` / `chat-view.js`：接受文档、
   显示解析状态、在对话区渲染文档卡。
 - `test/tool_meta_declaration_test.go` 的扫描面（自动）；`test/` 新增端到端用例。

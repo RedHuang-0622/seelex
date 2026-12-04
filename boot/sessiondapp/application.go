@@ -162,10 +162,13 @@ func InitApplication(
 		ports.InitialDraft = initialSession[0].Draft
 		liveEvents = initialSession[0].LiveEvents
 	}
+	pluginPort := host.PluginPort{Manager: plugins, Runtime: runtime}
 	service, err := assembly.New(application.Dependencies{
 		Engine: eng, Runtime: host.RuntimePort{Runtime: runtime},
-		Plugins: host.PluginPort{Manager: plugins}, Skills: host.SkillPort{Registry: skills},
-		Sessions: sessionPort, Workspace: host.WorkspacePort{Repo: workspaces},
+		Plugins: pluginPort, Skills: host.SkillPort{Registry: skills},
+		// GUI「插件 Skill」页的刷新键：重扫面与读/切面是同一份 port（同一 manager）。
+		PluginReload: pluginPort,
+		Sessions:     sessionPort, Workspace: host.WorkspacePort{Repo: workspaces},
 		Events: events, Approval: approval,
 		LiveEvents: liveEvents,
 		// 员工提示词的一次有界优化（Agent Team 入职面板）：实现方是 Runtime

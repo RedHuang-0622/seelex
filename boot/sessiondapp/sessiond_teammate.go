@@ -254,7 +254,7 @@ func (a *SessiondApp) applyTeammateWiring(assembly *SessionAssembly) error {
 			return fmt.Errorf("boot: %s 现场项目根绑定失败（%s）: %w", wiringSubjectLabel(a.wiring), worktree, err)
 		}
 	}
-	fmt.Fprintf(a.opts.Out,
+	_, _ = fmt.Fprintf(a.opts.Out,
 		"%s 装配生效：role_name=%s tools=%s plugins=[%s] prompt_bytes=%d spec_hash=%s\n",
 		wiringSubjectLabel(a.wiring), a.wiring.RoleName, a.wiring.ToolsPolicy,
 		strings.Join(plugins, ","), len([]rune(prompt)), orDash(a.wiring.SpecHash))

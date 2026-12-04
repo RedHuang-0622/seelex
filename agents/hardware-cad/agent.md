@@ -5,7 +5,7 @@ domain: hardware
 description: 电路、PCB、机械 CAD 与 FreeCAD 批处理
 kind: subagent
 plugins:
-  - hardware
+  - mbd-studio
 tools_policy: readwrite
 max_turns: 40
 max_loops: 64

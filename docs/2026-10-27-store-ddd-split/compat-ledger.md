@@ -6,8 +6,8 @@
 机器 ratchet：
 
 - God 方法集合：`store/testdata/god_type_methods.json`
-- 根 `store` 生产 importer：`store/testdata/m10_root_store_import_allowlist.json`
-- 门禁：`e2e/store_ddd_m10_facade_gate_test.go`
+- 根 `store` 生产 importer：`store/testdata/root_store_import_allowlist.json`
+- 门禁：`e2e/store_root_import_ratchet_test.go`
 
 ## 已移除能力发现口
 

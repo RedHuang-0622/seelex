@@ -54,6 +54,10 @@ type Switches interface {
 	// 传输）：没有可失败的动作，因此不返回 error（D21）。
 	SessionReleaseWindow(ctx context.Context) int
 	SwitchPlugin(ctx context.Context, name string) error
+	// ReloadPlugins 重扫插件根并事务式应用差异（GUI「插件 Skill」页刷新键）。
+	// 与 SwitchPlugin 同一 owner（application/policy），因为两者都改变"当前插件面"：
+	// 刷新不改激活态，但会重新加载被修改的插件。
+	ReloadPlugins(ctx context.Context) error
 }
 
 // RoleSettings 是"设置 → 角色设置"的写读面（唯一 owner：`application/policy` 的

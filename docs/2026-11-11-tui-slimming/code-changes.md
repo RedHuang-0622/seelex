@@ -5,18 +5,18 @@
 
 | 波 | 交付（权威事实源） | 执行器 |
 |---|---|---|
-| M0 | [agent-logs/M0/output.md](./agent-logs/M0/output.md) | opencode |
-| M1 | [agent-logs/M1/output.md](./agent-logs/M1/output.md) | opencode |
-| M2 | [agent-logs/M2/output.md](./agent-logs/M2/output.md) | opencode |
-| M3a | [agent-logs/M3a/output.md](./agent-logs/M3a/output.md) | opencode |
-| M3b | [agent-logs/M3b/output.md](./agent-logs/M3b/output.md) | opencode |
-| M3c | [agent-logs/M3c/output.md](./agent-logs/M3c/output.md) | opencode |
-| M4 | [agent-logs/M4/output.md](./agent-logs/M4/output.md) | opencode |
-| M5 | [agent-logs/M5/output.md](./agent-logs/M5/output.md) | opencode |
+| M0 | [agent-logs/gates/output.md](./agent-logs/gates/output.md) | opencode |
+| M1 | [agent-logs/tag-matrix/output.md](./agent-logs/tag-matrix/output.md) | opencode |
+| M2 | [agent-logs/serve-tui/output.md](./agent-logs/serve-tui/output.md) | opencode |
+| M3a | [agent-logs/composition-roots/output.md](./agent-logs/composition-roots/output.md) | opencode |
+| M3b | [agent-logs/build-switch-root-retire/output.md](./agent-logs/build-switch-root-retire/output.md) | opencode |
+| M3c | [agent-logs/icon-release-closeout/output.md](./agent-logs/icon-release-closeout/output.md) | opencode |
+| M4 | [agent-logs/contract-only/output.md](./agent-logs/contract-only/output.md) | opencode |
+| M5 | [agent-logs/sidebar-boards/output.md](./agent-logs/sidebar-boards/output.md) | opencode |
 
 ## commit 记录
 
-**零 commit**（沿 GUI 瘦身批先例：全部改动留在工作树，待用户验收后决定提交节奏与拆分）。全程无 push / clean / reset；M3b 波一次误执行 `git stash` 已立即 pop 自愈并三重对账（stash 列表 / 文件面 107 条 / 并发批 36 文件完好），详见 [agent-logs/M3b/output.md](./agent-logs/M3b/output.md) §6。
+**零 commit**（沿 GUI 瘦身批先例：全部改动留在工作树，待用户验收后决定提交节奏与拆分）。全程无 push / clean / reset；M3b 波一次误执行 `git stash` 已立即 pop 自愈并三重对账（stash 列表 / 文件面 107 条 / 并发批 36 文件完好），详见 [agent-logs/build-switch-root-retire/output.md](./agent-logs/build-switch-root-retire/output.md) §6。
 
 ## 变更面汇总（49 文件 +1447/-350 + infra 新增目录 + syso 二进制）
 

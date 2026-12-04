@@ -272,7 +272,7 @@ generation 快照，属于派生投影。
 **rollout 全序日志（P2 垂直切片）已删除/退役**：运行期恢复不再走 rollout
 重放，JSON 会话统一走 wire 装配（compact 摘要 + 尾窗 + 最近 K 条尝试）；
 rollout 实现文件、读接口与双写已随旧链路删除（历史设计见
-[docs/2026-09-08-session-rollout-p2/README.md](../docs/2026-09-08-session-rollout-p2/README.md)。
+[docs/2026-09-08-session-rollout-recovery/README.md](../docs/2026-09-08-session-rollout-recovery/README.md)。
 
 ### 没有「退役后端」这一档
 

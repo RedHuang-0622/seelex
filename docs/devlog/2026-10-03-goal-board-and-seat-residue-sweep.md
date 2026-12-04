@@ -63,7 +63,7 @@ W3 删的是**代码**；本轮的判据是**读起来会骗人的陈述**。三
   座位循环；goal 退场后它仍然如实投影环的运行态（`round_limit` / `no_progress` / `stopped`）。
   要连它一起收掉，属于"team plan 成为唯一顺序事实"那一步，不在本轮。
 - **`order_policy` / `order_roles` 仍是历史字段**（写入面在、读面只展示），退场被
-  `docs/devlog/2026-10-01-m4-deadcode-inventory.md` #5 标为 blocked：本轮只把描述改成事实，
+  `docs/devlog/2026-10-01-deadcode-inventory.md` #5 标为 blocked：本轮只把描述改成事实，
   不改落盘取值（旧会话里的 `goal_loop` 必须继续可读）。
 - **历史文档按历史阅读**：`docs/arch/agent-team-seat-vs-claim.md` 与各 `docs/2026-*` 目录
   保留原样（dated 记录 = 纸面轨迹），只在会误导"今天的实现"的那一篇加了退场横幅。

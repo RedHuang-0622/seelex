@@ -205,7 +205,7 @@ const elements = Object.fromEntries([
   // 顶栏即标题栏：窗口三键与它们的宿主（无 Wails 运行时时整块保持 hidden）。
   "window-controls", "window-min", "window-max", "window-close",
   "session-list", "session-count", "new-session",
-  "plugin-list", "plugin-count", "role-list", "role-count", "new-role", "role-management-pane", "plugin-management-pane", "mgmt-tab-roles", "mgmt-tab-plugins", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-skill-count", "account-list", "account-count", "endpoint-quota-view", "endpoint-quota-count", "conversation", "conversation-tabs", "trajectory",
+  "plugin-list", "plugin-count", "plugin-refresh", "role-list", "role-count", "new-role", "role-management-pane", "plugin-management-pane", "mgmt-tab-roles", "mgmt-tab-plugins", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-skill-count", "account-list", "account-count", "endpoint-quota-view", "endpoint-quota-count", "conversation", "conversation-tabs", "trajectory",
   "empty-state", "composer", "prompt", "composer-status", "stop-button", "send-button", "branch-origin",
   "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "work-section", "work-count", "workbench-summary-view", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "skill-list", "history-bar",
   "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-contacts", "left-page-dots", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
@@ -3652,6 +3652,29 @@ elements["plugin-list"]?.addEventListener("click", event => {
   }
   state.selectedPlugin = name;
   if (lastPluginsRuntime) renderPlugins(lastPluginsRuntime);
+});
+
+// 插件页刷新键：**重扫磁盘**（不是只重拉快照）。落点是 sessiond 的
+// plugins_reload——与 agent 工具同一实现：新增插件立即出现、被删的消失、
+// 被改的（含当前激活插件）先停用再按新定义重激活；不改激活态本身。
+// 刷新期间列表沿用既有 is-switching 皮（降不透明度 + 禁点），成功后再拉
+// 一次权威快照；失败把后端错误原样提示，不画"刷新成功"。
+elements["plugin-refresh"]?.addEventListener("click", async () => {
+  const button = elements["plugin-refresh"];
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  elements["plugin-list"]?.classList.add("is-switching");
+  try {
+    await invoke("ReloadPlugins");
+    await refresh({ scroll: false });
+  } catch (error) {
+    showToast(error);
+  } finally {
+    elements["plugin-list"]?.classList.remove("is-switching");
+    button.removeAttribute("aria-busy");
+    button.disabled = false;
+  }
 });
 
 // renderAccounts 渲染账户栏（右栏「状态」子页）：**供应商 → 模型**两级级联——

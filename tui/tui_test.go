@@ -67,6 +67,7 @@ func (*fakeApp) SetLoopLimit(context.Context, int) error                   { ret
 func (*fakeApp) SetSessionReleaseWindow(context.Context, int) (int, error) { return 0, nil }
 func (*fakeApp) SessionReleaseWindow(context.Context) int                  { return 0 }
 func (*fakeApp) SwitchPlugin(context.Context, string) error                { return nil }
+func (*fakeApp) ReloadPlugins(context.Context) error                       { return nil }
 func (app *fakeApp) LoadMoreHistory(_ context.Context, limit int) error {
 	app.loadLimit = limit
 	return nil

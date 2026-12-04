@@ -151,6 +151,14 @@ go test . -run '^TestGUI' -count=1
 - `func TestGUIBuildKeepsLocalAndPublicConfigurationSeparate(t *testing.T)`
 - `func TestReleaseTagSemVerContract(t *testing.T)`
 
+### semantic_file_naming_gate_test.go
+
+- `func TestFileNamesCarryNoMilestoneNumbers(t *testing.T)` — 钉 AGENTS.md §13：路径上不得新增里程碑编号命名（台账只许收缩）。
+- `func TestMilestoneTokenPatternMatchesOnlyMilestoneStyleNames(t *testing.T)` — 判据自检：里程碑风格必须命中、正常名字必须不命中。
+- `func trackedPaths(t *testing.T) []string` — 返回 git 已跟踪的文件路径与由它们推导出的每一级目录。
+- `func lastSegment(path string) string` — 取路径最后一段（文件名或目录名）。
+- `func runGit(t *testing.T, args ...string) []string` — 在仓库根执行 git 并把 stdout 按行返回。
+
 ### session_not_found_single_criterion_test.go
 
 - `func TestSessionNotFoundCriterionIsDeclaredExactlyOnce(t *testing.T)` — TestSessionNotFoundCriterionIsDeclaredExactlyOnce 钉判据唯一：全仓只允许一个
@@ -159,6 +167,13 @@ go test . -run '^TestGUI' -count=1
 - `func parseGoFile(t *testing.T, path string) *ast.File`
 - `func repoRelPath(t *testing.T, path string) string`
 - `func containsString(values []string, want string) bool`
+
+### sessiond_binary_boundary_test.go
+
+- `func TestSessiondBinariesExcludeTestOnlyPackages(t *testing.T)` — 钉判据 1：测试文件与测试支撑代码不得进生产二进制（两个二进制的依赖闭包不得含测试专用包）。
+- `func TestSessiondProductionFilesDoNotImportTestOnlyPackages(t *testing.T)` — 钉判据 2：boot/sessiondapp 的生产 import 不得含测试专用包，并带反孤立检查。
+- `func TestSessiondBinaryClosureRatchet(t *testing.T)` — 钉判据 3：两个二进制的 Seelex 依赖闭包 ⊆ testdata allowlist，只许收缩。
+- `func TestSessiondRetiredSymbolsDoNotGrow(t *testing.T)` — 钉判据 4：退役 API 与死声明的出现次数只许下降。
 
 ### state_enum_cast_gate_test.go
 
@@ -208,7 +223,7 @@ go test . -run '^TestGUI' -count=1
 
 - `func TestStoreDDDMLayoutOwnershipGate(t *testing.T)` — TestStoreDDDMLayoutOwnershipGate 是 M2 的结构红灯：路径、head 信封与模块锁
 
-### store_ddd_m10_facade_gate_test.go
+### store_root_import_ratchet_test.go
 
 - `func TestStoreDDDM10FacadeGate(t *testing.T)` — TestStoreDDDM10FacadeGate locks the M10 endpoint: capability-discovery exits
 - `func readRootImportAllowlist(t *testing.T, path string) (map[string]struct{}, int)`

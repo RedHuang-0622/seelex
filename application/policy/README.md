@@ -158,6 +158,13 @@ go test -race ./application/... -count=1
 - `func (application *SwitchApplication) effectiveAllowDesktop(sessionID string) bool` — effectiveAllowDesktop 读当前生效的桌面开关（快照发布用；读面缺失 = false）。
 - `func (application *SwitchApplication) SwitchEffort(level string) error` — SwitchEffort applies a selected or cycled effort level.
 - `func (application *SwitchApplication) SwitchPlugin(ctx context.Context, name string) error` — SwitchPlugin activates/deactivates one process plugin and rebuilds history.
+- `func (application *SwitchApplication) ReloadPlugins(ctx context.Context) error` — ReloadPlugins 重新扫描插件根并把差异事务式应用（GUI「插件 Skill」页刷新键，
+
+### reload_plugins_test.go
+
+- `func TestReloadPluginsRescansAndRepublishes(t *testing.T)` — TestReloadPluginsRescansAndRepublishes 钉住刷新键的**应用层判据**：
+- `func TestReloadPluginsReportsFailureWithoutRepublishing(t *testing.T)`
+- `func TestReloadPluginsWithoutPortIsAnHonestError(t *testing.T)`
 
 ### switch_external_test.go
 

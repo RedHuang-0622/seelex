@@ -1551,7 +1551,7 @@ go test ./application/assembly/integration -count=1
 - `func TestSetPermissionTierRejectsUnknown(t *testing.T)` — TestSetPermissionTierRejectsUnknown：非法档位 id 报错且**不改变**当前档位。
 - `func TestSetFullAccessCompatMapsToTier(t *testing.T)` — TestSetFullAccessCompatMapsToTier：旧全权开关是档位的兼容壳（true ⇔ full，
 
-### session_pollution_s0_test.go
+### session_pollution_test.go
 
 - `func TestS0BackgroundSessionTaskWriteMustNotPolluteActiveRegistry(t *testing.T)`
 
@@ -1611,7 +1611,7 @@ go test ./application/assembly/integration -count=1
 - `func (engine *sessionTokenEngine) TokenCountFor(sessionID string) string`
 - `func TestBackgroundRuntimeProjectionLandsInOwnSlot(t *testing.T)` — TestBackgroundRuntimeProjectionLandsInOwnSlot（G1-A/B 验收）：后台会话 B
 
-### session_s0_events_test.go
+### session_stream_events_test.go
 
 - `func (engine *s0ChunkEngine) ChatStreamFor(sessionID string, ctx context.Context, input string, onChunk func(string)) (string, error)`
 - `func viewContains(unit *session.SessionUnit, text string) bool` — viewContains 报告指定会话可见对话中是否出现目标文本。

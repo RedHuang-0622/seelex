@@ -393,6 +393,19 @@ type PluginPort interface {
 	Deactivate(context.Context) error
 	Current() (model.PluginInfo, bool)
 }
+
+// PluginReloadPort 是插件目录的**重扫面**（可选窄接口，装配层按 nil 判定"宿主
+// 不支持"）：重新扫描插件根、事务式应用新增/删除/修改，并把发现的本机自建插件
+// 登记进精选目录——与 agent 的 `plugins_reload` 工具同一套语义（GUI「插件 Skill」
+// 页的刷新键消费它）。
+//
+// 它刻意不并进 PluginPort：装载器重扫是"写磁盘事实 → 改运行时"的一步，
+// All/Activate/Deactivate 是"读/切当前插件"的另一件事；合成一个接口会让只读
+// 消费方（快照投影、提示词环境段）也被迫依赖写面。装配处把它当**可选**依赖：
+// nil 时刷新键返回可展示错误，而不是假装刷新成功。
+type PluginReloadPort interface {
+	ReloadPlugins(ctx context.Context) error
+}
 type SkillPort interface {
 	All() []model.SkillInfo
 	Get(string) (model.SkillInfo, bool)
@@ -503,13 +516,16 @@ type RolePromptPort interface {
 // 2026-10-12 J-1a 起不再注入（员工入职面板退场）；nil 时应用层返回可展示错误，
 // 角色回合回退内置提示词（见 backend/engine/assemble/runtime_role_prompt.go）。
 type Dependencies struct {
-	Engine    ChatEngine
-	Runtime   RuntimePort
-	Plugins   PluginPort
-	Skills    SkillPort
-	Sessions  SessionPort
-	Workspace WorkspacePort
-	Events    event.Hub
+	Engine  ChatEngine
+	Runtime RuntimePort
+	Plugins PluginPort
+	// PluginReload 是插件根重扫面（可选）：装了它，GUI 的「刷新」才真的重扫磁盘；
+	// nil = 该宿主不支持，调用方必须显式报错而不是假装刷新过。
+	PluginReload PluginReloadPort
+	Skills       SkillPort
+	Sessions     SessionPort
+	Workspace    WorkspacePort
+	Events       event.Hub
 	// LiveEvents is the optional synchronous real-time sink. When present, a
 	// session event is published to the host lane before the producing
 	// application call returns; nil keeps local EventHub-only behavior.

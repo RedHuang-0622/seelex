@@ -24,7 +24,7 @@
 
 ## [阶段 2] 删除未关联会话 → FAIL（未关联会话不可删除）
 
-动作: hub debug rpc `session.delete {"session_id":"sched_1791871200027509400_1"}`（与 TUI 删除同一契约方法 `contract/hub/p6.go SessionDeleteParams`）。
+动作: hub debug rpc `session.delete {"session_id":"sched_1791871200027509400_1"}`（与 TUI 删除同一契约方法 `contract/hub/session_fork.go SessionDeleteParams`）。
 
 删除前证据:
 - board.state 含该会话（grep=1）；session.list 68 条中它在列，state=dormant、seq=0、无运行中 turn

@@ -79,6 +79,6 @@ go test ./test/ -run TestFrontendHasNoOwnerOrEngineDependencies -count=1
 ## 8. 红线
 
 - `boot/monoapp/app.go` 及 §4 保留清单一个字都不动；
-- 不碰 `gui/frontend/dist/*`、`driver/hubclient/p4.go`、`gui/driver_deps.go`（WP-1/WP-2 车道；若 WP-1 尚未合入，本包与其文件不相交即可并行）；
+- 不碰 `gui/frontend/dist/*`、`driver/hubclient/workspace.go`、`gui/driver_deps.go`（WP-1/WP-2 车道；若 WP-1 尚未合入，本包与其文件不相交即可并行）；
 - 拒绝文案不得只写"不支持"（D7：说清缺什么 + 下一步）；
 - `-topology=mono` 对 backend 的现有测试（`boot/shared/topology_test.go` 等）必须原样绿。

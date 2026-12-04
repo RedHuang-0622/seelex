@@ -5,7 +5,7 @@
 >
 > **上游权威**：`docs/arch/teamwork-leader-worker-architecture.md`（M0–M4 目标设计 + §11 落地状态 + §12 已裁决不再开工的路径）、
 > `docs/arch/agent-team-phase2-and-goal-vs-vmodel.md`（§4「goal 与 V 模型正交」）、
-> `docs/devlog/2026-10-01-m4-deadcode-inventory.md`（§9 死代码逐条核实）。
+> `docs/devlog/2026-10-01-deadcode-inventory.md`（§9 死代码逐条核实）。
 
 ---
 
@@ -120,7 +120,7 @@
   `blocked` 条目（等新面接管的）**不要动**，列进下一轮清单。
 - **一次提交**（`refactor(...): ...`），提交信息写清「删了什么、为什么现在能删、回归证据」。
 - 回归证据：`go build ./...`、`go vet`（相关包）、`go test`（相关包）。
-- 产出 `docs/devlog/2026-10-01-m4-deadcode-round1.md`。
+- 产出 `docs/devlog/2026-10-01-deadcode-round1.md`。
 
 ---
 

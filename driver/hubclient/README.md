@@ -38,7 +38,7 @@
 | `client.go` | `Options` / `Link` / `Client`：握手、命令-回执配对、读循环、去重、队满丢最新 + `local.gap`、`ListSessions` / `StartTurn` / `StopTurn` / `Observe` / `Ack` / `Close` |
 | `read.go` | 只读面 `Snapshot` / `History` / `Attach`（v23 原子挂接，v24 增 `noWake` 参数透传 `no_wake`；含补读页→行投影 `rowsOfDurableEvents`） / `Events` / `AnswerInteraction` + `CodeOf(err)` 取线上错误码 |
 | `orphan.go` | `orphan.list` / `orphan.dispose` 的客户端 |
-| `p1_reads.go` | tool/reference/role、账户读/选择与 `workspace.read` 的会话路由客户端。 |
+| `tool_record_reads.go` | tool/reference/role、账户读/选择与 `workspace.read` 的会话路由客户端。 |
 
 ## 核心实现
 

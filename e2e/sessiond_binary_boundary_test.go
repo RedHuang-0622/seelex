@@ -1,0 +1,182 @@
+package e2e
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// sessiond_binary_boundary_test.go —— sessiond / dot-sessiond 两个二进制的边界门禁（2026-12-04）。
+//
+// 四条硬约束（CI 的 `go test ./...` 会跑，因此不需要额外接线）：
+//
+//  1. **测试文件不参与构建**：`go build` 按 `_test.go` 后缀排除测试文件是工具链的**隐式**行为，
+//     本文件把它钉成**显式**判据——两个二进制的依赖闭包里不得出现任何测试专用包
+//     （`testing`、`internal/pluginstest`、`internal/testutil`、`application/hub/{server,settings}`、
+//     `application/hub/units/*`、根 `boot`）。有人把测试支撑代码搬进生产文件、或让生产文件
+//     import 测试专用包时，这里立刻红。
+//  2. **生产文件不得 import 测试专用包**：判据落在 `boot/sessiondapp` 的 `.Imports`（不含测试）
+//     这条边上，报错能直接点名是哪个 import；并带反孤立检查——名单条目必须仍然只被测试文件
+//     import，否则要求删条目（不留死规则）。
+//  3. **二进制依赖闭包只许收缩**：两个二进制的 Seelex 闭包 ⊆ testdata allowlist；条目数有上限
+//     常量，删依赖时必须同步删条目（陈旧条目同样报错）。
+//  4. **退役 API / 死声明的调用点不许增长**：已宣告退役的符号与两个 unused 声明各自钉住当前
+//     出现次数，只许下降（归零里程碑写在每条台账里）。
+//
+// 已知且**不在**本文件判据里的一条（2026-12-04 实测）：`net/http/httptest` 出现在两个二进制的
+// 闭包里，唯一引入者是第三方 `github.com/mark3labs/mcp-go/server@v0.54.0`（它的生产代码 import
+// 了 httptest）。这不是本仓库代码，不能用门禁要求删除——只能升级/替换依赖时一并解决。
+//
+// 与既有门禁的分工（不重复实现）：`go list` 助手、仓库根、字符串集合全部复用
+// facade_boundary_test.go / governance_test.go 的那一份；根 `store` 的 import 棘轮仍由
+// TestStoreDDDM10FacadeGate 单独钉，本文件不碰。
+
+const (
+	sessiondBinary      = "./infra/sessiond"
+	dotSessiondBinary   = "./infra/dot-sessiond"
+	sessiondAssemblyPkg = "./boot/sessiondapp"
+	// sessiondClosureMax 是两个二进制 Seelex 依赖并集的上限（2026-12-04 实测 180）。
+	// 只许收缩：删依赖时把 allowlist 条目与本常量一起下调。
+	sessiondClosureMax = 180
+)
+
+// sessiondTestOnlyPackages 是**只许出现在测试编译单元里**的包（2026-12-04 实测：
+// 它们都在 boot/sessiondapp 的测试 import 里，且都不在两个二进制的闭包里）。
+var sessiondTestOnlyPackages = []string{
+	"testing",
+	"github.com/RedHuang-0622/seelex/internal/pluginstest",
+	"github.com/RedHuang-0622/seelex/internal/testutil",
+	"github.com/RedHuang-0622/seelex/application/hub/server",
+	"github.com/RedHuang-0622/seelex/application/hub/settings",
+	"github.com/RedHuang-0622/seelex/application/hub/units/boardunit",
+	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit",
+	"github.com/RedHuang-0622/seelex/application/hub/units/subagentunit",
+	"github.com/RedHuang-0622/seelex/boot",
+}
+
+// sessiondRetiredSymbolCaps 是退役符号 / 死声明的**出现次数台账**（只许下降）。
+//
+// 计数口径：boot/sessiondapp 的**生产** .go 文件里的字面出现次数（含注释，因此上限略高于
+// staticcheck 的命中数）。每条写清"为什么它该消失"与归零里程碑。
+var sessiondRetiredSymbolCaps = []struct {
+	marker string
+	cap    int
+	why    string
+}{
+	{
+		marker: "workunit.KindTeammate",
+		cap:    3,
+		why: "上游已宣告 legacy decode-only compatibility constant; removed in M8；" +
+			"归零里程碑 = subsession 派发只认 KindSubagent + PersistenceBound 后删掉这三处兼容分支",
+	},
+	{
+		marker: "MissingBit",
+		cap:    1,
+		why: "权限 v1 的 PermissionConfig 字段，上游注释写明保留到 v1.0.0、之后随旧模型一并移除；" +
+			"本仓库权限体系已整体换成 v2（CHANGELOG 2026-11-22），这处兼容读取应随之删除",
+	},
+}
+
+// TestSessiondBinariesExcludeTestOnlyPackages 钉判据 1：测试文件与测试支撑代码不得进生产二进制。
+func TestSessiondBinariesExcludeTestOnlyPackages(t *testing.T) {
+	deny := stringSet(sessiondTestOnlyPackages)
+	for _, binary := range []string{sessiondBinary, dotSessiondBinary} {
+		for _, dependency := range goListDependencies(t, binary) {
+			if _, forbidden := deny[dependency]; forbidden {
+				t.Errorf("%s 的依赖闭包出现测试专用包 %s：测试文件或测试支撑代码进了生产二进制"+
+					"（要么把这段代码挪回 _test.go，要么从 sessiondTestOnlyPackages 删掉这条并说明理由）",
+					binary, dependency)
+			}
+		}
+	}
+}
+
+// TestSessiondProductionFilesDoNotImportTestOnlyPackages 钉判据 2：判据落在生产文件的 import 边上，
+// 并带反孤立检查（名单条目必须仍然只被测试文件 import）。
+func TestSessiondProductionFilesDoNotImportTestOnlyPackages(t *testing.T) {
+	deny := stringSet(sessiondTestOnlyPackages)
+	for _, imported := range goListDirectImports(t, sessiondAssemblyPkg) {
+		if _, forbidden := deny[imported]; forbidden {
+			t.Errorf("%s 的**生产**文件 import 了测试专用包 %s：测试支撑代码必须留在 _test.go 里",
+				sessiondAssemblyPkg, imported)
+		}
+	}
+
+	// 反孤立：名单里的每个包必须仍然出现在测试 import 里。它一旦变成生产依赖，上面两条会先红；
+	// 那时应当把条目从名单删掉并说明理由，而不是留一条永远不再触发的死规则。
+	//
+	// 这里不用 goListTestImports：它的模板把 XTestImports 连在一起（没有分隔符），多出一个外部
+	// 测试包时路径会被拼坏；本条需要逐行精确比较，所以直接用 runGoList 自带换行模板。
+	testImports := stringSet(runGoList(t, "list", "-f",
+		"{{range .TestImports}}{{.}}\n{{end}}{{range .XTestImports}}{{.}}\n{{end}}", sessiondAssemblyPkg))
+	for _, name := range sessiondTestOnlyPackages {
+		if _, ok := testImports[name]; !ok {
+			t.Errorf("测试专用包名单含陈旧条目 %s：它已不在 %s 的测试 import 里，请从名单删除",
+				name, sessiondAssemblyPkg)
+		}
+	}
+}
+
+// TestSessiondBinaryClosureRatchet 钉判据 3：两个二进制的 Seelex 依赖闭包只许收缩。
+func TestSessiondBinaryClosureRatchet(t *testing.T) {
+	path := filepath.Join(repoRoot(), "e2e", "testdata", "sessiond_binary_closure_allowlist.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读取 %s: %v", path, err)
+	}
+	var manifest struct {
+		Count    int      `json:"count"`
+		Packages []string `json:"packages"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatalf("解析 %s: %v", path, err)
+	}
+	if manifest.Count != len(manifest.Packages) {
+		t.Errorf("allowlist count=%d，但条目数=%d（重复条目不计数）", manifest.Count, len(manifest.Packages))
+	}
+	if len(manifest.Packages) > sessiondClosureMax {
+		t.Errorf("allowlist 有 %d 条，超过上限 %d：这张表只许收缩——删依赖时把条目与上限一起下调",
+			len(manifest.Packages), sessiondClosureMax)
+	}
+
+	allowed := stringSet(manifest.Packages)
+	actual := make(map[string]struct{}, len(manifest.Packages))
+	for _, binary := range []string{sessiondBinary, dotSessiondBinary} {
+		for _, dependency := range goListDependencies(t, binary) {
+			if !strings.HasPrefix(dependency, seelexModulePrefix) {
+				continue
+			}
+			actual[dependency] = struct{}{}
+			if _, ok := allowed[dependency]; !ok {
+				t.Errorf("%s 的依赖闭包新增了未登记的 Seelex 包 %s：要么改掉这条依赖，要么在 allowlist 里登记并说明理由（新增登记是例外，不是常态）",
+					binary, dependency)
+			}
+		}
+	}
+	for name := range allowed {
+		if _, ok := actual[name]; !ok {
+			t.Errorf("allowlist 含陈旧条目 %s：两个二进制都不再依赖它，请从 allowlist 删除", name)
+		}
+	}
+}
+
+// TestSessiondRetiredSymbolsDoNotGrow 钉判据 4：退役 API 与死声明的出现次数只许下降。
+func TestSessiondRetiredSymbolsDoNotGrow(t *testing.T) {
+	files := packageGoFiles(t, filepath.Join(repoRoot(), "boot", "sessiondapp"))
+	for _, item := range sessiondRetiredSymbolCaps {
+		total := 0
+		for _, file := range files {
+			raw, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatalf("读取 %s: %v", file, err)
+			}
+			total += strings.Count(string(raw), item.marker)
+		}
+		if total > item.cap {
+			t.Errorf("退役/死符号 %q 在 boot/sessiondapp 生产代码里出现 %d 次，超过台账上限 %d：%s",
+				item.marker, total, item.cap, item.why)
+		}
+	}
+}

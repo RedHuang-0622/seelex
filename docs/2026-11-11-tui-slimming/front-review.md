@@ -20,7 +20,7 @@ seelex_tui.exe 产物闭包从"根包全家桶"收缩到 "TUI + driver/port + co
 | GUI 侧门禁锚点 | ✅ test/runtime_topology_baseline_test.go：TestGUIClosureIsContractOnly(:239)、TestGUIProductEntryHasNoSiblingFrontends(:247)、TestSupervisorappHasNoImplementationClosure(:174)、TestClosureGateIsNotVacuous(:258)；test/split_frontend_gate_test.go：TestFrontendEntryGUIBuildExcludesTUIAndHeadless(:172) 等 |
 | 回滚变量模式 | ✅ SEELEX_GUI_BUILD_PACKAGE（build-dev.sh:372、build-jobs.sh:14）；tui/mono 同款新增 |
 | ci.yml tui 行 | ✅ ci.yml:102 `{ part: tui, pkg: ".", tags: "" }` |
-| M5 数据源 ScheduledTaskActions | ✅ driver/port/p4_actions.go:38 `port.ScheduledTaskActions`（List/Schedule/Update/CancelScheduledTaskFor），driver/hubclient/p4.go:20 编译期断言已实现。**split_tui_dependencies.go 的 DriverPortSet 尚未接该格**，M5 需补 driver_deps 接线 |
+| M5 数据源 ScheduledTaskActions | ✅ driver/port/workspace_media_actions.go:38 `port.ScheduledTaskActions`（List/Schedule/Update/CancelScheduledTaskFor），driver/hubclient/workspace.go:20 编译期断言已实现。**split_tui_dependencies.go 的 DriverPortSet 尚未接该格**，M5 需补 driver_deps 接线 |
 | schedule 事件 | ✅ dto/rolesession.go:165 ScheduleEventPayload（schedule.registered/cancelled/fired） |
 | M5 现有看板雏形 | ✅ tui/goalteam.go:232 teamBoardLines（TeamworkBoardView）；tui/live_events.go:192 liveWorkItemIndex（protocol.WorkItem）；tui/subagents.go（SubagentLister）；tui/tool_record_panel.go |
 | M4 推荐路线可行性 | ✅ driver/port/port.go:252 `Observations`（Observe/Push/Ack）已通过 DriverPortSet.Observations 流入 tui（split_tui_dependencies.go）；改造面收窄为 tui 内部订阅形状：dependencies.go:72 EventReader（event.Subscription）+ driver_events.go:23,36 Subscribe/SubscribeSession（推送帧→Subscription 适配）+ live_events.go 消费方 |

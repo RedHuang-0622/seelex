@@ -565,10 +565,16 @@ func (service *Service) assemblePolicySwitchApplication(skillActivation applicat
 		},
 		ActivatePlugin:   service.Deps.Plugins.Activate,
 		DeactivatePlugin: service.Deps.Plugins.Deactivate,
-		ClearHistory:     service.Deps.Engine.ClearHistory,
-		ResetPrompt:      service.promptStack.Reset,
-		CurrentPlugin:    service.Deps.Plugins.Current,
-		ReapplyEffort:    service.reapplyEffortAfterPluginSwitch,
+		ReloadPlugins: func(ctx context.Context) error {
+			if service.Deps.PluginReload == nil {
+				return errors.New("插件重扫未装配：宿主没有提供插件目录重扫能力")
+			}
+			return service.Deps.PluginReload.ReloadPlugins(ctx)
+		},
+		ClearHistory:  service.Deps.Engine.ClearHistory,
+		ResetPrompt:   service.promptStack.Reset,
+		CurrentPlugin: service.Deps.Plugins.Current,
+		ReapplyEffort: service.reapplyEffortAfterPluginSwitch,
 		SetPluginSystemPrompt: func(prompt string) {
 			service.Deps.Engine.SetSystemPrompt(prompt)
 		},

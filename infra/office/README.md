@@ -149,9 +149,9 @@ docker compose -f infra/office/compose.yaml exec -T documentserver `
 - token 的 payload 必须与本页发出的 `document` + `editorConfig` 一致；改 `url` / `key` /
   `mode` 都要重签。Document Server 自带 `/example/` 页面可用于签发（以实际页面为准）。
 
-## 与 `plugins/onlyoffice`（x2t 技能）的分工
+## 与 `plugins/office/onlyoffice`（x2t 技能）的分工
 
-| 面 | `plugins/onlyoffice`（x2t 技能） | `infra/office`（本目录） |
+| 面 | `plugins/office/onlyoffice`（x2t 技能） | `infra/office`（本目录） |
 |---|---|---|
 | 形态 | 回合内 bash 调本地 CLI | 常驻容器 + HTTP API / iframe |
 | 用途 | 格式转换、程序化生成文档 | 人在 GUI 里**看**和**改**文档 |

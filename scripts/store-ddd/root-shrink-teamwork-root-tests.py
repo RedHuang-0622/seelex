@@ -8,7 +8,7 @@ import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FILES = (
-    "store/m10_test_compat_test.go",
+    "store/test_compat_forwarding_test.go",
     "store/teamwork_accessor_test.go",
     "store/teamwork_items_test.go",
     "store/teamwork_plugins_test.go",

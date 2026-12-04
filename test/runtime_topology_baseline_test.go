@@ -301,7 +301,7 @@ const tuiProductEntryTarget = seelexModulePath + "/infra/tui"
 // tuiProductForbiddenRoots 是 TUI 产物闭包不得携带的兄弟产物与进程实现根
 // （hubapp/sessiondapp/headless/gui 四亲属；boot/monoapp 已随 mono 产物退役
 // 2026-11-21 删除，不再列入）。M3a 上报①口径对齐后
-// （计划文件 docs/2026-11-11-tui-slimming/workpackages/M3b-switch-retire.md），
+// （计划文件 docs/2026-11-11-tui-slimming/workpackages/build-switch-root-retire.md），
 // application/backend/store **不在此禁区**——internal/startup 静态携带
 // backend/engine/plugin、backend/engine/skill、backend/limit/overlay、store/root
 // 是入选口依赖（GUI 产物同构，非本批回归），已登记 baseline.md 已知偏差，

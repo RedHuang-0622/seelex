@@ -9,7 +9,7 @@ import (
 
 // driver_dots.go —— Dot 管理面板的驱动面（v26）：读（dot.list）+ 写（dot.edit
 // 六个显式 op）。Dot 是数据根级实体（跨会话），所以这里**不取当前选中会话**
-// ——与 ScheduledTasks 的 sessionID 门不同（见 driver_p4.go 的注释）。
+// ——与 ScheduledTasks 的 sessionID 门不同（见 driver_workspace_actions.go 的注释）。
 //
 // unwired 回退与 driver_stubs.go 同一取向：缺端口时显式报"没接线"，不摆 nil。
 

@@ -28,7 +28,7 @@
 落点与 plan §2.7 写的 `backend/multiagent/workunit/` 不同：进口方横跨
 tool / multiagent / internal 三块（`backend/tool/worktree` 依赖本包的哨兵），放 multiagent
 会让 tool 板出现跨板回指——记录见
-[m4-record.md](../../docs/2026-10-15-architecture-reshape/m4-record.md) 的 D-M4-W1。
+[m4-record.md](../../docs/2026-10-15-architecture-reshape/domain-relocation-record.md) 的 D-M4-W1。
 
 ## 一、层链：只增不减
 

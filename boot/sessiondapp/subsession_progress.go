@@ -145,7 +145,7 @@ func (r *SubsessionProgressReporter) Attach(sender subsessionProgressSender) {
 	r.mu.Lock()
 	r.sender = sender
 	r.mu.Unlock()
-	fmt.Fprintf(r.errOut,
+	_, _ = fmt.Fprintf(r.errOut,
 		"子进程进度上报点已接：sub=%s（一工具步一帧，payload≤%d 字节）\n",
 		r.subID, MaxSubsessionProgressPayloadBytes)
 }
@@ -173,7 +173,7 @@ func (r *SubsessionProgressReporter) Disable(reason string) {
 	r.disabled = strings.TrimSpace(reason)
 	errOut := r.errOut
 	r.mu.Unlock()
-	fmt.Fprintf(errOut, "子进程进度上报点不接：%s\n", reason)
+	_, _ = fmt.Fprintf(errOut, "子进程进度上报点不接：%s\n", reason)
 }
 
 // Stats 返回累计读数 (已送达, 失败, 未接上报口, 超限降级)。
@@ -219,7 +219,7 @@ func (r *SubsessionProgressReporter) emit(event dto.SubagentToolEvent) {
 		r.failed++
 		if !r.loggedNoSender {
 			r.loggedNoSender = true
-			fmt.Fprintf(r.errOut,
+			_, _ = fmt.Fprintf(r.errOut,
 				"[sessiond] host.subsession.progress 未上报：本上报器没有 sub_id（工具步 %q），后续同样不再重复打印\n",
 				step)
 		}
@@ -241,7 +241,7 @@ func (r *SubsessionProgressReporter) emit(event dto.SubagentToolEvent) {
 	}
 	if err := frame.Validate(); err != nil {
 		r.failed++
-		fmt.Fprintf(r.errOut,
+		_, _ = fmt.Fprintf(r.errOut,
 			"[sessiond] host.subsession.progress 帧形状非法，丢弃（sub=%s seq=%d）：%v\n",
 			r.subID, frame.Seq, err)
 		return
@@ -250,7 +250,7 @@ func (r *SubsessionProgressReporter) emit(event dto.SubagentToolEvent) {
 		r.dropped++
 		if !r.loggedNoSender {
 			r.loggedNoSender = true
-			fmt.Fprintf(r.errOut,
+			_, _ = fmt.Fprintf(r.errOut,
 				"[sessiond] host.subsession.progress 未接上报口，按丢弃处理（sub=%s seq=%d step=%s）；"+
 					"接上之后不再打印这一行\n", r.subID, frame.Seq, step)
 		}
@@ -260,7 +260,7 @@ func (r *SubsessionProgressReporter) emit(event dto.SubagentToolEvent) {
 		// **失败不连坐**：只记一行（含累计计数），本帧丢弃，工具调用与回合照旧往下走。
 		// 不重试也不排队：进度是流，下一帧（更大 seq）就能接上；重试会把顺序变成尽力而为。
 		r.failed++
-		fmt.Fprintf(r.errOut,
+		_, _ = fmt.Fprintf(r.errOut,
 			"[sessiond] host.subsession.progress 上报失败（sub=%s seq=%d step=%s，累计失败 %d）：%v（本帧丢弃，回合继续）\n",
 			r.subID, frame.Seq, step, r.failed, err)
 		return

@@ -111,7 +111,7 @@ func main() {
 func usage(fs *flag.FlagSet) func() {
 	return func() {
 		out := os.Stdout
-		fmt.Fprint(out, `seelex-dot-sessiond — Seelex Dot 纯聊天管家宿主（一会话一常驻进程；工具面零代码读写）
+		_, _ = fmt.Fprint(out, `seelex-dot-sessiond — Seelex Dot 纯聊天管家宿主（一会话一常驻进程；工具面零代码读写）
 
 用法:
   seelex-dot-sessiond --spec=<path> --store=<path> --session-id=<id> [flags...]

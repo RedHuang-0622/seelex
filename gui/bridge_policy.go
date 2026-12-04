@@ -76,6 +76,13 @@ func (bridge *Bridge) SwitchPlugin(name string) error {
 	return bridge.deps.Switches.SwitchPlugin(bridge.requestContext(), name)
 }
 
+// ReloadPlugins 重扫插件根并事务式应用差异（「插件 Skill」页刷新键的落点）：
+// 与 agent 的 plugins_reload 工具同一实现，不改当前激活插件；前端拿到 nil 后
+// 再拉一次快照，插件清单与来源读数就是磁盘事实。
+func (bridge *Bridge) ReloadPlugins() error {
+	return bridge.deps.Switches.ReloadPlugins(bridge.requestContext())
+}
+
 // SetFullAccess 切换全权模式并返回**真正生效的值**：前端据此渲染开关，
 // 不再取反本地旧状态（旧状态滞后时取反会把"开启"点成"关闭"）。
 //

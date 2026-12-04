@@ -117,10 +117,10 @@ Exit code: 1
 | `docs/thesis/__pycache__/make_figures_ext.cpython-311.pyc` | Python 字节码 | 确认后删除并补充 `.gitignore` |
 | `docs/2026-11-07-split-only-transport/agent-logs/WP-1-round2.log` | 大日志 (100KB) | 确认是否删改或移出 `docs/` |
 | `docs/2026-11-07-split-only-transport/agent-logs/WP-4.log` | 大日志 (363KB) | 同上 |
-| `docs/2026-11-11-tui-slimming/agent-logs/M1.log` | 大日志 (120KB) | 同上 |
-| `docs/2026-11-11-tui-slimming/agent-logs/M3b.log` | 大日志 (183KB) | 同上 |
-| `docs/2026-11-11-tui-slimming/agent-logs/M4.log` | 大日志 (102KB) | 同上 |
-| `docs/2026-11-11-tui-slimming/agent-logs/M5.log` | 大日志 (263KB) | 同上 |
+| `docs/2026-11-11-tui-slimming/agent-logs/tag-matrix.log` | 大日志 (120KB) | 同上 |
+| `docs/2026-11-11-tui-slimming/agent-logs/build-switch-root-retire.log` | 大日志 (183KB) | 同上 |
+| `docs/2026-11-11-tui-slimming/agent-logs/contract-only.log` | 大日志 (102KB) | 同上 |
+| `docs/2026-11-11-tui-slimming/agent-logs/sidebar-boards.log` | 大日志 (263KB) | 同上 |
 
 ### 4.4 待确认清单 C：99 个超 30 天历史工作包 `git mv` 预演清单
 
@@ -140,8 +140,8 @@ git mv docs/2026-07-23-gui-client-stability docs/archive/2026-07/2026-07-23-gui-
 git mv docs/2026-07-23-gui-codex-style-front-review docs/archive/2026-07/2026-07-23-gui-codex-style-front-review
 git mv docs/2026-07-23-gui-docs-ci docs/archive/2026-07/2026-07-23-gui-docs-ci
 git mv docs/2026-07-23-gui-markdown-rendering-front-review docs/archive/2026-07/2026-07-23-gui-markdown-rendering-front-review
-git mv docs/2026-07-23-p0-and-gui-plan docs/archive/2026-07/2026-07-23-p0-and-gui-plan
-git mv docs/2026-07-23-release-p0-front-review docs/archive/2026-07/2026-07-23-release-p0-front-review
+git mv docs/2026-07-23-prerelease-and-gui-plan docs/archive/2026-07/2026-07-23-p0-and-gui-plan
+git mv docs/2026-07-23-prerelease-front-review docs/archive/2026-07/2026-07-23-release-p0-front-review
 git mv docs/2026-07-24-golden-journey-minimal docs/archive/2026-07/2026-07-24-golden-journey-minimal
 git mv docs/2026-07-24-gui-documentation-architecture-review docs/archive/2026-07/2026-07-24-gui-documentation-architecture-review
 git mv docs/2026-07-24-skill-user-context docs/archive/2026-07/2026-07-24-skill-user-context
@@ -153,7 +153,7 @@ git mv docs/2026-07-28-ci-issue-agent docs/archive/2026-07/2026-07-28-ci-issue-a
 git mv docs/2026-07-28-plan-json-dsl docs/archive/2026-07/2026-07-28-plan-json-dsl
 git mv docs/2026-07-28-plan-panel-lazy-session docs/archive/2026-07/2026-07-28-plan-panel-lazy-session
 git mv docs/2026-07-28-project-session-scope docs/archive/2026-07/2026-07-28-project-session-scope
-git mv docs/2026-07-28-seele-pre-m8-remediation docs/archive/2026-07/2026-07-28-seele-pre-m8-remediation
+git mv docs/2026-07-28-seele-pre-remediation docs/archive/2026-07/2026-07-28-seele-pre-m8-remediation
 git mv docs/2026-07-28-session-storage-settings docs/archive/2026-07/2026-07-28-session-storage-settings
 git mv docs/2026-07-29-planact-context-control docs/archive/2026-07/2026-07-29-planact-context-control
 git mv docs/2026-07-29-replan docs/archive/2026-07/2026-07-29-replan
@@ -197,7 +197,7 @@ git mv docs/2026-09-08-govern-loop docs/archive/2026-09/2026-09-08-govern-loop
 git mv docs/2026-09-08-interrupted-round-truncation docs/archive/2026-09/2026-09-08-interrupted-round-truncation
 git mv docs/2026-09-08-kaiti-report docs/archive/2026-09/2026-09-08-kaiti-report
 git mv docs/2026-09-08-seelex-open-report docs/archive/2026-09/2026-09-08-seelex-open-report
-git mv docs/2026-09-08-session-rollout-p2 docs/archive/2026-09/2026-09-08-session-rollout-p2
+git mv docs/2026-09-08-session-rollout-recovery docs/archive/2026-09/2026-09-08-session-rollout-p2
 git mv docs/2026-09-10-a2a-agentteam-recovery docs/archive/2026-09/2026-09-10-a2a-agentteam-recovery
 git mv docs/2026-09-10-backend-cache-goal-session docs/archive/2026-09/2026-09-10-backend-cache-goal-session
 git mv docs/2026-09-11-session-fork-regression docs/archive/2026-09/2026-09-11-session-fork-regression

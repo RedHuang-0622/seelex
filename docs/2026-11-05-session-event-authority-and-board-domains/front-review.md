@@ -37,7 +37,7 @@ Board 拆分主体，不等于 `goal.md` 的最终验收。剩余实现应扩展
 | 文件/目录 | 修改类型 | 具体位置 | 修改原因 |
 |---|---|---|---|
 | `contract/dto/conversation_session.go` | 修改 | `ConversationChatRequest`、`ChatReceipt` | 增加稳定 `client_msg_id` 与受理/queued 回执语义 |
-| `contract/hub/p2.go`、`application/hub/server/p2_rpc.go` | 修改 | `conversation.chat` 参数与回执 | 透明传递请求身份和受理结果 |
+| `contract/hub/queue.go`、`application/hub/server/queue_rpc.go` | 修改 | `conversation.chat` 参数与回执 | 透明传递请求身份和受理结果 |
 | `application/conversation/unified.go` | 修改 | `mainConversation.Chat`、`agentConversation.Chat` | 以 `client_msg_id` 做幂等受理并返回权威身份 |
 | `application/conversation/queue.go` | 修改 | enqueue/promote 入口 | 防止乐观提交与队列提升产生重复用户消息 |
 | `gui/bridge.go`、`gui/driver_deps.go`、`tui/driver_client.go` | 修改 | `ConversationChat` / `SubmitToSession` | 生成并透传稳定客户端消息身份 |

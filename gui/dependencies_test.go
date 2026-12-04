@@ -384,6 +384,9 @@ func (adapter testMonoSwitches) SessionReleaseWindow(_ context.Context) int {
 func (adapter testMonoSwitches) SwitchPlugin(ctx context.Context, name string) error {
 	return adapter.owner.SwitchPlugin(ctx, name)
 }
+func (adapter testMonoSwitches) ReloadPlugins(ctx context.Context) error {
+	return adapter.owner.ReloadPlugins(ctx)
+}
 
 // ── sessionunit 的测试内形状适配器（与 boot/mono_session_adapter.go 同构）──────────
 type testMonoCatalog struct{ owner *query.Application }

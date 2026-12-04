@@ -147,7 +147,7 @@ func (l *listFlag) Set(value string) error {
 func usage(fs *flag.FlagSet) func() {
 	return func() {
 		out := os.Stdout
-		fmt.Fprint(out, `seelex-sessiond — Seelex 会话宿主（一会话一进程；subagent / teammate 复用同一二进制）
+		_, _ = fmt.Fprint(out, `seelex-sessiond — Seelex 会话宿主（一会话一进程；subagent / teammate 复用同一二进制）
 
 用法:
   seelex-sessiond [flags]                      # --role=session（缺省）

@@ -7,7 +7,7 @@
 准则（识别指令冲突、冗余与模糊约束 → 更清晰、可测试、低 token）服务化，三目标
 `dot_system` / `subagent_role` / `user_composer` 共用一份准则、各自的取景框。
 
-调用方只有两处：宿主侧 `host.invoke` 单元方法（`boot/sessiondapp/sessiond_p2.go`，
+调用方只有两处：宿主侧 `host.invoke` 单元方法（`boot/sessiondapp/sessiond_prompt_optimize.go`，
 QuickChat 承载）与 GUI 桥 `Bridge.OptimizePrompt`（经板 `prompt.optimize` RPC 隧道）。
 
 ## 职责与非职责

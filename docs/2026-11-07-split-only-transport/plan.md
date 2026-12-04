@@ -76,7 +76,7 @@ claimPendingByIdentity(authorityIDs, messageID) // 不新增任何内容比对�
 | # | 批次 | 文件 | 红测先行 |
 |---|------|------|---------|
 | 1 | G1a 契约+后端身份贯通 | `contract/dto/queue_item.go`、`application/conversation/queue.go`、`application/assembly/host_turn.go` | Go：重灌后 client_msg_ids 仍在；同 sessiond 两条同文提交权威行 === 2 |
-| 2 | G1b hubclient/gui 透传 | `driver/hubclient/p4.go:333`、`gui/driver_deps.go:1103-1120` | Go：提交链 ClientMsgID 端到端非静态 |
+| 2 | G1b hubclient/gui 透传 | `driver/hubclient/workspace.go:333`、`gui/driver_deps.go:1103-1120` | Go：提交链 ClientMsgID 端到端非静态 |
 | 3 | G1c 前端收敛（身份认领+卡死解除+判据统一） | `gui/frontend/dist/client-state.js`（textUserMatch 并入 normalizeText） | node:test 5 条（front-review §一红测方向），既有 9 回归同绿 |
 | 4 | G2+G3 mono 退役（front-review §二清单 1-13，3 个 commit：删装配/迁 TUI 入口+判据翻转/文档注释）+ 宽接口裁决后删 `mono_only.go` | boot/monoapp、driver/hubclient、driver/port、test/ | `go build ./...` + `go vet` + `go test ./boot/... ./test/`；逐项归零命令 |
 | 5 | G4 实机探针验证 | guidev（复用 `启动 GUI.bat` + `--debug-endpoint` + `SEELEX_LIVE_EVENT_PROBE=1`） | 读数表（见测试策略），结论回填改进 |

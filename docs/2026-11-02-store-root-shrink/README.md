@@ -1,7 +1,7 @@
 # P6 · store 根收缩（`wi-p6-store-root-shrink`）
 
 工作项来源：`wi-p6-arch-gate-repair` §5.2 裁定 A 的跟进债（见
-`docs/2026-11-07-p6-arch-gate-repair/README.md` §5.2）。本轮把 M10 从「登记止血」
+`docs/2026-11-07-arch-gate-repair/README.md` §5.2）。本轮把 M10 从「登记止血」
 推进到「实质收缩」，但**没有一次做完 8 个符号**——下面第 2 节逐个写明卡在哪，
 这是本轮要交回 leader 的主要事实。
 
@@ -24,14 +24,14 @@
 
 ### 1.2 M10 允许清单：13 → 12
 
-改前/改后差集（`store/testdata/m10_root_store_import_allowlist.json`）：
+改前/改后差集（`store/testdata/root_store_import_allowlist.json`）：
 
 ```text
 - boot/sessiond_assembly.go     （原来只用 store.SessionScope，现在用 storesession.SessionScope）
 count: 13 → 12
 ```
 
-同时把门禁里那条**松上限**一起下调：`e2e/store_ddd_m10_facade_gate_test.go` 的
+同时把门禁里那条**松上限**一起下调：`e2e/store_root_import_ratchet_test.go` 的
 `len(productionImports) > 80` → `> 12`（精确成员比对已经钉住集合，80 只是给"多一个
 文件顺手 import 根 store"留余量）。这是收缩方向，不是放宽。
 

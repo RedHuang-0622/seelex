@@ -67,14 +67,14 @@ func (a *SessiondApp) watchParentProcess() (stop func(), done <-chan struct{}) {
 	parentPID := parentPIDFromUPIDKey(a.opts.ParentUPID)
 	if parentPID <= 0 {
 		// 说不清就不假装在盯：这条回显本身就是"强杀路径没有兜底"的证据。
-		fmt.Fprintf(a.opts.ErrOut,
+		_, _ = fmt.Fprintf(a.opts.ErrOut,
 			"[sessiond] 子侧父存活监控：--parent-upid=%q 里取不到父 PID，**不监控**"+
 				"（父被强杀时只剩 Job 与 drain/Shutdown 两条路）\n", a.opts.ParentUPID)
 		closed := make(chan struct{})
 		close(closed)
 		return func() {}, closed
 	}
-	fmt.Fprintf(a.opts.Out,
+	_, _ = fmt.Fprintf(a.opts.Out,
 		"[sessiond] 子侧父存活监控：父 pid=%d，每 %s 复查一次（父没了就自己 drain 退出）\n",
 		parentPID, subsessionParentPollInterval)
 
@@ -93,13 +93,13 @@ func (a *SessiondApp) watchParentProcess() (stop func(), done <-chan struct{}) {
 				if storeroot.ProcessAlive(parentPID) {
 					continue
 				}
-				fmt.Fprintf(a.opts.ErrOut,
+				_, _ = fmt.Fprintf(a.opts.ErrOut,
 					"[sessiond] 父进程 pid=%d 已不在进程表里（强杀/崩溃）：子进程自我 drain 退出\n", parentPID)
 				if host := a.host; host != nil {
 					// 走宿主既有出口（drained → deregister），不另造一条收尾路：
 					// 板上因此能收到"子会话已退出"，而不是留一条 active 的死租约。
 					if err := host.Shutdown("父进程已消失（子侧父存活监控）"); err != nil {
-						fmt.Fprintf(a.opts.ErrOut, "[sessiond] 父进程消失后的 drain 报错: %v\n", err)
+						_, _ = fmt.Fprintf(a.opts.ErrOut, "[sessiond] 父进程消失后的 drain 报错: %v\n", err)
 					}
 				}
 				return

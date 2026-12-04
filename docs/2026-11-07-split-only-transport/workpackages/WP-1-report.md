@@ -39,7 +39,7 @@ for want, id := range []string{"submit-e2e1f5b0", "submit-77aa9e21"} {
 
 | 腿 | 现状 | 需变更文件 | 在文件面内？ |
 |---|---|---|---|
-| ① GUI → hubclient（turn.on） | 前端 id 被丢弃：`gui/driver_deps.go:1091` 调 `startTurn` 时不透传 receipt 的 `clientMsgID`，`:1108-1109` 用 `nextClientMsgID("turn")` 重造（红测已证）；另一支：split GUI 的 `SessionSubmit` 是 `hubclient.Client` 本尊（`boot/frontendapp/driver_ports.go:311`、`entry/split_frontend_gui.go:208`），未实现 `SessionReceiptSubmitter`，桥面回退到 `SubmitToSessionWithImages` → `driver/hubclient/p4.go:324-330` 静态 `sessionID+":submit"` | `driver/hubclient/p4.go`、`gui/driver_deps.go` | ✅ 在面内 |
+| ① GUI → hubclient（turn.on） | 前端 id 被丢弃：`gui/driver_deps.go:1091` 调 `startTurn` 时不透传 receipt 的 `clientMsgID`，`:1108-1109` 用 `nextClientMsgID("turn")` 重造（红测已证）；另一支：split GUI 的 `SessionSubmit` 是 `hubclient.Client` 本尊（`boot/frontendapp/driver_ports.go:311`、`entry/split_frontend_gui.go:208`），未实现 `SessionReceiptSubmitter`，桥面回退到 `SubmitToSessionWithImages` → `driver/hubclient/workspace.go:324-330` 静态 `sessionID+":submit"` | `driver/hubclient/workspace.go`、`gui/driver_deps.go` | ✅ 在面内 |
 | ② hub 板 | `handleTurnOn` 已按 `client_msg_id` 幂等并把 id 带进 `DeliverTurn`（`application/hub/server/hostlink.go:225-237,294-317`）；`HostDeliverParams.ClientMsgID` 已存在（`contract/hub/hostevents.go:236`） | 无 | —（无需改） |
 | ③ 宿主 → 回合入口 | `boot/sessiondapp/sessiond_host.go:589-616`（`runTurn`）**手里有** `params.ClientMsgID` 却不传：`:608` 调 `h.opts.Turn.RunTurn(ctx, sessionID, turnID, params.Input.Text, emit)`；`TurnRunner` 接口（`sessiond_host.go:38-40`）没有身份参数 | `boot/sessiondapp/sessiond_host.go`（接口 1 处 + `runTurn` 调用点 1 处）、`boot/sessiondapp/sessiond_assembly.go`（`HostTurnApplication` :94-100 与 `EngineTurnRunner.RunTurn` :104）、`application/assembly/host_turn.go` | ❌ **`sessiond_host.go` 不在面内** |
 
@@ -88,7 +88,7 @@ for want, id := range []string{"submit-e2e1f5b0", "submit-77aa9e21"} {
 
 ## 5. 删除/合并清单（静态 id 判据删除位置）
 
-未实施。静态 id 的唯一产生点仍为 `driver/hubclient/p4.go:330`（`sessionID + ":submit"`）；重派发时该处改
+未实施。静态 id 的唯一产生点仍为 `driver/hubclient/workspace.go:330`（`sessionID + ":submit"`）；重派发时该处改
 "取调用方 id，缺省回退 + 打点"，同时删除 `nextClientMsgID("turn")` 在**带前端 id 提交路径**上的重造调用
 （`gui/driver_deps.go:1108-1109`；`turn.off`/`interaction.answer` 的重造不在本包语义内，勿动）。
 

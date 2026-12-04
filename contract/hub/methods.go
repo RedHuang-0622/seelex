@@ -104,7 +104,7 @@ const (
 	MethodDotShare            = "dot.share"
 	MethodDotRevoke           = "dot.revoke"
 
-	// 文档上传/读取（v31 候选，形状见 p4_document.go）：复用图片分片的
+	// 文档上传/读取（v31 候选，形状见 document.go）：复用图片分片的
 	// upload_id/offset/finish 机制，但 DTO、上限与落盘种类独立。旧板子认不出
 	// 这三个名字时必须显式回 UNKNOWN_METHOD，不得把文档当成图片收下。
 	MethodMediaAttachDocument  = "media.attach_document"

@@ -1,0 +1,547 @@
+{
+  "milestone": "semantic-file-renames",
+  "created": "2026-12-04",
+  "note": "探查每个里程碑编号路径的主要内容后，用内容关键词替换路径上的编号；编号仍保留在文件内容里。",
+  "entries": [
+    {
+      "old": "application/hub/p1_invoke.go",
+      "new": "application/hub/unit_methods.go"
+    },
+    {
+      "old": "application/hub/server/p1_rpc.go",
+      "new": "application/hub/server/tool_record_rpc.go"
+    },
+    {
+      "old": "application/hub/server/p1_rpc_test.go",
+      "new": "application/hub/server/tool_record_rpc_test.go"
+    },
+    {
+      "old": "application/hub/server/p1b_rpc.go",
+      "new": "application/hub/server/account_read_rpc.go"
+    },
+    {
+      "old": "application/hub/server/p1b_rpc_test.go",
+      "new": "application/hub/server/account_read_rpc_test.go"
+    },
+    {
+      "old": "application/hub/server/p2_rpc.go",
+      "new": "application/hub/server/queue_rpc.go"
+    },
+    {
+      "old": "application/hub/server/p2_rpc_test.go",
+      "new": "application/hub/server/queue_rpc_test.go"
+    },
+    {
+      "old": "application/hub/server/p3_rpc.go",
+      "new": "application/hub/server/policy_rpc.go"
+    },
+    {
+      "old": "application/hub/server/p3_rpc_test.go",
+      "new": "application/hub/server/policy_rpc_test.go"
+    },
+    {
+      "old": "application/hub/server/p4_rpc.go",
+      "new": "application/hub/server/workspace_rpc.go"
+    },
+    {
+      "old": "application/hub/server/p4_rpc_test.go",
+      "new": "application/hub/server/workspace_rpc_test.go"
+    },
+    {
+      "old": "application/hub/server/p4_document_rpc.go",
+      "new": "application/hub/server/document_rpc.go"
+    },
+    {
+      "old": "application/hub/server/p4_document_rpc_test.go",
+      "new": "application/hub/server/document_rpc_test.go"
+    },
+    {
+      "old": "application/hub/server/p5_rpc.go",
+      "new": "application/hub/server/account_write_rpc.go"
+    },
+    {
+      "old": "application/hub/server/p5_rpc_test.go",
+      "new": "application/hub/server/account_write_rpc_test.go"
+    },
+    {
+      "old": "application/hub/server/p6_rpc.go",
+      "new": "application/hub/server/session_lifecycle_rpc.go"
+    },
+    {
+      "old": "application/hub/server/p6_delete_test.go",
+      "new": "application/hub/server/session_delete_rpc_test.go"
+    },
+    {
+      "old": "application/assembly/integration/session_pollution_s0_test.go",
+      "new": "application/assembly/integration/session_pollution_test.go"
+    },
+    {
+      "old": "application/assembly/integration/session_s0_events_test.go",
+      "new": "application/assembly/integration/session_stream_events_test.go"
+    },
+    {
+      "old": "backend/engine/agentprofile/m7_catalog_test.go",
+      "new": "backend/engine/agentprofile/builtin_profile_catalog_test.go"
+    },
+    {
+      "old": "backend/engine/assemble/subagent_spawner_m2_test.go",
+      "new": "backend/engine/assemble/subagent_spawner_test.go"
+    },
+    {
+      "old": "backend/engine/plugin/provenance_m5_test.go",
+      "new": "backend/engine/plugin/plugin_provenance_test.go"
+    },
+    {
+      "old": "backend/multiagent/teamwork/plan_lock_m2_test.go",
+      "new": "backend/multiagent/teamwork/plan_lock_test.go"
+    },
+    {
+      "old": "backend/tool/fork/fork_m2_test.go",
+      "new": "backend/tool/fork/fork_dispatch_test.go"
+    },
+    {
+      "old": "backend/tool/registry/nested_subagent_m2_test.go",
+      "new": "backend/tool/registry/nested_subagent_test.go"
+    },
+    {
+      "old": "boot/sessiondapp/sessiond_p1.go",
+      "new": "boot/sessiondapp/sessiond_read_invocations.go"
+    },
+    {
+      "old": "boot/sessiondapp/sessiond_p1b.go",
+      "new": "boot/sessiondapp/sessiond_account_workspace_reads.go"
+    },
+    {
+      "old": "boot/sessiondapp/sessiond_p2.go",
+      "new": "boot/sessiondapp/sessiond_prompt_optimize.go"
+    },
+    {
+      "old": "boot/sessiondapp/sessiond_p2_context_test.go",
+      "new": "boot/sessiondapp/sessiond_turn_context_test.go"
+    },
+    {
+      "old": "boot/sessiondapp/sessiond_p3.go",
+      "new": "boot/sessiondapp/sessiond_policy_invocations.go"
+    },
+    {
+      "old": "boot/sessiondapp/sessiond_p3_test.go",
+      "new": "boot/sessiondapp/sessiond_policy_invocations_test.go"
+    },
+    {
+      "old": "boot/sessiondapp/sessiond_p4.go",
+      "new": "boot/sessiondapp/sessiond_workspace_invocations.go"
+    },
+    {
+      "old": "boot/sessiondapp/sessiond_p4_test.go",
+      "new": "boot/sessiondapp/sessiond_workspace_invocations_test.go"
+    },
+    {
+      "old": "boot/sessiondapp/sessiond_p5.go",
+      "new": "boot/sessiondapp/sessiond_account_invocations.go"
+    },
+    {
+      "old": "boot/sessiondapp/sessiond_p6.go",
+      "new": "boot/sessiondapp/sessiond_session_lifecycle_invocations.go"
+    },
+    {
+      "old": "boot/sessiondapp/sessiond_m2_test.go",
+      "new": "boot/sessiondapp/sessiond_spawner_install_test.go"
+    },
+    {
+      "old": "contract/hub/p1_reads.go",
+      "new": "contract/hub/tool_record_reads.go"
+    },
+    {
+      "old": "contract/hub/p1b_reads.go",
+      "new": "contract/hub/account_reads.go"
+    },
+    {
+      "old": "contract/hub/p1b_reads_test.go",
+      "new": "contract/hub/account_reads_test.go"
+    },
+    {
+      "old": "contract/hub/p2.go",
+      "new": "contract/hub/queue.go"
+    },
+    {
+      "old": "contract/hub/p3.go",
+      "new": "contract/hub/policy.go"
+    },
+    {
+      "old": "contract/hub/p3_policy_ops_test.go",
+      "new": "contract/hub/policy_ops_test.go"
+    },
+    {
+      "old": "contract/hub/p4.go",
+      "new": "contract/hub/workspace_write.go"
+    },
+    {
+      "old": "contract/hub/p4_document.go",
+      "new": "contract/hub/document.go"
+    },
+    {
+      "old": "contract/hub/p4_document_test.go",
+      "new": "contract/hub/document_test.go"
+    },
+    {
+      "old": "contract/hub/p5.go",
+      "new": "contract/hub/account_write.go"
+    },
+    {
+      "old": "contract/hub/p5_test.go",
+      "new": "contract/hub/account_write_test.go"
+    },
+    {
+      "old": "contract/hub/p6.go",
+      "new": "contract/hub/session_fork.go"
+    },
+    {
+      "old": "driver/hubclient/p1_reads.go",
+      "new": "driver/hubclient/tool_record_reads.go"
+    },
+    {
+      "old": "driver/hubclient/p2.go",
+      "new": "driver/hubclient/queue.go"
+    },
+    {
+      "old": "driver/hubclient/p3.go",
+      "new": "driver/hubclient/policy.go"
+    },
+    {
+      "old": "driver/hubclient/p4.go",
+      "new": "driver/hubclient/workspace.go"
+    },
+    {
+      "old": "driver/hubclient/p4_document_test.go",
+      "new": "driver/hubclient/document_test.go"
+    },
+    {
+      "old": "driver/hubclient/p4_test.go",
+      "new": "driver/hubclient/submit_identity_test.go"
+    },
+    {
+      "old": "driver/hubclient/p5.go",
+      "new": "driver/hubclient/account.go"
+    },
+    {
+      "old": "driver/hubclient/p6.go",
+      "new": "driver/hubclient/session_lifecycle.go"
+    },
+    {
+      "old": "driver/port/p1_actions.go",
+      "new": "driver/port/tool_record_actions.go"
+    },
+    {
+      "old": "driver/port/p4_actions.go",
+      "new": "driver/port/workspace_media_actions.go"
+    },
+    {
+      "old": "driver/port/p5_actions.go",
+      "new": "driver/port/account_actions.go"
+    },
+    {
+      "old": "gui/driver_p1_reads.go",
+      "new": "gui/driver_tool_records.go"
+    },
+    {
+      "old": "gui/driver_p1_reads_test.go",
+      "new": "gui/driver_tool_records_test.go"
+    },
+    {
+      "old": "gui/driver_p1b_reads.go",
+      "new": "gui/driver_accounts.go"
+    },
+    {
+      "old": "gui/driver_p1b_test.go",
+      "new": "gui/driver_accounts_test.go"
+    },
+    {
+      "old": "gui/driver_p2.go",
+      "new": "gui/driver_history_search.go"
+    },
+    {
+      "old": "gui/driver_p2_test.go",
+      "new": "gui/driver_history_search_test.go"
+    },
+    {
+      "old": "gui/driver_p3.go",
+      "new": "gui/driver_switches.go"
+    },
+    {
+      "old": "gui/driver_p4.go",
+      "new": "gui/driver_workspace_actions.go"
+    },
+    {
+      "old": "e2e/store_ddd_m10_facade_gate_test.go",
+      "new": "e2e/store_root_import_ratchet_test.go"
+    },
+    {
+      "old": "store/m10_test_compat_test.go",
+      "new": "store/test_compat_forwarding_test.go"
+    },
+    {
+      "old": "store/testdata/m10_root_store_import_allowlist.json",
+      "new": "store/testdata/root_store_import_allowlist.json"
+    },
+    {
+      "old": "test/goal_skill_orchestration_m3_test.go",
+      "new": "test/goal_skill_orchestration_test.go"
+    },
+    {
+      "old": "test/m8_refactor_ratchet_test.go",
+      "new": "test/single_implementation_ratchet_test.go"
+    },
+    {
+      "old": "gui/frontend/dist/m2-replay.test.mjs",
+      "new": "gui/frontend/dist/headless-replay.test.mjs"
+    },
+    {
+      "old": "scripts/store-ddd/generate-M10-manifest.py",
+      "new": "scripts/store-ddd/generate-root-store-manifest.py"
+    },
+    {
+      "old": "scripts/store-ddd/M10-external.patch.b64",
+      "new": "scripts/store-ddd/root-store-external.patch.b64"
+    },
+    {
+      "old": "scripts/store-ddd/M10-external-migrate.py",
+      "new": "scripts/store-ddd/root-store-external-migrate.py"
+    },
+    {
+      "old": "scripts/store-ddd/M1-external-migrate.py",
+      "new": "scripts/store-ddd/project-board-external-migrate.py"
+    },
+    {
+      "old": "scripts/store-ddd/M4-external-migrate.py",
+      "new": "scripts/store-ddd/turn-commit-external-migrate.py"
+    },
+    {
+      "old": "scripts/store-ddd/M7-external-migrate.py",
+      "new": "scripts/store-ddd/context-fork-external-migrate.py"
+    },
+    {
+      "old": "docs/2026-09-08-session-storage-architecture/implementation-M1-M4.md",
+      "new": "docs/2026-09-08-session-storage-architecture/implementation-record.md"
+    },
+    {
+      "old": "docs/2026-10-15-architecture-reshape/m1-record.md",
+      "new": "docs/2026-10-15-architecture-reshape/contract-first-record.md"
+    },
+    {
+      "old": "docs/2026-10-15-architecture-reshape/m2-record.md",
+      "new": "docs/2026-10-15-architecture-reshape/limit-criteria-record.md"
+    },
+    {
+      "old": "docs/2026-10-15-architecture-reshape/m3-record.md",
+      "new": "docs/2026-10-15-architecture-reshape/store-relocation-record.md"
+    },
+    {
+      "old": "docs/2026-10-15-architecture-reshape/m3-store-design.md",
+      "new": "docs/2026-10-15-architecture-reshape/store-relocation-design.md"
+    },
+    {
+      "old": "docs/2026-10-15-architecture-reshape/m4-decision-brief.md",
+      "new": "docs/2026-10-15-architecture-reshape/open-decisions-brief.md"
+    },
+    {
+      "old": "docs/2026-10-15-architecture-reshape/m4-record.md",
+      "new": "docs/2026-10-15-architecture-reshape/domain-relocation-record.md"
+    },
+    {
+      "old": "docs/2026-10-15-architecture-reshape/m5-record.md",
+      "new": "docs/2026-10-15-architecture-reshape/thin-main-record.md"
+    },
+    {
+      "old": "docs/2026-10-15-architecture-reshape/m5-slices.md",
+      "new": "docs/2026-10-15-architecture-reshape/thin-main-slices.md"
+    },
+    {
+      "old": "docs/2026-10-15-architecture-reshape/p8-surface-audit.md",
+      "new": "docs/2026-10-15-architecture-reshape/surface-audit.md"
+    },
+    {
+      "old": "docs/2026-10-15-architecture-reshape/r10-r11-p13-contract.md",
+      "new": "docs/2026-10-15-architecture-reshape/frozen-contract.md"
+    },
+    {
+      "old": "docs/2026-10-15-architecture-reshape/work-prompts/p21-remaining-slices.md",
+      "new": "docs/2026-10-15-architecture-reshape/work-prompts/remaining-assembly-slices.md"
+    },
+    {
+      "old": "docs/2026-10-27-store-ddd-split/impact/M1-external-deps.json",
+      "new": "docs/2026-10-27-store-ddd-split/impact/project-board-external-deps.json"
+    },
+    {
+      "old": "docs/2026-10-27-store-ddd-split/impact/M1-external-deps.md",
+      "new": "docs/2026-10-27-store-ddd-split/impact/project-board-external-deps.md"
+    },
+    {
+      "old": "docs/2026-10-27-store-ddd-split/impact/M4-external-deps.json",
+      "new": "docs/2026-10-27-store-ddd-split/impact/turn-commit-external-deps.json"
+    },
+    {
+      "old": "docs/2026-10-27-store-ddd-split/impact/M4-external-deps.md",
+      "new": "docs/2026-10-27-store-ddd-split/impact/turn-commit-external-deps.md"
+    },
+    {
+      "old": "docs/2026-10-27-store-ddd-split/impact/M7-context-fork.patch",
+      "new": "docs/2026-10-27-store-ddd-split/impact/context-fork.patch"
+    },
+    {
+      "old": "docs/2026-10-27-store-ddd-split/impact/M7-external-deps.json",
+      "new": "docs/2026-10-27-store-ddd-split/impact/context-fork-external-deps.json"
+    },
+    {
+      "old": "docs/2026-10-27-store-ddd-split/impact/M7-external-deps.md",
+      "new": "docs/2026-10-27-store-ddd-split/impact/context-fork-external-deps.md"
+    },
+    {
+      "old": "docs/2026-10-27-store-ddd-split/impact/M7-prompt-consumers.patch",
+      "new": "docs/2026-10-27-store-ddd-split/impact/prompt-consumers.patch"
+    },
+    {
+      "old": "docs/2026-10-27-store-ddd-split/impact/M10-external-deps.json",
+      "new": "docs/2026-10-27-store-ddd-split/impact/root-store-external-deps.json"
+    },
+    {
+      "old": "docs/2026-10-27-store-ddd-split/impact/M10-external-deps.md",
+      "new": "docs/2026-10-27-store-ddd-split/impact/root-store-external-deps.md"
+    },
+    {
+      "old": "docs/2026-10-28-store-root-shrink/m11-closeout.md",
+      "new": "docs/2026-10-28-store-root-shrink/closeout.md"
+    },
+    {
+      "old": "docs/2026-11-02-driver-remote-ports/p4-lock-hotspot-measurement-caliber.md",
+      "new": "docs/2026-11-02-driver-remote-ports/lock-hotspot-measurement-caliber.md"
+    },
+    {
+      "old": "docs/2026-11-02-driver-remote-ports/p4-read-latency-lock-hotspot.md",
+      "new": "docs/2026-11-02-driver-remote-ports/read-latency-lock-hotspot.md"
+    },
+    {
+      "old": "docs/2026-11-04-runtime-topology/t7-host-adapters.md",
+      "new": "docs/2026-11-04-runtime-topology/host-adapters.md"
+    },
+    {
+      "old": "docs/2026-11-09-residency-and-startup/d21-six-error-decisions.md",
+      "new": "docs/2026-11-09-residency-and-startup/six-error-decisions.md"
+    },
+    {
+      "old": "docs/2026-11-09-residency-and-startup/m2-session-turn-audit.md",
+      "new": "docs/2026-11-09-residency-and-startup/session-turn-method-audit.md"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/workpackages/M0-gates.md",
+      "new": "docs/2026-11-11-tui-slimming/workpackages/gates.md"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/workpackages/M1-tag-matrix.md",
+      "new": "docs/2026-11-11-tui-slimming/workpackages/tag-matrix.md"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/workpackages/M2-servetui.md",
+      "new": "docs/2026-11-11-tui-slimming/workpackages/serve-tui.md"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/workpackages/M3a-composition-roots.md",
+      "new": "docs/2026-11-11-tui-slimming/workpackages/composition-roots.md"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/workpackages/M3b-switch-retire.md",
+      "new": "docs/2026-11-11-tui-slimming/workpackages/build-switch-root-retire.md"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/workpackages/M3c-icon-release-closeout.md",
+      "new": "docs/2026-11-11-tui-slimming/workpackages/icon-release-closeout.md"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/workpackages/M4-contract-only.md",
+      "new": "docs/2026-11-11-tui-slimming/workpackages/contract-only.md"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/workpackages/M5-sidebar-boards.md",
+      "new": "docs/2026-11-11-tui-slimming/workpackages/sidebar-boards.md"
+    },
+    {
+      "old": "docs/2026-11-23-teammate2subagent-refactor/m8-record.md",
+      "new": "docs/2026-11-23-teammate2subagent-refactor/retirement-ratchet-record.md"
+    },
+    {
+      "old": "docs/devlog/2026-10-01-m4-deadcode-inventory.md",
+      "new": "docs/devlog/2026-10-01-deadcode-inventory.md"
+    },
+    {
+      "old": "docs/devlog/2026-10-01-m4-deadcode-round1.md",
+      "new": "docs/devlog/2026-10-01-deadcode-round1.md"
+    },
+    {
+      "old": "docs/2026-07-23-p0-and-gui-plan",
+      "new": "docs/2026-07-23-prerelease-and-gui-plan"
+    },
+    {
+      "old": "docs/2026-07-23-release-p0-front-review",
+      "new": "docs/2026-07-23-prerelease-front-review"
+    },
+    {
+      "old": "docs/2026-07-28-seele-pre-m8-remediation",
+      "new": "docs/2026-07-28-seele-pre-remediation"
+    },
+    {
+      "old": "docs/2026-09-08-session-rollout-p2",
+      "new": "docs/2026-09-08-session-rollout-recovery"
+    },
+    {
+      "old": "docs/2026-11-01-sessiond-host-p2",
+      "new": "docs/2026-11-01-sessiond-host"
+    },
+    {
+      "old": "docs/2026-11-02-p6-accept",
+      "new": "docs/2026-11-02-acceptance-evidence"
+    },
+    {
+      "old": "docs/2026-11-05-p5-proposal",
+      "new": "docs/2026-11-05-approval-card-proposal"
+    },
+    {
+      "old": "docs/2026-11-06-p5b-proposal",
+      "new": "docs/2026-11-06-approval-card-proposal-evidence"
+    },
+    {
+      "old": "docs/2026-11-07-p6-arch-gate-repair",
+      "new": "docs/2026-11-07-arch-gate-repair"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/agent-logs/M0",
+      "new": "docs/2026-11-11-tui-slimming/agent-logs/gates"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/agent-logs/M1",
+      "new": "docs/2026-11-11-tui-slimming/agent-logs/tag-matrix"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/agent-logs/M2",
+      "new": "docs/2026-11-11-tui-slimming/agent-logs/serve-tui"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/agent-logs/M3a",
+      "new": "docs/2026-11-11-tui-slimming/agent-logs/composition-roots"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/agent-logs/M3b",
+      "new": "docs/2026-11-11-tui-slimming/agent-logs/build-switch-root-retire"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/agent-logs/M3c",
+      "new": "docs/2026-11-11-tui-slimming/agent-logs/icon-release-closeout"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/agent-logs/M4",
+      "new": "docs/2026-11-11-tui-slimming/agent-logs/contract-only"
+    },
+    {
+      "old": "docs/2026-11-11-tui-slimming/agent-logs/M5",
+      "new": "docs/2026-11-11-tui-slimming/agent-logs/sidebar-boards"
+    }
+  ]
+}

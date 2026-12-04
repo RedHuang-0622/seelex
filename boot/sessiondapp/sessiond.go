@@ -171,7 +171,7 @@ func (a *SessiondApp) subsessionIdentity() *contracthub.SubsessionIdentity {
 	if _, err := contracthub.ParseKey(identity.ParentUPID); err != nil {
 		// 形状不对同样不报（与上一条同一个取向），但**要说一声**：这一格是本进程从
 		// argv/spec 抄下来的，抄错了必须看得见，否则"进度归不到父会话"会静默复发。
-		fmt.Fprintf(a.opts.ErrOut,
+		_, _ = fmt.Fprintf(a.opts.ErrOut,
 			"[sessiond] --parent-upid=%q 不是 UPID.Key() 形态（`<sid>|e<epoch>|p<pid>|<started_at>` "+
 				"四段，见 contract/hub/identity.go 的 UPID.Key()）：register 不带 parent 块，"+
 				"本进程的进度帧会归不到父会话名下\n", identity.ParentUPID)
@@ -229,8 +229,8 @@ func (a *SessiondApp) Serve() error {
 	// §2.4 的判据补终态；不写的话父那边只能看到 ErrNotFound）。
 	record.begin()
 
-	// 子进程委派（wi-m1-spawn，wi-m5-default-on 起**默认开**）：默认就把 teammate 派活
-	// 交给 `sessiond --role=subsession`；显式 `SEELEX_SUBSESSION_PROCESS=0` 才关回进程内。
+	// 子进程委派（wi-m1-spawn）：M2 起跨进程派生是**强制产品路径**，没有同进程回退；
+	// 旧的 `SEELEX_SUBSESSION_PROCESS=0` 产品开关已退役（`subsessionProcessEnabled` 已随之删除）。
 	// 这个开关只管**装配**（装不装 spawner）；真正的委派发生在 backend/engine/assemble，
 	// 它只看"端口有没有装上"——所以这里返回 nil 就等于全局回退进程内原路。
 	// 装不装**不按 role 分叉**：spawn 侧已经把开关从子进程环境里剔除（见 childEnv），
@@ -294,7 +294,7 @@ func (a *SessiondApp) Serve() error {
 		// 送达的有序 WakeDots 逐 Dot 串行切人设跑子回合；共享分片按每棒视角
 		// 重投影（PrepareHistory 链，投影零落盘、压缩帧结构性保真）。包在
 		// pendingMerge **之内**：静默期归并块属于第 1 棒的输入。
-		if dataRoot != "" && turn != nil && assembly.Store != nil && assembly.Store.Router != nil {
+		if dataRoot != "" && assembly.Store != nil && assembly.Store.Router != nil {
 			turn = &dotPersonaTurnRunner{
 				Inner:     turn,
 				Runtime:   assembly.Runtime,
@@ -462,9 +462,9 @@ func (a *SessiondApp) Serve() error {
 		defer stopParentWatch()
 	}
 	if rss, rssErr := readRSSBytes(); rssErr == nil {
-		fmt.Fprintf(a.opts.Out, "常驻 RSS：%.1fMB（装完一个 Service + 空会话）\n", float64(rss)/(1<<20))
+		_, _ = fmt.Fprintf(a.opts.Out, "常驻 RSS：%.1fMB（装完一个 Service + 空会话）\n", float64(rss)/(1<<20))
 	} else {
-		fmt.Fprintf(a.opts.ErrOut, "[sessiond] RSS 读数失败: %v\n", rssErr)
+		_, _ = fmt.Fprintf(a.opts.ErrOut, "[sessiond] RSS 读数失败: %v\n", rssErr)
 	}
 	serveErr := a.serveHost(host)
 	// 收口：先把终态写进本进程那条记录（done/failed + Summary/ResultJSON/Error/
@@ -497,30 +497,6 @@ func subsessionPortOf(assembly *SessionAssembly) subsessionPortInstallable {
 	return assembly.Runtime
 }
 
-// subsessionProcessEnabled 判委派开关（**唯一读点**）：只有字面量 "1" 算开。
-// subsessionProcessEnabled 决定要不要把 teammate 派活交给真子进程（`sessiond --role=subsession`）。
-//
-// 默认**开**，显式关仍然生效：
-//
-//	未设 / 1 / true / on / yes  → 开
-//	0 / false / off / no        → 关（kill switch）
-//
-// 为什么默认开：阶段 1–4 已把「交活 → 子真跑 → 子写终态 → 子自行退出 → 父读回」整链
-// 端到端验过（`test/subsession_result_acceptance_test.go` 五条判据、`boot` 三条真进程用例、
-// `boot` 的预算超时用例），默认关等于把验过的东西藏着不用。
-//
-// 为什么"分级"就等于"只对 teammate"：这条委派路径的 spawn 请求本来就硬编码
-// `workunit.KindTeammate`；subagent 走 `runtime_subagent.go` 的进程内工具作业——短任务多，
-// 而起一个真 sessiond 要装配 runtime + 加载插件（实测 spawn→注册 300–700ms），成本占比过高。
-func subsessionProcessEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(subsessionProcessEnv))) {
-	case "0", "false", "off", "no":
-		return false
-	default:
-		return true
-	}
-}
-
 // subsessionLedgerOf 取父侧读结果要的那一格（`assembly.Store.WorkUnits`，会话作用域）。
 //
 // 装配产物缺席 = nil = **回读未接线**：`Wait()` 之后会如实报这一句（不静默当成功）。
@@ -547,7 +523,7 @@ func subsessionLedgerOf(assembly *SessionAssembly) SubsessionRecordLedger {
 func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable, ledger SubsessionRecordLedger) *SubsessionSpawner {
 	// M2：跨进程派生是强制产品路径，不再接受 SEELEX_SUBSESSION_PROCESS=0 关回同进程。
 	if install == nil {
-		fmt.Fprintf(a.opts.ErrOut, "子进程委派：开启失败（本进程没有装配 Runtime）\n")
+		_, _ = fmt.Fprintf(a.opts.ErrOut, "子进程委派：开启失败（本进程没有装配 Runtime）\n")
 		return nil
 	}
 	spawner, err := NewSubsessionSpawner(SubsessionSpawnerOptions{
@@ -560,12 +536,12 @@ func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable,
 		Out:       a.opts.Out, ErrOut: a.opts.ErrOut,
 	})
 	if err != nil {
-		fmt.Fprintf(a.opts.ErrOut,
+		_, _ = fmt.Fprintf(a.opts.ErrOut,
 			"子进程委派：开启失败（%v）\n", err)
 		return nil
 	}
 	install.SetSubsessionSpawner(spawner)
-	fmt.Fprintf(a.opts.Out,
+	_, _ = fmt.Fprintf(a.opts.Out,
 		"子进程委派：强制开启——subagent 派活起真进程；结果回读在 Wait() 之后（%s）\n",
 		subsessionReadbackFace(ledger != nil))
 	return spawner
@@ -606,7 +582,7 @@ func (a *SessiondApp) runHandedTurn(host *SessiondHost, task TeammateTask) error
 	if turnID == "" {
 		turnID = strings.TrimSpace(a.opts.SessionID) + "-turn-1"
 	}
-	fmt.Fprintf(a.opts.Out,
+	_, _ = fmt.Fprintf(a.opts.Out,
 		"子进程开跑：turn=%s 正文=%d 字节（spec 里带的 task；跑完即退，不再等 host.deliver）\n",
 		turnID, len(task.Input))
 	started := time.Now()
@@ -623,7 +599,7 @@ func (a *SessiondApp) runHandedTurn(host *SessiondHost, task TeammateTask) error
 		// 模糊的 ctx 错误——这条终态是子自己写的，不是父补的。
 		err = fmt.Errorf("超出时间预算（%dms）：%w", task.BudgetMS, err)
 	}
-	fmt.Fprintf(a.opts.Out, "子进程回合结束：turn=%s 用时 %dms err=%v（本进程随即收口退出）\n",
+	_, _ = fmt.Fprintf(a.opts.Out, "子进程回合结束：turn=%s 用时 %dms err=%v（本进程随即收口退出）\n",
 		turnID, time.Since(started).Milliseconds(), err)
 	return err
 }
@@ -663,7 +639,7 @@ func (a *SessiondApp) wireJobReporter(host *SessiondHost, assembly *SessionAssem
 			err = host.ReportJobFinished(handle)
 		}
 		if err != nil {
-			fmt.Fprintf(a.opts.ErrOut,
+			_, _ = fmt.Fprintf(a.opts.ErrOut,
 				"[sessiond] 作业生命周期上报失败（handle=%s running=%v）：%v（板子这一刻看不到它）\n",
 				handle, running, err)
 		}
@@ -831,7 +807,7 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 	if opts.Role == SessiondRoleSubsession {
 		// 兼容一版旧 --kind=teammate：内部归一为 --kind=subagent --persistence=bound 并告警。
 		if opts.Kind == SessiondKindTeammate {
-			fmt.Fprintln(opts.ErrOut, "[sessiond] 警告：--kind=teammate 已废弃，已自动归一为 --kind=subagent --persistence=bound（请尽快改用新参数）")
+			_, _ = fmt.Fprintln(opts.ErrOut, "[sessiond] 警告：--kind=teammate 已废弃，已自动归一为 --kind=subagent --persistence=bound（请尽快改用新参数）")
 			opts.Kind = SessiondKindSubagent
 			if opts.Persistence == "" {
 				opts.Persistence = string(workunit.PersistenceBound)
@@ -889,16 +865,16 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 // 自己写的那份 flag 没生效。
 func (o SessiondOptions) warn(given []string) {
 	if o.SystemPrompt != "" {
-		fmt.Fprintln(o.ErrOut, "[sessiond] 警告：--system-prompt 内联提示词会暴露在进程列表（任务管理器/WMI 可读），仅供调试；生产请用 --system-prompt-file 或 --spec")
+		_, _ = fmt.Fprintln(o.ErrOut, "[sessiond] 警告：--system-prompt 内联提示词会暴露在进程列表（任务管理器/WMI 可读），仅供调试；生产请用 --system-prompt-file 或 --spec")
 	}
 	if o.SpecPath != "" && len(given) > 0 {
-		fmt.Fprintf(o.ErrOut,
+		_, _ = fmt.Fprintf(o.ErrOut,
 			"[sessiond] 警告：--spec=%s 与单参数（%s）同时出现，以 --spec 为准，单参数被忽略（不做静默合并）\n",
 			o.SpecPath, strings.Join(given, ", "))
 	}
 	if o.SpecPath != "" || o.SystemPromptFile != "" {
 		if !OwnerOnlyEnforced() {
-			fmt.Fprintln(o.ErrOut, "[sessiond] 提示：本平台没有 POSIX 权限位（Go 的 FileMode 是合成的），--spec / --system-prompt-file 的 0600 校验在此平台不可执行——请用目录 ACL 收紧")
+			_, _ = fmt.Fprintln(o.ErrOut, "[sessiond] 提示：本平台没有 POSIX 权限位（Go 的 FileMode 是合成的），--spec / --system-prompt-file 的 0600 校验在此平台不可执行——请用目录 ACL 收紧")
 		}
 	}
 }
@@ -917,7 +893,7 @@ func (a *SessiondApp) echo() {
 			prompt, specPath = "spec", orDash(o.SpecPath)
 		}
 	}
-	fmt.Fprintf(o.Out,
+	_, _ = fmt.Fprintf(o.Out,
 		"sessiond 装配：role=%s kind=%s parent=%s tools=%s model=%s role_name=%s prompt=%s spec=%s plugins=[%s] permission_groups=[%s]\n",
 		o.Role, o.Kind, orDash(o.ParentUPID), tools, orDash(o.ModelPolicy),
 		orDash(roleName), prompt, specPath, strings.Join(plugins, ","), strings.Join(o.PermissionGroups, ","))

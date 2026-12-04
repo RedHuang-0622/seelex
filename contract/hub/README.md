@@ -22,8 +22,8 @@
 | `reclaim.go` | `host.subsession.reclaim`：team owner 请求 hub 校验并回收一个成员/工作项会话。 |
 | `frontend.go` | `frontend.close`：frontend 请求 hub 吊销自身连接并终止对应 PID。 |
 | `lease.go` | 宿主租约时长与续租节奏的唯一常量：`LeaseTTL`、`HeartbeatInterval`。 |
-| `p1_reads.go` | P1 分组读面的请求/回执形状：tool record、tool reference、role session。 |
-| `p1b_reads.go` | 账户非秘密读/选择形状与 `workspace.read{op}` 聚合形状。 |
+| `tool_record_reads.go` | P1 分组读面的请求/回执形状：tool record、tool reference、role session。 |
+| `account_reads.go` | 账户非秘密读/选择形状与 `workspace.read{op}` 聚合形状。 |
 | `board.go` | `SessionState` 六态、`BusyReason` / `PinReason` 五条不可淘汰理由（D14）、`ObservationFilter`、`Observation`、`SessionEntry` |
 | `errors.go` | 13 个协议错误码 + `ProtocolError{code,message,remedy,data}`；本地拒绝码 `UNKNOWN_METHOD` 不在 13 个之内 |
 | `methods.go` | §3 四张表的方法常量与方向查询（驱动↔板、宿主↔板），未知方法一律拒绝 |
@@ -267,25 +267,25 @@
 - `func TestOrphanDisposeParamsValidate(t *testing.T)` — TestOrphanDisposeParamsValidate —— 缺会话/缺决策点/未知处置结论一律显式拒绝。
 - `func mustJSON(t *testing.T, value any) json.RawMessage`
 
-### p1_reads.go
+### tool_record_reads.go
 
 - `func (p ToolRecordParams) Validate() error`
 - `func (p ReferenceToolResultParams) Validate() error`
 - `func (p RoleSessionReadParams) Validate() error`
 
-### p1b_reads.go
+### account_reads.go
 
 - `func (p AccountRouteParams) Validate() error`
 - `func (p AccountRefParams) Validate() error`
 - `func (p WorkspaceReadParams) Validate() error`
 
-### p1b_reads_test.go
+### account_reads_test.go
 
 - `func TestWorkspaceReadValidationCoversEveryOp(t *testing.T)`
 - `func TestAccountWireShapesCarryNoCredentialField(t *testing.T)`
 - `func TestAccountAndWorkspaceRouteValidation(t *testing.T)`
 
-### p2.go
+### queue.go
 
 - `func (p QueueReorderParams) Validate() error`
 - `func (p QueueRecallParams) Validate() error`
@@ -296,12 +296,12 @@
 - `func (p ConversationChatParams) Validate() error`
 - `func (p ConversationRecoverParams) Validate() error`
 
-### p3.go
+### policy.go
 
 - `func (p PolicyParams) Validate() error`
 - `func WorkspaceWriteAllowedByTier(tier string) bool` — WorkspaceWriteAllowedByTier maps the existing tier ladder to project-write
 
-### p4.go
+### workspace_write.go
 
 - `func (p WorkspaceWriteParams) Validate() error`
 - `func (p MediaAttachParams) Validate() error`
@@ -310,11 +310,11 @@
 - `func (p WorkItemParams) Validate() error`
 - `func (p ScheduleParams) Validate() error`
 
-### p5.go
+### account_write.go
 
 - `func (p AccountUpsertParams) Validate() error`
 
-### p5_test.go
+### account_write_test.go
 
 - `func TestP5ReadShapesCannotCarryCredentials(t *testing.T)`
 

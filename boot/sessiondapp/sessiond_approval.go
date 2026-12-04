@@ -67,7 +67,7 @@ func (a *SessiondApp) wireApprovalReporter(host approvalReporter, assembly *Sess
 			err = host.ReportApprovalClosed(requestID, "")
 		}
 		if err != nil {
-			fmt.Fprintf(a.opts.ErrOut,
+			_, _ = fmt.Fprintf(a.opts.ErrOut,
 				"[sessiond] 审批上报失败（decision=%s open=%v）：%v（板子上没有这笔待批；本机审批照常等人）\n",
 				requestID, interaction != nil, err)
 		}

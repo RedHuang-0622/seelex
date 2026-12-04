@@ -114,6 +114,25 @@ test("plugin entries live in the task list while skill management lives in the m
   assert.match(app, /renderSelectedPluginSkills/, "Skill 列表必须跟着停留位走");
 });
 
+test("plugin page refresh rescans the plugin roots instead of only repainting", () => {
+  const pluginPage = html.slice(html.indexOf('id="left-page-plugins"'));
+  assert.match(pluginPage, /id="plugin-refresh"/, "插件页要有刷新键");
+  assert.match(
+    pluginPage,
+    /<span class="section-actions"><span id="plugin-count"/,
+    "刷新键与计数徽标同在同一行（标题行靠右）"
+  );
+  // 刷新 = 重扫磁盘（plugins_reload 的线上落点），不是只重拉快照：
+  // 只重拉快照会把"磁盘上新增/删除的插件"永远留在旧视图里。
+  assert.match(app, /invoke\("ReloadPlugins"\)/, "刷新键必须重扫插件根");
+  assert.match(app, /showToast\(error\)/, "刷新失败要把后端错误原样提示");
+  // 插件清单吃满左栏剩余高度：不再属于"320px 块内限高"那一组。
+  const capped = css.slice(css.indexOf("#account-list,"), css.indexOf("#history-search-view"));
+  assert.doesNotMatch(capped, /#plugin-list/, "插件清单不再套块内限高（office 会被藏到首屏外）");
+  assert.match(css, /\.left-page-section > \.stack-list \{ flex: none; max-height: none; overflow: visible; \}/);
+  assert.match(css, /\.plugin-refresh \{[^}]*color: var\(--faint\)/, "刷新键空闲时是低对比");
+});
+
 test("scheduled task editing lives inside the middle session workspace", () => {
   assert.doesNotMatch(html, /id="scheduled-task-modal"/, "定时任务不再使用弹窗");
   assert.doesNotMatch(html, /id="scheduled-table-modal"/, "定时任务不再使用表格弹窗");

@@ -20,7 +20,7 @@ FAIL    github.com/RedHuang-0622/seelex/gui
 修复后：`ok github.com/RedHuang-0622/seelex/gui`（含新增缺席判据
 `TestTurnOnWithoutClientMsgIDStillHasAnId`：无前端身份的遗留提交回退驱动本地键，不再是静态 `:submit`）。
 
-### 1.2 hubclient p4 腿（契约门禁红：带 id 提交面不存在）——`driver/hubclient/p4_test.go`
+### 1.2 hubclient p4 腿（契约门禁红：带 id 提交面不存在）——`driver/hubclient/submit_identity_test.go`
 
 ```text
 vet.exe: driver\hubclient\p4_test.go:33:5: cannot use (*Client)(nil) as interface
@@ -68,7 +68,7 @@ ctx 读到 `[wp1-submit-a]` / `[wp1-submit-a-1]`，两条 `turn_id` 不同——
 
 | 文件 | 改动 |
 |---|---|
-| `driver/hubclient/p4.go:324-339,342-368` | `SubmitToSessionWithImages` 改为委托新方法；新增 `SubmitToSessionWithImagesReceipt`：`clientMsgID` 由调用方传入、`strings.TrimSpace` 后透传进 `turn.on`；空 id 才回退静态键 `sessionID+":submit"` 并打点（写 `c.opts.Out`）；回执 `dto.ChatReceipt{Accepted,SessionID,ClientMsgID,State:RecoveryLive}` |
+| `driver/hubclient/workspace.go:324-339,342-368` | `SubmitToSessionWithImages` 改为委托新方法；新增 `SubmitToSessionWithImagesReceipt`：`clientMsgID` 由调用方传入、`strings.TrimSpace` 后透传进 `turn.on`；空 id 才回退静态键 `sessionID+":submit"` 并打点（写 `c.opts.Out`）；回执 `dto.ChatReceipt{Accepted,SessionID,ClientMsgID,State:RecoveryLive}` |
 | `gui/driver_deps.go:1091,1100-1130` | `startTurn` 增 `clientMsgID` 参数：非空**逐字透传**（删除 `nextClientMsgID("turn")` 在带 id 提交路径上的重造）；空 id 才回退驱动本地键 + `view.report` 打点；`SubmitToSessionWithImagesReceipt` 调用点同步 |
 | `application/assembly/host_turn.go:20-39` | `RunHostTurn` 增 `clientMsgIDs []string` 参数，`request = Request{...}.WithClientMsgIDs(...)`（normalize 丢弃空 id/去重 → 缺席 = 不带身份） |
 | `boot/sessiondapp/sessiond_host.go:34-60,631-634` | 新增包私有 ctx 帮手 `WithTurnClientMsgIDs` / 导出读头 `TurnClientMsgIDsFromContext`（键类型 `turnIdentityKey`）；`runTurn` 把 `params.ClientMsgID` 经 `WithTurnClientMsgIDs` 包进交给 `TurnRunner` 的 ctx。**`TurnRunner` 接口签名未变**（偏离理由见 §3.1）；`RunDeliveredTurn`（:559-583）不改——自起回合无 id 走缺席语义 |
@@ -78,7 +78,7 @@ ctx 读到 `[wp1-submit-a]` / `[wp1-submit-a-1]`，两条 `turn_id` 不同——
 
 | 文件 | 改动 |
 |---|---|
-| `driver/hubclient/p4_test.go`（**新文件**，见 §5.3） | 契约形状钉（对应 `gui.SessionReceiptSubmitter` 的本地 interface）+ 内存 `net.Pipe` 调试板子 + §1.2 两条绿测 |
+| `driver/hubclient/submit_identity_test.go`（**新文件**，见 §5.3） | 契约形状钉（对应 `gui.SessionReceiptSubmitter` 的本地 interface）+ 内存 `net.Pipe` 调试板子 + §1.2 两条绿测 |
 | `gui/driver_deps_test.go:502-549` | §1.1 两条判据 |
 | `application/assembly/integration/host_turn_test.go:20,58,103,64-137` | 三处 `RunHostTurn` 调用点增 `nil`；新增 §1.3 判据 |
 | `application/assembly/integration/host_turn_projection_once_test.go:59` | 调用点增 `nil` |
@@ -141,7 +141,7 @@ deliver 会撞 `beginTurn` 的 busy 拒收，而板侧幂等表已把该 id 的�
 
 ## 4. 删除/合并清单（静态 id 判据删除位置）
 
-- 静态 id `sessionID+":submit"`：原在 `driver/hubclient/p4.go:330` 是**唯一产生点**，现在
+- 静态 id `sessionID+":submit"`：原在 `driver/hubclient/workspace.go:330` 是**唯一产生点**，现在
   收敛为 `SubmitToSessionWithImagesReceipt` 内**唯一回退点**（p4.go:349-352）；
   `SubmitToSessionWithImages` / `SubmitToSession` 全部委托（无第二份构造）。
 - `gui/driver_deps.go`：带前端 id 提交路径上的 `nextClientMsgID("turn")` 重造调用**已删除**
@@ -154,8 +154,8 @@ deliver 会撞 `beginTurn` 的 busy 拒收，而板侧幂等表已把该 id 的�
 
 1. `gui/frontend/dist/*`、`boot/monoapp/*`、`driver/hubclient/mono_only.go`、
    `application/hub`（板侧幂等表语义）、8 个面外假身、§3.2 的未触碰行——均未改动。
-   本轮 `git status` 新增脏文件全部在文件面内（另有 `driver/hubclient/p4_test.go` 新文件）。
-2. **文件面外新增了一个文件**：`driver/hubclient/p4_test.go`。WP §5 的"hubclient p4 测试"行
+   本轮 `git status` 新增脏文件全部在文件面内（另有 `driver/hubclient/submit_identity_test.go` 新文件）。
+2. **文件面外新增了一个文件**：`driver/hubclient/submit_identity_test.go`。WP §5 的"hubclient p4 测试"行
    在仓库中不存在既有测试文件——按该行的字面意图新建（`net.Pipe` 内存板子，纯单测，零
    共享状态），不属于任何并行车道；如需面内化，请调度层把这一行按新文件名登记。
 3. `sessiond_assembly.go` / `README.md` 的既有未提交 diff（冷启动探针、第一轮记录）在

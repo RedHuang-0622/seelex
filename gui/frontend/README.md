@@ -635,8 +635,14 @@ Go 侧执行之前就报
 仍以任务 ID 为操作键。
 
 插件管理同样采用“左列条目、中栏详情”：`#plugin-list` 每行只放插件名与来源，
-`#plugin-management` 展示当前插件描述、来源和 Skill 列表。点击插件会切换能力面，
-保持插件管理视图并刷新中栏 Skill；切回聊天时恢复原会话界面。
+`#plugin-management` 展示当前插件描述、来源和 Skill 列表。这一页**只看不切**（2026 用户定调）：
+点击插件只是把页面停到它上面并刷新中栏 Skill，不改进程级激活态；切回聊天时恢复原会话界面。
+插件清单吃满左栏剩余高度、由 `.left-page-section` 单层滚动，**不再套 320px 块内限高**——
+块内限高会把第 10 个之后的插件（例如 `office`）藏到首屏外，而界面上看不出下面还有内容。
+标题行右侧的刷新键走 `Bridge.ReloadPlugins`（线上 `policy.write{op:"plugins.reload"}`），
+与 agent 的 `plugins_reload` 工具同一实现：**重扫插件根**、事务式应用新增/删除/修改，
+不改当前激活插件；成功后前端再拉一次权威快照。重扫面是可选端口（`contract.PluginReloadPort`），
+宿主没装时刷新键返回可展示错误，不画"刷新成功"。
 
 - **命令任务（只在 API 面）**：白名单命令的 argv 固定、不经 shell 展开，前端无法注入任意命令；`snapshot.runtime.scheduled_commands` 仍是它的展示数据源。**弹窗入口已不再暴露它**（2026-10-07：本机 dev 包里白名单为空，命令类任务根本发布不了，留着只是让人多点一次）——要看它得走 `Bridge.ScheduleTask`/`Runtime.ScheduleTask` 的 `kind="command"`，后端能力与登记（`main.go` 的 `auto_get_jobs`）原样保留。脚本依赖（`.env`、`user_requirements.txt`、`city_list.json`、chromedriver）均按其自身目录解析，调度器只提供固定工作目录与超时。
 - **提示词任务（扩展点）**：提交后由后端注入的 executor 触发一次 agent 会话。落点默认**新建会话**（`session_id` 留空）：不打断用户正在看的会话，也不切视图指针；显式绑定会话时投递到那个会话。弹窗里的**工作区**下拉（`#sched-workspace`，选项来自快照的 `workspaces`，默认跟随当前会话绑定的工作区）决定新会话装配到哪个项目——空 = 不绑项目。每次触发的落点会话号回传在快照的 `last_session_id`。结果回传为「已提交/已新建会话 X 发起」状态字；异步会话的完整输出请从会话记录/事件库查询，这是当前实现的有意取舍。

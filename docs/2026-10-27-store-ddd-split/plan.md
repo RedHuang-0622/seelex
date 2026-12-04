@@ -9,7 +9,7 @@
 
 - 当前源码。
 - [`../2026-10-15-architecture-reshape/post-migration-proposals.md`](../2026-10-15-architecture-reshape/post-migration-proposals.md) P4。
-- [`../2026-10-15-architecture-reshape/m3-store-design.md`](../2026-10-15-architecture-reshape/m3-store-design.md)。
+- [`../2026-10-15-architecture-reshape/store-relocation-design.md`](../2026-10-15-architecture-reshape/store-relocation-design.md)。
 - [`../../store/README.md`](../../store/README.md)。
 - [`../../AGENTS.md`](../../AGENTS.md) §8、§9。
 

@@ -33,7 +33,7 @@
 WP-3 §5 前提"四个宽接口唯一实现者是 mono owner"**已过时**：
 
 - `gui/driver_deps.go:282-292`：split GUI **组合式实现**四个宽接口（`driverSwitches{view, SwitchActions}` / `driverWorkspaceCatalog` / `driverRoleSettings` / `driverWorkspaceActions`——视图 + 窄动作子集）；
-- `driver/hubclient/p3.go:13`：编译期断言 `Client` 满足 `port.RoleSettings`；`boot/frontendapp/driver_ports.go:306` split TUI 直接喂 `RoleSettings: client`。
+- `driver/hubclient/policy.go:13`：编译期断言 `Client` 满足 `port.RoleSettings`；`boot/frontendapp/driver_ports.go:306` split TUI 直接喂 `RoleSettings: client`。
 
 按 §5 红线（"发现仍有 split 侧调用方即停止"）：**`driver/hubclient/mono_only.go` 与 `test/driver_policy_workspace_mono_only_test.go` 暂留**，四个宽接口保留。需用户裁决：宽接口已是 split 的活事实（组合式实现 + 线上窄动作），台账要么改写为"split 组合实现台账"、要么随 policy.*/workspace.* 线上化一并处理。
 

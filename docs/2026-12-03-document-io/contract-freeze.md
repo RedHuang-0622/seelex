@@ -11,7 +11,7 @@
 ## 0. 边界与复用原则
 
 - **不改既有图片契约**：`contract/dto/composer_image.go` 的 `ComposerImageRequest` /
-  `ComposerImage` / `ComposerImageData`，`contract/hub/p4.go` 的 `MediaAttachParams` /
+  `ComposerImage` / `ComposerImageData`，`contract/hub/workspace_write.go` 的 `MediaAttachParams` /
   `MediaAttachResult` / `MediaResolveParams` / `MediaReadParams` 的形状、上限与方法名
   `media.attach` / `media.resolve` / `media.read` **一格未动**。
 - 文档上传**复用分片机制**：`upload_id` + `offset` + `finish`，单帧 512 KiB（与图片同值）；
@@ -116,7 +116,7 @@ type DocumentIngestView struct {
 
 ## 3. 冻结的 hub 方法（`contract/hub`）
 
-文件：[`contract/hub/p4_document.go`](../../contract/hub/p4_document.go)
+文件：[`contract/hub/document.go`](../../contract/hub/document.go)
 方法名注册：[`contract/hub/methods.go`](../../contract/hub/methods.go)（驱动 → 板）。
 
 ### 3.1 `media.attach_document`
@@ -199,7 +199,7 @@ go test ./contract/... -count=1
 go build ./...
 ```
 
-契约侧判据：[`contract/hub/p4_document_test.go`](../../contract/hub/p4_document_test.go) 覆盖
+契约侧判据：[`contract/hub/document_test.go`](../../contract/hub/document_test.go) 覆盖
 
 1. 分片超限拒绝；
 2. xlsx 32 MiB / 文档 100 MiB 上限（边界恰好等于上限放行）；

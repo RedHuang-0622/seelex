@@ -14,7 +14,7 @@
 
 ## 现状与差距
 
-- 三步主链已存在（`application/hub/server/p6_rpc.go:40` handleSessionDelete：活宿主→invokeOwner+evict；休眠→dataDeleter；最后 Index.Remove）——顺序与门禁符合定案；
+- 三步主链已存在（`application/hub/server/session_lifecycle_rpc.go:40` handleSessionDelete：活宿主→invokeOwner+evict；休眠→dataDeleter；最后 Index.Remove）——顺序与门禁符合定案；
 - **差距 A（定位器）**：`boot/hubapp/hub_session_delete.go:49` 绑定缺失即拒绝。修复：绑定在走原路；绑定缺失按确定性命名 `sessions-json/project-*/session-<Hash(session_id)>` 定位（`store/sessionstore.go:1537` 命名权威）+ 读 metadata/system.json 确认 session_id 防碰撞；附带清 lease epoch 目录（`LeaseEpochStore.SessionDir` 同哈希）；
 - **差距 B（前端失效）**：LRU 淘汰广播已有先例（`application/hub/lru.go:272` 发 `{"kind":"evicted"}` board_event），但前端不消费 @board 流（memory 记录）。新增 `session-deleted` 失效事件 + tui/gui 驱动侧消费：boardview.Cache 增 InvalidateSession 规则；当前视图命中 → 清空视图；会话目录条目移除；
 - **差距 C（调度空壳）**：调度任务建会话不注册进列表（或完成即删）——用户已定案，另批实施。
@@ -25,7 +25,7 @@
 |---|---|---|
 | 1 | 定位器修复（红测：无绑定 dormant 会话删除成功） | `boot/hubapp/hub_session_delete.go` + 新 `hub_session_delete_test.go` |
 | 2 | 契约：失效事件形状（board_event kind=session-deleted，载荷 session_id） | `contract/hub`（若复用 board_event 通道则零新方法） |
-| 3 | hub 发射：删除流程第 2 步前广播失效 | `application/hub/server/p6_rpc.go`（或 lru.go 同通道） |
+| 3 | hub 发射：删除流程第 2 步前广播失效 | `application/hub/server/session_lifecycle_rpc.go`（或 lru.go 同通道） |
 | 4 | 前端消费：boardview InvalidateSession + 当前视图清空 + 会话列表移除 | `driver/boardview`、`tui/driver_client.go`、`gui/driver_deps.go` |
 | 5 | 全链验证 + 指定活标本复验（s-9b32d5398823b982ab84ce23935a0c28 仍在列表） | 冒烟重跑阶段 2 |
 

@@ -27,7 +27,7 @@ client_msg_id 在 split 独有的四条丢失面（mono 全都没有）：
 |---|---|---|
 | 持久崩溃队列重灌 | `contract/dto/queue_item.go:7-16` 无字段；`application/conversation/queue.go:166-205` `RecoverInputs` 用 `NewRequest(content)` | 晋升用户行必无 client_msg_ids，前端只能一对一正文认领 |
 | host.deliver 路径 | `application/assembly/host_turn.go:15-19` 不带 ClientMsgIDs | 该路径只发 raw 帧，前端 liveTurn 自举缺输入 |
-| 静态 client id | `driver/hubclient/p4.go:333` `ClientMsgID: sessionID+":submit"` | 同会话所有提交共用一个 id，hub 幂等表可能把第二次同文提交当重放 |
+| 静态 client id | `driver/hubclient/workspace.go:333` `ClientMsgID: sessionID+":submit"` | 同会话所有提交共用一个 id，hub 幂等表可能把第二次同文提交当重放 |
 | GUI 重新生成 id | `gui/driver_deps.go:1103-1120` `startTurn` 无视前端传入 id | 前端 client id 与后端断链 |
 
 ### 根因 3（raw 帧路径）：临时行删除依赖 request_id 对齐 + 逐字节比较

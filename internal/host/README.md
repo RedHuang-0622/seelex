@@ -373,6 +373,7 @@ go test ./e2e/ -run 'Boundary|Store|Facade|Session' -count=1
 
 ### session_workspace_ports.go
 
+- `func (port PluginPort) ReloadPlugins(ctx context.Context) error` — ReloadPlugins 重新扫描插件根并事务式应用差异，再把本次发现的本机自建插件登记
 - `func (port PluginPort) Activate(ctx context.Context, name string) error`
 - `func (port PluginPort) Deactivate(ctx context.Context) error`
 - `func (port PluginPort) Current() (model.PluginInfo, bool)`

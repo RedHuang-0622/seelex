@@ -71,7 +71,7 @@ flowchart TB
 「哪些操作仍需审批」是**策略边界**，由 `seele.yaml` 权限段经 Seele 的 permission gate
 判定——它不在本模块，也不与 `ProjectScope` 互相替代。`PathGate`（曾在此文件里）自
 2026-10-01 起作为**无调用点的死代码**退场（见
-`docs/devlog/2026-10-01-m4-deadcode-round1.md`）。
+`docs/devlog/2026-10-01-deadcode-round1.md`）。
 
 ## 验证
 

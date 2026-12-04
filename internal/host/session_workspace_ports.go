@@ -2,8 +2,10 @@ package host
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	"github.com/RedHuang-0622/seelex/internal/host/sessionadapter"
@@ -13,7 +15,32 @@ import (
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
-type PluginPort struct{ Manager *plugin.Manager }
+type PluginPort struct {
+	Manager *plugin.Manager
+	// Runtime 只用于重扫后失效**冻结的工具视图**（与 plugins_reload 工具同一口径，
+	// 见 assemble.Runtime.InvalidateToolEpochs）；nil = 该宿主没有引擎运行时，跳过。
+	Runtime *assemble.Runtime
+}
+
+// ReloadPlugins 重新扫描插件根并事务式应用差异，再把本次发现的本机自建插件登记
+// 进精选目录——它就是 agent `plugins_reload` 工具的实现本体（GUI 刷新键共用）。
+func (port PluginPort) ReloadPlugins(ctx context.Context) error {
+	if port.Manager == nil {
+		return errors.New("plugin reload: manager is not configured")
+	}
+	if _, err := port.Manager.Reload(ctx); err != nil {
+		return err
+	}
+	if _, err := port.Manager.RegisterDiscoveredPlugins(); err != nil {
+		// 登记失败不改判定：插件已经按磁盘事实加载/卸载完成，目录下次启动还会重试。
+		// 但要让调用方看见——"刷新成功、目录没跟上"不是纯成功。
+		return err
+	}
+	if port.Runtime != nil {
+		port.Runtime.InvalidateToolEpochs()
+	}
+	return nil
+}
 
 func (port PluginPort) Activate(ctx context.Context, name string) error {
 	return port.Manager.Activate(ctx, name)

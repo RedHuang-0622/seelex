@@ -22,7 +22,6 @@ type (
 	hostConn = hostlink.Conn
 	// HostHelloInfo 是导出的兼容矩阵输入。
 	HostHelloInfo = hostlink.HelloInfo
-	hostHelloInfo = hostlink.HelloInfo
 )
 
 // ErrHubUnreachable 是"连不上板"的显式判据（实现见 hostlink）。

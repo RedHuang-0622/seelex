@@ -253,7 +253,7 @@ package hub
 //
 //   - v31：**输入框文档上传/读取**（docs/2026-12-03-document-io/，S0 契约冻结）。
 //     新增三个驱动 → 板方法 `media.attach_document` / `media.resolve_document` /
-//     `media.read_document`（形状见 p4_document.go）。文档复用图片分片的
+//     `media.read_document`（形状见 document.go）。文档复用图片分片的
 //     `upload_id` / `offset` / `finish` 机制（单帧仍是 512 KiB），但 DTO、落盘种类
 //     与上限独立：文档 100 MiB，表格/纯文本 32 MiB；既有 `media.attach` /
 //     `media.resolve` / `media.read` 的形状与图片上限**一格未动**。

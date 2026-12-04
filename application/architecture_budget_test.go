@@ -32,6 +32,14 @@ import (
 // application/conversation/stop.go，装配层只保留一个导出入口（Service.StopTurnFor）、
 // 一份 StopApplication 装配与一行读数；再回收需要 StopTurnFor 的会话解析也搬进
 // 会话域（视图会话解析下沉后，本预算必须随之下调）。
+//
+// 2026-12-04 例外登记（assembly_production_line_limit 6898→7000，用户裁决放宽）：
+// 当前实际 6904 行，超出的 6 行来自 service_assembler_applications.go 的在途改动。
+// 口径复核：本预算统计的是 application/assembly **整包生产 Go 文件行数之和**
+// （productionSize 遍历目录求和），不是单文件上限——单文件拆分仍由 MEMORY.md
+// 「单文件 >500 行且职责混合」的判据约束，不因本预算放宽而放松。
+// 回收里程碑：装配层继续下沉时本预算必须随之下调——归零命令：
+// go test ./application/ -run TestApplicationArchitectureBudget。
 type applicationBudget struct {
 	ServiceMethodCount                  int      `json:"service_method_count"`
 	AssemblyInternalDependencyLimit     int      `json:"assembly_internal_dependency_limit"`
