@@ -16,10 +16,13 @@
 | 文档自检与计数修正 | ✅ 完成 | 白名单 25、禁运清单 17、角色分支全包 18、`InitApplication` 13 参数（原写 27/20/20/12，已改） |
 | 计划自身 5 处修正 | ✅ 完成（2026-12-06） | D1b 改台账断言、M3/M4 切子批 + 强制外部依赖协议、`InitApplication` 明确不拆、§2.6 后续方向备注、D1c 依赖 M3/M4 |
 | M1 结构修正（零新包） | ✅ 完成（2026-12-06） | 闭包门禁 `count=180` = `sessiondClosureMax=180`：任何新包都会让 `TestSessiondBinaryClosureRatchet` 变红，而 plan 禁止上调上限 → 端口与三张表改放 `boot/shared`（已在闭包内，且本就是角色词表事实源）；M2 目标随之改为「内核无生产子包」断言 |
-| M1 | 🔄 进行中（2026-12-06） | M1a = 内核查表 + `NotProvided`；M1b = 装配链按表守卫（三张表全开） |
+| M1 | ✅ 完成（2026-12-06） | M1a `3fe0ea9a`（内核角色分支改查表 + 角色常量移出内核 + `NotProvided`；红测证据：`TestSessiondKernelHasNoRoleBranches` 修前红——sessiond.go 26/12/6、sessiond_record.go 1/1、sessiond_teammate.go 3/2/1、subsession_spawn.go 2）；M1b `b685d4d4`（装配链 12 个面按表守卫，三张表全开）。绿：三条 M1 门禁 + `TestSessiond*` + `TestFileNames`；`go test ./boot/sessiondapp/... ./boot/shared/... ./infra/...` 全绿；`go vet ./...` 干净；闭包门禁保持绿（零新包） |
+| M2 | ✅ 完成（2026-12-06） | 新增 `TestSessiondGateCoversEverySessiondSubpackage`（`e2e/sessiond_gate_root_test.go`）：内核无未登记生产子包 + 目录扫描与 `go list` 的 `GoFiles+IgnoredGoFiles` 交叉验证 + 两二进制闭包核对；`TestFileNames` / README 布局门禁全绿 |
 
-**下一批入口**：M1。验收门是「内核零角色分支 + 装配表与实际注册集一致 + **两二进制能力面与裁剪前逐字相同**」——
-先证明「查表不改变行为」，才允许动 M3/M4 的仓库。
+**下一批入口**：M3（拆 `store.Stores`，按域切子批：先 `store/workunit`，再 `store/teamwork`）。
+开工前必须先走 [`docs/2026-10-27-store-ddd-split/external-change-protocol.md`](../2026-10-27-store-ddd-split/external-change-protocol.md)：
+专用 branch/worktree、checkpoint commit、外部影响清单（JSON + MD）、一次性迁移脚本（dry-run → apply → 回滚证据）；
+每子批生产改动 <600 行、公开接口 ≤20。
 
 ## 0 工程纪律
 
@@ -441,8 +444,8 @@ sequenceDiagram
 | 里程碑 | 内容 | 验收门 |
 |---|---|---|
 | **M0** ✅ 需求矩阵 + 设计门禁 | 本文档 | 矩阵每行有 `文件:行` 证据；第 3 章每条缺陷有红测名；Q1–Q5 已由用户裁决 |
-| **M1** ⬜ 策略接口 + 装配表（**零新包**；分 M1a / M1b 两个 commit） | M1a：端口类型 `shared.RoleAssembly` + 三张表 + 查表；内核 18 处角色分支改查表；角色常量移出内核生产文件（外部改引 `boot/shared`）；`NotProvided` 语义落地。M1b：装配链按表守卫（`sessiond_assembly.go`），三张表**全开** | `TestSessiondKernelHasNoRoleBranches` / `TestHostInvocationsMatchRoleAssemblyTable` / `TestRoleAssemblyFieldsAreAllUsed` 转绿；既有 sessiondapp / infra 用例全绿；`TestSessiondBinaryClosureRatchet` 保持绿（**不新增包、不上调上限**）；**行为零变化**（三张表的方法集与裁剪前逐字相同） |
-| **M2** ⬜ 门禁扫描根（**随零新包修正**） | 门禁改为断言「内核包无生产子包」+「扫描根覆盖内核全部生产文件」；将来若真要新增子包，必须同时登记 allowlist 并写明理由，且**不得上调 `sessiondClosureMax`**（180/180 已满）；新增 Go 目录必须带 README | `TestSessiondGateCoversEverySessiondSubpackage`（新判据：扫描根 = 内核全部生产文件，且无未登记的生产子包）转绿；`e2e/layout_test.go` 全绿 |
+| **M1** ✅ 策略接口 + 装配表（**零新包**；分 M1a / M1b 两个 commit） | M1a：端口类型 `shared.RoleAssembly` + 三张表 + 查表；内核 18 处角色分支改查表；角色常量移出内核生产文件（外部改引 `boot/shared`）；`NotProvided` 语义落地。M1b：装配链按表守卫（`sessiond_assembly.go`），三张表**全开** | `TestSessiondKernelHasNoRoleBranches` / `TestHostInvocationsMatchRoleAssemblyTable` / `TestRoleAssemblyFieldsAreAllUsed` 转绿；既有 sessiondapp / infra 用例全绿；`TestSessiondBinaryClosureRatchet` 保持绿（**不新增包、不上调上限**）；**行为零变化**（三张表的方法集与裁剪前逐字相同） |
+| **M2** ✅ 门禁扫描根（**随零新包修正**） | 门禁改为断言「内核包无生产子包」+「扫描根覆盖内核全部生产文件」；将来若真要新增子包，必须同时登记 allowlist 并写明理由，且**不得上调 `sessiondClosureMax`**（180/180 已满）；新增 Go 目录必须带 README | `TestSessiondGateCoversEverySessiondSubpackage`（新判据：扫描根 = 内核全部生产文件，且无未登记的生产子包）转绿；`e2e/layout_test.go` 全绿 |
 | **M3** ⬜ 拆 `store.Stores` 聚合面（Q1 授权；**必须按域切子批，每子批只搬一个存储域**） | 子批候选按 §2.4.4 的死重量排序：`store/workunit` → `store/teamwork`（两者都是 Dot 侧死重量）；每子批把该域从 `Stores` 的聚合打开面下沉为按角色装配的窄端口；领域包不得反向 import 根 `store`；`Stores` 公开面只许收缩。**开工前必须先把完整子批清单列出来**（本表只给前两个候选） | 每子批：生产改动 <600 行、公开接口 ≤20（§11.4）；**必须走 §10.2.11 外部依赖协议**（专用 worktree、提交 checkpoint、dry-run 外部影响脚本、保留回滚证据）；`e2e/store_root_import_ratchet_test.go` 与 `e2e/store_boundary_test.go` 不因拆分变红；存储读写与失败语义零变化（既有 store 用例全绿）；每子批贴 `go list -deps` 前后对比 |
 | **M4** ⬜ 拆 `assemble.Runtime` 聚合面（Q1 授权；**必须按域切子批**） | 子批候选按包级 import 分组：`backend/tool/computer` → `backend/tool/{fork,node,worktree}` → `backend/tool/{io/fs,io/media}` → `backend/multiagent/*` + `Seele/jobs`；每子批把该域下沉为可按角色装配的端口；`Runtime` 公开方法数写入 ratchet 且只许收缩；禁止新增 `*For` 能力发现口。**开工前必须先把完整子批清单列出来** | 每子批同 M3 的预算与外部依赖协议要求；`TestDotClosureExcludesEngineeringToolPackages` 在相关子批完成后转绿；`store/testdata/god_type_methods.json` 与 `e2e/sessiond_binary_boundary_test.go` 棘轮不放松；引擎回合语义零变化；每子批贴 `go list -deps` 与 `go tool nm -size` 前后对比 |
 | **M5** ⬜ Dot 侧裁剪 | 按 §2.4 矩阵把 dot 装配表落到「不注册 / 不装配」；删白名单 `memory_*` 死条目（D1a）；`web_search` 按 Q3 剔除；把 dot 专属 import 移出共享文件 | `TestDotSessionDoesNotInstallSubsessionSpawner` / `TestDotSessionDoesNotAssembleTeamworkBackend` / `TestDotSessionDoesNotActivateDefaultPlugin` / `TestDotStewardWhitelistHasNoDeadEntries` 转绿；Dot 禁运清单用例全绿（E4）；**指标对比表**（§5.4） |
