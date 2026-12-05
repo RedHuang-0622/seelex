@@ -459,6 +459,53 @@ sequenceDiagram
 > **M3/M4 必须按域切子批**：两个都是 God 类型，整体拆会远超 §11.4 的 600 行 / 20 接口预算，
 > 且必须逐子批走 §10.2.11 外部依赖协议。
 
+### 4.1.1 M3 完整子批清单（2026-12-06 补记；开工前必须列全）
+
+按 §2.4.4 的「Dot 侧死重量」判据，`store.Stores` 聚合面里**只有两个域**值得下沉：
+
+| 子批 | 域 | 为什么切 | 根 store 耦合点 | 消费方（需迁移） |
+|---|---|---|---|---|
+| M3-1 | `store/workunit` | Dot 无本地派生（§2.4.2 spawner 行），是死重量 | `store/stores.go`（字段 + 构造）、`store/sessionstore.go` 的 `Router.workUnits`、`store/workunit_roots.go` 适配器 | `boot/sessiondapp`（`sessiond_assembly.go` / `sessiond.go` / `sessiond_record.go` / `runtime.go`）、`test/subsession_result_acceptance_test.go`、`boot/sessiondapp/integration/sessiond_task_test.go` |
+| M3-2 | `store/teamwork` | Dot 白名单零命中 `team_*`/`jobs_manage`（§2.4.1） | `store/stores.go`（`Teamwork` 字段 + `layout.teamwork`）、`boot/sessiondapp/teamwork_assembly.go` | `boot/sessiondapp`（`ConfigureTeamwork`）、`backend/engine/assemble`（包级 import，**与 M4 协同**）、hub 侧读面 |
+
+**不切的域（12 个）**：`session` / `artifact` / `board` / `context` / `record` / `role` / `task` / `memory` / `dream` / `workspace` / `root` —— §2.4.4 判定三角色皆必需，切了不产生链接级收益；
+`store/dot` 与 `store/chatsession` **不在 `Stores` 聚合面内**（只被 `boot/sessiondapp` 的 dot 文件直接 import），归 **M6**（WorkerAgent 侧裁剪）处理。
+
+结论：**M3 只有 2 个子批**；M3-2 与 M4 的 `backend/multiagent/*` + `Seele/jobs` 子批同源，必须在 M4 清单确定后一起排期，避免同一批里既动 `store` 又动 `assemble`（回归无法归因）。
+
+### 4.1.2 M5 收窄清单（2026-12-06 补记；M3/M4 相关子批完成后执行）
+
+**A. 需要新增的表字段（1 个）**
+- `InstallSubsessionSpawner`：`Serve` 当前**无条件** `attachSubsessionSpawner`（D4）。加字段后 Dot 置 false；未装时执行面必须显式返回 `workunit.ErrSubsessionSpawnerUnavailable`（E5），不许静默回退进程内原路。
+
+**B. Dot 表要翻转的既有字段（M1b 已落地，全部只改数据）**
+
+| 字段 | Dot 取值 | 依据 |
+|---|---|---|
+| `ActivateDefaultPlugin` | false | 装完立刻 `Plugins.Deactivate`（D5） |
+| `AssembleTeamwork` | false | 白名单零命中 `team_*`/`jobs_manage`（§2.4.1） |
+| `AttachSubSessionStore` | false | Dot 无本地派生（§2.4.2） |
+| `InstallDispatchPort` | false | 只服务 `fork_subagents`/`goal_done`，两者都在禁运清单 |
+| `RegisterScheduledTaskTools` / `ScheduledTaskCapability` | false | 白名单不含 |
+| `RegisterAgentProfileTools` | false | 白名单不含 `agent_*` |
+| `RegisterGoalTools` / `RegisterSkillActivateTool` | false | 白名单不含 `goal_*` / `skill_activate` |
+| `SubsessionProgressReporter` | false | Dot 不承载子会话 |
+| `InstallSubsessionSpawner`（新） | false | D4 |
+
+**C. 工具面从「注册后拔」改为「按白名单注册」（D2 / Q3）**
+- `RegisterBuiltinTools` / `RegisterProductTools` 在 Dot 侧改为**按白名单交集注册**：白名单外工具在注册表里连定义都不存在（不是注册后 `RetainInlineTools` 拔手）。
+- `web_search` 及其 `config/search_engine.yaml` / `backend/tool/search` 依赖一并剔除（Q3）；WorkerAgent 保留 `web_search`。
+- `StewardToolWhitelist` 字段语义随之从「拔手」变为「注册白名单」，`applyDotStewardToolWhitelist` 的 `UnregisterToolProvider(seele_jobs/seelex-task-terminal)` + `Plugins.Deactivate` 两步不再需要（因为不再装）。
+
+**D. 白名单与禁运清单**
+- 删除白名单里的 `memory_write` / `memory_read` / `memory_search` / `memory_delete` 四条死条目（D1a；`RegisterMemoryTools` 全仓无生产调用点）。
+- 新增 `TestDotStewardWhitelistHasNoDeadEntries`：白名单每一名必须在 dot 生产注册表中存在。
+- 禁运清单 17 名与白名单其余条目**逐字不变**（E4）；`sessiond_dot_session_test.go` 必须改写为校验**生产注册表**（§4.3）。
+
+**E. 依赖与边界**
+- 本批只改表数据与注册方式，**不碰** `store/` 与 `backend/engine/assemble`；链接级收益由 M3/M4 的子批提供，本批负责把「注册表级裁剪」做实并显式报错。
+- 若 M3-1/M3-2/M4 的相关子批未完成，`TestDotClosureExcludesEngineeringToolPackages` 仍会红——那是 M4 的验收门，不在本批修。
+
 ### 4.2 新增测试设置
 
 | 类别 | 用例 | 断言 |
