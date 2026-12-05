@@ -1,0 +1,1151 @@
+{
+  "schema_version": 1,
+  "milestone": "M3-1",
+  "execution": {
+    "worktree_branch": "codex/store-ddd-sessiond-workunit",
+    "base_commit": "dbdfcb9e44b30f46b4ba9a6a9e57d5fb78f2515e",
+    "checkpoint_commit": ""
+  },
+  "checkpoint": {
+    "commit": "",
+    "created_at": "2026-12-06T00:00:00+08:00"
+  },
+  "providers": [
+    {
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "symbols": [
+        "NewWorkUnitSessionRoots",
+        "WorkUnitSessionRoots"
+      ],
+      "change": "根包只导出会话根适配器（不再 import 领域包 store/workunit）"
+    },
+    {
+      "package": "github.com/RedHuang-0622/seelex/store/workunit",
+      "symbols": [
+        "SessionStore",
+        "SessionRootResolver"
+      ],
+      "change": "记录存储本体；由组合根按角色打开（RoleAssembly.AttachSubSessionStore）"
+    },
+    {
+      "package": "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+      "symbols": [
+        "SessionAssembly.WorkUnits",
+        "openWorkUnitSessionStore"
+      ],
+      "change": "组合根按角色打开 workunit 记录存储；缺席 = 未装配（显式报错）"
+    }
+  ],
+  "files": [
+    {
+      "path": "store/workunit_roots.go",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "production",
+      "action": "replace",
+      "sha256": "3e393b249ec4e1789ca2052e2dfad941f8309b2cc84f275ba29e0701a89873f0",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "Router",
+            "Key",
+            "Repository"
+          ]
+        }
+      ],
+      "depended_on_by": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+          "reason": "组合根按角色打开 workunit 记录存储时使用本会话根适配器"
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/test",
+          "reason": "仓库级集成用例自行打开同一格记录存储"
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/backend/engine/assemble",
+          "reason": "子代理/团队记录恢复链的记录面"
+        }
+      ],
+      "operations": [
+        {
+          "kind": "rename_constructor",
+          "from": "NewWorkUnitSessionStore",
+          "to": "NewWorkUnitSessionRoots"
+        },
+        {
+          "kind": "export_adapter_type",
+          "from": "workunitSessionRoots",
+          "to": "WorkUnitSessionRoots"
+        },
+        {
+          "kind": "drop_domain_import",
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "reason": "根包不再 import 领域包（构造器不再返回领域类型）"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store",
+        "github.com/RedHuang-0622/seelex/store/workunit",
+        "github.com/RedHuang-0622/seelex/boot/sessiondapp"
+      ]
+    },
+    {
+      "path": "store/stores.go",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "production",
+      "action": "replace",
+      "sha256": "ab0fc819f14a41040ab753b2216c456022df0699b6fe674b2bbc609c821ed552",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        }
+      ],
+      "depended_on_by": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+          "reason": "组合根不再从 Stores 取 WorkUnits 字段"
+        }
+      ],
+      "operations": [
+        {
+          "kind": "remove_field",
+          "target": "Stores.WorkUnits"
+        },
+        {
+          "kind": "remove_assignment",
+          "target": "router.workUnits"
+        },
+        {
+          "kind": "drop_domain_import",
+          "package": "github.com/RedHuang-0622/seelex/store/workunit"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store",
+        "github.com/RedHuang-0622/seelex/boot/sessiondapp"
+      ]
+    },
+    {
+      "path": "store/sessionstore.go",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "production",
+      "action": "replace",
+      "sha256": "7ff7e53b46f6a13260f21f634e29a74632db64b47ea4f521e6c9523c6fa10c3d",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "remove_field",
+          "target": "Router.workUnits"
+        },
+        {
+          "kind": "drop_domain_import",
+          "package": "github.com/RedHuang-0622/seelex/store/workunit"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store"
+      ]
+    },
+    {
+      "path": "boot/sessiondapp/sessiond_assembly.go",
+      "package": "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+      "side": "production",
+      "action": "replace",
+      "sha256": "0a186c45f564c3f532156f051b323c087a8e7e37f7f38d46931f981b08d913d8",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/boot/shared",
+          "symbols": [
+            "RoleAssembly.AttachSubSessionStore"
+          ]
+        }
+      ],
+      "depended_on_by": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+          "reason": "SessionAssembly.WorkUnits 是子会话记录读面的唯一来源"
+        }
+      ],
+      "operations": [
+        {
+          "kind": "add_field",
+          "target": "SessionAssembly.WorkUnits",
+          "type": "*storeworkunit.SessionStore"
+        },
+        {
+          "kind": "conditional_open",
+          "guard": "RoleAssembly.AttachSubSessionStore"
+        },
+        {
+          "kind": "replace_call",
+          "from": "runtime.AttachSubSessionStore(st.WorkUnits)",
+          "to": "runtime.AttachSubSessionStore(out.WorkUnits)"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+        "github.com/RedHuang-0622/seelex/store/workunit"
+      ]
+    },
+    {
+      "path": "boot/sessiondapp/runtime.go",
+      "package": "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+      "side": "production",
+      "action": "replace",
+      "sha256": "e0e8bd1cca630f781ef92b9a64f3f68196f5db7ba1bf4742308a9a2a27f98a9e",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots",
+            "Router.Workspace"
+          ]
+        }
+      ],
+      "depended_on_by": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+          "reason": "sessionProjectID 与 openWorkUnitSessionStore 的唯一实现"
+        }
+      ],
+      "operations": [
+        {
+          "kind": "add_function",
+          "target": "openWorkUnitSessionStore"
+        },
+        {
+          "kind": "replace_read",
+          "from": "assembly.Store.WorkUnits.ProjectID()",
+          "to": "assembly.Store.Router.Workspace()"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+        "github.com/RedHuang-0622/seelex/store"
+      ]
+    },
+    {
+      "path": "boot/sessiondapp/sessiond.go",
+      "package": "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+      "side": "production",
+      "action": "replace",
+      "sha256": "2cd56ffda55a009cb38cc40d8d277ae222aeb0345be5cd4345d05067a21863c5",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_read",
+          "from": "assembly.Store.WorkUnits",
+          "to": "assembly.WorkUnits"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/boot/sessiondapp"
+      ]
+    },
+    {
+      "path": "boot/sessiondapp/sessiond_record.go",
+      "package": "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+      "side": "production",
+      "action": "replace",
+      "sha256": "66b48efbbc9a5daf67e959da4fb4749fe429ff950d198163f07eb793b9651cbf",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_read",
+          "from": "assembly.Store.WorkUnits",
+          "to": "assembly.WorkUnits"
+        },
+        {
+          "kind": "add_explicit_failure",
+          "target": "workunit 记录存储未装配"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/boot/sessiondapp"
+      ]
+    },
+    {
+      "path": "store/node_session_store_test.go",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "test",
+      "action": "delete",
+      "sha256": "2914716dad8035cd58bc759d20ead3a146dd069e5be1303ab13f0accdf218e40",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "Record",
+            "SessionStore"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "delete_file",
+          "reason": "根包测试不得 import 领域包；组合用例移到外部测试包 store/workunit_roots_test.go"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store",
+        "github.com/RedHuang-0622/seelex/store/workunit"
+      ]
+    },
+    {
+      "path": "store/unit_record_writer_test.go",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "test",
+      "action": "delete",
+      "sha256": "854d58781453df16e648d5f8f1ad70afdb400e11c97d249ed23c3b8a8aa28124",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "Writer",
+            "SessionStore"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "delete_file",
+          "reason": "与 store/workunit 的 TestWriterChainOnlyFillsOwnFacts 重复；唯一实现收敛到领域包"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store",
+        "github.com/RedHuang-0622/seelex/store/workunit"
+      ]
+    },
+    {
+      "path": "store/workunit_roots_test.go",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "test",
+      "action": "add",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore",
+            "Record",
+            "DirName",
+            "FileName"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots",
+            "Router"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "add_file",
+          "reason": "适配器 + 记录存储的组合用例（外部测试包，避免根包 import 领域包）"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store",
+        "github.com/RedHuang-0622/seelex/store/workunit"
+      ]
+    },
+    {
+      "path": "store/workunit/store_test.go",
+      "package": "github.com/RedHuang-0622/seelex/store/workunit",
+      "side": "test",
+      "action": "replace",
+      "sha256": "ab6c2f23aaf84d8010066375bcd1f5e780f98635a01defc31b1c82acfb1d8db8",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "Writer",
+            "Record"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "add_test",
+          "target": "TestWriterWithoutRecorderFailsLoud",
+          "reason": "吸收根包被删除的重复用例（链没装末端必须显式报错）"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store/workunit"
+      ]
+    },
+    {
+      "path": "boot/sessiondapp/sessiond_teammate_workspace_test.go",
+      "package": "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+      "side": "test",
+      "action": "replace",
+      "sha256": "128a17d8aad38c1e09cb8c212332351a2ac34e2d1ffbc3c1d415bb8cf9a98895",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_read",
+          "from": "assembly.Store.WorkUnits.ProjectID()",
+          "to": "assembly.WorkUnits.ProjectID()"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/boot/sessiondapp"
+      ]
+    },
+    {
+      "path": "boot/sessiondapp/sessiond_record_test.go",
+      "package": "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+      "side": "test",
+      "action": "replace",
+      "sha256": "5944e73ffa99a9871745dabf3d5f9588f9a3eeb1ae7b33c258bc396b20a28138",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_construction",
+          "from": "store.WorkUnits",
+          "to": "openWorkUnitSessionStore(store)"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/boot/sessiondapp"
+      ]
+    },
+    {
+      "path": "boot/sessiondapp/integration/sessiond_task_test.go",
+      "package": "github.com/RedHuang-0622/seelex/boot/sessiondapp/integration",
+      "side": "test",
+      "action": "replace",
+      "sha256": "42cc0823ef2ca3177bbc19d9db1a06ff1a79ef87a88019e714a9a61d3aeadae4",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_construction",
+          "from": "stores.WorkUnits",
+          "to": "storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(stores.Router))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/boot/sessiondapp/integration"
+      ]
+    },
+    {
+      "path": "test/subsession_result_acceptance_test.go",
+      "package": "github.com/RedHuang-0622/seelex/test",
+      "side": "test",
+      "action": "replace",
+      "sha256": "ff5bafec1081227980dd23173c1574bb02c6ab54404d5cd809524e3fb16cd296",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore",
+            "Record"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_construction",
+          "from": "stores.WorkUnits",
+          "to": "m4WorkUnitLedger(stores)"
+        },
+        {
+          "kind": "add_helper",
+          "target": "m4WorkUnitLedger"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/test"
+      ]
+    },
+    {
+      "path": "test/tool_full_chain_test.go",
+      "package": "github.com/RedHuang-0622/seelex/test",
+      "side": "test",
+      "action": "replace",
+      "sha256": "88610a4d4660e141fc83b3b31454da3e85ef0c6b736224ead36a643a9bdf7ce0",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_construction",
+          "from": "store.NewWorkUnitSessionStore(st.Router)",
+          "to": "storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(st.Router))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/test"
+      ]
+    },
+    {
+      "path": "test/teamwork_worktree_lifecycle_test.go",
+      "package": "github.com/RedHuang-0622/seelex/test",
+      "side": "test",
+      "action": "replace",
+      "sha256": "4deada6dcf0c5bf5670801e0b7a785ae6a7d3615230b342207b95ed981801486",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_construction",
+          "from": "store.NewWorkUnitSessionStore(smoke.harness.st)",
+          "to": "storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(smoke.harness.st))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/test"
+      ]
+    },
+    {
+      "path": "test/session_switch_wallclock_bench_test.go",
+      "package": "github.com/RedHuang-0622/seelex/test",
+      "side": "test",
+      "action": "replace",
+      "sha256": "dd1900cbf8050a80d32ae8e55e9d2845b12a46db9c319e3a26c1e8672759635c",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_construction",
+          "from": "storepkg.NewWorkUnitSessionStore(setup.harness.st)",
+          "to": "storeworkunit.NewSessionStore(storepkg.NewWorkUnitSessionRoots(setup.harness.st))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/test"
+      ]
+    },
+    {
+      "path": "backend/multiagent/subagent/subagent_persist_test.go",
+      "package": "github.com/RedHuang-0622/seelex/backend/multiagent/subagent",
+      "side": "test",
+      "action": "replace",
+      "sha256": "a6d16b3a0204f3d152665747cc72b816cb6d6f4178a73fa06630611e60cc9ea8",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_construction",
+          "from": "store.NewWorkUnitSessionStore(router)",
+          "to": "storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/backend/multiagent/subagent"
+      ]
+    },
+    {
+      "path": "backend/engine/assemble/workunit_team_test.go",
+      "package": "github.com/RedHuang-0622/seelex/backend/engine/assemble",
+      "side": "test",
+      "action": "replace",
+      "sha256": "45c5ce71184d23cad37405eccce0a45093b49b77eb9539fca3fe3fed4ee13552",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_construction",
+          "from": "store.NewWorkUnitSessionStore(router)",
+          "to": "storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+      ]
+    },
+    {
+      "path": "backend/engine/assemble/workunit_team_records_history_test.go",
+      "package": "github.com/RedHuang-0622/seelex/backend/engine/assemble",
+      "side": "test",
+      "action": "replace",
+      "sha256": "3777859416537568cdb171aaed68b27ded2088aaf05303740a21bb78eb8686d2",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "add_import",
+          "package": "github.com/RedHuang-0622/seelex/store/workunit"
+        },
+        {
+          "kind": "replace_construction",
+          "from": "store.NewWorkUnitSessionStore(router)",
+          "to": "storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+      ]
+    },
+    {
+      "path": "backend/engine/assemble/workunit_single_path_test.go",
+      "package": "github.com/RedHuang-0622/seelex/backend/engine/assemble",
+      "side": "test",
+      "action": "replace",
+      "sha256": "6e289539965ba300ea7804835c13f047209158a4693704865681c3dcc8ef54c4",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "add_import",
+          "package": "github.com/RedHuang-0622/seelex/store/workunit"
+        },
+        {
+          "kind": "replace_construction",
+          "from": "store.NewWorkUnitSessionStore(nodeRouter)",
+          "to": "storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(nodeRouter))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+      ]
+    },
+    {
+      "path": "backend/engine/assemble/workunit_node_test.go",
+      "package": "github.com/RedHuang-0622/seelex/backend/engine/assemble",
+      "side": "test",
+      "action": "replace",
+      "sha256": "ceba17b3e3697ffbab7d98410c4d0c7db25213ee251c5c17cb2526184bf98bf2",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_construction",
+          "from": "store.NewWorkUnitSessionStore(router)",
+          "to": "storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+      ]
+    },
+    {
+      "path": "backend/engine/assemble/subagent_main_id_drift_repro_test.go",
+      "package": "github.com/RedHuang-0622/seelex/backend/engine/assemble",
+      "side": "test",
+      "action": "replace",
+      "sha256": "f75578cfd844ba13e4f94bbf74c828e6e7ede73c49b9e9d919061ec8443043d6",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_construction",
+          "from": "store.NewWorkUnitSessionStore(router)",
+          "to": "storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+      ]
+    },
+    {
+      "path": "backend/engine/assemble/runtime_unit_record_identity_test.go",
+      "package": "github.com/RedHuang-0622/seelex/backend/engine/assemble",
+      "side": "test",
+      "action": "replace",
+      "sha256": "2541cec6c10aaa0d8e654d66d87185f9d402ae1d5e225227450146899c432a3a",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_construction",
+          "from": "store.NewWorkUnitSessionStore(router)",
+          "to": "storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+      ]
+    },
+    {
+      "path": "backend/engine/assemble/runtime_teamwork_scene_test.go",
+      "package": "github.com/RedHuang-0622/seelex/backend/engine/assemble",
+      "side": "test",
+      "action": "replace",
+      "sha256": "ee83321955a45a57a620fb79606869ec5fb6a7c98068ee779cf2de943237dd36",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "add_import",
+          "package": "github.com/RedHuang-0622/seelex/store/workunit"
+        },
+        {
+          "kind": "replace_construction",
+          "from": "store.NewWorkUnitSessionStore(router)",
+          "to": "storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+      ]
+    },
+    {
+      "path": "backend/engine/assemble/runtime_subagent_resume_test.go",
+      "package": "github.com/RedHuang-0622/seelex/backend/engine/assemble",
+      "side": "test",
+      "action": "replace",
+      "sha256": "835cf35b8231c48ca4be761de9d551197585e956987f53c49c4aea122ff4d860",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "replace_construction",
+          "from": "store.NewWorkUnitSessionStore(router)",
+          "to": "storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+      ]
+    },
+    {
+      "path": "backend/engine/assemble/runtime_subagent_recovery_test.go",
+      "package": "github.com/RedHuang-0622/seelex/backend/engine/assemble",
+      "side": "test",
+      "action": "replace",
+      "sha256": "b50356292cb2fbe37dd92825a623dd92f28ac1c7f51b04105e5f9a5adc5e238d",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        },
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "add_import",
+          "package": "github.com/RedHuang-0622/seelex/store/workunit"
+        },
+        {
+          "kind": "replace_construction",
+          "from": "store.NewWorkUnitSessionStore(router)",
+          "to": "storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+      ]
+    },
+    {
+      "path": "e2e/store_ddd_role_workunit_ownership_gate_test.go",
+      "package": "github.com/RedHuang-0622/seelex/e2e",
+      "side": "test",
+      "action": "replace",
+      "sha256": "7f3f3e4d33c8a0e6a147d6f97a464de3d06b876767b841e8bd2f23c9f6be5a75",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "sync_symbol_assertion",
+          "from": "NewWorkUnitSessionStore",
+          "to": "NewWorkUnitSessionRoots",
+          "note": "重命名迁移：判据不放宽，其余断言逐字不变"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/e2e"
+      ]
+    },
+    {
+      "path": "store/README.md",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "doc",
+      "action": "replace",
+      "sha256": "f7f6d5a4802feb88cccd6b2f0577bda50f8ff10e17f26d366a6325207a20ac0c",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "Stores.WorkUnits"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "update_prose",
+          "target": "Stores.WorkUnits 是生产入口"
+        }
+      ],
+      "verify_packages": []
+    },
+    {
+      "path": "store/README-storage.md",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "doc",
+      "action": "replace",
+      "sha256": "dc715bbce54e34ff96ad65515ab86e82811438007021cb32c991256e0a0320da",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionRoots"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "update_index",
+          "target": "workunit_roots.go / workunit_roots_test.go"
+        }
+      ],
+      "verify_packages": []
+    },
+    {
+      "path": "store/README-misc.md",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "doc",
+      "action": "replace",
+      "sha256": "500d113cd8973e2e4295110edabad2f47f55a00f5e8485e4432b6b3ea9566737",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": []
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "update_index",
+          "target": "删除 node_session_store_test.go / unit_record_writer_test.go 两节"
+        }
+      ],
+      "verify_packages": []
+    },
+    {
+      "path": "store/workunit/README.md",
+      "package": "github.com/RedHuang-0622/seelex/store/workunit",
+      "side": "doc",
+      "action": "replace",
+      "sha256": "70be36e90702e6c0aea965e13815276b0dd1b8564e86d05b8646a1220cc986c0",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store/workunit",
+          "symbols": [
+            "SessionStore"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "update_prose",
+          "target": "主要调用方是组合根（按角色打开）"
+        }
+      ],
+      "verify_packages": []
+    },
+    {
+      "path": "docs/2026-10-27-store-ddd-split/compat-ledger.md",
+      "package": "docs/2026-10-27-store-ddd-split",
+      "side": "doc",
+      "action": "replace",
+      "sha256": "68f6c8588caf541a8c5a0c3de0be61cb2d089bbb761abecd44c4b3b73d70d835",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "NewWorkUnitSessionStore",
+            "Stores.WorkUnits"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "register_compat_row",
+          "target": "根 workunit 构造器与 Stores.WorkUnits 字段"
+        }
+      ],
+      "verify_packages": []
+    },
+    {
+      "path": "store/session_context_scope_drift_repro_test.go",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "test",
+      "action": "replace",
+      "sha256": "2d2968bbe3fc4e54219e701ce2cc4420b9059322b97249182bce2c77ba3b047f",
+      "depends_on": [],
+      "depended_on_by": [],
+      "operations": [
+        {
+          "kind": "add_test_fixture",
+          "target": "routerConfigPath",
+          "reason": "该夹具原在被删的 store/node_session_store_test.go 里；M3-1 后唯一调用方是本文件，夹具随之归位"
+        }
+      ],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store"
+      ]
+    }
+  ],
+  "summary": {
+    "production_files": 7,
+    "test_files": 23,
+    "doc_files": 5,
+    "packages": 8,
+    "direct_edges": 35,
+    "reverse_edges": 6
+  }
+}
