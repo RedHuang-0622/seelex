@@ -54,6 +54,7 @@ import (
 
 	security "github.com/RedHuang-0622/seelex/backend/limit/gate"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
+	"github.com/RedHuang-0622/seelex/boot/shared"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/fsretry"
 	"github.com/RedHuang-0622/seelex/internal/startup"
@@ -425,7 +426,7 @@ func (s *SubsessionSpawner) start(subID string, who subsessionWho, spec []byte, 
 	if s.opts.SelfIsSubsession {
 		return nil, fmt.Errorf(
 			"%w: boot: subsession 不得再派生（本进程 role=%s）：需要更深的分工请回父会话派生（sub=%s）",
-			workunit.ErrNestedSubagentForbidden, SessiondRoleSubsession, subID)
+			workunit.ErrNestedSubagentForbidden, shared.SubsessionChildRole, subID)
 	}
 	specPath, err := s.writeSpecFile(subID, spec)
 	if err != nil {
@@ -495,7 +496,7 @@ func (s *SubsessionSpawner) start(subID string, who subsessionWho, spec []byte, 
 func (s *SubsessionSpawner) argv(subID, kind, specPath string) []string {
 	parent, _ := s.parentIdentity()
 	args := []string{
-		"--role=" + SessiondRoleSubsession,
+		"--role=" + shared.SubsessionChildRole,
 		"--kind=" + kind,
 		"--session-id=" + subID,
 		// `--parent-upid` 用 UPID.Key()：唯一**无损**的字符串形态。

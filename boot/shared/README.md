@@ -17,6 +17,7 @@ Runtime、连接或任何运行状态。
 | `health.go` | Health、NewHealth、WriteVersion。 |
 | `topology.go` | mono/split 拓扑解析。 |
 | `sessiond.go` | sessiond role/kind/policy 词表。 |
+| `role_assembly.go` | 角色装配表 `RoleAssembly`：三张表（session / subsession / dot-session）+ 查表 + 调用面协议方法并集。内核只读字段、不读角色名（AGENTS.md §8.5）。 |
 | `errors.go` | 跨组合根错误哨兵。 |
 
 ## 核心实现与数据流
@@ -34,6 +35,12 @@ Runtime、连接或任何运行状态。
 ## 扩展方式与 Review 指南
 
 仅当两个以上运行节点确实共用同一语义时新增内容；禁止把状态机或装配流程放进本包。
+
+角色差异只以**数据**形式新增：加角色 = 加一张 `RoleAssembly` 表（登记进 `roleAssemblyOrder`）；
+加能力面 = 加字段并让真正需要的角色登记它。`e2e` 的 `TestRoleAssemblyFieldsAreAllUsed`
+会钉住「每个字段至少被一张表非零使用」，`TestHostInvocationsMatchRoleAssemblyTable`
+会钉住「表里的方法名与 `application/hub` 的 `UnitMethod*` 常量逐字相同」。
+表里的方法名是**字符串**（本包不 import `application/hub`），漂移由 e2e 门禁负责。
 
 ## 测试与验证
 
@@ -53,3 +60,12 @@ go test ./boot/shared ./boot/hubapp ./boot/sessiondapp ./boot/frontendapp ./boot
 
 - `func ParseTopology(value string) (Topology, error)`
 - `func ResolveTopology(raw, frontend string, explicit bool) (Topology, error)`
+
+### role_assembly.go
+
+- `type RoleAssembly struct{ ... }` —— 身份与校验面 / 生命周期面 / 调用面三组字段。
+- `func DefaultRoleAssembly() RoleAssembly`
+- `func RoleAssemblyFor(role string) (RoleAssembly, bool)`
+- `func RoleAssemblyRoles() []string`
+- `func ProtocolInvokeMethods() []string`
+- `const SubsessionChildRole` —— spawn 侧写进子进程 argv 的角色名（派工契约，不是角色分支）。

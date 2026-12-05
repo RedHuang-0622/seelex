@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
+	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/internal/buildinfo"
 	"github.com/RedHuang-0622/seelex/internal/pprofhook"
 )
@@ -30,7 +31,7 @@ func main() {
 	showVersion := fs.Bool("version", false, "打印 Version 与 ProtoVersion 后退出")
 	showHealth := fs.Bool("health", false, "打印本进程自检 JSON 后退出（不依赖外部服务）")
 
-	role := fs.String("role", sessiondapp.SessiondRoleSession, "session|subsession（缺省 session）")
+	role := fs.String("role", shared.SessiondRoleSession, "session|subsession（缺省 session）")
 	parentUPID := fs.String("parent-upid", "", "父会话 UPID；--role=subsession 必填")
 	kind := fs.String("kind", sessiondapp.SessiondKindSubagent, "subagent（缺省 subagent；兼容旧值 teammate 一版）")
 	persistence := fs.String("persistence", "", "ephemeral|bound（缺省 ephemeral；旧 --kind=teammate 归一为 bound）")

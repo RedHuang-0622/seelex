@@ -101,7 +101,7 @@ func (a *SessiondApp) attachSubsessionRecord(assembly *SessionAssembly) *subsess
 	if a == nil || assembly == nil || assembly.Store == nil || assembly.Store.Stores == nil {
 		return nil
 	}
-	if a.opts.Role != SessiondRoleSubsession {
+	if !a.roleTable().WritesSubsessionRecord {
 		return nil
 	}
 	ledger := assembly.Store.WorkUnits

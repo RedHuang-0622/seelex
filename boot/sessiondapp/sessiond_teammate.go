@@ -33,6 +33,7 @@ import (
 	policy "github.com/RedHuang-0622/seelex/backend/limit/policy"
 	toolmemory "github.com/RedHuang-0622/seelex/backend/tool/memory"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
+	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
@@ -380,11 +381,17 @@ func assemblyMode(plugins []string) string {
 //   - subsession **不得再嵌套**（本进程已是 subsession，或 spec 要求派生）。
 func resolveTeammateWiring(opts SessiondOptions) (TeammateWiring, error) {
 	var wiring TeammateWiring
+	// 角色装配表按**原始** --role 查（缺省角色由 normalizeSessiond 之后才定）：
+	// 角色缺席或未登记时与今天一样不认装配面，返回零值 wiring。
+	table, ok := shared.RoleAssemblyFor(strings.TrimSpace(opts.Role))
+	if !ok {
+		return wiring, nil
+	}
 	// master 路径（v26 C-5；v30 D8 扩展到 --role=dot-session）：spec 带 dot 段 =
 	// Dot master 宿主。身份包（role_name/plugins/system_prompt）与员工同机制
 	// （plan §4：同一机制），差别只在：master 是 root 主体（不套员工权限轴）、
 	// 宿主自我钉住（C-3）、不带 Task/Lease/Parent（那是 subsession 的派工语义）。
-	if opts.Role == SessiondRoleSession || opts.Role == SessiondRoleDotSession {
+	if table.MasterSpec {
 		if opts.SpecPath == "" {
 			return wiring, nil
 		}
@@ -415,7 +422,7 @@ func resolveTeammateWiring(opts SessiondOptions) (TeammateWiring, error) {
 		}
 		return wiring, nil
 	}
-	if opts.Role != SessiondRoleSubsession ||
+	if !table.TeammateSpec ||
 		(opts.Kind != SessiondKindSubagent && opts.Kind != SessiondKindTeammate) {
 		return wiring, nil
 	}

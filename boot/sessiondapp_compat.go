@@ -3,6 +3,7 @@ package boot
 import (
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
+	"github.com/RedHuang-0622/seelex/boot/shared"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -45,8 +46,8 @@ type SubsessionRecordLedger = sessiondapp.SubsessionRecordLedger
 const protoVersion = contracthub.ProtoVersion
 
 const (
-	SessiondRoleSession    = sessiondapp.SessiondRoleSession
-	SessiondRoleSubsession = sessiondapp.SessiondRoleSubsession
+	SessiondRoleSession    = shared.SessiondRoleSession
+	SessiondRoleSubsession = shared.SessiondRoleSubsession
 	SessiondKindSubagent   = sessiondapp.SessiondKindSubagent
 	SessiondKindTeammate   = sessiondapp.SessiondKindTeammate
 	ToolsPolicyReadOnly    = sessiondapp.ToolsPolicyReadOnly

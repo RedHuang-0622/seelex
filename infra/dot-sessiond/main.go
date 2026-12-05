@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
+	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/internal/buildinfo"
 	"github.com/RedHuang-0622/seelex/internal/pprofhook"
 )
@@ -33,7 +34,7 @@ func main() {
 	showVersion := fs.Bool("version", false, "打印 Version 与 ProtoVersion 后退出")
 	showHealth := fs.Bool("health", false, "打印本进程自检 JSON 后退出（不依赖外部服务）")
 
-	role := fs.String("role", sessiondapp.SessiondRoleDotSession, "dot-session（唯一取值；进程身份即角色）")
+	role := fs.String("role", shared.SessiondRoleDotSession, "dot-session（唯一取值；进程身份即角色）")
 	specPath := fs.String("spec", "", "Dot master 装配 spec（JSON，dot 段必填；读完即删）")
 
 	// 宿主运行参数（与 seelex-sessiond 同口径）。
@@ -54,7 +55,7 @@ func main() {
 		os.Exit(exitUsage)
 	}
 	pprofhook.Start()
-	if *role != sessiondapp.SessiondRoleDotSession {
+	if *role != shared.SessiondRoleDotSession {
 		fmt.Fprintf(os.Stderr, "seelex-dot-sessiond: --role=%q 非法：本进程只承载 dot-session（工程会话请用 seelex-sessiond）\n", *role)
 		os.Exit(exitUsage)
 	}

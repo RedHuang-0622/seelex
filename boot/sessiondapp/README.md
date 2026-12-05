@@ -28,7 +28,8 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 
 | 文件/目录 | 职责 |
 |---|---|
-| `sessiond.go` | `SessiondOptions`、`SessiondApp`、入口装配与 Serve/Shutdown。v30 D8：`--role=dot-session`（Dot 纯管家进程角色，与 session 同一套宿主形状校验与 master spec；产物名独立为 seelex-dot-sessiond）。 |
+| `role_invocations.go` | 角色装配表在调用面上的唯一落点：`applyRoleInvokeTable` 按表裁剪 host.invoke 注册表，表里没登记的协议方法装显式失败（`ErrCapabilityNotProvided`，不静默降级）。 |
+| `sessiond.go` | `SessiondOptions`、`SessiondApp`、入口装配与 Serve/Shutdown。角色差异读 `boot/shared` 的 `RoleAssembly`（`roleTable()`），内核不导出角色常量、不按角色分支。v30 D8：`--role=dot-session`（Dot 纯管家进程角色，与 session 同一套宿主形状校验与 master spec；产物名独立为 seelex-dot-sessiond）。 |
 | `sessiond_host.go` / `hostsock.go` | 宿主注册、心跳、事件上行、命令收件箱与回执关联。 |
 | `sessiond_assembly.go` | 无窗口会话宿主的 Runtime/Store/Application 装配；内含冷启动分段探针（`probeStage`）。 |
 | `teamwork_assembly.go` | backend mono 与 split 宿主共用的 teamwork 后端装配与边界参数注入。 |
@@ -53,6 +54,7 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 ## 核心实现
 
 - `RunSessiond` 是入口唯一装配点；入口只解析 flag 并调用它。
+- **角色装配表（M1）**：角色差异只存在于 `boot/shared/role_assembly.go` 的三张 `RoleAssembly` 表；内核按 `opts.Role` 查表（`RunSessiond` 定稿，裸构造走 `roleTable()` 懒解析），只读字段、不读角色名。裁剪掉的 host.invoke 方法返回 `ErrCapabilityNotProvided`（"本宿主角色不提供 X"），不许静默成功；表里登记但本进程没装出来的方法保持缺席（`METHOD_NOT_IMPLEMENTED`），不伪装成可用。
 - **Dot master 装配（v26）**：`--role=session` + `--spec`（spec.dot 必填，缺 parent/task/lease）= master 宿主：身份包走与 teammate 同一份 `applyTeammateWiring`，回合执行器是 `MasterTurnRunner`（只带能力轴——root 主体不套员工权限轴），`host.register` 自报 `pinned`（C-3，板侧复用 user_pinned 记账），装配事实落会话首事件（role=session / member_kind=dot / dot 身份 / spec_hash）。
 - 冷启动分段探针（观测先行）：`RunSessionAssembly` 对每个既有装配阶段打一行
   `[probe] stage=<name> ms=<n>`（阶段序：`start` / `runtime` / `skills` / `plugins` /

@@ -23,12 +23,11 @@ import (
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
-// sessiond 的角色与档位常量。取值与实施规格 §1 D2/D3 一致，不接受其它拼写。
+// sessiond 的档位常量。取值与实施规格 §1 D2/D3 一致，不接受其它拼写。
+//
+// 角色词表与角色装配表都在 boot/shared（RoleAssembly）：内核不导出角色常量，
+// 也不按角色分支——层差异只出现在装配表与读表字段的调用点（AGENTS.md §8.5）。
 const (
-	SessiondRoleSession    = shared.SessiondRoleSession
-	SessiondRoleSubsession = shared.SessiondRoleSubsession
-	SessiondRoleDotSession = shared.SessiondRoleDotSession
-
 	SessiondKindSubagent = shared.SessiondKindSubagent
 	SessiondKindTeammate = shared.SessiondKindTeammate
 
@@ -92,6 +91,10 @@ type SessiondApp struct {
 	// 里就定下来，而不是 Serve 里现读：`--spec` 必须**尽早**读完即删。
 	wiring TeammateWiring
 
+	// role 是本进程的角色装配表（boot/shared 的事实源）：内核只读字段，不读角色名。
+	// 它在 RunSessiond 里定稿，之后只读。
+	role shared.RoleAssembly
+
 	assembly *SessionAssembly
 	host     *SessiondHost
 
@@ -117,8 +120,13 @@ func RunSessiond(opts SessiondOptions) (*SessiondApp, error) {
 	if err != nil {
 		return nil, err
 	}
+	table, ok := shared.RoleAssemblyFor(normalized.Role)
+	if !ok {
+		return nil, fmt.Errorf("--role=%q 未登记角色装配表（已登记：%s）",
+			normalized.Role, strings.Join(shared.RoleAssemblyRoles(), "|"))
+	}
 	normalized.warn(given)
-	return &SessiondApp{opts: normalized, wiring: wiring}, nil
+	return &SessiondApp{opts: normalized, wiring: wiring, role: table}, nil
 }
 
 // mergeTeammateWiring 把 spec 带下来的事实补进参数（**只补空**：单体 flag 的出现
@@ -142,6 +150,22 @@ func mergeTeammateWiring(opts SessiondOptions, wiring TeammateWiring) SessiondOp
 	return opts
 }
 
+// roleTable 返回本进程的角色装配表。
+//
+// 生产路径在 RunSessiond 里定稿（字段已填，之后只读）；裸构造（NewBareSessiondApp
+// 与用例里的结构体字面量）没有那一步，这里按 opts.Role 现查一次——查不到就是零值表
+// （所有面都不装），与"角色未登记"时的既有行为一致。
+func (a *SessiondApp) roleTable() shared.RoleAssembly {
+	if a == nil {
+		return shared.RoleAssembly{}
+	}
+	if a.role.Role != "" {
+		return a.role
+	}
+	table, _ := shared.RoleAssemblyFor(strings.TrimSpace(a.opts.Role))
+	return table
+}
+
 // subsessionIdentity 返回本进程的子会话身份（非 subsession = nil）。
 //
 // 四格全部取自**本进程自己的 argv/spec**，没有一格是从别处猜的：`sub_id` = 本进程
@@ -153,7 +177,7 @@ func mergeTeammateWiring(opts SessiondOptions, wiring TeammateWiring) SessiondOp
 // `epoch` 同样留空：它由 hub 在 register 里分配，本进程在 register 那一刻还不知道
 // （hub 侧的投影取 lease.Epoch，不看这一格）。
 func (a *SessiondApp) subsessionIdentity() *contracthub.SubsessionIdentity {
-	if a == nil || a.opts.Role != SessiondRoleSubsession {
+	if a == nil || !a.roleTable().SubsessionIdentity {
 		return nil
 	}
 	identity := contracthub.SubsessionIdentity{
@@ -202,7 +226,7 @@ func (a *SessiondApp) Serve() error {
 		return errors.New("boot: 宿主缺少 -store（数据根）：不落盘的宿主等于把会话做成一次性的")
 	}
 	scope := storesession.SessionScope(a.opts.SessionID)
-	if a.opts.Role == SessiondRoleSubsession {
+	if a.roleTable().SubsessionScope {
 		scope = storesession.SubsessionScope(
 			a.opts.SessionID,
 			strings.TrimSpace(a.opts.Persistence) == string(workunit.PersistenceEphemeral),
@@ -245,7 +269,7 @@ func (a *SessiondApp) Serve() error {
 	// 每回合的权限轴与能力轴由 TeammateTurnRunner 按构造放进 ctx。
 	turn := TurnRunner(hostTurnRunner(assembly))
 	var firstEvent map[string]any
-	if a.opts.Role == SessiondRoleSubsession && !a.wiring.IsZero() {
+	if a.roleTable().TeammateTurnFace && !a.wiring.IsZero() {
 		if err := a.applyTeammateWiring(assembly); err != nil {
 			record.finish(err)
 			_ = a.Shutdown()
@@ -256,7 +280,7 @@ func (a *SessiondApp) Serve() error {
 			Wiring:  a.wiring,
 			Runtime: assembly.Runtime,
 		}
-		firstEvent = a.wiring.firstEventPayload(SessiondRoleSubsession, SessiondKindTeammate)
+		firstEvent = a.wiring.firstEventPayload(a.opts.Role, SessiondKindTeammate)
 	}
 	// Dot master 装配面（v26 C-5）：身份包与员工同机制（applyTeammateWiring 一份），
 	// 差异只在回合执行器——master 是 root 主体，只带能力轴（MasterTurnRunner）。
@@ -270,7 +294,7 @@ func (a *SessiondApp) Serve() error {
 			_ = a.Shutdown()
 			return err
 		}
-		if a.opts.Role != SessiondRoleDotSession {
+		if a.roleTable().MasterTurnPluginsFromWiring {
 			dotTurnPlugins = append([]string(nil), a.wiring.Plugins...)
 		}
 		turn = &MasterTurnRunner{
@@ -287,7 +311,7 @@ func (a *SessiondApp) Serve() error {
 		// v30 D8：dot-session 是纯管家进程——工具面按白名单物理拔手（注册表里
 		// 连定义都不存在），Dot 本体绝不看代码/不跑命令。role=session 的既有
 		// master 面不变（v30 的 ChatSession 迁移完成后随 M1 收敛到 dot-session）。
-		if a.opts.Role == SessiondRoleDotSession {
+		if a.roleTable().StewardToolWhitelist {
 			a.applyDotStewardToolWhitelist(assembly)
 		}
 		// v30 M2 尾巴：同室多 Dot 人设切换层（S02/S05 活体）——按仲裁随输入
@@ -316,7 +340,7 @@ func (a *SessiondApp) Serve() error {
 	// "这一步在干什么"。标记打在**执行器最外层**，覆盖 teammate 与裸装配两种
 	// 子会话（判据 2 要的是子进程自己的工具步，与装没装员工装配面无关）。
 	// 非 subsession 的宿主不装：本进程不承载子会话，工具步不属于任何子进程。
-	if a.opts.Role == SessiondRoleSubsession {
+	if a.roleTable().SubsessionScene {
 		turn = &subsessionSceneTurnRunner{Inner: turn}
 	}
 	// 记录装饰层包在**最外层**：每回合的产出与结论落进"本进程那条记录"
@@ -385,7 +409,7 @@ func (a *SessiondApp) Serve() error {
 		// 单元方法注册表（W4）：板 → 宿主的读面落在这里——**执行体在 sessiond**，
 		// 用的是本进程刚打开的那一份 store（`assembly.Store`），不新开数据根。
 		// 板侧因此不再持有读面的 store 句柄（见 boot/hub.go 的 Reads 注释）。
-		Invocations: mergeInvokeHandlers(
+		Invocations: applyRoleInvokeTable(mergeInvokeHandlers(
 			sessionReadInvocationsOf(assembly, a.opts.StorePath),
 			SessionGoalInvocations(assembly),
 			SessionSubagentDetailInvocations(assembly),
@@ -397,7 +421,7 @@ func (a *SessiondApp) Serve() error {
 			SessionP5Invocations(assembly),
 			SessionP6Invocations(assembly),
 			SessionSettingsInvocations(assembly),
-		),
+		), a.roleTable()),
 		// 子进程身份（wi-m2-progress-producer）：子会话进程在 register 时带 `parent` 块，
 		// hub 才认得出"这条连接是我父会话派出来的那一个"。不带，本进程推进去的每一帧
 		// 进度都会被当成"给一个不存在的摘要"丢弃（板上 0 帧的第二个原因）。
@@ -457,7 +481,7 @@ func (a *SessiondApp) Serve() error {
 	// 强杀路径的子侧兜底（wi-m1c-reap）：subsession 自己盯父进程，父没了就 drain 退出。
 	// 放在这里（而不是更早）：监控输出里那句"父 pid=…"与宿主回显同序；父若在这之前
 	// 就没了，子进程本来也连不上板、走的是另一条失败路。
-	if a.opts.Role == SessiondRoleSubsession {
+	if a.roleTable().WatchesParentProcess {
 		stopParentWatch, _ := a.watchParentProcess()
 		defer stopParentWatch()
 	}
@@ -530,7 +554,7 @@ func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable,
 		StorePath: a.opts.StorePath, StateDir: a.opts.StateDir, PipePath: a.opts.PipePath,
 		// 本进程自己是不是一层：来自 argv 的 --role（装配时就知道），不从环境推测。
 		// 它决定"子进程的祖先层数"要不要 +1（见 childEnv）与派生早拒（见 start）。
-		SelfIsSubsession: a.opts.Role == SessiondRoleSubsession,
+		SelfIsSubsession: a.roleTable().SelfIsSubsession,
 		// 父侧读结果（阶段 4 父侧）：子进程写的是同一棵树，父在 `Wait()` 之后读它。
 		WorkUnits: ledger,
 		Out:       a.opts.Out, ErrOut: a.opts.ErrOut,
@@ -672,7 +696,7 @@ func (a *SessiondApp) wireSubsessionProgress(host subsessionProgressSender, asse
 		return
 	}
 	assembly.Progress.SetOutput(a.opts.ErrOut)
-	if a.opts.Role != SessiondRoleSubsession {
+	if !a.roleTable().ReportsSubsessionProgress {
 		assembly.Progress.Disable(fmt.Sprintf(
 			"本进程 role=%s（进度只由子进程上报：sub_id 必须与父宿主 spawned 报的那个键逐字相同）",
 			a.opts.Role))
@@ -690,7 +714,7 @@ func (a *SessiondApp) Shutdown() error {
 			a.host = nil
 		}
 		if a.assembly != nil {
-			if a.opts.Role == SessiondRoleSubsession &&
+			if a.roleTable().EphemeralWorkspaceCleanup &&
 				strings.TrimSpace(a.opts.Persistence) == string(workunit.PersistenceEphemeral) &&
 				a.assembly.Store != nil && a.assembly.Store.Router != nil {
 				parentWS := strings.TrimSpace(a.wiring.Execution.ParentWorkspaceID)
@@ -758,9 +782,10 @@ func (a *SessiondApp) Health() Health {
 		detail += " role_name=" + a.wiring.RoleName + " tools=" + a.wiring.ToolsPolicy +
 			" plugins=" + strings.Join(a.wiring.Plugins, ",")
 	}
-	appName := "seelex-sessiond"
-	if a.opts.Role == SessiondRoleDotSession {
-		appName = "seelex-dot-sessiond"
+	appName := a.roleTable().AppName
+	if appName == "" {
+		// 角色未登记（裸构造 / 未知角色）：退回缺省角色的进程名，不报空名。
+		appName = shared.DefaultRoleAssembly().AppName
 	}
 	return NewHealth(appName, a.opts.Version, false,
 		"宿主主循环已接线（register/heartbeat/append/deliver）；subsession 装配面（--plugin/--spec/权限只收窄）随 wi-p2-sub",
@@ -778,14 +803,16 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 	if opts.Version == "" {
 		return opts, errors.New("boot: sessiond 缺少 Version（应由入口传入 internal/buildinfo.Version）")
 	}
-	opts.Role = orDefault(strings.TrimSpace(opts.Role), SessiondRoleSession)
+	opts.Role = orDefault(strings.TrimSpace(opts.Role), shared.DefaultRoleAssembly().Role)
 	opts.Kind = orDefault(strings.TrimSpace(opts.Kind), SessiondKindSubagent)
 	opts.Persistence = strings.ToLower(strings.TrimSpace(opts.Persistence))
 	opts.ToolsPolicy = orDefault(strings.TrimSpace(opts.ToolsPolicy), ToolsPolicyReadOnly)
 	opts.ParentUPID = strings.TrimSpace(opts.ParentUPID)
 
-	if opts.Role != SessiondRoleSession && opts.Role != SessiondRoleSubsession && opts.Role != SessiondRoleDotSession {
-		return opts, fmt.Errorf("--role=%q 非法：只接受 session|subsession|dot-session", opts.Role)
+	table, ok := shared.RoleAssemblyFor(opts.Role)
+	if !ok {
+		return opts, fmt.Errorf("--role=%q 非法：只接受 %s",
+			opts.Role, strings.Join(shared.RoleAssemblyRoles(), "|"))
 	}
 	if opts.Kind != SessiondKindSubagent && opts.Kind != SessiondKindTeammate {
 		return opts, fmt.Errorf("--kind=%q 非法：只接受 subagent|teammate", opts.Kind)
@@ -801,10 +828,10 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 	if opts.IdleSuspend < 0 {
 		return opts, fmt.Errorf("--idle-suspend=%s 非法：阈值不得为负（0|off = 关闭；休眠 ≠ 退出）", opts.IdleSuspend)
 	}
-	if opts.Role == SessiondRoleSubsession && opts.ParentUPID == "" {
+	if table.RequiresParent && opts.ParentUPID == "" {
 		return opts, errors.New("--role=subsession 必须带 --parent-upid（subsession 不许无父）")
 	}
-	if opts.Role == SessiondRoleSubsession {
+	if table.AcceptsKindTeammate || table.AcceptsPersistence || table.NestingGate {
 		// 兼容一版旧 --kind=teammate：内部归一为 --kind=subagent --persistence=bound 并告警。
 		if opts.Kind == SessiondKindTeammate {
 			_, _ = fmt.Fprintln(opts.ErrOut, "[sessiond] 警告：--kind=teammate 已废弃，已自动归一为 --kind=subagent --persistence=bound（请尽快改用新参数）")
@@ -829,7 +856,7 @@ func normalizeSessiond(opts SessiondOptions) (SessiondOptions, error) {
 	// dot-session（v30 D8）与 session 同一套宿主形状校验：顶层、无父、只有 --spec
 	// 可以进 Dot master 形态。差异只有两处且都走装配点：工具面白名单（物理拔手）
 	// 与进程应用名（seelex-dot-sessiond）。
-	if opts.Role == SessiondRoleSession || opts.Role == SessiondRoleDotSession {
+	if table.RejectsParent || !table.AcceptsKindTeammate || !table.AcceptsPersistence || !table.AcceptsAssemblyFlags {
 		if opts.ParentUPID != "" {
 			return opts, errors.New("--parent-upid 只用于 --role=subsession")
 		}
