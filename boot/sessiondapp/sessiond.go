@@ -237,6 +237,7 @@ func (a *SessiondApp) Serve() error {
 		a.opts.SessionID,
 		a.wiring.Execution.ParentWorkspaceID,
 		scope,
+		a.roleTable(),
 	)
 	if err != nil {
 		return err

@@ -19,6 +19,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
+	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/host"
@@ -261,12 +262,14 @@ func sessionHostRuntimeLimits(base limit.RuntimeLimits) limit.RuntimeLimits {
 // sessionID 是本进程承载的会话：写权边界（D11）由它定——宿主只写自己那个会话，
 // 跨会话破坏性操作（删/淘汰/退役/保留策略）一律交给 hub（见 store/writescope.go）。
 func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*SessionAssembly, error) {
-	return runSessionAssemblyWithScope(storePath, sessionID, parentWorkspaceID, storesession.SessionScope(sessionID))
+	return runSessionAssemblyWithScope(storePath, sessionID, parentWorkspaceID,
+		storesession.SessionScope(sessionID), shared.DefaultRoleAssembly())
 }
 
 func runSessionAssemblyWithScope(
 	storePath, sessionID, parentWorkspaceID string,
 	scope *storesession.WriteScope,
+	table shared.RoleAssembly,
 ) (*SessionAssembly, error) {
 	// 冷启动分段探针（观测先行）：每个既有装配阶段一行 `[probe] stage=<name> ms=<n>`。
 	// 阶段顺序、错误语义与探针引入前逐字节一致——这里只插表，不动任何分支。
@@ -297,14 +300,18 @@ func runSessionAssemblyWithScope(
 	// 于是子进程"没有任何工具活动来源"，`host.subsession.progress` 无话可报。
 	// 只调用既有接口（`Runtime.SetSubagentToolCallback` → `subagent.ToolEventState.SetCallback`），
 	// backend 一行不改；帧的形状与上限全在 subsession_progress.go。
-	out.Progress = NewSubsessionProgressReporter(sessionID, nil)
-	attachSubagentToolProgress(runtime, out.Progress)
+	if table.SubsessionProgressReporter {
+		out.Progress = NewSubsessionProgressReporter(sessionID, nil)
+		attachSubagentToolProgress(runtime, out.Progress)
+	}
 	// 强制打开多进程开关（D11）：档 B 的前提就是"每会话一进程共写同一数据根"，
 	// 一致性由 per-session lease + epoch 补上（D12），不靠数据根文件锁。
 	// 关着它的话，hub 先起就会把宿主锁在门外——那不是"更安全"，是"跑不起来"。
 	runtimeLimits.Runtime = sessionHostRuntimeLimits(runtimeLimits.Runtime)
 	stageMark = time.Now()
-	runtime.RegisterBuiltins()
+	if table.RegisterBuiltinTools {
+		runtime.RegisterBuiltins()
+	}
 	skillRegistry := InitSkillSystem()
 	probeStage("skills", stageMark)
 	stageMark = time.Now()
@@ -333,7 +340,9 @@ func runSessionAssemblyWithScope(
 	out.closeStack = append(out.closeStack, func() { _ = st.Close() })
 	runtime.AttachHistoryRouter(st.Router)
 	runtime.AttachMediaStore(st.Media)
-	runtime.AttachSubSessionStore(st.WorkUnits)
+	if table.AttachSubSessionStore {
+		runtime.AttachSubSessionStore(st.WorkUnits)
+	}
 	probeStage("store", stageMark)
 	stageMark = time.Now()
 	events := event.NewEventHub()
@@ -351,26 +360,37 @@ func runSessionAssemblyWithScope(
 		}
 		return fresh
 	}, runtime.Tracer())
-	RegisterProductTools(runtime, pluginManager, engine, approval, skillRegistry)
+	if table.RegisterProductTools {
+		RegisterProductTools(runtime, pluginManager, engine, approval, skillRegistry)
+	}
 	// 定时任务运维工具（board / manage）：注册在进程级 Runtime 上，主代理会话与
 	// worker 任务会话共用同一份工具表；可见性由权限路由组裁决（board=ro，所有
 	// 主体可读；manage=ctl，现由主代理持有）。状态仍是调度器那一份全局台账——下面
 	// 的 RegisterScheduledTaskCapability / RestoreScheduledTasks 装配的是同一个 scheduler。
-	RegisterScheduledTaskTools(runtime)
+	if table.RegisterScheduledTaskTools {
+		RegisterScheduledTaskTools(runtime)
+	}
 	// M4/M7 Agent Profile 目录与 agent_* 工具面：派发时装配不可变快照 + 主代理 overlay。
-	if profiles, pErr := agentprofile.NewRegistry(resolveBuiltinAgentsDir(), filepath.Join(storePath, "..", "agents"), ""); pErr == nil {
-		runtime.SetAgentProfileRegistry(profiles)
-		agentprofile.RegisterTools(runtime, profiles)
-		runtime.SetMainAgentOverlay(agentprofile.MainAgentOverlay(profiles))
+	if table.RegisterAgentProfileTools {
+		if profiles, pErr := agentprofile.NewRegistry(resolveBuiltinAgentsDir(), filepath.Join(storePath, "..", "agents"), ""); pErr == nil {
+			runtime.SetAgentProfileRegistry(profiles)
+			agentprofile.RegisterTools(runtime, profiles)
+			runtime.SetMainAgentOverlay(agentprofile.MainAgentOverlay(profiles))
+		}
 	}
 	// M2 统一跨进程派发端口（workstream.Dispatcher → fork_subagents & goal_done 在飞门禁）。
-	workstreamDispatcher := workstream.NewDispatcher(
-		&host.WorkstreamExecutorAdapter{Runtime: runtime},
-		&host.WorkstreamJobLedgerAdapter{Runtime: runtime},
-	)
-	runtime.SetDispatchPort(workstreamDispatcher)
-	if err := ActivateDefaultPlugin(pluginManager, nil); err != nil {
-		return fail(err)
+	var workstreamDispatcher *workstream.Dispatcher
+	if table.InstallDispatchPort {
+		workstreamDispatcher = workstream.NewDispatcher(
+			&host.WorkstreamExecutorAdapter{Runtime: runtime},
+			&host.WorkstreamJobLedgerAdapter{Runtime: runtime},
+		)
+		runtime.SetDispatchPort(workstreamDispatcher)
+	}
+	if table.ActivateDefaultPlugin {
+		if err := ActivateDefaultPlugin(pluginManager, nil); err != nil {
+			return fail(err)
+		}
 	}
 	sessionManager := InitSessionManager(st.Router, engine)
 	probeStage("engine", stageMark)
@@ -380,8 +400,10 @@ func runSessionAssemblyWithScope(
 		return fail(err)
 	}
 	taskStates := NewSessionTaskStateStore(st.TaskStates, workspaces)
-	if err := ConfigureTeamwork(runtime, st.Teamwork, st.Boards, workspaces, runtimeLimits, out.TeamworkResetter); err != nil {
-		return fail(err)
+	if table.AssembleTeamwork {
+		if err := ConfigureTeamwork(runtime, st.Teamwork, st.Boards, workspaces, runtimeLimits, out.TeamworkResetter); err != nil {
+			return fail(err)
+		}
 	}
 	// 权限 v2 S1 启动门禁（fail-closed）：到这里静态工具面已全部注册
 	// （RegisterBuiltins / RegisterProductTools / RegisterScheduledTaskTools /
@@ -461,24 +483,30 @@ func runSessionAssemblyWithScope(
 		runtime.SetRoleTurnCancelRegistrar(components.Session.Domain.RegisterRoleTurn)
 	}
 	// M3 D14：将 workstream 在飞计数接进 goal_done 门禁（生产路径实时生效）。
-	components.Admin.Goal.SetInFlightDispatches(workstreamDispatcher.InFlightCount)
+	if workstreamDispatcher != nil {
+		components.Admin.Goal.SetInFlightDispatches(workstreamDispatcher.InFlightCount)
+	}
 	// Goal 工具族（goal_begin/update/status/done）是 `$goal` skill 的入口，也是
 	// goal_* 计划面可见性门禁的开关（GoalActive）。它必须在 Application 装配后
 	// 注册——handler 就是 Goal 应用本身；注册完再跑一次声明门禁，因为启动门禁
 	// 此前只覆盖到 ConfigureTeamwork 的静态工具面。
-	RegisterGoalTools(runtime, components.Admin.Goal)
+	if table.RegisterGoalTools {
+		RegisterGoalTools(runtime, components.Admin.Goal)
+	}
 	// skill_activate（模型侧激活插件技能）同样必须在 Application 之后注册：
 	// handler 就是应用的 ActivateSkill（压 promptStack + 会话通知），候选表随
 	// switch_plugin 切换。此前只有测试调用过注册函数，生产 sessiond 里根本没注册，
 	// 结果是所有插件的 include 写了 skill_activate 也拿不到工具（实测 office 插件
 	// 可见工具只有 9 个、模型只能退回 read_file 读 SKILL.md）。
-	RegisterSkillActivateTool(runtime, skillRegistry, func(name string) (skill.Skill, error) {
-		info, err := components.Policy.Switch.ActivateSkill(name)
-		if err != nil {
-			return skill.Skill{}, err
-		}
-		return skill.Skill{Name: info.Name, Description: info.Description, Prompt: info.Prompt}, nil
-	})
+	if table.RegisterSkillActivateTool {
+		RegisterSkillActivateTool(runtime, skillRegistry, func(name string) (skill.Skill, error) {
+			info, err := components.Policy.Switch.ActivateSkill(name)
+			if err != nil {
+				return skill.Skill{}, err
+			}
+			return skill.Skill{Name: info.Name, Description: info.Description, Prompt: info.Prompt}, nil
+		})
+	}
 	if err := runtime.ValidateToolDeclarations(); err != nil {
 		return fail(err)
 	}
@@ -486,12 +514,14 @@ func runSessionAssemblyWithScope(
 		ScheduledPromptExecutor: ScheduledPromptExecutor(app),
 		SchedulerObserver:       components.Runtime.Runtime.Refresh,
 	})
-	RegisterScheduledTaskCapability(runtime)
-	stageMark = time.Now()
-	if restored, skipped, restoreErr := runtime.RestoreScheduledTasks(); restoreErr != nil {
-		fmt.Fprintf(os.Stderr, "scheduled tasks: restore failed: %v\n", restoreErr)
-	} else if restored > 0 || skipped > 0 {
-		fmt.Fprintf(os.Stderr, "scheduled tasks: restored=%d skipped=%d\n", restored, skipped)
+	if table.ScheduledTaskCapability {
+		RegisterScheduledTaskCapability(runtime)
+		stageMark = time.Now()
+		if restored, skipped, restoreErr := runtime.RestoreScheduledTasks(); restoreErr != nil {
+			fmt.Fprintf(os.Stderr, "scheduled tasks: restore failed: %v\n", restoreErr)
+		} else if restored > 0 || skipped > 0 {
+			fmt.Fprintf(os.Stderr, "scheduled tasks: restored=%d skipped=%d\n", restored, skipped)
+		}
 	}
 	probeStage("scheduled", stageMark)
 	probeStage("total", assemblyStart)

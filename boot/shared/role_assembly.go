@@ -13,8 +13,9 @@ import "sort"
 // 任何新包都会让 TestSessiondBinaryClosureRatchet 变红，而 plan 禁止为转绿上调上限；
 // 本包已在两个二进制的闭包里，且本就是角色词表的事实源。
 //
-// 字段分三组：身份与校验面、生命周期面、调用面。装配链的按表守卫（M1b）在
-// 装配面字段落地后追加；本文件此刻不含装配面字段，避免留下没有任何表使用的死字段。
+// 字段分四组：身份与校验面、生命周期面、装配面、调用面。装配链
+// （boot/sessiondapp/sessiond_assembly.go）按装配面字段守卫；M1b 三张表全开，
+// M5/M6 按角色收窄。
 type RoleAssembly struct {
 	// Role 是本表登记的角色名（与 --role 的取值逐字相同；查表键）。
 	Role string
@@ -65,6 +66,32 @@ type RoleAssembly struct {
 	// StewardToolWhitelist：工具面按纯管家白名单物理拔手。
 	StewardToolWhitelist bool
 
+	// —— 装配面（M1b：三张表全开；M5/M6 按角色收窄）——
+	// RegisterBuiltinTools：注册内建工具面（read_file/write_file/bash/glob/grep 族）。
+	RegisterBuiltinTools bool
+	// ActivateDefaultPlugin：激活宿主默认插件。
+	ActivateDefaultPlugin bool
+	// AttachSubSessionStore：把子会话记录存储挂进执行面。
+	AttachSubSessionStore bool
+	// RegisterProductTools：注册产品工具面（get_time/web_search/mcp_*/switch_*/ask_approve 等）。
+	RegisterProductTools bool
+	// RegisterScheduledTaskTools：注册定时任务运维工具面。
+	RegisterScheduledTaskTools bool
+	// RegisterAgentProfileTools：装配 Agent Profile 目录与 agent_* 工具面。
+	RegisterAgentProfileTools bool
+	// InstallDispatchPort：装跨进程派发端口（fork_subagents / goal_done 的在飞门禁）。
+	InstallDispatchPort bool
+	// AssembleTeamwork：装 teamwork 后端（goal_*/team_*/subagent_*/jobs_manage）。
+	AssembleTeamwork bool
+	// SubsessionProgressReporter：建子会话进度上报器并接工具活动回调。
+	SubsessionProgressReporter bool
+	// RegisterGoalTools：注册 goal_begin/update/status/done。
+	RegisterGoalTools bool
+	// RegisterSkillActivateTool：注册 skill_activate。
+	RegisterSkillActivateTool bool
+	// ScheduledTaskCapability：注册调度能力并恢复已落盘的定时任务。
+	ScheduledTaskCapability bool
+
 	// —— 调用面 ——
 	// Methods 是本角色提供的 host.invoke 方法名（与 application/hub 的
 	// UnitMethod* 常量逐字相同；e2e 的门禁用例把两者钉在一起）。
@@ -110,39 +137,75 @@ var sessionRoleAssembly = RoleAssembly{
 	RejectsParent:               true,
 	MasterSpec:                  true,
 	MasterTurnPluginsFromWiring: true,
+	RegisterBuiltinTools:        true,
+	ActivateDefaultPlugin:       true,
+	AttachSubSessionStore:       true,
+	RegisterProductTools:        true,
+	RegisterScheduledTaskTools:  true,
+	RegisterAgentProfileTools:   true,
+	InstallDispatchPort:         true,
+	AssembleTeamwork:            true,
+	SubsessionProgressReporter:  true,
+	RegisterGoalTools:           true,
+	RegisterSkillActivateTool:   true,
+	ScheduledTaskCapability:     true,
 	Methods:                     allHostInvokeMethods,
 }
 
 // subsessionRoleAssembly 是子会话宿主（一进程一活）。
 var subsessionRoleAssembly = RoleAssembly{
-	Role:                      SessiondRoleSubsession,
-	AppName:                   "seelex-sessiond",
-	RequiresParent:            true,
-	AcceptsKindTeammate:       true,
-	AcceptsPersistence:        true,
-	AcceptsAssemblyFlags:      true,
-	NestingGate:               true,
-	TeammateSpec:              true,
-	SubsessionScope:           true,
-	WritesSubsessionRecord:    true,
-	SubsessionIdentity:        true,
-	SelfIsSubsession:          true,
-	SubsessionScene:           true,
-	ReportsSubsessionProgress: true,
-	WatchesParentProcess:      true,
-	EphemeralWorkspaceCleanup: true,
-	TeammateTurnFace:          true,
-	Methods:                   allHostInvokeMethods,
+	Role:                       SessiondRoleSubsession,
+	AppName:                    "seelex-sessiond",
+	RequiresParent:             true,
+	AcceptsKindTeammate:        true,
+	AcceptsPersistence:         true,
+	AcceptsAssemblyFlags:       true,
+	NestingGate:                true,
+	TeammateSpec:               true,
+	SubsessionScope:            true,
+	WritesSubsessionRecord:     true,
+	SubsessionIdentity:         true,
+	SelfIsSubsession:           true,
+	SubsessionScene:            true,
+	ReportsSubsessionProgress:  true,
+	WatchesParentProcess:       true,
+	EphemeralWorkspaceCleanup:  true,
+	TeammateTurnFace:           true,
+	RegisterBuiltinTools:       true,
+	ActivateDefaultPlugin:      true,
+	AttachSubSessionStore:      true,
+	RegisterProductTools:       true,
+	RegisterScheduledTaskTools: true,
+	RegisterAgentProfileTools:  true,
+	InstallDispatchPort:        true,
+	AssembleTeamwork:           true,
+	SubsessionProgressReporter: true,
+	RegisterGoalTools:          true,
+	RegisterSkillActivateTool:  true,
+	ScheduledTaskCapability:    true,
+	Methods:                    allHostInvokeMethods,
 }
 
 // dotRoleAssembly 是 Dot 纯管家宿主（工具面按白名单物理拔手）。
 var dotRoleAssembly = RoleAssembly{
-	Role:                 SessiondRoleDotSession,
-	AppName:              "seelex-dot-sessiond",
-	RejectsParent:        true,
-	MasterSpec:           true,
-	StewardToolWhitelist: true,
-	Methods:              allHostInvokeMethods,
+	Role:                       SessiondRoleDotSession,
+	AppName:                    "seelex-dot-sessiond",
+	RejectsParent:              true,
+	MasterSpec:                 true,
+	StewardToolWhitelist:       true,
+	RegisterBuiltinTools:       true,
+	ActivateDefaultPlugin:      true,
+	AttachSubSessionStore:      true,
+	RegisterProductTools:       true,
+	RegisterScheduledTaskTools: true,
+	RegisterAgentProfileTools:  true,
+	InstallDispatchPort:        true,
+	AssembleTeamwork:           true,
+	SubsessionProgressReporter: true,
+	RegisterGoalTools:          true,
+	RegisterSkillActivateTool:  true,
+	ScheduledTaskCapability:    true,
+	Methods:                    allHostInvokeMethods,
 }
 
 // roleAssemblyOrder 是登记顺序：查表与报错文案都按它（缺省角色排在第一）。

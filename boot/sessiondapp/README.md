@@ -55,6 +55,9 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 
 - `RunSessiond` 是入口唯一装配点；入口只解析 flag 并调用它。
 - **角色装配表（M1）**：角色差异只存在于 `boot/shared/role_assembly.go` 的三张 `RoleAssembly` 表；内核按 `opts.Role` 查表（`RunSessiond` 定稿，裸构造走 `roleTable()` 懒解析），只读字段、不读角色名。裁剪掉的 host.invoke 方法返回 `ErrCapabilityNotProvided`（"本宿主角色不提供 X"），不许静默成功；表里登记但本进程没装出来的方法保持缺席（`METHOD_NOT_IMPLEMENTED`），不伪装成可用。
+  装配链（`sessiond_assembly.go`）同样按表守卫：内建工具面、默认插件激活、子会话存储挂载、
+  产品工具面、定时任务工具、Agent Profile、派发端口、teamwork 后端、进度上报器、goal 工具、
+  skill_activate、调度能力共 12 个面各由一个字段控制；M1b 三张表全开（行为不变），M5/M6 按角色收窄。
 - **Dot master 装配（v26）**：`--role=session` + `--spec`（spec.dot 必填，缺 parent/task/lease）= master 宿主：身份包走与 teammate 同一份 `applyTeammateWiring`，回合执行器是 `MasterTurnRunner`（只带能力轴——root 主体不套员工权限轴），`host.register` 自报 `pinned`（C-3，板侧复用 user_pinned 记账），装配事实落会话首事件（role=session / member_kind=dot / dot 身份 / spec_hash）。
 - 冷启动分段探针（观测先行）：`RunSessionAssembly` 对每个既有装配阶段打一行
   `[probe] stage=<name> ms=<n>`（阶段序：`start` / `runtime` / `skills` / `plugins` /

@@ -63,7 +63,7 @@ go test ./boot/shared ./boot/hubapp ./boot/sessiondapp ./boot/frontendapp ./boot
 
 ### role_assembly.go
 
-- `type RoleAssembly struct{ ... }` —— 身份与校验面 / 生命周期面 / 调用面三组字段。
+- `type RoleAssembly struct{ ... }` —— 身份与校验面 / 生命周期面 / 装配面 / 调用面四组字段。
 - `func DefaultRoleAssembly() RoleAssembly`
 - `func RoleAssemblyFor(role string) (RoleAssembly, bool)`
 - `func RoleAssemblyRoles() []string`
