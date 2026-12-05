@@ -115,3 +115,15 @@ func TestWriterChainOnlyFillsOwnFacts(t *testing.T) {
 		t.Fatal("nil writer must fail loudly")
 	}
 }
+
+// TestWriterWithoutRecorderFailsLoud 钉住「链没装末端（未装配存储）时**显式报错**」：
+// 记录是恢复用的证据，静默丢掉就是「重启失忆」被当成正常。
+//
+// 这条判据原先落在根 `store` 包（store/unit_record_writer_test.go），
+// 与本包的 TestWriterChainOnlyFillsOwnFacts 重复；M3-1 把唯一实现收敛到领域包后，
+// 根包那份重复用例已删除（根包不得 import 领域包 store/workunit）。
+func TestWriterWithoutRecorderFailsLoud(t *testing.T) {
+	if err := NewWriter(nil).Save("project", "main", Record{NodeID: "n", SessionID: "s"}); err == nil {
+		t.Fatal("链没装末端时必须报错，不许静默丢记录")
+	}
+}

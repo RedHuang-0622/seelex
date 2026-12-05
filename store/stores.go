@@ -16,7 +16,6 @@ import (
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 	storetask "github.com/RedHuang-0622/seelex/store/task"
 	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
-	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 // Stores is the composition-root value object. Every field is a concrete,
@@ -32,7 +31,6 @@ type Stores struct {
 	Roles           *storerole.Store
 	RolePermissions *storerole.PermissionStore
 	ToolRecords     *storerecord.Store
-	WorkUnits       *storeworkunit.SessionStore
 	Media           *storeartifact.SessionStore
 	RoleSessions    *RoleSessionAdapter
 	// LeaseEpochs 是每会话写权 epoch 的持久行；Leases 是它的仲裁面
@@ -69,7 +67,6 @@ func OpenStoresScoped(defaultPath string, scope *storesession.WriteScope, limits
 	router := &Router{repository: repository}
 	router.opsCond = sync.NewCond(&router.opsMu)
 	layout := jsonRepository.layout
-	router.workUnits = storeworkunit.NewSessionStore(workunitSessionRoots{router: router})
 	rolePermissions := storerole.NewPermissionStore(rolePermissionLayout{router: router})
 	media := storeartifact.NewSessionStore(layout.artifacts, artifactScopeResolver{router: router})
 	roleSessions := NewRoleSessionAdapter(router)
@@ -86,7 +83,6 @@ func OpenStoresScoped(defaultPath string, scope *storesession.WriteScope, limits
 		Roles:           layout.roles,
 		RolePermissions: rolePermissions,
 		ToolRecords:     layout.records,
-		WorkUnits:       router.workUnits,
 		Media:           media,
 		RoleSessions:    roleSessions,
 		LeaseEpochs:     leaseEpochs,

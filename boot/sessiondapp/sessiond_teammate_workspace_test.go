@@ -104,7 +104,7 @@ func TestParentWorkspaceIDReachesSpecWiringAndRouter(t *testing.T) {
 	if got := assembly.Store.Router.Workspace(); got != projectWorkspaceID {
 		t.Fatalf("子 Router.Workspace() = %q，want %q", got, projectWorkspaceID)
 	}
-	if got := assembly.Store.WorkUnits.ProjectID(); got != projectWorkspaceID {
+	if got := assembly.WorkUnits.ProjectID(); got != projectWorkspaceID {
 		t.Fatalf("子 WorkUnits.ProjectID() = %q，want %q（回读坐标系必须同格）", got, projectWorkspaceID)
 	}
 }

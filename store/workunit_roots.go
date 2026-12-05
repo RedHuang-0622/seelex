@@ -2,25 +2,29 @@ package store
 
 import (
 	"errors"
-
-	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
-// workunitSessionRoots 是 Session 存储布局到 WorkUnit 记录存储的唯一适配器。
+// WorkUnitSessionRoots 是 Session 存储布局到 WorkUnit 记录存储的唯一适配器。
 // 它只解析显式作用域对应的主会话根；记录编码、原子写与缺失语义都在
 // store/workunit。
-type workunitSessionRoots struct {
+//
+// M3-1：根包**不再 import 领域包**（依赖方向单向）。本类型只实现领域包定义的
+// 端口（store/workunit.SessionRootResolver），记录存储本体由组合根按角色需要
+// 自行打开：workunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))。
+type WorkUnitSessionRoots struct {
 	router *Router
 }
 
-func (roots workunitSessionRoots) CurrentProjectID() string {
+// CurrentProjectID 返回解析器当前的稳定项目键（未装配时为空）。
+func (roots WorkUnitSessionRoots) CurrentProjectID() string {
 	if roots.router == nil {
 		return ""
 	}
 	return roots.router.Workspace()
 }
 
-func (roots workunitSessionRoots) WithSessionRoot(projectID, sessionID string, fn func(root string) error) error {
+// WithSessionRoot 在显式项目/主会话作用域下解析主会话存储根并交给调用方。
+func (roots WorkUnitSessionRoots) WithSessionRoot(projectID, sessionID string, fn func(root string) error) error {
 	if roots.router == nil {
 		return errors.New("session storage: workunit roots are not assembled")
 	}
@@ -37,10 +41,10 @@ func (roots workunitSessionRoots) WithSessionRoot(projectID, sessionID string, f
 	})
 }
 
-// NewWorkUnitSessionStore 构造绑定 Router 的 WorkUnit 会话记录入口。
+// NewWorkUnitSessionRoots 构造绑定 Router 的 WorkUnit 会话根适配器。
 //
-// 生产装配优先使用 Stores.WorkUnits；该构造器保留给独立测试基座和显式
-// composition root 使用，不暴露任何记录读写实现。
-func NewWorkUnitSessionStore(router *Router) *storeworkunit.SessionStore {
-	return storeworkunit.NewSessionStore(workunitSessionRoots{router: router})
+// 根包只提供**路径适配**：记录存储本体在 store/workunit，由组合根按角色需要
+// 自行打开（生产装配见 boot/sessiondapp 的 openWorkUnitSessionStore）。
+func NewWorkUnitSessionRoots(router *Router) WorkUnitSessionRoots {
+	return WorkUnitSessionRoots{router: router}
 }

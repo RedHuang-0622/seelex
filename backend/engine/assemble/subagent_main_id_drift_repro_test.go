@@ -85,7 +85,7 @@ func newSessionKeyFixture(t *testing.T, storageDir, mainSessionID string) *sessi
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
-	nodeStore := store.NewWorkUnitSessionStore(router)
+	nodeStore := storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))
 	runtime.AttachHistoryRouter(router)
 	runtime.AttachSubSessionStore(nodeStore)
 	runtime.SetEventPersister(store.NewEventStore(router).Append)

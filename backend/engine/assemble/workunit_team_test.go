@@ -262,7 +262,7 @@ func newTeamHostFixture(t *testing.T, plan storeteamwork.Plan, bindings []storet
 	runtime := newTestRuntime(t)
 	t.Cleanup(func() { runtime.Shutdown() })
 	runtime.AttachHistoryRouter(router)
-	nodeStore := store.NewWorkUnitSessionStore(router)
+	nodeStore := storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))
 	runtime.AttachSubSessionStore(nodeStore)
 	if err := runtime.BindProjectRoot(setupGitRepo(t)); err != nil {
 		t.Fatalf("BindProjectRoot: %v", err)

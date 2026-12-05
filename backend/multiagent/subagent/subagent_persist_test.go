@@ -20,7 +20,7 @@ func newTestNodeSessionStore(t *testing.T) *storeworkunit.SessionStore {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = router.Close() })
-	return store.NewWorkUnitSessionStore(router)
+	return storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))
 }
 
 // waitForRecords 轮询等待主会话索引下出现 want 条子会话记录

@@ -85,7 +85,7 @@ func TestStoreDDDM9RoleWorkUnitOwnershipGate(t *testing.T) {
 		"func (s *SessionStore) Save(", "func (s *SessionStore) Load(", "func (s *SessionStore) List(", "func (s *SessionStore) Delete(")
 	assertNoRootImport("store/workunit/session_store.go", nodeStore)
 	rootRoots := read("store", "workunit_roots.go")
-	assertContains("store/workunit_roots.go", rootRoots, "WithSessionRoot", "NewWorkUnitSessionStore")
+	assertContains("store/workunit_roots.go", rootRoots, "WithSessionRoot", "NewWorkUnitSessionRoots")
 	if _, err := os.Stat(filepath.Join(root, "store", "node_session_store.go")); !os.IsNotExist(err) {
 		t.Fatalf("store/node_session_store.go 应已物理删除，实际 err=%v", err)
 	}

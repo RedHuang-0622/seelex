@@ -31,7 +31,7 @@ func newResumeTestFixture(t *testing.T) *resumeTestFixture {
 		t.Fatalf("new router: %v", err)
 	}
 	eventStore := store.NewEventStore(router)
-	nodeStore := store.NewWorkUnitSessionStore(router)
+	nodeStore := storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))
 	runtime.AttachHistoryRouter(router)
 	runtime.AttachSubSessionStore(nodeStore)
 	runtime.SetEventPersister(eventStore.Append)

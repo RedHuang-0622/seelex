@@ -104,8 +104,10 @@ func (a *SessiondApp) attachSubsessionRecord(assembly *SessionAssembly) *subsess
 	if !a.roleTable().WritesSubsessionRecord {
 		return nil
 	}
-	ledger := assembly.Store.WorkUnits
+	ledger := assembly.WorkUnits
 	if ledger == nil {
+		_, _ = fmt.Fprintf(a.opts.ErrOut,
+			"[sessiond] 子会话记录未写：workunit 记录存储未装配（装配表未声明 AttachSubSessionStore）\n")
 		return nil
 	}
 	sessionID := strings.TrimSpace(a.opts.SessionID)

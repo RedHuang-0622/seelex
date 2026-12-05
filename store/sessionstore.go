@@ -26,7 +26,6 @@ import (
 	storeproject "github.com/RedHuang-0622/seelex/store/project"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
-	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 const (
@@ -160,7 +159,6 @@ type Router struct {
 	// 项目看板的落点是项目目录，而存储层不认识工作区——只有会话删除时的投影回收需要
 	// 它（见 project_board.go 的 SetProjectBoardRootFor / ReclaimProjectBoard）。
 	projectBoardReclaim func(sessionID string) error
-	workUnits           *storeworkunit.SessionStore
 	// opsMu/activeOps/opsCond 统计在途 repository 操作：Repository 切换与
 	// Close 只在活跃操作归零后关闭旧后端；数据操作本身不再持有 router.mu，
 	// 不同会话的读写可并行（跨会话锁竞争消除）。

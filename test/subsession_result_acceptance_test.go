@@ -115,7 +115,7 @@ func newM4ResultRig(t *testing.T, responses []scriptedResponse) *m4ResultRig {
 		Out:       logs, ErrOut: logs,
 		Parent:    parentUPID,
 		Reports:   reports,
-		WorkUnits: stores.WorkUnits,
+		WorkUnits: m4WorkUnitLedger(stores),
 	})
 	if err != nil {
 		t.Fatalf("装配生产 spawner 失败: %v", err)
@@ -140,6 +140,12 @@ func openM4ResultStores(t *testing.T, dataRoot string) *store.Stores {
 	}
 	t.Cleanup(func() { _ = stores.Close() })
 	return stores
+}
+
+// m4WorkUnitLedger 按生产组合根的同一路径打开父侧读结果的那一格：
+// 根 store 的会话根适配器 + store/workunit 的记录存储（M3-1 之后根包不再持有它）。
+func m4WorkUnitLedger(stores *store.Stores) *storeworkunit.SessionStore {
+	return storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(stores.Router))
 }
 
 // spawnChild 经生产入口 `Spawn` 起一个真子进程（父侧因此**持有句柄**，能自己 Wait）。
@@ -192,7 +198,14 @@ func (r *m4ResultRig) driveTurn(subID, input string) {
 
 // loadDisk 是**盘侧**读数：用父侧那一格（生产同一个类型）重新 Load 一份。
 func (r *m4ResultRig) loadDisk(subID string) (storeworkunit.Record, error) {
-	return r.stores.WorkUnits.Load(r.stores.WorkUnits.ProjectID(), r.parentUPID.SessionID, subID)
+	ledger := r.workUnitLedger()
+	return ledger.Load(ledger.ProjectID(), r.parentUPID.SessionID, subID)
+}
+
+// workUnitLedger 是父侧读结果的那一格：根 store 的会话根适配器 + store/workunit
+// 的记录存储（与生产装配同一形状：组合根按角色打开同一棵树）。
+func (r *m4ResultRig) workUnitLedger() *storeworkunit.SessionStore {
+	return m4WorkUnitLedger(r.stores)
 }
 
 // waitDiskDone 有界等盘上那条记录收口成 done（正常路径的前置：回合正文真的记了下来）。
@@ -319,7 +332,8 @@ func (r *m4ResultRig) assertNoReplay(subID string, readbackRecord storeworkunit.
 
 	// 换一套 store 句柄（新 router / 新句柄）＝另一个进程重读。
 	fresh := openM4ResultStores(r.t, r.rig.dataRoot)
-	reread, loadErr := fresh.WorkUnits.Load(fresh.WorkUnits.ProjectID(), r.parentUPID.SessionID, subID)
+	freshLedger := m4WorkUnitLedger(fresh)
+	reread, loadErr := freshLedger.Load(freshLedger.ProjectID(), r.parentUPID.SessionID, subID)
 	if loadErr != nil {
 		r.t.Fatalf("断连重读 Load 失败（sub=%s）: %v", subID, loadErr)
 	}
@@ -483,7 +497,7 @@ func TestSubsessionResultFailurePathCarriesErrorAndExitCode(t *testing.T) {
 		Out:       logs, ErrOut: logs,
 		Parent:    rig.parentUPID,
 		Reports:   &subsessionReportsRecorder{},
-		WorkUnits: stores.WorkUnits,
+		WorkUnits: m4WorkUnitLedger(stores),
 	})
 	if err != nil {
 		t.Fatalf("装配「连不上板」的 spawner 失败: %v", err)
@@ -531,7 +545,8 @@ func TestSubsessionResultFailurePathCarriesErrorAndExitCode(t *testing.T) {
 		readback.Status, readback.ExitCode, readback.ErrorText)
 
 	// 失败路径同样要比「父读到的 = 盘上那份」（判据 1 的口径对失败也一样成立）。
-	disk, loadErr := stores.WorkUnits.Load(stores.WorkUnits.ProjectID(), rig.parentUPID.SessionID, subID)
+	ledger := m4WorkUnitLedger(stores)
+	disk, loadErr := ledger.Load(ledger.ProjectID(), rig.parentUPID.SessionID, subID)
 	if loadErr != nil {
 		t.Fatalf("盘侧 Load 失败: %v", loadErr)
 	}
@@ -551,7 +566,8 @@ func TestSubsessionResultFailurePathCarriesErrorAndExitCode(t *testing.T) {
 		t.Fatalf("读记录原文失败: %v", readErr)
 	}
 	fresh := openM4ResultStores(t, rig.rig.dataRoot)
-	reread, rereadErr := fresh.WorkUnits.Load(fresh.WorkUnits.ProjectID(), rig.parentUPID.SessionID, subID)
+	freshLedger := m4WorkUnitLedger(fresh)
+	reread, rereadErr := freshLedger.Load(freshLedger.ProjectID(), rig.parentUPID.SessionID, subID)
 	if rereadErr != nil {
 		t.Fatalf("换句柄重读失败: %v", rereadErr)
 	}

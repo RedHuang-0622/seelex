@@ -66,9 +66,18 @@
 
 ## 执行与回滚
 
-- checkpoint：`chore(store-ddd): checkpoint before M3-1 external batch`（含清单 + 脚本）。
+- checkpoint：`a8ac087145fe80d7bb65dc15dad4eb334d0b5960`
+  （`chore(store-ddd): checkpoint before M3-1 external batch`，含清单 + 脚本）。
 - 迁移脚本支持 `--dry-run / --apply / --rollback <journal>`；apply 前全量算完再统一写入
   （临时文件 + rename），失败自动按备份恢复并把 journal 写到系统临时目录。
+- 本批实际执行：`--dry-run` 通过（35 个文件，未写盘）→ `--apply` 通过 →
+  journal `%TEMP%\seelex-store-ddd-M3-1-32480.json`。
+- **回滚演练（真跑过三次）**：首轮 apply 后 `go vet` 发现被删用例里的共享夹具
+  `routerConfigPath` 还有第二个调用方 ⇒ 用 journal `--rollback` 恢复现场（工作树归零），
+  把夹具归位写进脚本后重跑 dry-run → apply；第二轮因 `types.Message.Content` 是
+  `*string` 同样回滚重跑；第三轮因手工搭的 `SessionAssembly` 少了新字段
+  （`attachSubsessionRecord` 如实报「未装配」）再次回滚重跑，最终 apply 通过。
+  三次回滚都把工作树恢复到逐字一致（`git status` 只剩清单与脚本两处预期改动）。
 - 回退方式：`git revert <batch-commit>`（checkpoint 保留在历史里）。
 
 ## 已知基线红（不因本批放宽，只记录前后状态）

@@ -478,7 +478,7 @@ func newTaskRig(t *testing.T, failAlways bool) *taskRig {
 		// 插件目录与真装配同源（子进程的 `InitPluginSystem` 要从这里读）。
 		Env: append(os.Environ(), "SEELEX_PLUGINS="+filepath.Join(versionSurfaceRepoRoot(t), "plugins")),
 		// 父侧读结果的那一格：子进程写的是同一棵树（同一个 `store` 数据根）。
-		WorkUnits: stores.WorkUnits,
+		WorkUnits: storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(stores.Router)),
 		Parent:    parent,
 		Out:       logs, ErrOut: logs,
 	})

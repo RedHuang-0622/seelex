@@ -23,6 +23,7 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/store"
 	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
+	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 // sceneTestTeamPlan 造一份含两个现场的计划：teammate 级（member.Worktree）与
@@ -71,7 +72,7 @@ func TestRestoreAnchorsAdoptsTeamScenesBeforePrune(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer router.Close()
-	nodeStore := store.NewWorkUnitSessionStore(router)
+	nodeStore := storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))
 	repo := setupGitRepo(t)
 
 	// ── 旧进程：建出两个现场（都**干净**——探针实测里被 Prune 删掉的就是这种）

@@ -246,7 +246,7 @@ func (a *SessiondApp) Serve() error {
 	dataRoot := filepath.Dir(a.opts.StorePath)
 
 	// 阶段 4 子侧（wi-m4-child-write）：**本进程自己那条记录**（一文件一写者，
-	// 父只读）。用的是装配刚打开的那一份会话存储（`assembly.Store.WorkUnits`），
+	// 父只读）。用的是装配刚打开的那一份会话存储（`assembly.WorkUnits`），
 	// 不另开一份。坐标/身份不全 = nil = 不写（并留一行原因，见 attachSubsessionRecord）。
 	record := a.attachSubsessionRecord(assembly)
 	// 开跑前先写一条：Status=running + 身份栏。放在注册**之前**——子进程若崩在
@@ -531,7 +531,7 @@ func subsessionLedgerOf(assembly *SessionAssembly) SubsessionRecordLedger {
 	if assembly == nil || assembly.Store == nil || assembly.Store.Stores == nil {
 		return nil
 	}
-	ledger := assembly.Store.WorkUnits
+	ledger := assembly.WorkUnits
 	if ledger == nil {
 		return nil
 	}

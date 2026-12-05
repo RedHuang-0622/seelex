@@ -304,14 +304,6 @@
 - `func TestUnmappedModuleLockPanicsInsteadOfAliasing(t *testing.T)` — TestUnmappedModuleLockPanicsInsteadOfAliasing 是上一条的护栏：未映射的模块必须
 - `func TestMediaReadNotBlockedByHeldMessageLock(t *testing.T)` — TestMediaReadNotBlockedByHeldMessageLock 钉住行为面：他人持 messageMu（= 正在
 
-### node_session_store_test.go
-
-- `func TestNodeSessionStoreRoundTrip(t *testing.T)` — TestNodeSessionStoreRoundTrip 验证子代理会话记录按
-- `func TestNodeSessionStoreListFromMainIndex(t *testing.T)` — TestNodeSessionStoreListFromMainIndex 验证从主会话索引直接列举全部子会话。
-- `func TestNodeSessionStoreMissingAndDelete(t *testing.T)` — TestNodeSessionStoreMissingAndDelete 验证缺失语义与删除。
-- `func TestNodeSessionStoreProjectIsolation(t *testing.T)` — TestNodeSessionStoreProjectIsolation 验证跨项目隔离。
-- `func routerConfigPath(t *testing.T, router *Router) string` — routerConfigPath 返回测试 Router 的 JSON 存储根目录（sessions-json）。
-
 ### project_board_compat_test.go
 
 - `func TestProjectBoardReclaimUsesInjectedProjectRootButLeavesModuleLocksAlone(t *testing.T)`
@@ -469,12 +461,6 @@
 
 - `func TestToolRecordSnapshotIsSessionScopedAndLastLineWins(t *testing.T)` — 工具记录读数的会话级落盘：一行一批（整份快照）、读侧取最后一行、按会话隔离、
 - `func TestToolRecordSnapshotSkipsCrashTail(t *testing.T)` — 崩溃语义：最后一行没写完（残尾）= 没提交，读侧回退到**上一行完整快照**。
-
-### unit_record_writer_test.go
-
-- `func newUnitRecordWriterFixture(t *testing.T) (*storeworkunit.SessionStore, *storeworkunit.Writer)`
-- `func TestUnitRecordWriterChainFillsWithoutClobbering(t *testing.T)`
-- `func TestUnitRecordWriterWithoutStoreFailsLoud(t *testing.T)` — TestUnitRecordWriterWithoutStoreFailsLoud —— 链没装末端（未装配存储）时**显式报错**：
 
 ### wire_soft_budget_test.go
 

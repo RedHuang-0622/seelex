@@ -19,6 +19,7 @@ import (
 	"github.com/RedHuang-0622/seelex/internal/model"
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 	"github.com/RedHuang-0622/seelex/store"
+	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 // TestLifecycleOneImplementationAcrossLayers：两个注册点，一份结论（含重入）。
@@ -37,7 +38,7 @@ func TestLifecycleOneImplementationAcrossLayers(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = nodeRouter.Close() })
 	nodeRuntime.AttachHistoryRouter(nodeRouter)
-	nodeRuntime.AttachSubSessionStore(store.NewWorkUnitSessionStore(nodeRouter))
+	nodeRuntime.AttachSubSessionStore(storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(nodeRouter)))
 	if _, err := nodeRuntime.NewMainSessionWithID("sess_main", nil); err != nil {
 		t.Fatalf("new main session: %v", err)
 	}

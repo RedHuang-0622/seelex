@@ -162,12 +162,15 @@ func newRecordRig(t *testing.T) *recordRig {
 		t.Fatalf("InitStoreScoped: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	// 装配产物自带那一格会话记录存储（M3-1：根 store 不再持有它，由组合根
+	// 按角色打开）——手工搭的装配必须照样把它交进来。
+	ledger := openWorkUnitSessionStore(store)
 	rig := &recordRig{
 		t: t, storePath: storePath, dataRoot: dataRoot,
-		ledger: store.WorkUnits, parent: parent, log: log,
+		ledger: ledger, parent: parent, log: log,
 	}
 	rig.app = app
-	rig.record = app.attachSubsessionRecord(&SessionAssembly{Store: store})
+	rig.record = app.attachSubsessionRecord(&SessionAssembly{Store: store, WorkUnits: ledger})
 	if rig.record == nil {
 		t.Fatalf("attachSubsessionRecord 返回 nil（坐标/身份折不出来）：\n%s", log.String())
 	}

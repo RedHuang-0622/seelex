@@ -11,6 +11,7 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/model"
 	"github.com/RedHuang-0622/seelex/store"
+	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 // recoveryTestCompleter 是最小 ChatCompleter（组件测试不发起真实模型调用）。
@@ -49,7 +50,7 @@ func TestSubagentConclusionFollowsMainAndAnchorsRebuild(t *testing.T) {
 	}
 	defer router.Close()
 	eventStore := store.NewEventStore(router)
-	nodeStore := store.NewWorkUnitSessionStore(router)
+	nodeStore := storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))
 
 	runtime.AttachHistoryRouter(router)
 	runtime.AttachSubSessionStore(nodeStore)

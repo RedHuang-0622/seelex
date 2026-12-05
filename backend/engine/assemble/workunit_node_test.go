@@ -224,7 +224,7 @@ func TestNodeWorkUnitSinglePath(t *testing.T) {
 		t.Fatalf("new router: %v", err)
 	}
 	t.Cleanup(func() { _ = router.Close() })
-	st := store.NewWorkUnitSessionStore(router)
+	st := storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))
 	runtime.AttachHistoryRouter(router)
 	runtime.AttachSubSessionStore(st)
 	if _, err := runtime.NewMainSessionWithID("sess_main", nil); err != nil {

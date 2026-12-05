@@ -19,7 +19,7 @@ into provider history. 会话存储只有**一种形态**（jsonl + json v8）�
 
 **M10 装配边界**：`store.OpenStores` 一次打开数据根并返回 typed `Stores`
 （Router、Artifact、Context、Board、TaskStates、Teamwork、Role、RolePermissions、
-ToolRecord、WorkUnits、Media）。组合根只把具体 owner 或消费方窄端口注入调用方；
+ToolRecord、Media）。组合根只把具体 owner 或消费方窄端口注入调用方；
 `BoardsFor*`、`TeamworkFor`、`ToolRecordFor` 与 `MediaStoreOf` 的运行期能力发现已删除。
 仍直接 import 根 `store` 的生产文件按 allowlist ratchet 管理，已从 19 收紧到 8；
 由 `e2e/TestStoreDDDM10FacadeGate` 的 allowlist ratchet 钉住，只许收缩。
@@ -668,8 +668,10 @@ StagesJSON/ResultJSON/Worktree 现场 + schema 版本）。
 在进程内存快照；重启后恢复锚点从主会话事件库重建。
 
 [`store/workunit.SessionStore`](workunit/README.md) 提供 `Save/Load/List/Delete`，
-显式项目作用域，不改变 Router 的 active write scope。`Stores.WorkUnits` 是生产入口；
-根包只保留 `workunit_roots.go` 的会话根解析适配器。
+显式项目作用域，不改变 Router 的 active write scope。**M3-1 起根包不再持有它**：
+根 `store` 只保留 `workunit_roots.go` 的会话根解析适配器
+（`store.NewWorkUnitSessionRoots`），记录存储由组合根按角色打开
+（`boot/sessiondapp` 的 `openWorkUnitSessionStore` → `workunit.NewSessionStore`）。
 
 ## 配置与安全
 

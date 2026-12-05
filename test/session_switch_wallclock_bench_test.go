@@ -28,6 +28,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/application"
 	storepkg "github.com/RedHuang-0622/seelex/store"
+	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 type wallclockSample struct {
@@ -119,7 +120,7 @@ func TestColdSessionSwitchWallClockAB(t *testing.T) {
 
 	// 关键：删掉**携带 Worktree 的单元记录**，让重启后的现场只能走"计划 + 账本"的
 	// adopt 路径（否则 Restore 会按记录直接登记，量不到 git 认领）。
-	unitStore := storepkg.NewWorkUnitSessionStore(setup.harness.st)
+	unitStore := storeworkunit.NewSessionStore(storepkg.NewWorkUnitSessionRoots(setup.harness.st))
 	records, err := unitStore.List(projectID, mainSessionID)
 	if err != nil {
 		t.Fatalf("List workunit records: %v", err)

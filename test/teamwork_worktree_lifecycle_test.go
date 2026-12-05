@@ -228,7 +228,7 @@ func TestTeamworkWorktreeLifecycleChain(t *testing.T) {
 	if !ok {
 		t.Fatal("④ 拿不到会话作用域键（KeyFor 无解）")
 	}
-	nodeStore := store.NewWorkUnitSessionStore(smoke.harness.st)
+	nodeStore := storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(smoke.harness.st))
 	records, err := nodeStore.List(key.ProjectID, key.SessionID)
 	if err != nil {
 		t.Fatalf("④ 读单元记录：%v", err)

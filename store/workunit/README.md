@@ -3,7 +3,7 @@
 ## 生态位
 
 node/subagent/teammate 会话记录、主会话索引与显式作用域入口的持久化 owner。
-主要调用方是 `Stores.WorkUnits`、`backend/multiagent/subagent`、
+主要调用方是组合根（`boot/sessiondapp` 按角色打开）、`backend/multiagent/subagent`、
 `backend/workunit` 与装配层恢复链。
 
 ## 职责与非职责
@@ -42,7 +42,7 @@ Application、Middle、Backend 或其它 store 领域实现。
 
 ```text
 go test ./store/workunit -count=1
-go test ./store -run 'NodeSession|Subagent|UnitRecord' -count=1
+go test ./store -run 'WorkUnitSessionRoots|WorkUnitSessionStore' -count=1
 ```
 
 ## 文件与函数索引

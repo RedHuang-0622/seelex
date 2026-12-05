@@ -136,6 +136,19 @@
 
 ### workunit_roots.go
 
-- `func (roots workunitSessionRoots) CurrentProjectID() string`
-- `func (roots workunitSessionRoots) WithSessionRoot(projectID, sessionID string, fn func(root string) error) error`
-- `func NewWorkUnitSessionStore(router *Router) *storeworkunit.SessionStore` — NewWorkUnitSessionStore 构造绑定 Router 的 WorkUnit 会话记录入口。
+- `func (roots WorkUnitSessionRoots) CurrentProjectID() string` — CurrentProjectID 返回解析器当前的稳定项目键（未装配时为空）。
+- `func (roots WorkUnitSessionRoots) WithSessionRoot(projectID, sessionID string, fn func(root string) error) error` — WithSessionRoot 在显式项目/主会话作用域下解析主会话存储根并交给调用方。
+- `func NewWorkUnitSessionRoots(router *Router) WorkUnitSessionRoots` — NewWorkUnitSessionRoots 构造绑定 Router 的 WorkUnit 会话根适配器。
+
+### workunit_roots_test.go
+
+- `func newWorkUnitRootsFixture(t *testing.T) (*store.Router, string)` — newWorkUnitRootsFixture 打开一个指向临时数据根的 Router，并返回它的存储根。
+- `func workUnitSessionStore(router *store.Router) *storeworkunit.SessionStore` — workUnitSessionStore 按生产组合根的同一路径构造记录存储（根适配器 + 领域包）。
+- `func workUnitTestMessages(count int, role string) []types.Message` — workUnitTestMessages 造 n 条测试消息（根包同款夹具在 package store 内，包外不可见）。
+- `func TestWorkUnitSessionRootsResolvesSessionDir(t *testing.T)` — TestWorkUnitSessionRootsResolvesSessionDir 钉住适配器的路径口径：
+- `func TestWorkUnitSessionRootsCurrentProjectID(t *testing.T)` — TestWorkUnitSessionRootsCurrentProjectID 钉住项目键口径：适配器返回 Router 的
+- `func TestWorkUnitSessionRootsWithoutRouterFailsLoud(t *testing.T)` — TestWorkUnitSessionRootsWithoutRouterFailsLoud 未装配时必须显式报错，不许静默成功。
+- `func TestWorkUnitSessionStoreRoundTrip(t *testing.T)` — TestWorkUnitSessionStoreRoundTrip 钉住「根适配器 + 记录存储」的组合面：
+- `func TestWorkUnitSessionStoreListFromMainIndex(t *testing.T)` — TestWorkUnitSessionStoreListFromMainIndex 验证从主会话索引直接列举全部子会话。
+- `func TestWorkUnitSessionStoreMissingAndDelete(t *testing.T)` — TestWorkUnitSessionStoreMissingAndDelete 验证缺失语义与删除。
+- `func TestWorkUnitSessionStoreProjectIsolation(t *testing.T)` — TestWorkUnitSessionStoreProjectIsolation 验证跨项目隔离。

@@ -28,6 +28,7 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 	promptassets "github.com/RedHuang-0622/seelex/kernel/prompt/assets"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
+	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 // 本文件是"一个会话宿主"的真装配（wi-p2-host）：与 `boot.Run` 同一数据根、
@@ -63,7 +64,11 @@ type SessionAssembly struct {
 	// host.register.
 	LiveEvents       *LiveBridge
 	TeamworkResetter *HubSessionResetter
-	closeStack       []func()
+	// WorkUnits 是子会话记录存储（会话作用域的那一格）。**按角色装配**：只有装配表
+	// 声明 AttachSubSessionStore 的角色才打开它；缺席 = 未装配，消费方必须显式报
+	// 「未装配」，不许 panic、不许静默当成功。
+	WorkUnits  *storeworkunit.SessionStore
+	closeStack []func()
 }
 
 // Close 按装配逆序释放（后装的先关）。
@@ -341,7 +346,12 @@ func runSessionAssemblyWithScope(
 	runtime.AttachHistoryRouter(st.Router)
 	runtime.AttachMediaStore(st.Media)
 	if table.AttachSubSessionStore {
-		runtime.AttachSubSessionStore(st.WorkUnits)
+		// M3-1：workunit 记录存储**按角色打开**（根 store 不再持有它）。
+		out.WorkUnits = openWorkUnitSessionStore(st)
+		if out.WorkUnits == nil {
+			return fail(fmt.Errorf("boot: 子会话记录存储未装配（workunit 会话根适配器缺席）"))
+		}
+		runtime.AttachSubSessionStore(out.WorkUnits)
 	}
 	probeStage("store", stageMark)
 	stageMark = time.Now()

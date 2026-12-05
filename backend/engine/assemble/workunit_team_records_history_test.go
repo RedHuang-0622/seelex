@@ -8,6 +8,7 @@ import (
 	teamdomain "github.com/RedHuang-0622/seelex/backend/multiagent/team"
 	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	"github.com/RedHuang-0622/seelex/store"
+	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
 // TestTeamUnitRecordPersistsItsOwnTranscript 钉住 WorkItem 冷恢复的数据源：
@@ -20,7 +21,7 @@ func TestTeamUnitRecordPersistsItsOwnTranscript(t *testing.T) {
 		t.Fatalf("NewRouter: %v", err)
 	}
 	defer router.Close()
-	nodes := store.NewWorkUnitSessionStore(router)
+	nodes := storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))
 	runtime.AttachSubSessionStore(nodes)
 	mainSessionID := "sess-main"
 	if err := runtime.SetTeamworkBackend(teamworkTestBackend(&memPlanStore{}, mainSessionID)); err != nil {

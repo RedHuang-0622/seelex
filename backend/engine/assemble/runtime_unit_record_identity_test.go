@@ -40,7 +40,7 @@ func teamUnitRecordFixture(t *testing.T, sessionID, nodeID, roleSessionID string
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = router.Close() })
-	nodeStore = store.NewWorkUnitSessionStore(router)
+	nodeStore = storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))
 	repo = setupGitRepo(t)
 
 	previous := newTestRuntime(t)
@@ -173,7 +173,7 @@ func TestLegacyTeamUnitRecordWithoutIdentityIsClassifiedByTeamScene(t *testing.T
 		t.Fatal(err)
 	}
 	defer router.Close()
-	nodeStore := store.NewWorkUnitSessionStore(router)
+	nodeStore := storeworkunit.NewSessionStore(store.NewWorkUnitSessionRoots(router))
 
 	// 老进程：建现场；把**加固前形状**的记录直接落盘（没有 Unit 那一格）。
 	previous := newTestRuntime(t)

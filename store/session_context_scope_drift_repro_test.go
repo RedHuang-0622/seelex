@@ -106,3 +106,16 @@ func pathExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }
+
+// routerConfigPath 返回测试 Router 的 JSON 存储根目录（sessions-json）。
+//
+// 它原先住在 store/node_session_store_test.go；M3-1 删掉那份用例（根包测试
+// 不得 import 领域包 store/workunit）后，本文件是它唯一的调用方，夹具随之归位。
+func routerConfigPath(t *testing.T, router *Router) string {
+	t.Helper()
+	repository, ok := router.repository.(*jsonRepository)
+	if !ok {
+		t.Fatal("test router must use JSON backend")
+	}
+	return repository.root
+}
