@@ -76,4 +76,6 @@ type SwitchActions interface {
 	SwitchPluginFor(ctx context.Context, sessionID, name string) error
 	// ReloadPluginsFor 重扫该会话所在 sessiond 的插件根（GUI 刷新键的线上落点）。
 	ReloadPluginsFor(ctx context.Context, sessionID string) error
+	// ReadPluginDocumentFor 按需读取该会话所在 sessiond 的插件文档（plugin.md / README.md / SKILL.md）。
+	ReadPluginDocumentFor(ctx context.Context, sessionID, pluginName, kind, skillName string) (dto.PluginDocument, error)
 }

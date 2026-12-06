@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
@@ -92,6 +93,23 @@ func (c *Client) ReloadPluginsFor(ctx context.Context, sessionID string) error {
 		SessionID: sessionID, Op: contracthub.PolicyOpPluginsReload,
 	})
 	return err
+}
+
+func (c *Client) ReadPluginDocumentFor(ctx context.Context, sessionID, pluginName, kind, skillName string) (dto.PluginDocument, error) {
+	result, err := c.policy(ctx, contracthub.MethodPolicyRead, contracthub.PolicyParams{
+		SessionID: sessionID,
+		Op:        contracthub.PolicyOpPluginDocument,
+		Plugin:    pluginName,
+		DocKind:   kind,
+		Skill:     skillName,
+	})
+	if err != nil {
+		return dto.PluginDocument{}, err
+	}
+	if result.PluginDocument == nil {
+		return dto.PluginDocument{}, fmt.Errorf("hub: missing plugin_document in policy response")
+	}
+	return *result.PluginDocument, nil
 }
 
 func (c *Client) RoleAccount(ctx context.Context, sessionID, role string) (string, bool, error) {

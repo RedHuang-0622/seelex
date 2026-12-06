@@ -8,6 +8,7 @@ import (
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/host/sessionadapter"
 	"github.com/RedHuang-0622/seelex/internal/host/workspaceadapter"
 	"github.com/RedHuang-0622/seelex/middle/protocol/model"
@@ -40,6 +41,26 @@ func (port PluginPort) ReloadPlugins(ctx context.Context) error {
 		port.Runtime.InvalidateToolEpochs()
 	}
 	return nil
+}
+
+// ReadPluginDocument 按需读取已加载插件的 plugin.md、README.md 或指定 Skill 的 SKILL.md。
+func (port PluginPort) ReadPluginDocument(_ context.Context, pluginName, kind, skillName string) (dto.PluginDocument, error) {
+	if port.Manager == nil {
+		return dto.PluginDocument{}, errors.New("plugin doc: manager is not configured")
+	}
+	doc, err := port.Manager.ReadDocument(pluginName, kind, skillName)
+	if err != nil {
+		return dto.PluginDocument{}, err
+	}
+	return dto.PluginDocument{
+		Plugin:  doc.Plugin,
+		Kind:    doc.Kind,
+		Skill:   doc.Skill,
+		Title:   doc.Title,
+		Path:    doc.Path,
+		Exists:  doc.Exists,
+		Content: doc.Content,
+	}, nil
 }
 
 func (port PluginPort) Activate(ctx context.Context, name string) error {

@@ -68,6 +68,9 @@ func (*fakeApp) SetSessionReleaseWindow(context.Context, int) (int, error) { ret
 func (*fakeApp) SessionReleaseWindow(context.Context) int                  { return 0 }
 func (*fakeApp) SwitchPlugin(context.Context, string) error                { return nil }
 func (*fakeApp) ReloadPlugins(context.Context) error                       { return nil }
+func (*fakeApp) ReadPluginDocument(context.Context, string, string, string) (dto.PluginDocument, error) {
+	return dto.PluginDocument{}, nil
+}
 func (app *fakeApp) LoadMoreHistory(_ context.Context, limit int) error {
 	app.loadLimit = limit
 	return nil

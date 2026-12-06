@@ -29,6 +29,8 @@ package port
 
 import (
 	"context"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // Switches 是用户的策略旋钮（唯一 owner：`application/policy` 的 SwitchApplication）：
@@ -58,6 +60,8 @@ type Switches interface {
 	// 与 SwitchPlugin 同一 owner（application/policy），因为两者都改变"当前插件面"：
 	// 刷新不改激活态，但会重新加载被修改的插件。
 	ReloadPlugins(ctx context.Context) error
+	// ReadPluginDocument 按需读取插件的 plugin.md、README.md 或 Skill 的 SKILL.md。
+	ReadPluginDocument(ctx context.Context, pluginName, kind, skillName string) (dto.PluginDocument, error)
 }
 
 // RoleSettings 是"设置 → 角色设置"的写读面（唯一 owner：`application/policy` 的

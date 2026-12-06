@@ -571,6 +571,12 @@ func (service *Service) assemblePolicySwitchApplication(skillActivation applicat
 			}
 			return service.Deps.PluginReload.ReloadPlugins(ctx)
 		},
+		ReadPluginDocument: func(ctx context.Context, pluginName, kind, skillName string) (dto.PluginDocument, error) {
+			if service.Deps.PluginDocs == nil {
+				return dto.PluginDocument{}, errors.New("插件文档读取未装配：宿主没有提供插件文档只读能力")
+			}
+			return service.Deps.PluginDocs.ReadPluginDocument(ctx, pluginName, kind, skillName)
+		},
 		ClearHistory:  service.Deps.Engine.ClearHistory,
 		ResetPrompt:   service.promptStack.Reset,
 		CurrentPlugin: service.Deps.Plugins.Current,

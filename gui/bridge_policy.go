@@ -83,6 +83,16 @@ func (bridge *Bridge) ReloadPlugins() error {
 	return bridge.deps.Switches.ReloadPlugins(bridge.requestContext())
 }
 
+// ReadPluginDocument 按需读取指定插件的 plugin.md、README.md 或随包 Skill 的 SKILL.md。
+func (bridge *Bridge) ReadPluginDocument(pluginName, kind, skillName string) (dto.PluginDocument, error) {
+	return bridge.deps.Switches.ReadPluginDocument(
+		bridge.requestContext(),
+		strings.TrimSpace(pluginName),
+		strings.TrimSpace(kind),
+		strings.TrimSpace(skillName),
+	)
+}
+
 // SetFullAccess 切换全权模式并返回**真正生效的值**：前端据此渲染开关，
 // 不再取反本地旧状态（旧状态滞后时取反会把"开启"点成"关闭"）。
 //

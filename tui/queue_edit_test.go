@@ -64,8 +64,11 @@ func (*queueFakeApp) SetSessionReleaseWindow(context.Context, int) (int, error) 
 func (*queueFakeApp) SessionReleaseWindow(context.Context) int                  { return 0 }
 func (*queueFakeApp) SwitchPlugin(context.Context, string) error                { return nil }
 func (*queueFakeApp) ReloadPlugins(context.Context) error                       { return nil }
-func (*queueFakeApp) LoadMoreHistory(context.Context, int) error                { return nil }
-func (*queueFakeApp) LoadLatestHistory(context.Context) error                   { return nil }
+func (*queueFakeApp) ReadPluginDocument(context.Context, string, string, string) (dto.PluginDocument, error) {
+	return dto.PluginDocument{}, nil
+}
+func (*queueFakeApp) LoadMoreHistory(context.Context, int) error { return nil }
+func (*queueFakeApp) LoadLatestHistory(context.Context) error    { return nil }
 func (app *queueFakeApp) ReorderQueuedInput(_ context.Context, _ string, from, to int) error {
 	app.reorders = append(app.reorders, [2]int{from, to})
 	return app.reorderErr

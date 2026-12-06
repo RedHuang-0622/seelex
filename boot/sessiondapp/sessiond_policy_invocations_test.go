@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -40,6 +41,15 @@ func (s *recordingSwitches) ReloadPlugins(context.Context) error {
 	s.reloaded++
 	return s.reload
 }
+func (s *recordingSwitches) ReadPluginDocument(_ context.Context, pluginName, kind, skillName string) (dto.PluginDocument, error) {
+	return dto.PluginDocument{
+		Plugin:  pluginName,
+		Kind:    kind,
+		Skill:   skillName,
+		Exists:  true,
+		Content: "# doc",
+	}, nil
+}
 
 // TestPolicyPluginsReloadRoutesToReload 钉住刷新键的线上落点：`plugins.reload`
 // 必须走 reload，**不得**被当成 switch.plugin（后者会拿空名字停用插件）。
@@ -65,5 +75,22 @@ func TestPolicyPluginsReloadSurfacesHostError(t *testing.T) {
 		SessionID: "s-1", Op: contracthub.PolicyOpPluginsReload,
 	}, owner, nil); err == nil {
 		t.Fatal("宿主报错时 policy 必须返回错误")
+	}
+}
+
+func TestPolicyPluginDocumentRoutesToReadPluginDocument(t *testing.T) {
+	owner := &recordingSwitches{}
+	res, err := applyPolicy(context.Background(), contracthub.PolicyParams{
+		SessionID: "s-1",
+		Op:        contracthub.PolicyOpPluginDocument,
+		Plugin:    "product",
+		DocKind:   dto.PluginDocKindSkillMD,
+		Skill:     "feature-forge",
+	}, owner, nil)
+	if err != nil {
+		t.Fatalf("plugins.document: %v", err)
+	}
+	if res.PluginDocument == nil || res.PluginDocument.Plugin != "product" || res.PluginDocument.Skill != "feature-forge" || !res.PluginDocument.Exists {
+		t.Fatalf("unexpected plugin_document result: %+v", res.PluginDocument)
 	}
 }

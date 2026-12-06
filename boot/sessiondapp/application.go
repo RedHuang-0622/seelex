@@ -171,8 +171,9 @@ func InitApplication(
 	service, err := assembly.New(application.Dependencies{
 		Engine: eng, Runtime: host.RuntimePort{Runtime: runtime},
 		Plugins: pluginPort, Skills: host.SkillPort{Registry: skills},
-		// GUI「插件 Skill」页的刷新键：重扫面与读/切面是同一份 port（同一 manager）。
+		// GUI「插件 Skill」页的刷新键与文档查看：与读/切面是同一份 port（同一 manager）。
 		PluginReload: pluginPort,
+		PluginDocs:   pluginPort,
 		Sessions:     sessionPort, Workspace: host.WorkspacePort{Repo: workspaces},
 		Events: events, Approval: approval,
 		LiveEvents: liveEvents,

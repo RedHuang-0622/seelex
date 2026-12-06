@@ -284,6 +284,9 @@ func (fake *fakeApplication) SwitchPlugin(_ context.Context, name string) error 
 	return nil
 }
 func (fake *fakeApplication) ReloadPlugins(_ context.Context) error { return nil }
+func (fake *fakeApplication) ReadPluginDocument(_ context.Context, pluginName, kind, skillName string) (dto.PluginDocument, error) {
+	return dto.PluginDocument{Plugin: pluginName, Kind: kind, Skill: skillName, Exists: true, Content: "# " + pluginName}, nil
+}
 func (fake *fakeApplication) LoadMoreHistory(_ context.Context, limit int) error {
 	fake.loadedHistory = limit
 	return nil

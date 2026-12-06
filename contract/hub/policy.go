@@ -3,6 +3,8 @@ package hub
 import (
 	"fmt"
 	"strings"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 const (
@@ -19,7 +21,9 @@ const (
 	// 刷新键的落点；与 agent 的 plugins_reload 工具**同一实现**）。它是
 	// switch.plugin 的同级写 op：**只加不删**，旧驱动不发它，行为与 v31 逐字一致；
 	// 旧板收到这个 op 会显式回 unknown policy op，不会静默当成切换。
-	PolicyOpPluginsReload  = "plugins.reload"
+	PolicyOpPluginsReload = "plugins.reload"
+	// PolicyOpPluginDocument 按需读取插件的 plugin.md、README.md 或 Skill 的 SKILL.md。
+	PolicyOpPluginDocument = "plugins.document"
 	PolicyOpRoleAccount    = "role.account"
 	PolicyOpSetRoleAccount = "role.set_account"
 	// PolicyOpEffectivePermissionProfile 是只读生效模式查询（v28）。
@@ -36,6 +40,9 @@ type PolicyParams struct {
 	SessionID   string `json:"session_id"`
 	Op          string `json:"op"`
 	Role        string `json:"role,omitempty"`
+	Plugin      string `json:"plugin,omitempty"`
+	DocKind     string `json:"doc_kind,omitempty"`
+	Skill       string `json:"skill,omitempty"`
 	StringValue string `json:"string_value,omitempty"`
 	IntValue    int    `json:"int_value,omitempty"`
 	BoolValue   bool   `json:"bool_value,omitempty"`
@@ -49,7 +56,7 @@ func (p PolicyParams) Validate() error {
 	case PolicyOpFullAccess, PolicyOpSetPermissionProfile, PolicyOpSetAllowDesktop,
 		PolicyOpEffort, PolicyOpReasoningEffort,
 		PolicyOpLoopLimit, PolicyOpSetSessionReleaseWindow, PolicyOpSessionReleaseWindow,
-		PolicyOpPlugin, PolicyOpPluginsReload, PolicyOpRoleAccount, PolicyOpSetRoleAccount,
+		PolicyOpPlugin, PolicyOpPluginsReload, PolicyOpPluginDocument, PolicyOpRoleAccount, PolicyOpSetRoleAccount,
 		PolicyOpEffectivePermissionProfile:
 	default:
 		return fmt.Errorf("hub: unknown policy op %q", p.Op)
@@ -65,13 +72,14 @@ type PolicyResult struct {
 	StringValue string `json:"string_value,omitempty"`
 	// FoldedFrom 非空表示写侧收到的是旧档位值且已折算：它是原值，StringValue 是
 	// 真正生效的四模式 id（回执据此如实报告折算）。
-	FoldedFrom      string `json:"folded_from,omitempty"`
-	IntValue        int    `json:"int_value,omitempty"`
-	Account         string `json:"account,omitempty"`
-	AccountSet      *bool  `json:"account_set,omitempty"`
-	AllowDesktop    *bool  `json:"allow_desktop,omitempty"`
-	SettingsVersion uint64 `json:"settings_version,omitempty"`
-	SettingsError   string `json:"settings_error,omitempty"`
+	FoldedFrom      string              `json:"folded_from,omitempty"`
+	IntValue        int                 `json:"int_value,omitempty"`
+	Account         string              `json:"account,omitempty"`
+	AccountSet      *bool               `json:"account_set,omitempty"`
+	AllowDesktop    *bool               `json:"allow_desktop,omitempty"`
+	SettingsVersion uint64              `json:"settings_version,omitempty"`
+	SettingsError   string              `json:"settings_error,omitempty"`
+	PluginDocument  *dto.PluginDocument `json:"plugin_document,omitempty"`
 }
 
 type PolicyChangedPayload struct {

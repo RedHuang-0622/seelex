@@ -1,4 +1,5 @@
 import { escapeHtml, hydrateIcons, icon, queueDragTarget, queueMoveTarget } from "./components.js";
+import { renderPluginDocView, renderPluginSkillRows } from "./plugin-doc-view.js";
 import { FILE_DRAG_MIME, dropPaths, dropPlan, fileDragPayload } from "./file-drop.js";
 import {
   DOCUMENT_ACCEPT,
@@ -104,6 +105,7 @@ import {
   bindHorizontalWheelDelegate,
   bindScrollShadows,
   MOTION_EXIT_MS,
+  MOTION_FEEDBACK_MS,
   prefersReducedMotion,
   rollNumber,
   syncAllScrollShadows,
@@ -207,7 +209,7 @@ const elements = Object.fromEntries([
   // 顶栏即标题栏：窗口三键与它们的宿主（无 Wails 运行时时整块保持 hidden）。
   "window-controls", "window-min", "window-max", "window-close",
   "session-list", "session-count", "new-session",
-  "plugin-list", "plugin-count", "plugin-refresh", "role-list", "role-count", "new-role", "role-management-pane", "plugin-management-pane", "mgmt-tab-roles", "mgmt-tab-plugins", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-skill-count", "account-list", "account-count", "endpoint-quota-view", "endpoint-quota-count", "conversation", "conversation-tabs", "trajectory",
+  "plugin-list", "plugin-count", "plugin-refresh", "role-list", "role-count", "new-role", "role-management-pane", "plugin-management-pane", "mgmt-tab-roles", "plugin-management", "plugin-management-title", "plugin-management-description", "plugin-management-state", "plugin-management-meta", "plugin-subtab-plugin-md", "plugin-subtab-readme", "plugin-subtab-skills", "plugin-doc-pane", "plugin-skill-section", "plugin-skill-note", "plugin-skill-doc-pane", "plugin-skill-count", "account-list", "account-count", "endpoint-quota-view", "endpoint-quota-count", "conversation", "conversation-tabs", "trajectory",
   "empty-state", "composer", "prompt", "composer-status", "stop-button", "send-button", "branch-origin",
   "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "work-section", "work-count", "workbench-summary-view", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "skill-list", "history-bar",
   "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-contacts", "left-page-dots", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
@@ -3457,6 +3459,7 @@ function renderPlugins(runtime) {
     }
   }
   renderSelectedPluginSkills(runtime);
+  syncPluginDetailView();
   renderRoleManagement(runtime);
   // 「角色设置 → 默认 plugin」下拉同源：插件清单随快照来，刷一次就重画一次。
   renderRoleSettingsOptions();
@@ -3489,8 +3492,6 @@ function setManagementTab(tab) {
   roleMgmtState.tab = active;
   elements["mgmt-tab-roles"]?.classList.toggle("is-active", active === "roles");
   elements["mgmt-tab-roles"]?.setAttribute("aria-selected", String(active === "roles"));
-  elements["mgmt-tab-plugins"]?.classList.toggle("is-active", active === "plugins");
-  elements["mgmt-tab-plugins"]?.setAttribute("aria-selected", String(active === "plugins"));
   elements["role-management-pane"]?.classList.toggle("hidden", active !== "roles");
   elements["plugin-management-pane"]?.classList.toggle("hidden", active !== "plugins");
 }
@@ -3521,9 +3522,6 @@ function renderRoleManagement(runtime = lastPluginsRuntime || {}) {
 
 elements["mgmt-tab-roles"]?.addEventListener("click", () => {
   setManagementTab("roles");
-});
-elements["mgmt-tab-plugins"]?.addEventListener("click", () => {
-  setManagementTab("plugins");
 });
 elements["new-role"]?.addEventListener("click", () => {
   roleMgmtState.isCreating = true;
@@ -3640,6 +3638,174 @@ function renderSelectedPluginSkills(runtime) {
   renderSkillList(runtime.skills || [], "当前没有可召回的 Skill。");
 }
 
+// 插件页详情子页签（plugin.md / README / Skill 管理）与 Skill SKILL.md 阅读态。
+const pluginDetailState = {
+  subtab: "skills",
+  selectedSkill: "",
+  rawMode: false,
+  lastPlugin: "",
+  cache: new Map(),
+  requestSeq: 0
+};
+
+function pluginDocCacheKey(pluginName, kind, skillName = "") {
+  return `${pluginName}::${kind}::${skillName}`;
+}
+
+function setPluginSubtab(subtab) {
+  const next = (subtab === "plugin_md" || subtab === "readme") ? subtab : "skills";
+  const wasSkillsWithDoc = next === "skills" && pluginDetailState.subtab === "skills" && Boolean(pluginDetailState.selectedSkill);
+  pluginDetailState.subtab = next;
+  pluginDetailState.rawMode = false;
+  if (wasSkillsWithDoc || next !== "skills") {
+    pluginDetailState.selectedSkill = "";
+  }
+  syncPluginDetailView();
+}
+
+function syncPluginDetailView() {
+  const pluginName = state.selectedPlugin || "";
+  if (pluginDetailState.lastPlugin !== pluginName) {
+    pluginDetailState.lastPlugin = pluginName;
+    pluginDetailState.selectedSkill = "";
+    pluginDetailState.rawMode = false;
+  }
+
+  const active = pluginDetailState.subtab;
+  const tabMap = [
+    ["plugin-subtab-plugin-md", "plugin_md"],
+    ["plugin-subtab-readme", "readme"],
+    ["plugin-subtab-skills", "skills"]
+  ];
+  for (const [id, key] of tabMap) {
+    const el = elements[id];
+    if (!el) continue;
+    const isActive = active === key;
+    el.classList.toggle("is-active", isActive);
+    el.setAttribute("aria-selected", String(isActive));
+  }
+
+  const docPane = elements["plugin-doc-pane"];
+  const skillSection = elements["plugin-skill-section"];
+  const skillNote = elements["plugin-skill-note"];
+  const skillList = elements["skill-list"];
+  const skillDocPane = elements["plugin-skill-doc-pane"];
+
+  if (active === "skills") {
+    setAnimatedViewVisibility(docPane, false);
+    setAnimatedViewVisibility(skillSection, true);
+    const viewingSkill = Boolean(pluginName && pluginDetailState.selectedSkill);
+    skillNote?.classList.toggle("hidden", viewingSkill);
+    setAnimatedViewVisibility(skillList, !viewingSkill);
+    setAnimatedViewVisibility(skillDocPane, viewingSkill);
+    if (viewingSkill) {
+      void loadAndRenderPluginDoc(skillDocPane, pluginName, "skill_md", pluginDetailState.selectedSkill, { showBack: true });
+    }
+    return;
+  }
+
+  setAnimatedViewVisibility(skillSection, false);
+  setAnimatedViewVisibility(docPane, true);
+  if (!pluginName) {
+    if (docPane) docPane.innerHTML = renderPluginDocView({ kind: active });
+    return;
+  }
+  void loadAndRenderPluginDoc(docPane, pluginName, active, "", { showBack: false });
+}
+
+async function loadAndRenderPluginDoc(host, pluginName, kind, skillName, { showBack = false } = {}) {
+  if (!host) return;
+  const cacheKey = pluginDocCacheKey(pluginName, kind, skillName);
+  const cached = pluginDetailState.cache.get(cacheKey);
+  if (cached) {
+    host.innerHTML = renderPluginDocView({
+      kind,
+      plugin: pluginName,
+      skill: skillName,
+      doc: cached,
+      rawMode: pluginDetailState.rawMode,
+      showBack
+    });
+    return;
+  }
+
+  const seq = ++pluginDetailState.requestSeq;
+  // 按前端宪法 A12：MOTION_FEEDBACK_MS（100ms）延迟后再显示读取中状态文字，避免本地瞬时返回造成闪烁。
+  const loadingTimer = setTimeout(() => {
+    if (pluginDetailState.requestSeq !== seq) return;
+    host.innerHTML = renderPluginDocView({
+      kind,
+      plugin: pluginName,
+      skill: skillName,
+      loading: true,
+      showBack
+    });
+  }, MOTION_FEEDBACK_MS);
+
+  try {
+    const doc = await invoke("ReadPluginDocument", pluginName, kind, skillName);
+    clearTimeout(loadingTimer);
+    if (pluginDetailState.requestSeq !== seq) return;
+    pluginDetailState.cache.set(cacheKey, doc);
+    host.innerHTML = renderPluginDocView({
+      kind,
+      plugin: pluginName,
+      skill: skillName,
+      doc,
+      rawMode: pluginDetailState.rawMode,
+      showBack
+    });
+  } catch (error) {
+    clearTimeout(loadingTimer);
+    if (pluginDetailState.requestSeq !== seq) return;
+    host.innerHTML = renderPluginDocView({
+      kind,
+      plugin: pluginName,
+      skill: skillName,
+      error: error?.message || String(error || "读取文档失败"),
+      showBack
+    });
+  }
+}
+
+for (const id of ["plugin-subtab-plugin-md", "plugin-subtab-readme", "plugin-subtab-skills"]) {
+  elements[id]?.addEventListener("click", () => {
+    setPluginSubtab(elements[id]?.dataset?.pluginSubtab || "skills");
+  });
+}
+
+elements["skill-list"]?.addEventListener("click", event => {
+  const row = event.target?.closest?.("button[data-skill]");
+  if (!row) return;
+  const skillName = row.dataset.skill || "";
+  if (!skillName || !state.selectedPlugin) return;
+  pluginDetailState.subtab = "skills";
+  pluginDetailState.selectedSkill = skillName;
+  pluginDetailState.rawMode = false;
+  syncPluginDetailView();
+});
+
+for (const paneId of ["plugin-doc-pane", "plugin-skill-doc-pane"]) {
+  elements[paneId]?.addEventListener("click", event => {
+    if (event.target?.closest?.("[data-plugin-doc-back]")) {
+      const previousSkill = pluginDetailState.selectedSkill;
+      pluginDetailState.selectedSkill = "";
+      pluginDetailState.rawMode = false;
+      syncPluginDetailView();
+      if (previousSkill) {
+        const trigger = Array.from(elements["skill-list"]?.querySelectorAll?.("button[data-skill]") || [])
+          .find(btn => btn.dataset.skill === previousSkill);
+        trigger?.focus?.();
+      }
+      return;
+    }
+    if (event.target?.closest?.("[data-plugin-doc-toggle-raw]")) {
+      pluginDetailState.rawMode = !pluginDetailState.rawMode;
+      syncPluginDetailView();
+    }
+  });
+}
+
 // 插件页选插件：**纯视图**，只改停留位并重画本页（绝不 invoke SwitchPlugin）。
 // 容器上一条委托（列表每次重绘不再逐行绑监听）。
 elements["plugin-list"]?.addEventListener("click", event => {
@@ -3653,6 +3819,8 @@ elements["plugin-list"]?.addEventListener("click", event => {
     return;
   }
   state.selectedPlugin = name;
+  pluginDetailState.selectedSkill = "";
+  pluginDetailState.rawMode = false;
   if (lastPluginsRuntime) renderPlugins(lastPluginsRuntime);
 });
 
@@ -3669,7 +3837,9 @@ elements["plugin-refresh"]?.addEventListener("click", async () => {
   elements["plugin-list"]?.classList.add("is-switching");
   try {
     await invoke("ReloadPlugins");
+    pluginDetailState.cache.clear();
     await refresh({ scroll: false });
+    syncPluginDetailView();
   } catch (error) {
     showToast(error);
   } finally {
@@ -3776,16 +3946,8 @@ function renderSkillList(skills, emptyText = "当前插件没有可召回的 Ski
   // Skill 的召回前缀是 `$`（`#` 是切换 Plugin、`/` 是命令）：与
   // application/core/input_router/router.go 的 skillRoute/pluginRoute 一字对应。
   // 这里曾写死成 `#`，于是用户用 `$goal` 召回的 Skill 在列表里显示成 `#goal`。
-  if (elements["plugin-skill-count"]) elements["plugin-skill-count"].textContent = String(skills.length);
-  elements["skill-list"].innerHTML = skills.length
-    ? skills.map(skill => `<div class="plugin-skill-row">
-        <span class="plugin-skill-icon" aria-hidden="true">${icon("skill", 14)}</span>
-        <span class="plugin-skill-copy">
-          <strong class="plugin-skill-name">${escapeHtml(skill.name)}</strong>
-          <span class="plugin-skill-desc" title="${escapeHtml(skill.description || "")}">${escapeHtml(skill.description || "当前插件提供的 Skill")}</span>
-        </span>
-      </div>`).join("")
-    : `<div class="plugin-skill-empty">${escapeHtml(emptyText)}</div>`;
+  if (elements["plugin-skill-count"]) rollNumber(elements["plugin-skill-count"], String(skills.length));
+  elements["skill-list"].innerHTML = renderPluginSkillRows(skills, emptyText);
 }
 
 // ── 「团队看板」面板（工作台子页）──────────────────────────
@@ -10164,6 +10326,99 @@ elements["dot-ops"]?.addEventListener("keydown", async event => {
     await syncDotPanels(selected);
   }
 });
+
+// ── Dot 运维资料卡双栏拖拽调宽 ──────────────────────────────────────
+// 委托挂在 #dot-ops（跨 innerHTML 重渲染生效），比例写入根 CSS 变量并持久化；
+// 全部常量收在 IIFE 内，不往追加区顶层泄 let/const（守 TDZ 门禁）。
+(() => {
+  const DOT_OPS_SPLIT_KEY = "seelex.dotOpsSplitRatio";
+  const DOT_OPS_SPLIT_DEFAULT = 1.12 / 2.12;
+  const DOT_OPS_COL_MIN_PX = 260;
+
+  function clampDotOpsSplitRatio(ratio, grid) {
+    const numeric = Number.isFinite(ratio) ? ratio : DOT_OPS_SPLIT_DEFAULT;
+    const usable = grid ? (grid.getBoundingClientRect().width - 10) : 0;
+    const minRatio = usable > DOT_OPS_COL_MIN_PX * 2 ? Math.max(0.24, DOT_OPS_COL_MIN_PX / usable) : 0.25;
+    const maxRatio = 1 - minRatio;
+    return Math.min(maxRatio, Math.max(minRatio, numeric));
+  }
+
+  function applyDotOpsSplitRatio(ratio, persist = true) {
+    const clamped = Math.min(0.76, Math.max(0.24, Number.isFinite(ratio) ? ratio : DOT_OPS_SPLIT_DEFAULT));
+    document.documentElement.style.setProperty("--dot-ops-left-fr", `${clamped.toFixed(4)}fr`);
+    document.documentElement.style.setProperty("--dot-ops-right-fr", `${(1 - clamped).toFixed(4)}fr`);
+    if (persist) storageSet(DOT_OPS_SPLIT_KEY, clamped.toFixed(4));
+    return clamped;
+  }
+
+  function resetDotOpsSplitRatio() {
+    document.documentElement.style.removeProperty("--dot-ops-left-fr");
+    document.documentElement.style.removeProperty("--dot-ops-right-fr");
+    storageSet(DOT_OPS_SPLIT_KEY, "");
+  }
+
+  function currentDotOpsSplitRatio() {
+    const raw = parseFloat(document.documentElement.style.getPropertyValue("--dot-ops-left-fr"));
+    return Number.isFinite(raw) && raw > 0 && raw < 1 ? raw : DOT_OPS_SPLIT_DEFAULT;
+  }
+
+  const saved = parseFloat(storageGet(DOT_OPS_SPLIT_KEY) || "");
+  if (Number.isFinite(saved) && saved >= 0.24 && saved <= 0.76) {
+    applyDotOpsSplitRatio(saved, false);
+  }
+  const host = elements["dot-ops"];
+  if (!host) return;
+  host.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    const splitter = event.target?.closest?.("[data-dot-ops-splitter]");
+    if (!splitter) return;
+    const grid = splitter.closest(".dot-ops-grid");
+    if (!grid) return;
+    event.preventDefault();
+    splitter.classList.add("is-dragging");
+    document.body.classList.add("is-resizing-col");
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    const move = moveEvent => {
+      const rect = grid.getBoundingClientRect();
+      const splitterW = splitter.getBoundingClientRect().width || 10;
+      const usable = Math.max(1, rect.width - splitterW);
+      const rawRatio = (moveEvent.clientX - rect.left - splitterW / 2) / usable;
+      const ratio = applyDotOpsSplitRatio(clampDotOpsSplitRatio(rawRatio, grid), true);
+      showResizePill(`${Math.round(usable * ratio)} px`, moveEvent.clientX, moveEvent.clientY);
+    };
+    const up = () => {
+      splitter.classList.remove("is-dragging");
+      document.body.classList.remove("is-resizing-col");
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      hideResizePill();
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  });
+  host.addEventListener("dblclick", event => {
+    const splitter = event.target?.closest?.("[data-dot-ops-splitter]");
+    if (!splitter) return;
+    resetDotOpsSplitRatio();
+    const rect = splitter.getBoundingClientRect();
+    flashResizePill("默认比例", rect.left + rect.width / 2, rect.top + rect.height / 2);
+  });
+  host.addEventListener("keydown", event => {
+    const splitter = event.target?.closest?.("[data-dot-ops-splitter]");
+    if (!splitter || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+    event.preventDefault();
+    const grid = splitter.closest(".dot-ops-grid");
+    const step = event.key === "ArrowLeft" ? -0.03 : 0.03;
+    const ratio = applyDotOpsSplitRatio(clampDotOpsSplitRatio(currentDotOpsSplitRatio() + step, grid), true);
+    const rect = splitter.getBoundingClientRect();
+    flashResizePill(`${Math.round(ratio * 100)}% / ${Math.round((1 - ratio) * 100)}%`, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  });
+})();
 
 // 发起群聊：在中栏宽敞页面渲染表单，不挤在狭小左侧栏。
 function openDotChatCreateForm(kind) {

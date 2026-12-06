@@ -406,6 +406,12 @@ type PluginPort interface {
 type PluginReloadPort interface {
 	ReloadPlugins(ctx context.Context) error
 }
+
+// PluginDocPort 是插件文档的按需只读面（plugin.md / README.md / SKILL.md）。
+// 文档正文不进运行快照，前端点击对应页签或 Skill 条目时通过该窄接口按需读取。
+type PluginDocPort interface {
+	ReadPluginDocument(ctx context.Context, pluginName, kind, skillName string) (dto.PluginDocument, error)
+}
 type SkillPort interface {
 	All() []model.SkillInfo
 	Get(string) (model.SkillInfo, bool)
@@ -522,10 +528,12 @@ type Dependencies struct {
 	// PluginReload 是插件根重扫面（可选）：装了它，GUI 的「刷新」才真的重扫磁盘；
 	// nil = 该宿主不支持，调用方必须显式报错而不是假装刷新过。
 	PluginReload PluginReloadPort
-	Skills       SkillPort
-	Sessions     SessionPort
-	Workspace    WorkspacePort
-	Events       event.Hub
+	// PluginDocs 是插件文档按需只读面（可选）：读取 plugin.md / README.md / SKILL.md。
+	PluginDocs PluginDocPort
+	Skills     SkillPort
+	Sessions   SessionPort
+	Workspace  WorkspacePort
+	Events     event.Hub
 	// LiveEvents is the optional synchronous real-time sink. When present, a
 	// session event is published to the host lane before the producing
 	// application call returns; nil keeps local EventHub-only behavior.

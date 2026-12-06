@@ -7,6 +7,7 @@ import (
 
 	"github.com/RedHuang-0622/seelex/application/assembly"
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -105,6 +106,15 @@ func applyPolicy(
 			return contracthub.PolicyResult{}, fmt.Errorf("policy: switch owner is unavailable")
 		}
 		return contracthub.PolicyResult{}, switches.ReloadPlugins(ctx)
+	case contracthub.PolicyOpPluginDocument:
+		if switches == nil {
+			return contracthub.PolicyResult{}, fmt.Errorf("policy: switch owner is unavailable")
+		}
+		doc, err := switches.ReadPluginDocument(ctx, params.Plugin, params.DocKind, params.Skill)
+		if err != nil {
+			return contracthub.PolicyResult{}, err
+		}
+		return contracthub.PolicyResult{PluginDocument: &doc}, nil
 	}
 	if roles == nil {
 		return contracthub.PolicyResult{}, fmt.Errorf("policy: role owner is unavailable")
@@ -134,6 +144,7 @@ type switchOwner interface {
 	SessionReleaseWindow() int
 	SwitchPlugin(context.Context, string) error
 	ReloadPlugins(context.Context) error
+	ReadPluginDocument(context.Context, string, string, string) (dto.PluginDocument, error)
 }
 
 type roleOwner interface {

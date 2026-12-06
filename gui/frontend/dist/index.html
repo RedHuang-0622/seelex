@@ -327,7 +327,6 @@
       <section id="plugin-management" class="plugin-management hidden" aria-labelledby="plugin-management-title" role="region">
         <nav class="mgmt-mode-tabs" role="tablist" aria-label="Role 与插件管理切换">
           <button id="mgmt-tab-roles" class="mgmt-mode-tab is-active" type="button" role="tab" data-mgmt-tab="roles" aria-selected="true">子代理 Role 管理</button>
-          <button id="mgmt-tab-plugins" class="mgmt-mode-tab" type="button" role="tab" data-mgmt-tab="plugins" aria-selected="false">Plugin 与 Skill</button>
         </nav>
         <div id="role-management-pane" class="role-management-pane" role="tabpanel"></div>
         <div id="plugin-management-pane" class="plugin-management-pane hidden" role="tabpanel">
@@ -340,10 +339,16 @@
             <span id="plugin-management-state" class="chip">未选择</span>
           </header>
           <div id="plugin-management-meta" class="plugin-management-meta"></div>
-          <section class="plugin-skill-section">
-            <div class="section-title"><span>Skill 管理</span><span id="plugin-skill-count" class="badge">0</span></div>
-            <p class="left-page-note">该插件随包携带的 Skill。使用 <code>$</code> 前缀从输入框召回。</p>
+          <div class="plugin-detail-tabs" role="tablist" aria-label="插件文档与 Skill 管理">
+            <button id="plugin-subtab-plugin-md" class="plugin-detail-tab" type="button" role="tab" data-plugin-subtab="plugin_md" aria-selected="false">plugin.md</button>
+            <button id="plugin-subtab-readme" class="plugin-detail-tab" type="button" role="tab" data-plugin-subtab="readme" aria-selected="false">README</button>
+            <button id="plugin-subtab-skills" class="plugin-detail-tab is-active" type="button" role="tab" data-plugin-subtab="skills" aria-selected="true"><span>Skill 管理</span><span id="plugin-skill-count" class="badge">0</span></button>
+          </div>
+          <div id="plugin-doc-pane" class="plugin-doc-pane hidden" role="tabpanel"></div>
+          <section id="plugin-skill-section" class="plugin-skill-section" role="tabpanel">
+            <p id="plugin-skill-note" class="left-page-note">该插件随包携带的 Skill。点击条目查看 <code>SKILL.md</code>，使用 <code>$</code> 前缀从输入框召回。</p>
             <div id="skill-list" class="plugin-skill-list"></div>
+            <div id="plugin-skill-doc-pane" class="plugin-doc-pane hidden"></div>
           </section>
         </div>
       </section>

@@ -109,3 +109,7 @@ func (u driverUnwiredSwitches) SwitchPlugin(context.Context, string) error {
 func (u driverUnwiredSwitches) ReloadPlugins(context.Context) error {
 	return fmt.Errorf("%s", u.reason)
 }
+
+func (u driverUnwiredSwitches) ReadPluginDocument(context.Context, string, string, string) (dto.PluginDocument, error) {
+	return dto.PluginDocument{}, fmt.Errorf("%s", u.reason)
+}

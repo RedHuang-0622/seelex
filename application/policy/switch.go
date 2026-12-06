@@ -48,7 +48,9 @@ type SwitchDeps struct {
 	ActivatePlugin      func(ctx context.Context, name string) error
 	DeactivatePlugin    func(ctx context.Context) error
 	// ReloadPlugins 重扫插件根（可选）：nil = 宿主不支持，ReloadPlugins 用例显式报错。
-	ReloadPlugins         func(ctx context.Context) error
+	ReloadPlugins func(ctx context.Context) error
+	// ReadPluginDocument 按需读取插件的 plugin.md、README.md 或 Skill 的 SKILL.md（可选）。
+	ReadPluginDocument    func(ctx context.Context, pluginName, kind, skillName string) (dto.PluginDocument, error)
 	ClearHistory          func()
 	ResetPrompt           func(text string)
 	CurrentPlugin         func() (model.PluginInfo, bool)
@@ -313,4 +315,15 @@ func (application *SwitchApplication) ReloadPlugins(ctx context.Context) error {
 		application.deps.CommitProjection(ctx, projection)
 	}
 	return nil
+}
+
+// ReadPluginDocument 按需读取插件的 plugin.md、README.md 或 Skill 的 SKILL.md。
+func (application *SwitchApplication) ReadPluginDocument(ctx context.Context, pluginName, kind, skillName string) (dto.PluginDocument, error) {
+	if application == nil {
+		return dto.PluginDocument{}, errors.New("service is not initialized")
+	}
+	if application.deps.ReadPluginDocument == nil {
+		return dto.PluginDocument{}, errors.New("插件文档读取未装配：该宿主没有提供插件文档只读能力")
+	}
+	return application.deps.ReadPluginDocument(ctx, pluginName, kind, skillName)
 }

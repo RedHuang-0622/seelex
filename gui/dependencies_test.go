@@ -387,6 +387,9 @@ func (adapter testMonoSwitches) SwitchPlugin(ctx context.Context, name string) e
 func (adapter testMonoSwitches) ReloadPlugins(ctx context.Context) error {
 	return adapter.owner.ReloadPlugins(ctx)
 }
+func (adapter testMonoSwitches) ReadPluginDocument(ctx context.Context, pluginName, kind, skillName string) (dto.PluginDocument, error) {
+	return adapter.owner.ReadPluginDocument(ctx, pluginName, kind, skillName)
+}
 
 // ── sessionunit 的测试内形状适配器（与 boot/mono_session_adapter.go 同构）──────────
 type testMonoCatalog struct{ owner *query.Application }

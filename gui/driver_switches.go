@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/driver/port"
 )
 
@@ -101,4 +102,12 @@ func (d *driverSwitches) ReloadPlugins(ctx context.Context) error {
 		return err
 	}
 	return d.actions.ReloadPluginsFor(ctx, id)
+}
+
+func (d *driverSwitches) ReadPluginDocument(ctx context.Context, pluginName, kind, skillName string) (dto.PluginDocument, error) {
+	id, err := d.sessionID()
+	if err != nil {
+		return dto.PluginDocument{}, err
+	}
+	return d.actions.ReadPluginDocumentFor(ctx, id, pluginName, kind, skillName)
 }
