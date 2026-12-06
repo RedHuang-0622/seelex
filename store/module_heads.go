@@ -121,6 +121,9 @@ type storeEngine struct {
 	stack *stackStats
 	// event 是 EVENT 写路径归因累加器（T-EV-05：shardReads 必须保持 0）。
 	event *eventStats
+	// shardCache 缓存已发布且带内容摘要（path+bytes+sha256）的只读分片解码结果，
+	// 消除高频并发读/会话切换对同一分片的重复磁盘 I/O 与 JSONL 反序列化。
+	shardCache *storesession.ShardCache
 }
 
 // sessionModuleLocks 是单个会话的模块锁集合与只属于该会话的短临界区状态。
@@ -152,12 +155,13 @@ var readSelfHealHook func()
 // root 不存在时延后到首个会话提交再创建（与 jsonRepository 惰性建目录一致）。
 func newSubsessionEngine(root string, settings storeroot.Settings) *storeEngine {
 	return &storeEngine{
-		root:      filepath.Clean(root),
-		settings:  storeroot.ResolveSettings(settings),
-		layout:    storelayout.New(root),
-		sessionMu: make(map[string]*sessionModuleLocks),
-		stack:     &stackStats{},
-		event:     &eventStats{},
+		root:       filepath.Clean(root),
+		settings:   storeroot.ResolveSettings(settings),
+		layout:     storelayout.New(root),
+		sessionMu:  make(map[string]*sessionModuleLocks),
+		stack:      &stackStats{},
+		event:      &eventStats{},
+		shardCache: storesession.NewShardCache(128),
 	}
 }
 

@@ -167,7 +167,9 @@ func (store *storeEngine) lRUDelete(key Key, upToSeq uint64, confirmed bool) (re
 		if newPaths[shard.Path] {
 			continue
 		}
-		_ = os.Remove(filepath.Join(dir, shard.Path))
+		removedPath := filepath.Join(dir, shard.Path)
+		_ = os.Remove(removedPath)
+		store.shardCache.InvalidatePath(removedPath)
 	}
 	retention.WatermarkSeq = upToSeq
 	retention.WatermarkMessageID = newHead.WatermarkMessageID

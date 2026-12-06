@@ -148,16 +148,18 @@ func (runtime *StreamRuntime) AppendVisibleDelta(requestID, chunk string) {
 		return
 	}
 	messageID := ""
+	updatedContent := ""
 	runtime.deps.View.SessionViewMutateLocked(sessionID, func(view *sessionstate.View) {
 		for index := len(view.Conversation) - 1; index >= 0; index-- {
 			if view.Conversation[index].Role == "assistant" && view.Conversation[index].Tool == nil {
 				view.Conversation[index].Content += chunk
 				messageID = view.Conversation[index].ID
+				updatedContent = view.Conversation[index].Content
 				break
 			}
 		}
 	})
-	runtime.deps.View.MirrorActiveViewLocked()
+	runtime.deps.View.MirrorActiveMessageContentLocked(sessionID, messageID, updatedContent)
 	revision := runtime.deps.View.BumpLocked()
 	runtime.deps.Core.ViewMu.Unlock()
 	runtime.deps.PublishSessionEvent(event.EventMessageDelta, revision, requestID, sessionID, event.MessageDelta{MessageID: messageID, Delta: chunk})

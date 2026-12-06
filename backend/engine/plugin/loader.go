@@ -94,14 +94,15 @@ func (l *Loader) Load(name string) (*Plugin, error) {
 	if !validPluginName.MatchString(name) {
 		return nil, fmt.Errorf("invalid plugin name %q", name)
 	}
-	plugins, err := l.LoadAll()
-	if err != nil {
-		return nil, err
-	}
-	for i := range plugins {
-		if plugins[i].Name == name {
-			return &plugins[i], nil
+	for _, root := range l.roots {
+		loaded, err := loadPlugin(root, name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
 		}
+		if err != nil {
+			return nil, err
+		}
+		return &loaded, nil
 	}
 	return nil, fmt.Errorf("plugin %q not found", name)
 }

@@ -826,6 +826,21 @@ func (store *storeEngine) readRowsLocked(key Key, fromSeq, toSeq uint64) ([]Even
 	return store.decodePublishedRows(key, head, fromSeq, toSeq)
 }
 
+// readPublishedShardRows 读取已发布分片行：优先命中内容寻址缓存（path+bytes+sha256），
+// 未命中时回落磁盘解码并回填缓存。返回的切片只读，调用方不得就地修改底层数组。
+func readPublishedShardRows(cache *storesession.ShardCache, dir string, shard shardInfo) ([]Event, error) {
+	path := filepath.Join(dir, shard.Path)
+	if cached, ok := cache.Get(path, shard.Bytes, shard.SHA256); ok {
+		return cached, nil
+	}
+	rows, err := readMessageRowsFileAt(path)
+	if err != nil {
+		return nil, err
+	}
+	cache.Put(path, shard.Bytes, shard.SHA256, rows)
+	return rows, nil
+}
+
 // decodePublishedRows 按给定 head 快照解码 [from, to] 区间（不取任何锁）：只读
 // 快照索引里的分片，并以 head.LastSeq 为上限——草稿尾（seq > last_seq）因此对
 // 读者天然不可见（D2 红线：读侧不得提升/不得看见未发布行）。
@@ -842,12 +857,13 @@ func (store *storeEngine) decodePublishedRows(key Key, head messageHead, fromSeq
 	if toSeq == 0 || fromSeq > toSeq {
 		return []Event{}, nil
 	}
+	dir := store.messageDir(key)
 	var out []Event
 	for _, shard := range head.Shards {
 		if shard.ToSeq < fromSeq || shard.FromSeq > toSeq {
 			continue
 		}
-		rows, err := readMessageRowsFileAt(filepath.Join(store.messageDir(key), shard.Path))
+		rows, err := readPublishedShardRows(store.shardCache, dir, shard)
 		if err != nil {
 			return nil, err
 		}
@@ -895,24 +911,31 @@ func (store *storeEngine) decodeTailRows(key Key, head messageHead, tokenBudget,
 	// 128 行/单元上限的保守估算：覆盖普通轮次 + 边界余量，同时避免把
 	// 整个历史读进来；超长单单元（极端工具链）会退化为读更多分片。
 	rowCap := (maxUnits + 1) * 128
-	var rows []Event
+	dir := store.messageDir(key)
+	var chunks [][]Event
+	totalRows := 0
 	collectedTokens := 0
 	for index := len(head.Shards) - 1; index >= 0; index-- {
 		shard := head.Shards[index]
-		shardRows, readErr := readMessageRowsFileAt(filepath.Join(store.messageDir(key), shard.Path))
+		shardRows, readErr := readPublishedShardRows(store.shardCache, dir, shard)
 		if readErr != nil {
 			return nil, readErr
 		}
 		for _, row := range shardRows {
 			collectedTokens += row.TokenCount
 		}
-		rows = append(shardRows, rows...)
-		if len(rows) >= rowCap {
+		chunks = append(chunks, shardRows)
+		totalRows += len(shardRows)
+		if totalRows >= rowCap {
 			break
 		}
 		if tokenBudget < math.MaxInt && collectedTokens >= tokenBudget && index < len(head.Shards)-1 {
 			break
 		}
+	}
+	rows := make([]Event, 0, totalRows)
+	for index := len(chunks) - 1; index >= 0; index-- {
+		rows = append(rows, chunks[index]...)
 	}
 	return rows, nil
 }

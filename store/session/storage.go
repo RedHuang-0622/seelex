@@ -21,13 +21,17 @@ func DecodeMessageRows(data []byte, onDecode func()) []protocol.TranscriptEvent 
 	if onDecode != nil {
 		onDecode()
 	}
-	segments := bytes.Split(data, []byte{'\n'})
-	rows := make([]protocol.TranscriptEvent, 0, len(segments))
-	for index, segment := range segments {
-		if index == len(segments)-1 && len(bytes.TrimSpace(segment)) > 0 {
-			continue
+	newlines := bytes.Count(data, []byte{'\n'})
+	rows := make([]protocol.TranscriptEvent, 0, newlines)
+	rest := data
+	for len(rest) > 0 {
+		idx := bytes.IndexByte(rest, '\n')
+		if idx < 0 {
+			// Unfinished crash tail without trailing newline: skip.
+			break
 		}
-		segment = bytes.TrimSpace(segment)
+		segment := bytes.TrimSpace(rest[:idx])
+		rest = rest[idx+1:]
 		if len(segment) == 0 {
 			continue
 		}

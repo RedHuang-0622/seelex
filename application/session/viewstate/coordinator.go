@@ -730,6 +730,24 @@ func (c *Coordinator) MirrorActiveViewLocked() {
 	c.mirrorActiveViewLocked(c.Snapshot.Session.ID, view)
 }
 
+// MirrorActiveMessageContentLocked 在流式增量热路径下原地同步单条可见消息正文
+// 到权威快照（调用方持有 Core.ViewMu），避免每个 token 都整切片复制 Conversation、
+// ReadFiles 与附属结构；未命中时安全退回整份 MirrorActiveViewLocked。
+func (c *Coordinator) MirrorActiveMessageContentLocked(sessionID, messageID, content string) {
+	if sessionID != c.Snapshot.Session.ID {
+		return
+	}
+	if messageID != "" {
+		for index := len(c.Snapshot.Conversation) - 1; index >= 0; index-- {
+			if c.Snapshot.Conversation[index].ID == messageID {
+				c.Snapshot.Conversation[index].Content = content
+				return
+			}
+		}
+	}
+	c.MirrorActiveViewLocked()
+}
+
 // AdvanceMessageSeqForLocked 按既有消息 ID 推进**指定会话**的消息派号
 // （会话恢复路径：重新装载后，后续新消息不得复用该会话已有的 ID）。
 func (c *Coordinator) AdvanceMessageSeqForLocked(sessionID string, messages []model.Message) {

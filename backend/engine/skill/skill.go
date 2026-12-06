@@ -50,6 +50,7 @@ type Registry struct {
 	loaders      []*Loader
 	pluginSkills map[string]map[string]Skill
 	activePlugin string
+	cachedAll    []Skill
 }
 
 func NewRegistry() *Registry {
@@ -60,10 +61,26 @@ func NewRegistry() *Registry {
 	}
 }
 
+func (r *Registry) rebuildAllLocked() {
+	if r.activePlugin != "" {
+		r.cachedAll = sortedSkills(r.pluginSkills[r.activePlugin])
+		return
+	}
+	merged := make(map[string]Skill, len(r.loaded)+len(r.manual))
+	for name, s := range r.loaded {
+		merged[name] = s
+	}
+	for name, s := range r.manual {
+		merged[name] = s
+	}
+	r.cachedAll = sortedSkills(merged)
+}
+
 func (r *Registry) Register(s Skill) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.manual[s.Name] = s
+	r.rebuildAllLocked()
 }
 
 func (r *Registry) Remove(name string) {
@@ -71,6 +88,7 @@ func (r *Registry) Remove(name string) {
 	defer r.mu.Unlock()
 	delete(r.manual, name)
 	delete(r.loaded, name)
+	r.rebuildAllLocked()
 }
 
 func (r *Registry) Get(name string) (Skill, bool) {
@@ -93,18 +111,12 @@ func (r *Registry) Get(name string) (Skill, bool) {
 func (r *Registry) All() []Skill {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.activePlugin != "" {
-		skills := r.pluginSkills[r.activePlugin]
-		return sortedSkills(skills)
+	if len(r.cachedAll) == 0 {
+		return []Skill{}
 	}
-	merged := make(map[string]Skill, len(r.loaded)+len(r.manual))
-	for name, s := range r.loaded {
-		merged[name] = s
-	}
-	for name, s := range r.manual {
-		merged[name] = s
-	}
-	return sortedSkills(merged)
+	out := make([]Skill, len(r.cachedAll))
+	copy(out, r.cachedAll)
+	return out
 }
 
 func (r *Registry) AddLoader(loader *Loader) error {
@@ -118,6 +130,7 @@ func (r *Registry) AddLoader(loader *Loader) error {
 	for _, s := range skills {
 		r.loaded[s.Name] = s
 	}
+	r.rebuildAllLocked()
 	return nil
 }
 
@@ -140,6 +153,7 @@ func (r *Registry) Reload() error {
 	}
 	r.mu.Lock()
 	r.loaded = loaded
+	r.rebuildAllLocked()
 	r.mu.Unlock()
 	return nil
 }
@@ -151,6 +165,9 @@ func (r *Registry) SetPluginSkills(pluginName string, skills []Skill) {
 	}
 	r.mu.Lock()
 	r.pluginSkills[pluginName] = mapped
+	if r.activePlugin == pluginName {
+		r.rebuildAllLocked()
+	}
 	r.mu.Unlock()
 }
 
@@ -159,6 +176,7 @@ func (r *Registry) ClearPluginSkills(pluginName string) {
 	delete(r.pluginSkills, pluginName)
 	if r.activePlugin == pluginName {
 		r.activePlugin = ""
+		r.rebuildAllLocked()
 	}
 	r.mu.Unlock()
 }
@@ -166,6 +184,7 @@ func (r *Registry) ClearPluginSkills(pluginName string) {
 func (r *Registry) ActivatePlugin(pluginName string) {
 	r.mu.Lock()
 	r.activePlugin = pluginName
+	r.rebuildAllLocked()
 	r.mu.Unlock()
 }
 
@@ -177,6 +196,7 @@ func (r *Registry) ActivatePluginSkills(pluginName string) error {
 func (r *Registry) DeactivatePlugin() {
 	r.mu.Lock()
 	r.activePlugin = ""
+	r.rebuildAllLocked()
 	r.mu.Unlock()
 }
 
@@ -190,7 +210,11 @@ func (r *Registry) PublishPluginSkills(pluginName string, skills []Skill) error 
 	return nil
 }
 
-func (r *Registry) Count() int { return len(r.All()) }
+func (r *Registry) Count() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.cachedAll)
+}
 
 // PluginSkillsFor 返回**指定插件集合**的技能（按 name 排序；未发布的插件名跳过，
 // 同名技能按入参顺序先到先得）。

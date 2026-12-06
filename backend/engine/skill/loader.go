@@ -60,13 +60,24 @@ func (l *Loader) Load(name string) (*Skill, error) {
 	if err := validateName(name); err != nil {
 		return nil, err
 	}
-	skills, err := l.LoadAll()
-	if err != nil {
-		return nil, err
-	}
-	for i := range skills {
-		if skills[i].Name == name {
-			return &skills[i], nil
+	l.mu.RLock()
+	dirs := append([]string(nil), l.dirs...)
+	l.mu.RUnlock()
+
+	for _, dir := range dirs {
+		// Directory format takes priority over legacy flat file within the same root.
+		dirPath := filepath.Join(dir, name, instructionFile)
+		if s, err := readSkill(name, dirPath, filepath.Dir(dirPath), false); err == nil {
+			return &s, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+
+		legacyPath := filepath.Join(dir, name+".md")
+		if s, err := readSkill(name, legacyPath, dir, true); err == nil {
+			return &s, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
 		}
 	}
 	return nil, fmt.Errorf("skill %q not found", name)

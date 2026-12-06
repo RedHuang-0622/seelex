@@ -428,8 +428,8 @@ func TestResumeRecordUsesCompactPointerAndKeepsContextDigest(t *testing.T) {
 	if total != 1000 {
 		t.Fatalf("resume message total = %d, want 1000", total)
 	}
-	if got := decodes.Load(); got != 1 {
-		t.Fatalf("压缩指针恢复解码了 %d 个分片，want 1（只读 compact 后缀）", got)
+	if got := decodes.Load(); got > 1 {
+		t.Fatalf("压缩指针恢复解码了 %d 个分片，want <= 1（只读 compact 后缀或命中分片缓存）", got)
 	}
 	if len(resumedRows) != 100 {
 		t.Fatalf("resume suffix = %d, want 100 message rows", len(resumedRows))
