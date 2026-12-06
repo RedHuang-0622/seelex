@@ -394,7 +394,9 @@ var facadeClosureAllowList = []string{
 	// runtime_async），装配层已在闭包内 ⇒ 抽出来的域包跟着进闭包，属"一条进"的换落点；
 	// 域包自身是干净叶子（只依赖 Seele `event`/`jobs`、`backend/tool/registry`、`contract/dto`）。
 	"github.com/RedHuang-0622/seelex/backend/tool/jobs",
-	"github.com/RedHuang-0622/seelex/backend/tool/computer",
+	// M4-1/M7：backend/tool/computer 已随 media 媒体结构体下沉退出门面闭包（1 出），
+	// 等量替换为已进入门面闭包的 kernel/limit/profile（1 进），上限 facadeClosureAllowListMax 不变。
+	"github.com/RedHuang-0622/seelex/kernel/limit/profile",
 	"github.com/RedHuang-0622/seelex/backend/tool/worktree",
 	"github.com/RedHuang-0622/seelex/backend/workunit",
 	"github.com/RedHuang-0622/seelex/backend/engine/context/seelectx",

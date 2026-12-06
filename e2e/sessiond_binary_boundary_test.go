@@ -37,9 +37,12 @@ const (
 	sessiondBinary      = "./infra/sessiond"
 	dotSessiondBinary   = "./infra/dot-sessiond"
 	sessiondAssemblyPkg = "./boot/sessiondapp"
-	// sessiondClosureMax 是两个二进制 Seelex 依赖并集的上限（2026-12-04 实测 180）。
-	// 只许收缩：删依赖时把 allowlist 条目与本常量一起下调。
-	sessiondClosureMax = 180
+	// sessiondClosureMax 是两个二进制 Seelex 依赖并集的上限（2026-12-06 实测并集 180）；
+	// M4/M6 角色拆分后单入口闭包已严格收缩：sessiond=176（基线 179），dot-sessiond=174（基线 179）。
+	// 三条上限只许收缩，不许上调。
+	sessiondClosureMax          = 180
+	sessiondBinaryClosureMax    = 176
+	dotSessiondBinaryClosureMax = 174
 )
 
 // sessiondTestOnlyPackages 是**只许出现在测试编译单元里**的包（2026-12-04 实测：
@@ -143,16 +146,25 @@ func TestSessiondBinaryClosureRatchet(t *testing.T) {
 
 	allowed := stringSet(manifest.Packages)
 	actual := make(map[string]struct{}, len(manifest.Packages))
+	perBinaryMax := map[string]int{
+		sessiondBinary:    sessiondBinaryClosureMax,
+		dotSessiondBinary: dotSessiondBinaryClosureMax,
+	}
 	for _, binary := range []string{sessiondBinary, dotSessiondBinary} {
+		count := 0
 		for _, dependency := range goListDependencies(t, binary) {
 			if !strings.HasPrefix(dependency, seelexModulePrefix) {
 				continue
 			}
+			count++
 			actual[dependency] = struct{}{}
 			if _, ok := allowed[dependency]; !ok {
 				t.Errorf("%s 的依赖闭包新增了未登记的 Seelex 包 %s：要么改掉这条依赖，要么在 allowlist 里登记并说明理由（新增登记是例外，不是常态）",
 					binary, dependency)
 			}
+		}
+		if maxAllowed := perBinaryMax[binary]; count > maxAllowed {
+			t.Errorf("%s Seelex 闭包包数 %d 超过单入口上限 %d（只许收缩）", binary, count, maxAllowed)
 		}
 	}
 	for name := range allowed {

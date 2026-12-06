@@ -1,18 +1,21 @@
 {
-  "count": 11,
+  "count": 14,
   "schema_version": 1,
   "production_files": [
     "backend/engine/assemble/runtime_history.go",
     "boot/hubapp/hub.go",
+    "boot/hubapp/hub_dot_dispatch.go",
+    "boot/hubapp/hub_dot_migrate.go",
     "boot/hubapp/hub_index.go",
     "boot/hubapp/hub_legacy_events.go",
+    "boot/hubapp/hub_legacy_project_migrate.go",
     "boot/sessiondapp/application.go",
     "boot/sessiondapp/assembly_exports.go",
     "boot/sessiondapp/runtime.go",
     "boot/sessiondapp/tools.go",
+    "internal/host/session_workspace_ports.go",
     "internal/host/sessionadapter/session_manager.go",
-    "internal/host/sessionadapter/session_port.go",
-    "internal/host/session_workspace_ports.go"
+    "internal/host/sessionadapter/session_port.go"
   ],
   "milestone": "M10"
 }

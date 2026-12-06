@@ -18,11 +18,13 @@
 | M1 结构修正（零新包） | ✅ 完成（2026-12-06） | 闭包门禁 `count=180` = `sessiondClosureMax=180`：任何新包都会让 `TestSessiondBinaryClosureRatchet` 变红，而 plan 禁止上调上限 → 端口与三张表改放 `boot/shared`（已在闭包内，且本就是角色词表事实源）；M2 目标随之改为「内核无生产子包」断言 |
 | M1 | ✅ 完成（2026-12-06） | M1a `3fe0ea9a`（内核角色分支改查表 + 角色常量移出内核 + `NotProvided`；红测证据：`TestSessiondKernelHasNoRoleBranches` 修前红——sessiond.go 26/12/6、sessiond_record.go 1/1、sessiond_teammate.go 3/2/1、subsession_spawn.go 2）；M1b `b685d4d4`（装配链 12 个面按表守卫，三张表全开）。绿：三条 M1 门禁 + `TestSessiond*` + `TestFileNames`；`go test ./boot/sessiondapp/... ./boot/shared/... ./infra/...` 全绿；`go vet ./...` 干净；闭包门禁保持绿（零新包） |
 | M2 | ✅ 完成（2026-12-06） | 新增 `TestSessiondGateCoversEverySessiondSubpackage`（`e2e/sessiond_gate_root_test.go`）：内核无未登记生产子包 + 目录扫描与 `go list` 的 `GoFiles+IgnoredGoFiles` 交叉验证 + 两二进制闭包核对；`TestFileNames` / README 布局门禁全绿 |
+| M3 | ✅ 完成（2026-12-06） | M3-1 `67e4e23a`/`48d4fd59`（`store/workunit` 从 `Stores` 与 `Router` 下沉，根 `store` 零 `store/workunit` 生产 import）；M3-2 `cf5934e0`/`08f229e2`（`store/teamwork` 从 `Stores` 与 `storeEngine` 下沉，根 `store` 暴露 `Layout` 句柄，零 `store/teamwork` 生产 import）。均走 `external-change-protocol.md`（专用 worktree + checkpoint + dry-run/apply + journal） |
+| M4 | ✅ 完成（2026-12-06） | M4-1 `6f23c72f`（`MediaAsset`/`StoredMedia`/`PendingImage` 下沉 `contract/dto`，切断 `media→computer` 边；`registerComputerTools` 下沉 `infra/sessiond`）；M4-2 `344b9190`（`web_search` / `scheduled_task_*` / `agent_*` 下沉 `infra/sessiond`）。`TestDotClosureExcludesEngineeringToolPackages` 全绿，`nm` 实测 `dot-sessiond` 的 `backend/tool/computer` 符号归零（248 → 0） |
+| M5 | ✅ 完成（2026-12-06） | `3789abe7`：新增 `InstallSubsessionSpawner`；`dotRoleAssembly` 全部死重量字段置 false、按 Q2 §2.4.6 收窄调用面（被裁方法显式 `NotProvided`）；删白名单 `memory_*` 4 条死条目（D1a）；建 `e2e/testdata/known_readback_gaps.json`（D1b）；`TestDotStewardWhitelistHasNoDeadEntries` / `TestDotSessionDoesNot*` / `TestDotTrimmedInvocationsFailExplicitly` / `TestSettingsBroadcastReachesEveryRegisteredHost` / `TestKnownReadbackGapsLedger` 全绿 |
+| M6 | ✅ 完成（2026-12-06） | M6-1 `419db10d`（新增 `AssembleDream`，`subsession` 不装配 dream，调用 `/dream` 显式报 `ErrCapabilityNotProvided`；`TestSubsessionDoesNotAssembleDream` 绿）；M6-2 `57c8fdb1`（Dot 专属工具/人设/静默归并/摘要刷新经 `DotMasterHook` + `DotDigestRefresher` 下沉 `infra/dot-sessiond`；`ProviderRoleForEvent`/`ProviderContentForEvent` 归位 `store/session`；`nm` 实测 `sessiond` 的 `store/dot|store/chatsession|backend/tool/dotchat` 符号归零 105 → 0） |
+| M7 | ✅ 完成（2026-12-06） | 全量门禁 16/16 全绿：`TestSessiond*` / `TestFileNames` / `TestStoreDDDM10FacadeGate`（14 ≤ 14，修 allowlist 路径）/ `TestFacadeDependencyClosureRatchet`（`computer` 出、`kernel/limit/profile` 进，上限不变）/ `TestDotSessiondClosureIsStrictlySmallerThanSessiond`（`sessiond=176` vs `dot-sessiond=174`，对称差 6 vs 4；单入口上限写入 `sessiondBinaryClosureMax=176`、`dotSessiondBinaryClosureMax=174`） |
 
-**下一批入口**：M3（拆 `store.Stores`，按域切子批：先 `store/workunit`，再 `store/teamwork`）。
-开工前必须先走 [`docs/2026-10-27-store-ddd-split/external-change-protocol.md`](../2026-10-27-store-ddd-split/external-change-protocol.md)：
-专用 branch/worktree、checkpoint commit、外部影响清单（JSON + MD）、一次性迁移脚本（dry-run → apply → 回滚证据）；
-每子批生产改动 <600 行、公开接口 ≤20。
+**全部里程碑（M0–M7）已达标**（分支 `codex/store-ddd-sessiond-split`，worktree `_tmp/wt-sessiond-split`，未 push，主工作区既有未提交改动零触碰）。
 
 ## 0 工程纪律
 

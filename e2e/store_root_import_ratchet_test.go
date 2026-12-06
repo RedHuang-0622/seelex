@@ -53,7 +53,7 @@ func TestStoreDDDM10FacadeGate(t *testing.T) {
 		t.Errorf("生产代码直接 import 根 store 的文件数 %d 超过 M10 上限 14：\n%s",
 			len(productionImports), strings.Join(productionImports, "\n"))
 	}
-	allowed, declaredCount := readRootImportAllowlist(t, filepath.Join(repo, "store", "testdata", "m10_root_store_import_allowlist.json"))
+	allowed, declaredCount := readRootImportAllowlist(t, filepath.Join(repo, "store", "testdata", "root_store_import_allowlist.json"))
 	if declaredCount != len(allowed) {
 		t.Errorf("root-store import allowlist count=%d，但唯一文件数=%d（重复条目不计数）",
 			declaredCount, len(allowed))
