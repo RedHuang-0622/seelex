@@ -99,9 +99,10 @@ func InitSessionManager(router *store.Router, eng *host.EnginePort) *host.Sessio
 }
 
 type InitialSessionOptions struct {
-	SessionID  string
-	Draft      bool
-	LiveEvents contract.LiveEventPublisher
+	SessionID    string
+	Draft        bool
+	LiveEvents   contract.LiveEventPublisher
+	DisableDream bool
 }
 
 func InitApplication(
@@ -150,7 +151,11 @@ func InitApplication(
 	ports := ServicePorts(host.RuntimePort{Runtime: runtime})
 	ports.TaskStates = taskStates
 	var dreamExec func(context.Context, []string) (string, error)
+	disableDream := len(initialSession) > 0 && initialSession[0].DisableDream
 	ports.DreamCommand = func(ctx context.Context, args []string) (string, error) {
+		if disableDream {
+			return "", fmt.Errorf("%w: dream", ErrCapabilityNotProvided)
+		}
 		if dreamExec == nil {
 			return "Dream 功能未装配", nil
 		}
@@ -196,13 +201,15 @@ func InitApplication(
 	if err != nil {
 		return nil, err
 	}
-	dreamExec = newDreamCommandHandler(
-		runtime,
-		service,
-		newRouterDreamSessionSource(sessions.Router(), workspaces, service),
-		workspaces,
-		filepath.Dir(storePath),
-	)
+	if !disableDream {
+		dreamExec = newDreamCommandHandler(
+			runtime,
+			service,
+			newRouterDreamSessionSource(sessions.Router(), workspaces, service),
+			workspaces,
+			filepath.Dir(storePath),
+		)
+	}
 	// 权限向量接管（SetRolePermissionVectorResolver）已在权限 v2 S3a 删除：执行门
 	// 不再消费 (会话, 角色) 的生效向量，判定只吃声明 + 两旋钮（defaultpolicy.Judge）。
 	return service, nil

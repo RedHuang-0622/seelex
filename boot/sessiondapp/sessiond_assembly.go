@@ -457,6 +457,7 @@ func runSessionAssemblyWithScope(
 		workspaces, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, taskStates, storePath,
 		InitialSessionOptions{
 			SessionID: sessionID, Draft: !hasPersistedHistory, LiveEvents: out.LiveEvents,
+			DisableDream: !table.AssembleDream,
 		})
 	if err != nil {
 		return fail(err)

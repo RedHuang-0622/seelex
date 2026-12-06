@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	appassembly "github.com/RedHuang-0622/seelex/application/assembly"
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
@@ -222,5 +223,41 @@ func TestSettingsBroadcastReachesEveryRegisteredHost(t *testing.T) {
 				t.Errorf("角色 %q 缺失无条件广播方法 %q（D6）", role, required)
 			}
 		}
+	}
+}
+
+// TestSubsessionDoesNotAssembleDream 是 D1c / Q4 的判据：
+// dream 与 memory 是除 subsession 外所有角色都需要的；subsession 不装配 dream 命令面，
+// 调用 /dream 时必须显式报错（ErrCapabilityNotProvided），不许静默成功。
+func TestSubsessionDoesNotAssembleDream(t *testing.T) {
+	subTable, ok := shared.RoleAssemblyFor(shared.SessiondRoleSubsession)
+	if !ok {
+		t.Fatal("missing subsession role assembly")
+	}
+	if subTable.AssembleDream {
+		t.Fatalf("subsession 装配表 AssembleDream=true（D1c / Q4：subsession 不应装配 dream）")
+	}
+	for _, wantDreamRole := range []string{shared.SessiondRoleSession, shared.SessiondRoleDotSession} {
+		tbl, ok := shared.RoleAssemblyFor(wantDreamRole)
+		if !ok || !tbl.AssembleDream {
+			t.Errorf("角色 %q 必须保留 AssembleDream=true（Q4）", wantDreamRole)
+		}
+	}
+	seedMinimalPluginRoot(t)
+	dataRoot := t.TempDir()
+	storePath := filepath.Join(dataRoot, "sessions")
+	if err := os.MkdirAll(storePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	assembly, err := runSessionAssemblyWithScope(storePath, "s-sub-dream", "", storesession.SubsessionScope("s-sub-dream", true), subTable)
+	if err != nil {
+		t.Fatalf("runSessionAssemblyWithScope(subsession): %v", err)
+	}
+	defer assembly.Close()
+	err = appassembly.ComponentsFor(assembly.Application).Conversation.Input.Dispatch(context.Background(), "/dream")
+	if err == nil {
+		t.Fatalf("subsession 调用 /dream 必须显式返回错误（D1c / E5），实际 nil")
+	} else if !strings.Contains(err.Error(), "本宿主角色不提供") {
+		t.Fatalf("subsession 调用 /dream 必须返回 ErrCapabilityNotProvided，实际 %v", err)
 	}
 }

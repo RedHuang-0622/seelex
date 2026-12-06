@@ -93,6 +93,8 @@ type RoleAssembly struct {
 	ScheduledTaskCapability bool
 	// InstallSubsessionSpawner：装配本地子会话进程派生器（D4：Dot 派发走 hub dot.dispatch.*，不装本地 spawner）。
 	InstallSubsessionSpawner bool
+	// AssembleDream：装配 dream/memory 命令面（D1c / Q4：除 subsession 外所有角色都需要）。
+	AssembleDream bool
 
 	// —— 调用面 ——
 	// Methods 是本角色提供的 host.invoke 方法名（与 application/hub 的
@@ -177,6 +179,7 @@ var sessionRoleAssembly = RoleAssembly{
 	RegisterSkillActivateTool:   true,
 	ScheduledTaskCapability:     true,
 	InstallSubsessionSpawner:    true,
+	AssembleDream:               true,
 	Methods:                     allHostInvokeMethods,
 }
 
@@ -222,6 +225,7 @@ var dotRoleAssembly = RoleAssembly{
 	RejectsParent:        true,
 	MasterSpec:           true,
 	StewardToolWhitelist: true,
+	AssembleDream:        true,
 	Methods:              dotHostInvokeMethods,
 }
 
