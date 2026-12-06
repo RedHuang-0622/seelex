@@ -1,0 +1,216 @@
+{
+  "schema_version": 1,
+  "milestone": "M3-2",
+  "execution": {
+    "worktree_branch": "codex/store-ddd-sessiond-split",
+    "base_commit": "48d4fd59e68d6bbe176c356b54e294c32fa0cc68",
+    "checkpoint_commit": "PENDING"
+  },
+  "providers": [
+    {
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "symbols": [
+        "Stores.Teamwork",
+        "storeEngine.teamwork"
+      ],
+      "change": "remove teamwork field from root store; expose Stores.Layout mechanism handle; consumers call storeteamwork.New(st.Layout)"
+    }
+  ],
+  "files": [
+    {
+      "path": "store/internal/layout/layout.go",
+      "package": "github.com/RedHuang-0622/seelex/store/internal/layout",
+      "side": "provider",
+      "sha256": "66c27b323b3c7dbc8ceaef97d3adc54c639c6fc7cf42069f15f00765140e8e3d",
+      "depends_on": [],
+      "depended_on_by": [],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store/internal/layout"
+      ]
+    },
+    {
+      "path": "store/teamwork/store.go",
+      "package": "github.com/RedHuang-0622/seelex/store/teamwork",
+      "side": "provider",
+      "sha256": "b06b2000ded7092111315e71c3dc8515ce591da188c107e5392430d892afdf5d",
+      "depends_on": [],
+      "depended_on_by": [],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store/teamwork"
+      ]
+    },
+    {
+      "path": "store/module_heads.go",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "provider",
+      "sha256": "6cf8b16b9180e8679d760a0fa8a1a795e76fd4ba4519c397f25aef1a17f3da78",
+      "depends_on": [],
+      "depended_on_by": [],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store"
+      ]
+    },
+    {
+      "path": "store/stores.go",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "provider",
+      "sha256": "8ed88ff25f4166debce099e8890add5b82be0e4563840e813a75953060845a60",
+      "depends_on": [],
+      "depended_on_by": [],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store"
+      ]
+    },
+    {
+      "path": "boot/sessiondapp/sessiond_assembly.go",
+      "package": "github.com/RedHuang-0622/seelex/boot/sessiondapp",
+      "side": "consumer",
+      "sha256": "3e46032df1d32722d3c717557ad2facdad73858339e0bba755d19321f29b8869",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "Stores.Teamwork"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/boot/sessiondapp"
+      ]
+    },
+    {
+      "path": "boot/hubapp/hub.go",
+      "package": "github.com/RedHuang-0622/seelex/boot/hubapp",
+      "side": "consumer",
+      "sha256": "a7b3eb4106478a45aafaf7ce26e1076dd614c8a58f922c8a627c30c785a5f67d",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "Stores.Teamwork"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/boot/hubapp"
+      ]
+    },
+    {
+      "path": "store/test_compat_forwarding_test.go",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "test",
+      "sha256": "258b3b4b9aed1cebf8b57d37601c0ded2471efabe109909bea48d16ff4fbe91d",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "Stores.Teamwork"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store"
+      ]
+    },
+    {
+      "path": "store/absent_state_reads_test.go",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "test",
+      "sha256": "886577126aa2b8a40945a81d2c177fa84ea9bb4640c6c58e2f905b3a84ba51c7",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "Stores.Teamwork"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store"
+      ]
+    },
+    {
+      "path": "store/teamwork_test.go",
+      "package": "github.com/RedHuang-0622/seelex/store",
+      "side": "test",
+      "sha256": "9bdaa41e86275c9449ce1ec7ec69e49a178a527fa444c97a1de7ad62d24f1771",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "Stores.Teamwork"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/store"
+      ]
+    },
+    {
+      "path": "boot/hubapp/hub_reclaim_test.go",
+      "package": "github.com/RedHuang-0622/seelex/boot/hubapp",
+      "side": "test",
+      "sha256": "86ab3a89504a8a95fa2015cd3412e3a2f50c89d2235c47bd4050be5f23a4dcbe",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "Stores.Teamwork"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/boot/hubapp"
+      ]
+    },
+    {
+      "path": "backend/engine/assemble/runtime_teamwork_board_archive_test.go",
+      "package": "github.com/RedHuang-0622/seelex/backend/engine/assemble",
+      "side": "test",
+      "sha256": "dc784bd5bdb0697f5cdb10cc1178e7c07cd15b58a8307a19c03e65cf0b5d05e1",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "Stores.Teamwork"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/backend/engine/assemble"
+      ]
+    },
+    {
+      "path": "test/teamwork_headless_smoke_test.go",
+      "package": "github.com/RedHuang-0622/seelex/test",
+      "side": "test",
+      "sha256": "d5ced96eb5dacaf08de0207672d74dfba78840e7f8a07a3103f56bffd14e6a2c",
+      "depends_on": [
+        {
+          "package": "github.com/RedHuang-0622/seelex/store",
+          "symbols": [
+            "Stores.Teamwork"
+          ]
+        }
+      ],
+      "depended_on_by": [],
+      "verify_packages": [
+        "github.com/RedHuang-0622/seelex/test"
+      ]
+    }
+  ],
+  "summary": {
+    "production_files": 6,
+    "test_files": 6,
+    "packages": 6,
+    "direct_edges": 6,
+    "reverse_edges": 0
+  }
+}
