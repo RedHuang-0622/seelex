@@ -16,6 +16,10 @@ import (
 
 // quickChatCompleter 把引擎 QuickChat / StreamCompleter 折成 promptopt.Completer
 // + promptopt.StreamCompleter（单轮、无工具、独立 history；在 Dot 会话里自动注入 RoleDot）。
+type quickChatSource interface {
+	QuickChat() (seelectx.QuickChat, error)
+}
+
 type quickChatCompleter struct {
 	runtime quickChatSource
 	dotID   string

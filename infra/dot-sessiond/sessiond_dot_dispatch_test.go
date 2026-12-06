@@ -1,8 +1,9 @@
-package sessiondapp
+package main
 
 import (
 	"context"
 	"encoding/json"
+	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"strings"
 	"testing"
 
@@ -45,7 +46,7 @@ func TestDotDispatchToolsRegisteredAndWhitelisted(t *testing.T) {
 		if _, ok := runtime.tools[name]; !ok {
 			t.Fatalf("工具 %q 必须注册", name)
 		}
-		if _, ok := dotStewardToolWhitelist[name]; !ok {
+		if _, ok := sessiondapp.DotStewardToolWhitelist()[name]; !ok {
 			t.Fatalf("工具 %q 必须进管家白名单（物理拔手后仍可见）", name)
 		}
 	}
@@ -83,7 +84,7 @@ func TestDotDispatchWorkersAnchorsKeyFromContext(t *testing.T) {
 		DotID: "dot-1", ChatSessionID: "cs-group",
 	})
 	ctx = toolmemory.WithDotConversation(ctx, "dot-1")
-	ctx = WithTurnClientMsgIDs(ctx, "cm-instruction-7")
+	ctx = sessiondapp.WithTurnClientMsgIDs(ctx, "cm-instruction-7")
 	body := `{"instruction_summary":"把导出提速","workers":[{"role_id":"backend","target_workspace_id":"proj-a","task_prompt":"改结算域"}]}`
 	if _, err := callToolCtx(t, runtime, ctx, "dot_dispatch_workers", body); err != nil {
 		t.Fatalf("dot_dispatch_workers: %v", err)

@@ -1,16 +1,16 @@
-package sessiondapp
+package main
 
 import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/RedHuang-0622/Seele/seelectx"
 	"github.com/RedHuang-0622/Seele/types"
 	"github.com/RedHuang-0622/seelex/backend/tool/dotchat"
+	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
@@ -79,32 +79,28 @@ type dotMediaReader interface {
 
 // registerDotTools 把 master 工具面装进运行时。非 master / 无运行时 = 装配点
 // 直接跳过（普通 main 会话与 subsession 不带这两个工具——面即身份）。
-func (a *SessiondApp) registerDotTools(assembly *SessionAssembly) {
-	if assembly == nil || assembly.Runtime == nil || !a.wiring.IsMaster() {
+func registerDotTools(ctx sessiondapp.DotMasterContext) {
+	assembly := ctx.Assembly
+	if assembly == nil || assembly.Runtime == nil || strings.TrimSpace(ctx.Dot.ID) == "" {
 		return
 	}
-	dot := a.wiring.Dot
-	sessionID := strings.TrimSpace(a.opts.SessionID)
-	registerIMSendToolOn(assembly.Runtime, assembly.LiveEvents, sessionID, dot, a.dataRoot())
-	// v30 M2 尾巴（裁决 9）：DotRoster 公共职责名录——只读名录走**工具结果**
-	// 通道（零注入门禁只豁免工具结果，严禁进 system prompt / 历史前缀）。
-	registerDotRosterTool(assembly.Runtime, storedot.New(), a.dataRoot())
+	dot := ctx.Dot
+	sessionID := strings.TrimSpace(ctx.SessionID)
+	registerIMSendToolOn(assembly.Runtime, assembly.LiveEvents, sessionID, dot, ctx.DataRoot)
+	registerDotRosterTool(assembly.Runtime, storedot.New(), ctx.DataRoot)
 	registerMediaParseToolOn(assembly.Runtime, assembly.Runtime.ComposerMedia(), sessionID)
-	// v30 D6：跨会话三阶检索（摘要定位 → 分片 grep → 服务端只读总结）。
-	// 分片读面走根 store 的既有读路径（application.go 的适配落点）。
 	if assembly.Store != nil && assembly.Store.Router != nil {
 		dotchat.RegisterTools(assembly.Runtime, dotchat.Deps{
 			Ownership:   storedot.New(),
-			DataRoot:    a.dataRoot(),
+			DataRoot:    ctx.DataRoot,
 			Transcripts: newRouterDotChatTranscriptReader(assembly.Store.Router),
 			Summarizer:  quickChatSummarizer(assembly.Runtime),
 		})
 	}
-	// v30 S08/M3：管家上行链（一条懒拨号连接，dot_summon 与派发四工具共用）。
 	boardLink := &stewardBoardLink{
 		dotID:     dot.ID,
-		pipePath:  a.opts.PipePath,
-		stateDir:  a.opts.StateDir,
+		pipePath:  ctx.PipePath,
+		stateDir:  ctx.StateDir,
 		sessionID: sessionID,
 	}
 	registerDotSummonTool(assembly.Runtime, &stewardSummonUplink{link: boardLink})
@@ -265,17 +261,12 @@ func (f dotChatSummarizerFunc) SummarizeChat(ctx context.Context, question, tran
 	return f(ctx, question, transcript)
 }
 
-// dataRoot 返回本进程的数据根（dots/<id>/ 的定位；StorePath 的父目录）。
-func (a *SessiondApp) dataRoot() string {
-	return filepath.Dir(a.opts.StorePath)
-}
-
 // registerIMSendTool 注册 im_send（可测核心：吃窄接口，不绑完整装配）。
 // dataRoot 非空时（v30 M2 尾巴，S06/S07 活体）：聊天会话回合里的 im_send 除了
 // 外联事件面（IM 驱动消费），还把消息**入房**——追加进群聊静默缓冲（宿主唯一
 // 写者语义不变：下一棒/下一回合开始时首步归并进正式分片），协商内容因此对
 // 其它驻群 Dot 可见；同时把结构化 @ 交给本回合的接力收集器（人设层消费）。
-func registerIMSendToolOn(runtime dotToolRegister, liveEvents dotEventSink, sessionID string, dot DotIdentity, dataRoot string) {
+func registerIMSendToolOn(runtime dotToolRegister, liveEvents dotEventSink, sessionID string, dot sessiondapp.DotIdentity, dataRoot string) {
 	runtime.RegisterTool(
 		"im_send",
 		"把一条消息发给本 Dot 绑定的 IM 渠道（Telegram 等）。text 必填（除非只发 media_refs）；"+
@@ -453,103 +444,4 @@ func encodeDotToolReply(reply dotToolReply) (string, error) {
 		return "", err
 	}
 	return string(encoded), nil
-}
-
-// composeDotStewardPrompt 合成 Dot 的系统提示词：身份包底座（plugin.md）+
-// 自定义提示词（D10）+ 多项目派工路由说明（D9）。空段跳过、字节级确定性；
-// 判据唯一（S16），宿主装配点调用。
-func composeDotStewardPrompt(base string, dot DotIdentity) string {
-	const blankLine = "\n\n"
-	sections := make([]string, 0, 2)
-	if text := strings.TrimSpace(dot.CustomPrompt); text != "" {
-		sections = append(sections, "## Dot 自定义提示词"+blankLine+text)
-	}
-	if text := strings.TrimSpace(dot.RoutingSummary); text != "" {
-		sections = append(sections, "## 多项目派工路由说明"+blankLine+text)
-	}
-	if len(sections) == 0 {
-		return base
-	}
-	out := strings.TrimSpace(base)
-	for _, section := range sections {
-		if out != "" {
-			out += blankLine
-		}
-		out += section
-	}
-	return out
-}
-
-// dotStewardToolWhitelist 是 Dot 纯管家进程（--role=dot-session，v30 D8）的
-// **唯一工具白名单**。装配点（applyDotStewardToolWhitelist）按它对注册表做
-// 物理拔手：白名单之外的工具在注册表里连定义都不存在——Dot 本体绝不看代码、
-// 不跑命令（Capability Stripping，docs/arch/dots-v2-session-centric-im.md §1.5）。
-//
-// 白名单的准入语义（M0 面；M2/M3 的管家工具 dot_summon / dot_dispatch_workers /
-// dot_chat_* / dot_cancel_dispatch / dot_resume_worker 落地时随各自里程碑加入）：
-//   - im_send / media_parse：Dot 身份工具（registerDotTools 的那两把）；
-//   - memory_*：Dot 独占记忆（D1 判定链把作用域钉在 dots/<id>/dots_memory）；
-//   - get_time：基础环境事实；
-//   - read_tool_result / read_plan / read_compressed_turn / search_history /
-//     compact_context：本会话对话自身的读面与压缩（聊天长会话必需，全部不触项目文件）；
-//   - ask_approve：向用户发问的通道（主代理面审批呈现）。
-//
-// 禁运清单（S15：100% 不含）：read_file / write_file / edit_file / bash 族 /
-// glob / grep_search / computer_* / fork_subagents / 工程运维面。
-var dotStewardToolWhitelist = map[string]struct{}{
-	"im_send":                   {},
-	"media_parse":               {},
-	"dot_session_digest_lookup": {},
-	"dot_roster":                {},
-	"dot_chat_grep":             {},
-	"dot_chat_inspect":          {},
-	"dot_summon":                {},
-	"dot_chat_create":           {},
-	"dot_chat_invite":           {},
-	"dot_chat_leave":            {},
-	"dot_task_board":            {},
-	"dot_dispatch_workers":      {},
-	"dot_cancel_dispatch":       {},
-	"dot_resume_worker":         {},
-	"get_time":                  {},
-	"read_tool_result":          {},
-	"read_plan":                 {},
-	"read_compressed_turn":      {},
-	"search_history":            {},
-	"compact_context":           {},
-	"ask_approve":               {},
-}
-
-// DotStewardToolWhitelist 返回 Dot 纯管家工具白名单（读面；测试与门禁用）。
-func DotStewardToolWhitelist() map[string]struct{} {
-	whitelist := make(map[string]struct{}, len(dotStewardToolWhitelist))
-	for name := range dotStewardToolWhitelist {
-		whitelist[name] = struct{}{}
-	}
-	return whitelist
-}
-
-// applyDotStewardToolWhitelist 把纯管家白名单落到装配产物上（物理拔手，仅
-// --role=dot-session 的装配点调用；role=session 的既有 master 面不受影响）。
-// 除内联工具外，同步移除非内联工程 provider（seele_jobs 的 jobs_manage 与
-// seelex-task-terminal），防止非管家工具绕过 RetainInlineTools 泄漏进 Dot 工具面。
-func (a *SessiondApp) applyDotStewardToolWhitelist(assembly *SessionAssembly) {
-	if assembly == nil || assembly.Runtime == nil {
-		return
-	}
-	removed := assembly.Runtime.RetainInlineTools(func(name string) bool {
-		_, ok := dotStewardToolWhitelist[name]
-		return ok
-	})
-	for _, provider := range []string{"seele_jobs", "seelex-task-terminal"} {
-		if err := assembly.Runtime.UnregisterToolProvider(provider); err == nil {
-			removed = append(removed, "provider:"+provider)
-		}
-	}
-	// 纯管家进程停用宿主全局激活插件，防止默认工程插件（如 software-engineering）
-	// 的 include 规则在 PluginFilter 阶段把 dot_* / memory_* 过滤掉。
-	if assembly.Plugins != nil {
-		_ = assembly.Plugins.Deactivate(context.Background())
-	}
-	_, _ = fmt.Fprintf(a.opts.Out, "Dot 纯管家工具白名单已生效：移除 %d 个非管家工具/提供者（物理拔手，注册表零残留）\n", len(removed))
 }

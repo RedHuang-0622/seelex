@@ -16,7 +16,6 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	"github.com/RedHuang-0622/seelex/backend/limit/overlay"
-	"github.com/RedHuang-0622/seelex/backend/tool/dotchat"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/contract"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
@@ -99,10 +98,11 @@ func InitSessionManager(router *store.Router, eng *host.EnginePort) *host.Sessio
 }
 
 type InitialSessionOptions struct {
-	SessionID    string
-	Draft        bool
-	LiveEvents   contract.LiveEventPublisher
-	DisableDream bool
+	SessionID          string
+	Draft              bool
+	LiveEvents         contract.LiveEventPublisher
+	DisableDream       bool
+	DotDigestRefresher DotDigestRefresher
 }
 
 func InitApplication(
@@ -201,6 +201,10 @@ func InitApplication(
 	if err != nil {
 		return nil, err
 	}
+	var dotDigestRefresher DotDigestRefresher
+	if len(initialSession) > 0 {
+		dotDigestRefresher = initialSession[0].DotDigestRefresher
+	}
 	if !disableDream {
 		dreamExec = newDreamCommandHandler(
 			runtime,
@@ -208,6 +212,7 @@ func InitApplication(
 			newRouterDreamSessionSource(sessions.Router(), workspaces, service),
 			workspaces,
 			filepath.Dir(storePath),
+			dotDigestRefresher,
 		)
 	}
 	// 权限向量接管（SetRolePermissionVectorResolver）已在权限 v2 S3a 删除：执行门
@@ -506,41 +511,4 @@ func (s routerDreamSessionSource) HasActiveOrPending(_ context.Context, _ dream.
 		active = 1
 	}
 	return active, snap.Chat.StartedAt, nil
-}
-
-// routerDotChatTranscriptReader 是 dot_chat_grep / dot_chat_inspect 的分片读面
-// 适配器（v30 D6；遵守 M10 根 store import ratchet——根 store 的适配只落在本文件）。
-// 只读：聊天会话按保留项目 `chat:<id>` 读回；tool 正文彻底裁剪。
-type routerDotChatTranscriptReader struct {
-	router *store.Router
-}
-
-func newRouterDotChatTranscriptReader(router *store.Router) dotchat.TranscriptReader {
-	return routerDotChatTranscriptReader{router: router}
-}
-
-func (r routerDotChatTranscriptReader) Rows(sessionID string) ([]dotchat.TranscriptRow, error) {
-	if r.router == nil {
-		return nil, fmt.Errorf("dotchat: session router is nil")
-	}
-	projectID := storeroot.ChatSessionProject(sessionID)
-	msgs, err := r.router.LoadWorkspace(projectID, sessionID)
-	if err != nil {
-		msgs, err = r.router.Load(sessionID)
-		if err != nil {
-			return nil, err
-		}
-	}
-	rows := make([]dotchat.TranscriptRow, 0, len(msgs))
-	for i, msg := range msgs {
-		if msg.Role == "tool" {
-			continue // 工具正文彻底裁剪（与 dream 裁剪器同一取向）
-		}
-		rows = append(rows, dotchat.TranscriptRow{
-			Seq:  uint64(i + 1),
-			Role: msg.Role,
-			Text: msg.Text(),
-		})
-	}
-	return rows, nil
 }

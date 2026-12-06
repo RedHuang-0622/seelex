@@ -1,7 +1,8 @@
-package sessiondapp
+package main
 
 import (
 	"context"
+	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -139,7 +140,7 @@ func buildPersonaRunner(t *testing.T) (*dotPersonaTurnRunner, *personaStubArmer,
 		Events:    router,
 		Dots:      dots,
 		DataRoot:  dataRoot,
-		Owner:     DotIdentity{ID: "dot-atlas", Name: "atlas", CustomPrompt: "A 的专属口径：先结论后细节"},
+		Owner:     sessiondapp.DotIdentity{ID: "dot-atlas", Name: "atlas", CustomPrompt: "A 的专属口径：先结论后细节"},
 		OwnerBase: "你是 atlas，一个常驻的 Dot 管家。",
 	}
 	return runner, armer, prompts, legs

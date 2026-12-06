@@ -1,8 +1,10 @@
-package sessiondapp
+package main
 
 import (
 	"bytes"
 	"context"
+	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
+	"github.com/RedHuang-0622/seelex/boot/shared"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +12,6 @@ import (
 
 	frameworktools "github.com/RedHuang-0622/Seele/tools"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
-	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	storedot "github.com/RedHuang-0622/seelex/store/dot"
 )
@@ -37,31 +38,28 @@ var dotStewardForbiddenTools = []string{
 
 func TestDotSessiondProcessIsolationAndCodeToolStripping(t *testing.T) {
 	// ① 角色面：--role=dot-session + Dot master spec 是合法装配。
-	specPath := writeSpec(t, `{
+	specDir := t.TempDir()
+	specPath := filepath.Join(specDir, "dot-spec.json")
+	if err := os.WriteFile(specPath, []byte(`{
 	  "role_name": "atlas",
 	  "plugins": ["atlas"],
 	  "system_prompt": "你是 atlas，纯聊天管家",
 	  "execution": {"surface": "hub", "session_id": "s-dot-1"},
 	  "dot": {"id": "dot-1", "name": "atlas"}
-	}`)
-	opts := SessiondOptions{Version: "test", Role: SessiondRoleDotSession, SpecPath: specPath}
-	wiring, err := resolveTeammateWiring(opts)
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := sessiondapp.RunSessiond(sessiondapp.SessiondOptions{
+		Version: "test", Role: shared.SessiondRoleDotSession, SpecPath: specPath,
+		Out: &bytes.Buffer{}, ErrOut: &bytes.Buffer{},
+	})
 	if err != nil {
 		t.Fatalf("--role=dot-session 的 master spec 应被接受: %v", err)
 	}
-	if !wiring.IsMaster() || wiring.Dot.ID != "dot-1" {
-		t.Fatalf("dot-session 装配未识别出 Dot 身份：%+v", wiring.Dot)
-	}
-	normalized, err := normalizeSessiond(mergeTeammateWiring(opts, wiring))
-	if err != nil {
-		t.Fatalf("--role=dot-session 应通过 normalizeSessiond: %v", err)
-	}
-	if normalized.Role != SessiondRoleDotSession {
-		t.Fatalf("角色被改写：%q", normalized.Role)
-	}
+	_ = app.Shutdown()
 
 	// ② 白名单判据：管家白名单零禁运工具。
-	whitelist := DotStewardToolWhitelist()
+	whitelist := sessiondapp.DotStewardToolWhitelist()
 	for _, name := range dotStewardForbiddenTools {
 		if _, ok := whitelist[name]; ok {
 			t.Fatalf("Dot 管家白名单混入禁运工具 %q（Dot 本体不看代码/不跑命令）", name)
@@ -131,7 +129,7 @@ func TestDotSessionStewardToolsVisibleWithDomainPlugin(t *testing.T) {
 	}
 	const dotID = "dot-gate"
 	const sessionID = "s-dot-gate"
-	assembly, err := RunSessionAssembly(storePath, sessionID, "")
+	assembly, err := sessiondapp.RunSessionAssembly(storePath, sessionID, "")
 	if err != nil {
 		t.Fatalf("RunSessionAssembly: %v", err)
 	}
@@ -142,35 +140,13 @@ func TestDotSessionStewardToolsVisibleWithDomainPlugin(t *testing.T) {
 		_ = assembly.Plugins.Activate(context.Background(), "software-engineering")
 	}
 
-	app := &SessiondApp{
-		opts: SessiondOptions{
-			Role:      SessiondRoleDotSession,
-			StorePath: storePath,
-			SessionID: sessionID,
-			Out:       &bytes.Buffer{},
-		},
-		wiring: TeammateWiring{
-			RoleName: "test",
-			Plugins:  []string{"software-engineering"},
-			Dot: DotIdentity{
-				ID:   dotID,
-				Name: "test",
-				RoutingSummary: dto.FormatDotRoutingSummary("", []dto.ProjectRouteEntry{
-					{WorkspaceID: "ws-feed", ProjectName: "seelex_feed", ResponsibilityNote: "消息流服务"},
-				}),
-			},
-		},
-	}
-	if err := app.applyTeammateWiring(assembly); err != nil {
-		t.Fatalf("applyTeammateWiring: %v", err)
-	}
 	registerDotRosterTool(assembly.Runtime, storedot.New(), dataRoot)
 	registerDotDispatchTools(assembly.Runtime, newDispatchCaptureLink().link)
-	app.applyDotStewardToolWhitelist(assembly)
+	sessiondapp.ApplyDotStewardToolWhitelist(assembly, &bytes.Buffer{})
 
 	// dot-session 回合不传工程插件做工具面相交（turnPlugins=nil）。
-	turnCtx := dotTurnContext(context.Background(), dotID, sessionID, assembly.Runtime, nil)
-	turnCtx = WithTurnClientMsgIDs(turnCtx, "cmsg-gate-1")
+	turnCtx := sessiondapp.DotTurnContext(context.Background(), dotID, sessionID, assembly.Runtime, nil)
+	turnCtx = sessiondapp.WithTurnClientMsgIDs(turnCtx, "cmsg-gate-1")
 
 	visible := map[string]bool{}
 	for _, tool := range assembly.Runtime.VisibleTools(turnCtx) {

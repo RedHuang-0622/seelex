@@ -1,4 +1,4 @@
-package sessiondapp
+package main
 
 import (
 	"context"

@@ -1,6 +1,7 @@
-package sessiondapp
+package main
 
 import (
+	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"strings"
 	"testing"
 
@@ -46,18 +47,18 @@ func TestMergePendingChatContextPrefixesInput(t *testing.T) {
 func TestDotSessionSystemPromptNeverContainsOwnershipDigests(t *testing.T) {
 	digest := "私聊敲定登录超时=30分钟，token 刷新口径悬而未决"
 	base := "你是 atlas，一个常驻的 Dot 管家。"
-	dot := DotIdentity{
+	dot := sessiondapp.DotIdentity{
 		ID: "dot-1", Name: "atlas",
 		CustomPrompt:   "回复保持简短",
 		RoutingSummary: "结算走项目A，平台走项目B",
 	}
-	prompt := composeDotStewardPrompt(base, dot)
+	prompt := sessiondapp.ComposeDotStewardPrompt(base, dot)
 	if strings.Contains(prompt, digest) {
 		t.Fatal("主观摘要字节泄漏进系统提示词（零注入门禁红线）")
 	}
 	if !strings.Contains(prompt, "回复保持简短") || !strings.Contains(prompt, "结算走项目A") {
 		t.Fatalf("身份包合成被破坏：%s", prompt)
 	}
-	// 提示词词法面确实不含任何摘要注入通道：compose 只吃 (base, DotIdentity)，
+	// 提示词词法面确实不含任何摘要注入通道：compose 只吃 (base, sessiondapp.DotIdentity)，
 	// DigestContentHash/SubjectiveDreamDigest 不在入参形状里——结构性保证。
 }

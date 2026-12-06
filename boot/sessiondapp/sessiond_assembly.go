@@ -268,13 +268,14 @@ func sessionHostRuntimeLimits(base limit.RuntimeLimits) limit.RuntimeLimits {
 // 跨会话破坏性操作（删/淘汰/退役/保留策略）一律交给 hub（见 store/writescope.go）。
 func RunSessionAssembly(storePath, sessionID, parentWorkspaceID string) (*SessionAssembly, error) {
 	return runSessionAssemblyWithScope(storePath, sessionID, parentWorkspaceID,
-		storesession.SessionScope(sessionID), shared.DefaultRoleAssembly())
+		storesession.SessionScope(sessionID), shared.DefaultRoleAssembly(), nil)
 }
 
 func runSessionAssemblyWithScope(
 	storePath, sessionID, parentWorkspaceID string,
 	scope *storesession.WriteScope,
 	table shared.RoleAssembly,
+	dotDigestRefresher DotDigestRefresher,
 	extraToolRegistrars ...func(runtime *assemble.Runtime, storePath string, table shared.RoleAssembly),
 ) (*SessionAssembly, error) {
 	// 冷启动分段探针（观测先行）：每个既有装配阶段一行 `[probe] stage=<name> ms=<n>`。
@@ -457,7 +458,8 @@ func runSessionAssemblyWithScope(
 		workspaces, events, approval, st.Boards, st.RolePermissions, st.RoleSessions, taskStates, storePath,
 		InitialSessionOptions{
 			SessionID: sessionID, Draft: !hasPersistedHistory, LiveEvents: out.LiveEvents,
-			DisableDream: !table.AssembleDream,
+			DisableDream:       !table.AssembleDream,
+			DotDigestRefresher: dotDigestRefresher,
 		})
 	if err != nil {
 		return fail(err)

@@ -1,10 +1,11 @@
-package sessiondapp
+package main
 
 import (
 	"context"
 	"errors"
 	"strings"
 
+	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	chatstore "github.com/RedHuang-0622/seelex/store/chatsession"
 )
@@ -18,7 +19,7 @@ import (
 // pendingMergeTurnRunner 是 Dot 回合执行器的归并装饰层：RunTurn 前把缓冲里
 // 的静默期消息拼到输入前部（只服务 master/dot-session 装配；普通会话直通）。
 type pendingMergeTurnRunner struct {
-	Inner    TurnRunner
+	Inner    sessiondapp.TurnRunner
 	DataRoot string
 }
 

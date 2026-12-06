@@ -20,7 +20,6 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/kernel/dream"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
-	storedot "github.com/RedHuang-0622/seelex/store/dot"
 	storedream "github.com/RedHuang-0622/seelex/store/dream"
 	storememory "github.com/RedHuang-0622/seelex/store/memory"
 	"github.com/RedHuang-0622/seelex/store/workspace"
@@ -246,6 +245,7 @@ func newDreamCommandHandler(
 	sessions dream.SessionSource,
 	workspaces *workspace.Repo,
 	dataRoot string,
+	dotDigestRefresher DotDigestRefresher,
 ) func(context.Context, []string) (string, error) {
 	coord := NewDreamCoordinator(runtime, sessions)
 	return func(ctx context.Context, args []string) (string, error) {
@@ -283,11 +283,11 @@ func newDreamCommandHandler(
 			}
 			digestNote := ""
 			if target.Scope == storememory.ScopeDot {
-				// v30 裁决 1（D2 补齐）：dot 作用域周期尾按该 Dot 的职责视角刷新
-				// session_ownership 的主观摘要（唯一写入口 UpdateOwnershipDigest；
-				// 摘要仅供跨会话查询工具读取，绝不进聊天上下文）。
-				if refreshErr := RefreshDotOwnershipDigests(ctx, sessions, quickChatDigestAdapter(runtime),
-					storedot.New(), dataRoot, target.DotID, target); refreshErr != nil {
+				if dotDigestRefresher == nil {
+					return "", fmt.Errorf("%w: dot_digest_refresh", ErrCapabilityNotProvided)
+				}
+				if refreshErr := dotDigestRefresher(ctx, sessions, quickChatDigestAdapter(runtime),
+					dataRoot, target.DotID, target); refreshErr != nil {
 					return "", fmt.Errorf("dream: 主观所有权摘要刷新失败: %w", refreshErr)
 				}
 				digestNote = " digests=refreshed"
@@ -300,12 +300,8 @@ func newDreamCommandHandler(
 	}
 }
 
-// dotDigestChat 是主观摘要提取的最小对话面（生产 = runtime.QuickChat 适配；
-// 测试注入桩）。与 dream.Completer 分开：摘要提取是按 Dot 职责视角的二次调用，
-// 不复用巩固提取的调用预算。
-type dotDigestChat interface {
-	CompleteDigest(ctx context.Context, system, user string) (string, error)
-}
+// dotDigestChat 复用导出契约 DotDigestChat（infra/dot-sessiond 注入实现）。
+type dotDigestChat = DotDigestChat
 
 type digestChatFunc func(ctx context.Context, system, user string) (string, error)
 
@@ -337,95 +333,6 @@ func quickChatDigestAdapter(runtime *assemble.Runtime) dotDigestChat {
 }
 
 // maxOwnershipDigestRunes 是单条主观摘要的界（截断并如实标注）。
-const maxOwnershipDigestRunes = 1200
-
-// RefreshDotOwnershipDigests 是 Dream 周期尾的主观摘要刷新链（v30 裁决 1，
-// §1.4 伪代码 4 的落点）：对每个本周期处理过的会话，按该 Dot 的职责视角提炼
-// 高密度导航摘要，经 store/dot.UpdateOwnershipDigest（唯一摘要写入口）落盘。
-// 摘要消费面只有跨会话查询工具（M2 的 dot_session_digest_lookup）；判据单一：
-// 脏/净由 DigestContentHash 与会话内容指纹的比较决定（ownership_lru.go）。
-func RefreshDotOwnershipDigests(ctx context.Context, sessions dream.SessionSource, qc dotDigestChat, dotStore *storedot.Store, dataRoot, dotID string, target dream.Target) error {
-	if qc == nil || dotStore == nil {
-		return errors.New("dream: 主观摘要刷新缺少对话面或所有权存储")
-	}
-	state, err := storedream.LoadState(target.BaseDir, target.Scope)
-	if err != nil {
-		return err
-	}
-	if len(state.ProcessedSessions) == 0 {
-		return nil
-	}
-	ids := make([]string, 0, len(state.ProcessedSessions))
-	for id := range state.ProcessedSessions {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, sessionID := range ids {
-		mark := state.ProcessedSessions[sessionID]
-		// 所有权行就位（Dot 自己的会话 = owner；群聊成员行的登记随 M2 invite 链）。
-		if err := dotStore.EnsureOwnership(dataRoot, storedot.Ownership{
-			DotID: dotID, SessionID: sessionID, Role: storedot.RoleOwner, Recorded: true,
-			Grants: []string{storedot.GrantRead, storedot.GrantSpeak, storedot.GrantDispatch, storedot.GrantManage},
-		}); err != nil {
-			return err
-		}
-		transcript, err := sessions.ReadTranscript(ctx, target, sessionID)
-		if err != nil {
-			return fmt.Errorf("dream: 读回会话 %s 以提炼主观摘要失败: %w", sessionID, err)
-		}
-		digest, err := qc.CompleteDigest(ctx,
-			dotDigestSystemPrompt(dotID),
-			dotDigestUserPrompt(dotID, sessionID, renderTranscriptForDigest(transcript)))
-		if err != nil {
-			return fmt.Errorf("dream: 会话 %s 的主观摘要提取失败: %w", sessionID, err)
-		}
-		digest = strings.TrimSpace(digest)
-		if runes := []rune(digest); len(runes) > maxOwnershipDigestRunes {
-			digest = string(runes[:maxOwnershipDigestRunes]) + "…（截断）"
-		}
-		if err := dotStore.UpdateOwnershipDigest(dataRoot, dotID, sessionID, mark.ContentHash, mark.HeadSeq, digest); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// dotDigestSystemPrompt / dotDigestUserPrompt 是主观摘要提取的提示词（唯一份）。
-func dotDigestSystemPrompt(dotID string) string {
-	return "你是数据根里 Dot「" + dotID + "」的记忆管家。请按这个 Dot 的职责视角，" +
-		"把给定聊天记录提炼成 3-6 行的高密度导航摘要：只留决定、口径、待办与悬而未决的问题，" +
-		"不写客套话。这段摘要只会被该 Dot 之后的跨会话检索工具读取，绝不注入聊天上下文。"
-}
-
-func dotDigestUserPrompt(dotID, sessionID, transcript string) string {
-	return "Dot=" + dotID + "\n会话=" + sessionID + "\n聊天记录：\n" + transcript
-}
-
-// renderTranscriptForDigest 把会话信号折成纯文本（tool 正文彻底跳过，与 dream
-// 裁剪器同一取向）。
-func renderTranscriptForDigest(transcript dream.SessionTranscript) string {
-	var b strings.Builder
-	for _, frame := range transcript.CompactFrames {
-		if text := strings.TrimSpace(frame.Chapter2); text != "" {
-			b.WriteString("[压缩帧] ")
-			b.WriteString(text)
-			b.WriteString("\n")
-		}
-	}
-	for _, ev := range transcript.Events {
-		role := strings.ToLower(strings.TrimSpace(ev.Role))
-		switch role {
-		case "user", "assistant":
-			text := strings.TrimSpace(ev.Text)
-			if text == "" {
-				continue
-			}
-			fmt.Fprintf(&b, "[%s] %s\n", role, text)
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
-
 func resolveDreamTarget(ctx context.Context, scope string, app *application.Service, workspaces *workspace.Repo, dataRoot string) (dream.Target, error) {
 	// v30 D2：dot 作用域的落点是 Dot 独占子树 `dots/<dot_id>/`；dotID 的唯一来源
 	// 是执行 ctx 的 Dot 对话标记（WithDotConversation）——普通工程会话请求 dot

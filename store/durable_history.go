@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"strings"
 	"sync"
 
 	"github.com/RedHuang-0622/Seele/types"
@@ -195,31 +194,13 @@ func eventsToMessages(events []Event) []types.Message {
 	return messages
 }
 
-// ProviderRoleForEvent 是 providerRoleForEvent 的导出面（v30 M2 尾巴）：
-// 共享会话的视角投影（backend/tool/dotchat 事件级投影，经宿主适配器消费）必须用
-// **同一份** role 映射，否则投影回合与普通回合对同一存储行给出两种 provider 角色
-// （判据漂移——AGENTS §8.3）。导出而不复制第二份映射。
+// ProviderRoleForEvent 转发到 store/session（唯一判据）。
 func ProviderRoleForEvent(event Event) string {
-	return providerRoleForEvent(event)
+	return storesession.ProviderRoleForEvent(event)
 }
 
-// providerRoleForEvent 把存储事实映射为 provider 可见 role（AT9）：
-// 只有真实用户输入是 user；任务/plan/goal/subagent 的 internal/context
-// 状态材料一律以 system 进入请求。存储行本身仍保留原 Role/Kind，供 UI、
-// 审计和单元切分使用。
 func providerRoleForEvent(event Event) string {
-	if event.Role == "system" {
-		return "system"
-	}
-	if strings.Contains(event.Content, "<!-- seelex:active-skill:") {
-		// 激活技能正文沿用 internal user 轮次参与稳定前缀缓存；它不在
-		// task/goal/plan/subagent 状态材料之列。
-		return event.Role
-	}
-	if event.Kind == EventKindInternal || event.Role == "internal_user" || event.Role == "context" {
-		return "system"
-	}
-	return event.Role
+	return storesession.ProviderRoleForEvent(event)
 }
 
 func strPtrOrNil(value string) *string {
@@ -229,23 +210,13 @@ func strPtrOrNil(value string) *string {
 	return &value
 }
 
-// ProviderContentForEvent 是 providerContentOrContent 的导出面（v30 M2 尾巴）：
-// 共享会话的视角投影必须取与框架 Load 同一份"已发出字节"，否则投影回合改写了
-// provider 前缀、缓存自该点起失效。导出而不复制第二份判据。
+// ProviderContentForEvent 转发到 store/session（唯一判据）。
 func ProviderContentForEvent(event Event) string {
-	return providerContentOrContent(event)
+	return storesession.ProviderContentForEvent(event)
 }
 
-// providerContentOrContent 返回事件在 provider wire 上的真实正文：
-// ProviderContent 非空时以它为准（记录侧保留的「已发出字节」），否则正文即
-// Content。视图/轨迹仍读 Content（呈现文本），只有 provider 投影出口取这里
-// ——两处出口的分工由 provider_content_test 与
-// provider_wire_output_boundary_test 守卫。
 func providerContentOrContent(event Event) string {
-	if event.ProviderContent != "" {
-		return event.ProviderContent
-	}
-	return event.Content
+	return storesession.ProviderContentForEvent(event)
 }
 
 // Save 编排 ProviderHistory 持久化；若存在会话上下文存储则同步持久化

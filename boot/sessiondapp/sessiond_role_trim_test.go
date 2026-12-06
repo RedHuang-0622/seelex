@@ -63,49 +63,16 @@ func TestDotStewardWhitelistHasNoDeadEntries(t *testing.T) {
 		t.Errorf("Dot 白名单不得包含 web_search（Q3：Dot 剔除，WorkerAgent 保留）")
 	}
 
-	// 跑一次真实 dot-session 装配 + registerDotTools，核对白名单每名都在真注册表或回读台账内。
-	seedMinimalPluginRoot(t)
-	dataRoot := t.TempDir()
-	storePath := filepath.Join(dataRoot, "sessions")
-	if err := os.MkdirAll(storePath, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	dotTable, ok := shared.RoleAssemblyFor(shared.SessiondRoleDotSession)
-	if !ok {
-		t.Fatal("missing dot-session role assembly")
-	}
-	assembly, err := runSessionAssemblyWithScope(storePath, "s-dot-whitelist", "", storesession.SessionScope("s-dot-whitelist"), dotTable)
-	if err != nil {
-		t.Fatalf("runSessionAssemblyWithScope(dot): %v", err)
-	}
-	defer assembly.Close()
-
-	app := &SessiondApp{
-		opts: SessiondOptions{Role: shared.SessiondRoleDotSession, StorePath: storePath, SessionID: "s-dot-whitelist", Out: &bytes.Buffer{}, ErrOut: &bytes.Buffer{}},
-		role: dotTable,
-		wiring: TeammateWiring{
-			Dot: DotIdentity{ID: "dot-1", Name: "atlas"},
-		},
-	}
-	app.registerDotTools(assembly)
-
-	registered := map[string]bool{}
-	for _, tool := range assembly.Runtime.AllTools() {
-		registered[tool.Name] = true
-	}
-	readbackGaps := loadKnownReadbackGapTools(t)
-	for name := range whitelist {
-		if !registered[name] && !readbackGaps[name] {
-			t.Errorf("Dot 白名单条目 %q 既不在 dot 生产注册表中，也不在 known_readback_gaps.json 台账中（死条目）", name)
+	// Dot 专属工具注册（registerDotTools）已于 M6 下沉到 infra/dot-sessiond；
+	// 完整白名单注册表验收见 infra/dot-sessiond 的 TestDotStewardWhitelistHasNoDeadEntries。
+	// 这里保留对共享白名单表本身的防死条目 + 禁运工具断言。
+	for _, forbidden := range []string{
+		"read_file", "write_file", "edit_file", "bash", "bash_bg", "glob", "grep_search",
+		"computer_click", "computer_type", "computer_screenshot", "fork_subagents", "subagent_dispatch",
+	} {
+		if _, ok := whitelist[forbidden]; ok {
+			t.Errorf("Dot 白名单混入禁运工具 %q", forbidden)
 		}
-	}
-	for _, forbidden := range dotStewardForbiddenTools {
-		if registered[forbidden] {
-			t.Errorf("Dot 生产注册表出现禁运工程工具 %q（E4：白名单外连定义都不应存在）", forbidden)
-		}
-	}
-	if registered["web_search"] {
-		t.Errorf("Dot 生产注册表出现 web_search（Q3：Dot 必须剔除）")
 	}
 }
 
@@ -144,7 +111,7 @@ func TestDotSessionDoesNotAssembleTeamworkBackend(t *testing.T) {
 	if err := os.MkdirAll(storePath, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	assembly, err := runSessionAssemblyWithScope(storePath, "s-dot-teamwork", "", storesession.SessionScope("s-dot-teamwork"), dotTable)
+	assembly, err := runSessionAssemblyWithScope(storePath, "s-dot-teamwork", "", storesession.SessionScope("s-dot-teamwork"), dotTable, nil)
 	if err != nil {
 		t.Fatalf("runSessionAssemblyWithScope(dot): %v", err)
 	}
@@ -170,7 +137,7 @@ func TestDotSessionDoesNotActivateDefaultPlugin(t *testing.T) {
 	if err := os.MkdirAll(storePath, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	assembly, err := runSessionAssemblyWithScope(storePath, "s-dot-plugin", "", storesession.SessionScope("s-dot-plugin"), dotTable)
+	assembly, err := runSessionAssemblyWithScope(storePath, "s-dot-plugin", "", storesession.SessionScope("s-dot-plugin"), dotTable, nil)
 	if err != nil {
 		t.Fatalf("runSessionAssemblyWithScope(dot): %v", err)
 	}
@@ -249,7 +216,7 @@ func TestSubsessionDoesNotAssembleDream(t *testing.T) {
 	if err := os.MkdirAll(storePath, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	assembly, err := runSessionAssemblyWithScope(storePath, "s-sub-dream", "", storesession.SubsessionScope("s-sub-dream", true), subTable)
+	assembly, err := runSessionAssemblyWithScope(storePath, "s-sub-dream", "", storesession.SubsessionScope("s-sub-dream", true), subTable, nil)
 	if err != nil {
 		t.Fatalf("runSessionAssemblyWithScope(subsession): %v", err)
 	}

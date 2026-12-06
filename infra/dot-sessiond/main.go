@@ -66,18 +66,20 @@ func main() {
 	}
 
 	app, err := sessiondapp.RunSessiond(sessiondapp.SessiondOptions{
-		Version:     buildinfo.Version,
-		Role:        *role,
-		SpecPath:    *specPath,
-		StorePath:   *storePath,
-		SessionID:   *sessionID,
-		WorkspaceID: *workspaceID,
-		PipePath:    *pipePath,
-		StateDir:    *stateDir,
-		StartedAt:   startedAt,
-		IdleSuspend: idleSuspendPolicy,
-		Out:         os.Stdout,
-		ErrOut:      os.Stderr,
+		Version:            buildinfo.Version,
+		Role:               *role,
+		SpecPath:           *specPath,
+		StorePath:          *storePath,
+		SessionID:          *sessionID,
+		WorkspaceID:        *workspaceID,
+		PipePath:           *pipePath,
+		StateDir:           *stateDir,
+		StartedAt:          startedAt,
+		IdleSuspend:        idleSuspendPolicy,
+		DotMasterHook:      dotMasterHook,
+		DotDigestRefresher: refreshDotOwnershipDigestsHook,
+		Out:                os.Stdout,
+		ErrOut:             os.Stderr,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "seelex-dot-sessiond: %v\n", err)

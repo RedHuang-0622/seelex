@@ -1,4 +1,4 @@
-package sessiondapp
+package main
 
 import (
 	"bytes"
@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/RedHuang-0622/seelex/backend/limit/approval"
-	"github.com/RedHuang-0622/seelex/contract/dto"
+	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/pluginstest"
 	"github.com/RedHuang-0622/seelex/middle/protocol/model"
@@ -94,7 +94,7 @@ func TestDotMasteragentRealAPIE2E(t *testing.T) {
 		t.Fatalf("WriteDotRecord: %v", err)
 	}
 
-	assembly, err := RunSessionAssembly(storePath, sessionID, "")
+	assembly, err := sessiondapp.RunSessionAssembly(storePath, sessionID, "")
 	if err != nil {
 		t.Fatalf("RunSessionAssembly: %v", err)
 	}
@@ -164,37 +164,12 @@ func TestDotMasteragentRealAPIE2E(t *testing.T) {
 		},
 	}
 
-	app := &SessiondApp{
-		opts: SessiondOptions{
-			Role:      SessiondRoleDotSession,
-			StorePath: storePath,
-			SessionID: sessionID,
-			Out:       &bytes.Buffer{},
-		},
-		wiring: TeammateWiring{
-			RoleName: "test",
-			Plugins:  []string{"software-engineering"},
-			Dot: DotIdentity{
-				ID:           dotID,
-				Name:         "test",
-				CustomPrompt: "你是测试管家 Dot，按用户指令如实调用管家工具并简洁汇报。",
-				RoutingSummary: dto.FormatDotRoutingSummary("消息流服务与派发路由测试管家", []dto.ProjectRouteEntry{{
-					WorkspaceID:        workspaceID,
-					ProjectName:        projectName,
-					ResponsibilityNote: "消息流与订阅后端服务",
-				}}),
-			},
-		},
-	}
-	if err := app.applyTeammateWiring(assembly); err != nil {
-		t.Fatalf("applyTeammateWiring: %v", err)
-	}
 	registerDotRosterTool(assembly.Runtime, dots, dataRoot)
 	registerDotDispatchTools(assembly.Runtime, link)
-	app.applyDotStewardToolWhitelist(assembly)
+	sessiondapp.ApplyDotStewardToolWhitelist(assembly, &bytes.Buffer{})
 
-	runner := &MasterTurnRunner{
-		Inner:   &EngineTurnRunner{Engine: assembly.Engine},
+	runner := &sessiondapp.MasterTurnRunner{
+		Inner:   &sessiondapp.EngineTurnRunner{Engine: assembly.Engine},
 		Plugins: nil, // dot-session 不再以工程插件相交剪裁管家工具面
 		Runtime: assembly.Runtime,
 		DotID:   dotID,
@@ -202,7 +177,7 @@ func TestDotMasteragentRealAPIE2E(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	ctx = WithTurnClientMsgIDs(ctx, "cmsg-live-e2e-1")
+	ctx = sessiondapp.WithTurnClientMsgIDs(ctx, "cmsg-live-e2e-1")
 
 	var replyBuf strings.Builder
 	prompt := "请按顺序完成三步验收：1) 调用 dot_roster 确认你能读到自己的档案与工作区；2) 调用 dot_dispatch_workers 向你管辖的工作区派发一个 worker 任务（role_id=backend，task_prompt='检查仓库状态'）；3) 调用 dot_task_board 读取刚才派发的 worker 状态，最后用一句话汇报你的工作区名称、workspace_id 和 worker 状态。"

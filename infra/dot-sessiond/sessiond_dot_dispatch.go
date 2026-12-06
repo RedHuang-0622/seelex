@@ -1,4 +1,4 @@
-package sessiondapp
+package main
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/backend/tool/dotchat"
+	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -153,7 +154,7 @@ func registerDotDispatchWorkersTool(runtime dotToolRegister, link *stewardBoardL
 // 提交身份（人类那条指令消息）。缺席 = 不在可派发的聊天回合里。
 func dispatchKeyAnchorFromContext(ctx context.Context) (sessionID, messageID string) {
 	sessionID = dotRelayRoomFromContext(ctx)
-	if ids := TurnClientMsgIDsFromContext(ctx); len(ids) > 0 {
+	if ids := sessiondapp.TurnClientMsgIDsFromContext(ctx); len(ids) > 0 {
 		messageID = strings.TrimSpace(ids[0])
 	}
 	return sessionID, messageID

@@ -1,4 +1,4 @@
-package sessiondapp
+package main
 
 import (
 	"context"
@@ -11,12 +11,14 @@ import (
 	"github.com/RedHuang-0622/Seele/types"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/tool/dotchat"
+	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/internal/startup"
-	"github.com/RedHuang-0622/seelex/store"
 	storedot "github.com/RedHuang-0622/seelex/store/dot"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
+	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
 // sessiond_dot_persona.go —— 同室多 Dot 人设切换的**宿主运行时**（v30 M2 尾巴，
@@ -56,13 +58,13 @@ type personaPromptSetter interface {
 // 全量读（MaxInt 双限）：投影回合的窗口由投影结果本身承接——窗口外轮次仍由
 // CompactStack 摘要承接，与普通回合同一语义。
 type personaEventReader interface {
-	LoadEventTailWorkspace(projectID, sessionID string, tokenBudget, maxUnits int) ([]store.Event, error)
+	LoadEventTailWorkspace(projectID, sessionID string, tokenBudget, maxUnits int) ([]protocol.TranscriptEvent, error)
 }
 
 // dotPersonaTurnRunner 是 Dot 回合执行器的人设切换层。只服务 master/dot-session
 // 装配；非 master 装配不安装（无 WakeDots 的投递直通，旧行为逐字不变）。
 type dotPersonaTurnRunner struct {
-	Inner   TurnRunner
+	Inner   sessiondapp.TurnRunner
 	Runtime personaHistoryArmer
 	Engine  personaPromptSetter
 	Events  personaEventReader
@@ -72,7 +74,7 @@ type dotPersonaTurnRunner struct {
 	DataRoot string
 	// Owner 是本宿主的默认人设（spec.dot）；OwnerBase 是身份包底座（wiring
 	// systemPrompt：plugin.md 正文 + 技能段）。
-	Owner     DotIdentity
+	Owner     sessiondapp.DotIdentity
 	OwnerBase string
 
 	mu           sync.Mutex
@@ -224,7 +226,7 @@ func (r *dotPersonaTurnRunner) personaPrompt(dotID string) (string, error) {
 		}
 		identity, base = dot, packBase
 	}
-	prompt := composeDotStewardPrompt(base, identity)
+	prompt := sessiondapp.ComposeDotStewardPrompt(base, identity)
 	if strings.TrimSpace(prompt) == "" {
 		return "", fmt.Errorf("boot: Dot %q 的身份包与自定义提示词均为空（无人生设，宁失败不裸跑）", dotID)
 	}
@@ -236,8 +238,8 @@ func (r *dotPersonaTurnRunner) personaPrompt(dotID string) (string, error) {
 // RoutingSummary/PluginName）+ 身份包 plugin.md（plugin.NewLoader，与 hub 侧
 // writeMasterSpec 同一读取配方）。无身份包的 Dot 以 CustomPrompt/RoutingSummary
 // 独立成面；两者皆空时 personaPrompt 显式失败。
-func loadMemberDotIdentity(dots *storedot.Store, dataRoot, dotID string) (DotIdentity, string, error) {
-	empty := DotIdentity{}
+func loadMemberDotIdentity(dots *storedot.Store, dataRoot, dotID string) (sessiondapp.DotIdentity, string, error) {
+	empty := sessiondapp.DotIdentity{}
 	if dots == nil {
 		return empty, "", errors.New("boot: Dot 注册表未装配（无法切换人设）")
 	}
@@ -257,7 +259,7 @@ func loadMemberDotIdentity(dots *storedot.Store, dataRoot, dotID string) (DotIde
 				ResponsibilityNote: route.ResponsibilityNote,
 			})
 		}
-		identity := DotIdentity{
+		identity := sessiondapp.DotIdentity{
 			ID:             item.ID,
 			Name:           item.Name,
 			CustomPrompt:   item.CustomPrompt,
@@ -306,11 +308,11 @@ func (r *dotPersonaTurnRunner) armProjection(sessionID, dotID string) error {
 // 本文件）。归属传播：tool 回执行没有自己的发言者，跟随最近一条 assistant 声明行
 // （判据与 provider wire 的单元切分一致）。正文取 provider wire 字节规则与框架
 // Load 同源（store.ProviderContentForEvent——同一份判据，不复制）。
-func adaptDotChatEvents(events []store.Event) []dotchat.EventRow {
+func adaptDotChatEvents(events []protocol.TranscriptEvent) []dotchat.EventRow {
 	rows := make([]dotchat.EventRow, 0, len(events))
 	lastSpeaker := ""
 	for _, event := range events {
-		role := store.ProviderRoleForEvent(event)
+		role := storesession.ProviderRoleForEvent(event)
 		sender := strings.TrimSpace(event.RoleName)
 		switch role {
 		case "assistant":
@@ -325,7 +327,7 @@ func adaptDotChatEvents(events []store.Event) []dotchat.EventRow {
 		rows = append(rows, dotchat.EventRow{
 			Role:             role,
 			Sender:           sender,
-			Text:             store.ProviderContentForEvent(event),
+			Text:             storesession.ProviderContentForEvent(event),
 			ReasoningContent: event.ReasoningContent,
 			ToolCalls:        calls,
 			ToolCallID:       event.ToolCallID,

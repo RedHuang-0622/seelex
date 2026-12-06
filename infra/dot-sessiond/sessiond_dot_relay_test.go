@@ -1,7 +1,8 @@
-package sessiondapp
+package main
 
 import (
 	"context"
+	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"strings"
 	"testing"
 
@@ -78,7 +79,7 @@ func TestIMSendRoomsIntoChatContext(t *testing.T) {
 	dataRoot := t.TempDir()
 	runtime := newStubRuntime()
 	sink := &stubSink{}
-	registerIMSendToolOn(runtime, sink, "cs-group", DotIdentity{ID: "dot-1", Name: "atlas"}, dataRoot)
+	registerIMSendToolOn(runtime, sink, "cs-group", sessiondapp.DotIdentity{ID: "dot-1", Name: "atlas"}, dataRoot)
 
 	var relayed [][]dto.MentionRef
 	ctx := contracthub.WithTurnDotContext(context.Background(), &contracthub.DotTurnContext{

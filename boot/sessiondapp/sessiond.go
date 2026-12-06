@@ -20,7 +20,6 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
-	storedot "github.com/RedHuang-0622/seelex/store/dot"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
 
@@ -80,6 +79,10 @@ type SessiondOptions struct {
 	// ExtraToolRegistrars 由入口组合根（infra/sessiond 等）按二进制形态注入角色专属工具面，
 	// 避免共享内核包级 import 仅单侧使用的工具包（如 computer / websearch / schedule / agentprofile）。
 	ExtraToolRegistrars []func(runtime *assemble.Runtime, storePath string, table shared.RoleAssembly)
+	// DotMasterHook 与 DotDigestRefresher 由 infra/dot-sessiond 注入 Dot 专属能力面，
+	// 避免非 dot 入口（infra/sessiond）链接 store/dot、store/chatsession 与 backend/tool/dotchat（M6）。
+	DotMasterHook      DotMasterHook
+	DotDigestRefresher DotDigestRefresher
 
 	Out    io.Writer // 装配回显（stdout）
 	ErrOut io.Writer // 警告（stderr）
@@ -243,6 +246,7 @@ func (a *SessiondApp) Serve() error {
 		a.wiring.Execution.ParentWorkspaceID,
 		scope,
 		a.roleTable(),
+		a.opts.DotDigestRefresher,
 		a.opts.ExtraToolRegistrars...,
 	)
 	if err != nil {
@@ -312,35 +316,24 @@ func (a *SessiondApp) Serve() error {
 			DotID: a.wiring.Dot.ID,
 		}
 		firstEvent = a.wiring.firstEventPayload(a.opts.Role, "dot")
-		// master 专属工具面（im_send / media_parse）：装在身份装配之后——
-		// 面即身份，非 master 的宿主不带这两个工具（K-0：未注册即不可路由）。
-		a.registerDotTools(assembly)
-		// v30 D8：dot-session 是纯管家进程——工具面按白名单物理拔手（注册表里
-		// 连定义都不存在），Dot 本体绝不看代码/不跑命令。role=session 的既有
-		// master 面不变（v30 的 ChatSession 迁移完成后随 M1 收敛到 dot-session）。
-		if a.roleTable().StewardToolWhitelist {
-			a.applyDotStewardToolWhitelist(assembly)
-		}
-		// v30 M2 尾巴：同室多 Dot 人设切换层（S02/S05 活体）——按仲裁随输入
-		// 送达的有序 WakeDots 逐 Dot 串行切人设跑子回合；共享分片按每棒视角
-		// 重投影（PrepareHistory 链，投影零落盘、压缩帧结构性保真）。包在
-		// pendingMerge **之内**：静默期归并块属于第 1 棒的输入。
-		if dataRoot != "" && assembly.Store != nil && assembly.Store.Router != nil {
-			turn = &dotPersonaTurnRunner{
-				Inner:     turn,
-				Runtime:   assembly.Runtime,
-				Engine:    assembly.Engine,
-				Events:    assembly.Store.Router,
-				Dots:      storedot.New(),
+		// M6：Dot 专属工具面与回合装饰层（人设切换 + 静默归并）由 infra/dot-sessiond 经
+		// DotMasterHook 注入，避免非 dot 入口链接 store/dot / store/chatsession / backend/tool/dotchat。
+		if a.opts.DotMasterHook != nil {
+			turn = a.opts.DotMasterHook(DotMasterContext{
+				Assembly:  assembly,
+				Turn:      turn,
 				DataRoot:  dataRoot,
-				Owner:     a.wiring.Dot,
+				SessionID: a.opts.SessionID,
+				PipePath:  a.opts.PipePath,
+				StateDir:  a.opts.StateDir,
+				Dot:       a.wiring.Dot,
 				OwnerBase: a.wiring.systemPrompt(assembly.Skills),
-			}
+				Out:       a.opts.Out,
+				ErrOut:    a.opts.ErrOut,
+			})
 		}
-		// v30 D4：群聊静默期归并层——Hub 写入 pending_context 的消息在本回合
-		// 开始时首步归并进输入（随回合一起落正式分片）。仅 Dot 装配。
-		if dataRoot != "" {
-			turn = &pendingMergeTurnRunner{Inner: turn, DataRoot: dataRoot}
+		if a.roleTable().StewardToolWhitelist {
+			ApplyDotStewardToolWhitelist(assembly, a.opts.Out)
 		}
 	}
 	// 身份轴（wi-m2-progress-producer）：subsession 的每个回合都要能被板上看到
