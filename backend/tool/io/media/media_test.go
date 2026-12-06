@@ -9,7 +9,6 @@ import (
 	"github.com/RedHuang-0622/Seele/agent"
 	"github.com/RedHuang-0622/Seele/types"
 
-	bridgecomputer "github.com/RedHuang-0622/seelex/backend/tool/computer"
 	"github.com/RedHuang-0622/seelex/backend/tool/io/imageattach"
 	"github.com/RedHuang-0622/seelex/internal/model"
 	seeletelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
@@ -63,7 +62,7 @@ func TestStoreSessionMediaWritesIntoExecutingSessionPartition(t *testing.T) {
 	ctx := seeletelemetry.WithSessionID(context.Background(), "sess-a")
 
 	payload := []byte("png-bytes")
-	stored, err := media.StoreMedia(ctx, bridgecomputer.MediaAsset{
+	stored, err := media.StoreMedia(ctx, dto.MediaAsset{
 		Name: "screenshot-1.png", MimeType: "image/png", Kind: "screenshot",
 		Data: payload, Width: 320, Height: 180, Scale: 0.5,
 	})
@@ -96,7 +95,7 @@ func TestStoreSessionMediaWritesIntoExecutingSessionPartition(t *testing.T) {
 		t.Fatal("Loader 不应跨会话读回")
 	}
 	// 缺会话上下文时显式失败，不落进默认项目。
-	if _, err := media.StoreMedia(context.Background(), bridgecomputer.MediaAsset{Name: "x.png", Data: payload}); err == nil {
+	if _, err := media.StoreMedia(context.Background(), dto.MediaAsset{Name: "x.png", Data: payload}); err == nil {
 		t.Fatal("缺少会话上下文必须报错")
 	}
 
@@ -104,7 +103,7 @@ func TestStoreSessionMediaWritesIntoExecutingSessionPartition(t *testing.T) {
 	// 节点工作区——不落进空项目，也不借视图会话的绑定。
 	nodeCtx := seeletelemetry.WithSessionID(context.Background(), "node-1")
 	nodeCtx = dto.WithSceneScope(nodeCtx, dto.SceneScope{SceneID: "node-1", Role: model.RoleSubAgent, WorkspaceID: "proj-b"})
-	nodeStored, err := media.StoreMedia(nodeCtx, bridgecomputer.MediaAsset{
+	nodeStored, err := media.StoreMedia(nodeCtx, dto.MediaAsset{
 		Name: "screenshot-node.png", MimeType: "image/png", Kind: "screenshot", Data: payload, Width: 320, Height: 180,
 	})
 	if err != nil {
@@ -152,7 +151,7 @@ func TestAttachSessionImageQueuesForExecutingSession(t *testing.T) {
 	media := New(nil)
 	ctx := seeletelemetry.WithSessionID(context.Background(), "sess-a")
 	payload := []byte("png-bytes")
-	if err := media.AttachPending(ctx, bridgecomputer.PendingImage{
+	if err := media.AttachPending(ctx, dto.PendingImage{
 		Ref: "media:hash", Label: "screenshot 320x180",
 		Data: payload, MimeType: "image/png", Name: "screenshot-1.png", Width: 320, Height: 180,
 	}); err != nil {
@@ -175,7 +174,7 @@ func TestAttachSessionImageQueuesForExecutingSession(t *testing.T) {
 	if got := media.PendingCount(seeletelemetry.WithSessionID(context.Background(), "sess-b")); got != 0 {
 		t.Fatalf("其它会话不应看到这张图: %d", got)
 	}
-	if err := media.AttachPending(context.Background(), bridgecomputer.PendingImage{Ref: "media:x"}); err == nil {
+	if err := media.AttachPending(context.Background(), dto.PendingImage{Ref: "media:x"}); err == nil {
 		t.Fatal("缺少会话上下文必须报错")
 	}
 }
@@ -240,7 +239,7 @@ func TestNilMediaIsInert(t *testing.T) {
 	if got := media.PendingCount(context.Background()); got != 0 {
 		t.Fatalf("零值待随图 = %d, want 0", got)
 	}
-	if _, err := media.StoreMedia(seeletelemetry.WithSessionID(context.Background(), "s"), bridgecomputer.MediaAsset{}); err == nil {
+	if _, err := media.StoreMedia(seeletelemetry.WithSessionID(context.Background(), "s"), dto.MediaAsset{}); err == nil {
 		t.Fatal("未装配存储应显式报错")
 	}
 	if _, err := media.LoadMedia(seeletelemetry.WithSessionID(context.Background(), "s"), "media:x"); err == nil {

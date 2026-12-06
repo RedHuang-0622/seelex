@@ -286,10 +286,8 @@ func (r *Runtime) RegisterBuiltins() {
 	r.registerForkTool()
 	r.registerTodoTools()
 	r.registerTaskTools()
-	// computer use（截屏/窗口/输入注入）：支持桌面的平台默认注册，
-	// SEELEX_COMPUTER_USE 可整体关闭；图片走会话媒体分区 + 随图队列，
-	// 权限仍由 seele.yaml 的 permission.rules 逐次把关。
-	r.registerComputerTools()
+	// computer use（截屏/窗口/输入注入）已于 M4-1 下沉出 assemble.Runtime，由工程宿主
+	// 组合根（infra/sessiond）按角色注入，不再包级链接进 dot-sessiond。
 	// teamwork leader 六件套 + jobs_manage：仅在注入了 teamwork backend 时注册
 	// （未装配 = 不摆出一族永远报错的工具）。
 	r.registerTeamworkTools()

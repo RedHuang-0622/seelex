@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // ── Seelex 侧 computer use 工具面 ────────────────────────────
@@ -63,42 +65,11 @@ const (
 	maxScrollDelta = 1200
 )
 
-// MediaAsset 是一次媒体写入请求（工具层不依赖 store：由装配层适配）。
-type MediaAsset struct {
-	// Name 是原始文件名（落盘只取 basename）。
-	Name string
-	// MimeType 是内容类型，截图固定 image/png。
-	MimeType string
-	// Kind 是来源标记，截图固定 screenshot（仅用于溯源展示）。
-	Kind string
-	// Data 是二进制原文（PNG）。
-	Data []byte
-	// Width/Height 是像素尺寸。
-	Width  int
-	Height int
-	// Scale 是相对原截取区域的缩放系数（1 = 未缩放）。
-	Scale float64
-}
-
-// StoredMedia 是一条已落盘媒体资产的引用（store.MediaRef 的窄投影）。
-type StoredMedia struct {
-	Ref   string
-	Hash  string
-	Bytes int
-	Name  string
-}
-
-// PendingImage 是「下一次模型请求随图」的载荷：装配层适配为
-// imageattach.Attachment（含 types.FilePart）。
-type PendingImage struct {
-	Ref      string
-	Label    string
-	Data     []byte
-	MimeType string
-	Name     string
-	Width    int
-	Height   int
-}
+// MediaAsset / StoredMedia / PendingImage 同身份别名指向零依赖契约层 contract/dto，
+// 使 backend/tool/io/media 不必为三个纯数据结构反向依赖桌面原语包。
+type MediaAsset = dto.MediaAsset
+type StoredMedia = dto.StoredMedia
+type PendingImage = dto.PendingImage
 
 // Deps 是工具层的装配面：全部由 assemble.Runtime 注入闭包，因此本包
 // 不反向依赖 seelebridge / store / imageattach（保持原语包的边界）。

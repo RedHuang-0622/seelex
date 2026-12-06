@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/boot/sessiondapp"
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/internal/buildinfo"
@@ -96,8 +97,11 @@ func main() {
 		StateDir:         *stateDir,
 		StartedAt:        startedAt,
 		IdleSuspend:      idleSuspendPolicy,
-		Out:              os.Stdout,
-		ErrOut:           os.Stderr,
+		ExtraToolRegistrars: []func(*assemble.Runtime, string){
+			registerComputerTools,
+		},
+		Out:    os.Stdout,
+		ErrOut: os.Stderr,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "seelex-sessiond: %v\n", err)

@@ -17,7 +17,6 @@ import (
 	"github.com/RedHuang-0622/Seele/agent"
 	"github.com/RedHuang-0622/Seele/types"
 
-	bridgecomputer "github.com/RedHuang-0622/seelex/backend/tool/computer"
 	"github.com/RedHuang-0622/seelex/backend/tool/io/imageattach"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	seeletelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
@@ -90,19 +89,19 @@ func (m *SessionMedia) PendingCount(ctx context.Context) int {
 // 作用域的工作区——两条路径都不读 Router 的活跃写作用域，后台/并行会话因此
 // 不会把画面写进另一个项目。会话缺失时直接报错：宁可不落盘，也不能把别人的
 // 画面写进错误的会话目录。
-func (m *SessionMedia) StoreMedia(ctx context.Context, asset bridgecomputer.MediaAsset) (bridgecomputer.StoredMedia, error) {
+func (m *SessionMedia) StoreMedia(ctx context.Context, asset dto.MediaAsset) (dto.StoredMedia, error) {
 	sessionID := seeletelemetry.SessionIDFromContext(ctx)
 	if strings.TrimSpace(sessionID) == "" {
-		return bridgecomputer.StoredMedia{}, errors.New("computer: 缺少会话上下文，截图无法落盘")
+		return dto.StoredMedia{}, errors.New("computer: 缺少会话上下文，截图无法落盘")
 	}
 	return m.storeMedia(ctx, sessionID, asset)
 }
 
 // storeMedia 是**唯一**的落盘实现：会话 ID 由调用方解析（截图工具从 ctx、
 // 输入框附件从显式参数），归属解析与写入只有这一处。
-func (m *SessionMedia) storeMedia(ctx context.Context, sessionID string, asset bridgecomputer.MediaAsset) (bridgecomputer.StoredMedia, error) {
+func (m *SessionMedia) storeMedia(ctx context.Context, sessionID string, asset dto.MediaAsset) (dto.StoredMedia, error) {
 	if m == nil || m.host == nil {
-		return bridgecomputer.StoredMedia{}, errors.New("media: 会话存储未装配")
+		return dto.StoredMedia{}, errors.New("media: 会话存储未装配")
 	}
 	ref, err := m.host.WriteMediaWorkspace(ctx, m.ProjectIDFor(ctx, sessionID), sessionID, storeartifact.MediaItem{
 		Name:     asset.Name,
@@ -114,9 +113,9 @@ func (m *SessionMedia) storeMedia(ctx context.Context, sessionID string, asset b
 		Scale:    asset.Scale,
 	})
 	if err != nil {
-		return bridgecomputer.StoredMedia{}, err
+		return dto.StoredMedia{}, err
 	}
-	return bridgecomputer.StoredMedia{Ref: ref.Ref, Hash: ref.Hash, Bytes: ref.Bytes, Name: ref.Name}, nil
+	return dto.StoredMedia{Ref: ref.Ref, Hash: ref.Hash, Bytes: ref.Bytes, Name: ref.Name}, nil
 }
 
 // AttachPending 把刚刚看到的画面挂进「下一次模型请求随图」队列
@@ -126,7 +125,7 @@ func (m *SessionMedia) storeMedia(ctx context.Context, sessionID string, asset b
 //
 // 会话由执行 ctx 决定：主代理的截图进主会话的队列，子代理的截图进它自己的
 // 队列——画面永远送给真正执行这次动作的那个会话。
-func (m *SessionMedia) AttachPending(ctx context.Context, image bridgecomputer.PendingImage) error {
+func (m *SessionMedia) AttachPending(ctx context.Context, image dto.PendingImage) error {
 	if strings.TrimSpace(seeletelemetry.SessionIDFromContext(ctx)) == "" {
 		return errors.New("computer: 缺少会话上下文，画面无法随请求送入模型")
 	}

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	limitapproval "github.com/RedHuang-0622/seelex/backend/limit/approval"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
@@ -75,6 +76,10 @@ type SessiondOptions struct {
 	// 零值 = 关闭：程序化装配（测试、子会话）默认不带定时器；入口
 	// `infra/sessiond/main.go` 把 `--idle-suspend` 的缺省值（30m）解析后传进来。
 	IdleSuspend time.Duration
+
+	// ExtraToolRegistrars 由入口组合根（infra/sessiond 等）按二进制形态注入角色专属工具面，
+	// 避免共享内核包级 import 仅单侧使用的工具包（如 computer / websearch / schedule / agentprofile）。
+	ExtraToolRegistrars []func(runtime *assemble.Runtime, storePath string)
 
 	Out    io.Writer // 装配回显（stdout）
 	ErrOut io.Writer // 警告（stderr）
@@ -238,6 +243,7 @@ func (a *SessiondApp) Serve() error {
 		a.wiring.Execution.ParentWorkspaceID,
 		scope,
 		a.roleTable(),
+		a.opts.ExtraToolRegistrars...,
 	)
 	if err != nil {
 		return err

@@ -6,63 +6,9 @@ import (
 
 	"github.com/RedHuang-0622/Seele/types"
 
-	bridgecomputer "github.com/RedHuang-0622/seelex/backend/tool/computer"
 	"github.com/RedHuang-0622/seelex/backend/tool/io/imageattach"
 	toolmedia "github.com/RedHuang-0622/seelex/backend/tool/io/media"
 )
-
-func TestComputerUseEnabledParsing(t *testing.T) {
-	for _, value := range []string{"0", "off", "OFF", "false", "no", "  off "} {
-		t.Setenv(computerUseEnv, value)
-		if computerUseEnabled() {
-			t.Fatalf("%s=%q 应关闭 computer use", computerUseEnv, value)
-		}
-	}
-	for _, value := range []string{"", "1", "on", "true", "yes"} {
-		t.Setenv(computerUseEnv, value)
-		if !computerUseEnabled() {
-			t.Fatalf("%s=%q 应开启 computer use", computerUseEnv, value)
-		}
-	}
-}
-
-// TestRegisterBuiltinsRegistersComputerTools 验证正式接入点：支持桌面的平台
-// 上 RegisterBuiltins 会挂上整个 computer use 工具族；SEELEX_COMPUTER_USE
-// 关闭时不注册（宁可没有，也不挂一串必然失败的摆设）。
-func TestRegisterBuiltinsRegistersComputerTools(t *testing.T) {
-	if !bridgecomputer.Supported() {
-		t.Skip("当前平台没有桌面 computer use 实现")
-	}
-	want := []string{
-		bridgecomputer.ToolScreenshot, bridgecomputer.ToolWindows, bridgecomputer.ToolFocus,
-		bridgecomputer.ToolClick, bridgecomputer.ToolMove, bridgecomputer.ToolDrag,
-		bridgecomputer.ToolScroll, bridgecomputer.ToolType, bridgecomputer.ToolKeys,
-		bridgecomputer.ToolWait,
-	}
-
-	runtime := newTestRuntime(t)
-	defer runtime.Shutdown()
-	runtime.RegisterBuiltins()
-	registered := map[string]bool{}
-	for _, tool := range runtime.AllTools() {
-		registered[tool.Name] = true
-	}
-	for _, name := range want {
-		if !registered[name] {
-			t.Errorf("RegisterBuiltins 未注册 %q", name)
-		}
-	}
-
-	t.Setenv(computerUseEnv, "off")
-	disabled := newTestRuntime(t)
-	defer disabled.Shutdown()
-	disabled.RegisterBuiltins()
-	for _, tool := range disabled.AllTools() {
-		if tool.Name == bridgecomputer.ToolScreenshot {
-			t.Fatalf("%s=off 时不应注册 computer use 工具", computerUseEnv)
-		}
-	}
-}
 
 type stubCompleter struct{}
 

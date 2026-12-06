@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	bridgecomputer "github.com/RedHuang-0622/seelex/backend/tool/computer"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	storeartifact "github.com/RedHuang-0622/seelex/store/artifact"
 )
@@ -59,7 +58,7 @@ func (m *SessionMedia) AttachUserDocument(ctx context.Context, request dto.Compo
 		)
 	}
 	name := documentName(request.Name, spec.Format)
-	stored, err := m.storeMedia(ctx, sessionID, bridgecomputer.MediaAsset{
+	stored, err := m.storeMedia(ctx, sessionID, dto.MediaAsset{
 		Name:     name,
 		MimeType: mimeType,
 		Kind:     dto.ComposerDocumentKind,

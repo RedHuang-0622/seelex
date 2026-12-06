@@ -22,7 +22,6 @@ import (
 
 	"github.com/RedHuang-0622/Seele/types"
 
-	bridgecomputer "github.com/RedHuang-0622/seelex/backend/tool/computer"
 	"github.com/RedHuang-0622/seelex/backend/tool/io/imageattach"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	storeartifact "github.com/RedHuang-0622/seelex/store/artifact"
@@ -71,7 +70,7 @@ func (m *SessionMedia) AttachUserImage(ctx context.Context, request dto.Composer
 			len(request.Data), dto.ComposerImageMaxBytes,
 		)
 	}
-	stored, err := m.storeMedia(ctx, sessionID, bridgecomputer.MediaAsset{
+	stored, err := m.storeMedia(ctx, sessionID, dto.MediaAsset{
 		// 扩展名先按 MIME 归一：截图粘贴常常没有文件名，落成 `*.bin` 会让「用默认
 		// 查看器打开」找不到接管程序（扩展名是系统选默认应用的唯一线索）。
 		Name:     imageName(strings.TrimSpace(request.Name), extension),

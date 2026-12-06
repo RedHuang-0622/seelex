@@ -276,6 +276,7 @@ func runSessionAssemblyWithScope(
 	storePath, sessionID, parentWorkspaceID string,
 	scope *storesession.WriteScope,
 	table shared.RoleAssembly,
+	extraToolRegistrars ...func(runtime *assemble.Runtime, storePath string),
 ) (*SessionAssembly, error) {
 	// 冷启动分段探针（观测先行）：每个既有装配阶段一行 `[probe] stage=<name> ms=<n>`。
 	// 阶段顺序、错误语义与探针引入前逐字节一致——这里只插表，不动任何分支。
@@ -414,6 +415,11 @@ func runSessionAssemblyWithScope(
 	if table.AssembleTeamwork {
 		if err := ConfigureTeamwork(runtime, storeteamwork.New(st.Layout), st.Boards, workspaces, runtimeLimits, out.TeamworkResetter); err != nil {
 			return fail(err)
+		}
+	}
+	for _, registerExtra := range extraToolRegistrars {
+		if registerExtra != nil {
+			registerExtra(runtime, storePath)
 		}
 	}
 	// 权限 v2 S1 启动门禁（fail-closed）：到这里静态工具面已全部注册
