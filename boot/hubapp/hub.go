@@ -24,6 +24,7 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 	"github.com/RedHuang-0622/seelex/store"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
+	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 )
 
 // HubOptions 是 seelex-hub 一次装配的全部输入。
@@ -272,7 +273,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	var reclaimTeams hubReclaimTeamStore
 	var reclaimSessions hubReclaimSessionStore
 	if eventHistoryStores != nil {
-		reclaimTeams = eventHistoryStores.Teamwork
+		reclaimTeams = storeteamwork.New(eventHistoryStores.Layout)
 		reclaimSessions = eventHistoryStores.Router
 	}
 	subsessionReclaimer, err := newHubSubsessionReclaimer(reclaimTeams, reclaimSessions, opts.StorePath)

@@ -23,7 +23,6 @@ import (
 	storerole "github.com/RedHuang-0622/seelex/store/role"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
-	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -69,7 +68,7 @@ const (
 	//
 	// 模块身份由 owner 定义（store/teamwork.ModuleID）：根包只做同身份 alias，
 	// 不保留第二份字符串常量。
-	moduleTeamwork storageModule = storeteamwork.ModuleID
+	moduleTeamwork storageModule = storelayout.ModuleTeamwork
 	// moduleBoardGoal / moduleBoardTeam 是两块看板的**会话粒度元数据 + 快照**
 	// （docs/arch/session-board-metadata-lifecycle.md）：board_goal.json /
 	// board_team.json。它们**不是领域事实源**——不进任何判定，只服务"重启后快照
@@ -114,8 +113,7 @@ type storeEngine struct {
 	scope *storesession.WriteScope
 	// teamwork / roles 是共享同一个 layout 的领域持久化面：组合根只装配它们，
 	// 具体读写与判据留在各自领域包（M8 起根包不再持有这两份实现）。
-	teamwork *storeteamwork.Store
-	roles    *storerole.Store
+	roles *storerole.Store
 
 	registryMu sync.RWMutex
 	sessionMu  map[string]*sessionModuleLocks
@@ -170,7 +168,6 @@ func newStoreEngine(root string, settings storeroot.Settings) *storeEngine {
 	store.contexts = storecontext.New(store.layout)
 	store.boards = storeboard.NewSessionStore(store.layout)
 	store.records = storerecord.New(store.layout)
-	store.teamwork = storeteamwork.New(store.layout)
 	store.roles = storerole.New(store.layout)
 	return store
 }

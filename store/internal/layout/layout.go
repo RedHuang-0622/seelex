@@ -33,6 +33,10 @@ type Scope struct {
 // ModuleID identifies one independently published metadata head.
 type ModuleID string
 
+// ModuleTeamwork 是 teamwork 计划 head 的模块身份（metadata/teamwork.json）。
+// 定义在布局机制包，根 store 与 store/teamwork 共用同一事实源，根 store 不必反向 import 领域包。
+const ModuleTeamwork ModuleID = "teamwork"
+
 // Guide is the stable session layout routing envelope.
 type Guide struct {
 	LayoutVersion int       `json:"layout_version"`

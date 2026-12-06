@@ -43,19 +43,20 @@ func TestHubSubsessionReclaimerValidatesTeamOwnershipAndIsIdempotent(t *testing.
 		seedHubReclaimSession(t, stores, workspace.ID, sessionID)
 	}
 	key := dto.SessionKey{ProjectID: workspace.ID, SessionID: mainID}
-	if err := stores.Teamwork.WritePlan(key, storeteamwork.Plan{
+	teamworkStore := storeteamwork.New(stores.Layout)
+	if err := teamworkStore.WritePlan(key, storeteamwork.Plan{
 		TeamID: "team-close", Version: 1,
 		Members:    []storeteamwork.Member{{Role: "impl", RoleSessionID: roleID}},
 		Milestones: []storeteamwork.Milestone{{ID: "m1", Name: "verify"}},
 	}, 6); err != nil {
 		t.Fatal(err)
 	}
-	if err := stores.Teamwork.AppendBinding(key, storeteamwork.Binding{
+	if err := teamworkStore.AppendBinding(key, storeteamwork.Binding{
 		WorkItem: "wi-1", Role: "impl", SessionID: roleID, At: time.Now().Unix(),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	reclaimer, err := newHubSubsessionReclaimer(stores.Teamwork, stores.Router, storePath)
+	reclaimer, err := newHubSubsessionReclaimer(teamworkStore, stores.Router, storePath)
 	if err != nil {
 		t.Fatal(err)
 	}

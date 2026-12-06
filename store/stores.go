@@ -15,7 +15,6 @@ import (
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 	storetask "github.com/RedHuang-0622/seelex/store/task"
-	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 )
 
 // Stores is the composition-root value object. Every field is a concrete,
@@ -27,7 +26,7 @@ type Stores struct {
 	Context         *storecontext.Store
 	Boards          *storeboard.SessionStore
 	TaskStates      *storetask.Store
-	Teamwork        *storeteamwork.Store
+	Layout          *storelayout.Layout
 	Roles           *storerole.Store
 	RolePermissions *storerole.PermissionStore
 	ToolRecords     *storerecord.Store
@@ -79,7 +78,7 @@ func OpenStoresScoped(defaultPath string, scope *storesession.WriteScope, limits
 		Context:         layout.contexts,
 		Boards:          layout.boards,
 		TaskStates:      storetask.New(layout.layout),
-		Teamwork:        layout.teamwork,
+		Layout:          layout.layout,
 		Roles:           layout.roles,
 		RolePermissions: rolePermissions,
 		ToolRecords:     layout.records,

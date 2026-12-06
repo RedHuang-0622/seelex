@@ -32,7 +32,7 @@ import (
 )
 
 // ModuleID 是计划 head 的模块身份（metadata/teamwork.json）。
-const ModuleID storelayout.ModuleID = "teamwork"
+const ModuleID = storelayout.ModuleTeamwork
 
 // 落盘名字：与 M8 之前逐字相同，改一个字节就是数据迁移。
 const (

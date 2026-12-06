@@ -421,7 +421,7 @@ func newTeamworkSmokeAt(t *testing.T, provider *teamworkSmokeProvider, tempDir s
 	var keyForForProbe func(string) (dto.SessionKey, bool)
 	harness := newFullChainHarnessWithLimits(t, AccountsPath, tempDir, 60*time.Second, true, limits,
 		func(st *boot.Store, workspaces *workspacerepo.Repo, runtime *assemble.Runtime) error {
-			repo := st.Teamwork
+			repo := storeteamwork.New(st.Layout)
 			if repo == nil {
 				t.Fatal("真实 JSON 后端应提供 teamwork 读/写面")
 			}

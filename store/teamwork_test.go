@@ -229,7 +229,7 @@ func TestTeamworkAuditSkipsCrashTail(t *testing.T) {
 	if err := repository.AppendTeamworkEvent(ctx, key, storeteamwork.Event{Kind: storeteamwork.EventPlan}); err != nil {
 		t.Fatalf("AppendTeamworkEvent: %v", err)
 	}
-	path := repository.layout.teamwork.EventPath(key)
+	path := storeteamwork.New(repository.layout.layout).EventPath(key)
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		t.Fatalf("open audit log: %v", err)
@@ -261,7 +261,7 @@ func TestTeamworkStorageKeepsPlanAndAuditSeparate(t *testing.T) {
 	if err := repository.AppendTeamworkEvent(ctx, key, storeteamwork.Event{Kind: storeteamwork.EventPlan}); err != nil {
 		t.Fatalf("AppendTeamworkEvent: %v", err)
 	}
-	if _, err := os.Stat(repository.layout.teamwork.EventPath(key)); err != nil {
+	if _, err := os.Stat(storeteamwork.New(repository.layout.layout).EventPath(key)); err != nil {
 		t.Fatalf("audit log missing: %v", err)
 	}
 }
@@ -372,8 +372,8 @@ func TestTeamworkPlanColdReadsLegacyStagesPayload(t *testing.T) {
 func TestTeamworkAuditColdReadsLegacyRetireRow(t *testing.T) {
 	repository, key := teamworkFixture(t)
 	ctx := context.Background()
-	path := repository.layout.teamwork.EventPath(key)
-	if err := os.MkdirAll(repository.layout.teamwork.Dir(key), 0o700); err != nil {
+	path := storeteamwork.New(repository.layout.layout).EventPath(key)
+	if err := os.MkdirAll(storeteamwork.New(repository.layout.layout).Dir(key), 0o700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
 	// 手写一行旧版本追加的审计（schema 与今天同形：多出的未知字段也会被忽略）。

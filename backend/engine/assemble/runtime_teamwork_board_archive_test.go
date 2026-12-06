@@ -24,6 +24,7 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 	"github.com/RedHuang-0622/seelex/store"
+	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 )
 
 // memBoardStore 是看板存档的进程内实现（并记录写序——"先关旧、后开新"这条
@@ -260,7 +261,7 @@ func TestTeamBoardArchiveSurvivesColdRuntime(t *testing.T) {
 		t.Fatalf("OpenStores: %v", err)
 	}
 	t.Cleanup(func() { _ = stores.Close() })
-	plans := stores.Teamwork
+	plans := storeteamwork.New(stores.Layout)
 	boards := stores.Boards
 
 	first := newTestRuntime(t)

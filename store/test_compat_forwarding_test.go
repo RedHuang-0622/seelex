@@ -52,11 +52,11 @@ func (router *Router) BoardsFor() (BoardRepository, bool) {
 }
 
 func (repository *jsonRepository) ReadTeamworkPlan(_ context.Context, key Key) (storeteamwork.Plan, error) {
-	return repository.layout.teamwork.ReadPlan(key)
+	return storeteamwork.New(repository.layout.layout).ReadPlan(key)
 }
 
 func (repository *jsonRepository) ReadTeamworkEvents(_ context.Context, key Key) ([]storeteamwork.Event, error) {
-	return repository.layout.teamwork.ReadEvents(key)
+	return storeteamwork.New(repository.layout.layout).ReadEvents(key)
 }
 
 func (repository *jsonRepository) ReadGoalBoard(ctx context.Context, key Key) (dto.GoalBoardMeta, error) {
@@ -81,23 +81,23 @@ func (repository *jsonRepository) WriteTeamBoard(ctx context.Context, key Key, m
 }
 
 func (repository *jsonRepository) WriteTeamworkPlan(ctx context.Context, key Key, plan storeteamwork.Plan, maxTeammates int) error {
-	return repository.layout.teamwork.WritePlan(key, plan, maxTeammates)
+	return storeteamwork.New(repository.layout.layout).WritePlan(key, plan, maxTeammates)
 }
 
 func (repository *jsonRepository) AppendTeamworkEvent(_ context.Context, key Key, event storeteamwork.Event) error {
-	return repository.layout.teamwork.AppendEvent(key, event)
+	return storeteamwork.New(repository.layout.layout).AppendEvent(key, event)
 }
 
 func (repository *jsonRepository) AppendTeamworkBinding(_ context.Context, key Key, binding storeteamwork.Binding) error {
-	return repository.layout.teamwork.AppendBinding(key, binding)
+	return storeteamwork.New(repository.layout.layout).AppendBinding(key, binding)
 }
 
 func (repository *jsonRepository) ReadTeamworkBindings(_ context.Context, key Key) ([]storeteamwork.Binding, error) {
-	return repository.layout.teamwork.ReadBindings(key)
+	return storeteamwork.New(repository.layout.layout).ReadBindings(key)
 }
 
 func (repository *jsonRepository) TeamworkJobOutputDir(_ context.Context, key Key) (string, error) {
-	return repository.layout.teamwork.JobOutputDir(key)
+	return storeteamwork.New(repository.layout.layout).JobOutputDir(key)
 }
 
 func (repository *jsonRepository) AppendToolRecordSnapshot(ctx context.Context, key Key, payload any) error {

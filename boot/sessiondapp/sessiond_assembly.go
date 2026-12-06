@@ -28,6 +28,7 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 	promptassets "github.com/RedHuang-0622/seelex/kernel/prompt/assets"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
+	storeteamwork "github.com/RedHuang-0622/seelex/store/teamwork"
 	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
 
@@ -411,7 +412,7 @@ func runSessionAssemblyWithScope(
 	}
 	taskStates := NewSessionTaskStateStore(st.TaskStates, workspaces)
 	if table.AssembleTeamwork {
-		if err := ConfigureTeamwork(runtime, st.Teamwork, st.Boards, workspaces, runtimeLimits, out.TeamworkResetter); err != nil {
+		if err := ConfigureTeamwork(runtime, storeteamwork.New(st.Layout), st.Boards, workspaces, runtimeLimits, out.TeamworkResetter); err != nil {
 			return fail(err)
 		}
 	}

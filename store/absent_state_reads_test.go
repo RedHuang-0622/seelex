@@ -28,10 +28,10 @@ func TestAbsentHeadReadsReturnStateNotIOError(t *testing.T) {
 
 	// ── ① 空值档：零值 + nil ────────────────────────────────────────────
 	t.Run("空值档", func(t *testing.T) {
-		if plan, err := repository.layout.teamwork.ReadPlan(key); err != nil || !storeteamwork.PlanIsEmpty(plan) {
+		if plan, err := storeteamwork.New(repository.layout.layout).ReadPlan(key); err != nil || !storeteamwork.PlanIsEmpty(plan) {
 			t.Fatalf("ReadTeamworkPlan = (%+v, %v)，want 空计划 + nil", plan, err)
 		}
-		if events, err := repository.layout.teamwork.ReadEvents(key); err != nil || len(events) != 0 {
+		if events, err := storeteamwork.New(repository.layout.layout).ReadEvents(key); err != nil || len(events) != 0 {
 			t.Fatalf("ReadTeamworkEvents = (%v, %v)，want 空集 + nil", events, err)
 		}
 		if meta, err := repository.layout.boards.ReadGoalBoard(ctx, key); err != nil || meta.Seq != 0 {
