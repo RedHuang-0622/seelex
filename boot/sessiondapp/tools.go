@@ -28,7 +28,6 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	toolmemory "github.com/RedHuang-0622/seelex/backend/tool/memory"
 	"github.com/RedHuang-0622/seelex/backend/tool/review"
-	"github.com/RedHuang-0622/seelex/backend/tool/websearch"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/bootseed"
 	"github.com/RedHuang-0622/seelex/internal/host"
@@ -466,15 +465,7 @@ func RegisterProductTools(runtime *assemble.Runtime, plugins *plugin.Manager, en
 		return safePluginCapabilities(plugins, names)
 	})
 	RegisterTimeTool(runtime)
-	websearch.RegisterWithOptions(runtime, startup.EnsureConfigFile(bootseed.SearchEngineConfigName, bootseed.SearchEngineConfigPack()), websearch.Options{
-		// DeepSeek Search 与模型 API 共用一把 key：搜索配置没写 key 时取账号池里那把。
-		APIKeyFallback: func(vendor string) string {
-			if vendor == "deepseek" {
-				return startup.DeepSeekSearchKey()
-			}
-			return ""
-		},
-	})
+	// web_search 已于 M4-2 下沉到工程入口（infra/sessiond），按 Q3 裁决仅 WorkerAgent 保留、Dot 剔除。
 	RegisterMCPServers(runtime, startup.EnsureConfigFile(bootseed.MCPConfigName, bootseed.MCPConfigPack())) // mcpstack/config 加载 + Runtime 冷启动登记
 	RegisterMCPLoadTool(runtime)
 	RegisterPluginSwitchTools(runtime, plugins, eng)

@@ -97,8 +97,11 @@ func main() {
 		StateDir:         *stateDir,
 		StartedAt:        startedAt,
 		IdleSuspend:      idleSuspendPolicy,
-		ExtraToolRegistrars: []func(*assemble.Runtime, string){
+		ExtraToolRegistrars: []func(*assemble.Runtime, string, shared.RoleAssembly){
 			registerComputerTools,
+			registerWebSearchTool,
+			registerScheduledTaskTools,
+			registerAgentProfileTools,
 		},
 		Out:    os.Stdout,
 		ErrOut: os.Stderr,

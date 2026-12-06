@@ -79,7 +79,7 @@ type SessiondOptions struct {
 
 	// ExtraToolRegistrars 由入口组合根（infra/sessiond 等）按二进制形态注入角色专属工具面，
 	// 避免共享内核包级 import 仅单侧使用的工具包（如 computer / websearch / schedule / agentprofile）。
-	ExtraToolRegistrars []func(runtime *assemble.Runtime, storePath string)
+	ExtraToolRegistrars []func(runtime *assemble.Runtime, storePath string, table shared.RoleAssembly)
 
 	Out    io.Writer // 装配回显（stdout）
 	ErrOut io.Writer // 警告（stderr）

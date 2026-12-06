@@ -16,7 +16,6 @@ import (
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/backend/limit/overlay"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
-	"github.com/RedHuang-0622/seelex/backend/tool/search"
 	"github.com/RedHuang-0622/seelex/internal/bootseed"
 	"github.com/RedHuang-0622/seelex/internal/startup"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
@@ -56,12 +55,11 @@ func initRuntime(storePath string) (*assemble.Runtime, error) {
 	limitsOverlay := overlay.Read(startup.RuntimeLimitsPath(storePath))
 	limits = overlay.Apply(limits, limitsOverlay)
 	runtimeLimits = limits // InitStore/InitEngine 等后续初始化消费
-	toolCallTimeout, _, planDecision, heartbeat, replanWindow, searchTimeout := limits.Durations()
+	toolCallTimeout, _, planDecision, heartbeat, replanWindow, _ := limits.Durations()
 	applicationpolicy.Apply(limits)
 	// window 段同时注入应用侧压缩保留窗口决策（压缩前缀 = min(retain_tokens,
 	// ratio × 全量上下文)，硬压缩阈值 force_compact_tokens）。
 	applicationwindow.Apply(windowConfig)
-	search.ApplyLimits(int(searchTimeout / time.Second))
 	runtime, err := assemble.NewRuntime(assemble.RuntimeConfig{
 		AccountsPath: startup.AccountsPath(), StorePath: storePath,
 		// 未绑定会话的 bash 回退沙箱根（数据根 runtime/sandbox）：权限允许即可执行（2026-11-14

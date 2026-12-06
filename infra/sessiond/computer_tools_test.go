@@ -5,6 +5,7 @@ import (
 
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	bridgecomputer "github.com/RedHuang-0622/seelex/backend/tool/computer"
+	"github.com/RedHuang-0622/seelex/boot/shared"
 )
 
 func TestComputerUseEnabledParsing(t *testing.T) {
@@ -38,7 +39,7 @@ func TestRegisterComputerToolsRegistersOnSupportedPlatform(t *testing.T) {
 		t.Fatalf("NewRuntime: %v", err)
 	}
 	defer rt.Shutdown()
-	registerComputerTools(rt, "")
+	registerComputerTools(rt, "", shared.DefaultRoleAssembly())
 	registered := map[string]bool{}
 	for _, tool := range rt.AllTools() {
 		registered[tool.Name] = true
@@ -55,7 +56,7 @@ func TestRegisterComputerToolsRegistersOnSupportedPlatform(t *testing.T) {
 		t.Fatalf("NewRuntime: %v", err)
 	}
 	defer disabled.Shutdown()
-	registerComputerTools(disabled, "")
+	registerComputerTools(disabled, "", shared.DefaultRoleAssembly())
 	for _, tool := range disabled.AllTools() {
 		if tool.Name == bridgecomputer.ToolScreenshot {
 			t.Fatalf("%s=off 时不应注册 computer use 工具", computerUseEnv)

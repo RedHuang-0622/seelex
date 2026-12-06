@@ -14,7 +14,6 @@ import (
 	"github.com/RedHuang-0622/seelex/application/assembly"
 	applicationsessionhistory "github.com/RedHuang-0622/seelex/application/session/history"
 	"github.com/RedHuang-0622/seelex/application/workstream"
-	"github.com/RedHuang-0622/seelex/backend/engine/agentprofile"
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/backend/engine/plugin"
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
@@ -276,7 +275,7 @@ func runSessionAssemblyWithScope(
 	storePath, sessionID, parentWorkspaceID string,
 	scope *storesession.WriteScope,
 	table shared.RoleAssembly,
-	extraToolRegistrars ...func(runtime *assemble.Runtime, storePath string),
+	extraToolRegistrars ...func(runtime *assemble.Runtime, storePath string, table shared.RoleAssembly),
 ) (*SessionAssembly, error) {
 	// 冷启动分段探针（观测先行）：每个既有装配阶段一行 `[probe] stage=<name> ms=<n>`。
 	// 阶段顺序、错误语义与探针引入前逐字节一致——这里只插表，不动任何分支。
@@ -375,21 +374,9 @@ func runSessionAssemblyWithScope(
 	if table.RegisterProductTools {
 		RegisterProductTools(runtime, pluginManager, engine, approval, skillRegistry)
 	}
-	// 定时任务运维工具（board / manage）：注册在进程级 Runtime 上，主代理会话与
-	// worker 任务会话共用同一份工具表；可见性由权限路由组裁决（board=ro，所有
-	// 主体可读；manage=ctl，现由主代理持有）。状态仍是调度器那一份全局台账——下面
-	// 的 RegisterScheduledTaskCapability / RestoreScheduledTasks 装配的是同一个 scheduler。
-	if table.RegisterScheduledTaskTools {
-		RegisterScheduledTaskTools(runtime)
-	}
-	// M4/M7 Agent Profile 目录与 agent_* 工具面：派发时装配不可变快照 + 主代理 overlay。
-	if table.RegisterAgentProfileTools {
-		if profiles, pErr := agentprofile.NewRegistry(resolveBuiltinAgentsDir(), filepath.Join(storePath, "..", "agents"), ""); pErr == nil {
-			runtime.SetAgentProfileRegistry(profiles)
-			agentprofile.RegisterTools(runtime, profiles)
-			runtime.SetMainAgentOverlay(agentprofile.MainAgentOverlay(profiles))
-		}
-	}
+	// 定时任务运维工具（scheduled_task_*）与 Agent Profile 目录（agent_*）已于 M4-2
+	// 下沉到工程入口（infra/sessiond）的 ExtraToolRegistrars，按 RoleAssembly 字段守卫，
+	// 避免共享内核包级链接进 dot-sessiond。
 	// M2 统一跨进程派发端口（workstream.Dispatcher → fork_subagents & goal_done 在飞门禁）。
 	var workstreamDispatcher *workstream.Dispatcher
 	if table.InstallDispatchPort {
@@ -419,7 +406,7 @@ func runSessionAssemblyWithScope(
 	}
 	for _, registerExtra := range extraToolRegistrars {
 		if registerExtra != nil {
-			registerExtra(runtime, storePath)
+			registerExtra(runtime, storePath, table)
 		}
 	}
 	// 权限 v2 S1 启动门禁（fail-closed）：到这里静态工具面已全部注册
@@ -547,28 +534,4 @@ func runSessionAssemblyWithScope(
 	// 引用交出去，不重建、不换实现。
 	out.Approval = approval
 	return out, nil
-}
-
-// resolveBuiltinAgentsDir locates the shipped agents/ catalog directory next to
-// the executable or in the working/repository root.
-func resolveBuiltinAgentsDir() string {
-	var candidates []string
-	if exe, err := os.Executable(); err == nil {
-		exeDir := filepath.Dir(exe)
-		candidates = append(candidates, filepath.Join(exeDir, "agents"), filepath.Join(exeDir, "..", "agents"))
-	}
-	if wd, err := os.Getwd(); err == nil {
-		for dir := wd; ; dir = filepath.Dir(dir) {
-			candidates = append(candidates, filepath.Join(dir, "agents"))
-			if parent := filepath.Dir(dir); parent == dir {
-				break
-			}
-		}
-	}
-	for _, c := range candidates {
-		if info, err := os.Stat(c); err == nil && info.IsDir() {
-			return c
-		}
-	}
-	return ""
 }

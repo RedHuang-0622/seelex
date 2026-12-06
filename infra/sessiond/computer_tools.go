@@ -6,6 +6,7 @@ import (
 
 	assemble "github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	bridgecomputer "github.com/RedHuang-0622/seelex/backend/tool/computer"
+	"github.com/RedHuang-0622/seelex/boot/shared"
 )
 
 // computerUseEnv 是 computer use 工具族的开关：缺省开（支持桌面的平台），
@@ -15,8 +16,8 @@ const computerUseEnv = "SEELEX_COMPUTER_USE"
 // registerComputerTools 在工程会话宿主（seelex-sessiond）装配 computer use 工具族。
 // 该能力于 M4-1 从 assemble.Runtime 下沉到工程入口，使 dot-sessiond 链接闭包完全不含
 // backend/tool/computer。
-func registerComputerTools(r *assemble.Runtime, _ string) {
-	if r == nil || !bridgecomputer.Supported() || !computerUseEnabled() {
+func registerComputerTools(r *assemble.Runtime, _ string, table shared.RoleAssembly) {
+	if r == nil || !table.RegisterBuiltinTools || !bridgecomputer.Supported() || !computerUseEnabled() {
 		return
 	}
 	if err := bridgecomputer.Prepare(); err != nil {
