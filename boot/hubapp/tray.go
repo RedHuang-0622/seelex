@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RedHuang-0622/seelex/internal/brandicons"
 	"github.com/RedHuang-0622/seelex/internal/startup"
 	"github.com/energye/systray"
-	"github.com/energye/systray/icon"
 )
 
 const hubOwnsTrayEnv = "SEELEX_HUB_OWNS_TRAY"
@@ -74,7 +74,8 @@ func (tray *HubTray) Stop() {
 }
 
 func (tray *HubTray) onReady() {
-	systray.SetIcon(icon.Data)
+	// 与 GUI 自带托盘共用同一份解析（internal/brandicons）：外置优先、缺失/损坏降级内置并出声。
+	systray.SetIcon(brandicons.ResolveTray("").Data)
 	systray.SetTitle("Seelex Hub")
 	systray.SetTooltip("Seelex Hub · 正在启动")
 

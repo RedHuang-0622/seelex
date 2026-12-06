@@ -1,4 +1,4 @@
-import { escapeHtml, icon, materialIcon } from "./components.js";
+import { escapeHtml, icon } from "./components.js";
 import { ROLE_SLOT_COUNT, identiconModel, renderAvatar } from "./identicon.js";
 import { renderAgentConversationPanel } from "./agent-conversation-view.js";
 
@@ -54,13 +54,6 @@ import { renderAgentConversationPanel } from "./agent-conversation-view.js";
 const TEXT_LIMIT = 160;
 const CONTENT_LIMIT = 240;
 
-// LINK_ICON / INFO_ICON 是两枚内联 SVG（lucide ISC 子集，24 viewBox stroke，与其余 stroke
-// 图标同一风格）。为什么内联：components.js 的 MATERIAL_ICONS 注册表没有 link / info 两个键，
-// 而该文件正由并行车道维护（本任务禁改）；materialIcon 对未注册键会**静默回退**成
-// account_tree（"看起来有图标其实语义错"）。各只此一处定义、一处使用；注册表日后补上键名时
-// 应删掉内联、改回 materialIcon。
-const LINK_ICON = '<svg class="icon" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
-const INFO_ICON = '<svg class="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>';
 // AUDIT_LIMIT 是侧边栏审计节的行数：审计是"最近发生了什么"的尾巴，不是台账——全量在
 // 详情页的「动态」页签里（按里程碑 / 工作项 / teammate 各自过滤过）。
 const AUDIT_LIMIT = 6;
@@ -574,11 +567,11 @@ export function renderTeamGantt(plan) {
   ).join("");
   const basis = "横轴 = 依赖槽位（非时间）· 1 格 = 1 层依赖";
   return `<section class="team-section" data-team-gantt data-axis-mode="${model.axis.mode}">
-      <div class="team-section-title"><span class="team-section-icon">${materialIcon("timeline", 15)}</span><span>依赖槽位甘特图</span><span class="team-section-count" title="共 ${model.frames.length} 个里程碑">${model.frames.length}</span></div>
+      <div class="team-section-title"><span class="team-section-icon">${icon("timeline", 15)}</span><span>依赖槽位甘特图</span><span class="team-section-count" title="共 ${model.frames.length} 个里程碑">${model.frames.length}</span></div>
       <div class="team-gantt-scroll">
         <div class="team-gantt-content" style="--team-gantt-columns:${model.slots}">
           <div class="team-gantt-ruler" data-role="ruler">
-            <span class="team-gantt-ruler-label"><span class="team-gantt-ruler-info" role="img" aria-label="${basis}" title="${basis}">${INFO_ICON}</span></span>
+            <span class="team-gantt-ruler-label"><span class="team-gantt-ruler-info" role="img" aria-label="${basis}" title="${basis}">${icon("info", 12)}</span></span>
             <div class="team-gantt-ruler-plot">
               ${ticks}
             </div>
@@ -593,11 +586,11 @@ export function renderTeamGantt(plan) {
 // aria-label / title 里。
 function lockChip(frame) {
   if (frame.locked) {
-    return `<span class="team-dag-lock" role="img" aria-label="屏障未放行" title="屏障未放行：depends_on 里还有没完成的里程碑">${materialIcon("lock", 13)}</span>`;
+    return `<span class="team-dag-lock" role="img" aria-label="屏障未放行" title="屏障未放行：depends_on 里还有没完成的里程碑">${icon("lock", 13)}</span>`;
   }
   const done = milestoneStatus(frame) === "done";
   const label = done ? "已完成" : "屏障已放行";
-  return `<span class="team-dag-lock is-open" role="img" aria-label="${label}" title="${label}：依赖的里程碑都已放行">${materialIcon(done ? "task_alt" : "lock_open", 13)}</span>`;
+  return `<span class="team-dag-lock is-open" role="img" aria-label="${label}" title="${label}：依赖的里程碑都已放行">${icon(done ? "task-done" : "lock-open", 13)}</span>`;
 }
 
 // progressRing 是里程碑抬头的进度环（小 SVG donut）：done=绿满环 / 已有完成份额=黄 / 空=灰。
@@ -633,7 +626,7 @@ function renderMilestoneRow(frame) {
     ? lockChip(frame)
     : `<span class="team-gantt-item-state" data-eff="${escapeHtml(eff)}" role="img" aria-label="${escapeHtml(stateText(status))}" title="${escapeHtml(stateText(status))}">${stateIcon(eff)}</span>`;
   const depBadge = frame.depends_on.length
-    ? `<span class="team-dag-ms-dep-badge" title="屏障：等 ${escapeHtml(frame.depends_on.join(" + "))} 全部完成才放行">${LINK_ICON}${frame.depends_on.length}</span>`
+    ? `<span class="team-dag-ms-dep-badge" title="屏障：等 ${escapeHtml(frame.depends_on.join(" + "))} 全部完成才放行">${icon("link", 10)}${frame.depends_on.length}</span>`
     : "";
   // 依赖缺失 / 成环是异常读数：抬头只留一枚警示图标，全文进 title，详情页依赖页签逐条列全。
   const warns = [
@@ -687,16 +680,13 @@ function stateText(status) {
 }
 
 function stateIcon(eff) {
-  // 图标名必须来自 components.js 已注册的键，否则 materialIcon 会**静默回退**成 account_tree
-  // （"看起来有图标其实语义错"）。MATERIAL_ICONS 现有注册键里：done=task_alt / running=
-  // play_circle / review=pending_actions（待验收）/ pending=schedule 都在；failed 的 error
-  // **不在** MATERIAL_ICONS（上一版用 materialIcon("error") 实际渲染的是回退的组织树图标——
-  // 一处潜伏的语义错），改用 stroke 注册表里真实存在的 error（icon() 对已注册键不回退）。
-  if (eff === "done") return materialIcon("task_alt", 13);
-  if (eff === "running") return materialIcon("play_circle", 13);
-  if (eff === "review") return materialIcon("pending_actions", 13);
+  // 状态 → **语义图标名**；形状由 icon-registry.js 决定。这里不再有"未注册键静默回退成
+  // 组织树图标"那条第二判据——注册表缺名时显式降级并出声（曾经的潜伏语义错已随之消失）。
+  if (eff === "done") return icon("task-done", 13);
+  if (eff === "running") return icon("play-circle", 13);
+  if (eff === "review") return icon("pending", 13);
   if (eff === "failed") return icon("error", 13);
-  return materialIcon("schedule", 13);
+  return icon("schedule", 13);
 }
 
 // itemProgress 是任务条填充的**唯一判据**。
@@ -1500,7 +1490,7 @@ export function renderTeamHead(plan, summary, maxMembers = 0, maxJobs = 0, stale
     ? '<span class="chip team-stale" title="jobs I-4：句柄只在内存，进程重启后的投影一律过期，真值以 Observe 为准">句柄投影可能过期</span>'
     : "";
   return `<div class="team-board-head">
-      <span class="team-badge">${materialIcon("account_tree", 13)}<span>TEAM</span></span>
+      <span class="team-badge">${icon("tree", 13)}<span>TEAM</span></span>
       <span class="team-board-id" title="${escapeHtml(teamID)}">${escapeHtml(truncate(teamID, TEXT_LIMIT))}</span>
       ${version > 0 ? `<span class="team-version">v${escapeHtml(String(version))}</span>` : ""}
       ${recoveredChip}
@@ -1633,7 +1623,7 @@ export function renderTeamQueue(plan) {
       "点击打开详情页",
     ].filter(Boolean).join(" · ");
     const sessionChip = entry.kind === "live"
-      ? `<button type="button" class="team-roster-session is-openable" data-team-role-open="${escapeHtml(role)}" data-team-role-session="${escapeHtml(entry.session_id)}" data-team-item="${escapeHtml(entry.work_item || "")}" data-tip="打开 ${escapeHtml(role)} 此刻那件事的会话（工作项 ${escapeHtml(entry.work_item || "—")}）" aria-label="打开 ${escapeHtml(role)} 此刻那件事的会话">${materialIcon("open_in_new", 12)}</button>`
+      ? `<button type="button" class="team-roster-session is-openable" data-team-role-open="${escapeHtml(role)}" data-team-role-session="${escapeHtml(entry.session_id)}" data-team-item="${escapeHtml(entry.work_item || "")}" data-tip="打开 ${escapeHtml(role)} 此刻那件事的会话（工作项 ${escapeHtml(entry.work_item || "—")}）" aria-label="打开 ${escapeHtml(role)} 此刻那件事的会话">${icon("open-external", 12)}</button>`
       : "";
     return `<li class="team-roster-row is-${escapeHtml(status)}" data-role="${escapeHtml(role)}" data-status="${escapeHtml(status)}" data-kind="${kind}" style="--team-dag-role-color:var(${roleColorVar(role)})">
         <button type="button" class="team-roster-member is-openable" data-team-member-open="${escapeHtml(role)}" data-tip="打开 ${escapeHtml(role)} 的详情页（基本信息 / 负责的 Work Item / 插件装配 / 动态）" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
@@ -1664,7 +1654,7 @@ export function renderTeamQueue(plan) {
       </div>`
     : "";
   return `<section class="team-section" data-team-queue data-page="0">
-      <div class="team-section-title"><span class="team-section-icon">${materialIcon("group", 14)}</span><span>团队成员</span><span class="team-section-count" title="在编 ${members.length} 位：Agent ${agents} 位${humans ? ` · Human ${humans} 位` : ""}">${members.length}</span><span class="team-section-hint">Agent ${agents}${humans ? ` · Human ${humans}` : ""} · 点头像看详情</span></div>
+      <div class="team-section-title"><span class="team-section-icon">${icon("group", 14)}</span><span>团队成员</span><span class="team-section-count" title="在编 ${members.length} 位：Agent ${agents} 位${humans ? ` · Human ${humans} 位` : ""}">${members.length}</span><span class="team-section-hint">Agent ${agents}${humans ? ` · Human ${humans}` : ""} · 点头像看详情</span></div>
       <div class="team-roster-viewport"><div class="team-roster-pages">${pageList}</div></div>
       ${pager}
     </section>`;
@@ -1683,18 +1673,18 @@ export const TEAMMATE_LIVE_PAGE_SIZE = 40;
 // EVENT_KIND 是审计事件的**唯一**读法表：动作词 + 图标 + 是否强调。
 //
 // 键集合 = store/teamwork/model.go 的 12 个权威 Event* 常量（plan / dispatch / join /
-// milestone / retire / close / item / accept / fail / settle / recover / message）。图标名
-// 只能取 components.js 已注册的键（未注册会静默回退成 account_tree，那是"看起来有图标其实
-// 语义错"）。不认识的 kind 原样显示、图标退到 dot——**不猜**第三种词。
+// milestone / retire / close / item / accept / fail / settle / recover / message）。图标值是
+// icon-registry.js 的**语义名**（缺名时注册表显式降级并出声，不再静默回退成别的图形）。
+// 不认识的 kind 原样显示、图标退到 dot——**不猜**第三种词。
 const EVENT_KIND = Object.freeze({
   plan: { verb: "制定计划", icon: "layer", emphasis: false },
-  dispatch: { verb: "派活", icon: "arrow_forward", emphasis: false },
+  dispatch: { verb: "派活", icon: "arrow-forward", emphasis: false },
   join: { verb: "入编", icon: "plus", emphasis: false },
-  milestone: { verb: "里程碑", icon: "account_tree", emphasis: false },
+  milestone: { verb: "里程碑", icon: "tree", emphasis: false },
   retire: { verb: "退场", icon: "stop", emphasis: true },
   close: { verb: "收口", icon: "check", emphasis: false },
   item: { verb: "工作项", icon: "circle", emphasis: false },
-  accept: { verb: "验收通过", icon: "task_alt", emphasis: false },
+  accept: { verb: "验收通过", icon: "task-done", emphasis: false },
   fail: { verb: "判失败", icon: "error", emphasis: true },
   settle: { verb: "回执", icon: "recall", emphasis: false },
   recover: { verb: "恢复", icon: "refresh", emphasis: false },
@@ -1740,7 +1730,7 @@ export function renderTeamAudit(events) {
     const stamp = formatEventTime(at);
     const target = auditTarget(event);
     return `<li class="team-activity-item${known.emphasis ? " is-emphasis" : ""}" data-kind="${escapeHtml(kind)}">
-        <span class="team-activity-icon">${materialIcon(known.icon, 14)}</span>
+        <span class="team-activity-icon">${icon(known.icon, 14)}</span>
         <span class="team-activity-body">
           <span class="team-activity-head">
             ${role ? `<span class="team-activity-actor" title="操作者">${escapeHtml(role)}</span>` : ""}
@@ -1755,7 +1745,7 @@ export function renderTeamAudit(events) {
       </li>`;
   }).join("");
   return `<section class="team-section" data-team-audit>
-      <div class="team-section-title"><span class="team-section-icon">${materialIcon("history", 14)}</span><span>动态</span><span class="team-section-count" title="共 ${list.length} 条，这里显示最近 ${recent.length} 条；全量看各详情页的「动态」页签">${list.length}</span></div>
+      <div class="team-section-title"><span class="team-section-icon">${icon("history", 14)}</span><span>动态</span><span class="team-section-count" title="共 ${list.length} 条，这里显示最近 ${recent.length} 条；全量看各详情页的「动态」页签">${list.length}</span></div>
       <ol class="team-activity">${rows}</ol>
     </section>`;
 }

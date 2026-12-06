@@ -4,10 +4,13 @@ import test from "node:test";
 
 const read = relative => readFile(new URL(`./${relative}`, import.meta.url), "utf8");
 const asModule = source => `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
-// plan-dsl 依赖 tree-fork 的树轨（纯函数、无依赖），按同一约定改写成 data URL
-// 后自成模块图，测试不必依赖运行时的相对路径解析。
+// plan-dsl 依赖 tree-fork 的树轨与 icon-registry 的图标注册表（两者都是纯函数、无依赖），
+// 按同一约定改写成 data URL 后自成模块图，测试不必依赖运行时的相对路径解析。
 const treeForkURL = asModule(await read("tree-fork.js"));
-const source = (await read("plan-dsl.js")).replace('"./tree-fork.js"', `"${treeForkURL}"`);
+const iconRegistryURL = asModule(await read("icon-registry.js"));
+const source = (await read("plan-dsl.js"))
+  .replace('"./tree-fork.js"', `"${treeForkURL}"`)
+  .replace('"./icon-registry.js"', `"${iconRegistryURL}"`);
 const { planToDSL, renderPlanDSL, renderNodeDetail, renderNodeContext, renderSubagentTree, subagentTreeNodeToDSL, workItemToDetailNode, nodeConversationHTML, nodeContextHTML, renderAsyncJobDetail } = await import(asModule(source));
 
 function parallelPlan(status = "queued", progress = 0) {

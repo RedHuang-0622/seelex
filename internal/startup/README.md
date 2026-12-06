@@ -28,7 +28,7 @@
 |---|---|
 | `flags.go` | `Flags` 与 `BindFlags`，启动参数对外契约。 |
 | `modes.go` | 前端模式和权限档位归一化。 |
-| `paths.go` | 配置、提示词、工具、数据根和运行参数路径责任链。 |
+| `paths.go` | 配置、提示词、工具、数据根、GUI 外观与图标偏好（`GUIIconPreferencesPath`）路径责任链。 |
 | `plugins.go` | Plugin 根链、去重、零插件闸门、根读数与精选目录判定。 |
 | `deepseek_key.go` | 从账号档确定性地取 DeepSeek key。 |
 | `exe.go` | 返回当前平台可执行文件后缀，供 hub/sessiond 路径探测共同使用。 |

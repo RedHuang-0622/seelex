@@ -920,6 +920,37 @@ Linux CI 还会执行 race detector、覆盖率和发布包安全检查。
 
 2026-09-14 在当前工作树执行 `go test ./... -covermode=count -coverprofile=coverage.out` 的可复现结果为全仓 **58.6%**（全部包通过）；关键包分布为 `application/assembly` **74.4%**、`seelebridge` **65.1%**、`seelexctx` **84.6%**、`store` **73.9%**、`plugin` **83.4%**、`gui` **69.0%**、`workspace` **78.1%**、`tui` **35.6%**。这个分布也暴露了剩余风险：TUI 仍明显低于核心编排层，不应只用全仓平均值掩盖前端交互测试不足。CI 使用同类命令，并叠加 `-race -covermode=atomic -coverpkg=./...`，上传 `coverage.out` 与 `coverage-summary.txt` 供复核。
 
+## 图标与品牌资源：怎么换图标
+
+图标分两类，**能不能运行期替换由平台事实决定，不由愿望决定**：
+
+| 类别 | 是什么 | 直接换文件？ | 怎么换 |
+|---|---|---|---|
+| **A 类（链接期）** | exe 自身图标（快捷方式 / 任务栏 / 资源管理器取的那份） | ❌ 不能：Windows 只能在链接期经 <code>.rc</code> / <code>.syso</code> 注入 | 改品牌源图 <code>gui/icons/seelex-logo.png</code>，再跑 <code>scripts/make-icon.sh</code>（重新生成 <code>gui/icons/seelex.ico</code>、前端品牌图与三处 <code>.syso</code>），然后重新构建 |
+| **B 类（运行期）** | 托盘图标（GUI 自带托盘**与** hub 常驻托盘）、前端品牌图与主题资源 | ✅ 能：放一个文件即可 | 见下两节 |
+
+### B 类之一：托盘图标
+
+两处托盘共用同一份解析（<code>internal/brandicons</code> 包），按下列责任链取**第一个可用文件**：
+
+1. 宿主显式注入的目录（<code>gui.Options.IconRoot</code>）
+2. <code>$SEELEX_ICON_DIR</code>
+3. <code>&lt;exe&gt;/icons</code>
+4. <code>&lt;exe&gt;/../icons</code>
+5. 内置兜底（内嵌 <code>gui/icons/seelex.ico</code> 的生成副本，由 <code>scripts/make-icon.sh</code> 写出并由用例钉成逐字节相同）
+
+目录内先找 <code>tray.ico</code>，再找 <code>tray.png</code>。**换托盘图标就是在 <code>&lt;exe&gt;/icons/</code> 下放一个 <code>tray.ico</code>**（发行包里 exe 旁边就是 <code>icons/</code>）。
+外置缺失、路径指向不存在、文件损坏（不是 ICO/PNG 容器）都会**显式降级到内置图标并在终端打一行 <code>icon: …</code>**——托盘照常可用，不会因为读文件失败而起不来。
+
+### B 类之二：前端品牌图与主题
+
+外置前端根里的 <code>assets/</code> 与 <code>themes/</code> **逐文件**覆盖内嵌同名文件，外置没有的文件继续走内嵌
+（所以只放一张 <code>assets/seelex-logo.png</code> 不会让同目录其它文件变空）；目录列举是外置优先 + 内嵌补齐的并集。
+外置前端根的解析链：<code>$SEELEX_FRONTEND_DIR</code> → <code>&lt;exe&gt;/frontend/dist</code> → <code>&lt;exe&gt;/frontend</code> → 仓库祖先 <code>gui/frontend/dist</code> → CWD。
+
+两条链刻意不同（探测物与根目录都不同），且各只有一份实现；为什么不复用插件根链见
+[图标资源外置设计](docs/2026-12-05-icon-resource-externalization/plan.md) §1.5。
+
 ## 性能测试与基准（历史基线）
 
 这一节的数字来自 2026-08-05 的实测批次，对应构建为 `v0.1.0-dev-latest`（HEAD `87666f7`）。**当前代码尚未按同一口径复跑**，因此下面的结论应视为历史基线而不是当前性能承诺；复跑需要真实模型账号与 tmux 驱动环境。

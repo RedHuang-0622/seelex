@@ -25,6 +25,7 @@
 | `session_input_index.go` | 会话输入索引只读形状。 |
 | `toolcall_status_record.go` | 工具调用存档词到契约枚举的唯一转换点。 |
 | `visible_output.go` | 流式可见正文的 think 块过滤（状态型 helper 的唯一实现）。 |
+| `icon_preferences.go` | 图标集闭合词表（`builtin` / `material-symbols`）、覆盖规格语法（`<source>:<name>`）与 `IconPreferences` 读面 DTO；语义名不进后端。 |
 
 ## 核心实现
 

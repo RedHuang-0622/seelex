@@ -74,7 +74,7 @@ func Run(deps Dependencies, config Options) error {
 	externalTray := hubOwnsTray()
 	var tray *systrayTray
 	if !externalTray {
-		tray = newSystrayTray(menu)
+		tray = newSystrayTray(menu, config.IconRoot)
 		window.tray = tray
 	}
 	closer.attachWindow(window)

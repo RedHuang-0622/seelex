@@ -63,14 +63,28 @@ func RuntimeConfigChain(name string) (candidates []string, seedRoot string) {
 //
 // 链本身由 RuntimeConfigChain 给（CWD config/ → CWD → <exe>/config/）。
 func GUIAppearancePath() string {
-	candidates, seedRoot := RuntimeConfigChain("gui-appearance.json")
+	return guiSettingsPath("gui-appearance.json")
+}
+
+// GUIIconPreferencesPath 用同一条配置责任链给出 **图标客制化偏好**（图标集 + 逐项覆盖）的
+// 落盘路径。它与 GUIAppearancePath 共用同一个内核：两者都是"没有内嵌默认档要播种"的小
+// JSON，判据完全相同——存在即读也即写，全缺则落到 <exe>/config。
+//
+// 用户自定义 SVG 放在这个文件同目录的 icons/ 下（用户数据根），clean / release 不触碰。
+func GUIIconPreferencesPath() string {
+	return guiSettingsPath("gui-icon-preferences.json")
+}
+
+// guiSettingsPath 是 GUI 本地小设置文件的**唯一**路径判据（外观与图标偏好共用）。
+func guiSettingsPath(name string) string {
+	candidates, seedRoot := RuntimeConfigChain(name)
 	for _, candidate := range candidates {
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate
 		}
 	}
 	if seedRoot != "" {
-		return filepath.Join(seedRoot, "gui-appearance.json")
+		return filepath.Join(seedRoot, name)
 	}
 	return candidates[0]
 }

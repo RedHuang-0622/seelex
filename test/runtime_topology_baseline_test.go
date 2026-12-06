@@ -230,6 +230,11 @@ var guiClosureAllowlist = []string{
 	seelexModulePath + "/driver/boardview",
 	seelexModulePath + "/driver/port",
 	seelexModulePath + "/gui",
+	// internal/brandicons：运行期品牌图标包（2026-12-05 图标资源外置）。零依赖叶子
+	// （只 import 标准库），gui 与 hub 两处托盘共用同一份解析。
+	// 不能放在 gui/icons：infra/hub 禁依赖任何 gui/*（hubForbiddenDeps）。
+	// 扩表依据与删除条件见 docs/2026-12-05-icon-resource-externalization/plan.md §5.1。
+	seelexModulePath + "/internal/brandicons",
 	seelexModulePath + "/gui/terminal",
 }
 

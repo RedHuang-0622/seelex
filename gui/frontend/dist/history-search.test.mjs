@@ -14,7 +14,7 @@ const toolPresentersURL = new URL("./tool-presenters.js", import.meta.url).href;
 const toolPermissionIconURL = new URL("./tool-permission-icon.js", import.meta.url).href;
 const componentsSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
   .replace('"./markdown.js"', `"${markdownURL}"`)
-  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`).replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`);
+  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`).replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`).replace('"./icon-registry.js"', `"${new URL("./icon-registry.js", import.meta.url).href}"`);
 const componentsURL = `data:text/javascript;base64,${Buffer.from(componentsSource).toString("base64")}`;
 const source = (await readFile(new URL("./history-search.js", import.meta.url), "utf8"))
   .replace('"./components.js"', `"${componentsURL}"`);

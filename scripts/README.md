@@ -43,6 +43,17 @@ tmp/build/                          流程中间态（可整体删除）
 目录）；打包步骤把它复制为每个交付树内的 `seelex-logo.png`，使任一交付文件夹
 出发都能就地取到品牌图。
 
+图标分两类，换法不同：
+
+- **A 类（exe 自身图标，链接期，运行期换不了）**：改 `gui/icons/seelex-logo.png` 后跑
+  `scripts/make-icon.sh`（重新生成 `gui/icons/seelex.ico`、前端品牌图、三处 `.syso`，
+  以及 `internal/brandicons/seelex.ico` 这份运行期内置兜底副本），再重新构建。
+- **B 类（运行期图标与前端品牌资源，可直接换文件）**：托盘图标在 `<exe>/icons/` 放
+  `tray.ico`（或 `tray.png`），也可用 `$SEELEX_ICON_DIR` 指到别处；前端品牌图/主题在外置
+  前端根的 `assets/`、`themes/` 里逐文件覆盖。缺失或损坏会降级到内置并出声，不会崩。
+  口径与责任链见 `docs/2026-12-05-icon-resource-externalization/plan.md`。
+
+
 ## 文件
 
 | 脚本 | 用途 |

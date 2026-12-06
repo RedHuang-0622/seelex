@@ -6,8 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/RedHuang-0622/seelex/internal/brandicons"
 	"github.com/energye/systray"
-	"github.com/energye/systray/icon"
 )
 
 // tray_systray.go 是 trayPort 的真实实现（wi-p4-gui-tray 的 `energye/systray` 壳）。
@@ -17,11 +17,15 @@ import (
 //     systray.Run 内部也自成一套 GetMessage 循环，两者不能挤在一条线程上；
 //  2. **回调可能来自任意 goroutine**（消息循环协程）：菜单动作只能调到
 //     trayMenu / closeCoordinator 这些自带锁的入口，不许直接碰 Wails 运行时状态机；
-//  3. **图标字节必须自带**：不读用户目录下的 ico（那是可被替换的资源），
-//     用库自带的内嵌图标——托盘图标错了只是难看，读文件失败却会让托盘起不来，
+//  3. **图标字节由 internal/brandicons 解析**：外置目录优先（<exe>/icons/tray.ico 等），
+//     缺失或损坏时显式降级到内嵌图标（gui/icons/seelex.ico 的生成副本）并写一行终端日志。
+//     解析**永不失败**（任何分支都返回可用字节）：托盘图标错了只是难看，
 //     而托盘起不来会把"关窗=隐藏"变成"关不掉也退不出"。
+//     旧的"用库自带内嵌图标"口径已废：第三方字节运行期不可替换。
 type systrayTray struct {
 	menu *trayMenu
+	// iconRoot 是图标根责任链的显式 rung（gui.Options.IconRoot）；空 = 不注入。
+	iconRoot string
 
 	mu         sync.Mutex
 	statusText string
@@ -32,8 +36,8 @@ type systrayTray struct {
 	stop    sync.Once
 }
 
-func newSystrayTray(menu *trayMenu) *systrayTray {
-	return &systrayTray{menu: menu, ready: make(chan struct{})}
+func newSystrayTray(menu *trayMenu, iconRoot string) *systrayTray {
+	return &systrayTray{menu: menu, iconRoot: iconRoot, ready: make(chan struct{})}
 }
 
 // Start 起托盘（阻塞调用留给它自己的 goroutine）。
@@ -72,7 +76,7 @@ func (tray *systrayTray) Stop() {
 }
 
 func (tray *systrayTray) onReady() {
-	systray.SetIcon(icon.Data)
+	systray.SetIcon(brandicons.ResolveTray(tray.iconRoot).Data)
 	systray.SetTitle("Seelex")
 	tray.mu.Lock()
 	status := tray.statusText

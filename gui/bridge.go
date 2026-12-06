@@ -45,6 +45,14 @@ type Options struct {
 	// InstanceID 是单实例锁的名字（Wails SingleInstanceLock.UniqueId）。
 	// 空 = `seelex-gui`；测试与多安装联调可覆盖。
 	InstanceID string
+	// IconRoot 是运行期图标根责任链的**显式 rung**（见 gui/icons 的 icons.RootChain）：
+	// 非空时优先于 $SEELEX_ICON_DIR 与 <exe>/icons。空 = 不注入，由后两 rung 与
+	// 内置兜底接手。托盘图标与前端品牌图都走外置优先 + 内置兜底，不静默失败。
+	IconRoot string
+	// IconPreferencesPath 是图标客制化偏好（图标集 + 逐项覆盖）的落盘路径，由宿主按
+	// 同一套配置责任链给出（startup.GUIIconPreferencesPath）。空串 = 不落盘：偏好只在
+	// 内存里活一轮。用户自定义 SVG 放在它同目录的 icons/ 下（用户数据根，clean/release 不触碰）。
+	IconPreferencesPath string
 	// PluginRoots 是插件根责任链（由组合根用 startup.PluginRoots 解析）。
 	// 只有"打开 office 文件"这类**宿主侧动作**需要它：动作脚本随插件发行，
 	// 技能与 GUI 必须调同一份。空 = 该动作显式不可用（不静默降级）。
@@ -132,6 +140,9 @@ type Bridge struct {
 	// appearancePath 是 GUI 外观设置的落盘路径（构造时固定，之后只读）：
 	// SetWindowAppearance 写它，run_wails 启动期读它。空串 = 不落盘。
 	appearancePath string
+	// iconPreferencesPath 是图标客制化偏好的落盘路径（构造时固定，之后只读）：
+	// IconPreferences 读它，SetIconPreferences 写它。空串 = 不落盘。
+	iconPreferencesPath string
 	// pluginRoots 是插件根责任链（构造时固定，之后只读）：office 打开脚本
 	// （plugins/office/open/open_office.py）由它定位。空 = 不提供该动作。
 	pluginRoots []string
@@ -169,11 +180,12 @@ func NewBridge(deps Dependencies, options Options) (*Bridge, error) {
 		title = "Seelex"
 	}
 	return &Bridge{
-		deps:           deps,
-		info:           AppInfo{Title: title, Version: options.Version, Project: discoverProject(options.ProjectRoot)},
-		appearancePath: strings.TrimSpace(options.AppearancePath),
-		sessionCursors: map[string]uint64{},
-		pluginRoots:    append([]string(nil), options.PluginRoots...),
+		deps:                deps,
+		info:                AppInfo{Title: title, Version: options.Version, Project: discoverProject(options.ProjectRoot)},
+		appearancePath:      strings.TrimSpace(options.AppearancePath),
+		iconPreferencesPath: strings.TrimSpace(options.IconPreferencesPath),
+		sessionCursors:      map[string]uint64{},
+		pluginRoots:         append([]string(nil), options.PluginRoots...),
 	}, nil
 }
 
@@ -789,6 +801,38 @@ func (bridge *Bridge) SetWindowAppearance(skin, treatment string) error {
 		Skin:            strings.TrimSpace(skin),
 		WindowTreatment: normalizeWindowTreatment(treatment),
 	})
+}
+
+// IconPreferences 读回图标客制化偏好的权威读面（图标集 + 逐项覆盖的实况）。
+//
+// 它是纯本地读（一个小 JSON + 若干自定义 SVG），不碰 Application，因此不设运行守卫。
+// 文件缺失 / 损坏 / 含未知词一律回落内置默认并出声（终端一行），不报错——
+// 图标偏好永远不该阻断界面。
+func (bridge *Bridge) IconPreferences() (protocol.IconPreferences, error) {
+	return readIconPreferences(bridge.iconPreferencesPath)
+}
+
+// SetIconPreferences 落盘图标客制化偏好：整体图标集 + 逐项覆盖（工具图标 / 按钮图标）。
+//
+// 写路径**严格**：未知图标集、畸形覆盖语法、不安全的自定义图标名一律显式失败且不落盘
+// （旧驱动或笔误发的词不许被静默降级吞掉）。落盘成功后返回解析好的读面：
+// 自定义图标缺失或不是安全 SVG 时，状态是 missing / invalid 并出声，由前端降级到下一档。
+//
+// 落盘失败按原样返回给调用方（前端只记不弹），不阻断界面本身。
+func (bridge *Bridge) SetIconPreferences(set string, overrides map[string]string) (protocol.IconPreferences, error) {
+	normalized, err := protocol.NormalizeIconSet(set)
+	if err != nil {
+		return protocol.IconPreferences{}, err
+	}
+	for slot, spec := range overrides {
+		if _, _, err := protocol.ParseIconOverrideSpec(spec); err != nil {
+			return protocol.IconPreferences{}, fmt.Errorf("图标槽位 %q：%w", slot, err)
+		}
+	}
+	if err := writeIconPreferences(bridge.iconPreferencesPath, normalized, overrides); err != nil {
+		return protocol.IconPreferences{}, err
+	}
+	return resolveIconPreferences(bridge.iconPreferencesPath, normalized, overrides), nil
 }
 
 func (bridge *Bridge) Suggestions(input string) ([]dto.Suggestion, error) {

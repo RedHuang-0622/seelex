@@ -87,6 +87,8 @@ import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js
 // 提交侧的装配（按会话插件）规整：**只 trim + 丢空项，不去重**（重复由后端显式拒绝）。
 import { escapePluginSourceText, pluginSourceBadge } from "./plugin-source.js";
 import { createThemeController, loadThemeManifest } from "./theme.js";
+import { subscribeIconPreferences } from "./icon-registry.js";
+import { createIconSettingsController } from "./icon-settings.js";
 import { createWallpaperController } from "./wallpaper.js";
 import { resolveWindowTreatment, WINDOW_TREATMENT_OPAQUE } from "./window-treatment.js";
 import { bindTitlebarDoubleClick, createWindowControls } from "./window-controls.js";
@@ -220,7 +222,7 @@ const elements = Object.fromEntries([
   "context-usage-section", "context-usage-view", "context-usage-share",
   "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail",
   "file-save-modal", "file-save-title", "file-save-message", "file-save-keep", "file-save-discard", "file-save-cancel",
-  "runtime-modal", "runtime-close", "settings-button", "settings-modal", "settings-close", "settings-nav", "settings-search-input", "settings-account-overview", "settings-account-add-btn", "settings-diag-version", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status",   "theme-picker", "mode-picker", "wallpaper-stage", "wallpaper-ambient", "wallpaper-image", "wallpaper-video", "wallpaper-workbench", "wallpaper-dropzone", "wallpaper-file-input", "wallpaper-upload-btn", "wallpaper-clear-btn", "wallpaper-status", "wallpaper-blur-range", "wallpaper-blur-value", "wallpaper-scrim-range", "wallpaper-scrim-value", "wallpaper-panel-range", "wallpaper-panel-value", "wallpaper-fit-group", "inline-suggestions",
+  "runtime-modal", "runtime-close", "settings-button", "settings-modal", "settings-close", "settings-nav", "settings-search-input", "settings-account-overview", "settings-account-add-btn", "settings-diag-version", "terminal-scrollback", "release-window", "release-window-status", "role-default-plugin", "default-plugin-status", "account-add-modal", "account-add-modal-title", "account-add-note", "account-add-cancel", "account-add-cancel-footer", "account-add-role", "account-add-model", "account-add-api-key", "account-add-provider", "account-add-base-url", "account-add-effort", "account-add-submit", "account-add-status", "account-delete-modal", "account-delete-title", "account-delete-message", "account-delete-close", "account-delete-cancel", "account-delete-confirm", "account-delete-status",   "theme-picker", "mode-picker", "icon-set-picker", "icon-override-workbench", "icon-settings-status", "wallpaper-stage", "wallpaper-ambient", "wallpaper-image", "wallpaper-video", "wallpaper-workbench", "wallpaper-dropzone", "wallpaper-file-input", "wallpaper-upload-btn", "wallpaper-clear-btn", "wallpaper-status", "wallpaper-blur-range", "wallpaper-blur-value", "wallpaper-scrim-range", "wallpaper-scrim-value", "wallpaper-panel-range", "wallpaper-panel-value", "wallpaper-fit-group", "inline-suggestions",
   "tool-record-enabled-setting", "tool-record-setting-status",
   "live-diag-probe-setting-section", "live-diag-probe-enabled-setting",
   "command-modal", "command-close", "command-triggers", "command-search", "command-results",
@@ -5881,6 +5883,7 @@ async function openSettings() {
   syncSettingsPanelHiddenClasses();
   mountLiveDiagProbe();
   renderThemePicker();
+  iconSettingsController?.render();
   renderSettingsAccountOverview(lastAccountsRuntime);
   if (elements["settings-diag-version"]) {
     elements["settings-diag-version"].textContent = elements["app-version"]?.textContent || "dev";
@@ -8730,6 +8733,24 @@ function syncComposerMetrics() {
   composerMetrics.sync();
 }
 
+let iconSettingsController = null;
+subscribeIconPreferences(() => {
+  hydrateIcons();
+});
+
+async function initialiseIconPreferences() {
+  if (!iconSettingsController) {
+    iconSettingsController = createIconSettingsController({
+      setPicker: elements["icon-set-picker"],
+      overrideWorkbench: elements["icon-override-workbench"],
+      statusElement: elements["icon-settings-status"],
+      invoke,
+      onHydrate: () => hydrateIcons()
+    });
+  }
+  await iconSettingsController.load();
+}
+
 async function initialise() {
   try {
     hydrateIcons();
@@ -8738,6 +8759,7 @@ async function initialise() {
     // 否则首帧的底部留白按 CSS 缺省值算，队列一出现就会压住对话尾部。
     syncComposerMetrics();
     await initialiseTheme();
+    await initialiseIconPreferences();
     if (!bindRuntimeEvents(window.runtime)) {
       throw new Error("GUI event runtime 尚未就绪");
     }

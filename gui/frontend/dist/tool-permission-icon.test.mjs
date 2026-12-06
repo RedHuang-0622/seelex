@@ -33,7 +33,7 @@ test("组词表按权限组语义映射图标", () => {
   assert.equal(toolPermissionIcon("bash"), "terminal");
   assert.equal(toolPermissionIcon("task_complete"), "hourglass");
   // 定时任务运维（调度台账）走日程图标，与 ctl 的编排沙漏分开。
-  assert.equal(toolPermissionIcon("scheduled_task_manage"), "calendar_month");
+  assert.equal(toolPermissionIcon("scheduled_task_manage"), "calendar");
   assert.equal(toolPermissionIcon("switch_plugin"), "puzzle");
 });
 
@@ -46,7 +46,7 @@ test("后端当前每个路由组都有专用图标（旧 ssh 组不得残留）
   setToolPermissionGroups(Object.fromEntries(groups.map(group => [`tool_of_${group}`, group])));
   assert.deepEqual(
     groups.map(group => toolPermissionIcon(`tool_of_${group}`)),
-    ["search", "pen-line", "pen-line", "mouse-pointer-click", "hourglass", "calendar_month", "puzzle", "terminal"]
+    ["search", "pen-line", "pen-line", "mouse-pointer-click", "hourglass", "calendar", "puzzle", "terminal"]
   );
   // 已删除的 ssh 通道组不再是合法组词：读到它（旧后端残留目录）按未知组回退。
   setToolPermissionGroups({ old_ssh_tool: "ssh" });

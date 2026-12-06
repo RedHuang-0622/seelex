@@ -741,6 +741,20 @@
                 </div>
               </div>
               <div class="settings-group">
+                <div class="settings-group-title">图标</div>
+                <div class="settings-block" data-settings-keywords="图标 风格 icon material google symbols 工具 按钮 自定义">
+                  <div class="settings-row-title">图标集</div>
+                  <div class="settings-row-desc">整套切换内置默认或 Google Material Symbols（离线内嵌，零外链），改动即时生效。</div>
+                  <div id="icon-set-picker" class="theme-picker icon-set-picker" role="radiogroup" aria-label="图标风格"></div>
+                  <div id="icon-settings-status" class="settings-note" role="status" aria-live="polite">当前：内置默认 · 0 项逐项覆盖（离线可用，改动即时生效）</div>
+                </div>
+                <div class="settings-block" data-settings-keywords="图标 覆盖 工具 按钮 custom svg override icon">
+                  <div class="settings-row-title">逐项覆盖（工具图标与按钮图标）</div>
+                  <div class="settings-row-desc">优先级：用户自定义 &gt; 图标集 &gt; 内置默认。支持 <code>builtin:名</code>、<code>material-symbols:名</code> 或用户数据根 <code>icons/&lt;文件名&gt;.svg</code>（填 <code>custom:文件名</code>）；缺失或不安全时自动降级并出声。</div>
+                  <div id="icon-override-workbench" class="icon-override-workbench"></div>
+                </div>
+              </div>
+              <div class="settings-group">
                 <div class="settings-group-title">背景与动效</div>
                 <div class="settings-block" data-settings-keywords="壁纸 动图 背景 动态 透明 玻璃 模糊 遮罩 透光 wallpaper background motion">
                   <div class="settings-row-title">自定义背景 / 动图</div>

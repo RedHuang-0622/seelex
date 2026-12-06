@@ -1,40 +1,37 @@
-import { escapeHtml, icon, materialIcon } from "./components.js";
+import { escapeHtml, icon } from "./components.js";
 import { renderAvatar } from "./identicon.js";
 import { sessionDisplayTitle } from "./sidebar.js";
 import { workItemStatusLabel, workItemStatusToken, workTableView } from "./work-table.js";
 
 const TODO_NEXT = { pending: "doing", doing: "done", done: "pending" };
 
-// 扁平线框圆 SVG（pending 待办图标，与 components.js 的 stroke 图标同口径）
-const CIRCLE_OUTLINE_ICON = '<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>';
-
 function workbenchStatusIcon(status, size = 15) {
   switch (String(status || "").toLowerCase()) {
     case "done":
     case "completed":
     case "success":
-      return materialIcon("task_alt", size);
+      return icon("task-done", size);
     case "doing":
     case "running":
     case "active":
     case "retry":
-      return materialIcon("play_circle", size);
+      return icon("play-circle", size);
     case "failed":
     case "error":
     case "interrupted":
     case "panicked":
       return icon("error", size);
     case "queued":
-      return materialIcon("schedule", size);
+      return icon("schedule", size);
     default:
-      return CIRCLE_OUTLINE_ICON;
+      return icon("circle-outline", 15);
   }
 }
 
 function sectionIcon(kind) {
-  if (kind === "todo") return materialIcon("task_alt", 14);
+  if (kind === "todo") return icon("task-done", 14);
   if (kind === "task") return icon("terminal", 14);
-  return materialIcon("group", 14);
+  return icon("group", 14);
 }
 
 // renderWorkbenchSummary 把工作表格投影压成右侧栏可读的三块：
@@ -147,7 +144,7 @@ function renderLongRunRow(row, sessionTitle) {
   ].filter(Boolean);
   const fullTip = tipParts.join(" · ");
   const elapsedChip = row.elapsed
-    ? `<span class="workbench-run-elapsed" title="耗时 ${escapeHtml(row.elapsed)}">${materialIcon("schedule", 12)}<span>${escapeHtml(row.elapsed)}</span></span>`
+    ? `<span class="workbench-run-elapsed" title="耗时 ${escapeHtml(row.elapsed)}">${icon("schedule", 12)}<span>${escapeHtml(row.elapsed)}</span></span>`
     : "";
 
   if (row.kind === "subagent") {

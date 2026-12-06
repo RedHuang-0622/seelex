@@ -32,6 +32,26 @@
 开发时若目录缺失，会从仓库祖先目录的 `gui/frontend/dist/vendor` 自动定位。
 GUI 构建标签不再链接 TUI；TUI 使用不带 `gui` 标签的独立二进制。
 
+发行布局把前端分成两层：启动核心（HTML/CSS/业务 JS）嵌入可执行文件，
+约 5.3 MiB 的离线 vendor（mermaid/pdf.js/xterm/highlight）放在
+`<exe>/frontend/vendor`，由 `frontendAssets` 覆盖到同一 `fs.FS`。构建脚本
+必须一并交付该目录；单拷 exe 仍能启动，但对应预览/终端会走前端既有降级分支。
+开发时若目录缺失，会从仓库祖先目录的 `gui/frontend/dist/vendor` 自动定位。
+GUI 构建标签不再链接 TUI；TUI 使用不带 `gui` 标签的独立二进制。
+
+外置覆盖不止 vendor：`frontendAssets` 还会找**第一个带 `assets/` 或 `themes/` 的前端根**
+（`locateFrontendBrand`），把品牌图与主题资源也做成"放文件即可替换"。覆盖是逐文件的
+（外置优先、缺失回落内嵌），目录列举是外置优先 + 内嵌补齐的并集；两条消费面共用
+`frontendResourceRoots` 这一条链，不另起第二套找资源逻辑。
+
+运行期图标（托盘）由 `internal/brandicons` 包解析，GUI 托盘与 hub 托盘共用同一份实现
+（该包不能放在 `gui/` 下：`infra/hub` 的闭包门禁禁止依赖任何 `gui/*` 包）：
+`gui.Options.IconRoot`（显式）→ `$SEELEX_ICON_DIR` → `<exe>/icons` → `<exe>/../icons` →
+内置兜底，目录内先 `tray.ico` 后 `tray.png`。缺失、路径指向不存在或文件损坏时显式降级到内嵌图标
+（`gui/icons/seelex.ico` 的生成副本）并写一行终端日志，托盘不会因此起不来。exe 自身图标是链接期资源
+（`scripts/make-icon.sh`），不在这一条链上。
+
+
 ## 架构图
 
 ```mermaid
@@ -98,6 +118,8 @@ sequenceDiagram
 | `bridge_prompt.go` | v30 M4/D11：提示词优化桥（`OptimizePrompt` 转发到 `port.PromptOptimizer`，经板 `prompt.optimize` 隧道到活宿主；三处对比预览卡共用一个方法）。 |
 | `bridge_dots.go`（M4 增量） | dots 面板两条只读数据面：`DotTaskBoard`（板 dot.dispatch.list，K→Workers 看板）与 `DotChatSessions`（板 dot.chat.list，群头栏驻群成员）；`DotUpdate`（dot.edit update，自定义提示词 + 多项目路由说明）。 |
 | `run_wails.go` / `run_stub.go` | build tags 下的真实 GUI 与不可用 stub。 |
+| `icon_preferences.go` | 图标客制化偏好（图标集 + 逐项覆盖）的宿主读写面与用户自定义 SVG 安全校验/降级出声。 |
+| `frontend/dist/icon-registry.js` / `icon-settings.js` | 前端唯一图标语义名注册表（内置默认 + 离线 Google Material Symbols + 三档优先级降级）与设置面控制器。 |
 | `dialogs_gui.go` / `dialogs_stub.go` | 平台目录选择适配。 |
 | `composer_media.go` | 输入框图片附件的桥面：`AttachComposerImage`（base64 解码 → 媒体域落盘 + 随图入队）、`ComposerImageData`（按 ref 读回缩略图字节）、`OpenComposerImage`（定位原图交给系统默认查看器）。提交时 `SubmitToSession` 的第三个参数把 ref 解析成展示元数据写进用户消息（见「输入框图片附件」§）。 |
 | `openfile_gui.go` / `openfile_windows.go` / `openfile_unix.go` / `openfile_stub.go` | 「用系统默认程序打开原图」的平台分支（rundll32 / open / xdg-open）；无 GUI 构建显式报不支持。 |
@@ -644,18 +666,24 @@ go test ./gui -run TestRealAPISessionForkLiveProbe -v -count=1 -timeout 30m
 
 ### assets_overlay.go
 
-- `func frontendAssets() (fs.FS, error)` — frontendAssets 返回前端资源根：内嵌核心 + 可选的外部 vendor 目录。
-- `func locateFrontendVendor() string` — locateFrontendVendor 按发行目录、显式环境变量、开发仓库祖先目录查找
+- `func frontendAssets() (fs.FS, error)` — frontendAssets 返回前端资源根：内嵌核心 + 可选的外部目录（vendor 大组件、品牌图与主题资源）。
+- `func frontendResourceRoots() []string` — frontendResourceRoots 返回前端资源根在责任链上的候选（按优先级、去重保序）：
+- `func locateFrontendVendor() string` — locateFrontendVendor 返回第一个带完整离线 vendor 的前端根（探针：
+- `func locateFrontendBrand() string` — locateFrontendBrand 返回第一个带品牌图或主题目录的前端根。
 - `func (overlay frontendOverlayFS) Open(name string) (fs.File, error)`
-- `func (overlay frontendOverlayFS) ReadDir(name string) ([]fs.DirEntry, error)`
+- `func (overlay frontendOverlayFS) ReadDir(name string) ([]fs.DirEntry, error)` — ReadDir 对可覆盖目录返回**并集**（外置优先、内嵌补齐）。
 - `func (overlay frontendOverlayFS) ReadFile(name string) ([]byte, error)`
 - `func (overlay frontendOverlayFS) Stat(name string) (fs.FileInfo, error)`
-- `func isVendorAsset(name string) bool`
+- `func isOverlayAsset(name string) bool` — isOverlayAsset 判断一个前端路径是否属于可被外置覆盖的目录（含目录本身）。
 
 ### assets_overlay_test.go
 
 - `func TestFrontendOverlayPrefersExternalVendor(t *testing.T)` — TestFrontendOverlayPrefersExternalVendor 钉住瘦身后的资源边界：
 - `func TestLocateFrontendVendorHonorsPackagedLayout(t *testing.T)` — TestLocateFrontendVendorHonorsPackagedLayout 验证发行目录布局：
+- `func TestFrontendOverlayPrefersExternalBrandAssets(t *testing.T)` — TestFrontendOverlayPrefersExternalBrandAssets —— D3：品牌图与主题资源可外置覆盖。
+- `func TestFrontendOverlayFallsBackToEmbeddedBrand(t *testing.T)` — TestFrontendOverlayFallsBackToEmbeddedBrand —— D4：外置只放了一部分时，
+- `func TestFrontendOverlayDirListingUnionsExternalAndEmbedded(t *testing.T)` — TestFrontendOverlayDirListingUnionsExternalAndEmbedded —— D4：目录列举是并集，
+- `func TestLocateFrontendBrandHonorsExplicitRoot(t *testing.T)` — TestLocateFrontendBrandHonorsExplicitRoot —— 只放品牌图（没有 vendor）的外置根
 
 ### bridge.go
 

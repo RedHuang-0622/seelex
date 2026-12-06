@@ -1,12 +1,12 @@
-import { escapeHtml, icon, materialIcon, renderSeqBadge } from "./components.js";
+import { escapeHtml, icon, renderSeqBadge } from "./components.js";
 import { renderGoalInFlight, renderGoalStack } from "./goal-stack-view.js";
 
 function goalStatusIcon(status, size = 13) {
   const s = String(status || "").trim().toLowerCase();
-  if (s === "completed" || s === "done") return materialIcon("task_alt", size);
+  if (s === "completed" || s === "done") return icon("task-done", size);
   if (s === "aborted" || s === "failed" || s === "error") return icon("error", size);
-  if (s === "paused") return materialIcon("schedule", size);
-  return materialIcon("play_circle", size);
+  if (s === "paused") return icon("schedule", size);
+  return icon("play-circle", size);
 }
 
 // goal-board-view.js 是「目标」面板的**面板件 / 看板件 / 详情件**三个纯渲染件（不碰
@@ -112,8 +112,8 @@ export function renderGoalBoard(governance, goalText = "") {
   const updatedShort = formatGoalClock(frame.updated_at);
   const metaIcons = [
     `<span class="goal-meta-item is-${escapeHtml(status)}" title="${escapeHtml(status.toUpperCase())}">${goalStatusIcon(status, 13)}</span>`,
-    marks ? `<span class="goal-meta-item" title="打点 ${marks} 条">${materialIcon("timeline", 13)}<span>${marks}</span></span>` : "",
-    updatedShort ? `<span class="goal-meta-item" title="更新 ${escapeHtml(formatGoalTime(frame.updated_at))}">${materialIcon("schedule", 13)}<span>${escapeHtml(updatedShort)}</span></span>` : "",
+    marks ? `<span class="goal-meta-item" title="打点 ${marks} 条">${icon("timeline", 13)}<span>${marks}</span></span>` : "",
+    updatedShort ? `<span class="goal-meta-item" title="更新 ${escapeHtml(formatGoalTime(frame.updated_at))}">${icon("schedule", 13)}<span>${escapeHtml(updatedShort)}</span></span>` : "",
   ].filter(Boolean).join("");
   // recovered：这一帧来自会话存档快照（活体栈给不出时才兜底），不是活体算出来的。
   // 它只做标记，前端不为它改任何事实——活体一恢复，后端下次采集自然撤掉它。
@@ -148,7 +148,7 @@ export function renderGoalContinuation(frame) {
   return `<div class="goal-continuation" data-goal-continuation data-goal-continuation-paused="${paused ? "true" : "false"}">
         <button type="button" class="goal-continuation-btn" data-goal-pause${canPause ? "" : " disabled"} title="暂停：这张目标不再自动续跑（只停续跑，不打断正在跑的回合；发消息也不会恢复，只有点“继续”才恢复）">${icon("stop", 11)}<span>暂停</span></button>
         <button type="button" class="goal-continuation-btn" data-goal-continue${canContinue ? "" : " disabled"} title="继续：清回 continue 位，真正的续跑由下一次轮边界决定">${icon("refresh", 11)}<span>继续</span></button>
-        <span class="goal-continuation-meta" title="这张目标已发出的自动续跑次数 / 生效的次数上限（均已由后端解算）">${materialIcon("history", 12)}<span>${escapeHtml(String(attempts))}/${escapeHtml(String(maxAttempts))}${paused ? " · 已暂停" : ""}</span><span class="sr-only">续跑 ${escapeHtml(String(attempts))}/${escapeHtml(String(maxAttempts))}</span></span>
+        <span class="goal-continuation-meta" title="这张目标已发出的自动续跑次数 / 生效的次数上限（均已由后端解算）">${icon("history", 12)}<span>${escapeHtml(String(attempts))}/${escapeHtml(String(maxAttempts))}${paused ? " · 已暂停" : ""}</span><span class="sr-only">续跑 ${escapeHtml(String(attempts))}/${escapeHtml(String(maxAttempts))}</span></span>
       </div>`;
 }
 
@@ -187,7 +187,7 @@ export function renderGoalHistory(governance) {
       </li>`;
   }).join("");
   return `<div class="goal-history" data-goal-history-count="${entries.length}">
-      <div class="goal-history-head">${materialIcon("history", 13)}<span>历史目标 · ${entries.length}</span></div>
+      <div class="goal-history-head">${icon("history", 13)}<span>历史目标 · ${entries.length}</span></div>
       <ol class="goal-history-list">${rows}</ol>
     </div>`;
 }

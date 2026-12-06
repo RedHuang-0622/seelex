@@ -1,3 +1,4 @@
+import { icon } from "./components.js";
 // 轨迹（Trajectory）——响应类型分类 + Network 风格轨迹渲染（纯函数，可单测）。
 //
 // 数据源是 Snapshot.conversation（后端权威投影），本模块只做呈现层派生：
@@ -51,18 +52,20 @@ export function trajectoryKindStatus(kind) {
   return KIND_STATUS[kind] || "idle";
 }
 
-const KIND_ICONS = {
-  input: '<path d="M4 5h16v12H8l-4 4z"/>',
-  llm: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
-  tool: '<path d="m5 7 4 4-4 4M11 17h8"/>',
-  error: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 17h.01"/>',
-  system: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/>',
-  notice: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.12 2.12-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.04 1.56V20.3h-3v-.08A1.7 1.7 0 0 0 10.66 18.66a1.7 1.7 0 0 0-1.88.34l-.06.06-2.12-2.12.06-.06A1.7 1.7 0 0 0 7 15a1.7 1.7 0 0 0-1.56-1.04h-.08v-3h.08A1.7 1.7 0 0 0 7 9.92a1.7 1.7 0 0 0-.34-1.88L6.6 7.98l2.12-2.12.06.06a1.7 1.7 0 0 0 1.88.34A1.7 1.7 0 0 0 11.7 4.7v-.08h3v.08a1.7 1.7 0 0 0 1.04 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06 2.12 2.12-.06.06a1.7 1.7 0 0 0-.34 1.88 1.7 1.7 0 0 0 1.56 1.04h.08v3h-.08A1.7 1.7 0 0 0 19.4 15Z"/>'
+// KIND_ICON_NAMES 是「轨迹条目类型 → **语义图标名**」的唯一展示判据表：形状由
+// icon-registry.js 决定，这里不持有任何路径数据（曾经这里有一份与 components.js
+// 逐字重复的 KIND_ICONS，已并入注册表）。
+const KIND_ICON_NAMES = {
+  input: "message",
+  llm: "runtime",
+  tool: "terminal",
+  error: "error",
+  system: "system",
+  notice: "notice"
 };
 
 export function trajectoryKindIcon(kind, size = 13) {
-  const paths = KIND_ICONS[kind] || KIND_ICONS.notice;
-  return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  return icon(KIND_ICON_NAMES[kind] || KIND_ICON_NAMES.notice, size);
 }
 
 // buildTrajectory 把 conversation 消息投影为轨迹记录数组（按消息顺序 =
@@ -1031,10 +1034,10 @@ function renderThinkPanel(record, outputKey, mode = "inline") {
   const header = mode === "drawer"
     ? `<header>
         <button class="io-drawer-toggle" type="button" data-io-drawer="${escapeHtml(thinkKey)}" aria-expanded="false" title="展开思考内容"><span class="io-drawer-chevron" aria-hidden="true"></span><span class="io-label">THINK</span><span class="io-meta">${thinkView.total} chars</span></button>
-        <button class="icon-button subtle" type="button" data-copy="${escapeHtml(thinkKey)}" title="复制思考内容" aria-label="复制思考内容">${svgCopy()}</button>
+        <button class="icon-button subtle" type="button" data-copy="${escapeHtml(thinkKey)}" title="复制思考内容" aria-label="复制思考内容">${icon("copy", 13)}</button>
       </header>`
-    : `<header><span class="io-label">THINK</span><span class="io-meta">${thinkView.total} chars</span><button class="icon-button subtle" type="button" data-copy="${escapeHtml(thinkKey)}" title="复制思考内容" aria-label="复制思考内容">${svgCopy()}</button></header>`;
-  const body = `<pre>${escapeHtml(thinkView.preview)}</pre>${thinkView.truncated ? `<button class="io-expand" type="button" data-expand="${escapeHtml(thinkKey)}" title="展开完整内容">${svgExpand()} <span>+${thinkView.hidden} chars</span></button>` : ""}`;
+    : `<header><span class="io-label">THINK</span><span class="io-meta">${thinkView.total} chars</span><button class="icon-button subtle" type="button" data-copy="${escapeHtml(thinkKey)}" title="复制思考内容" aria-label="复制思考内容">${icon("copy", 13)}</button></header>`;
+  const body = `<pre>${escapeHtml(thinkView.preview)}</pre>${thinkView.truncated ? `<button class="io-expand" type="button" data-expand="${escapeHtml(thinkKey)}" title="展开完整内容">${icon("expand", 12)} <span>+${thinkView.hidden} chars</span></button>` : ""}`;
   return `<section class="io-panel trajectory-think" data-payload="${thinkKey}">
         ${header}
         ${mode === "drawer" ? `<div class="io-drawer-content" data-io-drawer-content="${escapeHtml(thinkKey)}" hidden>${body}</div>` : body}
@@ -1046,7 +1049,7 @@ function renderTrajectoryTextDetail({ output, outputKey, record, mode = "inline"
   const view = limitText(output, 4000, 40);
   const note = view.truncated ? `<span class="io-note">预览 ${view.total} 字符</span>` : "";
   const fullButton = view.truncated
-    ? `<button class="io-expand" type="button" data-expand="${outputKey}" title="展开完整内容">${svgExpand()} <span>+${view.hidden} chars</span></button>`
+    ? `<button class="io-expand" type="button" data-expand="${outputKey}" title="展开完整内容">${icon("expand", 12)} <span>+${view.hidden} chars</span></button>`
     : "";
   const thinkPanel = renderThinkPanel(record, outputKey, mode);
   const body = view.truncated
@@ -1055,9 +1058,9 @@ function renderTrajectoryTextDetail({ output, outputKey, record, mode = "inline"
   const header = mode === "drawer"
     ? `<header>
         <button class="io-drawer-toggle" type="button" data-io-drawer="${escapeHtml(outputKey)}" aria-expanded="false" title="展开内容"><span class="io-drawer-chevron" aria-hidden="true"></span><span class="io-label">BODY</span><span class="io-meta">${view.total} chars</span></button>
-        <button class="icon-button subtle" type="button" data-copy="${escapeHtml(outputKey)}" title="复制内容" aria-label="复制内容">${svgCopy()}</button>
+        <button class="icon-button subtle" type="button" data-copy="${escapeHtml(outputKey)}" title="复制内容" aria-label="复制内容">${icon("copy", 13)}</button>
       </header>`
-    : `<header><span class="io-label">BODY</span><span class="io-meta">${view.total} chars</span><button class="icon-button subtle" type="button" data-copy="${escapeHtml(outputKey)}" title="复制内容" aria-label="复制内容">${svgCopy()}</button></header>`;
+    : `<header><span class="io-label">BODY</span><span class="io-meta">${view.total} chars</span><button class="icon-button subtle" type="button" data-copy="${escapeHtml(outputKey)}" title="复制内容" aria-label="复制内容">${icon("copy", 13)}</button></header>`;
   const bodyWithActions = `${body}${note}${fullButton}`;
   return `<div class="trajectory-text-panel">
     ${thinkPanel}
@@ -1143,10 +1146,3 @@ function statusLabelOf(status) {
   return "—";
 }
 
-function svgCopy() {
-  return '<svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>';
-}
-
-function svgExpand() {
-  return '<svg class="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 3-5 5M3 3v5h5M16 3l5 5M21 3v5h-5M8 21l-5-5M3 21v-5h5M16 21l5-5M21 21v-5h-5"/></svg>';
-}

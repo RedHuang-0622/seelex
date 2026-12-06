@@ -14,7 +14,7 @@ const toolPresentersURL = new URL("./tool-presenters.js", import.meta.url).href;
 const toolPermissionIconURL = new URL("./tool-permission-icon.js", import.meta.url).href;
 const componentSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
   .replace('"./markdown.js"', `"${markdownURL}"`)
-  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`).replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`);
+  .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`).replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`).replace('"./icon-registry.js"', `"${new URL("./icon-registry.js", import.meta.url).href}"`);
 const { queueMoveTarget, queueDragTarget, renderChatActivity, renderMessageQueue } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 
 test("renders reorder and recall controls on every queued message", () => {

@@ -83,8 +83,10 @@ func splitServeFrontend(ctx context.Context, frontend string, opts SplitOptions)
 		Title:          "Seelex",
 		Version:        opts.Version,
 		AppearancePath: startup.GUIAppearancePath(),
-		InstanceID:     opts.InstanceID,
-		StartHidden:    opts.StartHidden,
+		// 图标客制化偏好与外观设置同一条配置责任链、同一个用户数据根。
+		IconPreferencesPath: startup.GUIIconPreferencesPath(),
+		InstanceID:          opts.InstanceID,
+		StartHidden:         opts.StartHidden,
 		// 宿主侧动作（office 打开脚本）按与后台同一条插件根责任链定位。
 		PluginRoots: startup.PluginRoots(opts.PluginsPaths),
 	})

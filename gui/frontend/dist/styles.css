@@ -6590,6 +6590,60 @@ input[type="checkbox"].ui-switch:disabled {
 .theme-current { padding: 1px 6px; border-radius: var(--r-pill); background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; letter-spacing: .04em; }
 .theme-desc { color: var(--faint); font-size: 12px; line-height: 1.45; }
 
+/* 图标客制化设置面：图标集预览 + 工具/按钮逐项覆盖 */
+.icon-set-preview-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.icon-set-preview-item { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; }
+.icon-override-workbench { display: grid; gap: var(--sp-3); margin-block: var(--sp-2) 0; }
+.icon-override-group { display: grid; gap: var(--sp-2); }
+.icon-override-group-head { display: grid; gap: 2px; }
+.icon-override-group-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.icon-override-list { display: grid; gap: 6px; }
+.icon-override-row {
+  display: grid;
+  grid-template-columns: 28px minmax(120px, 1fr) minmax(240px, 1.5fr);
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 6px var(--sp-2);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.icon-slot-preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+}
+.icon-slot-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.icon-slot-label { font-size: 12.5px; font-weight: 500; color: var(--text); }
+.icon-slot-code { font-size: 11px; color: var(--faint); }
+.icon-slot-badge {
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 600;
+}
+.icon-slot-badge.is-overridden { background: var(--hl-fill); color: var(--accent); }
+.icon-slot-badge.is-degraded { background: color-mix(in srgb, var(--warn, #d97706) 16%, transparent); color: var(--warn, #d97706); }
+.icon-slot-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.icon-slot-select { flex: 0 0 132px; font-size: 12px; }
+.icon-slot-input { flex: 1 1 auto; min-width: 0; font-size: 12px; }
+.icon-slot-reset { flex: 0 0 auto; font-size: 12px; padding: 4px 8px; }
+#icon-settings-status.is-error { color: var(--danger, #dc2626); }
+
 /* 壁纸工作台（上传区、预设缩略图、模糊/遮罩/面板透明度滑块） */
 .wallpaper-workbench { display: grid; gap: 12px; margin-top: 10px; }
 .wallpaper-dropzone {

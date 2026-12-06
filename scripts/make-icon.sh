@@ -5,6 +5,8 @@
 #   gui/icons/seelex-logo.png   ← 品牌源图（唯一事实，改图标只改这里）
 #   gui/icons/seelex.ico        ← 多尺寸 ICO（16/24/32/48/64/128/256），入库
 #   gui/frontend/dist/assets/seelex-logo.png ← 前端品牌位用的小图（128，入库）
+#   internal/brandicons/seelex.ico           ← 同一份 .ico 的副本（运行期托盘图标的内置
+#                                              兜底，//go:embed 用；由本脚本统一写出）
 #   infra/tui/rsrc_windows_amd64.syso
 #                              ← windres 产物，放在组合根包目录（根包已随
 #                                 2026-11-11 tui-slimming M3b 退役；infra/mono 随
@@ -73,6 +75,19 @@ image.resize((128, 128), Image.LANCZOS).save(web_path)
 print(f"[icon] wrote {ico_path} + {web_path} (trimmed from {src_path})")
 PY
   fi
+fi
+
+# 内置兜底副本：internal/brandicons 用 //go:embed 提供运行期托盘图标的内置兜底。
+# go:embed 不能跨目录引用 gui/icons/seelex.ico，而 A 类资产位置不动，所以由**本脚本**
+# （唯一的图标生成入口）把同一份 .ico 复制过去；漂移由
+# internal/brandicons 的 TestEmbeddedFallbackIsTheRepositoryIcon 钉成红。
+BUILTIN_COPY="internal/brandicons/seelex.ico"
+if [[ -f "$ICO" ]]; then
+  mkdir -p "$(dirname "$BUILTIN_COPY")"
+  cp -f "$ICO" "$BUILTIN_COPY"
+  echo "[icon] wrote $BUILTIN_COPY（运行期内置兜底副本）"
+else
+  echo "[icon] missing $ICO：跳过内置兜底副本刷新（internal/brandicons/seelex.ico 可能已漂移，跑本脚本修）" >&2
 fi
 
 if ! command -v windres >/dev/null 2>&1; then

@@ -14,14 +14,16 @@ const markdownSource = (await readFile(new URL("./markdown.js", import.meta.url)
 const markdownURL = `data:text/javascript;base64,${Buffer.from(markdownSource).toString("base64")}`;
 const toolPresentersURL = new URL("./tool-presenters.js", import.meta.url).href;
 const toolPermissionIconURL = new URL("./tool-permission-icon.js", import.meta.url).href;
+const iconRegistryURL = new URL("./icon-registry.js", import.meta.url).href;
 const componentSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
   .replace('"./markdown.js"', `"${markdownURL}"`)
   .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`)
-  .replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`);
-const { renderChatActivity, renderConversationComponent, renderConversationLoading, renderConversationModel, renderMessageQueue, renderToolDomainList, renderToolIODetail, messageRoleClass, roleIdentity, DRAFT_ROW_KEY, COMPACTION_FRONTIER_KEY, TOOL_DOMAIN_WINDOW_SIZE, TOOL_DOMAIN_EXPAND_STEP, materialIcon, messageRenderCacheStats } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
+  .replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`)
+  .replace('"./icon-registry.js"', `"${iconRegistryURL}"`);
+const { renderChatActivity, renderConversationComponent, renderConversationLoading, renderConversationModel, renderMessageQueue, renderToolDomainList, renderToolIODetail, messageRoleClass, roleIdentity, DRAFT_ROW_KEY, COMPACTION_FRONTIER_KEY, TOOL_DOMAIN_WINDOW_SIZE, TOOL_DOMAIN_EXPAND_STEP, icon, messageRenderCacheStats } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 
-test("materialIcon uses the offline Google Material Symbols path pipeline", () => {
-  const html = materialIcon("lock", 14);
+test("icon() renders the offline Google Material Symbols path pipeline", () => {
+  const html = icon("lock", 14);
   assert.match(html, /class="icon material-icon"/);
   assert.match(html, /viewBox="0 -960 960 960"/);
   assert.match(html, /fill="currentColor"/);
