@@ -82,11 +82,28 @@ func TestHostInvocationsMatchRoleAssemblyTable(t *testing.T) {
 			}
 			union[method] = struct{}{}
 		}
-		// 判据 2（M1 基线）：裁剪前每张表都是全集。
-		if !reflect.DeepEqual(declared, protocol) {
-			t.Errorf("角色 %q 的调用面方法集与 M1 基线（全集）不同：\n声明=%v\n全集=%v\n"+
-				"裁剪属于 M5/M6，届时必须显式更新本断言并逐角色给出期望集，不得静默放宽",
-				role, declared, protocol)
+		// 判据 2（M5 起逐角色精确期望集）：
+		// - session / subsession：保持协议全集；
+		// - dot-session：按 plan §2.4.6 Q2 取证结果，仅保留必需方法，其余显式 NotProvided。
+		wantMethods := protocol
+		if role == shared.SessiondRoleDotSession {
+			wantMethods = sortedCopy([]string{
+				"account.balance", "account.delete", "account.details", "account.list", "account.upsert", "account.window",
+				"conversation.chat", "conversation.recover", "conversation.view",
+				"history.search",
+				"media.attach", "media.attach_document", "media.read", "media.read_document", "media.resolve", "media.resolve_document",
+				"policy.read", "policy.write",
+				"prompt.optimize",
+				"queue.recall", "queue.reorder",
+				"session.delete", "session.edit_and_fork", "session.events", "session.history", "session.snapshot",
+				"settings.apply", "settings.snapshot",
+				"tool_record.board",
+				"workspace.read",
+			})
+		}
+		if !reflect.DeepEqual(declared, wantMethods) {
+			t.Errorf("角色 %q 的调用面方法集与期望集不同：\n声明=%v\n期望=%v",
+				role, declared, wantMethods)
 		}
 	}
 	// 判据 1b：并集必须覆盖全集（不许有方法变成任何角色都不可达）。

@@ -373,6 +373,13 @@ func runSessionAssemblyWithScope(
 	}, runtime.Tracer())
 	if table.RegisterProductTools {
 		RegisterProductTools(runtime, pluginManager, engine, approval, skillRegistry)
+	} else if table.StewardToolWhitelist {
+		// M5：Dot 纯管家按白名单交集注册基础产品工具（get_time + ask_approve），不注册任何工程产品工具。
+		runtime.SetPluginCapabilitiesProvider(func(names []string) []dto.PluginCapabilityView {
+			return safePluginCapabilities(pluginManager, names)
+		})
+		RegisterTimeTool(runtime)
+		RegisterAskApprove(runtime, approval)
 	}
 	// 定时任务运维工具（scheduled_task_*）与 Agent Profile 目录（agent_*）已于 M4-2
 	// 下沉到工程入口（infra/sessiond）的 ExtraToolRegistrars，按 RoleAssembly 字段守卫，

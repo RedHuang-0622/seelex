@@ -1,0 +1,38 @@
+{
+  "decision": "Q4 (2026-12-05): read_tool_result 等 5 个回读工具暂不补注册、不改引擎告示；评估前在本台账登记并由反孤立门禁守卫。",
+  "gaps": [
+    {
+      "tool": "read_tool_result",
+      "evidence": [
+        "boot/sessiondapp/tools.go:59",
+        "backend/engine/context/seelectx/gap_test.go:301"
+      ]
+    },
+    {
+      "tool": "read_plan",
+      "evidence": [
+        "boot/sessiondapp/tools.go:59"
+      ]
+    },
+    {
+      "tool": "read_compressed_turn",
+      "evidence": [
+        "boot/sessiondapp/tools.go:59",
+        "backend/engine/context/seelectx/frame_carry_test.go:54"
+      ]
+    },
+    {
+      "tool": "search_history",
+      "evidence": [
+        "boot/sessiondapp/tools.go:59"
+      ]
+    },
+    {
+      "tool": "compact_context",
+      "evidence": [
+        "boot/sessiondapp/tools.go:59",
+        "kernel/context/compaction_frame_test.go:225"
+      ]
+    }
+  ]
+}

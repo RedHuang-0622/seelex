@@ -91,6 +91,8 @@ type RoleAssembly struct {
 	RegisterSkillActivateTool bool
 	// ScheduledTaskCapability：注册调度能力并恢复已落盘的定时任务。
 	ScheduledTaskCapability bool
+	// InstallSubsessionSpawner：装配本地子会话进程派生器（D4：Dot 派发走 hub dot.dispatch.*，不装本地 spawner）。
+	InstallSubsessionSpawner bool
 
 	// —— 调用面 ——
 	// Methods 是本角色提供的 host.invoke 方法名（与 application/hub 的
@@ -130,6 +132,31 @@ var allHostInvokeMethods = []string{
 	"settings.apply", "settings.snapshot",
 }
 
+// dotHostInvokeMethods 是 Dot 纯管家宿主的调用面（plan §2.4.6 Q2 取证结论）：
+// 仅保留存在可达路径的方法；裁掉的工程/工作区/目标/调度方法由内核装成显式 NotProvided（D11 / E5）。
+var dotHostInvokeMethods = []string{
+	// 读面
+	"session.snapshot", "session.history", "session.events",
+	// P1：工具记录板（每次快照无条件刷新）
+	"tool_record.board",
+	// P1B：账号与工作区读面（设置弹窗 + split 快照）
+	"account.list", "account.balance", "workspace.read",
+	// P2：会话聊天面
+	"queue.reorder", "queue.recall", "session.edit_and_fork", "history.search",
+	"prompt.optimize", "conversation.view", "conversation.chat", "conversation.recover",
+	// P3：权限策略（设置弹窗可达）
+	"policy.read", "policy.write",
+	// P4：媒体附件面（composer 在 dots 形态可见）
+	"media.attach", "media.resolve", "media.read",
+	"media.attach_document", "media.resolve_document", "media.read_document",
+	// P5：账号管理（设置弹窗可达；account.delete 证据不足按必需保留）
+	"account.details", "account.upsert", "account.delete", "account.window",
+	// P6：仅保留 session.delete（dot_sessions_rpc.go:140）
+	"session.delete",
+	// 设置面（无条件广播，必须保留）
+	"settings.apply", "settings.snapshot",
+}
+
 // sessionRoleAssembly 是工程会话宿主（缺省角色）。
 var sessionRoleAssembly = RoleAssembly{
 	Role:                        SessiondRoleSession,
@@ -149,6 +176,7 @@ var sessionRoleAssembly = RoleAssembly{
 	RegisterGoalTools:           true,
 	RegisterSkillActivateTool:   true,
 	ScheduledTaskCapability:     true,
+	InstallSubsessionSpawner:    true,
 	Methods:                     allHostInvokeMethods,
 }
 
@@ -183,29 +211,18 @@ var subsessionRoleAssembly = RoleAssembly{
 	RegisterGoalTools:          true,
 	RegisterSkillActivateTool:  true,
 	ScheduledTaskCapability:    true,
+	InstallSubsessionSpawner:   true,
 	Methods:                    allHostInvokeMethods,
 }
 
-// dotRoleAssembly 是 Dot 纯管家宿主（工具面按白名单物理拔手）。
+// dotRoleAssembly 是 Dot 纯管家宿主（M5：仅装白名单工具与 Q2 必需调用面，零工程死重量）。
 var dotRoleAssembly = RoleAssembly{
-	Role:                       SessiondRoleDotSession,
-	AppName:                    "seelex-dot-sessiond",
-	RejectsParent:              true,
-	MasterSpec:                 true,
-	StewardToolWhitelist:       true,
-	RegisterBuiltinTools:       true,
-	ActivateDefaultPlugin:      true,
-	AttachSubSessionStore:      true,
-	RegisterProductTools:       true,
-	RegisterScheduledTaskTools: true,
-	RegisterAgentProfileTools:  true,
-	InstallDispatchPort:        true,
-	AssembleTeamwork:           true,
-	SubsessionProgressReporter: true,
-	RegisterGoalTools:          true,
-	RegisterSkillActivateTool:  true,
-	ScheduledTaskCapability:    true,
-	Methods:                    allHostInvokeMethods,
+	Role:                 SessiondRoleDotSession,
+	AppName:              "seelex-dot-sessiond",
+	RejectsParent:        true,
+	MasterSpec:           true,
+	StewardToolWhitelist: true,
+	Methods:              dotHostInvokeMethods,
 }
 
 // roleAssemblyOrder 是登记顺序：查表与报错文案都按它（缺省角色排在第一）。

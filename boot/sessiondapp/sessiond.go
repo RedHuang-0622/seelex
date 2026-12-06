@@ -552,6 +552,12 @@ func subsessionLedgerOf(assembly *SessionAssembly) SubsessionRecordLedger {
 // `ledger` 是父侧读结果的坐标面（阶段 4 父侧）：给了就在 `Wait()` 之后读子进程那条记录，
 // 没给就如实报"回读未接线"。两条都不许静默。
 func (a *SessiondApp) attachSubsessionSpawner(install subsessionPortInstallable, ledger SubsessionRecordLedger) *SubsessionSpawner {
+	if !a.roleTable().InstallSubsessionSpawner {
+		if a.opts.Out != nil {
+			_, _ = fmt.Fprintf(a.opts.Out, "子进程委派：本宿主角色不装配本地派生（InstallSubsessionSpawner=false）\n")
+		}
+		return nil
+	}
 	// M2：跨进程派生是强制产品路径，不再接受 SEELEX_SUBSESSION_PROCESS=0 关回同进程。
 	if install == nil {
 		_, _ = fmt.Fprintf(a.opts.ErrOut, "子进程委派：开启失败（本进程没有装配 Runtime）\n")

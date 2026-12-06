@@ -67,7 +67,7 @@ func TestDotSessiondProcessIsolationAndCodeToolStripping(t *testing.T) {
 			t.Fatalf("Dot 管家白名单混入禁运工具 %q（Dot 本体不看代码/不跑命令）", name)
 		}
 	}
-	for _, required := range []string{"im_send", "media_parse", "memory_write"} {
+	for _, required := range []string{"im_send", "media_parse", "get_time", "ask_approve"} {
 		if _, ok := whitelist[required]; !ok {
 			t.Fatalf("Dot 管家白名单缺基础管家工具 %q", required)
 		}
@@ -76,7 +76,7 @@ func TestDotSessiondProcessIsolationAndCodeToolStripping(t *testing.T) {
 	// ③ 物理拔手原语：真实注册表上执行白名单保留后，禁运工具连定义都不存在。
 	state := &toolreg.RegistryState{Registry: frameworktools.NewRegistry()}
 	for _, name := range append(append([]string{}, dotStewardForbiddenTools...),
-		"im_send", "media_parse", "memory_write", "get_time") {
+		"im_send", "media_parse", "get_time") {
 		state.AddInline(name, "test stub "+name, map[string]interface{}{"type": "object"}, func(_ context.Context, _ string) (string, error) { return "", nil })
 	}
 	removed := state.RetainInlineTools(func(name string) bool {
@@ -92,9 +92,9 @@ func TestDotSessiondProcessIsolationAndCodeToolStripping(t *testing.T) {
 			t.Fatalf("物理拔手后注册表仍残留 %q（D8：注册面必须零代码工具）", name)
 		}
 	}
-	if !remaining["im_send"] || !remaining["memory_write"] {
-		t.Fatalf("物理拔手误删管家工具：im_send=%v memory_write=%v（removed=%v）",
-			remaining["im_send"], remaining["memory_write"], removed)
+	if !remaining["im_send"] || !remaining["get_time"] {
+		t.Fatalf("物理拔手误删管家工具：im_send=%v get_time=%v（removed=%v）",
+			remaining["im_send"], remaining["get_time"], removed)
 	}
 
 	// ④ 构建产物门禁：seelex-dot-sessiond 是独立第五产物（薄壳入口 ./infra/dot-sessiond）。
