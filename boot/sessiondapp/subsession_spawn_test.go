@@ -567,6 +567,7 @@ func (f *fakeSubsessionPort) SetSubsessionSpawner(spawner workunit.SubsessionSpa
 func TestSubsessionProcessSwitchGatesDelegation(t *testing.T) {
 	helper := buildSubsessionHelper(t)
 	app := &SessiondApp{opts: SessiondOptions{
+		Role:      SessiondRoleSession,
 		StorePath: filepath.Join(t.TempDir(), "sessions"), StateDir: t.TempDir(),
 		Out: io.Discard, ErrOut: io.Discard,
 	}}
