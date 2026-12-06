@@ -46,10 +46,9 @@ test("context cache names invalidation and empty state", () => {
   });
 });
 
-test("status panel wires the L1 cache row", () => {
+test("status panel delegates to telemetry panel (Cache Hit replaces legacy L1 cache row)", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const app = fs.readFileSync(path.join(here, "app.js"), "utf8");
-  assert.match(app, /import \{ contextCacheStatus \} from "\.\/context-cache\.js"/);
-  assert.match(app, /const contextCache = contextCacheStatus\(snapshot\.runtime\?\.context_cache\)/);
-  assert.match(app, /\["L1 缓存", contextCache\.value, contextCache\.title\]/);
+  assert.match(app, /import \{ .*renderStatusTelemetryPanel.* \} from "\.\/telemetry-panel\.js"/);
+  assert.match(app, /renderStatusTelemetryPanel\(/);
 });

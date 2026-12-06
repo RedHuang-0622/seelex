@@ -406,6 +406,7 @@
             </label>
           </div>
           <span id="composer-status">READY</span>
+          <span id="composer-compact-status" class="composer-compact-status hidden" role="status" aria-live="polite"></span>
           <!-- 思考强度：贴发送键的紧凑控件（推理强度是"这一问想多深"，属于 composer）。
                循环次数是"这一趟跑多少轮"，是运行期预算，落在运行状态弹窗里（见下方
                runtime modal 的 .runtime-knobs）——两者不再挤在输入框底部同一行。
@@ -495,17 +496,9 @@
 
       <div id="right-host" class="dock-host right-host">
         <div class="right-tabpanel" data-right-panel="status" role="tabpanel">
-        <details class="collapse-section" id="status-panel">
+        <details class="collapse-section" id="status-panel" open>
           <summary class="collapse-summary"><span class="collapse-chevron" aria-hidden="true"></span><span>状态</span></summary>
           <div id="project-status" class="status-grid"></div>
-          <div class="section-title sub-title">概要</div>
-          <!-- 概要有且仅有压缩栈表格（用户口径 2026-09-26）：这里此前是一句英文作用域
-               说明 + 一列卡片，说明与项目名/根路径/状态行重复，卡片在窄栏里错位。
-               块仍挂在 状态/概要 折叠区**里面**（上一轮口径：压缩内容放概要下面）。
-               收起来时它跟着收起来，所以"按下回车到底动没动"由 app.js 兜住：
-               repaintCompactions 见到本轮门禁进度就把 状态 折叠区打开（只开不收），
-               历次记录不触发打开——那是用户展开 状态 才读的静态事实。 -->
-          <div id="context-compactions" class="context-compactions hidden"></div>
         </details>
         <details class="collapse-section" id="accounts-section">
           <summary class="collapse-summary"><span class="collapse-chevron" aria-hidden="true"></span><span>账户</span><span id="account-count" class="badge">0</span></summary>
@@ -929,6 +922,61 @@
                   </div>
                   <div class="settings-row-control">
                     <span id="settings-diag-version" class="badge">—</span>
+                  </div>
+                </div>
+              </div>
+              <div class="settings-group" id="telemetry-settings-group">
+                <div class="settings-group-title">平台数据监控（独立外挂进程）</div>
+                <div class="settings-row" data-settings-keywords="监控 遥测 ttft cache hit lru 内存 外挂 脚本 telemetry monitor">
+                  <div class="settings-row-copy">
+                    <div class="settings-row-title">启用独立进程监控</div>
+                    <div class="settings-row-desc">仅在此处控制开关与脚本配置；实时数据经 Hub 广播后展示在右侧「状态」面板。关闭时不启动子进程，零额外占用。</div>
+                  </div>
+                  <div class="settings-row-control">
+                    <input id="telemetry-enabled-setting" type="checkbox" class="ui-switch" aria-label="启用独立进程监控">
+                  </div>
+                </div>
+                <div class="settings-row" data-settings-keywords="监控 脚本 自定义 采样 周期 telemetry script interval">
+                  <div class="settings-row-copy">
+                    <div class="settings-row-title">监控脚本与采样周期</div>
+                    <div class="settings-row-desc">支持内置采集器（<code>scripts/telemetry-sidecar.py</code>）或自定义 NDJSON 脚本命令。</div>
+                  </div>
+                  <div class="settings-row-control" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <select id="telemetry-mode-setting" aria-label="监控脚本模式">
+                      <option value="builtin">内置脚本</option>
+                      <option value="custom">自定义脚本</option>
+                    </select>
+                    <select id="telemetry-interval-setting" aria-label="采样周期">
+                      <option value="1000">1 秒</option>
+                      <option value="2000" selected>2 秒</option>
+                      <option value="5000">5 秒</option>
+                      <option value="10000">10 秒</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="settings-row" data-settings-keywords="自定义 监控 脚本 命令 telemetry custom script">
+                  <div class="settings-row-copy">
+                    <div class="settings-row-title">自定义监控脚本命令</div>
+                    <div class="settings-row-desc">选择「自定义脚本」时生效，脚本向 stdout 输出 NDJSON 即可经 Hub 广播。</div>
+                  </div>
+                  <div class="settings-row-control" style="min-width:220px;">
+                    <input id="telemetry-script-setting" type="text" placeholder="python my_monitor.py" aria-label="自定义监控脚本命令">
+                  </div>
+                </div>
+                <div class="settings-row" data-settings-keywords="指标 选择 ttft cache hit 会话 lru hub gui dot 内存 telemetry metrics">
+                  <div class="settings-row-copy">
+                    <div class="settings-row-title">可监控指标开关</div>
+                    <div class="settings-row-desc">按需勾选在「状态」面板展示的指标。</div>
+                  </div>
+                  <div class="settings-row-control" id="telemetry-metrics-checklist" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;font-size:12px;">
+                    <label><input type="checkbox" data-telemetry-metric="ttft" checked> TTFT</label>
+                    <label><input type="checkbox" data-telemetry-metric="cache_hit" checked> Cache Hit</label>
+                    <label><input type="checkbox" data-telemetry-metric="running_sessions" checked> 会话运行个数</label>
+                    <label><input type="checkbox" data-telemetry-metric="lru_pool" checked> LRU 池内个数</label>
+                    <label><input type="checkbox" data-telemetry-metric="per_session_mem" checked> 各会话内存</label>
+                    <label><input type="checkbox" data-telemetry-metric="hub_mem" checked> Hub 内存</label>
+                    <label><input type="checkbox" data-telemetry-metric="gui_mem" checked> GUI 内存</label>
+                    <label><input type="checkbox" data-telemetry-metric="dot_mem" checked> Dot 内存</label>
                   </div>
                 </div>
               </div>

@@ -131,14 +131,12 @@ test("非 id 形态的认领人（人名）原样展示", () => {
 
 // ── app.js 三处展示点（源码断言式，参照 turn-unsettled-banner 先例）──
 
-test("状态面板「会话」行用人话标题，不裸显 session id", () => {
+test("状态面板已重构为遥测面板，不裸显 session id", () => {
   const bodies = app.match(/function renderProjectStatus\([\s\S]*?\n\}/g) || [];
   assert.equal(bodies.length, 1, "renderProjectStatus 只有一份定义");
   const body = bodies[0] || "";
-  const sessionLine = body.split("\n").find(line => line.includes('["会话"'));
-  assert.ok(sessionLine, "状态面板保留「会话」行");
-  assert.match(sessionLine, /sessionDisplayTitle\(/, "「会话」行走共享判据");
-  assert.doesNotMatch(sessionLine, /shortSessionID/, "「会话」行不得回退裸 session id");
+  assert.match(body, /renderStatusTelemetryPanel\(/, "状态面板由 telemetry-panel.js 统一渲染");
+  assert.doesNotMatch(body, /shortSessionID/, "状态面板不得回退裸 session id");
 });
 
 test("删除确认框用「标题」文案，不带裸 id", () => {

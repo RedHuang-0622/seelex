@@ -83,6 +83,7 @@ import { renderAvatar } from "./identicon.js";
 import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
 import { renderContextUsageBar, CONTEXT_USAGE_CSS } from "./context-usage-bar.js";
+import { TELEMETRY_PANEL_CSS, compactionStatusBadge, loadTelemetryConfig, saveTelemetryConfig, renderStatusTelemetryPanel } from "./telemetry-panel.js";
 import { RIGHT_OVERVIEW_CSS, computeRightOverviewMeta, renderRightCapsuleSummary, renderRightIslandSummary } from "./right-overview.js";
 import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js";
 // 提交侧的装配（按会话插件）规整：**只 trim + 丢空项，不去重**（重复由后端显式拒绝）。
@@ -213,7 +214,7 @@ const elements = Object.fromEntries([
   "empty-state", "composer", "prompt", "composer-status", "stop-button", "send-button", "branch-origin",
   "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "work-section", "work-count", "workbench-summary-view", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "skill-list", "history-bar",
   "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-contacts", "left-page-dots", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
-  "project-name", "project-root", "project-status", "worktree-view", "file-count", "context-compactions",
+  "project-name", "project-root", "project-status", "worktree-view", "file-count", "composer-compact-status",
   "compaction-frame-modal", "compaction-frame-modal-close", "compaction-frame-modal-title", "compaction-frame-modal-meta", "compaction-frame-modal-view",
   "role-session-modal", "role-session-close", "role-session-modal-title", "role-session-view",
   // 团队详情页（里程碑 / Work Item / teammate 三种页共用一套壳）：壳与落点在这里登记，
@@ -1703,10 +1704,12 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     renderRightOverview(snapshot);
     return;
   }
+  if (kind === "telemetry.sample") {
+    latestTelemetrySample = payload && typeof payload === "object" ? payload : null;
+    if (latestSnapshot) renderProjectStatus(latestSnapshot, Boolean(latestSnapshot.chat?.running));
+    return;
+  }
   if (kind === "compaction.progress") {
-    // 门禁进度逐帧落地：它不进快照，若跟表格三类一起进 120ms 尾随合并，中间关
-    // 会被 latest-wins 丢掉，进度条就只剩"开始/结束"两帧——而"走到哪一关了"
-    // 正是这条事件唯一的信息。
     applyCompactionProgress(payload);
     repaintCompactions(currentCompactions());
     perfHooks.markRender(performance.now() - started);
@@ -2392,10 +2395,7 @@ function dropCompactionProgress() {
 }
 
 function bindContextCompactions() {
-  const host = elements["context-compactions"];
-  if (contextCompactionsBound || !host) return;
   contextCompactionsBound = true;
-  host.addEventListener("click", onContextCompactionsClick);
 }
 
 function currentCompactions() {
@@ -2423,30 +2423,16 @@ async function onContextCompactionsClick(event) {
   await openCompactionFrame(ref);
 }
 
-// repaintCompactions 是右栏「上下文压缩」面板的唯一出口：记录列表 + 本轮门禁过程
-// 一起画，可见性判据必须同源——压缩发生在写记录之前，"零记录"时面板仍可能有一轮
-// 压缩正在跑，按记录数判隐藏会让第一次压缩看不到门禁过程。
-//
-// 块本身挂在 状态/概要 折叠区**里面**（用户口径：压缩内容放概要下面），折叠区默认
-// 收起——所以"本轮正在压 / 刚压完"这条瞬态要自己把折叠区打开（见 revealStatusPanel）；
-// 历次记录不触发打开：那是用户展开 状态 才读的静态事实。
-function repaintCompactions(compactions) {
-  const host = elements["context-compactions"];
-  if (!host) return;
-  const list = Array.isArray(compactions) ? compactions : [];
-  // sessionID 一起给渲染侧：打开态那一行按 (会话, ref) 判定，上个会话的身份不许认。
-  host.innerHTML = renderContextCompactions(list, {
-    detail: compactionDetail, progress: compactionProgress, sessionID: compactionViewSessionID()
-  });
-  host.classList.toggle("hidden", list.length === 0 && !compactionProgress);
-  if (compactionProgress) revealStatusPanel();
-}
-
-// revealStatusPanel 把 状态 折叠区打开（只开不收）：不这么做，块一挪进折叠区，
-// "按下回车到底动没动"又回到"用户得先想起去展开 状态"的老问题。
-function revealStatusPanel() {
-  const panel = document.getElementById("status-panel");
-  if (panel && !panel.open) panel.open = true;
+// repaintCompactions 不再在右侧「状态」栏渲染压缩 seq 占位（后端上下文加载保持不变），
+// 改为在对话区底部状态栏更新轻量的 compacting / async compact 徽标。
+function repaintCompactions(_compactions) {
+  const badgeEl = document.getElementById("composer-compact-status");
+  if (!badgeEl) return;
+  const info = compactionStatusBadge(compactionProgress);
+  badgeEl.classList.toggle("hidden", !info.visible);
+  badgeEl.classList.toggle("is-async", info.mode === "async");
+  badgeEl.textContent = info.label;
+  badgeEl.title = info.title;
 }
 
 // ── 压缩帧正文弹框 ───────────────────────────────────────────
@@ -2581,31 +2567,77 @@ function renderProject(snapshot) {
   syncExplorerData(snapshot, running);
 }
 
+let telemetryStyleInjected = false;
+let telemetrySettingsBound = false;
+let telemetryConfig = loadTelemetryConfig();
+let latestTelemetrySample = null;
+
+function ensureTelemetryStyleAndSettings() {
+  if (!telemetryStyleInjected && typeof document !== "undefined") {
+    const style = document.createElement("style");
+    style.id = "telemetry-panel-styles";
+    style.textContent = TELEMETRY_PANEL_CSS;
+    document.head.appendChild(style);
+    telemetryStyleInjected = true;
+  }
+  if (telemetrySettingsBound || typeof document === "undefined") return;
+  const enabledEl = document.getElementById("telemetry-enabled-setting");
+  const modeEl = document.getElementById("telemetry-mode-setting");
+  const intervalEl = document.getElementById("telemetry-interval-setting");
+  const scriptEl = document.getElementById("telemetry-script-setting");
+  const checklistEl = document.getElementById("telemetry-metrics-checklist");
+  if (!enabledEl) return;
+  telemetrySettingsBound = true;
+
+  const syncControls = () => {
+    enabledEl.checked = Boolean(telemetryConfig.enabled);
+    if (modeEl) modeEl.value = telemetryConfig.mode;
+    if (intervalEl) intervalEl.value = String(telemetryConfig.interval_ms);
+    if (scriptEl) {
+      scriptEl.value = telemetryConfig.script_cmd || "";
+      scriptEl.disabled = telemetryConfig.mode !== "custom";
+    }
+    if (checklistEl) {
+      const selected = new Set(telemetryConfig.metrics || []);
+      checklistEl.querySelectorAll("input[data-telemetry-metric]").forEach((chk) => {
+        chk.checked = selected.has(chk.dataset.telemetryMetric);
+      });
+    }
+  };
+
+  const commitConfig = () => {
+    const metrics = checklistEl
+      ? [...checklistEl.querySelectorAll("input[data-telemetry-metric]:checked")].map((c) => c.dataset.telemetryMetric)
+      : telemetryConfig.metrics;
+    telemetryConfig = saveTelemetryConfig({
+      enabled: enabledEl.checked,
+      mode: modeEl ? modeEl.value : telemetryConfig.mode,
+      interval_ms: intervalEl ? Number(intervalEl.value) : telemetryConfig.interval_ms,
+      script_cmd: scriptEl ? scriptEl.value : telemetryConfig.script_cmd,
+      metrics,
+    });
+    if (!telemetryConfig.enabled) latestTelemetrySample = null;
+    syncControls();
+    if (latestSnapshot) renderProjectStatus(latestSnapshot, Boolean(latestSnapshot.chat?.running));
+  };
+
+  syncControls();
+  enabledEl.addEventListener("change", commitConfig);
+  modeEl?.addEventListener("change", commitConfig);
+  intervalEl?.addEventListener("change", commitConfig);
+  scriptEl?.addEventListener("change", commitConfig);
+  checklistEl?.addEventListener("change", commitConfig);
+}
+
 function renderProjectStatus(snapshot, running) {
-  const pendingApprovals = (snapshot.sessions || []).reduce(
-    (sum, session) => sum + Number(session.approval_count || 0), 0
+  ensureTelemetryStyleAndSettings();
+  if (!elements["project-status"]) return;
+  elements["project-status"].innerHTML = renderStatusTelemetryPanel(
+    snapshot,
+    running,
+    telemetryConfig,
+    latestTelemetrySample,
   );
-  const contextCache = contextCacheStatus(snapshot.runtime?.context_cache);
-  // 条目化（键值两列）：状态信息是"一眼扫过"的清单，两列网格卡片会把
-  // 标签与数值排成自由布局，窄栏里还会错位；表格行则始终对齐。
-  const rows = [
-    ["状态", running ? "Agent 执行中" : "Ready"],
-    // 「会话」行展示的是会话身份的人话标题（QA 2026-11-13 M3）：裸 session id
-    // 不进状态面板正文；标题缺省时由共享判据回退"未命名会话"。
-    ["会话", snapshot.session?.draft ? "待发送" : sessionDisplayTitle(snapshot.session, sessionTitleFromMemory(snapshot.session?.id))],
-    ["消息", String(snapshot.conversation?.length || 0)],
-    ["任务", snapshot.task ? snapshot.task.status : "idle"],
-    ["待审批", pendingApprovals > 0 ? `${pendingApprovals} 项` : "0"],
-    ["L1 缓存", contextCache.value, contextCache.title],
-    ["文件数", fileCountLabel()]
-  ];
-  elements["project-status"].innerHTML = `<div class="status-table" role="table" aria-label="项目状态">
-    <div class="status-row is-head" role="row"><span role="columnheader">项</span><span role="columnheader">值</span></div>
-    ${rows.map(([label, value, title = value]) => `<div class="status-row" role="row">
-      <span role="cell" class="status-label">${escapeHtml(label)}</span>
-      <span role="cell" class="status-value" title="${escapeHtml(title)}">${escapeHtml(value)}</span>
-    </div>`).join("")}
-  </div>`;
 }
 
 // ── 会话上下文用量（2026-11-07）──────────────────────────────────────────────
