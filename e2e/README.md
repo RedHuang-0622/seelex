@@ -60,6 +60,9 @@ flowchart LR
   底座 `store/**` 的 Seelex 内依赖闭包只允许是它自己，测试文件的 import 同样受约束；
   `store` 那条待清理的 `backend/engine/context/seelectx/lifecycle`（原 `seelexctx/lifecycle`，M5-R7 归位）向上边登记在同一张 ratchet 里，
   M3-S4 删掉后清单归零。清单**只许收缩**。
+- [`sessiond_no_frontend_deps_test.go`](sessiond_no_frontend_deps_test.go)：sessiond / dot-sessiond 的「无前端实现、无驱动实现」硬门禁
+  （前端/驱动实现包根不得进链接闭包；自述为渲染/主题/图标/窗口系统的包不得进闭包；视图面向的共享包必须登记用途与删除里程碑）。
+  与 [`sessiond_binary_boundary_test.go`](sessiond_binary_boundary_test.go) 互补：那边钉测试专用包与闭包棘轮，这边钉前端/驱动边界。
 
 ## 边界
 
@@ -174,6 +177,18 @@ go test . -run '^TestGUI' -count=1
 - `func TestSessiondProductionFilesDoNotImportTestOnlyPackages(t *testing.T)` — 钉判据 2：boot/sessiondapp 的生产 import 不得含测试专用包，并带反孤立检查。
 - `func TestSessiondBinaryClosureRatchet(t *testing.T)` — 钉判据 3：两个二进制的 Seelex 依赖闭包 ⊆ testdata allowlist，只许收缩。
 - `func TestSessiondRetiredSymbolsDoNotGrow(t *testing.T)` — 钉判据 4：退役 API 与死声明的出现次数只许下降。
+
+### sessiond_no_frontend_deps_test.go
+
+- `func sessiondRequiresViewFacingRegistration(relativePath string) (string, bool)` — sessiondRequiresViewFacingRegistration 报告相对路径是否属于必须登记的视图面向共享包，并返回命中的
+- `func goListDependencyDocs(t *testing.T, pattern string) map[string]string` — goListDependencyDocs 返回 `go list -deps -f <模板> <pattern>` 解析出的「包路径 → 包文档」。
+- `func sessiondRelativePackagePath(importPath string) (string, bool)` — sessiondRelativePackagePath 把 import path 翻成模块相对路径；非本模块包返回 false。
+- `func sessiondFrontendDependencyReason(relativePath, doc string) string` — sessiondFrontendDependencyReason 判定一个闭包包（模块相对路径 + 包文档）为什么违反
+- `func sessiondDocMentions(lowerDoc, marker string) bool` — sessiondDocMentions 报告 lowerDoc 里是否出现 marker。
+- `func sessiondIsWordByte(text string, at int) bool` — sessiondIsWordByte 判断 lowerDoc 在 at 处的字节是不是 ASCII 字母数字（越界返回 false）。
+- `func TestSessiondBinariesLinkNoFrontendOrDriverImplementation(t *testing.T)` — TestSessiondBinariesLinkNoFrontendOrDriverImplementation 钉判据 1+2：
+- `func TestSessiondViewFacingSharedPackagesAreRegistered(t *testing.T)` — TestSessiondViewFacingSharedPackagesAreRegistered 钉判据 3：
+- `func TestSessiondFrontendDependencyCriteriaCatchesViolations(t *testing.T)` — TestSessiondFrontendDependencyCriteriaCatchesViolations 是判据的**阴性对照**：
 
 ### state_enum_cast_gate_test.go
 
