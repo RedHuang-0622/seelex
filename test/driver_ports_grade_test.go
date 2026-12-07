@@ -84,6 +84,7 @@ func portLedger() []portLedgerRow {
 		{(*port.DotChatSessions)(nil), "dotunit", portWired, "dot.chat.{list,create,invite,leave,delete}（v30；Dot 聊天窗口管理面）"},
 		{(*port.DotTaskBoard)(nil), "dotunit", portWired, "dot.dispatch.{list,cancel,resume}（v30；Dot 任务派发看板与干预面）"},
 		{(*port.PromptOptimizer)(nil), "promptunit", portWired, "prompt.optimize（v30；提示词三目标优化）"},
+		{(*port.Telemetry)(nil), "boardunit", portWired, "telemetry.configure / telemetry.status（外挂监控启停与状态）"},
 		{(*port.SessionMetaWriter)(nil), "sessionunit", portWired,
 			"session.meta"},
 
@@ -230,6 +231,7 @@ var driverPortGrades = map[string]portLevel{
 	"DotChatSessions":       portOptional,
 	"DotTaskBoard":          portOptional,
 	"PromptOptimizer":       portOptional,
+	"Telemetry":             portOptional,
 }
 
 // TestDriverPortsLedgerMatchesWiring 钉住台账与现场的三向一致：

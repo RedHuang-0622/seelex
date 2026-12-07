@@ -203,10 +203,14 @@ export function renderConversationModel(messages = [], chat = {}, draft = "", an
   const hasRunningTool = grouped.some(item => item.kind === "tools"
     ? item.members.some(member => isToolRunningStatus(member.status))
     : item.kind === "tool" && isToolRunningStatus(item.status));
-  const activity = renderChatActivity(chat, streamPhase, { hasRunningTool });
+  const hasCustomActivity = typeof options?.activityHTML === "string";
+  const activity = hasCustomActivity
+    ? options.activityHTML
+    : renderChatActivity(chat, streamPhase, { hasRunningTool });
   if (activity) {
     const key = "chat:activity";
-    rendered.push({ key, html: `<div class="chat-activity-tail" data-conversation-key="${key}" data-wheel-kind="system" data-wheel-label="${escapeHtml(chat.running ? "执行中" : chat.activation_pending ? "启动会话宿主" : "等待发送")}">${activity}</div>` });
+    const wheelLabel = String(options?.activityLabel || "") || (chat.running ? "执行中" : chat.activation_pending ? "启动会话宿主" : "等待发送");
+    rendered.push({ key, html: `<div class="chat-activity-tail" data-conversation-key="${key}" data-wheel-kind="system" data-wheel-label="${escapeHtml(wheelLabel)}">${activity}</div>` });
   }
   return { items: rendered, payloads };
 }
@@ -788,6 +792,27 @@ export function renderToolDomainList(members, payloads = new Map(), visibleLimit
   return `<div class="tool-domain-list" data-scroll-window="tool-domain" tabindex="0">${windowBar}${visibleMembers.map(member => renderToolCall(member, member.key, false, false, payloads)).join("")}</div>`;
 }
 
+// formatToolDomainSummary 按工具名统计本段内各工具调用次数，产出自然语言摘要：
+//   - 单种工具：`bash 了 24 次`
+//   - 多种工具混合（按频次降序，同频次按首次出现序）：`bash 了 18 次、read_file 了 6 次`
+//   - 工具种类超过 maxItems（默认 3）时展示前几项 + `等 N 项工具`
+export function formatToolDomainSummary(members, maxItems = 3) {
+  const list = Array.isArray(members) ? members : [];
+  if (list.length === 0) return "";
+  const counts = new Map();
+  for (const member of list) {
+    const name = String(member?.name || "tool").trim() || "tool";
+    counts.set(name, (counts.get(name) || 0) + 1);
+  }
+  const entries = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  const limit = Number.isFinite(Number(maxItems)) && Number(maxItems) > 0 ? Math.trunc(Number(maxItems)) : 3;
+  const shown = entries.slice(0, limit).map(([name, count]) => `${name} 了 ${count} 次`).join("、");
+  if (entries.length > limit) {
+    return `${shown}等 ${entries.length} 项工具`;
+  }
+  return shown;
+}
+
 // renderToolCall 渲染一条工具调用：summary 是与左栏会话行同族的单行摘要，
 // details 展开后才是入参/出参抽屉。摘要与抽屉共用一个 key，展开态由浏览器原生
 // <details> 保存，增量重绘时由 conversation-view 的 UI state 原样恢复。
@@ -803,10 +828,13 @@ function renderToolCall(tool, key, above = false, below = false, payloads = new 
   const invocationLabel = invocation || "入参未记录";
   const inputKey = `${key}-in`;
   const outputKey = `${key}-out`;
-  const groupLabel = toolCount > 1 ? ` · 最近 1/${toolCount}` : "";
-  const wheelLabel = `${tool.name} · ${status.label} · ${invocationLabel}${groupLabel}`;
-  const metrics = [formatDuration(tool.duration), chatChipSize(tool)].filter(Boolean).join(" · ");
   const isDomain = Array.isArray(domainMembers) && domainMembers.length > 1;
+  const domainSummaryText = isDomain ? formatToolDomainSummary(domainMembers) : "";
+  const groupLabel = toolCount > 1 ? ` · 最近 1/${toolCount}` : "";
+  const wheelLabel = isDomain
+    ? `${domainSummaryText} · ${status.label}`
+    : `${tool.name} · ${status.label} · ${invocationLabel}${groupLabel}`;
+  const metrics = [formatDuration(tool.duration), chatChipSize(tool)].filter(Boolean).join(" · ");
   const presented = isDomain ? null : presentTool(tool);
   const drawer = isDomain
     ? `<!--seelex-tool-domain-list-->${renderToolDomainList(domainMembers, payloads, domainVisibleLimit, nodeKey)}<!--/seelex-tool-domain-list-->`
@@ -821,14 +849,21 @@ function renderToolCall(tool, key, above = false, below = false, payloads = new 
         statusClass: status.className,
         payloads
       });
-  return `<details class="tool-run ${status.className} tool-call-row${isDomain ? " tool-domain" : ""}${joined.className}" data-conversation-key="${escapeHtml(nodeKey)}" data-trajectory-key="${escapeHtml(key)}" data-tool-id="${escapeHtml(tool.id || key)}" data-tool-count="${toolCount}"${isDomain ? ' data-tool-domain="true"' : ""} data-wheel-kind="tools" data-wheel-label="${escapeHtml(wheelLabel)}" aria-busy="${running ? "true" : "false"}"${joined.dataAttrs}>
-    <summary class="tool-call-summary" title="${running ? `正在运行 ${escapeHtml(tool.name)}` : `${escapeHtml(tool.name)} ${escapeHtml(status.label)}`}${toolCount > 1 ? `；最近 1/${toolCount} 次工具调用` : ""}；展开查看入参和出参">
+  const summaryHTML = isDomain
+    ? `<summary class="tool-call-summary" title="${escapeHtml(domainSummaryText)}${running ? "（正在运行）" : ""}；展开查看 ${toolCount} 次工具调用详情">
+      <span class="tool-symbol">${icon(toolPermissionIcon(tool.name), 12)}</span>
+      <span class="tool-name-cluster"><span class="chat-chip-name tool-call-name tool-domain-summary-text" data-tool-label="${escapeHtml(domainSummaryText)}" data-motion-purpose="feedback" data-motion-trigger="state-change" data-motion-phase="${running ? "running" : status.phase}">${escapeHtml(domainSummaryText)}</span></span>
+      ${running ? `<span class="tool-domain-status">${status.label}</span>` : ""}
+    </summary>`
+    : `<summary class="tool-call-summary" title="${running ? `正在运行 ${escapeHtml(tool.name)}` : `${escapeHtml(tool.name)} ${escapeHtml(status.label)}`}；展开查看入参和出参">
       <span class="tool-symbol">${icon(toolPermissionIcon(tool.name), 13)}</span>
-      <span class="tool-name-cluster"><strong class="chat-chip-name tool-call-name" data-tool-label="${escapeHtml(tool.name)}" data-motion-purpose="feedback" data-motion-trigger="state-change" data-motion-phase="${running ? "running" : status.phase}">${escapeHtml(tool.name)}</strong>${toolCount > 1 ? `<span class="tool-group-count" title="这一工具域共 ${toolCount} 次调用；此处只显示最新一次">${toolCount}</span>` : ""}</span>
+      <span class="tool-name-cluster"><strong class="chat-chip-name tool-call-name" data-tool-label="${escapeHtml(tool.name)}" data-motion-purpose="feedback" data-motion-trigger="state-change" data-motion-phase="${running ? "running" : status.phase}">${escapeHtml(tool.name)}</strong></span>
       <span class="tool-command${invocation ? "" : " is-missing"}" title="${escapeHtml(invocation ? invocation : "这条工具调用没有记录入参")}">${escapeHtml(invocationLabel)}</span>
       <span class="tool-state">${icon(status.icon, 11)} ${status.label}</span>
       <span class="tool-meta">${escapeHtml(metrics)}</span>
-    </summary>
+    </summary>`;
+  return `<details class="tool-run ${status.className} tool-call-row${isDomain ? " tool-domain" : ""}${joined.className}" data-conversation-key="${escapeHtml(nodeKey)}" data-trajectory-key="${escapeHtml(key)}" data-tool-id="${escapeHtml(tool.id || key)}" data-tool-count="${toolCount}"${isDomain ? ' data-tool-domain="true"' : ""} data-wheel-kind="tools" data-wheel-label="${escapeHtml(wheelLabel)}" aria-busy="${running ? "true" : "false"}"${joined.dataAttrs}>
+    ${summaryHTML}
     <div class="tool-call-drawer${isDomain ? " tool-domain-drawer" : ""}">
       <header class="tool-call-drawer-head">
         <span>${isDomain ? `本段 ${toolCount} 次工具调用` : "工具调用"}</span>

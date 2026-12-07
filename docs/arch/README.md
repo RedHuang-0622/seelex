@@ -14,6 +14,7 @@
 
 | 文档 | 说明 |
 |------|------|
+| [`engineering-deep-dive.md`](engineering-deep-dive.md) | **工程档案（2026-12-07 快照）**：原仓库根 `README.md` 全文——跨进程 split 拓扑、事件与驻留状态机、11 条关键技术决策、Computer Use 媒体通道、性能历史基线、覆盖率口径、图标替换与项目结构。根 README 已改为产品叙事，机制事实以本篇为准 |
 | [`seele-v2-runtime-architecture.md`](seele-v2-runtime-architecture.md) | Seelex 使用 Seele v0.1.1 远程模块边界的稳定架构（迁移完成） |
 | [`application-middle-backend-boundaries.md`](application-middle-backend-boundaries.md) | Application / Middle / Backend / Store 的依赖矩阵、Session 聚合所有权与迁移期例外 |
 | [`ARCHITECTURE_REVIEW.md`](ARCHITECTURE_REVIEW.md) | 上下文控制/数据流架构评审（历史，待与当前代码同步刷新） |

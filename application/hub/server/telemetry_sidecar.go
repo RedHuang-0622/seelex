@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -74,6 +75,28 @@ func (m *TelemetrySidecarManager) RecordTurnMetrics(ttftMS, cacheHitPct float64)
 	m.mu.Unlock()
 }
 
+// RecordTTFT records only the latest turn TTFT (ms) without overwriting cache hit rate.
+func (m *TelemetrySidecarManager) RecordTTFT(ttftMS float64) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	t := ttftMS
+	m.ttftMS = &t
+	m.mu.Unlock()
+}
+
+// RecordCacheHit records only the latest prompt cache hit rate (%) without overwriting TTFT.
+func (m *TelemetrySidecarManager) RecordCacheHit(cacheHitPct float64) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	c := cacheHitPct
+	m.cachePc = &c
+	m.mu.Unlock()
+}
+
 // Config returns the active normalized configuration.
 func (m *TelemetrySidecarManager) Config() dto.TelemetryConfig {
 	m.mu.Lock()
@@ -120,7 +143,10 @@ func (m *TelemetrySidecarManager) Configure(cfg dto.TelemetryConfig) error {
 	m.mu.Unlock()
 
 	cmd := exec.CommandContext(ctx, cmdArgs[0], cmdArgs[1:]...)
-	cmd.Env = append(os.Environ(),
+	cmd.WaitDelay = 2 * time.Second
+	configureTelemetryCmd(cmd)
+	env := sanitizeTelemetryEnv(os.Environ())
+	cmd.Env = append(env,
 		fmt.Sprintf("SEELEX_TELEMETRY_INTERVAL_MS=%d", normalized.IntervalMS),
 		fmt.Sprintf("SEELEX_TELEMETRY_METRICS=%s", strings.Join(normalized.Metrics, ",")),
 		fmt.Sprintf("SEELEX_HUB_PID=%d", os.Getpid()),
@@ -139,12 +165,28 @@ func (m *TelemetrySidecarManager) Configure(cfg dto.TelemetryConfig) error {
 	}
 	m.pid.Store(int64(cmd.Process.Pid))
 
+	// Ensure Stop() unblocks scanner.Scan() immediately even if a grandchild
+	// process (e.g. under Windows `cmd /C`) keeps the inherited stdout pipe open.
+	stopWatch := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = killTelemetryProcessTree(cmd)
+			_ = stdout.Close()
+		case <-stopWatch:
+		}
+	}()
+
 	go func() {
 		defer close(done)
+		defer close(stopWatch)
 		defer m.pid.Store(0)
 		scanner := bufio.NewScanner(stdout)
 		scanner.Buffer(make([]byte, 0, 16*1024), 64*1024)
 		for scanner.Scan() {
+			if ctx.Err() != nil {
+				break
+			}
 			line := strings.TrimSpace(scanner.Text())
 			if line == "" {
 				continue
@@ -198,7 +240,72 @@ func (m *TelemetrySidecarManager) resolveCommandLocked(cfg dto.TelemetryConfig) 
 	if script == "" {
 		return nil, fmt.Errorf("telemetry: builtin script path not configured")
 	}
-	return []string{"python", script}, nil
+	if _, err := os.Stat(script); err != nil {
+		return nil, fmt.Errorf("telemetry: builtin script unavailable (%s): %w", script, err)
+	}
+	return resolvePythonCommand(script)
+}
+
+func resolvePythonCommand(script string) ([]string, error) {
+	if runtime.GOOS == "windows" {
+		if pyBin := findRealWindowsPython(); pyBin != "" {
+			return []string{pyBin, "-u", script}, nil
+		}
+		if path, err := exec.LookPath("py"); err == nil && !strings.Contains(strings.ToLower(path), `\microsoft\windowsapps`) {
+			return []string{path, "-3", "-u", script}, nil
+		}
+		return nil, fmt.Errorf("telemetry: python runtime not found in PATH")
+	}
+	for _, bin := range []string{"python", "python3"} {
+		if path, err := exec.LookPath(bin); err == nil {
+			return []string{path, "-u", script}, nil
+		}
+	}
+	return nil, fmt.Errorf("telemetry: python runtime not found in PATH")
+}
+
+// findRealWindowsPython scans PATH skipping Microsoft Store WindowsApps stubs
+// that fail with access errors when executed from subprocesses.
+func findRealWindowsPython() string {
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir == "" || strings.Contains(strings.ToLower(dir), `\microsoft\windowsapps`) {
+			continue
+		}
+		for _, name := range []string{"python.exe", "python3.exe"} {
+			candidate := filepath.Join(dir, name)
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate
+			}
+		}
+	}
+	return ""
+}
+
+// sanitizeTelemetryEnv ensures custom commands like `python my_script.py` on
+// Windows resolve to a real Python interpreter rather than WindowsApps stubs.
+func sanitizeTelemetryEnv(base []string) []string {
+	if runtime.GOOS != "windows" {
+		return base
+	}
+	pyBin := findRealWindowsPython()
+	if pyBin == "" {
+		return base
+	}
+	pyDir := filepath.Dir(pyBin)
+	out := make([]string, 0, len(base))
+	replaced := false
+	for _, kv := range base {
+		if len(kv) >= 5 && strings.EqualFold(kv[:5], "PATH=") {
+			out = append(out, kv[:5]+pyDir+string(os.PathListSeparator)+kv[5:])
+			replaced = true
+		} else {
+			out = append(out, kv)
+		}
+	}
+	if !replaced {
+		out = append(out, "PATH="+pyDir)
+	}
+	return out
 }
 
 func (m *TelemetrySidecarManager) enrichAndFilter(raw dto.TelemetrySample, cfg dto.TelemetryConfig) dto.TelemetrySample {

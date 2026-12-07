@@ -102,3 +102,62 @@ test("composer 高度变化才写 --composer-h；没有 composer 时一次都不
   metrics2.sync();
   assert.deepEqual(noComposerWrites, [], "没有 composer 时不得写 --composer-h");
 });
+
+test("删字后目标高度与上次相同时，不得把 height 留在 auto（防止 textarea 塌缩为单行）", () => {
+  const prompt = makePrompt({ lineHeight: 20, charsPerLine: 20, padding: 8 });
+  const root = { style: { setProperty() {} } };
+  const metrics = createComposerMetrics({ prompt, composer: { offsetHeight: 160 }, root });
+
+  // 1) 超出上限的长文本删一个字仍超上限：target 仍等于 COMPOSER_MAX_HEIGHT
+  prompt.value = "字".repeat(400);
+  metrics.sync();
+  assert.equal(prompt.style.height, `${COMPOSER_MAX_HEIGHT}px`);
+  assert.equal(prompt.style.overflowY, "auto");
+
+  prompt.value = "字".repeat(399);
+  metrics.sync();
+  assert.equal(prompt.style.height, `${COMPOSER_MAX_HEIGHT}px`, "超上限删字后必须写回 px，不能留在 auto");
+  assert.equal(prompt.style.overflowY, "auto");
+
+  // 2) 中等多行（未超上限）删一个字仍在同一行数：target === lastHeight
+  prompt.value = "字".repeat(75); // 4 lines -> 88px
+  metrics.sync();
+  assert.equal(prompt.style.height, "88px");
+  assert.equal(prompt.style.overflowY, "hidden");
+
+  prompt.value = "字".repeat(74); // still 4 lines -> 88px
+  metrics.sync();
+  assert.equal(prompt.style.height, "88px", "同行删字后必须写回 px，不能留在 auto");
+  assert.equal(prompt.style.overflowY, "hidden");
+});
+
+test("粘贴/恢复多行长文段自适应展开至上限，清空后恢复单行紧凑高度", () => {
+  const prompt = makePrompt({ lineHeight: 21, charsPerLine: 24, padding: 4 });
+  const root = { style: { setProperty() {} } };
+  const metrics = createComposerMetrics({ prompt, composer: { offsetHeight: 80 }, root });
+
+  // 初始空态单行
+  metrics.sync();
+  const singleLineHeight = prompt.style.height;
+  assert.equal(singleLineHeight, "25px");
+  assert.equal(prompt.style.overflowY, "hidden");
+
+  // 粘贴约 6 行长文本（未达上限）
+  prompt.value = "测".repeat(140); // 6 lines -> 130px
+  metrics.sync();
+  assert.equal(prompt.style.height, "130px");
+  assert.equal(prompt.style.overflowY, "hidden");
+
+  // 粘贴超长文段（超过 240px 上限）→ 封顶并启用内部滚动
+  prompt.value = "测".repeat(1000);
+  metrics.sync();
+  assert.equal(prompt.style.height, `${COMPOSER_MAX_HEIGHT}px`);
+  assert.equal(prompt.style.overflowY, "auto");
+  assert.ok(COMPOSER_MAX_HEIGHT >= 220 && COMPOSER_MAX_HEIGHT <= 260, "上限应在 220-260px 区间");
+
+  // 发送清空 → 恢复单行并关闭内部滚动
+  prompt.value = "";
+  metrics.sync();
+  assert.equal(prompt.style.height, singleLineHeight);
+  assert.equal(prompt.style.overflowY, "hidden");
+});

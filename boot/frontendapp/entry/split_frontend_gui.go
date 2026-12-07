@@ -228,6 +228,7 @@ func splitGUIDependencies(ports DriverPorts, driverID string, report func(string
 		SessionDeleter:        ports.SessionDeleter,
 		SessionArchiver:       ports.SessionArchiver,
 		SessionMetaWriter:     ports.SessionMetaWriter,
+		Telemetry:             ports.Telemetry,
 	}, gui.DriverOptions{
 		DriverID: driverID,
 		Report:   report,

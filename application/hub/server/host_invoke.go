@@ -102,6 +102,9 @@ func (s *Server) invokeHost(
 	params any,
 	actor *contracthub.HostInvokeActor,
 ) (json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := s.ensureHostForInvoke(ctx, sessionID, method); err != nil {
 		return nil, err
 	}

@@ -58,6 +58,50 @@ export function saveTelemetryConfig(config, storage = globalThis.localStorage) {
 }
 
 /**
+ * Push a normalized telemetry config to the Go host (`Bridge.ConfigureTelemetry`).
+ * Never throws so UI controls stay responsive even if Hub is unavailable or older.
+ */
+export async function syncTelemetryConfigToHost(invoke, config) {
+  const normalized = normalizeTelemetryConfig(config);
+  if (typeof invoke !== "function") {
+    return { ok: false, config: normalized, result: null, error: "invoke unavailable" };
+  }
+  try {
+    const result = await invoke("ConfigureTelemetry", normalized);
+    return { ok: true, config: normalized, result: result || null, error: null };
+  } catch (error) {
+    return { ok: false, config: normalized, result: null, error };
+  }
+}
+
+/**
+ * Query active telemetry status (running sidecar PID + latest sample) from host.
+ */
+export async function loadTelemetryStatusFromHost(invoke) {
+  if (typeof invoke !== "function") {
+    return { ok: false, result: null, error: "invoke unavailable" };
+  }
+  try {
+    const result = await invoke("TelemetryStatus");
+    return { ok: true, result: result || null, error: null };
+  } catch (error) {
+    return { ok: false, result: null, error };
+  }
+}
+
+/**
+ * Extract a TelemetrySample object from a `@board` board.event payload
+ * (`{ kind: "telemetry.sample", sample: {...} }`) or direct sample payload.
+ * Returns null if the payload is not a telemetry sample.
+ */
+export function extractTelemetrySampleFromBoardEvent(payload) {
+  if (!payload || typeof payload !== "object") return null;
+  if (payload.kind !== "telemetry.sample") return null;
+  if (payload.sample && typeof payload.sample === "object") return payload.sample;
+  return payload;
+}
+
+/**
  * Derive chat-area status bar badge for compaction.
  * Passive/background compaction is async and non-blocking ("async compact");
  * explicit/manual compaction displays "compacting".

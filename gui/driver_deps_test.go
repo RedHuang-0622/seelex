@@ -1242,6 +1242,29 @@ func TestDriverCompletionUsesTheAuthoritativeSnapshotCatalog(t *testing.T) {
 	if len(suggestions) != 1 || suggestions[0].Text != "review" || suggestions[0].Kind != dto.SuggestionKindSkill {
 		t.Fatalf("completion suggestions = %+v", suggestions)
 	}
+	hashSuggestions, err := deps.Completion.Suggestions(context.Background(), "#")
+	if err != nil {
+		t.Fatalf("completion(#) error: %v", err)
+	}
+	if len(hashSuggestions) != 1 || hashSuggestions[0].Text != "code" || hashSuggestions[0].Kind != dto.SuggestionKindPlugin {
+		t.Fatalf("completion(#) = %+v, want only plugin 'code'", hashSuggestions)
+	}
+	dollarSuggestions, err := deps.Completion.Suggestions(context.Background(), "$")
+	if err != nil {
+		t.Fatalf("completion($) error: %v", err)
+	}
+	if len(dollarSuggestions) != 1 || dollarSuggestions[0].Text != "review" || dollarSuggestions[0].Kind != dto.SuggestionKindSkill {
+		t.Fatalf("completion($) = %+v, want only skill 'review'", dollarSuggestions)
+	}
+	slashSuggestions, err := deps.Completion.Suggestions(context.Background(), "/")
+	if err != nil {
+		t.Fatalf("completion(/) error: %v", err)
+	}
+	for _, s := range slashSuggestions {
+		if s.Kind == dto.SuggestionKindPlugin {
+			t.Fatalf("completion(/) leaked plugin suggestion: %+v", slashSuggestions)
+		}
+	}
 }
 
 // TestDriverDependenciesUnwiredZeroValueGridsAreNotSilent 钉住那六格"没有 error 通道"

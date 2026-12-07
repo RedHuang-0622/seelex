@@ -72,6 +72,8 @@ type DriverPorts struct {
 	DotTaskBoard port.DotTaskBoard
 	// DotChatSessions 是 `dot.chat.list`（v30 M4/S19）：Dot 聊天窗口读面。
 	DotChatSessions port.DotChatSessions
+	// Telemetry 是 `telemetry.configure` / `telemetry.status`：外挂监控控制与状态面。
+	Telemetry port.Telemetry
 
 	// —— subagentunit：子代理的同源投影 ——
 
@@ -269,6 +271,9 @@ var driverPortGrades = []driverPortGrade{
 	{name: "dotchatsessions", unit: "dotunit", level: driverPortOptional,
 		breaks: "dots 群头栏的窗口/驻群成员数据退场（S19）",
 		isSet:  func(p DriverPorts) bool { return p.DotChatSessions != nil }},
+	{name: "telemetry", unit: "boardunit", level: driverPortOptional,
+		breaks: "侧边状态栏外挂监控（Telemetry Sidecar）启停与状态查询退场",
+		isSet:  func(p DriverPorts) bool { return p.Telemetry != nil }},
 }
 
 // Critical 报告**关键端口**缺失（D7：关键模块失败 = 明确"不能运行"，不许静默降级）。
@@ -356,6 +361,7 @@ func DriverPortsFromClient(client *hubclient.Client) DriverPorts {
 		PromptOptimizer:       client,
 		DotTaskBoard:          client,
 		DotChatSessions:       client,
+		Telemetry:             client,
 	}
 }
 
@@ -402,4 +408,5 @@ var (
 	_ port.PromptOptimizer       = (*hubclient.Client)(nil)
 	_ port.DotTaskBoard          = (*hubclient.Client)(nil)
 	_ port.DotChatSessions       = (*hubclient.Client)(nil)
+	_ port.Telemetry             = (*hubclient.Client)(nil)
 )

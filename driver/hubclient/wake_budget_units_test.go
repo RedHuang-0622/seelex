@@ -226,3 +226,19 @@ func TestPolicySwitchDriverLatencyPercentiles(t *testing.T) {
 		t.Fatalf("驱动段 p99 = %s，超过权限切换总预算 1s——这一段就不该吃掉这么多", p99)
 	}
 }
+
+// TestWorkspaceWriteUsesWakeBudget —— workspace.write 可能触发休眠会话唤醒（20s）
+// 与宿主写盘，必须走唤醒预算（LifecycleWakeBudget=35s），不能按缺省 15s 超时放弃。
+func TestWorkspaceWriteUsesWakeBudget(t *testing.T) {
+	client := newUnitReplyRig(t, 300*time.Millisecond, func(hub *unitReplyHub, frame contracthub.Frame) bool {
+		if frame.Method != contracthub.MethodWorkspaceWrite {
+			return false
+		}
+		hub.reply(frame.ID, contracthub.WorkspaceWriteResult{WorkspaceID: "ws-wake"})
+		return true
+	})
+	if err := client.BindWorkspaceFor(context.Background(), "sess-ws-wake", "ws-wake"); err != nil {
+		t.Fatalf("workspace.write 应在唤醒预算（%s）内等到回执，而不是按缺省 CallTimeout 放弃: %v",
+			LifecycleWakeBudget, err)
+	}
+}

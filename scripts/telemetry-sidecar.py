@@ -19,9 +19,38 @@ import io
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import time
+
+
+_MEM_NUM_RE = re.compile(r"[^\d.]")
+
+
+def _parse_kb_to_mb(raw: str) -> float | None:
+    cleaned = _MEM_NUM_RE.sub("", raw.replace(",", "").replace("\xa0", "").strip())
+    if not cleaned:
+        return None
+    try:
+        return round(float(cleaned) / 1024.0, 1)
+    except ValueError:
+        return None
+
+
+def _classify_process(image_lower: str, pid: str, hub_pid: str) -> str | None:
+    """Map an OS process image name (and optional Hub PID) to a telemetry bucket."""
+    if hub_pid and pid == hub_pid:
+        return "hub"
+    if "seelex-hub" in image_lower or "seelex_hub" in image_lower:
+        return "hub"
+    if "seelex-gui" in image_lower or "seelex_gui" in image_lower:
+        return "gui"
+    if "dot-sessiond" in image_lower or "dot_sessiond" in image_lower:
+        return "dot"
+    if "sessiond" in image_lower:
+        return "session"
+    return None
 
 
 def sample_windows_memory() -> dict:
@@ -30,17 +59,23 @@ def sample_windows_memory() -> dict:
     gui_mb = 0.0
     dot_mb = 0.0
     sessions_mb: dict[str, float] = {}
+    hub_pid = os.environ.get("SEELEX_HUB_PID", "").strip()
 
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        out = subprocess.check_output(
+        raw_bytes = subprocess.check_output(
             ["tasklist", "/FO", "CSV", "/NH"],
-            text=True,
-            encoding="utf-8",
-            errors="ignore",
             timeout=3,
+            creationflags=creationflags,
         )
     except Exception:
         return {}
+
+    # tasklist may emit UTF-8 or local ANSI codepage (e.g. GBK on zh-CN Windows).
+    try:
+        out = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        out = raw_bytes.decode("mbcs", errors="ignore")
 
     reader = csv.reader(io.StringIO(out))
     for row in reader:
@@ -48,19 +83,18 @@ def sample_windows_memory() -> dict:
             continue
         image = row[0].strip().lower()
         pid = row[1].strip()
-        mem_raw = row[4].replace(",", "").replace(" K", "").replace("K", "").strip()
-        try:
-            mb = round(float(mem_raw) / 1024.0, 1)
-        except ValueError:
+        mb = _parse_kb_to_mb(row[4])
+        if mb is None:
             continue
 
-        if "seelex-hub" in image:
+        bucket = _classify_process(image, pid, hub_pid)
+        if bucket == "hub":
             hub_mb += mb
-        elif "seelex-gui" in image or "seelex_gui" in image:
+        elif bucket == "gui":
             gui_mb += mb
-        elif "dot-sessiond" in image:
+        elif bucket == "dot":
             dot_mb += mb
-        elif "sessiond" in image:
+        elif bucket == "session":
             sessions_mb[f"sessiond-{pid}"] = mb
 
     mem: dict = {}
@@ -81,6 +115,7 @@ def sample_posix_memory() -> dict:
     gui_mb = 0.0
     dot_mb = 0.0
     sessions_mb: dict[str, float] = {}
+    hub_pid = os.environ.get("SEELEX_HUB_PID", "").strip()
     try:
         out = subprocess.check_output(
             ["ps", "-eo", "pid=,rss=,comm="],
@@ -96,19 +131,18 @@ def sample_posix_memory() -> dict:
         if len(parts) < 3:
             continue
         pid, rss_kb, comm = parts
-        low = comm.lower()
-        try:
-            mb = round(float(rss_kb) / 1024.0, 1)
-        except ValueError:
+        mb = _parse_kb_to_mb(rss_kb)
+        if mb is None:
             continue
-        if "seelex-hub" in low:
+        bucket = _classify_process(comm.lower(), pid.strip(), hub_pid)
+        if bucket == "hub":
             hub_mb += mb
-        elif "seelex-gui" in low or "seelex_gui" in low:
+        elif bucket == "gui":
             gui_mb += mb
-        elif "dot-sessiond" in low:
+        elif bucket == "dot":
             dot_mb += mb
-        elif "sessiond" in low:
-            sessions_mb[f"sessiond-{pid}"] = mb
+        elif bucket == "session":
+            sessions_mb[f"sessiond-{pid.strip()}"] = mb
     mem: dict = {}
     if hub_mb > 0:
         mem["hub_mb"] = round(hub_mb, 1)
@@ -135,7 +169,10 @@ def main() -> int:
     parser.add_argument("--once", action="store_true", help="Emit a single NDJSON frame and exit")
     args = parser.parse_args()
 
-    interval_ms = max(250, int(os.environ.get("SEELEX_TELEMETRY_INTERVAL_MS", "2000")))
+    try:
+        interval_ms = max(250, int(os.environ.get("SEELEX_TELEMETRY_INTERVAL_MS", "2000")))
+    except ValueError:
+        interval_ms = 2000
     while True:
         frame = collect_sample()
         sys.stdout.write(json.dumps(frame, ensure_ascii=False) + "\n")

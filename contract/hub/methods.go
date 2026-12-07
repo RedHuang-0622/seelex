@@ -150,6 +150,10 @@ const (
 	MethodSessionArchive = "session.archive"
 	MethodSessionMeta    = "session.meta"
 
+	// 驱动 → 板：外挂监控（Telemetry Sidecar）配置与状态读面。
+	MethodTelemetryConfigure = "telemetry.configure"
+	MethodTelemetryStatus    = "telemetry.status"
+
 	// 板 → 驱动（推送面）
 	MethodEvent        = "event"
 	MethodSessionState = "session_state"
@@ -306,6 +310,8 @@ func DriverToBoardMethods() []string {
 		MethodSessionDelete,
 		MethodSessionArchive,
 		MethodSessionMeta,
+		MethodTelemetryConfigure,
+		MethodTelemetryStatus,
 	}
 }
 

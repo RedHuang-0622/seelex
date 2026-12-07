@@ -220,6 +220,18 @@ type SessiondHost struct {
 	hbStop chan struct{}
 	hbDone chan struct{}
 
+	// turnWG tracks in-flight runTurn goroutines so drainLocked waits for
+	// terminal event publication and inflight cleanup even after h.running is
+	// cleared right before publishLive(terminal).
+	turnWG sync.WaitGroup
+
+	// wsWriteMu/wsWriteCh serialize workspace.write mutations on a dedicated
+	// FIFO worker off the Serve() frame loop so workspace I/O and audit
+	// host.event.publish callbacks never block host.deliver or deadlock
+	// hostlink.Conn.readLoop when inbound fills.
+	wsWriteMu sync.Mutex
+	wsWriteCh chan contracthub.Frame
+
 	shutdownOnce sync.Once
 	shutdownErr  error
 }
@@ -624,7 +636,9 @@ func (h *SessiondHost) beginTurn(params contracthub.HostDeliverParams) (<-chan e
 	h.mu.Unlock()
 
 	done := make(chan error, 1)
+	h.turnWG.Add(1)
 	go func() {
+		defer h.turnWG.Done()
 		defer cancel()
 		done <- h.runTurn(ctx, params)
 	}()
@@ -707,6 +721,16 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 	if err == nil {
 		err = liveErr
 	}
+	// Release h.running before publishing the terminal event so that a client
+	// sending the next turn.on immediately upon observing turn.completed/failed/
+	// interrupted is never rejected with a spurious notice{reason:"busy"}.
+	// drainLocked still waits on h.turnWG before sendDrained.
+	h.mu.Lock()
+	if h.running == turnID {
+		h.running = ""
+		h.cancel = nil
+	}
+	h.mu.Unlock()
 	switch {
 	case h.isStale():
 		_ = h.publishLive(contracthub.HostEventTurnInterrupted, contracthub.TurnInterruptedPayload{
@@ -730,12 +754,6 @@ func (h *SessiondHost) runTurn(ctx context.Context, params contracthub.HostDeliv
 			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] in-flight 标记清理失败: %v\n", clearErr)
 		}
 	}
-	h.mu.Lock()
-	if h.running == turnID {
-		h.running = ""
-		h.cancel = nil
-	}
-	h.mu.Unlock()
 	return err
 }
 
@@ -1140,6 +1158,15 @@ func (h *SessiondHost) drainLocked(deadline time.Duration, reason string) error 
 			_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] drain 到点（%s），已中断在途回合 %s\n", deadline, still)
 		}
 	}
+	turnFinished := make(chan struct{})
+	go func() {
+		h.turnWG.Wait()
+		close(turnFinished)
+	}()
+	select {
+	case <-turnFinished:
+	case <-time.After(deadline):
+	}
 	failures = append(failures, h.sendDrained(reason))
 	if err := h.client.Call(contracthub.MethodHostDeregister,
 		contracthub.HostDeregisterParams{UPID: h.upid, Reason: reason}, nil); err != nil &&
@@ -1224,22 +1251,84 @@ func asyncInvokeMethod(method string) bool {
 	return method == apphub.UnitMethodWorkspaceRead
 }
 
-// dispatchAsyncInvoke 判断并投递一条异步 invoke：为 goroutine 复制 params
+// dispatchAsyncInvoke 判断并投递一条异步/离线 invoke：为 goroutine 复制 params
 // （帧缓冲可能被读循环复用），返回 true 表示已投递、调用方不得再同步执行。
+//
+// 三类派发口径：
+//   - workspace.read：只读 IO/git 扫描，并发脱离帧循环；
+//   - workspace.write 的只读 op（tree/file_count/file）：纯只读磁盘遍历，同样脱离帧循环；
+//   - workspace.write 的写 op（create/bind/unbind/write_file/create_batch）：投递到
+//     宿主专属单工 FIFO 队列，既严格保持写序，又避免 Serve() 被写盘/git/audit 的
+//     host.event.publish 回调堵住（防止阻塞 host.deliver 或在 inbound 满时与 readLoop 死锁）。
 func (h *SessiondHost) dispatchAsyncInvoke(frame contracthub.Frame) bool {
 	var params contracthub.HostInvokeParams
 	if err := frame.DecodeParams(&params); err != nil {
-		return false
-	}
-	if !asyncInvokeMethod(params.Method) {
 		return false
 	}
 	async := contracthub.Frame{
 		V: frame.V, ID: frame.ID, Method: frame.Method,
 		Params: append(json.RawMessage(nil), frame.Params...),
 	}
-	go h.handleInvoke(async)
-	return true
+	if asyncInvokeMethod(params.Method) {
+		go h.handleInvoke(async)
+		return true
+	}
+	if params.Method == apphub.UnitMethodWorkspaceWrite {
+		if workspaceWriteIsReadOnlyOp(params.Params) {
+			go h.handleInvoke(async)
+			return true
+		}
+		h.enqueueWorkspaceWrite(async)
+		return true
+	}
+	return false
+}
+
+func workspaceWriteIsReadOnlyOp(raw json.RawMessage) bool {
+	var params struct {
+		Op string `json:"op"`
+	}
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return false
+	}
+	switch strings.TrimSpace(params.Op) {
+	case contracthub.WorkspaceWriteOpTree, contracthub.WorkspaceWriteOpCount, contracthub.WorkspaceWriteOpFile:
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *SessiondHost) enqueueWorkspaceWrite(frame contracthub.Frame) {
+	h.wsWriteMu.Lock()
+	ch := h.wsWriteCh
+	if ch == nil {
+		ch = make(chan contracthub.Frame, 64)
+		h.wsWriteCh = ch
+		var done <-chan struct{}
+		if h.client != nil {
+			done = h.client.Done()
+		}
+		go func(queue <-chan contracthub.Frame, stop <-chan struct{}) {
+			for {
+				select {
+				case item := <-queue:
+					h.handleInvoke(item)
+				case <-stop:
+					return
+				}
+			}
+		}(ch, done)
+	}
+	h.wsWriteMu.Unlock()
+	var done <-chan struct{}
+	if h.client != nil {
+		done = h.client.Done()
+	}
+	select {
+	case ch <- frame:
+	case <-done:
+	}
 }
 
 // handleInvoke 处理一条 host.invoke：查注册表 → 执行 → 回执。

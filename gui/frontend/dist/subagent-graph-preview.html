@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Seelex · Subagent & Goal Milestone Canvas Motion Preview</title>
+  <style>
+    :root {
+      --font-ui: "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+      --ease-out: cubic-bezier(0.2, 0, 0, 1);
+      --dur-micro: 120ms;
+      --dur-state: 200ms;
+      --role-0: #6e85b7;
+      --role-1: #b07aa1;
+      --role-2: #4e9a9e;
+      --role-3: #8fa14e;
+      --role-4: #7b80d6;
+      --role-5: #94918a;
+    }
+    html[data-theme="dark"] {
+      --bg: #111214;
+      --surface: #181a1e;
+      --surface-2: #202329;
+      --panel: #1d2026;
+      --border: rgba(255, 255, 255, 0.10);
+      --border-strong: rgba(255, 255, 255, 0.20);
+      --text: #e6e4de;
+      --text-strong: #f5f3ee;
+      --muted: #9b9891;
+      --faint: #78756e;
+      --accent: #3b82f6;
+      --status-done: #4ade80;
+      --wi-fill-done: #22c55e;
+      --border-done: rgba(74, 222, 128, 0.45);
+      --tint-done: rgba(34, 197, 94, 0.12);
+      --status-running: #fb923c;
+      --wi-fill-running: #f97316;
+      --border-running: rgba(251, 146, 60, 0.50);
+      --tint-running: rgba(249, 115, 22, 0.12);
+      --status-info: #60a5fa;
+      --wi-fill-review: #3b82f6;
+      --border-info: rgba(96, 165, 250, 0.50);
+      --tint-info: rgba(59, 130, 246, 0.12);
+      --status-failed: #f87171;
+      --wi-fill-failed: #ef4444;
+      --border-failed: rgba(248, 113, 113, 0.50);
+      --tint-failed: rgba(239, 68, 68, 0.12);
+      --status-idle: #9ca3af;
+      --wi-fill-pending: #6b7280;
+    }
+    html[data-theme="light"] {
+      --bg: #f4f5f7;
+      --surface: #ffffff;
+      --surface-2: #f1f3f6;
+      --panel: #fafbfc;
+      --border: #e2e5ea;
+      --border-strong: #cbd2dc;
+      --text: #1e2430;
+      --text-strong: #11161f;
+      --muted: #526072;
+      --faint: #7b8794;
+      --accent: #2563eb;
+      --status-done: #2f855a;
+      --wi-fill-done: #2f855a;
+      --border-done: #48bb78;
+      --tint-done: rgba(47, 133, 90, 0.10);
+      --status-running: #c05621;
+      --wi-fill-running: #dd6b20;
+      --border-running: #ed8936;
+      --tint-running: rgba(221, 107, 32, 0.10);
+      --status-info: #2b6cb0;
+      --wi-fill-review: #3182ce;
+      --border-info: #4299e1;
+      --tint-info: rgba(49, 130, 206, 0.10);
+      --status-failed: #c53030;
+      --wi-fill-failed: #e53e3e;
+      --border-failed: #f56565;
+      --tint-failed: rgba(229, 62, 62, 0.10);
+      --status-idle: #718096;
+      --wi-fill-pending: #a0aec0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 18px 22px;
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .title-group h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-strong);
+      letter-spacing: -0.01em;
+    }
+    .title-group p {
+      margin: 3px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .toggles {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    button {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 11px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background-color var(--dur-micro) var(--ease-out),
+                  border-color var(--dur-micro) var(--ease-out),
+                  transform 100ms var(--ease-out);
+    }
+    @media (hover: hover) {
+      button:hover {
+        border-color: var(--accent);
+        background: var(--panel);
+      }
+    }
+    button:active { transform: scale(0.97); }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button.is-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.is-active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--tint-info);
+    }
+    .stage-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--muted);
+      padding: 0 2px;
+    }
+    .stage-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-strong);
+    }
+    .stage-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--status-info);
+    }
+    .canvas-card {
+      flex: 1;
+      min-height: 480px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: auto;
+      position: relative;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 11.5px;
+      color: var(--muted);
+      padding: 2px 4px;
+    }
+    .legend span {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .legend i {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      button { transition: none; }
+      button:active { transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-group">
+      <h1>Seelex · Subagent & Goal 里程碑 Canvas 动效预览</h1>
+      <p>Precision Dispatch Console · 甘特五态配色 · 根节点 Seelex Main Agent · 术语固定 subagent</p>
+    </div>
+    <div class="toggles">
+      <button id="btn-autoplay" class="is-primary" type="button">▶ 一键演播全流程</button>
+      <button id="btn-slowmo" type="button">0.25× 慢动作：关</button>
+      <button id="btn-reduced" type="button">降动效：关</button>
+      <button id="btn-icons" type="button">图标：Google Material</button>
+      <button id="btn-theme" type="button">主题：深色</button>
+    </div>
+  </div>
+
+  <div class="controls" role="toolbar" aria-label="生命周期步骤">
+    <button data-step="0" type="button">0. 初始 Goal 框架</button>
+    <button data-step="1" type="button">1. 添加 Subagent</button>
+    <button data-step="2" type="button">2. 添加 WorkItem 到 Subagent</button>
+    <button data-step="3" type="button">3. 开始工作 (running)</button>
+    <button data-step="4" type="button">4. 做好工作等待审查 (review)</button>
+    <button data-step="5" type="button">5. 结束工作 · 完成 (done ✓)</button>
+    <button data-step="6" type="button">5b. 结束工作 · 失败 (failed ×)</button>
+  </div>
+
+  <div class="stage-bar">
+    <div class="stage-pill"><span class="stage-dot" id="stage-dot"></span><span id="stage-label">阶段 0 · 初始 Goal 框架</span></div>
+    <div id="raf-status" style="font-family:var(--font-mono);font-size:11px;">rAF: 检测中</div>
+  </div>
+
+  <div class="canvas-card" id="graph-host"></div>
+
+  <div class="legend">
+    <span><i style="background:var(--wi-fill-pending)"></i>待命 pending（虚线）</span>
+    <span><i style="background:var(--wi-fill-running)"></i>运行 running（流光 + 头像呼吸环）</span>
+    <span><i style="background:var(--wi-fill-review)"></i>审查 review（双环信标 + 蓝点）</span>
+    <span><i style="background:var(--wi-fill-done)"></i>完成 done（翡翠扫光 + ✓ 封缄）</span>
+    <span><i style="background:var(--wi-fill-failed)"></i>失败 failed（绛红高亮 + ×）</span>
+  </div>
+
+  <script type="module">
+    import { buildSubagentGraphDSL, mountSubagentGraphCanvas } from "./subagent-graph.js";
+    import { setIconPreferences } from "./icon-registry.js";
+
+    let iconSet = "material-symbols";
+    setIconPreferences({ set: iconSet });
+
+    const STEPS = [
+      {
+        title: "阶段 0 · 初始 Goal 框架（M1 → M2 里程碑依赖）",
+        dot: "var(--status-idle)",
+        data: {
+          goalTitle: "Seelex v0.2 发布治理",
+          teamworkBoard: {
+            milestones: [
+              { id: "M1", title: "M1 · 协议与探针", status: "pending" },
+              { id: "M2", title: "M2 · 集成验收", status: "pending", depends_on: ["M1"] },
+            ],
+            work_items: [
+              { id: "wi-0", name: "基线核验", milestone: "M1", role: "architect", status: "done" },
+            ],
+          },
+          subagentTree: [],
+        },
+      },
+      {
+        title: "阶段 1 · 添加 Subagent（scale 0.94→1.0 + 6px 落位 + 贝塞尔连线渐进绘制）",
+        dot: "var(--accent)",
+        data: {
+          goalTitle: "Seelex v0.2 发布治理",
+          teamworkBoard: {
+            milestones: [
+              { id: "M1", title: "M1 · 协议与探针", status: "pending" },
+              { id: "M2", title: "M2 · 集成验收", status: "pending", depends_on: ["M1"] },
+            ],
+            work_items: [
+              { id: "wi-0", name: "基线核验", milestone: "M1", role: "architect", status: "done" },
+            ],
+          },
+          subagentTree: [
+            { id: "sub-audit", label: "跨进程探针审计", role: "auditor", status: "pending" },
+          ],
+        },
+      },
+      {
+        title: "阶段 2 · 添加 WorkItem 到 Subagent（派发光球沿曲线飞入 + 落位光环）",
+        dot: "var(--accent)",
+        data: {
+          goalTitle: "Seelex v0.2 发布治理",
+          teamworkBoard: {
+            milestones: [
+              { id: "M1", title: "M1 · 协议与探针", status: "pending" },
+              { id: "M2", title: "M2 · 集成验收", status: "pending", depends_on: ["M1"] },
+            ],
+            work_items: [
+              { id: "wi-0", name: "基线核验", milestone: "M1", role: "architect", status: "done" },
+              { id: "wi-1", name: "修复 workspace.write 超时", milestone: "M1", role: "backend", status: "pending", depends_on: ["wi-0"] },
+              { id: "wi-2", name: "端到端回归验收", milestone: "M2", role: "qa", status: "pending" },
+            ],
+          },
+          subagentTree: [
+            { id: "sub-audit", label: "跨进程探针审计", role: "auditor", status: "pending" },
+          ],
+        },
+      },
+      {
+        title: "阶段 3 · 开始工作（左侧橙条扫入 + 入边能量流光 + 头像呼吸环）",
+        dot: "var(--status-running)",
+        data: {
+          goalTitle: "Seelex v0.2 发布治理",
+          teamworkBoard: {
+            milestones: [
+              { id: "M1", title: "M1 · 协议与探针", status: "running" },
+              { id: "M2", title: "M2 · 集成验收", status: "pending", depends_on: ["M1"] },
+            ],
+            work_items: [
+              { id: "wi-0", name: "基线核验", milestone: "M1", role: "architect", status: "done" },
+              { id: "wi-1", name: "修复 workspace.write 超时", milestone: "M1", role: "backend", status: "running", depends_on: ["wi-0"] },
+              { id: "wi-2", name: "端到端回归验收", milestone: "M2", role: "qa", status: "pending" },
+            ],
+          },
+          subagentTree: [
+            { id: "sub-audit", label: "跨进程探针审计", role: "auditor", status: "running" },
+          ],
+        },
+      },
+      {
+        title: "阶段 4 · 做好工作等待审查（平滑切蓝 + 双环静谧信标 + 审查徽标）",
+        dot: "var(--status-info)",
+        data: {
+          goalTitle: "Seelex v0.2 发布治理",
+          teamworkBoard: {
+            milestones: [
+              { id: "M1", title: "M1 · 协议与探针", status: "review" },
+              { id: "M2", title: "M2 · 集成验收", status: "pending", depends_on: ["M1"] },
+            ],
+            work_items: [
+              { id: "wi-0", name: "基线核验", milestone: "M1", role: "architect", status: "done" },
+              { id: "wi-1", name: "修复 workspace.write 超时", milestone: "M1", role: "backend", status: "review", depends_on: ["wi-0"] },
+              { id: "wi-2", name: "端到端回归验收", milestone: "M2", role: "qa", status: "pending" },
+            ],
+          },
+          subagentTree: [
+            { id: "sub-audit", label: "跨进程探针审计", role: "auditor", status: "review" },
+          ],
+        },
+      },
+      {
+        title: "阶段 5 · 结束工作·完成（翡翠绿扫光封缄 + ✓ 徽标 + M2 解锁，收口后 rAF 零占用）",
+        dot: "var(--status-done)",
+        data: {
+          goalTitle: "Seelex v0.2 发布治理",
+          teamworkBoard: {
+            milestones: [
+              { id: "M1", title: "M1 · 协议与探针", status: "done" },
+              { id: "M2", title: "M2 · 集成验收", status: "done", depends_on: ["M1"] },
+            ],
+            work_items: [
+              { id: "wi-0", name: "基线核验", milestone: "M1", role: "architect", status: "done" },
+              { id: "wi-1", name: "修复 workspace.write 超时", milestone: "M1", role: "backend", status: "done", depends_on: ["wi-0"] },
+              { id: "wi-2", name: "端到端回归验收", milestone: "M2", role: "qa", status: "done" },
+            ],
+          },
+          subagentTree: [
+            { id: "sub-audit", label: "跨进程探针审计", role: "auditor", status: "done" },
+          ],
+        },
+      },
+      {
+        title: "阶段 5b · 结束工作·失败/中断（克制绛红描边高亮 + × 徽标，零抖动）",
+        dot: "var(--status-failed)",
+        data: {
+          goalTitle: "Seelex v0.2 发布治理",
+          teamworkBoard: {
+            milestones: [
+              { id: "M1", title: "M1 · 协议与探针", status: "done" },
+              { id: "M2", title: "M2 · 集成验收", status: "failed", depends_on: ["M1"] },
+            ],
+            work_items: [
+              { id: "wi-0", name: "基线核验", milestone: "M1", role: "architect", status: "done" },
+              { id: "wi-1", name: "修复 workspace.write 超时", milestone: "M1", role: "backend", status: "done", depends_on: ["wi-0"] },
+              { id: "wi-2", name: "端到端回归验收", milestone: "M2", role: "qa", status: "failed" },
+            ],
+          },
+          subagentTree: [
+            { id: "sub-audit", label: "跨进程探针审计", role: "auditor", status: "done" },
+          ],
+        },
+      },
+    ];
+
+    const host = document.getElementById("graph-host");
+    const stageLabel = document.getElementById("stage-label");
+    const stageDot = document.getElementById("stage-dot");
+    const rafStatus = document.getElementById("raf-status");
+    const stepButtons = [...document.querySelectorAll("button[data-step]")];
+
+    let currentStep = 0;
+    let playbackRate = 1;
+    let reducedMotion = false;
+    let controller = null;
+    let autoplayTimer = null;
+
+    function renderStep(idx) {
+      currentStep = idx;
+      const step = STEPS[idx];
+      stageLabel.textContent = step.title;
+      stageDot.style.background = step.dot;
+      stepButtons.forEach((b, i) => b.classList.toggle("is-active", i === idx));
+      const dsl = buildSubagentGraphDSL(step.data);
+      controller = mountSubagentGraphCanvas(host, dsl, {
+        zoom: 1.08,
+        playbackRate,
+        reducedMotion,
+      });
+      updateRafStatus();
+    }
+
+    function updateRafStatus() {
+      if (!controller) return;
+      const active = controller.hasActiveAnimation();
+      rafStatus.textContent = active ? "rAF: 活跃（动效运行中）" : "rAF: 已休眠（0 CPU 占用）";
+    }
+    setInterval(updateRafStatus, 250);
+
+    stepButtons.forEach(btn => {
+      btn.addEventListener("click", () => {
+        stopAutoplay();
+        renderStep(Number(btn.dataset.step));
+      });
+    });
+
+    function stopAutoplay() {
+      if (autoplayTimer !== null) {
+        clearInterval(autoplayTimer);
+        autoplayTimer = null;
+        document.getElementById("btn-autoplay").textContent = "▶ 一键演播全流程";
+      }
+    }
+
+    document.getElementById("btn-autoplay").addEventListener("click", () => {
+      if (autoplayTimer !== null) {
+        stopAutoplay();
+        return;
+      }
+      document.getElementById("btn-autoplay").textContent = "■ 停止演播";
+      let seq = 0;
+      renderStep(0);
+      autoplayTimer = setInterval(() => {
+        seq += 1;
+        if (seq > 5) {
+          stopAutoplay();
+          return;
+        }
+        renderStep(seq);
+      }, playbackRate < 1 ? 2600 : 1400);
+    });
+
+    document.getElementById("btn-slowmo").addEventListener("click", e => {
+      playbackRate = playbackRate === 1 ? 0.25 : 1;
+      e.currentTarget.textContent = `0.25× 慢动作：${playbackRate < 1 ? "开" : "关"}`;
+      e.currentTarget.classList.toggle("is-active", playbackRate < 1);
+      renderStep(currentStep);
+    });
+
+    document.getElementById("btn-reduced").addEventListener("click", e => {
+      reducedMotion = !reducedMotion;
+      e.currentTarget.textContent = `降动效：${reducedMotion ? "开" : "关"}`;
+      e.currentTarget.classList.toggle("is-active", reducedMotion);
+      renderStep(currentStep);
+    });
+
+    document.getElementById("btn-icons").addEventListener("click", e => {
+      iconSet = iconSet === "material-symbols" ? "builtin" : "material-symbols";
+      setIconPreferences({ set: iconSet });
+      e.currentTarget.textContent = `图标：${iconSet === "material-symbols" ? "Google Material" : "内置原版"}`;
+    });
+
+    document.getElementById("btn-theme").addEventListener("click", e => {
+      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      e.currentTarget.textContent = `主题：${next === "dark" ? "深色" : "浅色"}`;
+      renderStep(currentStep);
+    });
+
+    // Expose hook for automated visual verification
+    window.__previewRenderStep = renderStep;
+    window.__previewSetOptions = (opts = {}) => {
+      if (typeof opts.playbackRate === "number") playbackRate = opts.playbackRate;
+      if (typeof opts.reducedMotion === "boolean") reducedMotion = opts.reducedMotion;
+      if (opts.theme) document.documentElement.dataset.theme = opts.theme;
+      renderStep(currentStep);
+    };
+
+    renderStep(0);
+  </script>
+</body>
+</html>

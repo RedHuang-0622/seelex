@@ -41,10 +41,19 @@ test("TestComposerToolbarRemovesCommandAndRuntimeButtons", async () => {
   // 其余 composer 控件完好：+ 号、权限四档容器、允许操作电脑、思考强度。
   for (const token of [
     'id="file-button"',
+    'id="perm-selector-trigger"',
+    'id="perm-selector-popover"',
     'id="perm-profile-group"',
     'id="allow-desktop"',
     'id="reasoning-effort-control"',
   ]) {
     assert.ok(html.includes(token), `保留控件不得被误删：${token}`);
   }
+
+  // 精简底栏门禁：文档上传入口整合进 `+` 文件选择器内，不再在工具栏与 `+` 并排占第二枚图标。
+  const toolsBlock = html.match(/<div class="composer-tools"[^>]*>([\s\S]*?)<\/div>\s*<span id="composer-status"/)?.[1] || "";
+  assert.ok(toolsBlock.includes('id="file-button"'), "工具栏保留唯一 + 文件入口");
+  assert.equal(toolsBlock.includes('id="composer-document-button"'), false, "文档上传按钮应整合到 + 选择器面板内，不再在工具栏并排占位");
+  const pickerBlock = html.match(/<div id="composer-file-picker"[^>]*>([\s\S]*?)<\/div>\s*<\/template>/)?.[1] || "";
+  assert.ok(pickerBlock.includes('id="composer-document-button"'), "文档上传功能必须在 + 选择器面板内保留");
 });

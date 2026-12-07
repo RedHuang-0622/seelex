@@ -351,6 +351,7 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			"dot.dispatch.create", "dot.cancel.dispatch", "dot.resume.worker", "prompt.optimize",
 			"account.details", "account.upsert", "account.delete", "account.window",
 			"session.fork", "session.delete", "session.archive", "session.meta",
+			"telemetry.configure", "telemetry.status",
 		},
 		hub.DirectionBoardToDriver: {
 			"event", "session_state", "board_event", "gap", "replay", "synced", "error", "policy.changed",
@@ -389,8 +390,8 @@ func TestMethodTablesMatchSpec(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 108 {
-		t.Fatalf("方法总数 = %d，期望 108（v31：v30 的 105 + 文档上传/读取三方法 media.{attach,resolve,read}_document）", len(seen))
+	if len(seen) != 110 {
+		t.Fatalf("方法总数 = %d，期望 110（v31：108 + 外挂监控 telemetry.{configure,status}）", len(seen))
 	}
 	if hub.MethodsByDirection("nope") != nil {
 		t.Fatal("未知方向必须返回 nil")

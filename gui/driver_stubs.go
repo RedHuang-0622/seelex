@@ -762,3 +762,24 @@ func newUnwiredPromptOptimizer() unwiredPromptOptimizer {
 func (u unwiredPromptOptimizer) OptimizePrompt(ctx context.Context, sessionID string, request dto.PromptOptimizeRequest) (dto.PromptOptimizeResult, error) {
 	return dto.PromptOptimizeResult{}, u.unwiredError()
 }
+
+// —— 外挂监控（Telemetry） ——
+// 缺 port.Telemetry 的 owner：板上对应 telemetry.configure / telemetry.status。
+type unwiredTelemetry struct{ unwiredGrid }
+
+var _ port.Telemetry = unwiredTelemetry{}
+
+func newUnwiredTelemetry() unwiredTelemetry {
+	return unwiredTelemetry{unwiredGrid: unwiredGrid{
+		grid:   "外挂监控（Telemetry）｜port.Telemetry",
+		reason: "缺 port.Telemetry 的 owner：板上对应 telemetry.configure / telemetry.status",
+	}}
+}
+
+func (u unwiredTelemetry) ConfigureTelemetry(ctx context.Context, cfg dto.TelemetryConfig) (contracthub.TelemetryConfigureResult, error) {
+	return contracthub.TelemetryConfigureResult{}, u.unwiredError()
+}
+
+func (u unwiredTelemetry) TelemetryStatus(ctx context.Context) (contracthub.TelemetryStatusResult, error) {
+	return contracthub.TelemetryStatusResult{}, u.unwiredError()
+}

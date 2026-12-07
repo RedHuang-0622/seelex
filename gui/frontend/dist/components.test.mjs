@@ -20,7 +20,7 @@ const componentSource = (await readFile(new URL("./components.js", import.meta.u
   .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`)
   .replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`)
   .replace('"./icon-registry.js"', `"${iconRegistryURL}"`);
-const { renderChatActivity, renderConversationComponent, renderConversationLoading, renderConversationModel, renderMessageQueue, renderToolDomainList, renderToolIODetail, messageRoleClass, roleIdentity, DRAFT_ROW_KEY, COMPACTION_FRONTIER_KEY, TOOL_DOMAIN_WINDOW_SIZE, TOOL_DOMAIN_EXPAND_STEP, icon, messageRenderCacheStats } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
+const { renderChatActivity, renderConversationComponent, renderConversationLoading, renderConversationModel, renderMessageQueue, renderToolDomainList, renderToolIODetail, formatToolDomainSummary, messageRoleClass, roleIdentity, DRAFT_ROW_KEY, COMPACTION_FRONTIER_KEY, TOOL_DOMAIN_WINDOW_SIZE, TOOL_DOMAIN_EXPAND_STEP, icon, messageRenderCacheStats } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 
 test("icon() renders the offline Google Material Symbols path pipeline", () => {
   const html = icon("lock", 14);
@@ -547,7 +547,9 @@ test("consecutive tools expose the latest summary, then all calls, then each cal
   assert.match(tools[0].html, /data-tool-count="3"/);
   assert.match(tools[0].html, /data-conversation-key="tools:tool:call-1"/);
   assert.match(tools[0].html, /data-trajectory-key="tool:call-3"/);
-  assert.match(tools[0].html, /class="tool-group-count"[^>]*>3<\/span>/);
+  assert.match(tools[0].html, /class="tool-call-summary"/);
+  assert.match(tools[0].html, /class="chat-chip-name tool-call-name tool-domain-summary-text"/);
+  assert.match(tools[0].html, /read_file 了 1 次、grep 了 1 次、bash 了 1 次/);
   assert.match(tools[0].html, /pwd/);
   assert.match(tools[0].html, /class="tool-domain-list"/);
   assert.match(tools[0].html, /本段 3 次工具调用/);
@@ -561,6 +563,29 @@ test("consecutive tools expose the latest summary, then all calls, then each cal
     { id: "tool-2", role: "tool", tool: { id: "call-2", name: "grep", arguments: "{}", status: "success" } }
   ]);
   assert.equal(two.items.find(item => item.meta?.kind === "tool")?.key, tools[0].key, "工具域 key 必须稳定，才能做滚动更新而不是重建");
+});
+
+test("formatToolDomainSummary 按工具名汇总调用次数，支持单种、多种与超限截断", () => {
+  // 单种工具重复调用
+  const bash24 = Array.from({ length: 24 }, (_, i) => ({ name: "bash", id: `b-${i}` }));
+  assert.equal(formatToolDomainSummary(bash24), "bash 了 24 次");
+
+  // 多种工具混合（按频次降序，同频次按首次出现序）
+  const mixed = [
+    ...Array.from({ length: 6 }, () => ({ name: "read_file" })),
+    ...Array.from({ length: 18 }, () => ({ name: "bash" }))
+  ];
+  assert.equal(formatToolDomainSummary(mixed), "bash 了 18 次、read_file 了 6 次");
+
+  // 超过 3 种工具时展示前 3 项 + 等 N 项工具
+  const many = [
+    { name: "bash" }, { name: "bash" }, { name: "bash" },
+    { name: "read_file" }, { name: "read_file" },
+    { name: "grep" }, { name: "grep" },
+    { name: "glob" },
+    { name: "write_file" }
+  ];
+  assert.equal(formatToolDomainSummary(many), "bash 了 3 次、read_file 了 2 次、grep 了 2 次等 5 项工具");
 });
 
 test("expanded tool domains render every member's invocation and mark missing input", async () => {

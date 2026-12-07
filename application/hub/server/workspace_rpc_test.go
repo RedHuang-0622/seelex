@@ -190,3 +190,49 @@ func TestP4RoutesReachRegisteredHost(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceWriteDoesNotTimeoutWhenSiblingHostStallsSettingsApply(t *testing.T) {
+	h := newHarness(t)
+	h.server.opts.HostInvokeTimeout = 3 * time.Second
+	const targetSession = "s-ws-target"
+	const stalledSession = "s-ws-stalled"
+	mustPut(t, h.index, contracthub.SessionEntry{SessionID: targetSession, State: contracthub.SessionStateActive})
+	mustPut(t, h.index, contracthub.SessionEntry{SessionID: stalledSession, State: contracthub.SessionStateActive})
+
+	driver := h.dialAndHello()
+	targetHost := h.dialAndHello()
+	stalledHost := h.dialAndHello()
+	mustRegister(t, targetHost, hostRun(targetSession, 0, fixedNow.Add(-time.Minute)))
+	mustRegister(t, stalledHost, hostRun(stalledSession, 0, fixedNow.Add(-time.Minute)))
+
+	// targetHost replies immediately to workspace.write and settings.apply.
+	go func() {
+		for {
+			frame, err := targetHost.next(5 * time.Second)
+			if err != nil {
+				return
+			}
+			var invoke contracthub.HostInvokeParams
+			_ = frame.DecodeParams(&invoke)
+			var result any = contracthub.WorkspaceWriteResult{WorkspaceID: "ws-bound"}
+			if invoke.Method == apphub.UnitMethodSettingsApply {
+				result = dto.SettingsSnapshot{Version: 1, Values: json.RawMessage(`{}`)}
+			}
+			reply, _ := contracthub.NewResultFrame(frame.ID, result)
+			_ = targetHost.writer.WriteFrame(reply)
+		}
+	}()
+	// stalledHost intentionally never replies to settings.apply / settings.snapshot.
+
+	started := time.Now()
+	reply := driver.request(contracthub.MethodWorkspaceWrite, contracthub.WorkspaceWriteParams{
+		SessionID: targetSession, Op: contracthub.WorkspaceWriteOpBind, WorkspaceID: "ws-bound",
+	})
+	elapsed := time.Since(started)
+	if reply.Failed() {
+		t.Fatalf("workspace.write failed: %s", reply.Error.Error())
+	}
+	if elapsed > 2500*time.Millisecond {
+		t.Fatalf("workspace.write blocked %s on stalled sibling host settings.apply (want <= 2.5s)", elapsed)
+	}
+}

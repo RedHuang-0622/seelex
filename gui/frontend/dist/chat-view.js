@@ -1,4 +1,5 @@
 import { renderConversationLoading, renderConversationModel, renderMessageQueue } from "./components.js";
+import { deriveActivityStatus, renderActivityBanner } from "./activity-status.js";
 import { conversationCompactionAnchor } from "./compaction-format.js";
 import { historyWindowed } from "./protocol.js";
 
@@ -37,14 +38,29 @@ export function createChatView(elements, conversationView) {
   // 它派生**一条**分界（会话单例，落点与文案由 conversationCompactionAnchor 判定），
   // 插在最新被折出的那条消息之后；记录逐条可查的地方是右栏「上下文压缩」与轨迹
   // 「压缩」轨。
-  function renderConversation(messages, chat, scrollMode = "auto", hasMoreHistory = false, restoring = false, switching = false, draft = "", compactions = [], revision = 0, streamPhase = "receiving") {
+  function renderConversation(messages, chat, scrollMode = "auto", hasMoreHistory = false, restoring = false, switching = false, draft = "", compactions = [], revision = 0, streamPhase = "receiving", activityContext = null) {
     const draftText = String(draft ?? "");
     const active = messages.length > 0 || draftText.trim() !== "" || chat.running ||
       chat.activation_pending || (chat.input_queue || []).length > 0 || restoring || switching;
     elements["empty-state"].classList.toggle("hidden", active);
     elements["empty-state"].hidden = active;
     if (elements["empty-state"].style) elements["empty-state"].style.display = active ? "none" : "";
-    const model = renderConversationModel(messages, chat, draftText, conversationCompactionAnchor(messages, compactions), streamPhase);
+    const modelOptions = activityContext && (activityContext.snapshot || activityContext.compactionProgress)
+      ? (() => {
+        const status = deriveActivityStatus({
+          snapshot: activityContext.snapshot || null,
+          messages,
+          chat,
+          streamPhase,
+          compactionProgress: activityContext.compactionProgress || null,
+        });
+        return {
+          activityHTML: renderActivityBanner(status),
+          activityLabel: status?.label || "",
+        };
+      })()
+      : {};
+    const model = renderConversationModel(messages, chat, draftText, conversationCompactionAnchor(messages, compactions), streamPhase, modelOptions);
     if (restoring || switching) {
       model.items = [{
         key: "chat:session-loading",
@@ -152,7 +168,8 @@ export function createChatView(elements, conversationView) {
         draft,
         snapshot.task?.context_compactions || [],
         snapshot.conversation_revision || 0,
-        streamPhase
+        streamPhase,
+        { snapshot }
       );
       renderControls(snapshot, switching);
       return rendered;

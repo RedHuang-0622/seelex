@@ -74,7 +74,7 @@ import { decideReviewApply, reviewRequestEntries } from "./review-request.js";
 import { renderCompactionFrameModal, renderContextCompactions } from "./context-summary.js";
 import { compactionRangeText, compactionReasonLabel, mergeCompactionProgress } from "./compaction-format.js";
 import { contextCacheStatus } from "./context-cache.js";
-import { renderGoalDetail, renderGoalPanel } from "./goal-board-view.js";
+import { activeGoalFrame, renderGoalDetail, renderGoalPanel } from "./goal-board-view.js";
 import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamBoard, renderTeamPage, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
 import { createRuntimeEventBinder } from "./runtime-events.js";
 import { buildScheduledTaskSpec, renderScheduledTasks, scheduledTaskFormFields } from "./scheduled-tasks-view.js";
@@ -83,7 +83,7 @@ import { renderAvatar } from "./identicon.js";
 import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleManagementPane } from "./roles-view.js";
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
 import { renderContextUsageBar, CONTEXT_USAGE_CSS } from "./context-usage-bar.js";
-import { TELEMETRY_PANEL_CSS, compactionStatusBadge, loadTelemetryConfig, saveTelemetryConfig, renderStatusTelemetryPanel } from "./telemetry-panel.js";
+import { TELEMETRY_PANEL_CSS, compactionStatusBadge, loadTelemetryConfig, saveTelemetryConfig, syncTelemetryConfigToHost, loadTelemetryStatusFromHost, extractTelemetrySampleFromBoardEvent, renderStatusTelemetryPanel } from "./telemetry-panel.js";
 import { RIGHT_OVERVIEW_CSS, computeRightOverviewMeta, renderRightCapsuleSummary, renderRightIslandSummary } from "./right-overview.js";
 import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js";
 // 提交侧的装配（按会话插件）规整：**只 trim + 丢空项，不去重**（重复由后端显式拒绝）。
@@ -165,6 +165,7 @@ import {
 } from "./agent-conversation-view.js";
 import { mountComposerTemplate } from "./composer-shell.js";
 import { createComposerMetrics } from "./composer-metrics.js";
+import { buildSubagentGraphDSL, ganttStatusMeta, mountSubagentGraphCanvas } from "./subagent-graph.js";
 import { fileToBase64 } from "./composer-encoding.js";
 import { openImageViewer } from "./image-viewer.js";
 
@@ -202,7 +203,9 @@ const state = {
   accountProvider: "",
   // 插件页面**只看不切**：这是「停在哪一个插件上浏览它的 Skill」的纯视图状态，
   // 与 runtime.plugin（进程级激活态，只有 `#` 命令/定时任务会改）是两条独立事实。
-  selectedPlugin: ""
+  selectedPlugin: "",
+  subagentGraphZoom: 1,
+  lastSubagentGraphDSL: null
 };
 
 const elements = Object.fromEntries([
@@ -220,7 +223,7 @@ const elements = Object.fromEntries([
   // 团队详情页（里程碑 / Work Item / teammate 三种页共用一套壳）：壳与落点在这里登记，
   // 页的内容全归渲染件 team-board-view.js 的 renderTeamPage。
   "team-page-modal", "team-page-close", "team-page-modal-title", "team-page-view",
-  "right-tabs", "goal-section", "goal-badge", "goal-view", "goal-detail-modal", "goal-detail-close", "goal-detail-title", "goal-detail-view", "team-board-section", "team-board-badge", "team-board-view", "code-panes", "code-pane-tabs", "git-repo-tabs", "code-pane-worktree", "code-pane-gitlog", "git-log-view", "git-log-count", "code-pane-changes", "changes-view", "changes-count",
+  "right-tabs", "goal-section", "goal-badge", "goal-view", "goal-detail-modal", "goal-detail-close", "goal-detail-title", "goal-detail-view", "subagent-graph-section", "subagent-graph-view", "subagent-graph-count", "subagent-graph-caption", "subagent-graph-zoom-out", "subagent-graph-zoom-fit", "subagent-graph-zoom-in", "team-board-section", "team-board-badge", "team-board-view", "code-panes", "code-pane-tabs", "git-repo-tabs", "code-pane-worktree", "code-pane-gitlog", "git-log-view", "git-log-count", "code-pane-changes", "changes-view", "changes-count",
   "tool-record-section", "tool-record-view", "tool-record-total",
   "context-usage-section", "context-usage-view", "context-usage-share",
   "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail",
@@ -236,7 +239,8 @@ const elements = Object.fromEntries([
   // 文档附件（xlsx / docx / pptx / pdf）：选择按钮 + 隐藏的文件输入（拖拽 / 粘贴
   // 也走同一条文档链路；chip 与图片同宿主同族）。
   "composer-document-button", "composer-document-input",
-  // 权限 v2 S4b：四模式单选 + 「允许操作电脑」收窄开关 + 计划模式静态提示。
+  // 权限 v2 S4b：紧凑触发胶囊 + 弹出四模式单选 + 「允许操作电脑」收窄开关 + 计划模式静态提示。
+  "perm-selector", "perm-selector-trigger", "perm-selector-label", "perm-selector-desktop-dot", "perm-selector-popover",
   "perm-profile-group", "allow-desktop", "perm-plan-hint",
   "load-history", "latest-history", "interaction-modal", "interaction-risk", "interaction-title",
   "new-session-modal", "new-session-close", "new-session-task", "new-session-workspace", "new-session-back", "new-session-workspace-list", "new-session-pick-folder", "new-session-step-1", "new-session-step-2", "new-project-drafts", "new-project-create",
@@ -823,7 +827,8 @@ function runViewActivation(view) {
       composerDraftPageText(snapshot),
       snapshot.task?.context_compactions || [],
       snapshot.conversation_revision || 0,
-      streamCadence.phase()
+      streamCadence.phase(),
+      { snapshot }
     );
     publishConversationProbe(rendered);
     chatView.renderControls(snapshot, Boolean(state.resumingSessionID));
@@ -1157,6 +1162,11 @@ const client = createGUIClient({
     }
     if (payload.kind === "prompt.optimize.delta") {
       handlePromptOptimizeStreamDelta(payload);
+    }
+    const telemetrySample = extractTelemetrySampleFromBoardEvent(payload);
+    if (telemetrySample) {
+      latestTelemetrySample = telemetrySample;
+      if (latestSnapshot) renderProjectStatus(latestSnapshot, Boolean(latestSnapshot.chat?.running));
     }
   },
   onError: showToast
@@ -1615,6 +1625,7 @@ function render(snapshot, options = {}) {
   renderWorkTable(snapshot.runtime?.work_table, snapshot.runtime?.work_table_batches);
   renderGoal(snapshot);
   renderTeam(snapshot);
+  renderSubagentGraph(snapshot);
   renderScheduledTaskPanel(snapshot.runtime || {});
   renderToolRecordPanel();
   renderSelectedPluginSkills(snapshot.runtime || {});
@@ -1655,7 +1666,8 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
       composerDraftPageText(snapshot),
       snapshot.task?.context_compactions || [],
       snapshot.conversation_revision || 0,
-      options.streamPhase || streamCadence.phase()
+      options.streamPhase || streamCadence.phase(),
+      { snapshot }
     );
     publishConversationProbe(conversationRender);
     chatView.renderControls(snapshot, Boolean(state.resumingSessionID));
@@ -1701,6 +1713,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
     refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
     renderWorkTable(snapshot.runtime?.work_table, snapshot.runtime?.work_table_batches);
     if (payload?.board === "teamwork") renderTeam(snapshot);
+    renderSubagentGraph(snapshot);
     renderRightOverview(snapshot);
     return;
   }
@@ -1717,6 +1730,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
   }
   if (["subagent.changed", "subagent.tool.started", "subagent.tool.completed"].includes(kind)) {
     refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
+    renderSubagentGraph(snapshot);
     if (activeNodeDetailKey) refreshOpenNodeDetail();
     renderRightOverview(snapshot);
     return;
@@ -1831,7 +1845,8 @@ function renderStreamPhase(phase, meta = {}) {
     composerDraftPageText(snapshot),
     snapshot.task?.context_compactions || [],
     snapshot.conversation_revision || 0,
-    phase
+    phase,
+    { snapshot }
   );
   publishConversationProbe(conversationRender);
 }
@@ -2569,8 +2584,19 @@ function renderProject(snapshot) {
 
 let telemetryStyleInjected = false;
 let telemetrySettingsBound = false;
+let telemetryBootSynced = false;
 let telemetryConfig = loadTelemetryConfig();
 let latestTelemetrySample = null;
+
+function pushTelemetryConfigToHost(cfg) {
+  return syncTelemetryConfigToHost(invoke, cfg).then((res) => {
+    if (res?.ok && res.result?.latest_sample) {
+      latestTelemetrySample = res.result.latest_sample;
+      if (latestSnapshot) renderProjectStatus(latestSnapshot, Boolean(latestSnapshot.chat?.running));
+    }
+    return res;
+  });
+}
 
 function ensureTelemetryStyleAndSettings() {
   if (!telemetryStyleInjected && typeof document !== "undefined") {
@@ -2579,6 +2605,19 @@ function ensureTelemetryStyleAndSettings() {
     style.textContent = TELEMETRY_PANEL_CSS;
     document.head.appendChild(style);
     telemetryStyleInjected = true;
+  }
+  if (!telemetryBootSynced) {
+    telemetryBootSynced = true;
+    if (telemetryConfig.enabled) {
+      void pushTelemetryConfigToHost(telemetryConfig);
+    } else {
+      void loadTelemetryStatusFromHost(invoke).then((res) => {
+        if (res?.ok && res.result?.latest_sample && telemetryConfig.enabled) {
+          latestTelemetrySample = res.result.latest_sample;
+          if (latestSnapshot) renderProjectStatus(latestSnapshot, Boolean(latestSnapshot.chat?.running));
+        }
+      });
+    }
   }
   if (telemetrySettingsBound || typeof document === "undefined") return;
   const enabledEl = document.getElementById("telemetry-enabled-setting");
@@ -2619,6 +2658,7 @@ function ensureTelemetryStyleAndSettings() {
     if (!telemetryConfig.enabled) latestTelemetrySample = null;
     syncControls();
     if (latestSnapshot) renderProjectStatus(latestSnapshot, Boolean(latestSnapshot.chat?.running));
+    void pushTelemetryConfigToHost(telemetryConfig);
   };
 
   syncControls();
@@ -3387,25 +3427,41 @@ function renderRuntime(runtime) {
 // "完全访问是否包含操作电脑"，所以不按模式隐藏/禁用（只给一个 is-inactive 观感）。
 // 计划模式提示是静态文案（S4b.3），只按当前模式显隐，不新增后端调用。
 function renderPermissionControls(runtime) {
+  const options = profileOptions(runtime);
   const group = elements["perm-profile-group"];
   if (group) {
-    group.innerHTML = profileOptions(runtime).map(option => {
+    group.innerHTML = options.map(option => {
       // title 用后端目录的 description（缺失时退回 label）；前端不补自造说明。
       const hint = profileHint(option.id, runtime) || option.label;
       return `<button type="button" class="perm-profile-chip${option.active ? " is-on" : ""}" role="radio" aria-checked="${String(option.active)}" data-permission-profile="${escapeHtml(option.id)}" title="${escapeHtml(hint)}">${escapeHtml(option.short)}</button>`;
     }).join("");
   }
+  const activeOption = options.find(option => option.active) || options[0];
+  const profileID = currentProfile(runtime);
+  const applies = desktopToggleAppliesTo(profileID);
+  const desktopOn = Boolean(runtime?.allow_desktop);
+  if (elements["perm-selector-label"] && activeOption) {
+    elements["perm-selector-label"].textContent = activeOption.short;
+  }
+  if (elements["perm-selector-trigger"] && activeOption) {
+    const hint = profileHint(activeOption.id, runtime) || activeOption.label;
+    const desktopNote = applies && desktopOn ? " · 已允许操作电脑" : "";
+    elements["perm-selector-trigger"].title = `权限模式：${activeOption.label}${desktopNote}${hint && hint !== activeOption.label ? `（${hint}）` : ""}`;
+    elements["perm-selector-trigger"].dataset.permissionProfile = activeOption.id;
+  }
+  if (elements["perm-selector-desktop-dot"]) {
+    elements["perm-selector-desktop-dot"].classList.toggle("hidden", !(applies && desktopOn));
+  }
   const toggle = elements["allow-desktop"];
   if (toggle) {
-    toggle.checked = Boolean(runtime?.allow_desktop);
+    toggle.checked = desktopOn;
     // 观感跟随"开关是否真的起作用"，但 disabled 从不设置：其余模式下仍可预先声明。
-    const applies = desktopToggleAppliesTo(currentProfile(runtime));
     const host = toggle.closest?.(".perm-desktop-toggle");
     host?.classList.toggle("is-applicable", applies);
     host?.classList.toggle("is-inactive", !applies);
   }
   // 计划模式入口（S4b.3）：静态提示，只按当前模式显隐，不新增后端调用。
-  elements["perm-plan-hint"]?.classList.toggle("hidden", currentProfile(runtime) !== "plan");
+  elements["perm-plan-hint"]?.classList.toggle("hidden", profileID !== "plan");
 }
 
 // setPermissionChipsDisabled 在切模式请求在途时锁住单选，避免连点产生交错回执；
@@ -4041,6 +4097,88 @@ function renderTeam(snapshot) {
     badge.title = `团队 ${input.plan.team_id || "—"} · v${input.plan.version || 0} · ${milestones} 个里程碑 · ${items} 个工作项`;
   }
 }
+
+// renderSubagentGraph 渲染工作台的 Canvas 2D Subagent / Goal 里程碑拓扑图：
+// 根节点固定 Seelex Main Agent，统一覆盖 Goal 里程碑分组（带里程碑依赖连线）与纯粹 subagent。
+function renderSubagentGraph(snapshot) {
+  const section = elements["subagent-graph-section"];
+  const view = elements["subagent-graph-view"];
+  const badge = elements["subagent-graph-count"];
+  const caption = elements["subagent-graph-caption"];
+  if (!section || !view) return;
+
+  const runtime = snapshot?.runtime || {};
+  const activeGoal = activeGoalFrame(runtime.goal_governance);
+  const dsl = buildSubagentGraphDSL({
+    teamworkBoard: runtime.teamwork_board || null,
+    subagentTree: Array.isArray(runtime.subagent_tree) ? runtime.subagent_tree : [],
+    workTable: Array.isArray(runtime.work_table) ? runtime.work_table : [],
+    goalTitle: activeGoal?.title || "",
+  });
+  state.lastSubagentGraphDSL = dsl;
+
+  if (dsl.mode === "empty") {
+    section.classList.add("hidden");
+    view.innerHTML = "";
+    if (badge) badge.textContent = "0";
+    return;
+  }
+
+  section.classList.remove("hidden");
+  if (badge) {
+    badge.textContent = String(dsl.counts.subagents);
+    badge.title = `${dsl.counts.milestones} 个里程碑 · ${dsl.counts.subagents} 个 subagent`;
+  }
+  const zoomLabel = elements["subagent-graph-zoom-fit"];
+  if (zoomLabel) zoomLabel.textContent = `${Math.round(state.subagentGraphZoom * 100)}%`;
+
+  mountSubagentGraphCanvas(view, dsl, {
+    zoom: state.subagentGraphZoom,
+    onSelectNode: node => {
+      if (node.detailKind === "workitem") openTeamPage("workitem", node.detailID);
+      else if (node.detailKind === "subagent") openNodeDetail(node.detailID);
+    },
+    onSelectGroup: group => {
+      if (group.detailKind === "milestone") openTeamPage("milestone", group.detailID);
+    },
+    onHover: hit => {
+      if (!caption) return;
+      if (!hit) {
+        caption.textContent = "点击节点查看 subagent 或里程碑详情";
+        return;
+      }
+      if (hit.type === "node") {
+        const node = hit.item.node;
+        const st = ganttStatusMeta(node.status, node.interrupted);
+        caption.textContent = node.kind === "root"
+          ? `${node.label}${node.subtitle ? ` · ${node.subtitle}` : ""}`
+          : `${node.label} · ${node.role || "subagent"} · ${st.label}${node.elapsed ? ` · ${node.elapsed}` : ""}`;
+      } else if (hit.type === "group") {
+        const group = hit.item.group;
+        const st = ganttStatusMeta(group.status);
+        const depNote = group.dependsOn.length ? ` · 依赖 ${group.dependsOn.join(", ")}` : "";
+        caption.textContent = `里程碑 ${group.title} · ${st.label} (${group.doneCount}/${group.totalCount})${depNote}`;
+      }
+    },
+  });
+}
+
+function setSubagentGraphZoom(nextZoom) {
+  state.subagentGraphZoom = Math.max(0.6, Math.min(1.6, Math.round(nextZoom * 10) / 10));
+  if (state.lastSubagentGraphDSL && state.lastSubagentGraphDSL.mode !== "empty") {
+    renderSubagentGraph(client.current());
+  }
+}
+
+elements["subagent-graph-zoom-out"]?.addEventListener("click", () => {
+  setSubagentGraphZoom(state.subagentGraphZoom - 0.1);
+});
+elements["subagent-graph-zoom-fit"]?.addEventListener("click", () => {
+  setSubagentGraphZoom(1);
+});
+elements["subagent-graph-zoom-in"]?.addEventListener("click", () => {
+  setSubagentGraphZoom(state.subagentGraphZoom + 0.1);
+});
 
 // teamBoardInput 把后端 DTO 搬成渲染件的入参；没有可看的编排 → null（调用方据此退场）。
 //
@@ -5502,6 +5640,7 @@ if (elements["composer-document-input"]) {
   elements["composer-document-input"].accept = DOCUMENT_ACCEPT;
 }
 elements["composer-document-button"]?.addEventListener("click", () => {
+  closeFilePicker();
   elements["composer-document-input"]?.click();
 });
 elements["composer-document-input"]?.addEventListener("change", event => {
@@ -7470,6 +7609,52 @@ elements["new-session-pick-folder"].addEventListener("click", async () => {
 });
 
 elements["runtime-close"].addEventListener("click", closeRuntime);
+function closePermissionPopover({ restoreFocus = false } = {}) {
+  const popover = elements["perm-selector-popover"];
+  const trigger = elements["perm-selector-trigger"];
+  if (!popover || popover.classList.contains("hidden")) return;
+  popover.classList.add("hidden");
+  trigger?.setAttribute("aria-expanded", "false");
+  if (restoreFocus) trigger?.focus();
+}
+
+function togglePermissionPopover() {
+  const popover = elements["perm-selector-popover"];
+  const trigger = elements["perm-selector-trigger"];
+  if (!popover) return;
+  const opening = popover.classList.contains("hidden");
+  if (opening) {
+    closeFilePicker();
+    hideInlineSuggestions();
+    popover.classList.remove("hidden");
+    trigger?.setAttribute("aria-expanded", "true");
+    const activeChip = elements["perm-profile-group"]?.querySelector?.('[aria-checked="true"]')
+      || elements["perm-profile-group"]?.querySelector?.("[data-permission-profile]");
+    activeChip?.focus();
+  } else {
+    closePermissionPopover();
+  }
+}
+
+elements["perm-selector-trigger"]?.addEventListener("click", event => {
+  event.preventDefault();
+  event.stopPropagation();
+  togglePermissionPopover();
+});
+elements["perm-selector-popover"]?.addEventListener("keydown", event => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closePermissionPopover({ restoreFocus: true });
+  }
+});
+document.addEventListener("click", event => {
+  const popover = elements["perm-selector-popover"];
+  if (!popover || popover.classList.contains("hidden")) return;
+  if (elements["perm-selector"]?.contains?.(event.target)) return;
+  closePermissionPopover();
+});
+
 // 权限 v2 S4b：四模式单选（互斥）。点选走 Bridge.SetPermissionProfile，回执是
 // **真正生效**的模式：先按回执重绘（用户立刻看到结果），随后拉快照对齐服务端事实
 // （唯一事实源仍是快照投影）。切模式请求在途时锁住单选，避免连点交错。
@@ -7478,7 +7663,10 @@ elements["perm-profile-group"]?.addEventListener("click", async event => {
   if (!chip || permissionProfilePending || chip.disabled) return;
   const runtime = client.current()?.runtime || {};
   const target = String(chip.dataset.permissionProfile || "");
-  if (!isValidProfile(target) || target === currentProfile(runtime)) return;
+  if (!isValidProfile(target) || target === currentProfile(runtime)) {
+    closePermissionPopover();
+    return;
+  }
   permissionProfilePending = true;
   setPermissionChipsDisabled(true);
   try {
@@ -7486,6 +7674,7 @@ elements["perm-profile-group"]?.addEventListener("click", async event => {
     renderPermissionControls(Object.assign({}, runtime, {
       permission_profile: isValidProfile(effective) ? effective : target
     }));
+    closePermissionPopover();
     await refresh({ scroll: false });
   } catch (error) {
     showToast(error);

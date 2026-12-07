@@ -142,6 +142,8 @@ type DriverPortSet struct {
 	SessionDeleter    port.SessionDeleter
 	SessionArchiver   port.SessionArchiver
 	SessionMetaWriter port.SessionMetaWriter
+	// Telemetry 是 `telemetry.configure` / `telemetry.status`：外挂监控控制与状态面。
+	Telemetry port.Telemetry
 }
 
 // DriverOptions 是装配器的三个可选项（都有合理缺省）。
@@ -353,6 +355,10 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 	if ports.PromptOptimizer != nil {
 		promptOptimizer = ports.PromptOptimizer
 	}
+	telemetry := port.Telemetry(newUnwiredTelemetry())
+	if ports.Telemetry != nil {
+		telemetry = ports.Telemetry
+	}
 	sessionSubmit := SessionSubmitter(&driverSessionSubmit{
 		view: view, turns: ports.Turns, conversation: conversationOwner,
 		raw: ports.SessionSubmitter,
@@ -432,6 +438,7 @@ func DriverDependencies(ports DriverPortSet, opts DriverOptions) (Dependencies, 
 		DotTaskBoard:     dotTaskBoard,
 		DotChatSessions:  dotChatSessions,
 		PromptOptimizer:  promptOptimizer,
+		Telemetry:        telemetry,
 		DotActions:       dotActions,
 		DotPointers:      dotPointers,
 		WorkItems:        workItems,

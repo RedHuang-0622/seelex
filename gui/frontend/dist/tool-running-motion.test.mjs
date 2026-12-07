@@ -48,7 +48,7 @@ test("工具域只看最新调用时，running 状态的宪法 shimmer 仍然保
   ], { running: true }).html;
   assert.match(html, /data-tool-count="2"/);
   assert.match(html, /data-tool-domain="true"/);
-  assert.match(html, /data-tool-label="bash"/);
+  assert.match(html, /data-tool-label="read_file 了 1 次、bash 了 1 次"/);
   assert.match(html, /data-motion-phase="running"/);
   assert.match(html, /aria-busy="true"/);
   assert.match(textOf(html), /正在运行/);

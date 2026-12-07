@@ -11,6 +11,7 @@ import (
 	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
+	"github.com/RedHuang-0622/seelex/application/hub/units/sessionunit"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -159,6 +160,10 @@ var methodHandlers = map[string]methodHandler{
 	// ——没账本的处置等于替人拍板（见 orphan_rpc.go 的顺序说明）。
 	contracthub.MethodOrphanList:    handleOrphanList,
 	contracthub.MethodOrphanDispose: handleOrphanDispose,
+
+	// 外挂监控（Telemetry Sidecar）：配置启停与状态查询。
+	contracthub.MethodTelemetryConfigure: handleTelemetryConfigure,
+	contracthub.MethodTelemetryStatus:    handleTelemetryStatus,
 }
 
 // ImplementedMethods 返回真会执行的方法名（升序）。
@@ -191,13 +196,13 @@ func handleSessionList(ctx context.Context, s *Server, _ *connState, frame contr
 		entries = []contracthub.SessionEntry{}
 	}
 	entries = rootSessionEntries(entries)
-	entries = visibleCatalogEntries(entries, func(sessionID string) bool {
-		_, _, bound := s.hostConn(sessionID)
-		return bound
-	})
 	// 这里**不写** LastActiveAt：session.list 是轮询口，摸新活动时间会让空闲会话
 	// 永远不被 LRU 淘汰（D13/§4.5 第 5 条，判据 2 测的就是这条）。
+	// 先 enrich（补齐实时 busy_reasons，避免正在跑首回合的新会话被误判为空草稿），
+	// 再经 sessionunit 唯一判据裁剪多余空草稿（含已唤醒但 LastSeq==0 的空会话），
+	// 并优先保留已被前端显式 attach 的空草稿。
 	entries = s.enrich(entries)
+	entries = sessionunit.VisibleCatalogEntries(entries, s.attachedSessionIDs(ctx))
 	return &sessionListResult{Sessions: entries, Count: len(entries)}, nil
 }
 
@@ -220,56 +225,6 @@ const (
 	emptyDraftMaxCount = 32
 )
 
-func isEmptyDraftEntry(entry contracthub.SessionEntry, hasLiveHost bool) bool {
-	return !hasLiveHost &&
-		entry.State == contracthub.SessionStateDormant &&
-		entry.LastSeq == 0 &&
-		strings.TrimSpace(entry.Title) == "" &&
-		len(entry.PinReasons) == 0
-}
-
-// visibleCatalogEntries 只保留最近一个空草稿可见（M4），其余空会话静默留在索引中
-// 以便按 SID 恢复或按保留策略回收。
-func visibleCatalogEntries(entries []contracthub.SessionEntry, hasHost func(string) bool) []contracthub.SessionEntry {
-	latestDraftIdx := -1
-	for i, entry := range entries {
-		live := hasHost != nil && hasHost(entry.SessionID)
-		if !isEmptyDraftEntry(entry, live) {
-			continue
-		}
-		if latestDraftIdx < 0 || entryNewer(entry, entries[latestDraftIdx]) {
-			latestDraftIdx = i
-		}
-	}
-	if latestDraftIdx < 0 {
-		return entries
-	}
-	kept := make([]contracthub.SessionEntry, 0, len(entries))
-	for i, entry := range entries {
-		live := hasHost != nil && hasHost(entry.SessionID)
-		if isEmptyDraftEntry(entry, live) && i != latestDraftIdx {
-			continue
-		}
-		kept = append(kept, entry)
-	}
-	return kept
-}
-
-func entryNewer(a, b contracthub.SessionEntry) bool {
-	ta := a.LastActiveAt
-	if ta.IsZero() {
-		ta = a.UpdatedAt
-	}
-	tb := b.LastActiveAt
-	if tb.IsZero() {
-		tb = b.UpdatedAt
-	}
-	if !ta.Equal(tb) {
-		return ta.After(tb)
-	}
-	return a.SessionID > b.SessionID
-}
-
 // pruneEmptyDrafts 按 30 天 / 32 条上限回收过期的静默空草稿（M4）。
 func (s *Server) pruneEmptyDrafts(ctx context.Context, now time.Time) {
 	entries, err := s.opts.Index.List(ctx)
@@ -277,16 +232,16 @@ func (s *Server) pruneEmptyDrafts(ctx context.Context, now time.Time) {
 		return
 	}
 	var drafts []contracthub.SessionEntry
-	for _, entry := range rootSessionEntries(entries) {
+	for _, entry := range s.enrich(rootSessionEntries(entries)) {
 		_, _, bound := s.hostConn(entry.SessionID)
-		if isEmptyDraftEntry(entry, bound) {
+		if sessionunit.IsPrunableEmptyDraft(entry, bound) {
 			drafts = append(drafts, entry)
 		}
 	}
 	if len(drafts) == 0 {
 		return
 	}
-	sort.Slice(drafts, func(i, j int) bool { return entryNewer(drafts[i], drafts[j]) })
+	sort.Slice(drafts, func(i, j int) bool { return sessionunit.EntryNewer(drafts[i], drafts[j]) })
 	cutoff := now.Add(-emptyDraftMaxAge)
 	for i, draft := range drafts {
 		ts := draft.LastActiveAt

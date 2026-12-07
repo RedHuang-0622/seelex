@@ -496,6 +496,7 @@ func (s *Server) noteLiveFacts(ctx context.Context, sessionID string, events []c
 		s.residency.NoteTurnEvent(sessionID, event.Kind, event.Payload)
 		s.residency.NoteJobEvent(sessionID, event.Kind, event.Payload)
 	}
+	s.observeTelemetryEvents(sessionID, events)
 	s.noteActivity(ctx, sessionID)
 	for _, event := range events {
 		if event.Kind == "prompt.optimize.delta" {

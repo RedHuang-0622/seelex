@@ -4,11 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
+
+// workspaceSettingsCommitTimeout bounds best-effort settings.delta fan-out
+// after workspace.write has already committed on the owning sessiond.
+// Unresponsive sibling hosts must not block the driver's workspace.write RPC
+// past the client timeout or stall the driver connection's serveConn loop.
+const workspaceSettingsCommitTimeout = 2 * time.Second
 
 func handleWorkspaceWrite(ctx context.Context, s *Server, conn *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
 	var params contracthub.WorkspaceWriteParams
@@ -50,8 +57,10 @@ func handleWorkspaceWrite(ctx context.Context, s *Server, conn *connState, frame
 		if len(scopes) == 0 {
 			result.SettingsError = "workspace.write succeeded but no project scope was available for the settings delta"
 		} else {
+			settingsCtx, cancel := context.WithTimeout(ctx, workspaceSettingsCommitTimeout)
+			defer cancel()
 			for _, scopeID := range scopes {
-				if _, err := s.commitSettingsDelta(ctx, params.SessionID,
+				if _, err := s.commitSettingsDelta(settingsCtx, params.SessionID,
 					dto.SettingsProject, scopeID, workspaceSettingsPatch(params)); err != nil {
 					// The workspace mutation already happened. Returning a protocol
 					// failure would invite callers to retry a non-idempotent write;

@@ -546,6 +546,8 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"session.resume",
 		"session.snapshot",
 		"session.unpin",
+		"telemetry.configure",
+		"telemetry.status",
 		"tool_record.board",
 		"turn.off",
 		"turn.on",

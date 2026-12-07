@@ -440,11 +440,13 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		// 不会"只改内存状态"。
 		OrphanLedger: resolveOrphanLedger(opts),
 		// 板级收工的收尾口径（P2）：开关开 = 收完自己退；关 = 只收宿主、板常驻。
-		ExitWhenDrained: opts.ExitWhenDrained,
-		BuildID:         "seelex-hub@" + opts.Version + "+proto" + strconv.Itoa(contracthub.ProtoVersion),
-		Listener:        listener,
-		Now:             opts.Now,
-		Out:             opts.Out,
+		ExitWhenDrained:        opts.ExitWhenDrained,
+		TelemetryBuiltinScript: resolveTelemetryBuiltinScript(),
+		TelemetryPipe:          pipePath,
+		BuildID:                "seelex-hub@" + opts.Version + "+proto" + strconv.Itoa(contracthub.ProtoVersion),
+		Listener:               listener,
+		Now:                    opts.Now,
+		Out:                    opts.Out,
 		SessionResidency: sessionunit.New(sessionunit.Options{
 			Index: index, EventHistory: eventHistory, Push: push, Now: opts.Now,
 			Logf: func(format string, args ...any) {

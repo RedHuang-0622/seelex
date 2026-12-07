@@ -171,6 +171,11 @@ type Options struct {
 	// 一块空板子常驻着是正常态（前端随时可能回来）。缺省 false = 只收宿主不退出
 	// （P2 的回滚口径：方法保留、开关关掉即回到"只断连接"）。
 	ExitWhenDrained bool
+	// TelemetryBuiltinScript 是内置外挂监控脚本路径（scripts/telemetry-sidecar.py）。
+	// 为空时 custom 模式仍可用，builtin 模式返回明确错误。
+	TelemetryBuiltinScript string
+	// TelemetryPipe 透传给外挂监控子进程的 SEELEX_HUB_PIPE 环境变量。
+	TelemetryPipe string
 }
 
 // Server 是一个监听端 + 若干连接的集合。
@@ -262,6 +267,10 @@ type Server struct {
 	// sweepTimerState 是定时收敛的运行态（wi-p4-gui-tray）：周期、停止信号与
 	// 已扫描轮数。它与判定无关，所以与 evictMu 分开。
 	sweepTimerState
+
+	// telemetry 管理独立外挂监控子进程，telemetryMetrics 从事件流提取 TTFT / CacheHit。
+	telemetry        *TelemetrySidecarManager
+	telemetryMetrics *telemetryMetricsTracker
 }
 
 // hostBinding 是"这条连接被告知持有这一版租约"的路由项（来源只有 store 的授予结果）。
@@ -353,6 +362,13 @@ func New(opts Options) (*Server, error) {
 	// 盘是真相：未结案的审批与作业从会话事件库里折回来
 	// （实现在 application/hub/units/sessionunit 的 Restore）。
 	s.residency.Restore(context.Background())
+	s.telemetryMetrics = newTelemetryMetricsTracker()
+	s.telemetry = NewTelemetrySidecarManager(
+		opts.TelemetryBuiltinScript,
+		opts.TelemetryPipe,
+		s.telemetryTopology,
+		s.publishTelemetrySample,
+	)
 	return s, nil
 }
 
@@ -395,6 +411,10 @@ func (s *Server) Serve() error {
 func (s *Server) Close() error {
 	var closeErr error
 	s.closeOne.Do(func() {
+		// 先停外挂监控子进程，防关闭后残留 Python 进程泄漏。
+		if s.telemetry != nil {
+			s.telemetry.Stop()
+		}
 		// 先停定时扫描：Shutdown 之后不该再有"该淘汰谁"的判定去 drain 宿主。
 		// 它必须在等连接之前停——sweep 里的 drain/kill 会往连接上写帧。
 		s.stopSweepTimer()

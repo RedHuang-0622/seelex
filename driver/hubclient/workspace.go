@@ -99,7 +99,10 @@ func (c *Client) workspaceWrite(ctx context.Context, params contracthub.Workspac
 	if err := params.Validate(); err != nil {
 		return contracthub.WorkspaceWriteResult{}, err
 	}
-	reply, err := c.call(ctx, contracthub.MethodWorkspaceWrite, params)
+	// workspace.write 经板侧 ensureHostForInvoke 可能先唤醒休眠 sessiond
+	// （waitBind 预算 20s）再执行宿主写盘与审计，走唤醒预算（LifecycleWakeBudget=35s）
+	// 避免缺省 15s 在合法唤醒窗口内提前超时。
+	reply, err := c.callWithTimeout(ctx, contracthub.MethodWorkspaceWrite, params, LifecycleWakeBudget)
 	if err != nil {
 		return contracthub.WorkspaceWriteResult{}, err
 	}

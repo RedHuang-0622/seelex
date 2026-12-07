@@ -11,10 +11,21 @@ import (
 )
 
 func TestTelemetrySidecarManagerCustomScriptAndFiltering(t *testing.T) {
-	scriptFile := filepath.Join(t.TempDir(), "custom_monitor.py")
-	scriptBody := "import json, sys\nprint(json.dumps({'memory':{'hub_mb':28.5,'gui_mb':112.0,'dot_mb':41.2,'sessions_mb':{'s1':50.1}}}), flush=True)\n"
-	if err := os.WriteFile(scriptFile, []byte(scriptBody), 0o600); err != nil {
-		t.Fatal(err)
+	var scriptCmd string
+	if pyCmd, err := resolvePythonCommand("dummy.py"); err == nil && len(pyCmd) > 0 {
+		scriptFile := filepath.Join(t.TempDir(), "custom_monitor.py")
+		scriptBody := "import json, sys\nprint(json.dumps({'memory':{'hub_mb':28.5,'gui_mb':112.0,'dot_mb':41.2,'sessions_mb':{'s1':50.1}}}), flush=True)\n"
+		if err := os.WriteFile(scriptFile, []byte(scriptBody), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		scriptCmd = "python " + scriptFile
+	} else {
+		scriptFile := filepath.Join(t.TempDir(), "custom_monitor.cjs")
+		scriptBody := `console.log(JSON.stringify({memory:{hub_mb:28.5,gui_mb:112.0,dot_mb:41.2,sessions_mb:{s1:50.1}}}));`
+		if err := os.WriteFile(scriptFile, []byte(scriptBody), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		scriptCmd = "node " + scriptFile
 	}
 
 	var mu sync.Mutex
@@ -44,7 +55,7 @@ func TestTelemetrySidecarManagerCustomScriptAndFiltering(t *testing.T) {
 	err := mgr.Configure(dto.TelemetryConfig{
 		Enabled:    true,
 		Mode:       "custom",
-		ScriptCmd:  "python " + scriptFile,
+		ScriptCmd:  scriptCmd,
 		IntervalMS: 500,
 		Metrics: []string{
 			dto.TelemetryMetricTTFT,
