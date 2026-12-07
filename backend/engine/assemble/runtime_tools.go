@@ -224,6 +224,7 @@ func (r *Runtime) scopedToolsDeps() toolreg.Deps {
 		FileSystem:             r.filesystem,
 		GrepMaxResults:         r.limits.GrepMaxResults,
 		WalkTimeoutSec:         r.limits.WalkTimeoutSec,
+		ReadFileMaxBytes:       r.limits.ReadFileMaxBytes,
 		ToolCallTimeout:        r.toolCallTimeout,
 		ToolCallTimeoutSec:     r.limits.ToolCallTimeoutSec,
 		DisableDockerAutoStart: r.limits.DisableDockerAutoStart,

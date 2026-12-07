@@ -62,6 +62,8 @@ type JobSpec struct {
 	Index int
 	// Dedup 打开"同一会话同一条 Command 在途只留一个"的去重（后台命令）。
 	Dedup bool
+	// TimeoutSec 是后台进程作业的可选超时上限（秒；0 或超出硬上限则按 asyncHardCap 约束）。
+	TimeoutSec int
 }
 
 // JobHandle 是一次派发/管理请求的句柄面。
@@ -75,10 +77,6 @@ type JobHandle struct {
 	// （打点 L-1 的判据）。
 	LogPath  string
 	Repeated bool
-	// WaitMS 是本次**管理请求**的等待预算（只对 OpFetch 有意义）：0 = 默认 5s、
-	// 负数 = 立即返回当前增量、超上限按上限。它属于"这一次请求"，所以挂在请求结构
-	// 上，而不是给 Manage 再开一个函数（契约固定为两个函数）。
-	WaitMS int
 	// ── 区间读三格（P3）──────────────────────────────────────────────────
 	//
 	// 三格任一出现（HasOffset / Full / MaxBytes>0）= **区间读**：按文件偏移读一段，
@@ -222,14 +220,7 @@ func (m *jobManager) Fetch(ctx context.Context, handle JobHandle) ([]byte, error
 	return encodeAsync(payload)
 }
 
-// FetchMany 一次**等一批作业**并各自取回增量（`bg_manage` 的 `handles`）。
-//
-// 为什么需要它：一批派发出去的作业（read_batch 的 N 个读、fork 的一批子代理）本来
-// 就是一个工作单元——逐个 fetch 会把"等最慢的那个"变成 N 次往返，而且每次都是一次
-// 独立工具调用，模型得自己记住哪些已经取过。
-//
-// 预算语义：整批**共用一条 deadline**（取各自 wait_ms 的最大值，按同一套上限归一），
-// 不是每条各等一次——否则 8 条件业各等 60s 会把一次调用钉住 8 分钟。
+// FetchMany 一次**即时取回一批作业**的增量（`bg_manage` 的 `handles`，纯非阻塞）。
 func (m *jobManager) FetchMany(ctx context.Context, handles []JobHandle) ([]byte, error) {
 	if m.router == nil || m.router.async == nil {
 		return nil, fmt.Errorf("bg_manage: %s", asyncDisabledText)
@@ -238,34 +229,9 @@ func (m *jobManager) FetchMany(ctx context.Context, handles []JobHandle) ([]byte
 		return nil, fmt.Errorf("bg_manage: op=fetch 需要 handle（或 handles）")
 	}
 	sessionID := m.sessionID(ctx)
-	requested := -1
-	for _, handle := range handles {
-		if handle.WaitMS > requested {
-			requested = handle.WaitMS
-		}
-	}
-	deadline := time.Now().Add(time.Duration(clampAsyncWaitMS(requested)) * time.Millisecond)
-	for _, handle := range handles {
-		run, ok := m.router.async.snapshot(handle.Handle)
-		if !ok {
-			// 未知句柄交给取回阶段统一报错：这里的等待阶段不该先替它下结论。
-			continue
-		}
-		if run.sessionID != sessionID {
-			return nil, fmt.Errorf("bg_manage: 句柄 %q 不属于本会话", handle.Handle)
-		}
-		if run.state != asyncStateRunning {
-			continue
-		}
-		if remaining := int(time.Until(deadline) / time.Millisecond); remaining > 0 {
-			awaitAsyncDeadline(ctx, run.done, remaining)
-		}
-	}
 	jobs := make([]asyncPayload, 0, len(handles))
 	for _, handle := range handles {
-		// 等待已经在上面一次性做过（整批共用一份预算）；这里必须**不再等**，
-		// 否则每条又各等一次 wait_ms，一次调用就被乘成 N 倍。
-		payload, err := m.fetchOne(ctx, sessionID, JobHandle{Handle: handle.Handle, WaitMS: -1})
+		payload, err := m.fetchOne(ctx, sessionID, JobHandle{Handle: handle.Handle})
 		if err != nil {
 			return nil, err
 		}
@@ -274,8 +240,8 @@ func (m *jobManager) FetchMany(ctx context.Context, handles []JobHandle) ([]byte
 	return encodeAsyncBatch(jobs)
 }
 
-// fetchOne 是单条取回的唯一实现（单条与批量两条路径共用）：等预算 → 取增量 → 推进
-// 游标 → 终态即销项。返回**载荷**（不编码），批量路径要把它嵌进 batch 里。
+// fetchOne 是单条取回的唯一实现（单条与批量两条路径共用）：即时取增量 → 推进
+// 游标 → 终态即销项（严格非阻塞，绝不等待）。返回**载荷**（不编码）。
 func (m *jobManager) fetchOne(ctx context.Context, sessionID string, handle JobHandle) (asyncPayload, error) {
 	run, ok := m.router.async.snapshot(handle.Handle)
 	if !ok {
@@ -286,9 +252,6 @@ func (m *jobManager) fetchOne(ctx context.Context, sessionID string, handle JobH
 	}
 	if run.sessionID != sessionID {
 		return asyncPayload{}, fmt.Errorf("bg_manage: 句柄 %q 不属于本会话", handle.Handle)
-	}
-	if run.state == asyncStateRunning {
-		awaitAsyncDeadline(ctx, run.done, handle.WaitMS)
 	}
 	next, delta, truncated, ok := m.router.async.advanceTail(handle.Handle, asyncPollTailBudget)
 	if !ok {
@@ -404,7 +367,7 @@ func (t *bashBgTool) Add(ctx context.Context, spec JobSpec) ([]byte, error) {
 		return nil, err
 	}
 	if started {
-		if err := t.router.startAsync(ctx, run, spec.Command, spec.Workdir); err != nil {
+		if err := t.router.startAsync(ctx, run, spec.Command, spec.Workdir, spec.TimeoutSec); err != nil {
 			// 起不来就当场失败：受理回执不得谎报 running（模型会一直轮询一个
 			// 永远不会结束的句柄）。合成终态后重发同一命令不会被去重挡住
 			// （去重键只对 state=running 生效）。
@@ -442,10 +405,9 @@ func handleForRun(run asyncRun, repeated bool) JobHandle {
 
 // renderJobAccepted 渲染受理回执：这是 Add 的全部返回（派发即结束）。
 func renderJobAccepted(handle JobHandle) ([]byte, error) {
-	hint := "作业已派发。要结果就调 bg_manage(op=fetch, handle) 并把 wait_ms 给到预期剩余时长" +
-		"（上限 60000）；只想确认进展看工作打点表，不必为此花一次往返。不要重复派发同一条命令。"
+	hint := "作业已派发。切勿 sleep 或循环轮询等待结果；若无其它独立工作，可直接结束本轮对话，待作业结束后由后台 board 自动回填并续跑。需要即时查看、取回或终止时再调 bg_job_manage(op=observe|fetch|kill, handle)。不要重复派发同一条命令。"
 	if handle.Repeated {
-		hint = "同一条命令已在跑（未重复派发）。用 bg_manage(op=fetch, handle) 取回它的进展。"
+		hint = "同一条命令已在跑（未重复派发）。切勿 sleep 轮询；可随时用 bg_job_manage(op=fetch|kill, handle) 即时操作，或结束本轮等待后台自动回填。"
 	}
 	return encodeAsync(asyncPayload{
 		Status: "accepted", Handle: handle.Handle, State: asyncStateRunning,

@@ -55,13 +55,23 @@ checklist, answer directly in natural text without calling terminal task tools.
 
 - **Subagent Dispatch:** `subagent_dispatch` and `fork_subagents` launch
   isolated sessions from an Agent Profile (`agent_list` / `plugins`) with
-  their own Session and worktree (max depth 1); fetch results via
-  `bg_manage(op=fetch, handle)`. Keep serial or shared-state steps in the
+  their own Session and worktree (max depth 1); manage `bteam-*` subagent jobs
+  via non-blocking `subagent_manage(op=observe|fetch|kill|done, handle)`
+  (subagent context stays preserved during review and is GC'd after
+  `subagent_accept`), and manage `bt-*`/`bs-*` background jobs via
+  `bg_job_manage(op=fetch, handle)`. Keep serial or shared-state steps in the
   primary agent.
-- **Long-Running Commands:** use `bash_bg` (with `description`) + `bg_manage`
-  (`bg_manage(op=fetch, handle)`) for builds, tests, or large scans exceeding
-  5 minutes when available; use serial `bash` for bounded inspections (`ls`,
-  `git status`, single-file `grep`) or when `bash_bg` is absent.
+- **Long-Running Commands:** use `bash_bg` (with `description`) + `bg_job_manage`
+  (`bg_job_manage(op=fetch, handle)`) for builds, tests, or large scans exceeding
+  2 minutes when available; use serial `bash` for bounded inspections (`ls`,
+  `git status`, single-file `grep`) or when `bash_bg` is absent. Never use
+  `sleep` or polling loops to wait for a background job — `bg_job_manage` and
+  `subagent_manage` are strictly non-blocking; if no other independent work
+  remains, end your turn so the transcript persists cleanly and the background
+  board automatically backfills the terminal result and wakes the next turn.
+  In large repositories, run targeted package tests (e.g.
+  `go test ./pkg/target/...`) rather than blindly running full-repo `./...`
+  suites.
 - **Memory:** `memory_*` stores decisions with reasons, invariants,
   experiment-only facts, and rejected approaches (`project` = this repo,
   `global` = this machine); update one id rather than contradicting it, and

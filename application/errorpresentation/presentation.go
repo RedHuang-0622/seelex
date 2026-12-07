@@ -102,12 +102,80 @@ func PresentToolError(toolName string, err error) string {
 	if presentation.module != "代理运行时" {
 		return presentation.String()
 	}
+	if detailed, ok := classifyToolFailure(toolName, err); ok {
+		return detailed.String()
+	}
 	return (Presented{
 		module:  "工具执行",
 		method:  "handleToolComplete(" + safeToolName(toolName) + ")",
 		summary: "该工具未能完成本次操作。",
 		next:    "当前进度已保留；请检查任务条件后重试或调整下一步。",
 	}).String()
+}
+
+// classifyToolFailure 在保持安全脱敏边界的前提下，把常见本地工具失败分类为
+// 可行动的原因码与修复建议，避免模型只看到笼统的“未能完成本次操作”。
+func classifyToolFailure(toolName string, err error) (Presented, bool) {
+	if err == nil {
+		return Presented{}, false
+	}
+	msg := strings.ToLower(strings.TrimSpace(err.Error()))
+	method := "handleToolComplete(" + safeToolName(toolName) + ")"
+	switch {
+	case strings.Contains(msg, "不是后台作业面的句柄") ||
+		strings.Contains(msg, "does not belong to subagent table") ||
+		strings.Contains(msg, "not a background job handle") ||
+		strings.Contains(msg, "not a subagent job handle") ||
+		strings.Contains(msg, "unknown handle") && (safeToolName(toolName) == "bg_job_manage" || safeToolName(toolName) == "subagent_manage" || safeToolName(toolName) == "bg_manage" || safeToolName(toolName) == "jobs_manage"):
+		return Presented{
+			module:  "工具执行",
+			method:  method,
+			summary: "失败原因 [wrong_job_table]：句柄所属作业表与当前管理工具不匹配。",
+			next:    "请区分两张作业表：bt-*/bs-*（bash_bg / read_batch / fork_subagents）请使用 bg_job_manage；bteam-*（subagent_dispatch / teamwork）请使用 subagent_manage。",
+		}, true
+	case strings.Contains(msg, "old_string not found"):
+		return Presented{
+			module:  "工具执行",
+			method:  method,
+			summary: "失败原因 [anchor_not_found]：目标文件中未找到与 old_string 匹配的文本锚点。",
+			next:    "请先用 read_file 按 start_line/end_line 核对目标行上下文与空白字符，再重新调用 edit_file。",
+		}, true
+	case strings.Contains(msg, "exceeds configured limit") || strings.Contains(msg, "read_file_max_bytes"):
+		return Presented{
+			module:  "工具执行",
+			method:  method,
+			summary: "失败原因 [file_size_limit]：目标文件体积超过 read_file_max_bytes 配置上限。",
+			next:    "请使用 read_tool_result 读取已归档的大结果，或先用 grep_search 定位小范围目标文件。",
+		}, true
+	case strings.Contains(msg, "invalid args") || strings.Contains(msg, "is required") ||
+		strings.Contains(msg, "exceeds file length") || strings.Contains(msg, "must be"):
+		return Presented{
+			module:  "工具执行",
+			method:  method,
+			summary: "失败原因 [invalid_arguments]：工具入参校验未通过或行号超出文件范围。",
+			next:    "请检查必填字段与行号边界后重新调用该工具。",
+		}, true
+	case strings.Contains(msg, "exit status") || strings.Contains(msg, "exited with") ||
+		strings.Contains(msg, "command failed") || strings.Contains(msg, "timed out") ||
+		strings.Contains(msg, "deadline exceeded"):
+		return Presented{
+			module:  "工具执行",
+			method:  method,
+			summary: "失败原因 [command_failed]：命令执行非零退出或超时。",
+			next:    "请根据输出缩小测试/命令范围，或排查编译与断言错误后重试。",
+		}, true
+	case strings.Contains(msg, "escapes") || strings.Contains(msg, "outside") ||
+		strings.Contains(msg, "permission") || strings.Contains(msg, "denied") ||
+		strings.Contains(msg, "not allowed"):
+		return Presented{
+			module:  "工具执行",
+			method:  method,
+			summary: "失败原因 [access_denied]：路径越界或权限门控拒绝了本次操作。",
+			next:    "请确认目标路径位于绑定项目根目录内且符合当前权限模式。",
+		}, true
+	default:
+		return Presented{}, false
+	}
 }
 
 func safeToolName(name string) string {

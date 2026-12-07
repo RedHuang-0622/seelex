@@ -31,6 +31,10 @@ type TurnRunnerDeps struct {
 	// 回合仍然只发 1 次，判定因此也只发生 1 次（docs/arch/goal-auto-continue.md §2.8.2）。
 	// 缺省 = 这条通道没装配（不报错，也不假装发过）。
 	SignalContinuation func(sessionID string)
+	// FlushDraftOnInterrupt 在回合异常中断/panic 提前退场且尚未走到 Commit 时，
+	// 于 defer 内触发一次性的当前 draft 提交与会话落盘（正常完成 Commit 后不触发，
+	// 严守每回合单次落盘的 IO 纪律）。
+	FlushDraftOnInterrupt func(sessionID, requestID string)
 }
 
 // TurnRunnerApplication owns the per-turn application orchestration.
@@ -67,8 +71,12 @@ func (application *TurnRunnerApplication) RunWithStream(
 	defer application.deps.ClearReActBudget(requestID)
 
 	var err error
+	committedDone := false
 	application.deps.Debug("runChat start session=%s request=%s input=%q", sessionID, requestID, request.DisplayInput)
 	defer func() {
+		if !committedDone && application.deps.FlushDraftOnInterrupt != nil {
+			application.deps.FlushDraftOnInterrupt(sessionID, requestID)
+		}
 		application.deps.Debug("runChat end session=%s request=%s err=%v", sessionID, requestID, err)
 	}()
 	modelInput := request.ModelInput
@@ -92,6 +100,7 @@ func (application *TurnRunnerApplication) RunWithStream(
 		sessionID, requestID, err, batcher.Flush, stopDraftSnapshot,
 	)
 	committed := application.deps.Commit.Commit(sessionID, requestID, err, runtimeProjection)
+	committedDone = true
 	application.deps.Finalize.Finalize(committed)
 	// 回合休止点：到这里这一轮所有 loop / 工具轮都结束了，续跑门只该在这里被问一次。
 	if application.deps.SignalContinuation != nil {

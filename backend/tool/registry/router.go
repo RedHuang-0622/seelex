@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -29,6 +30,7 @@ type Deps struct {
 	FileSystem             fs.FileSystem
 	GrepMaxResults         int
 	WalkTimeoutSec         int
+	ReadFileMaxBytes       int64
 	ToolCallTimeout        time.Duration
 	ToolCallTimeoutSec     int
 	DisableDockerAutoStart bool
@@ -143,7 +145,7 @@ func (r *Router) sessionKey(ctx context.Context) string {
 func (r *Router) Register() {
 	// 名字用本包的常量（与 ProjectScopedToolName 同一份名单）：注册面与"项目作用域已占位"
 	// 这条判据必须同源，否则增删一个工具会让两边漂移（见 scoped_names.go）。
-	r.deps.RegisterTool(ReadFileToolName, "Read a file inside the bound project.", readFileSchema(), r.scopedReadFile)
+	r.deps.RegisterTool(ReadFileToolName, readFileDescription(), readFileSchema(), r.scopedReadFile)
 	r.deps.RegisterTool(GrepSearchToolName, "Search file contents inside the bound project.", grepSchema(), r.scopedGrep)
 	r.deps.RegisterTool(GlobToolName, "Find matching files inside the bound project.", globSchema(), r.scopedGlob)
 	r.deps.RegisterTool(WriteFileToolName, "Write a file inside the bound project.", writeFileSchema(), r.scopedWriteFile)
@@ -189,15 +191,84 @@ func (r *Router) scopedReadFile(ctx context.Context, argsJSON string) (string, e
 	if err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		return "", fmt.Errorf("read_file: read %q: %w", input.Path, err)
 	}
-	content, _, err := windowLines(string(data), input.StartLine, input.EndLine)
+	if maxBytes := r.deps.ReadFileMaxBytes; maxBytes > 0 && info.Size() > maxBytes {
+		return "", fmt.Errorf("read_file: file %q size (%d bytes) exceeds configured limit (%d bytes); use read_tool_result to inspect archived large outputs or narrow the target file", input.Path, info.Size(), maxBytes)
+	}
+	if input.StartLine <= 0 && input.EndLine <= 0 {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", fmt.Errorf("read_file: read %q: %w", input.Path, err)
+		}
+		return string(data), nil
+	}
+	content, err := streamWindowLines(path, input.StartLine, input.EndLine)
+	if err != nil {
+		if strings.HasPrefix(err.Error(), "read_file:") {
+			return "", err
+		}
+		return "", fmt.Errorf("read_file: read %q: %w", input.Path, err)
+	}
+	return content, nil
+}
+
+// streamWindowLines 以流式按行读取的方式截取 1-based 闭区间 [startLine, endLine]，
+// 语义与 windowLines 逐字节一致（支持超长单行，不预先把整个文件读进内存）。
+func streamWindowLines(path string, startLine, endLine int) (string, error) {
+	if startLine <= 0 {
+		startLine = 1
+	}
+	file, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
-	return content, nil
+	defer file.Close()
+
+	reader := bufio.NewReader(file)
+	effectiveEnd := 0
+	if endLine > 0 && endLine >= startLine {
+		effectiveEnd = endLine
+	}
+
+	var selected []string
+	lineNum := 0
+	endedWithNewline := false
+	for {
+		chunk, readErr := reader.ReadBytes('\n')
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return "", readErr
+		}
+		if len(chunk) > 0 {
+			lineNum++
+			hasNL := chunk[len(chunk)-1] == '\n'
+			if hasNL {
+				chunk = chunk[:len(chunk)-1]
+			}
+			endedWithNewline = hasNL
+			if lineNum >= startLine && (effectiveEnd == 0 || lineNum <= effectiveEnd) {
+				selected = append(selected, string(chunk))
+			}
+			if effectiveEnd > 0 && lineNum >= effectiveEnd {
+				return strings.Join(selected, "\n"), nil
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			if lineNum == 0 || endedWithNewline {
+				lineNum++
+				if lineNum >= startLine && (effectiveEnd == 0 || lineNum <= effectiveEnd) {
+					selected = append(selected, "")
+				}
+			}
+			break
+		}
+	}
+	if startLine > lineNum {
+		return "", fmt.Errorf("read_file: start_line %d exceeds file length %d", startLine, lineNum)
+	}
+	return strings.Join(selected, "\n"), nil
 }
 
 // windowLines 是 read_file 的**行窗口判据**（本地面与远端面同一份）。
@@ -737,8 +808,8 @@ func scopedBashCommand(command string) (string, []string) {
 }
 
 // scopedToolTimeout 解析 bash 类工具的默认超时：优先显式 tool_call_timeout
-// 配置（limits.tool_call_timeout；0 = 无限制）；未配置时兜底 30 分钟
-// （旧 30s 兜底会掐断子代理的长命令）。
+// 配置（limits.tool_call_timeout；0 = 无限制）；当后台作业面常驻（asyncEnabled）
+// 时，同步 bash 的有效上限严格受 serialBashBudget（2 分钟）约束，超长任务分流到 bash_bg。
 func (r *Router) scopedToolTimeout(requestedSeconds int) time.Duration {
 	timeout := r.deps.ToolCallTimeout
 	if timeout <= 0 {
@@ -750,11 +821,35 @@ func (r *Router) scopedToolTimeout(requestedSeconds int) time.Duration {
 	if requestedSeconds > 0 {
 		timeout = time.Duration(requestedSeconds) * time.Second
 	}
+	if r.asyncEnabled() && timeout > serialBashBudget {
+		timeout = serialBashBudget
+	}
 	return timeout
 }
 
+func readFileDescription() string {
+	return "Read a file inside the bound project. Supports full-file reading (when both start_line and end_line are omitted) or 1-based inclusive line-range reading via optional start_line and/or end_line (specify neither, either, or both). Files exceeding the configured read_file_max_bytes size limit fail before reading; use read_tool_result to inspect archived large tool outputs."
+}
+
 func readFileSchema() map[string]interface{} {
-	return map[string]interface{}{"type": "object", "properties": map[string]interface{}{"path": map[string]interface{}{"type": "string"}, "start_line": map[string]interface{}{"type": "integer"}, "end_line": map[string]interface{}{"type": "integer"}}, "required": []string{"path"}}
+	return map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"path": map[string]interface{}{
+				"type":        "string",
+				"description": "Relative path to the file inside the bound project.",
+			},
+			"start_line": map[string]interface{}{
+				"type":        "integer",
+				"description": "Optional 1-based inclusive start line (omit to start from line 1).",
+			},
+			"end_line": map[string]interface{}{
+				"type":        "integer",
+				"description": "Optional 1-based inclusive end line (omit to read through end of file).",
+			},
+		},
+		"required": []string{"path"},
+	}
 }
 func grepSchema() map[string]interface{} {
 	return map[string]interface{}{"type": "object", "properties": map[string]interface{}{"pattern": map[string]interface{}{"type": "string"}, "path": map[string]interface{}{"type": "string"}, "glob": map[string]interface{}{"type": "string"}, "max_results": map[string]interface{}{"type": "integer"}}, "required": []string{"pattern"}}
@@ -774,11 +869,9 @@ func editFileSchema() map[string]interface{} {
 // serialBashBudget 是串行 bash 的时长预算：预期跑得更久的命令必须派发到后台作业面
 // （bash_bg），而不是把串行入口的 timeout 抬上去。
 //
-// 为什么这条线是必需的：串行命令占着整个回合——它跑多久，模型就多久做不了别的；
-// 而分钟级的构建/测试/安装/下载恰好是后台化最划算的形状（派发即回执、结果分次取回、
-// 途中能做别的）。5 分钟是"人已经会去泡杯茶"的量级；这个数字同时出现在工具描述、
-// 拒绝消息与系统提示词里，唯一的来源就是这里（见 serialBashBudgetLabel）。
-const serialBashBudget = 5 * time.Minute
+// 2 分钟是串行同步命令的硬分流线：同步 bash 仅用于有界快速检查与单包定向验证，
+// 超过 2 分钟的构建/测试/扫描一律分流到 bash_bg（派发即返回，由后台 board 自动回填）。
+const serialBashBudget = 2 * time.Minute
 
 // serialBashBudgetLabel 把预算写成给模型读的文案（"5 minutes"）。描述、错误消息与
 // 系统提示词用的是同一个词，且都从这里派生——数字改了文案跟着改，改不动的只有
@@ -805,7 +898,7 @@ func (r *Router) auditSerialTimeout(toolName string, requestedSeconds int) error
 		return nil
 	}
 	return fmt.Errorf("%s: timeout %ds 超过串行预算 %s；预期跑得更久的命令改用 bash_bg 派发"+
-		"（后台受管：派发即返回受理回执，取回走 bg_manage(op=fetch, handle)，终止走 op=kill）",
+		"（后台受管：派发即返回受理回执，取回走 bg_job_manage(op=fetch, handle)，终止走 op=kill）",
 		toolName, requestedSeconds, serialBashBudgetLabel())
 }
 

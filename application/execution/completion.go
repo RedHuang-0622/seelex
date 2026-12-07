@@ -136,7 +136,7 @@ func (application *CompletionApplication) asyncCompletionPrompt(record dto.Async
 	if summary := strings.TrimSpace(record.Summary); summary != "" {
 		fmt.Fprintf(&body, "- 摘要: %s\n", worktable.TruncateWorkEvidence(summary, application.evidenceChars()))
 	}
-	fmt.Fprintf(&body, "取回全文用 bg_manage(op=fetch, handle=%q)；确认不需要了用 bg_manage(op=done, handle=%q) 销项。",
+	fmt.Fprintf(&body, "取回全文用 bg_job_manage(op=fetch, handle=%q)；确认不需要了用 bg_job_manage(op=done, handle=%q) 销项。",
 		record.Handle, record.Handle)
 	return body.String()
 }
@@ -163,8 +163,8 @@ func (application *CompletionApplication) teamworkCompletionPrompt(record dto.Te
 		fmt.Fprintf(&body, "- 摘要: %s\n", worktable.TruncateWorkEvidence(summary, application.evidenceChars()))
 	}
 	fmt.Fprintf(&body,
-		"读结论用 team_context（非消费读，不推进游标）；产物正文用 jobs_manage(op=observe|fetch, handle=%q)；"+
-			"复核完用 team_accept / team_fail 收口（accept 才会打开下游依赖闸门）。",
+		"读结论用 subagent_context（非消费读，不推进游标）；产物正文用 subagent_manage(op=observe|fetch, handle=%q)；"+
+			"审查期保留子代理上下文，复核通过后用 subagent_accept / subagent_fail 收口（通过后触发上下文 GC 并打开下游依赖闸门）。",
 		record.Handle)
 	return body.String()
 }

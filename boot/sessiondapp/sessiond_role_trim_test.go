@@ -117,7 +117,7 @@ func TestDotSessionDoesNotAssembleTeamworkBackend(t *testing.T) {
 	}
 	defer assembly.Close()
 	for _, tool := range assembly.Runtime.AllTools() {
-		if strings.HasPrefix(tool.Name, "team_") || tool.Name == "jobs_manage" {
+		if strings.HasPrefix(tool.Name, "team_") || tool.Name == "subagent_manage" {
 			t.Errorf("dot-session 注册表不应出现 teamwork 工具 %q", tool.Name)
 		}
 	}

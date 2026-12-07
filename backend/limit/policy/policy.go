@@ -144,7 +144,7 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 				// jobs_manage 是 Seele jobs 的**通用管理工具**（observe/fetch/kill/done），
 				// 也管理 teammate 等非 shell 作业，因此留在项目写簇；bash_bg / bg_manage
 				// 只管理本会话 shell 执行体，归独立的 bash 簇。
-				"jobs_manage",
+				"subagent_manage",
 				"todo_init", "todo_add", "todo_done",
 				"todolist_init", "todolist_add", "todolist_done",
 				"task_add", "taskadd",
@@ -246,7 +246,7 @@ func DefaultPermissionGroupList() []toolspermission.PermissionGroup {
 			Name:    GroupBash,
 			Mode:    BitExecute,
 			Default: toolspermission.ActionAllow,
-			Match:   []string{"bash", "bash_bg", "bg_manage"},
+			Match:   []string{"bash", "bash_bg", "bg_job_manage"},
 		},
 	}
 }

@@ -35,6 +35,10 @@ type JobEvent struct {
 	Title string
 	// Running = true：刚派发成功；false：已到终态（finish 完成）。
 	Running bool
+	// State / ExitCode / Summary 在 Running == false 时携带执行体判定的终态事实。
+	State    string
+	ExitCode int
+	Summary  string
 	// At 是事实发生时刻（观察口自己的时间，不是落盘序号）。
 	At time.Time
 }

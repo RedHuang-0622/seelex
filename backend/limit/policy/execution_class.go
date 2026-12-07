@@ -63,7 +63,7 @@ var toolClassOverrides = map[string]dto.ExecutionClass{
 	"computer_wait":           dto.ExecutionClassDesktop,
 	// jobs_manage 归 rw（管理面易被误读为"写项目"），但它只操作作业表（进程内
 	// 状态 + 终止既有进程），不创建进程、不写文件。
-	"jobs_manage": dto.ExecutionClassPure,
+	"subagent_manage": dto.ExecutionClassPure,
 	// get_time 归 ro，但它是纯进程内计算（连文件面都不碰）。
 	"get_time": dto.ExecutionClassPure,
 }

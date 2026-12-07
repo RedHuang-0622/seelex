@@ -45,7 +45,7 @@ func (g ItemGate) Next() string {
 	case ItemGateDone:
 		return "无需动作"
 	case ItemGateJobRunning:
-		return "等它的回执（尾插会先合并、再插回执）；要现在停掉就用 jobs_manage(op=kill, handle=…)"
+		return "等它的回执（尾插会先合并、再插回执）；要现在停掉就用 subagent_manage(op=kill, handle=…)"
 	case ItemGateJobInterrupted:
 		return "直接 team_dispatch 重派（复用同一会话号，上下文记忆还在）"
 	case ItemGateMerge:

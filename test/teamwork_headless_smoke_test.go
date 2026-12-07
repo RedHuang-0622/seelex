@@ -740,7 +740,7 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 	for _, tool := range smoke.harness.runtime.VisibleTools(ctx) {
 		visible[tool.Name] = true
 	}
-	for _, name := range []string{"goal_begin", "goal_done", "subagent_dispatch", "subagent_accept", "subagent_fail", "subagent_items", "subagent_context", "jobs_manage"} {
+	for _, name := range []string{"goal_begin", "goal_done", "subagent_dispatch", "subagent_accept", "subagent_fail", "subagent_items", "subagent_context", "subagent_manage"} {
 		if !visible[name] {
 			t.Fatalf("P1 断言失败：注入 teamwork 后工具面缺少 %s（可见工具：%v）", name, visible)
 		}
@@ -871,7 +871,7 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 	if !strings.Contains(body, "team_context") || !strings.Contains(body, "team_accept / team_fail") {
 		t.Fatalf("P5 断言失败：自动返回的正文没给出收口姿势：%q", body)
 	}
-	if strings.Contains(body, "bg_manage(op=fetch") {
+	if strings.Contains(body, "bg_job_manage(op=fetch") {
 		t.Fatalf("P5 断言失败：正文指错了取回工具（teammate 作业在 jobs_manage 一侧）：%q", body)
 	}
 	smoke.report.add("P5 自动返回", "空闲会话被起回合；正文含 team_context/team_accept，未指向 bg_manage")

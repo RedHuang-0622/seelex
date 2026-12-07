@@ -754,7 +754,7 @@ func (c *Coordinator) AcceptItem(ctx context.Context, itemID, note string) error
 		// 尾插已走完（合并 → 回执 → 状态）：链尾该动的地方，放行。
 	case storeteamwork.ItemRunning:
 		if c.jobRunning(item.Handle) {
-			return fmt.Errorf("teamwork: 工作项 %q 还在跑（handle %s 的作业状态是 running），不能验收——先等它的回执（尾插会先合并、再插回执），或先 jobs_manage(op=kill, handle=\"%s\") 把它停掉，那时现场才归你处置",
+			return fmt.Errorf("teamwork: 工作项 %q 还在跑（handle %s 的作业状态是 running），不能验收——先等它的回执（尾插会先合并、再插回执），或先 subagent_manage(op=kill, handle=\"%s\") 把它停掉，那时现场才归你处置",
 				item.ID, item.Handle, item.Handle)
 		}
 	case storeteamwork.ItemFailed:

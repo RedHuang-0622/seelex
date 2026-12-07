@@ -21,14 +21,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/RedHuang-0622/Seele/jobs"
-	"github.com/RedHuang-0622/Seele/jobs/builtin"
 	teamdomain "github.com/RedHuang-0622/seelex/backend/multiagent/team"
 	tooljobs "github.com/RedHuang-0622/seelex/backend/tool/jobs"
 
@@ -220,14 +218,12 @@ func (r *Runtime) registerTeamworkTools() {
 		return
 	}
 	r.registerUnifiedGoalSubagentTools()
-	// jobs_manage：框架通用管理工具（jobs/builtin）。簇属按 seelex 的路由组表声明，
-	// 与 bash_bg/bg_manage 同组（它就是对作业面的读/写/销项）。
+	// subagent_manage：子代理/团队作业表（bteam-*）的非阻塞管理工具（替代旧 jobs_manage）。
 	r.teamworkMu.Lock()
 	manager := r.teamworkJobs
 	r.teamworkMu.Unlock()
-	if manager != nil && r.registry != nil && r.registry.Registry != nil {
-		provider := builtin.New(manager, builtin.WithMeta(policy.DeclaredToolMeta("jobs_manage")))
-		_ = r.registry.Registry.Register(provider)
+	if manager != nil {
+		r.registerSubagentManageTool(manager)
 	}
 }
 
@@ -362,7 +358,7 @@ func (r *Runtime) teamDispatchHandler(ctx context.Context, argsJSON string) (str
 			// 装配读数：这一轮真的会按哪份装配跑（**失灵在这里被说出来**——plan 的回执
 			// 表达不了它，见 dispatchAssemblyReading）。
 			"plugin_face": r.dispatchAssemblyReading(ctx, coordinator, dispatchItemRole(ctx, coordinator, itemID)),
-			"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 jobs_manage(op=observe/fetch) 或 goal_join 观察。",
+			"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 subagent_manage(op=observe/fetch) 或 goal_join 观察。",
 		})
 	}
 	if raw.Workspace != "" {
@@ -377,7 +373,7 @@ func (r *Runtime) teamDispatchHandler(ctx context.Context, argsJSON string) (str
 	return jsonReceipt(map[string]any{
 		"ok": true, "handle": string(handle),
 		"plugin_face": r.dispatchAssemblyReading(ctx, coordinator, role),
-		"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 jobs_manage(op=observe/fetch) 或 goal_join 观察。",
+		"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 subagent_manage(op=observe/fetch) 或 goal_join 观察。",
 	})
 }
 

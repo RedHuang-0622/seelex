@@ -1,0 +1,76 @@
+package registry
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestBgManageSchemaHasNoWaitMSAndReturnsImmediately(t *testing.T) {
+	props, ok := jobManageSchema()["properties"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("jobManageSchema missing properties")
+	}
+	if _, exists := props["wait_ms"]; exists {
+		t.Fatal("bg_manage schema must not expose blocking wait_ms parameter")
+	}
+
+	router := asyncTestRouter(t, true)
+	ctx := asyncTestCtx(t.TempDir(), "sess-nonblock")
+	ack := dispatchForTest(t, router, ctx, "sleep 30")
+	t.Cleanup(func() {
+		_, _ = manageForTest(t, router, ctx, "kill", ack.Handle)
+		if run, ok := router.async.snapshot(ack.Handle); ok {
+			select {
+			case <-run.done:
+			case <-time.After(15 * time.Second):
+			}
+		}
+	})
+
+	start := time.Now()
+	raw, err := router.scopedJobManage(ctx, `{"op":"fetch","handle":"`+ack.Handle+`","wait_ms":30000}`)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("bg_manage fetch failed: %v", err)
+	}
+	if elapsed > 1*time.Second {
+		t.Fatalf("bg_manage fetch blocked for %v; must return immediately without waiting", elapsed)
+	}
+	var payload asyncPayload
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if payload.State != asyncStateRunning {
+		t.Fatalf("state = %q, want running", payload.State)
+	}
+}
+
+func TestBashBgSubprocessReceivesImmediateEOFOnStdin(t *testing.T) {
+	router := asyncTestRouter(t, true)
+	ctx := asyncTestCtx(t.TempDir(), "sess-stdin-eof")
+	cmd := "cat"
+	if strings.Contains(strings.ToLower(ResolveShellFact().Name), "powershell") {
+		cmd = "[Console]::In.ReadToEnd()"
+	}
+	ack := dispatchForTest(t, router, ctx, cmd)
+
+	run, ok := router.async.snapshot(ack.Handle)
+	if !ok {
+		t.Fatalf("missing run for %s", ack.Handle)
+	}
+	select {
+	case <-run.done:
+	case <-time.After(8 * time.Second):
+		_, _ = manageForTest(t, router, ctx, "kill", ack.Handle)
+		t.Fatal("background process reading stdin hung instead of receiving immediate EOF")
+	}
+	snap, ok := router.async.snapshot(ack.Handle)
+	if !ok {
+		t.Fatalf("snapshot missing after done")
+	}
+	if snap.state != asyncStateDone {
+		t.Fatalf("state = %q, want done (exit=%d)", snap.state, snap.exit)
+	}
+}

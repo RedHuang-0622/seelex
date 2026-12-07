@@ -46,7 +46,7 @@ var leaderSkillFiles = []string{
 var retirementMarkers = []string{"旧名", "旧口径", "已下线", "下线", "已删除", "已退场", "退役", "retired"}
 
 // toolMentionPattern 认模型面里**可能**是工具名的 token：goal/subagent 编排族 + 旧 team_* + 作业管理工具。
-var toolMentionPattern = regexp.MustCompile(`\b(goal_(?:plan|work|item|milestone|join|close)|subagent_[a-z_]+|team_[a-z_]+|bg_manage|jobs_manage)\b`)
+var toolMentionPattern = regexp.MustCompile(`\b(goal_(?:plan|work|item|milestone|join|close)|subagent_[a-z_]+|team_[a-z_]+|bg_job_manage|bg_manage|jobs_manage)\b`)
 
 // toolFaceNonToolTokens 是"长得像工具名但其实不是"的登记表，每条都要写明理由。
 var toolFaceNonToolTokens = map[string]string{

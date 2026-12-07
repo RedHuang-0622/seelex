@@ -43,8 +43,11 @@ func TestJobManageFetchManyReturnsWholeBatch(t *testing.T) {
 	for _, marker := range markers {
 		handles = append(handles, dispatchForTest(t, router, ctx, "echo "+marker).Handle)
 	}
+	for _, handle := range handles {
+		waitAsyncTerminalForTest(t, router, handle)
+	}
 
-	payload, err := manageBatchForTest(t, router, ctx, "fetch", handles, 30000)
+	payload, err := manageBatchForTest(t, router, ctx, "fetch", handles, 0)
 	if err != nil {
 		t.Fatalf("批量取回: %v", err)
 	}
@@ -105,8 +108,8 @@ func TestJobManageFetchManySharesWaitBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("批量取回: %v", err)
 	}
-	if elapsed > 5*time.Second {
-		t.Fatalf("整批等待用了 %v：预算被逐条重复？（一次调用只该有一份预算）", elapsed)
+	if elapsed > 1*time.Second {
+		t.Fatalf("非阻塞批量取回耗时 %v：bg_manage 不应阻塞等待", elapsed)
 	}
 	if payload.Status != "progress" {
 		t.Fatalf("仍在跑时 status = %q, want progress（%+v）", payload.Status, payload)

@@ -254,6 +254,9 @@ func (service *Service) assembleConversationTurnComponents() {
 				runtime.NotifyContinuation(sessionID)
 			}
 		},
+		FlushDraftOnInterrupt: func(sessionID, requestID string) {
+			_, _ = completion.Persist(sessionID, requestID, context.Canceled)
+		},
 	})
 	start := applicationconversation.NewTurnStart(applicationconversation.TurnStartDeps{
 		ViewMu: &service.ViewMu,

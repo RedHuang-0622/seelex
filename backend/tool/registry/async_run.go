@@ -239,9 +239,15 @@ func (r *Router) startInlineJob(ctx context.Context, run asyncRun, spec JobSpec)
 // 执行必经执行网关（2026-11-20 沙箱改造 M3）：进程树装配与沙箱策略都在
 // backend/limit/sandbox 的 provider 里，作业表保存统一的 SandboxProcess 而不是
 // 裸 *exec.Cmd——strict 档能力不足在 Start 内 fail closed，cwd_gate 档行为不变。
-func (r *Router) startAsync(ctx context.Context, run asyncRun, command, workdir string) error {
+func (r *Router) startAsync(ctx context.Context, run asyncRun, command, workdir string, timeoutSec int) error {
 	shell, shellArgs := scopedBashCommand(command)
-	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), asyncHardCap)
+	capDuration := asyncHardCap
+	if timeoutSec > 0 {
+		if requested := time.Duration(timeoutSec) * time.Second; requested < capDuration {
+			capDuration = requested
+		}
+	}
+	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), capDuration)
 
 	file, err := os.Create(run.logPath)
 	if err != nil {
@@ -249,6 +255,7 @@ func (r *Router) startAsync(ctx context.Context, run asyncRun, command, workdir 
 		return fmt.Errorf("bash: 无法创建后台输出文件: %w", err)
 	}
 	// stdout+stderr 交错写同一文件：顺序本身是信息（同一次报错的上下文）。
+	// Stdin 显式保持 nil（os.DevNull / 立即 EOF），防止非交互后台子进程读 tty 永久挂死。
 	writer := &cappedLogWriter{registry: r.async, handle: run.handle, file: file, remain: asyncLogCap}
 	req := ExecutionRequest{
 		Tool:              "bash_bg",
@@ -259,6 +266,7 @@ func (r *Router) startAsync(ctx context.Context, run asyncRun, command, workdir 
 		Workdir:           workdir,
 		ShellPath:         shell,
 		ShellArgs:         shellArgs,
+		Stdin:             nil,
 		Stdout:            writer,
 		Stderr:            writer,
 	}

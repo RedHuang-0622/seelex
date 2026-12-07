@@ -14,7 +14,7 @@ import (
 // 验收闸门的判据（2026-10-15 审计 D2）：**按作业状态**，不按"句柄还在不在册"。
 //
 // 旧口径用"在册"当"还在飞"的代理，于是终态行留在表里时闸门继续拒——拒绝文案给出的出路
-// （`jobs_manage(op=kill)`）对一条已经跑完的作业毫无意义，验收被卡在一句办不到的指示上。
+// （`subagent_manage(op=kill)`）对一条已经跑完的作业毫无意义，验收被卡在一句办不到的指示上。
 // 三条用例分别钉住：终态即放行、真在跑仍然拒、验收会把那条作业行结清。
 
 // TestAcceptPassesOnceTheJobIsTerminal：作业已终态（哪怕那一行还在册）→ 验收必须放行。
@@ -74,7 +74,7 @@ func TestAcceptStillRefusesARunningJob(t *testing.T) {
 		t.Fatalf("作业在跑时验收必须被拒，得到 %v", err)
 	}
 	// 拒绝文案必须给出**可达**的出路：这条作业确实还在跑，kill 是能照做的下一步。
-	if !strings.Contains(err.Error(), "jobs_manage(op=kill") {
+	if !strings.Contains(err.Error(), "subagent_manage(op=kill") {
 		t.Fatalf("拒绝文案必须给出可达的下一步（团队作业表用 jobs_manage）：%v", err)
 	}
 	if item := itemState(t, fixture, "wi-req"); storeteamwork.WorkItemStatusOrPending(item) != storeteamwork.ItemRunning {
@@ -84,7 +84,7 @@ func TestAcceptStillRefusesARunningJob(t *testing.T) {
 
 // TestAcceptRetiresTheSettledJobRow：验收 = 这件事结清（计划销项 + 作业行销项）。
 //
-// 销项不再寄存在 leader 的自觉上（旧口径要求谁想起来谁调 `jobs_manage(op=done)`）。
+// 销项不再寄存在 leader 的自觉上（旧口径要求谁想起来谁调 `subagent_manage(op=done)`）。
 func TestAcceptRetiresTheSettledJobRow(t *testing.T) {
 	fixture := newItemFixture(t, 6)
 	setupItemPlan(t, fixture)

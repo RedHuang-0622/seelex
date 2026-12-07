@@ -112,11 +112,32 @@ func (a *fileSystemActor) Edit(path, oldString, newString string) (int, error) {
 		return 0, err
 	}
 	text := string(content)
-	if !strings.Contains(text, oldString) {
+	hasCRLF := strings.Contains(text, "\r\n")
+	if strings.Contains(text, oldString) {
+		count := strings.Count(text, oldString)
+		replacement := newString
+		if hasCRLF && strings.Contains(replacement, "\n") && !strings.Contains(replacement, "\r\n") {
+			replacement = strings.ReplaceAll(replacement, "\n", "\r\n")
+		}
+		if err := writeFileNoFollow(path, []byte(strings.ReplaceAll(text, oldString, replacement))); err != nil {
+			return 0, err
+		}
+		return count, nil
+	}
+	// Canonical EOL Adapter：当原文件与锚点的换行风格（CRLF vs LF）不一致时，
+	// 统一为 LF 完成匹配与替换，再按原文件 EOL 风格还原写回。
+	normText := strings.ReplaceAll(text, "\r\n", "\n")
+	normOld := strings.ReplaceAll(oldString, "\r\n", "\n")
+	if !strings.Contains(normText, normOld) {
 		return 0, os.ErrNotExist // 调用方转译为 "old_string not found"
 	}
-	count := strings.Count(text, oldString)
-	if err := writeFileNoFollow(path, []byte(strings.ReplaceAll(text, oldString, newString))); err != nil {
+	normNew := strings.ReplaceAll(newString, "\r\n", "\n")
+	count := strings.Count(normText, normOld)
+	updated := strings.ReplaceAll(normText, normOld, normNew)
+	if hasCRLF {
+		updated = strings.ReplaceAll(updated, "\n", "\r\n")
+	}
+	if err := writeFileNoFollow(path, []byte(updated)); err != nil {
 		return 0, err
 	}
 	return count, nil

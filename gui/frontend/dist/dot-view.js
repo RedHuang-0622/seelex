@@ -712,6 +712,8 @@ export function renderDotOpsPanel(dot, plugins = [], workspaces = []) {
         </label>
       </section>
 
+      <div class="dot-ops-splitter" role="separator" aria-orientation="vertical" aria-label="拖拽调整左右栏宽度" title="拖拽调整宽度，双击恢复默认" tabindex="0" data-dot-ops-splitter></div>
+
       <section class="dot-ops-col">
         ${renderDotWorkspacePickerSection(routes, workspaces)}
 
@@ -775,6 +777,7 @@ export function renderDotCreateStage(plugins = [], workspaces = []) {
           </label>
         </div>
       </section>
+      <div class="dot-ops-splitter" role="separator" aria-orientation="vertical" aria-label="拖拽调整左右栏宽度" title="拖拽调整宽度，双击恢复默认" tabindex="0" data-dot-ops-splitter></div>
       <section class="dot-ops-col">
         ${renderDotWorkspacePickerSection([], workspaces)}
       </section>

@@ -271,7 +271,7 @@ func TeamItemsSchema() map[string]interface{} {
 
 func TeamJoinDescription() string {
 	return "Bounded join: wait up to budget_ms for the given handles, then return their read-only records. " +
-		"Use it only at a real dependency point; it observes but never consumes output (that is jobs_manage op=fetch)."
+		"Use it only at a real dependency point; it observes but never consumes output (that is subagent_manage op=fetch)."
 }
 
 func TeamJoinSchema() map[string]interface{} {

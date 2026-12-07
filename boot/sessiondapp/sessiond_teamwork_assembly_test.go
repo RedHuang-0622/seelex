@@ -27,7 +27,7 @@ func TestRunSessionAssemblyRegistersTeamworkToolsInSplitHost(t *testing.T) {
 	for _, name := range []string{
 		"subagent_dispatch", "subagent_message", "subagent_context", "subagent_items",
 		"subagent_accept", "subagent_fail", "subagent_recover",
-		"jobs_manage",
+		"subagent_manage",
 	} {
 		if !registered[name] {
 			t.Errorf("split sessiond did not register %s", name)

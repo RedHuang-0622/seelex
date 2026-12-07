@@ -973,7 +973,7 @@ function structuredInvocationSummary(name, parsed) {
   if (name === "read_batch" && Array.isArray(parsed.paths)) {
     return `读取 ${parsed.paths.length} 个路径`;
   }
-  if (name === "bg_manage" || name === "jobs_manage") {
+  if (name === "bg_job_manage" || name === "subagent_manage" || name === "bg_manage" || name === "jobs_manage") {
     if (parsed.op === undefined && parsed.handle === undefined && !Array.isArray(parsed.handles)) return "";
     const op = String(parsed.op ?? "").trim();
     const handle = String(parsed.handle ?? "").trim();

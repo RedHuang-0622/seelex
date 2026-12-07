@@ -121,8 +121,9 @@ func TestStopLeavesBackgroundSubprocessRunning(t *testing.T) {
 	// 停止按钮：只取消回合 ctx，不碰后台句柄表。
 	stop()
 
-	// 取回走同一会话的新 ctx：停止命中的是回合，不是会话。
-	final := pollForTest(t, router, asyncTestCtx(root, "sess-stop"), ack.Handle, 10000)
+	// 等后台作业正常跑完，再用同一会话的新 ctx 非阻塞取回。
+	waitAsyncTerminalForTest(t, router, ack.Handle)
+	final := pollForTest(t, router, asyncTestCtx(root, "sess-stop"), ack.Handle, 0)
 	if final.State != asyncStateDone || final.ExitCode != 0 {
 		t.Fatalf("后台作业被停止按钮连累了: %+v", final)
 	}

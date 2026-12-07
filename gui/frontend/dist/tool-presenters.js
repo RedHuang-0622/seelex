@@ -280,6 +280,6 @@ function bgJobsPresenter(tool) {
   });
 }
 
-for (const name of ["read_batch", "bg_manage", "fork_subagents", "jobs_manage"]) {
+for (const name of ["read_batch", "bg_job_manage", "subagent_manage", "bg_manage", "fork_subagents", "jobs_manage"]) {
   registerToolPresenter(name, bgJobsPresenter);
 }

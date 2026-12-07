@@ -490,23 +490,6 @@ func TestAsyncCappedWriterTruncatesWithoutShortWrite(t *testing.T) {
 	}
 }
 
-func TestClampAsyncWaitMS(t *testing.T) {
-	cases := []struct {
-		in   int
-		want int
-	}{
-		{-1, 0},
-		{0, asyncDefaultWaitMS},
-		{1500, 1500},
-		{asyncMaxWaitMS + 1, asyncMaxWaitMS},
-	}
-	for _, testCase := range cases {
-		if got := clampAsyncWaitMS(testCase.in); got != testCase.want {
-			t.Fatalf("clampAsyncWaitMS(%d) = %d, want %d", testCase.in, got, testCase.want)
-		}
-	}
-}
-
 // ── 开关：schema、注册与 handler 三处必须同步 ────────────────────────────
 
 type capturedTool struct {
@@ -547,7 +530,7 @@ func bashPropertyNames(t *testing.T, tool capturedTool) map[string]bool {
 // （不得静默按同步执行）。
 func TestJobCapabilityGatesSchemaAndRegistration(t *testing.T) {
 	off := captureRegisteredTools(t, false)
-	for _, name := range []string{"bash_bg", "read_batch", "bg_manage"} {
+	for _, name := range []string{"bash_bg", "read_batch", "bg_job_manage"} {
 		if _, present := off[name]; present {
 			t.Fatalf("切片关闭时不该注册 %s", name)
 		}
@@ -567,7 +550,7 @@ func TestJobCapabilityGatesSchemaAndRegistration(t *testing.T) {
 	}
 
 	on := captureRegisteredTools(t, true)
-	for _, name := range []string{"bash_bg", "read_batch", "bg_manage"} {
+	for _, name := range []string{"bash_bg", "read_batch", "bg_job_manage"} {
 		if _, present := on[name]; !present {
 			t.Fatalf("切片打开时必须注册 %s", name)
 		}
@@ -578,8 +561,8 @@ func TestJobCapabilityGatesSchemaAndRegistration(t *testing.T) {
 	if !strings.Contains(on["bash_bg"].description, "acceptance receipt") {
 		t.Fatalf("bash_bg 描述必须点明回执不含命令输出: %q", on["bash_bg"].description)
 	}
-	if !strings.Contains(on["bg_manage"].description, "consumer-style") {
-		t.Fatalf("bg_manage 描述必须点明取回是消费式: %q", on["bg_manage"].description)
+	if !strings.Contains(on["bg_job_manage"].description, "consumer-style") {
+		t.Fatalf("bg_manage 描述必须点明取回是消费式: %q", on["bg_job_manage"].description)
 	}
 }
 
@@ -595,7 +578,7 @@ func TestBashFamilyRoutingTable(t *testing.T) {
 	}{
 		{"bash", policy.GroupBash},
 		{"bash_bg", policy.GroupBash},
-		{"bg_manage", policy.GroupBash},
+		{"bg_job_manage", policy.GroupBash},
 		{"read_batch", policy.GroupRO},
 	}
 	groups := policy.DefaultPermissionGroupList()

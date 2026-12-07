@@ -659,19 +659,19 @@ func (a *SessiondApp) wireJobReporter(host *SessiondHost, assembly *SessionAssem
 	}
 	sessionID := a.opts.SessionID
 	var mu sync.Mutex
-	report := func(handle, kind, title string, running bool) {
+	report := func(event toolreg.JobEvent) {
 		mu.Lock()
 		defer mu.Unlock()
 		var err error
-		if running {
-			err = host.ReportJobStarted(handle, kind, title)
+		if event.Running {
+			err = host.ReportJobStarted(event.Handle, event.Kind, event.Title)
 		} else {
-			err = host.ReportJobFinished(handle)
+			err = host.ReportJobFinishedDetail(event.Handle, event.Kind, event.Title, event.State, event.ExitCode, event.Summary)
 		}
 		if err != nil {
 			_, _ = fmt.Fprintf(a.opts.ErrOut,
 				"[sessiond] 作业生命周期上报失败（handle=%s running=%v）：%v（板子这一刻看不到它）\n",
-				handle, running, err)
+				event.Handle, event.Running, err)
 		}
 	}
 	assembly.Runtime.SetJobObserver(func(event toolreg.JobEvent) {
@@ -679,10 +679,11 @@ func (a *SessiondApp) wireJobReporter(host *SessiondHost, assembly *SessionAssem
 			// 别的会话的作业（subagent/teammate 在自己的会话里跑）：本宿主只报自己的。
 			return
 		}
-		report(event.Handle, event.Kind, event.Title, event.Running)
+		report(event)
 	})
 	for _, event := range assembly.Runtime.RunningJobsFor(sessionID) {
-		report(event.Handle, event.Kind, event.Title, true)
+		event.Running = true
+		report(event)
 	}
 	return nil
 }

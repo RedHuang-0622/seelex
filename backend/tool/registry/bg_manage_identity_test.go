@@ -89,7 +89,7 @@ func TestBgManageRefusesHandlesFromOtherTables(t *testing.T) {
 				t.Fatalf("op=%s handle=%q（%s）必须被拒：跨表句柄不许在本表执行",
 					op, testCase.handle, testCase.name)
 			}
-			if !strings.Contains(err.Error(), "jobs_manage") {
+			if !strings.Contains(err.Error(), "subagent_manage") {
 				t.Fatalf("op=%s handle=%q 的拒绝文案必须点名对偶工具 jobs_manage：%v",
 					op, testCase.handle, err)
 			}

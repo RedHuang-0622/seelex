@@ -953,8 +953,19 @@ func (h *SessiondHost) ReportJobStarted(handle, kind, title string) error {
 // 只报**执行体判定的终态**（finish 之后），不按墙钟猜：报早了等于把还在跑的作业
 // 从板上抹掉，板子随后就会把它当空闲淘汰——而作业的进程还活着。
 func (h *SessiondHost) ReportJobFinished(handle string) error {
+	return h.ReportJobFinishedDetail(handle, "", "", "", 0, "")
+}
+
+// ReportJobFinishedDetail 上报带终态摘要的后台作业收口（`job.finished`）。
+func (h *SessiondHost) ReportJobFinishedDetail(handle, kind, title, state string, exitCode int, summary string) error {
 	return h.emit(contracthub.HostEventJobFinished, contracthub.JobEventPayload{
-		Handle: handle, Epoch: h.Upid().Epoch,
+		Handle:      handle,
+		Kind:        kind,
+		Title:       title,
+		Epoch:       h.Upid().Epoch,
+		State:       state,
+		ExitCode:    exitCode,
+		TailSummary: summary,
 	})
 }
 

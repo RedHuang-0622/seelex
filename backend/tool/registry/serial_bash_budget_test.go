@@ -55,6 +55,10 @@ func TestSerialBashBudgetKeepsItsBoundary(t *testing.T) {
 	if err := asyncTestRouter(t, false).auditSerialTimeout("bash", 3600); err != nil {
 		t.Fatalf("作业面关闭时不得拒绝长命令（没有 bash_bg 可派发）：%v", err)
 	}
+	capped := NewRouter(Deps{AsyncExecEnabled: true, ToolCallTimeout: 30 * time.Minute})
+	if got := capped.scopedToolTimeout(0); got != serialBashBudget {
+		t.Fatalf("asyncEnabled=true 时未传 timeout 必须收敛到 serialBashBudget (%v)，got %v", serialBashBudget, got)
+	}
 }
 
 // TestSerialBashBudgetLeavesNormalCallsAlone：预算之内的命令真的照跑（审查不是
@@ -99,7 +103,7 @@ func TestSerialBashBudgetLabelMatchesBudget(t *testing.T) {
 // 改预算忘改提示词就是红。
 func TestSerialBashBudgetAgreesWithPrompt(t *testing.T) {
 	instructions := promptassets.SystemInstructions()
-	for _, required := range []string{"Long-Running Commands", serialBashBudgetLabel(), "bash_bg", "bg_manage(op=fetch, handle)"} {
+	for _, required := range []string{"Long-Running Commands", serialBashBudgetLabel(), "bash_bg", "bg_job_manage(op=fetch, handle)"} {
 		if !strings.Contains(instructions, required) {
 			t.Fatalf("系统提示词缺少串行预算规则的 %q", required)
 		}

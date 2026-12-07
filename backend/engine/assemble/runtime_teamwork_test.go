@@ -98,7 +98,7 @@ func TestTeamworkToolsRegisteredOnlyWithBackend(t *testing.T) {
 		t.Fatalf("SetTeamworkBackend: %v", err)
 	}
 	r.registerTeamworkTools()
-	for _, name := range []string{"goal_plan", "subagent_dispatch", "goal_join", "goal_milestone", "goal_close", "jobs_manage"} {
+	for _, name := range []string{"goal_plan", "subagent_dispatch", "goal_join", "goal_milestone", "goal_close", "subagent_manage"} {
 		if _, ok := r.registry.FindTool(name); !ok {
 			t.Fatalf("注入 backend 后 %s 应在工具面里", name)
 		}

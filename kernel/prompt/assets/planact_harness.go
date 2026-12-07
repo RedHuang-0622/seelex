@@ -60,7 +60,7 @@ func PlanActHarnessCases() []PlanActHarnessCase {
 			Effort:      "high",
 			UserRequest: "并行调研多个模块后汇总。",
 			Expected:    "允许 fork_subagents 派发隔离子代理：每条有独立 Session/worktree，句柄经 bg_manage 取回。",
-			Required:    []string{"fork_subagents", "own Session and worktree", "bg_manage(op=fetch, handle)"},
+			Required:    []string{"fork_subagents", "own Session and worktree", "bg_job_manage(op=fetch, handle)"},
 		},
 		{
 			Name:        "visual-answer-routes-to-skill",
@@ -74,7 +74,7 @@ func PlanActHarnessCases() []PlanActHarnessCase {
 			Effort:      "high",
 			UserRequest: "跑完整测试套件，跑的时候继续把审查做完。",
 			Expected:    "分钟级命令走后台作业面（bash_bg 派发 + bg_manage 取回）；有界检查或作业面关闭时走串行 bash。",
-			Required:    []string{"Long-Running Commands:", "bash_bg", "bg_manage", "when `bash_bg` is absent"},
+			Required:    []string{"Long-Running Commands:", "bash_bg", "bg_job_manage", "when `bash_bg` is absent"},
 		},
 	}
 }

@@ -54,10 +54,11 @@ type Options struct {
 type Residency struct {
 	opts Options
 
-	mu      sync.Mutex
-	busy    map[string]*sessionState
-	durable map[string]map[contracthub.BusyReason]map[string]struct{}
-	restore BusyRestoreReport
+	mu              sync.Mutex
+	busy            map[string]*sessionState
+	durable         map[string]map[contracthub.BusyReason]map[string]struct{}
+	lastFinishedJob map[string]contracthub.JobEventPayload
+	restore         BusyRestoreReport
 }
 
 // New 装配驻留 unit。它不做任何盘面 IO：重建由调用方在"开始服务之前"显式调 Restore。
@@ -217,7 +218,7 @@ func (r *Residency) NoteJob(sessionID, handle string, running bool) {
 }
 
 // NoteJobEvent 把一条宿主事件折成"是否还有作业在跑"（与 NoteTurnEvent 同一取向：
-// 只认事件，不认任何受理回执）。
+// 只认事件，不认任何受理回执）。job.finished 时顺带保存终态摘要供控制板读面消费。
 func (r *Residency) NoteJobEvent(sessionID, kind string, payload json.RawMessage) {
 	switch kind {
 	case contracthub.HostEventJobStarted, contracthub.HostEventJobFinished:
@@ -227,6 +228,22 @@ func (r *Residency) NoteJobEvent(sessionID, kind string, payload json.RawMessage
 	var event contracthub.JobEventPayload
 	_ = json.Unmarshal(payload, &event)
 	r.NoteJob(sessionID, event.Handle, kind == contracthub.HostEventJobStarted)
+	if kind == contracthub.HostEventJobFinished && strings.TrimSpace(sessionID) != "" && strings.TrimSpace(event.Handle) != "" {
+		r.mu.Lock()
+		if r.lastFinishedJob == nil {
+			r.lastFinishedJob = make(map[string]contracthub.JobEventPayload)
+		}
+		r.lastFinishedJob[sessionID] = event
+		r.mu.Unlock()
+	}
+}
+
+// LastFinishedJob 返回某会话最近一次收口的后台作业终态载荷（只读投影）。
+func (r *Residency) LastFinishedJob(sessionID string) (contracthub.JobEventPayload, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ev, ok := r.lastFinishedJob[strings.TrimSpace(sessionID)]
+	return ev, ok
 }
 
 // setDurableLocked 在 durable 记账里加/摘一个身份（调用方必须已持有 mu）。

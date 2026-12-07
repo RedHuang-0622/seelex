@@ -46,7 +46,7 @@ var permissionToolNames = []string{
 	// 长期记忆：读面（ro）与写入面（rw 项目簇）；2026-10-30 新增
 	"memory_read", "memory_search", "memory_write", "memory_delete",
 	// jobs_manage：Seele jobs 通用管理工具（与 bash_bg/bg_manage 同组）
-	"jobs_manage",
+	"subagent_manage",
 	// rw 写簇（会话工作台）
 	"compact_context",
 	// rw 写簇（共享外设）

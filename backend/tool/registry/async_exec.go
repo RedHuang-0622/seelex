@@ -42,15 +42,9 @@ const (
 	asyncMaxRunning = 32
 	asyncMaxRecords = 256
 
-	// asyncHardCap 是后台命令的最长存活时间。同步路径的 scopedToolTimeout 不适用：
-	// 受理回执一返回，工具调用的 ctx 就失效了，执行体必须自带独立上限。
-	asyncHardCap = 30 * time.Minute
-
-	// asyncDefaultWaitMS / asyncMaxWaitMS 是 bg_manage(op=fetch) 的等待预算。上限同时是
-	// "单次工具调用最多钉住会话多久"的上限（不变量 I-22）：ChatStream 在工具执行
-	// 期间持有会话锁，用户输入与审批都要等它。
-	asyncDefaultWaitMS = 5000
-	asyncMaxWaitMS     = 60000
+	// asyncHardCap 是后台命令的最长存活时间（默认上限 10 分钟，可通过 bash_bg
+	// timeout 参数进一步收窄，也可由 bg_manage(op=kill) 或 board context 提前终止）。
+	asyncHardCap = 10 * time.Minute
 
 	// asyncPollTailBudget 是单次取回最多带回的增量字符数；asyncLogCap 是输出文件字节上限，
 	// 超了截断并在正文里说明——不封顶的话一条后台命令能撑爆磁盘也能烧光缓存预算。
@@ -576,7 +570,9 @@ func (g *asyncRegistry) finish(handle string, exitCode int) {
 	// 收口事实（在 defer 里、锁外通知）：终态只由执行体判定，这里不猜。
 	finished = &JobEvent{
 		Handle: handle, Kind: run.kind, SessionID: run.sessionID,
-		Title: run.description, Running: false, At: run.endedAt,
+		Title: run.description, Running: false,
+		State: state.String(), ExitCode: exitCode, Summary: summary,
+		At: run.endedAt,
 	}
 	// 关停时若还有句柄没关，close 删不掉；这里是补删点（文件已由 awaitAsync 关闭，
 	// 且没有人再读这个句柄）。别的执行体还在写的话这次删除照样失败，交给它自己的

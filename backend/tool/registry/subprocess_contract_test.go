@@ -88,7 +88,7 @@ func TestJobContractToolFaceRoutingTable(t *testing.T) {
 		// 命令执行簇：bash 及后台作业共同受 bash 权限约束。
 		{"bash", policy.GroupBash, "同步串行命令"},
 		{"bash_bg", policy.GroupBash, "后台受管：实现 §A.1 的 Add，回执不是结果"},
-		{"bg_manage", policy.GroupBash, "取回/终止/销项管的正是 bash 起的执行体"},
+		{"bg_job_manage", policy.GroupBash, "取回/终止/销项管的正是 bash 起的执行体"},
 		// 循环控制流 / 能力面。
 		{"task_complete", policy.GroupCTL, "结束 loop"},
 		{"fork_subagents", policy.GroupCTL, "派生执行结构"},

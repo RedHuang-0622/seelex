@@ -118,7 +118,7 @@ func encodeAsyncBatch(jobs []asyncPayload) ([]byte, error) {
 	if running > 0 {
 		status = "progress"
 		hint = fmt.Sprintf("%d 条件业里仍有 %d 条在跑：以上是本轮各自的增量，游标已推进。"+
-			"想把它们一次等到终态，就给 wait_ms 一个接近预期剩余时长的值再调一次。", len(jobs), running)
+			"切勿 sleep 或循环轮询；若无其它独立工作，可直接结束本轮等待后台 board 自动回填，或用 bg_job_manage(op=kill, handle) 终止。", len(jobs), running)
 	}
 	encoded, err := json.Marshal(asyncBatchPayload{Status: status, Count: len(jobs), Jobs: jobs, Hint: hint})
 	if err != nil {

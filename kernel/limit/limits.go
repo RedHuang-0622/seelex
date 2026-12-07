@@ -137,15 +137,16 @@ type Limits struct {
 	// Chapter 2 正文并入新帧时的并入量上限；超出部分退化为锚点（segment_id +
 	// request 首尾 + 一句话），细节靠 search_history / read_compressed_turn 回读。
 	// 该份正文是唯一进上下文、进缓存前缀的帧内容，不设上限会随帧数膨胀。
-	ContextFrameCarryTokens int `yaml:"context_frame_carry_tokens"`
-	ToolTokenOverhead       int `yaml:"tool_token_overhead"`   // 工具 token 估算开销
-	ContextMaxUnits         int `yaml:"context_max_units"`     // 上下文压缩扫描单元上限
-	MessageShardSize        int `yaml:"message_shard_size"`    // 会话存储分片条数
-	SummaryChars            int `yaml:"summary_chars"`         // 摘要截断字符数
-	TodoMaxItems            int `yaml:"todo_max_items"`        // todolist 清单项上限
-	WorkTableRows           int `yaml:"work_table_rows"`       // 工作表格（work table）最大行数
-	WalkTimeoutSec          int `yaml:"walk_timeout"`          // glob/grep 目录遍历超时（秒）
-	MaxToolResultChars      int `yaml:"max_tool_result_chars"` // 工具结果最大**字符数**（0 → 默认；超大结果归档为 result_ref）。与上面 context_* 那组"占预算 %"的 token 判据不是一套数：它只管"单条结果太长"，与上下文窗口/压缩阈值互不影响。存储侧另有 session_storage.big_tool_result_*（当前无生产调用方，见 store/storage_settings.go）
+	ContextFrameCarryTokens int   `yaml:"context_frame_carry_tokens"`
+	ToolTokenOverhead       int   `yaml:"tool_token_overhead"`   // 工具 token 估算开销
+	ContextMaxUnits         int   `yaml:"context_max_units"`     // 上下文压缩扫描单元上限
+	MessageShardSize        int   `yaml:"message_shard_size"`    // 会话存储分片条数
+	SummaryChars            int   `yaml:"summary_chars"`         // 摘要截断字符数
+	TodoMaxItems            int   `yaml:"todo_max_items"`        // todolist 清单项上限
+	WorkTableRows           int   `yaml:"work_table_rows"`       // 工作表格（work table）最大行数
+	WalkTimeoutSec          int   `yaml:"walk_timeout"`          // glob/grep 目录遍历超时（秒）
+	ReadFileMaxBytes        int64 `yaml:"read_file_max_bytes"`   // read_file 读取前文件大小上限（字节；0 → 默认 1 MiB）
+	MaxToolResultChars      int   `yaml:"max_tool_result_chars"` // 工具结果最大**字符数**（0 → 默认；超大结果归档为 result_ref）。与上面 context_* 那组"占预算 %"的 token 判据不是一套数：它只管"单条结果太长"，与上下文窗口/压缩阈值互不影响。存储侧另有 session_storage.big_tool_result_*（当前无生产调用方，见 store/storage_settings.go）
 	// SnapshotToolOutputChars 是**可见会话快照**的单条工具输出上限（0 →
 	// 默认 8000）。超过该值的输出只把前 N 字符的预览放进快照会话
 	// （message.content / tool.result），完整内容归档为 result_ref，前端
@@ -538,6 +539,7 @@ func DefaultLimits() Limits {
 		TodoMaxItems:            20,
 		WorkTableRows:           200,
 		WalkTimeoutSec:          30,
+		ReadFileMaxBytes:        1 << 20, // 1 MiB：read_file 读取前大小前置门禁
 		// fork 汇总窗口按子代理数 ×n 放大：4×2000 字结论 ≈ 24KB，默认
 		// 60000 字节（约 2 万汉字）给足余量——窗口是容灾上限不是截断线。
 		MaxToolResultChars:      60000,
@@ -729,6 +731,9 @@ func (l Limits) WithDefaults() Limits {
 	if l.WalkTimeoutSec == 0 {
 		l.WalkTimeoutSec = def.WalkTimeoutSec
 	}
+	if l.ReadFileMaxBytes == 0 {
+		l.ReadFileMaxBytes = def.ReadFileMaxBytes
+	}
 	if l.MaxToolResultChars == 0 {
 		l.MaxToolResultChars = def.MaxToolResultChars
 	}
@@ -853,7 +858,7 @@ func LoadLimits(path string) (Limits, error) {
 		check.ReferencePageSize < 0 || check.MaxReferencePageSize < 0 || check.GrepMaxResults < 0 ||
 		check.SessionNameRunes < 0 || check.PreflightRetry < 0 || check.OutputReserveTokens < 0 ||
 		check.ContextWindow < 0 ||
-		check.ToolTokenOverhead < 0 || check.ContextMaxUnits < 0 || check.MessageShardSize < 0 || check.SummaryChars < 0 || check.TodoMaxItems < 0 || check.WorkTableRows < 0 || check.WalkTimeoutSec < 0 ||
+		check.ToolTokenOverhead < 0 || check.ContextMaxUnits < 0 || check.MessageShardSize < 0 || check.SummaryChars < 0 || check.TodoMaxItems < 0 || check.WorkTableRows < 0 || check.WalkTimeoutSec < 0 || check.ReadFileMaxBytes < 0 ||
 		check.MaxToolResultChars < 0 || check.SnapshotToolOutputChars < 0 || check.DockerStartTimeoutSec < 0 ||
 		check.ForkTimeoutSec < 0 || check.ContextRetainFloorPercent < 0 || check.ContextFrameCarryTokens < 0 ||
 		check.ContextCompactionSummary.InputTokens < 0 || check.ContextCompactionSummary.Chapter2Tokens < 0 ||

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotChatCreateForm, renderDotContactContextMenu, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDots } from "./dot-view.js";
+import { buildDotBindSpec, buildDotCreateSpec, dotChannelView, dotMasterView, dotStatusView, renderDotBoard, renderDotChatCreateForm, renderDotContactContextMenu, renderDotCreateStage, renderDotDispatchList, renderDotMemoryPanel, renderDotOpsPanel, renderDotPointers, renderDotTaskStrip, renderDotWindowList, renderDots } from "./dot-view.js";
 
 // dot-view.test.mjs —— Dot（masteragent）渲染件的纯函数用例（与 scheduled-tasks-view.test.mjs 同款）。
 
@@ -360,4 +360,39 @@ test("回归：Agent 工作台保留对话/轨迹切换栏，且与 project-sess
   const tabBar = css.match(/\.conversation-tabs\s*\{([^}]*)\}/);
   assert.ok(tabBar, "styles.css 必须定义 .conversation-tabs");
   assert.match(tabBar[1], /justify-content:\s*flex-start/, ".conversation-tabs 必须显式左对齐（覆盖 Pico nav 的 space-between）");
+});
+
+test("回归：Dot 运维资料卡双栏支持拖拽改变宽度（splitter + CSS 变量），且项目管理移除键与行高持平居中", () => {
+  const html = renderDotOpsPanel(
+    {
+      id: "dot-test",
+      name: "test",
+      plugin: "software-engineering",
+      status: "bound",
+      project_map: [{ workspace_id: "ws-1", project_name: "seelex_feed", root_path: "G:\\Project\\seelex_feed", responsibility_note: "" }]
+    },
+    ["software-engineering"],
+    [{ id: "ws-1", name: "seelex_feed", root_path: "G:\\Project\\seelex_feed" }]
+  );
+  assert.ok(html.includes('data-dot-ops-splitter'), "Dot 运维资料卡双栏之间必须渲染可拖拽分隔条");
+  assert.ok(html.includes('role="separator"') && html.includes('aria-orientation="vertical"'), "分隔条必须声明垂直 separator 语义");
+
+  const createHtml = renderDotCreateStage(["software-engineering"], []);
+  assert.ok(createHtml.includes('data-dot-ops-splitter'), "新建 Dot 双栏同样提供可拖拽分隔条");
+
+  const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+  const gridMatch = css.match(/\.dot-ops-grid\s*\{([^}]*)\}/);
+  assert.ok(gridMatch, "styles.css 必须定义 .dot-ops-grid");
+  assert.match(gridMatch[1], /--dot-ops-left-fr/, ".dot-ops-grid 必须通过 CSS 变量支持拖拽列宽");
+  assert.match(gridMatch[1], /--dot-ops-right-fr/, ".dot-ops-grid 必须通过 CSS 变量支持拖拽列宽");
+
+  const splitterMatch = css.match(/\.dot-ops-splitter\s*\{([^}]*)\}/);
+  assert.ok(splitterMatch, "styles.css 必须定义 .dot-ops-splitter");
+  assert.match(splitterMatch[1], /cursor:\s*col-resize/, ".dot-ops-splitter 必须使用 col-resize 光标");
+
+  const removeMatch = css.match(/\.app-shell\s+\.dot-route-row\s+\.icon-button\[data-dot-route-remove\]\s*\{([^}]*)\}/);
+  assert.ok(removeMatch, "项目管理移除按钮选择器必须压过 .app-shell .icon-button.subtle 的 24px 固定尺寸");
+  assert.match(removeMatch[1], /width:\s*100%/, "移除按钮宽度必须填满列");
+  assert.match(removeMatch[1], /height:\s*100%/, "移除按钮高度必须与行持平");
+  assert.match(removeMatch[1], /place-items:\s*center/, "移除按钮图标必须垂直水平居中");
 });

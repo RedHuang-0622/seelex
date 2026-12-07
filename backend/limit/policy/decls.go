@@ -92,7 +92,7 @@ var toolDeclRows = []ToolDeclRow{
 		// bg_manage 观测/取回/终止**本会话的作业**：管的是进程，不创建进程，
 		// 也不写项目文件。
 		Package: "backend/tool/registry",
-		Tools:   []string{"bg_manage"},
+		Tools:   []string{"bg_job_manage"},
 		Decl: defaultpolicy.Decl{
 			Effect: defaultpolicy.Proc,
 			Risk:   defaultpolicy.Routine,
@@ -181,13 +181,14 @@ var toolDeclRows = []ToolDeclRow{
 		},
 	},
 
-	// ── backend/tool/websearch：出网搜索 ──
+	// ── backend/tool/websearch：出网搜索（每次均需询问确认，由用户/审查者把关搜索词）──
 	{
 		Package: "backend/tool/websearch",
 		Tools:   []string{"web_search"},
 		Decl: defaultpolicy.Decl{
-			Effect: defaultpolicy.Net,
-			Risk:   defaultpolicy.Routine,
+			Effect:    defaultpolicy.Net,
+			Risk:      defaultpolicy.Routine,
+			AlwaysAsk: true,
 		},
 	},
 
@@ -218,7 +219,7 @@ var toolDeclRows = []ToolDeclRow{
 	},
 	{
 		Package: "backend/engine/assemble",
-		Tools:   []string{"jobs_manage"},
+		Tools:   []string{"subagent_manage"},
 		Decl: defaultpolicy.Decl{
 			Effect: defaultpolicy.Proc,
 			Risk:   defaultpolicy.Routine,

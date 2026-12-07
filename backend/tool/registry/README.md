@@ -274,11 +274,12 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
   期间生效，一次失败不得永久封死这条命令）；在途上限 32、记录槽 256，驱逐最老的已完成
   记录时**连带删输出文件**（记录槽有上限、文件没有，否则长会话把临时目录无界撑大）。
   `begin`/`snapshot` 都按值返回副本：表内那条记录的 `state/exit` 由执行体收尾在锁内改写。
-- 执行体：`context.WithoutCancel` + 自带 `asyncHardCap=30m`。同步路径的
+- 执行体：`context.WithoutCancel` + 自带 `asyncHardCap=10m`（可通过 `bash_bg` `timeout` 进一步收窄）且 `Stdin=nil`（强制 EOF 防止非交互子进程挂死）。`bg_manage` 的四个 op（`observe` / `fetch` / `kill` / `done`）均为严格非阻塞瞬时操作，不暴露阻塞 `wait_ms`；作业到达终态后经 `job.finished`（携带 `state` / `exit_code` / `tail_summary`）触发后台自动回填续跑。同步路径的
   `scopedToolTimeout` 在这里不适用——受理回执一返回，本次工具调用的 ctx 就失效，沿用
   它会立刻杀掉刚起的命令。硬超时合成 `exit=124`、被杀合成 `exit=137`，两者都把注记写进
   输出文件（否则模型只看到"命令突然结束"）；正常退出、硬超时、被杀、执行体 panic 四条路
   都必须落到 `finish` 恰好一次。
+- `read_file`：支持读取前 `os.Stat` 文件大小前置门禁（`Deps.ReadFileMaxBytes`，来自 `limits.read_file_max_bytes`，默认 1 MiB；超限报错并引导 `read_tool_result`）；上限内兼容全文件读取（省略 `start_line` / `end_line`）与 1-based 闭区间流式行范围读取（`streamWindowLines`，支持 `start_line`、`end_line` 四种组合与超长单行）。
 - **进程树终止靠 `security.ProcessTree`（Windows = Job Object，POSIX = 进程组）**：
   `exec.CommandContext` 到点只杀直接子进程（bash），`taskkill /T` 也杀不到——MSYS2/Git Bash
   的 fork 子 shell 不一定挂在直接父进程下，实测 `bash -c "(sleep 0.5; echo GRANDCHILD) &

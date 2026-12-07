@@ -31,15 +31,14 @@ import (
 
 // bgManageToolName 是这张管理工具的**注册名**：注册面、权限组与门禁用例都从这一处取，
 // 别在第二处再写一份字面量。
-const bgManageToolName = "bg_manage"
+const bgManageToolName = "bg_job_manage"
 
 type jobManageInput struct {
 	Op JobOp `json:"op"`
-	// Handle 是单条作业的句柄；Handles 是**多条**（一次等一批 / 一批读数）。
+	// Handle 是单条作业的句柄；Handles 是**多条**（一次查看/取回一批）。
 	// 两者都给时合并（去重后按给定顺序），这样"只加一个 handles"不会让 handle 失效。
 	Handle  string   `json:"handle,omitempty"`
 	Handles []string `json:"handles,omitempty"`
-	WaitMS  int      `json:"wait_ms,omitempty"`
 	// ── 区间读三格（P3，只对 op=fetch 有意义）────────────────────────────
 	//
 	// 给了它们就是"按偏移读一段、不动消费游标"：offset 是起点（0 = 从头重读全文），
@@ -98,7 +97,6 @@ func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, 
 	if err := requireOwnedJobHandles(handles); err != nil {
 		return "", err
 	}
-	waitMS := input.WaitMS
 	manager := &jobManager{router: r}
 	var (
 		payload []byte
@@ -106,11 +104,11 @@ func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, 
 	)
 	switch {
 	case op == JobOpObserve && len(handles) > 1:
-		payload, err = manager.StatusMany(ctx, handleRequests(handles, waitMS))
+		payload, err = manager.StatusMany(ctx, handleRequests(handles))
 	case op == JobOpFetch && len(handles) > 1:
-		payload, err = manager.FetchMany(ctx, handleRequests(handles, waitMS))
+		payload, err = manager.FetchMany(ctx, handleRequests(handles))
 	default:
-		handle := JobHandle{WaitMS: waitMS}
+		handle := JobHandle{}
 		if len(handles) > 0 {
 			handle.Handle = handles[0]
 		}
@@ -164,8 +162,8 @@ func requireOwnedJobHandles(handles []string) error {
 		if known && (namespace == dto.JobNamespaceToolJob || namespace == dto.JobNamespaceSubagent) {
 			continue
 		}
-		return fmt.Errorf("bg_manage: 句柄 %q 不是后台作业面的句柄（本表是 %s- / %s-）："+
-			"团队作业（teammate）的句柄形如 %s-7，它的管理工具是 jobs_manage",
+		return fmt.Errorf("bg_job_manage: 句柄 %q 不是后台作业面的句柄（本表是 %s- / %s-）："+
+			"团队/子代理作业的句柄形如 %s-7，它的管理工具是 subagent_manage",
 			handle, dto.JobNamespaceToolJob, dto.JobNamespaceSubagent, dto.JobNamespaceTeamwork)
 	}
 	return nil
@@ -194,52 +192,44 @@ func requestedHandles(input jobManageInput) []string {
 	return handles
 }
 
-// handleRequests 把句柄名折成请求结构（同一个 wait_ms 摊给整批：一次调用只有一份预算）。
-func handleRequests(handles []string, waitMS int) []JobHandle {
+// handleRequests 把句柄名折成请求结构（所有管理操作均为瞬时非阻塞）。
+func handleRequests(handles []string) []JobHandle {
 	requests := make([]JobHandle, 0, len(handles))
 	for _, handle := range handles {
-		requests = append(requests, JobHandle{Handle: handle, WaitMS: waitMS})
+		requests = append(requests, JobHandle{Handle: handle})
 	}
 	return requests
 }
 
-// jobManageSchema 是 bg_manage 的入参 schema。
+// jobManageSchema 是 bg_manage 的入参 schema（纯非阻塞，不暴露阻塞等待参数）。
 func jobManageSchema() map[string]interface{} {
 	return map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{
-			"op":     map[string]interface{}{"type": "string", "description": "observe | fetch | kill | done"},
+			"op":     map[string]interface{}{"type": "string", "description": "observe | fetch | kill | done (all non-blocking)"},
 			"handle": map[string]interface{}{"type": "string"},
 			"handles": map[string]interface{}{
 				"type": "array", "items": map[string]interface{}{"type": "string"},
-				"description": "多条句柄：op=fetch 一次等一批并各自取回增量、op=observe 一次看一批。整批共用一份 wait_ms。",
+				"description": "Multiple handles: op=fetch immediately collects each job's incremental output; op=observe inspects a batch.",
 			},
-			"wait_ms": map[string]interface{}{"type": "integer"},
 		},
 		"required": []string{"op"},
 	}
 }
 
-// jobManageDescription 说明四个 op 的语义，并明确四件容易踩的事：
-// observe 不吃输出、fetch 是消费式、handles 可以一次管多条、确认进展不必花一次往返。
+// jobManageDescription 说明四个 op 的非阻塞语义与自动回填协作模型。
 func jobManageDescription() string {
-	return "Manage dispatched jobs by handle (bash_bg / read_batch / fork_subagents). " +
-		"op=observe: read-only progress look (never advances the fetch cursor, so it never " +
-		"consumes output); with no handle it lists every job in this session. " +
-		"op=fetch: return only the bytes produced since the previous fetch for that handle " +
-		"(consumer-style, never a replay of the whole log) — wait_ms: negative returns " +
-		"immediately, 0 or omitted waits up to 5s, values above 60000 are capped; set it near " +
-		"the expected remaining time. A terminal job is retired once fetched (its row leaves " +
-		"the work table; the fetched result stays in the transcript). " +
-		"Give `handles` (an array) instead of `handle` to wait for and fetch a WHOLE batch in one " +
-		"call: the wait budget is shared across the batch (not multiplied per handle), and each " +
-		"job's own increment comes back under `jobs`. " +
-		"op=kill: terminate the job (whole process tree / cancellation cascade); output already " +
-		"produced is kept and still fetchable. One handle only. " +
-		"op=done: retire a terminal job (terminal state is only ever decided by the execution " +
-		"body, so done on a running job is refused — use kill). One handle only. Repeat calls are " +
-		"idempotent. Handles are scoped to the calling session. Do not call observe just to check " +
-		"whether a job is still running: the work-table trace block already lists every live job."
+	return "Manage background shell/read/fork jobs (bt-* and bs-* handles dispatched via bash_bg, read_batch, or fork_subagents). " +
+		"Do NOT pass bteam-* subagent handles here (use subagent_manage for bteam-*). " +
+		"All operations are strictly non-blocking and return immediately — never sleep or poll in a loop waiting for a long job; " +
+		"end your turn after dispatching and the background board will automatically backfill results and wake the next turn when the job finishes. " +
+		"op=observe: read-only progress look (never advances the fetch cursor, so it never consumes output); with no handle it lists every job in this session. " +
+		"op=fetch: immediately return only the bytes produced since the previous fetch for that handle (consumer-style, never waits). " +
+		"A terminal job is retired once fetched (its row leaves the work table; the fetched result stays in the transcript). " +
+		"Give `handles` (an array) instead of `handle` to inspect or fetch a batch in one immediate call. " +
+		"op=kill: terminate the job (whole process tree / cancellation cascade); output already produced is kept and still fetchable. One handle only. " +
+		"op=done: retire a terminal job (terminal state is only ever decided by the execution body, so done on a running job is refused — use kill). One handle only. Repeat calls are idempotent. " +
+		"Handles are scoped to the calling session. Do not call observe just to check whether a job is still running: the work-table trace block already lists every live job."
 }
 
 // ── bash_bg：后台受管命令（Add 的工具面）───────────────────────────────
@@ -274,11 +264,12 @@ func (r *Router) scopedBashBg(ctx context.Context, argsJSON string) (string, err
 		return "", err
 	}
 	payload, err := (&bashBgTool{router: r}).Add(ctx, JobSpec{
-		SessionID: r.sessionKey(ctx),
-		Command:   input.Command,
-		Title:     clampProbeLine(input.Description),
-		BatchID:   r.currentBatch(r.sessionKey(ctx)),
-		Workdir:   workdir,
+		SessionID:  r.sessionKey(ctx),
+		Command:    input.Command,
+		Title:      clampProbeLine(input.Description),
+		BatchID:    r.currentBatch(r.sessionKey(ctx)),
+		Workdir:    workdir,
+		TimeoutSec: input.Timeout,
 	})
 	if err != nil {
 		return "", err
@@ -308,9 +299,9 @@ func bashBgDescription() string {
 		"expected to run longer than the serial budget (" + serialBashBudgetLabel() + "): " +
 		"serial bash refuses a `timeout` above it. That call's result is only an " +
 		"acceptance receipt (handle + log_path), never the command output — use " +
-		"bg_manage(op=fetch, handle) for results, bg_manage(op=kill, handle) to terminate, " +
-		"bg_manage(op=observe, handle) to look at progress without consuming output, and " +
-		"bg_manage(op=done, handle) to retire it. description is required: one line on what " +
+		"bg_job_manage(op=fetch, handle) for results, bg_job_manage(op=kill, handle) to terminate, " +
+		"bg_job_manage(op=observe, handle) to look at progress without consuming output, and " +
+		"bg_job_manage(op=done, handle) to retire it. description is required: one line on what " +
 		"the command is doing, which becomes the work-table row title. " +
 		// 与 bash 同一个事实源：后台命令与前台命令跑在同一个壳里（审计 D4）。
 		ResolveShellFact().DialectHint()
@@ -425,8 +416,8 @@ func (r *Router) scopedReadBatch(ctx context.Context, argsJSON string) (string, 
 		"status":  "accepted",
 		"count":   len(receipts),
 		"jobs":    receipts,
-		"hint":    "这批读作业已派发（调用本身不等结果）。用 bg_manage(op=fetch, handle) 逐个取回，或 bg_manage(op=observe) 列出全部在册作业。",
-		"op_hint": "bg_manage",
+		"hint":    "这批读作业已派发（调用本身不等结果）。用 bg_job_manage(op=fetch, handle) 逐个取回，或 bg_job_manage(op=observe) 列出全部在册作业。",
+		"op_hint": "bg_job_manage",
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -454,7 +445,7 @@ func readBatchDescription() string {
 	return "Read several files in one call as background jobs: the call returns one handle per " +
 		"path immediately and never waits for the contents. Use it when you already know the " +
 		"paths and want the reads to overlap; for a single file use read_file (its result comes " +
-		"back in the same turn). Fetch each job with bg_manage(op=fetch, handle)."
+		"back in the same turn). Fetch each job with bg_job_manage(op=fetch, handle)."
 }
 
 // decodeJobReceipt 从受理回执字节里取回句柄与落点。

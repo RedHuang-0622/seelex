@@ -106,7 +106,7 @@ func TestCompletionTriggersTeamworkJobWithNamespacedKey(t *testing.T) {
 		t.Fatalf("triggered keys = %+v", triggered)
 	}
 	if !strings.Contains(prompt, "teammate: builder（工作项 item-1）") ||
-		!strings.Contains(prompt, "team_accept / team_fail") {
+		!strings.Contains(prompt, "subagent_accept / subagent_fail") {
 		t.Fatalf("teamwork prompt = %q", prompt)
 	}
 }
