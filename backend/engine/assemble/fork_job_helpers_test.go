@@ -209,10 +209,10 @@ func forkStateOf(t *testing.T, runtime *Runtime, handle string) string {
 // forkFetch 取回一个子代理作业的增量（消费式）。
 func forkFetch(t *testing.T, runtime *Runtime, handle string) string {
 	t.Helper()
-	out, err := runtime.Agent().DirectDispatch(context.Background(), "bg_job_manage",
-		`{"op":"fetch","handle":"`+handle+`","wait_ms":-1}`)
+	out, err := runtime.Agent().DirectDispatch(context.Background(), SubagentManageToolName,
+		`{"op":"fetch","handle":"`+handle+`"}`)
 	if err != nil {
-		t.Fatalf("bg_job_manage(op=fetch, %s): %v", handle, err)
+		t.Fatalf("subagent_manage(op=fetch, %s): %v", handle, err)
 	}
 	var payload struct {
 		Output string `json:"output"`

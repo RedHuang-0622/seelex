@@ -7,11 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"path/filepath"
+	"strings"
+
 	"github.com/RedHuang-0622/seelex/backend/engine/agentprofile"
+	"github.com/RedHuang-0622/seelex/backend/tool/fork"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/internal/testutil"
-	"path/filepath"
 )
 
 type fakeM2Spawner struct {
@@ -160,4 +163,267 @@ func TestDispatchSubagentUnitMaterializesRealAgentProfile(t *testing.T) {
 	if req.Member.ToolsPolicy != "readwrite" || req.ProfileHash == "" {
 		t.Fatalf("unexpected tools_policy=%q hash=%q", req.Member.ToolsPolicy, req.ProfileHash)
 	}
+}
+
+type blockingM2Proc struct {
+	pid     int
+	release chan struct{}
+	mu      sync.Mutex
+	killed  string
+	exit    workunit.SubsessionExit
+}
+
+func (p *blockingM2Proc) PID() int { return p.pid }
+
+func (p *blockingM2Proc) Wait() workunit.SubsessionExit {
+	<-p.release
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	exit := p.exit
+	if p.killed != "" {
+		// 复刻 boot/sessiondapp/subsession_spawn.go:828 的真实行为：
+		// Kill 后 Wait 返回不包裹 context.Canceled 的 fmt.Errorf。
+		exit.Err = errors.New("subsession 被父进程终止：" + p.killed)
+	}
+	return exit
+}
+
+func (p *blockingM2Proc) Kill(reason string) error {
+	p.mu.Lock()
+	if p.killed == "" {
+		p.killed = reason
+		close(p.release)
+	}
+	p.mu.Unlock()
+	return nil
+}
+
+type lifecycleM2Spawner struct {
+	mu       sync.Mutex
+	spawnErr map[string]error
+	readback map[string]workunit.SubsessionReadback
+	started  map[string]chan struct{}
+	procs    map[string]*blockingM2Proc
+}
+
+func newLifecycleM2Spawner() *lifecycleM2Spawner {
+	return &lifecycleM2Spawner{
+		spawnErr: map[string]error{},
+		readback: map[string]workunit.SubsessionReadback{},
+		started:  map[string]chan struct{}{},
+		procs:    map[string]*blockingM2Proc{},
+	}
+}
+
+func (s *lifecycleM2Spawner) prepare(subID string) (*blockingM2Proc, <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := make(chan struct{})
+	proc := &blockingM2Proc{
+		pid:     5000 + len(s.procs),
+		release: make(chan struct{}),
+		exit:    workunit.SubsessionExit{PID: 5000 + len(s.procs), ExitCode: 0},
+	}
+	s.started[subID] = ch
+	s.procs[subID] = proc
+	return proc, ch
+}
+
+func (s *lifecycleM2Spawner) Spawn(_ context.Context, req workunit.SubsessionSpawnRequest) (workunit.SubsessionProcess, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.spawnErr[req.SubSessionID]; err != nil {
+		return nil, err
+	}
+	proc := s.procs[req.SubSessionID]
+	if proc == nil {
+		proc = &blockingM2Proc{pid: 5100, release: make(chan struct{}), exit: workunit.SubsessionExit{PID: 5100}}
+		close(proc.release)
+	}
+	if ch := s.started[req.SubSessionID]; ch != nil {
+		select {
+		case <-ch:
+		default:
+			close(ch)
+		}
+	}
+	return proc, nil
+}
+
+func (s *lifecycleM2Spawner) ReadbackOf(subID string) (workunit.SubsessionReadback, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rb, ok := s.readback[subID]
+	return rb, ok
+}
+
+func waitSubagentTreeStatus(t *testing.T, r *Runtime, nodeID string, want dto.SubAgentNodeStatus) dto.SubAgentTreeNode {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		node := treeNode(t, r, nodeID)
+		if node.ID == nodeID && node.Status == want {
+			return node
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got := treeNode(t, r, nodeID)
+	t.Fatalf("subagent %q status = %q (found=%v), want %q", nodeID, got.Status, got.ID != "", want)
+	return dto.SubAgentTreeNode{}
+}
+
+func TestDispatchSubagentUnitTracksLifecycleInSubagentTree(t *testing.T) {
+	t.Run("success_transitions_queued_to_running_to_done", func(t *testing.T) {
+		r := newTestRuntime(t)
+		defer r.Shutdown()
+		spawner := newLifecycleM2Spawner()
+		proc, started := spawner.prepare("node-ok")
+		spawner.readback["node-ok"] = workunit.SubsessionReadback{
+			Status:  dto.SubAgentDone.String(),
+			Summary: "child done summary",
+			EndedAt: time.Now(),
+		}
+		r.SetSubsessionSpawner(spawner)
+		r.subagentTree.RegisterFork("sess-main", mainAgentNodeID, []fork.SubagentSpec{
+			{ID: "node-ok", Goal: "audit module"},
+		})
+
+		done := make(chan struct{})
+		var out string
+		var err error
+		go func() {
+			defer close(done)
+			out, err = r.DispatchSubagentUnit(context.Background(), dto.SubagentDispatchItem{
+				ID:          "node-ok",
+				Goal:        "audit module",
+				Persistence: dto.SubagentPersistenceEphemeral,
+			})
+		}()
+
+		<-started
+		running := waitSubagentTreeStatus(t, r, "node-ok", dto.SubAgentRunning)
+		if running.Goal != "audit module" {
+			t.Fatalf("running node goal = %q, want %q", running.Goal, "audit module")
+		}
+
+		close(proc.release)
+		<-done
+		if err != nil {
+			t.Fatalf("DispatchSubagentUnit failed: %v", err)
+		}
+		if out != "child done summary" {
+			t.Fatalf("out = %q, want %q", out, "child done summary")
+		}
+		finished := treeNode(t, r, "node-ok")
+		if finished.Status != dto.SubAgentDone {
+			t.Fatalf("finished status = %q, want %q", finished.Status, dto.SubAgentDone)
+		}
+		if finished.Summary != "child done summary" || finished.EndedAt.IsZero() {
+			t.Fatalf("finished node missing summary/endedAt: %+v", finished)
+		}
+		if got := r.subagentTree.SummaryFor("node-ok"); got != "child done summary" {
+			t.Fatalf("SummaryFor(node-ok) = %q, want %q", got, "child done summary")
+		}
+	})
+
+	t.Run("direct_dispatch_without_register_and_failure_status", func(t *testing.T) {
+		r := newTestRuntime(t)
+		defer r.Shutdown()
+		spawner := newLifecycleM2Spawner()
+		proc, started := spawner.prepare("node-fail")
+		spawner.readback["node-fail"] = workunit.SubsessionReadback{
+			Status:    dto.SubAgentFailed.String(),
+			ErrorText: "provider 500",
+			EndedAt:   time.Now(),
+		}
+		r.SetSubsessionSpawner(spawner)
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := r.DispatchSubagentUnit(context.Background(), dto.SubagentDispatchItem{
+				ID:   "node-fail",
+				Goal: "diagnose crash",
+			})
+			done <- err
+		}()
+
+		<-started
+		running := waitSubagentTreeStatus(t, r, "node-fail", dto.SubAgentRunning)
+		if running.Goal != "diagnose crash" {
+			t.Fatalf("running node goal = %q, want %q", running.Goal, "diagnose crash")
+		}
+
+		close(proc.release)
+		err := <-done
+		if err == nil || !strings.Contains(err.Error(), "provider 500") {
+			t.Fatalf("expected provider 500 error, got %v", err)
+		}
+		failed := treeNode(t, r, "node-fail")
+		if failed.Status != dto.SubAgentFailed {
+			t.Fatalf("failed status = %q, want %q", failed.Status, dto.SubAgentFailed)
+		}
+		if !strings.Contains(failed.Error, "provider 500") || failed.EndedAt.IsZero() {
+			t.Fatalf("failed node missing error/endedAt: %+v", failed)
+		}
+	})
+
+	t.Run("spawn_error_marks_failed", func(t *testing.T) {
+		r := newTestRuntime(t)
+		defer r.Shutdown()
+		spawner := newLifecycleM2Spawner()
+		spawner.spawnErr["node-spawn-err"] = errors.New("exec not found")
+		r.SetSubsessionSpawner(spawner)
+		r.subagentTree.RegisterFork("sess-main", mainAgentNodeID, []fork.SubagentSpec{
+			{ID: "node-spawn-err", Goal: "spawn failure"},
+		})
+
+		_, err := r.DispatchSubagentUnit(context.Background(), dto.SubagentDispatchItem{
+			ID:   "node-spawn-err",
+			Goal: "spawn failure",
+		})
+		if err == nil || !strings.Contains(err.Error(), "exec not found") {
+			t.Fatalf("expected spawn error, got %v", err)
+		}
+		failed := treeNode(t, r, "node-spawn-err")
+		if failed.Status != dto.SubAgentFailed {
+			t.Fatalf("spawn-failed node status = %q, want %q", failed.Status, dto.SubAgentFailed)
+		}
+	})
+
+	t.Run("context_cancel_marks_interrupted", func(t *testing.T) {
+		r := newTestRuntime(t)
+		defer r.Shutdown()
+		spawner := newLifecycleM2Spawner()
+		_, started := spawner.prepare("node-cancel")
+		r.SetSubsessionSpawner(spawner)
+		r.subagentTree.RegisterFork("sess-main", mainAgentNodeID, []fork.SubagentSpec{
+			{ID: "node-cancel", Goal: "long task"},
+		})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := r.DispatchSubagentUnit(ctx, dto.SubagentDispatchItem{
+				ID:   "node-cancel",
+				Goal: "long task",
+			})
+			done <- err
+		}()
+
+		<-started
+		waitSubagentTreeStatus(t, r, "node-cancel", dto.SubAgentRunning)
+		cancel()
+
+		err := <-done
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected error wrapping context.Canceled, got %v", err)
+		}
+		interrupted := treeNode(t, r, "node-cancel")
+		if interrupted.Status != dto.SubAgentInterrupted {
+			t.Fatalf("canceled node status = %q, want %q", interrupted.Status, dto.SubAgentInterrupted)
+		}
+		if interrupted.EndedAt.IsZero() {
+			t.Fatalf("canceled node must record EndedAt: %+v", interrupted)
+		}
+	})
 }

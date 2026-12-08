@@ -18,8 +18,14 @@ import (
 )
 
 const (
-	LayoutVersion = 1
-	SchemaVersion = 1
+	LayoutVersion            = 1
+	SchemaVersion            = 1
+	defaultHeadCacheCapacity = 256
+	// headCacheRacyWindow mirrors Git's racy-clean guard: a head file whose
+	// mtime is within the OS filesystem timestamp tick window is never served
+	// from cache so an external same-size overwrite within the same tick is
+	// always observed immediately.
+	headCacheRacyWindow = 20 * time.Millisecond
 )
 
 // Scope is the physical project/session partition key.
@@ -59,6 +65,19 @@ type Head struct {
 	Payload       json.RawMessage `json:"payload"`
 }
 
+type headCacheKey struct {
+	projectID string
+	sessionID string
+	module    ModuleID
+}
+
+type headCacheEntry struct {
+	path        string
+	size        int64
+	modTimeNano int64
+	head        Head
+}
+
 // Layout is the composition-root-owned mechanism instance.
 type Layout struct {
 	root string
@@ -66,6 +85,10 @@ type Layout struct {
 	mu          sync.Mutex
 	moduleLocks map[string]map[ModuleID]*sync.Mutex
 	guideLocks  map[string]*sync.Mutex
+
+	headCacheMu sync.RWMutex
+	headCache   map[headCacheKey]headCacheEntry
+	headOrder   []headCacheKey
 }
 
 // New constructs a layout rooted at the session JSON data root.
@@ -74,6 +97,8 @@ func New(root string) *Layout {
 		root:        filepath.Clean(root),
 		moduleLocks: make(map[string]map[ModuleID]*sync.Mutex),
 		guideLocks:  make(map[string]*sync.Mutex),
+		headCache:   make(map[headCacheKey]headCacheEntry, 32),
+		headOrder:   make([]headCacheKey, 0, 32),
 	}
 }
 
@@ -240,6 +265,7 @@ func (l *Layout) Commit(scope Scope, module ModuleID, commitID string, payload a
 
 // Publish atomically writes a module head.
 func (l *Layout) Publish(scope Scope, module ModuleID, commitID string, payload any, updatedAt time.Time) (string, error) {
+	defer l.invalidateHeadCache(scope, module)
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("session storage: encode %s head payload: %w", module, err)
@@ -271,9 +297,78 @@ func (l *Layout) Publish(scope Scope, module ModuleID, commitID string, payload 
 	return commitID, nil
 }
 
+func (l *Layout) invalidateHeadCache(scope Scope, module ModuleID) {
+	key := headCacheKey{
+		projectID: scope.ProjectID,
+		sessionID: scope.SessionID,
+		module:    module,
+	}
+	l.headCacheMu.Lock()
+	if _, exists := l.headCache[key]; exists {
+		delete(l.headCache, key)
+	}
+	l.headCacheMu.Unlock()
+}
+
+func (l *Layout) storeHeadCache(key headCacheKey, entry headCacheEntry) {
+	l.headCacheMu.Lock()
+	defer l.headCacheMu.Unlock()
+	if _, exists := l.headCache[key]; exists {
+		l.headCache[key] = entry
+		return
+	}
+	if len(l.headCache) >= defaultHeadCacheCapacity {
+		for len(l.headOrder) > 0 {
+			evict := l.headOrder[0]
+			l.headOrder[0] = headCacheKey{}
+			l.headOrder = l.headOrder[1:]
+			if _, ok := l.headCache[evict]; ok {
+				delete(l.headCache, evict)
+				break
+			}
+		}
+	}
+	l.headCache[key] = entry
+	l.headOrder = append(l.headOrder, key)
+}
+
 // ReadHead reads and validates one module head.
+//
+// When the file has not changed on disk (verified via os.Stat size + mtime
+// outside the OS timestamp racy window), the validated head is returned from
+// the bounded per-Layout cache without re-reading or re-hashing the file.
+// Any external modification, size/mtime change, or deletion is observed on the
+// very next call.
 func (l *Layout) ReadHead(scope Scope, module ModuleID) (Head, error) {
+	key := headCacheKey{
+		projectID: scope.ProjectID,
+		sessionID: scope.SessionID,
+		module:    module,
+	}
+	l.headCacheMu.RLock()
+	cached, ok := l.headCache[key]
+	l.headCacheMu.RUnlock()
+	if ok {
+		info, err := os.Stat(cached.path)
+		if err != nil {
+			l.invalidateHeadCache(scope, module)
+			return Head{}, err
+		}
+		if info.Size() == cached.size &&
+			info.ModTime().UnixNano() == cached.modTimeNano &&
+			time.Since(info.ModTime()) >= headCacheRacyWindow {
+			return cached.head, nil
+		}
+	}
+
 	path := l.ModulePath(scope, module)
+	before, statErr := os.Stat(path)
+	if statErr != nil {
+		if ok {
+			l.invalidateHeadCache(scope, module)
+		}
+		return Head{}, statErr
+	}
 	data, err := storeroot.ReadSharedFile(path)
 	if err != nil {
 		return Head{}, err
@@ -297,6 +392,17 @@ func (l *Layout) ReadHead(scope Scope, module ModuleID) (Head, error) {
 	}
 	if head.Checksum != "" && want != head.Checksum {
 		return Head{}, fmt.Errorf("session storage: %s head checksum mismatch", module)
+	}
+	if after, afterErr := os.Stat(path); afterErr == nil &&
+		after.Size() == before.Size() &&
+		after.ModTime().UnixNano() == before.ModTime().UnixNano() &&
+		time.Since(after.ModTime()) >= headCacheRacyWindow {
+		l.storeHeadCache(key, headCacheEntry{
+			path:        path,
+			size:        after.Size(),
+			modTimeNano: after.ModTime().UnixNano(),
+			head:        head,
+		})
 	}
 	return head, nil
 }
@@ -332,6 +438,7 @@ func (l *Layout) ReadWithHeal(
 	if err == nil || IsNotExist(err) {
 		return head, err
 	}
+	l.invalidateHeadCache(scope, module)
 	if beforeRetry != nil {
 		beforeRetry()
 	}

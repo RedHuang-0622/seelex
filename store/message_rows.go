@@ -829,16 +829,26 @@ func (store *storeEngine) readRowsLocked(key Key, fromSeq, toSeq uint64) ([]Even
 // readPublishedShardRows 读取已发布分片行：优先命中内容寻址缓存（path+bytes+sha256），
 // 未命中时回落磁盘解码并回填缓存。返回的切片只读，调用方不得就地修改底层数组。
 func readPublishedShardRows(cache *storesession.ShardCache, dir string, shard shardInfo) ([]Event, error) {
+	rows, _, err := readPublishedShardWithSummary(cache, dir, shard)
+	return rows, err
+}
+
+// readPublishedShardWithSummary 读取已发布分片行及其预计算的 provider 消息摘要。
+// 返回的切片只读，调用方不得就地修改底层数组。
+func readPublishedShardWithSummary(cache *storesession.ShardCache, dir string, shard shardInfo) ([]Event, storesession.ShardProviderSummary, error) {
 	path := filepath.Join(dir, shard.Path)
-	if cached, ok := cache.Get(path, shard.Bytes, shard.SHA256); ok {
-		return cached, nil
+	if cached, summary, ok := cache.GetWithSummary(path, shard.Bytes, shard.SHA256); ok {
+		return cached, summary, nil
 	}
 	rows, err := readMessageRowsFileAt(path)
 	if err != nil {
-		return nil, err
+		return nil, storesession.ShardProviderSummary{}, err
 	}
 	cache.Put(path, shard.Bytes, shard.SHA256, rows)
-	return rows, nil
+	if _, summary, ok := cache.GetWithSummary(path, shard.Bytes, shard.SHA256); ok {
+		return rows, summary, nil
+	}
+	return rows, storesession.SummarizeShardProviderRows(rows), nil
 }
 
 // decodePublishedRows 按给定 head 快照解码 [from, to] 区间（不取任何锁）：只读
@@ -858,22 +868,53 @@ func (store *storeEngine) decodePublishedRows(key Key, head messageHead, fromSeq
 		return []Event{}, nil
 	}
 	dir := store.messageDir(key)
-	var out []Event
+	capHint := 0
 	for _, shard := range head.Shards {
 		if shard.ToSeq < fromSeq || shard.FromSeq > toSeq {
 			continue
 		}
-		rows, err := readPublishedShardRows(store.shardCache, dir, shard)
+		if shard.Count > 0 {
+			capHint += shard.Count
+		}
+	}
+	out := make([]Event, 0, capHint)
+	sorted := true
+	var lastSeq uint64
+	hasLast := false
+	for _, shard := range head.Shards {
+		if shard.ToSeq < fromSeq || shard.FromSeq > toSeq {
+			continue
+		}
+		rows, summary, err := readPublishedShardWithSummary(store.shardCache, dir, shard)
 		if err != nil {
 			return nil, err
 		}
+		if len(rows) == 0 {
+			continue
+		}
+		if summary.Ordered && rows[0].Seq >= fromSeq && rows[len(rows)-1].Seq <= toSeq {
+			if hasLast && rows[0].Seq < lastSeq {
+				sorted = false
+			}
+			out = append(out, rows...)
+			lastSeq = rows[len(rows)-1].Seq
+			hasLast = true
+			continue
+		}
 		for _, row := range rows {
 			if row.Seq >= fromSeq && row.Seq <= toSeq {
+				if hasLast && row.Seq < lastSeq {
+					sorted = false
+				}
 				out = append(out, row)
+				lastSeq = row.Seq
+				hasLast = true
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	if !sorted {
+		sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	}
 	return out, nil
 }
 

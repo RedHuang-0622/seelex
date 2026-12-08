@@ -519,6 +519,8 @@ func (c *Coordinator) AppendMessageWithOriginLockedFor(sessionID, role, content 
 			v.ContentUnloaded = false
 			v.Conversation = nil
 			v.HistoryOffset = v.TotalMessages
+			v.SetDurableCount(0)
+			v.ResetStreamBuffer()
 		}
 		c.messageSeq[sessionID]++
 		id := fmt.Sprintf("message-%d", c.messageSeq[sessionID])
@@ -558,6 +560,9 @@ func (c *Coordinator) AppendMessageWithOriginLockedFor(sessionID, role, content 
 			endBrowsingForNewTurn(v)
 		}
 		if !viewWindowTailAligned(v) {
+			if count, ok := v.CachedDurableCount(); ok {
+				v.SetDurableCount(count)
+			}
 			if IsDialogueMessage(next) {
 				v.TotalMessages++
 			}
@@ -650,6 +655,8 @@ func (c *Coordinator) SetSessionViewLocked(sessionID string, view *session.View)
 		// 内容 LRU 标志随装载复制：冷加载/恢复安装的窗口是「已加载正文」，
 		// 被卸载的会话不经此路径（卸载只清正文，不动装载入口）。
 		target.ContentUnloaded = view.ContentUnloaded
+		target.SetDurableCount(durableConversationCount(target.Conversation))
+		target.ResetStreamBuffer()
 	})
 	c.mirrorActiveViewLocked(sessionID, unit.View)
 }
@@ -775,6 +782,9 @@ func (c *Coordinator) NextMessageSeqForLocked(sessionID string) uint64 {
 // 贴尾 = 跟随最新；不贴尾 = 用户正回看更早历史（分页把窗口锚定在
 // HistoryOffset），此时任何新消息都不得把窗口拽回尾部。
 func viewWindowTailAligned(view *session.View) bool {
+	if count, ok := view.CachedDurableCount(); ok {
+		return view.HistoryOffset+count >= view.TotalMessages
+	}
 	return view.HistoryOffset+durableConversationCount(view.Conversation) >= view.TotalMessages
 }
 
@@ -840,6 +850,8 @@ func endBrowsingForNewTurn(view *session.View) {
 	view.Conversation = nil
 	view.HistoryOffset = view.TotalMessages
 	view.HasMoreHistory = view.TotalMessages > 0
+	view.SetDurableCount(0)
+	view.ResetStreamBuffer()
 }
 
 func (c *Coordinator) boundViewTailLocked(view *session.View) {
@@ -850,6 +862,7 @@ func (c *Coordinator) boundViewTailLocked(view *session.View) {
 	view.ConversationWindow = window
 	view.Conversation = BoundConversationTail(view.Conversation, window)
 	visible := durableConversationCount(view.Conversation)
+	view.SetDurableCount(visible)
 	view.HistoryOffset = view.TotalMessages - visible
 	if view.HistoryOffset < 0 {
 		view.HistoryOffset = 0

@@ -1,7 +1,9 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -136,7 +138,64 @@ func (s *SubagentTree) RegisterFork(mainSessionID, parentID string, specs []fork
 			status: SubAgentQueued, startedAt: time.Now(),
 			mainSessionID: mainSessionID,
 		}
-		s.children[parentID] = append(s.children[parentID], spec.ID)
+		if !containsString(s.children[parentID], spec.ID) {
+			s.children[parentID] = append(s.children[parentID], spec.ID)
+		}
+	}
+	s.mu.Unlock()
+	s.notify()
+}
+
+// EnsureNode 确保跨进程派发的子代理节点已登记进树（幂等）。
+// 若节点已由 RegisterFork 登记且处于 queued/running，仅补齐缺失的 sessionID/goal/mainSessionID；
+// 若节点已终态（重试/复用同 ID），重置为 queued 以便本轮生命周期重新推进。
+func (s *SubagentTree) EnsureNode(mainSessionID, parentID, nodeID, goal, sessionID string) {
+	if s == nil || strings.TrimSpace(nodeID) == "" {
+		return
+	}
+	nodeID = strings.TrimSpace(nodeID)
+	if strings.TrimSpace(parentID) == "" {
+		parentID = dto.MainAgentNodeID
+	}
+	mainSessionID = strings.TrimSpace(mainSessionID)
+	sessionID = strings.TrimSpace(sessionID)
+
+	s.mu.Lock()
+	if parent := s.nodes[parentID]; parent != nil && parent.mainSessionID != "" {
+		mainSessionID = parent.mainSessionID
+	}
+	if existing := s.nodes[nodeID]; existing != nil {
+		if existing.sessionID == "" && sessionID != "" {
+			existing.sessionID = sessionID
+		}
+		if existing.goal == "" && goal != "" {
+			existing.goal = goal
+		}
+		if existing.mainSessionID == "" && mainSessionID != "" {
+			existing.mainSessionID = mainSessionID
+		}
+		if existing.status == SubAgentDone || existing.status == SubAgentFailed || existing.status == SubAgentInterrupted {
+			existing.status = SubAgentQueued
+			existing.summary = ""
+			existing.errorMsg = ""
+			existing.startedAt = time.Now()
+			existing.endedAt = time.Time{}
+		}
+		s.mu.Unlock()
+		s.notify()
+		return
+	}
+	s.nodes[nodeID] = &subagentNodeRecord{
+		id:            nodeID,
+		parentID:      parentID,
+		goal:          goal,
+		status:        SubAgentQueued,
+		sessionID:     sessionID,
+		mainSessionID: mainSessionID,
+		startedAt:     time.Now(),
+	}
+	if !containsString(s.children[parentID], nodeID) {
+		s.children[parentID] = append(s.children[parentID], nodeID)
 	}
 	s.mu.Unlock()
 	s.notify()
@@ -265,7 +324,7 @@ func (s *SubagentTree) CompleteSubagentNode(nodeID, summary string, runErr error
 	record.endedAt = time.Now()
 	record.session = nil
 	if runErr != nil {
-		record.status = SubAgentFailed
+		record.status = terminalStatusForError(runErr)
 		record.errorMsg = runErr.Error()
 		s.mu.Unlock()
 		s.notify()
@@ -275,6 +334,25 @@ func (s *SubagentTree) CompleteSubagentNode(nodeID, summary string, runErr error
 	s.pruneDoneBeyondCapLocked()
 	s.mu.Unlock()
 	s.notify()
+}
+
+// subagentStatusCarrier 允许结构化错误（如跨进程 subsessionFailure）显式声明终态
+// （例如 SubAgentInterrupted），避免在树层被一律折成 failed。
+type subagentStatusCarrier interface {
+	SubAgentStatus() dto.SubAgentNodeStatus
+}
+
+func terminalStatusForError(runErr error) SubAgentNodeStatus {
+	var carrier subagentStatusCarrier
+	if errors.As(runErr, &carrier) {
+		if carrier.SubAgentStatus() == SubAgentInterrupted {
+			return SubAgentInterrupted
+		}
+	}
+	if errors.Is(runErr, context.Canceled) {
+		return SubAgentInterrupted
+	}
+	return SubAgentFailed
 }
 
 // pruneDoneBeyondCapLocked 保留最近 subagentTreeRetainDone 个 done 节点

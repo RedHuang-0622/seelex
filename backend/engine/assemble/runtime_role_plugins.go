@@ -286,6 +286,7 @@ type rolePluginAssemblyView = dto.PluginAssemblyView
 //   - 声明还在、定义没了：面 = 0 且带失灵说明（**不报满面**）。
 func (r *Runtime) assemblyViews(members []storeteamwork.Member) []rolePluginAssemblyView {
 	views := make([]rolePluginAssemblyView, 0, len(members))
+	all := r.allToolsReadOnly()
 	for _, member := range members {
 		plugins := normalizePluginNames(member.Plugins)
 		view := rolePluginAssemblyView{
@@ -311,7 +312,6 @@ func (r *Runtime) assemblyViews(members []storeteamwork.Member) []rolePluginAsse
 				}
 			}
 		}
-		all := r.AllTools()
 		judgement := r.pluginFaceJudgement(plugins)
 		view.TotalTools = len(all)
 		admitted := 0

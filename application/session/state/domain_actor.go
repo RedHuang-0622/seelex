@@ -7,7 +7,16 @@ package sessionstate
 // actor 后不再有任何共享 mutex。每会话数据（View/Chat/Queue）仍在单元
 // 内部串行（下一阶段 per-session actor）。
 
-import "context"
+import (
+	"context"
+	"sync"
+)
+
+var domainReplyPool = sync.Pool{
+	New: func() any {
+		return make(chan domainReply, 1)
+	},
+}
 
 type domainCmdKind int
 
@@ -15,6 +24,7 @@ const (
 	domainCmdRegister domainCmdKind = iota
 	domainCmdRemove
 	domainCmdUnit
+	domainCmdUnitAndActive
 	domainCmdUnitIDs
 	domainCmdLive
 	domainCmdSetActive
@@ -95,6 +105,8 @@ func (domain *Domain) loop() {
 				domain.reply(cmd, domainReply{})
 			case domainCmdUnit:
 				domain.reply(cmd, domainReply{unit: units[cmd.sid]})
+			case domainCmdUnitAndActive:
+				domain.reply(cmd, domainReply{unit: units[cmd.sid], active: activeID})
 			case domainCmdUnitIDs:
 				ids := make([]string, 0, len(units))
 				for sid := range units {
@@ -166,11 +178,12 @@ func (domain *Domain) call(cmd domainCmd) domainReply {
 	if domain == nil {
 		return domainReply{}
 	}
-	reply := make(chan domainReply, 1)
+	reply := domainReplyPool.Get().(chan domainReply)
 	cmd.reply = reply
 	domain.send(cmd)
 	select {
 	case result := <-reply:
+		domainReplyPool.Put(reply)
 		return result
 	case <-domain.stopCh:
 		return domainReply{}
@@ -197,6 +210,12 @@ func (domain *Domain) Remove(sid string) {
 // Unit 返回指定会话单元；不存在时返回 nil。
 func (domain *Domain) Unit(sid string) *SessionUnit {
 	return domain.call(domainCmd{kind: domainCmdUnit, sid: sid}).unit
+}
+
+// UnitAndActive 在单次 actor 往返中同时返回指定会话单元与当前活跃会话 ID。
+func (domain *Domain) UnitAndActive(sid string) (*SessionUnit, string) {
+	reply := domain.call(domainCmd{kind: domainCmdUnitAndActive, sid: sid})
+	return reply.unit, reply.active
 }
 
 // UnitIDs 返回全部驻留会话 ID（排序由调用方负责）。

@@ -92,10 +92,8 @@ func (r *Runtime) TeamworkBoardSnapshot(sessionID string) *dto.TeamworkBoardView
 		return nil
 	}
 	r.teamworkMu.Lock()
-	cache := r.teamworkBoardCache
+	cached, hit := r.teamworkBoardCache[key]
 	r.teamworkMu.Unlock()
-
-	cached, hit := cache[key]
 	if !hit {
 		plan, err := backend.Store.ReadPlan(context.Background(), key)
 		// 注：已收口的计划**不进存档兜底**——退场由下面的分支一处说了算，这里为真

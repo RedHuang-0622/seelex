@@ -84,13 +84,21 @@ func (runtime *StreamRuntime) FlushStreamBatcherFor(sessionID string) {
 // ConsumeVisibleChunk applies one provider chunk to the owning session.
 func (runtime *StreamRuntime) ConsumeVisibleChunk(requestID, chunk string) string {
 	sessionID := runtime.deps.SessionIDForRequest(requestID)
-	if sessionID != "" && sessionID != runtime.deps.Units.ActiveID() {
-		return runtime.consumeVisibleChunkBackground(sessionID, requestID, chunk)
+	var unit *sessionstate.SessionUnit
+	if sessionID != "" {
+		var activeID string
+		unit, activeID = runtime.deps.Units.UnitAndActive(sessionID)
+		if sessionID != activeID {
+			return runtime.consumeVisibleChunkBackground(unit, requestID, chunk)
+		}
 	}
 	runtime.deps.Core.ViewMu.Lock()
 	defer runtime.deps.Core.ViewMu.Unlock()
-	unit := runtime.sessionUnitLocked(sessionID)
-	running := unit.ChatState().Running && unit.ChatState().RequestID == requestID
+	if unit == nil {
+		unit = runtime.sessionUnitLocked(sessionID)
+	}
+	chatState := unit.ChatState()
+	running := chatState.Running && chatState.RequestID == requestID
 	if !running && runtime.deps.Core.Snapshot.Chat.Running && runtime.deps.Core.Snapshot.Chat.RequestID == requestID {
 		running = true
 		sessionID = runtime.deps.Core.Snapshot.Session.ID
@@ -105,8 +113,7 @@ func (runtime *StreamRuntime) ConsumeVisibleChunk(requestID, chunk string) strin
 	return unit.StreamSink().Consume(chunk)
 }
 
-func (runtime *StreamRuntime) consumeVisibleChunkBackground(sessionID, requestID, chunk string) string {
-	unit := runtime.deps.Units.Unit(sessionID)
+func (runtime *StreamRuntime) consumeVisibleChunkBackground(unit *sessionstate.SessionUnit, requestID, chunk string) string {
 	if unit == nil {
 		return ""
 	}
@@ -127,13 +134,21 @@ func (runtime *StreamRuntime) AppendVisibleDelta(requestID, chunk string) {
 		return
 	}
 	sessionID := runtime.deps.SessionIDForRequest(requestID)
-	if sessionID != "" && sessionID != runtime.deps.Units.ActiveID() {
-		runtime.appendVisibleDeltaBackground(sessionID, requestID, chunk)
-		return
+	var unit *sessionstate.SessionUnit
+	if sessionID != "" {
+		var activeID string
+		unit, activeID = runtime.deps.Units.UnitAndActive(sessionID)
+		if sessionID != activeID {
+			runtime.appendVisibleDeltaBackground(unit, sessionID, requestID, chunk)
+			return
+		}
 	}
 	runtime.deps.Core.ViewMu.Lock()
-	unit := runtime.sessionUnitLocked(sessionID)
-	running := unit.ChatState().Running && unit.ChatState().RequestID == requestID
+	if unit == nil {
+		unit = runtime.sessionUnitLocked(sessionID)
+	}
+	chatState := unit.ChatState()
+	running := chatState.Running && chatState.RequestID == requestID
 	if !running && runtime.deps.Core.Snapshot.Chat.Running && runtime.deps.Core.Snapshot.Chat.RequestID == requestID {
 		running = true
 		sessionID = runtime.deps.Core.Snapshot.Session.ID
@@ -143,30 +158,22 @@ func (runtime *StreamRuntime) AppendVisibleDelta(requestID, chunk string) {
 		runtime.deps.Core.ViewMu.Unlock()
 		return
 	}
-	if runtime.deps.View.SessionViewBrowsingHistoryLocked(sessionID) {
+	messageID, updatedContent, _, browsing := unit.View.AppendAssistantDelta(
+		chunk,
+		viewstate.DurableConversationCount,
+		false,
+	)
+	if browsing {
 		runtime.deps.Core.ViewMu.Unlock()
 		return
 	}
-	messageID := ""
-	updatedContent := ""
-	runtime.deps.View.SessionViewMutateLocked(sessionID, func(view *sessionstate.View) {
-		for index := len(view.Conversation) - 1; index >= 0; index-- {
-			if view.Conversation[index].Role == "assistant" && view.Conversation[index].Tool == nil {
-				view.Conversation[index].Content += chunk
-				messageID = view.Conversation[index].ID
-				updatedContent = view.Conversation[index].Content
-				break
-			}
-		}
-	})
 	runtime.deps.View.MirrorActiveMessageContentLocked(sessionID, messageID, updatedContent)
 	revision := runtime.deps.View.BumpLocked()
 	runtime.deps.Core.ViewMu.Unlock()
 	runtime.deps.PublishSessionEvent(event.EventMessageDelta, revision, requestID, sessionID, event.MessageDelta{MessageID: messageID, Delta: chunk})
 }
 
-func (runtime *StreamRuntime) appendVisibleDeltaBackground(sessionID, requestID, chunk string) {
-	unit := runtime.deps.Units.Unit(sessionID)
+func (runtime *StreamRuntime) appendVisibleDeltaBackground(unit *sessionstate.SessionUnit, sessionID, requestID, chunk string) {
 	if unit == nil {
 		return
 	}
@@ -174,27 +181,12 @@ func (runtime *StreamRuntime) appendVisibleDeltaBackground(sessionID, requestID,
 	if !chatState.Running || chatState.RequestID != requestID {
 		return
 	}
-	browsing := false
-	unit.View.Read(func(view *sessionstate.View) {
-		browsing = view.HistoryOffset+viewstate.DurableConversationCount(view.Conversation) < view.TotalMessages
-	})
-	if browsing {
-		return
-	}
-	var messageID string
-	var revision uint64
-	unit.View.Mutate(func(view *sessionstate.View) {
-		for index := len(view.Conversation) - 1; index >= 0; index-- {
-			if view.Conversation[index].Role == "assistant" && view.Conversation[index].Tool == nil {
-				view.Conversation[index].Content += chunk
-				messageID = view.Conversation[index].ID
-				break
-			}
-		}
-		view.Revision++
-		revision = view.Revision
-	})
-	if messageID == "" {
+	messageID, _, revision, browsing := unit.View.AppendAssistantDelta(
+		chunk,
+		viewstate.DurableConversationCount,
+		true,
+	)
+	if browsing || messageID == "" {
 		return
 	}
 	runtime.deps.PublishSessionEvent(event.EventMessageDelta, revision, requestID, sessionID, event.MessageDelta{MessageID: messageID, Delta: chunk})

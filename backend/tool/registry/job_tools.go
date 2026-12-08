@@ -93,7 +93,7 @@ func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, 
 	if op == JobOpFetch && wantsRange && len(handles) > 1 {
 		return "", fmt.Errorf("bg_manage: 带 offset/max_bytes/full 的 fetch 一次只能给一条句柄（收到 %d 条）", len(handles))
 	}
-	// 句柄必须属于**本表**（bt- / bs-）：见 requireOwnedJobHandles。
+	// 句柄必须属于**本表**（仅 bt-* 后台工具作业）：见 requireOwnedJobHandles。
 	if err := requireOwnedJobHandles(handles); err != nil {
 		return "", err
 	}
@@ -114,7 +114,11 @@ func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, 
 		}
 		switch op {
 		case JobOpObserve:
-			payload, err = manager.Status(ctx, handle)
+			if handle.Handle == "" {
+				payload, err = r.observeToolJobs(manager.sessionID(ctx))
+			} else {
+				payload, err = manager.Status(ctx, handle)
+			}
 		case JobOpFetch:
 			if wantsRange {
 				handle.HasOffset = input.Offset != nil
@@ -146,27 +150,177 @@ func markedJobPayload(_ context.Context, _ string, payload []byte) string {
 	return string(payload)
 }
 
-// requireOwnedJobHandles 校验每个句柄都属于**本表**拥有的命名空间（后台工具作业 / 子代理作业）。
+// requireOwnedJobHandles 校验每个句柄都属于**后台工具作业面**（仅 bt-*）。
 //
-// 为什么这条判断必须在这里、且必须显式报错：两张作业表并存（本表 vs 团队的 `jobs.Manager`），
-// 句柄曾经同形（两边都铸 `a5`），于是把 A 表的句柄交给 B 表的管理工具会**静默命中一条无关
-// 作业**（2026-10-15 审计 D1 的实测：leader 想停 teammate 的 `a5`，这里 op=done 销掉的是一条
-// 无关后台作业，还回了"成功"）。命名空间让这种调用在语法上不再可能命中；剩下的责任是把
-// "不可能命中"变成**一句能照做的错误**：告诉模型这个句柄属于哪张表、该用哪个工具。
+// 为什么只放行 bt-*：子代理作业（bs-* / bteam-*）的观察、取回、终止与验收销项全部收口到
+// subagent_manage；bg_job_manage 仅管理后台 shell/read 工具作业（bt-*），收到子代理句柄
+// 一律显式报错并指引改用 subagent_manage。
 //
-// 判据只此一处，且**正向白名单**（只认本表的两个 token）：将来再加一张作业表，这里默认拒绝，
-// 不会因为"不认得的就放行"而漏掉第三种形态。
+// 判据只此一处，且**正向白名单**（只认 JobNamespaceToolJob）：将来再加新命名空间默认拒绝。
 func requireOwnedJobHandles(handles []string) error {
 	for _, handle := range handles {
 		namespace, known := dto.JobNamespaceOf(handle)
-		if known && (namespace == dto.JobNamespaceToolJob || namespace == dto.JobNamespaceSubagent) {
+		if known && namespace == dto.JobNamespaceToolJob {
 			continue
 		}
-		return fmt.Errorf("bg_job_manage: 句柄 %q 不是后台作业面的句柄（本表是 %s- / %s-）："+
-			"团队/子代理作业的句柄形如 %s-7，它的管理工具是 subagent_manage",
+		return fmt.Errorf("bg_job_manage: 句柄 %q 不是后台工具作业的句柄（本工具仅管理 %s-* 后台命令/批量读作业）："+
+			"子代理作业句柄（%s-* / %s-*）请改用 subagent_manage 管理",
 			handle, dto.JobNamespaceToolJob, dto.JobNamespaceSubagent, dto.JobNamespaceTeamwork)
 	}
 	return nil
+}
+
+// observeToolJobs 只列出本会话的后台工具作业（排除 Kind=subagent / bs-*），
+// 避免 bg_job_manage(op=observe) 把子代理作业混入 bgjob 列表。
+func (r *Router) observeToolJobs(sessionID string) ([]byte, error) {
+	if r == nil || r.async == nil {
+		return nil, fmt.Errorf("bg_manage: %s", asyncDisabledText)
+	}
+	infos := r.async.infos()
+	lines := make([]string, 0, len(infos))
+	for _, info := range infos {
+		if info.Kind == asyncKindSubagent {
+			continue
+		}
+		if sessionID != "" && info.SessionID != sessionID {
+			continue
+		}
+		line := jobSummaryLine(asyncRun{
+			handle: info.Handle, kind: info.Kind, state: info.State, exit: info.Exit,
+			description: info.Description, command: info.Command, summary: info.Summary,
+			lines: info.Lines, capHit: info.Truncated,
+		}, info.LogBytes)
+		if info.Tail != "" && info.State == asyncStateRunning {
+			line += " · 末行: " + clampProbeLine(info.Tail)
+		}
+		lines = append(lines, "- "+line)
+	}
+	return renderObserved(lines)
+}
+
+// SubagentJobSnapshot 返回本会话在册的 fork 子代理作业（Kind=subagent / bs-*）快照，
+// 供 subagent_manage(op=observe) 合并列出本会话全部子代理。
+func (r *Router) SubagentJobSnapshot(ctx context.Context) []AsyncRunInfo {
+	if r == nil || r.async == nil || !r.asyncEnabled() {
+		return nil
+	}
+	sessionID := r.sessionKey(ctx)
+	infos := r.async.infos()
+	out := make([]AsyncRunInfo, 0, len(infos))
+	for _, info := range infos {
+		if info.Kind != asyncKindSubagent {
+			continue
+		}
+		if sessionID != "" && info.SessionID != sessionID {
+			continue
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+// ObserveSubagentJob 只读查看单条 fork 子代理作业（bs-*），不推进取回游标。
+func (r *Router) ObserveSubagentJob(ctx context.Context, handle string) (AsyncRunInfo, bool, error) {
+	if r == nil || r.async == nil || !r.asyncEnabled() {
+		return AsyncRunInfo{}, false, fmt.Errorf("subagent_manage: %s", asyncDisabledText)
+	}
+	sessionID := r.sessionKey(ctx)
+	run, ok := r.async.snapshot(handle)
+	if !ok {
+		return AsyncRunInfo{}, false, nil
+	}
+	if run.sessionID != sessionID {
+		return AsyncRunInfo{}, false, fmt.Errorf("subagent_manage: 句柄 %q 不属于本会话", handle)
+	}
+	return asyncRunToInfo(run), true, nil
+}
+
+// FetchSubagentJob 非阻塞取回单条 fork 子代理作业（bs-*）的增量输出；终态取回后自动销项。
+func (r *Router) FetchSubagentJob(ctx context.Context, handle string, _ int) (string, AsyncRunInfo, error) {
+	if r == nil || r.async == nil || !r.asyncEnabled() {
+		return "", AsyncRunInfo{}, fmt.Errorf("subagent_manage: %s", asyncDisabledText)
+	}
+	preRun, hasPre := r.async.snapshot(handle)
+	manager := &jobManager{router: r}
+	payload, err := manager.fetchOne(ctx, manager.sessionID(ctx), JobHandle{Handle: handle})
+	if err != nil {
+		return "", AsyncRunInfo{}, err
+	}
+	var info AsyncRunInfo
+	if run, ok := r.async.snapshot(handle); ok {
+		info = asyncRunToInfo(run)
+	} else if hasPre {
+		info = asyncRunToInfo(preRun)
+	} else {
+		info = AsyncRunInfo{
+			Handle:    payload.Handle,
+			SessionID: manager.sessionID(ctx),
+			Kind:      asyncKindSubagent,
+			LogPath:   payload.LogPath,
+		}
+	}
+	info.State = payload.State
+	info.Exit = payload.ExitCode
+	info.Truncated = payload.Truncated
+	if payload.Summary != "" {
+		info.Summary = payload.Summary
+	}
+	return payload.Output, info, nil
+}
+
+// KillSubagentJob 终止单条 fork 子代理作业（bs-*），已产出内容保留供取回审查。
+func (r *Router) KillSubagentJob(ctx context.Context, handle string) (AsyncRunInfo, error) {
+	if r == nil || r.async == nil || !r.asyncEnabled() {
+		return AsyncRunInfo{}, fmt.Errorf("subagent_manage: %s", asyncDisabledText)
+	}
+	manager := &jobManager{router: r}
+	if _, err := manager.Kill(ctx, JobHandle{Handle: handle}); err != nil {
+		return AsyncRunInfo{}, err
+	}
+	if run, ok := r.async.snapshot(handle); ok {
+		return asyncRunToInfo(run), nil
+	}
+	return AsyncRunInfo{Handle: handle, Kind: asyncKindSubagent, State: asyncStateKilled}, nil
+}
+
+// DoneSubagentJob 销项一条已落定终态的 fork 子代理作业（bs-*），并触发 retireHook 回收节点记录。
+func (r *Router) DoneSubagentJob(ctx context.Context, handle string) error {
+	if r == nil || r.async == nil || !r.asyncEnabled() {
+		return fmt.Errorf("subagent_manage: %s", asyncDisabledText)
+	}
+	manager := &jobManager{router: r}
+	_, err := manager.Done(ctx, JobHandle{Handle: handle})
+	return err
+}
+
+func asyncRunToInfo(run asyncRun) AsyncRunInfo {
+	logBytes, lastByteAt, tail := sampleLog(run.logPath)
+	exit := run.exit
+	if run.state == asyncStateRunning {
+		exit = -1
+	}
+	return AsyncRunInfo{
+		Handle:      run.handle,
+		SessionID:   run.sessionID,
+		Description: run.description,
+		Command:     run.command,
+		State:       run.state,
+		Exit:        exit,
+		LogPath:     run.logPath,
+		LogBytes:    logBytes,
+		LastByteAt:  lastByteAt,
+		Tail:        tail,
+		Truncated:   run.capHit,
+		Degraded:    run.proc != nil && run.proc.Degraded(),
+		BatchID:     run.batchID,
+		StartedAt:   run.startedAt,
+		EndedAt:     run.endedAt,
+		Kind:        run.kind,
+		Summary:     run.summary,
+		Lines:       run.lines,
+		Notified:    run.notified,
+		Index:       run.index,
+	}
 }
 
 // requestedHandles 把 handle / handles 两个入参合并成一份去重后的句柄表
@@ -219,8 +373,8 @@ func jobManageSchema() map[string]interface{} {
 
 // jobManageDescription 说明四个 op 的非阻塞语义与自动回填协作模型。
 func jobManageDescription() string {
-	return "Manage background shell/read/fork jobs (bt-* and bs-* handles dispatched via bash_bg, read_batch, or fork_subagents). " +
-		"Do NOT pass bteam-* subagent handles here (use subagent_manage for bteam-*). " +
+	return "Manage background shell/read tool jobs (bt-* handles dispatched via bash_bg or read_batch). " +
+		"Do NOT pass subagent handles (bs-* / bteam-*) here — use subagent_manage for all subagent jobs. " +
 		"All operations are strictly non-blocking and return immediately — never sleep or poll in a loop waiting for a long job; " +
 		"end your turn after dispatching and the background board will automatically backfill results and wake the next turn when the job finishes. " +
 		"op=observe: read-only progress look (never advances the fetch cursor, so it never consumes output); with no handle it lists every job in this session. " +

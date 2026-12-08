@@ -10,7 +10,7 @@ import {
   renderActivityBanner
 } from "./activity-status.js";
 
-test("1. 等待模型首字：刚提交尚无 assistant delta/thinking/tool", () => {
+test("1. Waiting：刚提交尚无 assistant delta/thinking/tool", () => {
   const status = deriveActivityStatus({
     snapshot: {
       session: { id: "s1" },
@@ -23,10 +23,11 @@ test("1. 等待模型首字：刚提交尚无 assistant delta/thinking/tool", ()
   assert.equal(status.active, true);
   assert.equal(status.kind, "waiting");
   assert.equal(status.phase, "waiting");
-  assert.equal(status.label, "等待模型首字…");
+  assert.equal(status.label, "Waiting…");
+  assert.equal(status.detail, "");
 });
 
-test("2. 正在思考：reasoning_content 流式阶段且尚无正文", () => {
+test("2. Thinking：reasoning_content 流式阶段且尚无正文", () => {
   const status = deriveActivityStatus({
     snapshot: {
       session: { id: "s1" },
@@ -41,10 +42,11 @@ test("2. 正在思考：reasoning_content 流式阶段且尚无正文", () => {
   });
   assert.equal(status.kind, "thinking");
   assert.equal(status.phase, "receiving");
-  assert.equal(status.label, "正在思考…");
+  assert.equal(status.label, "Thinking…");
+  assert.equal(status.detail, "");
 });
 
-test("3. 正在生成回复：assistant 正文输出阶段", () => {
+test("3. Generating：assistant 正文输出阶段", () => {
   const status = deriveActivityStatus({
     snapshot: {
       session: { id: "s1" },
@@ -59,25 +61,42 @@ test("3. 正在生成回复：assistant 正文输出阶段", () => {
   });
   assert.equal(status.kind, "streaming");
   assert.equal(status.phase, "receiving");
-  assert.equal(status.label, "正在生成回复…");
+  assert.equal(status.label, "Generating…");
+  assert.equal(status.detail, "");
 });
 
-test("4. 正在执行工具：bash / read_file / edit_file / grep / 多工具并行", () => {
+test("4. 正在执行工具：仅简洁英文动词短语，不拼接命令/文件路径/参数", () => {
   assert.equal(
-    formatToolActivity({ name: "bash", arguments: JSON.stringify({ command: "go test ./..." }) }),
-    "正在执行 bash · go test ./..."
+    formatToolActivity({ name: "bash", arguments: JSON.stringify({ command: "Get-ChildItem -Recurse" }) }),
+    "Running bash…"
+  );
+  assert.equal(
+    formatToolActivity({ name: "run_command", arguments: JSON.stringify({ command: "go test ./..." }) }),
+    "Running bash…"
   );
   assert.equal(
     formatToolActivity({ name: "read_file", arguments: JSON.stringify({ path: "docs/README.md" }) }),
-    "正在读取 README.md"
+    "Reading file…"
   );
   assert.equal(
     formatToolActivity({ name: "edit_file", arguments: JSON.stringify({ file_path: "contract/dto/completion.go" }) }),
-    "正在编辑 completion.go"
+    "Editing file…"
   );
   assert.equal(
     formatToolActivity({ name: "grep_search", arguments: JSON.stringify({ query: "FilterSuggestions" }) }),
-    "正在搜索 FilterSuggestions"
+    "Searching…"
+  );
+  assert.equal(
+    formatToolActivity({ name: "web_search", arguments: JSON.stringify({ query: "golang context" }) }),
+    "Searching web…"
+  );
+  assert.equal(
+    formatToolActivity({ name: "fetch_url", arguments: JSON.stringify({ url: "https://example.com" }) }),
+    "Searching web…"
+  );
+  assert.equal(
+    formatToolActivity({ name: "custom_tool", arguments: JSON.stringify({ target: "foo" }) }),
+    "Running custom_tool…"
   );
 
   const singleTool = deriveActivityStatus({
@@ -92,11 +111,14 @@ test("4. 正在执行工具：bash / read_file / edit_file / grep / 多工具并
           tool: { id: "t1", name: "bash", status: "running", arguments: "{\"command\":\"go test ./...\"}" }
         }
       ],
-      runtime: {}
+      runtime: {
+        subagent_tree: [{ id: "sub-1", main_session_id: "s1", status: "running", goal: "长目标说明" }]
+      }
     }
   });
   assert.equal(singleTool.kind, "tool");
-  assert.equal(singleTool.label, "正在执行 bash · go test ./...");
+  assert.equal(singleTool.label, "Running bash…");
+  assert.equal(singleTool.detail, "");
   assert.equal(singleTool.counts.tools, 1);
 
   const parallelTools = deriveActivityStatus({
@@ -113,7 +135,8 @@ test("4. 正在执行工具：bash / read_file / edit_file / grep / 多工具并
     }
   });
   assert.equal(parallelTools.kind, "tool");
-  assert.equal(parallelTools.label, "正在并行执行 3 个工具 · bash, read_file…");
+  assert.equal(parallelTools.label, "Running 3 tools…");
+  assert.equal(parallelTools.detail, "");
   assert.equal(parallelTools.counts.tools, 3);
 });
 
@@ -147,12 +170,13 @@ test("5. 多个子代理运行中（嵌套 subagent_tree + 会话过滤 + work_t
     }
   });
   assert.equal(status.kind, "subagent");
-  assert.equal(status.label, "4 个子代理运行中");
+  assert.equal(status.label, "4 subagents running");
+  assert.equal(status.detail, "");
   assert.equal(status.badge, "4 subagents");
   assert.equal(status.counts.subagents, 4);
 });
 
-test("6. 单个子代理运行中：带目标摘要，即使主回合 chat.running=false 也持续显示", () => {
+test("6. 单个子代理运行中：不附带目标长文，即使主回合 chat.running=false 也持续显示", () => {
   const status = deriveActivityStatus({
     snapshot: {
       session: { id: "main-1" },
@@ -167,10 +191,11 @@ test("6. 单个子代理运行中：带目标摘要，即使主回合 chat.runni
   });
   assert.equal(status.active, true);
   assert.equal(status.kind, "subagent");
-  assert.equal(status.label, "等待 1 个子代理完成 · 验证跨进程 E2E");
+  assert.equal(status.label, "1 subagent running");
+  assert.equal(status.detail, "");
 });
 
-test("7. 后台任务运行中：bg_jobs 与 work_table task", () => {
+test("7. 后台任务运行中：bg_jobs 与 work_table task（不附带命令/摘要）", () => {
   const multiBg = deriveActivityStatus({
     snapshot: {
       session: { id: "s1" },
@@ -185,7 +210,8 @@ test("7. 后台任务运行中：bg_jobs 与 work_table task", () => {
     }
   });
   assert.equal(multiBg.kind, "bg_job");
-  assert.equal(multiBg.label, "2 个后台任务运行中 (bash)");
+  assert.equal(multiBg.label, "2 background jobs running");
+  assert.equal(multiBg.detail, "");
   assert.equal(multiBg.counts.bgJobs, 2);
 
   const singleBg = deriveActivityStatus({
@@ -202,15 +228,27 @@ test("7. 后台任务运行中：bg_jobs 与 work_table task", () => {
   });
   assert.equal(singleBg.active, true);
   assert.equal(singleBg.kind, "bg_job");
-  assert.equal(singleBg.label, "1 个后台任务运行中 · 构建发行包");
+  assert.equal(singleBg.label, "1 background job running");
+  assert.equal(singleBg.detail, "");
 });
 
-test("8. 等待用户审批优先于工具与子代理", () => {
+test("8. 会话激活与等待用户审批优先于工具与子代理", () => {
+  const activating = deriveActivityStatus({
+    snapshot: {
+      session: { id: "s1" },
+      chat: { running: false, activation_pending: true },
+      runtime: {}
+    }
+  });
+  assert.equal(activating.kind, "activating");
+  assert.equal(activating.label, "Starting session…");
+  assert.equal(activating.detail, "");
+
   const status = deriveActivityStatus({
     snapshot: {
       session: { id: "s1" },
       chat: { running: true },
-      interaction: { id: "int-1", session_id: "s1", tool_name: "bash", title: "执行命令" },
+      interaction: { id: "int-1", session_id: "s1", tool_name: "bash", title: "执行命令", question: "是否允许执行？" },
       conversation: [
         { id: "m1", role: "tool", tool: { id: "t1", name: "bash", status: "running" } }
       ],
@@ -220,28 +258,31 @@ test("8. 等待用户审批优先于工具与子代理", () => {
     }
   });
   assert.equal(status.kind, "approval");
-  assert.equal(status.label, "等待用户审批 · bash");
+  assert.equal(status.label, "Awaiting approval…");
+  assert.equal(status.detail, "");
 });
 
-test("9. 上下文压缩：显式压缩与后台异步压缩区分", () => {
+test("9. 上下文压缩：显式压缩与后台异步压缩区分（不附带门禁解释）", () => {
   const explicit = deriveActivityStatus({
     snapshot: { session: { id: "s1" }, chat: { running: true }, runtime: {} },
-    compactionProgress: { state: "running", origin: "explicit", gate: "assemble", index: 2, total: 7 }
+    compactionProgress: { state: "running", origin: "explicit", gate: "assemble", index: 2, total: 7, detail: "门禁说明" }
   });
   assert.equal(explicit.kind, "compaction");
-  assert.equal(explicit.label, "正在压缩上下文 · 装配压缩上下文");
+  assert.equal(explicit.label, "Compacting context…");
+  assert.equal(explicit.detail, "");
   assert.equal(explicit.badge, "2/7");
 
   const asyncAuto = deriveActivityStatus({
     snapshot: { session: { id: "s1" }, chat: { running: false }, runtime: {} },
-    compactionProgress: { state: "running", origin: "auto", gate: "frame", index: 5, total: 7 }
+    compactionProgress: { state: "running", origin: "auto", gate: "frame", index: 5, total: 7, detail: "异步门禁" }
   });
   assert.equal(asyncAuto.active, true);
   assert.equal(asyncAuto.kind, "compaction");
-  assert.equal(asyncAuto.label, "后台异步压缩中 · 渲染 checkpoint 帧");
+  assert.equal(asyncAuto.label, "Async compacting…");
+  assert.equal(asyncAuto.detail, "");
 });
 
-test("10. 空闲态、错误态与 HTML 安全转义", () => {
+test("10. 空闲态、错误态与 HTML 安全转义（蓝色状态条不渲染 detail 论证）", () => {
   const idle = deriveActivityStatus({
     snapshot: { session: { id: "s1" }, chat: { running: false }, runtime: {} }
   });
@@ -262,12 +303,12 @@ test("10. 空闲态、错误态与 HTML 安全转义", () => {
     active: true,
     kind: "subagent",
     phase: "waiting",
-    label: "4 个子代理运行中",
-    detail: "排查 <tag>"
+    label: "4 subagents running",
+    detail: ""
   });
   assert.match(runningHtml, /data-activity-kind="subagent"/);
-  assert.match(runningHtml, /data-shimmer-text="4 个子代理运行中"/);
-  assert.ok(!runningHtml.includes("<tag>"));
+  assert.match(runningHtml, /data-shimmer-text="4 subagents running"/);
+  assert.doesNotMatch(runningHtml, /runtime-activity-detail/);
 });
 
 test("11. 历史回合未收口的旧工具不污染当前新回合", () => {

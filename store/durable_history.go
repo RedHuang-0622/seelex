@@ -167,29 +167,44 @@ func (d *DurableHistory) Load(ctx context.Context) ([]types.Message, error) {
 	return messages, nil
 }
 
+// eventToMessage 把单条已筛选事件行转为 types.Message；contentSlot 为调用方
+// 预分配的批量 string 槽位，避免逐条堆分配 *string。
+func eventToMessage(event Event, contentSlot *string) types.Message {
+	var contentPtr *string
+	if content := providerContentOrContent(event); content != "" {
+		*contentSlot = content
+		contentPtr = contentSlot
+	}
+	message := types.Message{
+		Role:             providerRoleForEvent(event),
+		ReasoningContent: event.ReasoningContent,
+		Content:          contentPtr,
+		ToolCallID:       event.ToolCallID,
+		Name:             event.Name,
+	}
+	if len(event.ToolCalls) > 0 {
+		message.ToolCalls = make([]types.ToolCall, len(event.ToolCalls))
+		for i, call := range event.ToolCalls {
+			message.ToolCalls[i] = types.ToolCall{
+				ID: call.ID, Type: "function", Function: types.ToolCallFunction{
+					Name: call.Name, Arguments: call.Arguments,
+				},
+			}
+		}
+	}
+	return message
+}
+
 // eventsToMessages 把完整协议单元事件流转为 types.Message（窗口读尾的
 // 载荷转换；事件已保证轮次完整性，直接映射字段）。
 func eventsToMessages(events []Event) []types.Message {
 	if len(events) == 0 {
 		return []types.Message{}
 	}
-	messages := make([]types.Message, 0, len(events))
-	for _, event := range events {
-		message := types.Message{
-			Role:             providerRoleForEvent(event),
-			ReasoningContent: event.ReasoningContent,
-			Content:          strPtrOrNil(providerContentOrContent(event)),
-			ToolCallID:       event.ToolCallID,
-			Name:             event.Name,
-		}
-		for _, call := range event.ToolCalls {
-			message.ToolCalls = append(message.ToolCalls, types.ToolCall{
-				ID: call.ID, Type: "function", Function: types.ToolCallFunction{
-					Name: call.Name, Arguments: call.Arguments,
-				},
-			})
-		}
-		messages = append(messages, message)
+	messages := make([]types.Message, len(events))
+	contents := make([]string, len(events))
+	for i, event := range events {
+		messages[i] = eventToMessage(event, &contents[i])
 	}
 	return messages
 }

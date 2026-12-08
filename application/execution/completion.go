@@ -126,8 +126,13 @@ func (application *CompletionApplication) TriggerTeamworkJobCompletions(triggere
 }
 
 func (application *CompletionApplication) asyncCompletionPrompt(record dto.AsyncRunRecord) string {
+	isSubagent := isSubagentAsyncRecord(record)
 	var body strings.Builder
-	body.WriteString("后台作业已完成，请取回结果并继续：\n")
+	if isSubagent {
+		body.WriteString("子代理作业已完成，请取回结果并收口：\n")
+	} else {
+		body.WriteString("后台作业已完成，请取回结果并继续：\n")
+	}
 	fmt.Fprintf(&body, "- handle: %s（kind=%s）\n", record.Handle, asyncPromptKind(record.Kind))
 	fmt.Fprintf(&body, "- 状态: %s · exit=%d\n", record.State, record.ExitCode)
 	if title := strings.TrimSpace(record.Description); title != "" {
@@ -136,9 +141,22 @@ func (application *CompletionApplication) asyncCompletionPrompt(record dto.Async
 	if summary := strings.TrimSpace(record.Summary); summary != "" {
 		fmt.Fprintf(&body, "- 摘要: %s\n", worktable.TruncateWorkEvidence(summary, application.evidenceChars()))
 	}
-	fmt.Fprintf(&body, "取回全文用 bg_job_manage(op=fetch, handle=%q)；确认不需要了用 bg_job_manage(op=done, handle=%q) 销项。",
-		record.Handle, record.Handle)
+	if isSubagent {
+		fmt.Fprintf(&body, "取回全文用 subagent_manage(op=fetch, handle=%q)；确认不需要了用 subagent_manage(op=done, handle=%q) 销项。",
+			record.Handle, record.Handle)
+	} else {
+		fmt.Fprintf(&body, "取回全文用 bg_job_manage(op=fetch, handle=%q)；确认不需要了用 bg_job_manage(op=done, handle=%q) 销项。",
+			record.Handle, record.Handle)
+	}
 	return body.String()
+}
+
+func isSubagentAsyncRecord(record dto.AsyncRunRecord) bool {
+	if strings.EqualFold(strings.TrimSpace(record.Kind), "subagent") {
+		return true
+	}
+	ns, ok := dto.JobNamespaceOf(strings.TrimSpace(record.Handle))
+	return ok && (ns == dto.JobNamespaceSubagent || ns == dto.JobNamespaceTeamwork)
 }
 
 func (application *CompletionApplication) teamworkCompletionPrompt(record dto.TeamworkJobCompletionRecord) string {

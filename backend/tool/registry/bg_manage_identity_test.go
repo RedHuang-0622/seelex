@@ -74,6 +74,7 @@ func TestBgManageRefusesHandlesFromOtherTables(t *testing.T) {
 		name   string
 		handle string
 	}{
+		{"子代理作业的句柄", dto.JobHandle(dto.JobNamespaceSubagent, 3)},
 		{"团队作业的句柄", dto.JobHandle(dto.JobNamespaceTeamwork, 7)},
 		{"旧形态（无 token）", "a5"},
 		{"外来字符串", "handle-from-nowhere"},
@@ -111,11 +112,11 @@ func TestBgManageRefusesHandlesFromOtherTables(t *testing.T) {
 func TestJobNamespaceGuardIsPositiveWhitelist(t *testing.T) {
 	if err := requireOwnedJobHandles([]string{
 		dto.JobHandle(dto.JobNamespaceToolJob, 1),
-		dto.JobHandle(dto.JobNamespaceSubagent, 2),
 	}); err != nil {
 		t.Fatalf("本表句柄被拒：%v", err)
 	}
 	for _, handle := range []string{
+		dto.JobHandle(dto.JobNamespaceSubagent, 2),
 		dto.JobHandle(dto.JobNamespaceTeamwork, 1),
 		"a1",
 		"",
@@ -123,6 +124,36 @@ func TestJobNamespaceGuardIsPositiveWhitelist(t *testing.T) {
 		if err := requireOwnedJobHandles([]string{handle}); err == nil {
 			t.Fatalf("句柄 %q 必须被拒", handle)
 		}
+	}
+}
+
+// TestBgManageObserveExcludesSubagentJobs：bg_job_manage(op=observe) 无句柄列表只返回
+// 后台工具作业（bt-*），不得把子代理作业（bs-* / Kind=subagent）混进 bgjob 列表。
+func TestBgManageObserveExcludesSubagentJobs(t *testing.T) {
+	router := asyncTestRouter(t, true)
+	ctx := asyncTestCtx(t.TempDir(), "sess-observe-filter")
+
+	toolHandle := dispatchForTest(t, router, ctx, "echo tool-job").Handle
+	waitAsyncTerminalForTest(t, router, toolHandle)
+
+	subHandle, err := router.AddSubagentJob(JobSpec{
+		SessionID: "sess-observe-filter",
+		Title:     "fork subagent task",
+		Command:   "probe",
+	}, func() {})
+	if err != nil {
+		t.Fatalf("AddSubagentJob: %v", err)
+	}
+
+	out, err := router.scopedJobManage(ctx, `{"op":"observe"}`)
+	if err != nil {
+		t.Fatalf("bg_job_manage observe: %v", err)
+	}
+	if !strings.Contains(out, toolHandle) {
+		t.Fatalf("bg_job_manage observe 缺少后台工具作业 %s: %q", toolHandle, out)
+	}
+	if strings.Contains(out, subHandle) || strings.Contains(out, "subagent") {
+		t.Fatalf("bg_job_manage observe 不得包含子代理作业 %s: %q", subHandle, out)
 	}
 }
 

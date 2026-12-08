@@ -146,6 +146,47 @@ func TestLoaderErrors(t *testing.T) {
 	}
 }
 
+func TestLoaderParseCacheInvalidatesOnModification(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "cached-skill")
+	skillFile := filepath.Join(skillDir, instructionFile)
+	mustMkdir(t, skillDir)
+	mustWrite(t, skillFile, "---\ndescription: v1\n---\n\nbody v1\n")
+
+	loader := NewLoader(root)
+	s1, err := loader.Load("cached-skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := loader.Load("cached-skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s1.Description != "v1" || s2.Description != "v1" || s2.Prompt != "body v1" {
+		t.Fatalf("unexpected cached load: s1=%#v s2=%#v", s1, s2)
+	}
+
+	// Update with same byte length but different mtime to verify mtime invalidation.
+	mustWrite(t, skillFile, "---\ndescription: v2\n---\n\nbody v2\n")
+	future := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(skillFile, future, future); err != nil {
+		t.Fatal(err)
+	}
+	s3, err := loader.Load("cached-skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s3.Description != "v2" || s3.Prompt != "body v2" {
+		t.Fatalf("cache did not invalidate on mtime change: %#v", s3)
+	}
+
+	// Corrupt frontmatter and ensure stale cache is not returned.
+	mustWrite(t, skillFile, "---\ninvalid: [\n---\nbroken\n")
+	if _, err := loader.Load("cached-skill"); err == nil {
+		t.Fatal("expected error after corrupting cached skill file")
+	}
+}
+
 func mustMkdir(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(path, 0o755); err != nil {

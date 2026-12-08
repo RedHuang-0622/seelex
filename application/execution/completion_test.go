@@ -129,3 +129,46 @@ func TestCompletionIgnoresNonTerminalAndOrphanJobs(t *testing.T) {
 	})
 	application.TriggerAsyncCompletions(map[string]struct{}{})
 }
+
+func TestCompletionPromptsSubagentManageForSubagentAsyncJob(t *testing.T) {
+	var prompts []string
+	application := NewCompletion(CompletionDeps{
+		AsyncRuns: func() []dto.AsyncRunRecord {
+			return []dto.AsyncRunRecord{
+				{
+					Handle: "bs-1", SessionID: "session-a", Kind: "subagent",
+					State: dto.AsyncStateDone, ExitCode: 0, Description: "audit module",
+				},
+				{
+					Handle: "bt-2", SessionID: "session-a", Kind: "process",
+					State: dto.AsyncStateDone, ExitCode: 0, Description: "go test",
+				},
+			}
+		},
+		SessionIdle: func(string) bool { return true },
+		SubmitConversation: func(_ context.Context, _ string, prompt string) error {
+			prompts = append(prompts, prompt)
+			return nil
+		},
+		EvidenceChars: func() int { return 32 },
+	})
+
+	triggered := map[string]struct{}{}
+	if pending := application.TriggerAsyncCompletions(triggered); pending != 0 {
+		t.Fatalf("pending = %d, want 0", pending)
+	}
+	if len(prompts) != 2 {
+		t.Fatalf("submitted %d prompts, want 2", len(prompts))
+	}
+	subPrompt, toolPrompt := prompts[0], prompts[1]
+	if !strings.Contains(subPrompt, `subagent_manage(op=fetch, handle="bs-1")`) ||
+		!strings.Contains(subPrompt, `subagent_manage(op=done, handle="bs-1")`) ||
+		strings.Contains(subPrompt, "bg_job_manage") {
+		t.Fatalf("subagent completion prompt should direct to subagent_manage only: %q", subPrompt)
+	}
+	if !strings.Contains(toolPrompt, `bg_job_manage(op=fetch, handle="bt-2")`) ||
+		!strings.Contains(toolPrompt, `bg_job_manage(op=done, handle="bt-2")`) ||
+		strings.Contains(toolPrompt, "subagent_manage") {
+		t.Fatalf("tool job completion prompt should direct to bg_job_manage only: %q", toolPrompt)
+	}
+}

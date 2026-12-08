@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
 	"github.com/RedHuang-0622/seelex/internal/frontmatter"
@@ -107,48 +108,168 @@ func (l *Loader) Load(name string) (*Plugin, error) {
 	return nil, fmt.Errorf("plugin %q not found", name)
 }
 
+const maxPluginManifestCacheEntries = 512
+
+type cachedPluginManifest struct {
+	size          int64
+	modTimeNano   int64
+	directoryName string
+	pluginRoot    string
+	schemaVersion int
+	name          string
+	description   string
+	include       []string
+	exclude       []string
+	prompt        string
+	mcpServers    []MCPServer
+}
+
+func (m cachedPluginManifest) toPlugin(path string, skills []skill.Skill) Plugin {
+	var include []string
+	if len(m.include) > 0 {
+		include = append([]string(nil), m.include...)
+	}
+	var exclude []string
+	if len(m.exclude) > 0 {
+		exclude = append([]string(nil), m.exclude...)
+	}
+	return Plugin{
+		SchemaVersion: m.schemaVersion,
+		Name:          m.name,
+		Description:   m.description,
+		Include:       include,
+		Exclude:       exclude,
+		Prompt:        m.prompt,
+		RootDir:       m.pluginRoot,
+		FilePath:      path,
+		MCPServers:    cloneMCPServers(m.mcpServers),
+		Skills:        skills,
+	}
+}
+
+func cloneMCPServers(in []MCPServer) []MCPServer {
+	if len(in) == 0 {
+		return []MCPServer{}
+	}
+	out := make([]MCPServer, len(in))
+	for i, s := range in {
+		if len(s.Args) > 0 {
+			s.Args = append([]string(nil), s.Args...)
+		}
+		if len(s.Env) > 0 {
+			s.Env = append([]string(nil), s.Env...)
+		}
+		out[i] = s
+	}
+	return out
+}
+
+type pluginManifestCache struct {
+	mu      sync.RWMutex
+	entries map[string]cachedPluginManifest
+}
+
+var globalPluginManifestCache = &pluginManifestCache{
+	entries: make(map[string]cachedPluginManifest),
+}
+
+func (c *pluginManifestCache) get(path string, size, modTimeNano int64, directoryName, pluginRoot string) (cachedPluginManifest, bool) {
+	c.mu.RLock()
+	entry, ok := c.entries[path]
+	c.mu.RUnlock()
+	if !ok ||
+		entry.size != size ||
+		entry.modTimeNano != modTimeNano ||
+		entry.directoryName != directoryName ||
+		entry.pluginRoot != pluginRoot {
+		return cachedPluginManifest{}, false
+	}
+	return entry, true
+}
+
+func (c *pluginManifestCache) put(path string, entry cachedPluginManifest) {
+	c.mu.Lock()
+	if len(c.entries) >= maxPluginManifestCacheEntries {
+		c.entries = make(map[string]cachedPluginManifest)
+	}
+	c.entries[path] = entry
+	c.mu.Unlock()
+}
+
+func (c *pluginManifestCache) delete(path string) {
+	c.mu.Lock()
+	delete(c.entries, path)
+	c.mu.Unlock()
+}
+
 func loadPlugin(root, directoryName string) (Plugin, error) {
 	pluginRoot := filepath.Join(root, directoryName)
 	path := filepath.Join(pluginRoot, manifestFile)
-	data, err := os.ReadFile(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		return Plugin{}, err
 	}
-	var meta manifest
-	body, err := frontmatter.Parse(data, &meta)
-	if err != nil {
-		return Plugin{}, fmt.Errorf("plugin %q: %w", directoryName, err)
+	var parsed cachedPluginManifest
+	var hit bool
+	if !info.IsDir() {
+		parsed, hit = globalPluginManifestCache.get(path, info.Size(), info.ModTime().UnixNano(), directoryName, pluginRoot)
 	}
-	if meta.SchemaVersion == 0 {
-		meta.SchemaVersion = CurrentSchemaVersion
-	}
-	if meta.SchemaVersion != CurrentSchemaVersion {
-		return Plugin{}, fmt.Errorf("plugin %q: unsupported schema version %d", directoryName, meta.SchemaVersion)
-	}
-	if meta.Name == "" {
-		meta.Name = directoryName
-	}
-	if meta.Name != directoryName || !validPluginName.MatchString(meta.Name) {
-		return Plugin{}, fmt.Errorf("plugin directory %q does not match manifest name %q", directoryName, meta.Name)
-	}
-	servers, err := resolveMCPServers(pluginRoot, meta.MCPServers)
-	if err != nil {
-		return Plugin{}, fmt.Errorf("plugin %q: %w", directoryName, err)
+	if !hit {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return Plugin{}, err
+		}
+		var meta manifest
+		body, err := frontmatter.Parse(data, &meta)
+		if err != nil {
+			globalPluginManifestCache.delete(path)
+			return Plugin{}, fmt.Errorf("plugin %q: %w", directoryName, err)
+		}
+		if meta.SchemaVersion == 0 {
+			meta.SchemaVersion = CurrentSchemaVersion
+		}
+		if meta.SchemaVersion != CurrentSchemaVersion {
+			globalPluginManifestCache.delete(path)
+			return Plugin{}, fmt.Errorf("plugin %q: unsupported schema version %d", directoryName, meta.SchemaVersion)
+		}
+		if meta.Name == "" {
+			meta.Name = directoryName
+		}
+		if meta.Name != directoryName || !validPluginName.MatchString(meta.Name) {
+			globalPluginManifestCache.delete(path)
+			return Plugin{}, fmt.Errorf("plugin directory %q does not match manifest name %q", directoryName, meta.Name)
+		}
+		servers, err := resolveMCPServers(pluginRoot, meta.MCPServers)
+		if err != nil {
+			globalPluginManifestCache.delete(path)
+			return Plugin{}, fmt.Errorf("plugin %q: %w", directoryName, err)
+		}
+		description := strings.TrimSpace(meta.Description)
+		if description == "" {
+			description = firstHeading(body, directoryName)
+		}
+		parsed = cachedPluginManifest{
+			size:          info.Size(),
+			modTimeNano:   info.ModTime().UnixNano(),
+			directoryName: directoryName,
+			pluginRoot:    pluginRoot,
+			schemaVersion: meta.SchemaVersion,
+			name:          meta.Name,
+			description:   description,
+			include:       append([]string(nil), meta.Include...),
+			exclude:       append([]string(nil), meta.Exclude...),
+			prompt:        strings.TrimSpace(body),
+			mcpServers:    servers,
+		}
+		if !info.IsDir() && int64(len(data)) == info.Size() {
+			globalPluginManifestCache.put(path, parsed)
+		}
 	}
 	skills, err := skill.LoadPluginDir(pluginRoot)
 	if err != nil {
 		return Plugin{}, fmt.Errorf("plugin %q skills: %w", directoryName, err)
 	}
-	description := strings.TrimSpace(meta.Description)
-	if description == "" {
-		description = firstHeading(body, directoryName)
-	}
-	return Plugin{
-		SchemaVersion: meta.SchemaVersion, Name: meta.Name,
-		Description: description, Include: append([]string(nil), meta.Include...),
-		Exclude: append([]string(nil), meta.Exclude...), Prompt: strings.TrimSpace(body),
-		RootDir: pluginRoot, FilePath: path, MCPServers: servers, Skills: skills,
-	}, nil
+	return parsed.toPlugin(path, skills), nil
 }
 
 func resolveMCPServers(root string, servers []MCPServer) ([]MCPServer, error) {

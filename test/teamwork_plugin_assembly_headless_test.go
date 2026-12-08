@@ -180,8 +180,8 @@ func TestTeamworkPluginAssemblyHeadlessSmoke(t *testing.T) {
 	if !strings.Contains(uiSample.SystemPrompt, "cannot switch plugins") {
 		t.Fatalf("A2 失败：目录段缺少员工面的口径纠正（那一行是刻意追加的）：%q", uiSample.SystemPrompt)
 	}
-	// 装配是**替换**集合，不是叠加：default 的那 11 份技能一份都不该进来。
-	for _, sentinel := range []string{"code-aesthetics", "cli-design"} {
+	// 装配是**替换**集合，不是叠加：default 的普世技能一份都不该进来。
+	for _, sentinel := range []string{"desktop-discipline", "writing"} {
 		if strings.Contains(uiSample.SystemPrompt, sentinel) {
 			t.Fatalf("A2 失败：default 的技能 %q 混进了装配 impeccable 的员工提示词：%q", sentinel, uiSample.SystemPrompt)
 		}

@@ -178,6 +178,8 @@ func (r *Runtime) RegisterTaskTerminalTools(handler task.TaskTerminalHandler) {
 	}
 	_ = state.Registry.Unregister("seelex-task-terminal")
 	if err := state.Registry.Register(task.NewTaskTerminalProvider(handler)); err != nil {
+		r.bumpToolCatalogVersion()
 		return
 	}
+	r.bumpToolCatalogVersion()
 }

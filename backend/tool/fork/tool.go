@@ -176,7 +176,7 @@ func (t *Tool) Handle(ctx context.Context, argsJSON string) (string, error) {
 				"state":  entry.Status,
 			})
 		}
-		return acceptanceReceipt(receipts, "这批子代理已通过统一派发端口提交。用 bg_manage(op=observe/fetch/kill/done) 管理。")
+		return acceptanceReceipt(receipts, "这批子代理已通过统一派发端口提交。用 subagent_manage(op=observe/fetch/kill/done) 管理。")
 	}
 	// fork 超时护栏：一批子代理的编排总时长 = 全部子代理工作量之和；通用工具
 	// 超时会掐死长任务，故用自己的上限。任务可按需分配：长任务不填
@@ -300,7 +300,7 @@ func (t *Tool) dispatchJobs(ctx context.Context, input Input, taskBindings map[s
 			"handle": item.handle, "id": item.spec.ID, "state": dto.AsyncStateRunning.String(),
 		})
 	}
-	return acceptanceReceipt(receipts, "这批子代理已作业化派发（调用本身不等结果）。用 bg_manage(op=observe, handle) "+
+	return acceptanceReceipt(receipts, "这批子代理已作业化派发（调用本身不等结果）。用 subagent_manage(op=observe, handle) "+
 		"看它们在干什么（不消费输出）、op=fetch 取回产出、op=kill 提前终止（已产出内容不丢）、"+
 		"op=done 结清终态行。注意：任意一个句柄的 kill 会取消**整批**编排（它们共用一次 plan run）。")
 }
@@ -346,7 +346,7 @@ func (t *Tool) dispatchReusedJobs(ctx context.Context, input Input, taskBindings
 		})
 	}
 	return acceptanceReceipt(receipts, "这批子代理的结论**复用上次已保存输出**（未重新执行，省 token）："+
-		"句柄已是终态，用 bg_manage(op=fetch, handle) 取回各自正文。如需真正重跑，先清子代理树再派发。")
+		"句柄已是终态，用 subagent_manage(op=fetch, handle) 取回各自正文。如需真正重跑，先清子代理树再派发。")
 }
 
 // acceptanceReceipt 渲染作业化派发的受理回执：这是本次工具调用的**全部返回**

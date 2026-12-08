@@ -61,3 +61,107 @@ func TestShardCacheConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestSummarizeAndVisitShardProviderRowsParityWithCompleteEventUnits(t *testing.T) {
+	cases := []struct {
+		name             string
+		rows             []protocol.TranscriptEvent
+		wantStartsTool   bool
+		wantEndsOpenTool bool
+		wantAllIncluded  bool
+		wantOrdered      bool
+	}{
+		{
+			name: "simple-user-assistant",
+			rows: []protocol.TranscriptEvent{
+				{Seq: 1, Role: "user", Content: "hi"},
+				{Seq: 2, Role: "assistant", Content: "hello"},
+				{Seq: 3, Role: "user", Content: "bye"},
+			},
+			wantAllIncluded: true,
+			wantOrdered:     true,
+		},
+		{
+			name: "mixed-tool-orphan-invalid-internal",
+			rows: []protocol.TranscriptEvent{
+				{Seq: 1, Role: "user", Content: "u1"},
+				{Seq: 2, Role: "assistant", ToolCalls: []protocol.TranscriptToolCall{{ID: "c1", Name: "f"}}},
+				{Seq: 3, Role: "tool", ToolCallID: "c1", Content: "r1"},
+				{Seq: 4, Role: "tool", ToolCallID: "orphan", Content: "drop"},
+				{Seq: 5, Role: "internal", Content: "drop"},
+				{Seq: 6, Role: "assistant", ToolCalls: []protocol.TranscriptToolCall{{ID: "", Name: "bad"}}},
+				{Seq: 7, Role: "assistant", ToolCalls: []protocol.TranscriptToolCall{{ID: "d1"}, {ID: "d1"}}},
+				{Seq: 8, Role: "assistant", ToolCalls: []protocol.TranscriptToolCall{{ID: "m1"}, {ID: "m2"}}},
+				{Seq: 9, Role: "tool", ToolCallID: "m2", Content: "r2"},
+				{Seq: 10, Role: "tool", ToolCallID: "m1", Content: "r1"},
+				{Seq: 11, Role: "assistant", Content: "done"},
+			},
+			wantOrdered: true,
+		},
+		{
+			name: "ends-with-open-tool",
+			rows: []protocol.TranscriptEvent{
+				{Seq: 1, Role: "user", Content: "u1"},
+				{Seq: 2, Role: "assistant", ToolCalls: []protocol.TranscriptToolCall{{ID: "c1"}, {ID: "c2"}}},
+				{Seq: 3, Role: "tool", ToolCallID: "c1", Content: "r1"},
+			},
+			wantEndsOpenTool: true,
+			wantAllIncluded:  true,
+			wantOrdered:      true,
+		},
+		{
+			name: "starts-with-tool",
+			rows: []protocol.TranscriptEvent{
+				{Seq: 1, Role: "tool", ToolCallID: "c2", Content: "r2"},
+				{Seq: 2, Role: "assistant", Content: "ok"},
+			},
+			wantStartsTool: true,
+			wantOrdered:    true,
+		},
+		{
+			name: "unordered-seqs",
+			rows: []protocol.TranscriptEvent{
+				{Seq: 2, Role: "user", Content: "u2"},
+				{Seq: 1, Role: "assistant", Content: "a1"},
+			},
+			wantAllIncluded: true,
+			wantOrdered:     false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			units := protocol.CompleteEventUnits(tc.rows)
+			var wantSeqs []uint64
+			for _, u := range units {
+				for _, e := range u {
+					wantSeqs = append(wantSeqs, e.Seq)
+				}
+			}
+			var gotSeqs []uint64
+			VisitShardProviderRows(tc.rows, func(e protocol.TranscriptEvent) bool {
+				gotSeqs = append(gotSeqs, e.Seq)
+				return true
+			})
+			if len(gotSeqs) != len(wantSeqs) {
+				t.Fatalf("len=%d want %d (got=%v want=%v)", len(gotSeqs), len(wantSeqs), gotSeqs, wantSeqs)
+			}
+			for i := range wantSeqs {
+				if gotSeqs[i] != wantSeqs[i] {
+					t.Fatalf("seq[%d]=%d want %d", i, gotSeqs[i], wantSeqs[i])
+				}
+			}
+			summary := SummarizeShardProviderRows(tc.rows)
+			if summary.ProviderCount != len(wantSeqs) {
+				t.Fatalf("ProviderCount=%d want %d", summary.ProviderCount, len(wantSeqs))
+			}
+			if summary.StartsWithTool != tc.wantStartsTool ||
+				summary.EndsWithOpenTool != tc.wantEndsOpenTool ||
+				summary.AllIncluded != tc.wantAllIncluded ||
+				summary.Ordered != tc.wantOrdered {
+				t.Fatalf("summary=%+v want startsTool=%v endsOpenTool=%v allIncluded=%v ordered=%v",
+					summary, tc.wantStartsTool, tc.wantEndsOpenTool, tc.wantAllIncluded, tc.wantOrdered)
+			}
+		})
+	}
+}

@@ -18,8 +18,10 @@ package assemble
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/backend/engine/skill"
@@ -357,4 +359,158 @@ func boardSameStrings(got, want []string) bool {
 		}
 	}
 	return true
+}
+
+// TestTeamworkBoardToolCatalogCacheInvalidation 钉住 allToolsCache 在工具增删、
+// 切插件与调用方改写返回切片时的精确一致性：
+//   - RegisterTool / RetainInlineTools / InvalidateToolEpochs 必须立刻生效；
+//   - ActivatePlugin / DeactivatePlugin 必须立刻改变 inherit-host 成员的装配读数；
+//   - 改写 AllTools() 返回切片不得污染内部缓存。
+func TestTeamworkBoardToolCatalogCacheInvalidation(t *testing.T) {
+	runtime, _ := boardAssemblyRuntime(t)
+	defer runtime.Shutdown()
+	boardAssemblyPlan(t, runtime)
+
+	before := runtime.TeamworkBoardSnapshot(boardAssemblySessionID)
+	if before == nil {
+		t.Fatal("前置：必须返回看板投影")
+	}
+	execBefore := boardMemberByRole(t, before.Members, "exec")
+	pmBefore := boardMemberByRole(t, before.Members, "pm")
+
+	// 1. 改写 AllTools() 返回切片不得污染缓存。
+	allCopy := runtime.AllTools()
+	if len(allCopy) == 0 {
+		t.Fatal("前置：工具表不应为空")
+	}
+	origFirst := allCopy[0].Name
+	allCopy[0].Name = "mutated_tool_name"
+	if got := runtime.AllTools()[0].Name; got != origFirst {
+		t.Fatalf("改写 AllTools() 返回切片污染了缓存：got %q, want %q", got, origFirst)
+	}
+
+	// 2. RegisterTool 新增 doc_* 工具后，AllTools 与看板读数立刻递增。
+	runtime.RegisterTool("doc_cache_probe", "probe", map[string]interface{}{"type": "object"},
+		func(context.Context, string) (string, error) { return "ok", nil })
+	afterAdd := runtime.TeamworkBoardSnapshot(boardAssemblySessionID)
+	execAfterAdd := boardMemberByRole(t, afterAdd.Members, "exec")
+	if execAfterAdd.Assembly.TotalTools != execBefore.Assembly.TotalTools+1 {
+		t.Fatalf("RegisterTool 后 TotalTools 应 +1：before=%d after=%d",
+			execBefore.Assembly.TotalTools, execAfterAdd.Assembly.TotalTools)
+	}
+	if execAfterAdd.Assembly.PluginFaceTools != execBefore.Assembly.PluginFaceTools+1 {
+		t.Fatalf("RegisterTool 新增 doc_* 后 docs PluginFaceTools 应 +1：before=%d after=%d",
+			execBefore.Assembly.PluginFaceTools, execAfterAdd.Assembly.PluginFaceTools)
+	}
+
+	// 3. 切换宿主插件后，inherit-host 成员（pm）的装配读数立刻跟随变化。
+	if err := runtime.ActivatePlugin(assemblyChainDocsPlugin); err != nil {
+		t.Fatalf("ActivatePlugin(docs): %v", err)
+	}
+	afterSwitch := runtime.TeamworkBoardSnapshot(boardAssemblySessionID)
+	pmAfterSwitch := boardMemberByRole(t, afterSwitch.Members, "pm")
+	if pmAfterSwitch.Assembly.PluginFaceTools != execAfterAdd.Assembly.PluginFaceTools {
+		t.Fatalf("切到 docs 插件后 inherit-host 读数应与 docs 一致：pm=%d docs=%d (原 cad=%d)",
+			pmAfterSwitch.Assembly.PluginFaceTools, execAfterAdd.Assembly.PluginFaceTools, pmBefore.Assembly.PluginFaceTools)
+	}
+
+	// 4. RetainInlineTools 物理移除 doc_cache_probe 后，读数立刻回落。
+	removed := runtime.RetainInlineTools(func(name string) bool { return name != "doc_cache_probe" })
+	if len(removed) != 1 || removed[0] != "doc_cache_probe" {
+		t.Fatalf("RetainInlineTools 应移除 doc_cache_probe，实际=%v", removed)
+	}
+	afterRemove := runtime.TeamworkBoardSnapshot(boardAssemblySessionID)
+	execAfterRemove := boardMemberByRole(t, afterRemove.Members, "exec")
+	if execAfterRemove.Assembly.TotalTools != execBefore.Assembly.TotalTools {
+		t.Fatalf("RetainInlineTools 后 TotalTools 应回落到 %d，实际 %d",
+			execBefore.Assembly.TotalTools, execAfterRemove.Assembly.TotalTools)
+	}
+	if execAfterRemove.Assembly.PluginFaceTools != execBefore.Assembly.PluginFaceTools {
+		t.Fatalf("RetainInlineTools 后 docs PluginFaceTools 应回落到 %d，实际 %d",
+			execBefore.Assembly.PluginFaceTools, execAfterRemove.Assembly.PluginFaceTools)
+	}
+
+	// 5. InvalidateToolEpochs 触发版本号递增，后续读取保持一致。
+	verBefore := runtime.toolCatalogVersion.Load()
+	runtime.InvalidateToolEpochs()
+	if runtime.toolCatalogVersion.Load() <= verBefore {
+		t.Fatal("InvalidateToolEpochs 必须递增 toolCatalogVersion")
+	}
+	if got := len(runtime.AllTools()); got != execBefore.Assembly.TotalTools {
+		t.Fatalf("InvalidateToolEpochs 后 AllTools 长度=%d, want %d", got, execBefore.Assembly.TotalTools)
+	}
+}
+
+// TestTeamworkBoardSnapshotConcurrentReadWriteRace 并发读写压测（配合 -race）：
+// 多协程并发读 TeamworkBoardSnapshot / AllTools，同时穿插工具注册、插件切换与
+// 看板缓存失效，验证无数据竞争、无并发 map 读写 panic。
+func TestTeamworkBoardSnapshotConcurrentReadWriteRace(t *testing.T) {
+	runtime, _ := boardAssemblyRuntime(t)
+	defer runtime.Shutdown()
+	boardAssemblyPlan(t, runtime)
+
+	var wg sync.WaitGroup
+	// 4 个并发读协程
+	for reader := 0; reader < 4; reader++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 60; i++ {
+				board := runtime.TeamworkBoardSnapshot(boardAssemblySessionID)
+				if board == nil || len(board.Members) != 3 {
+					t.Errorf("reader %d iter %d: unexpected board %+v", id, i, board)
+					return
+				}
+				_ = runtime.TeamworkBoardSnapshot(fmt.Sprintf("s-miss-%d-%d", id, i%4))
+				// AddInline 内部是 Unregister+Register 两步，并发读可能瞬时看到空表；
+				// 这里只验证并发安全与不 panic，最终一致性在 wg.Wait() 后断言。
+				_ = runtime.AllTools()
+			}
+		}(reader)
+	}
+	// 2 个并发写协程（工具注册 + 插件切换 + 失效）
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			name := fmt.Sprintf("doc_race_%d", i%5)
+			runtime.RegisterTool(name, "race probe", map[string]interface{}{"type": "object"},
+				func(context.Context, string) (string, error) { return "ok", nil })
+			runtime.InvalidateToolEpochs()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			if i%2 == 0 {
+				_ = runtime.ActivatePlugin(assemblyChainDocsPlugin)
+			} else {
+				_ = runtime.ActivatePlugin(assemblyChainHostPlugin)
+			}
+			runtime.invalidateTeamworkBoard()
+		}
+	}()
+	wg.Wait()
+
+	// 并发写收敛后，缓存必须反映完整工具集（不能残留瞬时空快照或旧版本）。
+	finalTools := runtime.AllTools()
+	toolSet := make(map[string]bool, len(finalTools))
+	for _, tool := range finalTools {
+		toolSet[tool.Name] = true
+	}
+	for i := 0; i < 5; i++ {
+		want := fmt.Sprintf("doc_race_%d", i)
+		if !toolSet[want] {
+			t.Fatalf("并发写收敛后 AllTools 缺少 %q（可能残留旧缓存）", want)
+		}
+	}
+	finalBoard := runtime.TeamworkBoardSnapshot(boardAssemblySessionID)
+	if finalBoard == nil {
+		t.Fatal("并发写收敛后必须返回看板投影")
+	}
+	execFinal := boardMemberByRole(t, finalBoard.Members, "exec")
+	if execFinal.Assembly.TotalTools != len(finalTools) {
+		t.Fatalf("并发写收敛后看板 TotalTools=%d 与 AllTools=%d 不一致",
+			execFinal.Assembly.TotalTools, len(finalTools))
+	}
 }

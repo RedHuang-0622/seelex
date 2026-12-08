@@ -98,8 +98,8 @@ func TestForkSubagentsAsyncRunsAsJobs(t *testing.T) {
 		}
 	}
 
-	// ③ observe：只读看它在干什么（不消费输出）。
-	observed, err := runtime.Agent().DirectDispatch(ctx, "bg_job_manage", `{"op":"observe"}`)
+	// ③ observe：只读看它在干什么（不消费输出）；子代理走 subagent_manage，不混入 bg_job_manage。
+	observed, err := runtime.Agent().DirectDispatch(ctx, SubagentManageToolName, `{"op":"observe"}`)
 	if err != nil {
 		t.Fatalf("observe: %v", err)
 	}
@@ -126,8 +126,8 @@ func TestForkSubagentsAsyncRunsAsJobs(t *testing.T) {
 	}
 	var fetched []string
 	for _, handle := range handles {
-		out, err := runtime.Agent().DirectDispatch(ctx, "bg_job_manage",
-			`{"op":"fetch","handle":"`+handle+`","wait_ms":-1}`)
+		out, err := runtime.Agent().DirectDispatch(ctx, SubagentManageToolName,
+			`{"op":"fetch","handle":"`+handle+`"}`)
 		if err != nil {
 			t.Fatalf("fetch %s: %v", handle, err)
 		}

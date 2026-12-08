@@ -44,7 +44,7 @@ func (l *Loader) PrimaryDir() string {
 
 func (l *Loader) LoadAll() ([]Skill, error) {
 	l.mu.RLock()
-	dirs := append([]string(nil), l.dirs...)
+	dirs := l.dirs
 	l.mu.RUnlock()
 
 	seen := make(map[string]Skill)
@@ -61,7 +61,7 @@ func (l *Loader) Load(name string) (*Skill, error) {
 		return nil, err
 	}
 	l.mu.RLock()
-	dirs := append([]string(nil), l.dirs...)
+	dirs := l.dirs
 	l.mu.RUnlock()
 
 	for _, dir := range dirs {
@@ -211,14 +211,93 @@ func loadRootFiltered(root string, seen map[string]Skill, includeLegacy bool) er
 // LoadPluginDir loads skill directories from a plugin root (no legacy flat files).
 // This avoids accidentally treating plugin.md as a legacy skill.
 func LoadPluginDir(dir string) ([]Skill, error) {
-	seen := make(map[string]Skill)
-	if err := loadRootFiltered(dir, seen, false); err != nil {
-		return nil, err
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []Skill{}, nil
+		}
+		return nil, fmt.Errorf("skill load root %s: %w", dir, err)
 	}
-	return sortedSkills(seen), nil
+	// os.ReadDir already returns entries sorted by filename (skill Name).
+	result := make([]Skill, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() || !validName.MatchString(entry.Name()) {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name(), instructionFile)
+		s, err := readSkill(entry.Name(), path, filepath.Dir(path), false)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, s)
+	}
+	return result, nil
+}
+
+const maxSkillParseCacheEntries = 2048
+
+type cachedSkillEntry struct {
+	size        int64
+	modTimeNano int64
+	skill       Skill
+}
+
+type skillParseCache struct {
+	mu      sync.RWMutex
+	entries map[string]cachedSkillEntry
+}
+
+var globalSkillParseCache = &skillParseCache{
+	entries: make(map[string]cachedSkillEntry),
+}
+
+func (c *skillParseCache) get(path string, size, modTimeNano int64, name, root string, legacy bool) (Skill, bool) {
+	c.mu.RLock()
+	entry, ok := c.entries[path]
+	c.mu.RUnlock()
+	if !ok ||
+		entry.size != size ||
+		entry.modTimeNano != modTimeNano ||
+		entry.skill.Name != name ||
+		entry.skill.RootDir != root ||
+		entry.skill.LegacyFlatFile != legacy {
+		return Skill{}, false
+	}
+	return entry.skill, true
+}
+
+func (c *skillParseCache) put(path string, size, modTimeNano int64, s Skill) {
+	c.mu.Lock()
+	if len(c.entries) >= maxSkillParseCacheEntries {
+		c.entries = make(map[string]cachedSkillEntry)
+	}
+	c.entries[path] = cachedSkillEntry{
+		size:        size,
+		modTimeNano: modTimeNano,
+		skill:       s,
+	}
+	c.mu.Unlock()
+}
+
+func (c *skillParseCache) delete(path string) {
+	c.mu.Lock()
+	delete(c.entries, path)
+	c.mu.Unlock()
 }
 
 func readSkill(name, path, root string, legacy bool) (Skill, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return Skill{}, err
+	}
+	if !info.IsDir() {
+		if cached, ok := globalSkillParseCache.get(path, info.Size(), info.ModTime().UnixNano(), name, root, legacy); ok {
+			return cached, nil
+		}
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Skill{}, err
@@ -226,20 +305,25 @@ func readSkill(name, path, root string, legacy bool) (Skill, error) {
 	var meta metadata
 	body, err := frontmatter.Parse(data, &meta)
 	if err != nil {
+		globalSkillParseCache.delete(path)
 		return Skill{}, fmt.Errorf("skill %q: %w", name, err)
 	}
 	description := strings.TrimSpace(meta.Description)
 	if description == "" {
 		description = extractDescription(body, name)
 	}
-	return Skill{
+	s := Skill{
 		Name:           name,
 		Description:    description,
 		Prompt:         strings.TrimSpace(body),
 		FilePath:       path,
 		RootDir:        root,
 		LegacyFlatFile: legacy,
-	}, nil
+	}
+	if !info.IsDir() && int64(len(data)) == info.Size() {
+		globalSkillParseCache.put(path, info.Size(), info.ModTime().UnixNano(), s)
+	}
+	return s, nil
 }
 
 func validateName(name string) error {

@@ -78,6 +78,57 @@ func TestReadWithHealRunsDomainRepairAfterBoundedRetry(t *testing.T) {
 	}
 }
 
+func TestReadHeadStatCacheDetectsExternalMutationAndDeletion(t *testing.T) {
+	root := t.TempDir()
+	reader := New(root)
+	externalWriter := New(root)
+	scope := Scope{ProjectID: "project", SessionID: "session"}
+
+	if _, err := reader.Publish(scope, "message", "c1", map[string]int{"last_seq": 1}, time.Unix(1, 0).UTC()); err != nil {
+		t.Fatal(err)
+	}
+	path := reader.ModulePath(scope, "message")
+	past := time.Now().Add(-time.Second)
+	if err := os.Chtimes(path, past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	head, err := reader.ReadHead(scope, "message")
+	if err != nil || head.CommitID != "c1" {
+		t.Fatalf("initial ReadHead: head=%+v err=%v", head, err)
+	}
+	key := headCacheKey{projectID: scope.ProjectID, sessionID: scope.SessionID, module: "message"}
+	reader.headCacheMu.RLock()
+	_, cached := reader.headCache[key]
+	reader.headCacheMu.RUnlock()
+	if !cached {
+		t.Fatal("expected head to be cached after reading outside racy window")
+	}
+
+	// Second read hits cache.
+	head2, err := reader.ReadHead(scope, "message")
+	if err != nil || head2.CommitID != "c1" {
+		t.Fatalf("cached ReadHead: head=%+v err=%v", head2, err)
+	}
+
+	// External process writes a new head; reader must see it immediately.
+	if _, err := externalWriter.Publish(scope, "message", "c2", map[string]int{"last_seq": 22}, time.Unix(2, 0).UTC()); err != nil {
+		t.Fatal(err)
+	}
+	head3, err := reader.ReadHead(scope, "message")
+	if err != nil || head3.CommitID != "c2" {
+		t.Fatalf("after external publish: head=%+v err=%v", head3, err)
+	}
+
+	// Deletion must be observed immediately and evict cache.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.ReadHead(scope, "message"); !IsNotExist(err) {
+		t.Fatalf("after remove: err=%v want ErrNotExist", err)
+	}
+}
+
 func hash16(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:8])

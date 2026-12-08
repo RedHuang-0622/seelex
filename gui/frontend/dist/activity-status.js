@@ -1,15 +1,15 @@
 // activity-status.js — 对话区底部运行时活动状态的单一派生器（纯函数、零 DOM 依赖）。
 //
-// 设计目标（对齐 Antigravity 精细化状态条）：
-//   彻底取代原先写死的 "Loading…" / "Loading tool…" 二元文案，按优先级从权威
-//   Snapshot + 流式阶段 + 压缩进度派生人类可读、可行动的实时状态：
-//     1. 终态失败（chat.error，无活跃后台工作时）
-//     2. 会话宿主确认（chat.activation_pending）
-//     3. 等待用户审批（snapshot.interaction）
-//     4. 上下文压缩（compactionProgress.state === "running"）
-//     5. 正在执行工具（带工具动词与参数摘要，如 "正在执行 bash · go test ./..."）
-//     6. 长任务 / 子代理 / 后台任务未完成（如 "4 个子代理运行中"、"2 个后台任务运行中 (bash)"）
-//     7. 流式正文 / 思考 / 等待模型首字（"正在生成回复…" / "正在思考…" / "等待模型首字…"）
+// 设计目标（对齐 Antigravity 简洁英文状态条）：
+//   按优先级从权威 Snapshot + 流式阶段 + 压缩进度派生单行简洁英文状态，不附带命令串、
+//   文件路径、目标长文或二级补充论证：
+//     1. 会话宿主确认（chat.activation_pending）→ "Starting session…"
+//     2. 等待用户审批（snapshot.interaction）→ "Awaiting approval…"
+//     3. 上下文压缩（compactionProgress.state === "running"）→ "Compacting context…" / "Async compacting…"
+//     4. 正在执行工具 → "Running bash…" / "Reading file…" / "Editing file…" / "Searching…" / "Running N tools…"
+//     5. 长任务 / 子代理 / 后台任务未完成 → "1 subagent running" / "N subagents running" / "1 background job running"
+//     6. 终态失败（chat.error，无活跃后台工作时）
+//     7. 流式正文 / 思考 / 等待模型首字 → "Generating…" / "Thinking…" / "Waiting…"
 //
 // 纯模块边界：不 import DOM、不持有全局状态；由 components.js / app.js 传入快照与
 // 局部流式状态调用。
@@ -17,16 +17,6 @@
 const RUNNING_TOOL_STATUSES = new Set(["running", "pending", "in_progress", "executing", "starting"]);
 const ACTIVE_SUBAGENT_STATUSES = new Set(["running", "pending", "queued", "starting", "working", "doing", "in_progress", "retry"]);
 const ACTIVE_BG_STATUSES = new Set(["running", "pending", "queued", "starting", "working", "doing", "in_progress", "retry"]);
-
-const COMPACTION_GATE_LABELS = {
-  judge: "判定是否需要压缩",
-  assemble: "装配压缩上下文",
-  replace: "替换 provider 历史",
-  index: "推帧进压缩栈",
-  frame: "渲染 checkpoint 帧",
-  store: "帧正文落盘",
-  record: "写压缩记录"
-};
 
 function escapeHtml(text) {
   return String(text ?? "")
@@ -48,71 +38,28 @@ function truncateText(text, maxChars = 44) {
   return `${clean.slice(0, Math.max(1, maxChars - 1))}…`;
 }
 
-function basenameOf(filePath) {
-  const clean = String(filePath ?? "").trim().replace(/[\\/]+$/, "");
-  if (!clean) return "";
-  const parts = clean.split(/[\\/]/);
-  return parts[parts.length - 1] || clean;
-}
-
-function parseJSONObject(raw) {
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
-  const text = String(raw ?? "").trim();
-  if (!text || (!text.startsWith("{") && !text.startsWith("["))) return null;
-  try {
-    const parsed = JSON.parse(text);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function firstStringField(obj, keys) {
-  if (!obj || typeof obj !== "object") return "";
-  for (const key of keys) {
-    const value = obj[key];
-    if (typeof value === "string" && value.trim() !== "") return value.trim();
-  }
-  return "";
-}
-
-// formatToolActivity 把一条运行中的 ToolCall 折成精简动词 + 摘要。
-// 例如：
-//   bash + {"command":"go test ./..."}  → "正在执行 bash · go test ./..."
-//   read_file + {"path":"docs/README.md"} → "正在读取 README.md"
-//   edit_file + {"file_path":"a/b.go"}  → "正在编辑 b.go"
+// formatToolActivity 把一条运行中的 ToolCall 折成简洁英文动词短语，不拼接任何参数/文件名/命令串。
 export function formatToolActivity(tool = {}) {
   const rawName = String(tool?.name || tool?.tool || "").trim();
   const name = rawName || "tool";
   const lower = name.toLowerCase();
-  const args = parseJSONObject(tool?.arguments ?? tool?.input ?? tool?.args);
 
+  if (lower === "bash" || lower === "shell" || lower === "run_command" || lower === "exec" || lower === "terminal") {
+    return "Running bash…";
+  }
   if (lower === "read_file" || lower === "read" || lower === "view_file" || lower === "read_tool_result") {
-    const target = basenameOf(firstStringField(args, ["path", "file_path", "target_file", "filename", "result_ref"]));
-    return target ? `正在读取 ${truncateText(target, 36)}` : `正在读取文件`;
+    return "Reading file…";
   }
   if (lower === "write_file" || lower === "edit_file" || lower === "patch_file" || lower === "replace_file_content" || lower === "multi_replace_file_content" || lower === "write_to_file") {
-    const target = basenameOf(firstStringField(args, ["path", "file_path", "target_file", "filename"]));
-    return target ? `正在编辑 ${truncateText(target, 36)}` : `正在编辑文件`;
+    return "Editing file…";
   }
   if (lower === "grep" || lower === "grep_search" || lower === "search_files" || lower === "find_by_name" || lower === "list_dir" || lower === "ripgrep") {
-    const query = firstStringField(args, ["query", "pattern", "regex", "path", "search_path", "directory"]);
-    return query ? `正在搜索 ${truncateText(query, 36)}` : `正在搜索代码`;
-  }
-  if (lower === "bash" || lower === "shell" || lower === "run_command" || lower === "exec" || lower === "terminal") {
-    const cmd = firstStringField(args, ["command", "cmd", "command_line", "CommandLine", "script"]);
-    return cmd ? `正在执行 ${name} · ${truncateText(cmd, 40)}` : `正在执行 ${name}`;
+    return "Searching…";
   }
   if (lower === "web_search" || lower === "search_web" || lower === "fetch_url" || lower === "read_url_content") {
-    const target = firstStringField(args, ["query", "url"]);
-    return target ? `正在检索 ${truncateText(target, 36)}` : `正在检索网络`;
+    return "Searching web…";
   }
-
-  const hint = firstStringField(args, ["command", "cmd", "path", "file_path", "query", "pattern", "goal", "task", "name", "url"]);
-  if (hint) {
-    return `正在执行 ${name} · ${truncateText(hint, 36)}`;
-  }
-  return `正在执行 ${name}`;
+  return `Running ${name}…`;
 }
 
 // collectRunningTools 提取当前回合仍在执行中的工具列表。
@@ -269,19 +216,15 @@ function formatCompactionStatus(compactionProgress) {
     || compactionProgress.background === true
     || normalizeStatus(compactionProgress.origin) === "auto"
   );
-  const base = isAsync ? "后台异步压缩中" : "正在压缩上下文";
-  const gateKey = String(compactionProgress.gate || "").trim();
-  const gateText = gateKey ? (COMPACTION_GATE_LABELS[gateKey] || gateKey) : "";
   const index = Number(compactionProgress.index || 0);
   const total = Number(compactionProgress.total || 0);
   const badge = total > 0 && index > 0 ? `${index}/${total}` : "";
-  const label = gateText ? `${base} · ${gateText}` : `${base}…`;
   return {
     active: true,
     kind: "compaction",
     phase: "waiting",
-    label,
-    detail: String(compactionProgress.detail || "").trim(),
+    label: isAsync ? "Async compacting…" : "Compacting context…",
+    detail: "",
     badge
   };
 }
@@ -290,12 +233,14 @@ function formatLongRunningStatus(subagents, bgJobs) {
   if (subagents.length === 0 && bgJobs.length === 0) return null;
 
   if (subagents.length > 0 && bgJobs.length > 0) {
+    const subLabel = subagents.length === 1 ? "1 subagent" : `${subagents.length} subagents`;
+    const bgLabel = bgJobs.length === 1 ? "1 background job" : `${bgJobs.length} background jobs`;
     return {
       active: true,
       kind: "subagent",
       phase: "waiting",
-      label: `${subagents.length} 个子代理、${bgJobs.length} 个后台任务运行中`,
-      detail: subagents.map(item => item.goal).filter(Boolean).slice(0, 2).join("；"),
+      label: `${subLabel}, ${bgLabel} running`,
+      detail: "",
       badge: `${subagents.length} subagents · ${bgJobs.length} bg`
     };
   }
@@ -305,44 +250,40 @@ function formatLongRunningStatus(subagents, bgJobs) {
       active: true,
       kind: "subagent",
       phase: "waiting",
-      label: `${subagents.length} 个子代理运行中`,
-      detail: subagents.map(item => item.goal).filter(Boolean).slice(0, 3).join("；"),
+      label: `${subagents.length} subagents running`,
+      detail: "",
       badge: `${subagents.length} subagents`
     };
   }
 
   if (subagents.length === 1) {
-    const goal = subagents[0].goal;
     return {
       active: true,
       kind: "subagent",
       phase: "waiting",
-      label: goal ? `等待 1 个子代理完成 · ${goal}` : "1 个子代理运行中",
-      detail: goal,
+      label: "1 subagent running",
+      detail: "",
       badge: "1 subagent"
     };
   }
 
-  const toolNames = Array.from(new Set(bgJobs.map(item => item.tool).filter(Boolean)));
-  const toolSuffix = toolNames.length > 0 ? ` (${toolNames.slice(0, 2).join(", ")})` : "";
   if (bgJobs.length > 1) {
     return {
       active: true,
       kind: "bg_job",
       phase: "waiting",
-      label: `${bgJobs.length} 个后台任务运行中${toolSuffix}`,
-      detail: bgJobs.map(item => item.summary).filter(Boolean).slice(0, 2).join("；"),
+      label: `${bgJobs.length} background jobs running`,
+      detail: "",
       badge: `${bgJobs.length} bg`
     };
   }
 
-  const summary = bgJobs[0].summary;
   return {
     active: true,
     kind: "bg_job",
     phase: "waiting",
-    label: summary ? `1 个后台任务运行中${toolSuffix} · ${summary}` : `1 个后台任务运行中${toolSuffix}`,
-    detail: summary,
+    label: "1 background job running",
+    detail: "",
     badge: "1 bg"
   };
 }
@@ -407,7 +348,7 @@ export function deriveActivityStatus({
       active: true,
       kind: "activating",
       phase: "waiting",
-      label: "正在确认会话宿主…",
+      label: "Starting session…",
       detail: "",
       badge: "",
       counts
@@ -419,13 +360,12 @@ export function deriveActivityStatus({
     !sessionID || !effectiveInteraction.session_id || effectiveInteraction.session_id === sessionID
   );
   if (interactionMatchesSession) {
-    const target = truncateText(effectiveInteraction.tool_name || effectiveInteraction.title || "", 32);
     return {
       active: true,
       kind: "approval",
       phase: "waiting",
-      label: target ? `等待用户审批 · ${target}` : "等待用户审批…",
-      detail: truncateText(effectiveInteraction.question || effectiveInteraction.preview || "", 60),
+      label: "Awaiting approval…",
+      detail: "",
       badge: "approval",
       counts
     };
@@ -439,26 +379,15 @@ export function deriveActivityStatus({
 
   // 4. 当前回合正在执行工具
   if (runningTools.length > 0) {
-    let label = "";
-    let detail = "";
-    if (runningTools.length === 1) {
-      label = formatToolActivity(runningTools[0]);
-    } else {
-      const names = runningTools.map(item => String(item?.name || "tool")).slice(0, 2).join(", ");
-      const suffix = runningTools.length > 2 ? "…" : "";
-      label = `正在并行执行 ${runningTools.length} 个工具 · ${names}${suffix}`;
-    }
-    if (activeSubagents.length > 0) {
-      detail = `${activeSubagents.length} 个子代理运行中`;
-    } else if (activeBgJobs.length > 0) {
-      detail = `${activeBgJobs.length} 个后台任务运行中`;
-    }
+    const label = runningTools.length === 1
+      ? formatToolActivity(runningTools[0])
+      : `Running ${runningTools.length} tools…`;
     return {
       active: true,
       kind: "tool",
       phase: "waiting",
       label,
-      detail,
+      detail: "",
       badge: runningTools.length > 1 ? `${runningTools.length} tools` : "",
       counts
     };
@@ -503,7 +432,7 @@ export function deriveActivityStatus({
       active: true,
       kind: "streaming",
       phase: "receiving",
-      label: "正在生成回复…",
+      label: "Generating…",
       detail: "",
       badge: "",
       counts
@@ -514,7 +443,7 @@ export function deriveActivityStatus({
       active: true,
       kind: "thinking",
       phase: "receiving",
-      label: "正在思考…",
+      label: "Thinking…",
       detail: "",
       badge: "",
       counts
@@ -524,7 +453,7 @@ export function deriveActivityStatus({
     active: true,
     kind: "waiting",
     phase: "waiting",
-    label: "等待模型首字…",
+    label: "Waiting…",
     detail: "",
     badge: "",
     counts

@@ -440,19 +440,180 @@ func (repository *jsonRepository) readAllLayoutMessages(key Key) ([]types.Messag
 }
 
 func (repository *jsonRepository) readRangeLayout(key Key, offset, limit int) ([]types.Message, int, error) {
+	return readLayoutMessageRange(repository.layout, key, offset, limit)
+}
+
+// readLayoutMessageRange 按 [offset, offset+limit) 直接从分片摘要与目标分片
+// 投影 provider 消息，避免 total-only 与尾部窗口读复制并转换整条历史。
+// 跨分片未闭合工具链或非常规分片序时退回全量解码，保证与 rowsToProviderMessages
+// 逐条等价。
+func readLayoutMessageRange(store *storeEngine, key Key, offset, limit int) ([]types.Message, int, error) {
 	if offset < 0 {
 		return nil, 0, errors.New("session storage: invalid range")
 	}
-	messages, err := repository.readAllLayoutMessages(key)
+	headFile, err := store.readModuleHeadFile(key, moduleMessage)
+	if errors.Is(err, fs.ErrNotExist) {
+		if !store.sessionExists(key) {
+			return nil, 0, fs.ErrNotExist
+		}
+		if offset > 0 {
+			return nil, 0, errors.New("session storage: range offset exceeds history")
+		}
+		return nil, 0, nil
+	}
 	if err != nil {
 		return nil, 0, err
 	}
+	head, err := decodeHeadPayload[messageHead](headFile)
+	if err != nil {
+		return nil, 0, err
+	}
+	if hook := publishedReadHook; hook != nil {
+		hook()
+	}
+	messages, total, err := decodePublishedMessageRange(store, key, head, offset, limit)
+	if err == nil {
+		return messages, total, nil
+	}
+	fresh, headErr := store.readMessageHead(key)
+	if headErr != nil || samePublishedHead(head, fresh) {
+		return nil, total, err
+	}
+	return decodePublishedMessageRange(store, key, fresh, offset, limit)
+}
+
+func decodePublishedMessageRange(store *storeEngine, key Key, head messageHead, offset, limit int) ([]types.Message, int, error) {
+	if head.LastSeq == 0 || len(head.Shards) == 0 {
+		if offset > 0 {
+			return nil, 0, errors.New("session storage: range offset exceeds history")
+		}
+		return nil, 0, nil
+	}
+	// 检查分片是否严格有序且完全落入 head.LastSeq 内；否则走全量保底。
+	orderedShards := true
+	for i, shard := range head.Shards {
+		if shard.FromSeq > shard.ToSeq || shard.ToSeq > head.LastSeq {
+			orderedShards = false
+			break
+		}
+		if i > 0 && shard.FromSeq <= head.Shards[i-1].ToSeq {
+			orderedShards = false
+			break
+		}
+	}
+	if !orderedShards {
+		return decodePublishedMessageRangeFallback(store, key, head, offset, limit)
+	}
+
+	dir := store.messageDir(key)
+	n := len(head.Shards)
+	var stackStarts [32]int
+	var stackCounts [32]int
+	var stackRows [32][]Event
+	var stackSummaries [32]storesession.ShardProviderSummary
+	shardStarts := stackStarts[:0]
+	shardCounts := stackCounts[:0]
+	shardRows := stackRows[:0]
+	shardSummaries := stackSummaries[:0]
+	if n > len(stackStarts) {
+		shardStarts = make([]int, 0, n)
+		shardCounts = make([]int, 0, n)
+		shardRows = make([][]Event, 0, n)
+		shardSummaries = make([]storesession.ShardProviderSummary, 0, n)
+	}
+
+	total := 0
+	prevEndsWithOpenTool := false
+	for _, shard := range head.Shards {
+		rows, summary, err := readPublishedShardWithSummary(store.shardCache, dir, shard)
+		if err != nil {
+			return nil, 0, err
+		}
+		if !summary.Ordered || (len(rows) > 0 && rows[len(rows)-1].Seq > head.LastSeq) {
+			return decodePublishedMessageRangeFallback(store, key, head, offset, limit)
+		}
+		if prevEndsWithOpenTool && summary.StartsWithTool {
+			return decodePublishedMessageRangeFallback(store, key, head, offset, limit)
+		}
+		shardStarts = append(shardStarts, total)
+		shardCounts = append(shardCounts, summary.ProviderCount)
+		shardRows = append(shardRows, rows)
+		shardSummaries = append(shardSummaries, summary)
+		total += summary.ProviderCount
+		prevEndsWithOpenTool = summary.EndsWithOpenTool
+	}
+
+	if offset > total {
+		return nil, total, errors.New("session storage: range offset exceeds history")
+	}
+	if limit <= 0 {
+		return nil, total, nil
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	if offset == end {
+		return nil, total, nil
+	}
+
+	want := end - offset
+	messages := make([]types.Message, 0, want)
+	contents := make([]string, want)
+	contentIdx := 0
+	for i := 0; i < n; i++ {
+		shardStart := shardStarts[i]
+		shardCount := shardCounts[i]
+		shardEnd := shardStart + shardCount
+		if shardEnd <= offset {
+			continue
+		}
+		if shardStart >= end {
+			break
+		}
+		localFrom := offset - shardStart
+		if localFrom < 0 {
+			localFrom = 0
+		}
+		localTo := end - shardStart
+		if localTo > shardCount {
+			localTo = shardCount
+		}
+		rows := shardRows[i]
+		if shardSummaries[i].AllIncluded {
+			for j := localFrom; j < localTo; j++ {
+				messages = append(messages, eventToMessage(rows[j], &contents[contentIdx]))
+				contentIdx++
+			}
+			continue
+		}
+		seen := 0
+		storesession.VisitShardProviderRows(rows, func(event Event) bool {
+			if seen >= localTo {
+				return false
+			}
+			if seen >= localFrom {
+				messages = append(messages, eventToMessage(event, &contents[contentIdx]))
+				contentIdx++
+			}
+			seen++
+			return true
+		})
+	}
+	return messages, total, nil
+}
+
+func decodePublishedMessageRangeFallback(store *storeEngine, key Key, head messageHead, offset, limit int) ([]types.Message, int, error) {
+	rows, err := store.decodePublishedRows(key, head, 0, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	messages := rowsToProviderMessages(rows)
 	total := len(messages)
 	if offset > total {
 		return nil, total, errors.New("session storage: range offset exceeds history")
 	}
 	if limit <= 0 {
-		// total-only 语义（与 legacy ReadRange 一致）。
 		return nil, total, nil
 	}
 	end := offset + limit

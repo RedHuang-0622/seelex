@@ -77,15 +77,9 @@ var realPartitionMBDFace = []string{
 	"write_file", "edit_file", "bash",
 }
 
-// realPartitionDefaultSkills 是 default 的 9 份技能（plugins_list 的活体读数）。
-// 2026-10-12：删掉 `plan`（`$plan` SKILL.md 的"首步必须 plan_load"在当前工具面里已无法执行
-// —— 没有 plan_load/plan_run/plan_status/plan_clear；编排改由 $goal + $teamwork 承载）；
-// 同日删掉 `plan-efficiency`：它给出的节点定义（agent_type / context_inherit / retry_on_fail /
-// timeout）在当前工具面里没有接收方（fork_subagents 只收 id/goal/max_loops，team_plan 收
-// role/plugins/tools_policy/worktree/max_turns），与 `plan` 同一种退场。
+// realPartitionDefaultSkills 是 default 收口后的 5 份普世通用核心技能（plugins_list 的活体读数）。
 var realPartitionDefaultSkills = []string{
-	"cli-design", "code", "code-aesthetics", "goal", "plan-design",
-	"plan-norm", "review", "teamwork", "test",
+	"desktop-discipline", "goal", "ssh", "visual-answer", "writing",
 }
 
 // realPartitionMBDSkills 是 mbd-studio 的 8 份技能（7 份 CAD + 1 份建模）。
@@ -134,7 +128,7 @@ func TestAssemblyChainRealPartitionMBDStudioNarrowsToolFaceAndAddsSkills(t *test
 			t.Fatalf("mbd-studio 的技能 %q 没进目录段：%q", name, catalog)
 		}
 	}
-	for _, sentinel := range []string{"code-aesthetics", "cli-design", "teamwork"} {
+	for _, sentinel := range []string{"desktop-discipline", "writing", "visual-answer"} {
 		if strings.Contains(catalog, sentinel) {
 			t.Fatalf("default 的技能 %q 混进了 mbd-studio 的目录段（目录按装配集合渲染，不读全局激活态）：%q",
 				sentinel, catalog)
@@ -175,7 +169,7 @@ func TestAssemblyChainRealPartitionImpeccableKeepsToolFaceAddsOneSkill(t *testin
 	if catalog == "" || !strings.Contains(catalog, "impeccable") {
 		t.Fatalf("装 impeccable 必须拿到它自己的技能目录：%q", catalog)
 	}
-	if strings.Contains(snapshot.lastPrompt(), "code-aesthetics") {
+	if strings.Contains(snapshot.lastPrompt(), "desktop-discipline") {
 		t.Fatalf("default 的技能不该出现在 impeccable 的目录段：%q", snapshot.lastPrompt())
 	}
 	// 同一事实的另一半：工具面相同、目录段不同 ⇒ 两者不是同一个装配。

@@ -7,7 +7,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
+
+var emptySkillSlice = []Skill{}
 
 // Skill is a prompt package rooted at a directory containing SKILL.md.
 type Skill struct {
@@ -50,7 +53,7 @@ type Registry struct {
 	loaders      []*Loader
 	pluginSkills map[string]map[string]Skill
 	activePlugin string
-	cachedAll    []Skill
+	snapshot     atomic.Pointer[[]Skill]
 }
 
 func NewRegistry() *Registry {
@@ -62,18 +65,26 @@ func NewRegistry() *Registry {
 }
 
 func (r *Registry) rebuildAllLocked() {
+	var next []Skill
 	if r.activePlugin != "" {
-		r.cachedAll = sortedSkills(r.pluginSkills[r.activePlugin])
+		next = sortedSkills(r.pluginSkills[r.activePlugin])
+	} else {
+		merged := make(map[string]Skill, len(r.loaded)+len(r.manual))
+		for name, s := range r.loaded {
+			merged[name] = s
+		}
+		for name, s := range r.manual {
+			merged[name] = s
+		}
+		next = sortedSkills(merged)
+	}
+	if len(next) == 0 {
+		r.snapshot.Store(&emptySkillSlice)
 		return
 	}
-	merged := make(map[string]Skill, len(r.loaded)+len(r.manual))
-	for name, s := range r.loaded {
-		merged[name] = s
-	}
-	for name, s := range r.manual {
-		merged[name] = s
-	}
-	r.cachedAll = sortedSkills(merged)
+	// Pin capacity to length so accidental append by a caller cannot alias the snapshot.
+	next = next[:len(next):len(next)]
+	r.snapshot.Store(&next)
 }
 
 func (r *Registry) Register(s Skill) {
@@ -108,15 +119,13 @@ func (r *Registry) Get(name string) (Skill, bool) {
 	return s, ok
 }
 
+// All returns a pre-sorted, read-only snapshot of all currently visible skills.
+// Callers must not mutate the returned slice in place.
 func (r *Registry) All() []Skill {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if len(r.cachedAll) == 0 {
-		return []Skill{}
+	if p := r.snapshot.Load(); p != nil {
+		return *p
 	}
-	out := make([]Skill, len(r.cachedAll))
-	copy(out, r.cachedAll)
-	return out
+	return emptySkillSlice
 }
 
 func (r *Registry) AddLoader(loader *Loader) error {
@@ -211,9 +220,10 @@ func (r *Registry) PublishPluginSkills(pluginName string, skills []Skill) error 
 }
 
 func (r *Registry) Count() int {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return len(r.cachedAll)
+	if p := r.snapshot.Load(); p != nil {
+		return len(*p)
+	}
+	return 0
 }
 
 // PluginSkillsFor 返回**指定插件集合**的技能（按 name 排序；未发布的插件名跳过，

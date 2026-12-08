@@ -30,6 +30,7 @@ import (
 	"github.com/RedHuang-0622/seelex/backend/multiagent/teamwork"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
+	"github.com/RedHuang-0622/seelex/internal/model"
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 )
 
@@ -236,6 +237,17 @@ func (f *subsessionFailure) Error() string {
 		f.SubSessionID, f.Status, f.ExitCode, reason)
 }
 
+// SubAgentStatus 把子进程记录的非成功状态映射到子代理树终态（interrupted 保留，其余为 failed）。
+func (f *subsessionFailure) SubAgentStatus() dto.SubAgentNodeStatus {
+	if f == nil {
+		return dto.SubAgentFailed
+	}
+	if state, ok := dto.ParseSubAgentNodeStatus(strings.TrimSpace(f.Status)); ok && state == dto.SubAgentInterrupted {
+		return dto.SubAgentInterrupted
+	}
+	return dto.SubAgentFailed
+}
+
 // settleWorkerSubsessionResult 是"子那条记录算不算这一轮成功"的**唯一判据**。
 //
 // 判据两条都要：状态词是 `done`，**且**收口时刻（`EndedAt`）非零。只认词会把一条
@@ -313,8 +325,12 @@ func waitSubsessionExit(ctx context.Context, process workunit.SubsessionProcess)
 	case <-ctx.Done():
 		_ = process.Kill(ctx.Err().Error())
 		exit := <-done
-		if exit.Err == nil {
-			exit.Err = ctx.Err()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if exit.Err == nil {
+				exit.Err = ctxErr
+			} else if !errors.Is(exit.Err, ctxErr) {
+				exit.Err = fmt.Errorf("%w: %w", ctxErr, exit.Err)
+			}
 		}
 		return exit
 	}
@@ -449,19 +465,26 @@ func (r *Runtime) DispatchSubagentUnit(ctx context.Context, item dto.SubagentDis
 		// 子进程收口写全文，父侧（本函数）读回来交给调用方。
 		OutputPath: r.allocateSubagentOutputPath(ctx, subID),
 	}
+	r.ensureDispatchedSubagentNode(ctx, parentSID, subID, item.Goal)
 	proc, err := spawner.Spawn(ctx, req)
 	if err != nil {
+		r.completeDispatchedSubagent(subID, "", err)
 		return "", err
 	}
+	r.markDispatchedSubagentRunning(subID)
 	exit := waitSubsessionExit(ctx, proc)
 	if exit.Err != nil {
+		r.completeDispatchedSubagent(subID, "", exit.Err)
 		return "", exit.Err
 	}
 	readback, ok := spawner.ReadbackOf(subID)
 	if !ok {
-		return "", fmt.Errorf("%w: sub=%s", ErrSubsessionReadbackUnavailable, subID)
+		err := fmt.Errorf("%w: sub=%s", ErrSubsessionReadbackUnavailable, subID)
+		r.completeDispatchedSubagent(subID, "", err)
+		return "", err
 	}
 	if readback.ReadErr != nil {
+		r.completeDispatchedSubagent(subID, "", readback.ReadErr)
 		return "", readback.ReadErr
 	}
 	res := workerSubsessionResult{
@@ -474,14 +497,56 @@ func (r *Runtime) DispatchSubagentUnit(ctx context.Context, item dto.SubagentDis
 		Backfilled:   readback.Backfilled,
 	}
 	if err := settleWorkerSubsessionResult(res); err != nil {
+		r.completeDispatchedSubagent(subID, res.Summary, err)
 		return "", err
 	}
 	// 正文全文在落点文件里（子进程收口时写的）；读不到才退回记录里那份预览，
 	// 并把"退回了"这件事说清楚——静默给预览等于让调用方以为拿到了全文。
+	out := res.Summary
 	if full, ok := readSubsessionOutput(req.OutputPath); ok {
-		return full, nil
+		out = full
 	}
-	return res.Summary, nil
+	r.completeDispatchedSubagent(subID, out, nil)
+	return out, nil
+}
+
+// ensureDispatchedSubagentNode 确保跨进程派发的子代理已在 SubagentTree 中登记。
+func (r *Runtime) ensureDispatchedSubagentNode(ctx context.Context, mainSessionID, subID, goal string) {
+	if r == nil || r.subagentTree == nil {
+		return
+	}
+	parentID := dto.MainAgentNodeID
+	if scope, ok := dto.SceneScopeFromContext(ctx); ok && scope.SceneID != "" && scope.Role == model.RoleSubAgent {
+		parentID = scope.SceneID
+	}
+	r.subagentTree.EnsureNode(mainSessionID, parentID, subID, goal, subID)
+}
+
+// markDispatchedSubagentRunning 在子进程成功 Spawn 后把树与任务状态推进为 running。
+func (r *Runtime) markDispatchedSubagentRunning(subID string) {
+	if r == nil {
+		return
+	}
+	if r.node != nil {
+		r.node.MarkStarted(subID)
+	}
+	if r.subagentTree != nil {
+		r.subagentTree.MarkRunning(subID)
+	}
+}
+
+// completeDispatchedSubagent 把跨进程子代理的终态（done/failed/interrupted）收口到树与任务面。
+func (r *Runtime) completeDispatchedSubagent(subID, summary string, runErr error) {
+	if r == nil {
+		return
+	}
+	if r.node != nil {
+		r.node.CompleteSubagentNode(subID, summary, runErr)
+		return
+	}
+	if r.subagentTree != nil {
+		r.subagentTree.CompleteSubagentNode(subID, summary, runErr)
+	}
 }
 
 // allocateSubagentOutputPath 给一条 subagent 派发分配正文落点（空 = 产品面未装配）。

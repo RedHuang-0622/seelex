@@ -12,6 +12,7 @@ package sessionstate
 import (
 	"context"
 	"sync"
+	"unsafe"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	"github.com/RedHuang-0622/seelex/contract/protocol"
@@ -64,6 +65,19 @@ type View struct {
 	// 窗口标志、统计与会话事实一律保留——磁盘是唯一事实源，再激活或分页时
 	// 经冷回读恢复同一窗口位置。
 	ContentUnloaded bool
+	// durableCount 缓存 Conversation 中的对话消息条数（与 viewstate.DurableConversationCount
+	// 同口径）；仅在 durableCountValid 为 true 且 durableCountLen == len(Conversation)
+	// 时有效。常规 Mutate 若未显式调用 SetDurableCount，返回前自动失效以防外部直接改写
+	// Conversation 后产生陈旧计数；流式增量等不改变对话条数的热路径可 O(1) 复用。
+	durableCount      int
+	durableCountLen   int
+	durableCountValid bool
+	durableCountGen   uint64
+	// streamMsgID / streamBuf 为流式增量提供只追加、不覆写既有前缀的字节缓冲，
+	// 避免每 token 产生 O(总长度) 的字符串拷贝分配，同时保证已暴露给快照读者的
+	// string 前缀字节永远不可变。
+	streamMsgID string
+	streamBuf   []byte
 }
 
 // Mutate 在视图私有锁内应用变更（会话写路径；活跃镜像在 Core.ViewMu 下经 Read 克隆）。
@@ -71,7 +85,11 @@ func (view *View) Mutate(mutate func(*View)) {
 	view.mu.Lock()
 	defer view.mu.Unlock()
 	if mutate != nil {
+		gen := view.durableCountGen
 		mutate(view)
+		if view.durableCountGen == gen {
+			view.durableCountValid = false
+		}
 	}
 }
 
@@ -82,6 +100,91 @@ func (view *View) Read(read func(*View)) {
 	if read != nil {
 		read(view)
 	}
+}
+
+// CachedDurableCount 返回缓存的对话消息条数；调用方必须已持有 View 读或写锁。
+func (view *View) CachedDurableCount() (int, bool) {
+	if view.durableCountValid && view.durableCountLen == len(view.Conversation) {
+		return view.durableCount, true
+	}
+	return 0, false
+}
+
+// SetDurableCount 写入对话消息条数缓存并标记本次 Mutate 已维护最新计数。
+// 调用方必须已持有 View 写锁（在 Mutate 回调内）。
+func (view *View) SetDurableCount(count int) {
+	view.durableCount = count
+	view.durableCountLen = len(view.Conversation)
+	view.durableCountValid = true
+	view.durableCountGen++
+}
+
+// ResetStreamBuffer 释放流式追加缓冲引用（不覆写旧数组，保障已有 string 快照不可变）。
+// 调用方必须已持有 View 写锁。
+func (view *View) ResetStreamBuffer() {
+	view.streamBuf = nil
+	view.streamMsgID = ""
+}
+
+// AppendAssistantDelta 在单次 View 写锁内完成贴尾判定（O(1) 复用 durableCount 缓存，
+// 未命中时经 countFn 回填）与最新非工具 assistant 消息正文追加，并在需要时递增
+// view.Revision。窗口未贴尾（回看历史）时返回 browsing=true 且不修改窗口。
+func (view *View) AppendAssistantDelta(
+	chunk string,
+	countFn func([]model.Message) int,
+	bumpRevision bool,
+) (messageID string, content string, revision uint64, browsing bool) {
+	view.mu.Lock()
+	defer view.mu.Unlock()
+
+	durable := 0
+	if view.durableCountValid && view.durableCountLen == len(view.Conversation) {
+		durable = view.durableCount
+	} else if countFn != nil {
+		durable = countFn(view.Conversation)
+		view.durableCount = durable
+		view.durableCountLen = len(view.Conversation)
+		view.durableCountValid = true
+	}
+	if view.HistoryOffset+durable < view.TotalMessages {
+		return "", "", 0, true
+	}
+
+	for index := len(view.Conversation) - 1; index >= 0; index-- {
+		msg := &view.Conversation[index]
+		if msg.Role == "assistant" && msg.Tool == nil {
+			if msg.ID == view.streamMsgID &&
+				len(view.streamBuf) > 0 &&
+				len(msg.Content) == len(view.streamBuf) &&
+				unsafe.StringData(msg.Content) == unsafe.SliceData(view.streamBuf) {
+				view.streamBuf = append(view.streamBuf, chunk...)
+			} else {
+				needed := len(msg.Content) + len(chunk)
+				capacity := needed
+				if capacity < 256 {
+					capacity = 256
+				}
+				buf := make([]byte, 0, capacity)
+				buf = append(buf, msg.Content...)
+				buf = append(buf, chunk...)
+				view.streamBuf = buf
+				view.streamMsgID = msg.ID
+			}
+			if len(view.streamBuf) == 0 {
+				msg.Content = ""
+			} else {
+				msg.Content = unsafe.String(unsafe.SliceData(view.streamBuf), len(view.streamBuf))
+			}
+			messageID = msg.ID
+			content = msg.Content
+			break
+		}
+	}
+	if bumpRevision {
+		view.Revision++
+		revision = view.Revision
+	}
+	return messageID, content, revision, false
 }
 
 // Clone 返回视图的深拷贝（镜像/快照用；返回指针避免拷贝内部锁）。
@@ -99,6 +202,9 @@ func (view *View) Clone() *View {
 		clone.ForkedFrom = model.CloneSessionForkRef(source.ForkedFrom)
 		clone.ReviewRequest = dto.CloneReviewRequest(source.ReviewRequest)
 		clone.ContentUnloaded = source.ContentUnloaded
+		clone.durableCount = source.durableCount
+		clone.durableCountLen = source.durableCountLen
+		clone.durableCountValid = source.durableCountValid
 	})
 	return &clone
 }

@@ -3,7 +3,9 @@ package plugin
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+	"time"
 )
 
 func TestLoaderReadsManifestAndPrivateSkills(t *testing.T) {
@@ -81,6 +83,67 @@ func TestLoaderLookupFallbackDescriptionAndErrors(t *testing.T) {
 	mustPluginWrite(t, filepath.Join(duplicate, "dup", manifestFile), "---\nmcp_servers:\n  - name: same\n    command: x\n  - name: same\n    command: y\n---\n# Dup\n")
 	if _, err := NewLoader(duplicate).LoadAll(); err == nil {
 		t.Fatal("duplicate MCP should fail")
+	}
+}
+
+func TestLoaderParseCacheInvalidatesOnManifestAndSkillChanges(t *testing.T) {
+	root := t.TempDir()
+	pluginRoot := filepath.Join(root, "alpha")
+	manifestPath := filepath.Join(pluginRoot, manifestFile)
+	skillPath := filepath.Join(pluginRoot, "s1", "SKILL.md")
+
+	mustPluginWrite(t, manifestPath, "---\nschema_version: 1\nname: alpha\ndescription: v1\ninclude: [read_file]\n---\n# Alpha v1\n")
+	mustPluginWrite(t, skillPath, "---\ndescription: skill v1\n---\n# S1\n")
+
+	loader := NewLoader(root)
+	p1, err := loader.Load("alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := loader.Load("alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(p1, p2) {
+		t.Fatalf("cache hit differed from miss:\np1=%#v\np2=%#v", p1, p2)
+	}
+
+	// Mutating returned slice must not corrupt cached manifest.
+	p2.Include[0] = "mutated"
+	p3, err := loader.Load("alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p3.Include[0] != "read_file" {
+		t.Fatalf("cached Include was mutated: %#v", p3.Include)
+	}
+
+	// Update manifest (same length, bumped mtime) -> must invalidate.
+	mustPluginWrite(t, manifestPath, "---\nschema_version: 1\nname: alpha\ndescription: v2\ninclude: [edit_file]\n---\n# Alpha v2\n")
+	future := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(manifestPath, future, future); err != nil {
+		t.Fatal(err)
+	}
+	p4, err := loader.Load("alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p4.Description != "v2" || p4.Include[0] != "edit_file" {
+		t.Fatalf("manifest cache did not invalidate: %#v", p4)
+	}
+
+	// Update nested skill and add a second skill -> must reflect both.
+	mustPluginWrite(t, skillPath, "---\ndescription: skill v2\n---\n# S1 v2\n")
+	if err := os.Chtimes(skillPath, future, future); err != nil {
+		t.Fatal(err)
+	}
+	mustPluginWrite(t, filepath.Join(pluginRoot, "s2", "SKILL.md"), "---\ndescription: skill two\n---\n# S2\n")
+	p5, err := loader.Load("alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p5.Skills) != 2 || p5.Skills[0].Description != "skill v2" || p5.Skills[1].Name != "s2" {
+		t.Fatalf("plugin skills did not refresh: %#v", p5.Skills)
 	}
 }
 

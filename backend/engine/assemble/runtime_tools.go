@@ -27,7 +27,9 @@ func (a mcpRegistryAdapter) Unregister(name string) error {
 	if a.runtime == nil || a.runtime.registry == nil || a.runtime.registry.Registry == nil {
 		return nil
 	}
-	return a.runtime.registry.Registry.Unregister(name)
+	err := a.runtime.registry.Registry.Unregister(name)
+	a.runtime.bumpToolCatalogVersion()
+	return err
 }
 
 func (a mcpRegistryAdapter) Register(provider frameworktools.ToolProvider) error {
@@ -41,6 +43,7 @@ func (a mcpRegistryAdapter) Register(provider frameworktools.ToolProvider) error
 	// 注册适配器是它们的"声明入口"——注册成功后按保守声明（Proc / Dangerous）
 	// 登记并打日志，不静默放行（见 backend/tool/registry/tool_decl.go）。
 	a.runtime.registry.DeclareProviderTools(provider)
+	a.runtime.bumpToolCatalogVersion()
 	return nil
 }
 
@@ -256,8 +259,51 @@ func (r *Runtime) taskToolsDeps() task.Deps {
 		TodoMaxItems:       r.limits.TodoMaxItems,
 	}
 }
+
+// bumpToolCatalogVersion 在工具注册表变更**之后**递增版本号，使 allToolsCache 精确失效。
+func (r *Runtime) bumpToolCatalogVersion() {
+	if r == nil {
+		return
+	}
+	r.toolCatalogVersion.Add(1)
+}
+
+// allToolsReadOnly 返回缓存的已排序工具摘要切片（只读，调用方不得修改切片内容）。
+// 写路径始终在修改注册表之后递增 toolCatalogVersion，读路径通过双检版本号保证
+// 并发更新不会把旧快照写进缓存。
+func (r *Runtime) allToolsReadOnly() []Tool {
+	if r == nil || r.registry == nil || r.registry.Registry == nil {
+		return nil
+	}
+	ver := r.toolCatalogVersion.Load()
+	r.allToolsCacheMu.RLock()
+	if r.allToolsCacheReady && r.allToolsCacheVer == ver {
+		cached := r.allToolsCache
+		r.allToolsCacheMu.RUnlock()
+		return cached
+	}
+	r.allToolsCacheMu.RUnlock()
+
+	summarized := summarizeTools(r.registry.Registry.Tools())
+
+	r.allToolsCacheMu.Lock()
+	if r.toolCatalogVersion.Load() == ver && (!r.allToolsCacheReady || r.allToolsCacheVer != ver) {
+		r.allToolsCache = summarized
+		r.allToolsCacheVer = ver
+		r.allToolsCacheReady = true
+	}
+	r.allToolsCacheMu.Unlock()
+	return summarized
+}
+
 func (r *Runtime) AllTools() []Tool {
-	return summarizeTools(r.registry.Registry.Tools())
+	cached := r.allToolsReadOnly()
+	if len(cached) == 0 {
+		return []Tool{}
+	}
+	out := make([]Tool, len(cached))
+	copy(out, cached)
+	return out
 }
 
 // RetainInlineTools 是物理拔手的装配面（Capability Stripping）：只保留谓词选中的
@@ -268,7 +314,9 @@ func (r *Runtime) RetainInlineTools(keep func(name string) bool) []string {
 	if r == nil || r.registry == nil {
 		return nil
 	}
-	return r.registry.RetainInlineTools(keep)
+	removed := r.registry.RetainInlineTools(keep)
+	r.bumpToolCatalogVersion()
+	return removed
 }
 
 // UnregisterToolProvider 从本进程工具注册表移除指定非内联 provider（如 seele_jobs /
@@ -277,7 +325,9 @@ func (r *Runtime) UnregisterToolProvider(name string) error {
 	if r == nil || r.registry == nil || r.registry.Registry == nil {
 		return nil
 	}
-	return r.registry.Registry.Unregister(name)
+	err := r.registry.Registry.Unregister(name)
+	r.bumpToolCatalogVersion()
+	return err
 }
 func (r *Runtime) FullAccess() bool {
 	return r.permission != nil && r.permission.FullAccess()
@@ -292,6 +342,9 @@ func (r *Runtime) RegisterBuiltins() {
 	// teamwork leader 六件套 + jobs_manage：仅在注入了 teamwork backend 时注册
 	// （未装配 = 不摆出一族永远报错的工具）。
 	r.registerTeamworkTools()
+	if !r.teamworkEnabled() {
+		r.registerSubagentManageTool(nil)
+	}
 	r.scopedToolsReady = true
 	// Seele workplan 工具面已退役（2026-10-17 用户裁决：teamwork 足够）。
 	// fork_subagents 已改为直接执行子代理（`runForkSubagent`），不再依赖 Plan
@@ -307,6 +360,7 @@ func (r *Runtime) RegisterTool(
 		return
 	}
 	r.registry.AddInline(name, description, inputSchema, handler)
+	r.bumpToolCatalogVersion()
 }
 
 // ToolMetas 返回**已装配内联工具面**每个工具的簇属声明（名字 → ToolMeta）。
@@ -417,6 +471,7 @@ func (r *Runtime) InvalidateToolEpochs() {
 		delete(r.frozenToolsBySID, sessionID)
 		r.toolEpochBySID[sessionID]++
 	}
+	r.bumpToolCatalogVersion()
 }
 
 // SetToolCatalogForSession freezes the provider schema for one session.

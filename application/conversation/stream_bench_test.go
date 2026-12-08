@@ -101,6 +101,11 @@ func TestStreamVisibleDeltaConcurrentRace(t *testing.T) {
 						t.Errorf("unexpected conversation len=%d", len(snap.Conversation))
 						return
 					}
+					content := snap.Conversation[len(snap.Conversation)-1].Content
+					if len(content)%4 != 0 || (len(content) > 0 && content[:4] != "tok ") {
+						t.Errorf("unexpected streamed content prefix/len: len=%d", len(content))
+						return
+					}
 				}
 			}
 		}()
