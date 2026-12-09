@@ -30,7 +30,8 @@
 #
 #   --range     变更区间，缺省 HEAD（post-commit 的单提交口径；post-merge 传 ORIG_HEAD..HEAD）
 #   --print     只打印判定结果，不构建
-#   --sync-guidev 构建后把产物 + VERSION 同步进 dist/seelex-gui-dev（不动用户数据）
+#   --sync-guidev 构建后把产物 + VERSION 同步进 dist/seelex-gui-dev；plugins/ 由
+#                sync-dev-plugins.ps1 全局覆写（包内多余条目移到 _plugins-removed/ 备份）
 #   --dry-run   打印将要执行的构建命令
 #
 # 退出码：0 = 成功（含"无需构建"）；非 0 = 构建失败（判定阶段不会静默失败）
@@ -281,8 +282,8 @@ fi
 # 只做**增量补齐**：不删任何东西（dist/seelex-gui-dev 是用户数据区，见 MEMORY.md
 # 的 2026-08-12 事故记录），让 guidev 始终是"完整可跑的一份"：
 #   - bin/ 四产物 + VERSION：有变化才覆盖（cmp 比对）；
-#   - plugins/（含各 plugin 的 SKILL.md）：经 sync-dev-plugins.ps1 只覆盖不删
-#     （本机自加目录原样保留）；
+#   - plugins/（含各 plugin 的 SKILL.md）：经 sync-dev-plugins.ps1 全局覆写
+#     （包内多余条目移到 _plugins-removed/ 备份）；
 #   - split 启动项 exe：从 dist/bin 的源产物覆盖为 guidev 根的正式文件名；
 #   - 用户数据（.seelex/、config/、local/）与启动项之外的一切：**一次都不碰**。
 sync_guidev() {
@@ -311,8 +312,8 @@ sync_guidev() {
   sync_guidev_startup
 }
 
-# sync_guidev_plugins 把仓库 plugins/（含 SKILL.md 载荷）刷进 guidev——复用
-# sync-dev-plugins.ps1 的"只覆盖、不删本机自加目录"纪律，不另写第二份复制逻辑。
+# sync_guidev_plugins 把仓库 plugins/（含 SKILL.md 载荷）全局覆写进 guidev——复用
+# sync-dev-plugins.ps1 的同一份判据，不另写第二份复制逻辑。
 sync_guidev_plugins() {
   local dest="$ROOT/dist/seelex-gui-dev"
   powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass \

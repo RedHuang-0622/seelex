@@ -49,10 +49,13 @@ func TestDevPluginPayloadRefreshIsWired(t *testing.T) {
 			t.Errorf("build-dev.sh 的插件同步判据又写成管道取反（%q）：pipefail 下它恒为真，同步会静默不执行", banned)
 		}
 	}
-	if !strings.Contains(code, `cmp -s "$file" "$dest/$rel"`) {
-		t.Error("build-dev.sh 的插件同步判据必须是逐文件内容比对（cmp -s）：时间戳不可靠（cp -r 不保、Copy-Item 保）")
+	if !strings.Contains(code, `cp -r "$src/." "$dest/"`) {
+		t.Error("build-dev.sh 的插件同步必须是全局覆写（cp -r src/. dest/）：旧实现只覆盖不删目录，删掉的插件会永远留在包里")
 	}
-	for _, token := range []string{"dist/seelex-gui-dev/plugins", "只覆盖"} {
+	if !strings.Contains(code, "_plugins-removed") {
+		t.Error("build-dev.sh 必须把包内多余条目先移到 _plugins-removed 备份区，而不是直接销毁")
+	}
+	for _, token := range []string{"dist/seelex-gui-dev/plugins", "全局覆写"} {
 		if !strings.Contains(dev, token) {
 			t.Errorf("build-dev.sh 的插件同步缺少口令 %q", token)
 		}
@@ -62,7 +65,7 @@ func TestDevPluginPayloadRefreshIsWired(t *testing.T) {
 	sync := readRepoFile(t, "scripts/sync-dev-plugins.ps1")
 	for _, token := range []string{
 		"build-layout.ps1", "Get-SeelexLayout", "DevBaselineDir",
-		"Assert-DistRootCleanLayout", "Copy-Item", "只覆盖", "保留本机自加",
+		"Assert-DistRootCleanLayout", "Copy-Item", "全局覆写", "_plugins-removed",
 	} {
 		if !strings.Contains(sync, token) {
 			t.Errorf("scripts/sync-dev-plugins.ps1 缺少令牌 %q", token)

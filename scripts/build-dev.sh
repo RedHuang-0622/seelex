@@ -216,33 +216,52 @@ sync_package_config() {
 # 实例（2026-10-03）：teamwork 的 SKILL.md 改成「里程碑 + Work Item」口径之后，
 # `$teamwork` 召回的仍是阶段制纪律——包内副本停在 21:07，注入的是旧文本。
 # 2026-09-29 那次 config 漂移是同一个坑，只是换了个目录。
-# **只覆盖、不删除**（2026-10-03 修正）：plugins/ 里除了入库的插件，还可能
-# 躺着**本机自加、不入库**的试验插件（它们不在 git 里，仓库也就无从声明它们）。
-# 整树镜像（rm -rf）会把这类插件一并抹掉——那是替使用者销毁现场。
-# 代价是仓库里已删除的插件可能在包里残留（包是构建产物，残留可接受）。
-# 判据只看"仓库里有的，包里是不是一致的"：包里**多出来**的目录不算差异。
+# **全局覆写**（2026-12-09 修正）：仓库 plugins/ 是唯一事实源。包内不在仓库载荷里
+# 的顶级条目（本机自加 / 仓库已删的插件）与旧文件先移到
+# dist/seelex-gui-dev/_plugins-removed/<时间戳>/（可恢复），再把仓库载荷整体覆盖
+# 过去。旧实现"只覆盖、不删除"会让仓库已删的插件永远留在包里，同一插件出现两份
+# ——那正是 dev 包重复插件的复发点。
+# 备份目录不参与 app 的 plugins 责任链；确认无用后可手工删除。
 sync_package_plugins() {
   local src="$ROOT/plugins" dest="$ROOT/dist/seelex-gui-dev/plugins"
   if [[ ! -d "$src" ]]; then
     return
   fi
-  local stale=1 file rel
-  if [[ -d "$dest" ]]; then
-    stale=0
-    while IFS= read -r -d '' file; do
-      rel="${file#"$src"/}"
-      if [[ ! -f "$dest/$rel" ]] || ! cmp -s "$file" "$dest/$rel"; then
-        stale=1
-        break
-      fi
-    done < <(find "$src" -type f -print0)
-  fi
-  if [[ "$stale" == "0" ]]; then
-    return
-  fi
   mkdir -p "$dest"
+  local backup="$ROOT/dist/seelex-gui-dev/_plugins-removed/$(date +%Y%m%d-%H%M%S)"
+  local removed=0 entry rel file dir
+  # 1) 目标独有的顶级条目整块移出（备份）：本机自加或仓库已删除的插件。
+  for entry in "$dest"/*; do
+    [[ -e "$entry" ]] || continue
+    if [[ ! -e "$src/$(basename "$entry")" ]]; then
+      mkdir -p "$backup"
+      mv "$entry" "$backup/"
+      removed=$((removed + 1))
+    fi
+  done
+  # 2) 共享插件目录里仓库已删除的旧文件（旧 references / 旧脚本）同样移出。
+  while IFS= read -r -d '' file; do
+    rel="${file#"$dest"/}"
+    if [[ ! -f "$src/$rel" ]]; then
+      mkdir -p "$backup/$(dirname "$rel")"
+      mv "$file" "$backup/$rel"
+      removed=$((removed + 1))
+    fi
+  done < <(find "$dest" -type f -print0)
+  # 3) 自底向上清掉移空后仍不在仓库载荷里的目录（非空目录不会误删）。
+  while IFS= read -r -d '' dir; do
+    rel="${dir#"$dest"/}"
+    if [[ ! -d "$src/$rel" ]]; then
+      rmdir "$dir" 2>/dev/null || true
+    fi
+  done < <(find "$dest" -depth -type d -print0)
+  # 4) 全局覆写：无条件把仓库载荷覆盖进目标（不看时间戳/哈希）。
   cp -r "$src/." "$dest/"
-  echo "[build-dev] plugins: plugins/ -> dist/seelex-gui-dev/plugins/（只覆盖，不删包内自加目录）"
+  if (( removed > 0 )); then
+    echo "[build-dev] plugins: plugins/ -> dist/seelex-gui-dev/plugins/（全局覆写；移出 $removed 项，备份在 ${backup#"$ROOT"/}）"
+  else
+    echo "[build-dev] plugins: plugins/ -> dist/seelex-gui-dev/plugins/（全局覆写）"
+  fi
 }
 
 # ── 编译：先暂存，全部成功后才发布 ──────────────────────────────────────────

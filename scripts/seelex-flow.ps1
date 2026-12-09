@@ -300,8 +300,8 @@ function Invoke-Deploy {
     Write-Host "将覆盖:" -ForegroundColor Yellow
     Write-Host "  目标: $BaselineExe" -ForegroundColor Yellow
     Write-Host "  来源: $StagedExe (version=$stagedVer, SHA256 $($stagedHash.Substring(0, 16))...)" -ForegroundColor Yellow
-    Write-Host "  影响: 替换该二进制文件 + 把仓库 plugins/ 的随包载荷刷进基线 plugins/（只覆盖、" -ForegroundColor Yellow
-    Write-Host "        不删：本机自加的插件目录保留并报出来）；config/accounts.yaml、config/seelex.yaml、" -ForegroundColor Yellow
+    Write-Host "  影响: 替换该二进制文件 + 把仓库 plugins/ 的随包载荷全局覆写进基线 plugins/" -ForegroundColor Yellow
+    Write-Host "        （包内多余条目移到 _plugins-removed/ 备份）；config/accounts.yaml、config/seelex.yaml、" -ForegroundColor Yellow
     Write-Host "        config/seele.yaml 与 .seelex/ 会话记录保持不变。" -ForegroundColor Yellow
     Write-Host "  可恢复: 覆盖前自动把当前二进制存入 stash 回滚区 $StashRoot," -ForegroundColor Yellow
     Write-Host "        可用 make rollback-gui 一键回滚。" -ForegroundColor Yellow
@@ -351,7 +351,7 @@ function Invoke-Rollback {
 # 为什么放在部署路径上：运行树 plugins/ 是**构建产物**，仓库才是唯一事实源。只换二进制
 # 会让这份载荷永久冻结——2026-10-05 的事故就是这样：仓库把 curated.yaml 加进来之后，包内
 # 那份一直缺席，app 启动期报"精选目录读不到（责任链上 3 个根都没有）"。规则见
-# scripts/sync-dev-plugins.ps1（只覆盖、不删除；本机自加的插件目录保留并报出来）。
+# scripts/sync-dev-plugins.ps1（全局覆写；包内多余条目移到 _plugins-removed/ 备份）。
 function Invoke-SyncPlugins {
     Write-Step "插件载荷: 仓库 plugins/ -> P2 基线 plugins/"
     & (Join-Path $PSScriptRoot "sync-dev-plugins.ps1")

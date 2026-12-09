@@ -188,7 +188,7 @@ rebuild-gui: clean-gui
 publish-rebuild-gui: clean-gui
 	@$(MAKE) publish-build-gui VERSION="$(VERSION)" DIST="$(DIST)" POWERSHELL="$(POWERSHELL)"
 
-## sync-dev-plugins: 把仓库 plugins/ 的随包载荷刷进 P2 dev GUI 基线（只覆盖、不删本机自加目录）
+## sync-dev-plugins: 把仓库 plugins/ 的随包载荷全局覆写进 P2 dev GUI 基线（多余条目移到 _plugins-removed/）
 ##   Deploy 会自动跑它；单独跑用于"只想让运行树跟上仓库、不换二进制"的场景。
 sync-dev-plugins:
 	@$(POWERSHELL) -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass \
