@@ -44,6 +44,18 @@ func TestMergeTaskRecordsSkipsRecordsWithoutIdentity(t *testing.T) {
 	}
 }
 
+// 子代理行的角色名（Agent Profile id）必须原样透传到工作表格行：GUI 用 Role
+// 当 identicon seed，与子代理树同一个 seed 才画得出同一张头像。
+func TestTaskRecordToWorkItemCarriesSubagentRole(t *testing.T) {
+	item := TaskRecordToWorkItem(dto.TaskRecord{
+		ID: "subagent:n1", Key: "subagent:n1", Phase: dto.TaskPhaseSubagent,
+		Task: "review", Kind: "subagent", Status: dto.TaskRunning, Role: "code-reviewer",
+	}, Limits{})
+	if item.Role != "code-reviewer" {
+		t.Fatalf("WorkItem.Role = %q, want 透传 TaskRecord.Role=code-reviewer", item.Role)
+	}
+}
+
 // secondary 为空时原样返回 primary（早返回口径与迁移前一致，不复制切片）。
 func TestMergeTaskRecordsReturnsPrimaryWhenSecondaryEmpty(t *testing.T) {
 	primary := []dto.TaskRecord{{ID: "task:1", Key: "k1"}}

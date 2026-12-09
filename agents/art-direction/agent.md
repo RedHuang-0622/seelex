@@ -6,6 +6,8 @@ description: 视觉风格、审美指导与品牌一致性审查
 kind: subagent
 plugins:
   - design-studio
+requires:
+  - skill:theme-factory
 tools_policy: readonly
 max_turns: 24
 max_loops: 40

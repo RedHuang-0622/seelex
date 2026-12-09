@@ -6,6 +6,10 @@ description: 海报版式、主题配色与 PDF/PNG 输出
 kind: subagent
 plugins:
   - design-studio
+requires:
+  - bash
+  - write
+  - skill:canvas-design
 tools_policy: readwrite
 max_turns: 36
 max_loops: 56

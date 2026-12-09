@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/RedHuang-0622/seelex/backend/engine/agentprofile"
+	"github.com/RedHuang-0622/seelex/backend/engine/plugin/visibility"
 	"github.com/RedHuang-0622/seelex/backend/tool/fork"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -97,6 +98,74 @@ func TestDispatchRecordsProfileHash(t *testing.T) {
 	}
 	if spawner.reqs[0].ProfileID != "backend-coding" || spawner.reqs[0].ProfileHash == "" {
 		t.Fatalf("expected non-empty ProfileID and ProfileHash, got id=%q hash=%q", spawner.reqs[0].ProfileID, spawner.reqs[0].ProfileHash)
+	}
+}
+
+// TestDispatchSubagentUnitRejectsUnknownPlugin 钉住派发期显式拒绝未知插件：
+// 未知插件过去要等子进程 Faulted 成"空工具面"才被发现；现在必须在 spawn 之前拒。
+func TestDispatchSubagentUnitRejectsUnknownPlugin(t *testing.T) {
+	r := &Runtime{}
+	plugins := visibility.NewManager()
+	if err := plugins.Define("default", "baseline", nil, nil); err != nil {
+		t.Fatalf("Define: %v", err)
+	}
+	r.plugins = plugins
+	spawner := &fakeM2Spawner{
+		readback: map[string]workunit.SubsessionReadback{
+			"node-ghost": {Status: dto.SubAgentDone.String(), Summary: "must not run", EndedAt: time.Now()},
+		},
+	}
+	r.SetSubsessionSpawner(spawner)
+
+	_, err := r.DispatchSubagentUnit(context.Background(), dto.SubagentDispatchItem{
+		ID:      "node-ghost",
+		Profile: "ghost-role",
+		Goal:    "should never spawn",
+		Plugins: []string{"default", "no-such-plugin"},
+	})
+	if err == nil {
+		t.Fatal("expected dispatch to reject unknown plugin, got nil error")
+	}
+	if !strings.Contains(err.Error(), "ghost-role") || !strings.Contains(err.Error(), "no-such-plugin") {
+		t.Fatalf("error must name role and missing plugin, got %v", err)
+	}
+	if len(spawner.reqs) != 0 {
+		t.Fatalf("unknown plugin must be rejected before spawn, got %d spawn calls", len(spawner.reqs))
+	}
+}
+
+// TestDispatchSubagentUnitAllowsKnownPlugins 钉住合法输入不受影响：已定义插件照常派发。
+func TestDispatchSubagentUnitAllowsKnownPlugins(t *testing.T) {
+	r := &Runtime{}
+	plugins := visibility.NewManager()
+	if err := plugins.Define("default", "baseline", nil, nil); err != nil {
+		t.Fatalf("Define: %v", err)
+	}
+	r.plugins = plugins
+	spawner := &fakeM2Spawner{
+		readback: map[string]workunit.SubsessionReadback{
+			"node-known": {Status: dto.SubAgentDone.String(), Summary: "ok", EndedAt: time.Now()},
+		},
+	}
+	r.SetSubsessionSpawner(spawner)
+
+	if _, err := r.DispatchSubagentUnit(context.Background(), dto.SubagentDispatchItem{
+		ID:      "node-known",
+		Profile: "known-role",
+		Goal:    "run",
+		Plugins: []string{"default"},
+	}); err != nil {
+		t.Fatalf("DispatchSubagentUnit failed for known plugin: %v", err)
+	}
+	if len(spawner.reqs) != 1 {
+		t.Fatalf("expected 1 spawn call, got %d", len(spawner.reqs))
+	}
+}
+
+// TestValidateDispatchPluginsNilManager 钉住"未装配插件面"保持原样放行。
+func TestValidateDispatchPluginsNilManager(t *testing.T) {
+	if err := validateDispatchPlugins(nil, "any-role", []string{"ghost"}); err != nil {
+		t.Fatalf("nil manager must keep legacy behavior, got %v", err)
 	}
 }
 

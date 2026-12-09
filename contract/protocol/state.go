@@ -784,6 +784,7 @@ type WorkItem struct {
 	Status       string           `json:"status"`                 // 权威状态（来源状态机）
 	RetryCount   int              `json:"retry_count,omitempty"`  // 重试数字（RETRY n）
 	Assignee     string           `json:"assignee,omitempty"`     // main:<mainSessionID> | subagent:<subagentSessionID>；role:sessionID 被动识别
+	Role         string           `json:"role,omitempty"`         // subagent 的 Agent Profile id（identicon seed；与会话角色无关）
 	Dependencies []string         `json:"dependencies,omitempty"` // 前置任务（WorkItem ID 引用）
 	Attachments  []string         `json:"attachments,omitempty"`  // 可选：worktree/read_file 路径
 	Kind         string           `json:"kind"`                   // 权威类型：plan | todo | task | subagent

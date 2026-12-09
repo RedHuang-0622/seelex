@@ -88,6 +88,7 @@ type TaskRecord struct {
 	Status       TaskStatus       `json:"status"`                 // pending/running/completed/failed/retry
 	RetryCount   int              `json:"retry_count,omitempty"`  // 重试数字
 	Assignee     string           `json:"assignee,omitempty"`     // main:<mainSessionID> | subagent:<subagentSessionID>；role:sessionID 被动识别
+	Role         string           `json:"role,omitempty"`         // subagent 的 Agent Profile id（identicon seed；与会话角色无关）
 	Dependencies []string         `json:"dependencies,omitempty"` // 前置任务（WorkItem ID 引用）
 	Attachments  []string         `json:"attachments,omitempty"`  // 可选附件路径
 	Kind         string           `json:"kind"`                   // 权威类型：plan | todo | task | subagent
@@ -123,6 +124,7 @@ type TaskSpec struct {
 	Task         string   `json:"task"`
 	Description  string   `json:"description,omitempty"`
 	Assignee     string   `json:"assignee,omitempty"`
+	Role         string   `json:"role,omitempty"`
 	Kind         string   `json:"kind"`
 	SourceID     string   `json:"source_id,omitempty"`
 	Dependencies []string `json:"dependencies,omitempty"`

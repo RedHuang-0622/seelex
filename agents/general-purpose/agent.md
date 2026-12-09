@@ -1,11 +1,14 @@
 ---
 id: general-purpose
 name: General Purpose Subagent
-domain: baseline
+domain: default
 description: 通用调研、改代码与写文档子代理（无特定领域纪律）
 kind: subagent
 plugins:
   - default
+requires:
+  - bash
+  - write
 tools_policy: readwrite
 max_turns: 40
 max_loops: 64

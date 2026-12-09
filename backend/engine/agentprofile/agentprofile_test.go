@@ -5,7 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -104,6 +106,102 @@ func TestAgentCreateRejectsDuplicateAndBuiltinImmutable(t *testing.T) {
 	}
 	if err := reg.Delete("custom-reviewer"); err != nil {
 		t.Fatalf("Delete user profile failed: %v", err)
+	}
+}
+
+// TestParseProfileRejectsUnknownToolsPolicy 钉住 fail-closed：写错一个策略词必须在
+// 加载期报错，而不是静默落到更宽的权限面。错误文案必须点名 profile id 与非法值，
+// 否则维护者拿着"invalid policy"看不到是哪份 agent.md 写错了哪个词。
+func TestParseProfileRejectsUnknownToolsPolicy(t *testing.T) {
+	raw := []byte("---\nid: typo-role\nkind: subagent\nplugins:\n  - default\ntools_policy: workspace_write\n---\n\nbody\n")
+	_, err := ParseProfile(raw, OriginBuiltin)
+	if err == nil {
+		t.Fatal("expected unknown tools_policy to fail closed, got nil error")
+	}
+	if !strings.Contains(err.Error(), "typo-role") || !strings.Contains(err.Error(), "workspace_write") {
+		t.Fatalf("error must name profile id and illegal value, got %v", err)
+	}
+}
+
+// TestParseProfileRejectsUnknownWorkspaceMode 是同一条 fail-closed 判据的
+// workspace_mode 分支。
+func TestParseProfileRejectsUnknownWorkspaceMode(t *testing.T) {
+	raw := []byte("---\nid: typo-workspace\nkind: subagent\nplugins:\n  - default\nworkspace_mode: persistant\n---\n\nbody\n")
+	_, err := ParseProfile(raw, OriginBuiltin)
+	if err == nil {
+		t.Fatal("expected unknown workspace_mode to fail closed, got nil error")
+	}
+	if !strings.Contains(err.Error(), "typo-workspace") || !strings.Contains(err.Error(), "persistant") {
+		t.Fatalf("error must name profile id and illegal value, got %v", err)
+	}
+}
+
+// TestParseProfileDefaultsPolicyAndWorkspaceMode 钉住"空值仍是安全默认"：
+// fail-closed 不能把省略字段误判成非法值。
+func TestParseProfileDefaultsPolicyAndWorkspaceMode(t *testing.T) {
+	raw := []byte("---\nid: minimal-role\nkind: subagent\nplugins:\n  - default\n---\n\nbody\n")
+	p, err := ParseProfile(raw, OriginBuiltin)
+	if err != nil {
+		t.Fatalf("ParseProfile: %v", err)
+	}
+	if p.ToolsPolicy != "readonly" || p.WorkspaceMode != "ephemeral" {
+		t.Fatalf("expected readonly/ephemeral defaults, got %q/%q", p.ToolsPolicy, p.WorkspaceMode)
+	}
+}
+
+// TestProfileRequiresRoundTrip 钉住 requires 的解析、写回与再次解析一致。
+func TestProfileRequiresRoundTrip(t *testing.T) {
+	raw := []byte("---\n" +
+		"id: gate-checker\n" +
+		"kind: subagent\n" +
+		"plugins:\n  - default\n" +
+		"tools_policy: readonly\n" +
+		"workspace_mode: ephemeral\n" +
+		"requires:\n  - bash\n  - \"mcp:figma\"\n" +
+		"---\n\ncheck capability\n")
+	want := []string{"bash", "mcp:figma"}
+	p, err := ParseProfile(raw, OriginUser)
+	if err != nil {
+		t.Fatalf("ParseProfile: %v", err)
+	}
+	if !reflect.DeepEqual(p.Requires, want) {
+		t.Fatalf("parsed requires = %v, want %v", p.Requires, want)
+	}
+	out, err := FormatProfile(p)
+	if err != nil {
+		t.Fatalf("FormatProfile: %v", err)
+	}
+	again, err := ParseProfile(out, OriginUser)
+	if err != nil {
+		t.Fatalf("re-ParseProfile: %v", err)
+	}
+	if !reflect.DeepEqual(again.Requires, want) {
+		t.Fatalf("round-tripped requires = %v, want %v", again.Requires, want)
+	}
+}
+
+// TestCloneProfileKeepsRequires 钉住快照不可变性：读回的快照不能与注册表共享
+// Requires 底层数组，否则调用方改一处等于改注册表。
+func TestCloneProfileKeepsRequires(t *testing.T) {
+	src := dto.AgentProfile{ID: "clone-role", Requires: []string{"bash"}}
+	clone := cloneProfile(src)
+	if !reflect.DeepEqual(clone.Requires, src.Requires) {
+		t.Fatalf("clone lost requires: %v", clone.Requires)
+	}
+	clone.Requires[0] = "net"
+	if src.Requires[0] != "bash" {
+		t.Fatalf("clone shares requires backing array with source: %v", src.Requires)
+	}
+}
+
+// TestRequiresDoesNotAffectPromptHash 钉住 requires 是目录元数据而非人设身份：
+// 它变化不应让 PromptHash 漂移（否则每次补能力声明都会让派发快照看起来"人设变了"）。
+func TestRequiresDoesNotAffectPromptHash(t *testing.T) {
+	base := dto.AgentProfile{ID: "hash-role", Kind: KindSubagent, ToolsPolicy: "readonly", SystemPrompt: "body"}
+	withRequires := base
+	withRequires.Requires = []string{"bash", "mcp:figma"}
+	if ComputeHash(base) != ComputeHash(withRequires) {
+		t.Fatal("requires must not participate in ComputeHash (directory metadata, not persona identity)")
 	}
 }
 

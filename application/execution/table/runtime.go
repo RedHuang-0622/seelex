@@ -279,13 +279,7 @@ func (runtime *Runtime) syncSubagentTask(sessionID string, node dto.SubAgentTree
 		return
 	}
 	if !found {
-		spec := dto.TaskSpec{
-			ID: key, Key: key, Phase: dto.TaskPhaseSubagent, Task: node.Goal, Kind: "subagent",
-			SourceID: node.ID,
-		}
-		if parentID != "" {
-			spec.Dependencies = []string{"subagent:" + parentID}
-		}
+		spec := subagentTaskSpecFor(node, parentID)
 		created, _, _ := runtime.deps.Core.Deps.Runtime.TaskAddFor(sessionID, spec)
 		_, _ = runtime.deps.Core.Deps.Runtime.TaskSetStatusFor(sessionID, created.ID, status, "subagent:"+node.Status.String())
 		if identity != "" {
@@ -299,6 +293,22 @@ func (runtime *Runtime) syncSubagentTask(sessionID string, node dto.SubAgentTree
 	if identity != "" {
 		_, _ = runtime.deps.Core.Deps.Runtime.TaskAttachParticipant(existing.ID, identity)
 	}
+}
+
+// subagentTaskSpecFor 把子代理树节点投影成 task spec。
+//
+// 单一构造点：同步路径与跨层用例共用它，Role（identicon seed）因此不会在
+// 某一跳被漏掉；key/依赖的拼法也只在这里出现一次。
+func subagentTaskSpecFor(node dto.SubAgentTreeNode, parentID string) dto.TaskSpec {
+	key := "subagent:" + node.ID
+	spec := dto.TaskSpec{
+		ID: key, Key: key, Phase: dto.TaskPhaseSubagent, Task: node.Goal, Kind: "subagent",
+		SourceID: node.ID, Role: node.Role,
+	}
+	if parentID != "" {
+		spec.Dependencies = []string{"subagent:" + parentID}
+	}
+	return spec
 }
 
 // WorkItemForRecord maps one task record and fills Plan adjacency dependencies.

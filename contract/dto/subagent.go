@@ -68,6 +68,7 @@ type SubAgentTreeNode struct {
 	ID            string               `json:"id"`
 	ParentID      string               `json:"parent_id,omitempty"`
 	Goal          string               `json:"goal,omitempty"`
+	Role          string               `json:"role,omitempty"` // Agent Profile id（与 work_table 行同一个 identicon seed）
 	Status        SubAgentNodeStatus   `json:"status"`
 	Summary       string               `json:"summary,omitempty"`
 	Error         string               `json:"error,omitempty"`

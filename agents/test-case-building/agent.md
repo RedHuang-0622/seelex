@@ -6,6 +6,10 @@ description: 测试计划、覆盖矩阵、边界用例与自动化测试
 kind: subagent
 plugins:
   - software-engineering
+requires:
+  - bash
+  - write
+  - skill:test-master
 tools_policy: readwrite
 max_turns: 40
 max_loops: 64

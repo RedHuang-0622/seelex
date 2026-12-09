@@ -6,6 +6,10 @@ description: 视频剪辑、字幕生成与去口癖处理
 kind: subagent
 plugins:
   - video-studio
+requires:
+  - bash
+  - write
+  - skill:clip-skills
 tools_policy: readwrite
 max_turns: 40
 max_loops: 64

@@ -6,6 +6,9 @@ description: Go/Python/API/DB/并发实现与契约落地
 kind: subagent
 plugins:
   - software-engineering
+requires:
+  - bash
+  - write
 tools_policy: readwrite
 max_turns: 48
 max_loops: 80

@@ -6,6 +6,8 @@ description: 诊断学习者水平、苏格拉底式引导与练习设计
 kind: subagent
 plugins:
   - teaching
+requires:
+  - skill:ai-socratic-tutor
 tools_policy: readonly
 max_turns: 30
 max_loops: 48

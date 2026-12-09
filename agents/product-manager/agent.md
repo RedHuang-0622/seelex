@@ -6,6 +6,9 @@ description: PRD、用户故事、验收标准与需求优先级
 kind: subagent
 plugins:
   - product
+requires:
+  - write
+  - skill:spec-driven-development
 tools_policy: readwrite
 max_turns: 30
 max_loops: 48

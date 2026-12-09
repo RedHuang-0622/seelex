@@ -190,6 +190,7 @@ func (l *Ledger) addPartition(sessionID string, spec dto.TaskSpec) (dto.TaskReco
 	record := dto.TaskRecord{
 		ID: id, Key: spec.Key, Phase: spec.Phase, Task: spec.Task, Description: spec.Description,
 		Status: dto.TaskPending, Assignee: spec.Assignee, Kind: spec.Kind,
+		Role:         spec.Role,
 		Dependencies: append([]string(nil), spec.Dependencies...),
 		Attachments:  append([]string(nil), spec.Attachments...),
 	}

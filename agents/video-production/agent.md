@@ -6,6 +6,10 @@ description: 视频转写、EDL 分镜、FFmpeg/Remotion 渲染与自评
 kind: subagent
 plugins:
   - video-studio
+requires:
+  - bash
+  - write
+  - skill:video-use
 tools_policy: readwrite
 max_turns: 48
 max_loops: 72

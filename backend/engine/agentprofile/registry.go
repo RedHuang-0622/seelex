@@ -221,5 +221,8 @@ func cloneProfile(p dto.AgentProfile) dto.AgentProfile {
 	if len(p.Skills) > 0 {
 		out.Skills = append([]string(nil), p.Skills...)
 	}
+	if len(p.Requires) > 0 {
+		out.Requires = append([]string(nil), p.Requires...)
+	}
 	return out
 }

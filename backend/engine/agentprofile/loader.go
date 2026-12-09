@@ -30,12 +30,30 @@ type frontMatter struct {
 	Kind          string   `yaml:"kind"`
 	Plugins       []string `yaml:"plugins"`
 	Skills        []string `yaml:"skills"`
+	Requires      []string `yaml:"requires"`
 	ToolsPolicy   string   `yaml:"tools_policy"`
 	ModelPolicy   string   `yaml:"model_policy"`
 	MaxTurns      int      `yaml:"max_turns"`
 	MaxLoops      int      `yaml:"max_loops"`
 	WorkspaceMode string   `yaml:"workspace_mode"`
 	Version       string   `yaml:"version"`
+}
+
+// 权限面与工作区面的闭集：写错一个词必须加载失败，不能静默落到更宽的默认
+// （见 docs/arch/agent-role-capability-model.md §0/§1.2）。
+var (
+	toolsPolicyValues   = []string{"readonly", "readwrite", "full"}
+	workspaceModeValues = []string{"ephemeral", "bound", "inherit"}
+)
+
+// validEnum 报告 value 是否落在闭集里。
+func validEnum(value string, allowed []string) bool {
+	for _, candidate := range allowed {
+		if value == candidate {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseProfile parses an agent.md file (YAML front matter + markdown system prompt body).
@@ -63,9 +81,17 @@ func ParseProfile(raw []byte, origin string) (dto.AgentProfile, error) {
 	if toolsPolicy == "" {
 		toolsPolicy = "readonly"
 	}
+	if !validEnum(toolsPolicy, toolsPolicyValues) {
+		return dto.AgentProfile{}, fmt.Errorf("agentprofile: profile %q: invalid tools_policy %q (must be readonly|readwrite|full)",
+			id, strings.TrimSpace(fm.ToolsPolicy))
+	}
 	wsMode := strings.ToLower(strings.TrimSpace(fm.WorkspaceMode))
 	if wsMode == "" {
 		wsMode = "ephemeral"
+	}
+	if !validEnum(wsMode, workspaceModeValues) {
+		return dto.AgentProfile{}, fmt.Errorf("agentprofile: profile %q: invalid workspace_mode %q (must be ephemeral|bound|inherit)",
+			id, strings.TrimSpace(fm.WorkspaceMode))
 	}
 	p := dto.AgentProfile{
 		ID:            id,
@@ -76,6 +102,7 @@ func ParseProfile(raw []byte, origin string) (dto.AgentProfile, error) {
 		SystemPrompt:  strings.TrimSpace(body),
 		Plugins:       cleanList(fm.Plugins),
 		Skills:        cleanList(fm.Skills),
+		Requires:      cleanList(fm.Requires),
 		ToolsPolicy:   toolsPolicy,
 		ModelPolicy:   strings.TrimSpace(fm.ModelPolicy),
 		MaxTurns:      fm.MaxTurns,
@@ -101,6 +128,7 @@ func FormatProfile(p dto.AgentProfile) ([]byte, error) {
 		Kind:          strings.TrimSpace(p.Kind),
 		Plugins:       p.Plugins,
 		Skills:        p.Skills,
+		Requires:      p.Requires,
 		ToolsPolicy:   strings.TrimSpace(p.ToolsPolicy),
 		ModelPolicy:   strings.TrimSpace(p.ModelPolicy),
 		MaxTurns:      p.MaxTurns,
@@ -122,6 +150,10 @@ func FormatProfile(p dto.AgentProfile) ([]byte, error) {
 }
 
 // ComputeHash returns a deterministic content hash for an immutable profile snapshot.
+//
+// Requires 刻意**不**参与哈希：它是角色目录元数据（这个岗位需要哪些能力），用于
+// 加载期/派发期门禁推演；人设身份由 id/kind/权限面/装配面/提示词决定。把 requires
+// 算进来会让"补一条能力声明"看起来像"人设变了"，从而无谓地漂移派发快照与缓存键。
 func ComputeHash(p dto.AgentProfile) string {
 	h := sha256.New()
 	h.Write([]byte(p.ID))

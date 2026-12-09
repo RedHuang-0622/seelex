@@ -7,6 +7,11 @@ kind: subagent
 plugins:
   - software-engineering
   - design-studio
+  - impeccable
+requires:
+  - bash
+  - write
+  - skill:impeccable
 tools_policy: readwrite
 max_turns: 48
 max_loops: 80

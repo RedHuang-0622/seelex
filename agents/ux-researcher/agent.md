@@ -6,6 +6,8 @@ description: 访谈提纲、可用性评估与信息架构分析
 kind: subagent
 plugins:
   - product
+requires:
+  - skill:ux-researcher
 tools_policy: readonly
 max_turns: 24
 max_loops: 36

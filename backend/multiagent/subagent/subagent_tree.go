@@ -67,9 +67,13 @@ const (
 // subagentNodeRecord 是树节点的内存态记录（含运行中会话引用；只存引用不读
 // 内容，详情读取走 NodeSessionConversation，遵守"只读子代理 actor"约束）。
 type subagentNodeRecord struct {
-	id        string
-	parentID  string
-	goal      string
+	id       string
+	parentID string
+	goal     string
+	// role 是派发该子代理的 Agent Profile id（fork.SubagentSpec.Profile）。
+	// 它是 GUI identicon 的稳定 seed：后台列表与 subagent 拓扑必须用同一个值
+	// 才能画出同一张头像（不是会话角色，也不是展示标题）。
+	role      string
 	status    SubAgentNodeStatus
 	summary   string
 	errorMsg  string
@@ -135,6 +139,7 @@ func (s *SubagentTree) RegisterFork(mainSessionID, parentID string, specs []fork
 	for _, spec := range specs {
 		s.nodes[spec.ID] = &subagentNodeRecord{
 			id: spec.ID, parentID: parentID, goal: spec.Goal,
+			role:   strings.TrimSpace(spec.Profile),
 			status: SubAgentQueued, startedAt: time.Now(),
 			mainSessionID: mainSessionID,
 		}
@@ -570,6 +575,7 @@ func (s *SubagentTree) Projection() []SubAgentTreeNode {
 // 快照指针与"是否有运行中会话"的标记；运行中节点不读会话内容。
 type treeProjectionNode struct {
 	id, parentID, goal, summary, errorMsg, sessionID string
+	role                                             string
 	mainSessionID                                    string
 	status                                           SubAgentNodeStatus
 	startedAt, endedAt                               time.Time
@@ -606,6 +612,7 @@ func (s *SubagentTree) projection() []SubAgentTreeNode {
 			id:            id,
 			parentID:      record.parentID,
 			goal:          record.goal,
+			role:          record.role,
 			status:        record.status,
 			summary:       record.summary,
 			errorMsg:      record.errorMsg,
@@ -643,6 +650,7 @@ func (s *SubagentTree) projectNode(id string, records map[string]*treeProjection
 	}
 	node.ParentID = record.parentID
 	node.Goal = record.goal
+	node.Role = record.role
 	node.Status = record.status
 	node.Summary = record.summary
 	node.Error = record.errorMsg

@@ -6,6 +6,8 @@ description: 系统提示词诊断、精简与结构化改写
 kind: subagent
 plugins:
   - prompt-studio
+requires:
+  - skill:prompt-engineer
 tools_policy: readonly
 max_turns: 24
 max_loops: 40

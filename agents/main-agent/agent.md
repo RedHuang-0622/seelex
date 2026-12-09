@@ -1,11 +1,14 @@
 ---
 id: main-agent
 name: Main Agent
-domain: baseline
+domain: default
 description: 主循环协调者：负责 Goal 看板维护、里程碑计划、Subagent 派发与证据收口（不可派发）
 kind: main
 plugins:
   - default
+requires:
+  - bash
+  - write
 tools_policy: readwrite
 workspace_mode: inherit
 version: "1.0"

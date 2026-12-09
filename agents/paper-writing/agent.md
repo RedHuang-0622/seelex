@@ -6,6 +6,9 @@ description: 学术论文结构、论证逻辑、引用与 LaTeX 排版
 kind: subagent
 plugins:
   - academic-writing
+requires:
+  - bash
+  - write
 tools_policy: readwrite
 max_turns: 40
 max_loops: 64

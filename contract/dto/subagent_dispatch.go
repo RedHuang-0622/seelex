@@ -11,14 +11,18 @@ const (
 // AgentProfile describes a reusable agent role configuration assembled at
 // dispatch time (prompt + plugins + skills + sandbox + execution budget).
 type AgentProfile struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name,omitempty"`
-	Domain        string   `json:"domain,omitempty"`
-	Description   string   `json:"description,omitempty"`
-	Kind          string   `json:"kind,omitempty"` // "main" | "subagent"
-	SystemPrompt  string   `json:"system_prompt,omitempty"`
-	Plugins       []string `json:"plugins,omitempty"`
-	Skills        []string `json:"skills,omitempty"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name,omitempty"`
+	Domain       string   `json:"domain,omitempty"`
+	Description  string   `json:"description,omitempty"`
+	Kind         string   `json:"kind,omitempty"` // "main" | "subagent"
+	SystemPrompt string   `json:"system_prompt,omitempty"`
+	Plugins      []string `json:"plugins,omitempty"`
+	Skills       []string `json:"skills,omitempty"`
+	// Requires 是角色声明的能力需求（`bash` / `write` / `net` / `mcp:<server>` /
+	// `skill:<name>`），由目录门禁与插件面求交；它是**目录元数据**，不是人设身份，
+	// 因此不参与 PromptHash。
+	Requires      []string `json:"requires,omitempty"`
 	ToolsPolicy   string   `json:"tools_policy,omitempty"`
 	ModelPolicy   string   `json:"model_policy,omitempty"`
 	MaxTurns      int      `json:"max_turns,omitempty"`

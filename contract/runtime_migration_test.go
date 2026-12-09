@@ -48,6 +48,7 @@ var runtimeAssemblyInventory = map[string]string{
 	"runtime_subagent_session.go":       "application/subagent",
 	"runtime_subsession_spawner.go":     "application/teamwork",
 	"runtime_task.go":                   "wiring/runtime",
+	"runtime_dispatch_validate.go":      "wiring/runtime",
 	"runtime_teammate_inspection.go":    "application/teamwork",
 	"runtime_teammate_session_live.go":  "application/teamwork",
 	"runtime_fork_state.go":             "wiring/runtime",

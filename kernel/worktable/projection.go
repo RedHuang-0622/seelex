@@ -103,6 +103,7 @@ func TaskRecordToWorkItem(record dto.TaskRecord, limits Limits) model.WorkItem {
 		Task:        TruncateWorkEvidence(record.Task, 200),
 		Description: TruncateWorkEvidence(record.Description, limits.EvidenceChars),
 		Status:      status, RetryCount: record.RetryCount, Assignee: record.Assignee,
+		Role:         record.Role,
 		Dependencies: append([]string(nil), record.Dependencies...),
 		Attachments:  append([]string(nil), record.Attachments...),
 		Kind:         record.Kind, SourceID: record.SourceID,

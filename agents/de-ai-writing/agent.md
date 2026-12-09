@@ -6,6 +6,9 @@ description: 去 AI 味润色、改写表达并严格保留原事实
 kind: subagent
 plugins:
   - academic-writing
+requires:
+  - write
+  - skill:humanizer-zh
 tools_policy: readwrite
 max_turns: 30
 max_loops: 48

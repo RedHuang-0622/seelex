@@ -443,6 +443,11 @@ func (r *Runtime) DispatchSubagentUnit(ctx context.Context, item dto.SubagentDis
 		// 两套工具面。
 		member = teamdomain.ResolveMemberAssembly(member, resolved)
 	}
+	// 派发期拒绝未知插件（spawn 之前）：名字不在本进程的可见性投影里，子进程只会
+	// Faulted 成一个空工具面。这里显式失败，让调用方拿到"哪个角色、缺哪个插件"。
+	if err := validateDispatchPlugins(r.plugins, member.RoleName, member.Plugins); err != nil {
+		return "", err
+	}
 	parentSID := strings.TrimSpace(seetelemetry.SessionIDFromContext(ctx))
 	if parentSID == "" && r != nil {
 		parentSID = strings.TrimSpace(r.MainSessionID())
@@ -465,7 +470,7 @@ func (r *Runtime) DispatchSubagentUnit(ctx context.Context, item dto.SubagentDis
 		// 子进程收口写全文，父侧（本函数）读回来交给调用方。
 		OutputPath: r.allocateSubagentOutputPath(ctx, subID),
 	}
-	r.ensureDispatchedSubagentNode(ctx, parentSID, subID, item.Goal)
+	r.ensureDispatchedSubagentNode(ctx, parentSID, subID, item.Goal, member.RoleName)
 	proc, err := spawner.Spawn(ctx, req)
 	if err != nil {
 		r.completeDispatchedSubagent(subID, "", err)
@@ -511,7 +516,7 @@ func (r *Runtime) DispatchSubagentUnit(ctx context.Context, item dto.SubagentDis
 }
 
 // ensureDispatchedSubagentNode 确保跨进程派发的子代理已在 SubagentTree 中登记。
-func (r *Runtime) ensureDispatchedSubagentNode(ctx context.Context, mainSessionID, subID, goal string) {
+func (r *Runtime) ensureDispatchedSubagentNode(ctx context.Context, mainSessionID, subID, goal, role string) {
 	if r == nil || r.subagentTree == nil {
 		return
 	}
@@ -520,6 +525,7 @@ func (r *Runtime) ensureDispatchedSubagentNode(ctx context.Context, mainSessionI
 		parentID = scope.SceneID
 	}
 	r.subagentTree.EnsureNode(mainSessionID, parentID, subID, goal, subID)
+	r.subagentTree.EnsureNodeRole(subID, role)
 }
 
 // markDispatchedSubagentRunning 在子进程成功 Spawn 后把树与任务状态推进为 running。

@@ -350,7 +350,7 @@ func addTaskLocked(spec TaskSpec, state *TaskRegistryState) (TaskRecord, bool) {
 	now := time.Now()
 	record := &taskRecord{record: TaskRecord{
 		ID: id, Key: key, Phase: spec.Phase, Task: spec.Task, Description: spec.Description,
-		Status: TaskPending, Assignee: assignee, Kind: spec.Kind, SourceID: spec.SourceID,
+		Status: TaskPending, Assignee: assignee, Kind: spec.Kind, SourceID: spec.SourceID, Role: spec.Role,
 		Dependencies: append([]string(nil), spec.Dependencies...),
 		Attachments:  append([]string(nil), spec.Attachments...),
 		BatchID:      batchID,
