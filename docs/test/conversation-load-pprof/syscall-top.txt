@@ -1,0 +1,26 @@
+File: store.test.exe
+Type: delay
+Showing nodes accounting for 835.34ms, 100% of 835.34ms total
+Dropped 124 nodes (cum <= 4.18ms)
+Showing top 20 nodes out of 122
+      flat  flat%   sum%        cum   cum%
+  835.34ms   100%   100%   835.34ms   100%  syscall.syscalln
+         0     0%   100%    84.47ms 10.11%  github.com/RedHuang-0622/seelex/store.(*Router).LoadEventRangeWorkspace
+         0     0%   100%    84.47ms 10.11%  github.com/RedHuang-0622/seelex/store.(*Router).LoadEventRangeWorkspace.func1
+         0     0%   100%   731.26ms 87.54%  github.com/RedHuang-0622/seelex/store.(*Router).SaveCommitWorkspace
+         0     0%   100%   815.73ms 97.65%  github.com/RedHuang-0622/seelex/store.(*Router).withRepositoryAt
+         0     0%   100%    84.47ms 10.11%  github.com/RedHuang-0622/seelex/store.(*jsonRepository).ReadEventRange
+         0     0%   100%   731.26ms 87.54%  github.com/RedHuang-0622/seelex/store.(*jsonRepository).WriteCommit
+         0     0%   100%    10.13ms  1.21%  github.com/RedHuang-0622/seelex/store.(*jsonRepository).active
+         0     0%   100%   731.26ms 87.54%  github.com/RedHuang-0622/seelex/store.(*jsonRepository).writeCommitLayout
+         0     0%   100%   378.53ms 45.31%  github.com/RedHuang-0622/seelex/store.(*storeEngine).appendRowsLocked
+         0     0%   100%     8.25ms  0.99%  github.com/RedHuang-0622/seelex/store.(*storeEngine).decodePublishedRows
+         0     0%   100%    57.56ms  6.89%  github.com/RedHuang-0622/seelex/store.(*storeEngine).ensureLayoutGuide
+         0     0%   100%   725.73ms 86.88%  github.com/RedHuang-0622/seelex/store.(*storeEngine).messageCommit
+         0     0%   100%   725.73ms 86.88%  github.com/RedHuang-0622/seelex/store.(*storeEngine).messageCommitLocked
+         0     0%   100%   725.73ms 86.88%  github.com/RedHuang-0622/seelex/store.(*storeEngine).messageCommitSyncLocked
+         0     0%   100%    66.09ms  7.91%  github.com/RedHuang-0622/seelex/store.(*storeEngine).readMessageHead
+         0     0%   100%      240ms 28.73%  github.com/RedHuang-0622/seelex/store.(*storeEngine).readMessageHeadLocked
+         0     0%   100%    66.09ms  7.91%  github.com/RedHuang-0622/seelex/store.(*storeEngine).readModuleHeadFile
+         0     0%   100%   306.09ms 36.64%  github.com/RedHuang-0622/seelex/store.(*storeEngine).readModuleHeadFileHeal
+         0     0%   100%      240ms 28.73%  github.com/RedHuang-0622/seelex/store.(*storeEngine).readModuleHeadFileLocked

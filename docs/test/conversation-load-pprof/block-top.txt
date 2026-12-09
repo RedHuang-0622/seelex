@@ -1,0 +1,18 @@
+File: store.test.exe
+Build ID: G:\Program\go\seelex\.tmp\go\go-build2762629223\b001\store.test.exe2026-12-09 20:21:13.7807182 +0800 CST
+Type: delay
+Time: 2026-12-09 20:21:16 CST
+Showing nodes accounting for 6.71s, 100% of 6.71s total
+Dropped 25 nodes (cum <= 0.03s)
+Showing top 10 nodes out of 18
+      flat  flat%   sum%        cum   cum%
+     5.07s 75.51% 75.51%      5.07s 75.51%  runtime.chanrecv1
+     1.64s 24.49%   100%      1.64s 24.49%  runtime.selectgo
+         0     0%   100%      1.64s 24.49%  github.com/RedHuang-0622/seelex/store/root.(*dataRootHolder).renewLoop
+         0     0%   100%      1.64s 24.49%  github.com/RedHuang-0622/seelex/store/root.AcquireDataRootLock.gowrap1
+         0     0%   100%      1.69s 25.24%  main.main
+         0     0%   100%      1.67s 24.91%  runtime.(*traceAdvancerState).start.func1
+         0     0%   100%      3.37s 50.27%  runtime.(*wakeableSleep).sleep
+         0     0%   100%      1.69s 25.24%  runtime.main
+         0     0%   100%      1.70s 25.36%  runtime.traceStartReadCPU.func1
+         0     0%   100%      1.69s 25.18%  testing.(*B).Run

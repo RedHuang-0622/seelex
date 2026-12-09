@@ -1,0 +1,61 @@
+File: store.test.exe
+Build ID: G:\Program\go\seelex\.tmp\go\go-build2762629223\b001\store.test.exe2026-12-09 20:21:13.7807182 +0800 CST
+Type: cpu
+Time: 2026-12-09 20:21:14 CST
+Duration: 1.77s, Total samples = 1970ms (111.07%)
+Showing nodes accounting for 1620ms, 82.23% of 1970ms total
+Showing top 20 nodes out of 285
+      flat  flat%   sum%        cum   cum%
+     830ms 42.13% 42.13%      830ms 42.13%  runtime.cgocall
+     110ms  5.58% 47.72%      140ms  7.11%  strings.Fields
+     100ms  5.08% 52.79%      100ms  5.08%  runtime.preemptM
+      80ms  4.06% 56.85%      150ms  7.61%  runtime.stringtoslicerune
+      70ms  3.55% 60.41%       70ms  3.55%  runtime.countrunes
+      50ms  2.54% 62.94%       50ms  2.54%  runtime.runqgrab.osyield.func1
+      40ms  2.03% 64.97%       40ms  2.03%  runtime.procyieldAsm
+      40ms  2.03% 67.01%       90ms  4.57%  runtime.scanObject
+      30ms  1.52% 68.53%       40ms  2.03%  runtime.bulkBarrierPreWrite
+      30ms  1.52% 70.05%       30ms  1.52%  runtime.semasleep
+      30ms  1.52% 71.57%       60ms  3.05%  runtime.slicerunetostring
+      30ms  1.52% 73.10%       30ms  1.52%  runtime.sysUnusedOS
+      30ms  1.52% 74.62%       30ms  1.52%  runtime.typePointers.next
+      30ms  1.52% 76.14%       30ms  1.52%  runtime.unlock2
+      20ms  1.02% 77.16%       20ms  1.02%  runtime.asyncPreempt
+      20ms  1.02% 78.17%       20ms  1.02%  runtime.encoderune
+      20ms  1.02% 79.19%       20ms  1.02%  runtime.lock2.osyield.func1
+      20ms  1.02% 80.20%       20ms  1.02%  runtime.memclrNoHeapPointers
+      20ms  1.02% 81.22%      130ms  6.60%  runtime.park_m
+      20ms  1.02% 82.23%       40ms  2.03%  runtime.scanblock
+File: store.test.exe
+Build ID: G:\Program\go\seelex\.tmp\go\go-build2762629223\b001\store.test.exe2026-12-09 20:21:13.7807182 +0800 CST
+Type: cpu
+Time: 2026-12-09 20:21:14 CST
+Duration: 1.77s, Total samples = 1.97s (111.07%)
+Showing nodes accounting for 0.84s, 42.64% of 1.97s total
+Showing top 25 nodes out of 285
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%      1.39s 70.56%  github.com/RedHuang-0622/seelex/store.BenchmarkConversationLoad
+         0     0%     0%      1.39s 70.56%  testing.(*B).runN
+         0     0%     0%      0.97s 49.24%  testing.(*B).launch
+         0     0%     0%      0.87s 44.16%  github.com/RedHuang-0622/seelex/store.(*Router).withRepositoryAt
+     0.83s 42.13% 42.13%      0.83s 42.13%  runtime.cgocall
+         0     0% 42.13%      0.83s 42.13%  syscall.SyscallN
+         0     0% 42.13%      0.83s 42.13%  syscall.syscalln
+         0     0% 42.13%      0.76s 38.58%  github.com/RedHuang-0622/seelex/store.(*Router).SaveCommitWorkspace (inline)
+         0     0% 42.13%      0.76s 38.58%  github.com/RedHuang-0622/seelex/store.(*jsonRepository).WriteCommit
+         0     0% 42.13%      0.76s 38.58%  github.com/RedHuang-0622/seelex/store.(*jsonRepository).writeCommitLayout
+         0     0% 42.13%      0.76s 38.58%  github.com/RedHuang-0622/seelex/store.(*storeEngine).messageCommit
+         0     0% 42.13%      0.76s 38.58%  github.com/RedHuang-0622/seelex/store.(*storeEngine).messageCommitLocked (inline)
+         0     0% 42.13%      0.76s 38.58%  github.com/RedHuang-0622/seelex/store.(*storeEngine).messageCommitSyncLocked
+         0     0% 42.13%      0.76s 38.58%  github.com/RedHuang-0622/seelex/store.BenchmarkConversationLoad.(*Router).SaveCommitWorkspace.func3
+         0     0% 42.13%      0.74s 37.56%  github.com/RedHuang-0622/seelex/store.writeMessagePhase
+         0     0% 42.13%      0.69s 35.03%  syscall.createFile
+         0     0% 42.13%      0.60s 30.46%  github.com/RedHuang-0622/seelex/store/root.ReadSharedFile
+         0     0% 42.13%      0.59s 29.95%  github.com/RedHuang-0622/seelex/store/root.OpenSharedRead
+         0     0% 42.13%      0.59s 29.95%  syscall.CreateFile (inline)
+     0.01s  0.51% 42.64%      0.45s 22.84%  github.com/RedHuang-0622/seelex/middle/residency.BuildInputIndex
+         0     0% 42.64%      0.44s 22.34%  github.com/RedHuang-0622/seelex/middle/residency.SummarizeInputText
+         0     0% 42.64%      0.42s 21.32%  testing.(*B).run1.func1
+         0     0% 42.64%      0.40s 20.30%  runtime.systemstack
+         0     0% 42.64%      0.39s 19.80%  github.com/RedHuang-0622/seelex/store.(*storeEngine).appendRowsLocked
+         0     0% 42.64%      0.39s 19.80%  github.com/RedHuang-0622/seelex/store.(*storeEngine).writeShardRowsLocked
