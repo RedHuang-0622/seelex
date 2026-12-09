@@ -119,6 +119,25 @@ test("renderRightIslandSummary 无活跃 Goal 时不渲染 GOAL，有活跃 Goal
   assert.equal(meta.jobsMetaHtml, "3");
 });
 
+test("右栏概览的子代理头像 seed 优先 role，与工作台列表 / 拓扑同键", () => {
+  const fromTree = computeRightOverviewMeta({
+    snapshot: { runtime: { subagent_tree: [{ id: "s1", role: "code-review", status: "running" }], work_table: [] } }
+  });
+  assert.ok(fromTree.subagentMetaHtml.includes('data-identicon="agent:code-review"'));
+
+  // role 缺失时才退稳定 id（source_id），不拿展示名 / 会话标题当身份。
+  const fromWorkTable = computeRightOverviewMeta({
+    snapshot: {
+      runtime: {
+        subagent_tree: [],
+        work_table: [{ id: "subagent:n1", kind: "subagent", source_id: "n1", assignee: "subagent:s2", status: "running", task: "x" }]
+      }
+    }
+  });
+  assert.ok(fromWorkTable.subagentMetaHtml.includes('data-identicon="agent:n1"'));
+  assert.ok(!fromWorkTable.subagentMetaHtml.includes('data-identicon="agent:s2"'));
+});
+
 test("renderRightIslandSummary 转义恶意文本防注入", () => {
   const html = renderRightIslandSummary({
     snapshot: {

@@ -86,6 +86,29 @@ export function sessionDisplayTitle(session = {}, cachedTitle = "") {
   return "未命名会话";
 }
 
+// sessionActivityTime 返回侧栏排序用的"最近活动"时间戳（毫秒）。
+//
+// 唯一判据：先取 updated_at（hub 索引/目录行的最近活动），缺失再退 created_at。
+// 无时间（旧行/坏值）记 0——排在最后，但同组内仍由 id 稳定排序，不会因
+// Array.sort 的不稳定实现每次刷新换位。
+export function sessionActivityTime(session = {}) {
+  for (const raw of [session?.updated_at, session?.created_at]) {
+    const parsed = Date.parse(String(raw || ""));
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+// compareSessionRows 是侧栏组内排序的唯一实现：置顶优先，其次最近活动时间倒序，
+// 最后按 id 倒序做确定性 tie-break（不能用标题：标题会随记忆/别名变化）。
+export function compareSessionRows(a = {}, b = {}) {
+  const pinned = Number(Boolean(b?.meta?.pinned)) - Number(Boolean(a?.meta?.pinned));
+  if (pinned !== 0) return pinned;
+  const delta = sessionActivityTime(b) - sessionActivityTime(a);
+  if (delta !== 0) return delta;
+  return String(b?.id || "").localeCompare(String(a?.id || ""));
+}
+
 // 标题记忆是**数据通路**，不是第二份判据：hub 运行期索引行标题不回填
 // （session.create 传空 title、host.register 等不覆盖），目录行名在本次 hub
 // 生命周期内可能一直是空的；而快照 Title 只随宿主隧道发给当前会话。于是

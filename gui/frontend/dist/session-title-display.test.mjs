@@ -14,12 +14,14 @@ import { readFile } from "node:fs/promises";
 // 靠它兜住（发现 3）。
 
 import {
+  compareSessionRows,
+  sessionActivityTime,
   rememberSessionFacts,
   rememberSessionTitle,
   sessionDisplayTitle,
   sessionTitleFromMemory
 } from "./sidebar.js";
-import { renderWorkbenchSummary } from "./workbench-summary.js";
+import { renderSubagentList } from "./workbench-summary.js";
 
 const app = await readFile(new URL("./app.js", import.meta.url), "utf8");
 
@@ -83,7 +85,9 @@ const SUBAGENT_ROW = {
 };
 
 function summaryHTML(rows, options = {}) {
-  return renderWorkbenchSummary(rows, { viewSessionID: "s-main-11112222", ...options });
+  // 「后台子代理」已独立成自己的 section（2026-12-09），展示口径不变，仍走同一份
+  // 行渲染与 sessionDisplayTitle 判据。
+  return renderSubagentList(rows, { viewSessionID: "s-main-11112222", ...options });
 }
 
 test("SUBAGENT 行认领人是 main:<id> 时显示标题，不裸显 session id", () => {
@@ -164,4 +168,18 @@ test("切走不回退：renderSessions 先喂标题记忆，sessionRow 展示吃
 test("工作台摘要装配把标题记忆注入认领人解析", () => {
   assert.match(app, /sessionTitle: sessionTitleFromMemory/,
     "createWorkbenchSummaryView 装配必须给 sessionTitle 解析源");
+});
+
+// 侧栏组内顺序（用户批注：没有遵循时间顺序排序）。
+test("侧栏组内按置顶 + 最近活动时间倒序，最后 id 确定性兜底", () => {
+  const older = { id: "s-old", updated_at: "2026-12-01T10:00:00Z" };
+  const newer = { id: "s-new", updated_at: "2026-12-09T10:00:00Z" };
+  const pinned = { id: "s-pin", updated_at: "2026-11-01T10:00:00Z", meta: { pinned: true } };
+  const rows = [older, newer, pinned].sort(compareSessionRows);
+  assert.deepEqual(rows.map(row => row.id), ["s-pin", "s-new", "s-old"]);
+  // updated_at 缺失时退 created_at；都没有时仍不因 sort 实现抖动换序。
+  assert.equal(sessionActivityTime({ created_at: "2026-12-02T00:00:00Z" }), Date.parse("2026-12-02T00:00:00Z"));
+  const noTimeA = { id: "s-a" };
+  const noTimeB = { id: "s-b" };
+  assert.deepEqual([noTimeA, noTimeB].sort(compareSessionRows).map(row => row.id), ["s-b", "s-a"]);
 });

@@ -1,7 +1,7 @@
 import { escapeHtml, icon } from "./components.js";
 import { renderAvatar } from "./identicon.js";
 import { sessionDisplayTitle } from "./sidebar.js";
-import { workItemStatusLabel, workItemStatusToken, workTableView } from "./work-table.js";
+import { workItemStatusLabel, workItemStatusToken, workTableView, subagentAvatarSeed } from "./work-table.js";
 
 const TODO_NEXT = { pending: "doing", doing: "done", done: "pending" };
 
@@ -34,21 +34,19 @@ function sectionIcon(kind) {
   return icon("group", 14);
 }
 
-// renderWorkbenchSummary 把工作表格投影压成右侧栏可读的三块：
-// Todo 是纯打点表；Task 与 Subagent 是后台长任务，共用一套“状态轨 + 目标 + 打点”语言。
-// 三块的数据都来自 workTableView，不另造归一化或状态词表。
-export function renderWorkbenchSummary(items, options = {}) {
-  // 同一行 id 只画一次（2026-10-31，用户口径「红色方框里出现了重复组件，把下面那个多余的删了」）。
-  //
-  // 根因：工作台的三块都是 **keyed 列表**——每一行在 DOM 上的身份就是
-  // `data-workbench-row="${row.id}"`（Todo 表 / 长任务卡 / 详情解析
-  // `workbenchSummaryView.current()` 三处共用这一列）。可身份只被用来打标记，
-  // 没有任何去重：权威投影一旦把同一个条目投影成两行（同一个 subagent 的
-  // 「上一个状态」与「这一个状态」各成一行，或 plan 节点与它自己的作业行同时到场），
-  // 摘要就把同一张卡上下画两遍——那是**一个事实的两个快照**，不是两条。
-  // 归一化点只有一个（`workTableView`），但去重放在这里：`workTableView` 是
-  // 表格/树两个渲染面共用的行投影（另有 agent 在改那几处 id 归并），摘要只对
-  // 自己这一张画布的重复负责，所以只在这一层收口。留第一条（投影顺序 = 权威顺序）。
+// scopedWorkRows 是右侧工作台各块共用的行投影：归一化（workTableView）→ 按行 id
+// 去重 → 按视图会话收窄。摘要与「后台子代理」列表都从这里取行，不另造第二份过滤。
+//
+// 同一行 id 只画一次（2026-10-31，用户口径「红色方框里出现了重复组件，把下面那个多余的删了」）。
+//
+// 根因：工作台的行都是 **keyed 列表**——每一行在 DOM 上的身份就是
+// `data-workbench-row="${row.id}"`。可身份只被用来打标记，没有任何去重：权威投影
+// 一旦把同一个条目投影成两行（同一个 subagent 的「上一个状态」与「这一个状态」各成
+// 一行，或 plan 节点与它自己的作业行同时到场），摘要就把同一张卡上下画两遍——那是
+// **一个事实的两个快照**，不是两条。归一化点只有一个（`workTableView`），但去重放在
+// 这里：`workTableView` 是表格/树两个渲染面共用的行投影，摘要与列表只对自己这一张
+// 画布的重复负责，所以只在这一层收口。留第一条（投影顺序 = 权威顺序）。
+function scopedWorkRows(items, options = {}) {
   const seen = new Set();
   const rows = workTableView(items).filter(row => {
     if (seen.has(row.id)) return false;
@@ -56,18 +54,42 @@ export function renderWorkbenchSummary(items, options = {}) {
     return true;
   });
   const viewSessionID = String(options.viewSessionID || "");
-  const sessionTitle = typeof options.sessionTitle === "function" ? options.sessionTitle : null;
-  const scoped = viewSessionID
-    ? rows.filter(row => !row.session_id || row.session_id === viewSessionID)
-    : rows;
-  const todos = scoped.filter(row => row.kind === "todo");
-  const tasks = scoped.filter(row => row.kind === "task");
-  const subagents = scoped.filter(row => row.kind === "subagent");
+  if (!viewSessionID) return rows;
+  return rows.filter(row => !row.session_id || row.session_id === viewSessionID);
+}
+
+// renderWorkbenchSummary 把工作表格投影压成右侧栏可读的两块：Todo 与 Task。
+// 「后台子代理」已从本摘要移出，独立成 Subagent 拓扑之下的
+// `#subagent-list-section`（见 renderSubagentList / createSubagentListView）：它是
+// 同一份行的第二读法，不再挂在 Todo/Task 卡片流里。
+export function renderWorkbenchSummary(items, options = {}) {
+  const rows = scopedWorkRows(items, options);
+  const todos = rows.filter(row => row.kind === "todo");
+  const tasks = rows.filter(row => row.kind === "task");
   return `<div class="workbench-summary-board" data-workbench-summary>
     ${renderTodoSection(todos)}
-    ${tasks.length ? renderLongRunSection("Task", "后台任务", tasks, sessionTitle) : ""}
-    ${subagents.length ? renderLongRunSection("Subagent", "后台子代理", subagents, sessionTitle) : ""}
+    ${tasks.length ? renderLongRunSection("Task", "后台任务", tasks) : ""}
   </div>`;
+}
+
+// subagentRows 是「后台子代理」列表的唯一行选择：与摘要共用同一份投影 / 去重 /
+// 会话收窄，只按 kind 取子代理。
+export function subagentRows(items, options = {}) {
+  return scopedWorkRows(items, options).filter(row => row.kind === "subagent");
+}
+
+// renderSubagentList 渲染「后台子代理」列表实体（独立 section 的内容区）。
+// 区块标题与计数在 index.html 的 section 头上，这里只出行；行语言复用 Task 那套
+// 「状态轨 + 目标 + 打点」，并为子代理补角色头像（seed 见 work-table.js 的
+// subagentAvatarSeed，与拓扑图同键）。
+export function renderSubagentList(items, options = {}) {
+  const rows = subagentRows(items, options);
+  const sessionTitle = typeof options.sessionTitle === "function" ? options.sessionTitle : null;
+  return renderSubagentRowsHTML(rows, sessionTitle);
+}
+
+function renderSubagentRowsHTML(rows, sessionTitle) {
+  return `<ol class="workbench-run-list workbench-subagent-list" aria-label="后台子代理">${rows.map(row => renderSubagentRow(row, sessionTitle)).join("")}</ol>`;
 }
 
 function renderTodoSection(rows) {
@@ -92,11 +114,11 @@ function renderTodoSection(rows) {
   </section>`;
 }
 
-function renderLongRunSection(kind, label, rows, sessionTitle) {
+function renderLongRunSection(kind, label, rows) {
   const key = kind.toLowerCase();
   return `<section class="workbench-block workbench-run-block" data-workbench-section="${key}">
     <header class="workbench-block-head"><div class="workbench-block-title"><span class="workbench-block-icon" aria-hidden="true">${sectionIcon(key)}</span><h3>${escapeHtml(label)}</h3></div><span class="workbench-block-count">${rows.length}</span></header>
-    <ol class="workbench-run-list">${rows.map(row => renderLongRunRow(row, sessionTitle)).join("")}</ol>
+    <ol class="workbench-run-list">${rows.map(row => renderLongRunRow(row)).join("")}</ol>
   </section>`;
 }
 
@@ -118,7 +140,9 @@ function subagentIdentity(row, sessionTitle) {
   const assigneeText = assigneeDisplay(row, sessionTitle);
   const rawAssignee = String(row?.assignee || "").replace(/^(?:main|subagent):/, "").trim();
   const displayName = assigneeText || rawAssignee || String(row?.source_id || "").trim() || String(row?.id || "").trim() || "Subagent";
-  const avatarKey = displayName;
+  // 头像 seed 的唯一判据在 work-table.js：role 优先，缺 role 退稳定 id。
+  // 展示名（会话标题）只用于文字，不许进入 seed——否则换标题就换脸。
+  const avatarKey = subagentAvatarSeed(row) || displayName;
   return { displayName, avatarKey };
 }
 
@@ -130,7 +154,9 @@ function safeAgentAvatar(rawKey, size = 20) {
   return renderAvatar("agent", cleaned || "subagent", size, { decorative: true });
 }
 
-function renderLongRunRow(row, sessionTitle) {
+// runRowChrome 汇总 Task 与 Subagent 两种长任务行共用的读数（状态 / 标题 / 悬停
+// 摘要 / 耗时 chip）：两种行只差"有没有角色头像与认领人"，语言必须是同一套。
+function runRowChrome(row) {
   const status = workItemStatusToken(row.status);
   const label = workItemStatusLabel(status);
   const traces = Array.isArray(row.trace) ? row.trace : [];
@@ -142,27 +168,15 @@ function renderLongRunRow(row, sessionTitle) {
     traces.length ? `${traces.length} 打点` : "",
     row.description && row.description !== row.task ? row.description : "",
   ].filter(Boolean);
-  const fullTip = tipParts.join(" · ");
   const elapsedChip = row.elapsed
     ? `<span class="workbench-run-elapsed" title="耗时 ${escapeHtml(row.elapsed)}">${icon("schedule", 12)}<span>${escapeHtml(row.elapsed)}</span></span>`
     : "";
+  return { status, label, taskTitle, fullTip: tipParts.join(" · "), elapsedChip };
+}
 
-  if (row.kind === "subagent") {
-    const { displayName, avatarKey } = subagentIdentity(row, sessionTitle);
-    const avatar = safeAgentAvatar(avatarKey, 18);
-    return `<li class="workbench-run-row is-subagent is-${escapeHtml(status)}" data-workbench-row="${escapeHtml(row.id)}">
-      <button type="button" class="workbench-run-main" data-workbench-detail="${escapeHtml(row.source_id || row.id)}" title="${escapeHtml(fullTip)}">
-        <span class="workbench-run-who">
-          <span class="workbench-agent-avatar" aria-hidden="true">${avatar}</span>
-          <span class="workbench-agent-name">${escapeHtml(displayName)}</span>
-          ${elapsedChip}
-          <em class="workbench-status-badge is-${escapeHtml(status)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${workbenchStatusIcon(status, 15)}</em>
-        </span>
-        <span class="workbench-run-task"><strong>${escapeHtml(taskTitle)}</strong></span>
-      </button>
-    </li>`;
-  }
-
+// renderLongRunRow 渲染后台任务行（Task 语气：状态徽标 + 标题 + 耗时）。
+function renderLongRunRow(row) {
+  const { status, label, taskTitle, fullTip, elapsedChip } = runRowChrome(row);
   return `<li class="workbench-run-row is-${escapeHtml(status)}" data-workbench-row="${escapeHtml(row.id)}">
     <button type="button" class="workbench-run-main" data-workbench-detail="${escapeHtml(row.source_id || row.id)}" title="${escapeHtml(fullTip)}">
       <span class="workbench-run-head">
@@ -170,6 +184,25 @@ function renderLongRunRow(row, sessionTitle) {
         <strong>${escapeHtml(taskTitle)}</strong>
         ${elapsedChip}
       </span>
+    </button>
+  </li>`;
+}
+
+// renderSubagentRow 渲染后台子代理行（Subagent 语气：角色头像 + 展示名 + 状态 + 目标）。
+// 它被「后台子代理」独立 section 复用，行外观与搬位置前的摘要行逐字一致。
+function renderSubagentRow(row, sessionTitle) {
+  const { status, label, taskTitle, fullTip, elapsedChip } = runRowChrome(row);
+  const { displayName, avatarKey } = subagentIdentity(row, sessionTitle);
+  const avatar = safeAgentAvatar(avatarKey, 18);
+  return `<li class="workbench-run-row is-subagent is-${escapeHtml(status)}" data-workbench-row="${escapeHtml(row.id)}">
+    <button type="button" class="workbench-run-main" data-workbench-detail="${escapeHtml(row.source_id || row.id)}" title="${escapeHtml(fullTip)}">
+      <span class="workbench-run-who">
+        <span class="workbench-agent-avatar" aria-hidden="true">${avatar}</span>
+        <span class="workbench-agent-name">${escapeHtml(displayName)}</span>
+        ${elapsedChip}
+        <em class="workbench-status-badge is-${escapeHtml(status)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${workbenchStatusIcon(status, 15)}</em>
+      </span>
+      <span class="workbench-run-task"><strong>${escapeHtml(taskTitle)}</strong></span>
     </button>
   </li>`;
 }
@@ -212,6 +245,30 @@ export function createWorkbenchSummaryView(container, options = {}) {
   });
 
   return { render, current: () => items };
+}
+
+// createSubagentListView 持有「后台子代理」独立 section 的行缓存与事件委托。
+// 数据与 createWorkbenchSummaryView 同源同帧：app.js 的 renderWorkTable 在**同一次**
+// task.changed 里同时喂两个视图，所以拓扑、列表、摘要不会各停在旧帧上。
+// 刻意不放进 renderSubagentGraph：Canvas 拓扑只在快照键变化时重绘，行级 task.changed
+// 走的是工作表格投影那条路（见 app.js 的 renderWorkTable 调用点）。
+export function createSubagentListView(container, options = {}) {
+  let rows = [];
+
+  function render(nextItems = []) {
+    const sessionID = typeof options.viewSessionID === "function" ? options.viewSessionID() : "";
+    const sessionTitle = typeof options.sessionTitle === "function" ? options.sessionTitle : null;
+    rows = subagentRows(nextItems, { viewSessionID: sessionID });
+    container.classList.remove("muted");
+    container.innerHTML = renderSubagentRowsHTML(rows, sessionTitle);
+  }
+
+  container.addEventListener("click", event => {
+    const detail = event.target.closest?.("[data-workbench-detail]");
+    if (detail?.dataset.workbenchDetail) options.onDetail?.(detail.dataset.workbenchDetail);
+  });
+
+  return { render, current: () => rows };
 }
 
 function hydrateTraceNumbers() {

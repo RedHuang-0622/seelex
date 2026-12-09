@@ -2253,6 +2253,33 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
   white-space: nowrap;
 }
 .composer-attachment-doc-size { color: var(--text-dim); font: 10px/1.5 var(--font-mono); }
+/* 解析中的骨架 chip（drop / 粘贴之后、上传完成之前）：与真 chip 同一外框与尺寸，
+   只是内容换成占位块——上传完成时宿主原地替换，chip 条不重排、不跳高度。
+   动效只复用既有的一条骨架语汇（conversation-skeleton-sheen + --duration-shimmer），
+   不新造第二套加载动效（前端宪法）。 */
+.composer-attachment.is-pending { border-style: dashed; cursor: progress; }
+.composer-attachment.is-pending::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 18%, color-mix(in srgb, var(--text-bright) 12%, transparent) 50%, transparent 82%);
+  transform: translateX(-100%);
+  pointer-events: none;
+  animation: conversation-skeleton-sheen var(--duration-shimmer) var(--ease-linear) infinite;
+}
+.composer-attachment.is-pending .composer-attachment-thumb.is-skeleton,
+.composer-attachment.is-pending .composer-attachment-doc-icon.is-skeleton,
+.composer-attachment.is-pending .composer-attachment-doc-name.is-skeleton,
+.composer-attachment.is-pending .composer-attachment-doc-size.is-skeleton {
+  background: var(--surface-2);
+  color: transparent;
+}
+.composer-attachment.is-pending .composer-attachment-doc-icon.is-skeleton { width: 34px; height: 16px; }
+.composer-attachment.is-pending .composer-attachment-doc-name.is-skeleton { width: 84px; height: 10px; }
+.composer-attachment.is-pending .composer-attachment-doc-size.is-skeleton { width: 48px; height: 8px; margin-top: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  .composer-attachment.is-pending::after { animation: none; }
+}
 /* 用户消息随行图片（发送后的样子）：挂在正文下面，尺寸按内容但不越过一个上限。
    与输入框里的 chip 同一条语言——「不打开的预览」：缩略图只在这里显示，点开才
    交给系统默认图片查看器。

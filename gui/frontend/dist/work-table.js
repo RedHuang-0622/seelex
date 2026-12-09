@@ -62,6 +62,9 @@ export function workTableView(items) {
     description: textValue(row.description),
     status: textValue(row.status, "unknown").toLowerCase(),
     assignee: textValue(row.assignee),
+    // role 是子代理头像 seed 的唯一权威字段（后端 TaskRecord / WorkItem 已透传）。
+    // 列表、拓扑与右栏概览都从这里取 role，谁都不许再从展示名反推角色。
+    role: textValue(row.role),
     session_id: textValue(row.session_id),
     kind: textValue(row.kind, "plan"),
     source_id: textValue(row.source_id),
@@ -174,6 +177,7 @@ function mergeWorkRow(target, source) {
     task: older.task || newer.task,
     description: older.description || newer.description,
     assignee: older.assignee || newer.assignee,
+    role: older.role || newer.role,
     batch_id: older.batch_id || newer.batch_id,
     batch_label: older.batch_label || newer.batch_label
   };
@@ -257,6 +261,19 @@ function mergeTrace(left, right) {
     .map(entry => entry.point);
 }
 
+
+// subagentAvatarSeed 是「子代理头像 seed」的唯一判据（列表 / 拓扑 / 右栏概览共用）：
+// 优先 role 名——同一角色在任何渲染面都是同一张图案；role 缺失时退到稳定身份 id
+// （source_id 或 `subagent:` 前缀后的节点 id），**绝不**用会话标题 / 展示名当 seed：
+// 标题是记忆里的可变文案，换标题就换脸（2026-12-09 缺陷根因）。
+export function subagentAvatarSeed(row) {
+  const role = textValue(row?.role).trim();
+  if (role) return role;
+  const source = textValue(row?.source_id).trim();
+  if (source) return source;
+  const id = textValue(row?.id).trim();
+  return id.startsWith(SUBAGENT_ID_PREFIX) ? id.slice(SUBAGENT_ID_PREFIX.length) : id;
+}
 
 // workTableBatches 归一化批次分片头（防畸形载荷：非数组 → []；计数缺失
 // 的键补 0）。批次 ID 为空串表示「早期任务」伪批次。

@@ -1,15 +1,18 @@
 // composer-attachments.js — 输入框附件（图片 + 文档）的纯逻辑。
 //
-// 只做四件事，DOM 与 Bridge 全留在 app.js：
+// 只做五件事，DOM 与 Bridge 全留在 app.js：
 //   1) **收不收**：图片 / 文档各自的白名单、单份字节上限、图片能挂几张（判据只有
 //      这一份）。图片与文档是**两条链路**（图片传字节让模型直接看，文档传字节交给
 //      文档解析工具），但"收不收"的判据形状刻意保持一致；
-//   2) **叫什么**：把 File 的名字 + MIME 规整成落盘名（扩展名必须与 MIME 一致——
+//   2) **认不认**：MIME 为空/非图片时按扩展名 + 文件头魔数兜底（微信 / 资源管理器
+//      拖出来的文件常常没有 MIME），认不出就返回空种类，由调用方明确提示；
+//   3) **叫什么**：把 File 的名字 + MIME 规整成落盘名（扩展名必须与 MIME 一致——
 //      扩展名是"用系统默认查看器打开"时系统挑程序的唯一线索）；
-//   3) **怎么排**：去重（同一张图粘贴两次不该让模型看两遍；同一份文档重复拖入也不该
+//   4) **怎么排**：去重（同一张图粘贴两次不该让模型看两遍；同一份文档重复拖入也不该
 //      重复上传）、追加、移除；
-//   4) **怎么画**：图片缩略图 chip（不打开的预览：图留在输入框里，点开才交给系统默认
-//      查看器）与文档 chip（类型徽标 + 名称 + 大小，没有可打开的预览）。
+//   5) **怎么画**：图片缩略图 chip（不打开的预览：图留在输入框里，点开才交给系统默认
+//      查看器）、文档 chip（类型徽标 + 名称 + 大小，没有可打开的预览），以及上传
+//      完成前占位的骨架 chip（与真 chip 同一外框，只是内容换成 shimmer 骨架）。
 //
 // 与 file-drop.js / file-reference.js 的分工：那两条链传的是**工作区相对路径文本**，
 // 由 agent 自己去读文件；这里传的是**图片字节**，由模型直接看（后端把字节落进
@@ -23,9 +26,13 @@
 // 这里先挡一次只是为了让用户在选文件那一刻就得到答复，不代替后端判据。
 export const ATTACHMENT_MIME_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"];
 
-// ATTACHMENT_MAX_BYTES 是单张图片上限（8 MiB），与存储侧 media.max_item_bytes 的
-// 默认值对齐：前端先挡住，省掉一次注定被拒的 RPC 往返。
-export const ATTACHMENT_MAX_BYTES = 8 << 20;
+// ATTACHMENT_MAX_BYTES 是单张图片上限（5 MiB）。
+//
+// 数值与后端同一份口径：契约层 `contract/dto/composer_image.go` 的
+// `ComposerImageMaxBytes = 5 << 20` 是这条链的单一事实源（`backend/tool/io/media`
+// 的 user_image.go 直接拿它判摄入；`gui/composer_media.go` 的 32 MiB 只是桥面解码
+// 前的防线，不是产品上限）。前端先挡住，省掉一次注定被拒的上传往返。
+export const ATTACHMENT_MAX_BYTES = 5 << 20;
 
 // ATTACHMENT_LIMIT 是一次能挂在输入框上的图片数量上限。
 //
@@ -40,6 +47,20 @@ const ATTACHMENT_MIME_EXTENSIONS = {
   "image/webp": ".webp",
   "image/gif": ".gif",
   "image/bmp": ".bmp"
+};
+
+// IMAGE_EXTENSION_MIMES 是图片的"扩展名 → MIME"兜底表（上面那张表的反查，外加
+// `.jpeg` 这个等价写法）。
+//
+// 为什么需要它：微信 / 资源管理器拖出来的文件常常没有 MIME（空串或
+// application/octet-stream），只按 MIME 判会把一张 png 判成"不支持"。
+const IMAGE_EXTENSION_MIMES = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".bmp": "image/bmp"
 };
 
 // DOCUMENT_MIME_TYPES 是接受的文档类型（M1 只开这四种）。
@@ -100,17 +121,75 @@ export function attachmentMime(type) {
   return base;
 }
 
-// attachmentIsImage 判定一个 MIME 是否属于白名单。
+// attachmentIsImage 判定一个 MIME 是否属于图片白名单（只看 MIME，不看文件名）。
+// 完整判据是 attachmentImageMime（MIME → 扩展名兜底），它才是"这份文件是不是图"。
 export function attachmentIsImage(type) {
   return ATTACHMENT_MIME_TYPES.includes(attachmentMime(type));
+}
+
+// attachmentImageMime 归一一份图片的类型：先信 MIME，MIME 不在白名单时按扩展名
+// 兜底。认不出返回空串——调用方据此判"不是图片"。
+//
+// 这是**同步**版本（不需要字节），用于 drop 之前就能判的场合（提示、去重）。
+// 需要字节才能判的那一档（扩展名与 MIME 都没有、只有文件头）由
+// attachmentImageMimeOf / attachmentResolve 接上。
+export function attachmentImageMime(file) {
+  const mime = attachmentMime(file?.type);
+  if (ATTACHMENT_MIME_TYPES.includes(mime)) return mime;
+  return IMAGE_EXTENSION_MIMES[fileExtension(file?.name)] || "";
+}
+
+// sniffImageMime 按文件头（魔数）认图片类型；认不出返回空串。
+//
+// 兜底顺序刻意是"MIME → 扩展名 → 魔数"：前两者零成本，魔数要等字节到齐。
+// 魔数只认白名单里的四种容器（PNG / JPEG / GIF / WebP）；bmp 的 "BM" 只有两个
+// 字节、误判面太大，交给扩展名兜底，不在这里猜。
+export function sniffImageMime(bytes) {
+  const view = byteView(bytes);
+  if (!view || view.length < 12) return "";
+  // PNG：89 50 4E 47 0D 0A 1A 0A
+  if (view[0] === 0x89 && view[1] === 0x50 && view[2] === 0x4e && view[3] === 0x47
+    && view[4] === 0x0d && view[5] === 0x0a && view[6] === 0x1a && view[7] === 0x0a) {
+    return "image/png";
+  }
+  // JPEG：FF D8 FF（JFIF / EXIF / 裸 SOI 都以此开头）
+  if (view[0] === 0xff && view[1] === 0xd8 && view[2] === 0xff) return "image/jpeg";
+  // GIF："GIF87a" / "GIF89a"
+  if (asciiAt(view, 0, "GIF8") && (view[4] === 0x37 || view[4] === 0x39) && view[5] === 0x61) {
+    return "image/gif";
+  }
+  // WebP："RIFF" <4 字节长度> "WEBP"
+  if (asciiAt(view, 0, "RIFF") && asciiAt(view, 8, "WEBP")) return "image/webp";
+  return "";
+}
+
+// attachmentImageMimeOf 是"带字节"的图片类型判据：MIME / 扩展名都认不出时才看魔数。
+export function attachmentImageMimeOf(file, bytes = null) {
+  return attachmentImageMime(file) || sniffImageMime(bytes);
+}
+
+// attachmentKindOf 判定一条载荷走哪条链："image" / "document" / ""（不支持）。
+// 判据顺序固定：图片（MIME → 扩展名 → 魔数）优先，其次文档；两条链的白名单各自
+// 独立，这里只做"谁认领"，不复制各自的类型表。
+export function attachmentKindOf(file, bytes = null) {
+  if (attachmentImageMimeOf(file, bytes)) return "image";
+  if (documentIsDocument(file)) return "document";
+  return "";
+}
+
+// attachmentResolve 是调用方唯一需要的"认不认"结果：种类 + 归一后的 MIME。
+// 空种类表示不支持（调用方必须给明确提示，不许静默吞）。
+export function attachmentResolve(file, bytes = null) {
+  const kind = attachmentKindOf(file, bytes);
+  if (kind === "") return { kind: "", mime: "" };
+  return { kind, mime: kind === "image" ? attachmentImageMimeOf(file, bytes) : documentMime(file) };
 }
 
 // attachmentReject 判定"这条附件收不收"，返回拒绝原因（收下时返回空串）。
 // 判据顺序刻意固定：先类型、后大小、最后数量——用户看到的提示应当指向最先出错的
 // 那一件事（"这不是图片"比"太多了"更该说）。
 export function attachmentReject(file, existing = []) {
-  const mime = attachmentMime(file?.type);
-  if (!attachmentIsImage(mime)) return "只支持 png / jpeg / webp / gif / bmp 图片";
+  if (attachmentImageMime(file) === "") return "只支持 png / jpeg / webp / gif / bmp 图片";
   const size = Number(file?.size);
   if (Number.isFinite(size) && size > ATTACHMENT_MAX_BYTES) {
     return `图片超过 ${Math.round(ATTACHMENT_MAX_BYTES / (1 << 20))} MB 上限`;
@@ -128,7 +207,7 @@ export function attachmentReject(file, existing = []) {
 // 一句"没有关联的应用"。时间戳只在没有名字时兜底，避免覆盖同名文件的心智负担
 // （真正的去重是内容寻址，与名字无关）。
 export function attachmentName(file, now = Date.now()) {
-  const mime = attachmentMime(file?.type);
+  const mime = attachmentImageMime(file);
   const extension = ATTACHMENT_MIME_EXTENSIONS[mime] || "";
   return attachmentComposedName(file, extension, "screenshot", now);
 }
@@ -146,10 +225,11 @@ function attachmentComposedName(file, extension, fallbackPrefix, now) {
 
 // attachmentFiles 从一次 drop / paste 的载荷里挑出**图片文件**（保持原顺序）。
 //
-// 用途：拖进来的是文件夹压缩包还是 png，判据只看 MIME；非图片留给工作区文件引用
-// 那条链（file-drop.js 的 dropPaths）。两条链各自认领自己的载荷，互不吞对方的。
+// 用途：拖进来的是文件夹压缩包还是 png，判据走 attachmentKindOf（MIME → 扩展名；
+// 有字节时再兜魔数）。非图片留给文档链或工作区文件引用那条链（file-drop.js 的
+// dropPaths）。两条链各自认领自己的载荷，互不吞对方的。
 export function attachmentFiles(source) {
-  return fileList(source).filter(file => attachmentIsImage(file?.type));
+  return fileList(source).filter(file => attachmentKindOf(file) === "image");
 }
 
 // documentMime 归一一份文档的类型：先信 MIME 白名单，MIME 缺失或不是白名单里的
@@ -193,13 +273,13 @@ export function documentName(file, now = Date.now()) {
 // documentFiles 从一次 drop / paste 的载荷里挑出**文档文件**（保持原顺序）。
 // 与 attachmentFiles 各认领各的：一个载荷里同时有图片与文档时两边都拿自己那份。
 export function documentFiles(source) {
-  return fileList(source).filter(file => documentIsDocument(file));
+  return fileList(source).filter(file => attachmentKindOf(file) === "document");
 }
 
 // unsupportedAttachmentFiles 挑出"既不是图片也不是文档"的文件，供调用方给
-// 「不支持」提示。判据复用上面两个白名单，不另写一套。
+// 「不支持」提示。判据复用 attachmentKindOf，不另写一套。
 export function unsupportedAttachmentFiles(source) {
-  return fileList(source).filter(file => !attachmentIsImage(file?.type) && !documentIsDocument(file));
+  return fileList(source).filter(file => attachmentKindOf(file) === "");
 }
 
 // documentFileKey 是"上传前"的去重键：ref 只有上传回来才有，重复拖同一份文件时
@@ -235,6 +315,26 @@ function fileExtension(name) {
   const raw = String(name ?? "");
   const dot = raw.lastIndexOf(".");
   return dot >= 0 ? raw.slice(dot).toLowerCase() : "";
+}
+
+// byteView 把 ArrayBuffer / TypedArray / 普通字节数组统一成 Uint8Array；拿不到时
+// 返回 null（魔数判据据此"认不出"，不抛错——一次拖拽不该因为形状不对而炸）。
+function byteView(bytes) {
+  if (!bytes) return null;
+  if (bytes instanceof Uint8Array) return bytes;
+  if (ArrayBuffer.isView?.(bytes)) return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (typeof ArrayBuffer !== "undefined" && bytes instanceof ArrayBuffer) return new Uint8Array(bytes);
+  if (Array.isArray(bytes)) return Uint8Array.from(bytes);
+  return null;
+}
+
+// asciiAt 判一段字节是否等于给定 ASCII 文本（大小写敏感，文件头本身就是精确值）。
+function asciiAt(view, offset, text) {
+  if (view.length < offset + text.length) return false;
+  for (let index = 0; index < text.length; index += 1) {
+    if (view[offset + index] !== text.charCodeAt(index)) return false;
+  }
+  return true;
 }
 
 // attachmentAdd 把一条已落盘的图片追加进列表（返回**新**列表，不原地改）。
@@ -345,6 +445,46 @@ export function documentChipHTML(item) {
 // documentStripHTML 把整份文档列表画成 chip；空列表返回空串（宿主 `:empty` 收起）。
 export function documentStripHTML(list) {
   return listOf(list).map(documentChipHTML).join("");
+}
+
+// composerPendingChipHTML 画一枚"解析中"的骨架 chip。
+//
+// 为什么它必须存在：drop / 粘贴之后到后端落盘之间有一段真实等待（读字节 → 编码 →
+// 上传）。这段时间里框上如果什么都不出现，用户会以为拖拽没生效，于是再拖一次
+// （同一份文件被传两遍）。骨架 chip 先占住位置，上传完成由宿主**原地**替换成
+// 对应的真 chip（图片缩略图 / 文档类型徽标），失败则整枚撤掉并提示。
+//
+// 结构与真 chip 同族：图片沿用 `.composer-attachment` 的 56×56 外框，文档沿用
+// `.is-document` 的徽标 + 两行文字；差别只在 `is-pending` 与骨架占位元素——因此
+// 替换时布局不跳。动效复用 styles.css 既有的 `conversation-skeleton-sheen`
+// 与 `--duration-shimmer`，不新造第二套加载语汇（前端宪法）。
+export function composerPendingChipHTML(item) {
+  const key = String(item?.key ?? "");
+  if (key === "") return "";
+  const kind = item?.kind === "document" ? "document" : "image";
+  const name = String(item?.name ?? "") || (kind === "document" ? "文档" : "图片");
+  const label = `正在解析 ${name}`;
+  if (kind === "document") {
+    return `<figure class="composer-attachment is-document is-pending" data-pending="${escapeAttr(key)}"`
+      + ` data-pending-kind="document" aria-busy="true" title="${escapeAttr(label)}">`
+      + `<span class="composer-attachment-doc-icon is-skeleton" aria-hidden="true"></span>`
+      + `<span class="composer-attachment-doc-meta">`
+      + `<span class="composer-attachment-doc-name is-skeleton" aria-hidden="true"></span>`
+      + `<span class="composer-attachment-doc-size is-skeleton" aria-hidden="true"></span>`
+      + `</span>`
+      + `<span class="sr-only">${escapeAttr(label)}</span>`
+      + `</figure>`;
+  }
+  return `<figure class="composer-attachment is-pending" data-pending="${escapeAttr(key)}"`
+    + ` data-pending-kind="image" aria-busy="true" title="${escapeAttr(label)}">`
+    + `<span class="composer-attachment-thumb is-skeleton" aria-hidden="true"></span>`
+    + `<span class="sr-only">${escapeAttr(label)}</span>`
+    + `</figure>`;
+}
+
+// composerPendingStripHTML 把整份解析中列表画成骨架条；空列表返回空串。
+export function composerPendingStripHTML(list) {
+  return listOf(list).map(composerPendingChipHTML).join("");
 }
 
 // attachmentThumbUrl 给一条已落盘附件配上缩略图 URL。

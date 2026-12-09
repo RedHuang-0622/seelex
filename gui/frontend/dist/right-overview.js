@@ -1,7 +1,7 @@
 import { escapeHtml } from "./components.js";
 import { computeContextUsageMetrics } from "./context-usage-bar.js";
 import { renderAvatar } from "./identicon.js";
-import { workItemStatusToken, workTableView } from "./work-table.js";
+import { subagentAvatarSeed, workItemStatusToken, workTableView } from "./work-table.js";
 import { workspaceChangesView } from "./workspace-changes.js";
 
 // right-overview.js — 右栏胶囊（#right-overview-capsule）与浮岛（#right-overview-popover）
@@ -140,6 +140,8 @@ function collectSubagents(snapshot, workRows) {
         byId.set(id, {
           id,
           name: String(item.role || item.name || item.assignee || id).trim(),
+          // 头像 seed 与工作台列表 / 拓扑同源：role 优先，缺 role 退稳定 id。
+          avatarKey: subagentAvatarSeed({ role: item.role, source_id: item.source_id, id }),
           goal: firstLine(item.goal || item.summary || item.task || "", 44),
           status,
           active: ACTIVE_STATUSES.has(status)
@@ -157,7 +159,8 @@ function collectSubagents(snapshot, workRows) {
     const status = workItemStatusToken(row.status);
     byId.set(id, {
       id,
-      name: String(row.assignee || id).trim(),
+      name: String(row.role || row.assignee || id).trim(),
+      avatarKey: subagentAvatarSeed(row),
       goal: firstLine(row.task || row.description || "", 44),
       status,
       active: ACTIVE_STATUSES.has(status)
@@ -228,7 +231,7 @@ function renderGoalSection(snapshot) {
 function renderSubagentSection(snapshot, workRows) {
   const { list, activeCount, totalCount } = collectSubagents(snapshot, workRows);
   const avatars = list.slice(0, 3)
-    .map(item => renderAvatar("agent", item.id || item.name, 18, { decorative: true }))
+    .map(item => renderAvatar("agent", item.avatarKey || item.id, 18, { decorative: true }))
     .join("");
   const top = list[0];
   let summary = "暂无子代理";
@@ -349,7 +352,7 @@ export function computeRightOverviewMeta(data = {}) {
   const todoMetaHtml = String(todos.length);
 
   const avatars = subagents.list.slice(0, 6)
-    .map(item => renderAvatar("agent", item.name || item.id, 16, { decorative: true }))
+    .map(item => renderAvatar("agent", item.avatarKey || item.id, 16, { decorative: true }))
     .join("");
   const subagentMetaHtml = `<span class="right-ov-count">${subagents.totalCount}</span>${avatars ? `<span class="right-ov-avatars-strip" aria-hidden="true">${avatars}</span>` : ""}`;
   const jobsMetaHtml = String(jobs.total);

@@ -5,22 +5,24 @@ import {
   DOCUMENT_ACCEPT,
   SUPPORTED_ATTACHMENT_SUMMARY,
   attachmentAdd,
-  attachmentFiles,
+  attachmentChipHTML,
   attachmentName,
   attachmentReject,
   attachmentRemove,
+  attachmentResolve,
   attachmentStripHTML,
   attachmentThumbUrl,
+  composerPendingChipHTML,
+  composerPendingStripHTML,
   documentAdd,
+  documentChipHTML,
   documentFileKey,
-  documentFiles,
   documentIsDuplicate,
   documentMime,
   documentName,
   documentReject,
   documentRemove,
-  documentStripHTML,
-  unsupportedAttachmentFiles
+  documentStripHTML
 } from "./composer-attachments.js";
 import {
   FILE_REF_CANDIDATE_LIMIT,
@@ -62,7 +64,7 @@ import { setToolPermissionGroups } from "./tool-permission-icon.js";
 import {
   planToDSL, renderNodeDetail, setNodeDetailConversation, bindNodeDetailTabs, subagentTreeNodeToDSL, workItemToDetailNode
 } from "./plan-dsl.js";
-import { createWorkbenchSummaryView } from "./workbench-summary.js";
+import { createSubagentListView, createWorkbenchSummaryView } from "./workbench-summary.js";
 import { createWorkTreeView } from "./worktree-view.js";
 import { createGitLogView } from "./git-log-view.js";
 import { buildRepoTabs, renderRepoTabs, resolveSelectedRepo } from "./git-repos.js";
@@ -116,6 +118,7 @@ import { createStreamCadence } from "./stream-cadence.js";
 import { SPRING_PRESETS, animateSpring, springEasing } from "./spring-motion.js";
 import { flashResizePill, hideResizePill, showResizePill } from "./resize-pill.js";
 import {
+  compareSessionRows,
   duplicateSuffix,
   rememberSessionFacts,
   sessionDisplayTitle,
@@ -223,7 +226,7 @@ const elements = Object.fromEntries([
   // 团队详情页（里程碑 / Work Item / teammate 三种页共用一套壳）：壳与落点在这里登记，
   // 页的内容全归渲染件 team-board-view.js 的 renderTeamPage。
   "team-page-modal", "team-page-close", "team-page-modal-title", "team-page-view",
-  "right-tabs", "goal-section", "goal-badge", "goal-view", "goal-detail-modal", "goal-detail-close", "goal-detail-title", "goal-detail-view", "subagent-graph-section", "subagent-graph-view", "subagent-graph-count", "subagent-graph-caption", "subagent-graph-zoom-out", "subagent-graph-zoom-fit", "subagent-graph-zoom-in", "team-board-section", "team-board-badge", "team-board-view", "code-panes", "code-pane-tabs", "git-repo-tabs", "code-pane-worktree", "code-pane-gitlog", "git-log-view", "git-log-count", "code-pane-changes", "changes-view", "changes-count",
+  "right-tabs", "goal-section", "goal-badge", "goal-view", "goal-detail-modal", "goal-detail-close", "goal-detail-title", "goal-detail-view", "subagent-graph-section", "subagent-graph-view", "subagent-graph-count", "subagent-graph-caption", "subagent-graph-zoom-out", "subagent-graph-zoom-fit", "subagent-graph-zoom-in", "subagent-list-section", "subagent-list-view", "subagent-list-count", "team-board-section", "team-board-badge", "team-board-view", "code-panes", "code-pane-tabs", "git-repo-tabs", "code-pane-worktree", "code-pane-gitlog", "git-log-view", "git-log-count", "code-pane-changes", "changes-view", "changes-count",
   "tool-record-section", "tool-record-view", "tool-record-total",
   "context-usage-section", "context-usage-view", "context-usage-share",
   "file-preview-pane", "file-preview-view", "file-preview-tabs", "file-preview-hide-panes", "file-preview-close", "file-preview-divider", "file-preview-collapse", "file-preview-rail",
@@ -474,7 +477,9 @@ function setWorkbenchSubpage(page) {
     sec.classList.toggle("is-wb-filtered", target !== "all" && group !== target);
   }
   if (isSectionJump) {
-    const sectionTarget = panel?.querySelector?.(`[data-workbench-section="${page}"]`) || elements["work-section"];
+    // 目标 section 可能因"当前没有内容"整块 hidden（如后台子代理为空）：此时滚到
+    // 它只会原地不动，退到工作台主块（Todo/Task 摘要）作为可见落点。
+    const sectionTarget = panel?.querySelector?.(`[data-workbench-section="${page}"]:not(.hidden)`) || elements["work-section"];
     sectionTarget?.scrollIntoView?.({ block: "nearest" });
   }
 }
@@ -1213,6 +1218,13 @@ const workbenchSummaryView = createWorkbenchSummaryView(elements["workbench-summ
   },
   onDetail: id => openNodeDetail(id)
 });
+// 「后台子代理」独立 section（紧贴 Subagent 拓扑之下）：与工作台摘要同源同帧，
+// 行投影 / 头像 seed 复用 workbench-summary.js + work-table.js 的同一份实现。
+const subagentListView = createSubagentListView(elements["subagent-list-view"], {
+  viewSessionID: () => client.current()?.session?.id || "",
+  sessionTitle: sessionTitleFromMemory,
+  onDetail: id => openNodeDetail(id)
+});
 const workTreeView = createWorkTreeView(elements["worktree-view"], {
   loadDir: async relPath => invoke("WorkspaceTree", relPath, 1),
   onOpenFile: entry => openFilePreview(entry)
@@ -1493,6 +1505,8 @@ function syncComposerSession(snapshot) {
   clearComposerAttachments();
   // 文档同理：字节已经在该会话的文档分区里，chip 不能留在新会话的输入框上。
   clearComposerDocuments();
+  // 解析中骨架同理：在飞上传的会话校验会挡住回填，这里先把占位撤掉。
+  clearComposerPendingAttachments();
 }
 
 // restoreComposerDraft 在整份快照渲染时把后端恢复的草稿正文回填输入框：
@@ -2869,7 +2883,7 @@ function renderSessionGroups(items, currentID, sessionWorkspaces, workspaceNames
         label = name + duplicateSuffix(index, total);
       }
     }
-    const sessions = groups.get(key).slice().sort((a, b) => Number(Boolean(b.meta?.pinned)) - Number(Boolean(a.meta?.pinned)));
+    const sessions = groups.get(key).slice().sort(compareSessionRows);
     const rows = sessions.map(session => {
       let nameIndex = 1;
       const name = session.name || "";
@@ -4430,6 +4444,17 @@ function agentConversationState(ref) {
   return state;
 }
 
+// invokeWithTimeout 给读面 RPC 加兜底超时：sessiond 被长流/板/文件锁拖住时，
+// 面板不能永远停在「加载会话记录…」。超时是一条可展示的错误事实，不是静默。
+function invokeWithTimeout(name, timeoutMs, ...args) {
+  return Promise.race([
+    invoke(name, ...args),
+    new Promise((_, reject) => {
+      window.setTimeout(() => reject(new Error(`${name} 接口 ${Math.round(timeoutMs / 1000)}s 未返回`)), timeoutMs);
+    })
+  ]);
+}
+
 // loadAgentConversation 读统一 ConversationView。先取一页拿 total，再从尾部
 // 取最近记录：子代理会话需要看到“此刻在说什么”，不能把尾页挤到用户还得手动翻。
 async function loadAgentConversation(ref, options = {}) {
@@ -4445,13 +4470,14 @@ async function loadAgentConversation(ref, options = {}) {
   if (!hadPage) paintAgentConversationSurfaces();
   state.promise = (async () => {
     try {
-      const first = await invoke("ConversationView", state.ref, 0, AGENT_CONVERSATION_LIMIT);
+      const first = await invokeWithTimeout("ConversationView", 10000, state.ref, 0, AGENT_CONVERSATION_LIMIT);
       let page = first;
       const total = Number(first?.total) || 0;
       const shown = Array.isArray(first?.records) ? first.records.length : 0;
       if (total > shown) {
-        page = await invoke(
+        page = await invokeWithTimeout(
           "ConversationView",
+          10000,
           state.ref,
           Math.max(0, total - AGENT_CONVERSATION_LIMIT),
           AGENT_CONVERSATION_LIMIT
@@ -5024,13 +5050,19 @@ function refreshPlanDetailData(plan, subagentTree = null) {
   lastSubagentTree = Array.isArray(subagentTree) ? subagentTree : [];
 }
 
-// renderWorkTable 把工作表格投影交给内联工作台摘要。Todo 是打点表，
-// Task / Subagent 是同一套后台长任务语言；不再打开独立表格弹窗。
+// renderWorkTable 把工作表格投影交给内联工作台摘要和「后台子代理」列表：
+// Todo 是打点表，Task / Subagent 是同一套后台长任务语言。两个视图在**同一次**
+// 调用里拿到同一份 rows（task.changed 走这条路径，所以列表不会停在旧帧上）。
 function renderWorkTable(rows, batches) {
   workbenchSummaryView.render(rows, batches);
+  subagentListView.render(rows);
   const normalized = workbenchSummaryView.current();
   rollNumber(elements["work-count"], String(normalized.length));
   elements["work-section"]?.classList.remove("hidden");
+  // 后台子代理 section 有行才出场（无子代理不留空壳），计数与拓扑徽标同口径。
+  const subagents = subagentListView.current();
+  elements["subagent-list-section"]?.classList.toggle("hidden", subagents.length === 0);
+  if (elements["subagent-list-count"]) elements["subagent-list-count"].textContent = String(subagents.length);
 }
 
 // findSubagentTreeNode 在子代理树投影里按 id 找节点（含嵌套 children）。
@@ -5317,6 +5349,45 @@ function dropPayload(transfer) {
   return { mime, text, files: Array.from(transfer.files || []) };
 }
 
+// DROP_URI_LIST_SUMMARY 是"拖进来的是网页链接而不是文件"的提示文案。
+// 浏览器的图片 / 链接拖拽只带 text/uri-list、没有字节：那条路必须明确拒绝，
+// 不能当工作区路径处理（否则用户会得到一条指向 url 的 read_file 指令）。
+const DROP_URI_LIST_SUMMARY = "不支持拖入网页链接或图片地址：请先把文件保存到本地再拖入";
+
+// transferFiles 取一次 drop / 粘贴载荷里的 File。
+//
+// 为什么 items 与 files 都要看：微信 / 剪贴板给的是 DataTransferItem（getAsFile 更
+// 可靠），资源管理器给的主要是 files；两者可能只出现一边。按 documentFileKey
+// （名字 + 字节数 + lastModified）去重，避免同一次投放被算成两份。
+// **必须在事件回调里同步调用**：DataTransferItem 在事件结束后不再可用。
+function transferFiles(transfer) {
+  if (!transfer) return [];
+  const files = [];
+  const seen = new Set();
+  const push = file => {
+    if (!file) return;
+    const key = documentFileKey(file);
+    if (seen.has(key)) return;
+    seen.add(key);
+    files.push(file);
+  };
+  for (const item of Array.from(transfer.items || [])) {
+    if (item?.kind !== "file") continue;
+    try { push(item.getAsFile?.()); } catch { /* 目录项等拿不到 File */ }
+  }
+  for (const file of Array.from(transfer.files || [])) push(file);
+  return files;
+}
+
+// transferHasUriList 判这次拖拽是不是"网页链接 / 图片地址"（没有文件字节）。
+function transferHasUriList(transfer) {
+  try {
+    return Array.from(transfer?.types || []).includes("text/uri-list");
+  } catch {
+    return false;
+  }
+}
+
 function initFileDrop() {
   document.addEventListener("dragstart", event => {
     const source = event.target?.closest?.("[data-file-drag]");
@@ -5355,28 +5426,28 @@ function initFileDrop() {
     // 队列条换序的落点（QUEUE_DRAG_MIME）由队列宿主自己的 drop 处理器接走：
     // 载荷里没有工作树路径，这里不该再按"投放文件"处理一次。
     if (event.dataTransfer?.types?.includes(QUEUE_DRAG_MIME)) return;
-    // 图片与文档是**另外两条链**（字节 → 后端），不是工作区路径引用：先让附件面
-    // 认领自己那部分载荷，认领成功就不再走 dropPlan（一张图 / 一份文档不该同时
-    // 变成一条"读这些文件"的指令）。混合投放时两条链各拿各的。
-    const droppedFiles = event.dataTransfer?.files;
-    if (hasComposerImages(droppedFiles) || hasComposerDocuments(droppedFiles)) {
+    const transfer = event.dataTransfer;
+    // 先取 File 并**立刻**读快照（items 与 files 都认）：附件链认领整批文件，
+    // 图片 / 文档 / 不支持由 attachComposerFiles 内部判定并提示。快照在 drop 事件
+    // 里同步发起 —— 微信 / 部分宿主的临时文件在事件结束后可能就失效了。
+    const droppedFiles = transferFiles(transfer);
+    if (droppedFiles.length > 0) {
       event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      if (transfer) transfer.dropEffect = "copy";
       void attachComposerFiles(droppedFiles);
       return;
     }
-    const plan = dropPlan({ paths: dropPaths(dropPayload(event.dataTransfer)), draftText: elements.prompt.value });
-    if (!plan) {
-      // 从系统拖进来但既不是图片 / 文档、也没有可引用的工作区路径：给一句"不支持"，
-      // 不能静默什么都不发生（用户会以为拖拽坏了）。
-      if (unsupportedAttachmentFiles(droppedFiles).length > 0) {
-        event.preventDefault();
-        showToast(SUPPORTED_ATTACHMENT_SUMMARY);
-      }
+    // text/uri-list 是"从浏览器拖一条链接 / 图片地址"：没有字节，也不是工作区路径。
+    // 明确拒绝并提示，绝不能把它喂给 dropPlan（那会变成一条注定失败的 read_file）。
+    if (transferHasUriList(transfer)) {
+      event.preventDefault();
+      showToast(DROP_URI_LIST_SUMMARY);
       return;
     }
+    const plan = dropPlan({ paths: dropPaths(dropPayload(transfer)), draftText: elements.prompt.value });
+    if (!plan) return;
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    if (transfer) transfer.dropEffect = "copy";
     if (plan.mode === "insert") {
       // 草稿非空：只追加引用，让用户接着写完再自己发。
       elements.prompt.value = plan.draft;
@@ -5395,50 +5466,35 @@ function initFileDrop() {
 initFileDrop();
 
 // ── 输入框附件（图片 + 文档）：两条链路共用一个 chip 条 ──────────────────────
-// 纯判据（收不收 / 叫什么 / 去重 / chip 长什么样）在 composer-attachments.js，
-// 这里只做 DOM 与 Bridge 接线。链路刻意分开：
+// 纯判据（认不认 / 收不收 / 叫什么 / 去重 / chip 长什么样）在
+// composer-attachments.js，这里只做 DOM 与 Bridge 接线。链路刻意分开：
 //   - 工作区文件（file-drop.js）：传**相对路径文本**，agent 自己 read_file；
 //   - 图片（attachment 链）：传**字节**，后端落进会话媒体分区并挂进下一次请求随图，
 //     模型直接看见这张图；
 //   - 文档（document 链）：传**字节**，后端落进会话文档分区，交给文档解析工具
 //     （xlsx / docx / pptx / pdf）。
 // 附件属于**会话**而不是视图：ref 一旦落盘就在该会话里，因此切换会话要清掉这一条
-// UI 列表（字节已经在该去的会话上了）。图片在提交成功时也清（已随消息送出）；文档
-// ref 随消息提交是后续批次，本批提交成功后仍留在框里。
+// UI 列表（字节已经在该去的会话上了）。图片与文档的 ref 都会随消息提交（见 submit
+// 处理器：有文档时走 SubmitToSessionWithAttachments），提交成功后清空。
 let composerAttachments = [];
 let composerDocuments = [];
-// ATTACH_UPLOAD_CONCURRENCY 是一次粘贴最多同时上传几张（有界并发：
+// composerPendingAttachments 是"已经收下字节、还没上传完成"的骨架条：
+// { key, kind, name, fileKey, blob, thumbUrl }。它只服务 UI（先占位、完成原地替换），
+// 不参与提交（提交只收 ref）。
+let composerPendingAttachments = [];
+let composerPendingSequence = 0;
+// ATTACH_UPLOAD_CONCURRENCY 是一次投放最多同时上传几张（有界并发：
 // 连粘八张不该开八条 RPC 把桥面挤满，也不该一张一张串着等）。
 const ATTACH_UPLOAD_CONCURRENCY = 3;
 
-
-function hasComposerImages(files) {
-  return attachmentFiles(files).length > 0;
-}
-
-function hasComposerDocuments(files) {
-  return documentFiles(files).length > 0;
-}
-
-// renderComposerAttachments 重画 chip 条：图片缩略图在前、文档 chip 在后；空列表
-// 写成空串，宿主靠 CSS `:empty` 整块收起（不吃高度、不吃指针）。
+// renderComposerAttachments 重画 chip 条：图片缩略图在前、文档 chip 次之、解析中
+// 骨架最后；空列表写成空串，宿主靠 CSS `:empty` 整块收起（不吃高度、不吃指针）。
 function renderComposerAttachments() {
   const host = elements["composer-attachments"];
   if (!host) return;
-  host.innerHTML = attachmentStripHTML(composerAttachments) + documentStripHTML(composerDocuments);
-}
-
-// appendComposerAttachmentChip 只追加**一枚**图片 chip（多图连续粘贴时用）。
-//
-// 为什么需要它：`renderComposerAttachments` 重写整条 innerHTML，每张图上传完成都把
-// 前面几张的 `<img>` 重新解析一遍、objectURL 重新绑定一次——三张图就是六次重建。
-// 这里只在末尾插一枚新 chip，已有节点与它们的解码结果一概不动。
-function appendComposerAttachmentChip(item) {
-  const host = elements["composer-attachments"];
-  if (!host) return;
-  const html = attachmentChipHTML(item);
-  if (html === "") return;
-  host.insertAdjacentHTML("beforeend", html);
+  host.innerHTML = attachmentStripHTML(composerAttachments)
+    + documentStripHTML(composerDocuments)
+    + composerPendingStripHTML(composerPendingAttachments);
 }
 
 // clearComposerAttachments 清空列表并释放缩略图的 objectURL（不释放就是内存泄漏：
@@ -5473,6 +5529,49 @@ function removeComposerDocument(ref) {
   renderComposerAttachments();
 }
 
+// insertComposerPendingChip 在 chip 条末尾插一枚解析中骨架（**不**重画整条：
+// 已经显示出来的缩略图与它们的解码结果都该原地不动）。
+function insertComposerPendingChip(pending) {
+  const host = elements["composer-attachments"];
+  if (!host) return;
+  const html = composerPendingChipHTML(pending);
+  if (html === "") return;
+  host.insertAdjacentHTML("beforeend", html);
+}
+
+// settleComposerPending 把一枚骨架 chip **原地**换成真 chip（readyHTML 为空时撤掉）。
+//
+// 原地替换（而不是"先删再在末尾追加"）是这条链的关键：用户拖进三份文件时，替换
+// 发生在各自原本的位置，chip 条不闪、不重排；布局与真 chip 同族，也不跳高度。
+function settleComposerPending(pending, readyHTML = "") {
+  const host = elements["composer-attachments"];
+  const node = host?.querySelector?.(`[data-pending="${pending.key}"]`);
+  if (node) {
+    if (readyHTML) node.outerHTML = readyHTML;
+    else node.remove();
+  } else if (readyHTML && host) {
+    host.insertAdjacentHTML("beforeend", readyHTML);
+  }
+  composerPendingAttachments = composerPendingAttachments.filter(item => item.key !== pending.key);
+}
+
+// failComposerPending 撤掉骨架、释放缩略图并给出原因（失败必须说话，不许静默）。
+function failComposerPending(pending, message = "") {
+  settleComposerPending(pending, "");
+  releaseAttachmentThumb({ thumbUrl: pending.thumbUrl });
+  pending.thumbUrl = "";
+  if (message) showToast(message);
+}
+
+// clearComposerPendingAttachments 清掉解析中骨架（切换会话 / 附件归属变化时用）。
+// 在飞的上传完成后会发现会话已变，不再回填到新会话的输入框（见 uploadComposerImage /
+// uploadComposerDocument 的会话校验）。
+function clearComposerPendingAttachments() {
+  for (const pending of composerPendingAttachments) releaseAttachmentThumb({ thumbUrl: pending.thumbUrl });
+  composerPendingAttachments = [];
+  renderComposerAttachments();
+}
+
 // fileBase64 把 File 读成裸 base64（wire 编码只在渲染层与桥面这一段存在；
 // 桥面解码后才进领域）。
 //
@@ -5496,141 +5595,250 @@ async function imagePixelSize(file) {
   return { width: 0, height: 0 };
 }
 
-// attachComposerImages 把一批图片文件交给后端并挂进输入框。
-// 返回 true = 认领了这批载荷（调用方据此不再把它当工作区文件处理）。
+// snapshotComposerFile 立刻把 File 读成 ArrayBuffer 快照。
 //
-// 2026-12-04 两处改动（都在"用户粘完图到看见 chip"这条路上）：
-//   1. **并发上传**：原来是逐张 `await`（等上一张落盘完成才编码下一张），连粘三张
-//      截图的总等待是三倍。现在按 ATTACH_UPLOAD_CONCURRENCY 并发，编码本身已经在
-//      Worker 里（composer-encoding.js），主线程不再被占；
-//   2. **chip 增量追加**：列表只是追加时不再整条重画（renderComposerAttachments
-//      会重写整条 innerHTML，多图时每张完成都把前面几张的 <img> 重新解析一遍）。
-async function attachComposerImages(files) {
-  const list = attachmentFiles(files);
-  if (list.length === 0) return false;
-  const sessionID = client.current()?.session?.id;
-  if (!sessionID) {
-    showToast("当前没有可用会话，图片无法附上");
-    return true;
-  }
-  const accepted = [];
-  const queue = list.slice();
-  const runOne = async file => {
-    const reject = attachmentReject(file, composerAttachments);
-    if (reject) {
-      showToast(reject);
-      return;
-    }
-    try {
-      const [base64, size] = await Promise.all([fileBase64(file), imagePixelSize(file)]);
-      // MIME 归一在模块里做过一次，但 wire 上仍按浏览器给的原值送；后端白名单是
-      // 最终判据（前端那次只是为了在选文件时就能答复）。
-      const image = await invoke("AttachComposerImage", sessionID, attachmentName(file), file.type, size.width, size.height, base64);
-      const next = attachmentAdd(composerAttachments, {
-        ref: String(image?.ref || ""),
-        name: String(image?.name || attachmentName(file)),
-        thumbUrl: attachmentThumbUrl(file)
-      });
-      if (next.length > composerAttachments.length) {
-        const grew = next.length === composerAttachments.length + 1;
-        composerAttachments = next;
-        // 只追加了一张 → 只插那一枚 chip，不动已有的（缩略图 <img> 因此不重建）。
-        if (grew) appendComposerAttachmentChip(next[next.length - 1]);
-        else renderComposerAttachments();
-        accepted.push(file);
-      } else {
-        composerAttachments = next;
-      }
-    } catch (error) { showToast(error); }
+// **为什么必须立刻读**：微信 / 部分宿主拖出来的文件是临时路径，drop 事件结束后
+// 原 File 可能很快失效；等上传队列轮到它再 file.arrayBuffer() 会读到空或直接报错。
+// 快照保留 name/type/size/lastModified（命名、去重、展示要用）与字节本身。
+async function snapshotComposerFile(file) {
+  const meta = {
+    name: String(file?.name || ""),
+    type: String(file?.type || ""),
+    size: Number(file?.size) || 0,
+    lastModified: Number(file?.lastModified) || 0
   };
-  // 有界并发：一次粘八张也不该开八条 RPC 把桥面挤满。
-  const workers = Array.from({ length: Math.min(ATTACH_UPLOAD_CONCURRENCY, queue.length) }, async () => {
-    while (queue.length > 0) {
-      const file = queue.shift();
-      if (file) await runOne(file);
-    }
-  });
-  await Promise.all(workers);
-  if (accepted.length > 0) showToast(`已附 ${accepted.length} 张图片，随下一条消息一起发给模型`);
-  return true;
+  try {
+    const buffer = await file.arrayBuffer();
+    return { ...meta, size: meta.size || buffer.byteLength, bytes: new Uint8Array(buffer) };
+  } catch (error) {
+    return { ...meta, bytes: null, error };
+  }
 }
 
-// attachComposerDocuments 把一批文档（xlsx / docx / pptx / pdf）交给后端并挂进
-// 输入框。判据与命名全在 composer-attachments.js：
-//   - 上传前先按 fileKey 挡重复（ref 要等上传回来才有，否则同一份文件被拖两次时
-//     两趟上传已经开始）；
-//   - 上传后 documentAdd 再按 ref 兜一道（与图片同口径）；
-//   - 任何失败（超限、空文件、后端拒绝）都必须 showToast，不许静默。
-async function attachComposerDocuments(files) {
-  const list = documentFiles(files);
-  if (list.length === 0) return false;
+// snapshotComposerFiles 同步发起每一份文件的读取（map 里每个 async 函数都在第一个
+// await 之前调用 arrayBuffer()），因此调用方在 drop / paste 回调里调用它时，所有
+// File 都已经在事件生命周期内被取走。
+async function snapshotComposerFiles(files) {
+  return Promise.all(Array.from(files || []).map(snapshotComposerFile));
+}
+
+// composerFileOf 把"快照 + 归一后的 MIME"还原成 File 形状的普通对象：
+// 收不收 / 叫什么 / 去重那几份判据都吃这个形状，不必知道字节快照的存在。
+function composerFileOf(entry) {
+  const snapshot = entry?.snapshot || entry || {};
+  return {
+    name: String(snapshot.name || ""),
+    type: String(entry?.mime || snapshot.type || ""),
+    size: Number(snapshot.size) || 0,
+    lastModified: Number(snapshot.lastModified) || 0
+  };
+}
+
+// classifyComposerSnapshot 判一条快照走哪条链（图片 / 文档 / 不支持）。
+// 判据（MIME → 扩展名 → 魔数）只有 composer-attachments.js 那一份。
+function classifyComposerSnapshot(snapshot) {
+  const resolved = attachmentResolve(composerFileOf(snapshot), snapshot?.bytes);
+  return { snapshot, kind: resolved.kind, mime: resolved.mime };
+}
+
+// createComposerPending 收下一条已通过闸门的快照：分配 key、建本地 Blob（缩略图与
+// 编码都从快照字节来，不再碰那个可能已经失效的 File）、插入骨架 chip。
+function createComposerPending(entry) {
+  composerPendingSequence += 1;
+  const pending = {
+    key: `pending-${composerPendingSequence}`,
+    kind: entry.kind,
+    name: entry.snapshot.name || (entry.kind === "document" ? "文档" : "图片"),
+    status: "pending",
+    fileKey: entry.kind === "document" ? documentFileKey(composerFileOf(entry)) : "",
+    // Blob 在这里就把字节拷出来：后续 base64 编码会把 ArrayBuffer 转移给 Worker，
+    // 缩略图 URL 必须在那之前生成，且不能依赖快照本身还活着。
+    blob: new Blob([entry.snapshot.bytes], { type: entry.mime }),
+    thumbUrl: ""
+  };
+  if (pending.kind === "image") pending.thumbUrl = attachmentThumbUrl(pending.blob);
+  composerPendingAttachments.push(pending);
+  insertComposerPendingChip(pending);
+  return pending;
+}
+
+// uploadComposerImage 上传一张图片并在完成时把骨架原地换成缩略图 chip。
+async function uploadComposerImage(entry, pending, sessionID) {
+  const file = composerFileOf(entry);
+  try {
+    const [base64, size] = await Promise.all([fileBase64(pending.blob), imagePixelSize(pending.blob)]);
+    // 会话在编码期间被切换：字节已落到旧会话，不能把 chip 画到新会话的框上。
+    if (client.current()?.session?.id !== sessionID) {
+      failComposerPending(pending);
+      return false;
+    }
+    // MIME 用归一后的值（扩展名 / 魔数认出的类型也在这里落地）；后端白名单仍是
+    // 最终判据。
+    const image = await invoke("AttachComposerImage", sessionID, attachmentName(file), file.type, size.width, size.height, base64);
+    const item = {
+      ref: String(image?.ref || ""),
+      name: String(image?.name || attachmentName(file)),
+      thumbUrl: pending.thumbUrl
+    };
+    if (item.ref === "") {
+      failComposerPending(pending, `图片「${pending.name}」上传失败：后端未返回附件凭据`);
+      return false;
+    }
+    // 缩略图所有权交给 ready chip（失败分支才释放）。
+    pending.thumbUrl = "";
+    const next = attachmentAdd(composerAttachments, item);
+    if (next.length === composerAttachments.length) {
+      releaseAttachmentThumb(item);
+      failComposerPending(pending, "这张图片已经附上了");
+      return false;
+    }
+    composerAttachments = next;
+    settleComposerPending(pending, attachmentChipHTML(item));
+    return true;
+  } catch (error) {
+    failComposerPending(pending, `图片「${pending.name}」上传失败：${error?.message || String(error)}`);
+    return false;
+  }
+}
+
+// uploadComposerDocument 上传一份文档并在完成时把骨架原地换成真 chip。
+async function uploadComposerDocument(entry, pending, sessionID) {
+  const file = composerFileOf(entry);
+  try {
+    const base64 = await fileBase64(pending.blob);
+    if (client.current()?.session?.id !== sessionID) {
+      failComposerPending(pending);
+      return false;
+    }
+    // 固定桥面签名（S0 冻结）：sessionID, name, mimeType, base64。
+    const doc = await invoke("AttachComposerDocument", sessionID, documentName(file), documentMime(file), base64);
+    const item = {
+      ref: String(doc?.ref || ""),
+      name: String(doc?.name || documentName(file)),
+      mime_type: String(doc?.mime_type || documentMime(file)),
+      bytes: Number(doc?.bytes) || Number(file?.size) || 0,
+      fileKey: documentFileKey(file)
+    };
+    if (item.ref === "") {
+      failComposerPending(pending, `文档「${pending.name}」上传失败：后端未返回附件凭据`);
+      return false;
+    }
+    const next = documentAdd(composerDocuments, item);
+    if (next.length === composerDocuments.length) {
+      failComposerPending(pending, "这份文档已经附上了");
+      return false;
+    }
+    composerDocuments = next;
+    settleComposerPending(pending, documentChipHTML(item));
+    return true;
+  } catch (error) {
+    failComposerPending(pending, `文档「${pending.name}」上传失败：${error?.message || String(error)}`);
+    return false;
+  }
+}
+
+// attachComposerSnapshots 是附件链的**唯一**编排点：闸门 → 骨架 chip → 上传 →
+// 原地替换。混合投放（图片 + 文档 + 不支持）各走各的，不互相吞掉。
+async function attachComposerSnapshots(snapshots) {
+  const entries = snapshots.map(classifyComposerSnapshot);
+  const unsupported = entries.filter(entry => entry.kind === "");
+  const unreadable = entries.filter(entry => entry.kind !== "" && !entry.snapshot.bytes);
+  const accepted = entries.filter(entry => entry.kind !== "" && entry.snapshot.bytes);
+  const ownsPayload = entries.some(entry => entry.kind !== "");
+
+  // 读不出字节（临时文件已消失）与不认识的文件都必须说话，不静默吞。
+  for (const entry of unreadable) {
+    showToast(`「${entry.snapshot.name || "文件"}」读取失败：文件可能已被移走，请重新拖入`);
+  }
+  if (unsupported.length > 0) {
+    const names = unsupported.map(entry => entry.snapshot.name || "未命名文件").join("、");
+    showToast(`${SUPPORTED_ATTACHMENT_SUMMARY}（不支持：${names}）`);
+  }
+  if (accepted.length === 0) return ownsPayload;
+
   const sessionID = client.current()?.session?.id;
   if (!sessionID) {
-    showToast("当前没有可用会话，文档无法附上");
+    showToast("当前没有可用会话，附件无法附上");
     return true;
   }
-  let accepted = 0;
-  for (const file of list) {
+
+  // 闸门：类型 / 大小 / 数量 / 重复。通过一条就插一枚骨架 chip（先占位后上传）。
+  const imageWork = [];
+  const documentWork = [];
+  const pendingDocKeys = new Set();
+  for (const entry of accepted) {
+    const file = composerFileOf(entry);
+    if (entry.kind === "image") {
+      const existing = [
+        ...composerAttachments,
+        ...composerPendingAttachments.filter(item => item.kind === "image")
+      ];
+      const reject = attachmentReject(file, existing);
+      if (reject) {
+        showToast(reject);
+        continue;
+      }
+      const pending = createComposerPending(entry);
+      imageWork.push({ entry, pending });
+      continue;
+    }
     const reject = documentReject(file);
     if (reject) {
       showToast(reject);
       continue;
     }
-    if (documentIsDuplicate(file, composerDocuments)) {
+    const fileKey = documentFileKey(file);
+    if (documentIsDuplicate(file, composerDocuments) || pendingDocKeys.has(fileKey)) {
       showToast(`文档「${documentName(file)}」已经附上了`);
       continue;
     }
-    try {
-      const base64 = await fileBase64(file);
-      // 固定桥面签名（S0 冻结）：sessionID, name, mimeType, base64。
-      const doc = await invoke("AttachComposerDocument", sessionID, documentName(file), documentMime(file), base64);
-      const next = documentAdd(composerDocuments, {
-        ref: String(doc?.ref || ""),
-        name: String(doc?.name || documentName(file)),
-        mime_type: String(doc?.mime_type || documentMime(file)),
-        bytes: Number(doc?.bytes) || Number(file?.size) || 0,
-        fileKey: documentFileKey(file)
-      });
-      if (next.length > composerDocuments.length) accepted += 1;
-      composerDocuments = next;
-      renderComposerAttachments();
-    } catch (error) {
-      showToast(`文档「${documentName(file)}」上传失败：${error?.message || String(error)}`);
+    pendingDocKeys.add(fileKey);
+    const pending = createComposerPending(entry);
+    documentWork.push({ entry, pending });
+  }
+
+  let acceptedImages = 0;
+  const imageQueue = imageWork.slice();
+  const workers = Array.from({ length: Math.min(ATTACH_UPLOAD_CONCURRENCY, imageQueue.length) }, async () => {
+    while (imageQueue.length > 0) {
+      const work = imageQueue.shift();
+      if (work && await uploadComposerImage(work.entry, work.pending, sessionID)) acceptedImages += 1;
     }
+  });
+  await Promise.all(workers);
+
+  let acceptedDocuments = 0;
+  for (const work of documentWork) {
+    if (await uploadComposerDocument(work.entry, work.pending, sessionID)) acceptedDocuments += 1;
   }
-  if (accepted > 0) showToast(`已附 ${accepted} 份文档`);
-  return true;
+
+  if (acceptedImages > 0) showToast(`已附 ${acceptedImages} 张图片，随下一条消息一起发给模型`);
+  if (acceptedDocuments > 0) showToast(`已附 ${acceptedDocuments} 份文档`);
+  return ownsPayload;
 }
 
-// attachComposerFiles 把一次载荷分给两条链（各拿自己那份，混合投放也不会互相
-// 吞掉）。返回 true = 至少有一条被认领（调用方据此不再按工作区路径处理）。
+// attachComposerFiles 是所有输入口（拖拽 / 粘贴 / 文件选择）的唯一入口：
+//   1) **先读快照**（见 snapshotComposerFile：微信临时文件不能等）；
+//   2) 再按 MIME → 扩展名 → 魔数分给图片或文档链；
+//   3) 骨架 chip 先占位，上传完成后原地换成真 chip。
+// 返回 true = 至少有一条被附件面认领（调用方据此不再按工作区路径处理）。
 async function attachComposerFiles(files) {
-  const images = attachmentFiles(files);
-  const documents = documentFiles(files);
-  if (images.length > 0) await attachComposerImages(images);
-  if (documents.length > 0) await attachComposerDocuments(documents);
-  return images.length > 0 || documents.length > 0;
+  const list = Array.from(files || []);
+  if (list.length === 0) return false;
+  const snapshots = await snapshotComposerFiles(list);
+  return attachComposerSnapshots(snapshots);
 }
 
-// 粘贴：剪贴板里有图片字节（截图工具 / 复制图片）或文档字节时由附件面接管；
+// 粘贴：剪贴板里有文件字节（截图工具 / 复制图片 / 文档）时由附件面接管；
 // 纯文本照旧走浏览器的默认粘贴（不 preventDefault）。
+//
+// 取 File 必须在 paste 回调里同步做完（clipboardData 在事件结束后失效）；
+// 随后的快照读取也在 attachComposerFiles 的第一段同步发起。
 elements.prompt.addEventListener("paste", event => {
-  const items = Array.from(event.clipboardData?.items || []);
-  const files = items
-    .filter(item => item?.kind === "file")
-    .map(item => item.getAsFile())
-    .filter(Boolean);
+  const files = transferFiles(event.clipboardData);
   if (files.length === 0) return;
-  const unsupported = unsupportedAttachmentFiles(files);
-  // 剪贴板里是"文件"但没有一条属于白名单：说清楚支持什么，不静默吞掉。
-  if (unsupported.length === files.length) {
-    event.preventDefault();
-    showToast(SUPPORTED_ATTACHMENT_SUMMARY);
-    return;
-  }
   event.preventDefault();
   void attachComposerFiles(files);
-  if (unsupported.length > 0) showToast(SUPPORTED_ATTACHMENT_SUMMARY);
 });
 
 // 选择文件：文档走文档链路。accept 只是默认过滤（类型表来自 composer-attachments.js，
@@ -5648,8 +5856,8 @@ elements["composer-document-input"]?.addEventListener("change", event => {
   // 清空 value：同一份文件改完再选一次也要触发 change（否则第二次选择静默无响应）。
   event.target.value = "";
   if (files.length === 0) return;
+  // 不支持的类型 / 超大文件 / 空文件由 attachComposerFiles 统一提示（判据只有一份）。
   void attachComposerFiles(files);
-  if (unsupportedAttachmentFiles(files).length > 0) showToast(SUPPORTED_ATTACHMENT_SUMMARY);
 });
 
 // 缩略图上的两个动作：点开原图（系统默认查看器）/ 移除。
@@ -7153,10 +7361,13 @@ elements.composer.addEventListener("submit", async event => {
   event.preventDefault();
   const sent = elements.prompt.value;
   const text = sent.trim();
-  // 只有图没有字也是一次真实输入（"看这张截图"）：附件存在时允许空正文提交，
-  // 否则用户把截图拖进来按 Enter 会得到"什么都没发生"——图还在框里，消息没发出去。
+  // 只有附件没有字也是一次真实输入（"看这张截图" / "读这份表"）：附件存在时允许
+  // 空正文提交，否则用户把截图拖进来按 Enter 会得到"什么都没发生"。
   const imageRefs = composerAttachments.map(item => String(item?.ref || "")).filter(Boolean);
-  if (!text && imageRefs.length === 0) return;
+  // 文档 ref 与图片同一条提交：后端解析成展示元数据后随消息行落盘（对话区据此
+  // 画出文档卡）。解析中（pending）的条目没有 ref，不参与提交。
+  const documentRefs = composerDocuments.map(item => String(item?.ref || "")).filter(Boolean);
+  if (!text && imageRefs.length === 0 && documentRefs.length === 0) return;
   if (state.mainSubmissionInFlight) return;
   state.mainSubmissionInFlight = true;
   // 提交瞬间先关闭浮层，别让候选面板跨过 RPC 往返继续撑着布局。
@@ -7171,26 +7382,40 @@ elements.composer.addEventListener("submit", async event => {
     // 的切换窗口把输入吸进自己的队列。视图会话 ID 在 await 之前取：这是本次
     // 提交要发往的会话，不是 RPC 回来时的会话。
     //
-    // 图片 ref 一并交给后端：它把这些 ref 解析成展示元数据写进这条用户消息，
-    // 对话区因此能在消息下面画出缩略图（否则图只进了随图队列，用户自己再也
-    // 看不到自己发了什么）。
+    // 图片 / 文档 ref 一并交给后端：它把这些 ref 解析成展示元数据写进这条用户
+    // 消息，对话区因此能在消息下面画出缩略图与文档卡（否则字节只进了会话分区，
+    // 用户自己再也看不到自己发了什么）。
+    //
+    // 有文档时走 SubmitToSessionWithAttachments（桥面签名见 gui/bridge_session.go：
+    // sessionID, text, imageRefs, documentRefs, clientMsgID）；没有文档仍走旧的
+    // SubmitToSessionWithReceipt，保持向后兼容。
     const plan = composerSubmitPlan({ text, viewedSessionID: client.current()?.session?.id, imageRefs });
     if (plan.rpc === "SubmitToSession") {
       optimisticClientMsgID = nextClientSubmissionID();
       client.beginSubmission(optimisticClientMsgID, text);
     }
-    const receipt = plan.rpc === "SubmitToSession"
-      ? await invoke("SubmitToSessionWithReceipt", ...plan.args, optimisticClientMsgID)
-      : await invoke(plan.rpc, ...plan.args);
+    const withDocuments = plan.rpc === "SubmitToSession" && documentRefs.length > 0;
+    const receipt = withDocuments
+      ? await invoke(
+        "SubmitToSessionWithAttachments",
+        plan.args[0], plan.args[1], plan.args[2], documentRefs, optimisticClientMsgID
+      )
+      : plan.rpc === "SubmitToSession"
+        ? await invoke("SubmitToSessionWithReceipt", ...plan.args, optimisticClientMsgID)
+        : await invoke(plan.rpc, ...plan.args);
     if (plan.rpc === "SubmitToSession" && receipt?.accepted !== true) {
       throw new Error("会话未接受这条输入");
     }
-    // 图片**确实**随这次提交送出去了才清缩略图条：sigil 输入走的是后端路由器
-    // （命令/插件/技能），那条路不吃图片，图必须留在框里（下方给提示），
-    // 不能一边说"没发出去"一边把 chip 清掉。
+    // 附件**确实**随这次提交送出去了才清 chip 条：sigil 输入走的是后端路由器
+    // （命令/插件/技能），那条路不吃附件，chip 必须留在框里（下方给提示），
+    // 不能一边说"没发出去"一边把附件清掉。
     const carried = plan.rpc === "SubmitToSession";
-    if (carried) clearComposerAttachments();
-    else if (imageRefs.length > 0) showToast("命令 / 插件 / 技能输入不随图，图片仍挂在输入框上");
+    if (carried) {
+      clearComposerAttachments();
+      clearComposerDocuments();
+    } else if (imageRefs.length > 0 || documentRefs.length > 0) {
+      showToast("命令 / 插件 / 技能输入不随附件，附件仍挂在输入框上");
+    }
     const submittedSessionID = plan.rpc === "SubmitToSession" ? String(plan.args[0] || "") : "";
     // 用户再发一条消息 = 恢复：急停留下的"队列已暂停"两级状态在这里结束，
     // 下一次按停止重新从第一级（暂停队列）开始。

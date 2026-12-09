@@ -11,6 +11,9 @@ const {
   SUPPORTED_ATTACHMENT_SUMMARY,
   attachmentMime,
   attachmentIsImage,
+  attachmentImageMime,
+  attachmentResolve,
+  sniffImageMime,
   attachmentFiles,
   attachmentReject,
   attachmentName,
@@ -19,6 +22,8 @@ const {
   attachmentChipHTML,
   attachmentStripHTML,
   attachmentThumbUrl,
+  composerPendingChipHTML,
+  composerPendingStripHTML,
   documentMime,
   documentIsDocument,
   documentReject,
@@ -39,6 +44,13 @@ const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const PDF = "application/pdf";
+
+// 文件头样本（魔数兜底用例用；长度都 >= 12，与 sniffImageMime 的最短判据一致）。
+const PNG_HEADER = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+const JPEG_HEADER = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+const GIF_HEADER = Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00]);
+const WEBP_HEADER = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0xe4, 0x02, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+const NOT_IMAGE = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00]);
 
 // composer-attachments.test.mjs — 输入框图片附件（拖拽 / 粘贴）的纯逻辑判据。
 //
@@ -62,6 +74,97 @@ test("attachmentIsImage 只认白名单里的图片类型", () => {
   assert.equal(attachmentIsImage("image/svg+xml"), false);
   assert.equal(attachmentIsImage("text/plain"), false);
   assert.equal(attachmentIsImage("application/pdf"), false);
+});
+
+// ── 微信 / 资源管理器：空 MIME 的图片靠扩展名与魔数兜底 ──────────────────────
+// 微信拖出来的文件常常没有 MIME（空串或 application/octet-stream），只按 MIME 判
+// 会把一张 png 判成"不支持"。兜底顺序 MIME → 扩展名 → 魔数，判据只在模块里一份。
+
+test("图片上限与后端对齐到 5 MiB（dto.ComposerImageMaxBytes）", () => {
+  // 契约层 contract/dto/composer_image.go：ComposerImageMaxBytes = 5 << 20。
+  assert.equal(ATTACHMENT_MAX_BYTES, 5 << 20);
+  assert.equal(attachmentReject({ type: "image/png", size: 5 << 20 }), "", "正好 5 MiB 仍收");
+  assert.match(attachmentReject({ type: "image/png", size: (5 << 20) + 1 }), /5 MB 上限/);
+});
+
+test("sniffImageMime 按文件头认出 PNG / JPEG / GIF / WebP，其余返回空串", () => {
+  assert.equal(sniffImageMime(PNG_HEADER), "image/png");
+  assert.equal(sniffImageMime(JPEG_HEADER), "image/jpeg");
+  assert.equal(sniffImageMime(GIF_HEADER), "image/gif");
+  assert.equal(sniffImageMime(WEBP_HEADER), "image/webp");
+  assert.equal(sniffImageMime(NOT_IMAGE), "", "zip/office 头不是图片");
+  assert.equal(sniffImageMime(null), "");
+  assert.equal(sniffImageMime(new Uint8Array([0x89, 0x50])), "", "短于 12 字节不下结论");
+  // ArrayBuffer 与普通字节数组也认（快照可能是任意一种）。
+  assert.equal(sniffImageMime(PNG_HEADER.buffer), "image/png");
+  assert.equal(sniffImageMime([...JPEG_HEADER]), "image/jpeg");
+});
+
+test("attachmentImageMime 空 MIME 时按扩展名兜底（大小写不敏感）", () => {
+  assert.equal(attachmentImageMime({ name: "微信图片.jpg", type: "" }), "image/jpeg");
+  assert.equal(attachmentImageMime({ name: "shot.JPEG", type: "application/octet-stream" }), "image/jpeg");
+  assert.equal(attachmentImageMime({ name: "a.png", type: "" }), "image/png");
+  assert.equal(attachmentImageMime({ name: "notes.txt", type: "" }), "");
+  assert.equal(attachmentImageMime({ name: "", type: "image/webp" }), "image/webp");
+});
+
+test("attachmentResolve 判图片 / 文档 / 不支持，魔数是最后一道兜底", () => {
+  // 微信给的空 MIME + 中文扩展名。
+  assert.deepEqual(attachmentResolve({ name: "微信图片.jpg", type: "" }), { kind: "image", mime: "image/jpeg" });
+  // 连扩展名都没有：只能看文件头。
+  assert.deepEqual(attachmentResolve({ name: "clipboard", type: "" }, PNG_HEADER), { kind: "image", mime: "image/png" });
+  assert.deepEqual(attachmentResolve({ name: "", type: "" }, WEBP_HEADER), { kind: "image", mime: "image/webp" });
+  // 文档仍走扩展名兜底。
+  assert.deepEqual(attachmentResolve({ name: "预算.xlsx", type: "" }), { kind: "document", mime: XLSX });
+  assert.deepEqual(attachmentResolve({ name: "manual.pdf", type: "" }), { kind: "document", mime: PDF });
+  // 认不出就是空种类：调用方必须给明确提示，不许静默吞。
+  assert.deepEqual(attachmentResolve({ name: "setup.exe", type: "application/octet-stream" }, NOT_IMAGE), { kind: "", mime: "" });
+  assert.deepEqual(attachmentResolve({ name: "notes.txt", type: "text/plain" }), { kind: "", mime: "" });
+  assert.deepEqual(attachmentResolve(null), { kind: "", mime: "" });
+});
+
+test("attachmentFiles 也认扩展名兜底的图片（空 MIME 不再漏判）", () => {
+  const wechat = { name: "微信图片.png", type: "" };
+  const octet = { name: "shot.jpeg", type: "application/octet-stream" };
+  const txt = { name: "notes.txt", type: "text/plain" };
+  assert.deepEqual(attachmentFiles([wechat, octet, txt]), [wechat, octet]);
+});
+
+// ── 解析中骨架 chip（pending → ready 的结构）──────────────────────────────
+
+test("composerPendingChipHTML 画骨架 chip：与真 chip 同族外框、无 ref、带 pending 标记", () => {
+  const image = composerPendingChipHTML({ key: "pending-1", kind: "image", name: "微信图片.jpg" });
+  assert.match(image, /class="composer-attachment is-pending"/);
+  assert.match(image, /data-pending="pending-1"/);
+  assert.match(image, /data-pending-kind="image"/);
+  assert.match(image, /aria-busy="true"/);
+  assert.match(image, /composer-attachment-thumb is-skeleton/, "图片骨架是 56×56 缩略图占位");
+  assert.doesNotMatch(image, /data-attachment=/, "骨架还没有 ref，不能画成可点开的真 chip");
+  assert.match(image, /正在解析 微信图片\.jpg/);
+
+  const doc = composerPendingChipHTML({ key: "pending-2", kind: "document", name: "预算.xlsx" });
+  assert.match(doc, /class="composer-attachment is-document is-pending"/);
+  assert.match(doc, /data-pending-kind="document"/);
+  assert.match(doc, /composer-attachment-doc-icon is-skeleton/);
+  assert.match(doc, /composer-attachment-doc-name is-skeleton/);
+  assert.match(doc, /composer-attachment-doc-size is-skeleton/);
+
+  assert.equal(composerPendingChipHTML({ kind: "image" }), "", "没有 key 不画");
+  assert.equal(composerPendingStripHTML([]), "");
+  assert.equal(composerPendingStripHTML(null), "");
+  assert.equal(composerPendingStripHTML([{ key: "pending-3", kind: "image" }]).match(/data-pending=/g).length, 1);
+  // 名字要转义。
+  assert.match(composerPendingChipHTML({ key: "pending-4", kind: "image", name: 'a"b.png' }), /a&quot;b\.png/);
+});
+
+test("pending 骨架复用既有 shimmer 语汇，并为 reduced-motion 退化为静态", async () => {
+  const css = await read("styles.css");
+  assert.match(
+    css,
+    /\.composer-attachment\.is-pending::after\s*\{[^}]*animation:\s*conversation-skeleton-sheen\s+var\(--duration-shimmer\)\s+var\(--ease-linear\)/s,
+    "骨架必须复用 conversation-skeleton-sheen + --duration-shimmer（前端宪法：不新造动效语汇）"
+  );
+  assert.match(css, /\.composer-attachment\.is-pending::after\s*\{\s*animation:\s*none\s*;?\s*\}/s, "reduced-motion 下退化为静态");
 });
 
 test("attachmentReject 先判类型、再判大小、最后判数量", () => {
@@ -281,7 +384,7 @@ test("不支持提示必须同时列出图片与文档白名单", () => {
   assert.match(SUPPORTED_ATTACHMENT_SUMMARY, /xlsx \/ docx \/ pptx \/ pdf/);
 });
 
-test("app.js 接线：文档先认领再走上传统，上传走 AttachComposerDocument 固定桥面", async () => {
+test("app.js 接线：drop/paste/选择先读快照再上传，骨架 chip 原地换真 chip", async () => {
   const app = await read("app.js");
   // 固定桥面签名：invoke("AttachComposerDocument", sessionID, name, mimeType, base64)。
   assert.match(
@@ -289,17 +392,51 @@ test("app.js 接线：文档先认领再走上传统，上传走 AttachComposerD
     /invoke\("AttachComposerDocument", sessionID, documentName\(file\), documentMime\(file\), base64\)/,
     "文档上传必须按 S0 冻结的桥面签名调用"
   );
-  // 投放时文档链路必须先于工作区路径链路认领（否则一份 .pdf 会变成一条 read_file
-  // 指令，bytes 永远到不了后端）。
-  const dropClaim = app.indexOf("hasComposerDocuments");
+  // drop：文件先交给附件链（必须在 dropPlan 之前），否则一份 .pdf 会变成一条
+  // read_file 指令，字节永远到不了后端。
+  const claim = app.indexOf("void attachComposerFiles(droppedFiles)");
   const dropPlan = app.indexOf("dropPlan({ paths: dropPaths");
-  assert.ok(dropClaim > 0 && dropPlan > 0, "投放处理两段都必须在场");
-  assert.ok(dropClaim < dropPlan, "文档认领必须排在 dropPlan 之前");
-  // 文件选择入口与粘贴入口都走文档判据；accept 类型表只有一份。
+  assert.ok(claim > 0 && dropPlan > 0, "投放处理两段都必须在场");
+  assert.ok(claim < dropPlan, "附件认领必须排在 dropPlan 之前");
+  // text/uri-list（从浏览器拖链接 / 图片地址）明确拒绝，不喂给工作区路径逻辑。
+  assert.match(app, /function transferHasUriList\(transfer\)/);
+  assert.match(app, /transferHasUriList\(transfer\)/);
+  assert.match(app, /DROP_URI_LIST_SUMMARY/);
+  // 快照必须在上传队列之前读：snapshotComposerFile 里立刻 arrayBuffer()。
+  assert.match(app, /const buffer = await file\.arrayBuffer\(\)/);
+  assert.match(app, /await snapshotComposerFiles\(list\)/);
+  assert.ok(
+    app.indexOf("snapshotComposerFiles") < app.indexOf("AttachComposerImage"),
+    "文件字节必须在进入上传队列之前快照（微信临时文件可能马上失效）"
+  );
+  // drop / 粘贴都经 transferFiles 同时取 items 与 files。
+  assert.match(app, /function transferFiles\(transfer\)/);
+  assert.match(app, /for \(const item of Array\.from\(transfer\.items \|\| \[\]\)\)/);
+  assert.match(app, /for \(const file of Array\.from\(transfer\.files \|\| \[\]\)\)/);
+  assert.match(app, /const files = transferFiles\(event\.clipboardData\)/);
+  // pending → ready 是原地替换（按 data-pending 找节点后 outerHTML），不是先删再追加。
+  assert.match(app, /querySelector\?\.\(`\[data-pending="\$\{pending\.key\}"\]`\)/);
+  assert.match(app, /node\.outerHTML = readyHTML/);
+  assert.match(app, /composerPendingStripHTML\(composerPendingAttachments\)/);
+  // 文件选择入口与粘贴入口都走同一条附件链；accept 类型表只有一份。
   assert.match(app, /elements\["composer-document-input"\]\?\.addEventListener\("change"/);
   assert.match(app, /\.accept = DOCUMENT_ACCEPT/);
-  assert.match(app, /documentFiles\(/);
-  // SubmitToSession 的提交逻辑本批不动：文档 ref 不随消息提交。
-  assert.match(app, /composerSubmitPlan\(\{ text, viewedSessionID:/);
-  assert.match(app, /SubmitToSession/);
+  assert.match(app, /void attachComposerFiles\(files\)/);
+});
+
+test("文档 ref 进入提交参数：有文档走 SubmitToSessionWithAttachments，无文档保持旧路径", async () => {
+  const app = await read("app.js");
+  // 提交前从 composer 状态收集已上传文档 ref。
+  assert.match(app, /const documentRefs = composerDocuments\.map\(item => String\(item\?\.ref \|\| ""\)\)\.filter\(Boolean\)/);
+  // 有文档：桥面签名 sessionID, text, imageRefs, documentRefs, clientMsgID
+  //（gui/bridge_session.go 的 SubmitToSessionWithAttachments）。
+  assert.match(
+    app,
+    /invoke\(\s*"SubmitToSessionWithAttachments",\s*plan\.args\[0\], plan\.args\[1\], plan\.args\[2\], documentRefs, optimisticClientMsgID\s*\)/s
+  );
+  assert.match(app, /const withDocuments = plan\.rpc === "SubmitToSession" && documentRefs\.length > 0/);
+  // 无文档仍走旧路径（保持兼容）。
+  assert.match(app, /SubmitToSessionWithReceipt/);
+  // 提交成功后清空图片与文档附件状态。
+  assert.match(app, /clearComposerAttachments\(\);\s*\n\s*clearComposerDocuments\(\);/);
 });

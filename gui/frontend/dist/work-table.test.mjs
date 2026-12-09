@@ -110,6 +110,15 @@ test("normalizes work table rows defensively", () => {
   assert.equal(rows[0].trace[0].status, "running");
 });
 
+test("maps the authoritative role onto subagent rows (avatar seed source)", () => {
+  const rows = workTableView([
+    { id: "subagent:n1", kind: "subagent", source_id: "n1", role: "code-review", task: "审查", status: "running" },
+    { id: "task:1", kind: "task", task: "构建", status: "pending" }
+  ]);
+  assert.equal(rows[0].role, "code-review");
+  assert.equal(rows[1].role, "", "非子代理行不得凭空长出 role");
+});
+
 test("renders shell with filter chips and totals", () => {
   const html = renderShellHTML([
     { id: "plan:n1", phase: "plan", task: "a", status: "running", trace: [] },
@@ -596,7 +605,7 @@ test("同一 subagent 的两个状态归并成一条，状态取最新一次事�
   const rows = workTableView([
     {
       id: "subagent:s1", phase: "subagent", kind: "subagent", source_id: "s1",
-      task: "调研 A", status: "queued", retry_count: 1,
+      task: "调研 A", status: "queued", retry_count: 1, role: "code-review",
       created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:00Z",
       dependencies: ["subagent:main"],
       trace: [{ at: "2026-01-01T00:00:00Z", status: "queued", operation: "subagent.lifecycle" }]
@@ -616,6 +625,7 @@ test("同一 subagent 的两个状态归并成一条，状态取最新一次事�
   assert.equal(rows[0].id, "subagent:s1", "位置与 id 取首次出现的那一行");
   assert.equal(rows[0].status, "running", "状态取最新一次事件");
   assert.equal(rows[0].retry_count, 3, "重试计数取最大，不丢");
+  assert.equal(rows[0].role, "code-review", "role 取并集，头像 seed 不因归并丢角色");
   assert.deepEqual(rows[0].dependencies, ["subagent:main", "subagent:s2"], "依赖取并集");
   assert.deepEqual(rows[0].attachments, ["a.md"], "附件取并集");
   // 打点取并集（两条身份各自的轨迹合一，一条不丢），并按时间升序：

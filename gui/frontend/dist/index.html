@@ -567,6 +567,16 @@
           <div id="subagent-graph-view" class="subagent-graph-view"></div>
           <div id="subagent-graph-caption" class="subagent-graph-caption" role="status" aria-live="polite">点击节点查看 subagent 或里程碑详情</div>
         </section>
+        <!-- 后台子代理（2026-12-09）：从「工作台」摘要里搬出来，紧贴 Subagent 拓扑之下。
+             拓扑看结构与连线，列表看每一行的状态 / 角色 / 目标，是同一份行投影的两种
+             读法。头像 seed 与拓扑同源（role 优先，缺 role 退稳定 id，见
+             work-table.js 的 subagentAvatarSeed），同一角色在两处是同一张几何图案。
+             保留 data-workbench-section="subagent"，右栏概览的「子代理」跳转继续生效；
+             没有后台子代理时整块 hidden，不留空壳。 -->
+        <section id="subagent-list-section" class="hidden" data-wb-group="work" data-workbench-section="subagent">
+          <div class="section-title"><span>后台子代理</span><span id="subagent-list-count" class="badge">0</span></div>
+          <div id="subagent-list-view" class="workbench-summary muted"></div>
+        </section>
         <!-- 团队看板：数据源 = runtime.teamwork_board（与 TUI Alt+T 面板同源投影）。
              「状态」页的 Agent Team 块已退场（2026-10-12 J-1a：面板删面，团队手工
              召唤按用户裁决删除）——团队面只剩这一块，它的 id 与数据源都不许动。

@@ -16,6 +16,7 @@
 
 import { identiconModel, ROLE_SLOT_COUNT } from "./identicon.js";
 import { renderIcon, iconPreferences, subscribeIconPreferences } from "./icon-registry.js";
+import { subagentAvatarSeed } from "./work-table.js";
 
 export const MAIN_AGENT_ROOT_ID = "root:main";
 export const MAIN_AGENT_ROOT_LABEL = "Seelex Main Agent";
@@ -291,6 +292,9 @@ export function buildSubagentGraphDSL({
     seenSubagentIDs.add(rawID);
     const nodeID = `subagent:${rawID}`;
     const role = cleanText(raw.role || raw.assignee, "subagent");
+    // 头像 seed 与「后台子代理」列表同键（role 优先，缺 role 退稳定节点 id）：
+    // 同一角色在拓扑与列表里必须是同一张图案。
+    const avatarKey = subagentAvatarSeed({ role: raw.role, source_id: raw.source_id, id: rawID }) || role;
     const status = normalizeGanttStatus(raw.status || raw.state, raw.interrupted === true);
     const node = {
       id: nodeID,
@@ -299,7 +303,7 @@ export function buildSubagentGraphDSL({
       label: cleanText(raw.label || raw.name || raw.task || raw.goal, rawID),
       subtitle: role,
       role,
-      avatarKey: role,
+      avatarKey,
       status,
       interrupted: raw.interrupted === true,
       groupID: "",
@@ -333,6 +337,7 @@ export function buildSubagentGraphDSL({
       const nodeID = `subagent:${rawID}`;
       const rawAssignee = cleanText(row.assignee).replace(/^(?:main|subagent):/, "");
       const role = cleanText(row.role || rawAssignee, "subagent");
+      const avatarKey = subagentAvatarSeed(row) || role;
       const status = normalizeGanttStatus(row.status, row.interrupted === true);
       const node = {
         id: nodeID,
@@ -341,7 +346,7 @@ export function buildSubagentGraphDSL({
         label: cleanText(row.task || row.description, rawID),
         subtitle: role,
         role,
-        avatarKey: role,
+        avatarKey,
         status,
         interrupted: row.interrupted === true,
         groupID: "",
