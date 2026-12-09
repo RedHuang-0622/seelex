@@ -56,6 +56,23 @@ Registry 合并 manual 与 loader skills；激活 Plugin 后，只暴露该 Plug
 
 `ResourcePath` 拒绝绝对路径和 `..` 逃逸。Skill 名称必须满足安全模式。删除只作用于 Loader primary root 下解析出的目标。
 
+## 能力面声明（front matter）
+
+`SKILL.md` 的 front matter 可声明能力类别，供仓库门禁
+`e2e/skill_capability_gate_test.go` 判定；**运行时加载器不读这些字段**
+（`loader.go` 只取 `description`），因此旧文件无声明仍可加载，但门禁会红：
+
+| 字段 | 含义 |
+|---|---|
+| `runtime` | `native` / `cli` / `external` / `prompt` |
+| `entry` | `runtime: cli` 的入口脚本（相对 Skill 目录，必须存在且被正文引用） |
+| `requires` | `runtime: cli/external` 的解释器或外部 CLI（`python3`/`node`/`ffmpeg`/`soffice`…） |
+
+四类的目标与插件工具面约束见
+[`docs/arch/skill-capability-model.md`](../../../docs/arch/skill-capability-model.md)：
+`cli`/`external` 技能要求所属插件 `include` 含 `bash`（纯 MCP 的 `external` 除外），
+会产出文件的 `cli` 技能还要求 `write*`/`edit*`。判定只有一份实现——上述 Go 门禁。
+
 ## Review 指南
 
 - reload 是否保留 manual skills，并按 root priority 确定性覆盖。
