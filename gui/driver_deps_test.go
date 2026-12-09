@@ -1152,7 +1152,7 @@ func TestDriverHistoryPaginationDedupesSeam(t *testing.T) {
 		t.Fatalf("LoadMoreHistory: %v", err)
 	}
 	if reads.historyBefore != 0 {
-		t.Fatalf("第一次翻页的 before_seq 是 %d：还没读过快照时应该是 0（读最新一页）", reads.historyBefore)
+		t.Fatalf("第一次翻页的 before_seq 是 %d：窗口还是空的（没读过快照）时窗口首行 seq=0，即读最新一页", reads.historyBefore)
 	}
 	snapshot, err := deps.ViewSnapshot.Snapshot(ctx)
 	if err != nil {
@@ -1166,8 +1166,12 @@ func TestDriverHistoryPaginationDedupesSeam(t *testing.T) {
 	if len(seqs) != 4 || seqs[0] != 1 || seqs[1] != 2 || seqs[2] != 3 || seqs[3] != 4 {
 		t.Fatalf("翻页后的窗口 seq = %v，期望 [1 2 3 4]（接缝行去重）", seqs)
 	}
-	if snapshot.HistoryOffset != 2 {
-		t.Fatalf("HistoryOffset = %d，期望 2（拼进来两行更早的）", snapshot.HistoryOffset)
+	// HistoryOffset 是「窗口首行之前还有多少行」（窗口首行 seq-1），不是"这次
+	// 拼进来几行"：窗口已经是 1..4，前面没有行了，所以是 0。前端在
+	// total_messages>0 时只认 offset>0 判 has_more，报 2 会让它一直显示"还有更早"
+	// （那是旧实现的语义缺陷，见 driver_history_window_test.go）。
+	if snapshot.HistoryOffset != 0 {
+		t.Fatalf("HistoryOffset = %d，期望 0（窗口已到首行 seq 1）", snapshot.HistoryOffset)
 	}
 	if snapshot.HasMoreHistory {
 		t.Fatalf("HasMoreHistory = true，期望 false（已加载到最旧页，不应继续读尾快照的 HasMore）")

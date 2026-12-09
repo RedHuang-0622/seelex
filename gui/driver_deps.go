@@ -677,7 +677,18 @@ func projectDriverSnapshot(snapshot port.Snapshot, view *boardview.Cache) protoc
 	historyOffset := 0
 	if view != nil {
 		rows = view.Window()
-		historyOffset = len(view.Older())
+	}
+	// 窗口位置必须让前端能算出 `has_more_history`：前端把 `history_offset` 当作
+	// "窗口之前还有多少条"，并在 `total_messages > 0` 时只认 `offset > 0` 判"还有
+	// 更早历史"（`gui/frontend/dist/client-state.js` 的 normalizeHistoryWindow、
+	// `conversation-view.js` 的 computeConversationWindow）。板上唯一可用的坐标是
+	// **行序号**：窗口首行 seq-1 就是它前面还有的行数，翻到首行时精确归零。
+	//
+	// 为什么不再用 `len(view.Older())`：它只数"这次翻进来几行"，窗口明明停在
+	// 539..738（前面还有 538 行）时仍报 0，前端因此把 has_more 判成 false，
+	// "加载更早"入口与顶部哨兵一起消失（早期消息永远不可达）。
+	if len(rows) > 0 && rows[0].Seq > 0 {
+		historyOffset = int(rows[0].Seq - 1)
 	}
 	projected := protocol.Snapshot{}
 	if len(snapshot.View) > 0 {
@@ -1160,9 +1171,11 @@ func (a *driverHistory) LoadMoreHistory(ctx context.Context, limit int) error {
 	if sessionID == "" {
 		return errors.New("gui: 驱动侧还没有视图会话，没有可翻的历史")
 	}
-	// 没翻过更早段就是 0（协议：before=0 表示读最新一页）。这条口径与 TUI 不同，
-	// 见 `driver/boardview` 的差异 D3——不要"顺手统一"，那是协议层口径的差异。
-	page, err := view.reads.History(ctx, sessionID, view.view.OlderFirstSeq(), limit)
+	// 接缝 = **整个窗口**的首行（含最新页）。不能用 `OlderFirstSeq()`：没翻过更早段
+	// 时它是 0，而协议里 before=0 表示"读最新一页"——那会把刚才那一页原样再读一次，
+	// MergePage 按接缝把所有行丢掉，added=0，表现为"点了加载更早却永远不动"。
+	// 这是 TUI 与 GUI 的**同一条**规则（boardview B10：翻页坐标用 WindowFirstSeq）。
+	page, err := view.reads.History(ctx, sessionID, view.view.WindowFirstSeq(), limit)
 	if err != nil {
 		return err
 	}

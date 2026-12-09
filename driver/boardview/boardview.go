@@ -52,11 +52,16 @@
 //	D1 会话选择/切换的触发：TUI `DriverClient.enterSession`（空时 `session.list` 挑最近
 //	   活跃）、GUI `DriverOptions.InitialSessionID` + `Resume` 成功后 `Select`。
 //	   缓存只提供 `SessionID`/`Select`。
-//	D2 has_more 进不进投影：TUI 用 `HasMore()`；GUI 的 `HasMoreHistory` 只认本次
-//	   快照那一页的 `window.HasMore`（不跟进翻页回执）。→ `HasMore()` 只有 TUI 读。
-//	D3 before_seq 口径与"before==0 怎么办"：TUI 用 `WindowFirstSeq()`，为 0 时转
-//	   `LoadLatestHistory`；GUI 用 `OlderFirstSeq()`，为 0 时照发
-//	   `session.history(before=0)`（协议：= 读最新一页）。两条都是既有口径，不统一。
+//	D2 has_more 进不进投影：两侧都读 `HasMore()`（没翻过问快照、翻过问翻页回执）；
+//	   GUI 的 `HasMoreHistory` 因此跟进翻页回执。注意它**只是**给前端的入参：
+//	   前端在 `total_messages>0` 时按 `history_offset>0` 重算，所以投影必须同时
+//	   给出正确的 offset（见 `gui/driver_deps.go` 的 `projectDriverSnapshot`）。
+//	D3 before_seq 口径：两侧都用 `WindowFirstSeq()`（含最新页的首行）。为 0（窗口
+//	   为空）时两边动作仍不同：TUI 转 `LoadLatestHistory`，GUI 照发
+//	   `session.history(before=0)`（协议：= 读最新一页）。这个差异只在空窗口出现。
+//	   曾经 GUI 用 `OlderFirstSeq()`（没翻过 = 0），于是第一次"加载更早"把最新
+//	   一页原样再读一次、接缝去重后 0 行新增——表现为翻页永远不动，早期消息
+//	   不可达；口径现统一为 B10 的 `WindowFirstSeq()`。
 //	D4 回最新要不要读板：TUI 调 `refresh` 并把结果当新一帧；GUI 只读一次把 error
 //	   交出去（数据由随后 Snapshot 投影）。两边都调 `ClearOlder()`，之后各走各的。
 //	D5 回合态进不进投影：TUI 投影 `Chat.Running/RequestID`；GUI 的 `Chat` 留零值
