@@ -927,6 +927,142 @@ test("loadMoreHistory 前插更早历史：按 id 去重、精确更新偏移并
   assert.equal(renderedEvents.at(-1).meta.scrollMode, "preserve", "前插历史必须使用 scrollMode: preserve");
 });
 
+// ── 快照回退吞掉已显示的流式正文（2026-12-09 定位）──────────────────────────
+// 症状：对话区"结果被覆盖/消失"——已经流式画出的助手正文，在一次权威快照
+// 刷新（同一 message id，但正文是提交前的旧值）之后退回旧版本，后续 delta 接着
+// 旧值追加，中间那段正文永久丢失。
+// 根因：overlayLiveTurn 对"权威里已有同一 id 的非空行"一律以权威为准
+// （client-state.js 持久行分支 `if (presentIDs.has(rowID)) {... continue}`），
+// 而 assistantSettledRow 只要 durableAssistant.id 命中且正文非空就判"到位"，
+// durableTurnAcked 随即清空 liveTurn。两者都没有校验权威正文是否覆盖已显示的
+// 流式正文（前缀关系）。
+// 判据：同一行身份下，live 正文若只是权威正文的**同一段流的更远进度**（权威是
+// live 的规范前缀），就不得被权威回退；最终正文被清理/改写（非前缀）时仍以权威为准。
+function liveStreamSnapshot(revision, conversation, chat) {
+  return {
+    protocol_version: 1,
+    revision,
+    session: { id: "session-stream" },
+    conversation,
+    chat,
+    runtime: {}
+  };
+}
+
+test("权威快照的旧正文不得回退已流式显示的助手正文", async () => {
+  const snapshots = [
+    liveStreamSnapshot(1, [], { running: false }),
+    liveStreamSnapshot(150, [
+      { id: "message-2", role: "user", content: "q", turn_id: "T1" },
+      // 提交前的旧值：前端已经流式显示到 part1part2。
+      { id: "message-3", role: "assistant", content: "part1" }
+    ], { running: true, request_id: "T1" })
+  ];
+  const client = createGUIClient({
+    loadSnapshot: async () => snapshots.shift(),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+
+  await client.refresh();
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T1",
+    kind: "turn.started", payload: { turn_id: "T1", input: "q" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 2, revision: 3, request_id: "T1",
+    kind: "message.delta", payload: { message_id: "message-3", delta: "part1" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 3, revision: 4, request_id: "T1",
+    kind: "message.delta", payload: { message_id: "message-3", delta: "part2" }
+  });
+  assert.equal(
+    client.current().conversation.find(message => message.id === "message-3")?.content,
+    "part1part2"
+  );
+
+  await client.refresh();
+  assert.equal(
+    client.current().conversation.find(message => message.id === "message-3")?.content,
+    "part1part2",
+    "权威快照里的旧值（part1）不得覆盖已显示的更远流式进度（part1part2）"
+  );
+
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 4, revision: 151, request_id: "T1",
+    kind: "message.delta", payload: { message_id: "message-3", delta: "part3" }
+  });
+  assert.equal(
+    client.current().conversation.find(message => message.id === "message-3")?.content,
+    "part1part2part3",
+    "被回退的正文不能从后续 delta 里消失（part2 必须还在）"
+  );
+});
+
+test("终态快照的旧正文不得让 liveTurn 提前收编并吞掉流式正文", async () => {
+  const snapshots = [liveStreamSnapshot(1, [], { running: false })];
+  const client = createGUIClient({
+    loadSnapshot: async () => snapshots.shift(),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+
+  await client.refresh();
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T1",
+    kind: "turn.started", payload: { turn_id: "T1", input: "q" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 2, revision: 3, request_id: "T1",
+    kind: "message.delta", payload: { message_id: "message-3", delta: "part1" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 3, revision: 4, request_id: "T1",
+    kind: "message.delta", payload: { message_id: "message-3", delta: "part2" }
+  });
+
+  // 收尾通知先于最终持久提交：快照 running=false，但同一 id 的正文还是旧值。
+  client.acceptSnapshot(liveStreamSnapshot(150, [
+    { id: "message-2", role: "user", content: "q", turn_id: "T1" },
+    { id: "message-3", role: "assistant", content: "part1" }
+  ], { running: false }));
+
+  assert.equal(
+    client.current().conversation.find(message => message.id === "message-3")?.content,
+    "part1part2",
+    "durableTurnAcked 不能在权威正文尚未覆盖已显示流式正文时清空 liveTurn"
+  );
+});
+
+test("同 id 的重复快照行优先保留有正文/更远进度的那一条", () => {
+  const client = createGUIClient({
+    loadSnapshot: async () => liveStreamSnapshot(1, [], { running: false }),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  // 收编窗口里会出现同一 id 的空占位与已填正文两份投影：去重不得保留空占位。
+  assert.equal(client.acceptSnapshot(liveStreamSnapshot(2, [
+    { id: "message-3", role: "assistant", content: "" },
+    { id: "message-3", role: "assistant", content: "finished" }
+  ], { running: false })), true);
+  assert.deepEqual(
+    client.current().conversation.map(message => `${message.id}:${message.content}`),
+    ["message-3:finished"],
+    "deduplicateMessages 必须保留有正文的那一份，而不是先到先得"
+  );
+  assert.deepEqual(normalizeHistoryWindow({
+    protocol_version: 1, revision: 3, session: { id: "session-stream" },
+    conversation: [
+      { id: "m", role: "assistant", content: "part1" },
+      { id: "m", role: "assistant", content: "part1part2" }
+    ], chat: { running: false }, runtime: {}
+  }).conversation.map(message => message.content), ["part1part2"]);
+});
+
 test("computeMessageWindow 仅统计对话消息：153 次工具调用不撑大或扭曲窗口", () => {
   const toolMessages = Array.from({ length: 153 }, (_, index) => ({
     id: `tool-${index + 1}`,

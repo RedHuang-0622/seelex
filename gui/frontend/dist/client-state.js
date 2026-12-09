@@ -1006,16 +1006,48 @@ export function createGUIClient(options) {
   };
 }
 
+// assistantContentExtends 判定 live 正文是否只是权威正文**同一段流的更远进度**
+// （normalizeText 后权威是 live 的严格前缀）。快照提交前同 id 的旧值不得回退
+// 已经流式显示的内容；但最终正文被清理/改写（不是前缀）时仍以权威为准——
+// 这是 identity 语义下的既有裁决，这里只加"同一段流不能倒退"这一条。
+function assistantContentExtends(authorityContent, liveContent) {
+  const authority = normalizeText(authorityContent);
+  const live = normalizeText(liveContent);
+  if (authority === "" || live === "") return false;
+  return live.length > authority.length && live.startsWith(authority);
+}
+
+// preferDuplicateMessage 判定同 id 的重复条目里后到的是否应替换先到的。
+// 收编窗口会出现同一 message id 的空占位与已填正文（或更长的同一段流）两份投影：
+// 先到先得会把有正文的那一份丢掉（对话区"结果消失"）。只在"先到是空占位"或
+// "同角色 assistant 且后到是同一段流的更远进度"时替换，其余情况保持先到（同 id
+// 不同正文的最终改写由权威刷新负责）。
+function preferDuplicateMessage(previous, incoming) {
+  if (!previous || typeof previous !== "object") return true;
+  if (!incoming || typeof incoming !== "object") return false;
+  const previousText = String(previous.content || "");
+  const incomingText = String(incoming.content || "");
+  if (previousText.trim() === "") return incomingText.trim() !== "";
+  if (previous.role === "assistant" && incoming.role === "assistant") {
+    return assistantContentExtends(previousText, incomingText);
+  }
+  return false;
+}
+
 function deduplicateMessages(messages) {
   const list = Array.isArray(messages) ? messages : [];
-  const seenIDs = new Set();
+  const indexByID = new Map();
   const deduped = [];
   for (const message of list) {
     if (!message || typeof message !== "object") continue;
     const id = String(message.id || "");
     if (id !== "") {
-      if (seenIDs.has(id)) continue;
-      seenIDs.add(id);
+      const existing = indexByID.get(id);
+      if (existing !== undefined) {
+        if (preferDuplicateMessage(deduped[existing], message)) deduped[existing] = message;
+        continue;
+      }
+      indexByID.set(id, deduped.length);
     }
     deduped.push(message);
   }
@@ -1207,7 +1239,11 @@ function liveTurnProtectsUnsettledRows(candidate, liveTurn) {
     const id = String(row?.id || "");
     if (id === "") return false;
     const authority = authorityByID.get(id);
-    return !authority || String(authority?.content || "").trim() === "";
+    if (!authority || String(authority?.content || "").trim() === "") return true;
+    // 权威行在，但正文只是已显示的同一段流的旧前缀：overlay 仍有未收编内容，
+    // 不得放行（否则收尾刷新把已经画出来的后半段吞掉）。
+    return row?.role === "assistant" &&
+      assistantContentExtends(authority?.content, row?.content);
   });
 }
 
@@ -1226,7 +1262,13 @@ function assistantSettledRow(message, liveTurn) {
   const durable = String(message?.content || "");
   if (durable.trim() === "") return false;
   if (liveTurn.durableAssistant) {
-    return String(message?.id || "") === liveTurn.durableAssistant.id;
+    if (String(message?.id || "") !== liveTurn.durableAssistant.id) return false;
+    // 同一身份下，已显示的 live 正文若比权威正文更远（同一段流的严格扩展），
+    // 权威行还没有覆盖它——此时不能算"到位"。否则 durableTurnAcked 会清空
+    // liveTurn，把提交前进度已经画出来的后半段正文永久丢掉。
+    const liveRow = (liveTurn.rows || []).find(row =>
+      String(row?.id || "") === String(message?.id || ""));
+    return !assistantContentExtends(durable, liveRow?.content);
   }
   const streamed = streamedAssistantContent(liveTurn);
   return streamed.trim() !== "" &&
@@ -1280,14 +1322,37 @@ function overlayLiveTurn(candidate, liveTurn) {
     const conversation = [...realUserPresent
       ? authoritative.filter(message => String(message?.id || "") !== provisionalUserID)
       : authoritative];
+    // mirrorAssistantExtension 把同 id 的 live 正文写回对话行：权威行是空占位
+    // （正文尚未持久化）或只是同一段流的旧前缀时，保留已经显示出来的流式内容。
+    // 最终正文被清理/改写（不是前缀）时不覆盖——权威版本仍然胜出。
+    const mirrorAssistantExtension = (rowID, row) => {
+      if (row?.role !== "assistant") return;
+      const index = conversation.findIndex(message => String(message?.id || "") === rowID);
+      if (index < 0) return;
+      const current = conversation[index];
+      if (!current || current?.role !== "assistant") return;
+      const currentText = String(current?.content || "");
+      const liveText = String(row?.content || "");
+      if (currentText.trim() === "") {
+        if (liveText.trim() !== "") conversation[index] = { ...current, content: liveText };
+        return;
+      }
+      if (assistantContentExtends(currentText, liveText)) {
+        conversation[index] = { ...current, content: liveText };
+      }
+    };
     for (const row of liveTurn.rows) {
       const rowID = String(row?.id || "");
       if (rowID.startsWith("turn:")) {
         if (row.role === "user" && userPresent) continue;
         if (rowID === assistantRowID && assistantSettled) continue;
         // 权威投影（turn.started / item.delta 的 reducer）已画出同 id 临时行时
-        // 以权威版本为准，不复制第二条投影。
-        if (presentIDs.has(rowID)) continue;
+        // 以权威版本为准，不复制第二条投影；但权威行是空占位或旧前缀时必须把
+        // 已流式累积的正文写回，否则一次刷新就会把这段正文吞掉。
+        if (presentIDs.has(rowID)) {
+          mirrorAssistantExtension(rowID, row);
+          continue;
+        }
         // 内容兜底（身份漂移防线）：权威里已有覆盖本行正文的同角色行时，
         // 不再追加第二条——assistantSettledRow 的身份/基线判定可能因
         // request_id / message_id 漂移而失效，这里按内容终止重复。
@@ -1299,17 +1364,7 @@ function overlayLiveTurn(candidate, liveTurn) {
       // 已有就跳过；权威是空占位而临时行已累积正文时保留流式正文——空占位
       // 不算"到位"（与 assistantSettledRow 同口径），不得把未持久化的正文顶掉。
       if (presentIDs.has(rowID)) {
-        const authorityIndex = authoritative.findIndex(
-          message => String(message?.id || "") === rowID);
-        const authorityEmpty = authorityIndex >= 0 &&
-          String(authoritative[authorityIndex]?.content || "").trim() === "";
-        if (authorityEmpty && row.role === "assistant" &&
-          String(row.content || "").trim() !== "") {
-          conversation[authorityIndex] = {
-            ...authoritative[authorityIndex],
-            content: String(row.content)
-          };
-        }
+        mirrorAssistantExtension(rowID, row);
         continue;
       }
       // 内容兜底（同上）：持久 id 行的 id 与权威漂移时，按内容终止重复。
