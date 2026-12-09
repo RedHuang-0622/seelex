@@ -7,8 +7,14 @@ const read = name => readFile(new URL(`./${name}`, import.meta.url), "utf8");
 const {
   ATTACHMENT_LIMIT,
   ATTACHMENT_MAX_BYTES,
+  ATTACHMENT_ACCEPT,
+  DOCUMENT_ACCEPT,
   DOCUMENT_MAX_BYTES,
+  DOCUMENT_SUMMARY,
   SUPPORTED_ATTACHMENT_SUMMARY,
+  COMPOSER_DROP_DEDUPE_WINDOW_MS,
+  COMPOSER_VIRTUAL_FILE_SUMMARY,
+  DROP_URI_LIST_SUMMARY,
   attachmentMime,
   attachmentIsImage,
   attachmentImageMime,
@@ -22,6 +28,11 @@ const {
   attachmentChipHTML,
   attachmentStripHTML,
   attachmentThumbUrl,
+  composerDropDiagnostic,
+  composerDropFallback,
+  composerDropKey,
+  composerPathFailureMessage,
+  createComposerDropLedger,
   composerPendingChipHTML,
   composerPendingStripHTML,
   documentMime,
@@ -119,7 +130,8 @@ test("attachmentResolve 判图片 / 文档 / 不支持，魔数是最后一道�
   assert.deepEqual(attachmentResolve({ name: "manual.pdf", type: "" }), { kind: "document", mime: PDF });
   // 认不出就是空种类：调用方必须给明确提示，不许静默吞。
   assert.deepEqual(attachmentResolve({ name: "setup.exe", type: "application/octet-stream" }, NOT_IMAGE), { kind: "", mime: "" });
-  assert.deepEqual(attachmentResolve({ name: "notes.txt", type: "text/plain" }), { kind: "", mime: "" });
+  // 2026-12：文档入口与原生拖拽同一范围后，txt/csv 也算文档。
+  assert.deepEqual(attachmentResolve({ name: "notes.txt", type: "text/plain" }), { kind: "document", mime: "text/plain" });
   assert.deepEqual(attachmentResolve(null), { kind: "", mime: "" });
 });
 
@@ -253,7 +265,89 @@ test("attachmentThumbUrl 用本地字节生成缩略图，工厂失败不炸", (
   assert.equal(attachmentThumbUrl({ size: 1 }, () => { throw new Error("boom"); }), "");
 });
 
-// ── 文档链路（xlsx / docx / pptx / pdf）─────────────────────────────────────
+// ── 投放降级链：Wails 原生路径 → HTML5 File → text/uri-list → 明确提示 ──────
+// 微信等应用可能给"虚拟文件"（没有真实字节，也没有 CF_HDROP 路径）；OnFileDrop
+// 与 HTML5 drop 也可能同时看到同一份文件。这里钉的是两条通道的去重、诊断字段与
+// 最后那条人话提示——不许静默吞掉一次投放。
+
+test("composerDropKey 用 (名字, 字节数, mtime) 认同一份文件", () => {
+  assert.equal(
+    composerDropKey({ name: "微信图片.png", size: 4096, lastModified: 1764749109000 }),
+    documentFileKey({ name: "微信图片.png", size: 4096, lastModified: 1764749109000 })
+  );
+  assert.notEqual(
+    composerDropKey({ name: "a.png", size: 1, lastModified: 1 }),
+    composerDropKey({ name: "a.png", size: 2, lastModified: 1 })
+  );
+  assert.notEqual(
+    composerDropKey({ name: "a.png", size: 1, lastModified: 1 }),
+    composerDropKey({ name: "a.png", size: 1, lastModified: 2 })
+  );
+});
+
+test("双通道去重：Wails 原生与 HTML5 同时看到同一份文件时只上传一次", () => {
+  let clock = 1000;
+  const ledger = createComposerDropLedger({ windowMs: COMPOSER_DROP_DEDUPE_WINDOW_MS, now: () => clock });
+  const uploads = [];
+  const html5 = { name: "微信图片.png", size: 4096, lastModified: 1764749109000 };
+  const native = { name: "微信图片.png", size: 4096, lastModified: 1764749109000 };
+  // HTML5 drop 先到（document 冒泡先于 Wails 的 window 级回调）：claim 成功才上传。
+  if (ledger.claim(html5)) uploads.push("html5");
+  // Wails 原生回调随后带着同一个 stat 结果：200ms 内不得再传一次。
+  if (ledger.claim(native)) uploads.push("wails");
+  assert.deepEqual(uploads, ["html5"], "同一份文件被两条通道看到也只能上传一次");
+  // 200ms 之后用户重新拖同一份文件是重试，必须放行。
+  clock += COMPOSER_DROP_DEDUPE_WINDOW_MS + 1;
+  assert.equal(ledger.claim(html5), true, "超过去重窗后允许重试");
+});
+
+test("双通道去重：原生通道先 claim 时 HTML5 不再重复上传", () => {
+  const ledger = createComposerDropLedger({ now: () => 2000 });
+  const native = { name: "a.pdf", size: 10, lastModified: 42 };
+  const html5 = { name: "a.pdf", size: 10, lastModified: 42 };
+  assert.equal(ledger.claim(native), true);
+  assert.equal(ledger.claim(html5), false);
+});
+
+test("投放诊断记录 types / files.length / items.length，不静默", () => {
+  const diagnostic = composerDropDiagnostic({
+    types: ["Files"],
+    files: [],
+    items: []
+  });
+  assert.deepEqual(diagnostic, { types: ["Files"], fileCount: 0, itemCount: 0, uriList: false });
+  assert.equal(composerDropFallback({ diagnostic }), COMPOSER_VIRTUAL_FILE_SUMMARY);
+  assert.match(COMPOSER_VIRTUAL_FILE_SUMMARY, /虚拟文件/);
+  assert.match(COMPOSER_VIRTUAL_FILE_SUMMARY, /另存为/);
+
+  const mixed = composerDropDiagnostic(
+    { types: ["Files", "text/uri-list"], files: [{ name: "a.png" }], items: [{ kind: "file" }] },
+    [{ name: "a.png" }]
+  );
+  assert.equal(mixed.fileCount, 1);
+  assert.equal(mixed.itemCount, 1);
+  assert.equal(mixed.uriList, true);
+  // 有真实文件时不提示降级：附件链自己会处理。
+  assert.equal(composerDropFallback({ diagnostic: mixed }), "");
+  // 有可识别的工作区路径载荷时也不该误报"虚拟文件"。
+  assert.equal(composerDropFallback({ diagnostic, hasWorkspacePlan: true }), "");
+});
+
+test("只有 text/uri-list 没有文件字节时给明确链接提示", () => {
+  const diagnostic = composerDropDiagnostic({ types: ["text/uri-list"], files: [], items: [] });
+  assert.equal(diagnostic.uriList, true);
+  assert.equal(composerDropFallback({ diagnostic }), DROP_URI_LIST_SUMMARY);
+  assert.match(DROP_URI_LIST_SUMMARY, /保存到本地/);
+});
+
+test("原生路径不存在 / 被占用时给出带文件名的明确提示", () => {
+  assert.match(composerPathFailureMessage("微信图片.png", new Error("文件被占用")), /无法读取「微信图片\.png」/);
+  assert.match(composerPathFailureMessage("微信图片.png", new Error("文件被占用")), /占用/);
+  assert.match(composerPathFailureMessage("x.pdf", new Error("系统找不到指定的文件。")), /找不到/);
+  assert.match(composerPathFailureMessage("", new Error("locked")), /无法读取「文件」/);
+});
+
+// ── 文档链路（xlsx / docx / pptx / pdf / csv / txt）─────────────────────────
 // 文档与图片是两条链：图片随请求直接送模型看，文档交给文档解析工具。这里钉的是
 // 文档侧的"收不收、叫什么、怎么排、怎么画"，与图片判据同形但各自独立。
 
@@ -268,7 +362,10 @@ test("documentMime 认四种文档 MIME，空 MIME / octet-stream 按扩展名�
   assert.equal(documentMime({ type: "", name: "manual.pdf" }), PDF);
   // 不认识的类型返回空串（不是文档），扩展名大小写不敏感。
   assert.equal(documentMime({ type: "", name: "setup.exe" }), "");
-  assert.equal(documentMime({ type: "text/plain", name: "notes.txt" }), "");
+  // csv / txt 与原生拖拽同一范围；application/csv 归一到规范 MIME。
+  assert.equal(documentMime({ type: "text/plain", name: "notes.txt" }), "text/plain");
+  assert.equal(documentMime({ type: "", name: "table.CSV" }), "text/csv");
+  assert.equal(documentMime({ type: "application/csv", name: "table.csv" }), "text/csv");
   assert.equal(documentMime(null), "");
 });
 
@@ -290,6 +387,23 @@ test("documentReject 先判类型、再判空文件与 32 MiB 上限", () => {
   assert.match(documentReject({ type: PDF, name: "empty.pdf", size: 0 }), /空文件/);
   // size 缺失不阻塞：真实字节由后端把关。
   assert.equal(documentReject({ type: PDF, name: "a.pdf" }), "");
+});
+
+test("文件入口与原生拖拽同一范围、同一 32 MiB 上限", () => {
+  // 范围：csv / txt 现在与拖拽一样可附。
+  assert.equal(documentReject({ type: "text/csv", name: "a.csv" }), "");
+  assert.equal(documentReject({ type: "", name: "a.csv" }), "");
+  assert.equal(documentReject({ type: "text/plain", name: "a.txt" }), "");
+  // 上限：两条入口一致卡 32 MiB（纯文本/表格不会因为换成 csv 而放宽）。
+  assert.equal(documentReject({ type: "text/plain", name: "a.txt", size: DOCUMENT_MAX_BYTES }), "");
+  assert.match(documentReject({ type: "text/plain", name: "a.txt", size: DOCUMENT_MAX_BYTES + 1 }), /32 MB 上限/);
+  // 选择器的扩展名白名单 = 图片 + 文档（与拖拽接受面一致）。
+  assert.match(DOCUMENT_ACCEPT, /\.csv/);
+  assert.match(DOCUMENT_ACCEPT, /\.txt/);
+  assert.match(ATTACHMENT_ACCEPT, /\.png/);
+  assert.match(ATTACHMENT_ACCEPT, /\.pdf/);
+  assert.match(ATTACHMENT_ACCEPT, /\.csv/);
+  assert.match(DOCUMENT_SUMMARY, /csv \/ txt/);
 });
 
 test("documentName 把扩展名按 MIME 归一，没有名字时用 document- 时间戳兜底", () => {
@@ -353,7 +467,10 @@ test("documentSizeLabel / documentKindLabel 给 chip 提供可读文字", () => 
   assert.equal(documentKindLabel(DOCX), "DOCX");
   assert.equal(documentKindLabel(PPTX), "PPTX");
   assert.equal(documentKindLabel(PDF), "PDF");
-  assert.equal(documentKindLabel("text/plain"), "DOC");
+  // csv / txt 与拖拽同一范围后有自己的徽标；真正未知的 MIME 仍回落 DOC。
+  assert.equal(documentKindLabel("text/csv"), "CSV");
+  assert.equal(documentKindLabel("text/plain"), "TXT");
+  assert.equal(documentKindLabel("application/octet-stream"), "DOC");
 });
 
 test("documentChipHTML 画类型 + 名称 + 大小 + 移除按钮，属性都转义", () => {
@@ -381,7 +498,7 @@ test("documentStripHTML 画整条，空列表整块收起", () => {
 
 test("不支持提示必须同时列出图片与文档白名单", () => {
   assert.match(SUPPORTED_ATTACHMENT_SUMMARY, /png \/ jpeg \/ webp \/ gif \/ bmp/);
-  assert.match(SUPPORTED_ATTACHMENT_SUMMARY, /xlsx \/ docx \/ pptx \/ pdf/);
+  assert.match(SUPPORTED_ATTACHMENT_SUMMARY, /xlsx \/ docx \/ pptx \/ pdf \/ csv \/ txt/);
 });
 
 test("app.js 接线：drop/paste/选择先读快照再上传，骨架 chip 原地换真 chip", async () => {
@@ -393,8 +510,8 @@ test("app.js 接线：drop/paste/选择先读快照再上传，骨架 chip 原�
     "文档上传必须按 S0 冻结的桥面签名调用"
   );
   // drop：文件先交给附件链（必须在 dropPlan 之前），否则一份 .pdf 会变成一条
-  // read_file 指令，字节永远到不了后端。
-  const claim = app.indexOf("void attachComposerFiles(droppedFiles)");
+  // read_file 指令，字节永远到不了后端。claimedFiles = 过了双通道账本的那批。
+  const claim = app.indexOf("void attachComposerFiles(claimedFiles)");
   const dropPlan = app.indexOf("dropPlan({ paths: dropPaths");
   assert.ok(claim > 0 && dropPlan > 0, "投放处理两段都必须在场");
   assert.ok(claim < dropPlan, "附件认领必须排在 dropPlan 之前");
@@ -420,8 +537,18 @@ test("app.js 接线：drop/paste/选择先读快照再上传，骨架 chip 原�
   assert.match(app, /composerPendingStripHTML\(composerPendingAttachments\)/);
   // 文件选择入口与粘贴入口都走同一条附件链；accept 类型表只有一份。
   assert.match(app, /elements\["composer-document-input"\]\?\.addEventListener\("change"/);
-  assert.match(app, /\.accept = DOCUMENT_ACCEPT/);
+  assert.match(app, /\.accept = ATTACHMENT_ACCEPT/);
   assert.match(app, /void attachComposerFiles\(files\)/);
+});
+
+test("文件按钮走与拖拽相同的路径链路，非 Wails 预览退回字节输入", async () => {
+  const app = await read("app.js");
+  // 桌面端：原生对话框给绝对路径 → 与拖拽共用 attachComposerPaths（同一个
+  // Inspect→claim→AttachComposerPath 链，不新开第二条上传实现）。
+  assert.match(app, /invoke\("PickComposerFiles"\)/);
+  assert.match(app, /await attachComposerPaths\(paths\)/);
+  // 非 Wails 预览：退回 <input type=file> 的字节通道。
+  assert.match(app, /composer-document-input"\]\?\.click\(\)/);
 });
 
 test("文档 ref 进入提交参数：有文档走 SubmitToSessionWithAttachments，无文档保持旧路径", async () => {
@@ -439,4 +566,49 @@ test("文档 ref 进入提交参数：有文档走 SubmitToSessionWithAttachment
   assert.match(app, /SubmitToSessionWithReceipt/);
   // 提交成功后清空图片与文档附件状态。
   assert.match(app, /clearComposerAttachments\(\);\s*\n\s*clearComposerDocuments\(\);/);
+});
+
+test("Wails 原生投放接线：drop-target + OnFileDrop + Inspect/Attach 两个桥面", async () => {
+  const app = await read("app.js");
+  // 输入框（及其子元素）必须声明 Wails 的投放目标，否则原生回调会被 runtime 过滤掉。
+  assert.match(app, /setProperty\("--wails-drop-target", "drop"\)/);
+  // 原生投放：先 OnFileDrop，再 Inspect（拿 name/size/mtime 去重），最后才 Attach。
+  assert.match(app, /\.OnFileDrop\?\.\(|\.OnFileDrop\(/);
+  assert.match(app, /invoke\("InspectComposerPath", path\)/);
+  assert.match(app, /invoke\("AttachComposerPath", sessionID, path\)/);
+  // 双通道去重必须发生在 AttachComposerPath 之前（否则已经上传了第二份）。
+  assert.ok(
+    app.indexOf("composerDropLedger.claim") < app.indexOf('invoke("AttachComposerPath"'),
+    "原生路径必须先 claim 再去重"
+  );
+  // HTML5 通道也要 claim：两条通道争同一份文件时只有一个赢家。
+  assert.match(app, /composerDropLedger\.claim\(file\)/);
+  // 诊断字段（types / files.length / items.length）确实被读取并输出。
+  assert.match(app, /composerDropDiagnostic\(transfer/);
+  assert.match(app, /\[composer-drop\]/);
+});
+
+test("原生路径文档不复用前端 M1 闸门：类型/大小由 dto 判，UI 只挡重复", async () => {
+  const app = await read("app.js");
+  const start = app.indexOf("async function attachComposerPath(");
+  const end = app.indexOf("// fileNameOfPath", start);
+  assert.ok(start > 0 && end > start, "attachComposerPath 必须在场");
+  const body = app.slice(start, end);
+  // 原生路径的类型/大小已由桥面按 dto + 输入框 32 MiB 上限判过；前端
+  // documentReject 若再跑一次，会把桥面刚接受的同一种文件（csv/txt 等）又拒掉。
+  assert.doesNotMatch(body, /documentReject\(file\)/);
+  assert.match(body, /documentIsDuplicate\(file, composerDocuments\)/);
+});
+
+test("文档边界：消息只带 ref/元数据，不把 docx/xlsx/pptx 字节内联进正文", async () => {
+  const app = await read("app.js");
+  const submit = app.indexOf("SubmitToSessionWithAttachments");
+  assert.ok(submit > 0);
+  // 提交只传 documentRefs（ref 列表），没有任何 base64 / bytes 参数。
+  assert.match(app, /documentRefs, optimisticClientMsgID/);
+  assert.doesNotMatch(
+    app.slice(submit, submit + 500),
+    /base64|\.bytes|Data:/,
+    "消息提交参数里不能出现文档字节"
+  );
 });

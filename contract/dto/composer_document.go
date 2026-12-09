@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// composer_document.go —— 输入框文档附件（xlsx/docx/pptx/pdf）的跨层形状。
+// composer_document.go —— 输入框文档附件（xlsx/docx/pptx/pdf/csv/txt）的跨层形状。
 //
 // 与 composer_image.go 的关系：上传链路复用同一套**分片机制**（upload_id /
 // offset / finish，单帧 512 KiB），但形状与方法名是**独立**的一份。为什么不把
@@ -122,6 +122,30 @@ var documentFormatsByMIME = map[string]DocumentFormat{
 	"text/csv":        DocumentFormatCSV,
 	"application/csv": DocumentFormatCSV,
 	"text/plain":      DocumentFormatTXT,
+}
+
+// DocumentMIMETypeOf 返回一种文档格式的**规范 MIME**（未知格式返回空串）。
+//
+// 它是"格式 → MIME"的唯一实现：文档落盘要求 name + mime 同时在场，而格式身份
+// 由 DocumentFormatOf 判定；桥面 / 媒体层都不许再各写一份反查表。CSV 有
+// text/csv 与 application/csv 两个可接受别名，规范值固定取 text/csv。
+func DocumentMIMETypeOf(format DocumentFormat) string {
+	switch format {
+	case DocumentFormatXLSX:
+		return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	case DocumentFormatDOCX:
+		return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	case DocumentFormatPPTX:
+		return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	case DocumentFormatPDF:
+		return "application/pdf"
+	case DocumentFormatCSV:
+		return "text/csv"
+	case DocumentFormatTXT:
+		return "text/plain"
+	default:
+		return ""
+	}
 }
 
 // DocumentFormatOf 按文件名与 MIME 判格式，并返回该格式的摄入上限。

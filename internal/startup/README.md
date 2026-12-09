@@ -33,12 +33,18 @@
 | `deepseek_key.go` | 从账号档确定性地取 DeepSeek key。 |
 | `exe.go` | 返回当前平台可执行文件后缀，供 hub/sessiond 路径探测共同使用。 |
 | `sessiond_binary.go` | 解析 sessiond 二进制（显式路径 → 环境变量 → 同目录）。 |
+| `session_root.go` | `-store` 绝对化（按启动根解析一次）、相对路径旧用法告警、`<stateDir>/session-root.json` 数据根标记与 hub/sessiond 同源比对。 |
 
 ## 核心实现
 
 - 默认值即安全基线：权限默认 `manual`，前端默认来自构建期 `buildinfo`。
 - 配置口径统一为“存在即读、缺失即初始化”：候选链第一份命中文件生效，落盘点
   固定在二进制旁边的应用目录，不往用户项目里凭空造配置。
+- `-store` 相对路径由最早的数据根 owner（hub）按启动根解析为绝对路径，再把绝对值
+  传给 sessiond；已绝对化的值幂等返回。旧相对路径用法与“目录不存在将新建”都在
+  启动输出里告警（`SessionStorageRoot.Warnings`）。
+- hub 把权威根写入 `<stateDir>/session-root.json`；sessiond 启动时用
+  `CheckSessionRootMarker` 比对，不一致显式拒绝并点名两个根。
 - Plugin 根顺序为：显式 flag、环境变量、可执行文件旁、上一级、CWD；同名插件
   first-wins。
 - `PluginRootReport` 是终端日志与 UI 通知共用的唯一读数。
@@ -51,6 +57,7 @@
   -> BindFlags / flag.Parse
   -> ParseFrontendMode / ParsePermissionMode
   -> ResolveStorePath / config + prompt path chains
+  -> ResolveSessionStorageRoot（-store 绝对化；hub 首行回显 / session-root 标记比对）
   -> boot.Run
 ```
 

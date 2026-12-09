@@ -43,44 +43,16 @@ localStorage 记忆）。历史检索保留在右栏子页之下的「更多」�
 
 ### 上下文压缩（状态子页）
 
-**位置**：`#context-compactions` 挂在 `#status-panel` 折叠区**里面**、紧随概要
-（`#project-overview`）之后——用户口径「上下文压缩内容需要放到状态的概要下面」
-（2026-09-24 反转了 2026-09-24 早先"挪到折叠区外面"的处置，见
-`docs/devlog/2026-09-24-compaction-frontier-singleton-and-frame-popup.md` §2.4）。
-折叠区默认收起，所以"按下回车到底动没动"这条可见性改由视图侧兜住：
-`app.js: repaintCompactions` 见到本轮门禁进度（`compactionProgress`）就调用
-`revealStatusPanel()` 把折叠区打开（只开不收）；**历次记录不触发打开**——那是用户
-展开 状态 才读的静态事实，自动弹开会跟用户手动收起打架。两条一起才是完整口径：
-只挪进去 = 折叠态下进度条与记录又整块消失，只自动展开不挪 = 又回到点名的"没放在概要下面"。
+> **状态（2026-12：前端已下线）**：压缩栈表格、逐关耗时清单与「压缩帧正文」弹框
+> （含 `context-summary.js`、`#compaction-frame-modal` 与按 ref 分页读取）已从前端
+> 删除。前端只保留对话区底部状态栏的 `compacting / async compact` 徽标
+> （`#composer-compact-status`，由 `compaction.progress` 瞬态驱动，见
+> `app.js: applyCompactionProgress` / `repaintCompactionStatus`）。
+>
+> 压缩记录与压缩帧的**检索能力留在后端**：快照仍带 `task.context_compactions`
+> （版本 / 原因 / 来源 / 被压区间 / 估算 / 时间），引擎侧 `CompactionStack` 负责
+> 推帧与按 (会话, ref) 读回；需要按压缩栈检索时走后端，不再经前端渲染。
 
-渲染集中在 `gui/frontend/dist/context-summary.js`，一块里叠了三种来源不同的东西：
-
-- **门禁进度条（瞬态，不进快照）**：后端每收一关发一条 `compaction.progress`
-  （会话级、`revision=0`），一轮的形状是起手帧 → 六关收口 → 恰好一个终局。起手帧
-  （`phase=begin`）**只有显式压缩有**（`/compact`、`compact_context`）：自动路径"要不要
-  压缩"正是判据估算的结果，提前宣告会在不压缩的那几轮里说谎。六关顺序的唯一事实在后端
-  `context_runtime.CompactionGates`（判据估算→装配→替换 provider 历史→渲染帧→存帧→写记录），
-  前端文案表 `compaction-format.js` 的 `compactionGateLabels` 键序钉住它（有测试盯着）。
-  **逐关耗时清单是唯一展现**：不再借 Plan 面板的轨道（`.plan-board-progress` / `.plan-board-bar`）——那正是用户说的"门禁过程和整体前端风格不统一"的来源；
-  `role=progressbar` 与 `aria-valuemin/max/now`（= 总关数 / 已收口关数）挂在外层
-  `.context-compaction-progress` 上。清单：整轮只有几十毫秒，读者看不见"慢慢走"的
-  条，能回答"它到底干了什么、慢在哪一关"的只有每关自己的墙钟（`elapsed_ms` 是逐段值，
-  各帧相加才是总数）。生命周期一轮即结束：视图侧 `app.js: applyCompactionProgress` 在终局后
-  保留 2.5s（失败 6s）让人读完结论，再自动撤条；逐帧累计是纯函数
-  `compaction-format.mergeCompactionProgress`。**没压缩就没有进度**，但"零记录 + 有进度"
-  仍要出条——压缩发生在写记录之前。
-- **压缩记录条目（快照事实）**：`snapshot.task.context_compactions` 的公开元数据
-  （版本 / 原因 / 来源 / 被压区间 / 估算 / 时间）。条目是**一行元数据摘要**：seq 徽标 +
-  「栈顶」+ 原因，时间/来源/区间/估算进 hover `title`（右栏实测量级 ~280px，摊进行里必然
-  堆叠换行）；「栈顶」是唯一标明"谁在前沿"的标记，非栈顶行压暗。展示口径与轨迹「压缩」轨
-  共用同一份纯函数（`compaction-format.js`）：两处各写一份就会出现同一条记录两种读法。
-- **压缩帧正文（按 ref 分页读回）**：条目右侧**一枚**「查看帧正文」按钮打开可调大小的
-  `#compaction-frame-modal` 弹框，正文经 `Bridge.ToolResultContent(frame_ref, offset, 12000)`
-  读回那一页，复用轨迹详情的同一容器与分页交互（`.axis-detail` / `data-compact-frame-load`）。
-  **不做行内展开**（行内 `compaction-stack-detail` 路径已下线）：右栏 280px 里展开长正文本来
-  也读不成。「打开的是哪一帧」按 **(会话, frame_ref)** 判定，不按记录数组下标（下标会随记录
-  重排与会话切换漂）。正文不进快照，前端只按 ref 取；没有 `frame_ref` 的条目直说「无帧正文」，
-  不画一个点了没反应的按钮。
 
 ### 账户栏（状态子页）
 

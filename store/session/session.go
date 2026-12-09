@@ -4,9 +4,12 @@
 package session
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"strings"
 	"time"
 
@@ -22,6 +25,9 @@ const (
 	PendingTailRecovered   = "recovered"
 	PendingTailGap         = "gap"
 	PendingTailDiscarded   = "discarded"
+	// PendingTailIncomplete 是「head 声明了 pending_seq，但盘上草稿段不完整
+	// （行数/校验和对不上）」的结论：启动扫描据此显式丢弃，不发布、不静默提升。
+	PendingTailIncomplete = "incomplete"
 )
 
 // PendingTailReport is the stable draft-tail report.
@@ -29,6 +35,7 @@ type PendingTailReport struct {
 	SessionID   string                     `json:"session_id"`
 	Status      string                     `json:"status"`
 	HeadSeq     uint64                     `json:"head_seq"`
+	PendingSeq  uint64                     `json:"pending_seq,omitempty"`
 	TailFrom    uint64                     `json:"tail_from,omitempty"`
 	TailTo      uint64                     `json:"tail_to,omitempty"`
 	Rows        []protocol.TranscriptEvent `json:"rows,omitempty"`
@@ -51,6 +58,14 @@ type MessageHead struct {
 	LastCommitID       string                       `json:"last_commit_id,omitempty"`
 	Meta               frameworkStorage.SessionMeta `json:"meta,omitempty"`
 	Floor              *Floor                       `json:"floor,omitempty"`
+	// PendingSeq / PendingSHA256 是草稿段的**完整提交意图**：草稿行仍以
+	// LastSeq 为发布点（读者不可见），但写者在整段 append+flush 成功后把
+	// 「段末 seq + 整段校验和」写进 head。重启/正常关闭时据此区分：
+	//   - 盘上草稿段与标记完全一致 → 完整提交，可以显式发布；
+	//   - 否则 → 半截提交，显式丢弃并留诊断。
+	// 旧 head 没有这两个字段（omitempty）→ 走既有 pending-tail 兼容路径。
+	PendingSeq    uint64 `json:"pending_seq,omitempty"`
+	PendingSHA256 string `json:"pending_sha256,omitempty"`
 }
 
 // ShardInfo is one message shard index entry.
@@ -205,6 +220,10 @@ func ApplyPendingTailHead(
 	head.LastMessageID = lastMessageID
 	head.TotalRows = total
 	head.LastCommitID = commitID
+	// 发布即兑现草稿段：pending 标记不得跨过发布点残留（否则下一次重启会把
+	// 已发布段当成待判定草稿）。
+	head.PendingSeq = 0
+	head.PendingSHA256 = ""
 	head.Meta.TokenCount += tokens
 	head.Meta.ShardCount = len(shards)
 	head.Meta.UpdatedAt = now
@@ -545,6 +564,73 @@ func ClassifyPendingTail(headSeq uint64, rows []protocol.TranscriptEvent, duplic
 		want++
 	}
 	return PendingTailRecoverable, ""
+}
+
+// PendingTailChecksum 是草稿段「完整提交」的校验和：按行序对每次持久化后的
+// 规范化 JSON 逐行取 sha256。写者与启动扫描**都从盘上解码出的行**计算，因此
+// 两侧字节一致；半截写/内容被改会让校验和不同。
+func PendingTailChecksum(rows []protocol.TranscriptEvent) string {
+	hash := sha256.New()
+	UpdatePendingTailChecksum(hash, rows)
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// UpdatePendingTailChecksum 把 rows 追加进增量校验和（唯一编码实现：
+// PendingTailChecksum 与运行期逐次 append 的增量路径共用它）。写者因此
+// 不必为了打标记而整段重读草稿分片。
+func UpdatePendingTailChecksum(hasher hash.Hash, rows []protocol.TranscriptEvent) {
+	if hasher == nil {
+		return
+	}
+	for _, row := range rows {
+		data, err := json.Marshal(row)
+		if err != nil {
+			continue
+		}
+		_, _ = hasher.Write(data)
+		_, _ = hasher.Write([]byte{'\n'})
+	}
+}
+
+// ClassifyDeclaredPendingTail 是带 pending 标记的草稿段判定（唯一判据）：
+//   - 无标记（PendingSeq == 0）：回退既有 ClassifyPendingTail（旧 head 兼容）；
+//   - 标记被发布点追上/落后（PendingSeq <= LastSeq）：Clean（不发布、不清理）；
+//   - 盘上草稿段不连续/重复：Gap（与无标记路径同一结论，只报告不可发布）；
+//   - 连续但末行/校验和与标记不符：Incomplete（半截提交，启动扫描显式丢弃）；
+//   - 完全一致：Recoverable。
+func ClassifyDeclaredPendingTail(head MessageHead, rows []protocol.TranscriptEvent, duplicate bool) (string, string) {
+	if head.PendingSeq == 0 {
+		return ClassifyPendingTail(head.LastSeq, rows, duplicate)
+	}
+	if head.PendingSeq <= head.LastSeq {
+		return PendingTailClean, ""
+	}
+	if len(rows) == 0 {
+		return PendingTailIncomplete, fmt.Sprintf("草稿段标记到 seq %d，但盘上没有可读草稿行", head.PendingSeq)
+	}
+	if status, reason := ClassifyPendingTail(head.LastSeq, rows, duplicate); status != PendingTailRecoverable {
+		return status, reason
+	}
+	if last := rows[len(rows)-1].Seq; last != head.PendingSeq {
+		return PendingTailIncomplete, fmt.Sprintf(
+			"草稿段不完整：标记末行 %d，盘上末行 %d（半截提交）", head.PendingSeq, last)
+	}
+	if head.PendingSHA256 == "" {
+		return PendingTailIncomplete, "草稿段缺少校验和（无法证明完整提交）"
+	}
+	if got := PendingTailChecksum(rows); got != head.PendingSHA256 {
+		return PendingTailIncomplete, fmt.Sprintf(
+			"草稿段校验和不符：标记 %s，盘上 %s（半截提交）", shortChecksum(head.PendingSHA256), shortChecksum(got))
+	}
+	return PendingTailRecoverable, ""
+}
+
+// shortChecksum 只截取校验和前缀用于人读诊断。
+func shortChecksum(value string) string {
+	if len(value) <= 12 {
+		return value
+	}
+	return value[:12]
 }
 
 // MessageShardName returns the stable sorted-shard filename.

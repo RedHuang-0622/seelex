@@ -50,6 +50,10 @@ func newJSONRepositoryWithScope(root string, settings storeroot.Settings, scope 
 	repository.layout = newStoreEngine(root, resolved)
 	repository.layout.scope = scope
 	repository.attempts = NewAttemptCache(resolved.RetryCacheMaxItems, resolved.RetryCacheMaxChars)
+	// 启动扫描（单实例点）：上一个写者若崩在「草稿已 append、head 未发布」，
+	// 完整段在此发布、半截段显式丢弃（见 store/pending_tail_startup.go）。
+	// 活租约会话跳过；旧 head（无 pending 标记）不碰。
+	reconcilePendingTails(repository.layout)
 	return repository, nil
 }
 

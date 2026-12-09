@@ -692,8 +692,9 @@ test("分界行插在被折出保留窗口的最后一条消息之后", () => {
   assert.equal(model.items[index].meta.kind, "frontier");
   assert.match(model.items[index].html, /class="conversation-compaction-frontier"/);
   assert.match(model.items[index].html, /以上 消息 message-1\.\.message-2已被压缩/);
-  assert.match(model.items[index].html, /data-compact-frame-ref="tr-1"/);
-  assert.match(model.items[index].html, /查看压缩帧正文/);
+  // 2026-12：前端不再提供帧正文入口（压缩栈组件与帧读取能力下线）。
+  assert.doesNotMatch(model.items[index].html, /data-compact-frame-ref/);
+  assert.doesNotMatch(model.items[index].html, /查看压缩帧正文/);
   // 分界不是消息：不带轨迹 key，免得被当成会话里的一条。
   assert.doesNotMatch(model.items[index].html, /data-trajectory-key/);
 });
@@ -707,7 +708,7 @@ test("锚点不在本页或没有锚点时绝不插行", () => {
   assert.doesNotMatch(stale.items.map(item => item.html).join(""), /conversation-compaction-frontier/);
 });
 
-test("分界行 escape 说明文字与 ref", () => {
+test("分界行 escape 说明文字，且不再渲染帧 ref 入口", () => {
   const anchor = {
     messageID: "message-1",
     label: "以上 <script>alert(1)</script>已被压缩",
@@ -719,7 +720,9 @@ test("分界行 escape 说明文字与 ref", () => {
     .items.map(item => item.html).join("");
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /&lt;script&gt;/);
-  assert.match(html, /data-compact-frame-ref="tr-&quot;1&quot;"/);
+  // 帧正文入口已下线：ref 不得出现在 DOM 里（前端不保留读取能力）。
+  assert.doesNotMatch(html, /data-compact-frame-ref/);
+  assert.doesNotMatch(html, /tr-&quot;1&quot;/);
 });
 
 test("关闭的工具抽屉不让详情参与布局，展开后才提供细滚动条", async () => {

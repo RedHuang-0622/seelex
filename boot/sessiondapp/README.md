@@ -63,6 +63,10 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   产品工具面、定时任务工具、Agent Profile、派发端口、teamwork 后端、进度上报器、goal 工具、
   skill_activate、调度能力共 12 个面各由一个字段控制；M1b 三张表全开（行为不变），M5/M6 按角色收窄。
 - **Dot master 装配（v26）**：`--role=session` + `--spec`（spec.dot 必填，缺 parent/task/lease）= master 宿主：身份包走与 teammate 同一份 `applyTeammateWiring`，回合执行器是 `MasterTurnRunner`（只带能力轴——root 主体不套员工权限轴），`host.register` 自报 `pinned`（C-3，板侧复用 user_pinned 记账），装配事实落会话首事件（role=session / member_kind=dot / dot 身份 / spec_hash）。
+- **数据根装配与同源比对**：`RunSessiond` 把 `-store` 按启动根绝对化一次，启动首行回显
+  `session storage root=<abs>`，并用 `internal/startup.CheckSessionRootMarker` 与 hub 写在
+  `<stateDir>/session-root.json` 的权威根比对；不一致显式拒绝并点名两个根。hub 拉起
+  sessiond 时传的是绝对路径，子进程不再按自己的 CWD 二次解析。
 - 冷启动分段探针（观测先行）：`RunSessionAssembly` 对每个既有装配阶段打一行
   `[probe] stage=<name> ms=<n>`（阶段序：`start` / `runtime` / `skills` / `plugins` /
   `store` / `engine` / `workspace` / `history_inspect` / `activate` / `application` /
@@ -114,6 +118,16 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   20k 目录预算的 BFS）。它不能占帧循环——否则一次扫描会把 `host.deliver` 与下一次
   会话切换一起堵在后面。回执按 `frame.ID` 配对，异步不改变协议语义；写方法与
   `host.deliver` 仍同步保序。
+- **同步 `host.invoke` 的执行看门狗**：`handleInvoke(frame, onReceiveLoop=true)`
+  把 handler 放进独立 goroutine，收件循环 `select`「结果 / ctx 预算到期 / 连接
+  关闭」；预算到期回 `HOST_TIMEOUT`（沿用 `RespondError` 四元形状，不新增 wire
+  字段），收件循环立刻继续服务下一条，handler 随 ctx 取消。预算只在
+  `sessiond_host.go` 的一张表里：`invokeReadBudget` 2s（方法集合
+  `invokeReadMethods`）、`invokeWriteBudget` 5s（未知方法按写面算）、
+  `invokeLongMethods`/`invokeLongBudget` 55s（`prompt.optimize`）；板子给的
+  `TimeoutMS` 只能收紧。已脱离收件循环的派发（async goroutine / workspace.write
+  单工队列）传 `onReceiveLoop=false`，预算跟随调用方，不被读/写表误切。
+  结果通道带 1 格缓冲：超时后 handler 再返回也不会写回已超时的响应。
 - **提交链身份透传（WP-1）**：板上按 `client_msg_id` 幂等收下的 `turn.on` 身份随
   `host.deliver` 的 `HostDeliverParams.ClientMsgID` 进宿主，`runTurn` 经 ctx
   （`WithTurnClientMsgIDs`）交给 `TurnRunner`，`EngineTurnRunner` 读出后作为

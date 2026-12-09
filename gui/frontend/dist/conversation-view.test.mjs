@@ -15,6 +15,7 @@ import {
   shouldFollowTail
 } from "./conversation-view.js";
 import { renderConversationModel, TOOL_DOMAIN_EXPAND_STEP, TOOL_DOMAIN_WINDOW_SIZE } from "./components.js";
+import { inputIndexSignature } from "./conversation-wheel.js";
 
 // 这一份钉的是「顶部 sentinel 自动翻更早页」的准入纪律：**用户停在尾部时一律不翻**。
 //
@@ -96,9 +97,22 @@ test("锚点行整批离开窗口时不得退回高度增量（会留在新窗�
 });
 
 test("翻更早页后轮轴索引指纹要跟着窗口位置变（条数不变但偏移在动）", async () => {
+  const snapshot = {
+    session: { id: "s1" },
+    conversation: [{ role: "user", id: "m1" }],
+    history_offset: 0,
+    conversation_window: 200,
+    has_more_history: true
+  };
+  const before = inputIndexSignature(snapshot);
+  const after = inputIndexSignature({ ...snapshot, history_offset: 200 });
+  assert.notEqual(before, after, "翻页后条数不变，指纹必须带 history_offset");
+
+  // 判据只有 conversation-wheel.js 的 inputIndexSignature 一份；app.js 必须复用它，
+  // 不得再内联一份 `${sessionID}:...` 指纹（86eccaca 已迁走，这里钉住不回潮）。
   const app = await readFile(new URL("./app.js", import.meta.url), "utf8");
-  const signature = app.slice(app.indexOf("const signature = `${sessionID}:"), app.indexOf("if (signature === inputIndexSignature"));
-  assert.match(signature, /history_offset/, "翻页后条数不变，指纹必须带 history_offset");
+  assert.match(app, /const signature = inputIndexSignatureOf\(snapshot\)/, "app.js 必须复用唯一指纹实现");
+  assert.doesNotMatch(app, /const signature = `\$\{sessionID\}:/, "不得在 app.js 复制第二份指纹判据");
 });
 
 test("流式正文只允许 patch 稳定消息的 body；外壳变化仍走 keyed 替换", () => {

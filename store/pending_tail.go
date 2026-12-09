@@ -1,6 +1,8 @@
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -28,6 +30,7 @@ const (
 	PendingTailRecovered   = storesession.PendingTailRecovered
 	PendingTailGap         = storesession.PendingTailGap
 	PendingTailDiscarded   = storesession.PendingTailDiscarded
+	PendingTailIncomplete  = storesession.PendingTailIncomplete
 )
 
 // PendingTailReport 是一次草稿尾部探测/恢复的结果快照。
@@ -48,12 +51,17 @@ func (store *storeEngine) messageShardFilesLocked(key Key) ([]string, error) {
 // messageMu）。返回的 duplicate=true 表示同一 seq 被多个分片承载（数据
 // 层面的不一致，只能报告不能发布）。
 func (store *storeEngine) pendingTailLocked(key Key, head messageHead) ([]Event, []string, bool, error) {
-	dir := store.messageDir(key)
+	return scanPendingTailAt(store.messageDir(key), head)
+}
+
+// scanPendingTailAt 是草稿段读取的唯一实现（会话目录寻址，不依赖 Key/锁）：
+// 启动扫描按枚举出的会话根调用它，普通探测按 key 调用 pendingTailLocked。
+func scanPendingTailAt(dir string, head messageHead) ([]Event, []string, bool, error) {
 	indexed := make(map[string]shardInfo, len(head.Shards))
 	for _, shard := range head.Shards {
 		indexed[filepath.Clean(shard.Path)] = shard
 	}
-	names, err := store.messageShardFilesLocked(key)
+	names, err := storesession.ListMessageShardFiles(dir)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -95,11 +103,6 @@ func (store *storeEngine) pendingTailLocked(key Key, head messageHead) ([]Event,
 	return rows, extra, duplicate, nil
 }
 
-// classifyPendingTail 判定草稿尾部的可恢复性（基座校验）。
-func classifyPendingTail(head messageHead, rows []Event, duplicate bool) (string, string) {
-	return storesession.ClassifyPendingTail(head.LastSeq, rows, duplicate)
-}
-
 // pendingTailReportLocked 是探测的锁内实现。
 func (store *storeEngine) pendingTailReportLocked(key Key) (PendingTailReport, error) {
 	head, err := store.readMessageHeadLocked(key)
@@ -110,11 +113,12 @@ func (store *storeEngine) pendingTailReportLocked(key Key) (PendingTailReport, e
 	if err != nil {
 		return PendingTailReport{}, err
 	}
-	status, reason := classifyPendingTail(head, rows, duplicate)
+	status, reason := storesession.ClassifyDeclaredPendingTail(head, rows, duplicate)
 	report := PendingTailReport{
 		SessionID:   key.SessionID,
 		Status:      status,
 		HeadSeq:     head.LastSeq,
+		PendingSeq:  head.PendingSeq,
 		Rows:        rows,
 		ExtraShards: extra,
 		Reason:      reason,
@@ -203,7 +207,71 @@ func (store *storeEngine) appendDraftRowsLocked(key Key, commitID string, rows [
 		last := written[len(written)-1]
 		locks.draftTail.Store(&last)
 	}
+	// 整段写盘成功后再打「完整提交意图」标记：重启/正常关闭据此决定发布还是丢弃。
+	if err := markPendingTailLocked(store, key, head, base, delta); err != nil {
+		return nil, err
+	}
 	return delta, nil
+}
+
+// markPendingTailLocked 把整段草稿的末 seq 与校验和写进 head（不推进发布点：
+// LastSeq/Shards/TotalRows 原样）。
+//
+// 校验和是**增量**的：连续草稿快照在上一段哈希状态上续写本次 delta，因此
+// 每次 append 不需要重读/重解草稿分片（结构门禁 TestDraftSnapshotReusesTailPointer
+// 钉住这一点）；只有在进程内哈希状态缺失（重启后遇到未标记草稿段）时才
+// 回退为按盘上草稿段重建一次。
+//
+// 失败即上报：行已写盘但标记没落盘时，重启会走「旧 head 兼容路径」而不是
+// 静默把未声明段当完整提交。
+func markPendingTailLocked(store *storeEngine, key Key, head messageHead, base uint64, delta []Event) error {
+	if len(delta) == 0 {
+		return nil
+	}
+	locks := store.locks(key)
+	hasher := locks.pendingHash
+	if hasher == nil || locks.pendingNext != base+1 {
+		if base != head.LastSeq {
+			// 发布点之后已有未标记草稿行：只能从盘上重建一次哈希基底。
+			rows, _, duplicate, err := store.pendingTailLocked(key, head)
+			if err != nil {
+				dropPendingDraftState(locks)
+				return err
+			}
+			if duplicate {
+				dropPendingDraftState(locks)
+				return fmt.Errorf("session storage: pending-tail 标记失败：草稿段存在重复 seq（多个分片承载同一 seq）")
+			}
+			hasher = sha256.New()
+			storesession.UpdatePendingTailChecksum(hasher, rows)
+		} else {
+			hasher = sha256.New()
+		}
+	}
+	storesession.UpdatePendingTailChecksum(hasher, delta)
+	marked := head
+	marked.PendingSeq = delta[len(delta)-1].Seq
+	marked.PendingSHA256 = hex.EncodeToString(hasher.Sum(nil))
+	now := time.Now().UTC()
+	if _, err := publishMessageHead(store, key, head.LastCommitID, marked, now); err != nil {
+		dropPendingDraftState(locks)
+		return err
+	}
+	locks.pendingHash = hasher
+	locks.pendingNext = marked.PendingSeq + 1
+	store.rememberMessageAnchor(key, marked)
+	return nil
+}
+
+// dropPendingDraftState 作废该会话的草稿尾增量状态（发布/丢弃/reap/写失败后
+// 都必须调用：下一段草稿必须重新建立哈希基底）。
+func dropPendingDraftState(locks *sessionModuleLocks) {
+	if locks == nil {
+		return
+	}
+	locks.draftTail.Store(nil)
+	locks.pendingHash = nil
+	locks.pendingNext = 0
 }
 
 // appendDraftRows 是 appendDraftRowsLocked 的加锁入口（逐步 append 的公开面）。
@@ -255,17 +323,34 @@ func (store *storeEngine) recoverPendingTail(key Key) (PendingTailReport, error)
 //
 // 与提交路径的差别只有一处：**不做 reap**——草稿行正是本次要保留的内容。
 func (store *storeEngine) publishPendingTailLocked(key Key, head messageHead, rows []Event) error {
-	dir := store.messageDir(key)
-	names, err := store.messageShardFilesLocked(key)
+	published, err := buildPendingTailPublish(store.messageDir(key), head, rows)
 	if err != nil {
 		return err
+	}
+	now := time.Now().UTC()
+	if _, err := publishMessageHead(store, key, published.LastCommitID, published, now); err != nil {
+		return err
+	}
+	dropPendingDraftState(store.locks(key))
+	store.rememberMessageAnchor(key, published)
+	return nil
+}
+
+// buildPendingTailPublish 是「把草稿段提升为已发布」的唯一 head 组装实现：
+// 从会话 message 目录重建分片索引 → ApplyPendingTailHead（发布点前移、清
+// pending 标记）。调用方只负责选择 head 的发布地址（key 或显式会话根）。
+func buildPendingTailPublish(dir string, head messageHead, rows []Event) (messageHead, error) {
+	names, err := storesession.ListMessageShardFiles(dir)
+	if err != nil {
+		return messageHead{}, err
 	}
 	shards := make([]shardInfo, 0, len(names))
 	total := uint64(0)
 	for _, name := range names {
-		fileRows, err := readMessageRowsFileAt(filepath.Join(dir, name))
+		path := filepath.Join(dir, name)
+		fileRows, err := readMessageRowsFileAt(path)
 		if err != nil {
-			return err
+			return messageHead{}, err
 		}
 		if len(fileRows) == 0 {
 			continue
@@ -275,20 +360,12 @@ func (store *storeEngine) publishPendingTailLocked(key Key, head messageHead, ro
 			FromSeq: fileRows[0].Seq,
 			ToSeq:   fileRows[len(fileRows)-1].Seq,
 			Count:   len(fileRows),
-			SHA256:  fileSHA256(filepath.Join(dir, name)),
-			Bytes:   fileSize(filepath.Join(dir, name)),
+			SHA256:  fileSHA256(path),
+			Bytes:   fileSize(path),
 		})
 		total += uint64(len(fileRows))
 	}
-	now := time.Now().UTC()
-	commitID := ""
-	head = storesession.ApplyPendingTailHead(head, rows, shards, total, commitID, now)
-	if _, err := publishMessageHead(store, key, head.LastCommitID, head, now); err != nil {
-		return err
-	}
-	store.locks(key).draftTail.Store(nil)
-	store.rememberMessageAnchor(key, head)
-	return nil
+	return storesession.ApplyPendingTailHead(head, rows, shards, total, "", time.Now().UTC()), nil
 }
 
 // discardPendingTail 显式清理草稿尾部（与提交路径 reap 的清理口径一致），
@@ -300,15 +377,31 @@ func (store *storeEngine) discardPendingTail(key Key) (PendingTailReport, error)
 	if err != nil {
 		return PendingTailReport{}, err
 	}
-	if len(report.Rows) == 0 {
-		return report, nil
-	}
 	head, err := store.readMessageHeadLocked(key)
 	if err != nil {
 		return PendingTailReport{}, err
 	}
-	if err := store.reapUnpublishedLocked(key, head); err != nil {
-		return PendingTailReport{}, err
+	needReap := len(report.Rows) > 0
+	needClear := head.PendingSeq > 0 || head.PendingSHA256 != ""
+	if !needReap && !needClear {
+		return report, nil
+	}
+	if needReap {
+		if err := store.reapUnpublishedLocked(key, head); err != nil {
+			return PendingTailReport{}, err
+		}
+	}
+	if needClear {
+		// 丢弃是显式动作：pending 标记必须一起清掉，否则下一次重启会把
+		// 「已无行可读」当成又一次半截提交。
+		cleared := head
+		cleared.PendingSeq = 0
+		cleared.PendingSHA256 = ""
+		now := time.Now().UTC()
+		if _, err := publishMessageHead(store, key, cleared.LastCommitID, cleared, now); err != nil {
+			return PendingTailReport{}, err
+		}
+		store.rememberMessageAnchor(key, cleared)
 	}
 	report.Status = PendingTailDiscarded
 	report.Reason = fmt.Sprintf("显式丢弃 %d 行草稿（%s）", len(report.Rows), report.Reason)

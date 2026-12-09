@@ -6,6 +6,21 @@
 
 覆盖：`retention*.go`、`pending_tail*.go`、`lifecycle*.go`、`queue_consume*.go`；未归属文件由覆盖自检拦下。
 
+## 草稿段：发布点、完整提交标记与启动/关闭处置
+
+- `head.last_seq` 是**唯一发布点**：`seq > last_seq` 的行对读者不可见。
+- 草稿 append 成功后写者把 `pending_seq`（整段末行）与 `pending_sha256`（整段
+  校验和）写进 message head；两者只是「完整提交意图」，不改变发布点语义。
+- 数据根打开时 `pending_tail_startup.go` 扫描带标记的 head：标记与盘上草稿段
+  完全一致 → 发布（推进 `last_seq` 并清标记）；否则 → 半截提交，显式丢弃并
+  在日志点名会话、`pending_seq`、盘上区间与原因。活租约（未过期的 holder）
+  会话跳过；旧 head（无 `pending_seq`）跳过，继续由应用层冷加载恢复协议处理。
+- `Router.Close` 正常关闭前 flush 本进程写过的完整草稿段；半截段保留给下一次
+  启动扫描判定，不在关闭路径隐式丢弃。
+- 显式入口不变：`recoverPendingTail` 只发布（标记不符时返回 `incomplete`，
+  不清理）；`discardPendingTail` 才清理，并同时清掉 pending 标记。
+
+
 ## 文件与函数索引
 
 > 由源码 doc 注释自动提取（首行摘要）；描述源码行为，与实现保持同步。

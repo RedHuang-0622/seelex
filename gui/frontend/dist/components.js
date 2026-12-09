@@ -76,11 +76,10 @@ function insertCompactionFrontier(items, anchor) {
 }
 
 // renderCompactionFrontierRow 渲染「以上已压缩」分界行：左右两条虚线夹一枚说明牌，
-// 牌上是三件事——线在哪（label）、上方原文还能不能读（hint，明写不靠悬停）、帧正文
-// 怎么打开（按钮）。入口只携带 data 属性（data-compact-frame-ref），由 app.js 的
-// document 级委托接住——组件不持有 invoke 依赖（同排队卡片的动作按钮）。
+// 牌上是三件事——线在哪（label）、上方原文还能不能读（hint，明写不靠悬停）、以及
+// 额外的 note。**不再提供帧正文入口**（2026-12）：前端不保留压缩栈组件与帧正文
+// 读取能力，压缩帧的检索由后端按栈/ref 负责；这里只陈述"分界在哪"。
 function renderCompactionFrontierRow(anchor) {
-  const frameRef = String(anchor.frameRef || "");
   const label = String(anchor.label || "");
   const note = String(anchor.note || "");
   return `<div class="conversation-compaction-frontier" data-conversation-key="${COMPACTION_FRONTIER_KEY}" data-wheel-kind="system" data-wheel-label="${escapeHtml(label)}" title="${escapeHtml(String(anchor.title || label))}">
@@ -89,7 +88,6 @@ function renderCompactionFrontierRow(anchor) {
         <strong class="conversation-compaction-frontier-label">${escapeHtml(label)}</strong>
         <em class="conversation-compaction-frontier-hint">分界以上的原文仍在下方，可继续上翻阅读；只是不再随请求发给模型</em>
         ${note ? `<span class="conversation-compaction-frontier-note">${escapeHtml(note)}</span>` : ""}
-        ${frameRef ? `<button type="button" class="conversation-compaction-frontier-open" data-compact-frame-ref="${escapeHtml(frameRef)}" title="按 ref ${escapeHtml(frameRef)} 读取压缩帧正文（弹出查看）">查看压缩帧正文</button>` : ""}
       </span>
       <span class="conversation-compaction-frontier-line" aria-hidden="true"></span>
     </div>`;

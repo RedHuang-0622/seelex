@@ -127,7 +127,13 @@ func (l *Layout) MetadataDir(scope Scope) string {
 
 // ModulePath returns metadata/<module>.json.
 func (l *Layout) ModulePath(scope Scope, module ModuleID) string {
-	return filepath.Join(l.MetadataDir(scope), string(module)+".json")
+	return ModulePathAt(l.SessionRoot(scope), module)
+}
+
+// ModulePathAt 返回显式会话根下的 metadata/<module>.json（路径公式的唯一实现：
+// 启动扫描没有 Scope 的 project 哈希，只能按已枚举出的会话根寻址）。
+func ModulePathAt(sessionRoot string, module ModuleID) string {
+	return filepath.Join(sessionRoot, "metadata", string(module)+".json")
 }
 
 // GuidePath returns metadata/guide.json.
@@ -266,13 +272,25 @@ func (l *Layout) Commit(scope Scope, module ModuleID, commitID string, payload a
 // Publish atomically writes a module head.
 func (l *Layout) Publish(scope Scope, module ModuleID, commitID string, payload any, updatedAt time.Time) (string, error) {
 	defer l.invalidateHeadCache(scope, module)
+	return publishHeadAt(l.ModulePath(scope, module), scope.SessionID, module, commitID, payload, updatedAt)
+}
+
+// PublishAt 在**显式会话根**下原子发布模块 head。启动扫描按目录枚举会话，
+// 手里没有 project_id（哈希不可逆），只能按会话根寻址；写入格式与 Publish
+// 共用 publishHeadAt（信封/校验和/原子替换只有一份实现）。
+func (l *Layout) PublishAt(sessionRoot, sessionID string, module ModuleID, commitID string, payload any, updatedAt time.Time) (string, error) {
+	return publishHeadAt(ModulePathAt(sessionRoot, module), sessionID, module, commitID, payload, updatedAt)
+}
+
+// publishHeadAt 是模块 head 发布的唯一实现。
+func publishHeadAt(path, sessionID string, module ModuleID, commitID string, payload any, updatedAt time.Time) (string, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("session storage: encode %s head payload: %w", module, err)
 	}
 	head := Head{
 		SchemaVersion: SchemaVersion,
-		SessionID:     scope.SessionID,
+		SessionID:     sessionID,
 		ModuleID:      module,
 		CommitID:      commitID,
 		UpdatedAt:     updatedAt,
@@ -287,7 +305,6 @@ func (l *Layout) Publish(scope Scope, module ModuleID, commitID string, payload 
 	if err != nil {
 		return "", err
 	}
-	path := l.ModulePath(scope, module)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
@@ -369,29 +386,9 @@ func (l *Layout) ReadHead(scope Scope, module ModuleID) (Head, error) {
 		}
 		return Head{}, statErr
 	}
-	data, err := storeroot.ReadSharedFile(path)
+	head, err := readHeadFile(path, scope.SessionID, module)
 	if err != nil {
 		return Head{}, err
-	}
-	var head Head
-	if err := json.Unmarshal(data, &head); err != nil {
-		return Head{}, fmt.Errorf("session storage: decode %s head %q: %w", module, path, err)
-	}
-	if head.SchemaVersion != SchemaVersion {
-		return Head{}, fmt.Errorf("session storage: %s head schema=%d want %d", module, head.SchemaVersion, SchemaVersion)
-	}
-	if head.SessionID != scope.SessionID {
-		return Head{}, fmt.Errorf("session storage: %s head session %q != %q", module, head.SessionID, scope.SessionID)
-	}
-	if head.ModuleID != module {
-		return Head{}, fmt.Errorf("session storage: head module %q != %q", head.ModuleID, module)
-	}
-	want, err := Checksum(head)
-	if err != nil {
-		return Head{}, err
-	}
-	if head.Checksum != "" && want != head.Checksum {
-		return Head{}, fmt.Errorf("session storage: %s head checksum mismatch", module)
 	}
 	if after, afterErr := os.Stat(path); afterErr == nil &&
 		after.Size() == before.Size() &&
@@ -403,6 +400,59 @@ func (l *Layout) ReadHead(scope Scope, module ModuleID) (Head, error) {
 			modTimeNano: after.ModTime().UnixNano(),
 			head:        head,
 		})
+	}
+	return head, nil
+}
+
+// ReadHeadAt 按**显式会话根**读取并校验模块 head（启动扫描用；不参与 scope
+// 缓存）。校验口径与 ReadHead 共用 validateHead，只有"期望 session_id"的来源
+// 不同：扫描手里只有信封自己的 session_id（但必须非空）。
+func (l *Layout) ReadHeadAt(sessionRoot string, module ModuleID) (Head, error) {
+	path := ModulePathAt(sessionRoot, module)
+	data, err := storeroot.ReadSharedFile(path)
+	if err != nil {
+		return Head{}, err
+	}
+	var head Head
+	if err := json.Unmarshal(data, &head); err != nil {
+		return Head{}, fmt.Errorf("session storage: decode %s head %q: %w", module, path, err)
+	}
+	if head.SessionID == "" {
+		return Head{}, fmt.Errorf("session storage: %s head %q has empty session_id", module, path)
+	}
+	return validateHead(head, path, head.SessionID, module)
+}
+
+// readHeadFile 是模块 head 读取/校验的唯一实现（信封字段 + checksum）。
+func readHeadFile(path, sessionID string, module ModuleID) (Head, error) {
+	data, err := storeroot.ReadSharedFile(path)
+	if err != nil {
+		return Head{}, err
+	}
+	var head Head
+	if err := json.Unmarshal(data, &head); err != nil {
+		return Head{}, fmt.Errorf("session storage: decode %s head %q: %w", module, path, err)
+	}
+	return validateHead(head, path, sessionID, module)
+}
+
+// validateHead 校验信封身份与校验和。
+func validateHead(head Head, path, sessionID string, module ModuleID) (Head, error) {
+	if head.SchemaVersion != SchemaVersion {
+		return Head{}, fmt.Errorf("session storage: %s head schema=%d want %d", module, head.SchemaVersion, SchemaVersion)
+	}
+	if head.SessionID != sessionID {
+		return Head{}, fmt.Errorf("session storage: %s head session %q != %q", module, head.SessionID, sessionID)
+	}
+	if head.ModuleID != module {
+		return Head{}, fmt.Errorf("session storage: head module %q != want %q", head.ModuleID, module)
+	}
+	want, err := Checksum(head)
+	if err != nil {
+		return Head{}, err
+	}
+	if head.Checksum != "" && want != head.Checksum {
+		return Head{}, fmt.Errorf("session storage: %s head checksum mismatch", module)
 	}
 	return head, nil
 }

@@ -23,6 +23,7 @@ import (
 	storerole "github.com/RedHuang-0622/seelex/store/role"
 	storeroot "github.com/RedHuang-0622/seelex/store/root"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
+	"hash"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -136,6 +137,9 @@ type storeEngine struct {
 //   - stackViews 是栈通道提交时发布的不可变读投影（actor 出口），读者既不
 //     取锁也不打开文件句柄。
 type sessionModuleLocks struct {
+	// key 是创建本会话锁集时的会话键：关闭时 flush 草稿段需要它（会话根到
+	// Key 不能反解——项目目录名是哈希）。
+	key        Key
 	stackViews [4]atomic.Pointer[stackView]
 	// anchor 是 message 通道最近一次发布的坐标（栈通道取锚用，避免打开
 	// metadata/message.json）。
@@ -143,6 +147,11 @@ type sessionModuleLocks struct {
 	// draftTail 是周期草稿快照的末分片指针。它只缓存索引已核对的
 	// shardInfo，使连续 `(left,right]` 快照不需要反复解码同一分片。
 	draftTail atomic.Pointer[shardInfo]
+	// pendingHash / pendingNext 是草稿段校验和的**增量**状态：连续 append 时
+	// 直接在上一段哈希上续写（不重读分片）；pendingNext 是"下一行期望 seq"
+	// （即已哈希行的末 seq+1），对不上就重建。
+	pendingHash hash.Hash
+	pendingNext uint64
 }
 
 // readSelfHealHook 是自愈读的测试钩子：head 首次校验失败后、重读前被
@@ -190,7 +199,7 @@ func (store *storeEngine) locks(key Key) *sessionModuleLocks {
 	if locks = store.sessionMu[id]; locks != nil {
 		return locks
 	}
-	locks = &sessionModuleLocks{}
+	locks = &sessionModuleLocks{key: key}
 	store.sessionMu[id] = locks
 	return locks
 }

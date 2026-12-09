@@ -19,6 +19,9 @@ const chatSource = (await readFile(new URL("./chat-view.js", import.meta.url), "
   .replace('"./components.js"', `"${dataURL("export function renderConversationModel(messages, chat, draft) { return { messages, chat, draft, items: [] }; } export function renderConversationLoading(mode) { return '<section data-session-loading=\"' + mode + '\"></section>'; } export function renderMessageQueue() { return ''; }")}"`)
   // 压缩分界（会话单例的那条虚线）不参与输入区锁：这里只钉住导入解析，返回"无分界"。
   .replace('"./compaction-format.js"', `"${dataURL("export function conversationCompactionAnchor() { return null; }")}"`)
+  // 活动状态横幅同样不参与输入区锁：桩掉（chat-view.js 新增的 import 必须在这里登记，
+  // 否则 data: URL 无法解析相对 import，整个用例连跑都跑不到）。
+  .replace('"./activity-status.js"', `"${dataURL("export function deriveActivityStatus() { return null; } export function renderActivityBanner() { return ''; }")}"`)
   .replace('"./protocol.js"', `"${dataURL("export function historyWindowed() { return false; }")}"`);
 const { createChatView } = await import(dataURL(chatSource));
 

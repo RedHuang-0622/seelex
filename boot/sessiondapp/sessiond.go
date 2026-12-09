@@ -19,6 +19,7 @@ import (
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	"github.com/RedHuang-0622/seelex/internal/startup"
 	kernelevent "github.com/RedHuang-0622/seelex/kernel/event"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
 )
@@ -132,6 +133,22 @@ func RunSessiond(opts SessiondOptions) (*SessiondApp, error) {
 	if !ok {
 		return nil, fmt.Errorf("--role=%q 未登记角色装配表（已登记：%s）",
 			normalized.Role, strings.Join(shared.RoleAssemblyRoles(), "|"))
+	}
+	// 数据根装配：绝对化一次 + 启动首行回显 + 与 hub 记录的根比对。
+	// 不一致直接拒绝（点名两个根），避免"从不同目录启动落到不同数据根"。
+	if strings.TrimSpace(normalized.StorePath) != "" {
+		storeRoot, err := startup.ResolveSessionStorageRoot(normalized.StorePath)
+		if err != nil {
+			return nil, fmt.Errorf("boot: sessiond 的 -store 解析失败：%w", err)
+		}
+		normalized.StorePath = storeRoot.StorePath
+		_, _ = fmt.Fprintf(normalized.Out, "session storage root=%s\n", storeRoot.StorePath)
+		for _, line := range storeRoot.Warnings() {
+			_, _ = fmt.Fprintln(normalized.Out, line)
+		}
+		if err := startup.CheckSessionRootMarker(normalized.StateDir, storeRoot, "sessiond"); err != nil {
+			return nil, err
+		}
 	}
 	normalized.warn(given)
 	return &SessiondApp{opts: normalized, wiring: wiring, role: table}, nil

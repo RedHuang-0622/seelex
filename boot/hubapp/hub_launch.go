@@ -96,6 +96,15 @@ func NewSessiondLauncher(opts SessiondLauncherOptions) (*SessiondLauncher, error
 			opts.DotBinary = candidate
 		}
 	}
+	// 传给子进程的 --store 必须是绝对路径：sessiond 运行在独立进程里，不能再
+	// 按自己的 CWD 解析相对值（否则不同目录启动会落到不同数据根）。
+	if strings.TrimSpace(opts.StorePath) != "" {
+		if storeRoot, storeErr := startup.ResolveSessionStorageRoot(opts.StorePath); storeErr == nil {
+			opts.StorePath = storeRoot.StorePath
+		} else {
+			return nil, storeErr
+		}
+	}
 	return &SessiondLauncher{opts: opts}, nil
 }
 
@@ -244,6 +253,22 @@ func (l *SessiondLauncher) Launch(ctx context.Context, request apphub.LaunchRequ
 // 返回 nil 不报错：hub 可以"只能被驱动用、不能自己拉宿主"（例如手工起了宿主
 // 的排障场景），此时唤醒会显式回 HOST_UNREACHABLE 而不是默默什么都不做。
 func HubHostLauncher(opts HubOptions) apphub.HostLauncher {
+	// 数据根在**入口最早处**绝对化并回显：这是真实进程启动的第一行（RunHub
+	// 看到 launcher 已装配就不再重复打印），也是传给 sessiond 的权威值。
+	if strings.TrimSpace(opts.StorePath) != "" {
+		if storeRoot, err := startup.ResolveSessionStorageRoot(opts.StorePath); err == nil {
+			opts.StorePath = storeRoot.StorePath
+			fmt.Fprintf(orStdout(opts.Out), "session storage root=%s\n", storeRoot.StorePath)
+			for _, line := range storeRoot.Warnings() {
+				fmt.Fprintln(orStdout(opts.Out), line)
+			}
+		}
+	}
+	if strings.TrimSpace(opts.StateDir) == "" {
+		// 与 RunHub 的默认值同源：sessiond 必须拿到同一个 state-dir 才能比对
+		// session-root 标记。
+		opts.StateDir = DefaultHubStateDir()
+	}
 	// 宿主输出落盘（冷启动观测）：数据根 = StorePath 的父目录，与 LedgerRoot
 	// 的取法同一口径。拿不到数据根（hub 没带 --store-path）就维持旧行为（丢弃），
 	// 日志建不了也只降级——观测面坏了不能把唤醒路堵死。

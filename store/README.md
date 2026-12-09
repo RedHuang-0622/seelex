@@ -59,6 +59,16 @@ Board、聊天正文或 `SessionRecord.Tasks` 当作第二事实源。根 `store
 后续快照复用 `shardInfo`，不再反复解码整个 JSONL；普通提交、reap、LRU
 回收会清掉该指针。草稿行仍不推进 head，冷加载由 pending-tail 协议恢复。
 
+**草稿段完整提交标记（2026-12-09）**：每次草稿 append 成功后，写者在 message head
+里留下 `pending_seq`（整段末行）与 `pending_sha256`（整段行的增量校验和，
+`store/session.PendingTailChecksum`）。它**不是新的发布点**——`last_seq` 仍是读者
+可见边界。数据根打开时 `store/pending_tail_startup.go` 扫描带标记的 head：盘上草稿段
+与标记完全一致 → 显式发布（推进 `last_seq`、清标记）；否则视为半截提交，显式丢弃
+多余行并留日志诊断。`Router.Close` 正常关闭时先 flush 本进程写过的完整草稿段。
+旧 head 没有这两个字段（omitempty）→ 启动扫描不碰，仍走原 pending-tail 冷加载
+协议；实现与用例见 `pending_tail.go`、`pending_tail_startup.go`、
+`pending_tail_startup_test.go`。
+
 ## Unified partition and shard contract
 
 The JSON v8 backend partitions first by `project_id`, then isolates `session_id`,

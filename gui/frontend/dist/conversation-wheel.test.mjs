@@ -386,19 +386,19 @@ test("wheel guide: question and final LLM summary have distinct contrast layers"
   assert.doesNotMatch(css, /\.conversation-wheel::before/);
 });
 
-test("wheel index: �������Ϊ��ʱ�����˻� DOM �û��У������ǹص�����", () => {
+test("wheel index: 后端索引为空时必须退回 DOM 用户行，而不是关掉回退", () => {
   const dom = [{ round: 1, messageID: "m1", summary: "a" }, { round: 2, messageID: "m2", summary: "b" }];
-  // �¹ʿھ���indexReady=true ���������� 0 �� �� ��ȥ��������֧ = �̶ȱ���ա�
+  // 事故口径：indexReady=true 但索引返回 0 条 → 过去走索引分支 = 刻度表恒空。
   const empty = wheelInputSource({ items: [], window: { offset: 0, count: 0 } }, dom);
   assert.equal(empty.source, "dom");
   assert.equal(empty.inputs.length, 2);
   assert.equal(empty.window, null);
-  // ��������Ŀ �� ��������������δ���ص������ִΣ���
+  // 索引有条目 → 用索引（它覆盖未加载的早期轮次）。
   const indexed = wheelInputSource({ items: [{ round: 1, messageID: "m1" }], window: { offset: 0, count: 5 } }, dom);
   assert.equal(indexed.source, "index");
   assert.equal(indexed.inputs.length, 1);
   assert.deepEqual(indexed.window, { offset: 0, count: 5 });
-  // ������ûװ�䣨null���� �˻� DOM��
+  // 索引面没装配（null）→ 退回 DOM。
   assert.equal(wheelInputSource(null, dom).source, "dom");
   assert.equal(wheelInputSource(undefined, []).inputs.length, 0);
 });
@@ -409,4 +409,71 @@ test("wheel guide: the rail is the conversation column right sibling", async () 
   assert.doesNotMatch(src, /insertBefore\(rail, container\)/, "不得留在左列");
   // 轨道可视高三层兜底：track → rail → container，避免 trackHeight=0 判空。
   assert.match(src, /trackHeight:\s*track\.clientHeight \|\| rail\.clientHeight \|\| container\.clientHeight/);
+});
+
+test("wheel index: a dash the index window excludes is loaded when the DOM has its row", async () => {
+  // 前提：索引的 loaded 只反映 sessiond 自己的窗口（生产里是 200 条），GUI 可能
+  // 已经翻出更大的窗口。于是索引说 loaded=false，DOM 里其实已经有这一行——
+  // DOM 是"这条输入现在能不能直接定位"的唯一事实来源。
+  const { items, window } = normalizeInputIndex(indexItems([1, 2, 3], {
+    windowOffset: 40, windowCount: 10, total: 60, windowSize: 10, offsets: [1, 2, 45]
+  }));
+  assert.deepEqual(items.map(item => item.loaded), [false, false, false]);
+  const { rounds } = inputDashes(items, [domRow("message:m1", "user", 0), domRow("message:m2", "user", 300)], {
+    scrollHeight: 2000, trackHeight: 400, window
+  });
+  assert.deepEqual(rounds.map(round => round.loaded), [true, true, false]);
+  assert.deepEqual(rounds.map(round => round.domPresent), [true, true, false]);
+  // 点击已被 DOM 覆盖的刻度：直接滚动定位，不进入回读通道（locateInput 不被调用）。
+  const decision = planInputLocate(rounds, 1, { windowOffset: 40, windowSize: 10 });
+  assert.equal(decision.action, "scroll");
+  let reads = 0;
+  const node = { classList: { add() {}, remove() {} }, scrollIntoView() {} };
+  const ok = await locateInput(decision, {
+    findNode: () => node,
+    loadPage: () => { reads += 1; return true; },
+    schedule: () => {}
+  });
+  assert.equal(ok, true);
+  assert.equal(reads, 0, "DOM 里已经有这条输入，点击不得触发回读");
+});
+
+test("wheel index: a dash outside both the index window and the DOM still reads back", async () => {
+  const { items, window } = normalizeInputIndex(indexItems([1, 2, 3], {
+    windowOffset: 40, windowCount: 10, total: 60, windowSize: 10, offsets: [1, 2, 45]
+  }));
+  const { rounds } = inputDashes(items, [domRow("message:m1", "user", 0), domRow("message:m2", "user", 300)], {
+    scrollHeight: 2000, trackHeight: 400, window
+  });
+  assert.equal(rounds[2].loaded, false);
+  assert.equal(rounds[2].domPresent, false);
+  const decision = planInputLocate(rounds, 3, { windowOffset: 40, windowSize: 10 });
+  assert.equal(decision.action, "read-back");
+  let reads = 0;
+  const node = { classList: { add() {}, remove() {} }, scrollIntoView() {} };
+  const ok = await locateInput(decision, {
+    findNode: () => (reads >= 1 ? node : null),
+    loadPage: () => { reads += 1; return true; },
+    schedule: () => {}
+  });
+  assert.equal(ok, true);
+  assert.equal(reads, 1, "DOM 里没有这条输入，点击必须走回读");
+});
+
+test("wheel index: a backend-loaded dash keeps that fact without breaking read-back", () => {
+  // 反向覆盖：DOM 只决定"能不能直接滚过去"，不能把后端"已加载"的事实抹成未加载。
+  const payload = indexItems([1, 2], { windowOffset: 0, windowCount: 2, total: 2, windowSize: 2 });
+  payload.items[0].loaded = true;
+  const { items, window } = normalizeInputIndex(payload);
+  const { rounds } = inputDashes(items, [domRow("message:m2", "user", 400)], {
+    scrollHeight: 1000, trackHeight: 400, window
+  });
+  assert.equal(rounds[0].loaded, true, "后端 loaded 必须保留，不能被 DOM 覆盖成未加载");
+  assert.equal(rounds[0].domPresent, false);
+  // 但 DOM 里没有可滚动的行：点击照旧回读，后端 loaded=true 的点击行为不变。
+  assert.equal(planInputLocate(rounds, 1, { windowOffset: 0, windowSize: 2 }).action, "read-back");
+  // 后端 loaded=true 且 DOM 有行：仍是直接滚动（行为不变）。
+  assert.equal(rounds[1].loaded, true);
+  assert.equal(rounds[1].domPresent, true);
+  assert.equal(planInputLocate(rounds, 2, { windowOffset: 0, windowSize: 2 }).action, "scroll");
 });

@@ -143,6 +143,16 @@ func Run(deps Dependencies, config Options) error {
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
+		// 原生文件拖放：Windows 侧走 WebView2 的 postMessageWithAdditionalObjects
+		// 拿真实路径，再以 "wails:file-drop" 事件回给 window.runtime.OnFileDrop
+		// （前端在 app.js 里注册，drop target 由 --wails-drop-target 声明）。
+		//
+		// 为什么必须是原生：HTML5 File 在微信 / 临时文件场景可能拿不到字节，
+		// 而路径能让宿主当场读盘。它与 HTML5 通道并存，去重在前端按
+		// (name,size,mtime)+200ms 做，不在 Go 侧再维护一份"哪条通道先到"的状态。
+		DragAndDrop: &wailsoptions.DragAndDrop{
+			EnableFileDrop: true,
+		},
 		// 窗底 = 默认外观（glass 皮肤 · 浅色冷雾）的兜底底色，消除未透明回落时的首帧闪色。
 		BackgroundColour: defaultWindowBackgroundColour(),
 		OnStartup: func(ctx context.Context) {

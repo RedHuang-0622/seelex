@@ -1102,3 +1102,285 @@ test("computeMessageWindow 仅统计对话消息：153 次工具调用不撑大�
     atTail: true
   });
 });
+
+// ── 2026-12-09 四条相邻缺口（fc940a7a 之后）───────────────────────────────
+// 1) turn 级 settled 误跳过：另一条同轮 assistant 行让整轮 assistantSettled 为真，
+//    于是同名临时行即使还是空占位也被跳过，live 正文丢失。改为逐行 rowSettled。
+test("同轮权威另有 assistant 行且同名临时行为空时，不跳过 turn:<id>:assistant 并镜像 live 正文", async () => {
+  const client = createGUIClient({
+    loadSnapshot: async () => liveStreamSnapshot(1, [], { running: true, request_id: "T1" }),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T1",
+    kind: "turn.started", payload: { turn_id: "T1", input: "q" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 2, revision: 3, request_id: "T1",
+    kind: "item.delta", payload: { turn_id: "T1", delta: "hello" }
+  });
+  // 同轮另有 assistant 行（message-9）覆盖了流式正文，但同名临时行仍是空占位。
+  assert.equal(client.acceptSnapshot(liveStreamSnapshot(50, [
+    { id: "turn:T1:user", role: "user", content: "q" },
+    { id: "turn:T1:assistant", role: "assistant", content: "" },
+    { id: "message-9", role: "assistant", content: "hello there", turn_id: "T1" }
+  ], { running: true, request_id: "T1" })), true);
+  const rows = client.current().conversation.filter(message => message.id === "turn:T1:assistant");
+  assert.equal(rows.length, 1, "同名临时行只能有一条");
+  assert.equal(rows[0].content, "hello",
+    "权威同名行是空占位时不得整轮跳过：必须镜像已流式显示的 live 正文");
+});
+
+// 2) 新回合无条件替换 liveTurn：上一回合终态未收编时，它的行会被下一回合顶掉。
+// 改为有界 activeTurns（最多 2 条）依次叠加，并按 turn id 逐条退役。
+test("T1 终态未收编时开始 T2：两轮行同时可见，T1 到位后只退役 T1", async () => {
+  const client = createGUIClient({
+    // 对账刷新拿到的是更旧的基线：被 revision/last_seq 门限拒收，不改变视图。
+    loadSnapshot: async () => liveStreamSnapshot(1, [], { running: false }),
+    onSnapshot() {},
+    onIncremental() {},
+    onTurnUnsettled() {},
+    terminalChatWaitMs: 0,
+    terminalReconcileRetries: 0,
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T1",
+    kind: "turn.started", payload: { turn_id: "T1", input: "q1" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 2, revision: 3, request_id: "T1",
+    kind: "item.delta", payload: { turn_id: "T1", delta: "A1" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 3, revision: 4, request_id: "T1",
+    kind: "turn.completed", payload: { turn_id: "T1" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 4, revision: 5, request_id: "T2",
+    kind: "turn.started", payload: { turn_id: "T2", input: "q2" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 5, revision: 6, request_id: "T2",
+    kind: "item.delta", payload: { turn_id: "T2", delta: "B2" }
+  });
+
+  // 权威刷新还没有收编任何一轮：两轮的 live 行必须同时可见。
+  assert.equal(client.acceptSnapshot(liveStreamSnapshot(20, [], { running: true, request_id: "T2" })), true);
+  const visible = client.current().conversation.map(message => `${message.id}:${message.content}`);
+  assert.ok(visible.includes("turn:T1:assistant:A1"), `T1 行不得被 T2 开始顶掉：${visible.join(" | ")}`);
+  assert.ok(visible.includes("turn:T2:assistant:B2"), `T2 行必须在：${visible.join(" | ")}`);
+
+  // 权威收编 T1（T2 仍在运行）：只退役 T1，T2 的 live 行必须保留。
+  assert.equal(client.acceptSnapshot(liveStreamSnapshot(21, [
+    { id: "m1", role: "user", content: "q1", turn_id: "T1" },
+    { id: "m2", role: "assistant", content: "A1 done", turn_id: "T1" }
+  ], { running: true, request_id: "T2" })), true);
+  const after = client.current().conversation;
+  assert.equal(after.some(message => message.id === "turn:T1:assistant"), false, "T1 到位后只退役 T1");
+  assert.equal(after.find(message => message.id === "m2")?.content, "A1 done", "T1 的权威行必须留下");
+  assert.equal(after.find(message => message.id === "turn:T2:assistant")?.content, "B2",
+    "T2 还没收编，live 行不得被 T1 的退役连带清掉");
+});
+
+// 3) rememberLiveTurnEvent 在 delivery_seq 去重之前运行：同一 delta 信封投递两次
+// 会在 liveTurn 里叠加两遍。改为去重之后记录，并按 (message_id, source_seq)
+// 记录已应用 delta（跨 delivery_seq 的重放也只应用一次）。
+test("同一条 message.delta 投递两次（含 (message_id, source_seq) 重放）正文只加一次", async () => {
+  const client = createGUIClient({
+    loadSnapshot: async () => ({
+      protocol_version: 1, revision: 1, session: { id: "session-delta" },
+      conversation: [{ id: "message-3", role: "assistant", content: "" }],
+      chat: { running: true, request_id: "T1" },
+      runtime: {}
+    }),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T1",
+    kind: "turn.started", payload: { turn_id: "T1", input: "q" }
+  });
+  const delta = {
+    protocol_version: 1, seq: 10, source_seq: 10, delivery_seq: 2, revision: 3, request_id: "T1",
+    kind: "message.delta", payload: { message_id: "message-3", delta: "hello" }
+  };
+  await client.handleEvent(delta);
+  await client.handleEvent({ ...delta });
+  await client.handleEvent({ ...delta, delivery_seq: 3 });
+  assert.equal(
+    client.current().conversation.find(message => message.id === "message-3")?.content,
+    "hello",
+    "同一 (message_id, source_seq) 的 delta 无论投递几次都只能应用一次"
+  );
+  assert.equal(client.appliedSeq(), 3, "重复投递按投递序号推进水位，但不能重复应用正文");
+});
+
+// 4) revision floor 只看 revision：同会话内 revision 回落但持久水位（last_seq /
+// conversation_revision）更高的快照是更新的权威事实，必须接受；只有同一订阅代
+// 内 revision 与 last_seq 都不更大才拒收。acceptBaseline 允许 revision 归零。
+test("低 revision + 高 last_seq 快照被接受，双低仍拒收，acceptBaseline 允许 revision 归零", () => {
+  const floorSnapshot = (revision, conversationRevision = 0, sessionID = "session-floor") => ({
+    protocol_version: 1,
+    revision,
+    conversation_revision: conversationRevision,
+    session: { id: sessionID },
+    conversation: [],
+    chat: { running: false },
+    runtime: {}
+  });
+  const client = createGUIClient({
+    loadSnapshot: async () => floorSnapshot(1, 1),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+
+  assert.equal(client.acceptSnapshot(floorSnapshot(10, 100)), true, "基线快照必须接受");
+  assert.equal(
+    client.acceptSnapshot({ ...floorSnapshot(8), last_seq: 120 }),
+    true,
+    "同会话 revision 更小但 last_seq 更大的快照是更新事实，必须接受"
+  );
+  assert.equal(
+    client.acceptSnapshot(floorSnapshot(7, 110)),
+    false,
+    "同一订阅代内 revision 与 last_seq 都不更大才是陈旧快照"
+  );
+  assert.equal(
+    client.acceptBaseline(floorSnapshot(0, 0)),
+    true,
+    "订阅换代基线允许 revision 归零，不得被旧 revision 拦下"
+  );
+});
+
+// 2b) 有界 activeTurns 的溢出口：第三回合开始时，最老的终态回合被强制退役，
+// 不能无限滞留 overlay；退役事实必须进诊断（turnOverflows / lastTurnOverflow）。
+test("activeTurns 超限时强制退役最老的终态回合并留下诊断", async () => {
+  const diags = [];
+  const client = createGUIClient({
+    loadSnapshot: async () => liveStreamSnapshot(1, [], { running: false }),
+    onSnapshot() {},
+    onIncremental() {},
+    onDiag: diag => diags.push({ ...diag }),
+    onTurnUnsettled() {},
+    terminalChatWaitMs: 0,
+    terminalReconcileRetries: 0,
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T1",
+    kind: "turn.started", payload: { turn_id: "T1", input: "q1" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 2, revision: 3, request_id: "T1",
+    kind: "turn.completed", payload: { turn_id: "T1" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 3, revision: 4, request_id: "T2",
+    kind: "turn.started", payload: { turn_id: "T2", input: "q2" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 4, revision: 5, request_id: "T2",
+    kind: "item.delta", payload: { turn_id: "T2", delta: "B2" }
+  });
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 5, revision: 6, request_id: "T3",
+    kind: "turn.started", payload: { turn_id: "T3", input: "q3" }
+  });
+  assert.equal(client.acceptSnapshot(liveStreamSnapshot(30, [], { running: true, request_id: "T3" })), true);
+  const ids = client.current().conversation.map(message => message.id);
+  assert.equal(ids.includes("turn:T1:user"), false, "最老的终态回合 T1 已被强制退役");
+  assert.ok(ids.includes("turn:T2:assistant"), `T2 必须在：${ids.join(",")}`);
+  assert.ok(ids.includes("turn:T3:user"), `T3 必须在：${ids.join(",")}`);
+  const last = diags.at(-1) || {};
+  assert.equal(last.turnOverflows, 1, "强制退役必须计入 turnOverflows 诊断");
+  assert.match(last.lastTurnOverflow, /T1/, "诊断必须指出被退役的回合 id");
+});
+
+// 3b) 无 delivery_seq 的 delta：applyEvent 把 `!seq` 当缺口；没有 sessionEvents /
+// replay 可补时走整份刷新。这段正文尚未进权威投影，刷新兜底前后都必须由 overlay
+// 保护——否则 refresh 返回未含该行的快照时，刚流式出来的正文静默消失。
+test("无 delivery_seq 的 message.delta 在刷新兜底路径不得丢失流式正文", async () => {
+  const snapshots = [
+    {
+      protocol_version: 1, revision: 1, session: { id: "session-noseq" },
+      conversation: [{ id: "message-3", role: "assistant", content: "" }],
+      chat: { running: true, request_id: "T1" },
+      runtime: {}
+    },
+    // 缺口兜底刷新：权威快照还没带上这条持久行（提交前窗口）。
+    {
+      protocol_version: 1, revision: 2, session: { id: "session-noseq" },
+      conversation: [],
+      chat: { running: true, request_id: "T1" },
+      runtime: {}
+    }
+  ];
+  const client = createGUIClient({
+    loadSnapshot: async () => snapshots.shift(),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+  await client.handleEvent({
+    protocol_version: 1, delivery_seq: 1, revision: 2, request_id: "T1",
+    kind: "turn.started", payload: { turn_id: "T1", input: "q" }
+  });
+  const delta = {
+    protocol_version: 1, source_seq: 10, revision: 3, request_id: "T1",
+    kind: "message.delta", payload: { message_id: "message-3", delta: "hello" }
+  };
+  await client.handleEvent(delta);
+  assert.equal(
+    client.current().conversation.find(message => message.id === "message-3")?.content,
+    "hello",
+    "无 delivery_seq 的 delta 在缺口兜底刷新后必须仍被 overlay 保护"
+  );
+  // 同一条持久事实随后带 delivery_seq 重放：不得把正文再叠一遍。
+  await client.handleEvent({ ...delta, delivery_seq: 2 });
+  assert.equal(
+    client.current().conversation.find(message => message.id === "message-3")?.content,
+    "hello",
+    "同一 (message_id, source_seq) 的迟到重放不得二次叠加"
+  );
+});
+
+// 4b) 旧语义：revision 相等的快照是接受的。revision floor 的收紧只针对
+// "revision 更小且 last_seq 不更大"；同 revision 下仍可能有非 revision 推进的
+// 投影更新（board/snapshot.changed 路径），不得被陈旧门限静默吞掉。
+test("同一 revision 的快照仍被接受（同 revision 内容更新不得被吞）", () => {
+  const sameRevisionSnapshot = conversation => ({
+    protocol_version: 1,
+    revision: 10,
+    conversation_revision: 100,
+    session: { id: "session-same-rev" },
+    conversation,
+    chat: { running: false },
+    runtime: {}
+  });
+  const client = createGUIClient({
+    loadSnapshot: async () => sameRevisionSnapshot([]),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  assert.equal(client.acceptSnapshot(sameRevisionSnapshot([])), true);
+  assert.equal(
+    client.acceptSnapshot(sameRevisionSnapshot([
+      { id: "m1", role: "assistant", content: "rev10-new" }
+    ])),
+    true,
+    "revision 相等必须接受（保留旧语义）"
+  );
+  assert.equal(client.current().conversation[0].content, "rev10-new",
+    "同 revision 的新内容必须落地，而不是被陈旧门限吞掉");
+});

@@ -64,6 +64,11 @@ flowchart LR
   新建绑定后，当前进程必须显式刷新，否则该会话会被错误分到“未关联会话”。
 - Create 校验目录、转 absolute path、按 root 去重并生成唯一 ID。
 - mutation 自动保存 index；持久化使用同目录临时文件、flush 和 rename 原子发布。Create/Delete/UpdateGitRemote 在保存失败时回滚内存状态；Delete 同时清理指向该 workspace 的 bindings。
+- 跨进程等锁**有界**：mutation 走 `withMutationLockedContext`（`withMutationLocked`
+  是它的 background 版本），锁等待上限为 `filelock.DefaultAcquireBudget`（2s）。
+  拿不到锁返回 `filelock.ErrBusy`（"忙，可重试"），不再无限期挂在
+  `workspace_index.json.lock` 上——持锁者写盘/git 卡住时，调用方如实失败，
+  不把 sessiond 收件循环一起挂死。
 - `DetectGitRemote` 只读取 `git remote -v` 的 origin。
 
 ## 工作树查询（tree.go）
@@ -246,9 +251,17 @@ limit 截断，并有真实 git 仓库的集成用例（改动/暂存/删除/重
 - `func TestDeleteDropsSecrets(t *testing.T)`
 - `func TestConnectionSurvivesReload(t *testing.T)` — TestConnectionSurvivesReload 证明重启后连接配置还在（索引 + 密文档都要读回）。
 
+### dot_virtual_test.go
+
+- `func TestDotBoundSessionResolvesVirtualWorkspace(t *testing.T)`
+- `func TestInvalidDotBindingDoesNotResolve(t *testing.T)`
+
 ### gitchanges.go
 
 - `func (r *Repo) GitChanges(root string, limit int) (dto.WorkspaceChangesResult, error)` — GitChanges 返回工作区 root 内未提交的改动（含暂存/未暂存/未跟踪/冲突）。
+- `func populateChangeLineStats(rootAbs string, entries []dto.WorkspaceChangeEntry, repoPaths []string)` — populateChangeLineStats 为要返回的改动条目填充 Additions / Deletions / Binary。
+- `func gitTrackedNumstat(rootAbs string) map[string]parsedCommitStat` — gitTrackedNumstat 查询当前工作区相对 HEAD（无 HEAD 时退回 --cached）的 --numstat 行数统计。
+- `func countUntrackedFileLines(absPath string) (additions int, binary bool)` — countUntrackedFileLines 有界读取未跟踪文件并统计行数；含 NUL 字节视为二进制。
 - `func parseGitStatusOutput(output []byte, maxRecords int) parsedGitStatus` — parseGitStatusOutput 把 `git status --porcelain=v1 -b -z` 的原始输出解析成
 - `func parseBranchHeader(line string) string` — parseBranchHeader 解析 -b 的分支头（porcelain v1）。见过的形态：
 - `func classifyChange(index, worktree byte) string` — classifyChange 把 porcelain 的 XY 归一化成展示分类；未知/无改动组合返回空串
@@ -478,6 +491,7 @@ limit 截断，并有真实 git 仓库的集成用例（改动/暂存/删除/重
 - `func (r *Repo) Load() error` — Load reads workspace_index.json and populates the repo.
 - `func (r *Repo) Refresh() error` — Refresh reloads the on-disk index for read-only consumers. Sessiond
 - `func (r *Repo) withMutationLocked(fn func() error) error` — withMutationLocked serializes workspace-index read-modify-write transactions
+- `func (r *Repo) withMutationLockedContext(ctx context.Context, fn func() error) error` — withMutationLockedContext 是 withMutationLocked 的可取消版本。
 - `func (r *Repo) reloadLocked() error` — reloadLocked refreshes this process's stale copy while holding both the
 - `func (r *Repo) Create(name, rootPath, gitRemote string) (Info, error)`
 - `func (r *Repo) Get(id string) (Info, error)`
@@ -487,11 +501,16 @@ limit 截断，并有真实 git 仓库的集成用例（改动/暂存/删除/重
 - `func (r *Repo) BindSession(sessionID, workspaceID string) error`
 - `func (r *Repo) UnbindSession(sessionID string) error`
 - `func (r *Repo) SessionWorkspace(sessionID string) (Info, bool)`
+- `func (r *Repo) virtualReservedWorkspaceLocked(wid string) (Info, bool)` — virtualReservedWorkspaceLocked 为绑定到保留项目键的会话合成虚拟工作区：
 - `func (r *Repo) AllBindings() map[string]string` — AllBindings returns all session→workspace bindings.
 - `func (r *Repo) WorkspaceSessions(workspaceID string) []string`
 - `func (r *Repo) saveLocked() error` — saveLocked persists the repo without acquiring the lock (caller holds mu).
 - `func writeFileAtomic(path string, data []byte, mode os.FileMode) error`
 - `func DetectGitRemote(rootPath string) string` — DetectGitRemote 在给定目录中检测 git remote origin 地址。
+
+### workspace_lock_budget_test.go
+
+- `func TestWorkspaceIndexLockBusyThenRecovers(t *testing.T)` — TestWorkspaceIndexLockBusyThenRecovers 钉住工作区索引的有界等锁：
 
 ### workspace_test.go
 

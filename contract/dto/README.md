@@ -148,8 +148,24 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 
 ### completion.go
 
-- `func FilterSuggestions(value string, all []Suggestion) []Suggestion` — FilterSuggestions applies the authoritative parser and stable filtering
-- `func filterSuggestions(prefix string, all []Suggestion) []Suggestion`
+- `func FilterSuggestions(value string, all []Suggestion) []Suggestion` — FilterSuggestions applies the authoritative parser, isolates candidates by
+- `func suggestionMatchesTrigger(trigger, kind string) bool`
+- `func filterSuggestions(trigger, prefix string, all []Suggestion) []Suggestion`
+
+### completion_test.go
+
+- `func TestFilterSuggestionsIsolatesSigilDomains(t *testing.T)`
+
+### composer_document.go
+
+- `func DocumentMIMETypeOf(format DocumentFormat) string` — DocumentMIMETypeOf 返回一种文档格式的**规范 MIME**（未知格式返回空串）。
+- `func DocumentFormatOf(name, mimeType string) (DocumentFormatSpec, error)` — DocumentFormatOf 按文件名与 MIME 判格式，并返回该格式的摄入上限。
+- `func normalizeDocumentMIME(mimeType string) string` — normalizeDocumentMIME 去掉 MIME 参数（charset 等）与大小写差异。
+- `func documentFormatSpec(format DocumentFormat) DocumentFormatSpec` — documentFormatSpec 是"格式 → 上限"的唯一换算点。
+
+### composer_document_test.go
+
+- `func TestDocumentMIMETypeOfMatchesFormatTables(t *testing.T)`
 
 ### context_snapshot.go
 
@@ -169,6 +185,19 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 ### conversation_chat_identity_test.go
 
 - `func TestConversationChatIdentityWireShape(t *testing.T)`
+- `func TestConversationChatDocumentRefsRoundTrip(t *testing.T)` — TestConversationChatDocumentRefsRoundTrip 钉住文档附件只以 ref 列表过 wire：
+
+### conversation_session.go
+
+- `func DecodeConversationKind(raw string) (ConversationKind, bool, bool)` — DecodeConversationKind decodes a wire/persisted conversation kind into the
+- `func NormalizeConversationRef(ref ConversationSessionRef) ConversationSessionRef` — NormalizeConversationRef returns ref with legacy ConversationTeammate
+- `func (r *ConversationSessionRef) UnmarshalJSON(data []byte) error` — UnmarshalJSON decodes ConversationSessionRef and normalizes legacy
+- `func (r ConversationSessionRef) MarshalJSON() ([]byte, error)` — MarshalJSON normalizes ConversationSessionRef before encoding so wire output
+
+### conversation_session_test.go
+
+- `func TestConversationKindDecodesLegacyTeammate(t *testing.T)`
+- `func TestSubagentWireHasNoTeammateKind(t *testing.T)`
 
 ### decision.go
 
@@ -196,6 +225,20 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 - `func IsKnownDotStatus(status string) bool` — IsKnownDotStatus 判断状态是否在词表内。
 - `func (c DotChannel) Validate() error` — Validate 校验渠道绑定：平台与 chat id 必填。
 - `func NormalizeDotSpec(spec DotSpec) (DotSpec, error)` — NormalizeDotSpec 校验并规整 DotSpec：名字与词表必查，未知形状显式拒绝。
+- `func NormalizeProjectRoutingBundle(bundle ProjectRoutingBundle) (ProjectRoutingBundle, error)` — NormalizeProjectRoutingBundle 校验路由地图：WorkspaceID 必填、去空白、去重。
+- `func DotChatKinds() []string` — DotChatKinds 返回形态词表（读面用）。
+- `func IsKnownDotChatKind(kind string) bool` — IsKnownDotChatKind 判断形态是否在词表内。
+- `func (q QuoteRef) Validate() error` — Validate 校验引用锚：来源会话与消息 id 必填。
+- `func (m MentionRef) Validate() error` — Validate 校验 @ 点名：词表 + dot 目标必须带 TargetID。
+- `func FormatDotRoutingSummary(summary string, projects []ProjectRouteEntry) string` — FormatDotRoutingSummary 是 Dot「多项目派工路由说明 + 管辖工作区清单」的唯一格式化
+
+### dot_conversation.go
+
+- `func DotConversationSessionID(dotID string) string` — DotConversationSessionID 返回 Dot 对话的稳定会话 ID（`s-<dot_id>`）。
+
+### dream.go
+
+- `func DefaultDreamConfig() DreamConfig` — DefaultDreamConfig 返回 Dream 的安全默认配置（默认关闭，带预算与信号上限）。
 
 ### gitchanges_metadata_test.go
 
@@ -325,6 +368,12 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 ### projection.go
 
 - `func TailGoalProgressViews(items []GoalProgressView, limit int) []GoalProgressView` — TailGoalProgressViews returns the newest limit progress entries.
+
+### prompt_optimize.go
+
+- `func PromptOptimizeTargetKinds() []string` — PromptOptimizeTargetKinds 返回目标词表（读面用）。
+- `func IsKnownPromptOptimizeTarget(kind string) bool` — IsKnownPromptOptimizeTarget 判断目标是否在词表内。
+- `func (r PromptOptimizeRequest) Validate() error` — Validate 校验请求：目标词表必查，草稿非空。
 
 ### reasoning_effort.go
 
@@ -475,6 +524,11 @@ node --test gui/frontend/dist/*.test.mjs   # 协议字段与 reducer 一致性
 ### teamwork_plan_test.go
 
 - `func TestTeamworkPlanContractWireShapeAndFreeFunctions(t *testing.T)`
+
+### telemetry.go
+
+- `func (c TelemetryConfig) Normalize() TelemetryConfig` — Normalize clamps defaults and deduplicates metric keys.
+- `func (c TelemetryConfig) HasMetric(key string) bool` — HasMetric reports whether a specific metric key is enabled in this config.
 
 ### tool_record.go
 

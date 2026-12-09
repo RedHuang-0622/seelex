@@ -363,9 +363,14 @@ func (store *storeEngine) messageCommitSyncLocked(key Key, commitID string, rows
 	}
 	// 崩溃恢复：删除 head 之外的分片与 head 尾分片内超过 head 的行
 	// （append 完成但 head 未发布 = 未提交，T-M1-03/04）。
+	hadPending := head.PendingSeq > 0 || head.PendingSHA256 != ""
 	if err := store.reapUnpublishedLocked(key, head); err != nil {
 		return messageHead{}, err
 	}
+	// 提交路径在 reap 之后代表「物理尾只剩发布点前缀」：pending 标记已兑现，
+	// 不得跨发布点残留（下一次重启否则会把旧标记当新草稿段）。
+	head.PendingSeq = 0
+	head.PendingSHA256 = ""
 	delta, err := store.deltaRowsLocked(head, rows, commitID)
 	if err != nil {
 		return messageHead{}, err
@@ -381,6 +386,14 @@ func (store *storeEngine) messageCommitSyncLocked(key Key, commitID string, rows
 			}
 			store.rememberMessageAnchor(key, head)
 			return head, nil
+		}
+		if hadPending {
+			// 本次 reap 清掉了草稿段：把「标记已清」的 head 落盘，避免旧标记
+			// 在下次启动被误判成半截提交。
+			now := time.Now().UTC()
+			if _, err := publishMessageHead(store, key, head.LastCommitID, head, now); err != nil {
+				return messageHead{}, err
+			}
 		}
 		store.rememberMessageAnchor(key, head)
 		return head, nil
@@ -446,8 +459,13 @@ func (store *storeEngine) readMessageHeadLocked(key Key) (messageHead, error) {
 //     行——append 后 head 替换前崩溃的恢复语义：head 不前进、行不可见，
 //     下次提交前清掉，避免与重试行重复）。
 func (store *storeEngine) reapUnpublishedLocked(key Key, head messageHead) error {
-	defer store.locks(key).draftTail.Store(nil)
-	dir := store.messageDir(key)
+	defer dropPendingDraftState(store.locks(key))
+	return reapUnpublishedAt(store.messageDir(key), head)
+}
+
+// reapUnpublishedAt 是未发布残迹清理的唯一实现（按会话 message 目录寻址）：
+// 提交路径与启动扫描共用同一套「删索引外分片 + 截末分片到发布点」语义。
+func reapUnpublishedAt(dir string, head messageHead) error {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil

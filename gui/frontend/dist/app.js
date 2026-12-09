@@ -2,8 +2,10 @@ import { escapeHtml, hydrateIcons, icon, queueDragTarget, queueMoveTarget } from
 import { renderPluginDocView, renderPluginSkillRows } from "./plugin-doc-view.js";
 import { FILE_DRAG_MIME, dropPaths, dropPlan, fileDragPayload } from "./file-drop.js";
 import {
-  DOCUMENT_ACCEPT,
+  COMPOSER_VIRTUAL_FILE_SUMMARY,
+  DROP_URI_LIST_SUMMARY,
   SUPPORTED_ATTACHMENT_SUMMARY,
+  ATTACHMENT_ACCEPT,
   attachmentAdd,
   attachmentChipHTML,
   attachmentName,
@@ -12,8 +14,12 @@ import {
   attachmentResolve,
   attachmentStripHTML,
   attachmentThumbUrl,
+  composerDropDiagnostic,
+  composerDropFallback,
+  composerPathFailureMessage,
   composerPendingChipHTML,
   composerPendingStripHTML,
+  createComposerDropLedger,
   documentAdd,
   documentChipHTML,
   documentFileKey,
@@ -74,8 +80,9 @@ import { createWorkspaceChangesView } from "./workspace-changes.js";
 import { diffSummaryText, diffTargetsFromInteraction, normalizeDiffResult, renderDiffHTML } from "./diff-view.js";
 import { createFilePreviewController } from "./file-preview.js";
 import { decideReviewApply, reviewRequestEntries } from "./review-request.js";
-import { renderCompactionFrameModal, renderContextCompactions } from "./context-summary.js";
-import { compactionRangeText, compactionReasonLabel, mergeCompactionProgress } from "./compaction-format.js";
+// 压缩：前端只保留"压缩门禁进度"的瞬态徽标；压缩栈组件与帧正文读取能力已下线
+// （压缩帧的检索由后端按栈/ref 负责）。
+import { mergeCompactionProgress } from "./compaction-format.js";
 import { contextCacheStatus } from "./context-cache.js";
 import { activeGoalFrame, renderGoalDetail, renderGoalPanel } from "./goal-board-view.js";
 import { TEAM_BOARD_CSS, TEAMMATE_LIVE_PAGE_SIZE, parseTeamPageRef, renderTeamBoard, renderTeamPage, teamPageTitle, teammateSessionEntry } from "./team-board-view.js";
@@ -222,7 +229,6 @@ const elements = Object.fromEntries([
   "runtime-details", "reasoning-effort-control", "reasoning-effort-range", "reasoning-effort-value", "loop-limit-control", "loop-limit-range", "loop-limit-value", "loop-limit-infinite", "work-section", "work-count", "workbench-summary-view", "scheduled-task-section", "scheduled-task-view", "scheduled-task-count", "new-scheduled-task", "scheduled-editor", "scheduled-task-modal-title", "scheduled-task-close", "scheduled-task-cancel", "sched-name", "sched-workspace", "sched-permission", "sched-plugins", "sched-effort", "sched-loops", "sched-mode", "sched-period-value", "sched-period-unit", "sched-period-field", "sched-anchor-field", "sched-start-clock", "sched-start-weekday", "sched-anchor-now", "sched-anchor-now-field", "sched-datetime", "sched-datetime-field", "sched-prompt", "sched-prompt-field", "sched-enabled", "sched-enabled-field", "sched-enabled-label", "sched-submit", "skill-list", "history-bar",
   "left-nav", "task-list-context", "left-page-tasks", "left-page-scheduled", "left-page-plugins", "left-page-contacts", "left-page-dots", "dot-section", "dot-view", "dot-count", "new-dot", "dot-task-strip",
   "project-name", "project-root", "project-status", "worktree-view", "file-count", "composer-compact-status",
-  "compaction-frame-modal", "compaction-frame-modal-close", "compaction-frame-modal-title", "compaction-frame-modal-meta", "compaction-frame-modal-view",
   "role-session-modal", "role-session-close", "role-session-modal-title", "role-session-view",
   // 团队详情页（里程碑 / Work Item / teammate 三种页共用一套壳）：壳与落点在这里登记，
   // 页的内容全归渲染件 team-board-view.js 的 renderTeamPage。
@@ -240,8 +246,8 @@ const elements = Object.fromEntries([
   "composer-file-refs", "file-button", "composer-file-picker", "composer-file-close", "composer-file-search", "composer-file-results",
   // 图片附件（拖拽 / 粘贴）：缩略图条（不打开的预览）。
   "composer-attachments",
-  // 文档附件（xlsx / docx / pptx / pdf）：选择按钮 + 隐藏的文件输入（拖拽 / 粘贴
-  // 也走同一条文档链路；chip 与图片同宿主同族）。
+  // 文档附件（xlsx / docx / pptx / pdf / csv / txt）：选择按钮 + 隐藏的文件输入
+  // （拖拽 / 粘贴也走同一条文档链路；chip 与图片同宿主同族）。
   "composer-document-button", "composer-document-input",
   // 权限 v2 S4b：紧凑触发胶囊 + 弹出四模式单选 + 「允许操作电脑」收窄开关 + 计划模式静态提示。
   "perm-selector", "perm-selector-trigger", "perm-selector-label", "perm-selector-desktop-dot", "perm-selector-popover",
@@ -1123,12 +1129,8 @@ const client = createGUIClient({
       lastViewSessionID = sessionID;
       resetAckWatermark();
       // 门禁进度按会话路由投递：跟着视图走的那条进度条属于上一个会话的压缩，
-      // 切过来还挂着就是把别的会话的压缩说成当前会话的。权威快照随后重绘面板。
+      // 切过来还挂着就是把别的会话的压缩说成当前会话的。权威快照随后重绘徽标。
       dropCompactionProgress();
-      // 帧正文视图态（右栏展开的正文 + 帧正文弹框）同属上一个会话：切过来还挂着
-      // 就是把别的会话的压缩正文说成当前会话的。清掉即"按会话重读"——用户再展开
-      // 时按 ref 从当前会话的内容存储重读一次。
-      resetCompactionViewState();
     }
     render(snapshot, options);
   },
@@ -1739,7 +1741,7 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
   }
   if (kind === "compaction.progress") {
     applyCompactionProgress(payload);
-    repaintCompactions(currentCompactions());
+    repaintCompactionStatus();
     perfHooks.markRender(performance.now() - started);
     return;
   }
@@ -2332,63 +2334,15 @@ function resetGitRepoState() {
 }
 
 
-// ── 上下文压缩条目：点条目 → 弹框查看压缩帧正文 ───────────────
-// 帧正文不进快照（快照只带 frame_ref），打开弹框时按 ref 分页读回；条目只有一行
-// 元数据摘要，正文走可调大小的弹框（#compaction-frame-modal）。容器与分页组件与
-// 轨迹详情同一套（.axis-detail + data-compact-frame-load），不自造第二套面板。
-//
-// 帧正文视图态的身份是 **(会话, frame_ref)**，不是记录数组下标：下标既会随记录数组
-// 重排，更会随会话切换指向另一条记录——上一个会话读回来的正文挂在当前会话的同一
-// 序号行上，就是把别的会话的压缩说成当前会话的。ref 是内容存储里的引用，跨会话不会
-// 撞；会话字段把"这份正文属于谁"写进视图态（渲染侧据此拒绝跨会话正文，见
-// renderContextCompactions 的 sessionID 选项），会话切换时整份清空（见
-// resetCompactionViewState：用户再打开就按 ref 从当前会话重读一次）。
-function emptyCompactionDetail() {
-  return { ref: "", sessionID: "" };
-}
-
-let compactionDetail = emptyCompactionDetail();
-let contextCompactionsBound = false;
-
-// clearCompactionDetail 忘掉"当前正在读哪一帧"（右栏据此标打开态，续读只认它）。
-function clearCompactionDetail() {
-  compactionDetail = emptyCompactionDetail();
-}
-
-// compactionViewSessionID 返回当前**视图会话**：帧正文视图态按它归属。
-function compactionViewSessionID() {
-  return String(client.current()?.session?.id || "");
-}
-
-// openedCompactionRef 返回当前正在读的那一帧的 ref（会话 + ref 身份）。续读与重试
-// 只认视图态里存的 ref：从 compactions[index] 重取会让重排后的续页接到别人尾巴上。
-function openedCompactionRef() {
-  const ref = String(compactionDetail.ref || "");
-  return ref;
-}
-
-// resetCompactionViewState 清空帧正文视图态（右栏展开条目 + 帧正文弹框），由会话
-// 切换调用（见 onSnapshot 的会话切换分支）。
-//
-// 为什么必须整份清而不是只靠 ref 判定：帧正文是**按 ref 从当前会话的内容存储**
-// 读回来的，上一个会话读回来的正文还挂在视图里，就是"把别的会话的压缩说成当前
-// 会话的"。清掉之后用户再展开会按 ref 重读一次——即用户口径的"根据会话重读压缩帧"。
-// 在途读取一并作废（两枚 token 都推进）：它们的响应不得落回切换后的视图。
-function resetCompactionViewState() {
-  clearCompactionDetail();
-  compactionFrameLoadToken += 1;
-  compactionFrameModal = { record: null, detail: null };
-  setModal("compaction-frame-modal", false);
-}
-
 // ── 压缩门禁进度（一轮压缩的瞬态）────────────────────────────
 // 后端每收一关发一条 compaction.progress，终局（done/failed）恰好一条，本轮
 // 进度生命周期即结束。载荷不进快照（同 team.changed 口径），所以"现在走到哪
 // 一关"只活在视图侧这份暂存里：终局后保留片刻让人读完结论（含逐关耗时清单），
 // 再自动撤条。
 //
-// 累计逻辑在 compaction-format.mergeCompactionProgress（纯函数，node 测试直接
-// 覆盖）；这里是薄薄一层"存 + 定时撤条"。
+// 2026-12：压缩栈组件与帧正文读取能力已从前端下线——前端不再读
+// task.context_compactions，也不再有按 ref 取帧正文的弹框；压缩帧的检索由
+// 后端按栈/ref 负责。这里只保留对话区底部状态栏的进度徽标。
 let compactionProgress = null;
 let compactionProgressTimer = null;
 const COMPACTION_PROGRESS_HOLD_MS = 2500;
@@ -2409,7 +2363,7 @@ function applyCompactionProgress(payload) {
     compactionProgressTimer = window.setTimeout(() => {
       compactionProgressTimer = null;
       dropCompactionProgress();
-      repaintCompactions(currentCompactions());
+      repaintCompactionStatus();
     }, hold);
   }
 }
@@ -2424,38 +2378,9 @@ function dropCompactionProgress() {
   compactionProgress = null;
 }
 
-function bindContextCompactions() {
-  contextCompactionsBound = true;
-}
-
-function currentCompactions() {
-  const compactions = client.current()?.task?.context_compactions;
-  return Array.isArray(compactions) ? compactions : [];
-}
-
-// onContextCompactionsClick 一条委托监听：右栏条目的单一动作「查看帧正文」
-// （data-compact-open 带的是这条记录在**当时**数组里的下标，只用来取这一刻的
-// frame_ref）。再点同一行 = 收起弹框（行内展开路径已下线）。
-//
-// 身份一律是 (会话, ref)：按钮上的下标只用来**取**这一行的 ref，此后"是否已打开"、
-// 续读与重试都只认视图态里存的会话 + ref——不然记录数组一变（快照刷新 / 会话切换），
-// 续读就会把另一条记录的续页接到当前正文尾巴上。
-async function onContextCompactionsClick(event) {
-  const openButton = event.target?.closest?.("[data-compact-open]");
-  if (!openButton) return;
-  const compactions = currentCompactions();
-  const ref = String(compactions[Number(openButton.dataset.compactOpen)]?.frame_ref || "");
-  if (!ref) return; // 没有帧引用的行本来就没有入口
-  if (compactionDetail.ref === ref) {
-    closeCompactionFrame();
-    return;
-  }
-  await openCompactionFrame(ref);
-}
-
-// repaintCompactions 不再在右侧「状态」栏渲染压缩 seq 占位（后端上下文加载保持不变），
-// 改为在对话区底部状态栏更新轻量的 compacting / async compact 徽标。
-function repaintCompactions(_compactions) {
+// repaintCompactionStatus 只更新对话区底部状态栏的 compacting / async 徽标
+// （压缩栈表格与帧正文弹框已下线，前端不再读 task.context_compactions）。
+function repaintCompactionStatus() {
   const badgeEl = document.getElementById("composer-compact-status");
   if (!badgeEl) return;
   const info = compactionStatusBadge(compactionProgress);
@@ -2465,135 +2390,19 @@ function repaintCompactions(_compactions) {
   badgeEl.title = info.title;
 }
 
-// ── 压缩帧正文弹框 ───────────────────────────────────────────
-// 帧正文入口（data-compact-frame-ref）出现在对话区「以上已压缩」分界行等处，右栏
-// 条目走自己的委托（data-compact-open，见 onContextCompactionsClick）；两者都汇到
-// openCompactionFrame。组件侧只携带 ref（不持有 invoke 依赖）。
-//
-// 弹框是帧正文的**唯一**展示面（行内展开已下线）：正文区来自 renderFrameDetail，
-// 因此不存在"同一个 ref 两种读法"。状态只在视图侧（不进快照）：快照刷新会重建记录
-// 数组，但弹框里的正文是独立读回来的，不受影响。
-let compactionFrameModal = { record: null, detail: null };
-// 读取是异步的：期间可能又开了另一条记录、点了重试、或关掉弹框。只有最后一次请求的
-// 结果可以落到弹框上——否则先发的响应回来会把新正文盖掉（同会话切换里的过期响应）。
-let compactionFrameLoadToken = 0;
-
-function emptyCompactionFrameDetail(previousText = "") {
-  return { loading: true, error: "", text: String(previousText || ""), hasMore: false, nextOffset: 0, totalBytes: 0 };
-}
-
-// currentCompactionRecord 按 frame_ref 在当前快照的压缩记录里找回那条记录（弹框只
-// 存 ref 的话，记录被刷新换掉就画不出元数据与大小）。
-function currentCompactionRecord(frameRef) {
-  const ref = String(frameRef || "");
-  if (!ref) return null;
-  return currentCompactions().find(item => String(item?.frame_ref || "") === ref) || null;
-}
-
-// openCompactionFrame 打开弹框并按 ref 读第一页正文。记录找不到时也照样打开：弹框
-// 里明确说"没有帧正文引用"，比点了没反应好。
-async function openCompactionFrame(frameRef) {
-  const ref = String(frameRef || "");
-  const record = currentCompactionRecord(ref);
-  // 记下"当前正在读哪一帧"（会话 + ref）：右栏据此把该行标成打开态，续读/重试只认
-  // 它。记录找不到时也照记——弹框照样打开，身份照样有。
-  compactionDetail = { ...emptyCompactionDetail(), ref, sessionID: compactionViewSessionID() };
-  compactionFrameModal = { record, detail: ref ? emptyCompactionFrameDetail() : null };
-  repaintCompactions(currentCompactions());
-  repaintCompactionFrameModal();
-  setModal("compaction-frame-modal", true);
-  if (record && ref) await loadCompactionFramePage(ref, 0, false);
-}
-
-function closeCompactionFrame() {
-  compactionFrameLoadToken += 1;
-  setModal("compaction-frame-modal", false);
-  compactionFrameModal = { record: null, detail: null };
-  // 忘掉"正在读哪一帧"并重绘右栏：打开态的那一行要跟着暗下来。
-  clearCompactionDetail();
-  repaintCompactions(currentCompactions());
-}
-
-function repaintCompactionFrameModal() {
-  const view = elements["compaction-frame-modal-view"];
-  if (!view) return;
-  const record = compactionFrameModal.record || {};
-  const version = Number(record.version || 0);
-  const range = compactionRangeText(record);
-  const facts = [
-    range,
-    compactionReasonLabel(record.reason),
-    record.compacted_at ? String(record.compacted_at) : ""
-  ].filter(Boolean).join(" · ");
-  if (elements["compaction-frame-modal-title"]) {
-    elements["compaction-frame-modal-title"].textContent = version > 0 ? `压缩帧正文 · 压缩 #${version}` : "压缩帧正文";
-  }
-  if (elements["compaction-frame-modal-meta"]) elements["compaction-frame-modal-meta"].textContent = facts;
-  view.innerHTML = renderCompactionFrameModal({ record, detail: compactionFrameModal.detail });
-}
-
-// loadCompactionFramePage 按 ref 分页读取帧正文（offset=0 首读，append=true 续读）。
-async function loadCompactionFramePage(frameRef, offset, append) {
-  const ref = String(frameRef || "");
-  if (!ref) return;
-  const token = ++compactionFrameLoadToken;
-  const previous = append ? String(compactionFrameModal.detail?.text || "") : "";
-  const totalBytes = Number(compactionFrameModal.detail?.totalBytes || 0);
-  compactionFrameModal.detail = { loading: true, error: "", text: previous, hasMore: false, nextOffset: Number(offset) || 0, totalBytes };
-  repaintCompactionFrameModal();
-  let next = null;
-  try {
-    const page = await invoke("ToolResultContent", ref, offset, 12000);
-    next = {
-      loading: false, error: "",
-      text: previous + String(page?.content || ""),
-      hasMore: Boolean(page?.has_more), nextOffset: Number(page?.next_offset || 0),
-      totalBytes: Number(page?.total_bytes || 0)
-    };
-  } catch (error) {
-    next = { ...compactionFrameModal.detail, loading: false, error: String(error) };
-  }
-  // 过期响应直接丢掉：弹框这时可能已经关了、或已经指向另一条记录。
-  if (token !== compactionFrameLoadToken) return;
-  compactionFrameModal.detail = next;
-  repaintCompactionFrameModal();
-}
-
-document.addEventListener("click", event => {
-  const trigger = event.target?.closest?.("[data-compact-frame-ref]");
-  if (!trigger) return;
-  openCompactionFrame(String(trigger.dataset.compactFrameRef || ""));
-});
-
-elements["compaction-frame-modal-view"]?.addEventListener("click", event => {
-  const page = event.target?.closest?.("[data-compact-frame-load]");
-  const ref = openedCompactionRef();
-  if (!page || !ref) return;
-  if (page.dataset.compactFrameLoad === "more") {
-    const offset = Number(compactionFrameModal.detail?.nextOffset || 0);
-    if (!(offset > 0)) return;
-    loadCompactionFramePage(ref, offset, true);
-    return;
-  }
-  loadCompactionFramePage(ref, 0, false);
-});
-
-elements["compaction-frame-modal-close"]?.addEventListener("click", closeCompactionFrame);
 
 function renderProject(snapshot) {
   const workspace = snapshot.current_workspace || null;
   const task = snapshot.task || null;
   const running = Boolean(snapshot.chat?.running);
-  const compactions = task?.context_compactions || [];
   elements["project-name"].textContent = workspace?.name || "No project selected";
   elements["project-root"].textContent = workspace?.root_path || "";
   elements["project-name"]?.closest?.(".project-heading")?.classList.toggle("hidden", !workspace?.name);
   renderProjectStatus(snapshot, running);
   renderContextUsagePanel(snapshot);
-  // 概要区不再放那句英文作用域说明：用户口径是「概要有且仅有压缩栈表格」，而它说的
-  // 两件事（哪个工作区、能不能跑）分别由项目名/根路径与上面的状态行承载。
-  repaintCompactions(compactions);
-  bindContextCompactions();
+  // 概要区只承载项目名/根路径与状态行（压缩栈表格已下线）；这里的徽标只反映
+  // 本轮压缩门禁进度，不读 task.context_compactions。
+  repaintCompactionStatus();
   syncExplorerData(snapshot, running);
 }
 
@@ -5350,11 +5159,6 @@ function dropPayload(transfer) {
   return { mime, text, files: Array.from(transfer.files || []) };
 }
 
-// DROP_URI_LIST_SUMMARY 是"拖进来的是网页链接而不是文件"的提示文案。
-// 浏览器的图片 / 链接拖拽只带 text/uri-list、没有字节：那条路必须明确拒绝，
-// 不能当工作区路径处理（否则用户会得到一条指向 url 的 read_file 指令）。
-const DROP_URI_LIST_SUMMARY = "不支持拖入网页链接或图片地址：请先把文件保存到本地再拖入";
-
 // transferFiles 取一次 drop / 粘贴载荷里的 File。
 //
 // 为什么 items 与 files 都要看：微信 / 剪贴板给的是 DataTransferItem（getAsFile 更
@@ -5381,12 +5185,193 @@ function transferFiles(transfer) {
 }
 
 // transferHasUriList 判这次拖拽是不是"网页链接 / 图片地址"（没有文件字节）。
+// 判据只在 composerDropDiagnostic 里一份（types 列表），这里不另写一套。
 function transferHasUriList(transfer) {
+  return composerDropDiagnostic(transfer).uriList;
+}
+
+// reportComposerDropDiagnostic 把一次投放的原始形状打到诊断日志。
+//
+// 微信虚拟文件的现场：没有 File、没有路径，只有一个奇怪的 types 列表。三者
+// （types / files.length / items.length）不记下来，用户只会得到"拖了没反应"。
+function reportComposerDropDiagnostic(stage, diagnostic) {
   try {
-    return Array.from(transfer?.types || []).includes("text/uri-list");
-  } catch {
-    return false;
+    console.warn("[composer-drop]", stage, {
+      types: diagnostic.types,
+      files: diagnostic.fileCount,
+      items: diagnostic.itemCount,
+      uriList: diagnostic.uriList
+    });
+  } catch { /* 诊断不许影响投放本身 */ }
+}
+
+// ── Wails 原生文件投放（路径通道）─────────────────────────────────────────
+// 两条通道并存：HTML5 drop 给 File（有字节、能做缩略图），Wails OnFileDrop 给
+// 绝对路径（微信 / 临时文件拿不到字节时由宿主当场读盘）。两者可能同时看到同一份
+// 文件，因此上传前都要过同一个 200ms 账本——先 claim 的那条才继续。
+const composerDropLedger = createComposerDropLedger();
+
+// installWailsDropTarget 把 composer（及其子元素）声明成原生投放目标。
+//
+// Wails runtime 只对 `--wails-drop-target: drop` 的元素触发 OnFileDrop；自定义属性
+// 会继承，所以挂在 form 上就能覆盖输入框、chip 条与按钮区。
+function installWailsDropTarget() {
+  for (const node of [elements.composer, elements.prompt]) {
+    if (!node?.style?.setProperty) continue;
+    try { node.style.setProperty("--wails-drop-target", "drop"); } catch { /* 无样式宿主 */ }
   }
+}
+
+// installWailsFileDrop 注册 window.runtime.OnFileDrop。
+//
+// 非 Wails 预览（直接在浏览器里打开 dist）没有 window.runtime，就退化为只有
+// HTML5 通道；不伪造一个"原生路径"回调。
+function installWailsFileDrop() {
+  installWailsDropTarget();
+  const runtime = window.runtime;
+  if (typeof runtime?.OnFileDrop !== "function") return;
+  try {
+    runtime.OnFileDrop((_x, _y, paths) => {
+      // 原生回调没有 dataTransfer：只记路径条数，不把用户目录写进日志。
+      reportComposerDropDiagnostic("wails-native", {
+        types: ["Files"],
+        fileCount: Array.from(paths || []).length,
+        itemCount: 0,
+        uriList: false
+      });
+      void attachComposerPaths(paths);
+    }, true);
+  } catch (error) {
+    console.warn("[composer-drop] 原生投放注册失败，退回 HTML5 通道：", error?.message || error);
+  }
+}
+
+// attachComposerPaths 处理 Wails 原生 drop 的一组绝对路径。
+//
+// 顺序固定：Inspect（拿 name/size/mtime 去重）→ claim（与 HTML5 抢同一份文件）→
+// AttachComposerPath（Go 当场读字节并落进会话媒体分区）。任何一步失败都要说话。
+async function attachComposerPaths(paths) {
+  const list = Array.from(paths || []).filter(value => typeof value === "string" && value.trim() !== "");
+  if (list.length === 0) return;
+  const sessionID = client.current()?.session?.id;
+  if (!sessionID) {
+    showToast("当前没有可用会话，附件无法附上");
+    return;
+  }
+  let images = 0;
+  let documents = 0;
+  for (const path of list) {
+    let info;
+    try {
+      info = await invoke("InspectComposerPath", path);
+    } catch (error) {
+      showToast(composerPathFailureMessage(fileNameOfPath(path), error));
+      continue;
+    }
+    const claim = {
+      name: String(info?.name || fileNameOfPath(path)),
+      size: Number(info?.bytes) || 0,
+      lastModified: Number(info?.modified_ms) || 0
+    };
+    if (!composerDropLedger.claim(claim)) continue;
+    // 回给 Attach 的仍是 OnFileDrop 给的源路径；Inspect 刻意不下发绝对路径。
+    const kind = await attachComposerPath(sessionID, path, info);
+    if (kind === "image") images += 1;
+    if (kind === "document") documents += 1;
+  }
+  if (images > 0) showToast(`已附 ${images} 张图片，随下一条消息一起发给模型`);
+  if (documents > 0) showToast(`已附 ${documents} 份文档`);
+}
+
+// attachComposerPath 把一条已通过 Inspect 的原生路径挂进当前会话；返回种类或空串。
+async function attachComposerPath(sessionID, path, info) {
+  const kind = info?.kind === "document" ? "document" : (info?.kind === "image" ? "image" : "");
+  const name = String(info?.name || fileNameOfPath(path));
+  if (kind === "") {
+    showToast(`不支持「${name}」：${SUPPORTED_ATTACHMENT_SUMMARY}`);
+    return "";
+  }
+  const file = {
+    name,
+    type: String(info?.mime_type || ""),
+    size: Number(info?.bytes) || 0,
+    lastModified: Number(info?.modified_ms) || 0
+  };
+  // 闸门：图片与 HTML5 通道共用前端闸门（类型 / 大小 / 数量 / 重复）；文档的
+  // 类型与大小已由桥面 InspectComposerPath 按 dto 判过（csv/txt、docx 100 MiB
+  // 的原生路径上传都算合法），这里只查重复——同一份文件不得在桥面接受后被 UI
+  // 再拒一次。
+  if (kind === "image") {
+    const reject = attachmentReject(file, [
+      ...composerAttachments,
+      ...composerPendingAttachments.filter(item => item.kind === "image")
+    ]);
+    if (reject) { showToast(reject); return ""; }
+  } else {
+    if (documentIsDuplicate(file, composerDocuments)) {
+      showToast(`文档「${name}」已经附上了`);
+      return "";
+    }
+  }
+  composerPendingSequence += 1;
+  const pending = {
+    key: `pending-${composerPendingSequence}`,
+    kind,
+    name,
+    status: "pending",
+    fileKey: kind === "document" ? documentFileKey(file) : "",
+    thumbUrl: ""
+  };
+  composerPendingAttachments.push(pending);
+  insertComposerPendingChip(pending);
+  try {
+    const attachment = await invoke("AttachComposerPath", sessionID, path);
+    if (client.current()?.session?.id !== sessionID) {
+      failComposerPending(pending);
+      return "";
+    }
+    const ref = String(attachment?.ref || "");
+    if (ref === "") {
+      failComposerPending(pending, `${kind === "document" ? "文档" : "图片"}「${name}」上传失败：后端未返回附件凭据`);
+      return "";
+    }
+    if (kind === "image") {
+      const item = { ref, name: String(attachment?.name || name), thumbUrl: "" };
+      const next = attachmentAdd(composerAttachments, item);
+      if (next.length === composerAttachments.length) {
+        failComposerPending(pending, "这张图片已经附上了");
+        return "";
+      }
+      composerAttachments = next;
+      settleComposerPending(pending, attachmentChipHTML(item));
+      return "image";
+    }
+    const item = {
+      ref,
+      name: String(attachment?.name || name),
+      mime_type: String(attachment?.mime_type || info?.mime_type || ""),
+      bytes: Number(attachment?.bytes) || Number(info?.bytes) || 0,
+      fileKey: documentFileKey(file)
+    };
+    const next = documentAdd(composerDocuments, item);
+    if (next.length === composerDocuments.length) {
+      failComposerPending(pending, "这份文档已经附上了");
+      return "";
+    }
+    composerDocuments = next;
+    settleComposerPending(pending, documentChipHTML(item));
+    return "document";
+  } catch (error) {
+    failComposerPending(pending, `${kind === "document" ? "文档" : "图片"}「${name}」上传失败：${error?.message || String(error)}`);
+    return "";
+  }
+}
+
+// fileNameOfPath 从宿主给的路径里取展示名（路径分隔符两种都认）。
+function fileNameOfPath(path) {
+  const normalized = String(path || "").replace(/\\/g, "/");
+  const name = normalized.split("/").pop() || "";
+  return name.trim() || "文件";
 }
 
 function initFileDrop() {
@@ -5432,10 +5417,16 @@ function initFileDrop() {
     // 图片 / 文档 / 不支持由 attachComposerFiles 内部判定并提示。快照在 drop 事件
     // 里同步发起 —— 微信 / 部分宿主的临时文件在事件结束后可能就失效了。
     const droppedFiles = transferFiles(transfer);
+    // 诊断先记：虚拟文件的现场常常只有 types 列表，files/items 都是 0。
+    const diagnostic = composerDropDiagnostic(transfer, droppedFiles);
+    reportComposerDropDiagnostic("html5-drop", diagnostic);
     if (droppedFiles.length > 0) {
       event.preventDefault();
       if (transfer) transfer.dropEffect = "copy";
-      void attachComposerFiles(droppedFiles);
+      // 双通道去重：Wails 原生 OnFileDrop 可能同时看到同一份文件。先 claim 的
+      // 那条通道才上传；这里 claim 失败说明原生回调已经认领，不再重复上传。
+      const claimedFiles = droppedFiles.filter(file => composerDropLedger.claim(file));
+      if (claimedFiles.length > 0) void attachComposerFiles(claimedFiles);
       return;
     }
     // text/uri-list 是"从浏览器拖一条链接 / 图片地址"：没有字节，也不是工作区路径。
@@ -5446,7 +5437,14 @@ function initFileDrop() {
       return;
     }
     const plan = dropPlan({ paths: dropPaths(dropPayload(transfer)), draftText: elements.prompt.value });
-    if (!plan) return;
+    if (!plan) {
+      // 降级链的最后一条：没有原生路径、没有 File、也没有工作区路径载荷
+      // （微信虚拟文件最常见）——必须明确说"请先另存为"，不许静默。
+      event.preventDefault();
+      const fallback = composerDropFallback({ diagnostic });
+      if (fallback !== "") showToast(fallback);
+      return;
+    }
     event.preventDefault();
     if (transfer) transfer.dropEffect = "copy";
     if (plan.mode === "insert") {
@@ -5465,6 +5463,9 @@ function initFileDrop() {
   });
 }
 initFileDrop();
+// Wails 原生投放与 HTML5 并存：注册放在 HTML5 监听器之后，事件顺序仍是
+// document（HTML5）先于 window（Wails runtime），所以账本通常由 HTML5 先认领。
+installWailsFileDrop();
 
 // ── 输入框附件（图片 + 文档）：两条链路共用一个 chip 条 ──────────────────────
 // 纯判据（认不认 / 收不收 / 叫什么 / 去重 / chip 长什么样）在
@@ -5473,7 +5474,7 @@ initFileDrop();
 //   - 图片（attachment 链）：传**字节**，后端落进会话媒体分区并挂进下一次请求随图，
 //     模型直接看见这张图；
 //   - 文档（document 链）：传**字节**，后端落进会话文档分区，交给文档解析工具
-//     （xlsx / docx / pptx / pdf）。
+//     （xlsx / docx / pptx / pdf / csv / txt）。
 // 附件属于**会话**而不是视图：ref 一旦落盘就在该会话里，因此切换会话要清掉这一条
 // UI 列表（字节已经在该去的会话上了）。图片与文档的 ref 都会随消息提交（见 submit
 // 处理器：有文档时走 SubmitToSessionWithAttachments），提交成功后清空。
@@ -5842,15 +5843,16 @@ elements.prompt.addEventListener("paste", event => {
   void attachComposerFiles(files);
 });
 
-// 选择文件：文档走文档链路。accept 只是默认过滤（类型表来自 composer-attachments.js，
-// 不在 index.html 与 JS 各写一份），用户仍可在系统对话框里选"所有文件"——白名单外的
-// 一律给不支持提示（附上支持类型，别让用户猜）。
+// 选择文件：桌面端与拖拽走**同一条路径链路**（原生对话框给绝对路径，宿主当场
+// 读字节 → Inspect → claim → AttachComposerPath）；非 Wails 预览没有原生对话框，
+// 退回 <input type=file> 的字节通道。两边的接受面（图片 + 六种文档）与 32 MiB
+// 上限一致，判据仍各自只有一处（documentReject / Go 的 dto + composer 上限）。
 if (elements["composer-document-input"]) {
-  elements["composer-document-input"].accept = DOCUMENT_ACCEPT;
+  elements["composer-document-input"].accept = ATTACHMENT_ACCEPT;
 }
 elements["composer-document-button"]?.addEventListener("click", () => {
   closeFilePicker();
-  elements["composer-document-input"]?.click();
+  void pickComposerFiles();
 });
 elements["composer-document-input"]?.addEventListener("change", event => {
   const files = Array.from(event.target.files || []);
@@ -5860,6 +5862,27 @@ elements["composer-document-input"]?.addEventListener("change", event => {
   // 不支持的类型 / 超大文件 / 空文件由 attachComposerFiles 统一提示（判据只有一份）。
   void attachComposerFiles(files);
 });
+
+// pickComposerFiles 是文件按钮的唯一入口：优先原生路径链路，拿不到再退回字节输入。
+//
+// 为什么不用 File 选择器走全程：桌面壳里 `<input type=file>` 只给 File，微信/临时
+// 文件可能读不到字节；原生对话框给的是路径，和拖拽完全同一条链（同一份去重账本、
+// 同一份 Go 侧判据）。浏览器预览没有 runtime，静默退回字节通道。
+async function pickComposerFiles() {
+  const runtime = window.runtime;
+  if (typeof invoke !== "function" || !runtime) {
+    elements["composer-document-input"]?.click();
+    return;
+  }
+  try {
+    const paths = await invoke("PickComposerFiles");
+    if (!Array.isArray(paths) || paths.length === 0) return; // 用户取消
+    await attachComposerPaths(paths);
+  } catch (error) {
+    console.warn("[composer-drop] 原生文件选择失败，退回输入框通道：", error?.message || error);
+    elements["composer-document-input"]?.click();
+  }
+}
 
 // 缩略图上的两个动作：点开原图（系统默认查看器）/ 移除。
 // 「不打开的预览」就是这条分工：看图只发生在用户点了之后，附件面自己不弹任何窗口。
@@ -8214,7 +8237,7 @@ elements["scheduled-task-view"].addEventListener("click", async event => {
   }
 });
 
-for (const [modalID, close] of [["runtime-modal", closeRuntime], ["command-modal", closeCommandPalette], ["settings-modal", closeSettings], ["node-detail-modal", closeNodeDetail], ["new-session-modal", closeNewSessionModal], ["dot-workspace-picker-modal", closeDotWorkspacePickerModal], ["role-session-modal", closeRoleSessionDetail], ["team-page-modal", closeTeamPage], ["compaction-frame-modal", closeCompactionFrame]]) {
+for (const [modalID, close] of [["runtime-modal", closeRuntime], ["command-modal", closeCommandPalette], ["settings-modal", closeSettings], ["node-detail-modal", closeNodeDetail], ["new-session-modal", closeNewSessionModal], ["dot-workspace-picker-modal", closeDotWorkspacePickerModal], ["role-session-modal", closeRoleSessionDetail], ["team-page-modal", closeTeamPage]]) {
   elements[modalID]?.addEventListener("click", event => {
     if (event.target === elements[modalID]) close();
   });

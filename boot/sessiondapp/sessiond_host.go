@@ -583,7 +583,7 @@ func (h *SessiondHost) handleInbound(frame contracthub.Frame) error {
 		if h.dispatchAsyncInvoke(frame) {
 			return nil
 		}
-		h.handleInvoke(frame)
+		h.handleInvoke(frame, true)
 		return nil
 	case contracthub.MethodHostLeaseRevoked:
 		// 写权已被更高 epoch 拿走：立刻停写（再写一定 EPOCH_STALE，且会污染别人的时间线）。
@@ -1270,12 +1270,12 @@ func (h *SessiondHost) dispatchAsyncInvoke(frame contracthub.Frame) bool {
 		Params: append(json.RawMessage(nil), frame.Params...),
 	}
 	if asyncInvokeMethod(params.Method) {
-		go h.handleInvoke(async)
+		go h.handleInvoke(async, false)
 		return true
 	}
 	if params.Method == apphub.UnitMethodWorkspaceWrite {
 		if workspaceWriteIsReadOnlyOp(params.Params) {
-			go h.handleInvoke(async)
+			go h.handleInvoke(async, false)
 			return true
 		}
 		h.enqueueWorkspaceWrite(async)
@@ -1313,7 +1313,7 @@ func (h *SessiondHost) enqueueWorkspaceWrite(frame contracthub.Frame) {
 			for {
 				select {
 				case item := <-queue:
-					h.handleInvoke(item)
+					h.handleInvoke(item, false)
 				case <-stop:
 					return
 				}
@@ -1331,8 +1331,184 @@ func (h *SessiondHost) enqueueWorkspaceWrite(frame contracthub.Frame) {
 	}
 }
 
-// handleInvoke 处理一条 host.invoke：查注册表 → 执行 → 回执。
-func (h *SessiondHost) handleInvoke(frame contracthub.Frame) {
+// host.invoke 执行预算（**唯一一张表**，不许在 handler 里再散落魔数）。
+//
+// 位置理由：预算属于"宿主收件循环等一个 handler 多久"，属于 host 的职责，
+// 不属于任何 unit 方法。读面 2s（快照/历史/看板读的行数与组装都在这个量级），
+// 写面 5s（要落盘）。锁等待的 2s 不在这张表里：它由 filelock.DefaultAcquireBudget
+// 持有（store 不能反向 import boot；判据仍只有那一份，这里只留对应关系）。
+//
+// 两类例外也写在表里，而不是散在 handler：
+//   - invokeLongMethods：已知会超过写面预算、但当前仍在收件循环上执行的用户动作
+//     （prompt.optimize 走模型补全，hub 给它 60s）。按调用方预算等，不再二次收紧。
+//   - 已脱离收件循环的派发（async goroutine / workspace.write 单工队列）：
+//     不会堵住主循环，预算跟随调用方（hub 的 host.invoke 超时），不按读/写表切。
+const (
+	invokeReadBudget  = 2 * time.Second
+	invokeWriteBudget = 5 * time.Second
+	// invokeLongBudget 是"已知长任务"在调用方没给预算时的兜底（略短于 hub 的
+	// host.invoke 缺省 15s 之上的 60s 特例，避免我们自己先于板子判死）。
+	invokeLongBudget = 55 * time.Second
+)
+
+// invokeReadMethods 是预算表分类里的"读面"（表里没有的方法按写面算——
+// 未知方法宁可多给预算，也不在不确定的写路径上提前切断）。
+var invokeReadMethods = map[string]struct{}{
+	apphub.UnitMethodSessionSnapshot:      {},
+	apphub.UnitMethodSessionHistory:       {},
+	apphub.UnitMethodSessionInputIndex:    {},
+	apphub.UnitMethodSessionEvents:        {},
+	apphub.UnitMethodSubagentDetail:       {},
+	apphub.UnitMethodToolRecordBoard:      {},
+	apphub.UnitMethodReferenceResult:      {},
+	apphub.UnitMethodRoleSessionRead:      {},
+	apphub.UnitMethodAccountList:          {},
+	apphub.UnitMethodAccountBalance:       {},
+	apphub.UnitMethodAccountDetails:       {},
+	apphub.UnitMethodAccountWindow:        {},
+	apphub.UnitMethodWorkspaceRead:        {},
+	apphub.UnitMethodHistorySearch:        {},
+	apphub.UnitMethodConversationView:     {},
+	apphub.UnitMethodPolicyRead:           {},
+	apphub.UnitMethodWorkItemBoard:        {},
+	apphub.UnitMethodScheduleList:         {},
+	apphub.UnitMethodSettingsSnapshot:     {},
+	apphub.UnitMethodSessionMeta:          {},
+	apphub.UnitMethodMediaResolve:         {},
+	apphub.UnitMethodMediaRead:            {},
+	apphub.UnitMethodMediaResolveDocument: {},
+	apphub.UnitMethodMediaReadDocument:    {},
+}
+
+// invokeLongMethods 是已知会超过读/写预算的方法（见表头注释）。
+var invokeLongMethods = map[string]struct{}{
+	apphub.UnitMethodPromptOptimize: {},
+}
+
+// invokeBudgetFor 返回一个 unit 方法在收件循环上的执行预算。
+func invokeBudgetFor(method string) time.Duration {
+	if _, ok := invokeLongMethods[method]; ok {
+		return invokeLongBudget
+	}
+	if _, ok := invokeReadMethods[method]; ok {
+		return invokeReadBudget
+	}
+	return invokeWriteBudget
+}
+
+// effectiveInvokeBudget 是预算判定的唯一入口。
+//
+// onReceiveLoop = false 表示这条 invoke 已脱离 Serve 循环（async goroutine 或
+// workspace.write 单工队列）：预算只跟随调用方，缺省用 invokeLongBudget。
+// 板子显式预算只能收紧，不能把收件循环放回"无限等"。
+func effectiveInvokeBudget(method string, onReceiveLoop bool, callerTimeoutMS int64) time.Duration {
+	caller := time.Duration(callerTimeoutMS) * time.Millisecond
+	budget := invokeBudgetFor(method)
+	if !onReceiveLoop {
+		if caller > 0 {
+			return caller
+		}
+		return invokeLongBudget
+	}
+	if caller > 0 && caller < budget {
+		return caller
+	}
+	return budget
+}
+
+// invokeReply 是 watchdog 唯一使用的回执口（生产实现是 hostConn；测试可替身——
+// 超时判定不依赖真实管道，仍只有这一份实现）。
+type invokeReply struct {
+	// Done 返回连接关闭信号（nil = 不可取消）。
+	Done func() <-chan struct{}
+	// Result 写成功回执。
+	Result func(result any) error
+	// Error 写错误回执（沿用既有 code/message/remedy 四元形状）。
+	Error func(code, message, remedy string) error
+}
+
+type invokeOutcome struct {
+	result any
+	err    error
+}
+
+// runInvokeWithWatchdog 是 host.invoke 的执行体：handler 在自己的 goroutine 里跑，
+// 收件循环 select「结果 / ctx 预算到期 / 连接关闭」。
+//
+// 不变式：
+//   - 预算到期立刻回 HOST_TIMEOUT 并返回，收件循环不被一个慢 handler 堵住；
+//   - handler 的 ctx 随预算取消（handler 若尊重 ctx 就能收工）；
+//   - 结果通道带 1 格缓冲：超时之后 handler 再返回也不会写进已超时的响应，
+//     goroutine 也不会卡在发送上泄漏（handler 本身返回即退出）。
+func runInvokeWithWatchdog(
+	ctx context.Context,
+	method string,
+	budget time.Duration,
+	handler InvokeHandler,
+	raw json.RawMessage,
+	reply invokeReply,
+) {
+	if budget <= 0 {
+		budget = invokeBudgetFor(method)
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+
+	done := make(chan invokeOutcome, 1)
+	go func() {
+		result, err := handler(ctx, raw)
+		done <- invokeOutcome{result: result, err: err}
+	}()
+
+	var closed <-chan struct{}
+	if reply.Done != nil {
+		closed = reply.Done()
+	}
+
+	select {
+	case outcome := <-done:
+		writeInvokeOutcome(method, outcome, reply)
+	case <-ctx.Done():
+		// 先看结果是否已就绪：handler 恰好在预算边界返回时按成功处理，
+		// 不把"已经算完的结果"误报成超时。
+		select {
+		case outcome := <-done:
+			writeInvokeOutcome(method, outcome, reply)
+		default:
+			if reply.Error != nil {
+				_ = reply.Error("HOST_TIMEOUT",
+					fmt.Sprintf("方法 %q 超过执行预算 %s 仍未返回，已停止等待（handler 随 ctx 取消）", method, budget),
+					"这是宿主收件循环的保护性超时，不是协议错误；板子可按 HOST_TIMEOUT 重试，慢盘/锁竞争下重试通常即可")
+			}
+		}
+	case <-closed:
+		// 连接已断：没有可写的回执，放弃这次调用。
+	}
+}
+
+func writeInvokeOutcome(method string, outcome invokeOutcome, reply invokeReply) {
+	if outcome.err != nil {
+		if reply.Error != nil {
+			_ = reply.Error("INVOKE_FAILED",
+				fmt.Sprintf("方法 %q 执行失败: %v", method, outcome.err),
+				"看宿主 stderr 的原因，按那个原因处理；这不是协议错误")
+		}
+		return
+	}
+	if reply.Result != nil {
+		if err := reply.Result(outcome.result); err != nil {
+			// 回执写失败与 handler 成败无关；调用方拿到的是连接错误。
+			_ = err
+		}
+	}
+}
+
+// handleInvoke 处理一条 host.invoke：查注册表 → 执行（看门狗）→ 回执。
+//
+// onReceiveLoop 表示这条调用是否仍占着 Serve 的收件循环：true 时按预算表收紧；
+// false 表示已脱离（async goroutine / 写队列），预算跟随调用方，避免把合法的
+// 秒级 workspace 扫描或写盘按读/写表误切。
+func (h *SessiondHost) handleInvoke(frame contracthub.Frame, onReceiveLoop bool) {
 	var params contracthub.HostInvokeParams
 	if err := frame.DecodeParams(&params); err != nil {
 		_ = h.client.RespondError(frame.ID, "BAD_FRAME", "host.invoke 参数无法解析: "+err.Error(),
@@ -1346,20 +1522,22 @@ func (h *SessiondHost) handleInvoke(frame contracthub.Frame) {
 			"板只该转它自己方法表里有的方法；新增 unit 方法要先在宿主侧注册")
 		return
 	}
+	// handler 现在在独立 goroutine 里跑：params.Params 可能指向读循环复用的帧
+	// 缓冲，必须在交出去之前复制（异步派发分支早已这么做，这里补齐）。
+	raw := append(json.RawMessage(nil), params.Params...)
 	ctx := withInvocationActor(context.Background(), params.Actor)
-	cancel := func() {}
-	if params.TimeoutMS > 0 {
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(params.TimeoutMS)*time.Millisecond)
-	}
-	defer cancel()
-	result, err := handler(ctx, json.RawMessage(params.Params))
-	if err != nil {
-		_ = h.client.RespondError(frame.ID, "INVOKE_FAILED",
-			fmt.Sprintf("方法 %q 执行失败: %v", params.Method, err),
-			"看宿主 stderr 的原因，按那个原因处理；这不是协议错误")
-		return
-	}
-	if err := h.client.Respond(frame.ID, result); err != nil {
-		_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.invoke %q 回执写失败: %v\n", params.Method, err)
-	}
+	budget := effectiveInvokeBudget(params.Method, onReceiveLoop, params.TimeoutMS)
+	runInvokeWithWatchdog(ctx, params.Method, budget, handler, raw, invokeReply{
+		Done: h.client.Done,
+		Result: func(result any) error {
+			if err := h.client.Respond(frame.ID, result); err != nil {
+				_, _ = fmt.Fprintf(h.opts.ErrOut, "[sessiond] host.invoke %q 回执写失败: %v\n", params.Method, err)
+				return err
+			}
+			return nil
+		},
+		Error: func(code, message, remedy string) error {
+			return h.client.RespondError(frame.ID, code, message, remedy)
+		},
+	})
 }

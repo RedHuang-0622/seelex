@@ -143,6 +143,9 @@ func (rewinder *SessionRewinder) Rewind(projectID, sessionID string, lastSeq uin
 		next.LastSeq = lastSeq
 		next.LastMessageID = kept[len(kept)-1].MessageID
 		next.TotalRows = uint64(len(kept))
+		// 回退已 reap 掉发布点之后的草稿段：pending 标记不得跨过新发布点残留。
+		next.PendingSeq = 0
+		next.PendingSHA256 = ""
 		now := time.Now().UTC()
 		if _, err := publishMessageHead(engine, key, rolloutCommitID(lastSeq), next, now); err != nil {
 			return err

@@ -63,23 +63,25 @@ const IMAGE_EXTENSION_MIMES = {
   ".bmp": "image/bmp"
 };
 
-// DOCUMENT_MIME_TYPES 是接受的文档类型（M1 只开这四种）。
+// DOCUMENT_MIME_TYPES 是接受的文档类型。
 //
-// 与图片白名单同一套纪律：列白名单，不用 `application/*` 全放。浏览器对某些类型
-// （尤其从资源管理器拖进来的）会给空 MIME，因此**扩展名兜底**由 documentMime 统一做，
-// 调用方不再各自判断。
+// 与原生拖拽同一范围（`contract/dto.DocumentFormatOf` 的六种）：xlsx / docx /
+// pptx / pdf / csv / txt。与图片白名单同一套纪律：列白名单，不用 `application/*`
+// 全放。浏览器对某些类型（尤其从资源管理器拖进来的）会给空 MIME，因此**扩展名
+// 兜底**由 documentMime 统一做，调用方不再各自判断。
 export const DOCUMENT_MIME_TYPES = [
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  "application/pdf"
+  "application/pdf",
+  "text/csv",
+  "text/plain"
 ];
 
-// DOCUMENT_MAX_BYTES 是单份文档的上传上限（32 MiB）。
-//
-// 这只是 M1 的**前端闸门**：后端最终上限是文档 100 MiB / 表格 32 MiB，大文件走
-// 路径上传是后续批次。前端先按 32 MiB 挡住并在提示里说清楚，避免一次注定被拒的
-// base64 往返把整段内存抬起来。
+// DOCUMENT_MAX_BYTES 是单份文档的上传上限（32 MiB），**两条入口共用**：
+// 文件选择器（base64 字节通道）与原生拖拽（Go 侧 composerDocumentHardLimit）。
+// 领域侧文档上限是 100 MiB，但输入框这条链统一按 32 MiB 收口——同一份文件
+// 不该因为换了种拖法就一边能进、一边被拒。
 export const DOCUMENT_MAX_BYTES = 32 << 20;
 
 // DOCUMENT_MIME_EXTENSIONS / DOCUMENT_EXTENSION_MIMES 是同一份映射的两个方向。
@@ -88,13 +90,17 @@ const DOCUMENT_MIME_EXTENSIONS = {
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
-  "application/pdf": ".pdf"
+  "application/pdf": ".pdf",
+  "text/csv": ".csv",
+  "text/plain": ".txt"
 };
 const DOCUMENT_EXTENSION_MIMES = {
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  ".pdf": "application/pdf"
+  ".pdf": "application/pdf",
+  ".csv": "text/csv",
+  ".txt": "text/plain"
 };
 
 // DOCUMENT_MIME_LABELS 只服务 chip 上的类型徽标（短、可读，不是 MIME 全文）。
@@ -102,15 +108,26 @@ const DOCUMENT_MIME_LABELS = {
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "XLSX",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "DOCX",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation": "PPTX",
-  "application/pdf": "PDF"
+  "application/pdf": "PDF",
+  "text/csv": "CSV",
+  "text/plain": "TXT"
 };
 
 // DOCUMENT_ACCEPT 直接给文件选择器用（扩展名列表，WebView2 与浏览器都认）。
 export const DOCUMENT_ACCEPT = Object.keys(DOCUMENT_EXTENSION_MIMES).join(",");
 
+// ATTACHMENT_ACCEPT 是文件选择框的完整接受面：图片 + 文档，与拖拽一致。
+// 选择器只做"默认过滤"，真正收不收仍由 attachmentReject / documentReject 判。
+export const ATTACHMENT_ACCEPT = Object.keys(IMAGE_EXTENSION_MIMES)
+  .concat(Object.keys(DOCUMENT_EXTENSION_MIMES))
+  .join(",");
+
+// DOCUMENT_SUMMARY 是文档白名单的唯一文案（提示、拒绝原因共用）。
+export const DOCUMENT_SUMMARY = "xlsx / docx / pptx / pdf / csv / txt";
+
 // SUPPORTED_ATTACHMENT_SUMMARY 是"不支持"提示的统一文案：必须同时列出图片与文档，
-// 否则用户只看得到一半白名单（拖进一个 .txt 时最容易误以为是前端坏了）。
-export const SUPPORTED_ATTACHMENT_SUMMARY = "只支持图片（png / jpeg / webp / gif / bmp）与文档（xlsx / docx / pptx / pdf）";
+// 否则用户只看得到一半白名单（拖进一个 .exe 时最容易误以为是前端坏了）。
+export const SUPPORTED_ATTACHMENT_SUMMARY = `只支持图片（png / jpeg / webp / gif / bmp）与文档（${DOCUMENT_SUMMARY}）`;
 
 // attachmentMime 归一 MIME：小写、去参数（`image/png;charset=x`）、`image/jpg`
 // 归到 `image/jpeg`（浏览器与剪贴板两种写法都存在过）。
@@ -237,6 +254,9 @@ export function attachmentFiles(source) {
 // application/octet-stream）。无法识别时返回空串——调用方据此判"不是文档"。
 export function documentMime(file) {
   const mime = attachmentMime(file?.type);
+  // application/csv 是 text/csv 的别名：归一到规范 MIME，避免同一份 csv 有
+  // 两个身份（chip 徽标、落盘扩展名与去重键都会跟着漂）。
+  if (mime === "application/csv") return "text/csv";
   if (DOCUMENT_MIME_TYPES.includes(mime)) return mime;
   const extension = fileExtension(file?.name);
   return DOCUMENT_EXTENSION_MIMES[extension] || "";
@@ -252,7 +272,7 @@ export function documentIsDocument(file) {
 // 判据顺序与图片一致：先类型、再大小。空文件在这里就挡掉——后端解析空文档必然
 // 失败，前端先给一句能看懂的话，不留一次注定失败的往返。
 export function documentReject(file) {
-  if (!documentIsDocument(file)) return "只支持 xlsx / docx / pptx / pdf 文档";
+  if (!documentIsDocument(file)) return `只支持 ${DOCUMENT_SUMMARY} 文档`;
   const size = Number(file?.size);
   if (!Number.isFinite(size)) return "";
   if (size <= 0) return "空文件无法上传";
@@ -282,14 +302,113 @@ export function unsupportedAttachmentFiles(source) {
   return fileList(source).filter(file => attachmentKindOf(file) === "");
 }
 
-// documentFileKey 是"上传前"的去重键：ref 只有上传回来才有，重复拖同一份文件时
-// 不能等两趟上传都完成再靠 ref 去重（那已经重复上传了）。名字 + 字节数 +
-// lastModified 足以认出"同一个文件"；拿不到 lastModified（剪贴板）时按 0 处理。
-export function documentFileKey(file) {
+// composerFileKey 是"同一份文件"的凭据：名字 + 字节数 + 最后修改时间。
+//
+// 它同时服务两处：上传前挡重复文档（documentIsDuplicate）与 Wails 原生 / HTML5
+// 双通道去重（createComposerDropLedger）。判据只在这里写一次——两处各自实现一套
+// 键格式，迟早会在"包含路径分隔符 / 缺 lastModified"上漂移。
+export function composerFileKey(file) {
   const name = String(file?.name ?? "").trim();
   const size = Number(file?.size) || 0;
   const modified = Number(file?.lastModified) || 0;
   return `${name}|${size}|${modified}`;
+}
+
+// documentFileKey 是文档上传前的去重键；与双通道去重共用 composerFileKey。
+export function documentFileKey(file) {
+  return composerFileKey(file);
+}
+
+// ── Wails 原生投放 / 降级链 ────────────────────────────────────────────────
+//
+// 微信等应用拖出来的可能是"虚拟文件"：既没有 CF_HDROP 路径，也可能没有 File
+// 字节。Wails 原生 OnFileDrop 与 HTML5 drop 也可能同时看到同一份真实文件。
+// 这一节只放纯判据（键、去重账本、诊断字段、人话提示），DOM 与 invoke 在 app.js。
+
+// COMPOSER_DROP_DEDUPE_WINDOW_MS 是双通道去重窗：同一 (名字, 字节数, mtime) 在
+// 200ms 内只允许一条通道认领。窗口过后用户重新拖同一份文件是重试，必须放行。
+export const COMPOSER_DROP_DEDUPE_WINDOW_MS = 200;
+
+// DROP_URI_LIST_SUMMARY 是"拖进来的是网页链接而不是文件"的提示文案。
+// 浏览器的图片 / 链接拖拽只带 text/uri-list、没有字节：那条路必须明确拒绝，
+// 不能当工作区路径处理（否则用户会得到一条指向 url 的 read_file 指令）。
+export const DROP_URI_LIST_SUMMARY = "不支持拖入网页链接或图片地址：请先把文件保存到本地再拖入";
+
+// COMPOSER_VIRTUAL_FILE_SUMMARY 是降级链的最后一条：没有原生路径、没有 File、
+// 也没有可识别的 uri-list（微信虚拟文件常见形态）时，必须告诉用户"先另存为"，
+// 不许把一次投放静默吞掉。
+export const COMPOSER_VIRTUAL_FILE_SUMMARY = "看起来是微信等应用给出的虚拟文件（没有可读取的本地字节），请先另存为本地文件再拖入";
+
+// composerDropKey 是双通道去重键：与 documentFileKey 同一份实现（名字+字节数+mtime）。
+export function composerDropKey(file) {
+  return composerFileKey(file);
+}
+
+// createComposerDropLedger 建一个 200ms 的"先到先得"账本。
+//
+// 用法：两条通道（HTML5 drop / Wails 原生回调）在**上传之前**都调用 claim；
+// 返回 true 的那一条才继续。这样同一份文件即使被两个事件各看到一次，也只会上传
+// 一次——而不是等两趟上传完成后再靠 ref 去重（那时已经传了两遍）。
+export function createComposerDropLedger({ windowMs = COMPOSER_DROP_DEDUPE_WINDOW_MS, now = Date.now } = {}) {
+  const claims = new Map();
+  const timestampOf = () => {
+    const value = Number(now());
+    return Number.isFinite(value) ? value : 0;
+  };
+  return {
+    claim(file) {
+      const key = composerDropKey(file);
+      const timestamp = timestampOf();
+      const previous = claims.get(key);
+      if (previous !== undefined && timestamp - previous < windowMs) return false;
+      claims.set(key, timestamp);
+      return true;
+    },
+    has(file) {
+      return claims.has(composerDropKey(file));
+    },
+    clear() {
+      claims.clear();
+    }
+  };
+}
+
+// composerDropDiagnostic 记录一次投放的原始形状：types / files.length / items.length。
+//
+// 为什么必须记：微信虚拟文件的失败现场没有字节、没有 File，只有一个奇怪的 types
+// 列表；不把这三个读数打出来，现场只能得到"拖了没反应"，无法判断是链路没接上
+// 还是宿主根本不给文件。
+export function composerDropDiagnostic(transfer, files = null) {
+  const types = Array.from(transfer?.types || []).map(value => String(value));
+  const list = files === null || files === undefined
+    ? Array.from(transfer?.files || [])
+    : Array.from(files);
+  return {
+    types,
+    fileCount: list.length,
+    itemCount: Array.from(transfer?.items || []).length,
+    uriList: types.includes("text/uri-list")
+  };
+}
+
+// composerDropFallback 给降级链的**最后一条**提示（返回空串 = 由其它链处理）。
+//
+// 顺序与产品口径一致：有真实文件 → 附件链自己处理；有可识别的工作区路径载荷 →
+// 交给 dropPlan；只有 uri-list → 链接提示；其余（微信虚拟文件 / 空载荷）→ 明确
+// 告诉用户先另存为。
+export function composerDropFallback({ diagnostic, hasWorkspacePlan = false } = {}) {
+  if (!diagnostic || hasWorkspacePlan) return "";
+  if (diagnostic.fileCount > 0) return "";
+  if (diagnostic.uriList) return DROP_URI_LIST_SUMMARY;
+  return COMPOSER_VIRTUAL_FILE_SUMMARY;
+}
+
+// composerPathFailureMessage 是原生路径读取失败（不存在 / 被占用 / 虚拟文件）的
+// 统一提示：必须带文件名与原因，不能只留一句"上传失败"。
+export function composerPathFailureMessage(name, error) {
+  const label = String(name ?? "").trim() || "文件";
+  const reason = String(error?.message || error || "未知错误");
+  return `无法读取「${label}」：${reason}（文件可能不存在、被其它程序占用，或微信给的是虚拟文件——请先另存为本地文件再拖入）`;
 }
 
 // documentIsDuplicate 判断一组已挂载文档里是否已有同一份文件（上传前闸门）。

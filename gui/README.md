@@ -122,6 +122,7 @@ sequenceDiagram
 | `frontend/dist/icon-registry.js` / `icon-settings.js` | 前端唯一图标语义名注册表（内置默认 + 离线 Google Material Symbols + 三档优先级降级）与设置面控制器。 |
 | `dialogs_gui.go` / `dialogs_stub.go` | 平台目录选择适配。 |
 | `composer_media.go` | 输入框图片附件的桥面：`AttachComposerImage`（base64 解码 → 媒体域落盘 + 随图入队）、`ComposerImageData`（按 ref 读回缩略图字节）、`OpenComposerImage`（定位原图交给系统默认查看器）。提交时 `SubmitToSession` 的第三个参数把 ref 解析成展示元数据写进用户消息（见「输入框图片附件」§）。 |
+| `composer_drop.go` / `composer_picker_gui.go` / `composer_picker_stub.go` | 输入框的路径通道：`InspectComposerPath` / `AttachComposerPath`（拖放）与 `PickComposerFiles`（原生多选对话框）共用同一套校验、文档格式判据（`dto.DocumentFormatOf`）与 32 MiB 输入框上限；路径不回渲染层（见「输入框原生拖放与文档附件」§）。 |
 | `openfile_gui.go` / `openfile_windows.go` / `openfile_unix.go` / `openfile_stub.go` | 「用系统默认程序打开原图」的平台分支（rundll32 / open / xdg-open）；无 GUI 构建显式报不支持。 |
 | `shutdown.go` | 等待任一会话（含后台）运行完成的 graceful close；超时取消全部 running sid 并等待收尾。 |
 | `fork_live_probe_test.go` | 真实 API headless fork 探针（env 门控，opt-in；顶层 Submit → fork_subagents 链路 1/10/100 并发对照）。 |
@@ -193,6 +194,37 @@ sequenceDiagram
 
 `MediaMeta`（store/artifact）就是为了这条链加的"只读元数据"面：提交时只要名字/类型/
 尺寸去写一行用户消息，不必把图读进内存。
+
+### 输入框原生拖放与文档附件（2026-12-09）
+
+HTML5 drop 在 WebView2 里拿不到某些来源的字节（微信、资源管理器给出的虚拟文件/临时
+文件），因此输入框增加一条**路径通道**，与既有字节通道并存：
+
+- **双通道**：`run_wails.go` 开 `DragAndDrop.EnableFileDrop`，输入框标
+  `--wails-drop-target: drop`；`window.runtime.OnFileDrop` 拿到绝对路径后
+  `InspectComposerPath`（只读 name/bytes/mtime/kind）→ `claim` → `AttachComposerPath`
+  （宿主当场读字节，复用 `AttachUserImage` / `AttachUserDocument` 的落盘链）。HTML5
+  `File`/粘贴仍走 `AttachComposerImage` / `AttachComposerDocument` 的 base64 通道。
+- **去重只有一份判据**：键是 `composerFileKey(file)` 的 `name|size|lastModified`；
+  `createComposerDropLedger` 是 200ms 账本。两条通道抢同一个键，同一份文件即使被
+  Wails 与 HTML5 各看到一次也只上传一次（原生通道 claim 失败时不再调用 Attach）。
+- **降级链**：`OnFileDrop`（真实路径）→ HTML5 `File` → `text/uri-list` → 明确提示
+  「微信等应用给的是虚拟文件，请先另存为本地文件」。诊断统一打在
+  `console.warn("[composer-drop]", stage, {types, files, items, uriList})`，不静默。
+- **路径校验**（`composer_drop.go`）：只接受绝对路径、普通文件；拒绝目录、符号链接、
+  空文件与超上限；图片按扩展名白名单 + 文件头嗅探双重判定（桥面不信任渲染层）。
+- **文件按钮走同一条路径链**：`Bridge.PickComposerFiles`（`composer_picker_gui.go`）
+  用原生多选对话框返回绝对路径，前端随后与拖拽完全相同：`InspectComposerPath` →
+  `claim` → `AttachComposerPath`。非 Wails 预览没有原生对话框，退回
+  `<input type=file>` 的 base64 字节通道（`attachComposerFiles`）。
+- **两条入口同一范围、同一上限**：接受面是图片（png/jpeg/webp/gif/bmp）与六种文档
+  （xlsx/docx/pptx/pdf/csv/txt），文档单份上限两边都固定 32 MiB
+  （前端 `DOCUMENT_MAX_BYTES`，桥面 `composerDocumentHardLimit`）——领域侧的 100 MiB
+  文档上限不穿透输入框，避免同一份文件换种拖法就有两种结论。
+- **文档边界不变**：消息里只有 `ref/name/mime_type/bytes` 元数据，字节留在该会话的
+  媒体分区，provider 只拿元数据/引用，不把 docx/xlsx/pptx 内联进消息。文档格式由
+  `contract/dto.DocumentFormatOf` 唯一判定，MIME 由 `dto.DocumentMIMETypeOf` 唯一换算。
+- 子代理弹层仍只走 HTML5 通道（本轮只为主动输入框注入 drop target）。
 
 ### 多仓库 git（方向 A，2026-10-19）
 

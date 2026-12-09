@@ -100,10 +100,20 @@ stateDiagram-v2
 （`SessionViewMutateLocked`/`SessionViewReadLocked`；G5 访问器化）：单元
 View 指针注册后不再整体替换，冷加载装载在 View.mu 内逐字段拷贝。
 
+`SnapshotApplication.Snapshot` 的锁边界：`ViewMu` 读锁内只跑结构上要求
+`*Locked` 的依赖（Status / DraftRow / LatestTranscriptSeq /
+ProjectDraftWorkspace / WithLiveRows / EnrichRows）；可能做 IO 或等 board
+actor 的 `Annotate` / `Boards` 移到锁外，并各带 `snapshotEnrichBudget`（800ms，
+小于 sessiond 读面 2s 预算）。超时降级：注解返回未注解的原始消息；看板返回
+一张 `BoardTodo` 空行 + `payload={"degraded":true,...}`（只用现有可选 wire
+字段，不改契约）。迟到阶段的结果进 1 格缓冲后被丢弃，不污染已返回的快照。
+
 ## 扩展与 Review
 
 新增 Snapshot 派生面放本包。Review 重点：revision 单调、窗口裁剪不丢
-system 引导消息、投影应用不覆盖 Plan/Account 指针。
+system 引导消息、投影应用不覆盖 Plan/Account 指针；新增 `SnapshotDeps`
+回调要回答"是否必须持 `ViewMu`"——可能 IO/等 actor 的放锁外，别把进程级
+读锁押在慢依赖上。
 
 ## 测试
 

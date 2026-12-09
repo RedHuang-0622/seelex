@@ -3,6 +3,7 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -162,13 +163,31 @@ func (r *Repo) Refresh() error {
 // withMutationLocked serializes workspace-index read-modify-write transactions
 // across every sessiond process sharing this data root. The process mutex keeps
 // callers in this process apart; the byte-range file lock covers other hosts.
+//
+// 等锁不再无限期：跨进程锁的等待上限是 filelock.DefaultAcquireBudget（2s），
+// 拿不到返回 filelock.ErrBusy（"忙，可重试"）。持锁者的写盘/git 卡住时，
+// 调用方如实失败而不是把 sessiond 收件循环一起挂死。
 func (r *Repo) withMutationLocked(fn func() error) error {
+	return r.withMutationLockedContext(context.Background(), fn)
+}
+
+// withMutationLockedContext 是 withMutationLocked 的可取消版本。
+//
+// ctx 的截止时间与 DefaultAcquireBudget 取较早者；现有 CRUD 入口没有 ctx
+// （签名属 contract/ports，本轮不改写语义），因此它们走 background + 缺省预算。
+// 新增调用方应优先用本方法传自己的 ctx。
+func (r *Repo) withMutationLockedContext(ctx context.Context, fn func() error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.savePath == "" {
 		return fn()
 	}
-	return filelock.WithPath(r.savePath+".lock", func() error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	lockCtx, cancel := context.WithTimeout(ctx, filelock.DefaultAcquireBudget)
+	defer cancel()
+	return filelock.WithPathContext(lockCtx, r.savePath+".lock", func() error {
 		if err := r.reloadLocked(); err != nil {
 			return err
 		}

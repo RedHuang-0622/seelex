@@ -23,10 +23,12 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
-// composerDocumentHardLimit 是桥面接受的单份文档字节上限（base64 解码后）。
+// composerDocumentHardLimit 是输入框接受单份文档的字节上限（两条入口共用：
+// 文件选择器的 base64 通道与原生拖放/选择的路径通道）。
 //
 // 与 composerImageHardLimit 同值但语义不同：图片上限挡的是"一张图"，文档上限
-// 挡的是"一次整份过桥"——文档域自己还有 32/100 MiB 的分档摄入上限。
+// 挡的是"一次整份进输入框"——文档域自己还有 32/100 MiB 的分档摄入上限，但
+// 输入框这条链统一按 32 MiB 收口，避免同一份文件换种拖法就有两种结论。
 const composerDocumentHardLimit = 32 << 20
 
 // AttachComposerDocument 收下用户从文件选择器附进输入框的一份文档。

@@ -14,17 +14,19 @@
 //   3. **滑动窗口**：刻度总高超过轨道可视高度时，轨道自己是滚动窗口（内容
 //      在 .wheel-lane 里按固定步长排布），当前刻度变化时把它滚到窗口中央；
 //      波浪动效按**可视坐标**（滚动后的 y）算距离，滚出窗口的刻度不会误触发。
-//   4. **点击即定位**：目标在已加载窗口 → 滚动 + 高亮；不在窗口 → 先按页
-//      回读（宿主注入的 locateInput）再滚动 + 高亮。定位路径由纯函数
-//      planInputLocate 决策，locateInput 执行（两者都可脱离 DOM 单测）。
+//   4. **点击即定位**：DOM 里已有目标行 → 滚动 + 高亮；DOM 里没有才按页回读
+//      （宿主注入的 locateInput）再滚动 + 高亮。判定看 DOM 事实（domPresent），
+//      不看索引的 loaded：索引窗口可能比 GUI 窗口小，反之后端 loaded=true 的行
+//      也可能尚未挂载。定位路径由纯函数 planInputLocate 决策，locateInput 执行
+//      （两者都可脱离 DOM 单测）。
 //   5. 视觉沿用既有轮轴语言：静止时全列等长短线，当前输入用主信号色加长；
 //      未加载刻度走次要文字色。只有指针进入时才产生波浪。键盘 ↑/↓ 在输入刻度间移动、
 //      PgUp/PgDn 跨 5 条、Home/End 到首/末条、Enter/Space 跳到当前条（只作用
 //      于用户输入刻度）。
 //
-// 纯函数（normalizeInputIndex / inWindowInput / linkInputRows / inputDashes /
-// inputAtOffset / activeInputIndex / planInputLocate / scrollTopForFraction /
-// wheelSignature / wheelWaveStrength）可脱离 DOM 单测，
+// 纯函数（normalizeInputIndex / inWindowInput / dashLoaded / linkInputRows /
+// inputDashes / inputAtOffset / activeInputIndex / planInputLocate /
+// scrollTopForFraction / wheelSignature / wheelWaveStrength）可脱离 DOM 单测，
 // 见 conversation-wheel.test.mjs。
 
 const DASH = 2;
@@ -127,6 +129,16 @@ export function inWindowInput(input, window) {
   return Boolean(input.loaded);
 }
 
+// dashLoaded 是「这条索引刻度算不算已加载」的**唯一判据**：
+//   后端 loaded（sessiond 自己的已加载窗口，生产上是 200 条）OR DOM 里存在对应
+//   行（GUI 可能已经翻出比 sessiond 窗口更大的窗口：那些早期刻度在索引里是
+//   loaded=false，在 DOM 里却真实存在）。
+// 判据只看这两个事实，不在这里做任何窗口算术；索引项上的 loaded 原值不被改写，
+// DOM 覆盖只发生在刻度表（inputDashes 的输出）里。
+export function dashLoaded(input, row) {
+  return Boolean(input?.loaded) || Boolean(row && row.key);
+}
+
 // normalizeDomUserRows 只保留 DOM 测量结果里的用户输入行（其余类别不成刻度）。
 export function normalizeDomUserRows(rows) {
   const list = Array.isArray(rows) ? rows : [];
@@ -182,6 +194,9 @@ export function wheelInputSource(indexed, domInputs) {
 // inputDashes 生成刻度表（纯函数）：
 //   - 位置 = 固定步长：第 i 条 y = i * step，内容总高 span = (n-1) * step。
 //     位置与真实几何无关，因此密集会话不会互相重叠，也不需要收敛夹挤；
+//   - loaded = 后端事实 OR DOM 事实（dashLoaded）：索引的 loaded 来自 sessiond
+//     自己的窗口，GUI 可能已经翻出更大的窗口，DOM 里真实存在的行必须覆盖它；
+//     domPresent 单独记录"DOM 此刻有没有这一行"，点击时据此决定滚动还是回读；
 //   - anchorTop/progress 仍是内容坐标（已加载取真实 offsetTop，未加载取确定性
 //     插值），只服务于"读到第几条"与回读决策。
 export function inputDashes(inputs, rows, geometry = {}) {
@@ -206,7 +221,9 @@ export function inputDashes(inputs, rows, geometry = {}) {
     const value = clamp01(progress.get(input.round) ?? 0);
     return {
       round: input.round,
-      loaded: Boolean(row),
+      loaded: dashLoaded(input, row),
+      // domPresent = DOM 事实（不是后端窗口事实）：点击"能不能直接滚过去"只看它。
+      domPresent: Boolean(row),
       key: row ? row.key : "",
       messageID: input.messageID,
       summary: input.summary || (row && row.label) || `第 ${input.round} 条输入`,
@@ -300,8 +317,11 @@ export function activeInputIndex(rounds, geometry = {}) {
 
 // planInputLocate 是「点击第 round 条输入端刻度」的定位决策（纯函数）：
 //   - 目标不在索引里 → missing；
-//   - 目标已加载（或 DOM 已有）→ scroll；
+//   - DOM 里已有目标行（domPresent）→ scroll（不触发回读）；
 //   - 否则 → read-back（先回读 pages 页，再定位）。
+// 动作判据看 DOM 事实而不是 loaded：loaded 可能是后端窗口事实（DOM 里并没有可
+// 滚动的行，例如流式期间尚未挂载），那时必须先回读。手工构造的刻度没有
+// domPresent 时退回 loaded（保持旧调用方语义）。
 // windowSize/windowOffset 来自索引载荷（一页消息数 / 窗口起始偏移），用它把
 // 「目标与窗口的偏移差」换算成回读页数。
 export function planInputLocate(rounds, round, options = {}) {
@@ -318,7 +338,8 @@ export function planInputLocate(rounds, round, options = {}) {
     summary: target.summary || "",
     offset: target.offset
   };
-  if (target.loaded) return { ...base, action: "scroll", pages: 0 };
+  const domPresent = typeof target.domPresent === "boolean" ? target.domPresent : Boolean(target.loaded);
+  if (domPresent) return { ...base, action: "scroll", pages: 0 };
   const maxPages = Math.max(toNumber(options.maxPages, MAX_READ_BACK_PAGES), 1);
   const windowSize = Math.max(toNumber(options.windowSize, 0), 1);
   const windowOffset = toNumber(options.windowOffset, NaN);

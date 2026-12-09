@@ -29,6 +29,15 @@
 
 每个 actor 一个消费者；幂等键重复时返回 `applied=false`；Close 后 Apply 返回 `ErrBoardClosed`。
 
+入队等待按调用类型分档（`prepare` 的唯一判据）：
+
+- `Snapshot`（读面）有界：调用方 ctx 截止更早则用 ctx，否则等
+  `defaultActorSendBudget`（2s）；邮箱满/actor 关闭返回 `ErrBoardBusy`
+  （"忙，可重试"），不把 GUI 读面无限期挂在邮箱上。
+- `Apply`（写面）保持**背压**：ctx 无截止时阻塞等邮箱（旧语义），不允许因为
+  缺省预算产生新的"忙"失败——`publishBoardResult` 会把非 `ErrBoardClosed` 的
+  错误交给 fault guard（直接 panic 退出进程），写路径不能凭空失败。
+
 ## 扩展方式
 
 新 Board 复用 `Actor[T]`，只实现 `ApplyFunc` 与事实键；需要跨 Board 组合时放到上层，不修改 actor 增加业务分支。

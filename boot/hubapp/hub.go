@@ -21,6 +21,7 @@ import (
 	"github.com/RedHuang-0622/seelex/boot/shared"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 	"github.com/RedHuang-0622/seelex/internal/hubwire"
+	"github.com/RedHuang-0622/seelex/internal/startup"
 	"github.com/RedHuang-0622/seelex/kernel/limit"
 	"github.com/RedHuang-0622/seelex/store"
 	storesession "github.com/RedHuang-0622/seelex/store/session"
@@ -172,6 +173,26 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	if stateDir == "" {
 		stateDir = DefaultHubStateDir()
 	}
+	// 数据根（-store）在这里绝对化一次：hub 是数据根 owner，随后把绝对值交给
+	// sessiond（launcher），下游不再按各自 CWD 二次解析。
+	var storeRoot startup.SessionStorageRoot
+	hasStoreRoot := strings.TrimSpace(opts.StorePath) != ""
+	if hasStoreRoot {
+		resolved, err := startup.ResolveSessionStorageRoot(opts.StorePath)
+		if err != nil {
+			return nil, fmt.Errorf("boot: hub 的 -store 解析失败：%w", err)
+		}
+		storeRoot = resolved
+		opts.StorePath = resolved.StorePath
+		// 入口先构造了宿主启动器（HubHostLauncher 会先打一行），那条路径已在
+		// 那里回显；这里只在没有 launcher 的装配（测试/诊断）补首行。
+		if opts.Launcher == nil {
+			fmt.Fprintf(opts.Out, "session storage root=%s\n", storeRoot.StorePath)
+			for _, line := range storeRoot.Warnings() {
+				fmt.Fprintln(opts.Out, line)
+			}
+		}
+	}
 	installID := DeriveInstallID(stateDir)
 
 	lock, err := acquireInstanceLock(stateDir, installID)
@@ -180,6 +201,14 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	}
 	// 从这里往下任何一步失败都必须放锁：否则"启动失败"会变成"永远起不来"。
 	release := func() { _ = lock.Release() }
+	// 数据根标记必须在**抢到单实例锁之后**才写/比：否则并发启动的第二个 hub
+	// 可能在失败前覆盖掉第一个 hub 的权威根，后续 sessiond 全部被判不一致。
+	if hasStoreRoot {
+		if err := startup.CheckSessionRootMarker(stateDir, storeRoot, "hub"); err != nil {
+			release()
+			return nil, err
+		}
+	}
 
 	bootID := opts.BootID
 	if bootID == "" {

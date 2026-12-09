@@ -837,6 +837,11 @@ func (router *Router) Close() error {
 	if repository == nil {
 		return nil
 	}
+	// 正常关闭：先 flush 本进程写过的完整草稿段，再交还数据根（崩溃路径不走
+	// 这里，由下次启动扫描接管）。失败只记日志，不阻断关闭。
+	if jsonRepository, ok := repository.(*jsonRepository); ok && jsonRepository.layout != nil {
+		flushPendingTails(jsonRepository.layout)
+	}
 	return repository.Close()
 }
 
