@@ -260,4 +260,13 @@ package hub
 //     升版理由与 v2/v5 同源：旧板子认不出这三个名字，只能回 UNKNOWN_METHOD——
 //     让它显式回错，而不是把文档当成图片收下或静默丢弃。**只加不删**：既有方法、
 //     帧字段、13 个错误码零改动。
-const ProtoVersion = 31
+//
+//   - v32：**会话内全量用户输入索引读面**（split GUI 右侧导航刻度）。
+//     新增一个驱动 → 板方法 `session.input_index`（参数 `{session_id}`，回执
+//     直接复用 `contract/protocol.SessionInputIndex`，形状见 read.go）。
+//     升版理由与 v2/v31 同源：旧板子认不出这个名字，只能回 UNKNOWN_METHOD——
+//     让它显式回错，而不是回空索引冒充"这个会话没有用户输入"。宿主侧由
+//     `session.input_index` 隧道方法落到归属 sessiond 的
+//     `application/session/query.InputIndexApplication`（唯一实现）。
+//     **只加不删**：既有方法、帧字段、13 个错误码零改动。
+const ProtoVersion = 32

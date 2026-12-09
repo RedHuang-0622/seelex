@@ -13,11 +13,16 @@ package port
 //	port.DraftStarter.Begin      → 板上 session.create（**不同形**：草稿入口无参数、
 //	                               只回 error；线上命令面见 port.SessionLifecycle）
 //	port.SessionResumer.Resume   → 板上 session.resume（同上，线上见 SessionLifecycle）
-//	port.SessionCatalog          → 进程内读面：session.list 的**同一份**索引，
+//	port.SessionCatalog          → 进程内宽读面：session.list 的**同一份**索引，
 //	                               外加 SnapshotOf / GetSessionTranscript /
 //	                               SessionInputIndex / WaitCatalogRefresh 这些
 //	                               整份读数。线上只认 `port.Catalog`（列表）、
 //	                               `port.Reads`（session.snapshot / session.history）
+//	                               与窄口 `port.SessionInputIndexReader`
+//	                               （session.input_index，v32）
+//	port.SessionInputIndexReader → 板上 session.input_index（v32）：整会话全量用户
+//	                               输入索引；split 下由 hubclient 同时满足 Catalog
+//	                               与这个窄口，GUI 装配器按能力取用
 //	port.ViewSnapshot.Snapshot   → **纯进程内**（mono）：渲染基线的整份快照。
 //	                               线上那一屏是 `port.Reads.Snapshot`，两者同名不同物
 //	port.SessionForker.ForkLatest→ **板上没有 session.fork**（C3/D25：不为端口造方法）。
@@ -80,6 +85,15 @@ type SessionCatalog interface {
 	GetSessionTranscript(ctx context.Context, sessionID string, fromSeq, toSeq uint64) ([]protocol.TranscriptEvent, error)
 	SessionInputIndex(ctx context.Context, sessionID string) (protocol.SessionInputIndex, error)
 	WaitCatalogRefresh(ctx context.Context) error
+}
+
+// SessionInputIndexReader 是会话目录侧的可选读面：只有全量用户输入索引。
+//
+// split 形态的 catalog 实现（hubclient）同时满足 Catalog 与这个窄口；GUI 的
+// driverSessionCatalog 用类型断言取用，旧/测试实现缺席时显式 UnwiredError，
+// 不回空索引冒充"没有用户输入"。
+type SessionInputIndexReader interface {
+	SessionInputIndex(ctx context.Context, sessionID string) (protocol.SessionInputIndex, error)
 }
 
 // DraftStarter 进入新草稿会话（唯一 owner：`application/session` 的

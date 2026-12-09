@@ -9,6 +9,7 @@ import (
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // 本文件是 P4（`wi-p4-driver-read`）的驱动只读面在板侧的实现：
@@ -111,6 +112,41 @@ func handleSessionHistory(ctx context.Context, s *Server, _ *connState, frame co
 		Window:    readWindow(content, limit, s.opts.HistoryWindow),
 	}
 	return &result, nil
+}
+
+// handleSessionInputIndex 返回整会话的全量用户输入索引（含尚未加载的早期轮次）。
+//
+// 回执直接复用 `protocol.SessionInputIndex`：索引的摘要长度、window/loaded 语义
+// 都在 application 层（`InputIndexApplication` + `BuildInputIndex`），板子只负责
+// 路由，不重算、不截断。旧宿主没有这个隧道方法时显式回 METHOD_NOT_IMPLEMENTED，
+// 不回空索引——空索引会被前端画成"这个会话没有用户输入"。
+func handleSessionInputIndex(ctx context.Context, s *Server, _ *connState, frame contracthub.Frame) (any, *contracthub.ProtocolError) {
+	var params contracthub.SessionInputIndexParams
+	if err := json.Unmarshal(paramsOrEmpty(frame), &params); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, "session.input_index 参数无法解析: "+err.Error(),
+			`参数形如 {"session_id":"s-..."}`)
+	}
+	if err := params.Validate(); err != nil {
+		return nil, protocolError(LocalCodeBadFrame, err.Error(), `参数形如 {"session_id":"s-..."}`)
+	}
+	entry, protocolErr := s.sessionEntry(ctx, params.SessionID, "session.input_index")
+	if protocolErr != nil {
+		return nil, protocolErr
+	}
+	if s.isUnmaterializedEmptyDraft(entry) {
+		return &protocol.SessionInputIndex{SessionID: params.SessionID}, nil
+	}
+	reader, ok := s.sessionReads().(apphub.SessionInputIndexReader)
+	if !ok {
+		return nil, protocolError(LocalCodeMethodNotImplemented,
+			"当前读面不支持 session.input_index",
+			"宿主必须注册 session.input_index；旧宿主应先升级")
+	}
+	index, err := reader.InputIndex(ctx, params.SessionID)
+	if err != nil {
+		return nil, s.readFailure("session.input_index", err)
+	}
+	return &index, nil
 }
 
 // handleSessionEvents reads a bounded durable event page from the owning

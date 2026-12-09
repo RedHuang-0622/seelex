@@ -66,6 +66,23 @@ func (c *Client) History(ctx context.Context, sessionID string, beforeSeq uint64
 	}, nil
 }
 
+// SessionInputIndex reads the full-session user-input index (nav rail ticks).
+func (c *Client) SessionInputIndex(ctx context.Context, sessionID string) (protocol.SessionInputIndex, error) {
+	params := contracthub.SessionInputIndexParams{SessionID: sessionID}
+	if err := params.Validate(); err != nil {
+		return protocol.SessionInputIndex{}, err
+	}
+	reply, err := c.call(ctx, contracthub.MethodSessionInputIndex, params)
+	if err != nil {
+		return protocol.SessionInputIndex{}, err
+	}
+	var result protocol.SessionInputIndex
+	if err := reply.DecodeResult(&result); err != nil {
+		return protocol.SessionInputIndex{}, fmt.Errorf("session.input_index 回执无法解析: %w", err)
+	}
+	return result, nil
+}
+
 // Events reads a bounded durable transcript page for gap recovery.
 func (c *Client) Events(
 	ctx context.Context,

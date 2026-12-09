@@ -151,6 +151,7 @@ var methodHandlers = map[string]methodHandler{
 	// 前两个只读会话内容端口；interaction.answer 只路由到宿主（板不解释业务）。
 	contracthub.MethodSessionSnapshot:   handleSessionSnapshot,
 	contracthub.MethodSessionHistory:    handleSessionHistory,
+	contracthub.MethodSessionInputIndex: handleSessionInputIndex,
 	contracthub.MethodSessionEvents:     handleSessionEvents,
 	contracthub.MethodFrontendClose:     handleFrontendClose,
 	contracthub.MethodInteractionAnswer: handleInteractionAnswer,

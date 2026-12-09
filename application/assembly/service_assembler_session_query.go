@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"errors"
 
 	applicationhistory "github.com/RedHuang-0622/seelex/application/history"
 	applicationpolicy "github.com/RedHuang-0622/seelex/application/policy"
@@ -105,4 +106,16 @@ func (service *Service) assembleSessionReadApplications(historyWindowAssembler a
 			return service.components.sessionHistoryRuntime.LoadConversationTailPage(workspaceID, sessionID, window)
 		},
 	})
+}
+
+// SessionInputIndex 返回整会话的全量用户输入索引（含尚未加载的早期轮次）。
+//
+// 这是 split GUI 导航刻度的读面入口：唯一实现仍在
+// `application/session/query.InputIndexApplication.Read`（本章的装配注入），
+// 本方法只做 Service → query.Application 的一跳，不复制摘要/窗口判据。
+func (service *Service) SessionInputIndex(sessionID string) (model.SessionInputIndex, error) {
+	if service == nil || service.components.sessionQuery == nil {
+		return model.SessionInputIndex{}, errors.New("assembly: session input index is not available")
+	}
+	return service.components.sessionQuery.SessionInputIndex(sessionID)
 }

@@ -175,6 +175,16 @@ type SessionReads interface {
 	History(ctx context.Context, sessionID string, beforeSeq uint64, limit int) (SessionContent, error)
 }
 
+// SessionInputIndexReader 是会话内全量用户输入索引的可选读面。
+//
+// 独立于 SessionReads：它读的是 application 层的"全量输入索引"投影，不是
+// 数据根的一页内容；把它塞进 SessionReads 会迫使所有会话页 fake 实现一个
+// 它们并不拥有的能力。板侧缺这个端口时显式回 METHOD_NOT_IMPLEMENTED，不回
+// 空索引冒充"这个会话没有用户输入"。
+type SessionInputIndexReader interface {
+	InputIndex(ctx context.Context, sessionID string) (protocol.SessionInputIndex, error)
+}
+
 // SessionEventReader is the optional durable recovery reader. Implementations
 // read the owning sessiond's transcript store; the hub never persists a second
 // event history.

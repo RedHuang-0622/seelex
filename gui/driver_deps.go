@@ -21,11 +21,11 @@ package gui
 //
 //	ViewSnapshot    ← Reads.Snapshot            session.snapshot                已接（投影见下）
 //	History         ← Reads.History             session.history                 已接（驱动侧窗口）
-//	SessionCatalog  ← Catalog + Reads           session.list / session.snapshot 部分接（3 格明说没有）
+//	SessionCatalog  ← Catalog + Reads           session.list / session.snapshot / session.input_index 部分接（2 格明说没有）
 //	  · ListSessions        ← Catalog.ListSessions        session.list          已接
 //	  · SnapshotOf          ← Reads.Snapshot              session.snapshot      已接（会话粒度投影）
 //	  · GetSessionTranscript ← —               板上没有按 (from,to) 区间读的办法   未接
-//	  · SessionInputIndex   ← —                          板上没有 session.input_index 未接
+//	  · SessionInputIndex   ← Catalog.(SessionInputIndexReader) session.input_index 已接（v32）
 //	  · WaitCatalogRefresh  ← —                          目录收敛是本进程语义     未接
 //	SessionSubmit   ← Conversation.Chat        conversation.chat              已接（纯文本 Application 路由）
 //	                ← Conversation.Chat        conversation.chat(+document_refs) 已接（带文档 refs；宿主解析成随行文档）
@@ -1205,7 +1205,7 @@ func (a *driverHistory) LoadLatestHistory(ctx context.Context) error {
 	return nil
 }
 
-// ── SessionCatalog：`session.list` / `session.snapshot` 两格接上，三格明说没有 ──
+// ── SessionCatalog：`session.list` / `session.snapshot` / `session.input_index` 三格接上，两格明说没有 ──
 
 type driverSessionCatalog struct {
 	view    *DriverView
@@ -1279,12 +1279,19 @@ func (a *driverSessionCatalog) GetSessionTranscript(context.Context, string, uin
 	}
 }
 
-// SessionInputIndex 是**未接**的一格：板上没有 session.input_index。
-func (a *driverSessionCatalog) SessionInputIndex(context.Context, string) (protocol.SessionInputIndex, error) {
-	return protocol.SessionInputIndex{}, &UnwiredError{
-		Grid:   "输入索引（SessionInputIndex）｜port.SessionCatalog",
-		Reason: "板上没有 session.input_index 方法（用户输入轨道的整份索引在引擎侧）",
+// SessionInputIndex 读整会话的全量用户输入索引（split：板侧 session.input_index）。
+//
+// catalog 由 hubclient 提供；旧宿主/测试替身没有这个方法时显式 UnwiredError，
+// 不回空索引——空索引会被前端画成"这个会话没有用户输入"。
+func (a *driverSessionCatalog) SessionInputIndex(ctx context.Context, sessionID string) (protocol.SessionInputIndex, error) {
+	reader, ok := a.catalog.(port.SessionInputIndexReader)
+	if !ok || reader == nil {
+		return protocol.SessionInputIndex{}, &UnwiredError{
+			Grid:   "输入索引（SessionInputIndex）｜port.SessionCatalog",
+			Reason: "板上没有 session.input_index 方法（旧宿主需升级；不会用空索引冒充）",
+		}
 	}
+	return reader.SessionInputIndex(ctx, sessionID)
 }
 
 // WaitCatalogRefresh 是**未接**的一格：它等的是**本进程目录收敛**，跨进程之后没有

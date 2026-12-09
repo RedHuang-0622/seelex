@@ -150,6 +150,14 @@ const (
 	MethodSessionArchive = "session.archive"
 	MethodSessionMeta    = "session.meta"
 
+	// 驱动 → 板：会话内全量用户输入索引（v32 新增，形状见 read.go 的
+	// SessionInputIndexParams；结果直接复用 contract/protocol.SessionInputIndex）。
+	//
+	// 这是对话区右侧导航刻度的数据源：索引**整会话**（含尚未翻出的早期轮次）。
+	// 旧板子认不出这个名字时必须显式回 UNKNOWN_METHOD，不得回空索引冒充
+	// "这个会话没有用户输入"。
+	MethodSessionInputIndex = "session.input_index"
+
 	// 驱动 → 板：外挂监控（Telemetry Sidecar）配置与状态读面。
 	MethodTelemetryConfigure = "telemetry.configure"
 	MethodTelemetryStatus    = "telemetry.status"
@@ -310,6 +318,7 @@ func DriverToBoardMethods() []string {
 		MethodSessionDelete,
 		MethodSessionArchive,
 		MethodSessionMeta,
+		MethodSessionInputIndex,
 		MethodTelemetryConfigure,
 		MethodTelemetryStatus,
 	}

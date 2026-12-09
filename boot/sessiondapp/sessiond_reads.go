@@ -165,7 +165,51 @@ func sessionReadInvocationsOf(assembly *SessionAssembly, storePath string) map[s
 		return nil
 	}
 	// 这里只转交装配产物，不出现 store 的类型名：构造与适配都在 boot/application.go。
-	return SessionReadInvocations(assembly.Store.Stores, storePath, sessionFrontendSnapshotter{service: assembly.Application})
+	invocations := SessionReadInvocations(assembly.Store.Stores, storePath, sessionFrontendSnapshotter{service: assembly.Application})
+	if invocations == nil {
+		return nil
+	}
+	// 全量用户输入索引走 application 层（InputIndexApplication），不读数据根页面。
+	// provider 缺席 = 不注册 = 板子显式拿 METHOD_NOT_IMPLEMENTED，不回空索引。
+	if assembly.Application != nil {
+		invocations[apphub.UnitMethodSessionInputIndex] = sessionInputIndexHandler(
+			sessionInputIndexProvider{service: assembly.Application})
+	}
+	return invocations
+}
+
+// SessionInputIndexProvider 是宿主侧对全量用户输入索引的窄依赖面。
+type SessionInputIndexProvider interface {
+	SessionInputIndex(sessionID string) (protocol.SessionInputIndex, error)
+}
+
+type sessionInputIndexProvider struct {
+	service *application.Service
+}
+
+func (provider sessionInputIndexProvider) SessionInputIndex(sessionID string) (protocol.SessionInputIndex, error) {
+	return provider.service.SessionInputIndex(sessionID)
+}
+
+// sessionInputIndexHandler 是 session.input_index 的宿主执行体：解参 → 交给
+// application 的唯一实现。窗口/摘要/loaded 语义都不在这里重算。
+func sessionInputIndexHandler(provider SessionInputIndexProvider) InvokeHandler {
+	return func(ctx context.Context, raw json.RawMessage) (any, error) {
+		var params apphub.SessionReadInvokeParams
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &params); err != nil {
+				return nil, fmt.Errorf("boot: session.input_index 参数无法解析: %w", err)
+			}
+		}
+		sessionID := strings.TrimSpace(params.SessionID)
+		if sessionID == "" {
+			return nil, fmt.Errorf("boot: session.input_index 缺少 session_id")
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return provider.SessionInputIndex(sessionID)
+	}
 }
 
 type sessionFrontendSnapshotter struct {

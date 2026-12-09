@@ -207,6 +207,22 @@ type SessionHistoryResult struct {
 	Window    ReadWindow        `json:"window"`
 }
 
+// SessionInputIndexParams 是 `session.input_index` 的参数。
+//
+// 回执直接复用 `contract/protocol.SessionInputIndex`（不另造一份形状：
+// 索引的 window/loaded 语义属于 protocol 层，板子只负责路由与翻译）。
+type SessionInputIndexParams struct {
+	SessionID string `json:"session_id"`
+}
+
+// Validate 校验参数（空会话号显式拒绝，不静默成空索引）。
+func (p SessionInputIndexParams) Validate() error {
+	if strings.TrimSpace(p.SessionID) == "" {
+		return ErrMissingSessionID
+	}
+	return nil
+}
+
 // InteractionAnswerParams 是 `interaction.answer` 的参数（裁决一条待决项）。
 //
 // ClientMsgID 是幂等键：同一个键重复投递由板子去重（与 `turn.on` 同一取向），

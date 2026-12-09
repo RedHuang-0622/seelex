@@ -540,6 +540,7 @@ func TestHelloReportsImplementedMethods(t *testing.T) {
 		"session.evict",
 		"session.fork",
 		"session.history",
+		"session.input_index",
 		"session.list",
 		"session.meta",
 		"session.pin",

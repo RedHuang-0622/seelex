@@ -114,6 +114,8 @@ var (
 	_ port.Attacher     = (*Client)(nil)
 	_ port.Answers      = (*Client)(nil)
 	_ port.Subagents    = (*Client)(nil)
+	// v32：全量用户输入索引读面（session.input_index）。
+	_ port.SessionInputIndexReader = (*Client)(nil)
 	// v25 起：子代理/后台作业详情读面（execution.subagent_detail，隧道到归属宿主）。
 	_ port.SubagentDetailReader = (*Client)(nil)
 	// v7 起：整台机器收工（board.shutdown）。Close 仍然只断连接、**不**级联。

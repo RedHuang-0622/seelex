@@ -35,6 +35,7 @@ import (
 
 	apphub "github.com/RedHuang-0622/seelex/application/hub"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
+	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 )
 
 // hostSessionReads 是 `apphub.SessionReads` 的隧道实现（板侧）。
@@ -45,6 +46,7 @@ type hostSessionReads struct {
 // 端口一致性的编译期断言：形状一旦漂开，先崩装配而不是运行期悄悄不再满足端口。
 var _ apphub.SessionReads = hostSessionReads{}
 var _ apphub.SessionEventReader = hostSessionReads{}
+var _ apphub.SessionInputIndexReader = hostSessionReads{}
 
 // Snapshot 读最新 limit 行（由该会话的宿主执行）。
 func (reads hostSessionReads) Snapshot(ctx context.Context, sessionID string, limit int) (apphub.SessionContent, error) {
@@ -58,6 +60,23 @@ func (reads hostSessionReads) History(ctx context.Context, sessionID string, bef
 	return reads.read(ctx, apphub.UnitMethodSessionHistory, apphub.SessionReadInvokeParams{
 		SessionID: sessionID, BeforeSeq: beforeSeq, Limit: limit,
 	})
+}
+
+// InputIndex reads the full-session user-input index from the owning sessiond.
+func (reads hostSessionReads) InputIndex(ctx context.Context, sessionID string) (protocol.SessionInputIndex, error) {
+	if reads.server == nil {
+		return protocol.SessionInputIndex{}, fmt.Errorf("hub: %s 没有装配隧道（server 句柄为空）", apphub.UnitMethodSessionInputIndex)
+	}
+	raw, err := reads.server.InvokeHost(ctx, sessionID, apphub.UnitMethodSessionInputIndex,
+		apphub.SessionReadInvokeParams{SessionID: sessionID})
+	if err != nil {
+		return protocol.SessionInputIndex{}, err
+	}
+	var index protocol.SessionInputIndex
+	if err := json.Unmarshal(raw, &index); err != nil {
+		return protocol.SessionInputIndex{}, fmt.Errorf("hub: 宿主回执不是 session.input_index 形状: %w", err)
+	}
+	return index, nil
 }
 
 // Events reads durable transcript rows from the owning sessiond.
