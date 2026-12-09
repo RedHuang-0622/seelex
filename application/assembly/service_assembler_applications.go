@@ -360,6 +360,29 @@ func (service *Service) assembleSubmitApplication() {
 				ctx, sessionID, text, images, clientMsgID,
 			)
 		},
+		// 带文档附件的提交与图片走同一个 conversation submission owner，只有
+		// "多一类附件要携带"这一处差异；准入顺序不在装配层重写。
+		SubmitWithAttachments: func(
+			ctx context.Context,
+			sessionID, text string,
+			images []dto.ComposerImage,
+			documents []dto.ComposerDocument,
+		) error {
+			return service.components.conversationTurn.submission.SubmitForWithAttachments(
+				ctx, sessionID, text, images, documents,
+			)
+		},
+		SubmitWithAttachmentsReceipt: func(
+			ctx context.Context,
+			sessionID, text string,
+			images []dto.ComposerImage,
+			documents []dto.ComposerDocument,
+			clientMsgID string,
+		) (dto.ChatReceipt, error) {
+			return service.components.conversationTurn.submission.SubmitForWithAttachmentsReceipt(
+				ctx, sessionID, text, images, documents, clientMsgID,
+			)
+		},
 	})
 }
 

@@ -864,6 +864,127 @@ func TestDriverDependenciesSubmitRefusesImagesWithoutSubmitter(t *testing.T) {
 	}
 }
 
+// TestDriverSessionSubmitCarriesDocumentRefsThroughConversationChat 钉住 split GUI
+// 的带文档提交：文档**只以 ref 列表**上进 conversation.chat（字节不过界），owner
+// 回执里的 client_msg_id / queued / job_handle 原样回到桥面；图片通道不被借用，
+// 裸 turn.on 也不被借用（那条通道带不了文档）。
+func TestDriverSessionSubmitCarriesDocumentRefsThroughConversationChat(t *testing.T) {
+	turns := &stubTurns{accepted: true}
+	raw := &stubRawSessionSubmitter{}
+	conversation := &stubConversation{receipt: dto.ChatReceipt{
+		Accepted: true, SessionID: "sess-doc", ClientMsgID: "submit-doc-1",
+		TurnID: "turn-9", Queued: true, QueueIndex: 1, JobHandle: "job-9",
+		State: dto.RecoveryLive,
+	}}
+	deps, _ := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: &stubReads{}, Lifecycle: &stubLifecycle{},
+		Turns: turns, Answers: &stubAnswers{}, Conversation: conversation,
+		SessionSubmitter: raw,
+	}, DriverOptions{DriverID: "seelex-gui", InitialSessionID: "sess-doc"})
+
+	submitter, ok := deps.SessionSubmit.(SessionAttachmentSubmitter)
+	if !ok {
+		t.Fatalf("split 形态的 SessionSubmit = %T 没实现 SessionAttachmentSubmitter：桥面会报\"文档附件提交面未装配\"", deps.SessionSubmit)
+	}
+	documents := []dto.ComposerDocument{
+		{Ref: "doc:quarterly-1", Name: "季度报告.docx", Kind: dto.ComposerDocumentKind},
+		{Ref: "doc:budget-2", Name: "预算.xlsx", Kind: dto.ComposerDocumentKind},
+	}
+	receipt, err := submitter.SubmitToSessionWithAttachmentsReceipt(
+		context.Background(), "sess-doc", "读这两份", nil, documents, "submit-doc-1",
+	)
+	if err != nil {
+		t.Fatalf("带文档提交: %v", err)
+	}
+	if len(conversation.chats) != 1 {
+		t.Fatalf("conversation.chat 调用 %d 次，期望 1 次", len(conversation.chats))
+	}
+	chat := conversation.chats[0]
+	if chat.Message != "读这两份" || chat.ClientMsgID != "submit-doc-1" {
+		t.Fatalf("conversation.chat 请求 = %+v", chat)
+	}
+	wantRefs := []string{"doc:quarterly-1", "doc:budget-2"}
+	if len(chat.DocumentRefs) != len(wantRefs) {
+		t.Fatalf("document_refs = %v, want %v", chat.DocumentRefs, wantRefs)
+	}
+	for i := range wantRefs {
+		if chat.DocumentRefs[i] != wantRefs[i] {
+			t.Fatalf("document_refs = %v, want %v", chat.DocumentRefs, wantRefs)
+		}
+	}
+	if !receipt.Accepted || receipt.ClientMsgID != "submit-doc-1" ||
+		!receipt.Queued || receipt.JobHandle != "job-9" || receipt.TurnID != "turn-9" {
+		t.Fatalf("回执被中间层改写/丢失: %+v", receipt)
+	}
+	if raw.calls != 0 {
+		t.Fatalf("带文档提交绕到了 turn.on 兼容面 %d 次：turn.on 不带文档，文档会静默丢掉", raw.calls)
+	}
+	if len(turns.started) != 0 {
+		t.Fatalf("带文档提交被发到了 turn.on：文档会静默丢掉")
+	}
+}
+
+// TestDriverSessionSubmitKeepsDocumentRefsOffOldPaths 钉住兼容性：旧纯文本与仅图片
+// 提交的 conversation.chat 请求必须逐字不变（DocumentRefs 为 nil，wire 上不出现
+// document_refs），图片仍走 turn.on.attachments。
+func TestDriverSessionSubmitKeepsDocumentRefsOffOldPaths(t *testing.T) {
+	turns := &stubTurns{accepted: true}
+	raw := &stubRawSessionSubmitter{}
+	conversation := &stubConversation{receipt: dto.ChatReceipt{Accepted: true, SessionID: "sess-1"}}
+	deps, _ := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: &stubReads{}, Lifecycle: &stubLifecycle{},
+		Turns: turns, Answers: &stubAnswers{}, Conversation: conversation,
+		SessionSubmitter: raw,
+	}, DriverOptions{DriverID: "seelex-gui", InitialSessionID: "sess-1"})
+	submitter := deps.SessionSubmit.(*driverSessionSubmit)
+
+	if _, err := submitter.SubmitToSessionWithAttachmentsReceipt(
+		context.Background(), "sess-1", "纯文本", nil, nil, "submit-text-1",
+	); err != nil {
+		t.Fatalf("纯文本提交: %v", err)
+	}
+	if _, err := submitter.SubmitToSessionWithAttachmentsReceipt(
+		context.Background(), "sess-1", "看图",
+		[]dto.ComposerImage{{Ref: "media:img-1"}}, nil, "submit-img-1",
+	); err != nil {
+		t.Fatalf("仅图片提交: %v", err)
+	}
+	if len(conversation.chats) != 1 || conversation.chats[0].Message != "纯文本" {
+		t.Fatalf("纯文本提交没有（只）走 conversation.chat: %+v", conversation.chats)
+	}
+	if conversation.chats[0].DocumentRefs != nil {
+		t.Fatalf("纯文本 conversation.chat 带出了 document_refs: %v", conversation.chats[0].DocumentRefs)
+	}
+	if len(raw.ids) != 1 || raw.ids[0] != "submit-img-1" || len(raw.images) != 1 {
+		t.Fatalf("仅图片提交没有走既有 turn.on 通道: ids=%v images=%+v", raw.ids, raw.images)
+	}
+	if len(turns.started) != 0 {
+		t.Fatalf("仅图片提交不该再发一条 turn.on（既有通道已承担）")
+	}
+}
+
+// TestDriverSessionSubmitRefusesDocumentRefsWithoutConversationChat：板侧没有
+// conversation.chat 时带文档必须显式报未装配，不得退化成纯文本"成功"。
+func TestDriverSessionSubmitRefusesDocumentRefsWithoutConversationChat(t *testing.T) {
+	turns := &stubTurns{accepted: true}
+	deps, _ := DriverDependencies(DriverPortSet{
+		Catalog: &stubCatalog{}, Reads: &stubReads{}, Lifecycle: &stubLifecycle{},
+		Turns: turns, Answers: &stubAnswers{},
+	}, DriverOptions{DriverID: "seelex-gui", InitialSessionID: "sess-1"})
+
+	_, err := deps.SessionSubmit.(SessionAttachmentSubmitter).SubmitToSessionWithAttachmentsReceipt(
+		context.Background(), "sess-1", "读这份",
+		nil, []dto.ComposerDocument{{Ref: "doc:quarterly-1"}}, "submit-doc-2",
+	)
+	if err == nil {
+		t.Fatal("没有 conversation.chat 时带文档提交必须显式失败")
+	}
+	assertUnwired(t, err, "conversation.chat")
+	if len(turns.started) != 0 {
+		t.Fatalf("文档被降级成纯文本 turn.on 发走：模型看不见文档而用户以为看见了")
+	}
+}
+
 func TestDriverDependenciesInterviewAndTurnOffUsePorts(t *testing.T) {
 	answers := &stubAnswers{}
 	turns := &stubTurns{stopReply: true}

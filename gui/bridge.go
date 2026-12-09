@@ -772,6 +772,20 @@ func (bridge *Bridge) resolveComposerImages(ctx context.Context, sessionID strin
 	return media.ResolveUserImages(ctx, sessionID, refs)
 }
 
+// resolveComposerDocuments 把输入框的文档 ref 列表解析成提交随行的展示元数据。
+// 与图片同口径：ref 不在本会话媒体分区就报错，调用方据此让整条提交失败（不写
+// 一条指着打不开的文档的消息）；没有 ref 时不做任何媒体调用。
+func (bridge *Bridge) resolveComposerDocuments(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerDocument, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	media := bridge.composerMedia()
+	if media == nil {
+		return nil, fmt.Errorf("文档附件未装配（当前宿主不支持）")
+	}
+	return media.ResolveUserDocuments(ctx, sessionID, refs)
+}
+
 func (bridge *Bridge) SwitchEffort(level string) error {
 	return bridge.deps.Switches.SwitchEffort(bridge.requestContext(), level)
 }

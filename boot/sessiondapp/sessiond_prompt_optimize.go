@@ -3,6 +3,8 @@ package sessiondapp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/RedHuang-0622/Seele/seelectx"
@@ -184,6 +186,18 @@ func SessionP2InvocationsWithStream(sessionAssembly *SessionAssembly, dotID stri
 		}
 	}
 	if conversation := components.Conversation.Unified; conversation != nil {
+		// 文档附件的两格端口在注册时定下（装配期固定）：提交面是
+		// application/session.SubmitApplication，解析面是本宿主会话媒体分区。
+		var documentChatSubmit attachmentChatSubmitter
+		if submit := components.Session.Submit; submit != nil {
+			documentChatSubmit = submit
+		}
+		var documentChatMedia documentRefResolver
+		if sessionAssembly.Runtime != nil {
+			if media := sessionAssembly.Runtime.ComposerMedia(); media != nil {
+				documentChatMedia = media
+			}
+		}
 		out[apphub.UnitMethodConversationView] = func(ctx context.Context, raw json.RawMessage) (any, error) {
 			var params contracthub.ConversationViewParams
 			if err := json.Unmarshal(raw, &params); err != nil {
@@ -211,6 +225,11 @@ func SessionP2InvocationsWithStream(sessionAssembly *SessionAssembly, dotID stri
 					turnCtx = WithTurnClientMsgIDs(turnCtx, "gui-"+strings.TrimSpace(params.Ref.SessionID))
 				}
 			}
+			// 带文档的一条输入走附件感知提交面（文档 ref 在本会话媒体分区解析成
+			// 展示元数据）；其余形状逐字交给 unified 会话面。
+			if len(params.Request.DocumentRefs) > 0 {
+				return submitChatWithDocumentRefs(turnCtx, params.Ref, params.Request, documentChatSubmit, documentChatMedia)
+			}
 			return conversation.Chat(turnCtx, params.Ref, params.Request)
 		}
 		out[apphub.UnitMethodConversationRecover] = func(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -225,4 +244,73 @@ func SessionP2InvocationsWithStream(sessionAssembly *SessionAssembly, dotID stri
 		}
 	}
 	return out
+}
+
+// attachmentChatSubmitter 是会话提交口的带附件形态（唯一实现：
+// `application/session.SubmitApplication`；结构满足，装配处直接交出组件指针）。
+type attachmentChatSubmitter interface {
+	SubmitToSessionWithAttachmentsReceipt(
+		ctx context.Context,
+		sessionID, text string,
+		images []dto.ComposerImage,
+		documents []dto.ComposerDocument,
+		clientMsgID string,
+	) (dto.ChatReceipt, error)
+}
+
+// documentRefResolver 是宿主媒体分区的一份窄读面：把会话里已落盘的文档 ref 解析成
+// 展示元数据（唯一实现：`backend/tool/io/media.SessionMedia.ResolveUserDocuments`）。
+type documentRefResolver interface {
+	ResolveUserDocuments(ctx context.Context, sessionID string, refs []string) ([]dto.ComposerDocument, error)
+}
+
+// submitChatWithDocumentRefs 是 conversation.chat 的**唯一**带文档分支。
+//
+// 为什么要在这里单独走一次、而不是继续 `UnifiedApplication.Chat`：统一会话面的
+// 主会话适配器只把正文转给提交口（`UnifiedDeps.SubmitToSession` 没有附件通道），
+// 文档 ref 到不了 `application/session.SubmitApplication`。本函数先把 ref 在**本
+// 会话媒体分区**解析成展示元数据，再交给同一份附件感知提交实现（准入顺序、草稿
+// 物化、标题派生、排队与回执仍全部由那个 owner 负责，这里不复制它们）。
+//
+// 解析失败（ref 不在本会话媒体分区 / 空 ref）整条显式拒绝：与 mono 形态的 GUI
+// 桥面同口径——宁可让用户重选，也不写一条指着打不开的文档的消息。
+func submitChatWithDocumentRefs(
+	ctx context.Context,
+	ref dto.ConversationSessionRef,
+	request dto.ConversationChatRequest,
+	submit attachmentChatSubmitter,
+	resolve documentRefResolver,
+) (dto.ChatReceipt, error) {
+	ref = dto.NormalizeConversationRef(ref)
+	if ref.Kind != dto.ConversationMain {
+		return dto.ChatReceipt{}, fmt.Errorf("conversation.chat: 文档附件只支持主会话（收到 %q）", ref.Kind)
+	}
+	if submit == nil {
+		return dto.ChatReceipt{}, errors.New("conversation.chat: 会话提交面未装配，无法携带文档附件")
+	}
+	if resolve == nil {
+		return dto.ChatReceipt{}, errors.New("conversation.chat: 宿主没有媒体解析面，无法解析文档附件")
+	}
+	documents, err := resolve.ResolveUserDocuments(ctx, ref.SessionID, request.DocumentRefs)
+	if err != nil {
+		return dto.ChatReceipt{}, fmt.Errorf("conversation.chat: 文档附件解析失败: %w", err)
+	}
+	if len(documents) == 0 {
+		return dto.ChatReceipt{}, errors.New("conversation.chat: 文档附件 ref 全部为空或解析结果为空")
+	}
+	receipt, err := submit.SubmitToSessionWithAttachmentsReceipt(
+		ctx, ref.SessionID, request.Message, nil, documents, strings.TrimSpace(request.ClientMsgID),
+	)
+	if err != nil {
+		return dto.ChatReceipt{}, err
+	}
+	// 回执规范化与 unified 主会话适配器同形（那里是唯一先例）：身份字段以 ref /
+	// 请求为准，空 recovery 落在 live。提交面本身也会填这三格，这里只是保证两条
+	// 路径对前端给出同一种回执。
+	receipt.SessionID = ref.SessionID
+	receipt.ClientMsgID = strings.TrimSpace(request.ClientMsgID)
+	if receipt.State == "" {
+		receipt.State = dto.RecoveryLive
+	}
+	return receipt, nil
 }

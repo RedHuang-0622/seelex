@@ -45,6 +45,11 @@ type Message struct {
 	// （与 `dto.ComposerImage` 同一形状，前端与桥面共用一份定义）。
 	// 只有 role=user 的行会带；其余角色为空。
 	Images []dto.ComposerImage `json:"images,omitempty"`
+	// Documents 是这条**用户消息随行附上的文档**（输入框文件选择器附进来的
+	// xlsx/docx/pptx/pdf/csv/txt）。与 Images 同口径：只带引用 + 展示元数据
+	// （ref/name/mime/bytes/kind），字节不进快照——文档卡按 ref 经 Bridge 读回/
+	// 预览；解析任务由文档域消费同一份 ref。只有 role=user 的行会带；其余角色为空。
+	Documents []dto.ComposerDocument `json:"documents,omitempty"`
 	// ReasoningContent 是模型推理内容（thinking）。可见消息里与 Content 分离：
 	// 聊天区只做一行带过，轨迹区完整查看；不做 HTML 注入，前端按纯文本渲染。
 	ReasoningContent string    `json:"reasoning_content,omitempty"`
@@ -98,6 +103,10 @@ type MessageOrigin struct {
 	// 旁路数据——放在这里，两个 append 点（起始 / 队列晋升）都只用照抄一次，
 	// 不会出现"实时行没图、冷恢复有图"的两套观感。
 	Images []dto.ComposerImage
+	// Documents 是这条用户行随行的文档附件（同 Message.Documents）。与 Images
+	// 同一条纪律：文档是这行内容的一部分，必须从**同一条事件行**映射出来，两个
+	// append 点共用 MessageOriginOf，不会出现"实时行有文档、冷恢复没文档"。
+	Documents []dto.ComposerDocument
 	// ClientMsgIDs 与 Message.ClientMsgIDs 同源：用户提交身份随可见消息、
 	// transcript 与冷恢复一起走，不能在视图投影时丢失。
 	ClientMsgIDs []string
@@ -121,7 +130,8 @@ func MessageOriginOf(event TranscriptEvent) MessageOrigin {
 		ID:       id,
 		RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
 		RoundID: event.RoundID, UnitSeq: event.UnitSeq, EventSeq: event.Seq,
-		Images: event.Images, ClientMsgIDs: append([]string(nil), event.ClientMsgIDs...),
-		TurnID: event.TaskID,
+		Images: event.Images, Documents: event.Documents,
+		ClientMsgIDs: append([]string(nil), event.ClientMsgIDs...),
+		TurnID:       event.TaskID,
 	}
 }

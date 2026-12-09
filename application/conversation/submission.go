@@ -47,7 +47,7 @@ func (application *SubmissionApplication) Submit(ctx context.Context, input stri
 	sessionID := application.deps.CurrentSessionID()
 	// 输入框图片是**会话视图**上的附件：草稿落成会话的那条路径走 sigil/普通
 	// 两条提交口，都不带图（星号路由把输入交给后端路由器，图不属于那条路）。
-	request := application.requestFor(sessionID, input, nil)
+	request := application.requestFor(sessionID, input, nil, nil)
 	lock := application.deps.TransitionLock()
 	lock.Lock()
 	err := application.deps.MaterializeDraft(request.DisplayInput)
@@ -71,7 +71,19 @@ func (application *SubmissionApplication) SubmitForWithImages(
 	sessionID, input string,
 	images []dto.ComposerImage,
 ) error {
-	_, err := application.SubmitForWithImagesReceipt(ctx, sessionID, input, images, "")
+	_, err := application.SubmitForWithAttachmentsReceipt(ctx, sessionID, input, images, nil, "")
+	return err
+}
+
+// SubmitForWithAttachments 是带图片与文档附件的显式会话提交。文档与图片同一条
+// 纪律：属于这一条输入，随 Request 一起入队/起始并入用户事件行。
+func (application *SubmissionApplication) SubmitForWithAttachments(
+	ctx context.Context,
+	sessionID, input string,
+	images []dto.ComposerImage,
+	documents []dto.ComposerDocument,
+) error {
+	_, err := application.SubmitForWithAttachmentsReceipt(ctx, sessionID, input, images, documents, "")
 	return err
 }
 
@@ -84,7 +96,19 @@ func (application *SubmissionApplication) SubmitForWithImagesReceipt(
 	images []dto.ComposerImage,
 	clientMsgID string,
 ) (dto.ChatReceipt, error) {
-	request := application.requestFor(sessionID, input, images).WithClientMsgIDs(clientMsgID)
+	return application.SubmitForWithAttachmentsReceipt(ctx, sessionID, input, images, nil, clientMsgID)
+}
+
+// SubmitForWithAttachmentsReceipt is the single attachment-aware admission
+// implementation; the image-only entry points delegate with nil documents.
+func (application *SubmissionApplication) SubmitForWithAttachmentsReceipt(
+	ctx context.Context,
+	sessionID, input string,
+	images []dto.ComposerImage,
+	documents []dto.ComposerDocument,
+	clientMsgID string,
+) (dto.ChatReceipt, error) {
+	request := application.requestFor(sessionID, input, images, documents).WithClientMsgIDs(clientMsgID)
 	if starter, ok := application.deps.Start.(TurnAdmissionStarter); ok {
 		return starter.StartForAdmission(ctx, sessionID, request)
 	}
@@ -97,8 +121,12 @@ func (application *SubmissionApplication) SubmitForWithImagesReceipt(
 	}, nil
 }
 
-func (application *SubmissionApplication) requestFor(sessionID, input string, images []dto.ComposerImage) Request {
-	request := application.deps.Request.NewRequestWithImages(input, application.deps.Layers(), images)
+func (application *SubmissionApplication) requestFor(
+	sessionID, input string,
+	images []dto.ComposerImage,
+	documents []dto.ComposerDocument,
+) Request {
+	request := application.deps.Request.NewRequestWithAttachments(input, application.deps.Layers(), images, documents)
 	request.Budget = application.deps.BudgetFor(application.deps.EffortFor(sessionID))
 	return request
 }

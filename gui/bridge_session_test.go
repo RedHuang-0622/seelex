@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/RedHuang-0622/seelex/driver/port"
 	"sync"
 	"testing"
@@ -14,11 +15,13 @@ import (
 // sessionAwareFakeApplication 是带会话级 owner 桩的测试替身。
 type sessionAwareFakeApplication struct {
 	*fakeApplication
-	submitToSessionErr error
-	snapshotOfID       string
-	subscribeErr       error
-	subscribeMu        sync.Mutex
-	subscribeIDs       []string
+	submitToSessionErr   error
+	submittedDocuments   []dto.ComposerDocument
+	submittedClientMsgID string
+	snapshotOfID         string
+	subscribeErr         error
+	subscribeMu          sync.Mutex
+	subscribeIDs         []string
 }
 
 func (fake *sessionAwareFakeApplication) SubmitToSession(_ context.Context, sessionID, text string) error {
@@ -32,6 +35,27 @@ func (fake *sessionAwareFakeApplication) SubmitToSessionWithImages(_ context.Con
 	fake.submitted = sessionID + ":" + text
 	fake.submittedImages = images
 	return fake.submitToSessionErr
+}
+
+// SubmitToSessionWithAttachmentsReceipt 记录随行图片与文档，供"桥面把输入框
+// ref 解析后交给 owner"这条链的断言用。
+func (fake *sessionAwareFakeApplication) SubmitToSessionWithAttachmentsReceipt(
+	_ context.Context, sessionID, text string,
+	images []dto.ComposerImage,
+	documents []dto.ComposerDocument,
+	clientMsgID string,
+) (dto.ChatReceipt, error) {
+	fake.submitted = sessionID + ":" + text
+	fake.submittedImages = images
+	fake.submittedDocuments = documents
+	fake.submittedClientMsgID = clientMsgID
+	if fake.submitToSessionErr != nil {
+		return dto.ChatReceipt{}, fake.submitToSessionErr
+	}
+	return dto.ChatReceipt{
+		Accepted: true, SessionID: sessionID, ClientMsgID: clientMsgID,
+		State: dto.RecoveryLive,
+	}, nil
 }
 
 func (fake *sessionAwareFakeApplication) Resume(_ context.Context, sessionID string) error {
@@ -262,5 +286,85 @@ func TestBridgeRelaysCompactionProgressToRenderer(t *testing.T) {
 	}
 	if progress.Phase != application.CompactionPhaseBegin || progress.Gate != "judge" || progress.Index != 0 || progress.Total != 6 {
 		t.Fatalf("relayed progress = %+v，want 起手帧（judge/0/6）", progress)
+	}
+}
+
+// TestBridgeSubmitToSessionWithAttachmentsResolvesBothKinds 钉住带附件提交的
+// 桥面职责：图片走 resolveComposerImages、文档走 media.ResolveUserDocuments，
+// 解析结果原样交给 owner；合法 ref 全部透传。
+func TestBridgeSubmitToSessionWithAttachmentsResolvesBothKinds(t *testing.T) {
+	app := &sessionAwareFakeApplication{fakeApplication: newFakeApplication()}
+	deps := app.deps()
+	composer := &fakeComposerMedia{}
+	deps.Composer = composer
+	bridge, err := NewBridge(deps, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	receipt, err := bridge.SubmitToSessionWithAttachments(
+		"sess-a", "看附件", []string{"media:aa"}, []string{"doc:aa"}, "client-1",
+	)
+	if err != nil {
+		t.Fatalf("SubmitToSessionWithAttachments: %v", err)
+	}
+	if !receipt.Accepted || receipt.ClientMsgID != "client-1" {
+		t.Fatalf("回执 = %+v", receipt)
+	}
+	if len(composer.resolveCalls) != 1 || composer.resolveCalls[0] != "sess-a|media:aa" {
+		t.Fatalf("图片解析调用 = %v", composer.resolveCalls)
+	}
+	if len(composer.documentCalls) != 1 || composer.documentCalls[0] != "sess-a|resolve|doc:aa" {
+		t.Fatalf("文档解析调用 = %v", composer.documentCalls)
+	}
+	if app.submitted != "sess-a:看附件" {
+		t.Fatalf("提交路由 = %q", app.submitted)
+	}
+	if len(app.submittedImages) != 1 || app.submittedImages[0].Ref != "media:aa" {
+		t.Fatalf("交给 owner 的图片 = %+v", app.submittedImages)
+	}
+	if len(app.submittedDocuments) != 1 || app.submittedDocuments[0].Ref != "doc:aa" {
+		t.Fatalf("交给 owner 的文档 = %+v", app.submittedDocuments)
+	}
+	if app.submittedClientMsgID != "client-1" {
+		t.Fatalf("提交身份 = %q", app.submittedClientMsgID)
+	}
+}
+
+// TestBridgeSubmitToSessionWithAttachmentsRejectsUnresolvableDocument 钉住失败面：
+// 文档 ref 不在本会话媒体分区时整条提交失败，不静默丢文档、也不把输入交出去。
+func TestBridgeSubmitToSessionWithAttachmentsRejectsUnresolvableDocument(t *testing.T) {
+	app := &sessionAwareFakeApplication{fakeApplication: newFakeApplication()}
+	deps := app.deps()
+	composer := &fakeComposerMedia{documentErr: errors.New("composer: 文档不在本会话媒体分区里")}
+	deps.Composer = composer
+	bridge, err := NewBridge(deps, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.submitted = ""
+	if _, err := bridge.SubmitToSessionWithAttachments(
+		"sess-a", "看文档", nil, []string{"doc:gone"}, "",
+	); err == nil {
+		t.Fatal("文档解析失败必须让提交失败")
+	}
+	if app.submitted != "" {
+		t.Fatalf("解析失败不该把输入交出去: %q", app.submitted)
+	}
+	if len(app.submittedDocuments) != 0 {
+		t.Fatalf("解析失败不该带文档: %+v", app.submittedDocuments)
+	}
+
+	// 宿主没装配媒体面：同样显式失败，不是"悄悄当纯文本发出去"。
+	undeployed := app.deps()
+	undeployed.Composer = nil
+	bare, err := NewBridge(undeployed, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bare.SubmitToSessionWithAttachments(
+		"sess-a", "看文档", nil, []string{"doc:aa"}, "",
+	); err == nil {
+		t.Fatal("未装配 Composer 时必须报错")
 	}
 }

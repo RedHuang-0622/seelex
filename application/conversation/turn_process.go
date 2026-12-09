@@ -142,9 +142,10 @@ func (application *TurnProcessApplication) BeginWithRequestIDLocked(
 	userEvent := application.deps.Tasks.AppendTranscriptEventLocked(model.TranscriptEvent{
 		TaskID: requestID, Role: "user", RoleName: sender, Content: request.DisplayInput,
 		ClientMsgIDs: append([]string(nil), request.ClientMsgIDs...),
-		// 图片随这条 user 行落盘：它是这句话的一部分（用户发了"这句 + 这几张图"），
-		// 冷恢复/回读据此才能把图重新摆在用户消息下面。
-		Images: request.Images,
+		// 图片/文档随这条 user 行落盘：它们是这句话的一部分（用户发了"这句 +
+		// 这些附件"），冷恢复/回读据此才能把它们重新摆在用户消息下面。
+		Images:    request.Images,
+		Documents: request.Documents,
 	})
 	unit.SetStream(chat.NewVisibleOutputStream(requestID))
 	if options.MarkBusy {

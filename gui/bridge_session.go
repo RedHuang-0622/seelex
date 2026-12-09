@@ -126,6 +126,63 @@ func (bridge *Bridge) SubmitToSessionWithReceipt(
 	if err != nil {
 		return dto.ChatReceipt{}, err
 	}
+	return bridge.submitWithAttachments(ctx, sessionID, text, images, nil, clientMsgID)
+}
+
+// SessionAttachmentSubmitter 是会话提交口的附件扩展（owner：`application/session`
+// 的 SubmitApplication）。它比 SessionReceiptSubmitter 多携带文档附件；桥面只在
+// owner 真的实现了它时才把文档交出去。
+type SessionAttachmentSubmitter interface {
+	SubmitToSessionWithAttachmentsReceipt(
+		ctx context.Context,
+		sessionID, text string,
+		images []dto.ComposerImage,
+		documents []dto.ComposerDocument,
+		clientMsgID string,
+	) (dto.ChatReceipt, error)
+}
+
+// SubmitToSessionWithAttachments 提交一条带图片与文档附件的输入。
+//
+// imageRefs / documentRefs 都是输入框里挂着的附件 ref（AttachComposerImage /
+// AttachComposerDocument 返回）。它们属于**这一条输入**：桥面先按该会话媒体分区
+// 解析成展示元数据，再随提交一起交给 owner，附件因此落进这条用户消息。任一 ref
+// 解析失败（不在本会话媒体分区）就整条失败——与纯图片提交同口径，宁可让用户重选，
+// 也不写一条指着打不开的附件的消息。
+//
+// 文档字节与图片字节一样不过桥、不进 provider 请求：这里只传 ref + 展示元数据。
+func (bridge *Bridge) SubmitToSessionWithAttachments(
+	sessionID, text string,
+	imageRefs, documentRefs []string,
+	clientMsgID string,
+) (dto.ChatReceipt, error) {
+	ctx := bridge.requestContext()
+	images, err := bridge.resolveComposerImages(ctx, sessionID, imageRefs)
+	if err != nil {
+		return dto.ChatReceipt{}, err
+	}
+	documents, err := bridge.resolveComposerDocuments(ctx, sessionID, documentRefs)
+	if err != nil {
+		return dto.ChatReceipt{}, err
+	}
+	return bridge.submitWithAttachments(ctx, sessionID, text, images, documents, clientMsgID)
+}
+
+// submitWithAttachments 是桥面提交分发的唯一实现：附件感知 owner 优先；只有
+// 旧 owner 时纯图/纯文本仍按旧路径提交，带文档则显式失败（不静默丢文档）。
+func (bridge *Bridge) submitWithAttachments(
+	ctx context.Context,
+	sessionID, text string,
+	images []dto.ComposerImage,
+	documents []dto.ComposerDocument,
+	clientMsgID string,
+) (dto.ChatReceipt, error) {
+	if submitter, ok := bridge.deps.SessionSubmit.(SessionAttachmentSubmitter); ok {
+		return submitter.SubmitToSessionWithAttachmentsReceipt(ctx, sessionID, text, images, documents, clientMsgID)
+	}
+	if len(documents) > 0 {
+		return dto.ChatReceipt{}, errors.New("文档附件提交面未装配（当前宿主不支持）")
+	}
 	if submitter, ok := bridge.deps.SessionSubmit.(SessionReceiptSubmitter); ok {
 		return submitter.SubmitToSessionWithImagesReceipt(ctx, sessionID, text, images, clientMsgID)
 	}

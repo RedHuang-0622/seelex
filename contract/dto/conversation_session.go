@@ -158,10 +158,16 @@ type SessionRecovery struct {
 }
 
 // ConversationChatRequest is one user turn. WaitMS<=0 uses the adapter default.
+//
+// DocumentRefs 是输入框里挂着的文档附件 ref（`media.attach_document` 落盘后
+// 返回的 Ref）。只传 ref，不传字节：字节留在目标会话的媒体分区里，由目标宿主按
+// ref 解析展示元数据；任一 ref 解析不出来整条提交显式失败。字段可空——旧的纯文本
+// 与仅图片提交不带这个键，wire 形状逐字不变。
 type ConversationChatRequest struct {
-	Message     string `json:"message"`
-	WaitMS      int    `json:"wait_ms,omitempty"`
-	ClientMsgID string `json:"client_msg_id,omitempty"`
+	Message      string   `json:"message"`
+	WaitMS       int      `json:"wait_ms,omitempty"`
+	ClientMsgID  string   `json:"client_msg_id,omitempty"`
+	DocumentRefs []string `json:"document_refs,omitempty"`
 }
 
 // ChatReceipt is the bounded chat result. When TimedOut is true, JobHandle is

@@ -28,6 +28,7 @@ package gui
 //	  · SessionInputIndex   ← —                          板上没有 session.input_index 未接
 //	  · WaitCatalogRefresh  ← —                          目录收敛是本进程语义     未接
 //	SessionSubmit   ← Conversation.Chat        conversation.chat              已接（纯文本 Application 路由）
+//	                ← Conversation.Chat        conversation.chat(+document_refs) 已接（带文档 refs；宿主解析成随行文档）
 //	                ← SessionSubmitter         turn.on.attachments            已接（带图 refs；宿主解析并恢复随图）
 //	Submission      ← Conversation.Chat        conversation.chat（视图会话）   已接（Application 路由）
 //	Turn            ← Turns.StopTurn           turn.off                       部分接（见下）
@@ -1293,6 +1294,11 @@ type driverSessionSubmit struct {
 
 var _ SessionSubmitter = (*driverSessionSubmit)(nil)
 
+// SessionAttachmentSubmitter 声明在 `gui/bridge_session.go`（桥面只在 owner 真的
+// 实现它时才交出文档附件）。split 形态下 owner 是本类型：编译期钉住"桥面能补上
+// 文档"这件事，不允许退回"文档附件提交面未装配"。
+var _ SessionAttachmentSubmitter = (*driverSessionSubmit)(nil)
+
 func (a *driverSessionSubmit) SubmitToSession(ctx context.Context, sessionID, text string) error {
 	return a.SubmitToSessionWithImages(ctx, sessionID, text, nil)
 }
@@ -1306,6 +1312,9 @@ func (a *driverSessionSubmit) SubmitToSession(ctx context.Context, sessionID, te
 // turn.on.attachments. Every image must have been attached through media.attach
 // first, so the host can resolve the refs into this user row and the model sees
 // the same bytes. Dropping images and reporting success is never an option.
+//
+// 文档附件不走这里：它们是 ref 列表，随 conversation.chat 的 document_refs 上板，
+// 见 SubmitToSessionWithAttachmentsReceipt（与图片是两个通道，不合并）。
 func (a *driverSessionSubmit) SubmitToSessionWithImages(ctx context.Context, sessionID, text string, images []dto.ComposerImage) error {
 	_, err := a.SubmitToSessionWithImagesReceipt(ctx, sessionID, text, images, "")
 	return err
@@ -1368,6 +1377,79 @@ func (a *driverSessionSubmit) SubmitToSessionWithImagesReceipt(
 		Accepted: true, SessionID: sessionID, ClientMsgID: clientMsgID,
 		State: dto.RecoveryLive,
 	}, nil
+}
+
+// SubmitToSessionWithAttachments 是带附件提交的无回执拼写（bridge_session.go 的
+// SubmitToSessionWithAttachments 经 owner 断言落到这里）。
+func (a *driverSessionSubmit) SubmitToSessionWithAttachments(
+	ctx context.Context,
+	sessionID, text string,
+	images []dto.ComposerImage,
+	documents []dto.ComposerDocument,
+) error {
+	_, err := a.SubmitToSessionWithAttachmentsReceipt(ctx, sessionID, text, images, documents, "")
+	return err
+}
+
+// SubmitToSessionWithAttachmentsReceipt 是 split GUI 的带文档提交口，满足
+// gui.SessionAttachmentSubmitter。
+//
+// 文档只以 **ref 列表**上进 conversation.chat（dto.ConversationChatRequest.DocumentRefs）：
+// 字节留在目标会话的媒体分区，由目标宿主的会话提交面（同一份
+// application/session.SubmitApplication 准入实现）重新解析成展示元数据并落进这条
+// 用户消息。解析失败在宿主侧整条拒绝——与 mono 桥面同口径，宁可让用户重选，也不写
+// 一条指着打不开的文档的消息。
+//
+// 图片仍走既有 turn.on 通道（conversation.chat 只承载正文）。两个通道没有合并形态，
+// 因此"图片 + 文档同一条提交"在这里显式拒绝：静默丢一半附件比拒绝更糟。
+// 没有文档时逐字委托 SubmitToSessionWithImagesReceipt——旧纯文本/仅图片路径的
+// wire 形状与行为一个字节都不变。
+func (a *driverSessionSubmit) SubmitToSessionWithAttachmentsReceipt(
+	ctx context.Context,
+	sessionID, text string,
+	images []dto.ComposerImage,
+	documents []dto.ComposerDocument,
+	clientMsgID string,
+) (dto.ChatReceipt, error) {
+	if len(documents) == 0 {
+		return a.SubmitToSessionWithImagesReceipt(ctx, sessionID, text, images, clientMsgID)
+	}
+	if sessionID == "" {
+		sessionID = a.view.SessionID()
+	}
+	if sessionID == "" {
+		return dto.ChatReceipt{}, errors.New("gui: 驱动侧还没有视图会话，不知道该把这句话发给谁")
+	}
+	// 图片不需要在这里二次携带：AttachComposerImage 已把它们挂进目标会话的
+	// imageattach 待随图队列，conversation.chat 起回合时由同一个 wrapper 取走。
+	// 因此"图片 + 文档同一条提交"合法：文档 ref 上进 wire，图片走既有随图通道，
+	// 两条链路各自只写一次（在这里报错会把一次正常的多模态提交整条打回）。
+	if a.conversation == nil {
+		return dto.ChatReceipt{}, &UnwiredError{
+			Grid:   "带文档提交（SubmitToSessionWithAttachments）｜port.ConversationSessions",
+			Reason: "conversation.chat 未装配：没有能把文档 ref 带到会话提交面的通道",
+		}
+	}
+	refs := make([]string, 0, len(documents))
+	for _, document := range documents {
+		if ref := strings.TrimSpace(document.Ref); ref != "" {
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) == 0 {
+		return dto.ChatReceipt{}, errors.New("gui: 文档附件缺少 ref，不能提交")
+	}
+	receipt, err := a.conversation.Chat(ctx,
+		dto.ConversationSessionRef{Kind: dto.ConversationMain, SessionID: sessionID},
+		dto.ConversationChatRequest{Message: text, ClientMsgID: clientMsgID, DocumentRefs: refs},
+	)
+	if err != nil {
+		return dto.ChatReceipt{}, fmt.Errorf("gui: conversation.chat 提交失败: %w", err)
+	}
+	if !receipt.Accepted {
+		return dto.ChatReceipt{}, errors.New("gui: conversation.chat 未被受理")
+	}
+	return receipt, nil
 }
 
 // startTurn 走后端 turn.on 路由。普通对话优先走 conversation.chat（由 Application

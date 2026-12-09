@@ -140,6 +140,12 @@ type TranscriptEvent struct {
 	// （`dto.ComposerImage`），字节不进 transcript——缩略图由渲染层按 ref 经
 	// Bridge 读回，原图由宿主交给系统默认查看器。
 	Images []dto.ComposerImage `json:"images,omitempty"`
+	// Documents 是这条 user 行随行附上的文档（输入框文件选择器附进来的
+	// xlsx/docx/pptx/pdf/csv/txt）。与 Images 同口径：只带引用与展示元数据
+	// （`dto.ComposerDocument`），字节不进 transcript——文档卡由渲染层按 ref 经
+	// Bridge 读回，解析/预览由文档域按 ref 消费同一份落盘字节。只有 role=user
+	// 的行会带；其余角色为空。
+	Documents []dto.ComposerDocument `json:"documents,omitempty"`
 	// CommitID groups event rows written by one durable commit.
 	CommitID string `json:"commit_id,omitempty"`
 	// InOutJSON is the final successful message payload, preserved verbatim.

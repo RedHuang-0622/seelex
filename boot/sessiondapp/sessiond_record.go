@@ -42,7 +42,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"github.com/RedHuang-0622/Seele/types"
 	"github.com/RedHuang-0622/seelex/backend/workunit"
 	"github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
@@ -58,6 +60,25 @@ import (
 // 8KiB 的取法：`workunit.StagePreviewLimit`（240 rune）是 `Summary` 预览的口径，
 // 不是正文口径；8KiB 够装一次正常答复（含工具回执摘要），又远小于一条记录该有的量级。
 const subsessionResultInlineLimit = 8 << 10
+
+// subsessionHistoryPreviewLimit 是一轮正文进 `Record.History` 的单条上限（字节）。
+//
+// 与 `subsessionResultInlineLimit` 同一个 8KiB 口径：记录是"这件事跑到哪"的证据，不是
+// 正文的第二个副本；完整正文仍归 `persistOutput` 的落点与 `ResultJSON` 的内联口径。
+// 单条预览按**字节**封顶（截断点回退到 rune 边界，不许切出非法 UTF-8），并在尾部标注。
+const subsessionHistoryPreviewLimit = 8 << 10
+
+// History 的**总量**上限：最多保留最近 subsessionHistoryMaxEntries 条、
+// Content 合计不超过 subsessionHistoryMaxBytes 字节（JSON 包装不计），超出从最旧丢弃。
+//
+// 为什么要封顶：History 每回合增长一条，而父侧每次冷读都要把整份记录 JSON 解出来
+// （`runtime_agent_conversation.go` 的 `conversationRecordsFromHistory`）；不封顶就是
+// 记录随回合数无限膨胀。40 条 / 64KiB 足够覆盖"界面里最近发生了什么"，更早的正文
+// 由输出落点与 ResultJSON 承担。
+const (
+	subsessionHistoryMaxEntries = 40
+	subsessionHistoryMaxBytes   = 64 << 10
+)
 
 // 记录的 status 词表只有一份：`backend/workunit` 的 StatusRunning 与契约的
 // `dto.SubAgentDone/Failed`（与 `backend/multiagent/teamwork/unit_record.go` 的
@@ -90,7 +111,11 @@ type subsessionRecord struct {
 	begun    bool
 	rounds   int
 	lastText string
-	lastErr  error
+	// lastHistorySource 是**最后一条真正写进 `Record.History` 的原始正文**（不是预览）。
+	// finish 靠它与 `lastText` 比对，判断"最后一轮是否已入 History"——单回合从未经过
+	// noteRound 时要补一条，已经入过的重复补会把同一轮写成两条。
+	lastHistorySource string
+	lastErr           error
 }
 
 // attachSubsessionRecord 折出本进程那条记录的写者（非 subsession / 坐标不全 = nil）。
@@ -228,8 +253,13 @@ func (r *subsessionRecord) begin() {
 
 // noteRound 记一回合的产出预览与错误（状态仍是 running：这是"跑到哪"，不是结论）。
 //
-// 身份栏**不重新构造**：先读回盘上那份，只改 Status/Summary/Error 与 UpdatedAt。
+// 身份栏**不重新构造**：先读回盘上那份，只改 Status/Summary/Error/History 与 UpdatedAt。
 // 于是两个先后回合（或并发的两个回合）谁后写都不会把身份栏写成另一个答案。
+//
+// History 是跨进程父侧读会话记录的**唯一**来源（冷读路径只认 `Record.History`，
+// 见 runtime_agent_conversation.go 的 subagentConversationRecords）：每回合把本轮正文的
+// 有界预览追加一条 assistant 消息，追加后按条目数/总字节上限从最旧开始丢。空正文不追加
+// （"没产出"与"产出为空"是两件事）。
 func (r *subsessionRecord) noteRound(text string, turnErr error) {
 	if r == nil {
 		return
@@ -248,6 +278,7 @@ func (r *subsessionRecord) noteRound(text string, turnErr error) {
 	}
 	record := r.loadOrNew()
 	record.Status = subsessionStatusRunning
+	appended := r.appendRoundHistory(&record, text)
 	if preview := workunit.ClipPreview(text); preview != "" {
 		record.Summary = preview
 	}
@@ -257,7 +288,69 @@ func (r *subsessionRecord) noteRound(text string, turnErr error) {
 	record.UpdatedAt = r.now()
 	if err := r.ledger.Save(r.projectID, r.mainSessionID, record); err != nil {
 		r.reportf("回合产出预览没写下去", err)
+		return
 	}
+	if appended {
+		r.lastHistorySource = text
+	}
+}
+
+// appendRoundHistory 把一轮正文的预览追加进 `Record.History` 并施加总量上限。
+//
+// 只追加有正文的回合；重新读回盘上那份之后的追加是"接着写"，不是"覆盖"——身份栏与父侧
+// 补写的事实仍然原样保留。返回值 = 是否追加了一条（写盘成功后才由调用方记下
+// `lastHistorySource`：写失败时不能假装这一轮已经进了 History）。
+func (r *subsessionRecord) appendRoundHistory(record *storeworkunit.Record, text string) bool {
+	preview := clipHistoryPreview(text)
+	if preview == "" {
+		return false
+	}
+	content := preview
+	record.History = append(record.History, types.Message{Role: "assistant", Content: &content})
+	// 条目上限：只留最近 N 条。
+	if len(record.History) > subsessionHistoryMaxEntries {
+		record.History = record.History[len(record.History)-subsessionHistoryMaxEntries:]
+	}
+	// 总字节上限：从最旧一条开始丢（至少留一条——单条已由 clipHistoryPreview 封顶，
+	// 不会自己超过总上限）。
+	total := 0
+	for _, message := range record.History {
+		total += historyEntryBytes(message)
+	}
+	for len(record.History) > 1 && total > subsessionHistoryMaxBytes {
+		total -= historyEntryBytes(record.History[0])
+		record.History = record.History[1:]
+	}
+	return true
+}
+
+// clipHistoryPreview 把一轮正文压成一条有界预览（字节封顶 + 截断标注）。
+//
+// 截断点回退到 rune 起始字节，避免把多字节字符切成非法 UTF-8；标注本身计入上限，
+// 因此返回值的字节数**不会超过** subsessionHistoryPreviewLimit。空/纯空白 = 空串
+// （调用方据此不追加空消息）。
+func clipHistoryPreview(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return ""
+	}
+	if len(trimmed) <= subsessionHistoryPreviewLimit {
+		return trimmed
+	}
+	marker := fmt.Sprintf("…（已截断：原文 %d 字节，单条上限 %d）", len(trimmed), subsessionHistoryPreviewLimit)
+	cut := subsessionHistoryPreviewLimit - len(marker)
+	for cut > 0 && !utf8.RuneStart(trimmed[cut]) {
+		cut--
+	}
+	return trimmed[:cut] + marker
+}
+
+// historyEntryBytes 是总字节上限的计量口径：Content 字节（JSON 包装不计）。
+func historyEntryBytes(message types.Message) int {
+	if message.Content == nil {
+		return 0
+	}
+	return len(*message.Content)
 }
 
 // finish 收口：写终态（`done`/`failed` + Summary + ResultJSON + Error + ExitCode + EndedAt）。
@@ -292,6 +385,12 @@ func (r *subsessionRecord) finish(serveErr error) {
 	r.persistOutput()
 
 	record := r.loadOrNew()
+	// 单回合路径可能从未经过 noteRound（`lastText` 有正文、History 里却没有它）：收口时补一条，
+	// 否则跨进程父侧读到的终态记录仍然没有会话正文。已经入过 History 的不重复补。
+	backfilled := false
+	if trimmed := strings.TrimSpace(r.lastText); trimmed != "" && r.lastText != r.lastHistorySource {
+		backfilled = r.appendRoundHistory(&record, r.lastText)
+	}
 	if record.Subsession == nil {
 		// 只可能发生在"身份栏被外部删掉"之后：把手上这份身份补回去（本进程的身份是
 		// 自己的事实，不依赖盘上那份在不在）。
@@ -305,6 +404,9 @@ func (r *subsessionRecord) finish(serveErr error) {
 	record.UpdatedAt = r.now()
 	if err := r.ledger.Save(r.projectID, r.mainSessionID, record); err != nil {
 		r.reportf("收口产出（ResultJSON/ExitCode）没写下去", err)
+	} else if backfilled {
+		// 只在补写那一笔真的落盘之后才记：写失败时 finish 不留下"已入 History"的假事实。
+		r.lastHistorySource = r.lastText
 	}
 
 	// 终态那一笔：`store/workunit.Store.MarkTerminal` 的纪律逐条照抄（见文件头第 2 条）。

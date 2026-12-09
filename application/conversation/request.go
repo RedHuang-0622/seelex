@@ -23,6 +23,10 @@ type Request struct {
 	// 这条 user 事件行——图片因此永远属于"用户发的那一句话"，而不是"当时
 	// 队列里恰好有谁"。
 	Images []dto.ComposerImage
+	// Documents 是这次输入随行附上的文档（输入框文件选择器）。与 Images 同一条
+	// 纪律：随 Request 走完整条队列，晋升时按批次合并，起始时写进这条 user 事件
+	// 行。只带 ref + 展示元数据，字节留在会话媒体分区，不作为 provider 请求载荷。
+	Documents []dto.ComposerDocument
 	// SpeakerRoleName 是本回合**人设主体**（v30 M2 尾巴，同室多 Dot 人设切换）：
 	// 宿主 persona 层按棒切换时（contract/hub.TurnSpeakerFromContext）写入；
 	// 本回合追加的 assistant/tool 行的发言者归属（RoleName）随它落盘——共享
@@ -64,12 +68,25 @@ func (application *RequestApplication) NewRequestWithImages(
 	layers []prompt.PromptLayer,
 	images []dto.ComposerImage,
 ) Request {
+	return application.NewRequestWithAttachments(input, layers, images, nil)
+}
+
+// NewRequestWithAttachments 冻结一条**带附件**输入：图片与文档随这条请求一起走
+// 完整条队列。NewRequestWithImages 委托到这里，附件归一（去空 ref、按 ref 去重保序）
+// 只有一份实现。
+func (application *RequestApplication) NewRequestWithAttachments(
+	input string,
+	layers []prompt.PromptLayer,
+	images []dto.ComposerImage,
+	documents []dto.ComposerDocument,
+) Request {
 	display := strings.TrimSpace(input)
 	return Request{
 		DisplayInput: display,
 		ModelInput:   display,
 		Skills:       SelectedSkillLayers(layers),
-		Images:       normalizeRequestImages(images),
+		Images:       normalizeRequestAttachments(images, func(image *dto.ComposerImage) *string { return &image.Ref }),
+		Documents:    normalizeRequestAttachments(documents, func(document *dto.ComposerDocument) *string { return &document.Ref }),
 	}
 }
 
@@ -97,28 +114,31 @@ func normalizeClientMsgIDs(ids []string) []string {
 	return out
 }
 
-// normalizeRequestImages 收下一条输入随行的图片：去空 ref、按 ref 去重并保序。
+// normalizeRequestAttachments 收下一条输入随行的附件：去空 ref、按 ref 去重并
+// 保序。图片与文档共用这一份判据（都是内容寻址的 ref），只在取/写 ref 字段时
+// 由调用方给出投影，不各写一份去重循环。
 //
-// 为什么去重放在这里：同一次提交里不该出现两条同 ref（内容寻址下就是同一张图），
+// 为什么去重放在这里：同一次提交里不该出现两条同 ref（内容寻址下就是同一个附件），
 // 前端已经去过一次，但请求是跨层载荷——到了这一层仍然只按**唯一判据**（ref）判，
-// 免得未来第二个调用方送进重复条目让模型看两遍。
-func normalizeRequestImages(images []dto.ComposerImage) []dto.ComposerImage {
-	if len(images) == 0 {
+// 免得未来第二个调用方送进重复条目。
+func normalizeRequestAttachments[T any](items []T, refField func(*T) *string) []T {
+	if len(items) == 0 {
 		return nil
 	}
-	out := make([]dto.ComposerImage, 0, len(images))
-	seen := make(map[string]struct{}, len(images))
-	for _, image := range images {
-		ref := strings.TrimSpace(image.Ref)
-		if ref == "" {
+	out := make([]T, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for index := range items {
+		ref := refField(&items[index])
+		value := strings.TrimSpace(*ref)
+		if value == "" {
 			continue
 		}
-		if _, ok := seen[ref]; ok {
+		if _, ok := seen[value]; ok {
 			continue
 		}
-		seen[ref] = struct{}{}
-		image.Ref = ref
-		out = append(out, image)
+		seen[value] = struct{}{}
+		*ref = value
+		out = append(out, items[index])
 	}
 	if len(out) == 0 {
 		return nil
@@ -164,13 +184,16 @@ func (application *RequestApplication) Combine(requests []Request) Request {
 	for _, request := range requests {
 		combined.Skills = mergeSkillLayers(combined.Skills, request.Skills)
 	}
-	// 图片跟正文同批次合并：排队期间用户可能先后附过图，晋升成一条消息时它们
-	// 全属于这一句（正文也是这么拼起来的），因此按送入顺序铺开、按 ref 去重。
+	// 图片/文档跟正文同批次合并：排队期间用户可能先后附过图或文档，晋升成一条
+	// 消息时它们全属于这一句（正文也是这么拼起来的），因此按送入顺序铺开、按 ref
+	// 去重。两类附件共用同一份归一实现（normalizeRequestAttachments）。
 	for _, request := range requests {
 		combined.Images = append(combined.Images, request.Images...)
+		combined.Documents = append(combined.Documents, request.Documents...)
 		combined.ClientMsgIDs = append(combined.ClientMsgIDs, request.ClientMsgIDs...)
 	}
-	combined.Images = normalizeRequestImages(combined.Images)
+	combined.Images = normalizeRequestAttachments(combined.Images, func(image *dto.ComposerImage) *string { return &image.Ref })
+	combined.Documents = normalizeRequestAttachments(combined.Documents, func(document *dto.ComposerDocument) *string { return &document.Ref })
 	combined.ClientMsgIDs = normalizeClientMsgIDs(combined.ClientMsgIDs)
 	return combined
 }

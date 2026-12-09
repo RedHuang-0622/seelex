@@ -196,6 +196,10 @@ func handleSessionList(ctx context.Context, s *Server, _ *connState, frame contr
 		entries = []contracthub.SessionEntry{}
 	}
 	entries = rootSessionEntries(entries)
+	// 先修补"索引说空草稿、lane 上已有水位"的行（session.create 不写 LastSeq，
+	// 本进程内没有第二处回写；见 draft_watermark.go）：不修补的话，真有内容的
+	// 会话会被下面的空草稿裁剪隐藏，GUI 重开后从侧栏消失。
+	entries = s.repairDraftWatermarks(ctx, entries)
 	// 这里**不写** LastActiveAt：session.list 是轮询口，摸新活动时间会让空闲会话
 	// 永远不被 LRU 淘汰（D13/§4.5 第 5 条，判据 2 测的就是这条）。
 	// 先 enrich（补齐实时 busy_reasons，避免正在跑首回合的新会话被误判为空草稿），
@@ -232,7 +236,9 @@ func (s *Server) pruneEmptyDrafts(ctx context.Context, now time.Time) {
 		return
 	}
 	var drafts []contracthub.SessionEntry
-	for _, entry := range s.enrich(rootSessionEntries(entries)) {
+	// 与 session.list 同一道修补：有 lane 水位的行不是空草稿，不得删行/解绑
+	// （判据唯一在 sessionunit.IsPrunableEmptyDraft，这里只补事实）。
+	for _, entry := range s.enrich(s.repairDraftWatermarks(ctx, rootSessionEntries(entries))) {
 		_, _, bound := s.hostConn(entry.SessionID)
 		if sessionunit.IsPrunableEmptyDraft(entry, bound) {
 			drafts = append(drafts, entry)

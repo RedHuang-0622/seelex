@@ -126,6 +126,46 @@ func TestRequestCombineKeepsImagesWithTheBatch(t *testing.T) {
 	}
 }
 
+// TestRequestCombineKeepsDocumentsWithTheBatch 钉住文档附件与图片同一批判据：
+// 排队期间先后附过的文档在晋升成一条消息时全部保留，按 ref 去重且保序。
+func TestRequestCombineKeepsDocumentsWithTheBatch(t *testing.T) {
+	turns := conversation.NewRequestApplication(envelopeDeps())
+	first := turns.NewRequestWithAttachments("第一句", nil, nil, []dto.ComposerDocument{
+		{Ref: "doc:aa", Name: "a.docx"},
+	})
+	second := turns.NewRequestWithAttachments("第二句", nil, nil, []dto.ComposerDocument{
+		{Ref: "doc:aa", Name: "a.docx"},
+		{Ref: "doc:bb", Name: "b.pdf"},
+	})
+	combined := turns.Combine([]conversation.Request{first, second})
+	if len(combined.Documents) != 2 {
+		t.Fatalf("合并后的文档 = %+v, want 2 条（aa 去重 + bb）", combined.Documents)
+	}
+	if combined.Documents[0].Ref != "doc:aa" || combined.Documents[1].Ref != "doc:bb" {
+		t.Fatalf("顺序没保留: %+v", combined.Documents)
+	}
+}
+
+// TestNewRequestDropsBlankAndRepeatedDocumentRefs 与图片同一归一判据：空 ref 丢掉、
+// 同 ref 只留一条；无附件时必须是 nil（不是空切片），旧调用方观感不变。
+func TestNewRequestDropsBlankAndRepeatedDocumentRefs(t *testing.T) {
+	turns := conversation.NewRequestApplication(envelopeDeps())
+	request := turns.NewRequestWithAttachments("读文档", nil, nil, []dto.ComposerDocument{
+		{Ref: "  "},
+		{Ref: " doc:aa "},
+		{Ref: "doc:aa"},
+	})
+	if len(request.Documents) != 1 || request.Documents[0].Ref != "doc:aa" {
+		t.Fatalf("归一后的文档 = %+v", request.Documents)
+	}
+	if plain := turns.NewRequest("没有附件", nil); plain.Documents != nil {
+		t.Fatalf("没有文档时必须是 nil（不是空切片），实际 %#v", plain.Documents)
+	}
+	if imagesOnly := turns.NewRequestWithImages("看图", nil, []dto.ComposerImage{{Ref: "media:aa"}}); imagesOnly.Documents != nil {
+		t.Fatalf("只带图时文档必须是 nil，实际 %#v", imagesOnly.Documents)
+	}
+}
+
 // TestNewRequestDropsBlankAndRepeatedImageRefs 钉住入参归一：空 ref 丢掉、同 ref
 // 只留一条（内容寻址下同 ref 就是同一张图，模型不该看两遍）。
 func TestNewRequestDropsBlankAndRepeatedImageRefs(t *testing.T) {

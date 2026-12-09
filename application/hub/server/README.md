@@ -68,6 +68,33 @@ hello 上报的 PID。`board.shutdown(wait=true)` 的全局顺序固定为在线
 最后一个 frontend 主动关闭或被断开后，如果没有在册 sessiond，hub 也退出，避免留下
 没有控制入口的常驻进程；只要仍有 sessiond，hub 就保持在线供后续 frontend 复用。
 
+## 会话目录：空草稿水位修补（`draft_watermark.go`，2026-12-09）
+
+`session.create` 只落索引行（`LastSeq=0`、`Title=""`），本进程生命周期内没有第二处
+回写索引行的 `LastSeq`——唯一写入点是冷启动 reindex（`application/hub/reindex.go`）。
+于是"本进程新建并聊了很多"的会话索引行永远停零：`session.list` 经
+`sessionunit.VisibleCatalogEntries` 把它当多余空草稿隐藏，`pruneEmptyDrafts` 在
+超龄/超上限时删行并解绑工作区；盘上数据仍在，GUI 重开后侧栏却再也看不到它。
+
+修补口径（`repairDraftWatermarks`）：
+
+- **证据来源**是既有窄端口 `Fanout.LastSeq`（lane 水位），不新建第二套存储。它指向
+  盘上事实的两条来源：冷启动 reindex 用 `SeedSeq` 把盘上 `last_seq` 灌进 lane；会话
+  跑回合时 sessiond **先落盘再 publish**（`boot/sessiondapp` 的 `emitFact`）。因此
+  "lane 有水位"⇒"盘上有 durable 行"；它不冒充精确行数，只把 0 抬成非零。
+- **判据复用** `sessionunit.IsCatalogEmptyDraft`：只有会被隐藏/回收的行才修补，
+  "什么是空草稿"仍然只有一处。
+- **只抬不降**且**不动活动时间**（`session.list` 是轮询口，摸 `LastActiveAt` 会让
+  空闲会话永远躲过 LRU，D13）；修补结果写回 `SessionIndex`（内存索引，不新开文件）。
+- **有界**：单次目录/回收过程最多回写 `maxDraftWatermarkRepairsPerPass`（64）行；
+  修补写回后该行不再是草稿，后续轮次自然收敛。
+- 真正没有持久内容（lane 水位也是 0）的空草稿仍按原有 30 天/32 条规则裁剪与解绑。
+- `Title` 在该层没有可读来源（会话头标题只在 `boot/hubapp` 的 reindex 标题重建器里
+  可读），因此只补 `LastSeq`；有标题的行本来就不是空草稿。
+
+`session.list` 与 `pruneEmptyDrafts` 都必须在 enrich 之前调用同一个修补函数，
+否则两条路径会看到不同的"空草稿"集合。
+
 ## 观察者推送（`wi-p1-push-rpc`，决策 D15）
 
 `application/hub.Fanout` 只把帧放进观察者的**有界队列**，没有人把队列搬上线。
@@ -234,6 +261,7 @@ epoch 的真相**只在 store**（`<dataRoot>/sessions-json/lease/session-<hash>
 | 判据3 过期接管拿 旧+1 且旧持有者收 `lease_revoked` | `server.TestLeaseTakeoverRevokesOldHolderAndBumpsEpoch` |
 | 判据4 错误码映射表逐条 | `server.TestLeaseErrorCodeMappingTable` |
 | 管道返回真索引内容 | `server.TestSessionListReturnsIndexContent`、`TestBoardStateReturnsIndexContentAndIdentity`、`boot.TestHubServesSessionIndexOverPipe` |
+| 索引行 `LastSeq=0` 但 lane/盘上有内容 → 不隐藏、不回收、不解绑 | `server.TestSessionListKeepsSessionWithDurableRowsEvenIfIndexLastSeqZero`、`TestPruneEmptyDraftsDoesNotRemoveSessionWithDurableHead`、`TestSessionListSurvivesGuiReopenWithNewDraft` |
 | 退出删 endpoint / 陈旧接管 | `boot.TestHubShutdownRemovesEndpointAndReleasesLock`、`TestHubTakesOverStaleEndpoint`、`TestEndpointStatusIsLiveOnlyWhenAllThreeAgree` |
 | 判据1 两连接同会话都收到 seq 1..5（逐条） | `server.TestObserverPushTwoConnectionsSameSessionContiguousSeq` |
 | 判据2 不读的连接收 `gap(queue_full)`，另一连接不受影响 | `server.TestObserverPushSlowObserverSeesQueueFullGapOnly` |

@@ -54,6 +54,10 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 ## 核心实现
 
 - `RunSessiond` 是入口唯一装配点；入口只解析 flag 并调用它。
+- **子代理会话记录的实时可见性**：`sessiond_record.go` 的 `noteRound` 每回合把本轮正文的
+  有界预览（role=assistant，单条 ≤8 KiB）追加进 `Record.History`，整段最多 40 条 / 64 KiB；
+  `finish` 在从未 `noteRound` 时补一条终态预览。跨进程子代理的父侧（GUI 子代理详情）
+  只能读这条记录，因此"跑着但记录为空"会被当成卡死；这条写入是可见性判据，不是缓存。
 - **角色装配表（M1）**：角色差异只存在于 `boot/shared/role_assembly.go` 的三张 `RoleAssembly` 表；内核按 `opts.Role` 查表（`RunSessiond` 定稿，裸构造走 `roleTable()` 懒解析），只读字段、不读角色名。裁剪掉的 host.invoke 方法返回 `ErrCapabilityNotProvided`（"本宿主角色不提供 X"），不许静默成功；表里登记但本进程没装出来的方法保持缺席（`METHOD_NOT_IMPLEMENTED`），不伪装成可用。
   装配链（`sessiond_assembly.go`）同样按表守卫：内建工具面、默认插件激活、子会话存储挂载、
   产品工具面、定时任务工具、Agent Profile、派发端口、teamwork 后端、进度上报器、goal 工具、

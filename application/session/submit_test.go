@@ -42,6 +42,80 @@ func TestSubmitApplicationCarriesImagesToSubmitter(t *testing.T) {
 	}
 }
 
+// documentSuffix 把随行文档压成断言用的小尾巴（没有文档 = 空串）。
+func documentSuffix(documents []dto.ComposerDocument) string {
+	if len(documents) == 0 {
+		return ""
+	}
+	suffix := "+documents"
+	for _, document := range documents {
+		suffix += ":" + document.Ref
+	}
+	return suffix
+}
+
+// TestSubmitApplicationCarriesDocumentsToSubmitter 证明带附件入口与带图/纯文本
+// 入口走同一份准入顺序，且图片与文档原样交到提交口（文档属于这一条输入，
+// 不能在中途丢）。
+func TestSubmitApplicationCarriesDocumentsToSubmitter(t *testing.T) {
+	var gotImages []dto.ComposerImage
+	var gotDocuments []dto.ComposerDocument
+	application := NewSubmit(SubmitDeps{
+		Materialize: func(string, string) error { return nil },
+		Loaded:      func(string) (bool, bool) { return true, false },
+		Resume:      func(string) error { return nil },
+		SubmitWithAttachmentsReceipt: func(
+			_ context.Context,
+			_ string, _ string,
+			images []dto.ComposerImage,
+			documents []dto.ComposerDocument,
+			_ string,
+		) (dto.ChatReceipt, error) {
+			gotImages = images
+			gotDocuments = documents
+			return dto.ChatReceipt{Accepted: true}, nil
+		},
+	})
+	images := []dto.ComposerImage{{Ref: "media:aaa", Name: "shot.png", MimeType: "image/png", Bytes: 12}}
+	documents := []dto.ComposerDocument{{Ref: "doc:aaa", Name: "合同.docx", Kind: "document"}}
+	if _, err := application.SubmitToSessionWithAttachmentsReceipt(
+		context.Background(), "s1", "看一看", images, documents, "client-1",
+	); err != nil {
+		t.Fatal(err)
+	}
+	if len(gotImages) != 1 || gotImages[0].Ref != "media:aaa" {
+		t.Fatalf("images = %+v", gotImages)
+	}
+	if len(gotDocuments) != 1 || gotDocuments[0].Ref != "doc:aaa" {
+		t.Fatalf("documents = %+v", gotDocuments)
+	}
+}
+
+// TestSubmitApplicationRejectsDocumentsWithoutAttachmentSubmitter 钉住"不静默丢
+// 文档"：装配只给了旧提交口（不带文档）时，带文档的提交必须显式失败。
+func TestSubmitApplicationRejectsDocumentsWithoutAttachmentSubmitter(t *testing.T) {
+	called := false
+	application := NewSubmit(SubmitDeps{
+		Materialize: func(string, string) error { return nil },
+		Loaded:      func(string) (bool, bool) { return true, false },
+		Resume:      func(string) error { return nil },
+		Submit: func(context.Context, string, string, []dto.ComposerImage) error {
+			called = true
+			return nil
+		},
+	})
+	err := application.SubmitToSessionWithAttachments(
+		context.Background(), "s1", "看文档", nil,
+		[]dto.ComposerDocument{{Ref: "doc:aaa"}},
+	)
+	if err == nil {
+		t.Fatal("没有文档提交口时必须失败")
+	}
+	if called {
+		t.Fatal("失败时不该把输入交给旧提交口（那会丢掉文档）")
+	}
+}
+
 func TestSubmitApplicationMaterializesAndRoutesExplicitSession(t *testing.T) {
 	var calls []string
 	loaded := false
