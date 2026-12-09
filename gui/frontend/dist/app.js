@@ -7430,6 +7430,13 @@ elements.composer.addEventListener("submit", async event => {
     if (plan.rpc === "SubmitToSession" && receipt?.accepted !== true) {
       throw new Error("会话未接受这条输入");
     }
+    // 把宿主回执里的 queued 交还给 client-state：它才是"排队还是直接开回合"的
+    // 唯一权威。不这么做，前端只能拿本地快照的 running 猜——回合刚起/刚收尾
+    // 的滞后窗口会把排队输入先画进对话，再等下一条事件才搬到队列（用户看到
+    // 的"进度要等下一条消息发出去才出现"，以及中间态像被吞了）。
+    if (optimisticClientMsgID) {
+      client.confirmSubmission(optimisticClientMsgID, { queued: receipt?.queued === true });
+    }
     // 附件**确实**随这次提交送出去了才清 chip 条：sigil 输入走的是后端路由器
     // （命令/插件/技能），那条路不吃附件，chip 必须留在框里（下方给提示），
     // 不能一边说"没发出去"一边把附件清掉。

@@ -246,7 +246,10 @@ export function createGUIClient(options) {
       claimedSubmissions = [];
       appliedDeltaKeys = new Set();
     }
-    snapshot = normalizeHistoryWindow(projectOptimisticSubmissions(stripDraftSessionFacts(mergeProcessContext(candidate))));
+    snapshot = normalizeHistoryWindow(projectOptimisticSubmissions(
+      stripDraftSessionFacts(mergeProcessContext(candidate)),
+      { authoritative: true },
+    ));
     snapshotRevisionFloor = Number(candidate.revision || 0);
     // Bridge 在视图会话切换时重建订阅：新订阅的 delivery_seq 从 1 重新计，
     // 权威基线（seelex:ready / ResumeSession 后的 refresh）到达时必须一并复位
@@ -945,15 +948,36 @@ export function createGUIClient(options) {
         clientMsgID: id, text: content, sessionID,
         // submittedAt 只服务诊断探针（pendingAliveMs），不参与认领判据。
         submittedAt: Date.now(),
-        // 提交时权威是否已在运行：queuedAtStart=true 的提交跟着权威队列走；
-        // 空闲提交（queuedAtStart=false）在权威认领前必须保持 conversation
-        // 用户行，即使随后的 chat.changed(running=true) 带来空权威队列。
-        queuedAtStart: Boolean(snapshot?.chat?.running)
+        // queued 的**唯一权威是提交回执**（confirmSubmission）；这里只是回执
+        // 到达前的乐观预画，用提交瞬间的本地 running 冻结一次，之后不再随
+        // chat.changed 反复重判（否则同一笔提交会在对话/队列之间来回跳）。
+        // 本地 running 有滞后窗口（回合刚起/刚收尾），回执一到就按权威覆盖。
+        queued: Boolean(snapshot?.chat?.running),
+        queuedConfirmed: false
       });
     }
     snapshot = projectOptimisticSubmissions(snapshot);
     options.onIncremental?.(snapshot, "submission.pending", { client_msg_id: id, content });
     return true;
+  }
+
+  // confirmSubmission 用提交回执（dto.ChatReceipt.queued）落定一笔提交的展示面。
+  // 回执是权威：queued=true → 队列条；queued=false → 对话行。落定后立刻重投影，
+  // 不等下一条聊天事件（那正是"进度要等下一个消息发出才出现"的来源）。
+  function confirmSubmission(clientMsgID, outcome = {}) {
+    const id = String(clientMsgID || "").trim();
+    if (!id) return false;
+    const item = pendingSubmissions.find(entry => entry.clientMsgID === id);
+    if (!item) return false;
+    const queued = outcome?.queued === true;
+    const changed = item.queued !== queued;
+    item.queued = queued;
+    item.queuedConfirmed = true;
+    if (snapshot && changed) {
+      snapshot = projectOptimisticSubmissions(snapshot);
+      options.onIncremental?.(snapshot, "submission.pending", { client_msg_id: id, queued });
+    }
+    return changed;
   }
 
   function cancelSubmission(clientMsgID) {
@@ -965,17 +989,28 @@ export function createGUIClient(options) {
     options.onIncremental?.(snapshot, "submission.pending", { client_msg_id: id, cancelled: true });
   }
 
+  // pendingQueued 判定一笔提交该在**哪个表面**展示：queued=true 走队列条，
+  // false 走对话乐观行。唯一权威是提交回执（confirmSubmission 写入）；回执
+  // 未到时用提交瞬间冻结的乐观值（beginSubmission 写入）。
+  function pendingQueued(item, chat) {
+    if (item?.queued === true || item?.queued === false) return item.queued;
+    return Boolean(chat?.running);
+  }
+
   // projectOptimisticSubmissions removes the previous temporary projection first,
   // then records whichever pending IDs are not yet represented by authority.
-  // authorityIDs 只从权威行/权威队列采集：自己投影出来的乐观行
+  // authority 只从权威行/权威队列采集：自己投影出来的乐观行
   // （optimistic_client_msg_id / optimistic: true）不是权威，若从它们采集会让
   // pending 自己认领自己——撤掉 pending、清掉乐观行，conversation 变成空表。
-  function projectOptimisticSubmissions(base) {
+  //
+  // authoritative=true 只用于整份权威快照（acceptSnapshot）：只有快照能证明
+  // "这笔提交已经不存在了"（急停两次/清队列），增量事件不足以证明。
+  function projectOptimisticSubmissions(base, { authoritative = false } = {}) {
     if (!base) return base;
-    const authorityIDs = new Set();
+    const conversationIDs = new Set();
     for (const message of base.conversation || []) {
       if (message?.optimistic_client_msg_id) continue;
-      for (const id of message?.client_msg_ids || []) authorityIDs.add(String(id));
+      for (const id of message?.client_msg_ids || []) conversationIDs.add(String(id));
     }
     const chat = { ...(base.chat || {}) };
     const baseQueue = Array.isArray(chat.input_queue_items)
@@ -983,8 +1018,9 @@ export function createGUIClient(options) {
       : (Array.isArray(chat.input_queue) ? chat.input_queue : [])
         .filter(Boolean)
         .map(content => ({ content: String(content) }));
+    const queueIDs = new Set();
     for (const item of baseQueue) {
-      for (const id of item?.client_msg_ids || []) authorityIDs.add(String(id));
+      for (const id of item?.client_msg_ids || []) queueIDs.add(String(id));
     }
     // 只有真实 message.added 的 client_msg_id 或权威 queue item 认领后才撤 pending。
     // 例外（陈旧回声回收）：空闲态（不 running、没有活跃回合或活跃回合都已见终态）
@@ -993,6 +1029,7 @@ export function createGUIClient(options) {
     // pending 是上一轮的回声，保留只会把用户输入画成两条。终态即放行是
     // liveTurn 生命周期终态的一部分：终态钟响后不再让滞留的回合阻挡
     // 回收。运行中绝不按内容回收（队列语义边界，9f7dcb8a 判例不得回退）。
+    // 已由回执确认排队的提交不参与这条内容回收（正文相同不代表同一笔输入）。
     if (!chat.running && activeTurns.every(turn => turn.terminalSeen)) {
       const durableUserTexts = new Set((base.conversation || [])
         .filter(message => message?.role === "user" && !message?.optimistic_client_msg_id)
@@ -1000,6 +1037,7 @@ export function createGUIClient(options) {
       const surviving = [];
       for (const item of pendingSubmissions) {
         if (item.sessionID !== base.session?.id ||
+          pendingQueued(item, chat) ||
           !durableUserTexts.has(normalizeText(item.text))) {
           surviving.push(item);
           continue;
@@ -1019,28 +1057,39 @@ export function createGUIClient(options) {
     }
     // 身份认领：被权威认领的 pending 就地移入 claimedSubmissions（身份记忆），
     // 而不是直接丢弃——turn.started 迟到时还要靠它接回身份链（见上）。
+    //
+    // 两种认领的处置刻意不同：
+    //   - 对话用户行认领 → 撤 pending（行已经在对话里，保留会画第二份）；
+    //   - 权威队列项认领 → **保留 pending 并标 queued**：队列项只是"它现在在
+    //     队列里"的临时身份，回合收尾会把队列清空、合并用户行随后才到。
+    //     提前丢掉 pending 就会出现"队列清空到用户行到达之间，这笔输入两边
+    //     都不在"的空窗（用户看到的吞输入）。
     const stillPending = [];
     for (const item of pendingSubmissions) {
       if (item.sessionID !== base.session?.id) {
         stillPending.push(item);
         continue;
       }
-      if (claimPendingByIdentity(authorityIDs, item.clientMsgID)) {
+      if (claimPendingByIdentity(conversationIDs, item.clientMsgID)) {
         claimedSubmissions.push({ clientMsgID: item.clientMsgID, text: item.text, sessionID: item.sessionID });
         if (claimedSubmissions.length > CLAIMED_SUBMISSIONS_LIMIT) {
           claimedSubmissions = claimedSubmissions.slice(-CLAIMED_SUBMISSIONS_LIMIT);
         }
         continue;
       }
+      if (claimPendingByIdentity(queueIDs, item.clientMsgID)) {
+        item.queued = true;
+        stillPending.push(item);
+        continue;
+      }
       // 当前回合行认领自己的空闲提交（M2 快照先行窗口）：权威里已有
       // turn_id === chat.request_id 的本轮用户行、且恰有一条**空闲提交**
-      // （queuedAtStart=false）正文同文时，该行就是这条提交的回合行——
-      // 认领，撤乐观行。为什么不走"运行中按内容回收"（9f7dcb8a 边界）：
-      // 那条判例禁的是把滞留回声/队列提交按正文错认——这里被认领的只能是
-      // 空闲提交（它必然就是当前回合的输入；运行中再提交的都是
-      // queuedAtStart=true，永远不在认领之列），且行身份有 turn_id 钉死
+      // 正文同文时，该行就是这条提交的回合行——认领，撤乐观行。为什么不走
+      // "运行中按内容回收"（9f7dcb8a 边界）：那条判例禁的是把滞留回声/队列
+      // 提交按正文错认——这里被认领的只能是空闲提交（它必然就是当前回合的
+      // 输入；回执判定排队的提交永远不在认领之列），且行身份有 turn_id 钉死
       // 到当前回合，不是裸正文匹配。
-      if (chat.running && !item.queuedAtStart) {
+      if (chat.running && pendingQueued(item, chat) === false) {
         const requestTurnID = String(chat.request_id || "");
         if (requestTurnID !== "" &&
           (base.conversation || []).some(message =>
@@ -1054,6 +1103,17 @@ export function createGUIClient(options) {
           continue;
         }
       }
+      // 权威快照证明它已经不存在：确认排队过、但快照里既没有队列项也没有
+      // 对应用户行（急停两次 / 显式清队列 / 宿主丢弃）。留成幽灵行就是
+      // 反方向的错。增量事件不做这条判定——提升窗口里队列先清、合并用户行
+      // 后到，靠 pending 保住可见性。
+      if (authoritative && item.queuedConfirmed === true && item.queued === true && !chat.running && baseQueue.length === 0) {
+        claimedSubmissions.push({ clientMsgID: item.clientMsgID, text: item.text, sessionID: item.sessionID });
+        if (claimedSubmissions.length > CLAIMED_SUBMISSIONS_LIMIT) {
+          claimedSubmissions = claimedSubmissions.slice(-CLAIMED_SUBMISSIONS_LIMIT);
+        }
+        continue;
+      }
       stillPending.push(item);
     }
     pendingSubmissions = stillPending;
@@ -1061,8 +1121,10 @@ export function createGUIClient(options) {
     const conversation = (base.conversation || []).filter(message => !message?.optimistic_client_msg_id);
     const optimisticQueue = [];
     for (const pending of pendingSubmissions) {
-      if (pending.queuedAtStart && chat.running) {
-        // 运行中提交：跟在权威队列旁展示，等待权威 queue item 认领。
+      if (pendingQueued(pending, chat)) {
+        // 排队展示：权威队列项已经在 baseQueue 里就不重复画（认领时已保留
+        // pending，去掉这一条会变成同一笔提交两个队列行）。
+        if (queueIDs.has(pending.clientMsgID)) continue;
         optimisticQueue.push({
           client_msg_ids: [pending.clientMsgID],
           content: pending.text,
@@ -1111,7 +1173,7 @@ export function createGUIClient(options) {
 
   return {
     refresh, handleEvent, acceptSnapshot, acceptBaseline, loadMoreHistory,
-    beginSubmission, cancelSubmission,
+    beginSubmission, cancelSubmission, confirmSubmission,
     current: () => snapshot,
     messageWindow: () => computeMessageWindow(snapshot),
     appliedSeq: () => lastEventSeq

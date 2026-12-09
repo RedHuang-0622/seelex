@@ -245,6 +245,137 @@ test("failed submission withdraws only its optimistic row", async () => {
   assert.equal(client.current().chat.queued_count, 0);
 });
 
+test("提交回执的 queued 是唯一权威：本地快照误判空闲时也立刻改走队列", async () => {
+  const client = createGUIClient({
+    loadSnapshot: async () => ({ ...makeSnapshot(1, "streaming"), chat: { running: false } }),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+
+  // 本地快照还停在空闲：先按"空闲提交"乐观画进对话。
+  client.beginSubmission("client-auth-1", "next");
+  assert.deepEqual(
+    client.current().conversation.map(message => `${message.role}:${message.content}`),
+    ["assistant:streaming", "user:next"]
+  );
+
+  // 宿主回执说"已排队"：同一批投影里立刻搬到队列条，不等下一条聊天事件。
+  client.confirmSubmission("client-auth-1", { queued: true });
+  assert.deepEqual(
+    client.current().conversation.map(message => `${message.role}:${message.content}`),
+    ["assistant:streaming"],
+    "回执判定排队后，对话里不得留下乐观用户行"
+  );
+  assert.deepEqual(client.current().chat.input_queue_items, [{
+    client_msg_ids: ["client-auth-1"], content: "next", optimistic: true
+  }]);
+  assert.equal(client.current().chat.queued_count, 1);
+});
+
+test("权威队列项认领后不重复：队列条只留权威那一行", async () => {
+  const client = createGUIClient({
+    loadSnapshot: async () => makeSnapshot(1, "streaming"),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+
+  client.beginSubmission("client-dup-1", "next");
+  client.confirmSubmission("client-dup-1", { queued: true });
+  await client.handleEvent({
+    protocol_version: 1, seq: 1, delivery_seq: 1, revision: 2,
+    kind: "chat.changed",
+    payload: {
+      running: true, request_id: "chat-1", queued_count: 1,
+      input_queue: ["next"],
+      input_queue_items: [{ client_msg_ids: ["client-dup-1"], content: "next" }]
+    }
+  });
+  assert.deepEqual(client.current().chat.input_queue_items, [{
+    client_msg_ids: ["client-dup-1"], content: "next"
+  }]);
+});
+
+test("提升窗口内排队项不消失：队列清空到合并用户行之间保持可见", async () => {
+  const client = createGUIClient({
+    loadSnapshot: async () => makeSnapshot(1, "streaming"),
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+
+  client.beginSubmission("client-gap-1", "A");
+  client.confirmSubmission("client-gap-1", { queued: true });
+  await client.handleEvent({
+    protocol_version: 1, seq: 1, delivery_seq: 1, revision: 2,
+    kind: "chat.changed",
+    payload: {
+      running: true, request_id: "chat-1", queued_count: 1,
+      input_queue: ["A"],
+      input_queue_items: [{ client_msg_ids: ["client-gap-1"], content: "A" }]
+    }
+  });
+
+  // 回合收尾：队列先被清空、合并用户行还没到——此刻输入不得凭空消失。
+  await client.handleEvent({
+    protocol_version: 1, seq: 2, delivery_seq: 2, revision: 3,
+    kind: "chat.changed",
+    payload: {
+      running: false, request_id: "chat-2", queued_count: 0,
+      input_queue: [], input_queue_items: []
+    }
+  });
+  assert.deepEqual(
+    client.current().chat.input_queue_items.map(item => item.content),
+    ["A"],
+    "清队列与合并用户行之间必须保持可见（否则就是吞输入）"
+  );
+
+  // 合并用户行到达（多条排队项合并、client_msg_ids 全量保留）：交接成一条消息。
+  await client.handleEvent({
+    protocol_version: 1, seq: 3, delivery_seq: 3, revision: 4,
+    request_id: "chat-2",
+    kind: "message.added",
+    payload: {
+      id: "user-merged",
+      role: "user",
+      content: "A\n---\nB",
+      client_msg_ids: ["client-gap-1", "client-gap-2"]
+    }
+  });
+  assert.equal(client.current().chat.input_queue_items.length, 0);
+  const userRows = client.current().conversation.filter(message => message.role === "user");
+  assert.equal(userRows.length, 1, "合并只产生一条用户行");
+  assert.equal(userRows[0].content, "A\n---\nB");
+});
+
+test("权威快照里既无队列项也无用户行时回收确认过的排队项（急停/清队列不残留）", async () => {
+  const snapshots = [
+    makeSnapshot(1, "streaming"),
+    { ...makeSnapshot(5, "streaming"), chat: { running: false, request_id: "" } }
+  ];
+  const client = createGUIClient({
+    loadSnapshot: async () => snapshots.shift() || { ...makeSnapshot(5, "streaming"), chat: { running: false } },
+    onSnapshot() {},
+    onIncremental() {},
+    onError: error => { throw error; }
+  });
+  await client.refresh();
+  client.beginSubmission("client-drop-1", "gone");
+  client.confirmSubmission("client-drop-1", { queued: true });
+  assert.equal(client.current().chat.input_queue_items.length, 1);
+
+  await client.refresh();
+  assert.equal(
+    client.current().chat.input_queue_items.length, 0,
+    "权威快照证明这条排队项已不存在（急停两次/清队列）时必须回收，留成幽灵行就是反方向的错"
+  );
+});
+
 test("reloads a snapshot when an event sequence has a gap", async () => {
   let loads = 0;
   const snapshots = [];
