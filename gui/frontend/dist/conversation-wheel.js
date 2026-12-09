@@ -50,6 +50,33 @@ export function isUserWheelKind(raw) {
   return String(raw ?? "").trim().toLowerCase() === "user";
 }
 
+// inputIndexSignature 是「何时需要重拉全量用户输入索引」的唯一判据。
+//
+// 旧指纹用 `conversation.length`，一次长回合里每个 tool 行都会变，导致每条工具行
+// 都重拉一次全量索引（800 行会话约 14ms/次）。索引的刻度只随**用户输入**、窗口
+// 位置与回合收尾（reply_summary 落定）变化，所以指纹取：
+//   session id + 最后一条用户行 id + history_offset + conversation_window +
+//   has_more_history + chat.running。
+// tool / assistant 流式增长不改变指纹；新用户输入、翻页、回合开始/结束才变。
+export function inputIndexSignature(snapshot = {}) {
+  const sessionID = String(snapshot?.session?.id || "").trim();
+  if (!sessionID) return "";
+  const conversation = Array.isArray(snapshot?.conversation) ? snapshot.conversation : [];
+  let lastUserID = "";
+  for (let index = conversation.length - 1; index >= 0; index -= 1) {
+    const message = conversation[index];
+    if (message?.role === "user") {
+      lastUserID = String(message?.id || "");
+      break;
+    }
+  }
+  const historyOffset = Math.max(0, Math.trunc(Number(snapshot?.history_offset || 0) || 0));
+  const window = Math.max(0, Math.trunc(Number(snapshot?.conversation_window || 0) || 0));
+  const hasMore = snapshot?.has_more_history ? 1 : 0;
+  const running = snapshot?.chat?.running ? 1 : 0;
+  return [sessionID, lastUserID, historyOffset, window, hasMore, running].join(":");
+}
+
 // normalizeInputIndex 归一化后端 SessionInputIndex 载荷（也接受裸 items 数组）：
 // 字段类型收敛 + 只保留合法用户输入刻度 + 按轮次序号升序。返回
 // { items, window }，window 为空表示后端没给窗口信息（全部按未加载处理）。

@@ -49,6 +49,7 @@ import { computeMessageWindow, createGUIClient } from "./client-state.js";
 import { registerMessageImageLoader } from "./message-images.js";
 import { clearSubmittedText, composerSubmitPlan, composerViewSwitch, isComposingEnter, shouldRestoreDraft } from "./composer-input.js";
 import { createConversationView, incrementalHistoryLimit } from "./conversation-view.js";
+import { inputIndexSignature as inputIndexSignatureOf } from "./conversation-wheel.js";
 import { branchOriginModel } from "./branch-origin.js";
 import { createEmbedActionGate, resolveEmbedAction } from "./embed-bridge.js";
 import { createEmbedThemeRelay } from "./embed-theme.js";
@@ -7535,10 +7536,10 @@ async function refreshInputIndex(snapshot) {
     conversationView.inputIndex(null);
     return;
   }
-  // 指纹必须带窗口**位置**：翻更早页时对话条数不变（固定窗口），只有
-  // history_offset 在动；只按条数去重会让轮轴一直握着旧的窗口区间，把已加载的
-  // 轮次标成未加载（点刻度反而去回读）、回读页数也按旧偏移估算。
-  const signature = `${sessionID}:${(snapshot.conversation || []).length}:${snapshot.history_offset || 0}:${snapshot.conversation_window || 0}:${snapshot.has_more_history ? 1 : 0}`;
+  // 指纹的判据只有一份：conversation-wheel.js 的 inputIndexSignature。
+  // 它不含 conversation 总行数——tool 行增长不改变用户输入刻度，旧指纹会让
+  // 每个工具行都重拉一次全量索引；现在只在用户输入/翻页/回合开始收尾时变。
+  const signature = inputIndexSignatureOf(snapshot);
   if (signature === inputIndexSignature || inputIndexInFlight) return;
   inputIndexInFlight = true;
   try {
