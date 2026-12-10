@@ -22,6 +22,7 @@
 | `fork.go` | 会话 fork 请求与血缘 DTO。 |
 | `event_units.go` | 完整协议轮次切分、Event 段落边界与 fork cut 的唯一实现。 |
 | `conversation_window.go` | 对话游标计数与工具轮判据（`IsToolTurnMessage` / `IsDialogueMessage` / `DurableConversationCount`，system 引导行与工具轮都不占游标）、头/尾有界窗口的唯一实现。 |
+| `conversation_projection.go` | `TranscriptEvent → Message` 可见投影的唯一实现与策略（`ProjectConversationEvents` / `ConversationProjectionPolicy`）；前端直接消费，`kernel/session` 只留同名兼容转发。 |
 | `session_input_index.go` | 会话输入索引只读形状。 |
 | `toolcall_status_record.go` | 工具调用存档词到契约枚举的唯一转换点。 |
 | `visible_output.go` | 流式可见正文的 think 块过滤（状态型 helper 的唯一实现）。 |
@@ -100,10 +101,14 @@ go test ./contract -run 'TestBM00' -count=1
 - `func TestConversationWindowKeepsSystemAndDurableRowsSeparately(t *testing.T)`
 - `func TestDurableConversationCountExcludesToolTurns(t *testing.T)`
 
+### conversation_projection.go
+
+- `func ProjectConversationEvents(events []TranscriptEvent, policy ConversationProjectionPolicy) []Message` — ProjectConversationEvents 是 TranscriptEvent 到可见 Message 的唯一投影。
+- `type ConversationProjectionPolicy struct` — ConversationProjectionPolicy 是 transcript 行投影为可见消息时允许变化的策略。
+
 ### event_units.go
 
-- `func CompleteEventUnits(events []TranscriptEvent) [][]TranscriptEvent` — CompleteEventUnits splits a transcript into visible protocol units: user
-- `func EventParagraphs(events []TranscriptEvent) []EventParagraph` — EventParagraphs derives paragraph boundaries from CompleteEventUnits.
+- `func CompleteEventUnits(events []TranscriptEvent) [][]TranscriptEvent` — CompleteEventUnits splits a transcript into visible protocol units: user- `func EventParagraphs(events []TranscriptEvent) []EventParagraph` — EventParagraphs derives paragraph boundaries from CompleteEventUnits.
 - `func ParagraphEnd(events []TranscriptEvent, seq uint64) (uint64, bool)` — ParagraphEnd returns the inclusive end of the paragraph containing seq.
 - `func IsParagraphBoundary(events []TranscriptEvent, seq uint64) bool` — IsParagraphBoundary reports whether seq ends a complete paragraph.
 - `func userEventUnit(events []TranscriptEvent, start int) ([]TranscriptEvent, int)`

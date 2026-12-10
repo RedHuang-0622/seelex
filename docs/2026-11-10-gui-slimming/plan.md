@@ -475,6 +475,36 @@ gui
 gui/terminal
 ```
 
+#### M4 收口记录（2026-12-11）：投影下沉，闭包归零
+
+M4 验收判据（`test/runtime_topology_baseline_test.go` 的
+`TestGUIClosureIsContractOnly`）曾红 18 个仓库内部包：
+
+```text
+backend/engine/context/seelectx{,/snapshot,/tokens,/compactor,/provider}
+kernel/{event,limit,state,sessionpolicy,session}
+store/{root,internal/layout,context,internal/textsanitize,board,project,session}
+middle/protocol/model
+```
+
+根因是**一条边**：`gui/driver_deps.go` 为调用
+`kernel/session.ProjectConversationEvents`（纯函数，只依赖
+`contract/protocol` 与 `contract/dto`）import 了整个 `kernel/session`；其余 17 个
+包都是它的传递闭包。按 F1 先例采取**真解耦**而不是扩表：
+
+- 唯一实现下沉至 `contract/protocol/conversation_projection.go`
+  （`ProjectConversationEvents` / `ConversationProjectionPolicy`），
+  判据与实现逐字搬运，无第二份；
+- `kernel/session/projection.go` 退化为同身份别名 + 一层兼容转发，登记删除条件
+  （包内 archive/fork 与其余调用方改为直连契约后删除）；
+- `gui/driver_deps.go` 改为直接消费 `protocol.ProjectConversationEvents`，
+  生产文件不再 import `kernel/session`。
+
+因此本方案**不扩充** `guiClosureAllowlist`：门禁的允许集保持 M4 原文。任何新的
+`gui → kernel/store/backend/middle` 直接 import 都会让该门禁再次变红，仍按
+“先修订方案并说明理由”处理。若后续确实需要保留新的闭包成员，必须在此节追加
+“为什么必须保留 / 收缩里程碑 / 责任人或触发条件”，并逐条登记理由。
+
 ### M5：删除根包全家桶构建
 
 在 M1-M4 全部通过后：

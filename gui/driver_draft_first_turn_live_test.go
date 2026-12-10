@@ -8,9 +8,11 @@ package gui_test
 // Bridge），差别有三处，全部对应草稿路径的真实形状：
 //
 //  1. **视图会话从空开始**：InitialSessionID 留空 → 第一次快照触发
-//     ensureViewSession → driverDraft.Begin（session.create → session.resume →
-//     view.Select）。启动器（apphub.HostLauncher）按需在进程内拉起**真装配**
-//     宿主（RunSessionAssembly + RunHost），覆盖 Begin 的 session.resume 唤醒路径。
+//     ensureViewSession → driverDraft.Begin（session.create → view.Select；自
+//     1f3a5e32 的 lazy spawn 起不再在 Begin 里 session.resume）。启动器
+//     （apphub.HostLauncher）按需在进程内拉起**真装配**宿主（RunSessionAssembly +
+//     RunHost）；懒启动语义下唤醒发生在**首条消息**的 turn.on，而不是 Begin 或
+//     空草稿的 attach（hub 侧 isUnmaterializedEmptyDraft 对空草稿读面短路）。
 //  2. **回合走真事务**：TurnRunner 调 Application.RunHostTurn（StartHost →
 //     publishStart → RunWithStream），只是把引擎流换成一句回声——事件形状
 //     （turn.started / chat.changed / message.added / snapshot.changed / 终态）
@@ -244,8 +246,9 @@ func startDraftRig(t *testing.T) *draftRig {
 		rig.dumpPath = dump
 	}
 
-	// 按需宿主启动器：草稿 Begin 的 session.resume 会为**新**会话唤醒宿主。
-	// 生产里这是 seelex-sessiond 子进程；测试里在进程内装配同一份
+	// 按需宿主启动器：草稿的**首条消息**（turn.on → Wake）会为新会话唤醒宿主。
+	// 懒启动语义（1f3a5e32）下 Begin 只建 dormant 索引行，空草稿的读面也短路，
+	// 都不会走到这里。生产里这是 seelex-sessiond 子进程；测试里在进程内装配同一份
 	// RunSessionAssembly + RunHost（读面/单元方法/事件桥与生产同源）。
 	launched := map[string]bool{}
 	var launchedMu sync.Mutex
@@ -367,14 +370,18 @@ func startDraftRig(t *testing.T) *draftRig {
 	// create/resume 窗口里撞进来的轮询只允许一个 Begin、一次宿主装配（断言在
 	// 测试体开头）。放这里而不是测试体：必须抢在 bridge.Start 之前起跑。
 	const snapshotRacers = 4
-	raceDone := make(chan error, snapshotRacers)
+	type racerResult struct {
+		sessionID string
+		err       error
+	}
+	raceDone := make(chan racerResult, snapshotRacers)
 	for i := 0; i < snapshotRacers; i++ {
 		go func() {
 			snapshot, err := deps.ViewSnapshot.Snapshot(context.Background())
 			if err == nil && snapshot.Session.ID == "" {
 				err = errors.New("并发快照返回了空视图会话")
 			}
-			raceDone <- err
+			raceDone <- racerResult{sessionID: snapshot.Session.ID, err: err}
 		}()
 	}
 	bridge.Start(context.Background(), func(_ context.Context, name string, payload any) {
@@ -389,9 +396,22 @@ func startDraftRig(t *testing.T) *draftRig {
 		rig.record(name, kind, summary, hasText)
 	})
 	t.Cleanup(func() { bridge.Stop() })
+	// 并发快照轮询撞进 Begin 窗口时，单飞必须让所有 racer 拿到**同一个**草稿
+	// 身份（QA 2026-11-13 发现 4 的"一发两会话"）。懒启动后唤醒次数不再在此处
+	// 可见（见测试体里的 0/1 两段），身份一致性仍在这里钉住。
+	var racerSessionID string
 	for i := 0; i < snapshotRacers; i++ {
-		if raceErr := <-raceDone; raceErr != nil {
-			t.Fatalf("并发快照轮询失败: %v", raceErr)
+		result := <-raceDone
+		if result.err != nil {
+			t.Fatalf("并发快照轮询失败: %v", result.err)
+		}
+		if racerSessionID == "" {
+			racerSessionID = result.sessionID
+			continue
+		}
+		if result.sessionID != racerSessionID {
+			t.Fatalf("并发快照轮询拿到了两个草稿身份：%q vs %q（一发两会话）",
+				racerSessionID, result.sessionID)
 		}
 	}
 	rig.deps = deps
@@ -441,14 +461,20 @@ func TestGUIDraftFirstTurnEventsArriveLive(t *testing.T) {
 	rig := startDraftRig(t)
 	ctx := context.Background()
 
-	// 草稿入口身份（QA 2026-11-13 发现 4）：startDraftRig 里 4 路并发快照轮询
-	// 与 Bridge.Start 同窗撞 ensureViewSession，宿主装配必须仍是 1 次——
-	// 一份"进入新草稿"的意图只允许一个 sid（driverDraft 单飞 + 草稿槽）。
-	if launches := rig.uniqueLaunchCount(); launches != 1 {
-		t.Fatalf("并发快照轮询下宿主装配应为 1 次（一发两会话），实际 %d 次", launches)
+	// 草稿入口身份（QA 2026-11-13 发现 4）在懒启动语义下的两段判据：
+	//
+	//   a. 草稿创建阶段装配数必须是 0：Begin 只 session.create + view.Select，
+	//      空草稿的读面（snapshot/attach/history）由 hub 的
+	//      isUnmaterializedEmptyDraft 短路，都不拉起 sessiond。旧断言在这里要求
+	//      "1 次"，前提是 Begin 里 session.resume 会唤醒宿主；1f3a5e32 引入
+	//      one-step workspace binding + lazy spawn 后该前提失效（实测 0 次）。
+	//   b. 首条消息（turn.on）必须唤醒**恰好一个**宿主：一个草稿意图 = 一个 sid
+	//      = 一次装配，"一发两会话"的判据不变，只是观测点后移到真正唤醒处。
+	if launches := rig.uniqueLaunchCount(); launches != 0 {
+		t.Fatalf("懒启动语义下草稿创建阶段不应唤醒宿主，实际装配 %d 次", launches)
 	}
 
-	// 启动：第一次快照触发 ensureViewSession → Begin（create → resume → Select）。
+	// 启动：第一次快照触发 ensureViewSession → Begin（create → Select，不 resume）。
 	var draftSessionID string
 	waitForDraft(t, "草稿 Begin 完成并出现在快照", func(ctx context.Context) (bool, error) {
 		snapshot, err := rig.deps.ViewSnapshot.Snapshot(ctx)
@@ -501,6 +527,12 @@ func TestGUIDraftFirstTurnEventsArriveLive(t *testing.T) {
 	}
 
 	submitTurn("草稿第一句", "submit-draft-first")
+	// 首条消息经 turn.on → Wake 拉起唯一一个宿主：并发快照轮询撞进 Begin 窗口
+	// 的"一发两会话"判据仍然成立，只是观测点到真正唤醒处（懒启动前的旧断言在
+	// Begin 后立刻数 1 次，已随 1f3a5e32 的前提失效）。
+	if launches := rig.uniqueLaunchCount(); launches != 1 {
+		t.Fatalf("首条消息应唤醒且只唤醒一个宿主（一发两会话），实际装配 %d 次", launches)
+	}
 	// 对照：第二回合必须同样实时。前置条件 = 第一回合**完全空闲**（终态、
 	// 落盘、busy 位清零）——否则 turn.on 会被 busy notice 拒收，第二回合根本
 	// 不会跑（那不是断流，是提交被拒）。

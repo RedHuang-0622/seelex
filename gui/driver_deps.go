@@ -85,7 +85,6 @@ import (
 	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
 	"github.com/RedHuang-0622/seelex/driver/boardview"
 	"github.com/RedHuang-0622/seelex/driver/port"
-	sessionruntime "github.com/RedHuang-0622/seelex/kernel/session"
 )
 
 // DriverPortSet 是 GUI 装配器要的七格端口（`boot.DriverPorts` 的最小镜像）。
@@ -806,7 +805,7 @@ func driverWindowFacts(rows []port.Row, messages []protocol.Message, viewTotal i
 // projectDurableRows 把板侧持久 `port.Row` 投影成前端消息骨架：
 //   - 当行携带结构化事件事实（ToolCalls / ToolCallID / ToolName / Kind /
 //     ReasoningContent，来自 `sessionContentOf` 或 `rowsOfDurableEvents`）时，
-//     直接复用唯一投影 `kernel/session.ProjectConversationEvents`（1 条盘上
+//     直接复用唯一投影 `contract/protocol.ProjectConversationEvents`（1 条盘上
 //     tool_call 事件如实展开为 assistant 正文/思考 + K 条带 Arguments 的 tool 行），
 //     因此即使 `session.history` 翻页或离线会话不带 `View`，工具入参也绝不丢失；
 //   - 当行是旧板子/扁平夹具的纯文本 `port.Row`（无结构化字段）时，保留扁平骨架，
@@ -854,7 +853,7 @@ func projectDurableRows(rows []port.Row) []protocol.Message {
 			CreatedAt:        row.At,
 		})
 	}
-	return sessionruntime.ProjectConversationEvents(events, sessionruntime.ConversationProjectionPolicy{})
+	return protocol.ProjectConversationEvents(events, protocol.ConversationProjectionPolicy{})
 }
 
 func hasStructuredRowMetadata(rows []port.Row) bool {
@@ -1723,9 +1722,10 @@ type draftBeginFlight struct {
 }
 
 // driverDraft 是草稿入口的唯一实现（ViewSnapshot 的启动兜底与 Dependencies.Draft
-// 共用）。QA 2026-11-13 发现 4（一发两会话）的根因在这里：Begin 的 create/resume
-// 窗口（resume 要拉起 sessiond 进程，~1s）内任何并发快照轮询都会再走一次 Begin。
-// 两条约束钉住身份：
+// 共用）。QA 2026-11-13 发现 4（一发两会话）的根因在这里：Begin 的
+// create+Select 窗口内任何并发快照轮询都会再走一次 Begin。自 1f3a5e32 的 lazy
+// spawn 起 Begin 不再 session.resume（宿主由首条消息的 turn.on 唤醒），窗口
+// 变短但并发仍然存在，两条约束钉住身份不变：
 //
 //  1. 单飞：同时只允许一个 Begin 在跑，并发调用方等在同一个 flight 上共享结果；
 //  2. 草稿槽：铸造发生在**意图落地之前**——slotSession 是已铸造但尚未成功进入

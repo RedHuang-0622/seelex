@@ -1,147 +1,22 @@
 package session_runtime
 
-import (
-	"fmt"
-	"strings"
-
-	"github.com/RedHuang-0622/seelex/contract/dto"
-	protocol "github.com/RedHuang-0622/seelex/contract/protocol"
-)
-
-// ConversationProjectionPolicy 是 transcript 行投影为可见消息时允许变化的
-// 策略；持久事实、字段映射与工具展开只由 ProjectConversationEvents 决定。
-type ConversationProjectionPolicy struct {
-	// IncludeSystem 保留 role=system 行。默认 false；系统行只用于审计与装配。
-	IncludeSystem bool
-	// IncludeRoleTL 保留 role_name=tl 的行。默认 false；TL 是评审角色，
-	// 不属于主对话席位。
-	IncludeRoleTL bool
-	// IsInternal 标记 provider-only/internal 正文。为 nil 时不过滤。
-	IsInternal func(content string) bool
-}
-
-// ProjectConversationEvents 是 TranscriptEvent 到可见 Message 的唯一投影。
+// projection.go —— 兼容转发层（单一实现已下沉到 contract/protocol）。
 //
-// 输入必须是同一条 message 分片事实流；输出逐行保序。一个 assistant 事件中的
-// 正文/推理先投影为一条消息，再为每个 tool call 投影一条 tool 消息。tool
-// 输出行投影为 tool_result。ID、EventSeq、kind、群聊归属和路由字段全部随行
-// 保留，避免冷恢复、fork 与实时视图出现三套规则。
+// 2026-12-11 GUI 闭包收口（docs/2026-11-10-gui-slimming/plan.md M4）：投影只依赖
+// 契约类型（TranscriptEvent/Message/dto.ToolEventStatus），唯一实现移到
+// `contract/protocol.ProjectConversationEvents`，让 GUI 不必为一次纯投影把整个
+// 会话运行时（kernel/session → seelectx/store/kernel）编译进前端闭包。
+//
+// 本文件只保留同身份别名与一层转发，不复制任何判据。删除条件：本包内
+// archive.go / fork.go 及仓库内其余调用方全部改为直接消费
+// `protocol.ProjectConversationEvents` 后，删除本文件并收缩引用。
+
+import protocol "github.com/RedHuang-0622/seelex/contract/protocol"
+
+// ConversationProjectionPolicy 是契约投影策略的同身份别名。
+type ConversationProjectionPolicy = protocol.ConversationProjectionPolicy
+
+// ProjectConversationEvents 转发到唯一实现 contract/protocol.ProjectConversationEvents。
 func ProjectConversationEvents(events []protocol.TranscriptEvent, policy ConversationProjectionPolicy) []protocol.Message {
-	// 工具结果配对预扫：transcript 里一条 tool_call 的终局只有"后面的
-	// tool_output 行到了/没到"两种。没有结果行的调用（回合被杀、结果行丢失）
-	// 在历史上是"状态未知"，投成 success 是在撒谎——轨迹页/对话页会把它当
-	// 已完成（2026-11-12 事故：被中断回合的调用在历史里谎报成功）。这里按
-	// tool_call_id 配一次（与前端 pendingByID 同一键），只认显式结果行。
-	answered := make(map[string]bool)
-	for _, event := range events {
-		if event.ToolCallID == "" {
-			continue
-		}
-		if event.Role == "tool" || event.Role == "tool_result" ||
-			event.Kind == protocol.TranscriptEventKindToolOutput {
-			answered[event.ToolCallID] = true
-		}
-	}
-	messages := make([]protocol.Message, 0, len(events))
-	for _, event := range events {
-		if event.Role == "system" && !policy.IncludeSystem {
-			continue
-		}
-		if policy.IsInternal != nil && policy.IsInternal(event.Content) {
-			continue
-		}
-		if event.RoleName == protocol.RoleNameTL && !policy.IncludeRoleTL {
-			continue
-		}
-		message := protocol.Message{
-			ID: fmt.Sprintf("message-%d", event.Seq), Role: event.Role,
-			Content: event.Content, ReasoningContent: event.ReasoningContent,
-			EventSeq: event.Seq, Kind: messageKindForEvent(event), CreatedAt: event.CreatedAt,
-			RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
-			RoundID: event.RoundID, UnitSeq: event.UnitSeq,
-			ConfigRole: event.ConfigRole, ConfigModel: event.ConfigModel, ConfigProvider: event.ConfigProvider,
-			// 图片是这条行的一部分：随行复制，前端据此在用户消息下面画出缩略图。
-			// 冷恢复走的就是这条投影——不复制的话，实时行有图、重启后没图。
-			Images: event.Images,
-			// 提交身份是这条用户行的一部分：随行复制，快照/冷恢复的权威行据此
-			// 按身份认领前端乐观行——不复制的话，实时行有身份、冷恢复没身份（M1）。
-			ClientMsgIDs: event.ClientMsgIDs,
-			// 回合身份是这条用户行的另一份随行事实（M2 单一身份源）：快照权威行
-			// 据此被前端认出"就是本轮那一行"，不再按正文兜底（正文兜底会被回合
-			// 基线排除，"快照先行 + 无 client_msg_ids"窗口里就是双渲染）。旧数据
-			// TaskID 为空时字段缺席，前端退回既有识别链。
-			TurnID: event.TaskID,
-		}
-		switch event.Role {
-		case "assistant":
-			if len(event.ToolCalls) > 0 {
-				if strings.TrimSpace(event.Content) != "" || strings.TrimSpace(event.ReasoningContent) != "" {
-					messages = append(messages, protocol.Message{
-						ID: fmt.Sprintf("message-%d", event.Seq), Role: "assistant",
-						Content: event.Content, ReasoningContent: event.ReasoningContent,
-						EventSeq: event.Seq, Kind: protocol.TranscriptEventKindLLM, CreatedAt: event.CreatedAt,
-						RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
-						RoundID: event.RoundID, UnitSeq: event.UnitSeq,
-						ConfigRole: event.ConfigRole, ConfigModel: event.ConfigModel, ConfigProvider: event.ConfigProvider,
-					})
-				}
-				for callIndex, call := range event.ToolCalls {
-					messages = append(messages, protocol.Message{
-						ID: fmt.Sprintf("message-%d-%d", event.Seq, callIndex), Role: "tool",
-						EventSeq: event.Seq, Kind: protocol.TranscriptEventKindToolCall, CreatedAt: event.CreatedAt,
-						Tool: &protocol.ToolCall{
-							ID: call.ID, Name: call.Name, Arguments: call.Arguments,
-							Status: toolCallHistoryStatus(call.ID, answered),
-						},
-						RoleName: event.RoleName, RoleSessionID: event.RoleSessionID,
-						RoundID: event.RoundID, UnitSeq: event.UnitSeq,
-					})
-				}
-				continue
-			}
-		case "tool":
-			message.Role = "tool_result"
-			message.Kind = protocol.TranscriptEventKindToolOutput
-			message.Tool = &protocol.ToolCall{
-				ID: event.ToolCallID, Name: event.Name, Result: event.Content, Status: dto.ToolEventSuccess,
-			}
-		}
-		messages = append(messages, message)
-	}
-	return messages
-}
-
-// toolCallHistoryStatus 是"历史里一条 tool_call 没有结果行时是什么状态"的唯一
-// 判据：配到结果行 = success（错误语义由结果行携带）；没配到 = unknown。空 id
-// 的旧数据无法可靠配对，维持既有的 success 兜底（与投影前的行为一致）。
-func toolCallHistoryStatus(callID string, answered map[string]bool) dto.ToolEventStatus {
-	if callID != "" && !answered[callID] {
-		return dto.ToolEventUnknown
-	}
-	return dto.ToolEventSuccess
-}
-
-// messageKindForEvent 把事件类别映射为可见消息的多线谱类别；旧数据 Kind
-// 为空时按 Role/ToolCalls 回退，保证迁移前数据上的轨迹分类稳定。
-func messageKindForEvent(event protocol.TranscriptEvent) string {
-	if event.Kind != "" {
-		return event.Kind
-	}
-	if event.Role == "assistant" && len(event.ToolCalls) > 0 {
-		return protocol.TranscriptEventKindToolCall
-	}
-	switch event.Role {
-	case "user":
-		return protocol.TranscriptEventKindUserInput
-	case "assistant":
-		return protocol.TranscriptEventKindLLM
-	case "tool", "tool_result":
-		return protocol.TranscriptEventKindToolOutput
-	case "system":
-		return protocol.TranscriptEventKindSystem
-	case "error":
-		return protocol.TranscriptEventKindError
-	default:
-		return protocol.TranscriptEventKindNotice
-	}
+	return protocol.ProjectConversationEvents(events, policy)
 }

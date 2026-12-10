@@ -29,7 +29,7 @@ history 只服务无 record 的旧格式会话。根包 Service 负责跨域事�
 | `coordinator.go` | `Coordinator` + `sessionRuntimeState` + catalog worker。 |
 | `transition_manager.go` | per-session keyed 过渡锁注册表（G5：同会话串行、跨会话并行）。 |
 | `archive.go` | record 构建/合并、transcript 事件关联、恢复历史回退。 |
-| `projection.go` | `TranscriptEvent → Message` 的唯一可见投影与策略。 |
+| `projection.go` | `TranscriptEvent → Message` 可见投影的兼容转发（唯一实现已下沉 `contract/protocol.ProjectConversationEvents`，本文件只留同身份别名与一层转发）。 |
 | `scope.go` | 目录发现、标题恢复、会话定位、history 读。 |
 | `history.go` | 尾部窗口读与 user 内容判定。 |
 | `storage.go` | 会话存储设置。 |
@@ -55,11 +55,12 @@ durable queue 的恢复端口只返回 `contract/dto.QueueItem` /
 `PersistCurrentSession` 接管；存储不可用或非 v8 布局时返回 unsupported，
 应用侧停止周期快照并继续原路径。
 
-`ProjectConversationEvents` 是 message 行到可见 conversation 的唯一投影。
-Store 只返回原始事件、head 与 lifecycle 事实；Kernel、Host 和 Fork 共用这一
-函数，正文/reasoning、多个 tool call、tool result、群聊归属、路由字段和消息
-ID 不再各写一份。用户行的提交身份（`client_msg_ids`）随行投影：快照/冷恢复的
-权威行据此按身份认领前端乐观行，不退化成正文猜测（M1）。
+`ProjectConversationEvents` 是 message 行到可见 conversation 的唯一投影，实现
+住在 `contract/protocol`（2026-12-11 下沉，GUI 闭包收口）；本包的同名符号只是
+同身份兼容转发，不复制判据。Store 只返回原始事件、head 与 lifecycle 事实；
+Kernel、Host 和 Fork 共用这一函数，正文/reasoning、多个 tool call、tool result、
+群聊归属、路由字段和消息 ID 不再各写一份。用户行的提交身份（`client_msg_ids`）
+随行投影：快照/冷恢复的权威行据此按身份认领前端乐观行，不退化成正文猜测（M1）。
 
 历史投影的工具状态只说真话（2026-11-12 口径）：tool_call 行按 tool_call_id 与
 同流里的 tool_output 行配对——配到的投 `success`（错误语义由结果行携带、前端
