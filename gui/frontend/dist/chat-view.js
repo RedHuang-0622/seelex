@@ -3,6 +3,16 @@ import { deriveActivityStatus, renderActivityBanner } from "./activity-status.js
 import { conversationCompactionAnchor } from "./compaction-format.js";
 import { historyWindowed } from "./protocol.js";
 
+// queueItemIdentity 把一条排队项的**形态与身份**折进签名。乐观行与权威行必须算出不同
+// 的签名：同一条正文从「排队中（后端没有它，因此没有下标）」翻成「权威队列项（有真实
+// 下标）」时，可操作的下标空间变了，队列叠必须重画——签名不变就会停在旧 DOM 上，按钮
+// 仍然按旧形态发动作（旧形态要么没下标，要么下标对不上后端队列）。
+function queueItemIdentity(item) {
+  const kind = item?.optimistic === true ? "optimistic" : "authoritative";
+  const ids = Array.isArray(item?.client_msg_ids) ? item.client_msg_ids.join(",") : "";
+  return `${kind}:${ids || item?.id || item?.client_msg_id || ""}`;
+}
+
 // messageQueueSignature 是"这条队列的内容有没有变"的判据（唯一实现）。
 //
 // 覆盖 renderMessageQueue 读到的全部输入：条数 + 每条正文 + 每条身份字段。它与
@@ -15,7 +25,7 @@ export function messageQueueSignature(chat = {}) {
   const parts = [];
   for (const item of items) {
     const content = typeof item === "string" ? item : (item?.content ?? "");
-    const identity = typeof item === "string" ? "" : `${item?.id || item?.client_msg_id || ""}`;
+    const identity = typeof item === "string" ? "" : queueItemIdentity(item);
     parts.push(`${identity}:${String(content).length}:${String(content)}`);
   }
   return `${items.length}|${parts.join("\u0001")}`;

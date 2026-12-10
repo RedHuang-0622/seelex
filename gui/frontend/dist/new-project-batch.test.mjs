@@ -48,3 +48,15 @@ test("new project dialog uses the Codex-like stacked project rows", () => {
   assert.match(app, /class="new-project-draft-path"/);
   assert.match(app, /class="icon-button subtle new-project-draft-remove"/);
 });
+
+// 这段收尾过去被错放在「队列编辑」的失败路径里（见 queue-edit.test.mjs 的反残留用例），
+// 批量建项目自己反而没有：部分成功 + I/O 错误时，用户点重试会拿同一目录再创建一次。
+test("partial batch failure resyncs authority instead of replaying the same roots", () => {
+  const createBlock = app.match(/elements\["new-project-create"\]\.addEventListener\("click",[\s\S]*?\n\}\);/)?.[0] || "";
+  assert.ok(createBlock.includes("await refresh({ scroll: false })"), "失败后必须先取权威项目表");
+  assert.ok(createBlock.includes("newProjectDrafts = newProjectDrafts.filter"), "已建成的根路径必须从 temp list 移除");
+  assert.ok(createBlock.includes("renderNewSessionWorkspaces()"), "项目表要跟着权威读数重画");
+  const catchBlock = createBlock.slice(createBlock.indexOf("} catch (error) {"));
+  assert.ok(catchBlock.length > 0, "批量创建必须有失败路径");
+  assert.ok(!catchBlock.includes("newProjectDrafts = [];"), "失败路径不得清空用户还没建的草稿");
+});

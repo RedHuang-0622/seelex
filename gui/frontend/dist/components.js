@@ -258,21 +258,43 @@ export function renderConversationLoading(mode = "switching") {
   </section>`;
 }
 
+// queueAuthoritativeLength 数「后端队列里真的有」的条目数。聊天投影把两套来源拼在一起：
+// 权威队列（服务端 input_queue_items，带 client_msg_ids 与真实下标）与客户端乐观提交
+// （optimistic: true，见 client-state.js projectOptimisticSubmissions）。乐观行在后端没有
+// 身份，而 queue.reorder / queue.recall 只认自己队列里的下标——所以**任何下标的定义域只
+// 能是权威那一段**：按钮发的下标、判边界用的 length 都必须走这里，否则末尾的乐观行会把
+// 下标顶出后端队列（现场：index=0 / from=1 to=0 全报 queued input index out of range）。
+export function queueAuthoritativeLength(chat = {}) {
+  const items = Array.isArray(chat.input_queue_items)
+    ? chat.input_queue_items
+    : (Array.isArray(chat.input_queue) ? chat.input_queue : []);
+  let count = 0;
+  for (const item of items) {
+    if (typeof item === "string" || item?.optimistic !== true) count += 1;
+  }
+  return count;
+}
+
 // renderMessageQueue 渲染贴输入框上沿的「排队叠」：一行一条（拖拽把手 + 折返箭头
-// + 单行正文 + 右侧动作），整叠底边压在输入框上沿上（宿主定位见 .message-queue-host）。
-// 它必须跟着输入框走，所以不进对话流：留在滚动区里会被对话内容推走、随滚动跑掉，
-// 与输入框之间还隔着一整段对话区底部留白（.conversation 给输入框让位的那一段），
-// 读起来跟输入框没有关系（用户口径：间隔太宽，要贴着输入框）。
-// 拖动把手与 ↑/↓ 动作都只携带纯数据（data-queue-drag / data-queue-action + 下标），
-// 由渲染层（app.js）统一委托到 Bridge，组件本身不持有 invoke 依赖。
+// + 单行正文 + 右侧动作）。下标只在**权威段**内递增；乐观行拿不到下标，改由
+// renderOptimisticQueuedMessage 渲染成不可编辑的「排队中」条——下标空间与后端队列同源。
 export function renderMessageQueue(chat = {}) {
   const items = Array.isArray(chat.input_queue_items)
     ? chat.input_queue_items
     : (Array.isArray(chat.input_queue) ? chat.input_queue : []).map(content => ({ content }));
   const queue = items.map(item => typeof item === "string" ? item : item?.content ?? "");
   if (!queue.length) return "";
+  const length = queueAuthoritativeLength(chat);
+  let next = 0;
+  const rows = queue.map((input, position) => {
+    const item = items[position];
+    if (typeof item !== "string" && item?.optimistic === true) return renderOptimisticQueuedMessage(input, item);
+    const index = next;
+    next += 1;
+    return renderQueuedMessage(input, index, length, item);
+  });
   return `<section class="message-queue" aria-label="等待发送的消息">
-    ${queue.map((input, index) => renderQueuedMessage(input, index, queue.length, items[index])).join("")}
+    ${rows.join("")}
   </section>`;
 }
 
@@ -305,10 +327,10 @@ function renderQueuedMessage(input, index, length, item = null) {
   const label = String(index + 1).padStart(2, "0");
   const row = queueRowText(input);
   const clientIDs = Array.isArray(item?.client_msg_ids) ? item.client_msg_ids.join(" ") : "";
-  const optimistic = item?.optimistic === true;
+  if (item?.optimistic === true) return renderOptimisticQueuedMessage(input, item);
   const move = (action, disabled) => `<button type="button" class="queue-action" data-queue-action="${action}" data-queue-index="${index}"
         title="${action === "up" ? "上移" : "下移"}" aria-label="${action === "up" ? "上移" : "下移"}排队 ${label}"${disabled ? " disabled" : ""}>${icon(action === "up" ? "arrow-up" : "arrow-down", 13)}</button>`;
-  return `<article class="queued-message${optimistic ? " is-optimistic" : ""}" data-queue-index="${index}"${clientIDs ? ` data-client-msg-ids="${escapeHtml(clientIDs)}"` : ""}${optimistic ? ' data-optimistic="true"' : ""} aria-label="排队 ${label}，等待发送">
+  return `<article class="queued-message" data-queue-index="${index}"${clientIDs ? ` data-client-msg-ids="${escapeHtml(clientIDs)}"` : ""} aria-label="排队 ${label}，等待发送">
       <span class="queued-drag-handle" draggable="true" data-queue-drag="${index}" title="拖拽调整排队顺序" aria-label="拖拽调整排队 ${label} 的顺序">${icon("grip", 13)}</span>
       <span class="queued-message-lead" aria-hidden="true">${icon("corner-down-right", 14)}</span>
       <span class="queued-message-text"${row.tip ? ` data-tip="${escapeHtml(row.tip)}"` : ""}>${escapeHtml(row.line)}</span>
@@ -317,6 +339,25 @@ function renderQueuedMessage(input, index, length, item = null) {
         ${move("down", index === length - 1)}
         <button type="button" class="queue-action" data-queue-action="recall" data-queue-index="${index}"
           title="撤回编辑" aria-label="撤回排队 ${label} 到输入框">${icon("recall", 13)}</button>
+      </span>
+    </article>`;
+}
+
+// renderOptimisticQueuedMessage 渲染「已提交、权威队列还没回显」的排队条：它只活在前端
+// 投影里（optimistic: true），后端队列没有这一条，所以**不给**拖拽把手与 ↑/↓/撤回编辑
+// ——那三颗都按下标打后端，只会拿到 queued input index out of range。留给用户的是本地
+// 撤回：把正文取回输入框重发，并撤掉这条未确认的投影（现场「队列卡住、消息不发送、
+// 按钮全部越界」的出口）。
+function renderOptimisticQueuedMessage(input, item = null) {
+  const row = queueRowText(input);
+  const clientMsgID = Array.isArray(item?.client_msg_ids) ? String(item.client_msg_ids[0] ?? "") : "";
+  return `<article class="queued-message is-optimistic" data-optimistic="true"${clientMsgID ? ` data-client-msg-ids="${escapeHtml(clientMsgID)}"` : ""} aria-label="排队中，等待会话确认">
+      <span class="queued-message-lead" aria-hidden="true">${icon("corner-down-right", 14)}</span>
+      <span class="queued-message-text"${row.tip ? ` data-tip="${escapeHtml(row.tip)}"` : ""}>${escapeHtml(row.line)}</span>
+      <span class="queued-message-flag">排队中</span>
+      <span class="queued-message-actions">
+        <button type="button" class="queue-action" data-queue-action="recall-local"${clientMsgID ? ` data-queue-client-msg-id="${escapeHtml(clientMsgID)}"` : ""}
+          title="撤回到输入框" aria-label="撤回未确认的排队消息到输入框">${icon("recall", 13)}</button>
       </span>
     </article>`;
 }

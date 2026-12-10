@@ -1259,6 +1259,13 @@ body.is-resizing-row { cursor: row-resize; user-select: none; -webkit-user-selec
 .draft-message { border-color: var(--status-info); background: var(--surface-2); }
 .draft-message .queued-message-lead { color: var(--status-info); }
 .queued-message-flag { flex: none; color: var(--status-info); font: 700 12px var(--font-mono); letter-spacing: .06em; }
+/* 乐观队列条（提交回执已说 queued、权威队列还没回显这一条）：形状与排队条同族，但它在
+   后端队列里**没有身份**，所以没有拖拽把手、没有 ↑/↓/撤回编辑（那三颗都按后端下标动作），
+   只留一颗本地撤回。虚线边 + 「排队中」标签把「还没被会话确认」画出来：与权威排队条
+   （实线）、未发送草稿行（强调色 + 待发送）三态一眼可分。 */
+.queued-message.is-optimistic { border-style: dashed; }
+.queued-message.is-optimistic .queued-message-flag { color: var(--muted); }
+.queue-action[data-queue-action="recall-local"]:hover:not(:disabled) { color: var(--status-info); }
 
 /* 队列宿主：贴输入框上沿的一叠（用户口径：跟随输入框，像抽屉/卡片一样堆叠）。
    .composer 是绝对定位的（bottom: 20px），所以这一叠同样绝对定位，`bottom` 用

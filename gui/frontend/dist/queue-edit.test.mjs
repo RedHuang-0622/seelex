@@ -15,7 +15,7 @@ const toolPermissionIconURL = new URL("./tool-permission-icon.js", import.meta.u
 const componentSource = (await readFile(new URL("./components.js", import.meta.url), "utf8"))
   .replace('"./markdown.js"', `"${markdownURL}"`)
   .replace('"./tool-presenters.js"', `"${toolPresentersURL}"`).replace('"./tool-permission-icon.js"', `"${toolPermissionIconURL}"`).replace('"./icon-registry.js"', `"${new URL("./icon-registry.js", import.meta.url).href}"`);
-const { queueMoveTarget, queueDragTarget, renderChatActivity, renderMessageQueue } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
+const { queueAuthoritativeLength, queueMoveTarget, queueDragTarget, renderChatActivity, renderMessageQueue } = await import(`data:text/javascript;base64,${Buffer.from(componentSource).toString("base64")}`);
 
 test("renders reorder and recall controls on every queued message", () => {
   const html = renderMessageQueue({ running: true, input_queue: ["first", "second"] });
@@ -147,3 +147,67 @@ test("delegates queue actions on the queue host, not the conversation transcript
   assert.ok(queueIndex < composerIndex, "#message-queue must stay adjacent to the composer layer");
 });
 
+// 回归（现场：queue.recall index=0 / queue.reorder from=1 to=0 双双越界）：
+// 乐观行只活在前端投影里，后端队列没有它，所以它**不得**携带后端下标与拖拽/上下移/
+// 撤回编辑——那些动作按下标打后端，作用域只能是权威段；乐观行只留一颗本地撤回。
+test("optimistic queue rows carry no backend index and keep a local recall", () => {
+  const items = [
+    { content: "server", client_msg_ids: ["client-server"] },
+    { content: "pending", client_msg_ids: ["client-pending"], optimistic: true }
+  ];
+  const chat = { running: true, input_queue: items.map(item => item.content), input_queue_items: items };
+  const html = renderMessageQueue(chat);
+
+  assert.equal(queueAuthoritativeLength(chat), 1, "权威段只数非乐观条目");
+  // 权威行照旧：下标 0 + 拖拽把手 + ↑/↓/撤回编辑三颗齐全，且只有它带下标。
+  assert.match(html, /data-queue-index="0"/);
+  assert.doesNotMatch(html, /data-queue-index="1"/);
+  assert.equal((html.match(/data-queue-drag="/g) || []).length, 1);
+  assert.equal((html.match(/data-queue-action="up"/g) || []).length, 1);
+  assert.equal((html.match(/data-queue-action="down"/g) || []).length, 1);
+  assert.equal((html.match(/data-queue-action="recall"/g) || []).length, 1);
+  // 乐观行：形状仍是单行条，但没有后端下标/把手，只有本地撤回，身份仍带在 data 上。
+  assert.match(html, /class="queued-message is-optimistic"/);
+  assert.equal((html.match(/data-queue-action="recall-local"/g) || []).length, 1);
+  assert.match(html, /data-queue-client-msg-id="client-pending"/);
+  assert.equal(html.includes("client-pending</"), false, "身份是元数据，不进正文");
+});
+
+test("queueAuthoritativeLength 忽略乐观行，纯字符串投影照旧全算权威", () => {
+  assert.equal(queueAuthoritativeLength({ input_queue: ["a", "b"] }), 2);
+  assert.equal(queueAuthoritativeLength({ input_queue_items: [{ content: "a", optimistic: true }] }), 0);
+  assert.equal(queueAuthoritativeLength({
+    input_queue_items: [{ content: "a" }, { content: "b", optimistic: true }]
+  }), 1);
+  assert.equal(queueAuthoritativeLength({}), 0);
+});
+
+test("app.js 只用权威条目数判边界，乐观行走本地撤回", async () => {
+  const script = await readFile(new URL("./app.js", import.meta.url), "utf8");
+  assert.ok(script.includes("queueAuthoritativeLength"), "边界判定必须用权威条目数");
+  assert.ok(script.includes('"recall-local"'), "乐观行必须走本地撤回分支");
+  assert.ok(script.includes("cancelSubmission"), "本地撤回要撤掉未确认的投影");
+  assert.equal(
+    (script.match(/\(client\.current\(\)\?\.chat\?\.input_queue \|\| \[\]\)\.length/g) || []).length,
+    0,
+    "不得再用整段投影长度当下标上限（幻影行会把下标顶出后端队列）"
+  );
+});
+
+// 反残留：这段处理器过去带着一整块从「批量建项目」复制过来的失败收尾（刷新项目表 +
+// 从 newProjectDrafts 里剔除已建成的根路径）。它既与队列无关，又会在队列编辑失败时
+// 去改别的流程的状态。现在队列的失败收尾只做一件事：重新取一次权威事实。
+test("队列编辑的失败收尾不带别处流程的残留", async () => {
+  const script = await readFile(new URL("./app.js", import.meta.url), "utf8");
+  const start = script.indexOf('elements["message-queue"].addEventListener("click"');
+  assert.ok(start > 0, "队列点击处理器必须还在 app.js");
+  const end = script.indexOf("\n});", start);
+  assert.ok(end > start, "队列点击处理器必须正常闭合");
+  const handler = script.slice(start, end);
+  for (const residue of ["newProjectDrafts", "renderNewSessionWorkspaces", "existingRoots"]) {
+    assert.equal(handler.includes(residue), false, `队列处理器里不许出现别处流程的状态：${residue}`);
+  }
+  assert.ok(handler.includes("recall-local"), "本地撤回分支必须还在");
+  assert.ok(handler.includes("queueAuthoritativeLength"), "边界判定只用权威条目数");
+  assert.ok(handler.includes("showToast(error)"), "失败必须把后端原话交给用户");
+});

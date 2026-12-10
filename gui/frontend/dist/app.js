@@ -1,4 +1,4 @@
-import { escapeHtml, hydrateIcons, icon, queueDragTarget, queueMoveTarget } from "./components.js";
+import { escapeHtml, hydrateIcons, icon, queueAuthoritativeLength, queueDragTarget, queueMoveTarget } from "./components.js";
 import { renderPluginDocView, renderPluginSkillRows } from "./plugin-doc-view.js";
 import { FILE_DRAG_MIME, dropPaths, dropPlan, fileDragPayload } from "./file-drop.js";
 import {
@@ -1939,33 +1939,44 @@ elements["message-queue"].addEventListener("click", async event => {
   if (!button || button.disabled) return;
   event.preventDefault();
   const sessionID = client.current()?.session?.id || "";
+  const action = button.dataset.queueAction;
+  // 乐观行（提交回执已说 queued、权威队列还没回显）只能本地撤回：后端队列里没有这一条，
+  // 任何带下标的动作都只会拿到 queued input index out of range。撤回同时撤掉这条未确认
+  // 的投影，用户把正文改完重发即可——这是「消息不发送」现场的正规出口。
+  if (action === "recall-local") {
+    const cell = button.closest?.(".queued-message")?.querySelector?.(".queued-message-text");
+    const clientMsgID = String(button.dataset.queueClientMsgId || "");
+    if (clientMsgID) client.cancelSubmission(clientMsgID);
+    recallQueuedInput(cell?.dataset?.tip || cell?.textContent || "");
+    return;
+  }
+  // 下标只在权威段内有意义：没有非负整数下标的行（乐观行/坏标记）一律不当后端动作。
   const index = Number(button.dataset.queueIndex);
+  if (!Number.isInteger(index) || index < 0) return;
   button.disabled = true;
   try {
-    if (button.dataset.queueAction === "recall") {
+    if (action === "recall") {
       const text = await invoke("RecallQueuedInput", sessionID, index);
       recallQueuedInput(text);
     } else {
-      const length = (client.current()?.chat?.input_queue || []).length;
+      // 边界判定用权威条目数：投影末尾的乐观行不在后端队列里，拿整段投影长度当上限
+      // 就会把下标顶出去（现场 from=1 to=0 越界就是这么来的）。
+      const length = queueAuthoritativeLength(client.current()?.chat || {});
       const target = queueMoveTarget(button.dataset.queueAction, index, length);
       if (!target) return;
       await invoke("ReorderQueuedInput", sessionID, target.from, target.to);
     }
     await refresh({ scroll: "auto" });
   } catch (error) {
-    // 批量创建可能已写入前几项后才遇到 I/O 错误：刷新权威项目表，并从 temp list
-    // 移除已经在后端的根路径，避免重试时拿同一目录再创建一次。
+    // 队列编辑失败（典型是快照滞后：界面上的下标对应的条目已经被 drain 走了，后端报
+    // queued input index out of range）。前端能做的只有**重新取一次事实**：刷新权威
+    // 快照让下标重新对齐，再把后端原话交给用户。这里不做任何本地假设性修补。
+    showToast(error);
     try {
       await refresh({ scroll: false });
-      const existingRoots = new Set(
-        (client.current()?.workspaces || []).map(workspace => normalizePath(workspace.root_path))
-      );
-      newProjectDrafts = newProjectDrafts.filter(draft => !existingRoots.has(normalizePath(draft.rootPath)));
-      renderNewSessionWorkspaces();
     } catch {
-      /* 刷新失败时保留 temp list，让用户看得到尚未处理的输入。 */
+      /* 刷新也失败就保留当前投影，等下一次事件快照自行收敛。 */
     }
-    showToast(error);
   } finally {
     button.disabled = false;
   }
@@ -2015,7 +2026,8 @@ elements["message-queue"].addEventListener("drop", async event => {
   const from = Number(event.dataTransfer.getData(QUEUE_DRAG_MIME));
   const { hoverIndex, after } = queueDropSeam(event, row);
   const sessionID = client.current()?.session?.id || "";
-  const length = (client.current()?.chat?.input_queue || []).length;
+  // 拖拽同样只用权威条目数：乐观行既不能当拖动源（没有把手），也不该算进落点范围。
+  const length = queueAuthoritativeLength(client.current()?.chat || {});
   const target = queueDragTarget(from, hoverIndex, length, after);
   clearQueueDropMarks();
   if (!target) return; // 原地落下：不打扰后端，也不刷快照
@@ -7828,7 +7840,21 @@ elements["new-project-create"].addEventListener("click", async () => {
     renderNewSessionWorkspaces();
     showToast(created.length ? `已创建 ${created.length} 个项目` : "项目已创建");
   } catch (error) {
+    // 批量创建可能已写入前几项后才遇到 I/O 错误：先刷新权威项目表，再从待建清单里
+    // 移除**已经在后端**的根路径——否则用户点重试会拿同一目录再创建一次（后端会拒，
+    // 但用户看到的是"我明明建过的项目报错"）。刷新本身失败就不动清单，让用户看得见
+    // 尚未处理的输入。
     showToast(error);
+    try {
+      await refresh({ scroll: false });
+      const existingRoots = new Set(
+        (client.current()?.workspaces || []).map(workspace => normalizePath(workspace.root_path))
+      );
+      newProjectDrafts = newProjectDrafts.filter(draft => !existingRoots.has(normalizePath(draft.rootPath)));
+      renderNewSessionWorkspaces();
+    } catch {
+      /* 刷新失败时保留 temp list，让用户看得到尚未处理的输入。 */
+    }
   } finally {
     renderNewProjectDrafts();
   }
