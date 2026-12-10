@@ -28,6 +28,7 @@ import {
   documentName,
   documentReject,
   documentRemove,
+  documentSizeNotice,
   documentStripHTML
 } from "./composer-attachments.js";
 import {
@@ -66,6 +67,17 @@ import { createComposerKnobs, REASONING_EFFORT_LEVELS, REASONING_EFFORT_LABELS }
 import { currentProfile, desktopToggleAppliesTo, isValidProfile, profileHint, profileOptions, profileOrder } from "./permission-profile.js";
 import { approvalRiskLabel } from "./interaction-risk.js";
 import { conversationRenderSignature } from "./conversation-view.js";
+import {
+  accountsRenderSignature,
+  contextUsageRenderSignature,
+  interactionRenderSignature,
+  pluginSkillsRenderSignature,
+  pluginsRenderSignature,
+  projectStatusRenderSignature,
+  rightOverviewRender,
+  runtimeRenderSignature,
+  sessionsRenderSignature
+} from "./panel-signatures.js";
 import { approvalCardHtml, approvalCardMissingHtml, executionSectionHtml } from "./interaction-card.js";
 import { setToolPermissionGroups } from "./tool-permission-icon.js";
 import {
@@ -94,7 +106,7 @@ import { PRESET_SUBAGENT_ROLES, mergeRoleCatalog, renderRoleList, renderRoleMana
 import { renderToolRecordBoard, TOOL_RECORD_CSS } from "./tool-record-board.js";
 import { renderContextUsageBar, CONTEXT_USAGE_CSS } from "./context-usage-bar.js";
 import { TELEMETRY_PANEL_CSS, compactionStatusBadge, loadTelemetryConfig, saveTelemetryConfig, syncTelemetryConfigToHost, loadTelemetryStatusFromHost, extractTelemetrySampleFromBoardEvent, renderStatusTelemetryPanel } from "./telemetry-panel.js";
-import { RIGHT_OVERVIEW_CSS, computeRightOverviewMeta, renderRightCapsuleSummary, renderRightIslandSummary } from "./right-overview.js";
+import { RIGHT_OVERVIEW_CSS } from "./right-overview.js";
 import { renderRoleSessionDetail, roleDisplayName } from "./role-session-view.js";
 // 提交侧的装配（按会话插件）规整：**只 trim + 丢空项，不去重**（重复由后端显式拒绝）。
 import { escapePluginSourceText, pluginSourceBadge } from "./plugin-source.js";
@@ -139,7 +151,7 @@ import {
 // 会话状态点：颜色与精确词的**唯一判据**在 session-status.js，渲染层只调用；
 // 全局状态表（目录行 → L1 → 串行落表）也归它。
 // 设计事实源：docs/2026-12-10-session-status-indicator/plan.md。
-import { SESSION_CHIP_STATUSES, createSessionStatusTable, renderSessionDot } from "./session-status.js";
+import { SESSION_CHIP_STATUSES, createSessionStatusTable, liveStatusFacts, renderSessionDot } from "./session-status.js";
 import {
   DOCK_STORAGE_KEY,
   VIEW_META,
@@ -222,6 +234,30 @@ const state = {
   subagentGraphZoom: 1,
   lastSubagentGraphDSL: null
 };
+
+// ── 面板 DOM 写入的唯一幂等出口（D1，2026-12-10 W3）──────────────────────────
+// 背景：提交一条消息后 render() 无条件把侧栏 / 项目状态 / 插件 / 账户 / 右栏
+// 概览 / 审批卡全部 innerHTML 重写一遍。内容没变也重写 = 重建所有行节点、丢焦点
+// 与滚动位置、重播入场动画（用户口径："发一条消息整页闪一下"）。
+//
+// 判据（唯一实现）：每个面板先在 panel-signatures.js 里算出**输入签名**（它这一屏
+// 实际显示的字段），签名与上一次相同 → 一格 DOM 都不动。签名不变时连 HTML 构造
+// 都不需要（sessionsRenderSignature 一类函数只做字段拼串，比重建 DOM 便宜两个
+// 数量级）。签名变了才构造 HTML，写入前再比一次现有 innerHTML（chat-view.js
+// 既有惯例）：签名漏字段时宁可多写一次，也不漏画。
+//
+// `html` 省略时等于把签名串本身当内容（右栏概览这类"输入面 = 整份快照投影"
+// 的组合子面，其纯渲染件输出串就是完整展示事实，见 panel-signatures.js）。
+const panelRenderSignatures = new WeakMap();
+
+function writePanelHTML(host, signature, html = signature) {
+  if (!host) return false;
+  const previous = panelRenderSignatures.get(host);
+  if (previous === signature) return false;
+  panelRenderSignatures.set(host, signature);
+  if (host.innerHTML !== html) host.innerHTML = html;
+  return true;
+}
 
 const elements = Object.fromEntries([
   "app-title", "app-version",
@@ -539,28 +575,22 @@ function ensureRightOverviewStyles() {
 function renderRightOverview(snapshot = client?.current?.() || null) {
   ensureRightOverviewStyles();
   const changes = lastWorkspaceChanges ?? workspaceChangesView.current?.() ?? null;
-  const capsuleHost = document.getElementById("right-capsule-summary");
-  if (capsuleHost) {
-    capsuleHost.innerHTML = renderRightCapsuleSummary({ changes });
-  }
-  const islandHost = document.getElementById("right-overview-summary");
-  if (islandHost) {
-    islandHost.innerHTML = renderRightIslandSummary({
-      snapshot,
-      changes,
-      sessionTitle: id => sessionTitleFromMemory(id)
-    });
-  }
-  const meta = computeRightOverviewMeta({ snapshot, changes });
-  const setMeta = (id, html) => {
-    const el = document.getElementById(id);
-    if (el) el.innerHTML = html;
+  // 三个子面各自一个签名（胶囊 / 浮岛 / 五个导航读数）：一个子面变化不连坐
+  // 其它子面，右栏在对话/侧栏不动时保持静止（FRONTEND-CONSTITUTION §1.4
+  // 「右栏刷新：只改实际更新的内容」）。签名与内容同源，见 panel-signatures.js。
+  const overview = rightOverviewRender({ snapshot, changes, sessionTitle: id => sessionTitleFromMemory(id) });
+  writePanelHTML(document.getElementById("right-capsule-summary"),
+    overview.capsule.signature, overview.capsule.html);
+  writePanelHTML(document.getElementById("right-overview-summary"),
+    overview.island.signature, overview.island.html);
+  const setMeta = (id, part) => {
+    writePanelHTML(document.getElementById(id), part.signature, part.html);
   };
-  setMeta("right-ov-changes-meta", meta.changesMetaHtml);
-  setMeta("right-ov-files-meta", meta.filesMetaHtml);
-  setMeta("right-ov-todo-meta", meta.todoMetaHtml);
-  setMeta("right-ov-subagent-meta", meta.subagentMetaHtml);
-  setMeta("right-ov-jobs-meta", meta.jobsMetaHtml);
+  setMeta("right-ov-changes-meta", overview.meta.changes);
+  setMeta("right-ov-files-meta", overview.meta.files);
+  setMeta("right-ov-todo-meta", overview.meta.todo);
+  setMeta("right-ov-subagent-meta", overview.meta.subagent);
+  setMeta("right-ov-jobs-meta", overview.meta.jobs);
 }
 
 function setRightMode(mode, persist = true) {
@@ -833,20 +863,9 @@ function runViewActivation(view) {
   const snapshot = client.current();
   if (view === "conversation") {
     if (!snapshot) return;
-    const rendered = chatView.renderConversation(
-      snapshot.conversation || [],
-      snapshot.chat || {},
-      "preserve",
-      snapshot.has_more_history,
-      snapshot.session?.status === "restoring",
-      Boolean(state.resumingSessionID),
-      composerDraftPageText(snapshot),
-      snapshot.task?.context_compactions || [],
-      snapshot.conversation_revision || 0,
-      streamCadence.phase(),
-      { snapshot }
-    );
-    publishConversationProbe(rendered);
+    // 激活渲染同样经统一出口写回签名（D3）：切回对话页后下一份快照的签名
+    // 才对得上，不会把整页对话模型再算一遍。
+    renderConversationSurface(snapshot, { mode: "preserve" });
     chatView.renderControls(snapshot, Boolean(state.resumingSessionID));
     return;
   }
@@ -1130,6 +1149,10 @@ const client = createGUIClient({
     // 反复重推同一批事件。
     const sessionID = snapshot?.session?.id;
     if (sessionID !== lastViewSessionID) {
+      // 切走时把上一个视图会话的实时事实收回 idle：视图会话的增量不会投递给
+      // 别的订阅，而 split 形态的目录行不带状态事实（driver_deps.go 只填
+      // ID/Name/UpdatedAt）——不收回就会把上一会话的蓝点/黄点永久挂在后台行上。
+      clearLiveSessionStatus(lastViewSessionID);
       lastViewSessionID = sessionID;
       resetAckWatermark();
       // 门禁进度按会话路由投递：跟着视图走的那条进度条属于上一个会话的压缩，
@@ -1615,11 +1638,53 @@ function bindToolRecordPanel() {
   });
 }
 
+// renderConversationSurface 是对话区渲染 + 对话签名写回的**唯一出口**（D3）。
+//
+// 背景（2026-12-10 W3）：签名 memo（state.lastConversationSignature）此前只在整页
+// render() 里写回；增量（renderIncremental）、流式（renderStreamPhase）、视图激活
+// （runViewActivation）三条路径渲染完不写 → 一次流式回合之后，下一次整份快照
+// 签名必然"对不上"，整页对话模型重算一遍（"发一条消息整页闪一下"的第二个来源）。
+//
+// 判据（唯一实现）：四条路径都经过这里；渲染完成后在这里写回签名。
+// skipWhenUnchanged=true（整页快照）时签名与上一帧一致就跳过整份对话重渲。
+// 返回 null 表示"签名一致、没渲染"（调用方据此跳过索引/轨迹的重建）。
+function renderConversationSurface(snapshot, { mode = "auto", page = false, skipWhenUnchanged = false, phase = "" } = {}) {
+  const signature = conversationRenderSignature(snapshot);
+  if (skipWhenUnchanged && signature === state.lastConversationSignature) {
+    state.renderSkippedByIdempotent = (state.renderSkippedByIdempotent || 0) + 1;
+    return null;
+  }
+  const resuming = Boolean(state.resumingSessionID);
+  const streamPhase = phase || streamCadence.phase();
+  const rendered = page
+    ? chatView.render(snapshot, mode, resuming, composerDraftPageText(snapshot), streamPhase)
+    : chatView.renderConversation(
+      snapshot.conversation || [],
+      snapshot.chat || {},
+      mode,
+      snapshot.has_more_history,
+      snapshot.session?.status === "restoring",
+      resuming,
+      composerDraftPageText(snapshot),
+      snapshot.task?.context_compactions || [],
+      snapshot.conversation_revision || 0,
+      streamPhase,
+      { snapshot }
+    );
+  state.lastConversationSignature = signature;
+  if (rendered) publishConversationProbe(rendered);
+  return rendered;
+}
+
 function render(snapshot, options = {}) {
   const started = performance.now();
   // 输入框正文先按会话归属对齐，再谈回填（顺序见 syncComposerSession）。
   syncComposerSession(snapshot);
   restoreComposerDraft(snapshot);
+  // 实时事实先落表：冷恢复/重拉时 chat.running 已在快照里，但视图会话不会收到
+  // 目录刷新（后端 publishSessionStateChanged 对视图会话提前返回），不先写这一笔
+  // 行首点就会停在 idle。目录行随后读取时拿到的是本次刷新的最新值。
+  syncLiveSessionStatus(snapshot);
   renderSessions(snapshot.sessions || [], snapshot.session || {}, snapshot.capabilities || {}, snapshot.session_workspaces || {}, snapshot.workspaces || []);
   renderBranchOrigin(snapshot);
   renderProject(snapshot);
@@ -1628,18 +1693,14 @@ function render(snapshot, options = {}) {
   renderAccounts(snapshot.runtime || {});
   // append-only 幂等校验（2026-11-14 用户裁决）：对话区签名与上一帧一致时
   // 跳过对话区/轨迹/索引的整份重渲——refresh 拉回的快照内容一致时重渲一遍
-  // 纯属浪费（"插入一次就刷新一次组件"的实感来源）。右栏/会话列表等面板
-  // 照跑（它们的输入面不进签名，宁可多跑不可漏画）。对话面一变即恢复渲染。
-  const conversationSignature = conversationRenderSignature(snapshot);
-  const conversationUnchanged = conversationSignature === state.lastConversationSignature;
-  if (conversationUnchanged) {
-    state.renderSkippedByIdempotent = (state.renderSkippedByIdempotent || 0) + 1;
-  }
-  state.lastConversationSignature = conversationSignature;
-  const conversationRender = conversationUnchanged
-    ? null
-    : chatView.render(snapshot, options.scrollMode, Boolean(state.resumingSessionID), composerDraftPageText(snapshot), streamCadence.phase());
-  if (conversationRender) publishConversationProbe(conversationRender);
+  // 纯属浪费（"插入一次就刷新一次组件"的实感来源）。其它面板各自按**输入签名**
+  // 幂等（见 writePanelHTML），不再"宁可多跑不可漏画"地整份重写。对话面一变即恢复渲染。
+  const conversationRender = renderConversationSurface(snapshot, {
+    mode: options.scrollMode,
+    page: true,
+    skipWhenUnchanged: true
+  });
+  const conversationUnchanged = conversationRender === null;
   if (!conversationUnchanged) refreshInputIndex(snapshot);
   if (!conversationUnchanged) renderTrajectory(snapshot);
   refreshPlanDetailData(snapshot.runtime?.plan, snapshot.runtime?.subagent_tree);
@@ -1677,20 +1738,10 @@ function renderIncremental(snapshot, kind, payload, options = {}) {
   if (!snapshot) return;
   const started = performance.now();
   if (CONVERSATION_INCREMENTAL_KINDS.has(kind)) {
-    const conversationRender = chatView.renderConversation(
-      snapshot.conversation || [],
-      snapshot.chat || {},
-      "auto",
-      snapshot.has_more_history,
-      snapshot.session?.status === "restoring",
-      Boolean(state.resumingSessionID),
-      composerDraftPageText(snapshot),
-      snapshot.task?.context_compactions || [],
-      snapshot.conversation_revision || 0,
-      options.streamPhase || streamCadence.phase(),
-      { snapshot }
-    );
-    publishConversationProbe(conversationRender);
+    renderConversationSurface(snapshot, {
+      mode: "auto",
+      phase: options.streamPhase || streamCadence.phase()
+    });
     chatView.renderControls(snapshot, Boolean(state.resumingSessionID));
     renderTrajectory(snapshot);
     // 新用户输入会多出一条索引刻度（助手增量不动索引），按指纹去重后拉取。
@@ -1827,6 +1878,12 @@ function flushBufferedIncrementals() {
 // - 其它边界先 flush 正文，再立即提交自己的结构变化，避免工具结果跨过尾字。
 // Snapshot/Event 的应用、revision 与回执水位仍由 client-state 按原顺序处理。
 function handleIncremental(snapshot, kind, payload) {
+  // 当前视图会话的实时事实：chat.changed / interaction.* 的载荷就是权威事实，
+  // 后端不会为视图会话补发目录刷新（见 publishSessionStateChanged 的提前返回）。
+  // 这里先落表再走各自的绘制路径——行首状态点因此与对话区同一帧收敛。
+  if (kind === "chat.changed" || kind === "interaction.opened" || kind === "interaction.closed") {
+    syncLiveSessionStatus(snapshot);
+  }
   // 本地乐观提交只改变已经应用过的视图投影，不打断正在到达的流式帧。
   if (kind === "submission.pending") {
     renderIncrementalBuffered(snapshot, kind, payload, { streamPhase: streamCadence.phase() });
@@ -1856,20 +1913,9 @@ function renderStreamPhase(phase, meta = {}) {
   if (meta.reason === "terminal" || meta.reason === "reset") return;
   const snapshot = client.current();
   if (!snapshot) return;
-  const conversationRender = chatView.renderConversation(
-    snapshot.conversation || [],
-    snapshot.chat || {},
-    "preserve",
-    snapshot.has_more_history,
-    snapshot.session?.status === "restoring",
-    Boolean(state.resumingSessionID),
-    composerDraftPageText(snapshot),
-    snapshot.task?.context_compactions || [],
-    snapshot.conversation_revision || 0,
-    phase,
-    { snapshot }
-  );
-  publishConversationProbe(conversationRender);
+  // 流式相位变化（receiving ↔ idle）是对话区可见变化，必须渲染；渲染后同样由
+  // 统一出口写回签名（D3），下一次整份快照才不会把对话区整页重算。
+  renderConversationSurface(snapshot, { mode: "preserve", phase });
 }
 
 function publishConversationProbe(rendered) {
@@ -2537,11 +2583,22 @@ function ensureTelemetryStyleAndSettings() {
 function renderProjectStatus(snapshot, running) {
   ensureTelemetryStyleAndSettings();
   if (!elements["project-status"]) return;
-  elements["project-status"].innerHTML = renderStatusTelemetryPanel(
-    snapshot,
-    running,
-    telemetryConfig,
-    latestTelemetrySample,
+  // 状态遥测卡按输入签名幂等（D1）：外挂监控每秒一个样本、回合状态反复翻转，
+  // 内容没变就不重写 KPI/内存条（重写会让右栏在流式期间一直闪）。
+  writePanelHTML(
+    elements["project-status"],
+    projectStatusRenderSignature({
+      snapshot,
+      running,
+      config: telemetryConfig,
+      sample: latestTelemetrySample
+    }),
+    renderStatusTelemetryPanel(
+      snapshot,
+      running,
+      telemetryConfig,
+      latestTelemetrySample,
+    )
   );
 }
 
@@ -2560,7 +2617,7 @@ function renderContextUsagePanel(snapshot) {
   const usage = snapshot.runtime?.context_usage;
   if (!usage?.available) {
     section.classList.add("hidden");
-    host.innerHTML = "";
+    writePanelHTML(host, contextUsageRenderSignature(snapshot), "");
     return;
   }
   if (!contextUsageStyleInjected) {
@@ -2575,7 +2632,13 @@ function renderContextUsagePanel(snapshot) {
   host.classList.remove("muted");
   // 压缩耗时行（runtime.context_compaction_stats，进程级样本环；owner =
   // kernel/context）：与用量同面板展示，零 RPC。
-  host.innerHTML = renderContextUsageBar(usage, snapshot.runtime?.context_compaction_stats);
+  // 用量读数没变就不重写占比条与图例表（D1）：同一份窗口/分段每帧重写一遍
+  // 会让右栏在对话流式期间持续闪。签名覆盖 renderContextUsageBar 的全部输入。
+  writePanelHTML(
+    host,
+    contextUsageRenderSignature(snapshot),
+    renderContextUsageBar(usage, snapshot.runtime?.context_compaction_stats)
+  );
   const badge = elements["context-usage-share"];
   if (badge) {
     // 占比只按已注入分段合计（board 粗估不计占用——渲染件同一条口径）。
@@ -2684,16 +2747,37 @@ function renderSessions(sessions, current, capabilities, sessionWorkspaces, work
   sessionStatus.writeRows(items);
   sessionStatus.prune(items.map(session => session.id));
   sessionStatus.drain();
-  elements["session-list"].innerHTML = items.length
-    ? renderSessionGroups(items, currentID, sessionWorkspaces, workspaceNames, workspaceNameCounts)
-    : '<span class="muted list-empty">暂无会话</span>';
+
+  // 目录没变就不重写列表（D1，2026-12-10 W3）：innerHTML 重写会重建全部行节点、
+  // 丢掉焦点与滚动位置，并在每次提交/快照时整块闪一下。签名覆盖这一屏会显示的
+  // 全部事实（行序 / 标题解析 / 状态点 / 置顶 / 分组 / 折叠 / ⋯ 菜单），连同本地
+  // 视图态一起判——见 panel-signatures.js 的 sessionsRenderSignature。
+  const listWritten = writePanelHTML(
+    elements["session-list"],
+    sessionsRenderSignature({
+      items,
+      currentID,
+      displayOf: session => sessionDisplayTitle(session, sessionTitleFromMemory(session.id)),
+      statusFactsOf: session => sessionStatus.read(session.id),
+      sessionWorkspaces,
+      workspaceNames,
+      workspaceNameCounts,
+      collapsedKeys: [...collapsedWorkspaceGroups],
+      resumingSessionID: state.resumingSessionID,
+      openSessionMenu: state.openSessionMenu
+    }),
+    items.length
+      ? renderSessionGroups(items, currentID, sessionWorkspaces, workspaceNames, workspaceNameCounts)
+      : '<span class="muted list-empty">暂无会话</span>'
+  );
 
   // 会话行交互统一委托（见 bindSessionListActions）：逐行 addEventListener 在
   // 每次目录刷新时都会重建 N 个闭包与监听，条目越多越费内存，且旧监听随
   // innerHTML 一起变成孤儿。这里只登记一次。
   bindSessionListActions();
   // ⋯ 浮层菜单挂在 body 上，重绘后要按新的 ⋯ 按钮重新贴位（关了就清掉）。
-  syncSessionMenu();
+  // 列表没重写时行节点与菜单位置都没变，重写浮层只是白白闪一下。
+  if (listWritten) syncSessionMenu();
 }
 
 const UNBOUND_WORKSPACE = "__unbound__";
@@ -2708,9 +2792,62 @@ const collapsedWorkspaceGroups = new Set(
 let lastSessionsRender = null;
 
 // sessionStatus 是会话状态的**全局表**（整个前端一份）。写入面：
-//   目录行（后端权威 status / approval_count）→ L1（同 tick 可读）→ 串行落表。
+//   目录行（后端权威 status / approval_count）→ L1（同 tick 可读）→ 串行落表；
+//   当前视图会话的实时事实（chat.changed / interaction.*）走同一个 write 口。
 // 读面：sessionRow 每行一次 `read`，判据只有一个（session-status.js 的 deriveSessionTone）。
 const sessionStatus = createSessionStatusTable();
+
+// syncLiveSessionStatus 是实时事实的**唯一写入入口**：把当前视图会话的
+// chat/interaction 增量折成状态行事实，写进全局表并只重绘该行的状态点。
+//
+// 为什么必须单独有这一笔：后端 publishSessionStateChanged 对视图会话提前返回
+// （application/assembly/session_scope.go），审批到达只发 interaction.opened，
+// 不触发整份快照；目录行的 status/approval_count 因此一直是旧值，行首点会把
+// 「等待你的决策 / 进行中」都报成「空闲」。
+function syncLiveSessionStatus(snapshot) {
+  const sessionID = String(snapshot?.session?.id || "").trim();
+  if (sessionID === "") return false;
+  sessionStatus.write(sessionID, liveStatusFacts({
+    chat: snapshot.chat || null,
+    interaction: snapshot.interaction ?? null
+  }));
+  sessionStatus.drain();
+  // 读回合并后的事实（可能带着目录行的 unread / failureKind），不是只用本次增量。
+  return patchSessionRowDot(sessionID, sessionStatus.read(sessionID));
+}
+
+// patchSessionRowDot 只替换这一行的状态点：行渲染仍只有 sessionRow 一条路径，
+// 这里复用同一个派生器 renderSessionDot，不重建 #session-list（innerHTML 重写会
+// 丢焦点与滚动位置、整块闪一下）。行不在这一屏（分组折叠等）时返回 false，
+// 下一次目录渲染会按全局表的值画出正确色点。
+function patchSessionRowDot(sessionID, facts) {
+  if (!sessionID || !facts) return false;
+  const dot = elements["session-list"]?.querySelector(
+    `[data-session-row="${CSS.escape(sessionID)}"] .session-status-dot`
+  );
+  if (!dot) return false;
+  const html = renderSessionDot(state.resumingSessionID === sessionID
+    ? { ...facts, status: "restoring" }
+    : facts);
+  if (dot.outerHTML === html) return false;
+  dot.outerHTML = html;
+  return true;
+}
+
+// clearLiveSessionStatus 在视图会话切走时收回实时事实：只有视图会话能收到
+// chat.changed / interaction.*，离开视图后这些事实不再更新；而 split 形态的目录
+// 行不带状态事实，留着它会让后台行永久停在上一会话的蓝点/黄点。合并保留目录侧
+// 的 unread / failureKind（它们由目录刷新负责），只清运行态与待批数。
+function clearLiveSessionStatus(sessionID) {
+  const key = String(sessionID || "").trim();
+  if (key === "") return false;
+  // 走同一个写入入口（唯一）：空 chat + 无卡 ⇒ idle + 清待批。
+  return syncLiveSessionStatus({
+    session: { id: key },
+    chat: { running: false, queued_count: 0 },
+    interaction: null
+  });
+}
 
 // renderSessionGroups 把会话按工作区（session_workspaces 投影）分组渲染；
 // 未绑定工作区或工作区已消失的会话收进「未关联会话」组，置底展示。
@@ -2919,8 +3056,8 @@ async function resumeSessionFromList(sessionID, options = {}) {
       );
       // 清位后必须按最终快照重绘一次正文：切换期间渲染的是骨架，若这里只
       // 重算 composer，目标会话的 conversation 会一直停在骨架/空白，直到下一次
-      // 无关事件碰巧触发刷新。
-      publishConversationProbe(chatView.render(latest, "bottom", false, composerDraftPageText(latest), streamCadence.phase()));
+      // 无关事件碰巧触发刷新。经统一出口渲染，签名一并写回（D3）。
+      renderConversationSurface(latest, { mode: "bottom", page: true });
       // 解锁输入区：以最新快照重算（若后端仍在 restoring，renderControls 会
       // 继续锁着——锁是「切换在途 ∨ 目标 restoring」的单调 OR）。
       chatView.renderControls(latest);
@@ -3286,17 +3423,20 @@ function shortSessionID(id) {
 function renderRuntime(runtime) {
   // 顶栏不再显示 provider · model / 用量（用户口径 2026-10-31）：同样的事实仍在
   // 「运行时详情」弹窗的 #runtime-details 里，这里只负责那一块与两条拉条的读数。
-  elements["runtime-details"].innerHTML = [
+  // 两处 innerHTML 都按输入签名幂等（D1）：运行细节与权限芯片组都在每份快照上
+  // 重跑，内容没变就不重建节点（芯片重建会丢键盘焦点，它就在 composer 上方）。
+  const runtimeSignature = runtimeRenderSignature(runtime);
+  writePanelHTML(elements["runtime-details"], runtimeSignature, [
     ["Model", runtime.model || "—"],
     ["Provider", runtime.provider || "—"],
     ["Plugin", runtime.plugin || "—"],
     ["Tools", String(runtime.visible_tools?.length || 0)]
-  ].map(([key, value]) => `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(value)}</dd>`).join("");
+  ].map(([key, value]) => `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(value)}</dd>`).join(""));
 
   // composer 两条独立拉条的权威读数（缺字段的旧投影/冷加载空 runtime 由组件自己忽略）。
   composerKnobs.setReasoningEffort(runtime.reasoning_effort);
   composerKnobs.setLoopLimit(runtime.loop_limit);
-  renderPermissionControls(runtime);
+  renderPermissionControls(runtime, runtimeSignature);
 }
 
 // 权限 v2 S4b（2026-11-22）：S3c 移走权限芯片后，这里换成**四模式单选** +
@@ -3307,15 +3447,15 @@ function renderRuntime(runtime) {
 // 开关**始终可编辑**：只有 full 模式下它才真的影响桌面效果，但用户需要知道
 // "完全访问是否包含操作电脑"，所以不按模式隐藏/禁用（只给一个 is-inactive 观感）。
 // 计划模式提示是静态文案（S4b.3），只按当前模式显隐，不新增后端调用。
-function renderPermissionControls(runtime) {
+function renderPermissionControls(runtime, runtimeSignature = runtimeRenderSignature(runtime)) {
   const options = profileOptions(runtime);
   const group = elements["perm-profile-group"];
   if (group) {
-    group.innerHTML = options.map(option => {
+    writePanelHTML(group, runtimeSignature, options.map(option => {
       // title 用后端目录的 description（缺失时退回 label）；前端不补自造说明。
       const hint = profileHint(option.id, runtime) || option.label;
       return `<button type="button" class="perm-profile-chip${option.active ? " is-on" : ""}" role="radio" aria-checked="${String(option.active)}" data-permission-profile="${escapeHtml(option.id)}" title="${escapeHtml(hint)}">${escapeHtml(option.short)}</button>`;
-    }).join("");
+    }).join(""));
   }
   const activeOption = options.find(option => option.active) || options[0];
   const profileID = currentProfile(runtime);
@@ -3383,7 +3523,10 @@ function renderPlugins(runtime) {
       : (plugins[0]?.name || "");
   }
   const selected = plugins.find(plugin => plugin.name === state.selectedPlugin) || null;
-  elements["plugin-list"].innerHTML = plugins.map(plugin => {
+  // 插件清单 / 管理头按输入签名幂等（D1）：清单没变就不重写列表（重写会丢
+  // 焦点与滚动位置），停留位或来源标签变化才重画。签名见 pluginsRenderSignature。
+  const pluginSignature = pluginsRenderSignature(runtime, state.selectedPlugin);
+  writePanelHTML(elements["plugin-list"], pluginSignature, plugins.map(plugin => {
     const source = pluginSourceBadge(plugin);
     // 来源标签**可见**（不能只靠 tooltip）：local 必须一眼看出是"本机自建"；类型未登记
     // 时这枚标签是"来源未登记"（判据①：那是"不知道谁给的"，不是"随发行包"）。
@@ -3400,7 +3543,7 @@ function renderPlugins(runtime) {
       <span class="chip plugin-entry-count" title="随包携带 ${skillCount} 个 Skill">${skillCount}</span>
       ${badge}
     </button>`;
-  }).join("");
+  }).join(""));
   if (elements["plugin-management-title"]) {
     elements["plugin-management-title"].textContent = selected?.name || "插件管理";
   }
@@ -3415,16 +3558,16 @@ function renderPlugins(runtime) {
   }
   if (elements["plugin-management-meta"]) {
     if (!selected) {
-      elements["plugin-management-meta"].innerHTML = '<span class="chip">暂无插件</span>';
+      writePanelHTML(elements["plugin-management-meta"], pluginSignature, '<span class="chip">暂无插件</span>');
     } else {
       const source = pluginSourceBadge(selected);
       const skillCount = Array.isArray(selected.skills) ? selected.skills.length : 0;
-      elements["plugin-management-meta"].innerHTML = [
+      writePanelHTML(elements["plugin-management-meta"], pluginSignature, [
         `<span class="chip">plugin ${escapeHtml(selected.name)}</span>`,
         `<span class="chip">${skillCount} 个 Skill</span>`,
         source.label ? `<span class="chip" title="${escapePluginSourceText(source.note)}">${escapePluginSourceText(source.label)}</span>` : "",
         source.hint ? `<span class="chip" title="${escapePluginSourceText(source.note)}">${escapePluginSourceText(source.hint)}</span>` : ""
-      ].filter(Boolean).join("");
+      ].filter(Boolean).join(""));
     }
   }
   renderSelectedPluginSkills(runtime);
@@ -3826,12 +3969,15 @@ function renderSettingsAccountOverview(runtime = lastAccountsRuntime) {
   const host = elements["settings-account-overview"];
   if (!host) return;
   const accounts = Array.isArray(runtime?.accounts) ? runtime.accounts : [];
+  // 设置中心只读概览与右栏账户栏同源（accountsRenderSignature）：账户事实没变
+  // 就不重写卡片（设置页开着时也不会被每次快照刷一遍）。
+  const signature = accountsRenderSignature(runtime, "");
   if (!accounts.length) {
-    host.innerHTML = '<span class="muted">暂无账户</span>';
+    writePanelHTML(host, signature, '<span class="muted">暂无账户</span>');
     return;
   }
   const activeName = runtime?.account || "";
-  host.innerHTML = accounts.map(account => {
+  writePanelHTML(host, signature, accounts.map(account => {
     const name = account.name || "—";
     const provider = account.provider || "未标注供应商";
     const model = account.model || "—";
@@ -3844,7 +3990,7 @@ function renderSettingsAccountOverview(runtime = lastAccountsRuntime) {
       </div>
       <span class="badge">${escapeHtml(statusText)}</span>
     </div>`;
-  }).join("");
+  }).join(""));
 }
 
 function renderAccounts(runtime) {
@@ -3852,7 +3998,8 @@ function renderAccounts(runtime) {
   lastAccountsRuntime = runtime;
   elements["account-count"].textContent = String(accounts.length);
   if (!accounts.length) {
-    elements["account-list"].innerHTML = '<span class="muted list-empty">暂无账户</span>';
+    writePanelHTML(elements["account-list"], accountsRenderSignature(runtime, ""),
+      '<span class="muted list-empty">暂无账户</span>');
     renderSettingsAccountOverview(runtime);
     return;
   }
@@ -3883,8 +4030,10 @@ function renderAccounts(runtime) {
         ${account.disabled ? '<span class="account-lock" title="该账户当前不可用">不可用</span>' : ""}
       </button>`;
   }).join("");
-  elements["account-list"].innerHTML = `<div class="account-providers" role="group" aria-label="供应商">${providerRow}</div>
-    <div class="account-models" role="group" aria-label="${escapeHtml(active)} 的模型">${rows}</div>`;
+  // 账户清单按输入签名幂等（D1）：账户/供应商/模型没变、停留分组没变就不重写
+  // 列表（重写会丢焦点与滚动位置）。签名见 accountsRenderSignature。
+  writePanelHTML(elements["account-list"], accountsRenderSignature(runtime, active), `<div class="account-providers" role="group" aria-label="供应商">${providerRow}</div>
+    <div class="account-models" role="group" aria-label="${escapeHtml(active)} 的模型">${rows}</div>`);
   // 设置里的「默认 plugin」下拉同源：快照一刷新就跟着重画（弹窗开着也不落队）。
   renderRoleSettingsOptions();
   // 设置中心「模型与账户」只读概览同源更新。
@@ -3916,7 +4065,9 @@ function renderSkillList(skills, emptyText = "当前插件没有可召回的 Ski
   // application/core/input_router/router.go 的 skillRoute/pluginRoute 一字对应。
   // 这里曾写死成 `#`，于是用户用 `$goal` 召回的 Skill 在列表里显示成 `#goal`。
   if (elements["plugin-skill-count"]) rollNumber(elements["plugin-skill-count"], String(skills.length));
-  elements["skill-list"].innerHTML = renderPluginSkillRows(skills, emptyText);
+  // Skill 目录同样按输入签名幂等（D1）：插件没换、Skill 清单没变就不重写行。
+  writePanelHTML(elements["skill-list"], pluginSkillsRenderSignature(skills, emptyText),
+    renderPluginSkillRows(skills, emptyText));
 }
 
 // ── 「团队看板」面板（工作台子页）──────────────────────────
@@ -5355,9 +5506,8 @@ async function attachComposerPath(sessionID, path, info) {
     lastModified: Number(info?.modified_ms) || 0
   };
   // 闸门：图片与 HTML5 通道共用前端闸门（类型 / 大小 / 数量 / 重复）；文档的
-  // 类型与大小已由桥面 InspectComposerPath 按 dto 判过（csv/txt、docx 100 MiB
-  // 的原生路径上传都算合法），这里只查重复——同一份文件不得在桥面接受后被 UI
-  // 再拒一次。
+  // 大小已由桥面 InspectComposerPath 按 dto 的两条线判过（软线只提示、硬线才拒），
+  // 这里只查重复——同一份文件不得在桥面接受后被 UI 再拒一次。
   if (kind === "image") {
     const reject = attachmentReject(file, [
       ...composerAttachments,
@@ -5369,6 +5519,9 @@ async function attachComposerPath(sessionID, path, info) {
       showToast(`文档「${name}」已经附上了`);
       return "";
     }
+    // 软线提示由桥面算好（SizeNotice 与 dto 同一份文案），这里只负责说出口。
+    const softNotice = String(info?.size_notice || "") || documentSizeNotice(file);
+    if (softNotice) showToast(softNotice);
   }
   composerPendingSequence += 1;
   const pending = {
@@ -5825,6 +5978,7 @@ async function attachComposerSnapshots(snapshots) {
   const imageWork = [];
   const documentWork = [];
   const pendingDocKeys = new Set();
+  const sizeNotices = [];
   for (const entry of accepted) {
     const file = composerFileOf(entry);
     if (entry.kind === "image") {
@@ -5846,6 +6000,10 @@ async function attachComposerSnapshots(snapshots) {
       showToast(reject);
       continue;
     }
+    // 软线（32 MiB）：只提示、不拦。收集起来在循环外一次性说，避免一份份弹窗
+    // 把输入框淹掉；文件照常进入上传队列。
+    const softNotice = documentSizeNotice(file);
+    if (softNotice) sizeNotices.push(softNotice);
     const fileKey = documentFileKey(file);
     if (documentIsDuplicate(file, composerDocuments) || pendingDocKeys.has(fileKey)) {
       showToast(`文档「${documentName(file)}」已经附上了`);
@@ -5872,7 +6030,9 @@ async function attachComposerSnapshots(snapshots) {
   }
 
   if (acceptedImages > 0) showToast(`已附 ${acceptedImages} 张图片，随下一条消息一起发给模型`);
-  if (acceptedDocuments > 0) showToast(`已附 ${acceptedDocuments} 份文档`);
+  if (acceptedDocuments > 0) showToast(`已附 ${acceptedDocuments} 份文件`);
+  // 软线提示放在"已附"之后：先告诉用户文件收下了，再说"它偏大、模型侧可能截断"。
+  if (sizeNotices.length > 0) showToast(sizeNotices.join("；"));
   return ownsPayload;
 }
 
@@ -5902,8 +6062,8 @@ elements.prompt.addEventListener("paste", event => {
 
 // 选择文件：桌面端与拖拽走**同一条路径链路**（原生对话框给绝对路径，宿主当场
 // 读字节 → Inspect → claim → AttachComposerPath）；非 Wails 预览没有原生对话框，
-// 退回 <input type=file> 的字节通道。两边的接受面（图片 + 六种文档）与 32 MiB
-// 上限一致，判据仍各自只有一处（documentReject / Go 的 dto + composer 上限）。
+// 退回 <input type=file> 的字节通道。两边的接受面都是**所有文件**（accept="*"），
+// 拒绝面只有一条硬线（100 MiB），判据仍各自只有一处（documentReject / Go 的 dto）。
 if (elements["composer-document-input"]) {
   elements["composer-document-input"].accept = ATTACHMENT_ACCEPT;
 }
@@ -6313,12 +6473,24 @@ function closeDiffModal() {
   setModal("diff-modal", false);
 }
 
+// 上一张渲染过的审批卡签名（interactionRenderSignature）：整页快照每帧都会
+// 调 renderInteraction，卡没变时不能重写卡片、重拉 diff、重绑选项监听（D1）。
+let lastInteractionSignature = "";
+
 function renderInteraction(interaction) {
   elements["interaction-modal"].classList.toggle("hidden", !interaction);
   if (!interaction) {
+    lastInteractionSignature = "";
     clearInteractionDiff();
     return;
   }
+  // diff 目标由 diff-view.js 的唯一判据掰好再进签名（哪些路径算合法目标只在
+  // 那一处判——H1 接线纪律），签名本身不复制这条判据。
+  const interactionSignature = interactionRenderSignature(interaction, {
+    diffPaths: diffTargetsFromInteraction(interaction).map(target => target.path)
+  });
+  if (interactionSignature === lastInteractionSignature) return;
+  lastInteractionSignature = interactionSignature;
   // 诊断日志（权限弹窗排查用；正常运行时无副作用）。
   console.info("[interaction] opened:", interaction.id, interaction.tool_name || interaction.kind);
   elements["interaction-risk"].textContent = approvalRiskLabel(interaction.risk);
@@ -6336,13 +6508,14 @@ function renderInteraction(interaction) {
     // 执行面徽标（2026-11-21 沙箱改造 M-D）：提案卡下面摆"批准 = 命令 + 沙箱
     // 组合"的执行面行；execution 缺席（非进程类/老数据）时为空串不渲染。
     const executionSection = interaction.execution ? executionSectionHtml(interaction.execution) : "";
-    elements["interaction-card"].innerHTML = interaction.proposal
+    writePanelHTML(elements["interaction-card"], interactionSignature, interaction.proposal
       ? approvalCardHtml(interaction.proposal) + executionSection
-      : approvalCardMissingHtml() + executionSection;
+      : approvalCardMissingHtml() + executionSection);
   }
-  elements["interaction-options"].innerHTML = (interaction.options || []).map(option =>
-    `<button data-option="${escapeHtml(option.id)}" class="${escapeHtml(option.style || "")}">${escapeHtml(option.label)}</button>`
-  ).join("");
+  writePanelHTML(elements["interaction-options"], interactionSignature,
+    (interaction.options || []).map(option =>
+      `<button data-option="${escapeHtml(option.id)}" class="${escapeHtml(option.style || "")}">${escapeHtml(option.label)}</button>`
+    ).join(""));
   elements["interaction-options"].querySelectorAll("button").forEach(button => {
     button.addEventListener("click", async () => {
       // 残卡卫兵（2026-11-14 QA run3 SESSION_NOT_FOUND）：点击前先对**当前
@@ -7512,14 +7685,23 @@ elements.composer.addEventListener("submit", async event => {
     // composer-input.js），不整框清空——整框清空会把这段新输入一起吞掉。
     elements.prompt.value = clearSubmittedText(elements.prompt.value, sent);
     composerDirty = false;
-    // 已发出的引用进了正文（后面 refresh 会渲染消息 chip）；草稿里剩下的那部分
-    // （提交往返期间追加的新输入）重新算一次 chip 条。
+    // 已发出的引用进了正文（消息行进对话区后 chip 由增量渲染带出）；草稿里剩下的
+    // 那部分（提交往返期间追加的新输入）重新算一次 chip 条。
     renderComposerFileRefs();
     resizePrompt();
     // 团队事实不在这里猜，也不由前端从提交文本里推：`@` 手动召唤已退场（J-1a），
     // 装配只剩 goal / teamwork 的自动通道，事实变化由后端的 team.changed 事件通告
     // （前端只拿它热更新开着的角色会话读面，见 renderIncremental）。
-    await refresh({ scroll: "bottom" });
+    //
+    // 提交结果（D1，2026-12-10 W3）：常规对话**不再**整份 refresh。结果已经由
+    // 回执 + 增量事件完整表达——乐观行由 beginSubmission 当场画出，直达/排队由
+    // confirmSubmission 按回执（queued 的唯一权威）落定，running/正文/持久行由
+    // turn.started / message.added / message.delta / chat.changed 增量到达；
+    // 后端在受理时还会发 snapshot.changed（application/conversation/turn_start.go
+    // 的 publishStart），刷新路径本来就会自己跑。这里再刷一次 = 一次发送触发
+    // 两次整份快照 + 一轮全面板重写（"发一条消息整页闪一下"的直接来源）。
+    // sigil 路由（命令 / 插件 / 技能）没有可消费的回执面，仍要对齐一次快照。
+    if (plan.rpc !== "SubmitToSession") await refresh({ scroll: false });
   } catch (error) {
     if (optimisticClientMsgID) client.cancelSubmission(optimisticClientMsgID);
     showToast(error);
@@ -7739,7 +7921,7 @@ function exitSessionSwitchLoading() {
   state.resumingSessionID = "";
   const latest = client.current();
   if (latest) {
-    publishConversationProbe(chatView.render(latest, "bottom", false, composerDraftPageText(latest), streamCadence.phase()));
+    renderConversationSurface(latest, { mode: "bottom", page: true });
     chatView.renderControls(latest);
     rerenderSessions();
   }

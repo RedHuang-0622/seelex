@@ -180,14 +180,21 @@ test("状态点词表与文字 chip 词表互斥（同一状态不同时出现�
 test("app.js 的会话行首必须是状态点（不再画与状态无关的 message 图标）", async () => {
   const app = await readFile(new URL("./app.js", import.meta.url), "utf8");
   const lines = app.split("\n");
-  // 状态点只在模块里派生一次：渲染层只调用，不自己算颜色。
+  // 状态点只在模块里派生一次：渲染层只调用，不自己算颜色。调用点恰好两处——
+  // 整行渲染（sessionRow 行首）与当前视图会话的实时点补丁（patchSessionRowDot，
+  // 只替换 .session-status-dot，见 session-status-live.test.mjs 的结构门禁）。
   const dotHits = lines.filter(line => line.includes("renderSessionDot("));
-  assert.equal(dotHits.length, 1, "renderSessionDot 在 app.js 里应当只有一处调用（sessionRow 行首）");
+  assert.equal(dotHits.length, 2, "renderSessionDot 在 app.js 里应当只有两处调用：sessionRow 行首 + 实时点补丁");
+  // 两处都必须是裸调用（不许在渲染层自己拼 tone / label）。
+  for (const line of dotHits) {
+    assert.match(line, /renderSessionDot\(\{?\s*/, `状态点必须由唯一派生器画出：${line.trim()}`);
+  }
   // sessionRow 函数体里不得再有行首 message 图标（置顶星标保留）。
   const start = lines.findIndex(line => line.startsWith("function sessionRow("));
   assert.notEqual(start, -1, "找不到 sessionRow");
   const end = lines.findIndex((line, index) => index > start && line.startsWith("function "));
   const body = lines.slice(start, end === -1 ? undefined : end).join("\n");
+  assert.match(body, /renderSessionDot\(/, "整行渲染必须包含状态点");
   assert.doesNotMatch(body, /icon\("message"/, "sessionRow 行首不应再画 message 图标（状态点取代它）");
   assert.match(body, /session-pin-mark/, "置顶星标必须保留");
   // 颜色只在 CSS token 上判：app.js 里不得出现状态色字面量。

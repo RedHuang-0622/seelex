@@ -180,13 +180,30 @@ export function countGenuineArrivals(newItems, previousMessageSignatures) {
   return messageArrivals - swapped;
 }
 
+// isProvisionalRowKey 是"这一行是不是回合内临时身份"的唯一判据（供身份领养用）。
+//
+// 渲染键的形状由 components.js 给定：`message:${message.id}`。临时行的 row.id
+// 来自 client-state：`turn:<turnID>:user|assistant`（live turn 的流式/占位行）或
+// `client:<clientMsgID>`（乐观提交行）。因此真实临时行键是
+// `message:turn:...` / `message:client:...`，而持久行是 `message:<message id>`。
+//
+// 旧判据只认裸 `turn:` 前缀（对合成键成立、对真实键永不命中）：实测
+// turn key = `message:turn:t1:user` → 领养候选为空，于是每次发送都把用户行
+// 整行重建（2026-12-10 W3 复现）。这里去掉可选前缀再判，真实键与旧合成键都成立。
+function isProvisionalRowKey(key) {
+  const value = String(key || "");
+  const id = value.startsWith("message:") ? value.slice("message:".length) : value;
+  return id.startsWith("turn:") || id.startsWith("client:");
+}
+
 // identitySwapCandidate 找出"同一事实换身份"时**应当领养的旧行 key**：
-// 收编瞬间 liveTurn 的临时行（turn:<turnID>:user / :assistant）被权威持久行
-// （message:<id>）替换——key 换了、内容没变。旧实现走 replaceWith 整行重建，
-// 即使不播动画也会重绘一次（用户报告的"结束闪一下"）。
+// 收编瞬间 liveTurn 的临时行（message:turn:<turnID>:user / :assistant）或乐观
+// 提交行（message:client:<clientMsgID>）被权威持久行（message:<id>）替换——
+// key 换了、内容没变。旧实现走 replaceWith 整行重建，即使不播动画也会重绘一次
+// （用户报告的"结束闪一下"）。
 //
 // 判据（唯一实现）：
-//   - 新行必须是持久 message 行，旧行必须是 turn:* 临时行；
+//   - 新行必须是持久 message 行，旧行必须是临时行（isProvisionalRowKey）；
 //   - 角色相同，正文指纹相同（assistant 允许旧流式正文是新正文的前缀：最终
 //     持久正文可能补上最后一个未作为 delta 下发的分片）；
 //   - 候选必须**唯一**；同文多行（重复 prompt）不领养，宁可重建也不认错行。
@@ -197,7 +214,7 @@ export function identitySwapCandidate(item, removedKeys, previousItems) {
   const role = item.message.role;
   let found = "";
   for (const key of removedKeys || []) {
-    if (!String(key).startsWith("turn:")) continue;
+    if (!isProvisionalRowKey(key)) continue;
     const previous = previousItems?.get?.(key);
     if (!previous || previous.role !== role) continue;
     const previousText = normalizeText(previous.text);

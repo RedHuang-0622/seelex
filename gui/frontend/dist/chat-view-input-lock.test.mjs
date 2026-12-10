@@ -161,7 +161,7 @@ test("app.js：切换在途标志贯穿 composer 的每个渲染落点与生命�
   // 带没带 switching」，行为边界由上面的 renderControls 用例覆盖。
   assert.match(
     appSource,
-    /chatView\.render\(snapshot, options\.scrollMode, Boolean\(state\.resumingSessionID\), composerDraftPageText\(snapshot\), streamCadence\.phase\(\)\)/,
+    /const resuming = Boolean\(state\.resumingSessionID\);[\s\S]{0,240}?chatView\.render\(snapshot, mode, resuming, composerDraftPageText\(snapshot\), streamPhase\)/,
     "整份渲染必须把 resumingSessionID 作为 switching 传入，并把本页草稿与当前流态传给会话行渲染"
   );
   const calls = appSource.match(/chatView\.renderControls\(([^\n]*)\)/g) || [];
@@ -181,7 +181,7 @@ test("app.js：切换在途标志贯穿 composer 的每个渲染落点与生命�
   );
   assert.match(
     appSource,
-    /state\.resumingSessionID = "";[\s\S]*?publishConversationProbe\(chatView\.render\(latest, "bottom", false,/,
+    /state\.resumingSessionID = "";[\s\S]*?renderConversationSurface\(latest, \{ mode: "bottom", page: true \}\)/,
     "切换结束清位后必须按最终快照完整重绘正文，不能只重算 composer"
   );
   assert.ok(
@@ -231,14 +231,19 @@ test("草稿会话不是空页：未发送草稿让空态消失并把草稿喂�
 });
 
 test("app.js：已撤回「未发送草稿行」——页面草稿恒为空且不再引用 draft-lifecycle", () => {
+  // 会话行渲染已收敛到 renderConversationSurface 一个出口（D3），这里钉的是
+  // 那个出口仍把统一草稿入参传给两条渲染分支（整页 / 增量·流式·激活）。
   const conversationCalls = appSource.match(/chatView\.renderConversation\(\s*snapshot\.conversation \|\| \[\],[\s\S]{0,600}?\);/g) || [];
-  assert.ok(conversationCalls.length >= 2, `期望至少 2 个 renderConversation 落点，实际 ${conversationCalls.length}`);
+  assert.equal(conversationCalls.length, 1,
+    `会话行渲染只允许在统一出口调用一次，实际 ${conversationCalls.length} 处`);
   for (const call of conversationCalls) {
     assert.ok(
       call.includes("composerDraftPageText(snapshot)"),
       `会话行渲染落点必须保留统一的草稿入参：${call.slice(0, 90)}…`
     );
   }
+  assert.match(appSource, /chatView\.render\(snapshot, mode, resuming, composerDraftPageText\(snapshot\), streamPhase\)/,
+    "整页渲染分支同样必须带统一的草稿入参");
   // 撤回：未发送输入不再作为草稿行（composerDraftPageText 恒空），且壳层不再引用
   // 已删除的 draft-lifecycle 模块 / 草稿生命周期同步点。
   assert.match(appSource, /function composerDraftPageText\(\) \{\s*return "";\s*\}/);

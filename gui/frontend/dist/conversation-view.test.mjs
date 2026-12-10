@@ -294,41 +294,73 @@ test("活动带/草稿等非消息行不算新到达（开始时不再触发入�
     "同文用户行是换装、活动带不是消息——两条都不该算真到达");
 });
 
-test("identitySwapCandidate：同文换 key 领养原节点，唯一候选才认", () => {
+// 真实 key 形状（2026-12-10 W3 复现）：渲染行的 key 由 components.js 的
+// `message:${message.id}` 产出，因此临时行的 key 不是裸 `turn:*`，而是
+// `message:turn:<turnID>:user|assistant`；乐观提交行是 `message:client:<clientMsgID>`。
+// 旧用例喂的是**不带 message: 前缀**的合成 key，所以这个判据在真实 key 上
+// 永不命中（实测 turn key = message:turn:t1:user → adopt = ""），每次发送都把
+// 三条用户行整行重建三次。这里改用真实 key 钉住同一判据。
+const REAL_PROVISIONAL_USER = "message:turn:turn-1:user";
+const REAL_PROVISIONAL_ASSISTANT = "message:turn:turn-1:assistant";
+const REAL_PROVISIONAL_CLIENT = "message:client:client-1";
+
+test("identitySwapCandidate：真实 key（message:turn:* / message:client:*）同文换 key 领养原节点", () => {
   const previousItems = new Map([
-    ["turn:turn-1:user", { role: "user", text: "帮我看日志" }],
-    ["turn:turn-1:assistant", { role: "assistant", text: "先说结论" }]
+    [REAL_PROVISIONAL_USER, { role: "user", text: "帮我看日志" }],
+    [REAL_PROVISIONAL_ASSISTANT, { role: "assistant", text: "先说结论" }]
   ]);
   const user = identitySwapCandidate(
     { key: "message:message-2", message: { role: "user", content: "帮我看日志" } },
-    new Set(["turn:turn-1:user"]),
+    new Set([REAL_PROVISIONAL_USER]),
     previousItems
   );
-  assert.equal(user, "turn:turn-1:user", "同文用户行必须领养，结束时不整行重建");
+  assert.equal(user, REAL_PROVISIONAL_USER, "真实临时行 key 必须被领养，结束时不整行重建");
 
   const assistant = identitySwapCandidate(
     { key: "message:message-3", message: { role: "assistant", content: "先说结论：没问题" } },
-    new Set(["turn:turn-1:assistant"]),
+    new Set([REAL_PROVISIONAL_ASSISTANT]),
     previousItems
   );
-  assert.equal(assistant, "turn:turn-1:assistant", "assistant 最终正文补尾时仍领养原节点");
+  assert.equal(assistant, REAL_PROVISIONAL_ASSISTANT, "assistant 最终正文补尾时仍领养原节点");
 
   const rename = identitySwapCandidate(
     { key: "message:message-4", message: { role: "user", content: "另一句话" } },
-    new Set(["turn:turn-1:user"]),
+    new Set([REAL_PROVISIONAL_USER]),
     previousItems
   );
   assert.equal(rename, "", "正文不同不得冒认");
 
   const ambiguous = identitySwapCandidate(
     { key: "message:message-5", message: { role: "user", content: "同一句" } },
-    new Set(["turn:a:user", "turn:b:user"]),
+    new Set(["message:turn:a:user", "message:turn:b:user"]),
     new Map([
-      ["turn:a:user", { role: "user", text: "同一句" }],
-      ["turn:b:user", { role: "user", text: "同一句" }]
+      ["message:turn:a:user", { role: "user", text: "同一句" }],
+      ["message:turn:b:user", { role: "user", text: "同一句" }]
     ])
   );
   assert.equal(ambiguous, "", "同文多行无法确定身份时必须放弃领养");
+});
+
+test("identitySwapCandidate：乐观提交行（message:client:*）被权威用户行领养", () => {
+  const previousItems = new Map([
+    [REAL_PROVISIONAL_CLIENT, { role: "user", text: "发一条新消息" }]
+  ]);
+  const adopted = identitySwapCandidate(
+    { key: "message:message-9", message: { role: "user", content: "发一条新消息" } },
+    new Set([REAL_PROVISIONAL_CLIENT]),
+    previousItems
+  );
+  assert.equal(adopted, REAL_PROVISIONAL_CLIENT,
+    "乐观提交行与权威行同文时是同一事实换身份，必须领养而不是重建");
+  // 权威行（已是 message:<id>）不得被当成临时行互相领养。
+  const authorityAsPrevious = new Map([
+    ["message:message-1", { role: "user", text: "旧消息" }]
+  ]);
+  assert.equal(identitySwapCandidate(
+    { key: "message:message-2", message: { role: "user", content: "旧消息" } },
+    new Set(["message:message-1"]),
+    authorityAsPrevious
+  ), "", "两条持久行不是身份换装，不得互相领养");
 });
 
 test("流式期间不播入场动画（开始/结束都不闪）", async () => {

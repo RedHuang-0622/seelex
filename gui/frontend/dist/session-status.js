@@ -110,6 +110,50 @@ export function renderSessionDot(facts = {}) {
   return `<span class="session-status-dot is-${tone}" role="img" aria-label="${label}" data-session-tone="${tone}"></span>`;
 }
 
+// ── 当前视图会话的实时事实（第二个写作方）──────────────────────
+//
+// 后端对视图会话不发 sessions.changed（publishSessionStateChanged 提前返回），
+// 运行态/审批只经会话级增量到达。目录行因此永远停在旧值——行首点会把「正在等你
+// 拍板」报成「空闲」。这里把增量载荷折成状态行事实，写入面仍只有全局表那一份。
+//
+// 判据与后端 sessionstate.ProjectVisibleStatus 同序：审批 > 运行 > 排队 > 空闲
+// （队列只按 chat.queued_count 投影，运行中的回合优先报「进行中」）。
+const APPROVAL_INTERACTION_KIND = "approval";
+
+function queuedCountOf(chat) {
+  const raw = chat?.queued_count !== undefined ? chat.queued_count : chat?.queuedCount;
+  const value = Math.trunc(Number(raw ?? 0));
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function isApprovalInteraction(interaction) {
+  return Boolean(
+    interaction
+    && typeof interaction === "object"
+    && normalizeStatus(interaction.kind) === APPROVAL_INTERACTION_KIND
+  );
+}
+
+// liveStatusFacts 把当前视图会话的实时事实折成**状态行事实**（不做颜色/文案）。
+//
+//   { chat: ChatState, interaction: Interaction|null } → { status, approvalCount? }
+//
+// 返回的是 mergeFacts 的输入而不是整行：approvalCount 缺席表示"这条事实不提审批"，
+// 合并时保留既有值。三种情况：
+//   1. 审批卡在场（kind === "approval"）→ 等决策 + 1 条待批（黄点压过运行态）；
+//   2. 非审批类单格交互（选择会话 / 切换账号）→ 只报运行态，不动审批事实；
+//   3. 没有卡（interaction.closed / 快照无卡）→ 显式 approvalCount: 0，清掉黄点。
+export function liveStatusFacts({ chat = null, interaction = null } = {}) {
+  const status = chat?.running === true ? "running" : queuedCountOf(chat) > 0 ? "queued" : "idle";
+  if (isApprovalInteraction(interaction)) {
+    return { status: AWAITING_STATUS, approvalCount: 1 };
+  }
+  if (interaction && typeof interaction === "object") {
+    return { status };
+  }
+  return { status, approvalCount: 0 };
+}
+
 // mergeFacts 是**合并**而不是整行替换：没给的字段保留原值（目录刷新只带 status，
 // 实时事实只带 unread 时不会互相抹掉）。返回新对象，已落表的历史行因此不会被就地改写。
 function mergeFacts(previous, facts) {

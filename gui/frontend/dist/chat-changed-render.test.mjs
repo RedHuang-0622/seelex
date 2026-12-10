@@ -19,7 +19,9 @@ test("chat.changed drives the same conversation, queue and controls render path"
     app.indexOf("function renderIncremental(", app.indexOf("const CONVERSATION_INCREMENTAL_KINDS"))
   );
   assert.match(surface, /"chat\.changed"/, "chat.changed must repaint the live conversation surface");
-  assert.match(branch, /chatView\.renderConversation\(/, "chat.changed must patch the conversation body");
+  // 对话区渲染收敛到统一出口 renderConversationSurface（D3）：增量分支不再自己
+  // 调 chatView.renderConversation，但仍必须真正重画对话体（不是只重算 composer）。
+  assert.match(branch, /renderConversationSurface\(/, "chat.changed must patch the conversation body through the single render exit");
   assert.match(branch, /chatView\.renderControls\(/, "chat.changed must repaint composer and stop controls");
 });
 
