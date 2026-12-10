@@ -151,6 +151,7 @@ func (assembler serviceAssembler) assemble() (*Service, error) {
 	service.components.conversationStreams = assembler.ports.ConversationStream
 	service.assembleConversationSessionApplication(assembler.ports.SessionRecords)
 	service.components.errorPresentation = assembler.ports.ErrorPresentation
+	service.components.sessionStatus = assembler.ports.SessionStatus
 	service.components.roleSessions = assembler.ports.RoleSessions(assembler.deps.Sessions)
 	service.components.conversationTurnState = newConversationTurnState()
 	service.assembleConversationQueueApplication()

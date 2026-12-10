@@ -428,6 +428,9 @@ func (service *Service) publishChatStateFor(sessionID string) {
 		return
 	}
 	chat := unit.ChatState()
+	// 展示状态事实（未读 / 模型原因失败）在**锁外**对齐到账本并串行落表：回合开始
+	// （用户重试 → 红点立刻消失）与回合终态（后台会话跑完 → 未读）都只从这一处进账本。
+	service.syncSessionStatus(sessionID, chat)
 	service.publishSessionEvent(EventChatChanged, 0, chat.RequestID, sessionID, chat)
 	// 状态 owner = 会话单元；**显示面**（会话目录 / 后台会话状态）不是 owner。
 	// 后台会话没有自己的视图订阅，因此这里补一条进程级通知：目录行按单元重新
@@ -447,10 +450,7 @@ func (service *Service) publishSessionStateChanged(sessionID string) {
 	if service == nil || sessionID == "" {
 		return
 	}
-	service.ViewMu.RLock()
-	active := service.Core.Snapshot.Session.ID == sessionID
-	service.ViewMu.RUnlock()
-	if active {
+	if service.isViewSession(sessionID) {
 		return
 	}
 	// 进程级、revision=0：载荷不进快照，只作废显示面的目录缓存（同 team.changed）。

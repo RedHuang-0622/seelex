@@ -100,6 +100,10 @@ type ExternalPorts struct {
 	PermissionLegacyProfile func(raw string) (string, bool)
 	// DreamCommand 处理 `/dream` 斜杠命令（由组合根装配，不向主会话 LLM 暴露工具面）。
 	DreamCommand func(ctx context.Context, args []string) (string, error)
+	// SessionStatus 是逐会话展示状态事实（未读 / 模型原因失败）的注入面。
+	// 零值 = 未装配（侧栏状态点只按 status 上色）；实现见 store/sessionstatus，
+	// 合并分类器的装配点在这里而不是应用层（应用层不许 import backend）。
+	SessionStatus SessionStatusPorts
 }
 
 func New(deps contract.Dependencies, ports ExternalPorts) (*Service, error) {

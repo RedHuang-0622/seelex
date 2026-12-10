@@ -136,6 +136,10 @@ import {
   writeTitleTails,
   sessionTitleFromMessages
 } from "./sidebar.js";
+// 会话状态点：颜色与精确词的**唯一判据**在 session-status.js，渲染层只调用；
+// 全局状态表（目录行 → L1 → 串行落表）也归它。
+// 设计事实源：docs/2026-12-10-session-status-indicator/plan.md。
+import { SESSION_CHIP_STATUSES, createSessionStatusTable, renderSessionDot } from "./session-status.js";
 import {
   DOCK_STORAGE_KEY,
   VIEW_META,
@@ -2675,6 +2679,11 @@ function renderSessions(sessions, current, capabilities, sessionWorkspaces, work
     items.unshift({ id: currentID, name: currentName || "", current: true });
   }
   elements["session-count"].textContent = String(items.length);
+  // 状态事实先落 L1 再串行落全局表：一次目录刷新只对齐一次，渲染期读到的是本次刷新的
+  // 最新值（不必等下一轮）。prune 让表规模跟着可见会话走——删掉的会话不留行。
+  sessionStatus.writeRows(items);
+  sessionStatus.prune(items.map(session => session.id));
+  sessionStatus.drain();
   elements["session-list"].innerHTML = items.length
     ? renderSessionGroups(items, currentID, sessionWorkspaces, workspaceNames, workspaceNameCounts)
     : '<span class="muted list-empty">暂无会话</span>';
@@ -2697,6 +2706,11 @@ const collapsedWorkspaceGroups = new Set(
 );
 
 let lastSessionsRender = null;
+
+// sessionStatus 是会话状态的**全局表**（整个前端一份）。写入面：
+//   目录行（后端权威 status / approval_count）→ L1（同 tick 可读）→ 串行落表。
+// 读面：sessionRow 每行一次 `read`，判据只有一个（session-status.js 的 deriveSessionTone）。
+const sessionStatus = createSessionStatusTable();
 
 // renderSessionGroups 把会话按工作区（session_workspaces 投影）分组渲染；
 // 未绑定工作区或工作区已消失的会话收进「未关联会话」组，置底展示。
@@ -3178,14 +3192,20 @@ function sessionRow(session, currentID, nameIndex = 1) {
   // id 既读不懂也点不开，只属于 tooltip/调试面，不进条目正文。
   const display = resuming ? "恢复中…" : sessionDisplayTitle(session, sessionTitleFromMemory(session.id));
   const label = display + titleSuffix(nameIndex);
-  const statusChip = session.status && session.status !== "idle"
+  // 行首状态点：事实来自全局状态表（本次刷新刚落好）。恢复中的行是本端临时事实
+  // （切到未驻留会话时的后台冷加载），按 restoring 语气出蓝点——状态词仍归后端，
+  // 这里只是把"我正在恢复"这一条客户端事实喂进同一个派生器。
+  const facts = sessionStatus.read(session.id);
+  const dot = renderSessionDot(resuming ? { ...facts, status: "restoring" } : facts);
+  // 文字徽标只留状态点表达不了的词：同一个状态不许既有色点又有徽标（低装饰密度）。
+  const statusChip = SESSION_CHIP_STATUSES.includes(String(session.status || ""))
     ? `<span class="session-status is-${escapeHtml(session.status)}">${sessionStatusLabel(session.status)}</span>`
     : "";
   const menuOpen = state.openSessionMenu !== "" && state.openSessionMenu === session.id;
   const pinLabel = pinned ? " · 已置顶" : "";
   return `<div class="session-row${pinned ? " is-pinned" : ""}${menuOpen ? " is-menu-open" : ""}" data-session-row="${escapeHtml(session.id)}" data-session-pinned="${pinned ? "true" : "false"}">
     <button class="stack-button session-button session-title ${active ? "active" : ""}" data-session="${escapeHtml(session.id)}" ${resuming ? "disabled" : ""} data-tip="${escapeHtml(`${label}\n${tip}`)}" aria-label="${escapeHtml(`${label}${pinLabel} · ${tip}`)}">
-      <span class="entry-name">${pinned ? `<span class="session-pin-mark" aria-hidden="true">${icon("star", 13)}</span>` : icon("message", 13)} ${escapeHtml(label)}</span>${statusChip}
+      <span class="entry-name">${pinned ? `<span class="session-pin-mark" aria-hidden="true">${icon("star", 13)}</span>` : ""}${dot} ${escapeHtml(label)}</span>${statusChip}
     </button>
     <span class="session-more">
       <button class="session-more-toggle" type="button" data-session-more="${escapeHtml(session.id)}" aria-expanded="${menuOpen}" aria-haspopup="menu" aria-label="更多操作">${icon("more", 14)}</button>
@@ -3248,12 +3268,12 @@ function positionSessionMenu(menu, toggle) {
   menu.style.visibility = "";
 }
 
+// sessionStatusLabel 只服务**文字徽标**：状态点能表达的词（running / queued /
+// restoring / awaiting_approval）已经由 session-status.js 的语义色点 + 精确可访问词
+// 承担，不在这里再认一遍（两份状态映射必然漂移，宪法 §7.3）。剩下的只是状态点
+// 没有颜色、只能靠文字说的两个词。
 function sessionStatusLabel(status) {
-  if (status === "running") return "运行中";
-  if (status === "queued") return "排队";
   if (status === "draft") return "草稿";
-  if (status === "restoring") return "恢复中";
-  if (status === "awaiting_approval") return "待审批";
   if (status === "archived") return "已归档";
   return "";
 }

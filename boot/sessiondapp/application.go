@@ -150,6 +150,8 @@ func InitApplication(
 	})
 	ports := ServicePorts(host.RuntimePort{Runtime: runtime})
 	ports.TaskStates = taskStates
+	// 逐会话展示状态事实（未读 / 模型原因失败）：持久账本 + 合并判据，只在组合根装配。
+	ports.SessionStatus = NewSessionStatusPorts(storePath)
 	var dreamExec func(context.Context, []string) (string, error)
 	disableDream := len(initialSession) > 0 && initialSession[0].DisableDream
 	ports.DreamCommand = func(ctx context.Context, args []string) (string, error) {

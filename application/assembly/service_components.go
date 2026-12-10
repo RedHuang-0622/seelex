@@ -127,6 +127,11 @@ type serviceComponents struct {
 	// workspace 是工作区用例的装配载体（application/workspace/switch）：创建/绑定/
 	// 解绑、当前工作区读面与投影收集。视图锁与发布面经 workspaceHost 注入。
 	workspace *switchworkspace.UseCase
+
+	// sessionStatus 是逐会话展示状态事实（未读 / 模型原因失败）的注入面（函数组，
+	// 由组合根从 store/sessionstatus 折成动作）。零值为"未装配"：目录行不带这两格
+	// 事实，侧栏状态点退化为只按 status 上色——不报错、不伪造。
+	sessionStatus SessionStatusPorts
 }
 
 type chatTurnStartOptions = applicationconversation.StartOptions

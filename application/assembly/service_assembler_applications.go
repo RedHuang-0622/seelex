@@ -657,7 +657,7 @@ func (service *Service) assembleFrontendSnapshotApplication() {
 			return service.components.view.WithLiveSessionRowsLocked(rows)
 		},
 		EnrichRows: func(rows []model.SessionInfo) []model.SessionInfo {
-			return service.components.view.EnrichDirectoryRowsLocked(rows)
+			return service.enrichSessionStatusFacts(service.components.view.EnrichDirectoryRowsLocked(rows))
 		},
 		Boards: func(sessionID string) []model.BoardSnapshot {
 			if service.components.workTableRuntime == nil {

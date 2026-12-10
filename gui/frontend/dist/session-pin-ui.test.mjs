@@ -19,7 +19,12 @@ test("置顶状态有可见/可读的单一信号，并暴露稳定机读属性"
   assert.match(app, /data-session-pinned="\$\{pinned \? "true" : "false"\}"/);
   assert.ok(app.includes('const pinLabel = pinned ? " · 已置顶" : "";'));
   assert.ok(app.includes('aria-label="${escapeHtml(`${label}${pinLabel} · ${tip}`)}"'));
-  assert.ok(app.includes('${pinned ? `<span class="session-pin-mark" aria-hidden="true">${icon("star", 13)}</span>` : icon("message", 13)}'));
+  // 2026-12-10：行首前导信号收敛为「星标（仅置顶行）+ 状态点」。置顶行仍然只有
+  // 星标这一个额外信号，非置顶行不再注入与状态无关的 message 图标（状态点取代它）。
+  assert.ok(
+    app.includes('${pinned ? `<span class="session-pin-mark" aria-hidden="true">${icon("star", 13)}</span>` : ""}${dot}'),
+    "置顶行：星标 + 状态点；非置顶行：只有状态点"
+  );
   assert.match(css, /\.session-row\.is-pinned\s+\.entry-name\s*\{[^}]*color:\s*var\(--text-strong\)/s);
   assert.match(css, /\.session-pin-mark\s*\{[^}]*color:\s*var\(--accent\)/s);
 });

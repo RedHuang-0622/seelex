@@ -193,7 +193,12 @@ func (service *Service) assembleSessionUseCaseApplications(restore sessionRestor
 	service.components.sessionDelete = applicationsession.NewDelete(applicationsession.DeleteDeps{
 		ViewMu: &service.ViewMu,
 		DeleteRecord: func(sessionID string) error {
-			return service.Deps.Sessions.Delete(sessionID)
+			if err := service.Deps.Sessions.Delete(sessionID); err != nil {
+				return err
+			}
+			// 会话没了 → 它那一格展示状态事实（未读/失败分类）一并清掉（用户裁决）。
+			service.forgetSessionStatus(sessionID)
+			return nil
 		},
 		ReleaseAsync: service.releaseSessionAsync,
 		IsViewSession: func(sessionID string) bool {
@@ -237,6 +242,9 @@ func (service *Service) assembleSessionUseCaseApplications(restore sessionRestor
 		},
 		HotAttach: service.hotAttachSession,
 		MarkViewIntent: func(sessionID string) uint64 {
+			// 用户打开会话 = 看过了：清未读（**不清**模型原因失败分类——红点只按
+			// 重试/删除消失，2026-12-10 用户裁决）。
+			service.markSessionStatusViewed(sessionID)
 			return service.components.view.MarkSessionViewIntent(sessionID)
 		},
 		BeginAsyncRestore: func(sessionID string) (uint64, error) {

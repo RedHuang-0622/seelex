@@ -5635,6 +5635,30 @@ input[type="checkbox"].ui-switch:disabled {
 .session-status.is-draft { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .session-status.is-awaiting_approval { color: var(--status-running); background: color-mix(in srgb, var(--status-running) 22%, transparent); border-color: var(--status-running); }
 .session-status.is-archived { color: var(--status-idle); background: color-mix(in srgb, var(--status-idle) 12%, transparent); }
+/* seelex-motion:
+   purpose=feedback
+   trigger=state-change
+   cast=session-status-dot
+   static=row-height, row-width, title, group-header
+   choreography=color-only
+   reduced-motion=same (只有语义色切换，不依赖动画)
+*/
+/* 会话行首状态点（宪法 §1.3 A08 / §6「左侧会话行」）：颜色即状态，静止行上不循环、
+   不呼吸、不扫光。语义色只取 --status-* token，组件不写死色值。 */
+.session-status-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-idle);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.session-status-dot.is-running { background: var(--status-info); }
+.session-status-dot.is-awaiting { background: var(--status-running); }
+.session-status-dot.is-unread { background: var(--status-done); }
+.session-status-dot.is-failed { background: var(--status-failed); }
+.session-status-dot.is-idle { background: var(--status-idle); }
 .session-row.is-draft .session-draft .entry-name { color: var(--accent); }
 
 /* ---------- 15. Permission profile（权限 v2 S4b：四模式单选 + 桌面开关） ----------

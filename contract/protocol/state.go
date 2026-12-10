@@ -1005,6 +1005,19 @@ type SessionInfo struct {
 	// Meta 是用户侧展示元数据（置顶/别名/排序位）。随目录由后端下发，客户端
 	// 不再存在 localStorage（否则换窗口/换设备即分叉）。
 	Meta SessionMeta `json:"meta,omitempty"`
+	// Unread 是「这一轮已经跑完、但我还没看过」的持久事实（2026-12-10 用户裁决：
+	// 未读要跨重启存活）。只在 `running → idle` 的真终态转换且该会话**不是**视图
+	// 会话时置位；用户打开该会话时清掉。投影方是侧栏状态点（绿点）。
+	Unread bool `json:"unread,omitempty"`
+	// FailureKind 是「上一轮为什么挂」的**模型原因**分类（`quota_exhausted` /
+	// `auth_rejected` / `server_unavailable` / `timeout` / `context_exhausted` /
+	// `invalid_history`），空 = 没有模型原因失败。词表只此一份：provider 侧取
+	// `contract.ClassifyProviderFailure`，账号资格侧取 `backend/engine/account`
+	// 的分类，由组合根注入的判据合并（应用层不 import backend）。
+	//
+	// 清除时机（用户裁决）：用户重试（新回合开始）或删除会话——**打开会话不清**它
+	// （看过了不等于重试过）。投影方是侧栏状态点（红点）。
+	FailureKind string `json:"failure_kind,omitempty"`
 }
 
 // SessionMeta 描述"用户怎么看这个会话"，不参与执行与存储归属。

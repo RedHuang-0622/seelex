@@ -2,6 +2,38 @@
 
 本文件记录会改变模块边界、跨模块契约、兼容性、持久化或运行流程的重要设计。纯文字修正不记录。
 
+## 2026-12-10
+
+### Added
+
+- **会话状态点 + 会话状态全局表（`dist/session-status.js`）**：左侧会话行行首改为
+  一个 7px 语义色点，回答"这一行现在什么状态"——蓝=在跑（`running`/`queued`/`restoring`）、
+  黄=等你决策（`awaiting_approval` 或 `approval_count > 0`）、绿=已完成未读、红=模型原因
+  失败、灰=空闲。颜色只取既有 `--status-*` token（深浅两轴自动跟随），圆点静止不循环
+  （宪法 `A08`：状态切换只换语义色，§1.5 禁止呼吸点代替状态）。
+  结构上按用户要求给出三层且各只有一份实现：① **全局表**（会话 → 状态行，整个前端一份）；
+  ② **L1 内存读写**（写先进内存、同 tick 可读，渲染期不必等落表）；③ **串行落表**
+  （单写者 FIFO 一次一格 `drain`，落表期间的新写入进下一轮，不丢不交错）。
+  判据只有一个 `deriveSessionTone`，渲染层不再写第二份 status → 颜色映射；
+  文字徽标（`.session-status`）随之收窄到状态点表达不了的 `draft`/`archived`，
+  避免"同一状态既有色点又有徽标"。事实源仍是后端权威 `SessionInfo.status`/`approval_count`
+  （未读与模型原因失败两端事实待后端补，见 `docs/2026-12-10-session-status-indicator/plan.md` §4 M2）。
+  门禁：`dist/session-status.test.mjs`（派生优先级、L1 读穿、落表顺序、词表互斥、
+  `app.js`/`styles.css` 结构断言）；`session-pin-ui.test.mjs` 的一条前导图标断言随之翻新
+  （置顶行 = 星标 + 状态点，非置顶行只留状态点）。
+- **未读 + 模型原因失败的**后端事实链路（M2，前端状态点的绿/红由此点亮）**：
+  ① 契约：`contract/protocol.SessionInfo` 增 `unread` / `failure_kind`（均 `omitempty`，
+  未装配时 wire 逐字不变）；② 持久账本：新 store 域 `store/sessionstatus`（全局
+  `session-status.jsonl`，一行一变更 + 墓碑删除，范式同 `store/schedule`；内存 L1 读写 +
+  `Flush` 单写者串行落表）；③ 唯一写入点 `publishChatStateFor`：只在 `running → idle` 的
+  **真终态转换**且该会话不是视图会话时标未读，同一转换上带分类才点红，`running = true`
+  （用户重试/又发一条）**立刻**清红点；打开会话只清绿点、删除会话清整格；
+  ④ 分类判据不新建词表：组合根 `boot/sessiondapp` 把 `account.ClassifyFailure`
+  （额度/凭据）与 `contract.ClassifyProviderFailure`（上游/超时/上下文/记录）合并注入——
+  应用层不 import backend。`context_exhausted` 计入（用户裁决：压缩也没兜住的极端兜底）。
+  门禁：`go test ./store/sessionstatus/ ./application/assembly/ ./boot/sessiondapp/`
+  （账本转换语义 / 目录行投影 / 合并判据 / "写入点唯一"结构断言）。
+
 ## 2026-11-07
 
 ### Added

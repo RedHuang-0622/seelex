@@ -59,7 +59,7 @@ func (service *Service) assembleSessionReadApplications(historyWindowAssembler a
 			return service.components.view.WithLiveSessionRowsLocked(rows)
 		},
 		EnrichRows: func(rows []model.SessionInfo) []model.SessionInfo {
-			return service.components.view.EnrichDirectoryRowsLocked(rows)
+			return service.enrichSessionStatusFacts(service.components.view.EnrichDirectoryRowsLocked(rows))
 		},
 		Meta:      service.metaDeps,
 		Workspace: service.Deps.Workspace,
