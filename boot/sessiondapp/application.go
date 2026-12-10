@@ -150,8 +150,6 @@ func InitApplication(
 	})
 	ports := ServicePorts(host.RuntimePort{Runtime: runtime})
 	ports.TaskStates = taskStates
-	// 逐会话展示状态事实（未读 / 模型原因失败）：持久账本 + 合并判据，只在组合根装配。
-	ports.SessionStatus = NewSessionStatusPorts(storePath)
 	var dreamExec func(context.Context, []string) (string, error)
 	disableDream := len(initialSession) > 0 && initialSession[0].DisableDream
 	ports.DreamCommand = func(ctx context.Context, args []string) (string, error) {
@@ -168,6 +166,11 @@ func InitApplication(
 		ports.InitialSessionID = initialSession[0].SessionID
 		ports.InitialDraft = initialSession[0].Draft
 		liveEvents = initialSession[0].LiveEvents
+		// 展示状态事实（未读 / 模型原因失败）：sessiond 只**上报观察**，账本与判据
+		// 由 hub 托管（F4）。没有宿主上报通道时保持零值 = 不落盘、不伪造。
+		if publisher, ok := liveEvents.(sessionFactPublisher); ok {
+			ports.SessionStatus = NewSessionStatusPorts(publisher)
+		}
 	}
 	pluginPort := host.PluginPort{Manager: plugins, Runtime: runtime}
 	service, err := assembly.New(application.Dependencies{

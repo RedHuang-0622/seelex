@@ -436,6 +436,10 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 	if dispatchPort != nil {
 		dispatchBoard, dispatchSettlement = dispatchPort, dispatchPort
 	}
+	// 展示状态事实账本（F4）：hub 是唯一 owner 与唯一写者。必须在服务端开始收帧
+	// **之前**读回盘上事实，否则第一条 session.list 会把"跑完未读/模型失败"读成
+	// 没有（重启后绿/红点消失）。
+	statusLedger := newSessionStatusLedger(opts.StorePath, opts.Out)
 	serving, err := hubsrv.New(hubsrv.Options{
 		Hub:                 hubUPID,
 		Index:               index,
@@ -450,6 +454,7 @@ func RunHub(opts HubOptions) (*HubApp, error) {
 		EditFork:            editFork,
 		SubsessionReclaimer: subsessionReclaimer,
 		SessionDataDeleter:  sessionDataDeleter,
+		SessionStatus:       statusLedger,
 		Dots:                dots,
 		DotPointers:         dotPointers,
 		// v30 D4：聊天会话面（仲裁只读索引 + 群聊静默记账缓冲）。同一份数据根

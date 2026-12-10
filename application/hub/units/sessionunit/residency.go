@@ -296,6 +296,30 @@ func (r *Residency) DurableKeys(sessionID string, reason contracthub.BusyReason)
 	return out
 }
 
+// ApprovalCount 数会话当前未结案的审批：运行期记账（host.approval.open 之后尚未
+// closed 的那一任宿主的事实）与盘上重建身份（跨重启仍开着的审批）的**并集**。
+//
+// 为什么是并集：两张表各自代表一段时间——运行期表覆盖"这一任宿主开着并结了案的"，
+// durable 表覆盖"上一任宿主开着、没等到结案就退场的"。任一表里有 ID 就说明这张卡
+// 仍然算数（`Reasons` 用的也是同一条并集判据）。
+func (r *Residency) ApprovalCount(sessionID string) int {
+	if r == nil {
+		return 0
+	}
+	seen := make(map[string]struct{})
+	r.mu.Lock()
+	if state := r.busy[sessionID]; state != nil {
+		for decisionID := range state.approvals {
+			seen[decisionID] = struct{}{}
+		}
+	}
+	for decisionID := range r.durable[sessionID][contracthub.BusyReasonAwaitingApproval] {
+		seen[decisionID] = struct{}{}
+	}
+	r.mu.Unlock()
+	return len(seen)
+}
+
 // NoteSubsession 记一次子会话的生/灭（**老宿主口径**：只按次数，没有去重键）。
 func (r *Residency) NoteSubsession(sessionID string, spawned bool) {
 	state := r.state(sessionID)

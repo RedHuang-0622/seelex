@@ -95,6 +95,29 @@ hello 上报的 PID。`board.shutdown(wait=true)` 的全局顺序固定为在线
 `session.list` 与 `pruneEmptyDrafts` 都必须在 enrich 之前调用同一个修补函数，
 否则两条路径会看到不同的"空草稿"集合。
 
+## 展示状态事实：hub 是 owner（F4，`session_status_facts.go`）
+
+会话行的 `status` / `approval_count` / `unread` / `failure_kind` 是**读时投影**
+（与 `busy_reasons` 同一范式）：只在 `session.list` / `board.state` 的返回值上并，
+不写回索引行。事实来源与写者只有一个：
+
+| 格 | 来源 | 谁写 | 落盘 |
+|---|---|---|---|
+| `status` / `approval_count` | 驻留事实（`SessionResidency.ApprovalCount` + busy 理由） | hub | 不落（运行期） |
+| `unread` / `failure_kind` | `application/hub.SessionStatusLedger`（实现 `store/sessionstatus`） | **只有 hub** | `Flush()` 串行追加 JSONL |
+
+宿主上报三条**消费型**宿主事件（不进 live lane，不落会话事件库）：
+
+- `session.status`（`SessionStatusObservation{running,active,failure_kind}`）→
+  `NoteChat`（转换判据的唯一实现）；
+- `session.status.viewed` → `MarkViewed`（只清未读）；
+- `session.status.forget` → `Forget`（墓碑）。
+
+`host.register`（宿主换代）与断连/退场会 `ResetRunning`：`running` 不跨宿主代存活。
+事实变化（含审批 open/close）经 `status_broadcast.go` 的合并窗口推一条 `@board` 的
+`board.event{kind:"sessions.changed",session_ids:[...]}`；前端重读权威 `session.list`，
+广播载荷不携带事实。`SessionStatus` 未装配时行不带未读/失败格（灰点），不伪造。
+
 ## 观察者推送（`wi-p1-push-rpc`，决策 D15）
 
 `application/hub.Fanout` 只把帧放进观察者的**有界队列**，没有人把队列搬上线。

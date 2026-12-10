@@ -112,14 +112,21 @@ func (c *Client) SetSessionPinned(ctx context.Context, sessionID string, pinned 
 //
 // BusyReasons 只在板子给了才非空：空切片与 nil 在 UI 上是同一件事（"不忙"），
 // 别在这里造一个长度 0 的切片让调用方误以为"有原因但都空"。
+//
+// 状态事实四格逐字搬运：板子没给（旧 hub / 未上报）时保持零值，**不补** idle 或
+// false——"没有事实"必须原样传给前端（灰点），驱动不替板子伪造状态。
 func summaryOf(entry contracthub.SessionEntry) port.SessionSummary {
 	summary := port.SessionSummary{
-		SessionID:    entry.SessionID,
-		Title:        entry.Title,
-		State:        string(entry.State),
-		LastSeq:      entry.LastSeq,
-		UpdatedAt:    entry.UpdatedAt,
-		LastActiveAt: entry.LastActiveAt,
+		SessionID:     entry.SessionID,
+		Title:         entry.Title,
+		State:         string(entry.State),
+		LastSeq:       entry.LastSeq,
+		UpdatedAt:     entry.UpdatedAt,
+		LastActiveAt:  entry.LastActiveAt,
+		Status:        entry.Status,
+		ApprovalCount: entry.ApprovalCount,
+		Unread:        entry.Unread,
+		FailureKind:   entry.FailureKind,
 	}
 	if len(entry.BusyReasons) > 0 {
 		reasons := make([]string, 0, len(entry.BusyReasons))

@@ -44,6 +44,7 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 | `sessiond_dot_dispatch.go` | v30 M3 任务派发工具面（`dot_task_board` / `dot_dispatch_workers` / `dot_cancel_dispatch` / `dot_resume_worker`）：全部经 `stewardBoardLink`（与 dot_summon 共用的懒拨号上行，Kind=dot-steward）走板 `dot.dispatch.*` RPC；派发的 K 锚点 = ctx 渠道上下文的聊天会话 + 本回合提交身份（`TurnClientMsgIDsFromContext`，人类指令消息的真实锚——锚点缺位诚实拒绝）；`dot_resume_worker` 的 `consent_message_id` 由板侧 `VerifyHumanMessageExists` 实证（防模型自批） |
 | `dream_wiring.go` | Dream 巩固协调器装配与 `/dream` 命令面。v30 D2：`--scope=dot` 放行——落点 `dots/<dot_id>/`（记忆 dots_memory/、巩固状态 dream/），dotID 唯一来源是执行 ctx 的 Dot 对话标记；候选面收敛到该 Dot 自己的对话分片。 |
 | `sessiond_record.go` / `sessiond_reads.go` / `sessiond_rows.go` | 会话记录、只读面和行投影。 |
+| `session_status_ports.go` | 展示状态事实（未读 / 模型原因失败）的**上报面**（F4）：sessiond 只把 ChatState 观察（`session.status`）与打开/删除动作上报给板；账本判据与落盘归 hub（`boot/hubapp` 是唯一装配点）。`ModelFailureKind` 仍在这里合并 provider/账号两份失败词表（应用层不 import backend）。 |
 | `task_state.go` | 会话 TaskRecord 聚合端口：解析 project/session key，维护 revision 与幂等写入。 |
 | `hub_session_resetter.go` | split 宿主的 goal_close 会话回收适配：绑定宿主连接后调用 `host.subsession.reclaim`。 |
 | `runtime.go` / `application.go` / `tools.go` / `permission.go` | 主程序与 sessiond 共用的唯一装配实现。 |

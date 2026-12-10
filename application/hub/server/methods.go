@@ -208,6 +208,9 @@ func handleSessionList(ctx context.Context, s *Server, _ *connState, frame contr
 	// 并优先保留已被前端显式 attach 的空草稿。
 	entries = s.enrich(entries)
 	entries = sessionunit.VisibleCatalogEntries(entries, s.attachedSessionIDs(ctx))
+	// 状态事实是目录行的**最后一道读时投影**：可见行裁剪之后再算，避免为被隐藏的
+	// 空草稿读账本。事实不写回索引（与 Busy/Pin 理由同一范式）。
+	entries = s.enrichStatusFacts(entries)
 	return &sessionListResult{Sessions: entries, Count: len(entries)}, nil
 }
 
@@ -413,6 +416,8 @@ func handleBoardState(ctx context.Context, s *Server, _ *connState, frame contra
 	}
 	// 与 session.list 同一纪律：读面不写 LastActiveAt（轮询不得算活动）。
 	entries = s.enrich(entries)
+	// board.state 与 session.list 共用同一份读时投影（状态事实不写回索引）。
+	entries = s.enrichStatusFacts(entries)
 	busy := 0
 	for _, entry := range entries {
 		if entry.Busy() {

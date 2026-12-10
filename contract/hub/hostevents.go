@@ -71,13 +71,39 @@ const (
 	// message.added、tool.started/completed、subagent.*、team.* 等语义事件。
 	// 用一层明确 envelope 承载，避免把两套词表混在同一个 kind 命名空间里。
 	HostEventApplication = "application.event"
+	// HostEventSessionStatus：宿主上报一次会话聊天态观察，由 hub 的**唯一账本**
+	// 执行转换判据并落盘（2026-12-10 状态事实 owner 收口）。
+	//
+	// 为什么不放在 `application.event` 里：它不是应用层语义事件，而是**观察面事实**
+	// 的上报（"我观察到 running/active/failure"）；板必须消费它（更新账本），而不是
+	// 原样扇出给驱动。混进应用事件词表会让"板消费"与"板转发"两种语义长成同一种。
+	HostEventSessionStatus = "session.status"
+	// HostEventSessionViewed：用户打开了该会话（清未读；**不清**模型原因失败）。
+	HostEventSessionViewed = "session.status.viewed"
+	// HostEventSessionForget：会话被删除（账本墓碑；删除即清绿点/红点）。
+	HostEventSessionForget = "session.status.forget"
 )
+
+// SessionStatusObservation 是 `session.status` 的载荷：一次**观察**，不是结论。
+//
+// 结论（未读只在该转换上打标、running 清除失败分类、视图会话不标未读）由 hub 的
+// `store/sessionstatus.Table.NoteChat` 判；宿主只报它亲眼看到的四格。
+// SessionID 不在载荷里：写权租约按会话授予，板用 `upid.session_id` 作为唯一键
+// （一个宿主进程只承载它自己的会话，跨会话上报在 LiveBridge 处就被丢弃）。
+type SessionStatusObservation struct {
+	// Running 是权威 ChatState 的回合运行态。
+	Running bool `json:"running"`
+	// Active 报告观察时刻该会话是不是宿主的视图会话（true = 人就在看它，不标未读）。
+	Active bool `json:"active,omitempty"`
+	// FailureKind 是宿主对终态错误的"模型原因"分类（空 = 不是模型原因 / 还没失败）。
+	FailureKind string `json:"failure_kind,omitempty"`
+}
 
 // HostEventKinds 返回宿主事件词表。
 //
-// 前六种是回合时间线；后六种是 **busy 事实**（决策点与后台作业的起止、以及
-// 人对孤儿决策点的处置）。它们的共同点：都是"盘上必须留下、重启后要能重建"的
-// 事实，而不是易失读数。
+// 前六种是回合时间线；中间七种是 **busy 事实**（决策点与后台作业的起止、以及
+// 人对孤儿决策点的处置）；最后三种是**展示状态事实**的上报（hub 消费，不转发）。
+// 它们的共同点：都是"盘上必须留下、重启后要能重建"的事实，而不是易失读数。
 func HostEventKinds() []string {
 	return []string{
 		HostEventTurnStarted,
@@ -93,6 +119,9 @@ func HostEventKinds() []string {
 		HostEventJobStarted,
 		HostEventJobFinished,
 		HostEventApplication,
+		HostEventSessionStatus,
+		HostEventSessionViewed,
+		HostEventSessionForget,
 	}
 }
 

@@ -18,6 +18,7 @@ import {
   createSessionStatusTable,
   deriveSessionTone,
   liveStatusFacts,
+  renderSessionDot,
   sessionToneLabel
 } from "./session-status.js";
 
@@ -81,14 +82,13 @@ test("非审批类单格交互（选择会话/切换账号）不冒充审批事�
 
 // ── 合并顺序：目录行的零值事实不得覆盖实时事实 ─────────────────
 
-test("目录刷新（split 形态只带 id/name）不得覆盖实时事实", () => {
+test("目录刷新（旧 hub 只带 id/name）不得覆盖实时事实", () => {
   const table = createSessionStatusTable();
   const live = liveStatusFacts({ chat: { running: false }, interaction: { id: "i-1", kind: "approval" } });
   table.write("s-1", live);
   table.drain();
-  // split 形态的真实目录行：Status / ApprovalCount / Unread / FailureKind 全是零值
-  // （gui/driver_deps.go 的 ListSessions 只填 ID/Name/UpdatedAt，且契约字段带
-  // omitempty，wire 上这些键直接缺席）。
+  // 旧 hub / 未上报组合的真实目录行：Status / ApprovalCount / Unread / FailureKind
+  // 全是零值（契约字段带 omitempty，wire 上这些键直接缺席）。
   table.writeRows([{ id: "s-1", name: "会话", updated_at: "2026-12-10T00:00:00Z", token_count: 0 }]);
   table.drain();
   const row = table.committed("s-1");
@@ -96,6 +96,78 @@ test("目录刷新（split 形态只带 id/name）不得覆盖实时事实", () 
   assert.equal(row?.approvalCount, 1);
   assert.equal(deriveSessionTone(row), SESSION_TONE.AWAITING);
 });
+
+// ── 后台会话（非视图）的绿点 / 红点：事实来自目录行 ──────────────
+//
+// F4：hub 成为状态事实的唯一 owner 后，session.list 的每一行都带
+// status/approval_count/unread/failure_kind。前端不再依赖"当前会话的实时增量"
+// 才画得出状态点——后台会话跑完/失败也会在目录刷新后出绿/红点。
+
+test("后台会话：目录行带 unread → 绿点", () => {
+  const table = createSessionStatusTable();
+  table.writeRows([
+    { id: "s-bg-done", name: "后台跑完", status: "idle", unread: true }
+  ]);
+  table.drain();
+  const facts = table.committed("s-bg-done");
+  assert.equal(facts?.unread, true);
+  assert.equal(facts?.failureKind, "");
+  assert.equal(deriveSessionTone(facts), SESSION_TONE.UNREAD);
+  assert.match(renderSessionDot(facts), /class="session-status-dot is-unread"/);
+  assert.match(renderSessionDot(facts), /aria-label="已完成，未读"/);
+});
+
+test("后台会话：目录行带 failure_kind → 红点，且优先于未读", () => {
+  const table = createSessionStatusTable();
+  table.writeRows([
+    { id: "s-bg-failed", name: "后台失败", status: "idle", unread: true, failure_kind: "quota_exhausted" }
+  ]);
+  table.drain();
+  const facts = table.committed("s-bg-failed");
+  assert.equal(facts?.failureKind, "quota_exhausted");
+  assert.equal(deriveSessionTone(facts), SESSION_TONE.FAILED);
+  assert.match(renderSessionDot(facts), /class="session-status-dot is-failed"/);
+  assert.match(renderSessionDot(facts), /aria-label="执行失败（模型原因）"/);
+});
+
+test("后台会话：重试后的目录行（failure_kind 清空）把红点换回绿点/空闲", () => {
+  const table = createSessionStatusTable();
+  table.writeRows([{ id: "s-bg-retry", status: "idle", failure_kind: "timeout" }]);
+  table.drain();
+  assert.equal(deriveSessionTone(table.committed("s-bg-retry")), SESSION_TONE.FAILED);
+  // hub 的账本在 running=true 时清 failure_kind；目录刷新原样带来"没有失败"。
+  table.writeRows([{ id: "s-bg-retry", status: "idle" }]);
+  table.drain();
+  const facts = table.committed("s-bg-retry");
+  assert.equal(facts?.failureKind, "");
+  assert.equal(deriveSessionTone(facts), SESSION_TONE.IDLE);
+});
+
+test("后台会话：旧 hub 缺字段时保持灰点（不伪造未读/失败）", () => {
+  const table = createSessionStatusTable();
+  table.writeRows([{ id: "s-bg-legacy", name: "旧板子" }]);
+  table.drain();
+  const facts = table.committed("s-bg-legacy");
+  assert.equal(facts?.unread, false);
+  assert.equal(facts?.failureKind, "");
+  assert.equal(facts?.status, "");
+  assert.equal(deriveSessionTone(facts), SESSION_TONE.IDLE);
+});
+
+// ── 接线门禁：hub 广播 sessions.changed → 前端重拉权威目录 ────────
+
+test("结构：onBoardEvent 认 sessions.changed 并触发目录刷新", () => {
+  // onBoardEvent 是 createRuntimeEventBinder 的配置项（对象属性箭头函数），不是
+  // 顶层 function 声明——按属性切片，末尾止于下一个配置项 onError。
+  const start = app.indexOf("onBoardEvent:");
+  assert.ok(start >= 0, "app.js 缺少 onBoardEvent 配置项");
+  const end = app.indexOf("onError:", start);
+  const body = app.slice(start, end === -1 ? app.length : end);
+  assert.match(body, /sessions\.changed/, "后台会话的状态事实变化只能经 @board 的 sessions.changed 到达前端");
+  assert.match(body, /refresh\(\s*\{\s*scroll:\s*false\s*\}\s*\)/,
+    "收到 sessions.changed 后必须重拉权威快照（session.list 行已带事实），不得本地伪造");
+});
+
 
 test("interaction.closed 的事实经全局表清黄，而不是只改返回值", () => {
   const table = createSessionStatusTable();

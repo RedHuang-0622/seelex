@@ -1293,9 +1293,13 @@ var _ SessionCatalog = (*driverSessionCatalog)(nil)
 //
 // 这一格**没有 error 通道**（端口形状是 D21 判定的"纯内存读"），split 形态下它却
 // 会失败（板不可达）。失败时不能假装"没有会话"：返回空目录 + 经 Report 上报一行
-// 原因（装配处把它接到 stderr）。词表也不硬映射：板上 `state` 是宿主进程状态机，
-// `protocol.SessionStatus` 是会话可见状态，两套词表混用会让侧栏显示错误徽标，
-// 所以 Status/Resident/TokenCount/ApprovalCount 一律留零值。
+// 原因（装配处把它接到 stderr）。
+//
+// 状态事实四格（Status/ApprovalCount/Unread/FailureKind）逐字搬运板侧读时投影：
+// hub 是唯一 owner（F4），驱动不重算、不翻译宿主进程状态机（`summary.State` 是
+// `active/idle/...`，不是可见状态），也不把"板子没给"补成 idle/false。缺字段 =
+// 前半句没有事实，前端按灰点处置。
+// 仍然留零的只有 TokenCount/Resident：板上这一格没有对应事实（不是遗漏）。
 func (a *driverSessionCatalog) ListSessions(ctx context.Context) []protocol.SessionInfo {
 	if a.catalog == nil {
 		a.report("session.list 不可用：split 形态下没有 Catalog 端口")
@@ -1309,9 +1313,13 @@ func (a *driverSessionCatalog) ListSessions(ctx context.Context) []protocol.Sess
 	sessions := make([]protocol.SessionInfo, 0, len(summaries))
 	for _, summary := range summaries {
 		sessions = append(sessions, protocol.SessionInfo{
-			ID:        summary.SessionID,
-			Name:      summary.Title,
-			UpdatedAt: summary.UpdatedAt,
+			ID:            summary.SessionID,
+			Name:          summary.Title,
+			UpdatedAt:     summary.UpdatedAt,
+			Status:        summary.Status,
+			ApprovalCount: summary.ApprovalCount,
+			Unread:        summary.Unread,
+			FailureKind:   summary.FailureKind,
 		})
 	}
 	return sessions

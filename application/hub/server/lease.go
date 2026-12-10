@@ -270,6 +270,11 @@ func handleHostRegister(ctx context.Context, s *Server, conn *connState, frame c
 	}
 	// 宿主起来 = 这个会话真的被使用了（真实活动，写 LastActiveAt）。
 	s.noteActivity(ctx, lease.SessionID)
+	// 宿主换代：上一任的运行期事实作废（running 不落盘、不跨宿主代存活）。
+	// 不在这里清，新宿主第一次观察到空闲会被误判成"跑完了"（假绿点）。
+	if s.statusLedger != nil {
+		s.statusLedger.ResetRunning(lease.SessionID)
+	}
 	// v26 C-3：宿主自我钉住（Dot master 宿主从 spec 读到自己是谁的那一刻就
 	// 注定不进 LRU 候选）。判据复用 applyUserPinned 这一份记账；写失败**不拒绝
 	// 注册**（宿主已经拿到租约，拒绝只会让它崩循环），但必须留下可查的日志——
@@ -403,17 +408,24 @@ func handleHostEventPublish(ctx context.Context, s *Server, _ *connState, frame 
 	if refusal := s.fenceWrite(ctx, arbiter, upid); refusal != nil {
 		return nil, refusal
 	}
-	result, err := apphub.PublishHostLiveEvents(ctx, s.opts.Push, upid, params.Events, s.opts.Now().UTC())
+	// 展示状态事实（未读 / 模型原因失败 / 运行态观察）由板**消费**：它们是目录读面的
+	// 事实来源，不是会话时间线内容。其余事件才进 live lane。
+	forwarded, consumed := s.applySessionStatusFacts(upid.SessionID, params.Events)
+	if len(forwarded) == 0 {
+		return &contracthub.HostEventPublishResult{Accepted: consumed}, nil
+	}
+	result, err := apphub.PublishHostLiveEvents(ctx, s.opts.Push, upid, forwarded, s.opts.Now().UTC())
 	if err == nil {
-		live := make([]contracthub.HostEvent, 0, len(params.Events))
-		for _, event := range params.Events {
+		result.Accepted += consumed
+		live := make([]contracthub.HostEvent, 0, len(forwarded))
+		for _, event := range forwarded {
 			live = append(live, contracthub.HostEvent{
 				Kind: event.Kind, At: event.At, Payload: event.Payload,
 			})
 		}
 		s.noteLiveFacts(ctx, upid.SessionID, live)
 		// 纯观测面：SEELEX_LIVE_EVENT_PROBE=1 时逐事件打一行有界诊断；未设时空转。
-		s.probeLiveEventPublish(upid, params.Events, result.DeliverySeq)
+		s.probeLiveEventPublish(upid, forwarded, result.DeliverySeq)
 		return &result, nil
 	}
 	var failure *apphub.HostPublishFailure
@@ -502,6 +514,10 @@ func handleHostDeregister(ctx context.Context, s *Server, conn *connState, frame
 	// 宿主退场：易失记账（回合/审批/子会话）随之失效，索引收敛成 dormant。
 	// 不清就会留下"这个会话还在跑"的谎话，让它永远躲过 LRU。
 	s.residency.Clear(upid.SessionID)
+	if s.statusLedger != nil {
+		// 运行期观察同样属于"那一任宿主"，退场即作废。
+		s.statusLedger.ResetRunning(upid.SessionID)
+	}
 	s.markDormant(ctx, upid.SessionID)
 	return &hostDeregisterResult{SessionID: upid.SessionID, Epoch: upid.Epoch, Released: true}, nil
 }
@@ -687,6 +703,11 @@ func (s *Server) dropHost(conn *connState) {
 	// 留一行"看起来还在承载"的幽灵比没有这一行更坏（读的人会去找一个不存在的 pid）。
 	for _, sessionID := range emptied {
 		s.forgetHost(sessionID)
+		// 崩溃/断连时没有 deregister：这条连接是那一任宿主最后的证据，运行期
+		// 观察必须随之作废，否则侧栏会一直显示"进行中"。
+		if s.statusLedger != nil {
+			s.statusLedger.ResetRunning(sessionID)
+		}
 	}
 	if len(emptied) > 0 {
 		s.signalIdleHub()

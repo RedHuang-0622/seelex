@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
 // 索引项校验判据（Go 侧 sentinel，不属于线上 13 个协议错误码）。
@@ -267,6 +269,11 @@ type FrontendEntry struct {
 // §6.3）：来源 = 子进程 host.register 的 parent_upid + host.subsession.spawned；
 // 进度由 host.subsession.progress 的推送更新它，**不进** host.append 事件库。
 // 它同样满足"索引只放可重建的字段"：空 = 老数据 / 该会话没有子进程，都合法。
+//
+// Status / ApprovalCount / Unread / FailureKind 是 `session.list` / `board.state` 的
+// **读时投影**（2026-12-10 状态事实 owner 收口）：Hub 在返回索引行时从驻留事实与
+// 状态账本叠上来，**不写回索引**。四格全部可选：缺字段 = 老 hub / 未上报（前端退化为
+// 灰点），绝不是"空闲/无未读"的断言。
 type SessionEntry struct {
 	SessionID       string              `json:"session_id"`
 	UPID            UPID                `json:"upid"`
@@ -280,6 +287,15 @@ type SessionEntry struct {
 	SubsessionCount int                 `json:"subsession_count"`
 	Subsessions     []SubsessionSummary `json:"subsessions,omitempty"`
 	IsSubsession    bool                `json:"is_subsession,omitempty"`
+	// Status 是会话的**可见状态**（dto.SessionStatus 词表）：审批 > 运行 > 空闲。
+	// 它由 hub 从驻留事实派生，不是宿主进程状态机（State）的翻译。
+	Status dto.SessionStatus `json:"status,omitempty"`
+	// ApprovalCount 是本会话当前待批审批数（驻留事实的计数投影）。
+	ApprovalCount int `json:"approval_count,omitempty"`
+	// Unread 是账本里"跑完但未读"的持久事实（跨 hub 重启存活）。
+	Unread bool `json:"unread,omitempty"`
+	// FailureKind 是账本里"上一轮模型原因失败"的分类；空 = 没有。
+	FailureKind string `json:"failure_kind,omitempty"`
 }
 
 // Validate 校验索引行的形状：会话 ID 必须与 UPID 同源，状态必须在词表内，

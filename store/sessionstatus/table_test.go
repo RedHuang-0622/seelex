@@ -1,6 +1,7 @@
 package sessionstatus
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"sync"
@@ -202,6 +203,81 @@ func TestUnboundTableIsMemoryOnly(t *testing.T) {
 	if record, ok := table.Get("s-1"); !ok || !record.Unread {
 		t.Fatalf("内存模式应保留事实：%+v", record)
 	}
+}
+
+// Facts 是端口的读形状：与 Get 同一份判据，不存在时报 ok=false。
+func TestFactsProjectsGet(t *testing.T) {
+	table := NewTable("")
+	table.NoteChat("s-1", true, false, "")
+	table.NoteChat("s-1", false, false, "timeout")
+	unread, failureKind, ok := table.Facts("s-1")
+	if !ok || !unread || failureKind != "timeout" {
+		t.Fatalf("Facts = (%v, %q, %v)", unread, failureKind, ok)
+	}
+	if _, _, ok := table.Facts("s-absent"); ok {
+		t.Fatal("没有记录的会话不该报 ok")
+	}
+	var nilTable *Table
+	if _, _, ok := nilTable.Facts("s-1"); ok {
+		t.Fatal("nil 表不该报 ok")
+	}
+}
+
+// Forget 幂等：没有事实时不再写第二份墓碑（hub 与宿主删除可能各报一次）。
+func TestForgetIsIdempotent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session-status.jsonl")
+	table := NewTable(path)
+	if table.Forget("s-absent") {
+		t.Fatal("没有事实的会话 Forget 不该报告变化")
+	}
+	table.NoteChat("s-1", true, false, "")
+	table.NoteChat("s-1", false, false, "")
+	if !table.Forget("s-1") {
+		t.Fatal("有事实的会话 Forget 应报告变化")
+	}
+	if table.Forget("s-1") {
+		t.Fatal("重复 Forget 不该再报告变化（幂等）")
+	}
+	if err := table.Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	tombstones := 0
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		if bytes.Contains(line, []byte(`"deleted":true`)) {
+			tombstones++
+		}
+	}
+	if tombstones != 1 {
+		t.Fatalf("墓碑行应恰好一条，实得 %d：%s", tombstones, data)
+	}
+}
+
+// 宿主换代：ResetRunning 只清运行期事实，不动已落账的未读/失败。
+func TestResetRunningKeepsPersistedFacts(t *testing.T) {
+	table := NewTable("")
+	table.NoteChat("s-1", true, false, "")
+	if !table.Running("s-1") {
+		t.Fatal("前置：运行期事实应为 true")
+	}
+	table.NoteChat("s-1", false, false, "")
+	if table.Running("s-1") {
+		t.Fatal("终态后运行期事实应为 false")
+	}
+	table.NoteChat("s-1", true, false, "")
+	table.ResetRunning("s-1")
+	if table.Running("s-1") {
+		t.Fatal("ResetRunning 应清掉运行期事实")
+	}
+	record, ok := table.Get("s-1")
+	if !ok || !record.Unread {
+		t.Fatalf("ResetRunning 不得动已落账的未读事实：%+v ok=%v", record, ok)
+	}
+	var nilTable *Table
+	nilTable.ResetRunning("s-1") // nil 安全
 }
 
 // nil 安全：未装配账本时所有入口都是空操作。

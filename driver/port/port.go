@@ -33,6 +33,7 @@ import (
 	"encoding/json"
 	"time"
 
+	contractdto "github.com/RedHuang-0622/seelex/contract/dto"
 	contracthub "github.com/RedHuang-0622/seelex/contract/hub"
 )
 
@@ -41,14 +42,22 @@ import (
 // State / BusyReasons 只用于展示与「能不能淘汰」的提示，驱动不得据此推断写权：
 // 写权只由租约决定。LastSeq 是**已落盘**的最后一条事件序号，观察者按
 // (SessionID, Seq) 去重时必须与推送 seq 同一口径。
+//
+// Status / ApprovalCount / Unread / FailureKind 是板侧**读时投影**的状态事实
+// （2026-12-10 F4：hub 是唯一 owner）。零值 = 板子没给（旧 hub / 未上报），
+// 驱动必须原样透传"没有事实"（灰点），不得补一个 idle 或 false。
 type SessionSummary struct {
-	SessionID    string
-	Title        string
-	State        string
-	LastSeq      uint64
-	UpdatedAt    time.Time
-	LastActiveAt time.Time
-	BusyReasons  []string
+	SessionID     string
+	Title         string
+	State         string
+	LastSeq       uint64
+	UpdatedAt     time.Time
+	LastActiveAt  time.Time
+	BusyReasons   []string
+	Status        contractdto.SessionStatus
+	ApprovalCount int
+	Unread        bool
+	FailureKind   string
 }
 
 // TurnRequest 是一条输入（`turn.on`）。

@@ -41,17 +41,13 @@ const (
 	// M4/M6 角色拆分后单入口闭包已严格收缩：sessiond=176（基线 179），dot-sessiond=174（基线 179）。
 	// 三条上限只许收缩，不许上调。
 	//
-	// 2026-12-10 唯一例外（session 状态点批次 486be70c）：`store/sessionstatus`
-	// （逐会话未读 / 模型失败事实的 append-only 账本）进入两个二进制的闭包——回合
-	// 终态要写它、目录投影要读它，它是**状态事实的 owner，不是可绕过的落盘细节**。
-	// 按"新增登记是例外，不是常态"把三条上限各 +1（并集 180→181、sessiond 176→177、
-	// dot-sessiond 174→175），allowlist 同步登记一条。
-	// **删除里程碑**：当侧栏状态点改为经 `application` 的只读投影消费（sessionstatus
-	// 不再被 `infra/sessiond` / `infra/dot-sessiond` 的闭包直接触达）时，删 allowlist
-	// 条目并把三条上限一起降回。
-	sessiondClosureMax          = 181
-	sessiondBinaryClosureMax    = 177
-	dotSessiondBinaryClosureMax = 175
+	// 2026-12-10 状态点批次 486be70c 曾把 `store/sessionstatus` 登记进闭包（+1）。
+	// 2026-12-11 F4 已走完删除里程碑：状态事实账本改由 hub 唯一装配（sessiond 只
+	// 上报观察），`store/sessionstatus` 不再被两个二进制触达——allowlist 条目已删，
+	// 三条上限降回 180 / 176 / 174。再往 sessiond 里塞账本会被这条门禁直接点名。
+	sessiondClosureMax          = 180
+	sessiondBinaryClosureMax    = 176
+	dotSessiondBinaryClosureMax = 174
 )
 
 // sessiondTestOnlyPackages 是**只许出现在测试编译单元里**的包（2026-12-04 实测：

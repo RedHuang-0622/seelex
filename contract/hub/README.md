@@ -24,7 +24,8 @@
 | `lease.go` | 宿主租约时长与续租节奏的唯一常量：`LeaseTTL`、`HeartbeatInterval`。 |
 | `tool_record_reads.go` | P1 分组读面的请求/回执形状：tool record、tool reference、role session。 |
 | `account_reads.go` | 账户非秘密读/选择形状与 `workspace.read{op}` 聚合形状。 |
-| `board.go` | `SessionState` 六态、`BusyReason` / `PinReason` 五条不可淘汰理由（D14）、`ObservationFilter`、`Observation`、`SessionEntry` |
+| `board.go` | `SessionState` 六态、`BusyReason` / `PinReason` 五条不可淘汰理由（D14）、`ObservationFilter`、`Observation`、`SessionEntry`（含 2026-12-11 F4 的可选读时投影格 `status` / `approval_count` / `unread` / `failure_kind`；缺字段 = 没有事实，不是"空闲/未读=false"） |
+| `hostevents.go` | 宿主事件词表与 `HostEvent` 形状；F4 增三种**板消费型**观察：`session.status`（`SessionStatusObservation`）、`session.status.viewed`、`session.status.forget`——它们进状态账本，不进会话时间线 |
 | `errors.go` | 13 个协议错误码 + `ProtocolError{code,message,remedy,data}`；本地拒绝码 `UNKNOWN_METHOD` 不在 13 个之内 |
 | `methods.go` | §3 四张表的方法常量与方向查询（驱动↔板、宿主↔板），未知方法一律拒绝 |
 | `frame.go` | 一行一条 JSON：`v/id/method/params/result/error`；未知字段忽略、未知方法显式拒绝、`MaxFrameBytes = 4MiB` |

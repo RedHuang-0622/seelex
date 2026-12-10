@@ -207,17 +207,42 @@ export function createSessionStatusTable() {
     return true;
   }
 
+  // writeRows 把**目录行**（权威 session.list 行）写进表。
+  //
+  // 兼容规则（新旧 hub 的区分）：新 hub 的读时投影**总是**同时产出 status /
+  // approval_count / unread / failure_kind 四格（状态事实 owner = hub）。因此
+  // `status` 在场就表示"这一行来自会算状态事实的板"，此时缺省的 unread /
+  // failure_kind 是**真正的空值**（跑完看过 / 没有失败），必须清掉旧值——否则
+  // 用户重试清空 failure_kind 后红点永远不消失（wire 用 omitempty，空值不上线）。
+  //
+  // 旧 hub / 未上报的行没有 status：缺字段只表示"这条事实没提"，保留实时增量
+  // 合并出的值（灰点），不伪造。
   function writeRows(rows) {
     let written = 0;
     for (const row of Array.isArray(rows) ? rows : []) {
       if (!row || typeof row !== "object") continue;
-      const ok = write(row.id, {
-        status: row.status,
-        approvalCount: row.approval_count !== undefined ? row.approval_count : row.approvalCount,
-        unread: row.unread,
-        failureKind: row.failure_kind !== undefined ? row.failure_kind : row.failureKind
-      });
-      if (ok) written += 1;
+      const authoritative = row.status !== undefined;
+      const facts = { status: row.status };
+      if (authoritative) {
+        // 四格一起给出：缺省 = 空值（0 / false / ""），显式覆盖旧值。
+        facts.approvalCount = row.approval_count !== undefined
+          ? row.approval_count
+          : row.approvalCount !== undefined ? row.approvalCount : 0;
+        facts.unread = Boolean(row.unread);
+        facts.failureKind = failureKindOf({
+          failureKind: row.failure_kind !== undefined ? row.failure_kind : row.failureKind
+        });
+      } else {
+        // 旧板子：只提交它真的带来的格，缺字段保留既有值。
+        if (row.approval_count !== undefined || row.approvalCount !== undefined) {
+          facts.approvalCount = row.approval_count !== undefined ? row.approval_count : row.approvalCount;
+        }
+        if (row.unread !== undefined) facts.unread = row.unread;
+        if (row.failure_kind !== undefined || row.failureKind !== undefined) {
+          facts.failureKind = row.failure_kind !== undefined ? row.failure_kind : row.failureKind;
+        }
+      }
+      if (write(row.id, facts)) written += 1;
     }
     return written;
   }

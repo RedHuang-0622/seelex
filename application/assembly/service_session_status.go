@@ -72,11 +72,14 @@ func (service *Service) enrichSessionStatusFacts(rows []model.SessionInfo) []mod
 	return rows
 }
 
-// syncSessionStatus 把一次权威 ChatState 观察对齐到账本，并串行落表。
+// syncSessionStatus 把一次权威 ChatState 观察对齐到账本（或上报给 hub 托管的账本）。
 //
 // 调用点：`publishChatStateFor`（每一次 chat 状态变化之后、**锁外**）——回合开始
 // （用户重试/又发一条 → 红点立刻消失）与回合终态（后台会话跑完 → 未读；模型原因
-// 失败 → 红点）都从这里进账本，不新增第二个写入点。
+// 失败 → 红点）都从这里进入状态事实通道，不新增第二个观察点。
+//
+// 落盘归属装配注入：F4 起生产 sessiond 的端口是"上报观察"（hub 是唯一写者），
+// `Flush` 只在账本就在本进程的装配（单进程测试/旧嵌入）里非 nil。
 //
 // 分类只认 `chat.Error` 的文本：它就是本次回合终态错误 `turnErr.Error()` 的原样
 // 投影，而 `ClassifyProviderFailure` 本身就是文本判据——在这里再拿一次原始 error

@@ -87,6 +87,13 @@ func handleSessionDelete(ctx context.Context, s *Server, _ *connState, frame con
 		return nil, protocolError(LocalCodeReadFailed, "删除索引行失败: "+err.Error(),
 			"索引是派生数据；存储已删除，重启后扫盘自愈")
 	}
+	// 账本墓碑（F4）：删除即清绿点/红点。管理操作不再依赖"执行删除的那个 sessiond"
+	// 顺手 Forget——休眠会话根本没有宿主进程，但它那一格事实也必须消失。
+	if s.statusLedger != nil && s.statusLedger.Forget(sessionID) {
+		if err := s.statusLedger.Flush(); err != nil {
+			s.logf("session.delete 后账本落墓碑失败（session=%s）：%v", sessionID, err)
+		}
+	}
 	// Dot 聚合不变式（v26）：master 会话删除 ⇒ Dot 置 unbound。判据来源只有
 	// 这里（会话删除的 owner）；解绑失败不回滚删除（会话已经没了），但必须留痕
 	// ——一个 bound 却没有 master 的 Dot 会骗过 dot.start 的唯一性检查。

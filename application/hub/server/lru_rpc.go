@@ -244,6 +244,9 @@ func handleHostApprovalOpen(ctx context.Context, s *Server, _ *connState, frame 
 	// 待决项的可读投影：没有它，驱动只能显示"等你审批"四个字，
 	// interaction.answer 也就没有合法选项可传（人拍不了板）。
 	s.residency.NotePrompt(upid.SessionID, params.DecisionID, params.Interaction)
+	// 目录行的 approval_count/status 变了：通知显示面重读（同一份合并窗口，
+	// 与状态事实共用；不新增第二种广播）。
+	s.scheduleStatusBroadcast(upid.SessionID)
 	s.logf("approval.open: session=%s decision=%s durable=%v", upid.SessionID, params.DecisionID, durable)
 	return map[string]any{
 		"pinned": true, "reason": string(contracthub.BusyReasonAwaitingApproval), "durable": durable,
@@ -268,6 +271,7 @@ func handleHostApprovalClosed(ctx context.Context, s *Server, _ *connState, fram
 	s.residency.NoteApproval(upid.SessionID, params.DecisionID, false)
 	// 结案：待决项的投影必须一起消失，否则驱动会拿到一条已经无效的决策点。
 	s.residency.ClearPrompt(upid.SessionID, params.DecisionID)
+	s.scheduleStatusBroadcast(upid.SessionID)
 	s.logf("approval.closed: session=%s decision=%s option=%s durable=%v",
 		upid.SessionID, params.DecisionID, params.OptionID, durable)
 	return map[string]any{"pinned": false, "durable": durable}, nil

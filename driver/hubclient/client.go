@@ -485,22 +485,13 @@ func (c *Client) ListSessions(ctx context.Context) ([]port.SessionSummary, error
 	}
 	summaries := make([]port.SessionSummary, 0, len(listed.Sessions))
 	for _, entry := range listed.Sessions {
-		busy := make([]string, 0, len(entry.BusyReasons)+len(entry.PinReasons))
-		for _, reason := range entry.BusyReasons {
-			busy = append(busy, string(reason))
-		}
+		// 字段映射只有 summaryOf 一份；session.list 额外把 pin 理由并进 BusyReasons
+		// （pin 回执不带这一格——那边的 UI 只用 Pinned 布尔，列表提示才需要理由）。
+		summary := summaryOf(entry)
 		for _, reason := range entry.PinReasons {
-			busy = append(busy, string(reason))
+			summary.BusyReasons = append(summary.BusyReasons, string(reason))
 		}
-		summaries = append(summaries, port.SessionSummary{
-			SessionID:    entry.SessionID,
-			Title:        entry.Title,
-			State:        string(entry.State),
-			LastSeq:      entry.LastSeq,
-			UpdatedAt:    entry.UpdatedAt,
-			LastActiveAt: entry.LastActiveAt,
-			BusyReasons:  busy,
-		})
+		summaries = append(summaries, summary)
 	}
 	return summaries, nil
 }

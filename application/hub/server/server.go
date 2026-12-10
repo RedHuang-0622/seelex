@@ -153,6 +153,16 @@ type Options struct {
 	// SessionResidency is the board-side busy/residency unit, injected by the
 	// composition root.
 	SessionResidency apphub.SessionResidency
+	// SessionStatus 是 hub 唯一拥有的**展示状态事实账本**（未读 / 模型原因失败）
+	// 与驻留计数的注入口（F4：hub 是唯一写者与 owner）。
+	//
+	// nil = 未装配（纯传输测试 / 旧装配）：session.list 的行不带 unread/failure_kind，
+	// 状态点退化为只按 status 上色——不伪造。宿主上报的 `session.status*` 事件在
+	// nil 时仍被消费（不冒充成会话时间线事件），只是没有账本可写。
+	SessionStatus apphub.SessionStatusLedger
+	// StatusBroadcastInterval 是状态事实广播的**合并窗口**（F4）。
+	// 0 = DefaultStatusBroadcastInterval；<0 = 不合并（逐条立即广播，仅测试用）。
+	StatusBroadcastInterval time.Duration
 	// BoardPresence is the observability projection unit, injected by the
 	// composition root.
 	BoardPresence apphub.BoardPresence
@@ -253,6 +263,8 @@ type Server struct {
 	settings         apphub.SettingsOwner
 	reclaimer        apphub.SubsessionReclaimer
 	dataDeleter      apphub.SessionDataDeleter
+	statusLedger     apphub.SessionStatusLedger
+	statusBroadcast  *statusBroadcast
 	manageFrontends  bool
 	frontendKiller   func(pid int) error
 	frontends        map[*connState]frontendBinding
@@ -349,6 +361,8 @@ func New(opts Options) (*Server, error) {
 	s.settings = opts.Settings
 	s.reclaimer = opts.SubsessionReclaimer
 	s.dataDeleter = opts.SessionDataDeleter
+	s.statusLedger = opts.SessionStatus
+	s.statusBroadcast = newStatusBroadcast(opts.StatusBroadcastInterval)
 	s.manageFrontends = opts.ManageFrontendLifecycle
 	s.frontendKiller = opts.FrontendKiller
 	s.frontends = make(map[*connState]frontendBinding)
@@ -418,6 +432,14 @@ func (s *Server) Close() error {
 		// 先停定时扫描：Shutdown 之后不该再有"该淘汰谁"的判定去 drain 宿主。
 		// 它必须在等连接之前停——sweep 里的 drain/kill 会往连接上写帧。
 		s.stopSweepTimer()
+		s.statusBroadcast.stop()
+		if s.statusLedger != nil {
+			// 串行落表的最后一次机会：状态事实是可选事实，落不下去不阻塞关闭，
+			// 但必须出声（下一次 Load 会从最后一条成功落盘的记录开始）。
+			if err := s.statusLedger.Flush(); err != nil {
+				s.logf("status ledger flush on close failed: %v", err)
+			}
+		}
 		s.mu.Lock()
 		s.closed = true
 		pending := make([]io.Closer, 0, len(s.conns))

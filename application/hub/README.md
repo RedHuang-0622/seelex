@@ -17,6 +17,8 @@ epoch 持久化——那些分别属于 `wi-p3-lru`、`wi-p1-push`、`wi-p0-leas
 | `ObserverRegistry` | `Register/Get/Ack/Unregister/List` | 同 ID 重复登记 `ErrObserverExists`；`Ack` 只前进（乱序旧 seq 不回退游标） |
 | `HostDirectory` | `Bind/Unbind/Lookup/List` | 一会话一宿主；换宿主 `ErrHostConflict`；旧 epoch `Unbind` → `ErrLeaseStale` |
 | `EditForker` | `CreateFork/DeleteFork` | 父 sessiond 只返回已校验的 fork plan；板在自身全权写作用域创建 child、绑定父工作区，并在失败路径清理 |
+| `SessionResidency` | `Reasons/ApprovalCount/NoteTurnEvent/…` | 五条不可淘汰理由的唯一持有者；`ApprovalCount` 是运行期记账 ∪ 盘上重建身份的并集（只服务读面计数） |
+| `SessionStatusLedger` | `NoteChat/MarkViewed/Forget/Flush/Facts/Running/ResetRunning` | 展示状态事实的**唯一账本**（实现 `store/sessionstatus`，由 `boot/hubapp` 装配）；hub 是唯一写者，sessiond 只上报观察（F4） |
 
 端口错误与协议错误码是两套东西：端口回答"为什么失败"，`contract/hub` 的 13 个 code 回答
 "回给对端的 `error.code` 是什么"；P1 的 RPC 层负责映射（`ErrLeaseHeld → LEASE_HELD` 等）。

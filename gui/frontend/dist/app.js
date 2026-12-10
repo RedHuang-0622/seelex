@@ -1189,6 +1189,12 @@ const client = createGUIClient({
     if (payload.kind === "deleted" && payload.session_id) {
       refresh({ scroll: false }).catch(showToast);
     }
+    // hub 的状态事实账本变了（F4）：后台会话跑完/失败/开始跑，目录行的事实随之
+    // 变化。广播只带"哪些会话变了"，权威事实仍在 session.list 行里——这里只重拉
+    // 快照，不从广播载荷推状态（不新增第二份事实通道）。
+    if (payload.kind === "sessions.changed") {
+      refresh({ scroll: false }).catch(showToast);
+    }
     if (payload.kind === "dot.board.worker_settled") {
       const currentDot = (dotPanelDots || []).find(entry => entry?.id === dotPanelSelectedID);
       if (currentDot) {

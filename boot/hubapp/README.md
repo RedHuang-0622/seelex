@@ -14,6 +14,11 @@ owner、观察者、debug 面、hub-owned tray 和关闭顺序。托盘只管理
 ## 文件结构与核心实现
 
 - `hub.go`：HubApp 生命周期。
+- `session_status_ledger.go`（F4）：展示状态事实账本的**唯一装配点**——
+  数据根下的 `session-status.jsonl`（`store/sessionstatus.FileName`），启动时 `Load`
+  读回未读/失败事实，注入 `hubsrv.Options.SessionStatus`。hub 是唯一写者与 owner；
+  sessiond 只上报 `session.status*` 观察（结构门禁：
+  `e2e/session_status_single_writer_test.go`）。
 - `hub_dots.go`：Dot 注册表装配（v26/M2）：`apphub.DotRegistry` 端口的真实现，
   落 `<数据根>/dots/<dot_id>/dot.json` 与 `dots/_audit/dot-events.jsonl`（store/dot）；
   业务判据（渠道防串线 / master 唯一 / N4 上限）在端口实现里，hub 处理器只翻译协议与会话活性。

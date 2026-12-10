@@ -69,3 +69,27 @@ func liveSourceSeq(event kernelevent.Event) uint64 {
 	}
 	return board.PersistedSeq
 }
+
+// PublishSessionFact 把一条**展示状态事实的观察**上报给板（F4）。
+//
+// 与 PublishLive 的分工：PublishLive 承载应用层语义事件（板原样扇出给驱动）；
+// 这里承载的是板要**消费**的观察面事实（`session.status` / `.viewed` / `.forget`），
+// 板把它喂给唯一账本，再广播"目录变了"。因此它不走应用事件白名单，也不落会话事件库。
+//
+// 跨会话上报直接丢弃：租约按会话授予，一个宿主进程只承载它自己的会话；把别人的
+// 事实挂到自己名下会让侧栏的绿/红点长在错误的行上（静默错比不收更坏）。
+func (bridge *LiveBridge) PublishSessionFact(kind, sessionID string, payload any) error {
+	if bridge == nil {
+		return nil
+	}
+	bridge.mu.RLock()
+	host, own := bridge.host, bridge.sessionID
+	bridge.mu.RUnlock()
+	if host == nil {
+		return ErrLiveBridgeUnbound
+	}
+	if own != "" && sessionID != "" && sessionID != own {
+		return nil
+	}
+	return host.publishLive(kind, payload, 0)
+}

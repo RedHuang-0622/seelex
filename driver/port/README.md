@@ -46,6 +46,9 @@ board 推送帧 ─> hubclient.Observe ─> chan Push ─> 驱动（按 Method �
 - 端口方法都收 `ctx`，取消只取消等待，不代表板上回合被中止（中止只有 `turn.off`）。
 - `PushLocalGap` 是**驱动本地**合成的标记，不是线上方法：收到它必须按 `FromCursor` / `LastSeq` 重注册补齐，不能把本地缺口当连续流。
 - 写权只由租约决定：`SessionSummary.State` / `BusyReasons` 只用于展示与「能不能淘汰」的提示。
+- `SessionSummary.Status/ApprovalCount/Unread/FailureKind` 是板侧读时投影的状态事实
+  （2026-12-11 F4）：逐字透传，缺字段 = 板子没给（旧 hub / 未上报），驱动**不得**补
+  `idle`/`false` 伪装事实。
 
 ## Review 指南
 

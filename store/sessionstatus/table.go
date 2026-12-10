@@ -13,6 +13,11 @@
 //   - 落表面 `Flush` 是**单写者**：一次把待落表按登记顺序拼成若干行、一次追加、
 //     一次 sync；失败保留待落表等下一次。串行、可重试、不丢。
 //
+// 拥有者与写者（2026-12-11 F4）：本包是**机制**，不是 owner。账本由 `boot/hubapp`
+// 装配成 hub 驻留的一个实例，`application/hub/server` 是唯一调用方（宿主上报
+// `session.status*` 与删除时写）；sessiond 不再构造本表、不写这个文件。
+// 结构门禁见 `e2e/session_status_single_writer_test.go`。
+//
 // 刻意不做：不推断"这一轮跑完了没有"（`running` 由调用方从权威 ChatState 喂进来）、
 // 不清理历史会话行（墓碑即删除），也不在这里做目录投影。
 package sessionstatus
@@ -40,6 +45,10 @@ type Record struct {
 	Deleted     bool      `json:"deleted,omitempty"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
+
+// FileName 是账本的文件名（`<store>/session-status.jsonl`，与 scheduled-tasks.jsonl
+// 同级）。**唯一一份**：hub 装配（唯一写者）与文档都引用这个常量，不再各自拼字面量。
+const FileName = "session-status.jsonl"
 
 // Table 是全局账本：内存 L1（`rows`）+ 串行落表队列（`order`）。
 type Table struct {
@@ -127,6 +136,17 @@ func (table *Table) Get(sessionID string) (Record, bool) {
 	return record, ok
 }
 
+// Facts 是 `Get` 的端口形状投影（未读、失败分类、是否存在）：板侧账本端口
+// （`application/hub.SessionStatusLedger`）由 `*Table` 结构满足，不在装配点再写
+// 一层适配器（AGENTS §8-4）。判据仍只有 `Get` 一份。
+func (table *Table) Facts(sessionID string) (unread bool, failureKind string, ok bool) {
+	record, ok := table.Get(sessionID)
+	if !ok {
+		return false, "", false
+	}
+	return record.Unread, record.FailureKind, true
+}
+
 // Snapshot 交一份 L1 副本（投影用；调用方不得持有内部 map）。
 func (table *Table) Snapshot() map[string]Record {
 	if table == nil {
@@ -141,6 +161,37 @@ func (table *Table) Snapshot() map[string]Record {
 	return out
 }
 
+// Running 读运行期事实（不落盘）。
+func (table *Table) Running(sessionID string) bool {
+	if table == nil {
+		return false
+	}
+	table.mu.Lock()
+	defer table.mu.Unlock()
+	return table.running[strings.TrimSpace(sessionID)]
+}
+
+// ResetRunning 清掉某会话的运行期事实（宿主换代时调用）。
+//
+// 为什么需要它：`running` 只用于识别"真终态转换"。它不落盘，但 hub 的账本比单个
+// 宿主进程活得久——上一任宿主在回合中途退出后，账本若仍记着 running=true，新宿主
+// 第一次观察到的空闲会被误判成"跑完了"（假绿点）。新宿主注册 = 上一任的运行期
+// 事实作废；新宿主会用自己的第一次观察重建。
+func (table *Table) ResetRunning(sessionID string) {
+	if table == nil {
+		return
+	}
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return
+	}
+	table.mu.Lock()
+	delete(table.running, id)
+	table.mu.Unlock()
+}
+
+// markLocked 是 `Table` 的**唯一**登记点（调用方持有 table.mu）：按 id 去重，
+// 保持首次登记顺序（落表顺序 = 登记顺序）。
 func (table *Table) markLocked(sessionID string) {
 	if _, queued := table.dirty[sessionID]; queued {
 		return
@@ -237,6 +288,9 @@ func (table *Table) MarkViewed(sessionID string) bool {
 }
 
 // Forget 删除一格（会话被删除）：墓碑行 + 内存里移除。
+//
+// 幂等：该 id 既没有账本行也没有运行期记账时返回 false（不写第二份墓碑）。
+// 删除路径可能被 hub 与宿主各上报一次，重复墓碑只会让 JSONL 变胖，没有语义价值。
 func (table *Table) Forget(sessionID string) bool {
 	if table == nil {
 		return false
@@ -247,6 +301,11 @@ func (table *Table) Forget(sessionID string) bool {
 	}
 	table.mu.Lock()
 	defer table.mu.Unlock()
+	_, hadRow := table.rows[id]
+	hadRunning := table.running[id]
+	if !hadRow && !hadRunning {
+		return false
+	}
 	delete(table.rows, id)
 	delete(table.running, id)
 	table.markLocked(id) // 落表时该 id 已无行 → 写墓碑
