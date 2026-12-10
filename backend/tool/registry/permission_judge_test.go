@@ -33,9 +33,9 @@ import (
 
 // judgeProbeTools 是矩阵用到的工具（全部在静态声明表里；名字与 decls.go 同源）。
 var judgeProbeTools = []string{
-	"read_file", "write_file", "bash", "subagent_manage",
+	"read_file", "write_file", "bash", "subagents_list", "subagents_kill",
 	"computer_click", "im_send", "memory_delete", "web_search",
-	"fork_subagents", "goal_plan", "subagent_dispatch", "team_plan", "team_dispatch", "task_complete",
+	"subagents_dispatch", "goal_plan", "subagent_dispatch", "team_plan", "team_dispatch", "task_complete",
 	"scheduled_task_manage",
 }
 
@@ -179,7 +179,7 @@ func TestJudgeMatrixMainPlane(t *testing.T) {
 		{label: "FSRead/Routine（根内）", tool: "read_file", argsJSON: `{"path":"a.txt"}`},
 		{label: "FSWrite/Routine（根内）", tool: "write_file", argsJSON: `{"path":"a.txt"}`},
 		{label: "FSWrite/Routine（根外）", tool: "write_file", argsJSON: `{"path":"../outside.txt"}`},
-		{label: "Proc/Routine（目标不可知）", tool: "subagent_manage", argsJSON: `{}`},
+		{label: "Proc/Routine（目标不可知）", tool: "subagents_kill", argsJSON: `{"handle":"bs-1"}`},
 		{label: "Proc/Dangerous（命令）", tool: "bash", argsJSON: `{"command":"npm install"}`},
 		{label: "Desktop/Dangerous", tool: "computer_click", argsJSON: `{}`},
 		{label: "Net/Irreversible + AlwaysAsk", tool: "im_send", argsJSON: `{}`},

@@ -8,9 +8,9 @@ func TestEnvironmentIsInjectedByAdapterNotExposedAsToolArgument(t *testing.T) {
 		WriteFileToolName: writeFileSchema(),
 		EditFileToolName:  editFileSchema(),
 		BashToolName:      bashSchema(),
-		bgManageToolName:  jobManageSchema(),
-		"bash_bg":         bashBgSchema(),
-	}
+		jobListToolName:   jobListSchema(),
+		jobOutputToolName: jobOutputSchema(),
+		"bash_bg":         bashBgSchema()}
 	for name, schema := range schemas {
 		properties, _ := schema["properties"].(map[string]interface{})
 		if _, exposed := properties["env"]; exposed {

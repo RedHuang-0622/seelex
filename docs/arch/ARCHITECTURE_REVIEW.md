@@ -35,7 +35,7 @@
 | 上下文生命周期基建 | `seelexctx/lifecycle` | `ContextActor[T]`, `BatchPipeline[T]`, `Storage[T]` | ~1 246 |
 | 持久化 | `store` | `Router`, `Repository` (4 backend), `DurableHistory`, `EventStore`, `SessionContextStore`, `ProjectRecord` | ~13 098 |
 | 会话 | `session` | `Manager`（薄封装 Seele `storage.Store`） | ~615 |
-| 桥接 | `seelebridge` | `Runtime`, `SeelexAgentNode`, `fork_subagents`, `plan_*`, `account_*`, `MCPStack` 装配 | ~11 716 |
+| 桥接 | `seelebridge` | `Runtime`, `SeelexAgentNode`, `subagents_dispatch`, `plan_*`, `account_*`, `MCPStack` 装配 | ~11 716 |
 | MCP 可观测 | `mcpstack` | `MCPStack` + 双栈（Interceptor/Snapshot/Provider/Prompt/Breaker） | ~1 569 |
 | 主入口 | `main.go`, `application_adapters.go` | `enginePort` (Reactor 适配) | ~2 000 |
 
@@ -292,7 +292,7 @@
 - `Runtime` 是 composition root：账号池 + Completer + StreamCompleter + Agent + 工具注册 + Seele 侧 session。
 - `enginePort` 是 application → framework 的窄适配（`application_adapters.go:27`）。
 - Plan 子代理：`SeelexAgentNode` 包装 `bridge.NewAgentFactory` 产物，Run 时把 NodeScope 注入 ctx；可见性策略 / 账号选择器 / 节点装配器都从 ctx 读取作用域与块——并行的子代理各得其域。
-- `fork_subagents` 把"DAG 知识"封装在工具内部，模型只传 id + goal——降低模型侧使用门槛（弱模型可用）。
+- `subagents_dispatch` 把"DAG 知识"封装在工具内部，模型只传 id + goal——降低模型侧使用门槛（弱模型可用）。
 
 **Confirmed 优点**
 - `RequirePlan/plan scope` 强制规划在 2026-08-01 作为失败设计移除（`plan_authority.go` 注释保留为教训），当前只保留自愿的 `plan_load`。

@@ -189,7 +189,7 @@ func TestSubagentTaskDeliveryCallbackInput(t *testing.T) {
 		"最大迭代轮数",
 		"单层派发边界",
 		"git add -A && git commit",
-		"fork_subagents",
+		SubagentsDispatchToolName,
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("charter missing %q:\n%s", want, joined)
@@ -249,7 +249,7 @@ func TestForkSubagentsFailurePropagationSmoke(t *testing.T) {
 // TestForkSummaryKeeps2000ChineseRunes 汇总窗口按“字”计数：2000 汉字结论
 // 完整保留（不再被 160 字节/行截断）。
 //
-// 2026-10-01：fork_subagents 改为作业化派发后，汇总节点不再进模型的返回（模型按句柄
+// 2026-10-01：subagents_dispatch 改为作业化派发后，汇总节点不再进模型的返回（模型按句柄
 // 取回各子代理**完整产出**），汇总窗口因此按纯函数钉住——它是 summary 节点的性质，
 // 不是 fork 工具的返回形状。
 func TestForkSummaryKeeps2000ChineseRunes(t *testing.T) {

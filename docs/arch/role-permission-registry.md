@@ -31,7 +31,7 @@
 | `rw_session` | 写簇：本会话可变 transcript | `session` | 已实现 |
 | `rw_desktop` | 写簇：共享外设（一块桌面） | `computeruse` | 已实现 |
 | `ctl` | 叫停 loop 簇：结束 / 挂起 / 派生 / 装载执行结构 | `control` | 已实现 |
-| `bash` | 命令执行簇：`bash` / `bash_bg` / `bg_manage` | `Bash` | 已实现 |
+| `bash` | 命令执行簇：`bash` / `bash_bg` / `job_*` | `Bash` | 已实现 |
 
 纪律：
 

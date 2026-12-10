@@ -142,7 +142,7 @@ PROBE 2 的判据本身换过两次口径，这一段记录的是**撤销**而�
 并且本轮把它的**适用范围**写成代码里的显式声明，因为"fork 会按 ref 裁剪可达集合"这句话只对
 两种 fork 里的一种成立：
 
-| | 会话分叉 ForkSession（`/fork`、GUI `ForkSessionLatest`） | 子代理派发 ForkSubagent（`fork_subagents`） |
+| | 会话分叉 ForkSession（`/fork`、GUI `ForkSessionLatest`） | 子代理派发 ForkSubagent（`subagents_dispatch`） |
 |---|---|---|
 | 落盘形态 | 独立项目级会话 + tool-results 整通道物理复制 | `subagent_<hash>/` 子树，**不建独立 blob 目录**、大工具输出引用主会话 `big_tool_result`（T-FK-05/06） |
 | refs 索引 | 子会话自己的索引，读路径**强制**校验（`ReadToolResult` 对不在索引里的 ref → not-exist） | 派发链不经过 `PrepareFork`，没有"按 ref 裁剪"这一步 |

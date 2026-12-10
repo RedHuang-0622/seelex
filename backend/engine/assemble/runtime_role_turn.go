@@ -38,7 +38,7 @@ package assemble
 // 状态（A07，2026-10-15；权限 v2 S3a 2026-11-22 更新）：本层是**活动执行链**。
 // `runRoleRound` 的两个消费者（leader 派发的 worker 作业 / ADVISOR 评审）都活着，
 // 起手的 `WithDelegatedExecution`（按构造携带派工单：零审批卡 + 沙箱档）是权限与
-// 审批归属的边界；`teammateToolFace` 的 `fork_subagents` 硬移除同理。员工主体条目
+// 审批归属的边界；`teammateToolFace` 的 fork 入口硬移除同理。员工主体条目
 // （emp_<role>）与逐格授权已随主体层删除。业务上消失的只有"员工库登记 / 入职面板 /
 // 席位轮转"这些**入口与调度**，不是角色执行与权限本身。
 
@@ -490,7 +490,7 @@ func (r *Runtime) newRoleEngineWithHistory(sessionID, systemPrompt string, resum
 	sessionFactory := agentsession.New(agentsession.Deps{
 		Components: func() session.SessionComponents {
 			return session.SessionComponents{
-				// Agent 是 teammate 工具面：在框架 Agent 之上硬移除 fork_subagents。
+				// Agent 是 teammate 工具面：在框架 Agent 之上硬移除 subagents_dispatch。
 				Agent:     teammateToolFace(r.agt),
 				Context:   context,
 				Telemetry: r.hook,
@@ -673,7 +673,13 @@ func (r *Runtime) RoleSessionIDs() []string {
 //     删不干净的检查点与孤儿作业（正是 D6 要堵的那条路）；
 //   - 需要并行广度时的正确做法是 **leader 多派几个 teammate**，而不是让 teammate
 //     再分叉。
-var teammateExcludedTools = []string{"fork_subagents"}
+//
+// 为什么 `subagents_dispatch` 也必须在这里（2026-12-10 工具面按动词拆分后新增）：
+// 它合并了 fork 派发与按工作项派发两条入口，**不带 `item` 时直通
+// `forkSubagentsHandler`**（见 runtime_subagents_tools.go 的分支）。只挡旧名等于
+// 留了第二扇门：teammate 改叫新名字就能嵌套分叉。判据是"这条路最终会不会 fork"，
+// 不是"工具叫什么"，所以凡是汇入 fork 的入口名都在这一张清单里。
+var teammateExcludedTools = []string{"subagents_dispatch"}
 
 // teammateAgent 是 teammate 角色会话的**工具面收窄层**：在框架 Agent 之上把
 // teammateExcludedTools 从可见面剔除，并在派发口直接拒绝（防手写调用绕过可见面）。

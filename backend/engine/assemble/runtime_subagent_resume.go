@@ -52,7 +52,7 @@ type subagentResumeState struct {
 	mu           sync.Mutex
 	notes        workunit.ResumeNotes
 	parentRepair func(sessionID string) error
-	// redispatch 覆盖“同键重跑”的传输实现（默认 DirectDispatch fork_subagents；
+	// redispatch 覆盖“同键重跑”的传输实现（默认 DirectDispatch subagents_dispatch；
 	// 测试与替换传输用）。与 parentRepair 同锁保护。
 	redispatch func(ctx context.Context, nodeID, goal string) (string, error)
 }
@@ -93,7 +93,7 @@ func (r *Runtime) clearSubagentResumeNote(nodeID string) {
 }
 
 // setSubagentRedispatchHook 覆盖同键重跑的传输实现（nil = 默认
-// DirectDispatch fork_subagents）。测试与替换传输用，不扩大公开契约。
+// DirectDispatch subagents_dispatch）。测试与替换传输用，不扩大公开契约。
 func (r *Runtime) setSubagentRedispatchHook(fn func(ctx context.Context, nodeID, goal string) (string, error)) {
 	if r == nil {
 		return
@@ -211,7 +211,7 @@ func (r *Runtime) ResumeSubagent(ctx context.Context, sessionID, nodeID string) 
 
 // ForkSubagents 直接派发一批子代理（自动化/冒烟入口）。
 //
-// 与模型调用 fork_subagents 走同一条执行链：fork DAG → 真实子代理会话
+// 与模型调用 subagents_dispatch 走同一条执行链：fork DAG → 真实子代理会话
 // （worktree/预算/skill 全走既有路径）→ summary 汇总 → 结论回流。它只是
 // 把"由模型决定派发"换成"由调用方指定派发"，不新增旁路；子代理依旧不是
 // AgentTeam 成员（AT1）。
@@ -239,7 +239,7 @@ func (r *Runtime) ForkSubagents(ctx context.Context, sessionID string, specs []d
 	if sessionID != "" {
 		ctx = seetelemetry.WithSessionID(ctx, sessionID)
 	}
-	return r.agt.DirectDispatch(ctx, "fork_subagents", string(args))
+	return r.agt.DirectDispatch(ctx, SubagentsDispatchToolName, string(args))
 }
 
 // resumeNoteRole 报告实际注入过的恢复说明 role（未注入 → 空串）。
@@ -413,7 +413,7 @@ func (p *subagentResumePort) Reexecute(ctx context.Context, unit resume.Unit, _ 
 		// 重新注入 ctx，绝不能落进 legacy 默认槽。
 		dispatchCtx = seetelemetry.WithSessionID(ctx, p.mainSessionID)
 	}
-	result, err := p.runtime.agt.DirectDispatch(dispatchCtx, "fork_subagents", string(args))
+	result, err := p.runtime.agt.DirectDispatch(dispatchCtx, SubagentsDispatchToolName, string(args))
 	if err != nil {
 		return resume.Outcome{}, err
 	}

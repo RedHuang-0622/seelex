@@ -28,7 +28,7 @@
 | [`2026-09-12-external-harness-comparison.md`](2026-09-12-external-harness-comparison.md) | External comparison: coding-agent harness mechanisms (late 2026) vs Seelex（外部机制矩阵，逐条附官方文档/repo 链接，2026-09-12） |
 | [`2026-09-14-seelex-thesis-proposal-v3.md`](2026-09-14-seelex-thesis-proposal-v3.md) | 开题报告 v3：面向软件工程任务的 Coding Agent Harness 设计与实现——以 Seelex 项目为例（**现行版**；v1/v2 已于 2026-10-15 文档治理中退役） |
 | [`2026-11-21-grokbot-frontend-and-permissions.md`](2026-11-21-grokbot-frontend-and-permissions.md) | Grok Bot（xAI 常驻 agent 团队）前端形态与权限模型调研：对话优先的信息架构（两行式线程列表 / 行内产物卡 / 可点开的子代理卡）、例行任务的运维模型与限额、Auto Review 默认由 agent 自审而用户只定 Ask-first 边界；含对 Seelex 工作台（注意力让位给结果）与权限裁决（用户不逐次拍板、master 自己审）的落地映射，附官方界面截图（2026-11-21） |
-| [`2026-09-17-fork-subagent-ownership-and-multiagent-orchestration.md`](2026-09-17-fork-subagent-ownership-and-multiagent-orchestration.md) | fork_subagents 的管理归属 + 多代理编排行业口径（2026-09-17） |
+| [`2026-09-17-fork-subagent-ownership-and-multiagent-orchestration.md`](2026-09-17-fork-subagent-ownership-and-multiagent-orchestration.md) | subagents_dispatch 的管理归属 + 多代理编排行业口径（2026-09-17） |
 | [`2026-09-30-goal-a2a-flow-and-techleader.md`](2026-09-30-goal-a2a-flow-and-techleader.md) | goal-a2a 现状流程 × 市面对照 × 更好的结合方式 × 更优 TechLeader 流程（2026-09-30） |
 | [`2026-10-02-compaction-record-and-failure-trace-survey.md`](2026-10-02-compaction-record-and-failure-trace-survey.md) | 上下文压缩 / 压缩失败的「记录与留痕」现状调研（2026-10-02） |
 | [`2026-10-05-teammate-plugin-assembly-external-research.md`](2026-10-05-teammate-plugin-assembly-external-research.md) | teammate 的「插件装配」——外部一手调研（2026-10-05） |

@@ -23,7 +23,7 @@ import (
 // maxAsyncDetailOutputBytes 是详情弹窗一次带回的输出窗口上限。
 //
 // 弹窗打开期间每 1.5s 拉一次：窗口放大就是按秒烧 IPC 带宽、按秒重绘 DOM。16KiB
-// 足够看住一条在跑的测试的"最后几屏"，完整日志仍走 LogPath 或 bg_manage(op=fetch)。
+// 足够看住一条在跑的测试的"最后几屏"，完整日志仍走 LogPath 或 job_output(handle, consume=true)。
 const maxAsyncDetailOutputBytes = 16 << 10
 
 // asyncJobHandle 解析作业行 ID（`async:<句柄>`）：不是作业行返回 false。

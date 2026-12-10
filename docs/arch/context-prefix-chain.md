@@ -112,7 +112,7 @@ plugins 装配 ── plugins/<plugin>/<skill>/SKILL.md
      同区、每轮重建，不进 system。
 
 API 轨道（请求级 schema 通道；每轮经可见性过滤后全量下发，不进消息文本、不参与压缩）：
-┌ tools: [read_file, grep_search, bash, …, plan_load, task_check_node, …, fork_subagents] ┐
+┌ tools: [read_file, grep_search, bash, …, plan_load, task_check_node, …, subagents_dispatch] ┐
 └── 装配点 T2：registry → Policy.Filter（子代理排除 + goal skill 门 + 插件 include/exclude）
             → agent bridge RegistryRuntime.VisibleTools → Seele session 每轮
             AssemblyRequest.Tools → seelexctx.Assemble 透传 → provider API ─────────────┘

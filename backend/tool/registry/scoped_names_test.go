@@ -37,7 +37,7 @@ func TestProjectScopedToolNameCoversExactlyTheRegisteredSet(t *testing.T) {
 // TestProjectScopedToolNameRejectsOthers：名单之外的（含大小写变体、前缀相似）一律不是——
 // 工具名是契约面，不做模糊匹配。
 func TestProjectScopedToolNameRejectsOthers(t *testing.T) {
-	for _, name := range []string{"", "Read_File", "read", "bash_bg", "read_batch", "team_plan", "bg_manage"} {
+	for _, name := range []string{"", "Read_File", "read", "bash_bg", "read_batch", "team_plan", "job_*"} {
 		if ProjectScopedToolName(name) {
 			t.Fatalf("%q 不该被判为项目作用域工具", name)
 		}

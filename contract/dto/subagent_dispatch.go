@@ -44,6 +44,10 @@ type SubagentDispatchItem struct {
 	MaxLoops    int                 `json:"max_loops,omitempty"`
 	ToolsPolicy string              `json:"tools_policy,omitempty"`
 	Plugins     []string            `json:"plugins,omitempty"`
+	// Worktree 请求为该子代理真建一份 git worktree 并把 cwd 绑进去。
+	// 只有当 operators 在 config/seele.yaml 设 subagents.worktree.enabled=true 时才允许出现，
+	// 否则入口整批拒绝（E_WORKTREE_NOT_PERMITTED）。
+	Worktree bool `json:"worktree,omitempty"`
 }
 
 // SubagentDispatchRequest is the unified dispatch payload for both ad-hoc

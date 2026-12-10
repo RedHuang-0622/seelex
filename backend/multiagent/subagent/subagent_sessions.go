@@ -386,7 +386,7 @@ func (s *SubagentSessions) handle(cmd subagentSessionCmd) {
 // （此前只有收口→删记录之间的几十毫秒窗口，正文以外的取证全没了）。
 //
 // 删除动作下沉到"这件事被认领或回收"的那一刻，两处：
-//   - fork 面没有 accept，等价事件是**作业销项**（`bg_manage(op=done)`）；
+//   - fork 面没有 accept，等价事件是**作业销项**（`job_close(handle)`）；
 //   - 兜底是会话清理（会话目录整体回收，记录随目录一起走）。
 func (s *SubagentSessions) finalizeLocked(nodeID string) {
 	if s.writer == nil || nodeID == "" {

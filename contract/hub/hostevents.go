@@ -159,7 +159,7 @@ type ApprovalDispositionPayload struct {
 
 // JobEventPayload 是 job.started / job.finished 的载荷。
 //
-// Handle 是作业句柄（与 bg_manage 的 handle 同一字面量）；Kind/Title 只给读面用
+// Handle 是作业句柄（与 job_* 的 handle 同一字面量）；Kind/Title 只给读面用
 // （"t3 秒的短作业在干什么"），不参与 busy 判定。State/ExitCode/TailSummary 在
 // job.finished 时携带执行体判定的终态摘要，供板侧与回填读面消费。
 type JobEventPayload struct {

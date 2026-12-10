@@ -89,10 +89,10 @@ var toolDeclRows = []ToolDeclRow{
 		},
 	},
 	{
-		// bg_manage 观测/取回/终止**本会话的作业**：管的是进程，不创建进程，
+		// job_* 观测/取回/终止**本会话的作业**：管的是进程，不创建进程，
 		// 也不写项目文件。
 		Package: "backend/tool/registry",
-		Tools:   []string{"bg_job_manage"},
+		Tools:   []string{"job_list", "job_output", "job_kill", "job_close"},
 		Decl: defaultpolicy.Decl{
 			Effect: defaultpolicy.Proc,
 			Risk:   defaultpolicy.Routine,
@@ -210,7 +210,7 @@ var toolDeclRows = []ToolDeclRow{
 		// agent"的授权。权限 v2 S2 起由 AlwaysAsk 表达（旧规则表已在 S3b 删除）；
 		// 名单仍是 policy.DelegationAskTools。
 		Package: "backend/engine/assemble",
-		Tools:   []string{"fork_subagents", "goal_plan", "subagent_dispatch"},
+		Tools:   []string{"goal_plan", "subagent_dispatch"},
 		Decl: defaultpolicy.Decl{
 			Effect:    defaultpolicy.FSWrite | defaultpolicy.Proc,
 			Risk:      defaultpolicy.Dangerous,
@@ -218,8 +218,39 @@ var toolDeclRows = []ToolDeclRow{
 		},
 	},
 	{
+		// 子代理域按动词拆分后的规范面（一个工具一个动词，权限按工具名分档）。
+		// dispatch 是委派点：任何档位都 ask first（AlwaysAsk），subagents_dispatch
+		// 沿用同一份判定。
 		Package: "backend/engine/assemble",
-		Tools:   []string{"subagent_manage"},
+		Tools:   []string{"subagents_dispatch"},
+		Decl: defaultpolicy.Decl{
+			Effect:    defaultpolicy.FSWrite | defaultpolicy.Proc,
+			Risk:      defaultpolicy.Dangerous,
+			AlwaysAsk: true,
+		},
+	},
+	{
+		// 只读枚举与取回：只读管理面，不推进游标、不销项。
+		Package: "backend/engine/assemble",
+		Tools:   []string{"subagents_list", "subagents_output"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSRead,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// 对话/settle 写会话与工作项状态：与 subagent_message / subagent_accept 同族。
+		Package: "backend/engine/assemble",
+		Tools:   []string{"subagents_send", "subagents_settle"},
+		Decl: defaultpolicy.Decl{
+			Effect: defaultpolicy.FSWrite,
+			Risk:   defaultpolicy.Routine,
+		},
+	},
+	{
+		// 终止/销项：管理执行体与现场（不创建进程、不写项目文件）。
+		Package: "backend/engine/assemble",
+		Tools:   []string{"subagents_kill", "subagents_close"},
 		Decl: defaultpolicy.Decl{
 			Effect: defaultpolicy.Proc,
 			Risk:   defaultpolicy.Routine,
@@ -343,7 +374,7 @@ var toolDeclRows = []ToolDeclRow{
 	},
 	{
 		// Dot 传唤另一 Dot 与群聊管理（v30 M2 二批，S08）：经本地 hub 建/复用会话并
-		// 投递开场白——属于本地多 Agent 控制面（与 fork_subagents / subagent_dispatch
+		// 投递开场白——属于本地多 Agent 控制面（与 subagents_dispatch / subagent_dispatch
 		// 同族：Effect=Proc, Risk=Dangerous, AlwaysAsk=true），在默认 confirm 档位下
 		// 走审批询问而非被 Net 沙箱硬拒绝。
 		Package: "boot/sessiondapp",
@@ -356,7 +387,7 @@ var toolDeclRows = []ToolDeclRow{
 	},
 	{
 		// 任务派发控制面（v30 M3，裁决 11/13/14，S13/S22/S23）：经本地 hub 派发
-		// Worker 会话、级联刹停在途工作、携人类锚点提权续跑。与 fork_subagents /
+		// Worker 会话、级联刹停在途工作、携人类锚点提权续跑。与 subagents_dispatch /
 		// subagent_dispatch 同属本地多 Agent 控制面（Proc + Dangerous + AlwaysAsk），
 		// 确保默认 confirm 档位下经用户确认即可派发，不被 Net 沙箱硬拒绝。
 		Package: "boot/sessiondapp",

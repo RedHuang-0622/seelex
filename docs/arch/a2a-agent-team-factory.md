@@ -123,7 +123,7 @@ TeamSpec
 subagent 是劳务派遣式的能力调用，**不是 AgentTeam 成员**（不参与群聊排序、floor、
 role draft、sequencer、成员表），生命周期语义等同于一个 tool call：
 
-- 派发 = assistant 发出 tool_call（`fork_subagents`/节点工具等）；
+- 派发 = assistant 发出 tool_call（`subagents_dispatch`/节点工具等）；
 - 运行中 = 工具正在执行，**只活跃在 task/worktable/子代理表格**；运行中的
   active 状态不写进 main 的 provider 历史；
 - 完成 = 结果以 tool result 回流 main；

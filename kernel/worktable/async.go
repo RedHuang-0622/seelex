@@ -136,7 +136,7 @@ func AsyncWorkStatus(state dto.AsyncState) string {
 //     有界末行）。这就是"回填的内容 = 表格的内容"：行还在，但它现在带着结果。
 //
 // 进上下文的字段仍然刻意收窄：不含日志路径、不含末行原文（摘要里的末行是**压成一行、
-// 限长**的采样）、不含时间戳。全文只走 bg_manage(op=fetch) 或 attachments 里的日志路径
+// 限长**的采样）、不含时间戳。全文只走 job_output(handle, consume=true) 或 attachments 里的日志路径
 // ——完成行随打点块每轮重播，塞全文就是按轮数线性烧 token。
 //
 // 有界：单行 ≤AsyncWorkMaxRows 条，块行数由调用方（workTableTraceBlockFor）按
@@ -210,11 +210,11 @@ func AsyncTraceLine(record dto.AsyncRunRecord, limits Limits) string {
 //
 // 为什么 teammate 作业也要进这块（2026-10-04）：它们的终态触发（triggerTeamworkJobCompletions）
 // **绝不唤醒忙会话**——leader 正在跑的时候，那条回执只能靠这一块被看见。少了它，忙碌期的
-// 完成回执就只能等 leader 自己想起来去 team_items / jobs_manage 问一遍。
+// 完成回执就只能等 leader 自己想起来去 team_items / subagents_* 问一遍。
 //
 // 与 async 行刻意分开两件事：
 //   - 行首打 `teamwork:<handle>`：句柄空间与 tools 那张表独立，取回工具也不同
-//     （jobs_manage vs bg_manage）——合并成同一种行，模型就会拿错工具；
+//     （subagents_* vs job_*）——合并成同一种行，模型就会拿错工具；
 //   - 只取**本会话**的行（与 AsyncTraceLines 同口径：打点块注入在组装请求的那个会话尾部）。
 func TeamworkTraceLines(records []dto.TeamworkJobCompletionRecord, sessionID string, limits Limits) []string {
 	lines := make([]string, 0, len(records))

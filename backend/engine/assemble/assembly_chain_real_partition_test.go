@@ -68,7 +68,7 @@ var realPartitionNames = []string{
 var realPartitionToolNames = []string{
 	"switch_plugin", "switch_mode", "get_time", "read_file", "grep_search", "glob",
 	"write_file", "edit_file", "bash",
-	"bash_bg", "web_search", "computer_screenshot", "team_plan", "bg_job_manage",
+	"bash_bg", "web_search", "computer_screenshot", "team_plan", "job_output",
 }
 
 // realPartitionMBDFace 是上面那组探针里 mbd-studio 的 include 命中的那些（按注册顺序）。
@@ -111,7 +111,7 @@ func TestAssemblyChainRealPartitionMBDStudioNarrowsToolFaceAndAddsSkills(t *test
 	if len(snapshot.visible) >= len(hostFace) {
 		t.Fatalf("mbd-studio 的 include 没生效：装配面 %v 不窄于宿主面 %v", snapshot.visible, hostFace)
 	}
-	for _, name := range []string{"bash_bg", "web_search", "computer_screenshot", "team_plan", "bg_job_manage"} {
+	for _, name := range []string{"bash_bg", "web_search", "computer_screenshot", "team_plan", "job_output"} {
 		if assemblyChainContains(snapshot.visible, name) {
 			t.Fatalf("include 名单外的 %q 不该可见：%v", name, snapshot.visible)
 		}

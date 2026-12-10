@@ -117,10 +117,10 @@ func Effective(pinned, fallback int) int {
 // 错误文案是用户可见面的既有事实，逐字保留（含 `must be >= 1` 这条对负数说的口径）。
 func ValidateSubagentMaxLoops(id string, maxLoops, ceiling int) error {
 	if maxLoops < 0 {
-		return fmt.Errorf("fork_subagents: subagent %q max_loops must be >= 1 (got %d)", id, maxLoops)
+		return fmt.Errorf("subagents_dispatch: subagent %q max_loops must be >= 1 (got %d)", id, maxLoops)
 	}
 	if ceiling > 0 && maxLoops > ceiling {
-		return fmt.Errorf("fork_subagents: subagent %q max_loops=%d exceeds the process loop ceiling %d", id, maxLoops, ceiling)
+		return fmt.Errorf("subagents_dispatch: subagent %q max_loops=%d exceeds the process loop ceiling %d", id, maxLoops, ceiling)
 	}
 	return nil
 }

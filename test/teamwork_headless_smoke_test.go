@@ -740,7 +740,7 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 	for _, tool := range smoke.harness.runtime.VisibleTools(ctx) {
 		visible[tool.Name] = true
 	}
-	for _, name := range []string{"goal_begin", "goal_done", "subagent_dispatch", "subagent_accept", "subagent_fail", "subagent_items", "subagent_context", "subagent_manage"} {
+	for _, name := range []string{"goal_begin", "goal_done", "subagent_dispatch", "subagent_accept", "subagent_fail", "subagent_items", "subagent_context", "subagents_list"} {
 		if !visible[name] {
 			t.Fatalf("P1 断言失败：注入 teamwork 后工具面缺少 %s（可见工具：%v）", name, visible)
 		}
@@ -871,10 +871,10 @@ func TestTeamworkHeadlessSmoke(t *testing.T) {
 	if !strings.Contains(body, "team_context") || !strings.Contains(body, "team_accept / team_fail") {
 		t.Fatalf("P5 断言失败：自动返回的正文没给出收口姿势：%q", body)
 	}
-	if strings.Contains(body, "bg_job_manage(op=fetch") {
-		t.Fatalf("P5 断言失败：正文指错了取回工具（teammate 作业在 jobs_manage 一侧）：%q", body)
+	if strings.Contains(body, "job_output") {
+		t.Fatalf("P5 断言失败：正文指错了取回工具（teammate 作业在 subagents_* 一侧）：%q", body)
 	}
-	smoke.report.add("P5 自动返回", "空闲会话被起回合；正文含 team_context/team_accept，未指向 bg_manage")
+	smoke.report.add("P5 自动返回", "空闲会话被起回合；正文含 team_context/team_accept，未指向 job_output")
 	// 这一回合跑完再往下看：P6 读的是"这件事的会话**此刻**在说什么"，回合还在飞的时候
 	// 读数会随执行面变化（而且要等它落定，才谈得上"验收把它释放掉"）。
 	if err := smoke.components.Runtime.Lifecycle.WaitForIdle(ctx); err != nil {

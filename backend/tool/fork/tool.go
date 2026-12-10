@@ -16,12 +16,12 @@ import (
 	"github.com/RedHuang-0622/seelex/kernel/limit/loop"
 )
 
-// Deps 是 fork_subagents 工具执行所需的运行时回调集合，由根包（Runtime）注入。
+// Deps 是 subagents_dispatch 工具执行所需的运行时回调集合，由根包（Runtime）注入。
 type Deps struct {
 	CurrentSubagentPolicy func(context.Context) dto.SubagentPolicy
 	// RunSubagent 直接执行一条子代理（不经过 Plan DAG）：入参是 spec 身份与目标，
 	// 返回该子代理的产出。worktree/SceneScope/merge-back 仍在执行体里。
-	RunSubagent              func(ctx context.Context, id, goal, taskID string, maxLoops int) (string, error)
+	RunSubagent              func(ctx context.Context, id, goal, taskID string, maxLoops int, worktree bool) (string, error)
 	TaskResolveByKeyFor      func(sessionID, key string) (task.TaskRecord, bool, error)
 	TaskAddFor               func(sessionID string, spec task.TaskSpec) (task.TaskRecord, bool, error)
 	TaskSetStatusFor         func(sessionID, id string, status task.TaskStatus, evidence string) (task.TaskRecord, error)
@@ -38,11 +38,15 @@ type Deps struct {
 	LoopLimitCeiling int
 	// Jobs 是子代理作业的登记面（Kind=subagent，打点 L-5）。nil = async 模式不可用。
 	Jobs SubagentJobs
-	// DispatchPort 是 M2 统一派发端口：装配后 fork_subagents 直接委托它，不再另起执行路径。
+	// DispatchPort 是 M2 统一派发端口：装配后 subagents_dispatch 直接委托它，不再另起执行路径。
 	DispatchPort contract.DispatchPort
+	// SubagentWorktreeEnabled 是 config/seele.yaml 的 subagents.worktree.enabled：
+	// false 时任何 spec 出现 worktree 都在入口整批拒绝（E_WORKTREE_NOT_PERMITTED），
+	// 不静默忽略（忽略会让调用方误以为拿到了隔离）。
+	SubagentWorktreeEnabled bool
 }
 
-// Tool 是 fork_subagents 的执行编排：B6 task 幂等登记 → 结果复用（省 token）
+// Tool 是 subagents_dispatch 的执行编排：B6 task 幂等登记 → 结果复用（省 token）
 // → 逐条构造 AgentNode → 子代理树登记 → 执行（含超时与取消级联）。
 type Tool struct {
 	deps           Deps
@@ -75,25 +79,29 @@ func (t *Tool) currentDispatchPort() contract.DispatchPort {
 	return p
 }
 
-// Handle 是 fork_subagents 的执行入口。
+// Handle 是 subagents_dispatch 的执行入口。
 func (t *Tool) Handle(ctx context.Context, argsJSON string) (string, error) {
 	var input Input
 	if err := json.Unmarshal([]byte(argsJSON), &input); err != nil {
-		return "", fmt.Errorf("fork_subagents: invalid args: %w", err)
+		return "", fmt.Errorf("subagents_dispatch: invalid args: %w", err)
 	}
 	if len(input.Subagents) == 0 {
-		return "", fmt.Errorf("fork_subagents: at least one subagent is required")
+		return "", fmt.Errorf("subagents_dispatch: at least one subagent is required")
 	}
 	seen := make(map[string]bool, len(input.Subagents))
 	policy := t.deps.CurrentSubagentPolicy(ctx)
 	for _, spec := range input.Subagents {
 		if spec.ID == "" || strings.TrimSpace(spec.Goal) == "" {
-			return "", fmt.Errorf("fork_subagents: subagent %q must have id and goal", spec.ID)
+			return "", fmt.Errorf("subagents_dispatch: subagent %q must have id and goal", spec.ID)
 		}
 		if seen[spec.ID] {
-			return "", fmt.Errorf("fork_subagents: duplicate subagent id %q", spec.ID)
+			return "", fmt.Errorf("subagents_dispatch: duplicate subagent id %q", spec.ID)
 		}
 		seen[spec.ID] = true
+		// worktree 授权：设置未开启时**出现即报**（fail fast，整批拒绝），不静默忽略。
+		if spec.Worktree && !t.deps.SubagentWorktreeEnabled {
+			return "", ErrWorktreeNotPermitted
+		}
 		// 子代理循环上限的判据只有一份：kernel/limit/loop（进程级天花板）。
 		if err := loop.ValidateSubagentMaxLoops(spec.ID, spec.MaxLoops, t.deps.LoopLimitCeiling); err != nil {
 			return "", err
@@ -101,7 +109,7 @@ func (t *Tool) Handle(ctx context.Context, argsJSON string) (string, error) {
 	}
 	// 护杠：数量上限（SubagentPolicy.MaxNodes；未配置不限）。
 	if policy.MaxNodes > 0 && len(input.Subagents) > policy.MaxNodes {
-		return "", fmt.Errorf("fork_subagents: %d subagents exceeds policy limit %d", len(input.Subagents), policy.MaxNodes)
+		return "", fmt.Errorf("subagents_dispatch: %d subagents exceeds policy limit %d", len(input.Subagents), policy.MaxNodes)
 	}
 
 	// B6 装配件：fork 派工前做 task 幂等校验——按归一化 goal 查注册表；
@@ -156,6 +164,7 @@ func (t *Tool) Handle(ctx context.Context, argsJSON string) (string, error) {
 				Goal:        spec.Goal,
 				Persistence: dto.SubagentPersistenceEphemeral,
 				MaxLoops:    loops,
+				Worktree:    spec.Worktree,
 			})
 		}
 		receipt, err := port.Dispatch(ctx, dto.SubagentDispatchRequest{
@@ -176,7 +185,7 @@ func (t *Tool) Handle(ctx context.Context, argsJSON string) (string, error) {
 				"state":  entry.Status,
 			})
 		}
-		return acceptanceReceipt(receipts, "这批子代理已通过统一派发端口提交。用 subagent_manage(op=observe/fetch/kill/done) 管理。")
+		return acceptanceReceipt(receipts, "这批子代理已通过统一派发端口提交。用 subagents_*(op=observe/fetch/kill/done) 管理。")
 	}
 	// fork 超时护栏：一批子代理的编排总时长 = 全部子代理工作量之和；通用工具
 	// 超时会掐死长任务，故用自己的上限。任务可按需分配：长任务不填
@@ -205,12 +214,12 @@ func (t *Tool) Handle(ctx context.Context, argsJSON string) (string, error) {
 //   - ctx 用 `context.WithoutCancel` 摘掉工具调用的截止时间：回执一返回，本次调用的
 //     ctx 就失效，沿用它会把刚起的编排立刻取消；存活上限由自己的 forkTimeout 兜住；
 //   - **不**挂 `context.AfterFunc(ctx, cancel)`：作业活过这一轮，取消只能来自
-//     `bg_manage(op=kill)` 与会话销毁（它们走登记表里的取消口）；
+//     `job_kill(handle)` 与会话销毁（它们走登记表里的取消口）；
 //   - 收尾必须落到 Complete（恰好一次）：跑完、失败、被取消三条路都不能让句柄停在
 //     running——否则那一行会永远显示在打点表上。
 func (t *Tool) dispatchJobs(ctx context.Context, input Input, taskBindings map[string]string, timeout time.Duration) (string, error) {
 	if t.deps.Jobs == nil {
-		return "", fmt.Errorf("fork_subagents: 子代理作业面不可用（未装配或 limits.async_exec.enabled=false）；" +
+		return "", fmt.Errorf("subagents_dispatch: 子代理作业面不可用（未装配或 limits.async_exec.enabled=false）；" +
 			"子代理派发只走作业面，不静默退化成阻塞调用")
 	}
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
@@ -233,7 +242,7 @@ func (t *Tool) dispatchJobs(ctx context.Context, input Input, taskBindings map[s
 			for _, created := range jobs {
 				t.deps.Jobs.Complete(created.handle, dto.AsyncStateFailed)
 			}
-			return "", fmt.Errorf("fork_subagents: 登记子代理作业失败: %w", err)
+			return "", fmt.Errorf("subagents_dispatch: 登记子代理作业失败: %w", err)
 		}
 		jobs = append(jobs, dispatched{spec: spec, handle: handle})
 	}
@@ -262,7 +271,7 @@ func (t *Tool) dispatchJobs(ctx context.Context, input Input, taskBindings map[s
 				if item.spec.MaxLoops > 0 {
 					loops = item.spec.MaxLoops
 				}
-				output, runErr := t.deps.RunSubagent(runCtx, item.spec.ID, item.spec.Goal, taskBindings[item.spec.ID], loops)
+				output, runErr := t.deps.RunSubagent(runCtx, item.spec.ID, item.spec.Goal, taskBindings[item.spec.ID], loops, item.spec.Worktree)
 				state := dto.AsyncStateDone
 				switch {
 				case runErr != nil && runCtx.Err() != nil:
@@ -300,7 +309,7 @@ func (t *Tool) dispatchJobs(ctx context.Context, input Input, taskBindings map[s
 			"handle": item.handle, "id": item.spec.ID, "state": dto.AsyncStateRunning.String(),
 		})
 	}
-	return acceptanceReceipt(receipts, "这批子代理已作业化派发（调用本身不等结果）。用 subagent_manage(op=observe, handle) "+
+	return acceptanceReceipt(receipts, "这批子代理已作业化派发（调用本身不等结果）。用 subagents_*(op=observe, handle) "+
 		"看它们在干什么（不消费输出）、op=fetch 取回产出、op=kill 提前终止（已产出内容不丢）、"+
 		"op=done 结清终态行。注意：任意一个句柄的 kill 会取消**整批**编排（它们共用一次 plan run）。")
 }
@@ -313,7 +322,7 @@ func (t *Tool) dispatchJobs(ctx context.Context, input Input, taskBindings map[s
 // 避免一批作业出现混合来源的正文。
 func (t *Tool) dispatchReusedJobs(ctx context.Context, input Input, taskBindings map[string]string, summaries map[string]string) (string, error) {
 	if t.deps.Jobs == nil {
-		return "", fmt.Errorf("fork_subagents: 子代理作业面不可用（未装配或 limits.async_exec.enabled=false）；" +
+		return "", fmt.Errorf("subagents_dispatch: 子代理作业面不可用（未装配或 limits.async_exec.enabled=false）；" +
 			"子代理派发只走作业面，不静默退化成阻塞调用")
 	}
 	sessionID := seetelemetry.SessionIDFromContext(ctx)
@@ -330,7 +339,7 @@ func (t *Tool) dispatchReusedJobs(ctx context.Context, input Input, taskBindings
 			for _, created := range receipts {
 				t.deps.Jobs.Complete(created["handle"], dto.AsyncStateFailed)
 			}
-			return "", fmt.Errorf("fork_subagents: 登记子代理作业失败: %w", err)
+			return "", fmt.Errorf("subagents_dispatch: 登记子代理作业失败: %w", err)
 		}
 		if body := strings.TrimSpace(summaries[spec.ID]); body != "" {
 			t.deps.Jobs.Note(handle, body+"\n")
@@ -346,12 +355,12 @@ func (t *Tool) dispatchReusedJobs(ctx context.Context, input Input, taskBindings
 		})
 	}
 	return acceptanceReceipt(receipts, "这批子代理的结论**复用上次已保存输出**（未重新执行，省 token）："+
-		"句柄已是终态，用 subagent_manage(op=fetch, handle) 取回各自正文。如需真正重跑，先清子代理树再派发。")
+		"句柄已是终态，用 subagents_*(op=fetch, handle) 取回各自正文。如需真正重跑，先清子代理树再派发。")
 }
 
 // acceptanceReceipt 渲染作业化派发的受理回执：这是本次工具调用的**全部返回**
 // （派发即结束）。回执只带句柄与状态，绝不携带子代理产出——产出走
-// bg_manage(op=fetch, handle)（消费式增量），两条路径共用同一份载荷形状。
+// job_*(op=fetch, handle)（消费式增量），两条路径共用同一份载荷形状。
 func acceptanceReceipt(receipts []map[string]string, hint string) (string, error) {
 	payload := map[string]any{
 		"status":     "accepted",
@@ -361,7 +370,7 @@ func acceptanceReceipt(receipts []map[string]string, hint string) (string, error
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
-		return "", fmt.Errorf("fork_subagents: 渲染受理回执失败: %w", err)
+		return "", fmt.Errorf("subagents_dispatch: 渲染受理回执失败: %w", err)
 	}
 	return string(encoded), nil
 }

@@ -93,7 +93,7 @@ func TestSubagentConclusionFollowsMainAndAnchorsRebuild(t *testing.T) {
 	}
 	// 记录**保留**：2026-11-25 生命周期修复 P2 之后，收口不再删节点记录——正文落点
 	// 只有一份，而记录是"这份正文属于谁、跑到哪"的唯一索引；删早了主 agent 拿不回来。
-	// 删除时机下沉到"销项（bg_manage op=done）/ 会话清理"。
+	// 删除时机下沉到"销项（job_close）/ 会话清理"。
 	if _, err := nodeStore.Load(router.Workspace(), "sess_main", "node-abc"); err != nil {
 		t.Fatalf("收口之后记录必须还在（P2：保留到销项/会话清理），实际读不到: %v", err)
 	}

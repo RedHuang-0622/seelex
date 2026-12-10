@@ -35,7 +35,7 @@ func TestForkToolHandleRejectsSubagentLoopsAboveProcessCeiling(t *testing.T) {
 // 不是来自 effort 档位。
 func TestSubagentsContractDescriptionMentionsPerSubagentLoops(t *testing.T) {
 	if !strings.Contains(SubagentsContractDescription, "max_loops") {
-		t.Fatalf("fork_subagents 描述必须提到 per-subagent max_loops，实际：%s", SubagentsContractDescription)
+		t.Fatalf("subagents_dispatch 描述必须提到 per-subagent max_loops，实际：%s", SubagentsContractDescription)
 	}
 	if !strings.Contains(SubagentsContractDescription, "plan_node_max_loops") {
 		t.Fatalf("描述里的缺省来源必须是配置 plan_node_max_loops，实际：%s", SubagentsContractDescription)

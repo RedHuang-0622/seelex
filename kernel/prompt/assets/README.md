@@ -1,4 +1,4 @@
-# Prompt Assets
+﻿# Prompt Assets
 
 ## 生态位
 
@@ -69,9 +69,9 @@ user content, credentials, or hidden runtime state to assets.
 
 System instructions distinguish **tasklist** from **subagent fork**: tasklist
 mode runs a bounded serial checklist with the primary Agent's own
-project-scoped tools and defers one `task_complete`; `fork_subagents` starts
+project-scoped tools and defers one `task_complete`; `subagents_dispatch` starts
 isolated subagents with their own Session/worktree, inherits project scope and
-parent evidence, and returns job handles for `bg_manage` retrieval. The Plan
+parent evidence, and returns job handles for `job_output` retrieval. The Plan
 tool family is retired and assets must not teach `plan_load` / `plan_run`.
 
 ## Terminal protocol

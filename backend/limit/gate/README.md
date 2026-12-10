@@ -125,7 +125,7 @@ go test ./backend/limit/gate -count=1
 
 - `func TestSysProcAttrWritersMerge(t *testing.T)` — 生产顺序就是 scopedBash / startAsync 的顺序（winhide.Apply 后 ConfigureHiddenCommand）。
 - `func TestProcessTreeFlagsSurviveRepeatedConfigure(t *testing.T)`
-- `func TestNewProcessTreeNotDegraded(t *testing.T)` — 本机必须能建出 Job：否则 bg_manage(op=kill) 只剩"杀直接子进程"的退化能力，
+- `func TestNewProcessTreeNotDegraded(t *testing.T)` — 本机必须能建出 Job：否则 job_kill(handle) 只剩"杀直接子进程"的退化能力，
 
 ### project_scope.go
 

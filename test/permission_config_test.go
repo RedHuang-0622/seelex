@@ -26,7 +26,7 @@ import (
 // 判定（`gate()` 已把 Enforcer 置 nil、Judge 从不返回 pass），判定矩阵见
 // backend/tool/registry 的 TestJudgeMatrixMainPlane。
 
-// permissionToolNames 是当前注册工具面的全量名单（含 deprecated 别名）。
+// permissionToolNames 是当前注册工具面的全量名单。
 // 新工具加入时这份名单与 DefaultPermissionGroupList 一起更新；测试会钉住"不许漏分封"。
 var permissionToolNames = []string{
 	// ro 读簇
@@ -45,8 +45,10 @@ var permissionToolNames = []string{
 	"task_add", "taskadd", "project_refresh", "plugin_create", "skill_create",
 	// 长期记忆：读面（ro）与写入面（rw 项目簇）；2026-10-30 新增
 	"memory_read", "memory_search", "memory_write", "memory_delete",
-	// jobs_manage：Seele jobs 通用管理工具（与 bash_bg/bg_manage 同组）
-	"subagent_manage",
+	// subagents_* 只读管理动词：列表与非消费/消费取回。
+	"subagents_list", "subagents_output",
+	// job_* 四个动词与子代理终止/销项：管理执行体与现场。
+	"job_list", "job_output", "job_kill", "job_close", "subagents_kill", "subagents_close",
 	// rw 写簇（会话工作台）
 	"compact_context",
 	// rw 写簇（共享外设）
@@ -54,7 +56,7 @@ var permissionToolNames = []string{
 	"computer_type", "computer_keys", "computer_focus",
 	// ctl 叫停 loop 簇
 	"task_complete", "task_failed", "task_needs_user_decision", "task_check_node",
-	"ask_approve", "fork_subagents",
+	"ask_approve", "subagents_dispatch", "subagents_send", "subagents_settle",
 	"goal_begin", "goal_update", "goal_done",
 	// Goal 计划面与 Subagent 执行面（ctl 簇，旧 team_* alias 已退场）
 	"goal_plan", "goal_work", "goal_item", "goal_milestone", "goal_join", "goal_close",

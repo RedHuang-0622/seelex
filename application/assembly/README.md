@@ -132,7 +132,7 @@ flowchart LR
     UC3(["BeginNewSession / ResumeSession / ForkSessionLatest"])
     UC4(["BindWorkspace 绑定项目"])
     UC5(["命令与输入前缀分流"])
-    UC6(["fork_subagents / 历史 Plan 只读投影"])
+    UC6(["subagents_dispatch / 历史 Plan 只读投影"])
     UC7(["goal_begin / goal_update / goal_done"])
     UC8(["团队装配与角色登记"])
     UC9(["Snapshot / Subscribe 读取投影"])
@@ -620,12 +620,12 @@ Event 自 M1 起携带 `session_id` 路由键（`EventHub.PublishSession`），
 
 ## 子代理与历史 Plan
 
-并行工作由 `fork_subagents` 派发：每条 spec 获得独立 Session/worktree，继承项目作用域
-与父证据，调用立即返回作业句柄；产出经 `bg_manage` 取回。Plan 执行器与 `plan_*`
+并行工作由 `subagents_dispatch` 派发：每条 spec 获得独立 Session/worktree，继承项目作用域
+与父证据，调用立即返回作业句柄；产出经 `job_*` 取回。Plan 执行器与 `plan_*`
 工具族已退役，`application/assembly` 只保留**历史 Plan 的只读投影**：旧会话的 PlanState
 仍可显示与 `read_plan` 回读，但不能加载或执行新的 DAG。
 
-Effort 只为 `fork_subagents`/workunit 提供子代理数量、并发与循环上限；不创建
+Effort 只为 `subagents_dispatch`/workunit 提供子代理数量、并发与循环上限；不创建
 preflight、request-scoped authority lease 或 hidden Plan envelope。聊天、问候和
 小任务始终直接进入 ReAct。
 
@@ -853,7 +853,7 @@ Application 只做窄转发，不实现 sequencer、floor、draft 删除或 comp
 todoState mailbox actor（Actor + Mailbox 并发安全）；plan/subagent 状态由
 执行器权威管理，手动更新返回明确错误。
 
-子代理生命周期是被动数据源：`fork_subagents` 注册/节点完成时，
+子代理生命周期是被动数据源：`subagents_dispatch` 注册/节点完成时，
 `seelebridge` 树 observer 触发 `Service.RefreshWorkTableSnapshot`
 （锁外取树 → 锁内同步 → 发布 subagent `board.changed`），无需模型调用任何工具；
 done 节点有界保留（`subagentTreeRetainDone`），工作表格持续展示已完成

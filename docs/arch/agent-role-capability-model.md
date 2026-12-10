@@ -67,7 +67,7 @@ domain ⇒ domain 是插件名，或在别名表 {baseline: default, hardware: m
 2. 每个角色的 `requires` 都能由它的 plugins 兑现；不能兑现的必须在声明里体现
    （降级或不为该能力声明 require）。
 3. 派发期（fork / dispatch）对未知插件显式拒绝，不再等到子进程 `Faulted` 成空工具面。
-4. 插件 `include` 里的工具名必须是真实注册名（先修 `bg_manage → bg_job_manage`）。
+4. 插件 `include` 里的工具名必须是真实注册名（先修 `job_* → job_*`）。
 5. 角色目录的"域"字段与插件名/别名一致，不再出现 `hardware`/`baseline` 这类无解析目标的死值。
 
 ### 1.4 伪代码
@@ -111,7 +111,7 @@ if defs, missing := mgr.DefsFor(member.Plugins); len(missing) > 0 {
 - 派发：`backend/engine/assemble/runtime_subsession_spawner.go`（未知插件显式拒绝）。
 - 门禁：`backend/engine/agentprofile/agent_role_capability_gate_test.go`（新增）。
 - 角色内容：`agents/*/agent.md`（policy、requires、description、plugins）。
-- 插件：`plugins/*/plugin.md`（`bg_job_manage` 更正、必要的 include）。
+- 插件：`plugins/*/plugin.md`（`job_*` 更正、必要的 include）。
 - 文档：`agents/README.md`、`backend/engine/agentprofile/README.md`、`plugins/README.md`。
 
 ## 2 调研依据与架构
@@ -164,7 +164,7 @@ sequenceDiagram
 |---|---|---|---|
 | R1 | `agentprofile/loader.go:62-65` 只小写化 tools_policy；`permission_worker_gate.go:88-93` 未知值落到 default | 加载期不校验闭集，失败开放 | `TestRoleCapabilityGate/unknown_tools_policy_fails_closed` |
 | R2 | `runtime_subsession_spawner.go:435-445` 不校验 plugins | 未知插件到子进程才 Faulted 成空工具面 | `TestRoleCapabilityGate/unknown_plugin_rejected_at_dispatch` |
-| R3 | `plugins/{product,software-engineering,teaching,video-studio}/plugin.md:5` 写 `bg_manage`，注册名是 `bg_job_manage` | include 词表没有真实性校验 | `TestRoleCapabilityGate/plugin_include_names_resolve` |
+| R3 | `plugins/{product,software-engineering,teaching,video-studio}/plugin.md:5` 写 `job_*`，注册名是 `job_*` | include 词表没有真实性校验 | `TestRoleCapabilityGate/plugin_include_names_resolve` |
 | R4 | `agents/pdf-review/agent.md`、`word-review`、`literature-verification`、`paper-writing`、`code-reviewer` 岗位要求解析/执行，但 `tools_policy: readonly` | readonly 只剩 FSRead | `.../{role}_requires_bash_but_readonly` |
 | R5 | `agents/figma-operator/agent.md` 声称 Figma MCP；`plugins/design-studio/plugin.md` 无 `mcp_servers` | 角色声明没有对应服务器 | `.../figma-operator_requires_missing_mcp` |
 | R6 | `agents/firmware-embedded`、`hardware-cad` 声称固件/PCB；`plugins/mbd-studio/README.md:9-10` 明确不做 | 岗位能力超出插件域 | `.../{role}_domain_capability_mismatch`（人工核对 + 描述收敛） |

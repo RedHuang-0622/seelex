@@ -1,10 +1,10 @@
-# fork_subagents 的管理归属 + 多代理编排行业口径（2026-09-17）
+# subagents_dispatch 的管理归属 + 多代理编排行业口径（2026-09-17）
 
 > 本文两部分：
 > - **Part A**：回答"fork subagent 的管理者是 fork 出去的 node 还是 session / 底层框架融合了什么"——全部结论来自本仓库代码与本机实测，逐条带 `文件:行` 或工具输出。
 > - **Part B**：工作打点表 todo:94–110 的检索结果（分主题清单 + 可引用结论 + 未核实清单）。
 >
-> 取证方式（本次实际可用通道）：`web_search` 工具返回 403（额度不足）→ 改用本机 Playwright MCP 直接抓官方页面原文（成功）；`fork_subagents` 工具返回 402（子代理账号余额不足）→ 检索改由主代理串行完成。
+> 取证方式（本次实际可用通道）：`web_search` 工具返回 403（额度不足）→ 改用本机 Playwright MCP 直接抓官方页面原文（成功）；`subagents_dispatch` 工具返回 402（子代理账号余额不足）→ 检索改由主代理串行完成。
 > 所有 Part B 结论均来自**官方一手页面**（发布方域名）或 Crossref 书目 API；未取得一手原文的条目一律进"未核实"，不做推断填充。
 
 ---
@@ -27,7 +27,7 @@
 
 ### A2 完整调用链（可复核）
 
-1. 工具注册：`Runtime.registerForkTool()` 注册 `fork_subagents`（schema：`subagents[].id/goal`、`max_concurrency`、`timeout_sec`）→ handler = `Runtime.forkSubagentsHandler`（`seelebridge/runtime_plan.go`）。
+1. 工具注册：`Runtime.registerForkTool()` 注册 `subagents_dispatch`（schema：`subagents[].id/goal`、`max_concurrency`、`timeout_sec`）→ handler = `Runtime.forkSubagentsHandler`（`seelebridge/runtime_plan.go`）。
 2. handler：读 ctx 会话 ID → `ForkBegin(sessionID)` → `fork.Tool.Handle` → `ForkEnd`（`runtime_plan.go:236-241`）。
 3. `fork.Tool.Handle`（`seelebridge/fork/tool.go:43-146`）：
    - 参数校验 + `PlanPolicy.MaxNodes` 护栏；
@@ -57,11 +57,11 @@ seelex（装配层）        plan.Executor（per-session 槽）/ node.AgentNode 
 
 1. **run_id 槽竞争（Confirmed by code path）**：fork 的 `RunPlan` 用 `beginRunFor(sessionID)` 覆盖**同一会话槽**的 `runID`，结束时 `endRunFor` 又把槽清空（仅当仍等于自己的 runID）。若同会话内主 plan 的兄弟节点与 fork 并发执行，兄弟节点后续 `AppendNodePhase` 读到的是 **fork 的 runID 或空串** → 事件归属漂移（`plan/executor.go` 的 `AppendPhase` 在调用时读槽；`node/coordinator.go` 的 `AppendPhase` 委托给它）。这是"同槽登记"设计的副作用，不是状态损坏。
 2. **nodeID 是进程级全局键（Confirmed by code）**：`subagentSessions.sessions[nodeID]`、`subagentTree.nodes[nodeID]` 均以模型自选的 `spec.id`（常见 `s1/s2/lead`）为键，`RegisterFork` 注释自承"同 id 重复 fork 覆盖旧记录"。多会话并行 fork 相同 id 会互相覆盖记录（归属字段 `mainSessionIDs` 无法区分同名节点）。
-3. **提示词与工具面不一致（Confirmed）**：子代理章程文本提到 `fork_subagents`（`agent_node_test.go:148` 断言 `charter.md` 含该词），但可见性策略把 `fork_subagents` 对子代理屏蔽（`seelebridge/tools/policy.go:133` `nodeScopeExcludedTool`，理由"fork 会递归派生子代理（无深度控制）"）→ **当前实际不存在嵌套 fork**，`fork/tool.go` 的嵌套父归属分支与章程文案属死路径/陈旧文案。
+3. **提示词与工具面不一致（Confirmed）**：子代理章程文本提到 `subagents_dispatch`（`agent_node_test.go:148` 断言 `charter.md` 含该词），但可见性策略把 `subagents_dispatch` 对子代理屏蔽（`seelebridge/tools/policy.go:133` `nodeScopeExcludedTool`，理由"fork 会递归派生子代理（无深度控制）"）→ **当前实际不存在嵌套 fork**，`fork/tool.go` 的嵌套父归属分支与章程文案属死路径/陈旧文案。
 
 ### A5 本机实测（本次会话事实）
 
-- 调用 `fork_subagents`（7 个子代理、timeout 2400s）：**失败**——`stream with account "subagent-1": HTTP 402 Insufficient Balance`。
+- 调用 `subagents_dispatch`（7 个子代理、timeout 2400s）：**失败**——`stream with account "subagent-1": HTTP 402 Insufficient Balance`。
   → 说明 fork 的 agent 节点按 `RoleSubAgent` 经账号池解析到子代理账号（`account.ResolveForBranch(pool, role, planID+":"+branchID)`，`runtime_plan.go` 的 `resolvePlanBranchAccount`/`roleForPlanBranch`），与主会话账号隔离；子代理账号余额为 0 时 fork 直接不可用（不是"降级用主账号"）。
 - fork 汇总窗口上限：每子代理 **30 行 × 160 rune**（`seelebridge/fork/summary.go` 的 `SummaryMaxLines/SummaryLineLimit`），超出部分需 `read_tool_result` 读回——设计如此，但决定了"fork 派活"不适合回传长篇交付物。
 
@@ -163,7 +163,7 @@ seelex（装配层）        plan.Executor（per-session 槽）/ node.AgentNode 
 | 通道 | 现象 | 影响 |
 |---|---|---|
 | `web_search` 工具 | `API error 403: You do not have enough money or package quota` | 检索改用 Playwright MCP（本机浏览器）完成，本次未受阻 |
-| `fork_subagents` 工具 | `stream with account "subagent-1": HTTP 402 Insufficient Balance` | 检索无法并行派发子代理；只能主代理串行抓取 |
+| `subagents_dispatch` 工具 | `stream with account "subagent-1": HTTP 402 Insufficient Balance` | 检索无法并行派发子代理；只能主代理串行抓取 |
 | Wikipedia / DBLP | `ERR_CONNECTION_CLOSED` / Anubis 反机器人校验 | 学术条目改用 Crossref API 核验书目 |
 | Semantic Scholar API | `429 Too Many Requests` | 同上，改用 Crossref |
 

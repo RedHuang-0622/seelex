@@ -3,7 +3,7 @@
 //
 // 分工（docs/arch/teamwork-leader-worker-architecture.md §2 / D1）：
 //
-//   - **作业面**归 Seele 的 jobs 根能力（契约 + Manager + jobs_manage）；
+//   - **作业面**归 Seele 的 jobs 根能力（契约 + Manager + subagents_*）；
 //   - **硬编排**归这里：计划（谁、什么顺序）+ 派发 + 汇合 + 里程碑 + 退场；
 //   - **执行体**（在角色会话里真跑一轮）与**工作区**（git worktree）是端口，
 //     由装配层注入——本包因此能在没有引擎、没有 git 的测试里把编排语义
@@ -132,7 +132,7 @@ type WorkerRequest struct {
 //
 // 生产实现是升格后的 runtime_role_turn：起手把 emp_<role> 主体放进执行
 // ctx（该回合的工具面按角色权责收窄），并把 teammate 工具面里**没有**
-// fork_subagents（D6 硬移除）这件事带进装配，而不是靠运行时判断。
+// subagents_dispatch（D6 硬移除）这件事带进装配，而不是靠运行时判断。
 type WorkerRunner interface {
 	RunWorker(ctx context.Context, request WorkerRequest, sink jobs.Sink) error
 }

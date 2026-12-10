@@ -55,7 +55,7 @@ func TestForkSubagentsLiveSmoke(t *testing.T) {
 	}
 	runtime.SetRuntimeVisibilityProjection(RuntimeVisibilityProjection{GoalSkillActive: true})
 
-	// 作业化派发：调用立刻返回句柄，结果经 bg_manage(op=fetch) 取回；真实 API 下
+	// 作业化派发：调用立刻返回句柄，结果经 job_output(handle, consume=true) 取回；真实 API 下
 	// 等待窗口按 15 分钟给足。
 	started := time.Now()
 	receipt, err := forkDispatch(t, runtime,
@@ -64,7 +64,7 @@ func TestForkSubagentsLiveSmoke(t *testing.T) {
 			{"id":"live_file","goal":"读取仓库根目录 README.md 的前 20 行，用两句话总结 Seelex 是什么"}
 		]}`)
 	if err != nil {
-		t.Fatalf("fork_subagents live failed (%s): %v", time.Since(started), err)
+		t.Fatalf("subagents_dispatch live failed (%s): %v", time.Since(started), err)
 	}
 	handles := make([]string, 0, len(receipt.Jobs))
 	for _, job := range receipt.Jobs {

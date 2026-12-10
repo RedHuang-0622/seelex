@@ -100,7 +100,7 @@ var statusVocabularyScopes = []statusVocabularyScope{
 			"backend/tool/registry/job_contract.go":    "读：作业面把执行域状态映射成契约状态",
 			"backend/tool/registry/job_run.go":         "写：作业面执行体落终态",
 			"backend/tool/registry/job_subagent.go":    "读：子代理作业的终态判定",
-			"backend/tool/registry/job_tools.go":       "读：bg_manage 的回答里带状态",
+			"backend/tool/registry/job_tools.go":       "读：job_* 的回答里带状态",
 			"application/assembly/async_completion.go": "读：终态触发对话（done/failed 触发，killed 不触发）",
 			"kernel/worktable/async.go":                "读：折成工作表格的权威状态（killed 归 failed）",
 			"tui/goalteam.go":                          "读：团队看板的作业计数（板上 State 是同一份词面，引契约枚举）",
@@ -270,7 +270,7 @@ var allowedStatusLiterals = []statusAllowedLiteral{
 		scope: "后台作业状态", file: "backend/tool/registry/async_payload.go", word: "killed",
 		reason: "这是**回执状态**（asyncPayload.Status：observed|killed|already_finished|finished…），" +
 			"不是执行域状态机那一格（同一结构里的 State 才是，值是 asyncState*）；" +
-			"回执词表的收口要连 bg_manage 的四种 op 一起做，登记为下一批。" +
+			"回执词表的收口要连 job_* 的四种 op 一起做，登记为下一批。" +
 			"落点说明（簿记，不是放宽）：4ebcac8f 把 payload 的渲染/编码整块拆到 " +
 			"async_payload.go，`Status: \"killed\"` 这一处字面量跟着走了，原文件已不再命中——" +
 			"同一条字面量、同一个理由，只改指向。",
@@ -527,7 +527,7 @@ func scanStatusWordLiterals(relative string, source []byte, words map[string]boo
 			}
 			// 键是**字符串字面量**的状态位：`map[string]string{"state": "running"}`。
 			// 上面那一支只认标识符键，看不见受理回执这类"没有结构体、只有 map"的载荷——
-			// 本项目里它就是这么写的（`fork_subagents` / `fork_subagents` 复用档的 jobs[].state）。
+			// 本项目里它就是这么写的（`subagents_dispatch` 与 `job_*` 复用档的 jobs[].state）。
 			if key, ok := typed.Key.(*ast.BasicLit); ok && key.Kind == token.STRING {
 				name, unquoteErr := strconv.Unquote(key.Value)
 				if unquoteErr == nil && isStatusName(name) {

@@ -29,10 +29,11 @@ import (
 // dotStewardForbiddenTools 是"Dot 本体绝不管代码"的禁运清单（S15：100% 不含）。
 var dotStewardForbiddenTools = []string{
 	"read_file", "write_file", "edit_file",
-	"bash", "bash_bg", "read_batch", "bg_manage",
+	"bash", "bash_bg", "read_batch", "job_list", "job_output", "job_kill", "job_close",
 	"glob", "grep_search",
 	"computer_click", "computer_type", "computer_screenshot",
-	"fork_subagents", "subagent_dispatch",
+	"subagents_dispatch", "subagents_list", "subagents_output", "subagents_send",
+	"subagents_settle", "subagents_kill", "subagents_close", "subagent_dispatch",
 	"project_refresh", "show_files", "taskadd",
 }
 
@@ -106,9 +107,9 @@ func TestDotSessiondProcessIsolationAndCodeToolStripping(t *testing.T) {
 		}
 	}
 
-	// ⑤ 禁运非内联 provider 门禁：jobs_manage 不在纯管家白名单中，且 applyDotStewardToolWhitelist 显式卸载 seele_jobs。
-	if _, ok := whitelist["jobs_manage"]; ok {
-		t.Fatalf("Dot 管家白名单不得包含 jobs_manage")
+	// ⑤ 禁运非内联 provider 门禁：subagents_* 不在纯管家白名单中，且 applyDotStewardToolWhitelist 显式卸载 seele_jobs。
+	if _, ok := whitelist["subagents_list"]; ok {
+		t.Fatalf("Dot 管家白名单不得包含 subagents_* 管理动词")
 	}
 }
 
@@ -117,7 +118,7 @@ func TestDotSessiondProcessIsolationAndCodeToolStripping(t *testing.T) {
 // 宿主全局也可能激活该插件时，经过完整 dot-session 装配（applyTeammateWiring →
 // registerDotTools → applyDotStewardToolWhitelist → dotTurnContext）后：
 //  1. 管家工具（dot_roster / dot_task_board / dot_dispatch_workers / memory_* / get_time）全部可见；
-//  2. 代码/终端/团队作业工具（read_file / write_file / bash / jobs_manage）全部不可见；
+//  2. 代码/终端/团队作业工具（read_file / write_file / bash / subagents_*）全部不可见；
 //  3. dispatchKeyAnchorFromContext 在 GUI 路径下能定位聊天会话与提交身份。
 func TestDotSessionStewardToolsVisibleWithDomainPlugin(t *testing.T) {
 	pluginstest.SkipIfMissing(t)
@@ -157,7 +158,7 @@ func TestDotSessionStewardToolsVisibleWithDomainPlugin(t *testing.T) {
 			t.Fatalf("dot-session 绑定 software-engineering 后管家工具 %q 被错误隐藏（visible=%v）", required, visible)
 		}
 	}
-	for _, forbidden := range []string{"read_file", "write_file", "edit_file", "bash", "grep_search", "glob", "jobs_manage"} {
+	for _, forbidden := range []string{"read_file", "write_file", "edit_file", "bash", "grep_search", "glob", "subagents_list"} {
 		if visible[forbidden] {
 			t.Fatalf("dot-session 仍暴露禁运工程工具 %q", forbidden)
 		}

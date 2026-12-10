@@ -89,10 +89,12 @@ func TestSafeFlagDefaults(t *testing.T) {
 }
 
 type permissionRuntimeRecorder struct {
-	config     toolspermission.PermissionConfig
-	handler    toolspermission.ApprovalHandler
-	fullAccess []bool
-	profiles   []string
+	config             toolspermission.PermissionConfig
+	handler            toolspermission.ApprovalHandler
+	fullAccess         []bool
+	profiles           []string
+	worktreeEnabled    bool
+	worktreeRetainDays int
 }
 
 func (runtime *permissionRuntimeRecorder) SetPermissionConfig(
@@ -110,6 +112,11 @@ func (runtime *permissionRuntimeRecorder) SetFullAccess(on bool) {
 func (runtime *permissionRuntimeRecorder) SetPermissionProfileFor(_ string, profile string) error {
 	runtime.profiles = append(runtime.profiles, profile)
 	return nil
+}
+
+func (runtime *permissionRuntimeRecorder) SetSubagentWorktree(enabled bool, retainDays int) {
+	runtime.worktreeEnabled = enabled
+	runtime.worktreeRetainDays = retainDays
 }
 
 func TestFullAccessStartupKeepsManualPermissionBaseline(t *testing.T) {

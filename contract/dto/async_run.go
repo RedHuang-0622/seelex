@@ -91,7 +91,7 @@ const (
 	AsyncStateDone
 	// AsyncStateFailed = 自己退了非零，或起不来。
 	AsyncStateFailed
-	// AsyncStateKilled = 由 bg_manage(op=kill) 或会话销毁终止，与"命令自己退非零"可分。
+	// AsyncStateKilled = 由 job_kill(handle) 或会话销毁终止，与"命令自己退非零"可分。
 	AsyncStateKilled
 )
 

@@ -34,7 +34,7 @@ func (g *asyncRegistry) mustCursorForTest(t *testing.T, handle string) int64 {
 //
 // 它要同时满足三件事，缺一件就会让界面说谎：
 //  1. **只看尾巴**：弹窗每 1.5s 拉一次，给全文就是按秒烧带宽；
-//  2. **不消费**：拉多少次都不推进游标——取回语义只属于 bg_manage(op=fetch)；
+//  2. **不消费**：拉多少次都不推进游标——取回语义只属于 job_output(handle, consume=true)；
 //  3. **能直接进 DOM**：UTF-8 边界对齐、控制字符与 ANSI 转义清掉。
 
 func TestAsyncOutputTailReadsTailWithoutAdvancingCursor(t *testing.T) {

@@ -61,9 +61,17 @@ var toolClassOverrides = map[string]dto.ExecutionClass{
 	"computer_windows":        dto.ExecutionClassDesktop,
 	"computer_scroll_targets": dto.ExecutionClassDesktop,
 	"computer_wait":           dto.ExecutionClassDesktop,
-	// jobs_manage 归 rw（管理面易被误读为"写项目"），但它只操作作业表（进程内
+	// 子代理管理面归 rw（管理面易被误读为"写项目"），但它只操作作业表（进程内
 	// 状态 + 终止既有进程），不创建进程、不写文件。
-	"subagent_manage": dto.ExecutionClassPure,
+	// 按动词拆分后的 kill/close 与观察/取回同一副作用面：只操作作业表与现场登记。
+	"subagents_kill":  dto.ExecutionClassPure,
+	"subagents_close": dto.ExecutionClassPure,
+	// job 域四件同理：list/output 只读进程内作业表；kill/close 终止既有执行体、
+	// 归档行，都不创建进程、不写项目文件。
+	"job_list":   dto.ExecutionClassPure,
+	"job_output": dto.ExecutionClassPure,
+	"job_kill":   dto.ExecutionClassPure,
+	"job_close":  dto.ExecutionClassPure,
 	// get_time 归 ro，但它是纯进程内计算（连文件面都不碰）。
 	"get_time": dto.ExecutionClassPure,
 }

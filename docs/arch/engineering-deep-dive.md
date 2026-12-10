@@ -34,7 +34,7 @@ Seelex 不是一个只负责转发聊天请求的 AI Chat Client，也不是把 
 
 Seelex 由两个公开层次组成：[Seele](https://github.com/RedHuang-0622/Seele) 提供 Agent、Session、Tool Registry、ReAct、WorkPlan 和 Account Pool 等运行时原语；本仓库在其上实现面向软件工程的 Application、Workspace Sandbox、Context Pipeline、Plugin/Skill/MCP、持久化和交互前端。上游兼容与能力装配集中在 [`backend/engine/assemble`](backend/engine/assemble/README.md)，产品领域按 Application、Backend、Kernel、Middle、Contract 与 Store 分层演进。
 
-主会话默认使用 ReAct 和项目作用域 Tool Calling 完成任务。面对需要拆分的长任务，**Goal 是唯一聚合根**（原 `$teamwork` 已吸收进 `$goal`），主代理通过 <code>goal_plan</code> / <code>goal_work</code> / <code>subagent_dispatch</code>（以及临时并发入口 <code>fork_subagents</code>）派发**强制跨进程**的 Subagent（<code>ephemeral</code> 临时或 <code>bound</code> 绑定工作项）；每个 Subagent 在派发时由 <code>agents/</code> 下的 **Agent Profile** 装配系统提示词、领域插件与沙箱预算，拥有独立 Session、SceneScope 与 worktree，且深度上限为 1（禁止嵌套再派）。分钟级的 Shell 命令、批量读与子代理派发共用**后台作业面**（<code>bash_bg</code> / <code>read_batch</code> / <code>bg_manage</code>），派发只回受理回执，产出按句柄消费式取回。WorkPlan DAG 与 <code>plan_*</code> 工具面已退役，历史 Plan 仅作只读展示。
+主会话默认使用 ReAct 和项目作用域 Tool Calling 完成任务。面对需要拆分的长任务，**Goal 是唯一聚合根**（原 `$teamwork` 已吸收进 `$goal`），主代理通过 <code>goal_plan</code> / <code>goal_work</code> / <code>subagent_dispatch</code>（以及临时并发入口 <code>subagents_dispatch</code>）派发**强制跨进程**的 Subagent（<code>ephemeral</code> 临时或 <code>bound</code> 绑定工作项）；每个 Subagent 在派发时由 <code>agents/</code> 下的 **Agent Profile** 装配系统提示词、领域插件与沙箱预算，拥有独立 Session、SceneScope 与 worktree，且深度上限为 1（禁止嵌套再派）。分钟级的 Shell 命令、批量读与子代理派发共用**后台作业面**（<code>bash_bg</code> / <code>read_batch</code> / <code>job_*</code>），派发只回受理回执，产出按句柄消费式取回。WorkPlan DAG 与 <code>plan_*</code> 工具面已退役，历史 Plan 仅作只读展示。
 
 上下文处理采用预算驱动的 Context Engineering 流程。Seelex 会为输出预留 token、保留最近对话窗口、压缩窗口外历史，并把超大 Tool Result 归档为可读回的引用。文件和 Shell 工具则同时受 ProjectScope 与 Permission Policy 约束：前者负责 workspace root 的路径 containment（按会话分格，后台与并行会话各用各的项目根），后者在合法范围内继续执行 allow、ask 或 deny，并通过 Human-in-the-loop Interaction 完成审批。桌面操控与用户图片走同一条会话媒体通道，额外受过平台门控、媒体配额与逐次审批约束；长任务则可以选择进入 goal 目标栈，由独立上下文的裁决角色评审「是否完成」。
 
@@ -73,7 +73,7 @@ Seelex 把这些能力组织成可替换、可测试的模块，而不是把它�
 | Agent 执行 | 流式对话、工具调用、取消、审批交互和任务终态；Effort 四档（lite/medium/high/max）约束循环数、工具调用数与计划规模 |
 | Subagent 与 Goal 编排 | 唯一执行单元 **Subagent**（强制跨进程 `sessiond --role=subsession`，支持 `ephemeral` 临时并发与 `bound` WorkItem 托管，深度上限 1 禁止嵌套）；**Agent Profile 目录**（`agents/` 内置 23 个跨领域角色 + `agent_list/get/create/update/delete`，覆盖产品/软工/硬件/教学/论文/设计/视频/元能力，派发时装配 1–3 个领域插件）；历史 Plan 只读展示，不再有执行入口 |
 | 目标治理与计划面 | **Goal 为长任务唯一聚合根**（原 `$teamwork` Skill 已删除并吸收进 `$goal`）：会话级 LIFO goal 栈、自动续跑与在飞派发门禁（`goal_done` 默认拒绝存在未终态派发，需 `force=true`）；统一工具面 `goal_begin/update/status/done` + `goal_plan/work/item/milestone/join/close` + `subagent_dispatch/message/context/items/accept/fail/recover`（旧 `team_*` 保留一版兼容别名）；里程碑屏障与工作项 DAG 为唯一顺序事实；plan / tasklist / subagent / todo 工作台与无边框圆角甘特看板 |
-| 后台作业面 | <code>bash_bg</code> / <code>read_batch</code> / <code>bg_manage</code>（框架侧通用管理入口为 <code>jobs_manage</code>，服务团队作业表）共用一套作业契约：派发只回受理回执（<code>handle</code> + <code>log_path</code>，不含输出），结果按句柄**消费式**取回（一批一次等用 <code>handles</code>），<code>op=observe</code> 只读看进展、<code>op=kill</code> 终止整棵进程树（已产出内容不丢）、<code>op=done</code> 销项；**句柄自带来源**（本表 <code>bt-</code> / <code>bs-</code>，团队表 <code>bteam-</code>），跨表调用显式报错并点名对偶工具；串行 <code>bash</code> 拒绝超过 5 分钟的 <code>timeout</code> 并指向 <code>bash_bg</code>，作业落终态且所属会话空闲时自动起一个回合让模型取回结果；<code>async_exec.enabled</code> 关闭即整块收回 |
+| 后台作业面 | <code>bash_bg</code> / <code>read_batch</code> / <code>job_*</code>（框架侧通用管理入口为 <code>subagents_*</code>，服务团队作业表）共用一套作业契约：派发只回受理回执（<code>handle</code> + <code>log_path</code>，不含输出），结果按句柄**消费式**取回（一批一次等用 <code>handles</code>），<code>op=observe</code> 只读看进展、<code>op=kill</code> 终止整棵进程树（已产出内容不丢）、<code>op=done</code> 销项；**句柄自带来源**（本表 <code>bt-</code> / <code>bs-</code>，团队表 <code>bteam-</code>），跨表调用显式报错并点名对偶工具；串行 <code>bash</code> 拒绝超过 5 分钟的 <code>timeout</code> 并指向 <code>bash_bg</code>，作业落终态且所属会话空闲时自动起一个回合让模型取回结果；<code>async_exec.enabled</code> 关闭即整块收回 |
 | 上下文治理 | Prompt Stack 稳定前缀、滑动窗口、预算控制、压缩 DAG、超大工具结果归档为 <code>result_ref</code> 与按页/过滤读回（<code>read_tool_result</code> / <code>read_compressed_turn</code> / <code>search_history</code>）；装配逼近硬阈值（默认 98% 预算）时**探测即主动压缩**为有界 checkpoint 帧，<code>compact_context</code> 工具与 <code>/compact</code> 命令可手动触发同一压缩；压缩失败**只留痕**——不改写 agent 的上下文、不中断会话 |
 | 记忆与检索 | **相关记忆块**（词法 top-K，选择结果走 <code>memory_update</code> 纪元表逐字节重放）、以压缩栈为索引的历史检索读回、跨会话稳定前缀复用；**长期记忆**四把工具 <code>memory_write</code> / <code>memory_read</code> / <code>memory_search</code> / <code>memory_delete</code>：项目作用域落 <code>&lt;项目根&gt;/.seelex/memory/project/</code>、全局作用域落 agent 数据根 <code>&lt;数据根&gt;/memory/global/</code>，追加式账本（add/update/remove 都追加一行、旧行留痕）+ 确定性 <code>MEMORY.md</code> 渲染（不含时间戳、按 ID 升序：状态不变则字节不变） |
 | 项目知识 | <code>project_refresh</code> 扫描模块文档目录 + 模块元数据（默认 <code>docs/gui/module_dotting.json</code>）+ 可选 <code>seelex.project.md</code>，重建项目级模块语义知识；记录按**工作区 ID**（<code>ws-&lt;nano&gt;</code>）存储，写入键与读面同键；来源 hash 未变直接复用，重建失败保留上一版本，无来源显式报错 |
@@ -509,9 +509,9 @@ Seelex 保留 **Hexagonal Architecture / Ports and Adapters** 的依赖方向：
 
 ### 3. ReAct 是默认执行路径，子代理按需派发
 
-Seelex 没有强迫所有请求先生成计划。简单任务直接进入主 **ReAct Loop**，减少额外模型请求、首 token 延迟和计划 token 消耗；复杂任务由 <code>fork_subagents</code> 按条派发独立子代理，团队级工作由 <code>teamwork</code> 编排。
+Seelex 没有强迫所有请求先生成计划。简单任务直接进入主 **ReAct Loop**，减少额外模型请求、首 token 延迟和计划 token 消耗；复杂任务由 <code>subagents_dispatch</code> 按条派发独立子代理，团队级工作由 <code>teamwork</code> 编排。
 
-每条子代理获得独立 Session、SceneScope、PromptBlocks、账号路由和 token budget；<code>fork_subagents</code> 不经 DAG，调用立即返回作业句柄，产出按 <code>bg_manage</code> 取回。历史 WorkPlan DAG 与 <code>plan_*</code> 工具族已退役，只保留只读投影。
+每条子代理获得独立 Session、SceneScope、PromptBlocks、账号路由和 token budget；<code>subagents_dispatch</code> 不经 DAG，调用立即返回作业句柄，产出按 <code>job_*</code> 取回。历史 WorkPlan DAG 与 <code>plan_*</code> 工具族已退役，只保留只读投影。
 
 并行子代理不共享不可控的会话状态；父任务证据在执行前注入，子节点的 findings、decisions 和 progress 在完成后结构化 merge-back。
 
@@ -519,18 +519,18 @@ Seelex 没有强迫所有请求先生成计划。简单任务直接进入主 **R
 
 #### 子代理的进度与结果
 
-`fork_subagents` 会按每条 spec 直接构造一个子代理节点，并把这一批登记成**后台作业**：调用立刻返回每个子代理的句柄，**不等结果**。产出按句柄取回（<code>bg_manage(op=fetch, handle)</code>；一批一次等用 <code>handles</code>），过程用 <code>op=observe</code> 看、提前终止用 <code>op=kill</code>（已产出内容不丢；一条 kill 取消整批）。执行中的权威状态另可看子代理树与工具活动：在 GUI 中点击子代理节点，即可查看会话记录、功能打点、工具活动和最终输出。
+`subagents_dispatch` 会按每条 spec 直接构造一个子代理节点，并把这一批登记成**后台作业**：调用立刻返回每个子代理的句柄，**不等结果**。产出按句柄取回（<code>job_output(handle, consume=true)</code>；一批一次等用 <code>handles</code>），过程用 <code>op=observe</code> 看、提前终止用 <code>op=kill</code>（已产出内容不丢；一条 kill 取消整批）。执行中的权威状态另可看子代理树与工具活动：在 GUI 中点击子代理节点，即可查看会话记录、功能打点、工具活动和最终输出。
 
 summary 节点仍拼接各子代理输出，它是**整批作业正文的兜底**（某个子代理没有可复用摘要时用它）。单个子代理的完整产出按它自己的句柄取回；把外层兜底正文当作大结果的唯一读取通道，或者据此转述、推断审查结论，都是不允许的。
 
 #### 长命令与批量读走同一个作业面
 
-子代理不是唯一的后台作业来源：分钟级的 Shell 命令与批量读走的是**同一套契约**（<code>bash_bg</code> / <code>read_batch</code> / <code>bg_manage</code> 共用一张工作表格与同一台状态机），因此工作台上的每一行都能用同一种文法取回。
+子代理不是唯一的后台作业来源：分钟级的 Shell 命令与批量读走的是**同一套契约**（<code>bash_bg</code> / <code>read_batch</code> / <code>job_*</code> 共用一张工作表格与同一台状态机），因此工作台上的每一行都能用同一种文法取回。
 
-- **派发即回回执**：<code>bash_bg</code> 只回 <code>status=accepted</code>、句柄与日志路径，不含输出；<code>description</code> 必填，成为工作表格的行标题。取结果靠 <code>bg_manage(op=fetch, handle)</code>（一批一次等用 <code>handles</code>），<code>op=observe</code> 只读看进展、<code>op=kill</code> 终止整棵进程树（已产出内容不丢）、<code>op=done</code> 销掉终态行。
+- **派发即回回执**：<code>bash_bg</code> 只回 <code>status=accepted</code>、句柄与日志路径，不含输出；<code>description</code> 必填，成为工作表格的行标题。取结果靠 <code>job_output(handle, consume=true)</code>（一批一次等用 <code>handles</code>），<code>op=observe</code> 只读看进展、<code>op=kill</code> 终止整棵进程树（已产出内容不丢）、<code>op=done</code> 销掉终态行。
 - **时长线**：作业面打开时，串行的 <code>bash</code> 拒绝超过 5 分钟（<code>serialBashBudget</code>）的 <code>timeout</code>，把长命令赶去后台；作业面关闭时**不**做这条审查——没有替代入口时拒绝一条长命令等于既不执行也不给路。
 - **完成触发回合**：作业落终态（done / failed，killed 不触发）且所属会话**空闲**时，自动起一个回合让模型自己去取回结果；忙会话不被打断、也不进它的队列——它下一次回合边界的打点块本来就会列出完成行。
-- **开关就是开关**：<code>seelex.yaml</code> 的 <code>async_exec.enabled</code> 置 false 即整块收回能力——三个工具都不注册，<code>fork_subagents</code> 的 async 模式与旧入参 <code>background=true</code> 显式拒绝，不静默降级成同步执行。
+- **开关就是开关**：<code>seelex.yaml</code> 的 <code>async_exec.enabled</code> 置 false 即整块收回能力——三个工具都不注册，<code>subagents_dispatch</code> 的 async 模式与旧入参 <code>background=true</code> 显式拒绝，不静默降级成同步执行。
 
 ### 4. 上下文不是无限聊天记录，而是一条有预算的 Context Pipeline
 
@@ -920,7 +920,7 @@ go test -tags computerlive ./test/ -run TestComputerUseLiveSmoke -count=1 -v -ti
 # 说明：原 Agent Team（goal-a2a）真机探针 TestRealAPITeamWorkComputerUseLiveProbe
 # 已随 J-1a 退场删除（旧 team.* 用户面与 goal 自动装配一并退场）。当前团队/角色
 # 验证改走离线探针（报告落 tmp/headless-smoke/reports/），见 gui/README.md 的
-# role.* 与 fork_subagents 两组探针。
+# role.* 与 subagents_dispatch 两组探针。
 ~~~
 
 Linux CI 还会执行 race detector、覆盖率和发布包安全检查。
@@ -1018,7 +1018,7 @@ Linux CI 还会执行 race detector、覆盖率和发布包安全检查。
 - 媒体分区已有配额与引用式回收（<code>CollectMedia</code>，支持 dry-run），但按会话生命周期的自动 GC 策略仍需补齐。
 - GUI 渲染有内存截断线：单条工具输出超过 8000 字符时快照只保留预览，完整内容需经 <code>result_ref</code> 读回。
 - Linux GUI 依赖宿主发行版的 WebKit2GTK ABI：发布包按 22.04 类（4.0 + libsoup-2.4）构建，24.04 类发行版需用 <code>--webkit 41</code> 自行重建。
-- 后台作业面（<code>bash_bg</code> / <code>read_batch</code> / <code>bg_manage</code>）出厂常驻开，代价是这三个工具的 schema 每轮都在工具面上；用 <code>seelex.yaml</code> 的 <code>async_exec.enabled: false</code> 可整块收回，收回后长命令只能串行执行并显式给 <code>timeout</code>。
+- 后台作业面（<code>bash_bg</code> / <code>read_batch</code> / <code>job_*</code>）出厂常驻开，代价是这三个工具的 schema 每轮都在工具面上；用 <code>seelex.yaml</code> 的 <code>async_exec.enabled: false</code> 可整块收回，收回后长命令只能串行执行并显式给 <code>timeout</code>。
 
 如果你正在寻找稳定 API 或无人值守生产服务，请先审查对应模块 README、测试和变更记录，再决定是否采用。
 

@@ -151,6 +151,8 @@ type SubsessionSpawnRequest struct {
 	Member dto.TeamMember
 	// Worktree 是这一轮该落的现场绝对路径（空 = 无现场，落主会话项目根）。
 	Worktree string
+	// WorktreeRetainDays 是现场保留天数（subagents.worktree.retain_days；0 = 用出厂值）。
+	WorktreeRetainDays int
 	// Deadline 是这一轮的时间预算（0 = 不限）。
 	Deadline time.Duration
 	// Task 是父**要子进程跑完的那一轮正文**（阶段 4「把活交出去」，wi-m4-delegate）。

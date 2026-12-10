@@ -96,7 +96,7 @@ Agent 以**单个 Session** 为基本单位，Session 之间互不相通。于�
 | 维度 | Seelex 今天有什么 | 锚点 |
 |---|---|---|
 | 双层编排 | `team_plan`（里程碑 + Work Item DAG）→ `team_dispatch` → teammate（一角色一 teammate，一会话一 worktree）；leader 只管派活与验收 | `docs/arch/teamwork-leader-worker-architecture.md` §4.2/§4.6 + `team_*` 工具面 |
-| 作业面 | `bash_bg` / `read_batch` / `fork_subagents` → `handle` → `bg_manage(observe/fetch/kill/done)`；**派发只回执、取回是消费式、observe 不消费、句柄自带来源** | `backend/tool/registry/job_contract.go`；`docs/research/2026-10-28-seelex-vs-peer-harnesses.md` §3.3 |
+| 作业面 | `bash_bg` / `read_batch` / `subagents_dispatch` → `handle` → `job_*(observe/fetch/kill/done)`；**派发只回执、取回是消费式、observe 不消费、句柄自带来源** | `backend/tool/registry/job_contract.go`；`docs/research/2026-10-28-seelex-vs-peer-harnesses.md` §3.3 |
 | 场地隔离 | 每个 teammate 绑 git worktree；`team_close` 统一回收作业 → 释放 worktree → 清会话内容 | 同上 §4.4；`backend/tool/worktree` |
 | 会话持久化 | sessions-json（v8）+ 冷/热恢复 + 会话分叉；Snapshot/Event 投影 | `docs/arch/README.md`「会话数据流」 |
 | 权限 | 主体（root/sub/emp_ro/emp_rw）× 路由组 × 位 + 档位阶梯；越权折回宿主会话审批 | `docs/arch/agent-permission-subjects.md`；`permission-assembly.md` |

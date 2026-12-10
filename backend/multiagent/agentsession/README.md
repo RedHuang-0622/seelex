@@ -31,7 +31,7 @@ Session 构造原语。调用方是 `backend/multiagent/subagent.SessionFactory`
 ## 会话边界
 
 一个 SessionID 对应一份独立 transcript。子代理与 teammate 可使用不同模板（例如
-teammate 的工具面会移除 `fork_subagents`），但共享同一套显式身份与 DurableHistory
+teammate 的工具面会移除 `subagents_dispatch`），但共享同一套显式身份与 DurableHistory
 装配判据。主会话继续使用自己的装配路径。
 
 ## 扩展方式

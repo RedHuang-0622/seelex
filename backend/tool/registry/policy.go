@@ -146,7 +146,7 @@ func isGoalTool(name string) bool {
 func sceneScopeExcludedTool(name string) bool {
 	switch name {
 	case "task_complete", "task_failed", "task_needs_user_decision",
-		"fork_subagents", "subagent_dispatch", // 递归派生子代理一律禁止（深度上限 = 1）
+		"subagents_dispatch", "subagent_dispatch", // 递归派生子代理一律禁止（深度上限 = 1）
 		"subagent_message", "subagent_context", "subagent_items",
 		"subagent_accept", "subagent_fail", "subagent_recover",
 		"agent_list", "agent_get", "agent_create", "agent_update", "agent_delete",

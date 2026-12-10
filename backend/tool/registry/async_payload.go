@@ -30,7 +30,7 @@ type asyncPayload struct {
 	// Execution 是这条作业**实际实施**的沙箱能力摘要（2026-11-20 沙箱改造 M4）：
 	// 与同步 bash 回执的 execution 同一份形状。空值不占字节（omitempty 指针）。
 	Execution *dto.ExecutionSummary `json:"execution,omitempty"`
-	// ── 区间读四格（P3：bg_manage 带 offset/max_bytes/full 时才有值）──────────
+	// ── 区间读四格（P3：job_* 带 offset/max_bytes/full 时才有值）──────────
 	//
 	// 它们只描述"这一次读的是文件的哪一段"，不描述作业本身；缺省全空，于是老的
 	// 消费式 fetch 回执逐字节不变。
@@ -67,17 +67,17 @@ func renderPolled(run asyncRun, delta string, truncated bool) ([]byte, error) {
 }
 
 // polledPayload 是"一次取回"的载荷（与 renderPolled 同一份内容）：单条取回与
-// 批量取回（bg_manage 的 handles）共用它，免得两条路径各写一份字段。
+// 批量取回（job_* 的 handles）共用它，免得两条路径各写一份字段。
 func polledPayload(run asyncRun, delta string, truncated bool) asyncPayload {
-	status, hint := "progress", "仍在运行。需要结果就再调一次 bg_manage(op=fetch, handle)。"
+	status, hint := "progress", "仍在运行。需要结果就再调一次 job_output(handle, consume=true)。"
 	switch run.state {
 	case asyncStateRunning:
 	case asyncStateKilled:
-		status, hint = "finished", "作业已被终止（bg_manage(op=kill) 或会话销毁）；以上为其输出增量。"+
-			"确认收到后可调 bg_manage(op=done, handle) 销项。"
+		status, hint = "finished", "作业已被终止（job_kill(handle) 或会话销毁）；以上为其输出增量。"+
+			"确认收到后可调 job_close(handle) 销项。"
 	default:
 		status, hint = "finished", "作业已结束；以上为其输出增量。确认收到后可调 "+
-			"bg_manage(op=done, handle) 销项，让它从工作打点表上消失。"
+			"job_close(handle) 销项，让它从工作打点表上消失。"
 	}
 	if truncated {
 		hint += " 输出已按上限截断，完整内容读 log_path。"
@@ -94,7 +94,7 @@ func polledPayload(run asyncRun, delta string, truncated bool) asyncPayload {
 	}
 }
 
-// asyncBatchPayload 是**一次取回多条作业**的载荷（bg_manage 的 handles）：每条带
+// asyncBatchPayload 是**一次取回多条作业**的载荷（job_* 的 handles）：每条带
 // 自己那份增量与终态，外层给一个总数与一句提示。
 type asyncBatchPayload struct {
 	Status string         `json:"status"`
@@ -118,7 +118,7 @@ func encodeAsyncBatch(jobs []asyncPayload) ([]byte, error) {
 	if running > 0 {
 		status = "progress"
 		hint = fmt.Sprintf("%d 条件业里仍有 %d 条在跑：以上是本轮各自的增量，游标已推进。"+
-			"切勿 sleep 或循环轮询；若无其它独立工作，可直接结束本轮等待后台 board 自动回填，或用 bg_job_manage(op=kill, handle) 终止。", len(jobs), running)
+			"切勿 sleep 或循环轮询；若无其它独立工作，可直接结束本轮等待后台 board 自动回填，或用 job_kill(handle) 终止。", len(jobs), running)
 	}
 	encoded, err := json.Marshal(asyncBatchPayload{Status: status, Count: len(jobs), Jobs: jobs, Hint: hint})
 	if err != nil {
@@ -133,7 +133,7 @@ func renderObserved(lines []string) ([]byte, error) {
 	return encodeAsync(asyncPayload{
 		Status: "observed", Output: strings.Join(lines, "\n"), ExitCode: -1,
 		Hint: "观察是只读的：不推进取回游标，看多少次都不会吃掉输出。取结果用 " +
-			"bg_manage(op=fetch, handle)，终止用 bg_manage(op=kill, handle)。",
+			"job_output(handle, consume=true)，终止用 job_kill(handle)。",
 	})
 }
 
@@ -143,7 +143,7 @@ func renderKilled(run asyncRun) ([]byte, error) {
 	return encodeAsync(asyncPayload{
 		Status: "killed", Handle: run.handle, Kind: run.kind, State: asyncStateRunning,
 		ExitCode: -1, LogPath: run.logPath,
-		Hint: "终止请求已发出；**已产出的内容不会丢**。用 bg_manage(op=fetch, handle) 取末尾增量与终态" +
+		Hint: "终止请求已发出；**已产出的内容不会丢**。用 job_output(handle, consume=true) 取末尾增量与终态" +
 			"（state=killed, exit_code=137）。",
 	})
 }
@@ -153,7 +153,7 @@ func renderAlreadyFinished(run asyncRun) ([]byte, error) {
 	return encodeAsync(asyncPayload{
 		Status: "already_finished", Handle: run.handle, Kind: run.kind, State: run.state,
 		ExitCode: run.exit, LogPath: run.logPath, Summary: run.summary,
-		Hint: "作业早已结束，未做任何终止。用 bg_manage(op=fetch, handle) 取结果，或 op=done 销项。",
+		Hint: "作业早已结束，未做任何终止。用 job_output(handle, consume=true) 取结果，或 op=done 销项。",
 	})
 }
 

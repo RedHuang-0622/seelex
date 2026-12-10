@@ -39,7 +39,7 @@ func TestMergeBackParallelSubagentsNoRace(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := runtime.runForkSubagent(context.Background(), spec.id, spec.goal, "", 0); err != nil {
+			if _, err := runtime.runForkSubagent(context.Background(), spec.id, spec.goal, "", 0, false); err != nil {
 				errs <- err
 			}
 		}()
@@ -170,7 +170,7 @@ func TestMergeBackOverflowUnderParallelForks(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := runtime.runForkSubagent(context.Background(), id, "audit "+id, "", 0); err != nil {
+			if _, err := runtime.runForkSubagent(context.Background(), id, "audit "+id, "", 0, false); err != nil {
 				errs <- err
 			}
 		}()
@@ -235,7 +235,7 @@ func TestMergeBackSkippedOnTimeout(t *testing.T) {
 	runtime.pool.Unregister("agent-1")
 	mustRegisterAccount(t, runtime, "slow-agent", slow)
 
-	_, err := runtime.runForkSubagent(context.Background(), "do", "audit the module", "", 0)
+	_, err := runtime.runForkSubagent(context.Background(), "do", "audit the module", "", 0, false)
 	if err == nil {
 		t.Fatal("subagent dispatch must fail when the subagent times out")
 	}

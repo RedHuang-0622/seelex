@@ -161,7 +161,7 @@ func TestLiveSubagentWorktreeChain(t *testing.T) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
-	out, runErr := runtime.runForkSubagent(ctx, nodeID, goal, "", 0)
+	out, runErr := runtime.runForkSubagent(ctx, nodeID, goal, "", 0, false)
 	close(stop)
 	<-probeDone
 	elapsed := time.Since(started)

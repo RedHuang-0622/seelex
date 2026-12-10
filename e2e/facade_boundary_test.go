@@ -110,7 +110,7 @@ const (
 // 因此上限抬到 85。
 // M-SSH（2026-10-23）：`backend/tool/ssh`（远端执行面的连接基座）进入闭包，上限抬到 86。
 // 与前几条不同，它不是"抽出来"的，而是**新能力**：内置工具族多了一个执行面
-// （read/write/edit/bash/bg_manage 可在远端跑），装配层经 `backend/tool/registry`
+// （read/write/edit/bash/job_* 可在远端跑），装配层经 `backend/tool/registry`
 // 的传输适配间接 import 它。抬高理由与 P21-10 同口径——闭包里的装配层本就在，
 // 它新引入的执行面基座自然跟着进闭包；该包只依赖标准库与 vendor 内的
 // `golang.org/x/crypto/ssh`，不 import 任何上层包，方向上不构成反向依赖。

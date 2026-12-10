@@ -68,7 +68,7 @@ func TestDotStewardWhitelistHasNoDeadEntries(t *testing.T) {
 	// 这里保留对共享白名单表本身的防死条目 + 禁运工具断言。
 	for _, forbidden := range []string{
 		"read_file", "write_file", "edit_file", "bash", "bash_bg", "glob", "grep_search",
-		"computer_click", "computer_type", "computer_screenshot", "fork_subagents", "subagent_dispatch",
+		"computer_click", "computer_type", "computer_screenshot", "subagents_dispatch", "subagent_dispatch",
 	} {
 		if _, ok := whitelist[forbidden]; ok {
 			t.Errorf("Dot 白名单混入禁运工具 %q", forbidden)
@@ -117,7 +117,7 @@ func TestDotSessionDoesNotAssembleTeamworkBackend(t *testing.T) {
 	}
 	defer assembly.Close()
 	for _, tool := range assembly.Runtime.AllTools() {
-		if strings.HasPrefix(tool.Name, "team_") || tool.Name == "subagent_manage" {
+		if strings.HasPrefix(tool.Name, "team_") || tool.Name == "subagents_list" {
 			t.Errorf("dot-session 注册表不应出现 teamwork 工具 %q", tool.Name)
 		}
 	}

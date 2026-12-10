@@ -13,26 +13,13 @@ import (
 //
 //	bash_bg      —— Add：派发一条后台受管命令（Kind=process）
 //	read_batch   —— Add：批量派发进程内读作业（Kind=inline）
-//	bg_manage    —— Manage：observe / fetch / kill / done（三类作业共用）
+//	job_list / job_output / job_kill / job_close —— Manage：按动词拆分的四个管理工具
 //
-// 为什么取回与终止并成一个名字（M5 + L-4）：旧的取回工具把"取回"耦死在"后台命令"
-// 上，而 inline / subagent 作业同样要取回；旧终止工具又把"终止"单独开一个名字，
-// 于是管理面被拆成两个名字、且各自只认一种作业。契约里它们是**同一组管理动作**，
-// 工具面就该长成同一个名字 + 一个 op 入参——这也正是 L-2/L-4 的判据（两个旧名字
-// 在代码与配置里零残留）。
-//
-// 旧名 `job_manage` 为什么改成 `bg_manage`（2026-10-15 审计 D1）：本进程里**并存两张
-// 作业表**——这张表（后台工具 / 子代理作业，句柄 `bt-` / `bs-`）与团队的 Seele
-// `jobs.Manager`（teammate 作业，句柄 `bteam-`，管理工具 `jobs_manage`）。旧名字与新名字
-// 只差一个字母，模型照旧会把两张表的句柄交叉投递；`bg_` 与句柄命名空间同源，与
-// `jobs_manage` 不共享骨架。句柄命名空间与文法见 `dto.JobNamespace`。
+// 管理面不再是一个"名字 + op 入参"的单工具：一个动词一个工具后，"能不能对多条做"
+// 这类约束落在工具签名上，而不是运行期判据。job_* 只认 bt-*（后台工具作业）；
+// 子代理句柄走 subagents_*，跨表一律显式报错（判据见 requireOwnedJobHandles）。
 
-// ── bg_manage：管理（Manage 的工具面）─────────────────────────────────
-
-// bgManageToolName 是这张管理工具的**注册名**：注册面、权限组与门禁用例都从这一处取，
-// 别在第二处再写一份字面量。
-const bgManageToolName = "bg_job_manage"
-
+// jobManageInput 是四个 job_* 动词共用的内部执行入参；它不是对外工具名。
 type jobManageInput struct {
 	Op JobOp `json:"op"`
 	// Handle 是单条作业的句柄；Handles 是**多条**（一次查看/取回一批）。
@@ -61,37 +48,43 @@ type jobManageInput struct {
 // 句柄交给远端面（或反向）只会得到一句"该用哪张表"的错误，不会静默命中一条无关作业。
 func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, error) {
 	if !r.asyncEnabled() {
-		return "", fmt.Errorf("bg_manage: %s", asyncDisabledText)
+		return "", fmt.Errorf("job: %s", asyncDisabledText)
 	}
 	var input jobManageInput
 	if err := json.Unmarshal([]byte(argsJSON), &input); err != nil {
-		return "", fmt.Errorf("bg_manage: invalid args: %w", err)
+		return "", fmt.Errorf("job: invalid args: %w", err)
 	}
 	op := JobOp(strings.ToLower(strings.TrimSpace(string(input.Op))))
 	if op == "" {
-		return "", fmt.Errorf("bg_manage: op is required (observe | fetch | kill | done)")
+		return "", fmt.Errorf("job: op is required (observe | fetch | kill | done)")
 	}
 	switch op {
-	case JobOpObserve, JobOpFetch, JobOpKill, JobOpDone:
+	case JobOpObserve, JobOpPeek, JobOpFetch, JobOpKill, JobOpDone:
 	default:
-		return "", fmt.Errorf("bg_manage: 未知 op %q（可用 observe | fetch | kill | done）", input.Op)
+		return "", fmt.Errorf("job: 未知 op %q（可用 observe | peek | fetch | kill | done）", input.Op)
 	}
 	handles := requestedHandles(input)
 	if op != JobOpObserve && len(handles) == 0 {
-		return "", fmt.Errorf("bg_manage: op=%s 需要 handle（或 handles）", op)
+		return "", fmt.Errorf("job: op=%s 需要 handle（或 handles）", op)
 	}
-	if op == JobOpKill || op == JobOpDone {
+	if op == JobOpKill || op == JobOpDone || op == JobOpPeek {
 		// 终止/销项一次只做一条：kill 会终止整批共用编排的子代理（一条 kill 影响 N 条
 		// 作业），销项是"我确认收到这一条"的动作——两者都不该被一个数组悄悄放大。
+		// peek 也单条：它是"读这一份的未交付增量"，套到多条上回执无法区分是哪一条。
 		if len(handles) > 1 {
-			return "", fmt.Errorf("bg_manage: op=%s 一次只能给一条句柄（收到 %d 条）；多条请逐条确认", op, len(handles))
+			return "", fmt.Errorf("job: op=%s 一次只能给一条句柄（收到 %d 条）；多条请逐条确认", op, len(handles))
 		}
 	}
 	// 区间读也是单条语义：offset/max_bytes 是"读这一份的第几段"，套到多条上会变成
 	// 每一条都读同一段，读回来看不出是哪一条的（且回执无法用一套 offset 表达）。
 	wantsRange := input.Offset != nil || input.MaxBytes > 0 || input.Full
 	if op == JobOpFetch && wantsRange && len(handles) > 1 {
-		return "", fmt.Errorf("bg_manage: 带 offset/max_bytes/full 的 fetch 一次只能给一条句柄（收到 %d 条）", len(handles))
+		return "", fmt.Errorf("job: 带 offset/max_bytes/full 的 fetch 一次只能给一条句柄（收到 %d 条）", len(handles))
+	}
+	if op == JobOpPeek && wantsRange {
+		// peek 本身就是"非消费地看未交付增量"，区间参数在这里没有落点：
+		// 重读历史段落请用 fetch 的 offset（那条路径已明确不动游标）。
+		return "", fmt.Errorf("job: op=peek 不接受 offset/max_bytes/full（要看历史段落请用 op=fetch 带 offset）")
 	}
 	// 句柄必须属于**本表**（仅 bt-* 后台工具作业）：见 requireOwnedJobHandles。
 	if err := requireOwnedJobHandles(handles); err != nil {
@@ -131,6 +124,9 @@ func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, 
 			} else {
 				payload, err = manager.Fetch(ctx, handle)
 			}
+		case JobOpPeek:
+			// 非消费读：游标不动、终态不销项（连读两次内容一致）。
+			payload, err = manager.Peek(ctx, handle)
 		case JobOpKill:
 			payload, err = manager.Kill(ctx, handle)
 		case JobOpDone:
@@ -142,7 +138,7 @@ func (r *Router) scopedJobManage(ctx context.Context, argsJSON string) (string, 
 	}
 	// 工具边界上转 string：framework 的 ToolHandler / tool_result 都是 string，
 	// 契约内部保持 bytes（见 JobTool 的出参口径）。
-	return markedJobPayload(ctx, "bg_manage", payload), nil
+	return markedJobPayload(ctx, "job_*", payload), nil
 }
 
 // markedJobPayload 返回本地作业回执原文（载荷形状由作业表本身决定）。
@@ -153,8 +149,8 @@ func markedJobPayload(_ context.Context, _ string, payload []byte) string {
 // requireOwnedJobHandles 校验每个句柄都属于**后台工具作业面**（仅 bt-*）。
 //
 // 为什么只放行 bt-*：子代理作业（bs-* / bteam-*）的观察、取回、终止与验收销项全部收口到
-// subagent_manage；bg_job_manage 仅管理后台 shell/read 工具作业（bt-*），收到子代理句柄
-// 一律显式报错并指引改用 subagent_manage。
+// subagents_*；job_* 仅管理后台 shell/read 工具作业（bt-*），收到子代理句柄
+// 一律显式报错并指引改用 subagents_*。
 //
 // 判据只此一处，且**正向白名单**（只认 JobNamespaceToolJob）：将来再加新命名空间默认拒绝。
 func requireOwnedJobHandles(handles []string) error {
@@ -163,18 +159,18 @@ func requireOwnedJobHandles(handles []string) error {
 		if known && namespace == dto.JobNamespaceToolJob {
 			continue
 		}
-		return fmt.Errorf("bg_job_manage: 句柄 %q 不是后台工具作业的句柄（本工具仅管理 %s-* 后台命令/批量读作业）："+
-			"子代理作业句柄（%s-* / %s-*）请改用 subagent_manage 管理",
+		return fmt.Errorf("job_*: 句柄 %q 不是后台工具作业的句柄（本工具仅管理 %s-* 后台命令/批量读作业）："+
+			"子代理作业句柄（%s-* / %s-*）请改用 subagents_* 管理",
 			handle, dto.JobNamespaceToolJob, dto.JobNamespaceSubagent, dto.JobNamespaceTeamwork)
 	}
 	return nil
 }
 
 // observeToolJobs 只列出本会话的后台工具作业（排除 Kind=subagent / bs-*），
-// 避免 bg_job_manage(op=observe) 把子代理作业混入 bgjob 列表。
+// 避免 job_list() 把子代理作业混入 bgjob 列表。
 func (r *Router) observeToolJobs(sessionID string) ([]byte, error) {
 	if r == nil || r.async == nil {
-		return nil, fmt.Errorf("bg_manage: %s", asyncDisabledText)
+		return nil, fmt.Errorf("job: %s", asyncDisabledText)
 	}
 	infos := r.async.infos()
 	lines := make([]string, 0, len(infos))
@@ -199,7 +195,7 @@ func (r *Router) observeToolJobs(sessionID string) ([]byte, error) {
 }
 
 // SubagentJobSnapshot 返回本会话在册的 fork 子代理作业（Kind=subagent / bs-*）快照，
-// 供 subagent_manage(op=observe) 合并列出本会话全部子代理。
+// 供 subagents_list 合并列出本会话全部子代理。
 func (r *Router) SubagentJobSnapshot(ctx context.Context) []AsyncRunInfo {
 	if r == nil || r.async == nil || !r.asyncEnabled() {
 		return nil
@@ -222,7 +218,7 @@ func (r *Router) SubagentJobSnapshot(ctx context.Context) []AsyncRunInfo {
 // ObserveSubagentJob 只读查看单条 fork 子代理作业（bs-*），不推进取回游标。
 func (r *Router) ObserveSubagentJob(ctx context.Context, handle string) (AsyncRunInfo, bool, error) {
 	if r == nil || r.async == nil || !r.asyncEnabled() {
-		return AsyncRunInfo{}, false, fmt.Errorf("subagent_manage: %s", asyncDisabledText)
+		return AsyncRunInfo{}, false, fmt.Errorf("subagents: %s", asyncDisabledText)
 	}
 	sessionID := r.sessionKey(ctx)
 	run, ok := r.async.snapshot(handle)
@@ -230,7 +226,7 @@ func (r *Router) ObserveSubagentJob(ctx context.Context, handle string) (AsyncRu
 		return AsyncRunInfo{}, false, nil
 	}
 	if run.sessionID != sessionID {
-		return AsyncRunInfo{}, false, fmt.Errorf("subagent_manage: 句柄 %q 不属于本会话", handle)
+		return AsyncRunInfo{}, false, fmt.Errorf("subagents: 句柄 %q 不属于本会话", handle)
 	}
 	return asyncRunToInfo(run), true, nil
 }
@@ -238,7 +234,7 @@ func (r *Router) ObserveSubagentJob(ctx context.Context, handle string) (AsyncRu
 // FetchSubagentJob 非阻塞取回单条 fork 子代理作业（bs-*）的增量输出；终态取回后自动销项。
 func (r *Router) FetchSubagentJob(ctx context.Context, handle string, _ int) (string, AsyncRunInfo, error) {
 	if r == nil || r.async == nil || !r.asyncEnabled() {
-		return "", AsyncRunInfo{}, fmt.Errorf("subagent_manage: %s", asyncDisabledText)
+		return "", AsyncRunInfo{}, fmt.Errorf("subagents: %s", asyncDisabledText)
 	}
 	preRun, hasPre := r.async.snapshot(handle)
 	manager := &jobManager{router: r}
@@ -268,10 +264,42 @@ func (r *Router) FetchSubagentJob(ctx context.Context, handle string, _ int) (st
 	return payload.Output, info, nil
 }
 
+// PeekSubagentJob 只读取回单条 fork 子代理作业（bs-*）的**尚未交付增量**，但**不推进
+// 游标、不因终态而销项**——这是 subagents_output(consume=false) 的落点：连读两次必须
+// 看到同一份内容（"再看一眼"不能悄悄吃掉结果），要提交才显式 consume=true。
+func (r *Router) PeekSubagentJob(ctx context.Context, handle string, _ int) (string, AsyncRunInfo, error) {
+	if r == nil || r.async == nil || !r.asyncEnabled() {
+		return "", AsyncRunInfo{}, fmt.Errorf("subagents: %s", asyncDisabledText)
+	}
+	manager := &jobManager{router: r}
+	payload, err := manager.peekOne(ctx, manager.sessionID(ctx), JobHandle{Handle: handle})
+	if err != nil {
+		return "", AsyncRunInfo{}, err
+	}
+	var info AsyncRunInfo
+	if run, ok := r.async.snapshot(handle); ok {
+		info = asyncRunToInfo(run)
+	} else {
+		info = AsyncRunInfo{
+			Handle:    payload.Handle,
+			SessionID: manager.sessionID(ctx),
+			Kind:      asyncKindSubagent,
+			LogPath:   payload.LogPath,
+		}
+	}
+	info.State = payload.State
+	info.Exit = payload.ExitCode
+	info.Truncated = payload.Truncated
+	if payload.Summary != "" {
+		info.Summary = payload.Summary
+	}
+	return payload.Output, info, nil
+}
+
 // KillSubagentJob 终止单条 fork 子代理作业（bs-*），已产出内容保留供取回审查。
 func (r *Router) KillSubagentJob(ctx context.Context, handle string) (AsyncRunInfo, error) {
 	if r == nil || r.async == nil || !r.asyncEnabled() {
-		return AsyncRunInfo{}, fmt.Errorf("subagent_manage: %s", asyncDisabledText)
+		return AsyncRunInfo{}, fmt.Errorf("subagents: %s", asyncDisabledText)
 	}
 	manager := &jobManager{router: r}
 	if _, err := manager.Kill(ctx, JobHandle{Handle: handle}); err != nil {
@@ -286,7 +314,7 @@ func (r *Router) KillSubagentJob(ctx context.Context, handle string) (AsyncRunIn
 // DoneSubagentJob 销项一条已落定终态的 fork 子代理作业（bs-*），并触发 retireHook 回收节点记录。
 func (r *Router) DoneSubagentJob(ctx context.Context, handle string) error {
 	if r == nil || r.async == nil || !r.asyncEnabled() {
-		return fmt.Errorf("subagent_manage: %s", asyncDisabledText)
+		return fmt.Errorf("subagents: %s", asyncDisabledText)
 	}
 	manager := &jobManager{router: r}
 	_, err := manager.Done(ctx, JobHandle{Handle: handle})
@@ -353,37 +381,6 @@ func handleRequests(handles []string) []JobHandle {
 		requests = append(requests, JobHandle{Handle: handle})
 	}
 	return requests
-}
-
-// jobManageSchema 是 bg_manage 的入参 schema（纯非阻塞，不暴露阻塞等待参数）。
-func jobManageSchema() map[string]interface{} {
-	return map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"op":     map[string]interface{}{"type": "string", "description": "observe | fetch | kill | done (all non-blocking)"},
-			"handle": map[string]interface{}{"type": "string"},
-			"handles": map[string]interface{}{
-				"type": "array", "items": map[string]interface{}{"type": "string"},
-				"description": "Multiple handles: op=fetch immediately collects each job's incremental output; op=observe inspects a batch.",
-			},
-		},
-		"required": []string{"op"},
-	}
-}
-
-// jobManageDescription 说明四个 op 的非阻塞语义与自动回填协作模型。
-func jobManageDescription() string {
-	return "Manage background shell/read tool jobs (bt-* handles dispatched via bash_bg or read_batch). " +
-		"Do NOT pass subagent handles (bs-* / bteam-*) here — use subagent_manage for all subagent jobs. " +
-		"All operations are strictly non-blocking and return immediately — never sleep or poll in a loop waiting for a long job; " +
-		"end your turn after dispatching and the background board will automatically backfill results and wake the next turn when the job finishes. " +
-		"op=observe: read-only progress look (never advances the fetch cursor, so it never consumes output); with no handle it lists every job in this session. " +
-		"op=fetch: immediately return only the bytes produced since the previous fetch for that handle (consumer-style, never waits). " +
-		"A terminal job is retired once fetched (its row leaves the work table; the fetched result stays in the transcript). " +
-		"Give `handles` (an array) instead of `handle` to inspect or fetch a batch in one immediate call. " +
-		"op=kill: terminate the job (whole process tree / cancellation cascade); output already produced is kept and still fetchable. One handle only. " +
-		"op=done: retire a terminal job (terminal state is only ever decided by the execution body, so done on a running job is refused — use kill). One handle only. Repeat calls are idempotent. " +
-		"Handles are scoped to the calling session. Do not call observe just to check whether a job is still running: the work-table trace block already lists every live job."
 }
 
 // ── bash_bg：后台受管命令（Add 的工具面）───────────────────────────────
@@ -453,9 +450,9 @@ func bashBgDescription() string {
 		"expected to run longer than the serial budget (" + serialBashBudgetLabel() + "): " +
 		"serial bash refuses a `timeout` above it. That call's result is only an " +
 		"acceptance receipt (handle + log_path), never the command output — use " +
-		"bg_job_manage(op=fetch, handle) for results, bg_job_manage(op=kill, handle) to terminate, " +
-		"bg_job_manage(op=observe, handle) to look at progress without consuming output, and " +
-		"bg_job_manage(op=done, handle) to retire it. description is required: one line on what " +
+		"job_output(handle, consume=true) for results, job_kill(handle) to terminate, " +
+		"job_*(op=observe, handle) to look at progress without consuming output, and " +
+		"job_close(handle) to retire it. description is required: one line on what " +
 		"the command is doing, which becomes the work-table row title. " +
 		// 与 bash 同一个事实源：后台命令与前台命令跑在同一个壳里（审计 D4）。
 		ResolveShellFact().DialectHint()
@@ -570,8 +567,8 @@ func (r *Router) scopedReadBatch(ctx context.Context, argsJSON string) (string, 
 		"status":  "accepted",
 		"count":   len(receipts),
 		"jobs":    receipts,
-		"hint":    "这批读作业已派发（调用本身不等结果）。用 bg_job_manage(op=fetch, handle) 逐个取回，或 bg_job_manage(op=observe) 列出全部在册作业。",
-		"op_hint": "bg_job_manage",
+		"hint":    "这批读作业已派发（调用本身不等结果）。用 job_output(handle, consume=true) 逐个取回，或 job_list() 列出全部在册作业。",
+		"op_hint": "job_*",
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -599,7 +596,7 @@ func readBatchDescription() string {
 	return "Read several files in one call as background jobs: the call returns one handle per " +
 		"path immediately and never waits for the contents. Use it when you already know the " +
 		"paths and want the reads to overlap; for a single file use read_file (its result comes " +
-		"back in the same turn). Fetch each job with bg_job_manage(op=fetch, handle)."
+		"back in the same turn). Fetch each job with job_output(handle, consume=true)."
 }
 
 // decodeJobReceipt 从受理回执字节里取回句柄与落点。

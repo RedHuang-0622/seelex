@@ -999,7 +999,7 @@ func (h *SessiondHost) ReportJobFinishedDetail(handle, kind, title, state string
 // PromoteLocked 已经把 pending 提升成下一轮——用户看到的就是"停了又跑"。
 //
 // 背景作业（bash_bg）刻意不在这里杀：它们是用户在打点表上看得到的独立工作项，
-// 默认只随用户显式 `bg_manage(kill)` 结束；要连它们一起停，属于 StopReceipt 的
+// 默认只随用户显式 `job_*(kill)` 结束；要连它们一起停，属于 StopReceipt 的
 // `include_jobs` 议题（docs/2026-12-03-emergency-stop/plan.md M4）。
 func (h *SessiondHost) interrupt(turnID string, clearQueue bool) {
 	h.mu.Lock()

@@ -47,7 +47,7 @@ Seelex 是本机运行的个人 agent，也是一层软件工程智能体运行�
 
 长任务以 Goal 为聚合根，计划由里程碑屏障与工作项 DAG 构成：里程碑按依赖串行，工作项在阶段内按无环依赖并行。每个工作项绑定一条独立会话与一个独立 git worktree，派发时冻结 Agent Profile（系统提示词、领域插件、沙箱预算），派发深度上限一层，禁止嵌套。
 
-后台作业面（`bash_bg` / `read_batch` / `bg_manage` / `subagent_manage`）只返回句柄，不阻塞等待，结果按句柄消费式取回；串行 `bash` 拒绝超过 5 分钟的 `timeout`，把长命令分流到后台。子代理执行完进入审查期，上下文与工作树保留，验收通过后才合并、解锁下游并回收资源；验收失败保留现场供重派。
+后台作业面（`bash_bg` / `read_batch` 产出 `bt-*`，`subagents_dispatch` 产出 `bs-*`）只返回句柄，不阻塞等待，结果按句柄消费式取回：`job_list` / `job_output` / `job_kill` / `job_close` 管 `bt-*`，`subagents_list` / `subagents_output` / `subagents_kill` / `subagents_close` 管 `bs-*`；串行 `bash` 拒绝超过 5 分钟的 `timeout`，把长命令分流到后台。子代理执行完进入审查期，上下文与工作树保留，验收通过后才合并、解锁下游并回收资源；验收失败保留现场供重派。
 
 ### 完成裁决
 

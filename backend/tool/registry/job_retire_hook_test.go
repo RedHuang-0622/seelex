@@ -2,7 +2,7 @@ package registry
 
 // job_retire_hook_test.go —— P2「销项即回收」的契约判据。
 //
-// 分工必须钉死：`CompleteJob`（执行体收口）**不**回收，`bg_manage(op=done)`（人确认
+// 分工必须钉死：`CompleteJob`（执行体收口）**不**回收，`job_close(handle)`（人确认
 // 收到这一行）**才**回收。两者混了，主 agent 会在还想读正文的时候丢掉索引；两者都不
 // 触发，记录就永远堆着。
 

@@ -2,7 +2,7 @@ package assemble
 
 // runtime_teamwork_test.go — 钉住 teamwork 编排面在 Runtime 上的接线：
 //   - 未注入 backend = 不注册这族工具（有就有、没有就是没装配）；
-//   - 注入后六件套 + jobs_manage 出现在工具面；
+//   - 注入后六件套 + subagents_* 出现在工具面；
 //   - leader 工具经 Coordinator 落到持久面（计划写回可读）；
 //   - 派发一个不在编的角色被显式拒绝（不静默排队、不静默放行）。
 
@@ -98,7 +98,7 @@ func TestTeamworkToolsRegisteredOnlyWithBackend(t *testing.T) {
 		t.Fatalf("SetTeamworkBackend: %v", err)
 	}
 	r.registerTeamworkTools()
-	for _, name := range []string{"goal_plan", "subagent_dispatch", "goal_join", "goal_milestone", "goal_close", "subagent_manage"} {
+	for _, name := range []string{"goal_plan", "subagent_dispatch", "goal_join", "goal_milestone", "goal_close"} {
 		if _, ok := r.registry.FindTool(name); !ok {
 			t.Fatalf("注入 backend 后 %s 应在工具面里", name)
 		}

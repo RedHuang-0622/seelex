@@ -4,7 +4,7 @@ package teamwork
 //
 // 要解决的问题（改之前的事实）：worker 作业的输出文件由框架自建
 // （`<outputDir>/<handle>.log`），而框架在**销项 / 驱逐 / Close** 三处都会删掉它。于是
-// leader 按规范做"阶段收尾取回产出"（jobs_manage op=fetch，取尽即销项）的那一刻，正文
+// leader 按规范做"阶段收尾取回产出"（subagents_* op=fetch，取尽即销项）的那一刻，正文
 // 就跟着没了——而团队收口（team_close）之前，那些正文正是看板、team_context 与收口核对
 // 的证据。框架侧为此提供了 `jobs.Spec.OutputPath`：非空 = **产品自有文件**，框架不建写
 // 句柄、只按偏移读，且 `externalOutput.remove()` 是空操作（永不删）。

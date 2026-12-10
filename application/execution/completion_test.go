@@ -106,7 +106,7 @@ func TestCompletionTriggersTeamworkJobWithNamespacedKey(t *testing.T) {
 		t.Fatalf("triggered keys = %+v", triggered)
 	}
 	if !strings.Contains(prompt, "teammate: builder（工作项 item-1）") ||
-		!strings.Contains(prompt, "subagent_accept / subagent_fail") {
+		!strings.Contains(prompt, "subagents_settle(outcome=accept|fail)") {
 		t.Fatalf("teamwork prompt = %q", prompt)
 	}
 }
@@ -161,14 +161,14 @@ func TestCompletionPromptsSubagentManageForSubagentAsyncJob(t *testing.T) {
 		t.Fatalf("submitted %d prompts, want 2", len(prompts))
 	}
 	subPrompt, toolPrompt := prompts[0], prompts[1]
-	if !strings.Contains(subPrompt, `subagent_manage(op=fetch, handle="bs-1")`) ||
-		!strings.Contains(subPrompt, `subagent_manage(op=done, handle="bs-1")`) ||
-		strings.Contains(subPrompt, "bg_job_manage") {
-		t.Fatalf("subagent completion prompt should direct to subagent_manage only: %q", subPrompt)
+	if !strings.Contains(subPrompt, `subagents_output(handle="bs-1")`) ||
+		!strings.Contains(subPrompt, `subagents_close(handle="bs-1")`) ||
+		strings.Contains(subPrompt, "job_output") {
+		t.Fatalf("subagent completion prompt should direct to subagents_* only: %q", subPrompt)
 	}
-	if !strings.Contains(toolPrompt, `bg_job_manage(op=fetch, handle="bt-2")`) ||
-		!strings.Contains(toolPrompt, `bg_job_manage(op=done, handle="bt-2")`) ||
-		strings.Contains(toolPrompt, "subagent_manage") {
-		t.Fatalf("tool job completion prompt should direct to bg_job_manage only: %q", toolPrompt)
+	if !strings.Contains(toolPrompt, `job_output(handle="bt-2")`) ||
+		!strings.Contains(toolPrompt, `job_close(handle="bt-2")`) ||
+		strings.Contains(toolPrompt, "subagents_output") {
+		t.Fatalf("tool job completion prompt should direct to job_* only: %q", toolPrompt)
 	}
 }

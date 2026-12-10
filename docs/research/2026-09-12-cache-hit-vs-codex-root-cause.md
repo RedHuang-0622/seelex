@@ -167,7 +167,7 @@ miss_total ≈ Σ_用户轮 ( 首请求失效份额 ~0.5 × 该轮 P )   ← 根
 
 - 未做真实 provider 抓包（本次全部为本地字节级复现），**provider 侧严格按字节前缀匹配与 TTL/逐出策略是外部公开语义**，
   仓库内不可验证；跨轮悬崖对账单的实际占比是量级估算（HYPOTHESIS）。
-- 未覆盖子代理/节点会话的装配（`seelebridge/node`）与 `fork_subagents`；未覆盖 GUI 多会话热切换的真实交错时序。
+- 未覆盖子代理/节点会话的装配（`seelebridge/node`）与 `subagents_dispatch`；未覆盖 GUI 多会话热切换的真实交错时序。
 - 未覆盖 `seelexctx/controller.go` 压缩路径的前缀失效幅度（压缩前后各一次全额失效，低频，既有文档已标注为可接受代价）。
 - 探针以**镜像 Seele 循环**的方式复刻 wire 历史（真实装配函数 + 真实 transcript 投影），
   未跑真实 `ReActLoop`；H2 的机制另由源码独立确认（`loop.go` 丢弃 content、`chat.go` 事后合并），两者一致。

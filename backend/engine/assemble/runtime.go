@@ -185,11 +185,15 @@ type Runtime struct {
 	// sandboxRunner 是**进程沙箱执行面**（backend/limit/sandbox.Manager 的消费方
 	// 端口，2026-11-20 沙箱改造）：进程类工具（bash/bash_bg）的执行必经它——
 	// 旧 CommandSandbox 端口（装配后无人调用）已退役。
-	sandboxRunner    toolreg.SandboxRunner
-	dockerProbe      docker.Prober             // docker 守护进程探测/启动（零值 → 真实实现；测试注入）
-	node             *seenode.Coordinator      // 节点协调器（node/ 域）：会话注册/fork 树/task 打点/plan 阶段/Blocks
-	worktreeMgr      *worktree.WorktreeManager // 子代理 worktree 生命周期组件（worktree/ 域）
-	forkTool         *fork.Tool                // fork_subagents 执行编排（fork/ 域）
+	sandboxRunner toolreg.SandboxRunner
+	dockerProbe   docker.Prober             // docker 守护进程探测/启动（零值 → 真实实现；测试注入）
+	node          *seenode.Coordinator      // 节点协调器（node/ 域）：会话注册/fork 树/task 打点/plan 阶段/Blocks
+	worktreeMgr   *worktree.WorktreeManager // 子代理 worktree 生命周期组件（worktree/ 域）
+	// subagentWorktree 是 config/seele.yaml 的 subagents.worktree 段（启动期注入、运行期只读）：
+	// enabled=false 时派发入参出现 worktree 一律显式拒绝（E_WORKTREE_NOT_PERMITTED），
+	// enabled=true 时按该段真建 worktree 并把子进程 cwd 绑进去。
+	subagentWorktree SubagentWorktreeSetting
+	forkTool         *fork.Tool // subagents_dispatch 执行编排（fork/ 域）
 	forkMu           sync.Mutex
 	forkActive       map[string]int // 会话 → 进行中的 fork 数（ForkBegin/ForkEnd 维护）
 	agentProfilesMu  sync.RWMutex

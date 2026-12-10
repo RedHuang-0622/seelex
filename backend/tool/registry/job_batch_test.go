@@ -1,8 +1,8 @@
 package registry
 
-// bg_manage_batch_test.go — `bg_manage` 的**多句柄**面（handles）：一次等一批、
+// job_*_batch_test.go — `job_*` 的**多句柄**面（handles）：一次等一批、
 // 一次看一批。它是"一批派发出去的作业本来就是一个工作单元"这条事实的工具面落点
-// （read_batch 的 N 个读、fork_subagents 的一批子代理）。
+// （read_batch 的 N 个读、subagents_dispatch 的一批子代理）。
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// manageBatchForTest 走 bg_manage 的 handles 入参，返回批量取回载荷。
+// manageBatchForTest 走 job_* 的 handles 入参，返回批量取回载荷。
 func manageBatchForTest(t *testing.T, router *Router, ctx context.Context, op string, handles []string, waitMS int) (asyncBatchPayload, error) {
 	t.Helper()
 	args, err := json.Marshal(map[string]interface{}{
@@ -109,7 +109,7 @@ func TestJobManageFetchManySharesWaitBudget(t *testing.T) {
 		t.Fatalf("批量取回: %v", err)
 	}
 	if elapsed > 1*time.Second {
-		t.Fatalf("非阻塞批量取回耗时 %v：bg_manage 不应阻塞等待", elapsed)
+		t.Fatalf("非阻塞批量取回耗时 %v：job_* 不应阻塞等待", elapsed)
 	}
 	if payload.Status != "progress" {
 		t.Fatalf("仍在跑时 status = %q, want progress（%+v）", payload.Status, payload)

@@ -90,8 +90,8 @@ func TestBgManageRefusesHandlesFromOtherTables(t *testing.T) {
 				t.Fatalf("op=%s handle=%q（%s）必须被拒：跨表句柄不许在本表执行",
 					op, testCase.handle, testCase.name)
 			}
-			if !strings.Contains(err.Error(), "subagent_manage") {
-				t.Fatalf("op=%s handle=%q 的拒绝文案必须点名对偶工具 jobs_manage：%v",
+			if !strings.Contains(err.Error(), "job_*") {
+				t.Fatalf("op=%s handle=%q 的拒绝文案必须点名对偶工具 job_*：%v",
 					op, testCase.handle, err)
 			}
 		}
@@ -127,7 +127,7 @@ func TestJobNamespaceGuardIsPositiveWhitelist(t *testing.T) {
 	}
 }
 
-// TestBgManageObserveExcludesSubagentJobs：bg_job_manage(op=observe) 无句柄列表只返回
+// TestBgManageObserveExcludesSubagentJobs：job_list() 无句柄列表只返回
 // 后台工具作业（bt-*），不得把子代理作业（bs-* / Kind=subagent）混进 bgjob 列表。
 func TestBgManageObserveExcludesSubagentJobs(t *testing.T) {
 	router := asyncTestRouter(t, true)
@@ -147,13 +147,13 @@ func TestBgManageObserveExcludesSubagentJobs(t *testing.T) {
 
 	out, err := router.scopedJobManage(ctx, `{"op":"observe"}`)
 	if err != nil {
-		t.Fatalf("bg_job_manage observe: %v", err)
+		t.Fatalf("job_* observe: %v", err)
 	}
 	if !strings.Contains(out, toolHandle) {
-		t.Fatalf("bg_job_manage observe 缺少后台工具作业 %s: %q", toolHandle, out)
+		t.Fatalf("job_* observe 缺少后台工具作业 %s: %q", toolHandle, out)
 	}
 	if strings.Contains(out, subHandle) || strings.Contains(out, "subagent") {
-		t.Fatalf("bg_job_manage observe 不得包含子代理作业 %s: %q", subHandle, out)
+		t.Fatalf("job_* observe 不得包含子代理作业 %s: %q", subHandle, out)
 	}
 }
 

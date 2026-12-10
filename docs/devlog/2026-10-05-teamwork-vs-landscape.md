@@ -108,7 +108,7 @@ Codex / Claude 只到「完成自评 + 预算护栏」。最集中的空白是**
 
 **② teamwork 相对这两类各自的短板**
 
-- **对外部**：广度被 `max_teammates=6` 结构性封顶，且 teammate 面**硬移除** `fork_subagents`（没有孙级 worktree），
+- **对外部**：广度被 `max_teammates=6` 结构性封顶，且 teammate 面**硬移除** `subagents_dispatch`（没有孙级 worktree），
   要并行只能线性加人；隔离是「有条件的」（建不出来就降级回主工作区，看板与账本看不出来）。
 - **对长程**：没有无人值守（不叫就没有下一步）；「下一步该干嘛」的归约在本仓搜索为空；没有机器 validator；
   恢复靠内存 `handleAlive`（已实测把「已 done」误报成「在跑」）。

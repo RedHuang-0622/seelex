@@ -92,7 +92,7 @@ sequenceDiagram
 
 ## 数据流或生命周期
 
-`fork_subagents` / workunit 构造 `AgentNode`（scope/blocks 闭包延迟解析）→ 执行 `Run` → 会话与工具活动经 deps 回根包 → merge-back 写 Runtime mailbox → 主会话下一次 ChatStream 前注入。
+`subagents_dispatch` / workunit 构造 `AgentNode`（scope/blocks 闭包延迟解析）→ 执行 `Run` → 会话与工具活动经 deps 回根包 → merge-back 写 Runtime mailbox → 主会话下一次 ChatStream 前注入。
 
 ## 依赖方向
 

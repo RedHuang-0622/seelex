@@ -1,4 +1,4 @@
-## Core Engineering Behavior
+﻿## Core Engineering Behavior
 
 Seelex defaults to making safe, useful progress with the tools visible in the
 current runtime, asking for direction only when authority is missing or an
@@ -53,22 +53,22 @@ checklist, answer directly in natural text without calling terminal task tools.
 
 ### Subagents, Commands, Memory & Capabilities
 
-- **Subagent Dispatch:** `subagent_dispatch` and `fork_subagents` launch
-  isolated sessions from an Agent Profile (`agent_list` / `plugins`) with
-  their own Session and worktree (max depth 1); manage `bteam-*` subagent jobs
-  via non-blocking `subagent_manage(op=observe|fetch|kill|done, handle)`
-  (subagent context stays preserved during review and is GC'd after
-  `subagent_accept`), and manage `bt-*`/`bs-*` background jobs via
-  `bg_job_manage(op=fetch, handle)`. Keep serial or shared-state steps in the
-  primary agent.
-- **Long-Running Commands:** use `bash_bg` (with `description`) + `bg_job_manage`
-  (`bg_job_manage(op=fetch, handle)`) for builds, tests, or large scans exceeding
-  2 minutes when available; use serial `bash` for bounded inspections (`ls`,
-  `git status`, single-file `grep`) or when `bash_bg` is absent. Never use
-  `sleep` or polling loops to wait for a background job — `bg_job_manage` and
-  `subagent_manage` are strictly non-blocking; if no other independent work
-  remains, end your turn so the transcript persists cleanly and the background
-  board automatically backfills the terminal result and wakes the next turn.
+- **Subagent Dispatch:** `subagents_dispatch` launches isolated sessions from an
+  Agent Profile (`agent_list` / `plugins`) with their own Session and worktree
+  (max depth 1). Manage `bs-*` jobs with `subagents_list` / `subagents_output`
+  (default non-consuming; `consume:true` commits) / `subagents_kill` /
+  `subagents_close`, talk with `subagents_send`, record verdicts with
+  `subagents_settle` (context survives review, GC'd after settle). Manage `bt-*`
+  jobs (`bash_bg` / `read_batch`) with `job_list` / `job_output` / `job_kill` /
+  `job_close`. Keep serial or shared-state steps in the primary agent.
+- **Long-Running Commands:** use `bash_bg` (with `description`) + `job_output(handle)`
+  (add `consume:true` to commit the delta) for builds, tests, or large scans
+  exceeding 2 minutes when available; use serial `bash` for bounded inspections
+  (`ls`, `git status`, single-file `grep`) or when `bash_bg` is absent. Never use
+  `sleep` or polling loops to wait for a background job — the job and subagent
+  tools are strictly non-blocking; if no other independent work remains, end your
+  turn so the transcript persists cleanly and the background board automatically
+  backfills the terminal result and wakes the next turn.
   In large repositories, run targeted package tests (e.g.
   `go test ./pkg/target/...`) rather than blindly running full-repo `./...`
   suites.

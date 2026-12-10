@@ -22,7 +22,7 @@ import (
 //  3. AgentNode.Run 把该收尾错误当作节点错误返回 → 节点判 failed；
 //  4. workplan fail-fast 连坐同批兄弟节点 lit-cn（其进行中的 SSE 读到
 //     context canceled）→ 整个 fork 失败；
-//  5. fork_subagents 只回一个被 error_presentation 兜底成
+//  5. subagents_dispatch 只回一个被 error_presentation 兜底成
 //     "该工具未能完成本次操作" 的通用错误 → 两个子代理的产出全部丢弃。
 //
 // 本文件锁定修复后的契约：**收尾协议未执行只降级为显式警告，不销毁节点
@@ -59,7 +59,7 @@ func TestSubagentUncommittedWorktreeKeepsResult(t *testing.T) {
 	probe := &worktreeLeftoverCompleter{reply: "调研结论：已核实 24 篇文献", leftover: "probe.py"}
 	injectScriptedCompleters(t, runtime, map[string]agent.Completer{"agent-1": probe})
 
-	out, err := runtime.runForkSubagent(context.Background(), "do", "调研文献", "", 0)
+	out, err := runtime.runForkSubagent(context.Background(), "do", "调研文献", "", 0, false)
 	if err != nil {
 		t.Fatalf("收尾协议未执行不得让派发整体失败（会连坐兄弟节点并丢弃产出）：%v\n%s", err, out)
 	}

@@ -4,9 +4,9 @@ package fork
 // 架构对照）：委派回执进父 agent 上下文时只允许"引用 + 一行结论"。
 //
 // 结构事实（本文件钉住）：
-//   - `fork_subagents` 的返回值只有 status / jobs[].handle / hint（受理回执），
+//   - `subagents_dispatch` 的返回值只有 status / jobs[].handle / hint（受理回执），
 //     **不含**子代理的详细过程；
-//   - 详细产出写进作业正文，由父 agent 按需 `bg_manage(op=fetch, handle)` 取回
+//   - 详细产出写进作业正文，由父 agent 按需 `job_output(handle, consume=true)` 取回
 //     （Inline/Spill 的 spill 一侧）；
 //   - 审批卡文案（⏸ / 需要你拍板 / 选项编号 / 风险行）不在回执里——审批只发生在
 //     委派点的人类通道，且不随执行结果回传。
@@ -64,7 +64,7 @@ func TestDelegationReceiptReturnsReferencesOnly(t *testing.T) {
 	jobs := newFakeSubagentJobs()
 	tool := NewTool(Deps{
 		CurrentSubagentPolicy: func(context.Context) dto.SubagentPolicy { return dto.SubagentPolicy{} },
-		RunSubagent: func(context.Context, string, string, string, int) (string, error) {
+		RunSubagent: func(context.Context, string, string, string, int, bool) (string, error) {
 			return detail, nil
 		},
 		TaskResolveByKeyFor: func(string, string) (task.TaskRecord, bool, error) {
@@ -85,7 +85,7 @@ func TestDelegationReceiptReturnsReferencesOnly(t *testing.T) {
 	receipt, err := tool.Handle(context.Background(),
 		`{"subagents":[{"id":"a","goal":"实现一件事"}]}`)
 	if err != nil {
-		t.Fatalf("fork_subagents: %v", err)
+		t.Fatalf("subagents_dispatch: %v", err)
 	}
 	if strings.Contains(receipt, detail) {
 		t.Fatalf("父侧回执夹带了被委派者的详细过程：%s", receipt)

@@ -8,7 +8,7 @@
 
 composer 底部多了**两条独立拉条**：推理强度（wire 词表 `low/medium/high/max`）与循环
 次数（连续整数 `1..9999`，**步长恒为 1**）。原有的 Effort 档位拉条退化成"**同时设置
-这两条的预设**"。同一套参数在**工作单元**层面也开了口：`fork_subagents` 的每条子代理
+这两条的预设**"。同一套参数在**工作单元**层面也开了口：`subagents_dispatch` 的每条子代理
 可自带 `max_loops`，`team_plan` 的每个成员可自带 `max_turns`。
 
 ## 1. 为什么要拆（问题本身）
@@ -88,7 +88,7 @@ Effort 档位一个值携带两样东西（`application/prompt/effort.go` 的 `e
 
 | 层 | 入参（工具面） | 链路 | 状态 |
 |---|---|---|---|
-| subagent | `fork_subagents` 每条 `max_loops` | `SubagentSpec.MaxLoops` → `buildForkPlan` 的 `node.budget.max_loops` → `node.Coordinator.Budget` → `session.SessionConfig.MaxLoops` | 通 |
+| subagent | `subagents_dispatch` 每条 `max_loops` | `SubagentSpec.MaxLoops` → `buildForkPlan` 的 `node.budget.max_loops` → `node.Coordinator.Budget` → `session.SessionConfig.MaxLoops` | 通 |
 | teammate | `team_plan` 每个成员 `max_turns` | `sessionstore.TeamworkMember.MaxTurns` → `WorkerRequest.MaxTurns`（两个派发口：coordinator.Dispatch / items.DispatchItem）→ `roleRoundSpec.MaxLoops` → `session.SessionConfig.MaxLoops` | 通 |
 
 两条都在**工具入口**就判上限（subagent 的判据是**进程级循环天花板**

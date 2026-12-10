@@ -88,9 +88,9 @@ func TestForkManySubagentsSharedAccountQueued(t *testing.T) {
 	args := `{"subagents":[` + strings.Join(specs, ",") + `]}`
 	started := time.Now()
 	receipt, err := forkDispatch(t, runtime, args)
-	t.Logf("fork_subagents 派发耗时 %v（作业化派发：不等结果）", time.Since(started))
+	t.Logf("subagents_dispatch 派发耗时 %v（作业化派发：不等结果）", time.Since(started))
 	if err != nil {
-		t.Fatalf("fork_subagents failed: %v", err)
+		t.Fatalf("subagents_dispatch failed: %v", err)
 	}
 	handles := make([]string, 0, len(receipt.Jobs))
 	for _, job := range receipt.Jobs {

@@ -83,6 +83,7 @@ go test ./store -run 'WorkUnitSessionRoots|WorkUnitSessionStore' -count=1
 - `func (*recordingRecorder) List(string, string) ([]Record, error)`
 - `func (*recordingRecorder) Delete(string, string, string) error`
 - `func TestWriterChainOnlyFillsOwnFacts(t *testing.T)`
+- `func TestWriterWithoutRecorderFailsLoud(t *testing.T)` — TestWriterWithoutRecorderFailsLoud 钉住「链没装末端（未装配存储）时**显式报错**」：
 
 ### subsession_test.go
 

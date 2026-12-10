@@ -2,9 +2,9 @@
 
 ## 生态位
 
-`backend/tool/fork` 承载 `fork_subagents` 的输入契约与批量派发入口：
+`backend/tool/fork` 承载 `subagents_dispatch` 的输入契约与批量派发入口：
 
-- `types.go`：`Input`/`SubagentSpec`（含 `profile`、可选 `max_loops`、`max_concurrency`）输入契约、`SubagentsContractDescription` 工具契约描述。
+- `types.go`：`Input`/`SubagentSpec`（含 `profile`、可选 `max_loops`、可选 `worktree`、`max_concurrency`）输入契约、`SubagentsContractDescription` 工具契约描述。
 - `tool.go`：`Tool`/`NewTool`——M2 起优先经 `contract.DispatchPort` 委托到统一跨进程派发路径（`application/workstream.Dispatcher`），并落实 `MaxConcurrency` 信号量与整批取消组；未接 `DispatchPort` 时保留既有 `RunSubagent` 作业登记回落（待 M8 之后退场）。
 - `summary.go`：`SummaryNode` 汇总节点（把输出压缩为每子代理一行的有界摘要，rune 计数截断）。
 
@@ -36,7 +36,7 @@ sequenceDiagram
     participant N as node.AgentNode
     participant S as session（子代理会话）
 
-    T->>F: fork_subagents(specs)
+    T->>F: subagents_dispatch(specs)
     F->>F: 校验 id 唯一 + 数量不超过 policy.MaxNodes
     F->>P: buildForkPlan：start → s1..sN → summary
     F->>J: 登记 N 条作业（每条挂取消口）
@@ -46,11 +46,11 @@ sequenceDiagram
     S-->>N: findings / decisions / progress
     N-->>P: 节点终态
     P->>J: 逐条写正文 + 合成终态（按**各自节点**判 done/failed）
-    T->>J: bg_manage(op=fetch, handle|handles) 取回产出
+    T->>J: job_*(op=fetch, handle|handles) 取回产出
 ```
 
-`fork_subagents` **只派发、不等结果**（与 `bash_bg` / `read_batch` 同一个作业面）：
-调用立刻返回句柄，产出经 `bg_manage(op=fetch)` 取回，过程用 `op=observe` 看、提前终止用
+`subagents_dispatch` **只派发、不等结果**（与 `bash_bg` / `read_batch` 同一个作业面）：
+调用立刻返回句柄，产出经 `job_output(handle, consume=true)` 取回，过程用 `op=observe` 看、提前终止用
 `op=kill`（一条 kill 取消整批，因为整批共用一次 plan run）、结清用 `op=done`。
 
 ## 批次失败策略（best-effort）
@@ -111,7 +111,7 @@ go test ./seelebridge -count=1
 ### tool.go
 
 - `func NewTool(deps Deps) *Tool` — NewTool 构造 fork 工具（deps 全部为闭包，域内不依赖根包）。
-- `func (t *Tool) Handle(ctx context.Context, argsJSON string) (string, error)` — Handle 是 fork_subagents 的执行入口。
+- `func (t *Tool) Handle(ctx context.Context, argsJSON string) (string, error)` — Handle 是 subagents_dispatch 的执行入口（worktree=true 且设置未开启时整批拒绝，错误码 E_WORKTREE_NOT_PERMITTED）。
 - `func (t *Tool) dispatchJobs(ctx context.Context, input Input, taskBindings map[string]string, timeout time.Duration) (string, error)` — dispatchJobs 把这一批子代理**作业化派发**：登记 N 条 Kind=subagent 作业 → 立刻返回
 - `func (t *Tool) dispatchReusedJobs(ctx context.Context, input Input, taskBindings map[string]string, summaries map[string]string) (string, error)` — dispatchReusedJobs 把"结果复用"的批次也作业化：作业照样登记（回执形状与真跑一批
 - `func acceptanceReceipt(receipts []map[string]string, hint string) (string, error)` — acceptanceReceipt 渲染作业化派发的受理回执：这是本次工具调用的**全部返回**

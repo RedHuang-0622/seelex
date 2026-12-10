@@ -43,9 +43,9 @@
 
 | ClaudeTeamwork | Seelex 落点 | 说明 |
 |---|---|---|
-| `TaskList` 里程碑状态 | team plan（`sessionstore.TeamworkPlan` 的 stages/milestones）+ `jobs` 表 | 已有（`team_plan`/`jobs_manage`） |
+| `TaskList` 里程碑状态 | team plan（`sessionstore.TeamworkPlan` 的 stages/milestones）+ `jobs` 表 | 已有（`team_plan`/`subagents_*`） |
 | `git worktree list` | `seelebridge/worktree`（`WorktreeManager.Info/List`）+ 前端 `worktree-view.js` | 已有 |
-| `.teamwork/heartbeats/`（存活 + 最后活动） | **不引入心跳**：改用 `jobs` 的观察面（`jobs_manage(op=observe)`）× 事件驱动热更新 + 手动刷新键 | 用户已定（E3「无心跳」） |
+| `.teamwork/heartbeats/`（存活 + 最后活动） | **不引入心跳**：改用 `jobs` 的观察面（`subagents_*(op=observe)`）× 事件驱动热更新 + 手动刷新键 | 用户已定（E3「无心跳」） |
 | `.teamwork/reports/*` 产物 | 员工 role draft / role session 备份行（`RoleSnapshot`） | 已有读面，缺刷新 |
 | split pane 看 teammate 实时输出 | **切换对话视图到员工**：把会话视图切到该员工自己的 `role_session_id` 会话 | 用例 5 的正解 |
 | `run-state.json.next_action` | team plan 的 `State`（stage / jobs 句柄投影） | 已有 |
@@ -55,7 +55,7 @@
 1. 「切到员工视图」= 切到**该员工自己的角色会话**——Seelex 已经有 `role_session_id`
    这条一等身份（`RoleSnapshotWorkspace` 能读出它以角色视角看到的行），所以这不是新造
    概念，而是**把已存在的会话视图的目标换成员工会话**。
-2. 「员工运行详情」= 三块读数之和：**作业读数**（`jobs_manage` observe：这个员工名下
+2. 「员工运行详情」= 三块读数之和：**作业读数**（`subagents_*` observe：这个员工名下
    在跑/刚结束的 worker 作业）+ **工作区现场**（它的 worktree 路径 + 未提交改动）+
    **它自己的会话内容**（role draft / backup rows）。ClaudeTeamwork 的
    `status` 正是把这三种读数拼成一句话。

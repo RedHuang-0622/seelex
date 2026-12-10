@@ -32,7 +32,7 @@
 - **执行隔离**：一 Work Item = 一 Session + 一 git worktree；一个 teammate 在一个里程碑里可承担多个 Work Item。
 - **派发即返回**：`team_dispatch` 拿 handle 不等待；作业完成 → 自动合并该 worktree →
   往消息队列**尾插**有界回执 → leader 在**回合边界**读；`team_join` 只用在真实强依赖点。
-- **取回产出**：优先 `team_context`（非消费读，不推进游标）；`jobs_manage(op=fetch)` 取尽即销项。
+- **取回产出**：优先 `team_context`（非消费读，不推进游标）；`subagents_output` 取尽即销项。
 - **释放隔离**：发生在 `team_accept`（工作项 → done，同时打开下游依赖闸门）；
   `team_fail` 保留现场与会话，重派复用同一会话号。
 - **分里程碑排活**：`team_work` 一次只排一个里程碑；依赖里程碑未 done 会被拒收。
@@ -74,7 +74,7 @@
 
 ### 3.2 现象 B：「做完自动返回」——尚未观察到
 
-- **实验口径**：verify 作业 `a2` 全程**未被** `team_join` / `jobs_manage(op=fetch)` 触碰，
+- **实验口径**：verify 作业 `a2` 全程**未被** `team_join` / `subagents_output` 触碰，
   看它跑完是否自动回到 leader 上下文。
 - **事实**：`a2` 已 `finished_at=1791043534`、`status=review`、`note=跑完待验收`（ledger 知道它完成了）；
   但到本回合开始，leader 上下文里**还没有出现**该作业的尾插回执。
@@ -127,7 +127,7 @@
 | §2 | 「顺序写进 `team_plan` 的 `stages[].depends_on`（**唯一事实**）」 | `milestones[].depends_on`（屏障）+ `work_items[].depends_on`（DAG） |
 | §2 | 「先算人再**铺阶段**」「要加角色就先裁阶段」 | 分里程碑排活（`team_work` 一次一个里程碑），先算人再定里程碑/工作项 |
 | §2 | 引用 `$teamwork` 的「V 模型阶段模板」 | `$teamwork` 现在给的是「里程碑 + 工作项」模板 |
-| §4.1 | 「取回产出：`jobs_manage(op=fetch)`」 | 尾插自动 + `team_context` 非消费读（`fetch` 取尽即销项，最不该在这里用） |
+| §4.1 | 「取回产出：`subagents_output`」 | 尾插自动 + `team_context` 非消费读（`fetch` 取尽即销项，最不该在这里用） |
 | §4.5 | 「`team_retire(role)`（释放 worktree + 清上下文）」 | 释放发生在 `team_accept`；工作项在飞时 `team_retire` 会被拒 |
 | §4.6 | 「推进 active seq 并派下一阶段」 | 依赖边满足即可派（`work_items[].depends_on` / 屏障） |
 

@@ -88,10 +88,10 @@ func TestJobContractToolFaceRoutingTable(t *testing.T) {
 		// 命令执行簇：bash 及后台作业共同受 bash 权限约束。
 		{"bash", policy.GroupBash, "同步串行命令"},
 		{"bash_bg", policy.GroupBash, "后台受管：实现 §A.1 的 Add，回执不是结果"},
-		{"bg_job_manage", policy.GroupBash, "取回/终止/销项管的正是 bash 起的执行体"},
+		{"job_output", policy.GroupBash, "取回/终止/销项管的正是 bash 起的执行体"},
 		// 循环控制流 / 能力面。
 		{"task_complete", policy.GroupCTL, "结束 loop"},
-		{"fork_subagents", policy.GroupCTL, "派生执行结构"},
+		{"subagents_dispatch", policy.GroupCTL, "派生执行结构"},
 		{"switch_plugin", policy.GroupADM, "改变能力面本身"},
 		{"computer_click", policy.GroupRWDesktop, "共享外设"},
 	}
@@ -107,6 +107,6 @@ func TestJobContractToolFaceRoutingTable(t *testing.T) {
 	}
 
 	// 这张表已经落在契约上：bash 工具族按名字分流（K-3），两个已下线的旧名字
-	// （取回 / 终止）由 bg_manage 的 op 取代（L-2 / L-4）。表变了这里就该变——这是有意
+	// （取回 / 终止）由 job_* 的 op 取代（L-2 / L-4）。表变了这里就该变——这是有意
 	// 的耦合，不是脆弱的重复。
 }

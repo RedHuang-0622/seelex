@@ -2,10 +2,10 @@ package assemble
 
 // runtime_teamwork.go — teamwork 编排面在 seelebridge 的落点：leader 的硬编排工具
 // （team_plan / team_dispatch / team_join / team_milestone / team_close /
-// team_context）+ 框架通用管理工具 jobs_manage，以及它们背后的作业面与 Coordinator 组装。
+// team_context）+ 子代理管理动词 subagents_*，以及它们背后的作业面与 Coordinator 组装。
 //
 // 分工（docs/arch/teamwork-leader-worker-architecture.md §2 / §4.5 / D1）：
-//   - **作业面**归 Seele 的 jobs 根能力（契约 + Manager + jobs_manage）；
+//   - **作业面**归 Seele 的 jobs 根能力（契约 + Manager + subagents_* 管理动词）；
 //   - **硬编排**归 backend/multiagent/teamwork（计划 + 派发 + 汇合 + 里程碑 + 整队收口）；
 //   - **执行体 / 工作区 / 会话复位**是端口，由本文件把 Runtime 的能力接上去：
 //     worker 执行体 = 角色会话里跑一轮有界回合；worktree = 释放 git worktree；
@@ -212,19 +212,13 @@ func teamworkJobLimit(maxJobs int) int {
 // 时注册面为空——没有后端就不摆出一族永远报错的工具）。
 //
 // 工具集（M8 起只有 Goal 计划面 + Subagent 执行面）：goal_plan / goal_close（整队收口，
-// 唯一的回收点）+ subagent_context（成员上下文只读面）+ jobs_manage（框架通用管理面）。
+// 唯一的回收点）+ subagent_context（成员上下文只读面）；子代理作业的管理动词是
+// RegisterBuiltins 统一注册的 subagents_* 七个工具，不在本函数里重复注册。
 func (r *Runtime) registerTeamworkTools() {
 	if !r.teamworkEnabled() {
 		return
 	}
 	r.registerUnifiedGoalSubagentTools()
-	// subagent_manage：子代理/团队作业表（bteam-*）的非阻塞管理工具（替代旧 jobs_manage）。
-	r.teamworkMu.Lock()
-	manager := r.teamworkJobs
-	r.teamworkMu.Unlock()
-	if manager != nil {
-		r.registerSubagentManageTool(manager)
-	}
 }
 
 // ── leader 工具：输入解析 + 转调 Coordinator ─────────────────────────────
@@ -358,7 +352,7 @@ func (r *Runtime) teamDispatchHandler(ctx context.Context, argsJSON string) (str
 			// 装配读数：这一轮真的会按哪份装配跑（**失灵在这里被说出来**——plan 的回执
 			// 表达不了它，见 dispatchAssemblyReading）。
 			"plugin_face": r.dispatchAssemblyReading(ctx, coordinator, dispatchItemRole(ctx, coordinator, itemID)),
-			"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 subagent_manage(op=observe/fetch) 或 goal_join 观察。",
+			"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 subagents_list / subagents_output 或 goal_join 观察。",
 		})
 	}
 	if raw.Workspace != "" {
@@ -373,7 +367,7 @@ func (r *Runtime) teamDispatchHandler(ctx context.Context, argsJSON string) (str
 	return jsonReceipt(map[string]any{
 		"ok": true, "handle": string(handle),
 		"plugin_face": r.dispatchAssemblyReading(ctx, coordinator, role),
-		"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 subagent_manage(op=observe/fetch) 或 goal_join 观察。",
+		"hint":        "受理回执即返回，不等待：继续你的关键路径，需要时用 subagents_list / subagents_output 或 goal_join 观察。",
 	})
 }
 

@@ -7,7 +7,7 @@ import (
 )
 
 // DispatchPort is the single application-level port for dispatching one or more
-// subagents (ephemeral ad-hoc or Goal/Plan-bound). Tools such as fork_subagents
+// subagents (ephemeral ad-hoc or Goal/Plan-bound). Tools such as subagents_dispatch
 // and subagent_dispatch route through this port rather than running their own
 // independent execution loops.
 type DispatchPort interface {

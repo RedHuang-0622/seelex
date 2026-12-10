@@ -152,7 +152,7 @@ func TestOfficeIncludeFiltersNativeToolSurface(t *testing.T) {
 	names := []string{
 		"switch_plugin", "switch_mode", "skill_activate", "get_time",
 		"read_file", "grep_search", "glob", "write_file", "edit_file", "bash",
-		"computer_windows", "agent_create", "web_search", "bash_bg", "bg_manage",
+		"computer_windows", "agent_create", "web_search", "bash_bg", "job_output",
 	}
 	tools := make([]types.Tool, 0, len(names))
 	for _, name := range names {

@@ -713,7 +713,7 @@ type SubagentDetail struct {
 //
 // 生态位：它是 `dto.AsyncRunRecord`（执行域只读投影）在详情弹窗上的那一面，外加
 // **有界输出尾部**（Output —— 详情弹窗每 1.5s 拉一次，读到的是日志末窗，不是全文）。
-// 全文仍只走 `bg_manage(op=fetch)` 或 LogPath。
+// 全文仍只走 `job_output(handle, consume=true)` 或 LogPath。
 type SubagentAsyncRun struct {
 	Handle string `json:"handle"`
 	// Kind = process | inline | subagent（决定读取口与 kill 语义）。

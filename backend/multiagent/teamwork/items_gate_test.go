@@ -106,7 +106,7 @@ func TestItemsCarryGateAndNext(t *testing.T) {
 	for _, view := range views {
 		byID[view.Item.ID] = view
 	}
-	if got := byID["wi-req"]; got.Gate != ItemGateJobRunning || !strings.Contains(got.Next, "subagent_manage(op=kill") {
+	if got := byID["wi-req"]; got.Gate != ItemGateJobRunning || !strings.Contains(got.Next, "subagents_kill") {
 		t.Fatalf("在跑的工作项卡点 = %q / 下一步 = %q，want job:running + 可照做的停止动作", got.Gate, got.Next)
 	}
 	if got := byID["wi-impl"]; got.Gate != ItemGateBlocked {
@@ -131,7 +131,7 @@ func TestTeamCloseRefusalNamesTheCurrentGate(t *testing.T) {
 		t.Fatal("还有在跑的作业时收口必须被拒")
 	} else {
 		message := err.Error()
-		for _, want := range []string{"job:running", "subagent_manage(op=kill"} {
+		for _, want := range []string{"job:running", "subagents_kill"} {
 			if !strings.Contains(message, want) {
 				t.Fatalf("收口拒绝文案缺 %q（必须说清当前卡点与下一步）：%v", want, err)
 			}

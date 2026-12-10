@@ -274,8 +274,8 @@ func TestRoleCapabilityGate(t *testing.T) {
 	}
 
 	t.Run("plugin_include_names_resolve", func(t *testing.T) {
-		// R3 的反向核对：include 里的名字必须是真实注册名（bg_manage 历史上是
-		// bg_job_manage 的笔误，写错后工具永久不可见）。
+		// R3 的反向核对：include 里的名字必须是真实注册名，
+		// 写错后工具永久不可见。
 		names := make([]string, 0, len(loadedPlugins))
 		for name := range faces {
 			names = append(names, name)
@@ -299,12 +299,8 @@ func TestRoleCapabilityGate(t *testing.T) {
 					continue
 				}
 				if _, ok := declaredTools[token]; !ok {
-					hint := ""
-					if token == "bg_manage" {
-						hint = "（历史笔误：真实注册名是 bg_job_manage）"
-					}
-					t.Errorf("plugin %q include 含未注册工具名 %q%s；真实名单见 backend/limit/policy/decls.go",
-						name, token, hint)
+					t.Errorf("plugin %q include 含未注册工具名 %q；真实名单见 backend/limit/policy/decls.go",
+						name, token)
 				}
 			}
 		}

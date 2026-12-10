@@ -347,7 +347,7 @@ func TestPrepareForkTruncatesToRequestBoundary(t *testing.T) {
 // 压缩」与轨迹详情回读帧正文的入口，ref 不在子会话 refs 索引里就会读成
 // not-exist（正文其实还在存储里）；而 fork 点之后的 ref（result:later）必须被裁掉。
 //
-// 反面对照（故意不在本测试覆盖）：ForkSubagent 走 `fork_subagents` DAG +
+// 反面对照（故意不在本测试覆盖）：ForkSubagent 走 `subagents_dispatch` DAG +
 // `store.newSubagent`，子代理复用主会话 big_tool_result、没有独立 refs
 // 索引，因此不经过 truncateForkRecord，也就没有这条按 ref 裁剪。
 func TestForkSessionKeepsCompactionFrameRefReachable(t *testing.T) {

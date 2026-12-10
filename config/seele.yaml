@@ -6,7 +6,7 @@
 # （“忽略并告警一次”的迁移口径属 S5）。目前只有 permission.mode 生效。
 #
 # 三条产品口径（2026-11-22 用户裁决：审批点搬到委派面）：
-#   1. 委派面 ask first：主代理调用 fork_subagents / team_plan / team_dispatch 时先问人
+#   1. 委派面 ask first：主代理调用 subagents_dispatch / team_plan / team_dispatch 时先问人
 #      （任何档位都问；由声明表的 AlwaysAsk 结构性保证，本文件盖不掉）；
 #   2. 执行面零人类审批：子代理 / teammate / worker（含继承档）在授权面内全权执行，
 #      越界由沙箱边界 **直接拒绝** 并回结构化理由——不弹选择页面；

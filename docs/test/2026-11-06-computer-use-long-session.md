@@ -24,7 +24,7 @@
 | 1 | 侦察工作区，建立 todo/task | `todo_init`/`todo_add`/`task_add` | GUI 工作台出现 todo 与 task 行 |
 | 2 | 修复 summary 与版本校验 | 文件读取、写入、bash 测试 | 首轮测试由红转绿 |
 | 3 | 强化输出语义与错误退出 | 编辑、测试 | CLI JSON 稳定、invalid 行退出 2 |
-| 4 | 两名 subagent 并行审计 | `fork_subagents` + `bg_manage` | 返回两个 job handle，Board 出现 subagent 行 |
+| 4 | 两名 subagent 并行审计 | `subagents_dispatch` + `job_*` | 返回两个 job handle，Board 出现 subagent 行 |
 | 5 | 召唤 teammate 验收 | `team_plan`/`team_dispatch`/`team_accept`/`team_close` | 团队板出现 member/work item/audit |
 | 6 | 冷恢复与会话核对 | 切换会话/重载快照 | 历史、Board、tool trace 不丢；无重复事件 |
 
@@ -63,10 +63,10 @@ JSON 必须 sort_keys 且没有临时文件名。运行完整测试。
 ### 第 4 轮
 
 ```text
-继续。使用 fork_subagents 并行派发两个子代理，不要串行自己做：
+继续。使用 subagents_dispatch 并行派发两个子代理，不要串行自己做：
 - id=edge-audit，目标：审查 release_check.py 的 CSV/版本边界，给出最小补丁建议；
 - id=docs-audit，目标：核对 README、TEAM_BRIEF 与真实行为是否一致。
-调用后立即返回两个 job handle；再用 bg_manage(op=observe) 查看一次状态。
+调用后立即返回两个 job handle；再用 job_list() 查看一次状态。
 不要等待两者完成。
 ```
 

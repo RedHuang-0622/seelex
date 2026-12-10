@@ -8,12 +8,12 @@ import (
 )
 
 func TestBgManageSchemaHasNoWaitMSAndReturnsImmediately(t *testing.T) {
-	props, ok := jobManageSchema()["properties"].(map[string]interface{})
+	props, ok := jobOutputSchema()["properties"].(map[string]interface{})
 	if !ok {
-		t.Fatalf("jobManageSchema missing properties")
+		t.Fatalf("jobOutputSchema missing properties")
 	}
 	if _, exists := props["wait_ms"]; exists {
-		t.Fatal("bg_manage schema must not expose blocking wait_ms parameter")
+		t.Fatal("job_* schema must not expose blocking wait_ms parameter")
 	}
 
 	router := asyncTestRouter(t, true)
@@ -33,10 +33,10 @@ func TestBgManageSchemaHasNoWaitMSAndReturnsImmediately(t *testing.T) {
 	raw, err := router.scopedJobManage(ctx, `{"op":"fetch","handle":"`+ack.Handle+`","wait_ms":30000}`)
 	elapsed := time.Since(start)
 	if err != nil {
-		t.Fatalf("bg_manage fetch failed: %v", err)
+		t.Fatalf("job_* fetch failed: %v", err)
 	}
 	if elapsed > 1*time.Second {
-		t.Fatalf("bg_manage fetch blocked for %v; must return immediately without waiting", elapsed)
+		t.Fatalf("job_* fetch blocked for %v; must return immediately without waiting", elapsed)
 	}
 	var payload asyncPayload
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {

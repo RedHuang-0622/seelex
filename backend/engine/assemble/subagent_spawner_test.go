@@ -189,7 +189,7 @@ func TestSingleDispatchExecutionPath(t *testing.T) {
 	}
 	r.SetSubsessionSpawner(spawner)
 
-	out, err := r.runForkSubagent(context.Background(), "node-single", "check single path", "", 10)
+	out, err := r.runForkSubagent(context.Background(), "node-single", "check single path", "", 10, false)
 	if err != nil {
 		t.Fatalf("runForkSubagent failed: %v", err)
 	}

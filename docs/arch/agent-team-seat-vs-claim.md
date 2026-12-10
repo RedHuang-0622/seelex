@@ -72,7 +72,7 @@ flowchart TB
     end
     subgraph CLAIM["认领式（执行面）"]
         C1["任务入池（Add）"] --> C2["被动认领（Assignee / Participants）"]
-        C2 --> C3["DAG 并行节点（fork_subagents / WorkPlan）"]
+        C2 --> C3["DAG 并行节点（subagents_dispatch / WorkPlan）"]
         C3 --> C4["worktree 提交 + 合并审批"]
         C4 --> C5["摘要 / 节点输出回流"]
     end
@@ -145,7 +145,7 @@ flowchart TB
    `RoleTurnRunner` 才拿到执行座位，否则只占位并被如实报进 `NoAutomaticTurn`。
    今天这套 team work 更接近**「双座位（EXEC + ADVISOR）治理环 + 只读的角色记录视图」**，
    而不是「多人并行团队」。作品集里把它说成后者就是宣传偏差。
-5. **依赖表达弱**：席位制用固定环表达顺序，任意 DAG 依赖表达不了——那是认领轴（`fork_subagents` /
+5. **依赖表达弱**：席位制用固定环表达顺序，任意 DAG 依赖表达不了——那是认领轴（`subagents_dispatch` /
    `WorkPlan`）的地盘。
 6. **粒度粗**：执行单元是角色，不是任务；`task` 可以拆到很细，席位不能。
 7. **仓库自身的工程债（对外引用前必须先说清）**：
@@ -166,7 +166,7 @@ flowchart TB
 **A. 分层：席位制定「做什么 / 算不算完成」，认领制定「怎么并行做完」**
 
 1. goal（`acceptance` + 参与角色 + 权限档）作为治理外壳；**可并行的部分显式派给认领轴**
-   （`fork_subagents` / `WorkPlan`：并发上限、worktree 隔离、提交与合并审批）。
+   （`subagents_dispatch` / `WorkPlan`：并发上限、worktree 隔离、提交与合并审批）。
 2. 认领轴的产物必须回落到同一账本（节点输出 / 摘要 / worktree 合并结果 → 主会话行），
    再由 ADVISOR 回合裁决；这样「并行干活」不会把证据切碎到各自的 message history 里。
 3. 已知的机器证据链：`worktree` 的提交存在性与合并结果是**可机器验证**的收尾判据

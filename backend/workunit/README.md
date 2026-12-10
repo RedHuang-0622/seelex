@@ -260,6 +260,7 @@ go test ./e2e/ -run TestWorkunitPortGate -count=1   # 装配与作业面的机�
 
 ### contract.go
 
+- `func NormalizeKind(raw string) (Kind, Persistence, bool)` — NormalizeKind normalizes a raw kind string into the canonical (Kind, Persistence)
 - `func (Immediate) AfterFinish(ctx context.Context, lifecycle Lifecycle, u Unit) error` — AfterFinish 立刻回收：调的就是**同一个**析构函数（`Lifecycle.Reclaim`）。
 - `func (AtTeamClose) AfterFinish(context.Context, Lifecycle, Unit) error` — AfterFinish 不做任何事：回收由 team_close 统一触发（调用点不同，析构函数是同一个）。
 
@@ -326,6 +327,10 @@ go test ./e2e/ -run TestWorkunitPortGate -count=1   # 装配与作业面的机�
 - `func TestHostFinishStopsRetryWhenContextCancelled(t *testing.T)` — TestHostFinishStopsRetryWhenContextCancelled：等待期间取消必须立刻收口为
 - `func TestHostFinishReportsBlockedBudgetWithRemedy(t *testing.T)` — TestHostFinishReportsBlockedBudgetWithRemedy：预算耗尽仍被挡住 → 交回带
 - `func TestHostFinishClassificationStaysTheOneClassifier(t *testing.T)` — TestHostFinishClassificationStaysTheOneClassifier：同一份合并事实交给 Host 与
+
+### persistence_test.go
+
+- `func TestSpawnRequestCarriesPersistence(t *testing.T)`
 
 ### progress.go
 

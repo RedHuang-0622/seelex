@@ -34,7 +34,7 @@ func TestGroupTableShape(t *testing.T) {
 		// sched（2026-11-22）：定时任务运维的**窄组**。位取 x（能执行这一类运维
 		// 动作），默认 allow（授权者在位即免审批）；放在 ctl 之后、adm 之前——LMRW
 		// 下窄组必须排在会匹配同名工具的宽组之后。它只承载 scheduled_task_manage，
-		// 不放宽 ctl（fork_subagents / team_* / im_send 仍只属 ctl）。
+		// 不放宽 ctl（subagents_dispatch / team_* / im_send 仍只属 ctl）。
 		{GroupSched, BitExecute, toolspermission.ActionAllow, "scheduled_task_manage"},
 		// M3/M4 新增窄组 agent_manage：管理 Agent Profile 目录（agent_list/get/create/update/delete），
 		// 与 ctl 分离，子代理整族不可见。

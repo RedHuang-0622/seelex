@@ -418,6 +418,10 @@ func (r *Runtime) DispatchSubagentUnit(ctx context.Context, item dto.SubagentDis
 	if subID == "" {
 		return "", errors.New("subagent: dispatch item id is required")
 	}
+	// worktree 授权：设置未开启时出现 worktree 即显式拒绝（唯一判据在 fork 域）。
+	if item.Worktree && !r.subagentWorktreeEnabled() {
+		return "", ErrSubagentWorktreeNotPermitted
+	}
 	persistence := workunit.PersistenceEphemeral
 	if item.Persistence == dto.SubagentPersistenceBound {
 		persistence = workunit.PersistenceBound
@@ -469,6 +473,15 @@ func (r *Runtime) DispatchSubagentUnit(ctx context.Context, item dto.SubagentDis
 		// 于是正文超 8KiB 就只剩 sha256。这里按 subagent id 从同一个产品面分配一份，
 		// 子进程收口写全文，父侧（本函数）读回来交给调用方。
 		OutputPath: r.allocateSubagentOutputPath(ctx, subID),
+	}
+	// 真建 worktree（复用 backend/tool/worktree）：设置开启且入参要求时，把子进程的
+	// 场地绑到该 worktree 的绝对路径。建不出来则保持主工作区，不伪造隔离。
+	if item.Worktree {
+		r.beginNodeWorktree(r.currentNodeSceneScope(subID), subID)
+		if wt := r.nodeWorktreeFor(subID); wt != nil {
+			req.Worktree = wt.Path
+			req.WorktreeRetainDays = r.subagentWorktree.RetainDays
+		}
 	}
 	r.ensureDispatchedSubagentNode(ctx, parentSID, subID, item.Goal, member.RoleName)
 	proc, err := spawner.Spawn(ctx, req)

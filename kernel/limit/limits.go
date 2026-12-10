@@ -159,13 +159,13 @@ type Limits struct {
 	// 但 daemon 未启动是常见状态，沙箱应帮模型把环境"修好"而不是报错）。
 	DisableDockerAutoStart bool `yaml:"disable_docker_auto_start"` // true = 关闭自动拉起（默认开启）
 	DockerStartTimeoutSec  int  `yaml:"docker_start_timeout"`      // 启动等待上限（秒；0 → 60）
-	// fork 子代理长任务宽松预算（2026-08-08）：fork_subagents 是同步编排
+	// fork 子代理长任务宽松预算（2026-08-08）：subagents_dispatch 是同步编排
 	// 工具，总时长 = 全部子代理工作量之和，不能被通用工具超时（30 分钟）
 	// 掐死；fork 用独立大预算。子代理节点循环数复用 effort 调节值
 	// （SubagentPolicy.MaxNodeLoops），不做独立常量。
 	ForkTimeoutSec int `yaml:"fork_timeout"` // fork 工具总超时（秒；0 → 7200 = 2 小时）
-	// AsyncExec 是**作业面**（子进程调用系契约：bash_bg / read_batch / bg_manage /
-	// fork_subagents 的 async 模式）的开关块。默认 false = 关闭：作业工具都不注册、
+	// AsyncExec 是**作业面**（子进程调用系契约：bash_bg / read_batch / job_* /
+	// subagents_dispatch 的 async 模式）的开关块。默认 false = 关闭：作业工具都不注册、
 	// bash 收到旧入参 background=true 直接报错、fork 的 async 模式显式拒绝。
 	// 关就是关（不静默降级成同步执行），可一键回滚。
 	// 规格：docs/2026-09-24-async-tool-deferred-ack/README.md §8。
@@ -294,7 +294,7 @@ type AsyncExecLimits struct {
 	// 从设计起就是轮询型（模型答完就停，结果由模型自己的下一次工具调用取回），
 	// 「跨回合无人取回」是它的固有缺口（docs/2026-09-24-async-tool-deferred-ack/
 	// README.md §10.5），本开关补的就是这一步——终态 → 起回合 → 模型自己
-	// `bg_manage(op=fetch)` 取回。
+	// `job_output(handle, consume=true)` 取回。
 	//
 	// 语义边界（写死，别在实现里漂）：
 	//   - **done 与 failed 都触发**；killed 不触发（那不是"作业有了结果"，是被终止）；

@@ -9,7 +9,7 @@ import (
 )
 
 // TestDialogueDispatchKeepsTheWorkItemState 钉住 team_message 不是派活：
-// 对话作业可被 jobs_manage 观察/回收，但不调用 SettleWorkItem、不改变 WorkItem
+// 对话作业可被 subagents_* 观察/回收，但不调用 SettleWorkItem、不改变 WorkItem
 // 状态，也不再占用一个新的 WorkItem worktree。
 func TestDialogueDispatchKeepsTheWorkItemState(t *testing.T) {
 	fixture := newItemFixture(t, 6)

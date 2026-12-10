@@ -363,7 +363,7 @@ go build ./...
 ### subagent_tree.go
 
 - `func NewSubagentTree(trace provider.TraceSource) *SubagentTree` — NewSubagentTree 构造子代理树（trace 可为 nil，运行中实时导出降级为无
-- `func (s *SubagentTree) RegisterFork(mainSessionID, parentID string, specs []fork.SubagentSpec)` — RegisterFork 记录一次 fork_subagents：parentID 下挂 N 个子代理节点
+- `func (s *SubagentTree) RegisterFork(mainSessionID, parentID string, specs []fork.SubagentSpec)` — RegisterFork 记录一次 subagents_dispatch：parentID 下挂 N 个子代理节点
 - `func (s *SubagentTree) notify()` — notify 在锁外投递生命周期信号到 channel（CSP：application 消费者刷新
 - `func (s *SubagentTree) Events() <-chan struct` — Events 返回生命周期信号 channel（CSP 消费者；幂等刷新）。
 - `func (s *SubagentTree) NoteSession(nodeID string, sess *frameworksession.Session)` — NoteSession 挂载运行中子会话（registerNodeSession 调用；幂等）。

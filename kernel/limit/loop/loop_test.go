@@ -117,11 +117,11 @@ func TestValidateSubagentMaxLoopsUsesProcessCeiling(t *testing.T) {
 // 判据搬家不得改字（含 `must be >= 1` 这条对负数说的口径）。
 func TestValidateSubagentMaxLoopsMessagesUnchanged(t *testing.T) {
 	if got, want := ValidateSubagentMaxLoops("read", -1, 9999).Error(),
-		`fork_subagents: subagent "read" max_loops must be >= 1 (got -1)`; got != want {
+		`subagents_dispatch: subagent "read" max_loops must be >= 1 (got -1)`; got != want {
 		t.Errorf("负数文案变了：\n got: %s\nwant: %s", got, want)
 	}
 	if got, want := ValidateSubagentMaxLoops("read", 10000, 9999).Error(),
-		`fork_subagents: subagent "read" max_loops=10000 exceeds the process loop ceiling 9999`; got != want {
+		`subagents_dispatch: subagent "read" max_loops=10000 exceeds the process loop ceiling 9999`; got != want {
 		t.Errorf("越天花板文案变了：\n got: %s\nwant: %s", got, want)
 	}
 }

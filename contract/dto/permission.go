@@ -22,14 +22,14 @@ const (
 	// PermissionGroupADM 是内部路由组：承载改变能力面本身的工具（插件 / Skill /
 	// MCP 装载等）。它不是用户可勾选的权限标签；旧 admin / adm 读取时迁移为 bash。
 	PermissionGroupADM = "adm"
-	// PermissionGroupBash 是命令执行能力：bash / bash_bg / bg_manage。
+	// PermissionGroupBash 是命令执行能力：bash / bash_bg / job_*。
 	// 它与文件写入分开，避免“能改文件”被误读成“能执行任意 shell”。
 	PermissionGroupBash = "bash"
 	// PermissionGroupSched 是**定时任务运维**窄组：创建 / 修改 / 启停 / 删除 /
 	// 立即运行定时任务（scheduled_task_manage）。
 	//
 	// 生态位：它改的是**调度台账**（任务定义与运行节奏），不是项目文件、不是会话
-	// 工作台、也不是团队循环控制流。之所以不与 ctl 同组：ctl 还承载 fork_subagents
+	// 工作台、也不是团队循环控制流。之所以不与 ctl 同组：ctl 还承载 subagents_dispatch
 	// / team_* / im_send 这些"谁有权编排、谁有权对外发言"的控制面，放宽 ctl 等于
 	// 顺手把控制面开放给子代理；worker 要的是"管理自动化任务"这一件事，就该只开这
 	// 一件事。只读看板 scheduled_task_board 仍在 ro 组（所有主体都能看）。

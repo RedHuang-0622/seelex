@@ -16,7 +16,7 @@
 | **主体**（`root` / `sub` / `emp_ro` / `emp_rw`） | 删除。执行面不再按"谁在调用"分档 | 主代理面按**会话模式**；被委派面按**派工单 mandate**（`Sandbox=workspace_write × Approval=never`） |
 | **位**（Linux 式 rwx）与 `BitEnforcer` | 删除。不再有位运算、缺位口径与逐格授权 | 工具声明 `Effect`（FSRead/FSWrite/Proc/Net/Desktop）× `Risk`（Routine/Dangerous/Irreversible） |
 | **权限向量** / 档位向量预设（`TierVector` / `TierCells`） | 删除。角色级权限向量与角色权限面板整链退场 | 会话级四模式（`confirm` / `auto_high` / `plan` / `full`）+「允许操作电脑」收窄开关 |
-| **sudo / 提权页 / 角色会话审批归属** | 删除。被委派面零审批卡，越界返回结构化 `AccessRefusal` | 审批只发生在**委派边界**（`fork_subagents` / `team_plan` / `team_dispatch` / worker 派发） |
+| **sudo / 提权页 / 角色会话审批归属** | 删除。被委派面零审批卡，越界返回结构化 `AccessRefusal` | 审批只发生在**委派边界**（`subagents_dispatch` / `team_plan` / `team_dispatch` / worker 派发） |
 | **规则表**（`PermissionRulesForShell` / 委派 ask 规则） | 删除。委派点 ask 改由声明 `AlwaysAsk` 结构性表达 | `defaultpolicy.Judge` 的唯一判据 |
 | **路由组表**（工具名 → `ro/rw/rw_session/rw_desktop/ctl/sched/adm/bash`） | **保留但不是判据**：只服务工具面目录与前端图标；组不参与 allow/ask/deny | 判定读 `Decl.Effect`；组集合收敛属独立"路由组重构"批次 |
 

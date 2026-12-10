@@ -342,6 +342,10 @@ func (r *Runtime) chatSubagentConversationWithWait(ctx context.Context, ref dto.
 func (r *Runtime) chatSubagentConversation(ctx context.Context, ref dto.ConversationSessionRef, message string) (string, error) {
 	nodeID := strings.TrimSpace(ref.SessionID)
 	record, hasRecord := r.loadSubagentRecord(ref.MainSessionID, nodeID)
+	// 销项归档（close）之后 Session 转只读：记录与正文仍可查，但不再派活。
+	if hasRecord && record.Closed {
+		return "", fmt.Errorf("conversation: 子代理 %q 已销项归档（只读可查）；如需继续工作请重新派发", nodeID)
+	}
 	sess := r.subagentSessions.Session(nodeID)
 	if sess == nil {
 		if r.subagentSessionFactory == nil {

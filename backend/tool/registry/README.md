@@ -84,7 +84,7 @@ flowchart TB
    `permission_worker_gate.go` 的 `AccessRefusal` 落成一行结构化理由。
 2. **AlwaysAsk 结构性不可绕过**：`Decl.AlwaysAsk` 由 Judge 自己返回 ask（框架
    `Gate.lift` 只是第二道保险）；被委派面同样折成 deny。委派点
-   （`fork_subagents` / `goal_plan` / `subagent_dispatch`）就靠它表达"任何模式都先问人"。
+   （`subagents_dispatch` / `goal_plan` / `subagent_dispatch`）就靠它表达"任何模式都先问人"。
 
 **接线点**：`registry_state.go` 的 `gate()` 设 `Policy: state.judgePolicy(...)` 并把
 `Checker` / `Enforcer` **都留 nil**——两条判据并存会让"谁说了算"取决于代码顺序
@@ -123,7 +123,7 @@ flowchart TB
   跑、继续握住输出管道，`cmd.Wait` 于是要等孙进程自己退出——"停止工具调用"就变成"点了
   停止还要再等几十秒"（回归用例 `stop_foreground_run_test.go`）。反过来，后台作业用
   `context.WithoutCancel` 摘掉了回合 ctx，**停止按钮不杀它们**：生死只由
-  `bg_manage(op=kill)` 与 `asyncHardCap` 决定。
+  `job_kill(handle)` 与 `asyncHardCap` 决定。
   **有意不并的只有 `runCtx`（超时 / 取消策略）**：两条链长得像但语义不同——后台是
   `context.WithTimeout(context.WithoutCancel(ctx), asyncHardCap)`（受理回执一返回本次调用的
   ctx 就失效，沿用它会把刚起的命令连带杀掉），同步是
@@ -159,9 +159,9 @@ string 只会让每个调用点多做一次编解码往返；框架的 `ToolHand
 |---|---|---|---|
 | `process` | `bash_bg` | 后台 shell 子进程（进程树可终止） | 运行体系（`awaitAsync` 被动） |
 | `inline` | `read_batch` | 进程内读扇出（取消靠 ctx） | 运行体系（goroutine 收尾，被动） |
-| `subagent` | `fork_subagents` | plan 节点编排（取消靠 ctx） | 运行体系（`CompleteJob`，被动）+ 模型侧 `done` 销项 |
+| `subagent` | `subagents_dispatch` | plan 节点编排（取消靠 ctx） | 运行体系（`CompleteJob`，被动）+ 模型侧 `done` 销项 |
 
-三类作业的派发工具都**只派发、不等结果**：`fork_subagents` 也没有"阻塞到全部跑完"
+三类作业的派发工具都**只派发、不等结果**：`subagents_dispatch` 也没有"阻塞到全部跑完"
 的分支（阻塞期间模型没有下一次调用，`observe`/`kill` 就没有入口）。
 
 ### 句柄自带来源（作业身份层，2026-10-15）
@@ -175,21 +175,21 @@ string 只会让每个调用点多做一次编解码往返；框架的 `ToolHand
 
 | 表 | 派发面 | 句柄 | 管理工具 |
 |---|---|---|---|
-| 后台工具作业 | `bash_bg`（process）/ `read_batch`（inline） | `bt-<seq>` | `bg_manage` |
-| 后台子代理作业 | `fork_subagents`（subagent） | `bs-<seq>` | `bg_manage` |
-| 团队作业 | `subagent_dispatch`（teammate，Seele `jobs.Manager`） | `bteam-<seq>` | `jobs_manage` |
+| 后台工具作业 | `bash_bg`（process）/ `read_batch`（inline） | `bt-<seq>` | `job_*` |
+| 后台子代理作业 | `subagents_dispatch`（subagent） | `bs-<seq>` | `subagents_*` |
+| 团队作业 | `subagent_dispatch`（teammate，Seele `jobs.Manager`） | `bteam-<seq>` | `subagents_*` |
 
 - **文法与判据只有一处**：`contract/dto/job_namespace.go`（`JobHandle` 铸造 /
   `JobNamespaceOf` 识别 / `JobHandleSeq` 解析）。分隔符是文法的一部分——`bt` 是 `bteam` 的
   前缀，只有带上 `-` 匹配，`bteam-3` 才不会被判成 `bt-` 那一族。
 - **本域铸造**在 `async_exec.go` 的 `beginJob`（按 kind 取 token）；团队表由 Seelex 注入的
   命名器给出（`backend/engine/assemble/teamwork_job_namer.go`）。
-- **跨表调用显式报错**：`bg_manage` 的 `requireOwnedJobHandles` 只认本表的两个 token（正向
-  白名单，第三张表出现时默认拒绝），拒绝文案点名 `jobs_manage`。
+- **跨表调用显式报错**：`job_*` 的 `requireOwnedJobHandles` 只认本表的两个 token（正向
+  白名单，第三张表出现时默认拒绝），拒绝文案点名 `subagents_*`。
 - 工作表格行 ID 仍是 `async:<handle>`（`async:` 是**行**命名空间，与句柄命名空间正交），
   前端与看板因此不需要认识 token。
-- 名字从 `job_manage` 改成 `bg_manage`：旧名与 `jobs_manage` 只差一个字母（退役门禁见根目录
-  `job_migration_residue_test.go`），新名与 token 同源。
+- 管理面按动词拆成四个工具名（`job_list` / `job_output` / `job_kill` / `job_close`），
+  与 `subagents_*` 的管理面分开；名字退役由根目录 `job_migration_residue_test.go` 钉住。
 
 ### 实际壳的单一事实源（2026-10-15）
 
@@ -210,10 +210,21 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
 
 工具面与形状：`bash`（唯一的 shell 入口：串行、同步，**不再有 `background`**；
 只读形态的免打断由权限模式表承担）/ `bash_bg`（`Add`，**必须带
-`description`**——它是工作打点表的行标题）/ `read_batch`（一次派发 N 个读作业）/
-`fork_subagents`（一次派发 N 个子代理作业）/ `bg_manage`（`op=observe|fetch|kill|done`；
-`op=fetch`/`op=observe` 可给 `handles` 数组一次管一批——**整批共用一份等待预算**，
-不是逐条各等一次）。派发只返回**受理回执**
+`description`**——它是工作打点表的行标题）/ `read_batch`（一次派发 N 个读作业）/ 以及
+作业管理面的**四个动词工具**（§7 拆分，取代 `job_*(op=…)`）：
+
+| 工具 | 副作用 | 口径 |
+|---|---|---|
+| `job_list` | 只读 | 本会话 `bt-*` 一张表；`state` 过滤；`handle`/`handles` 收窄。不等待、不消费 |
+| `job_output` | 只读 | 未交付增量。**缺省非消费**（游标不动、终态不销项，连读两次一致）；`consume:true` 才提交；`offset`/`max_bytes`/`full` 重读一段且不动游标 |
+| `job_kill` | 停 | 终止进程树/取消级联；已产出内容**保留可读**（stop，不是 delete） |
+| `job_close` | 归档 | 在途先拒（终态只由执行体判定，要停用 `job_kill`）；终态则行离开登记表与投影，**产出文件保留**（归档 ≠ 删除） |
+
+两处收尾的差别是刻意的一处：`job_close`/`job_output(consume=true)` 里的**归档**走
+`archiveKeepLog`（保文件），只有"最后一段增量已交付进 transcript"的 `fetch` 终点才走
+`retire`（删文件）——见 `async_exec.go` 两函数注释。
+
+派发只返回**受理回执**
 （`{status:accepted, handle, log_path, state:running}`，不含作业输出），
 `tool_call`/`tool_result` 的配对就在这一次调用里完成。每一问一答都是正常的相邻工具对，
 所以历史只追加、不回写，也不需要
@@ -240,7 +251,7 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
 
 - `job_contract.go`：`JobTool` 契约 + `jobManager`（四个管理动作的唯一实现；批量入口
   `FetchMany`/`StatusMany` 也在这里，单条与批量共用 `fetchOne`/`polledPayload`）。
-- `job_tools.go`：`bg_manage` / `bash_bg` / `read_batch` 三个工具面与 schema/描述。
+- `job_tools.go`：`job_*` / `bash_bg` / `read_batch` 三个工具面与 schema/描述。
 - `scoped_names.go`：**项目作用域工具名单（唯一一份）**（P21-31 归位）——六个名字常量
   （`ReadFileToolName` / `GrepSearchToolName` / `GlobToolName` / `WriteFileToolName` /
   `EditFileToolName` / `BashToolName`）+ `ProjectScopedToolName(name) bool`。名单有两个消费面：
@@ -262,7 +273,7 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
 - `async_run.go`：派发、`awaitAsync` 收尾、进程树与输出目录回收。
 - `async_probe.go`：只读探针（`AsyncRuns` / `AsyncRunEvents` / `AsyncOutputTail`）——回答界面上的
   "是什么、在跑什么、现在怎么样、最后几屏说了什么"，前两者不推进游标、不进上下文；
-  `AsyncOutputTail` 同样**不消费输出**（取回语义只属于 `bg_manage(op=fetch)`），只给详情
+  `AsyncOutputTail` 同样**不消费输出**（取回语义只属于 `job_output(handle, consume=true)`），只给详情
   弹窗一个日志末尾的有界窗口（UTF-8 边界对齐、控制字符与 ANSI 转义清洗）。
 - `scoped_names_test.go`：**跨实现一致性**——用 `Deps.RegisterTool` 桩捕获注册面实际登记的名字，
   与判据面的名单逐一对账（两处各写一份名单就会在这里红）；名单之外的名字（含大小写变体与
@@ -274,7 +285,7 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
   期间生效，一次失败不得永久封死这条命令）；在途上限 32、记录槽 256，驱逐最老的已完成
   记录时**连带删输出文件**（记录槽有上限、文件没有，否则长会话把临时目录无界撑大）。
   `begin`/`snapshot` 都按值返回副本：表内那条记录的 `state/exit` 由执行体收尾在锁内改写。
-- 执行体：`context.WithoutCancel` + 自带 `asyncHardCap=10m`（可通过 `bash_bg` `timeout` 进一步收窄）且 `Stdin=nil`（强制 EOF 防止非交互子进程挂死）。`bg_manage` 的四个 op（`observe` / `fetch` / `kill` / `done`）均为严格非阻塞瞬时操作，不暴露阻塞 `wait_ms`；作业到达终态后经 `job.finished`（携带 `state` / `exit_code` / `tail_summary`）触发后台自动回填续跑。同步路径的
+- 执行体：`context.WithoutCancel` + 自带 `asyncHardCap=10m`（可通过 `bash_bg` `timeout` 进一步收窄）且 `Stdin=nil`（强制 EOF 防止非交互子进程挂死）。`job_*` 的四个 op（`observe` / `fetch` / `kill` / `done`）均为严格非阻塞瞬时操作，不暴露阻塞 `wait_ms`；作业到达终态后经 `job.finished`（携带 `state` / `exit_code` / `tail_summary`）触发后台自动回填续跑。同步路径的
   `scopedToolTimeout` 在这里不适用——受理回执一返回，本次工具调用的 ctx 就失效，沿用
   它会立刻杀掉刚起的命令。硬超时合成 `exit=124`、被杀合成 `exit=137`，两者都把注记写进
   输出文件（否则模型只看到"命令突然结束"）；正常退出、硬超时、被杀、执行体 panic 四条路
@@ -309,8 +320,8 @@ POSIX 写、执行层跑另一个壳、命令失败，只拿到一条执行错�
   路径"的缓存纪律约束。宿主投影编排见 `application/execution/table/runtime.go`。
 - 开关（`Deps.AsyncExecEnabled` ⇐ `limits.async_exec.enabled`，**出厂 true**；结构零值仍
   false，旧配置文件缺这段 = 关）：关闭时作业工具（`bash_bg` / `read_batch` /
-  `bg_manage`）都不注册、`bash` 收到旧入参 `background=true` 与
-  `fork_subagents`（它只走作业面）都直接报错。**关就是关**，不得静默降级成同步执行
+  `job_*`）都不注册、`bash` 收到旧入参 `background=true` 与
+  `subagents_dispatch`（它只走作业面）都直接报错。**关就是关**，不得静默降级成同步执行
   （与 `backend/limit/gate/sandbox.go` 头注同源）。常驻开的已知代价：这几个入口的 schema
   每轮常驻（实测三个入口约 213 token/轮，A/B 报告 §4 r1）。
 - 完成回填（打点 K-5）：终态迁移那一刻算一次**有界摘要**（≤512B：状态 + 退出码 +
@@ -385,7 +396,7 @@ PowerShell，放行也执行失败）。命令面因此只剩 `bash` 与 `bash_b
   失效）；新增清理路径都要问"终态是否恰好合成一次"。
 - 回执与取回的载荷必须确定性（不含时间戳/耗时）：这些字节会永久留在可缓存前缀里。
 - 取回只能交付增量并推进 `cursor`；把整份日志重播进上下文会同时烧 token 和破前缀。
-- `bg_manage` 的 `handles` 批量取回共用**一份**等待预算（deadline 只建一次）：新增
+- `job_*` 的 `handles` 批量取回共用**一份**等待预算（deadline 只建一次）：新增
   批量路径时不得把预算按条数相乘——那是把"一次等一批"变回 N 次串行等待。`kill`/`done`
   一次只认一条句柄（kill 会终止整批共用编排，销项是逐条的确认）。
 - 终态只由执行体判定：模型侧 `done` 只能销**已终态**的行，对在途作业必须报错并要求
@@ -486,7 +497,7 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func newAsyncRegistryForTest(t *testing.T) *asyncRegistry` — newAsyncRegistryForTest 与生产构造函数同形，只多做一件事：用例结束时收走它的
 - `func dispatchForTest(t *testing.T, router *Router, ctx context.Context, command string) asyncPayload` — dispatchForTest 走 bash_bg 工具面派发一条后台命令（JobTool.Add 的进程作业面）。
 - `func pollForTest(t *testing.T, router *Router, ctx context.Context, handle string, waitMS int) asyncPayload`
-- `func manageForTest(t *testing.T, router *Router, ctx context.Context, op, handle string) (asyncPayload, error)` — manageForTest 走 bg_manage 的任意 op（只读那一档的用例用它做旁路观测）。
+- `func manageForTest(t *testing.T, router *Router, ctx context.Context, op, handle string) (asyncPayload, error)` — manageForTest 走 job_* 的任意 op（只读那一档的用例用它做旁路观测）。
 - `func decodeAsyncPayload(t *testing.T, output string) asyncPayload`
 - `func waitAsyncTerminalForTest(t *testing.T, router *Router, handle string)` — waitAsyncTerminalForTest 派发了真实后台命令的用例在结束前要等执行体收尾：终态是
 - `func TestAsyncDispatchAckCarriesNoCommandOutput(t *testing.T)` — TestAsyncDispatchAckCarriesNoCommandOutput 验证受理回执是受理而不是结果：
@@ -510,7 +521,7 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 
 ### async_kill_test.go
 
-- `func killForTest(t *testing.T, router *Router, ctx context.Context, handle string) (asyncPayload, error)` — killForTest 调 bg_manage(op=kill) 并解出回执。
+- `func killForTest(t *testing.T, router *Router, ctx context.Context, handle string) (asyncPayload, error)` — killForTest 调 job_kill(handle) 并解出回执。
 - `func TestAsyncKillTerminatesProcessTree(t *testing.T)`
 - `func TestAsyncKillAlreadyFinishedIsNotAnError(t *testing.T)`
 - `func TestAsyncKillRejectsUnknownAndForeignHandle(t *testing.T)`
@@ -584,16 +595,16 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func (r *Router) startAsync(ctx context.Context, run asyncRun, command, workdir string) error` — startAsync 起执行体；返回错误 = 没能启动，调用方据此当场失败。
 - `func (r *Router) awaitAsync(runCtx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, writer *cappedLogWriter, file *os.File, handle string)` — awaitAsync 等执行体收尾并合成终态。终态恰好合成一次——正常退出、硬超时、被杀、
 
-### bg_manage_batch_test.go
+### job_batch_test.go
 
-- `func manageBatchForTest(t *testing.T, router *Router, ctx context.Context, op string, handles []string, waitMS int) (asyncBatchPayload, error)` — manageBatchForTest 走 bg_manage 的 handles 入参，返回批量取回载荷。
+- `func manageBatchForTest(t *testing.T, router *Router, ctx context.Context, op string, handles []string, waitMS int) (asyncBatchPayload, error)` — manageBatchForTest 走 job_* 的 handles 入参，返回批量取回载荷。
 - `func TestJobManageFetchManyReturnsWholeBatch(t *testing.T)` — TestJobManageFetchManyReturnsWholeBatch 一次等一批并各自取回增量：三条作业全部
 - `func TestJobManageFetchManySharesWaitBudget(t *testing.T)` — TestJobManageFetchManySharesWaitBudget 整批**共用一份**等待预算：4 条件业在跑、
 - `func TestJobManageFetchManyRejectsUnknownHandle(t *testing.T)` — TestJobManageFetchManyRejectsUnknownHandle 批量里有未知句柄 = 明确报错，
 - `func TestJobManageObserveManyListsEachHandle(t *testing.T)` — TestJobManageObserveManyListsEachHandle 一次看一批：每条一行只读读数，不推进游标。
 - `func TestJobManageRejectsMultiHandleKillAndDone(t *testing.T)` — TestJobManageRejectsMultiHandleKillAndDone kill / done 一次只认一条：kill 会终止
 
-### bg_manage_identity_test.go
+### job_identity_test.go
 
 - `func TestJobHandlesCarryTheirTableToken(t *testing.T)` — TestJobHandlesCarryTheirTableToken：三类后台作业各自铸造的句柄必须带自己的 token。
 - `func TestBgManageRefusesHandlesFromOtherTables(t *testing.T)` — TestBgManageRefusesHandlesFromOtherTables：跨表调用必须在工具边界**显式报错并点名对偶
@@ -611,9 +622,9 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 ### job_contract.go
 
 - `func (m *jobManager) Status(ctx context.Context, handle JobHandle) ([]byte, error)` — Status 查看一个作业：只读读数，**不推进游标**、不消费输出（探针纪律，见
-- `func (m *jobManager) StatusMany(ctx context.Context, handles []JobHandle) ([]byte, error)` — StatusMany 一次观察多条作业（`bg_manage` 的 `handles`）：只读读数，**不推进
+- `func (m *jobManager) StatusMany(ctx context.Context, handles []JobHandle) ([]byte, error)` — StatusMany 一次观察多条作业（`job_*` 的 `handles`）：只读读数，**不推进
 - `func (m *jobManager) Fetch(ctx context.Context, handle JobHandle) ([]byte, error)` — Fetch 取回增量（**消费式**：取过的增量不会再给第二次）。
-- `func (m *jobManager) FetchMany(ctx context.Context, handles []JobHandle) ([]byte, error)` — FetchMany 一次**等一批作业**并各自取回增量（`bg_manage` 的 `handles`）。
+- `func (m *jobManager) FetchMany(ctx context.Context, handles []JobHandle) ([]byte, error)` — FetchMany 一次**等一批作业**并各自取回增量（`job_*` 的 `handles`）。
 - `func (m *jobManager) fetchOne(ctx context.Context, sessionID string, handle JobHandle) (asyncPayload, error)` — fetchOne 是单条取回的唯一实现（单条与批量两条路径共用）：等预算 → 取增量 → 推进
 - `func (m *jobManager) Kill(ctx context.Context, handle JobHandle) ([]byte, error)` — Kill 终止一棵执行体：进程作业终止进程树，非进程作业取消 ctx。两者都**保留已产出
 - `func (m *jobManager) Done(ctx context.Context, handle JobHandle) ([]byte, error)` — Done 销项：终态迁移 + 回填（K-6 的"主动入口"）。
@@ -664,8 +675,6 @@ go test -tags manualsmoke . -run TestManualSmokeAsyncAB -count=1 -v -timeout=60m
 - `func requireOwnedJobHandles(handles []string) error` — requireOwnedJobHandles 校验每个句柄都属于**本表**拥有的命名空间（后台工具作业 / 子代理作业）。
 - `func requestedHandles(input jobManageInput) []string` — requestedHandles 把 handle / handles 两个入参合并成一份去重后的句柄表
 - `func handleRequests(handles []string, waitMS int) []JobHandle` — handleRequests 把句柄名折成请求结构（同一个 wait_ms 摊给整批：一次调用只有一份预算）。
-- `func jobManageSchema() map[string]interface` — jobManageSchema 是 bg_manage 的入参 schema。
-- `func jobManageDescription() string` — jobManageDescription 说明四个 op 的语义，并明确四件容易踩的事：
 - `func (r *Router) scopedBashBg(ctx context.Context, argsJSON string) (string, error)` — scopedBashBg 派发一条后台命令：解析 workdir → Add → 返回受理回执。
 - `func bashBgSchema() map[string]interface` — bashBgSchema 是 bash_bg 的入参 schema（description 必填：它就是行标题）。
 - `func bashBgDescription() string` — bashBgDescription 说明"派发即结束"：回执不含输出，取回与终止各走哪个 op。

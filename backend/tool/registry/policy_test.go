@@ -70,7 +70,7 @@ func TestPolicyFiltersSubagentExcludedAndGoalTools(t *testing.T) {
 	})
 	ctx := dto.WithSceneScope(context.Background(), dto.SceneScope{SceneID: "s1", Role: model.RoleSubAgent})
 	got := policy.Filter(ctx, []types.Tool{
-		planTool("task_complete"), planTool("fork_subagents"),
+		planTool("task_complete"), planTool("subagents_dispatch"),
 		planTool("switch_plugin"), planTool("switch_mode"), planTool("skill_activate"),
 		planTool("bash"),
 	})

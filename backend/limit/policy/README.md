@@ -45,7 +45,7 @@ S3 分层删除。仍在的遗留面：
 
 | 文件 | 职责 |
 |---|---|
-| [`decls.go`](decls.go) | 权限 v2 的**工具事实声明表**（判定的唯一事实来源）：按注册包聚合的 `defaultpolicy.Decl`（Effect/Risk/AlwaysAsk/PathArgs）、静态查表、动态工具保守声明、缺失声明错误文案。委派点（`fork_subagents` / `goal_plan` / `subagent_dispatch`）带 `AlwaysAsk` |
+| [`decls.go`](decls.go) | 权限 v2 的**工具事实声明表**（判定的唯一事实来源）：按注册包聚合的 `defaultpolicy.Decl`（Effect/Risk/AlwaysAsk/PathArgs）、静态查表、动态工具保守声明、缺失声明错误文案。委派点（`subagents_dispatch` / `goal_plan` / `subagent_dispatch`）带 `AlwaysAsk` |
 | [`policy.go`](policy.go) | 路由组名与位常量（dto alias）、路由组目录表（LMRW）、按名字路由、glob 匹配；表只服务目录/分类，不是判据 |
 | [`policy_shell.go`](policy_shell.go) | 委派面名单（`DelegationAskTools`）与默认配置装配（规则表层已随 S3b 删除） |
 | [`profile_migrate.go`](profile_migrate.go) | 旧档位 → 四模式的**唯一映射**（`ProfileForLegacyTier` / `ProfileForLegacyTierMode` / `ProfileValueMode` / `ResolveProfileValue`；未知值 fail-closed 到 confirm） |

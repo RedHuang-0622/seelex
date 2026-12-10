@@ -54,6 +54,10 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 ## 核心实现
 
 - `RunSessiond` 是入口唯一装配点；入口只解析 flag 并调用它。
+- **子代理 worktree 授权**：`permission.go` 的 `LoadSubagentWorktree` 从 `config/seele.yaml` 的
+  `subagents.worktree` 段读 `enabled`/`retain_days`，经 `SetupPermissionGate` 注入 Runtime。
+  默认关闭；未开启时派发入参出现 `worktree` 一律显式拒绝（`E_WORKTREE_NOT_PERMITTED`），
+  不静默退回主工作区。
 - **子代理会话记录的实时可见性**：`sessiond_record.go` 的 `noteRound` 每回合把本轮正文的
   有界预览（role=assistant，单条 ≤8 KiB）追加进 `Record.History`，整段最多 40 条 / 64 KiB；
   `finish` 在从未 `noteRound` 时补一条终态预览。跨进程子代理的父侧（GUI 子代理详情）
@@ -76,7 +80,7 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
   不改阶段顺序、不改错误语义；`logs/` 属用户数据区，禁止任何清理逻辑。
 - `host.resolve` 把用户裁决交给宿主 owner 的审批 broker，审批不以板侧记账代替执行。
 - 权限 v2 声明门禁（S1）：静态工具面注册完成（`RegisterBuiltins` / `RegisterProductTools` /
-  `RegisterScheduledTaskTools` / `ConfigureTeamwork` 的 `team_*` 与 `jobs_manage`）后调用
+  `RegisterScheduledTaskTools` / `ConfigureTeamwork` 的 `team_*` 与 `subagents_*`）后调用
   `runtime.ValidateToolDeclarations()`；任一已注册工具缺 `defaultpolicy.Decl`（Effect / Risk /
   AlwaysAsk / PathArgs）即装配失败并点名工具（fail-closed，不做运行期降级）。MCP 等运行时
   注册的工具在挂载适配器里登记保守声明（`Proc` / `Dangerous`）并打一条日志。
@@ -145,7 +149,7 @@ Runtime、Store、Application、宿主连接、回合执行、子会话和退出
 - `RuntimeLimits` 是最近一次 Runtime 装配的只读快照；主程序与 sessiond 共用同一实现。
 - `ConfigureTeamwork` 在 `RegisterBuiltins` 之后注入 PlanStore/KeyFor，并注册
   `goal_plan`、`goal_work`、`subagent_dispatch`、`subagent_context`、`subagent_accept`、
-  `goal_milestone`、`goal_close` 与 `jobs_manage`。
+  `goal_milestone`、`goal_close` 与 `subagents_*`。
 
 ## 数据流与生命周期
 

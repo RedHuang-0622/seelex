@@ -6,7 +6,7 @@ package switching
 // 归位（plan §2.4 的 `session_fork.go` → `middle/switch/`）。
 //
 // 口径声明（迁移前注释逐字保留其含义）：这是 **ForkSession（会话分叉）**——产出独立项目级会话；
-// **ForkSubagent（`fork_subagents` 子代理派发）不是同一条路**（它经 workplan DAG 建子代理现场，
+// **ForkSubagent（`subagents_dispatch` 子代理派发）不是同一条路**（它经 workplan DAG 建子代理现场，
 // 存储侧落 `subagent_<hash>/` 子树，派发链不经过 `PrepareFork`）。
 //
 // 本片只搬"门控判据 + 两个纯助手"；`forkSessionLocked` 的**落盘编排**仍留在宿主——它的每一步

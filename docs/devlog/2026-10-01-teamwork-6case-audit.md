@@ -59,7 +59,7 @@
 - **无界累积**：worktree 只在成功收尾时 `git worktree remove`；失败/中断的现场按设计保留
   （`Release` 只解除注册、不删磁盘），而**全仓没有第二处清理器**。每个残留 = 一份完整项目
   检出 + 一个 `seelex/<id>` 分支。
-- 真正建 worktree 的是 `fork_subagents` 的每个非 entry 节点（`seelebridge/node/agent_node.go`），
+- 真正建 worktree 的是 `subagents_dispatch` 的每个非 entry 节点（`seelebridge/node/agent_node.go`），
   不是 teammate——文档里「worktree 数量被 teammate 人数封顶」在实现上不成立。
 - **幽灵条目**：`Restore` 不检查目录是否还在，把已删除的路径重新登记成现场 → `Info` 报一个
   不存在的路径，`team_retire` 第二步对它跑 `git status` 而失败。
@@ -122,7 +122,7 @@
 强制审计门；SessionStart hook 负责崩溃恢复。
 
 **与 Seelex 的对应**：`.claude/worktrees/<id>` ↔ `seelebridge/worktree`；`/teamwork:status` ↔
-状态区 Team 栏 + `jobs_manage`；Stop hook 审计门 ↔ 合并审批门（`WorktreeManagerDeps.Gate`）。
+状态区 Team 栏 + `subagents_*`；Stop hook 审计门 ↔ 合并审批门（`WorktreeManagerDeps.Gate`）。
 **"切到员工视图"在它那里是"看这个人正在干什么"**：既要有**运行态读数**（作业记录），也要有
 **它的工作区现场**（worktree 路径 + 未提交改动）。这条是 E 的前置结论。
 

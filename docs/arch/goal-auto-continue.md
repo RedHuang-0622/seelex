@@ -515,7 +515,7 @@ goal 未收口，上一轮被中断（request=…，原因=<interrupted|provider
 | `ResumeInterruptedSubagents` | `application/execution/subagent.go` → `backend/engine/assemble/runtime_subagent_resume.go` | 作用域是 fork 出的 subagent 单元，不是会话回合 |
 | `MainRecovery` / `RecoveryInterrupted` | `application/conversation/unified.go` | 只做**读侧标注**（告诉前端"这份会话是被中断的"），不产生任何回合 |
 | `RecoverPendingTail` | `kernel/sessionpolicy/pendingtail.go` | 修的是"草稿尾没发布"的写入点断裂，属于持久化完整性，与续跑无关 |
-| `AsyncConsumer` 现有两个 trigger | `application/execution/table/consumer.go` | 只能挂作业表；直接复用它们等于给续跑伪造作业行（会污染 `bg_manage` 的作业视图） |
+| `AsyncConsumer` 现有两个 trigger | `application/execution/table/consumer.go` | 只能挂作业表；直接复用它们等于给续跑伪造作业行（会污染 `job_*` 的作业视图） |
 | goal TL 评审环 | 已删除（`kernel/goal/README.md`，2026-10-17 用户裁决） | 不存在了，不能靠"评审驱动再跑一轮" |
 | `kernel/rolesessions` | `kernel/rolesessions/roles.go` | 纯端口转发门面（自己 README 写明"不调度任务"），没有可挂的策略点 |
 

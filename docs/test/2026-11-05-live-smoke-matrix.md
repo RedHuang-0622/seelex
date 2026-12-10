@@ -228,7 +228,7 @@ go test -tags manualsmoke ./test/ -count=1 -timeout=10m
 | hub `session.list.last_seq` 全是 0 | hub `hostEventJournal` 把事件硬编码写到默认 `project-""`，而 guide/message 在真实工作区；扫描器在真实项目目录找不到事件日志 | 新 host event 写入前解析 session→workspace；读取/扫描时兼容合并历史默认项目日志 | `TestHostEventJournalWritesAndReadsTheBoundProject`、`TestSessionScannerFallsBackToLegacyDefaultProjectEventLog`；r22 旧日志 `1..51` + ws-b 新日志 `52..61`，`session.list.last_seq=61` |
 | 输入补全固定报“无来源” | split GUI 无条件返回 `UnwiredError` | 快照携带 Application/input 的权威候选目录，GUI 本地复用同一过滤规则 | r21 `/` 实机列出 `/clear`、`/compact`、`/diag` 等命令候选 |
 | fork 子会话返回父会话后显示“未关联会话” | `workspaceadapter.Port` 遮住了底层 `Repo.Refresh()` 方法，sessiond 的工作区投影从未重读 hub 写入的 binding | adapter 透传 `Refresh`，Projection 读前刷新 | `TestPortRefreshSeesBindingsWrittenByAnotherProcess`；r24 冷启动后 fork 仍在 ws-a，返回父会话及再次冷切均不再出现未关联项 |
-| split 会话无法启动 teamwork | `RunSessionAssembly` 只调用 `RegisterBuiltins`，未调用 `SetTeamworkBackend`，`team_*`/`jobs_manage` 不注册 | 抽出 mono/split 共用的 `ConfigureTeamwork`，store、看板、作业输出、KeyFor 与限额在一处注入 | `TestRunSessionAssemblyRegistersTeamworkToolsInSplitHost` 断言 `VisibleTools` 含全部团队工具；`TestTeamworkHeadlessSmoke` 通过 |
+| split 会话无法启动 teamwork | `RunSessionAssembly` 只调用 `RegisterBuiltins`，未调用 `SetTeamworkBackend`，`team_*`/`subagents_*` 不注册 | 抽出 mono/split 共用的 `ConfigureTeamwork`，store、看板、作业输出、KeyFor 与限额在一处注入 | `TestRunSessionAssemblyRegistersTeamworkToolsInSplitHost` 断言 `VisibleTools` 含全部团队工具；`TestTeamworkHeadlessSmoke` 通过 |
 
 ### 10.2 TTFT 样本
 
@@ -258,7 +258,7 @@ subagent、todo、工具统计饼图、审批按钮真实提交、Git/BFS 与工
 | 串行全仓 Go 测试 | 通过 | `go test -p 1 ./... -count=1 -timeout=10m` |
 | 真实 API compact | 通过 | 自动压缩产生 v2 `context_budget` 记录与真实 frame ref；手动 `/compact` 产生 v3，7/7 gates，压缩后继续对话 |
 | 真实 API Bash / GUI Bridge / Todo | 通过 | `BashFullChain`、`GUIBridgeBashFullChain`、`TodoFullChain` 全部 PASS |
-| 真实 API 后台作业契约与回填 | 通过 | 派发 / observe / kill / fetch；终态摘要无人 `bg_manage` 时自行回填，第二轮零工具调用命中摘要，第三轮 `fetch` 返回全文 |
+| 真实 API 后台作业契约与回填 | 通过 | 派发 / observe / kill / fetch；终态摘要无人 `job_*` 时自行回填，第二轮零工具调用命中摘要，第三轮 `fetch` 返回全文 |
 | 真实 API 定时任务 | 通过 | 创建 → 每分钟触发 → 新建会话回复 → next_run 滚动 → 编辑 → 取消 |
 | teamwork / Work Item / teammate | 通过 | `TestTeamworkHeadlessSmoke`：9 个 team 工具在面、里程碑屏障、`bteam-1` 完成、回执尾插、teammate 会话读回、accept 解锁下游 |
 | teammate 插件装配 | 通过 | `TestTeamworkPluginAssemblyHeadlessSmoke`：`impeccable` 装配进入员工 system prompt，对照组无目录段 |

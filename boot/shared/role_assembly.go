@@ -79,9 +79,9 @@ type RoleAssembly struct {
 	RegisterScheduledTaskTools bool
 	// RegisterAgentProfileTools：装配 Agent Profile 目录与 agent_* 工具面。
 	RegisterAgentProfileTools bool
-	// InstallDispatchPort：装跨进程派发端口（fork_subagents / goal_done 的在飞门禁）。
+	// InstallDispatchPort：装跨进程派发端口（subagents_dispatch / goal_done 的在飞门禁）。
 	InstallDispatchPort bool
-	// AssembleTeamwork：装 teamwork 后端（goal_*/team_*/subagent_*/jobs_manage）。
+	// AssembleTeamwork：装 teamwork 后端（goal_*/team_*/subagent_*/subagents_*）。
 	AssembleTeamwork bool
 	// SubsessionProgressReporter：建子会话进度上报器并接工具活动回调。
 	SubsessionProgressReporter bool

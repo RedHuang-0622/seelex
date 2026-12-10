@@ -49,7 +49,7 @@
 - `func assist(content string) wireMessage`
 - `func requestWithToolCall(id, name, args string) wireMessage`
 - `func stableFiller(tampered bool) string` — stableFiller 是确定性长填充：provider 侧前缀缓存通常要求共享前缀 ≥1024 token，
-- `func pollRound(callID, args, result string) []wireMessage` — pollRound 是一对完整的取回：assistant 发起 bg_manage(op=fetch) 调用 + 紧邻其后的 tool 回执。
+- `func pollRound(callID, args, result string) []wireMessage` — pollRound 是一对完整的取回：assistant 发起 job_output(handle, consume=true) 调用 + 紧邻其后的 tool 回执。
 - `func asyncCompletionMessage() string` — asyncCompletionMessage 是 A 链路的补记：role=user、自带 call_id 信封、正文只给摘要+句柄。
 - `func postJSON(ctx context.Context, t *testing.T, account probeAccountEntry, endpoint string, body map[string]any, label string) probeResult` — postJSON 发一次非流式请求，返回状态、usage 与错误片段（脱敏）。
 - `func usageDump(usage map[string]any) string`

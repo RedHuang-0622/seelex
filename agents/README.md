@@ -51,7 +51,7 @@ go test ./backend/engine/agentprofile -count=1 -run 'TestRoleCapabilityGate|Test
 ```
 
 门禁读真实 `agents/` 与 `plugins/` 目录：逐角色校验枚举、domain 解析、requires 兑现，
-并反向核对插件 `include` 里的工具名是真实注册名（`bg_manage` 是 `bg_job_manage` 的
+并反向核对插件 `include` 里的工具名是真实注册名（`job_*` 是 `job_*` 的
 历史笔误，写错后工具永久不可见）。
 
 ## 约束

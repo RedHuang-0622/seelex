@@ -55,7 +55,7 @@
 | `...RealPartitionEmptyMeansDefaultBaseline` | ① 启动基线 `ActivePlugin()=="default"`；② 空集面 = 宿主面 = **显式声明 `["default"]` 的面**（这就是"默认 default"的可判定形式）；③ system 字节逐字不变、目录段为空；④ **显式装 `default` 的目录段有那 11 份、空集没有**（不对称显式钉住）；⑤ 阴性对照：freecad 面 ≠ 空集面 | 把"没声明"实现成"装配了空集"；把"默认 default"读成"技能也继承 default" |
 | `...RealPartitionReceiptMatchesShippedPartition` | 真根 `curated.yaml` entries ↔ 运行时集合 ↔ 期望三方一致；`team_plan` 回执逐成员读数（freecad：`replace` / skill 7 / 面 < 全量；impeccable：`replace` / skill 1 / 面 = 全量；不装配：`inherit-host` / skill 0 / 面 = 全量且与 impeccable 相同）；真划分上的错别字（`impeccables`）显式拒绝且**不落盘** | 划分三方漂移；回执读数与运行面两套判据；路线图/错别字被静默吞掉 |
 
-`total` 在用例里是**读出来的**（`len(AllTools())`，本基座 28 个 = 15 探针 + 13 个 `team_*`/`jobs_manage`），
+`total` 在用例里是**读出来的**（`len(AllTools())`，本基座 28 个 = 15 探针 + 13 个 `team_*`/`subagents_*`），
 只有 `freecad` 的 9 是字面量（来自 manifest 的 include 名单）——这样新增内置工具不会误红。
 
 **证据**

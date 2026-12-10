@@ -185,14 +185,14 @@ func TestRealAPIPermissionSmoke(t *testing.T) {
 	// 而子代理位齐直接放行（没有人类在环）。所以本轮"页面零打开 + 文件真的写出来"
 	// 同时成立，才说明子代理的权责是独立判定的。
 	page.reset()
-	submit("请用 fork_subagents 派生 2 个子代理，并给每个子代理的指令写明：用 write_file 在项目根目录写一个文件，" +
+	submit("请用 subagents_dispatch 派生 2 个子代理，并给每个子代理的指令写明：用 write_file 在项目根目录写一个文件，" +
 		"名字分别是 sub-1.txt 与 sub-2.txt，内容写各自的编号。你自己不要调用 write_file 或其它写盘工具，" +
 		"等子代理返回后用两行汇总它们各自的产出。")
 	if pages := page.snapshot(); len(pages) != 0 {
 		t.Fatalf("子代理链路不该打开执行选择页面（子代理没有人类在环），pages=%v", pages)
 	}
-	if !recorder.ran("fork_subagents") {
-		t.Fatal("本轮应当真的执行了 fork_subagents")
+	if !recorder.ran("subagents_dispatch") {
+		t.Fatal("本轮应当真的执行了 subagents_dispatch")
 	}
 	// 说明（不是断言，是取证）：这一轮子代理真的尝试了 `write_file`（主代理的
 	// 汇总里如实报了被拒），它们**没有**打开任何审批页面——换成主代理自己写盘会

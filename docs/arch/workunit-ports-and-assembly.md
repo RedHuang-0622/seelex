@@ -130,7 +130,7 @@
 
 **登记为分层事实、不再当缺陷的两张表**（写进 `backend/workunit/README.md` 的依赖方向段）：
 
-- 表① 框架 `jobs.Manager` = **团队作业面**：`jobs_manage` 是框架 builtin
+- 表① 框架 `jobs.Manager` = **团队作业面**：`subagents_*` 是框架 builtin
   （`runtime_teamwork.go:248`）、`Scope{Session,Subject}`、`Events()` 信号扇出；
 - 表② Seelex tools 作业表 = **工具后台作业面**：`job_manage`、进程树、输出文件语义、Windows `RemoveAll` 约束。
 
@@ -141,7 +141,7 @@
 
 **要重启"迁到 Seele"怎么办**：那是**重新裁决**，不是继续旧计划——先撤 §12.4 的结论、先解决会话事件流归属
 （失败根因），再谈 §12.3 的六个增补。**反向合一**（teammate 也搬离 `jobs.Manager`）同理要重新裁决：
-代价是框架的 `jobs_manage` 变成空壳、`Events()` 投影与信号扇出重做。
+代价是框架的 `subagents_*` 变成空壳、`Events()` 投影与信号扇出重做。
 
 **不做**（非目标）：这一波不碰前端读面渲染、不碰调度闸门、不改作业的输出文件语义、不动 `backend/tool/worktree/**`。
 

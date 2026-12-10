@@ -11,15 +11,15 @@ import (
 	"github.com/RedHuang-0622/seelex/contract/dto"
 )
 
-// SubagentManageToolName 是全部子代理作业（bteam-* 与 bs-*）的唯一管理工具名。
-// 由旧名 jobs_manage 升级而来：移除阻塞 wait_ms 语义，明确后台 board 注册、
-// 终态自动回填，以及「审查期保留上下文 → 验收通过后再 GC 内存与磁盘资源」的二阶段状态。
-const SubagentManageToolName = "subagent_manage"
+// subagentsToolFamily 是子代理管理动词的内部标签，只用于错误/回执前缀。
+// 对外工具名是 runtime_subagents_tools.go 里的 subagents_* 七个动词。
+const subagentsToolFamily = "subagents"
 
-// subagentAsyncJobPort 是 subagent_manage 消费 router 子代理作业面（bs-*）的窄端口。
+// subagentAsyncJobPort 是 subagents_* 动词消费 router 子代理作业面（bs-*）的窄端口。
 type subagentAsyncJobPort interface {
 	SubagentJobSnapshot(ctx context.Context) []toolreg.AsyncRunInfo
 	ObserveSubagentJob(ctx context.Context, handle string) (toolreg.AsyncRunInfo, bool, error)
+	PeekSubagentJob(ctx context.Context, handle string, maxBytes int) (string, toolreg.AsyncRunInfo, error)
 	FetchSubagentJob(ctx context.Context, handle string, maxBytes int) (string, toolreg.AsyncRunInfo, error)
 	KillSubagentJob(ctx context.Context, handle string) (toolreg.AsyncRunInfo, error)
 	DoneSubagentJob(ctx context.Context, handle string) error
@@ -31,6 +31,30 @@ type subagentManageInput struct {
 	Op       string `json:"op"`
 	Handle   string `json:"handle,omitempty"`
 	MaxBytes int    `json:"max_bytes,omitempty"`
+}
+
+// subagentManageHooks 是 manage 面在销项（close）时需要的生命周期动作。
+//
+// 分开成端口是为了让 free function 不直接持有 *Runtime：句柄→id 的取用与记录归档
+// 都只走这一对闭包，测试可以注入替身。
+type subagentManageHooks struct {
+	// takeID 取走并返回句柄对应的子代理 id（取自内存登记表；取走后句柄不再可用）。
+	takeID func(handle string) string
+	// archive 把一条子代理记录归档成只读（不删除正文）。
+	archive func(id string) error
+	// releaseWorktree 在销项时释放在册现场（无现场 → 无操作；未合并改动保留并回报）。
+	releaseWorktree func(id string)
+}
+
+func (r *Runtime) subagentManageHooks() subagentManageHooks {
+	if r == nil {
+		return subagentManageHooks{}
+	}
+	return subagentManageHooks{
+		takeID:          r.forgetSubagentJob,
+		archive:         r.archiveSubagentRecord,
+		releaseWorktree: r.releaseNodeWorktree,
+	}
 }
 
 type subagentManageResponse struct {
@@ -57,78 +81,25 @@ type subagentManageResponse struct {
 	Hint        string        `json:"hint,omitempty"`
 }
 
-func subagentManageSchema() map[string]interface{} {
-	return map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"op": map[string]interface{}{
-				"type":        "string",
-				"description": "observe | fetch | kill | done (all strictly non-blocking)",
-			},
-			"handle": map[string]interface{}{
-				"type":        "string",
-				"description": "Subagent job handle (bteam-* or bs-*). Omit only for op=observe to list all subagent jobs in this session.",
-			},
-			"max_bytes": map[string]interface{}{
-				"type":        "integer",
-				"description": "Optional max bytes to read for op=fetch.",
-			},
-		},
-		"required": []string{"op"},
-	}
-}
-
-func subagentManageDescription() string {
-	return "Manage all background subagent jobs (bteam-* handles dispatched via subagent_dispatch and bs-* handles dispatched via fork_subagents) registered on the board. " +
-		"All operations are strictly non-blocking and never wait: end your turn after dispatching and the board will automatically backfill terminal results. " +
-		"Two-stage subagent lifecycle: after a subagent finishes, it enters the review stage where its context (session, evidence, worktree) is preserved for inspection via subagent_context or subagent_manage(op=fetch); " +
-		"once approved via subagent_accept (or retired via goal_close / op=done), its context memory and disk resources are garbage-collected. " +
-		"Use bg_job_manage (not subagent_manage) for shell/read background tool handles (bt-*)."
-}
-
-func (r *Runtime) registerSubagentManageTool(manager jobs.Manager) {
-	if r == nil || (manager == nil && r.scopedTools == nil) {
-		return
-	}
-	r.RegisterTool(
-		SubagentManageToolName,
-		subagentManageDescription(),
-		subagentManageSchema(),
-		func(ctx context.Context, argsJSON string) (string, error) {
-			teamMgr := manager
-			if teamMgr == nil {
-				r.teamworkMu.Lock()
-				teamMgr = r.teamworkJobs
-				r.teamworkMu.Unlock()
-			}
-			var asyncJobs subagentAsyncJobPort
-			if r.scopedTools != nil {
-				asyncJobs = r.scopedTools
-			}
-			return executeSubagentManage(ctx, teamMgr, asyncJobs, argsJSON)
-		},
-	)
-}
-
-func executeSubagentManage(ctx context.Context, manager jobs.Manager, asyncJobs subagentAsyncJobPort, argsJSON string) (string, error) {
+func executeSubagentManage(ctx context.Context, manager jobs.Manager, asyncJobs subagentAsyncJobPort, hooks subagentManageHooks, argsJSON string) (string, error) {
 	var input subagentManageInput
 	if err := json.Unmarshal([]byte(argsJSON), &input); err != nil {
-		return "", fmt.Errorf("%s: invalid args: %w", SubagentManageToolName, err)
+		return "", fmt.Errorf("%s: invalid args: %w", subagentsToolFamily, err)
 	}
 	handleStr := strings.TrimSpace(input.Handle)
 	ns, knownNS := dto.JobNamespaceOf(handleStr)
 	if handleStr != "" && knownNS && ns == dto.JobNamespaceToolJob {
-		return "", fmt.Errorf("%s: handle %q does not belong to subagent table (%s-* handles belong to bg_job_manage; %s manages %s-* and %s-* subagent jobs)",
-			SubagentManageToolName, handleStr, dto.JobNamespaceToolJob, SubagentManageToolName, dto.JobNamespaceTeamwork, dto.JobNamespaceSubagent)
+		return "", fmt.Errorf("%s: handle %q does not belong to subagent table (%s-* handles belong to job_*; %s manages %s-* and %s-* subagent jobs)",
+			subagentsToolFamily, handleStr, dto.JobNamespaceToolJob, subagentsToolFamily, dto.JobNamespaceTeamwork, dto.JobNamespaceSubagent)
 	}
 	op := strings.ToLower(strings.TrimSpace(input.Op))
 	if op == "" {
-		return "", fmt.Errorf("%s: op is required (observe | fetch | kill | done)", SubagentManageToolName)
+		return "", fmt.Errorf("%s: op is required (observe | peek | fetch | kill | done | close)", subagentsToolFamily)
 	}
 	switch op {
-	case "observe", "fetch", "kill", "done":
+	case "observe", "peek", "fetch", "kill", "done", "close":
 	default:
-		return "", fmt.Errorf("%s: unknown op %q (observe | fetch | kill | done)", SubagentManageToolName, input.Op)
+		return "", fmt.Errorf("%s: unknown op %q (observe | peek | fetch | kill | done | close)", subagentsToolFamily, input.Op)
 	}
 
 	// op=observe 无句柄：合并列出本会话全部 bteam-* 与 bs-* 子代理。
@@ -144,34 +115,48 @@ func executeSubagentManage(ctx context.Context, manager jobs.Manager, asyncJobs 
 		}
 		return encodeSubagentManageResponse(subagentManageResponse{
 			Op: "observe", Jobs: records, Count: len(records),
-			Hint: "以上是本会话在册子代理作业（含 bteam-* 与 bs-*）的只读状态（非阻塞、不消费游标）。审查产出请用 subagent_context 或 subagent_manage(op=fetch, handle)。",
+			Hint: "以上是本会话在册子代理作业（含 bteam-* 与 bs-*）的只读状态（非阻塞、不消费游标）。审查产出请用 subagent_context 或 subagents_output(handle)。",
 		})
 	}
 
 	// bs-* 句柄路由到 router 子代理作业面。
 	if handleStr != "" && knownNS && ns == dto.JobNamespaceSubagent {
-		return executeForkSubagentManage(ctx, asyncJobs, op, handleStr, input.MaxBytes)
+		return executeForkSubagentManage(ctx, asyncJobs, hooks, op, handleStr, input.MaxBytes)
 	}
 
 	if manager == nil {
-		return "", fmt.Errorf("%s: teamwork subagent job table is unavailable for handle %q", SubagentManageToolName, handleStr)
+		return "", fmt.Errorf("%s: teamwork subagent job table is unavailable for handle %q", subagentsToolFamily, handleStr)
 	}
 	handle := jobs.Handle(handleStr)
 	switch op {
 	case "observe":
 		record, ok := manager.Observe(handle)
 		if !ok {
-			return "", fmt.Errorf("%s: 未知句柄 %q（可能已验收 GC 或驱逐）", SubagentManageToolName, handle)
+			return "", fmt.Errorf("%s: 未知句柄 %q（可能已验收 GC 或驱逐）", subagentsToolFamily, handle)
 		}
 		return encodeSubagentManageResponse(subagentResponseForRecord("observe", record))
+	case "peek":
+		if handle == "" {
+			return "", fmt.Errorf("%s: op=peek requires handle", subagentsToolFamily)
+		}
+		// 非消费读：不动游标、不销项，连读两次内容一致（供"再看一眼"与两阶段读）。
+		chunk, record, err := manager.Peek(ctx, handle, jobs.FetchBudget{WaitMS: -1, MaxBytes: input.MaxBytes})
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", subagentsToolFamily, err)
+		}
+		resp := subagentResponseForRecord("peek", record)
+		resp.Output = chunk
+		resp.Count = len(chunk)
+		resp.Hint = "非消费读（游标未推进，重复读同一句柄内容一致）；确认要提交这次增量时用 op=fetch 或 subagents_output(consume=true)。"
+		return encodeSubagentManageResponse(resp)
 	case "fetch":
 		if handle == "" {
-			return "", fmt.Errorf("%s: op=fetch requires handle", SubagentManageToolName)
+			return "", fmt.Errorf("%s: op=fetch requires handle", subagentsToolFamily)
 		}
 		// 严格非阻塞：WaitMS 恒为 -1，绝不阻塞等待。
 		chunk, record, err := manager.Fetch(ctx, handle, jobs.FetchBudget{WaitMS: -1, MaxBytes: input.MaxBytes})
 		if err != nil {
-			return "", fmt.Errorf("%s: %w", SubagentManageToolName, err)
+			return "", fmt.Errorf("%s: %w", subagentsToolFamily, err)
 		}
 		resp := subagentResponseForRecord("fetch", record)
 		resp.Output = chunk
@@ -184,10 +169,10 @@ func executeSubagentManage(ctx context.Context, manager jobs.Manager, asyncJobs 
 		return encodeSubagentManageResponse(resp)
 	case "kill":
 		if handle == "" {
-			return "", fmt.Errorf("%s: op=kill requires handle", SubagentManageToolName)
+			return "", fmt.Errorf("%s: op=kill requires handle", subagentsToolFamily)
 		}
 		if err := manager.Kill(ctx, handle); err != nil {
-			return "", fmt.Errorf("%s: %w", SubagentManageToolName, err)
+			return "", fmt.Errorf("%s: %w", subagentsToolFamily, err)
 		}
 		resp := subagentManageResponse{Op: "kill", Handle: string(handle), Hint: "已终止子代理执行；已产出内容保留供审查。"}
 		if record, ok := manager.Observe(handle); ok {
@@ -197,38 +182,64 @@ func executeSubagentManage(ctx context.Context, manager jobs.Manager, asyncJobs 
 		return encodeSubagentManageResponse(resp)
 	case "done":
 		if handle == "" {
-			return "", fmt.Errorf("%s: op=done requires handle", SubagentManageToolName)
+			return "", fmt.Errorf("%s: op=done requires handle", subagentsToolFamily)
 		}
 		if err := manager.Done(ctx, handle); err != nil {
-			return "", fmt.Errorf("%s: %w", SubagentManageToolName, err)
+			return "", fmt.Errorf("%s: %w", subagentsToolFamily, err)
 		}
 		return encodeSubagentManageResponse(subagentManageResponse{
 			Op: "done", Handle: string(handle),
-			Hint: "子代理作业已结清销项。",
+			Hint: "子代理作业已结清（settle）；记录保留可查，销项归档请用 op=close。",
+		})
+	case "close":
+		if handle == "" {
+			return "", fmt.Errorf("%s: op=close requires handle", subagentsToolFamily)
+		}
+		if record, ok := manager.Observe(handle); ok && record.Running() {
+			if err := manager.Kill(ctx, handle); err != nil {
+				return "", fmt.Errorf("%s: %w", subagentsToolFamily, err)
+			}
+		}
+		if err := manager.Done(ctx, handle); err != nil {
+			return "", fmt.Errorf("%s: %w", subagentsToolFamily, err)
+		}
+		return encodeSubagentManageResponse(subagentManageResponse{
+			Op: "close", Handle: string(handle), State: "closed",
+			Hint: "子代理作业已销项：记录归档（只读保留），不删除正文。",
 		})
 	default:
-		return "", fmt.Errorf("%s: unknown op %q (observe | fetch | kill | done)", SubagentManageToolName, input.Op)
+		return "", fmt.Errorf("%s: unknown op %q (observe | peek | fetch | kill | done | close)", subagentsToolFamily, input.Op)
 	}
 }
 
-func executeForkSubagentManage(ctx context.Context, asyncJobs subagentAsyncJobPort, op, handle string, maxBytes int) (string, error) {
+func executeForkSubagentManage(ctx context.Context, asyncJobs subagentAsyncJobPort, hooks subagentManageHooks, op, handle string, maxBytes int) (string, error) {
 	if asyncJobs == nil {
-		return "", fmt.Errorf("%s: fork subagent job table is unavailable for handle %q", SubagentManageToolName, handle)
+		return "", fmt.Errorf("%s: fork subagent job table is unavailable for handle %q", subagentsToolFamily, handle)
 	}
 	switch op {
 	case "observe":
 		info, ok, err := asyncJobs.ObserveSubagentJob(ctx, handle)
 		if err != nil {
-			return "", fmt.Errorf("%s: %w", SubagentManageToolName, err)
+			return "", fmt.Errorf("%s: %w", subagentsToolFamily, err)
 		}
 		if !ok {
-			return "", fmt.Errorf("%s: 未知句柄 %q（可能已销项或驱逐）", SubagentManageToolName, handle)
+			return "", fmt.Errorf("%s: 未知句柄 %q（可能已销项或驱逐）", subagentsToolFamily, handle)
 		}
 		return encodeSubagentManageResponse(subagentResponseForRecord("observe", asyncInfoToJobRecord(info)))
+	case "peek":
+		output, info, err := asyncJobs.PeekSubagentJob(ctx, handle, maxBytes)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", subagentsToolFamily, err)
+		}
+		resp := subagentResponseForRecord("peek", asyncInfoToJobRecord(info))
+		resp.Output = output
+		resp.Count = len(output)
+		resp.Hint = "非消费读（游标未推进、终态不销项，重复读同一句柄内容一致）；确认要提交这次增量时用 op=fetch 或 subagents_output(consume=true)。"
+		return encodeSubagentManageResponse(resp)
 	case "fetch":
 		output, info, err := asyncJobs.FetchSubagentJob(ctx, handle, maxBytes)
 		if err != nil {
-			return "", fmt.Errorf("%s: %w", SubagentManageToolName, err)
+			return "", fmt.Errorf("%s: %w", subagentsToolFamily, err)
 		}
 		resp := subagentResponseForRecord("fetch", asyncInfoToJobRecord(info))
 		resp.Output = output
@@ -236,27 +247,57 @@ func executeForkSubagentManage(ctx context.Context, asyncJobs subagentAsyncJobPo
 		if info.State == dto.AsyncStateRunning {
 			resp.Hint = "子代理仍在后台 board 运行：以上为当前增量（非阻塞）。切勿 sleep 轮询；可结束本轮等待自动回填。"
 		} else {
-			resp.Hint = "子代理已到达终态并取回产出；如尚未结清可调用 subagent_manage(op=done, handle) 销项。"
+			resp.Hint = "子代理已到达终态并取回产出；记录仍可查（done 不删档），销项归档请用 subagents_close(handle)。"
 		}
 		return encodeSubagentManageResponse(resp)
 	case "kill":
 		info, err := asyncJobs.KillSubagentJob(ctx, handle)
 		if err != nil {
-			return "", fmt.Errorf("%s: %w", SubagentManageToolName, err)
+			return "", fmt.Errorf("%s: %w", subagentsToolFamily, err)
 		}
 		resp := subagentResponseForRecord("kill", asyncInfoToJobRecord(info))
 		resp.Hint = "已终止子代理执行；已产出内容保留供审查。"
 		return encodeSubagentManageResponse(resp)
 	case "done":
 		if err := asyncJobs.DoneSubagentJob(ctx, handle); err != nil {
-			return "", fmt.Errorf("%s: %w", SubagentManageToolName, err)
+			return "", fmt.Errorf("%s: %w", subagentsToolFamily, err)
 		}
 		return encodeSubagentManageResponse(subagentManageResponse{
 			Op: "done", Handle: handle,
-			Hint: "子代理作业已结清销项。",
+			Hint: "子代理作业已结清（settle）；记录保留可查，销项归档请用 op=close。",
+		})
+	case "close":
+		// 先取 id（取走后句柄登记失效），再按需要杀在途、结清、归档记录。
+		id := ""
+		if hooks.takeID != nil {
+			id = hooks.takeID(handle)
+		}
+		if info, ok, err := asyncJobs.ObserveSubagentJob(ctx, handle); err == nil && ok && info.State == dto.AsyncStateRunning {
+			if _, killErr := asyncJobs.KillSubagentJob(ctx, handle); killErr != nil {
+				return "", fmt.Errorf("%s: %w", subagentsToolFamily, killErr)
+			}
+		}
+		doneErr := asyncJobs.DoneSubagentJob(ctx, handle)
+		var archiveErr error
+		if id != "" && hooks.archive != nil {
+			archiveErr = hooks.archive(id)
+		}
+		if doneErr != nil {
+			return "", fmt.Errorf("%s: %w", subagentsToolFamily, doneErr)
+		}
+		if archiveErr != nil {
+			return "", fmt.Errorf("%s: archive record: %w", subagentsToolFamily, archiveErr)
+		}
+		// 销项释放现场：成功路径已清；失败路径保留现场并回报（Release 只解除注册）。
+		if id != "" && hooks.releaseWorktree != nil {
+			hooks.releaseWorktree(id)
+		}
+		return encodeSubagentManageResponse(subagentManageResponse{
+			Op: "close", Handle: handle, Node: id, State: "closed",
+			Hint: "子代理已销项：记录归档（只读保留），不删除正文；在途执行已先终止；现场已释放（未合并改动保留）。",
 		})
 	default:
-		return "", fmt.Errorf("%s: unknown op %q (observe | fetch | kill | done)", SubagentManageToolName, op)
+		return "", fmt.Errorf("%s: unknown op %q (observe | peek | fetch | kill | done | close)", subagentsToolFamily, op)
 	}
 }
 
@@ -307,7 +348,7 @@ func subagentResponseForRecord(op string, record jobs.Record) subagentManageResp
 func encodeSubagentManageResponse(resp subagentManageResponse) (string, error) {
 	encoded, err := json.Marshal(resp)
 	if err != nil {
-		return "", fmt.Errorf("%s: marshal response: %w", SubagentManageToolName, err)
+		return "", fmt.Errorf("%s: marshal response: %w", subagentsToolFamily, err)
 	}
 	return string(encoded), nil
 }

@@ -169,7 +169,7 @@ type RuntimePort interface {
 	TaskSnapshotFor(sessionID string) []dto.TaskRecord
 	// ReleaseSessionAsync 终止某会话名下所有在途作业（bash_bg 进程 / read_batch
 	// 扇出 / subagent 编排），返回被登记的句柄数。会话删除/归档**必须**调用：
-	// 句柄表按会话持有执行体，会话没了就再没有 bg_manage 能拿到它——不杀就是
+	// 句柄表按会话持有执行体，会话没了就再没有 job_* 能拿到它——不杀就是
 	// 无人认领的孤儿，而工作打点表会一路跟着它显示 running。
 	ReleaseSessionAsync(sessionID string) int
 	// AsyncPendingFor 返回某会话此刻还在跑的后台命令数（能力未开时恒 0）。
@@ -248,7 +248,7 @@ type RuntimePort interface {
 	// ResumeSubagent 定点续跑单个子代理（幂等键 = 节点 ID；失败可重试）。
 	ResumeSubagent(ctx context.Context, sessionID, nodeID string) (dto.SubagentResumeResult, error)
 	// ForkSubagents 直接派发一批子代理（自动化/冒烟入口；与模型调用
-	// fork_subagents 同一条执行链，不新增旁路）。
+	// subagents_dispatch 同一条执行链，不新增旁路）。
 	ForkSubagents(ctx context.Context, sessionID string, specs []dto.SubagentForkSpec) (string, error)
 	// SetSubagentParentRepairer 注入父侧历史补齐钩子（缺失的子代理结果 →
 	// provider-only tool 占位）；组合根接线，未接线时该步退化为 no-op。

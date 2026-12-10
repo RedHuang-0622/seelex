@@ -84,7 +84,7 @@
 - **里程碑内 DAG**（`work_items[].depends_on`）解 V 模型先后。代价：**一个 running 卡住整条下游**。
 - **一 Work Item 一 Session + 一 worktree** 是隔离的全部来源。代价：每件事一套 worktree，而
   worktree 数量被 teammate 人数封顶——这正是 `max_teammates` 是"产品级约束"而非"偏好"的原因
-  （teammate 被硬移除 `fork_subagents`，没有孙级 worktree）。
+  （teammate 被硬移除 `subagents_dispatch`，没有孙级 worktree）。
 - **显式拒绝、不静默排队**。代价：leader 得自己收窄范围或改计划重试；换来的是"队伍满了"
   不会伪装成"它在跑"。
 

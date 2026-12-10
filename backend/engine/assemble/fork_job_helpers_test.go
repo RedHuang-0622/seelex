@@ -1,14 +1,14 @@
 package assemble
 
-// fork_job_helpers_test.go — fork_subagents **作业化派发**（后台）的用例助手。
+// fork_job_helpers_test.go — subagents_dispatch **作业化派发**（后台）的用例助手。
 //
-// fork_subagents 只走作业面：调用立刻返回每个子代理的句柄，产出经
-// bg_job_manage(op=fetch, handle) 取回。这些助手把"派发 → 等终态 → 取回"三段折成一次
+// subagents_dispatch 只走作业面：调用立刻返回每个子代理的句柄，产出经
+// job_*(op=fetch, handle) 取回。这些助手把"派发 → 等终态 → 取回"三段折成一次
 // 调用，让既有用例断言产出正文时不必每个文件各写一遍轮询。
 //
 // 为什么用例要显式打开作业面：`limits.async_exec.enabled` 出厂 true，但
 // RuntimeConfig 的结构零值是 false（对齐"旧配置缺这段 = 关"的纪律），测试基座因此
-// 必须显式打开——否则 fork_subagents 会按契约**显式报错**（它不静默退化成阻塞调用）。
+// 必须显式打开——否则 subagents_dispatch 会按契约**显式报错**（它不静默退化成阻塞调用）。
 
 import (
 	"context"
@@ -113,7 +113,7 @@ type forkReceipt struct {
 // forkDispatch 派发一批子代理，返回受理回执（句柄表）。
 func forkDispatch(t *testing.T, runtime *Runtime, args string) (forkReceipt, error) {
 	t.Helper()
-	raw, err := runtime.Agent().DirectDispatch(context.Background(), "fork_subagents", args)
+	raw, err := runtime.Agent().DirectDispatch(context.Background(), SubagentsDispatchToolName, args)
 	if err != nil {
 		return forkReceipt{}, err
 	}
@@ -134,7 +134,7 @@ func forkRun(t *testing.T, runtime *Runtime, args string) forkBatch {
 	t.Helper()
 	receipt, err := forkDispatch(t, runtime, args)
 	if err != nil {
-		t.Fatalf("fork_subagents 派发失败: %v", err)
+		t.Fatalf("subagents_dispatch 派发失败: %v", err)
 	}
 	handles := make([]string, 0, len(receipt.Jobs))
 	ids := make(map[string]string, len(receipt.Jobs))
@@ -209,10 +209,10 @@ func forkStateOf(t *testing.T, runtime *Runtime, handle string) string {
 // forkFetch 取回一个子代理作业的增量（消费式）。
 func forkFetch(t *testing.T, runtime *Runtime, handle string) string {
 	t.Helper()
-	out, err := runtime.Agent().DirectDispatch(context.Background(), SubagentManageToolName,
-		`{"op":"fetch","handle":"`+handle+`"}`)
+	out, err := runtime.Agent().DirectDispatch(context.Background(), SubagentsOutputToolName,
+		`{"handle":"`+handle+`","consume":true}`)
 	if err != nil {
-		t.Fatalf("subagent_manage(op=fetch, %s): %v", handle, err)
+		t.Fatalf("subagents_output(handle=%s): %v", handle, err)
 	}
 	var payload struct {
 		Output string `json:"output"`

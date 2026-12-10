@@ -1,7 +1,7 @@
 # 子代理只走后台作业面 + `job_manage` 一次管一批（2026-10-01）
 
 > **口径**：本文记两件事的**修前事实**、**改法**与**回归证据**：
-> ① `fork_subagents` 的"阻塞模式"退场，子代理与 `bash_bg` / `read_batch` 统一成
+> ① `subagents_dispatch` 的"阻塞模式"退场，子代理与 `bash_bg` / `read_batch` 统一成
 > **只派发、不等结果**的作业工具；② `job_manage` 支持 `handles` 数组——**一次等一批**。
 > 结论分 **Confirmed**（有代码 / 用例 / 命令证据）与 **Hypothesis**（待验证）。
 
@@ -11,7 +11,7 @@
 
 | # | 位置 | 修前事实 |
 |---|---|---|
-| 1 | `seelebridge/fork/types.go` 的 `Input.Async` | 作业化派发是**开关**，默认 false。省略 `async` 时 `fork_subagents` 在工具调用内同步跑完整个 `start → N×agent → summary` DAG 才返回 |
+| 1 | `seelebridge/fork/types.go` 的 `Input.Async` | 作业化派发是**开关**，默认 false。省略 `async` 时 `subagents_dispatch` 在工具调用内同步跑完整个 `start → N×agent → summary` DAG 才返回 |
 | 2 | `seelebridge/fork/tool.go` 的 `Handle` | `if input.Async { dispatchJobs } else { 阻塞 RunPlan }`——两条返回形状（受理回执 / 完成结果），模型侧看到的是两种契约 |
 | 3 | `seelebridge/fork/tool.go` 的 `forkReuseResultJSON` | 结果复用走"直接返回已保存输出"的同步短路，第三种返回形状 |
 | 4 | `seelebridge/tools/job_contract.go` 的 `jobManager.Fetch` | 一次请求只认一个 `handle`：一批 N 条作业要取回，就是 N 次独立工具调用，且"等最慢那个"要被重复 N 次 |
@@ -19,7 +19,7 @@
 
 ## 2. 改法
 
-### 2.1 `fork_subagents`：只派发、不等结果
+### 2.1 `subagents_dispatch`：只派发、不等结果
 
 - `Input.Async` 删除；`Handle` 只有一条路：`dispatchJobs`（受理回执 = 本次调用的全部返回）。
 - 结果复用不再返回"完成结果"，而是**照样登记作业**、执行体立刻把子代理树里已保存的输出写进
@@ -74,7 +74,7 @@ go test ./application/core/... -count=1
 
 ## 4. 已知边界（诚实标注）
 
-- **异步关闭的部署失去子代理能力**：`fork_subagents` 只走作业面，`limits.async_exec.enabled=false`
+- **异步关闭的部署失去子代理能力**：`subagents_dispatch` 只走作业面，`limits.async_exec.enabled=false`
   时它报错。出厂配置是 true；这是"关就是关"的直接后果，不是静默降级。
 - **summary 节点仍在 DAG 里**（`start → N×agent → summary`）：它的输出是"某个子代理没有可复用
   摘要时"的整批兜底正文。单个子代理的完整产出按自己的句柄取回。

@@ -64,7 +64,7 @@
    - **性能热点查看**（profile / benchmark / pprof，指出热点与量级，而不是"看起来很快"）；
    - **全局冒烟 = computer use 把每个操作都试一遍**（逐个入口点一遍：打开、点按、输入、切换、关闭、恢复），
      并把「试过哪些操作、哪一步失败」写进证据。
-5. **leader 读每阶段产物**：每个阶段收尾 leader 要 `jobs_manage(op=fetch)` + 看 diff /
+5. **leader 读每阶段产物**：每个阶段收尾 leader 要 `subagents_output` + 看 diff /
    检查点，然后把结论落到看板与里程碑（`team_milestone`，内容由 leader 撰写）。
 6. **失败/收口**：以证据为准；阶段推不动先看证据，再决定重派 / 收窄计划 / `task_needs_user_decision`。
 7. 明确写出：**不再有席位轮转**；`goal_*` 系列内置工具**不再是主路径**（W3 会收敛它），

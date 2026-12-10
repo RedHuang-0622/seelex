@@ -16,7 +16,7 @@ reasoning_effort 真正上到 wire 且运行期可切换`），`require` 升到 
 - v0.3.1 = Linux 式权限模型（主体×路由组×rwx + sudo 与中间件判定）+ `session.InLoop` 环内历史把手；
 - v0.3.2（2026-09-28）= 方案 B：以「回合闸门 + 短临界区工作状态」替换 InLoop 把手，`session/inloop.go`
   整条删除，History 永不阻塞、回合内写历史经检查点排队（见 `2026-09-29-seele-v032-clean-dependency.md`）；
-- v0.3.3（2026-10-03，`2e4a7d4`）= 异步作业根能力（作业契约 + Manager + `jobs_manage`）；
+- v0.3.3（2026-10-03，`2e4a7d4`）= 异步作业根能力（作业契约 + Manager + `subagents_*`）；
 - **v0.3.4（2026-10-08，`ecca676`）= `reasoning_effort` 真正写进请求体**（`agent/core/api` 下
   openai / anthropic 两个 strategy 各自落字段），**且运行期可切换**（`94b5d0a`
   `ChatClient` 支持切换）。宿主侧 `application/contract/ports.go` 的 `ReasoningEffortPort`

@@ -39,7 +39,7 @@ leader 只做三件事——写契约、派活、验收；顺序不靠「记得�
 | 来源 | 代价 |
 |---|---|
 | 顺序只从计划结构来（`sessionstore/teamwork.go:135-145`） | 计划必须先写全；重规划 = 重写计划 |
-| 隔离 = 一事一会话 + 一事一 worktree（`items.go:57,62`） | worktree 数被人数封顶（`max_teammates` 默认 6，`config/seelex.yaml:167`），teammate 面**硬移除** `fork_subagents` |
+| 隔离 = 一事一会话 + 一事一 worktree（`items.go:57,62`） | worktree 数被人数封顶（`max_teammates` 默认 6，`config/seelex.yaml:167`），teammate 面**硬移除** `subagents_dispatch` |
 | 隔离边界是**工作区**不是文件 | 两项同改一批文件只在合并时冲突 |
 | 权责档取代审批流 | readonly 评审无法自建「修复前副本」做阴性对照 |
 | 尾插自动、leader 不轮询（`items.go:438`） | leader 只拿到有界回执（≈200 B/项），正文要另花一次 `team_context` |
@@ -68,7 +68,7 @@ leader 只做三件事——写契约、派活、验收；顺序不靠「记得�
 ### 1.5 成本（为拿这些好处要多付什么）
 
 - **编排动作**：审计流 67 行/3 轮，第 1 轮 23 次落审计调用 / 6 项（3.8/项），第 2 轮 19 / 4（4.75/项）——
-  这只是**下界**，不含 `team_context` / `jobs_manage` / 自己读码。
+  这只是**下界**，不含 `team_context` / `subagents_*` / 自己读码。
 - **契约撰写**：leader 手写每项 goal（本轮 ≈1.6 KB + 1.4 KB，落在 `metadata/teamwork.json`）。
 - **墙钟**：见 1.2——4.1× 与 0.96× 都是真实的。
 - **token**：teammate 输出字节**读不到**（收口会清作业输出）；leader 侧落盘 593 KB message + 6.7 MB tool result
@@ -139,7 +139,7 @@ leader 只做三件事——写契约、派活、验收；顺序不靠「记得�
 
 **① teamwork 的独有优势：闸门在调用边界、隔离在工作区——「拒绝」是结构事实，不是事后校验。**
 顺序与超员在**派发那一刻**被同步拒绝（`items.go:318`、`coordinator.go:507`），一个 work item 一套
-Session + worktree，名额硬绑 `max_teammates`，teammate 面硬移除 `fork_subagents`。LoopX 把副作用交给外部
+Session + worktree，名额硬绑 `max_teammates`，teammate 面硬移除 `subagents_dispatch`。LoopX 把副作用交给外部
 host，**只能在事后校验**（LX:38），做不到「这块盘现在能不能并发写」这种拒绝式裁决。
 （诚实标注：worktree / 并行上限 / 独立评审三条在 LX 文档里**没有对应物**，「它结构上不可能有」是**结构论证 = Hypothesis**，
 不是已证事实。）

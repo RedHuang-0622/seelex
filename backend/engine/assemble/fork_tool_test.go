@@ -18,7 +18,7 @@ import (
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 )
 
-// ── fork_subagents（切片 5，docs/2026-08-03-subagent-fork-architecture/plan.md §4）──
+// ── subagents_dispatch（切片 5，docs/2026-08-03-subagent-fork-architecture/plan.md §4）──
 
 // TestForkSubagentsEndToEnd 验证 fork 全链路：两个并行子代理（确定性
 // completer）→ 各自一条作业（派发即返回句柄）→ 取回的正文里有各自产出。
@@ -178,12 +178,12 @@ func TestForkSubagentsValidation(t *testing.T) {
 		want string
 	}{
 		{"empty", `{"subagents":[]}`, "at least one subagent"},
-		{"duplicate", `{"subagents":[{"id":"a","goal":"x"},{"id":"a","goal":"y"}]}`, "duplicate subagent id"},
+		{"duplicate", `{"subagents":[{"id":"a","goal":"x"},{"id":"a","goal":"y"}]}`, "duplicate subagent name"},
 		{"missing goal", `{"subagents":[{"id":"a","goal":""}]}`, "must have id and goal"},
 		{"too many", `{"subagents":[{"id":"a","goal":"x"},{"id":"b","goal":"y"},{"id":"c","goal":"z"}]}`, "exceeds policy limit"},
 	}
 	for _, tc := range cases {
-		if _, err := runtime.Agent().DirectDispatch(context.Background(), "fork_subagents", tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := runtime.Agent().DirectDispatch(context.Background(), SubagentsDispatchToolName, tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: error = %v, want contains %q", tc.name, err, tc.want)
 		}
 	}
@@ -202,7 +202,7 @@ func TestForkInFlightTracksRunningSubagentJobs(t *testing.T) {
 
 	const sessionID = "sess-fork-gate"
 	ctx := seetelemetry.WithSessionID(context.Background(), sessionID)
-	raw, err := runtime.Agent().DirectDispatch(ctx, "fork_subagents",
+	raw, err := runtime.Agent().DirectDispatch(ctx, SubagentsDispatchToolName,
 		`{"subagents":[{"id":"s1","goal":"长任务"}]}`)
 	if err != nil {
 		t.Fatalf("fork 派发失败: %v", err)

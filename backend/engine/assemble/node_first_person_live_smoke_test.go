@@ -83,7 +83,7 @@ func TestNodeFirstPersonLiveSmoke(t *testing.T) {
 	go func() {
 		defer close(forkDone)
 		started := time.Now()
-		raw, dispatchErr := runtime.Agent().DirectDispatch(ctx, "fork_subagents",
+		raw, dispatchErr := runtime.Agent().DirectDispatch(ctx, SubagentsDispatchToolName,
 			`{"subagents":[{"id":"`+nodeID+`","goal":"分三步完成：1) 获取当前系统时间；2) 读取仓库根目录 README.md 的前 20 行；3) 用一句话总结 Seelex 是什么"}]}`)
 		if dispatchErr != nil {
 			forkErr = dispatchErr
@@ -118,8 +118,8 @@ func TestNodeFirstPersonLiveSmoke(t *testing.T) {
 		}
 		parts := make([]string, 0, len(handles))
 		for _, handle := range handles {
-			out, fetchErr := runtime.Agent().DirectDispatch(context.Background(), "bg_job_manage",
-				`{"op":"fetch","handle":"`+handle+`","wait_ms":-1}`)
+			out, fetchErr := runtime.Agent().DirectDispatch(context.Background(), SubagentsOutputToolName,
+				`{"handle":"`+handle+`","consume":true}`)
 			if fetchErr != nil {
 				forkErr = fetchErr
 				return
@@ -180,7 +180,7 @@ func TestNodeFirstPersonLiveSmoke(t *testing.T) {
 
 forkFinished:
 	if forkErr != nil {
-		t.Fatalf("fork_subagents live failed: %v", forkErr)
+		t.Fatalf("subagents_dispatch live failed: %v", forkErr)
 	}
 	t.Logf("%s", forkResult)
 

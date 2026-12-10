@@ -20,7 +20,7 @@ import (
 // docs/2026-09-24-async-tool-deferred-ack/README.md §8 与 §10）。
 //
 // 形状：派发一次（bash_bg / read_batch / subagent 作业）→ 立即拿到 handle + 现状；
-// 想知道进展就再调 bg_manage(op=observe)（只读）或 op=fetch（消费式取回增量），
+// 想知道进展就再调 job_list()（只读）或 op=fetch（消费式取回增量），
 // 想终止就调 op=kill、想结清就调 op=done。每一问一答都是一对正常的
 // tool_call/tool_result，所以：
 // 历史只追加、不回写；不需要"结果到达时把空闲会话叫醒"那条链路（它必然回闯被 ChatStream
@@ -34,7 +34,7 @@ const (
 	asyncStateRunning = dto.AsyncStateRunning
 	asyncStateDone    = dto.AsyncStateDone
 	asyncStateFailed  = dto.AsyncStateFailed
-	// asyncStateKilled = 由 bg_manage(op=kill) 或会话销毁终止，与"命令自己退非零"可分。
+	// asyncStateKilled = 由 job_kill(handle) 或会话销毁终止，与"命令自己退非零"可分。
 	asyncStateKilled = dto.AsyncStateKilled
 
 	// asyncMaxRunning 是在途上限；asyncMaxRecords 是记录总槽（只为兜内存，
@@ -43,7 +43,7 @@ const (
 	asyncMaxRecords = 256
 
 	// asyncHardCap 是后台命令的最长存活时间（默认上限 10 分钟，可通过 bash_bg
-	// timeout 参数进一步收窄，也可由 bg_manage(op=kill) 或 board context 提前终止）。
+	// timeout 参数进一步收窄，也可由 job_kill(handle) 或 board context 提前终止）。
 	asyncHardCap = 10 * time.Minute
 
 	// asyncPollTailBudget 是单次取回最多带回的增量字符数；asyncLogCap 是输出文件字节上限，
@@ -304,7 +304,7 @@ func (g *asyncRegistry) beginJob(spec JobSpec) (asyncRun, bool, error) {
 		}
 	}
 	if g.countRunningLocked() >= asyncMaxRunning {
-		return asyncRun{}, false, fmt.Errorf("job: 在途作业已满 %d 个，先用 bg_manage(op=observe) 查看、或等其中一个结束", asyncMaxRunning)
+		return asyncRun{}, false, fmt.Errorf("job: 在途作业已满 %d 个，先用 job_list() 查看、或等其中一个结束", asyncMaxRunning)
 	}
 	evicted = append(evicted, g.evictLocked()...)
 	kind := string(spec.Kind)
@@ -612,6 +612,29 @@ func (g *asyncRegistry) retire(handle string) bool {
 	return true
 }
 
+// archiveKeepLog 与 retire 同一收尾（行离开登记表 + 落墓碑），但**保留产出文件**。
+//
+// 为什么需要第二种收尾：`retire` 是"最后一次增量已经交付出去"的终点（正文已在
+// transcript 里，盘上那份可以删）；而 `*_close` 是**归档**——设计文档 §7 明确
+// "`*_close` 归档不删"，S2 也要求拆掉"作业销项即删记录"。若两者共用 `retire`，
+// 一次 close 就会把历史证据连同行一起抹掉，而销项不可逆。
+func (g *asyncRegistry) archiveKeepLog(handle string) bool {
+	g.mu.Lock()
+	run, ok := g.runs[handle]
+	if !ok || run.state == asyncStateRunning {
+		g.mu.Unlock()
+		return false
+	}
+	if run.key != "" {
+		delete(g.byKey, run.key)
+	}
+	delete(g.runs, handle)
+	g.noteRetiredLocked(handle, run.state)
+	g.notifyLocked()
+	g.mu.Unlock()
+	return true
+}
+
 // noteRetiredLocked 记一枚销项墓碑（FIFO 封顶）。调用方必须已持有 g.mu。
 func (g *asyncRegistry) noteRetiredLocked(handle string, state dto.AsyncState) {
 	if g.retired == nil {
@@ -663,10 +686,10 @@ func (g *asyncRegistry) killHandle(handle, sessionID string) (SandboxProcess, fu
 	defer g.mu.Unlock()
 	run, ok := g.runs[handle]
 	if !ok {
-		return nil, nil, false, fmt.Errorf("bg_manage: 未知句柄 %q（可能已被销项或驱逐，或进程重启后登记表已清空）", handle)
+		return nil, nil, false, fmt.Errorf("job: 未知句柄 %q（可能已被销项或驱逐，或进程重启后登记表已清空）", handle)
 	}
 	if run.sessionID != sessionID {
-		return nil, nil, false, fmt.Errorf("bg_manage: 句柄 %q 不属于本会话", handle)
+		return nil, nil, false, fmt.Errorf("job: 句柄 %q 不属于本会话", handle)
 	}
 	if run.state != asyncStateRunning {
 		return nil, nil, true, nil
@@ -679,7 +702,7 @@ func (g *asyncRegistry) killHandle(handle, sessionID string) (SandboxProcess, fu
 	}
 	// 起得来但还没 Start 完（attach / setCancel 未落地）：这一刻没有可杀的对象。
 	// 报"暂不可杀"而不是谎报成功——派发返回前模型拿不到句柄，正常路径走不到这里。
-	return nil, nil, false, fmt.Errorf("bg_manage: 句柄 %q 的执行体尚未就绪，稍后再试", handle)
+	return nil, nil, false, fmt.Errorf("job: 句柄 %q 的执行体尚未就绪，稍后再试", handle)
 }
 
 // snapshot 复制一份判定所需字段，避免把锁外的渲染代码接进锁内。
@@ -792,7 +815,7 @@ func (g *asyncRegistry) appendNote(handle, text string) error {
 // 的全部——退出码 + 行数 + 字节数 + 有界末行，硬上限 asyncSummaryMaxBytes。
 //
 // 为什么不是全文：完成行随打点块**每轮重播**，塞全文就是按轮数线性烧 token；
-// 全文只走 bg_manage(op=fetch)（消费式增量）或 log_path。
+// 全文只走 job_output(handle, consume=true)（消费式增量）或 log_path。
 //
 // 为什么不在锁内做：这是文件 I/O。调用方（finish）先取快照、锁外算、再进锁迁移。
 func summarizeLog(logPath string, exitCode int, state dto.AsyncState) (string, int) {
@@ -809,7 +832,7 @@ func summarizeLog(logPath string, exitCode int, state dto.AsyncState) (string, i
 		return summary, lines
 	}
 	// 超限只截摘要，不截事实：尾部标注全文走取回，避免模型以为这就是全部输出。
-	const marker = "…（全文经 bg_manage(op=fetch) 取回）"
+	const marker = "…（全文经 job_output(handle, consume=true) 取回）"
 	return truncateBytes(summary, asyncSummaryMaxBytes-len(marker)) + marker, lines
 }
 

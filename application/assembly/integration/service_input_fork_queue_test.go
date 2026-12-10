@@ -9,7 +9,7 @@ import (
 
 // forkQueueRuntime 模拟 seelebridge Runtime 的"fork 在飞"读面（ForkInFlight 恒真）。
 //
-// 退役前这个读面就是**输入门控**的判据：fork_subagents 在跑 → Submit 返回
+// 退役前这个读面就是**输入门控**的判据：subagents_dispatch 在跑 → Submit 返回
 // ErrForkRunningChat。退役后它只是**观察面**（有几个子代理作业在跑），不再挡输入。
 
 type forkQueueRuntime struct {

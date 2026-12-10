@@ -57,7 +57,7 @@ SEELEX_HUB_STATE_DIR=...\data\hub
    - TODO：6 项，2 项未完成；
    - TASK：3 项，均为 pending；
    - SUBAGENT：2 项，均完成。
-4. `fork_subagents` 返回 `bs-1`、`bs-2` 两个 job handle，说明后台派发本身成功。
+4. `subagents_dispatch` 返回 `bs-1`、`bs-2` 两个 job handle，说明后台派发本身成功。
 5. `task_check_node` 报 `no task structure is loaded`；task:7/8/9 未真正转为完成。
 6. 修复后的 Python fixture 测试实际为 `Ran 3 tests ... OK`，但这只证明 fixture
    代码，不证明 Seelex 的 task 状态已正确收口。
@@ -103,7 +103,7 @@ teammate 与冷恢复轮次。
 ## 后续实机复测
 
 在修复版 GUI/sessiond 上重新建立空白项目会话，普通回合只调用
-`todo_init` 与 `task_add`，没有调用 `fork_subagents`。回合完成后右侧工作台立即显示：
+`todo_init` 与 `task_add`，没有调用 `subagents_dispatch`。回合完成后右侧工作台立即显示：
 
 - TODO：`e2e-todo-a`、`e2e-todo-b`，`2/2 未完成`；
 - TASK：`e2e-task-a`，状态 `pending`。

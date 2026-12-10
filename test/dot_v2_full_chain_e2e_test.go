@@ -183,7 +183,7 @@ func TestDotV2FullChainE2E(t *testing.T) {
 		}
 		// 验证白名单 100% 不含工程禁运工具
 		wl := sessiondapp.DotStewardToolWhitelist()
-		for _, forbidden := range []string{"read_file", "write_file", "edit_file", "bash", "glob", "grep_search", "fork_subagents"} {
+		for _, forbidden := range []string{"read_file", "write_file", "edit_file", "bash", "glob", "grep_search", "subagents_dispatch"} {
 			if _, exists := wl[forbidden]; exists {
 				t.Fatalf("纯管家白名单不得包含工程工具 %q", forbidden)
 			}

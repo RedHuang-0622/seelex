@@ -57,7 +57,7 @@ viewer       ✓    ✗      ✗           ✗         ✗    ✗     ✗     �
 | --- | --- | --- |
 | `read_file` / `grep_search` / `glob` | `{ro}` | `{ro, ssh}` |
 | `write_file` / `edit_file` | `{rw}` | `{rw, ssh}` |
-| `bash` / `bash_bg` / `bg_manage` | `{bash}` | `{bash, ssh}` |
+| `bash` / `bash_bg` / `job_*` | `{bash}` | `{bash, ssh}` |
 | 任意远端工具 **且路径越出远端项目根** | — | `{…, ssh}` + 当前角色 SSH 路径白名单 |
 
 判定规则：
@@ -153,7 +153,7 @@ func PermissionMiddleware(gate Gate, groupOf func(context.Context) GroupID) fram
 
 ### 4.1 `edit` / `auto` 的区分已落地
 
-2026-10-25 起 `bash` / `bash_bg` / `bg_manage` 从 `rw` 路由簇拆到独立 `bash`
+2026-10-25 起 `bash` / `bash_bg` / `job_*` 从 `rw` 路由簇拆到独立 `bash`
 簇。`edit` 只授予文件写，`auto` 额外授予命令执行，两档不再共用同一份能力向量；
 也不再需要工具级 ask 例外表作为补丁。
 

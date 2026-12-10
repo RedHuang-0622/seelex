@@ -18,7 +18,7 @@
 同域的执行体（角色回合、作业派发、看板投影、会话实时面）仍在装配包
 `backend/engine/assemble`，它们的下沉是 J2 的续做项。
 
-- **作业面**归 Seele 的 `jobs` 根能力（契约 + `Manager` + `jobs_manage`）；
+- **作业面**归 Seele 的 `jobs` 根能力（契约 + `Manager` + `subagents_*`）；
 - **硬编排**归本包：计划（谁、什么顺序）+ 派发 + 汇合 + 里程碑 + 退场 + 整队收口；
 - **执行体**（在角色会话里真跑一轮）与**工作区**（git worktree）是**端口**，由装配层
   （`backend/engine/assemble/runtime_teamwork.go`）注入——本包因此能在没有引擎、没有 git 的测试里把
@@ -33,7 +33,7 @@
 ```mermaid
 flowchart LR
     LEADER["leader 会话<br/>goal_plan / dispatch / context / join / milestone / retire / close"] --> CO["teamwork.Coordinator"]
-    CO --> JOBS["Seele jobs.Manager（作业表 / 状态机 / jobs_manage）"]
+    CO --> JOBS["Seele jobs.Manager（作业表 / 状态机 / subagents_*）"]
     CO --> STORE["PlanStore → store.moduleTeamwork<br/>plan 头 + events.jsonl 审计"]
     JOBS --> WE["WorkerExecutor（Kind=worker）"]
     WE --> WR["WorkerRunner 端口 → runtime_role_turn"]

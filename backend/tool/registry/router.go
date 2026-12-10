@@ -40,7 +40,7 @@ type Deps struct {
 	DockerCLIPath          func() string
 	DockerHint             func(err error) string
 	// AsyncExecEnabled 打开**作业面**（seele.yaml limits.async_exec.enabled，默认
-	// false）：bash_bg / read_batch / bg_manage 注册，fork 的 async 模式可用。
+	// false）：bash_bg / read_batch / job_* 注册，fork 的 async 模式可用。
 	// 关闭时它们都不注册、bash 收到旧入参 background=true 直接报错——能力不可实施
 	// 时必须拒绝，不得静默降级成同步执行（security/sandbox.go 同源口径）。
 	AsyncExecEnabled bool
@@ -66,7 +66,7 @@ type Router struct {
 	// async 是后台命令登记表（切片关闭时闲置）：句柄表、去重键、输出文件。
 	// 装在一次 Runtime 装配的 Router 上（RegisterBuiltins 只调一次）。
 	async *asyncRegistry
-	// retireHook 在**销项**（`bg_manage(op=done)`）成功之后被调用一次。
+	// retireHook 在**销项**（`job_close(handle)`）成功之后被调用一次。
 	//
 	// 为什么需要这条与 `SetJobObserver` 平行的窄口：观察者报的是"起/止"（begin/finish），
 	// 而"销项"是另一个时刻——模型确认收到这一行、把它从打点表上划掉。子代理面把节点
@@ -169,7 +169,8 @@ func (r *Router) Register() {
 		// 工具只是占模型的选项与 token。关就是关（见 Deps.AsyncExecEnabled 注释）。
 		r.deps.RegisterTool("bash_bg", bashBgDescription(), bashBgSchema(), r.scopedBashBg)
 		r.deps.RegisterTool("read_batch", readBatchDescription(), readBatchSchema(), r.scopedReadBatch)
-		r.deps.RegisterTool(bgManageToolName, jobManageDescription(), jobManageSchema(), r.scopedJobManage)
+		// job 域按动词拆分（设计文档 §7）：list / output / kill / close。
+		r.RegisterJobVerbTools()
 	}
 }
 
@@ -633,7 +634,7 @@ func (r *Router) scopedBash(ctx context.Context, argsJSON string) (output string
 		return "", fmt.Errorf("bash: %s", asyncDisabledText)
 	}
 	if input.Background {
-		return "", fmt.Errorf("bash: background=true 已废弃；后台受管命令改用 bash_bg（派发即返回受理回执，取回/终止/销项走 bg_manage）")
+		return "", fmt.Errorf("bash: background=true 已废弃；后台受管命令改用 bash_bg（派发即返回受理回执，取回/终止/销项走 job_*）")
 	}
 	if input.Command == "" {
 		return receiptJSON("bash", map[string]any{
@@ -898,7 +899,7 @@ func (r *Router) auditSerialTimeout(toolName string, requestedSeconds int) error
 		return nil
 	}
 	return fmt.Errorf("%s: timeout %ds 超过串行预算 %s；预期跑得更久的命令改用 bash_bg 派发"+
-		"（后台受管：派发即返回受理回执，取回走 bg_job_manage(op=fetch, handle)，终止走 op=kill）",
+		"（后台受管：派发即返回受理回执，取回走 job_output(handle, consume=true)，终止走 job_kill(handle)）",
 		toolName, requestedSeconds, serialBashBudgetLabel())
 }
 

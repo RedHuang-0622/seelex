@@ -73,7 +73,7 @@ subagent 是 tool calling 能力（劳务派遣），不是 AgentTeam 成员，�
 ```
 阶段 1（~10s）
   healthz 200 → Submit/WaitIdle 暖场（真实 API）
-  → subagent.fork(smoke-sub-1)  ← 与模型 fork_subagents 同一条执行链
+  → subagent.fork(smoke-sub-1)  ← 与模型 subagents_dispatch 同一条执行链
   → 轮询 subagent.list 抓到运行态残留：
        node=smoke-sub-1  status=running  active=true  session=node-3e37c998
        conclusion_found=false  resumable=true

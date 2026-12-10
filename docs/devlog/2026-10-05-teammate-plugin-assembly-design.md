@@ -31,7 +31,7 @@ ctx 分节点作用域与员工工具面）。把它从**无 ctx 的全局闭包
 | 注入点 | `seelebridge/runtime.go:377`（`seeltools.NewPolicy(...)`）、`:401`（`PluginFilter: r.plugins.Filter`）、`:406` 附近（`bridge.WithVisibilityPolicy(r.visibilityPolicy.Filter)`） | 全仓唯一接进 bridge 的地方；一个 Policy 实例服务**所有**会话。 |
 | teammate 走的正是它 | `seelebridge/runtime_role_turn.go:378-379`（`Agent: teammateToolFace(r.agt)`） | 角色会话引擎 = `r.agt`（带同一个 Policy）。⇒ **teammate 的工具面今天被宿主的 active 插件全局收窄**。 |
 | 权限轴（已按会话） | `seelebridge/runtime_role_turn.go:267`（`WithEmployeeGrant(ctx, roleName, ToolsPolicy, PermissionGroups)`）、`seelebridge/tools/permission_policy.go:410`（`classFor`）、`:414`（NodeScope）、`:647`（`ToolFaceForContext`） | 权限面按 ctx 解析、**按构造**放进 ctx（不靠反查）。这就是能力轴要照抄的"读法"。 |
-| 硬收窄先例 | `seelebridge/runtime_role_turn.go:637-639`（`teammateToolFace`） | "装配即无此工具"：teammate 面硬移除 `fork_subagents`。能力轴按会话装配可复用同一姿势。 |
+| 硬收窄先例 | `seelebridge/runtime_role_turn.go:637-639`（`teammateToolFace`） | "装配即无此工具"：teammate 面硬移除 `subagents_dispatch`。能力轴按会话装配可复用同一姿势。 |
 | 插件携带物 | `plugin/plugin.go:22` | `Plugin{Include, Exclude, Prompt, RootDir, MCPServers, Skills}` —— 三样东西：工具收窄、提示词、**进程级 MCP 连接**。 |
 | 激活是全局事务 | `plugin/manager.go`（`Activate`/`Deactivate`/`attachLocked`/`detachLocked`/`Reload`） | `current` 单选；MCP attach/detach 是**进程级**连接，切换时旧插件先保持可用再拆。 |
 

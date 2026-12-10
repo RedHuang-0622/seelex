@@ -3,6 +3,7 @@ package fork
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -37,6 +38,35 @@ func (f *fakeDispatchPort) CancelBatch(_ context.Context, batchID string) error 
 	f.cancelledID = batchID
 	f.mu.Unlock()
 	return nil
+}
+
+func TestWorktreeRejectedWhenDisabled(t *testing.T) {
+	tool := NewTool(Deps{
+		CurrentSubagentPolicy:    func(context.Context) dto.SubagentPolicy { return dto.SubagentPolicy{} },
+		SubagentTreeRegisterFork: func(string, string, []SubagentSpec) {},
+		SubagentWorktreeEnabled:  false,
+	})
+	args := `{"subagents":[{"id":"s1","goal":"x","worktree":true}]}`
+	if _, err := tool.Handle(context.Background(), args); !errors.Is(err, ErrWorktreeNotPermitted) {
+		t.Fatalf("expected ErrWorktreeNotPermitted when setting disabled, got %v", err)
+	}
+}
+
+func TestWorktreeForwardedWhenEnabled(t *testing.T) {
+	port := &fakeDispatchPort{}
+	tool := NewTool(Deps{
+		CurrentSubagentPolicy:    func(context.Context) dto.SubagentPolicy { return dto.SubagentPolicy{} },
+		SubagentTreeRegisterFork: func(string, string, []SubagentSpec) {},
+		DispatchPort:             port,
+		SubagentWorktreeEnabled:  true,
+	})
+	args := `{"subagents":[{"id":"s1","goal":"x","worktree":true}]}`
+	if _, err := tool.Handle(context.Background(), args); err != nil {
+		t.Fatalf("Handle failed: %v", err)
+	}
+	if len(port.lastReq.Items) != 1 || !port.lastReq.Items[0].Worktree {
+		t.Fatalf("expected Worktree=true forwarded to DispatchPort, got %+v", port.lastReq.Items)
+	}
 }
 
 func TestSubagentSpecCarriesProfile(t *testing.T) {
@@ -95,7 +125,7 @@ func TestBatchKillCancelsAllChildren(t *testing.T) {
 		SubagentTreeRegisterFork: func(string, string, []SubagentSpec) {},
 		SubagentTreeSummaryFor:   func(string) string { return "" },
 		Jobs:                     jobs,
-		RunSubagent: func(ctx context.Context, id, goal, taskID string, maxLoops int) (string, error) {
+		RunSubagent: func(ctx context.Context, id, goal, taskID string, maxLoops int, worktree bool) (string, error) {
 			cur := active.Add(1)
 			for {
 				prev := maxSeen.Load()

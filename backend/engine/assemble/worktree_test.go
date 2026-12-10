@@ -53,7 +53,7 @@ func TestWorktreeLifecycleCreateAndClean(t *testing.T) {
 	scripted := newScriptedNodeCompleter("read-only result, no changes")
 	injectScriptedCompleters(t, runtime, map[string]agent.Completer{"agent-1": scripted})
 
-	if _, err := runtime.runForkSubagent(context.Background(), "do", "read base.txt", "", 0); err != nil {
+	if _, err := runtime.runForkSubagent(context.Background(), "do", "read base.txt", "", 0, false); err != nil {
 		t.Fatalf("run subagent: %v", err)
 	}
 

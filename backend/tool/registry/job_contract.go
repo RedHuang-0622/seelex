@@ -95,9 +95,12 @@ type JobOp string
 
 const (
 	JobOpObserve JobOp = "observe"
-	JobOpFetch   JobOp = "fetch"
-	JobOpKill    JobOp = "kill"
-	JobOpDone    JobOp = "done"
+	// JobOpPeek 是**非消费**读：取尚未交付的增量，但不推进游标、不因终态而销项。
+	// 它是 *_output 的缺省语义（§7：「默认非消费，consume:true 才推进」）。
+	JobOpPeek  JobOp = "peek"
+	JobOpFetch JobOp = "fetch"
+	JobOpKill  JobOp = "kill"
+	JobOpDone  JobOp = "done"
 )
 
 // JobTool 是"进程型工具"的契约。实现方必须是"有执行体生命周期"的工具：串行 bash /
@@ -155,7 +158,7 @@ type jobManager struct {
 func (m *jobManager) Status(ctx context.Context, handle JobHandle) ([]byte, error) {
 	sessionID := m.sessionID(ctx)
 	if m.router == nil || m.router.async == nil {
-		return nil, fmt.Errorf("bg_manage: %s", asyncDisabledText)
+		return nil, fmt.Errorf("job: %s", asyncDisabledText)
 	}
 	if handle.Handle == "" {
 		lines := m.router.async.observeSession(sessionID)
@@ -168,22 +171,22 @@ func (m *jobManager) Status(ctx context.Context, handle JobHandle) ([]byte, erro
 			return renderObserved([]string{fmt.Sprintf(
 				"- %s %s 已销项（终态已回填过一次；输出已在那次 fetch 的结果里）", handle.Handle, state)})
 		}
-		return nil, fmt.Errorf("bg_manage: 未知句柄 %q（可能已被销项或驱逐，或进程重启后登记表已清空）", handle.Handle)
+		return nil, fmt.Errorf("job: 未知句柄 %q（可能已被销项或驱逐，或进程重启后登记表已清空）", handle.Handle)
 	}
 	if run.sessionID != sessionID {
-		return nil, fmt.Errorf("bg_manage: 句柄 %q 不属于本会话", handle.Handle)
+		return nil, fmt.Errorf("job: 句柄 %q 不属于本会话", handle.Handle)
 	}
 	return renderObserved([]string{m.router.async.observeLine(run)})
 }
 
-// StatusMany 一次观察多条作业（`bg_manage` 的 `handles`）：只读读数，**不推进
+// StatusMany 一次观察多条作业（`job_*` 的 `handles`）：只读读数，**不推进
 // 游标**、不消费输出——与单条 observe 同一口径，只是把多次调用折成一次。
 func (m *jobManager) StatusMany(ctx context.Context, handles []JobHandle) ([]byte, error) {
 	if m.router == nil || m.router.async == nil {
-		return nil, fmt.Errorf("bg_manage: %s", asyncDisabledText)
+		return nil, fmt.Errorf("job: %s", asyncDisabledText)
 	}
 	if len(handles) == 0 {
-		return nil, fmt.Errorf("bg_manage: op=observe 的 handles 不能为空")
+		return nil, fmt.Errorf("job: op=observe 的 handles 不能为空")
 	}
 	sessionID := m.sessionID(ctx)
 	lines := make([]string, 0, len(handles))
@@ -195,10 +198,10 @@ func (m *jobManager) StatusMany(ctx context.Context, handles []JobHandle) ([]byt
 					"- %s %s 已销项（终态已回填过一次；输出已在那次 fetch 的结果里）", handle.Handle, state))
 				continue
 			}
-			return nil, fmt.Errorf("bg_manage: 未知句柄 %q（可能已被销项或驱逐，或进程重启后登记表已清空）", handle.Handle)
+			return nil, fmt.Errorf("job: 未知句柄 %q（可能已被销项或驱逐，或进程重启后登记表已清空）", handle.Handle)
 		}
 		if run.sessionID != sessionID {
-			return nil, fmt.Errorf("bg_manage: 句柄 %q 不属于本会话", handle.Handle)
+			return nil, fmt.Errorf("job: 句柄 %q 不属于本会话", handle.Handle)
 		}
 		lines = append(lines, m.router.async.observeLine(run))
 	}
@@ -211,7 +214,7 @@ func (m *jobManager) StatusMany(ctx context.Context, handles []JobHandle) ([]byt
 // 唯一事实，投影里的那一行随之消失。在途作业取回不销项——它还在跑。
 func (m *jobManager) Fetch(ctx context.Context, handle JobHandle) ([]byte, error) {
 	if handle.Handle == "" {
-		return nil, fmt.Errorf("bg_manage: op=fetch 需要 handle（或用 handles 一次取回多条）")
+		return nil, fmt.Errorf("job: op=fetch 需要 handle（或用 handles 一次取回多条）")
 	}
 	payload, err := m.fetchOne(ctx, m.sessionID(ctx), handle)
 	if err != nil {
@@ -220,13 +223,26 @@ func (m *jobManager) Fetch(ctx context.Context, handle JobHandle) ([]byte, error
 	return encodeAsync(payload)
 }
 
-// FetchMany 一次**即时取回一批作业**的增量（`bg_manage` 的 `handles`，纯非阻塞）。
+// Peek 是 Fetch 的**非消费**孪生：取尚未交付的增量，但游标不动、终态不销项
+// （连读两次内容一致）。`job_output` 缺省走这里，`consume:true` 才走 Fetch。
+func (m *jobManager) Peek(ctx context.Context, handle JobHandle) ([]byte, error) {
+	if handle.Handle == "" {
+		return nil, fmt.Errorf("job_output: handle is required")
+	}
+	payload, err := m.peekOne(ctx, m.sessionID(ctx), handle)
+	if err != nil {
+		return nil, err
+	}
+	return encodeAsync(payload)
+}
+
+// FetchMany 一次**即时取回一批作业**的增量（`job_*` 的 `handles`，纯非阻塞）。
 func (m *jobManager) FetchMany(ctx context.Context, handles []JobHandle) ([]byte, error) {
 	if m.router == nil || m.router.async == nil {
-		return nil, fmt.Errorf("bg_manage: %s", asyncDisabledText)
+		return nil, fmt.Errorf("job: %s", asyncDisabledText)
 	}
 	if len(handles) == 0 {
-		return nil, fmt.Errorf("bg_manage: op=fetch 需要 handle（或 handles）")
+		return nil, fmt.Errorf("job: op=fetch 需要 handle（或 handles）")
 	}
 	sessionID := m.sessionID(ctx)
 	jobs := make([]asyncPayload, 0, len(handles))
@@ -240,30 +256,46 @@ func (m *jobManager) FetchMany(ctx context.Context, handles []JobHandle) ([]byte
 	return encodeAsyncBatch(jobs)
 }
 
-// fetchOne 是单条取回的唯一实现（单条与批量两条路径共用）：即时取增量 → 推进
-// 游标 → 终态即销项（严格非阻塞，绝不等待）。返回**载荷**（不编码）。
+// fetchOne 是单条取回的消费式入口（单条与批量两条路径共用）。
 func (m *jobManager) fetchOne(ctx context.Context, sessionID string, handle JobHandle) (asyncPayload, error) {
+	return m.readOne(ctx, sessionID, handle, true)
+}
+
+// peekOne 是 fetchOne 的**非消费孪生**：同样取"尚未交付的增量"，但**不推进游标**，
+// 也**不因终态而销项**——销项是不可逆的（行从投影里消失、句柄此后只剩"已销项"这一个
+// 答复），一次只读探看绝不该触发它。与 vendor jobs.Manager 的 Peek 同一语义：先 peek
+// 确认内容，需要提交时再 fetch。
+func (m *jobManager) peekOne(ctx context.Context, sessionID string, handle JobHandle) (asyncPayload, error) {
+	return m.readOne(ctx, sessionID, handle, false)
+}
+
+// readOne 是单条取回的唯一实现（消费式 fetch 与非消费式 peek 共用）：即时取增量 →
+// 按 consume 决定是否推进游标 → 按 consume 决定终态是否销项（严格非阻塞，绝不等待）。
+// 返回**载荷**（不编码）。
+func (m *jobManager) readOne(ctx context.Context, sessionID string, handle JobHandle, consume bool) (asyncPayload, error) {
 	run, ok := m.router.async.snapshot(handle.Handle)
 	if !ok {
 		if state, retired := m.router.async.retiredState(handle.Handle); retired {
-			return asyncPayload{}, fmt.Errorf("bg_manage: 句柄 %q 已销项（终态 %s）：输出已在销项前那次取回的结果里", handle.Handle, state)
+			return asyncPayload{}, fmt.Errorf("job: 句柄 %q 已销项（终态 %s）：输出已在销项前那次取回的结果里", handle.Handle, state)
 		}
-		return asyncPayload{}, fmt.Errorf("bg_manage: 未知句柄 %q（可能已被驱逐，或进程重启后登记表已清空）", handle.Handle)
+		return asyncPayload{}, fmt.Errorf("job: 未知句柄 %q（可能已被驱逐，或进程重启后登记表已清空）", handle.Handle)
 	}
 	if run.sessionID != sessionID {
-		return asyncPayload{}, fmt.Errorf("bg_manage: 句柄 %q 不属于本会话", handle.Handle)
+		return asyncPayload{}, fmt.Errorf("job: 句柄 %q 不属于本会话", handle.Handle)
 	}
 	next, delta, truncated, ok := m.router.async.advanceTail(handle.Handle, asyncPollTailBudget)
 	if !ok {
-		return asyncPayload{}, fmt.Errorf("bg_manage: 句柄 %q 已不在登记表里", handle.Handle)
+		return asyncPayload{}, fmt.Errorf("job: 句柄 %q 已不在登记表里", handle.Handle)
 	}
-	m.router.async.markCursor(handle.Handle, next, truncated)
+	if consume {
+		m.router.async.markCursor(handle.Handle, next, truncated)
+	}
 	fresh, ok := m.router.async.snapshot(handle.Handle)
 	if !ok {
-		return asyncPayload{}, fmt.Errorf("bg_manage: 句柄 %q 已不在登记表里", handle.Handle)
+		return asyncPayload{}, fmt.Errorf("job: 句柄 %q 已不在登记表里", handle.Handle)
 	}
 	payload := polledPayload(fresh, delta, truncated)
-	if fresh.state != asyncStateRunning {
+	if consume && fresh.state != asyncStateRunning {
 		// 终态 + 已交付 ⇒ 销项：行从投影里消失（回填的生命周期终点）。
 		m.router.async.retire(handle.Handle)
 	}
@@ -275,7 +307,7 @@ func (m *jobManager) fetchOne(ctx context.Context, sessionID string, handle JobH
 func (m *jobManager) Kill(ctx context.Context, handle JobHandle) ([]byte, error) {
 	sessionID := m.sessionID(ctx)
 	if handle.Handle == "" {
-		return nil, fmt.Errorf("bg_manage: op=kill 需要 handle")
+		return nil, fmt.Errorf("job: op=kill 需要 handle")
 	}
 	proc, cancel, alreadyDone, err := m.router.async.killHandle(handle.Handle, sessionID)
 	if err != nil {
@@ -289,12 +321,12 @@ func (m *jobManager) Kill(ctx context.Context, handle JobHandle) ([]byte, error)
 	// 整张表按住。失败就报错，绝不谎报已杀。
 	if proc != nil {
 		if err := proc.Stop(); err != nil {
-			return nil, fmt.Errorf("bg_manage: 句柄 %q 终止失败: %w", handle.Handle, err)
+			return nil, fmt.Errorf("job: 句柄 %q 终止失败: %w", handle.Handle, err)
 		}
 	} else if cancel != nil {
 		cancel()
 	} else {
-		return nil, fmt.Errorf("bg_manage: 句柄 %q 没有可终止的执行体", handle.Handle)
+		return nil, fmt.Errorf("job: 句柄 %q 没有可终止的执行体", handle.Handle)
 	}
 	// 只有确认发出终止才落 killed 意图——否则状态会跑在进程前面。
 	m.router.async.markKilled(handle.Handle)
@@ -302,7 +334,11 @@ func (m *jobManager) Kill(ctx context.Context, handle JobHandle) ([]byte, error)
 	return renderKilled(run)
 }
 
-// Done 销项：终态迁移 + 回填（K-6 的"主动入口"）。
+// Done 销项（归档）：终态迁移 + 回填（K-6 的"主动入口"）。
+//
+// **归档不删**（设计文档 §7 / S2）：行离开登记表与投影，但产出文件**保留**——
+// 销项不可逆，一次 close 抹掉历史证据就再也找不回来。要连正文一起清掉的是另一条
+// 路径：`fetch` 把最后一段增量交付出去之后（正文已进 transcript），才走 `retire`。
 //
 // 幂等（K-5 的 K-4）：重复 done 无副作用——第二次只回报"已销项"，不再迁移、不再回填。
 // 在途作业**不能**这样销项：终态只由执行体判定，模型说"它完了"不算（那正是
@@ -310,24 +346,24 @@ func (m *jobManager) Kill(ctx context.Context, handle JobHandle) ([]byte, error)
 func (m *jobManager) Done(ctx context.Context, handle JobHandle) ([]byte, error) {
 	sessionID := m.sessionID(ctx)
 	if handle.Handle == "" {
-		return nil, fmt.Errorf("bg_manage: op=done 需要 handle")
+		return nil, fmt.Errorf("job: op=done 需要 handle")
 	}
 	run, ok := m.router.async.snapshot(handle.Handle)
 	if !ok {
 		if state, retired := m.router.async.retiredState(handle.Handle); retired {
 			return renderObserved([]string{fmt.Sprintf("- %s %s 已销项（重复 done 无副作用）", handle.Handle, state)})
 		}
-		return nil, fmt.Errorf("bg_manage: 未知句柄 %q（可能已被驱逐，或进程重启后登记表已清空）", handle.Handle)
+		return nil, fmt.Errorf("job: 未知句柄 %q（可能已被驱逐，或进程重启后登记表已清空）", handle.Handle)
 	}
 	if run.sessionID != sessionID {
-		return nil, fmt.Errorf("bg_manage: 句柄 %q 不属于本会话", handle.Handle)
+		return nil, fmt.Errorf("job: 句柄 %q 不属于本会话", handle.Handle)
 	}
 	if run.state == asyncStateRunning {
-		return nil, fmt.Errorf("bg_manage: 句柄 %q 还在跑（state=running）：终态只由执行体判定，"+
+		return nil, fmt.Errorf("job: 句柄 %q 还在跑（state=running）：终态只由执行体判定，"+
 			"done 只销已落定的终态行；要停它用 op=kill", handle.Handle)
 	}
-	if !m.router.async.retire(handle.Handle) {
-		return nil, fmt.Errorf("bg_manage: 句柄 %q 无法销项（已被销项或驱逐）", handle.Handle)
+	if !m.router.async.archiveKeepLog(handle.Handle) {
+		return nil, fmt.Errorf("job: 句柄 %q 无法销项（已被销项或驱逐）", handle.Handle)
 	}
 	// 销项成功 = "这一行从打点表上划掉了"：下游（子代理记录回收）据此动手。
 	// 通知在返回回执之前发：回执是"已销项"的承诺，回收若失败也不该让回执说谎。
@@ -405,9 +441,9 @@ func handleForRun(run asyncRun, repeated bool) JobHandle {
 
 // renderJobAccepted 渲染受理回执：这是 Add 的全部返回（派发即结束）。
 func renderJobAccepted(handle JobHandle) ([]byte, error) {
-	hint := "作业已派发。切勿 sleep 或循环轮询等待结果；若无其它独立工作，可直接结束本轮对话，待作业结束后由后台 board 自动回填并续跑。需要即时查看、取回或终止时再调 bg_job_manage(op=observe|fetch|kill, handle)。不要重复派发同一条命令。"
+	hint := "作业已派发。切勿 sleep 或循环轮询等待结果；若无其它独立工作，可直接结束本轮对话，待作业结束后由后台 board 自动回填并续跑。需要即时查看、取回或终止时再调 job_*(op=observe|fetch|kill, handle)。不要重复派发同一条命令。"
 	if handle.Repeated {
-		hint = "同一条命令已在跑（未重复派发）。切勿 sleep 轮询；可随时用 bg_job_manage(op=fetch|kill, handle) 即时操作，或结束本轮等待后台自动回填。"
+		hint = "同一条命令已在跑（未重复派发）。切勿 sleep 轮询；可随时用 job_*(op=fetch|kill, handle) 即时操作，或结束本轮等待后台自动回填。"
 	}
 	return encodeAsync(asyncPayload{
 		Status: "accepted", Handle: handle.Handle, State: asyncStateRunning,

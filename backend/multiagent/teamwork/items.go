@@ -733,7 +733,7 @@ func applySettleOutcome(plan *storeteamwork.Plan, item *storeteamwork.WorkItem, 
 //     终态"已经蕴含"合并 + 回执 + 状态三步都落定了"——终态即放行；句柄作废（进程重启 /
 //     已被回收 / 已销项）同样放行：尾插不会再跑，验收就此成为销项动作（"重启后收尾"那条路）。
 //  2. 用"在册"当代理的代价是**能不能验收取决于谁先想起来销项**：终态行仍留在表里，闸门就
-//     一直拒；而拒绝文案给出的出路（`jobs_manage(op=kill)`）对一条已经跑完的作业毫无意义
+//     一直拒；而拒绝文案给出的出路（`subagents_kill`）对一条已经跑完的作业毫无意义
 //     ——这正是"拒绝 + 请你先做 X"里 X 不可达的那类缺陷。
 func (c *Coordinator) AcceptItem(ctx context.Context, itemID, note string) error {
 	c.lockPlan()
@@ -754,7 +754,7 @@ func (c *Coordinator) AcceptItem(ctx context.Context, itemID, note string) error
 		// 尾插已走完（合并 → 回执 → 状态）：链尾该动的地方，放行。
 	case storeteamwork.ItemRunning:
 		if c.jobRunning(item.Handle) {
-			return fmt.Errorf("teamwork: 工作项 %q 还在跑（handle %s 的作业状态是 running），不能验收——先等它的回执（尾插会先合并、再插回执），或先 subagent_manage(op=kill, handle=\"%s\") 把它停掉，那时现场才归你处置",
+			return fmt.Errorf("teamwork: 工作项 %q 还在跑（handle %s 的作业状态是 running），不能验收——先等它的回执（尾插会先合并、再插回执），或先 subagents_kill(handle=\"%s\") 把它停掉，那时现场才归你处置",
 				item.ID, item.Handle, item.Handle)
 		}
 	case storeteamwork.ItemFailed:
@@ -1219,13 +1219,13 @@ func (c *Coordinator) jobRunning(handle string) bool {
 // sink.Complete），销项必然失败；而且终态行正是两条下游链读的证据——"作业做完自动返回"
 // 的触发与看板事件投影（application/assembly 的 teamwork 完成触发；backend/engine/assemble/jobs_events.go
 // 的快照扫描）都靠它在册才看得见那次终态，提前销掉会把证据一起删掉。验收才是"这件事结清"
-// 的时刻：计划销项 + 作业行销项一起完成，leader 不必记得再调一次 `jobs_manage(op=done)`。
+// 的时刻：计划销项 + 作业行销项一起完成，leader 不必记得再调一次 `subagents_close`。
 func (c *Coordinator) retireSettledJob(ctx context.Context, handle string) {
 	if handle == "" || c.jobs == nil {
 		return
 	}
 	if record, ok := c.jobs.Observe(jobs.Handle(handle)); ok && record.Running() {
-		return // 还在跑：留给 jobs_manage(op=kill) 或下一次验收
+		return // 还在跑：留给 subagents_kill 或下一次验收
 	}
 	_ = c.jobs.Done(ctx, jobs.Handle(handle))
 }

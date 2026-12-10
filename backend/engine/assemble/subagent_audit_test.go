@@ -52,7 +52,7 @@ func TestSubAgentStartupEndToEnd(t *testing.T) {
 		"agent-1": scripted,
 	})
 
-	result, err := runtime.runForkSubagent(context.Background(), "do", "read the file and return findings", "", 0)
+	result, err := runtime.runForkSubagent(context.Background(), "do", "read the file and return findings", "", 0, false)
 	if err != nil {
 		t.Fatalf("run subagent failed: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestSubAgentParallelBranches(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := runtime.runForkSubagent(context.Background(), spec.id, spec.goal, "", 0); err != nil {
+			if _, err := runtime.runForkSubagent(context.Background(), spec.id, spec.goal, "", 0, false); err != nil {
 				errs <- err
 			}
 		}()
@@ -176,7 +176,7 @@ func TestSubAgentMergeBackRegistersResultWithoutMailbox(t *testing.T) {
 	scripted := newScriptedNodeCompleter("子代理结论：模块审计完成。")
 	injectScriptedCompleters(t, runtime, map[string]agent.Completer{"agent-1": scripted})
 
-	if _, err := runtime.runForkSubagent(context.Background(), "do", "audit the module and return findings", "", 0); err != nil {
+	if _, err := runtime.runForkSubagent(context.Background(), "do", "audit the module and return findings", "", 0, false); err != nil {
 		t.Fatalf("run subagent failed: %v", err)
 	}
 

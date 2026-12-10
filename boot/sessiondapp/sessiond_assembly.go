@@ -385,7 +385,7 @@ func runSessionAssemblyWithScope(
 	// 定时任务运维工具（scheduled_task_*）与 Agent Profile 目录（agent_*）已于 M4-2
 	// 下沉到工程入口（infra/sessiond）的 ExtraToolRegistrars，按 RoleAssembly 字段守卫，
 	// 避免共享内核包级链接进 dot-sessiond。
-	// M2 统一跨进程派发端口（workstream.Dispatcher → fork_subagents & goal_done 在飞门禁）。
+	// M2 统一跨进程派发端口（workstream.Dispatcher → subagents_dispatch & goal_done 在飞门禁）。
 	var workstreamDispatcher *workstream.Dispatcher
 	if table.InstallDispatchPort {
 		workstreamDispatcher = workstream.NewDispatcher(
@@ -419,7 +419,7 @@ func runSessionAssemblyWithScope(
 	}
 	// 权限 v2 S1 启动门禁（fail-closed）：到这里静态工具面已全部注册
 	// （RegisterBuiltins / RegisterProductTools / RegisterScheduledTaskTools /
-	// ConfigureTeamwork 的 team_* 与 jobs_manage），MCP 等动态 provider 也已经
+	// ConfigureTeamwork 的 team_* 与 subagents_*），MCP 等动态 provider 也已经
 	// 在挂载适配器里登记了保守声明。任何一个已注册工具没有 defaultpolicy.Decl
 	// 都直接让装配失败并点名——不放行、不运行期降级。
 	if err := runtime.ValidateToolDeclarations(); err != nil {

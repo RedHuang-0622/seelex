@@ -80,6 +80,13 @@ type Record struct {
 	StartedAt     time.Time        `json:"started_at,omitempty"`
 	EndedAt       time.Time        `json:"ended_at,omitempty"`
 	UpdatedAt     time.Time        `json:"updated_at"`
+	// Closed 是生命周期**销项**的归档标记（不等于执行收口）。
+	//
+	// 收口（done/failed）只表示"这一轮活干完了"，记录与正文必须保留以便追问；
+	// 只有 close 才把记录归档成只读（Closed=true）。旧记录没有这一格，读回 false，
+	// 因此 SchemaVersion 仍是 1。归档记录仍在盘上，不 Delete——删掉索引就再也
+	// 找不到正文（这正是历史缺陷：done 即删档）。
+	Closed bool `json:"closed,omitempty"`
 }
 
 // ErrNotFound 表示子代理会话记录不存在。

@@ -235,22 +235,22 @@ GUI 重排批，再记 2026-10-07 的工作单元 / 团队现场收敛批。两�
   其余错误照旧"不覆盖"）。门禁：`sessionstore/absent_state_reads_test.go` 把三档逐条登记，
   **新增 head 读面必须进这张表**。
 
-- **作业身份层：句柄自带命名空间（`bt-` / `bs-` / `bteam-`）+ 管理工具改名 `bg_manage`**（2026-10-15；
+- **作业身份层：句柄自带命名空间（`bt-` / `bs-` / `bteam-`）+ 管理工具改名 `job_*`**（2026-10-15；
   审计 `docs/2026-10-15-teamwork-defect-audit/README.md` D1，方案
   `docs/2026-10-15-teamwork-defect-audit/naming-identity-fix.md`）. 缺陷：本进程里**并存两张作业表**
   （`seelebridge/tools` 后台作业表、Seele `jobs.Manager` 团队作业表），两边各自维护派发序号却共用
-  同一套句柄形状（都从 `a1` 起），且两个管理工具名只差一个字母（`job_manage` / `jobs_manage`）——
+  同一套句柄形状（都从 `a1` 起），且两个管理工具名只差一个字母（`job_manage` / `subagents_*`）——
   把 A 表的句柄交给 B 表的工具会**静默命中一条无关作业**（真实会话实测：leader 想停 teammate 的
   `a5`，`op=done` 销掉的是一条无关后台作业并返回"成功"）。现在：契约层唯一一份命名空间表
   （`application/contract/dto/job_namespace.go`：`JobHandle` 铸造、`JobNamespaceOf` 识别、`JobHandleSeq`
   解析，分隔符是文法的一部分——`bt` 是 `bteam` 的前缀）；后台表按 kind 铸 `bt-` / `bs-`；团队表由
   Seelex 注入的命名器（`seelebridge/teamwork_job_namer.go`，走 Seele 的 `jobs.WithNamer`）铸
-  `bteam-<seq>`——Seele 侧**不再自命名**；跨表调用在 `bg_manage` 边界**显式报错并点名 `jobs_manage`**
+  `bteam-<seq>`——Seele 侧**不再自命名**；跨表调用在 `job_*` 边界**显式报错并点名 `subagents_*`**
   （正向白名单，第三张表出现时默认拒绝）。行 ID 仍是 `async:<handle>`（`async:` 是行命名空间，与
   句柄命名空间正交）。
 
 - **验收闸门改判作业状态，并在验收通过时自动销项**（2026-10-15；审计 D2）. 旧口径用"句柄还在册"
-  当"还在飞"的代理，于是终态行留在表里时闸门继续拒——而拒绝文案给出的出路（`jobs_manage(op=kill)`）
+  当"还在飞"的代理，于是终态行留在表里时闸门继续拒——而拒绝文案给出的出路（`subagents_kill`）
   对一条已经跑完的作业毫无意义，验收被卡在一句办不到的指示上（实测 `team_accept` 22 次里 4 次被拒）。
   现在闸门问的是**作业状态**（`jobRunning`：尾插先于终态完成，故"终态"已蕴含"合并 + 回执 + 状态三步
   都落定"，终态即放行），并且 `team_accept` 通过后由编排面自动销掉那条作业行（幂等，不要求 leader
@@ -368,17 +368,17 @@ GUI 重排批，再记 2026-10-07 的工作单元 / 团队现场收敛批。两�
   Ctrl+S 才落盘）、`git-log-view.test.mjs`（提交内文件内容同走共用分派且无写入口）。
 
 #### Changed
-- **`fork_subagents` 的 `id` / `goal`：约束落到模型读得到的位置**（2026-10-15；审计 D8）. `required`
+- **`subagents_dispatch` 的 `id` / `goal`：约束落到模型读得到的位置**（2026-10-15；审计 D8）. `required`
   只保证键在，空串照样能过——实测因此白跑一轮（`subagent "" must have id and goal`）。schema 补
   `minLength: 1` 与两条字段说明（同一批内唯一、非空；写清交付与验收判据）。
 
-- **测试文件改名：`seelebridge/tools/job_manage_batch_test.go` → `bg_manage_batch_test.go`**
-  （2026-10-15）. 内容是 `bg_manage` 的批量取回用例，文件名与旧工具名一起退役。
+- **测试文件改名：`seelebridge/tools/job_manage_batch_test.go` → `job_*_batch_test.go`**
+  （2026-10-15）. 内容是 `job_*` 的批量取回用例，文件名与旧工具名一起退役。
 
-- **旧名 `job_manage` → `bg_manage`（代码与 `config/*.yaml` 零残留）**（2026-10-15）. 与团队作业面的
-  `jobs_manage` 只差一个字母的名字退役；新名字与句柄 token（`bt-` / `bs-`）同源，且与 `jobs_manage`
+- **旧名 `job_manage` → `job_*`（代码与 `config/*.yaml` 零残留）**（2026-10-15）. 与团队作业面的
+  `subagents_*` 只差一个字母的名字退役；新名字与句柄 token（`bt-` / `bs-`）同源，且与 `subagents_*`
   不共享 `job[s]_manage` 这段骨架。门禁：`job_migration_residue_test.go` 的退役名单加入 `job_manage`
-  （`jobs_manage` 仍在服役，两者互不为子串，Contains 判定不互相误伤）。`docs/` 与历史 CHANGELOG 按
+  （`subagents_*` 仍在服役，两者互不为子串，Contains 判定不互相误伤）。`docs/` 与历史 CHANGELOG 按
   仓库既有口径作历史记录保留。
 
 - **项目看板落点改按会话分目录（`docs/arch/seelex-project-board.md` §3 / §9.1 D-7 / §9 实现状态 M9）**.
@@ -731,7 +731,7 @@ Session + worktree」从作业端口长成完整生命周期契约，subagent �
   mistake a retired interface table for a live one. See
   [`docs/devlog/2026-10-01-turn-rotation-retired.md`](docs/devlog/2026-10-01-turn-rotation-retired.md).
 
-- **Subagent dispatch is now background-only: `fork_subagents` returns handles, never results.** The
+- **Subagent dispatch is now background-only: `subagents_dispatch` returns handles, never results.** The
   job face was always there for subagents, but behind an `async` switch that defaulted off — so the
   model's default was a call that blocked until the whole `start → N×agent → summary` DAG finished, and
   during that block it had no next call with which to observe or terminate anything. That switch is
@@ -826,7 +826,7 @@ Session + worktree」从作业端口长成完整生命周期契约，subagent �
 ### Added
 
 - **`job_manage` can wait for and fetch a whole batch in one call.** A batch of dispatched jobs
-  (`read_batch`'s N reads, `fork_subagents`' N subagents) is one unit of work, but fetching it used to
+  (`read_batch`'s N reads, `subagents_dispatch`' N subagents) is one unit of work, but fetching it used to
   be N separate calls — each of which re-waited for the slowest job. The tool now accepts `handles` (an
   array) alongside `handle` for `op=fetch` and `op=observe`: `op=fetch` waits out a single shared
   deadline (the largest `wait_ms`, clamped once — not multiplied per handle, so eight jobs cannot pin
@@ -841,14 +841,14 @@ Session + worktree」从作业端口长成完整生命周期契约，subagent �
   orchestration semantics implemented but unreachable; this batch connects them. The five leader tools
   (`team_plan`, `team_dispatch`, `team_join`, `team_milestone`, `team_retire`) are registered on the
   runtime, routed in the permission group table (`team_*` in the control cluster, so a teammate or
-  subagent cannot orchestrate the team), and backed by the framework's generic `jobs_manage`; the plan
+  subagent cannot orchestrate the team), and backed by the framework's generic `subagents_*`; the plan
   and audit facts persist through `moduleTeamwork`, with the session scope key resolved from
   session → project exactly as the execution-event store resolves it. The execution body, the
   workspace and the session reset are ports the runtime implements: the worker runs one bounded round
   in its role session under the `emp_<role>` subject, `team_retire` releases the git worktree (a dirty
   tree is an explicit error, never a silent discard) and clears the role session's contents, and the
   list of tools a teammate simply does not have is enforced by a wrapper around the framework agent
-  (`teammateToolFace`), so `fork_subagents` is absent from `VisibleTools` and refused at `Dispatch` —
+  (`teammateToolFace`), so `subagents_dispatch` is absent from `VisibleTools` and refused at `Dispatch` —
   independent of whether subject resolution happens to identify the employee. The reason is not
   defense in depth for its own sake: a teammate that could fork would bypass the teammate ceiling and
   spawn grandchild worktrees whose lifetime nobody can account for, so the correct way to get
@@ -861,8 +861,8 @@ Session + worktree」从作业端口长成完整生命周期契约，subagent �
   Seele as the `jobs` root capability: the contract (`Kind`, `State`, `Handle`, `Scope{Session,Subject}`,
   `Spec`, `Record`, `Manager`, `Executor`, `Sink`), the manager (table + state machine + the four
   actions + `Snapshot`/`Reclaim`/`Events`/`Close`), and the product-neutral management tool
-  `jobs_manage` (`jobs/builtin`). What stays here is the dispatch side — `bash_bg`, `read_batch`,
-  `fork_subagents` — because a dispatch tool is bound to a concrete command and prompt vocabulary. The
+  `subagents_*` (`jobs/builtin`). What stays here is the dispatch side — `bash_bg`, `read_batch`,
+  `subagents_dispatch` — because a dispatch tool is bound to a concrete command and prompt vocabulary. The
   split is therefore *management is generic, dispatch is product-specific*. The invariants the prototype
   established are now enforced by the framework and pinned by tests: finalization happens exactly once
   on all four paths (normal exit / hard cap / kill / executor panic), a hard cap synthesises `exit=124`
@@ -1465,7 +1465,7 @@ Session + worktree」从作业端口长成完整生命周期契约，subagent �
 - **The subprocess contract is now one interface: `Add` + the four named management actions
   `Status` / `Fetch` / `Kill` / `Done`, all returning `[]byte`.** `seelebridge/tools/job_contract.go`
   declares `JobTool`; three kinds of job share one registry and one state machine (`process` =
-  `bash_bg`, `inline` = `read_batch`, `subagent` = `fork_subagents{async:true}`). `Done` is part of
+  `bash_bg`, `inline` = `read_batch`, `subagent` = `subagents_dispatch{async:true}`). `Done` is part of
   the interface — it is the contract's terminal action, not an internal hook: the execution body
   migrates the terminal state (`finish` / `CompleteJob`, passive) and the model retires the settled
   row (`job_manage(op=done)`, active), both idempotent (a job migrates exactly once). `op=done` on a
@@ -2266,7 +2266,7 @@ Session + worktree」从作业端口长成完整生命周期契约，subagent �
   records”, not “filter by time”, because compaction records are inherited wholesale
   (a conclusion later than the cut is dropped, the compaction history is kept).
   **Scope is declared in the code**: this is **session fork** only. **Subagent fork**
-  (`fork_subagents`) lands in `subagent_<hash>/` with no blob directory of its own and
+  (`subagents_dispatch`) lands in `subagent_<hash>/` with no blob directory of its own and
   large tool output refers to the main session's `big_tool_result` (storage design §8.2 /
   T-FK-05/06); that dispatch chain never calls `PrepareFork`, so it never runs
   `truncateForkRecord` and has no per-ref pruning step at all — changing subagent
@@ -3476,7 +3476,7 @@ Session + worktree」从作业端口长成完整生命周期契约，subagent �
   facts end to end against a real model: a whitelisted `bash` command executes
   with the choice page never opening; an out-of-scope command opens the page
   once (carrying `ToolName: bash`) and executes after the page allows it; a
-  `fork_subagents` round opens **zero** pages while the sub-agents still attempt
+  `subagents_dispatch` round opens **zero** pages while the sub-agents still attempt
   their writes (their bits allow them — nobody to ask). The full-chain harness
   now exposes the broker (`fullChainHarness.approval`) so permission cases can
   assert on the page itself rather than on a stub's call count. Measured on this

@@ -142,10 +142,10 @@ func (application *CompletionApplication) asyncCompletionPrompt(record dto.Async
 		fmt.Fprintf(&body, "- 摘要: %s\n", worktable.TruncateWorkEvidence(summary, application.evidenceChars()))
 	}
 	if isSubagent {
-		fmt.Fprintf(&body, "取回全文用 subagent_manage(op=fetch, handle=%q)；确认不需要了用 subagent_manage(op=done, handle=%q) 销项。",
+		fmt.Fprintf(&body, "取回全文用 subagents_output(handle=%q)（缺省非消费，consume:true 才推进游标）；确认不需要了用 subagents_close(handle=%q) 归档（归档不删正文）。",
 			record.Handle, record.Handle)
 	} else {
-		fmt.Fprintf(&body, "取回全文用 bg_job_manage(op=fetch, handle=%q)；确认不需要了用 bg_job_manage(op=done, handle=%q) 销项。",
+		fmt.Fprintf(&body, "取回全文用 job_output(handle=%q)（缺省非消费，consume:true 才推进游标）；确认不需要了用 job_close(handle=%q) 归档（归档不删正文）。",
 			record.Handle, record.Handle)
 	}
 	return body.String()
@@ -181,8 +181,8 @@ func (application *CompletionApplication) teamworkCompletionPrompt(record dto.Te
 		fmt.Fprintf(&body, "- 摘要: %s\n", worktable.TruncateWorkEvidence(summary, application.evidenceChars()))
 	}
 	fmt.Fprintf(&body,
-		"读结论用 subagent_context（非消费读，不推进游标）；产物正文用 subagent_manage(op=observe|fetch, handle=%q)；"+
-			"审查期保留子代理上下文，复核通过后用 subagent_accept / subagent_fail 收口（通过后触发上下文 GC 并打开下游依赖闸门）。",
+		"读结论用 subagent_context（非消费读，不推进游标）；产物正文用 subagents_output(handle=%q)（缺省非消费，consume:true 才推进）；"+
+			"审查期保留子代理上下文，复核通过后用 subagents_settle(outcome=accept|fail) 收口（通过后触发上下文 GC 并打开下游依赖闸门）。",
 		record.Handle)
 	return body.String()
 }

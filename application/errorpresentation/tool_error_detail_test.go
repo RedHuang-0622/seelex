@@ -39,9 +39,9 @@ func TestPresentToolErrorSurfacesActionableReason(t *testing.T) {
 		},
 		{
 			name:     "cross table job handle mismatch",
-			toolName: "subagent_manage",
-			err:      errors.New(`subagent_manage: handle "bt-2" does not belong to subagent table`),
-			wantAny:  []string{"wrong_job_table", "bg_job_manage", "subagent_manage"},
+			toolName: "subagents_list",
+			err:      errors.New(`subagents: handle "bt-2" does not belong to subagent table`),
+			wantAny:  []string{"wrong_job_table", "job_output", "subagents_list"},
 		},
 	}
 

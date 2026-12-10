@@ -3,8 +3,8 @@ package assemble
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
+	"time"
 
 	frameworkevent "github.com/RedHuang-0622/Seele/event"
 	"github.com/RedHuang-0622/Seele/session"
@@ -22,6 +22,31 @@ import (
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 	storeworkunit "github.com/RedHuang-0622/seelex/store/workunit"
 )
+
+// SubagentWorktreeSetting 是 config/seele.yaml 的 subagents.worktree 段（权限/授权口径）。
+//
+// 与 limits（config/seelex.yaml 的运行参数）刻意分开：这是"用户是否允许子代理另起院子"
+// 的授权，不是资源上限。默认关闭，与"从未建过 worktree"的现状一致。
+type SubagentWorktreeSetting struct {
+	Enabled    bool
+	RetainDays int
+}
+
+// ErrWorktreeNotPermitted 是"设置未开启却出现 worktree 入参"的显式结论（唯一判据在 fork 域）。
+var ErrSubagentWorktreeNotPermitted = fork.ErrWorktreeNotPermitted
+
+// SetSubagentWorktree 注入 subagents.worktree 授权段（启动期写一次，运行期只读）。
+func (r *Runtime) SetSubagentWorktree(enabled bool, retainDays int) {
+	if r == nil {
+		return
+	}
+	r.subagentWorktree = SubagentWorktreeSetting{Enabled: enabled, RetainDays: retainDays}
+}
+
+// subagentWorktreeEnabled 读授权开关。
+func (r *Runtime) subagentWorktreeEnabled() bool {
+	return r != nil && r.subagentWorktree.Enabled
+}
 
 // SetEventPersister 安装执行事实持久化钩子（事件库的事实轨）。
 // 钩子失败由下游钩子自行隔离，不破坏工作单元控制流。
@@ -162,6 +187,7 @@ func (r *Runtime) forkDeps() fork.Deps {
 		PlanNodeMaxLoops:         r.limits.PlanNodeMaxLoops,
 		LoopLimitCeiling:         r.limits.InputLoopLimit,
 		Jobs:                     r.subagentJobs(),
+		SubagentWorktreeEnabled:  r.subagentWorktreeEnabled(),
 	}
 }
 
@@ -171,13 +197,14 @@ func (r *Runtime) forkDeps() fork.Deps {
 // M8 待迁移：这里仍保留进程内 AgentNode 回退，因为装配级用例（worktree /
 // merge-back / 任务投递）尚未迁到跨进程测试面；删除条件见
 // docs/2026-11-23-teammate2subagent-refactor/plan.md 的 M8 门禁。
-func (r *Runtime) runForkSubagent(ctx context.Context, id, goal, taskID string, maxLoops int) (string, error) {
+func (r *Runtime) runForkSubagent(ctx context.Context, id, goal, taskID string, maxLoops int, worktree bool) (string, error) {
 	if r.currentSubsessionSpawner() != nil {
 		return r.DispatchSubagentUnit(ctx, dto.SubagentDispatchItem{
 			ID:          id,
 			Goal:        goal,
 			Persistence: dto.SubagentPersistenceEphemeral,
 			MaxLoops:    maxLoops,
+			Worktree:    worktree,
 		})
 	}
 	spec := codec.NodeSpec[seenode.SeelexNodeInput]{
@@ -247,7 +274,7 @@ func (r *Runtime) subagentJobs() fork.SubagentJobs {
 
 // rememberSubagentJob 记下"作业句柄 → 子代理 id"。
 //
-// 这张表服务于**销项即回收**（P2）：`bg_manage(op=done)` 只给句柄与标题，而节点记录的
+// 这张表服务于**销项即回收**（P2）：`job_close` 只给句柄与标题，而节点记录的
 // 存储键是 id；从标题里去猜 id 是脆的（id 与 goal 都允许含冒号），所以在登记那一刻钉死。
 func (r *Runtime) rememberSubagentJob(handle, id string) {
 	handle, id = strings.TrimSpace(handle), strings.TrimSpace(id)
@@ -275,37 +302,60 @@ func (r *Runtime) forgetSubagentJob(handle string) string {
 	return id
 }
 
-// releaseSubagentRecord 删掉一条**已销项**子代理的节点记录。
+// archiveSubagentRecord 把一条子代理记录**归档**（`Closed=true`），而不是删除。
 //
-// 收口（finish）不再删记录（P2）：正文落点只有一份，而记录是"这份正文属于谁"的唯一
-// 索引，删早了主 agent 就拿不到了。销项才是"这一行已经确认收到"的那一刻——到这里才
-// 把索引也带走。删不到不算错（记录可能已被会话清理兜底带走），只留痕。
-func (r *Runtime) releaseSubagentRecord(id string) {
+// 生命周期纪律（本文件 1.1 缺陷修复）：收口（done/failed）≠ 销项。
+//   - 收口只表示"这一轮活干完了"，记录与正文必须保留，用户随时能追问；
+//   - 销项（close）才把记录标成只读归档，但**仍在盘上**——删掉索引就再也找不到正文，
+//     这正是历史缺陷（done 即删档）的成因。
+//
+// 归档幂等：记录不存在（可能已被会话清理兜底带走）不算错；已归档直接返回。
+func (r *Runtime) archiveSubagentRecord(id string) error {
 	id = strings.TrimSpace(id)
 	if r == nil || r.nodeSessionStore == nil || id == "" {
-		return
+		return nil
 	}
 	mainID := strings.TrimSpace(r.MainSessionID())
 	if mainID == "" {
-		return
+		return nil
 	}
-	if err := r.nodeSessionStore.Delete(r.nodeSessionStore.ProjectID(), mainID, id); err != nil {
-		log.Printf("seelex: 回收已销项子代理记录 %q 失败：%v", id, err)
+	projectID := r.sessionProjectIDFor(mainID)
+	if projectID == "" {
+		projectID = r.nodeSessionStore.ProjectID()
 	}
+	record, err := r.nodeSessionStore.Load(projectID, mainID, id)
+	if err != nil {
+		// 记录已被会话清理带走：归档是幂等的，删不到不等于失败。
+		return nil
+	}
+	if record.Closed {
+		return nil
+	}
+	record.Closed = true
+	record.UpdatedAt = time.Now()
+	if err := r.nodeSessionStore.Save(projectID, mainID, record); err != nil {
+		return err
+	}
+	return nil
 }
 
-// releaseSubagentRecordForHandle 是销项钩子的落点：句柄→id→删记录。
-func (r *Runtime) releaseSubagentRecordForHandle(handle string) {
+// onSubagentJobRetired 是作业销项钩子的落点：**只摘内存登记，不删记录**。
+//
+// 历史实现（P2「销项即回收」）在这里 Delete 记录，导致 `op=done` 之后子代理记忆
+// 不可达（本轮实测：`bs-1` 销项后 roster 为空）。按生命周期纪律，收口不删档；
+// 真正归档只发生在显式 close（见 archiveSubagentRecord）。
+func (r *Runtime) onSubagentJobRetired(handle string) {
 	if r == nil {
 		return
 	}
-	r.releaseSubagentRecord(r.forgetSubagentJob(handle))
+	// 句柄→id 这张内存表只服务销项；销项之后句柄不再可用，摘掉即可。
+	r.forgetSubagentJob(handle)
 }
 
-// forkSubagentsHandler 是 fork_subagents 的执行入口（委托 fork.Tool.Handle）。
+// forkSubagentsHandler 是 subagents_dispatch 的执行入口（委托 fork.Tool.Handle）。
 func (r *Runtime) forkSubagentsHandler(ctx context.Context, argsJSON string) (string, error) {
 	if r == nil || r.forkTool == nil {
-		return "", fmt.Errorf("fork_subagents: fork tool is not configured")
+		return "", fmt.Errorf("%s: fork tool is not configured", SubagentsDispatchToolName)
 	}
 	sessionID := seetelemetry.SessionIDFromContext(ctx)
 	r.ForkBegin(sessionID)
@@ -364,53 +414,6 @@ func (r *Runtime) nodeSessionComponents() session.SessionComponents {
 // nodeSessionID 派生节点会话 ID（判据在 node 域：以系统提示为种子的稳定 hash）。
 func (r *Runtime) nodeSessionID(systemPrompt string) string {
 	return seenode.NodeSessionID(systemPrompt)
-}
-
-// registerForkTool 注册 fork_subagents（RegisterBuiltins 内调用）。
-//
-// 这一批子代理只走作业化派发（与 bash_bg / read_batch 同一个作业面）：调用立刻
-// 返回每个子代理的句柄，产出经 bg_manage(op=fetch, handle) 取回。没有"阻塞到全部
-// 跑完"的分支——阻塞期间模型没有下一次调用，"观察/提前终止子代理"就无从谈起。
-func (r *Runtime) registerForkTool() {
-	r.RegisterTool("fork_subagents",
-		"Fork N isolated subagents in parallel (worktree-isolated) as background jobs."+fork.SubagentsContractDescription,
-		map[string]interface{}{
-			"type": "object",
-			"properties": map[string]interface{}{
-				"subagents": map[string]interface{}{
-					"type":        "array",
-					"description": "Subagent specs: unique id + natural-language goal, plus optional per-subagent execution params.",
-					"items": map[string]interface{}{
-						"type": "object",
-						"properties": map[string]interface{}{
-							// 必填且非空：JSON Schema 的 required 只保证键在，空串照样能过；
-							// 而空 id 会在 handler 里被拒。
-							"id": map[string]interface{}{
-								"type": "string", "minLength": 1,
-								"description": "这条子代理的稳定标识（同一批内唯一、非空）：产出正文与工作表格行都按它认人。",
-							},
-							"goal": map[string]interface{}{
-								"type": "string", "minLength": 1,
-								"description": "自然语言的达成目标（非空）：写清要它交什么、验收判据是什么。",
-							},
-							"max_loops": map[string]interface{}{
-								"type": "integer", "minimum": 1,
-								"description": "这条子代理自己的 ReAct 循环上限（可选）。缺省 = 本批默认（配置 limits.plan_node_max_loops，默认 384）。与 effort 档位无关：切档位不会改变子代理的次数。只有越过进程级循环天花板（limits.input_loop_limit，默认 9999）才在调用处直接拒绝，不静默截断。",
-							},
-						},
-						"required": []string{"id", "goal"},
-					},
-				},
-				"max_concurrency": map[string]interface{}{"type": "integer", "minimum": 1},
-				"timeout_sec": map[string]interface{}{
-					"type":        "integer",
-					"minimum":     1,
-					"description": "本批 fork 总超时（秒）。长任务可省略（默认 limits.fork_timeout，2h）；简单审查/只读任务建议给 1200（20 分钟）等更紧上限，避免排队或异常时挂太久。",
-				},
-			},
-			"required": []string{"subagents"},
-		},
-		r.forkSubagentsHandler)
 }
 
 // releaseNodeWorktree 在节点结束时从注册表移除（成功路径已清理；失败路径

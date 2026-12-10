@@ -41,7 +41,7 @@ func TestReadToolResultResolvesNodeRef(t *testing.T) {
 func TestReadToolResultResolvesCallAlias(t *testing.T) {
 	service := newTestService(t, &fakeEngine{})
 	raw := strings.Repeat("x", 4000) + "alias-target-content"
-	stored := ComponentsFor(service).Execution.Tasks.StoreToolResultLocked("fork_subagents", raw)
+	stored := ComponentsFor(service).Execution.Tasks.StoreToolResultLocked("subagents_dispatch", raw)
 	ComponentsFor(service).Execution.Tasks.SetResultRefByCallIDLocked("call_00_Ohu6emGEZr0gV4m2JU4t0987", stored.Ref)
 
 	page, err := ComponentsFor(service).Conversation.Reference.ReadToolResultHandler(`{"result_ref":"result:call_00_Ohu6emGEZr0gV4m2JU4t0987","offset":4000,"limit":64}`)

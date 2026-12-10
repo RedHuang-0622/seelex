@@ -99,7 +99,7 @@
 
 | # | 长得像的两份 | 为什么不并（事实） |
 |---|---|---|
-| A1 | `AsyncRunRecord` ↔ `TeamworkJobCompletionRecord` | 文档明确"**两张不同的表**"：来源（tools 登记表 vs `jobs.Manager`）、取回工具（`job_manage` vs `jobs_manage`）、scope 模型都不同；合并会产出"正文指着一个取不到这条作业的工具"（`contract/dto/teamwork_jobs.go` 注释） |
+| A1 | `AsyncRunRecord` ↔ `TeamworkJobCompletionRecord` | 文档明确"**两张不同的表**"：来源（tools 登记表 vs `jobs.Manager`）、取回工具（`job_manage` vs `subagents_*`）、scope 模型都不同；合并会产出"正文指着一个取不到这条作业的工具"（`contract/dto/teamwork_jobs.go` 注释） |
 | A2 | `SubagentToolEvent` ↔ `RoleToolActivity` | DTO 注释明确"同一件事的两面，**不合并成一个结构**（合并会让每个消费方都要先判断'这条到底是哪个身份'，而字段名会说谎）"——身份轴不同：`NodeID` vs `(主会话, 角色名, 角色会话)` |
 | A3 | `SubAgentTreeNode` ↔ `TeamworkWorkItemView` | 一个是**执行树节点**（parent/children/depth），一个是**编排计划节点**（milestone/depends_on/role）——不同的图 |
 | A4 | `asyncTraceLine` ↔ `teamworkTraceLine` | 同一块里两个**行生成器**（列集不同：字节/末行 vs 归属/工作项）；这是"一张表两种行"，不是同一件事两份 |

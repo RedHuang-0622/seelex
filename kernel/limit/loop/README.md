@@ -10,7 +10,7 @@
 
 - `application/prompt`（effort 档位表取这里的读数，`MaxLoops` / `ReActBudgetFor` 转发到此处）；
 - `internal/host`（会话级引擎端口解析"这次用多少轮"）；
-- `backend/tool/fork`（`fork_subagents` 的子代理 `max_loops` 入口校验）。
+- `backend/tool/fork`（`subagents_dispatch` 的子代理 `max_loops` 入口校验）。
 
 ## 职责与非职责
 

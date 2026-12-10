@@ -116,7 +116,7 @@ Seelex 的模型是「**主体 × 路由组 × 位**」，直接借 Linux 的 us
 
 | | 机制 | 隔离单位 | 失败恢复 |
 |---|---|---|---|
-| **Seelex** | `fork_subagents`（后台作业派发，独立 Session/SceneScope/worktree，结构化 merge-back）+ **`teamwork`**：leader + 异步 worker，**里程碑是屏障（`milestones[].depends_on`）、里程碑内是 Work Item DAG（`work_items[].depends_on`）**；一个 Work Item = 一个 Session + 一个 git worktree | **worktree + session 双重绑定**，写 `teamwork/worktrees.jsonl` 追加日志；worktree 创建失败时 `workspace_mode=main` **必须用户逐次批准显式重试，不静默降级** | 结算链固定：尾插自动「先合并 worktree → 有界回执进消息队列 → 状态 → leader 验收 → `team_accept`」；`team_fail` **保留现场与记忆**可重派；`team_recover` 只把「句柄已作废、可重派」显式化，重派**复用原会话号**；`team_close` 是唯一收口点（幂等）【代码】 |
+| **Seelex** | `subagents_dispatch`（后台作业派发，独立 Session/SceneScope/worktree，结构化 merge-back）+ **`teamwork`**：leader + 异步 worker，**里程碑是屏障（`milestones[].depends_on`）、里程碑内是 Work Item DAG（`work_items[].depends_on`）**；一个 Work Item = 一个 Session + 一个 git worktree | **worktree + session 双重绑定**，写 `teamwork/worktrees.jsonl` 追加日志；worktree 创建失败时 `workspace_mode=main` **必须用户逐次批准显式重试，不静默降级** | 结算链固定：尾插自动「先合并 worktree → 有界回执进消息队列 → 状态 → leader 验收 → `team_accept`」；`team_fail` **保留现场与记忆**可重派；`team_recover` 只把「句柄已作废、可重派」显式化，重派**复用原会话号**；`team_close` 是唯一收口点（幂等）【代码】 |
 | **Claude Code** | subagents（`.claude/agents` Markdown+frontmatter，`isolation: worktree`）+ **agent teams**（lead 监督多个 peer session，共享任务列表，`SendMessage` / `TeammateIdle` hook）+ **dynamic workflows**（Claude 自己写 **JavaScript 脚本**，后台编排**几十到几百个** subagent，中间结果存脚本变量而非上下文）+ background sessions 由独立 **supervisor 进程**托管（`claude daemon`，跨重启存活） | 默认 20 个并发 subagent（可调），有嵌套深度限制；`--worktree` / `EnterWorktree` | subagent 可 resume（按 agent ID 用 `SendMessage` 续跑）、可 fork（继承父对话全文）；**TaskOutput 已于 v2.1.277 移除**，改读后台输出文件【文档】 |
 | **Codex** | `multi_agent` 自 runtime 0.130.0 起默认稳定；`spawn_agent` / `send_input` / `followup_task`；自定义 agent 是 `.codex/agents/*.toml`；上限 `agents.max_concurrent_threads_per_session`；**agent command center**（`/agents` 视图）统一管所有线程；worktree 会话 0.156.0 起默认开 | ⚠️ **`spawn_agent` 没有 cwd/worktree 参数——子代理共享父的 workspace 与 sandbox**；真正独立 checkout 要靠 worktree 会话或 `codex exec --cd`【文档】 | Guardian 复核带 handoff-aware 上下文切片（按 spawn/send/followup 调用还原每个 worker 该看哪段）；`--sandbox workspace-write` 是无人值守推荐档【文档】 |
 | **Pi** | ❌ 明确不做 subagent / plan mode / to-dos / background bash，理由写在 README：spawn pi 实例用 tmux，或自己写扩展 | — | — |
@@ -171,7 +171,7 @@ Seelex 的模型是「**主体 × 路由组 × 位**」，直接借 Linux 的 us
 
 ### 3.1 同一工具名的双执行面（本地 / SSH）
 
-`read_file` / `write_file` / `edit_file` / `bash` / `bash_bg` / `bg_manage` 六个名字在**本机和远端同名可用**，回执结构相同，只是多两格 `execution_surface` 与 `env` 标明这次到底在哪跑【代码 `backend/tool/ssh/README.md` + `backend/tool/registry/transport*.go`】。细节值得记：
+`read_file` / `write_file` / `edit_file` / `bash` / `bash_bg` / `job_*` 六个名字在**本机和远端同名可用**，回执结构相同，只是多两格 `execution_surface` 与 `env` 标明这次到底在哪跑【代码 `backend/tool/ssh/README.md` + `backend/tool/registry/transport*.go`】。细节值得记：
 
 - **库内直连**（`x/crypto/ssh`），不 shell out 到 `ssh.exe`
 - **四段独立超时**：库自己的 `ClientConfig.Timeout` 只覆盖 TCP 建连，握手与认证段无上限，`ssh.Session` 也拿不到 `ctx`——所以它自己拨号拿取消权，两个计时器分别卡 banner 段与 auth 段
@@ -191,7 +191,7 @@ Seelex 的模型是「**主体 × 路由组 × 位**」，直接借 Linux 的 us
 
 ### 3.3 作业契约：派发只回执，取回是消费式
 
-`bash_bg` / `read_batch` / `fork_subagents` 共用一套作业面：
+`bash_bg` / `read_batch` / `subagents_dispatch` 共用一套作业面：
 
 - 派发只返回**受理回执**（`handle` + `log_path`），不含输出
 - `op=fetch` 是**消费式**的（取过的字节不会再给第二次）；`op=observe` 只读看进展、**永不消费**

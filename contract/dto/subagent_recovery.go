@@ -34,7 +34,7 @@ type SubagentRecoveryView struct {
 }
 
 // SubagentForkSpec 是一次直接派发的子代理规格（headless/自动化入口；与模型
-// 调用 fork_subagents 的 subagents[] 项同构）。
+// 调用 subagents_dispatch 的 subagents[] 项同构）。
 type SubagentForkSpec struct {
 	// ID 是派发幂等键（= 节点会话 ID，重复派发复用同一结论槽位）。
 	ID string `json:"id"`

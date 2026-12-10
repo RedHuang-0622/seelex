@@ -25,7 +25,7 @@ import (
 
 // JobEvent 是作业生命周期的一条事实。
 type JobEvent struct {
-	// Handle 是作业句柄（与 bg_manage 的 handle 同一字面量）。
+	// Handle 是作业句柄（与 job_* 的 handle 同一字面量）。
 	Handle string
 	// Kind = process | inline | subagent（决定它是什么执行体）。
 	Kind string
@@ -53,7 +53,7 @@ func (r *Router) SetJobObserver(observer func(JobEvent)) {
 	r.async.setJobObserver(observer)
 }
 
-// SetJobRetireHook 注册**销项**之后的回调（`bg_manage(op=done)` 成功那一刻），nil = 注销。
+// SetJobRetireHook 注册**销项**之后的回调（`job_close(handle)` 成功那一刻），nil = 注销。
 //
 // 与 `SetJobObserver` 的分工：观察者盯"起/止"（作业还在不在跑），这条盯"结清"（人已经
 // 确认收到这一行）。子代理面据此回收节点记录——收口（finish）不删，销项（retire）才删，

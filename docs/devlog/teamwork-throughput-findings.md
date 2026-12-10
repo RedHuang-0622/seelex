@@ -40,7 +40,7 @@
 
 ## 5. 其他摩擦（工具面）
 
-- `jobs_manage` 不支持批量句柄（`handles: [...]` → `json: unknown field "handles"`），`team_join` 会回
+- `subagents_*` 不支持批量句柄（`handles: [...]` → `json: unknown field "handles"`），`team_join` 会回
   `context canceled`；批量读只能用 `team_context(roles=[...])`。
 - `worker` 冷启动：每件新 worktree + 重新 orient；`max_turns: 60` 对「7 文件 + 用例」的活不够，
   本轮已统一调到 100–120。

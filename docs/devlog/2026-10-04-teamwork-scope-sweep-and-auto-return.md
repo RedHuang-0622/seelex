@@ -184,7 +184,7 @@ _ contract.TeamworkJobCompletion = RuntimePort{}
      `unsettledItems`——**在跑且 handle 还在册**、以及**失败**，两者都拒收（failed 的现场正是
      留给 leader 人工解冲突/变基/合并的，收口拆掉它等于把 leader 要用的东西删了，分支也一并
      删）；**待验收不拦**（尾插已走完、合并已落地，释放它的现场是安全的）。出路：在跑 ⇒ 等
-     回执或 `jobs_manage(op=kill)`；失败 ⇒ 人工处置后 `team_accept` 销项（为此 `AcceptItem`
+     回执或 `subagents_kill`；失败 ⇒ 人工处置后 `team_accept` 销项（为此 `AcceptItem`
      放行 failed：链尾只有一个销项口）或 `team_dispatch` 重派；要更严（收口前必须全部销项）
      是一档可调的口径。闸门在 `retireSteps`/`Reclaim` **之前**，所以"还有活没落定"时根本走不
      到 Reclaim——5s 那个上限不再是"先合并再收口"的破口。用例：
@@ -197,7 +197,7 @@ _ contract.TeamworkJobCompletion = RuntimePort{}
      MergeWorkspace → WorktreeManager.Finish`），所以不在"停止按钮的终止秩序"里：`GitRunner`
      的 ctx 由 `context.Background()` 派生（`worktree_manager.go:478`：`WithTimeout(Background(),
      60s)` → `exec.CommandContext`），任何 ctx 取消都够不到它——停止按钮（`CancelChat` 取消前台
-     回合）够不到、`jobs_manage(op=kill)`（取消作业 ctx）也够不到。因此 **rebase 一旦起来必然
+     回合）够不到、`subagents_kill`（取消作业 ctx）也够不到。因此 **rebase 一旦起来必然
      跑完**（每条命令上限 60s），随后尾插照常落回执与状态（这一轮被取消时落 failed，等 leader
      销项）。理由（用户裁决）：变基结果不想要可以在 git 层回滚（reset/branch），而"强行终止"会
      留下半截变基（`.git/rebase-merge` 中间态），害到后续所有合并。口径对齐：rebase 期间

@@ -2,7 +2,7 @@
 
 日期：2026-08-24
 状态：调研结论（已实现，2026-08-24，部分）。落地范围见文末「实现记录」；未落地项保持"规划"标识，需按本仓库架构文档、模块 README 与测试流程执行。
-范围：fork_subagents / plan_run 的 kind:agent 节点在进程中断、超时、provider 失败后的状态恢复；子代理会话、上下文栈、事件轨、worktree、worktable 的持久化与重建边界。
+范围：subagents_dispatch / plan_run 的 kind:agent 节点在进程中断、超时、provider 失败后的状态恢复；子代理会话、上下文栈、事件轨、worktree、worktable 的持久化与重建边界。
 
 ## TL;DR
 
@@ -18,7 +18,7 @@
 - worktable 中子代理任务执行者显示为 `main:<mainSessionID>`，期望是 `subagent:<节点会话ID>`；
 - 子代理看起来串行执行；节点详情出现连续 `阶段 turn #8..#29`，后续甚至到 `turn #46`；
 - 节点详情“继承上下文 (Inherited Context) > 来源会话”显示主会话；
-- fork 过程中出现异常（一次 `fork_subagents` 工具调用失败、多轮节点级 `llm completion failed`），期望能断点恢复而不是整体重跑。
+- fork 过程中出现异常（一次 `subagents_dispatch` 工具调用失败、多轮节点级 `llm completion failed`），期望能断点恢复而不是整体重跑。
 
 ### 阶段日志 “turn #N” 是什么
 

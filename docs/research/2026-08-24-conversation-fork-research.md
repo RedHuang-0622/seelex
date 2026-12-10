@@ -1,7 +1,7 @@
 # 对话 fork（会话级）功能可行性调研
 
 日期：2026-08-24
-状态：调研结论 + 一期决策已定（2026-08-24），**一期已实现（2026-08-25：存储层 + 核心用例 + GUI/TUI 入口已落地；fork 树展示与精细切断点 UI 待做）**。仓库内全部 fork 均为子代理 fork（`fork_subagents`/WorkPlan）；**对话级 fork 已可用**：TUI `/fork [session_id]` 命令、GUI 会话树「分支」按钮（默认 fork 到最新完整轮次并切换）。本文件是外部做法（Codex）、当前存储链路、上下文机制与候选方案的可行性评估。**一期决策已定稿（见「十、一期决策契约」），被否决方向已在原文标注，后续实现与 agent 以「十」为决策事实源，不再展开候选权衡。无二期——引用式浅拷贝/段落共享彻底否决。** 会话级粒度 M1 已落地，M2/M3 未实现（见 [session-resource-granularity.md](2026-08-24-session-resource-granularity.md)）。
+状态：调研结论 + 一期决策已定（2026-08-24），**一期已实现（2026-08-25：存储层 + 核心用例 + GUI/TUI 入口已落地；fork 树展示与精细切断点 UI 待做）**。仓库内全部 fork 均为子代理 fork（`subagents_dispatch`/WorkPlan）；**对话级 fork 已可用**：TUI `/fork [session_id]` 命令、GUI 会话树「分支」按钮（默认 fork 到最新完整轮次并切换）。本文件是外部做法（Codex）、当前存储链路、上下文机制与候选方案的可行性评估。**一期决策已定稿（见「十、一期决策契约」），被否决方向已在原文标注，后续实现与 agent 以「十」为决策事实源，不再展开候选权衡。无二期——引用式浅拷贝/段落共享彻底否决。** 会话级粒度 M1 已落地，M2/M3 未实现（见 [session-resource-granularity.md](2026-08-24-session-resource-granularity.md)）。
 范围：对话 fork（新开会话的分支，**非 subagent fork**）的语义、Codex 实现机制与前置条件；Seelex sessionstore 存储链路与原子能力；requestID 轮次标记与「超会话精确检索」断言核实；候选方案（id 编码 / 段落式存储 / 邻接表 meta / 引用式浅拷贝）评估；上下文机制复述与上下文丢失风险。
 
 ## TL;DR

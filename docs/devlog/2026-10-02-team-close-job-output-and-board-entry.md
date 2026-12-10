@@ -23,7 +23,7 @@ goal_begin → 看板 → team_plan
 | 之前 | 之后 |
 |---|---|
 | `team_retire` = 回收作业 + 放工作区 + 清上下文 | `team_retire` **不动作业**；回收统一到 `team_close`（实现仍只有一份：`retireSteps(..., reclaim bool)`） |
-| 收尾取回产出 = `jobs_manage(op=fetch)`（取尽即销项） | 收尾读证据 = `team_context`（**非消费**：不推进游标、不销项）；`fetch` 留给"确实要拿走这条作业" |
+| 收尾取回产出 = `subagents_output`（取尽即销项） | 收尾读证据 = `team_context`（**非消费**：不推进游标、不销项）；`fetch` 留给"确实要拿走这条作业" |
 | 目标收口 = `goal_propose_finish`（送 gate 提议） | 主代理用 `goal_done` **直接收口**（它在本团队里就是 TL）；`goal_propose_finish` 保留为"要 TL 评估器裁决"的那条路 |
 
 ## 2. 改动要点
@@ -90,7 +90,7 @@ goal_begin → 看板 → team_plan
 | 位置 | 旧 | 新 |
 |---|---|---|
 | `$teamwork` §2 工具表 | 只有六件套，`team_retire` 写"回收作业" | 补 `team_close` / `team_context`；`team_retire` 明写"不回收作业，正文活到 `team_close`" |
-| `$teamwork` §5 收尾第 1 步 | `jobs_manage(op=fetch)` 取回产出 | `team_context`（非消费）；`fetch` 的销项语义单列 |
+| `$teamwork` §5 收尾第 1 步 | `subagents_output` 取回产出 | `team_context`（非消费）；`fetch` 的销项语义单列 |
 | `$goal` §2/§6/§7 | "末尾**必有** `review` 阶段"、工具表用 `goal_propose_finish` 收口、节奏无 `team_close` | 去掉 `review`/`tl`；补 `goal_done`；节奏 = `team_close → goal_done` |
 | schema / 工具描述 | `teamworkRetireDescription` 与 `team_retire` 回执称"回收作业"；`goal_begin` 称"由 ADVISOR 回合制评审" | 同步为新口径 |
 

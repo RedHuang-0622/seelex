@@ -6,7 +6,7 @@
 # （“忽略并告警一次”的迁移口径属 S5）。目前只有 permission.mode 生效。
 #
 # 三条产品口径（2026-11-22 用户裁决：审批点搬到委派面）：
-#   1. 委派面 ask first：主代理调用 fork_subagents / team_plan / team_dispatch 时先问人
+#   1. 委派面 ask first：主代理调用 subagents_dispatch / team_plan / team_dispatch 时先问人
 #      （任何档位都问；由声明表的 AlwaysAsk 结构性保证，本文件盖不掉）；
 #   2. 执行面零人类审批：子代理 / teammate / worker（含继承档）在授权面内全权执行，
 #      越界由沙箱边界 **直接拒绝** 并回结构化理由——不弹选择页面；
@@ -122,3 +122,12 @@ permission:
       patterns:
         ["rm -rf /*", "rm -fr /*", "rm -rf ~*", "dd if=* of=*", "mkfs*", ":(){ :|:& };:", "shutdown*", "reboot*"]
       action: deny
+
+# 子代理授权段（读取点：boot/sessiondapp/permission.go 的 LoadSubagentWorktree）。
+# worktree.enabled=false（出厂）时，派发入参出现 worktree 一律显式拒绝
+# （E_WORKTREE_NOT_PERMITTED），不静默退回主工作区；true 时才真建 worktree
+# 并把子代理 cwd 绑进去。retain_days=0 → 出厂保留天数。
+subagents:
+  worktree:
+    enabled: false
+    retain_days: 7

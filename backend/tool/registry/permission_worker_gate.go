@@ -13,7 +13,7 @@ package registry
 // 审批判定——审批卡要么污染上下文、要么阻塞任务回合；边界由 git worktree + agent
 // 沙盒承担。
 //
-// 2026-11-22 用户裁决把它扩成**完整口径**：审批点搬到委派面（fork_subagents /
+// 2026-11-22 用户裁决把它扩成**完整口径**：审批点搬到委派面（subagents_dispatch /
 // team_plan / team_dispatch 由 root 问人），执行面**零卡**：
 //   - 授权面内 → 免审批放行（沙箱继续承担真实边界）；
 //   - 范围外（声明效果/可写根/逃逸/AlwaysAsk）→ **拒绝**，不再落审批卡；

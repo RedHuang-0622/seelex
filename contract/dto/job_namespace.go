@@ -8,10 +8,10 @@ import (
 // 作业句柄的**命名空间**（唯一一份定义）：句柄必须自证来源。
 //
 // 为什么需要它：本进程里**并存两张作业表**——backend/tool/registry 的后台作业表（`bash_bg` /
-// `read_batch` / `fork_subagents`）与 Seele `jobs.Manager` 的团队作业表（teammate，取回走
-// `jobs_manage`）。两张表各自维护自己的派发序号；句柄形状如果相同，同一个会话里就会同时
+// `read_batch` / `subagents_dispatch`）与 Seele `jobs.Manager` 的团队作业表（teammate，取回走
+// `subagents_*`）。两张表各自维护自己的派发序号；句柄形状如果相同，同一个会话里就会同时
 // 存在两条同名的句柄，于是**把 A 表的句柄交给 B 表的管理工具会静默命中一条无关作业**
-// （2026-10-15 审计 D1 的实测：leader 想停 teammate 的 `a5`，`bg_manage(op=done, handle=a5)`
+// （2026-10-15 审计 D1 的实测：leader 想停 teammate 的 `a5`，`job_*(op=done, handle=a5)`
 // 销掉的是一条无关的后台作业，返回还是"成功"）。
 //
 // 因此句柄文法固定为 `<token>-<seq>`，token 与表的出处一一对应；跨表调用由此**语法上
@@ -21,7 +21,7 @@ type JobNamespace string
 const (
 	// JobNamespaceToolJob = 后台**工具**作业：`bash_bg`（process）/ `read_batch`（inline）。
 	JobNamespaceToolJob JobNamespace = "bt"
-	// JobNamespaceSubagent = 后台**子代理**作业：`fork_subagents`（subagent）。
+	// JobNamespaceSubagent = 后台**子代理**作业：`subagents_dispatch`（subagent）。
 	JobNamespaceSubagent JobNamespace = "bs"
 	// JobNamespaceTeamwork = **团队**作业：teammate（Seele `jobs.Manager`；命名由 Seelex 侧
 	// 注入的 Namer 给出，见 seelebridge 的团队作业命名器）。

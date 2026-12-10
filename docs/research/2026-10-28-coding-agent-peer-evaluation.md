@@ -129,8 +129,8 @@ AGENTS/MEMORY/worktree/测试门禁工作；主要短板是模糊需求下的范
 
 4. **多 Agent 与后台作业**
 
-   `fork_subagents` 具有独立 Session、作用域、账号路由和 token budget；
-   teamwork 负责 leader/worker 作业；`bash_bg`、`read_batch`、`bg_manage`
+   `subagents_dispatch` 具有独立 Session、作用域、账号路由和 token budget；
+   teamwork 负责 leader/worker 作业；`bash_bg`、`read_batch`、`job_*`
    把分钟级任务从主回合中解耦。组合深度高于 Aider，也接近 Claude/Cursor 的
    subagent/background 路线。
 

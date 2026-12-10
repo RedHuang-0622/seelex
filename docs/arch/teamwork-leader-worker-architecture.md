@@ -14,19 +14,19 @@
 ## 0. 结论与已拍板决策
 
 **一句话**：把「团队 = 一排轮流发言的座位」换成「**团队 = 一个 leader + 一组可被派发/观察/终止的 worker 作业**」；
-把 Seelex 里已验证的**异步作业面**（子进程调用契约）**通用部分**（契约 + Manager + 管理工具 `jobs_manage`）**下沉为 Seele 原生 `jobs` 根能力**（派发侧 `bash_bg` 等仍留 Seelex）；
+把 Seelex 里已验证的**异步作业面**（子进程调用契约）**通用部分**（契约 + Manager + 管理工具 `subagents_*`）**下沉为 Seele 原生 `jobs` 根能力**（派发侧 `bash_bg` 等仍留 Seelex）；
 teamwork 的硬编排写进**独立存储 `moduleTeamwork`**，由 leader 掌控顺序、阻塞与里程碑。
 
 **已拍板（累计确认）**：
 
 | # | 决策 | 落点 |
 |---|---|---|
-| D1 | **`jobs` 契约 + Manager + `jobs_manage` 通用管理工具进 Seele**；**`Executor` 与派发侧产品工具（`bash_bg`/`read_batch`/`fork_subagents`）留 Seelex** | §2、§3 |
+| D1 | **`jobs` 契约 + Manager + `subagents_*` 通用管理工具进 Seele**；**`Executor` 与派发侧产品工具（`bash_bg`/`read_batch`/`subagents_dispatch`）留 Seelex** | §2、§3 |
 | D2 | **teammate = 长驻会话（一人一会话一 worktree）** | §4.2、§4.4 |
 | D3 | **硬编排用新存储 `moduleTeamwork`** | §4.6 |
 | D4 | **废弃旧顺序字段；顺序由 mainagent 掌控；goal 座位循环降级为 `jobs` 契约下的一种 Executor** —— **后半条已于 2026-10-03（阶段三 W3）修正为"整条退场"**：座位循环与 `KindSeat` Executor 都没有保留下来，goal 改由提示词驱动的 leader 派活 + 终态 gate 推进（见 §7 状态更新、§9、§11） | §4.6、§7、§9 |
 | D5 | **限制 teammate 人数** | §4.3 |
-| D6 | **teammate 的子代理：不设开关，硬移除 `fork_subagents`** | §4.3 |
+| D6 | **teammate 的子代理：不设开关，硬移除 `subagents_dispatch`** | §4.3 |
 | D7 | **teammate 生命周期结束（mainagent 判定）→ 释放 worktree + 删会话记录内容，保留 teammate 在线** | §4.4、§4.7 |
 | D8 | **一个 teammate = 一个角色，禁止重复角色** | §4.2 |
 | D9 | **版本/分支管理一律走 git，Seelex 不内置管理系统** | §4.7 |
@@ -63,13 +63,13 @@ teamwork 的硬编排写进**独立存储 `moduleTeamwork`**，由 leader 掌控
 ```text
 ┌───────────────────────── Seele（无产品语义）─────────────────────────┐
 │  jobs ← 新根能力：契约(Scope/Spec/Record/State/Handle/Executor/Sink)   │
-│         + Manager（作业表 / 状态机 / 四动作）+ jobs_manage 管理工具      │
+│         + Manager（作业表 / 状态机 / 四动作）+ subagents_* 管理工具      │
 │         + 权限 / 事件 / 作用域回收接线                                 │
 │  tools · tools/permission · session · workplan · event · agent（既有） │
 └──────────────────────────────────────────────────────────────────────┘
    ▲ 注册 Executor + 调用 Manager                边界门禁：jobs 不 import seelex
 ┌───────────────────────── Seelex（产品层）────────────────────────────┐
-│  派发侧工具（**留在 Seelex**）：bash_bg / read_batch / fork_subagents  │
+│  派发侧工具（**留在 Seelex**）：bash_bg / read_batch / subagents_dispatch  │
 │  Executor 实现：process(shell) / inline(读扇出) / worker(teammate 会话)│
 │                  / seat(goal 座位循环，D4 —— 已退场，见下)             │
 │  leader(主代理) + team plan(moduleTeamwork) + worktree(git) + 里程碑  │
@@ -80,16 +80,16 @@ teamwork 的硬编排写进**独立存储 `moduleTeamwork`**，由 leader 掌控
 > 与其注册（`SeatExecutor` / `SetSeatRoundRunner` / `RunSeat`）随座位循环一并删除；现行
 > Executor 只有 `process` / `inline` / `worker`。goal 的驱动见 §7 状态更新。
 
-**判据（D1 细化）**：「换个产品也成立、且与具体命令语义无关」的进 Seele——**契约 + Manager + `jobs_manage`（管理侧）**；
-「与具体产品命令/提示词语义绑定」的留 Seelex——**派发侧工具（`bash_bg`/`read_batch`/`fork_subagents`）与全部 Executor**。
+**判据（D1 细化）**：「换个产品也成立、且与具体命令语义无关」的进 Seele——**契约 + Manager + `subagents_*`（管理侧）**；
+「与具体产品命令/提示词语义绑定」的留 Seelex——**派发侧工具（`bash_bg`/`read_batch`/`subagents_dispatch`）与全部 Executor**。
 即 **管理侧通用、派发侧产品化**。`jobs` **禁止** import 任何 seelex 包（边界门禁）。
 
 ---
 
 ## 3. Seele `jobs` 详细设计（契约 + 管理器 + 通用管理工具）
 
-> **边界**：Seele 只提供**契约**与**契约默认需要的方法**（Manager 四动作 + `jobs_manage`）；
-> `bash_bg` / `read_batch` / `fork_subagents` 的**实现仍在 Seelex**，它们只是 `jobs.Manager` 的调用方。
+> **边界**：Seele 只提供**契约**与**契约默认需要的方法**（Manager 四动作 + `subagents_*`）；
+> `bash_bg` / `read_batch` / `subagents_dispatch` 的**实现仍在 Seelex**，它们只是 `jobs.Manager` 的调用方。
 > 这样 Seele 侧零产品语义，Seelex 侧保留命令/提示词的全部控制权。
 
 ### 3.1 契约
@@ -197,8 +197,8 @@ jobs/
   executor.go   # Executor/Sink 契约
   options.go    # Option/Limits
   events.go     # 事件与信号口
-  builtin/      # 管理侧通用工具：jobs_manage（observe/fetch/kill/done）
-                # 注意：派发侧（bash_bg/read_batch/fork_subagents）不在 Seele，见 §2/§4
+  builtin/      # 管理侧通用工具：subagents_*（observe/fetch/kill/done）
+                # 注意：派发侧（bash_bg/read_batch/subagents_dispatch）不在 Seele，见 §2/§4
   README.md
 ```
 
@@ -232,7 +232,7 @@ jobs/
 | 约束 | 设计 | 落点 |
 |---|---|---|
 | **人数上限** | `limits.team.max_teammates`（配置；默认取与 `ResidentSessionLimit` 同量级，建议 **6**）。超限的 `team_dispatch`/`team_plan` **显式拒绝**（不静默排队） | `backend/limit/limits.go`（新增 `TeamLimits` 块）+ 计划校验 |
-| **子代理策略** | **不设开关：teammate 工具面直接不注册 `fork_subagents`（硬移除）**。理由：① 一角色一 teammate 已定，嵌套子代理会**绕过人数上限**；② teammate 绑 worktree，子代理会派生更多 worktree——**生命周期说不清就会留下删不干净的 worktree 与孤儿作业**；③ 需要并行广度时，正确做法是 **leader 多派几个 teammate**，而不是让 teammate 再分叉 | teammate 工具面装配（`backend/tool/registry` 装配点） |
+| **子代理策略** | **不设开关：teammate 工具面直接不注册 `subagents_dispatch`（硬移除）**。理由：① 一角色一 teammate 已定，嵌套子代理会**绕过人数上限**；② teammate 绑 worktree，子代理会派生更多 worktree——**生命周期说不清就会留下删不干净的 worktree 与孤儿作业**；③ 需要并行广度时，正确做法是 **leader 多派几个 teammate**，而不是让 teammate 再分叉 | teammate 工具面装配（`backend/tool/registry` 装配点） |
 
 > 与在途上限的关系：`jobs` 的在途上限（现 32）是框架级兜底；**团队人数上限是产品级约束，必须先于框架兜底生效**（否则"限制"形同虚设）。
 > worktree 数量因此被 teammate 数量封顶（无子代理 ⇒ 无孙 worktree），再叠加 `team_retire` 即释放（§4.4），不会累积残留。
@@ -260,7 +260,7 @@ leader 判定某 teammate 的一轮任务结束 → `team_retire(role)`，**顺�
 | `team_work` | 给**当前这一步**排活（一次只排一个里程碑；依赖未完成的里程碑拒收） | `milestone, items[]`（`{id, role, name, description, goal, depends_on}`） |
 | `team_item` | 调整**尚未开始**的工作项（已开始/已结束是既定事实） | `id, role?, name?, description?, goal?, depends_on?` |
 | `team_dispatch` | 派发**一个工作项**（→ `jobs.Dispatch`，带 `Scope{Session, Subject:"emp_<role>"}` + `Node`=工作项 id），拿 handle **不等待** | `item`（或旧的 `role, goal`） |
-| `jobs_manage` | 观察/取回/终止/销项（Seele 通用工具，D1） | `op, handle` |
+| `subagents_*` | 观察/取回/终止/销项（Seele 通用工具，D1） | `op, handle` |
 | `team_context` | **只读**看成员工作上下文（非消费读：不派发、不回收、不销项） | `roles[], include_body, max_bytes` |
 | `team_items` | 读回全部工作项（状态 / 归属 / 依赖 / 这件事的 Session 与 worktree / 是否可重派） | 无 |
 | `team_accept` | 验收通过：工作项 → done，**并结束这件事的执行隔离**（释放 worktree + 清会话），同时打开下游依赖闸门 | `id, note` |
@@ -313,7 +313,7 @@ leader 判定某 teammate 的一轮任务结束 → `team_retire(role)`，**顺�
 - **派发即鉴权**：`team_dispatch` / `bash_bg` 等派发侧工具带 `ToolMeta.Bits`，中间件分发前判定（`docs/arch/agent-permission-subjects.md`）。
 - **执行体以主体运行**：worker 回合起手放 `emp_<role>` 主体；该回合工具面按角色权责收窄。
 - **评审者"牙齿"**：review worker 给**只读 + 受限执行位**（能跑 test/lint/编译，不能改代码）——把裁决从"观点"变"证据"（对齐 MAST `task verification`）。
-- **teammate 工具面裁剪**：worker 首轮即排除 `fork_subagents`（D6，硬移除）与不该有的写位。
+- **teammate 工具面裁剪**：worker 首轮即排除 `subagents_dispatch`（D6，硬移除）与不该有的写位。
 
 ---
 
@@ -368,9 +368,9 @@ leader 判定某 teammate 的一轮任务结束 → `team_retire(role)`，**顺�
 
 > 每期**独立可验证**；纪律：**先建新面、后撤旧面**；每步跑 `go build ./...`、`go vet ./...`、`go test ./... -count=1`（含 `-tags "gui,desktop,production"`）。
 
-### M0 — Seele `jobs` 根能力（框架：契约 + Manager + `jobs_manage`）
+### M0 — Seele `jobs` 根能力（框架：契约 + Manager + `subagents_*`）
 - **目标**：作业契约/管理器/管理工具进 Seele；行为与 seelex 现有异步面**逐字节对齐**。**`bash_bg` 等派发侧实现不动**（D1）。
-- **交付物**：`G:\program\go\seele\jobs\{job,manager,executor,options,events}.go` + `jobs/builtin/`（`jobs_manage`）+ `jobs/README.md` + `docs/arch/1x-jobs-contracts.md`；
+- **交付物**：`G:\program\go\seele\jobs\{job,manager,executor,options,events}.go` + `jobs/builtin/`（`subagents_*`）+ `jobs/README.md` + `docs/arch/1x-jobs-contracts.md`；
   Seelex：`go.mod` 加 replace；`backend/tool/registry/*` 的**记录/状态机**迁到 `jobs.Manager`（`Scope{Session,Subject}` 与既有 `SessionID` 逐位对齐；**派发工具签名与语义不变**）；`process`/`inline` Executor 落地。
 - **触碰面**：`G:\program\go\seele\jobs\**`、`backend/tool/registry/{job_*,async_*}.go`、`backend/limit/limits.go`（`AsyncExec` 保留）。
 - **验收**：seelex 既有 `async_*_test.go` + `job_contract_test.go` 全绿（`bash_bg`/`read_batch`/`job_manage` 行为不变，含 `TestCloseSessionAsyncKillsOnlyOwnSession`）；Seele `go test ./... -count=1 -timeout 300s` + `go vet ./...` + `go build ./...` 绿；`jobs` 无 seelex import。
@@ -379,8 +379,8 @@ leader 判定某 teammate 的一轮任务结束 → `team_retire(role)`，**顺�
 ### M1 — worker Executor + worktree（teammate 上线）
 - **目标**：`KindWorker` = 在角色会话跑限量回合；teammate 绑 worktree + `emp_<role>`；人数上限与子代理策略生效。
 - **交付物**：`seelebridge` worker Executor（`runtime_role_turn.go` 升格）；worktree 绑定/释放（复用 `backend/tool/worktree`，git）；
-  `limits.team.max_teammates`（默认 6）；teammate 工具面**移除 `fork_subagents`（无开关）**。
-- **验收**：能派发/观察/取回/终止一个 teammate 作业；`Reclaim(Scope{Session,Subject})` 只杀该 teammate 而不动同会话其他作业；worktree 创建与释放（git）；越权工具被拒；**超员被拒**；**重复角色被拒**；teammate 工具面**不存在** `fork_subagents`（连开关都没有）。
+  `limits.team.max_teammates`（默认 6）；teammate 工具面**移除 `subagents_dispatch`（无开关）**。
+- **验收**：能派发/观察/取回/终止一个 teammate 作业；`Reclaim(Scope{Session,Subject})` 只杀该 teammate 而不动同会话其他作业；worktree 创建与释放（git）；越权工具被拒；**超员被拒**；**重复角色被拒**；teammate 工具面**不存在** `subagents_dispatch`（连开关都没有）。
 - **退出判据**：单个 teammate 端到端跑通（干净上下文 + worktree 落痕）。
 
 ### M2 — team plan 存储 + leader 工具面 + 提示词 + goal 座位降级
@@ -433,9 +433,9 @@ leader 判定某 teammate 的一轮任务结束 → `team_retire(role)`，**顺�
 ## 10. 已决决策 + 剩余待议
 
 **本轮新增已决（承上）**：
-- **D6 收紧**：`teammate_subagents` **不保留任何开关** —— teammate 工具面硬移除 `fork_subagents`（理由见 §4.3）。
+- **D6 收紧**：`teammate_subagents` **不保留任何开关** —— teammate 工具面硬移除 `subagents_dispatch`（理由见 §4.3）。
 - **D7 补充**：`team_retire` 四步固定（回收作业 → **释放 worktree** → 清会话内容 → 保在线，§4.4）。
-- **D1 细化**：`bash_bg` **不搬 Seele**，仍由 Seelex 实现；Seele 只提供契约与默认需要的管理方法（`jobs_manage`）。
+- **D1 细化**：`bash_bg` **不搬 Seele**，仍由 Seelex 实现；Seele 只提供契约与默认需要的管理方法（`subagents_*`）。
 - **D10（O3 落定）**：job 作用域 = `Scope{Session, Subject}` **两个并列字段**，不拼字符串；见 §10.1。
 
 **本轮拍定（原「剩余待议」两条，现为 D11/D12）**：
@@ -488,17 +488,17 @@ O4 plan/stage id（脱离会话生命周期；`bash_bg` 这种非 teamwork 场�
 
 | 里程碑 | 状态 | 落点 |
 |---|---|---|
-| M0 Seele `jobs` 根能力 | **已实现** | `Seele/jobs/{job,manager,executor,options,output}.go` + `jobs/builtin`（`jobs_manage`）+ `jobs/README.md` + `Seele/docs/arch/16-jobs-contracts.md`；不变式 I-1..I-7 逐条有用例（含去重、跨作用域拒绝、两档 Snapshot/Reclaim、硬上限 124 / 被杀 137 / panic 收尾、输出封顶不改判终态） |
+| M0 Seele `jobs` 根能力 | **已实现** | `Seele/jobs/{job,manager,executor,options,output}.go` + `jobs/builtin`（`subagents_*`）+ `jobs/README.md` + `Seele/docs/arch/16-jobs-contracts.md`；不变式 I-1..I-7 逐条有用例（含去重、跨作用域拒绝、两档 Snapshot/Reclaim、硬上限 124 / 被杀 137 / panic 收尾、输出封顶不改判终态） |
 | M0 Seelex `go.mod` replace | **已实现（临时）** | `replace github.com/RedHuang-0622/Seele => G:/Program/go/seele`，`go work vendor` 已重生成 vendor；Seele 打 tag 发布 `jobs` 后即删除 |
 | M0 旧异步面迁到 `jobs.Manager` | **受阻（证据见 §12）** | `backend/tool/registry/{async_exec,async_run,async_probe,job_contract}.go` 仍是旧实现。**派发工具签名与语义未动**（`bash_bg`/`read_batch`/`job_manage` 行为零变化）；本轮只做了阻塞分析与文档，**未改任何生产代码**。§12 给出逐条实证：在「既有 `async_*_test.go` 一字不改」+「Seele `jobs` 契约冻结」两条硬约束下，忠实的门面化无法落地（能绕的几条，绕法就是把状态机在 Seelex 侧原样留一份，迁移变成名义上的） |
 | M1 worker Executor | **已实现（`KindSeat` 已于 2026-10-03 W3 退场）** | `backend/multiagent/teamwork/executor.go`：`KindWorker`（`KindSeat` 已删除）；载荷 `WorkerRequest` 既是 `jobs.Spec.Payload` 又是执行体入参；生产实现 = `Runtime.RunWorker`（角色会话里跑一轮有界回合，起手绑工作区/带 `emp_<role>` 权责） |
 | M1 worktree 绑定 / 释放 | **已实现** | `Runtime.ReleaseWorkspace` 接 `backend/tool/worktree`（脏工作区按 `ErrUncommittedChanges` 语义报错、不静默丢弃；`CleanupWorktree` 走 git；无现场幂等）；`Runtime.bindWorkerProjectRoot` 优先绑 worktree、缺失回退主工作区 |
 | M1 人数上限 | **已实现** | `limit.TeamLimits`（默认 6）+ `config/seelex.yaml` 的 `limits.team.max_teammates` + 两道拒绝（计划校验 + 派发闸门）；组合根经 `Runtime.SetTeamworkBackend` 注入 |
-| M1 teammate 工具面移除 `fork_subagents` | **已实现** | `backend/engine/assemble/runtime_role_turn.go` 的 `teammateAgent`/`teammateToolFace`（硬移除：可见面剔除 + 派发口拒绝），`newRoleEngine` 装配点用 `teammateToolFace(r.agt)`；`runtime_role_face_test.go` 钉住（含"装配点确实用它"） |
+| M1 teammate 工具面移除 `subagents_dispatch` | **已实现** | `backend/engine/assemble/runtime_role_turn.go` 的 `teammateAgent`/`teammateToolFace`（硬移除：可见面剔除 + 派发口拒绝），`newRoleEngine` 装配点用 `teammateToolFace(r.agt)`；`runtime_role_face_test.go` 钉住（含"装配点确实用它"） |
 | M2 `moduleTeamwork` 存储 | **已实现（M10 直接注入）** | `store/teamwork.Store` 拥有计划 head、审计与绑定流水；组合根经 `store.Stores.Teamwork` 注入消费方端口，不再调用 `Router.TeamworkFor` |
 | M2 plan schema + 校验 | **已实现** | `store.ValidateTeamworkPlan`：一角色一 teammate、禁内置角色、人数上限、阶段 id 唯一、`depends_on` 无环（Kahn）、里程碑引用存在 |
 | M2 `events.jsonl` 审计面（D12） | **已实现** | `AppendTeamworkEvent` / `ReadTeamworkEvents`（只追加、残尾容错）；`Coordinator` 写 `plan / dispatch / join / milestone / retire` 五类事实 |
-| M2 leader 六件套工具 | **已实现** | `backend/engine/assemble/runtime_teamwork.go` 的 `team_plan/team_dispatch/team_join/team_milestone/team_retire` 经 `r.RegisterTool` 注册（`RegisterBuiltins` + `SetTeamworkBackend`），`jobs_manage` 由 `jobs/builtin` 提供；路由组表已分封（`team_*` → ctl、`jobs_manage` → rw）。**leader 提示词** = `plugins/default/teamwork/SKILL.md`（`$teamwork`）。组合根接线见 `wiring/bootstrap` 的 `Runtime.SetTeamworkBackend`；持久面由 `store.Stores.Teamwork` 直接注入 |
+| M2 leader 六件套工具 | **已实现** | `backend/engine/assemble/runtime_teamwork.go` 的 `team_plan/team_dispatch/team_join/team_milestone/team_retire` 经 `r.RegisterTool` 注册（`RegisterBuiltins` + `SetTeamworkBackend`），`subagents_*` 由 `jobs/builtin` 提供；路由组表已分封（`team_*` → ctl、`subagents_*` → rw）。**leader 提示词** = `plugins/default/teamwork/SKILL.md`（`$teamwork`）。组合根接线见 `wiring/bootstrap` 的 `Runtime.SetTeamworkBackend`；持久面由 `store.Stores.Teamwork` 直接注入 |
 | M2 goal 座位降级 `KindSeat` | **已退场（2026-10-03 阶段三 W3；被"提示词驱动的 leader 派活 + 终态 goal gate"替代）** | **以下为退场前的实现快照（历史，不再描述现状）**：**派发侧**端口 = `application/core/goal_coordinator.go` 的 `SeatJobs`（`DispatchSeat` / `JoinSeat`；终态读数 `dto.SeatJobOutcome`），经 `goalCoordinatorDeps.SeatJobs` 注入、由 `service_assembler.go` 的 `assembler.deps.Runtime.(SeatJobs)`（+ 装配探针 `SeatJobsAssembled`）探测；**执行侧**端口 = `seelebridge/teamwork.SeatRoundRunner`（`Runtime.SetSeatRoundRunner`，组合根 `main.go` 在 `initApplication` 之后传入 application 侧实现者 `Service.RunSeatRound`）。座位循环正文**唯一**（`goalCoordinator.runSeatRound`，作业执行体与同步降级路径共用）：`advanceAfterChat` 逃生记账之后——装配了作业面 → `DispatchSeat` → 有界（默认 5 分钟）`JoinSeat`，终态非 done ⇒ `Summary` 走与 `gov.Next` 同一条登记路径进 `RoundError`；未装配（端口 nil / 作业面未装配）⇒ 现状同步循环，行为一字不变。注册：`Runtime.SetTeamworkBackend` 的 `jobs.New` 补 `teamwork.SeatExecutor(r)`（作业 `Scope{Session}`、`Description` 为治理行标题）；会话归属与本轮正文走**载荷**（`SeatRequest.SessionID/Detail`），不依赖作业 ctx（由 `jobs.Manager` 从 `Background` 派生）。退场记录见 [`../devlog/2026-10-03-seat-rotation-retired.md`](../devlog/2026-10-03-seat-rotation-retired.md) |
 | M3 `team_retire` 四步 | **已实现（2026-10-02 收窄：不再回收作业）** | `Coordinator.Retire` = `retireSteps(reclaim=false)`：释放 worktree → 清会话内容 → 保在线；**不回收作业**（"谁还在跑"留到整队收口）。四步实现只有一份，`Close` 以 `reclaim=true` 复用同一函数；端口缺失时**显式报错**；生产实现 = `Runtime.ReleaseWorkspace` + `Runtime.ResetSession` |
 | 阶段四 S1–S3 看板接线 | **已实现** | `dto.TeamworkBoardView`（+ `max_members` / `stale` / `recovered` / 收口三字段）→ `Runtime.TeamworkBoardSnapshot` → `contract.TeamworkBoardProjection` → `SessionRuntime.TeamworkBoard` → GUI `renderTeam` / TUI `teamPanelLines`；契约 [`team-board-gui-tui-contract.md`](team-board-gui-tui-contract.md)、存档面 [`session-board-metadata-lifecycle.md`](session-board-metadata-lifecycle.md) |
@@ -514,7 +514,7 @@ O4 plan/stage id（脱离会话生命周期；`bash_bg` 这种非 teamwork 场�
 | M4 清场 | **已收口（2026-10-15，A04/A15）**——原状态列的 2026-10-01"待做"已不成立，§9 表各行已按事后事实更新 | §9 清单的**引用事实与退场条件**见 [`../devlog/2026-10-01-deadcode-inventory.md`](../devlog/2026-10-01-deadcode-inventory.md)：六条候选里只有 `TurnScheduler` 的 `Next/Request/Remove/Restore` 是 `test-only`（删它同时是改规格，要连带改 `scheduler_wiring_test.go` 与 README），其余五条都 `blocked`——`newGovernor`/`seatPlan`/`NewAdvisorSeat` 仍是座位循环正文（`runSeatRound`）的唯一座位派生来源、`teamRoleSeatsFor`/`RoleTurnPort` 仍有生产消费者、`order_policy/order_roles` 被席位环与前端 `team.set_order`（员工栏「摘除」时提交整张顺序表）共同消费。**已做的三步标注/清理**：① 2026-10-01 `order_policy` 在 `dto`（GoDoc）、`application/core/agentteam/README.md` 与 GUI 里标注为历史字段（字段本体、落盘取值与 `order_roles` 一字未动，退场条件仍 blocked），见 [`../devlog/2026-10-01-teamwork-legacy-order-fields.md`](../devlog/2026-10-01-teamwork-legacy-order-fields.md)；② 同日**删除内置形态目录**（`agentteam/presets.go` 与全部配套入口）——它不属于 §9 六条，但同属"旧面"，且 `goal` 上线自动装配团队会**整份替换掉会话已有的团队**（事故，不是自动化），见 [`../devlog/2026-10-01-no-builtin-team-shapes.md`](../devlog/2026-10-01-no-builtin-team-shapes.md)；③ 同日 **GUI 侧撤掉全部人工编排**（团队形态 chip / 顺序策略 / 拖拽调序 / 位置列一并退场，"次序 = 登记先后"落进面板与文档），见 [`../devlog/2026-10-01-team-panel-no-shapes.md`](../devlog/2026-10-01-team-panel-no-shapes.md)；④ 同日 **#1/#6 的员工执行面整条退场**（M2 的 `KindSeat` 已接管座位循环，员工干活改由 leader 派 worker 作业，退场条件「先建新面、后撤旧面」成立）：`RoleSeat` 只留 `RoleName`/`RoleKind`、`roleTurnSeat`/`newRoleTurnSeat`/`roleTurnNote`/`withRoleTurnInput`/`RoleTurnRunner`/`goalCoordinatorDeps.RoleTurnFor`/`application/core/role_turn.go` 与跨层的 `contract.RoleTurnPort`+`deps.RoleTurn`+`dto.RoleTurnRequest/RoleTurnOutcome`+`Runtime.RunRoleTurn` 一并删除（`runRoleRound` 保留——worker 作业与 ADVISOR 评审仍共用它），见 [`../devlog/2026-10-01-seat-employee-face-retired.md`](../devlog/2026-10-01-seat-employee-face-retired.md)；⑤ 同日 **#3 的 `TurnScheduler` 无消费者接口退场**：channel 投递（`Requests`/`Request`/`Next`）、顺序编辑三件（`Move`/`Remove`/`Restore`）、只读 getter `Prefix`，连同只服务它们的 `requests` 通道、`RuntimeOptions.Buffer`、`TurnRequest.RoundID` 与 `orderLocked`/`indexOfRole`；`scheduler_wiring_test.go` 的声明按事实改写并新增"退场必须被记下来"，见 [`../devlog/2026-10-01-turn-rotation-retired.md`](../devlog/2026-10-01-turn-rotation-retired.md)；⑥ 2026-10-03 **goal 席位轮转整条退场**（阶段三 W3）：goal 的驱动从"座位环"换成**提示词驱动的 leader 派活**，`application/core/govern`（整包）/ `goal/adapter.go` / 座位作业面 `jobs.KindSeat`（`SeatExecutor`/`SetSeatRoundRunner`/`RunSeat`…）/ headless `goal_gov_*` / 只读视图的 `Round`·`RoundLimit`·`CurrentSeat`·`Broken`·`BreakReason`·`RoundError` 一并删除；保留 `Controller` + 终态 gate + 逃生，见 [`../devlog/2026-10-03-seat-rotation-retired.md`](../devlog/2026-10-03-seat-rotation-retired.md) |
 
 **结论**：作业面（Seele `jobs`）与 teamwork 的**编排面 / 存储面 / 生命周期 / 工具面接线**已落地并有回归；
-`fork_subagents` 硬移除与 leader 提示词亦已就位。
+`subagents_dispatch` 硬移除与 leader 提示词亦已就位。
 
 > **2026-10-15（A15）更正**：本节原先把"**goal 座位循环降级为 `jobs.KindSeat` 执行体**"写成 M2 的既成事实——
 > 该方案**已于 2026-10-03（阶段三 W3）整条退场**，`KindSeat` 从未留在现行产品里（见 §7 状态更新、§9 表与

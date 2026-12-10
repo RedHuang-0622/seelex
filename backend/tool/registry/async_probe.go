@@ -15,7 +15,7 @@ import (
 // 后台命令的轮询型执行域·实时探针：把登记表里的一次执行采样成"能看懂的一眼"，
 // 供工作表格投影（application/assembly/work_table_async.go）消费。
 //
-// 探针和取回（bg_manage(op=fetch)）是两回事，别混：
+// 探针和取回（job_output(handle, consume=true)）是两回事，别混：
 //   - fetch 推进游标、把**新增字节**交给模型，一次一问一答，花一轮往返；
 //   - 探针不推进游标、不进上下文，只回答"此刻它在不在动、动到哪一行"，
 //     由派发/终态/新字节三类信号驱动（见 asyncRegistry.Events / noteOutput）。
@@ -113,7 +113,7 @@ func (r *Router) AsyncRunEvents() <-chan struct{} {
 
 // AsyncOutputTail 返回某句柄输出文件末尾的有界窗口（详情弹窗的实时输出读口）。
 //
-// 三个"不"：不推进游标（取回语义只属于 bg_manage(op=fetch)）、不消费输出（同一段
+// 三个"不"：不推进游标（取回语义只属于 job_output(handle, consume=true)）、不消费输出（同一段
 // 正文可以被拉很多次）、不进模型上下文（正文只上 GUI）。句柄不在册时 Found=false。
 // maxBytes 由调用方钳制（这里只兜 <=0 的无效值），窗口落在文件末尾。
 func (r *Router) AsyncOutputTail(handle string, maxBytes int) dto.AsyncOutputTail {

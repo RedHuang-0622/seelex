@@ -1,6 +1,6 @@
 package registry
 
-// job_range.go —— `bg_manage(op=fetch)` 的**区间读**面（P3）。
+// job_range.go —— `job_output(handle, consume=true)` 的**区间读**面（P3）。
 //
 // 为什么需要它与既有的 fetch 并存：既有 fetch 是**消费式增量**（`advanceTail` 推游标、
 // 取过的字节不再给），这对"看看它现在跑到哪"是对的；但主 agent 想**完整读回**一份产出
@@ -35,21 +35,21 @@ func (m *jobManager) FetchRange(ctx context.Context, sessionID string, handle Jo
 	if !ok {
 		if state, retired := m.router.async.retiredState(handle.Handle); retired {
 			return nil, fmt.Errorf(
-				"bg_manage: 句柄 %q 已销项（终态 %s）；销项之后的产出请在销项前读回", handle.Handle, state)
+				"job: 句柄 %q 已销项（终态 %s）；销项之后的产出请在销项前读回", handle.Handle, state)
 		}
-		return nil, fmt.Errorf("bg_manage: 未知句柄 %q（句柄只在本次会话的登记表里有效）", handle.Handle)
+		return nil, fmt.Errorf("job: 未知句柄 %q（句柄只在本次会话的登记表里有效）", handle.Handle)
 	}
 	if run.sessionID != sessionID {
-		return nil, fmt.Errorf("bg_manage: 句柄 %q 不属于本会话", handle.Handle)
+		return nil, fmt.Errorf("job: 句柄 %q 不属于本会话", handle.Handle)
 	}
 	path := run.logPath
 	if path == "" {
-		return nil, fmt.Errorf("bg_manage: 句柄 %q 没有产出文件（这类作业不落文件）", handle.Handle)
+		return nil, fmt.Errorf("job: 句柄 %q 没有产出文件（这类作业不落文件）", handle.Handle)
 	}
 
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, fmt.Errorf("bg_manage: 读产出文件失败: %w", err)
+		return nil, fmt.Errorf("job: 读产出文件失败: %w", err)
 	}
 	total := info.Size()
 	offset := handle.Offset
@@ -73,7 +73,7 @@ func (m *jobManager) FetchRange(ctx context.Context, sessionID string, handle Jo
 	}
 	text, err := readFileRange(path, offset, want)
 	if err != nil {
-		return nil, fmt.Errorf("bg_manage: 读产出区间失败: %w", err)
+		return nil, fmt.Errorf("job: 读产出区间失败: %w", err)
 	}
 	next := offset + int64(len(text))
 	status, hint := asyncStatusForRun(run)

@@ -12,18 +12,18 @@ import (
 	seetelemetry "github.com/RedHuang-0622/seelex/internal/telemetry"
 )
 
-func TestSubagentManageSchemaNonBlockingAndCrossTableRejection(t *testing.T) {
-	props, ok := subagentManageSchema()["properties"].(map[string]interface{})
+func TestSubagentsSchemaNonBlockingAndCrossTableRejection(t *testing.T) {
+	props, ok := subagentsListSchema()["properties"].(map[string]interface{})
 	if !ok {
-		t.Fatal("subagent_manage schema missing properties")
+		t.Fatal("subagents_list schema missing properties")
 	}
 	if _, exists := props["wait_ms"]; exists {
-		t.Fatal("subagent_manage schema must not expose blocking wait_ms")
+		t.Fatal("subagents_list schema must not expose blocking wait_ms")
 	}
-	desc := subagentManageDescription()
-	for _, needle := range []string{"non-blocking", "review", "subagent_accept", "bg_job_manage"} {
+	desc := subagentsListDescription()
+	for _, needle := range []string{"never waits", "read-only", "interrupted"} {
 		if !strings.Contains(desc, needle) {
-			t.Fatalf("subagent_manage description %q missing %q", desc, needle)
+			t.Fatalf("subagents_list description %q missing %q", desc, needle)
 		}
 	}
 
@@ -33,16 +33,16 @@ func TestSubagentManageSchemaNonBlockingAndCrossTableRejection(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = mgr.Close(context.Background()) })
 
-	_, err = executeSubagentManage(context.Background(), mgr, nil, `{"op":"fetch","handle":"bt-2"}`)
+	_, err = executeSubagentManage(context.Background(), mgr, nil, subagentManageHooks{}, `{"op":"fetch","handle":"bt-2"}`)
 	if err == nil {
-		t.Fatal("expected cross-table error when passing bt-2 to subagent_manage")
+		t.Fatal("expected cross-table error when passing bt-2 to the subagents management surface")
 	}
-	if !strings.Contains(err.Error(), "does not belong to subagent table") || !strings.Contains(err.Error(), "bg_job_manage") {
-		t.Fatalf("cross-table error %q must identify wrong table and point to bg_job_manage", err.Error())
+	if !strings.Contains(err.Error(), "does not belong to subagent table") || !strings.Contains(err.Error(), "job_*") {
+		t.Fatalf("cross-table error %q must identify wrong table and point to job_*", err.Error())
 	}
 }
 
-func TestSubagentManageUnifiesTeamworkAndForkSubagentHandles(t *testing.T) {
+func TestSubagentsVerbsUnifyTeamworkAndForkSubagentHandles(t *testing.T) {
 	r := newTestRuntime(t)
 	defer r.Shutdown()
 	r.limits.AsyncExec.Enabled = true
@@ -67,7 +67,7 @@ func TestSubagentManageUnifiesTeamworkAndForkSubagentHandles(t *testing.T) {
 	}
 	r.scopedTools.CompleteJob(bsHandle, dto.AsyncStateDone)
 
-	// 2. Register a running fork subagent job (bs-*) to test kill + done.
+	// 2. Register a running fork subagent job (bs-*) to test kill + settle.
 	killed := false
 	bsRunning, err := r.scopedTools.AddSubagentJob(toolreg.JobSpec{
 		SessionID: "s-unify",
@@ -89,14 +89,14 @@ func TestSubagentManageUnifiesTeamworkAndForkSubagentHandles(t *testing.T) {
 	}
 	bteamHandle := string(bteamHandleObj)
 
-	// 4. op=observe with no handle lists BOTH bteam-* and bs-* jobs.
-	obsAllRaw, err := r.Agent().DirectDispatch(ctx, SubagentManageToolName, `{"op":"observe"}`)
+	// 4. subagents_list with no handle lists BOTH bteam-* and bs-* jobs.
+	obsAllRaw, err := r.Agent().DirectDispatch(ctx, SubagentsListToolName, `{}`)
 	if err != nil {
-		t.Fatalf("subagent_manage observe all: %v", err)
+		t.Fatalf("subagents_list all: %v", err)
 	}
 	var obsAll subagentManageResponse
 	if err := json.Unmarshal([]byte(obsAllRaw), &obsAll); err != nil {
-		t.Fatalf("unmarshal observe all: %v (%q)", err, obsAllRaw)
+		t.Fatalf("unmarshal list all: %v (%q)", err, obsAllRaw)
 	}
 	foundBteam, foundBs := false, false
 	for _, j := range obsAll.Jobs {
@@ -108,37 +108,37 @@ func TestSubagentManageUnifiesTeamworkAndForkSubagentHandles(t *testing.T) {
 		}
 	}
 	if !foundBteam || !foundBs {
-		t.Fatalf("observe all must include both bteam (%s=%v) and bs (%s=%v): %+v",
+		t.Fatalf("list all must include both bteam (%s=%v) and bs (%s=%v): %+v",
 			bteamHandle, foundBteam, bsHandle, foundBs, obsAll.Jobs)
 	}
 
-	// 5. op=observe on bs-* handle succeeds.
-	obsBsRaw, err := r.Agent().DirectDispatch(ctx, SubagentManageToolName, `{"op":"observe","handle":"`+bsHandle+`"}`)
+	// 5. subagents_output with consume=false on a bs-* handle peeks without retiring.
+	obsBsRaw, err := r.Agent().DirectDispatch(ctx, SubagentsOutputToolName, `{"handle":"`+bsHandle+`"}`)
 	if err != nil {
-		t.Fatalf("subagent_manage observe %s: %v", bsHandle, err)
+		t.Fatalf("subagents_output %s: %v", bsHandle, err)
 	}
 	if !strings.Contains(obsBsRaw, bsHandle) {
-		t.Fatalf("observe %s missing handle: %q", bsHandle, obsBsRaw)
+		t.Fatalf("subagents_output %s missing handle: %q", bsHandle, obsBsRaw)
 	}
 
-	// 6. op=fetch on bs-* handle returns output and retires terminal job.
-	fetchBsRaw, err := r.Agent().DirectDispatch(ctx, SubagentManageToolName, `{"op":"fetch","handle":"`+bsHandle+`"}`)
+	// 6. subagents_output with consume=true returns output and retires terminal job.
+	fetchBsRaw, err := r.Agent().DirectDispatch(ctx, SubagentsOutputToolName, `{"handle":"`+bsHandle+`","consume":true}`)
 	if err != nil {
-		t.Fatalf("subagent_manage fetch %s: %v", bsHandle, err)
+		t.Fatalf("subagents_output consume %s: %v", bsHandle, err)
 	}
 	if !strings.Contains(fetchBsRaw, "fork audit findings") {
-		t.Fatalf("fetch %s missing output: %q", bsHandle, fetchBsRaw)
+		t.Fatalf("subagents_output %s missing output: %q", bsHandle, fetchBsRaw)
 	}
 
-	// 7. op=kill on running bs-* cancels it; then CompleteJob + op=done retires it.
-	if _, err := r.Agent().DirectDispatch(ctx, SubagentManageToolName, `{"op":"kill","handle":"`+bsRunning+`"}`); err != nil {
-		t.Fatalf("subagent_manage kill %s: %v", bsRunning, err)
+	// 7. subagents_kill on running bs-* cancels it; subagents_settle then retires it.
+	if _, err := r.Agent().DirectDispatch(ctx, SubagentsKillToolName, `{"handle":"`+bsRunning+`"}`); err != nil {
+		t.Fatalf("subagents_kill %s: %v", bsRunning, err)
 	}
 	if !killed {
 		t.Fatalf("kill %s did not invoke cancel func", bsRunning)
 	}
 	r.scopedTools.CompleteJob(bsRunning, dto.AsyncStateKilled)
-	if _, err := r.Agent().DirectDispatch(ctx, SubagentManageToolName, `{"op":"done","handle":"`+bsRunning+`"}`); err != nil {
-		t.Fatalf("subagent_manage done %s: %v", bsRunning, err)
+	if _, err := r.Agent().DirectDispatch(ctx, SubagentsSettleToolName, `{"handle":"`+bsRunning+`"}`); err != nil {
+		t.Fatalf("subagents_settle %s: %v", bsRunning, err)
 	}
 }

@@ -59,7 +59,7 @@ Milestone 1 ──屏障──▶ Milestone 2 ──▶ …
 - `team_context` 是**非消费读**（`Peek`，游标不推进）。注意：`team_join` 走的是
   `jobs.Observe`，**"Peek 语义"的真身在 `team_context` 而不是 `team_join`**——SKILL 里
   把两者写在一起容易误读。
-- teammate 工具面**硬移除 `fork_subagents`**（`runtime_role_turn.go` 里同时过滤 `VisibleTools`
+- teammate 工具面**硬移除 `subagents_dispatch`**（`runtime_role_turn.go` 里同时过滤 `VisibleTools`
   与在 Dispatch 处直接拒绝）；理由：防绕过 `max_teammates` 与孙级 worktree。
 
 ### 1.3 持久面（三份文件，都在会话目录内）
@@ -128,7 +128,7 @@ pending ──DispatchItem──▶ running ──SettleWorkItem──▶ review
 - 顺序只进计划，不进调用姿势：`milestones[].depends_on` + `work_items[].depends_on`。
 - "开始与结束是既定事实"：`team_item` 只改得动 `pending` 的工作项。
 - 只读权责给评审；赋权即免审批（位内直通）。
-- teammate 不挂子代理（`fork_subagents` 硬移除）。
+- teammate 不挂子代理（`subagents_dispatch` 硬移除）。
 
 ---
 
@@ -148,7 +148,7 @@ pending ──DispatchItem──▶ running ──SettleWorkItem──▶ review
 并发 settle 各持陈旧快照写回，**后写覆盖先写** → 已落 `review` 的项被覆盖回 `running`。
 本次 5 个 settle 在 ~30 秒内交错完成，3 个落地、2 个被覆盖，与"丢失更新"的形态一致。
 
-**规避 / 处置**（本次实际做法）：用 `jobs_manage(op=done, handle)` 退役那个已终态的作业句柄，
+**规避 / 处置**（本次实际做法）：用 `subagents_*(op=done, handle)` 退役那个已终态的作业句柄，
 使 `handleAlive` 转假，`team_accept` 随即放行——这正是文档里"重启后收尾"那条路。
 
 **未闭的证**：仓库内没有一条并发 settle 的 `-race` / 交错 repro 把丢失更新钉死。

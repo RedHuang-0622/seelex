@@ -47,7 +47,7 @@ Already-emitted prefix bytes may only move a pointer or be swapped wholesale; th
 
 A long task has a Goal as its aggregate root, with a plan made of milestone barriers and a work-item DAG: milestones serialise by dependency, work items parallelise within a stage over an acyclic graph. Each work item binds its own session and its own git worktree, and dispatch freezes an Agent Profile (system prompt, domain plugins, sandbox budget) with a depth limit of one, so nested dispatch is refused.
 
-The background job surface (`bash_bg` / `read_batch` / `bg_manage` / `subagent_manage`) returns a handle and never blocks; results are fetched by handle. Serial `bash` refuses a `timeout` above 5 minutes and routes long commands to the background. A finished subagent enters a review phase with its context and worktree preserved; only after acceptance are results merged, downstream items unlocked and resources reclaimed. A rejected item keeps its scene for re-dispatch.
+The background job surface (`bash_bg` / `read_batch` / `job_*` / `subagents_*`) returns a handle and never blocks; results are fetched by handle. Serial `bash` refuses a `timeout` above 5 minutes and routes long commands to the background. A finished subagent enters a review phase with its context and worktree preserved; only after acceptance are results merged, downstream items unlocked and resources reclaimed. A rejected item keeps its scene for re-dispatch.
 
 ### Completion adjudication
 

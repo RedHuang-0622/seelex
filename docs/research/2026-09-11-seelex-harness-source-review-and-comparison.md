@@ -127,7 +127,7 @@ HardThreshold   = Budget × 90%
 - 子代理提示词资产：`internal/promptassets/assets/subagent/charter.md`（明确"不触碰主工作区，合并是框架的事"、结构化 findings 供 merge-back、`git rebase` 收尾纪律、预算可见）。
 - 编排语义写进系统提示词：`internal/promptassets/assets/system/instructions.md` 区分 **tasklist 模式**（主代理串行执行 DAG，逐节点 `task_check_node`）与 **plan 模式**（`plan_run`，agent 节点并行，事件投影驱动勾选），并规定终态工具只能延后一次调用。
 
-### 5.2 `fork_subagents` 是一个"运行时构造的 DAG"
+### 5.2 `subagents_dispatch` 是一个"运行时构造的 DAG"
 
 `seelebridge/fork/tool.go`：校验子代理 id 唯一、`len > policy.MaxNodes` 直接拒绝（`:52-64`），构造 `start → s1..sN → summary`；summary 节点对各子代理输出做**有界拼接**，完整结果走 read-back。README 自述：外层工具结果可能超单条 provider context 预算，此时不得转述摘要，须以节点详情为准——**这是当前已知的交付契约缺口**。【源码 + README 自述】
 
@@ -200,7 +200,7 @@ HardThreshold   = Budget × 90%
 |---|---|---|---|
 | P0 | 无 OS/容器级沙箱；`bash` 在宿主进程内以用户权限运行 | `security/` 仅 `project_scope.go`/`pathgate.go`/`command_windows.go`/`sandbox.go`；`limits.go` 中 docker 仅自动拉起守护进程 | 模型失误/被注入提示的影响面超出项目边界 |
 | P0 | 权限只有两档，缺中间自动度 | `main.go:54` | 长任务审批疲劳，或被迫 `full_access` |
-| P0 | `fork_subagents` 结果交付契约不完整（大结果无法完整读取） | README 自述 + `fork/summary.go` 有界拼接 | 审查类任务可能被要求"不得转述摘要"而陷入无结论 |
+| P0 | `subagents_dispatch` 结果交付契约不完整（大结果无法完整读取） | README 自述 + `fork/summary.go` 有界拼接 | 审查类任务可能被要求"不得转述摘要"而陷入无结论 |
 | P1 | 上下文策略两个执行点、两条替换历史路径 | `service_assembler.go:113,148`；`context_runtime/coordinator.go:645-650` | 历史一致性与协议配对风险（assistant/tool 配对） |
 | P1 | 子代理节点的压缩栈是内存态，不跨恢复持久化 | `context_runtime` 中 `NewMemoryCompactStack`（【二手】，未逐行复核） | 长任务恢复后子代理上下文丢失 |
 | P1 | 常驻会话 LRU 上限（默认 6）与多会话/后台会话并存 | `seelexctx/limits.go`（`resident_limit`） | 并发会话数的硬约束，需明确产品预期 |
@@ -211,7 +211,7 @@ HardThreshold   = Budget × 90%
 
 1. **P0 · 加一层可选执行隔离**：把 PathGate 声明升级为"可执行的沙箱策略"（Linux: bubblewrap/landlock；macOS: Seatbelt；Windows: Job Object/AppContainer 或显式 WSL2 委派），并补网络域名 allowlist；无沙箱时在 UI 与工具结果里显式标注"未隔离"。
 2. **P0 · 权限档位补中间层**：至少新增 `auto-approve-edits`（写文件自动放行、shell 仍问）与规则化 `auto`（按 PathGate allow 规则 + 工具白名单自动放行），把"频繁打断"从长任务的默认路径上移除。
-3. **P0 · 修 `fork_subagents` 交付契约**：summary 节点固定输出"有界摘要 + 每子代理 `result_ref`"，并在工具描述里明确"大结果请读 `result_ref`"，消除 README 记录的"不得转述"死结。
+3. **P0 · 修 `subagents_dispatch` 交付契约**：summary 节点固定输出"有界摘要 + 每子代理 `result_ref`"，并在工具描述里明确"大结果请读 `result_ref`"，消除 README 记录的"不得转述"死结。
 4. **P1 · 收敛上下文执行点**：明确 session 侧 `ContextController` 为主、应用侧 `Coordinator` 为"预算守卫 + 投影"，删除 `Engine.ReplaceHistory` 备用路径或为其加显式不变量测试（压缩帧 `From/To` 坐标系 vs reader 坐标系）。
 5. **P1 · 子代理压缩栈持久化**：节点 CompactStack 走 sessionstore，与主会话同构，避免恢复后上下文断层。
 6. **P1 · 会话容量与产品预期对齐**：把 `resident_limit` 与后台会话、Agent View 类能力一起定义 SLA，并在 GUI 暴露驱逐状态。
@@ -238,7 +238,7 @@ HardThreshold   = Budget × 90%
 | 压缩读回工具 | `main.go:329,341,353` |
 | Plan 策略校验 | `seelebridge/plan/policy.go:30-53`；`application/contract/dto/plan.go` |
 | 节点=独立 Session + worktree | `seelebridge/node/agent_node.go:114-129` |
-| fork_subagents 构造 | `seelebridge/fork/tool.go:43-64`；`README.md`「子代理的进度与结果」 |
+| subagents_dispatch 构造 | `seelebridge/fork/tool.go:43-64`；`README.md`「子代理的进度与结果」 |
 | Task 状态与终态门禁 | `application/core/task_context/task_execution.go:16-26`；`task_service.go:286,361-362,402,450` |
 | Goal 裁决 | `application/core/goal/controller.go:143`；`goal/gate.go:24-28` |
 | Snapshot/Event 协议 | `application/model/state.go:10-15`；`application/event/hub.go:33,47,85-90` |

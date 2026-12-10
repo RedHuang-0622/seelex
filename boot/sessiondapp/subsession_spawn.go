@@ -669,6 +669,7 @@ func teammateSpecFor(req workunit.SubsessionSpawnRequest, parent contracthub.UPI
 		spec.ToolsPolicy = ToolsPolicyReadOnly
 	}
 	spec.Site.Worktree = strings.TrimSpace(req.Worktree)
+	spec.Site.RetainDays = req.WorktreeRetainDays
 	spec.Execution = TeammateExecution{
 		SessionID: req.SubSessionID,
 		// 与 argv 的 `--parent-upid` 同一个无损形态（见 argv 的注释）：

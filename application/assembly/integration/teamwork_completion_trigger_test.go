@@ -55,15 +55,15 @@ func TestTeamworkCompletionTriggersIdleSessionTurn(t *testing.T) {
 	// 正文必须自带"谁跑完了、去哪收口"：它是一条用户行，模型与人都只有它可读。
 	for _, want := range []string{
 		"teammate: exec（工作项 wi-impl）", "handle: ab7", "状态: done",
-		"team_context", `subagent_manage(op=observe|fetch, handle="ab7")`, "team_accept / team_fail",
+		"subagent_context", `subagents_output(handle="ab7")`, "subagents_settle(outcome=accept|fail)",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("触发回合的正文缺少 %q：%q", want, body)
 		}
 	}
-	// **不能**指向 bg_manage：那是 tools 那张表的取回工具，拿它取 teammate 作业会取不到。
-	if strings.Contains(body, "bg_job_manage(op=fetch") {
-		t.Fatalf("teammate 作业的正文指错了取回工具（bg_manage 属于另一张表）：%q", body)
+	// **不能**指向 job 域：那是 bt-* 那张表的取回工具，拿它取 teammate 作业会取不到。
+	if strings.Contains(body, "job_output(handle=") {
+		t.Fatalf("teammate 作业的正文指错了取回工具（job_* 属于另一张表）：%q", body)
 	}
 }
 
@@ -205,7 +205,7 @@ func TestTeamworkTraceLinesCarryCompletionReceipt(t *testing.T) {
 	if strings.Contains(joined, "ab22") {
 		t.Fatalf("别的会话的 teammate 作业不得出现在本会话的打点块里：\n%s", joined)
 	}
-	if strings.Contains(joined, "bg_job_manage") {
+	if strings.Contains(joined, "job_output") {
 		t.Fatalf("打点行本身不该带取回工具名（提示行由调用方给）：\n%s", joined)
 	}
 }

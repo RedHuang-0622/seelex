@@ -150,13 +150,14 @@ func (r *Runtime) registerProjectScopedTools() {
 	if observer != nil {
 		router.SetJobObserver(observer)
 	}
-	// 销项即回收（P2）：子代理作业被 `bg_manage(op=done)` 结清的那一刻，把它背后的
-	// 节点记录一起带走——收口不删、销项才删。挂钩在装配期做一次，运行期只读。
+	// 收口不删档：子代理作业被 `subagents_settle` 结清的那一刻，只摘掉句柄→id 的
+	// 内存登记，**不删记录**——记录与正文是用户追问细节的唯一索引。真正归档走显式
+	// close（见 archiveSubagentRecord）。
 	router.SetJobRetireHook(func(event toolreg.JobEvent) {
 		if event.Kind != string(toolreg.JobKindSubagent) {
 			return
 		}
-		r.releaseSubagentRecordForHandle(event.Handle)
+		r.onSubagentJobRetired(event.Handle)
 	})
 }
 
@@ -187,7 +188,7 @@ func (r *Runtime) RunningJobsFor(sessionID string) []toolreg.JobEvent {
 // ReleaseSessionAsync 杀掉某会话名下所有在途后台命令（会话删除/归档时由 core 调用）。
 //
 // 为什么必须有人调它：作业是按会话登记的，会话没了就再没有任何一条
-// bg_manage 路径能拿到它——不终止就是无人认领的孤儿，而工作
+// 子代理管理路径能拿到它——不终止就是无人认领的孤儿，而工作
 // 打点表会一路跟着它显示 running。
 //
 // 返回被登记的句柄数（不是"确认杀死数"：杀不掉的仍由各自执行体收尾收敛）。
@@ -334,20 +335,17 @@ func (r *Runtime) FullAccess() bool {
 }
 func (r *Runtime) RegisterBuiltins() {
 	r.registerProjectScopedTools()
-	r.registerForkTool()
 	r.registerTodoTools()
 	r.registerTaskTools()
 	// computer use（截屏/窗口/输入注入）已于 M4-1 下沉出 assemble.Runtime，由工程宿主
 	// 组合根（infra/sessiond）按角色注入，不再包级链接进 dot-sessiond。
-	// teamwork leader 六件套 + jobs_manage：仅在注入了 teamwork backend 时注册
+	// teamwork leader 六件套：仅在注入了 teamwork backend 时注册
 	// （未装配 = 不摆出一族永远报错的工具）。
 	r.registerTeamworkTools()
-	if !r.teamworkEnabled() {
-		r.registerSubagentManageTool(nil)
-	}
+	r.registerSubagentsTools()
 	r.scopedToolsReady = true
 	// Seele workplan 工具面已退役（2026-10-17 用户裁决：teamwork 足够）。
-	// fork_subagents 已改为直接执行子代理（`runForkSubagent`），不再依赖 Plan
+	// subagents_dispatch 已改为直接执行子代理（`runForkSubagent`），不再依赖 Plan
 	// 执行器；plan_load/plan_run/plan_status/plan_clear/plan_validate/plan_export
 	// 不再注册。内部 Plan 执行器仅保留给历史用例（runPlanToolForTest）。
 }

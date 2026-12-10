@@ -51,7 +51,7 @@ func teammateFaceTools() []types.Tool {
 		"read_file", "grep_search", "glob", "todo_status",
 		"write_file", "edit_file", "bash", "bash_bg",
 		"compact_context", "computer_click",
-		"task_complete", "fork_subagents",
+		"task_complete", "subagents_dispatch",
 		"switch_plugin",
 	}
 	tools := make([]types.Tool, 0, len(names))

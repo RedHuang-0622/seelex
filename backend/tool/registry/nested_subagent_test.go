@@ -11,7 +11,7 @@ import (
 )
 
 func TestNestedSubagentRejectionIsUniform(t *testing.T) {
-	err := NestedSubagentRejectionError("fork_subagents")
+	err := NestedSubagentRejectionError("subagents_dispatch")
 	if !errors.Is(err, workunit.ErrNestedSubagentForbidden) {
 		t.Fatalf("expected error wrapping workunit.ErrNestedSubagentForbidden, got %v", err)
 	}

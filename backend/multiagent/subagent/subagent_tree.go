@@ -21,7 +21,7 @@ import (
 )
 
 // ──── 子代理树（fork 内存态可视化数据面）────
-// fork_subagents 创建子代理时记录 parent/child 链（父节点 ID → 子节点列表），
+// subagents_dispatch 创建子代理时记录 parent/child 链（父节点 ID → 子节点列表），
 // 节点状态（running/done/failed）、goal、紧凑 ContextSnapshot、会话摘要挂在
 // 节点上；整棵树经 Runtime.SubAgentTree() 投影为只读 DTO 供 GUI 树视图渲染。
 //
@@ -116,7 +116,7 @@ func NewSubagentTree(trace provider.TraceSource) *SubagentTree {
 	}
 }
 
-// RegisterFork 记录一次 fork_subagents：parentID 下挂 N 个子代理节点
+// RegisterFork 记录一次 subagents_dispatch：parentID 下挂 N 个子代理节点
 // （状态 queued、goal 来自 spec）。幂等：同 id 重复 fork 覆盖旧记录。
 //
 // mainSessionID 是发起这次 fork 的主会话（fork 工具按执行 ctx 的会话键传入）：

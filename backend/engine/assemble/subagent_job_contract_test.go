@@ -54,7 +54,7 @@ func TestForkSubagentsAsyncRunsAsJobs(t *testing.T) {
 
 	// ① 派发即返回：回执里是句柄，不是子代理结果。
 	startedAt := time.Now()
-	raw, err := runtime.Agent().DirectDispatch(ctx, "fork_subagents",
+	raw, err := runtime.Agent().DirectDispatch(ctx, SubagentsDispatchToolName,
 		`{"subagents":[{"id":"s1","goal":"audit module A"},{"id":"s2","goal":"audit module B"}]}`)
 	if err != nil {
 		t.Fatalf("async fork 派发失败: %v", err)
@@ -98,8 +98,8 @@ func TestForkSubagentsAsyncRunsAsJobs(t *testing.T) {
 		}
 	}
 
-	// ③ observe：只读看它在干什么（不消费输出）；子代理走 subagent_manage，不混入 bg_job_manage。
-	observed, err := runtime.Agent().DirectDispatch(ctx, SubagentManageToolName, `{"op":"observe"}`)
+	// ③ observe：只读看它在干什么（不消费输出）；子代理走 subagents_*，不混入 job_*。
+	observed, err := runtime.Agent().DirectDispatch(ctx, SubagentsListToolName, `{}`)
 	if err != nil {
 		t.Fatalf("observe: %v", err)
 	}
@@ -126,8 +126,8 @@ func TestForkSubagentsAsyncRunsAsJobs(t *testing.T) {
 	}
 	var fetched []string
 	for _, handle := range handles {
-		out, err := runtime.Agent().DirectDispatch(ctx, SubagentManageToolName,
-			`{"op":"fetch","handle":"`+handle+`"}`)
+		out, err := runtime.Agent().DirectDispatch(ctx, SubagentsOutputToolName,
+			`{"handle":"`+handle+`","consume":true}`)
 		if err != nil {
 			t.Fatalf("fetch %s: %v", handle, err)
 		}

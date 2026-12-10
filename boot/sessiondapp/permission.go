@@ -11,6 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/RedHuang-0622/seelex/application"
+	"github.com/RedHuang-0622/seelex/backend/engine/assemble"
 	"github.com/RedHuang-0622/seelex/backend/limit/policy"
 	toolreg "github.com/RedHuang-0622/seelex/backend/tool/registry"
 	"github.com/RedHuang-0622/seelex/contract/dto"
@@ -23,6 +24,7 @@ type permissionRuntime interface {
 	SetPermissionConfig(toolspermission.PermissionConfig, toolspermission.ApprovalHandler)
 	SetFullAccess(bool)
 	SetPermissionProfileFor(sessionID, profile string) error
+	SetSubagentWorktree(enabled bool, retainDays int)
 }
 
 // SetupPermissionGate 根据 -permission 标志安装权限门控与起始模式。
@@ -36,10 +38,19 @@ func SetupPermissionGate(runtime permissionRuntime, approval application.Approva
 		return err
 	}
 	cfg := policy.DefaultPermissionConfig()
-	fileCfg, err := LoadPermissionConfig(startup.EnsureConfigFile(bootseed.PermissionConfigName, bootseed.PermissionConfigPack()))
+	// permission 段与 subagents.worktree 段读的是同一份 config/seele.yaml。
+	permissionPath := startup.EnsureConfigFile(bootseed.PermissionConfigName, bootseed.PermissionConfigPack())
+	fileCfg, err := LoadPermissionConfig(permissionPath)
 	if err != nil {
 		return err
 	}
+	// subagents.worktree 是**授权**开关（不是运行参数）：默认关，与"从未建过 worktree"
+	// 的现状一致。设置未开启时派发入参出现 worktree 一律显式拒绝。
+	worktree, err := LoadSubagentWorktree(permissionPath)
+	if err != nil {
+		return err
+	}
+	runtime.SetSubagentWorktree(worktree.Enabled, worktree.RetainDays)
 	// 迁移告警（权限 v2 S5）：旧键仍被 yaml 容忍解析，但不再参与判定。启动时配置
 	// 只读一次，因此这里至多告警一条，不需要额外的"已告警"状态。
 	if ignored := ignoredLegacyKeys(fileCfg); len(ignored) > 0 {
@@ -108,7 +119,35 @@ func LoadPermissionConfig(path string) (toolspermission.PermissionConfig, error)
 	return file.Permission, nil
 }
 
-// NewPermissionBridge 创建连接 permission.ApprovalHandler → ApprovalBroker 的桥接器。
+// LoadSubagentWorktree 读取 config/seele.yaml 的 subagents.worktree 段（授权开关）。
+//
+// 与 permission 段读同一份文件；缺失 → 零值（关闭，retain_days=0 → 出厂值）。
+// 解析失败显式报错，不静默当关闭（那会让用户以为开了隔离）。
+func LoadSubagentWorktree(path string) (assemble.SubagentWorktreeSetting, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return assemble.SubagentWorktreeSetting{}, nil
+		}
+		return assemble.SubagentWorktreeSetting{}, fmt.Errorf("subagents: read config: %w", err)
+	}
+	var file struct {
+		Subagents struct {
+			Worktree struct {
+				Enabled    bool `yaml:"enabled"`
+				RetainDays int  `yaml:"retain_days"`
+			} `yaml:"worktree"`
+		} `yaml:"subagents"`
+	}
+	if err := yaml.Unmarshal(data, &file); err != nil {
+		return assemble.SubagentWorktreeSetting{}, fmt.Errorf("subagents: parse config: %w", err)
+	}
+	return assemble.SubagentWorktreeSetting{
+		Enabled:    file.Subagents.Worktree.Enabled,
+		RetainDays: file.Subagents.Worktree.RetainDays,
+	}, nil
+}
+
 // 每次工具触发审批时，阻塞等待用户在 TUI 交互面板中作出选择。
 func NewPermissionBridge(broker application.ApprovalBroker) toolspermission.ApprovalHandler {
 	return func(ctx *toolspermission.ApprovalContext) (*toolspermission.ApprovalResponse, error) {

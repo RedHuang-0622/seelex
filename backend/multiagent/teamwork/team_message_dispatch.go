@@ -21,7 +21,7 @@ type TeammateMessageDispatch struct {
 }
 
 // DeclareTeammateMessage registers and starts one dialogue-only worker job.
-// It participates in max_jobs and jobs_manage lifecycle exactly like other
+// It participates in max_jobs and subagents_* lifecycle exactly like other
 // teammate work, but it does not write WorkItem state, bind a worktree, or call
 // SettleWorkItem.
 func (c *Coordinator) DeclareTeammateMessage(

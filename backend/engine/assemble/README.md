@@ -222,7 +222,7 @@ assistant 消息字节。
 | `security/` | `ProjectScope` 项目根 containment + `CommandSandbox` shell 隔离（见 `../backend/limit/gate/README.md`） |
 | `fs/` | `FileSystem` 文件系统 actor（写路径分片串行化，见 `../backend/tool/io/fs/README.md`） |
 | `task/` | `TaskRegistry` actor、`TaskRecord`/`TodoItem` 共享 DTO、`TaskTerminalProvider`/`Tools`（见 `../backend/tool/task/README.md`） |
-| `fork/` | `fork_subagents` 纯类型、summary 节点与执行编排 `Tool`（见 `../backend/tool/fork/README.md`） |
+| `fork/` | `subagents_dispatch` 纯类型、summary 节点与执行编排 `Tool`（见 `../backend/tool/fork/README.md`） |
 | `node/` | `kind:agent` 节点执行域：`AgentNode`/`Coordinator`/`ScopeAssembler`/预算/charter/skill 匹配/工具结果归档（见 `../backend/tool/node/README.md`） |
 | `session/` | 子代理会话注册表、fork 子代理树与父证据/merge-back actor（见 `../backend/multiagent/subagent/README.md`） |
 | `worktree/` | 子代理 worktree 生命周期管理器（见 `../backend/tool/worktree/README.md`） |
@@ -347,18 +347,18 @@ Windows GUI 构建还会以 `SysProcAttr.HideWindow` 启动 scoped shell，避�
 `contract/ports.go` 只保留 `SetSubagentPolicy` / `SetSubagentPolicyFor`；
 历史 Plan 的只读投影仍在 `application/assembly/plan_tools.go`，但不再有执行入口。
 
-### `fork_subagents` 的派发边界
+### `subagents_dispatch` 的派发边界
 
-`fork_subagents` 是**作业化派发工具**：它按每条 spec 直接构造一个 AgentNode
+`subagents_dispatch` 是**作业化派发工具**：它按每条 spec 直接构造一个 AgentNode
 执行单条子代理（不经过 DAG），把这一批登记成 `Kind=subagent` 的作业，**调用立刻返回
-受理回执**（每个子代理一个句柄，形如 `bs-7`），编排在后台跑。产出走 `bg_manage(op=fetch, handle)`
+受理回执**（每个子代理一个句柄，形如 `bs-7`），编排在后台跑。产出走 `job_output(handle, consume=true)`
 （消费式增量；一批一次等用 `handles`），过程用 `op=observe` 看、提前终止用 `op=kill`
 （已产出内容不丢；一条 kill 取消整批共用编排），结清用 `op=done`。要看更细的运行状态，
 另可读子代理树、工具活动与子会话快照。
 
 句柄的命名空间（`bt-` 工具作业 / `bs-` 子代理作业 / `bteam-` 团队作业）与文法见
 `contract/dto/job_namespace.go`：它让"拿错表的句柄"不再可能命中无关作业；
-团队作业表的管理工具是框架 builtin `jobs_manage`，`bg_manage` 收到 `bteam-` 句柄会显式拒绝。
+团队作业表的管理工具是框架 builtin `subagents_*`，`job_*` 收到 `bteam-` 句柄会显式拒绝。
 
 为什么不再提供"阻塞到全部跑完"的入口：阻塞调用期间模型没有下一次调用，"观察/提前终止
 子代理"就没有入口——不是缺工具，是缺时机（设计文档 §B.3）。作业面关闭
@@ -367,6 +367,24 @@ Windows GUI 构建还会以 `SysProcAttr.HideWindow` 启动 scoped shell，避�
 summary 节点仍按节点 ID 拼接前驱输出并写入 `final_output`，它是**整批作业正文的兜底**
 （某个子代理没有可复用摘要时用它）：适合小型、结构化交付，不是无界 transcript 传输通道。
 单个子代理的完整产出按它自己的句柄取回；调用方必须将“结果被省略/过大”视为未读取的证据。
+
+### 取回的 consume 语义（`subagents_output` / `subagents_*(op=peek|fetch)`）
+
+取回有**两个方向**，缺省那个不吃数据：
+
+| 入口 | 游标 | 终态作业 |
+|---|---|---|
+| `subagents_output`（缺省 `consume=false`）、`subagents_*(op=peek)` | 不推进 | **不销项**（句柄仍可 observe/再读，连读两次内容一致） |
+| `subagents_output(consume=true)`、`subagents_output` | 推进 | 取回后销项（行从投影消失，再读报"已销项"） |
+
+判据只有一处实现：`jobManager.readOne(..., consume bool)`（`backend/tool/registry`），
+`fetchOne` 与 `peekOne` 都只是它的薄壳——所以 `bs-*`（router 子代理作业面）与
+`bteam-*`（团队作业面）两侧的游标语义不可能各自漂移。
+
+为什么非消费读**不能**销项：销项不可逆。若 peek 顺手销项，"再看一眼"就会把结果吃掉、
+把行抹掉——上下文还没读到，证据已经没了。反方向的错同样要防：若 fetch 退化成 peek，
+模型会反复读到同一段增量、以为没有新进展。两个方向都由行为测试钉住
+（`subagents_output_peek_test.go`）。
 
 ### 子代理上下文继承与重试复用
 
@@ -391,7 +409,7 @@ stack（now using 栈顶）与按当前查询召回的 memory——插在节点�
 
 ## Subagent policy
 
-`Runtime.RegisterBuiltins` registers `fork_subagents` and the team tools;
+`Runtime.RegisterBuiltins` registers `subagents_dispatch` and the team tools;
 `plan_load/plan_run/plan_status/plan_clear/plan_validate/plan_export` are not
 registered. `SubagentPolicy` only constrains fork/workunit execution
 (node/task limits, loop/output caps). There is no mandatory planning preflight,
@@ -399,7 +417,7 @@ no Plan approval gate and no replan guard; normal requests enter the primary
 ReAct loop directly.
 
 Medium, High, and Max no longer create a mandatory planning preflight. Their
-`SubagentPolicy` only constrains `fork_subagents`/workunit execution. Normal
+`SubagentPolicy` only constrains `subagents_dispatch`/workunit execution. Normal
 requests enter the primary ReAct loop directly, so no planning authority
 envelope is injected into user input. 历史 Plan
 只作为只读清单显示；实际工作由正常项目作用域工具与 fork 子代理完成。
@@ -808,9 +826,9 @@ content never enters engine history, the visible conversation, or storage.
 - `func (r *Runtime) BindProjectRootFor(sessionID, rootPath string) error` — BindProjectRootFor 绑定指定会话自己的工具路径根（sessionID 为空 = 进程默认）。
 - `func (r *Runtime) UnbindProjectRootFor(sessionID string)` — UnbindProjectRootFor 清空指定会话的工具路径根（会话解绑工作区/归档时）。
 - `func (r *Runtime) PerSessionExecution() bool` — PerSessionExecution 声明宿主是否具备"逐会话执行"的全部前置条件。当前
-- `func (r *Runtime) ForkBegin(sessionID string)` — ForkBegin 标记某会话进入 fork_subagents 执行（可嵌套，计数 +1）。
+- `func (r *Runtime) ForkBegin(sessionID string)` — ForkBegin 标记某会话进入 subagents_dispatch 执行（可嵌套，计数 +1）。
 - `func (r *Runtime) ForkEnd(sessionID string)` — ForkEnd 结束某会话的一次 fork 执行（计数 -1）。
-- `func (r *Runtime) ForkInFlight(sessionID string) bool` — ForkInFlight 报告指定会话当前是否有 fork_subagents 正在执行。
+- `func (r *Runtime) ForkInFlight(sessionID string) bool` — ForkInFlight 报告指定会话当前是否有 subagents_dispatch 正在执行。
 - `func (r *Runtime) UnbindProjectRoot()` — UnbindProjectRoot makes filesystem and shell tools fail closed until a
 - `func summarizeTools(tools []types.Tool) []Tool`
 - `func (p runtimeBudgetProvider) ContextTokens() int`
@@ -1308,18 +1326,21 @@ content never enters engine history, the visible conversation, or storage.
 - `func (r *Runtime) currentNodeSceneScope(sceneID string) dto.SceneScope` — currentNodeSceneScope 解析节点执行作用域。Plan 执行器退役后，节点只有
 - `func (r *Runtime) finishNodeWorktree(ctx context.Context, nodeID string, wt *worktree.NodeWorktree) error` — finishNodeWorktree 收尾：变基仓库 → 提交判定 → 合并 → 清理。
 - `func (r *Runtime) forkDeps() fork.Deps` — forkDeps 把 Runtime 能力面注入 fork 域（Deps 全部为闭包，域内不依赖根包）。
-- `func (r *Runtime) runForkSubagent(ctx context.Context, id, goal, taskID string, maxLoops int) (string, error)` — runForkSubagent 直接执行一条 fork 子代理：按一份 spec 起一个子代理会话并
+- `func (r *Runtime) runForkSubagent(ctx context.Context, id, goal, taskID string, maxLoops int, worktree bool) (string, error)` — runForkSubagent 直接执行一条 fork 子代理：按一份 spec 起一个子代理会话并
 - `func (a subagentJobsAdapter) Add(spec fork.SubagentJobSpec, cancel context.CancelFunc) (string, error)` — Add 登记一条子代理作业并挂取消口。
 - `func (a subagentJobsAdapter) Note(handle, text string)` — Note 追加子代理的已产出内容（kill 后仍可 fetch）。
 - `func (a subagentJobsAdapter) Complete(handle string, state dto.AsyncState)` — Complete 合成终态（运行体系被动 done）。
 - `func (a subagentJobsAdapter) router() *toolreg.Router` — router 延迟解析工具路由：fork 域在 NewRuntime 构造期就拿到这个端口（那时
 - `func (r *Runtime) subagentJobs() fork.SubagentJobs` — subagentJobs 返回子代理作业端口（延迟解析）。
-- `func (r *Runtime) forkSubagentsHandler(ctx context.Context, argsJSON string) (string, error)` — forkSubagentsHandler 是 fork_subagents 的执行入口（委托 fork.Tool.Handle）。
+- `func (r *Runtime) forkSubagentsHandler(ctx context.Context, argsJSON string) (string, error)` — forkSubagentsHandler 是 subagents_dispatch 的执行入口（委托 fork.Tool.Handle）。
 - `func (r *Runtime) nodeDeps() seenode.Deps` — nodeDeps 把 Runtime 能力面注入 node 域（Deps 全部为闭包，域内不依赖根包）。
 - `func (r *Runtime) nodeSessionComponents() session.SessionComponents` — nodeSessionComponents 构造子代理会话的公共组件（bridge.WithSessionComponents
 - `func (r *Runtime) nodeSessionID(systemPrompt string) string` — nodeSessionID 派生节点会话 ID（判据在 node 域：以系统提示为种子的稳定 hash）。
-- `func (r *Runtime) registerForkTool()` — registerForkTool 注册 fork_subagents（RegisterBuiltins 内调用）。
 - `func (r *Runtime) releaseNodeWorktree(nodeID string)` — releaseNodeWorktree 在节点结束时从注册表移除（成功路径已清理；失败路径
+- `func (r *Runtime) SetSubagentWorktree(enabled bool, retainDays int)` — SetSubagentWorktree 注入 config/seele.yaml 的 subagents.worktree 授权段（启动期写一次，运行期只读）。
+- `func (r *Runtime) subagentWorktreeEnabled() bool` — subagentWorktreeEnabled 读 worktree 授权开关；false 时派发入参出现 worktree 一律显式拒绝（E_WORKTREE_NOT_PERMITTED）。
+- `func (r *Runtime) archiveSubagentRecord(id string) error` — archiveSubagentRecord 把已收口记录归档成只读（Record.Closed=true，不删除正文；销项与 settle 分离）。
+- `func (r *Runtime) onSubagentJobRetired(handle string)` — onSubagentJobRetired 只注销句柄→id 登记，不删除记录（修“跑完即销项”）。
 
 ### runtime_subagent_concurrency_test.go
 
